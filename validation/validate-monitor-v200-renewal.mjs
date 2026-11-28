@@ -229,7 +229,7 @@ try {
   // ── 0. 판과 칸 차례 ──────────────────────────────────────────────────────────
   await section("0 판과 칸 차례", async () => {
     eq(model.MONITOR_VERSION, "2.0.0", "관제 판은 2.0.0 이다(종합 관제 2.0: 시간별 묶음·추세 그래프·지금 알아야 할 것)");
-    same(FIELDS, ["m", "rq", "er", "sr", "cpu", "cl", "rl", "arq", "aer", "acl", "fx", "dc", "dx", "cn", "cm", "mm", "db", "d1m", "rr", "rw", "ds", "hn", "hf", "ha", "hx", "yn", "yf", "ks", "ws", "kf", "wf", "ti", "tn", "df", "ac", "rc", "wc"], "시간별 묶음의 칸 차례(37칸 — 검토 고침의 df·ac·rc·wc 도 맨 뒤)는 고정이다 — 저장된 옛 줄을 같은 차례로 읽으므로 뒤에만 더한다");
+    same(FIELDS, ["m", "rq", "er", "sr", "cpu", "cl", "rl", "arq", "aer", "acl", "fx", "dc", "dx", "cn", "cm", "mm", "db", "d1m", "rr", "rw", "ds", "hn", "hf", "ha", "hx", "yn", "yf", "ks", "ws", "kf", "wf", "ti", "tn", "df", "ac", "rc", "wc", "ae", "re"], "시간별 묶음의 칸 차례(39칸 — 검토 고침의 df·ac·rc·wc·ae·re 도 맨 뒤)는 고정이다 — 저장된 옛 줄을 같은 차례로 읽으므로 뒤에만 더한다");
     ok(Object.isFrozen(model.HOURLY_FIELDS) && Object.isFrozen(model.LATENCY_EDGES), "칸 차례와 응답 시간 구간은 바꿀 수 없는 목록이다");
     same([...model.LATENCY_EDGES], [300, 600, 1000, 1500, 2000, 3500, 5000], "응답 시간 구간: ≤300·≤600·≤1000·≤1500·≤2000·≤3500(주의선)·≤5000(카카오 제한)·그 위(8칸)");
     same([model.HOURLY_KEEP_DAYS, model.HOURLY_VIEW_DAYS, model.HOURLY_BACKFILL_DAYS, model.HOURLY_PER_RUN], [40, 32, 31, 8], "날짜 줄 40일 보관 · 화면 32일 · 처음 배포 뒤 31일 거꾸로 메움 · 한 실행 8시간");
@@ -258,6 +258,7 @@ try {
     same(model.counterEnd([row(h5 + 20 * MIN, D, { arq: 100 }), row(h5 + 60 * MIN, D, { arq: 900 })], h5, { ac: "arq" }), { ac: 900 }, "시작 끝점이 없어 증가량을 못 내는 시간에도 끝점 누계는 낸다(앞 시간 끝점이 빠져도 하루 누계가 끊기지 않는다)");
     eq(model.counterEnd([row(h5, D, { arq: 100 }), row(h5 + 40 * MIN, D, { arq: 140 })], h5, { ac: "arq" }), null, "끝 끝점이 없으면 끝점 누계도 없다");
     same(model.counterEnd([row(h23 + 55 * MIN, D, { arq: 1110 }), row(h23 + 60 * MIN, D + DAY, { arq: 5 })], h23, { ac: "arq" }), { ac: 1110 }, "UTC 23시의 끝 누계는 23:55 값이다(다음 날 0시 누계는 새 날)");
+    same([model.counterEnd([row(h5 + 50 * MIN, D, { arq: 300 })], h5, { ac: "arq" }, "ae"), model.counterEnd([row(h23 + 55 * MIN, D, { rr: 9, rw: 1 })], h23, { rc: "rr", wc: "rw" }, "re")], [{ ac: 300, ae: 50 }, { rc: 9, wc: 1, re: 55 }], "끝점 누계와 함께 그 끝점이 시간 시작에서 몇 분 뒤인지(ae·re) 남긴다 — UTC 23시는 많아야 55분");
     same(model.counterEnd([row(h5 + 60 * MIN, D, { rr: 7, rw: null })], h5, { rc: "rr", wc: "rw" }), { rc: 7, wc: null }, "끝점 누계는 칸 이름을 바꿔 내고 모르는 값은 null");
     const ui = screen(Date.parse("2026-11-20T06:00:00.000Z"));
     const per = ui.json("[per60(100,60),per60(110,55),per60(100,44),per60(100,45),per60(null,60),per60(5,null)]");
@@ -289,7 +290,7 @@ try {
     same(model.uptimeHour(up, h), { hn: 12, hf: 1, ha: 205, hx: 211, yn: 2, yf: 0 }, "접속 검사 한 시간: /health 12번 중 실패 1번·평균과 최대는 잰 값만, /ready 는 30분마다 실제로 부른 것만");
     same(model.hourlyRow([null, undefined]), null, "묶을 조각이 하나도 없으면 그 시간은 쓰지 않는다");
     const merged = model.hourlyRow([{ m: 60, rq: 5, cpu: 12.345 }, { ks: [1, 0, 0, 0, 0, 0, 0, 0] }]);
-    ok(merged.length === FIELDS.length && fieldsOf(merged).cpu === 12.3 && fieldsOf(merged).rq === 5 && fieldsOf(merged).dc === null && Array.isArray(fieldsOf(merged).ks), "묶음 줄은 37칸 차례 그대로, 없는 칸은 null, CPU 합은 소수 한 자리");
+    ok(merged.length === FIELDS.length && fieldsOf(merged).cpu === 12.3 && fieldsOf(merged).rq === 5 && fieldsOf(merged).dc === null && Array.isArray(fieldsOf(merged).ks), "묶음 줄은 39칸 차례 그대로, 없는 칸은 null, CPU 합은 소수 한 자리");
   });
 
   // ── 3. 요청 표본 묶음: D1 SQL 과 JS 가 같다 ─────────────────────────────────
@@ -351,7 +352,7 @@ try {
     same(Object.keys(dayRow(fx, "2026-11-20")).sort(), ["h00", "h01", "h02", "h03", "h04", "h05", "h06", "h07", "h08", "h09", "h10"], "같은 날짜 줄에 시간이 따로 쌓인다(앞서 쓴 시간을 지우지 않는다 — json_insert)");
     eq(dayRow(fx, "2026-11-19"), null, "자료가 없는 시간은 쓰지 않는다(진행 위치만 지나간다)");
     const h3 = hourOf(fx, at("03:00"));
-    ok(h3.m === 60 && h3.rq === 120 && h3.arq === 120 && h3.cpu === 240 && h3.ac === 480, `묶은 값: 5분마다 10회 → 한 시간 120회·CPU 240 ms, 04:00 끝점의 하루 누계 480회: ${JSON.stringify({ m: h3.m, rq: h3.rq, arq: h3.arq, cpu: h3.cpu, ac: h3.ac })}`);
+    ok(h3.m === 60 && h3.rq === 120 && h3.arq === 120 && h3.cpu === 240 && h3.ac === 480 && h3.ae === 60, `묶은 값: 5분마다 10회 → 한 시간 120회·CPU 240 ms, 04:00 끝점의 하루 누계 480회: ${JSON.stringify({ m: h3.m, rq: h3.rq, arq: h3.arq, cpu: h3.cpu, ac: h3.ac })}`);
     const rest = await rollupAll(env, at("11:20"));
     const floor = Math.floor((at("11:20") - model.HOURLY_BACKFILL_DAYS * DAY) / HOUR) * HOUR;
     ok(rest.last.status === "idle" && cursorOf(fx).oldest === iso(floor) && cursorOf(fx).newest === iso(at("10:00")), `31일 앞까지 거꾸로 메운 뒤에는 할 일이 없다(idle): ${rest.runs}번 · ${JSON.stringify(cursorOf(fx))}`);
@@ -394,8 +395,8 @@ try {
     const r2 = await rollupHourly(envOf(middle, at("11:20")), new Date(at("11:20")));
     ok(r1.forward === 1 && r1.backward === 0 && r2.forward === 2 && r2.backward === 0, `10시가 묶음의 첫 시간인 실행과 가운데 시간인 실행: ${JSON.stringify([r1, r2])}`);
     const a = hourOf(first, at("10:00")), b = hourOf(middle, at("10:00"));
-    ok(a && a.rr === null && a.df === 1 && a.rw === 0 && a.d1m === 60 && a.rc === 600 && a.wc === 10, `D1: 시작점(10:00 400)이 범위 밖의 바로 앞 표본(09:55 500)보다 줄었으면 읽기 칸을 비우고 df = 1, 끝점 누계는 그대로: ${JSON.stringify(a && { rr: a.rr, df: a.df, rw: a.rw, rc: a.rc, wc: a.wc })}`);
-    ok(a && a.rq === null && a.fx === 1 && a.er === 0 && a.m === 60 && a.ac === 600, `Cloudflare: 직전 수집(10:00)이 빠져 범위 밖(09:55)이 바로 앞 표본이어도 집계 수정을 본다: ${JSON.stringify(a && { rq: a.rq, fx: a.fx, er: a.er, ac: a.ac })}`);
+    ok(a && a.rr === null && a.df === 1 && a.rw === 0 && a.re === 60 && a.d1m === 60 && a.rc === 600 && a.wc === 10, `D1: 시작점(10:00 400)이 범위 밖의 바로 앞 표본(09:55 500)보다 줄었으면 읽기 칸을 비우고 df = 1, 끝점 누계는 그대로: ${JSON.stringify(a && { rr: a.rr, df: a.df, rw: a.rw, rc: a.rc, wc: a.wc })}`);
+    ok(a && a.rq === null && a.fx === 1 && a.er === 0 && a.ae === 60 && a.m === 60 && a.ac === 600, `Cloudflare: 직전 수집(10:00)이 빠져 범위 밖(09:55)이 바로 앞 표본이어도 집계 수정을 본다: ${JSON.stringify(a && { rq: a.rq, fx: a.fx, er: a.er, ac: a.ac })}`);
     same(a, b, "같은 10시는 묶음의 첫 시간이든 가운데 시간이든 같은 값이다");
     first.sqlite.close(); middle.sqlite.close();
     // (나) 진행 위치가 깨져 처음부터 다시 메워도 이미 쓴 시간은 그대로다: 요청 표본(7일 보관)이 지워진 뒤에도 응답 시간 분포를 빈 값으로 덮지 않는다.
@@ -425,6 +426,20 @@ try {
     const next = await rollupHourly(envOf(race, at("12:20")), new Date(at("12:20")));
     ok(next.status === "ok" && !("cursor" in next) && cursorOf(race).newest === iso(at("11:00")), `겹치지 않은 다음 실행은 그대로 나아간다: ${JSON.stringify(next)} ${JSON.stringify(cursorOf(race))}`);
     race.sqlite.close();
+    // (라) 늦게 시작한 앞 회차: 뒤 회차(11:20)가 진행 위치를 쓴 뒤에야 10:55 회차(now = 예정 시각)가 처음 읽으면, 손상으로 보고 처음부터 다시 잡지 않고 건너뛴다.
+    const behindDb = monitorDb();
+    behindDb.sqlite.prepare("INSERT INTO settings(key,value) VALUES('hourly',?)").run(JSON.stringify({ newest: iso(at("08:00")), oldest: iso(floorOf(at("10:20"))) }));
+    const later = await rollupHourly(envOf(behindDb, at("11:20")), new Date(at("11:20")));
+    const kept = behindDb.sqlite.prepare("SELECT value FROM settings WHERE key='hourly'").get().value;
+    const tardy = await rollupHourly(envOf(behindDb, at("10:55")), new Date(at("10:55")));
+    ok(later.status === "ok" && cursorOf(behindDb).newest === iso(at("10:00")) && tardy.status === "behind" && behindDb.sqlite.prepare("SELECT value FROM settings WHERE key='hourly'").get().value === kept, `뒤 회차가 쓴 진행 위치(10시)는 늦게 시작한 10:55 회차가 되돌리지 않는다(거꾸로 메운 위치도 그대로): ${JSON.stringify([later, tardy, cursorOf(behindDb)])}`);
+    // 앞날 진행 위치라도 그것을 쓴 회차 시각(at)이 이 회차보다 앞이거나 6시간 넘게 뒤면 손상이다 — 처음부터 다시 잡는다.
+    for (const [label, wrote] of [["at 이 이 회차보다 앞", at("09:00")], ["at 이 6시간 넘게 뒤", at("23:00")]]) {
+      behindDb.sqlite.prepare("UPDATE settings SET value=? WHERE key='hourly'").run(JSON.stringify({ newest: iso(at("22:00")), oldest: iso(floorOf(at("10:20"))), at: iso(wrote) }));
+      const fixed = await rollupHourly(envOf(behindDb, at("12:20")), new Date(at("12:20")));
+      ok(fixed.status === "ok" && cursorOf(behindDb).newest === iso(at("11:00")), `${label}: 앞날 진행 위치(22시)는 손상으로 보고 처음부터 다시 잡는다: ${JSON.stringify([fixed, cursorOf(behindDb)])}`);
+    }
+    behindDb.sqlite.close();
   });
 
   // ── 5. 보관과 정리 ─────────────────────────────────────────────────────────
@@ -474,7 +489,11 @@ try {
   }
   let data = null;
   await section("6 /api/summary", async () => {
-    const { response, text } = await apiSummary(worldEnv, NOW);
+    // 화면 답 경로의 정렬을 센다(Codex 재검토 11): 10개 넘는 숫자 배열을 정렬할 때마다 그 값들을 적어 두고, 아래에서 카카오·웹 표본과 견준다.
+    const realSort = Array.prototype.sort, sortLog = [];
+    Array.prototype.sort = function (...args) { if (this.length >= 10 && this.every((v) => typeof v === "number")) sortLog.push(realSort.call([...this], (x, y) => x - y).join(",")); return realSort.apply(this, args); };
+    let answer; try { answer = await apiSummary(worldEnv, NOW); } finally { Array.prototype.sort = realSort; }
+    const { response, text } = answer;
     eq(response.status, 200, "/api/summary 가 답한다");
     const health = await monitor.fetch(new Request("https://monitor.example/health"), worldEnv, {});
     same(["cache-control", "x-content-type-options", "referrer-policy", "x-frame-options", "content-type"].map((name) => response.headers.get(name)), ["cache-control", "x-content-type-options", "referrer-policy", "x-frame-options", "content-type"].map((name) => health.headers.get(name)), "이어 붙인 답도 다른 JSON 답과 같은 머리글(no-store·nosniff·no-referrer·DENY·JSON)이다");
@@ -492,6 +511,15 @@ try {
     const sampled = world.sqlite.prepare("SELECT route,duration_ms,sample_kind FROM telemetry WHERE at >= ? AND sample_kind<>'roundtrip' ORDER BY at DESC LIMIT 1000").all(NOW - DAY);
     const durations = (route) => sampled.filter((e) => e.sample_kind === "random" && e.route === route).map((e) => e.duration_ms);
     same([ap.skill_p95_ms, ap.skill_p50_ms, ap.web_p95_ms, ap.web_p50_ms], [model.percentile(durations("skill")), model.percentile(durations("skill"), 0.5), model.percentile(durations("web")), model.percentile(durations("web"), 0.5)], "p95·가운데값은 경로마다 한 번 정렬한 표본에서 읽어도 따로 정렬한 값과 같다");
+    const nearest = (values, p) => { const v = [...values].sort((x, y) => x - y); return v.length < 30 ? null : v[Math.max(0, Math.ceil(v.length * p) - 1)]; };
+    same([ap.skill_p95_ms, ap.skill_p50_ms, ap.web_p95_ms, ap.web_p50_ms], [nearest(durations("skill"), 0.95), nearest(durations("skill"), 0.5), nearest(durations("web"), 0.95), nearest(durations("web"), 0.5)], "p95·가운데값 = 검사 안에서 따로 정렬해 고른 가장 가까운 순위 값(model 을 거치지 않은 계산)");
+    const sortKey = (list) => realSort.call([...list], (x, y) => x - y).join(",");
+    const skillSorts = sortLog.filter((k) => k === sortKey(durations("skill"))).length, webSorts = sortLog.filter((k) => k === sortKey(durations("web"))).length;
+    ok(durations("skill").length >= 30 && durations("web").length >= 10 && sortKey(durations("skill")) !== sortKey(durations("web")) && skillSorts === 1 && webSorts === 1, `화면 답을 만드는 경로에서 카카오·웹 표본을 각각 한 번만 정렬한다(p95·가운데값을 한 번에 — 카카오 ${skillSorts}번·웹 ${webSorts}번, 표본 ${durations("skill").length}·${durations("web").length}건)`);
+    const sortOf = Array.prototype.sort; let sorts = 0;
+    Array.prototype.sort = function (...args) { sorts += 1; return sortOf.apply(this, args); };
+    let picked; try { picked = model.percentiles(Array.from({ length: 40 }, (_, i) => 40 - i), [0.95, 0.5]); } finally { Array.prototype.sort = sortOf; }
+    ok(sorts === 1 && JSON.stringify(picked) === "[38,20]", `percentiles 는 값 목록을 한 번만 정렬하고(정렬 ${sorts}번) 1~40 의 p95 = 38·가운데값 = 20: ${JSON.stringify(picked)}`);
     ok(ap.skill_p95_ms >= ap.skill_p50_ms && ap.web_p95_ms >= ap.web_p50_ms, `p95 ≥ 가운데값: ${[ap.skill_p95_ms, ap.skill_p50_ms, ap.web_p95_ms, ap.web_p50_ms].join(",")}`);
     const startAt = world.ran.length;
     const alerting = await summary(worldEnv, NOW, { alerting: true });
@@ -512,7 +540,7 @@ try {
     }
     const bigAnswer = await apiSummary(envOf(big, NOW), NOW);
     const bigData = JSON.parse(bigAnswer.text);
-    ok(bigData.hourly.length === model.HOURLY_VIEW_DAYS + 1 && bigAnswer.text.length < 320000, `화면 창은 32일(+오늘) 날짜 줄만 싣고(그 앞 이틀은 뺀다), 모든 칸이 차도 답 크기 320 KB 미만: ${bigData.hourly.length}줄 · ${bigAnswer.text.length} B`);
+    ok(bigData.hourly.length === model.HOURLY_VIEW_DAYS + 1 && bigAnswer.text.length < 340000, `화면 창은 32일(+오늘) 날짜 줄만 싣고(그 앞 이틀은 뺀다), 모든 칸이 차도 답 크기 340 KB 미만: ${bigData.hourly.length}줄 · ${bigAnswer.text.length} B`);
     big.sqlite.close();
   });
 
@@ -676,9 +704,9 @@ try {
     // 접속 검사 성공률에 실제로 부른 /ready 도 넣는다.
     const ready = week((t) => plainHour(100, 0, { yn: 2, yf: t === end ? 2 : 0 }));
     const rk = cardOf(kpiOf(ready), "접속 검사");
-    ok(rk && /^99\.4\s*% 성공$/.test(rk.metric) && rk.delta === "/health 288 / 288 · /ready 46 / 48번 성공", `/health 288번 모두 성공 + /ready 48번 중 2번 실패 → 99.4%: ${JSON.stringify(rk)}`);
+    ok(rk && /^99\.4\s*% 성공$/.test(rk.metric) && rk.delta === "/health 288/288 · /ready 46/48번 성공", `/health 288번 모두 성공 + /ready 48번 중 2번 실패 → 99.4%: ${JSON.stringify(rk)}`);
     const rf = insights(ready).find((item) => item.title.startsWith("접속 검사 실패"));
-    ok(rf && rf.title === "접속 검사 실패 2번" && rf.detail.startsWith("최근 24시간 /health 288 / 288 · /ready 46 / 48번 성공 · 마지막 실패 "), `/ready 실패도 ‘지금 알아야 할 것’ 에 알린다: ${JSON.stringify(rf)}`);
+    ok(rf && rf.title === "접속 검사 실패 2번" && rf.detail.startsWith("최근 24시간 /health 288/288 · /ready 46/48번 성공 · 마지막 실패 "), `/ready 실패도 ‘지금 알아야 할 것’ 에 알린다: ${JSON.stringify(rf)}`);
     // 9번째부터의 경고도 펼쳐 읽을 수 있다.
     const many = Array.from({ length: 10 }, (_, i) => ({ status: "warning", title: `경고 ${i + 1}`, message: `설명 ${i + 1}` }));
     const manyHtml = ui.run("insightsHtml(opsInsights(__d,decodeHourly(__d)))", unitSummary(end, calm, { alerts: many }));
@@ -697,7 +725,7 @@ try {
     same(ui.json("(()=>{const c=Object.values(charts).find(c=>c.key==='acct');return {today:c.series[0].vals.slice(0,5),proj:c.proj&&c.proj.v};})()"), { today: [150, 300, null, 600, null], proj: 3600 }, "오늘 누적 = 시간마다 끝점 누계 그대로(빠진 02시만 비고 03시는 600), 오늘 끝 예상 = 600 + 지난 7일 (23시 − 03시) 가운데값 3,000");
     ui.render(noon, "view='7d'");
     const wk = ui.json("(()=>{const c=Object.values(charts).find(c=>c.key==='acct');return {vals:c.series[0].vals,partial:c.partial,tip:tipRows(c,4).extra};})()");
-    ok(wk.vals[6] === 600 && wk.vals[5] === 3600 && wk.vals[4] === 3000 && wk.partial[4] === true && wk.partial[5] === false && wk.tip.includes("그날 11/19 05:00까지 누계(그 뒤 묶음 없음)"), `하루 합계 = 그날 마지막 끝점 누계(23시까지 있으면 하루 끝, 아니면 그 시각까지라고 적는다): ${JSON.stringify(wk)}`);
+    ok(wk.vals[6] === 600 && wk.vals[5] === 3600 && wk.vals[4] === 3000 && wk.partial[4] === true && wk.partial[5] === false && wk.tip.includes("그날 누계는 11/19 05:00까지(그 뒤 기록 없음)"), `하루 합계 = 그날 마지막 끝점 누계(23시까지 있으면 하루 끝, 아니면 그 시각까지라고 적는다): ${JSON.stringify(wk)}`);
     ui.render(noon, "view='30d'");
     const d1d = ui.json("(()=>{const c=Object.values(charts).find(c=>c.key==='d1');const n=c.slots.length;return {last:c.series[0].vals.slice(n-3),tip:tipRows(c,n-2).extra};})()");
     ui.run("view='24h'");
@@ -713,11 +741,69 @@ try {
     const long = new Map(); for (let t = end - 30 * DAY; t <= end; t += HOUR) long.set(t, plainHour(100));
     const footOf = (records) => { ui.render(screenOf(records), "view='30d'"); const foot = ui.json("Object.values(charts).find(c=>c.key==='lat').foot"); ui.run("view='24h'"); return foot; };
     const feet = [footOf(withKs(long)), footOf(new Map([...withKs(long)].map(([t, r]) => [t, t < end - 10 * DAY ? { ...r, ks: null } : r]))), footOf(withKs(week(() => plainHour(100))))];
-    ok(!feet[0].includes("7일") && feet[1].includes("7일 보관") && !feet[2].includes("7일"), `30일 내내 분포가 있으면 각주 없음 · 묶음은 있는데 분포만 빈 옛 날이 있으면 각주 · 묶음 자체가 없는 옛 날뿐이면 각주 없음: ${JSON.stringify(feet)}`);
+    ok(!feet[0].includes("7일") && feet[1].includes("보관 기간(7일)") && !feet[2].includes("7일"), `30일 내내 분포가 있으면 각주 없음 · 묶음은 있는데 분포만 빈 옛 날이 있으면 각주 · 묶음 자체가 없는 옛 날뿐이면 각주 없음: ${JSON.stringify(feet)}`);
     // 이용 현황: 빠진 날짜는 값 없는 칸으로 채운다(자리·말풍선·지난주 같은 요일이 실제 날짜).
     const daysU = []; for (let d = 1; d <= 20; d += 1) if (d !== 5) daysU.push({ day: `2026-11-${String(d).padStart(2, "0")}`, recorders: d, records: d, kakao_requests: d, new_users: 0 });
     const ud = ui.json("(()=>{usageCharts(__d,__d.data);const c=Object.values(charts).filter(c=>c.key==='u-daily').pop();const at=d=>c.slots.indexOf(Date.parse(d+'T00:00:00.000Z')-9*3600000);return {n:c.slots.length,even:c.slots.every((t,i)=>i===0||t-c.slots[i-1]===86400000),gap:c.series[0].vals[at('2026-11-05')],t12:tipRows(c,at('2026-11-12')),t13:tipRows(c,at('2026-11-13'))};})()", { data_is_current: true, trend: [], data: { month: "2026-11", through_day: 20, daily: daysU } });
     ok(ud.n === 20 && ud.even && ud.gap === null && ud.t12.rows[0].value === "12명" && !ud.t12.extra.some((line) => line.startsWith("지난주 같은 요일")) && ud.t13.extra.includes("지난주 같은 요일 6명"), `빠진 11월 5일도 칸이 있고(20칸·하루 간격), 12일의 지난주 같은 요일(5일)은 값 없음, 13일은 6일 값: ${JSON.stringify({ n: ud.n, even: ud.even, gap: ud.gap, t12: ud.t12.extra, t13: ud.t13.extra })}`);
+    // ── 재검토 고침(Codex 2차) ──
+    const spanOf = (html, title) => (html.match(new RegExp(`<article class="kpi"><h3>${title}<span>([^<]*)</span>`)) || [])[1] ?? null;
+    // (1) 앱 오류율은 앱 경고에만 합친다 — 계정 전체 경고(‘Workers 런타임 오류 증가’)의 등급·설명은 그대로.
+    const both = insights(spike, { alerts: [{ status: "warning", title: "Workers 런타임 오류 증가", message: "계정 전체" }, { status: "warning", title: "앱 Worker 런타임 오류(오늘)", message: "앱" }] });
+    const acctA = both.find((item) => item.title === "Workers 런타임 오류 증가"), appA = both.find((item) => item.title === "앱 Worker 런타임 오류(오늘)");
+    ok(both.length === 2 && acctA && acctA.sev === "warning" && acctA.detail === "계정 전체" && appA && appA.sev === "critical" && appA.detail.startsWith("앱 · 최근 1시간 런타임 오류율 6% — "), `앱 오류율 6% 는 앱 경고를 긴급으로, 계정 전체 경고는 그대로: ${JSON.stringify(both.map((item) => [item.sev, item.title, item.detail]))}`);
+    const acctOnly = insights(spike, { alerts: [{ status: "warning", title: "Workers 런타임 오류 증가", message: "계정 전체" }] });
+    ok(acctOnly.length === 2 && acctOnly.some((item) => item.title === "Workers 런타임 오류 증가" && item.sev === "warning" && item.detail === "계정 전체") && acctOnly.some((item) => item.title === "최근 1시간 런타임 오류율 6%" && item.sev === "critical"), `앱 경고가 없으면 앱 오류율은 따로 한 줄(계정 경고에 합치지 않는다): ${JSON.stringify(acctOnly.map((item) => [item.sev, item.title]))}`);
+    // (4) 늦음은 진행 위치가 아니라 실제 줄로: 진행 위치는 05시인데 줄은 00시까지면(6시간 15분 전) 묶음 판정을 쉬고, 지표는 그 줄까지의 24시간.
+    const behindRows = new Map([...week(() => plainHour(200))].filter(([t]) => t <= end - 5 * HOUR)); behindRows.set(end - 5 * HOUR, plainHour(200, 12, { hf: 2 }));
+    const staleList = insights(behindRows);
+    ok(staleList.some((item) => item.title === "시간별 그래프가 늦습니다" && item.detail.startsWith("마지막으로 자료가 있는 시간: ")) && !staleList.some((item) => /런타임 오류율|접속 검사 실패/.test(item.title)), `진행 위치만 앞서고 줄이 없으면 늦음 — 묶음 기반 판정(오류율·접속 검사)은 쉰다: ${JSON.stringify(staleList.map((item) => item.title))}`);
+    const staleKpi = kpiOf(behindRows);
+    eq(cardOf(staleKpi, "앱 요청")?.delta, "0% · 지난주 같은 24시간 4,800회", "늦은 지표의 지난주 비교도 실제 줄이 있는 마지막 시간까지의 24시간끼리(진행 위치 기준이면 빈 다섯 시간 때문에 ‘자료 부족’)");
+    eq(spanOf(staleKpi, "런타임 오류율"), "11월 20일(금) 10:00까지 24시간", "늦은 지표의 기간 = 실제 줄이 있는 마지막 시간(00시 UTC = 한국 09시)까지의 24시간");
+    ok(cardOf(staleKpi, "런타임 오류율")?.metric === "0.25%", `그 24시간의 오류율(오류 12회 / 요청 4,800회): ${cardOf(staleKpi, "런타임 오류율")?.metric}`);
+    const noRows = insights(new Map());
+    ok(noRows.some((item) => item.title === "시간별 그래프가 늦습니다" && item.detail.startsWith("묶은 자료가 아직 없습니다")), `진행 위치는 있는데 줄이 하나도 없으면 늦음: ${JSON.stringify(noRows.map((item) => [item.title, item.detail]))}`);
+    // (7) 요청 수를 아는 시간이 20시간 미만이라 제공자 오늘 누계로 대신 보이면 기간도 ‘오늘(UTC) 누계’.
+    const fewReq = kpiOf(week((t) => (end - t < 10 * HOUR ? plainHour(100) : { hn: 12, hf: 0, ha: 200, hx: 260 })), { application: { provider_requests: 1234 } });
+    ok(spanOf(fewReq, "앱 요청") === "오늘(UTC) 누계" && /^1,234\s*회$/.test(cardOf(fewReq, "앱 요청")?.metric || "") && spanOf(fewReq, "런타임 오류율") === "최근 24시간", `제공자 값으로 대신 보일 때의 기간: ${spanOf(fewReq, "앱 요청")} · ${cardOf(fewReq, "앱 요청")?.metric}`);
+    // (3) 누계의 실제 끝 시각: 23시 끝점이 45분이면 그날은 진행 중처럼 흐리게·그 시각까지라고 적고, 오늘 끝 예상에서 뺀다(55분 이상·옛 줄은 하루 끝까지).
+    const tail = acRec(day0 + 3 * HOUR);
+    for (let k = 1; k <= 4; k += 1) { const t = day0 - k * DAY + 23 * HOUR; tail.set(t, { ...tail.get(t), ae: 45 }); }
+    { const t = day0 - 5 * DAY + 23 * HOUR; tail.set(t, { ...tail.get(t), ae: 55 }); }
+    const tailScreen = acScreen(day0 + 3 * HOUR, tail, day0 + 4 * HOUR + 20 * MIN);
+    ui.render(tailScreen);
+    const tailProj = ui.json("(()=>{const c=Object.values(charts).find(c=>c.key==='acct');return c.proj?c.proj.v:null;})()");
+    ui.render(tailScreen, "view='7d'");
+    const tw = ui.json("(()=>{const c=Object.values(charts).find(c=>c.key==='acct');return {partial:c.partial,tip:tipRows(c,5).extra,full:tipRows(c,1).extra};})()");
+    ui.run("view='24h'");
+    ok(tailProj === null && JSON.stringify(tw.partial) === "[false,false,true,true,true,true,true]" && tw.tip.includes("그날 누계는 11/20 08:45까지(그 뒤 기록 없음)") && !tw.full.some((line) => line.startsWith("그날 누계는")), `23시 끝점이 45분인 날 넷은 흐린 막대·‘08:45까지’, 55분인 날과 옛 줄은 하루 끝까지, 하루 끝까지 있는 날이 셋뿐이라 오늘 끝 예상 없음: ${JSON.stringify({ tailProj, tw })}`);
+    // (6) D1 읽기 막대가 하나도 없어도 마지막 묶음의 사정(쓰기·집계 수정)을 빈 칸 설명에 적는다.
+    const d1Only = week(() => plainHour(100)); d1Only.set(end, plainHour(100, 0, { d1m: 60, rr: null, rw: 5, df: 1 }));
+    const d1Html = ui.render(screenOf(d1Only));
+    const d1Body = textOf(figureOf(d1Html, "d1")?.body || "");
+    ok(d1Body.includes("읽기 막대로 그릴 값이 없습니다 — 마지막 묶음 ") && d1Body.includes("쓰기 5행 · D1 집계 수정으로 줄어든 칸은 비웠습니다"), `읽기 값이 모두 비어도 집계 수정·쓰기 값을 알린다: ${d1Body}`);
+    // (8) 화면 읽기 요약도 5초 넘는 칸이면 ‘초과’.
+    const slowK7 = ui.render(screenOf(week(() => plainHour(100, 0, { ks: [0, 0, 0, 0, 0, 0, 0, 10] }))), "view='7d'");
+    ui.run("view='24h'");
+    const latLabel = ((figureOf(slowK7, "lat")?.body || "").match(/role="img" aria-label="([^"]*)"/) || [])[1] || "";
+    ok(latLabel.includes("가장 높음 ") && latLabel.includes("5,000 ms 초과 · 마지막 ") && latLabel.endsWith("5,000 ms 초과"), `그래프 요약(aria-label)의 가장 높음·마지막 값도 ‘5,000 ms 초과’: ${latLabel}`);
+    eq(ui.json("summaryOf({title:'응답',fmt:v=>NF.format(v)+' ms',step:DAY,slots:[0,DAY],dayLabel:t=>'날'+(t/DAY+1),series:[{name:'p95',vals:[5000,5000],open:[false,true]}]})"), "응답 · 가장 높음 날2 5,000 ms 초과 · 마지막 날2 5,000 ms 초과", "같은 5,000 이면 열린 칸(5초 넘음)을 더 큰 값으로 고른다");
+    // (9)(10) 하루 백분위를 하나도 그릴 수 없어도 빈 날 설명을 빈 칸에 남기고, 까닭은 둘 다 적는다(표본이 없던 날 / 보관 기간이 지난 날).
+    const thin = new Map(); for (let t = end - 30 * DAY; t <= end; t += HOUR) thin.set(t, plainHour(100, 0, t < end - 10 * DAY ? {} : { ks: [0, 0, 1, 0, 0, 0, 0, 0] }));
+    const thinHtml = ui.render(screenOf(thin), "view='30d'");
+    ui.run("view='24h'");
+    const thinBody = textOf(figureOf(thinHtml, "lat")?.body || "");
+    ok(thinBody.includes("하루 30건 넘는 무작위 표본이 아직 없습니다. 빈 날: 그날 요청 표본이 없었거나, 표본 보관 기간(7일)이 지난 뒤에 묶어 채울 수 없었던 날입니다."), `그릴 값이 없어도 빈 날 설명이 실제 화면에 남는다: ${thinBody.slice(0, 160)}`);
+    // (5) 이용 현황의 마지막 날 = 집계 기준일(through_day): 19·20일 줄이 빠져도 그래프는 20일까지, 최근 7일 평균은 빈 날이 끼면 적지 않는다.
+    const useDays = (n) => Array.from({ length: n }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, recorders: i + 1, records: i + 1, kakao_requests: i + 1, new_users: 0 }));
+    const usageOf = (daily, through) => ({ data_is_current: true, trend: [], data: { month: "2026-11", through_day: through, daily } });
+    const uc = (u) => ui.json("(()=>{usageCharts(__d,__d.data);const c=Object.values(charts).filter(c=>c.key==='u-daily').pop();return {n:c.slots.length,last:c.slots[c.slots.length-1],tail:c.series[0].vals.slice(-3)};})()", u);
+    const cut20 = uc(usageOf(useDays(18), 20)), bad31 = uc(usageOf(useDays(18), 31));
+    const insFull = ui.run("usageInsights(__d,__d.data)", usageOf(useDays(20), 20)), insCut = ui.run("usageInsights(__d,__d.data)", usageOf(useDays(18), 20));
+    ok(cut20.n === 20 && cut20.last === Date.parse("2026-11-20T00:00:00.000Z") - 9 * HOUR && JSON.stringify(cut20.tail) === "[18,null,null]" && bad31.n === 18 && insFull.includes("최근 7일 하루 평균") && !insCut.includes("최근 7일 하루 평균"), `19·20일이 빠져도 20일까지 그리고(빈 칸), 11월 31일 같은 없는 날은 줄로 끝내며, 빈 날이 끼면 최근 7일 평균을 적지 않는다: ${JSON.stringify({ cut20, bad31: bad31.n, full: insFull.includes("최근 7일"), cut: insCut.includes("최근 7일") })}`);
+    same(ui.json("[uDays({month:'2026-12',through_day:28,daily:[{day:'2026-11-01'}]}).length,uDays({month:'2026-11',through_day:20,daily:[{day:'2026-11-18'}]}).map(r=>r.day+(r.missing?'-':''))]"), [0, ["2026-11-18", "2026-11-19-", "2026-11-20-"]], "기준일이 줄보다 30일 넘게 뒤면 그릴 날이 없고(빈 칸 하나를 만들지 않는다), 가까우면 그날까지 빈 칸");
+    ok(ui.json("(()=>{const H=new Map([[0,{d1m:60}]]);return d1Empty(H,[0])==='읽기 막대로 그릴 값이 없습니다 — 마지막 묶음 '+kSlot(0)&&d1Empty(new Map(),[0])==='';})()") === true, "마지막 묶음에 따로 적을 사정이 없으면 설명 끝에 쌍점을 달지 않고, 묶음이 하나도 없으면 기본 빈 칸 문구");
   });
 
   // ── 8. 묶음 계산의 CPU ─────────────────────────────────────────────────────

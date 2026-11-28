@@ -509,8 +509,8 @@ async function hourlyBlock(env,from,to,now) {
   for(let h=from;h<=to;h+=HOUR) {
     const app=counterHour(cfRows,h,["rq","er","sr","cpu","cl","rl","arq","aer","acl"]);
     const store=counterHour(d1Rows,h,["rr","rw"]), ds=lastD1(h);
-    // df = D1 집계 수정 표시(fx 는 Cloudflare 몫), ac·rc·wc = 끝점의 하루 누계 그대로(계정 요청·D1 읽기·쓰기 — 화면의 오늘 누적·하루 합계).
-    const row=hourlyRow([app,store?{d1m:store.m,rr:store.rr,rw:store.rw,df:store.fx}:null,ds===null?null:{ds},counterEnd(cfRows,h,{ac:"arq"}),counterEnd(d1Rows,h,{rc:"rr",wc:"rw"}),databaseHour(dbRows,h),uptimeHour(upRows,h),telemetryAggregateHour(tel.results||[],h)]);
+    // df = D1 집계 수정 표시(fx 는 Cloudflare 몫), ac·rc·wc = 끝점의 하루 누계 그대로(계정 요청·D1 읽기·쓰기 — 화면의 오늘 누적·하루 합계), ae·re = 그 끝점의 분.
+    const row=hourlyRow([app,store?{d1m:store.m,rr:store.rr,rw:store.rw,df:store.fx}:null,ds===null?null:{ds},counterEnd(cfRows,h,{ac:"arq"},"ae"),counterEnd(d1Rows,h,{rc:"rr",wc:"rw"},"re"),databaseHour(dbRows,h),uptimeHour(upRows,h),telemetryAggregateHour(tel.results||[],h)]);
     if(row) out.push({h,row});
   }
   return out;
@@ -528,6 +528,10 @@ export async function rollupHourly(env,now=new Date(),{force=false}={}) {
     const read=typeof row?.value==="string"?row.value:null;
     let cursor=null; try { cursor=read?JSON.parse(read):null; } catch(_) { cursor=null; }
     let newest=Date.parse(cursor?.newest||""), oldest=Date.parse(cursor?.oldest||"");
+    // 예약 실행의 now 는 예정 시각이다. 늦게 시작한 앞 회차가 뒤 회차(예정 시각이 더 늦음 — 6시간 안)가 이미 쓴 진행 위치를 읽으면 newest 가 이 회차의 last 보다 늦다.
+    // 그때는 손상으로 보고 처음부터 다시 잡지 않고 이 회차를 건너뛴다(앞으로 나간 위치·거꾸로 메운 위치를 되돌리지 않는다 — 2.0.0 재검토 고침).
+    const wrote=Date.parse(cursor?.at||"");
+    if(Number.isFinite(newest)&&newest>last&&Number.isFinite(wrote)&&wrote>t&&wrote-t<=6*HOUR) return {status:"behind"};
     if(!Number.isFinite(newest)||!Number.isFinite(oldest)||newest>last||oldest>newest+HOUR||newest%HOUR||oldest%HOUR) { newest=last-HOUR; oldest=last; }
     if(newest<floor-HOUR) newest=floor-HOUR;
     const forward=[], backward=[];

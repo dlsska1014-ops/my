@@ -325,6 +325,9 @@ export const HOURLY_FIELDS = Object.freeze([
   // 2.0.0 검토 고침(Codex): df = D1 집계 수정으로 비운 칸이 있음(fx 는 Cloudflare 몫), ac·rc·wc = 그 시간 끝점에서 제공자가 준 UTC 하루 누계
   // (계정 요청·D1 읽기 행·D1 쓰기 행) 그대로 — 화면의 '오늘 누적'·하루 합계는 증가량을 더하지 않고 이 값을 쓴다(끝점 사이 빈 구간의 요청을 잃지 않는다).
   "df", "ac", "rc", "wc",
+  // 2.0.0 재검토 고침: ae·re = 그 누계(ac / rc·wc)를 읽은 끝점이 시간 시작에서 몇 분 뒤인지(45~60, UTC 23시는 많아야 55).
+  // 마지막 15분 수집이 빠진 날을 화면이 ‘하루 끝까지’ 로 읽지 않게 한다(그날 누계가 실제로 몇 시까지인지 적는다).
+  "ae", "re",
 ]);
 // 무작위 요청 표본의 응답 시간 구간(ms): ≤300 · ≤600 · ≤1000 · ≤1500 · ≤2000 · ≤3500 · ≤5000 · 5000 초과(8칸). 3.5초 = 관제 주의선, 5초 = 카카오 제한.
 export const LATENCY_EDGES = Object.freeze([300, 600, 1000, 1500, 2000, 3500, 5000]);
@@ -366,13 +369,14 @@ export function counterHour(rows, h, keys) {
 // 누계의 그 시간 끝 값: counterHour 와 같은 끝 끝점([h+45분, h+60분] 안의 가장 늦은 같은 UTC 날짜 표본)에서 제공자가 준 하루 누계 그대로.
 // names = {내보낼 칸: 읽을 칸}. 시작 끝점에 기대지 않으므로 앞 시간의 끝점이 빠져도(수집 한 번 실패) 하루 누계가 끊기지 않는다.
 // 집계 수정으로 줄어든 끝점도 그대로 둔다 — 증가량과 달리 누계는 제공자가 고친 지금 값이 가장 맞다.
-export function counterEnd(rows, h, names) {
+export function counterEnd(rows, h, names, atKey) {
   const day = h - (h % DAY);
   let end = null;
   for (const row of rows) if (row && row.day === day && Number.isFinite(row.t) && row.v && row.t >= h + 45 * MINUTE && row.t <= h + HOUR && (!end || row.t > end.t)) end = row;
   if (!end) return null;
   const out = {};
   for (const [key, from] of Object.entries(names)) out[key] = end.v[from] === null || end.v[from] === undefined ? null : end.v[from];
+  if (atKey) out[atKey] = Math.round((end.t - h) / MINUTE);
   return out;
 }
 
