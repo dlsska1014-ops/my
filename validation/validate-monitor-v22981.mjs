@@ -199,8 +199,8 @@ globalThis.fetch = worldFetch;
 try {
   // ── 0. 관제 판 ─────────────────────────────────────────────────────────────
   await section("0 관제 판", async () => {
-    eq(model.MONITOR_VERSION, "1.8.0", "관제 판은 1.8.0 이다(1.7.0 → 1.8.0, V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량, 1.3.0 은 V79:T-43 앱 표본 왕복 확인)");
-    eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "1.8.0", "/health 가 1.8.0 을 알린다");
+    eq(model.MONITOR_VERSION, "2.0.0", "관제 판은 2.0.0 이다(1.8.0 → 2.0.0, 2026-11-28 종합 관제 2.0 시간별 묶음·추세 그래프. 1.8.0 은 V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량, 1.3.0 은 V79:T-43 앱 표본 왕복 확인)");
+    eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "2.0.0", "/health 가 2.0.0 을 알린다");
   });
 
   // ── 1. 관제 모델: 왕복 확인 표본의 종류와 기록 ─────────────────────────────────
@@ -341,7 +341,7 @@ try {
     ok(calls.accountbook === 2 && calls.telemetry === 2 && telemetryRows(fx.sqlite).length === 0 && roundtripOf(fx.sqlite)?.last_ok_at === iso(t0 + 5 * MIN), "다음 수집도 DB 수집 요청 한 번·확인 표본 한 번이고 표에 남는 행이 없다");
     const names = fx.sqlite.prepare("SELECT name FROM collector_state ORDER BY name").all().map((row) => row.name);
     ok(names.every((name) => ["alerts", "cloudflare", "d1", "database", "supabase_plan", "token", "uptime"].includes(name)), `수집 상태 표에 새 행이 없다(1.2.1 로 되돌려도 모르는 수집기가 '확인 불가'로 남지 않는다): ${names.join(",")}`);
-    ok(fx.sqlite.prepare("SELECT key FROM settings WHERE key NOT LIKE 'alert:%' AND key NOT LIKE 'ticket:%'").all().map((row) => row.key).sort().join(",") === "roundtrip,usage", "왕복 확인 기록은 settings 의 'roundtrip' 한 행뿐이고 그 밖에는 1.4.0 이용 현황 수집 상태 'usage' 한 행뿐이다(1.2.1 은 두 행을, 1.3.0 은 'usage' 를 읽지 않는다)");
+    ok(fx.sqlite.prepare("SELECT key FROM settings WHERE key NOT LIKE 'alert:%' AND key NOT LIKE 'ticket:%'").all().map((row) => row.key).sort().filter((key) => key !== "hourly").join(",") === "roundtrip,usage", "왕복 확인 기록은 settings 의 'roundtrip' 한 행뿐이고 그 밖에는 1.4.0 이용 현황 수집 상태 'usage' 한 행뿐이다(1.2.1 은 두 행을, 1.3.0 은 'usage' 를 읽지 않는다. 2.0.0 은 시간별 묶음 진행 위치 'hourly' 한 행을 더 둔다)");
   });
 
   // ── 6. 새 관제 + 옛 앱: 확인 불가로 보이고 경고는 없다 ──────────────────────────────

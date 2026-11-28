@@ -84,8 +84,8 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = monitorFetch;
 try {
   // ── 0. 관제 판 ───────────────────────────────────────────────────────────────
-  eq(MONITOR_VERSION, "1.8.0", "관제 판은 1.8.0 이다(1.7.0 → 1.8.0, V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량)");
-  eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "1.8.0", "/health 가 1.8.0 을 알린다");
+  eq(MONITOR_VERSION, "2.0.0", "관제 판은 2.0.0 이다(1.8.0 → 2.0.0, 2026-11-28 종합 관제 2.0 시간별 묶음·추세 그래프. 1.8.0 은 V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량)");
+  eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "2.0.0", "/health 가 2.0.0 을 알린다");
 
   // ── 1. G-3 긴급 경고 깜빡임: /ready 가 5분마다 실패·정상 ────────────────────────
   {
@@ -202,7 +202,7 @@ try {
 
   // ── 5. G-6 알림 판정 범위와 화면 범위의 결과가 같다 ───────────────────────────────
   const scopeView = (result) => JSON.stringify({ status: result.status, alerts: result.alerts, unknown: result.unknown, notes: result.notes, quotas: result.quotas.map((q) => [q.key, q.status, q.value, q.days_to_limit ?? null]), database: result.database,
-    application: { ...result.application, recent: undefined, web_p95_ms: undefined }, plans: result.plans, token: result.token });
+    application: { ...result.application, recent: undefined, web_p95_ms: undefined, web_random_samples: undefined, failure_count: undefined, skill_p50_ms: undefined, web_p50_ms: undefined, points: undefined } /* 2.0.0 화면 전용 칸은 알림 범위에 없다 */, plans: result.plans, token: result.token });
   for (const [label, seed, titles] of [
     ["7일 성장·느린 카카오·실패 표본", { slowSkill: true, failures: 3 }, ["DB 논리 용량", "카카오 응답 지연", "최근 처리 실패 기록"]],
     ["성장 없음·정상 표본", { bytes: () => 30 * 1024 ** 2 }, []],
