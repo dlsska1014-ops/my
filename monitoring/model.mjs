@@ -102,9 +102,13 @@ export function percentileIndex(count, p = 0.95) {
 }
 
 export function percentile(values, p = 0.95) {
+  return percentiles(values, [p])[0];
+}
+
+// 같은 표본의 백분위 여럿(정렬은 한 번 — 2.0.0 화면 답은 p95 와 가운데값을 함께 낸다).
+export function percentiles(values, ps) {
   const numbers = values.map(numberOrNull).filter(v => v !== null).sort((a,b)=>a-b);
-  const index = percentileIndex(numbers.length, p);
-  return index === null ? null : numbers[index];
+  return ps.map(p => { const index = percentileIndex(numbers.length, p); return index === null ? null : numbers[index]; });
 }
 
 export function sanitizeTelemetry(input, now = Date.now()) {
@@ -318,6 +322,9 @@ export const HOURLY_FIELDS = Object.freeze([
   "d1m", "rr", "rw", "ds",
   "hn", "hf", "ha", "hx", "yn", "yf",
   "ks", "ws", "kf", "wf", "ti", "tn",
+  // 2.0.0 검토 고침(Codex): df = D1 집계 수정으로 비운 칸이 있음(fx 는 Cloudflare 몫), ac·rc·wc = 그 시간 끝점에서 제공자가 준 UTC 하루 누계
+  // (계정 요청·D1 읽기 행·D1 쓰기 행) 그대로 — 화면의 '오늘 누적'·하루 합계는 증가량을 더하지 않고 이 값을 쓴다(끝점 사이 빈 구간의 요청을 잃지 않는다).
+  "df", "ac", "rc", "wc",
 ]);
 // 무작위 요청 표본의 응답 시간 구간(ms): ≤300 · ≤600 · ≤1000 · ≤1500 · ≤2000 · ≤3500 · ≤5000 · 5000 초과(8칸). 3.5초 = 관제 주의선, 5초 = 카카오 제한.
 export const LATENCY_EDGES = Object.freeze([300, 600, 1000, 1500, 2000, 3500, 5000]);
@@ -332,7 +339,8 @@ const round1 = value => value === null || value === undefined ? null : Math.roun
 // 시작 끝점: h 가 UTC 0시이면 0(누계가 그때 시작), 아니면 [h, h+15분] 안의 가장 이른 끝점. 끝 끝점: [h+45분, h+60분] 안의 가장 늦은 끝점(같은 UTC 날짜 누계).
 // m = 두 끝점 사이 분. UTC 23시는 끝 끝점이 23:55(0시 수집 — 5분 늦게 반영)라 m = 55 다.
 // 집계 수정(적응 표본으로 누계가 줄어듦): 차이가 음수이거나, 두 끝점 중 하나가 바로 앞 표본보다 작으면 그 칸을 비우고 fx = 1 —
-// 줄어든 끝점을 0 으로 고쳐 쓰면 다음 시간이 부풀어 실제 증가처럼 보인다(앞 시간의 끝 = 다음 시간의 시작). rows 에는 시작 끝점 바로 앞 표본도 있어야 한다.
+// 줄어든 끝점을 0 으로 고쳐 쓰면 다음 시간이 부풀어 실제 증가처럼 보인다(앞 시간의 끝 = 다음 시간의 시작). rows 에는 시작 끝점 바로 앞 표본도 있어야 한다
+// (묶음의 첫 시간이면 묶음 범위 앞의 마지막 표본 — worker.mjs HOURLY_CF·HOURLY_D1 이 한 행 더 읽는다).
 export function counterHour(rows, h, keys) {
   const day = h - (h % DAY);
   const same = rows.filter(row => row && row.day === day && Number.isFinite(row.t) && row.v).sort((a, b) => a.t - b.t);
@@ -352,6 +360,19 @@ export function counterHour(rows, h, keys) {
     if (b < a || dropped(start, key) || dropped(end, key)) { out[key] = null; out.fx = 1; continue; }
     out[key] = b - a;
   }
+  return out;
+}
+
+// 누계의 그 시간 끝 값: counterHour 와 같은 끝 끝점([h+45분, h+60분] 안의 가장 늦은 같은 UTC 날짜 표본)에서 제공자가 준 하루 누계 그대로.
+// names = {내보낼 칸: 읽을 칸}. 시작 끝점에 기대지 않으므로 앞 시간의 끝점이 빠져도(수집 한 번 실패) 하루 누계가 끊기지 않는다.
+// 집계 수정으로 줄어든 끝점도 그대로 둔다 — 증가량과 달리 누계는 제공자가 고친 지금 값이 가장 맞다.
+export function counterEnd(rows, h, names) {
+  const day = h - (h % DAY);
+  let end = null;
+  for (const row of rows) if (row && row.day === day && Number.isFinite(row.t) && row.v && row.t >= h + 45 * MINUTE && row.t <= h + HOUR && (!end || row.t > end.t)) end = row;
+  if (!end) return null;
+  const out = {};
+  for (const [key, from] of Object.entries(names)) out[key] = end.v[from] === null || end.v[from] === undefined ? null : end.v[from];
   return out;
 }
 
@@ -424,9 +445,9 @@ export const failedSample = (e, stuckBefore) => e.outcome === "error" || e.statu
 export function latencyBucket(ms) { let i = 0; while (i < LATENCY_EDGES.length && ms > LATENCY_EDGES[i]) i += 1; return i; }
 
 // 요청 표본(왕복 확인 제외) → 그 시간 [h, h+60분)의 묶음. 응답 시간 분포(ks·ws)에는 무작위 표본만 넣는다(오류·지연 표본은 치우쳐 있다).
-// kf·wf = 실패 표본 수(카카오·웹), ti = 오류·지연 표본(실패 포함) 수, tn = 표본 행 수.
+// kf·wf = 실패 표본 수(카카오·웹), ti = 오류·지연 표본(실패 포함) 수, tn = 표본 행 수. 왕복 확인 표본(roundtrip)은 SQL(HOURLY_TEL)처럼 여기서도 뺀다.
 export function telemetryHour(rows, h, stuckBefore) {
-  const list = rows.filter(row => Number.isFinite(row?.at) && row.at >= h && row.at < h + HOUR);
+  const list = rows.filter(row => Number.isFinite(row?.at) && row.at >= h && row.at < h + HOUR && row.sample_kind !== "roundtrip");
   if (!list.length) return null;
   const histogram = route => {
     const counts = new Array(LATENCY_EDGES.length + 1).fill(0);

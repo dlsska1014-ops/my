@@ -1,4 +1,4 @@
-import { MONITOR_VERSION, PRICING_VERIFIED_AT, DAY, numberOrNull, quotaStatus, monthlyForecast, growthDaysToLimit, freshState, cpuPercent, percentile, percentileIndex, sanitizeTelemetry, ROUNDTRIP_ALERT_FAILURES, roundtripRecord, roundtripView, USAGE_KEEP_MONTHS, kstMonth, monthShift, usageDue, sanitizeUsage, usageView, HOUR, HOURLY_FIELDS, LATENCY_EDGES, HOURLY_KEEP_DAYS, HOURLY_VIEW_DAYS, HOURLY_BACKFILL_DAYS, HOURLY_PER_RUN, counterHour, cloudflareCounterRows, d1CounterRows, databaseHour, uptimeHour, telemetryAggregateHour, hourlyRow, failedSample } from "./model.mjs";
+import { MONITOR_VERSION, PRICING_VERIFIED_AT, DAY, numberOrNull, quotaStatus, monthlyForecast, growthDaysToLimit, freshState, cpuPercent, percentiles, percentileIndex, sanitizeTelemetry, ROUNDTRIP_ALERT_FAILURES, roundtripRecord, roundtripView, USAGE_KEEP_MONTHS, kstMonth, monthShift, usageDue, sanitizeUsage, usageView, HOUR, HOURLY_FIELDS, LATENCY_EDGES, HOURLY_KEEP_DAYS, HOURLY_VIEW_DAYS, HOURLY_BACKFILL_DAYS, HOURLY_PER_RUN, counterHour, counterEnd, cloudflareCounterRows, d1CounterRows, databaseHour, uptimeHour, telemetryAggregateHour, hourlyRow, failedSample } from "./model.mjs";
 import { dashboardHtml } from "./dashboard.mjs";
 
 const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY" };
@@ -440,10 +440,12 @@ async function dashboardTelemetry(env,now,stuckBefore) {
   const skillRandom=random.filter(e=>e.route==="skill");
   const web=random.filter(e=>e.route==="web");
   const incidents=events.filter(e=>e.sample_kind==="incident"||failedSample(e,stuckBefore));
+  // p95 와 가운데값은 경로마다 한 번 정렬한 표본에서 함께 읽는다(2.0.0 검토 고침 — 화면 답마다 같은 1,000건을 두 번 정렬하지 않는다).
+  const [skill_p95,skill_p50]=percentiles(skillRandom.map(e=>e.duration_ms),[0.95,0.5]), [web_p95,web_p50]=percentiles(web.map(e=>e.duration_ms),[0.95,0.5]);
   return {count:events.length,last_observed:events.length?Math.max(...events.map(e=>e.at)):null,random:random.length,skill_random:skillRandom.length,web_random:web.length,
-    skill_p95:percentile(skillRandom.map(e=>e.duration_ms)),web_p95:percentile(web.map(e=>e.duration_ms)),incidents:incidents.length,failures:incidents.filter(e=>failedSample(e,stuckBefore)).length,recent:events.slice(0,30),
+    skill_p95,web_p95,incidents:incidents.length,failures:incidents.filter(e=>failedSample(e,stuckBefore)).length,recent:events.slice(0,30),
     // 2.0.0: 화면의 응답 시간 점 그래프(최근 24시간). [시각, 경로 종류, 응답 ms, HTTP, 결과, r=무작위·i=오류·지연 표본, 실패 1·0] — 사람·가계부·문장 없음.
-    skill_p50:percentile(skillRandom.map(e=>e.duration_ms),0.5),web_p50:percentile(web.map(e=>e.duration_ms),0.5),
+    skill_p50,web_p50,
     points:events.slice(0,600).map(e=>[e.at,e.route,e.duration_ms,e.status,e.outcome,e.sample_kind==="random"?"r":"i",failedSample(e,stuckBefore)?1:0])};
 }
 const ALERT_EVENTS="WITH e AS (SELECT route,status,duration_ms,db_failures,outcome,sample_kind,at FROM telemetry WHERE at >= ?1 AND sample_kind<>'roundtrip' ORDER BY at DESC LIMIT 1000)";
@@ -474,14 +476,20 @@ async function usageSummary(env,now,row) {
 // 5분 표본에서 끝난 UTC 한 시간의 값을 묶어 날짜 줄(samples 'hourly', bucket = UTC 날짜)의 "hHH" 칸에 넣는다(model.mjs HOURLY_FIELDS 차례).
 // 화면이 열릴 때마다 7·30일치 5분 표본(수천~수만 행)을 읽어 집계하지 않으려는 것이다 — 화면은 날짜 줄 32행 안팎만 읽는다.
 // 읽기는 D1 이 꺼낸 숫자 칸만 받는다(payload 전체를 Worker 에서 JSON.parse 하지 않는다). 시간당 읽는 행: Cloudflare·DB·D1·접속 검사 각 13행 안팎 + 그 시간 요청 표본.
-const HOURLY_CF="SELECT json_extract(payload,'$.period_start') AS ps,json_extract(payload,'$.period_end') AS pe,json_extract(payload,'$.app.observed') AS ao,json_extract(payload,'$.app.requests') AS rq,json_extract(payload,'$.app.errors') AS er,json_extract(payload,'$.app.subrequests') AS sr,json_extract(payload,'$.app.cpu_ms') AS cpu,json_extract(payload,'$.app.cpu_limit_errors') AS cl,json_extract(payload,'$.app.resource_limit_errors') AS rl,json_extract(payload,'$.today.observed') AS tob,json_extract(payload,'$.today.requests') AS arq,json_extract(payload,'$.today.errors') AS aer,json_extract(payload,'$.today.cpu_limit_errors') AS acl FROM samples WHERE source='cloudflare' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) ORDER BY bucket";
+// 누계(Cloudflare·D1)는 묶음 범위 앞의 마지막 표본 한 행도 읽는다(UNION ALL 뒤 묶음) — 묶음 첫 시간의 시작 끝점이 바로 앞 표본보다 줄었는지(집계 수정)를
+// 범위 가운데 시간과 똑같이 본다(2.0.0 검토 고침: 범위 밖이라 줄어든 시작점을 놓치면 그 시간 증가량이 부풀었다). 다른 UTC 날짜의 행이면 counterHour 가 버린다.
+const CF_COLUMNS="json_extract(payload,'$.period_start') AS ps,json_extract(payload,'$.period_end') AS pe,json_extract(payload,'$.app.observed') AS ao,json_extract(payload,'$.app.requests') AS rq,json_extract(payload,'$.app.errors') AS er,json_extract(payload,'$.app.subrequests') AS sr,json_extract(payload,'$.app.cpu_ms') AS cpu,json_extract(payload,'$.app.cpu_limit_errors') AS cl,json_extract(payload,'$.app.resource_limit_errors') AS rl,json_extract(payload,'$.today.observed') AS tob,json_extract(payload,'$.today.requests') AS arq,json_extract(payload,'$.today.errors') AS aer,json_extract(payload,'$.today.cpu_limit_errors') AS acl";
+const HOURLY_CF=`SELECT ${CF_COLUMNS} FROM samples WHERE source='cloudflare' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) UNION ALL SELECT ${CF_COLUMNS} FROM (SELECT payload FROM samples WHERE source='cloudflare' AND bucket < ?1 AND json_valid(payload) ORDER BY bucket DESC LIMIT 1)`;
 const HOURLY_DB="SELECT bucket,json_extract(payload,'$.database_bytes') AS b,json_extract(payload,'$.connections') AS c,json_extract(payload,'$.max_connections') AS mc,json_extract(payload,'$.memory_available_bytes') AS ma,json_extract(payload,'$.memory_total_bytes') AS mt,json_extract(payload,'$.cpu_counter.total') AS ct,json_extract(payload,'$.cpu_counter.idle') AS ci FROM samples WHERE source='database' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) ORDER BY bucket";
-const HOURLY_D1="SELECT bucket,json_extract(payload,'$.day') AS day,json_extract(payload,'$.rows_read') AS rr,json_extract(payload,'$.rows_written') AS rw,json_extract(payload,'$.storage_bytes') AS ds FROM samples WHERE source='d1' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) ORDER BY bucket";
+const D1_COLUMNS="bucket,json_extract(payload,'$.day') AS day,json_extract(payload,'$.rows_read') AS rr,json_extract(payload,'$.rows_written') AS rw,json_extract(payload,'$.storage_bytes') AS ds";
+const HOURLY_D1=`SELECT ${D1_COLUMNS} FROM samples WHERE source='d1' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) UNION ALL SELECT ${D1_COLUMNS} FROM (SELECT bucket,payload FROM samples WHERE source='d1' AND bucket < ?1 AND json_valid(payload) ORDER BY bucket DESC LIMIT 1) ORDER BY bucket`;
 const HOURLY_UP="SELECT s.bucket AS bucket,json_extract(c.value,'$.path') AS p,json_extract(c.value,'$.ok') AS ok,json_extract(c.value,'$.duration_ms') AS ms,json_extract(c.value,'$.reused') AS ru FROM (SELECT bucket,payload FROM samples WHERE source='uptime' AND bucket >= ?1 AND bucket < ?2 AND json_valid(payload)) s, json_each(s.payload,'$.checks') c";
 // 요청 표본은 D1 이 시간·경로마다 센다(무작위 표본의 응답 시간 구간 b0~b7, 실패 f, 오류·지연 표본 i, 행 n). 실패 판정은 model.mjs failedSample 과 같은 규칙(?3 = 10분 전).
 const TEL_FAILED="(outcome='error' OR status>=500 OR db_failures>0 OR (outcome='deferred' AND at<?3))";
 const HOURLY_TEL=`SELECT at-(at%3600000) AS h,route,${[...LATENCY_EDGES.map((edge,i)=>`SUM(sample_kind='random' AND duration_ms IS NOT NULL${i?` AND duration_ms>${LATENCY_EDGES[i-1]}`:""} AND duration_ms<=${edge}) AS b${i}`),`SUM(sample_kind='random' AND duration_ms>${LATENCY_EDGES[LATENCY_EDGES.length-1]}) AS b${LATENCY_EDGES.length}`].join(",")},SUM(${TEL_FAILED}) AS f,SUM(sample_kind='incident' OR ${TEL_FAILED}) AS i,COUNT(*) AS n FROM telemetry WHERE at >= ?1 AND at < ?2 AND sample_kind<>'roundtrip' GROUP BY 1,2`;
-const HOURLY_WRITE="INSERT INTO samples(source,bucket,collected_at,payload) VALUES('hourly',?1,?2,json_object(?3,json(?4))) ON CONFLICT(source,bucket) DO UPDATE SET collected_at=excluded.collected_at,payload=json_set(CASE WHEN json_valid(samples.payload) THEN samples.payload ELSE '{}' END,'$.'||?3,json(?4))";
+// 이미 쓴 시간은 그대로 둔다(json_insert — 2.0.0 검토 고침). 진행 위치가 깨져 처음부터 다시 메워도, 원본 보관(요청 표본 7일)이 지난 시간의 응답 시간 분포·실패 수를
+// 빈 값으로 덮지 않는다. 같은 날짜 줄의 다른 시간 칸은 지우지 않고 합친다.
+const HOURLY_WRITE="INSERT INTO samples(source,bucket,collected_at,payload) VALUES('hourly',?1,?2,json_object(?3,json(?4))) ON CONFLICT(source,bucket) DO UPDATE SET collected_at=excluded.collected_at,payload=json_insert(CASE WHEN json_valid(samples.payload) THEN samples.payload ELSE '{}' END,'$.'||?3,json(?4))";
 const hourKey=h=>`h${new Date(h).toISOString().slice(11,13)}`;
 async function hourlyBlock(env,from,to,now) {
   const iso=t=>new Date(t).toISOString();
@@ -496,12 +504,13 @@ async function hourlyBlock(env,from,to,now) {
   const seen=new Map(), stamp=rows=>{ for(const row of rows) { let t=seen.get(row.bucket); if(t===undefined) { t=Date.parse(row.bucket||""); seen.set(row.bucket,t); } row.t=t; } return rows; };
   const dbRows=stamp(db.results||[]), upRows=stamp(up.results||[]), d1Raw=stamp(d1.results||[]);
   const cfRows=cloudflareCounterRows(cf.results||[]), d1Rows=d1CounterRows(d1Raw);
-  const lastD1=t=>{ let value=null; for(const row of d1Raw) { if(row.t>=t&&row.t<t+HOUR&&numberOrNull(row.ds)!==null) value=Number(row.ds); } return value; };
+  const lastD1=t=>{ let value=null,seenAt=-Infinity; for(const row of d1Raw) { if(row.t>=t&&row.t<t+HOUR&&row.t>seenAt&&numberOrNull(row.ds)!==null) { value=Number(row.ds); seenAt=row.t; } } return value; };
   const out=[];
   for(let h=from;h<=to;h+=HOUR) {
     const app=counterHour(cfRows,h,["rq","er","sr","cpu","cl","rl","arq","aer","acl"]);
     const store=counterHour(d1Rows,h,["rr","rw"]), ds=lastD1(h);
-    const row=hourlyRow([app,store?{d1m:store.m,rr:store.rr,rw:store.rw}:null,ds===null?null:{ds},databaseHour(dbRows,h),uptimeHour(upRows,h),telemetryAggregateHour(tel.results||[],h)]);
+    // df = D1 집계 수정 표시(fx 는 Cloudflare 몫), ac·rc·wc = 끝점의 하루 누계 그대로(계정 요청·D1 읽기·쓰기 — 화면의 오늘 누적·하루 합계).
+    const row=hourlyRow([app,store?{d1m:store.m,rr:store.rr,rw:store.rw,df:store.fx}:null,ds===null?null:{ds},counterEnd(cfRows,h,{ac:"arq"}),counterEnd(d1Rows,h,{rc:"rr",wc:"rw"}),databaseHour(dbRows,h),uptimeHour(upRows,h),telemetryAggregateHour(tel.results||[],h)]);
     if(row) out.push({h,row});
   }
   return out;
@@ -516,7 +525,8 @@ export async function rollupHourly(env,now=new Date(),{force=false}={}) {
     const last=Math.floor(t/HOUR)*HOUR-HOUR;
     const floor=Math.floor((t-HOURLY_BACKFILL_DAYS*DAY)/HOUR)*HOUR;
     const row=await env.MONITOR_DB.prepare("SELECT value FROM settings WHERE key='hourly'").first();
-    let cursor=null; try { cursor=row?.value?JSON.parse(row.value):null; } catch(_) { cursor=null; }
+    const read=typeof row?.value==="string"?row.value:null;
+    let cursor=null; try { cursor=read?JSON.parse(read):null; } catch(_) { cursor=null; }
     let newest=Date.parse(cursor?.newest||""), oldest=Date.parse(cursor?.oldest||"");
     if(!Number.isFinite(newest)||!Number.isFinite(oldest)||newest>last||oldest>newest+HOUR||newest%HOUR||oldest%HOUR) { newest=last-HOUR; oldest=last; }
     if(newest<floor-HOUR) newest=floor-HOUR;
@@ -529,11 +539,14 @@ export async function rollupHourly(env,now=new Date(),{force=false}={}) {
     if(backward.length) blocks.push(...await hourlyBlock(env,backward[backward.length-1],backward[0],t));
     const at=now.toISOString();
     const next={newest:new Date(forward.length?forward[forward.length-1]:newest).toISOString(),oldest:new Date(backward.length?backward[backward.length-1]:Math.min(oldest,forward.length?forward[0]:oldest)).toISOString(),at,written:blocks.length};
-    await env.MONITOR_DB.batch([
+    // 진행 위치는 읽은 값이 그대로일 때만 바꾼다(비교 후 쓰기 — 2.0.0 검토 고침). 겹친 예약 실행 중 느린 쪽이 뒤늦게 끝나도 앞서 나간 위치를 되돌리지 않는다
+    // (시간 칸은 json_insert 라 겹쳐 쓴 시간도 처음 값 그대로다).
+    const done=await env.MONITOR_DB.batch([
       ...blocks.map(({h,row})=>env.MONITOR_DB.prepare(HOURLY_WRITE).bind(new Date(h).toISOString().slice(0,10),at,hourKey(h),JSON.stringify(row))),
-      env.MONITOR_DB.prepare("INSERT INTO settings(key,value) VALUES('hourly',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(JSON.stringify(next))
+      env.MONITOR_DB.prepare("INSERT INTO settings(key,value) VALUES('hourly',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value IS ?2").bind(JSON.stringify(next),read)
     ]);
-    return {status:"ok",forward:forward.length,backward:backward.length,written:blocks.length};
+    const moved=Number(done?.[done.length-1]?.meta?.changes)!==0;
+    return {status:"ok",forward:forward.length,backward:backward.length,written:blocks.length,...(moved?{}:{cursor:"kept"})};
   } catch(error) { console.error(`monitor hourly rollup failed: ${failureCode(error)}`); return {status:"error",error_code:failureCode(error)}; }
 }
 // 화면용: 날짜 줄을 D1 이 한 글자열(JSON 배열)로 묶어 준다 — Worker 는 해석하지 않고 /api/summary 답에 그대로 잇는다(summaryResponse).
