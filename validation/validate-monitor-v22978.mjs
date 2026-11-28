@@ -85,8 +85,8 @@ const seen = Date.parse("2026-10-25T03:57:00Z"), success = Date.parse("2026-10-2
   eq(states.supabase_plan.status, "stale", "요금제 자동 확인은 2시간을 넘으면 갱신 지연이다(기준 그대로)");
 }
 
-eq(MONITOR_VERSION, "1.8.0", "관제 판은 1.8.0 이다(1.7.0 → 1.8.0, V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량)");
-eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "1.8.0", "/health 가 1.8.0 을 알린다");
+eq(MONITOR_VERSION, "2.0.0", "관제 판은 2.0.0 이다(1.8.0 → 2.0.0, 2026-11-28 종합 관제 2.0 시간별 묶음·추세 그래프. 1.8.0 은 V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량)");
+eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "2.0.0", "/health 가 2.0.0 을 알린다");
 ok(readFileSync(new URL("../monitoring/worker.mjs", import.meta.url), "utf8").includes('name==="token"?70*60000'), "토큰 수집기 기준은 70분이다");
 
 done();

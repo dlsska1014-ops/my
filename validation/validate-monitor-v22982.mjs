@@ -169,8 +169,8 @@ globalThis.fetch = async (input) => { const url = typeof input === "string" ? in
 try {
   // ── 0. 관제 판 ─────────────────────────────────────────────────────────────
   await section("0 관제 판", async () => {
-    eq(model.MONITOR_VERSION, "1.8.0", "관제 판은 1.8.0 이다(1.7.0 → 1.8.0, V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량)");
-    eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "1.8.0", "/health 가 1.8.0 을 알린다");
+    eq(model.MONITOR_VERSION, "2.0.0", "관제 판은 2.0.0 이다(1.8.0 → 2.0.0, 2026-11-28 종합 관제 2.0 시간별 묶음·추세 그래프. 1.8.0 은 V22.9.126 알림 기록을 보내기 전에 쓰기·화면 5분 새로 읽기. 1.7.0 은 V22.9.102 /ready 30분 간격, 1.6.0 은 V22.9.97 이용 현황 후원 줄, 1.5.0 은 V22.9.94 예약 실행 경보·빈 사용량)");
+    eq((await (await monitor.fetch(new Request("https://monitor.example/health"), {}, {})).json()).version, "2.0.0", "/health 가 2.0.0 을 알린다");
   });
 
   // ── 1. 관제 모델: 나눗셈 값·변화율·기능 이름·간격·달 ─────────────────────────────
@@ -475,10 +475,12 @@ try {
     ok(/<tr><td>1<\/td><td>기록 <small class="muted">TRANSACTION<\/small><\/td><td>20<\/td><td>66\.7%<\/td><\/tr>/.test(panel) && panel.includes("<td>요약 <small") && panel.includes("<td>NEW_FEATURE</td>"), "기능별 요청 순위 표에 한국어 이름·요청 수·비율이 있고 모르는 이름은 그대로다");
     eq(count(panel, '<th scope="col">'), 13, "표 셋(날마다 5칸·달마다 4칸·기능 순위 4칸)에 머리 칸이 있다");
     eq(count(panel, '<div class="tablewrap"><table>'), count(panel, "<table>"), "모든 표가 가로 스크롤 상자 안에 있다(390px 에서 쪽 전체가 옆으로 밀리지 않는다)");
-    const labels = [...panel.matchAll(/<svg class="ubars" viewBox="0 0 600 120" role="img" aria-label="([^"]+)">/g)].map((match) => match[1]);
-    ok(labels.length === 3 && labels[0].startsWith("이번 달 날마다 기록 이용자: 10월 1일 → 10월 27일") && labels[1].startsWith("이번 달 날마다 기록 수:") && labels[2].startsWith("최근 12개월 달마다 기록 이용자: 2026년 8월 → 2026년 10월"), `그래프 셋에 대체 글(aria-label)이 있다(12개월은 9월 행의 지난달 전체로 8월부터): ${labels.join(" | ").slice(0, 200)}`);
+    // 2.0.0: 막대 그래프(ubars) 셋 → 그래프 셋(날마다 + 7일 평균 · 요일별 평균 · 최근 12개월). 그림마다 role="img" 대체 글이 있다.
+    const figs = panel.split('<figure class="chart').slice(1).map((part) => ({ key: (part.match(/data-key="([^"]+)"/) || [])[1], label: (part.match(/<svg [^>]*role="img" aria-label="([^"]+)"/) || [])[1] || "", body: part.slice(0, part.indexOf("</figure>")) }));
+    const fig = (key) => figs.find((item) => item.key === key) || { label: "", body: "" };
+    ok(figs.map((item) => item.key).join(",") === "u-daily,u-week,u-month" && fig("u-daily").label.startsWith("기록 이용자 · 날마다 · 가장 높음 ") && fig("u-daily").label.includes("마지막 10월 27일(") && fig("u-week").label.startsWith("기록 이용자 · 요일별 평균 · ") && fig("u-month").label.startsWith("기록 이용자 · 최근 12개월 · ") && fig("u-month").label.includes("마지막 2026년 10월") && fig("u-month").body.includes(">8월</text>") && !fig("u-month").body.includes(">7월</text>"), `그래프 셋에 대체 글(aria-label)이 있다(12개월은 9월 행의 지난달 전체로 8월부터): ${figs.map((item) => item.key + " " + item.label).join(" | ").slice(0, 240)}`);
     ok(panel.includes("<summary>날마다 숫자 표</summary>") && panel.includes("<summary>달마다 숫자 표</summary>") && panel.includes("<td>진행 중 · 1~27일</td>") && panel.includes("<td>그 달 전체</td>"), "그래프마다 숫자 표가 있고 달마다 표에 기준(그 달 전체·진행 중)이 있다");
-    ok(count(panel, '<g class="partial">') === 1, "12개월 그래프의 이번 달 막대는 진행 중(흐리게)이다");
+    ok(count(fig("u-month").body, ' partial"') === 1 && count(fig("u-daily").body, ' partial"') === 1, "12개월 그래프의 이번 달 막대와 날마다 그래프의 오늘 막대는 진행 중(흐리게)이다");
     ok(text.includes("‘방문만 하고 기록하지 않은 사람’은 세지 못합니다") && text.includes("거래의 주인(user_id) 기준") && text.includes("카카오 대화 수는 사람별로 세지 않아 1명당 값은 대략입니다"), "계약의 한계(방문만 한 사람·거래 주인 기준·카카오 대략)를 각주로 적는다");
     const states = html.slice(html.indexOf("<h2>수집 연결 상태</h2>"), html.indexOf("<h2>최근 요청 표본</h2>"));
     ok(states.length > 0 && !/이용 현황|usage/.test(states), "수집 연결 상태 표에 이용 현황 줄이 없다");
@@ -511,7 +513,7 @@ try {
     ok(!hostilePanel.includes("<img src=x") && !hostilePanel.includes("<script>") && hostilePanel.includes("&lt;img src=x"), "기능 이름·오류 코드는 화면에서 글자로만 보인다(이스케이프)");
     const css = dashboardHtml("").match(/<style>([\s\S]*?)<\/style>/)[1];
     const added = css.slice(css.indexOf(".ugrid{"), css.indexOf("@media(max-width:900px)"));
-    ok(added.includes("minmax(min(100%,240px),1fr)") && added.includes(".ubars{display:block;width:100%;max-width:640px;height:auto") && !/(?:^|[;{])(?:min-)?width:\s*(?:[4-9]\d\d|\d{4,})px/.test(added), "새 칸의 CSS 는 390px 에서 한 줄로 접히고 고정 너비가 없다(그래프는 너비 100%)");
+    ok(added.includes("minmax(min(100%,240px),1fr)") && css.includes(".plot svg{display:block;width:100%;height:auto") && css.includes(".cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr))") && !/(?:^|[;{])(?:min-)?width:\s*(?:[4-9]\d\d|\d{4,})px/.test(added), "새 칸의 CSS 는 390px 에서 한 줄로 접히고 고정 너비가 없다(그래프는 너비 100%, 2.0.0 그래프 칸은 min(100%,430px) 로 접힌다)");
     ok(added.includes("var(--line)") && added.includes("var(--blue)") && added.includes("var(--muted)") && !/#[0-9a-fA-F]{3,6}\b/.test(added), "새 칸은 기존 색 토큰만 써서 어두운 화면에서도 같은 규칙으로 바뀐다(새 색 값 없음)");
     ok(added.includes("@media(max-width:560px){.upanel table{white-space:normal}.upanel td small{display:block}.upanel th,.upanel td{padding:8px 6px}}") && !/(?:^|[}])(?:table|th|td|th,td)\{/.test(added),
       "좁은 화면(560px 이하)에서는 이 칸의 표만 줄을 바꿔 390px 안에 들어간다(기능 순위의 비율 칸이 가려지지 않는다). 다른 표의 규칙은 바꾸지 않는다");

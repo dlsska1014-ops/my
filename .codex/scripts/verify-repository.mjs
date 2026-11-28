@@ -15,6 +15,7 @@ const checksumManifest = resolve(
   "BUNDLE_FILE_CHECKSUMS_V22_9_148.sha256",
 );
 const validationScripts = [
+  ["관제 2.0.0 종합 관제(5분 기록을 매시 15분 이후 한 시간씩 묶어 30일 추세 — 누계 끝점·UTC 0시·23시 55분·집계 수정, DB·접속 검사 한 시간, 요청 표본 묶음을 D1 SQL 과 model.telemetryHour 로 같은 표본에서 대조, 진행 위치(앞으로 먼저·31일 거꾸로·한 번에 8시간)·40일 보관·화면 답 글자열 잇기·알림 범위 제외, 화면 24시간·7일·30일 그래프·평소 범위 띠·지금 알아야 할 것·값 읽기 말풍선·키보드·이스케이프·값 없음 표기, 비율 분모·지난주 짝, 변이 50개)", "validation/validate-monitor-v200-renewal.mjs"],
   ["V22.9.148 첫 기록(관제가 못 알아들음 NO_MATCH·금액 없음 NO_AMOUNT·인사 GREETING·첫 안내 FIRST_CONTACT 를 답을 만든 곳의 표시로 세고 저장 줄에도 그 이름, 단톡방·링크 카드 답도 1:1 과 같은 기준, 못 알아들은 뒤 바로답 기록방법·도움말 보기, 1:1 도움말 예시 @ 없음, 웹 정산 소수 몫 V147:G-2 = BigInt 정답·정수 몫은 예전 식과 같음, 운영 DB 권한 정리 기록 파일 + 병합 뒤 Codex 검토 고침: 실패 사례 저장을 꺼도 메모리에 남던 문장, 이름 줄 꼬리표 전부·겹친 따옴표·표시의 한 줄 대조·carousel 머리말·listCard·itemCard, 가계부 전환 길의 첫 안내, 소수 넷째 자리 몫·비율·인원수 지문의 계산식 표지, 기록 SQL 의 실행되는 문은 begin·가드·rollback 뿐)", "validation/validate-v229148-first-record.mjs"],
   ["V22.9.147 모임 정산 계산기(/group-settlement — 계산기와 웹 정산 buildSettlementModel 에 예제 4개·무작위 모임 800개를 넣어 사람별 몫·송금 제안 대조, 다시 적어 달라는 말, 화면 스크립트의 계산 함수 = 검사한 함수 글, 서버가 먼저 그린 표·쪽 글의 숫자 = 예제 계산, 사이트맵·링크)", "validation/validate-v229147-group-settlement.mjs"],
   ["V22.9.146 실제 화면 사진(예시 데이터로 찍은 웹 가계부 네 장 — 생성 파일·1년 캐시 주소·시나리오 문장을 지금 코드로 다시 보내 저장 값·정산·화면 글 대조), 처리방침 이용 목적 추가 개정 알림(2027-01-04 시행, 30일), 공개 문구 ‘가상’ → ‘예시’", "validation/validate-v229146-real-screens.mjs"],
@@ -482,7 +483,8 @@ function run(command, args, label) {
 // V22.9.148(Codex 8차 검토): 7차 고침만 다시 본 Codex 검토의 고침 — 새 검사 1개와 추적표 V148:C-89~C-102 몫이 더해졌다. 하네스 두 모드 109,334 / 109,327 중 작은 값.
 // V22.9.148(Codex 9차 검토): 8차 고침만 다시 본 Codex 검토의 고침 — 새 검사 3개와 추적표 V148:C-103~C-115 몫이 더해졌다. 하네스 두 모드 109,467 / 109,460 중 작은 값.
 // V22.9.148(Codex 10차 검토): 9차 고침만 다시 본 Codex 검토의 고침 — 새 검사 2개와 추적표 V148:C-116~C-136 몫이 더해졌다. 하네스 두 모드 109,677 / 109,670 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 109670;
+// 관제 2.0.0(종합 관제 2.0): 새 검사 validate-monitor-v200-renewal 이 더해졌다. 그 검사 155개 때 하네스 두 모드 109,832 / 109,825 중 작은 값(뒤에 화면 비율 고침 검사 6개를 더 넣었다 — 다시 돈 실측은 이보다 크다).
+const EXPECTED_MINIMUM_CHECKS = 109825;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

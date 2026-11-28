@@ -1,4 +1,4 @@
-import { MONITOR_VERSION, PRICING_VERIFIED_AT, DAY, numberOrNull, quotaStatus, monthlyForecast, growthDaysToLimit, freshState, cpuPercent, percentile, percentileIndex, sanitizeTelemetry, ROUNDTRIP_ALERT_FAILURES, roundtripRecord, roundtripView, USAGE_KEEP_MONTHS, kstMonth, monthShift, usageDue, sanitizeUsage, usageView } from "./model.mjs";
+import { MONITOR_VERSION, PRICING_VERIFIED_AT, DAY, numberOrNull, quotaStatus, monthlyForecast, growthDaysToLimit, freshState, cpuPercent, percentile, percentileIndex, sanitizeTelemetry, ROUNDTRIP_ALERT_FAILURES, roundtripRecord, roundtripView, USAGE_KEEP_MONTHS, kstMonth, monthShift, usageDue, sanitizeUsage, usageView, HOUR, HOURLY_FIELDS, LATENCY_EDGES, HOURLY_KEEP_DAYS, HOURLY_VIEW_DAYS, HOURLY_BACKFILL_DAYS, HOURLY_PER_RUN, counterHour, cloudflareCounterRows, d1CounterRows, databaseHour, uptimeHour, telemetryAggregateHour, hourlyRow, failedSample } from "./model.mjs";
 import { dashboardHtml } from "./dashboard.mjs";
 
 const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY" };
@@ -398,7 +398,8 @@ export async function collect(env,now=new Date()) {
       const day=now.toISOString().slice(0,10);
       const done=now.getUTCHours()===0?null:await env.MONITOR_DB.prepare("SELECT value FROM settings WHERE key='samples_cleanup'").first();
       if(String(done?.value||"").slice(0,10)!==day) {
-        const cleared=await env.MONITOR_DB.prepare("DELETE FROM samples WHERE (source,bucket) IN (SELECT source,bucket FROM samples WHERE (source<>'usage' AND bucket < ?1) OR (source='usage' AND bucket < ?2) LIMIT 2000)").bind(new Date(now.getTime()-30*DAY).toISOString(),monthShift(kstMonth(now.getTime()),-USAGE_KEEP_MONTHS)).run();
+        // 2.0.0: 시간별 묶음 날짜 줄(source 'hourly', bucket 'YYYY-MM-DD')은 40일 남긴다(같은 문장 하나).
+        const cleared=await env.MONITOR_DB.prepare("DELETE FROM samples WHERE (source,bucket) IN (SELECT source,bucket FROM samples WHERE (source NOT IN ('usage','hourly') AND bucket < ?1) OR (source='usage' AND bucket < ?2) OR (source='hourly' AND bucket < ?3) LIMIT 2000)").bind(new Date(now.getTime()-30*DAY).toISOString(),monthShift(kstMonth(now.getTime()),-USAGE_KEEP_MONTHS),new Date(now.getTime()-HOURLY_KEEP_DAYS*DAY).toISOString().slice(0,10)).run();
         // 1.8.0(V22.9.126 3차): 지운 행(D1 결과 meta.changes)이 한도(2000행)보다 적을 때만 끝 표시를 쓴다. 지운 뒤 끊겨도 표시가 없어 다음 매시
         // 실행이 이어 지운다(2차는 표시를 함께 쓰고 나중에 지워, 그 사이에 끊기면 다음 0시까지 밀렸다). 값이 없으면 0 으로 보아 표시를 쓴다(하루 한 번).
         if((Number(cleared?.meta?.changes)||0)<2000) await env.MONITOR_DB.prepare("INSERT INTO settings(key,value) VALUES('samples_cleanup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(now.toISOString()).run();
@@ -431,7 +432,7 @@ async function dashboardHistory(env,now) {
 }
 // 1.2.0(V44:G-5): '처리 중'으로 먼저 답한 요청(outcome "deferred")의 최종 결과 표본이 10분 넘게 오지 않으면 결과 미확인 실패로 센다.
 const DEFERRED_RESULT_GRACE_MS=10*60000;
-const failedSample=(e,stuckBefore)=>e.outcome==="error"||e.status>=500||e.db_failures>0||(e.outcome==="deferred"&&e.at<stuckBefore);
+// 실패 판정(failedSample)은 2.0.0 부터 model.mjs 에 있다 — 시간별 묶음(telemetryHour)이 같은 규칙을 쓴다.
 // 1.3.0(V79:T-43): 왕복 확인 표본(sample_kind 'roundtrip')은 관제가 곧바로 지우지만, 지우기 전이나 답을 잃어 남은 행도 요청 표본으로 세지 않는다.
 async function dashboardTelemetry(env,now,stuckBefore) {
   const events=(await env.MONITOR_DB.prepare("SELECT route,status,duration_ms,db_count,db_ms,db_failures,outcome,sample_kind,at FROM telemetry WHERE at >= ? AND sample_kind<>'roundtrip' ORDER BY at DESC LIMIT 1000").bind(now-DAY).all()).results;
@@ -440,7 +441,10 @@ async function dashboardTelemetry(env,now,stuckBefore) {
   const web=random.filter(e=>e.route==="web");
   const incidents=events.filter(e=>e.sample_kind==="incident"||failedSample(e,stuckBefore));
   return {count:events.length,last_observed:events.length?Math.max(...events.map(e=>e.at)):null,random:random.length,skill_random:skillRandom.length,web_random:web.length,
-    skill_p95:percentile(skillRandom.map(e=>e.duration_ms)),web_p95:percentile(web.map(e=>e.duration_ms)),incidents:incidents.length,failures:incidents.filter(e=>failedSample(e,stuckBefore)).length,recent:events.slice(0,30)};
+    skill_p95:percentile(skillRandom.map(e=>e.duration_ms)),web_p95:percentile(web.map(e=>e.duration_ms)),incidents:incidents.length,failures:incidents.filter(e=>failedSample(e,stuckBefore)).length,recent:events.slice(0,30),
+    // 2.0.0: 화면의 응답 시간 점 그래프(최근 24시간). [시각, 경로 종류, 응답 ms, HTTP, 결과, r=무작위·i=오류·지연 표본, 실패 1·0] — 사람·가계부·문장 없음.
+    skill_p50:percentile(skillRandom.map(e=>e.duration_ms),0.5),web_p50:percentile(web.map(e=>e.duration_ms),0.5),
+    points:events.slice(0,600).map(e=>[e.at,e.route,e.duration_ms,e.status,e.outcome,e.sample_kind==="random"?"r":"i",failedSample(e,stuckBefore)?1:0])};
 }
 const ALERT_EVENTS="WITH e AS (SELECT route,status,duration_ms,db_failures,outcome,sample_kind,at FROM telemetry WHERE at >= ?1 AND sample_kind<>'roundtrip' ORDER BY at DESC LIMIT 1000)";
 async function alertTelemetry(env,now,stuckBefore) {
@@ -464,6 +468,91 @@ async function usageSummary(env,now,row) {
     const latest=months.length?await env.MONITOR_DB.prepare("SELECT collected_at,payload FROM samples WHERE source='usage' AND bucket=?").bind(months[0].bucket).first():null;
     return usageView(record,latest,months,now);
   } catch(error) { console.error(`monitor usage summary failed: ${failureCode(error)}`); return usageView(record,null,[],now); }
+}
+
+// ── 2.0.0 시간별 묶음 ────────────────────────────────────────────────────────────────────────────────
+// 5분 표본에서 끝난 UTC 한 시간의 값을 묶어 날짜 줄(samples 'hourly', bucket = UTC 날짜)의 "hHH" 칸에 넣는다(model.mjs HOURLY_FIELDS 차례).
+// 화면이 열릴 때마다 7·30일치 5분 표본(수천~수만 행)을 읽어 집계하지 않으려는 것이다 — 화면은 날짜 줄 32행 안팎만 읽는다.
+// 읽기는 D1 이 꺼낸 숫자 칸만 받는다(payload 전체를 Worker 에서 JSON.parse 하지 않는다). 시간당 읽는 행: Cloudflare·DB·D1·접속 검사 각 13행 안팎 + 그 시간 요청 표본.
+const HOURLY_CF="SELECT json_extract(payload,'$.period_start') AS ps,json_extract(payload,'$.period_end') AS pe,json_extract(payload,'$.app.observed') AS ao,json_extract(payload,'$.app.requests') AS rq,json_extract(payload,'$.app.errors') AS er,json_extract(payload,'$.app.subrequests') AS sr,json_extract(payload,'$.app.cpu_ms') AS cpu,json_extract(payload,'$.app.cpu_limit_errors') AS cl,json_extract(payload,'$.app.resource_limit_errors') AS rl,json_extract(payload,'$.today.observed') AS tob,json_extract(payload,'$.today.requests') AS arq,json_extract(payload,'$.today.errors') AS aer,json_extract(payload,'$.today.cpu_limit_errors') AS acl FROM samples WHERE source='cloudflare' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) ORDER BY bucket";
+const HOURLY_DB="SELECT bucket,json_extract(payload,'$.database_bytes') AS b,json_extract(payload,'$.connections') AS c,json_extract(payload,'$.max_connections') AS mc,json_extract(payload,'$.memory_available_bytes') AS ma,json_extract(payload,'$.memory_total_bytes') AS mt,json_extract(payload,'$.cpu_counter.total') AS ct,json_extract(payload,'$.cpu_counter.idle') AS ci FROM samples WHERE source='database' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) ORDER BY bucket";
+const HOURLY_D1="SELECT bucket,json_extract(payload,'$.day') AS day,json_extract(payload,'$.rows_read') AS rr,json_extract(payload,'$.rows_written') AS rw,json_extract(payload,'$.storage_bytes') AS ds FROM samples WHERE source='d1' AND bucket >= ?1 AND bucket <= ?2 AND json_valid(payload) ORDER BY bucket";
+const HOURLY_UP="SELECT s.bucket AS bucket,json_extract(c.value,'$.path') AS p,json_extract(c.value,'$.ok') AS ok,json_extract(c.value,'$.duration_ms') AS ms,json_extract(c.value,'$.reused') AS ru FROM (SELECT bucket,payload FROM samples WHERE source='uptime' AND bucket >= ?1 AND bucket < ?2 AND json_valid(payload)) s, json_each(s.payload,'$.checks') c";
+// 요청 표본은 D1 이 시간·경로마다 센다(무작위 표본의 응답 시간 구간 b0~b7, 실패 f, 오류·지연 표본 i, 행 n). 실패 판정은 model.mjs failedSample 과 같은 규칙(?3 = 10분 전).
+const TEL_FAILED="(outcome='error' OR status>=500 OR db_failures>0 OR (outcome='deferred' AND at<?3))";
+const HOURLY_TEL=`SELECT at-(at%3600000) AS h,route,${[...LATENCY_EDGES.map((edge,i)=>`SUM(sample_kind='random' AND duration_ms IS NOT NULL${i?` AND duration_ms>${LATENCY_EDGES[i-1]}`:""} AND duration_ms<=${edge}) AS b${i}`),`SUM(sample_kind='random' AND duration_ms>${LATENCY_EDGES[LATENCY_EDGES.length-1]}) AS b${LATENCY_EDGES.length}`].join(",")},SUM(${TEL_FAILED}) AS f,SUM(sample_kind='incident' OR ${TEL_FAILED}) AS i,COUNT(*) AS n FROM telemetry WHERE at >= ?1 AND at < ?2 AND sample_kind<>'roundtrip' GROUP BY 1,2`;
+const HOURLY_WRITE="INSERT INTO samples(source,bucket,collected_at,payload) VALUES('hourly',?1,?2,json_object(?3,json(?4))) ON CONFLICT(source,bucket) DO UPDATE SET collected_at=excluded.collected_at,payload=json_set(CASE WHEN json_valid(samples.payload) THEN samples.payload ELSE '{}' END,'$.'||?3,json(?4))";
+const hourKey=h=>`h${new Date(h).toISOString().slice(11,13)}`;
+async function hourlyBlock(env,from,to,now) {
+  const iso=t=>new Date(t).toISOString();
+  const [cf,db,d1,up,tel]=await Promise.all([
+    env.MONITOR_DB.prepare(HOURLY_CF).bind(iso(from),iso(to+HOUR+15*60000)).all(),
+    env.MONITOR_DB.prepare(HOURLY_DB).bind(iso(from),iso(to+HOUR)).all(),
+    env.MONITOR_DB.prepare(HOURLY_D1).bind(iso(from),iso(to+HOUR)).all(),
+    env.MONITOR_DB.prepare(HOURLY_UP).bind(iso(from),iso(to+HOUR)).all(),
+    env.MONITOR_DB.prepare(HOURLY_TEL).bind(from,to+HOUR,now-DEFERRED_RESULT_GRACE_MS).all()
+  ]);
+  // 표본 시각은 묶음 한 번에 한 번만 읽는다(DB·D1·접속 검사가 같은 5분 bucket 글을 쓰므로 글마다 한 번). 시간마다 모든 행을 다시 읽으면 8시간 묶음 한 번에 Worker CPU 가 약 5 ms 더 든다.
+  const seen=new Map(), stamp=rows=>{ for(const row of rows) { let t=seen.get(row.bucket); if(t===undefined) { t=Date.parse(row.bucket||""); seen.set(row.bucket,t); } row.t=t; } return rows; };
+  const dbRows=stamp(db.results||[]), upRows=stamp(up.results||[]), d1Raw=stamp(d1.results||[]);
+  const cfRows=cloudflareCounterRows(cf.results||[]), d1Rows=d1CounterRows(d1Raw);
+  const lastD1=t=>{ let value=null; for(const row of d1Raw) { if(row.t>=t&&row.t<t+HOUR&&numberOrNull(row.ds)!==null) value=Number(row.ds); } return value; };
+  const out=[];
+  for(let h=from;h<=to;h+=HOUR) {
+    const app=counterHour(cfRows,h,["rq","er","sr","cpu","cl","rl","arq","aer","acl"]);
+    const store=counterHour(d1Rows,h,["rr","rw"]), ds=lastD1(h);
+    const row=hourlyRow([app,store?{d1m:store.m,rr:store.rr,rw:store.rw}:null,ds===null?null:{ds},databaseHour(dbRows,h),uptimeHour(upRows,h),telemetryAggregateHour(tel.results||[],h)]);
+    if(row) out.push({h,row});
+  }
+  return out;
+}
+// 예약 실행(매시 15분 이후, 이용 현황을 묻지 않은 실행)에서 돈다: 새로 끝난 시간을 먼저, 남는 몫으로 처음 배포 뒤 31일을 거꾸로 메운다(한 번에 8시간).
+// 진행 위치는 settings 'hourly'({newest, oldest, at, written}). 실패해도 던지지 않는다(그 실행의 수집·경고 발송은 이미 끝났다).
+export async function rollupHourly(env,now=new Date(),{force=false}={}) {
+  if(!env.MONITOR_DB) return {skipped:"storage"};
+  if(!force&&now.getUTCMinutes()<15) return {skipped:"minute"};
+  try {
+    const t=now.getTime();
+    const last=Math.floor(t/HOUR)*HOUR-HOUR;
+    const floor=Math.floor((t-HOURLY_BACKFILL_DAYS*DAY)/HOUR)*HOUR;
+    const row=await env.MONITOR_DB.prepare("SELECT value FROM settings WHERE key='hourly'").first();
+    let cursor=null; try { cursor=row?.value?JSON.parse(row.value):null; } catch(_) { cursor=null; }
+    let newest=Date.parse(cursor?.newest||""), oldest=Date.parse(cursor?.oldest||"");
+    if(!Number.isFinite(newest)||!Number.isFinite(oldest)||newest>last||oldest>newest+HOUR||newest%HOUR||oldest%HOUR) { newest=last-HOUR; oldest=last; }
+    if(newest<floor-HOUR) newest=floor-HOUR;
+    const forward=[], backward=[];
+    for(let h=newest+HOUR;h<=last&&forward.length<HOURLY_PER_RUN;h+=HOUR) forward.push(h);
+    for(let h=Math.min(oldest,forward.length?forward[0]:oldest)-HOUR;h>=floor&&forward.length+backward.length<HOURLY_PER_RUN;h-=HOUR) backward.push(h);
+    if(!forward.length&&!backward.length) return {status:"idle"};
+    const blocks=[];
+    if(forward.length) blocks.push(...await hourlyBlock(env,forward[0],forward[forward.length-1],t));
+    if(backward.length) blocks.push(...await hourlyBlock(env,backward[backward.length-1],backward[0],t));
+    const at=now.toISOString();
+    const next={newest:new Date(forward.length?forward[forward.length-1]:newest).toISOString(),oldest:new Date(backward.length?backward[backward.length-1]:Math.min(oldest,forward.length?forward[0]:oldest)).toISOString(),at,written:blocks.length};
+    await env.MONITOR_DB.batch([
+      ...blocks.map(({h,row})=>env.MONITOR_DB.prepare(HOURLY_WRITE).bind(new Date(h).toISOString().slice(0,10),at,hourKey(h),JSON.stringify(row))),
+      env.MONITOR_DB.prepare("INSERT INTO settings(key,value) VALUES('hourly',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(JSON.stringify(next))
+    ]);
+    return {status:"ok",forward:forward.length,backward:backward.length,written:blocks.length};
+  } catch(error) { console.error(`monitor hourly rollup failed: ${failureCode(error)}`); return {status:"error",error_code:failureCode(error)}; }
+}
+// 화면용: 날짜 줄을 D1 이 한 글자열(JSON 배열)로 묶어 준다 — Worker 는 해석하지 않고 /api/summary 답에 그대로 잇는다(summaryResponse).
+async function hourlyHistory(env,now) {
+  try {
+    const [rows,state]=await Promise.all([
+      env.MONITOR_DB.prepare("SELECT json_group_array(json_object('d',bucket,'h',json(payload))) AS v FROM (SELECT bucket,payload FROM samples WHERE source='hourly' AND bucket >= ?1 AND json_valid(payload) ORDER BY bucket)").bind(new Date(now-HOURLY_VIEW_DAYS*DAY).toISOString().slice(0,10)).first(),
+      env.MONITOR_DB.prepare("SELECT value FROM settings WHERE key='hourly'").first()
+    ]);
+    let cursor=null; try { cursor=state?.value?JSON.parse(state.value):null; } catch(_) { cursor=null; }
+    const text=typeof rows?.v==="string"&&rows.v.startsWith("[")?rows.v:"[]";
+    return {json:text,state:cursor&&typeof cursor==="object"?{newest:typeof cursor.newest==="string"?cursor.newest:null,oldest:typeof cursor.oldest==="string"?cursor.oldest:null,at:typeof cursor.at==="string"?cursor.at:null}:null};
+  } catch(error) { console.error(`monitor hourly history failed: ${failureCode(error)}`); return {json:null,state:null}; }
+}
+// /api/summary 답: 시간별 묶음 글자열(hourly_json)을 해석하지 않고 "hourly" 칸으로 잇는다(화면 요청의 CPU — 날짜 줄 32개 ≈ 100 KB 를 parse·stringify 하지 않는다).
+function summaryResponse(result) {
+  const {hourly_json:raw,...rest}=result;
+  const text=JSON.stringify(rest);
+  return new Response(typeof raw==="string"&&raw.startsWith("[")?`${text.slice(0,-1)},"hourly":${raw}}`:text,{headers:{...HEADERS,"content-type":"application/json; charset=utf-8"}});
 }
 
 export async function summary(env,now=Date.now(),{alerting=false}={}) {
@@ -585,16 +674,21 @@ export async function summary(env,now=Date.now(),{alerting=false}={}) {
     unknown.push(`알림 발송 미확인(${record.attempt.kind==="recovery"?"[해소] ":""}${record.title} · ${kstText(Date.parse(record.attempt.at))} 시도)`);
   // 1.4.0(V22.9.82): 이용 현황은 화면 범위에서만 읽는다(알림 판정 범위는 null). 위에서 상태·경고·확인되지 않은 항목을 다 정한 뒤 붙이므로 그 판정을 바꾸지 않는다.
   const usage=alerting?null:await usageSummary(env,now,settings.find(row=>row.key==="usage"));
+  // 2.0.0: 시간별 묶음(화면 범위만). 판정을 다 정한 뒤 붙이므로 상태·경고·확인되지 않은 항목을 바꾸지 않는다.
+  const hourly=alerting?null:await hourlyHistory(env,now);
   return {version:MONITOR_VERSION,scope:alerting?"alerts":"full",generated_at:new Date(now).toISOString(),status:alerts.some(a=>a.status==="critical")?"critical":alerts.some(a=>a.status==="upgrade")?"upgrade":alerts.length?"warning":unknown.length?"unknown":"normal",plans:{cloudflare:cfPlan,supabase:sbPlan,verified_at:plans.verified_at,stale:planStale},states,quotas,alerts,unknown,notes,
     delivery:{...delivery,channels:[env.ALERT_EMAIL&&env.ALERT_TO?"email":null,env.ALERT_WEBHOOK_URL?"webhook":null].filter(Boolean)},
     token:{status:tokenData?.status||null,expires_on:tokenData?.expires_on||null,days_left:tokenDaysLeft,checked_at:states.token?.last_success_at||null},
     database:{cpu_percent:cpu,connections:db.fresh?numberOrNull(db.data?.connections):null,max_connections:db.fresh?numberOrNull(db.data?.max_connections):null,memory_used_percent:db.fresh&&numberOrNull(db.data?.memory_available_bytes)!==null&&db.data?.memory_total_bytes?100*(1-db.data.memory_available_bytes/db.data.memory_total_bytes):null},
-    application:{telemetry_status:telemetryStatus,last_observed_at:lastObserved===null?null:new Date(lastObserved).toISOString(),random_samples:tele.random,skill_random_samples:tele.skill_random,skill_p95_ms:skillP95,web_p95_ms:tele.web_p95,incident_count:tele.incidents,recent:tele.recent,truncated:tele.count===1000,sample_rate:0.02,sample_bucket_max_per_kind:10,provider_requests:cfFresh?cf.data.app.requests:null,provider_runtime_errors:cfFresh?cf.data.app.errors:null,roundtrip},
+    application:{telemetry_status:telemetryStatus,last_observed_at:lastObserved===null?null:new Date(lastObserved).toISOString(),random_samples:tele.random,skill_random_samples:tele.skill_random,skill_p95_ms:skillP95,web_p95_ms:tele.web_p95,incident_count:tele.incidents,recent:tele.recent,truncated:tele.count===1000,sample_rate:0.02,sample_bucket_max_per_kind:10,provider_requests:cfFresh?cf.data.app.requests:null,provider_runtime_errors:cfFresh?cf.data.app.errors:null,roundtrip,
+      // 2.0.0 화면 전용 칸(알림 판정 범위에는 싣지 않는다): 웹 표본 수·실패 수·가운데값·응답 시간 점 그래프 자료.
+      ...(alerting?{}:{web_random_samples:tele.web_random,failure_count:tele.failures,skill_p50_ms:tele.skill_p50??null,web_p50_ms:tele.web_p50??null,points:tele.points||[]})},
     cron,
     usage,
+    hourly_fields:alerting?null:HOURLY_FIELDS,latency_edges:alerting?null:LATENCY_EDGES,hourly_state:hourly?.state??null,hourly_json:hourly?.json??null,
     database_history:history.filter((_,i)=>i%Math.max(1,Math.ceil(history.length/48))===0).map(r=>({at:r.at,value:r.value})),
     pricing:{verified_at:PRICING_VERIFIED_AT,workers_base_usd:5,supabase_pro_base_usd:25,currency:"USD",estimate_complete:false,note:"사용량 기반 추가 요금, CPU 합계, 추가 프로젝트·컴퓨트, 세금과 환율을 포함한 실제 청구액은 공식 Billing에서 확인해야 합니다."},
-    limitations:["Cloudflare 관제와 앱은 같은 계정의 요청 한도 및 플랫폼 장애를 공유합니다.","GraphQL 집계는 샘플링·반영 지연이 있을 수 있으며 청구서 수치와 차이가 날 수 있습니다.","앱 요청은 2% 무작위 표본과 별도 오류 표본을 수집합니다. 저장은 계정 전체에서 5분마다 유형별 최대 10건으로 제한되며 누락이 발생할 수 있습니다.","관제는 5분마다 DB 수집 요청에 왕복 확인을 실어 앱이 같은 전송으로 확인 표본 하나를 보내게 합니다. 이 표본은 요청 표본 수·p95·실패 수에 넣지 않으며, 왕복 확인을 지원하지 않는 앱(V22.9.80 까지)에서는 확인 불가로 보입니다.","앱 지연은 무작위 표본에서 산출합니다. 표본 30건 미만이면 p95를 산출하지 않습니다.","DB 성장 예측은 최소 3개 표본과 2일 이상의 기록이 쌓인 뒤 표시합니다.","수동 청구 사용량은 24시간 뒤 확인 불가로 전환합니다. 원문 발화·사용자·가계부·거래 값은 관제에 저장하지 않습니다.","이용 현황은 앱이 DB 에서 센 합계 숫자만 한 시간에 한 번 받아 달마다 마지막 값을 24개월 보관합니다. 전체 상태·경고·확인되지 않은 항목에는 넣지 않습니다.","앱 예약 실행(매일 09:10 KST) 기록은 이용 현황을 묻는 요청으로 한 시간에 한 번 받습니다. 마지막 실행이 실패·일부 처리이거나 26시간 넘게 새 실행이 없으면 주의로 알리고(같은 경고는 24시간에 한 번), 130분 넘게 기록을 새로 받지 못하면 확인되지 않은 항목으로 보입니다. 앱 V22.9.93 이하는 이 기록을 보내지 않습니다."]};
+    limitations:["Cloudflare 관제와 앱은 같은 계정의 요청 한도 및 플랫폼 장애를 공유합니다.","GraphQL 집계는 샘플링·반영 지연이 있을 수 있으며 청구서 수치와 차이가 날 수 있습니다.","앱 요청은 2% 무작위 표본과 별도 오류 표본을 수집합니다. 저장은 계정 전체에서 5분마다 유형별 최대 10건으로 제한되며 누락이 발생할 수 있습니다.","관제는 5분마다 DB 수집 요청에 왕복 확인을 실어 앱이 같은 전송으로 확인 표본 하나를 보내게 합니다. 이 표본은 요청 표본 수·p95·실패 수에 넣지 않으며, 왕복 확인을 지원하지 않는 앱(V22.9.80 까지)에서는 확인 불가로 보입니다.","앱 지연은 무작위 표본에서 산출합니다. 표본 30건 미만이면 p95를 산출하지 않습니다.","DB 성장 예측은 최소 3개 표본과 2일 이상의 기록이 쌓인 뒤 표시합니다.","수동 청구 사용량은 24시간 뒤 확인 불가로 전환합니다. 원문 발화·사용자·가계부·거래 값은 관제에 저장하지 않습니다.","이용 현황은 앱이 DB 에서 센 합계 숫자만 한 시간에 한 번 받아 달마다 마지막 값을 24개월 보관합니다. 전체 상태·경고·확인되지 않은 항목에는 넣지 않습니다.","앱 예약 실행(매일 09:10 KST) 기록은 이용 현황을 묻는 요청으로 한 시간에 한 번 받습니다. 마지막 실행이 실패·일부 처리이거나 26시간 넘게 새 실행이 없으면 주의로 알리고(같은 경고는 24시간에 한 번), 130분 넘게 기록을 새로 받지 못하면 확인되지 않은 항목으로 보입니다. 앱 V22.9.93 이하는 이 기록을 보내지 않습니다.","시간별 그래프(2.0.0)는 5분 수집 기록을 매시 15분 이후에 한 시간씩 묶어 만들므로 최대 약 75분 늦게 보이고, 날짜 줄을 40일 보관합니다. UTC 23시(KST 08시)는 55분 관측을 60분으로 환산하고, Cloudflare 집계 수정으로 누계가 줄어든 시간은 비웁니다.","응답 시간 분포와 하루 백분위는 7일 보관하는 2% 무작위 요청 표본만 씁니다(하루 30건 미만이면 계산하지 않습니다). 계정 전체 요청과 D1 값에는 관제와 다른 Worker 가 포함됩니다."]};
 }
 
 async function manualUsage(request,env) {
@@ -827,7 +921,8 @@ export default {
   async scheduled(controller,env,ctx) {
     const now=new Date(Number.isFinite(Number(controller?.scheduledTime))?Number(controller.scheduledTime):Date.now());
     // 1.4.0(V22.9.82): 이용 현황은 다른 수집과 알림 발송이 끝난 뒤 묻는다(55분마다 한 번). 그 앞의 수집·발송 시간을 늦추지 않는다.
-    ctx.waitUntil((async()=>{ await collect(env,now); await writeCollector(env,"alerts",()=>deliverAlerts(env,now),now); await collectUsage(env,now); })());
+    // 2.0.0: 시간별 묶음은 맨 끝에, 이용 현황을 실제로 물은 실행에서는 건너뛴다(한 실행의 CPU 를 겹쳐 쓰지 않는다). 매시 15분 이후 실행만 돈다.
+    ctx.waitUntil((async()=>{ await collect(env,now); await writeCollector(env,"alerts",()=>deliverAlerts(env,now),now); const usage=await collectUsage(env,now); if(usage?.skipped) await rollupHourly(env,now); })());
   },
   async fetch(request,env,ctx) {
     const url=new URL(request.url);
@@ -877,7 +972,7 @@ export default {
         await env.MONITOR_DB.prepare("INSERT INTO settings(key,value) VALUES('plans',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(JSON.stringify({cloudflare:data.cloudflare,supabase:data.supabase,verified_at:new Date().toISOString()})).run();
         return json({ok:true});
       }
-      if(url.pathname==="/api/summary"&&request.method==="GET") return json(await summary(env));
+      if(url.pathname==="/api/summary"&&request.method==="GET") return summaryResponse(await summary(env));
       if((url.pathname==="/"||url.pathname==="/dashboard")&&request.method==="GET") return html(dashboardHtml(url.searchParams.get("base")==="/ops-monitor"?"/ops-monitor":""));
       return json({ok:false,error:"not_found"},404);
     } catch(error) {return json({ok:false,error:failureCode(error)},/invalid_|SyntaxError/.test(String(error))?400:503);}

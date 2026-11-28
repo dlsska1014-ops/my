@@ -1,4 +1,4 @@
-export const MONITOR_VERSION = "1.8.0";
+export const MONITOR_VERSION = "2.0.0";
 export const PRICING_VERIFIED_AT = "2026-10-01";
 export const DAY = 86400000;
 
@@ -304,4 +304,162 @@ export function usageView(record, latest, rows, now = Date.now()) {
     intents: data ? [...data.current.kakao_by_intent].sort((a, b) => b.requests - a.requests).map(item => ({ intent: item.intent, label: usageIntentLabel(item.intent), requests: item.requests, share: usageRatio(item.requests, data.current.kakao_requests) })) : [],
     trend: usageTrend(rows, month),
   };
+}
+
+// ── 2.0.0 시간별 묶음(종합 관제 2.0, 2026-11-28) ───────────────────────────────────────────────────────────
+// 예약 실행이 끝난 UTC 한 시간마다 5분 표본을 한 줄로 묶는다. 저장은 samples(source 'hourly', bucket = UTC 날짜 'YYYY-MM-DD',
+// payload = {"h00":[…],…,"h23":[…]}) — 화면은 날짜 줄(32행 안팎)만 읽어 브라우저에서 기간·기준선·추세를 그린다.
+// 칸 차례는 HOURLY_FIELDS 이고 뒤에만 더한다(앞 칸의 뜻을 바꾸지 않는다 — 저장된 옛 줄을 같은 차례로 읽는다).
+export const HOUR = 3600000;
+const MINUTE = 60000;
+export const HOURLY_FIELDS = Object.freeze([
+  "m", "rq", "er", "sr", "cpu", "cl", "rl", "arq", "aer", "acl", "fx",
+  "dc", "dx", "cn", "cm", "mm", "db",
+  "d1m", "rr", "rw", "ds",
+  "hn", "hf", "ha", "hx", "yn", "yf",
+  "ks", "ws", "kf", "wf", "ti", "tn",
+]);
+// 무작위 요청 표본의 응답 시간 구간(ms): ≤300 · ≤600 · ≤1000 · ≤1500 · ≤2000 · ≤3500 · ≤5000 · 5000 초과(8칸). 3.5초 = 관제 주의선, 5초 = 카카오 제한.
+export const LATENCY_EDGES = Object.freeze([300, 600, 1000, 1500, 2000, 3500, 5000]);
+export const HOURLY_KEEP_DAYS = 40;     // 날짜 줄 보관(5분 표본 30일보다 길게)
+export const HOURLY_VIEW_DAYS = 32;     // 화면에 싣는 날짜 줄(30일 보기 + 이틀)
+export const HOURLY_BACKFILL_DAYS = 31; // 처음 배포 뒤 거꾸로 메우는 범위(5분 표본은 30일 보관)
+export const HOURLY_PER_RUN = 8;        // 한 번의 예약 실행이 묶는 시간 수(앞으로 먼저, 남는 몫으로 거꾸로)
+
+const round1 = value => value === null || value === undefined ? null : Math.round(value * 10) / 10;
+
+// 누계(UTC 하루 누적 — Cloudflare·D1)의 한 시간 증가량. rows = [{t: 누계가 닿은 시각(ms), day: 그 누계의 UTC 날짜 시작(ms), v: {칸: 값|null}}].
+// 시작 끝점: h 가 UTC 0시이면 0(누계가 그때 시작), 아니면 [h, h+15분] 안의 가장 이른 끝점. 끝 끝점: [h+45분, h+60분] 안의 가장 늦은 끝점(같은 UTC 날짜 누계).
+// m = 두 끝점 사이 분. UTC 23시는 끝 끝점이 23:55(0시 수집 — 5분 늦게 반영)라 m = 55 다.
+// 집계 수정(적응 표본으로 누계가 줄어듦): 차이가 음수이거나, 두 끝점 중 하나가 바로 앞 표본보다 작으면 그 칸을 비우고 fx = 1 —
+// 줄어든 끝점을 0 으로 고쳐 쓰면 다음 시간이 부풀어 실제 증가처럼 보인다(앞 시간의 끝 = 다음 시간의 시작). rows 에는 시작 끝점 바로 앞 표본도 있어야 한다.
+export function counterHour(rows, h, keys) {
+  const day = h - (h % DAY);
+  const same = rows.filter(row => row && row.day === day && Number.isFinite(row.t) && row.v).sort((a, b) => a.t - b.t);
+  const start = h === day ? { t: h, v: null } : same.find(row => row.t >= h && row.t <= h + 15 * MINUTE);
+  const end = same.filter(row => row.t >= h + 45 * MINUTE && row.t <= h + HOUR).pop();
+  if (!start || !end || end.t <= start.t) return null;
+  const known = value => value !== null && value !== undefined;
+  const dropped = (point, key) => {
+    if (!point.v || !known(point.v[key])) return false;
+    const before = same.filter(row => row.t < point.t).pop();
+    return Boolean(before) && known(before.v[key]) && point.v[key] < before.v[key];
+  };
+  const out = { m: Math.round((end.t - start.t) / MINUTE), fx: 0 };
+  for (const key of keys) {
+    const a = start.v ? start.v[key] : 0, b = end.v[key];
+    if (!known(a) || !known(b)) { out[key] = null; continue; }
+    if (b < a || dropped(start, key) || dropped(end, key)) { out[key] = null; out.fx = 1; continue; }
+    out[key] = b - a;
+  }
+  return out;
+}
+
+// 표본 시각(ms): 묶음이 한 번 읽어 둔 t 가 있으면 그것을, 없으면 bucket 을 읽는다. 시간마다 같은 행의 시각 글을 다시 읽고 행을 복사하면
+// 8시간 묶음 한 번에 Worker CPU 가 약 5 ms 더 든다(2.0.0 검토 때 잼 — 자료가 있는 묶음 실행 약 6 ms → 1 ms 안팎).
+const timeOf = row => typeof row?.t === "number" ? row.t : Date.parse(row?.bucket || "");
+
+// Cloudflare 5분 표본(HOURLY_CF 행) → counterHour 의 행. 관측 없음(observed false = 그 창에 실행이 하나도 없음)은 누계 0 이다.
+export function cloudflareCounterRows(rows) {
+  const cum = (value, observed) => observed === 0 || observed === false ? 0 : numberOrNull(value);
+  const starts = new Map(), dayOf = text => { let value = starts.get(text); if (value === undefined) { value = Date.parse(text || ""); starts.set(text, value); } return value; };
+  return rows.map(row => {
+    const t = Date.parse(row?.pe || ""), day = dayOf(row?.ps);
+    if (!Number.isFinite(t) || !Number.isFinite(day)) return null;
+    return { t, day, v: {
+      rq: cum(row.rq, row.ao), er: cum(row.er, row.ao), sr: cum(row.sr, row.ao), cpu: cum(row.cpu, row.ao), cl: cum(row.cl, row.ao), rl: cum(row.rl, row.ao),
+      arq: cum(row.arq, row.tob), aer: cum(row.aer, row.tob), acl: cum(row.acl, row.tob),
+    } };
+  }).filter(Boolean);
+}
+
+// D1 5분 표본(HOURLY_D1 행) → counterHour 의 행. 수집 시각(bucket)을 누계가 닿은 시각으로 본다(D1 집계는 그날 0시부터의 합).
+export function d1CounterRows(rows) {
+  return rows.map(row => {
+    const t = timeOf(row), day = /^\d{4}-\d{2}-\d{2}$/.test(String(row?.day || "")) ? Date.parse(`${row.day}T00:00:00.000Z`) : NaN;
+    if (!Number.isFinite(t) || !Number.isFinite(day)) return null;
+    return { t, day, v: { rr: numberOrNull(row.rr), rw: numberOrNull(row.rw) } };
+  }).filter(Boolean);
+}
+
+// DB 5분 표본 → 그 시간의 DB 부하. 표본 = [h, h+60분), CPU 는 h+60분 표본까지 이웃한 두 표본의 카운터 차이를 더한다(DB 재시작으로
+// 카운터가 줄어든 쌍은 뺀다). dc = 그 시간 평균 CPU %, dx = 10분 안의 이웃 쌍 중 가장 높은 5분 CPU %, cn = 가장 많은 연결,
+// cm = 마지막 최대 연결, mm = 가장 높은 메모리 사용률 %, db = 그 시간 마지막 DB 논리 용량.
+export function databaseHour(rows, h) {
+  const span = [];
+  for (const row of rows) { const t = timeOf(row); if (t >= h && t <= h + HOUR) span.push(row.t === t ? row : { ...row, t }); }
+  span.sort((a, b) => a.t - b.t);
+  const inHour = span.filter(row => row.t < h + HOUR);
+  if (!inHour.length) return null;
+  const counter = row => numberOrNull(row.ct) !== null && numberOrNull(row.ci) !== null ? { total: Number(row.ct), idle: Number(row.ci) } : null;
+  let total = 0, idle = 0, pairs = 0, dx = null;
+  for (let i = 1; i < span.length; i += 1) {
+    const a = counter(span[i - 1]), b = counter(span[i]);
+    if (!a || !b || b.total <= a.total || b.idle < a.idle || b.idle - a.idle > b.total - a.total) continue;
+    total += b.total - a.total; idle += b.idle - a.idle; pairs += 1;
+    if (span[i].t - span[i - 1].t <= 10 * MINUTE) { const p = cpuPercent(b, a); if (p !== null) dx = dx === null ? p : Math.max(dx, p); }
+  }
+  const values = key => inHour.map(row => numberOrNull(row[key])).filter(value => value !== null);
+  const connections = values("c"), caps = values("mc"), sizes = values("b");
+  const memory = inHour.map(row => numberOrNull(row.ma) !== null && numberOrNull(row.mt) > 0 && row.ma <= row.mt ? 100 * (1 - row.ma / row.mt) : null).filter(value => value !== null);
+  return {
+    dc: pairs ? round1(Math.max(0, Math.min(100, 100 * (1 - idle / total)))) : null, dx: round1(dx),
+    cn: connections.length ? Math.max(...connections) : null, cm: caps.length ? caps[caps.length - 1] : null,
+    mm: memory.length ? round1(Math.max(...memory)) : null, db: sizes.length ? sizes[sizes.length - 1] : null,
+  };
+}
+
+// 접속 검사(checks 를 펼친 행) → 그 시간 [h, h+60분)의 /health 검사 수·실패 수·평균·최대 ms 와 /ready 실제 검사(30분마다 재사용한 줄 제외) 수·실패 수.
+export function uptimeHour(rows, h) {
+  const list = rows.filter(row => { const t = timeOf(row); return t >= h && t < h + HOUR; });
+  const health = list.filter(row => row.p === "/health"), ready = list.filter(row => row.p === "/ready" && !(row.ru === 1 || row.ru === true));
+  if (!health.length && !ready.length) return null;
+  const ok = row => row.ok === 1 || row.ok === true;
+  const ms = health.map(row => numberOrNull(row.ms)).filter(value => value !== null);
+  return { hn: health.length, hf: health.filter(row => !ok(row)).length, ha: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null, hx: ms.length ? Math.max(...ms) : null, yn: ready.length, yf: ready.filter(row => !ok(row)).length };
+}
+
+// 요청 표본 실패 판정(화면·알림·묶음이 같은 규칙): 오류 결과·HTTP 5xx·DB 실패, 또는 '처리 중'으로 먼저 답한 뒤 10분 넘게 최종 결과가 없는 표본.
+export const failedSample = (e, stuckBefore) => e.outcome === "error" || e.status >= 500 || e.db_failures > 0 || (e.outcome === "deferred" && e.at < stuckBefore);
+export function latencyBucket(ms) { let i = 0; while (i < LATENCY_EDGES.length && ms > LATENCY_EDGES[i]) i += 1; return i; }
+
+// 요청 표본(왕복 확인 제외) → 그 시간 [h, h+60분)의 묶음. 응답 시간 분포(ks·ws)에는 무작위 표본만 넣는다(오류·지연 표본은 치우쳐 있다).
+// kf·wf = 실패 표본 수(카카오·웹), ti = 오류·지연 표본(실패 포함) 수, tn = 표본 행 수.
+export function telemetryHour(rows, h, stuckBefore) {
+  const list = rows.filter(row => Number.isFinite(row?.at) && row.at >= h && row.at < h + HOUR);
+  if (!list.length) return null;
+  const histogram = route => {
+    const counts = new Array(LATENCY_EDGES.length + 1).fill(0);
+    for (const row of list) if (row.sample_kind === "random" && row.route === route && numberOrNull(row.duration_ms) !== null) counts[latencyBucket(Number(row.duration_ms))] += 1;
+    return counts;
+  };
+  return {
+    ks: histogram("skill"), ws: histogram("web"),
+    kf: list.filter(row => row.route === "skill" && failedSample(row, stuckBefore)).length,
+    wf: list.filter(row => row.route === "web" && failedSample(row, stuckBefore)).length,
+    ti: list.filter(row => row.sample_kind === "incident" || failedSample(row, stuckBefore)).length,
+    tn: list.length,
+  };
+}
+
+// 예약 실행은 요청 표본을 SQL 로 시간·경로마다 센 행(worker.mjs HOURLY_TEL: h·route·b0~b7·f·i·n)만 받는다(표본 수천 행을 Worker 로 가져오지 않는다).
+// 그 행 → telemetryHour 와 같은 칸. 두 길이 같은 값을 내는지는 validate-monitor-v200-renewal 이 같은 표본으로 대조한다.
+export function telemetryAggregateHour(rows, h) {
+  const list = rows.filter(row => Number(row?.h) === h);
+  if (!list.length) return null;
+  const histogram = route => {
+    const counts = new Array(LATENCY_EDGES.length + 1).fill(0);
+    for (const row of list) if (row.route === route) for (let i = 0; i < counts.length; i += 1) counts[i] += Number(row[`b${i}`]) || 0;
+    return counts;
+  };
+  const sum = (key, route) => list.filter(row => route === undefined || row.route === route).reduce((total, row) => total + (Number(row[key]) || 0), 0);
+  return { ks: histogram("skill"), ws: histogram("web"), kf: sum("f", "skill"), wf: sum("f", "web"), ti: sum("i"), tn: sum("n") };
+}
+
+// 묶음 조각들 → HOURLY_FIELDS 차례의 배열. 조각이 하나도 없으면 null(그 시간은 쓰지 않는다 — 화면에서 빈칸).
+export function hourlyRow(parts) {
+  const merged = Object.assign({}, ...parts.filter(Boolean));
+  if (!Object.keys(merged).length) return null;
+  if (merged.cpu !== undefined) merged.cpu = round1(merged.cpu);
+  return HOURLY_FIELDS.map(key => merged[key] === undefined ? null : merged[key]);
 }
