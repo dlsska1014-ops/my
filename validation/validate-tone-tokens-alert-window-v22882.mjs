@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import app from "../src/index.js";
-import { createV2265QaFixture } from "./qa-fixture.mjs";
+
+// V22.9.149: 시계를 2026-09-16 12:00 KST 로 고정한다(validate-prelaunch-cron-v229122·validate-home-reports-v22891 과 같은 가짜 시계 — 번들·픽스처를
+// 불러오기 전에 바꿔 픽스처의 세션·시각도 같은 시각이 되게). 아래 알림 창 단언은 실제 오늘을 기준으로 일정을 만들지만 픽스처의 연 1회 일정
+// ‘자동차보험’(매년 8월 1일)은 그대로라, 납부일까지 90일 이하가 되는 매년 5월 3일~8월 1일에는 그 일정도 강조되어 ‘자동차보험은 강조하지 않는다’
+// 단언이 떨어졌다(2027-05-03 정오로 옮겨 재현 — 다음 해 5월에 main CI 가 다시 떨어질 자리였다). 고정한 날에서 자동차보험까지는 319일이다.
+const RealDate = globalThis.Date;
+const FIXED_NOW = RealDate.parse("2026-09-16T12:00:00+09:00");
+class FixedDate extends RealDate {
+  constructor(...args) { if (args.length === 0) super(FIXED_NOW); else super(...args); }
+  static now() { return FIXED_NOW; }
+}
+globalThis.Date = FixedDate;
+const { default: app } = await import("../src/index.js");
+const { createV2265QaFixture } = await import("./qa-fixture.mjs");
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -135,7 +147,7 @@ eq(cards.get("멀리있는월세"), false, "a monthly item due in 23 days is no 
 // 연 1회: 90일 창 그대로. 재산세·자동차보험의 원래 설계는 건드리지 않는다.
 eq(cards.get("재산세곧"), true, "an annual item due in 60 days still alerts");
 eq(cards.get("재산세나중"), false, "an annual item due in 200 days does not alert");
-eq(cards.get("자동차보험"), false, "the fixture annual plan (356 days out) does not alert");
+eq(cards.get("자동차보험"), false, "the fixture annual plan (319 days out on the fixed day) does not alert");
 
 // 강조가 목록 전체를 덮지 않는다는 것이 이 수정의 핵심이다.
 const alertCount = [...cards.values()].filter(Boolean).length;
@@ -152,4 +164,5 @@ ok(cards.size === 5 && ["코앞구독료", "멀리있는월세", "재산세곧",
 const kakaoRes = await get(`/budget-alerts?month=${month}&household_id=house-home`);
 eq(kakaoRes.status, 200, "the alert centre still renders");
 
+globalThis.Date = RealDate;
 console.log(`PASS: V22.8.82 tone tokens and alert window (${checks} checks)`);
