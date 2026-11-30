@@ -19,6 +19,14 @@ const fixture = (task, options = {}) => baseFixture(task, { homeReports: true, .
 const t = counter("V22.9.76 정기 수입 항목 문구·집계 검사");
 const HH = "house-home";
 const strip = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+// V22.9.149: 아래 훑기(sweepIncomeWording)용 글은 다른 칸이 시작·끝나는 자리 — 구획(section·article·aside·header·footer·nav·main)과 접는 칸(details)의
+// 여닫는 태그, 제목(h1~h6)이 시작하는 태그 — 에 끊는 표시를 둔다. 훑기는 그 안만 본다. strip 은 모든 태그를 빈칸으로 지워, 정기 화면의 접힌 일정 칸
+// 머리(‘가까운 일정 · 직무수당 … +300,000원 1건’) 뒤에 칸 안 다음 구획의 제목(‘다가오는 납부·입금’)을 이어 붙여 다른 칸의 ‘납부’ 를 수입 항목 바로 뒤의
+// 말로 읽었다. 문단·목록 줄·표 칸·접는 칸 머리(summary)·div·span 에서는 끊지 않는다 — 같은 카드·같은 줄·제목 뒤 설명의 말은 예전처럼 이어 본다.
+const BLOCK_BREAK = "\u2029";
+const blockText = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, " ")
+  .replace(/<\/?(?:section|article|aside|header|footer|nav|main|details)\b[^>]*>|<h[1-6]\b[^>]*>/gi, BLOCK_BREAK)
+  .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/[^\S\u2029]+/g, " ");
 const after = (text, marker, length = 160) => { const i = text.indexOf(marker); return i < 0 ? "" : text.slice(i, i + length); };
 const EVERY_MONTH = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const INCOME = { id: "r-allow", name: "직무수당", amount: 300000, type: "income", is_recurring: true, recurrence: "monthly", due_months: EVERY_MONTH, due_day: 25, category: "급여" };
@@ -34,7 +42,7 @@ async function surfaces(fx, plans, { kakao = true } = {}) {
   const homeHtml = (await page(fx, `/app?household_id=${HH}&month=${month}`)).html;
   const home = strip(withoutHomeSummary(homeHtml));
   const homeSummary = strip(homeSummaryOf(homeHtml));
-  const reports = strip((await page(fx, `/reports?household_id=${HH}&month=${month}`)).html);
+  const reportsRaw = (await page(fx, `/reports?household_id=${HH}&month=${month}`)).html;
   const reserveRaw = (await page(fx, `/reserve-plans?household_id=${HH}&month=${month}`)).html;
   let summary = "";
   if (kakao) {
@@ -46,23 +54,30 @@ async function surfaces(fx, plans, { kakao = true } = {}) {
     await skill(fx, "2");
     summary = await skill(fx, "이번달요약");
   }
-  return { notifications, home, homeSummary, reports, reserveRaw, reserve: strip(reserveRaw), summary };
+  // V22.9.149: 훑기용 글(blocks)은 화면 HTML 을 다른 칸이 시작·끝나는 자리에서 끊은 것이다(위 blockText). 위 확인들은 예전 strip 글을 그대로 쓴다.
+  const blocks = { home: blockText(withoutHomeSummary(homeHtml)), homeSummary: blockText(homeSummaryOf(homeHtml)), reports: blockText(reportsRaw), reserve: blockText(reserveRaw) };
+  return { notifications, home, homeSummary, reports: strip(reportsRaw), reserveRaw, reserve: strip(reserveRaw), summary, blocks };
 }
 
 // 모든 출력에서 수입 항목 이름 바로 뒤(40자)에 지출 낱말이 붙는지 훑는다.
+// V22.9.149: 화면 글은 같은 칸 안의 40자만 본다(다른 칸이 시작·끝나는 자리에서 끊는다 — 위 blockText). 알림센터 글·카카오 답은 예전 그대로다.
 function sweepIncomeWording(label, out, incomeName) {
   const texts = {
     notifications: out.notifications.map((n) => `${n.title} | ${n.body}`).join(" / "),
-    home: out.home, homeSummary: out.homeSummary, reports: out.reports, reserve: out.reserve, summary: out.summary,
+    home: out.blocks.home, homeSummary: out.blocks.homeSummary, reports: out.blocks.reports, reserve: out.blocks.reserve, summary: out.summary,
   };
+  let seen = 0;
   for (const [surface, text] of Object.entries(texts)) {
     let i = -1;
     while ((i = text.indexOf(incomeName, i + 1)) >= 0) {
-      const tail = text.slice(i + incomeName.length, i + incomeName.length + 40);
+      seen += 1;
+      const tail = text.slice(i + incomeName.length, i + incomeName.length + 40).split(BLOCK_BREAK)[0];
       const hit = EXPENSE_WORDS.find((w) => tail.includes(w));
-      t.ok(!hit, `[${label}] ${surface}: 수입 항목 '${incomeName}' 뒤에 지출 낱말 '${hit}'이 붙지 않는다 — …${text.slice(Math.max(0, i - 20), i + incomeName.length + 40)}…`);
+      t.ok(!hit, `[${label}] ${surface}: 수입 항목 '${incomeName}' 뒤에 지출 낱말 '${hit}'이 붙지 않는다 — …${text.slice(Math.max(0, i - 20), i + incomeName.length + 40).split(BLOCK_BREAK).join(" ¦ ")}…`);
     }
   }
+  // V22.9.149: 훑기가 빈 글을 보고 통과하지 않게 — 정기 화면(일정 칸의 카드·가장 가까운 일정)에는 수입 항목 이름이 늘 있다.
+  t.ok(seen > 0 && texts.reserve.includes(incomeName), `[${label}] 훑기가 정기 화면에서 수입 항목 '${incomeName}' 을 찾았다(${seen}곳)`);
 }
 
 // 1) 수입 항목만 있는 가계부 — 사용자가 겪은 상황 그대로.

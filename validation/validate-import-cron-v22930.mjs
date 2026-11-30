@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import app,{parseFlexibleImportRecords,runRecurringAutoApply,runAutomaticReports,supabase,parseDirectBudgetSetCommand,budgetStageInfo} from "../src/index.js";
 import {createV2265QaFixture} from "./qa-fixture.mjs";
+import {withClock} from "./lib-audit-v22934.mjs";
 let checks=0;const eq=(a,b,s)=>{assert.equal(a,b,s);checks++;};const ok=(a,s)=>{assert.ok(a,s);checks++;};
 const BASE="https://malhaebook.com";
 const parse=text=>parseFlexibleImportRecords(text,"house-home","user-bin",{importYear:2025});
@@ -32,7 +33,8 @@ const post=(f,path,fields)=>app.fetch(new Request(BASE+path,{method:"POST",heade
   calls=0;const fields=new URLSearchParams({import_action:"commit",import_token:token});for(let i=2;i<=121;i++)fields.append("selected_rows",String(i));
   const response=await post(f,"/my/import",fields);const resultHtml=await response.text();eq(response.status,200,"120-row atomic import produces result page");eq(f.db.transactions.length-before,120,"all120 rows committed atomically: "+resultHtml.replace(/<script[\s\S]*?<\/script>/g," ").replace(/<style[\s\S]*?<\/style>/g," ").replace(/<[^>]+>/g," ").replace(/\s+/g," ").slice(-1700));ok(calls<=50,"commit duplicate and idempotency checks fit50");
   const rule=f.db.accountbook_recurring.find(row=>row.household_id==="house-home");rule.last_applied_month="2026-07";const id=rule.id;calls=0;
-  const edit=await post(f,"/admin/recurring/save",{id,household_id:"house-home",month:"2026-07",memo:"edited item",amount:"55000",day_of_month:"31",user_id:USER});eq(edit.status,303,"recurring item edit succeeds");eq(f.db.accountbook_recurring.find(row=>row.id===id).last_applied_month,"2026-07","edit preserves prior applied-month marker");eq(f.db.accountbook_recurring.find(row=>row.id===id).amount,55000,"edit updates in place");
+  // V22.9.149: 실제 날짜가 KST 말일이면 규칙 저장이 그달 몫을 바로 넣고 표식을 그달로 옮겨(V22.9.122 T-1) 아래 표식 단언이 다달이 말일에 떨어졌다 — 고치기는 말일이 아닌 2026-07-15 로 시계를 고정해 보낸다.
+  const edit=await withClock("2026-07-15",()=>post(f,"/admin/recurring/save",{id,household_id:"house-home",month:"2026-07",memo:"edited item",amount:"55000",day_of_month:"31",user_id:USER}));eq(edit.status,303,"recurring item edit succeeds");eq(f.db.accountbook_recurring.find(row=>row.id===id).last_applied_month,"2026-07","edit preserves prior applied-month marker");eq(f.db.accountbook_recurring.find(row=>row.id===id).amount,55000,"edit updates in place");
   for(const [csv,amount]of [["날짜,외화출금액(USD),원화금액(원),내용\n2026-07-04,12.50,18000,coffee",18000],["date,amount,currency,memo\n2026-07-04,12.50,USD,coffee",0]]) {
     calls=0;const preview=await post(f,"/my/import",{household_id:"house-home",month:"2026-07",csv_text:csv});const html=await preview.text();const token=html.match(/name="import_token" value="([^"]+)"/)?.[1];ok(token,"currency preview is signed even when rejected");const data=JSON.parse(Buffer.from(token.split(".")[0],"base64url").toString("utf8"));eq(data.ready.length,amount?1:0,"currency preview has only authorized native candidates");if(amount)eq(data.ready[0].row.amount,amount,"currency preview has correct KRW amount");
     const count=f.db.transactions.length;calls=0;await post(f,"/my/import",{import_action:"commit",import_token:token,selected_rows:"2"});eq(f.db.transactions.length-count,amount?1:0,"forged selection cannot commit a rejected USD candidate");

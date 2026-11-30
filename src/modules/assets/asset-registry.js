@@ -21,6 +21,8 @@
 // foreignCurrencyAmountIn), 분류 규칙(R-16 예외 낱말: 운동화·충전기·참기름·들기름·버스킹). 옛 주소(mobile-home(-shell)-v22993.js·
 // ab-category-rules-v22993.js, 운영 V22.9.93·94 가 쓰는 주소)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
 const MOBILE_HOME_CSS_ASSET_PATH = "/assets/mobile-home-v229138.css";
+// V22.9.149: 정기 수입·지출 화면 CSS(recurring-screen-css.js). 바이트를 바꾸면 주소를 올린다.
+const RECURRING_SCREEN_CSS_ASSET_PATH = "/assets/recurring-v229149.css";
 const AB_UIUX_CSS_ASSET_PATH = "/assets/ab-uiux-v229136.css";
 // V22.9.78(V77 N-12): 홈 스크립트·홈 셸에 실리는 quickInputDate 가 주 없이 쓴 ‘지난·저번 요일’을 오늘을 뺀 앞 요일로 읽게 바뀌어
 // 두 주소를 v22976 → v22978 로 올렸다. 옛 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
@@ -208,5 +210,6 @@ export {
   ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, ACCOUNTBOOK_V5_NOTIF_OVERLAY_HTML,
   ACCOUNTBOOK_V5_SEARCH_OVERLAY_HTML, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH,
   MOBILE_HOME_CSS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH,
+  RECURRING_SCREEN_CSS_ASSET_PATH,
 };
 // @build:exports-end

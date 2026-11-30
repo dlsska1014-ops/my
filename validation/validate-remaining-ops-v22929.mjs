@@ -29,7 +29,20 @@ ok(rollback.includes("least(28,"), "rollback retains the verified previous defin
 ok(patch.includes("on conflict do nothing") && patch.includes("recurring_spender_required"), "SQL preserves deduplication and whole-batch spender rejection");
 ok(!/alter\s+table|drop\s+table|truncate\s+/i.test(patch), "targeted patch does not alter or delete production tables");
 ok(!source.includes("unsafeMonthEndRules"), "old manual guard is removed only in SQL-first version");
-ok(source.includes('name="day_of_month" min="1" max="31"'), "admin day input supports day 31");
+// V22.9.149: 정기 항목(/admin/recurring/save)의 날짜 칸은 숫자 칸(min 1 · max 31)이 아니라 1일~30일과 ‘말일’(31)을 고르는 칸이다. 새 항목 칸과
+// 목록의 고치기 칸이 같은 칸을 쓴다 — 실제 화면에서 새 항목 칸의 선택지가 1~31 이고 31 이 ‘말일’ 인지, 31일 규칙의 고치기 칸이 31(말일)을 고른 채인지 본다.
+{
+  const fixture = await createV2265QaFixture();
+  try {
+    fixture.db.accountbook_recurring.push({ id: "day31-rule", household_id: "house-home", user_id: "user-bin", type: "expense", amount: 31000, memo: "말일 항목", category: "QA", payment_method: "", day_of_month: 31, is_active: true, created_at: "2026-07-01T00:00:00.000Z" });
+    const html = await (await call(fixture, "GET", "/reserve-plans?month=2026-07&household_id=house-home")).text();
+    const addCard = (html.match(/<section class="[^"]*\brp2Add\b[^"]*" id="add-recurring"[\s\S]*?<\/section>/) || [""])[0];
+    const days = [...((addCard.match(/<select name="day_of_month">([\s\S]*?)<\/select>/) || [])[1] || "").matchAll(/<option value="(\d+)"[^>]*>([^<]*)<\/option>/g)];
+    const editRow = (html.match(/<li class="rp2Item[^"]*" id="rp-day31-rule"[^>]*>([\s\S]*?)<\/li>/) || [])[1] || "";
+    ok(addCard.includes('action="/admin/recurring/save"') && days.length === 31 && days.every(([, value], index) => Number(value) === index + 1) && days[29][2] === "30일" && days[30][2] === "말일"
+      && /<select name="day_of_month">[\s\S]*?<option value="31" selected>말일<\/option><\/select>/.test(editRow), "admin day input supports day 31");
+  } finally { fixture.restore(); }
+}
 
 // Independent calendar expectations, including February and year boundary.
 for (const [month, lastDay] of [["2026-07", 31], ["2026-04", 30], ["2025-02", 28], ["2024-02", 29], ["2000-02", 29], ["2026-12", 31], ["2027-01", 31]]) {

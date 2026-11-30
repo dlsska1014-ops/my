@@ -115,9 +115,21 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(/<section class="card[^"]*" id="reserveAdd"><h2>납부·입금 일정 추가<\/h2>/.test(reserve), "7 reserveAdd 는 추가 양식 카드에 붙는다");
   t.ok(/<section class="card[^"]*"><h2>다가오는 납부·입금<\/h2>/.test(reserve), "7 다가오는 납부·입금 구역은 제 제목을 지킨다");
   t.ok(!text.includes("정기 수입·지출 추가") && !text.includes("고정 수입·지출"), "7 화면 안에 '정기 수입·지출 추가'·'고정 수입·지출'이 남지 않는다");
-  t.ok(text.includes("매달 자동 기록") && text.includes("납부·입금 일정") && text.includes("기록은 만들지 않습니다"), "7 두 기능(매달 자동 기록·납부·입금 일정)을 이름으로 구분하고 알림만 하는 쪽을 밝힌다");
+  // V22.9.149: 두 기능의 이름과 차이를 머리글 설명 한 문단과 각 칸이 말한다 — 매달 자동 기록 목록(#fixed)의 제목, 접힌 ‘납부·입금 일정’(#schedule) 칸 머리의
+  // ‘기록은 만들지 않고 날짜가 다가오면 알려만 줘요’(예전 문장 ‘기록은 만들지 않습니다’). 알림만 한다는 말이 일정 칸에 붙어 있는지를 그 칸 머리에서 본다.
+  const scheduleHead = strip((reserve.match(/<details class="[^"]*\brp2Sched\b[^"]*" id="schedule"[^>]*><summary>([\s\S]*?)<\/summary>/) || [])[1] || "");
+  const headNote = strip((reserve.match(/<section class="hero rp2Head[^"]*">([\s\S]*?)<\/section>/) || [])[1] || "");
+  t.ok(/<section class="[^"]*\brp2List\b[^"]*" id="fixed"[^>]*><div class="rp2ListHead"><h2 id="rp2ListTitle">매달 자동 기록<\/h2>/.test(reserve)
+    && scheduleHead.includes("납부·입금 일정") && scheduleHead.includes("기록은 만들지 않고 날짜가 다가오면 알려만 줘요")
+    && headNote.includes("자동으로 들어가요(매달 자동 기록)") && headNote.includes("‘납부·입금 일정’이 미리 알려 줘요"), "7 두 기능(매달 자동 기록·납부·입금 일정)을 이름으로 구분하고 알림만 하는 쪽을 밝힌다");
   t.ok(text.includes("이번 달 납부 일정") && !text.includes("이번 달 나갈 정기지출"), "7 위 숫자 칸은 납부·입금 일정만 센다고 이름으로 말한다");
-  t.ok(/<details class="fixedAdd"><summary>자동 기록 항목 추가<\/summary>/.test(reserve), "7 매달 자동 기록이 있으면 추가 양식은 접혀 있다");
+  // V22.9.149: 매달 자동 기록이 있을 때 추가 양식을 접던 것(fixedAdd ‘자동 기록 항목 추가’)은 없앴다 — 새 정기 항목 칸은 이름·금액·날짜 세 칸뿐이라
+  // 항목이 있든 없든 늘 펼쳐 둔다(사용자 2026-11-30 “기입하기 복잡하고 어려워”). 같은 동작은 없어 남은 뜻(항목이 있으면 목록이 앞선다)을 본다: 목록(#fixed)이
+  // 새 항목 칸(#add-recurring)보다 먼저 오고 목록 머리의 ‘+ 추가’ 가 그 칸으로 데려가며, 고를 것이 많은 칸(분류·결제수단·지출자)은 접힌 ‘더 정하기’ 안이다.
+  const addCard = (html) => (html.match(/<section class="[^"]*\brp2Add\b[^"]*" id="add-recurring"[\s\S]*?<\/section>/) || [""])[0];
+  const fixedAt = reserve.indexOf('id="fixed"');
+  t.ok(fixedAt > 0 && reserve.indexOf('id="add-recurring"') > fixedAt && /<a class="rp2AddJump" href="#add-recurring" data-rp2-addjump>/.test(reserve)
+    && /<details class="rp2More"><summary>/.test(addCard(reserve)) && !/<details class="fixedAdd/.test(reserve), "7 매달 자동 기록이 있으면 목록이 먼저이고 새 항목 칸의 ‘더 정하기’ 는 접혀 있다(예전 ‘추가 양식은 접혀 있다’)");
   t.ok(text.includes("이번 달분 지금 기록하기"), "7 이번 달분을 지금 넣는 단추 이름");
   // 이 화면은 브라우저 안내 배치(guidedUiUxClientMain)를 인라인으로 받고, 모바일 홈은 같은 함수를 홈 스크립트 자산으로 받는다.
   t.ok(reserve.includes('heading.textContent = "납부·입금 일정 추가"') && !reserve.includes("정기 항목 저장"), "7 이 화면의 인라인 안내 배치가 붙이는 제목도 같다");
@@ -126,9 +138,14 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(homeJs.includes('document.querySelector(".reserveSmartForm")'), "7 브라우저 안내 배치는 .reserveSmartForm(이제 추가 양식 하나)을 잡는다");
 
   // 매달 자동 기록이 하나도 없으면 추가 양식을 펼쳐 둔다.
+  // V22.9.149: 새 정기 항목 칸은 접는 칸이 아니라 카드 그대로다 — 양식이 카드 바로 안에 있고 이름·금액 칸이 접힌 ‘더 정하기’ 앞(보이는 곳)에 있다.
+  // 빈 목록은 처음 넣기를 권하는 안내를 보인다.
   fx.db.accountbook_recurring = (fx.db.accountbook_recurring || []).filter((row) => row.household_id !== HH);
   const empty = (await page(fx, `/reserve-plans?${Q}`)).html;
-  t.ok(/<details class="fixedAdd" open><summary>자동 기록 항목 추가<\/summary>/.test(empty), "7 매달 자동 기록이 없으면 추가 양식이 펼쳐져 있다");
+  const emptyAdd = addCard(empty);
+  t.ok(/^<section class="[^"]*\brp2Add\b[^"]*" id="add-recurring"[^>]*><h2 id="rp2AddTitle">새 정기 항목<\/h2><p class="rp2Lead">[^<]*<\/p><form class="rp2Form" method="post" action="\/admin\/recurring\/save"/.test(emptyAdd)
+    && emptyAdd.indexOf('name="memo"') > 0 && emptyAdd.indexOf('name="amount"') > 0 && emptyAdd.indexOf('name="amount"') < emptyAdd.indexOf('<details class="rp2More"')
+    && strip(empty).includes("아직 정기 항목이 없어요"), "7 매달 자동 기록이 없으면 추가 양식이 펼쳐져 있다");
 }));
 
 const version = readFileSync(new URL("../VERSION.txt", import.meta.url), "utf8").trim();

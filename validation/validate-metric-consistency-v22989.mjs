@@ -44,6 +44,11 @@ function seedV2(fx, rows = V2_ROWS) {
   for (const rule of fx.db.accountbook_recurring) if (rule.id === "recurring-rent") rule.last_applied_month = "2026-09";
 }
 const has = (haystack, needle) => String(haystack).includes(needle);
+// V22.9.149: /reserve-plans 의 칸 — 위 한 달 요약(.rp2Hero), 매달 자동 기록 목록(#fixed), 접힌 ‘납부·입금 일정’ 칸의 머리(summary), 제목(h2 — 이제 id 를 단다)의 자리.
+const reserveHeroOf = (html) => (String(html).match(/<section class="[^"]*\brp2Hero\b[^"]*"[\s\S]*?<\/section>/) || [""])[0];
+const reserveListOf = (html) => (String(html).match(/<section class="[^"]*\brp2List\b[^"]*" id="fixed"[\s\S]*?<\/section>/) || [""])[0];
+const reserveScheduleHeadOf = (html) => (String(html).match(/<details class="[^"]*\brp2Sched\b[^"]*" id="schedule"[^>]*><summary>([\s\S]*?)<\/summary>/) || [])[1] || "";
+const h2At = (html, title) => String(html).search(new RegExp(`<h2\\b[^>]*>${title}</h2>`));
 const retiredSource = read("src/modules/domain/metric-labels.js").match(/METRIC_RETIRED_LABELS = Object\.freeze\(\[([^\]]+)\]\)/);
 const RETIRED = retiredSource ? [...retiredSource[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]) : [];
 t.deepEq(RETIRED, ["분석 신뢰도", "가계부 경보", "예산 밖", "관측 기간"], "U-02 옛 이름 목록이 metric-labels.js 한곳에 있다(V2 U-02 금지 라벨 넷)");
@@ -77,9 +82,17 @@ await withClock("2026-10-29", async () => {
     t.ok(has(homeHtml, "<div class=\"homeReportTop\"><span>최근 7일</span>") && !has(homeHtml, "<span>쓰는 속도</span>"), "U-11 최근 7일을 견주는 홈 카드 이름은 ‘최근 7일’이다(한 주와 다른 기간)");
     const reserveHtml = (await page(fx, `/reserve-plans?${Q}`)).html;
     const reserve = text(reserveHtml);
-    t.ok(has(reserve, "등록 항목 매달 1 · 일정 1 매달 나감 650,000원 들어옴 0원 이번 달 아직 안 나감 1건 월세 650,000원"), "U-07 /reserve-plans 위 요약이 매달 고정 항목 기준이다");
-    const order = ["매달 자동 기록", "다가오는 납부·입금", "납부·입금 일정 추가"].map((h) => reserveHtml.indexOf(`<h2>${h}</h2>`));
-    t.ok(order.every((at) => at > 0) && order[0] < order[1] && order[1] < order[2], "U-07 칸 순서는 매달 자동 기록 → 다가오는 납부·입금 → 추가 폼");
+    // V22.9.149: 위 요약은 한 달 요약 카드(.rp2Hero)다 — 예전 ‘등록 항목 매달 1 · 일정 1 매달 나감 … 이번 달 아직 안 나감 1건 월세’ 줄 대신 매달 나가는 돈(월세 1건)·
+    // 들어오는 돈·그달 기록 진행(남은 1건)·다음 기록(반영 대기 월세)을 적는다. 납부·입금 일정(자동차보험)은 요약에 넣지 않고, 일정 건수(1)는 접힌 일정 칸 머리에 있다.
+    const reserveHero = text(reserveHeroOf(reserveHtml));
+    t.ok(has(reserveHero, "매달 나가는 돈 650,000 원 1건 매달 들어오는 돈 0 원 0건 지출 1건 중 0건 기록됨 · 남은 1건 650,000원")
+      && has(reserveHero, "다음 기록 · 반영 대기(5일) 월세 650,000원") && !has(reserveHero, "자동차보험") && !has(reserveHero, "1,200,000")
+      && /^납부·입금 일정 .*-1,200,000원 1건$/.test(text(reserveScheduleHeadOf(reserveHtml)).trim()), "U-07 /reserve-plans 위 요약이 매달 고정 항목 기준이다");
+    // V22.9.149: 제목에 id 가 붙었고, 매달 자동 기록의 추가 칸은 목록 바로 뒤 ‘새 정기 항목’ 카드가 됐다. 납부·입금 일정(다가오는 납부·입금 → 일정 추가)은
+    // 맨 아래 접힌 ‘납부·입금 일정’(#schedule) 칸 안으로 옮겼다 — 순서는 매달 자동 기록 → 새 정기 항목 → (일정 칸) 다가오는 납부·입금 → 일정 추가 폼.
+    const order = ["매달 자동 기록", "새 정기 항목", "다가오는 납부·입금", "납부·입금 일정 추가"].map((h) => h2At(reserveHtml, h));
+    const scheduleAt = reserveHtml.indexOf('id="schedule"');
+    t.ok(order.every((at) => at > 0) && order[0] < order[1] && order[1] < scheduleAt && scheduleAt < order[2] && order[2] < order[3], "U-07 칸 순서는 매달 자동 기록 → 다가오는 납부·입금 → 추가 폼");
     t.ok(/다가오는 납부·입금[\s\S]*월 준비 권장액/.test(reserve) && !/등록 항목[^가]{0,80}월 준비 권장액/.test(reserve.slice(0, reserve.indexOf("매달 자동 기록"))), "U-07 ‘월 준비 권장액’은 납부·입금 일정 칸 안으로 옮겼다");
 
     const reportsHtml = (await page(fx, `/reports?${Q}`)).html;
@@ -258,8 +271,14 @@ await withClock("2026-10-29", async () => {
     seedV2(fx);
     const restore = intercept(({ url, method }) => method === "GET" && /accountbook_recurring/.test(url.pathname) ? failure(503) : null);
     try {
-      const reserve = text((await page(fx, `/reserve-plans?${Q}`)).html);
-      t.ok(has(reserve, "등록 항목 매달 확인 불가 · 일정 1") && !/매달 0 · 일정/.test(reserve), "독립 검토 2 /reserve-plans 고정 항목을 못 읽으면 ‘매달 확인 불가’(예전 ‘매달 0’)");
+      // V22.9.149: 위 요약(.rp2Hero)은 고정 항목을 못 읽으면 숫자 칸(매달 나가는 돈·들어오는 돈·건수)을 그리지 않고 못 불러왔다고 말한다(‘0 원’·‘0건’ 이 아니다).
+      // 목록 칸도 건수 대신 못 불러왔다고 적고, 따로 읽는 일정 건수는 그대로 1건이다(예전 ‘등록 항목 매달 확인 불가 · 일정 1’).
+      const reserveHtml = (await page(fx, `/reserve-plans?${Q}`)).html;
+      const hero = text(reserveHeroOf(reserveHtml));
+      const list = reserveListOf(reserveHtml);
+      t.ok(has(hero, "정기 항목 목록을 불러오지 못했어요") && !/매달 나가는 돈|매달 들어오는 돈|\b0 원|\b0건|기록됨/.test(hero)
+        && has(text(list), "매달 자동 기록 목록을 불러오지 못했어요") && !list.includes('class="rp2Count"')
+        && /1건$/.test(text(reserveScheduleHeadOf(reserveHtml)).trim()), "독립 검토 2 /reserve-plans 고정 항목을 못 읽으면 ‘매달 확인 불가’(예전 ‘매달 0’)");
     } finally { restore(); }
   });
   // (3) 직접 적은 기록이 없어 지난 날을 셀 수 없으면 챌린지를 날짜 칸으로 그리지 않는다. 홈 칸의 상태 글자는 1년 캐시 클라이언트가 붙여

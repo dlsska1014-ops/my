@@ -195,7 +195,9 @@ await withClock("2026-07-15", async () => {
     ok(fx.db.transactions.some((row) => row.raw_text === "recurring:recurring-rent:2026-06" && row.transaction_date === "2026-06-05"), "SIM-8 기록 날짜는 요청한 달(6월 5일)이다");
     eq(rentRow(fx).last_applied_month, "2026-07", "SIM-8 지난 달 반영이 이번 달 반영 표식을 6월로 되돌리지 않는다");
     const shown = await page(fx, "/reserve-plans?month=2026-07&household_id=house-home");
-    ok(shown.html.includes("이번 달 반영 완료"), "SIM-8 이번 달 화면은 여전히 반영 완료라고 말한다");
+    // V22.9.149: 정기 수입·지출 화면을 새로 만들어 ‘이번 달 반영 완료’ 글이 없어졌다 — 같은 반영 판정(표식·그달 기록)이 그 규칙 줄(id="rp-<규칙 id>")의 상태 칩 ‘기록됨’(is-done)으로 보인다.
+    const rentState = shown.html.match(/id="rp-recurring-rent"(?:(?!<li class="rp2Item)[\s\S])*?<em class="rp2State is-([a-z]+)">([^<]*)<\/em>/);
+    ok(rentState?.[1] === "done" && rentState?.[2] === "기록됨", `SIM-8 이번 달 화면은 여전히 반영 완료라고 말한다(월세 줄 상태 칩 = 기록됨, 받은 값 ${rentState ? `${rentState[1]}/${rentState[2]}` : "없음"})`);
   });
   await fixture(async (fx) => {
     addViewer(fx);
@@ -226,7 +228,8 @@ await withClock("2026-07-15", async () => {
 });
 
 // ── T8 반복 거래 수정이 지출자를 바꾸지 않는다 ───────────────
-await fixture(async (fx) => {
+// V22.9.149: 실제 날짜가 KST 말일이면 규칙 저장이 그달 몫을 바로 넣고 표식을 그달로 옮겨(V22.9.122 T-1) ‘T8 반영 표식도 그대로다’ 가 다달이 말일에 떨어졌다 — 다른 묶음처럼 2026-07-15 로 시계를 고정한다.
+await withClock("2026-07-15", () => fixture(async (fx) => {
   rentRow(fx).user_id = "user-wifi";
   const edited = await post(fx, "/my/recurring/save", { id: "recurring-rent", household_id: HOME, month: "2026-07", type: "expense", memo: "월세", amount: "660000", category: "주거/관리", payment_method: "계좌이체", day_of_month: "5" });
   ok(edited.decoded.includes("msg=recurring_saved") && Number(rentRow(fx).amount) === 660000, "T8 수정은 저장된다");
@@ -239,7 +242,7 @@ await fixture(async (fx) => {
   ok(viewer.decoded.includes("err=recurring_spender_ineligible") && rentRow(fx).user_id === "user-wifi", "T8 명시적으로 보낸 지출자도 자격이 없으면 거절한다");
   const shown = await page(fx, "/my/settings?month=2026-07&household_id=house-home&err=recurring_spender_ineligible");
   ok(shown.html.includes("소유자·관리자·구성원"), "T8 거절 사유가 설정 화면에 보인다");
-});
+}));
 
 // ── D7 카카오 예산 현황 ─────────────────────────────────────
 await withClock("2026-07-15", async () => {
