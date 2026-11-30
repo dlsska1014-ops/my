@@ -12,8 +12,22 @@
 //     그리면 "안 썼다"는 거짓말이 되므로 빈 자리로 둔다.
 
 import { readFileSync } from "node:fs";
-import app from "../src/index.js";
-import { createV2265QaFixture } from "./qa-fixture.mjs";
+
+// V22.9.149: 시계를 2026-09-16 12:00 KST 로 고정한다(validate-prelaunch-cron-v229122 와 같은 가짜 시계 — 번들·픽스처를 불러오기 전에 바꿔
+// 픽스처가 만드는 시각도 같은 시각이 되게). 예전에는 보는 달을 실제 UTC 날짜로, 홈은 실제 KST 날짜로 그려서 카드 대표 숫자가 날에 따라
+// 생기거나 없어졌고(아래 4 의 ‘숫자가 있을 때만’ 단언) 검사 수가 40~42 로 달랐다 — 매달 1일 KST 00~09시(UTC 는 아직 지난달)에는 40 이라
+// 하한(EXPECTED_MINIMUM_CHECKS)보다 적어 2026-12-01 07:51 KST 의 main CI 가 떨어졌다. 9월 16일이면 평소 날과 같은 네 장(어디에 썼나·최근 7일·
+// 예산 항목·앞으로 나갈 돈)이고 대표 숫자 단언이 셋이다(늘 42). 7월은 픽스처의 기본 기록이 있는 달이라 식비가 예산을 넘어 예산 카드가
+// ‘homeReport isOver’ 가 되므로 고르지 않았다.
+const RealDate = globalThis.Date;
+const FIXED_NOW = RealDate.parse("2026-09-16T12:00:00+09:00");
+class FixedDate extends RealDate {
+  constructor(...args) { if (args.length === 0) super(FIXED_NOW); else super(...args); }
+  static now() { return FIXED_NOW; }
+}
+globalThis.Date = FixedDate;
+const { default: app } = await import("../src/index.js");
+const { createV2265QaFixture } = await import("./qa-fixture.mjs");
 
 let checks = 0;
 function ok(value, label) {
@@ -26,7 +40,7 @@ function eq(actual, expected, label) {
 }
 
 const source = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
-const month = new Date().toISOString().slice(0, 7);
+const month = new Date().toISOString().slice(0, 7); // 고정 시계 = 2026-07
 const householdId = "house-home";
 
 // V22.9.137 U-13: 홈 구성을 저장하지 않은 사람의 홈은 리포트 카드 넷이 꺼진 것이 기본이다(‘이번 달 요약’ 카드 한 장이 그 자리). 이 검사가 지키는 카드 내용은
@@ -152,4 +166,5 @@ eq(/<section class="homeReports"/.test(plain.html), false, "홈 구성을 저장
 eq((plain.html.match(/<section class="homeSummary"/g) || []).length, 1, "그 자리에 ‘이번 달 요약’ 카드가 한 장 있다");
 ok(plain.calls.length <= home.calls.length, `요약 카드도 새 조회를 더하지 않는다 (${plain.calls.length} ≤ ${home.calls.length})`);
 
+globalThis.Date = RealDate;
 console.log(`PASS: V22.8.91 home reports (${checks} checks)`);
