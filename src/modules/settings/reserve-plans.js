@@ -401,13 +401,20 @@ function renderReservePlanEditForm(plan = {}) {
   return `<form class="formGrid reserveEditForm" method="post" action="/admin/reserve-plan/update"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id || "")}"/><label>수입·지출${reservePlanTypeRadios("type", p.type)}</label><label>항목명<input name="name" value="${escapeHtml(p.name || "")}"/></label><label>금액<input name="amount" inputmode="numeric" value="${Number(p.amount || 0) || ""}"/></label><label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"${p.is_recurring ? " checked" : ""}/><span>매월 반복</span></label><label>반복주기<select name="recurrence" class="jsRecurrence">${recOption("monthly", "매월")}${recOption("annual", "연 1회")}${recOption("semiannual", "반기")}${recOption("quarterly", "분기")}</select></label><label class="dueMonth due1">납부·입금월 1<select name="due_month_1"><option value="">선택</option>${monthOption(0)}</select></label><label class="dueMonth due2">납부·입금월 2<select name="due_month_2"><option value="">선택</option>${monthOption(1)}</select></label><label class="dueMonth due3">납부·입금월 3<select name="due_month_3"><option value="">선택</option>${monthOption(2)}</select></label><label class="dueMonth due4">납부·입금월 4<select name="due_month_4"><option value="">선택</option>${monthOption(3)}</select></label><label>납부·입금일<input name="due_day" inputmode="numeric" value="${Number(p.due_day || 1)}"/></label><label>분류<input name="category" list="reserveCategoryList" value="${escapeHtml(p.category || "")}"/></label><label>결제수단<input name="payment_method" value="${escapeHtml(p.payment_method || "")}"/></label><label>메모<input name="memo" value="${escapeHtml(p.memo || "")}"/></label><button type="submit">수정 저장</button></form>`;
 }
 
+// 납부·입금 날짜는 ‘8월 1일’ 처럼 쓴다(올해가 아니면 ‘2027년 3월 1일’) — 화면에 ISO 날짜를 쓰지 않는다(디자인 시스템 2판, V22.9.149).
+function reserveDueLabelV229149(iso, thisYear = currentMonthKst().slice(0, 4)) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "").slice(0, 10));
+  if (!m) return String(iso || "");
+  return `${m[1] === thisYear ? "" : `${m[1]}년 `}${Number(m[2])}월 ${Number(m[3])}일`;
+}
+
 function renderReserveStatusCards(statuses = [], canManage = true) {
   if (!statuses.length) return `<div class="empty"><b>아직 등록한 납부·입금 일정이 없어요.</b><span>보험료·세금처럼 큰 지출이나 수당처럼 정해진 날 들어오는 돈부터 하나만 등록해 보세요.</span>${canManage ? `<a class="btn light" href="#reserveAdd">첫 항목 추가</a>` : ""}</div>`;
   return statuses.map((s) => {
     const p = s.plan;
     const isIncome = isIncomeReservePlan(p);
     const sign = isIncome ? "+" : "-";
-    return `<div class="reserveCard ${s.alert ? "alert" : ""} ${isIncome ? "isIncome" : ""}"><div><b>${escapeHtml(p.name)}</b><span><em class="reserveKind ${isIncome ? "kindIncome" : "kindExpense"}">${isIncome ? "수입" : "지출"}</em>${p.is_recurring ? `<em class="reserveKind kindRepeat">매월 반복</em>` : ""} ${escapeHtml(recurrenceLabel(p.recurrence))} · ${escapeHtml(p.category || "")}</span><span>다음 ${isIncome ? "입금" : "납부"}일 ${escapeHtml(s.due_date)} · ${numberWithCommas(s.days_left)}일 남음</span></div><div class="reserveAmt"><strong class="${isIncome ? "amtIncome" : "amtExpense"}">${sign}${numberWithCommas(p.amount)}원</strong><small>${isIncome ? "월 환산" : "월 준비"} ${numberWithCommas(s.monthly_reserve)}원</small>${isIncome ? "" : `<small>지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월</small>`}</div>${canManage ? `<div class="reserveActions"><details class="reserveEdit"><summary>수정</summary>${renderReservePlanEditForm(p)}</details><form method="post" action="/admin/reserve-plan/delete" onsubmit="return confirm('이 정기 항목을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger" type="submit">삭제</button></form></div>` : ""}</div>`;
+    return `<div class="reserveCard ${s.alert ? "alert" : ""} ${isIncome ? "isIncome" : ""}"><div><b>${escapeHtml(p.name)}</b><span><em class="reserveKind ${isIncome ? "kindIncome" : "kindExpense"}">${isIncome ? "수입" : "지출"}</em>${p.is_recurring ? `<em class="reserveKind kindRepeat">매월 반복</em>` : ""} ${escapeHtml(recurrenceLabel(p.recurrence))} · ${escapeHtml(p.category || "")}</span><span>다음 ${isIncome ? "입금" : "납부"}일 ${escapeHtml(reserveDueLabelV229149(s.due_date))} · ${Number(s.days_left) > 0 ? `${numberWithCommas(s.days_left)}일 남음` : "오늘"}</span></div><div class="reserveAmt"><strong class="${isIncome ? "amtIncome" : "amtExpense"}">${sign}${numberWithCommas(p.amount)}원</strong><small>${isIncome ? "월 환산" : "월 준비"} ${numberWithCommas(s.monthly_reserve)}원</small>${isIncome ? "" : `<small>지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월</small>`}</div>${canManage ? `<div class="reserveActions"><details class="reserveEdit"><summary>수정</summary>${renderReservePlanEditForm(p)}</details><form method="post" action="/admin/reserve-plan/delete" onsubmit="return confirm('이 정기 항목을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger" type="submit">삭제</button></form></div>` : ""}</div>`;
   }).join("");
 }
 
@@ -617,7 +624,7 @@ function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = 
   const upcoming = month === thisMonth ? rulesOn.find((rule) => ["wait", "today", "next"].includes(stateOf(rule).key)) : null;
   const insights = [];
   if (upcoming) insights.push(`<span class="rp2InsightRow">${icon("next")}<span>다음 기록 · <b>${escapeHtml(stateOf(upcoming).text)}(${escapeHtml(recurringDayInMonthLabelV229149(upcoming, lastDay).replace("(말일)", "·말일"))}) ${escapeHtml(upcoming.memo || upcoming.category || "정기 항목")}</b> ${upcoming.type === "income" ? "+" : ""}${numberWithCommas(upcoming.amount)}원</span></span>`);
-  if (inTotal > 0) insights.push(`<span class="rp2InsightRow">${icon("ratio")}<span>${outTotal <= inTotal ? `등록한 정기 수입의 <b>${Math.round((outTotal / inTotal) * 100)}%</b>가 고정지출로 나가고, <b>${numberWithCommas(inTotal - outTotal)}원</b>이 남아요.` : `고정지출이 등록한 정기 수입보다 <b>${numberWithCommas(outTotal - inTotal)}원</b> 많아요.`}</span></span>`);
+  if (inTotal > 0) insights.push(`<span class="rp2InsightRow">${icon("ratio")}<span>${outTotal <= inTotal ? `등록한 정기 수입의 <b class="rp2Mk">${Math.round((outTotal / inTotal) * 100)}%</b>가 고정지출로 나가고, <b>${numberWithCommas(inTotal - outTotal)}원</b>이 남아요.` : `고정지출이 등록한 정기 수입보다 <b class="rp2Mk">${numberWithCommas(outTotal - inTotal)}원</b> 많아요.`}</span></span>`);
   else if (outTotal > 0) insights.push(`<span class="rp2InsightRow">${icon("ratio")}<span>월급처럼 매달 들어오는 돈도 넣으면 고정지출이 그 수입의 몇 %인지 보여 드려요.</span></span>`);
   if (!rulesOn.length) {
     // 지난달에 그 뒤에 넣은 항목이 있으면 그것부터 말한다(켜 둔 항목은 있다). 꺼 둔 항목만 있으면 그렇게 말한다.
@@ -695,8 +702,8 @@ function renderRecurringListV229149({ rules = [], unavailable = false, canManage
 function recurringScreenCssV229149() {
   return `
 @property --rp-a{syntax:"<angle>";inherits:false;initial-value:0deg}
-.rp2{--rp-in:#087a55;--rp-in-soft:#e6f5ee;--rp-warn:#b45309;--rp-neon-a:rgba(49,130,246,.95);--rp-neon-b:rgba(16,185,129,.7);--rp-glow:0 0 0 1px var(--ab12-brand,#3182f6),0 0 18px rgba(49,130,246,.28);--rp-ease:var(--ab12-ease,cubic-bezier(.2,.8,.2,1));--rp-spring:cubic-bezier(.34,1.56,.64,1);color:var(--ab12-text,#191f28)}
-[data-ab-resolved-theme="dark"] .rp2{--rp-in:#4ade80;--rp-in-soft:#123c33;--rp-warn:#fbbf24;--rp-neon-a:rgba(96,165,250,1);--rp-neon-b:rgba(74,222,128,.85);--rp-glow:0 0 0 1px var(--ab12-brand,#4e96fa),0 0 24px rgba(78,150,250,.45)}
+.rp2{--rp-in:var(--pos,#087a55);--rp-in-soft:color-mix(in srgb,var(--pos,#087a55) 10%,var(--ab12-surface,#fff));--rp-warn:var(--ab12-warn-text,#9a3412);--rp-neon-a:color-mix(in srgb,var(--ab12-brand,#3182f6) 95%,transparent);--rp-neon-b:color-mix(in srgb,var(--pos,#087a55) 70%,transparent);--rp-glow:0 0 0 1px var(--ab12-brand,#3182f6),0 0 18px color-mix(in srgb,var(--ab12-brand,#3182f6) 28%,transparent);--rp-mark:color-mix(in srgb,var(--ab12-accent,#1d4ed8) 24%,transparent);--rp-ease:var(--ab12-ease,cubic-bezier(.2,.8,.2,1));--rp-spring:cubic-bezier(.34,1.56,.64,1);color:var(--ab12-text,#191f28)}
+[data-ab-resolved-theme="dark"] .rp2{--rp-neon-a:var(--ab12-brand,#4e96fa);--rp-neon-b:color-mix(in srgb,var(--pos,#6ee7b7) 85%,transparent);--rp-glow:0 0 0 1px var(--ab12-brand,#4e96fa),0 0 24px color-mix(in srgb,var(--ab12-brand,#4e96fa) 45%,transparent);--rp-mark:color-mix(in srgb,var(--ab12-accent,#93c5fd) 30%,transparent)}
 body.abV22812Shell{background:var(--ab12-bg,#f2f4f6)}
 .rp2 .rp2Sr{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .rp2HouseForm{display:flex;gap:8px;align-items:center;margin-top:12px}
@@ -707,10 +714,10 @@ body.abV22812Shell{background:var(--ab12-bg,#f2f4f6)}
 .rp2Lead{margin:4px 0 12px;color:var(--ab12-muted,#5f6b7a);font-size:14px;line-height:1.5}
 .rp2Fine{margin:8px 0 0;color:var(--ab12-muted,#5f6b7a);font-size:12px;line-height:1.5}
 .rp2Hero{position:relative;overflow:hidden;isolation:isolate;background:var(--ab12-surface,#fff);border:1px solid var(--ab12-line,#e9ebee);border-radius:24px;padding:8px 12px 16px;margin:0 0 12px;box-shadow:var(--ab12-elev-card,0 1px 2px rgba(0,0,0,.04));view-transition-name:rp2Hero}
-.rp2Orb{position:absolute;z-index:-1;width:220px;height:220px;right:-70px;top:-90px;border-radius:50%;background:radial-gradient(closest-side,rgba(49,130,246,.16),rgba(49,130,246,0));transform:translate3d(var(--mx,0px),var(--my,0px),0);transition:transform var(--ab12-dur-slow,320ms) var(--rp-ease);pointer-events:none}
-.rp2Orb.is-b{width:180px;height:180px;left:-60px;right:auto;top:auto;bottom:-90px;background:radial-gradient(closest-side,rgba(8,122,85,.12),rgba(8,122,85,0))}
-.rp2Mesh{position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(circle,rgba(49,130,246,.5) 1.1px,transparent 1.6px);background-size:18px 18px;background-position:9px 9px;-webkit-mask-image:radial-gradient(260px circle at var(--sx,88%) var(--sy,0%),#000,transparent 72%);mask-image:radial-gradient(260px circle at var(--sx,88%) var(--sy,0%),#000,transparent 72%);opacity:.45;transition:opacity var(--ab12-dur-slow,320ms) var(--rp-ease)}
-[data-ab-resolved-theme="dark"] .rp2Mesh{background-image:radial-gradient(circle,rgba(96,165,250,.55) 1.1px,transparent 1.6px)}
+.rp2Orb{position:absolute;z-index:-1;width:220px;height:220px;right:-70px;top:-90px;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--ab12-brand,#3182f6) 16%,transparent),transparent);transform:translate3d(var(--mx,0px),var(--my,0px),0);transition:transform var(--ab12-dur-slow,320ms) var(--rp-ease);pointer-events:none}
+.rp2Orb.is-b{width:180px;height:180px;left:-60px;right:auto;top:auto;bottom:-90px;background:radial-gradient(closest-side,color-mix(in srgb,var(--pos,#087a55) 12%,transparent),transparent)}
+.rp2Mesh{position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(circle,color-mix(in srgb,var(--ab12-brand,#3182f6) 50%,transparent) 1.1px,transparent 1.6px);background-size:18px 18px;background-position:9px 9px;-webkit-mask-image:radial-gradient(260px circle at var(--sx,88%) var(--sy,0%),#000,transparent 72%);mask-image:radial-gradient(260px circle at var(--sx,88%) var(--sy,0%),#000,transparent 72%);opacity:.45;transition:opacity var(--ab12-dur-slow,320ms) var(--rp-ease)}
+[data-ab-resolved-theme="dark"] .rp2Mesh{background-image:radial-gradient(circle,color-mix(in srgb,var(--ab12-brand,#4e96fa) 55%,transparent) 1.1px,transparent 1.6px)}
 @media (hover:hover) and (pointer:fine){.rp2Hero:hover .rp2Mesh{opacity:.85}}
 .rp2Hero::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--rp-a),transparent 0deg 250deg,var(--rp-neon-b) 300deg,var(--rp-neon-a) 340deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);opacity:0;pointer-events:none;z-index:1}
 .rp2Intro .rp2Hero::before{animation:rp2Beam 2.4s var(--rp-ease) .25s 1 both}
@@ -721,9 +728,9 @@ body.abV22812Shell{background:var(--ab12-bg,#f2f4f6)}
 .rp2Stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 0}
 .rp2Stats>div{position:relative;background:var(--ab12-surface-raised,#f4f6f8);border-radius:16px;padding:12px}
 .rp2Delta{display:inline-block;margin-left:6px;vertical-align:1px;padding:0 7px;border-radius:999px;font-style:normal;font-size:12px;font-weight:700;line-height:1.5;font-variant-numeric:tabular-nums;color:var(--ab12-action,#2563eb);background:var(--ab12-accent-soft,#e8f3ff)}
-.rp2Stats>div:last-child .rp2Delta{color:var(--rp-in);background:rgba(8,122,85,.1)}
-[data-ab-resolved-theme="dark"] .rp2Delta{color:#dbeafe;background:rgba(49,130,246,.22)}
-[data-ab-resolved-theme="dark"] .rp2Stats>div:last-child .rp2Delta{color:#a7f3d0;background:rgba(16,185,129,.18)}
+.rp2Stats>div:last-child .rp2Delta{color:var(--rp-in);background:color-mix(in srgb,var(--rp-in) 10%,transparent)}
+[data-ab-resolved-theme="dark"] .rp2Delta{color:var(--ab12-accent,#93c5fd)}
+[data-ab-resolved-theme="dark"] .rp2Stats>div:last-child .rp2Delta{background:color-mix(in srgb,var(--rp-in) 18%,transparent)}
 .rp2Js .rp2Delta{opacity:0}
 .rp2Js .rp2Delta.is-on{animation:rp2DeltaIn 2.8s var(--rp-ease) both}
 .rp2Stats dt{font-size:12px;font-weight:500;color:var(--ab12-muted,#5f6b7a)}
@@ -753,7 +760,7 @@ body.abV22812Shell{background:var(--ab12-bg,#f2f4f6)}
 .rp2Dot.is-wait,.rp2Dot.is-miss{border-color:var(--rp-warn)}
 .rp2Dot.is-skip{border-style:dashed}
 .rp2Dot.is-many{width:14px;height:14px;margin-left:-7px}
-.rp2Dot.is-many::before{content:attr(data-count);position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);font-size:10px;font-weight:700;line-height:1;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums;pointer-events:none}
+.rp2Dot.is-many::before{content:attr(data-count);position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);font-size:11px;font-weight:700;line-height:1;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums;pointer-events:none}
 .rp2Intro .rp2Dot{animation:rp2DotIn .44s var(--rp-spring) calc(180ms + var(--d) * 16ms) both}
 .rp2Intro .rp2Dot.is-today{animation:rp2DotIn .44s var(--rp-spring) calc(180ms + var(--d) * 16ms) both,rp2Ping 1.6s var(--rp-ease) 1.2s 2}
 .rp2Dot.is-added{animation:rp2DotIn .5s var(--rp-spring) .35s both,rp2Ping 1.4s var(--rp-ease) .9s 2}
@@ -767,7 +774,7 @@ body.abV22812Shell{background:var(--ab12-bg,#f2f4f6)}
 .rp2InsightIcon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .rp2InsightIcon.is-next{color:var(--ab12-action,#1d4ed8)}
 .rp2InsightIcon.is-ratio{color:var(--rp-in)}
-[data-ab-resolved-theme="dark"] .rp2InsightIcon.is-next{color:#93c5fd}
+[data-ab-resolved-theme="dark"] .rp2InsightIcon.is-next{color:var(--ab12-accent,#93c5fd)}
 .rp2Spark{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:3px;background:linear-gradient(135deg,var(--ab12-brand,#3182f6),var(--rp-in));transform:rotate(45deg);vertical-align:1px}
 .rp2Intro .rp2Spark{animation:rp2Twinkle 2.6s ease-in-out 2}
 .rp2FoundList,.rp2Rows{list-style:none;margin:0;padding:0;display:grid;gap:8px}
@@ -785,7 +792,7 @@ body.abV22812Shell{background:var(--ab12-bg,#f2f4f6)}
 .rp2Submit{width:100%;min-height:52px;border:0;background:var(--ab12-action,#1d4ed8);color:#fff;font-size:16px}
 .rp2DelBtn{border:1px solid transparent;background:transparent;color:var(--ab12-gauge-over,#b91c1c);padding:0 12px}
 body.abV22812Shell main.rp2 button.rp2Mini{background:var(--ab12-accent-soft,#e8f3ff)!important;color:var(--ab12-action,#1d4ed8)!important;border:1px solid transparent!important}
-[data-ab-resolved-theme="dark"] body.abV22812Shell main.rp2 button.rp2Mini{color:#dbeafe!important}
+[data-ab-resolved-theme="dark"] body.abV22812Shell main.rp2 button.rp2Mini{color:var(--ab12-accent,#93c5fd)!important}
 body.abV22812Shell main.rp2 button.rp2Ghost{width:100%;background:var(--ab12-surface-raised,#f4f6f8)!important;color:var(--ab12-text,#191f28)!important;border:1px solid var(--ab12-line,#e9ebee)!important}
 body.abV22812Shell main.rp2 button.rp2Chip{border-radius:999px!important}
 .rp2Form{display:grid;gap:12px}
@@ -803,14 +810,14 @@ body.abV22812Shell main.rp2 button.rp2Chip{border-radius:999px!important}
 .rp2Kind span{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:10px;font-size:14px;font-weight:500;color:var(--ab12-muted,#5f6b7a);transition:color var(--ab12-dur,180ms) var(--rp-ease),background var(--ab12-dur,180ms) var(--rp-ease)}
 .rp2Kind input:checked+span{background:var(--ab12-surface,#fff);color:var(--ab12-text,#191f28);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .rp2Kind input[value="income"]:checked+span{color:var(--rp-in)}
-.rp2Kind input:focus-visible+span{outline:3px solid var(--ab12-action,#1d4ed8);outline-offset:2px}
+.rp2Kind input:focus-visible+span{outline:3px solid var(--ab12-accent,#1d4ed8);outline-offset:2px}
 @supports selector(:has(*)){.rp2Kind::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 6px);border-radius:10px;background:var(--ab12-surface,#fff);box-shadow:0 1px 3px rgba(0,0,0,.08);transition:transform var(--ab12-dur-slow,320ms) var(--rp-spring)}.rp2Kind:has(input[value="income"]:checked)::before{transform:translateX(calc(100% + 4px))}.rp2Kind input:checked+span{background:transparent;box-shadow:none}}
 .rp2Fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .rp2FieldName{grid-column:1/-1}
 .rp2Field{display:grid;gap:6px;min-width:0;margin:0}
 .rp2Field input,.rp2Field select{width:100%;min-height:48px;border:1px solid var(--ab12-line,#e9ebee);border-radius:12px;background:var(--ab12-input-bg,#fff);color:var(--ab12-text,#191f28);padding:0 12px;font:inherit;font-size:16px;transition:border-color var(--ab12-dur-fast,120ms) var(--rp-ease),box-shadow var(--ab12-dur,180ms) var(--rp-ease)}
 .rp2Field input::placeholder{color:var(--ab12-placeholder,#52606f)}
-.rp2Field input:focus,.rp2Field select:focus{outline:none;border-color:var(--ab12-brand,#3182f6);box-shadow:0 0 0 3px rgba(49,130,246,.22)}
+.rp2Field input:focus,.rp2Field select:focus{outline:none;border-color:var(--ab12-accent,#1d4ed8);box-shadow:0 0 0 4px color-mix(in srgb,var(--ab12-accent,#1d4ed8) 22%,transparent)}
 .rp2Money{position:relative;display:block}
 .rp2Money input{padding-right:34px;font-variant-numeric:tabular-nums}
 .rp2Unit{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:14px;color:var(--ab12-muted,#5f6b7a);pointer-events:none}
@@ -828,7 +835,7 @@ body.abV22812Shell main.rp2 button.rp2Chip{border-radius:999px!important}
 .rp2ListTools{display:flex;align-items:center;gap:8px}
 .rp2Count{min-height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:999px;background:var(--ab12-surface-raised,#f4f6f8);font-size:12px;font-weight:600;color:var(--ab12-muted,#5f6b7a)}
 .rp2AddJump{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0 14px;border-radius:999px;background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-action,#1d4ed8);font-size:14px;font-weight:600;text-decoration:none}
-[data-ab-resolved-theme="dark"] .rp2AddJump{color:#dbeafe}
+[data-ab-resolved-theme="dark"] .rp2AddJump{color:var(--ab12-accent,#93c5fd)}
 .rp2Intro .rp2Item{animation:rp2In var(--ab12-dur-slow,320ms) var(--rp-ease) both;animation-delay:calc(var(--i,0) * 40ms)}
 .rp2Row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:64px;padding:10px 12px;border:1px solid var(--ab12-line,#e9ebee);border-radius:16px;background:var(--ab12-surface,#fff);list-style:none;transition:border-color var(--ab12-dur-fast,120ms) var(--rp-ease),box-shadow var(--ab12-dur,180ms) var(--rp-ease),transform var(--ab12-dur-fast,120ms) var(--rp-ease)}
 summary.rp2Row{cursor:pointer;grid-template-columns:44px minmax(0,1fr) auto 12px}
@@ -854,6 +861,8 @@ summary.rp2Row::-webkit-details-marker{display:none}
 .rp2Item.is-new .rp2Row{animation:rp2Glow 1.4s var(--rp-ease) 2}
 .rp2NewTag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 8px;border-radius:999px;background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-action,#1d4ed8);font-size:12px;font-weight:600;vertical-align:2px}
 .rp2Item.is-jump .rp2Row{animation:rp2Glow 1.4s var(--rp-ease) 1}
+.rp2Mk,.rp2Item.is-new .rp2Amt{background:linear-gradient(var(--rp-mark),var(--rp-mark)) no-repeat 0 72%/100% 58%;border-radius:3px;padding:0 2px;margin:0 -2px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.rp2Item.is-new .rp2Amt{animation:rp2Sweep 460ms cubic-bezier(.16,1,.3,1) .35s both}
 .rp2Apply{margin:12px 0 0}
 .rp2Empty{display:grid;justify-items:center;text-align:center;gap:8px;padding:8px 0 4px}
 .rp2Empty p{margin:0;display:grid;gap:4px}
@@ -886,7 +895,7 @@ summary.rp2Row::-webkit-details-marker{display:none}
 .rp2SchedBody .reserveOptional>summary{min-height:44px;padding:10px 0;box-sizing:border-box;cursor:pointer;color:var(--ab12-muted,#5f6b7a)}
 .rp2SchedAdd{margin:12px 0 0;border:1px dashed var(--ab12-line,#e9ebee);border-radius:16px;padding:0 12px}
 .rp2SchedAdd>summary{display:flex;align-items:center;gap:8px;min-height:48px;cursor:pointer;list-style:none;font-size:14px;font-weight:600;color:var(--ab12-action,#1d4ed8)}
-[data-ab-resolved-theme="dark"] .rp2SchedAdd>summary{color:#93c5fd}
+[data-ab-resolved-theme="dark"] .rp2SchedAdd>summary{color:var(--ab12-accent,#93c5fd)}
 .rp2SchedAdd>summary::-webkit-details-marker{display:none}
 .rp2SchedAdd>summary::before{content:"+";display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ab12-accent-soft,#e8f3ff);font-weight:700;line-height:1}
 .rp2SchedAdd[open]>summary::before{content:"−"}
@@ -895,17 +904,18 @@ summary.rp2Row::-webkit-details-marker{display:none}
 .rp2Toast{display:flex;align-items:center;gap:10px;animation:rp2Drop var(--ab12-dur-slow,320ms) var(--rp-ease) both}
 .rp2Toast svg{flex:none;width:22px;height:22px}
 .rp2Toast path{fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;animation:rp2Draw .42s var(--rp-ease) .12s forwards}
-.rp2 :focus-visible{outline:3px solid var(--ab12-action,#1d4ed8);outline-offset:3px}
+.rp2 :focus-visible{outline:3px solid var(--ab12-accent,#1d4ed8);outline-offset:3px}
 .rp2Chip:active,.rp2Row:active,.rp2Mini:active,.rp2Ghost:active,.rp2Submit:active,.rp2Step:active,.rp2AddJump:active{transform:scale(.97)}
 .rp2Row:active{transform:scale(.99)}
-@media (hover:hover){.rp2Chip:hover,.rp2Row:hover,.rp2FoundItem:hover,.rp2Step:hover,.rp2Ghost:hover,.rp2Mini:hover,.rp2AddJump:hover,.rp2More>summary:hover,.rp2SchedAdd>summary:hover{border-color:var(--ab12-brand,#3182f6);box-shadow:var(--rp-glow)}.rp2Row:hover{transform:translateY(-1px)}.rp2Submit:hover{box-shadow:0 0 0 1px var(--ab12-action,#1d4ed8),0 8px 22px rgba(29,78,216,.32)}.rp2DelBtn:hover{background:var(--ab12-warn-bg,#fff7ed)}.rp2Chip,.rp2FoundItem,.rp2Step,.rp2Ghost,.rp2Mini,.rp2Submit,.rp2AddJump,.rp2More>summary,.rp2SchedAdd>summary{transition:border-color var(--ab12-dur-fast,120ms) var(--rp-ease),box-shadow var(--ab12-dur,180ms) var(--rp-ease),transform var(--ab12-dur-fast,120ms) var(--rp-ease),background var(--ab12-dur,180ms) var(--rp-ease)}}
+@media (hover:hover){.rp2Chip:hover,.rp2Row:hover,.rp2FoundItem:hover,.rp2Step:hover,.rp2Ghost:hover,.rp2Mini:hover,.rp2AddJump:hover,.rp2More>summary:hover,.rp2SchedAdd>summary:hover{border-color:var(--ab12-brand,#3182f6);box-shadow:var(--rp-glow)}.rp2Row:hover{transform:translateY(-1px)}.rp2Submit:hover{box-shadow:0 0 0 1px var(--ab12-action,#1d4ed8),0 8px 22px color-mix(in srgb,var(--ab12-action,#1d4ed8) 32%,transparent)}.rp2DelBtn:hover{background:var(--ab12-warn-bg,#fff7ed)}.rp2Chip,.rp2FoundItem,.rp2Step,.rp2Ghost,.rp2Mini,.rp2Submit,.rp2AddJump,.rp2More>summary,.rp2SchedAdd>summary{transition:border-color var(--ab12-dur-fast,120ms) var(--rp-ease),box-shadow var(--ab12-dur,180ms) var(--rp-ease),transform var(--ab12-dur-fast,120ms) var(--rp-ease),background var(--ab12-dur,180ms) var(--rp-ease)}}
 @media (hover:hover) and (pointer:fine){.rp2Lit::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:radial-gradient(300px circle at var(--sx,50%) var(--sy,-30%),var(--rp-neon-a),var(--rp-neon-b) 38%,transparent 68%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);opacity:0;transition:opacity var(--ab12-dur-slow,320ms) var(--rp-ease);pointer-events:none;z-index:1}.rp2Lit:hover::after{opacity:1}}
 @keyframes rp2In{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes rp2Drop{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @keyframes rp2Draw{to{stroke-dashoffset:0}}
 @keyframes rp2Bump{0%{transform:scale(1)}40%{transform:scale(1.012)}100%{transform:scale(1)}}
 @keyframes rp2Glow{0%,100%{box-shadow:none}35%{border-color:var(--ab12-brand,#3182f6);box-shadow:var(--rp-glow)}}
-@keyframes rp2Ping{0%{box-shadow:0 0 0 0 rgba(49,130,246,.45)}100%{box-shadow:0 0 0 10px rgba(49,130,246,0)}}
+@keyframes rp2Ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ab12-brand,#3182f6) 45%,transparent)}100%{box-shadow:0 0 0 10px transparent}}
+@keyframes rp2Sweep{from{background-size:0% 58%}to{background-size:100% 58%}}
 @keyframes rp2Float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 @keyframes rp2Fill{from{transform:scaleX(0)}}
 @keyframes rp2DeltaIn{0%{opacity:0;transform:translateY(6px)}12%{opacity:1;transform:none}80%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-4px)}}
@@ -931,7 +941,7 @@ html[data-ab-hide-amounts] .rp2 number-flow{filter:blur(10px)}html[data-ab-hide-
 .rp2Check span{display:grid;gap:2px;font-size:14px;font-weight:600;line-height:1.4}
 .rp2Check small{font-size:12px;font-weight:400;color:var(--ab12-muted,#5f6b7a)}
 body.abV22812Shell main.rp2 a.rp2FindBtn{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-action,#1d4ed8);border:1px solid transparent;text-decoration:none}
-[data-ab-resolved-theme="dark"] body.abV22812Shell main.rp2 a.rp2FindBtn{color:#dbeafe}
+[data-ab-resolved-theme="dark"] body.abV22812Shell main.rp2 a.rp2FindBtn{color:var(--ab12-accent,#93c5fd)}
 .rp2SchedBody>.rp2Feedback{margin:0 0 12px}
 .rp2ToastNote{display:block;margin-top:4px;font-size:13px;font-weight:400;line-height:1.5}
 .rp2 button,.rp2 summary,.rp2 a,.rp2 select,.rp2 label,.rp2Rail{touch-action:manipulation}`;
@@ -1165,7 +1175,7 @@ async function handleReservePlansPage(request, env, url) {
   // (결과 reserve_*·그 칸 처리기의 오류 문장). 추가 칸은 한 번 더 접는다 — 저장 오류(err=reserve_*)로 돌아오면 펼친다.
   // 가장 가까운 일정은 남은 날이 가장 적은 것이다(statuses 는 남은 날 순). 예전에는 준비 알림 창 안의 것을 먼저 골라 더 먼 날을 ‘가까운 일정’ 이라 했다.
   const scheduleNext = dashboard.statuses[0] || null;
-  const scheduleNextHtml = scheduleNext ? `<small class="rp2SchedNext${scheduleNext.alert ? " is-alert" : ""}">가까운 일정 · ${escapeHtml(scheduleNext.plan?.name || "일정")} ${Number(String(scheduleNext.due_date).slice(5, 7))}월 ${Number(String(scheduleNext.due_date).slice(8, 10))}일(${Number(scheduleNext.days_left) > 0 ? `${numberWithCommas(scheduleNext.days_left)}일 남음` : "오늘"}) ${isIncomeReservePlan(scheduleNext.plan) ? "+" : "-"}${numberWithCommas(scheduleNext.plan?.amount || 0)}원</small>` : "";
+  const scheduleNextHtml = scheduleNext ? `<small class="rp2SchedNext${scheduleNext.alert ? " is-alert" : ""}">가까운 일정 · ${escapeHtml(scheduleNext.plan?.name || "일정")} ${escapeHtml(reserveDueLabelV229149(scheduleNext.due_date))}(${Number(scheduleNext.days_left) > 0 ? `${numberWithCommas(scheduleNext.days_left)}일 남음` : "오늘"}) ${isIncomeReservePlan(scheduleNext.plan) ? "+" : "-"}${numberWithCommas(scheduleNext.plan?.amount || 0)}원</small>` : "";
   const scheduleAddFold = canManage ? `<details class="rp2SchedAdd"${url.searchParams.get("err") && /^reserve_/.test(feedbackCode) ? " open" : ""}><summary>납부·입금 일정 추가</summary>${scheduleAddHtml}</details>` : scheduleAddHtml;
   const scheduleHtml = `<details class="rp2Card rp2Sched rp2Lit" id="schedule"${scheduleFeedback ? " open" : ""}><summary><span><b>납부·입금 일정</b><small>연 1회·반기·분기처럼 띄엄띄엄 오는 돈 · 기록은 만들지 않고 날짜가 다가오면 알려만 줘요</small>${scheduleNextHtml}</span><em>${numberWithCommas(plans.length)}건</em></summary><div class="rp2SchedBody">${scheduleFeedback ? feedbackHtml : ""}${scheduleSectionHtml}${scheduleAddFold}</div></details>`;
   return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>정기 수입·지출</title><style>${moneyPlanTabsCss()}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#b45309));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.filters,.formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.filters select,.filters input,.filters button,.formGrid input,.formGrid select,.formGrid button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.formGrid label{display:grid;gap:6px;font-size:12px;font-weight:1000;color:#475569}.formGrid label input,.formGrid label select{width:100%}.filters button,.formGrid button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metricGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:4px}.reserveCard{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px;margin:8px 0}.reserveCard.alert{background:#fff7ed;border-color:#fdba74}.reserveCard b{display:block;font-size:18px}.reserveCard span:not(.reserveEdit *),.reserveAmt small,.note{display:block;color:#5f6b7a;font-size:13px;line-height:1.45}.reserveAmt{text-align:right}.reserveAmt strong{display:block;font-size:18px}.reserveCard button{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 12px}.tip,.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:16px;padding:12px;line-height:1.55}.guideLine{background:#fffdf3;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:12px;line-height:1.55;margin:10px 0}.suggestBox{margin:8px 0}.suggestBox strong{display:block;font-size:12px;color:#64748b;margin:0 0 4px}.sectionHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.sectionHeadRow h2{margin:0}.fixedSum{color:#5f6b7a;font-size:13px;font-weight:500}.reserveKind{font-style:normal;display:inline-flex;align-items:center;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;margin-right:4px}.kindExpense{background:#fee2e2;color:#991b1b}.kindIncome{background:#dcfce7;color:#166534}.kindRepeat{background:#eef2ff;color:#3730a3}.amtIncome{color:#059669}.amtExpense{color:#b91c1c}.reserveActions{display:grid;gap:8px;align-content:start}.reserveEdit summary{cursor:pointer;list-style:none;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;background:#eef2ff;color:#1e3a8a;font-weight:600;padding:0 12px;font-size:13px}.reserveEdit summary::-webkit-details-marker{display:none}.reserveEdit[open]{grid-column:1/-1;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:12px;margin-top:4px}.reserveEdit .formGrid{margin-top:10px}.reserveTypeSeg{display:flex;gap:6px}.reserveTypeSeg label{flex:1;margin:0;position:relative}.formGrid .reserveTypeSeg input[type=radio],.reserveTypeSeg input[type=radio]{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}.reserveTypeSeg input:focus-visible+span{outline:3px solid #2563eb;outline-offset:2px}.reserveTypeSeg span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:14px;background:#f1f5f9;color:#475467;font-weight:400;cursor:pointer}.reserveTypeSeg input:checked+span{background:#111827;color:#fff}.reserveRepeat{display:none!important}.reserveRepeat input{width:20px!important;height:20px!important;min-height:0!important;flex:none}.fixedAdd{margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:14px;padding:0 14px}.fixedAdd>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;list-style:none}.fixedAdd>summary::-webkit-details-marker{display:none}.fixedAdd>summary::before{content:"+";font-weight:900}.fixedAdd[open]>summary::before{content:"−"}.fixedAdd[open]{padding-bottom:14px}@media(max-width:760px){body{overflow-x:hidden}.wrap{padding:12px 10px 96px}.hero{border-radius:22px;padding:18px}.hero h1{font-size:24px;line-height:1.25}.formGrid,.filters{grid-template-columns:1fr}.formGrid input,.formGrid select,.formGrid button,.filters input,.filters select,.filters button{width:100%;font-size:16px;min-height:46px}.card{border-radius:20px;padding:16px}.metricGrid{grid-template-columns:1fr}.reserveCard{grid-template-columns:1fr}.reserveAmt{text-align:left}.guideLine,.tip{font-size:13px}}${recurringScreenCssV229149()}</style></head><body>${renderUnifiedNav("reserve-plans", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h)=>h.id===householdId)||{}), households) || (households.find((h)=>h.id===householdId)||{}).name, role: String(selected?.role || "") })}<main class="wrap rp2"><script>(function(){try{var m=document.currentScript&&document.currentScript.parentNode;if(!m||!window.sessionStorage||sessionStorage.getItem('rp2:intro'))return;sessionStorage.setItem('rp2:intro','1');m.classList.add('rp2Intro');}catch(_){}})();</script>${renderMoneyPlanTabs("reserve-plans", { month, householdId, canManage })}${scheduleFeedback ? "" : feedbackHtml}${headHtml}${heroHtml}${gridHtml}${scheduleHtml}<section class="card"><h2>비정기 지출·고정비 참고 계산표</h2><p class="note">납부일까지 남은 적립 회차 계산이나 필수 생활비 기반 비상금·구독 해지 점검은 공개 계산표에서 바로 확인할 수 있습니다.</p><p class="abLinkRow"><a href="/sinking-fund-annual-expenses">비정기 지출 적립 계산표</a> · <a href="/emergency-fund-basics">비상금 목표·적립 계산표</a> · <a href="/subscription-cleanup">구독 해지·갱신 계산표</a></p></section></main>${recurringScreenScriptV229149()}</body></html>`);
