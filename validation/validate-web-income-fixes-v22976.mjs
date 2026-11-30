@@ -80,7 +80,8 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   add.fields.set("memo", "수당");
   add.fields.set("amount", "300000");
   add.fields.set("day_of_month", "20");
-  const saved = await post(fx, "/my/recurring/save", add.fields);
+  // V22.9.149(적용분 Codex 검토): 새 칸의 폼이 실제로 보내는 주소(/admin/recurring/save)로 보내 반영·예산 화면까지 따라간다(예전 주소는 아래 호환 단언).
+  const saved = await post(fx, "/admin/recurring/save", add.fields);
   t.ok(saved.location.includes("msg=recurring_saved"), `1 정기 수입을 저장한다 (${saved.decoded})`);
   const rule = fx.db.accountbook_recurring.find((row) => row.memo === "수당");
   t.eq(rule?.category, "기타수입", "1 분류를 고르지 않은 정기 수입은 '정기지출'이 아니라 '기타수입'으로 저장된다");
@@ -96,8 +97,16 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   const expense = formFields(addCardOf(html), "/admin/recurring/save");
   expense.fields.set("memo", "관리비");
   expense.fields.set("amount", "180000");
-  await post(fx, "/my/recurring/save", expense.fields);
-  t.eq(fx.db.accountbook_recurring.find((row) => row.memo === "관리비")?.category, "정기지출", "1 분류를 비운 정기 지출의 기본값은 예전과 같은 '정기지출'이다");
+  await post(fx, "/admin/recurring/save", expense.fields);
+  // V22.9.149: 새 칸(정기 화면 — V22.9.79 W-3 부터)은 분류를 비운 지출을 칸 안내 글대로 ‘기타’ 로 둔다. 예전 설정 폼 경로는 ‘정기지출’(추적표 V149 결정 필요).
+  t.ok(/비워 두면[^<]{0,6}기타/.test(addCardOf(html)), "1 새 칸의 분류 안내 글이 비우면 '기타' 라고 말한다");
+  t.eq(fx.db.accountbook_recurring.find((row) => row.memo === "관리비")?.category, "기타", "1 새 칸에서 분류를 비운 정기 지출은 안내 글대로 '기타'다");
+  // 예전 화면을 연 채 보내는 요청 때문에 남긴 예전 저장 경로(/my/recurring/save)는 예전처럼 '정기지출'이다.
+  const legacy = formFields(addCardOf(html), "/admin/recurring/save");
+  legacy.fields.set("memo", "관리비 예전 경로");
+  legacy.fields.set("amount", "170000");
+  await post(fx, "/my/recurring/save", legacy.fields);
+  t.eq(fx.db.accountbook_recurring.find((row) => row.memo === "관리비 예전 경로")?.category, "정기지출", "1 예전 저장 경로에서 분류를 비운 정기 지출의 기본값은 예전과 같은 '정기지출'이다");
 
   // 반영하면 수입 기록의 분류가 '정기지출'이 아니다.
   fx.db.accountbook_recurring.forEach((row) => { if (row.id === "recurring-rent") row.last_applied_month = MONTH; });

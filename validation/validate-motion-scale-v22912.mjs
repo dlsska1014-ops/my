@@ -72,6 +72,11 @@ eq(gaugeUses.filter((decl) => /^transition:(?:width|transform) var\(--ab12-dur-g
 const gaugeSpeeds = new Set(gaugeUses.map((decl) => decl.trim().replace(/^transition:(?:width|transform) /, "")));
 eq(gaugeSpeeds.size, 1, `그 다섯이 길이·곡선까지 글자 그대로 같다 (${gaugeSpeeds.size}가지)`);
 ok([...gaugeSpeeds][0].includes("--ab12-ease-gauge"), "가속 곡선도 막대 전용 칸을 쓴다");
+// V22.9.149(적용분 Codex 검토): 위 단언은 속성 이름을 떼고 비교해, 홈 막대 하나가 transform 으로 바뀌어도 통과했다(홈 코드는 width 를 바꾸므로
+// 그러면 막대가 한 번에 뛴다). 막대마다 실제로 바뀌는 속성을 짝지어 본다 — 넷은 width, 정기 화면의 그 달 기록 막대만 transform(scaleX).
+const gaugeBySelector = [...source.matchAll(/([^{}`]{1,160})\{[^{}]*?transition:(width|transform) var\(--ab12-dur-gauge/g)].map((m) => `${m[1].trim()}=${m[2]}`).sort();
+eq(gaugeBySelector.join(" | "), [".goalBar span=width", ".homeProgress i=width", ".overall .obar span=width", ".rp2Bar i=transform", "body.abV22812Shell .abNavBudgetTrack i=width"].join(" | "),
+  "막대마다 바뀌는 속성 하나에만 gauge 를 건다(넷은 width, 정기 화면 막대는 transform)");
 
 // ---------------------------------------------------------------------------
 // 4) 사이드바 그룹이 열릴 때 튀지 않는다

@@ -575,7 +575,7 @@ function renderRecurringRailV229149({ rules = [], lastDay = 31, todayDay = 0, st
   }).join("");
   const lanes = Math.max(0, ...placed.map((item) => item.lane));
   const label = `한 달 흐름: ${rules.map((rule) => `${recurringDayInMonthLabelV229149(rule, lastDay)} ${rule.memo || rule.category || "정기 항목"} ${rule.type === "income" ? "+" : ""}${numberWithCommas(rule.amount)}원`).join(", ")}`;
-  return `<div class="rp2Rail" data-rp2-rail style="--days:${lastDay};--lanes:${lanes}" role="img" aria-label="${escapeHtml(label)}"><span class="rp2RailLine"></span>${todayDay ? `<span class="rp2RailToday" style="--d:${todayDay}"><i>오늘</i></span>` : ""}${dots}<span class="rp2RailTicks">${[...new Set([1, 10, 20, lastDay])].map((day) => `<i style="--d:${day}">${day}</i>`).join("")}</span><span class="rp2Tip" data-rp2-tip hidden></span></div>`;
+  return `<div class="rp2Rail" data-rp2-rail style="--days:${lastDay};--lanes:${lanes}" role="img" aria-label="${escapeHtml(label)}"><span class="rp2RailLine"></span>${todayDay ? `<span class="rp2RailToday" style="--d:${todayDay}"><i>오늘</i></span>` : ""}${dots}<span class="rp2RailTicks">${[...new Set([1, 10, 20, lastDay])].map((day) => `<i style="--d:${day}">${day}</i>`).join(" ")}</span><span class="rp2Tip" data-rp2-tip hidden></span></div>`;
 }
 
 function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = "", unavailable = false, rulesOn = [], rulesOut = [], outTotal = 0, inTotal = 0, appliedOf = () => false, stateOf, lastDay = 31, todayDay = 0, added = null, offCount = 0, laterCount = 0 } = {}) {
@@ -719,8 +719,8 @@ var fine=mq('(hover: hover) and (pointer: fine)');
 function masked(){return document.documentElement.hasAttribute('data-ab-hide-amounts');}
 function hideWon(t){t=String(t==null?'':t);return masked()?t.replace(/[+−-]?\\d[\\d,]*원/g,'•••원'):t;}
 var MAXW=2000000000;
-function won(v){v=String(v==null?'':v).trim();var m=v.match(/^(?:[₩￦]\\s*)?(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*원?$/);if(m)return Number(m[1].replace(/,/g,''));m=v.match(/^(\\d+)\\s*만(?:\\s*([1-9])\\s*천|\\s*(\\d{4}))?\\s*원?$/);if(m)return Number(m[1])*10000+(m[2]?Number(m[2])*1000:m[3]?Number(m[3]):0);m=v.match(/^(\\d+)만 ?(\\d)$/);if(m)return Number(m[1])*10000+Number(m[2])*1000;m=v.match(/^([1-9])\\s*천\\s*원?$/);if(m)return Number(m[1])*1000;return NaN;}
-function judge(v){var raw=String(v==null?'':v).trim(),n=won(raw),ok=n>0&&n<=MAXW&&Math.floor(n)===n,bad=Boolean(raw)&&!ok&&(n===n||!/[십백천만억]/.test(raw));return {raw:raw,n:n,ok:ok,bad:bad,why:n===0?'금액은 1원 이상으로 넣어 주세요.':n>MAXW?'금액은 20억원까지 넣을 수 있어요.':'금액은 숫자로 넣어 주세요. 예: 180000 또는 18만'};}
+function won(v){v=String(v==null?'':v).trim();if(v.length>256)return NaN;var m=v.match(/^(?:[₩￦]\\s*)?(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*원?$/);if(m)return Number(m[1].replace(/,/g,''));m=v.match(/^(\\d+)\\s*만(?:\\s*([1-9])\\s*천|\\s*(\\d{4}))?\\s*원?$/);if(m)return Number(m[1])*10000+(m[2]?Number(m[2])*1000:m[3]?Number(m[3]):0);m=v.match(/^(\\d+)만 ?(\\d)$/);if(m)return Number(m[1])*10000+Number(m[2])*1000;m=v.match(/^([1-9])\\s*천\\s*원?$/);if(m)return Number(m[1])*1000;return NaN;}
+function judge(v){var raw=String(v==null?'':v).trim(),n=won(raw),ok=n>0&&n<=MAXW&&Math.floor(n)===n,bad=Boolean(raw)&&!ok&&(raw.length>256||n===n||!/[십백천만억]/.test(raw));return {raw:raw,n:n,ok:ok,bad:bad,why:n===0?'금액은 1원 이상으로 넣어 주세요.':n>MAXW?'금액은 20억원까지 넣을 수 있어요.':'금액은 숫자로 넣어 주세요. 예: 180000 또는 18만'};}
 function money(n){return Number(n).toLocaleString('ko-KR');}
 function dayLabel(v){return String(v)==='31'?'말일':String(v)+'일';}
 var LISTS={income:'rp2IncomeCategoryList',expense:'reserveCategoryList'};

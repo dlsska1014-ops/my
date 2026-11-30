@@ -58,8 +58,9 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
     // 같은 날(3일) 다섯 건 — 이름표는 세 줄 + ‘외 2건’(재검토 N7).
     rule("rec-d3a", { amount: 1000, category: "구독", memo: "구독 하나", day_of_month: 3 }),
     rule("rec-d3b", { amount: 2000, category: "구독", memo: "구독 둘", day_of_month: 3 }),
-    rule("rec-d3c", { amount: 3000, category: "구독", memo: "아주아주긴이름의정기구독서비스", day_of_month: 3 }),
-    rule("rec-d3d", { amount: 4000, category: "구독", memo: "구독 넷", day_of_month: 3 }),
+    // 적용분 Codex 검토: 긴 이름은 이름표에 보이는 세 줄 안에 있어야 줄임을 확인할 수 있다(같은 상태끼리는 이름순이라 ‘아…’ 로 시작한 긴 이름은 ‘외 2건’ 에 들어가 단언이 늘 참이었다).
+    rule("rec-d3c", { amount: 3000, category: "구독", memo: "구독 셋", day_of_month: 3 }),
+    rule("rec-d3d", { amount: 4000, category: "구독", memo: "가족공유음악스트리밍정기구독", day_of_month: 3 }),
     rule("rec-d3e", { amount: 5000, category: "구독", memo: "구독 다섯", day_of_month: 3 }),
   );
   const tx = (id, date, amount, memo, category) => ({ id, household_id: HH, user_id: "user-bin", transaction_date: date, type: "expense", amount, category, memo, payment_method: "국민카드", source: "web", raw_text: `${memo} ${amount}` });
@@ -119,7 +120,7 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const tipLines = tip3.split("\n");
   check("N7 이름표 = 날·건수 + 세 줄 + ‘외 2건’", tipLines.length === 5 && tipLines[0] === "3일 · 5건" && tipLines[4] === "외 2건", JSON.stringify(tip3));
   const tip3All = (html.match(/--d:3;[^>]*data-tip="[^"]*"/) || [""])[0];
-  check("N7 긴 이름은 줄임(12자 넘음 → 11자 + …)", !tip3All.includes("아주아주긴이름의정기구독서비스") && html.includes("rp2Dot") && /아주아주긴이름의정기구…/.test(tip3) === tip3.includes("아주아주긴"), JSON.stringify(tip3));
+  check("N7 긴 이름은 줄임(12자 넘음 → 11자 + …)", !tip3All.includes("가족공유음악스트리밍정기구독") && tipLines.slice(1, 4).some((line) => line.startsWith("가족공유음악스트리밍정… 4,000원 · ")), JSON.stringify(tip3));
 
   // ── 찾기(find=1)
   const found = await get(`${base}&find=1`);
@@ -127,6 +128,10 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   check("C find=1 → 후보 폼", foundCard.includes('action="/my/recurring/from-candidate"'), text(foundCard).slice(0, 200));
   const days = [...foundCard.matchAll(/name="day_of_month" value="(\d+)"/g)].map((m) => Number(m[1]));
   check("C 후보 지정일 28 상한 없음(31·30 그대로)", !days.some((d) => d === 28) && days.length > 0, `지정일 ${days.join(",")}`);
+  // 적용분 Codex 검토: 후보마다 이름과 지정일을 짝지어 본다 — 말일 후보(5월 31일·6월 30일 → 31일)가 빠지거나 29일로 바뀌어도 위 단언은 통과했다.
+  const pairs = [...foundCard.matchAll(/<form\b[^>]*action="\/my\/recurring\/from-candidate"[^>]*>([\s\S]*?)<\/form>/g)]
+    .map((m) => `${(m[1].match(/name="memo" value="([^"]*)"/) || [])[1]}=${(m[1].match(/name="day_of_month" value="(\d+)"/) || [])[1]}`).sort();
+  check("C 후보 = 헬스장 3일·적금 이체 31일(말일)", pairs.join(" · ") === "적금 이체=31 · 헬스장=3", pairs.join(" · "));
   check("P3 문구 = ‘두 달 이상’(판정 months.size ≥ 2)", foundCard.includes("두 달 이상") && !found.includes("두 달 넘게") && !html.includes("두 달 넘게"));
   // 지난 기록 읽기 실패 → 다시 찾기 링크가 주소를 바꾼다(N2)
   const failFind = (n) => audit.intercept(({ url, method }) => (method === "GET" && url.pathname.endsWith("/transactions") && url.searchParams.get("type") === "eq.expense" && url.searchParams.getAll("transaction_date").some((v) => v.startsWith("gte.2026-05")) && n-- > 0 ? new Response(JSON.stringify({ message: "down" }), { status: 503, headers: { "content-type": "application/json" } }) : null));
@@ -279,6 +284,12 @@ for (const w of words) for (const u of ["", "만", "천", "백", "만원", "천�
 for (const extra of ["1,000", "10,000", "100,000", "1,000,000", "1,00", "12,3456", "1,000원", "₩1,000,000원", "18.5만", "십만", "만원", "천원", "1억 2천만", "-5000", "+5000", "5000won", "abc", "１８００００", "18만천", "만5천", "", "  ",
   "두만원", "다섯만원", "두 만원", "이만원", "한만원", "열만원", "스무만원", "만원원", "원원", "만만", "2,000,000,000", "2,000,000,001", "20억", "21억", "20억1", "약 2만원", "2만원쯤", "18만5", "18만5원", "18 만5", "1억5천", "1억 5천만",
   "1,000만", "1000만", "1,000만원", "삼만오천원", "3만오천원", "0만", "0만원", "00", "0원", "₩0", "9".repeat(300), "1".repeat(20), "18 0000", "1,8000", "18만5000원", "18만 5000", "180000원원", "1.5", "1e5", "0x10", "18만-5", "만 5"]) samples.add(extra);
+// 적용분 Codex 검토: 길지만 값이 작은 수 — 서버는 앞뒤 빈칸을 뗀 글이 256자를 넘으면 숫자로 읽지 않는다(경계 256·257자). 예전 표본의 긴 수는 큰 값뿐이라
+// ‘0’ 256개 + ‘1’ 을 화면이 1원으로 보이고 서버는 거절하는 어긋남을 놓쳤다.
+for (const len of [255, 256, 257, 300]) for (const tail of ["1", "5000"]) {
+  const body = "0".repeat(len - tail.length) + tail;
+  for (const v of [body, ` ${body} `, `${body}원`, `₩${body}`]) samples.add(v);
+}
 // 무작위 글: 숫자·빈칸·쉼표·₩·원·단위·한글 수 글자를 섞어 1~8자.
 const alphabet = ["0", "1", "2", "5", "9", " ", ",", "₩", "원", "만", "천", "억", "백", "십", ".", "-", "두", "다섯", "오", "약", "\t"];
 let seed = 20261130 >>> 0;
@@ -311,7 +322,7 @@ for (const v of samples) {
     if (s === null) neutralRejected += 1; else neutralAccepted += 1;
   }
 }
-const must = [["두만원", "neutral"], ["다섯만원", "neutral"], ["18만5", 185000], ["2000000001", "bad"], ["2,000,000,001", "bad"], ["2000000000", 2000000000], ["0", "bad"], ["18 0000", "bad"], ["1,8000", "bad"], ["-5000", "bad"], ["18만5원", "neutral"]];
+const must = [["두만원", "neutral"], ["다섯만원", "neutral"], ["18만5", 185000], ["2000000001", "bad"], ["2,000,000,001", "bad"], ["2000000000", 2000000000], ["0", "bad"], ["18 0000", "bad"], ["1,8000", "bad"], ["-5000", "bad"], ["18만5원", "neutral"], ["0".repeat(255) + "1", 1], ["0".repeat(256) + "1", "bad"]];
 for (const [v, want] of must) {
   const j = client.judge(v);
   const got = j.ok ? j.n : j.bad ? "bad" : "neutral";
