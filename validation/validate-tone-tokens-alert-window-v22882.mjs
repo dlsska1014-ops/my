@@ -142,7 +142,11 @@ const alertCount = [...cards.values()].filter(Boolean).length;
 ok(alertCount > 0 && alertCount < cards.size, `only part of the list is highlighted (${alertCount}/${cards.size})`);
 ok(reserveHtml.includes("<span>준비 알림</span><b>2건</b>"), "the metric counts only the genuinely upcoming items");
 // V22.9.89 U-07: 위 요약의 등록 항목은 매달 자동 기록(픽스처의 월세 1)과 납부·입금 일정(5)을 나눠 센다.
-ok(reserveHtml.includes("<span>등록 항목</span><b>매달 1 · 일정 5</b>"), "every plan is still listed even when it is not highlighted");
+// V22.9.149: 위 요약의 ‘등록 항목 매달 1 · 일정 5’ 칸은 없어졌다 — 같은 두 건수는 매달 자동 기록 목록 머리(rp2Count 1건)와 접힌 ‘납부·입금 일정’ 칸 머리(5건)에 있다.
+// 강조하지 않은 일정까지 모두 카드로 남는지는 카드 자체로 본다(다섯 이름 모두, 카드 수 = 일정 수).
+const scheduleCount = (reserveHtml.match(/<details class="[^"]*\brp2Sched\b[^"]*" id="schedule"[^>]*><summary>[\s\S]*?<em>([0-9,]+)건<\/em><\/summary>/) || [])[1];
+ok(cards.size === 5 && ["코앞구독료", "멀리있는월세", "재산세곧", "재산세나중", "자동차보험"].every((name) => cards.has(name)) && scheduleCount === "5"
+  && /<span class="rp2Count">1건<\/span>/.test(reserveHtml), `every plan is still listed even when it is not highlighted (cards ${cards.size}, schedule ${scheduleCount})`);
 
 // 카카오 알림도 같은 판정을 쓴다(화면과 알림이 어긋나면 안 된다).
 const kakaoRes = await get(`/budget-alerts?month=${month}&household_id=house-home`);

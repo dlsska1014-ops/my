@@ -36,30 +36,77 @@ const BASE_ROW = { household_id: HH, user_id: "user-bin", source: "web" };
 const tx = (id, date, type, amount, category, memo, payment = "") => ({ ...BASE_ROW, id, transaction_date: date, type, amount, category, memo, payment_method: payment, raw_text: `${memo} ${amount}`, created_at: `${date}T03:00:00.000Z` });
 const budget = (id, category, amount) => ({ id, household_id: HH, month: MONTH, category, amount, created_at: `${MONTH}-01T00:00:00.000Z` });
 const EVERY_MONTH = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+// V22.9.149: 정기 항목 추가 칸은 /reserve-plans 의 새 정기 항목 칸(#add-recurring) 하나다(설정 화면의 추가 폼·/reserve-plans 의 옛 고정 항목 추가 폼은 없어졌다).
+const addCardOf = (html) => (String(html).match(/<section\b[^>]*\bid="add-recurring"[\s\S]*?<\/section>/) || [""])[0];
+// V22.9.149: 구분을 바꿀 때 분류 추천 목록·사람 칸 이름(지출자·수입자)을 바꾸는 일은 onchange 속성이 아니라 화면 스크립트다 — 그 스크립트를 새 칸 하나의 가짜 DOM 으로 돌려 바뀐 값만 본다(9번과 같은 방법, 스크립트가 오류를 삼켜도 값이 안 바뀌어 떨어진다).
+function switchAddFormKind(html) {
+  const form = (addCardOf(html).match(/<form\b[^>]*\bdata-rp2-form[\s\S]*?<\/form>/) || [""])[0];
+  const script = (String(html).match(/<script\b[^>]*>(\(function\(\)\{try\{\s*var root=document\.querySelector\('\.rp2'\)[\s\S]*?)<\/script>/) || [])[1];
+  if (!form || !script) return null;
+  let kind = "expense";
+  const onChange = [];
+  const category = { value: "", placeholder: "", list: (form.match(/<input name="category" list="([^"]*)"/) || [])[1] || "", setAttribute(name, value) { if (name === "list") this.list = value; }, addEventListener() {} };
+  const people = [...form.matchAll(/data-rp2-person>([^<]*)</g)].map((m) => ({ textContent: m[1] }));
+  const firstOption = { value: "", text: (form.match(/<select name="user_id"[^>]*><option value="">([^<]*)<\/option>/) || [])[1] || "" };
+  const fake = {
+    elements: { memo: { value: "", setCustomValidity() {} }, amount: { value: "", setCustomValidity() {}, addEventListener() {} }, day_of_month: { value: "1" }, category, user_id: { options: [firstOption] } },
+    dataset: {},
+    querySelector: (sel) => (sel === 'input[name="type"]:checked' ? { value: kind } : null),
+    querySelectorAll: (sel) => (sel === "[data-rp2-person]" ? people : []),
+    addEventListener: (event, fn) => { if (event === "change") onChange.push(fn); },
+  };
+  const root = { classList: { add() {} }, querySelectorAll: (sel) => (sel === "[data-rp2-form]" ? [fake] : []), querySelector: () => null, addEventListener() {} };
+  const doc = { querySelector: (sel) => (sel === ".rp2" ? root : null), documentElement: { hasAttribute: () => false }, addEventListener() {} };
+  const read = () => ({ list: category.list, placeholder: category.placeholder, people: [...new Set(people.map((p) => p.textContent))].join("·"), option: firstOption.text });
+  const initial = read();
+  new Function("document", "window", "location", script)(doc, { matchMedia: () => ({ matches: false }) }, { search: "", hash: "", pathname: "/reserve-plans" });
+  const to = (next) => { kind = next; onChange.forEach((fn) => fn()); return read(); };
+  return { initial, income: to("income"), expense: to("expense") };
+}
 
-// ── 1. /my/settings 정기 항목: 분류를 미리 채우지 않고, 비우면 구분에 맞는 기본값 ──
+// ── 1. 정기 항목 추가 폼: 분류를 미리 채우지 않고, 비우면 구분에 맞는 기본값 ──
+// V22.9.149: 추가 폼은 /my/settings 에서 /reserve-plans 새 정기 항목 칸으로 옮겼다 — 폼 값은 새 칸에서 읽고, 서버 규칙(빈 분류 기본값·반영된 기록의 분류)은 예전 저장 경로 /my/recurring/save(그대로)로 보내 본다(새 칸의 경로 /admin/recurring/save 기본값은 validate-recurring-web-v22979 W-3-C).
 await withClock("2026-10-21", () => fixture(async (fx) => {
-  const html = (await page(fx, `/my/settings?${Q}`)).html;
-  const add = formFields(html, "/my/recurring/save");
-  t.ok(add.found, "1 설정 화면에 정기 항목 추가 폼이 있다");
+  const settingsHtml = (await page(fx, `/my/settings?${Q}`)).html;
+  const toRecurring = (settingsHtml.match(/<a\b[^>]*href="([^"]*)"[^>]*>정기 수입·지출 열기<\/a>/) || [])[1] || "";
+  const toUrl = new URL(toRecurring.replace(/&amp;/g, "&"), BASE);
+  t.ok(!formFields(settingsHtml, "/my/recurring/save").found && !formFields(settingsHtml, "/admin/recurring/save").found, "1 설정 화면에는 정기 항목 추가 폼이 더는 없다");
+  t.ok(toUrl.pathname === "/reserve-plans" && toUrl.searchParams.get("household_id") === HH && toUrl.searchParams.get("month") === MONTH, `1 설정 화면은 같은 가계부·달의 정기 수입·지출 화면으로 가는 단추를 보인다 (${toRecurring})`);
+  const html = (await page(fx, `/reserve-plans?${Q}`)).html;
+  const add = formFields(addCardOf(html), "/admin/recurring/save");
+  t.ok(add.found, "1 정기 수입·지출 화면의 새 정기 항목 칸에 추가 폼이 있다");
   // 브라우저가 보내는 값 그대로: 사용자는 구분만 수입으로 바꾸고 내용·금액·날짜를 적는다.
   add.fields.set("type", "income");
   add.fields.set("memo", "수당");
   add.fields.set("amount", "300000");
   add.fields.set("day_of_month", "20");
-  const saved = await post(fx, "/my/recurring/save", add.fields);
+  // V22.9.149(적용분 Codex 검토): 새 칸의 폼이 실제로 보내는 주소(/admin/recurring/save)로 보내 반영·예산 화면까지 따라간다(예전 주소는 아래 호환 단언).
+  const saved = await post(fx, "/admin/recurring/save", add.fields);
   t.ok(saved.location.includes("msg=recurring_saved"), `1 정기 수입을 저장한다 (${saved.decoded})`);
   const rule = fx.db.accountbook_recurring.find((row) => row.memo === "수당");
   t.eq(rule?.category, "기타수입", "1 분류를 고르지 않은 정기 수입은 '정기지출'이 아니라 '기타수입'으로 저장된다");
   t.ok(!/name="category"[^>]*value="정기지출"/.test(add.form), "1 추가 폼의 분류 칸에 '정기지출'을 미리 채우지 않는다");
-  t.ok(/<datalist id="settingsIncomeCategoryList">[\s\S]*?<option value="급여">[\s\S]*?<option value="기타수입">/.test(html), "1 수입 분류 추천 목록(급여·기타수입)이 있다");
-  t.ok(/<select name="type"[^>]*onchange="[^"]*settingsIncomeCategoryList/.test(add.form), "1 구분을 수입으로 바꾸면 분류 추천이 수입 목록으로 바뀐다");
+  // V22.9.149: 수입 분류 추천 목록은 새 정기 항목 칸 아래의 rp2IncomeCategoryList 다(예전 설정 화면의 settingsIncomeCategoryList).
+  const incomeList = (html.match(/<datalist id="rp2IncomeCategoryList">([\s\S]*?)<\/datalist>/) || [])[1] || "";
+  t.ok(incomeList.includes('<option value="급여">') && incomeList.includes('<option value="기타수입">'), "1 수입 분류 추천 목록(급여·기타수입)이 있다");
+  // V22.9.149: 목록을 바꾸는 일은 화면 스크립트가 한다 — 스크립트를 돌려 구분을 바꾼 뒤 분류 칸의 list 를 읽고, 오가는 두 목록이 다 화면에 있는지 본다.
+  const kinds = switchAddFormKind(html);
+  const lists = [...html.matchAll(/<datalist id="([^"]+)">/g)].map((m) => m[1]);
+  t.ok(kinds?.income.list === "rp2IncomeCategoryList" && kinds?.expense.list === "reserveCategoryList" && kinds?.initial.list === "reserveCategoryList" && lists.includes("rp2IncomeCategoryList") && lists.includes("reserveCategoryList"), `1 구분을 수입으로 바꾸면 분류 추천이 수입 목록으로 바뀐다 (${JSON.stringify(kinds && [kinds.initial.list, kinds.income.list, kinds.expense.list])} · 목록 ${lists.join(",")})`);
 
-  const expense = formFields(html, "/my/recurring/save");
+  const expense = formFields(addCardOf(html), "/admin/recurring/save");
   expense.fields.set("memo", "관리비");
   expense.fields.set("amount", "180000");
-  await post(fx, "/my/recurring/save", expense.fields);
-  t.eq(fx.db.accountbook_recurring.find((row) => row.memo === "관리비")?.category, "정기지출", "1 분류를 비운 정기 지출의 기본값은 예전과 같은 '정기지출'이다");
+  await post(fx, "/admin/recurring/save", expense.fields);
+  // V22.9.149: 새 칸(정기 화면 — V22.9.79 W-3 부터)은 분류를 비운 지출을 칸 안내 글대로 ‘기타’ 로 둔다. 예전 설정 폼 경로는 ‘정기지출’(추적표 V149 결정 필요).
+  t.ok(/비워 두면[^<]{0,6}기타/.test(addCardOf(html)), "1 새 칸의 분류 안내 글이 비우면 '기타' 라고 말한다");
+  t.eq(fx.db.accountbook_recurring.find((row) => row.memo === "관리비")?.category, "기타", "1 새 칸에서 분류를 비운 정기 지출은 안내 글대로 '기타'다");
+  // 예전 화면을 연 채 보내는 요청 때문에 남긴 예전 저장 경로(/my/recurring/save)는 예전처럼 '정기지출'이다.
+  const legacy = formFields(addCardOf(html), "/admin/recurring/save");
+  legacy.fields.set("memo", "관리비 예전 경로");
+  legacy.fields.set("amount", "170000");
+  await post(fx, "/my/recurring/save", legacy.fields);
+  t.eq(fx.db.accountbook_recurring.find((row) => row.memo === "관리비 예전 경로")?.category, "정기지출", "1 예전 저장 경로에서 분류를 비운 정기 지출의 기본값은 예전과 같은 '정기지출'이다");
 
   // 반영하면 수입 기록의 분류가 '정기지출'이 아니다.
   fx.db.accountbook_recurring.forEach((row) => { if (row.id === "recurring-rent") row.last_applied_month = MONTH; });
@@ -128,7 +175,8 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   // 예전에 분류 없이 저장된 수입 항목도 읽을 때 '세금/수수료'로 채우지 않는다.
   putSetting(fx, `reserve_plans:${HH}`, JSON.stringify([{ id: "r-old", name: "직무수당", amount: 300000, type: "income", recurrence: "monthly", due_months: EVERY_MONTH, due_day: 25 }]));
   const legacy = strip((await page(fx, `/reserve-plans?${Q}`)).html);
-  t.ok(legacy.includes("직무수당 수입") && legacy.includes("기타수입") && !legacy.includes("세금/수수료 다음"), "3 분류 없는 옛 수입 항목은 '기타수입'으로 읽는다");
+  // V22.9.149: 새 정기 항목 칸의 수입 분류 추천 목록(rp2IncomeCategoryList) 글에 '기타수입'이 늘 있어, 화면 어딘가의 '기타수입'이 아니라 그 항목 카드 줄을 본다.
+  t.ok(/직무수당 수입 (?:매월 반복 )?매월 · 기타수입 다음 입금일/.test(legacy) && !legacy.includes("세금/수수료 다음"), "3 분류 없는 옛 수입 항목은 '기타수입'으로 읽는다");
 }));
 
 // ── 4. 정기 항목 화면의 고정 수입·지출 구역 ──
@@ -141,16 +189,22 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   const text = strip(html);
   t.ok(text.includes("매달 자동 기록"), "4 구역 제목이 수입·지출을 가리지 않는다(V22.9.83 '매달 자동 기록', 예전 '매월 자동 반영되는 고정 수입·지출')");
   t.ok(!text.includes("버튼 한 번으로 이번 달 기록에 넣는"), "4 '자동 반영'과 어긋나는 '버튼 한 번으로 넣는 항목' 설명이 없다");
-  t.ok(text.includes("지정일이 되면 그달 기록에 한 번 자동으로 들어가고") && text.includes("지정일 전에 넣으려면 아래 기록하기 단추를 누르세요"), "4 설명은 자동 반영(지정일)과 버튼(지금)을 한 문장으로 말한다");
-  const card = (memo) => { const i = html.indexOf(`<b>${memo}</b>`); return i < 0 ? "" : html.slice(i, html.indexOf("</form></div>", html.indexOf("/admin/recurring/delete", i)) + 13); };
-  const allowance = card("수당");
-  t.ok(/<label>수입자<select name="user_id">/.test(allowance) && allowance.includes(">수입자 선택</option>"), "4 수입 행의 수정 폼은 '수입자'라고 한다");
+  // V22.9.149: 설명이 한 문장에서 두 자리로 나뉘었다 — 머리글 '그날 기록에 자동으로 들어가요'(자동 반영)와 '이번 달분 지금 기록하기' 바로 아래 '지정일 전에 넣고 싶을 때 누르세요(기록 날짜는 지정일)'(단추)를 본다.
+  const applyText = strip((html.match(/<form\b[^>]*action="\/admin\/recurring\/apply"[\s\S]*?<\/form>/) || [""])[0]);
+  t.ok(text.includes("한 번 넣어 두면 그날 기록에 자동으로 들어가요") && applyText.includes("이번 달분 지금 기록하기") && applyText.includes("지정일 전에 넣고 싶을 때 누르세요(기록 날짜는 지정일)"), "4 설명은 자동 반영(지정일)과 버튼(지금)을 나눠 말한다(단추 설명은 단추 바로 아래)");
+  // V22.9.149: 목록 줄은 id="rp-<규칙 id>" 이고, 줄을 누르면 펼쳐지는 고치기 폼의 사람 칸은 <label><span>수입자|지출자</span><select name="user_id"> 다.
+  const card = (id) => (html.match(new RegExp(`<li\\b[^>]*\\bid="rp-${id}"[\\s\\S]*?</li>`)) || [""])[0];
+  const allowance = card("recurring-allow");
+  t.ok(/<label\b[^>]*><span\b[^>]*>수입자<\/span><select name="user_id"/.test(allowance) && allowance.includes(">수입자 선택</option>"), "4 수입 행의 수정 폼은 '수입자'라고 한다");
   t.ok(allowance.includes("이 고정 수입 항목을 삭제할까요?"), "4 수입 행의 삭제 확인은 '고정 수입'이라고 한다");
-  const rent = card("월세");
-  t.ok(/<label>지출자<select name="user_id">/.test(rent) && rent.includes("이 고정지출 항목을 삭제할까요?"), "4 지출 행은 예전처럼 '지출자'·'고정지출'이다");
-  t.ok(card("용돈").includes("수입자 확인 필요 · 수입자가 활성 참여자"), "4 수입 행의 참여자 확인 안내도 '수입자'라고 한다");
-  t.ok(text.includes("자동 기록 항목 추가") && text.includes("이번 달분 지금 기록하기"), "4 추가·반영 버튼이 수입·지출을 가리지 않는다(V22.9.83 이름)");
-  t.ok(/<select name="type" onchange="[^"]*수입자[^"]*"/.test(html) && html.includes("<span data-recurring-person>지출자</span>"), "4 추가 폼은 구분을 수입으로 바꾸면 사람 칸을 '수입자'로 바꾼다");
+  const rent = card("recurring-rent");
+  t.ok(/<label\b[^>]*><span\b[^>]*>지출자<\/span><select name="user_id"/.test(rent) && rent.includes("이 고정지출 항목을 삭제할까요?"), "4 지출 행은 예전처럼 '지출자'·'고정지출'이다");
+  t.ok(card("recurring-left").includes("수입자 확인 필요 · 수입자가 활성 참여자"), "4 수입 행의 참여자 확인 안내도 '수입자'라고 한다");
+  // V22.9.149: 추가 단추는 새 정기 항목 칸의 '매달 기록에 추가'다(예전 '자동 기록 항목 추가'). 반영 단추 '이번 달분 지금 기록하기'는 그대로다.
+  t.ok(/<button type="submit"[^>]*>매달 기록에 추가<\/button>/.test(addCardOf(html)) && applyText.includes("이번 달분 지금 기록하기"), "4 추가·반영 버튼이 수입·지출을 가리지 않는다('매달 기록에 추가'·V22.9.83 '이번 달분 지금 기록하기')");
+  // V22.9.149: 사람 칸 이름은 onchange 속성이 아니라 화면 스크립트가 바꾼다 — 스크립트 전 글은 '지출자'이고, 스크립트를 돌려 수입으로 바꾸면 '수입자'·'수입자 선택'이다.
+  const kinds = switchAddFormKind(html);
+  t.deepEq(kinds && [kinds.initial.people, kinds.income.people, kinds.income.option, kinds.expense.people, kinds.expense.option], ["지출자", "수입자", "수입자 선택", "지출자", "지출자 선택"], "4 추가 폼은 구분을 수입으로 바꾸면 사람 칸을 '수입자'로 바꾼다");
 }));
 
 // ── 6. 미분류 알림의 건수와 누르면 열리는 목록의 건수가 같다 ──

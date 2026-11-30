@@ -479,7 +479,14 @@ await withClock("2026-10-10", () => fixture(async (fx) => {
 }));
 // (b) /reserve-plans ‘반영 완료’도 홈·예산 알림과 같은 판정이다(그 달 표식 또는 그 달 기록).
 const reservePage = async (fx) => (await page(fx, `/reserve-plans?${Q}`)).html;
-const reserveBadge = (html) => (String(html).match(/<b>월세<\/b><span>[\s\S]*?<\/span><span>(이번 달 [^<]*)<\/span>/) || [])[1] || "";
+// V22.9.149: 예전 줄 글(‘이번 달 반영 완료’·‘이번 달 아직 반영 안 됨’) 대신 그 규칙의 줄(<li id="rp-<규칙 id>">)에 있는 상태 칩(<em class="rp2State is-<key>">글</em>)을
+// ‘key:글’ 로 읽는다 — 반영 판정이 같으면 ‘done:기록됨’, 아니면 지정일에 따라 ‘wait:반영 대기’(지정일이 지났는데 그달 기록이 없음)·‘today:오늘’·‘next:N일 뒤’ 다.
+const reserveRuleState = (html, ruleId) => {
+  const row = (String(html).match(new RegExp(`<li class="rp2Item[^"]*" id="rp-${ruleId}"[^>]*>([\\s\\S]*?)</li>`)) || [])[1] || "";
+  return (row.match(/<em class="rp2State is-([a-z]+)">([^<]*)<\/em>/) || []).slice(1).join(":");
+};
+// V22.9.149: 위 한 달 요약의 기록 진행 막대도 같은 판정이다(기록된 고정지출 수 / 센 고정지출 수).
+const reserveProgress = (html) => (String(html).match(/<div class="rp2Bar" role="progressbar" aria-valuemin="0" aria-valuemax="(\d+)" aria-valuenow="(\d+)"/) || []).slice(1).reverse().join("/");
 const applyButtonCount = (html) => (String(html).match(/분 (?:지금 )?기록하기( \([0-9,]+건 반영됨\))?<\/button>/) || [])[1] || "";
 await withClock("2026-10-10", () => fixture(async (fx) => {
   const rule = fx.db.accountbook_recurring.find((item) => item.id === "recurring-rent");
@@ -488,17 +495,19 @@ await withClock("2026-10-10", () => fixture(async (fx) => {
   const reads = [];
   intercept(({ url, method }) => { if (method === "GET" && url.pathname.endsWith("/transactions")) reads.push(url.searchParams.getAll("raw_text").join("&")); });
   const html = await reservePage(fx);
-  await check("S-2 /reserve-plans: 표식 저장이 늦어도(9월) 그 달 기록이 있으면 ‘이번 달 반영 완료’다(홈·예산 알림과 같음)", () => all(same(reserveBadge(html), "이번 달 반영 완료"), same(applyButtonCount(html), " (1건 반영됨)")));
+  // V22.9.149: ‘이번 달 반영 완료’ = 월세 줄의 상태 칩 ‘기록됨’, 위 요약의 기록 진행도 1/1 이다.
+  await check("S-2 /reserve-plans: 표식 저장이 늦어도(9월) 그 달 기록이 있으면 ‘이번 달 반영 완료’다(홈·예산 알림과 같음)", () => all(same(reserveRuleState(html, "recurring-rent"), "done:기록됨"), same(reserveProgress(html), "1/1"), same(applyButtonCount(html), " (1건 반영됨)")));
   await check("S-2 /reserve-plans: 그 달 반영 표식이 달린 기록만 한 번 읽는다(+1)", () => same(reads, [`like.recurring:*:${MONTH}`]));
   rule.last_applied_month = MONTH;
   fx.db.transactions = fx.db.transactions.filter((row) => row.id !== "s2-rent-oct");
-  await check("S-2 /reserve-plans: 반영된 기록을 지워도 표식이 그 달이면 반영 완료다(예전과 같음)", async () => same(reserveBadge(await reservePage(fx)), "이번 달 반영 완료"));
+  await check("S-2 /reserve-plans: 반영된 기록을 지워도 표식이 그 달이면 반영 완료다(예전과 같음)", async () => { const again = await reservePage(fx); return all(same(reserveRuleState(again, "recurring-rent"), "done:기록됨"), same(reserveProgress(again), "1/1")); });
   rule.last_applied_month = "2026-09";
   fx.db.transactions.push(fixedRow("recurring-rent", MONTH, "2026-10-05", 650000, { id: "s2-rent-oct" }));
   const stop = intercept(({ url, method }) => (method === "GET" && url.pathname.endsWith("/transactions") ? failure() : null));
   let failed;
   try { failed = await page(fx, `/reserve-plans?${Q}`); } finally { stop(); }
-  await check("S-2 /reserve-plans: 표식 기록을 못 읽어도 화면은 열리고 예전처럼 표식(last_applied_month)만으로 센다", () => all(same(failed.status, 200), same(reserveBadge(failed.html), "이번 달 아직 반영 안 됨")));
+  // V22.9.149: ‘이번 달 아직 반영 안 됨’ = 월세 줄이 기록됨이 아니다 — 오늘(10일)은 지정일(5일) 뒤라 ‘반영 대기’ 이고, 위 요약도 0/1 이다.
+  await check("S-2 /reserve-plans: 표식 기록을 못 읽어도 화면은 열리고 예전처럼 표식(last_applied_month)만으로 센다", () => all(same(failed.status, 200), same(reserveRuleState(failed.html, "recurring-rent"), "wait:반영 대기"), same(reserveProgress(failed.html), "0/1")));
 }));
 // (c) 생활비 리포트(/reports)의 ‘이번 달 반영’도 같은 판정이다.
 const reportTag = (html) => (String(html).match(/<b>월세<\/b><small>[^<]*<\/small><\/div><div class="amt">[^<]*<span class="lrTag[^"]*">([^<]*)<\/span>/) || [])[1] || "";

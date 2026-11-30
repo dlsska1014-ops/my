@@ -4,6 +4,7 @@
 //        없습니다'·합계 0원을 보였다. 이미 있는 항목을 다시 추가하게 만들었다(같은 규칙이 둘이면 다달이 두 번 기록된다).
 //        이제 '불러오지 못했어요 … 새로고침해 확인한 뒤 추가' 와 '확인 불가'를 보인다. 같은 내용을 짧은 시간(10분) 안에 다시
 //        보내면 새로 만들지 않는 것(V22.9.76)과, 목록을 못 읽으면 같은 항목 확인도 못 하므로 새로 만들지 않는 것도 다시 본다.
+//        V22.9.149: /reserve-plans 가 한 화면(한 달 요약·날짜순 목록·새 정기 항목 칸)으로 바뀌고 /my/settings 의 정기 표·추가 폼이 없어져(요약·단추만) 같은 뜻을 새 글로 본다.
 //   W-3  V22.9.76 배포(2026-10-22 19:32 KST) 전에 분류를 비워 만든 정기 수입 계획은 지출 기본값 '세금/수수료'로 저장됐다.
 //        이 값은 읽을 때 수입 기본 분류 '기타수입'으로 보이고 다음 저장 때 그 값으로 남는다. 배포 뒤에 만든 수입 계획과 지출
 //        계획의 '세금/수수료', 수정 화면에서 고른 분류는 그대로다. /reserve-plans 고정 항목 추가 폼(/admin/recurring/save)도
@@ -39,11 +40,15 @@ for (const [mode, categoriesPresent] of MODES) {
     const r = strip(reserve.html), s = strip(settings.html);
     eq(reserve.status, 200, `D25-A ${mode} /reserve-plans 는 목록을 못 읽어도 열린다`);
     ok(r.includes("매달 자동 기록 목록을 불러오지 못했어요") && r.includes("새로고침해 목록을 확인한 뒤 추가해 주세요"), `D25-A ${mode} /reserve-plans 는 목록을 불러오지 못했다고 알리고 확인한 뒤 추가하라고 한다`);
-    ok(r.includes("매달 자동 기록 목록 확인 불가"), `D25-A ${mode} /reserve-plans 매달 자동 기록 요약은 '목록 확인 불가'다`);
-    ok(!r.includes("등록된 항목 없음") && !r.includes("아직 없습니다. 월세·보험·구독료처럼"), `D25-A ${mode} /reserve-plans 는 '등록된 항목 없음'·'아직 없습니다'를 보이지 않는다 (예전: 목록 실패를 빈 목록으로 보였다)`);
+    // V22.9.149: 매달 자동 기록 요약(예전 '매달 자동 기록 목록 확인 불가' 칸)은 위 한 달 요약 칸(data-rp2-hero)이다 — 목록을 못 읽으면 금액·건수 없이 '불러오지 못했어요'다.
+    const hero = strip((reserve.html.match(/<section\b[^>]*\bdata-rp2-hero[^>]*>[\s\S]*?<\/section>/) || [""])[0]);
+    ok(hero.includes("정기 항목 목록을 불러오지 못했어요") && !hero.includes("매달 나가는 돈") && !/\d\s*원|\d건/.test(hero), `D25-A ${mode} /reserve-plans 매달 자동 기록 요약은 금액·건수 대신 '목록을 불러오지 못했어요'다 (${hero.trim().slice(0, 80)})`);
+    // V22.9.149: 빈 목록 안내 글이 바뀌었다(목록 '아직 정기 항목이 없어요'·'매달 자동 기록 0건', 요약 '아직 등록한 항목이 없어요') — 새 글이 없는지 본다.
+    ok(!r.includes("아직 정기 항목이 없어요") && !r.includes("아직 등록한 항목이 없어요") && !r.includes("매달 자동 기록 0건"), `D25-A ${mode} /reserve-plans 는 빈 목록 안내('아직 정기 항목이 없어요'·'0건')를 보이지 않는다 (예전: 목록 실패를 빈 목록으로 보였다)`);
     eq(settings.status, 200, `D25-A ${mode} /my/settings 는 목록을 못 읽어도 열린다`);
     ok(s.includes("정기 항목 목록을 불러오지 못했어요"), `D25-A ${mode} /my/settings 는 정기 항목 목록을 불러오지 못했다고 알린다`);
-    ok(!s.includes("아직 정기지출이 없습니다"), `D25-A ${mode} /my/settings 는 '아직 정기지출이 없습니다'를 보이지 않는다`);
+    // V22.9.149: 설정 화면의 정기 항목 표(빈 줄 '아직 정기지출이 없습니다')는 없어졌다 — 빈 목록은 요약 '등록 건수 0건'으로 보이므로 그 글도 없는지 본다.
+    ok(!s.includes("아직 정기지출이 없습니다") && !s.includes("등록 건수 0건"), `D25-A ${mode} /my/settings 는 빈 목록('등록 건수 0건')처럼 보이지 않는다`);
     ok(s.includes("정기지출 합계 확인 불가") && s.includes("등록 건수 확인 불가") && !s.includes("정기지출 합계 0원"), `D25-A ${mode} /my/settings 정기 합계는 0원이 아니라 '확인 불가'다`);
   }, { categoriesPresent }));
 }
@@ -51,11 +56,15 @@ for (const [mode, categoriesPresent] of MODES) {
 // ── D-25-B: 목록을 읽었고 비어 있으면 예전처럼 '없음'을 보인다 ─────────────────────────────────────────
 await withClock("2026-10-26", () => fixture(async (fx) => {
   fx.db.accountbook_recurring.length = 0;
-  const r = strip((await page(fx, `/reserve-plans?${Q}`)).html);
+  const reserveHtml = (await page(fx, `/reserve-plans?${Q}`)).html;
+  const r = strip(reserveHtml);
   const s = strip((await page(fx, `/my/settings?${Q}`)).html);
-  ok(r.includes("매달 자동 기록 등록된 항목 없음") && r.includes("아직 없습니다. 월세·보험·구독료처럼"), "D25-B 빈 목록이면 /reserve-plans 는 '등록된 항목 없음'이다");
+  // V22.9.149: 빈 목록 안내가 바뀌었다 — 요약 '0원·0건 … 아직 등록한 항목이 없어요', 목록 '매달 자동 기록 0건 … 아직 정기 항목이 없어요'(예전 '등록된 항목 없음'·'아직 없습니다. 월세·보험·구독료처럼').
+  const hero = strip((reserveHtml.match(/<section\b[^>]*\bdata-rp2-hero[^>]*>[\s\S]*?<\/section>/) || [""])[0]);
+  ok(/매달 나가는 돈 0 ?원 0건/.test(hero) && hero.includes("아직 등록한 항목이 없어요") && r.includes("매달 자동 기록 0건") && r.includes("아직 정기 항목이 없어요"), `D25-B 빈 목록이면 /reserve-plans 는 '등록된 항목 없음'(요약 0원·0건, 목록 '아직 정기 항목이 없어요')이다 (${hero.trim().slice(0, 100)})`);
   ok(!r.includes("불러오지 못했어요"), "D25-B 빈 목록은 실패 안내를 보이지 않는다");
-  ok(s.includes("아직 정기지출이 없습니다") && s.includes("정기지출 합계 0원") && !s.includes("확인 불가"), "D25-B 빈 목록이면 /my/settings 는 '아직 정기지출이 없습니다'·합계 0원이다");
+  // V22.9.149: 설정 화면의 정기 항목 표(빈 줄 '아직 정기지출이 없습니다')는 없어졌다 — 빈 목록은 요약 네 칸의 '정기지출 합계 0원'·'등록 건수 0건'으로 본다.
+  ok(s.includes("정기지출 합계 0원") && s.includes("등록 건수 0건") && !s.includes("확인 불가") && !s.includes("불러오지 못했어요"), "D25-B 빈 목록이면 /my/settings 는 정기지출 합계 0원·등록 건수 0건이다(표의 '아직 정기지출이 없습니다' 줄은 없어졌다)");
 }));
 
 // ── D-25-C: 같은 고정 항목을 다시 보내도 규칙은 하나, 목록을 못 읽으면 새로 만들지 않는다 ──────────────────────
@@ -87,7 +96,8 @@ const LEGACY = [
   { id: "r-new", name: "세금환급", amount: 80000, type: "income", recurrence: "annual", due_months: [5], due_day: 28, category: "세금/수수료", created_at: "2026-10-23T01:00:00.000Z" },
   { id: "r-tax", name: "자동차세", amount: 240000, type: "expense", recurrence: "semiannual", due_months: [6, 12], due_day: 16, category: "세금/수수료", created_at: "2026-09-01T00:00:00.000Z" },
 ];
-const card = (text, name) => { const i = text.indexOf(`${name} `); return i < 0 ? "" : text.slice(i, i + 60); };
+// V22.9.149: 접힌 납부·입금 일정 칸 머리의 '가까운 일정 · 이름 11월 25일(30일 남음) +금액'(분류 없음)이 카드보다 먼저 나와, 이름 첫 자리가 아니라 카드 줄('이름 수입|지출 … · 분류')을 찾는다.
+const card = (text, name) => { const i = text.search(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (?:수입|지출) `)); return i < 0 ? "" : text.slice(i, i + 60); };
 for (const [mode, categoriesPresent] of MODES) {
   await withClock("2026-10-26", () => fixture(async (fx) => {
     putSetting(fx, PLANS, JSON.stringify(LEGACY));

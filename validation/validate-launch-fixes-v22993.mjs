@@ -585,12 +585,29 @@ await fixture(async (fx) => {
 });
 
 // ── Q-15 정기 추가 폼 ─────────────────────────────────────────────────────────────────
+// V22.9.149: 새 정기 항목 칸(#add-recurring)은 넣는 사람(활성 참여자)을 지출자로 미리 골라 둔다(접힌 ‘더 정하기’ 안) — 예전 ‘지출자 선택’ 필수 칸이
+// 막던 빈 지출자는 처음부터 없다. 미리 고를 사람이 없을 때(관리자 세션처럼 넣는 사람이 없을 때)만 지출자 칸을 필수로 두고 ‘더 정하기’ 를 펼친다
+// (접힌 칸 안의 필수 칸은 막히기만 하고 보이지 않는다). 서버도 빈 지출자를 넣는 사람으로 채우거나(활성 참여자일 때) 거절한다 — 빈 지출자로는 저장되지 않는다.
+// 칸 검사는 새 항목 칸만 본다(목록의 고치기 칸도 같은 action 의 폼이다).
 await withClock("2026-10-31", () => fixture(async (fx) => {
-  const html = (await page(fx, `/reserve-plans?month=2026-07&household_id=${HH}`)).html;
-  ok(/<select name="user_id" required/.test(html), "Q-15 지출자를 비워 두고 보내지 못한다");
-  ok(/<input[^>]*name="amount"[^>]*required|<input[^>]*required[^>]*name="amount"/.test(html), "Q-15 금액을 비워 두고 보내지 못한다");
+  const addCardOf = (html) => (html.match(/<section class="[^"]*\brp2Add\b[^"]*" id="add-recurring"[\s\S]*?<\/section>/) || [""])[0];
+  const add = addCardOf((await page(fx, `/reserve-plans?month=2026-07&household_id=${HH}`)).html);
+  ok(/<details class="rp2More"><summary>[\s\S]*<select name="user_id"><option value="">지출자 선택<\/option><option value="user-bin" selected>/.test(add), "Q-15 지출자를 비워 두고 보내지 못한다");
+  ok(/<input[^>]*name="amount"[^>]*required|<input[^>]*required[^>]*name="amount"/.test(add), "Q-15 금액을 비워 두고 보내지 못한다");
   const back = await post(fx, "/admin/recurring/save", { household_id: HH, month: "2026-07", type: "expense" });
   ok(back.decoded.includes("month=2026-07"), `Q-15 돌아갈 주소가 보던 달을 유지한다(${back.decoded})`);
+  Object.assign(fx.env, { ADMIN_PASSWORD: "q15-admin-password", ADMIN_SESSION_SECRET: "q15-admin-session-secret" });
+  const login = await post(fx, "/login", { password: fx.env.ADMIN_PASSWORD }, { cookie: "" });
+  const adminCookie = (login.setCookie.match(/ab_admin=[^;]+/) || [""])[0];
+  ok(adminCookie, "Q-15 시험: 관리자 세션을 받는다");
+  const adminAdd = addCardOf((await page(fx, `/reserve-plans?month=2026-07&household_id=${HH}`, { cookie: adminCookie })).html);
+  ok(/<details class="rp2More" open><summary>[\s\S]*<select name="user_id" required><option value="" selected>지출자 선택<\/option>/.test(adminAdd), "Q-15 미리 고를 지출자가 없으면 지출자 칸을 펼쳐 필수로 둔다");
+  const rulesBefore = fx.db.accountbook_recurring.length;
+  const blank = await post(fx, "/admin/recurring/save", { household_id: HH, month: "2026-07", type: "expense", memo: "Q15 빈 지출자", amount: "10000", day_of_month: "5", user_id: "" }, { cookie: adminCookie });
+  ok(blank.decoded.includes("err=recurring_spender_ineligible") && fx.db.accountbook_recurring.length === rulesBefore, `Q-15 넣는 사람이 없는데 지출자를 비워 보내면 저장하지 않는다(${blank.decoded})`);
+  await post(fx, "/admin/recurring/save", { household_id: HH, month: "2026-07", type: "expense", memo: "Q15 넣는 사람", amount: "10000", day_of_month: "5", user_id: "" });
+  const saved = fx.db.accountbook_recurring.filter((row) => row.memo === "Q15 넣는 사람");
+  ok(saved.length === 1 && saved[0].user_id === "user-bin", `Q-15 지출자를 비워 보내면 넣는 사람(활성 참여자)으로 저장한다(${JSON.stringify(saved.map((row) => row.user_id))})`);
 }));
 
 // ── Q-16~Q-19 화면 깨짐(Aside 2차 검수) ─────────────────────────────────────────────────────

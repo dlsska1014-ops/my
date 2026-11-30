@@ -2,6 +2,7 @@
 //  1. 홈 최근 피드가 필터·검색으로 비면 '첫 거래를 기록' 이 아니라 '조건에 맞는 기록이 없습니다' 를 띄운다(#10).
 //     renderV8TxCards 의 여섯째 인자 { filtered } 로 가른다. 기존 호출(인자 5개 이하)은 예전 문구 그대로다(되돌림 없음).
 //  2. /my/settings 정기 항목 추가 폼의 '일자' 칸에 보이는 라벨('매월 … 일')과 aria-label 을 둔다(F-B). 예전에는 값 '1' 만 보였다.
+//     V22.9.149: 정기 항목 추가 폼은 /reserve-plans 의 새 정기 항목 칸(#add-recurring)으로 옮겼다. 같은 뜻(이름 붙은 칸·보이는 라벨·1~31·기본값)을 그 칸에서 본다.
 // 판 이름 글자는 적지 않는다('판 번호 정본' 검사). 오프라인: 픽스처 + app.fetch, DB·바깥 요청 없음.
 import { readFileSync } from "node:fs";
 import { counter, fixture, page, withClock } from "./lib-audit-v22934.mjs";
@@ -59,11 +60,30 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   // F-B: 정기 항목 추가 폼의 '일자' 라벨
   const settings = await page(fx, `/my/settings?${HH}&month=2026-07`);
   eq(settings.status, 200, "설정 화면 200");
-  ok(settings.html.includes('class="recurDay"'), "정기 일자 칸이 recurDay 라벨로 감싸진다");
-  ok(settings.html.includes('aria-label="반복 일자(매월 며칠)"'), "정기 일자 칸에 aria-label 이 있다");
-  ok(settings.html.includes("<span>매월</span>") && settings.html.includes("<span>일</span>"), "정기 일자 칸에 보이는 '매월 … 일' 라벨이 있다");
-  ok(settings.html.includes('name="day_of_month" type="number" min="1" max="31" value="1"'), "정기 일자 입력(1~31, 기본 1)은 그대로다");
-  ok(/\.rowform\{display:grid;grid-template-columns:100px 1fr 150px 150px 150px 132px auto/.test(settings.html), "정기 폼 일자 열 너비가 라벨에 맞게 넓어졌다(132px)");
+  // V22.9.149: 설정 화면의 정기 항목 표·추가 폼은 없어졌다 — 설정 화면은 요약과 정기 수입·지출 화면(/reserve-plans)으로 가는 단추만 둔다.
+  ok(!settings.html.includes('name="day_of_month"') && !settings.html.includes('action="/my/recurring/save"'), "설정 화면에는 정기 항목 추가 폼(일자 칸)이 더는 없다");
+  ok(/<a\b[^>]*href="\/reserve-plans\?[^"]*\bhousehold_id=house-home\b[^"]*"[^>]*>정기 수입·지출 열기<\/a>/.test(settings.html), "설정 화면은 정기 항목을 넣는 정기 수입·지출 화면으로 가는 단추를 보인다");
+  // V22.9.149: 일자 칸은 /reserve-plans 새 정기 항목 칸(#add-recurring)의 select(1~31, 31 = 말일)이고 보이는 라벨 '매달 며칠'이 감싼다 — 라벨 글이 칸 이름이라 aria-label 이 없고, 고른 값도 'N일'·'말일'로 보인다.
+  const addCardOf = (html) => (String(html).match(/<section\b[^>]*\bid="add-recurring"[\s\S]*?<\/section>/) || [""])[0];
+  const dayLabelOf = (card) => (card.match(/<label\b[^>]*>((?:(?!<\/?label\b)[\s\S])*?<select name="day_of_month"[^>]*>[\s\S]*?<\/select>(?:(?!<\/?label\b)[\s\S])*?)<\/label>/) || [])[1] || "";
+  const dayChoicesOf = (card) => {
+    const options = [...dayLabelOf(card).matchAll(/<option value="(\d+)"( selected)?>([^<]*)<\/option>/g)];
+    return { values: options.map((m) => Number(m[1])), texts: options.map((m) => m[3]), selected: (options.find((m) => m[2]) || options[0] || [])[1] || "" };
+  };
+  const reserve = await page(fx, `/reserve-plans?${HH}&month=2026-07`);
+  eq(reserve.status, 200, "정기 수입·지출 화면 200");
+  const dayLabel = dayLabelOf(addCardOf(reserve.html));
+  ok(Boolean(dayLabel), "정기 일자 칸(새 정기 항목 칸의 select)이 라벨로 감싸진다");
+  eq(dayLabel.replace(/<select[\s\S]*<\/select>/, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), "매달 며칠", "정기 일자 칸의 이름은 감싼 라벨의 보이는 글 '매달 며칠'이다(예전 aria-label '반복 일자(매월 며칠)' 자리)");
+  const julyDays = dayChoicesOf(addCardOf(reserve.html));
+  eq(julyDays.texts.join(" "), [...Array.from({ length: 30 }, (_, i) => `${i + 1}일`), "말일"].join(" "), "정기 일자 칸에 보이는 '매달 며칠 … N일' 글이 있다(고른 날이 1일~30일·말일로 보인다)");
+  // V22.9.149: 기본값은 이번 달을 보면 오늘(7월 15일), 다른 달을 보면 예전처럼 1일이다(예전 폼은 늘 1).
+  const augDays = dayChoicesOf(addCardOf((await page(fx, `/reserve-plans?${HH}&month=2026-08`)).html));
+  eq(`${julyDays.values.join(",") === Array.from({ length: 31 }, (_, i) => i + 1).join(",") ? "1~31" : julyDays.values.join(",")} · 이번 달 기본 ${julyDays.selected} · 다른 달 기본 ${augDays.selected}`, "1~31 · 이번 달 기본 15 · 다른 달 기본 1", "정기 일자 입력은 1~31(31 = 말일)이고 기본값은 이번 달이면 오늘, 다른 달이면 1이다");
+  // V22.9.149: 옛 설정 폼(.rowform — 일자 열 132px)이 없어졌다. 새 칸은 라벨 ‘매달 며칠’ 을 칸 위에 두어 열 너비에 기대지 않는다(위 라벨 단언).
+  // 설정 화면 인라인 style 에 남았던 쓰는 요소 없는 옛 규칙도 지웠다 — 남아 있으면 이 단언이 죽은 규칙을 읽고 늘 통과했다.
+  // 셸 CSS(1년 캐시 자산)의 `.abPageSettings .rowform` 한 줄은 자산 바이트를 바꾸지 않으려고 그대로 둔다(validate-responsive-operations-v22923).
+  ok(!/\.rowform|recurDay/.test(settings.html), "설정 화면에 옛 정기 폼(.rowform·.recurDay)의 칸·CSS 가 남지 않는다");
 }));
 
 done();

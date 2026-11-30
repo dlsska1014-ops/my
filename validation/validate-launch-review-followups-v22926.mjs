@@ -21,6 +21,7 @@ import app, {
   setCategoryKeywords,
 } from "../src/index.js";
 import { createV2265QaFixture } from "./qa-fixture.mjs";
+import { withClock } from "./lib-audit-v22934.mjs";
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -414,7 +415,8 @@ ok((source.match(/withHouseholdDatabaseLease\(env,/g) || []).length >= 6, "manua
     eq(fixture.db.accountbook_recurring.find((item) => item.id === "recurring-rent").last_applied_month, "2026-07", "normal 1-28 recurring rule remains functional");
 
     fixture.db.__before_rpc = null;
-    response = await call(fixture, "POST", "/my/recurring/save", { body: createBody });
+    // V22.9.149: 실제 날짜가 KST 말일이면 규칙 저장이 그달 몫을 바로 넣고 표식을 그달로 옮겨(V22.9.122 T-1) 아래 7월 표식 단언이 다달이 말일에 떨어졌다 — 다시 보내는 저장은 말일이 아닌 2026-07-15 로 시계를 고정한다.
+    response = await withClock("2026-07-15", () => call(fixture, "POST", "/my/recurring/save", { body: createBody }));
     ok(String(response.headers.get("location") || "").includes("msg=recurring_saved"), "day-31 mutation retry succeeds after the manual lease releases");
     ok(fixture.db.accountbook_recurring.some((item) => item.memo === "경합말일" && Number(item.day_of_month) === 31), "retry stores the requested day-31 rule without rerouting or marking it applied");
 

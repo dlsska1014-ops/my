@@ -37,6 +37,7 @@ import {
   budgetCenterSummary, budgetPlanFingerprint, budgetPlanMessage, budgetStatusLabel, fetchBudgets,
   fetchRecurringRuleByIdStrict, fetchRecurringStrict,
 } from "../domain/budgets.js";
+import { spenderEligibleAsJob } from "../domain/spending-outlook.js";
 import { moneyPlanTabsCss, renderMoneyPlanTabs } from "../my/money-plan-home-layout.js";
 import { addQueryToUrl } from "../auth/local-login-pages.js";
 import { addMonthsYm, viewedMonthLabel } from "../domain/analytics.js";
@@ -179,17 +180,24 @@ async function handleRecurringSave(request, env) {
   // V22.9.93: 돌아갈 주소에 달이 없어 지난달 화면에서 추가하면 이번 달로 넘어갔다.
   const returnTo = safeAdminReturnPath(form.get("return_to") || "", `/reserve-plans?month=${encodeURIComponent(_month)}&household_id=${encodeURIComponent(String(form.get("household_id") || "").trim())}#fixed`);
   const members = await fetchHouseholdMembers(env, householdId);
-  const spenderId = String(form.get("user_id") || "").trim();
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.149: 새 정기 항목에 지출자를 비워 보내면 넣는 사람이다(활성 참여자일 때 — /my/recurring/save 의 새 규칙과 같은 규칙). 정기 화면의 새 추가 칸은
+  // 지출자를 접힌 ‘더 정하기’ 안에 두고 넣는 사람을 미리 골라 둔다. 고치기(id 있음)는 예전처럼 보낸 지출자만 받는다.
+  // 자격은 예약 실행과 같은 판정(spenderEligibleAsJob — 저장된 역할이 비면 화면에 ‘구성원’ 이라 보여도 예약 실행은 건너뛴다)이다. 예전 판정은 그런 사람을
+  // 기본 지출자로 넣어, 저장은 됐는데 매달 기록은 생기지 않았다(V149 Codex 재검토).
+  const sentSpender = String(form.get("user_id") || "").trim();
+  const spenderId = sentSpender || (!ruleId && _access.userId && spenderEligibleAsJob(members, _access.userId) ? String(_access.userId) : "");
   const type = String(form.get("type") || "expense") === "income" ? "income" : "expense";
   const row = {
     household_id: householdId,
     type,
     amount: Math.max(0, Math.round(parseBudgetFormAmount(form.get("amount") || 0))),
     // V22.9.79 W-3: 분류를 비운 고정 수입은 수입 기본 분류(‘기타수입’, /my/settings 와 같다)다. 지출은 예전처럼 ‘기타’다.
-    category: String(form.get("category") || (type === "income" ? "기타수입" : "기타")).slice(0, 80),
-    memo: String(form.get("memo") || "").slice(0, 160),
-    payment_method: String(form.get("payment_method") || "").slice(0, 40),
+    // V22.9.149: 정기 항목을 넣고 고치는 곳이 이 경로 하나가 됐다. 그래서 /my/recurring/save 가 지키던 값을 여기서도 지킨다 — 이름·분류·결제수단의
+    // 앞뒤 빈칸을 떼고(빈칸만 든 이름은 저장하지 않는다), 결제수단은 그 경로처럼 80자까지 둔다(예전 40자는 긴 결제수단을 고칠 때 잘랐다).
+    category: String(form.get("category") || "").trim().slice(0, 80) || (type === "income" ? "기타수입" : "기타"),
+    memo: String(form.get("memo") || "").trim().slice(0, 160),
+    payment_method: String(form.get("payment_method") || "").trim().slice(0, 80),
     day_of_month: normalizeRecurringDay(form.get("day_of_month")),
     user_id: spenderId,
     is_active: true,
@@ -198,19 +206,28 @@ async function handleRecurringSave(request, env) {
   if (formProblem) return redirectResponse(addQueryToUrl(returnTo, { err: formProblem }));
   // V22.9.81 U-3: 거절·실패는 자유 문장 대신 코드로 보낸다. 정기 화면(/reserve-plans)은 budgetPlanMessage·formatMessage 표에 있는 코드만 안내로 바꾸고
   // 문장은 일반 안내(‘요청을 처리하지 못했습니다 …’)로 닫았다 — 금액을 비운 사람도, 저장이 실패한 사람도 같은 일반 안내를 봤다.
+  if (!row.memo) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_missing" }));
   if (!row.amount || !Number.isFinite(row.amount)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_amount_invalid" }));
   if (row.amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(addQueryToUrl(returnTo, { err: "amount_too_large" }));
   // V22.9.37 감사 SIM-5·T7: 자동 반영과 같은 자격(소유자·관리자·구성원)만 받는다. 조회 전용·대기·차단·나간 지출자의 규칙은
   // 어디서도 반영되지 않으므로 저장 단계에서 막는다.
-  if (!spenderId || !recurringSpenderEligible(members, spenderId)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_spender_ineligible" }));
+  if (!spenderId || !spenderEligibleAsJob(members, spenderId)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_spender_ineligible" }));
   try {
     // V22.9.76 감사 P0-2: 이번 달에 이미 적은 항목을 정기로 등록하면 이번 달은 반영된 것으로 둔다(/my/recurring/save 와
     // 같은 판정). 예전에는 이 경로(정기 수입·지출 화면)만 이 확인이 없어 다음 자동 반영이 같은 달을 한 번 더 넣었다.
-    if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, householdId, row);
+    // V22.9.149: 같은 금액·내용의 이번 달 기록이 다른 참여자 이름으로만 있으면 /my/recurring/save 처럼 저장 안내에 알린다(recurring_saved_other_recorded).
+    const applied = {};
+    if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, householdId, row, null, applied);
+    let addedId = "";
+    // 새 행을 실제로 넣었는가 — 두 번 보낸 같은 새 항목(D-25)은 넣지 않고 돌아가므로, 그때는 ‘다른 참여자 기록’ 안내를 붙이지 않는다. 그 안내의 ‘이번 달은
+    // 반영된 것으로 둔다’ 는 이번 요청이 넣은 행의 이야기라, 먼저 만든 같은 항목에는 맞지 않을 수 있다(V149 Codex 재검토).
+    let inserted = false;
     await withHouseholdDatabaseLease(env, householdId, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
       assertFresh();
+      // V22.9.149: 꺼 둔 항목은 고쳐도 꺼 둔 채다. 다시 켜기는 고치기 칸의 ‘다시 켜기’ 를 고른 때만이다(예전에는 고치기만 해도 조용히 켜져 다음 날 기록이 들어갔다).
+      if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
@@ -218,9 +235,15 @@ async function handleRecurringSave(request, env) {
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받고, 말일 예약 실행 뒤에 만들거나 다시 켠 규칙의 이번 달 몫을 저장 직후 넣는다
       // (예전에는 넣을 실행이 없어 빠졌다. 말일이 아닌 날은 아무것도 하지 않고 예전처럼 다음 날 실행이 넣는다).
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(householdId)}` : "/rest/v1/accountbook_recurring", { method: ruleId ? "PATCH" : "POST", headers: { Prefer: ruleId ? "return=minimal" : "return=representation" }, body: JSON.stringify(row) });
+      if (!ruleId) inserted = true;
+      if (!ruleId && Array.isArray(written) && written[0]?.id) addedId = String(written[0].id);
       await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
     });
-    return redirectResponse(addQueryToUrl(returnTo, { msg: "recurring_saved" }));
+    // V22.9.149: 정기 화면에서 새로 만든 항목은 그 줄로 돌아간다(id 를 added 로 함께 보내 ‘방금 추가’ 를 표시한다). 안내 코드는 예전 그대로 recurring_saved 다.
+    const toRecurringScreen = Boolean(addedId) && returnTo.startsWith("/reserve-plans?");
+    const savedCode = inserted && applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";
+    const savedTo = addQueryToUrl(returnTo, toRecurringScreen ? { msg: savedCode, added: addedId } : { msg: savedCode });
+    return redirectResponse(toRecurringScreen ? `${savedTo.replace(/#.*$/, "")}#rp-${encodeURIComponent(addedId)}` : savedTo);
   } catch (err) {
     rememberOpsEvent({ kind: "recurring_save_failed", severity: "warn", path: "/admin/recurring/save", method: "POST", detail: safeError(err) });
     return redirectResponse(addQueryToUrl(returnTo, { err: isUncertainStorageWrite(err) ? "db_write_unknown" : /settings_rmw_busy/.test(safeError(err)) ? "recurring_busy" : "recurring_save_failed" }));
@@ -362,6 +385,6 @@ async function handleRecurringApply(request, env) {
 // @build:exports-start
 export {
   handleBudgetCenterPage, handleRecurringApply, handleRecurringDelete, handleRecurringSave,
-  normalizeRecurringDay, renderRecurringEditForm,
+  normalizeRecurringDay,
 };
 // @build:exports-end
