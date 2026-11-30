@@ -110,17 +110,18 @@ try {
   ok(section.includes('href="/budgets?month='), "예산 설정으로 가는 길이 있다");
 
   // 4. 하단 한 줄은 해석이다. 대표 숫자를 그대로 다시 적으면 안 된다.
-  // V22.9.149: 시계와 자료가 고정이라 카드마다 대표 숫자를 미리 안다 — 그 숫자가 대표 줄에 있고 해석 줄에는 없는지 늘 본다. 예전에는 대표 줄에서
-  // 네 자리 넘는 숫자를 찾았을 때만 봐서, 숫자가 사라지면 단언이 조용히 빠졌고(검사 수만 줄었다) ‘81%’ 같은 비율은 보지 못했다.
+  // V22.9.149: 시계와 자료가 고정이라 카드마다 대표 줄을 미리 안다 — 대표 줄이 그 값과 통째로 같고, 그 숫자가 해석 줄에는 없는지 늘 본다. 예전에는
+  // 대표 줄에서 네 자리 넘는 숫자를 찾았을 때만 봐서, 숫자가 사라지면 단언이 조용히 빠졌고(검사 수만 줄었다) ‘81%’ 같은 비율은 보지 못했다.
+  // 부분 일치(includes)로 보면 ‘교통 1,168,000원’·‘식비 181%’ 도 통과하므로 통째로 견준다(Codex 재검토).
   // 168,000원 = 시드의 교통 일곱 건, 47,100원 = 9/10~9/16(10·11일 두 건), 81% = 식비 161,700원 / 식비 예산 200,000원, 650,000원 = 픽스처 월세(남은 고정지출 1건).
-  const representative = { "어디에 썼나": "168,000원", "최근 7일": "47,100원", "예산 항목": "81%", "앞으로 나갈 돈": "650,000원" };
+  const representative = { "어디에 썼나": ["교통 168,000원", "168,000"], "최근 7일": ["47,100원", "47,100"], "예산 항목": ["식비 81%", "81%"], "앞으로 나갈 돈": ["650,000원", "650,000"] };
   for (const [index, card] of cards.entries()) {
     const headline = (card.match(/<b>([^<]*)<\/b>/) || [])[1] || "";
     const read = (card.match(/<small>([^<]*)<\/small>/) || [])[1] || "";
-    const number = representative[questions[index]];
+    const [expectedHeadline, number] = representative[questions[index]];
     ok(read.length > 0, `${questions[index]} 카드에 해석 줄이 있다`);
-    ok(headline.includes(number), `${questions[index]} 카드의 대표 줄에 ${number} 가 있다 (${headline})`);
-    eq(read.includes(number.replace(/원$/, "")), false, `${questions[index]} 해석이 대표 숫자를 그대로 반복하지 않는다 (${read})`);
+    eq(headline, expectedHeadline, `${questions[index]} 카드의 대표 줄`);
+    eq(read.includes(number), false, `${questions[index]} 해석이 대표 숫자를 그대로 반복하지 않는다 (${read})`);
   }
 
   // 5. 쓰는 속도 — 지난 4주. 자료가 없는 주는 빈 자리로 둔다.
@@ -132,8 +133,9 @@ try {
   ok(source.includes("const end = addDays(paceAnchor, -7 * back);"), "이번 달 주차가 아니라 기준 날짜로 끝나는 지난 4주를 센다");
   // V22.9.149: 고정한 9월 16일의 지난 4주는 8/20~8/26·8/27~9/2(달 시작보다 앞서 자료 없음)와 9/3~9/9(342,300원)·9/10~9/16(47,100원)이다.
   // 화면에서 앞의 두 자리가 비고 뒤의 둘만 막대인지, 해석이 이 달 안의 두 주를 견주는지 본다(예전에는 해석 줄이 비지 않았는지만 봤다 — 위 4 와 같은 단언).
-  const paceKinds = [...paceCard.matchAll(/<i\b([^>]*)>/g)].map((m) => (/class="isBlank"/.test(m[1]) ? "빈 자리" : "막대"));
-  eq(paceKinds.join(","), "빈 자리,빈 자리,막대,막대", "달 시작보다 앞선 두 주는 빈 자리이고 이 달 안의 두 주만 막대다");
+  // 막대는 높이까지 본다 — 높이 0% 막대도 ‘막대’ 로 세면 지출이 있는 주가 안 보여도 통과한다(Codex 재검토). 342,300원이 가장 커 100%, 47,100원은 14%.
+  const paceKinds = [...paceCard.matchAll(/<i\b([^>]*)>/g)].map((m) => (/class="isBlank"/.test(m[1]) ? "빈 자리" : ((m[1].match(/height:\s*([\d.]+%)/) || [])[1] || "높이 없음")));
+  eq(paceKinds.join(","), "빈 자리,빈 자리,100%,14%", "달 시작보다 앞선 두 주는 빈 자리이고 이 달 안의 두 주는 지출에 맞는 높이의 막대다");
   const paceRead = (paceCard.match(/<small>([^<]*)<\/small>/) || [])[1] || "";
   eq(paceRead, "직전 7일보다 ▼ 295,200원 덜 쓰는 속도입니다", "쓰는 속도가 이 달 안의 두 주(342,300원 → 47,100원)를 견준다");
 

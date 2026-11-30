@@ -58,6 +58,8 @@ try {
 
   // 이번 달을 보는 화면이 실제로 예산 안에 있는지 직접 잰다.
   const month = FIXED_KST_DAY.slice(0, 7);
+  // V22.9.149: 그달 예산도 둔다 — 픽스처 예산 여섯 행은 2026-07 것이라, 그대로면 이번 달 홈의 하루 예산 칸이 빈 모양(약 0.6 KB 작다)으로 재진다(Codex 재검토).
+  for (const row of fixture.db.accountbook_budgets.filter((item) => item.household_id === "house-home" && item.month === "2026-07")) fixture.db.accountbook_budgets.push({ ...row, id: `${row.id}-current`, month });
   const categories = ["식비", "카페/간식", "교통/차량", "장보기", "주거/관리", "쇼핑", "의료/건강", "구독"];
   const payments = ["국민카드", "현대카드", "카카오페이", "현금", "계좌이체"];
   for (let index = 0; index < 200; index += 1) {
@@ -70,6 +72,7 @@ try {
   // V22.9.149: 잰 화면이 이번 달 홈인지 먼저 본다 — 다른 달을 보면 이번 달에만 나오는 것(오늘 예산·최근 7일 띠·도전 카드)이 빠져 작게 재진다.
   eq(homeHtml.includes('class="appMonthAway"'), false, "the measured home is the current month (no other-month band)");
   ok(homeHtml.includes('<ol class="homeWeek"'), "the measured home carries the current-month 7-day strip");
+  ok(homeHtml.includes('class="homeDailyPlan homePace"'), "the measured home shows this month's daily budget plan (not the empty one)");
   const bytes = Buffer.byteLength(homeHtml);
   ok(bytes <= 44 * 1024, `the current-month home stays inside the 44 KiB budget (${bytes} bytes)`);
   // 예산이 의미를 가지려면 여유가 카드 한 장보다 커야 한다. 피드 카드는 약 1.7KB 다.

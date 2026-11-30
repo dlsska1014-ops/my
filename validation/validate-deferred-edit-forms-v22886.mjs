@@ -36,6 +36,8 @@ const fixture = await createV2265QaFixture();
 try {
   const householdId = "house-home";
   const month = FIXED_KST_DAY.slice(0, 7);
+  // V22.9.149: 그달 예산도 둔다 — 픽스처 예산 여섯 행은 2026-07 것이라, 그대로면 이번 달 홈의 하루 예산 칸이 빈 모양(약 0.6 KB 작다)으로 재진다(Codex 재검토).
+  for (const row of fixture.db.accountbook_budgets.filter((item) => item.household_id === householdId && item.month === "2026-07")) fixture.db.accountbook_budgets.push({ ...row, id: `${row.id}-current`, month });
   const get = async (path, cookie = fixture.cookie) => {
     const headers = { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" };
     if (cookie) headers.cookie = cookie;
@@ -58,6 +60,7 @@ try {
   // V22.9.149: 잰 화면이 이번 달 홈인지 먼저 본다 — 다른 달을 보면 이번 달에만 나오는 것(오늘 예산·최근 7일 띠·도전 카드)이 빠져 작게 재진다.
   eq(home.text.includes('class="appMonthAway"'), false, "잰 홈이 이번 달이다(다른 달 보기 띠 없음)");
   ok(home.text.includes('<ol class="homeWeek"'), "잰 홈에 이번 달에만 나오는 최근 7일 띠가 있다");
+  ok(home.text.includes('class="homeDailyPlan homePace"'), "잰 홈에 이번 달 예산의 하루 예산 칸이 있다(빈 모양이 아님)");
   const homeBytes = Buffer.byteLength(home.text);
 // V22.8.97: 34 KiB 를 24 B 넘겼다. 지시서 1장이 이 상황을 정해 뒀다 —
 // "예산을 지키느라 UX를 깎지 말고 **재측정해 상향하되 근거를 남깁니다**."
