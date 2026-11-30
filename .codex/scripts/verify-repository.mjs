@@ -485,7 +485,8 @@ function run(command, args, label) {
 // V22.9.148(Codex 9차 검토): 8차 고침만 다시 본 Codex 검토의 고침 — 새 검사 3개와 추적표 V148:C-103~C-115 몫이 더해졌다. 하네스 두 모드 109,467 / 109,460 중 작은 값.
 // V22.9.148(Codex 10차 검토): 9차 고침만 다시 본 Codex 검토의 고침 — 새 검사 2개와 추적표 V148:C-116~C-136 몫이 더해졌다. 하네스 두 모드 109,677 / 109,670 중 작은 값.
 // 관제 2.0.0(종합 관제 2.0): 새 검사 validate-monitor-v200-renewal 이 더해졌다. 그 검사 155개 때 하네스 두 모드 109,832 / 109,825 중 작은 값(뒤에 화면 비율 고침 검사 6개를 더 넣었다 — 다시 돈 실측은 이보다 크다).
-const EXPECTED_MINIMUM_CHECKS = 109825;
+// V22.9.149: 정기 수입·지출 화면 검사(validate-v229149-recurring-simple)와 추적표 V149 항목이 더해지고, 옛 화면을 고정해 둔 검사 15개를 새 화면에 맞게 고쳐 썼으며, 업데이트 소식 묶음 하나만큼 업데이트 소식 검사가 늘었다. 하네스 두 모드 110,317 / 110,310 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 110310;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

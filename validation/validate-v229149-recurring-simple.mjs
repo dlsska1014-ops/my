@@ -91,6 +91,18 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   check("CSS 자산 = 화면 HTML 에 정기 화면 CSS 없음·링크 하나·200", cssHref && cssRes.status === 200 && !html.includes(".rp2{--rp-in:") && (html.match(/\/assets\/recurring-v\d+\.css/g) || []).length === 1, cssHref);
   const css = cssRes.html;
   check("2판 색 = 화면 전용 파랑·초록 고정값 없음(공용 토큰·color-mix)", css.includes("--rp-in:var(--pos,") && !/rgba\((?:49,130,246|96,165,250|16,185,129|74,222,128|78,150,250|29,78,216)/.test(css) && !/#(?:dbeafe|93c5fd|a7f3d0|4ade80)\b(?!\))/.test(css.replace(/var\(--[a-z0-9-]+,#[0-9a-f]+\)/g, "")) && !/font-size:10px/.test(css));
+  // 적용분 Codex 검토 #2·#3·#12(추적표 V149:F-20·F-21·F-24) — 자산 해시 고정만으로는 뜻이 지켜지지 않는다(다음 고침이 해시를 다시 적으면 그만). 뜻을 직접 본다.
+  // 글자·아이콘·선의 색은 accent(어두운 테마에서 밝은 값)다. action 은 어두운 테마에서 어두운 파랑이라 칩 바탕 위 글자가 1.6~3.0:1 이었다 — 채운 바탕·막대·체크 상자(accent-color)만 action.
+  const actionText = css.match(/(?<![-\w])color:var\(--ab12-action[^;}]*/g) || [];
+  check("대비 = 글자·아이콘·선 색에 action 없음(accent)", actionText.length === 0 && /\.rp2State\.is-today\{[^}]*color:var\(--ab12-accent/.test(css) && /\.rp2NewTag\{[^}]*color:var\(--ab12-accent/.test(css), actionText.slice(0, 3).join(" | "));
+  // 밝은 테마의 수입 금액(초록) 위 형광펜은 accent 10%(24% 였을 때 3.55~3.77:1), 어두운 테마는 30% 그대로.
+  check("대비 = 방금 추가한 수입 금액의 형광펜 밝은 10%·어두운 30%", css.includes(".rp2Item.is-new .rp2Amt.is-in{--rp-mark:color-mix(in srgb,var(--ab12-accent,#1d4ed8) 10%,transparent)}") && css.includes('[data-ab-resolved-theme="dark"] .rp2Item.is-new .rp2Amt.is-in{--rp-mark:color-mix(in srgb,var(--ab12-accent,#93c5fd) 30%,transparent)}'));
+  // 셸의 `body.abV22812Shell :is(input,select,textarea){border-color:var(--ab12-line)!important}` 를 이기려면 화면의 초점 테두리에도 !important 가 있어야 한다.
+  check("입력 초점 테두리 = accent + !important(셸 규칙에 덮이지 않음)", /\.rp2Field input:focus,\.rp2Field select:focus\{[^}]*border-color:var\(--ab12-accent[^;}]*\)!important/.test(css), (css.match(/\.rp2Field input:focus[^}]*\}/) || [""])[0]);
+  // CSS 를 받지 못해도 흐름 눈금 숫자가 ‘1102031’ 로 붙어 읽히지 않게 눈금 사이에 빈칸.
+  // text() 는 태그 자리에 빈칸을 넣으므로 쓰지 않는다 — 브라우저가 CSS 없이 읽는 글(태그만 뗀 글)을 본다.
+  const ticks = between(html, '<span class="rp2RailTicks">', "</span>").replace(/<[^>]+>/g, "");
+  check("눈금 = 숫자 사이 빈칸(CSS 없이 ‘1 10 20 31’)", ticks === "1 10 20 31", JSON.stringify(ticks));
   check("F 이름 빈 옛 항목 = 분류로 부름", rowOf(html, "rec-noname").includes("<b>통신비</b>"));
   const goneForm = between(goneRow, "<form", "</form>");
   check("B 원래 지출자 자격 없음 → 지출자 칸 필수·안내·‘더 정하기’ 펼침", /<select name="user_id" required>/.test(goneForm) && goneForm.includes("더 기록할 수 없어요") && /<details class="rp2More" open>/.test(goneForm));
