@@ -16,15 +16,15 @@ import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { verifyUserSession } from "../auth/user-session.js";
-import {
-  eligibleRecurringSpenders, recurringSpenderEligible,
-} from "../cron/recurring-auto-apply.js";
+import { recurringSpenderEligible } from "../cron/recurring-auto-apply.js";
 import { RECURRING_INCOME_CATEGORIES } from "../my/settings-page.js";
 import { householdChoiceLabelV229118 } from "../my/access-control.js";
 import {
   budgetPlanMessage, fetchRecurringMarkerRows, fetchRecurringStrict,
 } from "../domain/budgets.js";
-import { recurringMarkerSet, recurringRuleAppliedInMonth } from "../domain/spending-outlook.js";
+import {
+  recurringMarkerSet, recurringRuleAppliedInMonth, spenderEligibleAsJob,
+} from "../domain/spending-outlook.js";
 import { detectRecurringCandidates } from "../admin/pc-analysis-calendar.js";
 import { moneyPlanTabsCss, renderMoneyPlanTabs } from "../my/money-plan-home-layout.js";
 import { addMonthsYm } from "../domain/analytics.js";
@@ -450,12 +450,12 @@ function recurringDueDayV229149(rule, lastDay) {
 }
 
 // 보고 있는 달에 실제로 기록되는 날의 이름. 지정일이 그달에 없으면(2월의 30일) 그달 말일에 기록되므로 ‘28일(말일)’ 이다 — 흐름 막대의 점·이름표·목록·다음 기록이
-// 같은 날을 말한다(고치기 칸에는 원래 지정일이 그대로 있다). 31일은 어느 달이든 ‘말일’ 이다.
+// 같은 날을 말한다(고치기 칸에는 원래 지정일이 그대로 있다). 31일 규칙도 그달의 날을 함께 적는다(‘30일(말일)’·‘31일(말일)’) — 예전에는 ‘말일’ 만
+// 적어 다른 날과 달리 며칠인지 보이지 않았다(V149 Codex 재검토).
 function recurringDayInMonthLabelV229149(rule, lastDay = 31) {
   const wanted = Math.round(Number(rule?.day_of_month) || 1);
-  if (wanted >= 31) return "말일";
   const day = recurringDueDayV229149(rule, lastDay);
-  return day < wanted ? `${day}일(말일)` : `${day}일`;
+  return wanted >= 31 || day < wanted ? `${day}일(말일)` : `${day}일`;
 }
 
 // 규칙을 만든 달(KST). 지난달 화면에서 그 뒤에 만든 규칙을 ‘기록 안 됨’ 으로 세지 않으려고 쓴다. 모르면 빈 문자열(예전처럼 센다).
@@ -467,7 +467,10 @@ function recurringCreatedMonthV229149(rule) {
 // 목록·흐름 막대의 상태 이름. 반영 판정(applied)은 화면 위 요약·홈 정기 카드와 같은 appliedThisMonth 다.
 // eligible = 지출자가 자동 반영의 자격(소유자·관리자·구성원)인가 — 아니면 자동·수동 반영이 건너뛴다(목록의 ‘지출자 확인 필요’ 와 같은 뜻).
 // existed = 그달에 이미 있던 규칙인가 — 지난달 화면에서 그 뒤에 만든 규칙은 기록 안 된 것으로 세지 않는다(그달 기록이 있으면 위 applied 가 먼저다).
+// 지난달은 그달에 실제로 있었던 일로 적는다 — 그달 기록이 있으면 지금 꺼 두었어도 ‘기록됨’ 이다(지금 상태로 지난달을 다시 쓰지 않는다, V149 Codex 재검토).
+// 지출자 자격도 지난달에는 묻지 않는다(부르는 쪽이 eligible 을 넘기지 않는다) — 그 뒤에 나간 사람 때문에 그달 몫이 ‘건너뜀’ 이 되지 않는다.
 function recurringRuleStateV229149(rule, { month = "", thisMonth = "", todayDay = 1, lastDay = 31, applied = false, eligible = true, existed = true } = {}) {
+  if (applied && month < thisMonth) return { key: "done", text: "기록됨" };
   if (rule?.is_active === false || String(rule?.is_active) === "false") return { key: "off", text: "꺼짐" };
   if (applied) return { key: "done", text: "기록됨" };
   if (!existed) return { key: "none", text: "그 뒤에 추가" };
@@ -553,8 +556,13 @@ function renderRecurringRailV229149({ rules = [], lastDay = 31, todayDay = 0, st
     const lead = states.slice().sort((a, b) => (rank[a.key] ?? 9) - (rank[b.key] ?? 9))[0];
     const allIn = group.every((rule) => rule.type === "income");
     const added = addedId ? group.find((rule) => String(rule.id) === addedId) : null;
-    const lines = group.map((rule, index) => `${rule.memo || rule.category || "정기 항목"} ${rule.type === "income" ? "+" : ""}${numberWithCommas(rule.amount)}원 · ${states[index].text}`);
-    const tip = `${recurringDayInMonthLabelV229149(group[0], lastDay)}\n${lines.join("\n")}`;
+    // 이름표는 세 줄까지만 적고 나머지는 ‘외 N건’ 이다 — 요약 칸은 넘친 부분을 잘라 내므로(overflow:hidden) 같은 날 항목이 많으면 이름표 위쪽이 잘렸다
+    // (V149 Codex 재검토). 먼저 알아야 할 상태(오늘·반영 대기 …)부터 적고, 긴 이름은 줄인다. 모든 항목은 아래 목록과 읽는 프로그램용 문장에 있다.
+    const ordered = group.map((rule, index) => ({ rule, state: states[index] })).sort((a, b) => (rank[a.state.key] ?? 9) - (rank[b.state.key] ?? 9));
+    const short = (text) => (Array.from(text).length > 12 ? `${Array.from(text).slice(0, 11).join("")}…` : text);
+    const lines = ordered.slice(0, 3).map(({ rule, state }) => `${short(String(rule.memo || rule.category || "정기 항목"))} ${rule.type === "income" ? "+" : ""}${numberWithCommas(rule.amount)}원 · ${state.text}`);
+    const more = group.length - lines.length;
+    const tip = `${recurringDayInMonthLabelV229149(group[0], lastDay)}${group.length > 1 ? ` · ${numberWithCommas(group.length)}건` : ""}\n${lines.join("\n")}${more > 0 ? `\n외 ${numberWithCommas(more)}건` : ""}`;
     return `<span class="rp2Dot${allIn ? " is-in" : ""} is-${lead.key}${added ? " is-added" : ""}${group.length > 1 ? " is-many" : ""}" style="--d:${day};--lane:${lane}" data-rp2-target="rp-${escapeHtml((added || group[0]).id)}" data-tip="${escapeHtml(tip)}"${group.length > 1 ? ` data-count="${group.length}"` : ""}></span>`;
   }).join("");
   const lanes = Math.max(0, ...placed.map((item) => item.lane));
@@ -575,7 +583,6 @@ function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = 
   const inCount = rulesOn.length - rulesOut.length;
   const done = rulesOut.filter(appliedOf).length;
   const waiting = rulesOut.filter((rule) => !appliedOf(rule));
-  const waitingSum = waiting.reduce((sum, rule) => sum + Number(rule.amount || 0), 0);
   const pct = rulesOut.length ? Math.round((done / rulesOut.length) * 100) : 0;
   // 방금 추가한 항목이 있으면 그 전 값(서버가 계산)을 함께 싣는다 — 스크립트가 그 값에서 지금 값으로 굴린다(값이 바뀐 때만 움직인다, V22.8.93 9.2).
   // 스크립트가 없거나 늦어도 화면의 글자는 처음부터 지금 값이다.
@@ -588,16 +595,20 @@ function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = 
   const full = rulesOut.length > 0 && !waiting.length;
   const count = numberWithCommas(rulesOut.length);
   const doneText = numberWithCommas(done);
+  // 지출자가 기록할 수 없는 규칙(상태 ‘건너뜀’ — 이번 달·다음 달만 그렇게 판정한다)은 ‘남은·예정’ 에 넣지 않고 따로 말한다. 예전에는 다음 달 화면이
+  // 그 규칙까지 ‘그달 지정일에 기록돼요’ 라 했고, 이번 달도 ‘남은 N건 …원’ 에 넣었다(목록·흐름 막대는 ‘건너뜀’, V149 Codex 재검토).
+  const skipped = waiting.filter((rule) => stateOf(rule).key === "skip");
+  const pending = waiting.filter((rule) => !skipped.includes(rule));
+  const pendingSum = pending.reduce((sum, rule) => sum + Number(rule.amount || 0), 0);
+  const skipText = skipped.length ? ` · ${numberWithCommas(skipped.length)}건은 지출자 확인이 필요해 기록되지 않아요` : "";
   // 다음 달 이후: 미리 기록한 몫(‘이번 달분 지금 기록하기’ 를 그달 화면에서 누른 것)이 있으면 막대와 같은 수를 말한다.
   const progressText = month > thisMonth
     ? full
       ? `${monthNo}월 고정지출 ${count}건을 모두 미리 기록했어요`
-      : done
-        ? `지출 ${count}건 중 ${doneText}건 미리 기록됨 · 남은 ${numberWithCommas(waiting.length)}건 ${numberWithCommas(waitingSum)}원은 그달 지정일에 기록돼요`
-        : `지출 ${count}건 예정 · 그달 지정일마다 기록돼요`
+      : `${done ? `지출 ${count}건 중 ${doneText}건 미리 기록됨` : `지출 ${count}건`}${pending.length ? done ? ` · 남은 ${numberWithCommas(pending.length)}건 ${numberWithCommas(pendingSum)}원은 그달 지정일에 기록돼요` : `${skipped.length ? ` 중 ${numberWithCommas(pending.length)}건` : ""} 예정 · 그달 지정일마다 기록돼요` : ""}${skipText}`
     : full
       ? `${month === thisMonth ? "이번 달" : `${monthNo}월`} 고정지출 ${count}건을 모두 기록했어요`
-      : `지출 ${count}건 중 ${doneText}건 기록됨 · ${month === thisMonth ? "남은" : "기록 안 된"} ${numberWithCommas(waiting.length)}건 ${numberWithCommas(waitingSum)}원`;
+      : `지출 ${count}건 중 ${doneText}건 기록됨${pending.length ? ` · ${month === thisMonth ? "남은" : "기록 안 된"} ${numberWithCommas(pending.length)}건 ${numberWithCommas(pendingSum)}원` : ""}${skipText}`;
   const icon = (kind) => kind === "ratio"
     ? `<i class="rp2InsightIcon is-ratio" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 3v7h7"/></svg></i>`
     : `<i class="rp2InsightIcon is-next" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="4.5" width="14" height="12" rx="3"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg></i>`;
@@ -626,15 +637,22 @@ function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = 
   return `<section class="rp2Hero rp2Lit" aria-labelledby="rp2HeroTitle" data-rp2-hero>${deco}${top}${stats}${progress}${renderRecurringRailV229149({ rules: rulesOn, lastDay, todayDay: month === thisMonth ? todayDay : 0, stateOf, addedId: added ? String(added.id) : "" })}${insights.length ? `<div class="rp2Insight">${insights.join("")}</div>` : ""}</section>`;
 }
 
-function renderRecurringFoundV229149({ asked = false, failed = false, candidates = [], householdId = "", month = "" } = {}) {
+function renderRecurringFoundV229149({ asked = false, failed = false, candidates = [], householdId = "", month = "", tries = 0, capped = false } = {}) {
   // 지난 기록에서 찾기는 누른 때만 읽는다(find=1 — 화면을 열 때마다 최근 3개월 지출을 읽지 않는다). 누르기 전에는 찾는 단추 하나다.
+  // 찾는 기준은 detectRecurringCandidates 그대로다: 이번 달을 넣은 최근 3개월, 메모(빈칸 없이)·금액이 같고 1,000원 이상, 두 달 이상(months.size ≥ 2) —
+  // 그래서 문구는 ‘두 달 넘게’ 가 아니라 ‘두 달 이상’ 이다(V149 Codex 재검토).
   const head = (title) => `<h2 id="rp2FoundTitle"><span class="rp2Spark" aria-hidden="true"></span>${title}</h2>`;
-  const findHref = `/reserve-plans?month=${encodeURIComponent(month)}&amp;household_id=${encodeURIComponent(householdId)}&amp;find=1#rp2Found`;
+  const base = `/reserve-plans?month=${encodeURIComponent(month)}&amp;household_id=${encodeURIComponent(householdId)}&amp;find=1`;
+  const findHref = `${base}#rp2Found`;
+  // 다시 찾기는 주소를 바꿔(retry=횟수) 새로 읽게 한다 — 지금 주소와 #rp2Found 만 다른 링크는 브라우저가 그 자리로 옮기기만 하고 다시 읽지 않았다(V149 Codex 재검토).
+  const retryHref = `${base}&amp;retry=${Math.min(99, Math.max(0, Math.round(Number(tries) || 0))) + 1}#rp2Found`;
+  // 읽는 줄 수에 상한(최근 것부터 6,000건)이 있다 — 다 찼으면 더 오래된 기록은 보지 못했다고 함께 적는다.
+  const cap = capped ? " 기록이 많아 가장 최근 6,000건까지만 살폈어요." : "";
   const card = (extra, body) => `<section class="rp2Card rp2Found rp2Lit${extra}" id="rp2Found" aria-labelledby="rp2FoundTitle">${body}</section>`;
-  if (!asked) return card(" is-ask", `${head("지난 기록에서 찾기")}<p class="rp2Lead">최근 3개월 동안 같은 이름·같은 금액으로 두 달 넘게 나간 지출을 찾아, 단추 한 번으로 매달 기록에 넣게 보여 드려요.</p><a class="rp2Mini rp2FindBtn" href="${findHref}">지난 기록에서 찾아보기</a>`);
-  if (failed) return card(" is-ask", `${head("지난 기록에서 찾기")}<p class="rp2Lead">지난 기록을 읽지 못했어요. 잠시 뒤 다시 찾아보세요.</p><a class="rp2Mini rp2FindBtn" href="${findHref}">다시 찾아보기</a>`);
-  if (!candidates.length) return card(" is-ask", `${head("지난 기록에서 찾기")}<p class="rp2Lead">최근 3개월에서 같은 이름·같은 금액으로 두 달 넘게 나간 새 지출은 없었어요. 메모를 같은 이름으로 적어 두면 다음에 더 잘 찾아요.</p>`);
-  return card("", `${head("지난 기록에서 찾았어요")}<p class="rp2Lead">최근 3개월 동안 같은 이름·같은 금액으로 두 달 넘게 기록된 지출이에요. 추가하면 매달 그날 자동으로 기록돼요.</p><ul class="rp2FoundList">${candidates.map((candidate, index) => {
+  if (!asked) return card(" is-ask", `${head("지난 기록에서 찾기")}<p class="rp2Lead">최근 3개월 동안 같은 이름·같은 금액으로 두 달 이상 나간 지출을 찾아, 단추 한 번으로 매달 기록에 넣게 보여 드려요.</p><a class="rp2Mini rp2FindBtn" href="${findHref}">지난 기록에서 찾아보기</a>`);
+  if (failed) return card(" is-ask", `${head("지난 기록에서 찾기")}<p class="rp2Lead">지난 기록을 읽지 못했어요. 잠시 뒤 다시 찾아보세요.</p><a class="rp2Mini rp2FindBtn" href="${retryHref}">다시 찾아보기</a>`);
+  if (!candidates.length) return card(" is-ask", `${head("지난 기록에서 찾기")}<p class="rp2Lead">최근 3개월에서 같은 이름·같은 금액으로 두 달 이상 나간 새 지출은 없었어요.${cap} 메모를 같은 이름으로 적어 두면 다음에 더 잘 찾아요.</p>`);
+  return card("", `${head("지난 기록에서 찾았어요")}<p class="rp2Lead">최근 3개월 동안 같은 이름·같은 금액으로 두 달 이상 기록된 지출이에요.${cap} 추가하면 매달 그날 자동으로 기록돼요.</p><ul class="rp2FoundList">${candidates.map((candidate, index) => {
     // 지정일은 1~31 그대로 보낸다(31 = 말일). 예전 28 상한은 31일에 나가던 지출을 31일까지 있는 달에도 사흘 일찍 넣었다 — 그달에 없는 날은 자동 반영이 말일로 맞춘다.
     const day = Math.min(31, Math.max(1, Math.round(Number(candidate.dayOfMonth || 1))));
     const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="memo" value="${escapeHtml(candidate.memo || "정기지출")}"/><input type="hidden" name="amount" value="${escapeHtml(candidate.amount || 0)}"/><input type="hidden" name="category" value="${escapeHtml(candidate.category || "정기지출")}"/><input type="hidden" name="payment_method" value="${escapeHtml(candidate.paymentMethod || "")}"/><input type="hidden" name="day_of_month" value="${escapeHtml(day)}"/><input type="hidden" name="return" value="reserve-plans"/>`;
@@ -902,7 +920,7 @@ summary.rp2Row::-webkit-details-marker{display:none}
 @media (min-width:960px){.rp2Grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);grid-template-areas:"found list" "add list";gap:0 16px;align-items:start}.rp2Grid>.rp2Found{grid-area:found}.rp2Grid>.rp2List{grid-area:list}.rp2Grid>.rp2Add{grid-area:add;position:sticky;top:12px}.rp2Fields{grid-template-columns:1fr 1fr}.rp2FieldName{grid-column:1/-1}.rp2FoundItem{grid-template-columns:1fr auto}.rp2FoundItem form{grid-column:1/-1}.rp2Mini{width:100%}.rp2AddJump{display:none}}
 @media (prefers-reduced-motion:no-preference){.rp2{interpolate-size:allow-keywords}@supports selector(::details-content){.rp2 :is(.rp2Fold,.rp2More,.rp2Sched,.rp2SchedAdd)::details-content{height:0;overflow:hidden;opacity:0;transition:height var(--ab12-dur-slow,320ms) var(--rp-ease),opacity var(--ab12-dur,180ms) var(--rp-ease),content-visibility var(--ab12-dur-slow,320ms) allow-discrete}.rp2 :is(.rp2Fold,.rp2More,.rp2Sched,.rp2SchedAdd)[open]::details-content{height:auto;opacity:1}}}
 @media (prefers-reduced-motion:reduce){.rp2 *,.rp2 *::before,.rp2 *::after{animation:none!important;transition:none!important}.rp2Js .rp2Delta{opacity:1}.rp2Orb{transform:none!important}.rp2Js .rp2Bar i{transform:scaleX(var(--p,0))}.rp2Hero::before{opacity:0!important}}
-html[data-ab-hide-amounts] .rp2 number-flow{filter:blur(10px)}
+html[data-ab-hide-amounts] .rp2 number-flow{filter:blur(10px)}html[data-ab-hide-amounts] .rp2Bar i{animation:none;transition:none}
 @media (max-width:359px){.rp2Stats{grid-template-columns:1fr}}
 .rp2Fine.is-warn{color:var(--rp-warn);font-weight:500}
 .rp2Preview.is-dup{background:var(--ab12-warn-bg,#fff7ed);color:var(--ab12-text,#191f28)}
@@ -922,18 +940,24 @@ body.abV22812Shell main.rp2 a.rp2FindBtn{background:var(--ab12-accent-soft,#e8f3
 // 화면 스크립트: 자주 쓰는 항목 단추·미리 보기 문장·지출자/수입자 말·숫자 올라가기·흐름 막대 말풍선·방금 추가한 줄 표시.
 // 스크립트가 없어도 화면과 저장은 그대로 된다(단추 줄은 hidden 으로 시작하고 스크립트가 연다).
 function recurringScreenScriptV229149() {
-  // 금액 읽기는 서버(parseBudgetFormAmount — 앞뒤 빈칸만 떼고 정수·쉼표·₩·원, 그다음 한국어 단위)와 같은 모양만 바로 읽는다(숫자 사이 빈칸을 지우지 않는다 —
-  // ‘18 0000’ 을 18만으로 보여 주고 서버는 거절하던 어긋남, V149 Codex 검토). ‘18만’·‘18만 5천’·‘18만5000’·‘5천’ 은 서버와 같은 값으로 읽고,
-  // 그 밖의 한국어 단위 글(1억·십만·18.5만)은 저장할 때 서버가 읽는다는 중립 안내만 한다. 움직임 줄이기는 그때그때 다시 묻는다(화면을 연 뒤 바꿔도 따른다).
-  // 금액 가리기가 켜져 있으면 숫자 굴림(number-flow — 그림자 DOM 이라 가리기가 감싸지 못한다)을 하지 않는다.
+  // 금액 읽기는 서버(parseBudgetFormAmount — 앞뒤 빈칸만 떼고 정수·쉼표·₩·원, 그다음 한국어 단위)와 같은 값이 나오는 모양만 바로 읽는다(숫자 사이 빈칸을 지우지 않는다 —
+  // ‘18 0000’ 을 18만으로 보여 주고 서버는 거절하던 어긋남, V149 Codex 검토). ‘18만’·‘18만 5천’·‘18만5000’·‘18만5’(= 18만 5천 — 서버와 같다. ‘18만5원’ 은 서버가
+  // 180,005 로 읽어 여기서는 읽지 않는다)·‘5천’ 은 서버와 같은 값을 보인다. 저장 전에 막는 것은 서버가 틀림없이 거절하는 것뿐이다 — 0원, 20억원을 넘는 수(저장 처리의
+  // MAX_TRANSACTION_AMOUNT), 숫자 모양이 아니면서 단위 글자(십·백·천·만·억)도 없는 글. 단위 글자가 든 나머지(두만원·1억·18.5만 …)는 저장할 때 서버가 읽는다는
+  // 중립 안내만 한다 — 예전에는 서버가 받는 ‘두만원’·‘다섯만원’ 을 막고, 20억원을 넘는 수를 저장될 값처럼 보였다(V149 Codex 재검토). 이 규칙은 check-won.mjs 가
+  // 서버 함수와 수만 개의 글로 대조한다(화면이 값을 보이면 서버도 같은 값을 받고, 화면이 막으면 서버도 거절한다).
+  // 움직임 줄이기는 그때그때 다시 묻는다(화면을 연 뒤 바꿔도 따른다). 금액 가리기가 켜져 있으면 숫자 굴림(number-flow — 그림자 DOM 이라 가리기가 감싸지 못한다)을
+  // 하지 않고, 스크립트가 띄우는 글(흐름 막대 이름표·같은 이름 알림)의 금액도 가린다.
   return `<script>(function(){try{
 var root=document.querySelector('.rp2');if(!root)return;root.classList.add('rp2Js');
 function mq(q){return !!(window.matchMedia&&window.matchMedia(q).matches);}
 function still(){return mq('(prefers-reduced-motion: reduce)');}
 var fine=mq('(hover: hover) and (pointer: fine)');
 function masked(){return document.documentElement.hasAttribute('data-ab-hide-amounts');}
-function won(v){v=String(v==null?'':v).trim();var m=v.match(/^(?:[₩￦]\\s*)?(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*원?$/);if(m)return Number(m[1].replace(/,/g,''));m=v.match(/^(\\d+)\\s*만(?:\\s*([1-9])\\s*천|\\s*(\\d{4}))?\\s*원?$/);if(m)return Number(m[1])*10000+(m[2]?Number(m[2])*1000:m[3]?Number(m[3]):0);m=v.match(/^([1-9])\\s*천\\s*원?$/);if(m)return Number(m[1])*1000;return NaN;}
-function vague(v){v=String(v==null?'':v).trim();return /[만천억백십]/.test(v)&&/^[0-9,.\\s₩￦원만천억백십일이삼사오육칠팔구]+$/.test(v);}
+function hideWon(t){t=String(t==null?'':t);return masked()?t.replace(/[+−-]?\\d[\\d,]*원/g,'•••원'):t;}
+var MAXW=2000000000;
+function won(v){v=String(v==null?'':v).trim();var m=v.match(/^(?:[₩￦]\\s*)?(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*원?$/);if(m)return Number(m[1].replace(/,/g,''));m=v.match(/^(\\d+)\\s*만(?:\\s*([1-9])\\s*천|\\s*(\\d{4}))?\\s*원?$/);if(m)return Number(m[1])*10000+(m[2]?Number(m[2])*1000:m[3]?Number(m[3]):0);m=v.match(/^(\\d+)만 ?(\\d)$/);if(m)return Number(m[1])*10000+Number(m[2])*1000;m=v.match(/^([1-9])\\s*천\\s*원?$/);if(m)return Number(m[1])*1000;return NaN;}
+function judge(v){var raw=String(v==null?'':v).trim(),n=won(raw),ok=n>0&&n<=MAXW&&Math.floor(n)===n,bad=Boolean(raw)&&!ok&&(n===n||!/[십백천만억]/.test(raw));return {raw:raw,n:n,ok:ok,bad:bad,why:n===0?'금액은 1원 이상으로 넣어 주세요.':n>MAXW?'금액은 20억원까지 넣을 수 있어요.':'금액은 숫자로 넣어 주세요. 예: 180000 또는 18만'};}
 function money(n){return Number(n).toLocaleString('ko-KR');}
 function dayLabel(v){return String(v)==='31'?'말일':String(v)+'일';}
 var LISTS={income:'rp2IncomeCategoryList',expense:'reserveCategoryList'};
@@ -943,17 +967,16 @@ function sameName(k){var hit=null;if(!k)return null;[].forEach.call(root.querySe
 var out=f.querySelector('[data-rp2-preview]'),chips=f.querySelector('[data-rp2-chips]'),last='',was='',adding=!f.elements.id;
 if(chips)chips.hidden=false;
 function kind(){var r=f.querySelector('input[name="type"]:checked');return r&&r.value==='income'?'income':'expense';}
-function sync(){var k=kind(),memo=f.elements.memo,amountEl=f.elements.amount,name=(memo&&memo.value||'').trim(),raw=(amountEl&&amountEl.value||'').trim(),n=won(raw),d=f.elements.day_of_month?f.elements.day_of_month.value:'1';
+function sync(){var k=kind(),memo=f.elements.memo,amountEl=f.elements.amount,name=(memo&&memo.value||'').trim(),j=judge(amountEl&&amountEl.value),raw=j.raw,n=j.n,ok=j.ok,bad=j.bad,why=j.why,d=f.elements.day_of_month?f.elements.day_of_month.value:'1';
 [].forEach.call(f.querySelectorAll('[data-rp2-person]'),function(el){el.textContent=k==='income'?'수입자':'지출자';});
 var c=f.elements.category;if(c){c.placeholder=k==='income'?'비워 두면 ‘기타수입’':'비워 두면 ‘기타’';c.setAttribute('list',LISTS[k]);if(was&&was!==k&&f.dataset.chipCategory&&c.value===f.dataset.chipCategory){c.value='';delete f.dataset.chipCategory;}}
 was=k;
 var u=f.elements.user_id;if(u&&u.options&&u.options[0]&&!u.options[0].value)u.options[0].text=(k==='income'?'수입자':'지출자')+' 선택';
-var ok=n>0,zero=n===0,bad=Boolean(raw)&&!ok&&!vague(raw),why=zero?'금액은 1원 이상으로 넣어 주세요.':'금액은 숫자로 넣어 주세요. 예: 180000 또는 18만';
 if(memo)memo.setCustomValidity(memo.value&&!name?'이름을 넣어 주세요.':'');
 if(amountEl)amountEl.setCustomValidity(bad?why:'');
 if(!out)return;
 var text=name&&ok?'매달 '+dayLabel(d)+'에 ‘'+name+'’ '+money(n)+'원을 '+(k==='income'?'수입으로':'지출로')+' 기록해요.':bad?why:raw&&!ok?'금액 ‘'+raw+'’ · 저장할 때 숫자로 읽어 확인해요. 180000·18만처럼 넣으면 여기서 바로 보여 드려요.':'이름과 금액을 넣으면 어떻게 기록되는지 여기에 보여 드려요.';
-var dup=adding?sameName(nameKey(name)):null,note=dup?(dup.getAttribute('data-rp2-state')==='off'?'같은 이름의 꺼 둔 항목이 있어요. 새로 넣는 대신 목록에서 그 항목을 눌러 다시 켤 수 있어요.':'같은 이름의 항목이 이미 있어요('+(dup.getAttribute('data-rp2-sum')||'')+'). 저장하면 둘 다 매달 기록돼요.'):'';
+var dup=adding?sameName(nameKey(name)):null,note=dup?(dup.getAttribute('data-rp2-state')==='off'?'같은 이름의 꺼 둔 항목이 있어요. 새로 넣는 대신 목록에서 그 항목을 눌러 다시 켤 수 있어요.':'같은 이름의 항목이 이미 있어요('+hideWon(dup.getAttribute('data-rp2-sum')||'')+'). 같은 돈이면 새로 넣지 말고 목록에서 그 항목을 고쳐 주세요.'):'';
 if(text+note!==last){out.textContent=text;if(note){var sm=document.createElement('small');sm.className='rp2PreviewNote';sm.textContent=note;out.appendChild(sm);}out.classList.toggle('is-ready',Boolean(name&&ok)&&!note);out.classList.toggle('is-bad',bad);out.classList.toggle('is-dup',Boolean(note));if(!still()&&last){out.classList.remove('is-bump');void out.offsetWidth;out.classList.add('is-bump');}last=text+note;}}
 if(chips)chips.addEventListener('click',function(e){var b=e.target.closest('[data-rp2-preset]');if(!b)return;
 f.elements.memo.value=b.getAttribute('data-memo');var r=f.querySelector('input[name="type"][value="'+b.getAttribute('data-type')+'"]');if(r)r.checked=true;
@@ -962,19 +985,20 @@ was=kind();
 [].forEach.call(chips.querySelectorAll('[data-rp2-preset]'),function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
 if(b.scrollIntoView&&b.parentNode&&b.parentNode.scrollWidth>b.parentNode.clientWidth){try{b.scrollIntoView({behavior:still()?'auto':'smooth',block:'nearest',inline:'center'});}catch(_){}}
 sync();if(f.elements.amount){f.elements.amount.focus({preventScroll:true});}});
-var amount=f.elements.amount;if(amount)amount.addEventListener('blur',function(){var n=won(amount.value);if(n>0&&amount.value!==money(n)){amount.value=money(n);sync();}});
+var catEl=f.elements.category;if(catEl)catEl.addEventListener('input',function(){delete f.dataset.chipCategory;});
+var amount=f.elements.amount;if(amount)amount.addEventListener('blur',function(){var j=judge(amount.value);if(j.ok&&amount.value!==money(j.n)){amount.value=money(j.n);sync();}});
 f.addEventListener('input',sync);f.addEventListener('change',sync);sync();});
 var hero=root.querySelector('[data-rp2-hero]');
 if(hero&&fine){var deco=hero.querySelectorAll('.rp2Orb'),depth=[22,-14];hero.addEventListener('pointermove',function(e){if(still())return;var r=hero.getBoundingClientRect();var x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;[].forEach.call(deco,function(o,i){var s=depth[i]||12;o.style.setProperty('--mx',(x*s).toFixed(1)+'px');o.style.setProperty('--my',(y*s).toFixed(1)+'px');});});hero.addEventListener('pointerleave',function(){[].forEach.call(deco,function(o){o.style.setProperty('--mx','0px');o.style.setProperty('--my','0px');});hero.style.removeProperty('--sx');hero.style.removeProperty('--sy');});}
 if(fine){root.addEventListener('pointermove',function(e){if(still())return;var c=e.target&&e.target.closest&&e.target.closest('.rp2Lit');if(!c)return;var r=c.getBoundingClientRect();c.style.setProperty('--sx',Math.round(e.clientX-r.left)+'px');c.style.setProperty('--sy',Math.round(e.clientY-r.top)+'px');},{passive:true});}
 var bar=root.querySelector('.rp2Bar i[data-rp2-prev]'),barTo=bar?bar.style.getPropertyValue('--p'):'';
 if(bar&&!still()&&!masked()){bar.style.transition='none';bar.style.setProperty('--p',bar.getAttribute('data-rp2-prev'));void bar.offsetWidth;bar.style.transition='';}
-function changed(){if(bar)requestAnimationFrame(function(){bar.style.setProperty('--p',barTo);});if(still()||masked())return;[].forEach.call(root.querySelectorAll('.rp2Delta'),function(d){d.classList.add('is-on');});
+function changed(){if(bar){if(masked())bar.style.transition='none';requestAnimationFrame(function(){bar.style.setProperty('--p',barTo);});}if(still()||masked())return;[].forEach.call(root.querySelectorAll('.rp2Delta'),function(d){d.classList.add('is-on');});
 if(window.abSetNumber)[].forEach.call(root.querySelectorAll('.rp2Stats [data-rp2-prev]'),function(el){var to=Number(el.getAttribute('data-ab-num')),from=Number(el.getAttribute('data-rp2-prev'));if(!isFinite(to)||!isFinite(from)||to===from)return;el.setAttribute('data-ab-num',String(from));window.abSetNumber(el,to);});}
 var stats=root.querySelector('.rp2Stats');if(stats&&(bar||stats.querySelector('[data-rp2-prev],.rp2Delta'))){if(window.IntersectionObserver){var seen=new IntersectionObserver(function(list){if(list.some(function(x){return x.isIntersecting;})){seen.disconnect();setTimeout(changed,180);}},{threshold:.6});seen.observe(stats);}else changed();}
 var rail=root.querySelector('[data-rp2-rail]'),tip=rail&&rail.querySelector('[data-rp2-tip]'),hot=null,armed=null,ptype='mouse';
-function nearest(e){var best=null,dist=1e9;[].forEach.call(rail.querySelectorAll('.rp2Dot'),function(d){var r=d.getBoundingClientRect(),dx=r.left+r.width/2-e.clientX,dy=(r.top+r.height/2-e.clientY)*.6,dd=Math.sqrt(dx*dx+dy*dy);if(dd<dist){dist=dd;best=d;}});return dist<=24?best:null;}
-function showTip(dot){if(!tip)return;if(hot&&hot!==dot)hot.classList.remove('is-hot');hot=dot;dot.classList.add('is-hot');tip.textContent=dot.getAttribute('data-tip');tip.hidden=false;var rr=rail.getBoundingClientRect(),dr=dot.getBoundingClientRect(),w=tip.offsetWidth;var x=dr.left+dr.width/2-rr.left;x=Math.max(w/2,Math.min(rr.width-w/2,x));tip.style.left=x+'px';tip.style.bottom=(rr.bottom-dr.top+6)+'px';}
+function nearest(e){var best=null,dist=1e9;[].forEach.call(rail.querySelectorAll('.rp2Dot'),function(d){var r=d.getBoundingClientRect(),dx=r.left+r.width/2-e.clientX,dy=r.top+r.height/2-e.clientY,dd=Math.sqrt(dx*dx+dy*dy);if(dd<dist){dist=dd;best=d;}});return dist<=24?best:null;}
+function showTip(dot){if(!tip)return;if(hot&&hot!==dot)hot.classList.remove('is-hot');hot=dot;dot.classList.add('is-hot');tip.textContent=hideWon(dot.getAttribute('data-tip'));tip.hidden=false;var rr=rail.getBoundingClientRect(),dr=dot.getBoundingClientRect(),w=tip.offsetWidth;var x=dr.left+dr.width/2-rr.left;x=Math.max(w/2,Math.min(rr.width-w/2,x));tip.style.left=x+'px';tip.style.bottom=(rr.bottom-dr.top+6)+'px';}
 function hideTip(){if(tip)tip.hidden=true;if(hot){hot.classList.remove('is-hot');hot=null;}armed=null;}
 function goRow(id){var row=document.getElementById(id);if(!row)return;row.scrollIntoView({behavior:still()?'auto':'smooth',block:'center'});row.classList.remove('is-jump');void row.offsetWidth;row.classList.add('is-jump');setTimeout(function(){row.classList.remove('is-jump');},1900);}
 if(rail){document.addEventListener('pointerdown',function(e){ptype=e.pointerType||'mouse';if(!rail.contains(e.target))hideTip();},true);
@@ -994,7 +1018,10 @@ var q=new URLSearchParams(location.search);if(q.has('added')){var row=document.q
 function recurringFeedbackV229149({ code = "", isError = false, addedRule = null, sched = false } = {}) {
   if (!code) return "";
   const wrap = (inner) => `<div class="rp2Feedback"${sched ? " data-rp2-sched-result" : ""}>${inner}</div>`;
-  if (isError) return wrap(`<div class="error" role="status">${budgetPlanMessage(code) || formatMessage(code)}</div>`);
+  // 일정 고치기의 금액·이름 거절은 처리기가 저장 함수의 문장을 그대로 돌려보낸다. formatMessage 는 주소에 실린 자유 문장을 일반 안내(‘요청을 처리하지 못했습니다 …’)로
+  // 닫으므로, 이 문장 하나만 정해 둔 안내로 바꾼다(주소의 글을 그대로 싣지 않는다 — 같은 글일 때만, V149 Codex 재검토).
+  const scheduleInputMessage = code === "이름과 금액을 입력해주세요." ? "일정 이름과 금액(1원부터 20억원까지)을 넣어 주세요." : "";
+  if (isError) return wrap(`<div class="error" role="status">${scheduleInputMessage || budgetPlanMessage(code) || formatMessage(code)}</div>`);
   // 다른 참여자 이름의 같은 기록이 있으면(recurring_saved_other_recorded) ‘추가했어요’ 아래에 그 안내를 함께 둔다 — 추가 결과 한 줄로 바꾸면 이 경고가 사라졌다.
   const base = budgetPlanMessage(code) || formatMessage(code);
   const note = code === "recurring_saved_other_recorded" ? `<small class="rp2ToastNote">${escapeHtml(String(base).replace(/^정기 항목을 저장했어요\.\s*/, ""))}</small>` : "";
@@ -1036,7 +1063,9 @@ async function handleReservePlansPage(request, env, url) {
     fetchHouseholdMembers(env, householdId),
   ]);
   // V22.9.37 감사 SIM-5: 고정지출의 지출자 후보는 자동 반영이 실제로 반영하는 참여자(소유자·관리자·구성원)만이다.
-  const recurringMembers = eligibleRecurringSpenders(householdMemberRows);
+  // V22.9.149: 판정은 예약 실행과 같은 spenderEligibleAsJob 이다 — 참여자 읽기는 저장된 역할이 비면 화면용으로 ‘구성원’ 이라 적지만 예약 실행은
+  // 그 사람의 규칙을 건너뛴다. 보정한 역할로 고르면 그 사람이 후보·기본값이 되고 상태는 ‘예정’ 인데 기록은 생기지 않았다(V149 Codex 재검토).
+  const recurringMembers = householdMemberRows.filter((member) => spenderEligibleAsJob(householdMemberRows, member.user_id));
   const recurringUnavailable = recurringRows === null;
   const recurring = safeArray(recurringRows);
   const recurringExpense = recurring.filter((r) => r.type !== "income").reduce((a, r) => a + Number(r.amount || 0), 0);
@@ -1073,7 +1102,7 @@ async function handleReservePlansPage(request, env, url) {
   const rulesWaiting = rulesOut.filter((r) => !appliedThisMonth(r));
   const waitingLabel = month === currentMonthKst() ? "이번 달 아직 안 나감" : `${Number(month.slice(5, 7))}월에 아직 기록 안 됨`;
   const metricNote = (html, color = "#5f6b7a") => `<small style="display:block;color:${color};margin-top:4px">${html}</small>`;
-  const scheduleSectionHtml = `<section class="card"><h2>다가오는 일정</h2><section class="metricGrid"><div class="metric"><span>이번 달 납부 일정</span><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small style="display:block;color:#059669;margin-top:3px">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small style="display:block;color:#64748b;margin-top:3px">${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0,2).map((st)=>st.plan?.name||"").filter(Boolean).join(", "))}${monthDueOut.length>2 ? " 외" : ""}</small>` : `<small style="display:block;color:#64748b;margin-top:3px">이번 달 나갈 항목 없음</small>`}</div><div class="metric"><span>월 준비 권장액</span><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small style="display:block;color:#059669;margin-top:3px">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</div><div class="metric"><span>준비 알림</span><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small style="display:block;color:#059669;margin-top:3px">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</div></section><div>${renderReserveStatusCards(dashboard.statuses, canManage)}</div></section>`;
+  const scheduleSectionHtml = `<section class="card"><h2>다가오는 납부·입금</h2><section class="metricGrid"><div class="metric"><span>이번 달 납부 일정</span><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small style="display:block;color:#059669;margin-top:3px">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small style="display:block;color:#64748b;margin-top:3px">${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0,2).map((st)=>st.plan?.name||"").filter(Boolean).join(", "))}${monthDueOut.length>2 ? " 외" : ""}</small>` : `<small style="display:block;color:#64748b;margin-top:3px">이번 달 나갈 항목 없음</small>`}</div><div class="metric"><span>월 준비 권장액</span><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small style="display:block;color:#059669;margin-top:3px">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</div><div class="metric"><span>준비 알림</span><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small style="display:block;color:#059669;margin-top:3px">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</div></section><div>${renderReserveStatusCards(dashboard.statuses, canManage)}</div></section>`;
   // V22.9.118 U-4: ‘매월 반복’ 체크(is_recurring)는 계산에 쓰이지 않고 카드의 ‘매월 반복’ 표시에만 쓰이며, 값이 없으면 반복주기 ‘매월’에서 파생되는
   // 같은 뜻이다(V22.8.79). 반복주기는 ‘매월’인데 체크는 꺼진 채로 보여 상충해 보였다 — 추가·수정 폼에서 체크 칸만 화면에서 숨긴다(.reserveRepeat).
   // 칸은 폼에 그대로 있어 새 항목은 예전처럼 꺼짐으로, 수정은 기존 값 그대로 저장된다(저장 값 변화 없음).
@@ -1084,13 +1113,20 @@ async function handleReservePlansPage(request, env, url) {
   const thisMonth = currentMonthKst();
   const todayDay = Number(formatDate(nowKstDate()).slice(8, 10)) || 1;
   const lastDay = recurringMonthLastDayV229149(month);
-  // 지출자 자격은 자동 반영과 같은 판정이다(참여자 목록을 못 읽어 비었으면 모른다 — 건너뜀으로 적지 않는다).
-  const spenderOk = (rule) => !recurringMembers.length || recurringSpenderEligible(recurringMembers, rule.user_id);
+  // 지출자 자격은 예약 실행과 같은 판정이다(spenderEligibleAsJob). 참여자 목록이 비었으면(못 읽음) 모른다 — 건너뜀으로 적지 않는다(knownSpenderMembers 와 같은 뜻).
+  // 예전에는 이미 거른 후보 목록이 비었는지를 보아, 참여자가 모두 조회 전용이면 모든 규칙이 ‘예정’ 이었다(V149 Codex 재검토).
+  const knownMembers = householdMemberRows.length ? householdMemberRows : null;
+  const spenderOk = (rule) => !knownMembers || spenderEligibleAsJob(knownMembers, rule.user_id);
   // 지난달 화면: 그달 뒤에 만든 규칙은 그달 몫이 없다 — 요약·흐름 막대에서 빼고 목록에는 ‘그 뒤에 추가’ 로 적는다(그달 기록이 있으면 센다).
   const existedIn = (rule) => { if (month >= thisMonth) return true; const created = recurringCreatedMonthV229149(rule); return !created || created <= month; };
-  const stateOf = (rule) => recurringRuleStateV229149(rule, { month, thisMonth, todayDay, lastDay, applied: appliedThisMonth(rule), eligible: spenderOk(rule), existed: existedIn(rule) });
+  // 지난달은 지금의 지출자 자격을 묻지 않는다 — 그달에는 기록할 수 있던 사람이 그 뒤에 나갔어도 그달 몫은 ‘기록 안 됨’ 이다(목록의 ‘지출자 확인 필요’ 는
+  // 규칙을 고치라는 안내라 그대로 둔다).
+  const stateOf = (rule) => recurringRuleStateV229149(rule, { month, thisMonth, todayDay, lastDay, applied: appliedThisMonth(rule), eligible: month < thisMonth || spenderOk(rule), existed: existedIn(rule) });
   const sortedRules = recurring.slice().sort((a, b) => recurringDueDayV229149(a, 31) - recurringDueDayV229149(b, 31) || Number(b.type === "income") - Number(a.type === "income") || String(a.memo || "").localeCompare(String(b.memo || ""), "ko"));
-  const countable = (r) => ruleUsable(r) && (existedIn(r) || appliedThisMonth(r));
+  // 요약·흐름 막대에 세는 규칙: 금액이 있고, 이번 달·다음 달은 켜 둔 규칙(홈 정기 카드와 같은 기준), 지난달은 그달 기록이 있거나(지금 꺼 두었어도 —
+  // 그달에는 나간 돈이다) 켜 둔 채 그달에 이미 있던 규칙이다. 예전에는 지금 꺼 둔 규칙을 지난달 요약에서도 빼, 그달 기록이 있는데 ‘기록됨’ 수가 모자랐다.
+  const ruleOff = (r) => r?.is_active === false || String(r?.is_active) === "false";
+  const countable = (r) => Number(r?.amount || 0) > 0 && (month < thisMonth ? appliedThisMonth(r) || (!ruleOff(r) && existedIn(r)) : !ruleOff(r));
   const railRules = sortedRules.filter(countable);
   const heroOutRules = railRules.filter((r) => r.type !== "income");
   const heroOutTotal = heroOutRules.reduce((a, r) => a + Number(r.amount || 0), 0);
@@ -1099,25 +1135,28 @@ async function handleReservePlansPage(request, env, url) {
   const laterCount = sortedRules.filter((r) => ruleUsable(r) && !countable(r)).length;
   const paymentNames = mergedOptions(DEFAULT_PAYMENTS, paymentAssetRows.map((p) => p.name));
   // 새 항목의 지출자는 넣는 사람이다(활성 참여자일 때 — /my/settings 의 정기 항목 저장과 같은 규칙). 관리자 화면처럼 넣는 사람이 없으면 고르게 둔다.
-  const defaultSpender = scoped.userId && recurringSpenderEligible(recurringMembers, scoped.userId) ? scoped.userId : "";
+  const defaultSpender = scoped.userId && recurringMembers.some((member) => String(member.user_id || "") === String(scoped.userId)) ? scoped.userId : "";
   const candidateRows = await candidateRowsPromise;
   const candidates = candidateRows && !recurringUnavailable ? detectRecurringCandidates(candidateRows, month, recurring).slice(0, 3) : [];
   // ‘방금 추가’ 는 저장 처리기가 돌려보낸 결과(추가 결과 이름·오류 없음)이고 그 규칙이 10분 안에 만들어졌을 때만 믿는다 — 주소의 added 만 바꿔
-  // 오래된 줄을 ‘방금 추가’ 로 보이게 하거나 요약 숫자를 굴리지 못한다(V149 Codex 검토). 만든 시각을 모르면(옛 행) 예전처럼 따른다.
+  // 오래된 줄을 ‘방금 추가’ 로 보이게 하거나 요약 숫자를 굴리지 못한다(V149 Codex 검토). 만든 시각(created_at — 표의 기본값 now(), 늘 있다)이 없거나
+  // 앞날이면 믿지 않는다 — 예전에는 시각을 모르면 따랐고 앞날 시각도 ‘10분 안’ 으로 셌다(V149 Codex 재검토). DB 와 Worker 시계가 조금 어긋나도 되게 2분은 둔다.
   const addedId = String(url.searchParams.get("added") || "").trim();
   const addedFromSave = ["recurring_saved", "recurring_saved_other_recorded", "recurring_registered"].includes(String(url.searchParams.get("msg") || "")) && !url.searchParams.get("err");
   const addedCandidate = addedId && addedFromSave ? recurring.find((r) => String(r.id) === addedId) || null : null;
-  const addedAt = Date.parse(String(addedCandidate?.created_at || ""));
-  const addedRule = addedCandidate && (!Number.isFinite(addedAt) || Math.abs(Date.now() - addedAt) <= 10 * 60 * 1000) ? addedCandidate : null;
+  const addedAgo = Date.now() - Date.parse(String(addedCandidate?.created_at || ""));
+  const addedRule = addedCandidate && Number.isFinite(addedAgo) && addedAgo >= -2 * 60 * 1000 && addedAgo <= 10 * 60 * 1000 ? addedCandidate : null;
   // 일정 칸의 일을 하고 돌아왔을 때(결과 reserve_*·그 칸 처리기의 오류 문장)는 결과를 펼친 일정 칸 안에 둔다. 나머지는 화면 위다.
-  const scheduleFeedback = /^reserve_/.test(feedbackCode) || /정기 항목|항목을 찾지 못했습니다/.test(feedbackCode);
+  // 일정 고치기가 금액 0 등으로 막히면 처리기는 저장 함수의 문장(‘이름과 금액을 입력해주세요.’)을 그대로 돌려보낸다 — 그 문장도 일정 칸의 결과다
+  // (예전에는 이 문장만 빠져 일정 칸이 접힌 채 화면 위에 떴다, V149 Codex 재검토).
+  const scheduleFeedback = /^reserve_/.test(feedbackCode) || /정기 항목|항목을 찾지 못했습니다|이름과 금액을 입력해주세요/.test(feedbackCode);
   const feedbackHtml = recurringFeedbackV229149({ code: feedbackCode, isError: Boolean(url.searchParams.get("err")), addedRule, sched: scheduleFeedback });
   const houseForm = households.length > 1 ? `<form class="rp2HouseForm" method="get" action="/reserve-plans" data-rp2-house><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="rp2Sr" for="rp2House">가계부</label><select id="rp2House" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "";
   // 머리글은 다른 화면과 같은 공용 V5 머리글이다(html-postprocess 가 .hero 에 abV5PageHeader 를 달고, 설명 문단에 ‘접기’ 를 붙여 그 브라우저에 기억한다).
   // 설명은 두 기능의 이름(매달 자동 기록·납부·입금 일정)과 차이를 한 번에 밝힌다(V22.9.83 이름 그대로).
   const headHtml = `<section class="hero rp2Head"><h1>정기 수입·지출</h1><p>월급·월세처럼 매달 같은 날 같은 돈은 한 번 넣어 두면 그날 기록에 자동으로 들어가요(매달 자동 기록). 보험료·세금처럼 띄엄띄엄 오는 돈은 아래 ‘납부·입금 일정’이 미리 알려 줘요.</p>${houseForm}</section>`;
   const heroHtml = renderRecurringHeroV229149({ month, householdId, thisMonth, unavailable: recurringUnavailable, rulesOn: railRules, rulesOut: heroOutRules, outTotal: heroOutTotal, inTotal: heroInTotal, appliedOf: appliedThisMonth, stateOf, lastDay, todayDay, added: addedRule && railRules.includes(addedRule) ? addedRule : null, offCount, laterCount });
-  const foundHtml = canFind ? renderRecurringFoundV229149({ asked: findAsked, failed: findAsked && (candidateRows === null || recurringUnavailable), candidates, householdId, month }) : "";
+  const foundHtml = canFind ? renderRecurringFoundV229149({ asked: findAsked, failed: findAsked && (candidateRows === null || recurringUnavailable), candidates, householdId, month, tries: Number(url.searchParams.get("retry")) || 0, capped: Array.isArray(candidateRows) && candidateRows.length >= 6000 }) : "";
   const addHtml = canManage ? `<section class="rp2Card rp2Add rp2Lit" id="add-recurring" aria-labelledby="rp2AddTitle"><h2 id="rp2AddTitle">새 정기 항목</h2><p class="rp2Lead">이름·금액·날짜 세 가지면 됩니다. ${recurringUnavailable ? "목록을 불러오지 못했으니 새로고침해 이미 있는 항목인지 먼저 확인해 주세요." : "그날이 되면 그달 기록에 한 번 들어갑니다."}</p>${renderRecurringItemFormV229149({ householdId, month, spenders: recurringMembers, defaultSpender, paymentNames, todayDay: month === thisMonth ? todayDay : 1 })}<datalist id="rp2IncomeCategoryList">${RECURRING_INCOME_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}</datalist></section>` : "";
   const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk });
   const gridHtml = foundHtml || addHtml ? `<div class="rp2Grid">${foundHtml}${listHtml}${addHtml}</div>` : listHtml;
