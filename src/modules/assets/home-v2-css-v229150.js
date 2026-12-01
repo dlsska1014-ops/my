@@ -37,11 +37,12 @@ function homeV2CssV229150() {
 .hv2Chip.is-warn::before{border-radius:1px;transform:rotate(45deg)}
 .hv2Chip.is-over{background:color-mix(in srgb,var(--hv-over) 12%,var(--hv-surf));color:var(--ab12-bad-text,var(--hv-over))}
 .hv2Chip.is-over::before{width:10px;height:3px;border-radius:2px}
-.hv2Num{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:6px 0 0}
+.hv2Num{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin:6px 0 0}
 .hv2 .hv2Big{display:flex;align-items:baseline;gap:2px;min-width:0;margin:0;font-variant-numeric:tabular-nums}
 .hv2Big b{font-size:clamp(34px,10.5vw,46px);font-weight:800;line-height:1.12;letter-spacing:-.035em}
 .hv2Big small{font-size:20px;font-weight:700}
 .hv2Big.is-text b{font-size:28px}
+.hv2Big.is-long b{font-size:clamp(28px,8.6vw,46px)}
 .hv2Rate{flex:none;font-size:13px;font-weight:600;color:var(--hv-mut);white-space:nowrap}
 .hv2Rate b{font-weight:700;color:var(--hv-ink)}
 .hv2Msg{display:flex;align-items:flex-end;gap:8px;margin:0 0 12px}
@@ -125,22 +126,23 @@ function homeV2CssV229150() {
 .hv2WeekFoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:14px 0 0;padding-top:12px;border-top:1px solid var(--hv-line);font-size:13px;color:var(--hv-mut)}
 .hv2WeekFoot b{font-weight:700;color:var(--hv-ink);font-variant-numeric:tabular-nums}
 .hv2WeekFoot a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px 0;font-weight:700;color:var(--hv-acc);text-decoration:none}
-.hv2Recap{border-color:transparent;background:var(--hv-ink);color:var(--hv-surf)}
+.hv2Recap{--rc-bg:var(--hv-ink);--rc-fg:var(--hv-surf);border-color:transparent;background:var(--rc-bg);color:var(--rc-fg)}
+html[data-ab-resolved-theme="dark"] .hv2Recap{--rc-bg:color-mix(in srgb,var(--hv-brand) 30%,var(--hv-surf));--rc-fg:var(--hv-ink);border-color:color-mix(in srgb,var(--hv-brand) 45%,transparent)}
 .hv2Recap .hv2Head{margin-bottom:8px}
 .hv2Recap #hv2RecapT{color:inherit!important}
-.hv2Recap .hv2Head span{font-size:13px;color:color-mix(in srgb,var(--hv-surf) 72%,transparent)}
+.hv2Recap .hv2Head span{font-size:13px;color:color-mix(in srgb,var(--rc-fg) 72%,transparent)}
 .hv2RecapBig{margin:0;font-size:32px;font-weight:800;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .hv2RecapBig small{font-size:18px}
 .hv2RecapBig b{font-weight:inherit}
-.hv2RecapDiff{margin:6px 0 0;font-size:14px;line-height:1.5;color:color-mix(in srgb,var(--hv-surf) 80%,transparent)}
+.hv2RecapDiff{margin:6px 0 0;font-size:14px;line-height:1.5;color:color-mix(in srgb,var(--rc-fg) 80%,transparent)}
 .hv2RecapBars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;height:84px;margin:16px 0 0;padding:0;list-style:none}
 .hv2RecapBars li{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
-.hv2RecapBars i{display:block;width:100%;max-width:26px;height:var(--h,0%);min-height:3px;border-radius:6px 6px 3px 3px;background:color-mix(in srgb,var(--hv-surf) 32%,transparent)}
-.hv2RecapBars li.is-max i{background:var(--hv-surf)}
-.hv2RecapBars b{font-size:11px;font-weight:600;line-height:14px;color:color-mix(in srgb,var(--hv-surf) 72%,transparent)}
+.hv2RecapBars i{display:block;width:100%;max-width:26px;height:var(--h,0%);min-height:3px;border-radius:6px 6px 3px 3px;background:color-mix(in srgb,var(--rc-fg) 32%,transparent)}
+.hv2RecapBars li.is-max i{background:var(--rc-fg)}
+.hv2RecapBars b{font-size:11px;font-weight:600;line-height:14px;color:color-mix(in srgb,var(--rc-fg) 72%,transparent)}
 .hv2RecapFoot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:14px 0 0;font-size:13px;font-weight:600}
-.hv2Copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:-4px 0 -4px auto;padding:0 16px;border:1px solid color-mix(in srgb,var(--hv-surf) 40%,transparent);border-radius:999px;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}
-.hv2Copy:focus-visible{outline:2px solid var(--hv-surf);outline-offset:2px}
+.hv2Copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:-4px 0 -4px auto;padding:0 16px;border:1px solid color-mix(in srgb,var(--rc-fg) 40%,transparent);border-radius:999px;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}
+.hv2Copy:focus-visible{outline:2px solid var(--rc-fg);outline-offset:2px}
 .hv2Copy[hidden]{display:none}
 .hv2Cats ul,.hv2Up ul{margin:0;padding:0;list-style:none}
 .hv2Cats ul{display:grid;gap:14px}
@@ -174,8 +176,9 @@ ${catVars}
 .hv2 #feed .v8-tx.is-new::after{content:"";position:absolute;inset:2px -6px;z-index:-1;border-radius:14px;background:var(--hv-mark);opacity:.55}
 .hv2 .hv2Src{display:inline-block;margin-left:6px;padding:0 5px;border-radius:5px;background:var(--hv-raised);font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-mut);vertical-align:1px}
 .hv2 .hv2New{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--hv-brand) 16%,var(--hv-surf));font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-acc);vertical-align:2px}
-html[data-ab-hide-amounts] :is(.hv2Msg p,.hv2Big:not(.is-text),.hv2Foot b:not(.is-muted),.hv2Foot>p,.hv2CapLabel,.hv2Days li>span,.hv2WeekFoot b,.hv2RecapBig,.hv2RecapDiff:not(.is-same),.hv2Cats li>b,.hv2UpSum b,.hv2Up li>em,.hv2Tip):not([data-ab-private-ready]){filter:blur(8px)}
+html[data-ab-hide-amounts] :is(.hv2Msg p,.hv2Big:not(.is-text),.hv2Foot b:not(.is-muted),.hv2Foot>p,.hv2Say .hv2Money,.hv2CapLabel,.hv2Days li>span,.hv2WeekFoot b,.hv2RecapBig,.hv2RecapDiff:not(.is-same),.hv2Cats li>b,.hv2UpSum b,.hv2Up li>em,.hv2Tip):not([data-ab-private-ready]){filter:blur(8px)}
 @media (forced-colors:active){.hv2Days li.is-rec em{outline:2px solid CanvasText;outline-offset:-2px}}
+@media (max-width:359px){.hv2Foot{grid-template-columns:minmax(0,1fr);gap:6px}.hv2Foot>div{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:8px}.hv2Foot em{flex-basis:100%;text-align:right}}
 @media (prefers-reduced-motion:no-preference){
 .hv2Js .hv2Plot svg{clip-path:inset(0 100% 0 0);animation:hv2Reveal 1.1s var(--hv-ease) .1s forwards}
 .hv2Js :is(.hv2Dot,.hv2RunOut,.hv2CapLabel){opacity:0;animation:hv2Fade .4s var(--hv-ease) 1s forwards}

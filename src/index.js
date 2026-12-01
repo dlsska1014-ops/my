@@ -41975,10 +41975,25 @@ function homeV2PaceModelV229150({ month = "", todayStr = "", rows = [], budgets 
   const sameBase = outlookToDate == null || Math.round(Number(outlookToDate)) === Math.round(todayValue);
   const path = isCurrent && total && sameBase && Array.isArray(outlookBudget?.path) ? outlookBudget.path.filter((pair) => Array.isArray(pair) && pair.length === 2) : [];
   const futureRows = homeV2InMonthV229150(rows, month).filter((row) => row.type !== "income" && String(row.transaction_date || "") > todayStr);
+  // 오늘 뒤 날짜의 기록이 예산 쓴 돈에 든 몫(머리 카드 밑줄의 안내 — V150 Codex 1·재검토 1). 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 센다:
+  // 같은 예산 셈(budgetSummary — 분류마다 0원 하한·예산 밖 분류 그대로)으로 오늘까지(= 실선 오늘 값) → 모든 기록 + 오늘까지 환불 → 모든 기록 + 모든 환불.
+  // 두 차이를 합하면 예산 쓴 돈 − 실선 오늘 값이다. 예전에는 그 합을 ‘미리 적은’ 금액이라 했다(오늘 뒤 환불이 있으면 틀린 금액).
+  let aheadExpense = 0;
+  let aheadRefund = 0;
+  const deductions = safeArray(refundDeductions).filter((entry) => entry && Number(entry.amount) > 0);
+  const pastDeductions = deductions.filter((entry) => String(entry.transaction_date || "") <= todayStr);
+  if (isCurrent && (futureRows.length || pastDeductions.length !== deductions.length)) {
+    const list = homeV2InMonthV229150(rows, month);
+    const withRows = Number(budgetSummary(list, budgets, { refundDeductions: pastDeductions }).budgetedExpense || 0);
+    const all = Number(budgetSummary(list, budgets, { refundDeductions: deductions }).budgetedExpense || 0);
+    aheadExpense = withRows - todayValue;
+    aheadRefund = Math.max(0, withRows - all);
+  }
   return {
     month, days, lastDay, isCurrent, total, basis, series, prev, prevMonth, path, todayValue,
     runOutDay: path.length ? Number(outlookBudget?.runOutDay || 0) || null : null,
     hasFuture: futureRows.length > 0,
+    aheadExpense, aheadRefund,
   };
 }
 
@@ -42053,11 +42068,16 @@ function homeV2StreakModelV229150({ month = "", todayStr = "", rows = [], prevRo
   let cursor = todayRecorded ? todayStr : homeV2ShiftV229150(todayStr, -1);
   let count = 0;
   while (days.has(cursor)) { count += 1; cursor = homeV2ShiftV229150(cursor, -1); }
-  return { count, todayRecorded, fromMonthStart: count > 0 && cursor === homeV2ShiftV229150(`${month}-01`, -1), today: Number(todayStr.slice(8, 10)) };
+  // 읽은 범위(지난달을 읽었으면 지난달 1일, 아니면 이번 달 1일)의 첫날까지 이어지면 그 앞은 모른다(open — ‘N월부터 매일’ 로만 말한다).
+  // 예전에는 5월 30일부터 33일 이어 쓴 기록을 7월 1일에 ‘31일째’ 라 했다(V150 Codex 재검토 11).
+  const since = count > 0 ? homeV2ShiftV229150(cursor, 1) : "";
+  const rangeStart = Array.isArray(prevRows) ? `${homeV2PrevMonthV229150(month)}-01` : `${month}-01`;
+  return { count, todayRecorded, since, open: count > 0 && since === rangeStart, fromMonthStart: count > 0 && since === `${month}-01`, today: Number(todayStr.slice(8, 10)) };
 }
 
 // 지난주 한 장(월·화요일에만): 지난주(월~일) 날마다 지출과 합계, 지지난주 합계와의 차이. 두 주 모두 이번 달·지난달 안(읽은 범위)일 때만 견준다.
-// - 가계부를 지난주가 끝난 뒤에 만들었으면 카드가 없다. 지지난주가 통째로 가계부가 있던 기간이 아니면 차이를 말하지 않는다(V150 Codex 12).
+// - 가계부를 지난주가 끝난 뒤에 만들었으면 카드가 없다. 지지난주가 통째로 가계부가 있던 기간이 아니거나 기록이 하나도 없으면 차이를 말하지 않는다
+//   (V150 Codex 12·재검토 12 — 0원과 견주면 ‘안 적은 주’ 를 ‘안 쓴 주’ 로 읽는다. 카드를 내지 않는 기준과 같다).
 // - 기록이 하나도 없는 주는 카드를 내지 않는다 — 0원이라 하면 ‘안 썼다’ 와 ‘안 적었다’ 를 가를 수 없다.
 // - 무지출은 지난주 일곱 날이 모두 이번 달일 때만 센다(무지출은 그 달의 관측 여부로 정해진다).
 function homeV2LastWeekModelV229150({ month = "", todayStr = "", rows = [], prevRows = null, startedOn = "" } = {}) {
@@ -42078,7 +42098,7 @@ function homeV2LastWeekModelV229150({ month = "", todayStr = "", rows = [], prev
   if (!keys.some((key) => rowsOn(key).length)) return null;
   const amounts = keys.map((key) => homeV2DayAmountV229150(key, rowsOn(key)));
   const beforeKeys = Array.from({ length: 7 }, (_, i) => homeV2ShiftV229150(beforeMonday, i));
-  const comparable = beforeKeys.every(covered) && !(startedOn && startedOn > beforeKeys[0]);
+  const comparable = beforeKeys.every(covered) && !(startedOn && startedOn > beforeKeys[0]) && beforeKeys.some((key) => rowsOn(key).length > 0);
   const beforeTotal = comparable ? beforeKeys.map((key) => homeV2DayAmountV229150(key, rowsOn(key))).reduce((a, b) => a + b, 0) : null;
   const allThisMonth = keys.every((key) => key.slice(0, 7) === month);
   const observed = thisRows.some((row) => !isRecurringSourceRow(row) && String(row.transaction_date || "") <= todayStr);
@@ -42271,6 +42291,12 @@ function homeV2DayWordV229150(key = "") {
 // 기록 이어 가기 말(벌점·재촉 없이): 이틀 이상 이어질 때만. 오늘 아직 적지 않았으면 ‘어제까지’ 로 말한다.
 function homeV2StreakTextV229150(streak = null, monthLabel = "") {
   if (!streak || streak.count < 2) return "";
+  // 읽은 범위의 첫날까지 이어진 기록(open)은 그 앞을 모른다 — 날 수 대신 ‘N월부터 매일’(이번 달 1일부터면 ‘7월 매일’ — V150 Codex 재검토 11).
+  if (streak.open) {
+    const since = `${Number(String(streak.since || "").slice(5, 7)) || ""}월`;
+    if (since !== monthLabel) return streak.todayRecorded ? `${since}부터 매일 기록 중` : `${since}부터 어제까지 매일 기록`;
+    return streak.todayRecorded ? `${monthLabel} 매일 기록 중` : `어제까지 ${monthLabel} 매일 기록`;
+  }
   if (streak.fromMonthStart && streak.count >= 3) return streak.todayRecorded ? `${monthLabel} 매일 기록 중` : `어제까지 ${monthLabel} 매일 기록`;
   return streak.todayRecorded ? `${numberWithCommas(streak.count)}일째 기록 중` : `어제까지 ${numberWithCommas(streak.count)}일 연속`;
 }
@@ -42426,11 +42452,58 @@ function renderHomeV2UpcomingV229150({ upcoming = null, month = "", today = "", 
   return `<section class="hv2Card hv2Up" aria-labelledby="hv2UpT"><div class="hv2Head"><h2 id="hv2UpT">앞으로 나갈 돈</h2>${href ? `<a href="${escapeHtml(href)}">정기 수입·지출</a>` : ""}</div><p class="hv2UpSum"><b>${numberWithCommas(Number(upcoming.total || 0))}원</b> · ${numberWithCommas(items.length)}건</p><ul>${shown}${more}</ul>${note}</section>`;
 }
 
-// 원문에서 뺄 금액 낱말: 숫자가 든 낱말, 한글 수(일~구)와 단위(십·백·천·만·억)로 된 낱말(‘오천’·‘만이천원’·‘삼만원’), 띄어 쓴 ‘원’,
-// 낱말 끝에 붙은 한글 금액(‘커피오천원’ → ‘커피’). 금액 가리기 관찰자는 숫자로 시작하는 금액만 싸므로 한글 금액이 가림을 지나갔다(V150 Codex 6).
-// 단위 글자가 하나도 없는 낱말(‘사원’·‘구원’)은 금액이 아니다.
-const HOME_V2_KO_AMOUNT_V229150 = /^[일이삼사오육칠팔구십백천만억]*[십백천만억][일이삼사오육칠팔구십백천만억]*원?$/;
-const HOME_V2_KO_AMOUNT_TAIL_V229150 = /[일이삼사오육칠팔구십백천만억]*[십백천만억][일이삼사오육칠팔구십백천만억]*원$/;
+// 원문에서 뺄 금액(금액 가리기 관찰자는 숫자로 시작하는 금액만 싸므로 한글 금액이 가림을 지나갔다 — V150 Codex 6·재검토 6).
+// 문장부호(괄호·쉼표 등)는 띄어쓰기로 보고 낱말로 나눈 뒤:
+//  · 숫자가 든 낱말은 뺀다.
+//  · ‘원’ 으로 끝나는 한글 금액(‘오천원’·‘커피오천원’ → ‘커피’)과 띄어 쓴 ‘원’ 앞의 한글 수(‘만 오천 원’·‘커피오천 원’ → ‘커피’)를 뺀다.
+//  · 한글 수 낱말이 이어진 묶음은 단위 글자(십·백·천·만·억)가 하나라도 있으면 묶음째 뺀다(‘삼만’·‘만 오천’). ‘일일’·‘구구’ 처럼 단위가 없으면 남긴다.
+//  · 낱말 끝의 두 글자 넘는 한글 수(단위 포함)는 뗀다(‘커피오천’ → ‘커피’). 한 글자(‘인천’·‘에코백’)는 남긴다.
+// 단위 글자가 없는 ‘원’ 낱말(‘사원’·‘구원’)은 금액이 아니다.
+const HOME_V2_KO_NUM_V229150 = /^[일이삼사오육칠팔구십백천만억]+$/;
+const HOME_V2_KO_UNIT_V229150 = /[십백천만억]/;
+function homeV2RawTitleV229150(raw = "") {
+  const words = String(raw).replace(/[()[\]{}<>,.!?~:;"'“”‘’…·|/\\]+/g, " ").split(/\s+/).filter(Boolean);
+  const keep = [];
+  const dropNumTail = () => { while (keep.length && HOME_V2_KO_NUM_V229150.test(keep[keep.length - 1])) keep.pop(); };
+  for (const word of words) {
+    if (/[0-9０-９]/.test(word)) continue;
+    if (word === "원") {
+      const before = keep.length;
+      dropNumTail();
+      if (keep.length === before && keep.length) {
+        const prev = keep[keep.length - 1];
+        const tail = /[일이삼사오육칠팔구십백천만억]+$/.exec(prev);
+        if (tail && HOME_V2_KO_UNIT_V229150.test(tail[0])) {
+          if (tail.index > 0) keep[keep.length - 1] = prev.slice(0, tail.index);
+          else keep.pop();
+        }
+      }
+      continue;
+    }
+    const won = /([일이삼사오육칠팔구십백천만억]+)원$/.exec(word);
+    if (won && HOME_V2_KO_UNIT_V229150.test(won[1])) {
+      if (won.index > 0) keep.push(word.slice(0, won.index));
+      else dropNumTail();
+      continue;
+    }
+    keep.push(word);
+  }
+  const out = [];
+  for (let i = 0; i < keep.length;) {
+    if (HOME_V2_KO_NUM_V229150.test(keep[i])) {
+      let j = i;
+      let unit = false;
+      while (j < keep.length && HOME_V2_KO_NUM_V229150.test(keep[j])) { unit = unit || HOME_V2_KO_UNIT_V229150.test(keep[j]); j += 1; }
+      if (!unit) out.push(...keep.slice(i, j));
+      i = j;
+      continue;
+    }
+    const tail = /[일이삼사오육칠팔구십백천만억]{2,}$/.exec(keep[i]);
+    out.push(tail && tail.index > 0 && HOME_V2_KO_UNIT_V229150.test(tail[0]) ? keep[i].slice(0, tail.index) : keep[i]);
+    i += 1;
+  }
+  return out.join(" ").trim();
+}
 
 // 홈 최근 내역 행의 제목: 메모, 없으면 원문에서 금액 낱말을 뺀 글(금액 가리기가 단위 없는 숫자·한글 금액을 못 잡으므로), 그것도 없으면 분류.
 function homeV2RowTitleV229150(row = {}) {
@@ -42438,10 +42511,7 @@ function homeV2RowTitleV229150(row = {}) {
   if (memo) return memo;
   const raw = String(row?.raw_text || "").trim();
   if (raw && !raw.startsWith("recurring:")) {
-    const words = raw.split(/\s+/)
-      .map((word) => word.replace(HOME_V2_KO_AMOUNT_TAIL_V229150, ""))
-      .filter((word) => word && word !== "원" && !/[0-9０-９]/.test(word) && !HOME_V2_KO_AMOUNT_V229150.test(word))
-      .join(" ");
+    const words = homeV2RawTitleV229150(raw);
     if (words) return words;
   }
   return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
@@ -44152,11 +44222,12 @@ function homeV2CssV229150() {
 .hv2Chip.is-warn::before{border-radius:1px;transform:rotate(45deg)}
 .hv2Chip.is-over{background:color-mix(in srgb,var(--hv-over) 12%,var(--hv-surf));color:var(--ab12-bad-text,var(--hv-over))}
 .hv2Chip.is-over::before{width:10px;height:3px;border-radius:2px}
-.hv2Num{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:6px 0 0}
+.hv2Num{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin:6px 0 0}
 .hv2 .hv2Big{display:flex;align-items:baseline;gap:2px;min-width:0;margin:0;font-variant-numeric:tabular-nums}
 .hv2Big b{font-size:clamp(34px,10.5vw,46px);font-weight:800;line-height:1.12;letter-spacing:-.035em}
 .hv2Big small{font-size:20px;font-weight:700}
 .hv2Big.is-text b{font-size:28px}
+.hv2Big.is-long b{font-size:clamp(28px,8.6vw,46px)}
 .hv2Rate{flex:none;font-size:13px;font-weight:600;color:var(--hv-mut);white-space:nowrap}
 .hv2Rate b{font-weight:700;color:var(--hv-ink)}
 .hv2Msg{display:flex;align-items:flex-end;gap:8px;margin:0 0 12px}
@@ -44240,22 +44311,23 @@ function homeV2CssV229150() {
 .hv2WeekFoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:14px 0 0;padding-top:12px;border-top:1px solid var(--hv-line);font-size:13px;color:var(--hv-mut)}
 .hv2WeekFoot b{font-weight:700;color:var(--hv-ink);font-variant-numeric:tabular-nums}
 .hv2WeekFoot a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px 0;font-weight:700;color:var(--hv-acc);text-decoration:none}
-.hv2Recap{border-color:transparent;background:var(--hv-ink);color:var(--hv-surf)}
+.hv2Recap{--rc-bg:var(--hv-ink);--rc-fg:var(--hv-surf);border-color:transparent;background:var(--rc-bg);color:var(--rc-fg)}
+html[data-ab-resolved-theme="dark"] .hv2Recap{--rc-bg:color-mix(in srgb,var(--hv-brand) 30%,var(--hv-surf));--rc-fg:var(--hv-ink);border-color:color-mix(in srgb,var(--hv-brand) 45%,transparent)}
 .hv2Recap .hv2Head{margin-bottom:8px}
 .hv2Recap #hv2RecapT{color:inherit!important}
-.hv2Recap .hv2Head span{font-size:13px;color:color-mix(in srgb,var(--hv-surf) 72%,transparent)}
+.hv2Recap .hv2Head span{font-size:13px;color:color-mix(in srgb,var(--rc-fg) 72%,transparent)}
 .hv2RecapBig{margin:0;font-size:32px;font-weight:800;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .hv2RecapBig small{font-size:18px}
 .hv2RecapBig b{font-weight:inherit}
-.hv2RecapDiff{margin:6px 0 0;font-size:14px;line-height:1.5;color:color-mix(in srgb,var(--hv-surf) 80%,transparent)}
+.hv2RecapDiff{margin:6px 0 0;font-size:14px;line-height:1.5;color:color-mix(in srgb,var(--rc-fg) 80%,transparent)}
 .hv2RecapBars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;height:84px;margin:16px 0 0;padding:0;list-style:none}
 .hv2RecapBars li{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
-.hv2RecapBars i{display:block;width:100%;max-width:26px;height:var(--h,0%);min-height:3px;border-radius:6px 6px 3px 3px;background:color-mix(in srgb,var(--hv-surf) 32%,transparent)}
-.hv2RecapBars li.is-max i{background:var(--hv-surf)}
-.hv2RecapBars b{font-size:11px;font-weight:600;line-height:14px;color:color-mix(in srgb,var(--hv-surf) 72%,transparent)}
+.hv2RecapBars i{display:block;width:100%;max-width:26px;height:var(--h,0%);min-height:3px;border-radius:6px 6px 3px 3px;background:color-mix(in srgb,var(--rc-fg) 32%,transparent)}
+.hv2RecapBars li.is-max i{background:var(--rc-fg)}
+.hv2RecapBars b{font-size:11px;font-weight:600;line-height:14px;color:color-mix(in srgb,var(--rc-fg) 72%,transparent)}
 .hv2RecapFoot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:14px 0 0;font-size:13px;font-weight:600}
-.hv2Copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:-4px 0 -4px auto;padding:0 16px;border:1px solid color-mix(in srgb,var(--hv-surf) 40%,transparent);border-radius:999px;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}
-.hv2Copy:focus-visible{outline:2px solid var(--hv-surf);outline-offset:2px}
+.hv2Copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:-4px 0 -4px auto;padding:0 16px;border:1px solid color-mix(in srgb,var(--rc-fg) 40%,transparent);border-radius:999px;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}
+.hv2Copy:focus-visible{outline:2px solid var(--rc-fg);outline-offset:2px}
 .hv2Copy[hidden]{display:none}
 .hv2Cats ul,.hv2Up ul{margin:0;padding:0;list-style:none}
 .hv2Cats ul{display:grid;gap:14px}
@@ -44289,8 +44361,9 @@ ${catVars}
 .hv2 #feed .v8-tx.is-new::after{content:"";position:absolute;inset:2px -6px;z-index:-1;border-radius:14px;background:var(--hv-mark);opacity:.55}
 .hv2 .hv2Src{display:inline-block;margin-left:6px;padding:0 5px;border-radius:5px;background:var(--hv-raised);font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-mut);vertical-align:1px}
 .hv2 .hv2New{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--hv-brand) 16%,var(--hv-surf));font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-acc);vertical-align:2px}
-html[data-ab-hide-amounts] :is(.hv2Msg p,.hv2Big:not(.is-text),.hv2Foot b:not(.is-muted),.hv2Foot>p,.hv2CapLabel,.hv2Days li>span,.hv2WeekFoot b,.hv2RecapBig,.hv2RecapDiff:not(.is-same),.hv2Cats li>b,.hv2UpSum b,.hv2Up li>em,.hv2Tip):not([data-ab-private-ready]){filter:blur(8px)}
+html[data-ab-hide-amounts] :is(.hv2Msg p,.hv2Big:not(.is-text),.hv2Foot b:not(.is-muted),.hv2Foot>p,.hv2Say .hv2Money,.hv2CapLabel,.hv2Days li>span,.hv2WeekFoot b,.hv2RecapBig,.hv2RecapDiff:not(.is-same),.hv2Cats li>b,.hv2UpSum b,.hv2Up li>em,.hv2Tip):not([data-ab-private-ready]){filter:blur(8px)}
 @media (forced-colors:active){.hv2Days li.is-rec em{outline:2px solid CanvasText;outline-offset:-2px}}
+@media (max-width:359px){.hv2Foot{grid-template-columns:minmax(0,1fr);gap:6px}.hv2Foot>div{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:8px}.hv2Foot em{flex-basis:100%;text-align:right}}
 @media (prefers-reduced-motion:no-preference){
 .hv2Js .hv2Plot svg{clip-path:inset(0 100% 0 0);animation:hv2Reveal 1.1s var(--hv-ease) .1s forwards}
 .hv2Js :is(.hv2Dot,.hv2RunOut,.hv2CapLabel){opacity:0;animation:hv2Fade .4s var(--hv-ease) 1s forwards}
@@ -48727,21 +48800,25 @@ function accountbookControls38JsAsset() {
 // 화면은 서버가 완성해 보낸다. 이 스크립트가 없으면 그림을 짚어 보는 것·‘새로’ 표·요약 복사만 없다(움직임은 CSS 만으로 돈다).
 // - 흐름 그래프 짚기: 손가락·마우스로 그날 값(쓴 돈·이대로면·고르게 쓸 때·지난달)을 본다. 이 스크립트가 그래프를 슬라이더(role=slider,
 //   값 = 날)로 바꾸고 ←·→·Home·End·Esc 를 받는다 — 읽기 프로그램은 날마다 바뀌는 aria-valuetext 를 읽는다(처음 값 글 = 서버의 요약 문장).
-//   짚을 수 있는 끝 = 이대로면 선이 있으면 말일, 없으면 그려진 선(이번 달·지난달) 중 긴 쪽. 오늘처럼 실선과 점선이 함께 있는 날은 둘 다 말한다.
-//   스크립트가 없으면 그래프는 요약 문장 하나를 가진 그림(role=img)이다. 말풍선·안내선은 여기서 만든다.
+//   짚을 수 있는 끝 = 이대로면 선이나 고르게 쓸 때 선(예산)이 있으면 말일, 없으면 그려진 선(이번 달·지난달) 중 긴 쪽(V150 Codex 16·재검토 16).
+//   오늘처럼 실선과 점선이 함께 있는 날은 둘 다 말한다. 스크립트가 없으면 그래프는 요약 문장 하나를 가진 그림(role=img)이다.
 //   글은 늘 단위를 붙인 꼴이라 금액 가리기(관찰자)가 새 글자도 싼다. 대략 금액은 서버의 approxWon 과 같은 꼴.
 // - 금액 가리기: 관찰자는 글자 마디만 싸므로, 읽기 프로그램용 이름(aria-label·aria-valuetext)의 금액은 여기서 ‘금액 가림’ 으로 바꾼다
-//   (처음 열 때·눈 단추·다른 탭에서 바꿀 때 — html 의 data-ab-hide-amounts 를 지켜본다).
+//   (처음 열 때·눈 단추·다른 탭에서 바꿀 때 — html 의 data-ab-hide-amounts 를 지켜본다). 공통 스크립트가 최근 내역 행의 이름을 이 스크립트
+//   뒤에 만들기도 해서, 홈 안에서 이름이 새로 생기거나 바뀌면 그때마다 다시 싼다(V150 Codex 재검토 7).
 // - 새로: 이 기기에서 지난번 홈을 본 뒤 저장된 기록(행의 data-c, 저장 시각 밀리초)에 ‘새로’ 표. 기준은 서버가 보낸 ‘이 응답에 든 기록 중
-//   가장 늦은 저장 시각’(data-hv2-seen)이라 기기 시계와 상관없다. 처음 여는 기기는 표를 달지 않는다(기준이 없다). 기준은 뒤로 가지 않고,
-//   미리 그려 둔 화면(prerender)은 실제로 보일 때 센다. 기준 시각은 가계부마다 localStorage 한 칸(이 기기에만 — 기록 내용은 담지 않는다).
+//   가장 늦은 저장 시각’(data-hv2-seen)이라 기기 시계와 상관없다. 처음 여는 기기는 표를 달지 않고 기준만 적는다(기록이 없는 가계부면 0 —
+//   다음에 들어온 첫 기록이 ‘새로’). 기준은 뒤로 가지 않는다 — 적기 바로 전에 다시 읽어 더 큰 값만 적는다(다른 탭이 그사이 더 늦은 기준을
+//   적었으면 그대로 — 재검토 14). 미리 그려 둔 화면(prerender)은 실제로 보일 때 센다. 기준 시각은 가계부마다 localStorage 한 칸(이 기기에만 —
+//   기록 내용은 담지 않는다).
 // - 지난주 한 장의 ‘요약 복사’: 클립보드를 쓸 수 있을 때만 단추를 보인다.
 function homeV2ClientMainV229150() {
   "use strict";
   var root = document.querySelector(".hv2");
   if (!root) return;
   var html = document.documentElement;
-  var MONEY = /(?:약\s*)?[+−-]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:억|천|만)\s*\d[\d,]*(?:\.\d+)?)*\s*(?:(?:억|천|만)*\s*원|(?:억|천|만)+(?!\s*(?:원|명|건|개|회|일|개월|년|%)))|100원 미만/g;
+  // 부호 뒤 띄어쓰기만 금액에 넣는다 — 금액 앞 띄어쓰기는 남긴다(‘14일 금액 가림’ 이 ‘14일금액 가림’ 으로 붙지 않게).
+  var MONEY = /(?:약\s*)?(?:[+−-]\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:억|천|만)\s*\d[\d,]*(?:\.\d+)?)*\s*(?:(?:억|천|만)*\s*원|(?:억|천|만)+(?!\s*(?:원|명|건|개|회|일|개월|년|%)))|100원 미만/g;
   function veil(text) { return html.hasAttribute("data-ab-hide-amounts") ? String(text).replace(MONEY, "금액 가림") : String(text); }
   function won(n) { return Math.round(n).toLocaleString("ko-KR") + "원"; }
   function approx(n) {
@@ -48769,7 +48846,7 @@ function homeV2ClientMainV229150() {
     function part(tag, cls) { var n = document.createElement(tag); n.className = cls; n.setAttribute("aria-hidden", "true"); plot.appendChild(n); return n; }
     var guide = part("i", "hv2Guide"), mark = part("i", "hv2Mark"), tip = part("span", "hv2Tip");
     tip.innerHTML = "<b></b><small></small>";
-    var last = f.length ? days : Math.max(s.length, p.length);
+    var last = f.length || total ? days : Math.max(s.length, p.length);
     var summary = plot.getAttribute("aria-label") || "";
     var cur = 0, timer = 0;
     // 짚기를 놓으면(Esc·초점 이탈·손을 뗌) 고른 날도 처음(오늘)으로 — 다음 ←·→ 는 오늘에서 움직인다(V150 Codex 17).
@@ -48781,20 +48858,23 @@ function homeV2ClientMainV229150() {
     plot.tabIndex = 0;
     rest();
     function y(v) { return 100 - ((v - vmin) / span) * 92; }
-    function show(day) {
-      clearTimeout(timer);
+    function show(day) { clearTimeout(timer); draw(day); }
+    function draw(day) {
       day = Math.max(1, Math.min(last, Math.round(day)));
       cur = day;
       var w = plot.clientWidth;
       var x = (day / days) * w;
       var actual = day <= s.length ? s[day - 1] : null;
       var ahead = f.length && day >= today && day - today < f.length ? f[day - today] : null;
+      var even = total ? (total * day) / days : null;
+      var prevVal = p.length ? p[Math.min(day, p.length) - 1] : null;
       var lines = [];
       if (actual != null) lines.push("쓴 돈 " + won(actual));
       if (ahead != null && ahead !== actual) lines.push("이대로면 " + (ahead < 0 ? "돌아온 돈 " + approx(-ahead) : approx(ahead)));
-      if (total) lines.push("고르게 쓸 때 " + won((total * day) / days));
+      if (even != null) lines.push("고르게 쓸 때 " + won(even));
       if (p.length) lines.push((d.pm || "지난달") + (day > p.length ? " 말일까지 " + won(p[p.length - 1]) : " " + won(p[day - 1])));
-      var val = actual != null ? actual : ahead != null ? ahead : p.length ? p[Math.min(day, p.length) - 1] : null;
+      // 점: 실선 → 이대로면 → 지난달 → 고르게 쓸 때(예산선만 이어지는 날 — 재검토 16).
+      var val = actual != null ? actual : ahead != null ? ahead : prevVal != null ? prevVal : even;
       guide.style.left = x + "px";
       mark.style.left = x + "px";
       mark.style.top = (val == null ? 0 : y(val)) + "%";
@@ -48810,7 +48890,8 @@ function homeV2ClientMainV229150() {
       plot.classList.add("is-scrub");
     }
     function hide() { clearTimeout(timer); plot.classList.remove("is-scrub"); rest(); }
-    refresh.push(function () { if (cur) show(cur); else rest(); });
+    // 금액 가리기가 바뀌면 글만 다시 쓴다 — 손을 뗀 뒤 처음으로 돌아가는 시계는 그대로 둔다(V150 Codex 재검토 17).
+    refresh.push(function () { if (cur) draw(cur); else rest(); });
     function dayAt(clientX) { var r = plot.getBoundingClientRect(); return r.width ? ((clientX - r.left) / r.width) * days : today; }
     plot.addEventListener("pointerdown", function (e) { show(dayAt(e.clientX)); });
     plot.addEventListener("pointermove", function (e) { if (e.pointerType === "mouse" || e.buttons) show(dayAt(e.clientX)); });
@@ -48826,22 +48907,46 @@ function homeV2ClientMainV229150() {
     });
     plot.addEventListener("blur", hide);
   });
-  // 읽기 프로그램용 이름의 금액(이번 주·지난주 막대 — 그래프는 위 슬라이더가 따로 맡는다).
-  var named = [];
-  Array.prototype.forEach.call(root.querySelectorAll("[aria-label]"), function (el) { named.push([el, el.getAttribute("aria-label") || ""]); });
+  // 읽기 프로그램용 이름의 금액(이번 주·지난주 막대·최근 내역 행 — 그래프는 위 슬라이더가 따로 맡는다).
+  // orig = 화면 코드가 단 이름(가리지 않은 글), mine = 이 스크립트가 마지막으로 단 이름(제 손으로 바꾼 것을 다시 받지 않게).
+  var orig = new Map(), mine = new Map();
+  function cover(el) {
+    var want = veil(orig.get(el));
+    if (el.getAttribute("aria-label") !== want) { mine.set(el, want); el.setAttribute("aria-label", want); }
+  }
+  function take(el) {
+    if (!el || el.nodeType !== 1 || !el.hasAttribute("aria-label") || el.classList.contains("hv2Plot")) return;
+    var now = el.getAttribute("aria-label");
+    if (mine.get(el) === now) return;
+    orig.set(el, now);
+    cover(el);
+  }
+  Array.prototype.forEach.call(root.querySelectorAll("[aria-label]"), take);
   function relabel() {
-    named.forEach(function (pair) { if (!pair[0].classList.contains("hv2Plot")) pair[0].setAttribute("aria-label", veil(pair[1])); });
+    orig.forEach(function (_, el) { cover(el); });
     refresh.forEach(function (fn) { fn(); });
   }
-  relabel();
-  if (typeof MutationObserver === "function") new MutationObserver(relabel).observe(html, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(relabel).observe(html, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
+    new MutationObserver(function (records) {
+      records.forEach(function (r) {
+        if (r.type === "attributes") { take(r.target); return; }
+        Array.prototype.forEach.call(r.addedNodes, function (n) {
+          if (!n || n.nodeType !== 1) return;
+          take(n);
+          Array.prototype.forEach.call(n.querySelectorAll("[aria-label]"), take);
+        });
+      });
+    }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+  }
   // 새로: 지난번 본 기록 뒤에 저장된 기록.
   function markNew() {
     var key = "hv2.seenMs." + (root.getAttribute("data-hv2-hh") || "");
     var latest = Number(root.getAttribute("data-hv2-seen")) || 0;
-    var seen = 0;
-    try { seen = Number(window.localStorage.getItem(key)) || 0; } catch (_) { return; }
-    if (seen) {
+    var store, saved;
+    try { store = window.localStorage; saved = store.getItem(key); } catch (_) { return; }
+    if (saved != null) {
+      var seen = Number(saved) || 0;
       Array.prototype.forEach.call(root.querySelectorAll("#feed article.v8-tx[data-c]"), function (row) {
         if ((Number(row.getAttribute("data-c")) || 0) <= seen) return;
         row.classList.add("is-new");
@@ -48854,7 +48959,10 @@ function homeV2ClientMainV229150() {
         }
       });
     }
-    try { if (latest > seen) window.localStorage.setItem(key, String(latest)); } catch (_) { /* 저장을 못 하면 다음에도 같은 기준 */ }
+    try {
+      var now = store.getItem(key);
+      if (now == null || latest > (Number(now) || 0)) store.setItem(key, String(latest));
+    } catch (_) { /* 저장을 못 하면 다음에도 같은 기준 */ }
   }
   if (document.prerendering) document.addEventListener("prerenderingchange", markNew, { once: true });
   else markNew();
@@ -49062,7 +49170,7 @@ function budgetReadFailedHomeCardsV229126(html, failed) {
   return failed ? html.replace('<b>미설정</b><div class="homeReportBars"></div><small>분류별 예산을 정하면 넘치는 항목을 미리 알려드려요</small>', '<b>확인 불가</b><div class="homeReportBars"></div><small>예산을 불러오지 못했어요</small>') : html;
 }
 
-function renderMobileV81Html({ title, setupBand = "", roomView = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, supporter = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "" }) {
+function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, supporter = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "" }) {
   // 8.4: 저장된 홈 구성이 없거나 깨졌으면 기본 순서다. 이 폴백이 정상 경로다.
   const homeLayout = normalizeHomeLayout(homeLayoutSetting);
   const roleLower = String(sessionRole || "").toLowerCase();
@@ -49678,22 +49786,36 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   // 옛 ‘예산 미설정’ 큰 글은 막다른 말이었다(V22.9.76 D-12 의 뜻 — 쓸 수 있는 돈을 지어내지 않는다 — 은 그대로: ‘쓸 수 있는 돈’ 이라 하지 않는다).
   const homeSpentHeroV2 = !budgetTotal && !budgetReadFailed;
   const homeHeadV2 = homeSpentHeroV2 ? (isCurrentMonth ? "이번 달 지출" : `${budgetMonthName} 지출`) : budgetHeadLabel;
-  // 예산 설정 권유는 이번 달을 볼 때만(지난달에 하루 기준을 만들 수는 없다). 방 전용 보기는 예산을 보기만 하므로 두지 않는다(V150 Codex 13).
+  // 예산 설정 권유는 이번 달을 볼 때만(지난달에 하루 기준을 만들 수는 없다). 방 전용 보기는 예산을 보기만 하므로 두지 않는다 — 원래 역할과 상관없이
+  // (roomOnly. roomView 는 로그인하면 쓸 수 있는 사람의 방 전용 보기만이다 — V150 Codex 13·재검토 13).
+  // 문장·덧말 가운데 금액이 든 것에만 hv2Money — 금액 가리기의 첫 그림 흐림은 그것만 덮는다(금액 없는 문장은 늘 보인다 — 재검토 18).
+  const homeMoneyClsV2 = (text) => (/\d[\d,]*(?:\.\d+)?\s*(?:억|천|만|원)/.test(String(text || "").replace(/<[^>]*>/g, "")) ? ' class="hv2Money"' : "");
   const homeSayV2 = !budgetTotal
-    ? (budgetReadFailed || !isCurrentMonth || roomView ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
+    ? (budgetReadFailed || !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
     : !isCurrentMonth ? ""
-      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
-  // 미리 적은 지출(V150 Codex 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록(오늘 뒤 날짜 포함)이고, 그래프의 오늘 점은 오늘까지다. 다르면 그 차이를 밝힌다.
-  const homeAheadV2 = isCurrentMonth && homePaceV2 ? Math.max(0, budgetUsed - homePaceV2.todayValue) : 0;
+      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
+  // 오늘 뒤 날짜의 기록(V150 Codex 1·재검토 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록이고 그래프의 오늘 점은 오늘까지다. 그 차이를 이루는
+  // 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 밝힌다(home-v2-model 의 aheadExpense·aheadRefund). 그래프가 없는 달에도 큰 숫자의 범위를 말한다.
+  const homeAheadExpenseV2 = isCurrentMonth && homePaceV2 ? homePaceV2.aheadExpense : 0;
+  const homeAheadRefundV2 = isCurrentMonth && homePaceV2 ? homePaceV2.aheadRefund : 0;
+  const homeAheadLabelV2 = budgetTotal ? METRIC_LABELS.budgetSpent.label : homeHeadV2;
+  const homeAheadPartsV2 = [
+    homeAheadExpenseV2 > 0 ? `미리 적은 지출 ${numberWithCommas(homeAheadExpenseV2)}원` : homeAheadExpenseV2 < 0 ? `돌아온 돈 ${numberWithCommas(-homeAheadExpenseV2)}원` : "",
+    homeAheadRefundV2 > 0 ? `환불 ${numberWithCommas(homeAheadRefundV2)}원` : "",
+  ].filter(Boolean);
+  const homeAheadNoteV2 = homeAheadExpenseV2 > 0 && !homeAheadRefundV2
+    ? `${homeAheadLabelV2}에는 오늘 뒤 날짜로 미리 적은 지출 ${numberWithCommas(homeAheadExpenseV2)}원이 들어 있어요.`
+    : homeAheadPartsV2.length ? `${homeAheadLabelV2}에는 오늘 뒤 날짜의 기록이 들어 있어요(${homeAheadPartsV2.join(" · ")}).` : "";
   const homeFootV2 = `<div class="hv2Foot"><div><span>예산</span><b${budgetTotal ? "" : ' class="is-muted"'}>${budgetTotal ? `${numberWithCommas(budgetTotal)}원` : budgetReadFailed ? "확인 불가" : "없음"}</b></div>`
     + (budgetTotal ? `<div><span>${METRIC_LABELS.budgetSpent.label}</span><b>${numberWithCommas(budgetUsed)}원</b></div>` : "")
     + (isCurrentMonth ? `<div><span>오늘 쓴 돈</span><b${todaySpend ? "" : ' class="is-muted"'}>${todaySpend ? `${numberWithCommas(todaySpend)}원` : "아직 없어요"}</b>${todayOk ? "" : "<em>하루 한도를 넘었어요</em>"}</div>` : "")
     + (budgetUncovered ? `<p>${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원</p>` : "")
-    + (homeAheadV2 && homeChartV2 ? `<p>${budgetTotal ? METRIC_LABELS.budgetSpent.label : homeHeadV2}에는 오늘 뒤 날짜로 미리 적은 ${numberWithCommas(homeAheadV2)}원이 들어 있어요. 그래프는 오늘까지예요.</p>` : "")
+    + (homeAheadNoteV2 ? `<p>${homeAheadNoteV2}${homeChartV2 ? " 그래프는 오늘까지예요." : ""}</p>` : "")
     + "</div>";
   const homeCelebrateV2 = month < currentMonthKst() && rows.length > 0 && budgetTotal > 0 && budgetUsed <= budgetTotal ? ` data-ab-celebrate="budget" data-ab-celebrate-key="${escapeHtml(householdId)}:${escapeHtml(month)}"` : "";
+  // 큰 숫자가 1억 이상(쉼표 포함 11자 이상)이면 글자를 조금 줄인다(is-long). 사용률은 자리가 모자라면 다음 줄로 간다 — 320 폭에서 둘이 겹쳤다(V150 Codex 확인 필요).
   const homeHeroV2 = `<section class="hv2Card hv2Hero${homeHeroClsV2}"${homeCelebrateV2} aria-labelledby="hv2HeroT"><div class="hv2Top"><h2 class="hv2Eyebrow" id="hv2HeroT">${escapeHtml(homeHeadV2)}</h2>${homeHeroChipV2 ? `<span class="hv2Chip${homeHeroChipV2[0] ? ` ${homeHeroChipV2[0]}` : ""}">${homeHeroChipV2[1]}</span>` : ""}</div>`
-    + `<div class="hv2Num"><p class="hv2Big${budgetTotal || homeSpentHeroV2 ? "" : " is-text"}">${budgetTotal || homeSpentHeroV2 ? `<b data-ab-num="${budgetTotal ? budgetRemaining : budgetUsed}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(homeHeadV2)}">${numberWithCommas(budgetTotal ? budgetRemaining : budgetUsed)}</b><small>원</small>` : "<b>확인 불가</b>"}</p>${budgetTotal ? `<span class="hv2Rate">예산 사용률 <b data-ab-num="${budgetUsedRatio}" data-ab-num-style="percent">${displayBudgetPercent}%</b></span>` : ""}</div>`
+    + `<div class="hv2Num"><p class="hv2Big${budgetTotal || homeSpentHeroV2 ? (numberWithCommas(budgetTotal ? budgetRemaining : budgetUsed).length >= 11 ? " is-long" : "") : " is-text"}">${budgetTotal || homeSpentHeroV2 ? `<b data-ab-num="${budgetTotal ? budgetRemaining : budgetUsed}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(homeHeadV2)}">${numberWithCommas(budgetTotal ? budgetRemaining : budgetUsed)}</b><small>원</small>` : "<b>확인 불가</b>"}</p>${budgetTotal ? `<span class="hv2Rate">예산 사용률 <b data-ab-num="${budgetUsedRatio}" data-ab-num-style="percent">${displayBudgetPercent}%</b></span>` : ""}</div>`
     + homeSayV2
     + (dailyAllowanceAmt && isCurrentMonth && !budgetOverAmt ? `<details class="abDailyHelp"><summary>하루 금액 계산</summary><p>남은 예산을 오늘 포함 ${remainDays}일로 나누며 원 미만은 버립니다.</p></details>` : "")
     + homeChartV2
@@ -49707,16 +49829,19 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   const homeWeekNextV2 = isCurrentMonth && reserveLoaded && !homeReserveUnread && homeWeekEndV2.slice(0, 7) === homeNextMonthV2
     ? homeUpcomingItemsV229150(homeUpcomingOut({ month: homeNextMonthV2, today: `${homeNextMonthV2}-01`, rows: [], plans: reservePlans, recurring, members }), homeNextMonthV2).filter((item) => item.date <= homeWeekEndV2)
     : [];
+  // 이번 주·지난주 한 장의 ‘가계부를 시작한 날’ 은 지난달 기록까지 넣어 센다 — 만든 날보다 앞 날짜로 적은 기록이 지난달에만 있으면 이번 달 기록만으로는
+  // 시작일이 만든 날로 남아 지난주 카드가 사라졌다(V150 Codex 재검토 11·12). 다른 카드가 쓰는 시작일(startedOn)은 그대로다.
+  const homeStartV2 = householdStartYmd(selectedHousehold, [...safeArray(rows), ...safeArray(prevAmountRows)]) || startedOn;
   const homeWeekV2 = renderHomeV2WeekV229150(
-    homeV2WeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, upcomingItems: [...homeUpItemsV2, ...homeWeekNextV2], startedOn }),
+    homeV2WeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, upcomingItems: [...homeUpItemsV2, ...homeWeekNextV2], startedOn: homeStartV2 }),
     homeV2StreakModelV229150({ month, todayStr, rows, prevRows: prevAmountRows }),
     { month, householdId, monthLabel: homeMonthLabelV2 },
   );
   // 맨 위 한마디(이번 달만 — 카톡으로 막 들어온 기록 · 오늘·내일 나갈 정기 지출 · 오늘 기록 전이면 어제 쓴 돈). 저장·삭제 알림이 있는 화면에서는 그 알림이 한마디다.
   const homeMsgV2 = msg ? "" : renderHomeV2MsgV229150(homeV2MsgModelV229150({ month, todayStr, nowMs: qaFixedNowMs(), rows, prevRows: prevAmountRows, upcomingItems: homeUpItemsV2 }), { todayStr });
-  const homeRecapV2 = renderHomeV2RecapV229150(homeV2LastWeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, startedOn }));
+  const homeRecapV2 = renderHomeV2RecapV229150(homeV2LastWeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, startedOn: homeStartV2 }));
   const homeCatsV2 = renderHomeV2CatsV229150(homeCatsModelV2, { month, householdId, monthLabel: isCurrentMonth ? "이번 달" : homeMonthLabelV2 });
-  const homeUpV2 = homeUpItemsV2.length ? renderHomeV2UpcomingV229150({ upcoming: homeUpcoming, month, today: todayStr, href: roomView ? "" : homeReserveHref, schedule: homeScheduleText }) : "";
+  const homeUpV2 = homeUpItemsV2.length ? renderHomeV2UpcomingV229150({ upcoming: homeUpcoming, month, today: todayStr, href: roomOnly ? "" : homeReserveHref, schedule: homeScheduleText }) : "";
   const homePairV2 = (a = "", b = "") => (a && b ? `<div class="hv2Pair">${a}${b}</div>` : a || b);
   // ‘새로’ 표의 기준(V150 Codex 14): 이 응답의 최근 내역에 보인 기록(날짜 묶음이 그리는 앞 80행) 중 가장 늦은 저장 시각(밀리초).
   // 홈 스크립트는 이 값까지만 ‘본 것’ 으로 적는다 — 기기 시계·응답 뒤에 저장된 기록과 상관없다.
@@ -49766,7 +49891,8 @@ async function fetchMonthAmountRows(env, month, householdId, { withDate = false,
   if (withDate) params.set("select", "type,amount,transaction_date");
   // V22.9.150 홈 개편: 지난달 기록의 출처·저장 시각·분류 — 달을 넘긴 이번 주의 기록 띠·기록 이어 가기·1일의 ‘방금 카톡’ 한마디(V150 Codex 8·11).
   // 같은 조회에 칸만 더한다(요청 수 그대로). 지난달 합계(prevStats)는 금액·종류·날짜만 쓰므로 그대로다.
-  if (withDate && withSource) params.set("select", "type,amount,transaction_date,source,created_at,category");
+  // 원문(raw_text)은 정기 자동 기록 판정(isRecurringSourceRow — 출처 칸이 비고 원문에만 ‘recurring:’ 표식이 있는 옛 기록)에만 쓴다 — 화면에 내지 않는다(재검토 11).
+  if (withDate && withSource) params.set("select", "type,amount,transaction_date,source,created_at,category,raw_text");
   params.set("transaction_date", `gte.${month}-01`);
   params.append("transaction_date", `lt.${nextMonthStart(month)}`);
   params.set("household_id", `eq.${householdId}`);
@@ -49988,7 +50114,7 @@ async function handleMobileV8Page(request, env, url) {
   // 관리자 세션은 표시를 읽지 않으므로 쿠키도 그대로 둔다(my/supporter-accent.js).
   const homeSupporter = homeSupporterKey ? activeSupporterFlag(homeSettings.extra?.get(homeSupporterKey)) : null;
   // V22.9.104 L-3: 동의 기록이 없다고 확인된 사용자(쿠키 ab_cs=0)만 홈 위에 동의 팝업을 붙인다(DB 읽기 0회, 관리자 세션 제외).
-  return withSupporterAccentCookieV229121(request, htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters: { type: mobileType, q: mobileQ, quality: mobileQuality, date: mobileDate, category: mobileCategory, payment_method: mobilePayment }, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, supporter: homeSupporter, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders), homeSupporterKey ? !!homeSupporter : null);
+  return withSupporterAccentCookieV229121(request, htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters: { type: mobileType, q: mobileQ, quality: mobileQuality, date: mobileDate, category: mobileCategory, payment_method: mobilePayment }, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, supporter: homeSupporter, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders), homeSupporterKey ? !!homeSupporter : null);
 }
 
 async function handleBudgetSave(request, env) {

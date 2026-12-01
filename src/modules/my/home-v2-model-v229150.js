@@ -107,10 +107,25 @@ function homeV2PaceModelV229150({ month = "", todayStr = "", rows = [], budgets 
   const sameBase = outlookToDate == null || Math.round(Number(outlookToDate)) === Math.round(todayValue);
   const path = isCurrent && total && sameBase && Array.isArray(outlookBudget?.path) ? outlookBudget.path.filter((pair) => Array.isArray(pair) && pair.length === 2) : [];
   const futureRows = homeV2InMonthV229150(rows, month).filter((row) => row.type !== "income" && String(row.transaction_date || "") > todayStr);
+  // 오늘 뒤 날짜의 기록이 예산 쓴 돈에 든 몫(머리 카드 밑줄의 안내 — V150 Codex 1·재검토 1). 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 센다:
+  // 같은 예산 셈(budgetSummary — 분류마다 0원 하한·예산 밖 분류 그대로)으로 오늘까지(= 실선 오늘 값) → 모든 기록 + 오늘까지 환불 → 모든 기록 + 모든 환불.
+  // 두 차이를 합하면 예산 쓴 돈 − 실선 오늘 값이다. 예전에는 그 합을 ‘미리 적은’ 금액이라 했다(오늘 뒤 환불이 있으면 틀린 금액).
+  let aheadExpense = 0;
+  let aheadRefund = 0;
+  const deductions = safeArray(refundDeductions).filter((entry) => entry && Number(entry.amount) > 0);
+  const pastDeductions = deductions.filter((entry) => String(entry.transaction_date || "") <= todayStr);
+  if (isCurrent && (futureRows.length || pastDeductions.length !== deductions.length)) {
+    const list = homeV2InMonthV229150(rows, month);
+    const withRows = Number(budgetSummary(list, budgets, { refundDeductions: pastDeductions }).budgetedExpense || 0);
+    const all = Number(budgetSummary(list, budgets, { refundDeductions: deductions }).budgetedExpense || 0);
+    aheadExpense = withRows - todayValue;
+    aheadRefund = Math.max(0, withRows - all);
+  }
   return {
     month, days, lastDay, isCurrent, total, basis, series, prev, prevMonth, path, todayValue,
     runOutDay: path.length ? Number(outlookBudget?.runOutDay || 0) || null : null,
     hasFuture: futureRows.length > 0,
+    aheadExpense, aheadRefund,
   };
 }
 
@@ -185,11 +200,16 @@ function homeV2StreakModelV229150({ month = "", todayStr = "", rows = [], prevRo
   let cursor = todayRecorded ? todayStr : homeV2ShiftV229150(todayStr, -1);
   let count = 0;
   while (days.has(cursor)) { count += 1; cursor = homeV2ShiftV229150(cursor, -1); }
-  return { count, todayRecorded, fromMonthStart: count > 0 && cursor === homeV2ShiftV229150(`${month}-01`, -1), today: Number(todayStr.slice(8, 10)) };
+  // 읽은 범위(지난달을 읽었으면 지난달 1일, 아니면 이번 달 1일)의 첫날까지 이어지면 그 앞은 모른다(open — ‘N월부터 매일’ 로만 말한다).
+  // 예전에는 5월 30일부터 33일 이어 쓴 기록을 7월 1일에 ‘31일째’ 라 했다(V150 Codex 재검토 11).
+  const since = count > 0 ? homeV2ShiftV229150(cursor, 1) : "";
+  const rangeStart = Array.isArray(prevRows) ? `${homeV2PrevMonthV229150(month)}-01` : `${month}-01`;
+  return { count, todayRecorded, since, open: count > 0 && since === rangeStart, fromMonthStart: count > 0 && since === `${month}-01`, today: Number(todayStr.slice(8, 10)) };
 }
 
 // 지난주 한 장(월·화요일에만): 지난주(월~일) 날마다 지출과 합계, 지지난주 합계와의 차이. 두 주 모두 이번 달·지난달 안(읽은 범위)일 때만 견준다.
-// - 가계부를 지난주가 끝난 뒤에 만들었으면 카드가 없다. 지지난주가 통째로 가계부가 있던 기간이 아니면 차이를 말하지 않는다(V150 Codex 12).
+// - 가계부를 지난주가 끝난 뒤에 만들었으면 카드가 없다. 지지난주가 통째로 가계부가 있던 기간이 아니거나 기록이 하나도 없으면 차이를 말하지 않는다
+//   (V150 Codex 12·재검토 12 — 0원과 견주면 ‘안 적은 주’ 를 ‘안 쓴 주’ 로 읽는다. 카드를 내지 않는 기준과 같다).
 // - 기록이 하나도 없는 주는 카드를 내지 않는다 — 0원이라 하면 ‘안 썼다’ 와 ‘안 적었다’ 를 가를 수 없다.
 // - 무지출은 지난주 일곱 날이 모두 이번 달일 때만 센다(무지출은 그 달의 관측 여부로 정해진다).
 function homeV2LastWeekModelV229150({ month = "", todayStr = "", rows = [], prevRows = null, startedOn = "" } = {}) {
@@ -210,7 +230,7 @@ function homeV2LastWeekModelV229150({ month = "", todayStr = "", rows = [], prev
   if (!keys.some((key) => rowsOn(key).length)) return null;
   const amounts = keys.map((key) => homeV2DayAmountV229150(key, rowsOn(key)));
   const beforeKeys = Array.from({ length: 7 }, (_, i) => homeV2ShiftV229150(beforeMonday, i));
-  const comparable = beforeKeys.every(covered) && !(startedOn && startedOn > beforeKeys[0]);
+  const comparable = beforeKeys.every(covered) && !(startedOn && startedOn > beforeKeys[0]) && beforeKeys.some((key) => rowsOn(key).length > 0);
   const beforeTotal = comparable ? beforeKeys.map((key) => homeV2DayAmountV229150(key, rowsOn(key))).reduce((a, b) => a + b, 0) : null;
   const allThisMonth = keys.every((key) => key.slice(0, 7) === month);
   const observed = thisRows.some((row) => !isRecurringSourceRow(row) && String(row.transaction_date || "") <= todayStr);

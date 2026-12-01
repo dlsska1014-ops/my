@@ -21,6 +21,12 @@ function homeV2DayWordV229150(key = "") {
 // 기록 이어 가기 말(벌점·재촉 없이): 이틀 이상 이어질 때만. 오늘 아직 적지 않았으면 ‘어제까지’ 로 말한다.
 function homeV2StreakTextV229150(streak = null, monthLabel = "") {
   if (!streak || streak.count < 2) return "";
+  // 읽은 범위의 첫날까지 이어진 기록(open)은 그 앞을 모른다 — 날 수 대신 ‘N월부터 매일’(이번 달 1일부터면 ‘7월 매일’ — V150 Codex 재검토 11).
+  if (streak.open) {
+    const since = `${Number(String(streak.since || "").slice(5, 7)) || ""}월`;
+    if (since !== monthLabel) return streak.todayRecorded ? `${since}부터 매일 기록 중` : `${since}부터 어제까지 매일 기록`;
+    return streak.todayRecorded ? `${monthLabel} 매일 기록 중` : `어제까지 ${monthLabel} 매일 기록`;
+  }
   if (streak.fromMonthStart && streak.count >= 3) return streak.todayRecorded ? `${monthLabel} 매일 기록 중` : `어제까지 ${monthLabel} 매일 기록`;
   return streak.todayRecorded ? `${numberWithCommas(streak.count)}일째 기록 중` : `어제까지 ${numberWithCommas(streak.count)}일 연속`;
 }
@@ -176,11 +182,58 @@ function renderHomeV2UpcomingV229150({ upcoming = null, month = "", today = "", 
   return `<section class="hv2Card hv2Up" aria-labelledby="hv2UpT"><div class="hv2Head"><h2 id="hv2UpT">앞으로 나갈 돈</h2>${href ? `<a href="${escapeHtml(href)}">정기 수입·지출</a>` : ""}</div><p class="hv2UpSum"><b>${numberWithCommas(Number(upcoming.total || 0))}원</b> · ${numberWithCommas(items.length)}건</p><ul>${shown}${more}</ul>${note}</section>`;
 }
 
-// 원문에서 뺄 금액 낱말: 숫자가 든 낱말, 한글 수(일~구)와 단위(십·백·천·만·억)로 된 낱말(‘오천’·‘만이천원’·‘삼만원’), 띄어 쓴 ‘원’,
-// 낱말 끝에 붙은 한글 금액(‘커피오천원’ → ‘커피’). 금액 가리기 관찰자는 숫자로 시작하는 금액만 싸므로 한글 금액이 가림을 지나갔다(V150 Codex 6).
-// 단위 글자가 하나도 없는 낱말(‘사원’·‘구원’)은 금액이 아니다.
-const HOME_V2_KO_AMOUNT_V229150 = /^[일이삼사오육칠팔구십백천만억]*[십백천만억][일이삼사오육칠팔구십백천만억]*원?$/;
-const HOME_V2_KO_AMOUNT_TAIL_V229150 = /[일이삼사오육칠팔구십백천만억]*[십백천만억][일이삼사오육칠팔구십백천만억]*원$/;
+// 원문에서 뺄 금액(금액 가리기 관찰자는 숫자로 시작하는 금액만 싸므로 한글 금액이 가림을 지나갔다 — V150 Codex 6·재검토 6).
+// 문장부호(괄호·쉼표 등)는 띄어쓰기로 보고 낱말로 나눈 뒤:
+//  · 숫자가 든 낱말은 뺀다.
+//  · ‘원’ 으로 끝나는 한글 금액(‘오천원’·‘커피오천원’ → ‘커피’)과 띄어 쓴 ‘원’ 앞의 한글 수(‘만 오천 원’·‘커피오천 원’ → ‘커피’)를 뺀다.
+//  · 한글 수 낱말이 이어진 묶음은 단위 글자(십·백·천·만·억)가 하나라도 있으면 묶음째 뺀다(‘삼만’·‘만 오천’). ‘일일’·‘구구’ 처럼 단위가 없으면 남긴다.
+//  · 낱말 끝의 두 글자 넘는 한글 수(단위 포함)는 뗀다(‘커피오천’ → ‘커피’). 한 글자(‘인천’·‘에코백’)는 남긴다.
+// 단위 글자가 없는 ‘원’ 낱말(‘사원’·‘구원’)은 금액이 아니다.
+const HOME_V2_KO_NUM_V229150 = /^[일이삼사오육칠팔구십백천만억]+$/;
+const HOME_V2_KO_UNIT_V229150 = /[십백천만억]/;
+function homeV2RawTitleV229150(raw = "") {
+  const words = String(raw).replace(/[()[\]{}<>,.!?~:;"'“”‘’…·|/\\]+/g, " ").split(/\s+/).filter(Boolean);
+  const keep = [];
+  const dropNumTail = () => { while (keep.length && HOME_V2_KO_NUM_V229150.test(keep[keep.length - 1])) keep.pop(); };
+  for (const word of words) {
+    if (/[0-9０-９]/.test(word)) continue;
+    if (word === "원") {
+      const before = keep.length;
+      dropNumTail();
+      if (keep.length === before && keep.length) {
+        const prev = keep[keep.length - 1];
+        const tail = /[일이삼사오육칠팔구십백천만억]+$/.exec(prev);
+        if (tail && HOME_V2_KO_UNIT_V229150.test(tail[0])) {
+          if (tail.index > 0) keep[keep.length - 1] = prev.slice(0, tail.index);
+          else keep.pop();
+        }
+      }
+      continue;
+    }
+    const won = /([일이삼사오육칠팔구십백천만억]+)원$/.exec(word);
+    if (won && HOME_V2_KO_UNIT_V229150.test(won[1])) {
+      if (won.index > 0) keep.push(word.slice(0, won.index));
+      else dropNumTail();
+      continue;
+    }
+    keep.push(word);
+  }
+  const out = [];
+  for (let i = 0; i < keep.length;) {
+    if (HOME_V2_KO_NUM_V229150.test(keep[i])) {
+      let j = i;
+      let unit = false;
+      while (j < keep.length && HOME_V2_KO_NUM_V229150.test(keep[j])) { unit = unit || HOME_V2_KO_UNIT_V229150.test(keep[j]); j += 1; }
+      if (!unit) out.push(...keep.slice(i, j));
+      i = j;
+      continue;
+    }
+    const tail = /[일이삼사오육칠팔구십백천만억]{2,}$/.exec(keep[i]);
+    out.push(tail && tail.index > 0 && HOME_V2_KO_UNIT_V229150.test(tail[0]) ? keep[i].slice(0, tail.index) : keep[i]);
+    i += 1;
+  }
+  return out.join(" ").trim();
+}
 
 // 홈 최근 내역 행의 제목: 메모, 없으면 원문에서 금액 낱말을 뺀 글(금액 가리기가 단위 없는 숫자·한글 금액을 못 잡으므로), 그것도 없으면 분류.
 function homeV2RowTitleV229150(row = {}) {
@@ -188,10 +241,7 @@ function homeV2RowTitleV229150(row = {}) {
   if (memo) return memo;
   const raw = String(row?.raw_text || "").trim();
   if (raw && !raw.startsWith("recurring:")) {
-    const words = raw.split(/\s+/)
-      .map((word) => word.replace(HOME_V2_KO_AMOUNT_TAIL_V229150, ""))
-      .filter((word) => word && word !== "원" && !/[0-9０-９]/.test(word) && !HOME_V2_KO_AMOUNT_V229150.test(word))
-      .join(" ");
+    const words = homeV2RawTitleV229150(raw);
     if (words) return words;
   }
   return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
