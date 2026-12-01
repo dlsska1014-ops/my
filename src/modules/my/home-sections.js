@@ -3,6 +3,7 @@ import { abEditOriginalFields } from "../admin/transactions-households.js";
 import { memberNameMap, renderSpenderOptions } from "../data/households-members-rows.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { homeUpcomingOut } from "../domain/spending-outlook.js";
+import { homeV2RowSourceV229150, homeV2RowTitleV229150 } from "./home-v2-render-v229150.js";
 import { memeCollectionFor } from "../features/meme-cards.js";
 import { DEFAULT_CATEGORIES, DEFAULT_PAYMENTS } from "../admin/dashboard-fragments.js";
 import { mergedOptions } from "../kakao/reply-texts.js";
@@ -350,7 +351,7 @@ function txRowDateLabel(date = "") {
   const key = String(date || "");
   return /^\d{4}-\d{2}-\d{2}$/.test(key) ? `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일` : "날짜 없음";
 }
-function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, { filtered = false, showSpender = null } = {}) {
+function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, { filtered = false, showSpender = null, homeV2 = false } = {}) {
   // V22.9.110 #10: 기록이 있는데 필터·검색으로 비면 '첫 거래를 기록' 안내는 틀린다 — 거래 탭과 같은 '조건에 맞는 기록이 없습니다'를 쓴다.
   if (!rows.length) return filtered
     ? `<div class="v8-empty">조건에 맞는 기록이 없습니다. 필터·검색을 해제하면 다시 볼 수 있어요.</div>`
@@ -358,7 +359,11 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
   if (!members.length) members = safeArray(rows[0]?.__spenderMembers);
   const names = memberNameMap(members);
   return rows.slice(0, 80).map((t) => {
-    const memo = t.memo || t.raw_text || "-";
+    // V22.9.150 홈 개편(homeV2): 메모가 없으면 원문 대신 숫자 낱말을 뺀 원문(금액 가리기가 단위 없는 숫자를 못 잡는다 — V150 검토 중 찾은 운영 결함),
+    // 끝에 출처 표(카톡·자동), 행에 저장 시각(data-c, 초 — 홈 스크립트가 지난번 연 뒤 들어온 기록에 ‘새로’ 를 단다). 거래내역 탭은 그대로다.
+    const memo = homeV2 ? homeV2RowTitleV229150(t) : t.memo || t.raw_text || "-";
+    const sourceTag = homeV2 ? homeV2RowSourceV229150(t) : "";
+    const savedSec = homeV2 ? Math.floor(Date.parse(String(t.created_at || "")) / 1000) : NaN;
     // V22.9.76 감사 D-15: 부호는 돈이 드나든 방향으로 한 번만 붙인다. 옛 음수 지출(환불을 음수로 적은 행)이
     // "--12,000원"으로 보였다. 음수 지출은 돌아온 돈이라 "+", 음수 수입은 "-"다.
     const sign = (t.type === "income") === (Number(t.amount || 0) >= 0) ? "+" : "-";
@@ -371,9 +376,9 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
     // (정리 필터도 수입을 빼고 센다). 수입에 결제수단이 있으면 그대로 보여 준다.
     const paymentText = t.payment_method ? ` · ${escapeHtml(t.payment_method)}` : t.type === "income" ? "" : " · 미입력";
     const spenderText = typeof showSpender !== "function" || showSpender(t) ? ` · <i class="srOnly">${spenderLabel} </i>${escapeHtml(spenderName)}` : "";
-    const body = `<div><b>${escapeHtml(memo)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
+    const body = `<div><b>${escapeHtml(memo)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
     const editable = !canEditRow || canEditRow(t);
-    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}">${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
+    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${Number.isFinite(savedSec) && savedSec > 0 ? ` data-c="${savedSec}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
   }).join("");
 }
 

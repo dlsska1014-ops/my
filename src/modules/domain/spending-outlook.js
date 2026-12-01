@@ -249,6 +249,7 @@ function outlookBudget({ range, recorded, expected, current, elapsedDays, daysIn
   const dailyAllowance = current && total && expected ? Math.floor(remaining / daysLeft) : null;
   const diff = total && expected ? expected.total - total : null;
   let runOutDay = null;
+  const path = [];
   if (current && total && expected) {
     const dated = [
       ...scheduledRows.map((row) => [Number(row.transaction_date.slice(8, 10)), Number(row.amount || 0)]),
@@ -256,13 +257,17 @@ function outlookBudget({ range, recorded, expected, current, elapsedDays, daysIn
       ...planIn.map((entry) => [Number(entry.date.slice(8, 10)), Number(entry.plan.amount || 0)]),
     ];
     const perDay = recorded.variable / elapsedDays;
+    // V22.9.150 홈 흐름 그래프: 바닥나는 날을 찾는 누계와 같은 식을 오늘부터 말일까지 날마다 적어 둔다(말일 값 = 월말 예상 expected.total).
+    // 그래프의 ‘이대로면’ 점선이 이 값이라 홈 문장(‘이대로면 … 남아요/넘어요’·‘… 먼저 끝나요’)과 같은 근거다. 다른 값은 그대로다.
     for (let d = elapsedDays; d <= daysInMonth; d += 1) {
       const known = dated.filter(([when]) => when <= d).reduce((sum, [, amount]) => sum + amount, 0);
       const ahead = futureOrdinaryRows.filter((row) => Number(row.transaction_date.slice(8, 10)) <= d).reduce((sum, row) => sum + Number(row.amount || 0), 0);
-      if (recorded.toDate + known + Math.max(perDay * (d - elapsedDays), ahead) > total) { runOutDay = d; break; }
+      const value = recorded.toDate + known + Math.max(perDay * (d - elapsedDays), ahead);
+      path.push([d, Math.round(value)]);
+      if (runOutDay == null && value > total) runOutDay = d;
     }
   }
-  return { total, basis: range.basis, spent: recorded.registered, remaining, dailyAllowance, diff, runOutDay, daysEarly: runOutDay ? daysInMonth - runOutDay + 1 : 0 };
+  return { total, basis: range.basis, spent: recorded.registered, remaining, dailyAllowance, diff, runOutDay, daysEarly: runOutDay ? daysInMonth - runOutDay + 1 : 0, path };
 }
 
 // 예산 알림·알림센터에 보이는 내역 한 줄: “기록 A + 남은 고정·정기 B + 남은 n일 예상 C”. 이번 달이 아니면 빈 문자열.

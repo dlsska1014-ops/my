@@ -91,6 +91,9 @@ domain/metric-labels.js
 domain/spending-outlook.js
 my/home-sections.js
 my/home-insight-v229150.js
+my/home-v2-model-v229150.js
+my/home-v2-chart-v229150.js
+my/home-v2-render-v229150.js
 features/meme-cards.js
 assets/icon-paths.js
 web/quick-chip-icons.js
@@ -99,6 +102,7 @@ assets/design-uplift-3-css.js
 assets/design-uplift-4-css.js
 assets/mobile-v81-css.js
 assets/recurring-screen-css.js
+assets/home-v2-css-v229150.js
 assets/ab-cursor.js
 assets/number-flow.js
 assets/asset-registry.js
@@ -109,6 +113,7 @@ assets/og-image.js
 assets/icons-manifest.js
 assets/historical-runtime-assets.js
 assets/form-controls-v22938.js
+client/home-v2-main-v229150.js
 assets/asset-responses.js
 my/mobile-home.js
 admin/pc-analysis-calendar.js
