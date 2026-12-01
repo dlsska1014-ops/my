@@ -9,7 +9,8 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 
 // V22.9.150 홈 개편의 본문 조각(머리 카드 아래). 값은 home-v2-model-v229150.js 가 만든다 — 여기서는 그리기만 한다.
 // 공통 규칙: 금액은 단위를 붙인 꼴(‘27,000원’·‘2.7만’)로 써서 금액 가리기가 찾게 한다. 날짜는 ‘7월 13일’ 꼴(ISO 날짜를 쓰지 않는다).
-// 구성원끼리 견주는 말(순위·누가 더 썼나)은 쓰지 않는다.
+// 구성원끼리 견주는 말(순위·누가 더 썼나)은 쓰지 않는다. 금액이 아닌 짧은 말(‘예정’·‘무지출’·‘아직’)은 <small> 이다 — 금액 가리기의 첫 그림
+// 흐림은 금액 자리(<span>)에만 건다(흐림은 관찰자가 금액을 싼 뒤에야 풀린다 — V150 Codex 18).
 
 const HOME_V2_WEEKDAYS_V229150 = ["월", "화", "수", "목", "금", "토", "일"];
 
@@ -25,8 +26,9 @@ function homeV2StreakTextV229150(streak = null, monthLabel = "") {
 }
 
 // 이번 주(월~일) 7칸: 요일 · 날짜 동그라미 · 금액. 직접 적은 기록이 있는 날(정기 자동 기록 제외 — ‘N일째 기록 중’ 과 같은 셈)은 형광펜 한 줄로
-// 이어 긋는다(이어진 날끼리 띠가 붙는다 — CSS 의 li.is-rec + li.is-rec). 오지 않은 날에 정기 지출이 잡혀 있으면 마름모와 ‘예정’.
-// 지난 날 중 지출이 없는 날은 ‘무지출’(분석·챌린지와 같은 셈). 칸 전체가 그림 하나(role="img")로 읽히고 이름표가 날마다의 값을 원 단위로 말한다.
+// 이어 긋고(이어진 날끼리 띠가 붙는다 — CSS 의 li.is-rec + li.is-rec) 날짜를 굵게 쓴다(색만으로 말하지 않는다). 오지 않은 날에 정기 지출이나
+// 미리 적은 지출이 잡혀 있으면 마름모와 ‘예정’. 지난 날 중 지출이 없는 날은 ‘무지출’(분석·챌린지와 같은 셈).
+// 칸 전체가 그림 하나(role="img")로 읽히고, 이름표가 날마다 금액(원 단위)·직접 기록 여부·예정·남은 날을 말한다(V150 Codex 19).
 function renderHomeV2WeekV229150(week = null, streak = null, { month = "", householdId = "", monthLabel = "" } = {}) {
   if (!week || !Array.isArray(week.cells)) return "";
   const said = [];
@@ -36,31 +38,32 @@ function renderHomeV2WeekV229150(week = null, streak = null, { month = "", house
     if (cell.future) cls.push("is-future");
     if (!cell.future && !cell.known) cls.push("is-out");
     if (cell.recorded) cls.push("is-rec");
-    const dayWord = homeV2DayWordV229150(cell.key);
+    const dayWord = `${homeV2DayWordV229150(cell.key)}${cell.today ? "(오늘)" : ""}`;
+    const rec = cell.recorded ? " 직접 기록" : "";
     let label = "<span></span>";
     if (cell.future) {
       if (cell.scheduledAmount > 0) {
         cls.push("is-sched");
-        label = "<span>예정</span>";
-        said.push(`${dayWord} ${cell.scheduledNames.join("·") || "정기 지출"} 예정 ${numberWithCommas(cell.scheduledAmount)}원`);
-      }
+        label = "<small>예정</small>";
+        said.push(`${dayWord} ${cell.scheduledNames.filter(Boolean).join("·") || "정기 지출"} 예정 ${numberWithCommas(cell.scheduledAmount)}원`);
+      } else said.push(`${dayWord} 남은 날`);
     } else if (!cell.known) {
       said.push(`${dayWord} 지난달 기록 못 읽음`);
     } else if (cell.amount > 0) {
       label = homeWeekAmountHtmlV229150(cell.amount);
-      said.push(`${dayWord}${cell.today ? "(오늘)" : ""} ${numberWithCommas(cell.amount)}원`);
+      said.push(`${dayWord} ${numberWithCommas(cell.amount)}원${rec}`);
     } else if (cell.amount < 0) {
       label = homeWeekAmountHtmlV229150(cell.amount);
-      said.push(`${dayWord} 돌아온 돈 ${numberWithCommas(-cell.amount)}원`);
+      said.push(`${dayWord} 돌아온 돈 ${numberWithCommas(-cell.amount)}원${rec}`);
     } else if (cell.noSpend && !cell.today) {
       cls.push("is-nospend");
-      label = "<span>무지출</span>";
-      said.push(`${dayWord} 무지출`);
+      label = "<small>무지출</small>";
+      said.push(`${dayWord} 무지출${rec}`);
     } else if (cell.today) {
-      label = "<span>아직</span>";
-      said.push(`${dayWord}(오늘) 아직 지출 없음`);
+      label = "<small>아직</small>";
+      said.push(`${dayWord} 아직 지출 없음${rec}`);
     } else {
-      said.push(`${dayWord} 지출 없음`);
+      said.push(`${dayWord} 지출 없음${rec}`);
     }
     return `<li${cls.length ? ` class="${cls.join(" ")}"` : ""}${cell.today ? ' aria-current="date"' : ""}><b>${HOME_V2_WEEKDAYS_V229150[cell.weekday]}</b><em>${cell.day}</em>${label}</li>`;
   }).join("");
@@ -70,9 +73,8 @@ function renderHomeV2WeekV229150(week = null, streak = null, { month = "", house
   const partial = week.cells.some((cell) => !cell.future && cell.inPrev && !cell.known);
   const totalText = week.total < 0 ? `돌아온 돈 <b>${numberWithCommas(-week.total)}원</b>` : `<b>${numberWithCommas(week.total)}원</b>`;
   const foot = [`${partial ? `${monthLabel} 1일부터 ` : "이번 주 "}${totalText}`, week.noSpendDays ? `무지출 ${numberWithCommas(week.noSpendDays)}일` : ""].filter(Boolean).join(" · ");
-  const recNote = week.cells.some((cell) => cell.recorded) ? " · 형광펜은 기록한 날" : "";
   return `<section class="hv2Card hv2Week" aria-labelledby="hv2WeekT"><div class="hv2Head"><h2 id="hv2WeekT">이번 주</h2>${streakText ? `<span class="hv2Streak">${escapeHtml(streakText)}</span>` : ""}</div>`
-    + `<ol class="hv2Days" role="img" aria-label="${escapeHtml(`날마다 지출: ${said.join(", ")}${recNote}`)}">${cells}</ol>`
+    + `<ol class="hv2Days" role="img" aria-label="${escapeHtml(`날마다 지출: ${said.join(", ")}`)}">${cells}</ol>`
     + `<p class="hv2WeekFoot"><span>${foot}</span><a href="${escapeHtml(calendarHref)}">달력</a></p></section>`;
 }
 
@@ -85,7 +87,8 @@ function homeV2ClockV229150(ms = 0) {
 }
 
 // 맨 위 한마디(homeV2MsgModelV229150): 앱 표시 + 말풍선(굵은 줄 + 흐린 줄) + 바깥 시각. 누를 곳이 없다(자세한 것은 아래 카드·최근 내역).
-// 금액은 늘 단위를 붙인 글이라 금액 가리기 관찰자가 싼다(첫 그림은 CSS 흐림 목록의 .hv2Msg p).
+// 금액은 늘 단위를 붙인 글이라 금액 가리기 관찰자가 싼다(첫 그림은 CSS 흐림 목록의 .hv2Msg p). 금액의 부호·방향은 최근 내역 행과 같게
+// 쓴다 — 옛 음수 지출은 ‘돌아온 돈’, 수입은 부호 그대로(V150 Codex 5: 예전에는 음수 수입도 ‘들어온 돈’ 으로 부호를 지웠다).
 function renderHomeV2MsgV229150(model = null, { todayStr = "" } = {}) {
   if (!model) return "";
   let lead = "";
@@ -95,7 +98,7 @@ function renderHomeV2MsgV229150(model = null, { todayStr = "" } = {}) {
     const row = model.row || {};
     const amount = Number(row.amount || 0);
     const date = String(row.transaction_date || "");
-    const money = row.type === "income" ? `들어온 돈 ${numberWithCommas(Math.abs(amount))}원` : amount < 0 ? `돌아온 돈 ${numberWithCommas(-amount)}원` : `${numberWithCommas(amount)}원`;
+    const money = row.type === "income" ? `들어온 돈 ${numberWithCommas(amount)}원` : amount < 0 ? `돌아온 돈 ${numberWithCommas(-amount)}원` : `${numberWithCommas(amount)}원`;
     lead = model.count > 1 ? `카톡에서 ${numberWithCommas(model.count)}건 받아 적었어요.` : "카톡에서 받아 적었어요.";
     sub = `${date && date !== todayStr ? `${homeV2DayWordV229150(date)} · ` : ""}${homeV2RowTitleV229150(row)} ${money}`;
     at = homeV2ClockV229150(model.at);
@@ -111,16 +114,15 @@ function renderHomeV2MsgV229150(model = null, { todayStr = "" } = {}) {
   return `<div class="hv2Msg"><i class="hv2MsgIco" aria-hidden="true"></i><p><b>${escapeHtml(lead)}</b><span>${escapeHtml(sub)}</span></p>${at ? `<small><i class="hv2Sr"> · </i>${at}</small>` : ""}</div>`;
 }
 
-// 지난주 한 장(월·화요일에만 — 모델이 그 밖에는 null). 어두운 카드 하나, 큰 숫자 하나(지난주 지출).
+// 지난주 한 장(월·화요일에만 — 모델이 그 밖에는 null). 어두운 카드 하나, 큰 숫자 하나(지난주 지출 — 숫자 마디에 금액 표식을 달아
+// 금액 가리기가 숫자를 싼다: 단위(<small>원</small>)가 다른 마디라 표식 없이는 못 찾았다 — V150 Codex 18).
 function renderHomeV2RecapV229150(recap = null) {
   if (!recap) return "";
   const from = recap.from;
   const to = recap.to;
   const range = `${homeV2DayWordV229150(from)} ~ ${from.slice(5, 7) === to.slice(5, 7) ? `${Number(to.slice(8, 10))}일` : homeV2DayWordV229150(to)}`;
   const total = Number(recap.total || 0);
-  const big = total < 0
-    ? `<p class="hv2RecapBig"><small>돌아온 돈 </small>${numberWithCommas(-total)}<small>원</small></p>`
-    : `<p class="hv2RecapBig">${numberWithCommas(total)}<small>원</small></p>`;
+  const big = `<p class="hv2RecapBig">${total < 0 ? "<small>돌아온 돈 </small>" : ""}<b data-ab-num-unit="원">${numberWithCommas(Math.abs(total))}</b><small>원</small></p>`;
   const diff = recap.diff == null ? "" : recap.diff > 0
     ? `그 전 주보다 ${numberWithCommas(recap.diff)}원 더 썼어요.`
     : recap.diff < 0 ? `그 전 주보다 ${numberWithCommas(-recap.diff)}원 덜 썼어요.` : "그 전 주와 같은 금액이에요.";
@@ -133,13 +135,13 @@ function renderHomeV2RecapV229150(recap = null) {
     recap.recordedDays != null ? `기록한 날 ${numberWithCommas(recap.recordedDays)}일` : "",
   ].filter(Boolean);
   const copyText = `지난주(${range}) ${total < 0 ? `돌아온 돈 ${numberWithCommas(-total)}원` : `지출 ${numberWithCommas(total)}원`}${diff ? ` · ${diff.replace(/\.$/, "")}` : ""}${foot.length ? ` · ${foot.join(" · ")}` : ""}`;
-  return `<section class="hv2Card hv2Recap" aria-labelledby="hv2RecapT"><div class="hv2Head"><h2 id="hv2RecapT">지난주 한 장</h2><span>${escapeHtml(range)}</span></div>${big}${diff ? `<p class="hv2RecapDiff">${escapeHtml(diff)}</p>` : ""}`
+  return `<section class="hv2Card hv2Recap" aria-labelledby="hv2RecapT"><div class="hv2Head"><h2 id="hv2RecapT">지난주 한 장</h2><span>${escapeHtml(range)}</span></div>${big}${diff ? `<p class="hv2RecapDiff${recap.diff ? "" : " is-same"}">${escapeHtml(diff)}</p>` : ""}`
     + `<ol class="hv2RecapBars" role="img" aria-label="${escapeHtml(`지난주 날마다 지출: ${said.join(", ")}`)}">${bars}</ol>`
     + `<p class="hv2RecapFoot">${foot.map((text) => `<span>${escapeHtml(text)}</span>`).join("")}<button type="button" class="hv2Copy" data-hv2-copy="${escapeHtml(copyText)}" hidden>요약 복사</button></p></section>`;
 }
 
-// 어디에 썼나: 분류 위 넷 + 그 밖(막대 = 그 달 지출에서의 몫). 몫을 말할 수 없는 달(환불·옛 음수 지출로 분모가 어긋남)은 막대를 1등 분류 대비로
-// 그리고 % 를 쓰지 않는다. 링크는 소비 분석의 종합 리포트(분류 몫 — 기본 보기의 분류 옆 % 는 예산 사용률이라 다른 숫자다).
+// 어디에 썼나: 분류 위 넷 + 그 밖(막대 = 그 달 지출에서의 몫). 몫을 말할 수 없는 달(환불·옛 음수 지출로 분류 합이 그 달 지출과 다름)은
+// 막대를 1등 분류 대비로 그리고 % 를 쓰지 않는다. 링크는 소비 분석의 종합 리포트(분류 몫 — 기본 보기의 분류 옆 % 는 예산 사용률이라 다른 숫자다).
 function renderHomeV2CatsV229150(model = null, { month = "", householdId = "", monthLabel = "" } = {}) {
   if (!model || !model.top.length) return "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
@@ -157,6 +159,7 @@ function renderHomeV2CatsV229150(model = null, { month = "", householdId = "", m
 }
 
 // 앞으로 나갈 돈: 이번 달 아직 나가지 않은 정기 지출(요약 카드의 ‘앞으로 나갈 돈’ 과 같은 항목·같은 합계). 넷까지, 그 밖은 ‘외 N건’.
+// href 가 없으면(방 전용 보기 — 정기 화면은 그 세션의 주소가 아니다) 머리 링크를 두지 않는다(V150 Codex 13).
 function renderHomeV2UpcomingV229150({ upcoming = null, month = "", today = "", href = "", schedule = "" } = {}) {
   const items = homeUpcomingItemsV229150(upcoming, month);
   if (!items.length) return "";
@@ -170,26 +173,35 @@ function renderHomeV2UpcomingV229150({ upcoming = null, month = "", today = "", 
   const check = Number(upcoming?.spenderCheckCount || 0);
   const note = (check > 0 ? `<p class="hv2UpNote">지출자 확인 필요 ${numberWithCommas(check)}건</p>` : "")
     + (schedule ? `<p class="hv2UpFoot">${escapeHtml(schedule)}</p>` : "");
-  return `<section class="hv2Card hv2Up" aria-labelledby="hv2UpT"><div class="hv2Head"><h2 id="hv2UpT">앞으로 나갈 돈</h2><a href="${escapeHtml(href)}">정기 수입·지출</a></div><p class="hv2UpSum"><b>${numberWithCommas(Number(upcoming.total || 0))}원</b> · ${numberWithCommas(items.length)}건</p><ul>${shown}${more}</ul>${note}</section>`;
+  return `<section class="hv2Card hv2Up" aria-labelledby="hv2UpT"><div class="hv2Head"><h2 id="hv2UpT">앞으로 나갈 돈</h2>${href ? `<a href="${escapeHtml(href)}">정기 수입·지출</a>` : ""}</div><p class="hv2UpSum"><b>${numberWithCommas(Number(upcoming.total || 0))}원</b> · ${numberWithCommas(items.length)}건</p><ul>${shown}${more}</ul>${note}</section>`;
 }
 
-// 홈 최근 내역 행의 제목: 메모, 없으면 원문에서 숫자가 든 낱말을 뺀 글(금액 가리기가 단위 없는 숫자를 못 잡으므로), 그것도 없으면 분류.
+// 원문에서 뺄 금액 낱말: 숫자가 든 낱말, 한글 수(일~구)와 단위(십·백·천·만·억)로 된 낱말(‘오천’·‘만이천원’·‘삼만원’), 띄어 쓴 ‘원’,
+// 낱말 끝에 붙은 한글 금액(‘커피오천원’ → ‘커피’). 금액 가리기 관찰자는 숫자로 시작하는 금액만 싸므로 한글 금액이 가림을 지나갔다(V150 Codex 6).
+// 단위 글자가 하나도 없는 낱말(‘사원’·‘구원’)은 금액이 아니다.
+const HOME_V2_KO_AMOUNT_V229150 = /^[일이삼사오육칠팔구십백천만억]*[십백천만억][일이삼사오육칠팔구십백천만억]*원?$/;
+const HOME_V2_KO_AMOUNT_TAIL_V229150 = /[일이삼사오육칠팔구십백천만억]*[십백천만억][일이삼사오육칠팔구십백천만억]*원$/;
+
+// 홈 최근 내역 행의 제목: 메모, 없으면 원문에서 금액 낱말을 뺀 글(금액 가리기가 단위 없는 숫자·한글 금액을 못 잡으므로), 그것도 없으면 분류.
 function homeV2RowTitleV229150(row = {}) {
   const memo = String(row?.memo || "").trim();
   if (memo) return memo;
   const raw = String(row?.raw_text || "").trim();
   if (raw && !raw.startsWith("recurring:")) {
-    const words = raw.split(/\s+/).filter((word) => word && !/[0-9０-９]/.test(word)).join(" ");
+    const words = raw.split(/\s+/)
+      .map((word) => word.replace(HOME_V2_KO_AMOUNT_TAIL_V229150, ""))
+      .filter((word) => word && word !== "원" && !/[0-9０-９]/.test(word) && !HOME_V2_KO_AMOUNT_V229150.test(word))
+      .join(" ");
     if (words) return words;
   }
   return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
 }
 
-// 행 끝에 붙는 출처 표(카톡으로 적은 기록·정기 규칙이 적은 기록). 웹에서 적은 기록은 표가 없다(지금 보는 곳).
+// 행 끝에 붙는 출처 표: 정기 규칙이 적은 기록만 ‘자동’(손으로 적지 않은 줄이 왜 있는지). 카톡 기록은 거의 모든 줄이라 표를 달지 않는다 —
+// 운영 홈도 출처 표가 없었고, 방금 들어온 기록은 ‘새로’ 가 말한다.
 function homeV2RowSourceV229150(row = {}) {
   const raw = String(row?.raw_text || "");
   const source = String(row?.source || "");
-  // 정기 자동 기록만 표시한다(손으로 적지 않은 줄이 왜 있는지). 카톡 기록은 거의 모든 줄이라 표시하지 않는다 — 방금 들어온 기록은 ‘새로’ 가 말한다.
   return source === "recurring" || source === "recurring_auto" || raw.startsWith("recurring:") ? "자동" : "";
 }
 

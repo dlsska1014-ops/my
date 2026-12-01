@@ -194,6 +194,8 @@ function renderHomeReportCards(options = {}) {
     month = "", householdId = "", rows = [], stats = null, budgetAlerts = [],
     upcoming = null, reserveHref = "", reserveLoaded = true, isCurrentMonth = false,
     layout = null, layoutHref = "",
+    // V22.9.150: 새 홈 카드가 같은 내용을 그릴 때 이 묶음에서 뺄 카드 이름(where·reserve).
+    skip = [],
   } = options;
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const analysisHref = `/my/analysis?month=${encodeURIComponent(month)}${hh}`;
@@ -301,7 +303,8 @@ function renderHomeReportCards(options = {}) {
   const heading = isCurrentMonth ? "이번 달 리포트" : `${Number(String(month).slice(5, 7))}월 리포트`;
   // 8.4: 순서와 표시 여부는 사용자 설정을 따르고, 설정이 없으면 기본 순서다.
   const section = (layout || defaultHomeLayout()).reports;
-  const cards = applyHomeLayoutSection(section, { where: whereCard, pace: paceCard, budget: budgetCard, reserve: reserveCard });
+  const omit = new Set(safeArray(skip));
+  const cards = applyHomeLayoutSection(section, { where: omit.has("where") ? "" : whereCard, pace: paceCard, budget: budgetCard, reserve: omit.has("reserve") ? "" : reserveCard });
   // 네 장을 다 껐다면 섹션째 비운다 — 제목만 남은 빈 상자가 더 이상하다.
   if (!cards) return "";
   const edit = layoutHref ? `<a class="homeReportsEdit" href="${escapeHtml(layoutHref)}">홈 구성</a>` : "";
@@ -359,11 +362,12 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
   if (!members.length) members = safeArray(rows[0]?.__spenderMembers);
   const names = memberNameMap(members);
   return rows.slice(0, 80).map((t) => {
-    // V22.9.150 홈 개편(homeV2): 메모가 없으면 원문 대신 숫자 낱말을 뺀 원문(금액 가리기가 단위 없는 숫자를 못 잡는다 — V150 검토 중 찾은 운영 결함),
-    // 끝에 출처 표(카톡·자동), 행에 저장 시각(data-c, 초 — 홈 스크립트가 지난번 연 뒤 들어온 기록에 ‘새로’ 를 단다). 거래내역 탭은 그대로다.
+    // V22.9.150 홈 개편(homeV2): 메모가 없으면 원문 대신 금액 낱말(숫자·한글 금액)을 뺀 원문(금액 가리기가 단위 없는 숫자·한글 금액을 못 잡는다 — V150 검토 중
+    // 찾은 운영 결함·V150 Codex 6), 끝에 출처 표(정기 규칙이 적은 기록만 ‘자동’), 행에 저장 시각(data-c, 밀리초 — 홈 스크립트가 지난번 본 뒤 저장된 기록에
+    // ‘새로’ 를 단다). 거래내역 탭은 그대로다.
     const memo = homeV2 ? homeV2RowTitleV229150(t) : t.memo || t.raw_text || "-";
     const sourceTag = homeV2 ? homeV2RowSourceV229150(t) : "";
-    const savedSec = homeV2 ? Math.floor(Date.parse(String(t.created_at || "")) / 1000) : NaN;
+    const savedMs = homeV2 ? Date.parse(String(t.created_at || "")) : NaN;
     // V22.9.76 감사 D-15: 부호는 돈이 드나든 방향으로 한 번만 붙인다. 옛 음수 지출(환불을 음수로 적은 행)이
     // "--12,000원"으로 보였다. 음수 지출은 돌아온 돈이라 "+", 음수 수입은 "-"다.
     const sign = (t.type === "income") === (Number(t.amount || 0) >= 0) ? "+" : "-";
@@ -378,7 +382,7 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
     const spenderText = typeof showSpender !== "function" || showSpender(t) ? ` · <i class="srOnly">${spenderLabel} </i>${escapeHtml(spenderName)}` : "";
     const body = `<div><b>${escapeHtml(memo)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
     const editable = !canEditRow || canEditRow(t);
-    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${Number.isFinite(savedSec) && savedSec > 0 ? ` data-c="${savedSec}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
+    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${Number.isFinite(savedMs) && savedMs > 0 ? ` data-c="${savedMs}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
   }).join("");
 }
 

@@ -30,7 +30,9 @@ import {
 } from "./supporters.js";
 import { abEchoQuickRequestId } from "./backup-import.js";
 import { buildReportChallengeForHousehold, renderHomeChallenge } from "./report-challenge.js";
-import { renderWeeklyTrend, shiftMonthString, shortWonLabel } from "./analysis-page.js";
+import {
+  renderReadableDailyTrend, renderWeeklyTrend, shiftMonthString, shortWonLabel,
+} from "./analysis-page.js";
 import {
   MEMBER_POLICY_RECORD_ONLY, canWriteMyHousehold, getMySelectedHousehold,
   householdChoiceLabelV229118, householdIdWasRemembered, householdNotFoundResponse,
@@ -233,7 +235,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   const monthNavHidden = [
     ...[...appParams.entries()].filter(([key]) => !["month", "household_id", "date"].includes(key)),
     ...(focusTab === "transactions" ? [["tab", "transactions"]] : []),
-    ...(trendView && trendView !== "daily" ? [["trend", trendView]] : []),
+    // V22.9.150: 고르지 않은 홈은 소비 흐름이 접혀 있어 ‘일별’ 도 고른 값이다 — 달을 옮겨도 그대로 둔다.
+    ...(trendView ? [["trend", trendView]] : []),
     ...(mobileFeed === "all" || mobileFeed === "30" ? [["feed", mobileFeed]] : []),
   ].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}"/>`).join("");
   const monthAwayHtml = isCurrentMonth
@@ -313,22 +316,26 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   const payChips = Object.entries(payFreq).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([pm]) => `<button type="button" data-pay-only="${escapeHtml(pm)}">${escapeHtml(pm)}</button>`).join("");
   const feedLabel = feedMode === "all" ? `전체 ${feedSource.length}건` : `최근 ${Math.min(feedLimit, feedSource.length)}건`;
   const feedLinks = `<div class="feedControls"><span>${escapeHtml(feedLabel)} 표시 중${hasMobileFilter ? ` · 필터 적용 ${numberWithCommas(feedSource.length)}건` : ""}</span><a class="${feedMode === "10" ? "active" : ""}" href="${escapeHtml(baseAppPath)}#feed">최근 10건</a><a class="${feedMode === "30" ? "active" : ""}" href="${escapeHtml(`${baseAppPath}&feed=30`)}#feed">최근 30건</a><a class="${feedMode === "all" ? "active" : ""}" href="${escapeHtml(`${baseAppPath}&feed=all`)}#feed">전체 조회</a></div>`;
-  // ── 주/월 트렌드 토글 (P3-⑧, V22.9.150 에서 일별을 뺌) ────────────────────
-  // 렌더 함수는 호출만 한다(내부 로직 변경 금지). 서버측 링크 전환으로 한 번에 하나만 그린다 —
-  // 스크립트 없이도 동작하고, 고른 사람만 그 비용을 낸다. 고르지 않은 홈은 그래프 없이 탭과 안내 한 줄만.
-  // 날마다의 흐름은 V22.9.150 머리 카드 그래프가, 날짜별 금액은 달력이 맡는다(옛 ‘일별’ 31칸).
+  // ── 일/주/월 트렌드 토글 (P3-⑧) ────────────────────────────────────
+  // 세 렌더 함수는 호출만 한다(내부 로직 변경 금지). 서버측 링크 전환으로 한 번에 하나만 그린다 —
+  // 스크립트 없이도 동작하고, 고른 사람만 그 비용을 낸다.
+  // V22.9.150: 고르지 않은 홈은 접힌 칸에 탭과 안내 한 줄만 싣는다(날마다 쌓인 흐름은 머리 카드 그래프가 늘 보인다 — 홈 HTML 35 KiB 예산).
+  // ‘일별’ 은 고르면 예전처럼 그린다 — 날마다 그날 기록으로 들어가는 링크가 여기에만 있다(V150 Codex 22).
+  const trendDrillBase = `/app?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
   const trendTabPath = (key) => {
     const params = new URLSearchParams(appParams);
     params.set("trend", key);
     return `/app?${params.toString()}#homeTrend`;
   };
-  const trendTabs = [["weekly", "주별"], ["monthly", "월별"]]
+  const trendTabs = [["daily", "일별"], ["weekly", "주별"], ["monthly", "월별"]]
     .map(([key, label]) => trendView === key
       ? `<span class="homeTrendOn" aria-current="true">${label}</span>`
       : `<a href="${escapeHtml(trendTabPath(key))}">${label}</a>`)
     .join("");
   // V22.9.79 V44 D-16: ‘주별’ 탭은 요일별 합계(renderWeekdayTrend)가 아니라 그 달의 주별 합계를 그린다. 요일별은 종합 리포트에 있다.
-  const trendBody = trendView === "monthly"
+  const trendBody = trendView === "daily"
+    ? renderReadableDailyTrend(rows, month, trendDrillBase)
+    : trendView === "monthly"
       ? renderMonthlySeriesChart(monthlyTrend)
       : trendView === "weekly"
         ? renderWeeklyTrend(rows, month)
@@ -691,7 +698,11 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   if (showHomeChallenge && budget && typeof budget === "object") budget.reportChallenge = reportChallenge;
   // V22.9.137 U-13: 리포트 카드 넷은 홈 구성을 저장하지 않은 사람에게 꺼져 있다(normalizeHomeLayout 의 새 기본값). 켜 둔 사람에게는 요약 카드 아래에 예전처럼
   // ‘이번 달 리포트’ 묶음으로 그린다. 그 묶음 머리에 ‘홈 구성’ 이 있으면 요약 카드 머리에는 두지 않는다(한 화면에 같은 링크 둘).
-  const homeReportCardsHtml = budgetReadFailedHomeCardsV229126(renderHomeReportCards({ month, householdId, rows, stats, budgetAlerts: budget.categoryAlerts, upcoming: homeUpcoming, reserveHref: homeReserveHref, reserveLoaded, isCurrentMonth, layout: homeLayout, layoutHref: homeLayoutHref }), budgetReadFailed);
+  // V22.9.150: 새 홈이 ‘어디에 썼나’·‘앞으로 나갈 돈’ 카드를 그리면, 켜 둔 리포트 묶음에서는 같은 카드(where·reserve)를 뺀다 — 한 화면에 같은 합계가 둘이었다
+  // (V150 Codex P3). 나머지 카드와 저장된 순서는 그대로다.
+  const homeUpItemsV2 = isCurrentMonth && reserveLoaded && !homeReserveUnread ? homeUpcomingItemsV229150(homeUpcoming, month) : [];
+  const homeCatsModelV2 = homeV2CategoryModelV229150({ stats });
+  const homeReportCardsHtml = budgetReadFailedHomeCardsV229126(renderHomeReportCards({ month, householdId, rows, stats, budgetAlerts: budget.categoryAlerts, upcoming: homeUpcoming, reserveHref: homeReserveHref, reserveLoaded, isCurrentMonth, layout: homeLayout, layoutHref: homeLayoutHref, skip: [homeCatsModelV2 ? "where" : "", homeUpItemsV2.length ? "reserve" : ""].filter(Boolean) }), budgetReadFailed);
   // V22.9.111 #9: 홈 요약(주간 띠·리포트 카드·사이드바·속도)은 월 전체 rows 를 그대로 쓴다. 피드의 '전체 N건 조회' 수만
   // feedSource(필터 결과)로 센다(아래 템플릿에서 feedSource.length 로). 예전에는 여기서 rows=feedSource 로 바꿔, 홈에서
   // 맞지 않는 검색어를 넣으면 '최근 7일' 속도 카드가 월 전체 요약과 달리 0원으로 바뀌어 집계 범위가 섞여 보였다.
@@ -756,10 +767,11 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   // 새 DB 읽기는 없다. 지난달 날짜별 금액·환불 항목은 처리 함수가 이미 읽어 둔 것을 넘겨받는다.
   const homeMonthLabelV2 = `${Number(month.slice(5, 7))}월`;
   const homePrevMonthLabelV2 = `${Number(homeV2PrevMonthV229150(month).slice(5, 7)) || ""}월`;
-  const homePaceV2 = focusTab === "transactions" || budgetReadFailed ? null : homeV2PaceModelV229150({ month, todayStr, rows, budgets, budget, refundDeductions, prevRows: prevAmountRows, refundEntries, outlookBudget: homeOutlookBudget });
+  const homePaceV2 = focusTab === "transactions" || budgetReadFailed ? null : homeV2PaceModelV229150({ month, todayStr, rows, budgets, budget, refundDeductions, prevRows: prevAmountRows, refundEntries, outlookBudget: homeOutlookBudget, outlookToDate: homeOutlookBudget ? homeOutlook.recorded?.toDate ?? null : null });
   // 방금 저장하고 돌아온 지출이 오늘까지의 누계에 든 몫(그 달·오늘까지 날짜·예산에 드는 분류일 때만) — 그래프의 오늘 점이 그만큼 아래에서 올라온다.
   const homeSavedDeltaV2 = homeCountsToward && homeNewestRow && String(homeNewestRow.transaction_date || "").slice(0, 7) === month && String(homeNewestRow.transaction_date || "") <= todayStr ? Math.max(0, Number(homeNewestRow.amount || 0)) : 0;
-  const homeChartV2 = homePaceV2 && (homePaceV2.todayValue || homePaceV2.total || homePaceV2.prev.length) ? renderHomeV2ChartV229150(homePaceV2, { monthLabel: homeMonthLabelV2, prevLabel: homePrevMonthLabelV2, savedDelta: homeSavedDeltaV2 }) : "";
+  // 그래프는 그 달에 그릴 흐름이 있으면 그린다 — 오늘 누계가 0원이어도 그 사이에 오르내린 달은 그린다(V150 Codex 15).
+  const homeChartV2 = homePaceV2 && (homePaceV2.series.some((value) => value !== 0) || homePaceV2.total || homePaceV2.prev.length) ? renderHomeV2ChartV229150(homePaceV2, { monthLabel: homeMonthLabelV2, prevLabel: homePrevMonthLabelV2, savedDelta: homeSavedDeltaV2 }) : "";
   // 상태 표(한두 낱말 — 색만이 아니라 글과 모양으로): 넘음(빨강) · 다 씀 · 이대로면 넘거나 먼저 바닥남 · 85% 넘게 씀(경고색) · 그 밖 여유.
   // 월말 예상이 없는 달(정기 항목을 못 읽음 — 문장도 없다)은 넘음·다 씀·85% 만 말한다.
   const homeHeroStateV2 = !budgetTotal || !isCurrentMonth ? ""
@@ -771,19 +783,23 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   const homeHeroChipV2 = { over: ["is-over", "예산을 넘었어요"], spent: ["is-warn", "예산을 다 썼어요"], tight: ["is-warn", "이대로면 빠듯해요"], warn: ["is-warn", "거의 다 썼어요"], ok: ["", "여유 있어요"] }[homeHeroStateV2] || null;
   const homeHeroClsV2 = homeHeroStateV2 === "over" ? " is-over" : ["spent", "tight", "warn"].includes(homeHeroStateV2) ? " is-tight" : "";
   const homeBudgetsHrefV2 = `/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
-  // 예산이 없는 달(읽기 실패 아님): 머리 카드의 큰 숫자 = 그 달 쓴 돈(budgetUsed — 예산이 없으면 그 달 지출, 옛 아래 줄 ‘예산 안 정한 지출’ 과 같은 값).
+  // 예산이 없는 달(읽기 실패 아님): 머리 카드의 큰 숫자 = 그 달 지출(budgetUsed — 예산이 없으면 요약 카드의 ‘지출’ 과 같은 값, 오늘 뒤 날짜로 미리 적은 지출 포함).
   // 옛 ‘예산 미설정’ 큰 글은 막다른 말이었다(V22.9.76 D-12 의 뜻 — 쓸 수 있는 돈을 지어내지 않는다 — 은 그대로: ‘쓸 수 있는 돈’ 이라 하지 않는다).
   const homeSpentHeroV2 = !budgetTotal && !budgetReadFailed;
-  const homeHeadV2 = homeSpentHeroV2 ? (isCurrentMonth ? "이번 달 쓴 돈" : `${budgetMonthName} 쓴 돈`) : budgetHeadLabel;
-  // 예산 설정 권유는 이번 달을 볼 때만(지난달에 하루 기준을 만들 수는 없다).
+  const homeHeadV2 = homeSpentHeroV2 ? (isCurrentMonth ? "이번 달 지출" : `${budgetMonthName} 지출`) : budgetHeadLabel;
+  // 예산 설정 권유는 이번 달을 볼 때만(지난달에 하루 기준을 만들 수는 없다). 방 전용 보기는 예산을 보기만 하므로 두지 않는다(V150 Codex 13).
   const homeSayV2 = !budgetTotal
-    ? (budgetReadFailed || !isCurrentMonth ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
+    ? (budgetReadFailed || !isCurrentMonth || roomView ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
     : !isCurrentMonth ? ""
       : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
-  const homeFootV2 = `<div class="hv2Foot"><div><span>예산</span><b>${budgetTotal ? `${numberWithCommas(budgetTotal)}원` : budgetReadFailed ? "확인 불가" : "없음"}</b></div>`
+  // 미리 적은 지출(V150 Codex 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록(오늘 뒤 날짜 포함)이고, 그래프의 오늘 점은 오늘까지다. 다르면 그 차이를 밝힌다.
+  const homeAheadV2 = isCurrentMonth && homePaceV2 ? Math.max(0, budgetUsed - homePaceV2.todayValue) : 0;
+  const homeFootV2 = `<div class="hv2Foot"><div><span>예산</span><b${budgetTotal ? "" : ' class="is-muted"'}>${budgetTotal ? `${numberWithCommas(budgetTotal)}원` : budgetReadFailed ? "확인 불가" : "없음"}</b></div>`
     + (budgetTotal ? `<div><span>${METRIC_LABELS.budgetSpent.label}</span><b>${numberWithCommas(budgetUsed)}원</b></div>` : "")
     + (isCurrentMonth ? `<div><span>오늘 쓴 돈</span><b${todaySpend ? "" : ' class="is-muted"'}>${todaySpend ? `${numberWithCommas(todaySpend)}원` : "아직 없어요"}</b>${todayOk ? "" : "<em>하루 한도를 넘었어요</em>"}</div>` : "")
-    + `</div>${budgetUncovered ? `<p class="hv2FootNote">${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원</p>` : ""}`;
+    + (budgetUncovered ? `<p>${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원</p>` : "")
+    + (homeAheadV2 && homeChartV2 ? `<p>${budgetTotal ? METRIC_LABELS.budgetSpent.label : homeHeadV2}에는 오늘 뒤 날짜로 미리 적은 ${numberWithCommas(homeAheadV2)}원이 들어 있어요. 그래프는 오늘까지예요.</p>` : "")
+    + "</div>";
   const homeCelebrateV2 = month < currentMonthKst() && rows.length > 0 && budgetTotal > 0 && budgetUsed <= budgetTotal ? ` data-ab-celebrate="budget" data-ab-celebrate-key="${escapeHtml(householdId)}:${escapeHtml(month)}"` : "";
   const homeHeroV2 = `<section class="hv2Card hv2Hero${homeHeroClsV2}"${homeCelebrateV2} aria-labelledby="hv2HeroT"><div class="hv2Top"><h2 class="hv2Eyebrow" id="hv2HeroT">${escapeHtml(homeHeadV2)}</h2>${homeHeroChipV2 ? `<span class="hv2Chip${homeHeroChipV2[0] ? ` ${homeHeroChipV2[0]}` : ""}">${homeHeroChipV2[1]}</span>` : ""}</div>`
     + `<div class="hv2Num"><p class="hv2Big${budgetTotal || homeSpentHeroV2 ? "" : " is-text"}">${budgetTotal || homeSpentHeroV2 ? `<b data-ab-num="${budgetTotal ? budgetRemaining : budgetUsed}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(homeHeadV2)}">${numberWithCommas(budgetTotal ? budgetRemaining : budgetUsed)}</b><small>원</small>` : "<b>확인 불가</b>"}</p>${budgetTotal ? `<span class="hv2Rate">예산 사용률 <b data-ab-num="${budgetUsedRatio}" data-ab-num-style="percent">${displayBudgetPercent}%</b></span>` : ""}</div>`
@@ -793,18 +809,27 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
     + `${homeFootV2}</section>`;
   // 이번 주·이어 가기·지난주 한 장(이번 달을 볼 때만 — 모델이 그 밖에는 null). 점선(고르게 쓸 때 하루)은 전체 예산 달에만 — 분류별 예산 달의 칸 금액에는
   // 예산을 정하지 않은 분류도 들어 있어 견줄 수 없다.
-  const homeUpItemsV2 = isCurrentMonth && reserveLoaded && !homeReserveUnread ? homeUpcomingItemsV229150(homeUpcoming, month) : [];
+  // 다음 달로 넘어가는 주(일요일이 다음 달)의 예정 칸 = 다음 달 1일부터 그 일요일까지의 정기 지출(규칙·납부 항목 — 다음 달 기록은 아직 없어 빈 기록과 대조).
+  // 이번 주 칸에만 쓴다 — ‘앞으로 나갈 돈’ 카드·한마디는 이번 달 범위 그대로다(V150 Codex 11).
+  const homeWeekEndV2 = (() => { const ms = Date.parse(`${todayStr}T00:00:00Z`); return Number.isFinite(ms) ? new Date(ms + ((7 - new Date(ms).getUTCDay()) % 7) * 86400000).toISOString().slice(0, 10) : ""; })();
+  const homeNextMonthV2 = shiftMonthString(month, 1);
+  const homeWeekNextV2 = isCurrentMonth && reserveLoaded && !homeReserveUnread && homeWeekEndV2.slice(0, 7) === homeNextMonthV2
+    ? homeUpcomingItemsV229150(homeUpcomingOut({ month: homeNextMonthV2, today: `${homeNextMonthV2}-01`, rows: [], plans: reservePlans, recurring, members }), homeNextMonthV2).filter((item) => item.date <= homeWeekEndV2)
+    : [];
   const homeWeekV2 = renderHomeV2WeekV229150(
-    homeV2WeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, refundEntries, upcomingItems: homeUpItemsV2, startedOn }),
-    homeV2StreakModelV229150({ month, todayStr, rows }),
+    homeV2WeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, upcomingItems: [...homeUpItemsV2, ...homeWeekNextV2], startedOn }),
+    homeV2StreakModelV229150({ month, todayStr, rows, prevRows: prevAmountRows }),
     { month, householdId, monthLabel: homeMonthLabelV2 },
   );
   // 맨 위 한마디(이번 달만 — 카톡으로 막 들어온 기록 · 오늘·내일 나갈 정기 지출 · 오늘 기록 전이면 어제 쓴 돈). 저장·삭제 알림이 있는 화면에서는 그 알림이 한마디다.
-  const homeMsgV2 = msg ? "" : renderHomeV2MsgV229150(homeV2MsgModelV229150({ month, todayStr, nowMs: qaFixedNowMs(), rows, refundEntries, upcomingItems: homeUpItemsV2 }), { todayStr });
-  const homeRecapV2 = renderHomeV2RecapV229150(homeV2LastWeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, refundEntries, startedOn }));
-  const homeCatsV2 = renderHomeV2CatsV229150(homeV2CategoryModelV229150({ stats }), { month, householdId, monthLabel: isCurrentMonth ? "이번 달" : homeMonthLabelV2 });
-  const homeUpV2 = homeUpItemsV2.length ? renderHomeV2UpcomingV229150({ upcoming: homeUpcoming, month, today: todayStr, href: homeReserveHref, schedule: homeScheduleText }) : "";
+  const homeMsgV2 = msg ? "" : renderHomeV2MsgV229150(homeV2MsgModelV229150({ month, todayStr, nowMs: qaFixedNowMs(), rows, prevRows: prevAmountRows, upcomingItems: homeUpItemsV2 }), { todayStr });
+  const homeRecapV2 = renderHomeV2RecapV229150(homeV2LastWeekModelV229150({ month, todayStr, rows, prevRows: prevAmountRows, startedOn }));
+  const homeCatsV2 = renderHomeV2CatsV229150(homeCatsModelV2, { month, householdId, monthLabel: isCurrentMonth ? "이번 달" : homeMonthLabelV2 });
+  const homeUpV2 = homeUpItemsV2.length ? renderHomeV2UpcomingV229150({ upcoming: homeUpcoming, month, today: todayStr, href: roomView ? "" : homeReserveHref, schedule: homeScheduleText }) : "";
   const homePairV2 = (a = "", b = "") => (a && b ? `<div class="hv2Pair">${a}${b}</div>` : a || b);
+  // ‘새로’ 표의 기준(V150 Codex 14): 이 응답의 최근 내역에 보인 기록(날짜 묶음이 그리는 앞 80행) 중 가장 늦은 저장 시각(밀리초).
+  // 홈 스크립트는 이 값까지만 ‘본 것’ 으로 적는다 — 기기 시계·응답 뒤에 저장된 기록과 상관없다.
+  const homeSeenMsV2 = safeArray(feedRows).slice(0, 80).reduce((max, row) => Math.max(max, Date.parse(String(row?.created_at || "")) || 0), 0);
   // V22.9.80 T-15: 빠른 입력의 결제수단 목록(기본 결제수단·등록 결제수단·지난 기록의 이름)은 낱말 끝에서만 맞는다(공유 판정 inputPaymentNameIn,
   // 카카오 저장의 등록 결제수단 판정과 같다). 예전에는 목록의 ‘토스’·‘현금’·‘카드’를 낱말 속에서도 찾아 "토스트 3000"이 결제수단 토스,
   // "현금영수증"이 현금, "교통카드 충전"·"라면 1500 현대 카드"가 카드였다(카카오는 없음·없음·현대카드).
@@ -826,7 +851,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, month, h
   // 조합 중 읽기는 composing 을 넘겨 가계부 분류 요청을 조합이 끝날 때(compositionend 의 읽기)로 미룬다(공유 컨트롤러 apply, 독립 검토).
   // V22.9.97 홈 HTML 예산(35 KiB, validate-ui-perf-v22940): 후원 줄·사이드바 후원 링크를 더하기 전 여유가 32 B 뿐이었다. 맨 끝의 바이트 줄이기(빈 요소의
   // ‘/>’ 빼기)에 빈 option 의 끝 태그 빼기를 더한다 — HTML 규칙상 생략할 수 있는 태그라 브라우저가 만드는 DOM 은 같다(분류·결제수단 목록 75개 = 675 B).
-  return `<!doctype html><html lang="ko"${supporterHtmlAttr(!!supporter)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}${supporterHeadHtml({ viewer: !!supporter })}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1>${supporter ? supporterBadgeHtml() : ""}</div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}">${homeMsgV2}${homeHeroV2}
+  return `<!doctype html><html lang="ko"${supporterHtmlAttr(!!supporter)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}${supporterHeadHtml({ viewer: !!supporter })}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1>${supporter ? supporterBadgeHtml() : ""}</div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
 ${entryBarHtml}
 ${homeRecapV2}
 ${homePairV2(homeWeekV2, homeUpV2 || homeReserveCard)}
@@ -842,12 +867,15 @@ ${HOME_SUPPORT_LINE_V22997}</div>`}<datalist id="categoryList">${categoryList}</
 function abQuickTypeLabels(){var inc=!!document.querySelector('#add input[name=type][value=income]:checked');var who=document.querySelector('#add select[name=user_id]');var o=who&&who.options[0];if(o&&!o.value)o.text=inc?'수입자 선택':'지출자 선택';var pay=document.getElementById('payInput');if(pay)pay.placeholder=inc?'입금 계좌·수단':'결제수단';}function abQuickSyncMore(){abQuickTypeLabels();var d=document.getElementById('txDate');var dv=d&&d.value?d.value:'';var kstDay=function(n){return new Date(Date.now()+32400000+n*86400000).toISOString().slice(0,10);};document.querySelectorAll('.dateChip').forEach(function(x){var on=!!dv&&dv===kstDay(Number(x.getAttribute('data-day')||0));x.setAttribute('aria-pressed',on?'true':'false');x.classList.toggle('on',on);});var out=document.querySelector('[data-ab-quick-summary]');if(!out)return;var pay=document.getElementById('payInput');var cat=document.getElementById('catInput');var who=document.querySelector('#add select[name=user_id]');var parts=[];parts.push(dv===kstDay(0)?'오늘':dv===kstDay(-1)?'어제':dv.length===10&&dv.charAt(4)==='-'&&dv.charAt(7)==='-'?(dv.slice(0,4)===kstDay(0).slice(0,4)?'':Number(dv.slice(0,4))+'년 ')+Number(dv.slice(5,7))+'월 '+Number(dv.slice(8,10))+'일':(dv||'날짜'));if(pay&&pay.value)parts.push(pay.value);if(who&&who.selectedIndex>=0&&who.options[who.selectedIndex]&&who.value)parts.push(who.options[who.selectedIndex].text);if(cat&&cat.value)parts.push(cat.value);out.textContent=parts.join(' · ');}function abQuickSyncAfter(){abSmartState.preview();}var abImeComposing=false;if(smart){smart.addEventListener('compositionstart',function(){abImeComposing=true;});smart.addEventListener('compositionend',function(){abImeComposing=false;applySmart(false);});smart.addEventListener('input',function(e){applySmart(false,abImeComposing||!!(e&&e.isComposing));});smart.addEventListener('keydown',function(e){if(e.key==='Enter'&&!abImeComposing&&!e.isComposing){e.preventDefault();applySmart(true);}});if(smart.value&&smart.getAttribute('data-ab-shared')){applySmart(false);}}['txDate','payInput','catInput','amountInput'].forEach(function(id){var el=document.getElementById(id);if(el){el.addEventListener('input',function(){abQuickSyncMore();abQuickSyncAfter();});el.addEventListener('change',function(){abQuickSyncMore();abQuickSyncAfter();});}});var whoSel=document.querySelector('#add select[name=user_id]');if(whoSel)whoSel.addEventListener('change',abQuickSyncMore);document.addEventListener('change',function(e){if(e.target&&e.target.name==='type'){abQuickTypeLabels();abQuickSyncAfter();}});abQuickSyncMore();abSmartState.preview(true);var addForm=document.querySelector('#add form.form');if(addForm)addForm.addEventListener('submit',function(){var rawEl=document.getElementById('rawTextInput');if(rawEl&&!rawEl.value){var memo=document.getElementById('memoInput')?.value||'';var amt=document.getElementById('amountInput')?.value||'';var pay=document.getElementById('payInput')?.value||'';var cat=document.getElementById('catInput')?.value||'';rawEl.value=[memo,amt,pay,cat].filter(Boolean).join(' ');}});window.copyMemeText=function(btn){var text=btn.getAttribute('data-share')||'';if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){btn.textContent='복사됨';});}else{btn.textContent=text;}};})();</script>${focusTab === "transactions" ? "" : `<script src="${HOME_V2_JS_ASSET_PATH}" defer></script>`}</body></html>`.replace(/(<(?:input|meta|link|br|hr)\b[^>]*?)\/>/g,"$1>").replace(/(<option\b[^>]*>)<\/option>/g,"$1");
 }
 
-async function fetchMonthAmountRows(env, month, householdId, { withDate = false } = {}) {
+async function fetchMonthAmountRows(env, month, householdId, { withDate = false, withSource = false } = {}) {
   if (!householdId) return [];
   const params = new URLSearchParams();
   params.set("select", "type,amount");
   // V22.9.37 감사 D12: 지난달 같은 기간 비교에만 날짜 칸을 더한다. 월별 추이는 예전처럼 금액만 읽는다.
   if (withDate) params.set("select", "type,amount,transaction_date");
+  // V22.9.150 홈 개편: 지난달 기록의 출처·저장 시각·분류 — 달을 넘긴 이번 주의 기록 띠·기록 이어 가기·1일의 ‘방금 카톡’ 한마디(V150 Codex 8·11).
+  // 같은 조회에 칸만 더한다(요청 수 그대로). 지난달 합계(prevStats)는 금액·종류·날짜만 쓰므로 그대로다.
+  if (withDate && withSource) params.set("select", "type,amount,transaction_date,source,created_at,category");
   params.set("transaction_date", `gte.${month}-01`);
   params.append("transaction_date", `lt.${nextMonthStart(month)}`);
   params.set("household_id", `eq.${householdId}`);
@@ -954,7 +982,7 @@ async function handleMobileV8Page(request, env, url) {
     selectedHousehold ? fetchHouseholdMembers(env, selectedHousehold.id, { aliasesPromise: homeSettingsPromise.then((settings) => settings.aliases) }) : [],
     selectedHousehold ? fetchAdminRows(env, { month, householdId, type: "all" }) : [],
     // V22.9.37 감사 D12: 지난달 비교는 같은 기간(1일~오늘)끼리 하므로 날짜 칸을 함께 읽는다.
-    selectedHousehold ? fetchMonthAmountRows(env, addMonthsYm(month, -1), householdId, { withDate: true }) : [],
+    selectedHousehold ? fetchMonthAmountRows(env, addMonthsYm(month, -1), householdId, { withDate: true, withSource: true }) : [],
     // P3-⑧ 월별 트렌드: 금액만, 최근 6개월까지. 거래내역 탭에서는 쓰지 않으므로 건너뛴다.
     trendMonthly
       ? Promise.all(Array.from({ length: 6 }, (_, i) => {
@@ -1024,9 +1052,9 @@ async function handleMobileV8Page(request, env, url) {
   // 기본값이 빈 문자열이라 "소비 흐름" 카드는 늘 "고르면 열립니다" 만 띄우고 있었다.
   // 홈에서 가장 크게 자리를 차지하는 카드가 아무것도 안 보여 주는 상태가 기본이었다.
   // 인라인 style 을 걷어내 일별 격자가 싸졌으므로(27KB → 3KB) 이제 기본으로 켠다.
-  // V22.9.150 홈 개편: ‘소비 흐름’ 은 주별·월별 둘이다. 날마다의 흐름은 머리 카드의 흐름 그래프가, 날짜별 금액은 달력이 맡는다(옛 ‘일별’ 31칸).
-  // 기간(trend)을 고르지 않은 홈은 접힘 칸에 그래프를 싣지 않는다(두 탭이 링크이고 안내 한 줄) — 홈 HTML 35 KiB 예산. 옛 주소의 trend=daily 는 고르지 않은 홈.
-  const trendView = ["weekly", "monthly"].includes(String(url.searchParams.get("trend") || "")) ? String(url.searchParams.get("trend")) : "";
+  // V22.9.150 홈 개편: 기간(trend)을 고르지 않은 홈은 접힌 ‘소비 흐름’ 칸에 그래프를 싣지 않는다(세 탭이 링크이고 안내 한 줄) — 홈 HTML 35 KiB 예산.
+  // 날마다 쌓인 흐름은 머리 카드 그래프가 늘 보인다. 일·주·월을 고르거나 옛 주소(trend=daily 등)로 열면 칸이 열린 채 예전 그래프를 그린다(V150 Codex 22).
+  const trendView = ["daily", "weekly", "monthly"].includes(String(url.searchParams.get("trend") || "")) ? String(url.searchParams.get("trend")) : "";
   const balert = String(url.searchParams.get("balert") || "").slice(0, 120);
   // V22.9.87 T-16: 방금 저장한 기록(msg=added·saved_rid)의 실행 취소 표가 이 로그인 사용자·이 가계부·같은 기록 번호이고 60초 안이면
   // 알림에 ‘실행 취소’ 단추(POST /my/undo), 아니면(관리자 세션·시간 지남·표 없음) ‘수정·삭제 화면 열기’ 링크다. 돌아갈 곳은 지금 화면에서

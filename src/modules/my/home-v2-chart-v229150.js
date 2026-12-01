@@ -65,7 +65,8 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const pts = (list) => homeV2TrimPointsV229150(list).map(([px, py]) => `${px},${f(py)}`).join(" ");
   const line = `M${pts([[0, y(0)], ...series.map((value, i) => [x(i + 1), y(value)])]).replace(/ /g, "L").replace(/,/g, " ")}`;
   const lastX = x(series.length);
-  const area = `${line}L${lastX} 100L0 100Z`;
+  // 면은 0원 기준선(y(0))에서 닫는다 — 바닥에서 닫으면 옛 음수 지출로 0원 아래가 있는 달에 지출 없던 기간까지 칠했다(V150 Codex 15).
+  const area = `${line}L${lastX} ${f(y(0))}Z`;
   const prevPts = prev.length ? pts([[0, y(0)], ...prev.map((value, i) => [x(i + 1), y(value)])]) : "";
   // 이대로면: 오늘 점에서 시작해(반영 대기 고정지출이 있으면 그 값으로 바로 올라간다) 말일까지.
   const projPts = path.length ? pts([[lastX, y(pace.todayValue)], ...path.map(([day, value]) => [x(day), y(value)])]) : "";
@@ -86,8 +87,11 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   // 읽기 프로그램용 한 문장(그래프 전체 = 그림 하나 — 안의 글·점은 그림의 일부라 따로 읽히지 않는다). 스크립트가 짚기를 붙이면 이 문장은 슬라이더의 처음 값 글이 된다.
   const sayParts = [`${monthLabel} 1일부터 ${pace.isCurrent ? "오늘" : `${days}일`}까지 ${total && pace.basis === "category" ? "예산을 정한 분류에 " : ""}쓴 돈 ${numberWithCommas(pace.todayValue)}원`];
   if (total) sayParts.push(`예산 ${numberWithCommas(total)}원을 고르게 쓰면 ${pace.isCurrent ? "오늘까지" : "말일까지"} ${numberWithCommas(pace.isCurrent ? evenToday : total)}원`);
-  if (prev.length && pace.isCurrent) sayParts.push(`${prevLabel || "지난달"} 같은 날까지 ${numberWithCommas(prev[Math.min(prev.length, todayDay) - 1] || 0)}원`);
-  if (path.length) sayParts.push(`이대로면 말일까지 ${approxWon(path[path.length - 1][1])}${runOutAhead ? `, ${pace.runOutDay}일쯤 예산을 다 써요` : ""}`);
+  // 지난달이 이번 달보다 짧으면(3월 31일의 2월) 지난달 선은 말일에서 끝난다 — ‘같은 날’ 이 아니라 ‘말일까지’ 다(V150 Codex 16).
+  if (prev.length && pace.isCurrent) sayParts.push(`${prevLabel || "지난달"} ${todayDay > prev.length ? "말일" : "같은 날"}까지 ${numberWithCommas(prev[Math.min(prev.length, todayDay) - 1] || 0)}원`);
+  // 말일 예상이 0원 아래(옛 음수 지출만 남은 달)면 부호를 지우지 않고 ‘돌아온 돈’ 으로 말한다(V150 Codex 5).
+  const projEnd = path.length ? Number(path[path.length - 1][1]) : 0;
+  if (path.length) sayParts.push(`이대로면 말일까지 ${projEnd < 0 ? `돌아온 돈 ${approxWon(-projEnd)}` : approxWon(projEnd)}${runOutAhead ? `, ${pace.runOutDay}일쯤 예산을 다 써요` : ""}`);
   const say = `${sayParts.join(", ")}.`;
   const legend = [
     `<span class="hv2KeyNow">${escapeHtml(monthLabel || "이번 달")}</span>`,
