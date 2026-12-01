@@ -1,5 +1,13 @@
-import { app, BASE, counter, fixture, intercept, failure, putSetting } from "./lib-audit-v22934.mjs";
-import { AB_KAKAO_REPEAT_GUARD, AB_KAKAO_INFLIGHT } from "../src/modules/runtime/ops-telemetry.js";
+// V22.9.149: 이 검사의 벽시계를 ‘오늘(KST) 12:00’ 으로 옮긴다(날짜는 오늘 그대로, 시각만 정오 — 흐름은 실제와 같이 간다). 장면 여럿이 Date.now 를 실제
+// 시각에서 9초·120초·121초 뒤로 옮겨 같은 문장을 다시 보내는데, 저장 쪽 120초 중복 판정은 같은 날 기록끼리만 견주므로 KST 자정 2분 안쪽(23:57:59~23:59:59)
+// 에서 돌면 두 번째 문장이 다음 날 기록이 되어 ‘ordinary guard at 119999’·‘duplicate cleanup failure does not strand later ordinary record’ 등이 떨어졌다
+// (2026-12-03·12-31 의 그 시각으로 옮겨 재현 — 매일 2분씩 CI 가 떨어질 수 있던 자리). 번들·픽스처를 불러오기 전에 바꾼다(validate-prelaunch-cron-v229122 와 같은 꼴).
+const RealDate=globalThis.Date;
+const NOON_SHIFT=Math.floor((RealDate.now()+9*3600e3)/86400e3)*86400e3+3*3600e3-RealDate.now();
+class NoonDate extends RealDate{constructor(...a){if(a.length===0)super(RealDate.now()+NOON_SHIFT);else super(...a);}static now(){return RealDate.now()+NOON_SHIFT;}}
+globalThis.Date=NoonDate;
+const { app, BASE, counter, fixture, intercept, failure, putSetting } = await import("./lib-audit-v22934.mjs");
+const { AB_KAKAO_REPEAT_GUARD, AB_KAKAO_INFLIGHT } = await import("../src/modules/runtime/ops-telemetry.js");
 const {ok,eq,deepEq,done}=counter("BOT confirmation state V22.9.54");
 globalThis.fetch=async()=>{throw new Error("External fetch forbidden");};
 // V22.9.72: 단톡방 지연 답은 확인 버튼이 붙은 textCard 로 나가므로 description 도 읽는다.
@@ -304,4 +312,5 @@ for(const failureMode of ["unavailable","duplicate"]) await setup(async fx=>{
   try {await say(fx,"경로조회실패 7565원 현금");eq(fx.db.transactions.length,0,"routing snapshot "+failureMode+" is never an empty success");}
   finally {undo();}
 });
+globalThis.Date=RealDate;
 done();

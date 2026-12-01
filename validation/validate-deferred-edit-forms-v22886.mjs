@@ -8,8 +8,19 @@
 // 늦으면 도달할 수 없게 되기 쉽고, 새로 생긴 GET 경로는 남의 기록을 보여 줄 수 있다.
 // 크기 · 도달 가능성 · 권한 셋을 함께 본다.
 
-import app from "../src/index.js";
-import { createV2265QaFixture } from "./qa-fixture.mjs";
+// V22.9.149: 시계를 2026-12-02 12:00 KST 로 고정한다(validate-budget-dark-contrast-v22874 와 같은 날·같은 가짜 시계 — 번들·픽스처를 불러오기 전에).
+// 아래 홈 크기는 보는 달을 실제 UTC 날짜로 정해서, 매달 1일 KST 00~09시(UTC 는 아직 지난달)에는 지난달 홈(오늘 예산·최근 7일 띠·도전 카드가 없어
+// 1.2 KB 작다)을 쟀고 다른 날에도 날짜에 따라 달랐다. 이 부하에서는 31일짜리 달의 초순이 가장 크게 재진다.
+const FIXED_KST_DAY = "2026-12-02";
+const RealDate = globalThis.Date;
+const FIXED_NOW = RealDate.parse(`${FIXED_KST_DAY}T12:00:00+09:00`);
+class FixedDate extends RealDate {
+  constructor(...args) { if (args.length === 0) super(FIXED_NOW); else super(...args); }
+  static now() { return FIXED_NOW; }
+}
+globalThis.Date = FixedDate;
+const { default: app } = await import("../src/index.js");
+const { createV2265QaFixture } = await import("./qa-fixture.mjs");
 
 let checks = 0;
 function ok(value, label) {
@@ -24,7 +35,9 @@ function eq(actual, expected, label) {
 const fixture = await createV2265QaFixture();
 try {
   const householdId = "house-home";
-  const month = new Date().toISOString().slice(0, 7);
+  const month = FIXED_KST_DAY.slice(0, 7);
+  // V22.9.149: 그달 예산도 둔다 — 픽스처 예산 여섯 행은 2026-07 것이라, 그대로면 이번 달 홈의 하루 예산 칸이 빈 모양(약 0.6 KB 작다)으로 재진다(Codex 재검토).
+  for (const row of fixture.db.accountbook_budgets.filter((item) => item.household_id === householdId && item.month === "2026-07")) fixture.db.accountbook_budgets.push({ ...row, id: `${row.id}-current`, month });
   const get = async (path, cookie = fixture.cookie) => {
     const headers = { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" };
     if (cookie) headers.cookie = cookie;
@@ -44,6 +57,10 @@ try {
   // 1. PR2 통과 조건: 실사용 홈 초기 HTML 34 KiB 이하.
   const home = await get(`/app?month=${month}&household_id=${householdId}`);
   eq(home.response.status, 200, "실사용 부하에서 홈이 렌더된다");
+  // V22.9.149: 잰 화면이 이번 달 홈인지 먼저 본다 — 다른 달을 보면 이번 달에만 나오는 것(오늘 예산·최근 7일 띠·도전 카드)이 빠져 작게 재진다.
+  eq(home.text.includes('class="appMonthAway"'), false, "잰 홈이 이번 달이다(다른 달 보기 띠 없음)");
+  ok(home.text.includes('<ol class="homeWeek"'), "잰 홈에 이번 달에만 나오는 최근 7일 띠가 있다");
+  ok(home.text.includes('class="homeDailyPlan homePace"'), "잰 홈에 이번 달 예산의 하루 예산 칸이 있다(빈 모양이 아님)");
   const homeBytes = Buffer.byteLength(home.text);
 // V22.8.97: 34 KiB 를 24 B 넘겼다. 지시서 1장이 이 상황을 정해 뒀다 —
 // "예산을 지키느라 UX를 깎지 말고 **재측정해 상향하되 근거를 남깁니다**."
@@ -132,6 +149,7 @@ const HOME_HTML_BUDGET = 41 * 1024 + 1024;
   }
 } finally {
   fixture.restore();
+  globalThis.Date = RealDate;
 }
 
 console.log(`PASS: V22.8.86 deferred edit forms (${checks} checks)`);

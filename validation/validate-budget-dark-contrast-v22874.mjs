@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import app from "../src/index.js";
-import { createV2265QaFixture } from "./qa-fixture.mjs";
+
+// V22.9.149: 시계를 2026-12-02 12:00 KST 로 고정한다(validate-prelaunch-cron-v229122 와 같은 가짜 시계 — 번들·픽스처를 불러오기 전에). 아래 ‘이번 달 홈’
+// 크기는 보는 달을 실제 UTC 날짜로 정해서, 매달 1일 KST 00~09시(UTC 는 아직 지난달)에는 지난달 홈(오늘 예산·최근 7일 띠·도전 카드가 없어 1.2 KB 작다)을
+// 쟀고 다른 날에도 날짜에 따라 0.7 KB 남짓 달랐다. 이 부하에서는 31일짜리 달의 초순이 가장 크게 재지므로 그날로 둔다(중순보다 0.5 KB 남짓 크다).
+const FIXED_KST_DAY = "2026-12-02";
+const RealDate = globalThis.Date;
+const FIXED_NOW = RealDate.parse(`${FIXED_KST_DAY}T12:00:00+09:00`);
+class FixedDate extends RealDate {
+  constructor(...args) { if (args.length === 0) super(FIXED_NOW); else super(...args); }
+  static now() { return FIXED_NOW; }
+}
+globalThis.Date = FixedDate;
+const { default: app } = await import("../src/index.js");
+const { createV2265QaFixture } = await import("./qa-fixture.mjs");
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -45,7 +57,9 @@ try {
   eq((await app.fetch(new Request(`${ORIGIN}/assets/accountbook-shell-v22873.css`), fixture.env, {})).status, 404, "the previous shell address is retired");
 
   // 이번 달을 보는 화면이 실제로 예산 안에 있는지 직접 잰다.
-  const month = new Date().toISOString().slice(0, 7);
+  const month = FIXED_KST_DAY.slice(0, 7);
+  // V22.9.149: 그달 예산도 둔다 — 픽스처 예산 여섯 행은 2026-07 것이라, 그대로면 이번 달 홈의 하루 예산 칸이 빈 모양(약 0.6 KB 작다)으로 재진다(Codex 재검토).
+  for (const row of fixture.db.accountbook_budgets.filter((item) => item.household_id === "house-home" && item.month === "2026-07")) fixture.db.accountbook_budgets.push({ ...row, id: `${row.id}-current`, month });
   const categories = ["식비", "카페/간식", "교통/차량", "장보기", "주거/관리", "쇼핑", "의료/건강", "구독"];
   const payments = ["국민카드", "현대카드", "카카오페이", "현금", "계좌이체"];
   for (let index = 0; index < 200; index += 1) {
@@ -54,12 +68,18 @@ try {
   }
   const home = await app.fetch(new Request(`${ORIGIN}/app?month=${month}&household_id=house-home`, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" } }), fixture.env, {});
   eq(home.status, 200, "the current-month home renders under realistic load");
-  const bytes = Buffer.byteLength(await home.text());
+  const homeHtml = await home.text();
+  // V22.9.149: 잰 화면이 이번 달 홈인지 먼저 본다 — 다른 달을 보면 이번 달에만 나오는 것(오늘 예산·최근 7일 띠·도전 카드)이 빠져 작게 재진다.
+  eq(homeHtml.includes('class="appMonthAway"'), false, "the measured home is the current month (no other-month band)");
+  ok(homeHtml.includes('<ol class="homeWeek"'), "the measured home carries the current-month 7-day strip");
+  ok(homeHtml.includes('class="homeDailyPlan homePace"'), "the measured home shows this month's daily budget plan (not the empty one)");
+  const bytes = Buffer.byteLength(homeHtml);
   ok(bytes <= 44 * 1024, `the current-month home stays inside the 44 KiB budget (${bytes} bytes)`);
   // 예산이 의미를 가지려면 여유가 카드 한 장보다 커야 한다. 피드 카드는 약 1.7KB 다.
   ok(44 * 1024 - bytes >= 1700, `the budget keeps at least one feed card of headroom (${44 * 1024 - bytes} bytes free)`);
 } finally {
   fixture.restore();
+  globalThis.Date = RealDate;
 }
 
 console.log(`PASS: V22.8.74 budget review and dark contrast (${checks} checks)`);
