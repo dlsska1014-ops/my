@@ -16,6 +16,8 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 //  ③ 곧 나갈 정기 지출: ‘앞으로 나갈 돈’(homeUpcomingOut — 요약 카드의 같은 이름 칸과 같은 합계·같은 항목)을 날짜순으로 셋까지.
 // Codex 처음 검토(2026-12-01, review-1.md)의 지적을 고친 판이다: 금액 가리기, 앞날 기록, 옛 음수 지출, 달이 바뀌는 주의 합계 범위,
 // 분류 합과 그 달 지출이 다른 달의 문장, 환불 반영 표시, 환불 조회 실패, 이름 대체 순서, 방 전용 보기의 흐린 카드, 어두운 테마 막대.
+// 재검토(review-2.md)의 지적도 고쳤다: 100% 를 조금 넘는 몫, 원문 이름의 금액, 오늘 뒤 환불, 움직임 줄이기·전환 시간, 320 폭 칸 금액의
+// 단위, ‘지난달’·‘아직’ 글자 대비. 인사이트 링크는 같은 몫(%)이 있는 소비 분석 종합 리포트로 간다.
 
 // 그 달 이름: 이번 달이면 ‘이번 달’, 올해의 다른 달이면 ‘7월’, 다른 해면 ‘2025년 12월’.
 function homeInsightMonthNameV229150(month = "", isCurrentMonth = false) {
@@ -50,12 +52,16 @@ function homeInsightClipV229150(text = "", max = 16) {
 }
 
 // 거래 이름: 최근 내역(home-sections.js renderMobileFeed)과 같은 대체 순서(메모 → 원문)다. 정기 기록의 기계 원문(‘recurring:…’)은
-// 이름으로 쓰지 않고 분류로 물러선다.
+// 이름으로 쓰지 않고 분류로 물러선다. 원문에는 보통 금액이 들어 있고(‘점심 72000’) 금액 가리기는 단위 없는 숫자를 잡지 못하므로,
+// 원문은 숫자가 든 낱말을 빼고 쓴다(‘점심’) — 남는 글이 없으면 분류(Codex 재검토 P1).
 function homeInsightRowNameV229150(row = {}, fallback = "") {
   const memo = String(row?.memo || "").trim();
   if (memo) return memo;
   const raw = String(row?.raw_text || "").trim();
-  if (raw && !raw.startsWith("recurring:")) return raw;
+  if (raw && !raw.startsWith("recurring:")) {
+    const words = raw.split(/\s+/).filter((word) => word && !/[0-9０-９]/.test(word)).join(" ");
+    if (words) return words;
+  }
   return fallback;
 }
 
@@ -89,8 +95,10 @@ function homeWeekAmountHtmlV229150(amount = 0) {
 // ‘100%’ 를 말하지 않는다). 백분율은 홈 ‘카테고리’ 막대(mobile-home.js topCatTotal·pct)와 같은 분모·같은 반올림이다: 환불 차감을 반영한
 // 달은 분류 합, 아니면 그 달 지출 합계. 다만 그 분모가 요약 카드의 ‘지출’(stats.totals.expense)과 다르거나(다른 분류·다른 달 거래의
 // 환불이 그 달 지출만 줄인 달) 100% 를 넘으면(다른 분류의 옛 음수 지출) ‘지출의 몇 %’ 라고 말할 수 없으므로 백분율 없이 가장 큰 분류만 말한다.
-// 그 달에 오늘보다 뒤 날짜로 미리 적은 지출이 있으면 ‘썼어요’ 대신 ‘몫이에요’ 로 말한다(아직 쓰지 않은 돈이 분모에 있다).
-function homeInsightV229150({ month = "", rows = [], stats = null, isCurrentMonth = false, refundFailed = false } = {}) {
+// 그 달에 오늘보다 뒤 날짜의 기록이 그 달 지출 통계에 들어 있으면 ‘썼어요’ 대신 ‘몫이에요’ 로 말한다(아직 일어나지 않은 돈이 분모나
+// 분류 금액에 있다): 미리 적은 지출, 옛 음수 지출(돌아온 돈), 환불 날짜가 오늘 뒤인 연결 환불 차감(refundDeductions — 홈이 그 달 통계에
+// 넣은 항목, 환불 날짜 = transaction_date)(Codex 재검토 P2).
+function homeInsightV229150({ month = "", rows = [], stats = null, isCurrentMonth = false, refundFailed = false, refundDeductions = [] } = {}) {
   const expenseRows = safeArray(rows).filter((row) => row && row.type !== "income" && Number(row.amount || 0) > 0);
   if (expenseRows.length < 3) return null;
   const cats = safeArray(stats?.categories).filter((c) => c && Number(c.expense || 0) > 0);
@@ -101,10 +109,12 @@ function homeInsightV229150({ month = "", rows = [], stats = null, isCurrentMont
   const top = cats[0];
   const topExpense = Number(top.expense || 0);
   const category = String(top.category || "기타지출");
-  const pctRaw = barTotal > 0 ? Math.round((topExpense / barTotal) * 100) : NaN;
-  const pct = Number.isFinite(pctRaw) && pctRaw >= 0 && pctRaw <= 100 && barTotal === netExpense ? pctRaw : null;
+  // 반올림 전에 본다: 1등 분류가 분모보다 크면(다른 분류의 옛 음수 지출로 그 달 지출이 줄어든 달) 100.01% 가 ‘100%’ 로 반올림되어
+  // 통과하지 않게(Codex 재검토 P1).
+  const pct = barTotal > 0 && topExpense <= barTotal && barTotal === netExpense ? Math.round((topExpense / barTotal) * 100) : null;
   const todayKey = formatDate(nowKstDate());
-  const hasFuture = expenseRows.some((row) => String(row.transaction_date || "") > todayKey);
+  const hasFuture = safeArray(rows).some((row) => row && row.type !== "income" && Number(row.amount || 0) !== 0 && String(row.transaction_date || "") > todayKey)
+    || safeArray(refundDeductions).some((entry) => String(entry?.transaction_date || "") > todayKey);
   const monthName = homeInsightMonthNameV229150(month, isCurrentMonth);
   const topRows = expenseRows.filter((row) => String(row.category || "기타지출") === category);
   // 그 분류에서 가장 큰 한 건: 금액이 같으면 늦은 날짜, 같은 날이면 늦게 적은 것.
@@ -133,12 +143,14 @@ function homeInsightV229150({ month = "", rows = [], stats = null, isCurrentMont
   return { kicker: `${monthName} 인사이트`, monthName, category, pct, future: hasFuture, detail };
 }
 
-function renderHomeInsightV229150({ month = "", householdId = "", rows = [], stats = null, isCurrentMonth = false, refundFailed = false } = {}) {
-  const insight = homeInsightV229150({ month, rows, stats, isCurrentMonth, refundFailed });
+function renderHomeInsightV229150({ month = "", householdId = "", rows = [], stats = null, isCurrentMonth = false, refundFailed = false, refundDeductions = [] } = {}) {
+  const insight = homeInsightV229150({ month, rows, stats, isCurrentMonth, refundFailed, refundDeductions });
   if (!insight) return "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   // 소비 분석(/my/analysis)은 방 전용 보기 세션도 여는 주소다(auth/kakao-room-open.js ROOM_VIEW_PATHS_V229130).
-  const href = `/my/analysis?month=${encodeURIComponent(month)}${hh}`;
+  // 종합 리포트 보기(view=report)로 보낸다 — 같은 몫(%)이 ‘이번 달 지출 구성’ 에 있고, 기본 보기에서 분류 옆 %는 예산 사용률이다.
+  // 홈 ‘카테고리 비율’ 의 ‘월간 리포트 →’(home-sections.js reportHref)와 같은 주소.
+  const href = `/my/analysis?view=report&month=${encodeURIComponent(month)}${hh}`;
   const m = escapeHtml(insight.monthName);
   const c = escapeHtml(insight.category);
   // 조사가 바뀌지 않는 꼴만 쓴다(‘…에 썼어요’·‘… 몫이에요’) — 사용자가 지은 분류 이름의 받침을 따지지 않는다.
@@ -247,8 +259,11 @@ function renderHomeUpcomingListV229150({ upcoming = null, month = "", today = ""
 // 시안 단계의 화면 CSS(적용하면 1년 캐시 자산으로 옮긴다). 색은 셸 공용 토큰만 써서 어두운 테마·컬러톤을 따라가고, 움직임은 셸의 움직임
 // 눈금(--ab12-dur·--ab12-dur-fast·--ab12-ease)만 쓴다. 글자·선은 accent, 채운 막대는 밝은 테마 action·어두운 테마 accent(어두운 바탕의
 // 선 색과 구별되게), 형광펜은 카드마다 숫자 하나(디자인 시스템 2판 규칙 — V22.9.149 정기 화면과 같다). 마우스 반응은 마우스가 있는 기기에서
-// 누를 수 있는 카드에만(방 전용 보기가 흐리게 만든 카드 — aria-disabled — 는 빼고), 움직임 줄이기 설정이면 끈다. 아이콘 묶음(assets/icon-paths.js)이
-// 이 모듈보다 뒤에 이어 붙으므로 함수로 두어 그릴 때 읽는다.
+// 누를 수 있는 카드에만(방 전용 보기가 흐리게 만든 카드 — aria-disabled — 는 빼고). 전환과 누름 축소는 ‘움직임 줄이기 설정 없음’
+// (prefers-reduced-motion:no-preference) 안에만 둔다 — 줄이기 규칙을 따로 두면 :not() 이 더한 명시도에 져서 축소가 남았다. 전환 규칙은
+// 셸 공용 링크 전환(body.abV22812Shell :is(a,…) — 같은 명시도, 뒤에 실림)에 덮이지 않게 같은 live 선택자를 쓴다(Codex 재검토 P2·P3).
+// 칸 금액은 자르지 않는다(가장 긴 ‘+9999만’ 이 320 폭 칸보다 3px 남짓 넓다 — 잘리면 ‘만’ 이 빠져 9,999원으로 읽힌다. 가운데 맞춤이라
+// 칸 사이 틈으로 양쪽 1.5px 씩 나간다). 아이콘 묶음(assets/icon-paths.js)이 이 모듈보다 뒤에 이어 붙으므로 함수로 두어 그릴 때 읽는다.
 function homeInsightCssV229150() {
   const cards = ":is(.homeInsight,.homeReserveCard,.abEntryBar)";
   const live = `body.abV22812Shell ${cards}:not([aria-disabled="true"])`;
@@ -276,8 +291,8 @@ function homeInsightCssV229150() {
 .homeTwDays i{position:relative;display:block;width:8px;height:26px;overflow:hidden;border-radius:999px;background:var(--ab12-line,#e9ebee)}
 .homeTwDays i::after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--v,0%);border-radius:999px;background:var(--ab12-action,#2563eb)}
 html[data-ab-resolved-theme="dark"] .homeTwDays i::after{background:var(--ab12-accent,#93c5fd)}
-.homeTwDays span span{max-width:100%;margin-top:auto;overflow:hidden;font-size:11px;font-weight:600;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums;white-space:nowrap;text-overflow:clip}
-.homeTwDays :is(.isFuture,.isOut) span{font-weight:500;opacity:.8}
+.homeTwDays span span{margin-top:auto;font-size:11px;font-weight:600;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums;white-space:nowrap}
+.homeTwDays :is(.isFuture,.isOut) span{font-weight:500}
 @media (max-width:359px){.homeTwDays{gap:4px}.homeTwDays span span{font-size:10px;letter-spacing:-.03em}}
 .homeReserveCard.homeUpcomingCard{position:relative;display:block}
 .homeUpcomingCard .homeReserveGo{position:absolute;top:14px;right:14px}
@@ -291,12 +306,11 @@ html[data-ab-resolved-theme="dark"] .homeTwDays i::after{background:var(--ab12-a
 .homeReserveCard .homeUpList small{grid-column:1/-1;font-size:12px;color:var(--ab12-muted,#5f6b7a)}
 .homeInsight:focus-visible,.homeReserveCard:focus-visible,.abEntryBar:focus-visible,.homeTw a:focus-visible,.homeSummaryGo:focus-visible{outline:3px solid var(--ab12-accent,#1d4ed8);outline-offset:3px}
 @media (hover:hover) and (pointer:fine){
-body.abV22812Shell ${cards}{transition:border-color var(--ab12-dur) var(--ab12-ease),box-shadow var(--ab12-dur) var(--ab12-ease),transform var(--ab12-dur-fast) var(--ab12-ease)}
 ${live}:hover{border-color:var(--ab12-brand,#3182f6);box-shadow:0 0 0 1px var(--ab12-brand,#3182f6),0 0 18px color-mix(in srgb,var(--ab12-brand,#3182f6) 28%,transparent)}
 html[data-ab-resolved-theme="dark"] ${live}:hover{box-shadow:0 0 0 1px var(--ab12-brand,#4e96fa),0 0 24px color-mix(in srgb,var(--ab12-brand,#4e96fa) 45%,transparent)}
 }
-${live}:active{transform:scale(.985)}
-@media (prefers-reduced-motion:reduce){body.abV22812Shell ${cards}{transition:none}body.abV22812Shell ${cards}:active{transform:none}}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){${live}{transition:border-color var(--ab12-dur) var(--ab12-ease),box-shadow var(--ab12-dur) var(--ab12-ease),transform var(--ab12-dur-fast) var(--ab12-ease)}}
+@media (prefers-reduced-motion:no-preference){${live}:active{transform:scale(.985)}}
 `;
 }
 // @build:exports-start
