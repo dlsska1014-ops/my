@@ -261,12 +261,17 @@ const ENDED_MONTH_TOKENS = {
   lacks(pages.budgets, "이번 달 전체 지출 예산", "N-13 예산 화면 계획 안내");
   // V22.9.137 U-13: 기본 홈(홈 구성을 저장하지 않음)의 요약 카드 머리도 보는 달의 이름이다. ‘어디에 썼나’ 카드는 네 장을 켠 홈에서 본다.
   ok(pages.home.includes("10월 요약") && !pages.home.includes("이번 달 요약"), "N-13 기본 홈의 요약 카드 머리는 ‘10월 요약’");
-  const withCards = (await render({ ...scene, homeReports: true }, { home: "/app?Q" })).pages.home;
+  const withCardsRendered = await render({ ...scene, homeReports: true }, { home: "/app?Q" });
+  const withCards = withCardsRendered.pages.home;
+  // V22.9.150(적용분 재검토): 태그를 뗀 글의 순서만 보면 ‘주거/관리’ 바로 뒤에서 행이 끊겨 78%·650,000원이 다음 행에 있어도 통과했다. 카드의 첫 <li> 하나를 잘라 그 안에서 본다.
+  const catsCardHtml = (/<section class="hv2Card hv2Cats"[\s\S]*?<\/section>/.exec(withCardsRendered.html.home) || [""])[0];
+  const catsFirstRow = (/<li\b[^>]*>[\s\S]*?<\/li>/.exec(catsCardHtml) || [""])[0];
+  const catsFirstRowText = catsFirstRow.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
   // V22.9.150 홈 개편: ‘어디에 썼나’ 는 새 홈 카드가 보인다(리포트 카드를 켠 홈에도 같은 카드를 두 번 싣지 않는다 — 옛 ‘가장 많이 쓴 곳이고 …’ 문장은 없다).
   // N-13 의 뜻은 그대로다: 카드 머리는 보는 달의 이름이고, 몫(78%)은 그 달 지출 대비다.
   // V22.9.150: 몫을 분류 이름·금액과 같은 행에서 대조한다 — 예전에는 홈 어디에든 ‘78%’ 줄이 있으면 통과했다(적용분 Codex). 그 카드의 머리(‘10월 어디에 썼나’ · ‘소비 분석’ 링크) 바로 아래 첫 행이
   // 주거/관리 · 78% · 650,000원 으로 이어진다(10월 지출 835,000원 가운데 650,000원).
-  ok(seqAt(withCards, ["10월 어디에 썼나", "소비 분석", "주거/관리", "78%", "650,000원"]) >= 0 && !withCards.some((s) => s.includes("이번 달 어디에 썼나")) && !withCards.some((s) => s.startsWith("가장 많이 쓴 곳이고")), "N-13 홈 ‘어디에 썼나’ 카드의 머리는 ‘10월 어디에 썼나’ 이고 그 카드 첫 행의 몫은 그 달 지출 대비다 — 주거/관리 · 78% · 650,000원(리포트 카드를 켠 홈)");
+  ok(seqAt(withCards, ["10월 어디에 썼나", "소비 분석", "주거/관리", "78%", "650,000원"]) >= 0 && catsFirstRow.length > 0 && !/<li\b/.test(catsFirstRow.slice(3)) && ["주거/관리", "78%", "650,000원"].every((part) => catsFirstRowText.includes(part)) && !withCards.some((s) => s.includes("이번 달 어디에 썼나")) && !withCards.some((s) => s.startsWith("가장 많이 쓴 곳이고")), "N-13 홈 ‘어디에 썼나’ 카드의 머리는 ‘10월 어디에 썼나’ 이고 그 카드 첫 행의 몫은 그 달 지출 대비다 — 주거/관리 · 78% · 650,000원(리포트 카드를 켠 홈)");
   ok(withCards.includes("10월 요약"), "N-13 리포트 카드를 켠 홈에도 위에 ‘10월 요약’ 카드가 있다");
 }
 

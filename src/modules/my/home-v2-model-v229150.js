@@ -164,6 +164,8 @@ function homeV2WeekModelV229150({ month = "", todayStr = "", rows = [], prevRows
     const dayRows = (inMonth ? thisRows : inPrev ? prevList : []).filter((row) => String(row.transaction_date || "") === key);
     const amount = future || !known ? 0 : homeV2DayAmountV229150(key, dayRows);
     const recorded = known && !future && dayRows.some((row) => !isRecurringSourceRow(row));
+    // 지출 기록이 있는 날(합이 0원이어도 — 쓴 돈과 돌아온 돈이 같은 날을 ‘아직 지출 없음’·‘지출 없음’ 이라 하지 않는다, 적용분 재검토).
+    const spent = known && !future && dayRows.some((row) => row.type !== "income");
     // 오늘은 아직 끝나지 않은 날이라 무지출로 세지 않는다(칸에는 ‘아직’). 리포트의 noSpendDaysFrom 은 기준일(오늘)까지 세는 다른 자리다.
     const noSpend = !future && key !== todayStr && (inMonth ? observed && key >= startKey : inPrev && observedPrev && key >= startKeyPrev)
       && !dayRows.some((row) => row.type === "expense" && Number(row.amount) > 0);
@@ -175,7 +177,7 @@ function homeV2WeekModelV229150({ month = "", todayStr = "", rows = [], prevRows
       : [];
     cells.push({
       key, day: Number(key.slice(8, 10)), weekday: (homeV2WeekdayV229150(key) + 6) % 7, inMonth, inPrev, known, future,
-      today: key === todayStr, amount, recorded, noSpend,
+      today: key === todayStr, amount, recorded, noSpend, spent,
       scheduledAmount: scheduled.reduce((sum, item) => sum + Number(item.amount || 0), 0), scheduledNames: scheduled.map((item) => String(item.name || "")),
     });
   }

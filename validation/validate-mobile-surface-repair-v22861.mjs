@@ -36,8 +36,10 @@ for (const match of ownSource.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)) definedVariab
 // 이제 (1) 그 변수를 정하는 것이 없는지를 꼴마다 본다 — inline style(번들 글 안에서는 style="…" 또는 style=\"…\", 다른 속성 뒤에 와도), CSS 선언, 스크립트의 setProperty —
 // (2) 읽는 곳을 센다: 번들의 모든 var(--ab-today) 가 보존하는 옛 규칙(.homeProgress[style*="--ab-today"]:after — 지금 셸 CSS 와 옛 주소 보관본) 안에 있을 때만 ‘정의 없이 쓰인 변수’ 에서 뺀다.
 // 보존하는 규칙은 선택자가 정확히 그것 하나인 규칙만 센다(앞이 규칙·글의 경계 — ` } { 줄바꿈). 선택자 목록에 다른 선택자를 끼워 넣은 규칙(.새것,….homeProgress[…]:after{…})의 읽기는 세지 않아 떨어진다.
-const GAUGE_READ = /var\(\s*--ab-today\b/g;
-const preservedGaugeRules = source.match(/(?<=[`}{\n]|\\n)body\.abV22812Shell \.homeProgress\[style\*=\\?"--ab-today\\?"\]:after\{[^{}]*\}/g) || [];
+// V22.9.150(적용분 재검토): 이름을 끝까지 대조한다 — \b 는 var(--ab-today-offset,0) 같은 다른 변수도 이 변수의 읽기로 셌다.
+const GAUGE_READ = /var\(\s*--ab-today\s*[,)]/g;
+// 규칙의 앞은 규칙·글의 경계(` } {)와 그 뒤의 빈칸·줄바꿈뿐이어야 한다 — 줄바꿈만으로 경계를 인정하면 ‘.새것,(줄바꿈)보존 선택자{…}’ 가 보존 규칙으로 세어졌다(재검토).
+const preservedGaugeRules = source.match(/(?<=[`}{](?:\s|\\n)*)body\.abV22812Shell \.homeProgress\[style\*=\\?"--ab-today\\?"\]:after\{[^{}]*\}/g) || [];
 const gaugeReads = (source.match(GAUGE_READ) || []).length;
 const preservedGaugeReads = preservedGaugeRules.reduce((sum, rule) => sum + (rule.match(GAUGE_READ) || []).length, 0);
 ok(!/style=\\?["'][^"']*--ab-today\s*:/.test(source) && !definedVariables.has("--ab-today") && !/setProperty\(\s*\\?["'`]--ab-today/.test(source) && source.includes('.homeProgress[style*="--ab-today"]:after'), "no markup, stylesheet or script sets --ab-today any more, and the only rule that reads it requires that inline style");

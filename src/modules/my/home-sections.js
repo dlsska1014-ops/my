@@ -196,6 +196,8 @@ function renderHomeReportCards(options = {}) {
     layout = null, layoutHref = "",
     // V22.9.150: 새 홈 카드가 같은 내용을 그릴 때 이 묶음에서 뺄 카드 이름(where·reserve).
     skip = [],
+    // V22.9.150(적용분 재검토): 환불 차감을 못 읽은 화면·아직 오지 않은 달 — ‘예산 항목’ 카드가 차감 전 금액이나 미리 적은 지출로 ‘넘었습니다’ 라 하지 않게 한다.
+    refundFailed = false, futureMonth = false,
   } = options;
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const analysisHref = `/my/analysis?month=${encodeURIComponent(month)}${hh}`;
@@ -275,8 +277,15 @@ function renderHomeReportCards(options = {}) {
   const over = alerts.filter((b) => Number(b.spent || 0) > Number(b.budget || 0));
   const near = alerts.filter((b) => Number(b.rate || 0) >= 85 && Number(b.spent || 0) <= Number(b.budget || 0));
   const worst = alerts.slice().sort((a, b) => Number(b.rate || 0) - Number(a.rate || 0))[0] || null;
+  // 환불 차감을 못 읽으면 분류별 쓴 돈이 차감 전 금액이라(정상 25% 인 분류가 105%) 사용률·판정을 내지 않는다. 아직 오지 않은 달은 미리 적은 지출만의 값이라
+  // 수치는 보이되 ‘넘었습니다’·‘가까워졌습니다’ 와 경고색은 달지 않는다.
+  const budgetUnsure = refundFailed && alerts.length > 0;
   const budgetRead = !alerts.length
     ? "분류별 예산을 정하면 넘치는 항목을 미리 알려드려요"
+    : budgetUnsure
+      ? "환불 차감을 확인하지 못해 분류별 사용률은 보여 드리지 못해요"
+    : futureMonth
+      ? "아직 오지 않은 달이에요. 미리 적은 지출만 센 값이에요"
     : over.length
       ? `${escapeHtml(over[0].category || "한 항목")} 등 ${over.length}개가 예산을 넘었습니다`
       : near.length
@@ -285,8 +294,8 @@ function renderHomeReportCards(options = {}) {
   // 막대는 100% 에서 멈춘다. "식비 384%" 와 "식비 100%" 가 같은 길이로 보이므로
   // 색이 유일한 구별 수단인데, 상태가 없어 둘 다 강조색이었다. P0 게이지와 같은 규칙.
   const worstRate = Number(worst?.rate || 0);
-  const budgetCardState = !worst ? "" : worstRate > 100 ? " isOver" : worstRate >= 85 ? " isWarn" : "";
-  const budgetCard = `<article class="homeReport${budgetCardState}"><div class="homeReportTop"><span>예산 항목</span><a href="${escapeHtml(budgetsHref)}">예산 설정</a></div><b>${worst ? `${escapeHtml(worst.category || "미분류")} ${worstRate}%` : "미설정"}</b><div class="homeReportBars">${worst ? `<i style="width:${Math.max(2, Math.min(100, worstRate))}%"></i>` : ""}</div><small>${budgetRead}</small></article>`;
+  const budgetCardState = !worst || budgetUnsure || futureMonth ? "" : worstRate > 100 ? " isOver" : worstRate >= 85 ? " isWarn" : "";
+  const budgetCard = `<article class="homeReport${budgetCardState}"><div class="homeReportTop"><span>예산 항목</span><a href="${escapeHtml(budgetsHref)}">예산 설정</a></div><b>${budgetUnsure ? "확인 불가" : worst ? `${escapeHtml(worst.category || "미분류")} ${worstRate}%` : "미설정"}</b><div class="homeReportBars">${worst && !budgetUnsure ? `<i style="width:${Math.max(2, Math.min(100, worstRate))}%"></i>` : ""}</div><small>${budgetRead}</small></article>`;
 
   // 4. 앞으로 나갈 돈 — 이번 달에 아직 기록되지 않은 고정지출·정기지출(homeUpcomingOut).
   // V22.9.76: 수입만 등록한 집에 "등록 없음", 불러오지 않은 달에 "등록 없음"이라고 하지 않는다.

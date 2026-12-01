@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // V22.9.146 (애드센스 마지막 신청 계획 B4 — 실제 화면): 예시 데이터로 찍은 실제 웹 가계부 화면 네 장을 만들어
-// src/modules/assets/real-screens-images-v229146.js 에 base64 로 담는다. 원본 그림은 저장소에 두지 않는다 — 이 파일이 다시 만드는 방법이다
+// src/modules/assets/real-screens-images-<판 번호>.js(지금 v229150 — 아래 ASSET_VERSION)에 base64 로 담는다. 원본 그림은 저장소에 두지 않는다 — 이 파일이 다시 만드는 방법이다
 // (tools/build-og-images.mjs 와 같은 방식). 의존성은 없다(Node 내장 모듈 + 설치된 Chrome).
 //
 //   node tools/build-real-screens.mjs [--chrome <chrome 실행 파일>] [--keep <검토용 사진 폴더>] [--check]
@@ -27,13 +27,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripBuildBlocks } from "./build-worker.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OUT_FILE = join(ROOT, `src/modules/assets/real-screens-images-${"v229150"}.js`);
 const SCENARIO_FILE = join(ROOT, "src/modules/public/real-screens-scenario-v229146.js");
 export const SHOT_WIDTH = 390;
 export const SHOT_HEIGHT = 844;
 export const SHOT_SCALE = 2;
 export const WEBP_QUALITY = 80;
 export const ASSET_VERSION = "v229150";
+// 생성 파일 이름과 그 안의 상수 이름은 주소의 판 번호를 따른다 — 사진을 다시 찍는 판은 ASSET_VERSION 만 올리면 새 파일에 쓴다(앞 판 파일을 덮어쓰지 않는다).
+const OUT_FILE = join(ROOT, `src/modules/assets/real-screens-images-${ASSET_VERSION}.js`);
+const OUT_CONST = `AB_REAL_SCREENS_IMAGES_${ASSET_VERSION.toUpperCase()}`;
 
 const args = process.argv.slice(2);
 const argValue = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : ""; };
@@ -288,11 +290,11 @@ function generatedSource(entries, product, scenarioHash) {
     "// V22.9.150: 홈을 새로 짜 다시 찍은 실제 웹 가계부 화면(WebP — V22.9.146 애드센스 B4 의 사진 네 장). 공개 화면(public/real-screens-v229146.js)이 싣고,",
     "// assets/icons-manifest.js 가 1년 캐시(immutable)로 내려보낸다. 사진을 바꾸면 주소의 판 번호를 올리고 새 생성 파일로 낸다(앞 판 파일은 그 주소로 계속 준다).",
     `// 그림 ${product} (headless, ${SHOT_WIDTH}×${SHOT_HEIGHT}, 배율 ${SHOT_SCALE}, 밝은 테마, 움직임 줄이기) · WebP 품질 ${WEBP_QUALITY} · 시나리오 파일 SHA-256 ${scenarioHash}`,
-    "const AB_REAL_SCREENS_IMAGES_V229150 = Object.freeze([",
+    `const ${OUT_CONST} = Object.freeze([`,
     ...lines,
     "]);",
     "// @build:exports-start",
-    "export { AB_REAL_SCREENS_IMAGES_V229150 };",
+    `export { ${OUT_CONST} };`,
     "// @build:exports-end",
     "",
   ].join("\n");

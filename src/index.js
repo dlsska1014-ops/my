@@ -4901,7 +4901,8 @@ const REAL_SCREENS_SHOTS_V229146 = Object.freeze([
 // V22.9.146 애드센스 B4(마지막 신청 계획 §B — 실제 화면): 예시 데이터로 찍은 실제 웹 가계부 화면과 그 화면을 만든 카카오톡 문장.
 // 사진은 tools/build-real-screens.mjs 가 이 시나리오의 문장을 QA 픽스처(운영 DB·망 없음)의 실제 봇 경로(/skill)로 보내고,
 // 봇 답의 웹 링크(카카오가 붙이는 사용자 키 포함)로 연 웹 가계부를 127.0.0.1 중계 + 머리 없는 Chrome 으로 찍은 것이다.
-// 사진 바이트는 생성 파일 assets/real-screens-images-v229146.js 에 있고, 이 파일은 시나리오(보낸 날·문장·저장 기대값)와 공개 화면 조각을 둔다.
+// 사진 바이트는 생성 파일 assets/real-screens-images-v229150.js 에 있고(V22.9.150 에서 다시 찍었다 — 앞 판 사진은 real-screens-images-v229146.js 에 남아 옛 주소로 계속 나간다),
+// 이 파일은 시나리오(보낸 날·문장·저장 기대값)와 공개 화면 조각을 둔다.
 // 공개 화면은 사진 옆에 이 문장을 그대로 싣는다. validate-v229146-real-screens 가 지금 코드로 문장을 다시 보내 저장 값·정산 숫자를 대조한다
 // (사진의 픽셀은 다시 그리지 않는다 — 봇이나 화면 글이 바뀌어 검사가 떨어지면 도구로 사진을 다시 찍는다).
 
@@ -41543,6 +41544,8 @@ function renderHomeReportCards(options = {}) {
     layout = null, layoutHref = "",
     // V22.9.150: 새 홈 카드가 같은 내용을 그릴 때 이 묶음에서 뺄 카드 이름(where·reserve).
     skip = [],
+    // V22.9.150(적용분 재검토): 환불 차감을 못 읽은 화면·아직 오지 않은 달 — ‘예산 항목’ 카드가 차감 전 금액이나 미리 적은 지출로 ‘넘었습니다’ 라 하지 않게 한다.
+    refundFailed = false, futureMonth = false,
   } = options;
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const analysisHref = `/my/analysis?month=${encodeURIComponent(month)}${hh}`;
@@ -41622,8 +41625,15 @@ function renderHomeReportCards(options = {}) {
   const over = alerts.filter((b) => Number(b.spent || 0) > Number(b.budget || 0));
   const near = alerts.filter((b) => Number(b.rate || 0) >= 85 && Number(b.spent || 0) <= Number(b.budget || 0));
   const worst = alerts.slice().sort((a, b) => Number(b.rate || 0) - Number(a.rate || 0))[0] || null;
+  // 환불 차감을 못 읽으면 분류별 쓴 돈이 차감 전 금액이라(정상 25% 인 분류가 105%) 사용률·판정을 내지 않는다. 아직 오지 않은 달은 미리 적은 지출만의 값이라
+  // 수치는 보이되 ‘넘었습니다’·‘가까워졌습니다’ 와 경고색은 달지 않는다.
+  const budgetUnsure = refundFailed && alerts.length > 0;
   const budgetRead = !alerts.length
     ? "분류별 예산을 정하면 넘치는 항목을 미리 알려드려요"
+    : budgetUnsure
+      ? "환불 차감을 확인하지 못해 분류별 사용률은 보여 드리지 못해요"
+    : futureMonth
+      ? "아직 오지 않은 달이에요. 미리 적은 지출만 센 값이에요"
     : over.length
       ? `${escapeHtml(over[0].category || "한 항목")} 등 ${over.length}개가 예산을 넘었습니다`
       : near.length
@@ -41632,8 +41642,8 @@ function renderHomeReportCards(options = {}) {
   // 막대는 100% 에서 멈춘다. "식비 384%" 와 "식비 100%" 가 같은 길이로 보이므로
   // 색이 유일한 구별 수단인데, 상태가 없어 둘 다 강조색이었다. P0 게이지와 같은 규칙.
   const worstRate = Number(worst?.rate || 0);
-  const budgetCardState = !worst ? "" : worstRate > 100 ? " isOver" : worstRate >= 85 ? " isWarn" : "";
-  const budgetCard = `<article class="homeReport${budgetCardState}"><div class="homeReportTop"><span>예산 항목</span><a href="${escapeHtml(budgetsHref)}">예산 설정</a></div><b>${worst ? `${escapeHtml(worst.category || "미분류")} ${worstRate}%` : "미설정"}</b><div class="homeReportBars">${worst ? `<i style="width:${Math.max(2, Math.min(100, worstRate))}%"></i>` : ""}</div><small>${budgetRead}</small></article>`;
+  const budgetCardState = !worst || budgetUnsure || futureMonth ? "" : worstRate > 100 ? " isOver" : worstRate >= 85 ? " isWarn" : "";
+  const budgetCard = `<article class="homeReport${budgetCardState}"><div class="homeReportTop"><span>예산 항목</span><a href="${escapeHtml(budgetsHref)}">예산 설정</a></div><b>${budgetUnsure ? "확인 불가" : worst ? `${escapeHtml(worst.category || "미분류")} ${worstRate}%` : "미설정"}</b><div class="homeReportBars">${worst && !budgetUnsure ? `<i style="width:${Math.max(2, Math.min(100, worstRate))}%"></i>` : ""}</div><small>${budgetRead}</small></article>`;
 
   // 4. 앞으로 나갈 돈 — 이번 달에 아직 기록되지 않은 고정지출·정기지출(homeUpcomingOut).
   // V22.9.76: 수입만 등록한 집에 "등록 없음", 불러오지 않은 달에 "등록 없음"이라고 하지 않는다.
@@ -42023,6 +42033,8 @@ function homeV2WeekModelV229150({ month = "", todayStr = "", rows = [], prevRows
     const dayRows = (inMonth ? thisRows : inPrev ? prevList : []).filter((row) => String(row.transaction_date || "") === key);
     const amount = future || !known ? 0 : homeV2DayAmountV229150(key, dayRows);
     const recorded = known && !future && dayRows.some((row) => !isRecurringSourceRow(row));
+    // 지출 기록이 있는 날(합이 0원이어도 — 쓴 돈과 돌아온 돈이 같은 날을 ‘아직 지출 없음’·‘지출 없음’ 이라 하지 않는다, 적용분 재검토).
+    const spent = known && !future && dayRows.some((row) => row.type !== "income");
     // 오늘은 아직 끝나지 않은 날이라 무지출로 세지 않는다(칸에는 ‘아직’). 리포트의 noSpendDaysFrom 은 기준일(오늘)까지 세는 다른 자리다.
     const noSpend = !future && key !== todayStr && (inMonth ? observed && key >= startKey : inPrev && observedPrev && key >= startKeyPrev)
       && !dayRows.some((row) => row.type === "expense" && Number(row.amount) > 0);
@@ -42034,7 +42046,7 @@ function homeV2WeekModelV229150({ month = "", todayStr = "", rows = [], prevRows
       : [];
     cells.push({
       key, day: Number(key.slice(8, 10)), weekday: (homeV2WeekdayV229150(key) + 6) % 7, inMonth, inPrev, known, future,
-      today: key === todayStr, amount, recorded, noSpend,
+      today: key === todayStr, amount, recorded, noSpend, spent,
       scheduledAmount: scheduled.reduce((sum, item) => sum + Number(item.amount || 0), 0), scheduledNames: scheduled.map((item) => String(item.name || "")),
     });
   }
@@ -42331,6 +42343,9 @@ function renderHomeV2WeekV229150(week = null, streak = null, { month = "", house
       cls.push("is-nospend");
       label = "<small>무지출</small>";
       said.push(`${dayWord} 무지출${rec}`);
+    } else if (cell.spent) {
+      label = "<small>0원</small>";
+      said.push(`${dayWord} 0원${rec}`);
     } else if (cell.today) {
       label = "<small>아직</small>";
       said.push(`${dayWord} 아직 지출 없음${rec}`);
@@ -49214,6 +49229,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const homeShowSpender = (row) => homeMemberIds.size >= 2 || (!!row?.user_id && !homeMemberIds.has(String(row.user_id)));
   const todayStr = formatDate(nowKstDate());
   const todaySpend = rows.filter((r) => r.type !== "income" && String(r.transaction_date || "") === todayStr).reduce((a, r) => a + Number(r.amount || 0), 0);
+  // 오늘 날짜의 지출 기록이 있는지 — 쓴 돈과 돌아온 돈이 같아 합이 0원인 날을 ‘아직 없어요’ 라 하지 않는다(V22.9.150 적용분 재검토).
+  const todayHasSpend = rows.some((r) => r.type !== "income" && String(r.transaction_date || "") === todayStr);
   const isCurrentMonth = todayStr.slice(0, 7) === month;
   // 서버 기본값은 이미 이번 달이다(validMonth(...) || currentMonthKst()).
   // 문제는 URL 에 month 가 한 번 박히면 앱 내부 링크가 그 달을 계속 물고 다니는 것이라
@@ -49610,8 +49627,12 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // JS 가 없어도 이 문장은 참이고, 금액을 적으면 클라이언트가 뺀 값으로 바꿔 쓴다.
   let quickBudgetScope = JSON.stringify([Number(formatDate(nowKstDate()).replace(/-/g,"")),budget.basis==="category" ? budget.coveredCategories : 0]);
   // V22.9.126 FC-5: 예산을 못 읽은 때는 범위를 ‘알 수 없음’(false)으로 보낸다. 입력 중 안내가 ‘예산을 설정할 수 있습니다’ 대신 ‘저장 후 확인’ 으로 나온다.
-  if (budgetReadFailed || new TextEncoder().encode(quickBudgetScope).length > 96) quickBudgetScope = JSON.stringify([Number(formatDate(nowKstDate()).replace(/-/g,"")),false]);
-  const quickAfterBaseText = budgetTotal
+  // V22.9.150(적용분 재검토 P1): 환불 차감을 못 읽은 화면(refundFailed)의 남은 예산은 차감 전 금액으로 셈한 값이라(실제로 7,500원 남은 예산이 0원) 빠른 입력에서도
+  // 말하지 않는다 — 범위를 ‘알 수 없음’ 으로 보내 입력 중 안내가 ‘저장 후 확인’ 으로 나오게 하고, 처음 문장은 까닭을 적는다.
+  if (budgetReadFailed || refundFailed || new TextEncoder().encode(quickBudgetScope).length > 96) quickBudgetScope = JSON.stringify([Number(formatDate(nowKstDate()).replace(/-/g,"")),false]);
+  const quickAfterBaseText = budgetTotal && refundFailed
+    ? "환불 차감을 확인하지 못해 남은 예산은 보여 드리지 못해요"
+    : budgetTotal
     ? `남은 예산 ${numberWithCommas(budgetRemaining)}원${dailyAllowanceAmt ? ` · 하루 ${numberWithCommas(dailyAllowanceAmt)}원` : ""}`
     : budgetReadFailed ? "예산을 불러오지 못해 남은 예산은 보여 드리지 못해요" : "예산을 설정하면 저장 후 남는 돈이 함께 보여요";
   // V22.9.86 T-14(디자인 작업 지시서 3단계): 예산 카드 아래 "한 줄로 기록하기" 입력 바. 같은 화면 링크(#add)라 JS 가 없어도 빠른 입력 칸으로 가고,
@@ -49697,7 +49718,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // (V150 Codex P3). 나머지 카드와 저장된 순서는 그대로다.
   const homeUpItemsV2 = isCurrentMonth && reserveLoaded && !homeReserveUnread ? homeUpcomingItemsV229150(homeUpcoming, month) : [];
   const homeCatsModelV2 = homeV2CategoryModelV229150({ stats });
-  const homeReportCardsHtml = budgetReadFailedHomeCardsV229126(renderHomeReportCards({ month, householdId, rows, stats, budgetAlerts: budget.categoryAlerts, upcoming: homeUpcoming, reserveHref: homeReserveHref, reserveLoaded, isCurrentMonth, layout: homeLayout, layoutHref: homeLayoutHref, skip: [homeCatsModelV2 ? "where" : "", homeUpItemsV2.length ? "reserve" : ""].filter(Boolean) }), budgetReadFailed);
+  const homeReportCardsHtml = budgetReadFailedHomeCardsV229126(renderHomeReportCards({ month, householdId, rows, stats, budgetAlerts: budget.categoryAlerts, upcoming: homeUpcoming, reserveHref: homeReserveHref, reserveLoaded, isCurrentMonth, refundFailed: !!refundFailed, futureMonth: month > todayStr.slice(0, 7), layout: homeLayout, layoutHref: homeLayoutHref, skip: [homeCatsModelV2 ? "where" : "", homeUpItemsV2.length ? "reserve" : ""].filter(Boolean) }), budgetReadFailed);
   // V22.9.111 #9: 홈 요약(주간 띠·리포트 카드·사이드바·속도)은 월 전체 rows 를 그대로 쓴다. 피드의 '전체 N건 조회' 수만
   // feedSource(필터 결과)로 센다(아래 템플릿에서 feedSource.length 로). 예전에는 여기서 rows=feedSource 로 바꿔, 홈에서
   // 맞지 않는 검색어를 넣으면 '최근 7일' 속도 카드가 월 전체 요약과 달리 0원으로 바뀌어 집계 범위가 섞여 보였다.
@@ -49723,7 +49744,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 예산이 없으면 말할 남은 돈도 없으므로 붙이지 않는다. 오류·경고는 원문 그대로 둔다.
   // 저장은 msg=added, 그 밖에 created·updated·deleted 가 실제로 오는 값이다
   // ("saved" 는 이 앱이 쓰지 않는 이름이라 formatMessage 가 오류 문구로 되돌린다).
-  const feedbackResultLine = !err && !balert && budgetTotal && ["added", "created", "updated", "deleted", "undone", "restored"].includes(String(msg || ""))
+  const feedbackResultLine = !err && !balert && budgetTotal && !refundFailed && ["added", "created", "updated", "deleted", "undone", "restored"].includes(String(msg || ""))
     ? `남은 예산 ${numberWithCommas(budgetRemaining)}원${dailyAllowanceAmt ? ` · 하루 ${numberWithCommas(dailyAllowanceAmt)}원` : ""}`
     : "";
   const feedbackMessage = err ? formatMessage(err) : [msg ? formatMessage(msg) : "", balert ? escapeHtml(balert) : "", feedbackResultLine ? escapeHtml(feedbackResultLine) : ""].filter(Boolean).join("<br/>");
@@ -49771,6 +49792,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 월말 예상이 없는 달(정기 항목을 못 읽음 — 문장도 없다)은 넘음·다 씀·85% 만 말한다.
   // 지난 달(끝난 달)을 볼 때는 ‘넘음’ 만 단다(끝난 달의 사실 — 예전 홈도 지난 달 초과를 초과색으로 보였다). 다 씀·빠듯·거의 다 씀·여유는 이번 달의 말이다.
   // 아직 오지 않은 달에는 아무 상태도 달지 않는다 — 미리 적은 지출만으로 ‘넘었다’ 고 하지 않는다(적용분 Codex P2).
+  // 하루 한도 경고(밑줄의 ‘하루 한도를 넘었어요’)도 같은 까닭으로 달지 않고, 예산이 없는 달의 큰 숫자(그 달 지출)에도 밑줄에 차감 전 금액임을 적는다(재검토).
   // 환불 차감을 읽지 못한 화면(refundFailed)의 쓴 돈은 차감 전 금액이다(실제 쓴 돈은 그보다 작거나 같다). 그 금액으로 매긴 넘음·다 씀·빠듯·거의 다 씀은
   // 실제와 다를 수 있어 상태 표를 달지 않는다. 차감 전 금액으로 예산이 남지 않았으면(넘었거나 꼭 다 씀) 단정하는 문장 대신 까닭을 적는다
   // (적용분 Codex P1 — 정상 조회면 1,000원 남는 달이 ‘7,000원 넘었어요’ 였다). 큰 숫자·사용률·그래프는 앞 판처럼 차감 전 금액 그대로이고 그 사실을 글로 밝힌다.
@@ -49818,9 +49840,9 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
     : homeAheadPartsV2.length ? `${homeAheadLabelV2}에는 오늘 뒤 날짜의 기록이 들어 있어요(${homeAheadPartsV2.join(" · ")}).` : "";
   const homeFootV2 = `<div class="hv2Foot"><div><span>예산</span><b${budgetTotal ? "" : ' class="is-muted"'}>${budgetTotal ? `${numberWithCommas(budgetTotal)}원` : budgetReadFailed ? "확인 불가" : "없음"}</b></div>`
     + (budgetTotal ? `<div><span>${METRIC_LABELS.budgetSpent.label}</span><b>${numberWithCommas(budgetUsed)}원</b></div>` : "")
-    + (isCurrentMonth ? `<div><span>${todaySpend < 0 ? "오늘 돌아온 돈" : "오늘 쓴 돈"}</span><b${todaySpend ? "" : ' class="is-muted"'}>${todaySpend ? `${numberWithCommas(Math.abs(todaySpend))}원` : "아직 없어요"}</b>${todayOk ? "" : "<em>하루 한도를 넘었어요</em>"}</div>` : "")
+    + (isCurrentMonth ? `<div><span>${todaySpend < 0 ? "오늘 돌아온 돈" : "오늘 쓴 돈"}</span><b${todaySpend || todayHasSpend ? "" : ' class="is-muted"'}>${todaySpend || todayHasSpend ? `${numberWithCommas(Math.abs(todaySpend))}원` : "아직 없어요"}</b>${todayOk || refundFailed ? "" : "<em>하루 한도를 넘었어요</em>"}</div>` : "")
     + (budgetUncovered ? `<p>${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원</p>` : "")
-    + (refundFailed && budgetTotal && !homeOverUnsureV2 ? "<p>환불 차감을 확인하지 못했어요. 쓴 돈은 차감 전 금액이에요.</p>" : "")
+    + (refundFailed && (budgetTotal || homeSpentHeroV2) && !homeOverUnsureV2 ? "<p>환불 차감을 확인하지 못했어요. 쓴 돈은 차감 전 금액이에요.</p>" : "")
     + (homeAheadNoteV2 ? `<p>${homeAheadNoteV2}${homeChartV2 ? " 그래프는 오늘까지예요." : ""}</p>` : "")
     + "</div>";
   const homeCelebrateV2 = month < currentMonthKst() && rows.length > 0 && budgetTotal > 0 && budgetUsed <= budgetTotal ? ` data-ab-celebrate="budget" data-ab-celebrate-key="${escapeHtml(householdId)}:${escapeHtml(month)}"` : "";
@@ -49888,7 +49910,7 @@ ${homePairV2(homeCatsV2, renderHomeSummaryCard({ month, householdId, stats, upco
 ${homeReportCardsHtml}
 ${homeCalendarHtml}
 ${homeShortcutsHtml}<details class="homeInsights hv2Trend"${trendView ? " open" : ""}><summary>소비 흐름</summary><section class="homeGrid"><div class="homeCard"><h2>소비 흐름</h2>${homeTrendHtml}</div></section></details>
-<section id="add" class="panel" data-ab-draft-user="${escapeHtml(sessionUserId || "")}" data-ab-draft-household="${escapeHtml(householdId)}"><h2>빠른 입력</h2>${!appCanWrite ? `<div class="empty">${roomView ? "방 전용 보기에서는 기록할 수 없어요. 단톡방에서 말로 남기거나, 로그인하면 여기서 기록할 수 있어요." : "현재 권한(조회 전용/승인 대기)은 입력이 제한됩니다. 가계부 관리자에게 권한을 요청하세요."}</div>` : `<div class="smartLine"><input id="smartInput" type="text" autocomplete="off" enterkeyhint="done" placeholder="한 줄 입력: 점심 12000 국민카드"${sharePrefill ? ` value="${escapeHtml(sharePrefill)}" data-ab-shared="1"` : ""}/></div><p class="smartHint">내용·금액·결제수단을 적으면 아래 항목에 반영됩니다. 예: 커피 5천 현금</p><form class="form" method="post" action="/admin/transactions">${hidden}<input type="hidden" name="raw_text" id="rawTextInput"/><div class="seg"><label><input type="radio" name="type" value="expense" checked/><span>지출</span></label><label><input type="radio" name="type" value="income"/><span>수입</span></label></div><input id="amountInput" class="amountInput" type="text" name="amount" inputmode="numeric" autocomplete="off" placeholder="예: 12,000" required/><input id="memoInput" name="memo" placeholder="내용 예: 점심, 쿠팡, 병원"/><div class="chipRow" id="freqChips">${inputChips}</div><details class="quickMore" id="quickMore"><summary><span>자세히</span><em id="quickMoreSummary" data-ab-quick-summary>${escapeHtml(quickMoreSummaryText)}</em></summary><div class="quickMoreBody"><div class="dateRow"><input id="txDate" type="date" name="transaction_date" value="${escapeHtml(quickInputDate)}"/><button type="button" class="dateChip" data-day="0">오늘</button><button type="button" class="dateChip" data-day="-1">어제</button></div>${appIsManager ? `<div class="grid2"><select name="user_id">${spenderOptions}</select>` : "<div>"}<input name="payment_method" list="paymentList" id="payInput" placeholder="결제수단"/></div>${payChips ? `<div class="chipRow payChips"><span class="chipRowLabel">결제수단</span>${payChips}</div>` : ""}<input id="catInput" name="category" list="categoryList" placeholder="분류 자동추천"/></div></details><div class="quickSubmit"><button type="submit">기록 저장</button><p class="quickAfter" id="quickAfter" data-ab-quick-after data-bsc="${escapeHtml(quickBudgetScope)}" data-remaining="${Math.max(0, Number(budgetRemaining) || 0)}" data-has-budget="${budgetTotal ? "1" : "0"}" data-income="${Math.max(0, Number(stats.totals?.income || 0))}">${escapeHtml(quickAfterBaseText)}</p></div></form>`}</section>
+<section id="add" class="panel" data-ab-draft-user="${escapeHtml(sessionUserId || "")}" data-ab-draft-household="${escapeHtml(householdId)}"><h2>빠른 입력</h2>${!appCanWrite ? `<div class="empty">${roomView ? "방 전용 보기에서는 기록할 수 없어요. 단톡방에서 말로 남기거나, 로그인하면 여기서 기록할 수 있어요." : "현재 권한(조회 전용/승인 대기)은 입력이 제한됩니다. 가계부 관리자에게 권한을 요청하세요."}</div>` : `<div class="smartLine"><input id="smartInput" type="text" autocomplete="off" enterkeyhint="done" placeholder="한 줄 입력: 점심 12000 국민카드"${sharePrefill ? ` value="${escapeHtml(sharePrefill)}" data-ab-shared="1"` : ""}/></div><p class="smartHint">내용·금액·결제수단을 적으면 아래 항목에 반영됩니다. 예: 커피 5천 현금</p><form class="form" method="post" action="/admin/transactions">${hidden}<input type="hidden" name="raw_text" id="rawTextInput"/><div class="seg"><label><input type="radio" name="type" value="expense" checked/><span>지출</span></label><label><input type="radio" name="type" value="income"/><span>수입</span></label></div><input id="amountInput" class="amountInput" type="text" name="amount" inputmode="numeric" autocomplete="off" placeholder="예: 12,000" required/><input id="memoInput" name="memo" placeholder="내용 예: 점심, 쿠팡, 병원"/><div class="chipRow" id="freqChips">${inputChips}</div><details class="quickMore" id="quickMore"><summary><span>자세히</span><em id="quickMoreSummary" data-ab-quick-summary>${escapeHtml(quickMoreSummaryText)}</em></summary><div class="quickMoreBody"><div class="dateRow"><input id="txDate" type="date" name="transaction_date" value="${escapeHtml(quickInputDate)}"/><button type="button" class="dateChip" data-day="0">오늘</button><button type="button" class="dateChip" data-day="-1">어제</button></div>${appIsManager ? `<div class="grid2"><select name="user_id">${spenderOptions}</select>` : "<div>"}<input name="payment_method" list="paymentList" id="payInput" placeholder="결제수단"/></div>${payChips ? `<div class="chipRow payChips"><span class="chipRowLabel">결제수단</span>${payChips}</div>` : ""}<input id="catInput" name="category" list="categoryList" placeholder="분류 자동추천"/></div></details><div class="quickSubmit"><button type="submit">기록 저장</button><p class="quickAfter" id="quickAfter" data-ab-quick-after data-bsc="${escapeHtml(quickBudgetScope)}" data-remaining="${refundFailed ? 0 : Math.max(0, Number(budgetRemaining) || 0)}" data-has-budget="${budgetTotal && !refundFailed ? "1" : "0"}" data-income="${Math.max(0, Number(stats.totals?.income || 0))}">${escapeHtml(quickAfterBaseText)}</p></div></form>`}</section>
 ${HOME_SUPPORT_LINE_V22997}</div>`}<datalist id="categoryList">${categoryList}</datalist><datalist id="paymentList">${paymentList}</datalist></main>${saveFeedbackHtml}<nav class="bottom"><a class="tab${focusTab === "transactions" ? "" : " active"}" href="${escapeHtml(resetAppPath)}#top"><i>🏠</i><span>홈</span></a><a class="tab${focusTab === "transactions" ? " active" : ""}" href="${escapeHtml(`${resetAppPath}&tab=transactions`)}"><i>📄</i><span>기록</span></a><a class="tab tabAdd" href="#add"><i>＋</i><span>입력</span></a><a class="tab" href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><i>📊</i><span>예산</span></a><a class="tab" href="/menu?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><i>☰</i><span>전체</span></a></nav><script>(function(){var q=document.getElementById('v8Search');if(q){q.addEventListener('input',function(){var s=this.value.toLowerCase();document.querySelectorAll('.v8-tx').forEach(function(x){var main=x.querySelector('.v8-tx-main');var hay=((main||x).textContent||'').toLowerCase();x.style.display=hay.indexOf(s)>=0?'block':'none';});});}var amount=document.getElementById('amountInput');document.querySelectorAll('.chipRow button').forEach(function(btn){btn.addEventListener('click',function(){var payOnly=this.getAttribute('data-pay-only');var pay=document.getElementById('payInput');if(payOnly){if(pay){pay.value=payOnly;pay.dispatchEvent(new Event('change',{bubbles:true}));}return;}var memo=document.getElementById('memoInput');var cat=document.getElementById('catInput');if(memo)memo.value=this.getAttribute('data-memo')||'';if(cat)cat.value=this.getAttribute('data-cat')||'';var chipPay=this.getAttribute('data-pay');if(pay&&chipPay&&!pay.value){pay.value=chipPay;pay.dispatchEvent(new Event('change',{bubbles:true}));}if(cat)cat.dispatchEvent(new Event('change',{bubbles:true}));if(memo)memo.dispatchEvent(new Event('change',{bubbles:true}));if(amount&&!amount.value){amount.focus();}});});document.querySelectorAll('.dateChip').forEach(function(btn){btn.addEventListener('click',function(){var d=new Date(Date.now()+32400000+Number(this.getAttribute('data-day')||0)*86400000);var v=d.toISOString().slice(0,10);var inp=document.getElementById('txDate');if(inp){inp.value=v;inp.dispatchEvent(new Event('change',{bubbles:true}));}});});var _tabs=document.querySelectorAll('.bottom a.tab');function _setActive(hash){_tabs.forEach(function(t){var h=t.getAttribute('href')||'';t.classList.toggle('active',h===hash);});}_tabs.forEach(function(t){var h=t.getAttribute('href')||'';if(h.charAt(0)==='#'){t.addEventListener('click',function(){_setActive(h);});}});var _secs=[['#add','add'],['#feed','feed']];window.addEventListener('scroll',function(){var y=window.scrollY+120;var on='#top';_secs.forEach(function(p){var el=document.getElementById(p[1]);if(el&&el.offsetTop<=y)on=p[0];});_setActive(on);},{passive:true});var smart=document.getElementById('smartInput');function parseKoreanAmount(text){return parseMobileAmountText(text);}function abNorm(v){return String(v||'').replace(/[~!@#$%^&*_=+\`|\\\\{}\\[\\]:;"'<>?]/g,' ').replace(/[()]/g,' ').replace(/\\s+/g,' ').trim();}function detectQuickType(text){return transactionTypeFromText(text,window.AB_CATEGORY_RULES||[]);}function parseQuickDate(text){return quickInputDate(text);}function detectQuickPayment(text){var payOpts=[];document.querySelectorAll('#paymentList option').forEach(function(o){if(o.value&&!(o.getAttribute&&o.getAttribute('data-ab-pick')))payOpts.push(o.value);});payOpts.sort(function(a,b){return b.length-a.length;});for(var i=0;i<payOpts.length;i++){if(inputPaymentNameIn(text,payOpts[i]))return payOpts[i];}return detectInputPayment(normalizeInputText(text));}var quickRules=(window.AB_CATEGORY_RULES||[]);function inferQuickCategory(text,type){var raw=abNorm(text).toLowerCase(),after=inputPaymentPatterns().after;var optionHit='';document.querySelectorAll('#categoryList option').forEach(function(o){var v=abNorm(o.value).toLowerCase();if(!v||optionHit)return;for(var at=raw.indexOf(v),seen=0;at>=0&&seen<16;at=raw.indexOf(v,at+1),seen++){var rest=raw.slice(at+v.length);if(/[a-z0-9]$/.test(v)?!/^[a-z0-9]/.test(rest):after.test(rest)){optionHit=o.value;return;}}});if(optionHit)return optionHit;return inferInputCategory(normalizeInputText(text).toLowerCase(),type,quickRules);}function stripQuickMemo(text,amountText,payment,category,type){return cleanInputMemo(text,amountText,type,payment,category);}var abSmartState = (${quickSmartInputController.toString()})({amount:parseKoreanAmount,date:quickInputDate,type:detectQuickType,payment:detectQuickPayment,category:inferQuickCategory,memo:stripQuickMemo,sync:abQuickSyncMore});function applySmart(clearInput,composing){abSmartState.apply(clearInput,composing);}
 
 function abQuickTypeLabels(){var inc=!!document.querySelector('#add input[name=type][value=income]:checked');var who=document.querySelector('#add select[name=user_id]');var o=who&&who.options[0];if(o&&!o.value)o.text=inc?'수입자 선택':'지출자 선택';var pay=document.getElementById('payInput');if(pay)pay.placeholder=inc?'입금 계좌·수단':'결제수단';}function abQuickSyncMore(){abQuickTypeLabels();var d=document.getElementById('txDate');var dv=d&&d.value?d.value:'';var kstDay=function(n){return new Date(Date.now()+32400000+n*86400000).toISOString().slice(0,10);};document.querySelectorAll('.dateChip').forEach(function(x){var on=!!dv&&dv===kstDay(Number(x.getAttribute('data-day')||0));x.setAttribute('aria-pressed',on?'true':'false');x.classList.toggle('on',on);});var out=document.querySelector('[data-ab-quick-summary]');if(!out)return;var pay=document.getElementById('payInput');var cat=document.getElementById('catInput');var who=document.querySelector('#add select[name=user_id]');var parts=[];parts.push(dv===kstDay(0)?'오늘':dv===kstDay(-1)?'어제':dv.length===10&&dv.charAt(4)==='-'&&dv.charAt(7)==='-'?(dv.slice(0,4)===kstDay(0).slice(0,4)?'':Number(dv.slice(0,4))+'년 ')+Number(dv.slice(5,7))+'월 '+Number(dv.slice(8,10))+'일':(dv||'날짜'));if(pay&&pay.value)parts.push(pay.value);if(who&&who.selectedIndex>=0&&who.options[who.selectedIndex]&&who.value)parts.push(who.options[who.selectedIndex].text);if(cat&&cat.value)parts.push(cat.value);out.textContent=parts.join(' · ');}function abQuickSyncAfter(){abSmartState.preview();}var abImeComposing=false;if(smart){smart.addEventListener('compositionstart',function(){abImeComposing=true;});smart.addEventListener('compositionend',function(){abImeComposing=false;applySmart(false);});smart.addEventListener('input',function(e){applySmart(false,abImeComposing||!!(e&&e.isComposing));});smart.addEventListener('keydown',function(e){if(e.key==='Enter'&&!abImeComposing&&!e.isComposing){e.preventDefault();applySmart(true);}});if(smart.value&&smart.getAttribute('data-ab-shared')){applySmart(false);}}['txDate','payInput','catInput','amountInput'].forEach(function(id){var el=document.getElementById(id);if(el){el.addEventListener('input',function(){abQuickSyncMore();abQuickSyncAfter();});el.addEventListener('change',function(){abQuickSyncMore();abQuickSyncAfter();});}});var whoSel=document.querySelector('#add select[name=user_id]');if(whoSel)whoSel.addEventListener('change',abQuickSyncMore);document.addEventListener('change',function(e){if(e.target&&e.target.name==='type'){abQuickTypeLabels();abQuickSyncAfter();}});abQuickSyncMore();abSmartState.preview(true);var addForm=document.querySelector('#add form.form');if(addForm)addForm.addEventListener('submit',function(){var rawEl=document.getElementById('rawTextInput');if(rawEl&&!rawEl.value){var memo=document.getElementById('memoInput')?.value||'';var amt=document.getElementById('amountInput')?.value||'';var pay=document.getElementById('payInput')?.value||'';var cat=document.getElementById('catInput')?.value||'';rawEl.value=[memo,amt,pay,cat].filter(Boolean).join(' ');}});window.copyMemeText=function(btn){var text=btn.getAttribute('data-share')||'';if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){btn.textContent='복사됨';});}else{btn.textContent=text;}};})();</script>${focusTab === "transactions" ? "" : `<script src="${HOME_V2_JS_ASSET_PATH}" defer></script>`}</body></html>`.replace(/(<(?:input|meta|link|br|hr)\b[^>]*?)\/>/g,"$1>").replace(/(<option\b[^>]*>)<\/option>/g,"$1");

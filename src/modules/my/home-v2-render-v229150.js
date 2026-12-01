@@ -65,6 +65,9 @@ function renderHomeV2WeekV229150(week = null, streak = null, { month = "", house
       cls.push("is-nospend");
       label = "<small>무지출</small>";
       said.push(`${dayWord} 무지출${rec}`);
+    } else if (cell.spent) {
+      label = "<small>0원</small>";
+      said.push(`${dayWord} 0원${rec}`);
     } else if (cell.today) {
       label = "<small>아직</small>";
       said.push(`${dayWord} 아직 지출 없음${rec}`);

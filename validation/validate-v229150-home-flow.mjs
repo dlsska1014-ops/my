@@ -7,6 +7,7 @@
 // 4부 = 적용 판에서 등록 검사를 새 홈에 맞추다 나온 결함의 재현 장면(음수 달의 머리 카드, 지난 달의 넘긴 예산, 지난달 기록의 한마디 이름 — 조회 칸만 돌려받는
 //       운영처럼, 예산을 못 읽은 홈의 까닭 한 줄, 말일의 이대로면 선, 가로 넘침, 보조선·강제 색 모드, 공개 /demo 미리보기).
 // 5부 = 적용분 Codex 검토의 재현 장면(아직 오지 않은 달의 초과 안내, 환불 차감을 못 읽은 화면의 초과 판정, 오늘의 음수 지출, 그림 좌표가 같은 이대로면 선, 면의 닫힘).
+// 6부 = 적용분 재검토의 재현 장면(환불 차감을 못 읽은 화면의 빠른 입력·저장 알림·하루 한도·예산 없는 달·‘예산 항목’ 카드, 합이 0원인 오늘).
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -436,6 +437,16 @@ const series16 = Array.from({ length: 16 }, (_, i) => (i + 1) * 6000);
   const mark = h.plot.kids.find((k) => k.className === "hv2Mark");
   ok(mark && mark.style.visibility === "" && Number.parseFloat(mark.style.top) < 10, `16 점은 예산선 위(${mark && mark.style.top})`);
 }
+{ // 16-b(적용분 재검토): 그림 좌표가 같아 선을 뺀 예상(실적 314,990원 · 예상 315,010원)도 End 로 말일을 짚으면 실적과 예상을 함께 읽는다
+  const series = Array.from({ length: 31 }, (_, i) => (i === 30 ? 314990 : (i + 1) * 10000));
+  const html = chart.renderHomeV2ChartV229150({ days: 31, series, prev: [], path: [[31, 315010]], total: 2000000, todayValue: 314990, isCurrent: true, basis: "total", runOutDay: null }, { monthLabel: "8월" });
+  const plotTag = (/<figure class="hv2Chart[^>]*>/.exec(html) || [""])[0];
+  const plotData = Object.fromEntries([...plotTag.matchAll(/ data-([a-z]+)="([^"]*)"/g)].map((found) => [found[1], found[2]]));
+  const h = harness({ chart: plotData });
+  h.plot.fire("keydown", { key: "End" });
+  const endText = h.plot.getAttribute("aria-valuetext") || "";
+  ok(plotData.f === "315010" && endText.includes("314,990원") && endText.includes("약 32만 원"), `16-b End 로 말일을 짚으면 실적과 예상을 함께 읽는다(${endText})`);
+}
 { // 17: 손을 뗀 뒤 2.2초 안에 다른 탭에서 가리기를 바꿔도 처음으로 돌아간다
   const h = harness({ chart: { days: "31", today: "16", total: "200000", min: "0", span: "200000", s: series16.join(","), p: "", f: "", m: "7월" } });
   h.plot.fire("pointerdown", { clientX: 100, pointerType: "touch" });
@@ -552,6 +563,29 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
     const fillShare = Number((/\.hv2Area\{fill:color-mix\(in srgb,var\(--hv-brand\) (\d+)%,transparent\)\}/.exec(css) || [])[1]) / 100;
     const themes = [["밝게", "#5f6b7a", "#ffffff", ["#3182f6", "#157a54", "#7c3aed", "#b45309"]], ["어둡게", "#b3bdc9", "#1e2026", ["#4e96fa", "#3baa7c", "#8b5cf6", "#d97706"]]];
     const low = [];
+    // 적용되는 값이 아래에서 읽는 그 규칙의 값인지(적용분 재검토 — --hv-mut 을 다른 색으로 바꾸거나 더 구체적인 규칙으로 불투명도를 덮어도 통과했다):
+    // 뿌리(.hv2)가 세 토큰을 셸 토큰으로 한 번씩만 정하고, 세 클래스와 면(.hv2Area)을 건드리는 규칙은 바탕 규칙 + 넘긴 달의 면 + 강제 색 규칙뿐이다.
+    const rootRule = (/\.hv2\{([^}]*)\}/.exec(css) || [])[1] || "";
+    const defCount = (token) => (css.match(new RegExp(`${token}\\s*:`, "g")) || []).length;
+    if (!(rootRule.includes("--hv-mut:var(--ab12-muted,#5f6b7a);") && rootRule.includes("--hv-brand:var(--ab12-brand,#3182f6);") && rootRule.includes("--hv-surf:var(--ab12-surface,#fff);") && rootRule.includes("--hv-over:var(--ab12-gauge-over,#b91c1c);")
+      && ["--hv-mut", "--hv-brand", "--hv-surf", "--hv-over"].every((token) => defCount(token) === 1))) low.push("뿌리 토큰(--hv-mut·--hv-brand·--hv-surf·--hv-over)이 셸 토큰으로 한 번씩 정해지지 않음");
+    const rulesOf = (name) => (css.match(new RegExp(`[^{}]*\\.${name}(?![A-Za-z0-9_-])[^{}]*\\{[^}]*\\}`, "g")) || []).map((rule) => rule.trim());
+    const FORCED_LINES = ".hv2Even,.hv2Cap,.hv2Prev{stroke:GrayText;stroke-opacity:1}";
+    for (const name of ["hv2Even", "hv2Cap", "hv2Prev"]) {
+      const stray = rulesOf(name).filter((rule) => rule !== FORCED_LINES && !rule.startsWith(`.${name}{`));
+      if (rulesOf(name).length !== 2 || stray.length) low.push(`${name}: 바탕 규칙·강제 색 규칙 밖의 규칙 ${stray.map((rule) => rule.slice(0, 50)).join(" / ") || rulesOf(name).length}`);
+    }
+    const overShare = Number((/\.hv2Hero\.is-over \.hv2Area\{fill:color-mix\(in srgb,var\(--hv-over\) (\d+)%,transparent\)\}/.exec(css) || [])[1]) / 100;
+    if (rulesOf("hv2Area").length !== 3 || !(overShare > 0) || !rulesOf("hv2Area").includes(".hv2Area{fill:none}")) low.push(`hv2Area: 규칙 ${rulesOf("hv2Area").length}개(바탕·넘긴 달·강제 색이어야 한다)`);
+    // 넘긴 달은 면이 붉게 바뀐다(셸 토큰 --ab12-gauge-over: 밝게 #b91c1c · 어둡게 #f87171) — 그 위에서도 3:1.
+    for (const [theme, mut, surf, over] of [["밝게", "#5f6b7a", "#ffffff", "#b91c1c"], ["어둡게", "#b3bdc9", "#1e2026", "#f87171"]]) {
+      for (const name of ["hv2Even", "hv2Cap", "hv2Prev"]) {
+        const alphaOver = Number((/stroke-opacity:(\.\d+|1)/.exec((new RegExp(`\\.${name}\\{([^}]*)\\}`).exec(css) || [])[1] || "") || [])[1]);
+        const bg = mix(over, surf, overShare || 0);
+        const value = ratio(mix(mut, bg, alphaOver || 0), bg);
+        if (!(value >= 3)) low.push(`${name} ${theme} 넘긴 달의 면 ${Number(value).toFixed(2)}`);
+      }
+    }
     for (const name of ["hv2Even", "hv2Cap", "hv2Prev"]) {
       const rule = (new RegExp(`\\.${name}\\{([^}]*)\\}`).exec(css) || [])[1] || "";
       const alpha = Number((/stroke-opacity:(\.\d+|1)/.exec(rule) || [])[1]);
@@ -641,10 +675,11 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   }));
   // (라) 말일의 이대로면 선: 값은 달라도 그리는 좌표가 같으면 선·범례를 두지 않는다(값은 요약·짚기에 남는다)
   {
-    const series = Array.from({ length: 31 }, (_, i) => (i + 1) * 10000);
-    const html = chart.renderHomeV2ChartV229150({ days: 31, series, prev: [], path: [[31, 311000]], total: 2000000, todayValue: 310000, isCurrent: true, basis: "total", runOutDay: null }, { monthLabel: "8월" });
+    // 실적 314,990원 · 예상 315,010원: 그림 좌표는 같고(예산 200만 원의 눈금), 읽는 글은 다르다(쓴 돈 314,990원 / 약 32만 원) — 둘이 뒤바뀌면 떨어진다(적용분 재검토).
+    const series = Array.from({ length: 31 }, (_, i) => (i === 30 ? 314990 : (i + 1) * 10000));
+    const html = chart.renderHomeV2ChartV229150({ days: 31, series, prev: [], path: [[31, 315010]], total: 2000000, todayValue: 314990, isCurrent: true, basis: "total", runOutDay: null }, { monthLabel: "8월" });
     ok(!html.includes("hv2Proj") && !html.includes("hv2KeyProj"), "5부 (라) 그림 좌표가 같은 ‘이대로면’ 길은 선·범례가 없다");
-    ok(html.includes('data-f="311000"') && /이대로면 말일까지 약 31만 원/.test(html), "5부 (라) 그 값은 짚기 값과 요약에 남는다");
+    ok(html.includes('data-f="315010"') && /오늘까지 쓴 돈 314,990원/.test(html) && /이대로면 말일까지 약 32만 원/.test(html), "5부 (라) 그 값은 짚기 값과 요약에 남는다(실적 314,990원 · 예상 약 32만 원)");
   }
   // (마) 면은 0원 기준선에서 닫는다 — 0원 아래로 내려간 날이 있어 기준선이 그림 바닥과 다른 달
   {
@@ -654,6 +689,72 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
     const closeY = (/L\d+ ([\d.]+)Z$/.exec(area) || [])[1];
     ok(firstY && closeY === firstY && Number(firstY) < 100, `5부 (마) 면의 닫힘 = 0원 기준선(y ${firstY}) — 그림 바닥(100)이 아니다`);
   }
+}
+
+// ════ 6부: 적용분 재검토의 재현 장면 ════════════════════════════════════════════
+{
+  const heroOf = (html) => (/<section class="hv2Card hv2Hero[^"]*"[\s\S]*?<\/section>/.exec(html) || [""])[0];
+  const tx = (id, date, amount, extra = {}) => ({ id, household_id: HH, user_id: "user-bin", type: "expense", amount, category: "식비", memo: "장보기", payment_method: "카드", transaction_date: date, source: "web", raw_text: "", created_at: kst(date, "10:00"), ...extra });
+  const clearMonth = (fx, month) => {
+    fx.db.transactions = fx.db.transactions.filter((row) => row.household_id !== HH || String(row.transaction_date || "").slice(0, 7) !== month);
+    fx.db.accountbook_budgets = fx.db.accountbook_budgets.filter((row) => row.household_id !== HH || row.month !== month);
+  };
+  const failRefund = () => audit.intercept(({ url, method }) => (method === "GET" && url.pathname.endsWith("/rest/v1/accountbook_refund_links") ? audit.failure() : null));
+  const withRefundDown = async (fx, path) => { const stop = failRefund(); try { return (await audit.page(fx, path)).html; } finally { stop(); } };
+  // (가) 환불 차감을 못 읽은 화면: 빠른 입력·저장 알림이 ‘남은 예산’ 을 말하지 않고, 하루 한도 경고도 달지 않는다
+  await audit.withClock("2026-08-20", () => audit.fixture(async (fx) => {
+    clearMonth(fx, "2026-08");
+    fx.db.accountbook_budgets.push({ household_id: HH, month: "2026-08", category: "식비", amount: 10000 });
+    fx.db.transactions.push(tx("p6-a", "2026-08-05", 9900), tx("p6-b", "2026-08-20", 600));
+    fx.env.REFUND_LINKS_ENABLED = "1";
+    const sure = (await audit.page(fx, `/app?month=2026-08&household_id=${HH}&msg=added`)).html;
+    ok(/data-ab-quick-after[^>]*data-has-budget="1"[^>]*>남은 예산 /.test(sure) && /남은 예산 [\d,]+원/.test(sure.replace(/<[^>]*>/g, " ")), "6부 (가) (대조) 환불 조회가 되면 빠른 입력·저장 알림이 남은 예산을 말한다");
+    const down = await withRefundDown(fx, `/app?month=2026-08&household_id=${HH}&msg=added`);
+    const downText = down.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]*>/g, " ");
+    ok(/data-ab-quick-after[^>]*data-remaining="0"[^>]*data-has-budget="0"[^>]*>환불 차감을 확인하지 못해 남은 예산은 보여 드리지 못해요</.test(down), "6부 (가) 빠른 입력의 처음 문장 = 까닭(남은 예산 없음)");
+    ok(/data-bsc="[^"]*false[^"]*"/.test(down), "6부 (가) 입력 중 안내의 범위 = 알 수 없음(저장 후 확인)");
+    ok(!/남은 예산 [\d,]+원/.test(downText), "6부 (가) 환불 차감을 못 읽은 화면 어디에도 ‘남은 예산 N원’ 이 없다(빠른 입력·저장 알림)");
+    ok(!heroOf(down).includes("하루 한도를 넘었어요"), "6부 (가) 하루 한도 경고도 달지 않는다");
+  }));
+  // (나) 예산이 없는 달: 큰 숫자(그 달 지출)가 차감 전 금액임을 머리 카드 밑줄에 적는다
+  await audit.withClock("2026-08-20", () => audit.fixture(async (fx) => {
+    clearMonth(fx, "2026-08");
+    fx.db.transactions.push(tx("p6-c", "2026-08-05", 9900));
+    fx.env.REFUND_LINKS_ENABLED = "1";
+    const sure = heroOf((await audit.page(fx, `/app?month=2026-08&household_id=${HH}`)).html);
+    const down = heroOf(await withRefundDown(fx, `/app?month=2026-08&household_id=${HH}`));
+    ok(sure.includes("이번 달 지출") && !sure.includes("환불 차감"), "6부 (나) (대조) 환불 조회가 되면 안내가 없다");
+    ok(down.includes("이번 달 지출") && down.includes("<p>환불 차감을 확인하지 못했어요. 쓴 돈은 차감 전 금액이에요.</p>"), "6부 (나) 예산 없는 달의 머리 카드에도 차감 전 금액 안내");
+  }));
+  // (다) 홈 구성에서 켠 ‘예산 항목’ 카드: 환불 차감을 못 읽으면 사용률·판정을 내지 않고, 아직 오지 않은 달은 ‘넘었습니다’·경고색을 달지 않는다
+  const budgetCardOf = (html) => (/<article class="homeReport[^"]*"><div class="homeReportTop"><span>예산 항목<\/span>[\s\S]*?<\/article>/.exec(html) || [""])[0];
+  await audit.withClock("2026-08-20", () => audit.fixture(async (fx) => {
+    clearMonth(fx, "2026-08");
+    clearMonth(fx, "2026-09");
+    fx.db.accountbook_budgets.push({ household_id: HH, month: "2026-08", category: "식비", amount: 10000 }, { household_id: HH, month: "2026-09", category: "식비", amount: 10000 });
+    fx.db.transactions.push(tx("p6-d", "2026-08-05", 10500), tx("p6-e", "2026-09-20", 17000));
+    fx.env.REFUND_LINKS_ENABLED = "1";
+    const sure = budgetCardOf((await audit.page(fx, `/app?month=2026-08&household_id=${HH}`)).html);
+    ok(sure.includes("homeReport isOver") && sure.includes("식비 105%") && sure.includes("예산을 넘었습니다"), `6부 (다) (대조) 환불 조회가 되면 넘긴 분류를 말한다(${sure.replace(/<[^>]*>/g, " ").trim().slice(0, 80)})`);
+    const down = budgetCardOf(await withRefundDown(fx, `/app?month=2026-08&household_id=${HH}`));
+    ok(down.length > 0 && !down.includes("isOver") && !down.includes("isWarn") && !down.includes("105%") && !down.includes("넘었습니다") && down.includes("<b>확인 불가</b>") && down.includes("환불 차감을 확인하지 못해 분류별 사용률은 보여 드리지 못해요"), "6부 (다) 환불 차감을 못 읽으면 ‘예산 항목’ 카드는 확인 불가");
+    const future = budgetCardOf((await audit.page(fx, `/app?month=2026-09&household_id=${HH}`)).html);
+    ok(future.length > 0 && !future.includes("isOver") && !future.includes("넘었습니다") && future.includes("식비 170%") && future.includes("아직 오지 않은 달이에요. 미리 적은 지출만 센 값이에요"), "6부 (다) 아직 오지 않은 달의 ‘예산 항목’ 카드는 수치만(넘었다고 하지 않는다)");
+  }, { homeReports: true }));
+  // (라) 오늘 쓴 돈과 돌아온 돈이 같아 합이 0원인 날: ‘아직 없어요’·‘아직’ 이 아니라 0원
+  await audit.withClock("2026-08-20", () => audit.fixture(async (fx) => {
+    clearMonth(fx, "2026-08");
+    fx.db.transactions.push(tx("p6-f", "2026-08-20", 600), tx("p6-g", "2026-08-20", -600, { memo: "환불" }));
+    const html = (await audit.page(fx, `/app?month=2026-08&household_id=${HH}`)).html;
+    const hero = heroOf(html);
+    ok(hero.includes("<div><span>오늘 쓴 돈</span><b>0원</b></div>") && !hero.includes("아직 없어요"), "6부 (라) 합이 0원인 오늘 = ‘오늘 쓴 돈 0원’");
+    const week = (/<section class="hv2Card hv2Week[^"]*"[\s\S]*?<\/section>/.exec(html) || [""])[0];
+    const todayCell = (/<li[^>]*aria-current="date"[^>]*>[\s\S]*?<\/li>/.exec(week) || [""])[0];
+    ok(todayCell.includes("<small>0원</small>") && !todayCell.includes("아직") && /aria-label="[^"]*\(오늘\) 0원/.test(week) && !/aria-label="[^"]*아직 지출 없음/.test(week), `6부 (라) 이번 주의 오늘 칸도 0원(${todayCell.replace(/<[^>]*>/g, " ").trim()})`);
+    fx.db.transactions = fx.db.transactions.filter((row) => !["p6-f", "p6-g"].includes(row.id));
+    const none = heroOf((await audit.page(fx, `/app?month=2026-08&household_id=${HH}`)).html);
+    ok(none.includes("아직 없어요"), "6부 (라) (대조) 지출 기록이 없는 오늘은 ‘아직 없어요’");
+  }));
 }
 
 const failed = results.filter((r) => !r.ok);
