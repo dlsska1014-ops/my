@@ -184,7 +184,10 @@ try {
   // V22.8.97(7.1): "N월 지출" 히어로를 걷어냈다. V22.8.17 이 지키려던 것은
   // "홈이 큰 대표 숫자 하나로 시작한다"였고 그 성질은 그대로다 — 이제 그 자리는
   // P0(이번 달 쓸 수 있는 돈)이고, 34px 토큰을 쓴다. 히어로가 둘이 아니라 하나다.
-  ok(shell.includes(".homeBudgetAmount b{font-size:34px") || shell.includes("--ab12-fs-num-xl"), "V2 home hierarchy still leads with one large number");
+  // V22.9.150 홈 개편: 그 자리(P0)는 머리 카드의 큰 숫자(.hv2Big)가 되었고 그 규칙은 홈 자산(/assets/home-v229150.css)에 있다. 가장 좁은 화면에서도
+  // 34px 아래로 내려가지 않는다(clamp 의 아래 값). 셸의 34px 토큰은 다른 화면이 계속 쓰므로 함께 본다.
+  const homeV2Css = await (await request("/assets/home-v229150.css")).text();
+  ok(homeV2Css.includes(".hv2Big b{font-size:clamp(34px,") && (shell.includes(".homeBudgetAmount b{font-size:34px") || shell.includes("--ab12-fs-num-xl")), "V2 home hierarchy still leads with one large number");
   ok(shell.includes(".calDay.noRec{background:transparent!important") && shell.includes("opacity:1!important"), "calendar empty dates use transparent readable cells instead of whole-cell opacity");
   ok(shell.includes(".calDay.isToday b"), "calendar stylesheet has a distinct current-day treatment");
   ok(shell.includes(".filterBar{top:8px;margin:12px 0;padding:12px;background:var(--ab12-surface)!important;background:color-mix"), "analysis filter bar has a shared-surface fallback before color-mix enhancement");
@@ -236,7 +239,9 @@ try {
   // 같은 성질을 실제 렌더에서 확인한다: 대표 숫자 자리가 하나 있고, 그 달의 지출
   // 금액은 사라진 게 아니라 homeMetrics 로 옮겨져 여전히 실제 값으로 보인다.
   // V22.9.87 V86:V-8: 예산 카드 머리는 보는 달에 따라 '이번 달 쓸 수 있는 돈'·'N월 예산에서 남은 돈'·'N월 쓸 수 있는 돈'이다. 이 검사의 달은 실제 시계로 지난달일 수 있어 카드 머리 자리와 세 이름을 함께 본다.
-  ok(calendarHomeHtml.includes('class="homeBudget"') && /<div class="homeBudgetTop"><span>(이번 달 쓸 수 있는 돈|(\d{4}년 )?\d{1,2}월 (예산에서 남은 돈|쓸 수 있는 돈))<\/span>/.test(calendarHomeHtml), "home renders one P0 hierarchy from real data");
+  // V22.9.150 홈 개편: 대표 숫자 자리는 머리 카드(.hv2Hero)다 — 화면에 하나이고(옛 예산 카드 .homeBudget 는 없다), 카드 머리는 같은 세 이름,
+  // 큰 숫자(.hv2Big)도 하나이며 실제 값(쉼표 숫자 + 원)이다.
+  ok(countOf(calendarHomeHtml, '<section class="hv2Card hv2Hero') === 1 && !calendarHomeHtml.includes('class="homeBudget') && /<h2 class="hv2Eyebrow" id="hv2HeroT">(이번 달 쓸 수 있는 돈|(\d{4}년 )?\d{1,2}월 (예산에서 남은 돈|쓸 수 있는 돈))<\/h2>/.test(calendarHomeHtml) && countOf(calendarHomeHtml, '<p class="hv2Big') === 1 && /<p class="hv2Big[^"]*"><b data-ab-num="\d+" data-ab-num-unit="원" data-ab-num-label="[^"]+">[\d,]+<\/b><small>원<\/small><\/p>/.test(calendarHomeHtml), "home renders one P0 hierarchy from real data");
   // V22.9.137 U-13: 그 달 지출은 homeMetrics 의 나간 돈 대신 ‘이번 달 요약’(지난 달은 ‘N월 요약’) 카드의 지출 칸에 실제 값으로 보인다.
   ok(/<div><dt>(?:지출|돌아온 돈)<\/dt><dd><b data-ab-num-unit="원">[\d,]+<\/b><small>원<\/small><\/dd><\/div>/.test(calendarHomeHtml) && !calendarHomeHtml.includes('class="homeMetrics'), "the month expense figure is still shown, from real data");
   ok(!calendarHomeHtml.includes('class="homeSpendHero"'), "the duplicated monthly expense card is gone");

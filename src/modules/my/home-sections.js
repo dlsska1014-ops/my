@@ -400,38 +400,6 @@ function txDayHeadLabel(date = "") {
   return `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일 ${week[new Date(`${key}T00:00:00Z`).getUTCDay()]}요일`;
 }
 
-// V22.8.97 (M2 블록 3): 최근 7일 스트립. 요일 · 날짜 · 3px 막대뿐이고, 막대 높이는
-// 그날 지출 ÷ 그 7일 중 최대 지출이다. 숫자를 일곱 칸에 넣지 않는다 — 그러면 P0 의
-// 대표 숫자와 경쟁한다.
-//
-// 상호작용을 만들지 않는다. 지시서가 이 블록에 요구한 것은 "요일 · 날짜 · 3px 막대"
-// 뿐이고, 일곱 칸을 링크로 두면 그것만으로 탭 정지점이 일곱 개 늘어난다(달력에서
-// 이미 같은 실수를 했다). 날짜로 가는 길은 캘린더와 최근 내역이 이미 갖고 있다.
-// 서버가 완성해 보내므로 JS 도 필요 없다.
-function renderHomeWeekStrip(rows = [], isCurrentMonth = true) {
-  if (!isCurrentMonth) return "";
-  const today = nowKstDate();
-  const days = [];
-  for (let back = 6; back >= 0; back -= 1) days.push(formatDate(addDays(today, -back)));
-  const spend = Object.create(null);
-  for (const row of safeArray(rows)) {
-    if (row.type === "income") continue;
-    const key = String(row.transaction_date || "");
-    if (days.includes(key)) spend[key] = (spend[key] || 0) + Number(row.amount || 0);
-  }
-  const peak = Math.max(0, ...days.map((key) => Number(spend[key] || 0)));
-  const names = ["일", "월", "화", "수", "목", "금", "토"];
-  const todayKey = formatDate(today);
-  const cells = days.map((key) => {
-    const amount = Number(spend[key] || 0);
-    // 막대는 최대 지출 대비 비율이다. 쓴 날인데 막대가 0이 되지 않도록 하한을 둔다.
-    const height = peak > 0 && amount > 0 ? Math.max(8, Math.round((amount / peak) * 100)) : 0;
-    const weekday = names[new Date(`${key}T00:00:00Z`).getUTCDay()];
-    return `<li${key === todayKey ? ' class="isToday" aria-current="date"' : ""}${height ? ` style="--v:${height}%"` : ""}><b>${weekday}</b><i></i><em>${Number(key.slice(8, 10))}</em></li>`;
-  }).join("");
-  return `<ol class="homeWeek" aria-label="최근 7일 지출">${cells}</ol>`;
-}
-
 // V22.9.137 U-12: 홈 최근 내역도 이 묶음을 쓴다(예전에는 홈만 날짜 머리 없이 카드였다). options 는 행 그리기(renderV8TxCards)에 그대로 넘긴다.
 function renderV8TxDayGroups(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, totalRows = null, options = {}) {
   if (!rows.length) return "";

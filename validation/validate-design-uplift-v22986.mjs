@@ -148,7 +148,10 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   // ── T-14 입력 바·빠른 입력 시트 ──
   const bar = '<a class="abEntryBar" data-ab-quick-open href="#add">한 줄로 기록하기 <small>예: 점심 12000 국민카드</small></a>';
   t.eq(count(html, bar), 1, "T-14 예산 카드 아래 입력 바가 한 번 있다");
-  t.ok(html.includes(`</section>${bar}`), "T-14 입력 바는 예산 카드 바로 다음이다");
+  // V22.9.150 홈 개편: 예산 카드가 머리 카드(.hv2Hero)가 됐다 — 입력 바는 여전히 그 카드 바로 다음이다(사이에는 줄바꿈뿐이고 다른 카드가 끼지 않는다).
+  const heroAt = html.indexOf('<section class="hv2Card hv2Hero');
+  const heroEnd = heroAt < 0 ? -1 : html.indexOf("</section>", heroAt) + "</section>".length;
+  t.ok(heroAt > 0 && count(html, '<section class="hv2Card hv2Hero') === 1 && !html.slice(heroAt + 1, heroEnd).includes("<section") && html.slice(heroEnd).trimStart().startsWith(bar), "T-14 입력 바는 머리 카드(.hv2Hero) 바로 다음이다");
   t.ok(/<p[^>]*id="quickAfter"[^>]*data-income="3380000"/.test(html), "T-14 미리보기 줄이 이번 달 수입 합계(3,380,000)를 안다");
   t.ok(/\.abEntryBar\{display:flex;[^}]*min-height:56px/.test(shell) && shell.includes("@media(min-width:900px){body.abV22812Shell .abEntryBar{display:none}}"), "T-14 입력 바 56px, 900px 이상은 숨김");
   t.eq(maskPath(shell, "body.abV22812Shell .abEntryBar:before{"), AB_UI_ICON_PATHS["notebook-pen"], "T-14 입력 바 앞 notebook-pen 마스크");
@@ -290,7 +293,15 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   showHomeReports(fx);
   const cardsHome = await home(fx);
   fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => !String(row.key || "").startsWith("home-layout:v1:"));
-  t.ok(!html.includes("60%⁠를 차지합니다") && cardsHome.includes("이번 달 지출의 60%⁠를 차지합니다") && !cardsHome.includes("60%를 차지합니다"), "R-15 ‘60%를’은 단어 잇개(U+2060)로 ‘%’ 뒤에서 줄을 바꾸지 않는다(리포트 카드를 켠 홈)");
+  // V22.9.150 홈 개편: ‘어디에 썼나’ 리포트 카드는 새 홈의 ‘이번 달 어디에 썼나’ 카드(.hv2Cats)가 대신한다 — 리포트 카드 넷을 켠 홈에서도 그 카드만
+  // 묶음에서 빠진다. ‘… 지출의 60%⁠를 차지합니다’ 문장이 화면에 없으니 ‘%’ 뒤에서 줄이 갈릴 조사(R-15 의 원인)도 없다: 새 카드의 몫은 조사 없이
+  // 혼자 선 <small>60%</small> 이고(같은 값 — 식비 148,000 ÷ 지출 248,600 = 59.5% → 60%), 이름·몫 줄은 한 줄 배치라 몫 칸이 줄거나 꺾이지 않는다.
+  const reportHeads = [...cardsHome.matchAll(/<div class="homeReportTop"><span>([^<]*)<\/span>/g)].map((m) => m[1]);
+  const catsOf = (page) => (page.match(/<section class="hv2Card hv2Cats"[^]*?<\/section>/) || [""])[0];
+  t.ok(reportHeads.includes("최근 7일") && !reportHeads.includes("어디에 썼나") && !cardsHome.includes("차지합니다") && !html.includes("차지합니다"), `R-15 리포트 카드를 켠 홈에도 ‘어디에 썼나’ 리포트 카드와 ‘…%를 차지합니다’ 문장이 없다(새 카드가 대신한다 — 남은 카드: ${reportHeads.join("·")})`);
+  t.ok(catsOf(cardsHome).includes('<p class="hv2CatName"><span>식비</span><small>60%</small></p>') && catsOf(cardsHome) === catsOf(html) && !/\d%\s*[가-힣]/.test(catsOf(cardsHome).replace(/<[^>]+>/g, "")), "R-15 새 카드의 몫은 조사 없이 혼자 선 60% 다(‘%’ 뒤에서 줄을 바꿀 글자가 없다, 리포트 카드를 켜도 같은 카드)");
+  const homeV2Css = await asset((html.match(/<link rel="stylesheet" href="(\/assets\/home-v\d+\.css)"/) || [])[1] || "/assets/home-css-link-missing.css");
+  t.ok(homeV2Css.includes(".hv2CatName{display:flex;justify-content:space-between;") && homeV2Css.includes(".hv2CatName small{flex:none;") && homeV2Css.includes(".hv2CatName span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"), "R-15 새 카드의 이름·몫은 한 줄 배치다(몫 칸은 줄지 않고, 긴 이름이 말줄임으로 준다)");
   t.ok(shell.includes("body.abV22812Shell .reportChallenge :is(a,summary,input,button):focus-visible{outline-color:#fff!important}"), "R-16 어두운 챌린지 카드 안 초점 링은 흰색");
 
   // ── T-18 빈 상태 ──
@@ -326,8 +337,14 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
 // ── T-12 예산 카드: 오늘 표시 + 속도 문장 + SMART NOTICE 통합(지시서대로 단독 커밋) ──
 // 픽스처 7월(KST 15일, 31일 달 → 경과 48%): 예산 1,230,000 · 지출 248,600(사용 20%) · 남은 981,400 ÷ 오늘 포함 17일 = 하루 57,729.
 // 분류 예산 세 개(식비·교통·카페/간식)의 금액만 바꿔 주의·초과·다 씀을 만든다. 지출은 그대로다.
+// V22.9.150 홈 개편: 예산 카드가 머리 카드(.hv2Hero)가 됐다. 속도 문장은 같은 계산·같은 글로 문장 상자(.homeDailyPlan.homePace)에서 머리 카드의
+// 문장(.hv2Say)으로 옮겨졌고, 오늘 표시는 예산 막대 위의 세로 막대(--ab-today)에서 흐름 그래프의 오늘 점(.hv2Dot)·축의 ‘오늘’ 로, 사용률 막대는
+// ‘예산 사용률 N%’(.hv2Rate)로 바뀌었다. 문장에 새로 붙은 것은 둘이다 — 하루 금액의 형광펜(<mark>, 카드에서 숫자 하나만 칠한다)과 금액이 든 줄의
+// hv2Money(금액 가리기의 첫 그림 흐림이 금액 있는 줄만 덮게). 상태는 상태 표(.hv2Chip)가 한두 낱말로 말한다(넘음·다 씀·빠듯·여유).
 await withClock("2026-07-15", () => fixture(async (fx) => {
   const shell = await asset(SHELL);
+  // V22.9.150 홈 개편: 아래 다섯 줄은 셸 자산에 남아 있는 옛 문장 상자·예산 막대의 규칙이다. 새 홈은 이 규칙을 쓰지 않지만 셸 자산은 주소가 그대로라
+  // 바이트도 그대로여야 한다(1년 캐시). 새 홈의 같은 뜻(오늘 표시·넘은 달의 경고 글자)은 그 아래에서 홈 HTML 과 새 홈 CSS 자산으로 본다.
   t.ok(shell.includes('body.abV22812Shell .homeProgress[style*="--ab-today"]:after{content:"";position:absolute;top:50%;left:var(--ab-today);width:2px;height:22px;'), "T-12 오늘 표시는 게이지 위 2×22px 막대(--ab-today 경과율)");
   t.ok(shell.includes('@media(forced-colors:active){body.abV22812Shell .homeProgress[style*="--ab-today"]:after{background:CanvasText}}'), "T-12 강제 색상 모드에서도 오늘 표시가 보인다");
   t.ok(/\.homeDailyPlan\.homePace\{[^}]*border-radius:14px;background:var\(--ab12-accent-soft\)\}/.test(shell), "T-12 §3-6 속도 문장은 accent-soft 면");
@@ -336,31 +353,59 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   const cats = fx.db.accountbook_budgets.filter((b) => b.household_id === HH && b.month === "2026-07" && !b.category.startsWith("__"));
   t.eq(cats.map((b) => b.amount).join(","), "800000,250000,180000", "T-12 픽스처 분류 예산 세 개");
   const setBudgets = (amounts) => cats.forEach((b, i) => { b.amount = amounts[i]; });
-  const plan = (html) => { const at = html.indexOf('<div class="homeDailyPlan'); return at < 0 ? "" : html.slice(at, html.indexOf("</div>", at) + 6); };
-  const num = (n) => `<span data-ab-num="${n}" data-ab-num-unit="원">${n.toLocaleString("en-US")}</span>원`;
+  // V22.9.150 홈 개편: 문장 상자(.homeDailyPlan)가 머리 카드의 문장(.hv2Say)이 됐고, 하루 금액은 형광펜(<mark>) 안에 있다.
+  const plan = (html) => { const at = html.indexOf('<div class="hv2Say'); return at < 0 ? "" : html.slice(at, html.indexOf("</div>", at) + 6); };
+  const num = (n) => `<mark><span data-ab-num="${n}" data-ab-num-unit="원">${n.toLocaleString("en-US")}</span>원</mark>`;
+  const chip = (html) => (html.match(/<span class="hv2Chip[^"]*">[^<]*<\/span>/) || [""])[0];
+  const heroClass = (html) => (html.match(/<section class="(hv2Card hv2Hero[^"]*)"/) || [])[1];
   const base = await home(fx);
   t.ok(!base.includes("homeNotice") && !base.includes("SMART NOTICE"), "T-12 홈에 SMART NOTICE 띠가 없다(예산 말은 속도 문장 하나)");
+  t.ok(!base.includes('class="homeDailyPlan') && !base.includes('class="homeProgress"') && !base.includes("--ab-today"), "T-12 새 홈에는 옛 문장 상자·예산 막대·막대 위 오늘 표시가 없다(머리 카드의 문장과 흐름 그래프가 대신한다)");
   // V22.9.89 U-04(V2): 하루 한도 57,729원이 최근 7일 하루 평균의 3배를 넘고 월말 예상이 예산 안이라 쓸 수 없는 하루 금액 대신 ‘넉넉해요’다.
   // U-03: 월말 문장은 예산 범위·근사(716,227원 → 약 72만 원)이고, 예산에 안 넣은 분류(주거/관리)의 반영 대기 월세는 둘째 줄로 따로 적는다.
-  t.eq(plan(base), `<div class="homeDailyPlan homePace"><p>남은 17일, 예산이 넉넉해요.</p><small>이대로면 월말에 예산이 약 72만 원 남아요</small><small>예산에 안 넣은 월세 650,000원은 따로 나가요</small></div>`, "T-12 §3-6 여유(사용률 ≤ 경과율)");
-  t.ok(base.includes('<div class="homeProgress" style="--ab-today:48%"><i style="width:20%"'), "T-12 이번 달 게이지에 오늘 표시(경과율 48%)");
+  t.eq(plan(base), `<div class="hv2Say"><p>남은 17일, 예산이 넉넉해요.</p><small class="hv2Money">이대로면 월말에 예산이 약 72만 원 남아요</small><small class="hv2Money">예산에 안 넣은 월세 650,000원은 따로 나가요</small></div>`, "T-12 §3-6 여유(사용률 ≤ 경과율)");
+  t.ok(chip(base) === '<span class="hv2Chip">여유 있어요</span>' && heroClass(base) === "hv2Card hv2Hero", "T-12 여유인 달의 상태 표는 ‘여유 있어요’ 다(경고색·빨강 없음)");
+  // V22.9.150 홈 개편: 오늘 표시 = 흐름 그래프의 오늘 점과 축의 ‘오늘’(15일 ÷ 31일 = 48.4% — 옛 막대 위 표시의 경과율 48% 와 같은 자리).
+  // 사용률 20% 는 막대 너비 대신 큰 숫자 옆의 글자다(같은 값 — 예산 쓴 돈 248,600 ÷ 예산 1,230,000).
+  const todayLeft = `${Math.round((15 / 31) * 1000) / 10}%`;
+  t.ok(/<figure class="hv2Chart" data-days="31" data-today="15" data-total="1230000" /.test(base) && new RegExp(`<i class="hv2Dot" style="left:${todayLeft.replace(".", "\\.")};top:[\\d.]+%"></i>`).test(base) && base.includes(`<span class="hv2AxisToday" style="left:${todayLeft}">오늘</span>`),
+    `T-12 이번 달 그래프에 오늘 표시(오늘 점·축의 ‘오늘’ 이 ${todayLeft} — 경과율 48%)`);
+  t.ok(base.includes('<span class="hv2Rate">예산 사용률 <b data-ab-num="0.2" data-ab-num-style="percent">20%</b></span>') && base.includes("<div><span>예산</span><b>1,230,000원</b></div><div><span>예산 쓴 돈</span><b>248,600원</b></div>"), "T-12 사용률 20% 는 큰 숫자 옆 글자로 보인다(옛 막대 너비 20% — 예산 쓴 돈 248,600 ÷ 예산 1,230,000)");
   // V22.9.89(디자인 작업 지시서 V2 6단계): U-07 홈 정기 카드 세 줄(매달 나감·아직 안 나감·납부·입금 일정, +82 B), U-01 오늘 쓴 돈 ‘아직 없어요’(+11 B), U-02 아랫줄 이름(+1 B), U-03·U-04 속도·월말 문장과 예산에 안 넣은 월세 줄(−29 B), U-11 카드 머리(−2 B)로 35,797 B 다(35 KiB 기준 안).
   // V22.9.93(Aside 전체 검수): 사이드바 연간 리포트 링크가 보던 달을 들고 간다(Q-6, +4 B), 지출자 칸의 역할이 한글이다(Q-9, +7 B). 기준 35,808 B(35 KiB 기준 안).
-  t.ok(Buffer.byteLength(base) <= 35808, `T-12 통합으로 홈 HTML 이 줄거나 같다(V22.9.93 상한 35,808 → ${Buffer.byteLength(base)} B)`);
+  // V22.9.150 홈 개편: 홈을 새로 짜며 기준 픽스처 홈 HTML 이 35,808 B → 31,912 B 로 줄었다(두 모드 같은 값 — 화면 CSS 는 1년 캐시 자산으로 나갔고 옛 예산
+  // 막대·문장 상자·‘최근 7일’ 띠와 접힌 소비 흐름 그래프가 빠졌다). 상한을 새 실측 + 여유 88 B 인 32,000 B 로 다시 고정한다(validate-design-uplift-v22985 와 같은 값).
+  t.ok(Buffer.byteLength(base) <= 32000, `T-12 통합으로 홈 HTML 이 줄거나 같다(V22.9.150 상한 32,000 → ${Buffer.byteLength(base)} B)`);
   setBudgets([100000, 100000, 100000]);
-  t.eq(plan(await home(fx)), `<div class="homeDailyPlan homePace"><p>이번 달의 48%가 지났는데 예산은 83%를 썼어요. 남은 17일은 하루 ${num(3023)} 안에서 써 보세요.</p><small>이대로면 예산이 13일 먼저 끝나요</small><small>예산에 안 넣은 월세 650,000원은 따로 나가요</small></div>`, "T-12 §3-6 주의(경과율 < 사용률 < 100)"); // V22.9.89 U-03
+  const tight = await home(fx);
+  t.eq(plan(tight), `<div class="hv2Say"><p class="hv2Money">이번 달의 48%가 지났는데 예산은 83%를 썼어요. 남은 17일은 하루 ${num(3023)} 안에서 써 보세요.</p><small>이대로면 예산이 13일 먼저 끝나요</small><small class="hv2Money">예산에 안 넣은 월세 650,000원은 따로 나가요</small></div>`, "T-12 §3-6 주의(경과율 < 사용률 < 100)"); // V22.9.89 U-03
+  t.ok(chip(tight) === '<span class="hv2Chip is-warn">이대로면 빠듯해요</span>' && heroClass(tight) === "hv2Card hv2Hero is-tight", "T-12 주의인 달의 상태 표는 경고색 ‘이대로면 빠듯해요’ 다");
   setBudgets([50000, 50000, 50000]);
-  t.eq(plan(await home(fx)), `<div class="homeDailyPlan homePace homeDailyPlanOver"><p>예산을 98,600원 넘었어요. 예산을 늘리거나 남은 기간 지출을 줄여 보세요.</p></div>`, "T-12 §3-6 초과(사용률 ≥ 100)");
+  const over = await home(fx);
+  t.eq(plan(over), `<div class="hv2Say is-over"><p class="hv2Money">예산을 98,600원 넘었어요. 예산을 늘리거나 남은 기간 지출을 줄여 보세요.</p></div>`, "T-12 §3-6 초과(사용률 ≥ 100)");
+  t.ok(chip(over) === '<span class="hv2Chip is-over">예산을 넘었어요</span>' && heroClass(over) === "hv2Card hv2Hero is-over", "T-12 넘은 달은 문장(is-over)과 상태 표가 함께 빨강으로 말한다");
   setBudgets([148600, 50000, 50000]);
-  t.eq(plan(await home(fx)), `<div class="homeDailyPlan homePace homeDailyPlanOver"><p>예산을 모두 썼어요. 예산을 늘리거나 남은 기간 지출을 줄여 보세요.</p></div>`, "T-12 남은 예산이 딱 0원이면 ‘0원 넘었어요’·‘하루 0원’ 대신 ‘모두 썼어요’");
+  const spent = await home(fx);
+  t.eq(plan(spent), `<div class="hv2Say"><p>예산을 모두 썼어요. 예산을 늘리거나 남은 기간 지출을 줄여 보세요.</p></div>`, "T-12 남은 예산이 딱 0원이면 ‘0원 넘었어요’·‘하루 0원’ 대신 ‘모두 썼어요’");
+  t.ok(chip(spent) === '<span class="hv2Chip is-warn">예산을 다 썼어요</span>' && heroClass(spent) === "hv2Card hv2Hero is-tight", "T-12 다 쓴 달은 경고색 상태 표 ‘예산을 다 썼어요’ 가 말한다(빨강은 넘은 달에만)");
+  // V22.9.150 홈 개편: 옛 문장 상자의 ‘넘었거나 다 쓴 달은 경고 글자’(셸의 .homePace.homeDailyPlanOver>p — 위에서 본 규칙)는 새 홈에서 둘로 갈린다:
+  // 넘은 달은 문장·상태 표가 빨강 글자(--ab12-bad-text, 없으면 게이지의 넘음 색), 다 썼거나 빠듯한 달은 상태 표가 옛 규칙과 같은 경고 글자 토큰(--ab12-warn-text).
+  const homeV2Css = await asset((base.match(/<link rel="stylesheet" href="(\/assets\/home-v\d+\.css)"/) || [])[1] || "/assets/home-css-link-missing.css");
+  t.ok(homeV2Css.includes(".hv2Say.is-over p{color:var(--ab12-bad-text,var(--hv-over))}") && /\.hv2Chip\.is-over\{[^}]*color:var\(--ab12-bad-text,var\(--hv-over\)\)\}/.test(homeV2Css) && /\.hv2Chip\.is-warn\{[^}]*color:var\(--hv-warn-t\)\}/.test(homeV2Css)
+    && /\.hv2\{[^}]*--hv-warn-t:var\(--ab12-warn-text,#9a3412\);--hv-over:var\(--ab12-gauge-over,#b91c1c\);/.test(homeV2Css), "T-12 새 홈: 넘은 달은 빨강 글자, 다 썼거나 빠듯한 달의 상태 표는 경고 글자(옛 규칙과 같은 토큰 --ab12-warn-text)");
   setBudgets([800000, 250000, 180000]);
   fx.db.accountbook_budgets.push(...cats.map((b) => ({ ...b, id: `${b.id}-06`, month: "2026-06" })));
   const prev = await home(fx, `/app?month=2026-06&household_id=${HH}`);
-  t.ok(prev.includes("지난달 보는 중") && !prev.includes("homeDailyPlan") && !prev.includes("--ab-today") && !prev.includes("homeNotice"), "T-12 지난달 보기는 문장·오늘 표시 없이 ‘지난달 보는 중’ 흐름을 따른다");
+  t.ok(prev.includes("지난달 보는 중") && !prev.includes('class="hv2Say') && !prev.includes("hv2AxisToday") && !prev.includes('class="hv2Chip') && /<figure class="hv2Chart is-past" data-days="30" data-today="30" /.test(prev) && !prev.includes("homeNotice"),
+    "T-12 지난달 보기는 문장·오늘 표시·상태 표 없이 ‘지난달 보는 중’ 흐름을 따른다(그래프는 말일까지의 지난 흐름)");
   fx.db.accountbook_budgets = fx.db.accountbook_budgets.filter((b) => !(b.household_id === HH && b.month === "2026-07" && !b.category.startsWith("__income")));
   const none = await home(fx);
-  t.eq(plan(none), '<div class="homeDailyPlan homeDailyPlanEmpty"><a href="/budgets?month=2026-07&amp;household_id=house-home">예산을 설정하면 하루 기준이 생겨요</a></div>', "T-12 예산이 없는 달의 안내는 카드 안 링크 한 줄");
-  t.ok(!none.includes("--ab-today") && !none.includes("homeNotice"), "T-12 예산이 없으면 오늘 표시도 띠도 없다");
+  t.eq(plan(none), '<div class="hv2Say"><a href="/budgets?month=2026-07&amp;household_id=house-home">예산을 설정하면 하루 기준이 생겨요</a></div>', "T-12 예산이 없는 달의 안내는 카드 안 링크 한 줄");
+  // V22.9.150 홈 개편: 옛 오늘 표시는 예산 막대 위에 있어 예산이 없으면 함께 없었다. 새 홈의 오늘 점은 지출 흐름 위에 있어 예산이 없어도 남고,
+  // 예산이 있어야 뜻이 있는 것(예산 선·‘고르게 쓸 때’ 선·사용률·상태 표)만 없다.
+  t.ok(/<figure class="hv2Chart" data-days="31" data-today="15" data-total="0" /.test(none) && !none.includes('class="hv2Cap"') && !none.includes('class="hv2Even"') && !none.includes('class="hv2CapLabel"') && !none.includes('class="hv2KeyEven"')
+    && !none.includes('class="hv2Rate"') && !none.includes('class="hv2Chip') && none.includes(`<span class="hv2AxisToday" style="left:${todayLeft}">오늘</span>`) && !none.includes("homeNotice"),
+  "T-12 예산이 없으면 예산 선·사용률·상태 표도 띠도 없다(오늘 점은 지출 흐름 위에 그대로)");
 }));
 
 // ── V86:V-7 화면 감사 도구(사람이 돌린다, 하네스 밖): 아이콘 칸에 그린 선택 표시와 안쪽 윤곽선도 잰다 ──

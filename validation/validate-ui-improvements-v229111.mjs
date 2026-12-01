@@ -11,12 +11,16 @@ const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
 const { ok, eq, done } = counter("V22.9.111 UI 개선(홈 요약 필터 범위·분석 탭 대비·가계부 활성 카드) 검사 통과");
 
-// 홈 HTML 에서 '…속도입니다' 요약 문장만 뽑는다(피드 아래 #v8Feed 전까지).
+// V22.9.150 홈 개편: ‘이번 달 리포트’ 묶음(홈 구성에서 켠 사람)은 요약 카드를 따라 최근 내역 아래로 내려왔다. 속도 문장은 ‘#v8Feed 앞’ 이 아니라
+// ‘최근 7일’ 리포트 카드에서 뽑는다(카드가 화면 어디에 있든 같은 카드를 본다).
+const paceCard = (html) => (html.match(/<article class="homeReport[^"]*"><div class="homeReportTop"><span>최근 7일<\/span>[\s\S]*?<\/article>/) || [""])[0];
+// 홈 HTML 에서 '…속도입니다' 요약 문장만 뽑는다(‘최근 7일’ 리포트 카드 안).
 function paceSentence(html) {
-  const head = html.split('id="v8Feed"')[0];
-  const m = head.match(/(마지막 7일[^<]*?속도[^<]*?|직전 7일[^<]*?속도입니다|[^<]*?같은 속도입니다)/);
+  const m = paceCard(html).match(/(마지막 7일[^<]*?속도[^<]*?|직전 7일[^<]*?속도입니다|[^<]*?같은 속도입니다)/);
   return m ? m[0].replace(/\s+/g, " ").trim() : "";
 }
+// V22.9.150 홈 개편: 새 홈 카드 한 장(머리 카드 hv2Hero · 이번 주 hv2Week · 어디에 썼나 hv2Cats).
+const homeCard = (html, name) => (html.match(new RegExp(`<section class="hv2Card ${name}[ "][\\s\\S]*?</section>`)) || [""])[0];
 
 await withClock("2026-07-15", () => fixture(async (fx) => {
   const H = "household_id=house-home";
@@ -31,6 +35,26 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   const paceB = paceSentence(homeFiltered.html);
   ok(paceA.length > 0, "홈에 '최근 7일' 속도 요약 문장이 있다");
   eq(paceB, paceA, "필터를 넣어도 '최근 7일' 속도 요약이 월 전체 기준 그대로다(#9)");
+  // V22.9.150 홈 개편: 예전 결함은 맞지 않는 검색어에서 이 카드가 0원이 되는 것이었다 — 문장뿐 아니라 카드 전체(금액·4주 막대)를 견준다.
+  ok(/<b>[1-9][\d,]*원<\/b>/.test(paceCard(home.html)), "‘최근 7일’ 카드의 금액이 0원이 아니다(견줄 값이 있다)");
+  eq(paceCard(homeFiltered.html), paceCard(home.html), "필터를 넣어도 ‘최근 7일’ 카드의 금액·막대가 그대로다(#9)");
+  // V22.9.150 홈 개편: 최근 내역 위의 요약은 이제 머리 카드(쓸 수 있는 돈·사용률·흐름 그래프)와 ‘이번 주’ 일곱 칸이다 — 옛 ‘최근 7일’ 막대 띠(homeWeek)는
+  // 없다. 머리 카드와 ‘어디에 썼나’ 도 필터와 상관없이 달 전체 기록으로 그린다(#9 의 뜻 그대로: 필터는 최근 내역만 줄인다).
+  ok(!home.html.includes('class="homeWeek"') && !homeFiltered.html.includes('class="homeWeek"'), "옛 ‘최근 7일’ 막대 띠는 홈에 없다");
+  const hero = homeCard(home.html, "hv2Hero");
+  ok(/ data-s="[\d,-]*[1-9]/.test(hero) && /<p class="hv2Big[^"]*"><b data-ab-num="[1-9]\d*"/.test(hero), "머리 카드에 그 달 기록으로 낸 값(쓸 수 있는 돈·쌓인 지출 선)이 있다");
+  eq(homeCard(homeFiltered.html, "hv2Hero"), hero, "필터를 넣어도 머리 카드(쓸 수 있는 돈·사용률·흐름 그래프)가 월 전체 기준 그대로다(#9)");
+  const cats = homeCard(home.html, "hv2Cats");
+  ok(/<li[^>]*>[\s\S]*?<b>[1-9][\d,]*원<\/b><\/li>/.test(cats), "‘어디에 썼나’ 카드에 분류 금액이 있다");
+  eq(homeCard(homeFiltered.html, "hv2Cats"), cats, "필터를 넣어도 ‘어디에 썼나’ 가 월 전체 기준 그대로다(#9)");
+  // ‘이번 주’ 일곱 칸: 7/15 의 주(13~19일)에는 지출이 없어 필터를 걸든 말든 같은 모양이다 — 지출이 있는 주(시계 7/9 = 6~12일의 주유·가족 카페)로 본다.
+  await withClock("2026-07-09", async () => {
+    const week = homeCard((await page(fx, `/app?month=2026-07&${H}`)).html, "hv2Week");
+    const weekFiltered = homeCard((await page(fx, `/app?month=2026-07&${H}&q=zzzznomatch`)).html, "hv2Week");
+    eq((week.match(/<li[ >]/g) || []).length, 7, "홈의 ‘이번 주’ 는 일곱 칸이다");
+    ok(/이번 주 <b>[1-9][\d,]*원<\/b>/.test(week), "그 주에 지출이 있다(견줄 값이 있다)");
+    eq(weekFiltered, week, "필터를 넣어도 ‘이번 주’ 일곱 칸·주 합계가 월 전체 기준 그대로다(#9)");
+  });
   // V22.9.137 U-13: ‘최근 7일’ 카드는 홈 구성에서 켠 사람에게만 보인다(이 fixture 는 네 장을 켠 가계부). 기본 홈의 ‘이번 달 요약’ 카드도 필터와 상관없이 달 전체 값이다.
   ok(homeSummaryOf(home.html).includes("<dt>지출</dt>"), "홈에 ‘이번 달 요약’ 카드가 있다");
   eq(homeSummaryOf(homeFiltered.html), homeSummaryOf(home.html), "필터를 넣어도 ‘이번 달 요약’ 카드가 월 전체 기준 그대로다(#9)");

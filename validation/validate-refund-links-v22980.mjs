@@ -674,7 +674,10 @@ await scenario("플래그 켜짐·연결 있음", async (fx) => {
   const trend = await page(fx, SCREENS[1][1]);
   t.ok(trend.status === 200 && textOf(trend.html).includes("환불 차감 60,000원 반영"), "M-7 홈 월별 흐름: 같은 화면도 반영한다");
   t.ok(trend.html.includes('title="2026-10 · 수입 2,000,000원 · 지출 82,000원"') && trend.html.includes('title="2026-09 · 수입 0원 · 지출 120,000원"'), "M-7 홈 월별 흐름: 달마다 그 달 환급의 차감을 뺀다(9월 130,000 → 120,000)");
-  t.has(home.html, "<b>생활</b><span>59% · 60,000원</span>", "M-7 홈 분류 비율: 원지출 분류에서 빼고 비율은 분류 합계로 낸다");
+  // V22.9.150 홈 개편: 분류는 새 ‘어디에 썼나’ 카드가 보인다. 차감은 예전처럼 원지출 분류에서 빼고(생활 120,000 → 60,000원), 분류 합(102,000)이 요약 카드의 지출(82,000 —
+  // 지출보다 큰 환불의 남는 몫은 수입 쪽)과 달라 몫(%)을 말하지 않고 금액만 견준다(예전 59% 는 분류 합 대비였다 — 요약 지출과 다른 분모).
+  const homeCats = (home.html.match(/<section class="hv2Card hv2Cats"[\s\S]*?<\/section>/) || [""])[0];
+  t.ok(/<p class="hv2CatName"><span>생활<\/span><\/p>[\s\S]*?<b>60,000원<\/b>/.test(homeCats) && !/<small>\d+%<\/small>/.test(homeCats) && homeCats.includes('<p class="hv2CatsNote">환불·돌아온 돈이 있어 몫(%) 대신 금액만 견줘요.</p>'), `M-7 홈 분류: 원지출 분류에서 빼고(생활 60,000원), 몫이 지출과 맞지 않아 금액만 견준다 — ${homeCats.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}`);
   const budgets = await page(fx, SCREENS[3][1]);
   t.has(textOf(budgets.html), "사용 82,000원 (82%)", "M-7 예산: 사용액·사용률이 차감을 반영한다");
   t.has(budgets.html, "<p class=\"budgetP0Aside\">환불 차감 60,000원 반영</p>", "M-7 예산: 머리 칸에 반영 문구");

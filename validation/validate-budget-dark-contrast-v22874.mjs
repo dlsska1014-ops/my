@@ -4,7 +4,11 @@ import { readFileSync } from "node:fs";
 // V22.9.149: 시계를 2026-12-02 12:00 KST 로 고정한다(validate-prelaunch-cron-v229122 와 같은 가짜 시계 — 번들·픽스처를 불러오기 전에). 아래 ‘이번 달 홈’
 // 크기는 보는 달을 실제 UTC 날짜로 정해서, 매달 1일 KST 00~09시(UTC 는 아직 지난달)에는 지난달 홈(오늘 예산·최근 7일 띠·도전 카드가 없어 1.2 KB 작다)을
 // 쟀고 다른 날에도 날짜에 따라 0.7 KB 남짓 달랐다. 이 부하에서는 31일짜리 달의 초순이 가장 크게 재지므로 그날로 둔다(중순보다 0.5 KB 남짓 크다).
-const FIXED_KST_DAY = "2026-12-02";
+// V22.9.150 홈 개편: 가장 크게 재지는 날이 바뀌어 고정 날짜를 2026-12-02(수) → 2026-12-21(월)로 옮겼다. 새 홈은 월·화요일에만 ‘지난주 한 장’ 카드가
+// 붙어 그날이 가장 크다 — 같은 부하로 2026-12 의 서른하루를 모두 재면 월요일 7·14·21일 39.1 KB(말일 가까운 28일은 문장이 짧아 37.6 KB), 화요일
+// 37.8~38.9 KB, 그 밖의 날 36.5~38.0 KB 이고 21일(39,127 B)이 가장 크다(옮기기 전 날짜 12-02 는 38,013 B — 그날로 두면 가장 큰 화면보다 1.1 KB
+// 작게 잰다). 두 모드에서 같은 값이다.
+const FIXED_KST_DAY = "2026-12-21";
 const RealDate = globalThis.Date;
 const FIXED_NOW = RealDate.parse(`${FIXED_KST_DAY}T12:00:00+09:00`);
 class FixedDate extends RealDate {
@@ -71,8 +75,12 @@ try {
   const homeHtml = await home.text();
   // V22.9.149: 잰 화면이 이번 달 홈인지 먼저 본다 — 다른 달을 보면 이번 달에만 나오는 것(오늘 예산·최근 7일 띠·도전 카드)이 빠져 작게 재진다.
   eq(homeHtml.includes('class="appMonthAway"'), false, "the measured home is the current month (no other-month band)");
-  ok(homeHtml.includes('<ol class="homeWeek"'), "the measured home carries the current-month 7-day strip");
-  ok(homeHtml.includes('class="homeDailyPlan homePace"'), "the measured home shows this month's daily budget plan (not the empty one)");
+  // V22.9.150 홈 개편: 이번 달에만 나오는 것이 ‘최근 7일’ 띠·하루 예산 상자에서 이번 주 일곱 칸(.hv2Days)·머리 카드의 속도 문장(.hv2Say)·오늘까지의
+  // 흐름 그래프(.hv2Chart — 지난달이면 is-past)·지난주 한 장(.hv2Recap, 월·화요일)으로 바뀌었다. 잰 화면이 그 넷을 모두 실은 가장 큰 모양인지 본다.
+  ok(homeHtml.includes('<ol class="hv2Days"') && !homeHtml.includes('<ol class="homeWeek"'), "the measured home carries this week's seven cells (the old 7-day strip is gone)");
+  ok(/<div class="hv2Say(?: is-over)?"><p[ >]/.test(homeHtml) && !homeHtml.includes('class="homeDailyPlan'), "the measured home shows this month's pace sentence (not the empty-budget link, not the old plan box)");
+  ok(/<figure class="hv2Chart(?: is-saved)?" /.test(homeHtml), "the measured home draws the flow chart up to today (not a past month's)");
+  ok(homeHtml.includes('<section class="hv2Card hv2Recap"'), "the measured home carries last week's card (Monday — the largest current-month home)");
   const bytes = Buffer.byteLength(homeHtml);
   ok(bytes <= 44 * 1024, `the current-month home stays inside the 44 KiB budget (${bytes} bytes)`);
   // 예산이 의미를 가지려면 여유가 카드 한 장보다 커야 한다. 피드 카드는 약 1.7KB 다.

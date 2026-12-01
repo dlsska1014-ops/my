@@ -221,8 +221,13 @@ function outcome(fx, run) {
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, "<time>")
     .replace(/(invite_code\\?":\\?")[A-Z0-9]{6,12}/g, "$1<code>")
     .replace(/trace=[A-Z0-9]{6,12}/g, "trace=<trace>"); // 카카오 로그인 왕복의 추적 번호(요청마다 새로 만든다)
+  // V22.9.150 홈 개편: 새 홈은 최근 내역 행마다 그 기록의 저장 시각(data-c, 밀리초)을, 홈 머리에 그 가운데 가장 늦은 값(data-hv2-seen)을 싣는다(‘새로’ 표의 기준).
+  // 방 장면의 기록은 장면이 카카오 말로 방금 만든 것이라 저장 시각이 벽시계다 — 위에서 <time> 으로 적는 ISO 시각과 같은 값의 다른 꼴이고, 같은 흐름을 두 번 돌려도
+  // 끝 몇 자리가 다르다(끈 운영을 두 번 돌려 다른 곳은 방 가계부 홈으로 끝나는 장면마다 이 값 셋뿐이었다: 홈 머리 하나 + 그 방의 기록 두 줄).
+  // 끝 화면에서 그 두 속성의 숫자만 이름으로 바꿔 적는다. 속성이 있고 없음·행 수와 순서·다른 속성과 글은 그대로 견준다(픽스처 가계부의 고정된 시각도 같은 이름이 된다).
+  const cleanPage = (text) => clean(text).replace(/ (data-hv2-seen|data-c)="\d+"/g, ' $1="<ms>"');
   return {
-    hops: clean(run.hops.join(" → ")), end: run.end, status: String(run.status), title: run.title, page: clean(run.html || ""),
+    hops: clean(run.hops.join(" → ")), end: run.end, status: String(run.status), title: run.title, page: cleanPage(run.html || ""),
     cookies: clean(run.jar.snapshot()), events: clean(opsEvents().join(" ¶ ")), db: clean(dbText(fx)),
   };
 }

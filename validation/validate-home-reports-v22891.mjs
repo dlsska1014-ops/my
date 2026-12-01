@@ -90,24 +90,43 @@ try {
   eq(source.includes("await fetchAdminRowsRange(env, { householdId, start: weekStart"), false, "리포트를 위해 새 조회를 덧붙이지 않았다");
 
   // 2. 네 장이 있고, 서로 다른 질문에 답한다.
+  // V22.9.150 홈 개편: 네 질문 가운데 둘은 새 홈 카드가 답한다 — ‘어디에 썼나’ 는 .hv2Cats(그 달에 지출이 있을 때), ‘앞으로 나갈 돈’ 은 .hv2Up(이번 달에 남은
+  // 정기 지출이 있을 때). 새 홈 카드가 선 화면에서는 켜 둔 리포트 묶음에서 그 두 장이 빠진다(한 화면에 같은 합계가 둘이 되지 않게). 그래서 이 화면의 네 장은
+  // 리포트 묶음의 두 장(최근 7일·예산 항목)과 새 홈 카드 두 장이다. 아래 3·4 의 성질(링크 하나·같은 숫자를 다시 적지 않기)도 네 장 모두에서 본다.
   const section = (home.html.match(/<section class="homeReports"[\s\S]*?<\/section>/) || [""])[0];
   ok(section.length > 0, "리포트 섹션이 렌더된다");
   const cards = [...section.matchAll(/<article class="homeReport">([\s\S]*?)<\/article>/g)].map((m) => m[1]);
-  eq(cards.length, 4, `리포트는 네 장이다 (${cards.length})`);
+  eq(cards.length, 2, `리포트 묶음은 새 홈 카드가 대신하지 않는 두 장이다 (${cards.length})`);
   const paceName = (name) => (/^(?:최근 7일|마지막 7일|이번 달)$/.test(name) ? "최근 7일" : name); // V22.9.89 U-11: 카드 머리 = 기간 이름(보는 달에 따라 다름)
   const questions = cards.map((card) => paceName((card.match(/<span>([^<]*)<\/span>/) || [])[1] || ""));
-  eq(questions.join(","), "어디에 썼나,최근 7일,예산 항목,앞으로 나갈 돈", `네 질문이 지시서와 같다 (${questions.join(", ")})`);
-  eq(new Set(questions).size, 4, "네 질문이 서로 다르다");
+  eq(questions.join(","), "최근 7일,예산 항목", `리포트 묶음의 두 질문이 지시서의 순서대로다 (${questions.join(", ")})`);
+  const catsOf = (html) => (html.match(/<section class="hv2Card hv2Cats"[\s\S]*?<\/section>/) || [""])[0];
+  const upOf = (html) => (html.match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0];
+  const catsCard = catsOf(home.html);
+  const upCard = upOf(home.html);
+  ok(catsCard.length > 0 && upCard.length > 0, "새 홈 카드 둘(어디에 썼나·앞으로 나갈 돈)이 렌더된다");
+  const titleOf = (card) => ((card.match(/<h2 id="[^"]*">([^<]*)<\/h2>/) || [])[1] || "").replace(/^이번 달 /, "");
+  const allQuestions = [titleOf(catsCard), ...questions, titleOf(upCard)];
+  eq(allQuestions.slice().sort().join(","), ["어디에 썼나", "최근 7일", "예산 항목", "앞으로 나갈 돈"].sort().join(","), `화면의 네 질문이 지시서의 넷과 같다 (${allQuestions.join(", ")})`);
+  eq(new Set(allQuestions).size, 4, "네 질문이 서로 다르다");
+  // 같은 질문에 두 번 답하지 않는다 — 새 홈 카드가 선 화면의 리포트 묶음·요약 카드에는 그 이름의 칸이 없다.
+  eq(home.html.split("<span>어디에 썼나</span>").length - 1 + (home.html.split("<span>앞으로 나갈 돈</span>").length - 1) + (home.html.split("<dt>앞으로 나갈 돈</dt>").length - 1), 0, "새 홈 카드가 답하는 질문을 다른 카드가 다시 답하지 않는다");
 
   // 3. 카드마다 링크는 하나. 둘 이상이면 어디로 가는 카드인지 흐려진다.
   for (const [index, card] of cards.entries()) {
     const links = (card.match(/<a\b/g) || []).length;
     eq(links, 1, `${questions[index]} 카드의 링크는 하나다 (${links})`);
   }
+  for (const [name, card] of [["어디에 썼나", catsCard], ["앞으로 나갈 돈", upCard]]) {
+    const links = (card.match(/<a\b/g) || []).length;
+    eq(links, 1, `${name} 카드의 링크는 하나다 (${links})`);
+  }
   // 기존 분석 화면으로 간다 — 같은 계산을 두 번 구현하지 않고 진입점 역할만 한다(7.4).
-  ok(section.includes('href="/my/analysis?month='), "소비 분석으로 가는 길이 있다");
+  // V22.9.150 홈 개편: 소비 분석으로 가는 길은 ‘어디에 썼나’ 새 홈 카드가 맡는다(분류 몫을 보여 주는 종합 리포트 보기로). 정기 화면으로 가는 길도 본다.
+  ok(catsCard.includes('href="/my/analysis?month='), "소비 분석으로 가는 길이 있다");
   ok(section.includes("view=report"), "종합 리포트로 가는 길이 있다");
   ok(section.includes('href="/budgets?month='), "예산 설정으로 가는 길이 있다");
+  ok(upCard.includes('href="/reserve-plans?month='), "정기 수입·지출로 가는 길이 있다");
 
   // 4. 하단 한 줄은 해석이다. 대표 숫자를 그대로 다시 적으면 안 된다.
   // V22.9.149: 시계와 자료가 고정이라 카드마다 대표 줄을 미리 안다 — 대표 줄이 그 값과 통째로 같고, 그 숫자가 해석 줄에는 없는지 늘 본다. 예전에는
@@ -123,9 +142,25 @@ try {
     eq(headline, expectedHeadline, `${questions[index]} 카드의 대표 줄`);
     eq(read.includes(number), false, `${questions[index]} 해석이 대표 숫자를 그대로 반복하지 않는다 (${read})`);
   }
+  // V22.9.150 홈 개편: 새 홈 카드 두 장의 대표 줄도 같은 값이다(자리가 옮겨졌을 뿐 계산은 그대로). 이 두 장에는 해석 줄 대신 내역이 있으므로 ‘같은 숫자를
+  // 다시 적지 않는다’ 를 그 꼴에 맞게 본다 — 어디에 썼나는 대표 금액이 카드에 한 번만 나오고 그 옆 몫(%)이 그 달 지출(요약 카드)에 대한 비율이며,
+  // 앞으로 나갈 돈은 합계가 아래 항목 금액의 합이고 건수가 항목 줄 수다(합계와 내역이 따로 놀지 않는다).
+  const won = (text) => Number(String(text).replace(/[^\d]/g, ""));
+  const catRows = [...catsCard.matchAll(/<li[^>]*>[\s\S]*?<p class="hv2CatName"><span>([^<]*)<\/span>(?:<small>([^<]*)<\/small>)?<\/p>[\s\S]*?<b>([\d,]+원)<\/b><\/li>/g)].map((m) => ({ name: m[1], share: m[2] || "", amount: m[3] }));
+  const summaryExpense = won((home.html.match(/<section class="homeSummary"[\s\S]*?<dt>지출<\/dt><dd><b data-ab-num-unit="원">([\d,]+)<\/b>/) || [])[1] || "");
+  eq(`${catRows[0]?.name} ${catRows[0]?.amount}`, representative["어디에 썼나"][0], "어디에 썼나 카드의 대표 줄(가장 많이 쓴 곳)");
+  eq(catsCard.split(representative["어디에 썼나"][1]).length - 1, 1, "어디에 썼나 카드가 대표 숫자를 한 번만 적는다");
+  eq(catRows[0]?.share, `${Math.round((won(catRows[0]?.amount) / summaryExpense) * 100)}%`, `어디에 썼나의 몫은 그 달 지출(요약 카드 ${summaryExpense}원)에 대한 비율이다`);
+  eq(catRows.reduce((sum, row) => sum + won(row.amount), 0), summaryExpense, "어디에 썼나의 분류 금액을 더하면 요약 카드의 지출이다");
+  const upSum = upCard.match(/<p class="hv2UpSum"><b>([\d,]+원)<\/b> · ([\d,]+)건<\/p>/) || [];
+  const upItems = [...upCard.matchAll(/<li[^>]*>[\s\S]*?<em>([\d,]+원)<\/em><\/li>/g)].map((m) => won(m[1]));
+  eq(upSum[1], representative["앞으로 나갈 돈"][0], "앞으로 나갈 돈 카드의 대표 줄(합계)");
+  eq(upItems.length, Number(upSum[2]), `앞으로 나갈 돈의 건수가 항목 줄 수와 같다 (${upSum[2]}건 · ${upItems.length}줄)`);
+  eq(upItems.reduce((sum, value) => sum + value, 0), won(upSum[1]), "앞으로 나갈 돈의 합계가 항목 금액의 합이다");
 
   // 5. 쓰는 속도 — 지난 4주. 자료가 없는 주는 빈 자리로 둔다.
-  const paceCard = cards[1];
+  // V22.9.150 홈 개편: 리포트 묶음의 첫 장이 됐다(‘어디에 썼나’ 가 새 홈 카드로 빠져서) — 자리 번호 대신 이름으로 고른다.
+  const paceCard = cards[questions.indexOf("최근 7일")];
   eq((paceCard.match(/<i\b/g) || []).length, 4, "막대는 네 개다");
   ok(source.includes("if (startKey < monthStart) return { covered: false, amount: 0 };"), "달 시작보다 앞선 주는 자료 없음으로 표시한다");
   ok(source.includes('class="isBlank"'), "자료 없는 주는 0원 막대가 아니라 빈 자리다");
@@ -140,7 +175,9 @@ try {
   eq(paceRead, "직전 7일보다 ▼ 295,200원 덜 쓰는 속도입니다", "쓰는 속도가 이 달 안의 두 주(342,300원 → 47,100원)를 견준다");
 
   // 6. 대표 숫자는 P0 하나뿐이라는 3장 규칙을 깨지 않는다 — 리포트는 num-lg 다.
-  eq((home.html.match(/class="homeBudgetAmount"/g) || []).length, 1, "34px 대표 숫자는 여전히 화면에 하나다");
+  // V22.9.150 홈 개편: P0 의 대표 숫자는 머리 카드의 큰 숫자(.hv2Big — 옛 .homeBudgetAmount)다. 새 홈 카드의 합계(.hv2UpSum)·분류 금액도 그 크기를 쓰지 않는다.
+  eq((home.html.match(/<p class="hv2Big[ "]/g) || []).length, 1, "34px 대표 숫자는 여전히 화면에 하나다");
+  const homeCssPath = (home.html.match(/\/assets\/home-v\d+\.css/) || [""])[0];
   const shellFixture = await createV2265QaFixture();
   try {
     const shell = await app.fetch(new Request("https://malhaebook.com/assets/accountbook-shell-v229136.css"), shellFixture.env, {});
@@ -153,6 +190,17 @@ try {
     ok(css.includes("@media(min-width:1181px)"), "우측 열 기준점이 1180px 다");
     const railOnly = css.slice(css.indexOf("@media(min-width:1320px)"), css.indexOf("body.abV22812Shell .abActivityHead"));
     eq(railOnly.includes(".homeReport"), false, "1320px 사용 내역 기준점은 홈 리포트에 영향을 주지 않는다");
+    // V22.9.150 홈 개편: 새 홈 카드의 숫자는 새 홈 스타일시트가 정한다. 그 자산에서 대표 숫자 크기(34px 이상이 될 수 있는 글자)를 쓰는 규칙은 머리 카드의
+    // 큰 숫자(.hv2Big)뿐이어야 한다 — 어디에 썼나·앞으로 나갈 돈의 숫자가 P0 와 같은 크기가 되면 3장 규칙이 깨진다.
+    const homeCssResponse = await app.fetch(new Request(`https://malhaebook.com${homeCssPath || "/assets/none.css"}`), shellFixture.env, {});
+    const homeCss = (await homeCssResponse.text()).replace(/\/\*[\s\S]*?\*\//g, "");
+    const bigRules = [...homeCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => {
+      const size = (m[2].match(/(?:^|;)\s*font-size\s*:\s*([^;]+)/) || [])[1] || "";
+      return [...size.matchAll(/([\d.]+)px/g)].some((n) => Number(n[1]) >= 34);
+    }).map((m) => m[1].trim());
+    eq(homeCssResponse.status, 200, "새 홈 스타일시트가 서빙된다");
+    ok(bigRules.length > 0 && bigRules.every((selector) => selector.split(",").every((part) => part.trim().startsWith(".hv2Big"))),
+      `새 홈 스타일시트에서 대표 숫자 크기를 쓰는 것은 머리 카드의 큰 숫자뿐이다 (${bigRules.join(" | ")})`);
   } finally {
     shellFixture.restore();
   }
@@ -161,6 +209,8 @@ try {
   const mobile = await renderHome(seed, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)");
   const mobileSection = (mobile.html.match(/<section class="homeReports"[\s\S]*?<\/section>/) || [""])[0];
   eq(mobileSection, section, "모바일과 데스크톱이 같은 리포트 마크업을 받는다");
+  // V22.9.150 홈 개편: 새 홈 카드 두 장도 같은 마크업이다.
+  eq(catsOf(mobile.html) + upOf(mobile.html), catsCard + upCard, "모바일과 데스크톱이 같은 새 홈 카드 마크업을 받는다");
   // 모바일은 사이드바 대시보드를 그리지 않아 한 번 덜 묻는다. 늘지만 않으면 된다.
   ok(mobile.calls.length <= home.calls.length, `모바일도 질의 수가 늘지 않는다 (${mobile.calls.length} ≤ ${home.calls.length})`);
 
@@ -170,6 +220,12 @@ try {
   const emptySection = (empty.html.match(/<section class="homeReports"[\s\S]*?<\/section>/) || [""])[0];
   ok(emptySection.includes("아직 기록 없음"), "기록이 없으면 그렇게 말한다");
   eq(/NaN|Infinity|undefined/.test(emptySection), false, "빈 상태에서 계산이 깨지지 않는다");
+  // V22.9.150 홈 개편: 지출이 없는 달에는 ‘어디에 썼나’ 새 홈 카드가 서지 않는다 — 그때는 리포트 묶음의 그 카드가 돌아와 ‘아직 기록 없음’ 을 말한다
+  // (질문이 화면에서 사라지지 않는다). ‘앞으로 나갈 돈’ 은 남은 정기 지출(월세)이 있어 여전히 새 홈 카드다.
+  const emptyQuestions = [...emptySection.matchAll(/<article class="homeReport"><div class="homeReportTop"><span>([^<]*)<\/span>/g)].map((m) => paceName(m[1]));
+  eq(emptyQuestions.join(","), "어디에 썼나,최근 7일,예산 항목", `지출이 없으면 ‘어디에 썼나’ 는 리포트 묶음의 카드가 답한다 (${emptyQuestions.join(", ")})`);
+  ok(catsOf(empty.html) === "" && upOf(empty.html).length > 0, "지출이 없으면 새 ‘어디에 썼나’ 카드는 없고 ‘앞으로 나갈 돈’ 카드는 있다");
+  eq(/NaN|Infinity|undefined/.test(upOf(empty.html)), false, "빈 상태에서 새 홈 카드의 계산도 깨지지 않는다");
 
   // 9. V22.9.137 U-13: 홈 구성을 저장하지 않은 가계부는 리포트 섹션 없이 ‘이번 달 요약’ 카드 한 장이고, 질의 수는 같다(요약 카드도 새 조회 0).
   const plain = await renderHome(seed, undefined, {});

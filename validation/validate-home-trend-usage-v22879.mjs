@@ -81,29 +81,43 @@ const base = await (await get(`/app?month=2026-07${hh}`)).text();
 //
 // 질의 예산은 그대로다 — 일별 격자는 이미 받아 둔 rows 만 쓰고 새 질의를 하지 않는다.
 // 아래 질의 수 단언이 그것을 계속 지킨다.
-eq(selected(base), "일별", "홈은 기본으로 일별 흐름을 그려 둔다");
-ok(base.includes('class="readableTrendGrid"'), "기본 화면에 일별 격자가 실제로 있다");
-ok(!base.includes("보고 싶은 기간을 고르면"), "비어 있던 안내 문구는 더 이상 기본이 아니다");
+//
+// V22.9.150 홈 개편: 기본 홈은 다시 기간을 고르지 않은 채다. 다만 V22.9.0 앞의 ‘늘 비어 있는 큰 카드’ 가 아니라 맨 아래 접힌 칸(<details> ‘소비 흐름’)이고,
+// 날마다 쌓인 흐름은 머리 카드의 그래프(.hv2Chart)가 늘 그린다. 접힌 칸에는 기간 탭 셋과 안내 한 줄만 싣고, 일별·주별·월별을 고르면 그 칸이 열린 채
+// 예전 그래프를 그린다(일별 격자 — 날마다 그날 기록으로 가는 링크 — 는 고른 화면에만 있다). 아래 단언은 그 짜임을 본다: 기본 = 접힘·탭 셋·안내·격자 없음,
+// 고름 = 열림·그 탭만 고른 표시·안내 없음. 일별 격자의 성질(31칸, 인라인 style 없음)은 일별을 고른 화면에서 그대로 본다.
+const weekly = await (await get(`/app?month=2026-07${hh}&trend=weekly`)).text();
+const monthly = await (await get(`/app?month=2026-07${hh}&trend=monthly`)).text();
+const daily = await (await get(`/app?month=2026-07${hh}&trend=daily`)).text();
+const trendBlock = (html) => (html.match(/<details class="homeInsights hv2Trend"[\s\S]*?<\/details>/) || [""])[0];
+eq(selected(base), undefined, "기본 홈은 기간을 고르지 않은 채다(소비 흐름 칸이 접혀 있다)");
+ok(trendBlock(base).startsWith('<details class="homeInsights hv2Trend"><summary>소비 흐름</summary>'), "기본 홈의 소비 흐름 칸은 접힌 <details> 다");
+ok(!base.includes('class="readableTrendGrid"') && base.includes('<figure class="hv2Chart'), "기본 화면은 일별 격자를 싣지 않고, 날마다 쌓인 흐름은 머리 카드 그래프가 그린다");
+ok(daily.includes('class="readableTrendGrid"') && (daily.match(/class="dailyCell/g) || []).length === 31, "일별을 고르면 일별 격자 31칸이 실제로 있다");
+ok(trendBlock(base).includes('<div class="homeTrendPanel"><p class="homeTrendHint">보고 싶은 기간을 고르면 그래프가 열립니다.</p></div>'), "접힌 칸에는 기간을 고르라는 안내 한 줄만 있다");
+ok([weekly, monthly, daily].every((html) => trendBlock(html).startsWith('<details class="homeInsights hv2Trend" open>') && !html.includes("보고 싶은 기간을 고르면")), "기간을 고르면 그 칸이 열린 채 오고 안내 문구는 없다");
 // 인라인 style 을 걷어낸 것이 되돌아오면 여기서 걸린다 — 칸마다 style="" 을 다시
-// 붙이는 순간 27 KB 가 돌아오고, 그러면 이 기본값을 유지할 수 없게 된다.
-eq((base.match(/class="dailyCell[^"]*" style=/g) || []).length, 0, "일별 칸은 인라인 style 을 다시 달지 않는다");
+// 붙이는 순간 27 KB 가 돌아온다(V22.9.150: 격자가 있는 일별 화면에서 본다).
+eq((daily.match(/class="dailyCell[^"]*" style=/g) || []).length, 0, "일별 칸은 인라인 style 을 다시 달지 않는다");
 ok(base.includes("homeTrendSeg"), "the period tabs are always present");
+eq((trendBlock(base).match(/<a href="\/app\?month=2026-07&amp;household_id=house-home&amp;trend=(?:daily|weekly|monthly)#homeTrend">/g) || []).length, 3, "접힌 칸의 기간 탭 셋은 모두 고를 수 있는 링크다");
 // V22.9.137 U-13: 게이지 대신 ‘이번 달 요약’ 카드가 그 달 지출과 수입을 그대로 보인다(비율은 적지 않는다).
 eq(base.includes("수입 대비 사용"), false, "the usage gauge no longer renders");
 eq(/<em>7%<\/em>/.test(base), false, "no income usage rate on the home");
 ok(base.includes('<div><dt>지출</dt><dd><b data-ab-num-unit="원">248,600</b><small>원</small></dd></div>') && base.includes('<div><dt>수입</dt><dd><b data-ab-num-unit="원">3,380,000</b><small>원</small></dd></div>'), "the summary card shows the month's spend and income");
 
-const weekly = await (await get(`/app?month=2026-07${hh}&trend=weekly`)).text();
-const monthly = await (await get(`/app?month=2026-07${hh}&trend=monthly`)).text();
-const daily = await (await get(`/app?month=2026-07${hh}&trend=daily`)).text();
 eq(selected(weekly), "주별", "the weekly view is selectable");
 eq(selected(monthly), "월별", "the monthly view is selectable");
 eq(selected(daily), "일별", "the daily view is selectable");
 
 // 잘못된 값은 조용히 기본으로 되돌아간다(오류를 내지 않는다). 기본이 "빈 패널"에서
 // "일별"로 바뀌었으므로 되돌아가는 자리도 함께 옮긴다 — 지키는 성질은 그대로다.
-const bogus = await (await get(`/app?month=2026-07${hh}&trend=zzz`)).text();
-eq(selected(bogus), "일별", "an unknown trend value falls back to the default view");
+// V22.9.150 홈 개편: 기본이 ‘접힌 칸’ 이 됐으므로 되돌아가는 자리도 그곳이다 — 고른 탭이 없고, 소비 흐름 칸이 기본 홈의 것과 글자까지 같다.
+const bogusResponse = await get(`/app?month=2026-07${hh}&trend=zzz`);
+const bogus = await bogusResponse.text();
+eq(bogusResponse.status, 200, "an unknown trend value does not error");
+eq(selected(bogus), undefined, "an unknown trend value falls back to the default view");
+eq(trendBlock(bogus), trendBlock(base), "잘못된 값의 소비 흐름 칸은 기본 홈의 접힌 칸과 같다");
 
 // 한 번에 한 패널만 그린다(셋을 다 그리면 예산을 넘는다).
 eq((weekly.match(/class="homeTrendPanel"/g) || []).length, 1, "only the selected panel is rendered");
@@ -128,6 +142,9 @@ const dailyBytes = Buffer.byteLength(daily);
 const dailyCost = dailyBytes - Buffer.byteLength(monthly);
 ok(dailyCost > 0, `일별 격자는 실제로 무언가를 그린다 (${dailyCost}B)`);
 ok(dailyCost < 6 * 1024, `일별 격자 31칸이 6 KiB 안에 들어온다 (${dailyCost}B)`);
+// V22.9.150 홈 개편: 이제 가장 가벼운 화면은 접힌 기본 홈이다 — 그래프를 싣지 않으므로 기간을 고른 어느 화면보다 가볍다.
+const baseBytes = Buffer.byteLength(base);
+ok([weekly, monthly, daily].every((html) => Buffer.byteLength(html) > baseBytes), `접힌 기본 홈은 기간을 고른 화면보다 가볍다 (${baseBytes}B)`);
 
 // 거래내역 탭은 트렌드를 그리지 않고 월별 질의도 하지 않는다.
 const tab = await (await get(`/app?month=2026-07&tab=transactions${hh}`)).text();

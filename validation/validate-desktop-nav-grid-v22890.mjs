@@ -67,8 +67,24 @@ try {
   eq(runtime.text.includes("data-ab-nav-budget"), false, "클라이언트 렌더러도 사라졌다");
   // 예산 사용률 자체는 사라지지 않았다 — 홈 P0 가 말한다(V22.8.88).
   // V22.9.87 V86:V-8: 예산 카드 머리는 보는 달에 따라 '이번 달 쓸 수 있는 돈'·'N월 예산에서 남은 돈'·'N월 쓸 수 있는 돈'이다. 이 검사의 달은 실제 시계로 지난달일 수 있어 카드 머리 자리와 세 이름을 함께 본다.
-  ok(/<div class="homeBudgetTop"><span>(이번 달 쓸 수 있는 돈|(\d{4}년 )?\d{1,2}월 (예산에서 남은 돈|쓸 수 있는 돈))<\/span>/.test(home.text), "예산 사용률은 홈 P0 에서 계속 보인다");
-  ok(home.text.includes('class="homeProgress"'), "사용률 게이지도 그대로다");
+  // V22.9.150 홈 개편: 홈 P0 는 새 머리 카드(.hv2Hero)다. 카드 머리는 h2.hv2Eyebrow(세 이름 그대로)이고 사용률은 그 카드의 .hv2Rate 가 말한다 —
+  // 예전 단언은 카드 머리만 봤지만 여기서는 사용률 글과 값(%)까지 본다.
+  ok(/<h2 class="hv2Eyebrow" id="hv2HeroT">(이번 달 쓸 수 있는 돈|(\d{4}년 )?\d{1,2}월 (예산에서 남은 돈|쓸 수 있는 돈))<\/h2>/.test(home.text), "홈 P0 는 여전히 예산 카드다(카드 머리)");
+  ok(/<span class="hv2Rate">예산 사용률 <b data-ab-num="[\d.]+" data-ab-num-style="percent">\d+%<\/b><\/span>/.test(home.text), "예산 사용률은 홈 P0 에서 계속 보인다");
+  eq((home.text.match(/예산 사용률/g) || []).length, 1, "사용률은 한 화면에서 한 번만 말한다(사이드바에 되살아나지 않았다)");
+  // 옛 사용률 게이지(homeProgress 막대)는 없다 — 머리 카드의 흐름 그래프(쌓인 예산 지출 선 + 예산 선)가 그 자리를 맡는다. 그래프는 아직 오지 않은
+  // 달에는 그리지 않으므로(쌓인 날이 없다) 실제 시계에 기대지 않게 시계를 그 달 안(7/15)에 잠깐 고정한 화면으로 본다.
+  const clockBefore = globalThis.__AB_QA_FIXED_NOW_MS;
+  globalThis.__AB_QA_FIXED_NOW_MS = Date.parse("2026-07-15T12:00:00+09:00");
+  let homeInMonth;
+  try {
+    homeInMonth = await get("/app?month=2026-07&household_id=house-home");
+  } finally {
+    globalThis.__AB_QA_FIXED_NOW_MS = clockBefore;
+  }
+  eq(homeInMonth.response.status, 200, "그 달 안에서 본 홈이 렌더된다");
+  ok(/<figure class="hv2Chart" data-days="31" data-today="15"/.test(homeInMonth.text) && homeInMonth.text.includes('<line class="hv2Cap"') && homeInMonth.text.includes('<path class="hv2Line"'), "사용률 게이지 자리는 흐름 그래프가 맡는다(예산 선·쌓인 지출 선)");
+  eq(home.text.includes('class="homeProgress"') || homeInMonth.text.includes('class="homeProgress"'), false, "옛 사용률 게이지는 남아 있지 않다");
 
   // 5. 사이드바 달력 자체는 남는다. 지시서는 "달력은 남깁니다"라고 명시한다.
   ok(!home.text.includes('class="abNavCalendar"'), "V22.9.83: 사이드바 달력은 걷어냈다(묶음을 모두 펼치며 아래 묶음이 첫 화면 밖으로 밀리던 것)");

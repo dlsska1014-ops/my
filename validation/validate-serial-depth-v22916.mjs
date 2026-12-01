@@ -108,7 +108,12 @@ for (const [label, path, limit] of screens) {
 
 // 홈의 렌더 결과가 예전과 같은 자리를 그린다 — 왕복을 줄이며 데이터를 빠뜨리지 않았는지.
 const home = await page(`/app?month=${month}&household_id=${householdId}`);
-ok(home.text.includes("homeDailyPlan"), "홈에 하루 환산 블록이 있다(예산·거래를 받았다)");
+// V22.9.150 홈 개편: 하루 환산은 머리 카드의 문장 칸(.hv2Say — 옛 .homeDailyPlan)이 말한다. 예산을 받아야 속도 문장(<p>)이 서고(못 받으면 예산 설정 링크뿐이다),
+// 밑줄(.hv2Foot)의 예산·예산 쓴 돈은 위에서 넣은 예산 1,500,000원과 기록 12건의 합(4,000 × 12 + 700 × 78 = 102,600원)이다 — 그 달 기록을 모두 세므로
+// 오늘이 며칠이든 같은 값이다.
+const homeSaysDaily = (html) => /<div class="hv2Say[^"]*"><p[ >]/.test(html);
+ok(homeSaysDaily(home.text), "홈에 하루 환산 문장이 있다(예산·거래를 받았다)");
+ok(home.text.includes("<div><span>예산</span><b>1,500,000원</b></div><div><span>예산 쓴 돈</span><b>102,600원</b></div>"), "홈 머리 카드 밑줄이 받은 예산과 그 달 기록 12건의 합을 적는다");
 ok(home.text.includes("기록 1") || home.text.includes("기록 12"), "홈 최근 내역에 이번 달 거래가 있다");
 ok(home.text.includes("WIFI♥") || home.text.includes("Bin"), "홈이 구성원 이름을 붙인다(구성원·사용자 행을 받았다)");
 
@@ -200,7 +205,8 @@ for (const [label, utterance, limit, expected] of kakaoCases) {
   db.__embed_unsupported = true;
   const fallback = await page(`/app?month=${month}&household_id=${householdId}`);
   ok(fallback.status === 200, `포함 조회가 거절돼도 홈이 열린다 (${fallback.status})`);
-  ok(fallback.text.includes("homeDailyPlan") && (fallback.text.includes("WIFI♥") || fallback.text.includes("Bin")), "두 단계 조회로도 같은 데이터를 그린다");
+  // V22.9.150 홈 개편: 위와 같은 자리(문장 칸의 속도 문장 · 밑줄의 예산)로 본다. 예산 쓴 돈은 위 카카오 기록이 더해져 달라졌으므로 예산만 견준다.
+  ok(homeSaysDaily(fallback.text) && fallback.text.includes("<div><span>예산</span><b>1,500,000원</b></div>") && (fallback.text.includes("WIFI♥") || fallback.text.includes("Bin")), "두 단계 조회로도 같은 데이터를 그린다");
   ok(support.household_members_households === false && support.household_members_users === false, "거절을 기억해 다음 요청부터는 바로 두 단계로 간다");
   const again = await page(`/app?month=${month}&household_id=${householdId}`);
   // V22.9.78 W-5: 위 홈 상한과 같은 이유로 고정지출 규칙 읽기 하나가 더해졌다.

@@ -13,7 +13,7 @@
 // §3 의 값과 V2 §5-1 용어(옛 이름이 다시 나오지 않음)를 확인하고, Astra 장면은 기록을 바꿔 다시 그린다.
 // 사용: node validation/validate-metric-consistency-v22989.mjs
 import { readFileSync } from "node:fs";
-import { counter, failure, fixture, intercept, page, showHomeReports, withClock } from "./lib-audit-v22934.mjs";
+import { counter, failure, fixture, homeSummaryCell, intercept, page, showHomeReports, withClock } from "./lib-audit-v22934.mjs";
 import { approxWon } from "../src/modules/domain/metric-labels.js";
 
 const t = counter("V22.9.89 숫자 신뢰(V2 §3 대조 30개 중 보호 화면 밖·용어 사전·월말 문장·정기 카드·연말정산·미등록 카드·기록 수·월요일 주·Astra 7건) 검사");
@@ -44,6 +44,11 @@ function seedV2(fx, rows = V2_ROWS) {
   for (const rule of fx.db.accountbook_recurring) if (rule.id === "recurring-rent") rule.last_applied_month = "2026-09";
 }
 const has = (haystack, needle) => String(haystack).includes(needle);
+// V22.9.150 홈 개편: 새 홈의 칸 — ‘앞으로 나갈 돈’ 카드(.hv2Up, 이번 달에 아직 나가지 않은 정기 지출이 있을 때만 선다 — 그때 요약 칸·리포트 카드·옛 정기 카드는
+// 같은 것을 두지 않는다)와 그 합계(.hv2UpSum 의 굵은 글), 머리 카드 밑줄의 ‘오늘 쓴 돈’ 칸(옛 .homeBudgetToday).
+const homeUpOf = (html) => (String(html).match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0];
+const homeUpSumOf = (html) => (homeUpOf(html).match(/<p class="hv2UpSum"><b>([^<]*)<\/b>/) || [])[1] || "";
+const homeTodayCellOf = (html) => (((String(html).match(/<div class="hv2Foot">[\s\S]*?<\/div><\/section>/) || [""])[0]).match(/<div>(<span>오늘 쓴 돈<\/span>(?:(?!<\/div>)[\s\S])*)<\/div>/) || [])[1] || "";
 // V22.9.149: /reserve-plans 의 칸 — 위 한 달 요약(.rp2Hero), 매달 자동 기록 목록(#fixed), 접힌 ‘납부·입금 일정’ 칸의 머리(summary), 제목(h2 — 이제 id 를 단다)의 자리.
 const reserveHeroOf = (html) => (String(html).match(/<section class="[^"]*\brp2Hero\b[^"]*"[\s\S]*?<\/section>/) || [""])[0];
 const reserveListOf = (html) => (String(html).match(/<section class="[^"]*\brp2List\b[^"]*" id="fixed"[\s\S]*?<\/section>/) || [""])[0];
@@ -62,23 +67,38 @@ await withClock("2026-10-29", async () => {
   await fixture(async (fx) => {
     seedV2(fx);
     // V22.9.137 U-13: 아래 U-07·U-11 의 리포트 카드는 홈 구성에서 켠 사람에게만 보인다(새 기본값은 ‘이번 달 요약’ 카드 한 장) — 켠 채 저장한 가계부로 본다.
-    const plainHome = text((await page(fx, `/app?${Q}`)).html);
-    t.ok(/이번 달 요약 [^]*?앞으로 나갈 돈 650,000 원/.test(plainHome), "U-07 홈 구성을 저장하지 않은 홈의 ‘이번 달 요약’ 카드도 ‘앞으로 나갈 돈’ 650,000원이다(같은 homeUpcomingOut)");
+    // V22.9.150 홈 개편: 반영 전 월세가 있는 이 홈의 ‘앞으로 나갈 돈’ 650,000원은 새 카드(.hv2UpSum) 한 곳에 있고, 요약 카드는 같은 칸을 두지 않는다
+    // (요약 카드는 그대로 있다 — 지출 칸 462,000원 = §3 #1). 요약 칸이 서는 달(남은 것이 없는 달)은 아래 ‘월세가 기록된 달’ 장면에서 본다.
+    const plainHtml = (await page(fx, `/app?${Q}`)).html;
+    t.eq(homeUpSumOf(plainHtml), "650,000원", "U-07 홈 구성을 저장하지 않은 홈의 ‘앞으로 나갈 돈’ 카드도 650,000원이다(같은 homeUpcomingOut)");
+    t.deepEq([homeSummaryCell(plainHtml, "앞으로 나갈 돈"), homeSummaryCell(plainHtml, "지출")], ["", "462,000원"], "U-07 새 카드가 선 홈의 ‘이번 달 요약’ 카드는 ‘앞으로 나갈 돈’ 칸을 두지 않는다(합계는 한 곳, 지출 칸은 §3 #1 462,000원)");
     showHomeReports(fx);
     const homeHtml = (await page(fx, `/app?${Q}`)).html;
     const home = text(homeHtml);
     t.ok(has(home, "남은 3일, 예산이 넉넉해요."), "U-04 남은 날이 5일 이하이고 월말 예상이 예산 안이면 짧게 말한다");
     // 빠른 입력 칸 아래 계산 줄("남은 예산 910,900원 · 하루 303,633원", 입력하면 바로 바뀌는 사실 계산)은 문장이 아니라 그대로 둔다.
-    t.ok(!/303,633원씩/.test(home), "U-04 10/29 픽스처에서 쓸 수 없는 하루 금액 문장 ‘303,633원씩 쓰면 돼요’가 나오지 않는다(V2 §3 #7)");
+    // V22.9.150 홈 개편: 속도 문장의 하루 금액은 형광펜(<mark>)에 싸여 글로 뽑으면 ‘303,633 원 씩’ 처럼 띄어진다 — 그 꼴도 함께 막는다.
+    t.ok(!/303,633 ?원 ?씩/.test(home), "U-04 10/29 픽스처에서 쓸 수 없는 하루 금액 문장 ‘303,633원씩 쓰면 돼요’가 나오지 않는다(V2 §3 #7)");
     t.ok(has(home, "이대로면 월말에 예산이 약 89만 원 남아요"), "U-03 월말 문장은 예산 범위를 말하고 §5-2 대로 반올림한다(§3 #8 888,893 → 약 89만 원)");
     t.ok(!has(home, "월말 예상대로면"), "U-03 예전 문장 ‘월말 예상대로면 888,893원이 남아요’가 없다");
     t.ok(has(home, "예산에 안 넣은 월세 650,000원은 따로 나가요"), "U-03 예산에 넣지 않은 분류의 반영 전 월세를 한 줄로 따로 알린다");
-    t.ok(has(home, "예산 1,230,000원 예산 쓴 돈 319,100원 예산 안 정한 지출 142,900원"), "U-02 홈 예산 카드 아래 줄 = 예산 · 예산 쓴 돈(§3 #2) · 예산 안 정한 지출(§3 #3, 옛 ‘예산 밖’)");
-    t.ok(/class="homeBudgetAmount"[^>]*>\s*<b[^>]*>910,900</.test(homeHtml) || has(home, "910,900원"), "§3 #4 홈 큰 숫자 남은 예산 910,900원");
+    // V22.9.150 홈 개편: 그 줄은 머리 카드 밑줄(.hv2Foot)이다 — 예산 · 예산 쓴 돈 · 오늘 쓴 돈 세 칸, 그 아래 ‘예산 안 정한 지출’ 한 줄. 밑줄의 예산 쓴 돈 +
+    // 예산 안 정한 지출은 요약 카드의 지출(§3 #1 462,000원)과 같다.
+    t.ok(has(home, "예산 1,230,000원 예산 쓴 돈 319,100원 오늘 쓴 돈 16,500원 예산 안 정한 지출 142,900원"), "U-02 홈 머리 카드 밑줄 = 예산 · 예산 쓴 돈(§3 #2) · 오늘 쓴 돈(§3 #12) · 예산 안 정한 지출(§3 #3, 옛 ‘예산 밖’)");
+    const footWon = (label) => Number(((home.match(new RegExp(`${label} ([\\d,]+)원`)) || [])[1] || "").replace(/,/g, ""));
+    t.eq(`${(footWon("예산 쓴 돈") + footWon("예산 안 정한 지출")).toLocaleString("en-US")}원`, homeSummaryCell(homeHtml, "지출"), "U-02 밑줄의 예산 쓴 돈 + 예산 안 정한 지출 = 요약 카드의 지출(§3 #1 = #2 + #3)");
+    // V22.9.150 홈 개편: 큰 숫자는 머리 카드의 .hv2Big 이다(굴리는 값 910900 = 화면 글 910,900 = 예산 1,230,000 − 예산 쓴 돈 319,100).
+    t.ok(/<p class="hv2Big"><b data-ab-num="910900" data-ab-num-unit="원"[^>]*>910,900<\/b><small>원<\/small><\/p>/.test(homeHtml) && 1230000 - footWon("예산 쓴 돈") === 910900, "§3 #4 홈 큰 숫자 남은 예산 910,900원");
     t.ok(/<span>오늘 쓴 돈<\/span><b>16,500원<\/b>/.test(homeHtml), "U-01 한도 안의 오늘 쓴 돈(§3 #12 16,500원)에 수입 색(income)을 쓰지 않는다");
-    t.ok(has(home, "정기 수입·지출 매달 나감 650,000원 · 들어옴 0원 이번 달 아직 안 나감 1건(월세 · 5일) 납부·입금 일정 1건 · 자동차보험 2027년 8월"),
-      "U-07 홈 정기 카드: 매달 고정 항목이 첫 줄, 아직 안 나간 월세, 납부·입금 일정은 셋째 줄(ISO 날짜 없음)");
-    t.ok(/앞으로 나갈 돈 정기지출 650,000원/.test(home), "U-07 요약 카드의 ‘앞으로 나갈 돈’도 같은 650,000원이다(같은 homeUpcomingOut)");
+    // V22.9.150 홈 개편: 아직 안 나간 월세가 있는 이 홈은 옛 정기 카드 자리에 새 ‘앞으로 나갈 돈’ 카드가 선다 — 합계·건수, 아직 안 나간 월세 한 줄(지정일 5일이 지나
+    // 반영 대기), 납부·입금 일정은 맨 아래 줄. 옛 정기 카드의 첫 줄(매달 나감 · 들어옴)은 아래 ‘월세가 기록된 달’ 장면에서 본다.
+    t.ok(has(home, " 앞으로 나갈 돈 정기 수입·지출 650,000원 · 1건 5 일 월세 10월 5일 · 반영 대기 650,000원 납부·입금 일정 1건 · 자동차보험 2027년 8월 ") && !/\d{4}-\d{2}-\d{2}/.test(text(homeUpOf(homeHtml))) && !has(homeHtml, "class=\"homeReserveCard\""),
+      "U-07 홈 ‘앞으로 나갈 돈’ 카드(정기 카드 자리): 합계·건수가 첫 줄, 아직 안 나간 월세, 납부·입금 일정은 맨 아래 줄(ISO 날짜 없음)");
+    // V22.9.150 홈 개편: 리포트 카드를 켠 홈도 합계는 새 카드 한 곳이다 — 리포트 묶음의 ‘앞으로 나갈 돈’ 카드와 요약 칸은 이 화면에서 빠진다.
+    t.ok(homeUpSumOf(homeHtml) === "650,000원" && !has(homeHtml, "<div class=\"homeReportTop\"><span>앞으로 나갈 돈</span>") && homeSummaryCell(homeHtml, "앞으로 나갈 돈") === "",
+      "U-07 리포트 카드를 켠 홈의 ‘앞으로 나갈 돈’도 새 카드 한 곳의 같은 650,000원이다(같은 homeUpcomingOut)");
+    // V22.9.150 홈 개편: 새 ‘이번 주’ 카드는 월요일(10/26)부터 오늘(10/29)까지를 더한다 — §3 손계산의 26~29일 70,400원(최근 7일 124,400원과 다른 기간).
+    t.ok(has(home, " 이번 주 70,400원 "), "U-11 홈 ‘이번 주’ 합계는 월요일부터 오늘까지 70,400원이다(한 주는 월요일 시작)");
     t.ok(has(homeHtml, "<div class=\"homeReportTop\"><span>최근 7일</span>") && !has(homeHtml, "<span>쓰는 속도</span>"), "U-11 최근 7일을 견주는 홈 카드 이름은 ‘최근 7일’이다(한 주와 다른 기간)");
     const reserveHtml = (await page(fx, `/reserve-plans?${Q}`)).html;
     const reserve = text(reserveHtml);
@@ -124,6 +144,20 @@ await withClock("2026-10-29", async () => {
       t.deepEq(found, [], `U-02 ${name} 화면에 옛 이름(${RETIRED.join("·")})이 없다`);
     }
     t.deepEq(["분석 신뢰도", "가계부 경보", "예산 밖"].filter((label) => has(cockpit + report, label)), [], "U-02 소비 분석(한눈에 보기·종합 리포트)에도 옛 이름 셋이 없다(‘관측 기간’은 D-5 결정 뒤)");
+  });
+
+  // ── V22.9.150 홈 개편: 월세가 기록된 달(표식 10월 — 남은 정기 지출 없음)은 새 카드가 서지 않고 옛 정기 카드·요약 칸·리포트 카드가 그대로 선다 ──
+  await fixture(async (fx) => {
+    seedV2(fx);
+    for (const rule of fx.db.accountbook_recurring) if (rule.id === "recurring-rent") rule.last_applied_month = "2026-10";
+    showHomeReports(fx);
+    const homeHtml = (await page(fx, `/app?${Q}`)).html;
+    const home = text(homeHtml);
+    t.ok(homeUpOf(homeHtml) === "" && has(home, " 정기 수입·지출 매달 나감 650,000원 · 들어옴 0원 이번 달 나갈 항목은 모두 기록됐어요 납부·입금 일정 1건 · 자동차보험 2027년 8월 "),
+      "U-07 홈 정기 카드: 매달 고정 항목이 첫 줄, 이번 달 기록 상태, 납부·입금 일정은 셋째 줄(ISO 날짜 없음)");
+    t.ok(/이번 달 요약 [^]*?앞으로 나갈 돈 0 원/.test(home) && /앞으로 나갈 돈 정기지출 0원/.test(home) && homeSummaryCell(homeHtml, "앞으로 나갈 돈") === "0원",
+      "U-07 남은 것이 없는 달은 ‘이번 달 요약’ 카드의 ‘앞으로 나갈 돈’ 칸과 리포트 카드가 같은 0원이다(같은 homeUpcomingOut)");
+    t.ok(!has(home, "예산에 안 넣은 월세"), "U-03 월세가 기록된 달에는 ‘예산에 안 넣은 월세 …원은 따로 나가요’ 를 적지 않는다(아직 안 나간 것만 알린다)");
   });
 
   // ── Astra 2·1: 오늘 뒤 날짜 기록(10/30 가스비 50,000 · 11/5 보증금 900,000) ──
@@ -207,7 +241,8 @@ await withClock("2026-10-29", async () => {
     seedV2(fx);
     await withClock("2026-10-15", async () => {
       const home = text((await page(fx, `/app?${Q}`)).html);
-      t.ok(/이번 달의 48%가 지났고 예산은 \d+%만 썼어요\. 하루 [\d,]+ ?원씩 쓰면 돼요\./.test(home), "U-04 15일로 고정한 V2 픽스처에서는 지금 문장이 유지된다");
+      // V22.9.150 홈 개편: 하루 금액이 형광펜(<mark>)에 싸여 글로 뽑으면 ‘53,582 원 씩’ 처럼 띄어진다(문장·금액은 그대로).
+      t.ok(/이번 달의 48%가 지났고 예산은 \d+%만 썼어요\. 하루 [\d,]+ ?원 ?씩 쓰면 돼요\./.test(home), "U-04 15일로 고정한 V2 픽스처에서는 지금 문장이 유지된다");
     });
   });
 
@@ -252,10 +287,12 @@ await withClock("2026-10-29", async () => {
   // 있으면 오늘 아침 남은 예산 1,200,000원 → 하루 100,000원. 예전 비교는 오늘 쓴 돈을 뺀 뒤의 한도(91,666원)와 모든 분류·정기 자동 기록을 견줬다.
   await fixture(async (fx) => {
     const base = [tx("lim-0", "2026-10-05", "expense", 30000, "식비", "장보기", "국민카드")];
-    const todayLine = async () => ((await page(fx, `/app?${Q}`)).html.match(/<div class="homeBudgetToday">([\s\S]*?)<\/div>/) || [])[1] || "";
+    // V22.9.150 홈 개편: ‘오늘 쓴 돈’ 은 머리 카드 밑줄(.hv2Foot)의 셋째 칸이다(옛 .homeBudgetToday). 한도를 넘으면 금액 뒤에 <em>하루 한도를 넘었어요</em> 가 붙는다
+    // — 예전에는 이름 칸에 그 말을 붙이고 금액을 넘침 색(expense)으로 칠했다. 지금은 그 말(<em>)이 경고 글자색이다(홈 CSS 자산의 .hv2Foot em).
+    const todayLine = async () => homeTodayCellOf((await page(fx, `/app?${Q}`)).html);
     await withClock("2026-10-20", async () => {
       seedV2(fx, base);
-      t.ok(/하루 100,000 ?원씩 쓰면 돼요/.test(text((await page(fx, `/app?${Q}`)).html)), "독립 검토 1 장면: 오늘 아침 하루 금액은 100,000원이다");
+      t.ok(/하루 100,000 ?원 ?씩 쓰면 돼요/.test(text((await page(fx, `/app?${Q}`)).html)), "독립 검토 1 장면: 오늘 아침 하루 금액은 100,000원이다");
       seedV2(fx, [...base, tx("lim-1", "2026-10-20", "expense", 100000, "식비", "회식", "국민카드")]);
       t.eq(await todayLine(), "<span>오늘 쓴 돈</span><b>100,000원</b>", "독립 검토 1 안내받은 하루 금액만큼 쓰면 넘었다고 하지 않는다(예전 ‘하루 한도를 넘었어요’)");
       seedV2(fx, [...base, tx("lim-2", "2026-10-20", "expense", 200000, "의료", "병원", "국민카드")]);
@@ -263,7 +300,10 @@ await withClock("2026-10-29", async () => {
       seedV2(fx, [...base, tx("lim-3", "2026-10-20", "expense", 300000, "식비", "정기 배송", "국민카드", "user-bin", { source: "recurring", raw_text: "recurring:recurring-meal:2026-10" })]);
       t.eq(await todayLine(), "<span>오늘 쓴 돈</span><b>300,000원</b>", "독립 검토 1 정기 자동 기록은 하루 한도와 견주지 않는다");
       seedV2(fx, [...base, tx("lim-4", "2026-10-20", "expense", 100010, "식비", "회식", "국민카드")]);
-      t.eq(await todayLine(), "<span>오늘 쓴 돈 · 하루 한도를 넘었어요</span><b class=\"expense\">100,010원</b>", "독립 검토 1 오늘 아침 한도(100,000원)를 넘으면 글과 넘침 색으로 알린다");
+      t.eq(await todayLine(), "<span>오늘 쓴 돈</span><b>100,010원</b><em>하루 한도를 넘었어요</em>", "독립 검토 1 오늘 아침 한도(100,000원)를 넘으면 글로 알린다(금액 뒤 한 줄)");
+      const homeCssPath = ((await page(fx, `/app?${Q}`)).html.match(/<link rel="stylesheet" href="(\/assets\/home-v\d+\.css)"/) || [])[1] || "";
+      const homeCss = homeCssPath ? (await page(fx, homeCssPath)).html : "";
+      t.ok(/\.hv2Foot em\{[^}]*color:var\(--hv-warn-t\)/.test(homeCss) && /--hv-warn-t:[^;}]+[;}]/.test(homeCss), `독립 검토 1 그 글은 경고 글자색으로 칠한다(색만으로 알리지 않고, 글에 색을 더한다 — ${homeCssPath || "홈 CSS 자산 링크 없음"})`);
     });
   });
   // (2) /reserve-plans: 고정 항목 목록을 못 읽으면(D-25) 첫 칸도 ‘매달 0’이라 하지 않는다.

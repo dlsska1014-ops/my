@@ -71,10 +71,10 @@ function homeV2ClientMainV229150() {
       var even = total ? (total * day) / days : null;
       var prevVal = p.length ? p[Math.min(day, p.length) - 1] : null;
       var lines = [];
-      if (actual != null) lines.push("쓴 돈 " + won(actual));
+      if (actual != null) lines.push(actual < 0 ? "돌아온 돈 " + won(-actual) : "쓴 돈 " + won(actual));
       if (ahead != null && ahead !== actual) lines.push("이대로면 " + (ahead < 0 ? "돌아온 돈 " + approx(-ahead) : approx(ahead)));
       if (even != null) lines.push("고르게 쓸 때 " + won(even));
-      if (p.length) lines.push((d.pm || "지난달") + (day > p.length ? " 말일까지 " + won(p[p.length - 1]) : " " + won(p[day - 1])));
+      if (p.length) { var pv = day > p.length ? p[p.length - 1] : p[day - 1]; lines.push((d.pm || "지난달") + (day > p.length ? " 말일까지 " : " ") + (pv < 0 ? "돌아온 돈 " + won(-pv) : won(pv))); }
       // 점: 실선 → 이대로면 → 지난달 → 고르게 쓸 때(예산선만 이어지는 날 — 재검토 16).
       var val = actual != null ? actual : ahead != null ? ahead : prevVal != null ? prevVal : even;
       guide.style.left = x + "px";

@@ -27,6 +27,9 @@ const SHELL_CSS = "/assets/accountbook-shell-v229136.css";
 const NAV_JS = "/assets/accountbook-nav-v22987.js";
 const V5_JS = "/assets/accountbook-v5-v229138.js";
 const GOALS_JS = "/assets/accountbook-goals-v22993.js";
+// V22.9.150 홈 개편: 새 홈의 화면 CSS 와 홈 스크립트(1년 캐시 자산 둘).
+const HOME_CSS = "/assets/home-v229150.css";
+const HOME_JS = "/assets/home-v229150.js";
 const PREVIOUS_ASSETS = {
   "/assets/accountbook-nav-v22937.js": ["accountbook-nav-v22937-js", "c6c30dcbf5ea883ca539becccba221d6c7e616c39859441afc7c4e1fd6ba3ed8"],
 };
@@ -60,7 +63,8 @@ const navOf = (html) => { const start = html.indexOf('class="abLayoutNav'); retu
   // V22.9.93: V5 번들·목표·셸 CSS 주소를 v22993 으로 올렸다(Aside 전체 검수 — 역할 이름·긴 내용 안내·목표 금액·좁은 폭 달 칸·다크 배지).
   // V22.9.136: 셸 CSS 주소를 v229136 으로 올렸다(간격·색 정리 — 어두운 테마의 선택 구분, 홀수 간격·회색 글자색을 눈금으로).
   // V22.9.138: V5 번들·알림 주소를 v229138 로 올렸다(빠른 입력 시트 3층 — 시트 머리 날짜 글·입력칸 없는 시트의 초점·방 전용 보기의 알림 링크 표시·첫 안내의 캘린더 단계).
-  for (const [path, version] of [[SHELL_CSS, "v229136"], [NAV_JS, "v22987"], [V5_JS, "v229138"],[GOALS_JS, "v22993"], ["/assets/accountbook-favrows-v22937.js", "v22937"], ["/assets/accountbook-search-v22979.js", "v22979"], ["/assets/accountbook-notif-v229138.js", "v229138"]]) {
+  // V22.9.150 홈 개편: 홈 화면 CSS·홈 스크립트가 새 주소(v229150)로 생겼다 — 홈(거래내역 탭 제외)이 이 둘을 더 싣는다.
+  for (const [path, version] of [[SHELL_CSS, "v229136"], [NAV_JS, "v22987"], [V5_JS, "v229138"],[GOALS_JS, "v22993"], ["/assets/accountbook-favrows-v22937.js", "v22937"], ["/assets/accountbook-search-v22979.js", "v22979"], ["/assets/accountbook-notif-v229138.js", "v229138"], [HOME_CSS, "v229150"], [HOME_JS, "v229150"]]) {
     const served = await asset(path);
     ok(served.status === 200 && served.etag.includes(version), `${path} 가 ${version} ETag 로 내려온다 (${served.etag || served.status})`);
   }
@@ -72,6 +76,9 @@ const navOf = (html) => { const start = html.indexOf('class="abLayoutNav'); retu
   await fixture(async (fx) => {
     const home = await page(fx, "/app?month=2026-07&household_id=house-home");
     ok(home.html.includes(`href="${SHELL_CSS}"`) && home.html.includes(`src="${NAV_JS}"`) && home.html.includes(`src="${V5_JS}"`), "홈이 새 자산 주소를 쓴다");
+    ok(home.html.includes(`<link rel="stylesheet" href="${HOME_CSS}">`) && home.html.includes(`<script src="${HOME_JS}" defer></script>`), "홈이 새 홈 화면 CSS 와 홈 스크립트(defer)를 싣는다");
+    const records = await page(fx, "/app?month=2026-07&household_id=house-home&tab=transactions");
+    ok(records.status === 200 && !records.html.includes(HOME_CSS) && !records.html.includes(HOME_JS), "거래내역 탭은 홈 전용 자산을 싣지 않는다");
     const goals = await page(fx, "/goals?month=2026-07&household_id=house-home");
     ok(goals.html.includes(`src="${GOALS_JS}"`), "목표 화면이 새 목표 스크립트 주소를 쓴다");
   });
@@ -265,9 +272,19 @@ await fixture(async (fx) => {
 
 // ── U7 지난달 홈의 월간 리포트 링크와 /analysis 리다이렉트 ──────────────────────
 await fixture(async (fx) => {
+  // V22.9.150 홈 개편: 옛 접힌 ‘카테고리 비율’ 과 그 ‘월간 리포트 →’ 링크는 ‘어디에 썼나’ 카드 머리의 ‘소비 분석’ 링크(그 달의 종합 리포트)가 대신한다.
+  // 이 카드는 그 달에 지출이 있을 때만 그리므로(픽스처의 6월은 비어 있다) 6월에 지출 한 건을 넣고 본다.
+  fx.db.transactions.push({ id: "tx-june-u7", household_id: "house-home", user_id: "user-bin", transaction_date: "2026-06-10", type: "expense", amount: 15000, category: "식비", memo: "6월 점심", payment_method: "현금", source: "web", raw_text: "", created_at: "2026-06-10T03:00:00.000Z" });
   const home = await page(fx, "/app?month=2026-06&household_id=house-home");
   eq(home.status, 200, "지난달 홈이 열린다");
-  ok(home.html.includes('<a href="/my/analysis?month=2026-06&household_id=house-home" class="homeCategoryLink">월간 리포트 →</a>'), "U7 카테고리 비율의 월간 리포트 링크가 보고 있던 달의 분석으로 바로 간다 (예전에는 /analysis 리다이렉트가 조건을 버려 이번 달이 열렸다)");
+  ok(/<h2 id="hv2CatsT">[^<]*어디에 썼나<\/h2><a href="\/my\/analysis\?month=2026-06&amp;household_id=house-home&amp;view=report">소비 분석<\/a>/.test(home.html), "U7 ‘어디에 썼나’ 의 소비 분석 링크가 보고 있던 달의 분석으로 바로 간다 (예전에는 /analysis 리다이렉트가 조건을 버려 이번 달이 열렸다)");
+  // 그 링크를 그대로 따라가 본다 — 리다이렉트 없이 6월의 종합 리포트가 열린다.
+  const catsHref = ((home.html.match(/<h2 id="hv2CatsT">[^<]*<\/h2><a href="([^"]*)">소비 분석<\/a>/) || [])[1] || "").replace(/&amp;/g, "&");
+  const followed = await page(fx, catsHref || "/analysis-link-missing");
+  ok(followed.status === 200 && followed.html.includes('<input type="month" name="month" value="2026-06"') && /aria-current="true"[^>]*>종합 리포트/.test(followed.html), "U7 그 링크는 보고 있던 달(6월)의 종합 리포트를 바로 연다");
+  const analysisLinks = [...home.html.matchAll(/href="(\/my\/analysis[^"]*)"/g)].map((match) => match[1]);
+  ok(analysisLinks.length >= 2 && analysisLinks.every((href) => href.startsWith("/my/analysis?") && href.includes("month=2026-06") && href.includes("household_id=house-home")), `U7 홈의 분석 링크는 모두 보고 있던 달·가계부를 싣는다 (${analysisLinks.length}개)`);
+  ok(!home.html.includes('class="homeCategoryLink"'), "옛 ‘월간 리포트 →’ 링크는 홈에 없다(같은 길이 둘이 아니다)");
   ok(!home.html.includes('href="/analysis?'), "홈에 옛 /analysis 주소가 남아 있지 않다");
   const redirect = await page(fx, "/analysis?month=2026-06&household_id=house-home");
   eq(redirect.status, 303, "/analysis 는 사용자 분석으로 보낸다");

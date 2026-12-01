@@ -52,8 +52,10 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const days = pace.days;
   const series = pace.series;
   const prev = Array.isArray(pace.prev) ? pace.prev : [];
-  const path = Array.isArray(pace.path) ? pace.path : [];
   const total = Number(pace.total || 0);
+  // 이대로면 선은 오늘 점에서 더 나아갈 때만 그린다. 말일에는 길(path)이 오늘 점 하나뿐이라 길이 0 인 선과 범례 ‘이대로면’ 만 남았다(검사 고쳐 쓰기 중 발견).
+  const pathAll = Array.isArray(pace.path) ? pace.path : [];
+  const path = pathAll.some(([day, value]) => Number(day) > pace.series.length || Math.round(Number(value)) !== Math.round(Number(pace.todayValue))) ? pathAll : [];
   const values = [0, ...series, ...prev, ...path.map((p) => p[1]), total];
   const vMax = Math.max(1, ...values);
   const vMin = Math.min(0, ...values);
@@ -85,10 +87,10 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const axisEnd = pace.isCurrent && todayLeftNum >= 91 ? `<span class="hv2AxisNow">${todayLabel}</span>` : `<span>${days}일</span>`;
   const axisStart = pace.isCurrent && todayLeftNum <= 9 ? `<span class="hv2AxisNow">${todayLabel}</span>` : "<span>1일</span>";
   // 읽기 프로그램용 한 문장(그래프 전체 = 그림 하나 — 안의 글·점은 그림의 일부라 따로 읽히지 않는다). 스크립트가 짚기를 붙이면 이 문장은 슬라이더의 처음 값 글이 된다.
-  const sayParts = [`${monthLabel} 1일부터 ${pace.isCurrent ? "오늘" : `${days}일`}까지 ${total && pace.basis === "category" ? "예산을 정한 분류에 " : ""}쓴 돈 ${numberWithCommas(pace.todayValue)}원`];
+  const sayParts = [`${monthLabel} 1일부터 ${pace.isCurrent ? "오늘" : `${days}일`}까지 ${total && pace.basis === "category" ? "예산을 정한 분류에 " : ""}${pace.todayValue < 0 ? `돌아온 돈 ${numberWithCommas(-pace.todayValue)}원` : `쓴 돈 ${numberWithCommas(pace.todayValue)}원`}`];
   if (total) sayParts.push(`예산 ${numberWithCommas(total)}원을 고르게 쓰면 ${pace.isCurrent ? "오늘까지" : "말일까지"} ${numberWithCommas(pace.isCurrent ? evenToday : total)}원`);
   // 지난달이 이번 달보다 짧으면(3월 31일의 2월) 지난달 선은 말일에서 끝난다 — ‘같은 날’ 이 아니라 ‘말일까지’ 다(V150 Codex 16).
-  if (prev.length && pace.isCurrent) sayParts.push(`${prevLabel || "지난달"} ${todayDay > prev.length ? "말일" : "같은 날"}까지 ${numberWithCommas(prev[Math.min(prev.length, todayDay) - 1] || 0)}원`);
+  if (prev.length && pace.isCurrent) sayParts.push(`${prevLabel || "지난달"} ${todayDay > prev.length ? "말일" : "같은 날"}까지 ${(prev[Math.min(prev.length, todayDay) - 1] || 0) < 0 ? `돌아온 돈 ${numberWithCommas(-(prev[Math.min(prev.length, todayDay) - 1] || 0))}원` : `${numberWithCommas(prev[Math.min(prev.length, todayDay) - 1] || 0)}원`}`);
   // 말일 예상이 0원 아래(옛 음수 지출만 남은 달)면 부호를 지우지 않고 ‘돌아온 돈’ 으로 말한다(V150 Codex 5).
   const projEnd = path.length ? Number(path[path.length - 1][1]) : 0;
   if (path.length) sayParts.push(`이대로면 말일까지 ${projEnd < 0 ? `돌아온 돈 ${approxWon(-projEnd)}` : approxWon(projEnd)}${runOutAhead ? `, ${pace.runOutDay}일쯤 예산을 다 써요` : ""}`);

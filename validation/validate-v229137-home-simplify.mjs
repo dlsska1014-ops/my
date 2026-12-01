@@ -11,6 +11,12 @@
 // 브라우저로만 잴 수 있는 것(행 56px·홈 길이·카드 높이·대비·어두운 테마)은 증거 폴더의 측정 도구가 본다. 방 전용 보기에서 새 링크(요약 카드의 ‘홈 구성’·
 // ‘리포트 보기’, 최근 내역의 ‘캘린더’)의 표시는 validate-v229136-spacing-color B-1 이 홈의 모든 링크를 갈라 본다.
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 판 이름 글자는 적지 않는다. 바탕 코드(이 판 앞)에서는 대부분이 실패한다.
+// V22.9.150 홈 개편: 요약 카드와 리포트 카드의 자리·몫이 바뀌었다(계산은 그대로).
+//  · 요약 카드는 최근 내역 아래로 내려왔다(머리 카드 → 이번 주·앞으로 나갈 돈 → 최근 내역 → 어디에 썼나·요약).
+//  · 이번 달에 남은 정기 지출이 있으면 새 홈 카드 ‘앞으로 나갈 돈’(.hv2Up — 합계·항목·‘지출자 확인 필요 N건’)이 서고, 그때 요약 카드에는 그 칸을 두지 않는다
+//    (같은 합계를 두 번 적지 않는다). 새 카드가 서지 않는 화면(못 읽음·남은 항목 없음·지출자 확인만 남음)의 요약 카드는 예전 그대로 그 칸을 적는다.
+//  · ‘홈 구성’ 에서 켠 리포트 카드: 새 홈 카드가 같은 내용을 그리는 화면에서는 ‘어디에 썼나’·‘앞으로 나갈 돈’ 두 장만 리포트 묶음에서 빠진다. 켠 카드 넷의
+//    순서·숨김은 새 홈 카드가 서지 않는 달(기록이 없는 지난달 — 아래 BARE)에서 읽는다.
 import { createHash } from "node:crypto";
 import { app, BASE, counter, failure, fixture, intercept, page, post, withClock } from "./lib-audit-v22934.mjs";
 
@@ -40,6 +46,11 @@ const ISO = /\d{4}-\d{2}-\d{2}/;
 const dateLabel = (ymd) => `${Number(ymd.slice(5, 7))}월 ${Number(ymd.slice(8, 10))}일`;
 const reportsOf = (html) => [...String(html).matchAll(/<article class="homeReport"><div class="homeReportTop"><span>([^<]*)<\/span>/g)].map((m) => (/^(?:최근 7일|마지막 7일|이번 달)$/.test(m[1]) ? "최근 7일" : m[1]));
 const FOUR = "어디에 썼나,최근 7일,예산 항목,앞으로 나갈 돈";
+// V22.9.150 홈 개편: 새 홈 카드 ‘앞으로 나갈 돈’(.hv2Up)과 그 합계 줄(‘650,000원 · 1건’), 새 홈 카드가 서지 않는 달(기록이 없는 지난달)의 홈.
+const upCardOf = (html) => (String(html).match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0];
+const upSumOf = (html) => ((upCardOf(html).match(/<p class="hv2UpSum">([\s\S]*?)<\/p>/) || [])[1] || "").replace(/<[^>]+>/g, "");
+const hasCatsCard = (html) => String(html).includes('<section class="hv2Card hv2Cats"');
+const BARE = `/app?month=2026-06&${H}`;
 const tx = (id, date, type, amount, category, memo, payment, user = "user-bin") => ({ id, household_id: "house-home", user_id: user, transaction_date: date, type, amount, category, memo, payment_method: payment, source: "web", created_at: `${date}T03:00:00.000Z` });
 const putSetting = (fx, key, value) => {
   fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== key);
@@ -53,9 +64,10 @@ async function asset(fx, path) {
 }
 
 // ── A. U-13 이번 달 요약 카드 ─────────────────────────────────────────────────
+// V22.9.150 홈 개편: 이 화면에는 새 홈 카드 ‘앞으로 나갈 돈’ 이 서므로(월세 650,000원 반영 대기) 요약 카드의 금액 칸은 지출·수입 둘이다 — 650,000원은 그 카드가 적는다.
 const DEFAULT_SUMMARY = '<section class="homeSummary" aria-labelledby="homeSummaryTitle"><div class="homeSummaryHead"><h2 id="homeSummaryTitle">이번 달 요약</h2>'
   + '<a class="homeSummaryEdit" href="/home-layout?month=2026-07&amp;household_id=house-home">홈 구성</a></div><dl>'
-  + cell("지출", "248,600") + cell("수입", "3,380,000") + cell("앞으로 나갈 돈", "650,000")
+  + cell("지출", "248,600") + cell("수입", "3,380,000")
   + '</dl><p class="homeMomLine spendFlat">지난달 1~15일 기록이 없어 비교하지 않아요.</p>'
   + '<a class="homeSummaryGo" href="/reports?month=2026-07&amp;household_id=house-home">리포트 보기</a></section>';
 
@@ -66,21 +78,35 @@ await checkAsync(() => withClock("2026-07-15", () => fixture(async (fx) => {
   try { home = (await page(fx, HOME)).html; } finally { stop(); }
   const summary = summaryOf(home);
   check(() => eq(count(home, '<section class="homeSummary" aria-labelledby="homeSummaryTitle">'), 1, "A-1 홈 구성을 저장하지 않은 사람의 홈에 ‘이번 달 요약’ 카드가 한 장 있다"), "summary once");
-  check(() => eq(summary, DEFAULT_SUMMARY, "A-1 요약 카드: 머리(이번 달 요약 · 홈 구성) · 지출·수입·앞으로 나갈 돈(부호 없이, ‘원’ 은 작게) · 지난달 비교 한 줄 · 리포트 보기"), "summary markup");
+  check(() => eq(summary, DEFAULT_SUMMARY, "A-1 요약 카드: 머리(이번 달 요약 · 홈 구성) · 지출·수입(부호 없이, ‘원’ 은 작게) · 지난달 비교 한 줄 · 리포트 보기"), "summary markup");
+  // V22.9.150 홈 개편: 요약 카드가 적던 ‘앞으로 나갈 돈 650,000’ 은 새 홈 카드의 합계 줄이 같은 값으로 적는다(카드는 화면에 하나, 요약 카드에는 그 칸이 없다).
+  check(() => ok(upSumOf(home) === "650,000원 · 1건" && count(home, '<section class="hv2Card hv2Up"') === 1 && !summary.includes("<dt>앞으로 나갈 돈</dt>"),
+    `A-1 ‘앞으로 나갈 돈’ 650,000원은 새 홈 카드가 적고 요약 카드는 그 칸을 두지 않는다(${upSumOf(home) || "카드 없음"})`), "upcoming card total");
   check(() => ok(!home.includes('class="homeReports"') && reportsOf(home).length === 0, "A-1 새 기본값: 리포트 카드 넷이 꺼져 있다(‘이번 달 리포트’ 묶음 없음)"), "reports off by default");
   check(() => ok(!/class="homeMetrics/.test(home) && !/class="homeUsage/.test(home) && !home.includes("수입 대비 사용") && !home.includes("<span>들어온 돈</span>") && !home.includes("<span>나간 돈</span>"),
     "A-1 옛 homeMetrics(수입 대비 사용 게이지·들어온 돈·나간 돈 칸)는 홈에 없다"), "old metrics gone");
-  check(() => ok(home.indexOf('class="homeSummary"') > 0 && home.indexOf('class="homeSummary"') < home.indexOf('<section id="feed"'), "A-1 요약 카드는 최근 내역보다 위에 있다"), "summary above feed");
+  // V22.9.150 홈 개편: 요약 카드는 최근 내역 아래로 내려왔다 — 머리 카드(쓸 수 있는 돈) → 최근 내역 → 요약 카드 → 빠른 입력 순서다(예전에는 최근 내역 위).
+  check(() => {
+    const at = (needle) => home.indexOf(needle);
+    ok(at('<section class="hv2Card hv2Hero') > 0 && at('<section class="hv2Card hv2Hero') < at('<section id="feed"') && at('<section id="feed"') < at('class="homeSummary"') && at('class="homeSummary"') < at('<section id="add"'),
+      "A-1 요약 카드는 최근 내역보다 아래, 빠른 입력보다 위에 있다(머리 카드가 맨 위)");
+  }, "summary below feed");
   check(() => eq(count(home, ">홈 구성</a>"), 1, "A-1 ‘홈 구성’ 링크는 화면에 하나(요약 카드 머리)"), "one layout link");
-  check(() => ok(!/data-ab-num=/.test(summary) && count(summary, 'data-ab-num-unit="원"') === 3, "A-2 요약 금액 칸 셋은 금액 가리기가 찾는 표시(data-ab-num-unit)를 달고, 숫자 움직임 표시(data-ab-num)는 달지 않는다"), "num unit marks");
+  // V22.9.150 홈 개편: 요약 금액 칸은 둘(지출·수입)이다. 새 홈 카드로 옮긴 ‘앞으로 나갈 돈’ 금액은 단위를 붙인 글(‘650,000원’)이라 금액 가리기가 찾고,
+  // 그 카드에도 숫자 움직임 표시는 없다.
+  check(() => ok(!/data-ab-num=/.test(summary) && count(summary, 'data-ab-num-unit="원"') === 2, "A-2 요약 금액 칸 둘은 금액 가리기가 찾는 표시(data-ab-num-unit)를 달고, 숫자 움직임 표시(data-ab-num)는 달지 않는다"), "num unit marks");
+  check(() => ok(upCardOf(home).includes('<p class="hv2UpSum"><b>650,000원</b>') && !/data-ab-num=/.test(upCardOf(home)), "A-2 새 홈 카드의 ‘앞으로 나갈 돈’ 합계는 단위를 붙인 글이고 숫자 움직임 표시가 없다"), "upcoming card money text");
   check(() => ok(calls > 0 && calls <= 9, `A-3 요약 카드는 새 조회 없이 그린다 — 홈 첫 화면의 데이터 요청 ${calls}회 ≤ 9`), "request budget");
   const iphone = (await page(fx, HOME, { headers: { "user-agent": IPHONE } })).html;
   check(() => ok(Buffer.byteLength(iphone) <= 35 * 1024, `A-3 홈 HTML(아이폰) ${Buffer.byteLength(iphone)} B ≤ 35 KiB`), "home bytes");
 
   // A-4. 지난 달: ‘N월 요약’, 앞으로 나갈 돈 칸은 없다(이번 달에만).
-  const june = summaryOf((await page(fx, `/app?month=2026-06&${H}`)).html);
+  const juneHome = (await page(fx, BARE)).html;
+  const june = summaryOf(juneHome);
   check(() => ok(june.includes('<h2 id="homeSummaryTitle">6월 요약</h2>') && june.includes(cell("지출", "0")) && june.includes(cell("수입", "0")) && !june.includes("<dt>앞으로 나갈 돈</dt>")
     && june.includes('<a class="homeSummaryGo" href="/reports?month=2026-06&amp;household_id=house-home">리포트 보기</a>'), "A-4 지난 달 홈: 머리는 ‘6월 요약’, 앞으로 나갈 돈 칸 없음, 리포트 보기는 그 달"), "past month summary");
+  // V22.9.150 홈 개편: 그 칸을 대신하는 새 홈 카드도 이번 달에만 선다 — 지난 달 홈에는 요약 칸도, 새 카드도 없다.
+  check(() => ok(upCardOf(juneHome) === "" && !juneHome.includes("앞으로 나갈 돈"), "A-4 지난 달 홈에는 새 홈 카드 ‘앞으로 나갈 돈’ 도 없다(이번 달에만)"), "past month no upcoming card");
 
   // A-5. 캘린더: 큰 단추 대신 최근 내역 머리의 링크(같은 주소). 캘린더를 연 홈에는 링크가 없고 캘린더가 요약 카드 아래에 그려진다.
   check(() => ok(home.includes('<section id="feed" class="panel"><h2>최근 내역</h2><a class="homeFeedCalendar" href="/app?month=2026-07&amp;household_id=house-home&amp;view=calendar#calendar">캘린더</a>')
@@ -102,7 +128,14 @@ await checkAsync(() => withClock("2026-07-15", () => fixture(async (fx) => {
   };
   const savedAll = await post(fx, "/home-layout/save", formOf(["where", "pace", "budget", "reserve"]));
   const allOn = (await page(fx, HOME)).html;
-  check(() => ok(savedAll.status === 303 && reportsOf(allOn).join(",") === FOUR, `A-7 홈 구성에서 네 장을 켜고 저장하면 네 장이 예전 순서로 보인다(${savedAll.status} · ${reportsOf(allOn).join(",")})`), "saved all on");
+  // V22.9.150 홈 개편: 네 장이 예전 순서로 보이는 것은 새 홈 카드가 서지 않는 달에서 읽는다. 이번 달 홈에서는 새 홈 카드(어디에 썼나·앞으로 나갈 돈)가
+  // 같은 내용을 그리므로 그 두 장만 리포트 묶음에서 빠지고(카드가 사라진 것이 아니라 새 카드로 바뀐 것) 나머지 두 장이 예전 순서로 남는다.
+  const allOnBare = (await page(fx, BARE)).html;
+  check(() => ok(savedAll.status === 303 && reportsOf(allOnBare).join(",") === FOUR && upCardOf(allOnBare) === "" && !hasCatsCard(allOnBare),
+    `A-7 홈 구성에서 네 장을 켜고 저장하면 네 장이 예전 순서로 보인다 — 새 홈 카드가 서지 않는 달(${savedAll.status} · ${reportsOf(allOnBare).join(",")})`), "saved all on");
+  check(() => ok(reportsOf(allOn).join(",") === "최근 7일,예산 항목" && hasCatsCard(allOn) && upSumOf(allOn) === "650,000원 · 1건",
+    `A-7 이번 달 홈: 새 홈 카드가 대신하는 두 장만 리포트 묶음에서 빠지고 나머지는 예전 순서다(${reportsOf(allOn).join(",")} · ${upSumOf(allOn) || "앞으로 나갈 돈 카드 없음"})`), "saved all on with new cards");
+  check(() => eq(count(allOn, "<span>어디에 썼나</span>") + count(allOn, "<span>앞으로 나갈 돈</span>") + count(allOn, "<dt>앞으로 나갈 돈</dt>"), 0, "A-7 새 홈 카드가 선 화면에는 같은 이름의 리포트 카드·요약 칸이 없다(같은 합계를 두 번 적지 않는다)"), "no duplicate cards");
   check(() => ok(count(allOn, '<section class="homeSummary"') === 1 && allOn.indexOf('class="homeSummary"') < allOn.indexOf('class="homeReports"'), "A-7 켠 카드는 요약 카드 아래에 있다(요약 카드는 늘 한 장)"), "cards below summary");
   check(() => ok(count(allOn, ">홈 구성</a>") === 1 && allOn.includes('class="homeReportsEdit"') && !allOn.includes('class="homeSummaryEdit"'), "A-7 카드를 켠 홈의 ‘홈 구성’ 은 리포트 머리 하나다(요약 머리에는 두지 않는다)"), "edit link moves");
   await post(fx, "/home-layout/save", formOf(["pace"]));
@@ -134,7 +167,11 @@ await checkAsync(() => withClock("2026-07-15", () => fixture(async (fx) => {
   check(() => ok(!broken.includes('class="homeReports"') && broken.includes('class="homeSummaryEdit"'), "A-8 깨진 저장 값의 홈은 새 기본값과 같다"), "broken stored layout");
   putSetting(fx, LAYOUT_KEY, { reports: { order: ["reserve", "where", "pace", "budget"], hidden: ["budget"] } });
   const stored = (await page(fx, HOME)).html;
-  check(() => eq(reportsOf(stored).join(","), "앞으로 나갈 돈,어디에 썼나,최근 7일", "A-8 예전에 저장한 순서·숨김은 그대로다"), "stored order kept");
+  // V22.9.150 홈 개편: 저장한 순서·숨김은 새 홈 카드가 서지 않는 달에서 읽는다(A-7 과 같은 까닭). 이번 달 홈에서는 앞의 두 장이 새 홈 카드라 ‘최근 7일’ 만 남고,
+  // 숨긴 ‘예산 항목’ 은 어느 화면에도 없다.
+  const storedBare = (await page(fx, BARE)).html;
+  check(() => eq(reportsOf(storedBare).join(","), "앞으로 나갈 돈,어디에 썼나,최근 7일", "A-8 예전에 저장한 순서·숨김은 그대로다"), "stored order kept");
+  check(() => ok(reportsOf(stored).join(",") === "최근 7일" && hasCatsCard(stored) && upCardOf(stored) !== "", `A-8 이번 달 홈: 저장한 순서의 앞 두 장은 새 홈 카드가 맡고 숨긴 카드는 여전히 없다(${reportsOf(stored).join(",")})`), "stored order with new cards");
   const member = (await page(fx, HOME, { cookie: await fx.cookieFor("user-wifi") })).html;
   check(() => ok(!member.includes('class="homeReports"'), "A-8 홈 구성은 사람마다다 — 저장하지 않은 다른 구성원은 새 기본값"), "per person");
 })), "A-8 저장 값 장면");
@@ -143,17 +180,24 @@ await checkAsync(() => withClock("2026-07-15", () => fixture(async (fx) => {
 await checkAsync(() => withClock("2026-08-20", () => fixture(async (fx) => {
   fx.db.transactions.push(tx("neg-1", "2026-08-03", "expense", -12000, "식비", "옛 음수 환불", "국민카드"));
   const aug = `/app?month=2026-08&${H}`;
-  const negative = summaryOf((await page(fx, aug)).html);
-  check(() => ok(negative.includes(cell("돌아온 돈", "12,000")) && !negative.includes("<dt>지출</dt>") && negative.includes(cell("앞으로 나갈 돈", "650,000")), "A-9 그 달 지출 합이 0 보다 작으면 ‘지출’ 대신 ‘돌아온 돈’ 으로 그 크기를 적는다(부호 없이)"), "refund-only month");
+  const negativeHome = (await page(fx, aug)).html;
+  const negative = summaryOf(negativeHome);
+  // V22.9.150 홈 개편: 이 달의 ‘앞으로 나갈 돈 650,000’ 은 요약 카드 칸이 아니라 새 홈 카드의 합계 줄이 적는다(같은 값).
+  check(() => ok(negative.includes(cell("돌아온 돈", "12,000")) && !negative.includes("<dt>지출</dt>") && !negative.includes("<dt>앞으로 나갈 돈</dt>") && upSumOf(negativeHome) === "650,000원 · 1건",
+    `A-9 그 달 지출 합이 0 보다 작으면 ‘지출’ 대신 ‘돌아온 돈’ 으로 그 크기를 적는다(부호 없이). 앞으로 나갈 돈 650,000원은 새 홈 카드가 적는다(${upSumOf(negativeHome) || "카드 없음"})`), "refund-only month");
   const stop = intercept(({ url, method }) => (method === "GET" && url.pathname.endsWith("/accountbook_recurring") ? failure() : null));
-  let broken;
-  try { broken = summaryOf((await page(fx, aug)).html); } finally { stop(); }
-  check(() => ok(broken.includes("<div><dt>앞으로 나갈 돈</dt><dd><b>확인 불가</b></dd></div>") && broken.includes('<p class="homeMomLine">고정지출을 불러오지 못했어요</p>') && !broken.includes(cell("앞으로 나갈 돈", "0")),
-    "A-9 고정지출을 못 읽으면 0원이 아니라 ‘확인 불가’ 와 무엇을 못 읽었는지 한 줄"), "upcoming unavailable");
+  let brokenHome;
+  try { brokenHome = (await page(fx, aug)).html; } finally { stop(); }
+  const broken = summaryOf(brokenHome);
+  // V22.9.150 홈 개편: 못 읽은 달에는 새 홈 카드가 서지 않는다(일부만 더한 합계를 내지 않는다) — ‘확인 불가’ 는 예전처럼 요약 카드의 칸이 말한다.
+  check(() => ok(broken.includes("<div><dt>앞으로 나갈 돈</dt><dd><b>확인 불가</b></dd></div>") && broken.includes('<p class="homeMomLine">고정지출을 불러오지 못했어요</p>') && !broken.includes(cell("앞으로 나갈 돈", "0"))
+    && upCardOf(brokenHome) === "",
+    "A-9 고정지출을 못 읽으면 0원이 아니라 ‘확인 불가’ 와 무엇을 못 읽었는지 한 줄(새 홈 카드는 금액을 내지 않는다)"), "upcoming unavailable");
   fx.db.accountbook_recurring = fx.db.accountbook_recurring.filter((row) => row.household_id !== "house-home");
   fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== "reserve_plans:house-home");
-  const none = summaryOf((await page(fx, aug)).html);
-  check(() => ok(none && !none.includes("<dt>앞으로 나갈 돈</dt>") && none.includes(cell("수입", "0")), "A-9 정기 지출 항목이 하나도 없으면 ‘앞으로 나갈 돈’ 칸을 두지 않는다"), "no upcoming items");
+  const noneHome = (await page(fx, aug)).html;
+  const none = summaryOf(noneHome);
+  check(() => ok(none && !none.includes("<dt>앞으로 나갈 돈</dt>") && none.includes(cell("수입", "0")) && upCardOf(noneHome) === "", "A-9 정기 지출 항목이 하나도 없으면 ‘앞으로 나갈 돈’ 칸도, 새 홈 카드도 두지 않는다"), "no upcoming items");
 })), "A-9 금액 칸 장면");
 
 // A-10. 정기 규칙의 지출자가 지금 구성원이 아니면(예약 실행이 건너뛴다) 그 금액은 빼고 ‘지출자 확인 필요 N건’ 한 줄 — 리포트 카드와 같은 규칙(V22.9.126 FC-21).
@@ -162,6 +206,13 @@ await checkAsync(() => withClock("2026-07-15", () => fixture(async (fx) => {
   const gone = summaryOf((await page(fx, HOME)).html);
   check(() => ok(gone.includes(cell("앞으로 나갈 돈", "0")) && gone.includes('<p class="homeMomLine">앞으로 나갈 돈: 지출자 확인 필요 1건</p>'),
     "A-10 지출자가 구성원이 아닌 정기 규칙: 그 금액은 빼고 ‘앞으로 나갈 돈: 지출자 확인 필요 1건’ 한 줄"), "spender check note");
+  // V22.9.150 홈 개편: 위는 남은 항목이 그 규칙뿐이라 새 홈 카드가 서지 않는 화면이다(요약 카드가 예전처럼 말한다). 합계에 드는 항목이 하나라도 있으면
+  // 새 홈 카드가 서고, 그 카드가 같은 규칙으로 말한다 — 빠진 금액은 합계에 넣지 않고 ‘지출자 확인 필요 1건’ 한 줄. 요약 카드에는 그 칸·그 줄이 없다.
+  fx.db.accountbook_recurring.push({ id: "recurring-net", household_id: "house-home", type: "expense", amount: 33000, category: "통신", memo: "인터넷", payment_method: "계좌이체", day_of_month: 25, user_id: "user-bin", is_active: true, last_applied_month: "2026-06", created_at: "2026-07-01T00:00:00.000Z" });
+  const mixedHome = (await page(fx, HOME)).html;
+  check(() => ok(upSumOf(mixedHome) === "33,000원 · 1건" && upCardOf(mixedHome).includes('<p class="hv2UpNote">지출자 확인 필요 1건</p>') && !upCardOf(mixedHome).includes("650,000")
+    && !summaryOf(mixedHome).includes("앞으로 나갈 돈"),
+    `A-10 새 홈 카드가 선 화면: 지출자가 구성원이 아닌 규칙의 금액은 합계에서 빼고 그 카드가 ‘지출자 확인 필요 1건’ 을 적는다(${upSumOf(mixedHome) || "카드 없음"})`), "spender check note on card");
 })), "A-10 지출자 확인 장면");
 
 // A-11. ‘앞으로 나갈 돈’ 칸은 이번 달이고 정기 항목을 읽었을 때만이다(카드 함수만 따로 — 화면 길에서는 두 값이 늘 함께 바뀐다).

@@ -9,6 +9,10 @@
 // 사용: node validation/validate-home-upcoming-v22978.mjs [unit|pending|applied|overlap|income|empty|agree]
 // V22.9.137 U-13: 홈 구성을 저장하지 않은 홈은 리포트 카드가 꺼진 것이 기본이다. 이 검사의 카드는 ‘홈 구성’ 에서 네 장을 켠 가계부(homeReports)로 보고,
 // 같은 합계가 위의 ‘이번 달 요약’ 카드의 ‘앞으로 나갈 돈’ 칸에도 나오는지 home() 이 부를 때마다 함께 본다.
+// V22.9.150 홈 개편: 이번 달에 아직 나가지 않은 정기 지출이 있으면 합계는 새 ‘앞으로 나갈 돈’ 카드(.hv2Up — 합계·건수, 날짜순 줄, 납부·입금 일정 한 줄)가 말하고,
+// 리포트 카드와 요약 칸의 같은 칸은 그 화면에서 빠진다(같은 합계가 한 화면에 둘이 되지 않게). 남은 것이 없는 달(0원)·수입만 등록한 집·등록 없음·지난달·읽기 실패는
+// 새 카드가 서지 않고 예전처럼 리포트 카드(와 요약 칸)가 말한다. home() 이 부를 때마다 어느 쪽이든 한 곳만 말하는지 본다. 옛 카드의 ‘출처별 건수’ 한 줄
+// (고정지출 N건 · 정기지출 N건)은 새 카드에서 건수와 줄(이름 · 날짜 · 금액)이 됐다 — 고정지출 규칙의 줄은 지정일(5일), 정기지출의 줄은 납부일(25일)이다.
 import { api, counter, failure, fixture as baseFixture, homeSummaryCell, intercept, page, post, putSetting, withClock } from "./lib-audit-v22934.mjs";
 
 const fixture = (task, options = {}) => baseFixture(task, { homeReports: true, ...options });
@@ -35,9 +39,27 @@ async function home(fx, { path = HOME, ua = DESKTOP } = {}) {
   const value = (card.match(/<b>([^<]*)<\/b>/) || [])[1] || "";
   // 요약 칸: 금액과 ‘확인 불가’ 는 카드와 같은 값이다. 나갈 지출이 등록돼 있지 않다는 말(등록 없음·나갈 항목 없음)과 지난달의 ‘이번 달 기준’ 은 칸을 두지 않는다.
   const summary = homeSummaryCell(response.html, "앞으로 나갈 돈");
-  eq(summary, /^[\d,]+원$|^확인 불가$/.test(value) ? value : "", `요약 카드의 ‘앞으로 나갈 돈’ 칸이 리포트 카드와 같다 (카드 ${value || "없음"} / 요약 ${summary || "칸 없음"})`);
-  return { status: response.status, raw: response.html, card, value, summary, note: (card.match(/<small>([^<]*)<\/small>/) || [])[1] || "" };
+  // V22.9.150 홈 개편: 새 카드(.hv2Up). upSum = 합계, upCount = 건수, upItems = 줄(이름 · ‘10월 5일 · 반영 대기’ 같은 날짜 말 · 금액), upFoot = 납부·입금 일정 한 줄.
+  const up = (response.html.match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0];
+  const upHead = up.match(/<p class="hv2UpSum"><b>([^<]*)<\/b> · ([\d,]+)건<\/p>/) || [];
+  const upItems = [...up.matchAll(/<li(?: class="is-soon")?><span class="hv2UpDay" aria-hidden="true">\d+<small>일<\/small><\/span><span class="hv2UpName"><b>([^<]*)<\/b><small>([^<]*)<\/small><\/span><em>([\d,]+)원<\/em><\/li>/g)]
+    .map((m) => ({ name: m[1], when: m[2], amount: Number(m[3].replace(/,/g, "")) }));
+  if (up) {
+    // 새 카드가 선 화면: 리포트 카드·요약 칸은 같은 칸을 두지 않고, 줄을 다 적은 카드(넷까지 — 그 뒤는 ‘외 N건’)는 줄 금액의 합·줄 수가 합계·건수와 같다.
+    eq(`${card ? `리포트 카드 ${value}` : ""}${summary ? ` 요약 칸 ${summary}` : ""}`, "", `새 ‘앞으로 나갈 돈’ 카드가 선 홈은 리포트 카드·요약 칸에 같은 칸을 두지 않는다 (새 카드 ${upHead[1] || "합계 없음"})`);
+    if (!up.includes('<li class="is-more">')) {
+      deepEq([`${upItems.reduce((sum, item) => sum + item.amount, 0).toLocaleString("en-US")}원`, String(upItems.length)], [upHead[1] || "", upHead[2] || ""], "새 카드의 줄 금액을 더하면 합계이고 줄 수가 건수다");
+    }
+  } else {
+    eq(summary, /^[\d,]+원$|^확인 불가$/.test(value) ? value : "", `요약 카드의 ‘앞으로 나갈 돈’ 칸이 리포트 카드와 같다 (카드 ${value || "없음"} / 요약 ${summary || "칸 없음"})`);
+  }
+  return {
+    status: response.status, raw: response.html, card, value, summary, note: (card.match(/<small>([^<]*)<\/small>/) || [])[1] || "",
+    up, upSum: upHead[1] || "", upCount: upHead[2] || "", upItems, upFoot: (up.match(/<p class="hv2UpFoot">([^<]*)<\/p>/) || [])[1] || "",
+  };
 }
+// 리포트 묶음에 선 카드의 이름을 차례로(홈 구성에서 저장한 순서).
+const reportTops = (html) => [...((html.match(/<div class="homeReportGrid">[\s\S]*?<\/section>/) || [""])[0]).matchAll(/<div class="homeReportTop"><span>([^<]*)<\/span>/g)].map((m) => m[1]);
 
 // ── 1. 기준 함수 ─────────────────────────────────────────────────────────────────
 if (run("unit")) {
@@ -77,28 +99,35 @@ if (run("unit")) {
 if (run("pending")) await withClock(TODAY, () => fixture(async (fx) => {
   const card = await home(fx);
   eq(card.status, 200, "이번 달 홈이 열린다");
-  eq(card.value, "650,000원", `반영 대기 고정지출(월세)이 '앞으로 나갈 돈' 합계에 들어간다 (${card.value})`);
-  eq(card.note, "이번 달 남은 고정지출 1건", `아래 한 줄은 합계에 든 건수를 적는다 (${card.note})`);
+  // V22.9.150 홈 개편: 합계는 새 카드의 합계 줄이고, 옛 ‘이번 달 남은 고정지출 1건’ 은 건수(1건)와 그 한 줄(월세 — 지정일 5일이 지나 반영 대기)이다.
+  eq(card.upSum, "650,000원", `반영 대기 고정지출(월세)이 '앞으로 나갈 돈' 합계에 들어간다 (${card.upSum})`);
+  deepEq([card.upCount, card.upItems], ["1", [{ name: "월세", when: "10월 5일 · 반영 대기", amount: 650000 }]], `합계 옆에 든 건수를 적고 그 한 건을 줄로 적는다 (${card.upCount}건 / ${JSON.stringify(card.upItems)})`);
   const notices = (await api(fx, `/u/api/notifications?household_id=${HH}&month=${MONTH}`)).data || {};
   const pending = (notices.notifications || []).find((n) => n.key === `recurring-pending:${MONTH}`);
   // V22.9.79 V78 S-2: 알림도 홈과 같은 이름(고정지출)으로 부른다.
   ok(pending && pending.title === "이번 달 반영 대기 고정지출 1건" && pending.body.includes("650,000원"), `알림센터의 반영 대기와 같은 건수·금액이다 (${pending?.title} / ${pending?.body})`);
   eq(notices.budget_observation?.pending_total, 650000, "예산 알림의 반영 대기 합계와 카드의 고정지출 몫이 같다");
+  eq(card.upItems[0]?.amount, notices.budget_observation?.pending_total, "새 카드의 고정지출 줄(월세) 금액이 예산 알림의 반영 대기 합계와 같은 숫자다");
   setPlans(fx, [PHONE]);
   const both = await home(fx);
-  eq(both.value, "705,000원", `반영 대기 고정지출과 이번 달 남은 정기지출을 더한다 (${both.value})`);
-  eq(both.note, "이번 달 남은 고정지출 1건 · 정기지출 1건", `출처별 건수가 합계와 맞다 (${both.note})`);
-  ok(!both.note.includes("705,000") && !both.note.includes("650,000"), "해석 줄은 금액을 되풀이하지 않는다");
+  eq(both.upSum, "705,000원", `반영 대기 고정지출과 이번 달 남은 정기지출을 더한다 (${both.upSum})`);
+  // V22.9.150 홈 개편: 옛 ‘고정지출 1건 · 정기지출 1건’ = 2건, 날짜순 두 줄(고정지출 월세 5일 · 정기지출 통신비 25일).
+  deepEq([both.upCount, both.upItems], ["2", [{ name: "월세", when: "10월 5일 · 반영 대기", amount: 650000 }, { name: "통신비", when: "10월 25일 · 4일 뒤", amount: 55000 }]], `건수와 줄이 합계와 맞다 (${both.upCount}건 / ${JSON.stringify(both.upItems)})`);
+  // V22.9.150 홈 개편: 옛 해석 줄 자리에는 납부·입금 일정 한 줄이 있다 — 금액을 되풀이하지 않고, 합계는 카드(와 화면)에 한 번만 적힌다.
+  eq(both.upFoot, "납부·입금 일정 1건 · 통신비 납부 4일 전", `카드 아래 한 줄은 납부·입금 일정이다 (${both.upFoot})`);
+  ok(!/\d[\d,]*원/.test(both.upFoot) && both.up.split("705,000").length - 1 === 1 && both.raw.split("705,000").length - 1 === 1, "일정 줄은 금액을 되풀이하지 않고 합계는 화면에 한 번만 적는다");
   ok(Buffer.byteLength(both.raw) < 35 * 1024, `홈 HTML 이 35 KiB 예산 안이다 (${Buffer.byteLength(both.raw)} B)`);
 }));
 
 // ── 3. 이미 기록한 고정지출은 뺀다 ──────────────────────────────────────────────────
 if (run("applied")) {
   await withClock(TODAY, () => fixture(async (fx) => {
-    eq((await home(fx)).value, "650,000원", "기록 전에는 월세가 남아 있다");
+    eq((await home(fx)).upSum, "650,000원", "기록 전에는 월세가 남아 있다");
     const applied = await post(fx, "/admin/recurring/apply", { household_id: HH, month: MONTH });
     ok(applied.status >= 300 && applied.status < 400 && fx.db.transactions.some((tx) => tx.raw_text === `recurring:recurring-rent:${MONTH}`) && rent(fx).last_applied_month === MONTH, `정기 화면의 기록하기가 이번 달 월세를 기록한다 (${applied.decoded})`);
     const after = await home(fx);
+    // V22.9.150 홈 개편: 남은 것이 없으면 새 카드는 서지 않고, 켜 둔 리포트 카드(와 요약 칸 — home() 이 본다)가 예전처럼 0원을 말한다.
+    eq(after.up, "", "기록한 뒤에는 새 ‘앞으로 나갈 돈’ 카드가 서지 않는다(남은 정기 지출 없음)");
     eq(after.value, "0원", `기록한 고정지출은 '앞으로 나갈 돈'에서 빠진다 (${after.value})`);
     eq(after.note, "이번 달 남은 고정·정기지출이 없어요", `남은 항목이 없다고 말한다 (${after.note})`);
   }));
@@ -120,8 +149,9 @@ if (run("applied")) {
 if (run("overlap")) await withClock(TODAY, () => fixture(async (fx) => {
   setPlans(fx, [monthly("월세", 650000, 25, { category: "주거/관리" })]);
   const card = await home(fx);
-  eq(card.value, "650,000원", `같은 월세를 두 곳에 등록해도 한 번만 더한다 (${card.value})`);
-  eq(card.note, "이번 달 남은 고정지출 1건", `겹친 항목은 기록을 만드는 고정지출 쪽으로만 센다 (${card.note})`);
+  eq(card.upSum, "650,000원", `같은 월세를 두 곳에 등록해도 한 번만 더한다 (${card.upSum})`);
+  // V22.9.150 홈 개편: 옛 ‘이번 달 남은 고정지출 1건’ = 1건, 고정지출 규칙의 줄 하나(지정일 5일 · 반영 대기 — 정기지출의 납부일 25일 줄은 없다).
+  deepEq([card.upCount, card.upItems], ["1", [{ name: "월세", when: "10월 5일 · 반영 대기", amount: 650000 }]], `겹친 항목은 기록을 만드는 고정지출 쪽으로만 센다 (${card.upCount}건 / ${JSON.stringify(card.upItems)})`);
   await post(fx, "/admin/recurring/apply", { household_id: HH, month: MONTH });
   eq((await home(fx)).value, "0원", "고정지출을 기록하면 같은 이름의 정기지출도 남은 돈에서 빠진다");
 }));
@@ -131,10 +161,13 @@ if (run("income")) await withClock(TODAY, () => fixture(async (fx) => {
   fx.db.accountbook_recurring.push({ id: "w5-salary", household_id: HH, type: "income", amount: 3000000, category: "급여", memo: "월급", payment_method: "", day_of_month: 25, user_id: "user-bin", is_active: true, last_applied_month: "2026-09", created_at: "2026-07-01T00:00:00.000Z" });
   setPlans(fx, [ALLOWANCE]);
   const mixed = await home(fx);
-  eq(mixed.value, "650,000원", `반영 대기 월급 규칙·정기 수당은 더하지 않는다 (${mixed.value})`);
-  eq(mixed.note, "이번 달 남은 고정지출 1건", "수입은 건수에도 넣지 않는다");
+  eq(mixed.upSum, "650,000원", `반영 대기 월급 규칙·정기 수당은 더하지 않는다 (${mixed.upSum})`);
+  // V22.9.150 홈 개편: 건수는 1건이고 줄에도 수입(월급·직무수당)이 없다.
+  deepEq([mixed.upCount, mixed.upItems.map((item) => item.name)], ["1", ["월세"]], "수입은 건수에도 넣지 않는다");
   fx.db.accountbook_recurring = fx.db.accountbook_recurring.filter((rule) => rule.type === "income");
   const incomeOnly = await home(fx);
+  // V22.9.150 홈 개편: 수입만 등록한 집에는 새 카드가 서지 않는다 — 켜 둔 리포트 카드가 예전처럼 말한다.
+  eq(incomeOnly.up, "", "수입만 등록한 집에는 새 ‘앞으로 나갈 돈’ 카드가 서지 않는다");
   eq(incomeOnly.value, "나갈 항목 없음", `수입만 등록한 집은 나갈 항목이 없다고 말한다 (${incomeOnly.value})`);
   eq(incomeOnly.note, "정기 수입 2건만 등록돼 있어요", `수입 규칙과 수입 항목을 함께 센다 (${incomeOnly.note})`);
 }));
@@ -149,7 +182,9 @@ if (run("empty")) await withClock(TODAY, () => fixture(async (fx) => {
   ok(!/NaN|undefined|Infinity/.test(empty.card), "빈 상태에서 계산이 깨지지 않는다");
   fx.db.accountbook_recurring.push({ id: "w5-gym", household_id: HH, type: "expense", amount: 70000, category: "운동", memo: "헬스장", payment_method: "국민카드", day_of_month: 28, user_id: "user-bin", is_active: true, last_applied_month: null, created_at: "2026-10-20T00:00:00.000Z" });
   const first = await home(fx);
-  eq(first.value, "70,000원", `처음 등록한 고정지출 하나가 바로 합계가 된다 (${first.value})`);
+  // V22.9.150 홈 개편: 처음 등록한 한 건으로 새 카드가 선다(28일 헬스장 — 오늘 21일의 7일 뒤).
+  eq(first.upSum, "70,000원", `처음 등록한 고정지출 하나가 바로 합계가 된다 (${first.upSum})`);
+  ok(!/NaN|undefined|Infinity/.test(first.up) && first.upItems.length === 1 && first.upItems[0].when === "10월 28일 · 7일 뒤", `새 카드의 한 줄도 계산이 깨지지 않는다 (${JSON.stringify(first.upItems)})`);
   let reads = 0;
   const stopCount = intercept(({ url, method }) => { if (method === "GET" && url.pathname.endsWith("/accountbook_recurring")) reads += 1; return null; });
   let past;
@@ -174,14 +209,22 @@ if (run("agree")) await withClock(TODAY, () => fixture(async (fx) => {
   setPlans(fx, [PHONE]);
   const desktop = await home(fx);
   const mobile = await home(fx, { path: `/m?household_id=${HH}&month=${MONTH}`, ua: MOBILE });
-  eq(desktop.value, "705,000원", `데스크톱 카드 합계 (${desktop.value})`);
-  eq(mobile.card, desktop.card, "모바일과 데스크톱이 같은 카드(같은 합계·같은 설명)를 받는다");
+  // V22.9.150 홈 개편: 남은 정기 지출이 있는 달의 합계는 새 카드에 있다 — 모바일과 데스크톱이 그 카드를 같은 글자로 받는다.
+  eq(desktop.upSum, "705,000원", `데스크톱 카드 합계 (${desktop.upSum})`);
+  eq(mobile.up, desktop.up, "모바일과 데스크톱이 같은 카드(같은 합계·같은 줄)를 받는다");
   // 모바일은 리포트 앞의 두 장만 보인다. 홈 구성에서 이 카드를 앞으로 옮기면 모바일에도 같은 카드가 보인다.
   putSetting(fx, `home-layout:v1:${HH}:user-bin`, JSON.stringify({ reports: { order: ["reserve", "where", "pace", "budget"], hidden: [] } }));
   const moved = await home(fx, { path: `/m?household_id=${HH}&month=${MONTH}`, ua: MOBILE });
-  const grid = (moved.raw.match(/<div class="homeReportGrid">[\s\S]*?<\/section>/) || [""])[0];
-  ok(grid.indexOf("앞으로 나갈 돈") >= 0 && grid.indexOf("앞으로 나갈 돈") < grid.indexOf("어디에 썼나"), "홈 구성에서 앞으로 옮긴 카드가 리포트 첫 장이다");
-  eq(moved.card, desktop.card, "자리를 옮겨도 같은 숫자다");
+  // V22.9.150 홈 개편: 새 카드가 선 화면의 리포트 묶음에서는 ‘앞으로 나갈 돈’ 카드만 빠지고 나머지는 저장한 순서 그대로다. 새 카드는 홈 구성과 상관없이 같은 숫자다.
+  deepEq(reportTops(moved.raw), ["어디에 썼나", "최근 7일", "예산 항목"], `새 카드가 선 화면의 리포트 묶음은 ‘앞으로 나갈 돈’ 만 빼고 저장한 순서 그대로다 (${reportTops(moved.raw).join(",")})`);
+  eq(moved.up, desktop.up, "자리를 옮겨도 같은 숫자다");
+  // 남은 것이 없는 달(월세가 기록된 달 · 정기지출 없음)에는 리포트 카드가 다시 서고, 홈 구성에서 앞으로 옮긴 그 카드가 리포트 첫 장이다(예전 그대로).
+  rent(fx).last_applied_month = MONTH;
+  setPlans(fx, []);
+  const settled = await home(fx, { path: `/m?household_id=${HH}&month=${MONTH}`, ua: MOBILE });
+  deepEq(reportTops(settled.raw), ["앞으로 나갈 돈", "어디에 썼나", "최근 7일", "예산 항목"], `홈 구성에서 앞으로 옮긴 카드가 리포트 첫 장이다 (${reportTops(settled.raw).join(",")})`);
+  eq(settled.value, "0원", `남은 것이 없는 달의 리포트 카드는 0원이다 (${settled.value})`);
+  eq((await home(fx)).card, settled.card, "모바일과 데스크톱이 같은 리포트 카드(같은 합계·같은 설명)를 받는다");
 }));
 
 done();

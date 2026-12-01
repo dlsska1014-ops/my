@@ -512,14 +512,29 @@ await attempt("T-20", async () => {
       // V22.9.137 U-14: 홈 챌린지는 기간 안과 끝난 뒤 사흘만 보인다 — 픽스처의 7/1~4 챌린지가 1~6일에는 보이고 15일에는 없다. 1~6일의 ‘쓰는 속도’ 가
       // 홈을 키우지 않는지 견주는 값(bytesSameChallenge)은 챌린지 카드를 뺀 바이트다(전체 바이트는 그대로 44KiB 예산에 건다).
       const challenge = (html.match(/<section class="reportChallenge homeChallenge"[\s\S]*?<\/section>|<p class="homeChallengeDone"[\s\S]*?<\/p>/) || [""])[0];
-      return { bytes: Buffer.byteLength(html), bytesSameChallenge: Buffer.byteLength(html) - Buffer.byteLength(challenge), reads, value: decodeHtml((html.match(/<span>(?:최근 7일|마지막 7일|이번 달)<\/span><a[^>]*>[^<]*<\/a><\/div><b>([^<]*)<\/b>/) || [])[1] || "") };
+      // V22.9.150 홈 개편: ‘쓰는 속도’ 카드 한 장의 바이트(paceBytes)도 잰다 — 홈 전체는 날마다 다른 카드가 많아져(이번 주·지난주 한 장·머리 카드 그래프)
+      // 전체 바이트만으로는 이 카드가 커진 것을 예전만큼 좁게 잡지 못한다.
+      const pace = (html.match(/<article class="homeReport[^"]*"><div class="homeReportTop"><span>(?:최근 7일|마지막 7일|이번 달)<\/span>[\s\S]*?<\/article>/) || [""])[0];
+      return { bytes: Buffer.byteLength(html), bytesSameChallenge: Buffer.byteLength(html) - Buffer.byteLength(challenge), paceBytes: Buffer.byteLength(pace), reads, value: decodeHtml((html.match(/<span>(?:최근 7일|마지막 7일|이번 달)<\/span><a[^>]*>[^<]*<\/a><\/div><b>([^<]*)<\/b>/) || [])[1] || "") };
     } finally { stop(); }
   }));
   const mid = await measure("2026-07-15");
+  // V22.9.150 홈 개편: 새 홈은 요일에 따라 카드가 달라진다 — 월·화요일에는 ‘지난주 한 장’ 카드가 서고(7월 6일 월요일 960 B), ‘이번 주’ 일곱 칸도 요일에 따라
+  // 글이 달라진다(같은 장면에서 월요일 2,279 B · 수요일 1,860 B). 1~6일 홈을 15일(수요일) 하나와 견주면 ‘달 앞머리’ 가 아니라 요일을 재게 된다
+  // (7월 6일 월요일이 15일보다 1,326 B 크다 — 지난주 한 장 960 B + 이번 주 칸 419 B, 나머지는 줄어든 쪽).
+  // 그래서 견줄 달 가운데 홈을 두 주 뒤 같은 요일로 잡는다: 1일(수) → 15일 그대로, 3일(금) → 17일, 6일(월) → 20일 — 셋 다 ‘최근 7일’ 창이 온전한 날이다.
+  // 64 B 여유는 그대로 둔다(실측: 1일 −106 B · 3일 −151 B · 6일 −200 B — 앞머리 홈이 오히려 작다. 머리 카드 그래프의 날 수가 적어서다).
+  // 월요일 홈 전체 크기는 바로 위의 44 KiB 예산이 그대로 잡는다(7월 6일 40,250 B). DB 읽기 수는 예전처럼 15일 홈과 견준다.
+  // 전체 바이트의 여유가 예전(−57 ~ +20 B)보다 넓어졌으므로, T-20 이 바꾼 그 카드 한 장도 같은 64 B 로 따로 견준다: 1~6일의 카드는 안내문이 길어
+  // 달 가운데 카드보다 46~47 B 크다(547 B 대 500~501 B — 개편 전 홈에서도 같은 크기였다).
+  const SAME_WEEKDAY_MID = { "2026-07-01": "2026-07-15", "2026-07-03": "2026-07-17", "2026-07-06": "2026-07-20" };
   for (const day of ["2026-07-01", "2026-07-03", "2026-07-06"]) {
     const early = await measure(day);
+    const peerDay = SAME_WEEKDAY_MID[day];
+    const peer = peerDay === "2026-07-15" ? mid : await measure(peerDay);
     ok(early.bytes <= BUDGET, `T-20 ${day} 홈 HTML 이 실사용 예산 안이다(${early.bytes} ≤ ${BUDGET})`);
-    ok(early.bytesSameChallenge <= mid.bytesSameChallenge + 64, `T-20 ${day} 홈 HTML 이 15일 홈보다 64B 넘게 커지지 않는다(챌린지 카드 빼고 ${early.bytesSameChallenge} vs ${mid.bytesSameChallenge})`);
+    ok(new Date(`${day}T00:00:00Z`).getUTCDay() === new Date(`${peerDay}T00:00:00Z`).getUTCDay() && early.bytesSameChallenge <= peer.bytesSameChallenge + 64, `T-20 ${day} 홈 HTML 이 두 주 뒤 같은 요일(${peerDay}) 홈보다 64B 넘게 커지지 않는다(챌린지 카드 빼고 ${early.bytesSameChallenge} vs ${peer.bytesSameChallenge})`);
+    ok(early.paceBytes > 0 && peer.paceBytes > 0 && early.paceBytes <= peer.paceBytes + 64, `T-20 ${day} ‘쓰는 속도’ 카드 한 장이 달 가운데(${peerDay}) 카드보다 64B 넘게 커지지 않는다(${early.paceBytes} vs ${peer.paceBytes})`);
     eq(early.reads, mid.reads, `T-20 ${day} 홈의 DB 읽기 수가 15일 홈과 같다(${early.reads}회 — 새 조회 없음)`);
     ok(early.reads <= 9, `T-20 ${day} 홈의 DB 읽기는 9회 이하다(${early.reads}회)`);
     ok(/^[1-9][\d,]*원$/.test(early.value), `T-20 ${day} 지출이 있는 달의 큰 숫자가 0원이 아니다(${early.value})`);

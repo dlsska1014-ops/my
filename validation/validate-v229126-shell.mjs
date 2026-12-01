@@ -123,8 +123,17 @@ await withClock("2026-07-20", () => fixture(async (fx) => {
   const encodings = [(s) => s, esc, (s) => esc(s).replace(/&#39;/g, "&#x27;"), json, (s) => json(s).replace(/</g, "\\u003c"), (s) => esc(json(s)), encodeURIComponent, (s) => esc(encodeURIComponent(s))];
   const stamp = "2026-07-06T03:00:00.000Z";
   FC2_KEYS.forEach((_, i) => fx.db.transactions.push({ id: `v126-prop-${String(i).padStart(2, "0")}`, household_id: HOME, user_id: "user-bin", transaction_date: `2026-07-${String(1 + (i % 19)).padStart(2, "0")}`, type: "expense", amount: 1000 + i * 1000, category: valueOf("category", i), memo: valueOf("memo", i), payment_method: valueOf("payment_method", i), source: "web", raw_text: `기록 ${i}`, created_at: stamp, updated_at: stamp }));
-  const problems = [], covered = new Set(), clipped = {};
+  const problems = [], covered = new Set(), clipped = {}, homeCatClips = {};
   let seen = 0;
+  // V22.9.150 홈 개편: 홈의 ‘어디에 썼나’ 카드(.hv2Cats)는 분류 이름을 한 줄에 맞게 자른다 — 14자(글자 묶음)를 넘으면 앞 13자 + ‘…’(my/home-insight-v229150.js 의 이름 자르기).
+  // 화면이 원래 글을 자르는 자리가 하나 늘었을 뿐 후처리가 글을 바꾼 것이 아니다(같은 분류의 온 이름은 같은 화면의 최근 내역 행에 그대로 나온다 — 그 자리들은 예전처럼 원문이어야 한다).
+  // 그 자리만 꼭 그 꼴로 받아들인다: 홈을 그리는 주소(/app·/m)에서, 카드의 이름 칸(<p class="hv2CatName"><span>) 바로 뒤에, 분류 글이, 원문 앞 13자(이스케이프한 꼴) + ‘…</span>’ 로.
+  // 메모·결제수단이 잘리거나, 홈의 다른 자리·다른 길이로 잘리면 아래 ‘소비 분석 자료 … 뿐이다’ 에서 예전처럼 떨어진다.
+  const HOME_CAT_NAME_OPEN = '<p class="hv2CatName"><span>';
+  const firstGraphemes = (s, n) => Array.from(new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(s), (piece) => piece.segment).slice(0, n).join("");
+  const isHomeCatClip = (html, at, route, kind, i) => (route === "/app" || route === "/m") && kind === "category"
+    && html.slice(Math.max(0, at - HOME_CAT_NAME_OPEN.length), at) === HOME_CAT_NAME_OPEN
+    && [esc, (s) => esc(s).replace(/&#39;/g, "&#x27;")].some((encode) => html.startsWith(`${encode(firstGraphemes(valueOf(kind, i), 13))}…</span>`, at));
   for (const path of FC2_PROPERTY_PAGES) {
     const r = await page(fx, path);
     if (r.status !== 200) { problems.push(`${path} ${r.status}`); continue; }
@@ -136,7 +145,12 @@ await withClock("2026-07-20", () => fixture(async (fx) => {
           if (forms.some((form) => r.html.startsWith(form, at))) continue;
           // 화면이 원래 글을 자르는 곳(소비 분석 자료의 분류·결제수단 40자): 원문 앞부분이 그대로이고 바로 뒤가 글의 끝이면 바뀐 것이 아니다.
           const kept = Math.max(...forms.map((form) => { let n = 0; while (n < form.length && r.html[at + n] === form[n]) n += 1; return n; }));
-          if (kept >= 12 && /^["<…]/.test(r.html[at + kept] || "")) { clipped[path.split("?")[0]] = (clipped[path.split("?")[0]] || 0) + 1; continue; }
+          if (kept >= 12 && /^["<…]/.test(r.html[at + kept] || "")) {
+            const route = path.split("?")[0];
+            if (isHomeCatClip(r.html, at, route, kind, i)) homeCatClips[path.split("&")[0]] = (homeCatClips[path.split("&")[0]] || 0) + 1;
+            else clipped[route] = (clipped[route] || 0) + 1;
+            continue;
+          }
           problems.push(`${path.split("&")[0]} ${kind}#${i} ${JSON.stringify(r.html.slice(at, at + 70))}`);
         }
       }
@@ -144,7 +158,10 @@ await withClock("2026-07-20", () => fixture(async (fx) => {
   }
   t.ok(seen >= 700 && covered.size === FC2_KEYS.length * 3, `FC-2 성질: 화면 ${FC2_PROPERTY_PAGES.length}곳에서 사용자 글 ${seen}자리를 봤고 낱말 ${FC2_KEYS.length}개 × 메모·분류·결제수단이 모두 한 번 이상 나왔다(${covered.size})`);
   t.eq(problems.slice(0, 8).join(" | "), "", `FC-2 성질: 후처리가 찾는 어떤 글을 넣어도 사용자 글이 원문(이스케이프만)으로 나온다(바뀐 자리 ${problems.length})`);
-  t.ok(Object.keys(clipped).every((path) => path === "/my/analysis"), `FC-2 성질: 원문 앞부분만 나온 자리는 소비 분석 자료(분류·결제수단 40자)뿐이다(${JSON.stringify(clipped)})`);
+  t.ok(Object.keys(clipped).every((path) => path === "/my/analysis"), `FC-2 성질: 원문 앞부분만 나온 자리는 소비 분석 자료(분류·결제수단 40자)와 홈 ‘어디에 썼나’ 카드의 분류 이름(앞 13자 + …)뿐이다(${JSON.stringify(clipped)})`);
+  // V22.9.150 홈 개편: 받아들인 자리가 이 장면에 실제로 있다(허용이 빈말이 아니다). 홈을 그리는 세 주소는 같은 카드를 그리므로 같은 수이고, 그 밖의 화면(거래내역 탭 등)에는 그 자리가 없다.
+  const homeCatRoutes = [`/app?${Q}`, `/app?tab=calendar&${Q}`, `/m?${Q}`].map((path) => path.split("&")[0]);
+  t.ok(Object.keys(homeCatClips).sort().join(" ") === [...homeCatRoutes].sort().join(" ") && homeCatRoutes.every((key) => homeCatClips[key] >= 1 && homeCatClips[key] === homeCatClips[homeCatRoutes[0]]), `FC-2 성질: 홈 ‘어디에 썼나’ 카드의 긴 분류 이름은 홈을 그리는 세 주소에서만, 같은 수로 잘려 나온다(${JSON.stringify(homeCatClips)})`);
 }));
 // 남긴 문장 치환은 템플릿 태그까지 붙여 찾으므로 템플릿 글은 예전처럼 바뀐다.
 await fixture(async (fx) => {
@@ -258,7 +275,8 @@ await fixture(async (fx) => {
   const normal = await render("ok"), failed = await render("fail"), none = await render("none");
   t.ok(failed.budgetGets >= 2, `FC-5 장면: 예산 GET 만 500 으로 실패시켰다(${failed.budgetGets}회)`);
   t.ok(normal.analysis.html.includes("월 400,000원 기준") && normal.analysis.html.includes("<span>남은 예산</span><b>300,000원</b>"), "FC-5 정상일 때 소비 분석은 예산 400,000원·남은 예산 300,000원");
-  t.ok(normal.home.html.includes('data-ab-num="300000" data-ab-num-unit="원">300,000</b>'), "FC-5 정상일 때 홈 카드는 남은 300,000원");
+  // V22.9.150 홈 개편: 남은 돈은 머리 카드(.hv2Hero)의 큰 숫자다(숫자 마디에 읽기 프로그램용 이름 data-ab-num-label 이 붙었다).
+  t.ok(heroOfV150(normal.home.html).includes('<h2 class="hv2Eyebrow" id="hv2HeroT">이번 달 쓸 수 있는 돈</h2>') && heroOfV150(normal.home.html).includes('<p class="hv2Big"><b data-ab-num="300000" data-ab-num-unit="원" data-ab-num-label="이번 달 쓸 수 있는 돈">300,000</b><small>원</small></p>'), "FC-5 정상일 때 홈 카드는 남은 300,000원");
   // 소비 분석: 같은 구성, 예산 세 칸의 글만 다르다.
   const fa = failed.analysis;
   t.eq(fa.status, 200, "FC-5 예산을 못 읽어도 소비 분석은 오류 화면이 아니다(200)");
@@ -271,31 +289,50 @@ await fixture(async (fx) => {
   t.eq(backAnalysis, none.analysis.html, "FC-5 소비 분석: 세 칸의 글을 되돌리면 예산이 정말 없는 달의 화면과 바이트가 같다(구성 그대로, R3)");
   t.ok(none.analysis.html.includes("<p>월 예산 미설정</p>") && none.analysis.html.includes("<span>남은 예산</span><b>설정 전</b>"), "FC-5 예산이 정말 없는 달은 예전처럼 ‘월 예산 미설정·설정 전’");
   // 홈: 예산 카드 칸만 다르다.
+  // V22.9.150 홈 개편: 예산 카드는 머리 카드(.hv2Hero)가 되었다. 예산을 못 읽은 홈의 머리 카드는 머리·큰 글 ‘확인 불가’·밑줄(예산 ‘확인 불가’, 오늘 쓴 돈)이 전부다 —
+  // 읽지 못한 예산으로는 만들 수 없는 상태 표·사용률·속도 문장·흐름 그래프를 싣지 않는다(지어낸 숫자가 없다). 카드 한 장을 글자 그대로 견준다.
+  // 까닭(‘예산을 불러오지 못했어요’)은 머리 카드가 아니라 아래 2차의 자리(예산 항목 카드·빠른 입력 아래 글)가 말한다.
   const fh = failed.home;
   t.eq(fh.status, 200, "FC-5 예산을 못 읽어도 홈은 오류 화면이 아니다(200)");
-  t.ok(fh.html.includes('<div class="homeBudgetAmount"><b>확인 불가</b></div>') && fh.html.includes('<div class="homeBudgetFoot"><span>예산을 불러오지 못했어요</span><span></span></div>'), "FC-5 홈 예산 카드는 ‘확인 불가’·‘예산을 불러오지 못했어요’");
-  t.ok(!fh.html.includes("<b>예산 미설정</b>") && !fh.html.includes(">예산 없음<") && !fh.html.includes("예산 안 정한 지출 100,000원") && !fh.html.includes("예산을 설정하면 하루 기준이 생겨요"), "FC-5 홈에 ‘예산 미설정·예산 없음·예산 안 정한 지출·설정 안내’ 가 없다(고치기 전 결함 글)");
+  t.eq(heroOfV150(fh.html), failedHeroV150("이번 달 쓸 수 있는 돈", { todayUnspent: true }), "FC-5 홈 예산 카드(머리 카드)는 ‘확인 불가’ 한 장이다(큰 글·밑줄의 예산 칸 — 상태 표·사용률·문장·그래프 없음)");
+  // V22.9.150 홈 개편: 예산이 없는 달의 새 머리 카드 글(‘이번 달 지출’ 머리·밑줄 ‘없음’)도 못 읽은 홈에는 없어야 한다 — 고치기 전 결함 글과 함께 본다.
+  t.ok(!fh.html.includes("<b>예산 미설정</b>") && !fh.html.includes(">예산 없음<") && !fh.html.includes("예산 안 정한 지출 100,000원") && !fh.html.includes("예산을 설정하면 하루 기준이 생겨요") && !fh.html.includes('id="hv2HeroT">이번 달 지출</h2>') && !fh.html.includes('<span>예산</span><b class="is-muted">없음</b>'), "FC-5 홈에 ‘예산 미설정·예산 없음·예산 안 정한 지출·설정 안내’ 가 없다(고치기 전 결함 글)");
   // 2차: 같은 화면의 ‘예산 항목’ 카드와 빠른 입력 아래 글도 ‘설정하라’ 고 하지 않는다. 입력 중 안내(클라이언트)는 범위가 ‘알 수 없음’(false)이면 ‘저장 후 확인’ 을 쓴다.
   t.ok(fh.html.includes('<b>확인 불가</b><div class="homeReportBars"></div><small>예산을 불러오지 못했어요</small>') && fh.html.includes('data-bsc="[20261117,false]"') && fh.html.includes(">예산을 불러오지 못해 남은 예산은 보여 드리지 못해요</p>"), "FC-5(2차) 홈의 예산 항목 카드는 ‘확인 불가’, 빠른 입력 아래 글은 ‘불러오지 못해…’, 입력 범위는 알 수 없음(false)");
   t.ok(!fh.html.includes("<b>미설정</b>") && !fh.html.includes("분류별 예산을 정하면") && !fh.html.includes("예산을 설정하면"), "FC-5(2차) 홈 어디에도 ‘미설정·예산을 정하면·예산을 설정하면’ 이 없다");
   const noneHome = none.home.html;
-  const planStart = noneHome.indexOf('<div class="homeDailyPlan homeDailyPlanEmpty">');
-  const planEnd = planStart < 0 ? -1 : noneHome.indexOf("</div>", planStart) + 6;
-  t.ok(planStart > 0 && noneHome.includes("예산을 설정하면 하루 기준이 생겨요"), "FC-5 예산이 정말 없는 달의 홈은 예전처럼 설정 안내 링크가 있다");
+  // V22.9.150 홈 개편: 예산이 정말 없는 달의 머리 카드는 ‘이번 달 지출’ + 그 달 지출(100,000원 — 옛 아랫줄 ‘예산 안 정한 지출’ 과 같은 값) + 설정 안내 링크이고 밑줄이 ‘예산 없음’ 이다.
+  const noneHero = heroOfV150(noneHome);
+  t.ok(noneHero.includes('<h2 class="hv2Eyebrow" id="hv2HeroT">이번 달 지출</h2>') && noneHero.includes('data-ab-num-label="이번 달 지출">100,000</b><small>원</small>') && noneHero.includes('<div class="hv2Say"><a href="/budgets?month=2026-11&amp;household_id=house-home">예산을 설정하면 하루 기준이 생겨요</a></div>') && noneHero.includes('<div><span>예산</span><b class="is-muted">없음</b></div>'), "FC-5 예산이 정말 없는 달의 홈은 예전처럼 설정 안내 링크가 있다");
   t.ok(noneHome.includes("<b>미설정</b><div class=\"homeReportBars\"></div><small>분류별 예산을 정하면 넘치는 항목을 미리 알려드려요</small>") && noneHome.includes('data-bsc="[20261117,0]"') && noneHome.includes(">예산을 설정하면 저장 후 남는 돈이 함께 보여요</p>"), "FC-5 예산이 정말 없는 달의 홈 카드·입력 아래 글은 예전 그대로");
-  t.eq(revertFailedHomeV126(fh.html, "100,000원"), noneHome.slice(0, planStart) + noneHome.slice(planEnd), "FC-5 홈: 실패 글 다섯 칸을 되돌리고 설정 안내 한 줄만 빼면 예산이 없는 달의 홈과 바이트가 같다");
+  // V22.9.150 홈 개편: 두 홈은 머리 카드가 통째로 다르므로(위에서 한 장씩 봤다) 머리 카드를 양쪽에서 떼고 견준다. 나머지는 예전처럼 실패 글 칸만 다르다 —
+  // 되돌릴 칸은 셋(예산 항목 카드·입력 범위·입력 아래 글)이다. 옛 예산 카드의 두 칸과 ‘설정 안내 한 줄’ 은 머리 카드 안의 일이 되었다.
+  t.eq(revertFailedHomeV126(fh.html), withoutHeroV150(noneHome), "FC-5 홈: 머리 카드를 떼고 실패 글 세 칸을 되돌리면 예산이 없는 달의 홈과 바이트가 같다");
   // V22.9.137: 기본 홈(리포트 카드 없음)도 같다 — 예산 항목 카드 칸이 없어 되돌릴 칸은 넷이다.
+  // V22.9.150 홈 개편: 기본 홈의 머리 카드도 같은 ‘확인 불가’ 한 장이고, 되돌릴 칸은 둘(입력 범위·입력 아래 글)이다. 리포트 카드가 없는 기본 홈에서
+  // 까닭(불러오지 못했다)을 말하는 자리는 빠른 입력 아래 글 하나다 — 그 글이 있는지도 함께 본다.
   const plainFailed = (await render("fail", {})).home.html, plainNone = (await render("none", {})).home.html;
-  const plainStart = plainNone.indexOf('<div class="homeDailyPlan homeDailyPlanEmpty">');
-  const plainEnd = plainStart < 0 ? -1 : plainNone.indexOf("</div>", plainStart) + 6;
-  t.ok(!/<section class="homeReports"/.test(plainFailed) && plainStart > 0 && !plainFailed.includes("예산 미설정") && !plainFailed.includes("예산을 설정하면") && !plainFailed.includes("<b>미설정</b>"), "FC-5 기본 홈(리포트 카드 없음)에도 ‘예산 미설정·예산을 설정하면’ 이 없다");
-  t.eq(revertFailedHomeV126(plainFailed, "100,000원"), plainNone.slice(0, plainStart) + plainNone.slice(plainEnd), "FC-5 기본 홈: 실패 글 네 칸을 되돌리고 설정 안내 한 줄만 빼면 예산이 없는 달의 홈과 바이트가 같다");
+  t.ok(!/<section class="homeReports"/.test(plainFailed) && heroOfV150(plainNone).includes("예산을 설정하면 하루 기준이 생겨요") && heroOfV150(plainFailed) === failedHeroV150("이번 달 쓸 수 있는 돈", { todayUnspent: true }) && plainFailed.includes(">예산을 불러오지 못해 남은 예산은 보여 드리지 못해요</p>") && !plainFailed.includes("예산 미설정") && !plainFailed.includes("예산을 설정하면") && !plainFailed.includes("<b>미설정</b>") && !plainFailed.includes('<b class="is-muted">없음</b>'), "FC-5 기본 홈(리포트 카드 없음)에도 ‘예산 미설정·예산을 설정하면’ 이 없다");
+  t.eq(revertFailedHomeV126(plainFailed), withoutHeroV150(plainNone), "FC-5 기본 홈: 머리 카드를 떼고 실패 글 두 칸을 되돌리면 예산이 없는 달의 홈과 바이트가 같다");
 }
 // FC-5 2차: 앞달·다음 달(시계 2026-11-17)도 같다 — 홈은 다섯 칸, 소비 분석은 세 칸만 다르다.
-function revertFailedHomeV126(html, spent) {
-  return html
-    .replace('<div class="homeBudgetAmount"><b>확인 불가</b></div>', '<div class="homeBudgetAmount"><b>예산 미설정</b></div>')
-    .replace('<div class="homeBudgetFoot"><span>예산을 불러오지 못했어요</span><span></span></div>', `<div class="homeBudgetFoot"><span>예산 없음</span><span>예산 안 정한 지출 ${spent}</span></div>`)
+// V22.9.150 홈 개편: 홈의 머리 카드(.hv2Hero) 한 장, 그 카드를 뗀 나머지, 예산을 못 읽은 홈의 머리 카드 전체(글자 그대로).
+//   head = 보는 달에 따른 카드 머리(‘이번 달 쓸 수 있는 돈’·‘10월 예산에서 남은 돈’·‘12월 쓸 수 있는 돈’). todayUnspent = 이번 달을 볼 때만 있는 ‘오늘 쓴 돈’ 칸(이 장면은 오늘 기록이 없다).
+//   못 읽은 홈과 예산이 없는 달의 홈은 머리 카드가 통째로 달라(없는 달 = ‘N월 지출’ + 금액 + 그래프, 이번 달이면 설정 안내도) 머리 카드는 떼고 견준다 —
+//   그래서 홈에서 되돌릴 칸은 셋(예산 항목 카드·입력 범위·입력 아래 글)이다. 옛 예산 카드의 두 칸(큰 글·아랫줄)은 머리 카드 안의 일이 되었다.
+function heroOfV150(html) {
+  return (String(html || "").match(/<section class="hv2Card hv2Hero[^>]*>[\s\S]*?<\/section>/) || [""])[0];
+}
+function withoutHeroV150(html) {
+  const hero = heroOfV150(html);
+  if (!hero) throw new Error("FC-5: 홈에서 머리 카드(.hv2Hero)를 찾지 못했다 — 머리 카드를 떼고 견줄 수 없다");
+  return String(html).replace(hero, () => "<!-- hv2Hero -->");
+}
+function failedHeroV150(head, { todayUnspent = false } = {}) {
+  return `<section class="hv2Card hv2Hero" aria-labelledby="hv2HeroT"><div class="hv2Top"><h2 class="hv2Eyebrow" id="hv2HeroT">${head}</h2></div><div class="hv2Num"><p class="hv2Big is-text"><b>확인 불가</b></p></div><div class="hv2Say"><p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div><div class="hv2Foot"><div><span>예산</span><b class="is-muted">확인 불가</b></div>${todayUnspent ? '<div><span>오늘 쓴 돈</span><b class="is-muted">아직 없어요</b></div>' : ""}</div></section>`;
+}
+function revertFailedHomeV126(html) {
+  return withoutHeroV150(html)
     .replace('<b>확인 불가</b><div class="homeReportBars"></div><small>예산을 불러오지 못했어요</small>', '<b>미설정</b><div class="homeReportBars"></div><small>분류별 예산을 정하면 넘치는 항목을 미리 알려드려요</small>')
     .replace(/data-bsc="\[(\d{8}),false\]"/, 'data-bsc="[$1,0]"')
     .replace(">예산을 불러오지 못해 남은 예산은 보여 드리지 못해요</p>", ">예산을 설정하면 저장 후 남는 돈이 함께 보여요</p>");
@@ -312,10 +349,12 @@ for (const month of ["2026-10", "2026-12"]) {
   const failed = await render("fail"), none = await render("none");
   const home = failed.home.html, noneHome = none.home.html;
   t.ok(failed.home.status === 200 && failed.analysis.status === 200, `FC-5(2차) ${month}: 예산을 못 읽어도 홈·소비 분석이 열린다`);
-  t.ok(!home.includes("예산 미설정") && !home.includes(">예산 없음<") && !home.includes("<b>미설정</b>") && !home.includes("분류별 예산을 정하면") && !home.includes("예산을 설정하면") && home.includes('<div class="homeBudgetAmount"><b>확인 불가</b></div>'), `FC-5(2차) ${month} 홈: ‘확인 불가’ 이고 ‘미설정·정하면·설정하면’ 이 없다`);
-  const planStart = noneHome.indexOf('<div class="homeDailyPlan homeDailyPlanEmpty">');
-  const planEnd = planStart < 0 ? -1 : noneHome.indexOf("</div>", planStart) + 6;
-  t.eq(revertFailedHomeV126(home, "25,000원"), planStart < 0 ? noneHome : noneHome.slice(0, planStart) + noneHome.slice(planEnd), `FC-5(2차) ${month} 홈: 다섯 칸을 되돌리고 설정 안내 한 줄을 빼면 예산이 없는 달과 바이트가 같다`);
+  // V22.9.150 홈 개편: 앞달·다음 달의 머리 카드는 머리가 ‘10월 예산에서 남은 돈’·‘12월 쓸 수 있는 돈’ 이고 ‘오늘 쓴 돈’ 칸이 없다 — 못 읽은 홈은 같은 ‘확인 불가’ 한 장이다.
+  // 예산이 없는 달의 그 달 홈은 ‘N월 지출’ + 그 달 지출 25,000원(옛 아랫줄 ‘예산 안 정한 지출’ 과 같은 값)이고 밑줄이 ‘예산 없음’ 이다.
+  const monthName = `${Number(month.slice(5, 7))}월`;
+  const noneHero = heroOfV150(noneHome);
+  t.ok(!home.includes("예산 미설정") && !home.includes(">예산 없음<") && !home.includes("<b>미설정</b>") && !home.includes("분류별 예산을 정하면") && !home.includes("예산을 설정하면") && !home.includes('<b class="is-muted">없음</b>') && heroOfV150(home) === failedHeroV150(month === "2026-10" ? "10월 예산에서 남은 돈" : "12월 쓸 수 있는 돈") && noneHero.includes(`<h2 class="hv2Eyebrow" id="hv2HeroT">${monthName} 지출</h2>`) && noneHero.includes(`data-ab-num-label="${monthName} 지출">25,000</b><small>원</small>`) && noneHero.includes('<div><span>예산</span><b class="is-muted">없음</b></div>'), `FC-5(2차) ${month} 홈: ‘확인 불가’ 이고 ‘미설정·정하면·설정하면’ 이 없다`);
+  t.eq(revertFailedHomeV126(home), withoutHeroV150(noneHome), `FC-5(2차) ${month} 홈: 머리 카드를 떼고 세 칸을 되돌리면 예산이 없는 달과 바이트가 같다`);
   const fa = failed.analysis.html;
   t.ok(!fa.includes("월 예산 미설정") && !fa.includes("<b>설정 전</b>") && !fa.includes("예산을 설정하면") && fa.includes("<p>예산을 불러오지 못했어요</p>"), `FC-5(2차) ${month} 소비 분석: ‘불러오지 못했어요’ 이고 ‘미설정·설정 전·설정하면’ 이 없다`);
   const backAnalysis = fa

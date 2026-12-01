@@ -12276,6 +12276,9 @@ ${publicContentTable({ caption: "예제에 사용한 거래 목록", headers: PU
 // 앱의 ‘만 썼어요’ 문장이고(검사가 갈래를 확인한다), 하루 금액은 175,000 ÷ 오늘 포함 남은 14일 = 12,500원이다. 거래 행은 최근 세 기록이다.
 // V22.9.146 애드센스 B4: 첫 화면의 미리보기 그림은 예시 데이터로 찍은 실제 화면 사진(public/real-screens-v229146.js)으로 바꿨다.
 // 이 그림은 /demo 위쪽에만 남는다(위 설명의 첫 화면 갈래·숫자는 V22.9.87~145 기록이다).
+// V22.9.150: 앱 홈이 ‘흐름이 보이는 장부’ 로 바뀌어 이 미리보기도 새 머리 카드(큰 숫자 → 문장 → 흐름 그래프 → 밑줄)다. 그래프는 앱 홈과 같은 함수로
+// 그리고(예산을 정한 분류의 날마다 누계 — 오늘 값 = 예산 쓴 돈 225,000원), 꾸밈은 앱 홈 CSS 자산(/assets/home-v…css)을 /demo 에만 링크한다.
+// 상태 표(여유·빠듯)는 월말 예상이 있어야 정해져 미리보기에는 없다. 예산 안 정한 지출은 앱처럼 밑줄 맨 아래 한 줄이다.
 function publicAppPreviewHtml() {
   const row = (ck, type, title, line, amount) => `<article class="v8-tx" data-type="${type}"><div class="v8-tx-main"><span class="abCat" data-ck="${ck}" aria-hidden="true"><i class="abCatIcon"></i></span><div><b>${title}</b><span>${line}</span></div><strong class="${type}">${amount}</strong></div></article>`;
   const won = (amount) => amount.toLocaleString("ko-KR");
@@ -12285,21 +12288,21 @@ function publicAppPreviewHtml() {
   const elapsed = Math.round((day / days) * 100);
   const daily = Math.floor(sum.remaining / (days - day + 1));
   const recent = [...rows].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
-  return `<figure class="pubPreview"><p class="pubPreviewLabel">아래 예제를 웹 가계부 홈 화면으로 본 모습 · 2026년 9월 17일 기준</p><div class="pubScreen"><section class="homeBudget"><div class="homeBudgetTop"><span>이번 달 쓸 수 있는 돈</span><em>예산 사용률 <span>${sum.rate}%</span></em></div><div class="homeBudgetAmount"><b>${won(sum.remaining)}</b><small>원</small></div><div class="homeProgress" style="--ab-today:${elapsed}%"><i style="width:${sum.rate}%"></i></div><div class="homeBudgetFoot"><span>예산 ${won(sum.budget)}원</span><span>예산 쓴 돈 ${won(sum.covered)}원<br>예산 안 정한 지출 ${won(sum.uncovered)}원</span></div><div class="homeDailyPlan homePace"><p>이번 달의 ${elapsed}%가 지났고 예산은 ${sum.rate}%만 썼어요. 하루 <span data-ab-num="${daily}">${won(daily)}</span>원씩 쓰면 돼요.</p></div></section>${recent.map((item) => row(categoryKey(item.category, "expense", item.memo), "expense", item.memo, `${item.category} · ${Number(item.date.slice(5, 7))}월 ${Number(item.date.slice(8, 10))}일`, `-${won(item.amount)}원`)).join("")}</div><figcaption>아래 예산 계산 예제와 같은 예시 기록으로 그린 웹 가계부 홈 화면이에요. 실제 기록이 아니고, 누르거나 고칠 수 없어요.</figcaption></figure>`;
+  const today = "2026-09-17";
+  const txRows = rows.map((item) => ({ type: "expense", amount: item.amount, category: item.category, memo: item.memo, transaction_date: item.date }));
+  const budgets = [{ category: "식비", amount: 300000 }, { category: "교통", amount: 100000 }];
+  const chart = renderHomeV2ChartV229150(homeV2PaceModelV229150({ month: today.slice(0, 7), todayStr: today, rows: txRows, budgets, budget: budgetSummary(txRows, budgets) }), { monthLabel: "9월" });
+  const todaySpend = rows.filter((item) => item.date === today).reduce((total, item) => total + item.amount, 0);
+  const hero = `<div class="hv2"><section class="hv2Card hv2Hero"><div class="hv2Top"><p class="hv2Eyebrow">이번 달 쓸 수 있는 돈</p></div><div class="hv2Num"><p class="hv2Big"><b>${won(sum.remaining)}</b><small>원</small></p><span class="hv2Rate">예산 사용률 <b>${sum.rate}%</b></span></div><div class="hv2Say"><p class="hv2Money">이번 달의 ${elapsed}%가 지났고 예산은 ${sum.rate}%만 썼어요. 하루 <mark><span data-ab-num="${daily}" data-ab-num-unit="원">${won(daily)}</span>원</mark>씩 쓰면 돼요.</p></div>${chart}<div class="hv2Foot"><div><span>예산</span><b>${won(sum.budget)}원</b></div><div><span>예산 쓴 돈</span><b>${won(sum.covered)}원</b></div><div><span>오늘 쓴 돈</span><b${todaySpend ? "" : ' class="is-muted"'}>${todaySpend ? `${won(todaySpend)}원` : "아직 없어요"}</b></div>${sum.uncovered ? `<p>예산 안 정한 지출 ${won(sum.uncovered)}원</p>` : ""}</div></section></div>`;
+  return `<figure class="pubPreview"><p class="pubPreviewLabel">아래 예제를 웹 가계부 홈 화면으로 본 모습 · 2026년 9월 17일 기준</p><div class="pubScreen">${hero}${recent.map((item) => row(categoryKey(item.category, "expense", item.memo), "expense", item.memo, `${item.category} · ${Number(item.date.slice(5, 7))}월 ${Number(item.date.slice(8, 10))}일`, `-${won(item.amount)}원`)).join("")}</div><figcaption>아래 예산 계산 예제와 같은 예시 기록으로 그린 웹 가계부 홈 화면이에요. 실제 기록이 아니고, 누르거나 고칠 수 없어요.</figcaption></figure>`;
 }
 
 // 미리보기 CSS: 공개 화면은 셸 CSS 를 싣지 않으므로 앱에서 잰 값(390px 라이트, 셸 토큰 라이트 값)을 .pubPreview 안에만 옮겨 둔다.
 // 카테고리 바탕·잉크는 셸 CSS 의 --ab12-cat-<키>-bg/-ink 라이트 값, 아이콘은 같은 Lucide path(icon-paths.js)·같은 마스크 함수다.
 // /demo 미리보기는 계산 예제의 교통·의료 기록을 그려서 그 두 동그라미 규칙을 /demo 에만 더한다(첫 화면 바이트는 그대로).
 function publicPreviewStyles(onDemo = false) {
-  const mask = (d) => `-webkit-mask:${iconMaskUrl(d)} center/contain no-repeat;mask:${iconMaskUrl(d)} center/contain no-repeat`;
   const cat = (key, bg, ink) => `.pubPreview .abCat[data-ck="${key}"]{--ab-ck-bg:${bg};--ab-ck-ink:${ink};--ab-ck-ico:${iconMaskUrl(AB_CATEGORY_ICON_PATHS[key])}}`;
-  return `.pubPreview{margin:0;min-width:0}.pubScreen{display:grid;gap:8px;padding:14px;border:1px solid #e9ebee;border-radius:24px;background:#f2f4f6;color:#191f28;letter-spacing:-.01em}.pubPreview figcaption{margin:10px 4px 0;color:#5f6b7a;font-size:13px;line-height:1.6}.pubPreview .pubPreviewLabel{max-width:none;margin:0 0 8px;color:#5f6b7a;font-size:13px;font-weight:400;line-height:1.5}`
-    + `.pubPreview .homeBudget{padding:22px;border:1px solid #e9ebee;border-radius:20px;background:#fff;box-shadow:0 4px 16px rgba(15,23,42,.045)}.pubPreview .homeBudgetTop{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.pubPreview .homeBudgetTop>span{color:#5f6b7a;font-size:13px;font-weight:400;line-height:1.55}.pubPreview .homeBudgetTop em{padding:6px 8px;border-radius:999px;background:#e8f3ff;color:#1d4ed8;font-size:12px;font-style:normal;font-weight:500;line-height:1.55;white-space:nowrap}`
-    + `.pubPreview .homeBudgetAmount{margin:10px 0 12px}.pubPreview .homeBudgetAmount b{font-size:36px;font-weight:800;letter-spacing:-.05em;line-height:1.55;font-variant-numeric:tabular-nums}.pubPreview .homeBudgetAmount small{margin-left:4px;color:#5f6b7a;font-size:13px;font-weight:400}`
-    + `.pubPreview .homeProgress{position:relative;height:12px;border-radius:999px;background:#edf0f3}.pubPreview .homeProgress i{display:block;height:100%;border-radius:999px;background:#1d4ed8}.pubPreview .homeProgress:after{content:"";position:absolute;top:50%;left:var(--ab-today);width:2px;height:22px;border-radius:1px;background:#191f28;transform:translate(-50%,-50%)}`
-    + `.pubPreview .homeBudgetFoot{display:flex;justify-content:space-between;gap:8px;margin-top:10px;color:#5f6b7a;font-size:12px;font-weight:500;line-height:1.55}`
-    + `.pubPreview .homePace{display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:12px 14px;border-radius:14px;background:#e8f3ff}.pubPreview .homePace:before{content:"";flex:none;width:20px;height:20px;margin-top:1px;background:#1d4ed8;${mask(AB_UI_ICON_PATHS.clock)}}.pubPreview .homePace p{flex:1 1 0;min-width:0;max-width:none;margin:0;color:#191f28;font-size:14px;font-weight:400;line-height:1.5}.pubPreview .homePace [data-ab-num]{font-weight:700;font-variant-numeric:tabular-nums}`
+  return `.pubPreview{margin:0;min-width:0}.pubPreview .hv2{margin:0}.pubPreview .hv2Hero .hv2Eyebrow{max-width:none}.pubPreview .hv2Say p,.pubPreview .hv2Foot p{max-width:none}.pubScreen{display:grid;gap:8px;padding:14px;border:1px solid #e9ebee;border-radius:24px;background:#f2f4f6;color:#191f28;letter-spacing:-.01em}.pubPreview figcaption{margin:10px 4px 0;color:#5f6b7a;font-size:13px;line-height:1.6}.pubPreview .pubPreviewLabel{max-width:none;margin:0 0 8px;color:#5f6b7a;font-size:13px;font-weight:400;line-height:1.5}`
     + `.pubPreview .v8-tx{padding:12px;border:1px solid #e8edf4;border-radius:21px;background:#fff;box-shadow:0 8px 20px rgba(15,23,42,.04)}.pubPreview .v8-tx-main{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.pubPreview .v8-tx-main>div{flex:1 1 auto;min-width:0}.pubPreview .v8-tx-main b{display:block;font-size:16px;font-weight:700;line-height:1.55}.pubPreview .v8-tx-main>div>span{display:block;margin-top:4px;color:#5f6b7a;font-size:12px;line-height:1.55}.pubPreview .v8-tx-main strong{font-size:16px;font-weight:700;line-height:1.55;white-space:nowrap}.pubPreview strong.income{color:#087a55}`
     + `.pubPreview .abCat{display:inline-grid;place-items:center;flex:none;align-self:center;width:42px;height:42px;border-radius:50%;background:var(--ab-ck-bg,#eef1f4)}.pubPreview .abCatIcon{display:block;width:50%;height:50%;background:var(--ab-ck-ink,transparent);-webkit-mask:var(--ab-ck-ico) center/contain no-repeat;mask:var(--ab-ck-ico) center/contain no-repeat}`
     + cat("food", "#fff1e6", "#c2410c") + cat("cafe", "#f8efe2", "#8a4b0f") + cat("income", "#e2f4ec", "#087a55")
@@ -12464,7 +12467,7 @@ function renderPublicContentPage(env = {}, url = null, key = "home", extra = {})
   // V22.9.104 A-4: 글에 기준 한 줄(basis, 세무 글 8편의 귀속연도·확인한 법령 시점)이 있으면 작성·수정일 줄 바로 아래에 같은 모양(pubMeta)으로
   // 단다. 머리(pubHero) 안이라 본문 분량·40자 창 검사에는 들어가지 않고, 새 CSS 가 없어 다른 화면의 바이트는 그대로다.
   const readingNext = living ? `<a href="/articles">생활비 가이드 글 전체 목록 보기 →</a>` : `<a href="/guides">다른 사용 가이드 찾아보기 →</a>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a></div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a></div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
 }
 
 // V22.9.40 (B): 광고 게이트가 쓰는 화면 키는 정본 경로다. 정책·신원 페이지는 게이트의 허용 목록에 없다.
@@ -41724,38 +41727,6 @@ function txDayHeadLabel(date = "") {
   return `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일 ${week[new Date(`${key}T00:00:00Z`).getUTCDay()]}요일`;
 }
 
-// V22.8.97 (M2 블록 3): 최근 7일 스트립. 요일 · 날짜 · 3px 막대뿐이고, 막대 높이는
-// 그날 지출 ÷ 그 7일 중 최대 지출이다. 숫자를 일곱 칸에 넣지 않는다 — 그러면 P0 의
-// 대표 숫자와 경쟁한다.
-//
-// 상호작용을 만들지 않는다. 지시서가 이 블록에 요구한 것은 "요일 · 날짜 · 3px 막대"
-// 뿐이고, 일곱 칸을 링크로 두면 그것만으로 탭 정지점이 일곱 개 늘어난다(달력에서
-// 이미 같은 실수를 했다). 날짜로 가는 길은 캘린더와 최근 내역이 이미 갖고 있다.
-// 서버가 완성해 보내므로 JS 도 필요 없다.
-function renderHomeWeekStrip(rows = [], isCurrentMonth = true) {
-  if (!isCurrentMonth) return "";
-  const today = nowKstDate();
-  const days = [];
-  for (let back = 6; back >= 0; back -= 1) days.push(formatDate(addDays(today, -back)));
-  const spend = Object.create(null);
-  for (const row of safeArray(rows)) {
-    if (row.type === "income") continue;
-    const key = String(row.transaction_date || "");
-    if (days.includes(key)) spend[key] = (spend[key] || 0) + Number(row.amount || 0);
-  }
-  const peak = Math.max(0, ...days.map((key) => Number(spend[key] || 0)));
-  const names = ["일", "월", "화", "수", "목", "금", "토"];
-  const todayKey = formatDate(today);
-  const cells = days.map((key) => {
-    const amount = Number(spend[key] || 0);
-    // 막대는 최대 지출 대비 비율이다. 쓴 날인데 막대가 0이 되지 않도록 하한을 둔다.
-    const height = peak > 0 && amount > 0 ? Math.max(8, Math.round((amount / peak) * 100)) : 0;
-    const weekday = names[new Date(`${key}T00:00:00Z`).getUTCDay()];
-    return `<li${key === todayKey ? ' class="isToday" aria-current="date"' : ""}${height ? ` style="--v:${height}%"` : ""}><b>${weekday}</b><i></i><em>${Number(key.slice(8, 10))}</em></li>`;
-  }).join("");
-  return `<ol class="homeWeek" aria-label="최근 7일 지출">${cells}</ol>`;
-}
-
 // V22.9.137 U-12: 홈 최근 내역도 이 묶음을 쓴다(예전에는 홈만 날짜 머리 없이 카드였다). options 는 행 그리기(renderV8TxCards)에 그대로 넘긴다.
 function renderV8TxDayGroups(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, totalRows = null, options = {}) {
   if (!rows.length) return "";
@@ -42211,8 +42182,10 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const days = pace.days;
   const series = pace.series;
   const prev = Array.isArray(pace.prev) ? pace.prev : [];
-  const path = Array.isArray(pace.path) ? pace.path : [];
   const total = Number(pace.total || 0);
+  // 이대로면 선은 오늘 점에서 더 나아갈 때만 그린다. 말일에는 길(path)이 오늘 점 하나뿐이라 길이 0 인 선과 범례 ‘이대로면’ 만 남았다(검사 고쳐 쓰기 중 발견).
+  const pathAll = Array.isArray(pace.path) ? pace.path : [];
+  const path = pathAll.some(([day, value]) => Number(day) > pace.series.length || Math.round(Number(value)) !== Math.round(Number(pace.todayValue))) ? pathAll : [];
   const values = [0, ...series, ...prev, ...path.map((p) => p[1]), total];
   const vMax = Math.max(1, ...values);
   const vMin = Math.min(0, ...values);
@@ -42244,10 +42217,10 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const axisEnd = pace.isCurrent && todayLeftNum >= 91 ? `<span class="hv2AxisNow">${todayLabel}</span>` : `<span>${days}일</span>`;
   const axisStart = pace.isCurrent && todayLeftNum <= 9 ? `<span class="hv2AxisNow">${todayLabel}</span>` : "<span>1일</span>";
   // 읽기 프로그램용 한 문장(그래프 전체 = 그림 하나 — 안의 글·점은 그림의 일부라 따로 읽히지 않는다). 스크립트가 짚기를 붙이면 이 문장은 슬라이더의 처음 값 글이 된다.
-  const sayParts = [`${monthLabel} 1일부터 ${pace.isCurrent ? "오늘" : `${days}일`}까지 ${total && pace.basis === "category" ? "예산을 정한 분류에 " : ""}쓴 돈 ${numberWithCommas(pace.todayValue)}원`];
+  const sayParts = [`${monthLabel} 1일부터 ${pace.isCurrent ? "오늘" : `${days}일`}까지 ${total && pace.basis === "category" ? "예산을 정한 분류에 " : ""}${pace.todayValue < 0 ? `돌아온 돈 ${numberWithCommas(-pace.todayValue)}원` : `쓴 돈 ${numberWithCommas(pace.todayValue)}원`}`];
   if (total) sayParts.push(`예산 ${numberWithCommas(total)}원을 고르게 쓰면 ${pace.isCurrent ? "오늘까지" : "말일까지"} ${numberWithCommas(pace.isCurrent ? evenToday : total)}원`);
   // 지난달이 이번 달보다 짧으면(3월 31일의 2월) 지난달 선은 말일에서 끝난다 — ‘같은 날’ 이 아니라 ‘말일까지’ 다(V150 Codex 16).
-  if (prev.length && pace.isCurrent) sayParts.push(`${prevLabel || "지난달"} ${todayDay > prev.length ? "말일" : "같은 날"}까지 ${numberWithCommas(prev[Math.min(prev.length, todayDay) - 1] || 0)}원`);
+  if (prev.length && pace.isCurrent) sayParts.push(`${prevLabel || "지난달"} ${todayDay > prev.length ? "말일" : "같은 날"}까지 ${(prev[Math.min(prev.length, todayDay) - 1] || 0) < 0 ? `돌아온 돈 ${numberWithCommas(-(prev[Math.min(prev.length, todayDay) - 1] || 0))}원` : `${numberWithCommas(prev[Math.min(prev.length, todayDay) - 1] || 0)}원`}`);
   // 말일 예상이 0원 아래(옛 음수 지출만 남은 달)면 부호를 지우지 않고 ‘돌아온 돈’ 으로 말한다(V150 Codex 5).
   const projEnd = path.length ? Number(path[path.length - 1][1]) : 0;
   if (path.length) sayParts.push(`이대로면 말일까지 ${projEnd < 0 ? `돌아온 돈 ${approxWon(-projEnd)}` : approxWon(projEnd)}${runOutAhead ? `, ${pace.runOutDay}일쯤 예산을 다 써요` : ""}`);
@@ -44199,8 +44172,9 @@ body.abV22812Shell main.rp2 a.rp2FindBtn{background:var(--ab12-accent-soft,#e8f3
 function homeV2CssV229150() {
   const keys = categoryKeyRules().map((rule) => rule.key);
   const catVars = keys.map((key) => `.hv2 [data-ck="${key}"]{--hv-ck:var(--ab12-cat-${key}-ink)}`).join("\n");
-  return `
-.hv2{--hv-ink:var(--ab12-text,#191f28);--hv-mut:var(--ab12-muted,#5f6b7a);--hv-line:var(--ab12-line,#e9ebee);--hv-surf:var(--ab12-surface,#fff);--hv-raised:var(--ab12-surface-raised,#f4f6f8);--hv-brand:var(--ab12-brand,#3182f6);--hv-acc:var(--ab12-accent,#1d4ed8);--hv-pos:var(--pos,#087a55);--hv-warn:var(--ab12-gauge-warn,#c2410c);--hv-warn-t:var(--ab12-warn-text,#9a3412);--hv-over:var(--ab12-gauge-over,#b91c1c);--hv-mark:color-mix(in srgb,var(--hv-brand) 26%,transparent);--hv-ease:var(--ab12-ease,cubic-bezier(.2,.8,.2,1));display:grid;gap:12px;margin:0 0 12px;color:var(--hv-ink)}
+  return `/*! Lucide icons (lucide-static 1.56.0) ISC · Feather-derived icons MIT · https://lucide.dev/license */
+.hv2{--hv-ink:var(--ab12-text,#191f28);--hv-mut:var(--ab12-muted,#5f6b7a);--hv-line:var(--ab12-line,#e9ebee);--hv-surf:var(--ab12-surface,#fff);--hv-raised:var(--ab12-surface-raised,#f4f6f8);--hv-brand:var(--ab12-brand,#3182f6);--hv-acc:var(--ab12-accent,#1d4ed8);--hv-pos:var(--pos,#087a55);--hv-warn:var(--ab12-gauge-warn,#c2410c);--hv-warn-t:var(--ab12-warn-text,#9a3412);--hv-over:var(--ab12-gauge-over,#b91c1c);--hv-mark:color-mix(in srgb,var(--hv-brand) 26%,transparent);--hv-ease:var(--ab12-ease,cubic-bezier(.2,.8,.2,1));display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0 0 12px;color:var(--hv-ink)}
+.hv2>*{min-width:0}
 [data-ab-resolved-theme="dark"] .hv2{--hv-mark:color-mix(in srgb,var(--hv-brand) 42%,transparent)}
 .hv2{--hv-band:color-mix(in srgb,var(--hv-brand) 20%,var(--hv-surf))}
 [data-ab-resolved-theme="dark"] .hv2{--hv-band:color-mix(in srgb,var(--hv-brand) 34%,var(--hv-surf))}
@@ -44216,7 +44190,7 @@ function homeV2CssV229150() {
 .hv2Hero{padding:20px 18px 0;border-radius:28px;overflow:hidden}
 .hv2Top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px}
 .hv2 .hv2Eyebrow{margin:0;font-size:14px;font-weight:600!important;line-height:1.4;letter-spacing:-.01em;color:var(--hv-mut)}
-.hv2Chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 10px;border-radius:999px;background:color-mix(in srgb,var(--hv-pos) 12%,var(--hv-surf));color:var(--hv-pos);font-size:13px;font-weight:700;white-space:nowrap}
+.hv2Chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 10px;border-radius:999px;background:color-mix(in srgb,var(--hv-pos) 10%,var(--hv-surf));color:var(--hv-pos);font-size:13px;font-weight:700;white-space:nowrap}
 .hv2Chip::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
 .hv2Chip.is-warn{background:color-mix(in srgb,var(--hv-warn) 13%,var(--hv-surf));color:var(--hv-warn-t)}
 .hv2Chip.is-warn::before{border-radius:1px;transform:rotate(45deg)}
@@ -44242,10 +44216,11 @@ function homeV2CssV229150() {
 .hv2Plot:focus-visible{border-radius:10px;box-shadow:0 0 0 3px var(--hv-surf),0 0 0 5px var(--hv-acc)}
 .hv2Plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .hv2Area{fill:color-mix(in srgb,var(--hv-brand) 11%,transparent)}
+[data-ab-resolved-theme="dark"] .hv2MsgIco::before{background:#101216}
 .hv2Line{fill:none;stroke:var(--hv-brand);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-.hv2Even{stroke:var(--hv-mut);stroke-opacity:.55;stroke-width:1.5;stroke-dasharray:5 5}
-.hv2Cap{stroke:var(--hv-mut);stroke-opacity:.6;stroke-width:1;stroke-dasharray:2 4}
-.hv2Prev{fill:none;stroke:var(--hv-mut);stroke-opacity:.4;stroke-width:2;stroke-linejoin:round}
+.hv2Even{stroke:var(--hv-mut);stroke-opacity:.78;stroke-width:1.5;stroke-dasharray:5 5}
+.hv2Cap{stroke:var(--hv-mut);stroke-opacity:.78;stroke-width:1;stroke-dasharray:2 4}
+.hv2Prev{fill:none;stroke:var(--hv-mut);stroke-opacity:.75;stroke-width:1.5;stroke-linejoin:round}
 .hv2Proj{fill:none;stroke:var(--hv-brand);stroke-width:2.4;stroke-linecap:round;stroke-dasharray:.1 6}
 .hv2Hero.is-tight .hv2Proj{stroke:var(--hv-warn)}
 .hv2Hero.is-over .hv2Proj{stroke:var(--hv-over)}
@@ -44274,7 +44249,7 @@ function homeV2CssV229150() {
 .hv2Keys .hv2KeyProj::before{height:4px;border:0;border-radius:0;background:radial-gradient(circle,var(--hv-brand) 1.3px,transparent 1.7px) 0 50%/6px 4px repeat-x}
 .hv2Hero.is-tight .hv2KeyProj::before{background-image:radial-gradient(circle,var(--hv-warn) 1.3px,transparent 1.7px)}
 .hv2Hero.is-over .hv2KeyProj::before{background-image:radial-gradient(circle,var(--hv-over) 1.3px,transparent 1.7px)}
-.hv2Keys .hv2KeyPrev::before{border-top:2px solid color-mix(in srgb,var(--hv-mut) 50%,transparent)}
+.hv2Keys .hv2KeyPrev::before{border-top:1.5px solid color-mix(in srgb,var(--hv-mut) 75%,transparent)}
 .hv2Say{margin:16px 0 0}
 .hv2Say p{margin:0;font-size:16px;font-weight:600;line-height:1.55;letter-spacing:-.015em;word-break:keep-all}
 .hv2Say small{display:block;margin:6px 0 0;font-size:13px;line-height:1.5;color:var(--hv-mut);word-break:keep-all}
@@ -44348,7 +44323,7 @@ html[data-ab-resolved-theme="dark"] .hv2Recap{--rc-bg:color-mix(in srgb,var(--hv
 .hv2Up li:first-child{border-top:0}
 .hv2UpDay{display:grid;place-items:center;align-content:center;width:46px;height:46px;border-radius:14px;background:var(--hv-raised);font-size:17px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
 .hv2UpDay small{font-size:10px;font-weight:600;color:var(--hv-mut)}
-.hv2Up li.is-soon .hv2UpDay{background:color-mix(in srgb,var(--hv-brand) 14%,var(--hv-surf));color:var(--hv-acc)}
+.hv2Up li.is-soon .hv2UpDay{background:color-mix(in srgb,var(--hv-brand) 10%,var(--hv-surf));color:var(--hv-acc)}
 .hv2UpName{display:flex;flex-direction:column;gap:2px;min-width:0}
 .hv2UpName b{overflow:hidden;font-size:15px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
 .hv2UpName small{font-size:12px;color:var(--hv-mut)}
@@ -44360,9 +44335,9 @@ ${catVars}
 .hv2 #feed .v8-tx.is-new{position:relative;isolation:isolate}
 .hv2 #feed .v8-tx.is-new::after{content:"";position:absolute;inset:2px -6px;z-index:-1;border-radius:14px;background:var(--hv-mark);opacity:.55}
 .hv2 .hv2Src{display:inline-block;margin-left:6px;padding:0 5px;border-radius:5px;background:var(--hv-raised);font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-mut);vertical-align:1px}
-.hv2 .hv2New{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--hv-brand) 16%,var(--hv-surf));font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-acc);vertical-align:2px}
+.hv2 .hv2New{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--hv-brand) 12%,var(--hv-surf));font-size:11px;font-style:normal;font-weight:700;line-height:17px;color:var(--hv-acc);vertical-align:2px}
 html[data-ab-hide-amounts] :is(.hv2Msg p,.hv2Big:not(.is-text),.hv2Foot b:not(.is-muted),.hv2Foot>p,.hv2Say .hv2Money,.hv2CapLabel,.hv2Days li>span,.hv2WeekFoot b,.hv2RecapBig,.hv2RecapDiff:not(.is-same),.hv2Cats li>b,.hv2UpSum b,.hv2Up li>em,.hv2Tip):not([data-ab-private-ready]){filter:blur(8px)}
-@media (forced-colors:active){.hv2Days li.is-rec em{outline:2px solid CanvasText;outline-offset:-2px}}
+@media (forced-colors:active){.hv2Days li.is-rec em{outline:2px solid CanvasText;outline-offset:-2px}.hv2Dot,.hv2CatBar i,.hv2RecapBars i{forced-color-adjust:none;background:CanvasText}.hv2Line,.hv2Proj{stroke:CanvasText}.hv2Even,.hv2Cap,.hv2Prev{stroke:GrayText;stroke-opacity:1}.hv2Area{fill:none}}
 @media (max-width:359px){.hv2Foot{grid-template-columns:minmax(0,1fr);gap:6px}.hv2Foot>div{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:8px}.hv2Foot em{flex-basis:100%;text-align:right}}
 @media (prefers-reduced-motion:no-preference){
 .hv2Js .hv2Plot svg{clip-path:inset(0 100% 0 0);animation:hv2Reveal 1.1s var(--hv-ease) .1s forwards}
@@ -48869,10 +48844,10 @@ function homeV2ClientMainV229150() {
       var even = total ? (total * day) / days : null;
       var prevVal = p.length ? p[Math.min(day, p.length) - 1] : null;
       var lines = [];
-      if (actual != null) lines.push("쓴 돈 " + won(actual));
+      if (actual != null) lines.push(actual < 0 ? "돌아온 돈 " + won(-actual) : "쓴 돈 " + won(actual));
       if (ahead != null && ahead !== actual) lines.push("이대로면 " + (ahead < 0 ? "돌아온 돈 " + approx(-ahead) : approx(ahead)));
       if (even != null) lines.push("고르게 쓸 때 " + won(even));
-      if (p.length) lines.push((d.pm || "지난달") + (day > p.length ? " 말일까지 " + won(p[p.length - 1]) : " " + won(p[day - 1])));
+      if (p.length) { var pv = day > p.length ? p[p.length - 1] : p[day - 1]; lines.push((d.pm || "지난달") + (day > p.length ? " 말일까지 " : " ") + (pv < 0 ? "돌아온 돈 " + won(-pv) : won(pv))); }
       // 점: 실선 → 이대로면 → 지난달 → 고르게 쓸 때(예산선만 이어지는 날 — 재검토 16).
       var val = actual != null ? actual : ahead != null ? ahead : prevVal != null ? prevVal : even;
       guide.style.left = x + "px";
@@ -49245,7 +49220,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const remainDays = isCurrentMonth ? Math.max(1, daysInThisMonth - Number(todayStr.slice(8, 10)) + 1) : 0;
   const remainBudgetAmt = Math.max(0, Number(budget.totalBudget || 0) - Number(budget.budgetedExpense ?? budget.expense ?? 0));
   const dailyAllowanceAmt = (isCurrentMonth && budget.totalBudget) ? Math.floor(remainBudgetAmt / remainDays) : 0;
-  // V22.9.89 U-01(V2): 오늘 쓴 돈은 한도 안이면 초록(수입 색)을 쓰지 않는다. 넘으면 넘침 색과 함께 "하루 한도를 넘었어요"를 글로 적고(색만으로
+  // V22.9.89 U-01(V2): 오늘 쓴 돈은 한도 안이면 초록(수입 색)을 쓰지 않는다. 넘으면 "하루 한도를 넘었어요"를 경고 글자색의 글로 적고(V22.9.150 부터 금액은 본문색 — 색만으로
   // 알리지 않음), 0원이면 "아직 없어요"다. 한도 안의 본문색 지정은 셸 CSS 를 바꿔야 해 다음 판(1년 캐시 주소 갱신)에서 한다.
   // 넘었는지는 오늘 아침의 하루 한도(오늘 직접 적은 예산 분류 지출을 되돌린 남은 예산 ÷ 남은 날)와 그 지출로 견준다(V22.9.89 독립 검토).
   // 위 dailyAllowanceAmt 는 오늘 쓴 돈을 이미 뺀 앞으로의 하루 금액이라, 안내받은 하루 금액만큼만 써도 넘었다고 했다.
@@ -49504,9 +49479,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 예산이 없으면 ‘예산 없음’과 ‘예산 안 정한 지출’(모든 지출)이다 — ‘예산 0원 · 예산 쓴 돈 N원’이라 하지 않는다.
   const budgetUncovered = budgetTotal && budget.basis === "category" ? Number(budget.uncoveredExpense || 0) : 0;
   const budgetPercent = budgetTotal ? Math.round((budgetUsed / budgetTotal) * 100) : 0;
-  // 막대 너비는 100%에서 멈추지만 표기 숫자는 실제 사용률을 그대로 보여준다.
-  // 둘을 같은 값으로 쓰면 207% 초과 지출이 홈에서 100%로 보여 초과 사실이 가려진다.
-  const budgetBarPercent = Math.max(0, Math.min(100, budgetPercent || 0));
+  // 표기 숫자는 실제 사용률을 그대로 보여준다(207% 를 100% 로 깎으면 초과 사실이 가려진다). V22.9.150: 막대(게이지)는 흐름 그래프로 바뀌어 막대 너비 값은 없다.
   const displayBudgetPercent = Math.max(0, budgetPercent || 0);
   // 게이지는 100% 에서 멈추므로, 100% 와 384% 가 화면에서 똑같이 "가득 찬 막대"다.
   // 색까지 강조색이면 예산을 4배 쓴 달과 딱 맞춘 달이 구별되지 않는다 — 실제로
@@ -49585,10 +49558,6 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
     : null;
   const homeCountsToward = homeNewestRow && (budget.basis !== "category"
     || safeArray(budget.coveredCategories).some((category) => normalizeText(category) === normalizeText(homeNewestRow.category || "기타")));
-  const homePrevUsed = homeCountsToward ? Math.max(0, budgetUsed - Number(homeNewestRow.amount || 0)) : null;
-  const homePrevBarAttr = budgetTotal && homePrevUsed !== null && homePrevUsed !== budgetUsed
-    ? ` data-ab-prev-used="${Math.max(0, Math.min(100, Math.round((homePrevUsed / budgetTotal) * 100)))}"`
-    : "";
   // V22.8.89 통합 작업지시서 M4. "자세히"는 접힌 채로도 무엇이 들어가는지 보여야 한다.
   // 접힌 헤더가 비어 있으면 열어 보기 전에는 날짜가 오늘인지 어제인지 알 수 없고,
   // 그러면 접는 것이 위험해진다. 서버가 기본값으로 첫 요약을 만들고, 값이 바뀌면
@@ -49773,8 +49742,10 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const homeChartV2 = homePaceV2 && (homePaceV2.series.some((value) => value !== 0) || homePaceV2.total || homePaceV2.prev.length) ? renderHomeV2ChartV229150(homePaceV2, { monthLabel: homeMonthLabelV2, prevLabel: homePrevMonthLabelV2, savedDelta: homeSavedDeltaV2 }) : "";
   // 상태 표(한두 낱말 — 색만이 아니라 글과 모양으로): 넘음(빨강) · 다 씀 · 이대로면 넘거나 먼저 바닥남 · 85% 넘게 씀(경고색) · 그 밖 여유.
   // 월말 예상이 없는 달(정기 항목을 못 읽음 — 문장도 없다)은 넘음·다 씀·85% 만 말한다.
-  const homeHeroStateV2 = !budgetTotal || !isCurrentMonth ? ""
+  // 지난 달을 볼 때는 ‘넘음’ 만 단다(끝난 달의 사실 — 예전 홈도 지난 달 초과를 초과색으로 보였다). 다 씀·빠듯·거의 다 씀·여유는 이번 달의 말이다.
+  const homeHeroStateV2 = !budgetTotal ? ""
     : budgetOverAmt > 0 ? "over"
+      : !isCurrentMonth ? ""
       : !budgetRemaining ? "spent"
         : homeOutlookDiff != null && homeOutlookDiff > 0 ? "tight"
           : budgetPercent >= 85 ? "warn"
@@ -49785,14 +49756,19 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 예산이 없는 달(읽기 실패 아님): 머리 카드의 큰 숫자 = 그 달 지출(budgetUsed — 예산이 없으면 요약 카드의 ‘지출’ 과 같은 값, 오늘 뒤 날짜로 미리 적은 지출 포함).
   // 옛 ‘예산 미설정’ 큰 글은 막다른 말이었다(V22.9.76 D-12 의 뜻 — 쓸 수 있는 돈을 지어내지 않는다 — 은 그대로: ‘쓸 수 있는 돈’ 이라 하지 않는다).
   const homeSpentHeroV2 = !budgetTotal && !budgetReadFailed;
-  const homeHeadV2 = homeSpentHeroV2 ? (isCurrentMonth ? "이번 달 지출" : `${budgetMonthName} 지출`) : budgetHeadLabel;
+  // 그 달 지출 합이 0 보다 작으면(환불·옛 음수 지출이 더 큰 달) 요약 카드와 같이 ‘돌아온 돈’ 으로 그 크기를 적는다 — 큰 숫자에 음수를 그대로 올리지 않는다
+  // (검사 고쳐 쓰기 중 발견: 요약 카드는 ‘돌아온 돈 12,000원’, 머리 카드는 ‘이번 달 지출 -12,000원’ 이었다).
+  const homeSpentBackV2 = homeSpentHeroV2 && budgetUsed < 0;
+  const homeHeadV2 = homeSpentHeroV2 ? `${isCurrentMonth ? "이번 달" : budgetMonthName} ${homeSpentBackV2 ? "돌아온 돈" : "지출"}` : budgetHeadLabel;
+  const homeBigV2 = budgetTotal ? budgetRemaining : Math.abs(budgetUsed);
   // 예산 설정 권유는 이번 달을 볼 때만(지난달에 하루 기준을 만들 수는 없다). 방 전용 보기는 예산을 보기만 하므로 두지 않는다 — 원래 역할과 상관없이
   // (roomOnly. roomView 는 로그인하면 쓸 수 있는 사람의 방 전용 보기만이다 — V150 Codex 13·재검토 13).
   // 문장·덧말 가운데 금액이 든 것에만 hv2Money — 금액 가리기의 첫 그림 흐림은 그것만 덮는다(금액 없는 문장은 늘 보인다 — 재검토 18).
   const homeMoneyClsV2 = (text) => (/\d[\d,]*(?:\.\d+)?\s*(?:억|천|만|원)/.test(String(text || "").replace(/<[^>]*>/g, "")) ? ' class="hv2Money"' : "");
   const homeSayV2 = !budgetTotal
-    ? (budgetReadFailed || !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
-    : !isCurrentMonth ? ""
+    ? (budgetReadFailed ? `<div class="hv2Say"><p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+      : !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
+    : !isCurrentMonth ? (budgetOverAmt > 0 ? `<div class="hv2Say is-over"><p class="hv2Money">예산을 ${numberWithCommas(budgetOverAmt)}원 넘었어요.</p></div>` : "")
       : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
   // 오늘 뒤 날짜의 기록(V150 Codex 1·재검토 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록이고 그래프의 오늘 점은 오늘까지다. 그 차이를 이루는
   // 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 밝힌다(home-v2-model 의 aheadExpense·aheadRefund). 그래프가 없는 달에도 큰 숫자의 범위를 말한다.
@@ -49815,7 +49791,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const homeCelebrateV2 = month < currentMonthKst() && rows.length > 0 && budgetTotal > 0 && budgetUsed <= budgetTotal ? ` data-ab-celebrate="budget" data-ab-celebrate-key="${escapeHtml(householdId)}:${escapeHtml(month)}"` : "";
   // 큰 숫자가 1억 이상(쉼표 포함 11자 이상)이면 글자를 조금 줄인다(is-long). 사용률은 자리가 모자라면 다음 줄로 간다 — 320 폭에서 둘이 겹쳤다(V150 Codex 확인 필요).
   const homeHeroV2 = `<section class="hv2Card hv2Hero${homeHeroClsV2}"${homeCelebrateV2} aria-labelledby="hv2HeroT"><div class="hv2Top"><h2 class="hv2Eyebrow" id="hv2HeroT">${escapeHtml(homeHeadV2)}</h2>${homeHeroChipV2 ? `<span class="hv2Chip${homeHeroChipV2[0] ? ` ${homeHeroChipV2[0]}` : ""}">${homeHeroChipV2[1]}</span>` : ""}</div>`
-    + `<div class="hv2Num"><p class="hv2Big${budgetTotal || homeSpentHeroV2 ? (numberWithCommas(budgetTotal ? budgetRemaining : budgetUsed).length >= 11 ? " is-long" : "") : " is-text"}">${budgetTotal || homeSpentHeroV2 ? `<b data-ab-num="${budgetTotal ? budgetRemaining : budgetUsed}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(homeHeadV2)}">${numberWithCommas(budgetTotal ? budgetRemaining : budgetUsed)}</b><small>원</small>` : "<b>확인 불가</b>"}</p>${budgetTotal ? `<span class="hv2Rate">예산 사용률 <b data-ab-num="${budgetUsedRatio}" data-ab-num-style="percent">${displayBudgetPercent}%</b></span>` : ""}</div>`
+    + `<div class="hv2Num"><p class="hv2Big${budgetTotal || homeSpentHeroV2 ? (numberWithCommas(homeBigV2).length >= 11 ? " is-long" : "") : " is-text"}">${budgetTotal || homeSpentHeroV2 ? `<b data-ab-num="${homeBigV2}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(homeHeadV2)}">${numberWithCommas(homeBigV2)}</b><small>원</small>` : "<b>확인 불가</b>"}</p>${budgetTotal ? `<span class="hv2Rate">예산 사용률 <b data-ab-num="${budgetUsedRatio}" data-ab-num-style="percent">${displayBudgetPercent}%</b></span>` : ""}</div>`
     + homeSayV2
     + (dailyAllowanceAmt && isCurrentMonth && !budgetOverAmt ? `<details class="abDailyHelp"><summary>하루 금액 계산</summary><p>남은 예산을 오늘 포함 ${remainDays}일로 나누며 원 미만은 버립니다.</p></details>` : "")
     + homeChartV2
@@ -49891,8 +49867,10 @@ async function fetchMonthAmountRows(env, month, householdId, { withDate = false,
   if (withDate) params.set("select", "type,amount,transaction_date");
   // V22.9.150 홈 개편: 지난달 기록의 출처·저장 시각·분류 — 달을 넘긴 이번 주의 기록 띠·기록 이어 가기·1일의 ‘방금 카톡’ 한마디(V150 Codex 8·11).
   // 같은 조회에 칸만 더한다(요청 수 그대로). 지난달 합계(prevStats)는 금액·종류·날짜만 쓰므로 그대로다.
-  // 원문(raw_text)은 정기 자동 기록 판정(isRecurringSourceRow — 출처 칸이 비고 원문에만 ‘recurring:’ 표식이 있는 옛 기록)에만 쓴다 — 화면에 내지 않는다(재검토 11).
-  if (withDate && withSource) params.set("select", "type,amount,transaction_date,source,created_at,category,raw_text");
+  // 원문(raw_text)은 정기 자동 기록 판정(isRecurringSourceRow — 출처 칸이 비고 원문에만 ‘recurring:’ 표식이 있는 옛 기록 — 재검토 11)에,
+  // 메모(memo)는 지난달 날짜로 방금 들어온 기록의 한마디 이름에 쓴다. 메모 칸을 읽지 않으면 메모가 있는 기록도 원문에서 만든 이름이 나갔다
+  // (픽스처는 모든 칸을 돌려줘 가려져 있었다 — 조회 칸만 돌려주는 운영에서만. 검사 고쳐 쓰기 중 발견).
+  if (withDate && withSource) params.set("select", "type,amount,transaction_date,source,created_at,category,raw_text,memo");
   params.set("transaction_date", `gte.${month}-01`);
   params.append("transaction_date", `lt.${nextMonthStart(month)}`);
   params.set("household_id", `eq.${householdId}`);
