@@ -1,5 +1,5 @@
 // @build:imports-start
-import { AB_REAL_SCREENS_IMAGES_V229146 } from "../assets/real-screens-images-v229146.js";
+import { AB_REAL_SCREENS_IMAGES_V229150 } from "../assets/real-screens-images-v229150.js";
 import {
   REAL_SCREENS_CLOCK_V229146, REAL_SCREENS_PERSONAL_V229146, REAL_SCREENS_ROOM_V229146,
   REAL_SCREENS_SHOTS_V229146,
@@ -14,7 +14,7 @@ import { escapeHtml } from "../domain/transactions-core.js";
 // (사진의 픽셀은 다시 그리지 않는다 — 봇이나 화면 글이 바뀌어 검사가 떨어지면 도구로 사진을 다시 찍는다).
 
 // 사진(생성 파일의 주소·크기)과 설명(시나리오의 이름·alt)을 합친다. 한쪽에만 있는 사진은 싣지 않는다.
-const REAL_SCREENS_BY_KEY_V229146 = new Map(REAL_SCREENS_SHOTS_V229146.map((meta) => [meta.key, AB_REAL_SCREENS_IMAGES_V229146.find((image) => image.key === meta.key)]).filter(([, image]) => image).map(([key, image]) => [key, { ...image, ...REAL_SCREENS_SHOTS_V229146.find((meta) => meta.key === key) }]));
+const REAL_SCREENS_BY_KEY_V229146 = new Map(REAL_SCREENS_SHOTS_V229146.map((meta) => [meta.key, AB_REAL_SCREENS_IMAGES_V229150.find((image) => image.key === meta.key)]).filter(([, image]) => image).map(([key, image]) => [key, { ...image, ...REAL_SCREENS_SHOTS_V229146.find((meta) => meta.key === key) }]));
 
 // 사진 한 장: 휴대폰 폭(390px)으로 찍은 사진을 그 절반 크기(CSS px)로 싣는다. 크기를 적어 두어 읽는 동안 자리가 밀리지 않게 하고,
 // 첫 화면 밖이라 늦게 읽는다(loading=lazy). 설명(alt)은 사진에 보이는 숫자와 글을 그대로 적은 것이다.

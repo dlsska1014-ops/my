@@ -18,7 +18,10 @@ function ok(value, label) {
   checks += 1;
 }
 
-const kstNow = new Date(Date.now() + 9 * 3600 * 1000);
+// V22.9.150: 예전에는 벽시계의 이번 달로 쟀다 — 벽시계가 픽스처에 기록·예산이 있는 달(2026-07)이면 아래 12건·전체 예산에 픽스처 것이 섞여 정상 홈(9회·3단계)이 떨어졌다(적용분 Codex).
+// 픽스처의 기록·예산이 없는 달의 하루(2026-10-14 수요일 정오)로 앱 시계를 고정해 어느 날 돌려도 같은 달·같은 행을 잰다(그 달이 비어 있는지는 아래에서 먼저 본다).
+globalThis.__AB_QA_FIXED_NOW_MS = Date.parse("2026-10-14T12:00:00+09:00");
+const kstNow = new Date(globalThis.__AB_QA_FIXED_NOW_MS + 9 * 3600 * 1000);
 const month = kstNow.toISOString().slice(0, 7);
 const householdId = "house-home";
 const base = "https://malhaebook.com";
@@ -27,6 +30,7 @@ const DELAY_MS = 12;
 
 const fixture = await createV2265QaFixture();
 const db = fixture.db;
+ok(!db.transactions.some((row) => row.household_id === householdId && String(row.transaction_date).startsWith(month)) && !db.accountbook_budgets.some((row) => row.household_id === householdId && row.month === month), `고정한 달(${month})에는 픽스처의 기록·예산이 없다(아래에서 넣는 12건과 전체 예산만 센다)`);
 for (let day = 1; day <= 12; day += 1) {
   db.transactions.push({ id: `depth-${day}`, household_id: householdId, user_id: day % 2 ? "user-bin" : "user-wifi", transaction_date: `${month}-${String(day).padStart(2, "0")}`, type: "expense", amount: 4000 + day * 700, category: ["식비", "교통", "카페/간식"][day % 3], memo: `기록 ${day}`, payment_method: "국민카드", source: "web", created_at: `${month}-${String(day).padStart(2, "0")}T09:00:00.000Z` });
 }
@@ -110,7 +114,7 @@ for (const [label, path, limit] of screens) {
 const home = await page(`/app?month=${month}&household_id=${householdId}`);
 // V22.9.150 홈 개편: 하루 환산은 머리 카드의 문장 칸(.hv2Say — 옛 .homeDailyPlan)이 말한다. 예산을 받아야 속도 문장(<p>)이 서고(못 받으면 예산 설정 링크뿐이다),
 // 밑줄(.hv2Foot)의 예산·예산 쓴 돈은 위에서 넣은 예산 1,500,000원과 기록 12건의 합(4,000 × 12 + 700 × 78 = 102,600원)이다 — 그 달 기록을 모두 세므로
-// 오늘이 며칠이든 같은 값이다.
+// 오늘이 며칠이든 같은 값이다(V22.9.150: 그 달에 다른 기록·예산이 없을 때의 값이라, 맨 위에서 시계를 픽스처 행이 없는 달로 고정했다).
 const homeSaysDaily = (html) => /<div class="hv2Say[^"]*"><p[ >]/.test(html);
 ok(homeSaysDaily(home.text), "홈에 하루 환산 문장이 있다(예산·거래를 받았다)");
 ok(home.text.includes("<div><span>예산</span><b>1,500,000원</b></div><div><span>예산 쓴 돈</span><b>102,600원</b></div>"), "홈 머리 카드 밑줄이 받은 예산과 그 달 기록 12건의 합을 적는다");

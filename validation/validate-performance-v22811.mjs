@@ -634,36 +634,46 @@ eq(createHash("sha256").update(legacyBytes).digest("hex"), "d6ad5e2e7599274b472b
 
   // V22.8.53: 초과 지출 시 홈의 예산 사용률 표기가 100%에서 잘리지 않아야 한다.
   // 막대 너비만 100%에서 멈추고 숫자는 실제 사용률을 보여준다.
-  const overspendFixture = await createV2265QaFixture();
-  try {
-    const overspendPost = (path, values) => app.fetch(new Request(`https://malhaebook.com${path}`, {
-      method: "POST",
-      headers: { cookie: overspendFixture.cookie, origin: "https://malhaebook.com", "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(values).toString(),
-    }), overspendFixture.env, {});
-    await overspendPost("/admin/transactions", { household_id: "house-home", month: "2026-08", type: "expense", amount: "400000", category: "식비", memo: "초과지출", transaction_date: "2026-08-05", user_id: "user-bin" });
-    await overspendPost("/admin/budget/save", { household_id: "house-home", month: "2026-08", category: "식비", amount: "200000" });
-    const overspendHome = await app.fetch(new Request("https://malhaebook.com/app?household_id=house-home&month=2026-08", { headers: { cookie: overspendFixture.cookie } }), overspendFixture.env, {});
-    const overspendHtml = await overspendHome.text();
-    // V22.8.93(9.3): 사용률 숫자가 <span data-ab-num> 로 감싸졌다. 서버가 보내는
-    // **글자**는 그대로여야 하므로(스크립트가 없어도 200% 가 보여야 한다) 태그를
-    // 걷어낸 뒤 견준다. 지키려던 것은 "표기는 실제 사용률, 막대는 100% 에서 멈춤"이다.
-    const shownRate = overspendHtml.replace(/<[^>]*>/g, "").match(/예산 사용률 (\d+)%/);
-    eq(shownRate?.[1], "200", "home shows the real budget usage rate when spending exceeds the budget");
-    // V22.9.150 홈 개편: 예산 막대(.homeProgress)는 없어지고 머리 카드의 흐름 그래프(.hv2Chart)가 그 자리다. 지키려던 것은 그대로다 — 숫자는 실제
-    // 사용률(200%)이고 그림은 제 칸을 넘지 않는다. 그래프는 세로 눈금을 가장 큰 값에 맞추므로, 예산의 두 배를 써도 쓴 돈 선과 끝 점이 그림 안(0~100)에
-    // 머물고 예산 선은 그 아래에 그대로 보인다(선이 예산 선을 넘어 올라간 모양). 이 달을 지난달로 보든 이번 달로 보든 같은 성질이다.
-    const overspendChart = (overspendHtml.match(/<figure class="hv2Chart[\s\S]*?<\/figure>/) || [""])[0];
-    const overspendDot = overspendChart.match(/<i class="hv2Dot" style="left:([\d.]+)%;top:([\d.]+)%/);
-    const overspendCapY = Number((overspendChart.match(/<line class="hv2Cap" x1="0" y1="([\d.]+)" x2="1000" y2="([\d.]+)"/) || [])[1]);
-    const overspendLineYs = ((overspendChart.match(/<path class="hv2Line" d="M([^"]+)"/) || [])[1] || "").split("L").map((pair) => Number(pair.split(" ")[1]));
-    ok(!overspendHtml.includes('class="homeProgress"') && !!overspendDot && [overspendDot?.[1], overspendDot?.[2]].every((value) => Number(value) >= 0 && Number(value) <= 100), `home flow chart keeps its end dot inside the plot when spending exceeds the budget (left ${overspendDot?.[1]}%, top ${overspendDot?.[2]}%)`);
-    ok(overspendLineYs.length >= 2 && overspendLineYs.every((y) => y >= 0 && y <= 100) && overspendCapY > Math.min(...overspendLineYs) && overspendCapY <= 100 && Number(overspendDot?.[2]) < overspendCapY, `home flow chart draws the overspent line above the budget line, both inside the plot (line top ${Math.min(...overspendLineYs)}, budget line ${overspendCapY})`);
-    // 그리고 스크립트가 굴릴 값은 **비율**이어야 한다 — 200 을 넘기면 20,000% 가 된다.
-    const ratioAttr = overspendHtml.match(/data-ab-num="([\d.]+)" data-ab-num-style="percent"/);
-    eq(ratioAttr?.[1], "2", "the rate is handed to the script as a ratio, not a percentage");
-  } finally {
-    overspendFixture.restore();
+  // V22.9.150: 이 장면을 벽시계로 그려, 8월 5일 앞(그래프가 그날까지만 그려 5일자 40만원이 아직 없다)이나 8월 전(앞날 달 — 그래프가 없다)에 돌리면 정상 화면이 떨어졌다(적용분 Codex).
+  // 시계를 그 기록 뒤로 고정해 아래 주석의 두 경우를 모두 본다 — 8월을 이번 달로 볼 때(8월 20일)와 지난달로 볼 때(9월 10일).
+  for (const [overspendView, overspendDay] of [["viewed as the current month", "2026-08-20"], ["viewed as a past month", "2026-09-10"]]) {
+    const clockBeforeOverspend = globalThis.__AB_QA_FIXED_NOW_MS;
+    globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${overspendDay}T12:00:00+09:00`);
+    const overspendFixture = await createV2265QaFixture();
+    try {
+      const overspendPost = (path, values) => app.fetch(new Request(`https://malhaebook.com${path}`, {
+        method: "POST",
+        headers: { cookie: overspendFixture.cookie, origin: "https://malhaebook.com", "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(values).toString(),
+      }), overspendFixture.env, {});
+      await overspendPost("/admin/transactions", { household_id: "house-home", month: "2026-08", type: "expense", amount: "400000", category: "식비", memo: "초과지출", transaction_date: "2026-08-05", user_id: "user-bin" });
+      await overspendPost("/admin/budget/save", { household_id: "house-home", month: "2026-08", category: "식비", amount: "200000" });
+      const overspendHome = await app.fetch(new Request("https://malhaebook.com/app?household_id=house-home&month=2026-08", { headers: { cookie: overspendFixture.cookie } }), overspendFixture.env, {});
+      const overspendHtml = await overspendHome.text();
+      // V22.8.93(9.3): 사용률 숫자가 <span data-ab-num> 로 감싸졌다. 서버가 보내는
+      // **글자**는 그대로여야 하므로(스크립트가 없어도 200% 가 보여야 한다) 태그를
+      // 걷어낸 뒤 견준다. 지키려던 것은 "표기는 실제 사용률, 막대는 100% 에서 멈춤"이다.
+      const shownRate = overspendHtml.replace(/<[^>]*>/g, "").match(/예산 사용률 (\d+)%/);
+      eq(shownRate?.[1], "200", `home shows the real budget usage rate when spending exceeds the budget (${overspendView})`);
+      // V22.9.150 홈 개편: 예산 막대(.homeProgress)는 없어지고 머리 카드의 흐름 그래프(.hv2Chart)가 그 자리다. 지키려던 것은 그대로다 — 숫자는 실제
+      // 사용률(200%)이고 그림은 제 칸을 넘지 않는다. 그래프는 세로 눈금을 가장 큰 값에 맞추므로, 예산의 두 배를 써도 쓴 돈 선과 끝 점이 그림 안(0~100)에
+      // 머물고 예산 선은 그 아래에 그대로 보인다(선이 예산 선을 넘어 올라간 모양). 이 달을 지난달로 보든 이번 달로 보든 같은 성질이다.
+      const overspendChart = (overspendHtml.match(/<figure class="hv2Chart[\s\S]*?<\/figure>/) || [""])[0];
+      const overspendDot = overspendChart.match(/<i class="hv2Dot" style="left:([\d.]+)%;top:([\d.]+)%/);
+      const overspendCapY = Number((overspendChart.match(/<line class="hv2Cap" x1="0" y1="([\d.]+)" x2="1000" y2="([\d.]+)"/) || [])[1]);
+      const overspendLineYs = ((overspendChart.match(/<path class="hv2Line" d="M([^"]+)"/) || [])[1] || "").split("L").map((pair) => Number(pair.split(" ")[1]));
+      // V22.9.150: 고정한 시계가 실제로 그 경우를 그렸는지도 함께 본다 — 지난달로 볼 때만 그래프에 is-past 가 붙는다.
+      const overspendPast = /^<figure class="hv2Chart[^"]* is-past"/.test(overspendChart);
+      ok(!overspendHtml.includes('class="homeProgress"') && !!overspendDot && [overspendDot?.[1], overspendDot?.[2]].every((value) => Number(value) >= 0 && Number(value) <= 100) && overspendPast === (overspendDay > "2026-08-31"), `home flow chart keeps its end dot inside the plot when spending exceeds the budget (${overspendView}: left ${overspendDot?.[1]}%, top ${overspendDot?.[2]}%, past ${overspendPast})`);
+      ok(overspendLineYs.length >= 2 && overspendLineYs.every((y) => y >= 0 && y <= 100) && overspendCapY > Math.min(...overspendLineYs) && overspendCapY <= 100 && Number(overspendDot?.[2]) < overspendCapY, `home flow chart draws the overspent line above the budget line, both inside the plot (${overspendView}: line top ${Math.min(...overspendLineYs)}, budget line ${overspendCapY})`);
+      // 그리고 스크립트가 굴릴 값은 **비율**이어야 한다 — 200 을 넘기면 20,000% 가 된다.
+      const ratioAttr = overspendHtml.match(/data-ab-num="([\d.]+)" data-ab-num-style="percent"/);
+      eq(ratioAttr?.[1], "2", `the rate is handed to the script as a ratio, not a percentage (${overspendView})`);
+    } finally {
+      overspendFixture.restore();
+      if (clockBeforeOverspend === undefined) delete globalThis.__AB_QA_FIXED_NOW_MS;
+      else globalThis.__AB_QA_FIXED_NOW_MS = clockBeforeOverspend;
+    }
   }
 
   // V22.8.54: 대량 데이터에서 페이지 왕복 횟수가 줄었는지 + 데이터 손실이 없는지.

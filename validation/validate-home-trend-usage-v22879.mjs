@@ -61,6 +61,9 @@ ok(source.includes('html[data-ab-resolved-theme="dark"] body.abV22812Shell .home
 // ---------------------------------------------------------------------------
 // 실제 렌더
 // ---------------------------------------------------------------------------
+// V22.9.150: 아래 화면은 모두 2026-07 을 본다. 벽시계로 그리면 그 달이 앞날인 날(2026-07 전)에는 머리 카드 그래프가 없어 정상 화면이 떨어졌다(적용분 Codex).
+// 픽스처의 ‘오늘’(2026-07-15 수요일 정오 — 다른 검사가 홈 크기를 재는 날)로 앱 시계를 고정해 7월을 이번 달로 그린다(지난달로 볼 때보다 무거운 화면이라 아래 HTML 예산도 이쪽으로 잰다).
+globalThis.__AB_QA_FIXED_NOW_MS = Date.parse("2026-07-15T12:00:00+09:00");
 const fixture = await createV2265QaFixture();
 const get = (path) => app.fetch(new Request(`https://malhaebook.com${path}`, {
   headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
@@ -92,7 +95,8 @@ const daily = await (await get(`/app?month=2026-07${hh}&trend=daily`)).text();
 const trendBlock = (html) => (html.match(/<details class="homeInsights hv2Trend"[\s\S]*?<\/details>/) || [""])[0];
 eq(selected(base), undefined, "기본 홈은 기간을 고르지 않은 채다(소비 흐름 칸이 접혀 있다)");
 ok(trendBlock(base).startsWith('<details class="homeInsights hv2Trend"><summary>소비 흐름</summary>'), "기본 홈의 소비 흐름 칸은 접힌 <details> 다");
-ok(!base.includes('class="readableTrendGrid"') && base.includes('<figure class="hv2Chart'), "기본 화면은 일별 격자를 싣지 않고, 날마다 쌓인 흐름은 머리 카드 그래프가 그린다");
+// V22.9.150: 고정한 시계대로 7월을 이번 달로 그렸는지도 여기서 함께 본다(지난달로 그린 그래프에는 is-past 가 붙는다).
+ok(!base.includes('class="readableTrendGrid"') && base.includes('<figure class="hv2Chart') && !/<figure class="hv2Chart[^"]* is-past"/.test(base), "기본 화면은 일별 격자를 싣지 않고, 날마다 쌓인 흐름은 머리 카드 그래프가 그린다(7월을 이번 달로 본다)");
 ok(daily.includes('class="readableTrendGrid"') && (daily.match(/class="dailyCell/g) || []).length === 31, "일별을 고르면 일별 격자 31칸이 실제로 있다");
 ok(trendBlock(base).includes('<div class="homeTrendPanel"><p class="homeTrendHint">보고 싶은 기간을 고르면 그래프가 열립니다.</p></div>'), "접힌 칸에는 기간을 고르라는 안내 한 줄만 있다");
 ok([weekly, monthly, daily].every((html) => trendBlock(html).startsWith('<details class="homeInsights hv2Trend" open>') && !html.includes("보고 싶은 기간을 고르면")), "기간을 고르면 그 칸이 열린 채 오고 안내 문구는 없다");

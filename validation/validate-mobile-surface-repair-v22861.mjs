@@ -32,9 +32,17 @@ for (const match of ownSource.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)) definedVariab
 // V22.9.150 홈 개편: 홈의 예산 게이지(.homeProgress)가 흐름 그래프로 바뀌어 --ab-today 를 정하던 마크업(앱 홈·/demo 미리보기)이 없어졌다. 그 변수를 읽는
 // 규칙(.homeProgress[style*="--ab-today"]:after — 셸 CSS 1년 캐시 자산)은 자산 주소가 그대로라 남아 있지만, 그 변수를 style 로 다는 마크업이 이제 없어
 // 어느 요소에도 맞지 않는다(로그인 화면 뒤의 흐린 뼈대에는 옛 막대 모양이 남아 있으나 --ab-today 를 달지 않는다). 이 하나만 뺀다.
-const RETIRED_GAUGE_VARIABLES = new Set(["--ab-today"]);
-ok(!/style=\?"--ab-today:/.test(source) && source.includes('.homeProgress[style*="--ab-today"]:after'), "no markup sets --ab-today any more, and the only rule that reads it requires that inline style");
-const undefinedVariables = [...usedVariables].filter((name) => !definedVariables.has(name) && !RETIRED_GAUGE_VARIABLES.has(name)).sort();
+// V22.9.150: 그 이름을 통째로 빼면 다른 선택자가 그 변수를 새로 읽어도 통과했고, 마크업을 찾던 정규식(/style=\?"…/)은 ‘=’ 뒤에 글자 ‘?’ 를 요구해 style="--ab-today:50%" 를 놓쳤다(적용분 Codex).
+// 이제 (1) 그 변수를 정하는 것이 없는지를 꼴마다 본다 — inline style(번들 글 안에서는 style="…" 또는 style=\"…\", 다른 속성 뒤에 와도), CSS 선언, 스크립트의 setProperty —
+// (2) 읽는 곳을 센다: 번들의 모든 var(--ab-today) 가 보존하는 옛 규칙(.homeProgress[style*="--ab-today"]:after — 지금 셸 CSS 와 옛 주소 보관본) 안에 있을 때만 ‘정의 없이 쓰인 변수’ 에서 뺀다.
+// 보존하는 규칙은 선택자가 정확히 그것 하나인 규칙만 센다(앞이 규칙·글의 경계 — ` } { 줄바꿈). 선택자 목록에 다른 선택자를 끼워 넣은 규칙(.새것,….homeProgress[…]:after{…})의 읽기는 세지 않아 떨어진다.
+const GAUGE_READ = /var\(\s*--ab-today\b/g;
+const preservedGaugeRules = source.match(/(?<=[`}{\n]|\\n)body\.abV22812Shell \.homeProgress\[style\*=\\?"--ab-today\\?"\]:after\{[^{}]*\}/g) || [];
+const gaugeReads = (source.match(GAUGE_READ) || []).length;
+const preservedGaugeReads = preservedGaugeRules.reduce((sum, rule) => sum + (rule.match(GAUGE_READ) || []).length, 0);
+ok(!/style=\\?["'][^"']*--ab-today\s*:/.test(source) && !definedVariables.has("--ab-today") && !/setProperty\(\s*\\?["'`]--ab-today/.test(source) && source.includes('.homeProgress[style*="--ab-today"]:after'), "no markup, stylesheet or script sets --ab-today any more, and the only rule that reads it requires that inline style");
+ok(gaugeReads > 0 && preservedGaugeReads === gaugeReads, `--ab-today is read only inside the preserved legacy rule .homeProgress[style*="--ab-today"]:after (${preservedGaugeReads} of ${gaugeReads} reads sit in that rule)`);
+const undefinedVariables = [...usedVariables].filter((name) => !definedVariables.has(name) && !(name === "--ab-today" && preservedGaugeReads === gaugeReads)).sort();
 eq(undefinedVariables.join(","), "", `every fallback-free CSS custom property is defined (${undefinedVariables.join(", ") || "none"})`);
 ok(source.includes("--action:var(--ab12-action);--accent-soft:var(--ab12-accent-soft);--soft:var(--ab12-surface-raised);"), "shell aliases the action, accent-soft and soft tokens");
 

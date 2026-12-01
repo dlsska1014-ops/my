@@ -29,7 +29,7 @@ const ORIGIN = "https://malhaebook.com";
 const PINNED = {
   // V22.9.150(홈 개편 — 흐름이 보이는 장부): 새 홈의 화면 CSS 와 홈 스크립트를 1년 캐시 자산으로 처음 낸다(assets/home-v2-css-v229150.js · client/home-v2-main-v229150.js).
   // 두 주소는 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 주소를 올리지 않고 해시만 다시 적는다. 배포한 뒤로는 바이트를 바꾸면 주소의 판 번호를 올린다.
-  "/assets/home-v229150.css": "b44ed71b42ef24b3ee892361b4a3a9d7c9126e566928db8e5ef977c24245b79c",
+  "/assets/home-v229150.css": "a993feb2c5216c40b56167e02de88dbf57c776f2fb9976a8feeba831a436411a",
   "/assets/home-v229150.js": "65cad34cf928f8bde279e5cbe743809288715032a16c9db797f3e83e868ca7a0",
   // V22.9.149(정기 수입·지출 화면 개편): 그 화면의 CSS 를 처음으로 1년 캐시 자산으로 낸다(assets/recurring-screen-css.js — 예전에는 화면 HTML 안 <style>).
   // 이 주소는 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침(대비·초점 테두리)은 주소를 올리지 않고 해시만 다시 적었다. 배포한 뒤로는 바꾸면 주소를 올린다.

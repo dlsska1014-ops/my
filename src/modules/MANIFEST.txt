@@ -14,6 +14,7 @@ public/site-config.js
 public/kakao-sentences-results-v229145.js
 public/kakao-sentences-v229145.js
 assets/real-screens-images-v229146.js
+assets/real-screens-images-v229150.js
 public/real-screens-scenario-v229146.js
 public/real-screens-v229146.js
 public/group-settlement-v229147.js

@@ -71,7 +71,10 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const area = `${line}L${lastX} ${f(y(0))}Z`;
   const prevPts = prev.length ? pts([[0, y(0)], ...prev.map((value, i) => [x(i + 1), y(value)])]) : "";
   // 이대로면: 오늘 점에서 시작해(반영 대기 고정지출이 있으면 그 값으로 바로 올라간다) 말일까지.
-  const projPts = path.length ? pts([[lastX, y(pace.todayValue)], ...path.map(([day, value]) => [x(day), y(value)])]) : "";
+  const projPtsAll = path.length ? pts([[lastX, y(pace.todayValue)], ...path.map(([day, value]) => [x(day), y(value)])]) : "";
+  // 선과 범례는 그리는 좌표가 서로 다를 때만 둔다 — 말일에 반영 대기 1,000원처럼 값은 달라도 그림 좌표가 같으면(반올림) 길이 0 인 선이 남았다(적용분 Codex).
+  // 그 값의 차이는 읽기용 요약·짚기 값(data-f)에 그대로 남는다.
+  const projPts = new Set(projPtsAll.split(" ").filter(Boolean)).size > 1 ? projPtsAll : "";
   const todayDay = series.length;
   const dotLeft = pct(x(todayDay), 1000);
   const dotTop = pct(y(pace.todayValue), 100);
@@ -98,7 +101,7 @@ function renderHomeV2ChartV229150(pace = null, { monthLabel = "", prevLabel = ""
   const legend = [
     `<span class="hv2KeyNow">${escapeHtml(monthLabel || "이번 달")}</span>`,
     total ? `<span class="hv2KeyEven">고르게 쓸 때</span>` : "",
-    path.length ? `<span class="hv2KeyProj">이대로면</span>` : "",
+    projPts ? `<span class="hv2KeyProj">이대로면</span>` : "",
     prev.length ? `<span class="hv2KeyPrev">${escapeHtml(prevLabel || "지난달")}</span>` : "",
   ].join("");
   const data = [

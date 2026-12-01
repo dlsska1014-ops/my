@@ -768,9 +768,15 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const homeChartV2 = homePaceV2 && (homePaceV2.series.some((value) => value !== 0) || homePaceV2.total || homePaceV2.prev.length) ? renderHomeV2ChartV229150(homePaceV2, { monthLabel: homeMonthLabelV2, prevLabel: homePrevMonthLabelV2, savedDelta: homeSavedDeltaV2 }) : "";
   // 상태 표(한두 낱말 — 색만이 아니라 글과 모양으로): 넘음(빨강) · 다 씀 · 이대로면 넘거나 먼저 바닥남 · 85% 넘게 씀(경고색) · 그 밖 여유.
   // 월말 예상이 없는 달(정기 항목을 못 읽음 — 문장도 없다)은 넘음·다 씀·85% 만 말한다.
-  // 지난 달을 볼 때는 ‘넘음’ 만 단다(끝난 달의 사실 — 예전 홈도 지난 달 초과를 초과색으로 보였다). 다 씀·빠듯·거의 다 씀·여유는 이번 달의 말이다.
-  const homeHeroStateV2 = !budgetTotal ? ""
-    : budgetOverAmt > 0 ? "over"
+  // 지난 달(끝난 달)을 볼 때는 ‘넘음’ 만 단다(끝난 달의 사실 — 예전 홈도 지난 달 초과를 초과색으로 보였다). 다 씀·빠듯·거의 다 씀·여유는 이번 달의 말이다.
+  // 아직 오지 않은 달에는 아무 상태도 달지 않는다 — 미리 적은 지출만으로 ‘넘었다’ 고 하지 않는다(적용분 Codex P2).
+  // 환불 차감을 읽지 못한 화면(refundFailed)의 쓴 돈은 차감 전 금액이다(실제 쓴 돈은 그보다 작거나 같다). 그 금액으로 매긴 넘음·다 씀·빠듯·거의 다 씀은
+  // 실제와 다를 수 있어 상태 표를 달지 않는다. 차감 전 금액으로 예산이 남지 않았으면(넘었거나 꼭 다 씀) 단정하는 문장 대신 까닭을 적는다
+  // (적용분 Codex P1 — 정상 조회면 1,000원 남는 달이 ‘7,000원 넘었어요’ 였다). 큰 숫자·사용률·그래프는 앞 판처럼 차감 전 금액 그대로이고 그 사실을 글로 밝힌다.
+  const homeEndedMonthV2 = month < todayStr.slice(0, 7);
+  const homeOverUnsureV2 = !!refundFailed && !!budgetTotal && budgetSpentAll;
+  const homeHeroStateV2 = !budgetTotal || refundFailed ? ""
+    : budgetOverAmt > 0 ? (isCurrentMonth || homeEndedMonthV2 ? "over" : "")
       : !isCurrentMonth ? ""
       : !budgetRemaining ? "spent"
         : homeOutlookDiff != null && homeOutlookDiff > 0 ? "tight"
@@ -794,7 +800,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const homeSayV2 = !budgetTotal
     ? (budgetReadFailed ? `<div class="hv2Say"><p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
       : !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
-    : !isCurrentMonth ? (budgetOverAmt > 0 ? `<div class="hv2Say is-over"><p class="hv2Money">예산을 ${numberWithCommas(budgetOverAmt)}원 넘었어요.</p></div>` : "")
+    : homeOverUnsureV2 ? `<div class="hv2Say"><p>환불 차감을 확인하지 못했어요. 쓸 수 있는 돈과 사용률은 차감 전 금액으로 셈한 값이에요. 예산이 남았는지는 잠시 뒤 새로고침해 확인해 주세요.</p></div>`
+    : !isCurrentMonth ? (homeEndedMonthV2 && budgetOverAmt > 0 ? `<div class="hv2Say is-over"><p class="hv2Money">예산을 ${numberWithCommas(budgetOverAmt)}원 넘었어요.</p></div>` : "")
       : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
   // 오늘 뒤 날짜의 기록(V150 Codex 1·재검토 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록이고 그래프의 오늘 점은 오늘까지다. 그 차이를 이루는
   // 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 밝힌다(home-v2-model 의 aheadExpense·aheadRefund). 그래프가 없는 달에도 큰 숫자의 범위를 말한다.
@@ -810,8 +817,9 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
     : homeAheadPartsV2.length ? `${homeAheadLabelV2}에는 오늘 뒤 날짜의 기록이 들어 있어요(${homeAheadPartsV2.join(" · ")}).` : "";
   const homeFootV2 = `<div class="hv2Foot"><div><span>예산</span><b${budgetTotal ? "" : ' class="is-muted"'}>${budgetTotal ? `${numberWithCommas(budgetTotal)}원` : budgetReadFailed ? "확인 불가" : "없음"}</b></div>`
     + (budgetTotal ? `<div><span>${METRIC_LABELS.budgetSpent.label}</span><b>${numberWithCommas(budgetUsed)}원</b></div>` : "")
-    + (isCurrentMonth ? `<div><span>오늘 쓴 돈</span><b${todaySpend ? "" : ' class="is-muted"'}>${todaySpend ? `${numberWithCommas(todaySpend)}원` : "아직 없어요"}</b>${todayOk ? "" : "<em>하루 한도를 넘었어요</em>"}</div>` : "")
+    + (isCurrentMonth ? `<div><span>${todaySpend < 0 ? "오늘 돌아온 돈" : "오늘 쓴 돈"}</span><b${todaySpend ? "" : ' class="is-muted"'}>${todaySpend ? `${numberWithCommas(Math.abs(todaySpend))}원` : "아직 없어요"}</b>${todayOk ? "" : "<em>하루 한도를 넘었어요</em>"}</div>` : "")
     + (budgetUncovered ? `<p>${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원</p>` : "")
+    + (refundFailed && budgetTotal && !homeOverUnsureV2 ? "<p>환불 차감을 확인하지 못했어요. 쓴 돈은 차감 전 금액이에요.</p>" : "")
     + (homeAheadNoteV2 ? `<p>${homeAheadNoteV2}${homeChartV2 ? " 그래프는 오늘까지예요." : ""}</p>` : "")
     + "</div>";
   const homeCelebrateV2 = month < currentMonthKst() && rows.length > 0 && budgetTotal > 0 && budgetUsed <= budgetTotal ? ` data-ab-celebrate="budget" data-ab-celebrate-key="${escapeHtml(householdId)}:${escapeHtml(month)}"` : "";

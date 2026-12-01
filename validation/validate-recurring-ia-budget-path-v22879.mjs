@@ -73,13 +73,18 @@ const get = (path) => app.fetch(new Request(`https://malhaebook.com${path}`, {
   headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
 }), fixture.env, {});
 const hh = "&household_id=house-home";
-const kstMonth = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 7);
+// V22.9.150: ‘이번 달’ 을 벽시계 달로 그렸다 — 벽시계가 2026-06 이면 월세가 그달에 이미 반영된 것(픽스처 표식 2026-06)이라 ‘앞으로 나갈 돈’ 카드가 서지 않고, 2026-07 이면 아래 ‘과거 달’(2026-07)이
+// 이번 달이 되어 정상 화면이 떨어졌다(적용분 Codex). 기준 달과 월세의 반영 표식을 함께 정한다: 앱 시계 = 2026-10-21 정오(아래 ‘남은 것이 없는 달’ 장면과 같은 날), 월세 표식 = 2026-06(픽스처 값 — 10월에는 아직 안 나갔다).
+const NOW_KST = "2026-10-21T12:00:00+09:00";
+globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(NOW_KST);
+const kstMonth = NOW_KST.slice(0, 7);
+fixture.db.accountbook_recurring.find((rule) => rule.id === "recurring-rent").last_applied_month = "2026-06";
 const cardOf = (html) => (html.match(/<a class="homeReserveCard"[\s\S]*?<\/a>/) || [""])[0];
 
 // 이번 달: 픽스처에 자동차보험(연 1회 1,200,000원)이 있으므로 실제 집계가 나와야 한다.
 // V22.9.150 홈 개편: 이번 달에 아직 나가지 않은 정기 지출이 있으면 정기 진입 카드 자리에 새 ‘앞으로 나갈 돈’ 카드(.hv2Up)가 선다 — 정기 화면 링크, 합계·건수,
-// 아직 안 나간 항목의 줄, 납부·입금 일정 한 줄. 픽스처의 월세 규칙(650,000원)은 어느 달에도 그달 기록이 없어 벽시계가 어느 달이든 남아 있다.
-// 정기 진입 카드는 남은 것이 없는 달(바로 아래 고정 시계 장면)과 다른 달(그 아래)에 그대로 선다.
+// 아직 안 나간 항목의 줄, 납부·입금 일정 한 줄. 픽스처의 월세 규칙(650,000원)은 위에서 정한 달(10월)에 반영 표식도 그달 기록도 없어 아직 안 나간 항목으로 남는다.
+// 정기 진입 카드는 남은 것이 없는 달(바로 아래 장면)과 다른 달(그 아래)에 그대로 선다.
 const upOf = (html) => (html.match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0];
 const nowHome = await (await get(`/app?month=${kstMonth}${hh}`)).text();
 const nowUp = upOf(nowHome);
@@ -94,6 +99,7 @@ ok(/<a href="\/reserve-plans\?[^"]*">정기 수입·지출<\/a>/.test(nowUp), "t
 
 // V22.9.150 홈 개편: 남은 정기 지출이 없는 이번 달 홈에는 정기 진입 카드가 예전 그대로 선다. 벽시계 달로 보면 8월(자동차보험을 내는 달)에는 그 일정이 남은
 // 지출이 되므로, 이 장면만 시계를 2026-10-21 로 고정하고 월세를 그달에 기록된 것으로 둔다(표식 10월). 끝나면 시계와 표식을 되돌린다.
+// V22.9.150: 이제 위에서 검사 전체의 시계를 같은 날로 고정했으므로 이 장면이 바꾸는 것은 월세의 표식뿐이다(시계를 다시 정하고 되돌리는 줄은 그대로 둔다 — 같은 값이다).
 // V22.9.89 U-07(사용자 결정 D-9): 홈 카드는 매달 자동 기록(픽스처의 월세 650,000원)을 첫 줄에, 납부·입금 일정은 가장 가까운 한 건을 적는다.
 // 월 준비 권장액(1,200,000 / 12)은 정기 수입·지출 화면의 납부·입금 일정 칸으로 옮겼다(아래 reserveHtml 에서 본다).
 {

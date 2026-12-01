@@ -304,8 +304,11 @@ function paintOf(value) {
   if ((m = v.match(/^#([0-9a-f]{3})$/))) { const [r, g, b] = m[1].split("").map((c) => parseInt(c + c, 16)); return { r, g, b, a: 1 }; }
   if ((m = v.match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/))) return { r: parseInt(m[1].slice(0, 2), 16), g: parseInt(m[1].slice(2, 4), 16), b: parseInt(m[1].slice(4, 6), 16), a: m[2] ? parseInt(m[2], 16) / 255 : 1 };
   if ((m = v.match(/^rgba?\(([^()]*)\)$/))) {
-    const n = m[1].split(/[\s,/]+/).filter(Boolean).map((x) => (x.endsWith("%") ? parseFloat(x) / 100 : Number(x)));
-    return n.length >= 3 && n.every((x) => Number.isFinite(x)) ? { r: n[0], g: n[1], b: n[2], a: n.length > 3 ? n[3] : 1 } : null;
+    // V22.9.150: 백분율은 자리마다 다르게 환산한다 — 앞 세 채널은 0~255(100% = 255), 넷째(알파)는 0~1. 예전에는 채널도 100 으로만 나눠 rgb(100% 100% 100% / 50%) 를 (1, 1, 1, 0.5)
+    // — 흰 글자를 거의 검정 — 으로 읽어 대비가 모자란 조합도 통과할 수 있었다(적용분 Codex). 범위를 벗어난 값은 CSS 처럼 잘라 낸다(채널 0~255, 알파 0~1).
+    const within = (x, max) => Math.min(max, Math.max(0, x));
+    const n = m[1].split(/[\s,/]+/).filter(Boolean).map((x, i) => (x.endsWith("%") ? (parseFloat(x) / 100) * (i < 3 ? 255 : 1) : Number(x)));
+    return n.length >= 3 && n.every((x) => Number.isFinite(x)) ? { r: within(n[0], 255), g: within(n[1], 255), b: within(n[2], 255), a: n.length > 3 ? within(n[3], 1) : 1 } : null;
   }
   if (v.startsWith("color-mix(") && v.endsWith(")")) {
     const args = splitArgs(v.slice("color-mix(".length, -1));
@@ -380,6 +383,12 @@ function withClass(el, cls, ...extra) {
   same("linear-gradient(#fff,#000)", "null", "색 읽기: 그라데이션은 색이 아니다(읽지 못함으로 돌려준다)");
   eq(hexPaint(overPaint({ r: 0, g: 0, b: 0, a: 0.25 }, { r: 255, g: 255, b: 255, a: 1 })), "#bfbfbf", "색 읽기: 반투명 색은 아래 바탕과 합쳐 한 색이 된다(검정 25% 를 흰 바탕에)");
   eq(ratio(rgbPaint(paintOf("#ffffff")), rgbPaint(paintOf("#000000"))).toFixed(2), "21.00", "색 읽기: 읽은 색으로 잰 흰색·검정 대비는 21:1");
+  // V22.9.150: rgb() 의 백분율 — 채널은 0~255, 알파는 0~1 로 읽는다(위 paintOf 의 까닭 주석). 흰색을 백분율로 적어도 #fff 와 같은 색이어야 한다.
+  eq(JSON.stringify(paintOf("rgb(100% 100% 100%)")), JSON.stringify(paintOf("#fff")), "색 읽기: rgb(100% 100% 100%) 는 #fff 와 같은 색이다(채널 백분율 100% = 255)");
+  same("rgb(100% 100% 100% / 50%)", "#ffffff@0.50", "색 읽기: rgb() 의 채널 백분율은 0~255 로, 알파 백분율은 0~1 로 읽는다(흰색 50%)");
+  same("rgba(0%, 50%, 100%, 0.25)", "#0080ff@0.25", "색 읽기: 쉼표로 적은 rgba() 의 채널 백분율도 같다(50% = 127.5)");
+  same("rgb(255 255 255 / 50%)", "#ffffff@0.50", "색 읽기: 숫자 채널은 그대로이고 알파 백분율만 0~1 로 읽는다");
+  eq(ratio(rgbPaint(paintOf("rgb(100% 100% 100%)")), rgbPaint(paintOf("rgb(0% 0% 0%)"))).toFixed(2), "21.00", "색 읽기: 백분율로 적은 흰색·검정의 대비도 21:1 이다(흰색을 검정에 가깝게 읽지 않는다)");
 }
 
 await section("V150 새 홈 글자 대비", async () => {

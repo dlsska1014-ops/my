@@ -573,7 +573,8 @@ const digestScreens = (screens) => Object.fromEntries(Object.entries(screens).ma
   t.ok(!JSON.stringify(call(outlookMod, "spendingOutlookBreakdown", plainOutlook) || "").includes("환불 차감"), "M-7 월말 예상: 차감이 없으면 설명 줄이 없다");
 
   // M-7: 소비 분석 요약(지출·수입·예산 속도)
-  const dashboard = await callAsync(challengeMod, "buildReportDashboardSummary", octRows, net || {}, MONTH, { outlook, refundDeductions: deductions });
+  // V22.9.150: 요약을 만들 때도 그릴 때와 같은 시계(TODAY)로 고정한다 — 만들기만 벽시계로 하면 벽시계가 이 장면의 달(2026-10) 앞일 때 아래 ‘이번 달 지출’ 라벨이 서지 않아 정상 화면이 떨어졌다(날짜를 옮겨 돌려 찾음).
+  const dashboard = await withClock(TODAY, () => callAsync(challengeMod, "buildReportDashboardSummary", octRows, net || {}, MONTH, { outlook, refundDeductions: deductions }));
   t.deepEq([dashboard?.expense, dashboard?.income, dashboard?.refund?.applied], [82000, 2000000, 60000], "M-7 소비 분석 요약: 지출·수입에서 연결한 환불을 뺀다");
   // V22.9.119 N-13: 요약 칸 이름은 그릴 때의 오늘 기준이다(보는 달이 오늘의 달이면 ‘이번 달 지출’, 아니면 ‘10월 지출’). 시계를 이 장면의 오늘(TODAY = 10월)로
   // 고정해 그리므로 라벨 하나만 단언한다.
@@ -680,7 +681,10 @@ await scenario("플래그 켜짐·연결 있음", async (fx) => {
   // V22.9.150 홈 개편: 분류는 새 ‘어디에 썼나’ 카드가 보인다. 차감은 예전처럼 원지출 분류에서 빼고(생활 120,000 → 60,000원), 분류 합(102,000)이 요약 카드의 지출(82,000 —
   // 지출보다 큰 환불의 남는 몫은 수입 쪽)과 달라 몫(%)을 말하지 않고 금액만 견준다(예전 59% 는 분류 합 대비였다 — 요약 지출과 다른 분모).
   const homeCats = (home.html.match(/<section class="hv2Card hv2Cats"[\s\S]*?<\/section>/) || [""])[0];
-  t.ok(/<p class="hv2CatName"><span>생활<\/span><\/p>[\s\S]*?<b>60,000원<\/b>/.test(homeCats) && !/<small>\d+%<\/small>/.test(homeCats) && homeCats.includes('<p class="hv2CatsNote">환불·돌아온 돈이 있어 몫(%) 대신 금액만 견줘요.</p>'), `M-7 홈 분류: 원지출 분류에서 빼고(생활 60,000원), 몫이 지출과 맞지 않아 금액만 견준다 — ${homeCats.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}`);
+  // V22.9.150: 분류 이름과 금액을 같은 행(<li> 하나) 안에서 대조한다 — 예전 정규식은 </li> 를 넘어가 ‘생활 42,000원 · 다음 행 식비 60,000원’ 인 화면도 통과했다(적용분 Codex).
+  const homeCatRows = [...homeCats.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((m) => ({ names: [...m[1].matchAll(/<p class="hv2CatName"><span>([^<]*)<\/span>/g)].map((n) => n[1]), amounts: [...m[1].matchAll(/<b>([^<]*)<\/b>/g)].map((n) => n[1]) }));
+  const livingRows = homeCatRows.filter((row) => row.names.includes("생활"));
+  t.ok(livingRows.length === 1 && livingRows[0].names.length === 1 && livingRows[0].amounts.join("|") === "60,000원" && !/<small>\d+%<\/small>/.test(homeCats) && homeCats.includes('<p class="hv2CatsNote">환불·돌아온 돈이 있어 몫(%) 대신 금액만 견줘요.</p>'), `M-7 홈 분류: 원지출 분류에서 빼고(생활 행의 금액이 60,000원), 몫이 지출과 맞지 않아 금액만 견준다 — ${homeCats.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}`);
   const budgets = await page(fx, SCREENS[3][1]);
   t.has(textOf(budgets.html), "사용 82,000원 (82%)", "M-7 예산: 사용액·사용률이 차감을 반영한다");
   t.has(budgets.html, "<p class=\"budgetP0Aside\">환불 차감 60,000원 반영</p>", "M-7 예산: 머리 칸에 반영 문구");

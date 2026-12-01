@@ -15,7 +15,8 @@
 //      직접 만든다)로 담는다. --keep 은 같은 사진을 저장소 밖 폴더에 하나 더 쓴다. --check 는 파일을 쓰지 않고 지금 파일과 같은지만 본다.
 //      글자 래스터는 Chrome 판·설치된 글꼴에 따라 달라질 수 있어 그린 판을 생성 파일 머리에 적는다. 다른 판에서 바이트가 달라지면 그 판으로
 //      다시 만들고 검사(validation/validate-v229146-real-screens.mjs)가 쓰는 값은 생성 파일에서 바로 읽으므로 따로 고칠 곳은 없다.
-//   사진을 바꾸면(시나리오·화면이 바뀌어 다시 찍으면) 주소의 판 번호(-v229146)를 올린다 — 1년 캐시(immutable) 주소다.
+//   사진을 바꾸면(시나리오·화면이 바뀌어 다시 찍으면) 주소의 판 번호(ASSET_VERSION)와 생성 파일 이름·상수 이름을 함께 올린다 — 1년 캐시(immutable) 주소다.
+//   앞 판의 생성 파일은 지우지 않는다: 공개 화면 HTML 이 몇 분 캐시되어 배포 직전에 받은 화면이 옛 주소의 사진을 뒤늦게 부른다(assets/icons-manifest.js 가 두 묶음을 함께 준다).
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -26,7 +27,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripBuildBlocks } from "./build-worker.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OUT_FILE = join(ROOT, "src/modules/assets/real-screens-images-v229146.js");
+const OUT_FILE = join(ROOT, `src/modules/assets/real-screens-images-${"v229150"}.js`);
 const SCENARIO_FILE = join(ROOT, "src/modules/public/real-screens-scenario-v229146.js");
 export const SHOT_WIDTH = 390;
 export const SHOT_HEIGHT = 844;
@@ -284,14 +285,14 @@ function generatedSource(entries, product, scenarioHash) {
   const lines = entries.map((entry) => `  Object.freeze({ key: ${JSON.stringify(entry.key)}, path: ${JSON.stringify(entry.path)}, width: ${entry.width}, height: ${entry.height}, cssWidth: ${entry.cssWidth}, cssHeight: ${entry.cssHeight}, bytes: ${entry.bytes}, sha256: ${JSON.stringify(entry.sha256)}, base64: ${JSON.stringify(entry.base64)} }),`);
   return [
     "// 생성 파일이다 — 손으로 고치지 않는다. 다시 만드는 법은 tools/build-real-screens.mjs 머리에 있다.",
-    "// V22.9.146 (애드센스 B4): 예시 데이터로 찍은 실제 웹 가계부 화면(WebP). 공개 화면(public/real-screens-v229146.js)이 싣고,",
-    "// assets/icons-manifest.js 가 1년 캐시(immutable)로 내려보낸다. 사진을 바꾸면 주소의 판 번호를 올린다.",
+    "// V22.9.150: 홈을 새로 짜 다시 찍은 실제 웹 가계부 화면(WebP — V22.9.146 애드센스 B4 의 사진 네 장). 공개 화면(public/real-screens-v229146.js)이 싣고,",
+    "// assets/icons-manifest.js 가 1년 캐시(immutable)로 내려보낸다. 사진을 바꾸면 주소의 판 번호를 올리고 새 생성 파일로 낸다(앞 판 파일은 그 주소로 계속 준다).",
     `// 그림 ${product} (headless, ${SHOT_WIDTH}×${SHOT_HEIGHT}, 배율 ${SHOT_SCALE}, 밝은 테마, 움직임 줄이기) · WebP 품질 ${WEBP_QUALITY} · 시나리오 파일 SHA-256 ${scenarioHash}`,
-    "const AB_REAL_SCREENS_IMAGES_V229146 = Object.freeze([",
+    "const AB_REAL_SCREENS_IMAGES_V229150 = Object.freeze([",
     ...lines,
     "]);",
     "// @build:exports-start",
-    "export { AB_REAL_SCREENS_IMAGES_V229146 };",
+    "export { AB_REAL_SCREENS_IMAGES_V229150 };",
     "// @build:exports-end",
     "",
   ].join("\n");
