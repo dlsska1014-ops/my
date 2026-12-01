@@ -475,7 +475,7 @@ export {
   HOME_LAYOUT_REPORTS, HOME_LAYOUT_SHORTCUTS, applyHomeLayoutSection, homeLayoutKey,
   lastNDaysExpense, longestNoSpendStreak, makeMemeCard, memeAmountByRegex, memeCardFor,
   memeCountByRegex, normalizeHomeLayout, renderHomeReportCards, renderHomeSummaryCard,
-  renderHomeWeekStrip, renderTxEditSuggestionLists, renderV8TxCards, renderV8TxDayGroups,
-  renderV8TxEditForm, todayExpense, txEditPath,
+  renderTxEditSuggestionLists, renderV8TxCards, renderV8TxDayGroups, renderV8TxEditForm,
+  todayExpense, txEditPath,
 };
 // @build:exports-end

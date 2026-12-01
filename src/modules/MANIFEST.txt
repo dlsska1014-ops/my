@@ -90,6 +90,7 @@ domain/budgets.js
 domain/metric-labels.js
 domain/spending-outlook.js
 my/home-sections.js
+my/home-insight-v229150.js
 features/meme-cards.js
 assets/icon-paths.js
 web/quick-chip-icons.js

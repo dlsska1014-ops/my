@@ -153,6 +153,8 @@ function homeUpcomingOut({ month = "", today = formatDate(nowKstDate()), rows = 
   return {
     available, rulesKnown, plansKnown, total: fixedTotal + planTotal,
     fixedCount: fixed.length, fixedTotal, pendingFixed: fixed, planCount: unrecorded.planEntries.length, planTotal,
+    // V22.9.150: 홈 ‘곧 나갈 정기 지출’ 목록이 합계(total)를 이룬 항목을 그대로 보이도록 짝 없는 납부 항목({ plan, date })도 돌려준다.
+    planEntries: unrecorded.planEntries,
     expenseItems: rules.filter((r) => !isIncomeRule(r)).length + outPlans.length,
     incomeItems: rules.filter(isIncomeRule).length + allPlans.length - outPlans.length,
     // V22.9.126 FC-21: 참여자 목록을 넘긴 화면만 ‘지출자 확인 필요’ 규칙을 함께 받는다(넘기지 않거나 빈 목록이면 예전과 같은 모양).
