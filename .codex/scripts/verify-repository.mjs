@@ -12,9 +12,10 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_149.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_150.sha256",
 );
 const validationScripts = [
+  ["V22.9.150 웹 가계부 홈 전면 개편(흐름이 보이는 장부 — 한마디·큰 숫자 → 문장 → 흐름 그래프 → 밑줄·이번 주 이어 긋기·지난주 한 장·앞으로 나갈 돈·어디에 썼나·새로) + Codex 처음 검토·재검토의 재현 장면 + 홈 스크립트 가짜 DOM 실행 + 자산 전달 규칙", "validation/validate-v229150-home-flow.mjs"],
   ["V22.9.149 정기 수입·지출 화면 개편(한 화면 — 요약 카드·그 달 기록 막대·한 달 흐름 점·안내 줄, 줄마다 상태 칩과 고치기, 이름·금액·날짜 세 칸 새 항목, 지난 기록에서 찾기, 접힌 납부·입금 일정; 지출자 자격 = 예약 실행과 같은 판정, 지난달은 그달 실제 기록, ‘방금 추가’ 는 저장 결과·10분 안, 화면 금액 판정 = 서버 저장 처리, 디자인 시스템 2판 색·형광펜·날짜, 화면 CSS 는 1년 캐시 자산 recurring-v229149.css)", "validation/validate-v229149-recurring-simple.mjs"],
   ["관제 2.0.0 종합 관제(5분 기록을 매시 15분 이후 한 시간씩 묶어 30일 추세 — 누계 끝점·UTC 0시·23시 55분·집계 수정, DB·접속 검사 한 시간, 요청 표본 묶음을 D1 SQL 과 model.telemetryHour 로 같은 표본에서 대조, 진행 위치(앞으로 먼저·31일 거꾸로·한 번에 8시간)·40일 보관·화면 답 글자열 잇기·알림 범위 제외, 화면 24시간·7일·30일 그래프·평소 범위 띠·지금 알아야 할 것·값 읽기 말풍선·키보드·이스케이프·값 없음 표기, 비율 분모·지난주 짝, Codex 검토 고침 — 묶음 첫 시간의 앞 표본·다시 메워도 이미 쓴 시간 유지·진행 위치 비교 후 쓰기·D1 집계 수정 표시·제공자 하루 누계·오늘 = 조회 시각의 UTC 날짜·60분 환산 비교·늦은 묶음 판정 쉼·서버 경고와 합치기(높은 등급)·5초 초과 표시·모르는 CPU 한도 초과·/ready·이용 현황 빠진 날짜, Codex 재검토 고침 — 앱 오류율은 앱 경고에만·늦게 시작한 앞 회차 건너뜀·누계 끝 분(ae·re)·늦음은 실제 자료로·이용 현황 기준일·D1 빈 칸 설명·요청 카드 기간·요약의 초과·빈 날 설명·화면 답 경로의 정렬 횟수, 변이 104개)", "validation/validate-monitor-v200-renewal.mjs"],
   ["V22.9.148 첫 기록(관제가 못 알아들음 NO_MATCH·금액 없음 NO_AMOUNT·인사 GREETING·첫 안내 FIRST_CONTACT 를 답을 만든 곳의 표시로 세고 저장 줄에도 그 이름, 단톡방·링크 카드 답도 1:1 과 같은 기준, 못 알아들은 뒤 바로답 기록방법·도움말 보기, 1:1 도움말 예시 @ 없음, 웹 정산 소수 몫 V147:G-2 = BigInt 정답·정수 몫은 예전 식과 같음, 운영 DB 권한 정리 기록 파일 + 병합 뒤 Codex 검토 고침: 실패 사례 저장을 꺼도 메모리에 남던 문장, 이름 줄 꼬리표 전부·겹친 따옴표·표시의 한 줄 대조·carousel 머리말·listCard·itemCard, 가계부 전환 길의 첫 안내, 소수 넷째 자리 몫·비율·인원수 지문의 계산식 표지, 기록 SQL 의 실행되는 문은 begin·가드·rollback 뿐)", "validation/validate-v229148-first-record.mjs"],

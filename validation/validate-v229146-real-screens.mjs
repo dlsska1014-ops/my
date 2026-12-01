@@ -29,7 +29,9 @@ import { AB_REAL_SCREENS_IMAGES_V229146 } from "../src/modules/assets/real-scree
 import * as scenario from "../src/modules/public/real-screens-scenario-v229146.js";
 import { POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146 } from "../src/modules/public/site-config.js";
 import { PUBLIC_WORKSHEETS_V229106 } from "../src/modules/public/worksheet-pages.js";
-import { SHOTS, SHOT_HEIGHT, SHOT_SCALE, SHOT_WIDTH, realScreensScenarioHash, seedRealScreensScenario, webpSize } from "../tools/build-real-screens.mjs";
+// V22.9.150: 홈을 새로 짜 사진 네 장을 다시 찍었다 — 주소의 판 번호가 올랐다(v229146 → v229150, 옛 주소는 404). 판 번호는 사진을 만드는 도구의 값(SHOT_VERSION)을 읽는다.
+// 생성 파일의 이름·상수 이름은 그대로다(사진의 내용과 주소만 바뀐다).
+import { ASSET_VERSION as SHOT_VERSION, SHOTS, SHOT_HEIGHT, SHOT_SCALE, SHOT_WIDTH, realScreensScenarioHash, seedRealScreensScenario, webpSize } from "../tools/build-real-screens.mjs";
 
 const { app, BASE, fixture, withClock } = audit;
 const { REAL_SCREENS_CLOCK_V229146: CLOCK, REAL_SCREENS_PERSONAL_V229146: PERSONAL, REAL_SCREENS_ROOM_V229146: ROOM, REAL_SCREENS_SHOTS_V229146: SHOT_META } = scenario;
@@ -72,7 +74,7 @@ const FIVE = ["/", "/kakao-guide", "/group-accountbook", "/demo", "/privacy"];
     try { size = webpSize(bytes); } catch (error) { ok(false, `1 ${item.key}: WebP 머리 — ${error.message}`); }
     ok(size.width === SHOT_WIDTH * SHOT_SCALE && size.height === SHOT_HEIGHT * SHOT_SCALE && item.width === size.width && item.height === size.height, `1 ${item.key}: WebP 크기 ${size.width}×${size.height} = 390×844 의 2배`);
     ok(item.cssWidth === SHOT_WIDTH && item.cssHeight === SHOT_HEIGHT, `1 ${item.key}: 화면 크기는 390×844 다`);
-    eq(item.path, `/assets/real-screen-${item.key}-v229146.webp`, `1 ${item.key}: 1년 캐시 주소`);
+    eq(item.path, `/assets/real-screen-${item.key}-${SHOT_VERSION}.webp`, `1 ${item.key}: 1년 캐시 주소(${SHOT_VERSION})`);
     ok(META.get(item.key) && META.get(item.key).label && META.get(item.key).alt.length >= 40 && Array.isArray(META.get(item.key).checks) && META.get(item.key).checks.length >= 3, `1 ${item.key}: 이름·대체 글·대조할 글이 시나리오에 있다`);
   }
   ok(total > 100000 && total <= 240000, `1 사진 네 장을 합친 크기 ${total} B 가 240,000 B 이하다`);
@@ -92,16 +94,16 @@ await fixture(async (fx) => {
     eq(response.headers.get("content-type"), "image/webp", `2 ${item.key}: image/webp`);
     eq(response.headers.get("cache-control"), "public, max-age=31536000, immutable", `2 ${item.key}: 1년 immutable`);
     ok(response.headers.get("x-content-type-options") === "nosniff" && response.headers.get("cross-origin-resource-policy") === "same-origin", `2 ${item.key}: nosniff·CORP same-origin`);
-    eq(response.headers.get("etag"), `"ab-real-screen-${item.key}-v229146"`, `2 ${item.key}: ETag`);
+    eq(response.headers.get("etag"), `"ab-real-screen-${item.key}-${SHOT_VERSION}"`, `2 ${item.key}: ETag`);
     eq(sha256(response.bytes), item.sha256, `2 ${item.key}: 내려보낸 바이트 = 생성 파일`);
     const head = await get(fx, item.path, {}, "HEAD");
     ok(head.status === 200 && head.bytes.length === 0 && head.headers.get("content-type") === "image/webp", `2 ${item.key}: HEAD 200·빈 몸`);
   }
-  for (const path of ["/assets/real-screen-nope-v229146.webp", "/assets/real-screen-home-v229145.webp", "/assets/real-screen-home-v229146.png"]) {
+  for (const path of [`/assets/real-screen-nope-${SHOT_VERSION}.webp`, "/assets/real-screen-home-v229145.webp", "/assets/real-screen-home-v229146.webp", `/assets/real-screen-home-${SHOT_VERSION}.png`]) {
     const response = await get(fx, path, { accept: "image/webp,*/*" });
     ok(response.status === 404 && response.headers.get("content-type") !== "image/webp", `2 ${path}: 없는 사진은 404`);
   }
-  const post = await get(fx, "/assets/real-screen-home-v229146.webp", { "content-type": "application/octet-stream" }, "POST");
+  const post = await get(fx, `/assets/real-screen-home-${SHOT_VERSION}.webp`, { "content-type": "application/octet-stream" }, "POST");
   ok(!(post.status === 200 && post.headers.get("content-type") === "image/webp"), `2 POST 는 사진을 내지 않는다(${post.status})`);
 
   // 4. 공개 화면의 사진 절
@@ -112,7 +114,7 @@ await fixture(async (fx) => {
     const attr = (name) => decode((m[1].match(new RegExp(`\\b${name}="([^"]*)"`)) || [])[1] || "");
     return { src: attr("src"), width: attr("width"), height: attr("height"), alt: attr("alt"), loading: attr("loading"), decoding: attr("decoding") };
   });
-  const keysOf = (body) => images(body).map((img) => (img.src.match(/^\/assets\/real-screen-([a-z]+)-v229146\.webp$/) || [])[1] || `?${img.src}`);
+  const keysOf = (body) => images(body).map((img) => (img.src.match(new RegExp(`^/assets/real-screen-([a-z]+)-${SHOT_VERSION}\\.webp$`)) || [])[1] || `?${img.src}`);
   const [cy, cm, cd] = CLOCK.split("-").map(Number);
   const method = `예시 데이터로 찍은 실제 웹 가계부 화면이에요(휴대폰 화면 폭 390px, ${cy}년 ${cm}월 ${cd}일 정오 기준).`;
   const expectFigures = {
@@ -142,7 +144,7 @@ await fixture(async (fx) => {
   const home = pages.get("/").html;
   const preview = between(home, '<section class="pubLand pubLandPreview" id="app-preview"', "</section>");
   ok(preview.includes('<figure class="pubShots">') && preview.includes('href="/kakao-guide#real-screens"') && !home.includes('<figure class="pubPreview">'), "4 /: 미리보기 절은 사진이고 그 문장이 실린 안내(/kakao-guide#real-screens)로 이어진다");
-  ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes("real-screen-settle-v229146.webp"), "4 /: 공동 가계부 묶음에 정산 사진");
+  ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes(`real-screen-settle-${SHOT_VERSION}.webp`), "4 /: 공동 가계부 묶음에 정산 사진");
   const logItems = (html) => [...(between(html, '<ol class="pubShotLog">', "</ol>")).matchAll(/<li><span>([^<]*)<\/span><code>([^<]*)<\/code><em>([^<]*)<\/em><\/li>/g)].map((m) => [decode(m[1]), decode(m[2]), decode(m[3])]);
   const personalLog = PERSONAL.messages.map((msg) => [dayLabel(msg.day), msg.text, msg.expect ? `${msg.expect.category} · ${won(msg.expect.amount)}` : /예산/.test(msg.text) ? "예산 설정" : "이름 정하기"]);
   const roomLog = ROOM.messages.map((msg) => [`${dayLabel(msg.day)} · ${ROOM.members[msg.who]}`, msg.text, msg.expect ? `${ROOM.members[msg.who]} 지출 ${won(msg.expect.amount)}` : /정산$/.test(msg.text) ? "이번 달 정산 답" : `${ROOM.members[msg.who]} 이름 정하기`]);

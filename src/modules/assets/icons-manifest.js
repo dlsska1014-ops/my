@@ -294,7 +294,8 @@ function abRealScreenResponseV229146(pathname, method) {
       "cache-control": "public, max-age=31536000, immutable",
       "x-content-type-options": "nosniff",
       "cross-origin-resource-policy": "same-origin",
-      etag: `"ab-real-screen-${image.key}-v229146"`,
+      // V22.9.150: 주소의 판 번호가 사진을 다시 찍을 때마다 오르므로 ETag 는 주소에서 만든다(예전에는 판 번호를 글자로 적어 주소만 올리면 어긋났다).
+      etag: `"ab-${image.path.slice("/assets/".length, -".webp".length)}"`,
     },
   });
 }

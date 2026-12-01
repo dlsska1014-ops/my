@@ -241,8 +241,8 @@ await fixture(async (fx) => {
   // validate-v229146-real-screens 가 한다 — 여기서는 자리·읽기 전용·CSS 만 본다. 앱 예산 카드 틀과의 대조는 아래 /demo 미리보기에 남는다.
   const preview = between(home, '<section class="pubLand pubLandPreview" id="app-preview"', "</section>");
   const shots = between(preview, '<figure class="pubShots">', "</figure>");
-  t.ok(!home.includes('<figure class="pubPreview">') && count(shots, '<img src="/assets/real-screen-') === 2 && shots.includes('src="/assets/real-screen-home-v229146.webp"') && shots.includes('src="/assets/real-screen-list-v229146.webp"'), "첫 화면 미리보기 절은 실제 화면 사진 두 장(홈·내역)이고 그린 미리보기는 없다");
-  t.ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes('src="/assets/real-screen-settle-v229146.webp"') && !home.includes('class="pubFlow"'), "공동 가계부 묶음은 정산 화면 사진이다(예전 화살표 그림 없음)");
+  t.ok(!home.includes('<figure class="pubPreview">') && count(shots, '<img src="/assets/real-screen-') === 2 && shots.includes('src="/assets/real-screen-home-v229150.webp"') && shots.includes('src="/assets/real-screen-list-v229150.webp"'), "첫 화면 미리보기 절은 실제 화면 사진 두 장(홈·내역)이고 그린 미리보기는 없다");
+  t.ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes('src="/assets/real-screen-settle-v229150.webp"') && !home.includes('class="pubFlow"'), "공동 가계부 묶음은 정산 화면 사진이다(예전 화살표 그림 없음)");
   t.ok(shots.length > 0 && !/<a\b|<button|<form|<input|<script|fetch\(|localStorage|sessionStorage|document\.cookie/.test(shots), "사진 묶음은 읽기 전용이다(링크·단추·폼·스크립트·저장 없음)");
   // V22.9.150 홈 개편: 앱 홈 P0 가 새 머리 카드(.hv2Hero)라 /demo 미리보기도 그 카드다(흐름 그래프는 앱 홈과 같은 함수, 꾸밈은 앱 홈 CSS 자산 링크).
   const heroOf = (fragment) => (fragment.match(/<section class="hv2Card hv2Hero[^"]*"[^>]*>[\s\S]*?<\/section>/) || [""])[0];

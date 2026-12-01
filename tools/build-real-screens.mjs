@@ -32,7 +32,7 @@ export const SHOT_WIDTH = 390;
 export const SHOT_HEIGHT = 844;
 export const SHOT_SCALE = 2;
 export const WEBP_QUALITY = 80;
-export const ASSET_VERSION = "v229146";
+export const ASSET_VERSION = "v229150";
 
 const args = process.argv.slice(2);
 const argValue = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : ""; };
