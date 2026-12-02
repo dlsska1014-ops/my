@@ -14,7 +14,7 @@ const get = async (fx, path, cookie = "", method = "GET") => {
 };
 
 await fixture(async (fx) => {
-  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면(/budgets)으로 303 넘긴다 — 그 화면에서 보던 글(무료 선언 없음)은 넘겨 간 /budgets 에서 본다.
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면(/budgets)으로 303 넘긴다 — 그 화면에서 보던 글의 금지 문구 확인은 넘겨 간 /budgets 에서 한다.
   const settingsMoved = await page(fx, "/my/settings");
   eq(settingsMoved.status, 303, "/my/settings: 예산 화면으로 넘긴다(303)");
   eq(settingsMoved.location, "/budgets", "/my/settings: 넘기는 곳은 /budgets");

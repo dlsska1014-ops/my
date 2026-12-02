@@ -22,7 +22,8 @@ import {
   keywordEditorLocation, mySettingsLocation, saveMyBudgetTotalLockedV229151, withBudgetPlanLease,
 } from "./groups-budget-bulk.js";
 import {
-  canManageMyHousehold, getMySelectedHousehold, householdNotFoundResponse,
+  canManageMyHousehold, getMySelectedHousehold, householdIdWasRemembered, householdNotFoundResponse,
+  myAccessStatusResponse,
 } from "./access-control.js";
 import { fetchRecurringRuleByIdStrict, fetchRecurringStrict } from "../domain/budgets.js";
 import { normalizeRecurringKey } from "../admin/pc-analysis-calendar.js";
@@ -46,7 +47,16 @@ async function handleMySettingsPage(request, env, url) {
     const [user, access] = await Promise.all([fetchUserById(env, userId), getMySelectedHousehold(env, userId, requestedHousehold)]);
     // V22.9.151 적용: 다른 화면은 기억(쿠키)에서 온 낡은 id 에 화면을 그리고, 라우터의 기억 래퍼가 그 HTML 에 id 가 없는 것을 보고 고르기 화면 + 기억 지우기로 바꾼다.
     // 이 주소는 넘기기만 하므로(303) 래퍼가 볼 HTML 이 없다 — 낡은 id 를 그대로 /budgets 로 실어 보내고 기억도 남았다. 기억에서 온 id 도 404 로 답해 래퍼의 404 길(고르기 화면 + 기억 지우기)을 탄다.
-    if (access.invalidRequested && access.households.length) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    // V22.9.151 적용분 Codex 처음 검토 P2: 기억한 가계부의 내 역할이 승인 대기·이용 제한으로 바뀌었거나 남은 가계부가 0개일 때도 넘기기만 해서, 넘어간 예산 화면에서는
+    // 그 id 가 주소에 적힌 값이 돼 래퍼가 기억을 지우지 않았다(같은 즐겨찾기를 다시 열면 같은 403). 첫 요청에서 바로 답한다 — 기억에서 온 낡은 id 는 남은 가계부 수와
+    // 상관없이 404(래퍼가 고르기 화면 + 기억 지우기로 바꾼다), 열 수 없는 가계부는 예산 화면과 같은 접근 안내(403 — 래퍼는 기억에서 온 id 일 때만 기억을 지우고,
+    // 주소에 직접 적은 id 면 남긴다). 주소에 직접 적은 낡은 id 는 예전 그대로다(남은 가계부가 있으면 404, 없으면 예산 화면으로 넘겨 목록 안내).
+    const remembered = householdIdWasRemembered(request);
+    if (access.invalidRequested && (access.households.length || remembered)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    if (access.restricted) {
+      const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
+      return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+    }
   }
   const qs = new URLSearchParams();
   for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }

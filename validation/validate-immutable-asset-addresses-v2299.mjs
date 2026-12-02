@@ -31,7 +31,7 @@ const PINNED = {
   // 리포트·연간 CSS(assets/report-css-v229151.js)를 1년 캐시 자산으로 처음 내고, 예산 미리보기 스크립트(client/lucian-d-budget.js)의 주소를 v22993 → v229151 로 올렸다.
   // 옛 미리보기 주소 v22993 의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 해시 그대로 계속 내려간다(V22.9.150 까지의 예산 화면이 부르던 주소).
   // 세 새 주소는 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 주소를 올리지 않고 해시만 다시 적는다. 배포한 뒤로는 바이트를 바꾸면 주소의 판 번호를 올린다.
-  "/assets/ledger-v229151.css": "de51504f075d26688b2b3daecc1ae0df6e06c1c2a0c3193c0d722ca5d045c63d",
+  "/assets/ledger-v229151.css": "32876ed5c7cf811ff18455205b4940599371835322ee7f058e6470d92081a835",
   "/assets/report-v229151.css": "932ed2bd196e77ce656cdb216650f9cb17bc8834602ab368d4135a79b1714c4a",
   "/assets/accountbook-budget-preview-v229151.js": "2f0ec781934a4b12e6c3a53d072064ae238c3f7bcd1dd7fe11f7d5d1b4817f25",
   // V22.9.150(홈 개편 — 흐름이 보이는 장부): 새 홈의 화면 CSS 와 홈 스크립트를 1년 캐시 자산으로 처음 낸다(assets/home-v2-css-v229150.js · client/home-v2-main-v229150.js).

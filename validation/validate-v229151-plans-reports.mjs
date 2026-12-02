@@ -19,6 +19,27 @@ const audit = await imp("validation/lib-audit-v22934.mjs");
 
 const results = [];
 const okAll = (cond, label) => { results.push({ name: label, ok: Boolean(cond) }); };
+// 적용분 Codex 처음 검토(검사): PostgREST 흉내가 요청의 select 에 적힌 칸만 돌려주게 select 를 맨 위 칸과 묶음(별칭:표!관계(칸,…))으로 가른다.
+const selectShapeV151 = (select) => {
+  const top = [], embeds = {};
+  let depth = 0, cur = "";
+  const flush = () => {
+    const part = cur.trim();
+    cur = "";
+    if (!part) return;
+    const open = part.indexOf("(");
+    if (open < 0) { top.push(part); return; }
+    const colon = part.indexOf(":");
+    embeds[part.slice(0, colon >= 0 && colon < open ? colon : open)] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+  };
+  for (const ch of String(select || "")) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (ch === "," && depth === 0) flush(); else cur += ch;
+  }
+  flush();
+  return { top, embeds };
+};
 
 // ════ 1부: 시안 단계 Codex 처음 검토 — 계획 묶음 재현 장면 ════
 {
@@ -287,9 +308,14 @@ function refundDb(fx, links = [], { embed = "ok" } = {}) {
       .filter((l) => !hid || l.household_id === hid)
       .map((l) => ({ l, refund: find(l.refund_id), expense: find(l.expense_id) }))
       .filter(({ refund }) => refund && (!gte || refund.transaction_date >= gte) && (!lt || refund.transaction_date < lt))
-      .map(({ l, refund, expense }) => ({ id: l.id, household_id: l.household_id, expense_id: l.expense_id, refund_id: l.refund_id, amount: l.amount, created_at: l.created_at,
-        refund: pick(refund, ["id", "household_id", "user_id", "type", "amount", "category", "transaction_date"]),
-        expense: pick(expense, ["id", "household_id", "user_id", "type", "amount", "category", "memo", "raw_text", "transaction_date"]) }));
+      // 적용분 Codex 처음 검토(검사): 운영 PostgREST 처럼 요청의 select 에 적힌 칸만 돌려준다 — 예전에는 고정 칸을 채워, 코드가 묶음의 칸을 줄여도(refund.household_id 를 빼도) 통과했다.
+      .map(({ l, refund, expense }) => {
+        const shape = selectShapeV151(url.searchParams.get("select"));
+        const row = Object.fromEntries(shape.top.map((col) => [col, l[col] ?? null]));
+        if (shape.embeds.refund) row.refund = pick(refund, shape.embeds.refund);
+        if (shape.embeds.expense) row.expense = pick(expense, shape.embeds.expense);
+        return row;
+      });
     return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
   });
 }
@@ -756,6 +782,12 @@ const QA = Q.replace("&", "&amp;");
 const ok = (cond, label) => okAll(cond, `4부 ${label}`);
 const navOf = (html) => (/<nav class="abMoneyPlanTabs"[^>]*>[\s\S]*?<\/nav>/.exec(html) || [""])[0];
 const visible = (html) => String(html).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ");
+// V22.9.151 적용분(Codex 처음 검토 — 검사): 사람에게 읽히는 글 = 태그 밖 글 + 말풍선·읽는 이름·대체 글·자리 글 속성(title·aria-label·alt·placeholder).
+// 주소(href·src)·data-*·폼 값(value)은 날짜 꼴을 그대로 쓰는 자리라 보지 않는다.
+const userFacing = (html) => {
+  const bare = String(html).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<style[\s\S]*?<\/style>/g, " ");
+  return `${visible(bare)} ${[...bare.matchAll(/\s(?:title|aria-label|alt|placeholder)="([^"]*)"/g)].map((m) => m[1]).join(" ")}`;
+};
 const h2s = (html) => [...String(html).matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
 const setRole = (fx, role) => { fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === HH).role = role; };
 const TABS_BUDGETS = `<nav class="abMoneyPlanTabs" aria-label="예산·정기"><a href="/budgets?${QA}" class="on" aria-current="page">이번 달 예산</a><a href="/reserve-plans?${QA}">정기 수입·지출</a></nav>`;
@@ -812,10 +844,10 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   ok(budgets.includes(LEDGER) && budgets.includes('<script src="/assets/accountbook-budget-preview-v229151.js" defer>') && !budgets.includes("accountbook-budget-preview-v22993"), "(마) 예산 화면 = 공용 CSS + 미리보기 스크립트 v229151");
   ok(reserve.includes('href="/assets/recurring-v229149.css"') && reserve.includes(LEDGER), "(마) 정기 화면 = 정기 CSS(그대로) + 공용 CSS");
   ok([reportsMonth, reportsWeek, annual].every((html) => html.includes(LEDGER) && html.includes(REPORT)), "(마) 리포트(월간·주간)·연간 = 공용 CSS + 리포트 CSS");
-  // (사) 화면 글에 ISO 날짜(2026-07-16 꼴)를 쓰지 않는다
+  // (사) 화면 글에 ISO 날짜(2026-07-16 꼴)를 쓰지 않는다 — 보이는 글과 사람에게 읽히는 속성(적용분 Codex 처음 검토: 예전에는 속성을 모두 버려 말풍선·읽는 이름의 ISO 날짜를 놓쳤다)
   for (const [name, html] of [["예산", budgets], ["정기", reserve], ["월간 리포트", reportsMonth], ["주간 리포트", reportsWeek], ["연간", annual]]) {
-    const iso = visible(html).match(/\b20\d\d-\d\d-\d\d\b/);
-    ok(!iso, `(사) ${name} 화면 글에 ISO 날짜 없음${iso ? ` (${iso[0]})` : ""}`);
+    const iso = userFacing(html).match(/\b20\d\d-\d\d-\d\d\b/);
+    ok(!iso, `(사) ${name} 화면 글과 읽히는 속성에 ISO 날짜 없음${iso ? ` (${iso[0]})` : ""}`);
   }
   // (아) 리포트의 절 순서와 닻(공유·인쇄·바로가기가 기대는 id 는 그대로)
   ok(JSON.stringify(h2s(reportsMonth)) === JSON.stringify(REPORT_H2) && JSON.stringify(h2s(reportsWeek)) === JSON.stringify(REPORT_H2), `(아) 월간·주간 리포트의 h2 순서 (${h2s(reportsMonth).join(" | ")})`);
@@ -846,7 +878,7 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
 //      → 가계부 고르기 화면 + 기억 지우기(V22.9.17 기준선 — 넘기기만 하는 주소라 라우터의 기억 래퍼가 볼 화면이 없었다).
 // (나) 편집기의 저장 단추가 지난 달·다른 해에도 ‘이번 달 계획 저장’ 이었다(옛 안내 런타임이 #budgetPlanForm .savePlan 의 글을 덮어씀) → 그 달 이름, 옛 클래스 없음.
 // (다) 위 탭: 셸의 어두운 테마 링크 규칙(강조색 글자, 0,2,3 !important)이 고른 칸 글자를 덮었고(1.25~1.60:1), 밝은 테마의 안 고른 칸 흐린 글자가 띠 위 4.30:1 이었다
-//      → 셸 조상을 붙인 선택자를 함께 걸고(0,3,3 · 0,4,3) 안 고른 칸은 본문 글자. 이기는 규칙의 셈은 validate-v229136-spacing-color C-3 이 한다.
+//      → 셸 조상을 붙인 선택자를 함께 걸고(0,3,3 · 0,4,3) 안 고른 칸은 본문 글자. 이기는 규칙의 셈은 validate-v229136-spacing-color C-3 과 7부 (다)(실제 요소에 맞춘 스타일 엔진)가 한다.
 // (라) 준비 알림이 걸린 일정의 날짜 상자가 경고색(앰버)이라 컬러톤을 따르지 않았다(V22.8.82 사용자 결함 ‘블루 톤에서도 정기 강조가 amber’ 와 같은 꼴) → 강조색 토큰.
 // (마) 예산 막대가 늘어나는 곡선이 막대 전용 칸이 아니었다(V22.9.12 움직임 눈금) → --ab12-ease-gauge.
 // 방 전용 보기에서 예산 화면의 정기 요약 카드를 통째로 흐리던 것은 validate-v229136-spacing-color(A-2·B-7)가 지킨다.
@@ -858,9 +890,6 @@ const fetchText = async (path) => {
   const response = await app.fetch(new Request(`https://malhaebook.com${path}`), {}, { waitUntil() {}, passThroughOnException() {} });
   return { status: response.status, text: await response.text() };
 };
-const rgb = (hex) => { const raw = String(hex).replace("#", ""); const full = raw.length === 3 ? raw.split("").map((x) => x + x).join("") : raw; return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)); };
-const lum = (hex) => { const [r, g, b] = rgb(hex).map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   // (가) 기억에서 온 낡은 가계부 — 쿠키만 있고 주소에는 없다
   const stale = await audit.page(fx, "/my/settings", { cookie: `${fx.cookie}; ab_hh=house-gone` });
@@ -907,31 +936,271 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   ok(ledger.includes(".rs2Item.is-alert .rs2Day{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}") && ledger.includes(".rs2Item.is-alert .rs2Day small{color:inherit}"), "(라) 준비 알림이 걸린 일정의 날짜 상자 = 강조색 면·글자(컬러톤을 따른다)");
   const dayRules = [...ledger.matchAll(/([^{}]*rs2Day[^{}]*)\{([^}]*)\}/g)];
   ok(dayRules.length >= 2 && dayRules.every((m) => !m[2].includes("--ab12-warn")), `(라) 날짜 상자 규칙 ${dayRules.length}개 어디에도 경고색 토큰이 없다`);
-  const blocks = [...shell.matchAll(/([^{}]*)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].replace(/\/\*[\s\S]*?\*\//g, "").trim(), body: m[2] }));
-  const merge = (into, selector) => { for (const block of blocks) if (block.selector === selector) for (const t of block.body.matchAll(/(--ab12-[\w-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\b/g)) into[t[1]] = t[2].toLowerCase(); return into; };
-  const tokensFor = (dark, tone) => {
-    const tokens = merge({}, "body.abV22812Shell");
-    if (tone !== "blue") merge(tokens, `html[data-ab-tone="${tone}"] body.abV22812Shell`);
-    if (dark) {
-      merge(tokens, 'html[data-ab-resolved-theme="dark"] body.abV22812Shell');
-      if (tone !== "blue") merge(tokens, `html[data-ab-resolved-theme="dark"][data-ab-tone="${tone}"] body.abV22812Shell`);
-    }
-    return tokens;
-  };
+  // 적용분 Codex 처음 검토(검사): 예전에는 셸의 두 토큰 값만 견줘, 뒤에 붙은 규칙이 날짜 상자 글자를 면 색으로 덮어도 통과했다. 이제 화면이 실제로 받는 CSS(인라인 + 자산,
+  //   문서 순서)에서 날짜 상자 안 달(small)·날(b) 글자의 이기는 색과 그 뒤에 실제로 깔린 면을 오프라인 스타일 엔진(lib-css-engine-v22981)으로 잰다 — 두 테마 × 네 톤.
+  const E = await imp("validation/lib-css-engine-v22981.mjs");
+  const { css: reserveCss } = await E.servedCssParts(fx, reserve);
+  const inAlertDay = (tag) => (node, stack) => node.tag === tag && E.inside(stack, "rs2Item", "is-alert") && E.inside(stack, "rs2Day");
   for (const dark of [false, true]) {
     const accents = new Set();
     for (const tone of ["blue", "emerald", "violet", "amber"]) {
-      const tokens = tokensFor(dark, tone);
-      const fg = tokens["--ab12-accent"], bg = tokens["--ab12-accent-soft"];
-      accents.add(fg);
-      const ratio = fg && bg ? contrast(fg, bg) : 0;
-      ok(ratio >= 4.5, `(라) ${dark ? "어두운" : "밝은"} 테마 ${tone}: 날짜 상자 글자 ${fg} / 면 ${bg} = ${ratio.toFixed(2)}:1 ≥ 4.5`);
+      const rows = [["small", "달"], ["b", "날"]].map(([tag, what]) => {
+        const el = E.pathOf(reserve, inAlertDay(tag), { dark, tone: tone === "blue" ? "" : tone, label: `날짜 상자의 ${what}` });
+        const fg = E.colorOf(reserveCss, el), bg = E.solidBackdrop(reserveCss, el).color;
+        return { what, fg, bg, ratio: fg && bg ? E.ratio(fg, bg) : 0, accent: E.hexOf(E.computed(reserveCss, el, "--ab12-accent")) };
+      });
+      accents.add(rows[0].fg);
+      ok(rows.every((r) => r.ratio >= 4.5 && r.fg === r.accent), `(라) ${dark ? "어두운" : "밝은"} 테마 ${tone}: 날짜 상자 글자 = 강조색, 실제로 깔린 면 위 4.5:1 이상 (${rows.map((r) => `${r.what} ${r.fg}/${r.bg} ${r.ratio.toFixed(2)}`).join(", ")})`);
     }
-    ok(accents.size === 4, `(라) ${dark ? "어두운" : "밝은"} 테마의 네 톤이 서로 다른 강조색이다(${[...accents].join(" ")}) — 날짜 상자가 톤을 따라 바뀐다`);
+    ok(accents.size === 4, `(라) ${dark ? "어두운" : "밝은"} 테마의 네 톤이 서로 다른 글자색이다(${[...accents].join(" ")}) — 날짜 상자가 톤을 따라 바뀐다`);
   }
 
   // (마) 예산 막대의 움직임 = 막대 전용 길이·곡선(움직임을 줄이는 설정이면 없음)
   ok(ledger.includes("@media (prefers-reduced-motion:no-preference){.pl2Track i,.pl2RowBar i{transition:width var(--ab12-dur-gauge,620ms) var(--ab12-ease-gauge,cubic-bezier(.2,.8,.2,1))}}"), "(마) 예산 막대가 늘어나는 길이·곡선 = 막대 전용 칸(--ab12-dur-gauge · --ab12-ease-gauge)");
+}));
+}
+
+// ════ 6부: 시안 단계 Codex 처음 검토 — 1·2부 재현 스크립트에 장면이 없던 계획 묶음 지적 둘 ════
+// (가) #8 전액 환급받은 수입 줄이 ‘아직 들어온 기록이 없어요’ 였고, 편집기 추천이 순지출 0원 분류를 ‘많이 쓴 분류’ 첫째로 적었다(9만원 지출을 전액 환급받은 달)
+//      → 기록 유무는 건수로(‘기록 1건 · 합계 0원’), 추천 순위는 연결한 환불을 뺀 합으로(0원이 된 분류는 추천하지 않는다).
+// (나) #9 조회 전용 사용자 세션과 운영 관리자 인증이 함께 있으면 단건·일괄 예산 폼이 보이고 제출하면 거절됐다 → 사용자용 폼은 사용자 자신의 역할(소유자·관리자)로만 그린다.
+{
+const HH = "house-home";
+const M = "2026-07";
+const ok = (cond, label) => okAll(cond, `6부 ${label}`);
+const textOf = (html = "") => String(html).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const tx = (id, date, type, amount, category, memo) => ({ id, household_id: HH, user_id: "user-bin", type, amount, category, memo, payment_method: "국민카드", transaction_date: date, source: "my_web", raw_text: memo, created_at: `${date}T09:00:00.000Z` });
+const setMonth = (fx, rows, budgets) => {
+  fx.db.transactions = [...fx.db.transactions.filter((row) => row.household_id !== HH || String(row.transaction_date || "").slice(0, 7) !== M), ...rows];
+  fx.db.accountbook_budgets = [...(fx.db.accountbook_budgets || []).filter((row) => !(row.household_id === HH && row.month === M)), ...budgets];
+};
+// 환불 연결 표의 메모리 흉내(내장 조회 select=…refund:transactions!… 만 — 3부의 것과 같은 꼴).
+const refundDb = (fx, links) => {
+  fx.env.REFUND_LINKS_ENABLED = "1";
+  fx.db.accountbook_refund_links = links;
+  const find = (id) => fx.db.transactions.find((row) => String(row.id) === String(id)) || null;
+  const pick = (row, cols) => (row ? Object.fromEntries(cols.map((col) => [col, row[col] ?? null])) : null);
+  audit.intercept(async ({ url, method }) => {
+    if (url.pathname !== "/rest/v1/accountbook_refund_links" || method !== "GET") return undefined;
+    if (!(url.searchParams.get("select") || "").includes("refund:transactions!")) return undefined;
+    const filters = url.searchParams.getAll("refund.transaction_date");
+    const gte = filters.find((v) => v.startsWith("gte."))?.slice(4) || "";
+    const lt = filters.find((v) => v.startsWith("lt."))?.slice(3) || "";
+    const rows = (fx.db.accountbook_refund_links || [])
+      .map((l) => ({ l, refund: find(l.refund_id), expense: find(l.expense_id) }))
+      .filter(({ refund }) => refund && (!gte || refund.transaction_date >= gte) && (!lt || refund.transaction_date < lt))
+      // 운영 PostgREST 처럼 요청의 select 에 적힌 칸만 돌려준다(적용분 Codex 처음 검토 — 고정 칸을 채우면 코드가 묶음의 칸을 줄여도 통과한다).
+      .map(({ l, refund, expense }) => {
+        const shape = selectShapeV151(url.searchParams.get("select"));
+        const row = Object.fromEntries(shape.top.map((col) => [col, l[col] ?? null]));
+        if (shape.embeds.refund) row.refund = pick(refund, shape.embeds.refund);
+        if (shape.embeds.expense) row.expense = pick(expense, shape.embeds.expense);
+        return row;
+      });
+    return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
+  });
+};
+const E = "e6000000-0000-4000-8000-000000000001", R = "e6000000-0000-4000-8000-000000000002", F = "e6000000-0000-4000-8000-000000000003";
+const ROWS = () => [tx(E, "2026-07-05", "expense", 90000, "쇼핑", "겨울 코트"), tx(R, "2026-07-08", "income", 90000, "환급", "코트 환불"), tx(F, "2026-07-06", "expense", 30000, "식비", "장보기")];
+const INCOME_PLAN = () => ({ id: "budget-v151-p6-income", household_id: HH, month: M, category: "__income:환급", amount: 90000, created_at: "2026-07-01T00:00:00.000Z" });
+const incomeLine = (html) => textOf((String(html).match(/<section class="[^"]*\bpl2Income\b[\s\S]*?<\/section>/) || [""])[0]);
+const scaffold = (html) => audit.formFields(html, "/my/budget-bulk/save").fields.getAll("budget_category");
+
+// (가) 연결한 환불이 지출 9만원을 모두 돌려받은 달 — 예상 수입 ‘환급’ 9만원, 그 밖의 지출은 식비 3만원
+await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
+  setMonth(fx, ROWS(), [INCOME_PLAN()]);
+  refundDb(fx, [{ id: "link-v151-p6", household_id: HH, expense_id: E, refund_id: R, amount: 90000, created_by: "user-bin", created_at: "2026-07-08T10:00:00Z" }]);
+  const html = (await audit.page(fx, `/budgets?month=${M}&household_id=${HH}`)).html;
+  const income = incomeLine(html);
+  ok(/환급 0 \/ 90,000원 기록 1건 · 합계 0원/.test(income) && !income.includes("아직 들어온 기록이 없어요"), `(가) 전액 환급받은 수입 줄 = ‘기록 1건 · 합계 0원’(건수로 — ‘아직 들어온 기록이 없어요’ 가 아니다) (${income.slice(0, 80)})`);
+  const names = scaffold(html);
+  ok(names[0] === "식비" && !names.includes("쇼핑") && /이번 달 많이 쓴 분류부터 적어 뒀어요/.test(html), `(가) 편집기 추천 = 환불을 뺀 합의 순서(식비 3만원), 전액 환급된 쇼핑(순지출 0원)은 추천하지 않는다 (${names.join(",")})`);
+}));
+// (가) 대조: 같은 달에서 연결만 없으면(차감 없음) 쇼핑 9만원이 첫째이고 환급 수입은 예상만큼 들어온 것이다 — 위 단언이 차감에 따라 갈린다
+await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
+  setMonth(fx, ROWS(), [INCOME_PLAN()]);
+  refundDb(fx, []);
+  const html = (await audit.page(fx, `/budgets?month=${M}&household_id=${HH}`)).html;
+  const names = scaffold(html);
+  ok(names[0] === "쇼핑" && names[1] === "식비" && incomeLine(html).includes("예상한 만큼 들어왔어요"), `(가) 대조 — 연결이 없으면 쇼핑 9만원이 첫째, 환급 줄은 ‘예상한 만큼 들어왔어요’ (${names.join(",")})`);
+}));
+
+// (나) 조회 전용 사용자 세션 + 운영 관리자 인증: 전체 예산 한 줄만 있는 달(단건 폼과 일괄 폼이 모두 그려지는 달)에서 둘 다 그리지 않는다
+await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
+  setMonth(fx, fx.db.transactions.filter((row) => row.household_id === HH && String(row.transaction_date || "").slice(0, 7) === M), [{ id: "budget-v151-p6-total", household_id: HH, month: M, category: "__total", amount: 600000, created_at: "2026-07-01T00:00:00.000Z" }]);
+  const wifi = await fx.cookieFor("user-wifi");
+  const membership = fx.db.household_members.find((m) => m.user_id === "user-wifi" && m.household_id === HH);
+  membership.role = "viewer";
+  fx.env.ADMIN_PASSWORD = "v151-p6-admin-password";
+  fx.env.ADMIN_SESSION_SECRET = "v151-p6-admin-session-secret";
+  const login = await audit.post(fx, "/login", { password: fx.env.ADMIN_PASSWORD }, { cookie: "" });
+  const adminCookie = (login.setCookie.match(/ab_admin=[^;]+/) || [""])[0];
+  ok(Boolean(adminCookie), "(나) 운영 관리자 인증 쿠키를 얻었다");
+  const forms = async (cookie) => {
+    const r = await audit.page(fx, `/budgets?month=${M}&household_id=${HH}`, { cookie });
+    return { status: r.status, single: audit.formFields(r.html, "/my/budget/save").found, bulk: audit.formFields(r.html, "/my/budget-bulk/save").found, note: r.html.includes("소유자 또는 관리자만") };
+  };
+  const owner = await forms(fx.cookie);
+  ok(owner.status === 200 && owner.single && owner.bulk && !owner.note, `(나) 대조 — 소유자는 이 달에 단건(전체 예산 한 칸)·일괄 폼을 둘 다 본다 (${JSON.stringify(owner)})`);
+  const both = await forms(`${wifi}; ${adminCookie}`);
+  ok(both.status === 200 && !both.single && !both.bulk && both.note, `(나) 조회 전용 세션 + 관리자 인증 = 두 폼 모두 없고 ‘소유자 또는 관리자만’ 안내 (${JSON.stringify(both)})`);
+  const viewer = await forms(wifi);
+  ok(viewer.status === 200 && !viewer.single && !viewer.bulk && viewer.note, `(나) 조회 전용 세션만 = 같은 화면 (${JSON.stringify(viewer)})`);
+  membership.role = "member";
+}));
+}
+
+// ════ 7부: 적용분 Codex 처음 검토 — 기억 처리 · 일정 알림 색 · 실제 요소로 잰 탭 대비 · 강제 색 모드 · 새 일정 폼과 소식 ════
+// (가) 처음 검토 P2(+ 그것을 확인하다 찾은 같은 자리): 기억(쿠키 ab_hh)한 가계부를 열 수 없으면(지움 · 승인 대기 · 이용 제한 · 남은 가계부 0개) ‘전체 요약’(/my/settings)·
+//      예산·정기 화면이 첫 응답에서 답하고 기억을 지운다. 예전에는 ‘전체 요약’ 이 그 id 를 실어 예산 화면으로 넘겨(넘어간 곳에서는 주소에 적힌 id 가 돼) 기억이 남았고
+//      (같은 즐겨찾기 → 같은 403), 예산·정기 화면은 목록·홈의 err=no_household 로 넘기며 기억을 남겼다. 주소에 직접 적은 id 는 기억을 건드리지 않고 예전 응답 그대로다.
+// (나) 처음 검토 P2: 같은 준비 알림의 일정 줄 칩(‘16일 남음’)과 접힌 요약의 ‘가까운 일정’ 점도 날짜 상자처럼 컬러톤(강조색)을 따른다 — 자동 기록 줄의 ‘반영 대기’ 칩은 경고색 그대로.
+// (다) 처음 검토의 검사 지적: 위 탭 두 칸의 글자·면 대비를 화면이 실제로 받는 CSS 에서 실제 요소에 맞춰 잰다(뒤에 붙은 규칙이 면이나 글자를 덮으면 떨어진다).
+// (라) 처음 검토 ‘확인 필요’: 강제 색 모드(Windows 고대비)에서 고른 탭에 Highlight 외곽선(셸 메뉴의 ‘지금 화면’ 과 같은 꼴) — 초점 고리는 셸 규칙이 이긴다.
+// (마) 처음 검토 P3: 이 판의 업데이트 소식이 ‘새 일정은 세 칸만 적으면 된다’ 고 했는데, 기본 주기(연 1회)의 새 일정 폼에서 채울 칸은 이름·금액·1번째 달·며칠 넷이다
+//      → 소식은 줄을 눌러 그 자리에서 고친다는 말로. 폼의 필수 칸과 ‘더 정하기’ 에 접힌 칸을 함께 지킨다.
+{
+const ok = (cond, label) => okAll(cond, `7부 ${label}`);
+const E = await imp("validation/lib-css-engine-v22981.mjs");
+const HH = "house-home";
+const PATHS = ["/my/settings", "/budgets", "/reserve-plans"];
+const STALE = "/my/households?msg=household_memory_stale";
+const cleared = (setCookie) => /ab_hh=;[^,]*Max-Age=0/.test(setCookie || "");
+const touched = (setCookie) => /ab_hh=/.test(setCookie || "");
+const TITLE = { pending: "참여 승인 대기 중", blocked: "이 가계부의 이용이 제한됨" };
+
+// (가) 지운 가계부를 기억
+await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+  fx.db.households = fx.db.households.filter((h) => h.id !== "house-trip");
+  fx.db.household_members = fx.db.household_members.filter((m) => m.household_id !== "house-trip");
+  for (const path of PATHS) {
+    const res = await audit.page(fx, path, { cookie: `${fx.cookie}; ab_hh=house-trip` });
+    ok(res.status === 303 && res.location === STALE && cleared(res.setCookie), `(가) 지운 가계부를 기억한 ${path} = 첫 응답에서 고르기 화면 + 기억 지우기 (${res.status} ${res.location})`);
+  }
+}));
+// (가) 기억한 가계부의 내 역할이 승인 대기·이용 제한으로 바뀜
+for (const role of ["pending", "blocked"]) {
+  await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+    fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === "house-trip").role = role;
+    for (const path of PATHS) {
+      const res = await audit.page(fx, path, { cookie: `${fx.cookie}; ab_hh=house-trip` });
+      ok(res.status === 403 && res.html.includes(TITLE[role]) && cleared(res.setCookie), `(가) 기억한 가계부가 ${TITLE[role]}일 때 ${path} = 첫 응답에서 접근 안내(403) + 기억 지우기 (${res.status} ${res.location || ""})`);
+    }
+  }));
+}
+// (가) 마지막 가계부까지 나간 뒤(구성원 줄 0개) 낡은 기억 — 주소에 직접 적은 낡은 id 는 예전 그대로
+await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+  fx.db.household_members = fx.db.household_members.filter((m) => m.user_id !== "user-bin");
+  for (const path of PATHS) {
+    const res = await audit.page(fx, path, { cookie: `${fx.cookie}; ab_hh=house-trip` });
+    ok(res.status === 303 && res.location === STALE && cleared(res.setCookie), `(가) 남은 가계부가 0개일 때 낡은 기억의 ${path} = 첫 응답에서 고르기 화면 + 기억 지우기 (${res.status} ${res.location})`);
+  }
+  const before = { "/my/settings": "/budgets?household_id=house-nope", "/budgets": "/my/households?err=no_household", "/reserve-plans": "/my?err=no_household" };
+  for (const path of PATHS) {
+    const res = await audit.page(fx, `${path}?household_id=house-nope`);
+    ok(res.status === 303 && res.location === before[path] && !touched(res.setCookie), `(가) 남은 가계부가 0개일 때 주소에 직접 적은 낡은 id 의 ${path} = 예전 그대로 (${res.status} ${res.location})`);
+  }
+}));
+// (가) 주소에 직접 적은 id — 유효한 기억(house-home)은 그대로 두고 예전 응답
+await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+  fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === "house-trip").role = "pending";
+  const cookie = `${fx.cookie}; ab_hh=${HH}`;
+  const cases = [
+    ["/my/settings?household_id=house-trip", 403, "", "승인 대기 가계부를 주소에 적은 ‘전체 요약’ = 예산 화면과 같은 접근 안내(예전에는 예산 화면으로 넘긴 뒤 같은 403)"],
+    ["/budgets?household_id=house-trip", 403, "", "승인 대기 가계부를 주소에 적은 예산 화면 = 접근 안내"],
+    ["/reserve-plans?household_id=house-trip", 303, "/my?err=no_household", "승인 대기 가계부를 주소에 적은 정기 화면 = 예전 그대로 홈의 안내"],
+    ["/my/settings?household_id=house-nope", 404, "", "내 것이 아닌 id 를 적은 ‘전체 요약’ = 찾을 수 없음"],
+    ["/budgets?household_id=house-nope", 303, "/my/households?err=no_household", "내 것이 아닌 id 를 적은 예산 화면 = 예전 그대로 목록의 안내"],
+    ["/reserve-plans?household_id=house-nope", 303, "/my?err=no_household", "내 것이 아닌 id 를 적은 정기 화면 = 예전 그대로 홈의 안내"],
+    ["/my/settings", 303, `/budgets?household_id=${HH}`, "기억한 가계부가 내 것이면 ‘전체 요약’ 은 그 가계부의 예산 화면으로"],
+    ["/budgets", 200, "", "기억한 가계부의 예산 화면"],
+    ["/reserve-plans", 200, "", "기억한 가계부의 정기 화면"],
+  ];
+  for (const [path, status, location, label] of cases) {
+    const res = await audit.page(fx, path, { cookie });
+    ok(res.status === status && (res.location || "") === location && !touched(res.setCookie), `(가) ${label} — 기억은 그대로 (${res.status} ${res.location || ""})`);
+  }
+}));
+
+// (나)·(다)·(라) 화면이 실제로 받는 CSS(인라인 + 자산, 문서 순서)를 오프라인 스타일 엔진으로 실제 요소에 맞춘다
+await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
+  const reserve = (await audit.page(fx, `/reserve-plans?month=2026-07&household_id=${HH}`)).html;
+  const budgets = (await audit.page(fx, `/budgets?month=2026-07&household_id=${HH}`)).html;
+  const TONES = ["", "emerald", "violet", "amber"];
+  const themeName = (dark, tone) => `${dark ? "어두운" : "밝은"} 테마 ${tone || "blue"}`;
+  // 띠처럼 반투명 color-mix(색 N%, transparent) 바탕이면 그 아래 단색 위에 겹친 색으로 푼다(브라우저처럼 채널마다 반올림).
+  const backdrop = (css, el) => {
+    const found = E.solidBackdrop(css, el);
+    if (found.color) return found.color;
+    const m = String(found.unknown || "").match(/^color-mix\(in srgb,\s*(#[0-9a-fA-F]{3,6})\s+(\d+(?:\.\d+)?)%,\s*transparent\)$/);
+    if (!m || !found.at?.parent) return "";
+    const under = backdrop(css, found.at.parent);
+    return under ? `#${E.blend(m[1], Number(m[2]) / 100, under).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}` : "";
+  };
+  const ratio = (a, b) => (a && b ? E.ratio(a, b) : 0);
+
+  // (나) 준비 알림이 걸린 일정 줄의 칩·요약 점 = 강조색, 자동 기록 줄의 ‘반영 대기’ 칩 = 경고색 그대로
+  const { css } = await E.servedCssParts(fx, reserve);
+  // ::before 는 엔진이 모르는 가상 요소라, 같은 명시도(태그 하나)의 자식 태그 x-before 로 바꿔 그 요소의 바탕을 셈한다(모든 ::before 규칙에 같게 적용된다).
+  const cssDot = css.replace(/::?before\b/g, ">x-before");
+  const alertChip = (node, stack) => node.tag === "em" && node.classes.includes("rp2State") && node.classes.includes("is-wait") && E.inside(stack, "rs2Item", "is-alert");
+  const autoChip = (node, stack) => node.tag === "em" && node.classes.includes("rp2State") && node.classes.includes("is-wait") && !E.inside(stack, "rs2Item");
+  const nextDot = (node) => node.tag === "small" && node.classes.includes("rp2SchedNext") && node.classes.includes("is-alert");
+  ok(E.domPaths(reserve, alertChip).length >= 1 && E.domPaths(reserve, nextDot).length === 1, "(나) 정기 화면에 준비 알림이 걸린 일정 줄의 칩(.rs2Item.is-alert .rp2State.is-wait)과 요약의 ‘가까운 일정’(.rp2SchedNext.is-alert)이 그려진다");
+  ok(E.domPaths(reserve, autoChip).length >= 1, "(나) 같은 화면의 자동 기록 줄에 ‘반영 대기’ 칩(.rp2State.is-wait — 일정 줄 밖)도 있다(대조)");
+  let differs = false;
+  for (const dark of [false, true]) for (const tone of TONES) {
+    const chip = E.pathOf(reserve, alertChip, { dark, tone, label: "일정 칩" });
+    const accent = E.hexOf(E.computed(css, chip, "--ab12-accent")), warn = E.hexOf(E.computed(css, chip, "--ab12-warn-text"));
+    if (accent && warn && accent !== warn) differs = true;
+    const fg = E.colorOf(css, chip), bg = E.solidBackdrop(css, chip).color, need = E.isLarge(E.fontOf(css, chip)) ? 3 : 4.5;
+    ok(fg === accent && ratio(fg, bg) >= need, `(나) ${themeName(dark, tone)}: 일정 칩 글자 = 강조색 ${accent}, 실제로 깔린 면 ${bg} 위 ${ratio(fg, bg).toFixed(2)}:1 ≥ ${need}`);
+    const dot = E.pathOf(reserve, nextDot, { dark, tone, label: "요약 점" }, { tag: "x-before" });
+    const dotBg = E.backgroundOf(cssDot, dot);
+    ok(dotBg && dotBg === E.hexOf(E.computed(cssDot, dot, "--ab12-accent")), `(나) ${themeName(dark, tone)}: 요약 ‘가까운 일정’ 의 점 = 강조색 (${dotBg || "없음"})`);
+    const auto = E.pathOf(reserve, autoChip, { dark, tone, label: "자동 기록 칩" });
+    ok(E.colorOf(css, auto) === warn, `(나) ${themeName(dark, tone)}: 자동 기록 줄의 ‘반영 대기’ 칩은 경고색 그대로 (${E.colorOf(css, auto)} = ${warn})`);
+  }
+  ok(differs, "(나) 강조색과 경고색이 다른 톤이 있다 — 위 단언이 둘을 가른다");
+
+  // (다) 위 탭 두 칸 — 실제 요소의 이기는 글자색과 실제로 깔린 면(15px · 600/700 — 4.5:1, 두 면은 3:1)
+  const tabOn = (node, stack) => node.tag === "a" && node.classes.includes("on") && E.inside(stack, "abMoneyPlanTabs");
+  const tabOff = (node, stack) => node.tag === "a" && !node.classes.includes("on") && E.inside(stack, "abMoneyPlanTabs");
+  for (const [name, html] of [["예산", budgets], ["정기", reserve]]) {
+    const { css: pageCss } = await E.servedCssParts(fx, html);
+    for (const dark of [false, true]) for (const tone of TONES) {
+      const on = E.pathOf(html, tabOn, { dark, tone, label: "고른 탭" }), off = E.pathOf(html, tabOff, { dark, tone, label: "안 고른 탭" });
+      const onFg = E.colorOf(pageCss, on), onBg = backdrop(pageCss, on), offFg = E.colorOf(pageCss, off), offBg = backdrop(pageCss, off);
+      ok(ratio(onFg, onBg) >= 4.5 && ratio(offFg, offBg) >= 4.5 && ratio(onBg, offBg) >= 3,
+        `(다) ${name} 화면 ${themeName(dark, tone)}: 고른 칸 ${onFg}/${onBg} ${ratio(onFg, onBg).toFixed(2)} · 안 고른 칸 ${offFg}/${offBg} ${ratio(offFg, offBg).toFixed(2)} · 두 면 ${ratio(onBg, offBg).toFixed(2)}`);
+    }
+    // (라) 강제 색 모드 — 엔진은 forced-colors 미디어를 건너뛰므로 그 미디어만 늘 맞는 조건으로 바꿔 셈한다(밝은 테마 요소, 초점 없음 · 키보드 초점)
+    const forced = pageCss.replace(/@media\s*\(\s*forced-colors\s*:\s*active\s*\)/g, "@media (min-width:0px)");
+    const element = (match, states = []) => {
+      const [root, ...rest] = E.domPaths(html, match)[0];
+      const last = rest.pop();
+      return E.chain({ ...root, attrs: { ...root.attrs, "data-ab-resolved-theme": "light" } }, ...rest, { ...last, states });
+    };
+    const outline = (el) => E.cascade(forced, el, "outline", 1280)?.value || "";
+    const onPlain = outline(element(tabOn)), onFocus = outline(element(tabOn, ["focus-visible"])), offPlain = outline(element(tabOff));
+    ok(/^2px solid highlight$/i.test(onPlain) && /^3px solid highlight$/i.test(onFocus) && !/highlight/i.test(offPlain),
+      `(라) ${name} 화면 강제 색 모드: 고른 탭 = Highlight 2px 외곽선, 키보드 초점이면 셸의 초점 고리(3px)가 이긴다, 안 고른 탭에는 그 외곽선이 없다 (${onPlain || "없음"} · ${onFocus || "없음"} · ${offPlain || "없음"})`);
+  }
+
+  // (마) 새 일정 폼(기본 연 1회)에서 펴 둔 칸과 필수 칸, ‘더 정하기’ 에 접힌 칸 — 이 판의 업데이트 소식은 그 폼을 ‘세 칸’ 이라 하지 않는다
+  const start = reserve.indexOf('action="/admin/reserve-plan/create"');
+  const addForm = start < 0 ? "" : reserve.slice(reserve.lastIndexOf("<form", start), reserve.indexOf("</form>", start) + 7);
+  const moreAt = addForm.indexOf('<details class="rp2More"');
+  const openPart = moreAt < 0 ? "" : addForm.slice(0, moreAt);
+  const required = [...openPart.matchAll(/<(?:input|select|textarea)\b[^>]*>/g)].map((m) => m[0]).filter((tag) => /\srequired\b/.test(tag) && !/\sdisabled\b/.test(tag)).map((tag) => (tag.match(/name="([^"]+)"/) || [])[1]);
+  const folded = moreAt < 0 ? [] : [...addForm.slice(moreAt).matchAll(/<(?:input|select|textarea)\b[^>]*\sname="([^"]+)"/g)].map((m) => m[1]);
+  ok(required.join(",") === "name,amount,due_month_1,due_day" && /<option value="annual" selected>연 1회<\/option>/.test(openPart),
+    `(마) 새 일정 폼의 처음 주기는 연 1회이고 채울 칸은 이름·금액·1번째 달·며칠 넷이다 (${required.join(",") || "폼 없음"})`);
+  ok(folded.join(",") === "category,payment_method,memo", `(마) 분류·결제수단·메모는 ‘더 정하기’ 에 접혀 있다 (${folded.join(",") || "없음"})`);
+  const updates = await audit.page(fx, "/updates", { cookie: "" });
+  const block = (String(updates.html).match(/<div class="pubUpdate" id="v229151">[\s\S]*?<\/ul><\/div>/) || [""])[0];
+  ok(updates.status === 200 && block.includes("납부·입금 일정은 한 줄씩 보이게 하고, 줄을 누르면 그 자리에서 고치게 했습니다.") && !block.includes("세 칸"),
+    `(마) 이 판의 업데이트 소식은 일정을 줄에서 고친다고 말하고 ‘세 칸’ 이라 하지 않는다 (${updates.status}, ${block.length}자)`);
 }));
 }
 

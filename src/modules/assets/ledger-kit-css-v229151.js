@@ -178,6 +178,8 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .rp2 .rp2Kind input:checked+span,.rp2 .rp2Kind input[value="income"]:checked+span{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff);box-shadow:none}
 .rs2Item.is-alert .rs2Day{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
 .rs2Item.is-alert .rs2Day small{color:inherit}
+.rs2Item.is-alert .rp2State.is-wait{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
+.rp2Sched>summary small.rp2SchedNext.is-alert::before{background:var(--ab12-accent,#1d4ed8);box-shadow:0 0 0 3px var(--ab12-accent-soft,#e8f3ff)}
 .rs2Item .rp2Row{row-gap:2px}
 .rs2Item .rp2Row>.rs2Prep{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums}
 .rs2Empty{margin:12px 0 0}

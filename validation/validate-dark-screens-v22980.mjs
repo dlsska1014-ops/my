@@ -435,7 +435,7 @@ const inside = (stack, ...classes) => stack.some((node) => classes.every((c) => 
 // 라벨·단위·보조 줄의 투명도(.86·.82·.9)도 흰 글씨 대비를 4.0~4.5:1 로 깎아(다크 기본 카드·라이트 경고 카드·초록 톤) .94 로 올렸다.
 // V22.9.151 계획·리포트 개편: 남은 예산 카드(.budgetP0 — 상태마다 게이지 색 면에 흰 글씨)는 새 머리 카드(section.k2Card.pl2Hero)로 바뀌었다.
 //   면은 늘 카드 면(--k-surf)이고, 상태(빠듯·넘음)는 칩(.k2Chip.is-warn|is-over)과 지출 막대 채움(.pl2Lane.is-out.is-warn|is-over .pl2Track i = 게이지 토큰)으로 보인다.
-//   같은 기준(글씨 4.5:1, 막대 3:1)을 새 화면의 실제 짜임·색으로 다시 센다: 카드 안 글씨 열한 곳(+상태 칩) × 라이트·다크(기본 상태는 네 톤). 반투명·섞은 면은 겹친 색으로 셈한다.
+//   같은 기준(글씨 4.5:1, 막대 3:1)을 새 화면의 실제 짜임·색으로 다시 센다: 카드 안 글씨 열두 곳(+상태 칩) × 라이트·다크(기본 상태는 네 톤). 반투명·섞은 면은 겹친 색으로 셈한다.
 await section("T-30", async () => {
   // 새 도움 함수 자체 확인(합성 CSS).
   eq(JSON.stringify(paintOf("color-mix(in srgb,#3182f6 26%,transparent)")), JSON.stringify({ hex: "#3182f6", alpha: 0.26 }), "엔진: 투명과 섞은 color-mix 는 그 색의 반투명 칠이다");
@@ -447,9 +447,13 @@ await section("T-30", async () => {
   for (const state of ["", "warn", "over"]) {
     await withClock("2026-07-15", () => fixture(async (fx) => {
       setBudgetState(fx, state);
+      // V22.9.151 적용분(Codex 처음 검토 — 검사): 예산을 정하지 않은 분류의 지출 한 건(1,000원) — 머리 카드의 ‘예산 밖 지출’ 안내(p.pl2Aside, 투명도가 걸린 글씨)가
+      //   그려지게 한다. 예전 장면에는 그런 지출이 없어 이 줄을 재지 않았다. 사용률·남은 예산은 예산을 정한 분류만 세므로 상태는 그대로다.
+      fx.db.transactions.push({ id: "t30-uncovered", household_id: HH, user_id: "user-bin", type: "expense", amount: 1000, category: "쇼핑", memo: "양말", payment_method: "국민카드", transaction_date: "2026-07-10", source: "my_web", raw_text: "양말", created_at: "2026-07-10T09:00:00.000Z" });
       const response = await page(fx, `/budgets?month=2026-07&household_id=${HH}`);
       const label = state || "기본";
       eq(response.status, 200, `예산 센터(${label} 상태)가 열린다`);
+      ok(/<p class="pl2Aside[^"]*">예산 밖 지출 1,000원은 따로예요/.test(response.html), `${label} 상태의 머리 카드에 ‘예산 밖 지출’ 안내(p.pl2Aside)가 그려진다`);
       const cls = state ? [`is-${state}`] : [];
       ok(response.html.includes(`<section class="${["k2Card", "pl2Hero", ...cls].join(" ")}" aria-labelledby="pl2HeroT">`) && !response.html.includes('class="budgetP0'), `${label} 상태의 남은 예산 머리 카드가 .k2Card.pl2Hero${cls.map((c) => `.${c}`).join("")} 로 그려진다(옛 .budgetP0 없음)`);
       ok(state ? response.html.includes(`<span class="k2Chip is-${state}">`) && response.html.includes(`<div class="pl2Lane is-out is-${state}">`) : !/class="k2Chip is-(?:warn|over)"/.test(response.html), `${label} 상태는 ${state ? `칩(.k2Chip.is-${state})과 지출 막대(.pl2Lane.is-out.is-${state})로` : "상태 칩 없이"} 보인다`);
@@ -461,6 +465,7 @@ await section("T-30", async () => {
         ["문장(p.pl2Say)", inHero("p", ["pl2Say"])], ["문장의 금액(p.pl2Say b)", inHero("b", [], "pl2Say")], ["문장의 표시(p.pl2Say mark)", inHero("mark", [], "pl2Say")],
         ["막대 이름(.pl2LaneTop span)", inHero("span", [], "pl2LaneTop")], ["막대 금액(.pl2LaneTop b)", (node, stack) => inHero("b")(node, stack) && stack.some((s) => s.classes.includes("pl2LaneTop"))],
         ["막대 설명(p.pl2LaneKey span)", inHero("span", [], "pl2LaneKey")], ["아래 칸 이름(.k2Foot dt)", inHero("dt")], ["아래 칸 값(.k2Foot dd)", inHero("dd")],
+        ["예산 밖 지출 안내(p.pl2Aside)", inHero("p", ["pl2Aside"])],
         ...(state ? [[`상태 칩(.k2Chip.is-${state})`, inHero("span", ["k2Chip", `is-${state}`])]] : []),
       ];
       for (const dark of [false, true]) {

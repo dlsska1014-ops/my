@@ -257,8 +257,14 @@ const ENDED_MONTH_TOKENS = {
 };
 {
   const scene = { today: "2026-11-12", month: "2026-10", rows: [...NOV, ...OCT], budgets: [...BUDGETS("2026-11"), ...BUDGETS("2026-10")] };
-  const { pages } = await render(scene, { report: "/my/analysis?Q&view=report", analysis: "/my/analysis?Q", budgets: "/budgets?Q", home: "/app?Q" });
+  const { pages, html: endedHtml } = await render(scene, { report: "/my/analysis?Q&view=report", analysis: "/my/analysis?Q", budgets: "/budgets?Q", home: "/app?Q" });
   for (const [name, hash] of Object.entries(ENDED_MONTH_TOKENS)) eq(tokenHash(pages[name]).slice(0, 12), hash, `끝난 달 ${name} 의 돈·비율·건수 글자가 그대로`);
+  // V22.9.151 적용분(Codex 처음 검토 — 검사): 새 분류 줄의 쓴 돈은 ‘원’ 과 다른 마디라 위 글자 묶음(해시)에 들지 않는다 — 10월 교통 60,000원을 1원으로 바꿔도 통과했다.
+  //   분류 줄마다 이름과 그 줄의 ‘쓴 돈 / 한도원’ 을 묶어 픽스처 값(식비 25,000 · 교통 60,000 · 카페/간식 0 — 위 OCT·BUDGETS)과 바로 견준다.
+  const rowTexts = [...String(endedHtml.budgets).matchAll(/<li class="pl2Row[^"]*"><div class="pl2RowTop">([\s\S]*?)<\/div>/g)].map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+  for (const [name, spent, limit] of [["식비", "25,000", "400,000"], ["교통", "60,000", "100,000"], ["카페/간식", "0", "50,000"]]) {
+    eq(rowTexts.find((text) => text.startsWith(`${name} `)), `${name} ${spent} / ${limit}원`, `끝난 달 예산 화면의 ${name} 줄 = 쓴 돈 ${spent}원 / 한도 ${limit}원`);
+  }
   const { report } = pages;
   hasSeq(report, ["총 지출", "835,000원", "지난달 대비 835,000원 증가 (지난달 0원)"], "끝난 달 총 지출 카드 그대로");
   ok(!report.some((s) => s.startsWith("미리 적은 ")), "N-1 끝난 달에는 기준 줄이 없다");

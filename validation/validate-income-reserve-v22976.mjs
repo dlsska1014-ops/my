@@ -26,8 +26,8 @@ const strip = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<scr
 // 여닫는 태그, 제목(h1~h6)이 시작하는 태그 — 에 끊는 표시를 둔다. 훑기는 그 안만 본다. strip 은 모든 태그를 빈칸으로 지워, 정기 화면의 접힌 일정 칸
 // 머리(‘가까운 일정 · 직무수당 … +300,000원 1건’) 뒤에 칸 안 다음 구획의 제목(‘다가오는 납부·입금’)을 이어 붙여 다른 칸의 ‘납부’ 를 수입 항목 바로 뒤의
 // 말로 읽었다. 문단·목록 줄·표 칸·접는 칸 머리(summary)·div·span 에서는 끊지 않는다 — 같은 카드·같은 줄·제목 뒤 설명의 말은 예전처럼 이어 본다.
-// V22.9.151 \uacc4\ud68d\u00b7\ub9ac\ud3ec\ud2b8 \uac1c\ud3b8: \uc77c\uc815 \uce78 \uc548\uc758 \uc61b \uad6c\ud68d(<section class="metricGrid"> \uc9c0\ud45c \uce78 \u2014 \uadf8 \uc55e \uc81c\ubaa9 h2 \ub3c4 \uc5c6\uc5b4\uc84c\ub2e4)\uc774 \uc694\uc57d \uc904 dl.rs2Sum \uc73c\ub85c \ubc14\ub00c\uc5b4, \uc811\ud78c \uc77c\uc815 \uce78 \uba38\ub9ac
-// (\u2018\uac00\uae4c\uc6b4 \uc77c\uc815 \u00b7 \uc9c1\ubb34\uc218\ub2f9 \u2026 +300,000\uc6d0 1\uac74\u2019) \ub4a4\uc5d0 \uadf8 \uc904 \uccab \uce78\uc758 \uc774\ub984(\u2018\uc774\ubc88 \ub2ec \ub0a9\ubd80 \uc77c\uc815\u2019)\uc774 \uc774\uc5b4 \ubd99\uc5c8\ub2e4 \u2014 \uc608\uc804 \uad6c\ud68d \uc790\ub9ac\ucc98\ub7fc dl \uc758 \uc5ec\ub2eb\ub294 \ud0dc\uadf8\uc5d0\uc11c\ub3c4 \ub04a\ub294\ub2e4(dt\u00b7dd \uc0ac\uc774\ub294 \uc774\uc5b4 \ubcf8\ub2e4).
+// V22.9.151 계획·리포트 개편: 일정 칸 안의 옛 구획(<section class="metricGrid"> 지표 칸 — 그 앞 제목 h2 도 없어졌다)이 요약 줄 dl.rs2Sum 으로 바뀌어, 접힌 일정 칸 머리
+// (‘가까운 일정 · 직무수당 … +300,000원 1건’) 뒤에 그 줄 첫 칸의 이름(‘이번 달 납부 일정’)이 이어 붙었다 — 예전 구획 자리처럼 dl 의 여닫는 태그에서도 끊는다(dt·dd 사이는 이어 본다).
 const BLOCK_BREAK = "\u2029";
 const blockText = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, " ")
   .replace(/<\/?(?:section|article|aside|header|footer|nav|main|details|dl)\b[^>]*>|<h[1-6]\b[^>]*>/gi, BLOCK_BREAK)

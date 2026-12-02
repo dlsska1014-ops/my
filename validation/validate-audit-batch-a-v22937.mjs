@@ -362,11 +362,15 @@ await fixture(async (fx) => {
   // V22.9.151 계획·리포트 개편: 예상 수입 합계(옛 ‘예상 수입 · 종류별 합계’ 칸)는 머리 카드의 두 줄 막대(들어온 돈 / 예상 수입)가 말하고 그림의 읽는 이름표에 금액이 있다.
   // 쓰지 않는 옛 값은 ‘들어오는 돈’ 카드의 한 줄이 알린다.
   const metric = (html) => (html.match(/<div class="pl2Lanes" role="img" aria-label="들어온 돈 [\d,]+원, 예상 수입 ([\d,]+원)/) || [])[1];
+  // V22.9.151 적용분(Codex 처음 검토 — 검사): 읽는 이름표만 보면 눈에 보이는 막대 줄의 분모가 어긋나도 통과한다 — ‘들어온 돈’ 줄의 ‘/ 예상 수입’ 도 함께 본다.
+  const visibleLane = (html) => (String(html).match(/<div class="pl2Lane is-in"><div class="pl2LaneTop"><span>들어온 돈<\/span><span><b data-ab-num-unit="원">[\d,]+<\/b> \/ ([^<]+)<\/span>/) || [])[1];
   const both = (await page(fx, "/budgets?month=2026-08&household_id=house-home")).html;
   eq(metric(both), "3,200,000원", "SIM-9 종류별 예상 수입이 있으면 옛 __income 합계 행은 더하지 않는다(예전에는 6,700,000원)");
+  eq(visibleLane(both), "3,200,000원", "SIM-9 눈에 보이는 ‘들어온 돈’ 줄의 분모도 종류별 예상 수입 합계다");
   ok(both.includes("예전 방식의 월 수입 기준 3,500,000원은 종류별 예상 수입이 있는 동안 계산에 쓰지 않아요."), "SIM-9 쓰지 않은 옛 값이 남아 있음을 화면이 알린다");
   const legacyOnly = (await page(fx, "/budgets?month=2026-09&household_id=house-home")).html;
   eq(metric(legacyOnly), "3,500,000원", "SIM-9 종류별 예상 수입이 없을 때만 옛 값을 호환용으로 쓴다");
+  eq(visibleLane(legacyOnly), "3,500,000원", "SIM-9 옛 값만 있는 달에는 눈에 보이는 ‘들어온 돈’ 줄의 분모도 그 옛 값이다");
   ok(!legacyOnly.includes("종류별 예상 수입이 있는 동안 계산에 쓰지 않아요"), "SIM-9 옛 값을 실제로 쓰는 달에는 남아 있다는 경고를 띄우지 않는다");
   const summary = budgetCenterSummary([], [{ category: "__income", amount: 3500000 }, { category: "__income:급여", amount: 3200000 }]);
   ok(summary.incomeBudget === 3200000 && summary.legacyIncomeBudget === 3500000, "SIM-9 요약 함수가 쓰지 않은 옛 값을 따로 돌려준다");

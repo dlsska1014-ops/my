@@ -16,9 +16,13 @@ import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { verifyUserSession } from "../auth/user-session.js";
+import { fetchUserById } from "../data/users-household-create.js";
 import { recurringSpenderEligible } from "../cron/recurring-auto-apply.js";
 import { RECURRING_INCOME_CATEGORIES } from "../my/settings-page.js";
-import { householdChoiceLabelV229118 } from "../my/access-control.js";
+import {
+  getMySelectedHousehold, householdChoiceLabelV229118, householdIdWasRemembered,
+  householdNotFoundResponse, myAccessStatusResponse,
+} from "../my/access-control.js";
 import {
   budgetPlanMessage, fetchRecurringMarkerRows, fetchRecurringStrict,
 } from "../domain/budgets.js";
@@ -847,7 +851,17 @@ async function handleReservePlansPage(request, env, url) {
   const households = scoped.households;
   const requestedHouseholdId = String(url.searchParams.get("household_id") || "").trim();
   const selected = selectRequestedScopedHousehold(households, requestedHouseholdId);
-  if (!selected) return redirectResponse("/my?err=no_household");
+  if (!selected) {
+    // V22.9.151 적용분(예산 화면과 같은 자리 — V22.9.76 D-24): 기억(쿠키)에서 온 id 를 열 수 없으면 예전에는 홈의 err=no_household 로 넘기고 기억을 남겼다(다음 화면에서야
+    // 지워짐). 다른 화면처럼 첫 응답에서 답한다 — 승인 대기·이용 제한이면 접근 안내(403), 지웠거나 나간 가계부면 404(둘 다 래퍼가 기억을 지운다). 이 길은 읽을 수 있는
+    // 가계부만 받으므로 실패 길에서만 내 가계부를 다시 읽는다(보통 화면의 DB 호출은 그대로). 주소에 직접 적은 id 는 예전 그대로(홈의 err=no_household).
+    if (scoped.scope === "user" && requestedHouseholdId && householdIdWasRemembered(request)) {
+      const [user, access] = await Promise.all([fetchUserById(env, scoped.userId), getMySelectedHousehold(env, scoped.userId, requestedHouseholdId)]);
+      if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+      if (access.invalidRequested) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    }
+    return redirectResponse("/my?err=no_household");
+  }
   const householdId = selected?.id || "";
   // V22.9.79 V78 S-2: ‘반영 완료’는 홈·예산 알림과 같은 판정(그 달 표식 또는 그 달 기록)이다. 그 달 반영 표식이 달린 기록만
   // 아래 묶음과 같은 때 읽는다(+1, 직렬 깊이 그대로). 못 읽으면 예전처럼 표식(last_applied_month)만으로 센다.

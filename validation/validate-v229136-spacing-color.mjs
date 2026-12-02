@@ -119,11 +119,13 @@ function topRules(css) {
 // V22.9.151 적용: 값 없는 테마 속성 선택자 html[data-ab-resolved-theme] 도 읽는다 — 머리의 테마 스크립트(theme-home-assets.js apply)가 칠하기 전에 늘 light·dark 를 달아
 //   두 테마 모두에 걸린다(스크립트가 없으면 이 꼴과 짝인 맨 규칙(.abMoneyPlanTabs a)이 같은 선언으로 남고, 셸의 어두운 규칙도 걸리지 않는다).
 const TAB_LABEL_PART = /^(?:(html\[data-ab-resolved-theme="dark"\]|html:not\(\[data-ab-resolved-theme="dark"\]\)|html\[data-ab-resolved-theme\]|html)\s+)?(?:body((?:\.[\w-]+)*)\s+)?(?:(?:nav)?\.abMoneyPlanTabs\s+a(\.on)?|a)$/;
-function tabLabelColourRule(sheets, bodyClasses, { dark, on }) {
+// V22.9.151 적용분(Codex 처음 검토 — 검사): 셈할 속성을 고른다(기본 color). 칸의 면은 props = background·background-color 로 같은 셈을 한다.
+function tabLabelColourRule(sheets, bodyClasses, { dark, on, props = ["color"] }) {
   let best = null;
+  const declRe = new RegExp(`(?:^|;)\\s*(?:${props.join("|")})\\s*:\\s*([^;!]+?)\\s*(!important)?\\s*(?=;|$)`, "g");
   sheets.forEach((css, sheet) => {
     for (const rule of topRules(css)) {
-      const decls = [...rule.body.matchAll(/(?:^|;)\s*color\s*:\s*([^;!]+?)\s*(!important)?\s*(?=;|$)/g)];
+      const decls = [...rule.body.matchAll(declRe)];
       if (!decls.length) continue;
       const decl = decls.find((m) => m[2]) ? decls.filter((m) => m[2]).at(-1) : decls.at(-1);
       for (const part of splitTop(rule.selector)) {
@@ -487,16 +489,23 @@ await checkAsync(() => fixture(async (fx) => {
     for (const [theme, isDark] of [["밝은", false], ["어두운", true]]) {
       const onRule = tabLabelColourRule(sheets, bodyClasses, { dark: isDark, on: true });
       const offRule = tabLabelColourRule(sheets, bodyClasses, { dark: isDark, on: false });
+      // V22.9.151 적용분(Codex 처음 검토 — 검사): 고른 칸의 면도 글자처럼 이기는 background 선언으로 셈한다 — 예전에는 면을 --ab12-text 로 두어, 뒤에 붙은 규칙이 면을
+      //   글자와 같은 색으로 덮어도 통과했다. 안 고른 칸은 자기 면 선언이 이기면 그 색, 없거나 투명이면 띠(글자색 7%·어두운 테마 10%) 위다. 풀 수 없는 면 값이면 떨어진다.
+      const BG = ["background", "background-color"];
+      const faceRule = tabLabelColourRule(sheets, bodyClasses, { dark: isDark, on: true, props: BG });
+      const offFaceRule = tabLabelColourRule(sheets, bodyClasses, { dark: isDark, on: false, props: BG });
       const ruleText = (rule) => (rule ? `${rule.selector}(${rule.spec.join(",")}${rule.important ? " !important" : ""})` : "없음");
       const rows = (isDark ? ["blue", "emerald", "violet", "amber"] : ["blue"]).map((tone) => {
         const tokens = isDark ? toneTokens(tone) : light;
-        const onFace = resolveColour("var(--ab12-text,#191f28)", tokens);
-        const track = mixHex(onFace || "#000000", share(isDark ? TAB_TRACK_DARK : TAB_TRACK), tokens["--ab12-bg"] || "#000000");
+        const textToken = resolveColour("var(--ab12-text,#191f28)", tokens);
+        const band = mixHex(textToken || "#000000", share(isDark ? TAB_TRACK_DARK : TAB_TRACK), tokens["--ab12-bg"] || "#000000");
+        const onFace = resolveColour(faceRule?.value, tokens);
+        const track = !offFaceRule || /^(transparent|none)$/i.test(String(offFaceRule.value || "").trim()) ? band : resolveColour(offFaceRule.value, tokens);
         const onText = resolveColour(onRule?.value, tokens), offText = resolveColour(offRule?.value, tokens);
-        return { tone, onFace, track, onText, offText, face: contrast(onFace || "#000000", track), on: onText ? contrast(onText, onFace) : 0, off: offText ? contrast(offText, track) : 0 };
+        return { tone, onFace, track, onText, offText, face: onFace && track ? contrast(onFace, track) : 0, on: onText && onFace ? contrast(onText, onFace) : 0, off: offText && track ? contrast(offText, track) : 0 };
       });
       const list = (key, fg, bg) => rows.map((row) => `${isDark ? `${row.tone} ` : ""}${row[fg]}/${row[bg]} ${r2(row[key])}`).join(", ");
-      check(() => ok(rows.every((row) => row.onFace && row.face >= 3), `C-3 ${name} 위 탭(${theme} 테마): 고른 칸의 면과 안 고른 칸(띠 위)의 면이 3:1 이상(${list("face", "onFace", "track")})`), `money plan tabs ${isDark ? "dark" : "light"} face ${name}`);
+      check(() => ok(faceRule && rows.every((row) => row.onFace && row.face >= 3), `C-3 ${name} 위 탭(${theme} 테마): 고른 칸의 면(이기는 규칙 ${ruleText(faceRule)})과 안 고른 칸(띠 위)의 면이 3:1 이상(${list("face", "onFace", "track")})`), `money plan tabs ${isDark ? "dark" : "light"} face ${name}`);
       check(() => ok(onRule && rows.every((row) => row.on >= 4.5), `C-3 ${name} 위 탭(${theme} 테마): 고른 칸 글자 4.5:1 이상 — 이기는 규칙 ${ruleText(onRule)}(${list("on", "onText", "onFace")})`), `money plan tabs ${isDark ? "dark" : "light"} selected label ${name}`);
       check(() => ok(offRule && rows.every((row) => row.off >= 4.5), `C-3 ${name} 위 탭(${theme} 테마): 안 고른 칸 글자 4.5:1 이상 — 이기는 규칙 ${ruleText(offRule)}(${list("off", "offText", "track")})`), `money plan tabs ${isDark ? "dark" : "light"} label ${name}`);
     }

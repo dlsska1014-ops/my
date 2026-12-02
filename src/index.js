@@ -5591,7 +5591,7 @@ const PUBLIC_UPDATES_V229143 = Object.freeze([
     "예산 화면 맨 위에 남은 예산과 쓴 비율을 보여 주고, 분류별 한도는 쓴 만큼 막대로 그렸습니다.",
     "예산 고치기는 화면 아래 접힌 편집 칸으로 옮기고, 한 줄에 이름과 금액만 적게 했습니다.",
     "예산과 정기 수입·지출 화면의 위쪽 탭을 셋에서 둘로 줄였습니다.",
-    "납부·입금 일정은 한 줄씩 보이게 하고, 새 일정은 세 칸만 적으면 되게 했습니다.",
+    "납부·입금 일정은 한 줄씩 보이게 하고, 줄을 누르면 그 자리에서 고치게 했습니다.",
     "생활비 리포트와 연간 리포트를 한 장으로 정리해 큰 숫자와 막대 그래프를 먼저 보여 주게 했습니다.",
   ] },
   { date: "2026-12-01", versions: ["V22.9.150"], title: "홈 화면 새 단장", items: [
@@ -19073,7 +19073,17 @@ async function handleReservePlansPage(request, env, url) {
   const households = scoped.households;
   const requestedHouseholdId = String(url.searchParams.get("household_id") || "").trim();
   const selected = selectRequestedScopedHousehold(households, requestedHouseholdId);
-  if (!selected) return redirectResponse("/my?err=no_household");
+  if (!selected) {
+    // V22.9.151 적용분(예산 화면과 같은 자리 — V22.9.76 D-24): 기억(쿠키)에서 온 id 를 열 수 없으면 예전에는 홈의 err=no_household 로 넘기고 기억을 남겼다(다음 화면에서야
+    // 지워짐). 다른 화면처럼 첫 응답에서 답한다 — 승인 대기·이용 제한이면 접근 안내(403), 지웠거나 나간 가계부면 404(둘 다 래퍼가 기억을 지운다). 이 길은 읽을 수 있는
+    // 가계부만 받으므로 실패 길에서만 내 가계부를 다시 읽는다(보통 화면의 DB 호출은 그대로). 주소에 직접 적은 id 는 예전 그대로(홈의 err=no_household).
+    if (scoped.scope === "user" && requestedHouseholdId && householdIdWasRemembered(request)) {
+      const [user, access] = await Promise.all([fetchUserById(env, scoped.userId), getMySelectedHousehold(env, scoped.userId, requestedHouseholdId)]);
+      if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+      if (access.invalidRequested) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    }
+    return redirectResponse("/my?err=no_household");
+  }
   const householdId = selected?.id || "";
   // V22.9.79 V78 S-2: ‘반영 완료’는 홈·예산 알림과 같은 판정(그 달 표식 또는 그 달 기록)이다. 그 달 반영 표식이 달린 기록만
   // 아래 묶음과 같은 때 읽는다(+1, 직렬 깊이 그대로). 못 읽으면 예전처럼 표식(last_applied_month)만으로 센다.
@@ -38879,7 +38889,16 @@ async function handleMySettingsPage(request, env, url) {
     const [user, access] = await Promise.all([fetchUserById(env, userId), getMySelectedHousehold(env, userId, requestedHousehold)]);
     // V22.9.151 적용: 다른 화면은 기억(쿠키)에서 온 낡은 id 에 화면을 그리고, 라우터의 기억 래퍼가 그 HTML 에 id 가 없는 것을 보고 고르기 화면 + 기억 지우기로 바꾼다.
     // 이 주소는 넘기기만 하므로(303) 래퍼가 볼 HTML 이 없다 — 낡은 id 를 그대로 /budgets 로 실어 보내고 기억도 남았다. 기억에서 온 id 도 404 로 답해 래퍼의 404 길(고르기 화면 + 기억 지우기)을 탄다.
-    if (access.invalidRequested && access.households.length) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    // V22.9.151 적용분 Codex 처음 검토 P2: 기억한 가계부의 내 역할이 승인 대기·이용 제한으로 바뀌었거나 남은 가계부가 0개일 때도 넘기기만 해서, 넘어간 예산 화면에서는
+    // 그 id 가 주소에 적힌 값이 돼 래퍼가 기억을 지우지 않았다(같은 즐겨찾기를 다시 열면 같은 403). 첫 요청에서 바로 답한다 — 기억에서 온 낡은 id 는 남은 가계부 수와
+    // 상관없이 404(래퍼가 고르기 화면 + 기억 지우기로 바꾼다), 열 수 없는 가계부는 예산 화면과 같은 접근 안내(403 — 래퍼는 기억에서 온 id 일 때만 기억을 지우고,
+    // 주소에 직접 적은 id 면 남긴다). 주소에 직접 적은 낡은 id 는 예전 그대로다(남은 가계부가 있으면 404, 없으면 예산 화면으로 넘겨 목록 안내).
+    const remembered = householdIdWasRemembered(request);
+    if (access.invalidRequested && (access.households.length || remembered)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    if (access.restricted) {
+      const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
+      return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+    }
   }
   const qs = new URLSearchParams();
   for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }
@@ -45069,6 +45088,8 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .rp2 .rp2Kind input:checked+span,.rp2 .rp2Kind input[value="income"]:checked+span{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff);box-shadow:none}
 .rs2Item.is-alert .rs2Day{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
 .rs2Item.is-alert .rs2Day small{color:inherit}
+.rs2Item.is-alert .rp2State.is-wait{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
+.rp2Sched>summary small.rp2SchedNext.is-alert::before{background:var(--ab12-accent,#1d4ed8);box-shadow:0 0 0 3px var(--ab12-accent-soft,#e8f3ff)}
 .rs2Item .rp2Row{row-gap:2px}
 .rs2Item .rp2Row>.rs2Prep{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums}
 .rs2Empty{margin:12px 0 0}
@@ -51620,7 +51641,10 @@ function moneyPlanTabsCss() {
   return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}`
     + `.abMoneyPlanTabs a,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-text,#191f28)!important;text-decoration:none;white-space:nowrap}`
     + `.abMoneyPlanTabs a.on,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`;
+    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`
+    // V22.9.151 적용분(Codex 처음 검토 ‘확인 필요’): 강제 색 모드(Windows 고대비)에서는 면이 시스템 색으로 같아지고 셸이 모든 링크에 같은 테두리를 줘, 고른 칸이 굵기(600·700)로만
+    // 갈렸다 — 셸 메뉴의 ‘지금 화면’ 표시(.abNavLinks a.active)와 같은 Highlight 외곽선을 고른 칸에 건다. 초점 고리는 셸의 :focus-visible 규칙(명시도 0,2,2)이 이겨 그대로다.
+    + `@media(forced-colors:active){.abMoneyPlanTabs a.on{outline:2px solid Highlight!important;outline-offset:-4px}}`;
 }
 
 
@@ -52208,6 +52232,10 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
       getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || ""),
     ]);
     if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+    // V22.9.151 적용분(Codex 처음 검토의 기억 지적을 확인하다 찾음 — V22.9.76 D-24 의 남은 자리): 기억(쿠키)에서 온 낡은 id(지운·나간 가계부)면 예전에는 목록의
+    // err=no_household 로 넘기고 기억을 남겼다(다음 화면에서야 지워지고, 안내도 ‘낡은 기억’ 이 아니었다). 다른 화면처럼 404 로 답해 래퍼가 고르기 화면 + 기억 지우기로
+    // 바꾸게 한다. 주소에 직접 적은 id 는 예전 그대로(목록의 err=no_household).
+    if (access.invalidRequested && householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
     households = access.households;
     selected = access.selected;
     householdId = selected?.id || "";

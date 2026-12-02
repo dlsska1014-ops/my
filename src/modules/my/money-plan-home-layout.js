@@ -52,7 +52,10 @@ function moneyPlanTabsCss() {
   return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}`
     + `.abMoneyPlanTabs a,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-text,#191f28)!important;text-decoration:none;white-space:nowrap}`
     + `.abMoneyPlanTabs a.on,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`;
+    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`
+    // V22.9.151 적용분(Codex 처음 검토 ‘확인 필요’): 강제 색 모드(Windows 고대비)에서는 면이 시스템 색으로 같아지고 셸이 모든 링크에 같은 테두리를 줘, 고른 칸이 굵기(600·700)로만
+    // 갈렸다 — 셸 메뉴의 ‘지금 화면’ 표시(.abNavLinks a.active)와 같은 Highlight 외곽선을 고른 칸에 건다. 초점 고리는 셸의 :focus-visible 규칙(명시도 0,2,2)이 이겨 그대로다.
+    + `@media(forced-colors:active){.abMoneyPlanTabs a.on{outline:2px solid Highlight!important;outline-offset:-4px}}`;
 }
 
 

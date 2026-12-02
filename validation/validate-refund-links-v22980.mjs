@@ -217,7 +217,7 @@ const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
   "homePrev": "200 71bf6b65319b6ce57e3b403f",
-  "budgets": "200 2f7914225ab0e3ec356060f3",
+  "budgets": "200 ea1c764c75bf88ee05f23e02",
   "budgetAlerts": "200 dceecaa07e2454b88c250bb6",
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
@@ -334,9 +334,30 @@ function guard(fx, row, patch) {
   }
   return "";
 }
-const REFUND_COLS = ["id", "household_id", "user_id", "type", "amount", "category", "transaction_date"];
-const EXPENSE_COLS = ["id", "household_id", "user_id", "type", "amount", "category", "memo", "raw_text", "transaction_date"];
 const pick = (row, cols) => (row ? Object.fromEntries(cols.map((col) => [col, row[col] ?? null])) : null);
+// V22.9.151 적용분(변이 실행에서 찾음 — 적용분 Codex 처음 검토가 새 검사에서 짚은 것과 같은 틈): 예전에는 묶음 조회에 고정 칸(환급·지출 거래의 칸 목록)을 채워 돌려줘,
+//   코드가 묶음의 칸을 줄여도(환급 거래를 !inner(id) 로 — 차감 판정이 읽는 refund.household_id 가 빠진다) 이 검사가 통과했다. 이제 운영 PostgREST 처럼 요청의 select 에 적힌
+//   맨 위 칸과 묶음(별칭:표!관계(칸,…))의 칸만 돌려준다.
+function selectShape(select) {
+  const top = [], embeds = {};
+  let depth = 0, cur = "";
+  const flush = () => {
+    const part = cur.trim();
+    cur = "";
+    if (!part) return;
+    const open = part.indexOf("(");
+    if (open < 0) { top.push(part); return; }
+    const colon = part.indexOf(":");
+    embeds[part.slice(0, colon >= 0 && colon < open ? colon : open)] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+  };
+  for (const ch of String(select || "")) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (ch === "," && depth === 0) flush(); else cur += ch;
+  }
+  flush();
+  return { top, embeds };
+}
 // refund:transactions!accountbook_refund_links_refund_fkey!inner(…)·expense:transactions!…_expense_fkey(…) 와 refund.transaction_date 필터.
 function embedRows(fx, url) {
   const hid = String(url.searchParams.get("household_id") || "").replace(/^eq\./, "");
@@ -350,7 +371,13 @@ function embedRows(fx, url) {
     .filter(({ refund }) => refund && (!gte || refund.transaction_date >= gte) && (!lt || refund.transaction_date < lt))
     .sort((a, b) => String(a.l.created_at).localeCompare(String(b.l.created_at)) || String(a.l.id).localeCompare(String(b.l.id)))
     .slice(0, limit)
-    .map(({ l, refund, expense }) => ({ id: l.id, household_id: l.household_id, expense_id: l.expense_id, refund_id: l.refund_id, amount: l.amount, created_at: l.created_at, refund: pick(refund, REFUND_COLS), expense: pick(expense, EXPENSE_COLS) }));
+    .map(({ l, refund, expense }) => {
+      const shape = selectShape(url.searchParams.get("select"));
+      const row = Object.fromEntries(shape.top.map((col) => [col, l[col] ?? null]));
+      if (shape.embeds.refund) row.refund = pick(refund, shape.embeds.refund);
+      if (shape.embeds.expense) row.expense = pick(expense, shape.embeds.expense);
+      return row;
+    });
 }
 function refundDb(fx, { table = true, embed = "ok", linkReads = "ok" } = {}) {
   const log = { requests: [], embeds: [], bulk: [], updates: [] };

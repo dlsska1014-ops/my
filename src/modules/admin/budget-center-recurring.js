@@ -29,7 +29,8 @@ import {
   findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth, recurringFormProblem,
 } from "../my/settings-page.js";
 import {
-  getMySelectedHousehold, householdChoiceLabelV229118, myAccessStatusResponse,
+  getMySelectedHousehold, householdChoiceLabelV229118, householdIdWasRemembered,
+  householdNotFoundResponse, myAccessStatusResponse,
 } from "../my/access-control.js";
 import { householdPageMessage } from "../my/households-lifecycle.js";
 import {
@@ -79,6 +80,10 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
       getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || ""),
     ]);
     if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+    // V22.9.151 적용분(Codex 처음 검토의 기억 지적을 확인하다 찾음 — V22.9.76 D-24 의 남은 자리): 기억(쿠키)에서 온 낡은 id(지운·나간 가계부)면 예전에는 목록의
+    // err=no_household 로 넘기고 기억을 남겼다(다음 화면에서야 지워지고, 안내도 ‘낡은 기억’ 이 아니었다). 다른 화면처럼 404 로 답해 래퍼가 고르기 화면 + 기억 지우기로
+    // 바꾸게 한다. 주소에 직접 적은 id 는 예전 그대로(목록의 err=no_household).
+    if (access.invalidRequested && householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
     households = access.households;
     selected = access.selected;
     householdId = selected?.id || "";
