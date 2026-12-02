@@ -8,6 +8,8 @@ import {
 import { BUDGET_PREVIEW_JS_PATH, budgetPlanPreviewJsAsset } from "../client/lucian-d-budget.js";
 import { RECURRING_SCREEN_CSS_V229149 } from "./recurring-screen-css.js";
 import { homeV2CssAssetV229150 } from "./home-v2-css-v229150.js";
+import { ledgerKitCssAssetV229151 } from "./ledger-kit-css-v229151.js";
+import { reportCssAssetV229151 } from "./report-css-v229151.js";
 import { AB_CURSOR_ASSET_PATH, AB_CURSOR_ASSET_SOURCE } from "./ab-cursor.js";
 import { NUMBER_FLOW_ASSET_PATH, NUMBER_FLOW_ASSET_SOURCE } from "./number-flow.js";
 import {
@@ -17,8 +19,9 @@ import {
   ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_V22811_CSS,
   ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH,
   ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH,
-  LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH,
-  MOBILE_HOME_SHELL_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH,
+  LEDGER_KIT_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH,
+  MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH,
+  REPORT_CSS_ASSET_PATH,
 } from "./asset-registry.js";
 import { ACCOUNTBOOK_SHELL_CSS } from "./accountbook-shell-css.js";
 import {
@@ -43,15 +46,19 @@ function mobileHomePerformanceAssetResponse(request, url) {
     const css = path === AB_CONTROLS_38_CSS_PATH;
     return new Response(request.method === "HEAD" ? null : css ? AB_CONTROLS_38_CSS : accountbookControls38JsAsset(), { headers: { "content-type": css ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", etag: css ? '"accountbook-controls-v22938-css"' : '"accountbook-controls-v22938-js"' } });
   }
-  if (path === BUDGET_PREVIEW_JS_PATH) return new Response(request.method === "HEAD" ? null : budgetPlanPreviewJsAsset(), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", etag: '"accountbook-budget-preview-v22993-js"' } });
+  if (path === BUDGET_PREVIEW_JS_PATH) return new Response(request.method === "HEAD" ? null : budgetPlanPreviewJsAsset(), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", etag: `"${BUDGET_PREVIEW_JS_PATH.slice("/assets/".length).replace(/\./g, "-")}"` } });
   const historical = AB_HISTORICAL_RUNTIME_ASSETS[path];
   // V22.9.40 A3: 옛 CSS 주소도 옛 바이트를 그대로 낸다. 항목이 contentType 을 적으면 그것을 쓴다(없으면 JS).
   // V22.9.85: 운영 마지막 두 판과 배포 전 판이 부르는 주소만 남긴다(기준은 validate-immutable-asset-addresses-v2299 RETIRED 위 설명).
   if (historical) return new Response(request.method === "HEAD" ? null : historical.body, {headers:{"content-type":historical.contentType || "text/javascript; charset=utf-8", "cache-control":"public, max-age=31536000, immutable", "x-content-type-options":"nosniff", "cross-origin-resource-policy":"same-origin", etag:historical.etag}});
-  const assetPaths = [HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH,AB_CATEGORY_RULES_ASSET_PATH, AB_CURSOR_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_SEARCH_JS_ASSET_PATH, ACCOUNTBOOK_NOTIF_JS_ASSET_PATH, ACCOUNTBOOK_GOALS_JS_ASSET_PATH, ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH, ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, NUMBER_FLOW_ASSET_PATH];
+  const assetPaths = [REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH,AB_CATEGORY_RULES_ASSET_PATH, AB_CURSOR_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_SEARCH_JS_ASSET_PATH, ACCOUNTBOOK_NOTIF_JS_ASSET_PATH, ACCOUNTBOOK_GOALS_JS_ASSET_PATH, ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH, ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, NUMBER_FLOW_ASSET_PATH];
   if (!assetPaths.includes(path)) return null;
-  const isCss = [HOME_V2_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH].includes(path);
-  const content = path === HOME_V2_CSS_ASSET_PATH
+  const isCss = [REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH].includes(path);
+  const content = path === REPORT_CSS_ASSET_PATH
+    ? reportCssAssetV229151()
+    : path === LEDGER_KIT_CSS_ASSET_PATH
+    ? ledgerKitCssAssetV229151()
+    : path === HOME_V2_CSS_ASSET_PATH
     ? homeV2CssAssetV229150()
     : path === HOME_V2_JS_ASSET_PATH
     ? homeV2JsAssetV229150()
@@ -95,7 +102,11 @@ function mobileHomePerformanceAssetResponse(request, url) {
     "cache-control": "public, max-age=31536000, immutable",
     "x-content-type-options": "nosniff",
     "cross-origin-resource-policy": "same-origin",
-    etag: path === HOME_V2_CSS_ASSET_PATH
+    etag: path === REPORT_CSS_ASSET_PATH
+      ? '"report-v229151-css"'
+      : path === LEDGER_KIT_CSS_ASSET_PATH
+      ? '"ledger-v229151-css"'
+      : path === HOME_V2_CSS_ASSET_PATH
       ? '"home-v229150-css"'
       : path === HOME_V2_JS_ASSET_PATH
       ? '"home-v229150-js"'

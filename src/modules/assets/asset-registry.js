@@ -26,6 +26,10 @@ const RECURRING_SCREEN_CSS_ASSET_PATH = "/assets/recurring-v229149.css";
 // V22.9.150: 홈 개편(2판 홈) 화면 CSS(home-v2-css-v229150.js)와 홈 스크립트(client/home-v2-main-v229150.js). 바이트를 바꾸면 주소를 올린다.
 const HOME_V2_CSS_ASSET_PATH = "/assets/home-v229150.css";
 const HOME_V2_JS_ASSET_PATH = "/assets/home-v229150.js";
+// V22.9.151: 계획(예산)·리포트 개편의 화면 CSS(ledger-kit-css-v229151.js). 바이트를 바꾸면 주소를 올린다.
+const LEDGER_KIT_CSS_ASSET_PATH = "/assets/ledger-v229151.css";
+// V22.9.151: 리포트 개편(/reports·/annual)의 화면 CSS(report-css-v229151.js — 공용 조각은 위 ledger 파일 것을 함께 싣는다). 바이트를 바꾸면 주소를 올린다.
+const REPORT_CSS_ASSET_PATH = "/assets/report-v229151.css";
 const AB_UIUX_CSS_ASSET_PATH = "/assets/ab-uiux-v229136.css";
 // V22.9.78(V77 N-12): 홈 스크립트·홈 셸에 실리는 quickInputDate 가 주 없이 쓴 ‘지난·저번 요일’을 오늘을 뺀 앞 요일로 읽게 바뀌어
 // 두 주소를 v22976 → v22978 로 올렸다. 옛 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
@@ -212,7 +216,8 @@ export {
   ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH,
   ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, ACCOUNTBOOK_V5_NOTIF_OVERLAY_HTML,
   ACCOUNTBOOK_V5_SEARCH_OVERLAY_HTML, HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH,
-  LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH,
-  MOBILE_HOME_SHELL_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH,
+  LEDGER_KIT_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH,
+  MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH,
+  REPORT_CSS_ASSET_PATH,
 };
 // @build:exports-end

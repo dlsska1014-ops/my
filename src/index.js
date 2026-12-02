@@ -18367,6 +18367,12 @@ function readReserveDueMonths(values) {
   return [...new Set(months)].sort((a, b) => a - b);
 }
 
+// 주기에 맞는 달의 수가 아니면 true(매월은 보지 않는다 — 처리기가 열두 달을 채운다).
+function reserveDueMonthsMismatchV229151(recurrence = "", dueMonths = []) {
+  const need = recurrence === "annual" ? 1 : recurrence === "semiannual" ? 2 : recurrence === "quarterly" ? 4 : 0;
+  return need > 0 && new Set(safeArray(dueMonths).map((value) => Number(value))).size !== need;
+}
+
 function defaultReserveDueMonths(recurrence = "annual") {
   if (recurrence === "monthly") return Array.from({ length: 12 }, (_, i) => i + 1);
   return recurrence === "semiannual" ? [6, 12] : recurrence === "quarterly" ? [3, 6, 9, 12] : [12];
@@ -18381,6 +18387,9 @@ async function addReservePlan(env, householdId = "", data = {}) {
   const recurrence = readReserveRecurrence(data.recurrence, "annual");
   let dueMonths = readReserveDueMonths(safeArray(data.due_months));
   if (!dueMonths.length) dueMonths = defaultReserveDueMonths(recurrence);
+  // V22.9.151(Codex P2 → 재검토 P1): 저장할 달의 수는 주기와 맞아야 한다(연 1회 1 · 반기 2 · 분기 4). 분기인데 한 달만 저장하면 그 달에만 잡히는데 월 준비액은
+  // 3개월로 나눴다. 정규화한 주기(공백·대소문자)와 기본 달까지 정한 뒤의 실제 달로 본다 — 처리기에서 받은 글 그대로 견주던 검사는 ‘ quarterly ’ 를 놓쳤다.
+  if (reserveDueMonthsMismatchV229151(recurrence, dueMonths)) throw new Error("reserve_due_month_count");
   const dueDay = readReserveDueDay(data.due_day, 1);
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
     const current = await fetchReservePlans(env, hid, { strict: true });
@@ -18431,6 +18440,8 @@ async function updateReservePlan(env, householdId = "", id = "", data = {}) {
     const recurrence = requestedRecurrence || target.recurrence;
     let dueMonths = requestedDueMonths;
     if (!dueMonths.length) dueMonths = recurrence === "monthly" ? Array.from({ length: 12 }, (_, i) => i + 1) : safeArray(target.due_months);
+    // 주기만 바꾸고 달을 비우면 예전 달이 그대로 남는다(연 1회 [8] → 분기) — 그 수가 새 주기와 맞지 않으면 저장하지 않는다(재검토 P1).
+    if (reserveDueMonthsMismatchV229151(recurrence, dueMonths)) throw new Error("reserve_due_month_count");
     // V22.9.37 감사 SIM-3: 다른 항목과 같은 이름으로 바꾸면 거절한다. 예전에는 이름이 겹치는 다른 항목을 "정리"해 지웠다.
     if (current.some((p) => String(p.id) !== String(id) && normalizeText(p.name) === normalizeText(name))) throw new Error("reserve_name_duplicate");
     const nextType = String(data.type || "") === "income" ? "income" : "expense";
@@ -18609,20 +18620,6 @@ async function kakaoReserveAlert(env, householdId) {
   }
 }
 
-function reservePlanTypeRadios(name = "type", value = "expense", idPrefix = "") {
-  const income = String(value) === "income";
-  return `<span class="reserveTypeSeg"><label><input type="radio" name="${escapeHtml(name)}" value="expense"${income ? "" : " checked"}/><span>지출</span></label><label><input type="radio" name="${escapeHtml(name)}" value="income"${income ? " checked" : ""}/><span>수입</span></label></span>`;
-}
-
-function renderReservePlanEditForm(plan = {}) {
-  const p = safeObject(plan);
-  const dues = safeArray(p.due_months);
-  const monthOption = (slot) => Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}"${Number(dues[slot]) === i + 1 ? " selected" : ""}>${i + 1}월</option>`).join("");
-  const rec = String(p.recurrence || "monthly");
-  const recOption = (value, label) => `<option value="${value}"${rec === value ? " selected" : ""}>${label}</option>`;
-  return `<form class="formGrid reserveEditForm" method="post" action="/admin/reserve-plan/update"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id || "")}"/><label>수입·지출${reservePlanTypeRadios("type", p.type)}</label><label>항목명<input name="name" value="${escapeHtml(p.name || "")}"/></label><label>금액<input name="amount" inputmode="numeric" value="${Number(p.amount || 0) || ""}"/></label><label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"${p.is_recurring ? " checked" : ""}/><span>매월 반복</span></label><label>반복주기<select name="recurrence" class="jsRecurrence">${recOption("monthly", "매월")}${recOption("annual", "연 1회")}${recOption("semiannual", "반기")}${recOption("quarterly", "분기")}</select></label><label class="dueMonth due1">납부·입금월 1<select name="due_month_1"><option value="">선택</option>${monthOption(0)}</select></label><label class="dueMonth due2">납부·입금월 2<select name="due_month_2"><option value="">선택</option>${monthOption(1)}</select></label><label class="dueMonth due3">납부·입금월 3<select name="due_month_3"><option value="">선택</option>${monthOption(2)}</select></label><label class="dueMonth due4">납부·입금월 4<select name="due_month_4"><option value="">선택</option>${monthOption(3)}</select></label><label>납부·입금일<input name="due_day" inputmode="numeric" value="${Number(p.due_day || 1)}"/></label><label>분류<input name="category" list="reserveCategoryList" value="${escapeHtml(p.category || "")}"/></label><label>결제수단<input name="payment_method" value="${escapeHtml(p.payment_method || "")}"/></label><label>메모<input name="memo" value="${escapeHtml(p.memo || "")}"/></label><button type="submit">수정 저장</button></form>`;
-}
-
 // 납부·입금 날짜는 ‘8월 1일’ 처럼 쓴다(올해가 아니면 ‘2027년 3월 1일’) — 화면에 ISO 날짜를 쓰지 않는다(디자인 시스템 2판, V22.9.149).
 function reserveDueLabelV229149(iso, thisYear = currentMonthKst().slice(0, 4)) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "").slice(0, 10));
@@ -18630,14 +18627,64 @@ function reserveDueLabelV229149(iso, thisYear = currentMonthKst().slice(0, 4)) {
   return `${m[1] === thisYear ? "" : `${m[1]}년 `}${Number(m[2])}월 ${Number(m[3])}일`;
 }
 
-function renderReserveStatusCards(statuses = [], canManage = true) {
-  if (!statuses.length) return `<div class="empty"><b>아직 등록한 납부·입금 일정이 없어요.</b><span>보험료·세금처럼 큰 지출이나 수당처럼 정해진 날 들어오는 돈부터 하나만 등록해 보세요.</span>${canManage ? `<a class="btn light" href="#reserveAdd">첫 항목 추가</a>` : ""}</div>`;
-  return statuses.map((s) => {
-    const p = s.plan;
-    const isIncome = isIncomeReservePlan(p);
-    const sign = isIncome ? "+" : "-";
-    return `<div class="reserveCard ${s.alert ? "alert" : ""} ${isIncome ? "isIncome" : ""}"><div><b>${escapeHtml(p.name)}</b><span><em class="reserveKind ${isIncome ? "kindIncome" : "kindExpense"}">${isIncome ? "수입" : "지출"}</em>${p.is_recurring ? `<em class="reserveKind kindRepeat">매월 반복</em>` : ""} ${escapeHtml(recurrenceLabel(p.recurrence))} · ${escapeHtml(p.category || "")}</span><span>다음 ${isIncome ? "입금" : "납부"}일 ${escapeHtml(reserveDueLabelV229149(s.due_date))} · ${Number(s.days_left) > 0 ? `${numberWithCommas(s.days_left)}일 남음` : "오늘"}</span></div><div class="reserveAmt"><strong class="${isIncome ? "amtIncome" : "amtExpense"}">${sign}${numberWithCommas(p.amount)}원</strong><small>${isIncome ? "월 환산" : "월 준비"} ${numberWithCommas(s.monthly_reserve)}원</small>${isIncome ? "" : `<small>지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월</small>`}</div>${canManage ? `<div class="reserveActions"><details class="reserveEdit"><summary>수정</summary>${renderReservePlanEditForm(p)}</details><form method="post" action="/admin/reserve-plan/delete" onsubmit="return confirm('이 정기 항목을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger" type="submit">삭제</button></form></div>` : ""}</div>`;
+// V22.9.151 시안: 납부·입금 일정 칸을 ‘매달 자동 기록’ 과 같은 줄 문법으로 그린다(달·날 칸 · 이름 · 금액 · 눌러서 고치기). 저장 경로·칸 이름·서버 검사는
+// 그대로다(/admin/reserve-plan/create|update|delete — type·name·amount·is_recurring·recurrence·due_month_1~4·due_day·category·payment_method·memo).
+// 숫자는 예전 칸과 같은 값이다(이번 달 납부 일정·월 준비 권장액·준비 알림, 줄마다 월 준비·지금부터 준비). 옛 카드(.reserveCard)·옛 폼(.reserveSmartForm —
+// 공용 런타임이 다시 배치하던 것)은 쓰지 않는다. 납부·입금월 칸은 주기에 맞는 수만 보인다(연 1회 1 · 반기 2 · 분기 4 · 매월 0 — 서버가 비면 기본 달을 채운다).
+function reserveScheduleFormV229151({ plan = null, householdId = "", month = "", paymentNames = [] } = {}) {
+  const p = safeObject(plan);
+  const editing = Boolean(plan && p.id);
+  const income = editing && isIncomeReservePlan(p);
+  // 새 일정의 처음 주기는 ‘연 1회’ 다 — 이 칸은 띄엄띄엄 오는 돈의 자리이고(매달 같은 돈은 위 ‘매달 자동 기록’), 서버의 빈 값 기본도 연 1회다.
+  const rec = editing ? String(p.recurrence || "monthly") : "annual";
+  const need = rec === "monthly" ? 0 : rec === "annual" ? 1 : rec === "semiannual" ? 2 : 4;
+  const dues = editing && rec !== "monthly" ? safeArray(p.due_months) : [];
+  const recOption = (value, label) => `<option value="${value}"${rec === value ? " selected" : ""}>${label}</option>`;
+  const monthField = (slot) => `<label class="rp2Field" data-rs2-month${slot < need ? "" : " hidden"}><span class="rp2Label">${slot + 1}번째 달</span><select name="due_month_${slot + 1}"${slot < need ? " required" : " disabled"}><option value="">고르기</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}"${Number(dues[slot]) === i + 1 ? " selected" : ""}>${i + 1}월</option>`).join("")}</select></label>`;
+  const rawAmount = editing ? Math.round(Number(p.amount) || 0) : 0;
+  const payment = editing ? String(p.payment_method || "") : "";
+  // ‘매월 반복’ 표시 값(is_recurring)은 계산에 쓰이지 않는 옛 표시다(V22.9.118 U-4) — 새 일정은 예전처럼 꺼짐, 고칠 때는 저장된 값 그대로 보낸다.
+  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(p.id)}"/>${p.is_recurring ? `<input type="hidden" name="is_recurring" value="1"/>` : ""}` : ""}`;
+  return `<form class="rp2Form rs2Form" method="post" action="/admin/reserve-plan/${editing ? "update" : "create"}" data-rs2-form>${hidden}`
+    + `<fieldset class="rp2Kind"><legend class="rp2Sr">지출·수입</legend><label><input type="radio" name="type" value="expense"${income ? "" : " checked"}/><span>지출</span></label><label><input type="radio" name="type" value="income"${income ? " checked" : ""}/><span>수입</span></label></fieldset>`
+    + `<div class="rp2Fields"><label class="rp2Field rp2FieldName"><span class="rp2Label">이름</span><input name="name" value="${escapeHtml(editing ? p.name || "" : "")}" maxlength="80" autocomplete="off" placeholder="예: 재산세, 자동차보험" required/></label>`
+    + `<label class="rp2Field"><span class="rp2Label">금액</span><span class="rp2Money"><input name="amount" value="${rawAmount > 0 ? rawAmount : ""}" inputmode="numeric" autocomplete="off" placeholder="예: 850000" required/><span class="rp2Unit" aria-hidden="true">원</span></span></label>`
+    + `<label class="rp2Field"><span class="rp2Label">얼마나 자주</span><select name="recurrence" data-rs2-rec>${recOption("annual", "연 1회")}${recOption("semiannual", "반기(연 2회)")}${recOption("quarterly", "분기(연 4회)")}${recOption("monthly", "매월")}</select></label></div>`
+    + `<div class="rp2Fields rs2When">${[0, 1, 2, 3].map(monthField).join("")}<label class="rp2Field"><span class="rp2Label">며칠</span><input name="due_day" value="${editing ? Number(p.due_day || 1) : ""}" inputmode="numeric" autocomplete="off" placeholder="예: 16" required/></label></div>`
+    + `<details class="rp2More"><summary><span>더 정하기</span><small>안 골라도 돼요 · 분류·결제수단·메모</small></summary><div class="rp2MoreBody"><label class="rp2Field"><span class="rp2Label">분류</span><input name="category" list="reserveCategoryList" value="${escapeHtml(editing ? p.category || "" : "")}" autocomplete="off" placeholder="예: 보험, 세금/수수료"/></label><label class="rp2Field"><span class="rp2Label">결제수단</span><input name="payment_method" list="rs2PaymentList" value="${escapeHtml(payment)}" maxlength="80" autocomplete="off" placeholder="고르거나 직접 적어요"/></label><label class="rp2Field"><span class="rp2Label">메모</span><input name="memo" value="${escapeHtml(editing ? p.memo || "" : "")}" maxlength="160" autocomplete="off" placeholder="메모"/></label></div></details>`
+    + `<button type="submit" class="rp2Submit">${editing ? "고친 내용 저장" : "일정 저장"}</button>`
+    + (editing ? "" : `<p class="rp2Fine">알림만 하고 기록은 만들지 않아요. 예: 재산세는 반기 7월·9월, 자동차보험은 연 1회 만기월.</p>`)
+    + `</form>`;
+}
+
+function renderReserveScheduleRowsV229151(statuses = [], { canManage = false, householdId = "", month = "", paymentNames = [] } = {}) {
+  if (!statuses.length) return `<div class="rp2Empty rs2Empty"><p><b>아직 등록한 납부·입금 일정이 없어요</b><span>보험료·세금처럼 큰 지출이나 수당처럼 정해진 날 들어오는 돈부터 하나만 넣어 보세요.</span></p></div>`;
+  const thisYear = currentMonthKst().slice(0, 4);
+  const rows = statuses.map((s, index) => {
+    const p = safeObject(s.plan);
+    const income = isIncomeReservePlan(p);
+    const due = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s.due_date || "").slice(0, 10));
+    const dueLabel = reserveDueLabelV229149(s.due_date);
+    const left = Number(s.days_left) > 0 ? `${numberWithCommas(s.days_left)}일 남음` : "오늘";
+    const name = p.name || "일정";
+    const meta = [income ? "수입" : "지출", recurrenceLabel(p.recurrence), p.category || "", p.is_recurring ? "매월 반복" : "", due && due[1] !== thisYear ? `${due[1]}년` : ""].filter(Boolean).map((part) => escapeHtml(part)).join(" · ");
+    const prep = income ? `월 환산 ${numberWithCommas(s.monthly_reserve)}원` : `월 준비 ${numberWithCommas(s.monthly_reserve)}원 · 지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월`;
+    const inner = `<span class="rp2Day rs2Day${income ? " is-in" : ""}">${due ? `<small>${Number(due[2])}월</small><b>${Number(due[3])}</b>` : "<b>-</b>"}</span>`
+      + `<span class="rp2Main"><b>${escapeHtml(name)}</b><small>${meta}</small></span>`
+      + `<span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(p.amount)}원</strong><em class="rp2State${Number(s.days_left) > 0 ? (s.alert ? " is-wait" : "") : " is-today"}">${left}</em></span>`;
+    const attrs = `class="rp2Item rs2Item${s.alert ? " is-alert" : ""}" id="rs-${escapeHtml(p.id || index)}" style="--i:${Math.min(index, 8)}"`;
+    // 준비 금액 줄은 줄 아래 칸(이름 칸부터 끝까지)에 따로 둔다 — 금액 칸이 넓어 이름 칸 안에 두면 여러 줄로 꺾였다.
+    const prepLine = `<small class="rs2Prep">${prep}</small>`;
+    if (!canManage) return `<li ${attrs}><div class="rp2Row">${inner}${prepLine}</div></li>`;
+    const del = `<form method="post" action="/admin/reserve-plan/delete" class="rp2Del" onsubmit="return confirm('이 일정을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger rp2DelBtn" type="submit">삭제</button></form>`;
+    return `<li ${attrs}><details class="rp2Fold"><summary class="rp2Row" aria-label="${escapeHtml(`다음 ${income ? "입금" : "납부"}일 ${dueLabel} ${name} ${income ? "+" : "-"}${numberWithCommas(p.amount)}원 ${left} · 눌러서 고치기`)}">${inner}<span class="rp2Chev" aria-hidden="true"></span>${prepLine}</summary><div class="rp2Edit">${reserveScheduleFormV229151({ plan: { ...p, household_id: p.household_id || householdId }, householdId: p.household_id || householdId, month, paymentNames })}${del}</div></details></li>`;
   }).join("");
+  return `<ul class="rp2Rows rs2Rows">${rows}</ul>`;
+}
+
+// 주기를 바꾸면 그 주기에 필요한 수만큼 달 칸을 보인다(감춘 칸은 비우고 보내지 않는다). 스크립트가 없으면 처음 주기의 칸만 보이고, 달을 비워 보내면 서버가 기본 달을 채운다.
+function reserveScheduleScriptV229151() {
+  return `<script>(function(){try{[].forEach.call(document.querySelectorAll('[data-rs2-form]'),function(f){var sel=f.querySelector('[data-rs2-rec]');if(!sel)return;var months=[].slice.call(f.querySelectorAll('[data-rs2-month]'));function sync(){var v=sel.value,need=v==='monthly'?0:v==='annual'?1:v==='semiannual'?2:4;months.forEach(function(el,i){var on=i<need,s=el.querySelector('select');el.hidden=!on;if(s){s.disabled=!on;s.required=on;if(!on)s.value='';}});}sel.addEventListener('change',sync);sync();});}catch(_){}})();</script>`;
 }
 
 // V22.9.149 정기 수입·지출 화면 개편(사용자 2026-11-30 “정기 수입·지출 화면부터 개편 … 고정지출이나 정기수입같은 항목들도 너무 기입하기 복잡하고 어려워”):
@@ -18802,9 +18849,8 @@ function renderRecurringRailV229149({ rules = [], lastDay = 31, todayDay = 0, st
 function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = "", unavailable = false, rulesOn = [], rulesOut = [], outTotal = 0, inTotal = 0, appliedOf = () => false, stateOf, lastDay = 31, todayDay = 0, added = null, offCount = 0, laterCount = 0 } = {}) {
   const year = Number(month.slice(0, 4));
   const monthNo = Number(month.slice(5, 7));
-  const hh = `household_id=${encodeURIComponent(householdId)}`;
-  const step = (target, back) => `<a class="rp2Step" href="/reserve-plans?month=${encodeURIComponent(target)}&amp;${hh}" aria-label="${Number(target.slice(0, 4))}년 ${Number(target.slice(5, 7))}월 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${back ? "M14.5 5.5 8 12l6.5 6.5" : "M9.5 5.5 16 12l-6.5 6.5"}"/></svg></a>`;
-  const top = `<div class="rp2HeroTop">${step(addMonthsYm(month, -1), true)}<h2 id="rp2HeroTitle">${year}년 ${monthNo}월<span class="rp2Sr"> 정기 수입·지출 요약</span></h2>${step(addMonthsYm(month, 1), false)}</div>`;
+  // V22.9.151: 달 이동은 화면 머리줄(.pl2Top 의 .k2Month — 예산 화면과 같은 자리)로 옮겼다. 카드에는 읽는 프로그램용 제목만 둔다.
+  const top = `<h2 id="rp2HeroTitle" class="rp2Sr">${year}년 ${monthNo}월 정기 수입·지출 요약</h2>`;
   // 꾸밈(빛 둘·점 격자): 읽는 프로그램에는 없다. 제자리에 있다가 마우스가 있으면 그 자리 둘레만 밝아진다(반응만 하고 혼자 돌지 않는다 — 움직임은 상태·공간을 설명할 때만).
   const deco = `<span class="rp2Orb" aria-hidden="true"></span><span class="rp2Orb is-b" aria-hidden="true"></span><span class="rp2Mesh" aria-hidden="true"></span>`;
   if (unavailable) return `<section class="rp2Hero rp2Lit" aria-labelledby="rp2HeroTitle" data-rp2-hero>${deco}${top}<p class="rp2Insight" role="status">정기 항목 목록을 불러오지 못했어요. 새로고침해 다시 확인해 주세요.</p></section>`;
@@ -19037,10 +19083,11 @@ async function handleReservePlansPage(request, env, url) {
   // V22.8.79-1: 고정지출(accountbook_recurring)은 홈에서 진입점을 잃었다. 여기로 합친다.
   // 라우트(/admin/recurring/*)와 반영 RPC 는 그대로 두고 화면만 옮긴다.
   // V22.9.16: 다섯 조회가 서로 필요 없다. 한 번에 던진다.
-  const [customCategoryRows, paymentAssetRows, plans, recurringRows, householdMemberRows] = await Promise.all([
+  const [customCategoryRows, paymentAssetRows, plansRead, recurringRows, householdMemberRows] = await Promise.all([
     fetchCustomCategories(env, householdId),
     fetchPaymentAssets(env, householdId),
-    fetchReservePlans(env, householdId),
+    // V22.9.151(Codex P1): 일정은 엄격하게 읽는다 — 못 읽은 것을 빈 목록으로 보면 ‘0건’·‘아직 등록한 일정이 없어요’ 라 하고 추가 칸을 열었다(있는 일정을 또 넣게 된다).
+    fetchReservePlans(env, householdId, { strict: true }).catch(() => null),
     // V22.9.79 D-25: 고정 항목 목록을 못 읽으면 null 이다. 예전에는 빈 목록으로 읽어 ‘등록된 항목 없음’이 나와, 이미 있는 항목을
     // 다시 추가하게 했다(같은 항목 규칙이 둘이면 다달이 두 번 기록된다).
     fetchRecurringStrict(env, householdId).catch(() => null),
@@ -19049,6 +19096,8 @@ async function handleReservePlansPage(request, env, url) {
   // V22.9.37 감사 SIM-5: 고정지출의 지출자 후보는 자동 반영이 실제로 반영하는 참여자(소유자·관리자·구성원)만이다.
   // V22.9.149: 판정은 예약 실행과 같은 spenderEligibleAsJob 이다 — 참여자 읽기는 저장된 역할이 비면 화면용으로 ‘구성원’ 이라 적지만 예약 실행은
   // 그 사람의 규칙을 건너뛴다. 보정한 역할로 고르면 그 사람이 후보·기본값이 되고 상태는 ‘예정’ 인데 기록은 생기지 않았다(V149 Codex 재검토).
+  const plansUnread = plansRead === null;
+  const plans = plansRead || [];
   const recurringMembers = householdMemberRows.filter((member) => spenderEligibleAsJob(householdMemberRows, member.user_id));
   const recurringUnavailable = recurringRows === null;
   const recurring = safeArray(recurringRows);
@@ -19072,7 +19121,6 @@ async function handleReservePlansPage(request, env, url) {
   const monthDueOut = monthDue.filter((st) => !isIncomeReservePlan(st.plan));
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("");
   const categoryOptions = mergedOptions(DEFAULT_CATEGORIES, customCategoryRows.map((c) => c.name)).map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-  const paymentOptions = mergedOptions(DEFAULT_PAYMENTS, paymentAssetRows.map((p) => p.name)).map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
   // V22.9.89 U-07(V2, 사용자 결정 D-9 2026-10-29: 정기 수입·지출 = 매월 고정적으로 나가거나 들어오는 돈의 기록): 위 요약은 매달 자동 기록부터
   // 센다 — 홈 정기 카드와 같은 기준(꺼지지 않았고 금액이 있는 규칙, 반영 판정은 위 appliedThisMonth). 납부·입금 일정의 수치(이번 달 납부 일정·
   // 월 준비 권장액·준비 알림)는 그 칸 안으로 옮기고, 칸 순서는 ‘매달 자동 기록’ → ‘다가오는 납부·입금’ → 추가 폼이다. 예전 요약은 납부·입금
@@ -19086,7 +19134,6 @@ async function handleReservePlansPage(request, env, url) {
   const rulesWaiting = rulesOut.filter((r) => !appliedThisMonth(r));
   const waitingLabel = month === currentMonthKst() ? "이번 달 아직 안 나감" : `${Number(month.slice(5, 7))}월에 아직 기록 안 됨`;
   const metricNote = (html, color = "#5f6b7a") => `<small style="display:block;color:${color};margin-top:4px">${html}</small>`;
-  const scheduleSectionHtml = `<section class="card"><h2>다가오는 납부·입금</h2><section class="metricGrid"><div class="metric"><span>이번 달 납부 일정</span><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small style="display:block;color:#059669;margin-top:3px">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small style="display:block;color:#64748b;margin-top:3px">${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0,2).map((st)=>st.plan?.name||"").filter(Boolean).join(", "))}${monthDueOut.length>2 ? " 외" : ""}</small>` : `<small style="display:block;color:#64748b;margin-top:3px">이번 달 나갈 항목 없음</small>`}</div><div class="metric"><span>월 준비 권장액</span><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small style="display:block;color:#059669;margin-top:3px">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</div><div class="metric"><span>준비 알림</span><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small style="display:block;color:#059669;margin-top:3px">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</div></section><div>${renderReserveStatusCards(dashboard.statuses, canManage)}</div></section>`;
   // V22.9.118 U-4: ‘매월 반복’ 체크(is_recurring)는 계산에 쓰이지 않고 카드의 ‘매월 반복’ 표시에만 쓰이며, 값이 없으면 반복주기 ‘매월’에서 파생되는
   // 같은 뜻이다(V22.8.79). 반복주기는 ‘매월’인데 체크는 꺼진 채로 보여 상충해 보였다 — 추가·수정 폼에서 체크 칸만 화면에서 숨긴다(.reserveRepeat).
   // 칸은 폼에 그대로 있어 새 항목은 예전처럼 꺼짐으로, 수정은 기존 값 그대로 저장된다(저장 값 변화 없음).
@@ -19135,24 +19182,31 @@ async function handleReservePlansPage(request, env, url) {
   // (예전에는 이 문장만 빠져 일정 칸이 접힌 채 화면 위에 떴다, V149 Codex 재검토).
   const scheduleFeedback = /^reserve_/.test(feedbackCode) || /정기 항목|항목을 찾지 못했습니다|이름과 금액을 입력해주세요/.test(feedbackCode);
   const feedbackHtml = recurringFeedbackV229149({ code: feedbackCode, isError: Boolean(url.searchParams.get("err")), addedRule, sched: scheduleFeedback });
-  const houseForm = households.length > 1 ? `<form class="rp2HouseForm" method="get" action="/reserve-plans" data-rp2-house><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="rp2Sr" for="rp2House">가계부</label><select id="rp2House" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "";
-  // 머리글은 다른 화면과 같은 공용 V5 머리글이다(html-postprocess 가 .hero 에 abV5PageHeader 를 달고, 설명 문단에 ‘접기’ 를 붙여 그 브라우저에 기억한다).
-  // 설명은 두 기능의 이름(매달 자동 기록·납부·입금 일정)과 차이를 한 번에 밝힌다(V22.9.83 이름 그대로).
-  const headHtml = `<section class="hero rp2Head"><h1>정기 수입·지출</h1><p>월급·월세처럼 매달 같은 날 같은 돈은 한 번 넣어 두면 그날 기록에 자동으로 들어가요(매달 자동 기록). 보험료·세금처럼 띄엄띄엄 오는 돈은 아래 ‘납부·입금 일정’이 미리 알려 줘요.</p>${houseForm}</section>`;
+  const houseForm = households.length > 1 ? `<form class="pl2House" method="get" action="/reserve-plans" data-rp2-house><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="rp2Sr" for="rp2House">가계부</label><select id="rp2House" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "";
+  // V22.9.151: 머리줄은 예산 화면과 같은 짜임이다 — 제목 · 달 이동 · (가계부가 둘 이상이면) 가계부 고르기. 설명 문단은 아래 접힌 안내(.pl2Help)로 옮겼다
+  // (요약 카드의 빈 상태와 새 항목 폼이 이미 같은 말을 한다). 달 이동은 요약 카드 안에 있던 것을 여기로 옮겼다.
+  const monthTitleOf = (target) => `${Number(target.slice(0, 4))}년 ${Number(target.slice(5, 7))}월`;
+  const monthHrefOf = (target) => `/reserve-plans?month=${encodeURIComponent(target)}&amp;household_id=${encodeURIComponent(householdId)}`;
+  const headHtml = `<header class="k2 pl2Top rp2Top"><h1>정기 수입·지출</h1><nav class="k2Month" aria-label="달 이동">${validMonth(addMonthsYm(month, -1)) ? `<a href="${monthHrefOf(addMonthsYm(month, -1))}" aria-label="${monthTitleOf(addMonthsYm(month, -1))} 보기"></a>` : `<a aria-disabled="true" aria-label="앞 달 없음"></a>`}<b>${monthTitleOf(month)}</b>${validMonth(addMonthsYm(month, 1)) ? `<a href="${monthHrefOf(addMonthsYm(month, 1))}" aria-label="${monthTitleOf(addMonthsYm(month, 1))} 보기"></a>` : `<a aria-disabled="true" aria-label="다음 달 없음"></a>`}</nav>${houseForm}</header>`;
   const heroHtml = renderRecurringHeroV229149({ month, householdId, thisMonth, unavailable: recurringUnavailable, rulesOn: railRules, rulesOut: heroOutRules, outTotal: heroOutTotal, inTotal: heroInTotal, appliedOf: appliedThisMonth, stateOf, lastDay, todayDay, added: addedRule && railRules.includes(addedRule) ? addedRule : null, offCount, laterCount });
   const foundHtml = canFind ? renderRecurringFoundV229149({ asked: findAsked, failed: findAsked && (candidateRows === null || recurringUnavailable), candidates, householdId, month, tries: Number(url.searchParams.get("retry")) || 0, capped: Array.isArray(candidateRows) && candidateRows.length >= 6000 }) : "";
   const addHtml = canManage ? `<section class="rp2Card rp2Add rp2Lit" id="add-recurring" aria-labelledby="rp2AddTitle"><h2 id="rp2AddTitle">새 정기 항목</h2><p class="rp2Lead">이름·금액·날짜 세 가지면 됩니다. ${recurringUnavailable ? "목록을 불러오지 못했으니 새로고침해 이미 있는 항목인지 먼저 확인해 주세요." : "그날이 되면 그달 기록에 한 번 들어갑니다."}</p>${renderRecurringItemFormV229149({ householdId, month, spenders: recurringMembers, defaultSpender, paymentNames, todayDay: month === thisMonth ? todayDay : 1 })}<datalist id="rp2IncomeCategoryList">${RECURRING_INCOME_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}</datalist></section>` : "";
   const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk });
   const gridHtml = foundHtml || addHtml ? `<div class="rp2Grid">${foundHtml}${listHtml}${addHtml}</div>` : listHtml;
-  const scheduleAddHtml = canManage ? `<section class="card"><h2>납부·입금 일정 추가</h2><p class="guideLine"><b>입력 기준</b><br/>매월은 납부일만 입력합니다. 연 1회는 납부월 1개, 반기는 납부월 2개, 분기는 납부월 4개를 선택합니다.</p><form class="formGrid reserveSmartForm" method="post" action="/admin/reserve-plan/create"><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><label>수입·지출${reservePlanTypeRadios("type", "expense")}</label><label>항목명<input name="name" placeholder="예: 재산세, 자동차보험"/></label><label>금액<input name="amount" inputmode="numeric" placeholder="예: 850000"/></label><label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"/><span>매월 반복</span></label><label>반복주기<select name="recurrence" class="jsRecurrence"><option value="monthly">매월</option><option value="annual">연 1회</option><option value="semiannual">반기</option><option value="quarterly">분기</option></select></label><label class="dueMonth due1">납부·입금월 1<select name="due_month_1"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label class="dueMonth due2">납부·입금월 2<select name="due_month_2"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label class="dueMonth due3">납부·입금월 3<select name="due_month_3"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label class="dueMonth due4">납부·입금월 4<select name="due_month_4"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label>납부·입금일<input name="due_day" inputmode="numeric" placeholder="예: 16"/></label><label>분류<input name="category" list="reserveCategoryList" placeholder="예: 보험, 세금/수수료, 용돈수입"/></label><datalist id="reserveCategoryList">${categoryOptions}</datalist><label>결제수단<select name="payment_method"><option value="">결제수단 선택 안 함</option>${paymentOptions}</select></label><label>메모<input name="memo" placeholder="메모"/></label><button type="submit">저장</button></form><p class="tip">예: 재산세는 반기 7월/9월, 자동차보험은 연 1회 만기월, 통신비는 매월 납부일만 입력하면 됩니다.</p><script>document.querySelectorAll(".reserveSmartForm,.reserveEditForm").forEach((form)=>{const sel=form.querySelector(".jsRecurrence");const months=[...form.querySelectorAll(".dueMonth")];function sync(){const v=sel?.value||"monthly";const need=v==="monthly"?0:v==="annual"?1:v==="semiannual"?2:4;months.forEach((el,i)=>{const on=i<need;el.hidden=!on;const s=el.querySelector("select");if(s){s.disabled=!on;if(!on)s.value="";}});}sel&&sel.addEventListener("change",sync);sync();});</script></section>` : `<section class="card"><h2>납부·입금 일정 추가</h2><p class="note">납부·입금 일정 추가·삭제는 가계부 소유자·관리자만 할 수 있습니다.</p></section>`;
+  // V22.9.151: 일정 칸의 요약 세 값은 한 줄 띠로(값은 예전과 같다), 목록은 ‘매달 자동 기록’ 과 같은 줄 문법으로, 추가·고치기는 같은 칸 모양의 폼으로.
+  const scheduleSumHtml = `<dl class="rs2Sum"><div><dt>이번 달 납부 일정</dt><dd><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small class="is-in">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small>${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0, 2).map((st) => st.plan?.name || "").filter(Boolean).join(", "))}${monthDueOut.length > 2 ? " 외" : ""}</small>` : `<small>이번 달 나갈 항목 없음</small>`}</dd></div><div><dt>월 준비 권장액</dt><dd><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small class="is-in">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</dd></div><div><dt>준비 알림</dt><dd><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small class="is-in">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</dd></div></dl>`;
+  const scheduleListHtml = renderReserveScheduleRowsV229151(dashboard.statuses, { canManage, householdId, month, paymentNames });
   // 납부·입금 일정은 접어 둔다. 접힌 머리에 가장 가까운 일정 한 줄을 보이고(준비 알림 창 안이면 주황 점), 그 칸의 일을 하고 돌아왔을 때만 펼친다
   // (결과 reserve_*·그 칸 처리기의 오류 문장). 추가 칸은 한 번 더 접는다 — 저장 오류(err=reserve_*)로 돌아오면 펼친다.
   // 가장 가까운 일정은 남은 날이 가장 적은 것이다(statuses 는 남은 날 순). 예전에는 준비 알림 창 안의 것을 먼저 골라 더 먼 날을 ‘가까운 일정’ 이라 했다.
   const scheduleNext = dashboard.statuses[0] || null;
   const scheduleNextHtml = scheduleNext ? `<small class="rp2SchedNext${scheduleNext.alert ? " is-alert" : ""}">가까운 일정 · ${escapeHtml(scheduleNext.plan?.name || "일정")} ${escapeHtml(reserveDueLabelV229149(scheduleNext.due_date))}(${Number(scheduleNext.days_left) > 0 ? `${numberWithCommas(scheduleNext.days_left)}일 남음` : "오늘"}) ${isIncomeReservePlan(scheduleNext.plan) ? "+" : "-"}${numberWithCommas(scheduleNext.plan?.amount || 0)}원</small>` : "";
-  const scheduleAddFold = canManage ? `<details class="rp2SchedAdd"${url.searchParams.get("err") && /^reserve_/.test(feedbackCode) ? " open" : ""}><summary>납부·입금 일정 추가</summary>${scheduleAddHtml}</details>` : scheduleAddHtml;
-  const scheduleHtml = `<details class="rp2Card rp2Sched rp2Lit" id="schedule"${scheduleFeedback ? " open" : ""}><summary><span><b>납부·입금 일정</b><small>연 1회·반기·분기처럼 띄엄띄엄 오는 돈 · 기록은 만들지 않고 날짜가 다가오면 알려만 줘요</small>${scheduleNextHtml}</span><em>${numberWithCommas(plans.length)}건</em></summary><div class="rp2SchedBody">${scheduleFeedback ? feedbackHtml : ""}${scheduleSectionHtml}${scheduleAddFold}</div></details>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>정기 수입·지출</title><style>${moneyPlanTabsCss()}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#b45309));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.filters,.formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.filters select,.filters input,.filters button,.formGrid input,.formGrid select,.formGrid button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.formGrid label{display:grid;gap:6px;font-size:12px;font-weight:1000;color:#475569}.formGrid label input,.formGrid label select{width:100%}.filters button,.formGrid button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metricGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:4px}.reserveCard{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px;margin:8px 0}.reserveCard.alert{background:#fff7ed;border-color:#fdba74}.reserveCard b{display:block;font-size:18px}.reserveCard span:not(.reserveEdit *),.reserveAmt small,.note{display:block;color:#5f6b7a;font-size:13px;line-height:1.45}.reserveAmt{text-align:right}.reserveAmt strong{display:block;font-size:18px}.reserveCard button{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 12px}.tip,.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:16px;padding:12px;line-height:1.55}.guideLine{background:#fffdf3;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:12px;line-height:1.55;margin:10px 0}.suggestBox{margin:8px 0}.suggestBox strong{display:block;font-size:12px;color:#64748b;margin:0 0 4px}.sectionHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.sectionHeadRow h2{margin:0}.fixedSum{color:#5f6b7a;font-size:13px;font-weight:500}.reserveKind{font-style:normal;display:inline-flex;align-items:center;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;margin-right:4px}.kindExpense{background:#fee2e2;color:#991b1b}.kindIncome{background:#dcfce7;color:#166534}.kindRepeat{background:#eef2ff;color:#3730a3}.amtIncome{color:#059669}.amtExpense{color:#b91c1c}.reserveActions{display:grid;gap:8px;align-content:start}.reserveEdit summary{cursor:pointer;list-style:none;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;background:#eef2ff;color:#1e3a8a;font-weight:600;padding:0 12px;font-size:13px}.reserveEdit summary::-webkit-details-marker{display:none}.reserveEdit[open]{grid-column:1/-1;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:12px;margin-top:4px}.reserveEdit .formGrid{margin-top:10px}.reserveTypeSeg{display:flex;gap:6px}.reserveTypeSeg label{flex:1;margin:0;position:relative}.formGrid .reserveTypeSeg input[type=radio],.reserveTypeSeg input[type=radio]{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}.reserveTypeSeg input:focus-visible+span{outline:3px solid #2563eb;outline-offset:2px}.reserveTypeSeg span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:14px;background:#f1f5f9;color:#475467;font-weight:400;cursor:pointer}.reserveTypeSeg input:checked+span{background:#111827;color:#fff}.reserveRepeat{display:none!important}.reserveRepeat input{width:20px!important;height:20px!important;min-height:0!important;flex:none}.fixedAdd{margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:14px;padding:0 14px}.fixedAdd>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;list-style:none}.fixedAdd>summary::-webkit-details-marker{display:none}.fixedAdd>summary::before{content:"+";font-weight:900}.fixedAdd[open]>summary::before{content:"−"}.fixedAdd[open]{padding-bottom:14px}@media(max-width:760px){body{overflow-x:hidden}.wrap{padding:12px 10px 96px}.hero{border-radius:22px;padding:18px}.hero h1{font-size:24px;line-height:1.25}.formGrid,.filters{grid-template-columns:1fr}.formGrid input,.formGrid select,.formGrid button,.filters input,.filters select,.filters button{width:100%;font-size:16px;min-height:46px}.card{border-radius:20px;padding:16px}.metricGrid{grid-template-columns:1fr}.reserveCard{grid-template-columns:1fr}.reserveAmt{text-align:left}.guideLine,.tip{font-size:13px}}</style><link rel="stylesheet" href="${RECURRING_SCREEN_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("reserve-plans", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h)=>h.id===householdId)||{}), households) || (households.find((h)=>h.id===householdId)||{}).name, role: String(selected?.role || "") })}<main class="wrap rp2"><script>(function(){try{var m=document.currentScript&&document.currentScript.parentNode;if(!m||!window.sessionStorage||sessionStorage.getItem('rp2:intro'))return;sessionStorage.setItem('rp2:intro','1');m.classList.add('rp2Intro');}catch(_){}})();</script>${renderMoneyPlanTabs("reserve-plans", { month, householdId, canManage })}${scheduleFeedback ? "" : feedbackHtml}${headHtml}${heroHtml}${gridHtml}${scheduleHtml}<section class="card"><h2>비정기 지출·고정비 참고 계산표</h2><p class="note">납부일까지 남은 적립 회차 계산이나 필수 생활비 기반 비상금·구독 해지 점검은 공개 계산표에서 바로 확인할 수 있습니다.</p><p class="abLinkRow"><a href="/sinking-fund-annual-expenses">비정기 지출 적립 계산표</a> · <a href="/emergency-fund-basics">비상금 목표·적립 계산표</a> · <a href="/subscription-cleanup">구독 해지·갱신 계산표</a></p></section></main>${recurringScreenScriptV229149()}</body></html>`);
+  // 추가 칸은 접어 둔다 — 저장 오류(err=reserve_*)로 돌아왔거나 아직 일정이 하나도 없으면 펼친다. 분류 후보 목록(reserveCategoryList)은 위 ‘새 정기 항목’ 폼도 쓴다.
+  const scheduleAddFold = canManage
+    ? `<details class="rp2SchedAdd" id="reserveAdd"${(url.searchParams.get("err") && /^reserve_/.test(feedbackCode)) || !plans.length ? " open" : ""}><summary>납부·입금 일정 추가</summary><div class="rs2AddBody">${reserveScheduleFormV229151({ householdId, month, paymentNames })}</div></details>`
+    : `<p class="rp2Fine">납부·입금 일정 추가·삭제는 가계부 소유자·관리자만 할 수 있습니다.</p>`;
+  const scheduleHtml = `<details class="rp2Card rp2Sched rp2Lit" id="schedule"${scheduleFeedback ? " open" : ""}><summary><span><b>납부·입금 일정</b><small>연 1회·반기·분기처럼 띄엄띄엄 오는 돈 · 기록은 만들지 않고 날짜가 다가오면 알려만 줘요</small>${scheduleNextHtml}</span><em>${plansUnread ? "확인 불가" : `${numberWithCommas(plans.length)}건`}</em></summary><div class="rp2SchedBody">${scheduleFeedback ? feedbackHtml : ""}${plansUnread ? `<p class="rp2Lead" role="status">납부·입금 일정을 불러오지 못했어요. 이미 등록한 일정이 있을 수 있으니 새로고침해 확인한 뒤 추가해 주세요.</p>` : `${plans.length ? scheduleSumHtml : ""}${scheduleListHtml}${scheduleAddFold}`}${canManage ? `<datalist id="reserveCategoryList">${categoryOptions}</datalist><datalist id="rs2PaymentList">${paymentNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>` : ""}</div>${canManage && !plansUnread ? reserveScheduleScriptV229151() : ""}</details>`;
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>정기 수입·지출</title><style>${moneyPlanTabsCss()}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#b45309));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.filters,.formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.filters select,.filters input,.filters button,.formGrid input,.formGrid select,.formGrid button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.formGrid label{display:grid;gap:6px;font-size:12px;font-weight:1000;color:#475569}.formGrid label input,.formGrid label select{width:100%}.filters button,.formGrid button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metricGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:4px}.reserveCard{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px;margin:8px 0}.reserveCard.alert{background:#fff7ed;border-color:#fdba74}.reserveCard b{display:block;font-size:18px}.reserveCard span:not(.reserveEdit *),.reserveAmt small,.note{display:block;color:#5f6b7a;font-size:13px;line-height:1.45}.reserveAmt{text-align:right}.reserveAmt strong{display:block;font-size:18px}.reserveCard button{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 12px}.tip,.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:16px;padding:12px;line-height:1.55}.guideLine{background:#fffdf3;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:12px;line-height:1.55;margin:10px 0}.suggestBox{margin:8px 0}.suggestBox strong{display:block;font-size:12px;color:#64748b;margin:0 0 4px}.sectionHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.sectionHeadRow h2{margin:0}.fixedSum{color:#5f6b7a;font-size:13px;font-weight:500}.reserveKind{font-style:normal;display:inline-flex;align-items:center;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;margin-right:4px}.kindExpense{background:#fee2e2;color:#991b1b}.kindIncome{background:#dcfce7;color:#166534}.kindRepeat{background:#eef2ff;color:#3730a3}.amtIncome{color:#059669}.amtExpense{color:#b91c1c}.reserveActions{display:grid;gap:8px;align-content:start}.reserveEdit summary{cursor:pointer;list-style:none;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;background:#eef2ff;color:#1e3a8a;font-weight:600;padding:0 12px;font-size:13px}.reserveEdit summary::-webkit-details-marker{display:none}.reserveEdit[open]{grid-column:1/-1;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:12px;margin-top:4px}.reserveEdit .formGrid{margin-top:10px}.reserveTypeSeg{display:flex;gap:6px}.reserveTypeSeg label{flex:1;margin:0;position:relative}.formGrid .reserveTypeSeg input[type=radio],.reserveTypeSeg input[type=radio]{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}.reserveTypeSeg input:focus-visible+span{outline:3px solid #2563eb;outline-offset:2px}.reserveTypeSeg span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:14px;background:#f1f5f9;color:#475467;font-weight:400;cursor:pointer}.reserveTypeSeg input:checked+span{background:#111827;color:#fff}.reserveRepeat{display:none!important}.reserveRepeat input{width:20px!important;height:20px!important;min-height:0!important;flex:none}.fixedAdd{margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:14px;padding:0 14px}.fixedAdd>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;list-style:none}.fixedAdd>summary::-webkit-details-marker{display:none}.fixedAdd>summary::before{content:"+";font-weight:900}.fixedAdd[open]>summary::before{content:"−"}.fixedAdd[open]{padding-bottom:14px}@media(max-width:760px){body{overflow-x:hidden}.wrap{padding:12px 10px 96px}.hero{border-radius:22px;padding:18px}.hero h1{font-size:24px;line-height:1.25}.formGrid,.filters{grid-template-columns:1fr}.formGrid input,.formGrid select,.formGrid button,.filters input,.filters select,.filters button{width:100%;font-size:16px;min-height:46px}.card{border-radius:20px;padding:16px}.metricGrid{grid-template-columns:1fr}.reserveCard{grid-template-columns:1fr}.reserveAmt{text-align:left}.guideLine,.tip{font-size:13px}}</style><link rel="stylesheet" href="${RECURRING_SCREEN_CSS_ASSET_PATH}"/><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("reserve-plans", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h)=>h.id===householdId)||{}), households) || (households.find((h)=>h.id===householdId)||{}).name, role: String(selected?.role || "") })}<main class="wrap rp2"><script>(function(){try{var m=document.currentScript&&document.currentScript.parentNode;if(!m||!window.sessionStorage||sessionStorage.getItem('rp2:intro'))return;sessionStorage.setItem('rp2:intro','1');m.classList.add('rp2Intro');}catch(_){}})();</script>${renderMoneyPlanTabs("reserve-plans", { month, householdId, canManage })}${scheduleFeedback ? "" : feedbackHtml}${headHtml}${heroHtml}${gridHtml}${scheduleHtml}<details class="k2 k2Card pl2Help rp2Help"><summary>정기 수입·지출 안내</summary><p>월급·월세처럼 매달 같은 날 같은 돈은 한 번 넣어 두면 그날 기록에 자동으로 들어가요(매달 자동 기록). 보험료·세금처럼 띄엄띄엄 오는 돈은 ‘납부·입금 일정’이 날짜가 다가오면 알려 줘요(기록은 만들지 않아요).</p><p>납부일까지 나눠 모을 금액이나 비상금·구독 점검은 공개 계산표에서 확인할 수 있어요.</p><p class="rp2HelpLinks"><a href="/sinking-fund-annual-expenses">비정기 지출 적립 계산표</a><a href="/emergency-fund-basics">비상금 목표·적립 계산표</a><a href="/subscription-cleanup">구독 해지·갱신 계산표</a></p></details></main>${recurringScreenScriptV229149()}</body></html>`);
 }
 
 async function handleReservePlanCreate(request, env) {
@@ -19236,22 +19290,25 @@ async function handleReservePlanUpdate(request, env) {
 async function handleReservePlanDelete(request, env) {
   const form = await request.formData();
   const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.151(Codex P2): 보던 달로 돌아간다(예전에는 달을 잃어 이번 달 화면이 열렸다). 달이 없거나 틀리면 예전처럼 달 없이.
+  const deleteMonth = validMonth(String(form.get("month") || ""));
+  const deleteBack = `/reserve-plans?${deleteMonth ? `month=${encodeURIComponent(deleteMonth)}&` : ""}household_id=${encodeURIComponent(householdId)}`;
   const adminOk = await verifyAdminSession(request, env);
   const userId = adminOk ? "" : await verifyUserSession(request, env);
   if (!adminOk) {
     // V22.9.80 T-35·T-34: 생성과 같다.
     const { role, failed } = await readHouseholdRoleOrFailure(env, userId, householdId, { path: "/admin/reserve-plan/delete" });
-    if (failed) return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=household_role_check_failed`);
-    if (!["owner", "admin"].includes(role)) return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=manage_required`);
+    if (failed) return redirectResponse(`${deleteBack}&err=household_role_check_failed`);
+    if (!["owner", "admin"].includes(role)) return redirectResponse(`${deleteBack}&err=manage_required`);
   }
   const id = String(form.get("id") || "").trim();
-  if (!id) return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=${encodeURIComponent("삭제할 정기 항목을 찾지 못했습니다.")}`);
+  if (!id) return redirectResponse(`${deleteBack}&err=${encodeURIComponent("삭제할 정기 항목을 찾지 못했습니다.")}`);
   try {
     await deleteReservePlan(env, householdId, id);
-    return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&msg=reserve_deleted`);
+    return redirectResponse(`${deleteBack}&msg=reserve_deleted`);
   } catch (err) {
     rememberOpsEvent({ kind: "reserve_plan_delete_failed", severity: "warn", path: "/admin/reserve-plan/delete", method: "POST", detail: safeError(err) });
-    return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=${encodeURIComponent("정기 항목 삭제를 완료하지 못했습니다. 기존 항목은 유지됩니다.")}`);
+    return redirectResponse(`${deleteBack}&err=${encodeURIComponent("정기 항목 삭제를 완료하지 못했습니다. 기존 항목은 유지됩니다.")}`);
   }
 }
 
@@ -25791,7 +25848,12 @@ function buildAnnualReportModel(rows, year, nowMonth = currentMonthKst(), today 
   // 오늘 뒤 날짜 기록이 있으면 그 금액을 연간 지출 아래에 적는다.
   const monthsObserved = new Array(12).fill(0);
   const monthsObservedExp = new Array(12).fill(0);
-  let totalExp = 0, totalInc = 0, creditSpend = 0, deductibleSpend = 0, futureExp = 0;
+  // V22.9.151(Codex 리포트 3): futureInc = 오늘 뒤 날짜로 적은 수입(futureExp 의 짝). 합계는 그대로이고, 표지가 그 몫을 ‘이미 들어온 돈’ 으로 말하지 않게 화면에 넘긴다.
+  let totalExp = 0, totalInc = 0, creditSpend = 0, deductibleSpend = 0, futureExp = 0, futureInc = 0;
+  // V22.9.151(Codex 재검토 18·22·24): 건수는 금액과 따로 센다 — 0원 기록도 기록이다. 표지 문장·그래프 대체 글·월별 표가 ‘기록이 있는지’ 를 금액으로 가르면
+  // 0원 기록만 있는 달·유형·오늘 뒤 날짜에서 서로 다른 말을 했다. 유형별(expCount·incCount)·오늘 뒤 날짜(futureExpCount·futureIncCount) 건수를 함께 돌려주고,
+  // 달마다의 건수는 위 monthsCount 다. 합계와 평균의 셈은 그대로다.
+  let expCount = 0, incCount = 0, futureExpCount = 0, futureIncCount = 0;
   const catExp = Object.create(null);
   for (const r of safeArray(rows)) {
     const mi = Number(String(r.transaction_date || "").slice(5, 7)) - 1;
@@ -25801,12 +25863,15 @@ function buildAnnualReportModel(rows, year, nowMonth = currentMonthKst(), today 
     if (mi >= 0 && mi < 12 && observed) monthsObserved[mi] += 1;
     if (r.type === "income") {
       totalInc += amt;
+      incCount += 1;
       if (mi >= 0 && mi < 12) monthsInc[mi] += amt;
+      if (!observed) { futureInc += amt; futureIncCount += 1; }
     } else {
       totalExp += amt;
+      expCount += 1;
       if (mi >= 0 && mi < 12) monthsExp[mi] += amt;
       if (mi >= 0 && mi < 12 && observed) monthsObservedExp[mi] += amt;
-      if (!observed) futureExp += amt;
+      if (!observed) { futureExp += amt; futureExpCount += 1; }
       const c = r.category || "미분류";
       catExp[c] = (catExp[c] || 0) + amt;
       const kind = classifyDeductionPay(r.payment_method);
@@ -25823,7 +25888,8 @@ function buildAnnualReportModel(rows, year, nowMonth = currentMonthKst(), today 
   const avgMonths = monthsObserved.slice(0, elapsedMonths).filter((count) => count > 0).length;
   const avgExp = monthsObservedExp.slice(0, elapsedMonths).reduce((sum, value) => sum + value, 0);
   return {
-    year, monthsExp, monthsInc, totalExp, totalInc, futureExp,
+    year, monthsExp, monthsInc, totalExp, totalInc, futureExp, futureInc,
+    monthsCount, expCount, incCount, futureExpCount, futureIncCount,
     savings: totalInc - totalExp,
     monthAvgExp: avgMonths ? Math.round(avgExp / avgMonths) : 0,
     avgMonths,
@@ -25859,29 +25925,22 @@ async function handleAnnualReportPage(request, env, url) {
   return htmlResponse(renderAnnualReportHtml({ env, households, selected, model, nowYear, nowMonthIdx, limitExceeded, adKey, navMonth }), 200, adsHeaders(env, adKey, {}));
 }
 const ANNUAL_REPORT_ROW_LIMIT = 20000;
+// V22.9.151 리포트 개편(‘한 해 한 장’): 머리(제목 · 해 이동 · 가계부) → 표지(남긴 돈 큰 숫자 → 수입 가운데 얼마를 썼나 → 열두 달 수입·지출 막대 → 밑줄 값) →
+// 분류 TOP6 → (광고 자리) → 연말정산 참고(문구 그대로) → 내보내기. 절은 my/report-sections-v229151.js 가 그리고, 숫자는 모두 buildAnnualReportModel 의 값 그대로다.
+// 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229151.css)이고, 인라인에는 스타일시트가 오기 전의 바탕(머리 카드의 톤
+// 그라데이션 포함)과 인쇄 규칙만 남긴다. 밑줄 값의 그릇은 예전처럼 <section class="grid"> 다(한도 초과 안내 화면에는 없다 — 검사가 이 글자를 본다).
 function renderAnnualReportHtml({ env, households, selected, model, nowYear, nowMonthIdx, limitExceeded = false, adKey = "", navMonth = "" }) {
   const title = escapeHtml(appName(env));
   const hh = `&household_id=${encodeURIComponent(selected.id)}`;
   const opts = safeArray(households).map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, safeArray(households)) || h.name || "가계부")}"${String(h.id) === String(selected.id) ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, safeArray(households)) || h.name || "가계부")}</option>`).join("");
-  const curMonthHighlight = model.year === nowYear ? nowMonthIdx : -1;
-  const barsHtml = model.monthsExp.map((v, i) => {
-    const h = Math.max(2, Math.round((v / model.maxMonth) * 100));
-    return `<div class="annualBarCol"><div class="annualBarTrack"><div class="annualBar${i === curMonthHighlight ? " cur" : ""}" style="height:${h}%" title="${i + 1}월 ${numberWithCommas(v)}원"></div></div><span>${i + 1}</span></div>`;
-  }).join("");
-  const catMax = Math.max(1, ...model.catTop.map((c) => c.amount));
-  const catHtml = model.catTop.length
-    ? model.catTop.map((c) => `<li><div class="catRow"><b>${escapeHtml(c.category)}</b><span>${numberWithCommas(c.amount)}원</span></div><div class="miniBar"><span style="width:${Math.round(c.amount / catMax * 100)}%"></span></div></li>`).join("")
-    : `<li class="muted">이 해에는 지출 기록이 없습니다.</li>`;
   const prevY = model.year - 1;
   const nextY = model.year + 1;
   const nextDisabled = nextY > nowYear;
   // V22.9.93 Q-6: 해를 옮겨도 보던 달을 지킨다(해 화살표·가계부 선택·‘가계부로 이동’이 그 해 1월로 돌아갔다).
   const navMonthPart = (navMonth || "").slice(5, 7) || "01";
-  // V22.9.89 U-08(V2, 사용자 결정 D-8 = A, Astra 6): 연말정산 칸의 ‘예상 N원’(사용액 × 15%·30%)을 지운다. 신용카드 등 소득공제는 총급여의
-  // 25%를 넘게 쓴 부분부터 계산하는데 그 문턱을 빼서 크게 보였고, 그 값은 돌려받는 세금도 아니다. 사용액 두 칸과 참고용 안내는 둔다.
-  const savingsLabel = model.savings >= 0 ? `저축 ${numberWithCommas(model.savings)}원` : `적자 ${numberWithCommas(Math.abs(model.savings))}원`;
-  const style = `*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;letter-spacing:-.025em}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:20px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.yearNav{display:flex;align-items:center;gap:10px;margin-top:12px}.yearNav a,.yearNav span{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border-radius:12px;background:rgba(255,255,255,.16);color:#fff!important;text-decoration:none;font-weight:600}.yearNav a.disabled,.yearNav span.disabled{opacity:.4;pointer-events:none}.yearNav b{font-size:20px;padding:0 6px}.filters{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:8px;margin-top:12px}.filters select{min-width:0;width:100%}.filters select,.filters button{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 12px;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.annualBars{display:flex;align-items:flex-end;gap:6px;height:170px;margin-top:6px}.annualBarCol{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}.annualBarTrack{width:100%;height:140px;display:flex;align-items:flex-end;background:#eef2f7;border-radius:8px;overflow:hidden}.annualBar{width:100%;background:#93b4f6;border-radius:8px 8px 0 0}.annualBar.cur{background:#1d4ed8}.annualBarCol span{font-size:11px;color:#5f6b7a;font-weight:500}.catList{list-style:none;margin:0;padding:0;display:grid;gap:10px}.catRow{display:flex;justify-content:space-between;gap:10px}.catRow b{font-size:14px}.catRow span{color:#5f6b7a;font-variant-numeric:tabular-nums}.miniBar{height:9px;background:#eef2f7;border-radius:999px;overflow:hidden;margin-top:6px}.miniBar span{display:block;height:100%;border-radius:999px;background:#1d4ed8}.deduct{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.deductBox{background:#f8fafc;border:1px solid #e8edf4;border-radius:18px;padding:16px}.deductBox b{display:block;font-size:20px;margin:4px 0}.deductBox small{color:#64748b}.notice{border-radius:16px;padding:14px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;line-height:1.6;margin-top:10px}.actions{display:flex;flex-wrap:wrap;gap:8px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:14px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 14px;border:0;cursor:pointer;font:inherit}.btn.light{background:#eff6ff;color:#1e3a8a!important}.muted{color:#64748b;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.metric b{font-size:20px}.annualBars{height:150px}.annualBarTrack{height:120px}}@media print{.abLayoutNav,.abNavMobileTop,.abNavBottom,.yearNav,.filters,.actions{display:none!important}body{background:#fff!important}.hero{background:#111827!important}}`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 연간 리포트</title><style>${style}</style>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("annual", { month: navMonth || `${model.year}-01`, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, safeArray(households)) || selected.name, role: String(selected.role || "") })}<main class="wrap"><section class="hero"><h1>${model.year} 연간 리포트</h1><p>한 해의 수입·지출 흐름과 연말정산 참고 자료를 정리했어요.</p><div class="yearNav"><a href="/annual?year=${prevY}&month=${prevY}-${navMonthPart}${hh}" aria-label="이전 해">‹</a><b>${model.year}</b>${nextDisabled ? `<span class="disabled" aria-disabled="true">›</span>` : `<a href="/annual?year=${nextY}&month=${nextY}-${navMonthPart}${hh}" aria-label="다음 해">›</a>`}</div><form class="filters" method="get" action="/annual"><input type="hidden" name="year" value="${model.year}"/><input type="hidden" name="month" value="${model.year}-${navMonthPart}"/><select name="household_id">${opts}</select><button type="submit">조회</button></form></section>${limitExceeded ? `<section class="notice" role="alert"><b>연간 리포트를 만들 수 없습니다.</b> ${model.year}년 기록이 ${numberWithCommas(ANNUAL_REPORT_ROW_LIMIT)}건을 넘어, 일부 기록만으로 연간 합계를 내지 않았습니다. 월별 화면과 CSV 백업으로 확인해 주세요.</section>` : `<section class="grid"><div class="metric"><span>연간 수입</span><b>${numberWithCommas(model.totalInc)}원</b></div><div class="metric"><span>연간 지출</span><b>${numberWithCommas(model.totalExp)}원</b>${model.futureExp ? `<small style="display:block;color:#64748b;margin-top:3px">오늘 뒤 날짜 기록 ${numberWithCommas(model.futureExp)}원 포함</small>` : ""}</div><div class="metric"><span>연간 ${model.savings >= 0 ? "저축" : "적자"}</span><b>${numberWithCommas(Math.abs(model.savings))}원</b></div><div class="metric"><span>월 평균 지출${model.avgMonths ? ` · ${model.futureExp ? "오늘까지 " : ""}기록 있는 ${model.avgMonths}개월` : ""}</span><b>${numberWithCommas(model.monthAvgExp)}원</b></div></section><section class="card"><h2>월별 지출</h2><div class="annualBars">${barsHtml}</div></section><section class="card"><h2>연간 카테고리 TOP6</h2><ul class="catList">${catHtml}</ul></section>${adSlotMarkup(env, adKey)}<section class="card"><h2>연말정산 참고</h2><p class="muted">${savingsLabel} · 연간 총수입 ${numberWithCommas(model.totalInc)}원</p><div class="deduct"><div class="deductBox"><small>신용카드 사용액</small><b>${numberWithCommas(model.creditSpend)}원</b><small>공제율 15%</small></div><div class="deductBox"><small>체크·현금·간편결제</small><b>${numberWithCommas(model.deductibleSpend)}원</b><small>공제율 30%</small></div></div><p class="muted">공제는 총급여의 25%를 넘게 쓴 부분부터 계산돼요. 문턱을 넘은 뒤에는 체크카드·현금영수증 공제율이 더 높아요.</p><div class="notice">여기 표시되는 금액과 공제율은 참고용 안내입니다. 실제 소득공제는 국세청 연말정산 간소화 자료와 공제 한도·총급여 기준에 따라 달라집니다.</div></section><section class="card"><h2>내보내기</h2><div class="actions"><button type="button" class="btn" onclick="window.print()">PDF로 저장 / 인쇄</button><a class="btn light" href="/app?month=${encodeURIComponent(`${model.year}-${navMonthPart}`)}${hh}">가계부로 이동</a></div></section>`}</main></body></html>`;
+  const parts = limitExceeded ? null : renderAnnualReportPartsV229151({ model, nowYear, nowMonthIdx, appHref: `/app?month=${encodeURIComponent(`${model.year}-${navMonthPart}`)}${hh}` });
+  const style = `*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:20px;margin:14px 0}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}@media print{.abLayoutNav,.abNavMobileTop,.abNavBottom,.yearNav,.filters,.actions{display:none!important}body{background:#fff!important}.hero{background:#111827!important}}`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 연간 리포트</title><style>${style}</style><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/><link rel="stylesheet" href="${REPORT_CSS_ASSET_PATH}"/>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("annual", { month: navMonth || `${model.year}-01`, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, safeArray(households)) || selected.name, role: String(selected.role || "") })}<main class="wrap k2 rp3 rp3Y"><section class="hero"><div class="rp3YearHead"><h1>${model.year} 연간 리포트</h1><div class="yearNav"><a href="/annual?year=${prevY}&month=${prevY}-${navMonthPart}${hh}" aria-label="이전 해">‹</a><b>${model.year}</b>${nextDisabled ? `<span class="disabled" aria-disabled="true">›</span>` : `<a href="/annual?year=${nextY}&month=${nextY}-${navMonthPart}${hh}" aria-label="다음 해">›</a>`}</div></div><p>한 해의 수입·지출 흐름과 연말정산 참고 자료를 정리했어요.</p><form class="filters" method="get" action="/annual"><input type="hidden" name="year" value="${model.year}"/><input type="hidden" name="month" value="${model.year}-${navMonthPart}"/><select name="household_id">${opts}</select><button type="submit">조회</button></form></section>${limitExceeded ? `<section class="notice" role="alert"><b>연간 리포트를 만들 수 없습니다.</b> ${model.year}년 기록이 ${numberWithCommas(ANNUAL_REPORT_ROW_LIMIT)}건을 넘어, 일부 기록만으로 연간 합계를 내지 않았습니다. 월별 화면과 CSV 백업으로 확인해 주세요.</section>` : `${parts.cover}${parts.top}${adSlotMarkup(env, adKey)}${parts.tax}${parts.exportCard}`}</main><script>(${reportPageMainV229151.toString()})();</script></body></html>`;
 }
 
 // V22.8.31 V5 저축·목표 페이지(§3.7) + 로딩 스켈레톤/토스트·Undo(§3.17) — V5 네이티브 클라이언트 서피스.
@@ -34853,7 +34912,8 @@ function mySettingsLocation(month = currentMonthKst(), householdId = "", extra =
   qs.set("month", validMonth(month) || currentMonthKst());
   if (householdId) qs.set("household_id", householdId);
   for (const [k, v] of Object.entries(extra || {})) if (v !== undefined && v !== null && String(v) !== "") qs.set(k, String(v));
-  return `/my/settings?${qs.toString()}`;
+  // V22.9.151: ‘전체 요약’(/my/settings) 화면은 새 예산 화면이 대신한다 — 저장 뒤 돌아갈 곳도 예산 화면이다(함수 이름은 부르는 곳이 많아 그대로 둔다).
+  return `/budgets?${qs.toString()}`;
 }
 
 async function handleMyGroupsPage(request, env, url) {
@@ -35001,9 +35061,8 @@ async function handleMyBudgetBulkSave(request, env) {
   const monthInput = String(form.get("month") || "").trim();
   const month = validMonth(monthInput) || currentMonthKst();
   const householdId = String(form.get("household_id") || "").trim();
-  const returnTo = String(form.get("budget_return") || "") === "budgets"
-    ? `/budgets?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`
-    : mySettingsLocation(month, householdId);
+  // V22.9.151: 돌아갈 곳은 늘 예산 화면이다(예전에는 폼의 budget_return 칸이 없으면 ‘전체 요약’ 화면이었다 — 그 화면은 예산 화면으로 넘어간다).
+  const returnTo = `/budgets?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`;
   const { selected } = await getMySelectedHousehold(env, userId, householdId);
   if (!selected) return redirectResponse("/my?err=no_household");
   if (!canManageMyHousehold(selected.role)) return redirectResponse(addQueryToUrl(returnTo, { err: "write_not_allowed" }));
@@ -35017,9 +35076,7 @@ async function handleMyBudgetBulkSave(request, env) {
   const fail = async (code) => {
     const url = new URL(addQueryToUrl(returnTo, { err: code }), request.url);
     const draft = { ...input, fingerprint: submittedFingerprint, error: code };
-    const response = url.pathname === "/budgets"
-      ? await handleBudgetCenterPage(request, env, url, draft)
-      : await handleMySettingsPage(request, env, url, draft);
+    const response = await handleBudgetCenterPage(request, env, url, draft);
     const headers = new Headers(response.headers);
     headers.set("location", url.pathname + url.search);
     headers.set("x-budget-error", code);
@@ -35032,17 +35089,26 @@ async function handleMyBudgetBulkSave(request, env) {
   if (submittedFingerprint.length !== 67 || !/^p2-[0-9a-f]{64}$/.test(submittedFingerprint)) return await fail("budget_form_stale");
 
   try {
-    const rows = calculation.rows;
+    let rows = calculation.rows;
     const outcome = await withBudgetPlanLease(env, selected.id, month, async ({ assertFresh }) => {
       let currentFingerprint;
+      let current;
       try {
-        const current = await fetchBudgets(env, selected.id, month, { strict: true });
+        current = await fetchBudgets(env, selected.id, month, { strict: true });
         currentFingerprint = await budgetPlanFingerprint(current);
       } catch (readErr) {
         rememberOpsEvent({ kind: "my_budget_bulk_read_failed", severity: "warn", path: "/my/budget-bulk/save", method: "POST", detail: safeError(readErr) });
         return "read_failed";
       }
       if (currentFingerprint !== submittedFingerprint) return "changed";
+      // V22.9.151: 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 150만원’ 이나 예산 화면의 한 칸으로 정한 값)은 분류별 한도를 하나도 저장하지 않을 때 그대로 둔다.
+      // 예전에는 이 저장이 그 달 계획을 통째로 바꿔, 예상 수입만 고쳐 저장해도 전체 예산이 사라졌다(분류별 한도를 하나라도 저장하면 그 합계가
+      // 전체 예산이 되므로 그때는 예전처럼 지운다). 방금 읽은 계획(지문이 같은 것)에서 가져오고, 저장 뒤 확인(exact)도 이 줄을 넣은 목록으로 한다.
+      const keptTotal = rows.some((row) => !isIncomeBudgetCategory(String(row.category || ""))) ? null
+        : safeArray(current).find((row) => String(row.category || "") === "__total" && Number(row.amount || 0) > 0);
+      // 남기는 줄까지 100행이다 — 넘으면 바꾸기 전에 거절한다(예전에는 100행일 때 말없이 전체 예산을 지웠다 — V151 Codex P1. 미리보기도 같은 규칙).
+      if (keptTotal && rows.length >= 100) return "too_many";
+      if (keptTotal) rows = [...rows, { category: "__total", amount: Number(keptTotal.amount) }];
       assertFresh();
       await supabase(env, "/rest/v1/rpc/accountbook_replace_budget_plan_v227", {
         method: "POST",
@@ -35059,6 +35125,7 @@ async function handleMyBudgetBulkSave(request, env) {
       return "saved";
     });
     if (outcome === "read_failed") return await fail("budget_read_failed");
+    if (outcome === "too_many") return await fail("budget_plan_too_many");
     if (outcome === "changed") return await fail("budget_changed");
     if (outcome === "unknown") return await fail("db_write_unknown");
     return redirectResponse(addQueryToUrl(returnTo, { msg: "budget_saved" }));
@@ -35069,6 +35136,45 @@ async function handleMyBudgetBulkSave(request, env) {
   }
 }
 
+
+// V22.9.151: 예산 화면의 ‘전체 예산 한 줄’ 폼(/my/budget/save 에 plan_fingerprint 를 실어 보낸다)은 일괄 저장과 같은 잠금 안에서 지문을 확인한 뒤
+// **그 한 줄만** 쓴다(금액이 있으면 그 줄을 덮어쓰고, 0 이면 그 줄을 지운다). 예전 단건 저장은 지문을 보지 않아, 다른 창에서 분류별 한도를 저장한 뒤에도
+// 오래 열어 둔 화면의 전체 예산이 저장에 성공했다(계산에 쓰이지 않는 줄이 다시 생김 — V151 Codex P1). 처음 고침은 그 달 계획 전체를 다시 써서
+// 그 사이 들어온 다른 줄(지문 없는 단건 저장)이나 0원 줄을 지울 수 있었다(재검토 P1) — 다른 줄은 건드리지 않는다.
+// 돌려주는 값: saved · changed(그 사이 계획이 바뀜 — 분류별 한도가 생긴 경우 포함) · read_failed · unknown.
+async function saveMyBudgetTotalLockedV229151(env, householdId = "", month = "", amount = 0, submittedFingerprint = "") {
+  if (submittedFingerprint.length !== 67 || !/^p2-[0-9a-f]{64}$/.test(submittedFingerprint)) return "changed";
+  const wanted = Math.max(0, Math.round(Number(amount) || 0));
+  return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
+    let current;
+    try {
+      current = await fetchBudgets(env, householdId, month, { strict: true });
+      if (await budgetPlanFingerprint(current) !== submittedFingerprint) return "changed";
+    } catch (readErr) {
+      rememberOpsEvent({ kind: "my_budget_total_read_failed", severity: "warn", path: "/my/budget/save", method: "POST", detail: safeError(readErr) });
+      return "read_failed";
+    }
+    // 분류별 한도가 있는 달에는 전체 예산 한 줄을 계산에 쓰지 않는다 — 그 폼은 그런 달에 그려지지 않으므로 여기 오면 계획이 바뀐 것이다.
+    if (safeArray(current).some((row) => { const category = String(row.category || ""); return category !== "__total" && category !== "__income" && !isIncomeBudgetCategory(category) && Number(row.amount || 0) > 0; })) return "changed";
+    assertFresh();
+    const where = `household_id=eq.${encodeURIComponent(householdId)}&month=eq.${encodeURIComponent(month)}&category=eq.__total`;
+    if (wanted > 0) {
+      await supabase(env, "/rest/v1/accountbook_budgets?on_conflict=household_id,month,category", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ household_id: householdId, month, category: "__total", amount: wanted }),
+      });
+    } else {
+      await supabase(env, `/rest/v1/accountbook_budgets?${where}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    }
+    // 그 줄이 뜻한 대로 됐는지 다시 읽어 확인한다(읽지 못하거나 다르면 성공으로 말하지 않는다).
+    try {
+      const stored = safeArray(await fetchBudgets(env, householdId, month, { strict: true })).find((row) => String(row.category || "") === "__total");
+      if (wanted > 0 ? Number(stored?.amount) !== wanted : Boolean(stored && Number(stored.amount) > 0)) return "unknown";
+    } catch (_) { return "unknown"; }
+    return "saved";
+  });
+}
 // V22.9.34 감사 S3·S6: 그 달 예산 계획을 통째로 바꾸는 쓰기(웹 일괄 저장, 카카오 "지난달 예산 복사")는
 // 같은 가계부·같은 달 잠금 안에서 지금 계획을 다시 읽고 바꾼다.
 function withBudgetPlanLease(env, householdId, month, task) {
@@ -36196,7 +36302,9 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
     const idx = weekdayIndexOfYmd(d.date);
     if (idx === 0 || idx === 6) { weekendSum += d.amount; weekendDays += 1; } else { weekdaySum += d.amount; weekdayDays += 1; }
   }
-  const weekend = { amount: weekendSum, days: weekendDays, avg: weekendDays ? Math.round(weekendSum / weekendDays) : 0, weekdayAmount: weekdaySum, weekdayDays, weekdayAvg: weekdayDays ? Math.round(weekdaySum / weekdayDays) : 0, share: expense ? Math.round(weekendSum / expense * 100) : 0 };
+  // V22.9.151(Codex 리포트 5): 주말 비중은 같은 기준끼리 나눈다. 주말·평일 금액은 결제일의 기록 그대로인데 분모만 환불 차감 뒤 순지출(expense)이라,
+  // 토요일 6만원에 그 달 환불 5만원이면 ‘주말 비중 600%’ 가 됐다. 분모도 기록 그대로의 주말 + 평일 지출이다(차감이 없으면 예전과 같은 값).
+  const weekend = { amount: weekendSum, days: weekendDays, avg: weekendDays ? Math.round(weekendSum / weekendDays) : 0, weekdayAmount: weekdaySum, weekdayDays, weekdayAvg: weekdayDays ? Math.round(weekdaySum / weekdayDays) : 0, share: weekendSum + weekdaySum ? Math.round(weekendSum / (weekendSum + weekdaySum) * 100) : 0 };
   const buckets = ["배달", "카페·간식", "외식", "장보기", "쇼핑"].map((name) => {
     const c = cur.filter((r) => livingReportBucket(r) === name);
     const p = prev.filter((r) => livingReportBucket(r) === name);
@@ -36258,11 +36366,16 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
   const badges = [];
   if (period.elapsed >= 3 && noSpendDays >= 3) badges.push({ emoji: "🌿", text: `무지출 ${noSpendDays}일` });
   // V22.9.89(Astra 4 와 같은 갈래): 직접 적은 기록이 없는 기간의 0원은 덜 쓴 것이 아니다 — 감소 배지와 증감 문장을 쓰지 않는다.
-  if (comparisonAvailable && ownRecorded && prevExpense > 0 && delta < 0) badges.push({ emoji: "📉", text: `${period.basisLabel.replace(/ 대비$/, "")}보다 ${Math.abs(deltaPct)}% 적게` });
+  // V22.9.151(Codex 리포트 2): 환불 차감을 읽지 못한 기간은 이번·지난 기간이 모두 차감 전 금액이다 — 그 값으로 ‘N% 적게’ 를 붙이지 않는다(공유 글에도 실린다).
+  if (comparisonAvailable && ownRecorded && prevExpense > 0 && delta < 0 && !refundFailed) badges.push({ emoji: "📉", text: `${period.basisLabel.replace(/ 대비$/, "")}보다 ${Math.abs(deltaPct)}% 적게` });
   if (!past && ruleItems.length) badges.push({ emoji: "📌", text: `고정비 ${ruleItems.length}건 등록` });
   for (const c of cardItems) if (c.reached) badges.push({ emoji: "💳", text: `${c.name} 실적 목표 달성` });
   if (period.elapsed >= 5 && spendDays >= Math.ceil(period.elapsed * 0.6)) badges.push({ emoji: "✍️", text: `${spendDays}일 꾸준히 기록` });
-  return { month, period, historyAvailable, recurringAvailable, settingsAvailable, currentAvailable, comparisonAvailable, ownRecorded, expense, prevExpense, delta, deltaPct, income, count: currentRows.length, expenseCount: currentRows.filter((r) => r.type !== "income").length, incomeCount: currentRows.filter((r) => r.type === "income").length, futureExpense, past, pastFixedRows, pastFixedTotal, unregisteredCards, spendDays, dailyAvg, days, topDays, topCategories, weekend, buckets, biggestIncrease, ruleItems, fixedTotal, candidates, subscription, upcoming, cards: cardItems, badges: historyAvailable && period.elapsed > 0 ? badges : [], noSpendDays,
+  // V22.9.151(Codex 리포트 1·7): 화면이 같은 기준을 쓰도록 두 값을 함께 돌려준다(있던 값은 그대로) — prevExpenseCount = 지난 기간 지출 기록 수(환불로 0원이 된
+  // 기간과 기록이 없는 기간을 가른다), categoryTotal = 분류 몫(share)의 분모(전체 분류 합 — 띠의 ‘그 밖’ 을 같은 분모로 그린다).
+  // V22.9.151(Codex 재검토 22): 건수는 금액과 따로 센다. 위 prev 는 금액이 0 보다 큰 지출만이라(expenseRows) 0원 지출 기록이 있는 지난 기간도 0건으로 셌다.
+  const prevExpenseCount = rowsAll.filter((r) => r.type !== "income" && inWindow(r, period.prevStart, period.prevEnd)).length;
+  return { month, period, historyAvailable, recurringAvailable, settingsAvailable, currentAvailable, comparisonAvailable, ownRecorded, expense, prevExpense, prevExpenseCount, categoryTotal: shareBase, delta, deltaPct, income, count: currentRows.length, expenseCount: currentRows.filter((r) => r.type !== "income").length, incomeCount: currentRows.filter((r) => r.type === "income").length, futureExpense, past, pastFixedRows, pastFixedTotal, unregisteredCards, spendDays, dailyAvg, days, topDays, topCategories, weekend, buckets, biggestIncrease, ruleItems, fixedTotal, candidates, subscription, upcoming, cards: cardItems, badges: historyAvailable && period.elapsed > 0 ? badges : [], noSpendDays,
     ...(curRefund.length || prevRefund.length || refundFailed ? { refund: { ...refundCur, prevApplied: prevRefundApplied, failed: !!refundFailed } } : {}) };
 }
 
@@ -36270,10 +36383,19 @@ function livingReportChangeText(report = {}) {
   const basis = String(report.period?.basisLabel || "").replace(/ 대비$/, "");
   if (!report.period?.basisEnd) return "아직 오지 않은 기간이라 지출이 없어요.";
   if (!report.historyAvailable) return "이전 기록을 불러오지 못해 비교할 수 없어요.";
-  if (!(report.prevExpense > 0)) return `${basis} 기록이 없어 비교하지 않아요.`;
+  // V22.9.151(Codex 리포트 2): 환불 차감을 읽지 못하면 이번·지난 기간이 모두 차감 전 금액이라 더·덜이 뒤집힐 수 있다(순지출 1만원이 ‘1만원 더’ 로 나왔다).
+  // 방향을 단정하지 않고 까닭을 적는다. 화면의 표지와 공유 글이 이 문장을 함께 쓴다.
+  // V22.9.151(Codex 재검토 17): 금액의 기준(‘차감 전’)은 이 문장이 아니라 금액 바로 옆에 늘 적는다 — 이력 조회까지 함께 실패하면 위 문장이 먼저 나가
+  // 기준이 빠졌다(표지는 큰 숫자 옆 표식, 공유 글은 livingReportShareText 의 괄호).
+  if (report.refund?.failed) return "환불 차감을 확인하지 못해 지난 기간과 견주지 않아요.";
+  // V22.9.151(Codex 리포트 7): 기록 유무는 건수로 가른다. 지난 기간 지출이 환불로 0원이 된 것은 ‘기록 없음’ 이 아니다 — 금액으로 견주고,
+  // 0원으로 나눌 수 없는 증감률만 뺀다. (prevExpenseCount 가 없는 옛 모양은 예전처럼 금액으로 가른다.)
+  const prevRecorded = report.prevExpenseCount === undefined ? report.prevExpense > 0 : report.prevExpenseCount > 0;
+  if (!prevRecorded) return `${basis} 기록이 없어 비교하지 않아요.`;
   // V22.9.89(Astra 4 와 같은 갈래): 이 기간에 직접 적은 기록(정기 자동 기록 제외)이 없으면 0원을 ‘덜 썼어요’라고 하지 않는다.
   if (report.ownRecorded === false) return "이 기간에 직접 적은 기록이 없어 비교하지 않아요.";
   if (report.delta === 0) return `${basis}와 같아요.`;
+  if (!(report.prevExpense > 0)) return `${basis}보다 ${numberWithCommas(Math.abs(report.delta))}원 ${report.delta > 0 ? "더" : "덜"} 썼어요.`;
   return `${basis}보다 ${numberWithCommas(Math.abs(report.delta))}원 ${report.delta > 0 ? "더" : "덜"} 썼어요 (${report.delta > 0 ? "+" : "−"}${Math.abs(report.deltaPct)}%).`;
 }
 
@@ -36281,7 +36403,10 @@ function livingReportShareText(report = {}, householdName = "가계부") {
   const p = report.period || {};
   if (!report.currentAvailable) return `${householdName} 생활비 리포트\n기간: ${p.title || ""}\n기간 전체 기록을 불러오지 못해 합계와 무지출 일수를 확인할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.`;
   const top = safeArray(report.topCategories).slice(0, 3).map((item, index) => `${index + 1}. ${item.name} ${numberWithCommas(item.amount)}원`).join("\n") || "분류별 지출 없음";
-  const lines = [`📊 ${householdName} ${p.range === "week" ? "주간" : "월간"} 생활비 리포트`, `기간: ${p.title || ""}${p.live ? " (오늘까지)" : ""}`, `지출 ${numberWithCommas(report.expense)}원${report.futureExpense ? ` (오늘 뒤 날짜 ${numberWithCommas(report.futureExpense)}원 제외)` : ""}${report.refund && refundDeductionNote(report.refund, { failed: report.refund.failed }) ? ` (${refundDeductionNote(report.refund, { failed: report.refund.failed })})` : ""} · ${livingReportChangeText(report)}`, `${recordCountText(report.expenseCount, report.incomeCount)} · 지출한 날 ${numberWithCommas(report.spendDays)}일 · 하루 평균 ${numberWithCommas(report.dailyAvg)}원`, "", "지출 상위", top];
+  // V22.9.151(Codex 재검토 17): 환불 차감을 읽지 못한 금액은 금액 바로 옆 괄호에 ‘차감 전 금액’ 이라고 적는다(뒤 문장이 무엇이든 — 이력 조회 실패 문장이 와도 남는다).
+  const refundText = report.refund ? refundDeductionNote(report.refund, { failed: report.refund.failed }) : "";
+  const refundBasis = refundText ? ` (${refundText}${report.refund.failed ? " · 차감 전 금액" : ""})` : "";
+  const lines = [`📊 ${householdName} ${p.range === "week" ? "주간" : "월간"} 생활비 리포트`, `기간: ${p.title || ""}${p.live ? " (오늘까지)" : ""}`, `지출 ${numberWithCommas(report.expense)}원${report.futureExpense ? ` (오늘 뒤 날짜 ${numberWithCommas(report.futureExpense)}원 제외)` : ""}${refundBasis} · ${livingReportChangeText(report)}`, `${recordCountText(report.expenseCount, report.incomeCount)} · 지출한 날 ${numberWithCommas(report.spendDays)}일 · 하루 평균 ${numberWithCommas(report.dailyAvg)}원`, "", "지출 상위", top];
   if (report.past) { if (report.pastFixedTotal > 0) lines.push("", `이 기간에 기록된 정기 지출 ${numberWithCommas(report.pastFixedTotal)}원 (${report.pastFixedRows.length}건)`); }
   else if (report.fixedTotal > 0) lines.push("", `${p.range === "week" ? "월 정기 예정액" : "고정비"} ${numberWithCommas(report.fixedTotal)}원 (정기 항목 ${report.ruleItems.length}건)`);
   if (report.topDays?.length) lines.push(`가장 많이 쓴 날: ${ymdWithWeekday(report.topDays[0].date)} ${numberWithCommas(report.topDays[0].amount)}원`);
@@ -36326,14 +36451,23 @@ async function handleFreeReportsPage(request, env, url) {
     catch { memberCanChangeSettings = false; }
   }
   const live = buildFreeReportSnapshot(ctx.rows, { householdId: hid, householdName: ctx.selected.name || "가계부", kind: "monthly", period: month });
-  const weeklySnapshot = parseJsonSetting(values.get(keys.weekly), null);
-  const monthlySnapshot = parseJsonSetting(values.get(keys.monthly), null);
+  // V22.9.151(Codex 재검토 26): 키가 없으면 아직 만들지 않은 것(대기)이고, 값이 있는데 해석하지 못하면(깨진 JSON·모양이 다른 값) ‘확인 불가’ 다 — 둘을 가른다.
+  const readSnapshot = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return { snapshot: null, broken: false };
+    const parsed = parseJsonSetting(raw, null);
+    const valid = !!parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.period === "string" && parsed.period !== "";
+    return { snapshot: valid ? parsed : null, broken: !valid };
+  };
+  const weeklyRead = readSnapshot(values.get(keys.weekly));
+  const monthlyRead = readSnapshot(values.get(keys.monthly));
+  const weeklySnapshot = weeklyRead.snapshot;
+  const monthlySnapshot = monthlyRead.snapshot;
   const assets = normalizePaymentAssetList(values.get(keys.assets), hid);
   const reservePlans = normalizeReservePlanList(values.get(keys.reserve), hid);
   const report = buildLivingReport({ month, range, week, startedOn: householdStartYmd(ctx.selected), historyRows, recurring: recurringResult.rows, assets, targets, reservePlans, historyAvailable: !historyLimited, recurringAvailable: recurringResult.available, settingsAvailable: !settingsUnavailable, today: formatDate(nowKstDate()), refundDeductions: refundRead.entries || [], refundFailed: !!refundRead.failed, members: ctx.members });
   // V22.9.40 (B): 광고는 그 기간 기록을 읽어 낸 리포트에만 둔다. 기록이 없거나 기간을 읽지 못한 화면은 광고 키를 받지 않는다.
   const adKey = report.currentAvailable && report.count > 0 ? "/reports" : "";
-  return htmlResponse(renderFreeReportsHtml({ env, ...ctx, report, range, week, live, preference, weeklySnapshot, monthlySnapshot, historyLimited, settingsUnavailable, memberCanChangeSettings, adKey, msg: url.searchParams.get("msg") || "", err: url.searchParams.get("err") || "" }), 200, adsHeaders(env, adKey, {}));
+  return htmlResponse(renderFreeReportsHtml({ env, ...ctx, report, range, week, live, preference, weeklySnapshot, monthlySnapshot, historyLimited, settingsUnavailable, snapshotsUnavailable: !settingsResult, weeklySnapshotBroken: weeklyRead.broken, monthlySnapshotBroken: monthlyRead.broken, memberCanChangeSettings, adKey, msg: url.searchParams.get("msg") || "", err: url.searchParams.get("err") || "" }), 200, adsHeaders(env, adKey, {}));
 }
 
 async function handleCardTargetSave(request, env) {
@@ -36385,45 +36519,11 @@ function renderReportTopRows(report = {}) {
   return rows.map((item) => `<tr><td><b>${escapeHtml(item.name || "미분류")}</b></td><td>${numberWithCommas(item.amount)}원</td><td>${numberWithCommas(item.count)}건</td></tr>`).join("");
 }
 
+// V22.9.151: 화면 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229151.css)으로 옮겼다. 여기에는 스타일시트가 오기 전의
+// 바탕(머리 카드의 톤 그라데이션 포함)과 인쇄 규칙만 남긴다 — 인쇄 줄은 글자 그대로다(검사가 선택자 목록의 끝을 본다). `.lrBars b` 한 줄은 두 자리 날짜
+// 축이 세로로 갈라지지 않게 하는 자리다(V22.9.93 Q-19). 화면 폭에 맞춘 분류 표(.tableFit)의 ‘좌우로 밀어서’ 안내를 끄는 한 줄도 예전 글자 그대로 둔다(V22.9.18).
 function livingReportCss() {
-  return `*{box-sizing:border-box}body{margin:0;background:var(--ab12-bg,#f2f4f6);color:var(--ab12-text,#191f28);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;font-feature-settings:"tnum"}.wrap{max-width:1080px;margin:0 auto;padding:18px}.hero,.card{background:var(--ab12-surface,#fff);border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-radius,20px);padding:20px;margin:12px 0;box-shadow:var(--ab12-elev-card,0 10px 28px rgba(15,23,42,.055))}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}.hero p{color:#dbeafe;line-height:1.6;margin:6px 0}.card h2{margin:0 0 4px;font-size:var(--ab12-fs-title,16px);letter-spacing:-.01em}.card .lead{margin:0 0 12px;color:var(--ab12-muted,#5f6b7a);font-size:13px;line-height:1.55}.lrSeg{display:inline-flex;gap:4px;padding:4px;border-radius:var(--ab12-r-lg,16px);background:var(--ab12-surface-raised,#eef1f5);margin:12px 0 0}.lrSeg a{min-height:40px;display:inline-flex;align-items:center;justify-content:center;padding:0 16px;border-radius:var(--ab12-r-md,12px);text-decoration:none;font-weight:700;color:var(--ab12-muted,#5f6b7a)}.lrSeg a[aria-current="true"]{background:var(--ab12-surface,#fff);color:var(--ab12-text,#191f28);box-shadow:var(--ab12-elev-card,0 2px 8px rgba(15,23,42,.08))}.lrWeeks{display:flex;gap:8px;overflow-x:auto;padding:4px 0 6px;margin:0;list-style:none;scrollbar-width:none}.lrWeeks a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--ab12-line,#e5e9f0);background:var(--ab12-surface,#fff);color:var(--ab12-text,#191f28);text-decoration:none;font-weight:800;font-size:13px;white-space:nowrap}body.abV22812Shell .lrWeeks a[aria-current="true"],.lrWeeks a[aria-current="true"]{background:var(--ab12-action,#1d4ed8);border-color:var(--ab12-action,#1d4ed8);color:#fff!important}.lrWeeks a.isFuture{color:var(--ab12-placeholder,#9aa5b5)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-r-lg,16px);padding:14px;background:var(--ab12-surface,#fff)}.metric span{display:block;color:var(--ab12-muted,#5f6b7a);font-size:var(--ab12-fs-cap,12px);font-weight:800}.metric b{display:block;font-size:22px;margin-top:6px;letter-spacing:-.02em}.metric small{display:block;margin-top:4px;color:var(--ab12-muted,#5f6b7a);font-size:12px;font-weight:650}.lrChange{margin:10px 0 0;padding:12px 14px;border-radius:var(--ab12-r-md,12px);background:var(--ab12-accent-soft,#eaf1ff);color:var(--ab12-text,#191f28);font-weight:400;line-height:1.5}.lrBasis{display:block;margin-top:4px;color:var(--ab12-muted,#5f6b7a);font-size:12px;font-weight:400}.lrBadges{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:0;list-style:none}.lrBadges li{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;background:var(--ab12-surface-raised,#eef1f5);font-weight:400;font-size:13px}.tableWrap{overflow:auto;border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-r-lg,16px)}table{width:100%;border-collapse:collapse}.abV2281 .tableWrap.tableFit:before,.tableWrap.tableFit:before{content:none;display:none}th,td{padding:10px;border-bottom:1px solid var(--ab12-line,#e5e9f0);text-align:left;font-size:14px}th{color:var(--ab12-muted,#5f6b7a);font-size:12px}.lrBars{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:end;gap:4px;height:132px;padding:8px 0 0;margin:8px 0 0}.lrBars i{display:block;min-height:3px;max-height:calc(100% - 18px);border-radius:4px 4px 0 0;background:var(--ab12-brand,#3182f6)}.lrBars i.isTop{background:var(--ab12-action,#1d4ed8)}.lrBars i.isFuture{background:var(--ab12-surface-raised,#eef1f5)}.lrBars b{display:block;font-size:11px;color:var(--ab12-muted,#5f6b7a);text-align:center;font-weight:650;margin:4px -6px 0;white-space:nowrap}.lrBars>span{display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-width:0}.lrList{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}.lrList li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-r-md,12px)}.lrList li b{font-size:14px}.lrList li small{display:block;color:var(--ab12-muted,#5f6b7a);font-size:12px;margin-top:2px}.lrList li .amt{font-weight:700;white-space:nowrap}.lrTag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:500;background:var(--ab12-surface-raised,#eef1f5);color:var(--ab12-muted,#5f6b7a);margin-left:6px}.lrTag.isOk{background:var(--ab12-accent-soft,#eaf1ff);color:var(--ab12-accent,#1d4ed8)}.lrTag.isWarn{background:var(--ab12-warn-bg,#fff4e5);color:var(--ab12-warn-text,#8a4b00)}.lrTwo{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.lrBox{border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-r-lg,16px);padding:14px}.lrBox h3{margin:0 0 8px;font-size:14px}.lrBox p{margin:4px 0;font-size:13px;line-height:1.5}.lrDelta{font-weight:800}.lrDelta.isUp{color:var(--ab12-warn-text,#8a4b00)}.lrDelta.isDown{color:var(--ab12-accent,#1d4ed8)}.lrCard{border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-r-lg,16px);padding:14px;display:grid;gap:8px}.lrCard h3{margin:0;font-size:15px;display:flex;align-items:center;justify-content:space-between;gap:8px}.lrTrack{height:10px;border-radius:999px;background:var(--ab12-surface-raised,#eef1f5);overflow:hidden}.lrTrack i{display:block;height:100%;background:var(--ab12-brand,#3182f6);border-radius:inherit}.lrTrack i.isOver{background:var(--ab12-action,#1d4ed8)}.lrCard form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}.lrCard input{min-height:44px;border:1px solid var(--ab12-line,#d9e0ea);border-radius:var(--ab12-r-md,12px);padding:0 12px;font:inherit;background:var(--ab12-input-bg,#fff);color:var(--ab12-text,#191f28);min-width:0;width:100%}.settings{display:grid;gap:10px}.settings label{border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-r-lg,16px);padding:12px;min-height:44px;display:flex;align-items:center;gap:8px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:var(--ab12-r-md,12px);background:var(--ab12-action,#1d4ed8);color:#fff!important;text-decoration:none;font-weight:900;padding:0 14px;margin:4px;cursor:pointer;font:inherit;font-weight:900}.light{background:var(--ab12-accent-soft,#eaf1ff)!important;color:var(--ab12-accent,#1d4ed8)!important}.share{width:100%;min-height:220px;border:1px solid var(--ab12-line,#cbd5e1);border-radius:var(--ab12-r-lg,16px);padding:13px;font:inherit;line-height:1.6;background:var(--ab12-input-bg,#fff);color:var(--ab12-text,#191f28)}.ok,.error,.note{border-radius:var(--ab12-r-lg,16px);padding:12px;line-height:1.6;font-size:13px}.ok{background:var(--ab12-accent-soft,#ecfdf5);color:var(--ab12-accent,#065f46);border:1px solid var(--ab12-line,#a7f3d0)}.error{background:var(--ab12-warn-bg,#fef2f2);color:var(--ab12-warn-text,#991b1b);border:1px solid var(--ab12-warn-line,#fecaca)}.note{background:var(--ab12-accent-soft,#eff6ff);color:var(--ab12-text,#1e3a8a)!important;border:1px solid var(--ab12-line,#bfdbfe)}.empty{padding:14px;border:1px dashed var(--ab12-line,#d9e0ea);border-radius:var(--ab12-r-lg,16px);color:var(--ab12-muted,#5f6b7a);font-size:13px;line-height:1.55}.empty a{color:var(--ab12-accent,#1d4ed8);font-weight:800}@media(max-width:760px){.wrap{padding:12px}.hero,.card{padding:16px}.btn,button{width:100%;margin:4px 0}.lrCard form{grid-template-columns:1fr}.lrBars{height:104px}}@media print{.abLayoutNav,.abNavMobileTop,.abNavMobileDrawer,.abNavBottom,.noPrint,.reportMonthNav{display:none!important}body{padding:0!important;background:#fff}.wrap{max-width:none}.hero{background:#fff!important;color:#111827!important}.hero p{color:#475569!important}}`;
-}
-
-function renderLivingReportSections({ report, selected, month, range, week, canWrite, msg = "", err = "" }) {
-  const p = report.period;
-  const hid = selected.id;
-  const hrefMonth = livingReportHref({ month, householdId: hid, range: "month" });
-  const hrefWeek = livingReportHref({ month, householdId: hid, range: "week", week: range === "week" ? p.start : "" });
-  const weeks = livingReportWeeks(month, formatDate(nowKstDate()));
-  const won = (n) => `${numberWithCommas(Math.round(Number(n) || 0))}원`;
-  // V22.9.80 V76 M-7: 지출 칸에 환불 차감 반영(또는 확인 불가)을 적는다. 차감이 없으면 빈 문자열이다.
-  const refundNote = refundDeductionNote(report.refund, { failed: !!report.refund?.failed });
-  const deltaText = (delta, prev) => !report.comparisonAvailable ? "비교 확인 불가" : !(prev > 0) && delta === 0 ? "비교 기록 없음" : delta === 0 ? "같음" : `${delta > 0 ? "+" : "−"}${numberWithCommas(Math.abs(delta))}원`;
-  const deltaClass = (delta) => delta > 0 ? "lrDelta isUp" : delta < 0 ? "lrDelta isDown" : "lrDelta";
-  // V22.9.76: 지난 기간 지출 기록이 없으면 요약은 "비교하지 않아요"라고 하면서 아래 항목은 0원과 견준 "+N원",
-  // "…보다 N원 늘었어요"를 적었다. 요약과 같이 항목별 증감과 '가장 늘어난 항목' 문장도 숨긴다.
-  // V22.9.89: 이 기간에 직접 적은 기록이 없을 때도 같다(요약은 "직접 적은 기록이 없어 비교하지 않아요").
-  const noPrevious = report.comparisonAvailable && (!(report.prevExpense > 0) || report.ownRecorded === false);
-  const topDaysText = report.topDays.length ? report.topDays.map((d) => `${ymdWithWeekday(d.date)} ${won(d.amount)}`).join(" · ") : "아직 지출한 날이 없어요";
-  const maxDay = Math.max(1, ...report.days.map((d) => d.amount));
-  const topSet = new Set(report.topDays.map((d) => d.date));
-  const bars = report.days.map((d) => `<span><i class="${topSet.has(d.date) ? "isTop" : d.future ? "isFuture" : ""}" style="height:${Math.max(3, Math.round(d.amount / maxDay * 100))}%" title="${escapeHtml(ymdWithWeekday(d.date))} ${escapeHtml(won(d.amount))}"></i><b>${p.range === "week" ? escapeHtml(LIVING_REPORT_WEEKDAYS[weekdayIndexOfYmd(d.date)] || "") : Number(d.date.slice(8, 10)) % 5 === 1 || d.date.slice(8, 10) === "01" ? Number(d.date.slice(8, 10)) : ""}</b></span>`).join("");
-  const segment = `<div class="lrSeg noPrint" role="group" aria-label="리포트 기간 단위"><a href="${escapeHtml(hrefMonth)}"${range === "month" ? ' aria-current="true"' : ""}>월간</a><a href="${escapeHtml(hrefWeek)}"${range === "week" ? ' aria-current="true"' : ""}>주간</a></div>`;
-  const weekChips = range === "week" ? `<ul class="lrWeeks noPrint" aria-label="주 선택">${weeks.map((w) => `<li><a href="${escapeHtml(livingReportHref({ month, householdId: hid, range: "week", week: w.start }))}"${w.start === p.start ? ' aria-current="true"' : ""} class="${w.future ? "isFuture" : ""}">${escapeHtml(shortYmdKo(w.start))}~${escapeHtml(shortYmdKo(w.end))}${w.current ? " · 이번 주" : ""}</a></li>`).join("")}</ul>` : "";
-  // V22.9.76 감사 C-3: 주소의 msg·err 는 표에 직접 적은 코드만 찾는다(?msg=constructor 가 함수 본문을 보였다).
-  const flash = ownMessage({ card_target_saved: ["ok", "카드 실적 목표를 저장했어요."], card_target_cleared: ["ok", "카드 실적 목표를 지웠어요."], preference_saved: ["ok", "자동 리포트 설정을 저장했습니다."] }, msg);
-  const flashErr = ownMessage({ card_target_invalid: "실적 목표는 1,000원 이상의 금액으로 적어 주세요. 비우면 목표를 지웁니다.", card_target_write_not_allowed: "조회 전용 참여자는 실적 목표를 바꿀 수 없어요.", member_record_only: "구성원 권한이 ‘기록만’이라 실적 목표를 바꿀 수 없어요.", member_policy_unavailable: "구성원 권한을 확인하지 못해 실적 목표를 바꾸지 않았어요.", card_target_busy: "다른 설정 변경을 처리 중이에요. 잠시 뒤 다시 시도해 주세요.", card_target_asset_missing: "그 카드를 찾지 못했어요. 자산·결제수단에서 카드가 남아 있는지 확인해 주세요.", card_target_save_failed: "실적 목표를 저장하지 못했어요. 연결 상태를 확인한 뒤 다시 시도해 주세요." }, err) || (err ? "설정을 저장하지 못했습니다. 가계부 관리 권한과 연결 상태를 확인해 주세요." : "");
-  const summary = !report.currentAvailable ? `<section class="card" id="summary"><h2>기간 요약</h2><p>선택한 주의 일부 날짜를 불러오지 못해 합계·기록 수·무지출 일수를 확인할 수 없어요.</p></section>` : `<section class="card" id="summary"><h2>기간 요약</h2><p class="lead">${escapeHtml(p.title)}${p.live ? " · 오늘까지" : ""} · ${escapeHtml(selected.name || "가계부")}</p><div class="grid abV5KpiGrid"><div class="metric"><span>지출</span><b>${won(report.expense)}</b><small>${p.elapsed ? `${p.live ? "오늘까지 " : ""}${p.elapsed}일 동안` : "기록 없음"}${report.futureExpense ? ` · 오늘 뒤 날짜 ${won(report.futureExpense)} 제외` : ""}${refundNote ? ` · ${escapeHtml(refundNote)}` : ""}</small></div><div class="metric"><span>수입</span><b>${won(report.income)}</b><small>${p.live ? "오늘까지" : p.elapsed ? "기간 전체" : "아직 오지 않은 기간"}</small></div><div class="metric"><span>하루 평균</span><b>${won(report.dailyAvg)}</b><small>${p.elapsed ? `${p.elapsed}일 평균 · ` : ""}지출한 날 ${numberWithCommas(report.spendDays)}일</small></div><div class="metric"><span>기록</span><b>${numberWithCommas(report.count)}건</b><small>지출 ${numberWithCommas(report.expenseCount)} · 수입 ${numberWithCommas(report.incomeCount)}${!p.elapsed ? "" : report.noSpendDays == null ? " · 직접 적은 기록 없음" : ` · 무지출 ${numberWithCommas(report.noSpendDays)}일`}</small></div></div><p class="lrChange">${escapeHtml(livingReportChangeText(report))}<span class="lrBasis">기준: ${escapeHtml(p.basisLabel)} · ${escapeHtml(p.basisNote)} 비교 기준은 한 가지만 씁니다.</span></p>${report.badges.length ? `<ul class="lrBadges" aria-label="달성 배지">${report.badges.map((b) => `<li><span aria-hidden="true">${escapeHtml(b.emoji)}</span>${escapeHtml(b.text)}</li>`).join("")}</ul>` : ""}</section>`;
-  // V22.9.89 Astra 5: 끝난 기간은 그 기간에 자동 기록된 정기 지출을 보이고, 지금 등록한 정기 항목은 오늘 기준 한 줄로 따로 적는다(반영 꼬리표 없음).
-  const fixedMainBox = report.past ? `<div class="lrBox"><h3>이 기간에 기록된 정기 지출 ${won(report.pastFixedTotal)}</h3>${report.pastFixedRows.length ? `<ul class="lrList">${report.pastFixedRows.map((r) => `<li><div><b>${escapeHtml(r.memo)}</b><small>${escapeHtml(ymdWithWeekday(r.date))}</small></div><div class="amt">${won(r.amount)}</div></li>`).join("")}</ul>` : `<p class="empty">이 기간에는 정기 항목으로 자동 기록된 지출이 없어요.</p>`}<p class="empty">${report.recurringAvailable ? `지금 등록한 정기 지출은 ${numberWithCommas(report.ruleItems.length)}건, 매달 ${won(report.fixedTotal)}이에요(오늘 기준).` : "지금 등록한 정기 항목은 불러오지 못했어요."} <a href="/reserve-plans?month=${encodeURIComponent(currentMonthKst())}&household_id=${encodeURIComponent(hid)}#fixed">정기 수입·지출</a></p></div>` : `<div class="lrBox"><h3>${range === "week" ? "월 정기 예정액" : "매달 나가는 정기 항목"} ${report.recurringAvailable ? won(report.fixedTotal) : "확인 불가"}</h3>${!report.recurringAvailable ? `<p class="empty">정기 항목을 불러오지 못했습니다. 새로고침하면 다시 시도합니다.</p>` : report.ruleItems.length ? `<ul class="lrList">${report.ruleItems.map((r) => `<li><div><b>${escapeHtml(r.memo)}</b><small>매월 ${r.day}일${r.category ? ` · ${escapeHtml(r.category)}` : ""}</small></div><div class="amt">${won(r.amount)}<span class="lrTag ${r.applied ? "isOk" : r.spenderCheck && report.historyAvailable ? "isWarn" : ""}">${!report.historyAvailable ? "반영 확인 불가" : r.applied ? month === currentMonthKst() ? "이번 달 반영" : "선택한 달 반영" : r.spenderCheck ? "지출자 확인 필요" : "반영 전"}</span></div></li>`).join("")}</ul>` : `<p class="empty">등록한 정기 지출이 없어요. <a href="/reserve-plans?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(hid)}#fixed">정기 수입·지출</a>에서 월세·통신비 같은 고정비를 등록하면 여기에 모입니다.</p>`}</div>`;
-  const fixed = `<section class="card" id="fixed"><h2>고정비와 구독</h2><p class="lead">정기 항목으로 등록한 지출과, 기록에서 반복이 보이는 지출입니다. 등록하지 않은 반복 지출은 "후보"로만 보여 줍니다.</p><div class="lrTwo">${fixedMainBox}<div class="lrBox"><h3>구독·반복 지출</h3>${report.currentAvailable ? `<p>구독으로 보이는 지출 <b>${won(report.subscription.amount)}</b> (${numberWithCommas(report.subscription.count)}건)</p>` : `<p>기간 구독 지출 확인 불가</p>`}${!report.historyAvailable || !report.recurringAvailable ? `<p class="empty">조회하지 못한 기록이나 정기 항목이 있어 반복 지출 후보를 확인할 수 없어요.</p>` : report.candidates.length ? `<p>최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="lrList">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${c.dayOfMonth}일 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="empty">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="/reserve-plans?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(hid)}#fixed">정기 항목으로 등록</a>하세요.</p>` : `<p class="empty">반복 지출 후보가 아직 없어요. 석 달 넘게 기록이 쌓이면 찾아 드립니다.</p>`}${report.upcoming.length ? `<p>30일 안에 나갈 적립 계획</p><ul class="lrList">${report.upcoming.map((u) => `<li><div><b>${escapeHtml(u.name)}</b><small>${escapeHtml(u.due_date)} · D-${numberWithCommas(u.days_left)}</small></div><div class="amt">${won(u.amount)}</div></li>`).join("")}</ul>` : ""}</div></div></section>`;
-  const daily = !report.currentAvailable ? `<section class="card" id="daily"><h2>날짜별 지출</h2><p>선택한 주의 날짜별 기록을 모두 불러온 뒤 표시합니다.</p></section>` : `<section class="card" id="daily"><h2>날짜별 지출</h2><p class="lead">지출이 큰 날: ${escapeHtml(topDaysText)}</p><div class="lrBars" role="img" aria-label="${escapeHtml(p.title)} 날짜별 지출 막대. ${escapeHtml(topDaysText)}">${bars}</div></section>`;
-  const weekendLine = report.weekend.weekdayDays && report.weekend.days ? `주말 하루 평균 ${won(report.weekend.avg)} · 평일 하루 평균 ${won(report.weekend.weekdayAvg)} (주말 비중 ${report.weekend.share}%)` : "주말과 평일을 견줄 기록이 아직 없어요.";
-  const pattern = !report.currentAvailable ? `<section class="card" id="pattern"><h2>생활 패턴</h2><p>기간 기록을 확인할 수 없어요.</p></section>` : `<section class="card" id="pattern"><h2>생활 패턴</h2><p class="lead">${escapeHtml(weekendLine)}</p><div class="lrTwo">${report.buckets.map((b) => `<div class="lrBox"><h3>${escapeHtml(b.name)} ${won(b.amount)}</h3><p>${numberWithCommas(b.count)}건${noPrevious ? "" : ` · <span class="${deltaClass(b.delta)}">${escapeHtml(deltaText(b.delta, b.prevAmount))}</span> <small>(${escapeHtml(p.basisLabel)})</small>`}</p></div>`).join("")}</div><p class="note">${noPrevious ? escapeHtml(livingReportChangeText(report)) : !report.comparisonAvailable ? "기간 비교를 확인할 수 없어요." : report.biggestIncrease ? `${escapeHtml(report.biggestIncrease.name)} 지출이 ${escapeHtml(p.basisLabel.replace(/ 대비$/, ""))}보다 ${won(report.biggestIncrease.delta)} 늘었어요. 줄일 곳을 찾는다면 여기부터 보면 좋아요. 늘어난 금액이 곧 낭비라는 뜻은 아니에요.` : "지난 기간보다 늘어난 생활비 항목이 없어요."}</p></section>`;
-  // V22.9.89 U-09: 등록하지 않은 카드로 적은 지출을 목록 끝에 금액·건수와 등록 길로 보인다(예전에는 말없이 빠졌다).
-  const unregisteredHtml = report.currentAvailable && report.settingsAvailable && report.unregisteredCards.length ? `<p class="lead" style="margin:10px 0 0">등록 안 된 카드: ${report.unregisteredCards.map((u) => `${escapeHtml(u.name)} ${won(u.amount)}(${numberWithCommas(u.count)}건)`).join(" · ")}. <a href="/payment-methods?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(hid)}">자산·결제수단</a>에 등록하면 위 목록에 함께 보여요.</p>` : "";
-  const cards = `<section class="card" id="cards"><h2>카드별 사용액과 실적 목표</h2><p class="lead">기록된 결제수단 기준 사용액이에요. 카드사가 인정하는 실적과 다를 수 있으니 "예상"으로 보세요. 실적 목표는 카드마다 직접 적습니다${range === "week" ? " (목표 진행률은 월간에서 봅니다)" : ""}.</p>${!report.currentAvailable ? `<p class="empty">기간 기록을 모두 불러오지 못해 카드 사용액을 확인할 수 없어요.</p>` : !report.settingsAvailable ? `<p class="empty">카드 설정을 불러오지 못해 사용액과 목표를 확인할 수 없어요.</p>` : report.cards.length ? `<div class="lrTwo">${report.cards.map((c) => `<div class="lrCard"><h3><span>${escapeHtml(c.name)}</span><span class="amt">${won(c.amount)}</span></h3><p class="lead" style="margin:0">${numberWithCommas(c.count)}건${noPrevious ? "" : ` · <span class="${deltaClass(c.amount - c.prevAmount)}">${escapeHtml(deltaText(c.amount - c.prevAmount, c.prevAmount))}</span> <small>(${escapeHtml(p.basisLabel)})</small>`}</p>${c.target && range === "month" && report.historyAvailable && p.elapsed > 0 ? `<div class="lrTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, c.rate)}" aria-label="${escapeHtml(c.name)} 실적 목표 진행률"><i class="${c.reached ? "isOver" : ""}" style="width:${Math.min(100, c.rate)}%"></i></div><p class="lead" style="margin:0">목표 ${won(c.target)} 중 ${c.rate}% · ${c.reached ? "예상 실적 목표 달성" : `${won(c.remaining)} 남음(예상)`}</p>` : c.target ? `<p class="lead" style="margin:0">월 실적 목표 ${won(c.target)}</p>` : `<p class="lead" style="margin:0">실적 목표가 없어요.</p>`}${canWrite ? `<form method="post" action="/my/card-target/save"><input type="hidden" name="household_id" value="${escapeHtml(hid)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="range" value="${escapeHtml(range)}"/><input type="hidden" name="week" value="${escapeHtml(range === "week" ? p.start : "")}"/><input type="hidden" name="asset_id" value="${escapeHtml(c.id)}"/><input type="text" inputmode="numeric" name="target" value="${c.target ? escapeHtml(String(c.target)) : ""}" placeholder="월 실적 목표(원)" aria-label="${escapeHtml(c.name)} 월 실적 목표"/><button type="submit">${c.target ? "목표 바꾸기" : "목표 저장"}</button></form>` : ""}</div>`).join("")}</div>` : `<p class="empty">등록한 카드가 없어요. <a href="/payment-methods?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(hid)}">자산·결제수단</a>에 카드를 등록하면 카드별 사용액과 실적 목표를 볼 수 있어요.</p>`}${unregisteredHtml}</section>`;
-  return { segment, weekChips, flash, flashErr, summary, fixed, daily, pattern, cards };
+  return `*{box-sizing:border-box}body{margin:0;background:var(--ab12-bg,#f2f4f6);color:var(--ab12-text,#191f28);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;font-feature-settings:"tnum"}.wrap{max-width:1080px;margin:0 auto;padding:18px}.hero,.card{background:var(--ab12-surface,#fff);border:1px solid var(--ab12-line,#e5e9f0);border-radius:var(--ab12-radius,20px);padding:20px;margin:12px 0}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}.hero p{color:#dbeafe;line-height:1.6;margin:6px 0}.lrBars b{white-space:nowrap}.abV2281 .tableWrap.tableFit:before,.tableWrap.tableFit:before{content:none;display:none}@media(max-width:760px){.wrap{padding:12px}}@media print{.abLayoutNav,.abNavMobileTop,.abNavMobileDrawer,.abNavBottom,.noPrint,.reportMonthNav{display:none!important}body{padding:0!important;background:#fff}.wrap{max-width:none}.hero{background:#fff!important;color:#111827!important}.hero p{color:#475569!important}}`;
 }
 
 function livingReportCopyMain() {
@@ -36443,14 +36543,22 @@ function livingReportCopyMain() {
   });
 }
 
-function renderFreeReportsHtml({ env, month, selected, households = [], report, range = "month", week = "", live = {}, preference = {}, weeklySnapshot = null, monthlySnapshot = null, historyLimited = false, settingsUnavailable = false, memberCanChangeSettings = true, adKey = "", msg = "", err = "" }) {
-  const qs = `month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}`;
+// V22.9.151 리포트 개편(‘한 달 한 장’): 머리(제목 · [월간|주간] · 달 이동) → 표지 → 날마다 → 어디에 썼나 → (광고 자리) → 생활 패턴 → 고정비와 구독 →
+// 카드별 → 나누기·저장 → 자동 생성 설정. 절은 my/report-sections-v229151.js 가 그리고, 숫자는 모두 buildLivingReport 의 값 그대로다.
+// 달 이동은 소비 분석과 함께 쓰는 renderReportMonthNavigator 출력 그대로(바로 뒤 인라인 스크립트 포함)이고, 이 화면의 꾸밈만 화면 CSS 가 다시 한다.
+// 제목 글(‘· 생활비 리포트’)과 머리 카드의 `</h1><p>` 는 후처리(body 클래스·접히는 머리말)가 기대므로 그대로 둔다.
+function renderFreeReportsHtml({ env, month, selected, households = [], report, range = "month", week = "", live = {}, preference = {}, weeklySnapshot = null, monthlySnapshot = null, historyLimited = false, settingsUnavailable = false, snapshotsUnavailable = false, weeklySnapshotBroken = false, monthlySnapshotBroken = false, memberCanChangeSettings = true, adKey = "", msg = "", err = "" }) {
   const canManage = canManageMyHousehold(selected.role);
   const canWrite = canWriteMyHousehold(selected.role) && !settingsUnavailable && memberCanChangeSettings !== false;
   const share = livingReportShareText(report, selected.name || "가계부");
-  const savedSummary = [weeklySnapshot ? `주간 ${escapeHtml(weeklySnapshot.period || "")}` : "주간 대기", monthlySnapshot ? `월간 ${escapeHtml(monthlySnapshot.period || "")}` : "월간 대기"].join(" · ");
-  const parts = renderLivingReportSections({ report, selected, month, range, week, canWrite, msg, err });
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 생활비 리포트</title><style>${livingReportCss()}${reportUxCss()}</style>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("reports", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${parts.flash ? `<div class="${parts.flash[0]}">${parts.flash[1]}</div>` : ""}${parts.flashErr ? `<div class="error">${escapeHtml(parts.flashErr)}</div>` : ""}<section class="hero"><h1>생활비 리포트</h1><p>${escapeHtml(selected.name || "가계부")} · 같은 기록을 주간과 월간으로 읽습니다. 고정비·구독, 날짜별 지출, 생활 패턴, 카드별 사용액을 한 화면에서 봅니다.</p>${parts.segment}<p class="noPrint"><a class="btn light" href="/my/analysis?${qs}">상세 분석</a><button type="button" onclick="window.print()">인쇄·PDF 저장</button></p></section>${renderReportMonthNavigator({ path: "/reports", month, householdId: selected.id, extra: range === "week" ? { range: "week" } : {} })}${parts.weekChips}${historyLimited ? `<div class="note">기간 전체 기록을 불러오지 못했습니다. 아래 합계는 불러온 선택 월 기록만 포함하며, 기간 비교·반복 후보·달성 배지는 표시하지 않습니다.</div>` : ""}${settingsUnavailable ? `<div class="note">카드·적립 계획 설정을 불러오지 못해 그 부분은 비워 두었어요. 새로고침하면 다시 시도합니다.</div>` : ""}${parts.summary}${parts.fixed}${parts.daily}<section class="card"><h2>지출 상위 분류</h2><p class="lead">${escapeHtml(report.period.title)}${report.period.live ? " 오늘까지" : ""} 기준</p><div class="tableWrap tableFit"><table><thead><tr><th>분류</th><th>금액</th><th>건수</th></tr></thead><tbody>${report.currentAvailable ? renderReportTopRows({ top_categories: report.topCategories }) : `<tr><td colspan="3">기간 기록 확인 불가</td></tr>`}</tbody></table></div></section>${adSlotMarkup(env, adKey)}${parts.pattern}${parts.cards}<section class="card noPrint"><h2>자동 생성 설정</h2><p class="note">자동 생성은 가계부 전체 설정이므로 소유자·관리자만 바꿀 수 있습니다. 생성 상태: ${savedSummary}</p>${settingsUnavailable ? `<p>설정을 확인할 수 없어 변경할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.</p>` : canManage ? `<form class="settings" method="post" action="/my/report-preference/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><label><input type="checkbox" name="enabled" value="1"${preference.enabled ? " checked" : ""}/> 자동 리포트 생성 사용</label><label><input type="checkbox" name="weekly" value="1"${preference.weekly ? " checked" : ""}/> 매주 일요일 주간 리포트</label><label><input type="checkbox" name="monthly" value="1"${preference.monthly ? " checked" : ""}/> 매월 말 월간 리포트</label><button type="submit">설정 저장</button></form>` : `<p>현재 권한에서는 리포트 조회·복사·PDF 저장을 사용할 수 있고, 자동 생성 설정은 소유자·관리자가 변경합니다.</p>`}</section><section class="card noPrint"><h2>카카오톡에 공유할 문구</h2><textarea id="reportShare" class="share" readonly>${escapeHtml(share)}</textarea><p><button type="button" id="copyReport">문구 복사</button><a class="btn light" href="/my/analysis?${qs}">상세 분석</a></p><p class="note">서비스가 사용자 대신 임의로 메시지를 보내지 않습니다. 문구를 복사해 원하는 대화방에 직접 공유하면 오발송을 막을 수 있습니다.</p></section></main><script>(${livingReportCopyMain.toString()})();</script></body></html>`;
+  // 만든 리포트의 기간 표식(‘2026-W29’·‘2026-07’)은 화면에 ‘2026년 29주’·‘2026년 7월’ 로 적는다.
+  const periodWord = (value) => { const text = String(value || ""); const w = /^(\d{4})-W(\d{2})$/.exec(text); const m = /^(\d{4})-(\d{2})$/.exec(text); return w ? `${w[1]}년 ${Number(w[2])}주` : m ? `${m[1]}년 ${Number(m[2])}월` : text; };
+  // V22.9.151(Codex 리포트 11): 설정 묶음을 읽지 못하면 만든 리포트가 있는지도 모른다 — ‘주간 대기 · 월간 대기’ 라고 하지 않고 ‘확인 불가’ 다.
+  // V22.9.151(Codex 재검토 26): 주간·월간 각각 — 만든 것이 있으면 그 기간, 값을 해석하지 못했으면 ‘확인 불가’, 키가 없으면 ‘대기’.
+  const snapshotWord = (label, snapshot, broken) => (broken ? `${label} 확인 불가` : snapshot ? `${label} ${escapeHtml(periodWord(snapshot.period))}` : `${label} 대기`);
+  const savedSummary = snapshotsUnavailable ? "확인 불가" : [snapshotWord("주간", weeklySnapshot, weeklySnapshotBroken), snapshotWord("월간", monthlySnapshot, monthlySnapshotBroken)].join(" · ");
+  const parts = renderLivingReportPartsV229151({ report, selected, month, range, canWrite, canManage, settingsUnavailable, preference, savedSummaryHtml: savedSummary, share, msg, err });
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 생활비 리포트</title><style>${livingReportCss()}</style><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/><link rel="stylesheet" href="${REPORT_CSS_ASSET_PATH}"/>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("reports", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, households) || selected.name, role: String(selected.role || "") })}<main class="wrap k2 rp3"><section class="hero"><h1>생활비 리포트</h1><p>같은 기록을 주간과 월간으로 읽습니다.</p></section><div class="rp3Bar noPrint">${parts.segment}${renderReportMonthNavigator({ path: "/reports", month, householdId: selected.id, extra: range === "week" ? { range: "week" } : {} })}</div>${parts.weekChips}${parts.flash}${historyLimited ? `<p class="k2Note rp3Warn" role="status">기간 전체 기록을 불러오지 못했습니다. 아래 합계는 불러온 선택 월 기록만 포함하며, 기간 비교·반복 후보·달성 배지는 표시하지 않습니다.</p>` : ""}${settingsUnavailable ? `<p class="k2Note rp3Warn" role="status">카드·적립 계획 설정을 불러오지 못해 그 부분은 비워 두었어요. 새로고침하면 다시 시도합니다.</p>` : ""}${parts.summary}${parts.daily}${parts.top}${adSlotMarkup(env, adKey)}${parts.pattern}${parts.fixed}${parts.cards}${parts.shareCard}${parts.auto}</main><script>(${reportPageMainV229151.toString()})();</script><script>(${livingReportCopyMain.toString()})();</script></body></html>`;
 }
 
 function renderMiniCategoryRows(stats = {}) {
@@ -36514,6 +36622,351 @@ function renderMyPremiumHtml({ env, month, selected, households = [], rows = [],
   const error = err ? `<div class="error">처리하지 못했습니다. 입력값과 가계부 관리 권한을 확인해 주세요.</div>` : "";
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${title} · 스마트 도구</title><style>*{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;letter-spacing:-.025em}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;box-shadow:0 10px 28px rgba(15,23,42,.055);margin:12px 0}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero h1{margin:10px 0 6px;font-size:30px}.hero p{line-height:1.65;color:#ccfbf1}.badge{display:inline-flex;border-radius:999px;background:#dcfce7;color:#166534;padding:8px 12px;font-size:12px;font-weight:500}.grid,.features,.candidateGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:25px;margin-top:7px}.feature,.candidate{border:1px solid #e5e7eb;border-radius:18px;padding:16px;background:#f8fafc}.feature b,.candidate b{display:block;font-size:16px;color:#166534}.feature span,.candidate span,.candidate small{display:block;color:#64748b;line-height:1.55;margin-top:4px}.candidate{display:grid;gap:9px}.candidate strong{font-size:20px}.candidate form{display:grid;gap:8px}.candidate label{font-size:12px;color:#475569}.candidate button{border:0;border-radius:13px;min-height:42px;background:#111827;color:#fff;font-weight:1000}.muted{color:#64748b;line-height:1.6}.insightList{list-style:none;margin:0;padding:0;display:grid;gap:8px}.insightList li{display:grid;grid-template-columns:minmax(120px,1fr) minmax(180px,2fr) auto;gap:10px;align-items:center;padding:12px;border:1px solid #e5e7eb;border-radius:16px;background:#f8fafc}.insightList span{color:#5f6b7a;font-size:13px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px;margin:4px}.btn.light{background:#ecfdf5;color:#065f46!important}.ok,.error{border-radius:16px;padding:13px;line-height:1.6;margin:12px 0}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:16px;padding:13px;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.metricGrid{grid-template-columns:1fr 1fr}.metricGrid .metric{padding:14px}.metricGrid .metric b{font-size:20px}.insightList li{grid-template-columns:1fr}.btn{width:100%;margin:4px 0}}</style>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("smart-tools",{ month, householdId: selected?.id || "", householdName: householdChoiceLabelV229118(selected, households) || selected?.name || "", role: String(selected?.role || "") })}<main class="wrap">${message}${error}<section class="hero"><span class="badge">스마트 도구</span><h1>스마트 생활 도구</h1><p>${escapeHtml(selected?.name || "가계부")} · ${escapeHtml(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월 기준. 예측·자동화·정산·리포트를 한 곳에서 사용합니다.</p><p><a class="btn" href="/reports?${qs}">생활비 리포트</a><a class="btn light" href="/settlement-summary?${qs}">고급 정산</a></p></section><section class="grid metricGrid"><div class="card metric"><span>월말 예상 지출</span><b>${renderObservedMoney(analysis, analysis.burnForecast)}</b>${spenderCheckNote}</div><div class="card metric"><span>예산 잔여</span>${budgetRemainMetric}</div><div class="card metric"><span>반복지출 후보</span>${recurringMetric}</div><div class="card metric"><span>이상지출 후보</span><b>${anomalies.length}건</b><small>${numberWithCommas(anomalyTotal)}원</small></div><div class="card metric"><span>이번 주 지출</span><b>${weeklyText}</b></div><div class="card metric"><span>절약 후보</span><b>${premium.hasObservation === false ? "관측 전" : `${numberWithCommas(premium.savingPotential)}원`}</b></div></section><section class="card"><h2>사용할 수 있는 기능</h2><div class="features"><div class="feature"><b>반복 거래 자동화</b><span>후보를 가계부 소유자·관리자가 명시적으로 확정하면 지정일에 월 1회만 자동 반영합니다.</span></div><div class="feature"><b>고급 정산</b><span>동일·비율·인원수·품목별 분배와 최소 송금 제안을 제공합니다.</span></div><div class="feature"><b>주간·월간 리포트</b><span>자동 생성 설정, 복사·공유, 인쇄/PDF 저장을 제공합니다.</span></div><div class="feature"><b>스마트 예산·미션</b><span>현재 지출에서 추천 예산과 현실적인 절약 후보를 계산합니다.</span></div><div class="feature"><b>가족별 비교 분석</b><span>참여자와 분류별 기록을 기존 분석 화면에서 비교합니다.</span></div></div><p><a class="btn light" href="/my/analysis?${qs}">상세 분석</a><a class="btn light" href="/payment-methods?${qs}">자산·결제수단</a></p></section><section class="card"><h2>반복지출 후보 확정</h2><p class="muted">자동 등록 전 반드시 동의해야 하며, 같은 이름·금액은 중복 등록하지 않습니다. 금액이 바뀌면 새 후보로 다시 확인합니다.</p>${renderRecurringCandidateCards(recurringCandidates, selected, month)}</section><section class="card"><h2>큰 지출 점검</h2>${renderAnomalyList(anomalies)}</section>${adSlotMarkup(env, adKey)}<p class="notice"><b>기능 이용 안내</b><br/>가계부 역할 권한(소유자·관리자·구성원·조회전용)과 데이터 격리는 그대로 유지합니다. 준비가 끝나지 않은 기능은 메뉴와 직접 경로에서 숨깁니다.</p></main></body></html>`;
 }
+
+// V22.9.151 리포트 개편 — /reports(생활비 리포트 월간·주간)와 /annual(연간 리포트)의 그리기 조각.
+// 숫자는 모두 buildLivingReport(my/reports-premium.js)·buildAnnualReportModel(features/budget-alerts-annual-goals.js)이 만든 값을 옮겨 놓기만 한다 —
+// 새로 셈하는 것은 막대의 길이·눈금 자리 비율뿐이다. 홈(V22.9.150)·예산(V22.9.151)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값.
+// 카드마다 강조 하나, 늘고 준 것은 모양(▲▼)과 글(+·−)로 말하고 색은 보조, 화면에 ISO 날짜·이모지 없음(카카오톡에 붙일 공유 글은 그대로).
+// - 폼의 주소·칸 이름, 닻(#summary #daily #pattern #fixed #cards #reportShare #copyReport), 권한 갈래(canWrite·canManage)는 예전 그대로다.
+// - 옛 이름을 남긴 곳: .lrSeg·.lrWeeks·.lrBars(i.isTop·i.isFuture)·.lrBadges·.lrTag(isOk·isWarn)·.lrTrack(role=progressbar)·.amt·textarea.share —
+//   마크업을 보는 검사와 화면 CSS(assets/report-css-v229151.js)가 함께 기댄다.
+// 금액 가리기: 숫자와 ‘원’ 이 한 글 조각이면 공용 스크립트가 싸고(‘N원’), 큰 숫자만 단위 표식(data-ab-num-unit)을 단다. 첫 그림 흐림(화면 CSS 끝줄)은
+// 금액이 늘 드는 자리만 — 문장처럼 금액이 있을 때만 드는 자리는 has-won 을 달아 가린다.
+
+const rp3WonV229151 = (value) => `${numberWithCommas(Math.round(Number(value) || 0))}원`;
+const rp3PctV229151 = (value) => `${Math.max(0, Math.min(100, Number(value) || 0)).toFixed(1).replace(/\.0$/, "")}%`;
+const rp3RatioV229151 = (value) => String(Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 1000) / 1000);
+const rp3HasWonV229151 = (text) => (/\d원/.test(String(text)) ? " has-won" : "");
+// 가운뎃점으로 이은 덧말은 마디마다 묶는다 — 줄이 마디 사이에서만 바뀐다(‘지출한 / 날 14일’ 처럼 마디 가운데가 끊기지 않게). 글자는 그대로다.
+const rp3ChunksV229151 = (text) => {
+  const parts = String(text).split(" · ");
+  return parts.length < 2 ? escapeHtml(parts[0]) : parts.map((part, i) => `<span class="rp3Nb">${escapeHtml(part)}${i < parts.length - 1 ? " ·" : ""}</span>`).join(" ");
+};
+
+// 늘고 준 금액: 모양(▲▼)과 부호가 뜻을 전하고 색은 보조다. 견줄 기록이 없으면 금액을 지어내지 않는다.
+function rp3DeltaHtmlV229151(delta = 0, prev = 0) {
+  if (!(prev > 0) && delta === 0) return `<span class="rp3Delta">비교 기록 없음</span>`;
+  if (delta === 0) return `<span class="rp3Delta">같음</span>`;
+  return `<span class="rp3Delta has-won ${delta > 0 ? "is-up" : "is-down"}"><i aria-hidden="true">${delta > 0 ? "▲" : "▼"}</i>${delta > 0 ? "+" : "−"}${numberWithCommas(Math.abs(delta))}원</span>`;
+}
+
+// ‘8월 1일 · 16일 뒤’(예전 ‘2026-08-01 · D-16’). daysLeft 는 reservePlanStatus 가 0 아래로 내리지 않는다.
+function rp3DueTextV229151(ymd = "", daysLeft = 0) {
+  const day = /^\d{4}-\d{2}-\d{2}/.test(String(ymd)) ? `${Number(String(ymd).slice(5, 7))}월 ${Number(String(ymd).slice(8, 10))}일` : "";
+  const left = Math.max(0, Math.round(Number(daysLeft) || 0));
+  const when = left === 0 ? "오늘" : left === 1 ? "내일" : `${numberWithCommas(left)}일 뒤`;
+  return day ? `${day} · ${when}` : when;
+}
+
+// 날짜 칸(홈 ‘앞으로 나갈 돈’ 과 같은 모양). 아래 작은 글은 ‘일’ 또는 ‘8월’.
+function rp3DayBadgeV229151(day, unit = "일") {
+  return `<span class="rp3Day" aria-hidden="true">${escapeHtml(String(day))}<small>${escapeHtml(unit)}</small></span>`;
+}
+
+// /reports 의 절들. 돌려주는 값은 renderFreeReportsHtml 이 순서대로 놓는다.
+function renderLivingReportPartsV229151({ report, selected, month, range = "month", canWrite = false, canManage = false, settingsUnavailable = false, preference = null, savedSummaryHtml = "", share = "", msg = "", err = "" } = {}) {
+  const p = report.period;
+  const hid = selected.id;
+  const won = rp3WonV229151;
+  const pct = rp3PctV229151;
+  const hrefMonth = livingReportHref({ month, householdId: hid, range: "month" });
+  const hrefWeek = livingReportHref({ month, householdId: hid, range: "week", week: range === "week" ? p.start : "" });
+  const weeks = livingReportWeeks(month, formatDate(nowKstDate()));
+  const reserveHref = (targetMonth) => `/reserve-plans?month=${encodeURIComponent(targetMonth)}&household_id=${encodeURIComponent(hid)}#fixed`;
+  const paymentHref = `/payment-methods?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(hid)}`;
+  // V22.9.80 V76 M-7: 지출 칸에 환불 차감 반영(또는 확인 불가)을 적는다. 차감이 없으면 빈 문자열이다.
+  const refundNote = refundDeductionNote(report.refund, { failed: !!report.refund?.failed });
+  // V22.9.76: 지난 기간 지출 기록이 없으면 요약은 "비교하지 않아요"라고 하면서 아래 항목은 0원과 견준 "+N원",
+  // "…보다 N원 늘었어요"를 적었다. 요약과 같이 항목별 증감과 '가장 늘어난 항목' 문장도 숨긴다.
+  // V22.9.89: 이 기간에 직접 적은 기록이 없을 때도 같다(요약은 "직접 적은 기록이 없어 비교하지 않아요").
+  // V22.9.151(Codex 리포트 7): 지난 기간에 기록이 있었는지는 건수로 본다. 환불로 0원이 된 기간은 ‘기록 없음’ 이 아니라 0원이다 — 0원과 견준다.
+  const prevRecorded = report.prevExpenseCount === undefined ? report.prevExpense > 0 : report.prevExpenseCount > 0;
+  const noPrevious = report.comparisonAvailable && (!prevRecorded || report.ownRecorded === false);
+  const showDelta = report.comparisonAvailable && !noPrevious;
+  const basisName = String(p.basisLabel || "").replace(/ 대비$/, "");
+  // V22.9.151(Codex 리포트 2): 환불 차감을 읽지 못한 기간의 합계는 이번·지난 기간 모두 차감 전 금액이라 더·덜이 뒤집힐 수 있다. 표지는 지난 기간과
+  // 견주지 않는다(문장은 livingReportChangeText 가 보류하고, 두 줄 막대는 그리지 않는다). 생활 패턴·카드의 증감은 차감과 상관없이 늘 기록 그대로라
+  // (buildLivingReport 의 규칙) 조회에 실패해도 같은 값이다.
+  const refundHold = !!report.refund?.failed;
+  // 생활 패턴 아래 한 문장: 견줄 수 없는 까닭(위 noPrevious 의 두 갈래)을 그 까닭대로 적는다.
+  const noPreviousText = !prevRecorded ? `${basisName} 기록이 없어 비교하지 않아요.` : "이 기간에 직접 적은 기록이 없어 비교하지 않아요.";
+  // V22.9.151: ‘(지난달 같은 기간(1~16일) 대비)’ 를 줄마다 되풀이하지 않고 카드 머리에 한 번 적는다. 견줄 수 없으면 그 사실을 한 번.
+  const basisHead = showDelta ? `<span>증감은 ${escapeHtml(p.basisLabel)}</span>` : !report.comparisonAvailable ? `<span>비교 확인 불가</span>` : "";
+
+  const segment = `<div class="lrSeg noPrint" role="group" aria-label="리포트 기간 단위"><a href="${escapeHtml(hrefMonth)}"${range === "month" ? ' aria-current="true"' : ""}>월간</a><a href="${escapeHtml(hrefWeek)}"${range === "week" ? ' aria-current="true"' : ""}>주간</a></div>`;
+  const weekChips = range === "week" ? `<ul class="lrWeeks noPrint" aria-label="주 선택">${weeks.map((w) => `<li><a href="${escapeHtml(livingReportHref({ month, householdId: hid, range: "week", week: w.start }))}"${w.start === p.start ? ' aria-current="true"' : ""} class="${w.future ? "isFuture" : ""}">${escapeHtml(shortYmdKo(w.start))}~${escapeHtml(shortYmdKo(w.end))}${w.current ? " · 이번 주" : ""}</a></li>`).join("")}</ul>` : "";
+
+  // V22.9.76 감사 C-3: 주소의 msg·err 는 표에 직접 적은 코드만 찾는다(?msg=constructor 가 함수 본문을 보였다).
+  // V22.9.151: 카드 실적 목표의 알림은 저장 뒤 돌아오는 자리(#cards) 안에, 자동 생성 설정의 알림은 화면 위에 둔다(예전에는 둘 다 화면 맨 위라
+  // #cards 로 돌아온 사람에게 보이지 않았다). 알림이 있는 쪽의 접힌 폼은 열어 둔다.
+  const cardOk = ownMessage({ card_target_saved: "카드 실적 목표를 저장했어요.", card_target_cleared: "카드 실적 목표를 지웠어요." }, msg) || "";
+  const prefOk = ownMessage({ preference_saved: "자동 리포트 설정을 저장했습니다." }, msg) || "";
+  const cardErr = ownMessage({ card_target_invalid: "실적 목표는 1,000원 이상의 금액으로 적어 주세요. 비우면 목표를 지웁니다.", card_target_write_not_allowed: "조회 전용 참여자는 실적 목표를 바꿀 수 없어요.", member_record_only: "구성원 권한이 ‘기록만’이라 실적 목표를 바꿀 수 없어요.", member_policy_unavailable: "구성원 권한을 확인하지 못해 실적 목표를 바꾸지 않았어요.", card_target_busy: "다른 설정 변경을 처리 중이에요. 잠시 뒤 다시 시도해 주세요.", card_target_asset_missing: "그 카드를 찾지 못했어요. 자산·결제수단에서 카드가 남아 있는지 확인해 주세요.", card_target_save_failed: "실적 목표를 저장하지 못했어요. 연결 상태를 확인한 뒤 다시 시도해 주세요." }, err) || "";
+  const prefErr = !cardErr && err ? "설정을 저장하지 못했습니다. 가계부 관리 권한과 연결 상태를 확인해 주세요." : "";
+  const flashOf = (ok, bad) => `${ok ? `<p class="k2Flash" role="status">${escapeHtml(ok)}</p>` : ""}${bad ? `<p class="k2Flash is-error" role="alert">${escapeHtml(bad)}</p>` : ""}`;
+  const flash = flashOf(prefOk, prefErr);
+  const cardFlash = flashOf(cardOk, cardErr);
+
+  // ── 표지: 큰 숫자(지출) → 찾은 것 한 문장 → 덧말 → 이번 기간·지난 기간 두 줄 막대 → 밑줄 값(수입·하루 평균·기록) → 배지.
+  const coverTop = `<h2 class="k2Sr">기간 요약</h2><div class="k2Top"><p class="k2Eyebrow">지출</p><p class="rp3Scope">${escapeHtml(p.title)}${p.live ? " · 오늘까지" : ""} · ${escapeHtml(selected.name || "가계부")}</p></div>`;
+  let summary;
+  if (!report.currentAvailable) {
+    summary = `<section class="k2Card rp3Cover is-plain" id="summary">${coverTop}<p class="k2Big is-text"><b>확인 불가</b></p><p class="rp3Say">선택한 주의 일부 날짜를 불러오지 못해 <span class="rp3Nb">합계·기록 수·무지출 일수를</span> 확인할 수 없어요.</p></section>`;
+  } else {
+    const compared = showDelta && !refundHold;
+    const deltaWon = `${numberWithCommas(Math.abs(report.delta))}원`;
+    const changeHtml = escapeHtml(livingReportChangeText(report));
+    // 찾은 것 한 문장의 증감 금액에만 형광펜(문장 틀이 바뀌어 금액 자리를 못 찾으면 글 그대로 둔다).
+    const marked = compared && report.delta !== 0 && changeHtml.includes(`보다 ${deltaWon} `);
+    const sayHtml = marked ? changeHtml.replace(`보다 ${deltaWon} `, `보다 <mark>${deltaWon}</mark> `) : changeHtml;
+    const asideText = `${p.elapsed ? `${p.live ? "오늘까지 " : ""}${p.elapsed}일 동안` : "기록 없음"}${report.futureExpense ? ` · 오늘 뒤 날짜 ${won(report.futureExpense)} 제외` : ""}${refundNote ? ` · ${refundNote}` : ""}`;
+    const cmpScale = Math.max(report.expense, report.prevExpense, 1);
+    const cmpHtml = compared
+      ? `<div class="rp3Cmp"><div><p><span>${escapeHtml(p.label)}${p.live ? " 오늘까지" : ""}</span><b>${won(report.expense)}</b></p><span aria-hidden="true"><i style="--f:${pct(report.expense / cmpScale * 100)}"></i></span></div>`
+        + `<div class="is-prev"><p><span>${escapeHtml(basisName)}</span><b>${won(report.prevExpense)}</b></p><span aria-hidden="true"><i style="--f:${pct(report.prevExpense / cmpScale * 100)}"></i></span></div></div>`
+      : "";
+    const foot = `<dl class="k2Foot"><div><dt>수입</dt><dd class="has-won">${won(report.income)}</dd><dd class="rp3FootNote">${p.live ? "오늘까지" : p.elapsed ? "기간 전체" : "아직 오지 않은 기간"}</dd></div>`
+      + `<div><dt>하루 평균</dt><dd class="has-won">${won(report.dailyAvg)}</dd><dd class="rp3FootNote">${rp3ChunksV229151(`${p.elapsed ? `${p.elapsed}일 평균 · ` : ""}지출한 날 ${numberWithCommas(report.spendDays)}일`)}</dd></div>`
+      + `<div><dt>기록</dt><dd>${numberWithCommas(report.count)}건</dd><dd class="rp3FootNote">${rp3ChunksV229151(`지출 ${numberWithCommas(report.expenseCount)} · 수입 ${numberWithCommas(report.incomeCount)}${!p.elapsed ? "" : report.noSpendDays == null ? " · 직접 적은 기록 없음" : ` · 무지출 ${numberWithCommas(report.noSpendDays)}일`}`)}</dd></div></dl>`;
+    // 배지의 이모지는 공유 글에만 쓴다(웹 화면은 글과 표식).
+    const badges = report.badges.length ? `<ul class="lrBadges" aria-label="달성 배지">${report.badges.map((b) => `<li>${escapeHtml(b.text)}</li>`).join("")}</ul>` : "";
+    summary = `<section class="k2Card rp3Cover" id="summary">${coverTop}`
+      // V22.9.151(Codex 재검토 17): 환불 차감을 읽지 못한 금액은 큰 숫자 바로 옆에 ‘환불 차감 전’ 이라고 적는다 — 아래 문장이 무엇이든(이력 조회까지 실패해
+      // ‘이전 기록을 불러오지 못해 …’ 가 와도) 금액의 기준이 남는다. 공유 글은 같은 뜻을 금액 옆 괄호에 적는다(livingReportShareText).
+      + `<p class="k2Big${numberWithCommas(report.expense).length >= 11 ? " is-long" : ""}"><b data-ab-num-unit="원">${numberWithCommas(Math.round(Number(report.expense) || 0))}</b><small>원</small>${refundHold ? `<em class="rp3BigTag">환불 차감 전</em>` : ""}</p>`
+      + `<p class="rp3Say${marked ? " has-won" : ""}">${sayHtml}</p>`
+      + `<p class="rp3Aside${rp3HasWonV229151(asideText)}">${rp3ChunksV229151(asideText)}</p>`
+      + `<details class="rp3Basis"><summary>비교 기준</summary><p>기준: ${escapeHtml(p.basisLabel)} · ${escapeHtml(p.basisNote)} 비교 기준은 한 가지만 씁니다.</p></details>`
+      + `${cmpHtml}<div class="rp3CoverFoot">${foot}${badges}</div></section>`;
+  }
+
+  // ── 날마다: 막대(지출 큰 날 셋은 진하게, 오늘 뒤 날짜는 흐리게) + 하루 평균 눈금 + ‘지출이 큰 날’ 한 줄.
+  let daily;
+  if (!report.currentAvailable) {
+    daily = `<section class="k2Card rp3Daily" id="daily"><div class="k2Head"><h2>날짜별 지출</h2></div><p class="rp3Empty">선택한 주의 날짜별 기록을 모두 불러온 뒤 표시합니다.</p></section>`;
+  } else {
+    const topDaysText = report.topDays.length ? report.topDays.map((d) => `${ymdWithWeekday(d.date)} ${won(d.amount)}`).join(" · ") : "아직 지출한 날이 없어요";
+    const maxDay = Math.max(1, ...report.days.map((d) => d.amount));
+    const topSet = new Set(report.topDays.map((d) => d.date));
+    // V22.9.151(Codex 리포트 9 와 같은 문제): 날마다의 금액을 막대의 title 에 두면 마우스로만 보이고(휴대폰에서는 볼 길이 없다) 금액 가리기를 켜도
+    // 원금액이 남는다. 연간 그래프처럼 title·대체 글에서 금액을 빼고, 같은 값을 아래 접힌 표(지출한 날만)로 준다 — 표의 금액은 공용 금액 가리기가 싼다.
+    const dayRows = report.days.filter((d) => d.amount > 0);
+    const dayTable = dayRows.length
+      ? `<details class="rp3Fold rp3DayTable"><summary>날짜별 금액 보기</summary><div class="tableWrap tableFit"><table><thead><tr><th scope="col">날짜</th><th scope="col">지출</th></tr></thead><tbody>${dayRows.map((d) => `<tr><th scope="row">${escapeHtml(ymdWithWeekday(d.date))}</th><td>${won(d.amount)}</td></tr>`).join("")}</tbody></table></div></details>`
+      : "";
+    const bars = report.days.map((d) => `<span><i class="${topSet.has(d.date) ? "isTop" : d.future ? "isFuture" : ""}" style="--h:${rp3RatioV229151(d.amount / maxDay)}" title="${escapeHtml(ymdWithWeekday(d.date))}"></i><b>${p.range === "week" ? escapeHtml(LIVING_REPORT_WEEKDAYS[weekdayIndexOfYmd(d.date)] || "") : Number(d.date.slice(8, 10)) % 5 === 1 || d.date.slice(8, 10) === "01" ? Number(d.date.slice(8, 10)) : ""}</b></span>`).join("");
+    // 하루 평균 눈금: 표지의 ‘하루 평균’ 과 같은 값을 막대와 같은 눈금에 놓는다(지출이 없으면 긋지 않는다).
+    const avgOn = p.elapsed > 0 && report.dailyAvg > 0;
+    // V22.9.151(Codex 리포트 6): 막대는 결제일의 기록 그대로이고 하루 평균은 환불 차감 뒤 순지출을 나눈 값이다. 차감이 있는 기간에는 두 기준이 달라
+    // (막대만 더하면 평균보다 크다) 그 사실을 한 줄 적는다. 차감이 없으면 두 기준이 같아 적지 않는다.
+    const barBasisNote = Number(report.refund?.applied) > 0 && report.days.some((d) => d.amount > 0)
+      ? `<p class="rp3Hint rp3BarNote">${avgOn ? "막대는 결제일 지출, 점선은 환불 차감 뒤 하루 평균이에요." : "막대는 결제일 지출이에요(환불 차감 전)."}</p>`
+      : "";
+    daily = `<section class="k2Card rp3Daily${report.days.some((d) => d.amount > 0) ? "" : " is-flat"}" id="daily"><div class="k2Head"><h2>날짜별 지출</h2>${avgOn ? `<span class="rp3AvgKey">하루 평균 ${won(report.dailyAvg)}</span>` : ""}</div>`
+      + `<div class="lrBars" role="img" aria-label="${escapeHtml(p.title)} 날짜별 지출 막대 그림. ${report.topDays.length ? "지출이 큰 날과 날마다의 금액은 바로 아래에 글과 표로 있어요." : "아직 지출한 날이 없어요."}">${bars}${avgOn ? `<u class="rp3Avg" style="--y:${rp3RatioV229151(report.dailyAvg / maxDay)}"></u>` : ""}</div>`
+      + `${barBasisNote}<p class="rp3Aside${report.topDays.length ? " has-won" : ""}">지출이 큰 날: ${rp3ChunksV229151(topDaysText)}</p>${dayTable}</section>`;
+  }
+
+  // ── 어디에 썼나(절 제목은 ‘지출 상위 분류’ 그대로): 몫을 보이는 한 줄 띠 + 표(공개 화면과 같이 쓰는 renderReportTopRows 출력 그대로).
+  // V22.9.151(Codex 리포트 1): 띠의 분모는 모델이 몫(share)을 셈한 바로 그 값 — 전체 분류 합(categoryTotal)이다. 예전에는 순지출(report.expense)에서
+  // 상위 합을 빼 ‘그 밖’ 을 구해, 다른 달 지출의 환불이 낀 달에는 여섯째 분류가 사라지고 상위 다섯이 20%씩으로 그려졌다(표·대체 글은 17%).
+  // 띠·대체 글·‘그 밖’ 한 줄이 같은 분모를 쓴다.
+  const cats = report.currentAvailable ? safeArray(report.topCategories) : [];
+  const catsSum = cats.reduce((sum, c) => sum + Math.max(0, Number(c.amount) || 0), 0);
+  const catsBase = Math.max(catsSum, Number(report.categoryTotal) || 0);
+  const catsRest = catsBase - catsSum;
+  const restShare = catsBase > 0 ? Math.round(catsRest / catsBase * 100) : 0;
+  const mixWeight = (amount) => Math.max(1, Math.round(Math.max(0, Number(amount) || 0) / catsBase * 1000));
+  const mix = catsSum > 0
+    ? `<div class="rp3Mix" role="img" aria-label="지출 상위 분류의 몫. ${escapeHtml(cats.map((c) => `${c.name} ${c.share}%`).join(", "))}${catsRest > 0 ? `, 그 밖 ${restShare}%` : ""}">${cats.map((c) => `<i style="--g:${mixWeight(c.amount)}"></i>`).join("")}${catsRest > 0 ? `<i class="is-rest" style="--g:${mixWeight(catsRest)}"></i>` : ""}</div>`
+    : "";
+  const top = `<section class="k2Card rp3Cats"><div class="k2Head"><h2>지출 상위 분류</h2><a href="${escapeHtml(`/my/analysis?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(hid)}`)}">소비 분석</a></div>`
+    + `<p class="rp3Lead">${escapeHtml(p.title)}${p.live ? " 오늘까지" : ""} 기준</p>${mix}`
+    // V22.9.151(재검토 22 와 같은 갈래 — 스스로 찾음): 지출 기록이 있는데 분류 금액이 모두 0원이면(전액 환불·0원 기록) 공용 표의 ‘분류할 지출 기록이 없습니다’ 가
+    // 밑줄 값 ‘지출 N’ 과 어긋난다. 그때만 이 화면의 문장을 쓴다(renderReportTopRows 의 출력은 그대로 — 공개 화면과 함께 쓴다).
+    + `<div class="tableWrap tableFit"><table><thead><tr><th>분류</th><th>금액</th><th>건수</th></tr></thead><tbody>${!report.currentAvailable ? `<tr><td colspan="3">기간 기록 확인 불가</td></tr>` : !cats.length && report.expenseCount > 0 ? `<tr><td colspan="3">지출 기록은 있지만 분류별 금액이 모두 0원이에요.</td></tr>` : renderReportTopRows({ top_categories: report.topCategories })}</tbody></table></div>`
+    + `${catsSum > 0 && catsRest > 0 ? `<p class="rp3Hint rp3RestLine has-won">그 밖의 분류 ${won(catsRest)} (${restShare}%)</p>` : ""}</section>`;
+
+  // ── 생활 패턴: 다섯 묶음을 한 줄씩(이름 · 금액 · 건수 · 증감). 막대는 이번 기간, 세로 눈금은 지난 기간 금액(같은 눈금).
+  let pattern;
+  if (!report.currentAvailable) {
+    pattern = `<section class="card" id="pattern"><div class="k2Head"><h2>생활 패턴</h2></div><p class="rp3Empty">기간 기록을 확인할 수 없어요.</p></section>`;
+  } else {
+    const weekendOn = Boolean(report.weekend.weekdayDays && report.weekend.days);
+    const weekendLine = weekendOn ? `<span class="rp3Nb">주말 하루 평균 ${won(report.weekend.avg)} ·</span> <span class="rp3Nb">평일 하루 평균 ${won(report.weekend.weekdayAvg)}</span> <span class="rp3Nb">(주말 비중 ${escapeHtml(String(report.weekend.share))}%)</span>` : "주말과 평일을 견줄 기록이 아직 없어요.";
+    const bucketScale = Math.max(1, ...report.buckets.map((b) => Math.max(b.amount, showDelta ? b.prevAmount : 0)));
+    const ticks = showDelta && report.buckets.some((b) => b.prevAmount > 0);
+    const rows = report.buckets.map((b) => `<li><div class="rp3RowTop"><b>${escapeHtml(b.name)}</b><strong>${won(b.amount)}</strong></div>`
+      + `<div class="rp3Track" aria-hidden="true"><i style="--f:${pct(b.amount / bucketScale * 100)}"></i>${showDelta && b.prevAmount > 0 ? `<u style="--n:${pct(b.prevAmount / bucketScale * 100)}"></u>` : ""}</div>`
+      + `<div class="rp3RowSub"><span>${numberWithCommas(b.count)}건</span>${showDelta ? rp3DeltaHtmlV229151(b.delta, b.prevAmount) : ""}</div></li>`).join("");
+    const note = noPrevious ? escapeHtml(noPreviousText) : !report.comparisonAvailable ? "기간 비교를 확인할 수 없어요." : report.biggestIncrease ? `${escapeHtml(report.biggestIncrease.name)} 지출이 ${escapeHtml(basisName)}보다 ${won(report.biggestIncrease.delta)} 늘었어요. 줄일 곳을 찾는다면 여기부터 보면 좋아요. 늘어난 금액이 곧 낭비라는 뜻은 아니에요.` : "지난 기간보다 늘어난 생활비 항목이 없어요.";
+    pattern = `<section class="card" id="pattern"><div class="k2Head"><h2>생활 패턴</h2>${basisHead}</div><p class="rp3Lead${weekendOn ? " has-won" : ""}">${weekendLine}</p>`
+      + `<ul class="rp3Rows${report.buckets.some((b) => b.amount > 0 || (showDelta && b.prevAmount > 0)) ? "" : " is-flat"}">${rows}</ul>${ticks ? `<p class="rp3Key"><span>세로 눈금은 ${escapeHtml(basisName)} 금액</span></p>` : ""}<p class="k2Note">${note}</p></section>`;
+  }
+
+  // ── 고정비와 구독: 등록한 정기 항목(상태는 글로) → 구독으로 보이는 지출 한 줄 → 접어 둔 반복 지출 후보 → 30일 안에 나갈 적립 계획.
+  // V22.9.89 Astra 5: 끝난 기간은 그 기간에 자동 기록된 정기 지출을 보이고, 지금 등록한 정기 항목은 오늘 기준 한 줄로 따로 적는다(반영 꼬리표 없음).
+  // V22.9.151(Codex 리포트 4): 달을 걸친 주의 기록을 일부만 읽었으면(currentAvailable 아님) 끝난 기간의 정기 지출을 0원·‘없어요’ 라고 단정하지 않는다 —
+  // 못 읽은 날에 자동 기록이 있었을 수 있다(6/30 월세). 표지와 같이 ‘확인 불가’ 다. 금액 자리(b)는 금액일 때만 가리기 표식(has-won)을 단다.
+  const registeredNowHint = `<p class="rp3Hint${report.recurringAvailable ? " has-won" : ""}">${report.recurringAvailable ? `지금 등록한 정기 지출은 ${numberWithCommas(report.ruleItems.length)}건, 매달 ${won(report.fixedTotal)}이에요(오늘 기준).` : "지금 등록한 정기 항목은 불러오지 못했어요."} <a href="${escapeHtml(reserveHref(currentMonthKst()))}">정기 수입·지출</a></p>`;
+  const fixedMain = report.past && !report.currentAvailable
+    ? `<h3 class="rp3Sub">이 기간에 기록된 정기 지출 <b>확인 불가</b></h3><p class="rp3Empty">선택한 주의 일부 날짜를 불러오지 못해 이 기간의 정기 지출을 확인할 수 없어요.</p>${registeredNowHint}`
+    : report.past
+    ? `<h3 class="rp3Sub">이 기간에 기록된 정기 지출 <b class="has-won">${won(report.pastFixedTotal)}</b></h3>`
+      + (report.pastFixedRows.length ? `<ul class="rp3List">${report.pastFixedRows.map((r) => `<li class="has-day">${rp3DayBadgeV229151(Number(String(r.date).slice(8, 10)) || "")}<div><b>${escapeHtml(r.memo)}</b><small>${escapeHtml(ymdWithWeekday(r.date))}</small></div><div class="amt">${won(r.amount)}</div></li>`).join("")}</ul>` : `<p class="rp3Empty">이 기간에는 정기 항목으로 자동 기록된 지출이 없어요.</p>`)
+      + registeredNowHint
+    : `<h3 class="rp3Sub">${range === "week" ? "월 정기 예정액" : "매달 나가는 정기 항목"} <b${report.recurringAvailable ? ' class="has-won"' : ""}>${report.recurringAvailable ? won(report.fixedTotal) : "확인 불가"}</b></h3>`
+      + (!report.recurringAvailable ? `<p class="rp3Empty">정기 항목을 불러오지 못했습니다. 새로고침하면 다시 시도합니다.</p>`
+        : report.ruleItems.length ? `<ul class="rp3List">${report.ruleItems.map((r) => `<li class="has-day">${rp3DayBadgeV229151(r.day)}<div><b>${escapeHtml(r.memo)}</b><small>매월 ${r.day}일${r.category ? ` · ${escapeHtml(r.category)}` : ""}</small></div><div class="amt">${won(r.amount)}<span class="lrTag ${r.applied ? "isOk" : r.spenderCheck && report.historyAvailable ? "isWarn" : ""}">${!report.historyAvailable ? "반영 확인 불가" : r.applied ? month === currentMonthKst() ? "이번 달 반영" : "선택한 달 반영" : r.spenderCheck ? "지출자 확인 필요" : "반영 전"}</span></div></li>`).join("")}</ul>`
+          : `<p class="rp3Empty">등록한 정기 지출이 없어요. <a href="${escapeHtml(reserveHref(month))}">정기 수입·지출</a>에서 월세·통신비 같은 고정비를 등록하면 여기에 모입니다.</p>`);
+  const candidateBlock = !report.historyAvailable || !report.recurringAvailable
+    ? `<p class="rp3Hint">조회하지 못한 기록이나 정기 항목이 있어 반복 지출 후보를 확인할 수 없어요.</p>`
+    : report.candidates.length
+      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${c.dayOfMonth}일 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
+      : `<p class="rp3Hint">반복 지출 후보가 아직 없어요. 석 달 넘게 기록이 쌓이면 찾아 드립니다.</p>`;
+  const upcomingBlock = report.upcoming.length
+    ? `<h3 class="rp3Sub">30일 안에 나갈 적립 계획</h3><ul class="rp3List">${report.upcoming.map((u) => `<li class="has-day">${rp3DayBadgeV229151(Number(String(u.due_date).slice(8, 10)) || "", `${Number(String(u.due_date).slice(5, 7)) || ""}월`)}<div><b>${escapeHtml(u.name)}</b><small>${escapeHtml(rp3DueTextV229151(u.due_date, u.days_left))}</small></div><div class="amt">${won(u.amount)}</div></li>`).join("")}</ul>`
+    : "";
+  const fixed = `<section class="k2Card" id="fixed"><div class="k2Head"><h2>고정비와 구독</h2>${!report.past && report.recurringAvailable && report.ruleItems.length ? `<a href="${escapeHtml(reserveHref(month))}">정기 수입·지출</a>` : ""}</div>`
+    + `<p class="rp3Lead">정기 항목으로 등록한 지출과, 기록에서 반복이 보이는 지출입니다. 등록하지 않은 반복 지출은 "후보"로만 보여 줍니다.</p>${fixedMain}`
+    + `<h3 class="rp3Sub">구독·반복 지출</h3>${report.currentAvailable ? `<p class="rp3Line">구독으로 보이는 지출 <b>${won(report.subscription.amount)}</b> (${numberWithCommas(report.subscription.count)}건)</p>` : `<p class="rp3Line">기간 구독 지출 확인 불가</p>`}`
+    + `${candidateBlock}${upcomingBlock}</section>`;
+
+  // ── 카드별 사용액과 실적 목표: 카드마다 한 줄(이름 · 금액 · 건수 · 증감) + 목표 막대. 목표 폼은 접어 두되 저장 알림이 있으면 열어 둔다.
+  // V22.9.89 U-09: 등록하지 않은 카드로 적은 지출을 목록 끝에 금액·건수와 등록 길로 보인다(예전에는 말없이 빠졌다).
+  const unregisteredHtml = report.currentAvailable && report.settingsAvailable && report.unregisteredCards.length ? `<p class="rp3Hint has-won">등록 안 된 카드: ${report.unregisteredCards.map((u) => `${escapeHtml(u.name)} ${won(u.amount)}(${numberWithCommas(u.count)}건)`).join(" · ")}. <a href="${escapeHtml(paymentHref)}">자산·결제수단</a>에 등록하면 위 목록에 함께 보여요.</p>` : "";
+  const targetOpen = Boolean(cardOk || cardErr);
+  const cardRows = report.cards.map((c) => {
+    const goal = c.target && range === "month" && report.historyAvailable && p.elapsed > 0
+      ? `<div class="lrTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, c.rate)}" aria-label="${escapeHtml(c.name)} 실적 목표 진행률"><i class="${c.reached ? "isOver" : ""}" style="width:${Math.min(100, c.rate)}%"></i></div><p class="rp3Goal has-won">${rp3ChunksV229151(`목표 ${won(c.target)} 중 ${c.rate}% · ${c.reached ? "예상 실적 목표 달성" : `${won(c.remaining)} 남음(예상)`}`)}</p>`
+      : c.target ? `<p class="rp3Goal has-won">월 실적 목표 ${won(c.target)}</p>` : `<p class="rp3Goal">실적 목표가 없어요.</p>`;
+    const form = canWrite
+      ? `<details class="rp3Fold rp3Target"${targetOpen ? " open" : ""}><summary>${c.target ? "실적 목표 바꾸기" : "실적 목표 정하기"}</summary><form method="post" action="/my/card-target/save"><input type="hidden" name="household_id" value="${escapeHtml(hid)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="range" value="${escapeHtml(range)}"/><input type="hidden" name="week" value="${escapeHtml(range === "week" ? p.start : "")}"/><input type="hidden" name="asset_id" value="${escapeHtml(c.id)}"/><input type="text" inputmode="numeric" name="target" value="${c.target ? escapeHtml(numberWithCommas(c.target)) : ""}" placeholder="월 실적 목표(원)" aria-label="${escapeHtml(c.name)} 월 실적 목표"/><button type="submit">${c.target ? "목표 바꾸기" : "목표 저장"}</button></form><p class="rp3Hint">1,000원 이상으로 적어요. 비워서 저장하면 목표를 지워요.</p></details>`
+      : "";
+    return `<li><div class="rp3RowTop"><b>${escapeHtml(c.name)}</b><strong>${won(c.amount)}</strong></div><div class="rp3RowSub"><span>${numberWithCommas(c.count)}건</span>${showDelta ? rp3DeltaHtmlV229151(c.amount - c.prevAmount, c.prevAmount) : ""}</div>${goal}${form}</li>`;
+  }).join("");
+  const cards = `<section class="k2Card" id="cards"><div class="k2Head"><h2>카드별 사용액과 실적 목표</h2>${report.currentAvailable && report.settingsAvailable && report.cards.length ? basisHead : ""}</div>`
+    + `<p class="rp3Lead">기록된 결제수단 기준 사용액이에요. 카드사가 인정하는 실적과 다를 수 있으니 "예상"으로 보세요. 실적 목표는 카드마다 직접 적습니다${range === "week" ? " (목표 진행률은 월간에서 봅니다)" : ""}.</p>${cardFlash}`
+    + (!report.currentAvailable ? `<p class="rp3Empty">기간 기록을 모두 불러오지 못해 카드 사용액을 확인할 수 없어요.</p>`
+      : !report.settingsAvailable ? `<p class="rp3Empty">카드 설정을 불러오지 못해 사용액과 목표를 확인할 수 없어요.</p>`
+        : report.cards.length ? `<ul class="rp3Cards">${cardRows}</ul>`
+          : `<p class="rp3Empty">등록한 카드가 없어요. <a href="${escapeHtml(paymentHref)}">자산·결제수단</a>에 카드를 등록하면 카드별 사용액과 실적 목표를 볼 수 있어요.</p>`)
+    + `${unregisteredHtml}</section>`;
+
+  // ── 나누기·저장(절 제목은 ‘카카오톡에 공유할 문구’ 그대로): 공유 글 복사와 인쇄·PDF 저장을 한 카드에 모은다.
+  // V22.9.151(Codex 리포트 10): 공유 글은 입력 칸(textarea)이라 공용 금액 가리기가 건드리지 않는다 — 금액 가리기를 켠 화면에도 원문 금액이 그대로 보였다.
+  // 문구 칸을 접어 두고(‘문구 미리 보기’) 복사는 접힌 채로 된다. 복사 스크립트가 기대는 #reportShare·#copyReport 는 그대로다(reportPageMainV229151 참고).
+  const shareCard = `<section class="k2Card noPrint rp3Share"><div class="k2Head"><h2>카카오톡에 공유할 문구</h2></div>`
+    + `<div class="rp3Actions"><button type="button" id="copyReport">문구 복사</button><button type="button" class="is-quiet" onclick="window.print()">인쇄·PDF 저장</button></div>`
+    + `<details class="rp3Fold rp3Peek"><summary>문구 미리 보기</summary><textarea id="reportShare" class="share" readonly aria-label="카카오톡에 공유할 문구">${escapeHtml(share)}</textarea></details>`
+    + `<p class="rp3Hint">서비스가 사용자 대신 임의로 메시지를 보내지 않습니다. 문구를 복사해 원하는 대화방에 직접 공유하면 오발송을 막을 수 있습니다.</p></section>`;
+
+  // ── 자동 생성 설정: 접어 두고, 저장 알림(msg=preference_saved·그 밖의 err)이 있으면 연다. 칸 이름·권한 갈래는 예전 그대로.
+  const autoBody = settingsUnavailable ? `<p>설정을 확인할 수 없어 변경할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.</p>`
+    : canManage ? `<form class="settings" method="post" action="/my/report-preference/save"><input type="hidden" name="household_id" value="${escapeHtml(hid)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><label><input type="checkbox" name="enabled" value="1"${preference?.enabled ? " checked" : ""}/> 자동 리포트 생성 사용</label><label><input type="checkbox" name="weekly" value="1"${preference?.weekly ? " checked" : ""}/> 매주 일요일 주간 리포트</label><label><input type="checkbox" name="monthly" value="1"${preference?.monthly ? " checked" : ""}/> 매월 말 월간 리포트</label><button type="submit">설정 저장</button></form>`
+      : `<p>현재 권한에서는 리포트 조회·복사·PDF 저장을 사용할 수 있고, 자동 생성 설정은 소유자·관리자가 변경합니다.</p>`;
+  const auto = `<section class="k2Card noPrint rp3Auto"><details${prefOk || prefErr ? " open" : ""}><summary><h2>자동 생성 설정</h2><span>${!settingsUnavailable && canManage ? (preference?.enabled ? "켜짐" : "꺼짐") : ""}</span></summary>`
+    + `<div class="rp3AutoBody"><p class="k2Note">자동 생성은 가계부 전체 설정이므로 소유자·관리자만 바꿀 수 있습니다. 생성 상태: ${savedSummaryHtml}</p>${autoBody}</div></details></section>`;
+
+  return { segment, weekChips, flash, summary, daily, top, pattern, fixed, cards, shareCard, auto };
+}
+
+// /annual 의 절들. 표지 = 남긴 돈(큰 숫자) → 수입 가운데 얼마를 썼나(문장) → 열두 달 수입·지출 막대 → 밑줄 값.
+function renderAnnualReportPartsV229151({ model, nowYear = 0, nowMonthIdx = -1, appHref = "/app" } = {}) {
+  const won = rp3WonV229151;
+  const live = model.year === nowYear;
+  const cur = live ? nowMonthIdx : -1;
+  const income = Number(model.totalInc || 0);
+  const expense = Number(model.totalExp || 0);
+  // V22.9.151(Codex 리포트 3): 연간 합계에는 그 해 날짜로 적은 기록이 모두 든다 — 오늘 뒤 날짜로 미리 적은 것까지(buildAnnualReportModel). 그런 기록이
+  // 들어 있으면 ‘지금까지’·‘들어왔고’·‘썼어요’ 처럼 이미 일어난 일로 말하지 않고(12월 25일 수입만 미리 적어도 ‘수입 100만원이 들어왔고’ 였다),
+  // 적은 기록 기준이라고 밝힌 뒤 오늘 뒤 날짜 몫을 밑줄 값에 적는다. 합계는 그대로다.
+  const futureExp = Number(model.futureExp || 0);
+  const futureInc = Number(model.futureInc || 0);
+  // V22.9.151(Codex 리포트 7 · 재검토 18·22·24): ‘기록이 있는지’ 는 금액이 아니라 건수로 본다 — 0원 기록도 기록이다. 표지 문장(기록 없음·지출 기록 없음·수입 기록 없이),
+  // ‘지금까지’ 를 쓸지(오늘 뒤 날짜 기록이 있는지), 그래프 대체 글과 월별 표(기록이 있는 달)가 모두 모델의 같은 건수를 쓴다. 건수 칸이 없는 옛 모양은 금액으로 가른다.
+  const expCount = model.expCount === undefined ? (expense > 0 ? 1 : 0) : Number(model.expCount) || 0;
+  const incCount = model.incCount === undefined ? (income > 0 ? 1 : 0) : Number(model.incCount) || 0;
+  const futureCount = model.futureExpCount === undefined ? (futureExp > 0 || futureInc > 0 ? 1 : 0) : (Number(model.futureExpCount) || 0) + (Number(model.futureIncCount) || 0);
+  const monthsCount = Array.isArray(model.monthsCount) ? model.monthsCount : model.monthsExp.map((exp, i) => (exp > 0 || Number(model.monthsInc[i] || 0) > 0 ? 1 : 0));
+  const recorded = expCount + incCount > 0;
+  const planned = live && futureCount > 0;
+  const say = !recorded ? (live ? "이 해에는 아직 기록이 없어요." : "이 해에는 기록이 없어요.")
+    : !income && !expense ? "기록은 있지만 수입과 지출이 모두 0원이에요."
+      : planned ? (income && expense ? (expense > income ? `지출 <mark>${won(expense)}</mark>이 수입 ${won(income)}보다 많아요.` : `수입 ${won(income)} 가운데 지출이 <mark>${won(expense)}</mark>이에요.`)
+        : income ? (expCount ? `수입은 ${won(income)}, 지출은 0원이에요.` : `수입은 ${won(income)}, 지출 기록은 없어요.`)
+          : (incCount ? `수입은 0원, 지출은 <mark>${won(expense)}</mark>이에요.` : `수입 기록 없이 지출이 <mark>${won(expense)}</mark>이에요.`))
+        : income && expense ? (expense > income ? `수입 ${won(income)}보다 많은 <mark>${won(expense)}</mark>을 썼어요.` : `수입 ${won(income)} 가운데 <mark>${won(expense)}</mark>을 썼어요.`)
+          : income ? (expCount ? `수입 ${won(income)}이 들어왔고 지출은 0원이에요.` : `수입 ${won(income)}이 들어왔고 지출 기록은 없어요.`)
+            : (incCount ? `수입은 0원이고 <mark>${won(expense)}</mark>을 썼어요.` : `수입 기록 없이 <mark>${won(expense)}</mark>을 썼어요.`);
+  const scale = Math.max(1, ...model.monthsExp, ...model.monthsInc);
+  // 그릴 막대가 있는지는 금액으로(0원뿐이면 낮은 빈 그림), 기록이 있는 달은 건수로 본다.
+  const hasAmounts = model.monthsExp.some((exp, i) => exp > 0 || Number(model.monthsInc[i] || 0) > 0);
+  const monthsWithRows = monthsCount.map((count, i) => ({ i, count: Number(count) || 0 })).filter((m) => m.count > 0);
+  // V22.9.151(Codex 리포트 9): 달마다의 정확한 금액은 막대의 title(마우스로만 보이고, 금액 가리기를 켜도 원금액이 남았다)이 아니라 아래 접힌 표로 준다.
+  // 표의 금액은 ‘N원’ 글자라 공용 금액 가리기가 싼다. 막대 묶음의 대체 글에도 금액을 싣지 않는다(같은 값이 표에 있다).
+  const months = model.monthsExp.map((exp, i) => {
+    const inc = Number(model.monthsInc[i] || 0);
+    return `<span class="${i === cur ? "is-cur" : live && i > cur ? "is-later" : ""}"><i class="isIn${inc > 0 ? "" : " isZero"}" style="--h:${rp3RatioV229151(inc / scale)}"></i><i class="isOut${exp > 0 ? "" : " isZero"}" style="--h:${rp3RatioV229151(exp / scale)}"></i><b>${i + 1}</b></span>`;
+  }).join("");
+  const monthsLabel = `${model.year}년 월별 수입과 지출 막대 그림. ${monthsWithRows.length ? `기록이 있는 달은 ${monthsWithRows.map((m) => `${m.i + 1}월`).join("·")}이고, 달마다의 금액은 바로 아래 ‘월별 금액 보기’ 표에 있어요.` : "기록이 있는 달이 없어요."}`;
+  const monthTable = monthsWithRows.length
+    ? `<details class="rp3Fold rp3MonthTable"><summary>월별 금액 보기</summary><div class="tableWrap tableFit"><table><thead><tr><th scope="col">달</th><th scope="col">수입</th><th scope="col">지출</th></tr></thead><tbody>${model.monthsExp.map((exp, i) => `<tr><th scope="row">${i + 1}월</th><td>${won(model.monthsInc[i])}</td><td>${won(exp)}</td></tr>`).join("")}</tbody></table></div></details>`
+    : "";
+  const savings = Number(model.savings || 0);
+  const cover = `<section class="k2Card rp3Cover"><h2 class="k2Sr">한 해 요약</h2><div class="k2Top"><p class="k2Eyebrow">연간 ${savings >= 0 ? "저축" : "적자"}</p><p class="rp3Scope">${model.year}년 ${live ? (planned ? "날짜로 적은 기록" : "지금까지") : "한 해"}</p></div>`
+    + `<p class="k2Big${numberWithCommas(Math.abs(savings)).length >= 11 ? " is-long" : ""}"><b data-ab-num-unit="원">${numberWithCommas(Math.abs(savings))}</b><small>원</small></p>`
+    + `<p class="rp3Say${rp3HasWonV229151(say)}">${say}</p>`
+    + `<figure class="rp3Fig${hasAmounts ? "" : " is-flat"}"><div class="rp3Months" role="img" aria-label="${escapeHtml(monthsLabel)}">${months}</div><figcaption class="rp3Keys"><span class="isIn">수입</span><span class="isOut">지출</span></figcaption>${monthTable}</figure>`
+    + `<section class="grid"><dl class="k2Foot"><div><dt>연간 수입</dt><dd class="has-won">${won(income)}</dd>${planned && futureInc ? `<dd class="rp3FootNote has-won">오늘 뒤 날짜 기록 ${won(futureInc)} 포함</dd>` : ""}</div><div><dt>연간 지출</dt><dd class="has-won">${won(expense)}</dd>${model.futureExp ? `<dd class="rp3FootNote has-won">오늘 뒤 날짜 기록 ${won(model.futureExp)} 포함</dd>` : ""}</div><div>${model.avgMonths ? `<dt class="rp3FootSplit"><span>월 평균 지출</span><i> · </i><span class="rp3FootNote">${planned ? "오늘까지 " : ""}기록 있는 ${model.avgMonths}개월</span></dt>` : "<dt>월 평균 지출</dt>"}<dd class="has-won">${won(model.monthAvgExp)}</dd></div></dl></section></section>`;
+  const catMax = Math.max(1, ...model.catTop.map((c) => c.amount));
+  const catRows = model.catTop.map((c) => {
+    const key = categoryKey(c.category, "expense", "");
+    return `<li data-ck="${escapeHtml(key)}"><span class="abCat" data-ck="${escapeHtml(key)}" aria-hidden="true"><i class="abCatIcon"></i></span><div><p><span>${escapeHtml(c.category)}</span></p><span aria-hidden="true"><i style="--w:${rp3PctV229151(c.amount / catMax * 100)}"></i></span></div><b>${won(c.amount)}</b></li>`;
+  }).join("");
+  const top = `<section class="k2Card rp3Top6"><div class="k2Head"><h2>연간 카테고리 TOP6</h2></div>${model.catTop.length ? `<ul class="rp3CatList">${catRows}</ul>` : `<p class="rp3Empty">이 해에는 지출 기록이 없습니다.</p>`}</section>`;
+  // V22.9.89 U-08(V2, 사용자 결정 D-8 = A, Astra 6): 연말정산 칸에는 ‘예상 N원’(사용액 × 15%·30%)을 두지 않는다. 사용액 두 칸과 참고용 안내만 둔다(문구 그대로).
+  const savingsLabel = savings >= 0 ? `저축 ${numberWithCommas(savings)}원` : `적자 ${numberWithCommas(Math.abs(savings))}원`;
+  const tax = `<section class="k2Card rp3Tax"><div class="k2Head"><h2>연말정산 참고</h2></div><p class="rp3Lead has-won">${rp3ChunksV229151(`${savingsLabel} · 연간 총수입 ${won(income)}`)}</p>`
+    + `<div class="rp3Deduct"><div><small>신용카드 사용액</small><b>${won(model.creditSpend)}</b><small>공제율 15%</small></div><div><small>체크·현금·간편결제</small><b>${won(model.deductibleSpend)}</b><small>공제율 30%</small></div></div>`
+    + `<p>공제는 총급여의 25%를 넘게 쓴 부분부터 계산돼요. 문턱을 넘은 뒤에는 체크카드·현금영수증 공제율이 더 높아요.</p><p class="k2Note">여기 표시되는 금액과 공제율은 참고용 안내입니다. 실제 소득공제는 국세청 연말정산 간소화 자료와 공제 한도·총급여 기준에 따라 달라집니다.</p></section>`;
+  const exportCard = `<section class="k2Card rp3Export"><div class="k2Head"><h2>내보내기</h2></div><div class="actions rp3Actions"><button type="button" class="btn" onclick="window.print()">PDF로 저장 / 인쇄</button><a class="btn light is-quiet" href="${escapeHtml(appHref)}">가계부로 이동</a></div></section>`;
+  return { cover, top, tax, exportCard };
+}
+
+// V22.9.151(Codex 리포트 8·10): 두 리포트 화면이 함께 싣는 작은 스크립트. 문서에 글자로 실리므로(toString) 바깥 이름을 쓰지 않는다.
+// - 인쇄: 접어 둔 반복 지출 후보·비교 기준·월별 표는 본문이라 PDF 에도 남아야 한다. 인쇄 직전에 펴고 끝나면 되돌린다. 카드 목표 폼(조작 요소)과
+//   화면 전용 절(.noPrint)은 펴지 않는다. 스크립트가 없는 브라우저는 화면 CSS 의 인쇄 규칙(::details-content)이 같은 일을 한다.
+// - 공유 문구: 문구 칸은 접혀 있어도 복사된다(복사는 livingReportCopyMain 이 한다 — 이 스크립트를 그 앞에 실어 누름을 먼저 듣는다). 클립보드 API 가
+//   없는 브라우저는 고른 글을 복사하는 옛 길을 쓰는데 그 길은 칸이 보여야 하므로 누를 때 펴 주고, 복사가 막혀 ‘직접 복사’ 안내로 넘어가면
+//   그때 칸을 펴서 고른 글이 보이게 한다.
+//   V22.9.151(Codex 재검토 25): 옛 길로 복사가 되면(‘복사됨’) 펴기 전 상태로 되돌린다 — 접혀 있던 칸이 복사 뒤에 원문 금액을 보인 채 남았다.
+//   펴 둔 채로 두는 것은 사람이 직접 복사해야 할 때(‘직접 복사’ 안내)와 사람이 먼저 펴 둔 때뿐이다.
+function reportPageMainV229151() {
+  var main = document.querySelector("main.rp3");
+  if (!main) return;
+  var opened = [];
+  window.addEventListener("beforeprint", function () {
+    opened = Array.prototype.filter.call(main.querySelectorAll("details"), function (el) { return !el.open && !el.classList.contains("rp3Target") && !el.closest(".noPrint"); });
+    opened.forEach(function (el) { el.open = true; });
+  });
+  window.addEventListener("afterprint", function () { opened.forEach(function (el) { el.open = false; }); opened = []; });
+  var button = document.getElementById("copyReport"), text = document.getElementById("reportShare");
+  var peek = text && text.closest ? text.closest("details") : null;
+  if (!button || !text || !peek) return;
+  button.addEventListener("click", function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) return;
+    var wasOpen = peek.open;
+    peek.open = true;
+    setTimeout(function () { if (!wasOpen && button.textContent.indexOf("직접 복사") < 0) peek.open = false; }, 0);
+  });
+  if (typeof MutationObserver !== "function") return;
+  new MutationObserver(function () {
+    if (peek.open || button.textContent.indexOf("직접 복사") < 0) return;
+    peek.open = true; text.focus(); text.select();
+  }).observe(button, { childList: true, characterData: true, subtree: true });
+}
+
 
 // V22.9.76 감사 C-3: 분석 화면의 ?err= 는 화면 안 오류 문구 표(errorMessages)에서 찾는다. constructor·toString 처럼
 // 모든 객체가 물려받는 이름이 오면 그 함수 본문("function Object() { [native code] }")이 보였으므로, 그런 이름은
@@ -38408,34 +38861,21 @@ function shiftMonthString(month = currentMonthKst(), delta = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-async function handleMySettingsPage(request, env, url, budgetDraft = null) {
+// V22.9.151: ‘전체 요약’(/my/settings — 요약 + 예산 폼 한 벌 더 + 저장된 예산 표 + 링크)은 새 예산 화면(/budgets)이 대신한다. 이 주소는 예산 화면으로 넘긴다
+// (달·가계부·알림 값은 그대로 들고 간다). 카카오톡 답의 ‘설정 열기’ 링크와 옛 즐겨찾기가 이 주소로 온다. 권한이 없는 구성원도 예산 화면은 볼 수 있다.
+async function handleMySettingsPage(request, env, url) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
-  const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  // V22.9.16: 아홉 번을 줄줄이 기다리던 화면이다. 서로 필요 없는 조회는 함께 던진다.
-  const [user, { households, selected, restricted, invalidRequested }] = await Promise.all([
-    fetchUserById(env, userId),
-    getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || ""),
-  ]);
-  if (restricted) return myAccessStatusResponse({ env, user, household: restricted, role: restricted.role, month });
-  // V22.9.63 감사(웹 2): 내 가계부가 아닌 ID 는 시작 화면이 아니라 찾을 수 없음(404)으로 답한다(V22.9.37 H9, /menu 와 같다).
-  if (invalidRequested && households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: invalidRequested });
-  if (!selected) return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
-  if (!canManageMyHousehold(selected.role)) return myAccessStatusResponse({ env, user, household: selected, role: selected.role, month, manageOnly: true, screen: "settings" });
-  // V22.8.81: 키워드 편집기는 /keyword-guide 한 곳으로 모았다. 여기서는 더 읽지 않는다.
-  const [rows, budgetRead, customCategories, recurring] = await Promise.all([
-    fetchAdminRows(env, { month, householdId: selected.id, type: "all" }),
-    // V22.9.34 감사 S3: 예산 일괄 폼은 엄격하게 읽는다. 못 읽으면 빈 폼을 그리지 않는다.
-    fetchBudgets(env, selected.id, month, { strict: true }).then(async (list) => ({ ok: true, rows: list, fingerprint: await budgetPlanFingerprint(list) })).catch((error) => ({ ok: false, rows: [], error })),
-    fetchCustomCategories(env, selected.id),
-    // V22.9.79 D-25: 정기 항목 목록을 못 읽으면 null 이다(빈 목록으로 읽어 ‘아직 정기지출이 없습니다’라고 하지 않는다).
-    fetchRecurringStrict(env, selected.id).catch(() => null),
-  ]);
-  if (!budgetRead.ok) rememberOpsEvent({ kind: "budget_plan_read_failed", severity: "warn", path: "/my/settings", method: "GET", detail: safeError(budgetRead.error) });
-  const budgets = budgetRead.rows;
-  const planFingerprint = budgetRead.ok ? budgetRead.fingerprint : "";
-  const budget = budgetSummary(rows, budgets);
-  return htmlResponse(renderMySettingsHtml({ env, url, user, month, households, selected, rows, budgets, budget, customCategories, recurring, budgetReadFailed: !budgetRead.ok, planFingerprint, budgetDraft, msg: url.searchParams.get("msg") || "", err: url.searchParams.get("err") || "" }));
+  // 내 가계부가 아닌 id 를 적은 주소는 예전 화면처럼 찾을 수 없음(404)으로 답한다(V22.9.63 — 넘기기만 하면 가계부 목록의 안내로 바뀌었다, V151 Codex P2).
+  const requestedHousehold = String(url.searchParams.get("household_id") || "").trim();
+  if (requestedHousehold) {
+    const [user, access] = await Promise.all([fetchUserById(env, userId), getMySelectedHousehold(env, userId, requestedHousehold)]);
+    if (access.invalidRequested && access.households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+  }
+  const qs = new URLSearchParams();
+  for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }
+  const query = qs.toString();
+  return redirectResponse(`/budgets${query ? `?${query}` : ""}`);
 }
 
 async function handleMyBudgetSave(request, env) {
@@ -38451,18 +38891,38 @@ async function handleMyBudgetSave(request, env) {
   // V22.9.37 감사 N8·N9: 틀린 월은 이번 달로 떨어지지 않고 거절하고, 금액은 거래 상한(20억)을 넘지 않는다.
   if (!validMonth(monthInput)) return redirectResponse(mySettingsLocation(month, selected.id, { err: "budget_month_invalid" }));
   const category = String(form.get("category") || "__total").trim() || "__total";
-  const amount = readOptionalFormAmount(form);
+  // V22.9.151: 예산 화면의 ‘전체 예산 한 줄’ 폼(계획 지문을 실어 보낸다)은 금액을 비워 저장하면 그 줄을 지운다(0 과 같다). 그 밖의 요청은 예전처럼 빈 금액을 거절한다.
+  const planFingerprint = String(form.get("plan_fingerprint") || "");
+  // 지우기는 사용자가 금액 칸을 비워(또는 0 으로) 보냈을 때만이다 — 금액 칸이 아예 없는 요청은 틀린 요청으로 거절한다(재검토 P1).
+  const amount = category === "__total" && planFingerprint && form.has("amount") && String(form.get("amount")).trim() === "" ? 0 : readOptionalFormAmount(form);
   if (amount === null) return redirectResponse(mySettingsLocation(month, selected.id, { err: "budget_amount_invalid" }));
   if (amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(mySettingsLocation(month, selected.id, { err: "amount_too_large" }));
+  // V22.9.151: 예산 화면의 ‘전체 예산 한 줄’ 폼은 계획 지문을 실어 보낸다 — 일괄 저장과 같은 잠금·지문 안에서 바꾼다(오래 열어 둔 화면의 저장을 막는다).
+  // 지문이 없는 요청(예전 화면·다른 분류의 단건 저장)은 아래 예전 길 그대로다.
+  if (category === "__total" && planFingerprint) {
+    try {
+      const outcome = await saveMyBudgetTotalLockedV229151(env, selected.id, month, amount, planFingerprint);
+      const code = { saved: "", changed: "budget_changed", read_failed: "budget_read_failed", too_many: "budget_plan_too_many", unknown: "db_write_unknown" }[outcome];
+      return redirectResponse(mySettingsLocation(month, selected.id, code === "" ? { msg: "budget_saved" } : { err: code || "budget_save_failed" }));
+    } catch (err) {
+      rememberOpsEvent({ kind: "my_budget_save_failed", severity: "warn", path: "/my/budget/save", method: "POST", detail: safeError(err) });
+      return redirectResponse(mySettingsLocation(month, selected.id, { err: /settings_rmw_busy/.test(safeError(err)) ? "budget_busy" : isUncertainStorageWrite(err) ? "db_write_unknown" : "budget_save_failed" }));
+    }
+  }
   try {
-    await supabase(env, "/rest/v1/accountbook_budgets?on_conflict=household_id,month,category", {
-      method: "POST",
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ household_id: selected.id, month, category, amount }),
+    // V22.9.151(재검토): 지문 없는 단건 저장도 그 달의 다른 예산 쓰기(일괄 저장·전체 예산 한 줄)와 같은 잠금 안에서 한다 — 서로의 읽기와 쓰기 사이에 끼지 않는다.
+    await withBudgetPlanLease(env, selected.id, month, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, "/rest/v1/accountbook_budgets?on_conflict=household_id,month,category", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ household_id: selected.id, month, category, amount }),
+      });
     });
     return redirectResponse(mySettingsLocation(month, selected.id, { msg: "budget_saved" }));
   } catch (err) {
     rememberOpsEvent({ kind: "my_budget_save_failed", severity: "warn", path: "/my/budget/save", method: "POST", detail: safeError(err) });
+    if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(mySettingsLocation(month, selected.id, { err: "budget_busy" }));
     return redirectResponse(mySettingsLocation(month, selected.id, { err: "budget_save_failed" }));
   }
 }
@@ -38757,41 +39217,6 @@ function mostFrequentValue(values = []) {
   return Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
 }
 
-function renderMySettingsHtml({ env, url, user, month, households, selected, rows = [], budgets, budget, customCategories, recurring, budgetReadFailed = false, planFingerprint = "", budgetDraft = null, msg = "", err = "" }) {
-  const title = escapeHtml(appName(env));
-  const hh = `household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}`;
-  const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === selected.id ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)} · ${escapeHtml(userHouseholdRoleLabel(h.role || "member"))}</option>`).join("");
-  const incomeRows = budgetDraft ? budgetDraftRows(budgetDraft, "income") : incomeBudgetRows(budgets).filter((r) => r.stored || Number(r.amount || 0) > 0);
-  while (!budgetDraft && incomeRows.length < 2) incomeRows.push({ name: defaultIncomeBudgetNames()[incomeRows.length] || "기타수입", amount: 0 });
-  const expenseAllRows = expenseBudgetRows(budgets, customCategories);
-  const expenseSetRows = expenseAllRows.filter((r) => Number(r.amount || 0) > 0);
-  const starterNames = ["외식", "교통", "생활용품", "보험", "카페/간식"];
-  const savedEditRows = expenseAllRows.filter(row => row.stored);
-  const budgetEditRows = budgetDraft ? budgetDraftRows(budgetDraft, "expense") : savedEditRows.length ? savedEditRows : starterNames.map((name) => ({ name, amount: 0 }));
-  const incomePlanTotal = budgetCenterSummary(rows, budgets).incomeBudget;
-  const expensePlanTotal = sumBudgetAmounts(expenseSetRows);
-  const budgetCenter = budgetCenterSummary(rows, budgets);
-  const actualIncomeList = budgetCenter.actualIncomeCategories.length
-    ? budgetCenter.actualIncomeCategories.map((item) => `<li><span>${escapeHtml(item.category)}</span><b>${numberWithCommas(item.amount)}원</b><small>${numberWithCommas(item.count)}건</small></li>`).join("")
-    : `<li class="emptyIncome">아직 이번 달 수입 기록이 없습니다.</li>`;
-  const recurringInfo = recurringSummary(recurring);
-  const recurringUnavailable = recurring === null;
-  const recurringMoney = (value) => recurringUnavailable ? "확인 불가" : `${numberWithCommas(value)}원`;
-  const categoryRows = defaultExpenseBudgetNames(customCategories);
-  const categoryOptions = [`<option value="">직접입력</option>`, ...categoryRows.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)].join("");
-  const incomeOptions = [`<option value="">직접입력</option>`, ...defaultIncomeBudgetNames().map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)].join("");
-  // V22.9.149: 정기 항목의 추가·고치기·지우기는 정기 수입·지출 화면 한 곳에서 한다(이 화면은 요약과 그 화면으로 가는 단추만 — 저장 경로 /my/recurring/* 는 그대로 둔다).
-  const incomeInputs = incomeRows.map((r) => `<div class="budgetLine incomeLine"><input name="income_name" value="${escapeHtml(r.name)}" placeholder="직접입력: 수입 종류"/><select class="pickValue">${incomeOptions}</select><input name="income_amount" value="${escapeHtml(typeof r.amount === "number" ? String(r.amount || "") : String(r.amount ?? ""))}" inputmode="numeric" placeholder="예상 수입"/></div>`).join("");
-  // V22.9.26: 설정한 분류를 모두 그린다. 12행만 그리면 저장(월 전체 교체)이 13번째부터 지웠다.
-  const expenseInputs = budgetEditRows.map((r) => `<div class="budgetLine expenseLine"><input name="budget_category" value="${escapeHtml(r.name)}" placeholder="직접입력: 예산 분류"/><select class="pickValue">${categoryOptions}</select><input name="budget_amount" value="${escapeHtml(typeof r.amount === "number" ? String(r.amount || "") : String(r.amount ?? ""))}" inputmode="numeric" placeholder="예산 금액"/></div>`).join("");
-  const budgetListRows = expenseSetRows.length ? expenseSetRows.map((r) => {
-    const spent = Number(budget.categoryAlerts.find(item => normalizeText(item.category) === normalizeText(r.name))?.spent || 0);
-    const remain = Math.max(0, Number(r.amount || 0) - spent);
-    const rate = Number(r.amount || 0) ? Math.round(spent / Number(r.amount || 0) * 100) : 0;
-    return `<tr><td data-label="분류"><b>${escapeHtml(r.name)}</b></td><td data-label="예산">${numberWithCommas(r.amount)}원</td><td data-label="사용">${numberWithCommas(spent)}원</td><td data-label="남음">${numberWithCommas(remain)}원</td><td data-label="사용률">${rate}%</td></tr>`;
-  }).join("") : `<tr><td colspan="5">아직 저장된 분류별 예산이 없습니다. 필요한 분류만 추가해서 저장하세요.</td></tr>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 설정</title><style>${myNavCss()}${moneyPlanTabsCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:linear-gradient(180deg,#fff9d9,#f8fafc 50%,#eef2f7);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;color:#101828;letter-spacing:-.025em}.wrap{max-width:1240px;margin:0 auto;padding:16px 16px 120px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:14px 0;box-shadow:0 12px 30px rgba(15,23,42,.06)}.hero p,.muted{color:#667085;line-height:1.55;font-size:13px}.summaryGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.summaryBox{background:#f8fafc;border:1px solid #e8edf4;border-radius:18px;padding:14px;min-width:0}.summaryBox b{display:block;font-size:20px;overflow-wrap:anywhere}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.budgetForm{display:grid;grid-template-columns:1fr 1fr;gap:14px}.budgetLine{display:grid;grid-template-columns:1.2fr .9fr 150px;gap:8px;margin:8px 0}.budgetLine>*{min-width:0}.incomeSummary{list-style:none;padding:0;margin:10px 0;display:grid;gap:8px}.incomeSummary li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;border:1px solid #e8edf4;border-radius:13px;padding:10px 12px}.incomeSummary li span{font-weight:400}.incomeSummary li small{color:#5f6b7a}.incomeSummary .emptyIncome{display:block;color:#667085;background:#f8fafc}input,select{border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit;background:#fff}button,.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;background:#111827;color:#fff!important;padding:12px 14px;text-decoration:none;font-weight:1000;cursor:pointer}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.danger{background:#ef4444!important}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:14px;padding:11px}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:14px;padding:11px}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.scroll{overflow:auto;border:1px solid #e8edf4;border-radius:18px}details.fold{border:1px solid #e8edf4;border-radius:22px;background:#fff;padding:6px 14px}details.fold summary{cursor:pointer;font-weight:1000;padding:12px 4px}.sectionNote{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:16px;padding:12px;font-size:13px;line-height:1.55}.keywordGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.keywordCard{display:grid;grid-template-columns:110px 1fr auto;gap:8px;align-items:center;border:1px solid #e8edf4;border-radius:16px;padding:10px;background:#f8fafc}.keywordCard label{font-weight:1000}.addBtn{background:#eef2ff!important;color:#3730a3!important;border:1px solid #c7d2fe}@media(max-width:900px){.budgetForm,.keywordGrid{grid-template-columns:1fr}.budgetLine,.keywordCard{grid-template-columns:1fr}.toolbar>*{width:100%}}@media(max-width:600px){.wrap{padding:10px 10px 126px}.hero,.card{padding:16px;border-radius:19px}.summaryGrid{grid-template-columns:1fr 1fr}.summaryBox b{font-size:18px}.incomeSummary li{grid-template-columns:1fr auto}.incomeSummary li small{grid-column:1/-1}.budgetLine input,.budgetLine select{width:100%;font-size:16px}}@media(max-width:360px){.summaryGrid{grid-template-columns:1fr}}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "settings")}<div class="pageMain">${renderMoneyPlanTabs("settings", { month, householdId: selected.id })}<section class="hero"><h1>전체 요약</h1><p>이번 달 요약과 예산·정기 설정을 한 화면에서 봅니다. 각 항목은 위 탭에서 더 자세히 볼 수 있습니다. 실제 수입은 기록에서 자동 합산하고, 예상 수입과 지출 한도는 종류·분류별 행의 합계로 계산합니다.</p></section>${msg ? `<div class="ok">${budgetPlanMessage(msg) || formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${budgetPlanMessage(err) || formatMessage(err)}</div>` : ""}<section class="card"><form method="get" action="/my/settings" class="toolbar"><select name="household_id">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button><a class="btn secondary" href="/app?${hh}">홈</a></form></section><section class="card"><h2>이번 달 요약</h2><div class="summaryGrid"><div class="summaryBox"><span class="muted">실제 수입 · 기록 자동합계</span><b>${numberWithCommas(budgetCenter.actualIncome)}원</b></div><div class="summaryBox"><span class="muted">예상 수입 · 종류별 합계</span><b>${numberWithCommas(incomePlanTotal)}원</b></div><div class="summaryBox"><span class="muted">지출 예산 · 분류별 합계</span><b>${numberWithCommas(expensePlanTotal)}원</b></div><div class="summaryBox"><span class="muted">이번 달 지출</span><b>${numberWithCommas(budget.expense || 0)}원</b><span class="muted">예산 사용 ${budget.rate || 0}%</span></div></div><h3>실제 수입 분류</h3><ul class="incomeSummary">${actualIncomeList}</ul></section><section class="card"><h2>예상 수입 + 지출 예산</h2><p class="muted">월 총액을 따로 입력하지 않습니다. 수입 종류와 지출 분류별 금액을 고치면 저장 전 미리보기를 계산합니다. 위 요약은 저장된 계획입니다. 빈 행과 0원 행은 저장하지 않습니다.</p>${budgetReadFailed && !budgetDraft ? `<p class="error" role="alert">예산을 불러오지 못해 지금은 편집할 수 없습니다. 저장된 예산은 그대로이니 잠시 뒤 새로고침해 주세요.</p>` : `<form method="post" action="/my/budget-bulk/save" id="budgetBulkForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="plan_fingerprint" value="${escapeHtml(budgetDraft ? budgetDraft.fingerprint : planFingerprint)}"/><div class="budgetForm"><div><h3>예상 수입 종류</h3><div id="incomeRows">${incomeInputs}</div><p><button type="button" class="addBtn" data-add="income">+ 수입 종류 추가</button></p><div class="sectionNote">급여·부수입을 고르거나 왼쪽 칸에 직접 이름을 입력하세요. 입력한 행의 합계가 예상 수입입니다.</div></div><div><h3>지출 분류별 한도</h3><div id="expenseRows">${expenseInputs}</div><p><button type="button" class="addBtn" data-add="expense">+ 지출 분류 추가</button></p><div class="sectionNote">외식·교통 등 필요한 분류만 입력하세요. 분류별 합계가 이번 달 전체 지출 예산입니다.</div></div></div>${renderBudgetPlanPreview(incomeRows, budgetEditRows, budgets, budgetDraft?.error || "", "/my/settings?" + hh)}<p><button type="submit">종류별 수입·분류별 예산 저장</button></p></form>`}</section><section class="card"><h2>저장된 분류별 지출 예산</h2><p class="muted">상위·하위 예산의 행별 사용액은 겹칠 수 있습니다. 전체 사용액은 거래마다 한 번만 계산합니다. 분류별 배분 합계: <b>${numberWithCommas(expensePlanTotal)}원</b></p><div class="scroll abStackWrap"><table class="abStackTable"><thead><tr><th>분류</th><th>예산</th><th>사용</th><th>남음</th><th>사용률</th></tr></thead><tbody>${budgetListRows}</tbody></table></div></section><section class="card"><h2>정기 수입·지출 자동 기록</h2><div class="summaryGrid"><div class="summaryBox"><span class="muted">정기지출 합계</span><b>${recurringMoney(recurringInfo.expense)}</b></div><div class="summaryBox"><span class="muted">정기수입 합계</span><b>${recurringMoney(recurringInfo.income)}</b></div><div class="summaryBox"><span class="muted">월 순정기액</span><b>${recurringMoney(recurringInfo.net)}</b></div><div class="summaryBox"><span class="muted">등록 건수</span><b>${recurringUnavailable ? "확인 불가" : `${numberWithCommas(recurringInfo.count)}건`}</b></div></div>${recurringUnavailable ? `<p class="muted" role="status">정기 항목 목록을 불러오지 못했어요. 새로고침해 다시 확인해 주세요.</p>` : ""}<p class="muted">추가·고치기·지우기는 <b>정기 수입·지출</b> 화면 한 곳에서 합니다. 같은 항목을 두 곳에서 고치면 어느 쪽이 최신인지 헷갈립니다.</p><p><a class="btn" href="/reserve-plans?${hh}#fixed">정기 수입·지출 열기</a></p></section><section class="card"><h2>분류·키워드</h2><p class="muted">가족이 실제로 쓰는 표현을 수입·지출 분류에 연결하는 화면은 <b>관리 &gt; 분류·키워드</b> 한 곳에만 둡니다. 같은 편집기를 두 곳에서 열면 어느 쪽이 최신인지 헷갈립니다.</p><p><a class="btn secondary" href="/keyword-guide?${hh}">분류·키워드 관리 열기</a></p></section></div></div></main></body></html>`;
-}
 function myReturnLocation(month = currentMonthKst(), householdId = "", extra = {}) {
   const qs = new URLSearchParams();
   qs.set("month", validMonth(month) || currentMonthKst());
@@ -40189,7 +40614,8 @@ function createBudgetPlanContract(normalizeCategory, scanMoney) {
 }
 
 
-const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v22993.js";
+// V22.9.151: 저장 띠가 전체 예산 한 줄(__total)을 세도록 스크립트가 바뀌어 주소를 올렸다(앞 주소 …-v22993.js 의 보관은 적용 판의 일 — 지금은 시안).
+const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229151.js";
 
 function budgetPlanInput(incomeRows = [], expenseRows = []) {
   return {
@@ -40305,7 +40731,7 @@ function budgetPlanPreviewClientMain(contract) {
       if (kind === "totals") {
         if (!latestResult?.valid) return;
         const result = latestResult;
-        message = document.documentElement.hasAttribute("data-ab-hide-amounts") ? hiddenAmountMessage : `예상 수입 ${result.income.toLocaleString("ko-KR")}원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원, 계획상 차액 ${result.net.toLocaleString("ko-KR")}원. ${state.textContent}`;
+        message = document.documentElement.hasAttribute("data-ab-hide-amounts") ? hiddenAmountMessage : result.income === 0 ? `예상 수입 0원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원. 계획상 남는 돈은 예상 수입을 적으면 보여요. ${state.textContent}` : `예상 수입 ${result.income.toLocaleString("ko-KR")}원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원, 계획상 차액 ${result.net.toLocaleString("ko-KR")}원. ${state.textContent}`;
       }
       writeAnnouncement(message, kind);
     }, immediate ? 0 : 650);
@@ -40339,11 +40765,27 @@ function budgetPlanPreviewClientMain(contract) {
       line.querySelector("[data-budget-remove]").setAttribute("aria-label", `${kind === "income" ? "수입" : "지출"} ${index + 1}행 제거`);
     }));
     preview.dataset.state = result.valid ? "valid" : "invalid";
+    // V22.9.151: 전체 예산 한 줄(data-kept-total)이 있고 분류별 한도를 하나도 적지 않았으면 그 값이 지출 예산이다(저장해도 그 줄이 남는다 — 저장 처리와 같은 규칙).
+    const kept = Number(preview.dataset.keptTotal || 0);
+    let useKept = result.valid && kept > 0 && result.expense === 0;
+    // 남기는 전체 예산 한 줄까지 100행이다(서버의 같은 규칙 — 넘으면 저장을 거절한다).
+    if (useKept && result.rows.length >= 100) {
+      result.valid = false;
+      preview.dataset.state = "invalid";
+      result.errors = [...result.errors, { kind: "plan", index: -1, field: "", code: "budget_plan_too_many", message: "전체 예산 한 줄을 포함해 100행까지 저장할 수 있습니다. 행을 줄여 주세요." }];
+      useKept = false;
+    }
+    const shown = { income: result.income, expense: useKept ? kept : result.expense, net: useKept ? result.income - kept : result.net };
+    // 읽어 주는 합계(아래 announce 의 totals)도 화면에 보이는 값과 같게 한다.
+    if (result.valid) latestResult = { ...result, expense: shown.expense, net: shown.net };
+    const keptNote = preview.querySelector("[data-budget-kept-note]");
+    if (keptNote) keptNote.hidden = !useKept;
     preview.querySelectorAll("[data-budget-total]").forEach(output => {
-      const text = result.valid ? result[output.dataset.budgetTotal].toLocaleString("ko-KR") + "원" : "계산 보류";
+      // 예상 수입을 하나도 적지 않았으면 ‘계획상 남는 돈’ 은 셈하지 않는다(머리 카드와 같은 기준 — 예전에는 지출 예산만큼 음수였다).
+      const text = !result.valid ? "계산 보류" : output.dataset.budgetTotal === "net" && result.income === 0 ? "예상 수입을 적으면 보여요" : shown[output.dataset.budgetTotal].toLocaleString("ko-KR") + "원";
       if (output.textContent !== text) output.textContent = text;
     });
-    const message = result.valid ? result.net < 0 ? "계획한 지출이 예상 수입보다 큽니다. 음수 차액도 저장할 수 있습니다." : "현재 입력한 계획을 계산했습니다. 저장 버튼을 눌러 확정해 주세요." : "오류가 있어 현재 합계를 계산하지 않았습니다. 표시한 행을 고쳐 주세요.";
+    const message = result.valid ? result.income > 0 && shown.net < 0 ? "계획한 지출이 예상 수입보다 큽니다. 음수 차액도 저장할 수 있습니다." : "현재 입력한 계획을 계산했습니다. 저장 버튼을 눌러 확정해 주세요." : "오류가 있어 현재 합계를 계산하지 않았습니다. 표시한 행을 고쳐 주세요.";
     state.textContent = message;
     const errorText = result.errors.map(error => `${error.kind === "plan" ? "계획" : `${error.kind === "income" ? "수입" : "지출"} ${error.index + 1}행`}: ${error.message}`).join(" ");
     errorsBox.textContent = errorText;
@@ -40441,6 +40883,35 @@ function pinnedBudgetNormalizeText(text) {
 
 function budgetPlanPreviewJsAsset() {
   return `(${budgetPlanPreviewClientMain.toString()})((${createBudgetPlanContract.toString()})(${pinnedBudgetNormalizeText.toString().replace("function pinnedBudgetNormalizeText(", "function normalizeText(")},${moneyTokenSpans.toString()}));`;
+}
+
+// V22.9.151 예산 화면 개편: 편집기 아래에 붙는 저장 띠. 표식(data-budget-preview·output[data-budget-total]·data-budget-preview-state·data-budget-errors·
+// data-budget-live)은 위 renderBudgetPlanPreview 와 같아 저장 스크립트(같은 자산)가 그대로 붙는다. 길던 설명은 접힌 ‘저장 규칙’ 으로 옮겼다.
+// keptTotal: 전체 예산 한 줄(__total)이 있는 가계부 — 분류별 한도를 하나도 적지 않고 저장하면 그 줄이 남는다(my/groups-budget-bulk.js 의 저장 처리).
+function renderBudgetPlanDockV229151(incomeRows = [], expenseRows = [], failure = "", reloadUrl = "", { keptTotal = 0 } = {}) {
+  const result = createBudgetPlanContract(normalizeText, moneyTokenSpans).calculate(budgetPlanInput(incomeRows, expenseRows));
+  // 남기는 전체 예산 한 줄까지 100행이다 — 넘으면 서버가 저장을 거절한다. 스크립트 없이 다시 그린 화면(422 응답)도 합계 대신 그 오류를 보인다(재검토).
+  const keptOverflow = result.valid && keptTotal > 0 && result.expense === 0 && result.rows.length >= 100;
+  if (keptOverflow) {
+    result.valid = false;
+    result.errors = [...result.errors, { kind: "plan", index: -1, field: "", code: "budget_plan_too_many", message: "전체 예산 한 줄을 포함해 100행까지 저장할 수 있습니다. 행을 줄여 주세요." }];
+  }
+  const amount = value => result.valid ? `${numberWithCommas(value)}원` : "계산 보류";
+  // 전체 예산 한 줄이 있고 분류별 한도를 적지 않았으면 그 값이 지출 예산이다(스크립트의 같은 규칙 — data-kept-total).
+  const useKept = result.valid && keptTotal > 0 && result.expense === 0 && result.rows.length < 100;
+  const shownExpense = useKept ? keptTotal : result.expense;
+  const shownNet = useKept ? result.income - keptTotal : result.net;
+  const initialState = result.valid ? "지금 입력한 계획의 합계예요. 저장해야 바뀌어요." : "오류가 있어 합계를 계산하지 않았어요. 아래 안내에 따라 입력을 고쳐 주세요.";
+  return `<section class="abBudgetPreview" aria-label="저장 전 미리보기" data-budget-preview data-state="initial"${keptTotal ? ` data-kept-total="${Math.round(keptTotal)}"` : ""}><h3 class="k2Sr">저장 전 미리보기</h3><dl><div><dt>예상 수입 합계</dt><dd><output data-budget-total="income" aria-live="off">${amount(result.income)}</output></dd></div><div><dt>지출 예산</dt><dd><output data-budget-total="expense" aria-live="off">${amount(shownExpense)}</output>${keptTotal ? `<small data-budget-kept-note${useKept ? "" : " hidden"}>전체 예산 한 줄</small>` : ""}</dd></div><div><dt>계획상 남는 돈</dt><dd><output data-budget-total="net" aria-live="off">${result.valid && result.income === 0 ? "예상 수입을 적으면 보여요" : amount(shownNet)}</output></dd></div></dl><p data-budget-preview-state>${escapeHtml(initialState)}</p><div data-budget-errors>${result.errors.map(item => `<p>${escapeHtml(item.kind === "plan" ? "계획" : `${item.kind === "income" ? "수입" : "지출"} ${item.index + 1}행`)}: ${escapeHtml(item.message)}</p>`).join("")}</div>${keptTotal ? `<p class="pl2Kept">분류별 한도를 적지 않으면 전체 예산 ${numberWithCommas(keptTotal)}원을 그대로 써요. 분류별 한도를 적어 저장하면 그 합계가 전체 예산이 돼요.</p>` : ""}${failure ? `<p class="abBudgetFailure" role="alert">${escapeHtml(budgetDraftFailureMessage(failure))} 입력값과 처음 열린 계획의 확인값을 보존했습니다. <a href="${escapeHtml(reloadUrl)}" data-budget-reload>최신 저장 계획 다시 열기</a></p>` : ""}<p class="abBudgetLive" data-budget-live role="status" aria-live="polite" aria-atomic="true"></p><noscript><p>입력 중 자동 계산은 JavaScript가 필요합니다. 현재 합계는 처음 표시한 값이며 저장할 때 서버가 모든 입력을 다시 검사합니다.</p></noscript></section>`;
+}
+
+function renderBudgetPlanRulesV229151(budgets = []) {
+  const legacyIncome = budgets.filter(row => row.category === "__income" && Number(row.amount || 0) > 0);
+  return `<details class="pl2Rules"><summary>저장 규칙 보기</summary><p>저장하면 이 가계부·월의 계획 전체가 지금 입력한 내용으로 바뀝니다. 빈 금액은 0원이고, 0원 행과 이름이 빈 지출 행은 저장하지 않습니다. 같은 이름·같은 금액은 한 번만 반영합니다. 수입 이름은 앞 60자, 지출 이름은 앞 80자를 사용합니다. 입력은 총 200행, 저장할 양수 계획은 100행까지 가능합니다.</p><p>분류별 한도를 하나라도 저장하면 그 합계가 전체 지출 예산이 되고, 전에 정한 전체 예산 한 줄은 지워집니다. 분류별 한도를 하나도 적지 않으면 전체 예산 한 줄은 그대로 둡니다.</p>${legacyIncome.length ? `<p>예전 방식의 월 수입 기준 ${legacyIncome.map(row => `${numberWithCommas(row.amount)}원`).join(" · ")}은 저장하면 지워지고 종류별 예상 수입으로 바뀝니다.</p>` : ""}</details>`;
+}
+
+function budgetPlanPreviewScriptTag() {
+  return `<script src="${BUDGET_PREVIEW_JS_PATH}" defer></script>`;
 }
 
 
@@ -41021,6 +41492,7 @@ function budgetPlanMessage(code = "") {
     case "reserve_name_duplicate": return escapeHtml("같은 이름의 정기 항목이 이미 있어 저장하지 않았습니다. 기존 항목을 수정하거나 다른 이름을 써 주세요. 두 항목 모두 그대로 있습니다.");
     case "reserve_due_day_invalid": return escapeHtml("납부·입금일은 1~28 사이 숫자로 입력해 주세요. 저장하지 않았습니다.");
     case "reserve_due_month_invalid": return escapeHtml("납부·입금월은 1~12월 중에서 골라 주세요. 저장하지 않았습니다.");
+    case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
@@ -44413,6 +44885,521 @@ function homeV2CssAssetV229150() {
 }
 
 
+// V22.9.151 계획(예산)·리포트 개편의 화면 CSS. 1년 캐시 자산 /assets/ledger-v229151.css 로 내려간다 — 바이트를 바꾸면 주소의 판 번호를 올리고
+// validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다.
+// - 홈(V22.9.150 hv2)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 경고색은 85% 부터,
+//   색만으로 뜻을 전하지 않음(상태 표는 글 + 모양), 웹에 이모지 없음.
+// - 색은 셸 공용 토큰(--ab12-*)만 쓴다(어두운 테마·컬러톤을 그대로 따른다). 공용 조각은 k2*, 예산 화면은 pl2*, 리포트는 rp3*(뒤에 더한다).
+// - 옛 화면 클래스(.card·.hero·.metric·.planGrid …)에 걸린 여러 판의 규칙과 겹치지 않게 새 이름만 꾸민다. 저장 스크립트가 기대는 이름(.planLine·
+//   .abBudgetPreview·.abBudgetRemove·.abBudgetRowNote)은 그대로 쓰되 .pl2 아래에서 다시 꾸민다(셸의 .abPageBudgets 규칙보다 구체적으로).
+// - 움직임은 ‘움직임 줄이기 설정 없음’ 안에만 둔다. 스크립트가 없어도 처음부터 끝 모양이다.
+function ledgerKitCssV229151() {
+  const chevron = `--ab-ico:${iconMaskUrl(AB_UI_ICON_PATHS["chevron-right"])};${AB_ICON_MASK}`;
+  return `
+.k2{--k-ink:var(--ab12-text,#191f28);--k-mut:var(--ab12-muted,#5f6b7a);--k-line:var(--ab12-line,#e9ebee);--k-surf:var(--ab12-surface,#fff);--k-raised:var(--ab12-surface-raised,#f4f6f8);--k-brand:var(--ab12-brand,#3182f6);--k-acc:var(--ab12-accent,#1d4ed8);--k-pos:var(--pos,#087a55);--k-warn:var(--ab12-gauge-warn,#c2410c);--k-warn-t:var(--ab12-warn-text,#9a3412);--k-over:var(--ab12-gauge-over,#b91c1c);--k-over-t:var(--ab12-bad-text,var(--ab12-gauge-over,#b91c1c));--k-mark:color-mix(in srgb,var(--k-brand) 26%,transparent);--k-track:color-mix(in srgb,var(--k-ink) 8%,transparent);--k-ease:var(--ab12-ease,cubic-bezier(.2,.8,.2,1));color:var(--k-ink)}
+[data-ab-resolved-theme="dark"] .k2{--k-mark:color-mix(in srgb,var(--k-brand) 42%,transparent);--k-track:color-mix(in srgb,var(--k-ink) 14%,transparent)}
+.k2 .k2Sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.k2 mark{padding:0 2px;border-radius:3px;background:linear-gradient(var(--k-mark),var(--k-mark)) 0 88%/100% 62% no-repeat;color:inherit;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.k2Card{position:relative;min-width:0;margin:0;padding:18px;border:1px solid var(--k-line);border-radius:24px;background:var(--k-surf);box-shadow:var(--ab12-elev-card,0 1px 2px rgba(0,0,0,.04));color:var(--k-ink)}
+.k2Head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;margin:0 0 14px}
+.k2Head h2,body .pl2 .k2Head h2{margin:0;font-size:17px!important;font-weight:700;line-height:1.3;letter-spacing:-.02em;color:var(--k-ink)}
+.k2Head>a{display:inline-flex;align-items:center;min-height:44px;margin:-8px -8px -8px 0;padding:0 8px;border-radius:12px;font-size:14px;font-weight:600;color:var(--k-acc);text-decoration:none;white-space:nowrap}
+.k2Head>a::after{content:"";width:14px;height:14px;margin-left:2px;background:currentColor;${chevron}}
+.k2Head>span{font-size:13px;color:var(--k-mut);white-space:nowrap}
+.k2Top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px}
+.k2 .k2Eyebrow{margin:0;font-size:14px;font-weight:600;line-height:1.4;letter-spacing:-.01em;color:var(--k-mut)}
+.k2Chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 10px;border-radius:999px;background:color-mix(in srgb,var(--k-pos) 12%,var(--k-surf));color:var(--k-pos);font-size:13px;font-weight:700;white-space:nowrap}
+.k2Chip::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.k2Chip.is-warn{background:color-mix(in srgb,var(--k-warn) 13%,var(--k-surf));color:var(--k-warn-t)}
+.k2Chip.is-warn::before{border-radius:1px;transform:rotate(45deg)}
+.k2Chip.is-over{background:color-mix(in srgb,var(--k-over) 12%,var(--k-surf));color:var(--k-over-t)}
+.k2Chip.is-over::before{width:10px;height:3px;border-radius:2px}
+.k2Big{display:flex;align-items:baseline;gap:2px;margin:6px 0 0;line-height:1.05;color:var(--k-ink)}
+.k2Big b{font-size:clamp(34px,10.4vw,46px);font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.k2Big.is-long b{font-size:clamp(28px,8.6vw,46px)}
+.k2Big small{font-size:20px;font-weight:700}
+.k2Big.is-text b{font-size:26px;letter-spacing:-.02em}
+.k2Foot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px -18px 0;padding:14px 18px 16px;border-top:1px solid var(--k-line);background:color-mix(in srgb,var(--k-raised) 62%,var(--k-surf))}
+.k2Foot>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.k2Foot dt{font-size:12.5px;color:var(--k-mut)}
+.k2Foot dd{margin:0;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.k2Foot dd.is-muted{font-weight:600;color:var(--k-mut)}
+.k2Note{margin:0;padding:12px 14px;border-radius:14px;background:var(--k-raised);font-size:13.5px;line-height:1.55;color:var(--k-mut)}
+.k2Note b{color:var(--k-ink)}
+.k2Flash{margin:0;padding:12px 14px;border:1px solid color-mix(in srgb,var(--k-pos) 35%,var(--k-line));border-radius:14px;background:color-mix(in srgb,var(--k-pos) 8%,var(--k-surf));font-size:14px;font-weight:600;line-height:1.5;color:var(--k-ink)}
+.k2Flash.is-error{border-color:color-mix(in srgb,var(--k-over) 45%,var(--k-line));background:color-mix(in srgb,var(--k-over) 8%,var(--k-surf))}
+.k2Month{display:inline-flex;align-items:center;gap:2px;height:44px;padding:0 2px;border:1px solid var(--k-line);border-radius:14px;background:var(--k-surf)}
+.k2Month a{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;color:var(--k-ink);text-decoration:none}
+.k2Month a::before{content:"";width:18px;height:18px;background:currentColor;${chevron}}
+.k2Month a:first-child::before{transform:rotate(180deg)}
+.k2Month b{min-width:86px;padding:0 2px;text-align:center;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.k2Month a[aria-disabled="true"]{opacity:.35;pointer-events:none}
+.k2 :is(a,button,summary,select,input):focus-visible{outline:2px solid var(--k-acc);outline-offset:2px}
+
+.pl2{display:grid;gap:12px;align-content:start}
+.pl2>*{margin:0;min-width:0}
+.pl2>.abMoneyPlanTabs{margin:0}
+.pl2Top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;padding:4px 2px 0}
+.pl2Top h1{margin:0;font-size:24px;font-weight:800;line-height:1.25;letter-spacing:-.03em;color:var(--k-ink)}
+.pl2House{display:flex;align-items:center;gap:8px;flex:1 1 100%}
+.pl2House select{flex:1 1 auto;min-width:0;max-width:340px}
+.pl2House select,.pl2House button{min-height:44px;padding:0 12px;border:1px solid var(--k-line);border-radius:12px;background:var(--ab12-input-bg,var(--k-surf));color:var(--k-ink);font:inherit;font-size:15px}
+.pl2House button{flex:none;font-weight:600}
+.pl2Hero{padding:20px 18px 0;border-radius:28px;overflow:hidden}
+.pl2Hero.is-empty{padding-bottom:20px}
+.pl2Say{margin:10px 0 0;font-size:16px;font-weight:600;line-height:1.55;letter-spacing:-.01em;color:var(--k-ink)}
+.pl2Say b{font-weight:700}
+.pl2Aside{margin:6px 0 0;font-size:13.5px;line-height:1.5;color:var(--k-mut)}
+.pl2Hero.is-over .pl2Say mark{background:linear-gradient(color-mix(in srgb,var(--k-over) 22%,transparent),color-mix(in srgb,var(--k-over) 22%,transparent)) 0 88%/100% 62% no-repeat}
+.pl2Lanes{display:grid;gap:14px;margin:18px 0 0}
+.pl2Lane{display:grid;gap:6px;min-width:0}
+.pl2LaneTop{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;color:var(--k-mut)}
+.pl2LaneTop span:last-child{flex:none;font-variant-numeric:tabular-nums}
+.pl2LaneTop b{font-size:14px;font-weight:700;color:var(--k-ink)}
+.pl2Track{position:relative;width:var(--t,100%);min-width:10px;height:14px;border-radius:7px;background:var(--k-track)}
+.pl2Track i{position:absolute;inset:0 auto 0 0;width:var(--f,0%);max-width:100%;border-radius:7px;background:var(--k-brand)}
+.pl2Lane.is-in .pl2Track i{background:var(--k-pos)}
+.pl2Lane.is-warn .pl2Track i{background:var(--k-warn)}
+.pl2Lane.is-over .pl2Track i{background:var(--k-over)}
+.pl2Track u{position:absolute;top:-4px;bottom:-4px;left:var(--n,0%);width:2px;margin-left:-1px;border-radius:1px;background:var(--k-ink);text-decoration:none}
+.pl2Track s{position:absolute;top:-3px;bottom:-3px;left:var(--p,100%);width:0;margin-left:-1px;border-left:2px dotted var(--k-ink);text-decoration:none;opacity:.7}
+.pl2LaneKey{display:flex;flex-wrap:wrap;gap:4px 12px;margin:2px 0 0;font-size:12.5px;color:var(--k-mut)}
+.pl2LaneKey span{display:inline-flex;align-items:center;gap:5px}
+.pl2LaneKey span::before{content:"";width:2px;height:12px;border-radius:1px;background:var(--k-ink)}
+.pl2Rows{display:grid;gap:16px;margin:0;padding:0;list-style:none}
+.pl2Row{display:grid;gap:6px;min-width:0}
+.pl2RowTop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.pl2RowTop>b{min-width:0;font-size:15px;font-weight:700;overflow-wrap:anywhere}
+.pl2RowTop>span{flex:none;font-size:14px;color:var(--k-mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pl2RowTop>span strong{font-weight:700;color:var(--k-ink)}
+.pl2Tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--k-warn) 13%,var(--k-surf));color:var(--k-warn-t);font-size:11.5px;font-weight:700;vertical-align:2px;white-space:nowrap}
+.pl2Row.is-over .pl2Tag{background:color-mix(in srgb,var(--k-over) 12%,var(--k-surf));color:var(--k-over-t)}
+.pl2Row.is-in .pl2Tag{background:color-mix(in srgb,var(--k-pos) 12%,var(--k-surf));color:var(--k-pos)}
+.pl2RowBar{height:8px;border-radius:4px;background:var(--k-track);overflow:hidden}
+.pl2RowBar i{display:block;width:var(--f,0%);max-width:100%;height:100%;border-radius:4px;background:var(--k-brand)}
+.pl2Row.is-in .pl2RowBar i{background:var(--k-pos)}
+.pl2Row.is-warn .pl2RowBar i{background:var(--k-warn)}
+.pl2Row.is-over .pl2RowBar i{background:var(--k-over)}
+.pl2RowNote{font-size:12.5px;line-height:1.45;color:var(--k-mut)}
+.pl2Row.is-over .pl2RowNote{font-weight:600;color:var(--k-over-t)}
+.pl2Empty{margin:0;padding:18px 14px;border:1px dashed var(--k-line);border-radius:16px;font-size:14px;line-height:1.6;text-align:center;color:var(--k-mut)}
+.pl2Empty a,.pl2Jump{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:10px 0 0;padding:0 16px;border-radius:12px;background:color-mix(in srgb,var(--k-brand) 12%,var(--k-surf));color:var(--k-acc);font-size:14.5px;font-weight:700;text-decoration:none}
+.pl2Out{margin:16px 0 0;padding:12px 14px;border-radius:14px;background:var(--k-raised);font-size:13.5px;line-height:1.6;color:var(--k-mut)}
+.pl2Out b{color:var(--k-ink)}
+.pl2Rec{display:flex;align-items:center;justify-content:space-between;gap:12px;text-decoration:none}
+.pl2Rec>div{display:grid;gap:3px;min-width:0}
+.pl2Rec b{font-size:16px;font-weight:700;color:var(--k-ink)}
+.pl2Rec span{font-size:13.5px;line-height:1.5;color:var(--k-mut)}
+.pl2Rec::after{content:"";flex:none;width:18px;height:18px;background:var(--k-mut);${chevron}}
+.pl2Edit{padding:0}
+.pl2Edit>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:64px;padding:12px 18px;border-radius:24px;cursor:pointer;list-style:none;color:var(--k-ink)}
+.pl2Edit>summary::-webkit-details-marker{display:none}
+.pl2Edit>summary>span{display:grid;gap:2px;min-width:0}
+.pl2Edit>summary b{font-size:16px;font-weight:700}
+.pl2Edit>summary small{font-size:13px;font-weight:500;color:var(--k-mut)}
+.pl2Edit>summary::after{content:"";flex:none;width:18px;height:18px;background:var(--k-mut);${chevron};transform:rotate(90deg)}
+.pl2Edit[open]>summary::after{transform:rotate(-90deg)}
+.pl2Edit form{display:grid;gap:20px;margin:0;padding:2px 18px 18px}
+.pl2Group{display:grid;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.pl2Group>legend{float:left;width:100%;margin:0 0 2px;padding:0;font-size:14.5px;font-weight:700;color:var(--k-ink)}
+.pl2Group>legend+*{clear:both}
+.pl2Group>legend small{margin-left:6px;font-size:12.5px;font-weight:500;color:var(--k-mut)}
+.pl2 .pl2Lines{display:grid;gap:8px}
+body.abPageBudgets .pl2 .planLine{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,132px) 44px!important;gap:8px!important;align-items:center;margin:0!important;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+body.abPageBudgets .pl2 .planLine>label{display:block;position:relative;min-width:0;margin:0;padding:0;border:0;background:none!important;font-size:0}
+body .pl2 .planLine input{width:100%;min-width:0;min-height:48px;margin:0;padding:0 12px;border:1px solid var(--k-line);border-radius:12px;background:var(--ab12-input-bg,var(--k-surf));color:var(--k-ink);font:inherit;font-size:16px;box-shadow:none}
+body.abPageBudgets .pl2 .planLine input[inputmode="numeric"]{padding:0 32px 0 10px!important;text-align:right;font-variant-numeric:tabular-nums}
+body .pl2 .planLine>label>i{position:absolute;top:50%;right:12px;transform:translateY(-50%);font-size:15px;font-style:normal;color:var(--k-mut);pointer-events:none}
+body .pl2 .planLine input[aria-invalid="true"]{border-color:var(--k-over)}
+body .pl2 .abBudgetRemove{display:grid;place-items:center;width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:12px;background:transparent;color:var(--k-mut);font-size:0;box-shadow:none;cursor:pointer}
+body .pl2 .abBudgetRemove::before{content:"";width:18px;height:18px;background:currentColor;--ab-ico:${iconMaskUrl(AB_UI_ICON_PATHS.x || AB_UI_ICON_PATHS.close || AB_UI_ICON_PATHS["chevron-right"])};${AB_ICON_MASK}}
+body .pl2 .abBudgetRemove:hover{background:var(--k-raised);color:var(--k-ink)}
+body .pl2 .abBudgetRowNote{grid-column:1/-1;margin:-2px 2px 2px;font-size:12.5px;line-height:1.45;color:var(--k-mut)}
+body .pl2 .abBudgetRowNote:empty{display:none}
+body .pl2 .abBudgetRowNote.isError{color:var(--k-over-t)}
+body .pl2 .pl2Add{justify-self:start;min-height:44px;margin:0;padding:0 14px;border:1px dashed var(--k-line);border-radius:12px;background:transparent;color:var(--k-acc);font:inherit;font-size:14.5px;font-weight:700;box-shadow:none;cursor:pointer}
+.pl2Hint{margin:0;font-size:12.5px;line-height:1.5;color:var(--k-mut)}
+.pl2Dock{position:sticky;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:3;display:grid;gap:10px;margin:0 -6px;padding:12px;border:1px solid var(--k-line);border-radius:18px;background:var(--k-surf);box-shadow:0 8px 24px rgba(0,0,0,.10)}
+body .pl2 .abBudgetPreview{margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--k-ink)}
+body .pl2 .abBudgetPreview dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+body .pl2 .abBudgetPreview dt{font-size:12px;color:var(--k-mut)}
+body .pl2 .abBudgetPreview dd{margin:1px 0 0;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body .pl2 .abBudgetPreview dd small{display:block;margin-top:1px;font-size:11.5px;font-weight:500;color:var(--k-mut)}
+body .pl2 .abBudgetPreview dd small[hidden]{display:none}
+body .pl2 .abBudgetPreview p{margin:6px 0 0;font-size:12.5px;line-height:1.5;color:var(--k-mut)}
+body .pl2 .abBudgetPreview [data-budget-errors] p,body .pl2 .abBudgetPreview .abBudgetFailure{color:var(--k-over-t);font-weight:600}
+body .pl2 .abBudgetPreview [data-budget-errors]:empty,body .pl2 .abBudgetPreview .abBudgetLive:empty{display:none}
+body .pl2 .pl2Save{width:100%;min-height:52px;margin:0;padding:0 16px;border:0;border-radius:14px;background:var(--ab12-action,#1d4ed8);color:var(--ab12-on-action,#fff);font:inherit;font-size:16px;font-weight:700;box-shadow:none;cursor:pointer}
+.pl2Rules{font-size:12.5px;line-height:1.6;color:var(--k-mut)}
+.pl2Rules>summary{display:inline-flex;align-items:center;min-height:44px;cursor:pointer;font-weight:600;color:var(--k-mut)}
+.pl2Rules p{margin:0 0 6px}
+.pl2TotalEdit{margin:12px 0 0}
+.pl2TotalEdit>summary{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--k-line);border-radius:12px;cursor:pointer;list-style:none;font-size:14px;font-weight:600;color:var(--k-ink)}
+.pl2TotalEdit>summary::-webkit-details-marker{display:none}
+.pl2TotalEdit[open]>summary{margin-bottom:2px}
+.pl2Total{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:14px 0 0}
+.pl2Total label{display:grid;gap:6px;min-width:0;font-size:13px;font-weight:600;color:var(--k-mut)}
+.pl2Total label>span{position:relative;display:block}
+body.abPageBudgets .pl2 .pl2Total input[inputmode="numeric"]{width:100%;min-height:48px;margin:0;padding:0 32px 0 12px!important;box-shadow:none;border:1px solid var(--k-line);border-radius:12px;background:var(--ab12-input-bg,var(--k-surf));color:var(--k-ink);font:inherit;font-size:16px;text-align:right;font-variant-numeric:tabular-nums}
+.pl2Total label>span>i{position:absolute;top:50%;right:12px;transform:translateY(-50%);font-style:normal;color:var(--k-mut);pointer-events:none}
+body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-shadow:none;border-radius:12px;background:var(--ab12-action,#1d4ed8);color:var(--ab12-on-action,#fff);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.rp2>.rp2Top{margin:14px 0 12px}
+.rs2Sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 0;padding:12px 0;border-top:1px solid var(--ab12-line,#e9ebee);border-bottom:1px solid var(--ab12-line,#e9ebee)}
+.rs2Sum>div{min-width:0;padding:0 10px;border-left:1px solid var(--ab12-line,#e9ebee)}
+.rs2Sum>div:first-child{padding-left:0;border-left:0}
+.rs2Sum>div:last-child{padding-right:0}
+.rs2Sum dt{font-size:12px;line-height:1.4;color:var(--ab12-muted,#5f6b7a)}
+.rs2Sum dd{margin:4px 0 0}
+.rs2Sum dd b{display:block;font-size:16px;font-weight:700;line-height:1.3;letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rs2Sum dd small{display:block;margin-top:2px;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);overflow-wrap:anywhere}
+.rs2Sum dd small.is-in{color:var(--rp-in,#087a55)}
+.rp2SchedBody .rs2Rows{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:8px}
+.rs2Day small{margin:2px 0 0;font-size:11px;line-height:1}
+.rp2 .rp2Kind input:checked+span,.rp2 .rp2Kind input[value="income"]:checked+span{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff);box-shadow:none}
+.rs2Item.is-alert .rs2Day{background:var(--ab12-warn-bg,#fff7ed);color:var(--ab12-warn-text,#9a3412)}
+.rs2Item.is-alert .rs2Day small{color:inherit}
+.rs2Item .rp2Row{row-gap:2px}
+.rs2Item .rp2Row>.rs2Prep{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums}
+.rs2Empty{margin:12px 0 0}
+.rs2When{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+.rs2AddBody{padding:4px 0 12px}
+.rs2Form [hidden]{display:none!important}
+@media (max-width:359px){.rs2Sum{grid-template-columns:minmax(0,1fr);gap:10px}.rs2Sum>div{padding:0;border-left:0}}
+.rp2>.rp2Help{margin:12px 0 0}
+.rp2Help p+p{padding-top:0;margin-top:-8px}
+.rp2HelpLinks{display:flex;flex-wrap:wrap;gap:8px}
+.rp2HelpLinks a{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid var(--k-line);border-radius:999px;color:var(--k-ink);font-size:13.5px;font-weight:600;text-decoration:none}
+.pl2Help{padding:0}
+.pl2Help>summary,body.abPageBudgets .pl2 .pl2Help>summary{display:flex;align-items:center;min-height:56px;padding:0 18px;cursor:pointer;list-style:none;font-size:15px;font-weight:700;color:var(--k-ink)!important;background:none!important}
+.pl2Help>summary::-webkit-details-marker{display:none}
+.pl2Help p{margin:0;padding:0 18px 18px;font-size:13.5px;line-height:1.65;color:var(--k-mut)}
+@media (max-width:359px){.k2Foot{grid-template-columns:minmax(0,1fr);gap:6px}.k2Foot>div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:8px}body.abPageBudgets .pl2 .planLine{grid-template-columns:minmax(0,1fr) minmax(0,108px) 40px!important;gap:6px!important}body .pl2 .abBudgetPreview dl{grid-template-columns:minmax(0,1fr)}body .pl2 .abBudgetPreview dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}}
+@media (min-width:900px){.pl2Dock{bottom:12px}.pl2{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.pl2>.abMoneyPlanTabs,.pl2>.pl2Top,.pl2>.pl2Hero,.pl2>.pl2Edit,.pl2>.pl2Help,.pl2>.pl2Rec,.pl2>.k2Flash,.pl2>:not(.k2Card){grid-column:1/-1}.pl2Edit form{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.pl2Edit form>.pl2Dock,.pl2Edit form>.pl2Rules{grid-column:1/-1}.pl2House{flex:0 1 340px}}
+@media (prefers-reduced-motion:no-preference){.pl2Track i,.pl2RowBar i{transition:width var(--ab12-dur-gauge,620ms) var(--k-ease)}}
+@media (forced-colors:active){.pl2Track,.pl2RowBar{border:1px solid CanvasText}.pl2Track i,.pl2RowBar i{background:Highlight}.k2Chip::before{background:CanvasText}}
+html[data-ab-hide-amounts] .pl2 :is(.k2Big:not(.is-text) b,.k2Foot dd:not(.is-muted),.pl2LaneTop span:last-child,.pl2RowTop>span,.pl2RowNote.has-won,.pl2Say.has-won,.pl2Aside.has-won,.pl2Out.has-won,.pl2Rec span.has-won):not([data-ab-private-ready]){filter:blur(9px)}
+`;
+}
+
+function ledgerKitCssAssetV229151() {
+  return ledgerKitCssV229151();
+}
+
+
+// V22.9.151 리포트 개편(/reports 생활비 리포트 월간·주간, /annual 연간 리포트)의 화면 CSS. 1년 캐시 자산 /assets/report-v229151.css 로 내려간다 —
+// 바이트를 바꾸면 주소의 판 번호를 올리고 validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다.
+// - 홈(V22.9.150 hv2)·예산(V22.9.151 pl2)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 쓰지 않는다(예산을 넘었을 때만의 색),
+//   늘고 준 것은 모양(▲▼)과 글(+·−)로 말하고 색은 보조다. 초록은 수입 막대에만. 웹에 이모지 없음.
+// - 공용 조각(k2Card·k2Top·k2Eyebrow·k2Big·k2Foot·k2Head·k2Note·k2Flash·k2Sr)은 /assets/ledger-v229151.css 것을 그대로 쓴다(두 화면이 그 파일을 함께 싣는다).
+//   여기에는 리포트만의 조각(rp3*)과, 두 화면이 계속 쓰는 옛 이름(.hero·.lrSeg·.lrWeeks·.lrBars·.lrBadges·.lrTag·.lrTrack·.reportMonthNav·.yearNav·.filters·.grid·
+//   .tableWrap)을 새 문법으로 다시 꾸미는 규칙만 둔다. 카드는 옛 .card 가 아니라 k2Card 다 — 셸이 어두운 테마에서 .card 안의 글자색을 모두 물려받게 해서다.
+//   하나만 예외: 광고 자리 바로 뒤 절(#pattern)은 여는 태그를 광고 검사가 보아 .card 그대로 두고, 셸이 건 모양과 글자색 물려받기를 그 절에서만 되돌린다.
+// - 셸과 겨루는 규칙의 머리 main.rp3:is(.rp3,#_) 는 id 한 개의 무게를 낸다(:is 는 목록에서 가장 무거운 선택자의 무게를 갖는다 — #_ 인 요소는 없다).
+//   셸이 :is(…)·:not(…) 을 겹쳐 무게를 키운 !important 규칙(머리 카드·표·입력·단추·링크 색)을 한 번에 넘기려는 것이다.
+// - 색은 셸 공용 토큰(--ab12-*)만 — 어두운 테마·컬러톤을 그대로 따른다. 움직임은 ‘움직임 줄이기 설정 없음’ 안에만 두고, 없어도 처음부터 끝 모양이다.
+// - 소비 분석(/my/analysis)은 이 파일을 싣지 않는다. 그 화면과 함께 쓰는 달 이동 내비(.reportMonthNav)는 마크업 그대로 두고 이 화면 안에서만 다시 꾸민다.
+// - /annual 의 조회 줄(.filters)은 폼과 선택 칸이 제 내용보다 좁아질 수 있어야 한다(min-width:0) — 가계부 이름이 길어도 조회 단추가 화면 안에 남는다(감사 U11 과 같은 뜻).
+// - 인쇄에서 감추는 것은 조작 요소(기간 고르기·카드 목표 폼·머리 링크)뿐이다. 접어 둔 본문(반복 지출 후보·비교 기준·월별 표)은 PDF 에도 남게 편다 —
+//   화면 스크립트(reportPageMainV229151)가 인쇄 직전에 펴고, 스크립트가 없으면 ::details-content 규칙이 같은 일을 한다(아는 브라우저만).
+// - 첫 그림 흐림 목록(끝줄)에는 금액이 늘 드는 자리만 둔다 — 공용 스크립트는 금액을 싼 자리에만 ‘준비됨’ 을 달아서, ‘확인 불가’ 같은 글이 든 자리를
+//   넣으면 금액 가리기 중에 그 글이 계속 흐리다(금액일 때만 has-won 을 다는 자리: .rp3Sub b, 글자 큰 숫자 .k2Big.is-text 는 뺀다).
+function reportCssV229151() {
+  const ico = (name) => `--ab-ico:${iconMaskUrl(AB_UI_ICON_PATHS[name])};${AB_ICON_MASK}`;
+  const catVars = categoryKeyRules().map((rule) => `.rp3 [data-ck="${rule.key}"]{--rp-ck:var(--ab12-cat-${rule.key}-ink)}`).join("\n");
+  const S = "main.rp3:is(.rp3,#_)";
+  // 한 색의 다섯 단(몫이 큰 분류부터 진하게). 빨강·초록을 쓰지 않으려고 강조색 하나를 바탕색과 섞는다.
+  const step = (pct) => `color-mix(in srgb,var(--k-brand) ${pct}%,var(--k-surf))`;
+  return `
+.rp3{display:grid;gap:12px;align-content:start}
+.rp3>*{min-width:0}
+${S}>:is(.hero,.notice){margin:0!important}
+${S}>.hero{max-width:none!important;padding:4px 2px 0!important;border:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;color:var(--k-ink)!important}
+${S}>.hero h1{margin:0!important;font-size:24px!important;font-weight:800!important;line-height:1.25!important;letter-spacing:-.03em!important;color:var(--k-ink)!important}
+${S}>.hero p{margin:4px 0 0!important;font-size:13.5px!important;line-height:1.5!important;color:var(--k-mut)!important}
+${S} h2{margin:0!important;font-size:17px!important;font-weight:700!important;line-height:1.3!important;letter-spacing:-.02em!important;color:var(--k-ink)!important}
+.rp3 .k2Head{flex-wrap:wrap;gap:4px 10px}
+.rp3 .k2Head>span{font-variant-numeric:tabular-nums;white-space:normal;text-align:right}
+.rp3 mark{white-space:nowrap}
+
+.rp3Bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px}
+${S} .lrSeg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(60px,1fr);gap:4px;margin:0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--k-ink) 7%,transparent)}
+${S} .lrSeg a{display:flex;align-items:center;justify-content:center;min-width:0;padding:0 12px;border:0;border-radius:12px;background:none;box-shadow:none;font-size:15px;font-weight:600;line-height:1.2;color:var(--k-mut)!important;text-decoration:none;white-space:nowrap}
+${S} .lrSeg a[aria-current="true"]{background:var(--k-ink);font-weight:700;color:var(--k-surf)!important}
+html[data-ab-resolved-theme="dark"] ${S} .lrSeg{background:color-mix(in srgb,var(--k-ink) 10%,transparent)}
+${S} .reportMonthNav{position:static;display:inline-flex;align-items:center;gap:2px;max-width:100%;margin:0;padding:3px;border:1px solid var(--k-line);border-radius:16px;background:var(--k-surf);box-shadow:none;color:var(--k-ink)}
+${S} .reportMonthNav :is(a,button){display:inline-flex;align-items:center;justify-content:center;margin:0;border:0;border-radius:12px!important;background:none!important;box-shadow:none;font:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
+${S} .reportMonthArrow{flex:none;width:44px;padding:0;font-size:0!important;color:var(--k-ink)!important}
+${S} .reportMonthArrow span{display:none}
+${S} .reportMonthArrow::before{content:"";width:18px;height:18px;background:currentColor;${ico("chevron-right")}}
+${S} .reportMonthNav>.reportMonthArrow:first-child::before{transform:rotate(180deg)}
+${S} .reportMonthNav form{position:relative;display:flex;align-items:center;gap:4px;min-width:0;margin:0}
+${S} .reportMonthNav label{display:flex;align-items:center;min-width:0;margin:0}
+${S} .reportMonthNav label span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+${S} .reportMonthNav input[type="month"]{width:100%;min-width:0;max-width:168px;margin:0;padding:0 8px;border:1px solid var(--k-line);border-radius:12px!important;background:var(--ab12-input-bg,var(--k-surf))!important;color:var(--k-ink);font:inherit;font-size:16px;font-weight:600}
+${S} .reportMonthNav button[type="submit"]{padding:0 12px;background:var(--ab12-action,#1d4ed8)!important;font-size:14px;font-weight:700;color:var(--ab12-on-action,#fff)!important}
+${S} .reportMonthNav.abPick label{position:absolute;inset:0;opacity:0;pointer-events:none}
+${S} .reportMonthNav.abPick .reportMonthPick{gap:4px;min-width:108px;padding:0 6px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--k-ink)!important}
+${S} .reportMonthPick::after{content:"";flex:none;width:14px;height:14px;background:var(--k-mut);${ico("chevron-down")}}
+${S} .reportMonthNav.abPick:not(.isMonthChanged) button[type="submit"]{display:none}
+${S} .reportMonthNav>span.reportMonthCurrent{display:none}
+${S} .reportMonthNav>a.reportMonthCurrent{padding:0 12px;font-size:14px;font-weight:700;color:var(--k-acc)!important}
+${S} .lrWeeks{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none;overflow:visible}
+${S} .lrWeeks li{display:flex;margin:0}
+${S} .lrWeeks a{display:inline-flex;align-items:center;height:44px;padding:0 14px;border:1px solid var(--k-line);border-radius:999px;background:var(--k-surf);font-size:13.5px;font-weight:600;line-height:1;color:var(--k-ink)!important;text-decoration:none;white-space:nowrap}
+${S} .lrWeeks a.isFuture{color:var(--k-mut)!important}
+${S} .lrWeeks a[aria-current="true"]{border-color:var(--k-ink);background:var(--k-ink);color:var(--k-surf)!important}
+
+.rp3Cover{padding:20px 18px 0;border-radius:28px;overflow:hidden}
+.rp3Cover.is-plain{padding-bottom:20px}
+.rp3 .k2Top{align-items:baseline}
+.rp3Scope{min-width:0;margin:0;overflow:hidden;font-size:13px;line-height:1.4;color:var(--k-mut);text-align:right;text-overflow:ellipsis;white-space:nowrap}
+.rp3Say{margin:10px 0 0;font-size:16px;font-weight:600;line-height:1.55;letter-spacing:-.01em;color:var(--k-ink);word-break:keep-all}
+${S} .rp3Say{text-wrap-style:balance}
+.rp3 .k2Big{flex-wrap:wrap;row-gap:4px}
+.rp3BigTag{margin-left:8px;padding:3px 9px;border-radius:999px;background:var(--k-raised);font-size:12px;font-style:normal;font-weight:700;line-height:1.3;letter-spacing:0;color:var(--k-mut);white-space:nowrap}
+.rp3Aside{margin:6px 0 0;font-size:13.5px;line-height:1.5;color:var(--k-mut);word-break:keep-all}
+.rp3Nb{display:inline-block}
+.rp3Basis{margin:2px 0 0;font-size:12.5px;line-height:1.55;color:var(--k-mut)}
+.rp3Basis>summary{display:inline-flex;align-items:center;gap:5px;min-height:44px;margin:0 0 0 -4px;padding:0 4px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;list-style:none}
+.rp3Basis>summary::-webkit-details-marker{display:none}
+.rp3Basis>summary::before{content:"";width:15px;height:15px;background:currentColor;${ico("circle-alert")}}
+.rp3Basis>p{margin:0 0 6px;word-break:keep-all}
+.rp3Cmp{display:grid;gap:12px;margin:14px 0 0}
+.rp3Cmp>div{display:grid;gap:6px;min-width:0}
+.rp3Cmp p{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0;font-size:13px;line-height:1.4;color:var(--k-mut)}
+.rp3Cmp p>b{flex:none;font-size:14px;font-weight:700;color:var(--k-ink);font-variant-numeric:tabular-nums}
+.rp3Cmp>div>span{display:block;height:12px;border-radius:6px;background:var(--k-track);overflow:hidden}
+.rp3Cmp>div>span>i{display:block;width:var(--f,0%);height:100%;border-radius:6px;background:var(--k-brand)}
+.rp3Cmp>.is-prev>span>i{background:color-mix(in srgb,var(--k-ink) 28%,transparent)}
+.rp3CoverFoot{margin:18px -18px 0;border-top:1px solid var(--k-line);background:color-mix(in srgb,var(--k-raised) 62%,var(--k-surf))}
+.rp3CoverFoot>.k2Foot{margin:0;border:0;background:none}
+.rp3 .k2Foot dt{line-height:1.4;word-break:keep-all}
+.rp3 .k2Foot .rp3FootNote{order:2;font-size:12px;font-weight:500;line-height:1.45;color:var(--k-mut);word-break:keep-all;overflow-wrap:normal}
+.rp3 .k2Foot dt.rp3FootSplit{display:contents}
+.rp3 .k2Foot dt.rp3FootSplit>i{display:none}
+.rp3 .k2Foot dd:not(.rp3FootNote){order:1}
+.rp3 .lrBadges{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0 18px 16px;list-style:none}
+.rp3 .lrBadges li{display:inline-flex;align-items:center;gap:5px;min-height:28px;margin:0;padding:3px 10px 3px 8px;border:1px solid var(--k-line);border-radius:999px;background:var(--k-surf);font-size:12.5px;font-weight:600;line-height:1.3;color:var(--k-ink)}
+.rp3 .lrBadges li::before{content:"";flex:none;width:13px;height:13px;background:var(--k-brand);${ico("check")}}
+
+.rp3AvgKey{display:inline-flex;align-items:center;gap:6px}
+.rp3AvgKey::before{content:"";width:16px;height:0;border-top:1.5px dashed color-mix(in srgb,var(--k-ink) 55%,transparent)}
+.rp3 .lrBars{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px;height:150px;margin:0;padding:0}
+.rp3 .lrBars>span{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:0;height:100%}
+.rp3 .lrBars i{display:block;flex:none;width:100%;max-width:28px;height:calc((100% - 20px)*var(--h,0));min-height:3px;border-radius:4px 4px 2px 2px;background:${step(34)}}
+.rp3 .lrBars i.isTop{background:var(--k-brand)}
+.rp3 .lrBars i.isFuture{background:var(--k-track)}
+.rp3 .lrBars b{display:block;flex:none;height:16px;margin:4px -8px 0;font-size:11px;font-weight:600;line-height:16px;text-align:center;color:var(--k-mut)}
+.rp3Avg{position:absolute;left:0;right:0;bottom:calc(20px + (100% - 20px)*var(--y,0));height:0;border-top:1.5px dashed color-mix(in srgb,var(--k-ink) 55%,transparent);pointer-events:none}
+.rp3Daily .rp3Aside{margin-top:12px}
+.rp3Daily .rp3BarNote{margin-top:10px}
+.rp3Daily .rp3BarNote+.rp3Aside{margin-top:4px}
+.rp3Daily.is-flat .lrBars{height:44px}
+
+.rp3Mix{display:flex;gap:2px;height:12px;margin:0 0 14px;border-radius:6px;overflow:hidden}
+.rp3Mix i{flex:var(--g,1) 1 0;min-width:3px;background:var(--k-brand)}
+.rp3Mix i:nth-child(2){background:${step(72)}}
+.rp3Mix i:nth-child(3){background:${step(52)}}
+.rp3Mix i:nth-child(4){background:${step(36)}}
+.rp3Mix i:nth-child(5){background:${step(24)}}
+.rp3Mix i.is-rest{background:var(--k-track)}
+${S} .tableWrap{margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;overflow:visible!important}
+${S} .tableWrap::before{content:none!important;display:none!important}
+${S} table{width:100%;min-width:0;margin:0;border:0;border-collapse:collapse;background:none!important;color:var(--k-ink)!important}
+${S} :is(th,td){padding:11px 0!important;border:0!important;border-bottom:1px solid var(--k-line)!important;background:none!important;font-size:15px!important;font-weight:400;line-height:1.35;text-align:left;vertical-align:middle;color:var(--k-ink)!important}
+${S} th{padding:0 0 8px!important;font-size:12.5px!important;font-weight:500!important;color:var(--k-mut)!important}
+${S} tbody tr:last-child td{padding-bottom:2px!important;border-bottom:0!important}
+${S} :is(th,td):nth-child(2){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+${S} td:nth-child(2){font-weight:700}
+${S} :is(th,td):nth-child(3){width:58px;text-align:right;color:var(--k-mut)!important;white-space:nowrap}
+${S} td:nth-child(3){font-size:13.5px!important}
+${S} td:first-child b{font-weight:600;overflow-wrap:anywhere}
+${S} td:first-child:not([colspan])::before{content:"";display:inline-block;width:8px;height:8px;margin-right:9px;border-radius:2px;background:var(--k-track);vertical-align:1px}
+${S} tbody tr:nth-child(1) td:first-child::before{background:var(--k-brand)}
+${S} tbody tr:nth-child(2) td:first-child::before{background:${step(72)}}
+${S} tbody tr:nth-child(3) td:first-child::before{background:${step(52)}}
+${S} tbody tr:nth-child(4) td:first-child::before{background:${step(36)}}
+${S} tbody tr:nth-child(5) td:first-child::before{background:${step(24)}}
+${S} td[colspan]{padding:18px 0 6px!important;font-size:14px!important;text-align:center;color:var(--k-mut)!important}
+${S} .rp3RestLine{margin-top:10px}
+${S} :is(.rp3MonthTable,.rp3DayTable) table{margin:2px 0 12px}
+${S} :is(.rp3MonthTable,.rp3DayTable) tbody th{padding:9px 0!important;font-size:14px!important;font-weight:600!important;color:var(--k-ink)!important}
+${S} :is(.rp3MonthTable,.rp3DayTable) td{padding:9px 0!important;font-size:14px!important;font-weight:600;color:var(--k-ink)!important}
+${S} .rp3MonthTable td{width:38%}
+${S} .rp3MonthTable thead th:not(:first-child){width:38%}
+${S} :is(.rp3MonthTable,.rp3DayTable) tbody tr:last-child :is(th,td){padding-bottom:2px!important;border-bottom:0!important}
+
+.rp3Lead{margin:-6px 0 14px;font-size:13.5px;line-height:1.55;color:var(--k-mut);word-break:keep-all}
+${S} :is(.rp3Lead,.rp3Empty,.rp3Hint) a{font-weight:700;color:var(--k-acc)!important;text-underline-offset:3px}
+.rp3Rows{display:grid;gap:16px;margin:0;padding:0;list-style:none}
+.rp3Rows>li{display:grid;gap:6px;min-width:0;margin:0}
+.rp3Rows.is-flat{gap:10px}
+.rp3Rows.is-flat :is(.rp3Track,.rp3RowSub){display:none}
+.rp3RowTop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.rp3RowTop>b{min-width:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.rp3RowTop>strong{flex:none;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rp3RowSub{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;font-size:13px;line-height:1.4;color:var(--k-mut)}
+.rp3Delta{display:inline-flex;align-items:baseline;gap:4px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--k-mut)}
+.rp3Delta>i{font-size:9px;font-style:normal;line-height:1;transform:translateY(-1px)}
+.rp3Delta.is-up{color:var(--k-warn-t)}
+.rp3Delta.is-down{color:var(--k-acc)}
+.rp3Track{position:relative;height:8px;border-radius:4px;background:var(--k-track)}
+.rp3Track>i{position:absolute;inset:0 auto 0 0;width:var(--f,0%);max-width:100%;border-radius:4px;background:var(--k-brand)}
+.rp3Track>u{position:absolute;top:-3px;bottom:-3px;left:var(--n,0%);width:2px;margin-left:-1px;border-radius:1px;background:var(--k-ink);text-decoration:none}
+.rp3Key{display:flex;flex-wrap:wrap;gap:4px 12px;margin:12px 0 0;font-size:12.5px;line-height:1.4;color:var(--k-mut)}
+.rp3Key span{display:inline-flex;align-items:center;gap:6px}
+.rp3Key span::before{content:"";flex:none;width:2px;height:12px;border-radius:1px;background:var(--k-ink)}
+.rp3 :is(.k2Card,.card)>.k2Note{margin-top:14px;word-break:keep-all}
+.rp3 .k2Card>.k2Flash{margin:0 0 14px}
+.rp3Warn{border:1px solid color-mix(in srgb,var(--k-warn) 35%,var(--k-line));background:color-mix(in srgb,var(--k-warn) 8%,var(--k-surf));color:var(--k-ink);word-break:keep-all}
+main.rp3 #pattern{margin:0!important;padding:18px!important;border:1px solid var(--k-line)!important;border-radius:24px!important;background:var(--k-surf)!important;box-shadow:var(--ab12-elev-card,0 1px 2px rgba(0,0,0,.04))!important;color:var(--k-ink)!important}
+main.rp3 #pattern :is(.k2Head>span,.rp3Lead,.rp3Key,.k2Note,.rp3Empty,.rp3Delta){color:var(--k-mut)!important}
+main.rp3 #pattern .rp3Delta.is-up{color:var(--k-warn-t)!important}
+main.rp3 #pattern .rp3Delta.is-down{color:var(--k-acc)!important}
+
+${S} .rp3Sub{margin:18px 0 6px!important;font-size:13.5px!important;font-weight:600!important;line-height:1.4!important;letter-spacing:0!important;color:var(--k-mut)!important}
+${S} :is(.rp3Lead,.k2Head)+.rp3Sub{margin-top:0!important}
+.rp3Sub b{margin-left:2px;font-size:15px;font-weight:700;color:var(--k-ink);font-variant-numeric:tabular-nums}
+.rp3List{margin:0;padding:0;list-style:none}
+.rp3List>li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;min-height:60px;margin:0;padding:8px 0;border-top:1px solid var(--k-line)}
+.rp3List>li:first-child{border-top:0}
+.rp3List>li.has-day{grid-template-columns:46px minmax(0,1fr) auto}
+.rp3Day{display:grid;place-items:center;align-content:center;width:46px;height:46px;border-radius:14px;background:var(--k-raised);font-size:17px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums;color:var(--k-ink)}
+.rp3Day small{font-size:10px;font-weight:600;color:var(--k-mut)}
+.rp3List>li>div:not(.amt){display:flex;flex-direction:column;gap:2px;min-width:0}
+.rp3List li b{font-size:15px;font-weight:600;line-height:1.35;word-break:keep-all;overflow-wrap:anywhere}
+.rp3List li small{font-size:12.5px;line-height:1.4;color:var(--k-mut)}
+.rp3List .amt{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:15px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--k-ink)}
+.rp3 .lrTag{display:inline-flex;align-items:center;gap:4px;height:22px;margin:0;padding:0 8px;border-radius:999px;background:var(--k-raised);font-size:11.5px;font-weight:700;line-height:1;color:var(--k-mut)}
+.rp3 .lrTag.isOk{padding-left:6px;background:color-mix(in srgb,var(--k-brand) 14%,var(--k-surf));color:var(--k-acc)}
+.rp3 .lrTag.isOk::before{content:"";width:11px;height:11px;background:currentColor;${ico("check")}}
+.rp3 .lrTag.isWarn{background:color-mix(in srgb,var(--k-warn) 13%,var(--k-surf));color:var(--k-warn-t)}
+.rp3 .lrTag.isWarn::before{content:"";width:6px;height:6px;border-radius:1px;background:currentColor;transform:rotate(45deg)}
+.rp3Line{margin:0;font-size:14px;line-height:1.5;color:var(--k-mut)}
+.rp3Line b{font-weight:700;color:var(--k-ink);font-variant-numeric:tabular-nums}
+.rp3Empty{margin:0;padding:16px 14px;border:1px dashed var(--k-line);border-radius:16px;font-size:13.5px;line-height:1.6;text-align:center;color:var(--k-mut);word-break:keep-all}
+.rp3Hint{margin:12px 0 0;font-size:12.5px;line-height:1.55;color:var(--k-mut);word-break:keep-all}
+.rp3Fold{margin:10px 0 0;border-top:1px solid var(--k-line)}
+.rp3Fold>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;cursor:pointer;list-style:none;font-size:14px;font-weight:600;color:var(--k-ink)}
+.rp3Fold>summary::-webkit-details-marker{display:none}
+.rp3Fold>summary::after{content:"";flex:none;width:16px;height:16px;background:var(--k-mut);${ico("chevron-right")};transform:rotate(90deg)}
+.rp3Fold[open]>summary::after{transform:rotate(-90deg)}
+.rp3Fold>.rp3Line{margin:0 0 4px}
+.rp3Fold .rp3List>li{min-height:52px}
+.rp3Fold .rp3Hint{margin:8px 0 12px}
+${S} .rp3Fold+.rp3Sub{margin-top:0!important;padding-top:16px;border-top:1px solid var(--k-line)}
+
+.rp3Cards{display:grid;margin:0;padding:0;list-style:none}
+.rp3Cards>li{display:grid;gap:6px;min-width:0;margin:0;padding:14px 0 6px;border-top:1px solid var(--k-line)}
+.rp3Cards>li:first-child{padding-top:0;border-top:0}
+.rp3Cards>li:last-child{padding-bottom:0}
+.rp3 .lrTrack{height:8px;margin:2px 0 0;border-radius:4px;background:var(--k-track);overflow:hidden}
+.rp3 .lrTrack i{display:block;height:100%;border-radius:4px;background:var(--k-brand)}
+.rp3Goal{margin:0;font-size:13px;line-height:1.45;color:var(--k-mut)}
+.rp3Target{margin:0;border-top:0}
+.rp3Target>summary{display:inline-flex;justify-content:flex-start;gap:4px;min-height:44px;font-weight:700;color:var(--k-acc)}
+.rp3Target>summary::after{width:14px;height:14px;background:currentColor}
+${S} .rp3Target form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0;padding:2px 0 6px}
+${S} .rp3Target input{width:100%;min-width:0;min-height:48px!important;margin:0;padding:0 12px!important;border:1px solid var(--k-line)!important;border-radius:12px!important;background:var(--ab12-input-bg,var(--k-surf))!important;box-shadow:none;color:var(--k-ink)!important;font:inherit;font-size:16px!important;font-variant-numeric:tabular-nums}
+${S} :is(.rp3Target,.rp3Auto,.rp3Actions) button,${S} .rp3Actions a{display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:48px!important;margin:0!important;padding:0 16px!important;border:0!important;border-radius:12px!important;background:var(--ab12-action,#1d4ed8)!important;box-shadow:none!important;font:inherit;font-size:15px!important;font-weight:700!important;line-height:1.3;color:var(--ab12-on-action,#fff)!important;text-decoration:none!important;cursor:pointer}
+.rp3Target .rp3Hint{margin:0 0 8px}
+
+${S} .rp3Share .share{display:block;width:100%;height:204px;min-height:120px!important;margin:0;padding:14px 16px!important;border:1px solid var(--k-line)!important;border-radius:18px 18px 18px 6px!important;background:var(--k-raised)!important;box-shadow:none!important;color:var(--k-ink)!important;font:inherit;line-height:1.55!important;resize:vertical}
+.rp3Actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 0}
+.rp3Share .rp3Actions{margin-top:0}
+.rp3Peek{margin-top:14px}
+${S} .rp3Peek .share{margin:0 0 12px}
+${S} .rp3Actions :is(button,a).is-quiet{border:1px solid var(--k-line)!important;background:var(--k-surf)!important;color:var(--k-ink)!important}
+.rp3Auto{padding:0}
+.rp3Auto>details>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px;padding:0 18px;border-radius:24px;cursor:pointer;list-style:none}
+.rp3Auto>details>summary::-webkit-details-marker{display:none}
+.rp3Auto>details>summary>span{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--k-mut);white-space:nowrap}
+.rp3Auto>details>summary>span::after{content:"";flex:none;width:16px;height:16px;background:var(--k-mut);${ico("chevron-right")};transform:rotate(90deg)}
+.rp3Auto>details[open]>summary>span::after{transform:rotate(-90deg)}
+.rp3AutoBody{display:grid;gap:12px;padding:0 18px 18px}
+.rp3AutoBody>*{margin:0}
+.rp3AutoBody>p:not(.k2Note){font-size:14px;line-height:1.6;color:var(--k-mut);word-break:keep-all}
+${S} .rp3Auto form{display:grid;gap:8px;margin:0}
+${S} .rp3Auto label{display:flex;align-items:center;gap:10px;min-height:48px;margin:0;padding:0 14px;border:1px solid var(--k-line);border-radius:14px;background:none;font-size:15px;font-weight:600;color:var(--k-ink)!important}
+${S} .rp3Auto input[type="checkbox"]{flex:none;width:20px;height:20px;margin:0;accent-color:var(--ab12-action,#1d4ed8)}
+
+${S}.rp3Y>.hero{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.rp3YearHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;flex:1 1 100%;min-width:0}
+${S}.rp3Y>.hero>p{flex:1 1 100%;margin:0!important}
+${S} .yearNav{display:inline-flex;align-items:center;gap:2px;margin:0;padding:3px;border:1px solid var(--k-line);border-radius:16px;background:var(--k-surf)}
+${S} .yearNav :is(a,span){display:inline-flex;align-items:center;justify-content:center;min-width:44px!important;min-height:44px!important;padding:0!important;border-radius:12px!important;background:none!important;font-size:0!important;color:var(--k-ink)!important;text-decoration:none}
+${S} .yearNav :is(a,span)::before{content:"";width:18px;height:18px;background:currentColor;${ico("chevron-right")}}
+${S} .yearNav :is(a,span):first-child::before{transform:rotate(180deg)}
+${S} .yearNav :is(a.disabled,span.disabled){opacity:.35!important;pointer-events:none}
+${S} .yearNav b{min-width:72px;padding:0 4px;font-size:15px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;color:var(--k-ink)}
+${S} .yearNav b::after{content:"년"}
+${S} .filters{display:flex;align-items:center;gap:8px;flex:1 1 100%;min-width:0;max-width:100%;margin:0!important;padding:0!important;border:0!important;background:none!important}
+${S} .filters select{flex:1 1 auto;width:auto;min-width:0;max-width:340px}
+${S} .filters :is(select,button){height:auto!important;min-height:44px!important;margin:0!important;padding:0 12px!important;border:1px solid var(--k-line)!important;border-radius:12px!important;background:var(--ab12-input-bg,var(--k-surf))!important;box-shadow:none!important;color:var(--k-ink)!important;font:inherit;font-size:15px!important}
+${S} .filters button{flex:none;border-color:transparent!important;background:var(--ab12-action,#1d4ed8)!important;font-weight:700!important;color:var(--ab12-on-action,#fff)!important;cursor:pointer}
+${S}>.notice{padding:14px 16px!important;border:1px solid color-mix(in srgb,var(--k-warn) 35%,var(--k-line))!important;border-radius:16px!important;background:color-mix(in srgb,var(--k-warn) 8%,var(--k-surf))!important;font-size:14px;line-height:1.6;color:var(--k-ink)!important}
+.rp3Fig{margin:16px 0 0}
+.rp3Months{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;height:136px}
+.rp3Months>span{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr) 20px;align-items:end;gap:0 2px;min-width:0;height:100%}
+.rp3Months i{display:block;height:calc(100%*var(--h,0));min-height:2px;border-radius:3px 3px 1px 1px}
+.rp3Months i.isIn{background:color-mix(in srgb,var(--k-pos) 30%,var(--k-surf));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--k-pos) 55%,transparent)}
+.rp3Months i.isOut{background:${step(46)}}
+.rp3Months .is-cur i.isOut{background:var(--k-brand)}
+.rp3Months i.isZero{background:var(--k-track);box-shadow:none}
+.rp3Months b{grid-column:1/-1;align-self:end;font-size:11px;font-weight:600;line-height:16px;text-align:center;color:var(--k-mut)}
+.rp3Months .is-cur b{font-weight:800;color:var(--k-ink)}
+.rp3Months .is-later b{opacity:.6}
+.rp3Fig.is-flat .rp3Months{height:44px}
+.rp3Keys{display:flex;flex-wrap:wrap;gap:4px 14px;margin:10px 0 0;font-size:12px;line-height:18px;color:var(--k-mut)}
+.rp3Keys span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.rp3Keys span::before{content:"";width:10px;height:10px;border-radius:2px;background:var(--k-brand)}
+.rp3Keys .isIn::before{background:color-mix(in srgb,var(--k-pos) 30%,var(--k-surf));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--k-pos) 55%,transparent)}
+${S} .rp3Cover>.grid{display:block!important;margin:18px -18px 0!important;padding:0!important;border:0!important;border-top:1px solid var(--k-line)!important;border-radius:0!important;background:color-mix(in srgb,var(--k-raised) 62%,var(--k-surf))!important;box-shadow:none!important}
+${S} .rp3Cover>.grid>.k2Foot{margin:0;border:0;background:none}
+.rp3CatList{display:grid;gap:14px;margin:0;padding:0;list-style:none}
+.rp3CatList li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:0}
+${S} .rp3CatList .abCat{width:36px;height:36px}
+.rp3CatList p{display:flex;justify-content:space-between;gap:8px;margin:0 0 7px;font-size:15px;font-weight:600;line-height:1.25;color:var(--k-ink)}
+.rp3CatList p span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp3CatList div>span{display:block;height:8px;border-radius:999px;background:var(--k-raised);overflow:hidden}
+.rp3CatList div>span>i{display:block;width:var(--w,0%);height:100%;border-radius:inherit;background:var(--rp-ck,var(--k-mut))}
+.rp3CatList li>b{min-width:76px;font-size:15px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+${catVars}
+.rp3Deduct{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 12px}
+.rp3Deduct>div{display:flex;flex-direction:column;gap:3px;min-width:0;padding:14px;border-radius:16px;background:var(--k-raised)}
+.rp3Deduct small{font-size:12.5px;line-height:1.4;color:var(--k-mut);word-break:keep-all}
+.rp3Deduct b{font-size:17px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;color:var(--k-ink)}
+.rp3Deduct b+small{align-self:flex-start;margin-top:3px;padding:2px 8px;border-radius:999px;background:var(--k-surf);font-size:11.5px;font-weight:700}
+.rp3Tax>p:not(.k2Note):not(.rp3Lead){margin:0;font-size:13.5px;line-height:1.6;color:var(--k-mut);word-break:keep-all}
+
+@media (max-width:359px){.rp3Bar>*{flex:1 1 100%}${S} .lrSeg{display:grid}${S} .reportMonthNav{display:flex;justify-content:space-between}.rp3 .k2Foot>div{flex-wrap:wrap}.rp3 .k2Foot .rp3FootNote{flex-basis:100%;text-align:right}.rp3 .k2Top{flex-wrap:wrap}.rp3Scope{flex-basis:100%;text-align:left;white-space:normal}.rp3Actions{grid-template-columns:minmax(0,1fr)}.rp3 .lrBars{gap:2px}.rp3Months{gap:3px}.rp3Months>span{gap:0 1px}.rp3Deduct{grid-template-columns:minmax(0,1fr)}}
+@media (min-width:900px){.rp3{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.rp3>*{grid-column:1/-1}.rp3>:is(.rp3Daily,.rp3Cats,#pattern,#fixed,#cards,.rp3Share){grid-column:auto}.rp3Cover{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:36px;align-content:start;padding:24px 26px 0}.rp3Cover>*{grid-column:1}.rp3Cover>.k2Top{grid-column:1/-1}.rp3Cover>:is(.rp3Cmp,.rp3Fig){grid-column:2;grid-row:2/span 5;align-self:center;margin-top:0}.rp3Cover>.rp3CoverFoot,${S} .rp3Cover>.grid{grid-column:1/-1;margin:22px -26px 0!important}.rp3 .rp3Cover .k2Foot{padding:14px 26px 16px}.rp3 .lrBadges{padding:0 26px 16px}.rp3Daily{display:flex;flex-direction:column}.rp3 .lrBars{flex:1 1 188px;height:auto;min-height:188px}.rp3Daily.is-flat .lrBars{flex:0 0 44px;min-height:0}.rp3Export .rp3Actions{grid-template-columns:repeat(2,minmax(0,240px))}.rp3Months{height:168px}.rp3Fig.is-flat .rp3Months{height:44px}.rp3CatList{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 28px}.rp3YearHead{flex:0 1 auto;justify-content:flex-start;gap:8px 20px}${S}.rp3Y>.hero .filters{flex:0 1 340px;margin-left:auto!important}${S}.rp3Y>.hero>p{order:3}.rp3Y:not(:has(>.adSlot))>:is(.rp3Top6,.rp3Tax){grid-column:auto}.rp3Y:not(:has(>.adSlot))>.rp3Top6 .rp3CatList{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:no-preference){
+.rp3 .lrBars i,.rp3Months i{transform-origin:50% 100%;animation:rp3Grow .7s var(--k-ease) both}
+.rp3Cmp>div>span>i,.rp3Track>i,.rp3 .lrTrack i,.rp3CatList div>span>i{transform-origin:0 50%;animation:rp3GrowX .7s var(--k-ease) both}
+.rp3Mix{animation:rp3Wipe .8s var(--k-ease) both}
+.rp3Say mark{animation:rp3MarkIn .8s var(--k-ease) .35s both}
+.rp3Fold>summary::after,.rp3Auto>details>summary>span::after{transition:transform var(--ab12-dur,180ms) var(--k-ease)}
+@keyframes rp3Grow{from{transform:scaleY(0)}}
+@keyframes rp3GrowX{from{transform:scaleX(0)}}
+@keyframes rp3Wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes rp3MarkIn{from{background-size:0% 62%}}
+}
+@media (hover:hover) and (pointer:fine){${S} .reportMonthNav :is(a,button):hover,${S} .yearNav a:hover{background:var(--k-raised)!important}.rp3 .k2Head>a:hover{text-decoration:underline}}
+@media (forced-colors:active){.rp3Cmp>div>span,.rp3Track,.rp3 .lrTrack,.rp3Mix{border:1px solid CanvasText}.rp3Cmp>div>span>i,.rp3Track>i,.rp3 .lrTrack i,.rp3 .lrBars i,.rp3Months i,.rp3Mix i{background:Highlight;forced-color-adjust:none}.rp3Track>u{background:CanvasText}.rp3Months i.isIn{background:Canvas;border:2px solid CanvasText;box-shadow:none}.rp3Months i.isOut,.rp3Months .is-cur i.isOut{background:Highlight}.rp3Months i.isZero{background:GrayText;border:0}.rp3Keys span::before{background:Highlight;forced-color-adjust:none}.rp3Keys .isIn::before{background:Canvas;border:2px solid CanvasText;box-shadow:none}.rp3Mix i.is-rest{background:Canvas}}
+@media print{.rp3 :is(.rp3Target,.rp3Bar,.lrWeeks,.rp3Export,.abDeskActions,.k2Head>a),${S} .abHeadNoteToggle{display:none!important}.rp3 :is(.rp3Fold,.rp3Basis)>summary{pointer-events:none}.rp3 :is(.rp3Fold,.rp3Basis)>summary::after{display:none}.rp3{display:block}.rp3>.k2Card,${S}>.hero,main.rp3 #pattern{margin:0 0 12px!important;box-shadow:none!important;break-inside:avoid}.rp3 *{animation:none!important;transition:none!important}}
+@media print{.rp3 :is(.rp3Fold,.rp3Basis):not(.rp3Target)::details-content{content-visibility:visible!important;height:auto!important}}
+html[data-ab-hide-amounts] .rp3 :is(.k2Big:not(.is-text) b,.k2Foot dd.has-won,.has-won:is(.rp3Say,.rp3Aside,.rp3Goal,.rp3Lead,.rp3Hint,.rp3Delta),.rp3Cmp p>b,.rp3AvgKey,.rp3Cats td:nth-child(2),.rp3RowTop>strong,.rp3Sub b.has-won,.rp3List .amt,.rp3Line b,.rp3CatList li>b,.rp3Deduct b,.rp3MonthTable td,.rp3DayTable td):not([data-ab-private-ready]){filter:blur(9px)}
+`;
+}
+
+let REPORT_CSS_CACHE_V229151 = "";
+function reportCssAssetV229151() {
+  if (!REPORT_CSS_CACHE_V229151) REPORT_CSS_CACHE_V229151 = reportCssV229151();
+  return REPORT_CSS_CACHE_V229151;
+}
+
+
 // V22.8.95 (10장) 데스크톱 커서 — cursify 의 Follow Cursor 기법을 쓰되 장식으로
 // 두지 않고 "지금 무엇을 누를 수 있는지"를 말하게 만든다.
 //
@@ -45107,6 +46094,10 @@ const RECURRING_SCREEN_CSS_ASSET_PATH = "/assets/recurring-v229149.css";
 // V22.9.150: 홈 개편(2판 홈) 화면 CSS(home-v2-css-v229150.js)와 홈 스크립트(client/home-v2-main-v229150.js). 바이트를 바꾸면 주소를 올린다.
 const HOME_V2_CSS_ASSET_PATH = "/assets/home-v229150.css";
 const HOME_V2_JS_ASSET_PATH = "/assets/home-v229150.js";
+// V22.9.151: 계획(예산)·리포트 개편의 화면 CSS(ledger-kit-css-v229151.js). 바이트를 바꾸면 주소를 올린다.
+const LEDGER_KIT_CSS_ASSET_PATH = "/assets/ledger-v229151.css";
+// V22.9.151: 리포트 개편(/reports·/annual)의 화면 CSS(report-css-v229151.js — 공용 조각은 위 ledger 파일 것을 함께 싣는다). 바이트를 바꾸면 주소를 올린다.
+const REPORT_CSS_ASSET_PATH = "/assets/report-v229151.css";
 const AB_UIUX_CSS_ASSET_PATH = "/assets/ab-uiux-v229136.css";
 // V22.9.78(V77 N-12): 홈 스크립트·홈 셸에 실리는 quickInputDate 가 주 없이 쓴 ‘지난·저번 요일’을 오늘을 뺀 앞 요일로 읽게 바뀌어
 // 두 주소를 v22976 → v22978 로 올렸다. 옛 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
@@ -49008,15 +49999,19 @@ function mobileHomePerformanceAssetResponse(request, url) {
     const css = path === AB_CONTROLS_38_CSS_PATH;
     return new Response(request.method === "HEAD" ? null : css ? AB_CONTROLS_38_CSS : accountbookControls38JsAsset(), { headers: { "content-type": css ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", etag: css ? '"accountbook-controls-v22938-css"' : '"accountbook-controls-v22938-js"' } });
   }
-  if (path === BUDGET_PREVIEW_JS_PATH) return new Response(request.method === "HEAD" ? null : budgetPlanPreviewJsAsset(), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", etag: '"accountbook-budget-preview-v22993-js"' } });
+  if (path === BUDGET_PREVIEW_JS_PATH) return new Response(request.method === "HEAD" ? null : budgetPlanPreviewJsAsset(), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", etag: `"${BUDGET_PREVIEW_JS_PATH.slice("/assets/".length).replace(/\./g, "-")}"` } });
   const historical = AB_HISTORICAL_RUNTIME_ASSETS[path];
   // V22.9.40 A3: 옛 CSS 주소도 옛 바이트를 그대로 낸다. 항목이 contentType 을 적으면 그것을 쓴다(없으면 JS).
   // V22.9.85: 운영 마지막 두 판과 배포 전 판이 부르는 주소만 남긴다(기준은 validate-immutable-asset-addresses-v2299 RETIRED 위 설명).
   if (historical) return new Response(request.method === "HEAD" ? null : historical.body, {headers:{"content-type":historical.contentType || "text/javascript; charset=utf-8", "cache-control":"public, max-age=31536000, immutable", "x-content-type-options":"nosniff", "cross-origin-resource-policy":"same-origin", etag:historical.etag}});
-  const assetPaths = [HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH,AB_CATEGORY_RULES_ASSET_PATH, AB_CURSOR_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_SEARCH_JS_ASSET_PATH, ACCOUNTBOOK_NOTIF_JS_ASSET_PATH, ACCOUNTBOOK_GOALS_JS_ASSET_PATH, ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH, ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, NUMBER_FLOW_ASSET_PATH];
+  const assetPaths = [REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH,AB_CATEGORY_RULES_ASSET_PATH, AB_CURSOR_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_SEARCH_JS_ASSET_PATH, ACCOUNTBOOK_NOTIF_JS_ASSET_PATH, ACCOUNTBOOK_GOALS_JS_ASSET_PATH, ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH, ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, NUMBER_FLOW_ASSET_PATH];
   if (!assetPaths.includes(path)) return null;
-  const isCss = [HOME_V2_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH].includes(path);
-  const content = path === HOME_V2_CSS_ASSET_PATH
+  const isCss = [REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH].includes(path);
+  const content = path === REPORT_CSS_ASSET_PATH
+    ? reportCssAssetV229151()
+    : path === LEDGER_KIT_CSS_ASSET_PATH
+    ? ledgerKitCssAssetV229151()
+    : path === HOME_V2_CSS_ASSET_PATH
     ? homeV2CssAssetV229150()
     : path === HOME_V2_JS_ASSET_PATH
     ? homeV2JsAssetV229150()
@@ -49060,7 +50055,11 @@ function mobileHomePerformanceAssetResponse(request, url) {
     "cache-control": "public, max-age=31536000, immutable",
     "x-content-type-options": "nosniff",
     "cross-origin-resource-policy": "same-origin",
-    etag: path === HOME_V2_CSS_ASSET_PATH
+    etag: path === REPORT_CSS_ASSET_PATH
+      ? '"report-v229151-css"'
+      : path === LEDGER_KIT_CSS_ASSET_PATH
+      ? '"ledger-v229151-css"'
+      : path === HOME_V2_CSS_ASSET_PATH
       ? '"home-v229150-css"'
       : path === HOME_V2_JS_ASSET_PATH
       ? '"home-v229150-js"'
@@ -50588,39 +51587,27 @@ async function handlePcCalendarPage(request, env, url) {
 //   세 화면 위에 올려 하나의 묶음으로 보이게 한다.
 //   탭 이름과 부제는 "이번 달만 적용되는 예산"과 "매달 반복되는 정기"를 구분한다.
 const MONEY_PLAN_TABS = [
-  ["budgets", "월별 예산·수입", "/budgets", "이번 달에만 적용"],
-  ["reserve-plans", "정기 수입·지출", "/reserve-plans", "매달·매년 반복"],
-  // V22.9.83: "설정 한눈에" → "전체 요약". 이 탭은 예산·정기·분류를 한 화면에 모은 요약이라 "설정"이라는 이름이 사이드바의 설정 그룹과 헷갈렸다.
-  ["settings", "전체 요약", "/my/settings", "예산·정기·분류 한 화면"],
+  ["budgets", "이번 달 예산", "/budgets"],
+  ["reserve-plans", "정기 수입·지출", "/reserve-plans"],
 ];
 
-// V22.9.79 V44 F-6: 설정 한눈에(/my/settings)는 소유자·관리자 전용이라 canManage 가 아니면 이 탭을 그리지 않는다(구성원이 누르면 403 이었다).
-function renderMoneyPlanTabs(active = "budgets", { month = currentMonthKst(), householdId = "", canManage = true } = {}) {
+// V22.9.151: 탭은 둘이다. 셋째였던 ‘전체 요약’(/my/settings)은 같은 예산 폼을 한 번 더 싣는 화면이라 새 예산 화면이 대신한다(그 주소는 /budgets 로 넘긴다).
+// 구성원·조회 역할에게도 같은 두 탭이다(예전에는 canManage 가 아니면 셋째 탭만 뺐다 — 인자는 부르는 쪽 호환을 위해 받기만 한다).
+function renderMoneyPlanTabs(active = "budgets", { month = currentMonthKst(), householdId = "" } = {}) {
   const qs = `month=${encodeURIComponent(validMonth(month) || currentMonthKst())}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
-  const links = MONEY_PLAN_TABS.filter(([key]) => canManage || key !== "settings").map(([key, label, path, hint]) => {
-    const on = key === active;
-    return `<a href="${escapeHtml(`${path}?${qs}`)}"${on ? ' class="on" aria-current="page"' : ""}><b>${escapeHtml(label)}</b><small>${escapeHtml(hint)}</small></a>`;
-  }).join("");
-  return `<nav class="abMoneyPlanTabs${canManage ? "" : " isTwo"}" aria-label="예산·정기 설정">${links}</nav>`;
+  const links = MONEY_PLAN_TABS.map(([key, label, path]) => `<a href="${escapeHtml(`${path}?${qs}`)}"${key === active ? ' class="on" aria-current="page"' : ""}>${escapeHtml(label)}</a>`).join("");
+  return `<nav class="abMoneyPlanTabs" aria-label="예산·정기">${links}</nav>`;
 }
 
-// V22.9.136: 간격은 눈금 값(4·12px)으로. 어두운 테마의 고른 탭은 면(#1d4ed8)과 테두리가 같은 색이라 안 고른 탭(#1e2026·테두리 #3b475a)과의 대비가
-// 면 2.43·테두리 1.40 으로 3:1 이 안 됐다(화면 측정의 선택 구분 실패 — 예산·정기·전체 요약 세 화면). 면과 흰 글자는 그대로 두고 테두리와 안쪽 1px 선을
-// 밝은 파랑(#93c5fd — 안 고른 탭의 테두리 #3b475a 와 5.2:1)으로 바꾼다.
+// V22.9.151: 한 줄 두 칸의 갈래 단추(세로로 쌓인 큰 알약 셋이 첫 화면의 1/3 을 차지했다). 고른 칸은 면·그림자·굵기 + aria-current 로 가른다(색만이 아님).
+// 색은 셸 토큰이라 어두운 테마·컬러톤을 따른다.
 function moneyPlanTabsCss() {
-  return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}`
-    + `.abMoneyPlanTabs a{display:grid;gap:4px;align-content:center;padding:12px;border:1px solid #e5e7eb;border-radius:16px;background:#fff;color:#475467!important;text-decoration:none;min-width:0}`
-    + `.abMoneyPlanTabs a b{font-size:14px;font-weight:700;overflow-wrap:anywhere}`
-    + `.abMoneyPlanTabs a small{font-size:11px;color:#5f6b7a;font-weight:400}`
-    + `.abMoneyPlanTabs a.on{background:#111827;border-color:#111827;color:#fff!important}`
-    + `.abMoneyPlanTabs a.on small{color:#cbd5e1}`
-    + `.abMoneyPlanTabs.isTwo{grid-template-columns:repeat(2,minmax(0,1fr))}`
-    + `@media(max-width:600px){.abMoneyPlanTabs,.abMoneyPlanTabs.isTwo{grid-template-columns:1fr;gap:6px}.abMoneyPlanTabs a{display:flex;align-items:baseline;gap:8px;padding:10px 12px}}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a{background:#1e2026;border-color:#3b475a;color:#edeff3!important}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a small{color:#b3bdc9}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a.on{background:#1d4ed8;border-color:#93c5fd;box-shadow:inset 0 0 0 1px #93c5fd;color:#fff!important}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a.on small{color:#dbeafe}`;
+  return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}`
+    + `.abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-muted,#5f6b7a)!important;text-decoration:none;white-space:nowrap}`
+    + `.abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
+    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`;
 }
+
 
 // V22.8.95 (10.1): "마우스 따라오는 표시" 스위치. 기본 켜짐이고 값은 홈 구성과
 // 같은 키-값 저장소에 담는다(새 표 없음). 기본값이 켜짐이라 **꺼 둔 사람만** 줄이
@@ -50993,6 +51980,195 @@ async function carryUserSettingsAfterMergeV229121(env, primaryId, secondaryId, o
   }
 }
 
+// V22.9.151 예산 화면(/budgets) 개편 — ‘이번 달 계획’ 의 그리기 조각. 숫자는 모두 budgetCenterSummary(domain/budgets.js)가 만든 값을 옮겨 놓기만 한다
+// (새로 셈하는 것은 막대의 길이 비율과 ‘예상 수입 − 지출 예산’ 뺄셈 하나뿐이다).
+// 홈(V22.9.150)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 색만으로 말하지 않는다(상태는 글로도).
+// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획상 남는 돈).
+// - 분류별 한도: 목록(쓴 돈 / 한도 · 막대 · 남음). 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 …’ 으로도 정한다)만 있는 가계부에는 그 사실과 한 칸짜리 고치기.
+// - 들어오는 돈: 예상 수입 종류마다 실제 들어온 돈(이름이 같은 수입 분류)을 한 줄에. 예상에 없던 수입 분류는 따로 줄.
+// 금액 가리기: 숫자와 ‘원’ 이 한 글 조각이면 공용 스크립트가 싸고(‘N원’), 큰 숫자만 단위 표식(data-ab-num-unit)을 단다. 첫 그림 흐림은 화면 CSS 의 목록.
+
+const plWonV229151 = (value) => `${numberWithCommas(value)}원`;
+// 금액 가리기의 첫 그림 흐림은 금액이 든 글에만 건다(공용 스크립트는 금액을 찾은 자리에만 ‘준비됨’ 을 달아, 금액 없는 안내 글이 흐린 채 남았다 — 재검토).
+const plWonClsV229151 = (text) => (/\d[\d,]*\s*원/.test(String(text || "").replace(/<[^>]*>/g, "")) ? " has-won" : "");
+const plPctV229151 = (value, digits = 1) => `${Math.max(0, Math.min(100, Number(value) || 0)).toFixed(digits).replace(/\.0+$/, "")}%`;
+
+// 머리 카드의 값(검사가 같은 값을 읽는다).
+function budgetPlanHeroModelV229151({ center = null, elapsedRate = null } = {}) {
+  const total = Number(center?.totalBudget || 0);
+  const spent = Number(center?.budget?.budgetedExpense || 0);
+  const expense = Number(center?.budget?.expense || 0);
+  const remaining = Number(center?.budget?.remaining || 0);
+  const rate = Number(center?.budget?.rate || 0);
+  const uncovered = Number(center?.budget?.uncoveredExpense || 0);
+  const incomePlan = Number(center?.incomeBudget || 0);
+  const incomeActual = Number(center?.actualIncome || 0);
+  // 초과는 반올림 사용률이 아니라 실제 금액으로(V22.9.37 감사 D11 과 같은 기준).
+  const state = !total ? "" : spent > total ? "over" : spent === total ? "spent" : rate >= 85 ? "warn" : "";
+  const outValue = total ? spent : expense;
+  const scale = Math.max(incomePlan, incomeActual, total, outValue, 0);
+  const lane = (value, plan) => {
+    const longest = Math.max(value, plan, 0);
+    return { value, plan, track: scale ? (longest / scale) * 100 : 0, fill: longest ? (Math.max(0, value) / longest) * 100 : 0, planAt: plan && value > plan ? (plan / value) * 100 : null };
+  };
+  const income = incomePlan || incomeActual ? lane(incomeActual, incomePlan) : null;
+  const out = total || outValue > 0 ? lane(outValue, total) : null;
+  // 오늘 눈금: 이번 달이고 예산이 있을 때만. 한도 길이 안에서의 자리(넘긴 달은 한도가 막대의 일부다).
+  const todayAt = out && total && elapsedRate != null ? Math.max(0, Math.min(1, elapsedRate)) * (total / Math.max(total, outValue)) * 100 : null;
+  return { total, spent, expense, remaining, rate, uncovered, incomePlan, incomeActual, state, income, out, todayAt, net: incomePlan && total ? incomePlan - total : null };
+}
+
+function renderBudgetPlanHeroV229151({ center = null, monthLabel = "이번 달", elapsedRate = null, refundNote = "", readFailed = false, refundFailed = false } = {}) {
+  // 예산을 읽지 못한 화면: ‘없음’ 이 아니라 ‘확인 불가’(V151 Codex P1 — 예전 그림은 ‘아직 없음’·‘지출 예산이 없어요’ 였다).
+  if (readFailed) return `<section class="k2Card pl2Hero is-empty" aria-labelledby="pl2HeroT"><div class="k2Top"><p class="k2Eyebrow" id="pl2HeroT">${escapeHtml(monthLabel)} 남은 예산</p></div><p class="k2Big is-text"><b>확인 불가</b></p><p class="pl2Say">예산을 불러오지 못했어요. 저장된 예산은 그대로이니 잠시 뒤 새로고침해 주세요.</p></section>`;
+  const m = budgetPlanHeroModelV229151({ center, elapsedRate });
+  // 환불 차감을 읽지 못하면 쓴 돈이 차감 전 금액이다(실제 쓴 돈은 그보다 작거나 같다). 그 금액으로 매긴 넘음·다 씀·거의 다 씀은 실제와 다를 수 있어
+  // 상태 표와 색을 달지 않고, 차감 전 금액으로 예산이 남지 않았으면 단정하는 문장 대신 까닭을 적는다(홈 V22.9.150 과 같은 기준 — V151 Codex P1).
+  const refundUnsure = Boolean(refundFailed) && m.total > 0 && m.spent >= m.total;
+  if (refundFailed) m.state = "";
+  const refundLine = refundFailed ? "환불 차감을 확인하지 못했어요. 쓴 돈과 들어온 돈은 차감 전 금액이에요." : refundNote;
+  const chip = { over: ["is-over", "예산을 넘었어요"], spent: ["is-warn", "예산을 다 썼어요"], warn: ["is-warn", "거의 다 썼어요"] }[m.state] || null;
+  const cls = m.state === "over" ? " is-over" : m.state ? " is-warn" : "";
+  const head = `<div class="k2Top"><p class="k2Eyebrow" id="pl2HeroT">${escapeHtml(monthLabel)} 남은 예산</p>${chip ? `<span class="k2Chip ${chip[0]}">${chip[1]}</span>` : ""}</div>`;
+  if (!m.total) {
+    // 예산이 없는 달: 남은 예산을 지어내지 않는다. 들어온 돈·쓴 돈 막대는 그대로 보인다.
+    const lanes = renderBudgetPlanLanesV229151(m, monthLabel);
+    return `<section class="k2Card pl2Hero is-empty" aria-labelledby="pl2HeroT">${head}<p class="k2Big is-text"><b>아직 없음</b></p><p class="pl2Say">예산을 정하면 남은 돈이 이 자리에 보여요.</p>${refundFailed ? `<p class="pl2Aside">${escapeHtml(refundLine)}</p>` : ""}${lanes}</section>`;
+  }
+  const say = refundUnsure
+    ? "환불 차감을 확인하지 못했어요. 남은 예산과 사용률은 차감 전 금액으로 셈한 값이에요. 예산이 남았는지는 잠시 뒤 새로고침해 확인해 주세요."
+    : m.state === "over"
+    ? `예산 <b>${plWonV229151(m.total)}</b>보다 <mark>${plWonV229151(m.spent - m.total)}</mark> 더 썼어요.`
+    : m.state === "spent" ? `예산 <b>${plWonV229151(m.total)}</b>을 모두 썼어요.`
+      : `예산 <b>${plWonV229151(m.total)}</b> 가운데 <mark>${plWonV229151(m.spent)}</mark>(${numberWithCommas(m.rate)}%)을 썼어요.`;
+  const asides = [
+    m.uncovered ? `예산 밖 지출 ${plWonV229151(m.uncovered)}은 따로예요 — 예산을 정한 분류만 사용률에 들어가요.` : "",
+    refundUnsure ? "" : refundLine,
+  ].filter(Boolean).map((text) => `<p class="pl2Aside${plWonClsV229151(text)}">${escapeHtml(text)}</p>`).join("");
+  const foot = `<dl class="k2Foot"><div><dt>예상 수입</dt><dd${m.incomePlan ? "" : ' class="is-muted"'}>${m.incomePlan ? plWonV229151(m.incomePlan) : "없음"}</dd></div>`
+    + `<div><dt>지출 예산</dt><dd>${plWonV229151(m.total)}</dd></div>`
+    + `<div><dt>계획상 남는 돈</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
+  return `<section class="k2Card pl2Hero${cls}" aria-labelledby="pl2HeroT">${head}`
+    + `<p class="k2Big${numberWithCommas(m.remaining).length >= 11 ? " is-long" : ""}"><b data-ab-num="${m.remaining}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(monthLabel)} 남은 예산">${numberWithCommas(m.remaining)}</b><small>원</small></p>`
+    + `<p class="pl2Say${plWonClsV229151(say)}">${say}</p>${asides}${renderBudgetPlanLanesV229151(m, monthLabel)}${foot}</section>`;
+}
+
+// 두 줄 눈금 막대: 들어온 돈(실제 / 예상)과 지출 예산(쓴 돈 / 한도)을 같은 눈금에. 그림 하나로 읽히게 이름표를 단다.
+function renderBudgetPlanLanesV229151(m, monthLabel = "이번 달") {
+  if (!m.income && !m.out) return "";
+  const lanes = [];
+  const labels = [];
+  if (m.income) {
+    const { value, plan } = m.income;
+    labels.push(plan ? `들어온 돈 ${plWonV229151(value)}, 예상 수입 ${plWonV229151(plan)}` : `들어온 돈 ${plWonV229151(value)}`);
+    lanes.push(`<div class="pl2Lane is-in"><div class="pl2LaneTop"><span>들어온 돈</span><span>${plan ? `<b data-ab-num-unit="원">${numberWithCommas(value)}</b> / ${plWonV229151(plan)}` : `<b>${plWonV229151(value)}</b>`}</span></div>`
+      + `<div class="pl2Track" style="--t:${plPctV229151(m.income.track)}"><i style="--f:${plPctV229151(m.income.fill)}"></i>${m.income.planAt == null ? "" : `<s style="--p:${plPctV229151(m.income.planAt)}"></s>`}</div></div>`);
+  }
+  if (m.out) {
+    const { value, plan } = m.out;
+    const state = m.state === "over" ? " is-over" : m.state ? " is-warn" : "";
+    labels.push(plan ? `예산 쓴 돈 ${plWonV229151(value)}, 지출 예산 ${plWonV229151(plan)}` : `${monthLabel} 지출 ${plWonV229151(value)}`);
+    lanes.push(`<div class="pl2Lane is-out${state}"><div class="pl2LaneTop"><span>${plan ? "지출 예산" : `${escapeHtml(monthLabel)} 지출`}</span><span>${plan ? `<b data-ab-num-unit="원">${numberWithCommas(value)}</b> / ${plWonV229151(plan)}` : `<b>${plWonV229151(value)}</b>`}</span></div>`
+      + `<div class="pl2Track" style="--t:${plPctV229151(m.out.track)}"><i style="--f:${plPctV229151(m.out.fill)}"></i>${m.out.planAt == null ? "" : `<s style="--p:${plPctV229151(m.out.planAt)}"></s>`}${m.todayAt == null ? "" : `<u style="--n:${plPctV229151(m.todayAt)}"></u>`}</div></div>`);
+  }
+  const key = m.todayAt == null ? "" : `<p class="pl2LaneKey"><span>오늘까지 한 달의 ${numberWithCommas(Math.round((m.todayAt / 100) * (Math.max(m.total, m.out.value) / m.total) * 100))}%가 지났어요</span></p>`;
+  return `<div class="pl2Lanes" role="img" aria-label="${escapeHtml(labels.join(". "))}">${lanes.join("")}</div>${key}`;
+}
+
+// 예산 밖에서 쓴 분류(분류별 예산일 때만): 예산 계산(budgetSummary)과 같은 셈 — 지출 행을 분류 이름(normalizeText)으로 모으고, 연결한 환불은 그 분류에서
+// 0원까지만 뺀다 — 으로 예산 분류(coveredCategories)에 들지 않는 분류만 남긴다. 화면은 이 합이 머리 카드의 ‘예산 밖 지출’ 과 원 단위로 같을 때만 쓴다.
+function budgetPlanOutsideV229151({ rows = [], center = null, refundDeductions = [] } = {}) {
+  if (center?.budget?.basis !== "category") return [];
+  const covered = new Set(safeArray(center.budget.coveredCategories).map((name) => normalizeText(name)));
+  const sums = Object.create(null);
+  const names = Object.create(null);
+  for (const row of safeArray(rows)) {
+    if (!row || row.type === "income") continue;
+    const key = normalizeText(row.category || "기타");
+    sums[key] = (sums[key] || 0) + Number(row.amount || 0);
+    if (!names[key]) names[key] = String(row.category || "기타");
+  }
+  for (const entry of safeArray(refundDeductions)) {
+    if (!entry || !(Number(entry.amount) > 0)) continue;
+    const key = normalizeText(entry.category || "기타");
+    if (sums[key]) sums[key] = Math.max(0, sums[key] - Number(entry.amount));
+  }
+  return Object.keys(sums).filter((key) => !covered.has(key) && sums[key] > 0).map((key) => ({ category: names[key] || key, spent: sums[key] })).sort((a, b) => b.spent - a.spent);
+}
+
+// 분류별 한도 목록. expensePlans = 저장된 한도 행(이름·금액), center.budget.categoryAlerts = 분류마다 쓴 돈.
+function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyTotal = null, canEdit = false, monthLabel = "이번 달", totalFormHtml = "", outside = [], readFailed = false, refundFailed = false } = {}) {
+  if (readFailed) return `<section class="k2Card pl2Cats" aria-labelledby="pl2CatsT"><div class="k2Head"><h2 id="pl2CatsT">지출 예산</h2></div><p class="pl2Empty">지출 예산을 불러오지 못했어요.<br/>잠시 뒤 새로고침해 주세요.</p></section>`;
+  const alerts = safeArray(center?.budget?.categoryAlerts);
+  const plans = safeArray(expensePlans).map((row) => {
+    const usage = alerts.find((item) => item.category === row.name) || alerts.find((item) => normalizeText(item.category) === normalizeText(row.name)) || { spent: 0, rate: 0 };
+    const amount = Number(row.amount || 0);
+    const spent = Number(usage.spent || 0);
+    return { name: String(row.name || ""), amount, spent, rate: Number(usage.rate || 0), over: spent > amount, label: budgetStatusLabel(Math.min(99, Number(usage.rate || 0)), spent, amount) };
+  }).sort((a, b) => Number(b.over) - Number(a.over) || b.rate - a.rate || b.spent - a.spent);
+  const edit = canEdit ? `<a href="#plan" data-pl2-edit>고치기</a>` : "";
+  const legacy = Number(legacyTotal?.amount || 0);
+  let body;
+  if (plans.length) {
+    body = `<ol class="pl2Rows">${plans.map((row) => {
+      // 환불 차감을 읽지 못하면 분류의 쓴 돈도 차감 전 금액이다 — 넘음·소진·주의와 남은 금액을 말하지 않는다.
+      const state = refundFailed ? "" : row.over ? " is-over" : row.label === "소진" || row.label === "주의" ? " is-warn" : "";
+      const tag = refundFailed ? "" : row.over ? "초과" : row.label === "소진" || row.label === "주의" ? row.label : "";
+      const note = refundFailed ? "환불 차감을 확인하지 못해 남은 금액은 보여 드리지 못해요(쓴 돈은 차감 전)" : row.over ? `${plWonV229151(row.spent - row.amount)} 넘음 · ${numberWithCommas(row.rate)}%` : `${plWonV229151(Math.max(0, row.amount - row.spent))} 남음 · ${numberWithCommas(row.rate)}%`;
+      return `<li class="pl2Row${state}"><div class="pl2RowTop"><b>${escapeHtml(row.name)}${tag ? `<em class="pl2Tag">${tag}</em>` : ""}</b><span><strong data-ab-num-unit="원">${numberWithCommas(row.spent)}</strong> / ${plWonV229151(row.amount)}</span></div>`
+        + `<div class="pl2RowBar" aria-hidden="true"><i style="--f:${plPctV229151(row.rate, 0)}"></i></div><span class="pl2RowNote${plWonClsV229151(note)}">${note}</span></li>`;
+    }).join("")}</ol>`;
+    // 예산 밖에서 쓴 분류: 분류 줄의 합이 머리 카드의 ‘예산 밖 지출’ 과 원 단위로 같을 때만 이름을 적는다(환불로 어긋나는 달은 금액 한 줄만 머리 카드에).
+    const outsideList = safeArray(outside).filter((item) => Number(item.spent) > 0);
+    const outsideSum = outsideList.reduce((sum, item) => sum + Number(item.spent), 0);
+    if (outsideList.length && outsideSum === Number(center?.budget?.uncoveredExpense || 0)) {
+      const top = outsideList.slice(0, 3).map((item) => `${escapeHtml(item.category)} ${plWonV229151(item.spent)}`).join(" · ");
+      body += `<p class="pl2Out has-won"><b>한도를 정하지 않은 분류에서 ${plWonV229151(outsideSum)}</b> — ${top}${outsideList.length > 3 ? ` · 그 밖 ${numberWithCommas(outsideList.length - 3)}개` : ""}</p>`;
+    }
+    if (legacy) body += `<p class="pl2Out has-won">전에 정한 전체 예산 ${plWonV229151(legacy)}은 분류별 한도가 있는 동안 계산에 쓰지 않아요.</p>`;
+  } else if (legacy) {
+    body = `<p class="k2Note"><b>전체 예산 ${plWonV229151(legacy)}</b> 한 줄로 보고 있어요. 분류별 한도를 저장하면 그 합계가 전체 예산이 돼요.</p>${totalFormHtml}`;
+  } else {
+    body = `<p class="pl2Empty">아직 ${escapeHtml(monthLabel)} 지출 예산이 없어요.<br/>예산을 정하면 남은 돈과 분류별로 쓴 돈이 여기에 보여요.</p>${totalFormHtml}`;
+  }
+  return `<section class="k2Card pl2Cats" aria-labelledby="pl2CatsT"><div class="k2Head"><h2 id="pl2CatsT">${plans.length ? "분류별 한도" : "지출 예산"}</h2>${edit}</div>${body}</section>`;
+}
+
+// 들어오는 돈: 예상 수입 종류(계획) + 실제 수입 분류(기록). 이름이 같으면 한 줄로 견준다.
+function renderBudgetPlanIncomeV229151({ center = null, incomePlans = [], monthLabel = "이번 달", canEdit = false, readFailed = false, refundFailed = false } = {}) {
+  const actual = safeArray(center?.actualIncomeCategories);
+  const used = new Set();
+  const rows = safeArray(incomePlans).filter((row) => Number(row.amount || 0) > 0).map((row) => {
+    const hit = actual.find((item) => !used.has(item) && normalizeText(item.category) === normalizeText(row.name));
+    if (hit) used.add(hit);
+    const plan = Number(row.amount || 0);
+    const got = Number(hit?.amount || 0);
+    // 기록이 있는데 합이 0원인 줄(연결한 환불로 다 빠진 수입 등)을 ‘기록이 없어요’ 라 하지 않는다 — 기록 유무는 건수로 본다(V151 Codex P2).
+    // 환불 차감을 읽지 못하면 연결한 환급이 수입에 그대로 들어 있다(정상이면 0원인 환급 줄이 ‘예상한 만큼 들어왔어요’ 였다 — 재검토 P1). 예상과 견주지 않는다.
+    const note = refundFailed ? "환불 차감을 확인하지 못해 예상과 견주지 않아요(들어온 돈은 차감 전)" : !got ? (Number(hit?.count || 0) > 0 ? `기록 ${numberWithCommas(hit.count)}건 · 합계 0원` : "아직 들어온 기록이 없어요") : got === plan ? "예상한 만큼 들어왔어요" : got < plan ? `예상까지 ${plWonV229151(plan - got)} 남았어요` : `예상보다 ${plWonV229151(got - plan)} 더 들어왔어요`;
+    return `<li class="pl2Row is-in"><div class="pl2RowTop"><b>${escapeHtml(row.name)}</b><span><strong data-ab-num-unit="원">${numberWithCommas(got)}</strong> / ${plWonV229151(plan)}</span></div>`
+      + `<div class="pl2RowBar" aria-hidden="true"><i style="--f:${plPctV229151(plan ? (got / plan) * 100 : 0, 0)}"></i></div><span class="pl2RowNote${plWonClsV229151(note)}">${note}</span></li>`;
+  });
+  const extra = actual.filter((item) => !used.has(item)).map((item) => `<li class="pl2Row"><div class="pl2RowTop"><b>${escapeHtml(item.category)}</b><span><strong>${plWonV229151(item.amount)}</strong></span></div>`
+    + `<span class="pl2RowNote">${rows.length ? "예상에 없던 수입 · " : ""}${numberWithCommas(item.count)}건</span></li>`);
+  const list = [...rows, ...extra];
+  const legacy = Number(center?.legacyIncomeBudget || 0);
+  const body = list.length ? `<ol class="pl2Rows">${list.join("")}</ol>` : `<p class="pl2Empty">아직 ${escapeHtml(monthLabel)} 수입 기록이 없어요.</p>`;
+  return `<section class="k2Card pl2Income" aria-labelledby="pl2IncomeT"><div class="k2Head"><h2 id="pl2IncomeT">들어오는 돈</h2>${canEdit ? `<a href="#plan" data-pl2-edit>고치기</a>` : ""}</div>${body}`
+    + (readFailed ? `<p class="pl2Out">예상 수입을 불러오지 못해 기록된 수입만 보여요.</p>` : "")
+    + (legacy ? `<p class="pl2Out has-won">예전 방식의 월 수입 기준 ${plWonV229151(legacy)}은 종류별 예상 수입이 있는 동안 계산에 쓰지 않아요.</p>` : "") + `</section>`;
+}
+
+// 정기 수입·지출로 가는 카드. summary = recurringSummary(켜 둔 규칙의 합) 또는 null(못 읽음).
+// 보는 달과 상관없이 지금 등록해 둔 항목의 합이라 그렇게 적는다 — 지난 달을 볼 때 정기 화면(그달에 있던 항목만 센다)과 달라 보였다(V151 Codex P1).
+function renderBudgetPlanRecurringV229151({ summary = null, href = "/reserve-plans" } = {}) {
+  const line = !summary ? "매달 자동으로 기록되는 돈과 납부·입금 일정"
+    : !summary.count ? "매달 나가고 들어오는 돈을 한 번만 넣어 두면 그날 기록에 들어가요"
+      : [`지금 등록한 매달 자동 기록 ${numberWithCommas(summary.count)}건`, summary.expense ? `나가는 돈 ${plWonV229151(summary.expense)}` : "", summary.income ? `들어오는 돈 ${plWonV229151(summary.income)}` : ""].filter(Boolean).join(" · ");
+  return `<a class="k2Card pl2Rec" href="${escapeHtml(href)}"><div><b>정기 수입·지출</b><span${plWonClsV229151(line) ? ' class="has-won"' : ""}>${escapeHtml(line)}</span></div></a>`;
+}
+
+
 // V22.9.119 N-13: 지난 달을 보면 ‘이번 달 남은 예산’·‘이번 달 지출’·계획 폼 안내의 ‘이번 달 전체 지출 예산’ 대신 그 달 이름(‘10월 남은 예산’)이다(budgetMonthLabel).
 // N-7: 예산이 없으면 지출 칸 아래를 ‘예산 사용 0%’ 가 아니라 ‘예산 미설정’ 으로 적는다. 0원 예산 행은 단건 저장(/admin/budget/save)으로 남을 수 있지만
 // 계산(budgetCategoryScope)이 예산으로 세지 않아 합계가 0이므로 0 = 없음이다(일괄 저장은 0원 행을 저장하지 않는다).
@@ -51024,7 +52200,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   }
   if (!selected) return redirectResponse(userId ? "/my/households?err=no_household" : "/?legacy=1");
   const canManage = adminOk || ["owner", "admin"].includes(String(selected.role || "").toLowerCase());
-  const [members, rawRows, budgetRead, customCategories, refund] = await Promise.all([
+  const [members, rawRows, budgetRead, customCategories, refund, recurringRules] = await Promise.all([
     fetchHouseholdMembers(env, householdId),
     fetchAdminRows(env, { month, householdId, type: "all" }),
     // V22.9.34 감사 S3: 계획 폼은 엄격하게 읽는다. 못 읽으면 빈 폼을 그리지 않는다.
@@ -51032,6 +52208,8 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
     fetchCustomCategories(env, householdId),
     // V22.9.80 V76 M-7: 연결한 환불 차감(플래그가 꺼져 있으면 요청 없음). 같은 단계라 직렬 깊이는 그대로다.
     loadRefundDeductions(env, { householdId, start: `${month}-01`, end: nextMonthStart(month) }),
+    // V22.9.151: 정기 요약 카드(켜 둔 규칙의 합 — 정기 화면 머리 숫자와 같은 값)용. 같은 단계라 직렬 깊이는 그대로다. 못 읽으면 카드는 링크만 둔다.
+    fetchRecurringStrict(env, householdId).catch(() => null),
   ]);
   if (!budgetRead.ok) rememberOpsEvent({ kind: "budget_plan_read_failed", severity: "warn", path: "/budgets", method: "GET", detail: safeError(budgetRead.error) });
   const budgets = budgetRead.rows;
@@ -51044,58 +52222,83 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   while (!budgetDraft && editIncomes.length < 2) editIncomes.push({ name: defaultIncomeBudgetNames()[editIncomes.length] || "기타수입", amount: 0 });
   const expensePlans = expenseBudgetRows(budgets, customCategories).filter((row) => Number(row.amount || 0) > 0);
   const savedEditRows = expenseBudgetRows(budgets, customCategories).filter(row => row.stored);
-  const editExpenses = budgetDraft ? budgetDraftRows(budgetDraft, "expense") : savedEditRows.length ? savedEditRows : ["외식", "교통", "생활용품", "보험", "카페/간식"].map((name) => ({ name, amount: 0 }));
-  const incomeOptions = [`<option value="">직접입력</option>`, ...defaultIncomeBudgetNames().map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)].join("");
+  // V22.9.151: 분류별 한도가 아직 없으면 편집기의 빈 줄을 이번 달에 실제로 많이 쓴 분류 이름으로 채운다(금액 칸은 비워 둔다 — 금액을 적은 줄만 저장된다).
+  // 지출 기록이 없으면 예전의 기본 이름 다섯이다. 예상 수입 줄은 예전 그대로(급여·부수입).
+  const spentByCategoryV229151 = new Map();
+  for (const row of rows) {
+    if (!row || row.type === "income") continue;
+    const name = String(row.category || "").trim();
+    if (name) spentByCategoryV229151.set(name, (spentByCategoryV229151.get(name) || 0) + Number(row.amount || 0));
+  }
+  for (const entry of safeArray(refund.entries)) {
+    const name = String(entry?.category || "").trim();
+    if (name && spentByCategoryV229151.has(name) && Number(entry.amount) > 0) spentByCategoryV229151.set(name, Math.max(0, spentByCategoryV229151.get(name) - Number(entry.amount)));
+  }
+  const scaffoldFromSpend = [...spentByCategoryV229151].filter(([, sum]) => sum > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name]) => name);
+  const scaffoldNames = scaffoldFromSpend.length ? scaffoldFromSpend : ["외식", "교통", "생활용품", "보험", "카페/간식"];
+  const editExpenses = budgetDraft ? budgetDraftRows(budgetDraft, "expense") : savedEditRows.length ? savedEditRows : scaffoldNames.map((name) => ({ name, amount: 0 }));
+  const scaffoldNote = !budgetDraft && !savedEditRows.length && scaffoldFromSpend.length ? "이번 달 많이 쓴 분류부터 적어 뒀어요 · 금액을 적은 줄만 저장돼요" : "";
   const categoryNames = defaultExpenseBudgetNames(customCategories);
-  const categoryOptions = [`<option value="">직접입력</option>`, ...categoryNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)].join("");
-  const incomeInputs = editIncomes.map((row) => `<div class="planLine"><label>수입 종류<input name="income_name" value="${escapeHtml(row.name)}" placeholder="예: 급여, 상여, 부수입"/></label><label>빠른 선택<select class="pickValue">${incomeOptions}</select></label><label>예상 금액<input name="income_amount" inputmode="numeric" value="${escapeHtml(typeof row.amount === "number" ? String(row.amount || "") : String(row.amount ?? ""))}" placeholder="예: 2500000"/></label></div>`).join("");
-  const expenseInputs = editExpenses.map((row) => `<div class="planLine"><label>지출 분류<input name="budget_category" value="${escapeHtml(row.name)}" placeholder="예: 외식, 교통"/></label><label>빠른 선택<select class="pickValue">${categoryOptions}</select></label><label>한도 금액<input name="budget_amount" inputmode="numeric" value="${escapeHtml(typeof row.amount === "number" ? String(row.amount || "") : String(row.amount ?? ""))}" placeholder="예: 500000"/></label></div>`).join("");
-  const actualIncomeRows = center.actualIncomeCategories.length
-    ? center.actualIncomeCategories.map((item) => `<li><span><b>${escapeHtml(item.category)}</b><small>${numberWithCommas(item.count)}건</small></span><strong>${numberWithCommas(item.amount)}원</strong></li>`).join("")
-    : `<li class="empty">아직 ${escapeHtml(budgetMonthLabel)} 수입 기록이 없습니다.</li>`;
-  const planIncomeRows = incomePlans.filter((row) => Number(row.amount || 0) > 0).length
-    ? incomePlans.filter((row) => Number(row.amount || 0) > 0).map((row) => `<li><span><b>${escapeHtml(row.name)}</b><small>예상</small></span><strong>${numberWithCommas(row.amount)}원</strong></li>`).join("")
-    : `<li class="empty">예상 수입을 종류별로 입력하면 여기에 합산됩니다.</li>`;
-  const usageCards = expensePlans.length ? expensePlans.map((row) => {
-    const usage = center.budget.categoryAlerts.find((item) => item.category === row.name)
-      || center.budget.categoryAlerts.find((item) => normalizeText(item.category) === normalizeText(row.name)) || { spent: 0, rate: 0 };
-    const remain = Math.max(0, Number(row.amount || 0) - Number(usage.spent || 0));
-    // 홈 게이지와 같은 규칙: 막대는 100% 에서 멈추므로 1,019% 와 100% 가 같은 길이다.
-    // 글자 배지(초과/여유)는 이미 다르게 말하고 있었는데 막대 색은 늘 강조색이었다.
-    // V22.9.37 감사 D11: 초과는 반올림 사용률이 아니라 실제 금액으로 판정한다(99.6% 는 100% 로 반올림돼도 초과가 아니다).
-    const isOver = Number(usage.spent || 0) > Number(row.amount || 0);
-    const usageState = isOver ? " isOver" : Number(usage.rate || 0) >= 85 ? " isWarn" : "";
-    const usageLabel = isOver ? "초과" : Number(usage.spent || 0) === Number(row.amount || 0) ? "소진" : budgetStatusLabel(Math.min(99, Number(usage.rate || 0)));
-    return `<article class="usageCard${usageState}"><div><b>${escapeHtml(row.name)}</b><span>${usageLabel}</span></div><dl><div><dt>예산</dt><dd>${numberWithCommas(row.amount)}원</dd></div><div><dt>사용</dt><dd>${numberWithCommas(usage.spent)}원</dd></div><div><dt>남음</dt><dd>${numberWithCommas(remain)}원</dd></div></dl><div class="miniBar"><i style="width:${Math.min(100, Math.max(0, usage.rate || 0))}%"></i></div><small>사용률 ${numberWithCommas(usage.rate || 0)}%</small></article>`;
-  }).join("") : `<div class="empty">지출 분류별 한도를 저장하면 사용 현황이 표시됩니다.</div>`;
-  const legacyTotal = budgets.find((b) => String(b.category || "") === "__total") || null;
+  // V22.9.151 예산 화면 개편(‘이번 달 계획’): 보기는 목록, 고치기는 접어 둔 편집기 하나. 값은 모두 위 center(budgetCenterSummary)에서 온다 —
+  // 그리기 조각은 admin/budget-plan-render-v229151.js, 화면 CSS 는 1년 캐시 자산(assets/ledger-kit-css-v229151.js).
+  // 편집기의 칸 이름·행 상자(#incomeRows·#expenseRows)·추가 단추([data-add])·미리보기 표식은 저장 스크립트(/assets/accountbook-budget-preview-…js)가
+  // 기대는 그대로다. 이름 칸은 처음부터 추천 목록(datalist — guided 런타임이 만들던 것과 같은 id)을 달고 온다(스크립트 없이도 고를 수 있다).
+  // 제목 글(‘· 수입·예산’)은 후처리(body 클래스·저장 뒤 돌아올 곳 칸)와 검사가 기대므로 그대로 둔다.
+  const planLine = (kind, row) => {
+    const income = kind === "income";
+    // 저장된 값은 쉼표를 넣어 보인다(저장 처리와 미리보기 스크립트가 쉼표·‘320만’ 꼴을 같은 계약으로 읽는다). 저장하지 못해 다시 그릴 때(budgetDraft)는 적은 글 그대로.
+    const amount = typeof row.amount === "number" ? (row.amount ? numberWithCommas(row.amount) : "") : String(row.amount ?? "");
+    return `<div class="planLine"><label><span class="k2Sr">${income ? "수입 종류" : "지출 분류"}</span><input name="${income ? "income_name" : "budget_category"}" list="${income ? "incomeBudgetSuggestions" : "expenseBudgetSuggestions"}" value="${escapeHtml(row.name)}" placeholder="${income ? "예: 급여, 부수입" : "예: 식비, 교통"}" autocomplete="off"/></label><label><span class="k2Sr">${income ? "예상 금액" : "한도 금액"}</span><input name="${income ? "income_amount" : "budget_amount"}" inputmode="numeric" value="${escapeHtml(amount)}" placeholder="0" autocomplete="off"/><i aria-hidden="true">원</i></label></div>`;
+  };
+  const incomeInputs = editIncomes.map((row) => planLine("income", row)).join("");
+  const expenseInputs = editExpenses.map((row) => planLine("expense", row)).join("");
+  const suggestions = (id, names) => `<datalist id="${id}">${names.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>`;
+  const legacyTotal = budgets.find((b) => String(b.category || "") === "__total" && Number(b.amount || 0) > 0) || null;
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${String(h.id) === String(householdId) ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}</option>`).join("");
   const msg = url.searchParams.get("msg") || "";
   const err = url.searchParams.get("err") || "";
-  const planForm = canManage && userId && !budgetRead.ok && !budgetDraft ? `<section class="card" id="plan"><h2>예상 수입과 지출 예산</h2><p class="warn" role="alert">예산을 불러오지 못해 지금은 편집할 수 없습니다. 저장된 예산은 그대로이니 잠시 뒤 새로고침해 주세요.</p></section>` : canManage && userId ? `<section class="card" id="plan"><div class="sectionHead"><div><span class="eyebrow">종류·분류별 입력</span><h2>예상 수입과 지출 예산</h2></div><b>월 총액 직접입력 없음</b></div><p class="muted">급여·부수입 같은 수입 종류와 외식·교통 같은 지출 분류를 입력하면 각각 자동 합산됩니다. 0원이나 빈 행은 저장하지 않습니다.</p><form method="post" action="/my/budget-bulk/save" id="budgetPlanForm"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="plan_fingerprint" value="${escapeHtml(budgetDraft ? budgetDraft.fingerprint : planFingerprint)}"/><div class="planGrid"><div><h3>예상 수입 종류</h3><div id="incomeRows">${incomeInputs}</div><button type="button" class="addLine" data-add="income">+ 수입 종류 추가</button><p class="guide">실제 수입은 기록에서 자동 집계됩니다. 여기는 앞으로 들어올 예상 금액만 입력합니다.</p></div><div><h3>지출 분류별 한도</h3><div id="expenseRows">${expenseInputs}</div><button type="button" class="addLine" data-add="expense">+ 지출 분류 추가</button><p class="guide">분류별 금액의 합계가 ${escapeHtml(budgetMonthLabel)} 전체 지출 예산이 됩니다.</p></div></div>${renderBudgetPlanPreview(editIncomes, editExpenses, budgets, budgetDraft?.error || "", "/budgets?month=" + encodeURIComponent(month) + "&household_id=" + encodeURIComponent(householdId))}<button class="savePlan" type="submit">종류별 수입·분류별 예산 저장</button></form></section>` : `<section class="card"><h2>예산 설정</h2><p class="muted">${canManage ? "관리자 세션에서는 사용자 계정으로 가계부를 연 뒤 종류·분류별 계획을 편집하세요." : "가계부 소유자 또는 관리자만 계획을 변경할 수 있습니다."}</p></section>`;
-  // V22.8.92 (7.5): 이 화면의 답은 "남은 예산" 하나다. 예산 설정 표가 아니라
-  // 남은 돈이 P0 이고, 표는 그 아래에 둔다. 그리고 사용률이 낮게 보이는 이유를
-  // P0 가 직접 말한다 — 분류별 예산만 잡은 달에는 예산을 잡지 않은 분류의 지출이
-  // 사용률 계산에서 빠지므로(V22.8.81), 그 금액을 P0 보조 줄로 올린다.
-  // 표 안에 묻혀 있을 때는 "왜 이렇게 여유로워 보이지"에 아무도 답하지 못했다.
-  const budgetP0Remaining = Number(center.budget.remaining || 0);
-  const budgetP0Uncovered = Number(center.budget.uncoveredExpense || 0);
-  const budgetP0Rate = Math.min(100, Math.max(0, Number(center.budget.rate || 0)));
-  // 671% 인 화면이 100% 와 똑같이 보이던 자리. 게이지는 100 에서 멈추고 색도 하나뿐이라,
-  // 예산을 6배 넘긴 달과 딱 맞춘 달이 구별되지 않았다. 히어로 전체를 경고색으로 돌린다.
-  // V22.9.37 감사 D11: 초과 판정은 반올림 사용률이 아니라 실제 금액이다(V22.9.30 기준).
-  const budgetP0State = Number(center.budget.budgetedExpense || 0) > Number(center.totalBudget || 0) ? " isOver" : Number(center.budget.rate || 0) >= 85 ? " isWarn" : "";
-  const budgetP0Html = center.totalBudget
-    ? `<section class="budgetP0${budgetP0State}" aria-labelledby="budgetP0Title"><span id="budgetP0Title">${escapeHtml(budgetMonthLabel)} 남은 예산</span><b>${numberWithCommas(budgetP0Remaining)}<small>원</small></b><div class="budgetP0Gauge"><i style="width:${budgetP0Rate}%"></i></div><p>전체 예산 ${numberWithCommas(center.totalBudget)}원 · 사용 ${numberWithCommas(center.budget.budgetedExpense)}원 (${numberWithCommas(center.budget.rate || 0)}%)</p>${budgetP0Uncovered ? `<p class="budgetP0Aside">예산 밖 지출 ${numberWithCommas(budgetP0Uncovered)}원 별도 — 예산을 잡은 분류만 사용률에 들어갑니다.</p>` : ""}${budgetRefundNote ? `<p class="budgetP0Aside">${escapeHtml(budgetRefundNote)}</p>` : ""}</section>`
-    : `<section class="budgetP0 isEmpty" aria-labelledby="budgetP0Title"><span id="budgetP0Title">${escapeHtml(budgetMonthLabel)} 남은 예산</span><b>아직 없음</b><p>아래에서 지출 분류별 한도를 저장하면 남은 예산이 이 자리에 생깁니다.</p></section>`;
-  // V22.9.80 T-23: 아래 ‘계산 기준’ 카드는 html-postprocess.js 가 접이식(details.calculationHelp)으로 통째로 바꿔 그린다. 그 카드 끝의 바닥 링크(홈으로 돌아가기·/my/settings)는
-  // 화면에 나온 적이 없는 죽은 마크업이라 지웠다(설정으로 가는 길은 위 탭이 맡고, 구성원에게는 403 이 나는 링크였다). 바꿔 그리는 자리(제목·본문)만 남긴다.
-  // V22.9.80 T-30: 다크 모드의 경고·초과 카드(.budgetP0.isWarn·.isOver)는 게이지 토큰(--ab12-gauge-warn #fbbf24, -over #f87171)을 배경으로 써 흰 글씨가
-  // 1.67:1·2.8:1 이었다. 그 토큰은 어두운 바탕 위의 막대·글자용으로 밝아진 값이라 의미를 바꾸지 않고(홈·내비·리포트 게이지가 함께 쓴다), 이 카드만 다크에서
-  // 흰 글씨용 라이트 값(#c2410c·#b91c1c)으로 되돌린다. 또 라벨·단위·보조 줄의 투명도(.86·.82·.9)가 흰 글씨 대비를 4.0~4.5:1 로 깎아(다크 기본 카드·라이트 경고 카드)
-  // 모두 .94 로 올려 세 상태·두 테마 어디서나 4.5:1 이상이 되게 했다.
-  // V22.9.79 V44 F-6: 구성원·조회 전용에게는 ‘설정 한눈에’ 탭(/my/settings, 403)을 그리지 않고, 내비에 역할을 넘겨 참여자·단톡방 링크에 ‘관리자 전용’을 붙인다.
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(appName(env))} · 수입·예산</title><style>${moneyPlanTabsCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1100px;margin:0 auto;padding:16px 16px 126px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px;font-size:25px}.hero p,.muted{color:#667085;line-height:1.6}.filters{display:grid;grid-template-columns:minmax(0,1fr) 160px 100px;gap:8px;margin-top:14px}.filters select,.filters input,.filters button,.planLine input,.planLine select{width:100%;min-width:0;height:46px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.filters button,.savePlan,.addLine{border:0;border-radius:13px;background:#111827;color:#fff;font-weight:1000;padding:0 14px;min-height:44px}.budgetP0{background:var(--ab12-action,#1d4ed8);color:#fff;border-radius:var(--ab12-r-lg,16px);padding:var(--ab12-sp-5,24px);margin:12px 0}.budgetP0>span{display:block;font-size:var(--ab12-fs-cap,12px);font-weight:400;opacity:.94}.budgetP0>b{display:block;margin-top:6px;font-size:var(--ab12-fs-num-xl,36px);font-weight:var(--ab12-fw-num-xl,700);line-height:1.1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.budgetP0>b small{font-size:18px;font-weight:400;margin-left:4px;opacity:.94}.budgetP0Gauge{height:8px;margin:14px 0 10px;border-radius:var(--ab12-r-sm,8px);background:rgba(255,255,255,.26);overflow:hidden}.budgetP0Gauge i{display:block;height:100%;border-radius:inherit;background:#fff}.budgetP0 p{margin:0;font-size:13px;font-weight:500;line-height:1.6;opacity:.94}.budgetP0 p.budgetP0Aside{margin-top:7px;opacity:1;border-top:1px solid rgba(255,255,255,.28);padding-top:8px}.budgetP0.isEmpty>b{font-size:24px}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:14px;min-width:0}.metric span,.metric small{display:block;color:#667085;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px;overflow-wrap:anywhere}.metric.actual{background:#ecfdf5;border-color:#bbf7d0}.metric.plan{background:#eff6ff;border-color:#bfdbfe}.twoCol{display:grid;grid-template-columns:1fr 1fr;gap:12px}.moneyList{list-style:none;padding:0;margin:0;display:grid;gap:8px}.moneyList li{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid #e5e7eb;border-radius:14px;padding:12px 12px}.moneyList li span b,.moneyList li span small{display:block}.moneyList li span small{color:#5f6b7a;margin-top:4px}.moneyList li strong{white-space:nowrap}.empty{display:block!important;background:#f8fafc;border:1px dashed #cbd5e1!important;color:#667085;padding:14px!important;border-radius:14px}.sectionHead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.sectionHead h2{margin:8px 0 0}.sectionHead>b{background:#dcfce7;color:#166534;border-radius:999px;padding:7px 10px;font-size:12px;white-space:nowrap}.eyebrow{display:inline-flex;background:#fff7cc;color:#5c4700;border-radius:999px;padding:6px 8px;font-size:11px;font-weight:500}.planGrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.planLine{display:grid;grid-template-columns:1.1fr .9fr 1fr;gap:7px;margin:8px 0}.planLine label{display:grid;gap:4px;color:#475467;font-size:11px;font-weight:1000}.addLine{background:#eef2ff;color:#3730a3;min-height:40px}.guide{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:14px;padding:11px;font-size:12px;line-height:1.5}.savePlan{width:100%;margin-top:12px;min-height:50px}.usageGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.usageCard{border:1px solid #e5e7eb;border-radius:17px;padding:12px;min-width:0}.usageCard>div:first-child{display:flex;justify-content:space-between;gap:8px}.usageCard>div:first-child span{font-size:11px;font-weight:400;color:#475467}.usageCard dl{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:12px 0}.usageCard dl div{min-width:0}.usageCard dt{font-size:11px;color:#5f6b7a}.usageCard dd{margin:4px 0 0;font-size:12px;font-weight:500;overflow-wrap:anywhere}.miniBar{height:9px;background:#eef2f7;border-radius:999px;overflow:hidden}.miniBar i{display:block;height:100%;background:#3182f6;border-radius:999px}.usageCard.isWarn .miniBar i{background:var(--ab12-gauge-warn,#c2410c)}.usageCard.isOver .miniBar i{background:var(--ab12-gauge-over,#b91c1c)}.usageCard.isOver>div:first-child span{color:var(--ab12-gauge-over,#b91c1c)}.budgetP0.isWarn{background:var(--ab12-gauge-warn,#c2410c)}.budgetP0.isOver{background:var(--ab12-gauge-over,#b91c1c)}html[data-ab-resolved-theme="dark"] .budgetP0.isWarn{background:#c2410c}html[data-ab-resolved-theme="dark"] .budgetP0.isOver{background:#b91c1c}.usageCard>small{display:block;color:#5f6b7a;margin-top:6px}.notice{border-radius:14px;padding:11px}.notice.ok{background:#ecfdf5;color:#166534}.notice.error,.legacy{background:#fff7ed;color:#9a3412;border:1px solid #fed7aa}.legacy{border-radius:14px;padding:11px;font-size:12px;line-height:1.5}@media(max-width:760px){.wrap{padding:10px 10px 132px}.hero,.card{padding:16px;border-radius:19px}.filters,.planGrid,.twoCol{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}.planLine{grid-template-columns:1fr}.planLine input,.planLine select,.filters select,.filters input{font-size:16px}.sectionHead{display:block}.sectionHead>b{display:inline-flex;margin-top:9px}.usageGrid{grid-template-columns:1fr}.metric b{font-size:20px}}@media(max-width:360px){.metrics{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("budgets", { month, householdId, householdName: householdChoiceLabelV229118(selected, households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${renderMoneyPlanTabs("budgets", { month, householdId, canManage })}<section class="hero"><h1>월별 예산·수입</h1><p><b>이번 달에만 적용되는 계획</b>입니다. 매달 반복되는 항목은 위 <b>정기 수입·지출</b> 탭에서 관리합니다. 실제 수입은 기록에서 자동 합산하고, 예상 수입과 지출 예산은 종류·분류별 금액을 더해 계산합니다.</p><form class="filters" method="get" action="/budgets"><select name="household_id">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section>${msg ? `<div class="notice ok">${budgetPlanMessage(msg) || escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="notice error">${budgetPlanMessage(err) || escapeHtml(householdPageMessage(err))}</div>` : ""}${budgetP0Html}<section class="metrics"><div class="metric actual"><span>실제 수입 · 기록 자동합계</span><b>${numberWithCommas(center.actualIncome)}원</b><small>${numberWithCommas(center.actualIncomeCategories.reduce((sum, item) => sum + item.count, 0))}건</small></div><div class="metric plan"><span>예상 수입 · 종류별 합계</span><b>${numberWithCommas(center.incomeBudget)}원</b><small>${numberWithCommas(incomePlans.filter((row) => Number(row.amount || 0) > 0).length)}종류</small></div><div class="metric"><span>지출 예산 · 분류별 합계</span><b>${numberWithCommas(center.totalBudget)}원</b><small>${numberWithCommas(expensePlans.length)}개 분류</small></div><div class="metric"><span>${escapeHtml(budgetMonthLabel)} 지출</span><b>${numberWithCommas(center.budget.expense)}원</b><small>${center.totalBudget ? `예산 사용 ${numberWithCommas(center.budget.rate || 0)}%` : "예산 미설정"}</small></div><div class="metric"><span>실제 수입 - 실제 지출</span><b>${numberWithCommas(center.actualSavings)}원</b><small>기록 기준 단순 차액</small></div></section><section class="twoCol"><div class="card"><h2>실제 수입 분류</h2><p class="muted">수입으로 기록한 거래가 자동 합산됩니다.</p><ul class="moneyList">${actualIncomeRows}</ul></div><div class="card"><h2>예상 수입 종류</h2><p class="muted">앞으로 들어올 것으로 계획한 금액입니다.</p><ul class="moneyList">${planIncomeRows}</ul>${center.legacyIncomeBudget ? `<div class="legacy"><b>이전 버전의 월 수입 기준 ${numberWithCommas(center.legacyIncomeBudget)}원이 남아 있습니다.</b><br/>종류별 예상 수입이 있으면 이 값은 계산에 사용하지 않습니다. 새 계획을 저장하면 자동으로 정리됩니다.</div>` : ""}</div></section>${planForm}<section class="card"><h2>지출 분류별 사용 현황</h2><p class="muted">각 분류의 배분액을 더해 전체 예산을 계산합니다. 상위·하위 행의 사용액은 겹칠 수 있으며 전체 사용액은 거래마다 한 번만 셉니다.</p><div class="usageGrid">${usageCards}</div>${legacyTotal ? `<div class="legacy"><b>이전 버전의 월 총액 ${numberWithCommas(legacyTotal.amount)}원이 남아 있습니다.</b><br/>분류별 예산이 있으면 이 값은 계산에 사용하지 않습니다. 새 계획을 저장하면 자동으로 정리됩니다.</div>` : ""}</section><section class="card"><h2>계산 기준</h2><p class="muted">실제 수입 = 수입 거래 합계 · 예상 수입 = 수입 종류별 계획 합계 · 전체 지출 예산 = 지출 분류별 한도 합계 · 남은 예산 = 전체 지출 예산 - 실제 지출입니다.</p></section></main></body></html>`);
+  const pageHref = (targetMonth, extra = "") => `/budgets?month=${encodeURIComponent(targetMonth)}&household_id=${encodeURIComponent(householdId)}${extra}`;
+  // V22.9.151(Codex P2): 사용자용 폼(/my/budget…)은 저장 처리기가 사용자 자신의 역할을 본다 — 화면도 같은 기준으로 그린다.
+  const roleCanEdit = Boolean(userId) && ["owner", "admin"].includes(String(selected.role || "").toLowerCase());
+  const canEdit = Boolean(roleCanEdit && budgetRead.ok);
+  // 전체 예산 한 줄(__total)만 쓰는 가계부 — 카카오톡 ‘월 예산 150만원’ 으로 정한 값도 이 줄이다. 분류별 한도가 하나도 없을 때만 한 칸짜리 폼을 둔다
+  // (분류별 한도가 있으면 계산이 이 줄을 쓰지 않는다). 저장은 예전부터 있던 단건 저장(/my/budget/save — 금액·월·권한 검사는 그 처리기).
+  const totalFormHtml = canEdit && !expensePlans.length
+    ? `${legacyTotal ? `<details class="pl2TotalEdit"><summary>전체 예산 바꾸기</summary>` : ""}<form class="pl2Total" method="post" action="/my/budget/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="category" value="__total"/><input type="hidden" name="plan_fingerprint" value="${escapeHtml(planFingerprint)}"/><label for="pl2TotalAmount">한 달 전체 예산<span><input id="pl2TotalAmount" name="amount" inputmode="numeric" value="${legacyTotal ? numberWithCommas(legacyTotal.amount) : ""}" placeholder="예: 1,500,000" autocomplete="off"/><i aria-hidden="true">원</i></span></label><button type="submit">${legacyTotal ? "바꾸기" : "정하기"}</button></form><p class="pl2Hint">${legacyTotal ? "금액을 비워 저장하면 전체 예산을 지워요. " : ""}분류별로 나눠 정하려면 아래 ‘예산·예상 수입 고치기’ 에서 한도를 적어 주세요.</p>${legacyTotal ? "</details>" : ""}`
+    : "";
+  const hasPlan = incomePlans.length > 0 || expensePlans.length > 0;
+  const editorOpen = Boolean(budgetDraft) || (!hasPlan && !legacyTotal) || url.searchParams.get("edit") === "1";
+  const editorHtml = roleCanEdit && !budgetRead.ok && !budgetDraft
+    ? `<section class="k2Card" id="plan"><div class="k2Head"><h2>예산·예상 수입 고치기</h2></div><p class="k2Flash is-error" role="alert">예산을 불러오지 못해 지금은 편집할 수 없습니다. 저장된 예산은 그대로이니 잠시 뒤 새로고침해 주세요.</p></section>`
+    : roleCanEdit
+      ? `<details class="k2Card pl2Edit" id="plan"${editorOpen ? " open" : ""}><summary><span><b>예산·예상 수입 고치기</b><small>분류별 한도와 급여·부수입 같은 예상 수입</small></span></summary>`
+        + `<form method="post" action="/my/budget-bulk/save" id="budgetPlanForm"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="plan_fingerprint" value="${escapeHtml(budgetDraft ? budgetDraft.fingerprint : planFingerprint)}"/>`
+        + `<fieldset class="pl2Group"><legend>지출 분류별 한도<small>합계가 ${escapeHtml(budgetMonthLabel)} 전체 지출 예산이 돼요</small></legend>${scaffoldNote ? `<p class="pl2Hint">${scaffoldNote}</p>` : ""}<div id="expenseRows" class="pl2Lines">${expenseInputs}</div><button type="button" class="pl2Add" data-add="expense">+ 지출 분류 추가</button></fieldset>`
+        + `<fieldset class="pl2Group"><legend>예상 수입<small>실제 수입은 기록에서 자동으로 더해요</small></legend><div id="incomeRows" class="pl2Lines">${incomeInputs}</div><button type="button" class="pl2Add" data-add="income">+ 수입 종류 추가</button></fieldset>`
+        + suggestions("incomeBudgetSuggestions", defaultIncomeBudgetNames()) + suggestions("expenseBudgetSuggestions", categoryNames)
+        + `<div class="pl2Dock">${renderBudgetPlanDockV229151(editIncomes, editExpenses, budgetDraft?.error || "", pageHref(month), { keptTotal: legacyTotal ? Number(legacyTotal.amount) : 0 })}<button class="pl2Save savePlan" type="submit">이번 달 계획 저장</button></div>`
+        + renderBudgetPlanRulesV229151(budgets)
+        + `</form>${budgetPlanPreviewScriptTag()}</details>`
+      : `<p class="k2Note" id="plan">${adminOk && !userId ? "관리자 세션에서는 사용자 계정으로 가계부를 연 뒤 계획을 고칠 수 있어요." : "가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요."}</p>`;
+  const todayStr = formatDate(nowKstDate());
+  const elapsedRate = month === todayStr.slice(0, 7) ? Number(todayStr.slice(8, 10)) / new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate() : null;
+  const monthNumber = Number(month.slice(5, 7));
+  const monthTitle = (target) => `${Number(target.slice(0, 4))}년 ${Number(target.slice(5, 7))}월`;
+  const prevMonth = addMonthsYm(month, -1);
+  const nextMonth = addMonthsYm(month, 1);
+  const topHtml = `<header class="pl2Top"><h1>${monthNumber}월 예산</h1><nav class="k2Month" aria-label="달 이동">${validMonth(prevMonth) ? `<a href="${escapeHtml(pageHref(prevMonth))}" aria-label="${escapeHtml(monthTitle(prevMonth))} 예산 보기"></a>` : `<a aria-disabled="true" aria-label="앞 달 없음"></a>`}<b>${escapeHtml(monthTitle(month))}</b>${validMonth(nextMonth) ? `<a href="${escapeHtml(pageHref(nextMonth))}" aria-label="${escapeHtml(monthTitle(nextMonth))} 예산 보기"></a>` : `<a aria-disabled="true" aria-label="다음 달 없음"></a>`}</nav>`
+    + (households.length > 1 ? `<form class="pl2House" method="get" action="/budgets"><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="k2Sr" for="pl2HouseSelect">가계부</label><select id="pl2HouseSelect" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "")
+    + `</header>`;
+  const flashHtml = (msg ? `<p class="k2Flash" role="status">${budgetPlanMessage(msg) || escapeHtml(householdPageMessage(msg))}</p>` : "")
+    + (err ? `<p class="k2Flash is-error" role="alert">${budgetPlanMessage(err) || escapeHtml(householdPageMessage(err))}</p>` : "");
+  const heroHtml = renderBudgetPlanHeroV229151({ center, monthLabel: budgetMonthLabel, elapsedRate, refundNote: budgetRefundNote, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed) });
+  const catsHtml = renderBudgetPlanCatsV229151({ center, expensePlans, legacyTotal, canEdit, monthLabel: budgetMonthLabel, totalFormHtml, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed), outside: budgetPlanOutsideV229151({ rows, center, refundDeductions: refund.entries || [] }) });
+  const incomeHtml = renderBudgetPlanIncomeV229151({ center, incomePlans, monthLabel: budgetMonthLabel, canEdit, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed) });
+  const recurringHtml = renderBudgetPlanRecurringV229151({ summary: recurringRules ? recurringSummary(recurringRules) : null, href: `/reserve-plans?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}` });
+  const helpHtml = `<details class="k2Card pl2Help calculationHelp"><summary>계산 기준 보기</summary><p>실제 수입 = 수입 거래 합계 · 예상 수입 = 수입 종류별 계획 합계 · 전체 지출 예산 = 지출 분류별 한도 합계(분류별 한도가 없으면 전체 예산 한 줄) · 남은 예산 = 전체 지출 예산 - 예산에 드는 지출입니다. 상위·하위 분류의 사용액은 겹칠 수 있으며 전체 사용액은 거래마다 한 번만 셉니다.</p></details>`;
+  // ‘고치기’ 링크는 접힌 편집기를 열어 준다(스크립트가 없으면 편집기 머리로 가서 직접 연다).
+  const openScript = `<script>(function(){var d=document.getElementById("plan");if(!d||d.tagName!=="DETAILS")return;function open(){d.open=true;}document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("[data-pl2-edit]"):null;if(a)open();});if(location.hash==="#plan")open();})();</script>`;
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(appName(env))} · 수입·예산</title><style>${moneyPlanTabsCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1100px;margin:0 auto;padding:16px 16px 126px}</style><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("budgets", { month, householdId, householdName: householdChoiceLabelV229118(selected, households) || selected.name, role: String(selected.role || "") })}<main class="wrap k2 pl2">${renderMoneyPlanTabs("budgets", { month, householdId })}${topHtml}${flashHtml}${heroHtml}${catsHtml}${incomeHtml}${recurringHtml}${editorHtml}${helpHtml}</main>${openScript}</body></html>`);
 }
 
 function normalizeRecurringDay(value) {

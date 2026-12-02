@@ -25,7 +25,9 @@ import {
 import {
   recurringMarkerSet, recurringRuleAppliedInMonth, spenderEligibleAsJob,
 } from "../domain/spending-outlook.js";
-import { RECURRING_SCREEN_CSS_ASSET_PATH } from "../assets/asset-registry.js";
+import {
+  LEDGER_KIT_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH,
+} from "../assets/asset-registry.js";
 import { detectRecurringCandidates } from "../admin/pc-analysis-calendar.js";
 import { moneyPlanTabsCss, renderMoneyPlanTabs } from "../my/money-plan-home-layout.js";
 import { addMonthsYm } from "../domain/analytics.js";
@@ -146,6 +148,12 @@ function readReserveDueMonths(values) {
   return [...new Set(months)].sort((a, b) => a - b);
 }
 
+// 주기에 맞는 달의 수가 아니면 true(매월은 보지 않는다 — 처리기가 열두 달을 채운다).
+function reserveDueMonthsMismatchV229151(recurrence = "", dueMonths = []) {
+  const need = recurrence === "annual" ? 1 : recurrence === "semiannual" ? 2 : recurrence === "quarterly" ? 4 : 0;
+  return need > 0 && new Set(safeArray(dueMonths).map((value) => Number(value))).size !== need;
+}
+
 function defaultReserveDueMonths(recurrence = "annual") {
   if (recurrence === "monthly") return Array.from({ length: 12 }, (_, i) => i + 1);
   return recurrence === "semiannual" ? [6, 12] : recurrence === "quarterly" ? [3, 6, 9, 12] : [12];
@@ -160,6 +168,9 @@ async function addReservePlan(env, householdId = "", data = {}) {
   const recurrence = readReserveRecurrence(data.recurrence, "annual");
   let dueMonths = readReserveDueMonths(safeArray(data.due_months));
   if (!dueMonths.length) dueMonths = defaultReserveDueMonths(recurrence);
+  // V22.9.151(Codex P2 → 재검토 P1): 저장할 달의 수는 주기와 맞아야 한다(연 1회 1 · 반기 2 · 분기 4). 분기인데 한 달만 저장하면 그 달에만 잡히는데 월 준비액은
+  // 3개월로 나눴다. 정규화한 주기(공백·대소문자)와 기본 달까지 정한 뒤의 실제 달로 본다 — 처리기에서 받은 글 그대로 견주던 검사는 ‘ quarterly ’ 를 놓쳤다.
+  if (reserveDueMonthsMismatchV229151(recurrence, dueMonths)) throw new Error("reserve_due_month_count");
   const dueDay = readReserveDueDay(data.due_day, 1);
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
     const current = await fetchReservePlans(env, hid, { strict: true });
@@ -210,6 +221,8 @@ async function updateReservePlan(env, householdId = "", id = "", data = {}) {
     const recurrence = requestedRecurrence || target.recurrence;
     let dueMonths = requestedDueMonths;
     if (!dueMonths.length) dueMonths = recurrence === "monthly" ? Array.from({ length: 12 }, (_, i) => i + 1) : safeArray(target.due_months);
+    // 주기만 바꾸고 달을 비우면 예전 달이 그대로 남는다(연 1회 [8] → 분기) — 그 수가 새 주기와 맞지 않으면 저장하지 않는다(재검토 P1).
+    if (reserveDueMonthsMismatchV229151(recurrence, dueMonths)) throw new Error("reserve_due_month_count");
     // V22.9.37 감사 SIM-3: 다른 항목과 같은 이름으로 바꾸면 거절한다. 예전에는 이름이 겹치는 다른 항목을 "정리"해 지웠다.
     if (current.some((p) => String(p.id) !== String(id) && normalizeText(p.name) === normalizeText(name))) throw new Error("reserve_name_duplicate");
     const nextType = String(data.type || "") === "income" ? "income" : "expense";
@@ -388,20 +401,6 @@ async function kakaoReserveAlert(env, householdId) {
   }
 }
 
-function reservePlanTypeRadios(name = "type", value = "expense", idPrefix = "") {
-  const income = String(value) === "income";
-  return `<span class="reserveTypeSeg"><label><input type="radio" name="${escapeHtml(name)}" value="expense"${income ? "" : " checked"}/><span>지출</span></label><label><input type="radio" name="${escapeHtml(name)}" value="income"${income ? " checked" : ""}/><span>수입</span></label></span>`;
-}
-
-function renderReservePlanEditForm(plan = {}) {
-  const p = safeObject(plan);
-  const dues = safeArray(p.due_months);
-  const monthOption = (slot) => Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}"${Number(dues[slot]) === i + 1 ? " selected" : ""}>${i + 1}월</option>`).join("");
-  const rec = String(p.recurrence || "monthly");
-  const recOption = (value, label) => `<option value="${value}"${rec === value ? " selected" : ""}>${label}</option>`;
-  return `<form class="formGrid reserveEditForm" method="post" action="/admin/reserve-plan/update"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id || "")}"/><label>수입·지출${reservePlanTypeRadios("type", p.type)}</label><label>항목명<input name="name" value="${escapeHtml(p.name || "")}"/></label><label>금액<input name="amount" inputmode="numeric" value="${Number(p.amount || 0) || ""}"/></label><label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"${p.is_recurring ? " checked" : ""}/><span>매월 반복</span></label><label>반복주기<select name="recurrence" class="jsRecurrence">${recOption("monthly", "매월")}${recOption("annual", "연 1회")}${recOption("semiannual", "반기")}${recOption("quarterly", "분기")}</select></label><label class="dueMonth due1">납부·입금월 1<select name="due_month_1"><option value="">선택</option>${monthOption(0)}</select></label><label class="dueMonth due2">납부·입금월 2<select name="due_month_2"><option value="">선택</option>${monthOption(1)}</select></label><label class="dueMonth due3">납부·입금월 3<select name="due_month_3"><option value="">선택</option>${monthOption(2)}</select></label><label class="dueMonth due4">납부·입금월 4<select name="due_month_4"><option value="">선택</option>${monthOption(3)}</select></label><label>납부·입금일<input name="due_day" inputmode="numeric" value="${Number(p.due_day || 1)}"/></label><label>분류<input name="category" list="reserveCategoryList" value="${escapeHtml(p.category || "")}"/></label><label>결제수단<input name="payment_method" value="${escapeHtml(p.payment_method || "")}"/></label><label>메모<input name="memo" value="${escapeHtml(p.memo || "")}"/></label><button type="submit">수정 저장</button></form>`;
-}
-
 // 납부·입금 날짜는 ‘8월 1일’ 처럼 쓴다(올해가 아니면 ‘2027년 3월 1일’) — 화면에 ISO 날짜를 쓰지 않는다(디자인 시스템 2판, V22.9.149).
 function reserveDueLabelV229149(iso, thisYear = currentMonthKst().slice(0, 4)) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "").slice(0, 10));
@@ -409,14 +408,64 @@ function reserveDueLabelV229149(iso, thisYear = currentMonthKst().slice(0, 4)) {
   return `${m[1] === thisYear ? "" : `${m[1]}년 `}${Number(m[2])}월 ${Number(m[3])}일`;
 }
 
-function renderReserveStatusCards(statuses = [], canManage = true) {
-  if (!statuses.length) return `<div class="empty"><b>아직 등록한 납부·입금 일정이 없어요.</b><span>보험료·세금처럼 큰 지출이나 수당처럼 정해진 날 들어오는 돈부터 하나만 등록해 보세요.</span>${canManage ? `<a class="btn light" href="#reserveAdd">첫 항목 추가</a>` : ""}</div>`;
-  return statuses.map((s) => {
-    const p = s.plan;
-    const isIncome = isIncomeReservePlan(p);
-    const sign = isIncome ? "+" : "-";
-    return `<div class="reserveCard ${s.alert ? "alert" : ""} ${isIncome ? "isIncome" : ""}"><div><b>${escapeHtml(p.name)}</b><span><em class="reserveKind ${isIncome ? "kindIncome" : "kindExpense"}">${isIncome ? "수입" : "지출"}</em>${p.is_recurring ? `<em class="reserveKind kindRepeat">매월 반복</em>` : ""} ${escapeHtml(recurrenceLabel(p.recurrence))} · ${escapeHtml(p.category || "")}</span><span>다음 ${isIncome ? "입금" : "납부"}일 ${escapeHtml(reserveDueLabelV229149(s.due_date))} · ${Number(s.days_left) > 0 ? `${numberWithCommas(s.days_left)}일 남음` : "오늘"}</span></div><div class="reserveAmt"><strong class="${isIncome ? "amtIncome" : "amtExpense"}">${sign}${numberWithCommas(p.amount)}원</strong><small>${isIncome ? "월 환산" : "월 준비"} ${numberWithCommas(s.monthly_reserve)}원</small>${isIncome ? "" : `<small>지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월</small>`}</div>${canManage ? `<div class="reserveActions"><details class="reserveEdit"><summary>수정</summary>${renderReservePlanEditForm(p)}</details><form method="post" action="/admin/reserve-plan/delete" onsubmit="return confirm('이 정기 항목을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || "")}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger" type="submit">삭제</button></form></div>` : ""}</div>`;
+// V22.9.151 시안: 납부·입금 일정 칸을 ‘매달 자동 기록’ 과 같은 줄 문법으로 그린다(달·날 칸 · 이름 · 금액 · 눌러서 고치기). 저장 경로·칸 이름·서버 검사는
+// 그대로다(/admin/reserve-plan/create|update|delete — type·name·amount·is_recurring·recurrence·due_month_1~4·due_day·category·payment_method·memo).
+// 숫자는 예전 칸과 같은 값이다(이번 달 납부 일정·월 준비 권장액·준비 알림, 줄마다 월 준비·지금부터 준비). 옛 카드(.reserveCard)·옛 폼(.reserveSmartForm —
+// 공용 런타임이 다시 배치하던 것)은 쓰지 않는다. 납부·입금월 칸은 주기에 맞는 수만 보인다(연 1회 1 · 반기 2 · 분기 4 · 매월 0 — 서버가 비면 기본 달을 채운다).
+function reserveScheduleFormV229151({ plan = null, householdId = "", month = "", paymentNames = [] } = {}) {
+  const p = safeObject(plan);
+  const editing = Boolean(plan && p.id);
+  const income = editing && isIncomeReservePlan(p);
+  // 새 일정의 처음 주기는 ‘연 1회’ 다 — 이 칸은 띄엄띄엄 오는 돈의 자리이고(매달 같은 돈은 위 ‘매달 자동 기록’), 서버의 빈 값 기본도 연 1회다.
+  const rec = editing ? String(p.recurrence || "monthly") : "annual";
+  const need = rec === "monthly" ? 0 : rec === "annual" ? 1 : rec === "semiannual" ? 2 : 4;
+  const dues = editing && rec !== "monthly" ? safeArray(p.due_months) : [];
+  const recOption = (value, label) => `<option value="${value}"${rec === value ? " selected" : ""}>${label}</option>`;
+  const monthField = (slot) => `<label class="rp2Field" data-rs2-month${slot < need ? "" : " hidden"}><span class="rp2Label">${slot + 1}번째 달</span><select name="due_month_${slot + 1}"${slot < need ? " required" : " disabled"}><option value="">고르기</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}"${Number(dues[slot]) === i + 1 ? " selected" : ""}>${i + 1}월</option>`).join("")}</select></label>`;
+  const rawAmount = editing ? Math.round(Number(p.amount) || 0) : 0;
+  const payment = editing ? String(p.payment_method || "") : "";
+  // ‘매월 반복’ 표시 값(is_recurring)은 계산에 쓰이지 않는 옛 표시다(V22.9.118 U-4) — 새 일정은 예전처럼 꺼짐, 고칠 때는 저장된 값 그대로 보낸다.
+  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(p.id)}"/>${p.is_recurring ? `<input type="hidden" name="is_recurring" value="1"/>` : ""}` : ""}`;
+  return `<form class="rp2Form rs2Form" method="post" action="/admin/reserve-plan/${editing ? "update" : "create"}" data-rs2-form>${hidden}`
+    + `<fieldset class="rp2Kind"><legend class="rp2Sr">지출·수입</legend><label><input type="radio" name="type" value="expense"${income ? "" : " checked"}/><span>지출</span></label><label><input type="radio" name="type" value="income"${income ? " checked" : ""}/><span>수입</span></label></fieldset>`
+    + `<div class="rp2Fields"><label class="rp2Field rp2FieldName"><span class="rp2Label">이름</span><input name="name" value="${escapeHtml(editing ? p.name || "" : "")}" maxlength="80" autocomplete="off" placeholder="예: 재산세, 자동차보험" required/></label>`
+    + `<label class="rp2Field"><span class="rp2Label">금액</span><span class="rp2Money"><input name="amount" value="${rawAmount > 0 ? rawAmount : ""}" inputmode="numeric" autocomplete="off" placeholder="예: 850000" required/><span class="rp2Unit" aria-hidden="true">원</span></span></label>`
+    + `<label class="rp2Field"><span class="rp2Label">얼마나 자주</span><select name="recurrence" data-rs2-rec>${recOption("annual", "연 1회")}${recOption("semiannual", "반기(연 2회)")}${recOption("quarterly", "분기(연 4회)")}${recOption("monthly", "매월")}</select></label></div>`
+    + `<div class="rp2Fields rs2When">${[0, 1, 2, 3].map(monthField).join("")}<label class="rp2Field"><span class="rp2Label">며칠</span><input name="due_day" value="${editing ? Number(p.due_day || 1) : ""}" inputmode="numeric" autocomplete="off" placeholder="예: 16" required/></label></div>`
+    + `<details class="rp2More"><summary><span>더 정하기</span><small>안 골라도 돼요 · 분류·결제수단·메모</small></summary><div class="rp2MoreBody"><label class="rp2Field"><span class="rp2Label">분류</span><input name="category" list="reserveCategoryList" value="${escapeHtml(editing ? p.category || "" : "")}" autocomplete="off" placeholder="예: 보험, 세금/수수료"/></label><label class="rp2Field"><span class="rp2Label">결제수단</span><input name="payment_method" list="rs2PaymentList" value="${escapeHtml(payment)}" maxlength="80" autocomplete="off" placeholder="고르거나 직접 적어요"/></label><label class="rp2Field"><span class="rp2Label">메모</span><input name="memo" value="${escapeHtml(editing ? p.memo || "" : "")}" maxlength="160" autocomplete="off" placeholder="메모"/></label></div></details>`
+    + `<button type="submit" class="rp2Submit">${editing ? "고친 내용 저장" : "일정 저장"}</button>`
+    + (editing ? "" : `<p class="rp2Fine">알림만 하고 기록은 만들지 않아요. 예: 재산세는 반기 7월·9월, 자동차보험은 연 1회 만기월.</p>`)
+    + `</form>`;
+}
+
+function renderReserveScheduleRowsV229151(statuses = [], { canManage = false, householdId = "", month = "", paymentNames = [] } = {}) {
+  if (!statuses.length) return `<div class="rp2Empty rs2Empty"><p><b>아직 등록한 납부·입금 일정이 없어요</b><span>보험료·세금처럼 큰 지출이나 수당처럼 정해진 날 들어오는 돈부터 하나만 넣어 보세요.</span></p></div>`;
+  const thisYear = currentMonthKst().slice(0, 4);
+  const rows = statuses.map((s, index) => {
+    const p = safeObject(s.plan);
+    const income = isIncomeReservePlan(p);
+    const due = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s.due_date || "").slice(0, 10));
+    const dueLabel = reserveDueLabelV229149(s.due_date);
+    const left = Number(s.days_left) > 0 ? `${numberWithCommas(s.days_left)}일 남음` : "오늘";
+    const name = p.name || "일정";
+    const meta = [income ? "수입" : "지출", recurrenceLabel(p.recurrence), p.category || "", p.is_recurring ? "매월 반복" : "", due && due[1] !== thisYear ? `${due[1]}년` : ""].filter(Boolean).map((part) => escapeHtml(part)).join(" · ");
+    const prep = income ? `월 환산 ${numberWithCommas(s.monthly_reserve)}원` : `월 준비 ${numberWithCommas(s.monthly_reserve)}원 · 지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월`;
+    const inner = `<span class="rp2Day rs2Day${income ? " is-in" : ""}">${due ? `<small>${Number(due[2])}월</small><b>${Number(due[3])}</b>` : "<b>-</b>"}</span>`
+      + `<span class="rp2Main"><b>${escapeHtml(name)}</b><small>${meta}</small></span>`
+      + `<span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(p.amount)}원</strong><em class="rp2State${Number(s.days_left) > 0 ? (s.alert ? " is-wait" : "") : " is-today"}">${left}</em></span>`;
+    const attrs = `class="rp2Item rs2Item${s.alert ? " is-alert" : ""}" id="rs-${escapeHtml(p.id || index)}" style="--i:${Math.min(index, 8)}"`;
+    // 준비 금액 줄은 줄 아래 칸(이름 칸부터 끝까지)에 따로 둔다 — 금액 칸이 넓어 이름 칸 안에 두면 여러 줄로 꺾였다.
+    const prepLine = `<small class="rs2Prep">${prep}</small>`;
+    if (!canManage) return `<li ${attrs}><div class="rp2Row">${inner}${prepLine}</div></li>`;
+    const del = `<form method="post" action="/admin/reserve-plan/delete" class="rp2Del" onsubmit="return confirm('이 일정을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger rp2DelBtn" type="submit">삭제</button></form>`;
+    return `<li ${attrs}><details class="rp2Fold"><summary class="rp2Row" aria-label="${escapeHtml(`다음 ${income ? "입금" : "납부"}일 ${dueLabel} ${name} ${income ? "+" : "-"}${numberWithCommas(p.amount)}원 ${left} · 눌러서 고치기`)}">${inner}<span class="rp2Chev" aria-hidden="true"></span>${prepLine}</summary><div class="rp2Edit">${reserveScheduleFormV229151({ plan: { ...p, household_id: p.household_id || householdId }, householdId: p.household_id || householdId, month, paymentNames })}${del}</div></details></li>`;
   }).join("");
+  return `<ul class="rp2Rows rs2Rows">${rows}</ul>`;
+}
+
+// 주기를 바꾸면 그 주기에 필요한 수만큼 달 칸을 보인다(감춘 칸은 비우고 보내지 않는다). 스크립트가 없으면 처음 주기의 칸만 보이고, 달을 비워 보내면 서버가 기본 달을 채운다.
+function reserveScheduleScriptV229151() {
+  return `<script>(function(){try{[].forEach.call(document.querySelectorAll('[data-rs2-form]'),function(f){var sel=f.querySelector('[data-rs2-rec]');if(!sel)return;var months=[].slice.call(f.querySelectorAll('[data-rs2-month]'));function sync(){var v=sel.value,need=v==='monthly'?0:v==='annual'?1:v==='semiannual'?2:4;months.forEach(function(el,i){var on=i<need,s=el.querySelector('select');el.hidden=!on;if(s){s.disabled=!on;s.required=on;if(!on)s.value='';}});}sel.addEventListener('change',sync);sync();});}catch(_){}})();</script>`;
 }
 
 // V22.9.149 정기 수입·지출 화면 개편(사용자 2026-11-30 “정기 수입·지출 화면부터 개편 … 고정지출이나 정기수입같은 항목들도 너무 기입하기 복잡하고 어려워”):
@@ -581,9 +630,8 @@ function renderRecurringRailV229149({ rules = [], lastDay = 31, todayDay = 0, st
 function renderRecurringHeroV229149({ month = "", householdId = "", thisMonth = "", unavailable = false, rulesOn = [], rulesOut = [], outTotal = 0, inTotal = 0, appliedOf = () => false, stateOf, lastDay = 31, todayDay = 0, added = null, offCount = 0, laterCount = 0 } = {}) {
   const year = Number(month.slice(0, 4));
   const monthNo = Number(month.slice(5, 7));
-  const hh = `household_id=${encodeURIComponent(householdId)}`;
-  const step = (target, back) => `<a class="rp2Step" href="/reserve-plans?month=${encodeURIComponent(target)}&amp;${hh}" aria-label="${Number(target.slice(0, 4))}년 ${Number(target.slice(5, 7))}월 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${back ? "M14.5 5.5 8 12l6.5 6.5" : "M9.5 5.5 16 12l-6.5 6.5"}"/></svg></a>`;
-  const top = `<div class="rp2HeroTop">${step(addMonthsYm(month, -1), true)}<h2 id="rp2HeroTitle">${year}년 ${monthNo}월<span class="rp2Sr"> 정기 수입·지출 요약</span></h2>${step(addMonthsYm(month, 1), false)}</div>`;
+  // V22.9.151: 달 이동은 화면 머리줄(.pl2Top 의 .k2Month — 예산 화면과 같은 자리)로 옮겼다. 카드에는 읽는 프로그램용 제목만 둔다.
+  const top = `<h2 id="rp2HeroTitle" class="rp2Sr">${year}년 ${monthNo}월 정기 수입·지출 요약</h2>`;
   // 꾸밈(빛 둘·점 격자): 읽는 프로그램에는 없다. 제자리에 있다가 마우스가 있으면 그 자리 둘레만 밝아진다(반응만 하고 혼자 돌지 않는다 — 움직임은 상태·공간을 설명할 때만).
   const deco = `<span class="rp2Orb" aria-hidden="true"></span><span class="rp2Orb is-b" aria-hidden="true"></span><span class="rp2Mesh" aria-hidden="true"></span>`;
   if (unavailable) return `<section class="rp2Hero rp2Lit" aria-labelledby="rp2HeroTitle" data-rp2-hero>${deco}${top}<p class="rp2Insight" role="status">정기 항목 목록을 불러오지 못했어요. 새로고침해 다시 확인해 주세요.</p></section>`;
@@ -816,10 +864,11 @@ async function handleReservePlansPage(request, env, url) {
   // V22.8.79-1: 고정지출(accountbook_recurring)은 홈에서 진입점을 잃었다. 여기로 합친다.
   // 라우트(/admin/recurring/*)와 반영 RPC 는 그대로 두고 화면만 옮긴다.
   // V22.9.16: 다섯 조회가 서로 필요 없다. 한 번에 던진다.
-  const [customCategoryRows, paymentAssetRows, plans, recurringRows, householdMemberRows] = await Promise.all([
+  const [customCategoryRows, paymentAssetRows, plansRead, recurringRows, householdMemberRows] = await Promise.all([
     fetchCustomCategories(env, householdId),
     fetchPaymentAssets(env, householdId),
-    fetchReservePlans(env, householdId),
+    // V22.9.151(Codex P1): 일정은 엄격하게 읽는다 — 못 읽은 것을 빈 목록으로 보면 ‘0건’·‘아직 등록한 일정이 없어요’ 라 하고 추가 칸을 열었다(있는 일정을 또 넣게 된다).
+    fetchReservePlans(env, householdId, { strict: true }).catch(() => null),
     // V22.9.79 D-25: 고정 항목 목록을 못 읽으면 null 이다. 예전에는 빈 목록으로 읽어 ‘등록된 항목 없음’이 나와, 이미 있는 항목을
     // 다시 추가하게 했다(같은 항목 규칙이 둘이면 다달이 두 번 기록된다).
     fetchRecurringStrict(env, householdId).catch(() => null),
@@ -828,6 +877,8 @@ async function handleReservePlansPage(request, env, url) {
   // V22.9.37 감사 SIM-5: 고정지출의 지출자 후보는 자동 반영이 실제로 반영하는 참여자(소유자·관리자·구성원)만이다.
   // V22.9.149: 판정은 예약 실행과 같은 spenderEligibleAsJob 이다 — 참여자 읽기는 저장된 역할이 비면 화면용으로 ‘구성원’ 이라 적지만 예약 실행은
   // 그 사람의 규칙을 건너뛴다. 보정한 역할로 고르면 그 사람이 후보·기본값이 되고 상태는 ‘예정’ 인데 기록은 생기지 않았다(V149 Codex 재검토).
+  const plansUnread = plansRead === null;
+  const plans = plansRead || [];
   const recurringMembers = householdMemberRows.filter((member) => spenderEligibleAsJob(householdMemberRows, member.user_id));
   const recurringUnavailable = recurringRows === null;
   const recurring = safeArray(recurringRows);
@@ -851,7 +902,6 @@ async function handleReservePlansPage(request, env, url) {
   const monthDueOut = monthDue.filter((st) => !isIncomeReservePlan(st.plan));
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("");
   const categoryOptions = mergedOptions(DEFAULT_CATEGORIES, customCategoryRows.map((c) => c.name)).map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-  const paymentOptions = mergedOptions(DEFAULT_PAYMENTS, paymentAssetRows.map((p) => p.name)).map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
   // V22.9.89 U-07(V2, 사용자 결정 D-9 2026-10-29: 정기 수입·지출 = 매월 고정적으로 나가거나 들어오는 돈의 기록): 위 요약은 매달 자동 기록부터
   // 센다 — 홈 정기 카드와 같은 기준(꺼지지 않았고 금액이 있는 규칙, 반영 판정은 위 appliedThisMonth). 납부·입금 일정의 수치(이번 달 납부 일정·
   // 월 준비 권장액·준비 알림)는 그 칸 안으로 옮기고, 칸 순서는 ‘매달 자동 기록’ → ‘다가오는 납부·입금’ → 추가 폼이다. 예전 요약은 납부·입금
@@ -865,7 +915,6 @@ async function handleReservePlansPage(request, env, url) {
   const rulesWaiting = rulesOut.filter((r) => !appliedThisMonth(r));
   const waitingLabel = month === currentMonthKst() ? "이번 달 아직 안 나감" : `${Number(month.slice(5, 7))}월에 아직 기록 안 됨`;
   const metricNote = (html, color = "#5f6b7a") => `<small style="display:block;color:${color};margin-top:4px">${html}</small>`;
-  const scheduleSectionHtml = `<section class="card"><h2>다가오는 납부·입금</h2><section class="metricGrid"><div class="metric"><span>이번 달 납부 일정</span><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small style="display:block;color:#059669;margin-top:3px">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small style="display:block;color:#64748b;margin-top:3px">${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0,2).map((st)=>st.plan?.name||"").filter(Boolean).join(", "))}${monthDueOut.length>2 ? " 외" : ""}</small>` : `<small style="display:block;color:#64748b;margin-top:3px">이번 달 나갈 항목 없음</small>`}</div><div class="metric"><span>월 준비 권장액</span><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small style="display:block;color:#059669;margin-top:3px">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</div><div class="metric"><span>준비 알림</span><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small style="display:block;color:#059669;margin-top:3px">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</div></section><div>${renderReserveStatusCards(dashboard.statuses, canManage)}</div></section>`;
   // V22.9.118 U-4: ‘매월 반복’ 체크(is_recurring)는 계산에 쓰이지 않고 카드의 ‘매월 반복’ 표시에만 쓰이며, 값이 없으면 반복주기 ‘매월’에서 파생되는
   // 같은 뜻이다(V22.8.79). 반복주기는 ‘매월’인데 체크는 꺼진 채로 보여 상충해 보였다 — 추가·수정 폼에서 체크 칸만 화면에서 숨긴다(.reserveRepeat).
   // 칸은 폼에 그대로 있어 새 항목은 예전처럼 꺼짐으로, 수정은 기존 값 그대로 저장된다(저장 값 변화 없음).
@@ -914,24 +963,31 @@ async function handleReservePlansPage(request, env, url) {
   // (예전에는 이 문장만 빠져 일정 칸이 접힌 채 화면 위에 떴다, V149 Codex 재검토).
   const scheduleFeedback = /^reserve_/.test(feedbackCode) || /정기 항목|항목을 찾지 못했습니다|이름과 금액을 입력해주세요/.test(feedbackCode);
   const feedbackHtml = recurringFeedbackV229149({ code: feedbackCode, isError: Boolean(url.searchParams.get("err")), addedRule, sched: scheduleFeedback });
-  const houseForm = households.length > 1 ? `<form class="rp2HouseForm" method="get" action="/reserve-plans" data-rp2-house><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="rp2Sr" for="rp2House">가계부</label><select id="rp2House" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "";
-  // 머리글은 다른 화면과 같은 공용 V5 머리글이다(html-postprocess 가 .hero 에 abV5PageHeader 를 달고, 설명 문단에 ‘접기’ 를 붙여 그 브라우저에 기억한다).
-  // 설명은 두 기능의 이름(매달 자동 기록·납부·입금 일정)과 차이를 한 번에 밝힌다(V22.9.83 이름 그대로).
-  const headHtml = `<section class="hero rp2Head"><h1>정기 수입·지출</h1><p>월급·월세처럼 매달 같은 날 같은 돈은 한 번 넣어 두면 그날 기록에 자동으로 들어가요(매달 자동 기록). 보험료·세금처럼 띄엄띄엄 오는 돈은 아래 ‘납부·입금 일정’이 미리 알려 줘요.</p>${houseForm}</section>`;
+  const houseForm = households.length > 1 ? `<form class="pl2House" method="get" action="/reserve-plans" data-rp2-house><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="rp2Sr" for="rp2House">가계부</label><select id="rp2House" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "";
+  // V22.9.151: 머리줄은 예산 화면과 같은 짜임이다 — 제목 · 달 이동 · (가계부가 둘 이상이면) 가계부 고르기. 설명 문단은 아래 접힌 안내(.pl2Help)로 옮겼다
+  // (요약 카드의 빈 상태와 새 항목 폼이 이미 같은 말을 한다). 달 이동은 요약 카드 안에 있던 것을 여기로 옮겼다.
+  const monthTitleOf = (target) => `${Number(target.slice(0, 4))}년 ${Number(target.slice(5, 7))}월`;
+  const monthHrefOf = (target) => `/reserve-plans?month=${encodeURIComponent(target)}&amp;household_id=${encodeURIComponent(householdId)}`;
+  const headHtml = `<header class="k2 pl2Top rp2Top"><h1>정기 수입·지출</h1><nav class="k2Month" aria-label="달 이동">${validMonth(addMonthsYm(month, -1)) ? `<a href="${monthHrefOf(addMonthsYm(month, -1))}" aria-label="${monthTitleOf(addMonthsYm(month, -1))} 보기"></a>` : `<a aria-disabled="true" aria-label="앞 달 없음"></a>`}<b>${monthTitleOf(month)}</b>${validMonth(addMonthsYm(month, 1)) ? `<a href="${monthHrefOf(addMonthsYm(month, 1))}" aria-label="${monthTitleOf(addMonthsYm(month, 1))} 보기"></a>` : `<a aria-disabled="true" aria-label="다음 달 없음"></a>`}</nav>${houseForm}</header>`;
   const heroHtml = renderRecurringHeroV229149({ month, householdId, thisMonth, unavailable: recurringUnavailable, rulesOn: railRules, rulesOut: heroOutRules, outTotal: heroOutTotal, inTotal: heroInTotal, appliedOf: appliedThisMonth, stateOf, lastDay, todayDay, added: addedRule && railRules.includes(addedRule) ? addedRule : null, offCount, laterCount });
   const foundHtml = canFind ? renderRecurringFoundV229149({ asked: findAsked, failed: findAsked && (candidateRows === null || recurringUnavailable), candidates, householdId, month, tries: Number(url.searchParams.get("retry")) || 0, capped: Array.isArray(candidateRows) && candidateRows.length >= 6000 }) : "";
   const addHtml = canManage ? `<section class="rp2Card rp2Add rp2Lit" id="add-recurring" aria-labelledby="rp2AddTitle"><h2 id="rp2AddTitle">새 정기 항목</h2><p class="rp2Lead">이름·금액·날짜 세 가지면 됩니다. ${recurringUnavailable ? "목록을 불러오지 못했으니 새로고침해 이미 있는 항목인지 먼저 확인해 주세요." : "그날이 되면 그달 기록에 한 번 들어갑니다."}</p>${renderRecurringItemFormV229149({ householdId, month, spenders: recurringMembers, defaultSpender, paymentNames, todayDay: month === thisMonth ? todayDay : 1 })}<datalist id="rp2IncomeCategoryList">${RECURRING_INCOME_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}</datalist></section>` : "";
   const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk });
   const gridHtml = foundHtml || addHtml ? `<div class="rp2Grid">${foundHtml}${listHtml}${addHtml}</div>` : listHtml;
-  const scheduleAddHtml = canManage ? `<section class="card"><h2>납부·입금 일정 추가</h2><p class="guideLine"><b>입력 기준</b><br/>매월은 납부일만 입력합니다. 연 1회는 납부월 1개, 반기는 납부월 2개, 분기는 납부월 4개를 선택합니다.</p><form class="formGrid reserveSmartForm" method="post" action="/admin/reserve-plan/create"><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><label>수입·지출${reservePlanTypeRadios("type", "expense")}</label><label>항목명<input name="name" placeholder="예: 재산세, 자동차보험"/></label><label>금액<input name="amount" inputmode="numeric" placeholder="예: 850000"/></label><label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"/><span>매월 반복</span></label><label>반복주기<select name="recurrence" class="jsRecurrence"><option value="monthly">매월</option><option value="annual">연 1회</option><option value="semiannual">반기</option><option value="quarterly">분기</option></select></label><label class="dueMonth due1">납부·입금월 1<select name="due_month_1"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label class="dueMonth due2">납부·입금월 2<select name="due_month_2"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label class="dueMonth due3">납부·입금월 3<select name="due_month_3"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label class="dueMonth due4">납부·입금월 4<select name="due_month_4"><option value="">선택</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}월</option>`).join("")}</select></label><label>납부·입금일<input name="due_day" inputmode="numeric" placeholder="예: 16"/></label><label>분류<input name="category" list="reserveCategoryList" placeholder="예: 보험, 세금/수수료, 용돈수입"/></label><datalist id="reserveCategoryList">${categoryOptions}</datalist><label>결제수단<select name="payment_method"><option value="">결제수단 선택 안 함</option>${paymentOptions}</select></label><label>메모<input name="memo" placeholder="메모"/></label><button type="submit">저장</button></form><p class="tip">예: 재산세는 반기 7월/9월, 자동차보험은 연 1회 만기월, 통신비는 매월 납부일만 입력하면 됩니다.</p><script>document.querySelectorAll(".reserveSmartForm,.reserveEditForm").forEach((form)=>{const sel=form.querySelector(".jsRecurrence");const months=[...form.querySelectorAll(".dueMonth")];function sync(){const v=sel?.value||"monthly";const need=v==="monthly"?0:v==="annual"?1:v==="semiannual"?2:4;months.forEach((el,i)=>{const on=i<need;el.hidden=!on;const s=el.querySelector("select");if(s){s.disabled=!on;if(!on)s.value="";}});}sel&&sel.addEventListener("change",sync);sync();});</script></section>` : `<section class="card"><h2>납부·입금 일정 추가</h2><p class="note">납부·입금 일정 추가·삭제는 가계부 소유자·관리자만 할 수 있습니다.</p></section>`;
+  // V22.9.151: 일정 칸의 요약 세 값은 한 줄 띠로(값은 예전과 같다), 목록은 ‘매달 자동 기록’ 과 같은 줄 문법으로, 추가·고치기는 같은 칸 모양의 폼으로.
+  const scheduleSumHtml = `<dl class="rs2Sum"><div><dt>이번 달 납부 일정</dt><dd><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small class="is-in">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small>${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0, 2).map((st) => st.plan?.name || "").filter(Boolean).join(", "))}${monthDueOut.length > 2 ? " 외" : ""}</small>` : `<small>이번 달 나갈 항목 없음</small>`}</dd></div><div><dt>월 준비 권장액</dt><dd><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small class="is-in">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</dd></div><div><dt>준비 알림</dt><dd><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small class="is-in">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</dd></div></dl>`;
+  const scheduleListHtml = renderReserveScheduleRowsV229151(dashboard.statuses, { canManage, householdId, month, paymentNames });
   // 납부·입금 일정은 접어 둔다. 접힌 머리에 가장 가까운 일정 한 줄을 보이고(준비 알림 창 안이면 주황 점), 그 칸의 일을 하고 돌아왔을 때만 펼친다
   // (결과 reserve_*·그 칸 처리기의 오류 문장). 추가 칸은 한 번 더 접는다 — 저장 오류(err=reserve_*)로 돌아오면 펼친다.
   // 가장 가까운 일정은 남은 날이 가장 적은 것이다(statuses 는 남은 날 순). 예전에는 준비 알림 창 안의 것을 먼저 골라 더 먼 날을 ‘가까운 일정’ 이라 했다.
   const scheduleNext = dashboard.statuses[0] || null;
   const scheduleNextHtml = scheduleNext ? `<small class="rp2SchedNext${scheduleNext.alert ? " is-alert" : ""}">가까운 일정 · ${escapeHtml(scheduleNext.plan?.name || "일정")} ${escapeHtml(reserveDueLabelV229149(scheduleNext.due_date))}(${Number(scheduleNext.days_left) > 0 ? `${numberWithCommas(scheduleNext.days_left)}일 남음` : "오늘"}) ${isIncomeReservePlan(scheduleNext.plan) ? "+" : "-"}${numberWithCommas(scheduleNext.plan?.amount || 0)}원</small>` : "";
-  const scheduleAddFold = canManage ? `<details class="rp2SchedAdd"${url.searchParams.get("err") && /^reserve_/.test(feedbackCode) ? " open" : ""}><summary>납부·입금 일정 추가</summary>${scheduleAddHtml}</details>` : scheduleAddHtml;
-  const scheduleHtml = `<details class="rp2Card rp2Sched rp2Lit" id="schedule"${scheduleFeedback ? " open" : ""}><summary><span><b>납부·입금 일정</b><small>연 1회·반기·분기처럼 띄엄띄엄 오는 돈 · 기록은 만들지 않고 날짜가 다가오면 알려만 줘요</small>${scheduleNextHtml}</span><em>${numberWithCommas(plans.length)}건</em></summary><div class="rp2SchedBody">${scheduleFeedback ? feedbackHtml : ""}${scheduleSectionHtml}${scheduleAddFold}</div></details>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>정기 수입·지출</title><style>${moneyPlanTabsCss()}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#b45309));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.filters,.formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.filters select,.filters input,.filters button,.formGrid input,.formGrid select,.formGrid button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.formGrid label{display:grid;gap:6px;font-size:12px;font-weight:1000;color:#475569}.formGrid label input,.formGrid label select{width:100%}.filters button,.formGrid button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metricGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:4px}.reserveCard{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px;margin:8px 0}.reserveCard.alert{background:#fff7ed;border-color:#fdba74}.reserveCard b{display:block;font-size:18px}.reserveCard span:not(.reserveEdit *),.reserveAmt small,.note{display:block;color:#5f6b7a;font-size:13px;line-height:1.45}.reserveAmt{text-align:right}.reserveAmt strong{display:block;font-size:18px}.reserveCard button{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 12px}.tip,.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:16px;padding:12px;line-height:1.55}.guideLine{background:#fffdf3;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:12px;line-height:1.55;margin:10px 0}.suggestBox{margin:8px 0}.suggestBox strong{display:block;font-size:12px;color:#64748b;margin:0 0 4px}.sectionHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.sectionHeadRow h2{margin:0}.fixedSum{color:#5f6b7a;font-size:13px;font-weight:500}.reserveKind{font-style:normal;display:inline-flex;align-items:center;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;margin-right:4px}.kindExpense{background:#fee2e2;color:#991b1b}.kindIncome{background:#dcfce7;color:#166534}.kindRepeat{background:#eef2ff;color:#3730a3}.amtIncome{color:#059669}.amtExpense{color:#b91c1c}.reserveActions{display:grid;gap:8px;align-content:start}.reserveEdit summary{cursor:pointer;list-style:none;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;background:#eef2ff;color:#1e3a8a;font-weight:600;padding:0 12px;font-size:13px}.reserveEdit summary::-webkit-details-marker{display:none}.reserveEdit[open]{grid-column:1/-1;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:12px;margin-top:4px}.reserveEdit .formGrid{margin-top:10px}.reserveTypeSeg{display:flex;gap:6px}.reserveTypeSeg label{flex:1;margin:0;position:relative}.formGrid .reserveTypeSeg input[type=radio],.reserveTypeSeg input[type=radio]{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}.reserveTypeSeg input:focus-visible+span{outline:3px solid #2563eb;outline-offset:2px}.reserveTypeSeg span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:14px;background:#f1f5f9;color:#475467;font-weight:400;cursor:pointer}.reserveTypeSeg input:checked+span{background:#111827;color:#fff}.reserveRepeat{display:none!important}.reserveRepeat input{width:20px!important;height:20px!important;min-height:0!important;flex:none}.fixedAdd{margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:14px;padding:0 14px}.fixedAdd>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;list-style:none}.fixedAdd>summary::-webkit-details-marker{display:none}.fixedAdd>summary::before{content:"+";font-weight:900}.fixedAdd[open]>summary::before{content:"−"}.fixedAdd[open]{padding-bottom:14px}@media(max-width:760px){body{overflow-x:hidden}.wrap{padding:12px 10px 96px}.hero{border-radius:22px;padding:18px}.hero h1{font-size:24px;line-height:1.25}.formGrid,.filters{grid-template-columns:1fr}.formGrid input,.formGrid select,.formGrid button,.filters input,.filters select,.filters button{width:100%;font-size:16px;min-height:46px}.card{border-radius:20px;padding:16px}.metricGrid{grid-template-columns:1fr}.reserveCard{grid-template-columns:1fr}.reserveAmt{text-align:left}.guideLine,.tip{font-size:13px}}</style><link rel="stylesheet" href="${RECURRING_SCREEN_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("reserve-plans", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h)=>h.id===householdId)||{}), households) || (households.find((h)=>h.id===householdId)||{}).name, role: String(selected?.role || "") })}<main class="wrap rp2"><script>(function(){try{var m=document.currentScript&&document.currentScript.parentNode;if(!m||!window.sessionStorage||sessionStorage.getItem('rp2:intro'))return;sessionStorage.setItem('rp2:intro','1');m.classList.add('rp2Intro');}catch(_){}})();</script>${renderMoneyPlanTabs("reserve-plans", { month, householdId, canManage })}${scheduleFeedback ? "" : feedbackHtml}${headHtml}${heroHtml}${gridHtml}${scheduleHtml}<section class="card"><h2>비정기 지출·고정비 참고 계산표</h2><p class="note">납부일까지 남은 적립 회차 계산이나 필수 생활비 기반 비상금·구독 해지 점검은 공개 계산표에서 바로 확인할 수 있습니다.</p><p class="abLinkRow"><a href="/sinking-fund-annual-expenses">비정기 지출 적립 계산표</a> · <a href="/emergency-fund-basics">비상금 목표·적립 계산표</a> · <a href="/subscription-cleanup">구독 해지·갱신 계산표</a></p></section></main>${recurringScreenScriptV229149()}</body></html>`);
+  // 추가 칸은 접어 둔다 — 저장 오류(err=reserve_*)로 돌아왔거나 아직 일정이 하나도 없으면 펼친다. 분류 후보 목록(reserveCategoryList)은 위 ‘새 정기 항목’ 폼도 쓴다.
+  const scheduleAddFold = canManage
+    ? `<details class="rp2SchedAdd" id="reserveAdd"${(url.searchParams.get("err") && /^reserve_/.test(feedbackCode)) || !plans.length ? " open" : ""}><summary>납부·입금 일정 추가</summary><div class="rs2AddBody">${reserveScheduleFormV229151({ householdId, month, paymentNames })}</div></details>`
+    : `<p class="rp2Fine">납부·입금 일정 추가·삭제는 가계부 소유자·관리자만 할 수 있습니다.</p>`;
+  const scheduleHtml = `<details class="rp2Card rp2Sched rp2Lit" id="schedule"${scheduleFeedback ? " open" : ""}><summary><span><b>납부·입금 일정</b><small>연 1회·반기·분기처럼 띄엄띄엄 오는 돈 · 기록은 만들지 않고 날짜가 다가오면 알려만 줘요</small>${scheduleNextHtml}</span><em>${plansUnread ? "확인 불가" : `${numberWithCommas(plans.length)}건`}</em></summary><div class="rp2SchedBody">${scheduleFeedback ? feedbackHtml : ""}${plansUnread ? `<p class="rp2Lead" role="status">납부·입금 일정을 불러오지 못했어요. 이미 등록한 일정이 있을 수 있으니 새로고침해 확인한 뒤 추가해 주세요.</p>` : `${plans.length ? scheduleSumHtml : ""}${scheduleListHtml}${scheduleAddFold}`}${canManage ? `<datalist id="reserveCategoryList">${categoryOptions}</datalist><datalist id="rs2PaymentList">${paymentNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>` : ""}</div>${canManage && !plansUnread ? reserveScheduleScriptV229151() : ""}</details>`;
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>정기 수입·지출</title><style>${moneyPlanTabsCss()}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#b45309));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.filters,.formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.filters select,.filters input,.filters button,.formGrid input,.formGrid select,.formGrid button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.formGrid label{display:grid;gap:6px;font-size:12px;font-weight:1000;color:#475569}.formGrid label input,.formGrid label select{width:100%}.filters button,.formGrid button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metricGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:4px}.reserveCard{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px;margin:8px 0}.reserveCard.alert{background:#fff7ed;border-color:#fdba74}.reserveCard b{display:block;font-size:18px}.reserveCard span:not(.reserveEdit *),.reserveAmt small,.note{display:block;color:#5f6b7a;font-size:13px;line-height:1.45}.reserveAmt{text-align:right}.reserveAmt strong{display:block;font-size:18px}.reserveCard button{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 12px}.tip,.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:16px;padding:12px;line-height:1.55}.guideLine{background:#fffdf3;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:12px;line-height:1.55;margin:10px 0}.suggestBox{margin:8px 0}.suggestBox strong{display:block;font-size:12px;color:#64748b;margin:0 0 4px}.sectionHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.sectionHeadRow h2{margin:0}.fixedSum{color:#5f6b7a;font-size:13px;font-weight:500}.reserveKind{font-style:normal;display:inline-flex;align-items:center;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;margin-right:4px}.kindExpense{background:#fee2e2;color:#991b1b}.kindIncome{background:#dcfce7;color:#166534}.kindRepeat{background:#eef2ff;color:#3730a3}.amtIncome{color:#059669}.amtExpense{color:#b91c1c}.reserveActions{display:grid;gap:8px;align-content:start}.reserveEdit summary{cursor:pointer;list-style:none;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;background:#eef2ff;color:#1e3a8a;font-weight:600;padding:0 12px;font-size:13px}.reserveEdit summary::-webkit-details-marker{display:none}.reserveEdit[open]{grid-column:1/-1;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:12px;margin-top:4px}.reserveEdit .formGrid{margin-top:10px}.reserveTypeSeg{display:flex;gap:6px}.reserveTypeSeg label{flex:1;margin:0;position:relative}.formGrid .reserveTypeSeg input[type=radio],.reserveTypeSeg input[type=radio]{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}.reserveTypeSeg input:focus-visible+span{outline:3px solid #2563eb;outline-offset:2px}.reserveTypeSeg span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:14px;background:#f1f5f9;color:#475467;font-weight:400;cursor:pointer}.reserveTypeSeg input:checked+span{background:#111827;color:#fff}.reserveRepeat{display:none!important}.reserveRepeat input{width:20px!important;height:20px!important;min-height:0!important;flex:none}.fixedAdd{margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:14px;padding:0 14px}.fixedAdd>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;list-style:none}.fixedAdd>summary::-webkit-details-marker{display:none}.fixedAdd>summary::before{content:"+";font-weight:900}.fixedAdd[open]>summary::before{content:"−"}.fixedAdd[open]{padding-bottom:14px}@media(max-width:760px){body{overflow-x:hidden}.wrap{padding:12px 10px 96px}.hero{border-radius:22px;padding:18px}.hero h1{font-size:24px;line-height:1.25}.formGrid,.filters{grid-template-columns:1fr}.formGrid input,.formGrid select,.formGrid button,.filters input,.filters select,.filters button{width:100%;font-size:16px;min-height:46px}.card{border-radius:20px;padding:16px}.metricGrid{grid-template-columns:1fr}.reserveCard{grid-template-columns:1fr}.reserveAmt{text-align:left}.guideLine,.tip{font-size:13px}}</style><link rel="stylesheet" href="${RECURRING_SCREEN_CSS_ASSET_PATH}"/><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("reserve-plans", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h)=>h.id===householdId)||{}), households) || (households.find((h)=>h.id===householdId)||{}).name, role: String(selected?.role || "") })}<main class="wrap rp2"><script>(function(){try{var m=document.currentScript&&document.currentScript.parentNode;if(!m||!window.sessionStorage||sessionStorage.getItem('rp2:intro'))return;sessionStorage.setItem('rp2:intro','1');m.classList.add('rp2Intro');}catch(_){}})();</script>${renderMoneyPlanTabs("reserve-plans", { month, householdId, canManage })}${scheduleFeedback ? "" : feedbackHtml}${headHtml}${heroHtml}${gridHtml}${scheduleHtml}<details class="k2 k2Card pl2Help rp2Help"><summary>정기 수입·지출 안내</summary><p>월급·월세처럼 매달 같은 날 같은 돈은 한 번 넣어 두면 그날 기록에 자동으로 들어가요(매달 자동 기록). 보험료·세금처럼 띄엄띄엄 오는 돈은 ‘납부·입금 일정’이 날짜가 다가오면 알려 줘요(기록은 만들지 않아요).</p><p>납부일까지 나눠 모을 금액이나 비상금·구독 점검은 공개 계산표에서 확인할 수 있어요.</p><p class="rp2HelpLinks"><a href="/sinking-fund-annual-expenses">비정기 지출 적립 계산표</a><a href="/emergency-fund-basics">비상금 목표·적립 계산표</a><a href="/subscription-cleanup">구독 해지·갱신 계산표</a></p></details></main>${recurringScreenScriptV229149()}</body></html>`);
 }
 
 async function handleReservePlanCreate(request, env) {
@@ -1015,22 +1071,25 @@ async function handleReservePlanUpdate(request, env) {
 async function handleReservePlanDelete(request, env) {
   const form = await request.formData();
   const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.151(Codex P2): 보던 달로 돌아간다(예전에는 달을 잃어 이번 달 화면이 열렸다). 달이 없거나 틀리면 예전처럼 달 없이.
+  const deleteMonth = validMonth(String(form.get("month") || ""));
+  const deleteBack = `/reserve-plans?${deleteMonth ? `month=${encodeURIComponent(deleteMonth)}&` : ""}household_id=${encodeURIComponent(householdId)}`;
   const adminOk = await verifyAdminSession(request, env);
   const userId = adminOk ? "" : await verifyUserSession(request, env);
   if (!adminOk) {
     // V22.9.80 T-35·T-34: 생성과 같다.
     const { role, failed } = await readHouseholdRoleOrFailure(env, userId, householdId, { path: "/admin/reserve-plan/delete" });
-    if (failed) return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=household_role_check_failed`);
-    if (!["owner", "admin"].includes(role)) return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=manage_required`);
+    if (failed) return redirectResponse(`${deleteBack}&err=household_role_check_failed`);
+    if (!["owner", "admin"].includes(role)) return redirectResponse(`${deleteBack}&err=manage_required`);
   }
   const id = String(form.get("id") || "").trim();
-  if (!id) return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=${encodeURIComponent("삭제할 정기 항목을 찾지 못했습니다.")}`);
+  if (!id) return redirectResponse(`${deleteBack}&err=${encodeURIComponent("삭제할 정기 항목을 찾지 못했습니다.")}`);
   try {
     await deleteReservePlan(env, householdId, id);
-    return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&msg=reserve_deleted`);
+    return redirectResponse(`${deleteBack}&msg=reserve_deleted`);
   } catch (err) {
     rememberOpsEvent({ kind: "reserve_plan_delete_failed", severity: "warn", path: "/admin/reserve-plan/delete", method: "POST", detail: safeError(err) });
-    return redirectResponse(`/reserve-plans?household_id=${encodeURIComponent(householdId)}&err=${encodeURIComponent("정기 항목 삭제를 완료하지 못했습니다. 기존 항목은 유지됩니다.")}`);
+    return redirectResponse(`${deleteBack}&err=${encodeURIComponent("정기 항목 삭제를 완료하지 못했습니다. 기존 항목은 유지됩니다.")}`);
   }
 }
 // @build:exports-start

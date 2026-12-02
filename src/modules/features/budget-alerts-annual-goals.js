@@ -8,13 +8,18 @@ import {
 import { safeArray } from "../admin/backup-compare.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import {
+  renderAnnualReportPartsV229151, reportPageMainV229151,
+} from "../my/report-sections-v229151.js";
+import {
   canWriteMyHousehold, householdChoiceLabelV229118, memberRecordChangeError,
 } from "../my/access-control.js";
 import { budgetCenterSummary, budgetStatusLabel, budgetSummary } from "../domain/budgets.js";
 import {
   isOutgoingRecurringRule, knownSpenderMembers, monthSpendingOutlook, pendingRecurringRules,
 } from "../domain/spending-outlook.js";
-import { ACCOUNTBOOK_GOALS_JS_ASSET_PATH } from "../assets/asset-registry.js";
+import {
+  ACCOUNTBOOK_GOALS_JS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, REPORT_CSS_ASSET_PATH,
+} from "../assets/asset-registry.js";
 import { monthObservation } from "../domain/analytics.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate, validMonth } from "../nlu/date-payment.js";
@@ -182,7 +187,12 @@ function buildAnnualReportModel(rows, year, nowMonth = currentMonthKst(), today 
   // 오늘 뒤 날짜 기록이 있으면 그 금액을 연간 지출 아래에 적는다.
   const monthsObserved = new Array(12).fill(0);
   const monthsObservedExp = new Array(12).fill(0);
-  let totalExp = 0, totalInc = 0, creditSpend = 0, deductibleSpend = 0, futureExp = 0;
+  // V22.9.151(Codex 리포트 3): futureInc = 오늘 뒤 날짜로 적은 수입(futureExp 의 짝). 합계는 그대로이고, 표지가 그 몫을 ‘이미 들어온 돈’ 으로 말하지 않게 화면에 넘긴다.
+  let totalExp = 0, totalInc = 0, creditSpend = 0, deductibleSpend = 0, futureExp = 0, futureInc = 0;
+  // V22.9.151(Codex 재검토 18·22·24): 건수는 금액과 따로 센다 — 0원 기록도 기록이다. 표지 문장·그래프 대체 글·월별 표가 ‘기록이 있는지’ 를 금액으로 가르면
+  // 0원 기록만 있는 달·유형·오늘 뒤 날짜에서 서로 다른 말을 했다. 유형별(expCount·incCount)·오늘 뒤 날짜(futureExpCount·futureIncCount) 건수를 함께 돌려주고,
+  // 달마다의 건수는 위 monthsCount 다. 합계와 평균의 셈은 그대로다.
+  let expCount = 0, incCount = 0, futureExpCount = 0, futureIncCount = 0;
   const catExp = Object.create(null);
   for (const r of safeArray(rows)) {
     const mi = Number(String(r.transaction_date || "").slice(5, 7)) - 1;
@@ -192,12 +202,15 @@ function buildAnnualReportModel(rows, year, nowMonth = currentMonthKst(), today 
     if (mi >= 0 && mi < 12 && observed) monthsObserved[mi] += 1;
     if (r.type === "income") {
       totalInc += amt;
+      incCount += 1;
       if (mi >= 0 && mi < 12) monthsInc[mi] += amt;
+      if (!observed) { futureInc += amt; futureIncCount += 1; }
     } else {
       totalExp += amt;
+      expCount += 1;
       if (mi >= 0 && mi < 12) monthsExp[mi] += amt;
       if (mi >= 0 && mi < 12 && observed) monthsObservedExp[mi] += amt;
-      if (!observed) futureExp += amt;
+      if (!observed) { futureExp += amt; futureExpCount += 1; }
       const c = r.category || "미분류";
       catExp[c] = (catExp[c] || 0) + amt;
       const kind = classifyDeductionPay(r.payment_method);
@@ -214,7 +227,8 @@ function buildAnnualReportModel(rows, year, nowMonth = currentMonthKst(), today 
   const avgMonths = monthsObserved.slice(0, elapsedMonths).filter((count) => count > 0).length;
   const avgExp = monthsObservedExp.slice(0, elapsedMonths).reduce((sum, value) => sum + value, 0);
   return {
-    year, monthsExp, monthsInc, totalExp, totalInc, futureExp,
+    year, monthsExp, monthsInc, totalExp, totalInc, futureExp, futureInc,
+    monthsCount, expCount, incCount, futureExpCount, futureIncCount,
     savings: totalInc - totalExp,
     monthAvgExp: avgMonths ? Math.round(avgExp / avgMonths) : 0,
     avgMonths,
@@ -250,29 +264,22 @@ async function handleAnnualReportPage(request, env, url) {
   return htmlResponse(renderAnnualReportHtml({ env, households, selected, model, nowYear, nowMonthIdx, limitExceeded, adKey, navMonth }), 200, adsHeaders(env, adKey, {}));
 }
 const ANNUAL_REPORT_ROW_LIMIT = 20000;
+// V22.9.151 리포트 개편(‘한 해 한 장’): 머리(제목 · 해 이동 · 가계부) → 표지(남긴 돈 큰 숫자 → 수입 가운데 얼마를 썼나 → 열두 달 수입·지출 막대 → 밑줄 값) →
+// 분류 TOP6 → (광고 자리) → 연말정산 참고(문구 그대로) → 내보내기. 절은 my/report-sections-v229151.js 가 그리고, 숫자는 모두 buildAnnualReportModel 의 값 그대로다.
+// 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229151.css)이고, 인라인에는 스타일시트가 오기 전의 바탕(머리 카드의 톤
+// 그라데이션 포함)과 인쇄 규칙만 남긴다. 밑줄 값의 그릇은 예전처럼 <section class="grid"> 다(한도 초과 안내 화면에는 없다 — 검사가 이 글자를 본다).
 function renderAnnualReportHtml({ env, households, selected, model, nowYear, nowMonthIdx, limitExceeded = false, adKey = "", navMonth = "" }) {
   const title = escapeHtml(appName(env));
   const hh = `&household_id=${encodeURIComponent(selected.id)}`;
   const opts = safeArray(households).map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, safeArray(households)) || h.name || "가계부")}"${String(h.id) === String(selected.id) ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, safeArray(households)) || h.name || "가계부")}</option>`).join("");
-  const curMonthHighlight = model.year === nowYear ? nowMonthIdx : -1;
-  const barsHtml = model.monthsExp.map((v, i) => {
-    const h = Math.max(2, Math.round((v / model.maxMonth) * 100));
-    return `<div class="annualBarCol"><div class="annualBarTrack"><div class="annualBar${i === curMonthHighlight ? " cur" : ""}" style="height:${h}%" title="${i + 1}월 ${numberWithCommas(v)}원"></div></div><span>${i + 1}</span></div>`;
-  }).join("");
-  const catMax = Math.max(1, ...model.catTop.map((c) => c.amount));
-  const catHtml = model.catTop.length
-    ? model.catTop.map((c) => `<li><div class="catRow"><b>${escapeHtml(c.category)}</b><span>${numberWithCommas(c.amount)}원</span></div><div class="miniBar"><span style="width:${Math.round(c.amount / catMax * 100)}%"></span></div></li>`).join("")
-    : `<li class="muted">이 해에는 지출 기록이 없습니다.</li>`;
   const prevY = model.year - 1;
   const nextY = model.year + 1;
   const nextDisabled = nextY > nowYear;
   // V22.9.93 Q-6: 해를 옮겨도 보던 달을 지킨다(해 화살표·가계부 선택·‘가계부로 이동’이 그 해 1월로 돌아갔다).
   const navMonthPart = (navMonth || "").slice(5, 7) || "01";
-  // V22.9.89 U-08(V2, 사용자 결정 D-8 = A, Astra 6): 연말정산 칸의 ‘예상 N원’(사용액 × 15%·30%)을 지운다. 신용카드 등 소득공제는 총급여의
-  // 25%를 넘게 쓴 부분부터 계산하는데 그 문턱을 빼서 크게 보였고, 그 값은 돌려받는 세금도 아니다. 사용액 두 칸과 참고용 안내는 둔다.
-  const savingsLabel = model.savings >= 0 ? `저축 ${numberWithCommas(model.savings)}원` : `적자 ${numberWithCommas(Math.abs(model.savings))}원`;
-  const style = `*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;letter-spacing:-.025em}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:20px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.yearNav{display:flex;align-items:center;gap:10px;margin-top:12px}.yearNav a,.yearNav span{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border-radius:12px;background:rgba(255,255,255,.16);color:#fff!important;text-decoration:none;font-weight:600}.yearNav a.disabled,.yearNav span.disabled{opacity:.4;pointer-events:none}.yearNav b{font-size:20px;padding:0 6px}.filters{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:8px;margin-top:12px}.filters select{min-width:0;width:100%}.filters select,.filters button{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 12px;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:20px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.annualBars{display:flex;align-items:flex-end;gap:6px;height:170px;margin-top:6px}.annualBarCol{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}.annualBarTrack{width:100%;height:140px;display:flex;align-items:flex-end;background:#eef2f7;border-radius:8px;overflow:hidden}.annualBar{width:100%;background:#93b4f6;border-radius:8px 8px 0 0}.annualBar.cur{background:#1d4ed8}.annualBarCol span{font-size:11px;color:#5f6b7a;font-weight:500}.catList{list-style:none;margin:0;padding:0;display:grid;gap:10px}.catRow{display:flex;justify-content:space-between;gap:10px}.catRow b{font-size:14px}.catRow span{color:#5f6b7a;font-variant-numeric:tabular-nums}.miniBar{height:9px;background:#eef2f7;border-radius:999px;overflow:hidden;margin-top:6px}.miniBar span{display:block;height:100%;border-radius:999px;background:#1d4ed8}.deduct{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.deductBox{background:#f8fafc;border:1px solid #e8edf4;border-radius:18px;padding:16px}.deductBox b{display:block;font-size:20px;margin:4px 0}.deductBox small{color:#64748b}.notice{border-radius:16px;padding:14px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;line-height:1.6;margin-top:10px}.actions{display:flex;flex-wrap:wrap;gap:8px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:14px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 14px;border:0;cursor:pointer;font:inherit}.btn.light{background:#eff6ff;color:#1e3a8a!important}.muted{color:#64748b;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.metric b{font-size:20px}.annualBars{height:150px}.annualBarTrack{height:120px}}@media print{.abLayoutNav,.abNavMobileTop,.abNavBottom,.yearNav,.filters,.actions{display:none!important}body{background:#fff!important}.hero{background:#111827!important}}`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 연간 리포트</title><style>${style}</style>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("annual", { month: navMonth || `${model.year}-01`, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, safeArray(households)) || selected.name, role: String(selected.role || "") })}<main class="wrap"><section class="hero"><h1>${model.year} 연간 리포트</h1><p>한 해의 수입·지출 흐름과 연말정산 참고 자료를 정리했어요.</p><div class="yearNav"><a href="/annual?year=${prevY}&month=${prevY}-${navMonthPart}${hh}" aria-label="이전 해">‹</a><b>${model.year}</b>${nextDisabled ? `<span class="disabled" aria-disabled="true">›</span>` : `<a href="/annual?year=${nextY}&month=${nextY}-${navMonthPart}${hh}" aria-label="다음 해">›</a>`}</div><form class="filters" method="get" action="/annual"><input type="hidden" name="year" value="${model.year}"/><input type="hidden" name="month" value="${model.year}-${navMonthPart}"/><select name="household_id">${opts}</select><button type="submit">조회</button></form></section>${limitExceeded ? `<section class="notice" role="alert"><b>연간 리포트를 만들 수 없습니다.</b> ${model.year}년 기록이 ${numberWithCommas(ANNUAL_REPORT_ROW_LIMIT)}건을 넘어, 일부 기록만으로 연간 합계를 내지 않았습니다. 월별 화면과 CSV 백업으로 확인해 주세요.</section>` : `<section class="grid"><div class="metric"><span>연간 수입</span><b>${numberWithCommas(model.totalInc)}원</b></div><div class="metric"><span>연간 지출</span><b>${numberWithCommas(model.totalExp)}원</b>${model.futureExp ? `<small style="display:block;color:#64748b;margin-top:3px">오늘 뒤 날짜 기록 ${numberWithCommas(model.futureExp)}원 포함</small>` : ""}</div><div class="metric"><span>연간 ${model.savings >= 0 ? "저축" : "적자"}</span><b>${numberWithCommas(Math.abs(model.savings))}원</b></div><div class="metric"><span>월 평균 지출${model.avgMonths ? ` · ${model.futureExp ? "오늘까지 " : ""}기록 있는 ${model.avgMonths}개월` : ""}</span><b>${numberWithCommas(model.monthAvgExp)}원</b></div></section><section class="card"><h2>월별 지출</h2><div class="annualBars">${barsHtml}</div></section><section class="card"><h2>연간 카테고리 TOP6</h2><ul class="catList">${catHtml}</ul></section>${adSlotMarkup(env, adKey)}<section class="card"><h2>연말정산 참고</h2><p class="muted">${savingsLabel} · 연간 총수입 ${numberWithCommas(model.totalInc)}원</p><div class="deduct"><div class="deductBox"><small>신용카드 사용액</small><b>${numberWithCommas(model.creditSpend)}원</b><small>공제율 15%</small></div><div class="deductBox"><small>체크·현금·간편결제</small><b>${numberWithCommas(model.deductibleSpend)}원</b><small>공제율 30%</small></div></div><p class="muted">공제는 총급여의 25%를 넘게 쓴 부분부터 계산돼요. 문턱을 넘은 뒤에는 체크카드·현금영수증 공제율이 더 높아요.</p><div class="notice">여기 표시되는 금액과 공제율은 참고용 안내입니다. 실제 소득공제는 국세청 연말정산 간소화 자료와 공제 한도·총급여 기준에 따라 달라집니다.</div></section><section class="card"><h2>내보내기</h2><div class="actions"><button type="button" class="btn" onclick="window.print()">PDF로 저장 / 인쇄</button><a class="btn light" href="/app?month=${encodeURIComponent(`${model.year}-${navMonthPart}`)}${hh}">가계부로 이동</a></div></section>`}</main></body></html>`;
+  const parts = limitExceeded ? null : renderAnnualReportPartsV229151({ model, nowYear, nowMonthIdx, appHref: `/app?month=${encodeURIComponent(`${model.year}-${navMonthPart}`)}${hh}` });
+  const style = `*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:20px;margin:14px 0}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}@media print{.abLayoutNav,.abNavMobileTop,.abNavBottom,.yearNav,.filters,.actions{display:none!important}body{background:#fff!important}.hero{background:#111827!important}}`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 연간 리포트</title><style>${style}</style><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/><link rel="stylesheet" href="${REPORT_CSS_ASSET_PATH}"/>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("annual", { month: navMonth || `${model.year}-01`, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, safeArray(households)) || selected.name, role: String(selected.role || "") })}<main class="wrap k2 rp3 rp3Y"><section class="hero"><div class="rp3YearHead"><h1>${model.year} 연간 리포트</h1><div class="yearNav"><a href="/annual?year=${prevY}&month=${prevY}-${navMonthPart}${hh}" aria-label="이전 해">‹</a><b>${model.year}</b>${nextDisabled ? `<span class="disabled" aria-disabled="true">›</span>` : `<a href="/annual?year=${nextY}&month=${nextY}-${navMonthPart}${hh}" aria-label="다음 해">›</a>`}</div></div><p>한 해의 수입·지출 흐름과 연말정산 참고 자료를 정리했어요.</p><form class="filters" method="get" action="/annual"><input type="hidden" name="year" value="${model.year}"/><input type="hidden" name="month" value="${model.year}-${navMonthPart}"/><select name="household_id">${opts}</select><button type="submit">조회</button></form></section>${limitExceeded ? `<section class="notice" role="alert"><b>연간 리포트를 만들 수 없습니다.</b> ${model.year}년 기록이 ${numberWithCommas(ANNUAL_REPORT_ROW_LIMIT)}건을 넘어, 일부 기록만으로 연간 합계를 내지 않았습니다. 월별 화면과 CSV 백업으로 확인해 주세요.</section>` : `${parts.cover}${parts.top}${adSlotMarkup(env, adKey)}${parts.tax}${parts.exportCard}`}</main><script>(${reportPageMainV229151.toString()})();</script></body></html>`;
 }
 
 // V22.8.31 V5 저축·목표 페이지(§3.7) + 로딩 스켈레톤/토스트·Undo(§3.17) — V5 네이티브 클라이언트 서피스.

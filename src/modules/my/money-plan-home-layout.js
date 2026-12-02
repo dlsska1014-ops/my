@@ -31,39 +31,27 @@ import { escapeHtml } from "../domain/transactions-core.js";
 //   세 화면 위에 올려 하나의 묶음으로 보이게 한다.
 //   탭 이름과 부제는 "이번 달만 적용되는 예산"과 "매달 반복되는 정기"를 구분한다.
 const MONEY_PLAN_TABS = [
-  ["budgets", "월별 예산·수입", "/budgets", "이번 달에만 적용"],
-  ["reserve-plans", "정기 수입·지출", "/reserve-plans", "매달·매년 반복"],
-  // V22.9.83: "설정 한눈에" → "전체 요약". 이 탭은 예산·정기·분류를 한 화면에 모은 요약이라 "설정"이라는 이름이 사이드바의 설정 그룹과 헷갈렸다.
-  ["settings", "전체 요약", "/my/settings", "예산·정기·분류 한 화면"],
+  ["budgets", "이번 달 예산", "/budgets"],
+  ["reserve-plans", "정기 수입·지출", "/reserve-plans"],
 ];
 
-// V22.9.79 V44 F-6: 설정 한눈에(/my/settings)는 소유자·관리자 전용이라 canManage 가 아니면 이 탭을 그리지 않는다(구성원이 누르면 403 이었다).
-function renderMoneyPlanTabs(active = "budgets", { month = currentMonthKst(), householdId = "", canManage = true } = {}) {
+// V22.9.151: 탭은 둘이다. 셋째였던 ‘전체 요약’(/my/settings)은 같은 예산 폼을 한 번 더 싣는 화면이라 새 예산 화면이 대신한다(그 주소는 /budgets 로 넘긴다).
+// 구성원·조회 역할에게도 같은 두 탭이다(예전에는 canManage 가 아니면 셋째 탭만 뺐다 — 인자는 부르는 쪽 호환을 위해 받기만 한다).
+function renderMoneyPlanTabs(active = "budgets", { month = currentMonthKst(), householdId = "" } = {}) {
   const qs = `month=${encodeURIComponent(validMonth(month) || currentMonthKst())}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
-  const links = MONEY_PLAN_TABS.filter(([key]) => canManage || key !== "settings").map(([key, label, path, hint]) => {
-    const on = key === active;
-    return `<a href="${escapeHtml(`${path}?${qs}`)}"${on ? ' class="on" aria-current="page"' : ""}><b>${escapeHtml(label)}</b><small>${escapeHtml(hint)}</small></a>`;
-  }).join("");
-  return `<nav class="abMoneyPlanTabs${canManage ? "" : " isTwo"}" aria-label="예산·정기 설정">${links}</nav>`;
+  const links = MONEY_PLAN_TABS.map(([key, label, path]) => `<a href="${escapeHtml(`${path}?${qs}`)}"${key === active ? ' class="on" aria-current="page"' : ""}>${escapeHtml(label)}</a>`).join("");
+  return `<nav class="abMoneyPlanTabs" aria-label="예산·정기">${links}</nav>`;
 }
 
-// V22.9.136: 간격은 눈금 값(4·12px)으로. 어두운 테마의 고른 탭은 면(#1d4ed8)과 테두리가 같은 색이라 안 고른 탭(#1e2026·테두리 #3b475a)과의 대비가
-// 면 2.43·테두리 1.40 으로 3:1 이 안 됐다(화면 측정의 선택 구분 실패 — 예산·정기·전체 요약 세 화면). 면과 흰 글자는 그대로 두고 테두리와 안쪽 1px 선을
-// 밝은 파랑(#93c5fd — 안 고른 탭의 테두리 #3b475a 와 5.2:1)으로 바꾼다.
+// V22.9.151: 한 줄 두 칸의 갈래 단추(세로로 쌓인 큰 알약 셋이 첫 화면의 1/3 을 차지했다). 고른 칸은 면·그림자·굵기 + aria-current 로 가른다(색만이 아님).
+// 색은 셸 토큰이라 어두운 테마·컬러톤을 따른다.
 function moneyPlanTabsCss() {
-  return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}`
-    + `.abMoneyPlanTabs a{display:grid;gap:4px;align-content:center;padding:12px;border:1px solid #e5e7eb;border-radius:16px;background:#fff;color:#475467!important;text-decoration:none;min-width:0}`
-    + `.abMoneyPlanTabs a b{font-size:14px;font-weight:700;overflow-wrap:anywhere}`
-    + `.abMoneyPlanTabs a small{font-size:11px;color:#5f6b7a;font-weight:400}`
-    + `.abMoneyPlanTabs a.on{background:#111827;border-color:#111827;color:#fff!important}`
-    + `.abMoneyPlanTabs a.on small{color:#cbd5e1}`
-    + `.abMoneyPlanTabs.isTwo{grid-template-columns:repeat(2,minmax(0,1fr))}`
-    + `@media(max-width:600px){.abMoneyPlanTabs,.abMoneyPlanTabs.isTwo{grid-template-columns:1fr;gap:6px}.abMoneyPlanTabs a{display:flex;align-items:baseline;gap:8px;padding:10px 12px}}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a{background:#1e2026;border-color:#3b475a;color:#edeff3!important}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a small{color:#b3bdc9}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a.on{background:#1d4ed8;border-color:#93c5fd;box-shadow:inset 0 0 0 1px #93c5fd;color:#fff!important}`
-    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a.on small{color:#dbeafe}`;
+  return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}`
+    + `.abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-muted,#5f6b7a)!important;text-decoration:none;white-space:nowrap}`
+    + `.abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
+    + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`;
 }
+
 
 // V22.8.95 (10.1): "마우스 따라오는 표시" 스위치. 기본 켜짐이고 값은 홈 구성과
 // 같은 키-값 저장소에 담는다(새 표 없음). 기본값이 켜짐이라 **꺼 둔 사람만** 줄이

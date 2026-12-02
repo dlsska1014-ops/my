@@ -5,7 +5,8 @@ import { normalizeText } from "../nlu/amount-parser.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 
-const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v22993.js";
+// V22.9.151: 저장 띠가 전체 예산 한 줄(__total)을 세도록 스크립트가 바뀌어 주소를 올렸다(앞 주소 …-v22993.js 의 보관은 적용 판의 일 — 지금은 시안).
+const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229151.js";
 
 function budgetPlanInput(incomeRows = [], expenseRows = []) {
   return {
@@ -121,7 +122,7 @@ function budgetPlanPreviewClientMain(contract) {
       if (kind === "totals") {
         if (!latestResult?.valid) return;
         const result = latestResult;
-        message = document.documentElement.hasAttribute("data-ab-hide-amounts") ? hiddenAmountMessage : `예상 수입 ${result.income.toLocaleString("ko-KR")}원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원, 계획상 차액 ${result.net.toLocaleString("ko-KR")}원. ${state.textContent}`;
+        message = document.documentElement.hasAttribute("data-ab-hide-amounts") ? hiddenAmountMessage : result.income === 0 ? `예상 수입 0원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원. 계획상 남는 돈은 예상 수입을 적으면 보여요. ${state.textContent}` : `예상 수입 ${result.income.toLocaleString("ko-KR")}원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원, 계획상 차액 ${result.net.toLocaleString("ko-KR")}원. ${state.textContent}`;
       }
       writeAnnouncement(message, kind);
     }, immediate ? 0 : 650);
@@ -155,11 +156,27 @@ function budgetPlanPreviewClientMain(contract) {
       line.querySelector("[data-budget-remove]").setAttribute("aria-label", `${kind === "income" ? "수입" : "지출"} ${index + 1}행 제거`);
     }));
     preview.dataset.state = result.valid ? "valid" : "invalid";
+    // V22.9.151: 전체 예산 한 줄(data-kept-total)이 있고 분류별 한도를 하나도 적지 않았으면 그 값이 지출 예산이다(저장해도 그 줄이 남는다 — 저장 처리와 같은 규칙).
+    const kept = Number(preview.dataset.keptTotal || 0);
+    let useKept = result.valid && kept > 0 && result.expense === 0;
+    // 남기는 전체 예산 한 줄까지 100행이다(서버의 같은 규칙 — 넘으면 저장을 거절한다).
+    if (useKept && result.rows.length >= 100) {
+      result.valid = false;
+      preview.dataset.state = "invalid";
+      result.errors = [...result.errors, { kind: "plan", index: -1, field: "", code: "budget_plan_too_many", message: "전체 예산 한 줄을 포함해 100행까지 저장할 수 있습니다. 행을 줄여 주세요." }];
+      useKept = false;
+    }
+    const shown = { income: result.income, expense: useKept ? kept : result.expense, net: useKept ? result.income - kept : result.net };
+    // 읽어 주는 합계(아래 announce 의 totals)도 화면에 보이는 값과 같게 한다.
+    if (result.valid) latestResult = { ...result, expense: shown.expense, net: shown.net };
+    const keptNote = preview.querySelector("[data-budget-kept-note]");
+    if (keptNote) keptNote.hidden = !useKept;
     preview.querySelectorAll("[data-budget-total]").forEach(output => {
-      const text = result.valid ? result[output.dataset.budgetTotal].toLocaleString("ko-KR") + "원" : "계산 보류";
+      // 예상 수입을 하나도 적지 않았으면 ‘계획상 남는 돈’ 은 셈하지 않는다(머리 카드와 같은 기준 — 예전에는 지출 예산만큼 음수였다).
+      const text = !result.valid ? "계산 보류" : output.dataset.budgetTotal === "net" && result.income === 0 ? "예상 수입을 적으면 보여요" : shown[output.dataset.budgetTotal].toLocaleString("ko-KR") + "원";
       if (output.textContent !== text) output.textContent = text;
     });
-    const message = result.valid ? result.net < 0 ? "계획한 지출이 예상 수입보다 큽니다. 음수 차액도 저장할 수 있습니다." : "현재 입력한 계획을 계산했습니다. 저장 버튼을 눌러 확정해 주세요." : "오류가 있어 현재 합계를 계산하지 않았습니다. 표시한 행을 고쳐 주세요.";
+    const message = result.valid ? result.income > 0 && shown.net < 0 ? "계획한 지출이 예상 수입보다 큽니다. 음수 차액도 저장할 수 있습니다." : "현재 입력한 계획을 계산했습니다. 저장 버튼을 눌러 확정해 주세요." : "오류가 있어 현재 합계를 계산하지 않았습니다. 표시한 행을 고쳐 주세요.";
     state.textContent = message;
     const errorText = result.errors.map(error => `${error.kind === "plan" ? "계획" : `${error.kind === "income" ? "수입" : "지출"} ${error.index + 1}행`}: ${error.message}`).join(" ");
     errorsBox.textContent = errorText;
@@ -259,8 +276,38 @@ function budgetPlanPreviewJsAsset() {
   return `(${budgetPlanPreviewClientMain.toString()})((${createBudgetPlanContract.toString()})(${pinnedBudgetNormalizeText.toString().replace("function pinnedBudgetNormalizeText(", "function normalizeText(")},${moneyTokenSpans.toString()}));`;
 }
 
+// V22.9.151 예산 화면 개편: 편집기 아래에 붙는 저장 띠. 표식(data-budget-preview·output[data-budget-total]·data-budget-preview-state·data-budget-errors·
+// data-budget-live)은 위 renderBudgetPlanPreview 와 같아 저장 스크립트(같은 자산)가 그대로 붙는다. 길던 설명은 접힌 ‘저장 규칙’ 으로 옮겼다.
+// keptTotal: 전체 예산 한 줄(__total)이 있는 가계부 — 분류별 한도를 하나도 적지 않고 저장하면 그 줄이 남는다(my/groups-budget-bulk.js 의 저장 처리).
+function renderBudgetPlanDockV229151(incomeRows = [], expenseRows = [], failure = "", reloadUrl = "", { keptTotal = 0 } = {}) {
+  const result = createBudgetPlanContract(normalizeText, moneyTokenSpans).calculate(budgetPlanInput(incomeRows, expenseRows));
+  // 남기는 전체 예산 한 줄까지 100행이다 — 넘으면 서버가 저장을 거절한다. 스크립트 없이 다시 그린 화면(422 응답)도 합계 대신 그 오류를 보인다(재검토).
+  const keptOverflow = result.valid && keptTotal > 0 && result.expense === 0 && result.rows.length >= 100;
+  if (keptOverflow) {
+    result.valid = false;
+    result.errors = [...result.errors, { kind: "plan", index: -1, field: "", code: "budget_plan_too_many", message: "전체 예산 한 줄을 포함해 100행까지 저장할 수 있습니다. 행을 줄여 주세요." }];
+  }
+  const amount = value => result.valid ? `${numberWithCommas(value)}원` : "계산 보류";
+  // 전체 예산 한 줄이 있고 분류별 한도를 적지 않았으면 그 값이 지출 예산이다(스크립트의 같은 규칙 — data-kept-total).
+  const useKept = result.valid && keptTotal > 0 && result.expense === 0 && result.rows.length < 100;
+  const shownExpense = useKept ? keptTotal : result.expense;
+  const shownNet = useKept ? result.income - keptTotal : result.net;
+  const initialState = result.valid ? "지금 입력한 계획의 합계예요. 저장해야 바뀌어요." : "오류가 있어 합계를 계산하지 않았어요. 아래 안내에 따라 입력을 고쳐 주세요.";
+  return `<section class="abBudgetPreview" aria-label="저장 전 미리보기" data-budget-preview data-state="initial"${keptTotal ? ` data-kept-total="${Math.round(keptTotal)}"` : ""}><h3 class="k2Sr">저장 전 미리보기</h3><dl><div><dt>예상 수입 합계</dt><dd><output data-budget-total="income" aria-live="off">${amount(result.income)}</output></dd></div><div><dt>지출 예산</dt><dd><output data-budget-total="expense" aria-live="off">${amount(shownExpense)}</output>${keptTotal ? `<small data-budget-kept-note${useKept ? "" : " hidden"}>전체 예산 한 줄</small>` : ""}</dd></div><div><dt>계획상 남는 돈</dt><dd><output data-budget-total="net" aria-live="off">${result.valid && result.income === 0 ? "예상 수입을 적으면 보여요" : amount(shownNet)}</output></dd></div></dl><p data-budget-preview-state>${escapeHtml(initialState)}</p><div data-budget-errors>${result.errors.map(item => `<p>${escapeHtml(item.kind === "plan" ? "계획" : `${item.kind === "income" ? "수입" : "지출"} ${item.index + 1}행`)}: ${escapeHtml(item.message)}</p>`).join("")}</div>${keptTotal ? `<p class="pl2Kept">분류별 한도를 적지 않으면 전체 예산 ${numberWithCommas(keptTotal)}원을 그대로 써요. 분류별 한도를 적어 저장하면 그 합계가 전체 예산이 돼요.</p>` : ""}${failure ? `<p class="abBudgetFailure" role="alert">${escapeHtml(budgetDraftFailureMessage(failure))} 입력값과 처음 열린 계획의 확인값을 보존했습니다. <a href="${escapeHtml(reloadUrl)}" data-budget-reload>최신 저장 계획 다시 열기</a></p>` : ""}<p class="abBudgetLive" data-budget-live role="status" aria-live="polite" aria-atomic="true"></p><noscript><p>입력 중 자동 계산은 JavaScript가 필요합니다. 현재 합계는 처음 표시한 값이며 저장할 때 서버가 모든 입력을 다시 검사합니다.</p></noscript></section>`;
+}
+
+function renderBudgetPlanRulesV229151(budgets = []) {
+  const legacyIncome = budgets.filter(row => row.category === "__income" && Number(row.amount || 0) > 0);
+  return `<details class="pl2Rules"><summary>저장 규칙 보기</summary><p>저장하면 이 가계부·월의 계획 전체가 지금 입력한 내용으로 바뀝니다. 빈 금액은 0원이고, 0원 행과 이름이 빈 지출 행은 저장하지 않습니다. 같은 이름·같은 금액은 한 번만 반영합니다. 수입 이름은 앞 60자, 지출 이름은 앞 80자를 사용합니다. 입력은 총 200행, 저장할 양수 계획은 100행까지 가능합니다.</p><p>분류별 한도를 하나라도 저장하면 그 합계가 전체 지출 예산이 되고, 전에 정한 전체 예산 한 줄은 지워집니다. 분류별 한도를 하나도 적지 않으면 전체 예산 한 줄은 그대로 둡니다.</p>${legacyIncome.length ? `<p>예전 방식의 월 수입 기준 ${legacyIncome.map(row => `${numberWithCommas(row.amount)}원`).join(" · ")}은 저장하면 지워지고 종류별 예상 수입으로 바뀝니다.</p>` : ""}</details>`;
+}
+
+function budgetPlanPreviewScriptTag() {
+  return `<script src="${BUDGET_PREVIEW_JS_PATH}" defer></script>`;
+}
+
 // @build:exports-start
 export {
-  BUDGET_PREVIEW_JS_PATH, budgetDraftRows, budgetPlanPreviewJsAsset, renderBudgetPlanPreview,
+  BUDGET_PREVIEW_JS_PATH, budgetDraftRows, budgetPlanPreviewJsAsset, budgetPlanPreviewScriptTag,
+  renderBudgetPlanDockV229151, renderBudgetPlanRulesV229151,
 };
 // @build:exports-end
