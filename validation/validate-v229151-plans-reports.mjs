@@ -9,6 +9,7 @@
 // 4부 = 새 설계의 규칙(탭 둘 · ‘전체 요약’ 넘김 · 접힌 편집기 · 역할 · 1년 캐시 자산과 옛 미리보기 주소 · 화면 글의 날짜 · 리포트 절 순서).
 // 5부부터 = 적용 판에서 더한 장면(각 부의 머리 주석).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,8 +21,9 @@ const audit = await imp("validation/lib-audit-v22934.mjs");
 const results = [];
 const okAll = (cond, label) => { results.push({ name: label, ok: Boolean(cond) }); };
 // 적용분 Codex 처음 검토(검사): PostgREST 흉내가 요청의 select 에 적힌 칸만 돌려주게 select 를 맨 위 칸과 묶음(별칭:표!관계(칸,…))으로 가른다.
+// 적용분 Codex 재검토(검사): 묶음마다 관계(표!외래키…)도 돌려준다(relations) — 아래 거절 흉내가 쓴다.
 const selectShapeV151 = (select) => {
-  const top = [], embeds = {};
+  const top = [], embeds = {}, relations = {};
   let depth = 0, cur = "";
   const flush = () => {
     const part = cur.trim();
@@ -30,7 +32,9 @@ const selectShapeV151 = (select) => {
     const open = part.indexOf("(");
     if (open < 0) { top.push(part); return; }
     const colon = part.indexOf(":");
-    embeds[part.slice(0, colon >= 0 && colon < open ? colon : open)] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+    const alias = part.slice(0, colon >= 0 && colon < open ? colon : open);
+    embeds[alias] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+    relations[alias] = part.slice(colon >= 0 && colon < open ? colon + 1 : 0, open);
   };
   for (const ch of String(select || "")) {
     if (ch === "(") depth += 1;
@@ -38,7 +42,20 @@ const selectShapeV151 = (select) => {
     if (ch === "," && depth === 0) flush(); else cur += ch;
   }
   flush();
-  return { top, embeds };
+  return { top, embeds, relations };
+};
+// 적용분 Codex 재검토(검사): 운영 PostgREST 는 묶음의 관계(표!외래키)가 DB 에 없으면 PGRST200(400)으로 거절한다 — 예전 흉내는 관계 이름을 보지 않아, 코드의 외래키
+// 이름이 틀려도(운영에서는 환불 차감 조회가 늘 실패) 통과했다. 외래키 이름은 이 표를 만드는 SQL 에서 읽고, 환불 쪽은 달 거르기가 연결 줄까지 거르도록 !inner 여야 한다.
+const REFUND_LINK_SQL_V151 = readFileSync(join(TREE, "migrations/V22_9_79_REFUND_LINKS_APPLY_REVIEW_ONLY.sql"), "utf8");
+const refundFkeyV151 = (column) => (REFUND_LINK_SQL_V151.match(new RegExp("CONSTRAINT +([a-z_0-9]+) +FOREIGN KEY +[(]" + column + "[)] +REFERENCES +public[.]transactions[(]id[)]")) || [])[1] || "";
+const REFUND_EMBED_RELATIONS_V151 = { refund: "transactions!" + refundFkeyV151("refund_id") + "!inner", expense: "transactions!" + refundFkeyV151("expense_id") };
+okAll(refundFkeyV151("refund_id") && refundFkeyV151("expense_id") && refundFkeyV151("refund_id") !== refundFkeyV151("expense_id"),
+  "머리: 환불 연결 표를 만드는 SQL 에서 환급·지출 거래의 외래키 이름 둘을 읽었다 (" + refundFkeyV151("refund_id") + " · " + refundFkeyV151("expense_id") + ")");
+const refundEmbedRefusalV151 = (select) => {
+  const { relations } = selectShapeV151(select);
+  const want = Object.entries(REFUND_EMBED_RELATIONS_V151);
+  if (Object.keys(relations).length === want.length && want.every(([alias, relation]) => relations[alias] === relation)) return null;
+  return new Response(JSON.stringify({ code: "PGRST200", details: null, hint: null, message: "Could not find a relationship between 'accountbook_refund_links' and 'transactions' in the schema cache" }), { status: 400, headers: { "content-type": "application/json" } });
 };
 
 // ════ 1부: 시안 단계 Codex 처음 검토 — 계획 묶음 재현 장면 ════
@@ -300,6 +317,8 @@ function refundDb(fx, links = [], { embed = "ok" } = {}) {
     if (url.pathname !== "/rest/v1/accountbook_refund_links" || method !== "GET") return undefined;
     if (!(url.searchParams.get("select") || "").includes("refund:transactions!")) return undefined;
     if (embed === "fail") return failure();
+    // 적용분 Codex 재검토(검사): 관계(표!외래키)가 환불 연결 표의 외래키와 다르면 운영 PostgREST 처럼 PGRST200(400).
+    { const refused = refundEmbedRefusalV151(url.searchParams.get("select")); if (refused) return refused; }
     const hid = String(url.searchParams.get("household_id") || "").replace(/^eq\./, "");
     const filters = url.searchParams.getAll("refund.transaction_date");
     const gte = filters.find((v) => v.startsWith("gte."))?.slice(4) || "";
@@ -786,7 +805,10 @@ const visible = (html) => String(html).replace(/<script[\s\S]*?<\/script>/g, " "
 // 주소(href·src)·data-*·폼 값(value)은 날짜 꼴을 그대로 쓰는 자리라 보지 않는다.
 const userFacing = (html) => {
   const bare = String(html).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<style[\s\S]*?<\/style>/g, " ");
-  return `${visible(bare)} ${[...bare.matchAll(/\s(?:title|aria-label|alt|placeholder)="([^"]*)"/g)].map((m) => m[1]).join(" ")}`;
+  // 적용분 Codex 재검토(검사): 큰따옴표 값만 읽어 title='2026-07-16' 같은 작은따옴표·따옴표 없는 값을 놓쳤다 — 태그 안의 속성 값을 따옴표와 상관없이 읽는다.
+  const said = [];
+  for (const tag of bare.matchAll(/<[a-zA-Z][^>]*>/g)) for (const a of tag[0].matchAll(/\s(?:title|aria-label|alt|placeholder)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) said.push(a[1] ?? a[2] ?? a[3] ?? "");
+  return `${visible(bare)} ${said.join(" ")}`;
 };
 const h2s = (html) => [...String(html).matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
 const setRole = (fx, role) => { fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === HH).role = role; };
@@ -983,6 +1005,8 @@ const refundDb = (fx, links) => {
   audit.intercept(async ({ url, method }) => {
     if (url.pathname !== "/rest/v1/accountbook_refund_links" || method !== "GET") return undefined;
     if (!(url.searchParams.get("select") || "").includes("refund:transactions!")) return undefined;
+    // 적용분 Codex 재검토(검사): 관계(표!외래키)가 환불 연결 표의 외래키와 다르면 운영 PostgREST 처럼 PGRST200(400).
+    { const refused = refundEmbedRefusalV151(url.searchParams.get("select")); if (refused) return refused; }
     const filters = url.searchParams.getAll("refund.transaction_date");
     const gte = filters.find((v) => v.startsWith("gte."))?.slice(4) || "";
     const lt = filters.find((v) => v.startsWith("lt."))?.slice(3) || "";
@@ -1129,13 +1153,59 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const TONES = ["", "emerald", "violet", "amber"];
   const themeName = (dark, tone) => `${dark ? "어두운" : "밝은"} 테마 ${tone || "blue"}`;
   // 띠처럼 반투명 color-mix(색 N%, transparent) 바탕이면 그 아래 단색 위에 겹친 색으로 푼다(브라우저처럼 채널마다 반올림).
-  const backdrop = (css, el) => {
-    const found = E.solidBackdrop(css, el);
+  const backdrop = (css, el, width = 1280) => {
+    const found = E.solidBackdrop(css, el, width);
     if (found.color) return found.color;
     const m = String(found.unknown || "").match(/^color-mix\(in srgb,\s*(#[0-9a-fA-F]{3,6})\s+(\d+(?:\.\d+)?)%,\s*transparent\)$/);
     if (!m || !found.at?.parent) return "";
-    const under = backdrop(css, found.at.parent);
+    const under = backdrop(css, found.at.parent, width);
     return under ? `#${E.blend(m[1], Number(m[2]) / 100, under).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}` : "";
+  };
+  // 적용분 Codex 재검토(검사): 엔진이 모르는 선택자(형제 결합자·모르는 의사 클래스 등)의 규칙은 셈에서 빠진다 — 그런 규칙이 이 요소에 닿을 수 있으면(마지막 조각의
+  // 태그·클래스·id·속성 이름이 요소에 있음) 대비·외곽선 셈이 그 규칙을 못 본 것이다. 가상 요소(::before 등)는 요소 자신이 아니므로 뺀다. 이 목록이 비어 있어야 한다.
+  const PSEUDO_EL = /::?(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)\b/i;
+  const LOOK = ["color", "background", "background-color", "opacity", "-webkit-text-fill-color", "outline", "outline-offset", "filter", "mix-blend-mode"];
+  // 마지막 조각(대상)의 글 — 괄호·대괄호·따옴표 안의 빈칸과 결합자는 가르지 않는다.
+  const lastCompound = (sel) => {
+    let depth = 0, quote = "", cur = "";
+    for (const ch of sel) {
+      if (quote) { if (ch === quote) quote = ""; cur += ch; continue; }
+      if (ch === '"' || ch === "'") quote = ch;
+      if (ch === "(" || ch === "[") depth += 1;
+      if (ch === ")" || ch === "]") depth -= 1;
+      if (depth === 0 && (ch === " " || ch === ">" || ch === "+" || ch === "~")) { cur = ""; continue; }
+      cur += ch;
+    }
+    return cur;
+  };
+  // 엔진이 모르는 속성 연산자(*= ^= $= ~= |=)까지 이 요소의 속성 값으로 직접 따진다 — 속성이 없거나 값이 안 맞으면 닿지 않는다.
+  const attrsHold = (text, el) => [...text.matchAll(/\[\s*([\w-]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]*)))?\s*\]/g)].every(([, name, op, a, b, c]) => {
+    const have = el.attrs?.[name];
+    if (have === undefined || have === null) return false;
+    if (!op) return true;
+    const want = a ?? b ?? c ?? "", value = String(have);
+    if (op === "=") return value === want;
+    if (op === "*=") return want !== "" && value.includes(want);
+    if (op === "^=") return want !== "" && value.startsWith(want);
+    if (op === "$=") return want !== "" && value.endsWith(want);
+    if (op === "~=") return value.split(/\s+/).includes(want);
+    return value === want || value.startsWith(`${want}-`);
+  });
+  const unsupportedNear = (css, el) => {
+    const out = [];
+    for (const rule of E.flatRules(css)) {
+      if (!rule.decls.some((d) => LOOK.includes(d.prop))) continue;
+      for (const sel of rule.sels) {
+        const parsed = E.parseSelector(sel);
+        if (!parsed.bad) continue;
+        const text = lastCompound(sel);
+        if (PSEUDO_EL.test(text)) continue;
+        const last = E.parseCompound(text.replace(/\[[^\]]*\]/g, ""));
+        if ((last.tag && last.tag !== el.tag) || (last.id && last.id !== el.id) || !last.classes.every((k) => el.classes.includes(k)) || !attrsHold(text, el)) continue;
+        out.push(sel);
+      }
+    }
+    return out;
   };
   const ratio = (a, b) => (a && b ? E.ratio(a, b) : 0);
 
@@ -1148,31 +1218,45 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const nextDot = (node) => node.tag === "small" && node.classes.includes("rp2SchedNext") && node.classes.includes("is-alert");
   ok(E.domPaths(reserve, alertChip).length >= 1 && E.domPaths(reserve, nextDot).length === 1, "(나) 정기 화면에 준비 알림이 걸린 일정 줄의 칩(.rs2Item.is-alert .rp2State.is-wait)과 요약의 ‘가까운 일정’(.rp2SchedNext.is-alert)이 그려진다");
   ok(E.domPaths(reserve, autoChip).length >= 1, "(나) 같은 화면의 자동 기록 줄에 ‘반영 대기’ 칩(.rp2State.is-wait — 일정 줄 밖)도 있다(대조)");
-  let differs = false;
+  let differs = false, softDiffers = false;
+  // 적용분 Codex 재검토(검사): 글자 대비만 보면 칩의 면이 경고색 옅은 면으로 돌아가도(강조색 글자와 5:1 넘게 대비) 통과했다 — 칩 자체의 면과 점의 후광도 견준다.
+  const lastColor = (value) => E.hexOf((String(value || "").match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))\s*$/) || [])[1] || "");
   for (const dark of [false, true]) for (const tone of TONES) {
     const chip = E.pathOf(reserve, alertChip, { dark, tone, label: "일정 칩" });
     const accent = E.hexOf(E.computed(css, chip, "--ab12-accent")), warn = E.hexOf(E.computed(css, chip, "--ab12-warn-text"));
+    const soft = E.hexOf(E.computed(css, chip, "--ab12-accent-soft")), warnBg = E.hexOf(E.computed(css, chip, "--ab12-warn-bg"));
     if (accent && warn && accent !== warn) differs = true;
+    if (soft && warnBg && soft !== warnBg) softDiffers = true;
     const fg = E.colorOf(css, chip), bg = E.solidBackdrop(css, chip).color, need = E.isLarge(E.fontOf(css, chip)) ? 3 : 4.5;
     ok(fg === accent && ratio(fg, bg) >= need, `(나) ${themeName(dark, tone)}: 일정 칩 글자 = 강조색 ${accent}, 실제로 깔린 면 ${bg} 위 ${ratio(fg, bg).toFixed(2)}:1 ≥ ${need}`);
+    ok(soft && E.backgroundOf(css, chip) === soft, `(나) ${themeName(dark, tone)}: 일정 칩의 면 = 강조색 옅은 면 ${soft} (${E.backgroundOf(css, chip) || "없음"})`);
     const dot = E.pathOf(reserve, nextDot, { dark, tone, label: "요약 점" }, { tag: "x-before" });
     const dotBg = E.backgroundOf(cssDot, dot);
     ok(dotBg && dotBg === E.hexOf(E.computed(cssDot, dot, "--ab12-accent")), `(나) ${themeName(dark, tone)}: 요약 ‘가까운 일정’ 의 점 = 강조색 (${dotBg || "없음"})`);
+    const halo = E.computed(cssDot, dot, "box-shadow") || "";
+    ok(soft && lastColor(halo) === E.hexOf(E.computed(cssDot, dot, "--ab12-accent-soft")), `(나) ${themeName(dark, tone)}: 요약 점의 후광 = 강조색 옅은 면 (${halo || "없음"})`);
     const auto = E.pathOf(reserve, autoChip, { dark, tone, label: "자동 기록 칩" });
     ok(E.colorOf(css, auto) === warn, `(나) ${themeName(dark, tone)}: 자동 기록 줄의 ‘반영 대기’ 칩은 경고색 그대로 (${E.colorOf(css, auto)} = ${warn})`);
   }
   ok(differs, "(나) 강조색과 경고색이 다른 톤이 있다 — 위 단언이 둘을 가른다");
+  ok(softDiffers, "(나) 강조색 옅은 면과 경고색 옅은 면이 다른 톤이 있다 — 면·후광 단언이 둘을 가른다");
 
   // (다) 위 탭 두 칸 — 실제 요소의 이기는 글자색과 실제로 깔린 면(15px · 600/700 — 4.5:1, 두 면은 3:1)
   const tabOn = (node, stack) => node.tag === "a" && node.classes.includes("on") && E.inside(stack, "abMoneyPlanTabs");
   const tabOff = (node, stack) => node.tag === "a" && !node.classes.includes("on") && E.inside(stack, "abMoneyPlanTabs");
   for (const [name, html] of [["예산", budgets], ["정기", reserve]]) {
     const { css: pageCss } = await E.servedCssParts(fx, html);
-    for (const dark of [false, true]) for (const tone of TONES) {
+    // 적용분 Codex 재검토(검사): 1280 폭만 재면 휴대폰 폭에서만 걸리는 규칙(@media max-width)을 못 본다 — 360 폭도 잰다.
+    for (const width of [1280, 360]) for (const dark of [false, true]) for (const tone of TONES) {
       const on = E.pathOf(html, tabOn, { dark, tone, label: "고른 탭" }), off = E.pathOf(html, tabOff, { dark, tone, label: "안 고른 탭" });
-      const onFg = E.colorOf(pageCss, on), onBg = backdrop(pageCss, on), offFg = E.colorOf(pageCss, off), offBg = backdrop(pageCss, off);
+      const onFg = E.colorOf(pageCss, on, width), onBg = backdrop(pageCss, on, width), offFg = E.colorOf(pageCss, off, width), offBg = backdrop(pageCss, off, width);
       ok(ratio(onFg, onBg) >= 4.5 && ratio(offFg, offBg) >= 4.5 && ratio(onBg, offBg) >= 3,
-        `(다) ${name} 화면 ${themeName(dark, tone)}: 고른 칸 ${onFg}/${onBg} ${ratio(onFg, onBg).toFixed(2)} · 안 고른 칸 ${offFg}/${offBg} ${ratio(offFg, offBg).toFixed(2)} · 두 면 ${ratio(onBg, offBg).toFixed(2)}`);
+        `(다) ${name} 화면 ${width}px ${themeName(dark, tone)}: 고른 칸 ${onFg}/${onBg} ${ratio(onFg, onBg).toFixed(2)} · 안 고른 칸 ${offFg}/${offBg} ${ratio(offFg, offBg).toFixed(2)} · 두 면 ${ratio(onBg, offBg).toFixed(2)}`);
+    }
+    {
+      const on = E.pathOf(html, tabOn, { label: "고른 탭" }), off = E.pathOf(html, tabOff, { label: "안 고른 탭" });
+      const near = [...new Set([...unsupportedNear(pageCss, on), ...unsupportedNear(pageCss, off)])];
+      ok(near.length === 0, `(다) ${name} 화면: 엔진이 모르는 선택자 가운데 위 탭에 닿을 수 있는 규칙이 없다 — 대비·외곽선 셈이 빠뜨린 규칙 없음 (${near.length}개${near.length ? `: ${near.slice(0, 3).join(" | ")}` : ""})`);
     }
     // (라) 강제 색 모드 — 엔진은 forced-colors 미디어를 건너뛰므로 그 미디어만 늘 맞는 조건으로 바꿔 셈한다(밝은 테마 요소, 초점 없음 · 키보드 초점)
     const forced = pageCss.replace(/@media\s*\(\s*forced-colors\s*:\s*active\s*\)/g, "@media (min-width:0px)");
@@ -1181,10 +1265,16 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
       const last = rest.pop();
       return E.chain({ ...root, attrs: { ...root.attrs, "data-ab-resolved-theme": "light" } }, ...rest, { ...last, states });
     };
-    const outline = (el) => E.cascade(forced, el, "outline", 1280)?.value || "";
-    const onPlain = outline(element(tabOn)), onFocus = outline(element(tabOn, ["focus-visible"])), offPlain = outline(element(tabOff));
+    const outline = (el, prop = "outline") => E.cascade(forced, el, prop, 1280)?.value || "";
+    const onPlainEl = element(tabOn), onFocusEl = element(tabOn, ["focus-visible"]);
+    const onPlain = outline(onPlainEl), onFocus = outline(onFocusEl), offPlain = outline(element(tabOff));
     ok(/^2px solid highlight$/i.test(onPlain) && /^3px solid highlight$/i.test(onFocus) && !/highlight/i.test(offPlain),
       `(라) ${name} 화면 강제 색 모드: 고른 탭 = Highlight 2px 외곽선, 키보드 초점이면 셸의 초점 고리(3px)가 이긴다, 안 고른 탭에는 그 외곽선이 없다 (${onPlain || "없음"} · ${onFocus || "없음"} · ${offPlain || "없음"})`);
+    // 적용분 Codex 재검토(검사): 외곽선 간격도 본다 — 고른 탭의 외곽선은 칸 안쪽(-4px, 탭 줄 밖으로 넘치지 않게), 초점 고리는 셸 규칙의 바깥 3px.
+    const onOffset = outline(onPlainEl, "outline-offset"), focusOffset = outline(onFocusEl, "outline-offset");
+    ok(/^-4px$/.test(onOffset) && /^3px$/.test(focusOffset), `(라) ${name} 화면 강제 색 모드: 고른 탭 외곽선 간격 -4px, 키보드 초점 고리 간격 3px (${onOffset || "없음"} · ${focusOffset || "없음"})`);
+    const nearForced = [...new Set([...unsupportedNear(forced, onPlainEl), ...unsupportedNear(forced, onFocusEl)])];
+    ok(nearForced.length === 0, `(라) ${name} 화면 강제 색 모드: 엔진이 모르는 선택자 가운데 고른 탭에 닿을 수 있는 규칙이 없다 (${nearForced.length}개${nearForced.length ? `: ${nearForced.slice(0, 3).join(" | ")}` : ""})`);
   }
 
   // (마) 새 일정 폼(기본 연 1회)에서 펴 둔 칸과 필수 칸, ‘더 정하기’ 에 접힌 칸 — 이 판의 업데이트 소식은 그 폼을 ‘세 칸’ 이라 하지 않는다
@@ -1192,15 +1282,154 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const addForm = start < 0 ? "" : reserve.slice(reserve.lastIndexOf("<form", start), reserve.indexOf("</form>", start) + 7);
   const moreAt = addForm.indexOf('<details class="rp2More"');
   const openPart = moreAt < 0 ? "" : addForm.slice(0, moreAt);
-  const required = [...openPart.matchAll(/<(?:input|select|textarea)\b[^>]*>/g)].map((m) => m[0]).filter((tag) => /\srequired\b/.test(tag) && !/\sdisabled\b/.test(tag)).map((tag) => (tag.match(/name="([^"]+)"/) || [])[1]);
-  const folded = moreAt < 0 ? [] : [...addForm.slice(moreAt).matchAll(/<(?:input|select|textarea)\b[^>]*\sname="([^"]+)"/g)].map((m) => m[1]);
-  ok(required.join(",") === "name,amount,due_month_1,due_day" && /<option value="annual" selected>연 1회<\/option>/.test(openPart),
-    `(마) 새 일정 폼의 처음 주기는 연 1회이고 채울 칸은 이름·금액·1번째 달·며칠 넷이다 (${required.join(",") || "폼 없음"})`);
-  ok(folded.join(",") === "category,payment_method,memo", `(마) 분류·결제수단·메모는 ‘더 정하기’ 에 접혀 있다 (${folded.join(",") || "없음"})`);
+  // 적용분 Codex 재검토(검사): 펴 둔 부분의 필수 칸만 세면 접힌 칸에 required 가 붙거나 ‘더 정하기’ 가 처음부터 펼쳐져도 통과했다 — 폼 전체의 켜진 필수 칸을 세고,
+  // 접힌 묶음은 닫혀 있고(open 없음) 그 안의 칸은 필수가 아님을 본다.
+  const fieldTags = (text) => [...text.matchAll(/<(?:input|select|textarea)\b[^>]*>/g)].map((m) => m[0]);
+  const nameOf = (tag) => (tag.match(/\sname="([^"]+)"/) || [])[1];
+  const required = fieldTags(addForm).filter((tag) => /\srequired\b/.test(tag) && !/\sdisabled\b/.test(tag)).map(nameOf);
+  const moreTag = moreAt < 0 ? "" : (addForm.slice(moreAt).match(/^<details\b[^>]*>/) || [""])[0];
+  const foldedTags = moreAt < 0 ? [] : fieldTags(addForm.slice(moreAt)).filter((tag) => nameOf(tag));
+  const folded = foldedTags.map(nameOf);
+  ok(required.join(",") === "name,amount,due_month_1,due_day" && fieldTags(openPart).some((tag) => nameOf(tag) === "due_day") && /<option value="annual" selected>연 1회<\/option>/.test(openPart),
+    `(마) 새 일정 폼의 처음 주기는 연 1회이고 폼 전체에서 채울 칸은 이름·금액·1번째 달·며칠 넷이다 (${required.join(",") || "폼 없음"})`);
+  ok(folded.join(",") === "category,payment_method,memo" && moreTag && !/\sopen\b/.test(moreTag) && foldedTags.every((tag) => !/\srequired\b/.test(tag)),
+    `(마) 분류·결제수단·메모는 닫힌 ‘더 정하기’ 에 접혀 있고 필수가 아니다 (${folded.join(",") || "없음"} · ${moreTag || "접힌 묶음 없음"})`);
   const updates = await audit.page(fx, "/updates", { cookie: "" });
   const block = (String(updates.html).match(/<div class="pubUpdate" id="v229151">[\s\S]*?<\/ul><\/div>/) || [""])[0];
   ok(updates.status === 200 && block.includes("납부·입금 일정은 한 줄씩 보이게 하고, 줄을 누르면 그 자리에서 고치게 했습니다.") && !block.includes("세 칸"),
     `(마) 이 판의 업데이트 소식은 일정을 줄에서 고친다고 말하고 ‘세 칸’ 이라 하지 않는다 (${updates.status}, ${block.length}자)`);
+}));
+}
+
+// ════ 8부: 적용분 Codex 재검토 — 정기 화면의 한 번 읽기 · 바깥에서 온 기억 표시 머리 · 준비 알림의 글 ════
+// (가) 재검토 P2: 정기 화면(/reserve-plans)은 기억한 가계부를 열 수 없을 때 참여 목록을 한 번 더 읽어 403·404 를 정했다 — 그 둘째 읽기가 실패하면 500 이 되고 기억이
+//      남았고, 두 읽기 사이에 역할이 바뀌면 판정이 어긋났다. 이제 처음 읽은 목록(거르기 전)으로 한 번에 정한다(참여 목록 읽기 1번). 안내 화면의 사용자 이름은 머리에만
+//      쓰므로 그 읽기가 실패해도 이름 없이 그린다.
+// (나) 재검토 P3: 라우터는 주소에 id 가 있으면 요청을 그대로 넘겨, 바깥 요청이 기억 표시 머리(x-ab-household-memory: 1)를 달고 오면 처리기들이 주소에 직접 적은 id 를
+//      기억에서 온 것으로 봤다(303 이 403·404 로, 404 가 다른 화면으로). 입구에서 그 머리를 떼므로 머리가 있어도 없을 때와 같은 응답이다. 기억 쿠키로 채우는 길은 그대로다.
+// (다) 재검토 ‘확인 필요’ + 확인하며 찾은 펼친 줄: 접힌 ‘가까운 일정’ 과 일정 줄의 준비 알림이 색(점·칩)으로만 갈렸다 — 접힌 줄에 글(지출 ‘준비 알림’ · 수입 ‘입금 예정’,
+//      앱의 요약 띠와 같은 말), 펼친 줄의 칩에 화면 읽기용 글과 고치기 단추 이름, 강제 색 모드에서만 보이는 투명 외곽선.
+{
+const ok = (cond, label) => okAll(cond, `8부 ${label}`);
+const E = await imp("validation/lib-css-engine-v22981.mjs");
+const STALE = "/my/households?msg=household_memory_stale";
+const cleared = (setCookie) => /ab_hh=;[^,]*Max-Age=0/.test(setCookie || "");
+const touched = (setCookie) => /ab_hh=/.test(setCookie || "");
+const memberRead = ({ url, method }) => method === "GET" && url.pathname === "/rest/v1/household_members" && Boolean(url.searchParams.get("user_id"));
+
+// (가) 기억한 가계부가 승인 대기 · 이용 제한 · 지워짐 — 참여 목록의 둘째 읽기는 없다(있으면 실패시킨다)
+for (const kind of ["pending", "blocked", "deleted"]) {
+  await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+    if (kind === "deleted") {
+      fx.db.households = fx.db.households.filter((h) => h.id !== "house-trip");
+      fx.db.household_members = fx.db.household_members.filter((m) => m.household_id !== "house-trip");
+    } else fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === "house-trip").role = kind;
+    let reads = 0;
+    const stop = audit.intercept((req) => {
+      if (!memberRead(req)) return undefined;
+      reads += 1;
+      return reads > 1 ? audit.failure() : undefined;
+    });
+    try {
+      const res = await audit.page(fx, "/reserve-plans", { cookie: `${fx.cookie}; ab_hh=house-trip` });
+      const want = kind === "deleted" ? res.status === 303 && res.location === STALE : res.status === 403;
+      ok(want && cleared(res.setCookie) && reads === 1, `(가) 기억한 가계부가 ${kind} 일 때 정기 화면 = 처음 읽은 참여 목록으로 ${kind === "deleted" ? "고르기 화면" : "접근 안내(403)"} + 기억 지우기, 참여 목록은 한 번만 읽는다 (${res.status} ${res.location || ""}, 읽기 ${reads}번)`);
+    } finally { stop(); }
+  }));
+}
+// (가) 안내 화면 머리의 사용자 이름은 세션 확인이 이 요청 안에 둔 사용자 줄을 쓴다 — 실패 길이 사용자 표 읽기를 더하지 않는다(보통 화면과 같은 횟수. 그 줄이 없으면 이름 없이 그린다)
+await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+  fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === "house-trip").role = "pending";
+  const userReads = async (path, cookie) => {
+    let reads = 0;
+    const stop = audit.intercept(({ url, method }) => { if (method === "GET" && url.pathname === "/rest/v1/users") reads += 1; return undefined; });
+    try { return { res: await audit.page(fx, path, { cookie }), reads }; } finally { stop(); }
+  };
+  const base = await userReads("/reserve-plans?household_id=house-home", fx.cookie);
+  const fail = await userReads("/reserve-plans", `${fx.cookie}; ab_hh=house-trip`);
+  ok(base.res.status === 200 && fail.res.status === 403 && fail.res.html.includes("참여 승인 대기 중") && fail.res.html.includes("Bin님") && cleared(fail.res.setCookie) && fail.reads === base.reads,
+    `(가) 정기 화면의 접근 안내(403)는 이 요청의 사용자 줄로 이름을 쓰고 사용자 표 읽기를 더하지 않는다 + 기억 지우기 (${fail.res.status}, 사용자 표 읽기 ${fail.reads}번 · 보통 화면 ${base.reads}번)`);
+}));
+
+// (나) 바깥 요청이 기억 표시 머리를 달고 와도 주소에 직접 적은 id 의 응답은 같다(쿠키 기억도 건드리지 않는다)
+const send = (fx, path, { forged = false, cookie = fx.cookie } = {}) => audit.app.fetch(new Request(audit.BASE + path, {
+  headers: { cookie, accept: "text/html", ...(forged ? { "x-ab-household-memory": "1" } : {}) },
+}), fx.env, audit.ctx);
+const sameAnswer = async (fx, path, label, options = {}) => {
+  const plain = await send(fx, path, options), forged = await send(fx, path, { ...options, forged: true });
+  const where = (res) => `${res.status} ${res.headers.get("location") || ""}`.trim();
+  ok(where(forged) === where(plain) && !touched(forged.headers.get("set-cookie")) && !touched(plain.headers.get("set-cookie")),
+    `(나) ${label} ${path}: 기억 표시 머리를 달아도 머리 없을 때와 같은 응답 (${where(plain)} / ${where(forged)})`);
+  return { plain, forged };
+};
+await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+  fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === "house-trip").role = "pending";
+  await sameAnswer(fx, "/budgets?household_id=house-nope", "내 것이 아닌 id");
+  await sameAnswer(fx, "/reserve-plans?household_id=house-nope", "내 것이 아닌 id");
+  await sameAnswer(fx, "/reserve-plans?household_id=house-trip", "승인 대기 가계부");
+  await sameAnswer(fx, "/my/settings?household_id=house-nope", "내 것이 아닌 id");
+  // 이 판 전부터 같은 머리를 보던 화면(구성원·홈)도 입구에서 떼므로 같다
+  const members = await sameAnswer(fx, "/my/members?household_id=house-nope", "이 판 전부터 머리를 보던 화면");
+  ok(members.plain.status === 404, `(나) 대조: 구성원 화면에 내 것이 아닌 id 를 적으면 찾을 수 없음(404) (${members.plain.status})`);
+  await sameAnswer(fx, "/my?household_id=house-nope", "이 판 전부터 머리를 보던 화면");
+  // 기억 쿠키로 채우는 길은 그대로 — 바깥 머리가 있어도 라우터가 다시 단다
+  const viaMemory = await send(fx, "/budgets", { forged: true, cookie: `${fx.cookie}; ab_hh=house-gone` });
+  ok(viaMemory.status === 303 && viaMemory.headers.get("location") === STALE && cleared(viaMemory.headers.get("set-cookie")),
+    `(나) 기억 쿠키(낡은 id)로 채우는 길은 바깥 머리가 있어도 그대로 고르기 화면 + 기억 지우기 (${viaMemory.status} ${viaMemory.headers.get("location") || ""})`);
+}));
+await audit.withClock("2026-10-21", () => audit.fixture(async (fx) => {
+  fx.db.household_members = fx.db.household_members.filter((m) => m.user_id !== "user-bin");
+  const settings = await sameAnswer(fx, "/my/settings?household_id=house-nope", "남은 가계부가 0개일 때");
+  ok(settings.plain.status === 303 && settings.plain.headers.get("location") === "/budgets?household_id=house-nope", `(나) 대조: 남은 가계부가 0개일 때 주소에 적은 id 의 ‘전체 요약’ 은 예전처럼 예산 화면으로 (${settings.plain.status})`);
+}));
+
+// (다) 준비 알림의 글 — 접힌 줄 · 펼친 줄(고치는 사람 · 보기만 하는 사람) · 강제 색 모드 외곽선
+await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
+  const setting = fx.db.accountbook_settings.find((row) => row.key === "reserve_plans:house-home");
+  const base = { id: "reserve-1", name: "자동차보험", amount: 1200000, due_months: [8], recurrence: "annual" };
+  const view = async () => (await audit.page(fx, "/reserve-plans?month=2026-07&household_id=house-home")).html;
+  // 태그에 다른 속성이 붙어도 읽게 class 뒤는 [^>]* 로 둔다(변이 실행에서 title 을 더하자 접힌 줄을 못 읽었다).
+  const nextLine = (html) => ((html.match(/<small class="rp2SchedNext[^"]*"[^>]*>([\s\S]*?)<\/small>/) || [])[1] || "").replace(/<[^>]+>/g, "");
+  const rowOf = (html) => (html.match(/<li class="rp2Item rs2Item[^"]*"[\s\S]*?<\/li>/) || [""])[0];
+  const chipOf = (row) => (row.match(/<em class="rp2State[^"]*"[^>]*>([\s\S]*?)<\/em>/) || [])[1] || "";
+  const labelOf = (row) => (row.match(/<summary class="rp2Row" aria-label="([^"]*)"/) || [])[1] || "";
+
+  // 지출 일정 · 알림 창 안(기본 90일 — 16일 남음)
+  setting.value = JSON.stringify([base]);
+  let html = await view();
+  let row = rowOf(html);
+  ok(/class="rp2SchedNext is-alert"/.test(html) && nextLine(html).endsWith(" · 준비 알림"), `(다) 알림 창 안의 지출 일정: 접힌 ‘가까운 일정’ 끝에 ‘준비 알림’ (${nextLine(html)})`);
+  ok(/class="rp2Item rs2Item is-alert"/.test(row) && chipOf(row) === `16일 남음<span class="k2Sr"> · 준비 알림</span>` && labelOf(row).endsWith("16일 남음 · 준비 알림 · 눌러서 고치기"),
+    `(다) 알림 창 안의 지출 일정 줄: 칩에 화면 읽기용 ‘준비 알림’, 고치기 단추 이름에도 (${chipOf(row)} | ${labelOf(row)})`);
+  // 강제 색 모드: 색이 시스템 색으로 바뀌면 칩의 강조가 사라진다 — 투명 외곽선은 그 모드에서만 보인다(보통 화면에서는 투명)
+  const { css } = await E.servedCssParts(fx, html);
+  const alertChip = (node, stack) => node.tag === "em" && node.classes.includes("rp2State") && E.inside(stack, "rs2Item", "is-alert");
+  for (const dark of [false, true]) {
+    const chip = E.pathOf(html, alertChip, { dark, label: "알림 칩" });
+    const outline = E.cascade(css, chip, "outline", 1280)?.value || "";
+    ok(/^1px solid transparent$/.test(outline), `(다) ${dark ? "어두운" : "밝은"} 테마: 알림 칩에 강제 색 모드에서만 보이는 투명 외곽선 (${outline || "없음"})`);
+  }
+
+  // 같은 일정 · 알림 기준 1일(16일 남음은 창 밖) — 글도 외곽선 규칙도 붙지 않는다
+  setting.value = JSON.stringify([{ ...base, alert_days: [1] }]);
+  html = await view();
+  row = rowOf(html);
+  ok(!/rp2SchedNext is-alert/.test(html) && nextLine(html) && !/준비 알림|입금 예정/.test(nextLine(html)), `(다) 알림 창 밖의 같은 일정: 접힌 줄에 알림 글이 없다 (${nextLine(html)})`);
+  ok(row && !/is-alert/.test(row) && !row.includes("k2Sr") && !/준비 알림|입금 예정/.test(labelOf(row)), `(다) 알림 창 밖의 같은 일정 줄: 칩·단추 이름에 알림 글이 없다 (${chipOf(row)} | ${labelOf(row)})`);
+
+  // 수입 일정 · 알림 창 안 — 앱이 수입에 쓰는 말 ‘입금 예정’
+  setting.value = JSON.stringify([{ ...base, id: "reserve-in", name: "아동수당", amount: 100000, type: "income" }]);
+  html = await view();
+  row = rowOf(html);
+  ok(nextLine(html).endsWith(" · 입금 예정") && !nextLine(html).includes("준비 알림"), `(다) 알림 창 안의 수입 일정: 접힌 줄 끝에 ‘입금 예정’ (${nextLine(html)})`);
+  ok(chipOf(row) === `16일 남음<span class="k2Sr"> · 입금 예정</span>` && labelOf(row).includes("16일 남음 · 입금 예정 · 눌러서 고치기"), `(다) 알림 창 안의 수입 일정 줄: 칩·단추 이름에 ‘입금 예정’ (${chipOf(row)} | ${labelOf(row)})`);
+
+  // 보기만 하는 사람(고치기 단추 없음) — 칩의 화면 읽기용 글이 그 줄의 유일한 알림 글이다
+  setting.value = JSON.stringify([base]);
+  fx.db.household_members.find((m) => m.user_id === "user-bin" && m.household_id === "house-home").role = "viewer";
+  html = await view();
+  row = rowOf(html);
+  ok(!row.includes("<summary") && chipOf(row) === `16일 남음<span class="k2Sr"> · 준비 알림</span>`, `(다) 보기만 하는 사람의 알림 줄: 칩에 화면 읽기용 ‘준비 알림’ (${chipOf(row)})`);
 }));
 }
 

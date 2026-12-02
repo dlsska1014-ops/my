@@ -20,8 +20,8 @@ import { fetchUserById } from "../data/users-household-create.js";
 import { recurringSpenderEligible } from "../cron/recurring-auto-apply.js";
 import { RECURRING_INCOME_CATEGORIES } from "../my/settings-page.js";
 import {
-  getMySelectedHousehold, householdChoiceLabelV229118, householdIdWasRemembered,
-  householdNotFoundResponse, myAccessStatusResponse,
+  householdChoiceLabelV229118, householdIdWasRemembered, householdNotFoundResponse,
+  myAccessStatusResponse, selectMyHouseholdFromMemberships,
 } from "../my/access-control.js";
 import {
   budgetPlanMessage, fetchRecurringMarkerRows, fetchRecurringStrict,
@@ -451,18 +451,21 @@ function renderReserveScheduleRowsV229151(statuses = [], { canManage = false, ho
     const due = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s.due_date || "").slice(0, 10));
     const dueLabel = reserveDueLabelV229149(s.due_date);
     const left = Number(s.days_left) > 0 ? `${numberWithCommas(s.days_left)}일 남음` : "오늘";
+    // V22.9.151 적용분 Codex 재검토(확인 필요를 확인하며 찾음): 준비 알림 창 안의 줄은 칩의 색으로만 갈렸다 — 화면 읽기에는 칩 뒤 숨은 글로, 고치기 단추 이름에도 같은 말을
+    // 둔다(지출 ‘준비 알림’ · 수입 ‘입금 예정’ — 요약 띠·홈과 같은 말). 강제 색 모드는 칩의 투명 외곽선(ledger-kit CSS)이 갈라 준다.
+    const alertWord = s.alert ? (income ? "입금 예정" : "준비 알림") : "";
     const name = p.name || "일정";
     const meta = [income ? "수입" : "지출", recurrenceLabel(p.recurrence), p.category || "", p.is_recurring ? "매월 반복" : "", due && due[1] !== thisYear ? `${due[1]}년` : ""].filter(Boolean).map((part) => escapeHtml(part)).join(" · ");
     const prep = income ? `월 환산 ${numberWithCommas(s.monthly_reserve)}원` : `월 준비 ${numberWithCommas(s.monthly_reserve)}원 · 지금부터 준비 ${numberWithCommas(s.catchup_monthly)}원/월`;
     const inner = `<span class="rp2Day rs2Day${income ? " is-in" : ""}">${due ? `<small>${Number(due[2])}월</small><b>${Number(due[3])}</b>` : "<b>-</b>"}</span>`
       + `<span class="rp2Main"><b>${escapeHtml(name)}</b><small>${meta}</small></span>`
-      + `<span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(p.amount)}원</strong><em class="rp2State${Number(s.days_left) > 0 ? (s.alert ? " is-wait" : "") : " is-today"}">${left}</em></span>`;
+      + `<span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(p.amount)}원</strong><em class="rp2State${Number(s.days_left) > 0 ? (s.alert ? " is-wait" : "") : " is-today"}">${left}${alertWord ? `<span class="k2Sr"> · ${alertWord}</span>` : ""}</em></span>`;
     const attrs = `class="rp2Item rs2Item${s.alert ? " is-alert" : ""}" id="rs-${escapeHtml(p.id || index)}" style="--i:${Math.min(index, 8)}"`;
     // 준비 금액 줄은 줄 아래 칸(이름 칸부터 끝까지)에 따로 둔다 — 금액 칸이 넓어 이름 칸 안에 두면 여러 줄로 꺾였다.
     const prepLine = `<small class="rs2Prep">${prep}</small>`;
     if (!canManage) return `<li ${attrs}><div class="rp2Row">${inner}${prepLine}</div></li>`;
     const del = `<form method="post" action="/admin/reserve-plan/delete" class="rp2Del" onsubmit="return confirm('이 일정을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(p.household_id || householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="id" value="${escapeHtml(p.id)}"/><button class="danger rp2DelBtn" type="submit">삭제</button></form>`;
-    return `<li ${attrs}><details class="rp2Fold"><summary class="rp2Row" aria-label="${escapeHtml(`다음 ${income ? "입금" : "납부"}일 ${dueLabel} ${name} ${income ? "+" : "-"}${numberWithCommas(p.amount)}원 ${left} · 눌러서 고치기`)}">${inner}<span class="rp2Chev" aria-hidden="true"></span>${prepLine}</summary><div class="rp2Edit">${reserveScheduleFormV229151({ plan: { ...p, household_id: p.household_id || householdId }, householdId: p.household_id || householdId, month, paymentNames })}${del}</div></details></li>`;
+    return `<li ${attrs}><details class="rp2Fold"><summary class="rp2Row" aria-label="${escapeHtml(`다음 ${income ? "입금" : "납부"}일 ${dueLabel} ${name} ${income ? "+" : "-"}${numberWithCommas(p.amount)}원 ${left}${alertWord ? ` · ${alertWord}` : ""} · 눌러서 고치기`)}">${inner}<span class="rp2Chev" aria-hidden="true"></span>${prepLine}</summary><div class="rp2Edit">${reserveScheduleFormV229151({ plan: { ...p, household_id: p.household_id || householdId }, householdId: p.household_id || householdId, month, paymentNames })}${del}</div></details></li>`;
   }).join("");
   return `<ul class="rp2Rows rs2Rows">${rows}</ul>`;
 }
@@ -853,12 +856,16 @@ async function handleReservePlansPage(request, env, url) {
   const selected = selectRequestedScopedHousehold(households, requestedHouseholdId);
   if (!selected) {
     // V22.9.151 적용분(예산 화면과 같은 자리 — V22.9.76 D-24): 기억(쿠키)에서 온 id 를 열 수 없으면 예전에는 홈의 err=no_household 로 넘기고 기억을 남겼다(다음 화면에서야
-    // 지워짐). 다른 화면처럼 첫 응답에서 답한다 — 승인 대기·이용 제한이면 접근 안내(403), 지웠거나 나간 가계부면 404(둘 다 래퍼가 기억을 지운다). 이 길은 읽을 수 있는
-    // 가계부만 받으므로 실패 길에서만 내 가계부를 다시 읽는다(보통 화면의 DB 호출은 그대로). 주소에 직접 적은 id 는 예전 그대로(홈의 err=no_household).
+    // 지워짐). 다른 화면처럼 첫 응답에서 답한다 — 승인 대기·이용 제한이면 접근 안내(403), 지웠거나 나간 가계부면 404(둘 다 래퍼가 기억을 지운다). 주소에 직접 적은 id 는
+    // 예전 그대로(홈의 err=no_household). 판정은 위에서 읽은 참여 목록(거르기 전)으로 한 번에 한다 — 적용분 Codex 재검토 P2: 예전에는 이 길에서 목록을 다시 읽어, 그 읽기가
+    // 실패하면 500 이 되고 기억이 남았고 두 읽기 사이에 역할이 바뀌면 판정이 어긋났다. 사용자 줄은 안내 화면 머리의 이름에만 쓰므로 못 읽으면 이름 없이 그린다.
     if (scoped.scope === "user" && requestedHouseholdId && householdIdWasRemembered(request)) {
-      const [user, access] = await Promise.all([fetchUserById(env, scoped.userId), getMySelectedHousehold(env, scoped.userId, requestedHouseholdId)]);
-      if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
-      if (access.invalidRequested) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+      const access = selectMyHouseholdFromMemberships(scoped.memberships || [], requestedHouseholdId);
+      if (access.restricted || access.invalidRequested) {
+        const user = await fetchUserById(env, scoped.userId).catch(() => null);
+        if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+        return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+      }
     }
     return redirectResponse("/my?err=no_household");
   }
@@ -991,11 +998,12 @@ async function handleReservePlansPage(request, env, url) {
   // V22.9.151: 일정 칸의 요약 세 값은 한 줄 띠로(값은 예전과 같다), 목록은 ‘매달 자동 기록’ 과 같은 줄 문법으로, 추가·고치기는 같은 칸 모양의 폼으로.
   const scheduleSumHtml = `<dl class="rs2Sum"><div><dt>이번 달 납부 일정</dt><dd><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small class="is-in">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small>${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0, 2).map((st) => st.plan?.name || "").filter(Boolean).join(", "))}${monthDueOut.length > 2 ? " 외" : ""}</small>` : `<small>이번 달 나갈 항목 없음</small>`}</dd></div><div><dt>월 준비 권장액</dt><dd><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small class="is-in">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</dd></div><div><dt>준비 알림</dt><dd><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small class="is-in">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</dd></div></dl>`;
   const scheduleListHtml = renderReserveScheduleRowsV229151(dashboard.statuses, { canManage, householdId, month, paymentNames });
-  // 납부·입금 일정은 접어 둔다. 접힌 머리에 가장 가까운 일정 한 줄을 보이고(준비 알림 창 안이면 주황 점), 그 칸의 일을 하고 돌아왔을 때만 펼친다
+  // 납부·입금 일정은 접어 둔다. 접힌 머리에 가장 가까운 일정 한 줄을 보이고(준비 알림 창 안이면 강조색 점 + 끝에 ‘준비 알림’·수입은 ‘입금 예정’ — 적용분 Codex
+  // 재검토의 확인 필요: 예전에는 점의 색으로만 갈려 화면 읽기·강제 색 모드에서 알림인지 알 수 없었다), 그 칸의 일을 하고 돌아왔을 때만 펼친다
   // (결과 reserve_*·그 칸 처리기의 오류 문장). 추가 칸은 한 번 더 접는다 — 저장 오류(err=reserve_*)로 돌아오면 펼친다.
   // 가장 가까운 일정은 남은 날이 가장 적은 것이다(statuses 는 남은 날 순). 예전에는 준비 알림 창 안의 것을 먼저 골라 더 먼 날을 ‘가까운 일정’ 이라 했다.
   const scheduleNext = dashboard.statuses[0] || null;
-  const scheduleNextHtml = scheduleNext ? `<small class="rp2SchedNext${scheduleNext.alert ? " is-alert" : ""}">가까운 일정 · ${escapeHtml(scheduleNext.plan?.name || "일정")} ${escapeHtml(reserveDueLabelV229149(scheduleNext.due_date))}(${Number(scheduleNext.days_left) > 0 ? `${numberWithCommas(scheduleNext.days_left)}일 남음` : "오늘"}) ${isIncomeReservePlan(scheduleNext.plan) ? "+" : "-"}${numberWithCommas(scheduleNext.plan?.amount || 0)}원</small>` : "";
+  const scheduleNextHtml = scheduleNext ? `<small class="rp2SchedNext${scheduleNext.alert ? " is-alert" : ""}">가까운 일정 · ${escapeHtml(scheduleNext.plan?.name || "일정")} ${escapeHtml(reserveDueLabelV229149(scheduleNext.due_date))}(${Number(scheduleNext.days_left) > 0 ? `${numberWithCommas(scheduleNext.days_left)}일 남음` : "오늘"}) ${isIncomeReservePlan(scheduleNext.plan) ? "+" : "-"}${numberWithCommas(scheduleNext.plan?.amount || 0)}원${scheduleNext.alert ? (isIncomeReservePlan(scheduleNext.plan) ? " · 입금 예정" : " · 준비 알림") : ""}</small>` : "";
   // 추가 칸은 접어 둔다 — 저장 오류(err=reserve_*)로 돌아왔거나 아직 일정이 하나도 없으면 펼친다. 분류 후보 목록(reserveCategoryList)은 위 ‘새 정기 항목’ 폼도 쓴다.
   const scheduleAddFold = canManage
     ? `<details class="rp2SchedAdd" id="reserveAdd"${(url.searchParams.get("err") && /^reserve_/.test(feedbackCode)) || !plans.length ? " open" : ""}><summary>납부·입금 일정 추가</summary><div class="rs2AddBody">${reserveScheduleFormV229151({ householdId, month, paymentNames })}</div></details>`

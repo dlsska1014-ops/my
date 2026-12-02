@@ -7,6 +7,8 @@ import { AB_ICON_MASK, iconMaskUrl } from "./icon-mask-css.js";
 // validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다.
 // - 적용 판(검사 고쳐 쓰기에서 찾음): 막대가 늘어나는 곡선은 막대 전용 칸(--ab12-ease-gauge — V22.9.12 눈금 규칙), 준비 알림이 걸린 일정의
 //   날짜 상자는 컬러톤을 따른다(--ab12-accent-soft·--ab12-accent — V22.8.82 사용자 결함 ‘블루 톤에서도 정기 강조가 amber’ 가 다시 나지 않게).
+//   적용분 Codex 처음 검토: 같은 알림의 일정 칩·접힌 줄의 점도 강조색. 재검토: 알림 칩에 투명 외곽선 — 강제 색 모드(색이 시스템 색으로 바뀜)에서만 보여
+//   알림이 색으로만 갈리지 않게 한다(글은 화면이 칩 뒤 숨은 글·접힌 줄 끝 ‘준비 알림’ 으로 준다).
 // - 홈(V22.9.150 hv2)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 경고색은 85% 부터,
 //   색만으로 뜻을 전하지 않음(상태 표는 글 + 모양), 웹에 이모지 없음.
 // - 색은 셸 공용 토큰(--ab12-*)만 쓴다(어두운 테마·컬러톤을 그대로 따른다). 공용 조각은 k2*, 예산 화면은 pl2*, 리포트는 rp3*(뒤에 더한다).
@@ -179,6 +181,7 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .rs2Item.is-alert .rs2Day{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
 .rs2Item.is-alert .rs2Day small{color:inherit}
 .rs2Item.is-alert .rp2State.is-wait{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
+.rs2Item.is-alert .rp2State{outline:1px solid transparent;outline-offset:-1px}
 .rp2Sched>summary small.rp2SchedNext.is-alert::before{background:var(--ab12-accent,#1d4ed8);box-shadow:0 0 0 3px var(--ab12-accent-soft,#e8f3ff)}
 .rs2Item .rp2Row{row-gap:2px}
 .rs2Item .rp2Row>.rs2Prep{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums}

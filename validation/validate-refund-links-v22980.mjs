@@ -338,8 +338,10 @@ const pick = (row, cols) => (row ? Object.fromEntries(cols.map((col) => [col, ro
 // V22.9.151 적용분(변이 실행에서 찾음 — 적용분 Codex 처음 검토가 새 검사에서 짚은 것과 같은 틈): 예전에는 묶음 조회에 고정 칸(환급·지출 거래의 칸 목록)을 채워 돌려줘,
 //   코드가 묶음의 칸을 줄여도(환급 거래를 !inner(id) 로 — 차감 판정이 읽는 refund.household_id 가 빠진다) 이 검사가 통과했다. 이제 운영 PostgREST 처럼 요청의 select 에 적힌
 //   맨 위 칸과 묶음(별칭:표!관계(칸,…))의 칸만 돌려준다.
+// V22.9.151 적용분 Codex 재검토(검사): 묶음마다 관계(표!외래키…)도 돌려준다(relations). 운영 PostgREST 는 관계가 DB 에 없으면 PGRST200(400)으로 거절하는데 예전 흉내는
+//   관계 이름을 보지 않아, 코드의 외래키 이름이 틀려도(운영에서는 차감 조회·/ready 점검이 늘 실패) 통과했다. 외래키 이름은 이 표를 만드는 SQL 에서 읽는다.
 function selectShape(select) {
-  const top = [], embeds = {};
+  const top = [], embeds = {}, relations = {};
   let depth = 0, cur = "";
   const flush = () => {
     const part = cur.trim();
@@ -348,7 +350,9 @@ function selectShape(select) {
     const open = part.indexOf("(");
     if (open < 0) { top.push(part); return; }
     const colon = part.indexOf(":");
-    embeds[part.slice(0, colon >= 0 && colon < open ? colon : open)] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+    const alias = part.slice(0, colon >= 0 && colon < open ? colon : open);
+    embeds[alias] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+    relations[alias] = part.slice(colon >= 0 && colon < open ? colon + 1 : 0, open);
   };
   for (const ch of String(select || "")) {
     if (ch === "(") depth += 1;
@@ -356,8 +360,17 @@ function selectShape(select) {
     if (ch === "," && depth === 0) flush(); else cur += ch;
   }
   flush();
-  return { top, embeds };
+  return { top, embeds, relations };
 }
+const REFUND_LINK_SQL = (() => { const path = new URL("../migrations/V22_9_79_REFUND_LINKS_APPLY_REVIEW_ONLY.sql", import.meta.url); return existsSync(path) ? readFileSync(path, "utf8") : ""; })();
+const refundFkey = (column) => (REFUND_LINK_SQL.match(new RegExp(`CONSTRAINT\\s+(\\w+)\\s+FOREIGN KEY\\s*\\(${column}\\)\\s*REFERENCES\\s+public\\.transactions\\(id\\)`)) || [])[1] || "";
+// 환급 쪽은 달 거르기(refund.transaction_date)가 연결 줄까지 거르도록 !inner, 지출 쪽은 그냥 붙인다 — 차감 읽기와 /ready 점검이 같은 select 를 쓴다.
+const REFUND_EMBED_RELATIONS = Object.freeze({ refund: `transactions!${refundFkey("refund_id")}!inner`, expense: `transactions!${refundFkey("expense_id")}` });
+const relationsMatch = (select) => {
+  const { relations } = selectShape(select);
+  const want = Object.entries(REFUND_EMBED_RELATIONS);
+  return Object.keys(relations).length === want.length && want.every(([alias, relation]) => relations[alias] === relation);
+};
 // refund:transactions!accountbook_refund_links_refund_fkey!inner(…)·expense:transactions!…_expense_fkey(…) 와 refund.transaction_date 필터.
 function embedRows(fx, url) {
   const hid = String(url.searchParams.get("household_id") || "").replace(/^eq\./, "");
@@ -390,7 +403,7 @@ function refundDb(fx, { table = true, embed = "ok", linkReads = "ok" } = {}) {
       if (method === "GET" && select.includes("refund:transactions!")) {
         log.embeds.push(decodeURIComponent(url.search));
         if (embed === "fail") return outage();
-        if (embed === "relationship") return json({ code: "PGRST200", details: null, hint: null, message: "Could not find a relationship between 'accountbook_refund_links' and 'transactions' in the schema cache" }, 400);
+        if (embed === "relationship" || !relationsMatch(select)) return json({ code: "PGRST200", details: null, hint: null, message: "Could not find a relationship between 'accountbook_refund_links' and 'transactions' in the schema cache" }, 400);
         return json(embedRows(fx, url));
       }
       if (method === "GET" && linkReads === "fail") return outage();
@@ -921,7 +934,9 @@ await scenario("/ready 내장 조회", async (fx) => {
   const log = refundDb(fx);
   intercept(({ url }) => (/^\/rest\/v1\/rpc\/accountbook_(?:link|unlink)_refund_v22979$/.test(url.pathname) ? rpcError("refund_link_input_invalid") : undefined));
   const ok = await app.fetch(new Request(`${BASE}/ready`), fx.env, ctx).then((r) => r.json()).catch(() => ({}));
-  t.ok(ok.refund_links?.table === "ok" && log.embeds.some((line) => line.includes("refund:transactions!accountbook_refund_links_refund_fkey!inner") && line.includes("expense:transactions!accountbook_refund_links_expense_fkey")), "/ready: 표 점검이 외래키 이름으로 붙여 읽는다");
+  // V22.9.151 적용분 Codex 재검토(검사): 글이 들어 있는지만 보면 관계 이름 뒤에 다른 글이 붙어도 통과했다 — 관계를 갈라 SQL 의 외래키와 정확히 견준다.
+  t.ok(refundFkey("refund_id") === "accountbook_refund_links_refund_fkey" && refundFkey("expense_id") === "accountbook_refund_links_expense_fkey", `/ready: 환불 연결 표를 만드는 SQL 에서 외래키 이름 둘을 읽었다 (${refundFkey("refund_id") || "없음"} · ${refundFkey("expense_id") || "없음"})`);
+  t.ok(ok.refund_links?.table === "ok" && log.embeds.length > 0 && log.embeds.every((line) => relationsMatch(new URLSearchParams(line.replace(/^\?/, "")).get("select"))), "/ready: 표 점검이 외래키 이름으로 붙여 읽는다(관계가 SQL 의 외래키와 정확히 같다)");
 });
 await scenario("/ready 외래키 이름 다름", async (fx) => {
   seed(fx, { flag: "1" });

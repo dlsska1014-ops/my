@@ -87,7 +87,8 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   // V22.9.151 계획·리포트 개편: 일정 카드가 줄 문법으로 바뀌어 ‘다음 납부일 8월 1일’ 은 줄의 읽기 글(aria-label)로, 보이는 날짜는 날짜 상자(‘8월’·‘1’)와 접힌 일정 칸 머리의 ‘가까운 일정’ 줄로 옮겼다 — 세 곳 모두 ‘M월 D일’ 꼴인지 본다.
   const schedLabels = [...between(html, '<ul class="rp2Rows rs2Rows">', "</ul>").matchAll(/<summary class="rp2Row" aria-label="([^"]*)"/g)].map((m) => m[1]);
   check("2판 날짜 = 일정 줄·가까운 일정에 ISO 날짜 없음(‘8월 1일’)", !/\d{4}-\d{2}-\d{2}/.test(visible)
-    && schedLabels.length > 0 && schedLabels.every((label) => /^다음 (?:납부|입금)일 \d{1,2}월 \d{1,2}일 .+ (?:\d[\d,]*일 남음|오늘) · 눌러서 고치기$/.test(label))
+    // V22.9.151 적용분 Codex 재검토(확인 필요): 준비 알림 창 안의 줄은 단추 이름의 남은 날 뒤에 ‘· 준비 알림’(수입은 ‘· 입금 예정’)이 붙는다 — 어느 줄에 붙는지는 새 검사 8부가 본다.
+    && schedLabels.length > 0 && schedLabels.every((label) => /^다음 (?:납부|입금)일 \d{1,2}월 \d{1,2}일 .+ (?:\d[\d,]*일 남음|오늘)(?: · (?:준비 알림|입금 예정))? · 눌러서 고치기$/.test(label))
     && /<span class="rp2Day rs2Day[^"]*"><small>\d{1,2}월<\/small><b>\d{1,2}<\/b><\/span>/.test(html)
     && /가까운 일정 · .+? \d{1,2}월 \d{1,2}일\((?:\d[\d,]*일 남음|오늘)\)/.test(visible), (visible.match(/\d{4}-\d{2}-\d{2}/) || [""])[0] || schedLabels.join(" | ").slice(0, 200));
   // 화면 CSS 는 1년 캐시 자산(/assets/recurring-vNNNNNN.css)으로 내려간다 — 화면은 그 링크 하나만 싣는다.

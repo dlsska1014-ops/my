@@ -232,7 +232,12 @@ function householdIdWasRemembered(request) {
 }
 
 async function getMySelectedHousehold(env, userId, householdId = "") {
-  const memberships = await fetchUserHouseholds(env, userId);
+  return selectMyHouseholdFromMemberships(await fetchUserHouseholds(env, userId), householdId);
+}
+
+// V22.9.151 적용분 Codex 재검토 P2: 이미 읽은 참여 목록(거르기 전 — 승인 대기·이용 제한 포함)에서 고르는 몫. getMySelectedHousehold 와 같은 판정이다(그 함수도
+// 이것을 부른다). 정기 화면은 화면을 그리려고 읽은 목록으로 403·404 를 정한다 — 예전에는 같은 목록을 한 번 더 읽어, 그 둘째 읽기가 실패하면 500 이 되고 기억이 남았다.
+function selectMyHouseholdFromMemberships(memberships = [], householdId = "") {
   const households = memberships.filter((h) => canReadMyHousehold(h.role));
   const requestedId = String(householdId || "").trim();
   if (!memberships.length) return { households, memberships, selected: null, restricted: null, invalidRequested: requestedId };
@@ -314,6 +319,6 @@ export {
   memberPolicyJoinLine, memberPolicyLabel, memberPolicySettingsKey, memberRecordChangeError,
   memberRecordChangeMessage, memberRecordOnlyRefusalText, myAccessStatusResponse, myReturnLocation,
   parseMemberPolicyValue, renderHouseholdNotFoundHtml, renderMyAccessStatusHtml,
-  saveHouseholdMemberPolicy,
+  saveHouseholdMemberPolicy, selectMyHouseholdFromMemberships,
 };
 // @build:exports-end
