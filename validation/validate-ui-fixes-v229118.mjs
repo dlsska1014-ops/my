@@ -75,13 +75,19 @@ const DUP_PAGES = [
   `/reserve-plans?${H}`,
   `/payment-methods?${H}`,
   `/goals?${H}`,
-  `/my/settings?${H}`,
+  // V22.9.151 계획·리포트 개편: `/my/settings`(전체 요약)는 같은 가계부의 /budgets 로 303 넘기기만 한다 — 넘겨 간 화면(달 없는 /budgets)의 선택기를 본다(넘김은 장면마다 따로 단언).
+  `/budgets?${H}`,
   `/my/members?${H}`,
   `/my/backup?${H}`,
   `/settlement-summary?month=2026-07&${H}`,
   `/keyword-guide?${H}`,
   `/menu?${H}`,
 ];
+// V22.9.151 계획·리포트 개편: 옛 전체 요약 주소는 같은 가계부의 예산 화면(위 목록의 달 없는 /budgets)으로 넘긴다.
+async function settingsMovesToBudgets(fx, label) {
+  const moved = await page(fx, `/my/settings?${H}`);
+  eq(`${moved.status} ${moved.location}`, `303 /budgets?${H}`, `${label} /my/settings 는 같은 가계부의 /budgets 로 넘긴다`);
+}
 function householdOptions(html) {
   const found = [];
   for (const match of html.matchAll(/<option\b([^>]*)>([^<]*)<\/option>/g)) {
@@ -94,6 +100,7 @@ function householdOptions(html) {
   return found;
 }
 await scene("U-3 unique", () => fixture(async (fx) => {
+  await settingsMovesToBudgets(fx, "U-3");
   for (const path of DUP_PAGES) {
     const options = householdOptions((await page(fx, path)).html);
     const home = options.filter((row) => row.value === "house-home");
@@ -112,6 +119,7 @@ await scene("U-3 duplicate", () => fixture(async (fx) => {
     { household_id: "house-dupb", user_id: "user-bin", role: "owner", created_at: "2026-11-07T20:00:00.000Z" },
   );
   const expected = { "house-home": "우리집 생활비 · 7/1", "house-dupb": "우리집 생활비 · 11/8", "house-dupa": "우리집 생활비 · 11/8 ②", "house-trip": "7월 제주여행" };
+  await settingsMovesToBudgets(fx, "U-3");
   for (const path of DUP_PAGES) {
     const options = householdOptions((await page(fx, path)).html);
     const byValue = new Map();
@@ -205,9 +213,12 @@ await scene("U-3 years", () => fixture(async (fx) => {
 // ── U-4 정기 일정 ‘매월 반복’ ──
 await scene("U-4", () => fixture(async (fx) => {
   const reserve = (await page(fx, `/reserve-plans?${H}`)).html;
-  ok(reserve.includes(".reserveRepeat{display:none!important}") && !reserve.includes(".reserveRepeat{flex-direction:row!important"), "U-4 반복주기 ‘매월’과 같은 뜻인 ‘매월 반복’ 체크 칸은 화면에서 숨긴다");
-  ok(reserve.includes('<label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"/><span>매월 반복</span></label>'), "U-4 추가 폼은 체크 칸을 그대로 두어 보내는 값(꺼짐)이 전과 같다");
-  ok(/<select name="recurrence" class="jsRecurrence">/.test(reserve), "U-4 반복주기 선택은 그대로 보인다");
+  // V22.9.151 계획·리포트 개편: 납부·입금 일정 칸이 줄 문법 폼(rs2Form)으로 바뀌어 ‘매월 반복’ 체크 칸 자체가 없다(예전에는 CSS 로 숨긴 체크 칸).
+  // 같은 뜻 — 화면에 보이지 않고, 새 일정은 예전처럼 꺼진 값(보내지 않음)을, 고칠 때는 저장된 값을 숨은 칸으로 그대로 보낸다 — 을 새 폼에서 본다.
+  ok(!/<input\b[^>]*\btype="checkbox"[^>]*\bname="is_recurring"|<input\b[^>]*\bname="is_recurring"[^>]*\btype="checkbox"/.test(reserve), "U-4 반복주기 ‘매월’과 같은 뜻인 ‘매월 반복’ 체크 칸은 화면에 없다(보이지 않는다)");
+  const addForm = (reserve.match(/<form class="rp2Form rs2Form" method="post" action="\/admin\/reserve-plan\/create"[\s\S]*?<\/form>/) || [""])[0];
+  ok(addForm && browserFields(addForm).has("name") && !browserFields(addForm).has("is_recurring"), "U-4 추가 폼이 보내는 ‘매월 반복’ 값은 전과 같이 꺼짐(보내지 않음)이다");
+  ok(/<select name="recurrence" data-rs2-rec>/.test(addForm), "U-4 반복주기 선택은 그대로 보인다");
   // 독립 검토 P3 확인(실행): 수정 폼의 숨긴 체크 칸도 브라우저는 보이던 때와 같이 보낸다(체크돼 있으면 is_recurring=1, 아니면 안 보냄).
   // 켜 둔 값은 켜진 채, 꺼 둔 값은 꺼진 채 저장되는지 실제 수정 저장 경로로 본다.
   const key = "reserve_plans:house-home";
@@ -216,10 +227,11 @@ await scene("U-4", () => fixture(async (fx) => {
     { id: "reserve-off", name: "매월 꺼 둔 일정", amount: 50000, recurrence: "monthly", is_recurring: false },
   ]);
   const editPage = (await page(fx, `/reserve-plans?${H}`)).html;
-  const editForms = [...editPage.matchAll(/<form class="formGrid reserveEditForm"[\s\S]*?<\/form>/g)].map((m) => m[0]);
+  // V22.9.151 계획·리포트 개편: 수정 폼도 같은 줄 문법 폼(update 주소)이다. 저장된 ‘매월 반복’ 값은 숨은 칸(is_recurring=1)으로 그대로 보내고, 꺼 둔 값은 보내지 않는다.
+  const editForms = [...editPage.matchAll(/<form class="rp2Form rs2Form" method="post" action="\/admin\/reserve-plan\/update"[\s\S]*?<\/form>/g)].map((m) => m[0]);
   for (const id of ["reserve-on", "reserve-off"]) {
     const form = editForms.find((html) => html.includes(`name="id" value="${id}"`)) || "";
-    ok(form.includes('<label class="reserveRepeat"><input type="checkbox" name="is_recurring" value="1"'), `U-4 ${id} 수정 폼에도 숨긴 체크 칸이 있다`);
+    ok(form && browserFields(form).getAll("is_recurring").join(",") === (id === "reserve-on" ? "1" : ""), `U-4 ${id} 수정 폼은 저장된 ‘매월 반복’ 값을 그대로 보낸다(켜 둔 것은 숨은 칸 1, 꺼 둔 것은 보내지 않음)`);
     // 이름만 바꿔 저장한다 — 저장이 실제로 일어났는지(이름이 바뀜)와 숨긴 칸 값이 그대로인지를 함께 본다.
     const fields = browserFields(form);
     fields.set("name", `${fields.get("name")} 수정`);
@@ -249,11 +261,17 @@ function browserFields(form) {
     if (["submit", "button", "reset", "image", "file"].includes(type)) continue;
     fields.append(name, decode(tag.match(/\bvalue="([^"]*)"/)?.[1] ?? (type === "checkbox" ? "on" : "")));
   }
-  for (const m of form.matchAll(/<select\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
+  // V22.9.151 계획·리포트 개편: 새 일정 폼은 주기에 안 맞는 납부월 칸을 disabled 로 둔다 — 브라우저처럼 disabled 칸(select·textarea)은 보내지 않는다.
+  for (const m of form.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/g)) {
+    const name = m[1].match(/\bname="([^"]+)"/)?.[1];
+    if (!name || /\bdisabled\b/.test(m[1])) continue;
     const selected = m[2].match(/<option\b[^>]*value="([^"]*)"[^>]*\bselected\b/)?.[1] ?? m[2].match(/<option\b[^>]*value="([^"]*)"/)?.[1] ?? "";
-    fields.append(m[1], decode(selected));
+    fields.append(name, decode(selected));
   }
-  for (const m of form.matchAll(/<textarea\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g)) fields.append(m[1], decode(m[2]));
+  for (const m of form.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/g)) {
+    const name = m[1].match(/\bname="([^"]+)"/)?.[1];
+    if (name && !/\bdisabled\b/.test(m[1])) fields.append(name, decode(m[2]));
+  }
   return fields;
 }
 
@@ -277,7 +295,9 @@ await scene("U-5", () => fixture(async (fx) => {
 const ZOOM_RULE = '<style id="abInputZoomStyle">@media (max-width:700px){input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=color]),select,textarea{font-size:16px!important}}</style>';
 await scene("U-6", () => fixture(async (fx) => {
   // `/households`(셸 밖 가계부 관리 화면)도 넣는다(독립 검토 확인 요청 — 390 폭 화면 감사에서 입력칸 6개 모두 16px).
-  for (const path of [`/budgets?month=2026-07&${H}`, `/reserve-plans?${H}`, "/my/households", `/households?${H}`, `/payment-methods?${H}`, `/menu?${H}`, `/my/settings?${H}`, `/my/members?${H}`, `/goals?${H}`, `/my/backup?${H}`, `/my/groups?${H}`, `/my/setup?${H}`, `/settlement-summary?month=2026-07&${H}`]) {
+  // V22.9.151 계획·리포트 개편: `/my/settings` 는 /budgets 로 넘기기만 해서 그 자리에 넘겨 간 화면(달 없는 /budgets)을 본다.
+  await settingsMovesToBudgets(fx, "U-6");
+  for (const path of [`/budgets?month=2026-07&${H}`, `/reserve-plans?${H}`, "/my/households", `/households?${H}`, `/payment-methods?${H}`, `/menu?${H}`, `/budgets?${H}`, `/my/members?${H}`, `/goals?${H}`, `/my/backup?${H}`, `/my/groups?${H}`, `/my/setup?${H}`, `/settlement-summary?month=2026-07&${H}`]) {
     const res = await page(fx, path);
     const html = res.html;
     eq(res.status, 200, `U-6 ${path} 화면이 열린다`);

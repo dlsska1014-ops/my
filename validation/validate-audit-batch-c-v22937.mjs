@@ -331,7 +331,12 @@ await fixture(async (fx) => {
 // ── U11 긴 가계부 이름에도 조회 버튼이 화면 안에 있다 ───────────────────────────────
 await fixture(async (fx) => {
   const annual = await page(fx, "/annual?year=2026&household_id=house-home");
-  ok(annual.html.includes(".filters{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:8px;margin-top:12px}") && annual.html.includes(".filters select{min-width:0;width:100%}"), "U11 연간 리포트 조회 줄의 가계부 칸이 줄어들 수 있다 (예전에는 1fr 이라 이름 길이만큼 버튼이 밀렸다)");
+  // V22.9.151 계획·리포트 개편: 연간 리포트의 화면 CSS 가 인라인에서 1년 캐시 자산(리포트 CSS, 주소는 화면의 link 에서 읽는다)으로 옮겨 갔고, 조회 줄은
+  // grid(minmax(0,1fr) 130px) 대신 flex 다. 같은 뜻 — 가계부 칸은 제 내용보다 좁아질 수 있고(min-width:0) 조회 단추는 줄지 않는다(flex:none) — 을 그 자산의 규칙으로 본다.
+  const reportCssPath = (annual.html.match(/<link rel="stylesheet" href="(\/assets\/report-v\d+\.css)"\/>/) || [])[1] || "";
+  const reportCss = reportCssPath ? await asset(reportCssPath) : { status: 0, text: "" };
+  const reportRule = (selector) => (reportCss.text.match(new RegExp(`main\\.rp3:is\\(\\.rp3,#_\\) ${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\{([^}]*)\\}`)) || [])[1] || "";
+  ok(reportCss.status === 200 && reportRule(".filters").startsWith("display:flex;") && reportRule(".filters").includes("min-width:0;max-width:100%") && reportRule(".filters select").startsWith("flex:1 1 auto;width:auto;min-width:0;") && reportRule(".filters button").startsWith("flex:none;") && !/\.filters\{[^}]*grid-template-columns:1fr/.test(annual.html + reportCss.text), "U11 연간 리포트 조회 줄의 가계부 칸이 줄어들 수 있다 (예전에는 1fr 이라 이름 길이만큼 버튼이 밀렸다)");
   const goals = await page(fx, "/goals?month=2026-07&household_id=house-home");
   ok(goals.html.includes(".filters{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:8px;margin-top:14px}") && goals.html.includes(".filters select{min-width:0;width:100%}"), "U11 저축·목표 조회 줄도 같다");
 });

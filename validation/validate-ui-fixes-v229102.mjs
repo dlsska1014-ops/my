@@ -136,21 +136,28 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   house.name = originalName;
   // 다른 화면은 쿠키만 보고 붙인다(DB 읽기 없음)
   const withFlag = (path, flag = "house-home.password", extra = "") => page(fx, path, { cookie: `${fx.cookie}; ab_setup=${flag}${extra}` });
-  const settings = await withFlag(`/my/settings?${M}&${H}`);
-  ok(bandOf(settings.html).includes('href="/my/setup?household_id=house-home&amp;month=2026-07"') && /(?:^|,\s*)Cookie(?:,|$)/i.test((await app.fetch(new Request(`${BASE}/my/settings?${M}&${H}`, { headers: { cookie: `${fx.cookie}; ab_setup=house-home.password`, accept: "text/html" } }), fx.env, ctx)).headers.get("vary") || ""), "설정 화면은 쿠키의 판정으로 같은 띠를 붙이고 Vary: Cookie 를 단다");
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면(/budgets)으로 303 넘기기만 해서 띠(200 HTML 에만 붙는다)를 받을 화면이 아니다.
+  // 넘겨 간 /budgets 는 예전부터 띠 화면 목록 밖이다. 설정 묶음 화면의 띠·Vary 는 같은 목록의 /my/members(참여자·초대)에서 본다.
+  const settingsMoved = await withFlag(`/my/settings?${M}&${H}`);
+  ok(settingsMoved.status === 303 && settingsMoved.location === `/budgets?${M}&${H}` && !settingsMoved.html.includes("abSetupBand"), "전체 요약 주소는 판정 쿠키가 있어도 같은 달·가계부의 예산 화면으로 넘기기만 한다(303, 띠 없음)");
+  const settings = await withFlag(`/my/members?${M}&${H}`);
+  ok(bandOf(settings.html).includes('href="/my/setup?household_id=house-home&amp;month=2026-07"') && /(?:^|,\s*)Cookie(?:,|$)/i.test((await app.fetch(new Request(`${BASE}/my/members?${M}&${H}`, { headers: { cookie: `${fx.cookie}; ab_setup=house-home.password`, accept: "text/html" } }), fx.env, ctx)).headers.get("vary") || ""), "설정 묶음 화면(참여자)은 쿠키의 판정으로 같은 띠를 붙이고 Vary: Cookie 를 단다");
   for (const path of ["/menu", "/my/households", "/my/members", "/my/groups", "/my/profile", "/my/backup-login"]) {
     const shown = await withFlag(`${path}?${M}&${H}`);
     ok(shown.status === 200 && bandOf(shown.html).includes('class="abSetupBand"'), `${path}: 띠가 붙는다`);
   }
-  ok(!(await page(fx, `/my/settings?${M}&${H}`)).html.includes("abSetupBand"), "판정 쿠키가 없으면 설정 화면에 띠가 없다(홈이 다시 판정한다)");
-  ok(!(await withFlag(`/my/settings?${M}&${H}`, "house-home.ok")).html.includes("abSetupBand"), "판정이 ok 면 띠가 없다");
-  ok(!(await withFlag(`/my/settings?${M}&${H}`, "house-other.password")).html.includes("abSetupBand"), "다른 가계부의 판정은 붙이지 않는다");
-  ok(!(await withFlag(`/my/settings?${M}&${H}`, "house-home.bogus")).html.includes("abSetupBand"), "모르는 항목만 있는 쿠키는 무시한다");
+  // V22.9.151 계획·리포트 개편: 아래 네 줄은 /my/settings 대신 같은 띠 화면 목록의 /my/members 에서 본다(위와 같은 까닭). 200 으로 열린 화면에서 띠가 없는지 본다.
+  const bandless = async (result) => result.status === 200 && !result.html.includes("abSetupBand");
+  ok(await bandless(await page(fx, `/my/members?${M}&${H}`)), "판정 쿠키가 없으면 설정 묶음 화면에 띠가 없다(홈이 다시 판정한다)");
+  ok(await bandless(await withFlag(`/my/members?${M}&${H}`, "house-home.ok")), "판정이 ok 면 띠가 없다");
+  ok(await bandless(await withFlag(`/my/members?${M}&${H}`, "house-other.password")), "다른 가계부의 판정은 붙이지 않는다");
+  ok(await bandless(await withFlag(`/my/members?${M}&${H}`, "house-home.bogus")), "모르는 항목만 있는 쿠키는 무시한다");
   ok(!(await withFlag(`/privacy?${H}`)).html.includes("abSetupBand"), "공개 화면(/privacy)에는 붙지 않는다");
   ok(!(await page(fx, `/menu?${M}&${H}`, { cookie: "ab_setup=house-home.password" })).html.includes("abSetupBand"), "로그인 쿠키가 없으면 붙지 않는다");
   fx.env.NOTICE_TEXT = "점검 안내";
   fx.env.NOTICE_LINK = "/privacy";
-  for (const [label, result] of [["설정 화면", await withFlag(`/my/settings?${M}&${H}`)], ["홈", await noPassword()]]) {
+  // V22.9.151 계획·리포트 개편: 설정 묶음 화면은 /my/members 로 본다(/my/settings 는 /budgets 로 넘기기만 한다).
+  for (const [label, result] of [["설정 묶음 화면(참여자)", await withFlag(`/my/members?${M}&${H}`)], ["홈", await noPassword()]]) {
     // V22.9.104 A-1: 공지 띠 폼은 ‘오늘 하루 안 보기’ 뒤에 닫기 ‘×’ 단추로 끝난다(띠 끝 = 띠 시작 뒤 첫 ‘</form></div>’).
     const noticeTail = '오늘 하루 안 보기</button><button class="abNoticeClose" type="submit" aria-label="공지 닫기">×</button></form></div>';
     const noticeAt = result.html.indexOf(noticeTail);
@@ -242,7 +249,10 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   ok(mine.status === 303 && /msg=recurring_saved(?!_)/.test(mine.location), "내가 적은 같은 기록이면 예전처럼 저장만 알린다");
   const mineRow = db.accountbook_recurring.find((row) => row.memo === "7월 월급");
   ok(mineRow && mineRow.last_applied_month === "2026-07", "내 기록이 있으면 이번 달은 반영된 것으로 적는다(중복 방지)");
-  ok((await page(fx, `/my/settings?${M}&${H}&msg=recurring_saved_other_recorded`)).html.includes("다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요"), "설정 화면이 그 안내를 사람 말로 보인다");
+  // V22.9.151 계획·리포트 개편: 옛 설정 주소의 안내 값(msg)은 예산 화면으로 그대로 넘어가고(303), 넘겨 간 화면이 그 안내를 사람 말로 보인다.
+  const otherNotice = await page(fx, `/my/settings?${M}&${H}&msg=recurring_saved_other_recorded`);
+  ok(otherNotice.status === 303 && otherNotice.location === `/budgets?${M}&${H}&msg=recurring_saved_other_recorded`, "설정 주소는 그 안내 값을 들고 예산 화면으로 넘긴다");
+  ok((await page(fx, otherNotice.location)).html.includes("다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요"), "설정(→ 예산) 화면이 그 안내를 사람 말로 보인다");
 
   // ── 7. 관제 1.7.0 ─────────────────────────────────────────────────────────────────────────
   eq(MONITOR_VERSION, "2.0.0", "관제 판 2.0.0(종합 관제 2.0 — 1.7.0 의 /ready 30분 간격은 그대로)");

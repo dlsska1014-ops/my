@@ -449,7 +449,8 @@ await withClock("2026-10-14", () => fixture(async (fx) => {
     return all((spentAt >= 0 && unsetAt > spentAt) || `밑줄에 두 값이 차례로 없다 — ${JSON.stringify(foot)}`,
       has(homeHero(home), `<p class="hv2Big"><b data-ab-num="${200000 - 35000}" data-ab-num-unit="원" data-ab-num-label="이번 달 쓸 수 있는 돈">165,000</b><small>원</small></p>`));
   });
-  await check("D-4 예산 화면도 같은 숫자다(사용 35,000원, 예산 밖 9,000원)", () => all(has(budgets, "사용 35,000원"), has(budgets, "예산 밖 지출 9,000원")));
+  // V22.9.151 계획·리포트 개편: 예산 화면의 ‘사용 N원’ 은 머리 카드 문장(‘예산 N원 가운데 M원(P%)을 썼어요’)이 됐고, 예산 밖 지출은 머리 카드 한 줄 + 분류 카드의 ‘한도를 정하지 않은 분류’ 줄이다. 숫자는 같다.
+  await check("D-4 예산 화면도 같은 숫자다(사용 35,000원, 예산 밖 9,000원)", () => all(has(budgets, "예산 200,000원 가운데 35,000원 (18%)을 썼어요."), has(budgets, "예산 밖 지출 9,000원은 따로예요"), has(budgets, "한도를 정하지 않은 분류에서 9,000원 — 장보기 9,000원")));
 }));
 
 // ── V44 D-12: 예산이 없으면 ‘예산 사용률 0%’를 쓰지 않는다 ───────────────────────────────────

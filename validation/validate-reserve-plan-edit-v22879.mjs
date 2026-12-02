@@ -28,7 +28,8 @@ for (const route of ["/admin/reserve-plan/create", "/admin/reserve-plan/delete"]
   ok(source.includes(`"${route}"`), `${route} is preserved`);
 }
 // V22.9.76: 정기 항목에는 수입도 있어 "정기지출 항목"이 아니라 "정기 항목"이라고 묻는다. 뒤 문장(거래는 지우지 않음)은 그대로다.
-ok(source.includes("이 정기 항목을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다."), "the delete confirmation copy keeps its meaning and covers income items");
+// V22.9.151 계획·리포트 개편: 납부·입금 일정 줄의 삭제 확인은 ‘이 일정을 …’ 으로 묻는다(지출·수입 어느 쪽에도 맞는 말, 뒤 문장 그대로 — 아래 왕복에서 수입 줄의 실제 확인 글도 본다).
+ok(source.includes("이 일정을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다."), "the delete confirmation copy keeps its meaning and covers income items");
 // V22.9.80 T-34·T-35: 거절 이유는 자유 문장이 아니라 코드(manage_required)로 보내고, 역할 조회가 실패하면 거절 대신 household_role_check_failed 로 알린다. 관리 권한 문(owner/admin)은 그대로다.
 ok(source.includes('if (!["owner", "admin"].includes(role)) return redirectResponse(`${back}&err=manage_required`);') && source.includes('if (failed) return redirectResponse(`${back}&err=household_role_check_failed`);'), "the update handler keeps the owner/admin gate");
 
@@ -38,9 +39,11 @@ ok(source.includes("const isRecurring = item.is_recurring === undefined || item.
 ok(source.includes('? recurrence === "monthly"'), "is_recurring derives from the recurrence");
 
 // 5. 폼에 수입/지출 라디오와 매월 반복 체크박스가 있다.
-ok(source.includes('function reservePlanTypeRadios('), "the type radio helper exists");
-ok(source.includes('<input type="checkbox" name="is_recurring" value="1"/>'), "the add form has the repeat checkbox");
-ok(source.includes('function renderReservePlanEditForm(plan = {}) {'), "the prefilled edit form exists");
+// V22.9.151 계획·리포트 개편: 옛 도우미(reservePlanTypeRadios·renderReservePlanEditForm)는 지우고 추가·고치기 같은 일정 폼 하나(reserveScheduleFormV229151)로 합쳤다 — 지출·수입 라디오는 그 폼의 첫 칸 묶음(rp2Kind)이다.
+ok(source.includes('<fieldset class="rp2Kind"><legend class="rp2Sr">지출·수입</legend><label><input type="radio" name="type" value="expense"') && source.includes('<label><input type="radio" name="type" value="income"'), "the schedule form carries the expense/income radios");
+// V22.9.151 계획·리포트 개편: ‘매월 반복’ 체크 칸은 V22.9.118 U-4 부터 화면에서 숨긴 옛 표시(계산에 안 쓰임)라 새 폼에서 뺐다 — 고치기 폼은 저장된 켜짐 값을 숨은 칸으로 그대로 보낸다(아래 왕복에서 실제 폼으로 다시 본다).
+ok(source.includes('<input type="hidden" name="is_recurring" value="1"/>'), "the edit form keeps a stored repeat flag as a hidden field");
+ok(source.includes('function reserveScheduleFormV229151({ plan = null, householdId = "", month = "", paymentNames = [] } = {}) {'), "the prefilled edit form exists");
 
 // 6. 두 핸들러 모두 폼 값을 실제로 전달한다(배선 누락 방지).
 eq((source.match(/type: String\(form\.get\("type"\) \|\| "expense"\),/g) || []).length, 2, "both create and update forward the type field");
@@ -68,8 +71,11 @@ const page = async () => (await req("/reserve-plans?month=2026-08&household_id=h
 
 // 하위호환: 픽스처의 자동차보험에는 type·is_recurring 이 없다.
 let html = await page();
-ok(html.includes(">지출</em>"), "a legacy item renders as an expense");
-ok(/amtExpense">-/.test(html), "a legacy item carries the minus sign");
+// V22.9.151 계획·리포트 개편: 일정 카드(‘지출’ 배지 em·amtExpense)가 줄 문법(이름 아래 ‘지출 · 주기 · 분류’ 한 줄, 금액 rp2Amt)으로 바뀌었다 — 그 일정의 줄 하나를 떼어 본다.
+const scheduleRow = (page, name) => page.split("</li>").map((part) => part.slice(Math.max(0, part.lastIndexOf('<li class="rp2Item rs2Item')))).find((part) => part.startsWith('<li class="rp2Item rs2Item') && part.includes(`<span class="rp2Main"><b>${name}</b>`)) || "";
+let row = scheduleRow(html, "자동차보험");
+ok(row.includes('<span class="rp2Main"><b>자동차보험</b><small>지출 · '), "a legacy item renders as an expense");
+ok(row.includes('<strong class="rp2Amt">-1,200,000원</strong>'), "a legacy item carries the minus sign");
 ok(html.includes("월 준비 권장액"), "the monthly preparation metric survives");
 
 // 수정 폼이 실제 값으로 프리필된다.
@@ -110,9 +116,16 @@ const created = await req("/admin/reserve-plan/create", form({
 }));
 eq(created.status, 303, "creating an income plan redirects");
 html = await page();
-ok(html.includes(">수입</em>"), "the income badge renders");
-ok(html.includes(">매월 반복</em>"), "the repeat badge renders");
-ok(/amtIncome">\+600,000원/.test(html), "income carries a plus sign");
+// V22.9.151 계획·리포트 개편: ‘수입’·‘매월 반복’ 배지(em)가 줄의 한 줄 글(‘수입 · 매월 · 분류 · 매월 반복’ — 다음 입금일이 다음 해면 끝에 ‘YYYY년’)로, 금액은 rp2Amt is-in 으로 바뀌었다.
+row = scheduleRow(html, "월세수입");
+ok(row.includes('<span class="rp2Main"><b>월세수입</b><small>수입 · 매월 · '), "the income badge renders");
+ok(/<small>수입 · 매월 · 기타수입 · 매월 반복(?: · \d{4}년)?<\/small>/.test(row), "the repeat badge renders");
+ok(row.includes('<strong class="rp2Amt is-in">+600,000원</strong>'), "income carries a plus sign");
+// V22.9.151 계획·리포트 개편: ‘매월 반복’ 값 — 추가 폼은 예전처럼 보내지 않고(꺼짐, V22.9.118 U-4), 켜 둔 일정의 고치기 폼은 숨은 칸으로 그대로 보낸다. 수입 일정의 삭제 확인도 ‘일정’ 으로 묻는다.
+const addForm = (html.match(/<form[^>]*action="\/admin\/reserve-plan\/create"[\s\S]*?<\/form>/) || [""])[0];
+ok(addForm.includes('name="name"') && !addForm.includes('name="is_recurring"'), "the add form sends no repeat flag (off, as before)");
+ok(row.includes('<input type="hidden" name="is_recurring" value="1"/>'), "the edit form of a repeat-flagged income plan keeps the flag");
+ok(row.includes("confirm('이 일정을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"), "the income plan's delete confirmation uses the neutral copy");
 ok(html.includes("순액"), "the net figure is shown once income exists");
 
 // 없는 id 를 수정하려 하면 실패하고 데이터는 그대로다.

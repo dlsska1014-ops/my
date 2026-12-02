@@ -1,12 +1,13 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.150",
+  "version": "22.9.151",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229151-plans-reports": "node validation/validate-v229151-plans-reports.mjs",
     "validate:v229150-home-flow": "node validation/validate-v229150-home-flow.mjs",
     "validate:v229149-recurring-simple": "node validation/validate-v229149-recurring-simple.mjs",
     "validate:monitor-v200-renewal": "node validation/validate-monitor-v200-renewal.mjs",

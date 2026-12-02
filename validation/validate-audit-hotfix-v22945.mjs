@@ -191,7 +191,12 @@ async function g1() {
         ? new Response(JSON.stringify({ code: "PGRST001", message: "synthetic DB outage" }), { status: 503 })
         : memoryFetch(input, init);
       jobs.length = 0;
-      const broken = await app.fetch(new Request(`${BASE}/my/settings?household_id=house-home&month=2026-07`, { headers: { cookie: fx.cookie } }), fx.env, { waitUntil(job) { jobs.push(job); } });
+      // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 분류 표를 읽지 않고 같은 질의의 예산 화면으로 303 넘긴다(사건 없음). 같은 선택 읽기는 넘어간 예산 화면이 한다.
+      const settingsHop = await app.fetch(new Request(`${BASE}/my/settings?household_id=house-home&month=2026-07`, { headers: { cookie: fx.cookie } }), fx.env, { waitUntil(job) { jobs.push(job); } });
+      await settingsHop.text(); await Promise.all(jobs);
+      ok(settingsHop.status === 303 && settingsHop.headers.get("location") === "/budgets?month=2026-07&household_id=house-home" && sent.length === 0, "/my/settings redirects to the budgets screen without reading the optional table (no incident)");
+      jobs.length = 0;
+      const broken = await app.fetch(new Request(`${BASE}/budgets?month=2026-07&household_id=house-home`, { headers: { cookie: fx.cookie } }), fx.env, { waitUntil(job) { jobs.push(job); } });
       await broken.text(); await Promise.all(jobs);
       eq(sent.at(-1)?.db_failures, 1, "real DB failure is counted");
       eq(sent.at(-1)?.sample_kind, "incident", "real DB failure still creates an incident");

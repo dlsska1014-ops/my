@@ -49,7 +49,7 @@ const SELF_PAGES = [["홈", HOME], ["홈(/m)", MOBILE], ["전체 메뉴", MENU],
 const SHELL_PAGES = [
   "/reports?month=2026-07&household_id=house-home",
   "/my/analysis?month=2026-07&household_id=house-home",
-  "/my/settings?month=2026-07&household_id=house-home",
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 이제 예산 화면으로 넘기기만 한다(아래 SETTINGS_REDIRECT — 넘어간 예산 화면은 이 목록의 /budgets 다).
   "/payment-methods?month=2026-07&household_id=house-home",
   "/budgets?month=2026-07&household_id=house-home",
   "/settlement-summary?month=2026-07&household_id=house-home",
@@ -59,6 +59,7 @@ const SHELL_PAGES = [
   "/annual",
   "/my/setup",
 ];
+const SETTINGS_REDIRECT = ["/my/settings?month=2026-07&household_id=house-home", "/budgets?month=2026-07&household_id=house-home"];
 const ACCENT_HEAD = supporterHeadHtml({ viewer: true });
 const SHELL_LINK = `<link rel="stylesheet" href="${ACCOUNTBOOK_SHELL_CSS_ASSET_PATH}"/>`;
 const ADMIN_PASSWORD = "qa-v229121-carry-admin";
@@ -613,6 +614,27 @@ await withClock(TODAY, () => fixture(async (fx) => {
       ok(zero.html === plain.html && sameHeaders(zero, plain), `4-k ${path}: ab_sp 가 1 이 아니면 응답 그대로`);
       ok(bare.status === plainAnon.status && bare.html === plainAnon.html && bare.location === plainAnon.location && !accented(bare.html), `4-l ${path}: 로그인 세션 없이 ab_sp=1 만 있으면 응답 그대로`);
       ok(forged.status === forgedPlain.status && forged.html === forgedPlain.html && !accented(forged.html), `4-m ${path}: 맞지 않는 세션 쿠키 + ab_sp=1 도 응답 그대로(로그인 화면으로)`);
+    }
+
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다. 넘김 응답은 HTML 이 아니라 색 조각을 받지 않고(4-t 와 같은 규칙)
+    // 쿠키와 무관하게 같은 답이며, 넘어간 예산 화면은 위 4-a~4-m 의 /budgets 처럼 세션 + ab_sp=1 일 때만 색을 받는다.
+    {
+      const [path, landing] = SETTINGS_REDIRECT;
+      const plain = await get(fx, path, user);
+      const lit = await get(fx, path, withSp);
+      ok(plain.status === 303 && plain.location === landing, `4-a′ ${path}: 같은 질의의 예산 화면으로 넘긴다 (${plain.status} ${plain.location})`);
+      ok(lit.status === plain.status && lit.location === plain.location && lit.html === plain.html && sameHeaders(lit, plain) && !accented(lit.html) && !lit.html.includes(ACCENT_HEAD), `4-f′ ${path}: 넘김 응답은 세션 + ab_sp=1 이어도 그대로다(색 조각 없음)`);
+      eq(lit.sp, [], `4-j′ ${path}: 넘김 응답도 ab_sp 를 주거나 지우지 않는다`);
+      const zero = await get(fx, path, `${user}; ab_sp=0`);
+      const bare = await get(fx, path, "ab_sp=1");
+      const plainAnon = await get(fx, path, "");
+      const forged = await get(fx, path, "ab_user=forged-session; ab_sp=1");
+      const forgedPlain = await get(fx, path, "ab_user=forged-session");
+      ok(zero.status === plain.status && zero.location === plain.location && zero.html === plain.html && sameHeaders(zero, plain), `4-k′ ${path}: ab_sp 가 1 이 아니면 응답 그대로`);
+      ok(bare.status === plainAnon.status && bare.html === plainAnon.html && bare.location === plainAnon.location && !accented(bare.html), `4-l′ ${path}: 로그인 세션 없이 ab_sp=1 만 있으면 응답 그대로`);
+      ok(forged.status === forgedPlain.status && forged.html === forgedPlain.html && forged.location === forgedPlain.location && !accented(forged.html), `4-m′ ${path}: 맞지 않는 세션 쿠키 + ab_sp=1 도 응답 그대로(로그인 화면으로)`);
+      const landed = await get(fx, lit.location, withSp);
+      ok(landed.status === 200 && accented(landed.html) && count(landed.html, ACCENT_HEAD) === 1, `4-c′ ${path}: 넘어간 예산 화면은 세션 + ab_sp=1 이면 포인트 색 머리 조각을 한 번 받는다`);
     }
 
     // 비후원자가 쿠키를 위조해도 자기 화면 색만 바뀐다 — 다른 사람이 보는 배지는 서버 표시로만 그린다.

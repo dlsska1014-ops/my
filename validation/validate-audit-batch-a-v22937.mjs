@@ -38,6 +38,14 @@ const addViewer = (fx) => {
   fx.db.users.push({ id: "user-view", kakao_user_key: "kakao_login:2267", nickname: "뷰어", created_at: "2026-07-01T00:00:00.000Z" });
   fx.db.household_members.push({ household_id: HOME, user_id: "user-view", role: "viewer", created_at: "2026-07-02T00:00:00.000Z" });
 };
+// V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 달·가계부·알림 값(msg·err)을 들고 예산 화면(/budgets)으로 303 넘긴다(그 화면에만 있던 폼은 예산 화면 하나다).
+// 옛 주소로 열면 넘김을 확인하고, 폼·거절 사유는 넘어간 예산 화면에서 본다.
+const viaSettings = async (fx, query) => {
+  const moved = await page(fx, `/my/settings?${query}`);
+  const to = new URL(moved.location || "/", BASE);
+  ok(moved.status === 303 && to.pathname === "/budgets" && [...new URLSearchParams(query)].every(([key, value]) => to.searchParams.get(key) === value), `/my/settings 는 같은 질의로 예산 화면에 넘긴다 (${moved.status} ${moved.location})`);
+  return page(fx, `${to.pathname}${to.search}`);
+};
 const expenseRow = (id, date, amount, extra = {}) => ({ id, household_id: HOME, user_id: "user-bin", transaction_date: date, type: "expense", amount, category: "식비", memo: id, payment_method: "현금", source: "web", raw_text: id, created_at: `${date}T09:00:00.000Z`, ...extra });
 
 // ── SIM-3 정기 항목 이름 변경 ───────────────────────────────
@@ -82,8 +90,8 @@ await fixture(async (fx) => {
 
 // ── SIM-2 예산 중복 분류 ────────────────────────────────────
 await fixture(async (fx) => {
-  const path = "/my/settings?month=2026-07&household_id=house-home";
-  const { fields } = formFields((await page(fx, path)).html, "/my/budget-bulk/save");
+  const query = "month=2026-07&household_id=house-home";
+  const { fields } = formFields((await viaSettings(fx, query)).html, "/my/budget-bulk/save");
   const build = (expense) => {
     const next = new URLSearchParams();
     for (const key of ["household_id", "month", "plan_fingerprint"]) next.set(key, fields.get(key) || "");
@@ -94,9 +102,9 @@ await fixture(async (fx) => {
   const before = budgetRows(fx, "2026-07");
   const conflict = await post(fx, "/my/budget-bulk/save", build([["식비", "100000"], ["교통", "250000"], ["식비", "200000"]]));
   ok(conflict.decoded.includes("err=budget_duplicate_category") && budgetRows(fx, "2026-07") === before, "SIM-2 같은 분류가 다른 금액으로 두 줄이면 저장하지 않는다(예전에는 뒤 줄이 앞 줄을 덮었다)");
-  const shown = await page(fx, `${path}&err=budget_duplicate_category`);
+  const shown = await viaSettings(fx, `${query}&err=budget_duplicate_category`);
   ok(shown.html.includes("같은 분류가 두 줄"), "SIM-2 거절 사유가 설정 화면에 보인다");
-  const fresh = formFields((await page(fx, path)).html, "/my/budget-bulk/save").fields;
+  const fresh = formFields((await viaSettings(fx, query)).html, "/my/budget-bulk/save").fields;
   fields.set("plan_fingerprint", fresh.get("plan_fingerprint") || "");
   const same = await post(fx, "/my/budget-bulk/save", build([["식비", "100000"], ["교통", "250000"], ["식비", "100000"]]));
   const after = budgetRows(fx, "2026-07");
@@ -240,7 +248,7 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   addViewer(fx);
   const viewer = await post(fx, "/my/recurring/save", { id: "recurring-rent", household_id: HOME, month: "2026-07", type: "expense", memo: "월세", amount: "660000", category: "주거/관리", payment_method: "계좌이체", day_of_month: "5", user_id: "user-view" });
   ok(viewer.decoded.includes("err=recurring_spender_ineligible") && rentRow(fx).user_id === "user-wifi", "T8 명시적으로 보낸 지출자도 자격이 없으면 거절한다");
-  const shown = await page(fx, "/my/settings?month=2026-07&household_id=house-home&err=recurring_spender_ineligible");
+  const shown = await viaSettings(fx, "month=2026-07&household_id=house-home&err=recurring_spender_ineligible");
   ok(shown.html.includes("소유자·관리자·구성원"), "T8 거절 사유가 설정 화면에 보인다");
 }));
 
@@ -289,12 +297,14 @@ await fixture(async (fx) => {
 // ── D11 초과 판정은 금액 기준 ───────────────────────────────
 await fixture(async (fx) => {
   fx.db.transactions.push(expenseRow("tx-d11", "2026-07-11", 648800));
+  // V22.9.151 계획·리포트 개편: 분류 카드(usageCard)는 분류별 한도 목록의 한 줄(.pl2Row)이 됐다 — 상태 글은 글 표(.pl2Tag), 색은 줄 상태(is-warn·is-over), 남음·넘음은 금액으로.
+  const foodRow = (html) => html.match(/<li class="pl2Row([^"]*)"><div class="pl2RowTop"><b>식비(?:<em class="pl2Tag">([^<]*)<\/em>)?<\/b>(?:(?!<\/li>)[\s\S])*?<span class="pl2RowNote[^"]*">([^<]*)<\/span><\/li>/);
   const html = (await page(fx, "/budgets?month=2026-07&household_id=house-home")).html;
-  const card = html.match(/<article class="usageCard([^"]*)"><div><b>식비<\/b><span>([^<]*)<\/span>/);
-  ok(card && card[2] === "주의" && !card[1].includes("isOver"), `D11 99.6% 는 반올림 100% 라도 초과가 아니다 (${card?.[2]} / ${card?.[1]})`);
+  const card = foodRow(html);
+  ok(card && card[2] === "주의" && !card[1].includes("is-over") && card[1].includes("is-warn") && card[3] === "3,200원 남음 · 100%", `D11 99.6% 는 반올림 100% 라도 초과가 아니다 (${card?.[2]} / ${card?.[1]} / ${card?.[3]})`);
   fx.db.transactions.push(expenseRow("tx-d11b", "2026-07-12", 3300));
-  const over = (await page(fx, "/budgets?month=2026-07&household_id=house-home")).html.match(/<article class="usageCard([^"]*)"><div><b>식비<\/b><span>([^<]*)<\/span>/);
-  ok(over && over[2] === "초과" && over[1].includes("isOver"), "D11 실제로 넘으면 문구와 색이 함께 초과다");
+  const over = foodRow((await page(fx, "/budgets?month=2026-07&household_id=house-home")).html);
+  ok(over && over[2] === "초과" && over[1].includes("is-over") && over[3] === "100원 넘음 · 100%", `D11 실제로 넘으면 문구와 색이 함께 초과다 (${over?.[2]} / ${over?.[1]} / ${over?.[3]})`);
 });
 
 // ── D12 홈 지난달 비교는 같은 기간 ──────────────────────────
@@ -349,13 +359,19 @@ await fixture(async (fx) => {
     { id: "s9-typed", household_id: HOME, month: "2026-08", category: "__income:급여", amount: 3200000, created_at: "2026-08-01T00:00:00.000Z" },
     { id: "s9-only-legacy", household_id: HOME, month: "2026-09", category: "__income", amount: 3500000, created_at: "2026-09-01T00:00:00.000Z" },
   );
-  const metric = (html) => (html.match(/예상 수입 · 종류별 합계<\/span><b>([^<]*)<\/b>/) || [])[1];
+  // V22.9.151 계획·리포트 개편: 예상 수입 합계(옛 ‘예상 수입 · 종류별 합계’ 칸)는 머리 카드의 두 줄 막대(들어온 돈 / 예상 수입)가 말하고 그림의 읽는 이름표에 금액이 있다.
+  // 쓰지 않는 옛 값은 ‘들어오는 돈’ 카드의 한 줄이 알린다.
+  const metric = (html) => (html.match(/<div class="pl2Lanes" role="img" aria-label="들어온 돈 [\d,]+원, 예상 수입 ([\d,]+원)/) || [])[1];
+  // V22.9.151 적용분(Codex 처음 검토 — 검사): 읽는 이름표만 보면 눈에 보이는 막대 줄의 분모가 어긋나도 통과한다 — ‘들어온 돈’ 줄의 ‘/ 예상 수입’ 도 함께 본다.
+  const visibleLane = (html) => (String(html).match(/<div class="pl2Lane is-in"><div class="pl2LaneTop"><span>들어온 돈<\/span><span><b data-ab-num-unit="원">[\d,]+<\/b> \/ ([^<]+)<\/span>/) || [])[1];
   const both = (await page(fx, "/budgets?month=2026-08&household_id=house-home")).html;
   eq(metric(both), "3,200,000원", "SIM-9 종류별 예상 수입이 있으면 옛 __income 합계 행은 더하지 않는다(예전에는 6,700,000원)");
-  ok(both.includes("이전 버전의 월 수입 기준 3,500,000원이 남아 있습니다"), "SIM-9 쓰지 않은 옛 값이 남아 있음을 화면이 알린다");
+  eq(visibleLane(both), "3,200,000원", "SIM-9 눈에 보이는 ‘들어온 돈’ 줄의 분모도 종류별 예상 수입 합계다");
+  ok(both.includes("예전 방식의 월 수입 기준 3,500,000원은 종류별 예상 수입이 있는 동안 계산에 쓰지 않아요."), "SIM-9 쓰지 않은 옛 값이 남아 있음을 화면이 알린다");
   const legacyOnly = (await page(fx, "/budgets?month=2026-09&household_id=house-home")).html;
   eq(metric(legacyOnly), "3,500,000원", "SIM-9 종류별 예상 수입이 없을 때만 옛 값을 호환용으로 쓴다");
-  ok(!legacyOnly.includes("이전 버전의 월 수입 기준"), "SIM-9 옛 값을 실제로 쓰는 달에는 남아 있다는 경고를 띄우지 않는다");
+  eq(visibleLane(legacyOnly), "3,500,000원", "SIM-9 옛 값만 있는 달에는 눈에 보이는 ‘들어온 돈’ 줄의 분모도 그 옛 값이다");
+  ok(!legacyOnly.includes("종류별 예상 수입이 있는 동안 계산에 쓰지 않아요"), "SIM-9 옛 값을 실제로 쓰는 달에는 남아 있다는 경고를 띄우지 않는다");
   const summary = budgetCenterSummary([], [{ category: "__income", amount: 3500000 }, { category: "__income:급여", amount: 3200000 }]);
   ok(summary.incomeBudget === 3200000 && summary.legacyIncomeBudget === 3500000, "SIM-9 요약 함수가 쓰지 않은 옛 값을 따로 돌려준다");
 });
@@ -364,7 +380,8 @@ await fixture(async (fx) => {
 await withClock("2026-07-15", async () => {
   await fixture(async (fx) => {
     fx.db.transactions.push(expenseRow("tx-2025-a", "2025-03-10", 100000), expenseRow("tx-2025-b", "2025-09-10", 300000));
-    const avg = (html) => html.match(/<span>월 평균 지출([^<]*)<\/span><b>([^<]*)<\/b>/) || [];
+    // V22.9.151 계획·리포트 개편: 연간 리포트(‘한 해 한 장’)의 월 평균 지출은 표지 밑줄 값이다 — 이름 뒤에 기준 달 수(‘기록 있는 N개월’), 값은 dd.
+    const avg = (html) => html.match(/<span>월 평균 지출<\/span><i> · <\/i><span class="rp3FootNote">([^<]*)<\/span><\/dt><dd[^>]*>([^<]*)<\/dd>/) || [];
     const current = avg((await page(fx, "/annual?year=2026&household_id=house-home")).html);
     eq(current[2], "248,600원", "SIM-16 이번 해 월 평균은 12 가 아니라 기록 있는 달(7월 하나)로 나눈다");
     ok(/기록 있는 1개월/.test(current[1] || ""), `SIM-16 몇 개월 평균인지 적는다 (${current[1]})`);

@@ -211,24 +211,26 @@ const SOFT = process.env.V22980_SOFT === "1";
 // V22.9.150(홈 개편 — 흐름이 보이는 장부, 2026-12-01): 홈 화면(/app)을 새로 짜 home·homeTrend·homePrev 세 값이 바뀌었다(옛 값은 V22.9.149 까지의 홈 — 화면 전체가 다르다). 세 플래그 값(없음·"0"·"false")의
 // 홈이 서로 같다는 뜻은 그대로다(아래 대조가 세 값을 모두 이 지문과 견준다). 판 이름이 들어가는 analysis·backupFull·backupMonth 도 다시 얻었다.
 // --print-golden 으로 바뀐 것은 home·homeTrend·homePrev·analysis·backupFull·backupMonth 뿐이고 나머지 19개는 그대로다.
+// V22.9.151(계획·리포트 개편, 2026-12-02): 예산(/budgets)·생활비 리포트(/reports 월간·주간) 화면을 새로 짜 budgets·reports·reportsWeek 가 바뀌었다 — 세 플래그 값(없음·"0"·"false")이 서로 같다는 뜻은 그대로다(아래 대조가 세 값을 모두 이 지문과 견준다).
+// 판 이름이 들어가는 analysis·backupFull·backupMonth 도 달라졌다. --print-golden 으로 그 6개 값을 다시 얻었고 나머지 19개는 그대로다(바탕 커밋의 지문과 견줬다).
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
   "homePrev": "200 71bf6b65319b6ce57e3b403f",
-  "budgets": "200 6aee41b104bf52e7d13e8776",
+  "budgets": "200 ea1c764c75bf88ee05f23e02",
   "budgetAlerts": "200 dceecaa07e2454b88c250bb6",
   "notifications": "200 66c9272b3c7b49d47411251a",
-  "reports": "200 100acccd5723d1b8001560b0",
-  "reportsWeek": "200 b7bc26465260babaeb8c5722",
-  "analysis": "200 22aab2363a6cb4b7a54af3c5",
+  "reports": "200 ace3784e92ff8ea221de48ce",
+  "reportsWeek": "200 08f5018766c72bb40ab70e6c",
+  "analysis": "200 5bab02e1a791ef53ee1e8fee",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 a074812a3e9a67e179e6e161",
-  "backupMonth": "200 8c2a794b4b4c46f1ce898a93",
+  "backupFull": "200 3408b6fbf366d64e296e6b00",
+  "backupMonth": "200 ead3e45b84f8708934906803",
   "candidate": "200 d2012b8a509c2b878e7d1999",
   "legacyErr": "200 dba548c2b89369b26a5c34d4",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
@@ -332,9 +334,43 @@ function guard(fx, row, patch) {
   }
   return "";
 }
-const REFUND_COLS = ["id", "household_id", "user_id", "type", "amount", "category", "transaction_date"];
-const EXPENSE_COLS = ["id", "household_id", "user_id", "type", "amount", "category", "memo", "raw_text", "transaction_date"];
 const pick = (row, cols) => (row ? Object.fromEntries(cols.map((col) => [col, row[col] ?? null])) : null);
+// V22.9.151 적용분(변이 실행에서 찾음 — 적용분 Codex 처음 검토가 새 검사에서 짚은 것과 같은 틈): 예전에는 묶음 조회에 고정 칸(환급·지출 거래의 칸 목록)을 채워 돌려줘,
+//   코드가 묶음의 칸을 줄여도(환급 거래를 !inner(id) 로 — 차감 판정이 읽는 refund.household_id 가 빠진다) 이 검사가 통과했다. 이제 운영 PostgREST 처럼 요청의 select 에 적힌
+//   맨 위 칸과 묶음(별칭:표!관계(칸,…))의 칸만 돌려준다.
+// V22.9.151 적용분 Codex 재검토(검사): 묶음마다 관계(표!외래키…)도 돌려준다(relations). 운영 PostgREST 는 관계가 DB 에 없으면 PGRST200(400)으로 거절하는데 예전 흉내는
+//   관계 이름을 보지 않아, 코드의 외래키 이름이 틀려도(운영에서는 차감 조회·/ready 점검이 늘 실패) 통과했다. 외래키 이름은 이 표를 만드는 SQL 에서 읽는다.
+function selectShape(select) {
+  const top = [], embeds = {}, relations = {};
+  let depth = 0, cur = "";
+  const flush = () => {
+    const part = cur.trim();
+    cur = "";
+    if (!part) return;
+    const open = part.indexOf("(");
+    if (open < 0) { top.push(part); return; }
+    const colon = part.indexOf(":");
+    const alias = part.slice(0, colon >= 0 && colon < open ? colon : open);
+    embeds[alias] = part.slice(open + 1, part.lastIndexOf(")")).split(",").map((col) => col.trim()).filter(Boolean);
+    relations[alias] = part.slice(colon >= 0 && colon < open ? colon + 1 : 0, open);
+  };
+  for (const ch of String(select || "")) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (ch === "," && depth === 0) flush(); else cur += ch;
+  }
+  flush();
+  return { top, embeds, relations };
+}
+const REFUND_LINK_SQL = (() => { const path = new URL("../migrations/V22_9_79_REFUND_LINKS_APPLY_REVIEW_ONLY.sql", import.meta.url); return existsSync(path) ? readFileSync(path, "utf8") : ""; })();
+const refundFkey = (column) => (REFUND_LINK_SQL.match(new RegExp(`CONSTRAINT\\s+(\\w+)\\s+FOREIGN KEY\\s*\\(${column}\\)\\s*REFERENCES\\s+public\\.transactions\\(id\\)`)) || [])[1] || "";
+// 환급 쪽은 달 거르기(refund.transaction_date)가 연결 줄까지 거르도록 !inner, 지출 쪽은 그냥 붙인다 — 차감 읽기와 /ready 점검이 같은 select 를 쓴다.
+const REFUND_EMBED_RELATIONS = Object.freeze({ refund: `transactions!${refundFkey("refund_id")}!inner`, expense: `transactions!${refundFkey("expense_id")}` });
+const relationsMatch = (select) => {
+  const { relations } = selectShape(select);
+  const want = Object.entries(REFUND_EMBED_RELATIONS);
+  return Object.keys(relations).length === want.length && want.every(([alias, relation]) => relations[alias] === relation);
+};
 // refund:transactions!accountbook_refund_links_refund_fkey!inner(…)·expense:transactions!…_expense_fkey(…) 와 refund.transaction_date 필터.
 function embedRows(fx, url) {
   const hid = String(url.searchParams.get("household_id") || "").replace(/^eq\./, "");
@@ -348,7 +384,13 @@ function embedRows(fx, url) {
     .filter(({ refund }) => refund && (!gte || refund.transaction_date >= gte) && (!lt || refund.transaction_date < lt))
     .sort((a, b) => String(a.l.created_at).localeCompare(String(b.l.created_at)) || String(a.l.id).localeCompare(String(b.l.id)))
     .slice(0, limit)
-    .map(({ l, refund, expense }) => ({ id: l.id, household_id: l.household_id, expense_id: l.expense_id, refund_id: l.refund_id, amount: l.amount, created_at: l.created_at, refund: pick(refund, REFUND_COLS), expense: pick(expense, EXPENSE_COLS) }));
+    .map(({ l, refund, expense }) => {
+      const shape = selectShape(url.searchParams.get("select"));
+      const row = Object.fromEntries(shape.top.map((col) => [col, l[col] ?? null]));
+      if (shape.embeds.refund) row.refund = pick(refund, shape.embeds.refund);
+      if (shape.embeds.expense) row.expense = pick(expense, shape.embeds.expense);
+      return row;
+    });
 }
 function refundDb(fx, { table = true, embed = "ok", linkReads = "ok" } = {}) {
   const log = { requests: [], embeds: [], bulk: [], updates: [] };
@@ -361,7 +403,7 @@ function refundDb(fx, { table = true, embed = "ok", linkReads = "ok" } = {}) {
       if (method === "GET" && select.includes("refund:transactions!")) {
         log.embeds.push(decodeURIComponent(url.search));
         if (embed === "fail") return outage();
-        if (embed === "relationship") return json({ code: "PGRST200", details: null, hint: null, message: "Could not find a relationship between 'accountbook_refund_links' and 'transactions' in the schema cache" }, 400);
+        if (embed === "relationship" || !relationsMatch(select)) return json({ code: "PGRST200", details: null, hint: null, message: "Could not find a relationship between 'accountbook_refund_links' and 'transactions' in the schema cache" }, 400);
         return json(embedRows(fx, url));
       }
       if (method === "GET" && linkReads === "fail") return outage();
@@ -686,8 +728,10 @@ await scenario("플래그 켜짐·연결 있음", async (fx) => {
   const livingRows = homeCatRows.filter((row) => row.names.includes("생활"));
   t.ok(livingRows.length === 1 && livingRows[0].names.length === 1 && livingRows[0].amounts.join("|") === "60,000원" && !/<small>\d+%<\/small>/.test(homeCats) && homeCats.includes('<p class="hv2CatsNote">환불·돌아온 돈이 있어 몫(%) 대신 금액만 견줘요.</p>'), `M-7 홈 분류: 원지출 분류에서 빼고(생활 행의 금액이 60,000원), 몫이 지출과 맞지 않아 금액만 견준다 — ${homeCats.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}`);
   const budgets = await page(fx, SCREENS[3][1]);
-  t.has(textOf(budgets.html), "사용 82,000원 (82%)", "M-7 예산: 사용액·사용률이 차감을 반영한다");
-  t.has(budgets.html, "<p class=\"budgetP0Aside\">환불 차감 60,000원 반영</p>", "M-7 예산: 머리 칸에 반영 문구");
+  // V22.9.151 계획·리포트 개편: 예산 화면의 머리 칸이 ‘남은 예산’ 큰 숫자 카드(pl2Hero)로 바뀌었다 — 차감을 반영한 남은 예산(100,000 − 82,000 = 18,000원)이 큰 숫자,
+  //   사용액·사용률은 그 아래 문장(‘예산 100,000원 가운데 82,000원(82%)을 썼어요.’), 반영 문구는 그 아래 덧말이다. 예산 쓴 돈 줄도 82,000 / 100,000원이다.
+  t.ok(budgets.html.includes('<b data-ab-num="18000" data-ab-num-unit="원" data-ab-num-label="이번 달 남은 예산">18,000</b>') && budgets.html.includes('<p class="pl2Say has-won">예산 <b>100,000원</b> 가운데 <mark>82,000원</mark>(82%)을 썼어요.</p>') && budgets.html.includes('<span><b data-ab-num-unit="원">82,000</b> / 100,000원</span>'), "M-7 예산: 남은 예산·사용액·사용률이 차감을 반영한다");
+  t.has(budgets.html, "<p class=\"pl2Aside has-won\">환불 차감 60,000원 반영</p>", "M-7 예산: 머리 카드에 반영 문구");
   const alerts = await page(fx, SCREENS[4][1]);
   t.ok(alerts.status === 200 && textOf(alerts.html).includes("환불 차감 60,000원 반영"), "M-7 예산 알림: 월 전체 등록액 칸에 반영 문구");
   const notifications = await page(fx, SCREENS[5][1]);
@@ -697,7 +741,8 @@ await scenario("플래그 켜짐·연결 있음", async (fx) => {
   t.ok(offNotes.some((n) => String(n.key || "").startsWith("budget-over:")) && !notes.some((n) => String(n.key || "").startsWith("budget-over:")), "M-7 알림: 빼기 전 142% 의 ‘예산 초과’ 알림이 차감 뒤(82%)에는 없다");
   t.ok(notes.some((n) => String(n.key || "").startsWith("budget-") && String(n.body || "").includes("환불 차감 60,000원 반영")), "M-7 알림: 예산 알림 문장에 환불 차감 반영을 붙인다");
   const reports = await page(fx, SCREENS[6][1]);
-  t.has(reports.html, "<span>지출</span><b>82,000원</b>", "M-7 리포트: 기간 요약 지출이 차감을 반영한다");
+  // V22.9.151 계획·리포트 개편: 기간 요약이 표지 카드(section#summary — 눈썹 글 ‘지출’ → 큰 숫자)로 바뀌었다. 큰 숫자가 차감을 반영한 지출이다.
+  t.ok(/<section class="k2Card rp3Cover" id="summary">[\s\S]*?<p class="k2Eyebrow">지출<\/p>[\s\S]*?<p class="k2Big"><b data-ab-num-unit="원">82,000<\/b><small>원<\/small><\/p>/.test(reports.html), "M-7 리포트: 기간 요약(표지) 지출이 차감을 반영한다");
   t.has(textOf(reports.html), "환불 차감 60,000원 반영", "M-7 리포트: 반영 문구");
   t.has(decode(reports.html), "지출 82,000원 (환불 차감 60,000원 반영)", "M-7 리포트: 공유 문장에도 반영");
   const analysis = await page(fx, SCREENS[8][1]);
@@ -727,9 +772,12 @@ await scenario("플래그 켜짐·차감 읽기 실패", async (fx) => {
   // V22.9.137 U-13: 지출 합계와 ‘확인 불가’ 는 ‘이번 달 요약’ 카드에 있다(예전 나간 돈 줄의 -142,000원 자리).
   t.ok(home.status === 200 && home.html.includes("<div><dt>지출</dt><dd><b data-ab-num-unit=\"원\">142,000</b><small>원</small></dd></div>") && home.html.includes("<p class=\"homeMomLine\">환불 차감 확인 불가</p>"), "M-7 실패: 홈은 열리고 기록 그대로 + ‘환불 차감 확인 불가’");
   const budgets = await page(fx, SCREENS[3][1]);
-  t.ok(budgets.status === 200 && budgets.html.includes("환불 차감 확인 불가") && textOf(budgets.html).includes("사용 142,000원"), "M-7 실패: 예산 화면은 기록 그대로 + 확인 불가");
+  // V22.9.151 계획·리포트 개편: 예산 화면은 머리 카드의 문장이 차감을 못 읽었다고 말하고(남은 예산·사용률이 차감 전 금액으로 셈한 값이라고), 예산 쓴 돈 줄은 기록 그대로(142,000 / 100,000원)다.
+  //   반영 문구(‘환불 차감 N원 반영’)는 없다 — 남은 예산이 있다고 단정하지 않는다(시안 재검토 고침).
+  t.ok(budgets.status === 200 && budgets.html.includes('<p class="pl2Say">환불 차감을 확인하지 못했어요. 남은 예산과 사용률은 차감 전 금액으로 셈한 값이에요.') && budgets.html.includes('<span><b data-ab-num-unit="원">142,000</b> / 100,000원</span>') && !budgets.html.includes("환불 차감 60,000원 반영"), "M-7 실패: 예산 화면은 기록 그대로 + 확인 불가");
   const reports = await page(fx, SCREENS[6][1]);
-  t.ok(reports.status === 200 && reports.html.includes("<span>지출</span><b>142,000원</b>") && textOf(reports.html).includes("환불 차감 확인 불가"), "M-7 실패: 리포트는 기록 그대로 + 확인 불가");
+  // V22.9.151 계획·리포트 개편: 표지의 큰 숫자가 기록 그대로(142,000원)이고 ‘환불 차감 전’ 꼬리표가 붙는다. 지난 기간과 견주지 않고, 덧말이 ‘환불 차감 확인 불가’ 다.
+  t.ok(reports.status === 200 && reports.html.includes('<p class="k2Big"><b data-ab-num-unit="원">142,000</b><small>원</small><em class="rp3BigTag">환불 차감 전</em></p>') && reports.html.includes('<p class="rp3Say">환불 차감을 확인하지 못해 지난 기간과 견주지 않아요.</p>') && textOf(reports.html).includes("환불 차감 확인 불가"), "M-7 실패: 리포트는 기록 그대로 + 확인 불가");
   const month = await skill(fx, "이번달");
   t.ok(month.includes("지출: 142,000원 · 3건") && month.includes("환불 차감은 확인하지 못해 기록 그대로예요.") && !month.includes("환불 차감 0원"), "M-7 실패: 카카오 이번달은 기록 그대로 + 못 읽었다고 말한다");
   const total = await skill(fx, "합계");
@@ -886,7 +934,9 @@ await scenario("/ready 내장 조회", async (fx) => {
   const log = refundDb(fx);
   intercept(({ url }) => (/^\/rest\/v1\/rpc\/accountbook_(?:link|unlink)_refund_v22979$/.test(url.pathname) ? rpcError("refund_link_input_invalid") : undefined));
   const ok = await app.fetch(new Request(`${BASE}/ready`), fx.env, ctx).then((r) => r.json()).catch(() => ({}));
-  t.ok(ok.refund_links?.table === "ok" && log.embeds.some((line) => line.includes("refund:transactions!accountbook_refund_links_refund_fkey!inner") && line.includes("expense:transactions!accountbook_refund_links_expense_fkey")), "/ready: 표 점검이 외래키 이름으로 붙여 읽는다");
+  // V22.9.151 적용분 Codex 재검토(검사): 글이 들어 있는지만 보면 관계 이름 뒤에 다른 글이 붙어도 통과했다 — 관계를 갈라 SQL 의 외래키와 정확히 견준다.
+  t.ok(refundFkey("refund_id") === "accountbook_refund_links_refund_fkey" && refundFkey("expense_id") === "accountbook_refund_links_expense_fkey", `/ready: 환불 연결 표를 만드는 SQL 에서 외래키 이름 둘을 읽었다 (${refundFkey("refund_id") || "없음"} · ${refundFkey("expense_id") || "없음"})`);
+  t.ok(ok.refund_links?.table === "ok" && log.embeds.length > 0 && log.embeds.every((line) => relationsMatch(new URLSearchParams(line.replace(/^\?/, "")).get("select"))), "/ready: 표 점검이 외래키 이름으로 붙여 읽는다(관계가 SQL 의 외래키와 정확히 같다)");
 });
 await scenario("/ready 외래키 이름 다름", async (fx) => {
   seed(fx, { flag: "1" });

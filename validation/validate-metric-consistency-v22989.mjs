@@ -54,6 +54,11 @@ const reserveHeroOf = (html) => (String(html).match(/<section class="[^"]*\brp2H
 const reserveListOf = (html) => (String(html).match(/<section class="[^"]*\brp2List\b[^"]*" id="fixed"[\s\S]*?<\/section>/) || [""])[0];
 const reserveScheduleHeadOf = (html) => (String(html).match(/<details class="[^"]*\brp2Sched\b[^"]*" id="schedule"[^>]*><summary>([\s\S]*?)<\/summary>/) || [])[1] || "";
 const h2At = (html, title) => String(html).search(new RegExp(`<h2\\b[^>]*>${title}</h2>`));
+// V22.9.151 계획·리포트 개편: 생활비 리포트의 지출 칸이 표지 카드(section#summary)로 바뀌었다 — 눈썹 글 ‘지출’ → 큰 숫자(숫자와 ‘원’ 이 다른 마디) → 문장 → 덧말(‘오늘까지 N일 동안 · …’).
+// 지출 합계와 그 기준은 표지의 큰 숫자와 덧말에서 본다. 날짜 칸(‘5일’ 같은 그림 — aria-hidden)은 읽는 글에서 뺀다.
+const reportCoverOf = (html) => (String(html).match(/<section class="k2Card rp3Cover[^"]*" id="summary">[\s\S]*?<\/section>/) || [""])[0];
+const reportCoverExpense = (html) => { const cover = reportCoverOf(html); return { big: (cover.match(/<p class="k2Eyebrow">지출<\/p>[\s\S]*?<p class="k2Big[^"]*"><b data-ab-num-unit="원">([\d,]+)<\/b><small>원<\/small>/) || [])[1] || "", aside: text((cover.match(/<p class="rp3Aside[^"]*">([\s\S]*?)<\/p>/) || [])[1] || "").trim() }; };
+const readable = (html) => text(String(html).replace(/<span class="rp3Day" aria-hidden="true">[\s\S]*?<\/span>/g, " "));
 const retiredSource = read("src/modules/domain/metric-labels.js").match(/METRIC_RETIRED_LABELS = Object\.freeze\(\[([^\]]+)\]\)/);
 const RETIRED = retiredSource ? [...retiredSource[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]) : [];
 t.deepEq(RETIRED, ["분석 신뢰도", "가계부 경보", "예산 밖", "관측 기간"], "U-02 옛 이름 목록이 metric-labels.js 한곳에 있다(V2 U-02 금지 라벨 넷)");
@@ -110,14 +115,22 @@ await withClock("2026-10-29", async () => {
       && /^납부·입금 일정 .*-1,200,000원 1건$/.test(text(reserveScheduleHeadOf(reserveHtml)).trim()), "U-07 /reserve-plans 위 요약이 매달 고정 항목 기준이다");
     // V22.9.149: 제목에 id 가 붙었고, 매달 자동 기록의 추가 칸은 목록 바로 뒤 ‘새 정기 항목’ 카드가 됐다. 납부·입금 일정(다가오는 납부·입금 → 일정 추가)은
     // 맨 아래 접힌 ‘납부·입금 일정’(#schedule) 칸 안으로 옮겼다 — 순서는 매달 자동 기록 → 새 정기 항목 → (일정 칸) 다가오는 납부·입금 → 일정 추가 폼.
-    const order = ["매달 자동 기록", "새 정기 항목", "다가오는 납부·입금", "납부·입금 일정 추가"].map((h) => h2At(reserveHtml, h));
+    // V22.9.151 계획·리포트 개편: 일정 칸 안이 줄 문법으로 바뀌어 ‘다가오는 납부·입금’·‘납부·입금 일정 추가’ 제목(h2)이 없어졌다 — 칸 안은 요약 세 값(.rs2Sum) →
+    // 다가오는 일정 목록(.rs2Rows) → 접힌 추가 폼(#reserveAdd, 머리 ‘납부·입금 일정 추가’) 순서다. 순서의 뜻(매달 자동 기록 → 다가오는 납부·입금 → 추가 폼)은 같다.
+    const order = [h2At(reserveHtml, "매달 자동 기록"), h2At(reserveHtml, "새 정기 항목")];
     const scheduleAt = reserveHtml.indexOf('id="schedule"');
-    t.ok(order.every((at) => at > 0) && order[0] < order[1] && order[1] < scheduleAt && scheduleAt < order[2] && order[2] < order[3], "U-07 칸 순서는 매달 자동 기록 → 다가오는 납부·입금 → 추가 폼");
-    t.ok(/다가오는 납부·입금[\s\S]*월 준비 권장액/.test(reserve) && !/등록 항목[^가]{0,80}월 준비 권장액/.test(reserve.slice(0, reserve.indexOf("매달 자동 기록"))), "U-07 ‘월 준비 권장액’은 납부·입금 일정 칸 안으로 옮겼다");
+    const scheduleSumAt = reserveHtml.indexOf('<dl class="rs2Sum">', scheduleAt);
+    const scheduleRowsAt = reserveHtml.indexOf('<ul class="rp2Rows rs2Rows">', scheduleAt);
+    const scheduleAddAt = reserveHtml.search(/<details class="rp2SchedAdd" id="reserveAdd"[^>]*><summary>납부·입금 일정 추가<\/summary>/);
+    t.ok(order.every((at) => at > 0) && order[0] < order[1] && order[1] < scheduleAt && scheduleAt < scheduleSumAt && scheduleSumAt < scheduleRowsAt && scheduleRowsAt < scheduleAddAt, "U-07 칸 순서는 매달 자동 기록 → 다가오는 납부·입금 → 추가 폼");
+    // V22.9.151 계획·리포트 개편: ‘다가오는 납부·입금’ 제목 대신 일정 칸(#schedule)의 시작으로 가른다 — 월 준비 권장액(100,000원)은 그 칸 안에만 있다.
+    t.ok(scheduleAt > 0 && /월 준비 권장액 100,000원/.test(text(reserveHtml.slice(scheduleAt))) && !has(text(reserveHtml.slice(0, scheduleAt)), "월 준비 권장액"), "U-07 ‘월 준비 권장액’은 납부·입금 일정 칸 안으로 옮겼다");
 
     const reportsHtml = (await page(fx, `/reports?${Q}`)).html;
     const reports = text(reportsHtml);
-    t.ok(has(reports, "지출 462,000원 오늘까지 29일 동안"), "§3 #1 생활비 리포트 이번 달 지출 462,000원과 기준(오늘까지)");
+    // V22.9.151 계획·리포트 개편: ‘지출 462,000원 오늘까지 29일 동안’ → 표지의 큰 숫자 462,000원과 덧말 ‘오늘까지 29일 동안’.
+    const cover = reportCoverExpense(reportsHtml);
+    t.ok(cover.big === "462,000" && cover.aside === "오늘까지 29일 동안", `§3 #1 생활비 리포트 이번 달 지출 462,000원과 기준(오늘까지) (${cover.big} / ${cover.aside})`);
     t.ok(has(reports, "하루 평균 15,931원 29일 평균 · 지출한 날 7일"), "§3 #11 하루 평균 15,931원은 29일 평균이라고 적는다(Astra 2)");
     t.ok(has(reports, "기록 11건 지출 9 · 수입 2 · 무지출 22일"), "U-10 기록 수를 지출·수입으로 나눠 적고 §3 #21 무지출 22일");
     t.ok(has(reports, "등록 안 된 카드: 현대카드 164,900원(3건)"), "U-09 등록하지 않은 카드 사용액이 말없이 빠지지 않는다(§3 #29 현대카드 164,900원)");
@@ -163,8 +176,9 @@ await withClock("2026-10-29", async () => {
   // ── Astra 2·1: 오늘 뒤 날짜 기록(10/30 가스비 50,000 · 11/5 보증금 900,000) ──
   await fixture(async (fx) => {
     seedV2(fx, [...V2_ROWS, tx("fut-1", "2026-10-30", "expense", 50000, "주거/관리", "가스비", "계좌이체"), tx("fut-2", "2026-11-05", "expense", 900000, "주거/관리", "보증금 일부", "계좌이체")]);
-    const reports = text((await page(fx, `/reports?${Q}`)).html);
-    t.ok(has(reports, "지출 462,000원 오늘까지 29일 동안 · 오늘 뒤 날짜 50,000원 제외"), "Astra 2 생활비 리포트는 오늘까지만 세고 오늘 뒤 날짜 기록 금액을 ‘제외’로 적는다");
+    // V22.9.151 계획·리포트 개편: 표지의 큰 숫자(462,000원)와 덧말(‘오늘까지 29일 동안 · 오늘 뒤 날짜 50,000원 제외’)로 본다.
+    const cover = reportCoverExpense((await page(fx, `/reports?${Q}`)).html);
+    t.ok(cover.big === "462,000" && cover.aside === "오늘까지 29일 동안 · 오늘 뒤 날짜 50,000원 제외", `Astra 2 생활비 리포트는 오늘까지만 세고 오늘 뒤 날짜 기록 금액을 ‘제외’로 적는다 (${cover.big} / ${cover.aside})`);
     const cockpit = text((await page(fx, `/my/analysis?${Q}`)).html);
     t.ok(has(cockpit, "이번 달 지출 · 미리 적은 50,000원 포함 512,000원"), "Astra 2 분석 한눈에 보기는 그 달 기록을 모두 세고 ‘미리 적은 N원 포함’을 붙인다");
     const annual = text((await page(fx, "/annual?year=2026&household_id=house-home")).html);
@@ -216,7 +230,8 @@ await withClock("2026-10-29", async () => {
     seedV2(fx, [...V2_ROWS, tx("sep-rent", "2026-09-05", "expense", 650000, "주거/관리", "월세", "계좌이체", "user-bin", { source: "recurring", raw_text: "recurring:recurring-rent:2026-09" }), tx("sep-1", "2026-09-10", "expense", 30000, "식비", "점심", "국민카드")]);
     const html = (await page(fx, "/reports?month=2026-09&household_id=house-home")).html;
     const body = text(html);
-    t.ok(has(body, "이 기간에 기록된 정기 지출 650,000원 월세 9/5(토) 650,000원 지금 등록한 정기 지출은 1건, 매달 650,000원이에요(오늘 기준)."), "Astra 5 지난 기간은 그 기간에 자동 기록된 정기 지출과 지금 등록한 항목(오늘 기준)을 나눠 적는다");
+    // V22.9.151 계획·리포트 개편: 줄 앞에 날짜 칸 그림(‘5일’ — aria-hidden)이 붙었다. 읽는 글(그림 뺀 글)로 같은 문장을 본다.
+    t.ok(has(readable(html), "이 기간에 기록된 정기 지출 650,000원 월세 9/5(토) 650,000원 지금 등록한 정기 지출은 1건, 매달 650,000원이에요(오늘 기준)."), "Astra 5 지난 기간은 그 기간에 자동 기록된 정기 지출과 지금 등록한 항목(오늘 기준)을 나눠 적는다");
     t.ok(!has(body, "고정비 1건 등록") && !has(body, "30일 안에 나갈 적립 계획") && !has(body, "선택한 달 반영"), "Astra 5 지난 기간에는 ‘고정비 N건 등록’ 배지·오늘 기준 적립 계획·반영 꼬리표가 없다");
     const share = (html.match(/<textarea[^>]*id="reportShare"[^>]*>([\s\S]*?)<\/textarea>/) || [])[1] || "";
     t.ok(has(share, "이 기간에 기록된 정기 지출 650,000원 (1건)") && !has(share, "고정비 650,000원"), "Astra 5 공유 글도 그 기간의 정기 지출을 쓴다");

@@ -50,7 +50,12 @@ async function getScopedHouseholdsForPage(request, env) {
     verifyUserSession(request, env),
     verifyAdminSession(request, env),
   ]);
-  if (userId) return { userId, adminOk, households: (await fetchUserHouseholds(env, userId)).filter((h) => canReadMyHousehold(h.role)), scope: "user" };
+  // V22.9.151 적용분 Codex 재검토 P2: 거르기 전 참여 목록(memberships — 승인 대기·이용 제한 포함)도 함께 돌려준다(읽기는 그대로 한 번). 정기 화면이 기억한 가계부를
+  // 열 수 없을 때 이 목록으로 403·404 를 정한다 — 예전에는 같은 목록을 다시 읽었다(그 읽기가 실패하면 500, 두 읽기 사이에 역할이 바뀌면 판정이 어긋났다).
+  if (userId) {
+    const memberships = await fetchUserHouseholds(env, userId);
+    return { userId, adminOk, households: memberships.filter((h) => canReadMyHousehold(h.role)), memberships, scope: "user" };
+  }
   if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env), scope: "admin" };
   return { userId: "", adminOk: false, households: [], scope: "none" };
 }

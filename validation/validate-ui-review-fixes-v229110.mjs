@@ -58,11 +58,15 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   ok(txTab.html.includes(FILTERED), "거래 탭도 필터 빈 상태에 '조건에 맞는 기록이 없습니다' 를 띄운다(그대로)");
 
   // F-B: 정기 항목 추가 폼의 '일자' 라벨
-  const settings = await page(fx, `/my/settings?${HH}&month=2026-07`);
-  eq(settings.status, 200, "설정 화면 200");
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면(/budgets)으로 303 넘긴다(달·가계부는 그대로). 그 화면에서 보던 것은 넘겨 간 /budgets 에서 본다.
+  const settingsMoved = await page(fx, `/my/settings?${HH}&month=2026-07`);
+  eq(`${settingsMoved.status} ${settingsMoved.location}`, "303 /budgets?month=2026-07&household_id=house-home", "설정 화면은 같은 달·가계부의 예산 화면으로 넘긴다(303)");
+  const settings = await page(fx, settingsMoved.location);
+  eq(settings.status, 200, "넘겨 간 예산 화면 200");
   // V22.9.149: 설정 화면의 정기 항목 표·추가 폼은 없어졌다 — 설정 화면은 요약과 정기 수입·지출 화면(/reserve-plans)으로 가는 단추만 둔다.
-  ok(!settings.html.includes('name="day_of_month"') && !settings.html.includes('action="/my/recurring/save"'), "설정 화면에는 정기 항목 추가 폼(일자 칸)이 더는 없다");
-  ok(/<a\b[^>]*href="\/reserve-plans\?[^"]*\bhousehold_id=house-home\b[^"]*"[^>]*>정기 수입·지출 열기<\/a>/.test(settings.html), "설정 화면은 정기 항목을 넣는 정기 수입·지출 화면으로 가는 단추를 보인다");
+  ok(!settings.html.includes('name="day_of_month"') && !settings.html.includes('action="/my/recurring/save"'), "설정(→ 예산) 화면에는 정기 항목 추가 폼(일자 칸)이 더는 없다");
+  // V22.9.151 계획·리포트 개편: 정기 화면으로 가는 단추(‘정기 수입·지출 열기’)는 예산 화면의 정기 요약 카드(카드 전체가 링크, 이름 ‘정기 수입·지출’)다.
+  ok(/<a\b[^>]*class="k2Card pl2Rec"[^>]*href="\/reserve-plans\?[^"]*\bhousehold_id=house-home\b[^"]*"[^>]*><div><b>정기 수입·지출<\/b>/.test(settings.html), "설정(→ 예산) 화면은 정기 항목을 넣는 정기 수입·지출 화면으로 가는 카드 링크를 보인다");
   // V22.9.149: 일자 칸은 /reserve-plans 새 정기 항목 칸(#add-recurring)의 select(1~31, 31 = 말일)이고 보이는 라벨 '매달 며칠'이 감싼다 — 라벨 글이 칸 이름이라 aria-label 이 없고, 고른 값도 'N일'·'말일'로 보인다.
   const addCardOf = (html) => (String(html).match(/<section\b[^>]*\bid="add-recurring"[\s\S]*?<\/section>/) || [""])[0];
   const dayLabelOf = (card) => (card.match(/<label\b[^>]*>((?:(?!<\/?label\b)[\s\S])*?<select name="day_of_month"[^>]*>[\s\S]*?<\/select>(?:(?!<\/?label\b)[\s\S])*?)<\/label>/) || [])[1] || "";
@@ -83,7 +87,7 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   // V22.9.149: 옛 설정 폼(.rowform — 일자 열 132px)이 없어졌다. 새 칸은 라벨 ‘매달 며칠’ 을 칸 위에 두어 열 너비에 기대지 않는다(위 라벨 단언).
   // 설정 화면 인라인 style 에 남았던 쓰는 요소 없는 옛 규칙도 지웠다 — 남아 있으면 이 단언이 죽은 규칙을 읽고 늘 통과했다.
   // 셸 CSS(1년 캐시 자산)의 `.abPageSettings .rowform` 한 줄은 자산 바이트를 바꾸지 않으려고 그대로 둔다(validate-responsive-operations-v22923).
-  ok(!/\.rowform|recurDay/.test(settings.html), "설정 화면에 옛 정기 폼(.rowform·.recurDay)의 칸·CSS 가 남지 않는다");
+  ok(!/\.rowform|recurDay/.test(settings.html), "설정(→ 예산) 화면에 옛 정기 폼(.rowform·.recurDay)의 칸·CSS 가 남지 않는다");
 }));
 
 done();

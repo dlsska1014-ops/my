@@ -55,6 +55,7 @@ let overHome = "";
 let overHomeNow = "";
 let overHomePast = "";
 let overBudgets = "";
+let overBudgetsNow = "";
 try {
   for (let index = 0; index < 40; index += 1) {
     overFixture.db.transactions.push({
@@ -72,7 +73,9 @@ try {
   overHome = await get("/app?month=2026-07&household_id=house-home");
   overHomeNow = await atClock("2026-07-15", () => get("/app?month=2026-07&household_id=house-home"));
   overHomePast = await atClock("2026-08-15", () => get("/app?month=2026-07&household_id=house-home"));
-  overBudgets = await get("/budgets?month=2026-07&household_id=house-home");
+  // V22.9.151 계획·리포트 개편: 예산 화면도 이번 달로 볼 때(7/15)와 지난 달로 볼 때(8/15 — 예전에는 실제 시계로 늘 지난 달)를 시계를 고정해 받는다.
+  overBudgetsNow = await atClock("2026-07-15", () => get("/budgets?month=2026-07&household_id=house-home"));
+  overBudgets = await atClock("2026-08-15", () => get("/budgets?month=2026-07&household_id=house-home"));
 } finally {
   overFixture.restore();
 }
@@ -111,8 +114,32 @@ ok(overChart.ys.every((y) => y >= 0 && y <= 100) && overChart.dot.length === 2 &
 // 지금은 여기서 떨어진다).
 ok(/<section class="hv2Card hv2Hero is-over"/.test(overHomePast), "홈 P0(머리 카드)가 지난 달을 볼 때도 초과 상태를 단다");
 ok(/class="homeReport isOver"/.test(overHome) && /class="homeReport isOver"/.test(overHomePast), "예산 항목 리포트 카드가 초과 상태를 단다");
-ok(/<section class="budgetP0 isOver"/.test(overBudgets), "예산 화면 P0 히어로가 초과 상태를 단다");
-ok(/class="usageCard isOver"/.test(overBudgets), "분류별 사용 카드가 초과 상태를 단다");
+// V22.9.151 계획·리포트 개편: 예산 화면 P0 는 새 머리 카드(.pl2Hero)다. 초과는 카드 상태(is-over), 상태 표(.k2Chip.is-over), 문장(‘예산 N원보다 M원 더 썼어요’)이
+// 함께 말한다. 분류 카드(usageCard)는 분류별 한도 목록의 한 줄(.pl2Row)이 됐고, 넘은 줄은 is-over + 글 표 ‘초과’ + ‘N원 넘음’ 이다. 넘은 금액은 쓴 돈 − 예산이다.
+for (const [when, html] of [["이번 달로 볼 때", overBudgetsNow], ["지난 달로 볼 때", overBudgets]]) {
+  ok(/<section class="k2Card pl2Hero is-over"/.test(html), `예산 화면 P0 히어로가 초과 상태를 단다(${when})`);
+  const say = html.match(/<p class="pl2Say has-won">예산 <b>([\d,]+)원<\/b>보다 <mark>([\d,]+)원<\/mark> 더 썼어요\.<\/p>/) || [];
+  const lane = html.match(/<div class="pl2Lane is-out is-over"><div class="pl2LaneTop"><span>지출 예산<\/span><span><b data-ab-num-unit="원">([\d,]+)<\/b> \/ ([\d,]+)원<\/span>/) || [];
+  const won = (text) => Number(String(text || "").replace(/,/g, ""));
+  ok(html.includes('<span class="k2Chip is-over">예산을 넘었어요</span>') && say.length === 3 && lane.length === 3 && won(say[1]) === won(lane[2]) && won(say[2]) === won(lane[1]) - won(lane[2]) && won(say[2]) > 0,
+    `예산 화면이 초과를 글로도 말하고 넘은 금액이 쓴 돈 − 예산이다(${when} — ${say[1]} / ${say[2]} · 막대 ${lane[1]} / ${lane[2]})`);
+  const foodRow = (html.match(/<li class="pl2Row[^"]*"><div class="pl2RowTop"><b>식비[\s\S]*?<\/li>/) || [""])[0];
+  const foodNums = (foodRow.match(/<strong data-ab-num-unit="원">([\d,]+)<\/strong> \/ ([\d,]+)원[\s\S]*?([\d,]+)원 넘음 · [\d,]+%/) || []).slice(1).map(won);
+  ok(foodRow.startsWith('<li class="pl2Row is-over">') && foodRow.includes('<em class="pl2Tag">초과</em>') && foodNums.length === 3 && foodNums[2] === foodNums[0] - foodNums[1] && foodNums[2] > 0, `분류별 사용 카드가 초과 상태를 단다(${when} — ${foodNums.join(" / ")})`);
+}
+// 상태를 달았으면 색이 닿아야 한다: 예산 화면이 링크한 공용 화면 CSS(/assets/ledger-v….css)가 초과 상태를 초과색 토큰으로 칠한다.
+const ledgerCssPath = (overBudgets.match(/<link rel="stylesheet" href="(\/assets\/ledger-v\d+\.css)"\/?>/) || [])[1] || "";
+ok(ledgerCssPath, "예산 화면이 공용 화면 CSS 를 링크한다");
+const ledgerCss = await (await app.fetch(new Request(`${ORIGIN}${ledgerCssPath}`), {}, {})).text();
+for (const rule of [
+  ".pl2Lane.is-over .pl2Track i{background:var(--k-over)}",
+  ".pl2Row.is-over .pl2RowBar i{background:var(--k-over)}",
+  ".pl2Row.is-over .pl2Tag{background:color-mix(in srgb,var(--k-over) 12%,var(--k-surf));color:var(--k-over-t)}",
+  ".k2Chip.is-over{background:color-mix(in srgb,var(--k-over) 12%,var(--k-surf));color:var(--k-over-t)}",
+]) {
+  ok(ledgerCss.includes(rule), `예산 화면의 초과 색을 실제로 칠하는 규칙이 있다: ${rule}`);
+}
+ok(ledgerCss.includes("--k-over:var(--ab12-gauge-over,#b91c1c)") && (ledgerCss.match(/--k-over:/g) || []).length === 1, "예산 화면의 초과색이 같은 초과 토큰을 가리키고 다시 정하지 않는다");
 
 // 상태를 달아 놓고 색이 닿지 않으면 아무 소용이 없다 — 실제로 .homeUsage 가 그랬다.
 // 상태 클래스마다 그 색을 실제로 칠하는 규칙이 셸 자산에 있는지 본다.

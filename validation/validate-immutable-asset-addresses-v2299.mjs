@@ -27,6 +27,13 @@ const ORIGIN = "https://malhaebook.com";
 // 주소 → 그 주소가 지금 돌려주는 바이트의 SHA-256.
 // 내용을 고쳤으면 주소의 판 번호를 올리고 여기 해시를 새로 적는다.
 const PINNED = {
+  // V22.9.151(계획·리포트 개편 — 예산·정기 수입·지출·생활비 리포트·연간 리포트를 홈 문법으로): 세 화면이 함께 쓰는 공용 CSS(assets/ledger-kit-css-v229151.js),
+  // 리포트·연간 CSS(assets/report-css-v229151.js)를 1년 캐시 자산으로 처음 내고, 예산 미리보기 스크립트(client/lucian-d-budget.js)의 주소를 v22993 → v229151 로 올렸다.
+  // 옛 미리보기 주소 v22993 의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 해시 그대로 계속 내려간다(V22.9.150 까지의 예산 화면이 부르던 주소).
+  // 세 새 주소는 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 주소를 올리지 않고 해시만 다시 적는다. 배포한 뒤로는 바이트를 바꾸면 주소의 판 번호를 올린다.
+  "/assets/ledger-v229151.css": "21a2434bf5d908103b0626e296b62e2e4d586a4908663fbf9f4ef197a2cf62e5",
+  "/assets/report-v229151.css": "932ed2bd196e77ce656cdb216650f9cb17bc8834602ab368d4135a79b1714c4a",
+  "/assets/accountbook-budget-preview-v229151.js": "2f0ec781934a4b12e6c3a53d072064ae238c3f7bcd1dd7fe11f7d5d1b4817f25",
   // V22.9.150(홈 개편 — 흐름이 보이는 장부): 새 홈의 화면 CSS 와 홈 스크립트를 1년 캐시 자산으로 처음 낸다(assets/home-v2-css-v229150.js · client/home-v2-main-v229150.js).
   // 두 주소는 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 주소를 올리지 않고 해시만 다시 적는다. 배포한 뒤로는 바이트를 바꾸면 주소의 판 번호를 올린다.
   "/assets/home-v229150.css": "a993feb2c5216c40b56167e02de88dbf57c776f2fb9976a8feeba831a436411a",

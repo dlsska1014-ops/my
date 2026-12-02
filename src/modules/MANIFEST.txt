@@ -78,6 +78,7 @@ cron/recurring-auto-apply.js
 my/groups-budget-bulk.js
 my/report-challenge.js
 my/reports-premium.js
+my/report-sections-v229151.js
 my/insight-page.js
 client/insight-main.js
 my/analysis-page.js
@@ -104,6 +105,8 @@ assets/design-uplift-4-css.js
 assets/mobile-v81-css.js
 assets/recurring-screen-css.js
 assets/home-v2-css-v229150.js
+assets/ledger-kit-css-v229151.js
+assets/report-css-v229151.js
 assets/ab-cursor.js
 assets/number-flow.js
 assets/asset-registry.js
@@ -121,6 +124,7 @@ admin/pc-analysis-calendar.js
 my/money-plan-home-layout.js
 my/supporter-accent.js
 my/merge-carry.js
+admin/budget-plan-render-v229151.js
 admin/budget-center-recurring.js
 auth/local-login-pages.js
 auth/kakao-web-claim.js

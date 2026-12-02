@@ -380,7 +380,10 @@ try {
   eq(countOf(reportReview, gradient), 1, "/reports review 의 머리 그라데이션은 1번이다(실측)");
   eq(countOf(reportLive.html, gradient), countOf(reportReview, gradient), "/reports live 도 머리 그라데이션 수가 review 와 같다");
   eq((source.match(/linear-gradient\(135deg,#111827,var\(--ab12-action,#[0-9a-fA-F]{6}\)\)/g) || []).length, 64, "소스의 톤 토큰 머리 그라데이션은 64개 그대로다");
-  eq(h2s(reportLive.html).map((h) => h.text).join("|"), "기간 요약|고정비와 구독|날짜별 지출|지출 상위 분류|생활 패턴|카드별 사용액과 실적 목표|자동 생성 설정|카카오톡에 공유할 문구", "/reports live 의 절 제목과 순서가 그대로다");
+  // V22.9.151 계획·리포트 개편: 리포트 칸 순서가 표지 → 날짜별 → 상위 분류 → (광고 자리) → 생활 패턴 → 고정비 → 카드 → 공유 → 자동 생성 설정(접힘)으로 바뀌었다.
+  // 광고 자리(지출 상위 분류 아래·생활 패턴 위, 자동 생성 설정보다 위)는 그대로다 — 아래 줄은 새 순서를 고정하고, live 가 review 와 같은 순서인지도 본다.
+  eq(h2s(reportLive.html).map((h) => h.text).join("|"), "기간 요약|날짜별 지출|지출 상위 분류|생활 패턴|고정비와 구독|카드별 사용액과 실적 목표|카카오톡에 공유할 문구|자동 생성 설정", "/reports live 의 절 제목과 순서가 그대로다");
+  eq(h2s(reportLive.html).map((h) => h.text).join("|"), h2s(reportReview).map((h) => h.text).join("|"), "/reports live 와 review 의 절 제목·순서가 같다(광고는 절을 더하거나 옮기지 않는다)");
   eq(countOf(reportLive.html, "transition-duration"), countOf(reportReview, "transition-duration"), "광고 CSS 는 transition-duration 리터럴을 더하지 않는다");
   const viewerReview = await render(`/reports?${C}`, { cookie: viewerCookie });
   const viewerLive = await render(`/reports?${C}`, { cookie: viewerCookie, ads: LIVE });

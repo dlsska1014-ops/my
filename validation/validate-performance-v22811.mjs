@@ -575,16 +575,31 @@ eq(createHash("sha256").update(legacyBytes).digest("hex"), "d6ad5e2e7599274b472b
     `/households?${context}`,
   ];
   for (const path of userShellPaths) {
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면이 대신한다 — 같은 달·가계부 질의로 /budgets 에 303 넘기고(본문 없음),
+    // 셸·탐색·V5 계약·다크 범위는 넘어간 예산 화면(바로 위 /budgets 줄)이 받는다.
+    if (path.startsWith("/my/settings?")) {
+      const moved = await request(path);
+      const to = new URL(moved.headers.get("location") || "/", "https://malhaebook.com");
+      ok(moved.status === 303 && to.pathname === "/budgets" && to.searchParams.get("month") === "2026-07" && to.searchParams.get("household_id") === "house-home", `${path} hands over to the budget page with the same month and accountbook`);
+      const landed = await (await request(`${to.pathname}${to.search}`)).text();
+      ok(landed.includes("abPageBudgets") && countOf(landed, 'id="budgetPlanForm"') === 1 && !landed.includes("abPageSettings"), "personal settings lands on the budget page, which receives its dark-mode route scope and the one budget plan form");
+      continue;
+    }
     const response = await request(path);
     const html = await response.text();
     const hasUserNavigation = html.includes('data-nav-scope="user"') && html.includes('class="abLayoutNav ') && !html.includes('class="appMenu"')
       && (!path.startsWith("/my/analysis?") || (html.includes('class="filterBar abV5FilterBar"') && html.includes('class="kpiRow abV5KpiGrid"')));
-    const expectsRemainingPage = ["/budgets?", "/my/settings?", "/payment-methods?", "/reserve-plans?", "/smart-tools?", "/my/households?", "/my/members?", "/keyword-guide?", "/my/backup?", "/my/groups?", "/start-guide?", "/reports?", "/households?"].some((prefix) => path.startsWith(prefix));
-    const hasRemainingPageContract = !expectsRemainingPage || (html.includes("abV5RemainingPage") && html.includes("abV5PageHeader"));
+    const expectsRemainingPage = ["/budgets?", "/payment-methods?", "/reserve-plans?", "/smart-tools?", "/my/households?", "/my/members?", "/keyword-guide?", "/my/backup?", "/my/groups?", "/start-guide?", "/reports?", "/households?"].some((prefix) => path.startsWith(prefix));
+    // V22.9.151 계획·리포트 개편: 계획 화면 둘(예산·정기)은 옛 .hero 머리말(후처리가 abV5PageHeader 를 다는 틀) 대신 새 머리줄(<header class="… pl2Top …"> — 제목 h1·달 이동·가계부 고르기)을
+    // 쓴다. 그 두 화면은 머리줄 하나(h1 한 개, 옛 V5 머리말 없음)를, 나머지는 예전처럼 V5 머리말을 본다.
+    const planPage = ["/budgets?", "/reserve-plans?"].some((prefix) => path.startsWith(prefix));
+    const hasPageHeader = planPage
+      ? /<header class="[^"]*\bpl2Top\b[^"]*"><h1>[^<]+<\/h1>/.test(html) && countOf(html, "<h1") === 1 && !html.includes("abV5PageHeader")
+      : html.includes("abV5PageHeader");
+    const hasRemainingPageContract = !expectsRemainingPage || (html.includes("abV5RemainingPage") && hasPageHeader);
     ok(response.status === 200 && countOf(html, 'href="/assets/accountbook-shell-v229136.css"') === 1 && countOf(html, 'src="/assets/accountbook-theme-v22946.js"') === 1 && html.includes("abV22812Shell") && hasUserNavigation && hasRemainingPageContract, `${path} receives one centralized user navigation and the V5 authenticated-page contract exactly once`);
     if (path.startsWith("/budgets?")) ok(html.includes("abPageBudgets"), "budget center receives its dark-mode route scope");
     if (path.startsWith("/settlement-summary?")) ok(html.includes("abPageSettlement") && html.includes('<h1>정산</h1>') && html.includes('class="filters abV5ControlBar"') && html.includes('class="grid abV5KpiGrid"'), "settlement receives its V5 page header, controls, KPI grid, and dark-mode route scope");
-    if (path.startsWith("/my/settings?")) ok(html.includes("abPageSettings"), "personal settings receives its dark-mode route scope");
     if (path.startsWith("/my/members?")) ok(html.includes("abPageMembers"), "member management receives its dark-mode route scope");
     if (path.startsWith("/keyword-guide?")) ok(html.includes("abPageKeywords"), "standalone keyword management receives its dark-mode route scope");
     if (path.startsWith("/my/backup?")) ok(html.includes("abPageBackup"), "backup management receives its dark-mode route scope");

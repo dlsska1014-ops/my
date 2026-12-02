@@ -59,12 +59,14 @@ await fixture(async (fx) => {
   const random = Math.random;
   Math.random = () => 0; // 2% 무작위 표본에 항상 걸리게 한다
   try {
-    for (const path of ["/reserve-plans?household_id=house-home", "/reports?month=2026-07&household_id=house-home", "/my/settings?household_id=house-home"]) {
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다. 넘김 요청도 표본이고(경로로 고른다), 넘어간 예산 화면도 표본이다.
+    for (const path of ["/reserve-plans?household_id=house-home", "/reports?month=2026-07&household_id=house-home", "/my/settings?household_id=house-home", "/budgets?household_id=house-home"]) {
       const res = await page(fx, path);
-      ok(res.status === 200, `${path.split("?")[0]} 화면이 열린다(HTTP ${res.status})`);
+      if (path.startsWith("/my/settings")) ok(res.status === 303 && res.location === "/budgets?household_id=house-home", `${path.split("?")[0]} 는 예산 화면으로 넘긴다(HTTP ${res.status} ${res.location})`);
+      else ok(res.status === 200, `${path.split("?")[0]} 화면이 열린다(HTTP ${res.status})`);
     }
     await new Promise((resolve) => setTimeout(resolve, 60));
-    eq(posted.length, 3, "세 화면 모두 관제 표본으로 전송된다(예전에는 /reserve-plans·/reports 가 빠졌다)");
+    eq(posted.length, 4, "네 요청(정기·리포트·설정 넘김·예산) 모두 관제 표본으로 전송된다(예전에는 /reserve-plans·/reports 가 빠졌다)");
     ok(posted.every((event) => event.route === "web" && !("url" in event) && !("utterance" in event)), "표본에는 경로 종류만 있고 주소·발화는 없다");
 
     const before = (globalThis.__AB_OPS_EVENTS || []).length;

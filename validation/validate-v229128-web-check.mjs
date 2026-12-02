@@ -22,13 +22,21 @@ const notes = (html) => (html.match(/class="abHeadNote"/g) || []).length;
 const GUIDE_NOTE = "가계부를 만들거나 참여한 뒤 단톡방 연결과 첫 기록까지 차례로 진행해보세요.";
 
 // 단추가 계속 붙어야 하는 화면(소유자 로그인) — 고치면서 덜 붙게 되지 않았는지 본다.
+// V22.9.151 계획·리포트 개편: 예산(/budgets)·정기(/reserve-plans)는 새 머리(제목 + 달 이동)로 그려 `</h1><p>` 머리말을 쓰지 않는다 — 안내 글은 화면 끝의
+//   접힌 도움말 카드(details)로 옮겼다(설계 DESIGN.md ‘새 짜임은 </h1><p> 틀을 피해 쓴다’). 그 두 화면은 아래 OWNER_FOLDED_HELP 에서 따로 본다.
+//   /my/settings(전체 요약)는 /budgets 로 넘기기만 한다(화면 없음 — 아래에서 넘김을 본다).
 const OWNER_WITH_NOTE = [
-  `/budgets?${M}&${H}`, `/reports?${M}&${H}`, `/my/settings?${H}`, `/my/members?${H}`, `/split-summary?${H}`, `/payment-methods?${H}`, `/reserve-plans?${H}`,
+  `/reports?${M}&${H}`, `/my/members?${H}`, `/split-summary?${H}`, `/payment-methods?${H}`,
   `/smart-tools?${H}`, `/start-guide?${M}&${H}`, "/start-guide", "/my/households", `/my/backup?${H}`, `/my/groups?${H}`, `/my/setup?${H}`, `/keyword-guide?${H}`, `/my/analysis?${M}&${H}`,
+];
+// V22.9.151 계획·리포트 개편: 머리말 대신 안내 글을 닫힌 도움말 카드(details — 접힌 채로 시작)에 두는 화면과 그 카드의 여는 줄.
+const OWNER_FOLDED_HELP = [
+  [`/budgets?${M}&${H}`, '<details class="k2Card pl2Help calculationHelp"><summary>계산 기준 보기</summary>'],
+  [`/reserve-plans?${H}`, '<details class="k2 k2Card pl2Help rp2Help"><summary>정기 수입·지출 안내</summary>'],
 ];
 // 훑는 주소: 사용자 화면·공개 화면·없는 주소. 응답마다 "단추가 있으면 스크립트·스타일·바탕 표식이 다 있다" 를 본다.
 const SWEEP = [
-  ...OWNER_WITH_NOTE, `/app?${M}&${H}`, `/app?${M}&${H}&view=calendar`, `/app?${M}&${H}&tab=transactions`, `/annual?${H}`, `/menu?${H}`, `/goals?${H}`, `/my/profile?${H}`,
+  ...OWNER_WITH_NOTE, ...OWNER_FOLDED_HELP.map(([path]) => path), `/my/settings?${H}`, `/app?${M}&${H}`, `/app?${M}&${H}&view=calendar`, `/app?${M}&${H}&tab=transactions`, `/annual?${H}`, `/menu?${H}`, `/goals?${H}`, `/my/profile?${H}`,
   `/quick-input-help?${H}`, `/kakao-guide?${H}`, `/today-budget?${H}`, `/travel-households?${H}`, "/support", "/my", "/demo", "/", "/articles", "/faq", "/privacy", "/terms",
   "/group-accountbook", "/kakao-guide", "/quick-input-help", "/budget-alert-guide", "/households", "/my/backup-login", "/about", "/contact", "/budgets", "/reports", "/smart-tools",
   "/payment-methods", "/reserve-plans", "/split-summary", "/keyword-guide",
@@ -36,8 +44,10 @@ const SWEEP = [
   "/group-chat-flow", "/group-chat-setup", "/group-household-flow", "/kakao-group-flow", "/meeting-settlement", "/settlement-summary", "/my/premium", "/m", "/no-such-page",
 ];
 const ADMIN_PATHS = ["/backup", "/households", `/households?${H}`, "/identity-audit", "/ops-dashboard", "/?legacy=1", "/", "/categories", `/categories?${H}`, "/analysis", "/start-guide", "/budgets", "/payment-methods", "/reserve-plans", "/smart-tools", "/reports"];
-// 훑기에서 ‘접기’ 가 있는 응답 수(로그인 전 4·소유자 31·관리자 14·관리자와 소유자 33 — 이 목록과 픽스처에서 잰 값). 머리말 화면을 더하거나 빼면 이 값도 고친다.
-const SWEEP_TOGGLES = 82;
+// 훑기에서 ‘접기’ 가 있는 응답 수(로그인 전 4·소유자 26·관리자 10·관리자와 소유자 28 — 이 목록과 픽스처에서 잰 값). 머리말 화면을 더하거나 빼면 이 값도 고친다.
+// V22.9.151 계획·리포트 개편: 82 → 68. 줄어든 14개는 모두 머리말을 접힌 도움말 카드로 옮긴 두 화면과 넘기기만 하는 옛 주소다 — 소유자 5(/budgets 둘·/reserve-plans 둘·
+//   /my/settings), 관리자 4(/budgets 둘·/reserve-plans 둘), 관리자와 소유자 5(소유자와 같은 다섯). 다른 화면의 단추 수는 이 판 앞 코드와 응답마다 같다.
+const SWEEP_TOGGLES = 68;
 
 async function adminCookie(fx) {
   fx.env.ADMIN_PASSWORD = "admin-pass";
@@ -73,6 +83,18 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
     check(() => eq(notes(out.html), 1, `W-1 소유자 ${path} 의 접는 칸은 하나다`), `owner-note ${path}`);
     check(() => ok(THEME_JS.test(out.html) && SHELL_CSS.test(out.html) && SHELL_BODY.test(out.html), `W-1 소유자 ${path} 에는 단추를 움직이는 스크립트와 스타일이 실린다`), `owner-shell ${path}`);
   }
+  // V22.9.151 계획·리포트 개편: 예산·정기 화면은 머리말 대신 닫힌 도움말 카드로 안내 글을 접어 둔다 — 움직이지 않는 단추·접는 칸 표식이 남지 않고,
+  //   제목 바로 아래에 접지 않은 안내 문장(</h1><p>·heroDelta)도 없으며, 안내 카드는 닫힌 채(open 없음) 하나만 있다.
+  for (const [path, helpOpen] of OWNER_FOLDED_HELP) {
+    const out = await page(fx, path);
+    check(() => eq(out.status, 200, `W-1 소유자 ${path} 는 열린다`), `owner-status ${path}`);
+    check(() => ok(toggles(out.html) === 0 && notes(out.html) === 0 && !out.html.includes("data-ab-note="), `W-1 소유자 ${path} 에는 머리말 ‘접기’ 단추와 접는 칸 표식이 없다(안내는 도움말 카드에)`), `owner-no-toggle ${path}`);
+    check(() => ok(!/<\/h1><p>/.test(out.html) && !/<p class="heroDelta/.test(out.html), `W-1 소유자 ${path}: 제목 아래에 접지 않은 안내 문장이 남지 않는다`), `owner-no-open-note ${path}`);
+    check(() => eq(out.html.split(helpOpen).length - 1, 1, `W-1 소유자 ${path}: 안내 글은 닫힌 도움말 카드(details, open 없음) 하나에 접혀 있다`), `owner-folded-help ${path}`);
+    check(() => ok(THEME_JS.test(out.html) && SHELL_CSS.test(out.html) && SHELL_BODY.test(out.html), `W-1 소유자 ${path} 에는 셸(테마 스크립트·셸 스타일시트·바탕 표식)이 그대로 실린다`), `owner-shell ${path}`);
+  }
+  const settingsMoved = await page(fx, `/my/settings?${H}`);
+  check(() => eq(`${settingsMoved.status} ${settingsMoved.location}`, `303 /budgets?${H}`, "W-1 소유자 /my/settings 는 같은 가계부의 예산 화면으로 넘긴다(화면이 없어 단추도 없다)"), "owner-settings-moved");
 
   // ── W-1: 어느 화면이든 "단추가 있으면 스크립트·스타일·바탕 표식이 다 있다" ──────────
   const admin = await adminCookie(fx);
@@ -91,7 +113,8 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
       if (!count) {
         check(() => eq(notes(out.html), 0, `훑기 ${name} ${path}: 단추가 없으면 접는 칸도 없다`), `sweep-note ${name} ${path}`);
         // 거꾸로도 본다(독립 검토 P3): 셸이 다 실린 머리말 화면이면 접을 안내 문장을 그대로 남겨 두지 않는다 — 조건을 잘못 좁혀 단추를 잃는 일을 잡는다.
-        if (shell && out.html.includes("abV5PageHeader")) {
+        // V22.9.151 계획·리포트 개편: 예산·정기 화면의 새 머리(<header class="… pl2Top …">, 머리말 없음)도 같은 규칙으로 본다 — 머리말 틀을 다시 쓰면서 단추를 빠뜨리는 일을 잡는다.
+        if (shell && (out.html.includes("abV5PageHeader") || /<header class="[^"]*\bpl2Top\b/.test(out.html))) {
           check(() => ok(!/<\/h1><p>/.test(out.html) && !/<p class="heroDelta/.test(out.html), `훑기 ${name} ${path}: 셸이 실린 머리말 화면에 접지 않은 안내 문장이 남지 않는다`), `sweep-reverse ${name} ${path}`);
         }
         continue;

@@ -165,12 +165,23 @@ await scene("D-1", async () => {
 await scene("S-1", () => withClock("2026-07-15", () => fixture(async (fx) => {
   ok(block.includes("@media(max-width:767px){\nbody.abV22812Shell .scroll.abStackWrap{overflow:visible!important;border:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;padding:0!important}\n}"), "S-1 767px 이하: .scroll 감싸개도 쌓은 카드를 가리지 않는다");
   ok(block.includes("@media(min-width:768px) and (max-width:1099px){\nbody.abV22812Shell .tableWrap.abStackWrap>table.abStackTable{min-width:0!important}\n}"), "S-1 768~1099px: 쌓는 표의 최소 폭을 푼다(오늘 예산 표가 768px 에서 83px, 사이드바가 나오는 900px 에서 223px 넘치던 것)");
-  const settings = (await page(fx, `/my/settings?${H}`)).html;
-  ok(settings.includes('<div class="scroll abStackWrap"><table class="abStackTable"><thead><tr><th>분류</th><th>예산</th><th>사용</th><th>남음</th><th>사용률</th></tr></thead>'), "S-1 설정의 분류 예산 표에 쌓는 표 표식");
-  const rows = [...settings.matchAll(/<tr><td data-label="분류"><b>[^<]+<\/b><\/td><td data-label="예산">[\d,]+원<\/td><td data-label="사용">[\d,]+원<\/td><td data-label="남음">[\d,]+원<\/td><td data-label="사용률">\d+%<\/td><\/tr>/g)];
-  const tableAt = settings.indexOf('<table class="abStackTable"><thead><tr><th>분류</th>');
-  const tbody = settings.slice(settings.indexOf("<tbody>", tableAt) + 7, settings.indexOf("</tbody>", tableAt));
-  ok(rows.length >= 1 && rows.length === count(tbody, "<tr>"), `S-1 설정 표의 모든 줄에 칸 머리글(data-label) 다섯 (줄 ${rows.length} / ${count(tbody, "<tr>")})`);
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)과 그 화면의 ‘저장된 분류별 지출 예산’ 표는 없어졌다 — 같은 질의의 예산 화면으로 303 넘기고, 거기서 분류별 한도는
+  // 표가 아니라 줄 목록(.pl2Rows — 분류 · 쓴 돈 / 한도 · 막대 · ‘N원 남음 · P%’)이라 휴대폰 폭에서 옆으로 밀 표가 없다. 옛 표의 다섯 칸(분류·예산·사용·남음·사용률)을 줄마다 숫자로 본다.
+  const settingsHop = await page(fx, `/my/settings?${H}`);
+  ok(settingsHop.status === 303 && settingsHop.location === `/budgets?${H}`, `S-1 설정 주소는 같은 질의의 예산 화면으로 넘긴다 (${settingsHop.status} ${settingsHop.location})`);
+  const settings = (await page(fx, settingsHop.location)).html;
+  const catsAt = settings.indexOf('<section class="k2Card pl2Cats"');
+  const cats = catsAt < 0 ? "" : settings.slice(catsAt, settings.indexOf("</section>", catsAt));
+  ok(cats.includes('<ol class="pl2Rows">') && !cats.includes("<table"), "S-1 예산 화면의 분류별 한도는 표가 아니라 줄 목록이다(휴대폰 폭에서 옆으로 밀 표가 없다)");
+  const savedPlans = fx.db.accountbook_budgets.filter((row) => row.household_id === "house-home" && row.month === "2026-07" && !String(row.category).startsWith("__"));
+  const rows = [...cats.matchAll(/<li class="pl2Row[^"]*"><div class="pl2RowTop"><b>([^<]+)(?:<em class="pl2Tag">[^<]*<\/em>)?<\/b><span><strong data-ab-num-unit="원">([\d,]+)<\/strong> \/ ([\d,]+)원<\/span><\/div><div class="pl2RowBar" aria-hidden="true"><i style="--f:(\d+)%"><\/i><\/div><span class="pl2RowNote[^"]*">([\d,]+)원 (남음|넘음) · ([\d,]+)%<\/span><\/li>/g)];
+  ok(rows.length >= 1 && rows.length === count(cats, '<li class="pl2Row') && rows.length === savedPlans.length, `S-1 예산 화면의 모든 분류 줄에 다섯 값(분류·쓴 돈·한도·남음·사용률) (줄 ${rows.length} / 목록 ${count(cats, '<li class="pl2Row')} / 저장된 분류 예산 ${savedPlans.length})`);
+  const won = (text) => Number(String(text).replace(/,/g, ""));
+  const wrongRows = rows.filter(([, name, spent, amount, bar, gap, kind, rate]) => {
+    const plan = savedPlans.find((row) => row.category === name);
+    return !plan || won(amount) !== Number(plan.amount) || won(gap) !== (kind === "남음" ? won(amount) - won(spent) : won(spent) - won(amount)) || Number(bar) !== Math.min(100, won(rate));
+  }).map(([, name]) => name);
+  eq(wrongRows.join(","), "", "S-1 분류 줄의 한도는 저장된 값이고 남음(넘음) = 한도 − 쓴 돈, 막대 = 사용률이다");
   // 검토에서 굵기를 되돌린 곳: 정산 상태 칸(받을/보낼 금액)·구성원 머리글자는 700, 빠른 입력의 ‘자세히’ 는 600
   const settle = (await page(fx, `/split-summary?${H}`)).html;
   ok(settle.includes(".plus{color:#166534;font-weight:700}") && settle.includes(".minus{color:#b91c1c;font-weight:700}"), "H-1 정산 상태 칸(받을/보낼 금액)은 핵심 값(700)");
@@ -182,7 +193,8 @@ await scene("S-1", () => withClock("2026-07-15", () => fixture(async (fx) => {
   // 화면들이 새 주소를 부른다
   const home = (await page(fx, `/app?month=2026-07&${H}`)).html;
   ok(home.includes(`href="${SHELL}"`) && home.includes(`href="${HOME_CSS}"`) && !home.includes(OLD[0][0]) && !home.includes(OLD[1][0]), "T-2 홈 화면은 새 셸·홈 스타일시트 주소를 부른다");
-  ok(settings.includes(`href="${SHELL}"`) && settings.includes(`href="${UIUX}"`) && !settings.includes(OLD[2][0]), "T-2 설정 화면은 새 셸·공통 스타일시트 주소를 부른다");
+  // V22.9.151 계획·리포트 개편: 설정 주소로 온 사람이 보는 화면은 넘어간 예산 화면이다.
+  ok(settings.includes(`href="${SHELL}"`) && settings.includes(`href="${UIUX}"`) && !settings.includes(OLD[2][0]), "T-2 설정 주소가 넘기는 예산 화면은 새 셸·공통 스타일시트 주소를 부른다");
   // F-1 꼬리말
   const landing = (await page(fx, "/", { cookie: "" })).html;
   const privacy = (await page(fx, "/privacy", { cookie: "" })).html;

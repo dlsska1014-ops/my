@@ -153,7 +153,22 @@ function isRememberableHouseholdId(value = "") {
   return /^[A-Za-z0-9_-]{1,80}$/.test(String(value || ""));
 }
 
-function rememberedHouseholdRequest(request) {
+// V22.9.151 적용분 Codex 재검토 P3: 기억 표시 머리는 아래 함수가 기억 쿠키로 household_id 를 채울 때만 단다. 바깥 요청이 같은 머리를 달고 오면 떼고 넘긴다 — 남기면
+// 주소에 직접 적은 id 를 처리기들이 기억에서 온 것으로 보아(householdIdWasRemembered) 다른 응답(303 대신 403·404, 404 대신 다른 화면)을 줬다. 방 전용 보기 관문
+// (roomViewGateV229130)도 같은 머리를 뗀다. 보통 브라우저는 이 머리를 보내지 않으므로 보통 요청은 받은 그대로 넘어간다.
+function withoutOutsideHouseholdMemoryHeader(request) {
+  try {
+    if (!request?.headers?.has(AB_HOUSEHOLD_MEMORY_HEADER)) return request;
+    const headers = new Headers(request.headers);
+    headers.delete(AB_HOUSEHOLD_MEMORY_HEADER);
+    return new Request(request, { headers });
+  } catch (_) {
+    return request;
+  }
+}
+
+function rememberedHouseholdRequest(incoming) {
+  const request = withoutOutsideHouseholdMemoryHeader(incoming);
   const none = { request, eligible: false, injected: false, remembered: "" };
   try {
     if (String(request?.method || "GET").toUpperCase() !== "GET") return none;

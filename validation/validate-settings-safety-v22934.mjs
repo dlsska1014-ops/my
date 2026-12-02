@@ -42,11 +42,26 @@ await fixture(async (fx) => {
 });
 
 // ── S3 예산 일괄 저장 ───────────────────────────────────────
-for (const [label, path, action] of [
+// V22.9.151 계획·리포트 개편: 아래 /my/settings 차례는 폼 읽기 도우미를 감싸 budget_return 칸을 뺀다 — 감싸기 전 도우미를 이 이름으로 부른다.
+const formFieldsOf = formFields;
+for (const [label, entryPath, action] of [
   ["/budgets", "/budgets?month=2026-07&household_id=house-home", "/my/budget-bulk/save"],
   ["/my/settings", "/my/settings?month=2026-07&household_id=house-home", "/my/budget-bulk/save"],
 ]) {
   await fixture(async (fx) => {
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다(그 화면의 폼 한 벌은 없어졌다). 이 차례는 넘김을 본 뒤
+    // 넘어간 예산 화면에서, 옛 요약 화면 폼처럼 budget_return 칸이 없는 저장(배포 전에 열어 둔 화면)도 같은 안전 규칙을 따르고 예산 화면으로 돌아오는지 본다.
+    let path = entryPath;
+    if (label === "/my/settings") {
+      const hop = await page(fx, entryPath);
+      ok(hop.status === 303 && hop.location === "/budgets?month=2026-07&household_id=house-home", `S3 ${label}: 같은 질의의 예산 화면으로 넘긴다 (${hop.status} ${hop.location})`);
+      path = hop.location;
+    }
+    const formFields = (html, actionPath) => {
+      const shown = formFieldsOf(html, actionPath);
+      if (label === "/my/settings") shown.fields.delete("budget_return");
+      return shown;
+    };
     const before = monthRows(fx, "2026-07");
     const restore = failBudgetReads("2026-07");
     const failed = await page(fx, path);
@@ -56,6 +71,7 @@ for (const [label, path, action] of [
 
     const fresh = await page(fx, path);
     const { found, fields } = formFields(fresh.html, action);
+    if (label === "/my/settings") ok(found && formFieldsOf(fresh.html, action).fields.get("budget_return") === "budgets" && !fields.has("budget_return"), `S3 ${label}: 예산 화면 폼의 budget_return 칸(budgets)을 빼 옛 요약 화면 폼으로 저장한다`);
     ok(found && fields.get("plan_fingerprint")?.length === 67 && /^p2-[0-9a-f]{64}$/.test(fields.get("plan_fingerprint") || ""), `S3 ${label}: 일괄 저장 폼이 SHA-256 p2 계획 지문을 싣는다`);
 
     const legacy = new URLSearchParams(fields);
@@ -90,6 +106,8 @@ for (const [label, path, action] of [
     const saved = await post(fx, action, reopened);
     const after = monthRows(fx, "2026-07");
     ok(saved.decoded.includes("msg=budget_saved") && after.includes("식비=600000") && after.includes("교통=260000") && after.includes("카페/간식=180000"), `S3 ${label}: 최신 폼으로 저장하면 바꾼 칸만 달라지고 나머지 예산은 남는다`);
+    // V22.9.151 계획·리포트 개편: 저장 뒤 돌아가는 곳은 늘 예산 화면이다(예전에는 budget_return 칸이 없는 폼이 ‘전체 요약’ 으로 돌아갔다).
+    ok(saved.location.startsWith("/budgets?month=2026-07&household_id=house-home"), `S3 ${label}: 저장 뒤 예산 화면으로 돌아온다 (${saved.location})`);
   });
 }
 

@@ -414,7 +414,10 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
     "‘기록만’ 구성원의 경고 알림은 예전처럼 ‘예산 보기’ 하나다(실행 취소·단추 줄 없음)");
 
   // T-23: 옛 UI 런타임 자산(ab-uiux-v22919·mobile-home-v22985)을 싣는 화면은 모두 셸 자산과 abV22812Shell 을 함께 가져 덮어쓰기가 걸린다.
-  for (const path of [HOME, `/reports?month=2026-07&household_id=${HH}`, `/budgets?month=2026-07&household_id=${HH}`, `/my/analysis?month=2026-07&household_id=${HH}`, `/menu?household_id=${HH}`, `/my/settings?household_id=${HH}`, `/annual?household_id=${HH}`, `/reserve-plans?household_id=${HH}`, `/start-guide?month=2026-07&household_id=${HH}`]) {
+  // V22.9.151 계획·리포트 개편: /my/settings(전체 요약)는 화면을 그리지 않고 같은 가계부의 /budgets 로 303 넘긴다 — 넘겨 가는 예산 화면은 아래 목록이 본다.
+  const settingsMoved = await page(fx, `/my/settings?household_id=${HH}`, { headers: { "user-agent": UA } });
+  t.eq(`${settingsMoved.status} ${settingsMoved.location}`, `303 /budgets?household_id=${HH}`, "T-23 /my/settings 는 화면 없이 같은 가계부의 예산 화면(/budgets)으로 넘긴다");
+  for (const path of [HOME, `/reports?month=2026-07&household_id=${HH}`, `/budgets?month=2026-07&household_id=${HH}`, `/budgets?household_id=${HH}`, `/my/analysis?month=2026-07&household_id=${HH}`, `/menu?household_id=${HH}`, `/annual?household_id=${HH}`, `/reserve-plans?household_id=${HH}`, `/start-guide?month=2026-07&household_id=${HH}`]) {
     const html = await home(fx, path);
     const bodyClass = ((html.match(/<body class="([^"]*)"/) || [])[1] || "").split(/\s+/);
     // V22.9.136: 두 자산 주소가 v229136 으로 올랐다(간격·색 정리). V22.9.137: 홈 자산만 v229137 로 올랐다(홈 단순화).

@@ -102,7 +102,9 @@ ok(source.includes("function txDayHeadLabel("), "날짜 헤더 문구를 만드�
 // 홈 최근 내역은 손대지 않는다 — 날짜 묶음은 거래내역 탭에서만 쓴다.
 eq((source.match(/renderV8TxDayGroups\(txRows/g) || []).length, 1, "날짜 묶음은 거래내역 탭에서만 쓴다");
 ok(source.includes(`renderV8TxCards(rows, \`\${currentPath}#feed\``) || /renderV8TxCards\(/.test(source), "카드 렌더러는 그대로 남아 홈에서 계속 쓰인다");
-ok(source.includes("const budgetP0Uncovered = Number(center.budget.uncoveredExpense || 0);"), "예산 P0 가 예산 밖 지출을 읽는다");
+// V22.9.151 계획·리포트 개편: P0 는 ‘이번 달 계획’ 의 머리 카드(.pl2Hero)가 됐다 — 그 값을 만드는 함수(머리 카드 모델)가 예산 밖 지출을 읽는다.
+const heroModelSource = source.slice(source.indexOf("function budgetPlanHeroModelV229151("), source.indexOf("function renderBudgetPlanHeroV229151("));
+ok(heroModelSource.length > 0 && heroModelSource.includes("const uncovered = Number(center?.budget?.uncoveredExpense || 0);"), "예산 P0 가 예산 밖 지출을 읽는다");
 eq(source.includes('<div class="metric"><span>남은 지출 예산</span>'), false, "남은 예산을 표에서 한 번 더 말하지 않는다");
 
 // ---------------------------------------------------------------------------
@@ -198,13 +200,15 @@ try {
   // 고정해 그리므로 라벨 하나만 단언한다(남은 예산 계산은 오늘과 무관하다).
   const budget = await withClock(`${month}-15`, () => call(fixture, `/budgets?${q}`, fixture.cookie));
   eq(budget.status, 200, "예산 화면이 열린다");
-  const p0 = (budget.text.match(/<section class="budgetP0"[\s\S]*?<\/section>/) || [""])[0];
+  // V22.9.151 계획·리포트 개편: P0(budgetP0)는 머리 카드(.pl2Hero)가 됐다 — 큰 숫자(k2Big)가 남은 예산, 문장(pl2Say)이 예산·사용, 곁말(pl2Aside)이 예산 밖 지출을 말한다.
+  const p0 = (budget.text.match(/<section class="k2Card pl2Hero[^"]*"[\s\S]*?<\/section>/) || [""])[0];
   ok(p0.length > 0, "예산 화면에 P0 가 있다");
-  ok(p0.includes("이번 달 남은 예산"), "P0 는 설정 표가 아니라 남은 예산이다");
-  ok(/예산 밖 지출 [\d,]+원 별도/.test(p0), "예산 밖 지출을 P0 가 직접 말한다");
-  ok(p0.includes("예산을 잡은 분류만 사용률에 들어갑니다"), "사용률이 낮게 보이는 이유를 P0 가 설명한다");
+  ok(p0.includes('<p class="k2Eyebrow" id="pl2HeroT">이번 달 남은 예산</p>') && /<p class="k2Big[^"]*"><b data-ab-num="\d+" data-ab-num-unit="원" data-ab-num-label="이번 달 남은 예산">/.test(p0), "P0 는 설정 표가 아니라 남은 예산이다");
+  ok(/<p class="pl2Aside[^"]*">예산 밖 지출 [\d,]+원은 따로예요/.test(p0), "예산 밖 지출을 P0 가 직접 말한다");
+  ok(p0.includes("예산을 정한 분류만 사용률에 들어가요"), "사용률이 낮게 보이는 이유를 P0 가 설명한다");
   // 화면당 대표 숫자는 하나다(3장).
-  eq((budget.text.match(/class="budgetP0"/g) || []).length, 1, "대표 숫자 자리는 하나다");
+  eq((budget.text.match(/class="k2Card pl2Hero/g) || []).length, 1, "대표 숫자 자리는 하나다");
+  eq((budget.text.match(/class="k2Big/g) || []).length, 1, "큰 숫자는 머리 카드의 남은 예산 하나다");
   eq(budget.text.includes("<span>남은 지출 예산</span>"), false, "같은 숫자를 표에서 되풀이하지 않는다");
   // 실제 금액이 맞는지 — 분류 예산만 잡힌 달이므로 사용은 식비 지출만 센다.
   const budgeted = [...new Set(db.accountbook_budgets
@@ -217,20 +221,25 @@ try {
   const coveredSpent = monthExpense.filter((t) => budgeted.includes(t.category)).reduce((a, t) => a + Number(t.amount || 0), 0);
   const uncoveredSpent = monthExpense.filter((t) => !budgeted.includes(t.category)).reduce((a, t) => a + Number(t.amount || 0), 0);
   ok(uncoveredSpent > 0, "예산 밖 지출이 실제로 있는 상황이다");
-  ok(p0.includes((totalBudget - coveredSpent).toLocaleString("en-US")), "P0 의 남은 예산이 실제 계산과 같다");
-  ok(p0.includes(uncoveredSpent.toLocaleString("en-US")), "예산 밖 지출 금액이 실제 계산과 같다");
+  // V22.9.151 계획·리포트 개편: 머리 카드의 큰 숫자(data-ab-num·보이는 숫자)·문장의 예산·사용·곁말의 예산 밖 금액을 각각 실제 계산과 견준다.
+  const won = (value) => value.toLocaleString("en-US");
+  ok(p0.includes(`data-ab-num="${totalBudget - coveredSpent}"`) && p0.includes(`>${won(totalBudget - coveredSpent)}</b><small>원</small>`), "P0 의 남은 예산이 실제 계산과 같다");
+  ok(p0.includes(`예산 <b>${won(totalBudget)}원</b> 가운데 <mark>${won(coveredSpent)}원</mark>`), "P0 의 예산·사용이 실제 계산과 같다");
+  ok(p0.includes(`예산 밖 지출 ${won(uncoveredSpent)}원은 따로예요`), "예산 밖 지출 금액이 실제 계산과 같다");
   // 같은 분류의 예산 행이 둘이면 그 분류의 지출을 두 번 세던 결함을 막는다.
   db.accountbook_budgets.push({ id: "cl-dup-food", household_id: householdId, month, category: "식비", amount: 100000, created_at: createdAt });
   const dup = await call(fixture, `/budgets?${q}`, fixture.cookie);
-  const dupP0 = (dup.text.match(/<section class="budgetP0"[\s\S]*?<\/section>/) || [""])[0];
-  ok(dupP0.includes(`사용 ${coveredSpent.toLocaleString("en-US")}원`), "예산 행이 겹쳐도 지출을 두 번 세지 않는다");
+  const dupP0 = (dup.text.match(/<section class="k2Card pl2Hero[^"]*"[\s\S]*?<\/section>/) || [""])[0];
+  ok(dupP0.includes(`<mark>${won(coveredSpent)}원</mark>`) && dupP0.includes(`<b data-ab-num-unit="원">${won(coveredSpent)}</b> / `), "예산 행이 겹쳐도 지출을 두 번 세지 않는다");
   db.accountbook_budgets = db.accountbook_budgets.filter((b) => b.id !== "cl-dup-food");
 
   // 예산이 없는 달에는 빈 P0 가 자리를 지킨다 — 자리 자체가 사라지면 화면이 흔들린다.
   const emptyBudget = await call(fixture, `/budgets?month=2026-05&household_id=${householdId}`, fixture.cookie);
   eq(emptyBudget.status, 200, "예산이 없는 달도 열린다");
-  ok(emptyBudget.text.includes('class="budgetP0 isEmpty"'), "예산이 없으면 빈 P0 가 자리를 지킨다");
-  ok(emptyBudget.text.includes("지출 분류별 한도를 저장하면 남은 예산이 이 자리에 생깁니다"), "빈 P0 는 다음 할 일을 말한다");
+  // V22.9.151 계획·리포트 개편: 빈 P0 는 빈 머리 카드(.pl2Hero.is-empty) — 남은 예산을 지어내지 않고 ‘아직 없음’ 과 다음 할 일을 말한다.
+  const emptyP0 = (emptyBudget.text.match(/<section class="k2Card pl2Hero is-empty"[\s\S]*?<\/section>/) || [""])[0];
+  ok(emptyP0.includes('<p class="k2Big is-text"><b>아직 없음</b></p>') && !emptyP0.includes("data-ab-num="), "예산이 없으면 빈 P0 가 자리를 지킨다");
+  ok(emptyP0.includes("예산을 정하면 남은 돈이 이 자리에 보여요."), "빈 P0 는 다음 할 일을 말한다");
 
   // --- 7.4 두 화면 ----------------------------------------------------------
   for (const [path, label] of [[`/my/analysis?${q}`, "소비 분석"], [`/my/analysis?view=report&${q}`, "종합 리포트"]]) {

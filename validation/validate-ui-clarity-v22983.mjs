@@ -102,26 +102,40 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(titles.reports.endsWith(" · 생활비 리포트") && !titles.reports.includes("무료"), `6 생활비 리포트 탭 제목 (${titles.reports})`);
   t.ok(titles.smart.endsWith(" · 스마트 도구") && !titles.smart.includes("무료"), `6 스마트 도구 탭 제목 (${titles.smart})`);
   t.ok(!titles.settlement.includes("고급 정산"), `6 정산 탭 제목에 '고급 정산'이 없다 (${titles.settlement})`);
-  const settings = (await page(fx, `/my/settings?${Q}`)).html;
-  t.ok(strip(settings).includes("전체 요약") && !strip(settings).includes("설정 한눈에"), "6 예산·정기·분류 요약 탭은 '전체 요약'이다(사이드바 설정 묶음과 헷갈리던 '설정 한눈에')");
+  // V22.9.151 계획·리포트 개편: 셋째 탭 ‘전체 요약’(/my/settings)은 없어졌다 — 예산·정기 탭은 둘이고 그 주소는 같은 달·가계부의 /budgets 로 303 넘긴다.
+  const settingsMoved = await page(fx, `/my/settings?${Q}`);
+  t.eq(`${settingsMoved.status} ${settingsMoved.location}`, `303 /budgets?${Q}`, "6 옛 ‘전체 요약’ 주소는 같은 달·가계부의 예산 화면으로 넘긴다(303)");
+  const settings = (await page(fx, settingsMoved.location)).html;
+  const planTabNames = [...((settings.match(/<nav class="abMoneyPlanTabs"[^>]*>([\s\S]*?)<\/nav>/) || [])[1] || "").matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map(([, name]) => name);
+  t.deepEq(planTabNames, ["이번 달 예산", "정기 수입·지출"], "6 예산·정기 탭 이름은 ‘이번 달 예산’·‘정기 수입·지출’ 둘이다(‘전체 요약’ 탭은 없다)");
+  t.ok(!strip(settings).includes("전체 요약") && !strip(settings).includes("설정 한눈에"), "6 예산 화면 어디에도 ‘전체 요약’·사이드바 설정 묶음과 헷갈리던 ‘설정 한눈에’ 가 없다");
 
   // ── 7. 정기 수입·지출: 추가 양식은 하나, 제목 버그 없음, 두 기능 이름 구분 ──
   const text = strip(reserve);
-  t.eq((reserve.match(/class="[^"]*\breserveSmartForm\b[^"]*"/g) || []).length, 1, "7 .reserveSmartForm 을 단 요소는 추가 양식 하나뿐이다(브라우저 안내 배치가 첫 번째를 잡는다)");
-  t.ok(count(reserve, 'class="formGrid reserveSmartForm" method="post" action="/admin/reserve-plan/create"') === 1, "7 추가 양식이 정확히 하나 있다");
-  t.ok(count(reserve, 'class="formGrid reserveEditForm" method="post" action="/admin/reserve-plan/update"') >= 1, "7 등록한 항목의 수정 양식은 다른 이름표(reserveEditForm)를 쓴다");
-  t.ok(reserve.includes('document.querySelectorAll(".reserveSmartForm,.reserveEditForm")'), "7 납부월 칸 맞추기는 추가·수정 양식 모두에 걸린다");
+  // V22.9.151 계획·리포트 개편: 납부·입금 일정 칸은 줄 문법(rs2Form — 추가·고치기가 같은 칸 모양)이라 옛 .reserveSmartForm·.reserveEditForm 을 쓰지 않는다.
+  // 브라우저 안내 배치(첫 .reserveSmartForm 을 잡아 그 카드 제목을 바꾸던 것)는 이 화면에서 잡을 요소가 없다 — 제목 버그가 날 자리 자체가 없다.
+  t.eq((reserve.match(/class="[^"]*\breserveSmartForm\b[^"]*"/g) || []).length, 0, "7 .reserveSmartForm 을 단 요소가 없다(브라우저 안내 배치가 이 화면의 어느 칸도 잡지 않는다)");
+  t.ok(count(reserve, '<form class="rp2Form rs2Form" method="post" action="/admin/reserve-plan/create" data-rs2-form>') === 1, "7 추가 양식이 정확히 하나 있다");
+  const scheduleEditForms = count(reserve, '<form class="rp2Form rs2Form" method="post" action="/admin/reserve-plan/update" data-rs2-form>');
+  t.ok(scheduleEditForms >= 1, "7 등록한 일정의 수정 양식은 고치기 주소(update)로 따로 있다");
+  t.ok(reserve.includes("document.querySelectorAll('[data-rs2-form]')") && count(reserve, ' data-rs2-form>') === 1 + scheduleEditForms
+    && count(reserve, 'action="/admin/reserve-plan/create"') + count(reserve, 'action="/admin/reserve-plan/update"') === 1 + scheduleEditForms, "7 납부월 칸 맞추기는 추가·수정 양식 모두에 걸린다(모든 일정 양식이 data-rs2-form 을 단다)");
   t.eq(count(reserve, 'id="reserveAdd"'), 1, "7 id=reserveAdd 는 하나뿐이다");
-  t.ok(/<section class="card[^"]*" id="reserveAdd"><h2>납부·입금 일정 추가<\/h2>/.test(reserve), "7 reserveAdd 는 추가 양식 카드에 붙는다");
-  t.ok(/<section class="card[^"]*"><h2>다가오는 납부·입금<\/h2>/.test(reserve), "7 다가오는 납부·입금 구역은 제 제목을 지킨다");
+  t.ok(/<details class="rp2SchedAdd" id="reserveAdd"[^>]*><summary>납부·입금 일정 추가<\/summary><div class="rs2AddBody"><form class="rp2Form rs2Form" method="post" action="\/admin\/reserve-plan\/create"/.test(reserve), "7 reserveAdd 는 추가 양식 칸(머리 ‘납부·입금 일정 추가’)에 붙는다");
+  // 예전 ‘다가오는 납부·입금’ 카드 자리: 일정 칸(#schedule) 안에서 요약 띠 → 다가오는 일정 줄 → 추가 칸 순서다(추가 칸이 목록 자리를 차지하지 않는다).
+  const scheduleAt = reserve.indexOf('id="schedule"');
+  const scheduleSumAt = reserve.indexOf('<dl class="rs2Sum">');
+  const scheduleRowsAt = reserve.indexOf('<ul class="rp2Rows rs2Rows">');
+  t.ok(scheduleAt > 0 && scheduleSumAt > scheduleAt && scheduleRowsAt > scheduleSumAt && reserve.indexOf('id="reserveAdd"') > scheduleRowsAt, "7 다가오는 납부·입금 목록은 일정 칸 안에서 추가 칸보다 먼저 제자리를 지킨다");
   t.ok(!text.includes("정기 수입·지출 추가") && !text.includes("고정 수입·지출"), "7 화면 안에 '정기 수입·지출 추가'·'고정 수입·지출'이 남지 않는다");
   // V22.9.149: 두 기능의 이름과 차이를 머리글 설명 한 문단과 각 칸이 말한다 — 매달 자동 기록 목록(#fixed)의 제목, 접힌 ‘납부·입금 일정’(#schedule) 칸 머리의
   // ‘기록은 만들지 않고 날짜가 다가오면 알려만 줘요’(예전 문장 ‘기록은 만들지 않습니다’). 알림만 한다는 말이 일정 칸에 붙어 있는지를 그 칸 머리에서 본다.
   const scheduleHead = strip((reserve.match(/<details class="[^"]*\brp2Sched\b[^"]*" id="schedule"[^>]*><summary>([\s\S]*?)<\/summary>/) || [])[1] || "");
-  const headNote = strip((reserve.match(/<section class="hero rp2Head[^"]*">([\s\S]*?)<\/section>/) || [])[1] || "");
+  // V22.9.151 계획·리포트 개편: 머리글 설명 문단은 맨 아래 접힌 안내(.rp2Help ‘정기 수입·지출 안내’)로 옮겼다 — 같은 두 기능 이름과 ‘알려 줘요’ 를 그 안내에서 본다.
+  const headNote = strip((reserve.match(/<details class="[^"]*\brp2Help\b[^"]*"><summary>정기 수입·지출 안내<\/summary>([\s\S]*?)<\/details>/) || [])[1] || "");
   t.ok(/<section class="[^"]*\brp2List\b[^"]*" id="fixed"[^>]*><div class="rp2ListHead"><h2 id="rp2ListTitle">매달 자동 기록<\/h2>/.test(reserve)
     && scheduleHead.includes("납부·입금 일정") && scheduleHead.includes("기록은 만들지 않고 날짜가 다가오면 알려만 줘요")
-    && headNote.includes("자동으로 들어가요(매달 자동 기록)") && headNote.includes("‘납부·입금 일정’이 미리 알려 줘요"), "7 두 기능(매달 자동 기록·납부·입금 일정)을 이름으로 구분하고 알림만 하는 쪽을 밝힌다");
+    && headNote.includes("자동으로 들어가요(매달 자동 기록)") && headNote.includes("‘납부·입금 일정’이 날짜가 다가오면 알려 줘요(기록은 만들지 않아요)"), "7 두 기능(매달 자동 기록·납부·입금 일정)을 이름으로 구분하고 알림만 하는 쪽을 밝힌다");
   t.ok(text.includes("이번 달 납부 일정") && !text.includes("이번 달 나갈 정기지출"), "7 위 숫자 칸은 납부·입금 일정만 센다고 이름으로 말한다");
   // V22.9.149: 매달 자동 기록이 있을 때 추가 양식을 접던 것(fixedAdd ‘자동 기록 항목 추가’)은 없앴다 — 새 정기 항목 칸은 이름·금액·날짜 세 칸뿐이라
   // 항목이 있든 없든 늘 펼쳐 둔다(사용자 2026-11-30 “기입하기 복잡하고 어려워”). 같은 동작은 없어 남은 뜻(항목이 있으면 목록이 앞선다)을 본다: 목록(#fixed)이

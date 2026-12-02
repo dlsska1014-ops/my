@@ -9,7 +9,6 @@ import { safeArray } from "../admin/backup-compare.js";
 import { maskKey } from "../admin/ops-diagnostics-pages.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById } from "../data/users-household-create.js";
-import { handleMySettingsPage } from "./settings-page.js";
 import {
   canManageMyHousehold, getMySelectedHousehold, householdIdWasRemembered, householdNotFoundResponse,
   myAccessStatusResponse,
@@ -45,7 +44,8 @@ function mySettingsLocation(month = currentMonthKst(), householdId = "", extra =
   qs.set("month", validMonth(month) || currentMonthKst());
   if (householdId) qs.set("household_id", householdId);
   for (const [k, v] of Object.entries(extra || {})) if (v !== undefined && v !== null && String(v) !== "") qs.set(k, String(v));
-  return `/my/settings?${qs.toString()}`;
+  // V22.9.151: ‘전체 요약’(/my/settings) 화면은 새 예산 화면이 대신한다 — 저장 뒤 돌아갈 곳도 예산 화면이다(함수 이름은 부르는 곳이 많아 그대로 둔다).
+  return `/budgets?${qs.toString()}`;
 }
 
 async function handleMyGroupsPage(request, env, url) {
@@ -193,9 +193,8 @@ async function handleMyBudgetBulkSave(request, env) {
   const monthInput = String(form.get("month") || "").trim();
   const month = validMonth(monthInput) || currentMonthKst();
   const householdId = String(form.get("household_id") || "").trim();
-  const returnTo = String(form.get("budget_return") || "") === "budgets"
-    ? `/budgets?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`
-    : mySettingsLocation(month, householdId);
+  // V22.9.151: 돌아갈 곳은 늘 예산 화면이다(예전에는 폼의 budget_return 칸이 없으면 ‘전체 요약’ 화면이었다 — 그 화면은 예산 화면으로 넘어간다).
+  const returnTo = `/budgets?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`;
   const { selected } = await getMySelectedHousehold(env, userId, householdId);
   if (!selected) return redirectResponse("/my?err=no_household");
   if (!canManageMyHousehold(selected.role)) return redirectResponse(addQueryToUrl(returnTo, { err: "write_not_allowed" }));
@@ -209,9 +208,7 @@ async function handleMyBudgetBulkSave(request, env) {
   const fail = async (code) => {
     const url = new URL(addQueryToUrl(returnTo, { err: code }), request.url);
     const draft = { ...input, fingerprint: submittedFingerprint, error: code };
-    const response = url.pathname === "/budgets"
-      ? await handleBudgetCenterPage(request, env, url, draft)
-      : await handleMySettingsPage(request, env, url, draft);
+    const response = await handleBudgetCenterPage(request, env, url, draft);
     const headers = new Headers(response.headers);
     headers.set("location", url.pathname + url.search);
     headers.set("x-budget-error", code);
@@ -224,17 +221,26 @@ async function handleMyBudgetBulkSave(request, env) {
   if (submittedFingerprint.length !== 67 || !/^p2-[0-9a-f]{64}$/.test(submittedFingerprint)) return await fail("budget_form_stale");
 
   try {
-    const rows = calculation.rows;
+    let rows = calculation.rows;
     const outcome = await withBudgetPlanLease(env, selected.id, month, async ({ assertFresh }) => {
       let currentFingerprint;
+      let current;
       try {
-        const current = await fetchBudgets(env, selected.id, month, { strict: true });
+        current = await fetchBudgets(env, selected.id, month, { strict: true });
         currentFingerprint = await budgetPlanFingerprint(current);
       } catch (readErr) {
         rememberOpsEvent({ kind: "my_budget_bulk_read_failed", severity: "warn", path: "/my/budget-bulk/save", method: "POST", detail: safeError(readErr) });
         return "read_failed";
       }
       if (currentFingerprint !== submittedFingerprint) return "changed";
+      // V22.9.151: 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 150만원’ 이나 예산 화면의 한 칸으로 정한 값)은 분류별 한도를 하나도 저장하지 않을 때 그대로 둔다.
+      // 예전에는 이 저장이 그 달 계획을 통째로 바꿔, 예상 수입만 고쳐 저장해도 전체 예산이 사라졌다(분류별 한도를 하나라도 저장하면 그 합계가
+      // 전체 예산이 되므로 그때는 예전처럼 지운다). 방금 읽은 계획(지문이 같은 것)에서 가져오고, 저장 뒤 확인(exact)도 이 줄을 넣은 목록으로 한다.
+      const keptTotal = rows.some((row) => !isIncomeBudgetCategory(String(row.category || ""))) ? null
+        : safeArray(current).find((row) => String(row.category || "") === "__total" && Number(row.amount || 0) > 0);
+      // 남기는 줄까지 100행이다 — 넘으면 바꾸기 전에 거절한다(예전에는 100행일 때 말없이 전체 예산을 지웠다 — V151 Codex P1. 미리보기도 같은 규칙).
+      if (keptTotal && rows.length >= 100) return "too_many";
+      if (keptTotal) rows = [...rows, { category: "__total", amount: Number(keptTotal.amount) }];
       assertFresh();
       await supabase(env, "/rest/v1/rpc/accountbook_replace_budget_plan_v227", {
         method: "POST",
@@ -251,6 +257,7 @@ async function handleMyBudgetBulkSave(request, env) {
       return "saved";
     });
     if (outcome === "read_failed") return await fail("budget_read_failed");
+    if (outcome === "too_many") return await fail("budget_plan_too_many");
     if (outcome === "changed") return await fail("budget_changed");
     if (outcome === "unknown") return await fail("db_write_unknown");
     return redirectResponse(addQueryToUrl(returnTo, { msg: "budget_saved" }));
@@ -261,6 +268,45 @@ async function handleMyBudgetBulkSave(request, env) {
   }
 }
 
+
+// V22.9.151: 예산 화면의 ‘전체 예산 한 줄’ 폼(/my/budget/save 에 plan_fingerprint 를 실어 보낸다)은 일괄 저장과 같은 잠금 안에서 지문을 확인한 뒤
+// **그 한 줄만** 쓴다(금액이 있으면 그 줄을 덮어쓰고, 0 이면 그 줄을 지운다). 예전 단건 저장은 지문을 보지 않아, 다른 창에서 분류별 한도를 저장한 뒤에도
+// 오래 열어 둔 화면의 전체 예산이 저장에 성공했다(계산에 쓰이지 않는 줄이 다시 생김 — V151 Codex P1). 처음 고침은 그 달 계획 전체를 다시 써서
+// 그 사이 들어온 다른 줄(지문 없는 단건 저장)이나 0원 줄을 지울 수 있었다(재검토 P1) — 다른 줄은 건드리지 않는다.
+// 돌려주는 값: saved · changed(그 사이 계획이 바뀜 — 분류별 한도가 생긴 경우 포함) · read_failed · unknown.
+async function saveMyBudgetTotalLockedV229151(env, householdId = "", month = "", amount = 0, submittedFingerprint = "") {
+  if (submittedFingerprint.length !== 67 || !/^p2-[0-9a-f]{64}$/.test(submittedFingerprint)) return "changed";
+  const wanted = Math.max(0, Math.round(Number(amount) || 0));
+  return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
+    let current;
+    try {
+      current = await fetchBudgets(env, householdId, month, { strict: true });
+      if (await budgetPlanFingerprint(current) !== submittedFingerprint) return "changed";
+    } catch (readErr) {
+      rememberOpsEvent({ kind: "my_budget_total_read_failed", severity: "warn", path: "/my/budget/save", method: "POST", detail: safeError(readErr) });
+      return "read_failed";
+    }
+    // 분류별 한도가 있는 달에는 전체 예산 한 줄을 계산에 쓰지 않는다 — 그 폼은 그런 달에 그려지지 않으므로 여기 오면 계획이 바뀐 것이다.
+    if (safeArray(current).some((row) => { const category = String(row.category || ""); return category !== "__total" && category !== "__income" && !isIncomeBudgetCategory(category) && Number(row.amount || 0) > 0; })) return "changed";
+    assertFresh();
+    const where = `household_id=eq.${encodeURIComponent(householdId)}&month=eq.${encodeURIComponent(month)}&category=eq.__total`;
+    if (wanted > 0) {
+      await supabase(env, "/rest/v1/accountbook_budgets?on_conflict=household_id,month,category", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ household_id: householdId, month, category: "__total", amount: wanted }),
+      });
+    } else {
+      await supabase(env, `/rest/v1/accountbook_budgets?${where}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    }
+    // 그 줄이 뜻한 대로 됐는지 다시 읽어 확인한다(읽지 못하거나 다르면 성공으로 말하지 않는다).
+    try {
+      const stored = safeArray(await fetchBudgets(env, householdId, month, { strict: true })).find((row) => String(row.category || "") === "__total");
+      if (wanted > 0 ? Number(stored?.amount) !== wanted : Boolean(stored && Number(stored.amount) > 0)) return "unknown";
+    } catch (_) { return "unknown"; }
+    return "saved";
+  });
+}
 // V22.9.34 감사 S3·S6: 그 달 예산 계획을 통째로 바꾸는 쓰기(웹 일괄 저장, 카카오 "지난달 예산 복사")는
 // 같은 가계부·같은 달 잠금 안에서 지금 계획을 다시 읽고 바꾼다.
 function withBudgetPlanLease(env, householdId, month, task) {
@@ -270,7 +316,7 @@ function withBudgetPlanLease(env, householdId, month, task) {
 export {
   defaultExpenseBudgetNames, defaultIncomeBudgetNames, expenseBudgetRows, handleMyBudgetBulkSave,
   handleMyGroupsPage, incomeBudgetRows, isIncomeBudgetCategory, keywordEditorLocation,
-  mySettingsLocation, parseBudgetFormAmount, recurringSummary, sumBudgetAmounts, upsertMyBudgetRow,
-  withBudgetPlanLease,
+  mySettingsLocation, parseBudgetFormAmount, recurringSummary, saveMyBudgetTotalLockedV229151,
+  upsertMyBudgetRow, withBudgetPlanLease,
 };
 // @build:exports-end

@@ -291,13 +291,20 @@ try {
 
   for (let i = 1; i <= 15; i += 1) fixture.db.accountbook_budgets.push({ id: `b-many-${i}`, household_id: "house-home", month: "2026-08", category: `분류${String(i).padStart(2, "0")}`, amount: 10000 * i, created_at: "2026-07-01T00:00:00.000Z" });
   const manyNames = Array.from({ length: 15 }, (_, i) => `분류${String(i + 1).padStart(2, "0")}`);
-  const renderedBudgetInputs = (page) => manyNames.filter((name) => new RegExp(`name="budget_category" value="${name}"`).test(page)).length;
+  // V22.9.151 계획·리포트 개편: 분류 입력란에 제안 목록(list="expenseBudgetSuggestions")이 붙어 name 과 value 사이에 속성이 하나 더 있다 — 같은 input 태그 안의 두 속성을 본다.
+  const renderedBudgetInputs = (page) => manyNames.filter((name) => new RegExp(`<input\\b[^>]*\\bname="budget_category"[^>]*\\bvalue="${name}"`).test(page)).length;
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 가계부·달로 예산 화면에 303 넘긴다 — 넘어간 화면이 분류 15개를 모두 입력란으로 그리는지 본다.
   response = await get("/my/settings?household_id=house-home&month=2026-08");
+  const settingsTo = new URL(response.headers.get("location") || "/", BASE);
+  ok(response.status === 303 && settingsTo.pathname === "/budgets" && settingsTo.searchParams.get("household_id") === "house-home" && settingsTo.searchParams.get("month") === "2026-08", `설정 화면은 같은 가계부·달의 예산 화면으로 넘긴다 (${response.status} ${response.headers.get("location")})`);
+  response = await get(settingsTo.pathname + settingsTo.search);
   html = await response.text();
   eq(renderedBudgetInputs(html), 15, "설정 화면이 예산 분류 15개를 모두 입력란으로 그린다");
   response = await get("/budgets?household_id=house-home&month=2026-08");
   html = await response.text();
   eq(renderedBudgetInputs(html), 15, "예산 화면도 분류 15개를 모두 입력란으로 그린다");
+  // V22.9.151 계획·리포트 개편: 접힌 편집기 밖의 분류별 한도 목록도 15개를 모두 한 줄씩 보인다(잘라 내지 않는다).
+  eq(manyNames.filter((name) => html.includes(`<li class="pl2Row"><div class="pl2RowTop"><b>${name}</b>`)).length, 15, "예산 화면 목록도 분류 15개를 모두 한 줄씩 보인다");
 
   // V22.9.34 감사 S3: 일괄 예산 저장은 폼이 그려질 때의 계획 지문을 함께 보낸다.
   const septemberFingerprint = ((await (await get("/budgets?household_id=house-home&month=2026-09")).text()).match(/name="plan_fingerprint" value="([^"]+)"/) || [])[1] || "";

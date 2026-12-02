@@ -50,7 +50,13 @@ const PAGES = [
 const fixture = await createV2265QaFixture();
 try {
   for (const [name, path] of PAGES) {
-    const response = await app.fetch(new Request(`${ORIGIN}${path}`, { headers: { cookie: fixture.cookie } }), fixture.env, {});
+    let response = await app.fetch(new Request(`${ORIGIN}${path}`, { headers: { cookie: fixture.cookie } }), fixture.env, {});
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(설정, /my/settings)은 같은 질의의 예산 화면으로 303 넘긴다 — 바로가기 검사는 넘어간 화면(사람이 실제로 보는 화면)에서 한다.
+    if (path.startsWith("/my/settings?")) {
+      const location = response.headers.get("location") || "";
+      ok(response.status === 303 && location === `/budgets?${q}`, `${name}: 같은 질의의 예산 화면으로 넘긴다 (${response.status} ${location})`);
+      response = await app.fetch(new Request(`${ORIGIN}${location}`, { headers: { cookie: fixture.cookie } }), fixture.env, {});
+    }
     eq(response.status, 200, `${name} 화면이 열린다`);
     const html = await response.text();
 

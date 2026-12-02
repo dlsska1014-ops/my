@@ -281,10 +281,14 @@ const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - 
 await section("공지 띠", async () => {
   await fixture(async (fx) => {
     const pub = async (path) => (await app.fetch(new Request(`${BASE}${path}`), fx.env, ctx)).text();
-    const pages = async () => ({ app: String((await page(fx, "/app"))?.html ?? ""), settings: String((await page(fx, "/my/settings"))?.html ?? ""), guide: await pub("/kakao-guide"), faq: await pub("/faq") });
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면으로 303 넘기기만 한다(그 화면이 없다). 띠가 붙는 앱 셸(/app·/my·/my/*)의 둘째 화면은
+    // 같은 /my/* 관리 화면인 참여자·초대(/my/members)로 본다. 넘어가는 예산 화면(/budgets)은 예전부터 띠가 붙는 범위 밖이다.
+    const settingsHop = await page(fx, "/my/settings");
+    ok(settingsHop.status === 303 && settingsHop.location === "/budgets", `공지 /my/settings 는 예산 화면으로 넘긴다 (${settingsHop.status} ${settingsHop.location})`);
+    const pages = async () => ({ app: String((await page(fx, "/app"))?.html ?? ""), members: String((await page(fx, "/my/members"))?.html ?? ""), guide: await pub("/kakao-guide"), faq: await pub("/faq") });
     delete fx.env.NOTICE_TEXT; delete fx.env.NOTICE_LINK;
     const off = await pages();
-    ok(Object.values(off).every((html) => html.length > 1000 && !html.includes("abNoticeBand")), "공지 NOTICE_TEXT 가 없으면 띠도 스타일도 그리지 않는다(/app·/my/settings·/kakao-guide·/faq)");
+    ok(Object.values(off).every((html) => html.length > 1000 && !html.includes("abNoticeBand")), "공지 NOTICE_TEXT 가 없으면 띠도 스타일도 그리지 않는다(/app·/my/members·/kakao-guide·/faq)");
     fx.env.NOTICE_TEXT = "  11월 13일 02:00~03:00 점검이 있어요 <b>꼭</b> & 확인  ";
     fx.env.NOTICE_LINK = "/faq";
     const on = await pages();

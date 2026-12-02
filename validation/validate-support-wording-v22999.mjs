@@ -14,7 +14,11 @@ const get = async (fx, path, cookie = "", method = "GET") => {
 };
 
 await fixture(async (fx) => {
-  for (const path of ["/", "/support", "/faq", "/how-it-works", "/about", "/my", "/app", "/menu", "/reports", "/smart-tools", "/my/premium", "/my/settings"]) {
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면(/budgets)으로 303 넘긴다 — 그 화면에서 보던 글의 금지 문구 확인은 넘겨 간 /budgets 에서 한다.
+  const settingsMoved = await page(fx, "/my/settings");
+  eq(settingsMoved.status, 303, "/my/settings: 예산 화면으로 넘긴다(303)");
+  eq(settingsMoved.location, "/budgets", "/my/settings: 넘기는 곳은 /budgets");
+  for (const path of ["/", "/support", "/faq", "/how-it-works", "/about", "/my", "/app", "/menu", "/reports", "/smart-tools", "/my/premium", "/budgets"]) {
     const result = await page(fx, path, { cookie: path === "/my" ? "" : fx.cookie });
     eq(result.status, 200, `${path}: renders`);
     ok(!/무료(?!\s?체험)|후원하지 않아도.*똑같|계속 무료/.test(visible(result.html)), `${path}: no free declaration`);
@@ -46,9 +50,14 @@ await fixture(async (fx) => {
   eq(hidden.status, 303, "anonymous POST succeeds");
   eq(hidden.location, "/faq?topic=notice&view=all", "path and query preserved");
   eq(hidden.setCookie, `${hiddenCookie}; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`, "cookie digest and browser expiry attributes");
-  const loginPaths = new Set(["/my", "/app", "/my/settings"]);
+  // V22.9.151 계획·리포트 개편: /my/settings 는 이제 /budgets 로 303 넘기기만 해서(띠는 200 HTML 에만 붙는다) 로그인 셸(/my/*)의 띠는 같은 묶음의 /my/backup 에서 본다.
+  // 넘겨 간 /budgets 는 예전부터 띠 범위(/my·/app·/my/*·공개 문서) 밖이다 — 넘김 자체(질의 view·topic 은 들고 가지 않는다)를 단언한다.
+  const settingsNotice = await get(fx, "/my/settings?view=a&topic=b", fx.cookie);
+  eq(settingsNotice.response.status, 303, "/my/settings: 공지가 있어도 예산 화면으로 넘긴다(303)");
+  eq(settingsNotice.response.headers.get("location"), "/budgets", "/my/settings: 넘기는 곳은 /budgets(달·가계부·알림 값 말고는 들고 가지 않는다)");
+  const loginPaths = new Set(["/my", "/app", "/my/backup"]);
   const sizes = [];
-  for (const path of ["/my", "/app", "/my/settings", "/", "/faq", "/support", "/articles"]) {
+  for (const path of ["/my", "/app", "/my/backup", "/", "/faq", "/support", "/articles"]) {
     const session = loginPaths.has(path) && path !== "/my" ? fx.cookie : "";
     const shown = await get(fx, path + "?view=a&topic=b", session);
     eq(shown.response.status, 200, `${path}: shown status`);

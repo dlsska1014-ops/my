@@ -40,7 +40,16 @@ const originalFetch = globalThis.fetch;
   const get = async (path, cookie = "") => handler.fetch(new Request(`${ORIGIN}${path}`, { headers: { accept: "text/html", ...(cookie ? { cookie } : {}) } }), ctx);
   const M = "month=2026-10&household_id=house-home";
   for (const path of [`/app?${M}`, `/my/analysis?${M}`, `/my/analysis?${M}&view=report`, `/reports?${M}`, `/budgets?${M}`, `/reserve-plans?${M}`, `/my/settings?${M}`, `/menu?${M}`, `/settlement-summary?${M}`, `/payment-methods?${M}`]) {
-    const response = await get(path);
+    let response = await get(path);
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다. 넘김 응답도 미리보기 응답이고(검색 제외·표시 머리·HSTS 없음)
+    // 넘길 주소에 운영 주소가 없어야 한다. 아래 화면 검사는 넘어간 화면(사람이 실제로 보는 화면)에서 한다.
+    if (path.startsWith("/my/settings?")) {
+      const location = response.headers.get("location") || "";
+      ok(response.status === 303 && location === `/budgets?${M}`, `1 ${path} 는 같은 질의의 예산 화면으로 넘긴다 (${response.status} ${location})`);
+      ok(!location.includes(APP_ORIGIN) && response.headers.get("x-robots-tag") === "noindex, nofollow" && response.headers.get("x-malhaebook-preview") === "1" && !response.headers.get("strict-transport-security"), `3 ${path} 의 넘김 응답은 미리보기 응답이고 넘길 주소에 운영 주소가 없다`);
+      await response.body?.cancel();
+      response = await get(location);
+    }
     const html = await response.text();
     eq(response.status, 200, `1 ${path} 가 열린다`);
     ok(html.includes('id="abPreviewBanner"') && html.includes("테스트 서버"), `1 ${path} 위에 테스트 서버 띠가 붙는다`);

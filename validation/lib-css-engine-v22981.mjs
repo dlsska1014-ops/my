@@ -133,7 +133,7 @@ export function mediaOk(conds, width) {
   }));
 }
 export function parseCompound(text) {
-  const c = { tag: "", id: "", classes: [], attrs: [], nots: [], nth: 0, first: false, last: false, states: [], root: false, bad: false, spec: 0 };
+  const c = { tag: "", id: "", classes: [], attrs: [], nots: [], wheres: [], nth: 0, first: false, last: false, states: [], root: false, bad: false, spec: 0 };
   let used = 0;
   for (const tok of text.match(/::?[a-zA-Z-]+(?:\((?:[^()]|\([^()]*\))*\))?|\.[\w-]+|#[\w-]+|\[[^\]]*\]|[a-zA-Z][\w-]*|\*/g) || []) {
     used += tok.length;
@@ -142,6 +142,9 @@ export function parseCompound(text) {
       const m = tok.match(/^:([a-zA-Z-]+)(?:\(([\s\S]*)\))?$/);
       const name = m[1], arg = m[2];
       if (name === "not" && arg) { const inner = parseCompound(normSel(arg)); if (inner.bad) c.bad = true; else { c.nots.push(inner); c.spec += inner.spec; } }
+      // V22.9.151 적용분 Codex 재검토(검사): :where(…) 는 명시도 0 인 조건이다 — 예전에는 모르는 의사 클래스로 보고 그 규칙을 버려, 탭 면을 :where() 로 덮어도
+      // 계산에 들지 않았다. 대안마다 복합 선택자 하나만 읽는다(결합자가 든 대안은 모르는 선택자로 둔다).
+      else if (name === "where" && arg) { const alts = splitTop(arg).map((alt) => parseCompound(normSel(alt))); if (!alts.length || alts.some((alt) => alt.bad)) c.bad = true; else c.wheres.push(alts); }
       else if (name === "nth-child" && /^\d+$/.test(arg || "")) { c.nth = Number(arg); c.spec += 1000; }
       else if (name === "first-child") { c.first = true; c.spec += 1000; }
       else if (name === "last-child") { c.last = true; c.spec += 1000; }
@@ -189,6 +192,7 @@ function matchCompound(c, el) {
   if (!c.classes.every((k) => el.classes.includes(k))) return false;
   for (const [name, value] of c.attrs) { const have = el.attrs[name]; if (have === undefined || (value !== null && have !== value)) return false; }
   if (c.nots.some((n) => matchCompound(n, el))) return false;
+  if (c.wheres.some((alts) => !alts.some((alt) => matchCompound(alt, el)))) return false;
   if (c.nth && el.nth !== c.nth) return false;
   if (c.first && !el.first) return false;
   if (c.last && !el.last) return false;
@@ -292,7 +296,8 @@ export const isLarge = ({ size, weight }) => size >= 24 || (weight >= 700 && siz
 // 가상 요소·형제 결합자 등 엔진이 모르는 선택자면 null.
 export function chainForSelector(selector, { dark = false, tone = "", bodyClasses = [] } = {}) {
   const parsed = parseSelector(selector);
-  if (parsed.bad) return null;
+  // :where() 조건은 요소 줄로 옮기지 않는다 — 예전처럼(그 선택자를 모를 때와 같이) 이 함수로 만드는 줄에서는 뺀다.
+  if (parsed.bad || parsed.parts.some((c) => c.wheres.length)) return null;
   const theme = dark ? "dark" : "light";
   const html = { tag: "html", attrs: { "data-ab-resolved-theme": theme, ...(tone ? { "data-ab-tone": tone } : {}) }, classes: [] };
   const body = { tag: "body", classes: [...bodyClasses], attrs: {} };
