@@ -15,7 +15,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { app, BASE, ctx, fixture, page, post, withClock } from "./lib-audit-v22934.mjs";
 import { PUBLIC_COPY_REVISION_DATE } from "../src/modules/public/site-config.js";
-import { REAL_SCREENS_COPY_DATE_V229146 } from "../src/modules/public/site-config.js";
+import { REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
 
 let checks = 0;
 const failures = [];
@@ -259,7 +259,8 @@ await section("4 수정일·사이트맵·첫 화면", async () => {
   // V22.9.118 P-1·P-8: /group-accountbook·/faq 는 단톡방 참여 규칙 문장을 고친 날(site-config.js 상수 PUBLIC_COPY_REVISION_DATE = 개정 공고일)이 수정일이다(/demo 는 그대로).
   const COPY_REVISION_V229118 = PUBLIC_COPY_REVISION_DATE;
   // V22.9.146: /demo·/group-accountbook 은 실제 화면 사진 절을 더해 그 판의 글 날짜가 수정일이다(/demo 의 앞 날짜 = REVISION).
-  for (const [path, html, revision] of [["/demo", demo.html, REAL_SCREENS_COPY_DATE_V229146], ["/group-accountbook", group.html, REAL_SCREENS_COPY_DATE_V229146], ["/faq", faq.html, COPY_REVISION_V229118]]) {
+  // V22.9.150: 홈을 새로 짜 그 사진(과 /demo 머리의 홈 미리보기)을 바꿔 두 쪽의 수정일은 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)이다. /faq 는 그대로다.
+  for (const [path, html, revision] of [["/demo", demo.html, REAL_SCREENS_SHOT_DATE_V229150], ["/group-accountbook", group.html, REAL_SCREENS_SHOT_DATE_V229150], ["/faq", faq.html, COPY_REVISION_V229118]]) {
     ok(html.includes(`안내 수정 <time datetime="${revision}">${revision}</time>`) && structuredOf(html).dateModified === revision && lastmodOf(path) === revision, `4-a ${path} 의 안내 수정일·구조화 데이터·사이트맵 lastmod 가 내용을 바꾼 ${revision} 이다`);
   }
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);

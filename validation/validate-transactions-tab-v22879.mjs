@@ -96,13 +96,14 @@ const homeRes = await get(`/app?month=2026-07${hh}`);
 const home = await homeRes.text();
 eq(homeRes.status, 200, "home still renders");
 eq(home.includes('class="txTabHead"'), false, "home does not show the transactions view");
-ok(home.includes('class="homeBudget"'), "home keeps its widgets");
+// V22.9.150 홈 개편: 홈의 위젯은 새 홈 묶음(.hv2)과 그 머리 카드(.hv2Hero)다 — 옛 homeBudget 카드는 없다. 거래내역 탭은 그 묶음을 통째로 싣지 않는다.
+ok(home.includes('<div class="hv2" ') && /<section class="hv2Card hv2Hero[ "]/.test(home), "home keeps its widgets");
 
 const tabRes = await get(`/app?month=2026-07&tab=transactions${hh}`);
 const tab = await tabRes.text();
 eq(tabRes.status, 200, "the transactions tab renders");
 ok(tab.includes('class="txTabHead"'), "the transactions view is the main content");
-eq(tab.includes('class="homeBudget"'), false, "home widgets are hidden on the tab");
+eq(tab.includes('class="hv2'), false, "home widgets are hidden on the tab");
 ok(tab.includes('class="mobileFilterForm"'), "the shared filter form is on the tab");
 ok(tab.includes("분류로 보기"), "the category dropdown renders");
 ok(tab.includes('id="v8Search"'), "the quick search input renders");

@@ -16,7 +16,7 @@ import { parse } from "../tools/vendor/acorn.mjs";
 import app from "../src/index.js";
 import { createV2265QaFixture } from "./qa-fixture.mjs";
 import { fixture, withClock, skill, page, post } from "./lib-audit-v22934.mjs";
-import { REAL_SCREENS_COPY_DATE_V229146 } from "../src/modules/public/site-config.js";
+import { REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
 
 const ORIGIN = "https://malhaebook.com";
 const STOPS = ["kakao", "home", "edit", "report", "budget", "group", "settle"];
@@ -75,8 +75,9 @@ try {
   // 내용을 바꾼 날을 안내 수정일로 보인다(공통 기본값 2026-10-11 이 아니다). 사이트맵 lastmod 도 같은 값이다.
   // V22.9.97: 일곱째 단계(모임 정산)를 더한 2026-11-03 으로 옮겼다(전 2026-10-30).
   // V22.9.146: 실제 웹 가계부 화면 사진 절을 더해 그 판의 글 날짜로 옮겼다(전 2026-11-03).
-  ok(html.includes(`안내 수정 <time datetime="${REAL_SCREENS_COPY_DATE_V229146}">${REAL_SCREENS_COPY_DATE_V229146}</time>`), "/demo 의 안내 수정일은 실제 화면 사진 절을 더한 V22.9.146 의 글 날짜다");
-  ok(new RegExp(`<loc>https://malhaebook\\.com/demo</loc>\\s*<lastmod>${REAL_SCREENS_COPY_DATE_V229146}</lastmod>`).test((await get("/sitemap.xml")).html), "사이트맵의 /demo lastmod 도 그 날짜다");
+  // V22.9.150: 홈을 새로 짜 그 사진과 머리의 웹 홈 미리보기를 바꾼 날(REAL_SCREENS_SHOT_DATE_V229150)로 옮겼다(전 = V22.9.146 의 글 날짜 2026-11-25).
+  ok(html.includes(`안내 수정 <time datetime="${REAL_SCREENS_SHOT_DATE_V229150}">${REAL_SCREENS_SHOT_DATE_V229150}</time>`), "/demo 의 안내 수정일은 실제 화면 사진과 홈 미리보기를 바꾼 날이다");
+  ok(new RegExp(`<loc>https://malhaebook\\.com/demo</loc>\\s*<lastmod>${REAL_SCREENS_SHOT_DATE_V229150}</lastmod>`).test((await get("/sitemap.xml")).html), "사이트맵의 /demo lastmod 도 그 날짜다");
   eq(countOf(html, '<section class="pubSection pubTour" id="tour" aria-labelledby="tour-title">'), 1, "둘러보기 절은 하나다");
   const tourStart = html.indexOf('<section class="pubSection pubTour"');
   const tourEnd = html.indexOf("</ol></section>", tourStart) + "</ol></section>".length;

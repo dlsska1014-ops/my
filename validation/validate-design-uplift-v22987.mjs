@@ -24,7 +24,7 @@ import vm from "node:vm";
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { parse } from "../tools/vendor/acorn.mjs";
-import { app, BASE, ctx, counter, fixture, withClock, page, post, putSetting } from "./lib-audit-v22934.mjs";
+import { app, BASE, ctx, counter, fixture, withClock, page, post, putSetting, homeSummaryCell } from "./lib-audit-v22934.mjs";
 import { quickUndoFingerprint, readQuickUndoTicket, signedPurposeToken } from "../src/modules/auth/identity-reauth.js";
 import { designUplift3Css } from "../src/modules/assets/design-uplift-3-css.js";
 import { designUplift4Css } from "../src/modules/assets/design-uplift-4-css.js";
@@ -48,26 +48,56 @@ const toast = (html) => (html.match(/<div class="abSaveFeedback[^]*?<\/button><\
 const plain = (html) => String(html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 // ── V86:V-8 예산 카드 머리 이름 (오늘 2026-07-15) ──
+// V22.9.150 홈 개편: 머리 이름의 자리가 옛 예산 카드 윗줄(.homeBudgetTop>span)에서 머리 카드 제목(h2.hv2Eyebrow)으로 옮겨졌다. 이름 규칙은 그대로다.
+// 달라진 것 하나 — 예산이 없는 달은 큰 글 ‘예산 미설정’ 대신 그 달 지출을 큰 숫자로 보이므로 제목도 ‘… 지출’ 이다(쓸 수 있는 돈이라 하지 않는다:
+// V22.9.76 D-12 의 뜻 그대로). 픽스처 예산은 2026-07 에만 있어, 예산 있는 달의 이름은 7월 분류 예산을 그 달로 옮겨 놓고 본다(V22.9.86 T-12 의
+// 지난달 보기와 같은 방법). 큰 숫자의 읽기 이름(data-ab-num-label — 숫자가 구를 때 붙는 aria 문장의 앞말)도 같은 제목이어야 한다.
+const heroHead = (html) => (html.match(/<h2 class="hv2Eyebrow" id="hv2HeroT">([^<]*)<\/h2>/) || [])[1];
+const heroBig = (html) => (html.match(/<p class="hv2Big[^"]*">([^]*?)<\/p>/) || ["", ""])[1];
 await withClock("2026-07-15", () => fixture(async (fx) => {
-  for (const [month, label, why] of [
-    ["2026-07", "이번 달 쓸 수 있는 돈", "이번 달은 그대로"],
-    ["2026-06", "6월 예산에서 남은 돈", "지난달은 남은 돈"],
-    ["2026-08", "8월 쓸 수 있는 돈", "다음 달은 그 달 이름"],
-    ["2025-12", "2025년 12월 예산에서 남은 돈", "해가 다르면 연도까지"],
-    ["2027-01", "2027년 1월 쓸 수 있는 돈", "다음 해도 연도까지"],
-  ]) {
+  const MONTHS = [
+    ["2026-07", "이번 달 쓸 수 있는 돈", "이번 달은 그대로", "이번 달 지출"],
+    ["2026-06", "6월 예산에서 남은 돈", "지난달은 남은 돈", "6월 지출"],
+    ["2026-08", "8월 쓸 수 있는 돈", "다음 달은 그 달 이름", "8월 지출"],
+    ["2025-12", "2025년 12월 예산에서 남은 돈", "해가 다르면 연도까지", "2025년 12월 지출"],
+    ["2027-01", "2027년 1월 쓸 수 있는 돈", "다음 해도 연도까지", "2027년 1월 지출"],
+  ];
+  const july = fx.db.accountbook_budgets.filter((b) => b.household_id === HH && b.month === "2026-07" && !b.category.startsWith("__"));
+  t.eq(july.length, 3, "V-8 픽스처의 분류 예산은 7월 세 개뿐이다(다른 달은 예산이 없다)");
+  // 예산이 없는 달(픽스처 그대로): 제목은 그 달 지출, 큰 숫자는 그 달 지출(기록 없는 달이라 0원) — ‘예산 미설정’ 은 쓰지 않는다.
+  for (const [month, , , spentLabel] of MONTHS.slice(1)) {
     const html = await home(fx, `/app?month=${month}&household_id=${HH}`);
-    t.eq((html.match(/<div class="homeBudgetTop"><span>([^<]*)<\/span>/) || [])[1], label, `V-8 ${month} 예산 카드 머리: ${why}`);
+    t.eq(heroHead(html), spentLabel, `V-8 ${month} 예산이 없는 달의 머리 카드 제목은 그 달 지출이다`);
+    t.ok(heroBig(html) === `<b data-ab-num="0" data-ab-num-unit="원" data-ab-num-label="${spentLabel}">0</b><small>원</small>` && homeSummaryCell(html, "지출") === "0원" && !html.includes("예산 미설정") && !html.includes('class="hv2Rate"'),
+      `V-8 ${month} 예산이 없는 달의 큰 숫자는 그 달 지출(요약 카드 ‘지출’ 과 같은 0원)이고 ‘예산 미설정’·사용률이 없다`);
   }
+  for (const [month] of MONTHS.slice(1)) fx.db.accountbook_budgets.push(...july.map((b) => ({ ...b, id: `${b.id}-${month}`, month })));
+  for (const [month, label, why] of MONTHS) {
+    const html = await home(fx, `/app?month=${month}&household_id=${HH}`);
+    t.eq(heroHead(html), label, `V-8 ${month} 예산 카드 머리: ${why}`);
+    t.ok(heroBig(html).includes(` data-ab-num-unit="원" data-ab-num-label="${label}">`), `V-8 ${month} 큰 숫자의 읽기 이름도 같은 제목이다`);
+  }
+  // 이번 달 예산을 지우면 이번 달도 ‘이번 달 지출’ — 큰 숫자는 요약 카드의 지출과 같은 248,600원이다.
+  fx.db.accountbook_budgets = fx.db.accountbook_budgets.filter((b) => !(b.household_id === HH && b.month === "2026-07" && !b.category.startsWith("__income")));
+  const none = await home(fx);
+  t.eq(heroHead(none), MONTHS[0][3], "V-8 이번 달 예산이 없으면 제목은 ‘이번 달 지출’ 이다");
+  t.ok(heroBig(none) === `<b data-ab-num="248600" data-ab-num-unit="원" data-ab-num-label="이번 달 지출">248,600</b><small>원</small>` && homeSummaryCell(none, "지출") === "248,600원" && !none.includes("예산 미설정"),
+    "V-8 예산이 없는 이번 달의 큰 숫자는 요약 카드 ‘지출’ 과 같은 248,600원이다(‘예산 미설정’ 없음)");
 }));
 
 // ── V86:V-9 홈 정기 카드 작은 줄의 가장 가까운 정기 항목 한 건 ──
 // V22.9.89 U-07(사용자 결정 D-9): 카드 작은 줄이 ‘이번 달 아직 안 나감’과 ‘납부·입금 일정 N건 · 가장 가까운 한 건’ 둘이 됐다. V-9 의 한 건은 둘째 줄에 있다.
 // 알림 창 밖이면 예전 ‘다가오는 납부 없음’ 대신 가장 가까운 날짜를 적는다(올해면 ‘12월 1일’).
-const reserveLine = (html) => plain((html.match(/<a class="homeReserveCard"[^]*?<small>(납부·입금 일정[^]*?)<\/small>/) || ["", ""])[1]).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+// V22.9.150 홈 개편: 이번 달에 아직 나갈 정기 지출이 있으면(픽스처의 월세) 옛 홈 정기 카드 대신 ‘앞으로 나갈 돈’ 카드(.hv2Up)가 서고, 그 줄은 카드
+// 맨 아래(p.hv2UpFoot)에 같은 글로 적힌다. 나갈 것이 없는 달에만 옛 정기 카드(a.homeReserveCard)가 그 자리에 남는다 — 아래 끝에서 그 길도 본다.
+const unescapeHtml = (text) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+const reserveLine = (html) => unescapeHtml(plain((html.match(/<section class="hv2Card hv2Up"[^]*?<p class="hv2UpFoot">(납부·입금 일정[^]*?)<\/p>/) || ["", ""])[1]));
+const oldReserveLine = (html) => unescapeHtml(plain((html.match(/<a class="homeReserveCard"[^]*?<small>(납부·입금 일정[^]*?)<\/small>/) || ["", ""])[1]));
 const CAR = { id: "reserve-1", name: "자동차보험", amount: 1200000, due_months: [8], recurrence: "annual" };
 await withClock("2026-07-15", () => fixture(async (fx) => {
-  t.eq(reserveLine(await home(fx)), "납부·입금 일정 1건 · 자동차보험 납부 17일 전", "V-9 기본 픽스처: 8월 1일 자동차보험이 맨 앞");
+  const first = await home(fx);
+  t.eq(reserveLine(first), "납부·입금 일정 1건 · 자동차보험 납부 17일 전", "V-9 기본 픽스처: 8월 1일 자동차보험이 맨 앞");
+  t.ok(first.includes('<section class="hv2Card hv2Up"') && !first.includes('class="homeReserveCard"'), "V-9 ‘앞으로 나갈 돈’ 카드가 선 홈에는 옛 정기 카드가 없다(같은 줄을 두 번 적지 않는다)");
   for (const [plans, line, why] of [
     [[CAR, { id: "reserve-2", name: "직무수당", amount: 300000, type: "income", due_months: [7], due_day: 20, recurrence: "annual" }], "납부·입금 일정 2건 · 직무수당 입금 5일 전", "입금이 더 가까우면 입금"],
     [[CAR, { id: "reserve-2", name: "직무수당", amount: 300000, type: "income", due_months: [8], due_day: 1, recurrence: "annual" }], "납부·입금 일정 2건 · 자동차보험 납부 17일 전", "같은 날이면 지출을 먼저(옛 띠와 같다)"],
@@ -78,8 +108,13 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
     putSetting(fx, `reserve_plans:${HH}`, JSON.stringify(plans));
     const html = await home(fx);
     t.eq(reserveLine(html), line, `V-9 ${why}`);
-    if (line.includes("<i>")) t.ok(html.includes("<small>납부·입금 일정 1건 · &lt;i&gt;연회비 납부 17일 전") && !html.includes("<i>연회비"), "V-9 항목 이름은 escapeHtml 을 거친다");
+    if (line.includes("<i>")) t.ok(html.includes('<p class="hv2UpFoot">납부·입금 일정 1건 · &lt;i&gt;연회비 납부 17일 전') && !html.includes("<i>연회비"), "V-9 항목 이름은 escapeHtml 을 거친다");
   }
+  // V22.9.150 홈 개편: 이번 달에 나갈 정기 지출이 없으면(월세 규칙을 지움) 새 카드가 없고, 옛 정기 카드가 같은 줄을 적는다(마지막 경우의 종합소득세).
+  fx.db.accountbook_recurring = fx.db.accountbook_recurring.filter((rule) => rule.household_id !== HH);
+  const quiet = await home(fx);
+  t.ok(!quiet.includes('class="hv2Card hv2Up"') && reserveLine(quiet) === "", "V-9 이번 달 남은 정기 지출이 없으면 ‘앞으로 나갈 돈’ 카드가 없다");
+  t.eq(oldReserveLine(quiet), "납부·입금 일정 1건 · 종합소득세 12월 1일", "V-9 그때는 옛 정기 카드가 같은 줄(가장 가까운 한 건)을 적는다");
 }));
 
 // ── T-19 데스크톱: 셸 CSS ──

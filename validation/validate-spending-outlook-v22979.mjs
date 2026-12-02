@@ -13,6 +13,8 @@ import { api, failure, fixture as baseFixture, homeSummaryCell, intercept, page,
 
 // V22.9.137 U-13: 홈 구성을 저장하지 않은 홈은 리포트 카드가 꺼진 것이 기본이다 — 이 검사의 홈 ‘앞으로 나갈 돈’ 카드는 네 장을 켠 가계부로 보고,
 // 같은 값이 위의 ‘이번 달 요약’ 카드에도 나오는지 함께 본다(homeCards).
+// V22.9.150 홈 개편: 이번 달에 아직 나가지 않은 정기 지출이 있으면 그 합계는 새 ‘앞으로 나갈 돈’ 카드(.hv2Up 의 .hv2UpSum) 한 곳에만 있다 — 리포트 카드와
+// 요약 칸의 같은 칸은 빠진다(homeUpCard). 남은 것이 없거나(0원) 못 읽은 달(확인 불가)은 새 카드가 서지 않고 예전처럼 리포트 카드와 요약 칸이 말한다(homeCards).
 const fixture = (task, options = {}) => baseFixture(task, { homeReports: true, ...options });
 
 const results = [];
@@ -57,10 +59,27 @@ const plan = (id, name, amount, dueDay, extra = {}) => ({ id, name, amount, type
 const PHONE = plan("w7-phone", "통신비", 55000, 25);
 const won = (n) => `${Number(n).toLocaleString("en-US")}원`;
 const metric = (html, label) => (String(html).match(new RegExp(`<span>${label}</span><b>([^<]*)</b>`)) || [])[1] || "";
-const homePlanNote = (html) => ((((String(html).match(/<div class="homeDailyPlan[^"]*">[\s\S]*?<\/div>/) || [""])[0]).match(/<small>([^<]*)<\/small>/)) || [])[1] || "";
+// V22.9.150 홈 개편: 옛 하루 계획 상자(.homeDailyPlan)는 머리 카드의 문장 칸(.hv2Say)이 됐다 — 속도 문장(<p>) 아래 첫 덧말(<small>)이 월말 예상 한 줄이다(같은 계산).
+// 밑줄(.hv2Foot)은 머리 카드의 마지막 칸이다(예산 · 예산 쓴 돈 · 오늘 쓴 돈, 그 아래 ‘예산 안 정한 지출’ 한 줄).
+const homeSay = (html) => (String(html).match(/<div class="hv2Say[^"]*">[\s\S]*?<\/div>/) || [""])[0];
+const homePlanNote = (html) => (homeSay(html).match(/<small[^>]*>([^<]*)<\/small>/) || [])[1] || "";
+const homeHero = (html) => (String(html).match(/<section class="hv2Card hv2Hero[^"]*"[\s\S]*?<\/section>/) || [""])[0];
+const homeFoot = (html) => (homeHero(html).match(/<div class="hv2Foot">[\s\S]*?<\/div><\/section>/) || [""])[0];
 const homeCard = (html) => (String(html).match(/<span>앞으로 나갈 돈<\/span>[\s\S]*?<b>([^<]*)<\/b>/) || [])[1] || "";
-// 리포트 카드와 요약 칸이 모두 그 값이다(금액·‘확인 불가’ 는 요약에도 같은 값으로 나온다).
-const homeCards = (html, expected) => all(same(homeCard(html), expected), same(homeSummaryCell(html, "앞으로 나갈 돈"), expected));
+// V22.9.150 홈 개편: 새 ‘앞으로 나갈 돈’ 카드의 합계·건수·줄마다 금액. 줄은 넷까지만 적는다(그 뒤는 ‘외 N건’ — more).
+const homeUp = (html) => {
+  const card = (String(html).match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0];
+  const head = card.match(/<p class="hv2UpSum"><b>([^<]*)<\/b> · ([\d,]+)건<\/p>/) || [];
+  return { sum: head[1] || "", count: head[2] || "", amounts: [...card.matchAll(/<em>([\d,]+)원<\/em><\/li>/g)].map((m) => Number(m[1].replace(/,/g, ""))), more: card.includes('<li class="is-more">') };
+};
+// 남은 정기 지출이 있는 홈: 새 카드의 합계가 그 값이고, 리포트 카드·요약 칸에는 같은 칸이 없다(한 화면에 합계 하나). 줄을 다 적은 카드는 줄 금액의 합·줄 수가 합계·건수와 같다.
+const homeUpCard = (html, expected) => {
+  const up = homeUp(html);
+  return all(same(up.sum, expected), same(homeCard(html), ""), same(homeSummaryCell(html, "앞으로 나갈 돈"), ""),
+    up.more || same([won(up.amounts.reduce((sum, amount) => sum + amount, 0)), String(up.amounts.length)], [up.sum, up.count]));
+};
+// 남은 것이 없거나 못 읽은 홈: 새 카드는 없고, 리포트 카드와 요약 칸이 모두 그 값이다(금액·‘확인 불가’ 는 요약에도 같은 값으로 나온다).
+const homeCards = (html, expected) => all(same(homeUp(html).sum, ""), same(homeCard(html), expected), same(homeSummaryCell(html, "앞으로 나갈 돈"), expected));
 const strip = (html) => String(html).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 // 이번 달(10월) 기록·예산을 비우고 시나리오 값만 넣는다. 픽스처의 월세 규칙(650,000원, 5일, 마지막 반영 2026-06)은 10월에 반영 대기다.
 function seed(fx, rows = [], budgets = [{ category: "__total", amount: 3000000 }], plans = null) {
@@ -296,7 +315,9 @@ await withClock("2026-10-10", () => fixture(async (fx) => {
   });
   // V22.9.89 U-03(V2 작업 지시서): 범위를 말하고 큰 금액은 만 원 단위 근사로 쓴다. 근거 숫자(300만 − 1,170,000)는 그대로다.
   await check("7 홈 하루 계획 한 줄: 이대로면 월말에 예산이 약 183만 원 남아요(300만 − 1,170,000)", () => same(homePlanNote(home), "이대로면 월말에 예산이 약 183만 원 남아요"));
-  await check("7 홈 ‘앞으로 나갈 돈’ 705,000원 = 알림 JSON 남은 고정·정기", () => all(homeCards(home, won(705000)), same(notes.budget_observation?.expected_parts?.fixed_remaining, 705000)));
+  // V22.9.150 홈 개편: 그 합계는 새 ‘앞으로 나갈 돈’ 카드에 있다(월세 650,000 + 통신비 55,000 두 줄) — 카드 숫자를 알림 JSON 의 값과 바로 견준다.
+  await check("7 홈 ‘앞으로 나갈 돈’ 705,000원 = 알림 JSON 남은 고정·정기", () => all(homeUpCard(home, won(705000)), same(notes.budget_observation?.expected_parts?.fixed_remaining, 705000),
+    same(homeUp(home).sum, won(notes.budget_observation?.expected_parts?.fixed_remaining)), same(homeUp(home).amounts, [650000, 55000])));
   await check("7 /my/analysis 월말 예상 지출 1,170,000원", () => same(metric(insight, "월말 예상 지출"), expected));
   await check("7 /my/analysis?view=report 월말 예상 1,170,000원(두 카드)", () => all(has(report, `<span class="muted">월말 예상 지출</span><b>${expected}</b>`), has(report, `<span class="muted">월말 예상</span><b>${expected}</b>`)));
   await check("7 ?view=report 부제는 ‘기록 + 남은 고정 + 남은 날 예상’", () => all(has(report, "기록 + 남은 고정 + 남은 날 예상"), lacks(report, "현재 지출 속도 기준"), lacks(report, ">현재 속도 기준<")));
@@ -359,7 +380,8 @@ await withClock("2026-10-10", () => fixture(async (fx) => {
   const stopHome = intercept(({ url, method }) => (method === "GET" && url.pathname.endsWith("/accountbook_recurring") ? failure() : null));
   let home;
   try { home = (await page(fx, `/app?${Q}`)).html; } finally { stopHome(); }
-  await check("5b 고정지출 규칙을 못 읽은 홈은 남는 돈을 부풀려 말하지 않는다(한 줄 없음, 카드는 확인 불가)", () => all(same(homePlanNote(home), ""), homeCards(home, "확인 불가"), has(home, "homeDailyPlan")));
+  // V22.9.150 홈 개편: 문장 칸(.hv2Say)과 속도 문장(<p>)은 그대로 있고 월말 예상 덧말만 없다. 못 읽은 달은 새 카드가 합계를 내지 않는다(homeCards 가 함께 본다).
+  await check("5b 고정지출 규칙을 못 읽은 홈은 남는 돈을 부풀려 말하지 않는다(한 줄 없음, 카드는 확인 불가)", () => all(same(homePlanNote(home), ""), homeCards(home, "확인 불가"), has(homeSay(home), '<div class="hv2Say"><p')));
 }));
 await withClock("2026-10-10", () => fixture(async (fx) => {
   seed(fx, [tx("2026-10-04", 200000, { category: "식비" })], [{ category: "__total", amount: 3000000 }], [PHONE]);
@@ -419,7 +441,14 @@ await withClock("2026-10-14", () => fixture(async (fx) => {
   await check("D-4 카카오 남은예산: 외식 예산이 배달까지 센다(35,000원)", () => has(kakao, "사용 금액: 35,000원"));
   await check("D-4 카카오 남은예산: 예산 밖 지출(장보기 9,000원)을 조용히 빼지 않고 적는다", () => has(kakao, "예산 밖 지출: 9,000원"));
   // V22.9.89 U-02: 홈 예산 카드 아랫줄은 용어 사전(metric-labels.js) 이름을 쓴다(‘지출’→‘예산 쓴 돈’, ‘예산 밖’→‘예산 안 정한 지출’). 숫자는 같다.
-  await check("D-4 홈: 예산 쓴 돈 35,000원 아래에 예산 안 정한 지출 9,000원을 적는다", () => has(home, "<span>예산 쓴 돈 35,000원<br>예산 안 정한 지출 9,000원</span>"));
+  // V22.9.150 홈 개편: 그 두 값은 머리 카드 밑줄(.hv2Foot)에 있다 — ‘예산 쓴 돈’ 칸, 그 아래 한 줄 ‘예산 안 정한 지출’. 큰 숫자(쓸 수 있는 돈)는 예산 − 예산 쓴 돈이다.
+  await check("D-4 홈: 예산 쓴 돈 35,000원 아래에 예산 안 정한 지출 9,000원을 적는다", () => {
+    const foot = homeFoot(home);
+    const spentAt = foot.indexOf("<div><span>예산 쓴 돈</span><b>35,000원</b></div>");
+    const unsetAt = foot.indexOf("<p>예산 안 정한 지출 9,000원</p>");
+    return all((spentAt >= 0 && unsetAt > spentAt) || `밑줄에 두 값이 차례로 없다 — ${JSON.stringify(foot)}`,
+      has(homeHero(home), `<p class="hv2Big"><b data-ab-num="${200000 - 35000}" data-ab-num-unit="원" data-ab-num-label="이번 달 쓸 수 있는 돈">165,000</b><small>원</small></p>`));
+  });
   await check("D-4 예산 화면도 같은 숫자다(사용 35,000원, 예산 밖 9,000원)", () => all(has(budgets, "사용 35,000원"), has(budgets, "예산 밖 지출 9,000원")));
 }));
 
@@ -429,8 +458,14 @@ await withClock("2026-10-14", () => fixture(async (fx) => {
   const none = (await page(fx, `/app?${Q}`)).html;
   seed(fx, [tx("2026-10-02", 12000)], [{ category: "__total", amount: 100000 }]);
   const some = (await page(fx, `/app?${Q}`)).html;
-  await check("D-12 예산이 없는 홈에는 예산 사용률 문구가 없다(금액 자리는 예산 미설정)", () => all(lacks(none, "예산 사용률"), has(none, "예산 미설정")));
-  await check("D-12 예산이 있으면 사용률을 그대로 보인다(12%)", () => has(some, 'data-ab-num-style="percent">12%</span>'));
+  // V22.9.150 홈 개편: 예산이 없는 달의 큰 글 ‘예산 미설정’ 은 없다 — 머리 카드는 ‘이번 달 지출’ 과 그 달 지출(요약 카드의 ‘지출’ 과 같은 12,000원)을 보이고
+  // 밑줄이 ‘예산 없음’ 이라 적는다. D-12 의 뜻은 그대로다: 사용률을 쓰지 않고, ‘쓸 수 있는 돈’ 을 지어내지 않는다.
+  await check("D-12 예산이 없는 홈에는 예산 사용률 문구가 없다(금액 자리는 ‘이번 달 지출’ 12,000원, 밑줄은 예산 없음)", () => all(lacks(none, "예산 사용률"), lacks(none, "예산 미설정"),
+    lacks(homeHero(none), "쓸 수 있는 돈"), has(homeHero(none), '<h2 class="hv2Eyebrow" id="hv2HeroT">이번 달 지출</h2>'),
+    has(homeHero(none), '<p class="hv2Big"><b data-ab-num="12000" data-ab-num-unit="원" data-ab-num-label="이번 달 지출">12,000</b><small>원</small></p>'),
+    same(homeSummaryCell(none, "지출"), won(12000)), has(homeFoot(none), '<div><span>예산</span><b class="is-muted">없음</b></div>')));
+  // V22.9.150 홈 개편: 사용률은 머리 카드의 .hv2Rate 에 있다(굴리는 값 0.12 = 화면 글 12%).
+  await check("D-12 예산이 있으면 사용률을 그대로 보인다(12%)", () => has(homeHero(some), '<span class="hv2Rate">예산 사용률 <b data-ab-num="0.12" data-ab-num-style="percent">12%</b></span>'));
 }));
 
 // ── V44 D-13: 이전 값이 0원이면 +100% 를 지어내지 않는다(관리자 화면·주간 리포트) ─────────────────
@@ -474,7 +509,8 @@ await withClock("2026-10-10", () => fixture(async (fx) => {
   try { home = await page(fx, `/app?${Q}`); } finally { stop(); }
   await check("S-2 홈 정기지출 항목 읽기 실패: ‘앞으로 나갈 돈’은 확인 불가이고 정기지출을 못 읽었다고 적는다", () => all(same(home.status, 200), homeCards(home.html, "확인 불가"), has(home.html, "정기지출을 불러오지 못했어요")));
   await check("S-2 홈 정기지출 항목 읽기 실패: 정기 수입·지출 카드가 ‘등록한 항목이 없어요’라고 하지 않는다", () => all(lacks(home.html, "아직 등록한 항목이 없어요"), has(home.html, "정기 항목을 불러오지 못했어요")));
-  await check("S-2 홈 정기지출 항목 읽기 실패: 월말 예상 한 줄은 빠진 몫을 빼고 말하지 않는다(숨김)", () => same(homePlanNote(home.html), ""));
+  // V22.9.150 홈 개편: 문장 칸(.hv2Say)의 속도 문장은 그대로 있고(빈 칸을 보고 통과하지 않게 함께 본다) 월말 예상 덧말만 없다.
+  await check("S-2 홈 정기지출 항목 읽기 실패: 월말 예상 한 줄은 빠진 몫을 빼고 말하지 않는다(숨김)", () => all(same(homePlanNote(home.html), ""), has(homeSay(home.html), '<div class="hv2Say"><p')));
   await check("S-2 홈 정기지출 항목 읽기 실패에도 조회는 9회 그대로다(같은 설정 조회를 엄격하게 읽을 뿐)", () => same(reads.length <= 9, true));
 }));
 // (b) /reserve-plans ‘반영 완료’도 홈·예산 알림과 같은 판정이다(그 달 표식 또는 그 달 기록).

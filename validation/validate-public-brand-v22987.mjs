@@ -241,19 +241,23 @@ await fixture(async (fx) => {
   // validate-v229146-real-screens 가 한다 — 여기서는 자리·읽기 전용·CSS 만 본다. 앱 예산 카드 틀과의 대조는 아래 /demo 미리보기에 남는다.
   const preview = between(home, '<section class="pubLand pubLandPreview" id="app-preview"', "</section>");
   const shots = between(preview, '<figure class="pubShots">', "</figure>");
-  t.ok(!home.includes('<figure class="pubPreview">') && count(shots, '<img src="/assets/real-screen-') === 2 && shots.includes('src="/assets/real-screen-home-v229146.webp"') && shots.includes('src="/assets/real-screen-list-v229146.webp"'), "첫 화면 미리보기 절은 실제 화면 사진 두 장(홈·내역)이고 그린 미리보기는 없다");
-  t.ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes('src="/assets/real-screen-settle-v229146.webp"') && !home.includes('class="pubFlow"'), "공동 가계부 묶음은 정산 화면 사진이다(예전 화살표 그림 없음)");
+  t.ok(!home.includes('<figure class="pubPreview">') && count(shots, '<img src="/assets/real-screen-') === 2 && shots.includes('src="/assets/real-screen-home-v229150.webp"') && shots.includes('src="/assets/real-screen-list-v229150.webp"'), "첫 화면 미리보기 절은 실제 화면 사진 두 장(홈·내역)이고 그린 미리보기는 없다");
+  t.ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes('src="/assets/real-screen-settle-v229150.webp"') && !home.includes('class="pubFlow"'), "공동 가계부 묶음은 정산 화면 사진이다(예전 화살표 그림 없음)");
   t.ok(shots.length > 0 && !/<a\b|<button|<form|<input|<script|fetch\(|localStorage|sessionStorage|document\.cookie/.test(shots), "사진 묶음은 읽기 전용이다(링크·단추·폼·스크립트·저장 없음)");
-  const appBudget = (appHtml.match(/<section class="homeBudget[^"]*"[^>]*>[\s\S]*?<\/section>/) || [""])[0];
+  // V22.9.150 홈 개편: 앱 홈 P0 가 새 머리 카드(.hv2Hero)라 /demo 미리보기도 그 카드다(흐름 그래프는 앱 홈과 같은 함수, 꾸밈은 앱 홈 CSS 자산 링크).
+  const heroOf = (fragment) => (fragment.match(/<section class="hv2Card hv2Hero[^"]*"[^>]*>[\s\S]*?<\/section>/) || [""])[0];
+  const appBudget = heroOf(appHtml);
   // V22.9.89 U-04(V2): 7월 15일 앱은 하루 한도가 최근 7일 하루 평균의 3배를 넘어 ‘남은 17일, 예산이 넉넉해요.’ 갈래다.
   // 미리보기 두 곳은 하루 금액을 권하는 지금 문장 갈래라, 같은 갈래가 나오는 7월 20일 앱 문장과 틀을 견준다(/demo 는 아래에서 갈래 조건도 확인한다).
   const appPaceHtml = await withClock("2026-07-20", async () => (await page(fx, "/app?month=2026-07&household_id=house-home")).html);
-  const appPaceBudget = (appPaceHtml.match(/<section class="homeBudget[^"]*"[^>]*>[\s\S]*?<\/section>/) || [""])[0];
+  const appPaceBudget = heroOf(appPaceHtml);
   const classes = (fragment) => [...fragment.matchAll(/class="([^"]+)"/g)].map((m) => m[1]);
-  // V22.9.89 U-01: 오늘 쓴 돈이 아직 없으면 그 줄 값이 흐린 글자(<b class="muted">)다. 미리보기에는 오늘 쓴 돈 줄이 없으니 그 클래스도 뺀다.
-  const appClasses = classes(appBudget).filter((name) => !["homeBudgetToday", "income", "expense", "muted", "abDailyHelp"].includes(name));
+  // 견주는 것은 카드의 뼈대(첫 클래스 이름, 처음 나온 순서)다. 미리보기에 없는 것은 뺀다 — 상태 표(월말 예상이 있어야 정해진다)·‘하루 금액 계산’ 펼침·흐린 글자 표시.
+  // 그래프 안쪽(예산 선·지난달 선·이대로면 선)은 자료에 따라 달라 그래프는 바깥 틀(.hv2Chart)만 견준다.
+  const outline = (fragment) => [...new Set(classes(fragment.replace(/(<figure class="hv2Chart[^"]*")[\s\S]*?<\/figure>/, "$1></figure>")).map((name) => name.split(" ")[0]).filter((name) => !["hv2Chip", "abDailyHelp", "is-muted"].includes(name)))];
+  const appClasses = outline(appBudget);
   t.ok(appBudget.length > 0, "비교할 앱 홈 예산 카드를 찾았다");
-  const sentence = (fragment) => (fragment.match(/<div class="homeDailyPlan homePace"><p>([\s\S]*?)<\/p>/) || [, ""])[1].replace(/<span[^>]*>/g, "<span>").replace(/\d[\d,]*/g, "#");
+  const sentence = (fragment) => (fragment.match(/<div class="hv2Say[^"]*"><p[^>]*>([\s\S]*?)<\/p>/) || [, ""])[1].replace(/<span[^>]*>/g, "<span>").replace(/\d[\d,]*/g, "#");
   const num = (text) => Number(String(text).replace(/,/g, ""));
   const lightTokens = (shell.match(/(?:^|\n)body\.abV22812Shell\{(--ab12-cat-[^}]+)\}/) || [, ""])[1];
   const homeCss = (home.match(/<style>([\s\S]*?)<\/style>/) || [, ""])[1];
@@ -261,23 +265,29 @@ await fixture(async (fx) => {
 
   // ── T-21 /demo 위쪽의 미리보기(읽기 전용) — 사용자 결정(2026-10-29, AdSense 검토): 바로 아래 예산 계산 예제와 같은 가상 기록·숫자다 ──
   const demo = pages.get("/demo").html;
-  const demoPreview = between(demo, '<figure class="pubPreview">', "</figure>");
-  const demoBudget = between(demoPreview, '<section class="homeBudget">', "</section>");
-  t.deepEq(classes(demoBudget), appClasses, "/demo 미리보기 예산 카드도 앱 홈(T-12)과 같은 클래스 순서다");
+  // 미리보기 안에 그래프(figure)가 있어 끝은 미리보기 자신의 설명 글로 잡는다.
+  const demoPreview = between(demo, '<figure class="pubPreview">', "누르거나 고칠 수 없어요.</figcaption></figure>");
+  const demoBudget = heroOf(demoPreview);
+  t.ok(demoBudget.length > 0 && !/class="homeBudget|class="homeProgress|homeDailyPlan/.test(demo), "/demo 미리보기는 새 머리 카드다(옛 예산 카드·게이지·문장 상자 없음)");
+  t.deepEq(outline(demoBudget), appClasses, `/demo 미리보기 머리 카드도 앱 홈과 같은 뼈대다(${appClasses.join(" · ")})`);
+  t.ok(/<link rel="stylesheet" href="\/assets\/home-v\d+\.css"\/>/.test(demo) && !/<link rel="stylesheet" href="\/assets\/home-v\d+\.css"\/>/.test(home), "/demo 만 앱 홈 CSS 자산을 링크한다(미리보기의 꾸밈 — 첫 화면은 싣지 않는다)");
   t.ok(sentence(demoBudget) === sentence(appPaceBudget), `/demo 속도 문장 틀이 앱과 같다 (${sentence(demoBudget)})`);
   const metric = (key) => num((demo.match(new RegExp(`<dd id="demo-${key}">([\\d,]+)원</dd>`)) || [])[1]);
   const won = (amount) => amount.toLocaleString("en-US");
-  const demoRemaining = num((demoBudget.match(/<div class="homeBudgetAmount"><b>([\d,]+)<\/b>/) || [])[1]);
+  const demoRemaining = num((demoBudget.match(/<p class="hv2Big"><b>([\d,]+)<\/b><small>원<\/small><\/p>/) || [])[1]);
   const demoRate = num((demo.match(/<strong id="demo-rate">(\d+)%<\/strong>/) || [])[1]);
-  t.ok(demoRemaining === metric("remaining") && metric("remaining") === metric("budget") - metric("covered") && demoBudget.includes(`<span>예산 ${won(metric("budget"))}원</span><span>예산 쓴 돈 ${won(metric("covered"))}원<br>예산 안 정한 지출 ${won(metric("uncovered"))}원</span>`),
+  t.ok(demoRemaining === metric("remaining") && metric("remaining") === metric("budget") - metric("covered") && demoBudget.includes(`<div><span>예산</span><b>${won(metric("budget"))}원</b></div><div><span>예산 쓴 돈</span><b>${won(metric("covered"))}원</b></div>`) && demoBudget.includes(`<p>예산 안 정한 지출 ${won(metric("uncovered"))}원</p>`),
     `/demo 미리보기 금액이 아래 계산 예제와 같다(남은 ${won(demoRemaining)} = 예산 ${won(metric("budget"))} − 적용 ${won(metric("covered"))}, 예산 안 정한 지출 ${won(metric("uncovered"))})`);
-  t.ok(demoRate === Math.round((metric("covered") / metric("budget")) * 100) && demoBudget.includes(`<em>예산 사용률 <span>${demoRate}%</span></em>`) && demoBudget.includes(`<i style="width:${demoRate}%"></i>`) && demoBudget.includes(`예산은 ${demoRate}%만 썼어요`), `/demo 사용률 ${demoRate}% 가 계산 예제·머리·게이지·문장에서 같다`);
+  t.ok(demoRate === Math.round((metric("covered") / metric("budget")) * 100) && demoBudget.includes(`<span class="hv2Rate">예산 사용률 <b>${demoRate}%</b></span>`) && demoBudget.includes(`예산은 ${demoRate}%만 썼어요`), `/demo 사용률 ${demoRate}% 가 계산 예제·머리·문장에서 같다`);
   const demoDay = 17, demoDays = 30, demoElapsed = Math.round((demoDay / demoDays) * 100), demoDaily = Math.floor(demoRemaining / (demoDays - demoDay + 1));
-  t.ok(demoRate <= demoElapsed && demoBudget.includes(`style="--ab-today:${demoElapsed}%"`) && demoBudget.includes(`이번 달의 ${demoElapsed}%가 지났고`), `/demo 경과율은 9월 17일 = 30일 중 ${demoElapsed}% 이고 사용률 이상이라 앱의 ‘만 썼어요’ 갈래다`);
-  t.ok(demoBudget.includes(`<span data-ab-num="${demoDaily}">${won(demoDaily)}</span>원씩`), `/demo 하루 금액 = 남은 돈 ÷ 오늘 포함 남은 14일 = ${won(demoDaily)}원(앱 규칙, 원 미만 버림)`);
+  // 그래프는 앱 홈과 같은 함수가 그린다: 30일 가운데 오늘 17일까지의 날마다 누계, 오늘 값 = 예산 쓴 돈(예산을 정한 분류만 — 의료비는 빠진다).
+  const demoSeries = ((demoBudget.match(/data-s="([^"]*)"/) || [])[1] || "").split(",").map(Number);
+  t.ok(demoBudget.includes(`data-days="${demoDays}" data-today="${demoDay}" data-total="${metric("budget")}"`) && demoSeries.length === demoDay && demoSeries[demoDay - 1] === metric("covered") && demoSeries.every((value, i) => i === 0 || value >= demoSeries[i - 1]), `/demo 그래프: 30일 중 17일까지, 오늘 값 ${won(demoSeries[demoDay - 1] || 0)} = 예산 쓴 돈`);
+  t.ok(demoRate <= demoElapsed && demoBudget.includes(`이번 달의 ${demoElapsed}%가 지났고`), `/demo 경과율은 9월 17일 = 30일 중 ${demoElapsed}% 이고 사용률 이상이라 앱의 ‘만 썼어요’ 갈래다`);
+  t.ok(demoBudget.includes(`<mark><span data-ab-num="${demoDaily}" data-ab-num-unit="원">${won(demoDaily)}</span>원</mark>씩`), `/demo 하루 금액 = 남은 돈 ÷ 오늘 포함 남은 14일 = ${won(demoDaily)}원(앱 규칙, 원 미만 버림)`);
   // V22.9.89 U-02: 앱 홈 아랫줄은 metric-labels.js 의 이름(‘예산 쓴 돈’·‘예산 안 정한 지출’)을 쓴다(V2 R2).
   const metricLabels = readFileSync(new URL("../src/modules/domain/metric-labels.js", import.meta.url), "utf8");
-  t.ok(readFileSync(new URL("../src/modules/my/mobile-home.js", import.meta.url), "utf8").includes("`<br>${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원`") && metricLabels.includes('budgetSpent: Object.freeze({ label: "예산 쓴 돈"') && metricLabels.includes('budgetUnset: Object.freeze({ label: "예산 안 정한 지출"'), "‘예산 쓴 돈 …원 / 예산 안 정한 지출 …원’은 앱 홈 예산 카드(분류별 예산)의 표기와 같다");
+  t.ok(readFileSync(new URL("../src/modules/my/mobile-home.js", import.meta.url), "utf8").includes("`<p>${METRIC_LABELS.budgetUnset.label} ${numberWithCommas(budgetUncovered)}원</p>`") && metricLabels.includes('budgetSpent: Object.freeze({ label: "예산 쓴 돈"') && metricLabels.includes('budgetUnset: Object.freeze({ label: "예산 안 정한 지출"'), "‘예산 쓴 돈 …원 / 예산 안 정한 지출 …원’은 앱 홈 예산 카드(분류별 예산)의 표기와 같다");
   const tableRows = [...between(demo, '<table class="pubTable">', "</table>").matchAll(/<tr><th scope="row">([\d-]+)<\/th><td>([^<]+)<\/td><td>([^<]+)<\/td><td>([\d,]+)원<\/td><\/tr>/g)].map(([, date, category, memo, amount]) => ({ date, category, memo, amount }));
   // V22.9.89 U-04(V2): 앱은 남은 날(오늘 포함)이 5일 이하이거나 하루 금액이 최근 7일(모든 분류 지출) 하루 평균의 3배를 넘으면 ‘남은 N일, 예산이 넉넉해요.’라고 짧게 말한다.
   // /demo 는 9월 11~17일 지출이 병원 30,000원뿐이라 3배(12,857원)가 하루 12,500원보다 커서 하루 금액을 권하는 지금 문장 갈래다.

@@ -59,8 +59,13 @@ try {
   eq(home.response.status, 200, "실사용 부하에서 홈이 렌더된다");
   // V22.9.149: 잰 화면이 이번 달 홈인지 먼저 본다 — 다른 달을 보면 이번 달에만 나오는 것(오늘 예산·최근 7일 띠·도전 카드)이 빠져 작게 재진다.
   eq(home.text.includes('class="appMonthAway"'), false, "잰 홈이 이번 달이다(다른 달 보기 띠 없음)");
-  ok(home.text.includes('<ol class="homeWeek"'), "잰 홈에 이번 달에만 나오는 최근 7일 띠가 있다");
-  ok(home.text.includes('class="homeDailyPlan homePace"'), "잰 홈에 이번 달 예산의 하루 예산 칸이 있다(빈 모양이 아님)");
+  // V22.9.150 홈 개편: 이번 달에만 나오는 것이 바뀌었다 — 옛 ‘최근 7일’ 띠(ol.homeWeek)는 없어지고 ‘이번 주’ 일곱 칸(ol.hv2Days)이, 옛 하루 예산 칸
+  // (.homeDailyPlan.homePace)은 없어지고 머리 카드의 문장 칸(.hv2Say)이 그 자리다. 문장 칸의 빈 모양은 예산 설정 권유 링크 한 줄뿐인 꼴이라 속도 문장(<p>)을 본다.
+  const weekStrip = (home.text.match(/<ol class="hv2Days"[^>]*>[\s\S]*?<\/ol>/) || [""])[0];
+  eq((weekStrip.match(/<li/g) || []).length, 7, "잰 홈에 이번 달에만 나오는 이번 주 일곱 칸이 있다");
+  eq(home.text.includes('<ol class="homeWeek"'), false, "옛 최근 7일 띠는 없다(이번 주 일곱 칸이 대신한다)");
+  ok(/<div class="hv2Say[^"]*"><p[ >]/.test(home.text), "잰 홈에 이번 달 예산의 속도 문장(하루 금액)이 있다(예산 설정 권유뿐인 빈 모양이 아님)");
+  eq(home.text.includes('class="homeDailyPlan'), false, "옛 하루 예산 칸은 없다(머리 카드의 문장이 대신한다)");
   const homeBytes = Buffer.byteLength(home.text);
 // V22.8.97: 34 KiB 를 24 B 넘겼다. 지시서 1장이 이 상황을 정해 뒀다 —
 // "예산을 지키느라 UX를 깎지 말고 **재측정해 상향하되 근거를 남깁니다**."
@@ -81,6 +86,9 @@ try {
 // 상한은 41 KiB(41,984 B)로 둔다 — 실측 42,425 가 아니라 그보다 낮은 값을 쓰면
 // 검사가 지금 당장 실패하므로, 실측을 담되 여유는 559 B 만 준다. 강제 한도 46 KiB
 // 까지는 3.5 KiB 가 남는다. 다음에 여기를 또 올리려면 먼저 줄일 곳을 찾아야 한다.
+//
+// V22.9.150 홈 개편: 상한은 그대로다. 이 부하·이 날의 새 홈은 38,073 B(옛 홈 39,086 B)로 재진다. 새 홈은 월·화요일에 ‘지난주 한 장’ 이 더해져 이 날(수요일)보다
+// 약 1.1 KB 크게 재지지만(이 부하의 12월 7일 39,158 B) 그 날도 상한 안이다 — 여유가 줄면 재는 날을 월요일로 옮겨 본다.
 const HOME_HTML_BUDGET = 41 * 1024 + 1024;
   ok(homeBytes <= HOME_HTML_BUDGET, `홈 초기 HTML 이 예산 안이다 (${homeBytes} bytes, 예산 ${HOME_HTML_BUDGET})`);
 
@@ -96,7 +104,15 @@ const HOME_HTML_BUDGET = 41 * 1024 + 1024;
 
   // 4. 스크립트는 이미 받고 있던 내비 자산에 넣었다. 홈 HTML 에 <script> 가
   //    늘지 않아야 "초기 HTML 증가 0" 이 성립한다.
-  eq((home.text.match(/<script\b[^>]*\bsrc="/g) || []).length, 4, "홈이 부르는 외부 스크립트 수가 그대로다");
+  // V22.9.150 홈 개편: 외부 스크립트는 넷에서 다섯이 됐다 — 늘어난 하나는 새 홈 자산(/assets/home-v….js, 그래프 짚기·‘새로’ 표)이고 지연 로드와 상관없다.
+  // 지키려는 것(수정 폼을 늦게 받으려고 스크립트를 더하지 않는다)은 그대로라, 늘어난 것이 그 하나뿐이고 그 자산이 지연 로드 처리를 담지 않았는지 본다.
+  const scriptSources = [...home.text.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
+  const homeScripts = scriptSources.filter((src) => /^\/assets\/home-v\d+\.js$/.test(src));
+  eq(scriptSources.length, 5, `홈이 부르는 외부 스크립트는 예전 넷에 새 홈 자산 하나다 (${scriptSources.join(", ")})`);
+  eq(homeScripts.length, 1, "늘어난 스크립트는 새 홈 자산 하나뿐이다");
+  const homeAsset = await get(homeScripts[0] || "/assets/none.js", "");
+  eq(homeAsset.response.status, 200, "새 홈 자산이 서빙된다");
+  eq(/data-ab-edit-src|fragment=1/.test(homeAsset.text), false, "새 홈 자산은 지연 로드 처리를 담지 않는다(그 처리는 여전히 내비 자산 한 곳)");
   ok(home.text.includes('src="/assets/accountbook-nav-v22987.js"'), "지연 로드 처리가 들어간 내비 자산을 새 주소로 받는다");
   const navAsset = await get("/assets/accountbook-nav-v22987.js", "");
   eq(navAsset.response.status, 200, "새 내비 자산이 서빙된다");

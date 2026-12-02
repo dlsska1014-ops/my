@@ -6,7 +6,9 @@
 //      시나리오의 사진 목록과 같은 차례이고, base64 → 바이트 수·SHA-256·WebP 머리·크기(390×844 의 2배)·주소(/assets/real-screen-<key>-v229146.webp)가
 //      맞으며, 넷을 합쳐 240,000 B 이하다. 생성 파일 머리의 시나리오 SHA-256 = 지금 시나리오 파일(빌드 블록 뺀 글) — 문장·기대값을 바꾸면 사진을
 //      다시 찍어야 한다.
+//      V22.9.150: 사진을 다시 찍어 지금 묶음은 새 생성 파일(…-v229150.js, 주소 …-v229150.webp)이고, 앞 판 묶음(…-v229146.js)은 그 판의 바이트 그대로 남는다.
 //   2. 사진 주소: GET 200·image/webp·1년 immutable·nosniff·CORP same-origin·ETag, 바이트 = 생성 파일. HEAD 는 빈 몸. 모르는 이름·다른 판 번호 404.
+//      V22.9.150: 앞 판 주소(…-v229146.webp)도 그 판의 바이트·ETag 로 200 이다(5분 캐시된 공개 화면이 뒤늦게 부른다). 404 는 모르는 이름·두 판보다 오래된 판 번호.
 //   3. 시나리오를 지금 코드로 다시 보낸다(tools/build-real-screens.mjs 의 seedRealScreensScenario — 사진을 만든 것과 같은 함수): 문장마다 저장된
 //      기록(날짜·구분·금액·분류·결제수단·메모·원문, 방은 보낸 사람) = 시나리오 expect, 기록 수, 정산 답의 송금 = transfers, 웹 정산 화면의 송금 제안 순서,
 //      그 세션으로 연 네 화면(사진을 찍은 주소)의 HTML 에 checks 글이 모두 있고 대체 글(alt)의 금액·비율도 그 화면에 있다.
@@ -20,16 +22,21 @@
 //      계산표 자산 주소는 지금 판 v229146(1년 캐시), 앞 판 v229140 은 같은 내용, 두 판 전 v229139 는 404.
 //   7. 수정일: 새 내용이 생긴 다섯 쪽(/·/kakao-guide·/group-accountbook·/demo·/privacy)의 화면·구조화 데이터·사이트맵 = REAL_SCREENS_COPY_DATE_V229146,
 //      그 날짜인 쪽은 이 다섯과 V22.9.145 의 /updates·/kakao-sentences 뿐이다(‘가상’ 낱말만 바뀐 글은 수정일을 올리지 않는다 — V22.9.140 규칙).
+//      V22.9.150: 사진을 싣는 네 쪽(/·/kakao-guide·/group-accountbook·/demo)의 수정일은 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)이고 /privacy 는 그대로다.
 // 사진의 픽셀은 이 검사가 다시 그리지 않는다(Chrome 이 필요하다). 화면이 바뀌면 3 의 checks 가 먼저 떨어지고, 그때 tools/build-real-screens.mjs 로
 // 다시 찍고 주소의 판 번호를 올린다.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as audit from "./lib-audit-v22934.mjs";
-import { AB_REAL_SCREENS_IMAGES_V229146 } from "../src/modules/assets/real-screens-images-v229146.js";
+// V22.9.150: 홈을 새로 짜 사진 네 장을 다시 찍었다 — 지금 묶음(IMAGES_NOW)은 새 생성 파일이고, 주소의 판 번호(v229146 → v229150)는 사진을 만드는 도구의 값(SHOT_VERSION)을 읽는다.
+// 앞 판 묶음(IMAGES_PREVIOUS)은 그 판의 바이트 그대로 남아 옛 주소로 계속 나간다 — 공개 화면 HTML 이 5분 캐시라 배포 직전에 받은 화면이 옛 주소의 사진을 뒤늦게(lazy) 부른다(적용분 Codex).
+// 다음에 사진을 다시 찍는 판은 지금 묶음을 앞 판 자리로 옮기고(아래 PREVIOUS_SHOT_VERSION·PREVIOUS_SHOT_SHA256) 그 앞 묶음을 뺀다 — 주는 주소는 최근 두 판 것만이다.
+import { AB_REAL_SCREENS_IMAGES_V229146 as IMAGES_PREVIOUS } from "../src/modules/assets/real-screens-images-v229146.js";
+import { AB_REAL_SCREENS_IMAGES_V229150 as IMAGES_NOW } from "../src/modules/assets/real-screens-images-v229150.js";
 import * as scenario from "../src/modules/public/real-screens-scenario-v229146.js";
-import { POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146 } from "../src/modules/public/site-config.js";
+import { POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146, REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
 import { PUBLIC_WORKSHEETS_V229106 } from "../src/modules/public/worksheet-pages.js";
-import { SHOTS, SHOT_HEIGHT, SHOT_SCALE, SHOT_WIDTH, realScreensScenarioHash, seedRealScreensScenario, webpSize } from "../tools/build-real-screens.mjs";
+import { ASSET_VERSION as SHOT_VERSION, SHOTS, SHOT_HEIGHT, SHOT_SCALE, SHOT_WIDTH, realScreensScenarioHash, seedRealScreensScenario, webpSize } from "../tools/build-real-screens.mjs";
 
 const { app, BASE, fixture, withClock } = audit;
 const { REAL_SCREENS_CLOCK_V229146: CLOCK, REAL_SCREENS_PERSONAL_V229146: PERSONAL, REAL_SCREENS_ROOM_V229146: ROOM, REAL_SCREENS_SHOTS_V229146: SHOT_META } = scenario;
@@ -56,14 +63,26 @@ const changelogHead = (read("CHANGELOG.md").split("\n").find((line) => /^## V22\
 const HEAD_DATE = (changelogHead.match(/ · (\d{4}-\d{2}-\d{2}) · /) || [])[1] || "";
 const dayNumber = (ymd) => Math.round(Date.parse(`${ymd}T00:00:00Z`) / 86400000);
 const FIVE = ["/", "/kakao-guide", "/group-accountbook", "/demo", "/privacy"];
+// V22.9.150: 앞 판 주소는 1년 캐시(immutable)로 이미 나간 주소라 바이트가 바뀌면 안 된다 — V22.9.146 운영 판이 내려보낸 사진 네 장의 SHA-256(그 판 생성 파일에 적힌 값)을 적어 둔다.
+const PREVIOUS_SHOT_VERSION = "v229146";
+const PREVIOUS_SHOT_SHA256 = {
+  home: "69c914c727ea34498c82ea47a2bfffc9e2f9d406200aec2f463d0fd53111c5dc",
+  list: "bc37c6bfdf420e7f06a6a4387ef86added54758016111434506245da27e93744",
+  room: "f85a0bb67c7dfbb8afdde37596d6ec63cfbf84c1f321c7bd446e6e643de8b18a",
+  settle: "2b82aa5607e792300c134475ae9f75403dc0ff574c192d48d50f85d87c935e3c",
+};
+// V22.9.150: 사진을 다시 찍은 판(주소의 판 번호 v229150 → ‘V22.9.150’)의 CHANGELOG 머리 줄 날짜 — 사진을 싣는 쪽의 수정일이 그 판 날짜 뒤(앞날)가 아닌지 본다.
+const SHOT_RELEASE = SHOT_VERSION.replace(/^v(\d{2})(\d)(\d+)$/, "V$1.$2.$3");
+const shotChangelogHead = (read("CHANGELOG.md").split("\n").find((line) => line.startsWith(`## ${SHOT_RELEASE}-`) || line.startsWith(`## ${SHOT_RELEASE} `)) || "");
+const SHOT_HEAD_DATE = (shotChangelogHead.match(/ · (\d{4}-\d{2}-\d{2}) · /) || [])[1] || "";
 
 // ── 1. 사진 파일 ─────────────────────────────────────────────────────────────
 {
-  eq(AB_REAL_SCREENS_IMAGES_V229146.map((item) => item.key).join(","), KEYS.join(","), "1 사진 네 장(홈·내역·방 내역·정산)이 차례대로 있다");
+  eq(IMAGES_NOW.map((item) => item.key).join(","), KEYS.join(","), "1 사진 네 장(홈·내역·방 내역·정산)이 차례대로 있다");
   eq(SHOT_META.map((item) => item.key).join(","), KEYS.join(","), "1 시나리오의 사진 목록도 같은 차례다");
   eq(SHOTS.map((item) => item.key).join(","), KEYS.join(","), "1 도구가 찍는 화면 목록도 같은 차례다");
   let total = 0;
-  for (const item of AB_REAL_SCREENS_IMAGES_V229146) {
+  for (const item of IMAGES_NOW) {
     const bytes = Buffer.from(item.base64, "base64");
     total += bytes.length;
     eq(bytes.length, item.bytes, `1 ${item.key}: base64 를 풀면 적힌 바이트 수다`);
@@ -72,36 +91,59 @@ const FIVE = ["/", "/kakao-guide", "/group-accountbook", "/demo", "/privacy"];
     try { size = webpSize(bytes); } catch (error) { ok(false, `1 ${item.key}: WebP 머리 — ${error.message}`); }
     ok(size.width === SHOT_WIDTH * SHOT_SCALE && size.height === SHOT_HEIGHT * SHOT_SCALE && item.width === size.width && item.height === size.height, `1 ${item.key}: WebP 크기 ${size.width}×${size.height} = 390×844 의 2배`);
     ok(item.cssWidth === SHOT_WIDTH && item.cssHeight === SHOT_HEIGHT, `1 ${item.key}: 화면 크기는 390×844 다`);
-    eq(item.path, `/assets/real-screen-${item.key}-v229146.webp`, `1 ${item.key}: 1년 캐시 주소`);
+    eq(item.path, `/assets/real-screen-${item.key}-${SHOT_VERSION}.webp`, `1 ${item.key}: 1년 캐시 주소(${SHOT_VERSION})`);
     ok(META.get(item.key) && META.get(item.key).label && META.get(item.key).alt.length >= 40 && Array.isArray(META.get(item.key).checks) && META.get(item.key).checks.length >= 3, `1 ${item.key}: 이름·대체 글·대조할 글이 시나리오에 있다`);
   }
   ok(total > 100000 && total <= 240000, `1 사진 네 장을 합친 크기 ${total} B 가 240,000 B 이하다`);
-  const generated = read("src/modules/assets/real-screens-images-v229146.js");
+  // V22.9.150: 지금 묶음의 생성 파일은 도구가 쓰는 판 번호의 파일이다(…-v229150.js) — 앞 판 파일의 머리에는 그 판 때의 시나리오 SHA-256 이 남아 있어 지금 시나리오와 견주지 않는다.
+  const generated = read(`src/modules/assets/real-screens-images-${SHOT_VERSION}.js`);
   const header = generated.split("\n").slice(0, 6).join("\n");
   const recorded = (header.match(/시나리오 파일 SHA-256 ([0-9a-f]{64})/) || [])[1] || "";
   eq(recorded, realScreensScenarioHash(read("src/modules/public/real-screens-scenario-v229146.js")), "1 생성 파일 머리의 시나리오 SHA-256 = 지금 시나리오 파일(빌드 블록 뺀 글) — 다르면 tools/build-real-screens.mjs 로 다시 찍는다");
   ok(/그림 (?:HeadlessChrome|Chrome)\/\d+\.\d+\.\d+\.\d+/.test(header) && header.includes("WebP 품질 80"), "1 생성 파일 머리에 그린 Chrome 판·WebP 품질이 있다");
+  // V22.9.150: 앞 판 묶음 — 네 장이 같은 차례로 남아 있고 주소는 옛 판 번호 그대로이며, base64 를 풀면 그 파일에 적힌 바이트 수·SHA-256 이고 그 값이 V22.9.146 이 내려보낸 사진의 것이다.
+  eq(IMAGES_PREVIOUS.map((item) => item.key).join(","), KEYS.join(","), "1 앞 판 묶음에도 사진 네 장이 차례대로 남아 있다");
+  ok(PREVIOUS_SHOT_VERSION !== SHOT_VERSION && new Set([...IMAGES_NOW, ...IMAGES_PREVIOUS].map((item) => item.path)).size === KEYS.length * 2, `1 두 묶음의 주소 여덟 개가 서로 다르다(${PREVIOUS_SHOT_VERSION} · ${SHOT_VERSION})`);
+  for (const item of IMAGES_PREVIOUS) {
+    const bytes = Buffer.from(item.base64, "base64");
+    eq(item.path, `/assets/real-screen-${item.key}-${PREVIOUS_SHOT_VERSION}.webp`, `1 앞 판 ${item.key}: 옛 1년 캐시 주소(${PREVIOUS_SHOT_VERSION}) 그대로다`);
+    ok(bytes.length === item.bytes && sha256(bytes) === item.sha256, `1 앞 판 ${item.key}: base64 를 풀면 그 파일에 적힌 바이트 수·SHA-256 이다`);
+    eq(sha256(bytes), PREVIOUS_SHOT_SHA256[item.key], `1 앞 판 ${item.key}: 그 판이 내려보낸 사진 그대로다(이미 나간 immutable 주소의 바이트는 바꾸지 않는다)`);
+  }
+  ok(IMAGES_NOW.some((item) => item.sha256 !== (IMAGES_PREVIOUS.find((old) => old.key === item.key) || {}).sha256), "1 두 묶음에 바이트가 다른 사진이 있다(바뀐 사진이 없으면 주소의 판 번호를 올릴 까닭이 없다)");
 }
 
 // ── 2·4·5·6·7: 공개 화면(로그인 없음) ─────────────────────────────────────────
 await fixture(async (fx) => {
   // 2. 사진 주소
-  for (const item of AB_REAL_SCREENS_IMAGES_V229146) {
+  for (const item of IMAGES_NOW) {
     const response = await get(fx, item.path, { accept: "image/webp,*/*" });
     eq(response.status, 200, `2 ${item.key}: GET 200`);
     eq(response.headers.get("content-type"), "image/webp", `2 ${item.key}: image/webp`);
     eq(response.headers.get("cache-control"), "public, max-age=31536000, immutable", `2 ${item.key}: 1년 immutable`);
     ok(response.headers.get("x-content-type-options") === "nosniff" && response.headers.get("cross-origin-resource-policy") === "same-origin", `2 ${item.key}: nosniff·CORP same-origin`);
-    eq(response.headers.get("etag"), `"ab-real-screen-${item.key}-v229146"`, `2 ${item.key}: ETag`);
+    eq(response.headers.get("etag"), `"ab-real-screen-${item.key}-${SHOT_VERSION}"`, `2 ${item.key}: ETag`);
     eq(sha256(response.bytes), item.sha256, `2 ${item.key}: 내려보낸 바이트 = 생성 파일`);
     const head = await get(fx, item.path, {}, "HEAD");
     ok(head.status === 200 && head.bytes.length === 0 && head.headers.get("content-type") === "image/webp", `2 ${item.key}: HEAD 200·빈 몸`);
   }
-  for (const path of ["/assets/real-screen-nope-v229146.webp", "/assets/real-screen-home-v229145.webp", "/assets/real-screen-home-v229146.png"]) {
+  // V22.9.150: 앞 판 주소도 그 판의 바이트·ETag·1년 캐시 그대로 200 이다(예전 단언은 404 — 5분 캐시된 공개 화면이 옛 주소의 사진을 뒤늦게 불러 깨졌다, 적용분 Codex).
+  // 지금 묶음을 위에서 먼저 불러 두었으므로, 푼 바이트를 주소가 아니라 key 로 기억하면 여기서 옛 주소가 새 사진을 낸다(두 묶음의 key 가 같다).
+  for (const item of IMAGES_PREVIOUS) {
+    const response = await get(fx, item.path, { accept: "image/webp,*/*" });
+    ok(response.status === 200 && response.headers.get("content-type") === "image/webp" && response.headers.get("cache-control") === "public, max-age=31536000, immutable", `2 앞 판 ${item.key}: 옛 주소도 GET 200·image/webp·1년 immutable (${response.status} ${response.headers.get("cache-control")})`);
+    ok(response.headers.get("x-content-type-options") === "nosniff" && response.headers.get("cross-origin-resource-policy") === "same-origin", `2 앞 판 ${item.key}: nosniff·CORP same-origin`);
+    eq(response.headers.get("etag"), `"ab-real-screen-${item.key}-${PREVIOUS_SHOT_VERSION}"`, `2 앞 판 ${item.key}: ETag 는 옛 판 번호 그대로`);
+    eq(sha256(response.bytes), PREVIOUS_SHOT_SHA256[item.key], `2 앞 판 ${item.key}: 내려보낸 바이트 = 그 판의 사진`);
+    const head = await get(fx, item.path, {}, "HEAD");
+    ok(head.status === 200 && head.bytes.length === 0 && head.headers.get("content-type") === "image/webp" && head.headers.get("etag") === `"ab-real-screen-${item.key}-${PREVIOUS_SHOT_VERSION}"`, `2 앞 판 ${item.key}: HEAD 200·빈 몸`);
+  }
+  // V22.9.150: 404 는 모르는 이름(지금·앞 판 번호 모두)·두 판보다 오래된 판 번호(v229145)·다른 확장자다 — 앞 판의 홈 사진 주소는 위에서 200 으로 본다.
+  for (const path of [`/assets/real-screen-nope-${SHOT_VERSION}.webp`, `/assets/real-screen-nope-${PREVIOUS_SHOT_VERSION}.webp`, "/assets/real-screen-home-v229145.webp", `/assets/real-screen-home-${SHOT_VERSION}.png`, `/assets/real-screen-home-${PREVIOUS_SHOT_VERSION}.png`]) {
     const response = await get(fx, path, { accept: "image/webp,*/*" });
     ok(response.status === 404 && response.headers.get("content-type") !== "image/webp", `2 ${path}: 없는 사진은 404`);
   }
-  const post = await get(fx, "/assets/real-screen-home-v229146.webp", { "content-type": "application/octet-stream" }, "POST");
+  const post = await get(fx, `/assets/real-screen-home-${SHOT_VERSION}.webp`, { "content-type": "application/octet-stream" }, "POST");
   ok(!(post.status === 200 && post.headers.get("content-type") === "image/webp"), `2 POST 는 사진을 내지 않는다(${post.status})`);
 
   // 4. 공개 화면의 사진 절
@@ -112,7 +154,7 @@ await fixture(async (fx) => {
     const attr = (name) => decode((m[1].match(new RegExp(`\\b${name}="([^"]*)"`)) || [])[1] || "");
     return { src: attr("src"), width: attr("width"), height: attr("height"), alt: attr("alt"), loading: attr("loading"), decoding: attr("decoding") };
   });
-  const keysOf = (body) => images(body).map((img) => (img.src.match(/^\/assets\/real-screen-([a-z]+)-v229146\.webp$/) || [])[1] || `?${img.src}`);
+  const keysOf = (body) => images(body).map((img) => (img.src.match(new RegExp(`^/assets/real-screen-([a-z]+)-${SHOT_VERSION}\\.webp$`)) || [])[1] || `?${img.src}`);
   const [cy, cm, cd] = CLOCK.split("-").map(Number);
   const method = `예시 데이터로 찍은 실제 웹 가계부 화면이에요(휴대폰 화면 폭 390px, ${cy}년 ${cm}월 ${cd}일 정오 기준).`;
   const expectFigures = {
@@ -137,12 +179,15 @@ await fixture(async (fx) => {
     }
     ok(html.includes(".pubShots{") && html.includes(".pubShotLog{"), `4 ${path}: 사진 CSS 를 싣는다`);
     ok(!html.includes('class="pubFlow"'), `4 ${path}: 예전 화살표 그림이 없다`);
+    // V22.9.150: 화면은 지금 판 주소만 싣는다 — 앞 판 주소(…-v229146.webp)는 캐시된 옛 화면이 부를 때만 쓰인다(쪽 어디에도 없다 — 사진 묶음 밖 포함).
+    const shotSrcs = [...html.matchAll(/\/assets\/real-screen-[a-z]+-v\d+\.[a-z]+/g)].map((m) => m[0]);
+    ok(shotSrcs.length > 0 && shotSrcs.every((src) => IMAGES_NOW.some((item) => item.path === src)) && !html.includes(`-${PREVIOUS_SHOT_VERSION}.webp`), `4 ${path}: 싣는 사진 주소 ${shotSrcs.length}개는 모두 지금 판(${SHOT_VERSION})이고 앞 판 주소(${PREVIOUS_SHOT_VERSION})는 하나도 없다`);
   }
   for (const path of ["/faq", "/budget-guide", "/privacy"]) ok(!pages.get(path).html.includes(".pubShots{") && !pages.get(path).html.includes('class="pubShots"'), `4 ${path}: 사진이 없는 쪽은 사진 CSS 를 싣지 않는다`);
   const home = pages.get("/").html;
   const preview = between(home, '<section class="pubLand pubLandPreview" id="app-preview"', "</section>");
   ok(preview.includes('<figure class="pubShots">') && preview.includes('href="/kakao-guide#real-screens"') && !home.includes('<figure class="pubPreview">'), "4 /: 미리보기 절은 사진이고 그 문장이 실린 안내(/kakao-guide#real-screens)로 이어진다");
-  ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes("real-screen-settle-v229146.webp"), "4 /: 공동 가계부 묶음에 정산 사진");
+  ok(between(home, '<section class="pubLand pubLandGroup"', "</section>").includes(`real-screen-settle-${SHOT_VERSION}.webp`), "4 /: 공동 가계부 묶음에 정산 사진");
   const logItems = (html) => [...(between(html, '<ol class="pubShotLog">', "</ol>")).matchAll(/<li><span>([^<]*)<\/span><code>([^<]*)<\/code><em>([^<]*)<\/em><\/li>/g)].map((m) => [decode(m[1]), decode(m[2]), decode(m[3])]);
   const personalLog = PERSONAL.messages.map((msg) => [dayLabel(msg.day), msg.text, msg.expect ? `${msg.expect.category} · ${won(msg.expect.amount)}` : /예산/.test(msg.text) ? "예산 설정" : "이름 정하기"]);
   const roomLog = ROOM.messages.map((msg) => [`${dayLabel(msg.day)} · ${ROOM.members[msg.who]}`, msg.text, msg.expect ? `${ROOM.members[msg.who]} 지출 ${won(msg.expect.amount)}` : /정산$/.test(msg.text) ? "이번 달 정산 답" : `${ROOM.members[msg.who]} 이름 정하기`]);
@@ -238,16 +283,22 @@ await fixture(async (fx) => {
 
   // 7. 수정일
   ok(/^\d{4}-\d{2}-\d{2}$/.test(REAL_SCREENS_COPY_DATE_V229146) && (!HEAD_DATE || REAL_SCREENS_COPY_DATE_V229146 <= HEAD_DATE), `7 수정일 상수(${REAL_SCREENS_COPY_DATE_V229146})는 날짜 꼴이고 이 판 날짜(${HEAD_DATE}) 뒤가 아니다`);
+  // V22.9.150: 사진을 싣는 네 쪽의 수정일은 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)로 옮겨 갔고, 사진과 상관없는 /privacy 는 V22.9.146 의 글 날짜 그대로다.
+  const SHOT_PAGES = Object.keys(expectFigures);
+  ok(/^\d{4}-\d{2}-\d{2}$/.test(REAL_SCREENS_SHOT_DATE_V229150) && REAL_SCREENS_SHOT_DATE_V229150 > REAL_SCREENS_COPY_DATE_V229146 && /^\d{4}-\d{2}-\d{2}$/.test(SHOT_HEAD_DATE) && REAL_SCREENS_SHOT_DATE_V229150 <= SHOT_HEAD_DATE, `7 사진을 다시 찍은 날 상수(${REAL_SCREENS_SHOT_DATE_V229150})는 날짜 꼴이고 V22.9.146 의 글 날짜(${REAL_SCREENS_COPY_DATE_V229146})보다 뒤이며 사진을 다시 찍은 판 ${SHOT_RELEASE} 의 날짜(${SHOT_HEAD_DATE || "CHANGELOG 머리 줄 없음"}) 뒤가 아니다`);
   for (const path of FIVE) {
+    const date = SHOT_PAGES.includes(path) ? REAL_SCREENS_SHOT_DATE_V229150 : REAL_SCREENS_COPY_DATE_V229146;
     const html = pages.has(path) ? pages.get(path).html : (await get(fx, path)).html;
-    ok(html.includes(`"dateModified":"${REAL_SCREENS_COPY_DATE_V229146}"`) && html.includes(`<time datetime="${REAL_SCREENS_COPY_DATE_V229146}">`), `7 ${path}: 화면·구조화 데이터 수정일 = ${REAL_SCREENS_COPY_DATE_V229146}`);
-    eq((entries.find((entry) => entry.path === path) || {}).lastmod, REAL_SCREENS_COPY_DATE_V229146, `7 ${path}: 사이트맵 lastmod`);
+    ok(html.includes(`"dateModified":"${date}"`) && html.includes(`<time datetime="${date}">`), `7 ${path}: 화면·구조화 데이터 수정일 = ${date}`);
+    eq((entries.find((entry) => entry.path === path) || {}).lastmod, date, `7 ${path}: 사이트맵 lastmod`);
   }
   // V22.9.147: /updates 의 lastmod 는 가장 새 업데이트 소식 묶음의 날짜라 뒤 판이 묶음을 더하면 옮겨 간다 — 그 쪽은 따로 본다(이 판 또는 뒤 판).
   const updatesLastmod = (entries.find((entry) => entry.path === "/updates") || {}).lastmod || "";
   ok(updatesLastmod >= REAL_SCREENS_COPY_DATE_V229146, `7 /updates 의 lastmod(${updatesLastmod})는 이 날짜이거나 뒤 판의 업데이트 소식 날짜다`);
-  const sameDay = entries.filter((entry) => entry.lastmod === REAL_SCREENS_COPY_DATE_V229146 && entry.path !== "/updates").map((entry) => entry.path).sort();
-  eq(sameDay.join(" "), [...FIVE, "/kakao-sentences"].sort().join(" "), "7 그 날짜인 쪽은 다섯 쪽과 V22.9.145 의 /kakao-sentences 뿐이다(‘가상’ 낱말만 바뀐 글은 그대로, /updates 는 위에서 따로)");
+  // V22.9.150: ‘그 날짜인 쪽’ 을 두 날짜로 나눠 본다 — V22.9.146 의 글 날짜에는 /privacy 와 /kakao-sentences 가 남고, 사진을 다시 찍은 날에는 사진을 싣는 네 쪽만 있다.
+  const sameDay = (date) => entries.filter((entry) => entry.lastmod === date && entry.path !== "/updates").map((entry) => entry.path).sort().join(" ");
+  eq(sameDay(REAL_SCREENS_COPY_DATE_V229146), ["/privacy", "/kakao-sentences"].sort().join(" "), "7 V22.9.146 의 글 날짜인 쪽은 /privacy 와 V22.9.145 의 /kakao-sentences 뿐이다(‘가상’ 낱말만 바뀐 글은 그대로, /updates 는 위에서 따로)");
+  eq(sameDay(REAL_SCREENS_SHOT_DATE_V229150), SHOT_PAGES.slice().sort().join(" "), "7 사진을 다시 찍은 날인 쪽은 사진을 싣는 네 쪽뿐이다(다른 글의 수정일은 올리지 않는다, /updates 는 위에서 따로)");
   for (const [path, date] of [["/emergency-fund-basics", "2026-10-12"], ["/budget-ratio-guide", "2026-11-22"], ["/shared-living-cost-rules", "2026-11-22"]]) eq((entries.find((entry) => entry.path === path) || {}).lastmod, date, `7 ${path}: 낱말만 바뀐 글은 수정일 그대로`);
 });
 
@@ -303,6 +354,16 @@ try {
       ok(altNumbers.length >= 2, `3 ${shot.key}: 대체 글에 금액·비율이 있다`);
       const absent = altNumbers.filter((n) => !response.html.includes(n));
       eq(absent.join(" "), "", `3 ${shot.key}: 대체 글의 금액·비율이 지금 화면에 있다`);
+      // V22.9.150: 홈 대체 글이 말하는 그래프가 지금 화면의 그래프인지도 본다 — 숫자만 대조한 탓에 새 홈에 없는 ‘지출 막대’ 를 말하는 글이 그대로 남았었다(적용분 Codex).
+      if (shot.key === "home") {
+        const chart = (response.html.match(/<figure class="hv2Chart[\s\S]*?<\/figure>/) || [""])[0];
+        const said = decode((chart.match(/ role="img" aria-label="([^"]*)"/) || [])[1] || "");
+        const [, clockMonth, clockDay] = CLOCK.split("-").map(Number);
+        ok(said.startsWith(`${clockMonth}월 1일부터 오늘까지 쓴 돈 `) && chart.includes(` data-today="${clockDay}" `) && meta.alt.includes(`${clockMonth}월 1일부터 오늘(${clockDay}일)까지 쓴 돈이 쌓여 가는 흐름 그래프`), `3 home: 대체 글의 그래프 기간(${clockMonth}월 1일 ~ 오늘 ${clockDay}일)이 지금 화면의 흐름 그래프와 같다 — ${said.slice(0, 40)}`);
+        const drawn = [["예산 80만 원 선", '<line class="hv2Cap" ', ">예산 80만</span>"], ["고르게 쓸 때의 선", '<line class="hv2Even" ', '<span class="hv2KeyEven">고르게 쓸 때</span>'], ["이대로면 선", '<polyline class="hv2Proj" ', '<span class="hv2KeyProj">이대로면</span>']];
+        const undrawn = drawn.filter(([phrase, mark, label]) => !(meta.alt.includes(phrase) && chart.includes(mark) && chart.includes(label))).map(([phrase]) => phrase);
+        eq(undrawn.join(" / "), "", "3 home: 대체 글이 말하는 세 선(예산·고르게 쓸 때·이대로면)이 지금 화면의 그래프에 그려져 있다");
+      }
       if (shot.key === "settle") {
         const text = visible(response.html);
         const start = text.indexOf("송금 횟수를 줄인 제안");

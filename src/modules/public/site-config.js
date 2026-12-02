@@ -8,7 +8,7 @@ import { escapeHtml } from "../domain/transactions-core.js";
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.149-RECURRING-SIMPLE";
+const APP_VERSION = "V22.9.150-HOME-FLOW";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -198,8 +198,11 @@ const PUBLIC_COPY_REVISION_DATE = POLICY_NOTICE_DATE;
 // 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다). ‘가상’ → ‘예시’ 낱말만 바뀐 글은 수정일을 올리지 않는다
 // (V22.9.140 규칙 — 본문·예제가 바뀐 글에만 수정일).
 const REAL_SCREENS_COPY_DATE_V229146 = "2026-11-25";
+// V22.9.150: 홈을 새로 짜 실제 화면 사진 네 장과 /demo 의 홈 미리보기를 바꾼 날. 사진을 싣는 공개 화면 네 곳(첫 화면·/kakao-guide·/group-accountbook·/demo)의 수정일이다.
+// 처리방침(/privacy)의 날짜는 위 상수 그대로다(사진과 상관없는 글의 개정일).
+const REAL_SCREENS_SHOT_DATE_V229150 = "2026-12-01";
 // V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더하고 표 위 문단·표 이름의 ‘가상’ 을 고쳐 수정일이 위 날짜다(그 앞 = 2026-11-16, V22.9.126).
-const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_COPY_DATE_V229146;
+const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
 // V22.9.146 애드센스 B5(사용자 2026-11-25 결정 6 = 예): 처리방침 2절 이용 목적에 ‘개인을 알아볼 수 없게 집계한 이용 통계를 서비스 안내 글에
 // 공개’ 를 더하는 개정의 시행일. 이용 목적이 늘어나는 변경이라 12절에 따라 시행 30일 전부터 알린다. 화면에는 공고일을 적지 않는다(배포일이
 // 밀려도 틀린 날짜가 남지 않게) — 이 판을 2026-12-04 까지 운영에 올리면 시행일 0시까지 만 30일이 넘는다(12-05 낮에 올리면 모자란다)(검사가 CHANGELOG 머리 줄 날짜와 대조하고, 업로드 대조 때
@@ -623,15 +626,15 @@ export {
   APP_MODE, APP_VERSION, BUSINESS_FOOTER_INFO, DEFAULT_PUBLIC_BASE_URL,
   KAKAO_GUIDE_COPY_REVISION_DATE, KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS,
   POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE,
-  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146, adSlotMarkup,
-  adfitUnitStatus, adsHeadMarkup, adsHeaders, adsMode, adsPolicyLinks, adsPolicyNetwork,
-  adsPolicyText, adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName,
-  canonicalRedirectResponse, cardPerformanceEnabled, currentRequestBaseUrl, envFlagEnabled,
-  handleKakaoCommandSystemPage, hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled,
-  kakaoChatCommandCatalog, kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg,
-  memeCardsEnabled, normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled,
-  publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav,
-  publicSupportEmail, renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml,
-  termsNoticeLineHtml,
+  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146,
+  REAL_SCREENS_SHOT_DATE_V229150, adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders, adsMode,
+  adsPolicyLinks, adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106,
+  adsensePublisherIdForTxt, appName, canonicalRedirectResponse, cardPerformanceEnabled,
+  currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
+  hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled, kakaoChatCommandCatalog,
+  kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg, memeCardsEnabled,
+  normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled, publicAdsenseHead,
+  publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav, publicSupportEmail,
+  renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml, termsNoticeLineHtml,
 };
 // @build:exports-end

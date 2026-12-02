@@ -66,11 +66,19 @@ eq(countTabStops('<details open><summary>s</summary><a href="/a">a</a><a href="/
 eq(countTabStops('<details><summary>s</summary><details open><summary>t</summary><a href="/a">a</a></details></details>').length, 1, "닫힌 접기 안의 열린 접기도 세지 않는다");
 eq(countTabStops('<details open><summary>s</summary><details><summary>t</summary><a href="/a">a</a></details></details>').length, 2, "열린 접기 안의 닫힌 접기는 summary 만 센다");
 
+// V22.9.150 홈 개편: 시계를 2026-07-15(수요일) 정오 KST 로 고정한다(서버의 검증 전용 고정 시계). 새 홈은 이번 달 화면에만 서는 카드가 정지점을 더한다
+// (‘하루 금액 계산’ 접기, 이번 주의 ‘달력’ 링크, 앞으로 나갈 돈의 ‘정기 수입·지출’ 링크). 예전처럼 벽시계에 맡기면 이 검사의 달(2026-07)은 늘 지난달 화면이라
+// 그 정지점을 재지 못하고, 벽시계의 달로 따로 뜨던 ‘이번 달’ 화면은 달마다 다른 화면이었다. 이제 한 화면(이번 달 홈)에서 천장과 이번 주 일곱 칸을 함께 잰다.
+// 수요일인 까닭: 월·화요일에만 서는 ‘지난주 한 장’(‘요약 복사’ 단추 하나)과 달 초 7일까지의 챌린지(링크 하나)가 없는 평소 날이다.
+const previousFixedNow = globalThis.__AB_QA_FIXED_NOW_MS;
+globalThis.__AB_QA_FIXED_NOW_MS = Date.parse("2026-07-15T12:00:00+09:00");
+
 const fixture = await createV2265QaFixture();
 try {
   const response = await app.fetch(new Request(`${ORIGIN}/app?month=2026-07&household_id=house-home`, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});
   eq(response.status, 200, "홈이 렌더된다");
   const html = await response.text();
+  eq(html.includes('class="appMonthAway"'), false, "잰 홈이 이번 달이다(다른 달 보기 띠 없음)");
 
   // 화면 폭별로 살아 있는 내비가 다르다. 숨은 쪽은 탭 순서에서도 빠진다.
   const slice = (start, end) => countTabStops(html.slice(start, end)).length;
@@ -94,9 +102,14 @@ try {
   // 900px 이상에서는 입력 바가 숨는다(CSS) — 화면에서 키보드로 지나는 정지점은 오히려 준다.
   // V22.9.97 후원 진입점(사용자 2026-11-02 "후원 페이지가 보이지 않아"): 홈 탭 맨 아래 ‘후원하기’ 한 줄(모든 폭)과 사이드바 아래 ‘후원하기’(데스크톱 사이드바·
   // 휴대폰 서랍) 링크가 하나씩 생겨 전체 63→65·데스크톱 56→58, 모바일(사이드바 제외)은 홈 줄만 늘어 40→41.
-  ok(total <= 65, `가벼운 픽스처의 전체 정지점이 65개 이하다 (${total})`);
-  ok(desktop <= 58, `가벼운 픽스처의 데스크톱 정지점이 58개 이하다 (${desktop})`);
-  ok(mobile <= 41, `가벼운 픽스처의 모바일 정지점이 41개 이하다 (${mobile})`);
+  // V22.9.150 홈 개편: 재는 화면이 이번 달 홈(고정 시계)이 되고 본문이 바뀌어 천장을 실측으로 다시 고정한다(65→63·58→56·41→39). 예전 천장은 V22.9.137 홈
+  // 단순화가 줄인 값을 담지 않아 옛 홈 실측(같은 화면 61·54·37)보다 넉넉했다. 새 홈은 옛 홈보다 둘 많다 — 이번 주의 ‘달력’ 과 어디에 썼나의 ‘소비 분석’ 링크
+  // (앞으로 나갈 돈의 ‘정기 수입·지출’ 은 옛 정기 카드 링크의 자리다). 본문의 정지점 29개: ‘하루 금액 계산’ 접기 1 · 한 줄로 기록하기 1 · ‘달력’ 1 ·
+  // ‘정기 수입·지출’ 1 · 최근 내역 7(캘린더·필터 접기·행 다섯) · ‘소비 분석’ 1 · 요약 카드 2(홈 구성·리포트 보기) · 바로가기 접기 1 · 소비 흐름 접기 1 ·
+  // 빠른 입력 12 · 후원하기 1.
+  ok(total <= 63, `가벼운 픽스처의 전체 정지점이 63개 이하다 (${total})`);
+  ok(desktop <= 56, `가벼운 픽스처의 데스크톱 정지점이 56개 이하다 (${desktop})`);
+  ok(mobile <= 39, `가벼운 픽스처의 모바일 정지점이 39개 이하다 (${mobile})`);
 
   // -------------------------------------------------------------------------
   // 실사용 부하에서 다시 잰다 — 여기가 진짜 천장이다
@@ -142,9 +155,10 @@ try {
   // V22.9.83: 위와 같은 까닭으로 62→68·55→61, 모바일 48→45.
   // V22.9.86 T-14: 같은 입력 바로 68→69·61→62·45→46.
   // V22.9.97 후원 진입점: 위와 같은 두 링크로 69→71·62→64·46→47.
-  ok(heavyTotal <= 71, `실사용 부하의 전체 정지점이 71개 이하다 (${heavyTotal})`);
-  ok(heavyDesktop <= 64, `실사용 부하의 데스크톱 정지점이 64개 이하다 (${heavyDesktop})`);
-  ok(heavyMobile <= 47, `실사용 부하의 모바일 정지점이 47개 이하다 (${heavyMobile})`);
+  // V22.9.150 홈 개편: 위와 같은 까닭으로 71→68·64→61·47→44(이번 달 홈 실측 — 옛 홈의 같은 화면은 66·59·42. 최근 내역이 열 줄이라 가벼운 픽스처보다 행 다섯만큼 많다).
+  ok(heavyTotal <= 68, `실사용 부하의 전체 정지점이 68개 이하다 (${heavyTotal})`);
+  ok(heavyDesktop <= 61, `실사용 부하의 데스크톱 정지점이 61개 이하다 (${heavyDesktop})`);
+  ok(heavyMobile <= 44, `실사용 부하의 모바일 정지점이 44개 이하다 (${heavyMobile})`);
   // 지시서의 출발점(모바일 54)보다는 부하가 걸린 쪽에서도 아래여야 한다.
   ok(heavyMobile < 54, `부하가 걸려도 모바일 정지점이 지시서 기준선 54보다 적다 (${heavyMobile})`);
 
@@ -173,10 +187,13 @@ try {
   // 까지를 뜻하므로, 이 조각은 사실상 문서 나머지 전체였다 — includes 검사는 그래도
   // 통과했지만 정지점 하한은 아무것도 재지 못하고 있었다. 실제로 있는 경계로 바꾼다.
   // Authenticated draft-scope attributes may follow the panel class.
+  // V22.9.150 홈 개편: 빠른 입력이 본문 맨 아래로 내려가 최근 내역보다 뒤다. 끝 경계를 '<section id="feed"' 로 두면 시작보다 앞이라 구간이 빈다(위 V22.8.99 와
+  // 같은 함정). 그 섹션 자신의 닫는 태그로 잡고, 그 태그가 정말 이 섹션의 것인지(안에 다른 섹션이 없는지)도 본다.
   const addStart = html.indexOf('<section id="add" class="panel"');
-  const addEnd = html.indexOf('<section id="feed"');
+  const addEnd = html.indexOf("</section>", addStart);
   ok(addStart > 0 && addEnd > addStart, "빠른 입력 구간의 경계가 응답에 실제로 있다");
   const addPanel = html.slice(addStart, addEnd);
+  eq((addPanel.match(/<section\b/g) || []).length, 1, "빠른 입력 구간 안에 다른 섹션이 없다(닫는 태그가 그 섹션의 것이다)");
   eq(/<details class="[^"]*"[^>]*>\s*<summary>[^<]*<\/summary>\s*<div class="smartLine"/.test(addPanel), false, "한 줄 입력을 접지 않는다");
   for (const [label, marker] of [
     ["한 줄 입력", 'id="smartInput"'],
@@ -198,21 +215,26 @@ try {
   // -------------------------------------------------------------------------
   // 일곱 칸을 링크로 두면 그것만으로 정지점이 일곱 개 늘어난다. 달력에서 이미
   // 같은 실수를 했고(PR6), 그래서 이 블록은 정보 표시로만 만들었다.
-  // 앱의 이번 달은 한국 시각이다. UTC 로 세면 매월 1일 오전 9시 전에 지난달을 가리켜 스트립이 없다.
-  const now = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7);
-  const thisMonth = await app.fetch(new Request(`${ORIGIN}/app?month=${now}&household_id=house-home`, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});
-  const thisMonthHtml = await thisMonth.text();
-  const stripStart = thisMonthHtml.indexOf('<ol class="homeWeek"');
-  ok(stripStart > 0, "이번 달 홈에 7일 스트립이 있다");
+  // V22.9.150 홈 개편: 옛 ‘최근 7일’ 띠(ol.homeWeek)는 없어지고 ‘이번 주’ 일곱 칸(월~일, ol.hv2Days)이 그 자리다. 일곱 칸 전체가 그림 하나(role="img")라
+  // 칸에는 정지점이 없고, 달력으로 가는 길은 칸 밖의 링크 하나다. 시계가 고정이라 위에서 뜬 홈이 곧 이번 달 화면이다(예전에는 벽시계의 달로 따로 떴다).
+  const thisMonthHtml = html;
+  const stripStart = thisMonthHtml.indexOf('<ol class="hv2Days"');
+  ok(stripStart > 0, "이번 달 홈에 이번 주 일곱 칸이 있다");
   const strip = thisMonthHtml.slice(stripStart, thisMonthHtml.indexOf("</ol>", stripStart));
-  eq(countTabStops(strip).length, 0, "스트립은 탭 정지점을 쓰지 않는다");
+  eq(countTabStops(strip).length, 0, "일곱 칸은 탭 정지점을 쓰지 않는다");
   eq((strip.match(/<li/g) || []).length, 7, "칸은 일곱 개다");
   eq((strip.match(/aria-current="date"/g) || []).length, 1, "오늘이 한 칸만 표시된다");
-  // 지난 달에는 그리지 않는다 — "최근 7일"은 오늘 기준이라 지난 달에서는 뜻이 없다.
-  const pastHtml = html;
-  eq(pastHtml.includes('<ol class="homeWeek"'), false, "지난 달 화면에는 7일 스트립을 그리지 않는다");
+  eq(thisMonthHtml.includes('<ol class="homeWeek"'), false, "옛 최근 7일 띠는 없다(이번 주 일곱 칸이 대신한다)");
+  const weekCard = (thisMonthHtml.match(/<section class="hv2Card hv2Week"[\s\S]*?<\/section>/) || [""])[0];
+  eq(countTabStops(weekCard).length, 1, "이번 주 카드의 정지점은 달력으로 가는 링크 하나다");
+  // 지난 달에는 그리지 않는다 — "이번 주"는 오늘 기준이라 지난 달에서는 뜻이 없다.
+  const past = await app.fetch(new Request(`${ORIGIN}/app?month=2026-06&household_id=house-home`, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});
+  const pastHtml = await past.text();
+  ok(past.status === 200 && pastHtml.includes('class="appMonthAway"'), "지난 달 화면을 떴다(다른 달 보기 띠가 있다)");
+  eq(pastHtml.includes('<ol class="hv2Days"'), false, "지난 달 화면에는 이번 주 일곱 칸을 그리지 않는다");
   // 7.1 이 지시한 중복 제거가 되돌아가지 않았는지.
   eq(thisMonthHtml.includes('class="homeSpendHero"'), false, "'N월 지출' 카드가 다시 생기지 않았다");
+  eq((thisMonthHtml.match(/<section class="hv2Card hv2Hero/g) || []).length, 1, "머리 카드(P0)는 화면에 하나다");
 
   // -------------------------------------------------------------------------
   // 달력은 정지점 하나 — PR6 이 정한 규칙이 되돌아가지 않았는지
@@ -230,6 +252,8 @@ try {
   }
 } finally {
   fixture.restore();
+  if (previousFixedNow === undefined) delete globalThis.__AB_QA_FIXED_NOW_MS;
+  else globalThis.__AB_QA_FIXED_NOW_MS = previousFixedNow;
 }
 
 console.log(`V22.8.96 홈 탭 정지점 검사 통과 (${checks} checks)`);

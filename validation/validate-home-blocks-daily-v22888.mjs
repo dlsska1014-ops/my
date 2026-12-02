@@ -69,10 +69,14 @@ const noFixedItems = (fixture) => {
   fixture.db.accountbook_recurring = fixture.db.accountbook_recurring.filter((rule) => rule.household_id !== householdId);
   fixture.db.accountbook_settings = fixture.db.accountbook_settings.filter((row) => row.key !== `reserve_plans:${householdId}`);
 };
+// V22.9.150 홈 개편: 하루 계획 줄은 예산 카드 아래의 문장 상자(.homeDailyPlan)에서 머리 카드(P0, .hv2Hero) 안의 문장 칸(.hv2Say)으로 옮겼다 —
+// 문장을 만드는 계산(속도 문장·하루 금액·월말 예상)은 그대로다. 아래 갈래들은 같은 문장을 새 자리에서 읽는다.
 const planOf = (html) => {
-  const block = (html.match(/<div class="homeDailyPlan[^"]*">[\s\S]*?<\/div>/) || [""])[0];
+  const block = (html.match(/<div class="hv2Say[^"]*">[\s\S]*?<\/div>/) || [""])[0];
   return { block, text: block.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() };
 };
+const heroOf = (html) => (html.match(/<section class="hv2Card hv2Hero[\s\S]*?<\/section>/) || [""])[0];
+const wonIn = (html, pattern) => { const found = html.match(pattern); return found ? Number(found[1].replace(/,/g, "")) : NaN; };
 
 // ---------------------------------------------------------------------------
 // 1. DB 질의 수는 늘지 않아야 한다. 이 릴리스가 쓰는 값은 전부 이미 받아 둔 것이다.
@@ -92,19 +96,32 @@ eq(baseline.calls.filter((path) => path.includes("transactions")).length, 2, "�
 // ---------------------------------------------------------------------------
 // 2. M2 합치기. 화면에 34px 대표 숫자는 하나뿐이어야 한다.
 // ---------------------------------------------------------------------------
-eq((baseline.html.match(/class="homeBudgetAmount"/g) || []).length, 1, "대표 숫자 카드는 화면에 하나다");
-ok(baseline.html.includes('class="homeBudgetToday"'), "오늘 쓴 돈이 P0 안의 한 줄로 들어왔다");
+// V22.9.150 홈 개편: P0 는 머리 카드(.hv2Hero)다. 대표 숫자는 그 카드의 큰 숫자(.hv2Big — 옛 .homeBudgetAmount) 하나이고, 오늘 쓴 돈은 그 카드 밑줄
+// (.hv2Foot — 옛 .homeBudgetToday)의 한 칸이다. 합친 숫자의 뜻이 그대로인지도 본다 — 큰 숫자 = 같은 카드 밑줄의 예산 − 예산 쓴 돈.
+const baselineHero = heroOf(baseline.html);
+eq((baseline.html.match(/<section class="hv2Card hv2Hero/g) || []).length, 1, "P0 머리 카드는 화면에 하나다");
+eq((baseline.html.match(/<p class="hv2Big[ "]/g) || []).length, 1, "대표 숫자 카드는 화면에 하나다");
+ok(/<div class="hv2Foot">[\s\S]*<div><span>오늘 쓴 돈<\/span><b/.test(baselineHero), "오늘 쓴 돈이 P0 안의 한 줄로 들어왔다");
+eq(baseline.html.split("오늘 쓴 돈").length - 1, 1, "오늘 쓴 돈은 화면에 그 한 줄뿐이다");
 eq(baseline.html.includes("homeMetric homeToday"), false, "오늘 쓴 돈이 더 이상 별도 타일이 아니다");
-ok(baseline.html.includes("이번 달 쓸 수 있는 돈"), "P0 의 이름은 쓸 수 있는 돈이다");
+ok(baselineHero.includes('<h2 class="hv2Eyebrow" id="hv2HeroT">이번 달 쓸 수 있는 돈</h2>'), "P0 의 이름은 쓸 수 있는 돈이다");
+eq(wonIn(baselineHero, /<p class="hv2Big"><b [^>]*>([\d,]+)<\/b><small>원<\/small><\/p>/),
+  wonIn(baselineHero, /<div><span>예산<\/span><b>([\d,]+)원<\/b><\/div>/) - wonIn(baselineHero, /<div><span>예산 쓴 돈<\/span><b>([\d,]+)원<\/b><\/div>/),
+  "P0 의 큰 숫자는 같은 카드의 예산에서 예산 쓴 돈을 뺀 값이다");
 
 // ---------------------------------------------------------------------------
 // 3. M3 하루 환산 — 네 갈래. 0 으로 나누거나 음수를 보여 주면 안 된다.
 // ---------------------------------------------------------------------------
 const noBudget = await renderHome();
 const noBudgetPlan = planOf(noBudget.html);
-ok(noBudgetPlan.block.includes("homeDailyPlanEmpty"), "예산이 없으면 안내 줄로 바뀐다");
+// V22.9.150 홈 개편: 안내 줄에 따로 붙던 표식(.homeDailyPlanEmpty)은 없다 — 문장 칸에 속도 문장(<p>) 없이 예산 설정 링크 한 줄만 있는 꼴이 안내 줄이다.
+ok(/^<div class="hv2Say"><a href="[^"]*">[^<]*<\/a><\/div>$/.test(noBudgetPlan.block), "예산이 없으면 안내 줄로 바뀐다");
 ok(noBudgetPlan.text.includes("예산을 설정하면 하루 기준이 생겨요"), "현행 문구를 유지한다");
 ok(/href="\/budgets\?/.test(noBudgetPlan.block), "그 줄에서 예산 설정으로 갈 수 있다");
+// V22.9.150 홈 개편: 예산이 없는 달의 P0 는 쓸 수 있는 돈을 지어내지 않는다 — 이름이 ‘이번 달 지출’ 이고 사용률을 적지 않는다(옛 큰 글자 ‘예산 미설정’ 도 없다).
+const noBudgetHero = heroOf(noBudget.html);
+ok(noBudgetHero.includes('<h2 class="hv2Eyebrow" id="hv2HeroT">이번 달 지출</h2>') && !noBudget.html.includes("쓸 수 있는 돈") && !noBudgetHero.includes('class="hv2Rate"') && !noBudget.html.includes("예산 미설정"),
+  "예산이 없으면 P0 의 이름은 이번 달 지출이고 쓸 수 있는 돈·사용률을 말하지 않는다");
 
 const slow = await renderHome((fixture) => { addTotalBudget(fixture, 3000000); addExpense(fixture, 200000); });
 const slowPlan = planOf(slow.html);
@@ -157,7 +174,10 @@ globalThis.__AB_QA_FIXED_NOW_MS = pinnedNow;
 
 const over = await renderHome((fixture) => { addTotalBudget(fixture, 500000); addExpense(fixture, 900000); });
 const overPlan = planOf(over.html);
-ok(overPlan.block.includes("homeDailyPlanOver"), "초과는 따로 표시된다");
+// V22.9.150 홈 개편: 초과 표시는 문장 칸의 is-over(옛 .homeDailyPlanOver)이고, 머리 카드도 같은 상태를 색만이 아니라 글로 말한다(상태 표 ‘예산을 넘었어요’).
+ok(overPlan.block.startsWith('<div class="hv2Say is-over">'), "초과는 따로 표시된다");
+ok(/<section class="hv2Card hv2Hero is-over"/.test(over.html) && heroOf(over.html).includes('<span class="hv2Chip is-over">예산을 넘었어요</span>'), "초과는 P0 의 상태 표가 글로도 말한다");
+ok(!slowPlan.block.includes("is-over") && !fastPlan.block.includes("is-over") && !/hv2Hero is-over|hv2Chip is-over/.test(slow.html + fast.html), "넘지 않은 달에는 초과 표시가 없다");
 // V22.9.86 T-12: 초과 문장은 §3-6 ‘예산을 N원 넘었어요. …’다(예전 ‘이번 달 예산을 N원 넘겼어요’).
 ok(/예산을 [\d,]+원 넘었어요\. 예산을 늘리거나 남은 기간 지출을 줄여 보세요\./.test(overPlan.text), `초과 금액을 말한다 (${overPlan.text})`);
 eq(/하루 [\d,]+원/.test(overPlan.text), false, "초과 상태에서 하루 기준 숫자를 함께 보여 주지 않는다");
@@ -174,9 +194,25 @@ eq(pastMonth.status, 200, "지난달 화면이 열린다");
 // V22.9.86 T-12: 하루 계획 줄의 클래스가 ‘homeDailyPlan homePace’가 되어 예전 정확한 태그 비교는 늘 거짓이 된다. 클래스 앞머리로 본다
 // (지난달은 초과여도 줄이 없다 — 지시서 §3-6 ‘지난달 보는 중’ 흐름). 이 픽스처의 지난달에는 예산이 없어 예전처럼
 // ‘예산을 설정하면 하루 기준이 생겨요’ 링크(homeDailyPlanEmpty)만 있다.
-eq(/class="homeDailyPlan(?! homeDailyPlanEmpty")/.test(pastMonth.html), false, "지난달에는 하루 환산을 보여 주지 않는다");
-eq(pastMonth.html.includes("--ab-today"), false, "지난달 게이지에는 오늘 표시가 없다");
-eq(pastMonth.html.includes('class="homeBudgetToday"'), false, "지난달에는 오늘 쓴 돈 줄도 접는다");
+// V22.9.150 홈 개편: 지난달에는 문장 칸(.hv2Say)이 아예 없다 — 하루 환산도, 예산 설정 권유도(지난달에 하루 기준을 만들 수는 없다. 옛 홈은 예산 없는 지난달에
+// 권유 링크를 남겼다). 오늘 쓴 돈 칸도 없다. 머리 카드 자체는 지난달에도 있다.
+ok(heroOf(pastMonth.html).length > 0, "지난달에도 P0 머리 카드는 있다");
+eq(pastMonth.html.includes('class="hv2Say'), false, "지난달에는 하루 환산을 보여 주지 않는다");
+eq(pastMonth.html.includes("오늘 쓴 돈"), false, "지난달에는 오늘 쓴 돈 줄도 접는다");
+// V22.9.150 홈 개편: 게이지의 오늘 표시(--ab-today)는 흐름 그래프의 오늘 표시(축의 ‘오늘’ 과 읽기 이름의 ‘오늘까지’)가 이어받았다. 위 지난달은 예산·기록이 없어
+// 그래프가 서지 않으므로, 예산과 지출을 둔 지난달로 따로 본다 — 지난달 그래프는 말일까지 그리고 오늘을 표시하지 않는다. 이번 달 그래프와 맞대어 본다.
+const pastSpent = await renderHome((fixture) => {
+  fixture.db.accountbook_budgets = fixture.db.accountbook_budgets.filter((row) => row.household_id !== householdId || row.month !== previousMonth);
+  fixture.db.transactions = fixture.db.transactions.filter((row) => row.household_id !== householdId || !String(row.transaction_date).startsWith(previousMonth));
+  fixture.db.accountbook_budgets.push({ id: "total-past", household_id: householdId, month: previousMonth, category: "__total", amount: 1000000, created_at: `${previousMonth}-01T00:00:00.000Z` });
+  fixture.db.transactions.push({ id: "plan-past", household_id: householdId, user_id: "user-bin", transaction_date: `${previousMonth}-02`, type: "expense", amount: 200000, category: "식비", memo: "지난달 지출", payment_method: "현금", source: "web", created_at: `${previousMonth}-02T09:00:00.000Z` });
+}, previousMonth);
+const chartOf = (html) => (html.match(/<figure class="hv2Chart[\s\S]*?<\/figure>/) || [""])[0];
+const pastChart = chartOf(pastSpent.html);
+ok(chartOf(baseline.html).includes(">오늘</span>"), "이번 달 그래프에는 오늘 표시가 있다");
+ok(pastChart.startsWith('<figure class="hv2Chart is-past"') && !pastChart.includes("오늘"), "지난달 게이지(흐름 그래프)에는 오늘 표시가 없다");
+eq(pastSpent.html.includes('class="hv2Say'), false, "예산이 있는 지난달에도 하루 환산을 보여 주지 않는다");
+eq(pastSpent.html.includes("오늘 쓴 돈"), false, "예산이 있는 지난달에도 오늘 쓴 돈 줄을 접는다");
 
 // ---------------------------------------------------------------------------
 // 4. 온보딩. 완료 후에도 남아 자리를 차지하던 것이 M2 가 지목한 문제였다.

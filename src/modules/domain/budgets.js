@@ -128,7 +128,11 @@ async function fetchMobileHomeSettings(env, householdId = "", month = currentMon
   const values = new Map(safeArray(rows).map((row) => [String(row.key || ""), row.value]));
   return {
     aliases: normalizeMemberAliasMap(values.get(memberAliasSettingsKey(householdId)) || {}),
-    reservePlans: options.includeReserve ? (settingsUnavailable ? null : normalizeReservePlanList(values.get(reservePlansKey(householdId)) || [], householdId)) : [],
+    // V22.9.150 Codex 검토 8: 값은 있는데 해석할 수 없으면(깨진 JSON·배열이 아닌 꼴) 빈 목록이 아니라 null — 홈이 읽은 일부만으로
+    // ‘앞으로 나갈 돈’ 을 확정해 말하지 않고, 조회 실패와 같은 ‘불러오지 못했어요’ 를 보인다. 키가 없거나 빈 값이면 예전처럼 빈 목록.
+    reservePlans: options.includeReserve ? (settingsUnavailable ? null : (() => {
+      try { return normalizeReservePlanList(values.get(reservePlansKey(householdId)), householdId, { strict: true }); } catch (_) { return null; }
+    })()) : [],
     paymentAssets: options.includePayment ? normalizePaymentAssetList(values.get(paymentAssetsKey(householdId)) || [], householdId) : [],
     challengeValue: parseJsonSetting(values.get(reportChallengeSettingsKey(householdId)) || {}, {}),
     memberPolicy: options.includeMemberPolicy ? homeMemberPolicyValue(values.get(memberPolicySettingsKey(householdId))) : "",

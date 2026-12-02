@@ -425,6 +425,23 @@ await section("T-30", async () => {
       if (state) {
         // 라이트 값은 그대로 두었다(경고 #c2410c·초과 #b91c1c) — 라이트 모드는 달라지지 않는다.
         eq(backgroundOf(css, card(false, "")), state === "warn" ? "#c2410c" : "#b91c1c", `라이트 ${label} 카드 배경은 예전 값 그대로`);
+        // V22.9.150 홈 개편: 홈의 예산 막대가 머리 카드의 흐름 그래프가 됐다. 같은 예산 상태의 홈은 그 게이지 토큰을 그대로 읽어 선을 칠한다
+        // (빠듯·85% 넘음 = ‘이대로면’ 점선, 넘음 = 쓴 돈 실선). 다크의 밝은 토큰 값이 어두운 카드 면 위에서 보인다는, 토큰의 뜻을 바꾸지 않은 까닭이
+        // 새 홈에서도 그대로인지 본다(아래 ‘기본’ 갈래의 옛 막대 줄은 셸 자산에 남은 규칙을 지킨다 — 홈은 그 막대를 더 그리지 않는다).
+        const home = await page(fx, `/app?month=2026-07&household_id=${HH}`);
+        const heroState = state === "warn" ? "is-tight" : "is-over";
+        ok(home.status === 200 && home.html.includes(`<section class="hv2Card hv2Hero ${heroState}"`), `홈 머리 카드도 같은 상태(${heroState})로 그려진다`);
+        const homeCss = await servedCss(fx, home.html);
+        const [lineTag, lineClass, lineToken, lineName] = state === "warn" ? ["polyline", "hv2Proj", "--ab12-gauge-warn", "‘이대로면’ 점선"] : ["path", "hv2Line", "--ab12-gauge-over", "쓴 돈 실선"];
+        for (const dark of [false, true]) {
+          const theme = dark ? "다크" : "라이트";
+          const hero = pathOf(home.html, byClass("section", "hv2Hero"), { dark, label: "홈 머리 카드(.hv2Hero)" });
+          const line = pathOf(home.html, byClass(lineTag, lineClass), { dark, label: `홈 그래프 ${lineName}(.${lineClass})` });
+          const stroke = hexOf(computed(homeCss, line, "stroke"));
+          const want = hexOf(computed(homeCss, hero, lineToken));
+          ok(!!stroke && stroke === want && want === (dark ? (state === "warn" ? "#fbbf24" : "#f87171") : (state === "warn" ? "#c2410c" : "#b91c1c")), `${theme} 홈 ${label} 그래프의 ${lineName}은 게이지 토큰(${lineToken}) 색 그대로다 (${stroke})`);
+          aa(stroke, backgroundOf(homeCss, hero), `${theme} 홈 ${label} 그래프의 ${lineName}은 카드 면 위에서 보인다`, 3);
+        }
       } else {
         // 게이지 토큰은 뜻을 바꾸지 않았다: 다크에서 밝은 값(막대·글자용), 라이트에서 진한 값. 홈·내비·리포트 게이지가 그 토큰을 그대로 읽는다.
         const token = (dark, name) => computed(css, card(dark, ""), name);
@@ -727,11 +744,18 @@ await section("T-24", async () => {
         const pcNote = (pc.html.match(/<h2>주간 리포트<\/h2><p class="muted">([\s\S]*?)<\/p>/) || [])[1] || "";
         ok(pcNote.includes("월요일부터: 7/13(월)~7/15(수)") && !pcNote.includes("일요일부터"), `${zone}: PC 분석의 주간 리포트도 같은 기준 문장을 적는다(V22.9.89: 일요일 시작 안내 없음)`);
         ok(/<div class="weeklyHead"><b>30,000원<\/b>/.test(pc.html), `${zone}: PC 분석의 이번 주 합계도 30,000원 그대로`);
+        // V22.9.150 홈 개편: 기본 홈은 소비 흐름을 접어 두고 그래프를 싣지 않는다(예전에는 기본 홈이 곧 ‘일별’ 그래프를 실었다). 기간을 고르면
+        // (trend=daily|weekly|monthly) 예전 그래프가 열린 채 온다. 그래서 ‘주별’ 탭 홈은 이제 기본 홈보다 크다 — 견줄 상대는 예전의 기본 화면이던
+        // ‘일별’ 탭 홈이다(안내 문장을 더한 ‘주별’ 이 그보다 크지 않다). 기본 홈은 그래프도 안내 문장도 싣지 않아 홈 예산 상한과 상관없다는 것도 함께 본다.
         const daily = await page(fx, `/app?month=2026-07&household_id=${HH}`, { headers: { "user-agent": DESKTOP } });
-        ok(!daily.html.includes("월요일~일요일(홈 캘린더의 한 줄)"), `${zone}: 기본(일별) 홈에는 새 안내 문장이 없다(홈 HTML 은 ‘주별’ 탭에서만 조금 늘었다)`);
+        ok(!daily.html.includes("월요일~일요일(홈 캘린더의 한 줄)"), `${zone}: 기본 홈에는 새 안내 문장이 없다(홈 HTML 은 ‘주별’ 탭에서만 조금 늘었다)`);
+        ok(daily.html.includes('<details class="homeInsights hv2Trend">') && !daily.html.includes('class="dailyCell') && !daily.html.includes('class="weeklyTrendGrid"'), `${zone}: 기본 홈은 소비 흐름을 접어 두고 일별·주별 그래프를 싣지 않는다`);
+        const dailyTab = await page(fx, `/app?month=2026-07&household_id=${HH}&trend=daily`, { headers: { "user-agent": DESKTOP } });
+        ok(dailyTab.status === 200 && dailyTab.html.includes('<details class="homeInsights hv2Trend" open>') && dailyTab.html.includes('class="dailyCell') && !dailyTab.html.includes("월요일~일요일(홈 캘린더의 한 줄)"), `${zone}: ‘일별’ 을 고르면 일별 그래프가 열린 채 오고 거기에도 주 기준 안내 문장은 없다`);
         const home = await page(fx, `/app?month=2026-07&household_id=${HH}&trend=weekly`, { headers: { "user-agent": DESKTOP } });
         eq(home.status, 200, `${zone}: 홈 ‘주별’ 탭이 열린다`);
-        ok(home.html.length <= daily.html.length, `${zone}: ‘주별’ 탭 홈(${home.html.length}바이트)은 기본 홈(${daily.html.length}바이트)보다 크지 않다 — 안내 문장이 홈 예산 상한을 넘기지 않는다`);
+        ok(home.html.includes('<details class="homeInsights hv2Trend" open>') && home.html.length <= dailyTab.html.length, `${zone}: ‘주별’ 탭 홈(${home.html.length}바이트)은 ‘일별’ 탭 홈(${dailyTab.html.length}바이트)보다 크지 않다 — 안내 문장이 그래프를 연 홈을 더 키우지 않는다`);
+        ok(daily.html.length < home.html.length, `${zone}: 기본 홈(${daily.html.length}바이트)은 그래프를 싣지 않아 ‘주별’ 탭 홈(${home.html.length}바이트)보다 작다 — 안내 문장이 기본 홈의 예산 상한을 건드리지 않는다`);
         const grid = (home.html.match(/<div class="weeklyTrendGrid"[\s\S]*?<p class="homeTrendHint"[^>]*>([^<]*)<\/p>/) || []);
         ok(!!grid[0], `${zone}: 주별 격자 아래에 기준 안내(.homeTrendHint)가 있다`);
         ok((grid[1] || "").includes("월요일~일요일") && (grid[1] || "").includes("잘린 주"), `${zone}: 홈 ‘주별’ 탭이 한 주를 월요일~일요일로 세고 달 경계에서 잘린 주를 알린다(V22.9.89)`);

@@ -58,8 +58,17 @@ try {
   eq(fixture.db.transactions.length, before + 1, 'repeated commit cannot duplicate selected transaction');
   const home = await request('/app?month=2026-07&household_id=house-home');
   eq(home.response.status, 200, 'home renders');
-  ok(home.html.includes('<details class="homeInsights"'), 'secondary insights can be expanded without JavaScript');
-  eq((home.html.match(/class="dailyCell /g) || []).length, 31, 'fold retains every day of the chart');
+  // V22.9.150 홈 개편: 접힌 ‘소비 흐름’ 은 기간 탭 링크 셋과 안내 한 줄만 싣는다(날마다 쌓인 흐름은 머리 카드의 그래프가 늘 그린다 — 홈 HTML 예산).
+  // 탭은 스크립트 없는 링크(trend=daily|weekly|monthly)이고, 고르면 예전 그래프가 열린 채(open) 온다 — 31일 칸은 그 화면에서 센다.
+  const fold = (home.html.match(/<details class="homeInsights hv2Trend"[^>]*>[\s\S]*?<\/details>/) || [''])[0];
+  ok(fold.startsWith('<details class="homeInsights hv2Trend"><summary>소비 흐름</summary>') && ['daily', 'weekly', 'monthly'].every(key => new RegExp(`<a href="/app\\?[^"]*trend=${key}#homeTrend">`).test(fold)), 'secondary insights can be expanded without JavaScript');
+  eq((home.html.match(/class="dailyCell /g) || []).length, 0, 'the folded home leaves the daily grid out until a period is chosen');
+  const heroChart = (home.html.match(/<figure class="hv2Chart[^>]*>/) || [''])[0];
+  const heroSeries = ((heroChart.match(/ data-s="([^"]*)"/) || [])[1] || '').split(',').filter(Boolean);
+  ok(heroChart.includes(' data-days="31"') && heroChart.includes(' data-today="15"') && heroSeries.length === 15, 'the hero chart keeps the day-by-day flow on the default home');
+  const daily = await request('/app?month=2026-07&household_id=house-home&trend=daily');
+  ok(daily.html.includes('<details class="homeInsights hv2Trend" open><summary>소비 흐름</summary>'), 'choosing a period opens the fold without JavaScript');
+  eq((daily.html.match(/class="dailyCell /g) || []).length, 31, 'fold retains every day of the chart');
   ok(home.html.includes('class="abDailyHelp"'), 'calculation explanation has a non-JavaScript fallback');
   // V22.9.137 U-13: 리포트 카드가 기본으로 꺼진 홈에서는 ‘홈 구성’ 링크가 요약 카드 머리(homeSummaryEdit)에 있다 — 켠 홈이면 리포트 머리(homeReportsEdit). 어느 쪽이든 하나다.
   const layoutLinks = home.html.match(/<a class="(?:homeReportsEdit|homeSummaryEdit)" href="\/home-layout\?[^"]*">홈 구성<\/a>/g) || [];

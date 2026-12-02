@@ -68,8 +68,9 @@ try {
 
   // 응답에 남아 있는 패널은 빠른 입력과 최근 내역 둘뿐이다. 지금 상태를 못 박아 두면,
   // 다시 만들었다 지우는 섹션이 끼어드는 순간 여기서 드러난다.
+  // V22.9.150 홈 개편: 두 패널의 순서가 바뀌었다 — 최근 내역이 위로 올라오고 빠른 입력은 본문 맨 아래다(예전에는 빠른 입력 → 최근 내역). 패널은 그대로 둘뿐이다.
   const panels = [...html.matchAll(/<section id="([a-z0-9_-]+)" class="panel"(?:\s[^>]*)?>/g)].map((match) => match[1]);
-  assert.deepEqual(panels, ["add", "feed"], `응답의 패널은 빠른 입력·최근 내역 둘뿐이다 (실제: ${panels.join(", ")})`);
+  assert.deepEqual(panels, ["feed", "add"], `응답의 패널은 최근 내역·빠른 입력 둘뿐이다 (실제: ${panels.join(", ")})`);
   checks += 1;
 
   // 예산 패널이 하던 일은 셋이었다 — 사용률을 보여 주고, 분류별 초과를 알리고,
@@ -80,7 +81,18 @@ try {
   ok(html.includes('<nav class="abNavBottom"') || html.includes('class="tab"'), "하단 탭이 살아 있다");
 
   // 사용률은 P0 게이지가 이어받았다. 숫자가 통째로 사라진 채로 이 검사가 통과하면 안 된다.
-  ok(/homeProgress/.test(html), "홈 P0 게이지가 사용률 자리를 지킨다");
+  // V22.9.150 홈 개편: 예산 막대(P0 게이지 .homeProgress)는 없어지고 머리 카드의 ‘예산 사용률 N%’(.hv2Rate)가 그 자리를 이어받았다. 표식이 있는지만 보지 않고
+  // 숫자를 본다 — 그 N 이 같은 카드 밑줄의 ‘예산’·‘예산 쓴 돈’ 으로 센 값과 같아야 한다(예산 패널이 보여 주던 사용률 그대로).
+  const heroCard = (html.match(/<section class="hv2Card hv2Hero[\s\S]*?<\/section>/) || [""])[0];
+  const usageRate = (heroCard.match(/<span class="hv2Rate">예산 사용률 <b[^>]*>(\d+)%<\/b><\/span>/) || [])[1];
+  const footWon = (label) => {
+    const found = heroCard.match(new RegExp(`<div><span>${label}</span><b>([\\d,]+)원</b></div>`));
+    return found ? Number(found[1].replace(/,/g, "")) : NaN;
+  };
+  ok(usageRate !== undefined, "홈 머리 카드가 예산 사용률 자리를 지킨다");
+  ok(footWon("예산") > 0 && footWon("예산 쓴 돈") > 0, `머리 카드 밑줄이 예산과 예산 쓴 돈을 적는다 (${footWon("예산")} · ${footWon("예산 쓴 돈")})`);
+  eq(Number(usageRate), Math.round((footWon("예산 쓴 돈") / footWon("예산")) * 100), "그 사용률은 같은 카드의 예산·예산 쓴 돈으로 센 값이다");
+  eq(/homeProgress/.test(html), false, "옛 예산 막대(게이지)는 홈에 없다");
 
   // 예산 화면 자체도 열려야 한다. 홈에서 링크만 남기고 목적지가 깨져 있으면 뜻이 없다.
   const budgetsResponse = await app.fetch(new Request(`${ORIGIN}/budgets?month=2026-07&household_id=house-home`, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});

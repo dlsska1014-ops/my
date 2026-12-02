@@ -22,6 +22,8 @@ const t = counter("V22.9.76 2026-10-14 점검 재현 결함(웹) 검사");
 const HH = "house-home";
 const strip = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
 const after = (text, marker, length = 160) => { const i = text.indexOf(marker); return i < 0 ? "" : text.slice(i, i + length); };
+// V22.9.150 홈 개편: 홈 대표 숫자가 있는 머리 카드(.hv2Hero — 머리·큰 숫자·문장·그래프·밑줄) 한 장의 마크업.
+const heroCard = (html) => (String(html || "").match(/<section class="hv2Card hv2Hero[^>]*>[\s\S]*?<\/section>/) || [""])[0];
 const tx = (id, date, type, amount, category, memo, payment = "국민카드") => ({ id, household_id: HH, user_id: "user-bin", transaction_date: date, type, amount, category, memo, payment_method: payment, source: "web", raw_text: memo, created_at: `${date}T03:00:00.000Z` });
 const onlyRows = (fx, rows) => { fx.db.transactions = fx.db.transactions.filter((r) => r.household_id !== HH).concat(rows); };
 const onlyBudgets = (fx, rows) => { fx.db.accountbook_budgets = fx.db.accountbook_budgets.filter((b) => b.household_id !== HH).concat(rows.map((b, i) => ({ id: `qa-b-${i}`, household_id: HH, created_at: "2026-10-01T00:00:00.000Z", ...b }))); };
@@ -35,11 +37,15 @@ await withClock("2026-10-03", () => fixture(async (fx) => {
     // 지정일(25일) 전에 반영한 관리비처럼 미래 날짜로 미리 적힌 지출.
     tx("f-3", "2026-10-25", "expense", 180000, "주거/관리", "관리비", "계좌이체"),
   ]);
-  const home = strip((await page(fx, `/app?month=2026-10&household_id=${HH}`)).html);
+  const homeHtml = (await page(fx, `/app?month=2026-10&household_id=${HH}`)).html;
+  const home = strip(homeHtml);
   t.ok(home.includes("지난달 1~3일보다 10,000원 덜 썼어요."), `D-3 홈은 10월 1~3일 20,000원을 9월 1~3일 30,000원과 견준다 (${(home.match(/지난달 1~3일[^.]*\./) || [""])[0]})`);
   t.ok(!home.includes("170,000원 더 썼어요"), "D-3 아직 나가지 않은 25일 관리비를 '더 썼어요'에 넣지 않는다");
   // V22.9.89 U-02: 예산이 없으면 카드 아랫줄은 ‘예산 없음’ · ‘예산 안 정한 지출 N원’(모든 지출)이다. 숫자는 예전 ‘지출 N원’과 같다.
-  t.ok(home.includes("예산 없음") && home.includes("예산 안 정한 지출 200,000원") && !home.includes("예산 쓴 돈"), "D-3 이번 달 등록 지출 합계(미래 날짜 포함)는 그대로 보인다");
+  // V22.9.150 홈 개편: 예산이 없는 달의 머리 카드는 ‘이번 달 지출’ + 그 달 지출 합계다 — 옛 아랫줄 ‘예산 안 정한 지출 N원’ 이 큰 숫자로 올라왔다(같은 값, 미래 날짜 포함).
+  // 밑줄은 ‘예산 없음’ 그대로이고, 합계에 든 미리 적은 몫(25일 관리비 180,000원)은 카드가 따로 밝힌다(그래프는 오늘까지라서).
+  const hero = strip(heroCard(homeHtml));
+  t.ok(hero.includes("이번 달 지출 200,000 원") && hero.includes("예산 없음") && hero.includes("이번 달 지출에는 오늘 뒤 날짜로 미리 적은 지출 180,000원이 들어 있어요.") && !home.includes("예산 쓴 돈"), `D-3 이번 달 등록 지출 합계(미래 날짜 포함)는 그대로 보인다 (${hero.trim().slice(0, 120)})`);
   const reports = strip((await page(fx, `/reports?month=2026-10&household_id=${HH}`)).html);
   t.ok(reports.includes("지난달 같은 기간(1~3일)보다 10,000원 덜 썼어요"), "D-3 생활비 리포트와 같은 결론이다");
 }));
@@ -153,9 +159,12 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   const noBudget = strip((await page(fx, `/my/analysis?month=2026-10&household_id=${HH}&view=report`)).html);
   const gauge = after(noBudget, "예산 사용 게이지", 200);
   t.ok(gauge.includes("잔여 예산 미설정") && gauge.includes("초과 미설정") && !gauge.includes("초과 507,000원"), `D-12 예산이 없으면 지출 전부를 '초과'로 적지 않는다 (${gauge.slice(0, 120)})`);
-  const homeNoBudget = strip((await page(fx, `/app?month=2026-10&household_id=${HH}`)).html);
-  const p0 = after(homeNoBudget, "이번 달 쓸 수 있는 돈", 80);
-  t.ok(p0.includes("예산 미설정") && !p0.includes("2,493,000"), `D-12 예산이 없으면 홈 대표 숫자에 수입−지출을 쓰지 않는다 (${p0})`);
+  const homeNoBudgetHtml = (await page(fx, `/app?month=2026-10&household_id=${HH}`)).html;
+  const homeNoBudget = strip(homeNoBudgetHtml);
+  // V22.9.150 홈 개편: 예산이 없는 달의 머리 카드는 ‘이번 달 지출’ + 그 달 지출(507,000원)이고 밑줄이 ‘예산 없음’ 이다 — 옛 큰 글 ‘예산 미설정’ 은 없다.
+  // D-12 의 뜻은 그대로다: 대표 숫자는 수입−지출(2,493,000)이 아니고, 예산이 없는데 ‘쓸 수 있는 돈’ 이라는 이름으로 숫자를 내지 않는다(홈 어디에도).
+  const p0 = strip(heroCard(homeNoBudgetHtml));
+  t.ok(p0.trim().startsWith("이번 달 지출 507,000 원") && p0.includes("예산 없음") && !p0.includes("예산 미설정") && !homeNoBudget.includes("쓸 수 있는 돈") && !homeNoBudget.includes("2,493,000"), `D-12 예산이 없으면 홈 대표 숫자에 수입−지출을 쓰지 않는다 (${p0.trim().slice(0, 80)})`);
 }));
 
 // ── D-22 목표: 마감월이 지난 목표, 전체 진행률 ──

@@ -210,6 +210,7 @@ try {
   const realisticFixture = await createV2265QaFixture();
   let realisticHomeBytes = 0;
   let realisticFeedCards = 0;
+  let realisticLargest = { bytes: 0, day: "" };
   const clockBeforeLoad = globalThis.__AB_QA_FIXED_NOW_MS;
   globalThis.__AB_QA_FIXED_NOW_MS = Date.parse("2026-07-15T12:00:00+09:00");
   try {
@@ -226,6 +227,16 @@ try {
     const realisticHtml = await realisticHome.text();
     realisticHomeBytes = Buffer.byteLength(realisticHtml);
     realisticFeedCards = (realisticHtml.match(/class="v8-tx"/g) || []).length;
+    // V22.9.150 홈 개편: 새 홈은 요일에 따라 카드가 달라져(월·화요일에만 서는 ‘지난주 한 장’, 요일마다 다른 ‘이번 주’ 일곱 칸) 15일(수)이 더는 그 달의
+    // 가장 큰 날이 아니다 — 같은 부하로 서른하루를 모두 재면 월요일이 가장 크다(7월 20일 39,261 B, 15일 37,734 B: 15일만 재면 1.5 KB 작게 잰다).
+    // 위 주석대로 이 검사는 최악 사례를 재야 하므로, 날마다 재어 가장 큰 날로도 같은 예산을 건다(가장 큰 날이 어느 날이 되든 따라간다).
+    for (let dayOfMonth = 1; dayOfMonth <= 31; dayOfMonth += 1) {
+      const dayKey = `${realisticMonth}-${String(dayOfMonth).padStart(2, "0")}`;
+      globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${dayKey}T12:00:00+09:00`);
+      const dayHome = await app.fetch(new Request(`https://malhaebook.com/app?month=${realisticMonth}&household_id=house-home`, { headers: { cookie: realisticFixture.cookie, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" } }), realisticFixture.env, {});
+      const dayBytes = dayHome.status === 200 ? Buffer.byteLength(await dayHome.text()) : Number.POSITIVE_INFINITY;
+      if (dayBytes > realisticLargest.bytes) realisticLargest = { bytes: dayBytes, day: dayKey };
+    }
   } finally {
     realisticFixture.restore();
     if (clockBeforeLoad === undefined) delete globalThis.__AB_QA_FIXED_NOW_MS;
@@ -236,10 +247,15 @@ try {
   // 6행 픽스처는 피드 카드가 6장뿐이라 예산에 항상 들어간다. 실사용 부하에서도
   // 예산을 지키는지 확인해야 카드 마크업이 커지는 회귀를 잡을 수 있다.
   ok(realisticHomeBytes <= REALISTIC_HOME_BUDGET, `personal home HTML stays within the 44 KiB realistic-load budget while viewing the current month with 200 rows (${realisticHomeBytes} bytes, budget ${REALISTIC_HOME_BUDGET})`);
+  ok(realisticLargest.bytes >= realisticHomeBytes && realisticLargest.bytes <= REALISTIC_HOME_BUDGET, `personal home HTML stays within the 44 KiB realistic-load budget on the largest day of that month as well (${realisticLargest.day}: ${realisticLargest.bytes} bytes, budget ${REALISTIC_HOME_BUDGET})`);
   eq(realisticFeedCards, 10, "realistic home still renders the standard ten feed cards");
   eq(countOf(homeHtml, 'href="/assets/mobile-home-v229138.css"'), 1, "home loads the byte-preserved base stylesheet once");
   eq(countOf(homeHtml, 'href="/assets/accountbook-shell-v229136.css"'), 1, "home loads the current shell stylesheet once");
-  ok(externalScripts.length === 4 && externalScripts.includes("/assets/accountbook-theme-v22946.js") && externalScripts.includes("/assets/mobile-home-shell-v229138.js") && externalScripts.includes("/assets/accountbook-nav-v22987.js") && externalScripts.includes("/assets/accountbook-v5-v229138.js"), "home loads the theme, preserved mobile runtime, versioned V5 navigation, and shared V5 bundle");
+  // V22.9.150 홈 개편: 홈은 새 화면 자산 둘(/assets/home-v229150.css · /assets/home-v229150.js, 1년 캐시)을 더 싣는다. 빠진 자산은 없다 —
+  // 바깥 스크립트 4 → 5(같은 주소를 두 번 싣지 않는다), 스타일시트 2 → 3. 새 스크립트는 그리기를 막지 않게 defer 로 싣는다(다른 홈 런타임과 같다).
+  eq(countOf(homeHtml, 'href="/assets/home-v229150.css"'), 1, "home loads the redesigned home stylesheet once");
+  eq(countOf(homeHtml, '<script src="/assets/home-v229150.js" defer></script>'), 1, "home loads the redesigned home runtime once, deferred");
+  ok(externalScripts.length === 5 && new Set(externalScripts).size === 5 && externalScripts.includes("/assets/accountbook-theme-v22946.js") && externalScripts.includes("/assets/mobile-home-shell-v229138.js") && externalScripts.includes("/assets/home-v229150.js") && externalScripts.includes("/assets/accountbook-nav-v22987.js") && externalScripts.includes("/assets/accountbook-v5-v229138.js"), "home loads the theme, preserved mobile runtime, redesigned home runtime, versioned V5 navigation, and shared V5 bundle");
   ok(!homeHtml.includes("mobile-home-v22810-home-shell"), "unreleased first-pass asset path is absent");
   ok(/<body class="[^"]*abMobileAppSurface[^"]*abV22812Shell[^"]*">/.test(homeHtml), "home opts into the scoped theme and unified app shell");
   // V22.9.137 U-13: 홈의 들어온 돈·나간 돈 칸(homeMetrics, V5 KPI 격자)은 ‘이번 달 요약’ 카드(homeSummary — 홈 자산이 꾸민다)로 바뀌었다.
@@ -261,6 +277,24 @@ try {
   ok(!calls.some((path) => /[?&]offset=(?!0(?:&|$))/.test(decodeURIComponent(path))), "short lists stop without an empty pagination probe");
   ok(home.headers.get("cache-control")?.includes("no-store"), "personal home HTML remains no-store");
 
+  // V22.9.150 홈 개편: 기준 픽스처 홈(35 KiB 예산)도 같은 까닭으로 날마다 잰다 — 가장 큰 날은 ‘지난주 한 장’ 과 챌린지 카드가 함께 보이는 7월 6일(월) 33,400 B 이고
+  // 15일(수)은 31,912 B 다. DB 요청 수를 보는 위 단언들이 15일 홈의 calls 를 쓰므로 그 단언들 뒤에서 잰다.
+  let largestBaselineHome = { bytes: 0, day: "" };
+  const clockBeforeSweep = globalThis.__AB_QA_FIXED_NOW_MS;
+  try {
+    for (let dayOfMonth = 1; dayOfMonth <= 31; dayOfMonth += 1) {
+      const dayKey = `2026-07-${String(dayOfMonth).padStart(2, "0")}`;
+      globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${dayKey}T12:00:00+09:00`);
+      const dayHome = await request("/app?month=2026-07&household_id=house-home");
+      const dayBytes = dayHome.status === 200 ? Buffer.byteLength(await dayHome.text()) : Number.POSITIVE_INFINITY;
+      if (dayBytes > largestBaselineHome.bytes) largestBaselineHome = { bytes: dayBytes, day: dayKey };
+    }
+  } finally {
+    if (clockBeforeSweep === undefined) delete globalThis.__AB_QA_FIXED_NOW_MS;
+    else globalThis.__AB_QA_FIXED_NOW_MS = clockBeforeSweep;
+  }
+  ok(largestBaselineHome.bytes >= homeBytes && largestBaselineHome.bytes < 35 * 1024, `personal home HTML stays below the 35 KiB baseline-fixture budget on the largest day of that month as well (${largestBaselineHome.day}: ${largestBaselineHome.bytes} bytes)`);
+
   const feedExpansionRows = Array.from({ length: 6 }, (_, index) => ({
     id: `tx-home-feed-${index + 1}`,
     household_id: "house-home",
@@ -280,7 +314,14 @@ try {
   ok(expandedHome.status === 200 && /<a class="btn homeFeedAllBtn"[^>]*href="[^"]*feed=all[^"]*#feed"[^>]*>전체 11건 조회<\/a>/.test(expandedHomeHtml), "home renders the real 11-row feed button with its dedicated contrast scope");
   fixture.db.transactions.splice(fixture.db.transactions.length - feedExpansionRows.length, feedExpansionRows.length);
 
-  const cssPaths = ["/assets/mobile-home-v229138.css", "/assets/accountbook-shell-v22811.css", "/assets/accountbook-shell-v229136.css"];
+  // V22.9.150 홈 개편: 거래내역 탭(tab=transactions)은 그대로다 — 홈 카드가 없으니 새 홈 자산 둘도 싣지 않는다(바깥 스크립트는 예전 넷).
+  const transactionsTab = await request("/app?tab=transactions&month=2026-07&household_id=house-home");
+  const transactionsTabHtml = await transactionsTab.text();
+  const transactionsTabScripts = Array.from(transactionsTabHtml.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi), (match) => match[1]);
+  ok(transactionsTab.status === 200 && transactionsTabScripts.length === 4 && !transactionsTabHtml.includes("/assets/home-v229150.") && !transactionsTabHtml.includes('class="hv2"'), "the transactions tab keeps its four runtimes and loads neither redesigned home asset");
+
+  // V22.9.150 홈 개편: 홈이 싣는 스타일시트에 새 홈 CSS 가 더해졌다 — 다른 홈 자산과 같은 전달 규칙(GET·HEAD, CSS MIME, immutable, ETag, DB 요청 없음)을 본다.
+  const cssPaths = ["/assets/mobile-home-v229138.css", "/assets/home-v229150.css", "/assets/accountbook-shell-v22811.css", "/assets/accountbook-shell-v229136.css"];
   for (const path of cssPaths) {
     const get = await request(path);
     const bytes = Buffer.from(await get.arrayBuffer());
@@ -359,6 +400,22 @@ eq(createHash("sha256").update(legacyBytes).digest("hex"), "d6ad5e2e7599274b472b
   ok(shellRuntime.includes("parseKoreanAmount") && navStart >= 0 && exerciseHomeNavState(shellRuntime.slice(navStart)), "new runtime preserves legacy behavior and synchronizes one current navigation item");
   eq(shellJsGetDatabaseCalls, 0, "V22.8.11 runtime GET requires no database access");
   eq(shellJsHeadDatabaseCalls, 0, "V22.8.11 runtime HEAD requires no database access");
+
+  // V22.9.150 홈 개편: 홈이 더 싣는 새 런타임(/assets/home-v229150.js)도 같은 전달 규칙이다(GET·HEAD, JS MIME, immutable, 판 번호가 든 ETag, DB 요청 없음).
+  // 화면은 서버가 완성해 보내므로 이 스크립트는 불려 온 뒤 요청을 더 보내지 않는다(그래프 짚기·‘새로’ 표·요약 복사뿐 — 홈의 왕복 수가 늘지 않는다).
+  const homeV2Js = await request("/assets/home-v229150.js");
+  const homeV2Runtime = await homeV2Js.text();
+  const homeV2JsGetDatabaseCalls = calls.length;
+  const homeV2Head = await request("/assets/home-v229150.js", { method: "HEAD" });
+  const homeV2HeadBody = await homeV2Head.text();
+  const homeV2JsHeadDatabaseCalls = calls.length;
+  eq(homeV2Js.status, 200, "redesigned home runtime GET succeeds");
+  ok(homeV2Head.status === 200 && homeV2HeadBody.length === 0, "redesigned home runtime HEAD succeeds without a body");
+  ok(homeV2Js.headers.get("content-type")?.startsWith("text/javascript") && homeV2Js.headers.get("cache-control")?.includes("immutable") && homeV2Runtime.length > 100, "redesigned home runtime uses immutable JavaScript delivery");
+  ok(homeV2Js.headers.get("etag") === '"home-v229150-js"' && homeV2Js.headers.get("etag") === homeV2Head.headers.get("etag"), "redesigned home runtime has a versioned ETag that matches on GET and HEAD");
+  ok(!/fetch\(|XMLHttpRequest|sendBeacon|new Image\(|EventSource|WebSocket/.test(homeV2Runtime), "redesigned home runtime sends no requests of its own");
+  eq(homeV2JsGetDatabaseCalls, 0, "redesigned home runtime GET requires no database access");
+  eq(homeV2JsHeadDatabaseCalls, 0, "redesigned home runtime HEAD requires no database access");
 
   // 이 런타임은 템플릿 리터럴 안에 문자열로 작성되므로 `\d`, `\s`, `\B`의
   // 백슬래시가 조용히 소실될 수 있다. 문법 오류가 나지 않아 문자열 포함
@@ -577,29 +634,46 @@ eq(createHash("sha256").update(legacyBytes).digest("hex"), "d6ad5e2e7599274b472b
 
   // V22.8.53: 초과 지출 시 홈의 예산 사용률 표기가 100%에서 잘리지 않아야 한다.
   // 막대 너비만 100%에서 멈추고 숫자는 실제 사용률을 보여준다.
-  const overspendFixture = await createV2265QaFixture();
-  try {
-    const overspendPost = (path, values) => app.fetch(new Request(`https://malhaebook.com${path}`, {
-      method: "POST",
-      headers: { cookie: overspendFixture.cookie, origin: "https://malhaebook.com", "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(values).toString(),
-    }), overspendFixture.env, {});
-    await overspendPost("/admin/transactions", { household_id: "house-home", month: "2026-08", type: "expense", amount: "400000", category: "식비", memo: "초과지출", transaction_date: "2026-08-05", user_id: "user-bin" });
-    await overspendPost("/admin/budget/save", { household_id: "house-home", month: "2026-08", category: "식비", amount: "200000" });
-    const overspendHome = await app.fetch(new Request("https://malhaebook.com/app?household_id=house-home&month=2026-08", { headers: { cookie: overspendFixture.cookie } }), overspendFixture.env, {});
-    const overspendHtml = await overspendHome.text();
-    // V22.8.93(9.3): 사용률 숫자가 <span data-ab-num> 로 감싸졌다. 서버가 보내는
-    // **글자**는 그대로여야 하므로(스크립트가 없어도 200% 가 보여야 한다) 태그를
-    // 걷어낸 뒤 견준다. 지키려던 것은 "표기는 실제 사용률, 막대는 100% 에서 멈춤"이다.
-    const shownRate = overspendHtml.replace(/<[^>]*>/g, "").match(/예산 사용률 (\d+)%/);
-    const barWidth = overspendHtml.match(/homeProgress"><i style="width:(\d+)%"/);
-    eq(shownRate?.[1], "200", "home shows the real budget usage rate when spending exceeds the budget");
-    eq(barWidth?.[1], "100", "home progress bar still stops at 100% width");
-    // 그리고 스크립트가 굴릴 값은 **비율**이어야 한다 — 200 을 넘기면 20,000% 가 된다.
-    const ratioAttr = overspendHtml.match(/data-ab-num="([\d.]+)" data-ab-num-style="percent"/);
-    eq(ratioAttr?.[1], "2", "the rate is handed to the script as a ratio, not a percentage");
-  } finally {
-    overspendFixture.restore();
+  // V22.9.150: 이 장면을 벽시계로 그려, 8월 5일 앞(그래프가 그날까지만 그려 5일자 40만원이 아직 없다)이나 8월 전(앞날 달 — 그래프가 없다)에 돌리면 정상 화면이 떨어졌다(적용분 Codex).
+  // 시계를 그 기록 뒤로 고정해 아래 주석의 두 경우를 모두 본다 — 8월을 이번 달로 볼 때(8월 20일)와 지난달로 볼 때(9월 10일).
+  for (const [overspendView, overspendDay] of [["viewed as the current month", "2026-08-20"], ["viewed as a past month", "2026-09-10"]]) {
+    const clockBeforeOverspend = globalThis.__AB_QA_FIXED_NOW_MS;
+    globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${overspendDay}T12:00:00+09:00`);
+    const overspendFixture = await createV2265QaFixture();
+    try {
+      const overspendPost = (path, values) => app.fetch(new Request(`https://malhaebook.com${path}`, {
+        method: "POST",
+        headers: { cookie: overspendFixture.cookie, origin: "https://malhaebook.com", "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(values).toString(),
+      }), overspendFixture.env, {});
+      await overspendPost("/admin/transactions", { household_id: "house-home", month: "2026-08", type: "expense", amount: "400000", category: "식비", memo: "초과지출", transaction_date: "2026-08-05", user_id: "user-bin" });
+      await overspendPost("/admin/budget/save", { household_id: "house-home", month: "2026-08", category: "식비", amount: "200000" });
+      const overspendHome = await app.fetch(new Request("https://malhaebook.com/app?household_id=house-home&month=2026-08", { headers: { cookie: overspendFixture.cookie } }), overspendFixture.env, {});
+      const overspendHtml = await overspendHome.text();
+      // V22.8.93(9.3): 사용률 숫자가 <span data-ab-num> 로 감싸졌다. 서버가 보내는
+      // **글자**는 그대로여야 하므로(스크립트가 없어도 200% 가 보여야 한다) 태그를
+      // 걷어낸 뒤 견준다. 지키려던 것은 "표기는 실제 사용률, 막대는 100% 에서 멈춤"이다.
+      const shownRate = overspendHtml.replace(/<[^>]*>/g, "").match(/예산 사용률 (\d+)%/);
+      eq(shownRate?.[1], "200", `home shows the real budget usage rate when spending exceeds the budget (${overspendView})`);
+      // V22.9.150 홈 개편: 예산 막대(.homeProgress)는 없어지고 머리 카드의 흐름 그래프(.hv2Chart)가 그 자리다. 지키려던 것은 그대로다 — 숫자는 실제
+      // 사용률(200%)이고 그림은 제 칸을 넘지 않는다. 그래프는 세로 눈금을 가장 큰 값에 맞추므로, 예산의 두 배를 써도 쓴 돈 선과 끝 점이 그림 안(0~100)에
+      // 머물고 예산 선은 그 아래에 그대로 보인다(선이 예산 선을 넘어 올라간 모양). 이 달을 지난달로 보든 이번 달로 보든 같은 성질이다.
+      const overspendChart = (overspendHtml.match(/<figure class="hv2Chart[\s\S]*?<\/figure>/) || [""])[0];
+      const overspendDot = overspendChart.match(/<i class="hv2Dot" style="left:([\d.]+)%;top:([\d.]+)%/);
+      const overspendCapY = Number((overspendChart.match(/<line class="hv2Cap" x1="0" y1="([\d.]+)" x2="1000" y2="([\d.]+)"/) || [])[1]);
+      const overspendLineYs = ((overspendChart.match(/<path class="hv2Line" d="M([^"]+)"/) || [])[1] || "").split("L").map((pair) => Number(pair.split(" ")[1]));
+      // V22.9.150: 고정한 시계가 실제로 그 경우를 그렸는지도 함께 본다 — 지난달로 볼 때만 그래프에 is-past 가 붙는다.
+      const overspendPast = /^<figure class="hv2Chart[^"]* is-past"/.test(overspendChart);
+      ok(!overspendHtml.includes('class="homeProgress"') && !!overspendDot && [overspendDot?.[1], overspendDot?.[2]].every((value) => Number(value) >= 0 && Number(value) <= 100) && overspendPast === (overspendDay > "2026-08-31"), `home flow chart keeps its end dot inside the plot when spending exceeds the budget (${overspendView}: left ${overspendDot?.[1]}%, top ${overspendDot?.[2]}%, past ${overspendPast})`);
+      ok(overspendLineYs.length >= 2 && overspendLineYs.every((y) => y >= 0 && y <= 100) && overspendCapY > Math.min(...overspendLineYs) && overspendCapY <= 100 && Number(overspendDot?.[2]) < overspendCapY, `home flow chart draws the overspent line above the budget line, both inside the plot (${overspendView}: line top ${Math.min(...overspendLineYs)}, budget line ${overspendCapY})`);
+      // 그리고 스크립트가 굴릴 값은 **비율**이어야 한다 — 200 을 넘기면 20,000% 가 된다.
+      const ratioAttr = overspendHtml.match(/data-ab-num="([\d.]+)" data-ab-num-style="percent"/);
+      eq(ratioAttr?.[1], "2", `the rate is handed to the script as a ratio, not a percentage (${overspendView})`);
+    } finally {
+      overspendFixture.restore();
+      if (clockBeforeOverspend === undefined) delete globalThis.__AB_QA_FIXED_NOW_MS;
+      else globalThis.__AB_QA_FIXED_NOW_MS = clockBeforeOverspend;
+    }
   }
 
   // V22.8.54: 대량 데이터에서 페이지 왕복 횟수가 줄었는지 + 데이터 손실이 없는지.

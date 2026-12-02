@@ -3,6 +3,7 @@ import { abEditOriginalFields } from "../admin/transactions-households.js";
 import { memberNameMap, renderSpenderOptions } from "../data/households-members-rows.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { homeUpcomingOut } from "../domain/spending-outlook.js";
+import { homeV2RowSourceV229150, homeV2RowTitleV229150 } from "./home-v2-render-v229150.js";
 import { memeCollectionFor } from "../features/meme-cards.js";
 import { DEFAULT_CATEGORIES, DEFAULT_PAYMENTS } from "../admin/dashboard-fragments.js";
 import { mergedOptions } from "../kakao/reply-texts.js";
@@ -193,6 +194,10 @@ function renderHomeReportCards(options = {}) {
     month = "", householdId = "", rows = [], stats = null, budgetAlerts = [],
     upcoming = null, reserveHref = "", reserveLoaded = true, isCurrentMonth = false,
     layout = null, layoutHref = "",
+    // V22.9.150: 새 홈 카드가 같은 내용을 그릴 때 이 묶음에서 뺄 카드 이름(where·reserve).
+    skip = [],
+    // V22.9.150(적용분 재검토): 환불 차감을 못 읽은 화면·아직 오지 않은 달 — ‘예산 항목’ 카드가 차감 전 금액이나 미리 적은 지출로 ‘넘었습니다’ 라 하지 않게 한다.
+    refundFailed = false, futureMonth = false,
   } = options;
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const analysisHref = `/my/analysis?month=${encodeURIComponent(month)}${hh}`;
@@ -272,8 +277,15 @@ function renderHomeReportCards(options = {}) {
   const over = alerts.filter((b) => Number(b.spent || 0) > Number(b.budget || 0));
   const near = alerts.filter((b) => Number(b.rate || 0) >= 85 && Number(b.spent || 0) <= Number(b.budget || 0));
   const worst = alerts.slice().sort((a, b) => Number(b.rate || 0) - Number(a.rate || 0))[0] || null;
+  // 환불 차감을 못 읽으면 분류별 쓴 돈이 차감 전 금액이라(정상 25% 인 분류가 105%) 사용률·판정을 내지 않는다. 아직 오지 않은 달은 미리 적은 지출만의 값이라
+  // 수치는 보이되 ‘넘었습니다’·‘가까워졌습니다’ 와 경고색은 달지 않는다.
+  const budgetUnsure = refundFailed && alerts.length > 0;
   const budgetRead = !alerts.length
     ? "분류별 예산을 정하면 넘치는 항목을 미리 알려드려요"
+    : budgetUnsure
+      ? "환불 차감을 확인하지 못해 분류별 사용률은 보여 드리지 못해요"
+    : futureMonth
+      ? "아직 오지 않은 달이에요. 미리 적은 지출만 센 값이에요"
     : over.length
       ? `${escapeHtml(over[0].category || "한 항목")} 등 ${over.length}개가 예산을 넘었습니다`
       : near.length
@@ -282,8 +294,8 @@ function renderHomeReportCards(options = {}) {
   // 막대는 100% 에서 멈춘다. "식비 384%" 와 "식비 100%" 가 같은 길이로 보이므로
   // 색이 유일한 구별 수단인데, 상태가 없어 둘 다 강조색이었다. P0 게이지와 같은 규칙.
   const worstRate = Number(worst?.rate || 0);
-  const budgetCardState = !worst ? "" : worstRate > 100 ? " isOver" : worstRate >= 85 ? " isWarn" : "";
-  const budgetCard = `<article class="homeReport${budgetCardState}"><div class="homeReportTop"><span>예산 항목</span><a href="${escapeHtml(budgetsHref)}">예산 설정</a></div><b>${worst ? `${escapeHtml(worst.category || "미분류")} ${worstRate}%` : "미설정"}</b><div class="homeReportBars">${worst ? `<i style="width:${Math.max(2, Math.min(100, worstRate))}%"></i>` : ""}</div><small>${budgetRead}</small></article>`;
+  const budgetCardState = !worst || budgetUnsure || futureMonth ? "" : worstRate > 100 ? " isOver" : worstRate >= 85 ? " isWarn" : "";
+  const budgetCard = `<article class="homeReport${budgetCardState}"><div class="homeReportTop"><span>예산 항목</span><a href="${escapeHtml(budgetsHref)}">예산 설정</a></div><b>${budgetUnsure ? "확인 불가" : worst ? `${escapeHtml(worst.category || "미분류")} ${worstRate}%` : "미설정"}</b><div class="homeReportBars">${worst && !budgetUnsure ? `<i style="width:${Math.max(2, Math.min(100, worstRate))}%"></i>` : ""}</div><small>${budgetRead}</small></article>`;
 
   // 4. 앞으로 나갈 돈 — 이번 달에 아직 기록되지 않은 고정지출·정기지출(homeUpcomingOut).
   // V22.9.76: 수입만 등록한 집에 "등록 없음", 불러오지 않은 달에 "등록 없음"이라고 하지 않는다.
@@ -300,7 +312,8 @@ function renderHomeReportCards(options = {}) {
   const heading = isCurrentMonth ? "이번 달 리포트" : `${Number(String(month).slice(5, 7))}월 리포트`;
   // 8.4: 순서와 표시 여부는 사용자 설정을 따르고, 설정이 없으면 기본 순서다.
   const section = (layout || defaultHomeLayout()).reports;
-  const cards = applyHomeLayoutSection(section, { where: whereCard, pace: paceCard, budget: budgetCard, reserve: reserveCard });
+  const omit = new Set(safeArray(skip));
+  const cards = applyHomeLayoutSection(section, { where: omit.has("where") ? "" : whereCard, pace: paceCard, budget: budgetCard, reserve: omit.has("reserve") ? "" : reserveCard });
   // 네 장을 다 껐다면 섹션째 비운다 — 제목만 남은 빈 상자가 더 이상하다.
   if (!cards) return "";
   const edit = layoutHref ? `<a class="homeReportsEdit" href="${escapeHtml(layoutHref)}">홈 구성</a>` : "";
@@ -350,7 +363,7 @@ function txRowDateLabel(date = "") {
   const key = String(date || "");
   return /^\d{4}-\d{2}-\d{2}$/.test(key) ? `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일` : "날짜 없음";
 }
-function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, { filtered = false, showSpender = null } = {}) {
+function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, { filtered = false, showSpender = null, homeV2 = false } = {}) {
   // V22.9.110 #10: 기록이 있는데 필터·검색으로 비면 '첫 거래를 기록' 안내는 틀린다 — 거래 탭과 같은 '조건에 맞는 기록이 없습니다'를 쓴다.
   if (!rows.length) return filtered
     ? `<div class="v8-empty">조건에 맞는 기록이 없습니다. 필터·검색을 해제하면 다시 볼 수 있어요.</div>`
@@ -358,7 +371,12 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
   if (!members.length) members = safeArray(rows[0]?.__spenderMembers);
   const names = memberNameMap(members);
   return rows.slice(0, 80).map((t) => {
-    const memo = t.memo || t.raw_text || "-";
+    // V22.9.150 홈 개편(homeV2): 메모가 없으면 원문 대신 금액 낱말(숫자·한글 금액)을 뺀 원문(금액 가리기가 단위 없는 숫자·한글 금액을 못 잡는다 — V150 검토 중
+    // 찾은 운영 결함·V150 Codex 6), 끝에 출처 표(정기 규칙이 적은 기록만 ‘자동’), 행에 저장 시각(data-c, 밀리초 — 홈 스크립트가 지난번 본 뒤 저장된 기록에
+    // ‘새로’ 를 단다). 거래내역 탭은 그대로다.
+    const memo = homeV2 ? homeV2RowTitleV229150(t) : t.memo || t.raw_text || "-";
+    const sourceTag = homeV2 ? homeV2RowSourceV229150(t) : "";
+    const savedMs = homeV2 ? Date.parse(String(t.created_at || "")) : NaN;
     // V22.9.76 감사 D-15: 부호는 돈이 드나든 방향으로 한 번만 붙인다. 옛 음수 지출(환불을 음수로 적은 행)이
     // "--12,000원"으로 보였다. 음수 지출은 돌아온 돈이라 "+", 음수 수입은 "-"다.
     const sign = (t.type === "income") === (Number(t.amount || 0) >= 0) ? "+" : "-";
@@ -371,9 +389,9 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
     // (정리 필터도 수입을 빼고 센다). 수입에 결제수단이 있으면 그대로 보여 준다.
     const paymentText = t.payment_method ? ` · ${escapeHtml(t.payment_method)}` : t.type === "income" ? "" : " · 미입력";
     const spenderText = typeof showSpender !== "function" || showSpender(t) ? ` · <i class="srOnly">${spenderLabel} </i>${escapeHtml(spenderName)}` : "";
-    const body = `<div><b>${escapeHtml(memo)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
+    const body = `<div><b>${escapeHtml(memo)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
     const editable = !canEditRow || canEditRow(t);
-    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}">${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
+    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${Number.isFinite(savedMs) && savedMs > 0 ? ` data-c="${savedMs}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
   }).join("");
 }
 
@@ -389,38 +407,6 @@ function txDayHeadLabel(date = "") {
   if (key === formatDate(addDays(nowKstDate(), -1))) return "어제";
   const week = ["일", "월", "화", "수", "목", "금", "토"];
   return `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일 ${week[new Date(`${key}T00:00:00Z`).getUTCDay()]}요일`;
-}
-
-// V22.8.97 (M2 블록 3): 최근 7일 스트립. 요일 · 날짜 · 3px 막대뿐이고, 막대 높이는
-// 그날 지출 ÷ 그 7일 중 최대 지출이다. 숫자를 일곱 칸에 넣지 않는다 — 그러면 P0 의
-// 대표 숫자와 경쟁한다.
-//
-// 상호작용을 만들지 않는다. 지시서가 이 블록에 요구한 것은 "요일 · 날짜 · 3px 막대"
-// 뿐이고, 일곱 칸을 링크로 두면 그것만으로 탭 정지점이 일곱 개 늘어난다(달력에서
-// 이미 같은 실수를 했다). 날짜로 가는 길은 캘린더와 최근 내역이 이미 갖고 있다.
-// 서버가 완성해 보내므로 JS 도 필요 없다.
-function renderHomeWeekStrip(rows = [], isCurrentMonth = true) {
-  if (!isCurrentMonth) return "";
-  const today = nowKstDate();
-  const days = [];
-  for (let back = 6; back >= 0; back -= 1) days.push(formatDate(addDays(today, -back)));
-  const spend = Object.create(null);
-  for (const row of safeArray(rows)) {
-    if (row.type === "income") continue;
-    const key = String(row.transaction_date || "");
-    if (days.includes(key)) spend[key] = (spend[key] || 0) + Number(row.amount || 0);
-  }
-  const peak = Math.max(0, ...days.map((key) => Number(spend[key] || 0)));
-  const names = ["일", "월", "화", "수", "목", "금", "토"];
-  const todayKey = formatDate(today);
-  const cells = days.map((key) => {
-    const amount = Number(spend[key] || 0);
-    // 막대는 최대 지출 대비 비율이다. 쓴 날인데 막대가 0이 되지 않도록 하한을 둔다.
-    const height = peak > 0 && amount > 0 ? Math.max(8, Math.round((amount / peak) * 100)) : 0;
-    const weekday = names[new Date(`${key}T00:00:00Z`).getUTCDay()];
-    return `<li${key === todayKey ? ' class="isToday" aria-current="date"' : ""}${height ? ` style="--v:${height}%"` : ""}><b>${weekday}</b><i></i><em>${Number(key.slice(8, 10))}</em></li>`;
-  }).join("");
-  return `<ol class="homeWeek" aria-label="최근 7일 지출">${cells}</ol>`;
 }
 
 // V22.9.137 U-12: 홈 최근 내역도 이 묶음을 쓴다(예전에는 홈만 날짜 머리 없이 카드였다). options 는 행 그리기(renderV8TxCards)에 그대로 넘긴다.
@@ -475,7 +461,7 @@ export {
   HOME_LAYOUT_REPORTS, HOME_LAYOUT_SHORTCUTS, applyHomeLayoutSection, homeLayoutKey,
   lastNDaysExpense, longestNoSpendStreak, makeMemeCard, memeAmountByRegex, memeCardFor,
   memeCountByRegex, normalizeHomeLayout, renderHomeReportCards, renderHomeSummaryCard,
-  renderHomeWeekStrip, renderTxEditSuggestionLists, renderV8TxCards, renderV8TxDayGroups,
-  renderV8TxEditForm, todayExpense, txEditPath,
+  renderTxEditSuggestionLists, renderV8TxCards, renderV8TxDayGroups, renderV8TxEditForm,
+  todayExpense, txEditPath,
 };
 // @build:exports-end

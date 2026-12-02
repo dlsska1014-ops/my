@@ -1,7 +1,7 @@
 // @build:imports-start
 import {
   BUSINESS_FOOTER_INFO, KAKAO_GUIDE_COPY_REVISION_DATE, PUBLIC_COPY_REVISION_DATE,
-  REAL_SCREENS_COPY_DATE_V229146, adsPolicyText, publicSupportEmail,
+  REAL_SCREENS_SHOT_DATE_V229150, adsPolicyText, publicSupportEmail,
 } from "./site-config.js";
 import {
   kakaoSentenceCountV229145, kakaoSentenceSectionsV229145,
@@ -36,6 +36,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-01", versions: ["V22.9.150"], title: "홈 화면 새 단장", items: [
+    "홈을 다시 만들어 이번 달 쓸 수 있는 돈과 지출 흐름 그래프가 맨 위에 보이게 했습니다.",
+    "그래프를 손가락이나 방향키로 짚으면 그날까지 쓴 돈과 고르게 쓸 때의 금액을 볼 수 있게 했습니다.",
+    "최근 7일 막대를 이번 주 월~일 칸으로 바꿔 날마다 쓴 돈과 기록한 날이 보이게 했습니다.",
+    "앞으로 나갈 정기 지출과 분류별 지출을 홈에서 바로 볼 수 있게 카드로 꺼내 두었습니다.",
+    "월요일과 화요일에는 지난주 지출을 한 장으로 정리해 보여 주게 했습니다.",
+  ] },
   { date: "2026-11-30", versions: ["V22.9.149"], title: "정기 수입·지출 화면 새 단장", items: [
     "정기 수입·지출 화면을 한 화면으로 다시 만들어 매달 나가는 돈과 들어오는 돈이 맨 위에 보이게 했습니다.",
     "새 정기 항목은 이름·금액·날짜 세 칸만 채우면 되도록 줄였고, 나머지 칸은 ‘더 정하기’에 모았습니다.",
@@ -357,7 +364,7 @@ function publicGuidePages(env = {}) {
       { title: "처음이라면 이 글부터", paragraphs: ["앱을 쓰지 않아도 생활비를 계획하고 점검할 때 참고할 수 있는 글을 도담 네트워크 운영팀이 쓰고 있습니다. 글마다 작성일과 수정일, 참고한 공식 자료를 표시하며 숫자 예시는 설명을 위해 구성한 가정입니다. 가계부를 처음 쓴다면 기록 습관과 주기를 정하는 글부터 예산·분류, 고정비·구독, 공동 생활비, 월말 결산 순서로 읽어 보세요. 새로 올린 글은 전체 목록에서 볼 수 있습니다."], links: [["생활비 가이드 글 전체 목록 보기", "/articles"]] },
     // V22.9.87 T-21: 랜딩 순서(content-pages.js publicLandingHtml). ‘함께 쓴 돈…’ 절은 공동 가계부·정산 묶음으로, ‘기록 이후에 필요한 도구’의
     // 독립 서비스 문장은 ‘알아 둘 점’으로 옮겼다(문장 그대로). 첫 화면에서는 공개 정산 사례와 카카오톡 채널 1:1 채팅으로 바로 이동한다(웹 가계부는 머리의 ‘로그인’·‘가계부 시작하기’).
-    ], { type: "SoftwareApplication", htmlTitle: "카카오톡 가계부·단톡방 가계부 · 말해가계부", primary: ["가입 없이 생활비 정산하기", "/shared-living-cost-rules#inline-worksheet"], secondary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], updated: REAL_SCREENS_COPY_DATE_V229146, landing: true }),
+    ], { type: "SoftwareApplication", htmlTitle: "카카오톡 가계부·단톡방 가계부 · 말해가계부", primary: ["가입 없이 생활비 정산하기", "/shared-living-cost-rules#inline-worksheet"], secondary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true }),
     guides: page("기록에서 월말 점검까지, 사용 가이드", "처음 기록하기, 카카오 명령, 예산 계산, 공동 정산, 생활비 리포트와 파일 가져오기, 생활비 가이드 글을 목적별로 찾아보세요.", "필요한 순간에 찾아보는 안내", "지금 하려는 일에 맞는 글을 고르세요. 각 가이드는 말해가계부의 실제 동작과 직접 구성한 예시를 기준으로 설명합니다. 예제에는 실제 사용자의 거래나 이용 후기를 사용하지 않습니다.", [
       { title: "처음 사용하는 날", paragraphs: ["개인 채팅과 단톡방의 시작 방식부터 구분합니다. 이어서 기록 문장과 저장 결과를 맞춰 보고, 필요할 때 같은 가계부를 웹으로 이어 여세요."], links: [["첫 기록과 웹 이어 열기", "/how-it-works"], ["카카오 입력·수정·오류 대응", "/kakao-guide"], ["카카오톡 문장 사전: 보낸 문장과 실제 저장 결과", "/kakao-sentences"], ["예시 가계부 둘러보기", "/demo"], ["카카오톡 한 줄 기록 예시와 결과", "/demo#kakao-examples"]] },
       { title: "생활비를 점검하는 날", paragraphs: ["분류별 예산을 설정했다면 예산 밖 지출을 함께 확인하세요. 리포트에서는 이번 달 전체와 지난달 일부를 섞어 비교하지 않는 것이 중요합니다."], links: [["예산 적용 사용액 계산", "/budget-guide"], ["주간·월간 리포트 해석", "/report-guide"], ["가족·여행비 공동 정산", "/group-accountbook"], ["모임 정산 계산기: 여행·회식 사람별 몫과 송금 순서", "/group-settlement"]] },
@@ -442,7 +449,7 @@ function publicGuidePages(env = {}) {
       ], links: [["모임 정산 예시 둘러보기", "/demo#tour-settle"], ["카카오 입력·수정 방법", "/kakao-guide"], ["회비 잔액과 택시비 직접 나눠 보기", "#inline-worksheet"]] },
       { title: "회비로 식사하고 택시비는 한 사람이 냈다면", paragraphs: ["네 사람이 회비를 3만 원씩 냈고 총무는 공금에서 식사비로 9만 원을 썼습니다. 남은 공금은 3만 원입니다. 이후 A가 개인 카드로 낸 택시비 18,000원은 공금에서 빠져나간 돈이 아닙니다.", "A와 B만 탔다면 B가 A에게 9,000원을 보냅니다. C도 함께 탔다면 B와 C가 각각 6,000원을 보냅니다. 아래 표에서 C의 탑승 여부를 바꾸고, 공금 잔액이 두 경우 모두 같은지 확인해 보세요."], links: [["참여자를 바꿔 정산하기", "#inline-worksheet"]] },
     // V22.9.147: ‘모든 항목을 똑같이 나누지 않는다면’ 절에 모임 정산 계산기 링크를 더했다(링크만 더한 쪽은 수정일을 올리지 않는다 — V22.9.145 와 같은 규칙).
-    ], { primary: ["모임 회비와 택시비 정산하기", "#inline-worksheet"], secondary: ["카톡 정산 답변 예시 보기", "/demo#tour-settle"], updated: REAL_SCREENS_COPY_DATE_V229146 }),
+    ], { primary: ["모임 회비와 택시비 정산하기", "#inline-worksheet"], secondary: ["카톡 정산 답변 예시 보기", "/demo#tour-settle"], updated: REAL_SCREENS_SHOT_DATE_V229150 }),
     // V22.9.147 모임 정산 계산기(사용자 2026-11-26 "모임 정산 계산기"). 쪽과 계산기는 group-settlement-v229147.js 에 있고
     // validate-v229147-group-settlement 가 계산을 웹 정산 buildSettlementModel 과 대조한다.
     "group-settlement": groupSettlementGuidePageV229147(page),
@@ -475,7 +482,7 @@ function publicGuidePages(env = {}) {
         ["웹 가계부 홈", "/app", "로그인한 사람"], ["거래 내역", "/app?tab=transactions", "로그인한 사람"], ["생활비 리포트", "/reports", "로그인한 사람"], ["연간 리포트", "/annual", "로그인한 사람"],
         ["소비 분석", "/my/analysis", "로그인한 사람"], ["예산", "/budgets", "로그인한 사람"], ["참여자·초대", "/my/members", "로그인한 사람"], ["정산", "/settlement-summary", "로그인한 사람"], ["백업·복구", "/my/backup", "로그인한 사람"],
       ] }, links: [["사용 가이드 모음", "/guides"], ["카카오 입력·수정 방법", "/kakao-guide"], ["문제 해결", "/faq"]] },
-    ], { type: "WebPage", demo: true, primary: ["내 가계부 시작하기", "/my"], secondary: ["계산 방법 읽기", "/budget-guide"], updated: REAL_SCREENS_COPY_DATE_V229146 }),
+    ], { type: "WebPage", demo: true, primary: ["내 가계부 시작하기", "/my"], secondary: ["계산 방법 읽기", "/budget-guide"], updated: REAL_SCREENS_SHOT_DATE_V229150 }),
     security: page("내 기록과 접근 권한을 관리하는 방법", "가계부별 권한, 초대코드와 웹 연결 코드, 거래 원문과 오류 기록, 백업 파일을 구분해 안전하게 관리하는 방법입니다.", "사용자가 확인할 수 있는 보호 방법", "가계부 기록은 어떤 계정과 가계부에서 사용하느냐에 따라 접근 범위가 달라집니다. 편리한 공유 기능을 사용할 때에도 코드와 파일의 용도를 먼저 확인하세요.", [
       { title: "서로 다른 세 가지 접근 수단", table: { caption: "로그인·참여·웹 이어 열기의 차이", headers: ["수단", "용도", "공유 기준"], rows: [["계정 로그인 비밀번호", "내 계정으로 로그인", "다른 사람에게 전달하지 않음"], ["가계부 초대코드", "특정 가계부 참여와 단톡방 연결", "참여시킬 사람에게만 전달"], ["1회용 웹 연결 코드", "카카오 기록을 같은 계정으로 웹에서 이어 열기", "본인만 사용, 10분 유효"]] } },
       { title: "거래 기록과 오류 기록은 다릅니다", paragraphs: ["카카오에서 보낸 거래 입력 원문은 금액·날짜·메모 등의 거래 데이터와 함께 보관될 수 있습니다. 그러므로 기록 문장에 계좌 비밀번호나 불필요한 개인정보를 넣지 마세요.", "장애 대응 과정에서는 처리 결과와 지연시간을 집계하고, 실패한 요청의 일부 문장을 마스킹하여 임시 메모리에 남길 수 있습니다. 별도 실패 사례 저장과 보관기간은 운영 설정에 따릅니다. 마스킹이 모든 개인정보를 완전히 제거한다고 보장하지는 않습니다.", "사용자 발화를 외부 AI 모델 학습에 자동 전송하지 않습니다. 거래 보관과 운영 기록의 상세 범위는 개인정보처리방침에서 확인하세요."], links: [["개인정보 처리 범위", "/privacy"]] },

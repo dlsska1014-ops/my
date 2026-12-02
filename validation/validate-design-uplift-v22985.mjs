@@ -45,7 +45,9 @@ const NAV = "/assets/accountbook-nav-v22987.js";
 // V22.9.89(디자인 작업 지시서 V2 6단계): U-07 홈 정기 카드 세 줄(매달 나감·아직 안 나감·납부·입금 일정, +82 B), U-01 오늘 쓴 돈 ‘아직 없어요’(+11 B),
 // U-02 아랫줄 이름(+1 B), U-03·U-04 속도·월말 문장과 예산에 안 넣은 월세 줄(−29 B), U-11 카드 머리(−2 B)로 기준 35,797 B 가 됐다(35 KiB 기준 안).
 // V22.9.93(Aside 전체 검수): 사이드바 연간 리포트 링크가 보던 달을 들고 간다(Q-6, +4 B), 지출자 칸의 역할이 한글이다(Q-9, +7 B). 기준 35,808 B(35 KiB 기준 안).
-const HOME_V84_BYTES = 35808;
+// V22.9.150 홈 개편: 홈을 새로 짜며 기준 픽스처 홈 HTML 이 35,808 B → 31,912 B 로 줄었다(두 모드 같은 값 — 화면 CSS 는 1년 캐시 자산으로 나갔고
+// 옛 예산 막대·문장 상자·‘최근 7일’ 띠와 접힌 소비 흐름 그래프가 빠졌다). 상한을 새 실측 + 여유 88 B 인 32,000 B 로 다시 고정한다(35 KiB 기준 안).
+const HOME_V84_BYTES = 32000;
 // 생성 파일 icon-paths.js 의 SHA-256. tools/build-icons.mjs 를 같은 원본·도구로 다시 돌리면 같은 값이 나온다(두 번 돌려 확인).
 // V22.9.86: 생성기를 고쳤다 — 맨 앞 상대 이동 뒤의 좌표 쌍이 절대 좌표가 되던 것(6개 아이콘이 일그러짐)과 Lucide 의 채운 점(palette·tag)이
 // 구멍으로 남던 것. 3단계 화면 아이콘 8개(clock·chevron 셋·x·check·circle-alert·notebook-pen)를 더했다. 다시 돌려 같은 값이 나온다.
@@ -199,8 +201,34 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
     t.ok(shell.includes(`.abCat[data-ck="${key}"]{--ab-ck-bg:var(--ab12-cat-${key}-bg);--ab-ck-ink:var(--ab12-cat-${key}-ink);`), `T-10 카테고리 ${key} 바탕·잉크가 토큰을 따른다`);
   }
   t.ok(shell.includes("body.abV22812Shell .abCatIcon{display:block;width:50%;height:50%;background:var(--ab-ck-ink,transparent);"), "T-10 키가 없는 동그라미는 잉크가 투명이라 네모 칠이 보이지 않는다");
-  t.eq(count(home, "<svg"), 3, "T-10 홈 HTML 에 SVG 를 더 넣지 않았다(전과 같은 3개)");
-  t.ok(!home.includes("abCatIcon"), "T-10 2단계는 홈 마크업에 카테고리 동그라미를 넣지 않는다(3단계 T-13)");
+  // V22.9.150 홈 개편: 홈 HTML 의 SVG 는 예전 세 개(사이드바 로고·사이드바 접기 화살표·모바일 상단 로고)에 머리 카드의 흐름 그래프 하나가 더해져 넷이다.
+  // 그래프는 날마다 쌓인 지출을 그린 그림이지 아이콘이 아니다 — T-10 이 막는 것(아이콘을 SVG 로 넣어 홈 HTML 을 늘리는 일)은 그대로 막는다: 그래프
+  // 밖의 SVG 는 여전히 그 셋뿐이고, 새 홈의 아이콘은 HTML 이 아니라 1년 캐시 홈 CSS 의 마스크다. 그 가운데 생성 표에서 온 셋(카드 머리 링크 꺾쇠·
+  // ‘하루 금액 계산’ 표식·기록 이어 가기 불꽃)이 생성 path 그대로인지 본다(한마디의 말풍선 표식과 ‘그 밖’ 점 셋은 그 CSS 에 손으로 적은 path 다).
+  const CHART_SVG = '<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">';
+  const svgTags = [...home.matchAll(/<svg\b[^>]*>/g)].map((m) => m[0]);
+  t.eq(svgTags.filter((tag) => tag !== CHART_SVG).map((tag) => (tag.match(/class="([^"]*)"/) || [])[1]).join(","), "abBrandIcon,abNavToggleIcon,abBrandIcon abBrandIconMobile", "T-10 홈 HTML 에 아이콘 SVG 를 더 넣지 않았다(그래프 밖은 전과 같은 3개)");
+  t.eq(svgTags.length, 4, "T-10 홈 HTML 의 SVG 는 그 셋과 흐름 그래프 하나다");
+  t.ok(count(home, 'class="hv2Plot"') === 1 && home.includes(`">${CHART_SVG}<path class="hv2Area" d="`) && /<div class="hv2Plot" role="img" aria-label="[^"]+"><svg viewBox="0 0 1000 100"/.test(home), "T-10 더해진 SVG 하나는 머리 카드의 흐름 그래프(.hv2Plot, 이름표가 있는 그림)다");
+  const homeV2CssPath = (home.match(/<link rel="stylesheet" href="(\/assets\/home-v\d+\.css)"/) || [])[1] || "";
+  t.ok(!!homeV2CssPath, `T-10 홈이 새 홈 CSS 자산을 링크한다 (${homeV2CssPath})`);
+  const homeV2Css = await asset(homeV2CssPath);
+  for (const [selector, icon, label] of [
+    [".hv2Head>a::after{", "chevron-right", "카드 머리 링크의 꺾쇠"],
+    [".hv2 .hv2Hero :is(.abHelpButton,.abDailyHelp>summary)::before{", "circle-alert", "‘하루 금액 계산’ 앞 표식"],
+    [".hv2Streak::before{", "flame", "기록 이어 가기 불꽃"],
+  ]) t.eq(maskPath(homeV2Css, selector), AB_UI_ICON_PATHS[icon], `T-10 새 홈 ${label}은(는) 생성 path(${icon}) 마스크다 — HTML 에 SVG 를 넣지 않는다`);
+  // V22.9.150 홈 개편: 홈 마크업의 카테고리 동그라미는 새 ‘이번 달 어디에 썼나’ 카드(.hv2Cats)가 서버에서 그리는 것뿐이다(2단계에서는 하나도 없었다).
+  // 그 동그라미도 빈 아이콘 칸 하나(<i class="abCatIcon">)라 모양은 셸 CSS 마스크가 그리고, 키는 T-09 의 판정 하나(categoryKey)에서 나온다.
+  // 거래 행·빠른 입력 칩의 동그라미는 여전히 서버가 넣지 않는다(3단계 T-13 — V5 스크립트가 붙인다).
+  const catsCard = (home.match(/<section class="hv2Card hv2Cats"[^]*?<\/section>/) || [""])[0];
+  const catCircles = [...catsCard.matchAll(/<li data-ck="([a-z]+)"><span class="abCat" data-ck="([a-z]+)" aria-hidden="true"><i class="abCatIcon"><\/i><\/span><div><p class="hv2CatName"><span>([^<]*)<\/span>/g)];
+  t.eq(catCircles.map((m) => m[3]).join(","), "식비,교통,카페/간식", "T-10 ‘어디에 썼나’ 카드가 픽스처의 지출 분류 셋을 금액 순으로 그린다");
+  const catKeys = catCircles.map((m) => categoryKey(m[3], "expense", ""));
+  t.eq(catKeys.join(","), "food,transport,cafe", "T-09 픽스처 분류 셋(식비·교통·카페/간식)의 서버 판정은 food·transport·cafe 다");
+  t.eq(catCircles.map((m) => `${m[1]}=${m[2]}`).join(","), catKeys.map((key) => `${key}=${key}`).join(","), "T-09 그 카드의 줄·동그라미 키가 서버 판정(categoryKey)과 같다");
+  t.ok(count(home, "abCatIcon") === catCircles.length && count(home, 'class="abCat"') === catCircles.length && !/<article class="v8-tx"[^]*?<\/article>/.exec(home)[0].includes("abCat") && !/<div class="chipRow" id="freqChips">[^]*?<\/div>/.exec(home)[0].includes("abCat"),
+    "T-10 홈 마크업의 카테고리 동그라미는 ‘어디에 썼나’ 카드의 빈 아이콘 칸뿐이다(SVG 없음) — 거래 행·빠른 입력 칩에는 서버가 넣지 않는다(3단계 T-13)");
 
   // ── T-10 이모지 → 아이콘(웹 화면만) ──
   // V22.9.137 U-14: 홈 챌린지는 기간 안과 끝난 뒤 사흘만 보인다 — 7/15 에는 7/1~4 챌린지가 없어 배지는 기간 안(7/3)의 홈에서 본다.
@@ -225,7 +253,7 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(warnPage.html.includes('<span class="abSaveFeedbackMark" aria-hidden="true"></span>'), "T-10 예산 경고 알림의 표식 칸은 비어 있고 CSS 아이콘이 그린다(△ 글자 없음)");
 
   // ── 홈 HTML 바이트 ──
-  t.ok(Buffer.byteLength(home) <= HOME_V84_BYTES, `T-10 기준 픽스처 홈 HTML 이 V22.9.84 보다 늘지 않았다 (${Buffer.byteLength(home)} B ≤ ${HOME_V84_BYTES})`);
+  t.ok(Buffer.byteLength(home) <= HOME_V84_BYTES, `T-10 기준 픽스처 홈 HTML 이 V22.9.84(35,626 B)보다 늘지 않았고 V22.9.150 에 다시 고정한 상한 안이다 (${Buffer.byteLength(home)} B ≤ ${HOME_V84_BYTES})`);
 
   // ── T-10 메뉴 아이콘: 생성 표를 인자로 받는다 ──
   t.ok(nav.startsWith("/*! Lucide icons (lucide-static 1.56.0) ISC · Feather-derived icons MIT · https://lucide.dev/license */"), "T-10 메뉴 자산 맨 앞에 라이선스 표기가 있다");

@@ -1,5 +1,6 @@
 // @build:imports-start
 import { AB_REAL_SCREENS_IMAGES_V229146 } from "./real-screens-images-v229146.js";
+import { AB_REAL_SCREENS_IMAGES_V229150 } from "./real-screens-images-v229150.js";
 import { AB_OG_IMAGE_PATH, AB_OG_IMAGE_PNG_BASE64 } from "./og-image.js";
 // @build:imports-end
 
@@ -280,12 +281,15 @@ function abOgImageResponse(method) {
 // 공개 화면의 <img> 만 읽으므로 CORP 는 same-origin 이다(다른 사이트가 끌어다 쓰지 못한다). 바이트는 격리마다 처음 읽을 때 한 번 푼다.
 const AB_REAL_SCREEN_BYTES_V229146 = new Map();
 function abRealScreenResponseV229146(pathname, method) {
-  const image = AB_REAL_SCREENS_IMAGES_V229146.find((item) => item.path === pathname);
+  // V22.9.150: 홈을 새로 짜 사진을 다시 찍었다(주소 …-v229150.webp). 앞 판 주소(…-v229146.webp)도 그 판의 바이트·ETag 그대로 계속 준다 — 공개 화면 HTML 이
+  // 5분(+재검증 10분) 캐시라 배포 직전에 받은 화면이 옛 주소의 사진을 뒤늦게(loading=lazy) 부른다(적용분 Codex). 옛 묶음은 다음에 사진을 다시 찍는 판에서 뺀다
+  // (최근 운영 두 판의 주소만 둔다). 푼 바이트는 주소로 기억한다(두 묶음의 key 가 같다).
+  const image = AB_REAL_SCREENS_IMAGES_V229150.find((item) => item.path === pathname) || AB_REAL_SCREENS_IMAGES_V229146.find((item) => item.path === pathname);
   if (!image) return null;
-  let bytes = AB_REAL_SCREEN_BYTES_V229146.get(image.key);
+  let bytes = AB_REAL_SCREEN_BYTES_V229146.get(image.path);
   if (!bytes) {
     bytes = Uint8Array.from(atob(image.base64), (char) => char.charCodeAt(0));
-    AB_REAL_SCREEN_BYTES_V229146.set(image.key, bytes);
+    AB_REAL_SCREEN_BYTES_V229146.set(image.path, bytes);
   }
   return new Response(method === "HEAD" ? null : bytes.slice(), {
     status: 200,
@@ -294,7 +298,8 @@ function abRealScreenResponseV229146(pathname, method) {
       "cache-control": "public, max-age=31536000, immutable",
       "x-content-type-options": "nosniff",
       "cross-origin-resource-policy": "same-origin",
-      etag: `"ab-real-screen-${image.key}-v229146"`,
+      // V22.9.150: 주소의 판 번호가 사진을 다시 찍을 때마다 오르므로 ETag 는 주소에서 만든다(예전에는 판 번호를 글자로 적어 주소만 올리면 어긋났다).
+      etag: `"ab-${image.path.slice("/assets/".length, -".webp".length)}"`,
     },
   });
 }

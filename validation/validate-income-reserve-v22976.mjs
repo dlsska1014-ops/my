@@ -14,6 +14,9 @@
 import { counter, fixture as baseFixture, homeSummaryOf, withoutHomeSummary, withClock, page, api, skill, putSetting } from "./lib-audit-v22934.mjs";
 
 // V22.9.137 U-13: 홈 구성을 저장하지 않은 홈은 리포트 카드가 꺼진 것이 기본이다 — 이 검사의 홈 정기·‘앞으로 나갈 돈’ 카드는 네 장을 켠 가계부로 본다.
+// V22.9.150 홈 개편: 이번 달에 아직 나가지 않은 정기 지출(픽스처의 반영 대기 월세)이 있는 홈은 옛 정기 카드·리포트 카드·요약 칸 대신 새 ‘앞으로 나갈 돈’ 카드
+// (.hv2Up — 합계 · 건수, 날짜순 줄, 납부·입금 일정 한 줄) 하나가 선다. 아래 장면의 홈 단언은 그 카드로 보고, 옛 카드 셋은 월세가 기록돼 남은 것이 없는 달
+// (장면 1 끝)에서 그대로 본다. 새 홈 맨 위 한마디(.hv2Msg — 오늘·내일 나갈 정기 지출)도 수입 항목을 지출로 말하지 않는지 장면 4 에서 본다.
 const fixture = (task, options = {}) => baseFixture(task, { homeReports: true, ...options });
 
 const t = counter("V22.9.76 정기 수입 항목 문구·집계 검사");
@@ -56,7 +59,9 @@ async function surfaces(fx, plans, { kakao = true } = {}) {
   }
   // V22.9.149: 훑기용 글(blocks)은 화면 HTML 을 다른 칸이 시작·끝나는 자리에서 끊은 것이다(위 blockText). 위 확인들은 예전 strip 글을 그대로 쓴다.
   const blocks = { home: blockText(withoutHomeSummary(homeHtml)), homeSummary: blockText(homeSummaryOf(homeHtml)), reports: blockText(reportsRaw), reserve: blockText(reserveRaw) };
-  return { notifications, home, homeSummary, reports: strip(reportsRaw), reserveRaw, reserve: strip(reserveRaw), summary, blocks };
+  // V22.9.150 홈 개편: homeRaw = 홈 HTML 그대로, homeUp = 새 ‘앞으로 나갈 돈’ 카드의 글(없으면 빈 글).
+  const homeUp = strip((homeHtml.match(/<section class="hv2Card hv2Up"[\s\S]*?<\/section>/) || [""])[0]);
+  return { notifications, home, homeRaw: homeHtml, homeUp, homeSummary, reports: strip(reportsRaw), reserveRaw, reserve: strip(reserveRaw), summary, blocks };
 }
 
 // 모든 출력에서 수입 항목 이름 바로 뒤(40자)에 지출 낱말이 붙는지 훑는다.
@@ -65,6 +70,8 @@ function sweepIncomeWording(label, out, incomeName) {
   const texts = {
     notifications: out.notifications.map((n) => `${n.title} | ${n.body}`).join(" / "),
     home: out.blocks.home, homeSummary: out.blocks.homeSummary, reports: out.blocks.reports, reserve: out.blocks.reserve, summary: out.summary,
+    // V22.9.150 홈 개편: 남은 정기 지출이 없는 달의 홈(옛 정기 카드·리포트 카드·요약 칸이 서는 화면)을 그린 장면은 그 화면도 함께 훑는다.
+    ...(out.blocks.homeSettled ? { homeSettled: out.blocks.homeSettled, homeSummarySettled: out.blocks.homeSummarySettled } : {}),
   };
   let seen = 0;
   for (const [surface, text] of Object.entries(texts)) {
@@ -94,12 +101,16 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   t.ok(!out.home.includes("직무수당 납부"), "홈에 '직무수당 납부'가 없다");
   // V22.9.89 U-07(사용자 결정 D-9): 홈 정기 카드 첫 줄은 매달 자동 기록(accountbook_recurring: 픽스처의 월세) 합이고, 납부·입금 일정(이 수입 항목)은
   // 셋째 줄에 가장 가까운 한 건을 알림센터 제목과 같은 말로 적는다. 수입 항목은 ‘입금’이고 ‘준비’·‘납부’가 아니다.
-  t.ok(out.home.includes("매달 나감 650,000원 · 들어옴 0원") && out.home.includes("납부·입금 일정 1건 · 직무수당 입금 4일 전"), "홈 정기 카드는 매달 자동 기록을 먼저 적고 수입 일정은 ‘입금’으로 적는다");
+  // V22.9.150 홈 개편: 반영 대기 월세가 있는 이 홈은 정기 카드 대신 새 ‘앞으로 나갈 돈’ 카드가 선다 — 아직 안 나간 매달 자동 기록(월세)을 줄로 먼저 적고,
+  // 납부·입금 일정(이 수입 항목)은 맨 아래 한 줄에 같은 말(‘입금’)로 적는다. 옛 정기 카드의 첫 줄(매달 나감 · 들어옴)은 장면 끝의 ‘남은 것이 없는 달’ 에서 본다.
+  t.ok(!out.homeRaw.includes('class="homeReserveCard"') && out.homeUp.includes(" 월세 10월 5일 · 반영 대기 650,000원 납부·입금 일정 1건 · 직무수당 입금 4일 전 "), `홈 ‘앞으로 나갈 돈’ 카드(정기 카드 자리)는 아직 안 나간 매달 자동 기록을 먼저 적고 수입 일정은 ‘입금’으로 적는다 (${out.homeUp})`);
   t.ok(!out.home.includes("준비 알림") && !out.home.includes("직무수당 준비"), "홈 정기 카드는 수입 일정을 '준비 알림'으로 세지 않는다");
   const outCard = after(out.home, "앞으로 나갈 돈");
   // V22.9.78 W-5: 카드는 반영 대기 고정지출(픽스처의 월세 650,000원)도 센다. 수입 항목은 합계에도 건수에도 없다.
-  t.ok(outCard.startsWith("앞으로 나갈 돈 정기지출 650,000원 이번 달 남은 고정지출 1건 "), `'앞으로 나갈 돈' 카드에 수입 항목을 세지 않는다 (${outCard.slice(0, 90)})`);
-  t.ok(after(out.homeSummary, "앞으로 나갈 돈", 40).startsWith("앞으로 나갈 돈 650,000 원 "), `요약 카드의 ‘앞으로 나갈 돈’ 도 수입 항목을 세지 않는다 (${after(out.homeSummary, "앞으로 나갈 돈", 40)})`);
+  // V22.9.150 홈 개편: 새 카드의 글 = 제목 · 정기 화면 링크 · 합계 650,000원 · 1건 · 월세 한 줄 · 일정 한 줄. 수입 항목(300,000원)은 합계·건수·줄 어디에도 없다.
+  t.ok(outCard.startsWith("앞으로 나갈 돈 정기 수입·지출 650,000원 · 1건 5 일 월세 10월 5일 · 반영 대기 650,000원 납부·입금 일정 1건 · 직무수당 입금 4일 전 "), `'앞으로 나갈 돈' 카드에 수입 항목을 세지 않는다 (${outCard.slice(0, 110)})`);
+  // V22.9.150 홈 개편: 새 카드가 선 홈의 요약 카드는 같은 칸을 두지 않는다(합계는 카드 한 곳 — 요약 칸의 값은 아래 ‘남은 것이 없는 달’ 에서 본다).
+  t.ok(out.homeSummary.includes("이번 달 요약") && !out.homeSummary.includes("앞으로 나갈 돈"), `새 카드가 선 홈의 요약 카드에는 ‘앞으로 나갈 돈’ 칸이 없다 (${out.homeSummary.trim().slice(0, 60)})`);
   t.ok(!out.reports.includes("30일 안에 나갈 적립 계획"), "리포트의 '30일 안에 나갈 적립 계획'에 수입 항목을 넣지 않는다");
   t.ok(out.reserveRaw.includes("<title>정기 수입·지출</title>"), "정기 항목 화면 제목이 메뉴 이름과 같다");
   t.ok(/<body[^>]*class="[^"]*abPageReserve/.test(out.reserveRaw), "제목을 바꿔도 화면 꾸밈(abPageReserve)이 그대로 붙는다");
@@ -107,6 +118,20 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   t.ok(out.reserve.includes("이번 달 나갈 항목 없음"), "'이번 달 나갈 정기지출' 아래에 수입 항목 이름을 적지 않는다");
   t.ok(out.reserve.includes("다가오는 납부·입금"), "정기 항목 목록 제목이 수입도 포함한다");
   t.ok(out.summary.includes("직무수당: 4일 후 300,000원 들어올 예정"), "카카오 이번달요약의 정기 알림은 들어올 돈으로 말한다");
+  // V22.9.150 홈 개편: 남은 것이 없는 달 — 월세가 이번 달에 기록되면(표식 10월) 새 카드는 서지 않고 옛 정기 카드·리포트 카드·요약 칸이 선다. 그 셋의 문구·집계는 예전 그대로다.
+  fx.db.accountbook_recurring.find((rule) => rule.id === "recurring-rent").last_applied_month = "2026-10";
+  const settledHtml = (await page(fx, `/app?household_id=${HH}&month=2026-10`)).html;
+  const settled = strip(withoutHomeSummary(settledHtml));
+  t.ok(!settledHtml.includes('class="hv2Card hv2Up"') && settled.includes(" 정기 수입·지출 매달 나감 650,000원 · 들어옴 0원 이번 달 나갈 항목은 모두 기록됐어요 납부·입금 일정 1건 · 직무수당 입금 4일 전 "),
+    "홈 정기 카드는 매달 자동 기록을 먼저 적고 수입 일정은 ‘입금’으로 적는다");
+  t.ok(!settled.includes("준비 알림") && !settled.includes("직무수당 준비") && !settled.includes("직무수당 납부"), "남은 것이 없는 달의 홈 정기 카드도 수입 일정을 '준비 알림'·'납부' 로 세지 않는다");
+  const settledCard = after(settled, "앞으로 나갈 돈");
+  t.ok(settledCard.startsWith("앞으로 나갈 돈 정기지출 0원 이번 달 남은 고정·정기지출이 없어요 "), `리포트 카드 '앞으로 나갈 돈' 에 수입 항목을 세지 않는다 (${settledCard.slice(0, 90)})`);
+  const settledSummary = strip(homeSummaryOf(settledHtml));
+  t.ok(after(settledSummary, "앞으로 나갈 돈", 40).startsWith("앞으로 나갈 돈 0 원 "), `요약 카드의 ‘앞으로 나갈 돈’ 도 수입 항목을 세지 않는다 (${after(settledSummary, "앞으로 나갈 돈", 40)})`);
+  out.blocks.homeSettled = blockText(withoutHomeSummary(settledHtml));
+  out.blocks.homeSummarySettled = blockText(homeSummaryOf(settledHtml));
+  t.ok(out.blocks.homeSettled.includes("직무수당"), "훑기가 남은 것이 없는 달의 홈에서도 수입 항목 '직무수당' 을 찾는다(정기 카드의 일정 줄)");
   sweepIncomeWording("수입만", out, "직무수당");
 }));
 
@@ -123,9 +148,11 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   // V22.9.86 T-12: 띠가 빠져 홈은 납부 기한 문장을 말하지 않는다(알림센터 ‘통신비 납부 4일 전’은 위에서 본다).
   t.ok(!out.home.includes("SMART NOTICE") && !out.home.includes("남았습니다. 월 55,000원씩 준비하세요."), "홈에 정기 항목 안내 띠가 없다(T-12)");
   // V22.9.89 U-07: 홈 정기 카드는 매달 자동 기록(월세)을 먼저 적고, 납부·입금 일정은 건수와 가장 가까운 한 건이다(월 준비 권장액은 정기 항목 화면의 일정 칸).
-  t.ok(out.home.includes("매달 나감 650,000원 · 들어옴 0원") && out.home.includes("납부·입금 일정 2건 · 통신비 납부 4일 전"), "지출만 있는 가계부의 홈 정기 카드는 매달 자동 기록과 가장 가까운 납부를 적는다");
+  // V22.9.150 홈 개편: 이 홈도 정기 카드 대신 새 ‘앞으로 나갈 돈’ 카드가 선다 — 아직 안 나간 매달 자동 기록(월세)과 가장 가까운 납부(일정 한 줄)를 적는다.
+  t.ok(!out.homeRaw.includes('class="homeReserveCard"') && out.homeUp.includes(" 월세 10월 5일 · 반영 대기 650,000원 ") && out.homeUp.includes(" 납부·입금 일정 2건 · 통신비 납부 4일 전 "), `지출만 있는 가계부의 홈 ‘앞으로 나갈 돈’ 카드(정기 카드 자리)는 아직 안 나간 매달 자동 기록과 가장 가까운 납부를 적는다 (${out.homeUp})`);
   // V22.9.78 W-5: 이번 달 남은 지출의 합계다(대기 월세 650,000 + 25일 통신비 55,000, 12월 자동차세 제외).
-  t.ok(after(out.home, "앞으로 나갈 돈").startsWith("앞으로 나갈 돈 정기지출 705,000원 이번 달 남은 고정지출 1건 · 정기지출 1건 "), "'앞으로 나갈 돈' 카드는 이번 달 남은 지출 항목을 센다");
+  // V22.9.150 홈 개편: 새 카드의 글 = 합계 705,000원 · 2건 · 날짜순 두 줄(월세 · 통신비) · 일정 한 줄. 12월 자동차세는 줄에 없다.
+  t.ok(after(out.home, "앞으로 나갈 돈", 200).startsWith("앞으로 나갈 돈 정기 수입·지출 705,000원 · 2건 5 일 월세 10월 5일 · 반영 대기 650,000원 25 일 통신비 10월 25일 · 4일 뒤 55,000원 납부·입금 일정 2건 · 통신비 납부 4일 전 "), `'앞으로 나갈 돈' 카드는 이번 달 남은 지출 항목을 센다 (${after(out.home, "앞으로 나갈 돈", 140)})`);
   t.ok(out.reports.includes("30일 안에 나갈 적립 계획") && after(out.reports, "30일 안에 나갈 적립 계획").includes("통신비"), "리포트는 30일 안의 지출 항목을 적는다");
   t.ok(out.reserveRaw.includes("<span>준비 알림</span><b>2건</b>"), "정기 항목 화면의 준비 알림은 지출 항목 수다");
 }));
@@ -138,9 +165,11 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   // V22.9.86 T-12: 띠가 빠져 홈은 어느 항목도 문장으로 말하지 않는다(두 알림은 위 알림센터에서 본다).
   t.ok(!out.home.includes("통신비 납부가 4일 남았습니다.") && !out.home.includes("들어올 예정이에요"), "홈에 정기 항목 안내 띠가 없다(T-12)");
   // V22.9.89 U-07: 같은 날(25일)이면 지출(납부)을 먼저 말한다. 수입 일정은 건수에만 들고 ‘준비’로 세지 않는다.
-  t.ok(out.home.includes("납부·입금 일정 3건 · 통신비 납부 4일 전"), "홈 정기 카드는 같은 날이면 납부를 먼저 적는다");
+  // V22.9.150 홈 개편: 그 한 줄은 새 ‘앞으로 나갈 돈’ 카드의 일정 줄이다(정기 카드 자리).
+  t.ok(out.homeUp.includes(" 납부·입금 일정 3건 · 통신비 납부 4일 전 "), `홈 ‘앞으로 나갈 돈’ 카드의 일정 줄은 같은 날이면 납부를 먼저 적는다 (${out.homeUp})`);
   t.ok(!out.home.includes("준비 알림") && !out.home.includes("직무수당 준비"), "홈 정기 카드는 수입 일정을 준비 알림으로 세지 않는다");
-  t.ok(after(out.home, "앞으로 나갈 돈").startsWith("앞으로 나갈 돈 정기지출 705,000원 이번 달 남은 고정지출 1건 · 정기지출 1건 "), "'앞으로 나갈 돈' 카드는 수입 항목을 빼고 센다");
+  // V22.9.150 홈 개편: 새 카드의 글 = 합계 705,000원 · 2건 · 월세 · 통신비 두 줄 · 일정 한 줄(3건은 수입 일정까지 센 일정 수다 — 합계·건수·줄에는 직무수당이 없다).
+  t.ok(after(out.home, "앞으로 나갈 돈", 200).startsWith("앞으로 나갈 돈 정기 수입·지출 705,000원 · 2건 5 일 월세 10월 5일 · 반영 대기 650,000원 25 일 통신비 10월 25일 · 4일 뒤 55,000원 납부·입금 일정 3건 · 통신비 납부 4일 전 "), `'앞으로 나갈 돈' 카드는 수입 항목을 빼고 센다 (${after(out.home, "앞으로 나갈 돈", 140)})`);
   const list = after(out.reports, "30일 안에 나갈 적립 계획", 200);
   t.ok(list.includes("통신비") && !list.includes("직무수당"), `리포트의 나갈 적립 계획에 수입 항목이 없다 (${list.slice(0, 120)})`);
   t.ok(out.summary.includes("통신비: 4일 후 55,000원") && out.summary.includes("준비 권장: 월 55,000원"), "카카오 요약은 지출 항목에 준비 권장액을 적는다");
@@ -154,6 +183,9 @@ await withClock("2026-10-25", () => fixture(async (fx) => {
   t.ok(out.notifications.some((x) => x.title === "통신비 납부 오늘"), "당일 지출 알림은 '납부 오늘'이다");
   // V22.9.86 T-12: 띠가 빠져 홈은 당일 납부 문장을 말하지 않는다(알림센터 ‘통신비 납부 오늘’은 위에서 본다).
   t.ok(!out.home.includes("납부일입니다"), "홈에 정기 항목 안내 띠가 없다(T-12)");
+  // V22.9.150 홈 개편: 새 홈 맨 위 한마디(.hv2Msg)는 오늘 나갈 정기 지출만 말한다 — 같은 날 들어오는 수입 항목(직무수당 300,000원)을 ‘나가요’ 에 넣지 않는다.
+  const todayMsg = strip((out.homeRaw.match(/<div class="hv2Msg">[\s\S]*?<\/div>/) || [""])[0]).trim();
+  t.eq(todayMsg, "오늘 통신비 55,000원이 나가요. 정기 수입·지출에 잡아 둔 항목이에요.", "홈 한마디는 오늘 나갈 지출(통신비)만 말하고 수입 항목을 세지 않는다");
 }));
 
 // 5) 지난달 화면 — 정기 항목을 불러오지 않은 달에 '등록 없음'이라고 단정하지 않는다.

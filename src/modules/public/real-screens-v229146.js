@@ -1,5 +1,5 @@
 // @build:imports-start
-import { AB_REAL_SCREENS_IMAGES_V229146 } from "../assets/real-screens-images-v229146.js";
+import { AB_REAL_SCREENS_IMAGES_V229150 } from "../assets/real-screens-images-v229150.js";
 import {
   REAL_SCREENS_CLOCK_V229146, REAL_SCREENS_PERSONAL_V229146, REAL_SCREENS_ROOM_V229146,
   REAL_SCREENS_SHOTS_V229146,
@@ -9,12 +9,13 @@ import { escapeHtml } from "../domain/transactions-core.js";
 // V22.9.146 애드센스 B4(마지막 신청 계획 §B — 실제 화면): 예시 데이터로 찍은 실제 웹 가계부 화면과 그 화면을 만든 카카오톡 문장.
 // 사진은 tools/build-real-screens.mjs 가 이 시나리오의 문장을 QA 픽스처(운영 DB·망 없음)의 실제 봇 경로(/skill)로 보내고,
 // 봇 답의 웹 링크(카카오가 붙이는 사용자 키 포함)로 연 웹 가계부를 127.0.0.1 중계 + 머리 없는 Chrome 으로 찍은 것이다.
-// 사진 바이트는 생성 파일 assets/real-screens-images-v229146.js 에 있고, 이 파일은 시나리오(보낸 날·문장·저장 기대값)와 공개 화면 조각을 둔다.
+// 사진 바이트는 생성 파일 assets/real-screens-images-v229150.js 에 있고(V22.9.150 에서 다시 찍었다 — 앞 판 사진은 real-screens-images-v229146.js 에 남아 옛 주소로 계속 나간다),
+// 이 파일은 시나리오(보낸 날·문장·저장 기대값)와 공개 화면 조각을 둔다.
 // 공개 화면은 사진 옆에 이 문장을 그대로 싣는다. validate-v229146-real-screens 가 지금 코드로 문장을 다시 보내 저장 값·정산 숫자를 대조한다
 // (사진의 픽셀은 다시 그리지 않는다 — 봇이나 화면 글이 바뀌어 검사가 떨어지면 도구로 사진을 다시 찍는다).
 
 // 사진(생성 파일의 주소·크기)과 설명(시나리오의 이름·alt)을 합친다. 한쪽에만 있는 사진은 싣지 않는다.
-const REAL_SCREENS_BY_KEY_V229146 = new Map(REAL_SCREENS_SHOTS_V229146.map((meta) => [meta.key, AB_REAL_SCREENS_IMAGES_V229146.find((image) => image.key === meta.key)]).filter(([, image]) => image).map(([key, image]) => [key, { ...image, ...REAL_SCREENS_SHOTS_V229146.find((meta) => meta.key === key) }]));
+const REAL_SCREENS_BY_KEY_V229146 = new Map(REAL_SCREENS_SHOTS_V229146.map((meta) => [meta.key, AB_REAL_SCREENS_IMAGES_V229150.find((image) => image.key === meta.key)]).filter(([, image]) => image).map(([key, image]) => [key, { ...image, ...REAL_SCREENS_SHOTS_V229146.find((meta) => meta.key === key) }]));
 
 // 사진 한 장: 휴대폰 폭(390px)으로 찍은 사진을 그 절반 크기(CSS px)로 싣는다. 크기를 적어 두어 읽는 동안 자리가 밀리지 않게 하고,
 // 첫 화면 밖이라 늦게 읽는다(loading=lazy). 설명(alt)은 사진에 보이는 숫자와 글을 그대로 적은 것이다.

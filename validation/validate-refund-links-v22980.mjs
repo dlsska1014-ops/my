@@ -208,24 +208,27 @@ const SOFT = process.env.V22980_SOFT === "1";
 // --print-golden 으로 판 이름이 들어가는 analysis·backupFull·backupMonth 세 값만 다시 얻었다. 나머지 22개는 그대로다.
 // V22.9.149(정기 수입·지출 화면, 2026-11-30): 정기 수입·지출 화면(/reserve-plans)과 설정 화면의 정기 항목 칸만 바뀌고 지문 화면(로그인 가계부)에는 판 이름만 바뀌었다. 이 판 코드에 판 이름 V22.9.148 인 번들에서 옛 지문이 모두 통과했고,
 // --print-golden 으로 판 이름이 들어가는 analysis·backupFull·backupMonth 세 값만 다시 얻었다. 나머지 22개는 그대로다.
+// V22.9.150(홈 개편 — 흐름이 보이는 장부, 2026-12-01): 홈 화면(/app)을 새로 짜 home·homeTrend·homePrev 세 값이 바뀌었다(옛 값은 V22.9.149 까지의 홈 — 화면 전체가 다르다). 세 플래그 값(없음·"0"·"false")의
+// 홈이 서로 같다는 뜻은 그대로다(아래 대조가 세 값을 모두 이 지문과 견준다). 판 이름이 들어가는 analysis·backupFull·backupMonth 도 다시 얻었다.
+// --print-golden 으로 바뀐 것은 home·homeTrend·homePrev·analysis·backupFull·backupMonth 뿐이고 나머지 19개는 그대로다.
 const FLAG_OFF_GOLDEN = {
-  "home": "200 50578652221ec2b8bc0a38dc",
-  "homeTrend": "200 ec4de1b365d95be48a4ad8f7",
-  "homePrev": "200 e4bc2d7fbf061133f2b81bdb",
+  "home": "200 2760cab6f6985179911d92dd",
+  "homeTrend": "200 92fbcad14d80f67b50e1791c",
+  "homePrev": "200 71bf6b65319b6ce57e3b403f",
   "budgets": "200 6aee41b104bf52e7d13e8776",
   "budgetAlerts": "200 dceecaa07e2454b88c250bb6",
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 100acccd5723d1b8001560b0",
   "reportsWeek": "200 b7bc26465260babaeb8c5722",
-  "analysis": "200 9e77c70a3a40d29b19429276",
+  "analysis": "200 22aab2363a6cb4b7a54af3c5",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 ebd482d5e774dfb1548cef83",
-  "backupMonth": "200 c659f32baeb41800c0628bca",
+  "backupFull": "200 a074812a3e9a67e179e6e161",
+  "backupMonth": "200 8c2a794b4b4c46f1ce898a93",
   "candidate": "200 d2012b8a509c2b878e7d1999",
   "legacyErr": "200 dba548c2b89369b26a5c34d4",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
@@ -570,7 +573,8 @@ const digestScreens = (screens) => Object.fromEntries(Object.entries(screens).ma
   t.ok(!JSON.stringify(call(outlookMod, "spendingOutlookBreakdown", plainOutlook) || "").includes("환불 차감"), "M-7 월말 예상: 차감이 없으면 설명 줄이 없다");
 
   // M-7: 소비 분석 요약(지출·수입·예산 속도)
-  const dashboard = await callAsync(challengeMod, "buildReportDashboardSummary", octRows, net || {}, MONTH, { outlook, refundDeductions: deductions });
+  // V22.9.150: 요약을 만들 때도 그릴 때와 같은 시계(TODAY)로 고정한다 — 만들기만 벽시계로 하면 벽시계가 이 장면의 달(2026-10) 앞일 때 아래 ‘이번 달 지출’ 라벨이 서지 않아 정상 화면이 떨어졌다(날짜를 옮겨 돌려 찾음).
+  const dashboard = await withClock(TODAY, () => callAsync(challengeMod, "buildReportDashboardSummary", octRows, net || {}, MONTH, { outlook, refundDeductions: deductions }));
   t.deepEq([dashboard?.expense, dashboard?.income, dashboard?.refund?.applied], [82000, 2000000, 60000], "M-7 소비 분석 요약: 지출·수입에서 연결한 환불을 뺀다");
   // V22.9.119 N-13: 요약 칸 이름은 그릴 때의 오늘 기준이다(보는 달이 오늘의 달이면 ‘이번 달 지출’, 아니면 ‘10월 지출’). 시계를 이 장면의 오늘(TODAY = 10월)로
   // 고정해 그리므로 라벨 하나만 단언한다.
@@ -674,7 +678,13 @@ await scenario("플래그 켜짐·연결 있음", async (fx) => {
   const trend = await page(fx, SCREENS[1][1]);
   t.ok(trend.status === 200 && textOf(trend.html).includes("환불 차감 60,000원 반영"), "M-7 홈 월별 흐름: 같은 화면도 반영한다");
   t.ok(trend.html.includes('title="2026-10 · 수입 2,000,000원 · 지출 82,000원"') && trend.html.includes('title="2026-09 · 수입 0원 · 지출 120,000원"'), "M-7 홈 월별 흐름: 달마다 그 달 환급의 차감을 뺀다(9월 130,000 → 120,000)");
-  t.has(home.html, "<b>생활</b><span>59% · 60,000원</span>", "M-7 홈 분류 비율: 원지출 분류에서 빼고 비율은 분류 합계로 낸다");
+  // V22.9.150 홈 개편: 분류는 새 ‘어디에 썼나’ 카드가 보인다. 차감은 예전처럼 원지출 분류에서 빼고(생활 120,000 → 60,000원), 분류 합(102,000)이 요약 카드의 지출(82,000 —
+  // 지출보다 큰 환불의 남는 몫은 수입 쪽)과 달라 몫(%)을 말하지 않고 금액만 견준다(예전 59% 는 분류 합 대비였다 — 요약 지출과 다른 분모).
+  const homeCats = (home.html.match(/<section class="hv2Card hv2Cats"[\s\S]*?<\/section>/) || [""])[0];
+  // V22.9.150: 분류 이름과 금액을 같은 행(<li> 하나) 안에서 대조한다 — 예전 정규식은 </li> 를 넘어가 ‘생활 42,000원 · 다음 행 식비 60,000원’ 인 화면도 통과했다(적용분 Codex).
+  const homeCatRows = [...homeCats.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((m) => ({ names: [...m[1].matchAll(/<p class="hv2CatName"><span>([^<]*)<\/span>/g)].map((n) => n[1]), amounts: [...m[1].matchAll(/<b>([^<]*)<\/b>/g)].map((n) => n[1]) }));
+  const livingRows = homeCatRows.filter((row) => row.names.includes("생활"));
+  t.ok(livingRows.length === 1 && livingRows[0].names.length === 1 && livingRows[0].amounts.join("|") === "60,000원" && !/<small>\d+%<\/small>/.test(homeCats) && homeCats.includes('<p class="hv2CatsNote">환불·돌아온 돈이 있어 몫(%) 대신 금액만 견줘요.</p>'), `M-7 홈 분류: 원지출 분류에서 빼고(생활 행의 금액이 60,000원), 몫이 지출과 맞지 않아 금액만 견준다 — ${homeCats.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}`);
   const budgets = await page(fx, SCREENS[3][1]);
   t.has(textOf(budgets.html), "사용 82,000원 (82%)", "M-7 예산: 사용액·사용률이 차감을 반영한다");
   t.has(budgets.html, "<p class=\"budgetP0Aside\">환불 차감 60,000원 반영</p>", "M-7 예산: 머리 칸에 반영 문구");
