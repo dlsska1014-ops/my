@@ -26,9 +26,11 @@ const strip = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<scr
 // 여닫는 태그, 제목(h1~h6)이 시작하는 태그 — 에 끊는 표시를 둔다. 훑기는 그 안만 본다. strip 은 모든 태그를 빈칸으로 지워, 정기 화면의 접힌 일정 칸
 // 머리(‘가까운 일정 · 직무수당 … +300,000원 1건’) 뒤에 칸 안 다음 구획의 제목(‘다가오는 납부·입금’)을 이어 붙여 다른 칸의 ‘납부’ 를 수입 항목 바로 뒤의
 // 말로 읽었다. 문단·목록 줄·표 칸·접는 칸 머리(summary)·div·span 에서는 끊지 않는다 — 같은 카드·같은 줄·제목 뒤 설명의 말은 예전처럼 이어 본다.
+// V22.9.151 \uacc4\ud68d\u00b7\ub9ac\ud3ec\ud2b8 \uac1c\ud3b8: \uc77c\uc815 \uce78 \uc548\uc758 \uc61b \uad6c\ud68d(<section class="metricGrid"> \uc9c0\ud45c \uce78 \u2014 \uadf8 \uc55e \uc81c\ubaa9 h2 \ub3c4 \uc5c6\uc5b4\uc84c\ub2e4)\uc774 \uc694\uc57d \uc904 dl.rs2Sum \uc73c\ub85c \ubc14\ub00c\uc5b4, \uc811\ud78c \uc77c\uc815 \uce78 \uba38\ub9ac
+// (\u2018\uac00\uae4c\uc6b4 \uc77c\uc815 \u00b7 \uc9c1\ubb34\uc218\ub2f9 \u2026 +300,000\uc6d0 1\uac74\u2019) \ub4a4\uc5d0 \uadf8 \uc904 \uccab \uce78\uc758 \uc774\ub984(\u2018\uc774\ubc88 \ub2ec \ub0a9\ubd80 \uc77c\uc815\u2019)\uc774 \uc774\uc5b4 \ubd99\uc5c8\ub2e4 \u2014 \uc608\uc804 \uad6c\ud68d \uc790\ub9ac\ucc98\ub7fc dl \uc758 \uc5ec\ub2eb\ub294 \ud0dc\uadf8\uc5d0\uc11c\ub3c4 \ub04a\ub294\ub2e4(dt\u00b7dd \uc0ac\uc774\ub294 \uc774\uc5b4 \ubcf8\ub2e4).
 const BLOCK_BREAK = "\u2029";
 const blockText = (html) => String(html || "").replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, " ")
-  .replace(/<\/?(?:section|article|aside|header|footer|nav|main|details)\b[^>]*>|<h[1-6]\b[^>]*>/gi, BLOCK_BREAK)
+  .replace(/<\/?(?:section|article|aside|header|footer|nav|main|details|dl)\b[^>]*>|<h[1-6]\b[^>]*>/gi, BLOCK_BREAK)
   .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/[^\S\u2029]+/g, " ");
 const after = (text, marker, length = 160) => { const i = text.indexOf(marker); return i < 0 ? "" : text.slice(i, i + length); };
 const EVERY_MONTH = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -114,9 +116,11 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   t.ok(!out.reports.includes("30일 안에 나갈 적립 계획"), "리포트의 '30일 안에 나갈 적립 계획'에 수입 항목을 넣지 않는다");
   t.ok(out.reserveRaw.includes("<title>정기 수입·지출</title>"), "정기 항목 화면 제목이 메뉴 이름과 같다");
   t.ok(/<body[^>]*class="[^"]*abPageReserve/.test(out.reserveRaw), "제목을 바꿔도 화면 꾸밈(abPageReserve)이 그대로 붙는다");
-  t.ok(out.reserveRaw.includes("<span>준비 알림</span><b>0건</b>") && out.reserve.includes("입금 예정 1건"), "정기 항목 화면의 '준비 알림'은 지출만 세고 수입은 '입금 예정'으로 따로 센다");
+  // V22.9.151 계획·리포트 개편: 일정 칸의 지표 칸(<span>이름</span><b>값</b>)이 요약 줄 dl.rs2Sum(<dt>이름</dt><dd><b>값</b><small>…</small></dd>)으로 바뀌었다 — ‘입금 예정’ 은 준비 알림 칸 안의 작은 글이다.
+  t.ok(out.reserveRaw.includes('<dt>준비 알림</dt><dd><b>0건</b><small class="is-in">입금 예정 1건</small></dd>'), "정기 항목 화면의 '준비 알림'은 지출만 세고 수입은 '입금 예정'으로 따로 센다");
   t.ok(out.reserve.includes("이번 달 나갈 항목 없음"), "'이번 달 나갈 정기지출' 아래에 수입 항목 이름을 적지 않는다");
-  t.ok(out.reserve.includes("다가오는 납부·입금"), "정기 항목 목록 제목이 수입도 포함한다");
+  // V22.9.151 계획·리포트 개편: 일정 칸 안의 목록 제목(<h2>다가오는 납부·입금</h2>)이 없어지고, 접힌 일정 칸 머리의 제목 ‘납부·입금 일정’ 이 목록 제목을 겸한다.
+  t.ok(out.reserveRaw.includes("<summary><span><b>납부·입금 일정</b>") && !out.reserve.includes("다가오는 납부·입금"), "정기 항목 목록 제목이 수입도 포함한다");
   t.ok(out.summary.includes("직무수당: 4일 후 300,000원 들어올 예정"), "카카오 이번달요약의 정기 알림은 들어올 돈으로 말한다");
   // V22.9.150 홈 개편: 남은 것이 없는 달 — 월세가 이번 달에 기록되면(표식 10월) 새 카드는 서지 않고 옛 정기 카드·리포트 카드·요약 칸이 선다. 그 셋의 문구·집계는 예전 그대로다.
   fx.db.accountbook_recurring.find((rule) => rule.id === "recurring-rent").last_applied_month = "2026-10";
@@ -154,7 +158,8 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   // V22.9.150 홈 개편: 새 카드의 글 = 합계 705,000원 · 2건 · 날짜순 두 줄(월세 · 통신비) · 일정 한 줄. 12월 자동차세는 줄에 없다.
   t.ok(after(out.home, "앞으로 나갈 돈", 200).startsWith("앞으로 나갈 돈 정기 수입·지출 705,000원 · 2건 5 일 월세 10월 5일 · 반영 대기 650,000원 25 일 통신비 10월 25일 · 4일 뒤 55,000원 납부·입금 일정 2건 · 통신비 납부 4일 전 "), `'앞으로 나갈 돈' 카드는 이번 달 남은 지출 항목을 센다 (${after(out.home, "앞으로 나갈 돈", 140)})`);
   t.ok(out.reports.includes("30일 안에 나갈 적립 계획") && after(out.reports, "30일 안에 나갈 적립 계획").includes("통신비"), "리포트는 30일 안의 지출 항목을 적는다");
-  t.ok(out.reserveRaw.includes("<span>준비 알림</span><b>2건</b>"), "정기 항목 화면의 준비 알림은 지출 항목 수다");
+  // V22.9.151 계획·리포트 개편: 지표 칸이 요약 줄 dl.rs2Sum 의 dt·dd 로 바뀌었다(값 그대로). 지출만 있으면 ‘입금 예정’ 글이 없다.
+  t.ok(out.reserveRaw.includes("<dt>준비 알림</dt><dd><b>2건</b></dd>"), "정기 항목 화면의 준비 알림은 지출 항목 수다");
 }));
 
 // 3) 수입·지출이 섞인 가계부 — 지출 기한이 먼저, 수입은 따로.

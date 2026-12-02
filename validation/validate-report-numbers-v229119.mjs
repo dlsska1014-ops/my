@@ -31,6 +31,10 @@ const lacks = (lines, text, message) => ok(!lines.some((line) => line.includes(t
 const after = (lines, seq, offset = seq.length) => { const i = seqAt(lines, seq); return i < 0 ? "" : lines[i + offset] || ""; };
 const won = (text) => Number(String(text).replace(/[^\d]/g, "")) || 0;
 const tokenHash = (lines) => createHash("sha256").update((lines.join("\n").match(/[-+]?\d[\d,]*(?:원|%|건|일)/g) || []).sort().join("|")).digest("hex");
+// V22.9.151 계획·리포트 개편: 생활비 리포트의 합계 칸이 표지 카드(section#summary — 눈썹 글 ‘지출’ → 큰 숫자 → 문장 → 덧말)로, 생활 패턴이 한 줄씩(이름 / 금액 / 건수)으로 바뀌었다.
+// 표지·생활 패턴은 그 절만 잘라 글자 마디 줄로 본다(같은 이름의 분류가 위 ‘지출 상위 분류’ 표에도 나온다). 큰 숫자는 숫자와 ‘원’ 이 다른 마디다.
+const sectionLines = (html, id) => textLines((String(html).match(new RegExp(`<section[^>]*id="${id}"[^>]*>[\\s\\S]*?</section>`)) || [""])[0]);
+const coverBig = (html) => won((String(html).match(/<section[^>]*id="summary"[^>]*>[\s\S]*?<p class="k2Big[^"]*"><b data-ab-num-unit="원">([\d,]+)<\/b><small>원<\/small>/) || [, ""])[1]);
 
 // ── 합성 가계부(점검 때 쓴 장면을 줄임) ──────────────────────────────────────────
 const tx = (id, date, type, amount, category, memo, payment, user = "user-bin", extra = {}) => ({
@@ -172,10 +176,14 @@ const kakaoLines = (text) => String(text).split("\n").map((s) => s.trim()).filte
 // 연결한 환불이 없는 주다. 카카오·생활비 리포트 주간은 환급 날짜의 차감을 빼고 종합 리포트 주간 리포트는 빼지 않으므로, 환불이 있는 주에는 셋째 값만 다르다.
 {
   const scene = { today: "2026-11-12", month: "2026-11", rows: [...NOV, tx("s3-f", "2026-11-14", "expense", 120000, "여가", "공연 예매", "국민카드"), ...OCT], budgets: BUDGETS("2026-11") };
-  const { pages, kakao } = await render(scene, { report: "/my/analysis?Q&view=report", week: "/reports?Q&range=week" }, ["이번 주 요약", "이번 주 얼마 썼어", "이번 달 요약"]);
+  const { pages, html, kakao } = await render(scene, { report: "/my/analysis?Q&view=report", week: "/reports?Q&range=week" }, ["이번 주 요약", "이번 주 얼마 썼어", "이번 달 요약"]);
   const webWeekly = won(after(pages.report, ["주간 리포트"], 2));
-  const livingWeekly = won(after(pages.week, ["지출"], 1));
-  hasSeq(pages.week, ["지출", "46,000원", "오늘까지 4일 동안 · 오늘 뒤 날짜 120,000원 제외"], "웹 생활비 리포트 주간 기준");
+  // V22.9.151 계획·리포트 개편: 생활비 리포트 주간의 지출은 표지의 큰 숫자다(예전 ‘지출’ 칸 바로 다음 줄).
+  const livingWeekly = coverBig(html.week);
+  const weekCover = sectionLines(html.week, "summary");
+  // V22.9.151 계획·리포트 개편: ‘지출 / 46,000원 / 오늘까지 4일 동안 · 오늘 뒤 날짜 120,000원 제외’ → 표지의 눈썹 글 ‘지출’ · 기간 · 큰 숫자(46,000 / 원)와, 문장 아래 덧말(마디마다 묶음).
+  hasSeq(weekCover, ["지출", "11/9(월)부터 한 주 · 오늘까지 · 우리집 생활비", "46,000", "원"], "웹 생활비 리포트 주간 표지");
+  hasSeq(weekCover, ["오늘까지 4일 동안 ·", "오늘 뒤 날짜 120,000원 제외"], "웹 생활비 리포트 주간 기준");
   for (const u of ["이번 주 요약", "이번 주 얼마 썼어"]) {
     const lines = kakaoLines(kakao[u]);
     const line = lines.find((s) => s.startsWith("지출: ")) || "";
@@ -217,9 +225,11 @@ const kakaoLines = (text) => String(text).split("\n").map((s) => s.trim()).filte
   hasSeq(pages.report, ["지난달 같은 기간 대비 지출", "+70%", "지난달 1~28일 100,000원 → 이번 달 1~31일 170,000원"], "N-2 지난달이 짧으면 말일까지");
   eq(after(pages.report, ["총 지출", "170,000원"]), "지난달 같은 기간 대비 +70%", "3월 31일 총 지출 카드");
   hasSeq(pages.report, ["최근 3개월 평균", "100,000원", "2026년 12월~2027년 2월 가운데 기록이 있는 1개월의 평균이에요(지출 0원인 달 포함)."], "N-6 해를 걸친 범위");
-  ok(pages.budgets.includes("예산 미설정"), "N-7 예산 화면 예산 없음");
+  // V22.9.151 계획·리포트 개편: 예산 화면 머리 카드가 ‘남은 예산’ 큰 숫자로 바뀌었다 — 예산이 없으면 ‘예산 미설정’ 칸 대신 큰 숫자 자리에 ‘아직 없음’(남은 예산을 지어내지 않는다).
+  hasSeq(pages.budgets, ["이번 달 남은 예산", "아직 없음", "예산을 정하면 남은 돈이 이 자리에 보여요."], "N-7 예산 화면 예산 없음");
   lacks(pages.budgets, "예산 사용 0%", "N-7 예산 화면");
-  ok(pages.budgets.includes("분류별 금액의 합계가 이번 달 전체 지출 예산이 됩니다."), "N-13 예산 화면 계획 안내(보는 달이 이번 달)");
+  // V22.9.151 계획·리포트 개편: 계획 안내는 접힌 편집기의 ‘지출 분류별 한도’ 머리 글(‘합계가 이번 달 전체 지출 예산이 돼요’)이다.
+  hasSeq(pages.budgets, ["지출 분류별 한도", "합계가 이번 달 전체 지출 예산이 돼요"], "N-13 예산 화면 계획 안내(보는 달이 이번 달)");
 }
 
 // ── 6. 지난달 보기(2026-11-12 에 10월): N-13 라벨만, 숫자 그대로 ─────────────────────────
@@ -227,7 +237,13 @@ const kakaoLines = (text) => String(text).split("\n").map((s) => s.trim()).filte
 const ENDED_MONTH_TOKENS = {
   report: "e29a368f4b77",
   analysis: "b46c5045c8e4",
-  budgets: "918ff1d26a33",
+  // V22.9.151 계획·리포트 개편: 예산 화면의 짜임이 바뀌어 다시 고정했다(앞 값 918ff1d26a33). 앞 판 번들과 이 판 번들의 글자 묶음(31개 → 27개)을 견줘 차이를 모두 확인했다 —
+  // 빠진 것: 머리의 그 달 지출 칸(835,000원 · 예산 사용 15%)과 ‘실제 수입 - 실제 지출’ 칸(2,165,000원), 예상 수입 칸(0원), 저장 전 미리보기의 계획상 차액(-550,000원 — 이제
+  // 예상 수입을 적어야 보인다), 편집기 안내 문장의 ‘0원이나 빈 행은’, 분류 표의 ‘사용 60,000원 · 25,000원 · 0원’(새 줄은 ‘60,000 / 100,000원’ 처럼 쓴 돈과 ‘원’ 이 다른 마디라
+  // 이 묶음에 들지 않는다 — 같은 값). 생긴 것: 예산 밖 분류 제안(‘한도를 정하지 않은 분류에서 750,000원 — 주거/관리 650,000원 · 쇼핑 100,000원’), 정기 요약 카드의
+  // ‘나가는 돈 650,000원’, 두 줄 막대 머리 ‘/ 550,000원’·‘/ 100,000원’, 밑줄 값 ‘지출 예산 550,000원’. 금액끼리는 맞는다: 남은 예산 465,000 = 550,000 − 85,000,
+  // 예산 안에서 쓴 85,000 = 60,000 + 25,000 + 0, 예산 밖 750,000 = 650,000 + 100,000, 85,000 + 750,000 = 그 달 총 지출 835,000원(아래에서 종합 리포트와 견준다).
+  budgets: "947a29ecbf47",
   // V22.9.137(U-12·U-13·U-14)이 홈의 짜임을 바꿔 다시 고정했다(앞 값 1b2b69e26011). 앞 판과 이 판의 글자 묶음을 견줘 차이를 모두 확인했다 —
   // 빠진 것: 수입 대비 사용 게이지(28%·835,000원·/ 3,000,000원)와 들어온 돈·나간 돈 줄(-835,000원), 기본값에서 꺼진 리포트 카드
   // (어디에 썼나 25,000원·3%·650,000원·78%, 최근 7일 60%·75,000원·7일×3), 끝난 지 사흘이 지난 챌린지(4일×3).
@@ -255,9 +271,14 @@ const ENDED_MONTH_TOKENS = {
   for (const label of ["이번 달 지출 구성", "이번 달 지출의", "이번 달 사용 가능 금액"]) lacks(report, label, "N-13 끝난 달 종합 리포트");
   ok(pages.analysis.includes("10월 지출") && pages.analysis.includes("10월 수입"), "N-13 한눈에 보기 요약 칸");
   lacks(pages.analysis, "이번 달 지출", "N-13 한눈에 보기");
-  ok(pages.budgets.includes("10월 남은 예산") && pages.budgets.includes("10월 지출"), "N-13 예산 화면");
+  // V22.9.151 계획·리포트 개편: 예산이 있는 달의 머리 카드에는 그 달 전체 지출 칸(‘10월 지출 835,000원’)이 없다 — ‘10월 남은 예산’ 큰 숫자 → ‘예산 550,000원 가운데 85,000원(15%)을
+  // 썼어요’ → ‘예산 밖 지출 750,000원’. 칸 이름 대신 머리 카드의 두 금액(예산 안 + 예산 밖)이 종합 리포트의 그 달 총 지출과 같은지 본다. ‘이번 달 지출’ 라벨도 없다.
+  const heroSpent = won(after(pages.budgets, ["10월 남은 예산", "465,000", "원", "예산", "550,000원", "가운데"]));
+  const heroOutside = won(pages.budgets.find((s) => s.startsWith("예산 밖 지출 ")) || "");
+  ok(heroSpent === 85000 && heroOutside === 750000 && heroSpent + heroOutside === won(after(report, ["총 지출"])) && !pages.budgets.some((s) => s.includes("이번 달 지출")), "N-13 예산 화면 머리 카드는 ‘10월 남은 예산’ 이고 예산 안·밖 지출의 합이 그 달 총 지출(835,000원)이다");
   lacks(pages.budgets, "이번 달 남은 예산", "N-13 예산 화면");
-  ok(pages.budgets.includes("분류별 금액의 합계가 10월 전체 지출 예산이 됩니다."), "N-13 예산 화면 계획 안내");
+  // V22.9.151 계획·리포트 개편: 계획 안내는 접힌 편집기의 ‘지출 분류별 한도’ 머리 글이다(‘분류별 금액의 합계가 10월 전체 지출 예산이 됩니다.’ → ‘합계가 10월 전체 지출 예산이 돼요’).
+  hasSeq(pages.budgets, ["지출 분류별 한도", "합계가 10월 전체 지출 예산이 돼요"], "N-13 예산 화면 계획 안내");
   lacks(pages.budgets, "이번 달 전체 지출 예산", "N-13 예산 화면 계획 안내");
   // V22.9.137 U-13: 기본 홈(홈 구성을 저장하지 않음)의 요약 카드 머리도 보는 달의 이름이다. ‘어디에 썼나’ 카드는 네 장을 켠 홈에서 본다.
   ok(pages.home.includes("10월 요약") && !pages.home.includes("이번 달 요약"), "N-13 기본 홈의 요약 카드 머리는 ‘10월 요약’");
@@ -323,7 +344,9 @@ const ENDED_MONTH_TOKENS = {
 
 // ── 8. 배달/외식 = 생활비 리포트 배달 + 외식(N-3, 등록액 기준) ─────────────────────────
 {
-  const living = (lines) => { const bucket = (name) => { const i = lines.findIndex((s) => s.startsWith(`${name} `) && /원$/.test(s)); return { amount: won(lines[i]), count: won(lines[i + 1]) }; };
+  // V22.9.151 계획·리포트 개편: 생활 패턴의 묶음 한 줄이 ‘배달 38,000원 / 2건 ·’ 에서 ‘배달 / 38,000원 / 2건’(이름 · 금액 · 건수가 다른 마디)으로 바뀌었다.
+  // 같은 이름이 ‘지출 상위 분류’ 표(분류 ‘배달’·‘외식’)에도 나오므로 생활 패턴 절(section#pattern)만 잘라 본다. 금액 줄은 ‘N원’, 건수 줄은 ‘N건’ 꼴이어야 센다.
+  const living = (html) => { const lines = sectionLines(html, "pattern"); const bucket = (name) => { const i = lines.findIndex((s, j) => s === name && /^[\d,]+원$/.test(lines[j + 1] || "") && /^[\d,]+건$/.test(lines[j + 2] || "")); return i < 0 ? { amount: 0, count: 0 } : { amount: won(lines[i + 1]), count: won(lines[i + 2]) }; };
     const delivery = bucket("배달"), meal = bucket("외식"); return { amount: delivery.amount + meal.amount, count: delivery.count + meal.count }; };
   const box = (lines) => { const i = seqAt(lines, ["배달/외식"]); return { amount: won(lines[i + 1]), count: won(lines[i + 2]) }; };
   const rows = [
@@ -335,18 +358,18 @@ const ENDED_MONTH_TOKENS = {
     tx("pa-8", "2026-11-10", "expense", 16000, "식비", "배민 떡볶이", "국민카드"),
     tx("pa-o1", "2026-10-06", "expense", 20000, "외식", "점심", "국민카드"),
   ];
-  const { pages } = await render({ today: "2026-11-12", month: "2026-11", rows }, { report: "/my/analysis?Q&view=report", living: "/reports?Q" });
+  const { pages, html } = await render({ today: "2026-11-12", month: "2026-11", rows }, { report: "/my/analysis?Q&view=report", living: "/reports?Q" });
   hasSeq(pages.report, ["배달/외식", "93,000원", "5건"], "N-3 배달/외식 칸(고치기 전 38,000원·2건 = 배달 낱말만)");
-  eq(living(pages.living).amount, 93000, "N-3 미리 적은 배달·외식이 없으면 생활비 리포트 배달 + 외식 금액 = 배달/외식 칸");
-  eq(living(pages.living).count, 5, "N-3 미리 적은 배달·외식이 없으면 생활비 리포트 배달 + 외식 건수 = 배달/외식 칸");
+  eq(living(html.living).amount, 93000, "N-3 미리 적은 배달·외식이 없으면 생활비 리포트 배달 + 외식 금액 = 배달/외식 칸");
+  eq(living(html.living).count, 5, "N-3 미리 적은 배달·외식이 없으면 생활비 리포트 배달 + 외식 건수 = 배달/외식 칸");
 
   // 오늘 뒤 날짜로 미리 적은 외식(11-22 ‘저녁 모임’ 식비 40,000원): 배달/외식 칸은 등록액이라 그만큼 크고, 생활비 리포트(오늘까지)는 그대로다.
   const ahead = await render({ today: "2026-11-12", month: "2026-11", rows: [...rows, tx("pa-f1", "2026-11-22", "expense", 40000, "식비", "저녁 모임", "국민카드")] },
     { report: "/my/analysis?Q&view=report", living: "/reports?Q" });
   hasSeq(ahead.pages.report, ["배달/외식", "133,000원", "6건"], "N-3 등록액 기준 배달/외식 칸(미리 적은 외식 포함)");
-  eq(living(ahead.pages.living).amount, 93000, "N-3 생활비 리포트 배달 + 외식은 오늘까지(미리 적은 외식 제외)");
-  eq(box(ahead.pages.report).amount - living(ahead.pages.living).amount, 40000, "N-3 미리 적은 외식이 있으면 배달/외식 칸이 그 금액만큼 크다");
-  eq(box(ahead.pages.report).count - living(ahead.pages.living).count, 1, "N-3 미리 적은 외식이 있으면 배달/외식 칸이 그 건수만큼 크다");
+  eq(living(ahead.html.living).amount, 93000, "N-3 생활비 리포트 배달 + 외식은 오늘까지(미리 적은 외식 제외)");
+  eq(box(ahead.pages.report).amount - living(ahead.html.living).amount, 40000, "N-3 미리 적은 외식이 있으면 배달/외식 칸이 그 금액만큼 크다");
+  eq(box(ahead.pages.report).count - living(ahead.html.living).count, 1, "N-3 미리 적은 외식이 있으면 배달/외식 칸이 그 건수만큼 크다");
 }
 
 // ── 9. 이름·미설정·저축률(N-4·N-7·N-8) ──────────────────────────────────────────
@@ -373,7 +396,8 @@ const ENDED_MONTH_TOKENS = {
     const { pages } = await render({ today: "2026-11-12", month: "2026-11", rows: [...NOV, ...OCT], budgets }, { report: "/my/analysis?Q&view=report", budgets: "/budgets?Q" });
     hasSeq(pages.report, ["총 예산", "미설정", "사용"], `N-7 ${label} 게이지`);
     hasSeq(pages.report, ["잔여 총예산", "미설정", "이번 달 사용 가능 금액"], `N-7 ${label} 분석 도구`);
-    ok(pages.budgets.includes("예산 미설정"), `N-7 ${label} 예산 화면`);
+    // V22.9.151 계획·리포트 개편: ‘예산 미설정’ 칸 → 머리 카드의 큰 숫자 자리 ‘아직 없음’(0원 행도 예산이 없는 것과 같다).
+    hasSeq(pages.budgets, ["이번 달 남은 예산", "아직 없음", "예산을 정하면 남은 돈이 이 자리에 보여요."], `N-7 ${label} 예산 화면`);
     lacks(pages.budgets, "예산 사용 0%", `N-7 ${label} 예산 화면`);
   }
 }

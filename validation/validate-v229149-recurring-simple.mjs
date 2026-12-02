@@ -84,7 +84,12 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   // 디자인 시스템 2판(V22.9.149 적용 때 더함): 형광펜은 답 문장의 핵심 숫자 하나, 화면에 ISO 날짜 없음, 화면 전용 색은 공용 토큰에서.
   check("2판 형광펜 = 요약 안내에 한 번(비율 줄의 핵심 숫자)", (insight.match(/class="rp2Mk"/g) || []).length === 1);
   const visible = text(html.replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<script[\s\S]*?<\/script>/g, " "));
-  check("2판 날짜 = 일정 카드·가까운 일정에 ISO 날짜 없음(‘8월 1일’)", !/\d{4}-\d{2}-\d{2}/.test(visible) && /다음 납부일 \d{1,2}월 \d{1,2}일 · (?:\d[\d,]*일 남음|오늘)/.test(visible), (visible.match(/\d{4}-\d{2}-\d{2}/) || [""])[0]);
+  // V22.9.151 계획·리포트 개편: 일정 카드가 줄 문법으로 바뀌어 ‘다음 납부일 8월 1일’ 은 줄의 읽기 글(aria-label)로, 보이는 날짜는 날짜 상자(‘8월’·‘1’)와 접힌 일정 칸 머리의 ‘가까운 일정’ 줄로 옮겼다 — 세 곳 모두 ‘M월 D일’ 꼴인지 본다.
+  const schedLabels = [...between(html, '<ul class="rp2Rows rs2Rows">', "</ul>").matchAll(/<summary class="rp2Row" aria-label="([^"]*)"/g)].map((m) => m[1]);
+  check("2판 날짜 = 일정 줄·가까운 일정에 ISO 날짜 없음(‘8월 1일’)", !/\d{4}-\d{2}-\d{2}/.test(visible)
+    && schedLabels.length > 0 && schedLabels.every((label) => /^다음 (?:납부|입금)일 \d{1,2}월 \d{1,2}일 .+ (?:\d[\d,]*일 남음|오늘) · 눌러서 고치기$/.test(label))
+    && /<span class="rp2Day rs2Day[^"]*"><small>\d{1,2}월<\/small><b>\d{1,2}<\/b><\/span>/.test(html)
+    && /가까운 일정 · .+? \d{1,2}월 \d{1,2}일\((?:\d[\d,]*일 남음|오늘)\)/.test(visible), (visible.match(/\d{4}-\d{2}-\d{2}/) || [""])[0] || schedLabels.join(" | ").slice(0, 200));
   // 화면 CSS 는 1년 캐시 자산(/assets/recurring-vNNNNNN.css)으로 내려간다 — 화면은 그 링크 하나만 싣는다.
   const cssHref = (html.match(/<link rel="stylesheet" href="(\/assets\/recurring-v\d+\.css)"\/>/) || [])[1] || "";
   const cssRes = cssHref ? await audit.page(fx, cssHref) : { status: 0, html: "" };
@@ -112,7 +117,11 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const offRow = rowOf(html, "rec-off");
   check("A/B 꺼 둔 항목 고치기 = ‘다시 켜기’ 칸", offRow.includes('name="reactivate" value="1"') && offRow.includes("계속 꺼 둡니다"));
   check("H 결과 없으면 rp2Feedback 없음", !html.includes('class="rp2Feedback"'));
-  check("검사 고정 제목 ‘다가오는 납부·입금’ 그대로", html.includes("<h2>다가오는 납부·입금</h2>") && !html.includes("<h2>다가오는 일정</h2>"));
+  // V22.9.151 계획·리포트 개편: 일정 칸 안의 옛 절(고정 제목 <h2>다가오는 납부·입금</h2> + 지표 칸)은 접힌 일정 칸 머리의 제목 ‘납부·입금 일정’ 과 요약 줄(dl.rs2Sum)로 바뀌었다 — 제목과 지표 세 칸의 이름을 고정으로 본다.
+  const sumStrip = between(html, '<dl class="rs2Sum">', "</dl>");
+  check("검사 고정 제목 ‘납부·입금 일정’·요약 세 칸 그대로(옛 h2 없음)", between(html, 'id="schedule"', "</summary>").includes("<summary><span><b>납부·입금 일정</b>")
+    && ["이번 달 납부 일정", "월 준비 권장액", "준비 알림"].every((name) => sumStrip.includes(`<dt>${name}</dt>`))
+    && !html.includes("<h2>다가오는 납부·입금</h2>") && !html.includes("<h2>다가오는 일정</h2>"), sumStrip.slice(0, 200));
 
   // ── 재검토 #1·#8·N3: 저장된 역할이 빈 사람은 예약 실행처럼 자격 없음
   const noroleRow = rowOf(html, "rec-norole");
@@ -210,7 +219,9 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const schedBody = between(sched, 'class="rp2SchedBody"', "</details>");
   check("H 일정 결과 = 일정 칸 안(data-rp2-sched-result)·위에는 없음", schedBody.includes("data-rp2-sched-result") && sched.indexOf('class="rp2Feedback"') > sched.indexOf("rp2SchedBody"));
   const saved = await get(`${base}&msg=recurring_saved`);
-  check("H 정기 결과 = 위·감싸짐(공용 옮기기가 못 찾음)", saved.indexOf('class="rp2Feedback"') > -1 && saved.indexOf('class="rp2Feedback"') < saved.indexOf("rp2Head") && !/<main[^>]*>(?:<script>[^]*?<\/script>)?[^]*?<div class="ok/.test(saved.slice(0, saved.indexOf("rp2Feedback"))));
+  // V22.9.151 계획·리포트 개편: 화면 제목(h1)이 옛 머리 칸(section.rp2Head)에서 새 머리줄(header.rp2Top)로 옮겨 — 결과 안내가 그 머리줄보다 위인지 본다.
+  const topAt = saved.indexOf('<header class="k2 pl2Top rp2Top">');
+  check("H 정기 결과 = 위·감싸짐(공용 옮기기가 못 찾음)", saved.indexOf('class="rp2Feedback"') > -1 && topAt > -1 && saved.indexOf('class="rp2Feedback"') < topAt &&!/<main[^>]*>(?:<script>[^]*?<\/script>)?[^]*?<div class="ok/.test(saved.slice(0, saved.indexOf("rp2Feedback"))));
   // 재검토 #14: 일정 고치기를 금액 0 으로 → 처리기 문장 오류 → 일정 칸이 펼쳐지고 그 안에 뜬다
   const zero = await audit.post(fx, "/admin/reserve-plan/update", { household_id: HH, month: "2026-07", id: "reserve-1", name: "자동차보험", amount: "0", type: "expense", recurrence: "annual", due_month_1: "8", due_day: "1" });
   check("R#14 일정 고치기 금액 0 → ‘이름과 금액을 입력해주세요.’", zero.decoded.includes("err=이름과 금액을 입력해주세요."), zero.decoded);

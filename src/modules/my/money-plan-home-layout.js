@@ -45,10 +45,13 @@ function renderMoneyPlanTabs(active = "budgets", { month = currentMonthKst(), ho
 
 // V22.9.151: 한 줄 두 칸의 갈래 단추(세로로 쌓인 큰 알약 셋이 첫 화면의 1/3 을 차지했다). 고른 칸은 면·그림자·굵기 + aria-current 로 가른다(색만이 아님).
 // 색은 셸 토큰이라 어두운 테마·컬러톤을 따른다.
+// V22.9.151 적용(검사 고쳐 쓰기에서 찾음): ① 셸의 어두운 테마 링크 규칙(html[data-ab-resolved-theme="dark"] body.abV22812Shell a{color:var(--ab12-accent)!important}, 명시도 0,2,3)이
+// 탭 글자 규칙(0,1,1 · 0,2,1)을 이겨, 어두운 테마의 고른 칸이 밝은 면 위 강조색 글자(대비 1.25~1.60)였다 — 같은 셸 조상을 붙인 선택자를 함께 걸어 명시도를 올린다(0,3,3 · 0,4,3).
+// ② 밝은 테마의 안 고른 칸 글자(muted #5f6b7a)가 띠(글자색 7%) 위에서 4.30:1 이었다(15px/600 이라 4.5 필요) — 안 고른 칸도 본문 글자색(약 13:1)으로 쓰고, 고른 칸은 먹색 면·굵기·aria-current 로 가른다.
 function moneyPlanTabsCss() {
   return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}`
-    + `.abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-muted,#5f6b7a)!important;text-decoration:none;white-space:nowrap}`
-    + `.abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
+    + `.abMoneyPlanTabs a,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-text,#191f28)!important;text-decoration:none;white-space:nowrap}`
+    + `.abMoneyPlanTabs a.on,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
     + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`;
 }
 

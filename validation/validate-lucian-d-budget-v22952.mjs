@@ -42,45 +42,62 @@ eq(budgetSummary([{type:"expense",category:"/식비",amount:1},{type:"expense",c
 ok(budgetFeedbackLine(tx,[{category:"식비",amount:20000}],"외식").includes("28,000원"),"Kakao feedback uses parent usage");
 ok(budgetAlertText(tx,[{category:"식비",amount:20000}],"외식").includes("8,000원"),"Kakao alert uses parent usage");
 
+// V22.9.151 계획·리포트 개편: 분류별 한도를 하나도 저장하지 않는 일괄 저장은 전체 예산 한 줄(__total — 픽스처 house-home 7월 2,500,000원)을 남긴다(예전에는 지웠다 — 의도한 저장 변경).
+// 그래서 지출 행이 없는 경우의 기대 저장 목록에 그 줄이 들고, 다시 연 미리보기의 지출 예산도 그 줄(2,500,000원)이다. 예상 수입이 0원이면 ‘계획상 남는 돈’ 은 셈하지 않는다(머리 카드와 같은 기준 — 예전에는 음수 차액).
+const NO_NET = "예상 수입을 적으면 보여요";
 const cases = [
   { label:"integer and units", income:[["급여","1,000"],["부수입","0.5천원"]], expense:[["외식","1.5만원"],["배달","50만"]], expected:[["__income:급여",1000],["__income:부수입",500],["외식",15000],["배달",500000]], totals:{income:"1,500원",expense:"515,000원",net:"-513,500원"} },
-  { label:"income only", income:[["급여","12000"]], expense:[], expected:[["__income:급여",12000]], totals:{income:"12,000원",expense:"0원",net:"12,000원"} },
-  { label:"expense only", income:[], expense:[["외식","100"]], expected:[["외식",100]], totals:{income:"0원",expense:"100원",net:"-100원"} },
-  { label:"empty replacement", income:[], expense:[], expected:[], totals:{income:"0원",expense:"0원",net:"0원"} },
+  { label:"income only", income:[["급여","12000"]], expense:[], expected:[["__income:급여",12000],["__total",2500000]], totals:{income:"12,000원",expense:"2,500,000원",net:"-2,488,000원"} },
+  { label:"expense only", income:[], expense:[["외식","100"]], expected:[["외식",100]], totals:{income:"0원",expense:"100원",net:NO_NET} },
+  { label:"empty replacement", income:[], expense:[], expected:[["__total",2500000]], totals:{income:"0원",expense:"2,500,000원",net:NO_NET} },
   { label:"identical duplicates", income:[["급여","100"],["급여","100"]], expense:[["외식","20"],["/외식","20"]], expected:[["__income:급여",100],["외식",20]], totals:{income:"100원",expense:"20원",net:"80원"} },
   { label:"different duplicate", income:[], expense:[["외식","100"],["/외식","200"]], error:"budget_duplicate_category" },
   { label:"namespaces", income:[["월급","100"]], expense:[["월급","50"],["income 월급","20"]], expected:[["__income:월급",100],["월급",50],["income 월급",20]], totals:{income:"100원",expense:"70원",net:"30원"} },
-  { label:"blank and zero exclusion", income:[["급여","0"]], expense:[["외식","0"],["", "1000"],["   ",""],["배달","  "]], expected:[], totals:{income:"0원",expense:"0원",net:"0원"} },
-  { label:"default income order", income:[["","100"],["","200"],["","300"],["","400"],["","500"]], expense:[], expected:[["__income:월급",100],["__income:상여/성과급",200],["__income:부수입",300],["__income:기타수입",400],["__income:수입5",500]], totals:{income:"1,500원",expense:"0원",net:"1,500원"} },
+  { label:"blank and zero exclusion", income:[["급여","0"]], expense:[["외식","0"],["", "1000"],["   ",""],["배달","  "]], expected:[["__total",2500000]], totals:{income:"0원",expense:"2,500,000원",net:NO_NET} },
+  { label:"default income order", income:[["","100"],["","200"],["","300"],["","400"],["","500"]], expense:[], expected:[["__income:월급",100],["__income:상여/성과급",200],["__income:부수입",300],["__income:기타수입",400],["__income:수입5",500],["__total",2500000]], totals:{income:"1,500원",expense:"2,500,000원",net:"-2,498,500원"} },
   { label:"truncated name collision", income:[["가".repeat(60)+"A","100"],["가".repeat(60)+"B","200"]], expense:[], error:"budget_duplicate_category" },
   { label:"truncated same amount", income:[["가".repeat(60)+"A","100"],["가".repeat(60)+"B","100"]], expense:[["나".repeat(81),"50"]], expected:[["__income:"+"가".repeat(60),100],["나".repeat(80),50]], totals:{income:"100원",expense:"50원",net:"50원"} },
-  { label:"trim after income truncation",income:[["x".repeat(59)+" z","100"]],expense:[],expected:[["__income:"+"x".repeat(59),100]],totals:{income:"100원",expense:"0원",net:"100원"} },
-  { label:"trim after expense truncation",income:[],expense:[["x".repeat(79)+" z","100"]],expected:[["x".repeat(79),100]],totals:{income:"0원",expense:"100원",net:"-100원"} },
-  { label:"distinct canonically equivalent raw names",income:[],expense:[["é","100"],["e\u0301","100"]],expected:[["é",100],["e\u0301",100]],totals:{income:"0원",expense:"200원",net:"-200원"} },
-  { label:"reversed canonically equivalent raw names",income:[],expense:[["e\u0301","100"],["é","100"]],expected:[["e\u0301",100],["é",100]],totals:{income:"0원",expense:"200원",net:"-200원"} },
+  { label:"trim after income truncation",income:[["x".repeat(59)+" z","100"]],expense:[],expected:[["__income:"+"x".repeat(59),100],["__total",2500000]],totals:{income:"100원",expense:"2,500,000원",net:"-2,499,900원"} },
+  { label:"trim after expense truncation",income:[],expense:[["x".repeat(79)+" z","100"]],expected:[["x".repeat(79),100]],totals:{income:"0원",expense:"100원",net:NO_NET} },
+  { label:"distinct canonically equivalent raw names",income:[],expense:[["é","100"],["e\u0301","100"]],expected:[["é",100],["e\u0301",100]],totals:{income:"0원",expense:"200원",net:NO_NET} },
+  { label:"reversed canonically equivalent raw names",income:[],expense:[["e\u0301","100"],["é","100"]],expected:[["e\u0301",100],["é",100]],totals:{income:"0원",expense:"200원",net:NO_NET} },
   ...[["__income",72],["__total",73]].map(([name,length])=>({label:"reserved name after truncation "+name,income:[],expense:[[name+" ".repeat(length)+"x","100"]],error:"budget_reserved_category"})),
   ...["1e3","-10","1.5","1.5원","1,,000",",1000","1000,","abc","2000000001","9007199254740993"].map(raw => ({label:"invalid blank name "+raw,income:[],expense:[["",raw]],error:"invalid_budget_amount"})),
   ...["__total","__income","__income:월급"].map(name=>({label:"reserved expense "+name,income:[],expense:[[name,"10"]],error:"budget_reserved_category"})),
   {label:"raw cap",income:[],expense:Array.from({length:201},(_,i)=>["분류"+i,"0"]),error:"budget_input_too_many"},
   {label:"plan cap",income:[],expense:Array.from({length:101},(_,i)=>["분류"+i,"1"]),error:"budget_plan_too_many"},
-  {label:"raw 200 with exclusions",income:[],expense:Array.from({length:200},(_,i)=>["외식",i?"0":"1"]),expected:[["외식",1]],totals:{income:"0원",expense:"1원",net:"-1원"}},
+  {label:"raw 200 with exclusions",income:[],expense:Array.from({length:200},(_,i)=>["외식",i?"0":"1"]),expected:[["외식",1]],totals:{income:"0원",expense:"1원",net:NO_NET}},
 ];
+
+// V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 달·가계부 질의로 예산 화면(/budgets)에 303 넘긴다 — 저장 폼은 예산 화면 하나뿐이다.
+// 옛 주소로 온 사람이 닿는 화면에서 같은 저장 계약을 본다. 옛 요약 화면의 폼에는 budget_return 칸이 없었으니, 그 칸 없이 보낸 저장도 예산 화면으로 돌아와야 한다.
+const QUERY = "?household_id=house-home&month=2026-07";
+const open = async (fx, path) => {
+  const opened = await page(fx, path + QUERY);
+  if (path !== "/my/settings") return opened;
+  eq(opened.status, 303, "/my/settings hands over to the budget page");
+  const to = new URL(opened.location, BASE);
+  eq([to.pathname, to.searchParams.get("household_id"), to.searchParams.get("month")], ["/budgets", "house-home", "2026-07"], "/my/settings keeps the same household and month");
+  return page(fx, to.pathname + to.search);
+};
+const asSubmittedFrom = (path, fields) => { if (path === "/my/settings") fields.delete("budget_return"); return fields; };
 
 await withClock("2026-07-15", async () => {
   for (const path of ["/my/settings", "/budgets"]) {
     for (const item of cases) await fixture(async fx => {
       fx.db.accountbook_budgets.push({id:"other-month",household_id:"house-home",month:"2026-08",category:"外식",amount:33},{id:"other-house",household_id:"house-trip",month:"2026-07",category:"여행",amount:44});
       const before = structuredClone(fx.db.accountbook_budgets);
-      const rendered = await page(fx,path+"?household_id=house-home&month=2026-07");
+      const rendered = await open(fx,path);
       if(item.label==="empty replacement"){
         eq([...rendered.html.matchAll(/<output\b[^>]*data-budget-total=[^>]*>/g)].map(match=>match[0].includes('aria-live="off"')),[true,true,true],"visible totals explicitly suppress implicit status announcements");
         eq((rendered.html.match(/data-budget-live role="status" aria-live="polite"/g)||[]).length,1,"only one dedicated budget live region batches announcements");
       }
       const original = formFields(rendered.html,"/my/budget-bulk/save").fields;
-      const fields = new URLSearchParams([...original].filter(([key])=>!["income_name","income_amount","budget_category","budget_amount"].includes(key)));
+      const fields = asSubmittedFrom(path,new URLSearchParams([...original].filter(([key])=>!["income_name","income_amount","budget_category","budget_amount"].includes(key))));
       for(const [key,value] of [...pair("income",item.income),...pair("expense",item.expense)]) fields.append(key,value);
       const response = await post(fx,"/my/budget-bulk/save",fields);
       const error = new URL(response.location,BASE).searchParams.get("err");
+      eq(new URL(response.location,BASE).pathname,"/budgets",path+" save returns to the budget page "+item.label);
       if(item.error){
         eq(error,item.error,path+" rejects "+item.label);
         eq(fx.db.accountbook_budgets,before,"refusal preserves the entire stored set");
@@ -93,15 +110,17 @@ await withClock("2026-07-15", async () => {
         eq(writes(fx).length,1,"normal save invokes replacement once");
         const expected = [...before.filter(row=>!target(row)),...item.expected.map(([category,amount])=>({household_id:"house-home",month:"2026-07",category,amount}))];
         eq(canonical(fx.db.accountbook_budgets),canonical(expected),"whole stored set matches explicit expected plan and preserved scopes");
-        const after = await page(fx,path+"?household_id=house-home&month=2026-07");
+        const after = await open(fx,path);
         eq(preview(after.html),item.totals,"rerendered preview matches independently specified sums");
-        ok(!fx.db.accountbook_budgets.filter(target).some(row=>["__total","__income"].includes(row.category)),"hidden legacy totals excluded from replacement");
+        // V22.9.151 계획·리포트 개편: 옛 월 수입 기준(__income)은 늘 빠지고, 전체 예산 한 줄(__total)은 분류별 한도를 하나도 저장하지 않을 때만 남는다(예전에는 둘 다 늘 빠졌다).
+        ok(!fx.db.accountbook_budgets.filter(target).some(row=>row.category==="__income"),"hidden legacy income baseline excluded from replacement");
+        eq(fx.db.accountbook_budgets.filter(target).some(row=>row.category==="__total"),!item.expected.some(([category])=>category!=="__total"&&!category.startsWith("__income:")),"legacy total kept only when no category limit is saved");
       }
       records.push({page:path,case:item.label,submitted:[...fields],expected:item.expected,error,status:response.status,preview:preview(response.text),before,after:structuredClone(fx.db.accountbook_budgets),planWrites:writes(fx)});
     });
     await fixture(async fx => {
-      const opened = await page(fx,path+"?household_id=house-home&month=2026-07");
-      const fields = formFields(opened.html,"/my/budget-bulk/save").fields;
+      const opened = await open(fx,path);
+      const fields = asSubmittedFrom(path,formFields(opened.html,"/my/budget-bulk/save").fields);
       fields.delete("income_amount");
       const before = structuredClone(fx.db.accountbook_budgets);
       const response = await post(fx,"/my/budget-bulk/save",fields);
@@ -110,8 +129,8 @@ await withClock("2026-07-15", async () => {
       eq(writes(fx).length,0,"array mismatch has zero writes");
     });
     for(const injected of ["stale","strict-read","busy","write-failed","unknown","unconfirmed","post-read-failed"]) await fixture(async fx=>{
-      const opened=await page(fx,path+"?household_id=house-home&month=2026-07");
-      const fields=formFields(opened.html,"/my/budget-bulk/save").fields;
+      const opened=await open(fx,path);
+      const fields=asSubmittedFrom(path,formFields(opened.html,"/my/budget-bulk/save").fields);
       const originalAmounts=fields.getAll("budget_amount");fields.delete("budget_amount");originalAmounts.forEach((amount,index)=>fields.append("budget_amount",index?amount:"76543"));
       const originalFingerprint=fields.get("plan_fingerprint"),before=structuredClone(fx.db.accountbook_budgets);
       if(injected==="stale")fx.db.accountbook_budgets.find(target).amount+=1;
@@ -138,11 +157,14 @@ await withClock("2026-07-15", async () => {
     });
     await fixture(async fx=>{
       fx.db.accountbook_budgets=[{id:"total",household_id:"house-home",month:"2026-07",category:"__total",amount:999},{id:"income",household_id:"house-home",month:"2026-07",category:"__income",amount:888}];
-      let rendered=await page(fx,path+"?household_id=house-home&month=2026-07");
-      eq(preview(rendered.html),{income:"0원",expense:"0원",net:"0원"},"legacy-only totals and actual income are never hidden preview inputs");
-      ok(rendered.html.includes("이전 총액 행은 이 미리보기에 포함하지 않습니다."),"legacy replacement consequence visible before submit");
+      let rendered=await open(fx,path);
+      // V22.9.151 계획·리포트 개편: 전체 예산 한 줄(__total)은 분류별 한도 없이 저장해도 남으므로, 숨긴 입력이 아니라 이름표(‘전체 예산 한 줄’)를 단 미리보기의 지출 예산으로 드러낸다.
+      // 옛 월 수입 기준(__income)과 실제 수입은 여전히 미리보기에 넣지 않고(예상 수입 0원 → ‘계획상 남는 돈’ 은 셈하지 않음), 저장하면 무엇이 남고 지워지는지는 제출 전에 글로 보인다.
+      eq(preview(rendered.html),{income:"0원",expense:"999원",net:NO_NET},"legacy total is a labelled kept input; legacy income and actual income are never preview inputs");
+      ok(rendered.html.includes("<small data-budget-kept-note>전체 예산 한 줄</small>"),"kept legacy total is labelled, not hidden");
+      ok(rendered.html.includes("분류별 한도를 적지 않으면 전체 예산 999원을 그대로 써요.")&&rendered.html.includes("예전 방식의 월 수입 기준 888원은 저장하면 지워지고 종류별 예상 수입으로 바뀝니다."),"legacy replacement consequence visible before submit");
       fx.db.accountbook_budgets.push({id:"typed",household_id:"house-home",month:"2026-07",category:"__income:급여",amount:100},{id:"one",household_id:"house-home",month:"2026-07",category:"커스텀(1234)",amount:200},{id:"two",household_id:"house-home",month:"2026-07",category:"커스텀",amount:300});
-      rendered=await page(fx,path+"?household_id=house-home&month=2026-07");
+      rendered=await open(fx,path);
       eq(formFields(rendered.html,"/my/budget-bulk/save").fields.getAll("budget_category"),["커스텀","커스텀(1234)"],"both normalized saved aliases remain editable");
       eq(preview(rendered.html),{income:"계산 보류",expense:"계산 보류",net:"계산 보류"},"existing conflicting saved aliases require explicit resolution");
     });
@@ -150,8 +172,9 @@ await withClock("2026-07-15", async () => {
       fx.db.accountbook_budgets=[{id:"one",household_id:"house-home",month:"2026-07",category:"custom",amount:100},{id:"two",household_id:"house-home",month:"2026-07",category:"custom(1234)",amount:1000}];
       fx.db.transactions=[{household_id:"house-home",transaction_date:"2026-07-15",type:"expense",category:"custom",amount:100}];
       const rendered=await page(fx,"/budgets?household_id=house-home&month=2026-07");
-      const card=[...rendered.html.matchAll(/<article class="usageCard[^>]*>[\s\S]*?<\/article>/g)].map(match=>match[0]).find(html=>html.includes("custom(1234)"));
-      ok(card?.includes("사용률 10%")&&!card.includes("isWarn"),"raw alias card uses its own 1000 allocation and 10 percent rate");
+      // V22.9.151 계획·리포트 개편: 분류 카드(usageCard)는 분류별 한도 목록의 한 줄(.pl2Row — 쓴 돈 / 한도 · 남은 금액 · 사용률)이 됐다. 주의·소진은 is-warn, 넘음은 is-over.
+      const card=[...rendered.html.matchAll(/<li class="pl2Row[^"]*">[\s\S]*?<\/li>/g)].map(match=>match[0]).find(html=>html.includes("<b>custom(1234)</b>"));
+      ok(card?.includes('<strong data-ab-num-unit="원">100</strong> / 1,000원')&&card.includes("900원 남음 · 10%")&&!/\bis-(warn|over)\b/.test(card),"raw alias card uses its own 1000 allocation and 10 percent rate");
       ok(budgetFeedbackLine(fx.db.transactions,fx.db.accountbook_budgets,"custom(1234)").includes("(10%)"),"raw alias Kakao feedback uses its own denominator");
       eq(budgetAlertText(fx.db.transactions,fx.db.accountbook_budgets,"custom(1234)"),"","raw alias below threshold does not inherit another alias alert");
     });

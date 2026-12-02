@@ -75,7 +75,12 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
     `/reports?household_id=${HH}&err=constructor`, `/reports?household_id=${HH}&msg=hasOwnProperty`, `/my/analysis?household_id=${HH}&view=report&err=constructor`,
     `/reserve-plans?household_id=${HH}&msg=constructor`, `/my/households?household_id=${HH}&msg=valueOf`, `/budgets?household_id=${HH}&err=__proto__`,
   ]) {
-    const res = await page(fx, path);
+    let res = await page(fx, path);
+    // V22.9.151 계획·리포트 개편: /my/settings 는 같은 질의(month·household_id·msg·err)를 붙여 /budgets 로 넘긴다 — 넘김이 msg 를 그대로 옮기는지 보고, 문구는 넘어간 화면에서 본다.
+    if (path.startsWith("/my/settings?")) {
+      t.ok(res.status === 303 && res.location === `/budgets?household_id=${HH}&msg=toString`, `C-3 ${path} 는 같은 msg 를 붙여 /budgets 로 넘긴다 (${res.status} ${res.location})`);
+      res = await page(fx, res.location);
+    }
     const visible = res.html.replace(/<script[\s\S]*?<\/script>/g, " ");
     t.ok(res.status === 200 && !/native code|function [A-Za-z]+\(\) \{|\[object Object\]/.test(visible), `C-3 ${path} 에 객체의 함수 본문이나 [object Object] 가 보이지 않는다`);
   }

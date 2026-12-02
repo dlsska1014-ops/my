@@ -104,7 +104,13 @@ const fixture = await createV2265QaFixture();
 try {
   const get = async (path) => {
     const url = `${ORIGIN}${path}${path.includes("?") ? "&" : "?"}month=2026-07&household_id=house-home`;
-    const response = await app.fetch(new Request(url, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});
+    let response = await app.fetch(new Request(url, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다 — 그 주소로 온 사람이 받는 화면(넘어간 예산 화면)을 잰다.
+    if (path === "/my/settings") {
+      const location = response.headers.get("location") || "";
+      ok(response.status === 303 && location === "/budgets?month=2026-07&household_id=house-home", `${path} 는 같은 질의의 예산 화면으로 넘긴다 (${response.status} ${location})`);
+      response = await app.fetch(new Request(`${ORIGIN}${location}`, { headers: { cookie: fixture.cookie, "user-agent": "Mozilla/5.0" } }), fixture.env, {});
+    }
     eq(response.status, 200, `${path} 가 렌더된다`);
     return response.text();
   };
@@ -218,7 +224,13 @@ const nameFixture = await createV2265QaFixture();
 try {
   for (const path of ["/app", "/app?tab=transactions", "/budgets", "/my/analysis", "/menu", "/my/settings"]) {
     const url = `${ORIGIN}${path}${path.includes("?") ? "&" : "?"}month=2026-07&household_id=house-home`;
-    const response = await app.fetch(new Request(url, { headers: { cookie: nameFixture.cookie, "user-agent": "Mozilla/5.0" } }), nameFixture.env, {});
+    let response = await app.fetch(new Request(url, { headers: { cookie: nameFixture.cookie, "user-agent": "Mozilla/5.0" } }), nameFixture.env, {});
+    // V22.9.151 계획·리포트 개편: /my/settings 는 예산 화면으로 303 넘긴다 — 전환 이름은 넘어간 화면에서 센다.
+    if (path === "/my/settings") {
+      const location = response.headers.get("location") || "";
+      ok(response.status === 303 && location === "/budgets?month=2026-07&household_id=house-home", `${path} 는 같은 질의의 예산 화면으로 넘긴다(전환 이름 확인) (${response.status} ${location})`);
+      response = await app.fetch(new Request(`${ORIGIN}${location}`, { headers: { cookie: nameFixture.cookie, "user-agent": "Mozilla/5.0" } }), nameFixture.env, {});
+    }
     eq(response.status, 200, `${path} 가 렌더된다(전환 이름 확인)`);
     const html = await response.text();
     for (const [cls, pattern] of NAMED) {

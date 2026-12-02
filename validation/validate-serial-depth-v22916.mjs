@@ -57,7 +57,7 @@ async function measureWith(worker, request) {
   const jobs = [];
   const response = await worker.fetch(request, fixture.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
   const text = await response.text();
-  const result = { status: response.status, text, calls: trace.calls, depth: trace.maxDepth };
+  const result = { status: response.status, location: response.headers.get("location") || "", text, calls: trace.calls, depth: trace.maxDepth };
   for (let offset = 0; offset < jobs.length;) { const batch = jobs.slice(offset); offset += batch.length; await Promise.allSettled(batch); }
   result.totalCalls = trace.calls;
   trace = null;
@@ -90,8 +90,13 @@ const screens = [
   // V22.9.78 W-5: 이번 달 홈의 '앞으로 나갈 돈'이 반영 대기 고정지출을 세려고 고정지출 규칙을 한 번 읽는다.
   // 기존 첫 묶음(Promise.all)에 함께 보내므로 깊이는 그대로이고 왕복만 하나 는다(지난달 홈은 읽지 않는다).
   ["홈", `/app?month=${month}&household_id=${householdId}`, { calls: 9, depth: 3 }],
+  // V22.9.151 계획·리포트 개편: 새 예산 화면이 정기 요약 카드에 쓸 정기 규칙(accountbook_recurring)을 한 번 더 읽는다. 첫 묶음과 함께 보내 깊이는 그대로다
+  // (실측 8회 → 9회 — 상한 9회 안이라 상한은 그대로).
   ["예산", `/budgets?month=${month}&household_id=${householdId}`, { calls: 9, depth: 3 }],
-  ["설정", `/my/settings?household_id=${householdId}`, { calls: 8, depth: 3 }],
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(설정, /my/settings)은 화면을 그리지 않고 같은 질의의 예산 화면으로 303 넘긴다. 넘김은 로그인 사용자와 주소에 적힌
+  // 가계부가 내 것인지(users·household_members)만 읽는다 — 실측 2회/2단계를 상한으로 둔다(예전 화면 상한 8회/3단계). 넘어간 예산 화면은 위 ‘예산’ 줄이 잰다
+  // (그래서 이 주소로 오는 사람의 서버 대기는 넘김 + 예산 화면 = 2 + 9회 · 2 + 3단계다).
+  ["설정", `/my/settings?household_id=${householdId}`, { calls: 2, depth: 2, status: 303, location: `/budgets?household_id=${householdId}` }],
   // V22.9.79 V78 S-2: '반영 완료'를 홈·예산 알림과 같은 판정(그 달 표식 또는 그 달 기록)으로 세려고 그 달 반영 표식이 달린
   // 기록만 한 번 읽는다. 기존 묶음과 같은 때 보내므로 깊이는 그대로다(9회 → 10회).
   ["정기", `/reserve-plans?household_id=${householdId}`, { calls: 10, depth: 3 }],
@@ -105,7 +110,8 @@ console.log("화면              상태   왕복  깊이   (상한: 왕복/깊�
 for (const [label, path, limit] of screens) {
   const result = await page(path);
   console.log(`${label.padEnd(14, " ")} ${String(result.status).padStart(4)} ${String(result.calls).padStart(5)} ${String(result.depth).padStart(5)}    (${limit.calls}/${limit.depth})`);
-  ok(result.status === 200, `${label} 화면이 열린다 (${result.status})`);
+  if (limit.status === 303) ok(result.status === 303 && result.location === limit.location, `${label} 는 같은 질의의 예산 화면으로 넘긴다 (${result.status} ${result.location})`);
+  else ok(result.status === 200, `${label} 화면이 열린다 (${result.status})`);
   ok(result.calls <= limit.calls, `${label} DB 왕복이 ${limit.calls}회 이하다 (${result.calls}회)`);
   ok(result.depth <= limit.depth, `${label} 직렬 깊이가 ${limit.depth}단계 이하다 (${result.depth}단계)`);
 }

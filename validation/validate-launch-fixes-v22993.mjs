@@ -1267,8 +1267,13 @@ await withClock("2026-07-15", () => {
   for (const [text, rows] of dateClauseCases) eq(JSON.stringify(rowsOf(text).map((row) => [row.amount, row.memo, row.transaction_date])), JSON.stringify(rows), `Q-54 ‘${text}’`);
 });
 const { moneyTokenSpans, quickInputDate } = await import("../src/modules/client/shared-input-parsers.js");
+// V22.9.151 계획·리포트 개편: 예산 화면의 미리보기 스크립트가 새 주소(lucian-d-budget.js 의 BUDGET_PREVIEW_JS_PATH)로 올랐다 — 옛 주소 v22993 은 옛 바이트로 계속 응답한다.
+// 두 주소 모두 서버와 같은 금액 마디를 내는지 본다(지금 화면이 부르는 주소가 대조에서 빠지지 않게).
+const { BUDGET_PREVIEW_JS_PATH } = await import("../src/modules/client/lucian-d-budget.js");
+ok(BUDGET_PREVIEW_JS_PATH !== "/assets/accountbook-budget-preview-v22993.js" && /^\/assets\/accountbook-budget-preview-v\d+\.js$/.test(BUDGET_PREVIEW_JS_PATH), `예산 미리보기 스크립트의 지금 주소(${BUDGET_PREVIEW_JS_PATH})도 대조한다`);
+const BUDGET_PREVIEW_ASSETS = ["/assets/accountbook-budget-preview-v22993.js", BUDGET_PREVIEW_JS_PATH];
 const amountSentences = [...wordAmountCases.map((item) => item[0]), ...wordPayCases.map((item) => item[0]), ...wordRefused, ...clauseCases.map((item) => item[0]), ...dateClauseCases.map((item) => item[0])];
-for (const path of ["/assets/mobile-home-v229138.js", "/assets/mobile-home-shell-v229138.js", "/assets/accountbook-budget-preview-v22993.js"]) {
+for (const path of ["/assets/mobile-home-v229138.js", "/assets/mobile-home-shell-v229138.js", ...BUDGET_PREVIEW_ASSETS]) {
   const code = fromAsset(await assetText(path), "moneyTokenSpans");
   const browser = vm.runInNewContext(`(${code})`);
   ok(!/\(\?<[=!]/.test(code), `${path} moneyTokenSpans 에 lookbehind 가 없다`);
@@ -2559,7 +2564,7 @@ await withClock("2026-07-15", () => {
     ok(want.split("|").includes(got), `독립 검토 7~9회차 ‘${text}’: ${got} ≠ ${want}`);
   }
 });
-for (const path of ["/assets/mobile-home-v229138.js", "/assets/mobile-home-shell-v229138.js", "/assets/accountbook-budget-preview-v22993.js"]) {
+for (const path of ["/assets/mobile-home-v229138.js", "/assets/mobile-home-shell-v229138.js", ...BUDGET_PREVIEW_ASSETS]) {
   const browser = vm.runInNewContext(`(${fromAsset(await assetText(path), "moneyTokenSpans")})`);
   for (const [text] of [...parseCases, ...round7Cases, ...round8Cases, ...round9Cases]) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }

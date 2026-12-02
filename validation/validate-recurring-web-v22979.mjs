@@ -5,6 +5,7 @@
 //        이제 '불러오지 못했어요 … 새로고침해 확인한 뒤 추가' 와 '확인 불가'를 보인다. 같은 내용을 짧은 시간(10분) 안에 다시
 //        보내면 새로 만들지 않는 것(V22.9.76)과, 목록을 못 읽으면 같은 항목 확인도 못 하므로 새로 만들지 않는 것도 다시 본다.
 //        V22.9.149: /reserve-plans 가 한 화면(한 달 요약·날짜순 목록·새 정기 항목 칸)으로 바뀌고 /my/settings 의 정기 표·추가 폼이 없어져(요약·단추만) 같은 뜻을 새 글로 본다.
+//        V22.9.151 계획·리포트 개편: /my/settings 는 같은 질의의 /budgets 로 넘기고(303), 그 화면의 정기 요약은 /budgets 정기 카드(못 읽으면 금액·건수 없는 중립 설명)로 본다.
 //   W-3  V22.9.76 배포(2026-10-22 19:32 KST) 전에 분류를 비워 만든 정기 수입 계획은 지출 기본값 '세금/수수료'로 저장됐다.
 //        이 값은 읽을 때 수입 기본 분류 '기타수입'으로 보이고 다음 저장 때 그 값으로 남는다. 배포 뒤에 만든 수입 계획과 지출
 //        계획의 '세금/수수료', 수정 화면에서 고른 분류는 그대로다. /reserve-plans 고정 항목 추가 폼(/admin/recurring/save)도
@@ -32,12 +33,14 @@ const MODES = [["분류 표 있음", true], ["분류 표 없음(운영)", false]
 for (const [mode, categoriesPresent] of MODES) {
   await withClock("2026-10-26", () => fixture(async (fx) => {
     const restore = listFails();
-    let reserve, settings;
+    let reserve, settings, budgets;
     try {
       reserve = await page(fx, `/reserve-plans?${Q}`);
       settings = await page(fx, `/my/settings?${Q}`);
+      // V22.9.151 계획·리포트 개편: /my/settings 가 /budgets 로 넘기므로 넘어간 화면도 같은 목록 실패 속에서 연다.
+      budgets = await page(fx, `/budgets?${Q}`);
     } finally { restore(); }
-    const r = strip(reserve.html), s = strip(settings.html);
+    const r = strip(reserve.html);
     eq(reserve.status, 200, `D25-A ${mode} /reserve-plans 는 목록을 못 읽어도 열린다`);
     ok(r.includes("매달 자동 기록 목록을 불러오지 못했어요") && r.includes("새로고침해 목록을 확인한 뒤 추가해 주세요"), `D25-A ${mode} /reserve-plans 는 목록을 불러오지 못했다고 알리고 확인한 뒤 추가하라고 한다`);
     // V22.9.149: 매달 자동 기록 요약(예전 '매달 자동 기록 목록 확인 불가' 칸)은 위 한 달 요약 칸(data-rp2-hero)이다 — 목록을 못 읽으면 금액·건수 없이 '불러오지 못했어요'다.
@@ -45,11 +48,18 @@ for (const [mode, categoriesPresent] of MODES) {
     ok(hero.includes("정기 항목 목록을 불러오지 못했어요") && !hero.includes("매달 나가는 돈") && !/\d\s*원|\d건/.test(hero), `D25-A ${mode} /reserve-plans 매달 자동 기록 요약은 금액·건수 대신 '목록을 불러오지 못했어요'다 (${hero.trim().slice(0, 80)})`);
     // V22.9.149: 빈 목록 안내 글이 바뀌었다(목록 '아직 정기 항목이 없어요'·'매달 자동 기록 0건', 요약 '아직 등록한 항목이 없어요') — 새 글이 없는지 본다.
     ok(!r.includes("아직 정기 항목이 없어요") && !r.includes("아직 등록한 항목이 없어요") && !r.includes("매달 자동 기록 0건"), `D25-A ${mode} /reserve-plans 는 빈 목록 안내('아직 정기 항목이 없어요'·'0건')를 보이지 않는다 (예전: 목록 실패를 빈 목록으로 보였다)`);
-    eq(settings.status, 200, `D25-A ${mode} /my/settings 는 목록을 못 읽어도 열린다`);
-    ok(s.includes("정기 항목 목록을 불러오지 못했어요"), `D25-A ${mode} /my/settings 는 정기 항목 목록을 불러오지 못했다고 알린다`);
-    // V22.9.149: 설정 화면의 정기 항목 표(빈 줄 '아직 정기지출이 없습니다')는 없어졌다 — 빈 목록은 요약 '등록 건수 0건'으로 보이므로 그 글도 없는지 본다.
-    ok(!s.includes("아직 정기지출이 없습니다") && !s.includes("등록 건수 0건"), `D25-A ${mode} /my/settings 는 빈 목록('등록 건수 0건')처럼 보이지 않는다`);
-    ok(s.includes("정기지출 합계 확인 불가") && s.includes("등록 건수 확인 불가") && !s.includes("정기지출 합계 0원"), `D25-A ${mode} /my/settings 정기 합계는 0원이 아니라 '확인 불가'다`);
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’ /my/settings 는 같은 질의의 /budgets 로 303 넘긴다 — 그 화면의 정기 요약 네 칸(합계·건수 ‘확인 불가’)은 없어지고
+    // /budgets 의 정기 카드(정기 화면 링크, 요약 = 켜 둔 규칙의 합 또는 못 읽으면 null)가 대신한다. 목록 실패를 빈 목록·0원으로 보이지 않는지는 그 카드에서 본다.
+    const to = new URL(settings.location || "/", "https://malhaebook.com");
+    ok(settings.status === 303 && to.pathname === "/budgets" && to.searchParams.get("household_id") === HH && to.searchParams.get("month") === "2026-10", `D25-A ${mode} /my/settings 는 같은 질의의 /budgets 로 넘긴다 (${settings.status} ${settings.location})`);
+    const recCard = budgets.html.match(/<a class="k2Card pl2Rec" href="([^"]*)">[\s\S]*?<\/a>/) || ["", ""];
+    const recLine = strip(recCard[0]).trim();
+    ok(budgets.status === 200 && recCard[1] === `/reserve-plans?month=2026-10&amp;household_id=${HH}`, `D25-A ${mode} 넘어간 /budgets 는 목록을 못 읽어도 열리고, 정기 카드는 실패를 알리는 정기 화면(같은 가계부·달)으로 잇는다 (${budgets.status} ${recCard[1]})`);
+    ok(recLine.startsWith("정기 수입·지출 ") && !recLine.includes("한 번만 넣어 두면") && !/0건|0원/.test(recLine), `D25-A ${mode} /budgets 정기 카드는 빈 목록 안내('한 번만 넣어 두면')·0건처럼 보이지 않는다 (${recLine})`);
+    ok(!/\d\s*원|\d건/.test(recLine) && !recCard[0].includes("has-won") && recLine.includes("매달 자동으로 기록되는 돈과 납부·입금 일정"), `D25-A ${mode} /budgets 정기 카드는 목록을 못 읽으면 금액·건수 대신 중립 설명이다(0원 아님) (${recLine})`);
+    // V22.9.151 계획·리포트 개편: 같은 카드가 목록을 읽으면 건수·금액을 보이는지(픽스처 = 월세 650,000원 하나) — 위 ‘숫자 없음’ 이 늘 참인 단언이 아님을 숫자로 본다.
+    const fine = strip((await page(fx, `/budgets?${Q}`)).html.match(/<a class="k2Card pl2Rec"[^>]*>[\s\S]*?<\/a>/)?.[0] || "").trim();
+    ok(fine.includes("지금 등록한 매달 자동 기록 1건 · 나가는 돈 650,000원"), `D25-A ${mode} 목록을 읽으면 같은 카드는 1건 · 650,000원이다 (${fine})`);
   }, { categoriesPresent }));
 }
 
@@ -58,13 +68,18 @@ await withClock("2026-10-26", () => fixture(async (fx) => {
   fx.db.accountbook_recurring.length = 0;
   const reserveHtml = (await page(fx, `/reserve-plans?${Q}`)).html;
   const r = strip(reserveHtml);
-  const s = strip((await page(fx, `/my/settings?${Q}`)).html);
+  // V22.9.151 계획·리포트 개편: /my/settings 는 /budgets 로 넘기므로 빈 목록은 /budgets 의 정기 카드에서 본다.
+  const settings = await page(fx, `/my/settings?${Q}`);
+  const budgetsHtml = (await page(fx, `/budgets?${Q}`)).html;
+  const recLine = strip((budgetsHtml.match(/<a class="k2Card pl2Rec"[^>]*>[\s\S]*?<\/a>/) || [""])[0]).trim();
   // V22.9.149: 빈 목록 안내가 바뀌었다 — 요약 '0원·0건 … 아직 등록한 항목이 없어요', 목록 '매달 자동 기록 0건 … 아직 정기 항목이 없어요'(예전 '등록된 항목 없음'·'아직 없습니다. 월세·보험·구독료처럼').
   const hero = strip((reserveHtml.match(/<section\b[^>]*\bdata-rp2-hero[^>]*>[\s\S]*?<\/section>/) || [""])[0]);
   ok(/매달 나가는 돈 0 ?원 0건/.test(hero) && hero.includes("아직 등록한 항목이 없어요") && r.includes("매달 자동 기록 0건") && r.includes("아직 정기 항목이 없어요"), `D25-B 빈 목록이면 /reserve-plans 는 '등록된 항목 없음'(요약 0원·0건, 목록 '아직 정기 항목이 없어요')이다 (${hero.trim().slice(0, 100)})`);
   ok(!r.includes("불러오지 못했어요"), "D25-B 빈 목록은 실패 안내를 보이지 않는다");
   // V22.9.149: 설정 화면의 정기 항목 표(빈 줄 '아직 정기지출이 없습니다')는 없어졌다 — 빈 목록은 요약 네 칸의 '정기지출 합계 0원'·'등록 건수 0건'으로 본다.
-  ok(s.includes("정기지출 합계 0원") && s.includes("등록 건수 0건") && !s.includes("확인 불가") && !s.includes("불러오지 못했어요"), "D25-B 빈 목록이면 /my/settings 는 정기지출 합계 0원·등록 건수 0건이다(표의 '아직 정기지출이 없습니다' 줄은 없어졌다)");
+  // V22.9.151 계획·리포트 개편: 그 요약 네 칸도 없어졌다(/my/settings → /budgets 303). 빈 목록(읽었고 0건)이면 /budgets 정기 카드가 빈 목록 안내를 보이고, 실패 때의 중립 설명·‘확인 불가’ 는 없다.
+  const b = strip(budgetsHtml);
+  ok(settings.status === 303 && new URL(settings.location || "/", "https://malhaebook.com").pathname === "/budgets" && recLine.includes("매달 나가고 들어오는 돈을 한 번만 넣어 두면 그날 기록에 들어가요") && !recLine.includes("매달 자동으로 기록되는 돈과 납부·입금 일정") && !b.includes("확인 불가") && !b.includes("불러오지 못했어요"), `D25-B 빈 목록이면 /my/settings 는 /budgets 로 넘기고 그 정기 카드는 빈 목록 안내다 (${settings.status} ${recLine})`);
 }));
 
 // ── D-25-C: 같은 고정 항목을 다시 보내도 규칙은 하나, 목록을 못 읽으면 새로 만들지 않는다 ──────────────────────
@@ -103,8 +118,9 @@ for (const [mode, categoriesPresent] of MODES) {
     putSetting(fx, PLANS, JSON.stringify(LEGACY));
     const html = (await page(fx, `/reserve-plans?${Q}`)).html;
     const text = strip(html);
-    ok(/직무수당 수입 매월 반복 매월 · 기타수입/.test(text) && !card(text, "직무수당").includes("세금/수수료"), `W3-A ${mode} 배포 전에 만든 수입 계획의 '세금/수수료'는 '기타수입'으로 보인다 (${card(text, "직무수당")})`);
-    ok(/가족수당 수입 매월 반복 매월 · 기타수입/.test(text), `W3-A ${mode} 만든 시각이 없는 옛 수입 계획도 '기타수입'으로 보인다 (${card(text, "가족수당")})`);
+    // V22.9.151 계획·리포트 개편: 일정 카드의 배지 줄(‘수입 매월 반복 매월 · 분류’)이 줄 문법의 한 줄 글(‘수입 · 매월 · 분류 · 매월 반복’)로 바뀌었다.
+    ok(/직무수당 수입 · 매월 · 기타수입 · 매월 반복/.test(text) && !card(text, "직무수당").includes("세금/수수료"), `W3-A ${mode} 배포 전에 만든 수입 계획의 '세금/수수료'는 '기타수입'으로 보인다 (${card(text, "직무수당")})`);
+    ok(/가족수당 수입 · 매월 · 기타수입 · 매월 반복/.test(text), `W3-A ${mode} 만든 시각이 없는 옛 수입 계획도 '기타수입'으로 보인다 (${card(text, "가족수당")})`);
     ok(card(text, "세금환급").includes("세금/수수료"), `W3-A ${mode} 배포 뒤에 만든 수입 계획의 '세금/수수료'는 고른 값이라 그대로다 (${card(text, "세금환급")})`);
     ok(card(text, "자동차세").includes("세금/수수료"), `W3-A ${mode} 지출 계획의 '세금/수수료'는 그대로다 (${card(text, "자동차세")})`);
     // 다른 항목을 추가하면 저장된 목록 전체가 읽은 값으로 다시 쓰인다.

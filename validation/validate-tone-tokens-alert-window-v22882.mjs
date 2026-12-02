@@ -135,10 +135,12 @@ await get("/admin/reserve-plan/create", form({ household_id: "house-home", month
 
 const reserveHtml = await (await get(`/reserve-plans?month=${month}&household_id=house-home`)).text();
 // V22.9.89 U-07(사용자 결정 D-9): 칸 순서가 매달 자동 기록(#fixed) → 다가오는 납부·입금 → 일정 추가(#reserveAdd)가 됐다.
-const dueSection = reserveHtml.slice(reserveHtml.indexOf("다가오는 납부"), reserveHtml.indexOf('id="reserveAdd"'));
-const cards = new Map(dueSection.split('<div class="reserveCard').slice(1).map((chunk) => [
-  (chunk.match(/<b>([^<]*)<\/b>/) || [])[1],
-  chunk.slice(0, 60).includes("alert"),
+// V22.9.151 계획·리포트 개편: 일정 카드(div.reserveCard[.alert])가 줄 문법(li.rp2Item.rs2Item[.is-alert] — 이름은 rp2Main 의 b)으로 바뀌고 옛 절 제목(‘다가오는 납부·입금’)이 없어져,
+// 일정 줄 목록(ul.rs2Rows)에서 줄마다 이름과 강조 여부를 읽는다(줄 수 = 일정 수 단언은 아래 그대로).
+const dueSection = (reserveHtml.match(/<ul class="rp2Rows rs2Rows">[\s\S]*?<\/ul>/) || [""])[0];
+const cards = new Map([...dueSection.matchAll(/<li class="rp2Item rs2Item( is-alert)?" id="rs-[^"]*"[^>]*>[\s\S]*?<span class="rp2Main"><b>([^<]*)<\/b>/g)].map((m) => [
+  m[2],
+  Boolean(m[1]),
 ]));
 
 // 매월 항목: 창이 10일이라 코앞만 강조된다. 예전에는 둘 다(그리고 전부) 강조였다.
@@ -152,7 +154,8 @@ eq(cards.get("자동차보험"), false, "the fixture annual plan (319 days out o
 // 강조가 목록 전체를 덮지 않는다는 것이 이 수정의 핵심이다.
 const alertCount = [...cards.values()].filter(Boolean).length;
 ok(alertCount > 0 && alertCount < cards.size, `only part of the list is highlighted (${alertCount}/${cards.size})`);
-ok(reserveHtml.includes("<span>준비 알림</span><b>2건</b>"), "the metric counts only the genuinely upcoming items");
+// V22.9.151 계획·리포트 개편: 지표 칸(<span>준비 알림</span><b>N건</b>)이 일정 칸의 요약 줄 dl.rs2Sum(dt·dd)으로 바뀌었다(값 그대로).
+ok(reserveHtml.includes("<dt>준비 알림</dt><dd><b>2건</b></dd>"), "the metric counts only the genuinely upcoming items");
 // V22.9.89 U-07: 위 요약의 등록 항목은 매달 자동 기록(픽스처의 월세 1)과 납부·입금 일정(5)을 나눠 센다.
 // V22.9.149: 위 요약의 ‘등록 항목 매달 1 · 일정 5’ 칸은 없어졌다 — 같은 두 건수는 매달 자동 기록 목록 머리(rp2Count 1건)와 접힌 ‘납부·입금 일정’ 칸 머리(5건)에 있다.
 // 강조하지 않은 일정까지 모두 카드로 남는지는 카드 자체로 본다(다섯 이름 모두, 카드 수 = 일정 수).

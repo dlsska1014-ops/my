@@ -56,6 +56,9 @@ import { escapeHtml, nextMonthStart, numberWithCommas } from "../domain/transact
 // @build:imports-end
 
 // V22.9.119 N-13: 지난 달을 보면 ‘이번 달 남은 예산’·‘이번 달 지출’·계획 폼 안내의 ‘이번 달 전체 지출 예산’ 대신 그 달 이름(‘10월 남은 예산’)이다(budgetMonthLabel).
+// V22.9.151 적용: 편집기의 저장 단추도 그 달 이름이다(‘이번 달 계획 저장’·‘10월 계획 저장’). 단추에 옛 클래스 savePlan 을 달지 않는다 — 옛 안내 런타임
+//   (client/legacy-ui-runtime.js improveBudgetPage, 화면마다 인라인으로 실림)이 #budgetPlanForm .savePlan 의 글을 달과 상관없이 ‘이번 달 계획 저장’ 으로 덮어썼다
+//   (V22.9.150 까지 지난 달 화면도 그 글이었다). 그 클래스에 걸린 꾸밈 규칙은 모두 같은 목록의 button 선택자로도 걸려 모양은 같다.
 // N-7: 예산이 없으면 지출 칸 아래를 ‘예산 사용 0%’ 가 아니라 ‘예산 미설정’ 으로 적는다. 0원 예산 행은 단건 저장(/admin/budget/save)으로 남을 수 있지만
 // 계산(budgetCategoryScope)이 예산으로 세지 않아 합계가 0이므로 0 = 없음이다(일괄 저장은 0원 행을 저장하지 않는다).
 async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
@@ -162,7 +165,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
         + `<fieldset class="pl2Group"><legend>지출 분류별 한도<small>합계가 ${escapeHtml(budgetMonthLabel)} 전체 지출 예산이 돼요</small></legend>${scaffoldNote ? `<p class="pl2Hint">${scaffoldNote}</p>` : ""}<div id="expenseRows" class="pl2Lines">${expenseInputs}</div><button type="button" class="pl2Add" data-add="expense">+ 지출 분류 추가</button></fieldset>`
         + `<fieldset class="pl2Group"><legend>예상 수입<small>실제 수입은 기록에서 자동으로 더해요</small></legend><div id="incomeRows" class="pl2Lines">${incomeInputs}</div><button type="button" class="pl2Add" data-add="income">+ 수입 종류 추가</button></fieldset>`
         + suggestions("incomeBudgetSuggestions", defaultIncomeBudgetNames()) + suggestions("expenseBudgetSuggestions", categoryNames)
-        + `<div class="pl2Dock">${renderBudgetPlanDockV229151(editIncomes, editExpenses, budgetDraft?.error || "", pageHref(month), { keptTotal: legacyTotal ? Number(legacyTotal.amount) : 0 })}<button class="pl2Save savePlan" type="submit">이번 달 계획 저장</button></div>`
+        + `<div class="pl2Dock">${renderBudgetPlanDockV229151(editIncomes, editExpenses, budgetDraft?.error || "", pageHref(month), { keptTotal: legacyTotal ? Number(legacyTotal.amount) : 0 })}<button class="pl2Save" type="submit">${escapeHtml(budgetMonthLabel)} 계획 저장</button></div>`
         + renderBudgetPlanRulesV229151(budgets)
         + `</form>${budgetPlanPreviewScriptTag()}</details>`
       : `<p class="k2Note" id="plan">${adminOk && !userId ? "관리자 세션에서는 사용자 계정으로 가계부를 연 뒤 계획을 고칠 수 있어요." : "가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요."}</p>`;

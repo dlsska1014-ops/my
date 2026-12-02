@@ -326,6 +326,45 @@ function pathOf(html, match, { dark = false, tone = "", index = 0, label = "요�
   return chain({ ...root, attrs: { ...root.attrs, "data-ab-resolved-theme": dark ? "dark" : "light", ...(tone ? { "data-ab-tone": tone } : {}) } }, ...rest, ...extra);
 }
 const byClass = (tag, ...classes) => (node) => node.tag === tag && classes.every((c) => node.classes.includes(c));
+// V22.9.151 계획·리포트 개편: 새 예산 머리 카드(.pl2Hero)는 면·띠·칩·표시에 color-mix(in srgb, A p%, B|transparent)와 같은 색 두 번의 linear-gradient 를 쓴다.
+//   엔진이 var() 를 푼 값에서 그 칠을 읽고(paintOf), 요소에서 위로 올라가며 반투명 칠을 첫 불투명 면 위에 겹쳐 글씨 뒤의 실제 색을 구한다(backdropOf).
+const toHex = (rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+function paintOf(value) {
+  const v = String(value || "").trim().toLowerCase();
+  const hex = hexOf(v);
+  if (hex) return { hex, alpha: 1 };
+  if (/^(transparent|none)$/.test(v)) return { hex: "#000000", alpha: 0 };
+  if (v.startsWith("linear-gradient(")) {
+    let depth = 0, end = -1;
+    for (let i = 15; i < v.length; i += 1) { if (v[i] === "(") depth += 1; else if (v[i] === ")") { depth -= 1; if (depth === 0) { end = i; break; } } }
+    const stops = end > 0 ? splitTop(v.slice(16, end)) : [];
+    return stops.length >= 2 && stops.every((stop) => stop === stops[0]) ? paintOf(stops[0]) : null;
+  }
+  const m = v.match(/^color-mix\(in srgb,\s*(#[0-9a-f]{3,6})\s+(\d+(?:\.\d+)?)%\s*,\s*(#[0-9a-f]{3,6}|transparent)\s*\)$/);
+  if (!m) return null;
+  const share = Number(m[2]) / 100;
+  return m[3] === "transparent" ? { hex: hexOf(m[1]), alpha: share } : { hex: toHex(blend(m[1], share, m[3])), alpha: 1 };
+}
+function backdropOf(css, el, width = 1280) {
+  const layers = [];
+  for (let node = el; node; node = node.parent) {
+    const a = cascade(css, node, "background", width), b = cascade(css, node, "background-color", width);
+    const pick = !a ? b : !b ? a : beats(b.key, a.key) ? b : a;
+    if (!pick) continue;
+    const paint = paintOf(resolveVars(css, node, pick.value, width));
+    if (!paint) return "";
+    if (paint.alpha <= 0) continue;
+    layers.push(paint);
+    if (paint.alpha >= 1) break;
+  }
+  if (!layers.length || layers[layers.length - 1].alpha < 1) return "";
+  let base = layers[layers.length - 1].hex;
+  for (let i = layers.length - 2; i >= 0; i -= 1) base = toHex(blend(layers[i].hex, layers[i].alpha, base));
+  return base;
+}
+// 머리 카드(.pl2Hero) 안의 실제 요소: 태그·클래스와, 바로 위 요소가 가진 클래스(있으면)로 찾는다.
+const inHero = (tag, classes = [], parentClass = "") => (node, stack) => node.tag === tag && classes.every((c) => node.classes.includes(c))
+  && (!parentClass || stack[stack.length - 1]?.classes.includes(parentClass)) && stack.some((s) => s.classes.includes("pl2Hero"));
 
 // ── 엔진 자체 확인 ────────────────────────────────────────────────────────────────────────
 // 아래 구간이 믿는 승부 규칙을 합성 CSS 로 먼저 본다(엔진이 틀리면 이 검사의 모든 판정이 틀린다).
@@ -394,7 +433,16 @@ const inside = (stack, ...classes) => stack.some((node) => classes.every((c) => 
 // .budgetP0.isWarn·.isOver 의 배경은 var(--ab12-gauge-warn|over) 이고 셸이 다크에서 그 토큰을 밝은 막대·글자용 값(#fbbf24·#f87171)으로 바꾼다.
 // 카드는 흰 글씨라 1.5~2.8:1 이었다. 토큰은 홈·내비·리포트 게이지가 함께 쓰므로 뜻을 바꾸지 않고, 이 카드만 다크에서 라이트 값으로 되돌린다.
 // 라벨·단위·보조 줄의 투명도(.86·.82·.9)도 흰 글씨 대비를 4.0~4.5:1 로 깎아(다크 기본 카드·라이트 경고 카드·초록 톤) .94 로 올렸다.
+// V22.9.151 계획·리포트 개편: 남은 예산 카드(.budgetP0 — 상태마다 게이지 색 면에 흰 글씨)는 새 머리 카드(section.k2Card.pl2Hero)로 바뀌었다.
+//   면은 늘 카드 면(--k-surf)이고, 상태(빠듯·넘음)는 칩(.k2Chip.is-warn|is-over)과 지출 막대 채움(.pl2Lane.is-out.is-warn|is-over .pl2Track i = 게이지 토큰)으로 보인다.
+//   같은 기준(글씨 4.5:1, 막대 3:1)을 새 화면의 실제 짜임·색으로 다시 센다: 카드 안 글씨 열한 곳(+상태 칩) × 라이트·다크(기본 상태는 네 톤). 반투명·섞은 면은 겹친 색으로 셈한다.
 await section("T-30", async () => {
+  // 새 도움 함수 자체 확인(합성 CSS).
+  eq(JSON.stringify(paintOf("color-mix(in srgb,#3182f6 26%,transparent)")), JSON.stringify({ hex: "#3182f6", alpha: 0.26 }), "엔진: 투명과 섞은 color-mix 는 그 색의 반투명 칠이다");
+  eq(paintOf("color-mix(in srgb,#000000 50%,#ffffff)")?.hex, "#808080", "엔진: 두 색을 섞은 color-mix 는 불투명한 섞은 색이다");
+  eq(JSON.stringify(paintOf("linear-gradient(color-mix(in srgb,#ff0000 20%,transparent),color-mix(in srgb,#ff0000 20%,transparent)) 0 88%/100% 62% no-repeat")), JSON.stringify({ hex: "#ff0000", alpha: 0.2 }), "엔진: 같은 색 두 번의 그라데이션은 그 색이다");
+  eq(paintOf("linear-gradient(#111111,#222222)"), null, "엔진: 색이 다른 그라데이션은 셈하지 않는다");
+  eq(backdropOf(`.w{background:#ffffff}.t{background:color-mix(in srgb,#000000 10%,transparent)}`, chain({ tag: "html" }, { classes: ["w"] }, { classes: ["t"] }, { tag: "span" })), "#e6e6e6", "엔진: 반투명 띠는 아래 불투명 면 위에 겹친 색이다");
   const tones = ["", "emerald", "violet", "amber"];
   for (const state of ["", "warn", "over"]) {
     await withClock("2026-07-15", () => fixture(async (fx) => {
@@ -402,29 +450,46 @@ await section("T-30", async () => {
       const response = await page(fx, `/budgets?month=2026-07&household_id=${HH}`);
       const label = state || "기본";
       eq(response.status, 200, `예산 센터(${label} 상태)가 열린다`);
-      const cls = state === "warn" ? ["isWarn"] : state === "over" ? ["isOver"] : [];
-      ok(response.html.includes(`<section class="${["budgetP0", ...cls].join(" ")}" aria-labelledby="budgetP0Title">`), `${label} 상태의 남은 예산 카드가 .budgetP0${cls.map((c) => `.${c}`).join("")} 로 그려진다`);
+      const cls = state ? [`is-${state}`] : [];
+      ok(response.html.includes(`<section class="${["k2Card", "pl2Hero", ...cls].join(" ")}" aria-labelledby="pl2HeroT">`) && !response.html.includes('class="budgetP0'), `${label} 상태의 남은 예산 머리 카드가 .k2Card.pl2Hero${cls.map((c) => `.${c}`).join("")} 로 그려진다(옛 .budgetP0 없음)`);
+      ok(state ? response.html.includes(`<span class="k2Chip is-${state}">`) && response.html.includes(`<div class="pl2Lane is-out is-${state}">`) : !/class="k2Chip is-(?:warn|over)"/.test(response.html), `${label} 상태는 ${state ? `칩(.k2Chip.is-${state})과 지출 막대(.pl2Lane.is-out.is-${state})로` : "상태 칩 없이"} 보인다`);
       const css = await servedCss(fx, response.html);
       ok(css.length > 100000, "화면 스타일(인라인 + 셸 스타일시트)을 받았다");
-      const card = (dark, tone, ...inner) => pathOf(response.html, byClass("section", "budgetP0"), { dark, tone, label: ".budgetP0 카드" }, ...inner);
+      const card = (dark, tone, ...inner) => pathOf(response.html, byClass("section", "pl2Hero"), { dark, tone, label: ".pl2Hero 카드" }, ...inner);
+      const leaves = [
+        ["제목(p.k2Eyebrow)", inHero("p", ["k2Eyebrow"])], ["큰 숫자(p.k2Big b)", inHero("b", [], "k2Big")], ["단위(p.k2Big small)", inHero("small", [], "k2Big")],
+        ["문장(p.pl2Say)", inHero("p", ["pl2Say"])], ["문장의 금액(p.pl2Say b)", inHero("b", [], "pl2Say")], ["문장의 표시(p.pl2Say mark)", inHero("mark", [], "pl2Say")],
+        ["막대 이름(.pl2LaneTop span)", inHero("span", [], "pl2LaneTop")], ["막대 금액(.pl2LaneTop b)", (node, stack) => inHero("b")(node, stack) && stack.some((s) => s.classes.includes("pl2LaneTop"))],
+        ["막대 설명(p.pl2LaneKey span)", inHero("span", [], "pl2LaneKey")], ["아래 칸 이름(.k2Foot dt)", inHero("dt")], ["아래 칸 값(.k2Foot dd)", inHero("dd")],
+        ...(state ? [[`상태 칩(.k2Chip.is-${state})`, inHero("span", ["k2Chip", `is-${state}`])]] : []),
+      ];
       for (const dark of [false, true]) {
         for (const tone of state ? [""] : tones) {
           const theme = `${dark ? "다크" : "라이트"}${tone ? `·${tone} 톤` : ""}`;
           const bg = backgroundOf(css, card(dark, tone));
           ok(!!bg, `${theme} ${label} 카드 배경이 단색으로 풀린다 (${bg})`);
           if (!bg) continue;
-          aa(colorOf(css, card(dark, tone, { tag: "b" })), bg, `${theme} ${label} 카드: 큰 숫자(b)`);
-          // 투명도는 상속하지 않고 그 요소에만 걸린다. 글씨는 흰색을 투명도만큼 바탕과 섞은 색으로 읽힌다.
-          for (const [name, inner] of [["라벨(span)", [{ tag: "span" }]], ["단위(b small)", [{ tag: "b" }, { tag: "small" }]], ["합계 줄(p)", [{ tag: "p" }]], ["예산 밖 줄(p.aside)", [{ tag: "p", classes: ["budgetP0Aside"] }]]]) {
-            const leaf = card(dark, tone, ...inner);
+          // 투명도는 상속하지 않고 그 요소에만 걸린다. 글씨는 글자색을 투명도만큼 바탕과 섞은 색으로 읽힌다. 바탕은 그 글씨 뒤에 실제로 겹친 색이다.
+          for (const [name, match] of leaves) {
+            const leaf = pathOf(response.html, match, { dark, tone, label: name });
+            const back = backdropOf(css, leaf);
+            const fg = colorOf(css, leaf);
             const opacity = num(cascade(css, leaf, "opacity", 1280)?.value);
-            aa(blend(colorOf(css, leaf), opacity, bg), bg, `${theme} ${label} 카드: ${name} 글씨(투명도 ${opacity})`);
+            aa(fg && back ? blend(fg, opacity, back) : "", back, `${theme} ${label} 카드: ${name} 글씨(투명도 ${opacity})`);
           }
         }
       }
       if (state) {
-        // 라이트 값은 그대로 두었다(경고 #c2410c·초과 #b91c1c) — 라이트 모드는 달라지지 않는다.
-        eq(backgroundOf(css, card(false, "")), state === "warn" ? "#c2410c" : "#b91c1c", `라이트 ${label} 카드 배경은 예전 값 그대로`);
+        // 상태 색은 지출 막대 채움이 게이지 토큰 그대로 보인다(라이트 진한 값 #c2410c·#b91c1c, 다크 밝은 값) — 채움은 그 뒤의 막대 띠 위에서 3:1 이상.
+        for (const dark of [false, true]) {
+          const theme = dark ? "다크" : "라이트";
+          const fill = pathOf(response.html, (node, stack) => node.tag === "i" && stack[stack.length - 1]?.classes.includes("pl2Track") && stack.some((s) => s.classes.includes("pl2Lane") && s.classes.includes("is-out")), { dark, label: "지출 막대 채움(.pl2Lane.is-out .pl2Track i)" });
+          const token = state === "warn" ? "--ab12-gauge-warn" : "--ab12-gauge-over";
+          const fillColor = backgroundOf(css, fill);
+          const want = hexOf(computed(css, fill, token));
+          ok(!!fillColor && fillColor === want && want === (dark ? (state === "warn" ? "#fbbf24" : "#f87171") : (state === "warn" ? "#c2410c" : "#b91c1c")), `${theme} ${label} 지출 막대 채움은 게이지 토큰(${token}) 색 그대로다 (${fillColor})`);
+          aa(fillColor, backdropOf(css, fill.parent), `${theme} ${label} 지출 막대 채움은 막대 띠 위에서 보인다`, 3);
+        }
         // V22.9.150 홈 개편: 홈의 예산 막대가 머리 카드의 흐름 그래프가 됐다. 같은 예산 상태의 홈은 그 게이지 토큰을 그대로 읽어 선을 칠한다
         // (빠듯·85% 넘음 = ‘이대로면’ 점선, 넘음 = 쓴 돈 실선). 다크의 밝은 토큰 값이 어두운 카드 면 위에서 보인다는, 토큰의 뜻을 바꾸지 않은 까닭이
         // 새 홈에서도 그대로인지 본다(아래 ‘기본’ 갈래의 옛 막대 줄은 셸 자산에 남은 규칙을 지킨다 — 홈은 그 막대를 더 그리지 않는다).

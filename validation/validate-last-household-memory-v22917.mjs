@@ -61,14 +61,25 @@ const hhCookie = (result) => result.setCookies.find((cookie) => cookie.startsWit
   ok(entry.location.includes("household_id=house-home"), `/my 가 기억한 가계부로 보낸다 (${entry.location})`);
 
   for (const path of ["/my/settings", "/reserve-plans", "/menu", "/budgets"]) {
-    const page = await get(path, { extraCookie: "ab_hh=house-home" });
+    let page = await get(path, { extraCookie: "ab_hh=house-home" });
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 예산 화면으로 303 넘긴다. 넘길 주소가 기억한 가계부를 물고 가고(넘김 응답은 쿠키를 쓰지 않는다),
+    // 아래 네 줄은 넘어간 예산 화면(사람이 실제로 보는 화면)에서 본다.
+    if (path === "/my/settings") {
+      eq(page.status, 303, `${path} 는 예산 화면으로 넘긴다`);
+      eq(page.location, "/budgets?household_id=house-home", `${path} 의 넘길 주소가 기억한 가계부를 물고 간다 (${page.location})`);
+      eq(hhCookie(page), "", `${path} 의 넘김 응답은 쿠키를 쓰지 않는다`);
+      page = await get(page.location, { extraCookie: "ab_hh=house-home" });
+    }
     eq(page.status, 200, `${path} 가 열린다`);
     ok(page.text.includes("우리집 생활비"), `${path} 가 기억한 가계부(우리집 생활비)를 그린다`);
     ok(page.text.includes("household_id=house-home"), `${path} 의 링크가 그 가계부를 물고 간다`);
     eq(hhCookie(page), "", `${path} 는 쿠키로 채운 값을 다시 쿠키에 쓰지 않는다`);
   }
 
-  const explicit = await get(`/my/settings?household_id=house-trip`, { extraCookie: "ab_hh=house-home" });
+  // V22.9.151 계획·리포트 개편: 넘김 응답은 주소의 가계부를 넘길 주소에 싣고, 넘어간 예산 화면이 그 가계부를 그리며 기억을 바꾼다.
+  const explicitHop = await get(`/my/settings?household_id=house-trip`, { extraCookie: "ab_hh=house-home" });
+  eq(explicitHop.location, "/budgets?household_id=house-trip", "주소의 household_id 가 쿠키보다 우선한다(넘길 주소)");
+  const explicit = await get(explicitHop.location, { extraCookie: "ab_hh=house-home" });
   ok(explicit.text.includes("7월 제주여행"), "주소의 household_id 가 쿠키보다 우선한다");
   ok(hhCookie(explicit).startsWith("ab_hh=house-trip;"), "다른 가계부를 열면 기억이 그쪽으로 바뀐다");
 }
@@ -90,6 +101,9 @@ const hhCookie = (result) => result.setCookies.find((cookie) => cookie.startsWit
   const wrongUser = await get("/my/settings", { cookie: other, extraCookie: "ab_hh=house-trip" });
   ok(wrongUser.status !== 500, "남의 가계부 ID 가 쿠키에 있어도 오류로 죽지 않는다");
   ok(!wrongUser.text.includes("household_id=house-trip"), "참여하지 않은 가계부는 쿠키로도 열리지 않는다");
+  // V22.9.151 계획·리포트 개편: /my/settings 는 넘기기만 하므로(본문이 비어 위 줄은 늘 통과한다) 넘어간 화면에서도 그 가계부가 열리지 않는지 본다.
+  const wrongLanding = wrongUser.status === 303 && wrongUser.location.startsWith("/") ? await get(wrongUser.location, { cookie: other, extraCookie: "ab_hh=house-trip" }) : wrongUser;
+  ok(wrongLanding.status !== 500 && !wrongLanding.text.includes("7월 제주여행") && !wrongLanding.text.includes("household_id=house-trip"), `넘어간 화면에서도 참여하지 않은 가계부가 열리지 않는다 (${wrongUser.location} → ${wrongLanding.status} ${wrongLanding.location})`);
 }
 
 // ---------------------------------------------------------------------------

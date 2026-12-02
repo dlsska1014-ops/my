@@ -67,11 +67,14 @@ function switchAddFormKind(html) {
 // ── 1. 정기 항목 추가 폼: 분류를 미리 채우지 않고, 비우면 구분에 맞는 기본값 ──
 // V22.9.149: 추가 폼은 /my/settings 에서 /reserve-plans 새 정기 항목 칸으로 옮겼다 — 폼 값은 새 칸에서 읽고, 서버 규칙(빈 분류 기본값·반영된 기록의 분류)은 예전 저장 경로 /my/recurring/save(그대로)로 보내 본다(새 칸의 경로 /admin/recurring/save 기본값은 validate-recurring-web-v22979 W-3-C).
 await withClock("2026-10-21", () => fixture(async (fx) => {
-  const settingsHtml = (await page(fx, `/my/settings?${Q}`)).html;
-  const toRecurring = (settingsHtml.match(/<a\b[^>]*href="([^"]*)"[^>]*>정기 수입·지출 열기<\/a>/) || [])[1] || "";
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’ /my/settings 는 같은 질의의 /budgets 로 303 넘긴다 — 정기 화면으로 가는 단추(‘정기 수입·지출 열기’)는 넘어간 /budgets 의 정기 카드(a.pl2Rec)가 대신한다.
+  const settings = await page(fx, `/my/settings?${Q}`);
+  const budgetsUrl = new URL(settings.location || "/", BASE);
+  const settingsHtml = (await page(fx, `${budgetsUrl.pathname}${budgetsUrl.search}`)).html;
+  const toRecurring = (settingsHtml.match(/<a class="k2Card pl2Rec" href="([^"]*)">/) || [])[1] || "";
   const toUrl = new URL(toRecurring.replace(/&amp;/g, "&"), BASE);
-  t.ok(!formFields(settingsHtml, "/my/recurring/save").found && !formFields(settingsHtml, "/admin/recurring/save").found, "1 설정 화면에는 정기 항목 추가 폼이 더는 없다");
-  t.ok(toUrl.pathname === "/reserve-plans" && toUrl.searchParams.get("household_id") === HH && toUrl.searchParams.get("month") === MONTH, `1 설정 화면은 같은 가계부·달의 정기 수입·지출 화면으로 가는 단추를 보인다 (${toRecurring})`);
+  t.ok(settings.status === 303 && budgetsUrl.pathname === "/budgets" && budgetsUrl.searchParams.get("household_id") === HH && budgetsUrl.searchParams.get("month") === MONTH && !formFields(settingsHtml, "/my/recurring/save").found && !formFields(settingsHtml, "/admin/recurring/save").found, `1 설정 화면은 같은 질의의 /budgets 로 넘기고, 넘어간 화면에도 정기 항목 추가 폼이 없다 (${settings.status} ${settings.location})`);
+  t.ok(toUrl.pathname === "/reserve-plans" && toUrl.searchParams.get("household_id") === HH && toUrl.searchParams.get("month") === MONTH, `1 넘어간 예산 화면은 같은 가계부·달의 정기 수입·지출 화면으로 가는 카드를 보인다 (${toRecurring})`);
   const html = (await page(fx, `/reserve-plans?${Q}`)).html;
   const add = formFields(addCardOf(html), "/admin/recurring/save");
   t.ok(add.found, "1 정기 수입·지출 화면의 새 정기 항목 칸에 추가 폼이 있다");
@@ -113,9 +116,11 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   await post(fx, "/admin/recurring/apply", { household_id: HH, month: MONTH });
   const income = fx.db.transactions.find((row) => row.memo === "수당" && row.type === "income");
   t.eq(income?.category, "기타수입", "1 반영된 수당 수입 기록의 분류는 '기타수입'이다");
-  const budgets = strip((await page(fx, `/budgets?${Q}`)).html);
-  const actualIncome = budgets.slice(budgets.indexOf("실제 수입 분류"), budgets.indexOf("실제 수입 분류") + 120);
-  t.ok(!actualIncome.includes("정기지출"), `1 예산 화면의 실제 수입 분류에 '정기지출'이 없다 (${actualIncome})`);
+  // V22.9.151 계획·리포트 개편: 예산 화면의 ‘실제 수입 분류’ 칸은 ‘들어오는 돈’ 카드(section.pl2Income — 분류마다 실제 금액·건수 줄)로 바뀌었다.
+  // 예전 제목을 못 찾으면 잘라 낸 글이 비어 늘 통과하므로, 그 카드에 반영된 수당(기타수입 300,000원 1건)이 있는지까지 본다.
+  const budgetsHtml = (await page(fx, `/budgets?${Q}`)).html;
+  const actualIncome = strip((budgetsHtml.match(/<section class="k2Card pl2Income"[\s\S]*?<\/section>/) || [""])[0]).trim();
+  t.ok(actualIncome.includes("기타수입 300,000원 1건") && !actualIncome.includes("정기지출"), `1 예산 화면의 실제 수입 분류에 '정기지출'이 없다 (${actualIncome.slice(0, 120)})`);
 }));
 
 // ── 2. 홈: 지난 기간 지출 기록이 없으면 비교하지 않는다 ──
@@ -176,7 +181,8 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
   putSetting(fx, `reserve_plans:${HH}`, JSON.stringify([{ id: "r-old", name: "직무수당", amount: 300000, type: "income", recurrence: "monthly", due_months: EVERY_MONTH, due_day: 25 }]));
   const legacy = strip((await page(fx, `/reserve-plans?${Q}`)).html);
   // V22.9.149: 새 정기 항목 칸의 수입 분류 추천 목록(rp2IncomeCategoryList) 글에 '기타수입'이 늘 있어, 화면 어딘가의 '기타수입'이 아니라 그 항목 카드 줄을 본다.
-  t.ok(/직무수당 수입 (?:매월 반복 )?매월 · 기타수입 다음 입금일/.test(legacy) && !legacy.includes("세금/수수료 다음"), "3 분류 없는 옛 수입 항목은 '기타수입'으로 읽는다");
+  // V22.9.151 계획·리포트 개편: 일정 카드가 줄 문법으로 바뀌어 그 줄의 글은 ‘이름 수입 · 주기 · 분류 · 매월 반복 +금액’ 이다(‘다음 입금일’ 은 읽기 글로 옮김) — 금액까지 붙여 그 항목의 줄을 본다.
+  t.ok(/직무수당 수입 · 매월 · 기타수입(?: · 매월 반복)? \+300,000원/.test(legacy) && !/수입 · 매월 · 세금\/수수료/.test(legacy), "3 분류 없는 옛 수입 항목은 '기타수입'으로 읽는다");
 }));
 
 // ── 4. 정기 항목 화면의 고정 수입·지출 구역 ──
@@ -230,16 +236,22 @@ await withClock("2026-10-21", () => fixture(async (fx) => {
     tx("r1", "2026-10-12", "expense", 84000, "식비", "장보기", "국민카드"),
     tx("r2", "2026-10-20", "expense", 12000, "카페/간식", "커피", "국민카드"),
   );
-  const empty = strip((await page(fx, `/reports?${Q}`)).html);
+  const emptyHtml = (await page(fx, `/reports?${Q}`)).html;
+  const empty = strip(emptyHtml);
   t.ok(empty.includes("지난달 같은 기간(1~21일) 기록이 없어 비교하지 않아요."), "8 요약은 비교하지 않는다고 말한다");
-  t.ok(!/[+−][\d,]+원 \(지난달 같은 기간\(1~21일\) 대비\)/.test(empty), "8 항목·카드 줄에 0원과 견준 증감(+N원 … 대비)이 없다");
+  // V22.9.151 계획·리포트 개편: 줄마다 ‘+N원 (지난달 같은 기간(1~21일) 대비)’ 이던 증감은 줄 끝 표식(rp3Delta — ‘▲ +N원’)과 절 머리의 ‘증감은 … 대비’ 한 번으로 바뀌었다 — 새 꼴도 없는지 본다.
+  t.ok(!/[+−][\d,]+원 \(지난달 같은 기간\(1~21일\) 대비\)/.test(empty) && !emptyHtml.includes('class="rp3Delta') && !empty.includes("증감은 지난달 같은 기간(1~21일) 대비"), "8 항목·카드 줄에 0원과 견준 증감(+N원 … 대비)이 없다");
   t.ok(!empty.includes("늘었어요"), "8 '…보다 N원 늘었어요' 문장이 없다");
-  t.ok(!empty.includes("비교 기록 없음 (지난달"), "8 항목마다 '비교 기록 없음'을 되풀이하지 않는다");
+  // V22.9.151 계획·리포트 개편: ‘비교 기록 없음’ 은 이제 줄 끝 표식 글이라 뒤에 ‘(지난달 …)’ 이 붙지 않는다 — 글 자체가 없는지 본다.
+  t.ok(!empty.includes("비교 기록 없음"), "8 항목마다 '비교 기록 없음'을 되풀이하지 않는다");
   // 지난 기간 기록이 있으면 예전처럼 비교한다.
   fx.db.transactions.push(tx("r0", "2026-09-08", "expense", 30000, "식비", "장보기", "국민카드"));
-  const compared = strip((await page(fx, `/reports?${Q}`)).html);
+  const comparedHtml = (await page(fx, `/reports?${Q}`)).html;
+  const compared = strip(comparedHtml);
   t.ok(compared.includes("장보기 지출이 지난달 같은 기간(1~21일)보다 54,000원 늘었어요."), "8 지난 기간 기록이 있으면 가장 늘어난 항목을 말한다");
-  t.ok(/국민카드 [\d,]+원 2건 · \+66,000원 \(지난달 같은 기간\(1~21일\) 대비\)/.test(compared), "8 지난 기간 기록이 있으면 카드별 증감을 적는다");
+  // V22.9.151 계획·리포트 개편: 카드 줄은 ‘국민카드 96,000원 2건 ▲ +66,000원’(줄 끝 표식)이고 기준 ‘증감은 지난달 같은 기간(1~21일) 대비’ 는 카드 절 머리에 한 번 적는다.
+  const cardsSection = (comparedHtml.match(/<section class="k2Card" id="cards">[\s\S]*?<\/section>/) || [""])[0];
+  t.ok(/국민카드 [\d,]+원 2건 ▲ \+66,000원/.test(strip(cardsSection)) && cardsSection.includes("<span>증감은 지난달 같은 기간(1~21일) 대비</span>"), "8 지난 기간 기록이 있으면 카드별 증감을 적는다");
 }));
 
 // ── 9. 수입 행·결제수단 칩·빠른 입력 문구 ──

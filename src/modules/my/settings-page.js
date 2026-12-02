@@ -22,7 +22,7 @@ import {
   keywordEditorLocation, mySettingsLocation, saveMyBudgetTotalLockedV229151, withBudgetPlanLease,
 } from "./groups-budget-bulk.js";
 import {
-  canManageMyHousehold, getMySelectedHousehold, householdIdWasRemembered, householdNotFoundResponse,
+  canManageMyHousehold, getMySelectedHousehold, householdNotFoundResponse,
 } from "./access-control.js";
 import { fetchRecurringRuleByIdStrict, fetchRecurringStrict } from "../domain/budgets.js";
 import { normalizeRecurringKey } from "../admin/pc-analysis-calendar.js";
@@ -44,7 +44,9 @@ async function handleMySettingsPage(request, env, url) {
   const requestedHousehold = String(url.searchParams.get("household_id") || "").trim();
   if (requestedHousehold) {
     const [user, access] = await Promise.all([fetchUserById(env, userId), getMySelectedHousehold(env, userId, requestedHousehold)]);
-    if (access.invalidRequested && access.households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    // V22.9.151 적용: 다른 화면은 기억(쿠키)에서 온 낡은 id 에 화면을 그리고, 라우터의 기억 래퍼가 그 HTML 에 id 가 없는 것을 보고 고르기 화면 + 기억 지우기로 바꾼다.
+    // 이 주소는 넘기기만 하므로(303) 래퍼가 볼 HTML 이 없다 — 낡은 id 를 그대로 /budgets 로 실어 보내고 기억도 남았다. 기억에서 온 id 도 404 로 답해 래퍼의 404 길(고르기 화면 + 기억 지우기)을 탄다.
+    if (access.invalidRequested && access.households.length) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
   }
   const qs = new URLSearchParams();
   for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }

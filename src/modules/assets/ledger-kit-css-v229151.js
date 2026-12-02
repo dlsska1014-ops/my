@@ -5,6 +5,8 @@ import { AB_ICON_MASK, iconMaskUrl } from "./icon-mask-css.js";
 
 // V22.9.151 계획(예산)·리포트 개편의 화면 CSS. 1년 캐시 자산 /assets/ledger-v229151.css 로 내려간다 — 바이트를 바꾸면 주소의 판 번호를 올리고
 // validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다.
+// - 적용 판(검사 고쳐 쓰기에서 찾음): 막대가 늘어나는 곡선은 막대 전용 칸(--ab12-ease-gauge — V22.9.12 눈금 규칙), 준비 알림이 걸린 일정의
+//   날짜 상자는 컬러톤을 따른다(--ab12-accent-soft·--ab12-accent — V22.8.82 사용자 결함 ‘블루 톤에서도 정기 강조가 amber’ 가 다시 나지 않게).
 // - 홈(V22.9.150 hv2)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 경고색은 85% 부터,
 //   색만으로 뜻을 전하지 않음(상태 표는 글 + 모양), 웹에 이모지 없음.
 // - 색은 셸 공용 토큰(--ab12-*)만 쓴다(어두운 테마·컬러톤을 그대로 따른다). 공용 조각은 k2*, 예산 화면은 pl2*, 리포트는 rp3*(뒤에 더한다).
@@ -174,7 +176,7 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .rp2SchedBody .rs2Rows{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:8px}
 .rs2Day small{margin:2px 0 0;font-size:11px;line-height:1}
 .rp2 .rp2Kind input:checked+span,.rp2 .rp2Kind input[value="income"]:checked+span{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff);box-shadow:none}
-.rs2Item.is-alert .rs2Day{background:var(--ab12-warn-bg,#fff7ed);color:var(--ab12-warn-text,#9a3412)}
+.rs2Item.is-alert .rs2Day{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
 .rs2Item.is-alert .rs2Day small{color:inherit}
 .rs2Item .rp2Row{row-gap:2px}
 .rs2Item .rp2Row>.rs2Prep{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums}
@@ -193,7 +195,7 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .pl2Help p{margin:0;padding:0 18px 18px;font-size:13.5px;line-height:1.65;color:var(--k-mut)}
 @media (max-width:359px){.k2Foot{grid-template-columns:minmax(0,1fr);gap:6px}.k2Foot>div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:8px}body.abPageBudgets .pl2 .planLine{grid-template-columns:minmax(0,1fr) minmax(0,108px) 40px!important;gap:6px!important}body .pl2 .abBudgetPreview dl{grid-template-columns:minmax(0,1fr)}body .pl2 .abBudgetPreview dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}}
 @media (min-width:900px){.pl2Dock{bottom:12px}.pl2{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.pl2>.abMoneyPlanTabs,.pl2>.pl2Top,.pl2>.pl2Hero,.pl2>.pl2Edit,.pl2>.pl2Help,.pl2>.pl2Rec,.pl2>.k2Flash,.pl2>:not(.k2Card){grid-column:1/-1}.pl2Edit form{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.pl2Edit form>.pl2Dock,.pl2Edit form>.pl2Rules{grid-column:1/-1}.pl2House{flex:0 1 340px}}
-@media (prefers-reduced-motion:no-preference){.pl2Track i,.pl2RowBar i{transition:width var(--ab12-dur-gauge,620ms) var(--k-ease)}}
+@media (prefers-reduced-motion:no-preference){.pl2Track i,.pl2RowBar i{transition:width var(--ab12-dur-gauge,620ms) var(--ab12-ease-gauge,cubic-bezier(.2,.8,.2,1))}}
 @media (forced-colors:active){.pl2Track,.pl2RowBar{border:1px solid CanvasText}.pl2Track i,.pl2RowBar i{background:Highlight}.k2Chip::before{background:CanvasText}}
 html[data-ab-hide-amounts] .pl2 :is(.k2Big:not(.is-text) b,.k2Foot dd:not(.is-muted),.pl2LaneTop span:last-child,.pl2RowTop>span,.pl2RowNote.has-won,.pl2Say.has-won,.pl2Aside.has-won,.pl2Out.has-won,.pl2Rec span.has-won):not([data-ab-private-ready]){filter:blur(9px)}
 `;

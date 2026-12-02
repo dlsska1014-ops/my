@@ -66,17 +66,19 @@ ok(!/\d+\s*m?s/.test("transition:opacity var(--x) var(--y)"), "토큰만 쓴 선
 // **개수와 값을 함께** 본다.
 // V22.9.149: 정기 수입·지출 화면의 그 달 기록 막대(.rp2Bar i, assets/recurring-screen-css.js)가 다섯째 게이지다. 그 막대는 width 대신
 // transform(scaleX)로 차오르므로(레이아웃을 다시 계산하지 않는다) ‘같은 속도’ 는 속성 이름을 뺀 길이·곡선 부분이 글자까지 같은지로 본다.
+// V22.9.151 계획·리포트 개편: 예산 화면의 쓴 돈 막대(.pl2Track i — 머리 카드 두 줄 눈금, .pl2RowBar i — 분류 줄, assets/ledger-kit-css-v229151.js)가 여섯째 게이지다(width 로 차오른다).
 const gaugeUses = declarations.filter((decl) => decl.includes("--ab12-dur-gauge"));
-eq(gaugeUses.length, 5, `차오르는 막대 다섯 곳이 모두 gauge 칸을 쓴다 (${gaugeUses.length}곳)`);
-eq(gaugeUses.filter((decl) => /^transition:(?:width|transform) var\(--ab12-dur-gauge/.test(decl.trim())).length, 5, "다섯 모두 차오르는 속성(width·transform) 하나에만 gauge 를 건다");
+eq(gaugeUses.length, 6, `차오르는 막대 여섯 곳이 모두 gauge 칸을 쓴다 (${gaugeUses.length}곳)`);
+eq(gaugeUses.filter((decl) => /^transition:(?:width|transform) var\(--ab12-dur-gauge/.test(decl.trim())).length, 6, "여섯 모두 차오르는 속성(width·transform) 하나에만 gauge 를 건다");
 const gaugeSpeeds = new Set(gaugeUses.map((decl) => decl.trim().replace(/^transition:(?:width|transform) /, "")));
 eq(gaugeSpeeds.size, 1, `그 다섯이 길이·곡선까지 글자 그대로 같다 (${gaugeSpeeds.size}가지)`);
 ok([...gaugeSpeeds][0].includes("--ab12-ease-gauge"), "가속 곡선도 막대 전용 칸을 쓴다");
 // V22.9.149(적용분 Codex 검토): 위 단언은 속성 이름을 떼고 비교해, 홈 막대 하나가 transform 으로 바뀌어도 통과했다(홈 코드는 width 를 바꾸므로
 // 그러면 막대가 한 번에 뛴다). 막대마다 실제로 바뀌는 속성을 짝지어 본다 — 넷은 width, 정기 화면의 그 달 기록 막대만 transform(scaleX).
+// V22.9.151 계획·리포트 개편: 예산 화면 막대(.pl2Track i,.pl2RowBar i — width:var(--f) 로 차오른다)를 짝 목록에 더한다.
 const gaugeBySelector = [...source.matchAll(/([^{}`]{1,160})\{[^{}]*?transition:(width|transform) var\(--ab12-dur-gauge/g)].map((m) => `${m[1].trim()}=${m[2]}`).sort();
-eq(gaugeBySelector.join(" | "), [".goalBar span=width", ".homeProgress i=width", ".overall .obar span=width", ".rp2Bar i=transform", "body.abV22812Shell .abNavBudgetTrack i=width"].join(" | "),
-  "막대마다 바뀌는 속성 하나에만 gauge 를 건다(넷은 width, 정기 화면 막대는 transform)");
+eq(gaugeBySelector.join(" | "), [".goalBar span=width", ".homeProgress i=width", ".overall .obar span=width", ".pl2Track i,.pl2RowBar i=width", ".rp2Bar i=transform", "body.abV22812Shell .abNavBudgetTrack i=width"].join(" | "),
+  "막대마다 바뀌는 속성 하나에만 gauge 를 건다(다섯은 width, 정기 화면 막대는 transform)");
 
 // ---------------------------------------------------------------------------
 // 4) 사이드바 그룹이 열릴 때 튀지 않는다

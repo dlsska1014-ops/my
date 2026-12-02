@@ -3929,7 +3929,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.150-HOME-FLOW";
+const APP_VERSION = "V22.9.151-PLANS-REPORTS";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5587,6 +5587,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-02", versions: ["V22.9.151"], title: "예산·정기·리포트 화면 새 단장", items: [
+    "예산 화면 맨 위에 남은 예산과 쓴 비율을 보여 주고, 분류별 한도는 쓴 만큼 막대로 그렸습니다.",
+    "예산 고치기는 화면 아래 접힌 편집 칸으로 옮기고, 한 줄에 이름과 금액만 적게 했습니다.",
+    "예산과 정기 수입·지출 화면의 위쪽 탭을 셋에서 둘로 줄였습니다.",
+    "납부·입금 일정은 한 줄씩 보이게 하고, 새 일정은 세 칸만 적으면 되게 했습니다.",
+    "생활비 리포트와 연간 리포트를 한 장으로 정리해 큰 숫자와 막대 그래프를 먼저 보여 주게 했습니다.",
+  ] },
   { date: "2026-12-01", versions: ["V22.9.150"], title: "홈 화면 새 단장", items: [
     "홈을 다시 만들어 이번 달 쓸 수 있는 돈과 지출 흐름 그래프가 맨 위에 보이게 했습니다.",
     "그래프를 손가락이나 방향키로 짚으면 그날까지 쓴 돈과 고르게 쓸 때의 금액을 볼 수 있게 했습니다.",
@@ -38870,7 +38877,9 @@ async function handleMySettingsPage(request, env, url) {
   const requestedHousehold = String(url.searchParams.get("household_id") || "").trim();
   if (requestedHousehold) {
     const [user, access] = await Promise.all([fetchUserById(env, userId), getMySelectedHousehold(env, userId, requestedHousehold)]);
-    if (access.invalidRequested && access.households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
+    // V22.9.151 적용: 다른 화면은 기억(쿠키)에서 온 낡은 id 에 화면을 그리고, 라우터의 기억 래퍼가 그 HTML 에 id 가 없는 것을 보고 고르기 화면 + 기억 지우기로 바꾼다.
+    // 이 주소는 넘기기만 하므로(303) 래퍼가 볼 HTML 이 없다 — 낡은 id 를 그대로 /budgets 로 실어 보내고 기억도 남았다. 기억에서 온 id 도 404 로 답해 래퍼의 404 길(고르기 화면 + 기억 지우기)을 탄다.
+    if (access.invalidRequested && access.households.length) return householdNotFoundResponse({ env, user, requestedId: access.invalidRequested });
   }
   const qs = new URLSearchParams();
   for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }
@@ -44887,6 +44896,8 @@ function homeV2CssAssetV229150() {
 
 // V22.9.151 계획(예산)·리포트 개편의 화면 CSS. 1년 캐시 자산 /assets/ledger-v229151.css 로 내려간다 — 바이트를 바꾸면 주소의 판 번호를 올리고
 // validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다.
+// - 적용 판(검사 고쳐 쓰기에서 찾음): 막대가 늘어나는 곡선은 막대 전용 칸(--ab12-ease-gauge — V22.9.12 눈금 규칙), 준비 알림이 걸린 일정의
+//   날짜 상자는 컬러톤을 따른다(--ab12-accent-soft·--ab12-accent — V22.8.82 사용자 결함 ‘블루 톤에서도 정기 강조가 amber’ 가 다시 나지 않게).
 // - 홈(V22.9.150 hv2)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 경고색은 85% 부터,
 //   색만으로 뜻을 전하지 않음(상태 표는 글 + 모양), 웹에 이모지 없음.
 // - 색은 셸 공용 토큰(--ab12-*)만 쓴다(어두운 테마·컬러톤을 그대로 따른다). 공용 조각은 k2*, 예산 화면은 pl2*, 리포트는 rp3*(뒤에 더한다).
@@ -45056,7 +45067,7 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .rp2SchedBody .rs2Rows{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:8px}
 .rs2Day small{margin:2px 0 0;font-size:11px;line-height:1}
 .rp2 .rp2Kind input:checked+span,.rp2 .rp2Kind input[value="income"]:checked+span{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff);box-shadow:none}
-.rs2Item.is-alert .rs2Day{background:var(--ab12-warn-bg,#fff7ed);color:var(--ab12-warn-text,#9a3412)}
+.rs2Item.is-alert .rs2Day{background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)}
 .rs2Item.is-alert .rs2Day small{color:inherit}
 .rs2Item .rp2Row{row-gap:2px}
 .rs2Item .rp2Row>.rs2Prep{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ab12-muted,#5f6b7a);font-variant-numeric:tabular-nums}
@@ -45075,7 +45086,7 @@ body .pl2 .pl2Total button{min-height:48px;margin:0;padding:0 16px;border:0;box-
 .pl2Help p{margin:0;padding:0 18px 18px;font-size:13.5px;line-height:1.65;color:var(--k-mut)}
 @media (max-width:359px){.k2Foot{grid-template-columns:minmax(0,1fr);gap:6px}.k2Foot>div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:8px}body.abPageBudgets .pl2 .planLine{grid-template-columns:minmax(0,1fr) minmax(0,108px) 40px!important;gap:6px!important}body .pl2 .abBudgetPreview dl{grid-template-columns:minmax(0,1fr)}body .pl2 .abBudgetPreview dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}}
 @media (min-width:900px){.pl2Dock{bottom:12px}.pl2{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.pl2>.abMoneyPlanTabs,.pl2>.pl2Top,.pl2>.pl2Hero,.pl2>.pl2Edit,.pl2>.pl2Help,.pl2>.pl2Rec,.pl2>.k2Flash,.pl2>:not(.k2Card){grid-column:1/-1}.pl2Edit form{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.pl2Edit form>.pl2Dock,.pl2Edit form>.pl2Rules{grid-column:1/-1}.pl2House{flex:0 1 340px}}
-@media (prefers-reduced-motion:no-preference){.pl2Track i,.pl2RowBar i{transition:width var(--ab12-dur-gauge,620ms) var(--k-ease)}}
+@media (prefers-reduced-motion:no-preference){.pl2Track i,.pl2RowBar i{transition:width var(--ab12-dur-gauge,620ms) var(--ab12-ease-gauge,cubic-bezier(.2,.8,.2,1))}}
 @media (forced-colors:active){.pl2Track,.pl2RowBar{border:1px solid CanvasText}.pl2Track i,.pl2RowBar i{background:Highlight}.k2Chip::before{background:CanvasText}}
 html[data-ab-hide-amounts] .pl2 :is(.k2Big:not(.is-text) b,.k2Foot dd:not(.is-muted),.pl2LaneTop span:last-child,.pl2RowTop>span,.pl2RowNote.has-won,.pl2Say.has-won,.pl2Aside.has-won,.pl2Out.has-won,.pl2Rec span.has-won):not([data-ab-private-ready]){filter:blur(9px)}
 `;
@@ -51602,10 +51613,13 @@ function renderMoneyPlanTabs(active = "budgets", { month = currentMonthKst(), ho
 
 // V22.9.151: 한 줄 두 칸의 갈래 단추(세로로 쌓인 큰 알약 셋이 첫 화면의 1/3 을 차지했다). 고른 칸은 면·그림자·굵기 + aria-current 로 가른다(색만이 아님).
 // 색은 셸 토큰이라 어두운 테마·컬러톤을 따른다.
+// V22.9.151 적용(검사 고쳐 쓰기에서 찾음): ① 셸의 어두운 테마 링크 규칙(html[data-ab-resolved-theme="dark"] body.abV22812Shell a{color:var(--ab12-accent)!important}, 명시도 0,2,3)이
+// 탭 글자 규칙(0,1,1 · 0,2,1)을 이겨, 어두운 테마의 고른 칸이 밝은 면 위 강조색 글자(대비 1.25~1.60)였다 — 같은 셸 조상을 붙인 선택자를 함께 걸어 명시도를 올린다(0,3,3 · 0,4,3).
+// ② 밝은 테마의 안 고른 칸 글자(muted #5f6b7a)가 띠(글자색 7%) 위에서 4.30:1 이었다(15px/600 이라 4.5 필요) — 안 고른 칸도 본문 글자색(약 13:1)으로 쓰고, 고른 칸은 먹색 면·굵기·aria-current 로 가른다.
 function moneyPlanTabsCss() {
   return `.abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}`
-    + `.abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-muted,#5f6b7a)!important;text-decoration:none;white-space:nowrap}`
-    + `.abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
+    + `.abMoneyPlanTabs a,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-text,#191f28)!important;text-decoration:none;white-space:nowrap}`
+    + `.abMoneyPlanTabs a.on,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}`
     + `html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}`;
 }
 
@@ -52171,6 +52185,9 @@ function renderBudgetPlanRecurringV229151({ summary = null, href = "/reserve-pla
 
 
 // V22.9.119 N-13: 지난 달을 보면 ‘이번 달 남은 예산’·‘이번 달 지출’·계획 폼 안내의 ‘이번 달 전체 지출 예산’ 대신 그 달 이름(‘10월 남은 예산’)이다(budgetMonthLabel).
+// V22.9.151 적용: 편집기의 저장 단추도 그 달 이름이다(‘이번 달 계획 저장’·‘10월 계획 저장’). 단추에 옛 클래스 savePlan 을 달지 않는다 — 옛 안내 런타임
+//   (client/legacy-ui-runtime.js improveBudgetPage, 화면마다 인라인으로 실림)이 #budgetPlanForm .savePlan 의 글을 달과 상관없이 ‘이번 달 계획 저장’ 으로 덮어썼다
+//   (V22.9.150 까지 지난 달 화면도 그 글이었다). 그 클래스에 걸린 꾸밈 규칙은 모두 같은 목록의 button 선택자로도 걸려 모양은 같다.
 // N-7: 예산이 없으면 지출 칸 아래를 ‘예산 사용 0%’ 가 아니라 ‘예산 미설정’ 으로 적는다. 0원 예산 행은 단건 저장(/admin/budget/save)으로 남을 수 있지만
 // 계산(budgetCategoryScope)이 예산으로 세지 않아 합계가 0이므로 0 = 없음이다(일괄 저장은 0원 행을 저장하지 않는다).
 async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
@@ -52277,7 +52294,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
         + `<fieldset class="pl2Group"><legend>지출 분류별 한도<small>합계가 ${escapeHtml(budgetMonthLabel)} 전체 지출 예산이 돼요</small></legend>${scaffoldNote ? `<p class="pl2Hint">${scaffoldNote}</p>` : ""}<div id="expenseRows" class="pl2Lines">${expenseInputs}</div><button type="button" class="pl2Add" data-add="expense">+ 지출 분류 추가</button></fieldset>`
         + `<fieldset class="pl2Group"><legend>예상 수입<small>실제 수입은 기록에서 자동으로 더해요</small></legend><div id="incomeRows" class="pl2Lines">${incomeInputs}</div><button type="button" class="pl2Add" data-add="income">+ 수입 종류 추가</button></fieldset>`
         + suggestions("incomeBudgetSuggestions", defaultIncomeBudgetNames()) + suggestions("expenseBudgetSuggestions", categoryNames)
-        + `<div class="pl2Dock">${renderBudgetPlanDockV229151(editIncomes, editExpenses, budgetDraft?.error || "", pageHref(month), { keptTotal: legacyTotal ? Number(legacyTotal.amount) : 0 })}<button class="pl2Save savePlan" type="submit">이번 달 계획 저장</button></div>`
+        + `<div class="pl2Dock">${renderBudgetPlanDockV229151(editIncomes, editExpenses, budgetDraft?.error || "", pageHref(month), { keptTotal: legacyTotal ? Number(legacyTotal.amount) : 0 })}<button class="pl2Save" type="submit">${escapeHtml(budgetMonthLabel)} 계획 저장</button></div>`
         + renderBudgetPlanRulesV229151(budgets)
         + `</form>${budgetPlanPreviewScriptTag()}</details>`
       : `<p class="k2Note" id="plan">${adminOk && !userId ? "관리자 세션에서는 사용자 계정으로 가계부를 연 뒤 계획을 고칠 수 있어요." : "가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요."}</p>`;
@@ -54538,7 +54555,8 @@ function roomViewBounceResponseV229130(request, env, response) {
 // [보기 끝내기] 만 키우던 것을 막는다(데스크톱에서 두 단추 높이가 32·44 로 달랐다). 맨 끝 세 규칙은 열 수 없는 화면으로 가는 링크(아래 markRoomViewClosedLinksV229136)를 흐리게 한다.
 // 독립 검토(P3): 홈의 ‘정기 수입·지출’ 요약 카드(a.homeReserveCard)는 링크이면서 그 방 가계부의 정보(매달 나감·들어옴, 이번 달 남은 것, 납부 예정)다 — 카드를 통째로 흐리면
 // 글자 대비가 1.93:1(어두운 테마 2.77:1)로 떨어졌다. 그 카드는 그대로 두고 카드 안의 ‘관리 →’ 만 흐린다(표시 속성은 그대로 단다). 정보를 담은 카드 링크가 더 생기면 여기에 더한다.
-const ROOM_VIEW_BAND_STYLE_V229136 = '<style id="abRoomViewBandStyle">#abRoomViewBand{display:flex;align-items:center;justify-content:center;gap:8px 12px;flex-wrap:wrap;margin:0;padding:8px 16px;background:#fff7e6;color:#7a4b00;border-bottom:1px solid #f3d9a4;font-size:13px;line-height:1.5;text-align:center;word-break:keep-all;overflow-wrap:anywhere}#abRoomViewBand p{margin:0;text-wrap:pretty}#abRoomViewBand b{font-weight:700}#abRoomViewBand .abRoomViewBandActions{display:flex;flex:none;flex-wrap:nowrap;align-items:center;justify-content:center;gap:8px}#abRoomViewBand form{display:inline-flex;margin:0;padding:0;border:0;background:none;box-shadow:none}#abRoomViewBand a,#abRoomViewBand button.secondary{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px!important;margin:0!important;padding:4px 14px!important;border:1px solid #d9a441!important;border-radius:999px!important;background:#fff!important;color:#7a4b00!important;font:inherit;font-size:13px!important;font-weight:700!important;line-height:1.3!important;text-decoration:none!important;white-space:nowrap;box-shadow:none!important;transform:none!important;cursor:pointer}#abRoomViewBand button.secondary{font-weight:400!important}#abRoomViewBand a:focus-visible,#abRoomViewBand button:focus-visible{outline:2px solid currentColor;outline-offset:2px}@media (max-width:900px){#abRoomViewBand a,#abRoomViewBand button.secondary{min-height:44px!important}}@media (max-width:480px){#abRoomViewBand{padding:8px 12px;gap:8px}}html[data-ab-resolved-theme="dark"] #abRoomViewBand{background:#3a2a05;color:#ffe2a8;border-bottom-color:#6b4e12}html[data-ab-resolved-theme="dark"] #abRoomViewBand a,html[data-ab-resolved-theme="dark"] #abRoomViewBand button.secondary{background:#5a4108!important;color:#ffe2a8!important;border-color:#8a6a1f!important}a[data-ab-rv-off]:not(.homeReserveCard){opacity:.45!important}a[data-ab-rv-off]:not(.homeReserveCard):hover,a[data-ab-rv-off]:not(.homeReserveCard):focus-visible{opacity:.7!important}a.homeReserveCard[data-ab-rv-off] .homeReserveGo{opacity:.45!important}</style>';
+// V22.9.151: 예산 화면의 정기 요약 카드(a.k2Card.pl2Rec — 매달 나감·들어옴과 일정 요약)도 같은 까닭으로 통째로 흐리지 않고 오른쪽 화살표(::after)만 흐린다(통째로 흐리면 설명 글이 약 2.9:1·1.9:1).
+const ROOM_VIEW_BAND_STYLE_V229136 = '<style id="abRoomViewBandStyle">#abRoomViewBand{display:flex;align-items:center;justify-content:center;gap:8px 12px;flex-wrap:wrap;margin:0;padding:8px 16px;background:#fff7e6;color:#7a4b00;border-bottom:1px solid #f3d9a4;font-size:13px;line-height:1.5;text-align:center;word-break:keep-all;overflow-wrap:anywhere}#abRoomViewBand p{margin:0;text-wrap:pretty}#abRoomViewBand b{font-weight:700}#abRoomViewBand .abRoomViewBandActions{display:flex;flex:none;flex-wrap:nowrap;align-items:center;justify-content:center;gap:8px}#abRoomViewBand form{display:inline-flex;margin:0;padding:0;border:0;background:none;box-shadow:none}#abRoomViewBand a,#abRoomViewBand button.secondary{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px!important;margin:0!important;padding:4px 14px!important;border:1px solid #d9a441!important;border-radius:999px!important;background:#fff!important;color:#7a4b00!important;font:inherit;font-size:13px!important;font-weight:700!important;line-height:1.3!important;text-decoration:none!important;white-space:nowrap;box-shadow:none!important;transform:none!important;cursor:pointer}#abRoomViewBand button.secondary{font-weight:400!important}#abRoomViewBand a:focus-visible,#abRoomViewBand button:focus-visible{outline:2px solid currentColor;outline-offset:2px}@media (max-width:900px){#abRoomViewBand a,#abRoomViewBand button.secondary{min-height:44px!important}}@media (max-width:480px){#abRoomViewBand{padding:8px 12px;gap:8px}}html[data-ab-resolved-theme="dark"] #abRoomViewBand{background:#3a2a05;color:#ffe2a8;border-bottom-color:#6b4e12}html[data-ab-resolved-theme="dark"] #abRoomViewBand a,html[data-ab-resolved-theme="dark"] #abRoomViewBand button.secondary{background:#5a4108!important;color:#ffe2a8!important;border-color:#8a6a1f!important}a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec){opacity:.45!important}a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):hover,a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):focus-visible{opacity:.7!important}a.homeReserveCard[data-ab-rv-off] .homeReserveGo{opacity:.45!important}a.pl2Rec[data-ab-rv-off]::after{opacity:.45!important}</style>';
 function roomViewBandHtmlV229130(householdId = "", bounced = false, inApp = false) {
   // 독립 검토 3(P3): 카카오톡 안의 브라우저에서 방 전용 세션을 받는 것은 로그인 이름 계정뿐이다 — 거기서는 [로그인] 이 로그인 이름 칸을 연 화면으로 간다
   // (보통 주소는 인앱에서 ‘카카오 계정으로 가계부 열기’ 팝업을 먼저 띄우는데, 카카오 로그인은 이 계정에 닿지 않는다). 로그인하면 이 방 가계부로 돌아온다.

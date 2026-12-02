@@ -11,6 +11,9 @@ const source = readFileSync(new URL("../src/index.js", import.meta.url), "utf8")
 const Q = "month=2026-07&household_id=house-home";
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const h2s = (html) => [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+// V22.9.151 계획·리포트 개편: 합계 칸 넷이 표지 카드(section#summary — 눈썹 글 ‘지출’ → 큰 숫자 → 찾은 것 한 문장 → 덧말)로 바뀌었다. 지출 합계는 표지의 큰 숫자에서 본다.
+const coverOf = (html) => (String(html).match(/<section class="k2Card rp3Cover[^"]*" id="summary">[\s\S]*?<\/section>/) || [""])[0];
+const coverExpense = (html, amount, aside) => new RegExp(`<p class="k2Eyebrow">지출</p>[\\s\\S]*?<p class="k2Big[^"]*"><b data-ab-num-unit="원">${amount}</b><small>원</small>[\\s\\S]*?<p class="rp3Aside[^"]*">${aside}</p>`).test(coverOf(html));
 
 // ── 1. 소스 ────────────────────────────────────────────────────────────────
 {
@@ -34,17 +37,20 @@ await withClock("2026-07-15", async () => {
     ok(calls <= 10, `월간 리포트의 DB 왕복이 10회 이하다 (${calls}회)`);
     const t = text(res.html);
     ok(res.html.includes("<h1>생활비 리포트</h1>"), "제목이 생활비 리포트다");
-    eq(h2s(res.html).join("|"), "기간 요약|고정비와 구독|날짜별 지출|지출 상위 분류|생활 패턴|카드별 사용액과 실적 목표|자동 생성 설정|카카오톡에 공유할 문구", "절 제목이 정해진 순서대로 있고 분석 화면 제목과 겹치지 않는다");
+    // V22.9.151 계획·리포트 개편: ‘한 달 한 장’ 순서(표지 → 날마다 → 어디에 썼나 → 생활 패턴 → 고정비와 구독 → 카드별 → 나누기·저장 → 자동 생성 설정). 제목 글은 그대로다.
+    eq(h2s(res.html).join("|"), "기간 요약|날짜별 지출|지출 상위 분류|생활 패턴|고정비와 구독|카드별 사용액과 실적 목표|카카오톡에 공유할 문구|자동 생성 설정", "절 제목이 정해진 순서대로 있고 분석 화면 제목과 겹치지 않는다");
     ok(t.includes("2026년 7월 · 오늘까지"), "진행 중인 달은 오늘까지임을 적는다");
     // V22.9.89 Astra 2: 진행 중인 기간은 지출 칸 아래에 ‘오늘까지’를 함께 적는다(소비 분석·홈은 그 달 날짜의 기록을 모두 센다).
-    ok(t.includes("지출 248,600원 오늘까지 15일 동안"), "15일 동안의 지출 합계를 오늘까지라고 적는다");
+    // V22.9.151 계획·리포트 개편: 지출 칸 → 표지의 큰 숫자(지출 248,600원)와 그 아래 덧말(‘오늘까지 15일 동안’).
+    ok(coverExpense(res.html, "248,600", "오늘까지 15일 동안"), "15일 동안의 지출 합계를 오늘까지라고 적는다");
     ok(t.includes("하루 평균 16,573원"), "하루 평균은 지난 날 수(15일)로 나눈다");
     ok(t.includes("지출한 날 3일") && t.includes("무지출 12일"), "지출한 날·무지출 날을 센다");
     ok(t.includes("지난달 같은 기간(1~15일) 기록이 없어 비교하지 않아요"), "비교 기록이 없으면 비교하지 않는다고 말한다");
     ok(t.includes("기준: 지난달 같은 기간(1~15일) 대비") && t.includes("비교 기준은 한 가지만 씁니다"), "비교 기준을 한 가지만 화면에 적는다");
     ok(res.html.includes('class="lrBadges"') && t.includes("무지출 12일") && t.includes("고정비 1건 등록"), "달성 배지가 보인다");
     ok(t.includes("매달 나가는 정기 항목 650,000원") && t.includes("월세") && t.includes("반영 전"), "정기 항목과 이번 달 반영 여부를 보여 준다");
-    ok(t.includes("자동차보험") && t.includes("D-17"), "30일 안의 적립 계획을 D-일로 보여 준다");
+    // V22.9.151 계획·리포트 개편: 화면에 ISO 날짜·D-일을 쓰지 않는다 — ‘2026-08-01 · D-17’ → ‘8월 1일 · 17일 뒤’(남은 날 수는 같다).
+    ok(t.includes("자동차보험 8월 1일 · 17일 뒤 1,200,000원") && !/2026-08-01|D-17/.test(t), "30일 안의 적립 계획을 날짜와 남은 날 수(17일 뒤)로 보여 준다");
     ok(t.includes("지출이 큰 날: 7/4(토) 148,000원 · 7/7(화) 72,000원 · 7/9(목) 28,600원"), "지출이 큰 날 세 개를 요일과 함께 적는다");
     ok(res.html.includes('<div class="tableWrap tableFit"><table><thead><tr><th>분류</th><th>금액</th><th>건수</th>') && t.includes("식비 148,000원 1건"), "상위 분류 표가 그대로 있다");
     ok(t.includes("주말 하루 평균 37,000원") && t.includes("평일 하루 평균 9,145원"), "주말·평일 하루 평균을 견준다");
@@ -144,7 +150,8 @@ await withClock("2026-07-15", async () => {
     let res;
     try { res = await page(fx, `/reports?${Q}`); } finally { restore(); }
     ok(res.status === 200 && text(res.html).includes("카드·적립 계획 설정을 불러오지 못해"), "설정 조회가 실패해도 리포트는 열리고 그 사실을 알린다");
-    ok(text(res.html).includes("지출 248,600원"), "기록 요약은 그대로 보인다");
+    // V22.9.151 계획·리포트 개편: ‘지출 248,600원’ 글은 이제 공유 문구에만 있다 — 기록 요약은 표지의 큰 숫자로 본다.
+    ok(coverExpense(res.html, "248,600", "오늘까지 15일 동안"), "기록 요약은 그대로 보인다");
   });
 });
 

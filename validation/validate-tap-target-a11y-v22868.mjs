@@ -82,7 +82,12 @@ try {
   ];
 
   for (const [name, path] of PAGES) {
-    const page = await request(fixture, path);
+    let page = await request(fixture, path);
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(설정, /my/settings)은 같은 질의의 예산 화면으로 303 넘긴다 — 아래 접근성 검사는 넘어간 화면(사람이 실제로 보는 화면)에서 한다.
+    if (path.startsWith("/my/settings?")) {
+      ok(page.status === 303 && page.headers.get("location") === `/budgets?${q}`, `${name}: 같은 질의의 예산 화면으로 넘긴다 (${page.status} ${page.headers.get("location")})`);
+      page = await request(fixture, page.headers.get("location"));
+    }
     eq(page.status, 200, `${name} 화면이 열린다`);
     const html = stripped(page.text);
 

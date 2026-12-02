@@ -67,7 +67,12 @@ const navOf = (html) => { const start = html.indexOf('<aside id="abDesktopSideba
 // ── A1 생활비 리포트 라벨 통일 ─────────────────────────────────────────────
 await fixture(async (fx) => {
   for (const [name, path] of [["홈", HOME], ["생활비 리포트", `/reports?${Q}`], ["전체 메뉴", `/menu?${Q}`], ["설정", `/my/settings?${Q}`]]) {
-    const res = await page(fx, path);
+    let res = await page(fx, path);
+    if (name === "설정") {
+      // V22.9.151 계획·리포트 개편: ‘전체 요약’ /my/settings 는 같은 질의의 /budgets 로 303 넘긴다(옛 요약 화면은 없어졌다). 넘김을 단언하고, 사이드바·‘월 마감’ 은 넘어간 화면에서 본다.
+      eq(`${res.status} ${res.location}`, `303 /budgets?${Q}`, `A1 ${name} 주소는 같은 질의의 예산 화면으로 넘긴다`);
+      res = await page(fx, res.location);
+    }
     eq(res.status, 200, `A1 ${name} 화면이 열린다`);
     ok(/<a data-key="reports"[^>]*href="\/reports\?[^"]*"[^>]*><i class="abNavItemIcon"[^>]*><\/i><span>생활비 리포트<\/span><\/a>/.test(navOf(res.html)), `A1 ${name} 사이드바의 /reports 항목이 "생활비 리포트"다`);
     ok(!res.html.includes("월 마감"), `A1 ${name} 화면 어디에도 "월 마감"이 없다`);

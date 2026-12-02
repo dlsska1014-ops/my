@@ -22,7 +22,12 @@ await fixture(async fx => {
   const response = await fetch(`${fx.env.SUPABASE_URL}/rest/v1/accountbook_categories`);
   eq(response.status, process.env.AB_QA_CATEGORIES_ABSENT === '1' ? 404 : 200, '전체 하네스 환경이 기본 픽스처에도 적용된다');
   for (const path of ['/budgets', '/my/settings', '/reserve-plans', '/reports', '/menu']) {
-    const shown = await page(fx, path + '?household_id=house-home&month=2026-07');
+    let shown = await page(fx, path + '?household_id=house-home&month=2026-07');
+    // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다 — 넘어간 화면(사람이 실제로 보는 화면)에 자산이 있는지 본다.
+    if (path === '/my/settings') {
+      ok(shown.status === 303 && shown.location === '/budgets?month=2026-07&household_id=house-home', `${path}: 같은 질의의 예산 화면으로 넘긴다 (${shown.status} ${shown.location})`);
+      shown = await page(fx, shown.location);
+    }
     ok(shown.html.includes('/assets/accountbook-controls-v22938.js') && shown.html.includes('/assets/accountbook-controls-v22938.css'), `${path}: 지정 화면에서만 새 자산을 주입한다`);
   }
   for (const path of ['/app', '/my/analysis']) {

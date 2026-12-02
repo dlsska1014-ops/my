@@ -75,7 +75,8 @@ const noneTagged = (info) => !!info && !info.members && !info.groups;
 // 역할을 화면이 아는 사용자 화면(소유자에게는 표시가 없어야 한다)과, 관리자(운영자) 세션에서 예전처럼 표시가 없어야 하는 화면.
 const KNOWN_ROLE_PAGES = ["/app", "/m", "/menu", "/reports", "/annual", "/annual-report", "/settlement-summary", "/split-summary", "/meeting-settlement", "/payment-methods",
   "/budget-alerts", "/today-budget", "/monthly-forecast", "/fixed-preview", "/budgets", "/reserve-plans", "/goals", "/savings-goals", "/home-layout", "/smart-tools",
-  "/my/premium", "/my/analysis", "/my/households", "/my/members", "/my/groups", "/my/settings", "/my/backup", "/keyword-guide", "/households", "/start-guide",
+  // V22.9.151 계획·리포트 개편: /my/settings(전체 요약)는 /budgets 로 303 넘기기만 해(내비 없음) 이 목록에서 뺐다 — 넘김은 아래 ‘nav’ 구간에서 본다.
+  "/my/premium", "/my/analysis", "/my/households", "/my/members", "/my/groups", "/my/backup", "/keyword-guide", "/households", "/start-guide",
   "/meeting-households", "/household-templates", "/travel-households"];
 const OPERATOR_UNTAGGED = ["/app", "/budgets", "/reserve-plans", "/payment-methods", "/annual", "/goals", "/savings-goals", "/home-layout", "/menu", "/start-guide",
   "/meeting-households", "/backup", "/backup/preview", "/backup/compare", "/backup/select", "/backup/final-check", "/backup/import-history", "/backup/rollback-candidates",
@@ -121,6 +122,9 @@ await section("nav", () => withClock("2026-07-15", () => fixture(async (fx) => {
 
   const ownerPages = await crawl(fx, fx.cookie);
   for (const p of KNOWN_ROLE_PAGES) t.ok(noneTagged(ownerPages.get(p)), `소유자 ${p}: 화면이 역할을 알아 표시가 없다`);
+  // V22.9.151 계획·리포트 개편: 옛 전체 요약 주소는 내비를 그리지 않고 같은 달·가계부의 예산 화면(위 목록의 /budgets — 역할을 아는 화면)으로 넘긴다.
+  const settingsMoved = await page(fx, `/my/settings?month=${MONTH}&household_id=${HH}`);
+  t.eq(`${settingsMoved.status} ${settingsMoved.location}`, `303 /budgets?month=${MONTH}&household_id=${HH}`, "소유자 /my/settings: 같은 달·가계부의 예산 화면으로 넘긴다(그 화면은 역할을 알아 표시가 없다)");
 
   fx.env.ADMIN_PASSWORD = "roles-v22980-admin-password";
   fx.env.ADMIN_SESSION_SECRET = "roles-v22980-admin-session-secret";
@@ -180,7 +184,19 @@ await section("footer", async () => {
     for (const [label, cookie] of [["소유자", fx.cookie], ["구성원", wifi]]) {
       const response = await page(fx, `/budgets?month=${MONTH}&household_id=${HH}`, { cookie });
       t.eq(response.status, 200, `${label} 예산 화면이 열린다`);
-      t.ok(!response.html.includes("정기지출·분류 키워드 설정") && response.html.includes("<details class=\"card calculationHelp\"><summary>계산 기준 보기</summary>"), `${label} 예산 화면: ‘계산 기준’은 접이식 카드이고 바닥 링크는 없다(화면은 예전과 같다)`);
+      // V22.9.151 계획·리포트 개편: ‘계산 기준’ 접이식 카드는 예산 화면이 직접 그린다(공용 카드 틀 k2Card·pl2Help + 예전 이름표 calculationHelp). 화면 어디에도 /my/settings 링크가 없다.
+      t.ok(!response.html.includes("정기지출·분류 키워드 설정") && !response.html.includes('href="/my/settings') && response.html.includes("<details class=\"k2Card pl2Help calculationHelp\"><summary>계산 기준 보기</summary>"), `${label} 예산 화면: ‘계산 기준’은 접이식 카드이고 바닥 링크(/my/settings)는 없다`);
+      // V22.9.151 계획·리포트 개편: 옛 전체 요약(소유자·관리자만)의 예산 폼이 예산 화면 안의 접힌 편집기로 들어왔다 — 쓰기 폼은 소유자에게만 보이고,
+      //   구성원에게는 폼·‘고치기’ 링크 대신 ‘소유자 또는 관리자만’ 안내가 그 자리(#plan)에 있다. 정기 화면의 추가·수정·삭제 폼도 같다.
+      const owner = label === "소유자";
+      const budgetForms = /id="budgetPlanForm"|action="\/my\/budget-bulk\/save"|action="\/my\/budget\/save"|<a href="#plan" data-pl2-edit>/.test(response.html);
+      const budgetNote = response.html.includes('<p class="k2Note" id="plan">가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요.</p>');
+      t.ok(owner ? budgetForms && !budgetNote && response.html.includes('<details class="k2Card pl2Edit" id="plan">') : !budgetForms && budgetNote, `${label} 예산 화면: 예산 쓰기 폼은 ${owner ? "보이고(접힌 편집기)" : "없고 ‘소유자 또는 관리자만’ 안내가 그 자리에 있다"}`);
+      const reserve = await page(fx, `/reserve-plans?month=${MONTH}&household_id=${HH}`, { cookie });
+      const reserveActions = [...new Set((reserve.html.match(/<form\b[^>]*\bmethod="post"[^>]*\baction="[^"]*"/g) || []).map((tag) => tag.match(/action="([^"]*)"/)[1]))].sort().join(" ");
+      const reserveNotes = (reserve.html.match(/<p class="rp2Fine">[^<]*가계부 소유자·관리자만 할 수 있습니다\.<\/p>/g) || []).length;
+      t.ok(reserve.status === 200 && (owner ? reserveActions === "/admin/recurring/apply /admin/recurring/delete /admin/recurring/save /admin/reserve-plan/create /admin/reserve-plan/delete /admin/reserve-plan/update" && reserveNotes === 0 : reserveActions === "" && reserveNotes === 2),
+        `${label} 정기 화면: 쓰기 폼(${reserveActions || "없음"})은 ${owner ? "여섯 곳 모두 보인다" : "없고 ‘소유자·관리자만’ 안내 둘이 있다"}`);
     }
   }));
 });

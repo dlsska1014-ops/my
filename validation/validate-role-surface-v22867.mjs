@@ -126,11 +126,16 @@ try {
   ok(ownerLanding.text.includes("분류 키워드를 저장했습니다"), "저장 성공이 화면에 표시된다");
 
   // return_to 가 없을 때는 기존 동작(설정 화면 복귀)을 그대로 지킨다.
+  // V22.9.151 계획·리포트 개편: ‘전체 요약’(/my/settings) 화면은 예산 화면이 대신한다 — 그 복귀 자리(mySettingsLocation)가 예산 화면이고, 옛 주소도 그리로 넘긴다.
   const legacySave = await call(fixture, "/my/category-keywords/bulk-save", cookies.owner, {
     method: "POST",
     body: new URLSearchParams({ household_id: "house-home", month, kw_type: "expense", kw_name: "교통", kw_keywords: "택시" }).toString(),
   });
-  ok(legacySave.location.startsWith("/my/settings?"), "return_to 가 없으면 설정 화면으로 돌아간다");
+  ok(legacySave.location.startsWith(`/budgets?month=${month}&household_id=house-home`), `return_to 가 없으면 설정 화면을 대신하는 예산 화면으로 돌아간다 (${legacySave.location})`);
+  const legacyLanding = await call(fixture, legacySave.location, cookies.owner);
+  eq(legacyLanding.status, 200, "return_to 없이 돌아간 예산 화면이 실제로 열린다");
+  const oldSettings = await call(fixture, `/my/settings?${q}`, cookies.owner);
+  ok(oldSettings.status === 303 && oldSettings.location === `/budgets?${q}`, `옛 설정 주소는 같은 질의의 예산 화면으로 넘긴다 (${oldSettings.status} ${oldSettings.location})`);
 
   // 5. 조회 전용·승인 대기·이용 제한은 어떤 쓰기 경로로도 데이터를 바꾸지 못한다.
   const WRITES = [

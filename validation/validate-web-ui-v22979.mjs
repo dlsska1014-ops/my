@@ -306,10 +306,13 @@ if (run("member")) await scenario("member", () => withClock("2026-07-15", () => 
   eq(memberBudgets.status, 200, "구성원은 예산 화면을 볼 수 있다");
   eq(settingsLinks(memberBudgets.html).length, 0, `구성원의 예산 화면에 /my/settings 링크가 없다 (${settingsLinks(memberBudgets.html).join(" ")})`);
   const tabsOf = (html) => (html.match(/<nav class="abMoneyPlanTabs[^"]*"[\s\S]*?<\/nav>/) || [""])[0];
+  const tabPaths = (html) => [...tabsOf(html).matchAll(/<a href="([^"?]*)\?/g)].map((m) => m[1]).join(" ");
   eq((tabsOf(memberBudgets.html).match(/<a /g) || []).length, 2, "구성원의 예산·정기 탭은 둘이다");
-  ok(tabsOf(memberBudgets.html).includes("isTwo"), "두 칸 배치 표식이 붙는다");
-  eq((tabsOf(ownerBudgets.html).match(/<a /g) || []).length, 3, "소유자의 탭은 셋이다");
-  ok(settingsLinks(ownerBudgets.html).length >= 1 && tabsOf(ownerBudgets.html).includes("/my/settings?"), "소유자의 예산 화면에는 설정 링크가 그대로 있다");
+  // V22.9.151 계획·리포트 개편: 탭은 누구에게나 같은 둘(이번 달 예산·정기 수입·지출)이라 구성원에게만 달던 두 칸 표식(isTwo)이 없어졌다 — 기본 배치가 두 칸이다.
+  ok(!tabsOf(memberBudgets.html).includes("isTwo") && memberBudgets.html.includes(".abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))"), "두 탭은 기본 두 칸 배치로 그린다(구성원만 다는 표식 없이)");
+  // V22.9.151 계획·리포트 개편: 소유자의 셋째 탭(전체 요약 /my/settings)은 없어졌다 — 소유자도 같은 두 탭이고, 설정 화면 대신 예산 화면의 접힌 편집기에서 바로 고친다.
+  eq(tabPaths(ownerBudgets.html), "/budgets /reserve-plans", "소유자의 탭도 같은 둘(예산·정기)이다(셋째였던 /my/settings 탭 없음)");
+  ok(settingsLinks(ownerBudgets.html).length === 0 && ownerBudgets.html.includes('<details class="k2Card pl2Edit" id="plan"') && ownerBudgets.html.includes('<form method="post" action="/my/budget-bulk/save" id="budgetPlanForm">') && !memberBudgets.html.includes('id="budgetPlanForm"'), "소유자의 예산 화면에는 설정 링크 대신 그 자리에서 고치는 편집기(일괄 저장 폼)가 있고, 구성원에게는 그 폼이 없다");
   ok(adminTagged(memberBudgets.html, "members") && adminTagged(memberBudgets.html, "groups"), "구성원의 예산 화면 내비는 참여자·단톡방에 ‘관리자 전용’을 붙인다");
   ok(!adminTagged(ownerBudgets.html, "members"), "소유자 내비에는 붙지 않는다");
   // 정기 수입·지출
@@ -330,12 +333,15 @@ if (run("member")) await scenario("member", () => withClock("2026-07-15", () => 
   ok(adminTagged(memberHouseholds.html, "members") && !adminTagged(ownerHouseholds.html, "members"), "가계부 전환·옵션 화면의 내비도 구성원에게만 ‘관리자 전용’을 붙인다");
 
   // 403 안내: 화면마다 자기 이야기를 한다.
-  const settings403 = await get(`/my/settings?${q}`, member);
-  eq(settings403.status, 403, "구성원의 /my/settings 는 403");
+  // V22.9.151 계획·리포트 개편: /my/settings(전체 요약)는 누구에게나 같은 달·가계부의 예산 현황(/budgets)으로 303 넘긴다(구성원도 예산 화면은 볼 수 있다).
+  // 예전 403 안내의 ‘예산 현황 보기’ 단추 = 이 넘김이고, ‘소유자 또는 관리자만’ 안내는 넘겨 간 예산 화면의 편집기 자리(#plan)가 말한다(쓰기 폼은 없다).
+  const settingsMoved = await get(`/my/settings?${q}`, member);
+  eq(`${settingsMoved.status} ${settingsMoved.location}`, `303 /budgets?${q}`, "구성원의 /my/settings 는 같은 달·가계부의 예산 현황(/budgets)으로 넘긴다(303 — 예전 403)");
+  const settings403 = await get(settingsMoved.location, member);
   const settingsText = text(settings403.html);
-  ok(settingsText.includes("예산") && settingsText.includes("정기지출") && settingsText.includes("소유자 또는 관리자"), "수입·예산 화면의 403 안내는 예산·정기지출 이야기를 한다");
+  ok(settings403.status === 200 && settingsText.includes("예산") && settingsText.includes("정기 수입·지출") && settings403.html.includes('<p class="k2Note" id="plan">가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요.</p>'), "넘겨 간 예산 화면은 예산·정기 이야기를 하고 계획을 바꾸는 사람이 소유자·관리자라고 말한다");
   ok(!settingsText.includes("참여자·초대 및 단톡방 연결 정보"), "다른 화면(참여자·단톡방) 이야기를 하지 않는다");
-  ok(/<a class="btn" href="\/budgets\?month=2026-07&amp;household_id=house-home">예산 현황 보기<\/a>/.test(settings403.html), "지금 열 수 있는 예산 현황으로 가는 단추가 있다");
+  ok(!/id="budgetPlanForm"|action="\/my\/budget-bulk\/save"|action="\/my\/budget\/save"|<a href="#plan" data-pl2-edit>/.test(settings403.html), "구성원이 넘겨 간 예산 화면에는 예산 쓰기 폼(일괄·전체 예산 한 칸)과 ‘고치기’ 링크가 없다");
   const members403 = await get(`/my/members?${q}`, member);
   eq(members403.status, 403, "구성원의 /my/members 는 403");
   ok(text(members403.html).includes("참여자 목록과 초대코드") && !text(members403.html).includes("예산 현황 보기"), "참여자 화면의 403 안내는 참여자·초대 이야기를 한다");
@@ -343,11 +349,18 @@ if (run("member")) await scenario("member", () => withClock("2026-07-15", () => 
   eq(groups403.status, 403, "구성원의 /my/groups 는 403");
   ok(text(groups403.html).includes("단톡방 연결은 소유자 또는 관리자만") && !text(groups403.html).includes("참여자 목록과 초대코드"), "단톡방 화면의 403 안내는 단톡방 이야기를 한다");
   fx.db.household_members.find((m) => m.user_id === "user-wifi" && m.household_id === HH).role = "viewer";
-  const viewer403 = await get(`/my/settings?${q}`, member);
-  eq(viewer403.status, 403, "조회 전용의 /my/settings 는 403");
-  ok(text(viewer403.html).includes("관리자 권한이 필요한 화면") && text(viewer403.html).includes("예산 현황 보기"), "조회 전용도 같은 안내와 예산 현황 단추를 본다");
+  // V22.9.151 계획·리포트 개편: 조회 전용도 /my/settings 는 예산 현황으로 넘기고(303), 넘겨 간 화면은 같은 안내만 있고 쓰기 폼이 없다.
+  const viewerMoved = await get(`/my/settings?${q}`, member);
+  eq(`${viewerMoved.status} ${viewerMoved.location}`, `303 /budgets?${q}`, "조회 전용의 /my/settings 도 예산 현황(/budgets)으로 넘긴다(303 — 예전 403)");
+  const viewer403 = await get(viewerMoved.location, member);
+  ok(viewer403.html.includes('<p class="k2Note" id="plan">가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요.</p>') && !/id="budgetPlanForm"|action="\/my\/budget-bulk\/save"|action="\/my\/budget\/save"|<a href="#plan" data-pl2-edit>/.test(viewer403.html), "조회 전용도 같은 안내를 보고 예산 쓰기 폼·‘고치기’ 링크가 없다");
   const viewerInsight = await get(`/my/analysis?${q}`, member);
   ok(/>예산 보기<\/a>/.test(viewerInsight.html) && settingsLinks(viewerInsight.html).length === 0, "조회 전용의 소비 분석에도 403 링크가 없다");
+  // V22.9.151 계획·리포트 개편: 거꾸로 관리자 역할(소유자가 아닌)에게는 같은 예산 화면에 편집기(일괄 저장 폼)와 ‘고치기’ 링크가 보인다(보여야 할 사람에게 보이는지).
+  fx.db.household_members.find((m) => m.user_id === "user-wifi" && m.household_id === HH).role = "admin";
+  const adminBudgets = await get(`/budgets?${q}`, member);
+  ok(adminBudgets.html.includes('<form method="post" action="/my/budget-bulk/save" id="budgetPlanForm">') && adminBudgets.html.includes('<a href="#plan" data-pl2-edit>고치기</a>') && !adminBudgets.html.includes("가계부 소유자 또는 관리자만 계획을 바꿀 수 있어요"), "관리자 역할의 예산 화면에는 편집기와 ‘고치기’ 링크가 있다");
+  fx.db.household_members.find((m) => m.user_id === "user-wifi" && m.household_id === HH).role = "viewer";
 
   // 함수 단위: 이름 없는 안내(기본), 기록 권한 안내, 승인 대기는 그대로.
   const access = await import("../src/modules/my/access-control.js");

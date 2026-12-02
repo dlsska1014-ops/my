@@ -97,6 +97,54 @@ function tokensOf(css, selector, media = "") {
   return tokens;
 }
 
+// V22.9.151 계획·리포트 개편: 위 탭 글자의 실제 색을 셈하는 도움 함수. 화면에 실리는 스타일(문서 순서)의 맨 바깥(@media 밖) 규칙에서 탭 글자에 걸리는
+//   color 선언을 모두 모아 브라우저처럼 이기는 것(!important → 우선순위 → 뒤의 것)을 고른다 — 셸의 어두운 테마 링크 규칙(`… body.abV22812Shell a`)도 후보다.
+const splitTop = (list) => { const out = []; let depth = 0, cur = ""; for (const ch of list) { if (ch === "(") depth += 1; else if (ch === ")") depth -= 1; if (ch === "," && depth === 0) { out.push(cur.trim()); cur = ""; } else cur += ch; } out.push(cur.trim()); return out.filter(Boolean); };
+function topRules(css) {
+  const out = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < css.length; i += 1) {
+    if (css[i] === "{") {
+      const raw = css.slice(start, i).replace(/\/\*[\s\S]*?\*\//g, "");
+      const head = raw.slice(raw.lastIndexOf(";") + 1).trim();
+      if (head.startsWith("@")) { depth += 1; start = i + 1; continue; }
+      const end = css.indexOf("}", i);
+      if (end < 0) break;
+      if (depth === 0) out.push({ selector: head, body: css.slice(i + 1, end), index: i });
+      i = end; start = end + 1;
+    } else if (css[i] === "}") { depth = Math.max(0, depth - 1); start = i + 1; }
+  }
+  return out;
+}
+// V22.9.151 적용: 값 없는 테마 속성 선택자 html[data-ab-resolved-theme] 도 읽는다 — 머리의 테마 스크립트(theme-home-assets.js apply)가 칠하기 전에 늘 light·dark 를 달아
+//   두 테마 모두에 걸린다(스크립트가 없으면 이 꼴과 짝인 맨 규칙(.abMoneyPlanTabs a)이 같은 선언으로 남고, 셸의 어두운 규칙도 걸리지 않는다).
+const TAB_LABEL_PART = /^(?:(html\[data-ab-resolved-theme="dark"\]|html:not\(\[data-ab-resolved-theme="dark"\]\)|html\[data-ab-resolved-theme\]|html)\s+)?(?:body((?:\.[\w-]+)*)\s+)?(?:(?:nav)?\.abMoneyPlanTabs\s+a(\.on)?|a)$/;
+function tabLabelColourRule(sheets, bodyClasses, { dark, on }) {
+  let best = null;
+  sheets.forEach((css, sheet) => {
+    for (const rule of topRules(css)) {
+      const decls = [...rule.body.matchAll(/(?:^|;)\s*color\s*:\s*([^;!]+?)\s*(!important)?\s*(?=;|$)/g)];
+      if (!decls.length) continue;
+      const decl = decls.find((m) => m[2]) ? decls.filter((m) => m[2]).at(-1) : decls.at(-1);
+      for (const part of splitTop(rule.selector)) {
+        const m = part.match(TAB_LABEL_PART);
+        if (!m) continue;
+        if ((m[1] === 'html[data-ab-resolved-theme="dark"]' && !dark) || (String(m[1] || "").startsWith("html:not") && dark)) continue;
+        if (m[2] && !m[2].split(".").filter(Boolean).every((name) => bodyClasses.includes(name))) continue;
+        if (m[3] && !on) continue;
+        const cand = { selector: part, value: decl[1].trim(), important: !!decl[2], spec: specificity(part), sheet, index: rule.index };
+        const wins = !best || (cand.important !== best.important ? cand.important : ((compareSpec(cand.spec, best.spec) || (cand.sheet - best.sheet) || (cand.index - best.index)) > 0));
+        if (wins) best = cand;
+      }
+    }
+  });
+  return best;
+}
+const rgbOf = (hex) => { const raw = String(hex).replace("#", ""); const full = raw.length === 3 ? raw.split("").map((x) => x + x).join("") : raw; return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)); };
+// 반투명 색(알파 share)을 바탕 위에 겹친 색(브라우저처럼 채널마다 반올림).
+const mixHex = (top, share, bottom) => { const a = rgbOf(top), b = rgbOf(bottom); return `#${a.map((v, i) => Math.round(v * share + b[i] * (1 - share)).toString(16).padStart(2, "0")).join("")}`; };
+const resolveColour = (value, tokens) => { const v = String(value || "").trim().toLowerCase(); const m = v.match(/^var\((--[\w-]+)(?:,\s*(#[0-9a-f]{3,6}))?\)$/); if (m) return tokens[m[1]] || m[2] || ""; return /^#[0-9a-f]{3,6}$/.test(v) ? v : ""; };
+
 // ── 방 전용 보기 장면(V22.9.130 검사의 도움 함수를 줄여 옮김) ──────────────────────
 const SECRET = "validate-v229136-spacing-color-secret";
 const DAY = "2026-11-21";
@@ -177,7 +225,8 @@ function classifyLinks(html) {
 }
 const scriptsOf = (html) => [...html.matchAll(/<script\b[\s\S]*?<\/script\s*>/gi)].map((m) => m[0]);
 const bandStyleOf = (html) => (html.match(/<style id="abRoomViewBandStyle">[\s\S]*?<\/style>/) || [""])[0];
-const BAND_STYLE_SHA = "c12f3637272ced9c4691d476ec23aa30e95fdac4f0e239636d78450b1afa16e1";
+// V22.9.151 적용: 예산 화면의 정기 요약 카드(a.pl2Rec)를 흐림에서 빼고 오른쪽 화살표만 흐리게 한 글로 다시 고정했다(아래 A-2·B-7).
+const BAND_STYLE_SHA = "0b07c63a496e0ab03a1c8601ffb2cfe5a4f20e09d905333a9c44b410bb833e9a";
 
 // ── A·B. 방 전용 보기 ──────────────────────────────────────────────────────
 await checkAsync(() => withClock(DAY, () => fixture(async (fx) => {
@@ -226,12 +275,14 @@ await checkAsync(() => withClock(DAY, () => fixture(async (fx) => {
       ["white-space:nowrap;", "단추 글자는 줄을 바꾸지 않는다"],
       ["@media (max-width:900px){#abRoomViewBand a,#abRoomViewBand button.secondary{min-height:44px!important}}", "900px 아래에서는 두 단추 모두 44px(터치 영역)"],
       ["@media (max-width:480px){#abRoomViewBand{padding:8px 12px;gap:8px}}", "좁은 폭에서는 띠 여백을 줄인다(패딩 8·12, 사이 8)"],
-      ["a[data-ab-rv-off]:not(.homeReserveCard){opacity:.45!important}", "열 수 없는 링크는 흐리게(정보를 담은 ‘정기 수입·지출’ 카드는 빼고)"],
-      ["a[data-ab-rv-off]:not(.homeReserveCard):hover,a[data-ab-rv-off]:not(.homeReserveCard):focus-visible{opacity:.7!important}", "흐린 링크도 가리키거나 초점이 가면 조금 진해진다"],
+      ["a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec){opacity:.45!important}", "열 수 없는 링크는 흐리게(정보를 담은 ‘정기 수입·지출’ 카드 — 홈·예산 화면 — 는 빼고)"],
+      ["a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):hover,a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):focus-visible{opacity:.7!important}", "흐린 링크도 가리키거나 초점이 가면 조금 진해진다"],
       ["a.homeReserveCard[data-ab-rv-off] .homeReserveGo{opacity:.45!important}", "‘정기 수입·지출’ 카드는 그대로 읽히고 그 안의 ‘관리 →’ 만 흐리다"],
+      // V22.9.151 적용: 예산 화면의 정기 요약 카드(a.k2Card.pl2Rec — 매달 나감·들어옴과 일정 요약)도 글은 그대로, 오른쪽 화살표(::after)만 흐리다.
+      ["a.pl2Rec[data-ab-rv-off]::after{opacity:.45!important}", "예산 화면의 ‘정기 수입·지출’ 카드도 그대로 읽히고 오른쪽 화살표만 흐리다"],
     ]) check(() => ok(style.includes(needle), `A-2 띠 스타일: ${label}`), `band style ${label}`);
     // 독립 검토(P3): 카드를 통째로 흐리는 규칙(예전 꼴)이 남아 있지 않다 — 흐림 규칙은 모두 정보 카드를 뺀다.
-    check(() => { const dims = [...style.matchAll(/([^{}]+)\{opacity:[^}]*\}/g)].map((m) => m[1]); ok(dims.length === 3 && dims.every((selector) => selector.split(",").every((part) => part.includes(":not(.homeReserveCard)") || part.includes(".homeReserveGo"))), `A-2 흐림 규칙 ${dims.length}개가 모두 정보 카드를 통째로 흐리지 않는다(${dims.join(" / ")})`); }, "band dim rules spare info cards");
+    check(() => { const dims = [...style.matchAll(/([^{}]+)\{opacity:[^}]*\}/g)].map((m) => m[1]); ok(dims.length === 4 && dims.every((selector) => selector.split(",").every((part) => (part.includes(":not(.homeReserveCard)") && part.includes(":not(.pl2Rec)")) || part.includes(".homeReserveGo") || part.trim() === "a.pl2Rec[data-ab-rv-off]::after")), `A-2 흐림 규칙 ${dims.length}개가 모두 정보 카드를 통째로 흐리지 않는다(${dims.join(" / ")})`); }, "band dim rules spare info cards");
     check(() => ok(style && !/\.abRoomViewBand[\s{,]/.test(style.replace(/\.abRoomViewBandActions/g, "")), "A-2 띠 규칙은 id 로만 건다(클래스 규칙이 남아 있지 않다)"), "band rules by id");
     check(() => { const odd = [...style.matchAll(SPACE)].filter((m) => /px/.test(m[2]) && oddPx(m[2])); ok(style && odd.length === 0, `A-2 띠 스타일의 간격에 3px 이상 홀수 px 가 없다(${odd.map((m) => m[0]).join(" / ")})`); }, "band style even spacing");
     for (const [fg, bg, label] of [["#7a4b00", "#fff7e6", "밝은 띠 글"], ["#7a4b00", "#ffffff", "밝은 띠 단추"], ["#ffe2a8", "#3a2a05", "어두운 띠 글"], ["#ffe2a8", "#5a4108", "어두운 띠 단추"]]) {
@@ -262,13 +313,14 @@ await checkAsync(() => withClock(DAY, () => fixture(async (fx) => {
     check(() => ok(support.status === 200 && !support.html.includes("data-ab-rv-off"), "B-4 로그인 전 공개 화면에는 표시가 없다"), "public unmarked");
     // B-5. 원본: 표시는 띠를 붙인 화면에서만 한다.
     check(() => ok(/if \(out !== source\) \{\n\s+try \{ out = markRoomViewClosedLinksV229136\(out\); \} catch \(_\) \{/.test(room) && (room.match(/markRoomViewClosedLinksV229136\(/g) || []).length === 2, "B-5 원본: 표시는 띠를 붙인 응답에서만 한 번 한다"), "mark only with band");
-    // B-7. 정보를 담은 카드 링크(안에 블록 요소가 있는 링크)는 표시를 달되 흐림 규칙이 빼는 카드여야 한다 — 지금은 홈의 ‘정기 수입·지출’ 카드 하나다(독립 검토 P3).
+    // B-7. 정보를 담은 카드 링크(안에 블록 요소가 있는 링크)는 표시를 달되 흐림 규칙이 빼는 카드여야 한다 — 홈의 ‘정기 수입·지출’ 카드(독립 검토 P3)와 예산 화면의 정기 요약 카드(V22.9.151 적용 — 검사 고쳐 쓰기에서 통째로 흐린 것을 찾음) 둘이다.
     for (const [name, page] of Object.entries(pages)) {
       const cards = [...outsideBlocks(page.html).matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].filter((m) => /\sdata-ab-rv-off=""/.test(m[1]) && /<div\b/i.test(m[2]));
-      const strays = cards.filter((m) => !/\sclass="homeReserveCard"/.test(m[1]));
+      const strays = cards.filter((m) => !/\sclass="(?:homeReserveCard|k2Card pl2Rec)"/.test(m[1]));
       check(() => ok(strays.length === 0, `B-7 ${name}: 표시한 카드 링크 ${cards.length}개가 모두 흐리지 않는 정보 카드다(그 밖 ${strays.map((m) => m[1].slice(0, 60)).join(" / ") || 0})`), `info cards ${name}`);
     }
     check(() => { const card = (home.match(/<a class="homeReserveCard"[^>]*>[\s\S]*?<\/a>/) || [""])[0]; ok(/\sdata-ab-rv-off="" aria-disabled="true" title="로그인해야 열 수 있어요">/.test(card) && card.includes('<span class="homeReserveGo" aria-hidden="true">관리 →</span>'), "B-7 홈의 ‘정기 수입·지출’ 카드: 표시(열 수 없음·까닭)는 달고, 흐리는 것은 ‘관리 →’ 뿐(A-2 규칙)"); }, "reserve card marked");
+    check(() => { const card = (pages.budgets.html.match(/<a class="k2Card pl2Rec"[^>]*>[\s\S]*?<\/a>/) || [""])[0]; ok(/\sdata-ab-rv-off="" aria-disabled="true" title="로그인해야 열 수 있어요">/.test(card) && card.includes("<b>정기 수입·지출</b>"), `B-7 예산 화면의 ‘정기 수입·지출’ 카드: 표시(열 수 없음·까닭)는 달고, 흐리는 것은 오른쪽 화살표뿐(A-2 규칙) (${card.slice(0, 90)})`); }, "budgets recurring card marked");
     // B-8. 띠가 붙는 화면의 모든 링크는 표시 함수가 읽는 꼴(href="…" — 큰따옴표·등호 앞뒤 빈칸 없음)이다. 다른 꼴이 생기면 표시가 소리 없이 빠진다.
     for (const [name, page] of Object.entries(pages)) {
       const tags = [...outsideBlocks(page.html).matchAll(/<a\b(?:[^>"'<]|"[^"<]*"|'[^'<]*')*>/gi)].map((m) => m[0]);
@@ -402,11 +454,53 @@ await checkAsync(() => fixture(async (fx) => {
   const cookie = await fx.cookieFor("user-wifi");
   const page = async (path) => (await go(fx, path, { cookie })).html;
   const budgets = await page("/budgets?month=2026-07&household_id=house-home");
-  check(() => ok(budgets.includes('html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a{background:#1e2026;border-color:#3b475a;color:#edeff3!important}')
-    && budgets.includes('html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs a.on{background:#1d4ed8;border-color:#93c5fd;box-shadow:inset 0 0 0 1px #93c5fd;color:#fff!important}')
-    && contrast("#93c5fd", "#3b475a") >= 3 && contrast("#ffffff", "#1d4ed8") >= 4.5 && contrast("#dbeafe", "#1d4ed8") >= 4.5,
-    `C-3 예산·설정·정기 위 탭(어두운 테마): 고른 탭의 테두리·안쪽 선 #93c5fd 가 안 고른 탭의 테두리와 ${r2(contrast("#93c5fd", "#3b475a"))}:1`), "money plan tabs dark");
-  check(() => ok(budgets.includes(".abMoneyPlanTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}") && budgets.includes(".abMoneyPlanTabs a{display:grid;gap:4px;align-content:center;padding:12px;") && budgets.includes(".abMoneyPlanTabs a small{font-size:11px;color:#5f6b7a;font-weight:400}"), "D-5 위 탭의 간격(사이 4·여백 12·바깥 12)과 보조 글자색"), "money plan tabs light");
+  // V22.9.151 계획·리포트 개편: 위 탭은 세 칸(파란 면·밝은 테두리) → 두 칸 알약이다(고른 칸 = 글자색 면에 바탕색 글자, 안 고른 칸 = 투명에 본문 글자 — 적용 판에서 보조 글자(띠 위 4.30:1)를 바꿈,
+  //   둘레 띠 = 글자색 7%·어두운 테마 10%). 옛 값(#1d4ed8 면·#93c5fd 테두리)을 옮기지 않고 새 화면의 실제 색으로 같은 기준을 다시 센다 —
+  //   고른 칸과 안 고른 칸(띠 위)의 면 3:1 이상, 두 칸의 글자 4.5:1 이상(15px·굵기 600/700 — 큰 글자 아님). 밝은·어두운 테마 모두, 어두운 테마는 네 톤.
+  //   글자색은 그 화면에 실리는 스타일에서 실제로 이기는 color 선언(tabLabelColourRule), 바탕은 셸이 body 에 까는 --ab12-bg(셸 스타일시트가 ab-uiux 뒤에 실려 이긴다),
+  //   띠는 그 위에 겹친 색이다. 2026-12-02 머리 없는 Chrome 으로 잰 계산된 색(띠 #e3e5e8·#2a2b2f, 고른 칸 #191f28·#edeff3)과 같다.
+  const TAB_TRACK = ".abMoneyPlanTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--ab12-text,#191f28) 7%,transparent)}";
+  // V22.9.151 적용: 탭 글자 규칙에 셸 조상을 붙인 선택자(html[data-ab-resolved-theme] body.abV22812Shell …)를 함께 건다 — 셸의 어두운 테마 링크 규칙(0,2,3 !important)이
+  //   고른 칸 글자를 강조색으로 덮어 1.25~1.60:1 이었다. 아래 C-3 은 이기는 규칙을 다시 셈해 두 테마·네 톤에서 4.5:1 을 본다.
+  const TAB_LINK = ".abMoneyPlanTabs a,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:0 10px;border-radius:12px;font-size:15px;font-weight:600;line-height:1.2;color:var(--ab12-text,#191f28)!important;text-decoration:none;white-space:nowrap}";
+  const TAB_ON = ".abMoneyPlanTabs a.on,html[data-ab-resolved-theme] body.abV22812Shell .abMoneyPlanTabs a.on{background:var(--ab12-text,#191f28);color:var(--ab12-surface,#fff)!important;font-weight:700}";
+  const TAB_TRACK_DARK = 'html[data-ab-resolved-theme="dark"] .abMoneyPlanTabs{background:color-mix(in srgb,var(--ab12-text,#edeff3) 10%,transparent)}';
+  // 밝은 테마 토큰: 선택자가 꼭 `body.abV22812Shell`(또는 밝은 테마만의 html:not(어두운) 앞붙이)인 맨 바깥 블록만 뒤의 것이 이기게 모은다
+  //   (tokensOf 는 앞이 빈칸이면 어두운 테마 블록의 끝부분도 잡는다).
+  const light = {};
+  for (const rule of topRules(shell)) if (rule.selector === "body.abV22812Shell" || rule.selector === 'html:not([data-ab-resolved-theme="dark"]) body.abV22812Shell') for (const m of rule.body.matchAll(/(--ab12-[\w-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\b/g)) light[m[1]] = m[2].toLowerCase();
+  const toneTokens = (tone) => ({ ...dark, ...(tone === "blue" ? {} : tokensOf(shell, `html[data-ab-resolved-theme="dark"][data-ab-tone="${tone}"] body.abV22812Shell`)) });
+  const share = (rule) => Number((rule.match(/ (\d+)%,transparent\)\}$/) || [])[1]) / 100;
+  const sheetsOf = async (html) => { const list = []; for (const m of html.matchAll(/<link rel="stylesheet" href="([^"]+)"\/>|<style\b[^>]*>([\s\S]*?)<\/style>/g)) list.push(m[1] ? (await asset(fx, m[1])).text : m[2]); return list; };
+  check(() => ok(shell.includes("body.abV22812Shell{--ab12-bg:#f2f4f6;") && /body\.abV22812Shell\{--ab12-bg:#f2f4f6;[^}]*;background:var\(--ab12-bg\)!important/.test(shell) && shell.includes('html[data-ab-resolved-theme="dark"] body.abV22812Shell{background:var(--ab12-bg)!important;')
+    && budgets.indexOf('href="/assets/accountbook-shell-v229136.css"') > budgets.indexOf('href="/assets/ab-uiux-v229136.css"') && light["--ab12-bg"] === "#f2f4f6" && dark["--ab12-bg"] === "#141519",
+    `C-3 위 탭의 바탕은 셸이 body 에 까는 --ab12-bg(밝은 ${light["--ab12-bg"]}·어두운 ${dark["--ab12-bg"]} — 셸이 ab-uiux 뒤에 실린다)`), "money plan tabs backdrop");
+  // D-5. 간격·글자색 눈금: 띠 사이 4·안쪽 4·바깥 12(예산 화면은 키트 격자가 바깥을 0 으로), 칸 높이 44·안쪽 0·10 — 3px 이상 홀수 px 없음. 안 고른 칸 글자 = 본문 글자 토큰(V22.9.151 적용 — 보조 눈금 #5f6b7a 는 띠 위에서 4.30:1).
+  check(() => { const odd = [TAB_TRACK, TAB_LINK].flatMap((rule) => [...rule.matchAll(SPACE)]).filter((m) => /px/.test(m[2]) && oddPx(m[2]));
+    ok(budgets.includes(TAB_TRACK) && budgets.includes(TAB_LINK) && TAB_TRACK.includes("gap:4px;margin:12px 0;padding:4px;") && TAB_LINK.includes("min-height:44px;padding:0 10px;") && TAB_LINK.includes("color:var(--ab12-text,#191f28)!important") && light["--ab12-text"] === "#191f28" && odd.length === 0,
+      `D-5 위 탭의 간격(띠 사이 4·안쪽 4·바깥 12, 칸 높이 44·안쪽 0·10 — 홀수 px ${odd.length})과 안 고른 칸 글자색 = 본문 글자 토큰 ${light["--ab12-text"]}`); }, "money plan tabs light");
+  const reservePlans = await page("/reserve-plans?month=2026-07&household_id=house-home");
+  for (const [name, html] of [["예산", budgets], ["정기", reservePlans]]) {
+    check(() => ok([TAB_TRACK, TAB_LINK, TAB_ON, TAB_TRACK_DARK].every((rule) => html.split(rule).length === 2) && (html.match(/<nav class="abMoneyPlanTabs" aria-label="예산·정기">/g) || []).length === 1 && !html.includes("isTwo"), `C-3 ${name} 화면: 위 탭(두 칸 알약) 하나와 그 규칙 넷(띠·칸·고른 칸·어두운 띠)이 한 번씩 실린다`), `money plan tab rules ${name}`);
+    const sheets = await sheetsOf(html);
+    const bodyClasses = ((html.match(/<body class="([^"]*)"/) || [])[1] || "").split(/\s+/).filter(Boolean);
+    for (const [theme, isDark] of [["밝은", false], ["어두운", true]]) {
+      const onRule = tabLabelColourRule(sheets, bodyClasses, { dark: isDark, on: true });
+      const offRule = tabLabelColourRule(sheets, bodyClasses, { dark: isDark, on: false });
+      const ruleText = (rule) => (rule ? `${rule.selector}(${rule.spec.join(",")}${rule.important ? " !important" : ""})` : "없음");
+      const rows = (isDark ? ["blue", "emerald", "violet", "amber"] : ["blue"]).map((tone) => {
+        const tokens = isDark ? toneTokens(tone) : light;
+        const onFace = resolveColour("var(--ab12-text,#191f28)", tokens);
+        const track = mixHex(onFace || "#000000", share(isDark ? TAB_TRACK_DARK : TAB_TRACK), tokens["--ab12-bg"] || "#000000");
+        const onText = resolveColour(onRule?.value, tokens), offText = resolveColour(offRule?.value, tokens);
+        return { tone, onFace, track, onText, offText, face: contrast(onFace || "#000000", track), on: onText ? contrast(onText, onFace) : 0, off: offText ? contrast(offText, track) : 0 };
+      });
+      const list = (key, fg, bg) => rows.map((row) => `${isDark ? `${row.tone} ` : ""}${row[fg]}/${row[bg]} ${r2(row[key])}`).join(", ");
+      check(() => ok(rows.every((row) => row.onFace && row.face >= 3), `C-3 ${name} 위 탭(${theme} 테마): 고른 칸의 면과 안 고른 칸(띠 위)의 면이 3:1 이상(${list("face", "onFace", "track")})`), `money plan tabs ${isDark ? "dark" : "light"} face ${name}`);
+      check(() => ok(onRule && rows.every((row) => row.on >= 4.5), `C-3 ${name} 위 탭(${theme} 테마): 고른 칸 글자 4.5:1 이상 — 이기는 규칙 ${ruleText(onRule)}(${list("on", "onText", "onFace")})`), `money plan tabs ${isDark ? "dark" : "light"} selected label ${name}`);
+      check(() => ok(offRule && rows.every((row) => row.off >= 4.5), `C-3 ${name} 위 탭(${theme} 테마): 안 고른 칸 글자 4.5:1 이상 — 이기는 규칙 ${ruleText(offRule)}(${list("off", "offText", "track")})`), `money plan tabs ${isDark ? "dark" : "light"} label ${name}`);
+    }
+  }
   const reserve = await page("/reserve-plans?month=2026-07&household_id=house-home");
   check(() => ok(reserve.includes(".reserveCard span:not(.reserveEdit *),.reserveAmt small,.note{display:block;color:#5f6b7a;"), "D-5 정기 화면 보조 글자색 → 흐린 눈금 #5f6b7a"), "reserve sub text");
   const demo = await page("/demo");
@@ -416,7 +510,8 @@ await checkAsync(() => fixture(async (fx) => {
   check(() => ok(support.includes(".abBusinessFooterItem{display:inline-flex;gap:4px;align-items:baseline;min-width:0}") && support.includes(".pubFooterLinks a{display:inline-flex;align-items:center;min-height:44px;color:#475467;font-size:13px}") && support.includes(".abBusinessFooter{margin:18px 0 0;padding:12px 0 2px;"), "D-5 공개 화면 꼬리말: 사업자 칸 사이 5 → 4px, 링크 글자색 → #475467, 위 여백 13 → 12px"), "public footer");
   // D-6. 화면은 새 주소만 부른다(옛 주소는 앞 판 화면을 위해 남았을 뿐).
   const seen = new Set();
-  for (const path of ["/app?month=2026-07&household_id=house-home", "/reports?month=2026-07&household_id=house-home", "/menu?household_id=house-home", "/my/settings?household_id=house-home"]) {
+  // V22.9.151 계획·리포트 개편: /my/settings 는 /budgets 로 넘기기만 해(본문 없음) 그 자리에 넘겨 가는 예산 화면을 본다.
+  for (const path of ["/app?month=2026-07&household_id=house-home", "/reports?month=2026-07&household_id=house-home", "/menu?household_id=house-home", "/budgets?month=2026-07&household_id=house-home"]) {
     const html = await page(path);
     for (const m of html.matchAll(/\/assets\/(accountbook-shell|mobile-home|ab-uiux)-v\d+\.css/g)) seen.add(m[0]);
   }

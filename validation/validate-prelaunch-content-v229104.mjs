@@ -127,8 +127,11 @@ try {
       // 로그인 전 사용자 화면은 /my 시작 화면 하나다(/app·/my/settings 등은 /my 로 303).
       ["로그인 화면", "/my", ""],
       // 앱 화면의 띠는 /app·/my·/my/* 셸에만 붙는다(V22.9.95 attachNoticeBand 그대로).
-      ["앱 홈", "/app", fx.cookie], ["앱 설정", "/my/settings", fx.cookie], ["앱 가계부 목록", "/my/households", fx.cookie],
+      // V22.9.151 계획·리포트 개편: ‘전체 요약’(앱 설정, /my/settings)은 예산 화면으로 303 넘기기만 한다(아래에서 따로 본다). 그 자리의 /my/* 관리 화면은 참여자·초대(/my/members)로 본다.
+      ["앱 홈", "/app", fx.cookie], ["앱 참여자", "/my/members", fx.cookie], ["앱 가계부 목록", "/my/households", fx.cookie],
     ];
+    const settingsHop = await page(fx, "/my/settings?view=a&topic=b", { cookie: fx.cookie });
+    ok(settingsHop.status === 303 && settingsHop.location === "/budgets", `A-1 앱 설정(/my/settings): 예산 화면으로 넘긴다(넘기는 질의는 달·가계부·알림 값뿐) (${settingsHop.status} ${settingsHop.location})`);
     const sizes = [];
     const themeSubmitPages = [];
     const stylesheets = new Map();
@@ -198,7 +201,7 @@ try {
     ok(style.includes(".abNoticeHide button:focus-visible{outline:2px solid currentColor;outline-offset:2px}"), "A-1 × 도 키보드 초점 윤곽선을 받는다");
     // 화면 테마의 제출 단추 규칙(class="secondary" 가 아닌 제출 단추를 !important 파랑 바탕·흰 글자로 칠함)이 띠가 보이는 화면의 스타일 자산에 있다.
     // × 는 secondary 가 아니므로 × 규칙의 특이도가 그보다 높아야 띠와 같은 모양(투명 바탕·띠 글자색)이 된다.
-    ok(themeSubmitPages.length >= 4 && ["공개 FAQ", "로그인 화면", "앱 홈", "앱 설정"].every((name) => themeSubmitPages.includes(name)),
+    ok(themeSubmitPages.length >= 4 && ["공개 FAQ", "로그인 화면", "앱 홈", "앱 참여자"].every((name) => themeSubmitPages.includes(name)),
       `A-1 테마 제출 단추 규칙을 읽는 띠 화면: ${themeSubmitPages.join(", ")}`);
     const closeSpecificity = specificity(CLOSE_SELECTOR), themeSpecificity = specificity(THEME_SUBMIT_SELECTOR);
     ok(compareSpecificity(closeSpecificity, themeSpecificity) > 0, `A-1 × 규칙 특이도 ${closeSpecificity} 가 테마 제출 단추 규칙 ${themeSpecificity} 보다 높다`);

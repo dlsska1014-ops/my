@@ -140,7 +140,10 @@ eq(reserveRes.status, 200, "the reserve plans page still renders");
 const reserveHtml = await reserveRes.text();
 ok(reserveHtml.includes("/admin/reserve-plan/create"), "the reserve plans page keeps its create form");
 ok(reserveHtml.includes("자동차보험"), "the reserve plans page lists the fixture plan");
-ok(reserveHtml.includes("<span>월 준비 권장액</span><b>100,000원"), "the monthly preparation amount (1,200,000 / 12) lives in the schedule section");
+// V22.9.151 계획·리포트 개편: 일정 절은 접힌 카드(<details … id="schedule">)가 됐고 월 준비 권장액은 그 요약표(dl.rs2Sum)의 dt/dd 다. 항목 줄도 같은 금액(월 준비)을 말한다.
+const scheduleHtml = reserveHtml.slice(Math.max(0, reserveHtml.indexOf('<details class="rp2Card rp2Sched')));
+ok(reserveHtml.includes('<details class="rp2Card rp2Sched') && scheduleHtml.includes('id="schedule"') && scheduleHtml.includes("<dt>월 준비 권장액</dt><dd><b>100,000원</b></dd>") && (reserveHtml.match(/월 준비 권장액/g) || []).length === 1, "the monthly preparation amount (1,200,000 / 12) lives in the schedule section");
+ok(/<li class="rp2Item rs2Item" id="rs-reserve-1"[^>]*>(?:(?!<\/li>)[\s\S])*?<b>자동차보험<\/b>(?:(?!<\/li>)[\s\S])*?<small class="rs2Prep">월 준비 100,000원/.test(scheduleHtml), "the schedule row repeats the same monthly preparation amount for the plan");
 
 // 리포트: 표는 읽기전용, 링크만 예산으로.
 const reportHtml = await (await get(`/my/analysis?month=${kstMonth}${hh}&view=report`)).text();
