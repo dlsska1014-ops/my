@@ -110,7 +110,9 @@ const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replac
   ok(skillHandler.includes("if (botGroupKey) { await deferRoomJoinOnCall(\"mention\", { noticeShown: true }); return kakaoGroupEmptyMentionReply(origin); }"), "0 C4 스킬은 인사 답에 공개 주소(origin)를 넘긴다(단추 주소용)");
   ok(/const (?:safeResponse|noticedResponse) = await kakaoTermsNoticeResponseV229118\(await kakaoGroupCompatibleResponse\(normalizedResponse, payload, origin\), env, origin, payload\);/.test(skillHandler), "0 C4 응답 마무리 뒤 최종 답에 붙인다");
   // V22.9.153: 늦은 답은 받은 때의 날로 만든 뒤(deferredReplyV229153) 같은 안내를 붙인다 — 단언의 뜻은 그대로.
-  ok(skillHandler.includes("const deferredReplyV229153 = withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));")
+  // V22.9.154(Codex 처음 검토 P1): ‘본인확인 123456’ 명령의 늦은 답은 번호 없는 본인 확인 답이다(공통 늦은 답은 보낸 말을 단추·예시에 싣는다).
+  // 그 밖의 말은 예전 그대로이고, 어느 쪽이든 같은 안내를 붙인다 — 단언의 뜻은 그대로.
+  ok(skillHandler.includes("const deferredReplyV229153 = roomReauthCommandV229154 ? kakaoText(roomReauthGuardTextV229154(\"deferred\"))\n    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));")
     && skillHandler.includes("const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);"), "0 C4 지연 답에도 붙인다");
   const chatFirst = read("src/modules/kakao/identity-chat-first.js");
   const onSavedAt = chatFirst.indexOf("onSaved: async () => {", chatFirst.indexOf("async function tryKakaoChatFirstRecord"));

@@ -501,6 +501,7 @@ await section("D-27", async () => {
 // 방마다 잠금을 다시 잡고 표식·연결 행·옛 연결표를 하나씩 고치느라 방 2개부터 저장소 호출이 한 요청 한도(50회)를 넘었다.
 // 그러면 잠금 해제와 연결 정리가 빠진 채 "삭제됨"으로 끝나, 그 방은 잠금이 풀릴 때까지 쓸 수 없고 삭제된 가계부를 가리키는
 // 연결 행이 남았다. 이제 방 6개까지는 한도 안에서 끝나고, 그보다 많으면 아무것도 지우지 않고 이유를 알린다.
+// (V22.9.154: 관리 처리 기록 줄·카카오톡 본인 확인 줄 정리가 더해져 방 5개까지 — 방 6개부터는 시작하지 않고 이유를 알린다.)
 const jsonResponse = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
 const cookiePairs = (headers) => headers.getSetCookie().map((value) => value.split(";")[0]);
 async function householdDeleteReauthCookie(fx) {
@@ -549,7 +550,9 @@ await section("G-2", async () => {
       const del = await deleteHome(fx);
       ok(del.decoded.includes("msg=household_deleted"), `G-2 방 ${count}개: 삭제가 끝났다고 답한다 (${del.decoded.slice(0, 90)})`);
       ok(!homeExists(fx), `G-2 방 ${count}개: 가계부가 지워졌다`);
-      ok(del.requests <= 46, `G-2 방 ${count}개: 저장소 호출이 한 요청 한도(50회) 안에서 여유 있게 끝난다 (${del.requests}회)`);
+      // V22.9.154: 지운 가계부를 가리키는 줄 정리가 둘 더해졌다 — 관리 처리 기록 줄(admin_log_v229154)과 카카오톡 본인 확인 줄(room_reauth_v229154,
+      // Codex 처음 검토 P1) DELETE 각 1회, 둘 다 꼬리 몫에 센다(방 5개 45 → 47회). 한도 50 안에서 끝나는지는 그대로 본다.
+      ok(del.requests <= 47, `G-2 방 ${count}개: 저장소 호출이 한 요청 한도(50회) 안에서 여유 있게 끝난다 (${del.requests}회)`);
       eq(activeLocks(fx).join(","), "", `G-2 방 ${count}개: 삭제 뒤 풀리지 않은 잠금이 없다`);
       eq(linkRowsFor(fx, HH).join(","), "", `G-2 방 ${count}개: 삭제된 가계부를 가리키는 방 연결 행(옛 연결표 포함)이 남지 않는다`);
       for (const room of rooms) {

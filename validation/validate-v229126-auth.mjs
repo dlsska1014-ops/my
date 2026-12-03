@@ -305,6 +305,9 @@ await section("FC-9 4 시작 권한·안내", () => fixture(async (fx) => {
   // 단톡방·1:1 에서 보내기 — 끝까지는 validate-v229154-room-reauth). 예전 웹 연결 코드 길은 1:1 계정과 방 계정이 다른 오픈채팅방 소유자에게
   // 막다른 길이었다(코드를 넣으면 다른 계정으로 바뀜). 그래서 이 계정의 양도 칸은 웹 연결 코드 단추 대신 그 시작 단추다.
   fx.db.users.find((row) => row.id === "user-bin").kakao_user_key = "v126-chat-only-key";
+  // V22.9.154(Codex 처음 검토 P2): 이 길은 봇이 보낸 사람을 정할 수 있는 구성(스킬 Secret 이 있음 — 운영과 같음)에서만 연다. Secret 이 없으면 번호를 받아도
+  // 확인할 수 없어 단추가 없다(validate-v229154-room-reauth 4부). 이 장면은 운영처럼 Secret 을 둔다.
+  fx.env.KAKAO_SKILL_SECRET = SKILL_SECRET;
   const chatOnly = await http(fx, "GET", MEMBERS, { cookie: fx.cookie });
   const claimHref = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(`/my/backup-login?return_to=${encodeURIComponent(MEMBERS)}`)}#kakao-claim-start`;
   ok(chatOnly.status === 200 && transferForms(chatOnly.html) === 0 && chatOnly.html.includes("소유자를 양도하려면 먼저 본인 확인을 해요.") && chatOnly.html.includes('<form method="post" action="/my/room-reauth/start" class="roomReauthStart"><input type="hidden" name="purpose" value="owner-transfer"/>') && !chatOnly.html.includes("웹 연결 코드 넣기") && !chatOnly.html.includes("로그인 수단을 연결해 주세요"), "FC-9 4 채팅만 쓰는 소유자에게는 ‘카카오톡에서 본인 확인’ 시작 단추(V22.9.154 — 예전 웹 연결 코드 단추·‘로그인 수단을 연결’ 아님)");
@@ -645,7 +648,8 @@ await section("FC-9 11 삭제 칸 — 채팅만 쓰는 소유자의 길", () => 
   const before = panelOf((await http(fx, "GET", deleteBack.replace(/#.*$/, ""), { cookie: cookie(), ua: INAPP })).html);
   // V22.9.154(사용자 결정 2026-12-03): 채팅 키가 있는 이 소유자의 삭제 칸 첫 길은 양도 칸과 같은 ‘카카오톡에서 본인 확인’(끝까지는 validate-v229154-room-reauth 1부).
   // 비밀번호를 정하지 않는 길이라 저장 결과 문장은 없다. 아래는 1:1 채팅에서도 기록하는 계정의 웹 연결 코드 길(내 계정·보안 1번 칸이 알려 줌)을 예전처럼 끝까지 따라간다.
-  ok(before.includes("<p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 가계부 비밀번호는 없어요.</p>") && before.includes('<input type="hidden" name="purpose" value="household-delete"/>') && !before.includes(CONSEQUENCE), "FC-9 11 삭제 칸: 양도 칸과 같은 ‘카카오톡에서 본인 확인’ 길(V22.9.154 — 예전 웹 연결 코드 길·결과 문장 아님)");
+  // V22.9.154(Codex 처음 검토 P2): 확인하는 것은 보낸 사람의 카카오톡 계정이라(같은 계정으로 기록하는 방이면 어느 방이든) 안내도 계정 기준이다.
+  ok(before.includes("<p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 계정으로 기록하는 카카오톡 채팅방에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 오픈채팅방 계정은 1:1 채팅 계정과 달라서, 오픈채팅방에서만 기록했다면 그 오픈채팅방에서 보내야 해요. 가계부 비밀번호는 없어요.</p>") && before.includes('<input type="hidden" name="purpose" value="household-delete"/>') && !before.includes(CONSEQUENCE), "FC-9 11 삭제 칸: 양도 칸과 같은 ‘카카오톡에서 본인 확인’ 길(V22.9.154 — 예전 웹 연결 코드 길·결과 문장 아님)");
   ok(!before.includes("웹 연결 코드 넣기") && !before.includes("내 계정·보안 열기") && !before.includes('action="/my/household/delete"'), "FC-9 11 삭제 칸 단추 = 카카오톡 본인 확인 시작(웹 연결 코드 단추 아님), 삭제 폼은 아직 없다");
   const name = fx.db.households.find((row) => row.id === room.hid)?.name || "";
   const noProof = await http(fx, "POST", "/my/household/delete", { cookie: cookie(), ua: INAPP, form: { household_id: room.hid, month: room.month, confirm_name: name, understand_members: "1" } });
