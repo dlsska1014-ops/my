@@ -11,6 +11,7 @@
 //   F-9  가입 오류 뒤 폼이 빈 채로 다시 그려지던 것(비밀번호는 다시 쓰지 않는다)
 //   D-27 운영 화면 역할 선택의 admin 누락, 역할 조회 실패를 "권한 없음"으로 답하던 것, 이름 바꾸기 500
 //   G-2  단톡방 2개 이상에 연결된 가계부를 지우면 호출 한도를 넘어 잠금·연결 행이 남던 것
+//   G-2R V22.9.154 재검토(갈래 C) — 공용 삭제가 삭제 뒤 정리 실패를 숨기던 것·통합 DELETE 의 와일드카드(%)·거절 까닭 셋(줄 수·범위·호출 몫)
 //   C-2  복귀 경로를 정규화 전 문자열로만 봐서 /.//x 가 //x(다른 사이트)로 나가던 것
 //   E-17 옛 관리자 가져오기 화면이 CSV를 UTF-8로만 읽어 CP949 파일의 한글이 깨지던 것
 //   D-20 정산에서 조회 전용이 1/N 부담자가 되고 나간 사람이 모두 '이전 구성원'으로 같아지던 것
@@ -501,6 +502,8 @@ await section("D-27", async () => {
 // 방마다 잠금을 다시 잡고 표식·연결 행·옛 연결표를 하나씩 고치느라 방 2개부터 저장소 호출이 한 요청 한도(50회)를 넘었다.
 // 그러면 잠금 해제와 연결 정리가 빠진 채 "삭제됨"으로 끝나, 그 방은 잠금이 풀릴 때까지 쓸 수 없고 삭제된 가계부를 가리키는
 // 연결 행이 남았다. 이제 방 6개까지는 한도 안에서 끝나고, 그보다 많으면 아무것도 지우지 않고 이유를 알린다.
+// (V22.9.154: 관리 처리 기록 줄·카카오톡 본인 확인 줄 정리가 더해졌지만, 본인 확인 줄은 화면 기억 줄과 한 번의 DELETE 로 지워 호출 몫이 V22.9.153 과 같다 —
+//  방 6개까지 지우고 7개부터 시작하지 않는다. 통합 전 두 갈래는 방 5개까지만 지웠다: 방 6개 장면을 더해 그 경계를 고정한다.)
 const jsonResponse = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
 const cookiePairs = (headers) => headers.getSetCookie().map((value) => value.split(";")[0]);
 async function householdDeleteReauthCookie(fx) {
@@ -541,15 +544,26 @@ async function deleteHome(fx, { inject } = {}) {
   } finally { stop(); }
 }
 
+// V22.9.154 재검토 #6·#8: 운영 사건(메모리 — 관리자 /ops-snapshot.json 의 events.recent)에서 이 요청이 남긴 것만 본다(220개를 넘으면 앞이 밀리므로 차례가 아니라
+// 객체로 가른다).
+const opsEventsNow = () => new Set(globalThis.__AB_OPS_EVENTS || []);
+const opsEventsSince = (seen) => (globalThis.__AB_OPS_EVENTS || []).filter((event) => !seen.has(event));
+const msgOf = (decoded) => (String(decoded || "").match(/[?&]msg=([a-z_]+)/) || [])[1] || "";
+const errOf = (decoded) => (String(decoded || "").match(/[?&]err=([a-z_]+)/) || [])[1] || "";
+
 await section("G-2", async () => {
-  for (const count of [0, 2, 5]) {
+  for (const count of [0, 2, 5, 6]) {
     await fixture(async (fx) => withClock("2026-07-15", async () => {
       const rooms = await linkRooms(fx, `g2-room-${count}`, count);
       eq(rooms.length, count, `G-2 방 ${count}개를 이 가계부에 연결했다`);
       const del = await deleteHome(fx);
-      ok(del.decoded.includes("msg=household_deleted"), `G-2 방 ${count}개: 삭제가 끝났다고 답한다 (${del.decoded.slice(0, 90)})`);
+      // V22.9.154 재검토 #6·#8: ‘정리 남음’ 변형(household_deleted_cleanup_pending)도 이 글자로 시작하니 정확히 견준다 — 성공 길은 정리까지 다 끝난 답이다.
+      eq(msgOf(del.decoded), "household_deleted", `G-2 방 ${count}개: 삭제가 끝났다고 답한다(정리도 다 끝남) (${del.decoded.slice(0, 90)})`);
       ok(!homeExists(fx), `G-2 방 ${count}개: 가계부가 지워졌다`);
-      ok(del.requests <= 46, `G-2 방 ${count}개: 저장소 호출이 한 요청 한도(50회) 안에서 여유 있게 끝난다 (${del.requests}회)`);
+      // V22.9.154: 지운 가계부를 가리키는 줄 정리가 둘 더해졌다 — 관리 처리 기록 줄(admin_log_v229154, 잠금 안)과 카카오톡 본인 확인 줄(room_reauth_v229154,
+      // Codex 처음 검토 P1). 본인 확인 줄은 화면 기억 줄 둘과 한 번의 DELETE 로 지우고, 관리 처리 기록 줄은 접두 정리 하나를 잠금 안으로 옮긴 것이라
+      // 호출 수가 V22.9.153 과 같다(방 5개 45회·6개 47회 — 운영 알림 몫 2 를 더해도 50 안).
+      ok(del.requests <= (count >= 6 ? 47 : 46), `G-2 방 ${count}개: 저장소 호출이 한 요청 한도(50회) 안에서 여유 있게 끝난다 (${del.requests}회)`);
       eq(activeLocks(fx).join(","), "", `G-2 방 ${count}개: 삭제 뒤 풀리지 않은 잠금이 없다`);
       eq(linkRowsFor(fx, HH).join(","), "", `G-2 방 ${count}개: 삭제된 가계부를 가리키는 방 연결 행(옛 연결표 포함)이 남지 않는다`);
       for (const room of rooms) {
@@ -585,13 +599,22 @@ await section("G-2", async () => {
   await fixture(async (fx) => withClock("2026-07-15", async () => {
     const rooms = await linkRooms(fx, "g2-fail", 2);
     let fired = 0;
+    const seen = opsEventsNow();
     const del = await deleteHome(fx, { inject: ({ url, method }) => {
       if (fired || method !== "DELETE" || !decodeURIComponent(url.search).includes("kakao_group_link_v2254:")) return undefined;
       fired += 1;
       return failure(503);
     } });
     eq(fired, 1, "G-2 방 연결 행 정리 실패를 한 번 흉내 냈다");
-    ok(del.decoded.includes("msg=household_deleted"), `G-2 연결 정리 실패: 이미 끝난 삭제는 삭제됨으로 답한다 (${del.decoded.slice(0, 90)})`);
+    // V22.9.154 재검토 #6·#8: 삭제는 끝났으니 ‘삭제했다’ 로 답하되(다시 지우게 하지 않는다), 정리하지 못한 줄이 남았다는 변형으로 답하고 운영 사건 하나에 가계부
+    // 번호와 남은 단계 이름을 남긴다 — 예전에는 그냥 ‘삭제했다’ 로만 답해 운영자가 남은 줄을 알 길이 없었다. 사용자 ID 는 남기지 않는다(V22.9.43).
+    eq(msgOf(del.decoded), "household_deleted_cleanup_pending", `G-2 연결 정리 실패: 이미 끝난 삭제는 ‘삭제했지만 정리가 남았다’ 로 답한다 (${del.decoded.slice(0, 90)})`);
+    ok(!homeExists(fx), "G-2 연결 정리 실패: 가계부는 지워졌다");
+    const pending = opsEventsSince(seen).filter((event) => event.kind === "household_cleanup_pending");
+    eq(pending.map((event) => `${event.label}|${event.detail}`).join(";"), `가계부 ${HH}|steps group_links`, "G-2 연결 정리 실패: 운영 사건 하나에 가계부 번호와 남은 단계(방 연결)를 남긴다");
+    ok(!/user-bin|user-wifi/.test(JSON.stringify(opsEventsSince(seen))), "G-2 연결 정리 실패: 이 삭제의 운영 사건에 사용자 ID 가 없다");
+    const shownPending = await page(fx, del.location.replace(BASE, ""));
+    ok(decode(shownPending.html).includes("가계부와 모든 기록을 삭제했습니다. 다만 일부 정리 항목"), "G-2 연결 정리 실패: 가계부 화면이 ‘삭제했지만 일부 정리 항목이 남았다’ 를 보여 준다");
     ok(del.requests <= 50, `G-2 연결 정리 실패: 다시 정리하더라도 한도(50회)를 넘지 않는다 (${del.requests}회)`);
     eq(activeLocks(fx).join(","), "", "G-2 연결 정리 실패: 잠금이 남지 않는다");
     for (const room of rooms) {
@@ -614,6 +637,97 @@ await section("G-2", async () => {
     const shown = await page(fx, res.location.replace(BASE, ""), { cookie: admin });
     ok(decode(shown.html).includes("가계부 삭제를 완료하지 못했습니다"), "G-2 관리자 삭제 실패: 관리 화면이 이유를 한국어로 보여 준다");
   }), { categoriesPresent: false });
+});
+
+// ── G-2R V22.9.154 재검토(갈래 C) — 공용 삭제(purgeHouseholdData) ──
+// #6·#8  삭제(RPC) 뒤 정리(화면 기억·본인 확인 줄을 묶은 DELETE·권한 줄·방 연결·1:1 선택 …)가 실패해도 ‘삭제했다’ 만 답했다. 이제 결과에 남은 단계를 담고
+//        사용자에게 변형 안내(household_deleted_cleanup_pending), 운영 사건 하나에 가계부 번호와 단계 이름(사용자 ID 없음)을 남긴다. 실패해도 호출 수는 그대로다.
+// 와일드카드 통합 DELETE 의 큰따옴표 값(or=(key.like."…")) 안 와일드카드는 * 가 아니라 % 다(V22.9.121 규칙 — admin/supporters-admin.js).
+// #27    시작하지 않은 까닭을 셋으로 가른다 — 줄 수(참여자 1,000줄 넘음: household_delete_rows_too_many), 범위(이어진 단톡방·가져오기 기록 1,000개 넘음 —
+//        앱이 내는 것·삭제 함수가 내는 것: household_delete_scope_too_large), 호출 몫(방 7개 — 위 G-2 의 household_delete_too_large). 셋 다 아무것도 지우지 않는다.
+await section("G-2R", async () => {
+  // 성공 길: 통합 DELETE 의 두 접두는 % 로 보내고, 이 가계부의 줄만 지운다. 정리가 다 됐으면 예전 그대로 ‘삭제했다’(변형이 아니다).
+  let okRequests = 0;
+  await fixture(async (fx) => withClock("2026-07-15", async () => {
+    fx.db.accountbook_settings.push(
+      { key: `cursor:v1:${HH}:user-bin`, value: "{}" },
+      { key: `home-layout:v1:${HH}:user-wifi`, value: "{}" },
+      { key: "cursor:v1:house-trip:user-bin", value: "{}" },
+      { key: "home-layout:v1:house-trip:user-bin", value: "{}" },
+    );
+    const logic = [];
+    const seen = opsEventsNow();
+    const del = await deleteHome(fx, { inject: ({ url, method }) => { if (method === "DELETE" && url.searchParams.get("or")) logic.push(url.searchParams.get("or")); return undefined; } });
+    okRequests = del.requests;
+    eq(msgOf(del.decoded), "household_deleted", `G-2R 정리가 다 되면 예전 그대로 ‘삭제했다’ (${del.decoded.slice(0, 90)})`);
+    eq(logic.length, 1, "G-2R 화면 기억 줄 둘과 본인 확인 줄은 한 번의 DELETE(or 식)로 지운다");
+    ok(logic[0]?.includes(`key.like."cursor:v1:${HH}:%"`) && logic[0]?.includes(`key.like."home-layout:v1:${HH}:%"`), `G-2R 큰따옴표 값 안의 와일드카드는 % 다 (${String(logic[0] || "").slice(0, 160)})`);
+    ok(!logic[0]?.includes(`cursor:v1:${HH}:*`) && !logic[0]?.includes(`home-layout:v1:${HH}:*`), "G-2R 화면 기억 줄 접두에 * 를 보내지 않는다");
+    eq(fx.db.accountbook_settings.filter((row) => /^(cursor|home-layout):v1:/.test(row.key)).map((row) => row.key).sort().join(","), "cursor:v1:house-trip:user-bin,home-layout:v1:house-trip:user-bin", "G-2R 지운 가계부의 화면 기억 줄만 지우고 다른 가계부의 줄은 그대로");
+    eq(opsEventsSince(seen).filter((event) => event.kind === "household_cleanup_pending").length, 0, "G-2R 정리가 다 되면 ‘정리 남음’ 운영 사건이 없다");
+  }), { categoriesPresent: false });
+
+  // 통합 DELETE 가 실패: 삭제는 끝났고, 변형 안내·운영 사건(가계부 번호·screen_rows)·호출 수는 성공 길과 같다.
+  await fixture(async (fx) => withClock("2026-07-15", async () => {
+    fx.db.accountbook_settings.push({ key: `cursor:v1:${HH}:user-bin`, value: "{}" });
+    let fired = 0;
+    const seen = opsEventsNow();
+    const del = await deleteHome(fx, { inject: ({ url, method }) => {
+      if (fired || method !== "DELETE" || !String(url.searchParams.get("or") || "").includes(`cursor:v1:${HH}:`)) return undefined;
+      fired += 1;
+      return failure(503);
+    } });
+    eq(fired, 1, "G-2R 화면 기억 줄 정리 실패를 한 번 흉내 냈다");
+    ok(!homeExists(fx), "G-2R 화면 기억 줄 정리 실패: 가계부는 지워졌다");
+    eq(msgOf(del.decoded), "household_deleted_cleanup_pending", `G-2R 화면 기억 줄 정리 실패: ‘삭제했지만 정리가 남았다’ 로 답한다 (${del.decoded.slice(0, 90)})`);
+    const events = opsEventsSince(seen);
+    eq(events.filter((event) => event.kind === "household_cleanup_pending").map((event) => `${event.label}|${event.detail}`).join(";"), `가계부 ${HH}|steps screen_rows`, "G-2R 운영 사건에 가계부 번호와 남은 단계(screen_rows)");
+    ok(!/user-bin|user-wifi/.test(JSON.stringify(events)), "G-2R 운영 사건에 사용자 ID 가 없다");
+    ok(okRequests > 0 && del.requests === okRequests, `G-2R 정리 실패를 알리는 데 저장소 호출이 더 들지 않는다 (${del.requests}회 = 성공 길 ${okRequests}회)`);
+    eq(activeLocks(fx).join(","), "", "G-2R 화면 기억 줄 정리 실패: 잠금이 남지 않는다");
+  }), { categoriesPresent: false });
+
+  // 잠금 안의 방 연결 줄 정리가 한 번 실패해도, 뒤의 늦은 연결 정리가 이 가계부를 가리키는 줄을 모두 다시 읽어 지웠으면 정리는 끝난 것이다(변형 안내·운영 사건 없음).
+  await fixture(async (fx) => withClock("2026-07-15", async () => {
+    const rooms = await linkRooms(fx, "g2r-one", 1);
+    eq(rooms.length, 1, "G-2R 방 1개를 연결했다");
+    let fired = 0;
+    const seen = opsEventsNow();
+    const del = await deleteHome(fx, { inject: ({ url, method }) => {
+      if (fired || method !== "DELETE" || !decodeURIComponent(url.search).includes("kakao_group_link_v2254:")) return undefined;
+      fired += 1;
+      return failure(503);
+    } });
+    eq(fired, 1, "G-2R 잠금 안의 방 연결 줄 정리 실패를 한 번 흉내 냈다");
+    eq(linkRowsFor(fx, HH).join(","), "", "G-2R 늦은 연결 정리가 남은 방 연결 줄을 지웠다");
+    eq(msgOf(del.decoded), "household_deleted", `G-2R 다시 지워 정리가 끝났으면 ‘정리 남음’ 이 아니다 (${del.decoded.slice(0, 90)} · ${del.requests}회)`);
+    eq(opsEventsSince(seen).filter((event) => event.kind === "household_cleanup_pending").length, 0, "G-2R 정리가 끝났으면 ‘정리 남음’ 운영 사건이 없다");
+  }), { categoriesPresent: false });
+
+  // 거절 까닭 셋. 모두 아무것도 지우지 않고 잠금이 남지 않으며, 가계부 화면이 까닭을 다르게 알린다.
+  const refusals = [
+    ["줄 수(참여자 1,001명)", "household_delete_rows_too_many", "참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 삭제할 수 없습니다", (fx) => {
+      for (let index = 0; index < 1001; index += 1) fx.db.household_members.push({ household_id: HH, user_id: `bulk-member-${String(index).padStart(4, "0")}`, role: "member", created_at: "2026-07-03T00:00:00.000Z" });
+      return null;
+    }],
+    ["범위(옛 연결표의 방 1,001개 — 앱)", "household_delete_scope_too_large", "연결된 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 삭제할 수 없습니다", (fx) => {
+      putSetting(fx, "kakao_group_links", JSON.stringify(Object.fromEntries(Array.from({ length: 1001 }, (_, index) => [`scope-room-${index}`, { household_id: HH }]))));
+      return null;
+    }],
+    ["범위(가져오기 기록 — 삭제 함수)", "household_delete_scope_too_large", "연결된 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 삭제할 수 없습니다", () => ({ url }) => (url.pathname.endsWith("/rpc/accountbook_purge_household_v22960") ? failure(400, "household_purge_scope_too_large") : undefined)],
+  ];
+  for (const [label, code, text, prepare] of refusals) {
+    await fixture(async (fx) => withClock("2026-07-15", async () => {
+      const inject = prepare(fx);
+      const txBefore = fx.db.transactions.filter((row) => row.household_id === HH).length;
+      const del = await deleteHome(fx, inject ? { inject } : {});
+      eq(errOf(del.decoded), code, `G-2R ${label}: 까닭을 가른 코드로 알린다 (${del.decoded.slice(0, 90)})`);
+      ok(homeExists(fx) && fx.db.transactions.filter((row) => row.household_id === HH).length === txBefore, `G-2R ${label}: 가계부·기록은 그대로다`);
+      eq(activeLocks(fx).join(","), "", `G-2R ${label}: 거절한 뒤 잠금이 남지 않는다`);
+      const shown = await page(fx, del.location.replace(BASE, ""));
+      ok(decode(shown.html).includes(text), `G-2R ${label}: 가계부 화면이 까닭을 한국어로 보여 준다`);
+    }), { categoriesPresent: false });
+  }
 });
 
 // ── C-2 복귀 경로는 정규화한 뒤에 같은 사이트인지 본다 ──

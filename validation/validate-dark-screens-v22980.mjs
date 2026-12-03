@@ -706,9 +706,19 @@ await section("T-36", () => withClock("2026-07-15", () => fixture(async (fx) => 
     aa(colorAt(tab({ tag: "b" }), 360), bg, `360px 모바일 하단 ‘기록 관리’ 탭(${what}) + 표시(b)`);
     aa(colorAt(tab({ tag: "span" }), 360), bg, `360px 모바일 하단 ‘기록 관리’ 탭(${what}) 라벨(span)`);
   }
-  // 활성 탭 라벨은 .abNavBottom a.active{color:#111827!important} 라 처음부터 진했다. 고친 것은 활성이 아닌 탭 라벨(#8b95a1 → #5f6b7a)이다.
-  const navLabel = at(overview, (n, stack) => n.tag === "span" && inside(stack, "abNavBottom") && !inside(stack, "active"), "활성이 아닌 .abNavBottom a span");
-  aa(colorAt(navLabel, 360), "#ffffff", "360px 내비 하단 활성이 아닌 탭 라벨(unifiedNavStyle .abNavBottom a)");
+  // V22.9.154 관리 화면: 예전 줄은 이 화면에 그려지던 사용자 앱 아래 탭(.abNavBottom) 라벨 색(#8b95a1 → #5f6b7a)을 쟀다. 관리 화면은 이제 그 탭을 그리지 않고
+  // 왼쪽 관리 메뉴(#adcNav — 어두운 바탕)를 쓴다. 그 탭이 없음을 보고, 관리 메뉴 링크 글씨를 메뉴 바탕에, 지금 화면 표시 링크는 그 링크 바탕에 잰다.
+  ok(!/<nav class="[^"]*\babNavBottom\b/.test(overview.html), "관리 화면(/admin-view)에 사용자 앱 아래 탭(.abNavBottom)이 없다");
+  const adminNav = at(overview, (n) => n.tag === "aside" && n.id === "adcNav", "관리 메뉴(aside#adcNav)");
+  const inAdminNav = (stack) => stack.some((node) => node.id === "adcNav");
+  const adminLink = at(overview, (n, stack) => n.tag === "a" && !n.attrs["aria-current"] && inAdminNav(stack), "관리 메뉴 링크(#adcNav a)");
+  const adminCurrent = at(overview, (n, stack) => n.tag === "a" && n.attrs["aria-current"] === "page" && inAdminNav(stack), "관리 메뉴의 지금 화면 링크");
+  for (const width of [360, 1280]) {
+    const navBg = backgroundOf(css, adminNav, width);
+    ok(!!navBg, `${width}px 관리 메뉴 바탕이 단색이다 (${navBg})`);
+    aa(colorAt(adminLink, width), navBg, `${width}px 관리 메뉴 링크 글씨`);
+    aa(colorAt(adminCurrent, width), backgroundOf(css, adminCurrent, width), `${width}px 관리 메뉴의 지금 화면 링크 글씨`);
+  }
   // 격자: 칸 수가 줄어 카드 영역 안에 들어간다. 카드 영역 폭 = 창 − 세로 스크롤바 15 − 내비 패딩 238 − 좌우 여백 48(1024px 에서 Chrome 으로 잰 723px 과 같은 식, 901px 부터 내비가 보인다)
   const grid = at(overview, byClass("section", "grid8"), "section.grid8");
   const containerAt = (width) => width - 15 - 238 - 48;

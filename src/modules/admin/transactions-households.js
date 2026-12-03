@@ -27,20 +27,22 @@ import { renderUnifiedNav } from "../web/unified-nav.js";
 import { refundLinkLockedCode } from "../domain/refund-links.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { makeDeleteRestoreTicket, makeQuickUndoTicket } from "../auth/identity-reauth.js";
-import {
-  fetchRawHouseholdMembers, withKakaoUserLifecycleLease,
-} from "../data/users-household-create.js";
+import { withKakaoUserLifecycleLease } from "../data/users-household-create.js";
 import {
   canManageMyRecord, canWriteMyHousehold, memberRecordChangeError, memberRecordChangeMessage,
 } from "../my/access-control.js";
 import { activeSpenderExists, getTransactionForUserEdit } from "../my/transactions.js";
-import { purgeHouseholdData, removeMemberAlias } from "../my/households-lifecycle.js";
+import {
+  canonicalHouseholdIdV229154, householdPurgeRefusalCodeV229154, purgeHouseholdData,
+  removeMemberAlias,
+} from "../my/households-lifecycle.js";
 import { budgetAlertText, fetchBudgets } from "../domain/budgets.js";
 import { renderTxEditSuggestionLists, renderV8TxEditForm } from "../my/home-sections.js";
 import { supporterAccentCookieV229121 } from "../my/supporter-accent.js";
 import {
   isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite,
 } from "../kakao/response-builders.js";
+import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
 import {
   clearKakaoSelectedHousehold, getKakaoSelectedHouseholdId,
 } from "../kakao/household-budget-commands.js";
@@ -724,11 +726,21 @@ async function handleAdminHouseholdUpdate(request, env) {
   const name = String(form.get("name") || "").trim().slice(0, 80);
   if (!id || !name) return redirectResponse("/households?err=missing");
   // V22.9.76 감사 D-27: 저장 실패가 500 안전모드 화면으로 떨어졌다. 실패를 알리고 기존 이름을 둔다.
+  // V22.9.154 재검토 #5: 관리 화면 삭제는 가계부 잠금(household-settings-rmw:<표준 번호>) 안에서 이름을 다시 대 본 뒤 지운다. 이 예전 화면의 이름 바꾸기가
+  // 잠금 없이 PATCH 하면 그 확인과 삭제 사이에 끼어 관리자가 확인한 이름을 바꿀 수 있었다. DB 에서 읽은 표준 번호로 같은 잠금을 잡고 바꾼다
+  // (폼의 번호가 대문자여도 같은 잠금).
   try {
-    await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ name }),
+    const found = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(id)}&select=id&limit=1`, { method: "GET" });
+    if (!Array.isArray(found)) throw new Error("household_source_invalid");
+    const hid = String(found[0]?.id || "");
+    if (!hid) throw new Error("household_not_found");
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ name }),
+      });
     });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_household_update_failed", severity: "warn", path: "/admin/household/update", method: "POST", detail: safeError(err) });
@@ -763,20 +775,54 @@ async function handleAdminHouseholdDelete(request, env) {
   const confirmText = String(form.get("confirm_text") || "").trim();
   if (!id || confirmText !== "삭제") return redirectResponse(`/households?household_id=${encodeURIComponent(id)}&err=delete_confirm_required`);
   // V22.9.76 감사 G-2: 삭제가 거절되거나 실패하면 500 안전모드 대신 이유를 알린다.
+  // V22.9.154 재검토 #7: 공용 삭제가 첫 잠금 전에 번호를 표준형으로 바꾸고, 정리가 남았을 때의 안내도 그 표준 번호로 한다(대문자로 온 번호도 같은 가계부).
+  const hid = canonicalHouseholdIdV229154(id);
+  let result;
   try {
-    await purgeHouseholdData(env, id);
+    result = await purgeHouseholdData(env, hid, { opsPath: "/admin/household/delete" });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_household_delete_failed", severity: "error", path: "/admin/household/delete", method: "POST", detail: safeError(err) });
     const detail = String(err?.message || "");
-    const code = /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : detail === "household_purge_too_large" ? "household_delete_too_large" : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed";
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭(줄 수·범위·호출 몫)을 갈라 알린다.
+    const refusal = householdPurgeRefusalCodeV229154(err);
+    const code = /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : refusal ? refusal : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed";
     return redirectResponse(`/households?household_id=${encodeURIComponent(id)}&err=${code}`);
+  }
+  // V22.9.154 재검토 #6·#8: 지운 뒤의 정리가 남았으면 관리 화면의 그 번호 주소로 보낸다 — ‘가계부는 지웠지만 정리하지 못한 줄이 남았어요’ 와 [남은 줄 정리] 단추.
+  const pendingSteps = Array.isArray(result?.cleanupPending) ? result.cleanupPending : [];
+  if (pendingSteps.length && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(hid)) {
+    return redirectResponse(`/admin/households/${encodeURIComponent(hid)}?msg=${pendingSteps.every((step) => step === "admin_logs") ? "deleted_logs_left" : "deleted_cleanup_left"}`);
   }
   return redirectResponse("/households?msg=deleted");
 }
 
-async function handleAdminMemberUpdate(request, env) {
+// V22.9.154 재검토 #1: 역할 바꾸기·내보내기의 판정 자료 — 대상의 줄과 소유자 줄만 직접 읽는다. 예전에는 그 가계부의 참여자 줄 전체를 한 번에 읽어
+// (서버가 1,000줄에서 자른다) 기존 소유자가 1,000줄 밖에 있으면 ‘다른 소유자 없음’ 으로 보고 둘째 소유자를 만들 수 있었다. 소유자 줄이 상한에 닿으면
+// 다 읽었는지 알 수 없으니 판정하지 않는다(닫힌 쪽 — member_role_scope_too_large). 호출 수는 예전과 같다(한 번).
+const MEMBER_ROLE_SCOPE_LIMIT_V229154 = 50;
+async function fetchMemberRoleScopeV229154(env, householdId = "", userId = "") {
+  const who = `user_id.eq.${encodeURIComponent(postgrestQuotedValueV22979(userId))}`;
+  const rows = await supabase(env, `/rest/v1/household_members?select=household_id,user_id,role&household_id=eq.${encodeURIComponent(householdId)}&or=(${who},role.eq.owner)&order=user_id.asc&limit=${MEMBER_ROLE_SCOPE_LIMIT_V229154}`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("member_role_source_invalid");
+  if (rows.length >= MEMBER_ROLE_SCOPE_LIMIT_V229154) throw new Error("member_role_scope_too_large");
+  const targetRows = rows.filter((m) => String(m.user_id || "") === userId);
+  const ownerIds = [...new Set(rows.filter((m) => String(m.role || "") === "owner").map((m) => String(m.user_id || "")).filter(Boolean))];
+  return { targetRows, ownerIds };
+}
+
+// 잠금을 잡기 전에 대상이 이 가계부의 참여자인지 그 한 줄만 본다(예전에는 참여자 전체를 읽어 1,000줄 밖의 참여자를 ‘찾지 못했다’ 고 했다).
+async function memberRowExistsV229154(env, householdId = "", userId = "") {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}&select=user_id&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("household_member_source_invalid");
+  return rows.some((row) => String(row.user_id || "") === userId);
+}
+
+// V22.9.154 관리 화면: hooks.onApplied 를 주면 역할을 실제로 바꾼 뒤(같은 잠금 안에서) 부른다 — 관리 화면이 처리 기록을 그 잠금 안에서 쓰고,
+// 성공 여부를 복귀 주소의 글자가 아니라 이 호출로 안다(Codex 처음 검토 P2). 사용자 화면은 hooks 를 주지 않는다(예전 그대로).
+async function handleAdminMemberUpdate(request, env, hooks = {}) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.154 재검토 #1: 잠금 키는 표준 번호로 — 대문자로 온 번호가 다른 잠금을 잡아 새 양도와 동시에 소유자를 바꾸지 못하게.
+  const householdId = canonicalHouseholdIdV229154(form.get("household_id") || "");
   const adminOk = await verifyAdminSession(request, env);
   const sessionUserId = adminOk ? "" : await verifyUserSession(request, env);
   if (!adminOk) {
@@ -798,16 +844,13 @@ async function handleAdminMemberUpdate(request, env) {
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "선택한 참여자 권한이 올바르지 않습니다." }));
   }
   try {
-    const scopeRows = await fetchRawHouseholdMembers(env, householdId);
-    if (!scopeRows.some((row) => String(row.user_id || "") === userId)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
+    if (!(await memberRowExistsV229154(env, householdId, userId))) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
     return await withKakaoUserLifecycleLease(env, userId, async ({ assertFresh: lifecycleFresh }) => withHouseholdDatabaseLease(env, householdId, async ({ assertFresh: householdFresh }) => {
     const assertFresh = () => { lifecycleFresh(); householdFresh(); };
     const actorRole = adminOk ? "" : await getHouseholdMemberRoleStrict(env, sessionUserId, householdId);
     if (!adminOk && !["owner", "admin"].includes(actorRole)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "member_manage_not_allowed" }));
-    // 권한 변경은 보안 작업이므로 선택 조회 실패를 빈 목록으로 간주하지 않는다.
-    const rows = await supabase(env, `/rest/v1/household_members?select=household_id,user_id,role&household_id=eq.${encodeURIComponent(householdId)}`);
-    if (!Array.isArray(rows)) throw new Error("member_role_source_invalid");
-    const targetRows = rows.filter((m) => String(m.user_id || "") === userId);
+    // 권한 변경은 보안 작업이므로 선택 조회 실패를 빈 목록으로 간주하지 않는다. V22.9.154 재검토 #1: 대상 줄과 소유자 줄만 직접 읽는다(1,000줄 상한 밖의 소유자도 본다).
+    const { targetRows, ownerIds } = await fetchMemberRoleScopeV229154(env, householdId, userId);
     if (!targetRows.length) {
       return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다. 목록을 새로고침한 뒤 다시 확인하세요." }));
     }
@@ -815,7 +858,6 @@ async function handleAdminMemberUpdate(request, env) {
     // V22.9.94 R-3: 관리자는 자기보다 낮은 역할만 다룬다(소유자 역할의 변경·부여와 관리자 지정·변경은 소유자만). 판정은 잠금 안에서 다시 읽은 역할로 한다.
     const roleDenied = memberRoleChangeDeniedV22994({ adminOk, actorRole, targetRole, nextRole: role });
     if (roleDenied) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: roleDenied }));
-    const ownerIds = [...new Set(rows.filter((m) => String(m.role || "") === "owner").map((m) => String(m.user_id || "")).filter(Boolean))];
     if (role === "owner" && ownerIds.some((id) => id !== userId)) {
       return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "이미 소유자가 있습니다. 계정 중복이면 관리자 계정 통합을 먼저 실행하세요." }));
     }
@@ -832,11 +874,13 @@ async function handleAdminMemberUpdate(request, env) {
     });
     const applied = Array.isArray(updated) && updated.some((row) => String(row.user_id || "") === userId && String(row.role || "") === role);
     if (!applied) throw new Error("member_role_update_not_applied");
+    if (typeof hooks.onApplied === "function") await hooks.onApplied({ householdId, userId, role, assertFresh });
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { msg: "member_updated" }));
     }));
   } catch (err) {
     rememberOpsEvent({ kind: "member_role_update_failed", severity: "error", path: "/admin/member/update", method: "POST", detail: safeError(err) });
     const detail = safeError(err).toLowerCase();
+    if (String(err?.message || "") === "member_role_scope_too_large") return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "소유자로 적힌 줄이 너무 많아 역할을 바꾸지 않았습니다. 관리자 계정 통합을 먼저 실행하세요." }));
     const message = isHouseholdRoleCheckFailure(err) ? "household_role_check_failed"
       : /(23514|check constraint|invalid input value for enum|role.*constraint)/.test(detail) ? "member_role_rule_rejected"
       : "member_role_save_failed";
@@ -844,9 +888,11 @@ async function handleAdminMemberUpdate(request, env) {
   }
 }
 
-async function handleAdminMemberRemove(request, env) {
+// V22.9.154 관리 화면: hooks.onApplied — handleAdminMemberUpdate 와 같다(내보낸 뒤, 같은 잠금 안에서).
+async function handleAdminMemberRemove(request, env, hooks = {}) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.154 재검토 #1: 역할 바꾸기와 같이 표준 번호로 잠근다.
+  const householdId = canonicalHouseholdIdV229154(form.get("household_id") || "");
   const adminOk = await verifyAdminSession(request, env);
   const sessionUserId = adminOk ? "" : await verifyUserSession(request, env);
   if (!adminOk) {
@@ -861,15 +907,14 @@ async function handleAdminMemberRemove(request, env) {
   const userId = String(form.get("user_id") || "").trim();
   if (!householdId || !userId) return redirectResponse(returnLocation(form, "/households", { err: "member_missing" }));
   try {
-    const scopeRows = await fetchRawHouseholdMembers(env, householdId);
-    if (!scopeRows.some((row) => String(row.user_id || "") === userId)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
+    if (!(await memberRowExistsV229154(env, householdId, userId))) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
     return await withKakaoUserLifecycleLease(env, userId, async ({ assertFresh: lifecycleFresh }) => withHouseholdDatabaseLease(env, householdId, async ({ assertFresh: householdFresh }) => {
     const assertFresh = () => { lifecycleFresh(); householdFresh(); };
     const actorRole = adminOk ? "" : await getHouseholdMemberRoleStrict(env, sessionUserId, householdId);
     if (!adminOk && !["owner", "admin"].includes(actorRole)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "member_manage_not_allowed" }));
-    const rows = await fetchRawHouseholdMembers(env, householdId);
-    const targetRole = bestRoleFromRows(rows.filter((m) => String(m.user_id || "") === userId));
-    const ownerIds = [...new Set(rows.filter((m) => String(m.role || "") === "owner").map((m) => String(m.user_id || "")).filter(Boolean))];
+    // V22.9.154 재검토 #1: 대상 줄과 소유자 줄만 직접 읽는다(1,000줄 상한 밖의 다른 소유자도 세어 ‘유일한 소유자’ 를 바르게 가린다).
+    const { targetRows, ownerIds } = await fetchMemberRoleScopeV229154(env, householdId, userId);
+    const targetRole = bestRoleFromRows(targetRows);
     if (!targetRole) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "삭제할 참여자를 찾지 못했습니다. 목록을 새로고침한 뒤 다시 확인하세요." }));
     // V22.9.94 R-3: 소유자·관리자는 소유자만 내보낸다(관리자는 자기보다 낮은 역할만).
     const roleDenied = memberRoleChangeDeniedV22994({ adminOk, actorRole, targetRole, nextRole: null });
@@ -882,10 +927,15 @@ async function handleAdminMemberRemove(request, env) {
     assertFresh();
     await markKakaoGroupDeparture(env, userId, householdId, assertFresh);
     assertFresh();
-    await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}`, {
+    // V22.9.154 재검토 #26: 지운 줄을 돌려받아 그 사람이 실제로 빠졌을 때만 뒤 정리·처리 기록(onApplied)을 한다. 앞선 조회 뒤 그 줄이 이미 사라졌으면
+    // 0줄 삭제를 ‘내보냈다’ 고 기록하지 않는다.
+    const removed = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}&select=user_id`, {
       method: "DELETE",
-      headers: { Prefer: "return=minimal" },
+      headers: { Prefer: "return=representation" },
     });
+    if (!(Array.isArray(removed) && removed.some((row) => String(row?.user_id || "") === userId))) {
+      return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "삭제할 참여자를 찾지 못했습니다. 목록을 새로고침한 뒤 다시 확인하세요." }));
+    }
     // V22.9.112 ⑲: 강제 내보내기도 자진 탈퇴(handleMyHouseholdLeave)와 같이 별칭·카카오 선택 가계부를 정리한다. 예전에는 둘 다 빠져 추방된 사용자의 별칭·선택 키가 고아로 남았다.
     try {
       const selectedId = await getKakaoSelectedHouseholdId(env, userId);
@@ -894,10 +944,12 @@ async function handleAdminMemberRemove(request, env) {
     } catch (cleanupErr) {
       rememberOpsEvent({ kind: "member_remove_cleanup_pending", severity: "warn", path: "/admin/member/remove", method: "POST", detail: "selection or alias cleanup pending" });
     }
+    if (typeof hooks.onApplied === "function") await hooks.onApplied({ householdId, userId, role: "", assertFresh });
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { msg: "member_removed" }));
     }));
   } catch (err) {
     rememberOpsEvent({ kind: "member_remove_failed", severity: "error", path: "/admin/member/remove", method: "POST", detail: safeError(err) });
+    if (String(err?.message || "") === "member_role_scope_too_large") return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "소유자로 적힌 줄이 너무 많아 내보내지 않았습니다. 관리자 계정 통합을 먼저 실행하세요." }));
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: isHouseholdRoleCheckFailure(err) ? "household_role_check_failed" : "member_remove_failed" }));
   }
 }

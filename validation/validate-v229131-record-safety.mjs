@@ -11,6 +11,8 @@
 //  R-7 즐겨찾기: 메모가 길어 64자를 넘는 표식도 켜지고 지워진다(예전에 잘려 저장된 표식 포함).
 //  R-8 첫 비밀번호 안내: 양도 칸·삭제 칸의 문장이 실제 동작(그 방 가계부의 보기 전용 화면이 먼저 열림)과 같고, 그 안내를 읽은 사람이 방 단추에서
 //      겪는 일까지 한 장면으로 본다. 방 전용 보기를 끈 운영에서는 예전 문장·예전 동작이다.
+//      V22.9.154: 채팅 키가 있는 소유자의 양도·삭제 칸은 비밀번호를 정하지 않는 ‘카카오톡에서 본인 확인’ 길이 되어, 그 문장은 첫 비밀번호를 정하는
+//      내 계정·보안 1번 칸에서 본다(R-8 ① 고쳐 씀 — 모드마다 맞는 문장인지는 그대로).
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 실행: node validation/validate-v229131-record-safety.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { createHash } from "node:crypto";
@@ -1275,10 +1277,15 @@ await section("R-8 첫 비밀번호 안내와 방 단추", async () => {
       // ① 채팅만 쓰는 소유자가 카카오톡 안에서 방 단추로 들어와 양도 칸·삭제 칸의 안내를 읽는다.
       const owner = await tapRoomButton(fx, room, INAPP);
       eq(owner.session.split("|")[0], room.ownerId, `R-8 ${mode} ① 소유자는 방 단추로 온전한 세션을 받는다`);
+      // V22.9.154(사용자 결정 2026-12-03): 이 소유자(채팅 키가 있는 계정)의 양도·삭제 칸 첫 길은 비밀번호를 정하지 않는 ‘카카오톡에서 본인 확인’ 이라
+      // 두 칸에는 첫 비밀번호의 결과 문장이 없다. 그 문장은 첫 비밀번호를 정하는 곳(내 계정·보안 1번 칸)에 있고, 모드에 맞는 문장인지 거기서 본다.
       const members = await http(fx, `/my/members?household_id=${encodeURIComponent(room.hid)}&month=2026-11`, { cookie: jarStr(owner.jar), ua: INAPP });
-      ok(members.status === 200 && members.html.includes(`그 비밀번호로 양도할 수 있어요. ${sentence}</p>`) && !members.html.includes(other), `R-8 ${mode} ① 양도 칸의 문장`);
+      ok(members.status === 200 && members.html.includes("소유자를 양도하려면 먼저 본인 확인을 해요.") && !members.html.includes(sentence) && !members.html.includes(other), `R-8 ${mode} ① 양도 칸은 카카오톡 본인 확인 길(결과 문장 없음)`);
       const households = await http(fx, `/my/households?month=2026-11&household_id=${encodeURIComponent(room.hid)}&manage=${encodeURIComponent(room.hid)}`, { cookie: jarStr(owner.jar), ua: INAPP });
-      ok(households.status === 200 && households.html.includes(sentence) && !households.html.includes(other), `R-8 ${mode} ① 삭제 칸의 문장`);
+      // V22.9.154(Codex 처음 검토 P2): 본인 확인 안내는 계정 기준(이 계정으로 기록하는 채팅방)이다.
+      ok(households.status === 200 && households.html.includes("이 계정으로 기록하는 카카오톡 채팅방에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요.") && !households.html.includes(sentence) && !households.html.includes(other), `R-8 ${mode} ① 삭제 칸은 카카오톡 본인 확인 길(결과 문장 없음)`);
+      const security = await http(fx, "/my/backup-login?return_to=%2Fmy%2Fhouseholds", { cookie: jarStr(owner.jar), ua: INAPP });
+      ok(security.status === 200 && security.html.includes(`그 뒤 5분 안에 2번에서 정하세요. ${sentence}</p>`) && !security.html.includes(other), `R-8 ${mode} ① 내 계정·보안 1번 칸의 첫 비밀번호 결과 문장`);
       // ② 안내대로 첫 비밀번호를 저장한 뒤, 로그인돼 있지 않은 브라우저(PC·카카오톡 안)에서 방 단추를 누른다.
       await givePassword(fx, room.ownerId, disabled ? "v131off" : "v131on");
       for (const [name, ua] of [["PC", PC], ["카카오톡 안", INAPP]]) {

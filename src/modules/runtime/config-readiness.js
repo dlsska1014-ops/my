@@ -174,6 +174,8 @@ function rememberedHouseholdRequest(incoming) {
     if (String(request?.method || "GET").toUpperCase() !== "GET") return none;
     const url = new URL(request.url);
     if (!AB_HOUSEHOLD_MEMORY_PATHS.has(url.pathname)) return none;
+    // V22.9.154: 지운 방 안내(/my?room_gone=…, auth/room-reauth.js)는 가계부 화면이 아니다 — 기억한 가계부를 채우면 그 안내가 낡은 기억으로 보여 고르기 화면으로 넘어갔다.
+    if (url.pathname === "/my" && url.searchParams.has("room_gone")) return none;
     const remembered = String(getCookie(request, AB_HOUSEHOLD_MEMORY_COOKIE) || "").trim();
     const requested = String(url.searchParams.get("household_id") || "").trim();
     if (requested || !isRememberableHouseholdId(remembered)) return { request, eligible: true, injected: false, remembered };

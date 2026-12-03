@@ -158,7 +158,7 @@ async function handleBeginnerGuidePage(request, env, url) {
     return htmlResponse(renderPublicStartGuideHtml({ env, url }));
   }
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   // V22.9.37 감사 H9: 관리자도 목록에 없는 가계부 id 를 첫 가계부로 바꾸지 않는다.
   const requestedHousehold = String(url.searchParams.get("household_id") || "").trim();
   if (requestedHousehold && !households.some((h) => String(h.id) === requestedHousehold)) return householdNotFoundResponse({ env, requestedId: requestedHousehold, listHref: "/households" });
@@ -204,7 +204,7 @@ async function handleUnifiedMenuPage(request, env, url) {
   let selectedHousehold = null;
   try {
     if (adminOk) {
-      households = await fetchAdminHouseholds(env);
+      households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
       // V22.9.37 감사 H9: 없는 가계부 id 는 첫 가계부로 바꾸지 않고 찾을 수 없다고 알린다(관리자·사용자 모두).
       const requestedAdmin = String(url.searchParams.get("household_id") || "").trim();
       if (requestedAdmin && !households.some((h) => String(h.id) === requestedAdmin)) return householdNotFoundResponse({ env, requestedId: requestedAdmin, listHref: "/households" });
@@ -219,6 +219,8 @@ async function handleUnifiedMenuPage(request, env, url) {
       selectedHousehold = access.selected;
     }
   } catch (err) {
+    // V22.9.154: 관리자가 주소로 고른 가계부를 읽지 못했으면 가계부 없이 그리지 않고 503 으로 답한다(라우터 — 다른 화면과 같게).
+    if (err?.code === "admin_household_read_failed") throw err;
     households = [];
   }
   const requested = String(url.searchParams.get("household_id") || "").trim();

@@ -50,8 +50,10 @@ function isInviteCommand(text) {
   return ["INVITE_CODE_SHOW","INVITE_MEMBER"].includes(intent) || /(초대코드|초대 코드|가계부코드|가계부 코드|초대장|초대 링크|초대링크|구성원 초대|멤버 초대|가족 초대|사람 초대|친구 초대|초대 방법|초대방법|초대코드 알려줘|초대코드 보여줘|초대코드 어디|초대 코드 어디|초대해줘|초대)/.test(t);
 }
 
+// V22.9.154: ‘웹 연결 코드’·‘웹연결코드’·‘연결 코드’·‘연결코드’ 는 화면이 부르는 이름 그대로 보낸 말이다 — 웹 가계부 열기 명령과 같게 받는다(1:1 은 코드 발급,
+// 방은 방의 웹 가계부 단추). 예전에는 처음 안내·가계부 고르기 질문으로 빠졌다. 그 말 하나만이고 다른 낱말이 붙은 말은 예전 길이다.
 function isLinkCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "WEB_LINK" || /^(링크|주소|홈페이지|웹페이지|웹|사이트|대시보드|홈|내가계부|내 가계부|웹가계부열기|웹 가계부 열기|가계부시작|가계부 시작|시작링크|시작 링크|안전링크|안전 링크|웹으로 보기|웹에서 보기|상세보기|상세 보기|관리화면|관리 화면|가계부 관리|설정 화면|설정화면)$/i.test(normalizeText(text));
+  return detectKakaoNaturalIntent(text).intent === "WEB_LINK" || /^(링크|주소|홈페이지|웹페이지|웹|사이트|대시보드|홈|내가계부|내 가계부|웹가계부열기|웹 가계부 열기|가계부시작|가계부 시작|시작링크|시작 링크|안전링크|안전 링크|웹으로 보기|웹에서 보기|상세보기|상세 보기|관리화면|관리 화면|가계부 관리|설정 화면|설정화면|웹 연결 코드|웹연결코드|연결 코드|연결코드)$/i.test(normalizeText(text));
 }
 
 function isSettlementCommand(text) {

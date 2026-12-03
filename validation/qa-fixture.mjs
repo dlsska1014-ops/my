@@ -26,9 +26,26 @@ export const WORKERS_PBKDF2_MAX_ITERATIONS = 100000;
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
+// V22.9.154(Codex 재검토 — 본인 확인 줄 정리의 LIKE): like·ilike 의 값을 실제 PostgreSQL LIKE 뜻으로 읽는다(PostgREST 는 맨 바깥 필터의 * 를 % 로
+// 바꿔 넘긴다). % 와 * = 아무 글자열(빈 글자열 포함), _ = 아무 한 글자, \ = 다음 글자를 글자 그대로(LIKE 의 기본 이스케이프 — \_ 는 밑줄, \% 는 퍼센트,
+// \\ 는 역슬래시). 끝에 홀로 남은 \ 는 PostgreSQL 이 거절한다(22025 — ‘LIKE pattern must not end with escape character’) — 여기서도 400 으로 돌려준다.
+// 예전에는 _ 를 글자 그대로 읽어, 운영에서 _ 가 아무 한 글자에 맞는 조건(‘room_reauth_…’ 가 ‘room-reauth-…’ 에도 맞음)을 검사가 잡지 못했다.
+// 한 글자는 코드 포인트 하나다(u 깃발 — 데이터베이스 인코딩 UTF-8 에서 이모지 하나도 한 글자).
 function wildcardRegex(pattern = "") {
-  const escaped = String(pattern).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/[\*%]/g, ".*");
-  return new RegExp(`^${escaped}$`);
+  const text = Array.from(String(pattern));
+  const literal = (ch) => ch.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  let source = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\\") {
+      if (i + 1 >= text.length) throw Object.assign(new Error("LIKE pattern must not end with escape character"), { postgrestSyntax: true, postgrestCode: "22025" });
+      source += literal(text[i + 1]);
+      i += 1;
+    } else if (ch === "%" || ch === "*") source += "[\\s\\S]*";
+    else if (ch === "_") source += "[\\s\\S]";
+    else source += literal(ch);
+  }
+  return new RegExp(`^${source}$`, "u");
 }
 
 // V22.9.94 R-5: `or=(…)`·`and=(…)` 논리식을 실제 PostgREST 처럼 평가한다. 전에는 무조건 참이라(`return true`) 운영에서 한 번도 돌려 보지 않은
@@ -381,7 +398,7 @@ export async function createV2265QaFixture(options = {}) {
       return await mockSupabaseFetchV22994(input, init);
     } catch (error) {
       if (!error?.postgrestSyntax) throw error;
-      return new Response(JSON.stringify({ code: "PGRST100", details: null, hint: null, message: error.message }), { status: 400, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ code: error.postgrestCode || "PGRST100", details: null, hint: null, message: error.message }), { status: 400, headers: { "content-type": "application/json" } });
     }
   };
   const mockSupabaseFetchV22994 = async (input, init = {}) => {

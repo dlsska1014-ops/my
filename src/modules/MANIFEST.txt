@@ -132,6 +132,7 @@ auth/kakao-account-link.js
 web/login-page-side-nav.js
 auth/kakao-start-screen.js
 auth/kakao-room-open.js
+auth/room-reauth.js
 web/entry-progress.js
 domain/analytics.js
 features/meme-engine-premium.js
@@ -167,4 +168,6 @@ nlu/category-rules.js
 domain/transactions-core.js
 domain/strict-input.js
 admin/launch-guide-pages.js
+web/admin-console-nav-v229154.js
+admin/admin-console-v229154.js
 worker/test-exports.js

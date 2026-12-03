@@ -47,7 +47,9 @@ const ADMIN_PATHS = ["/backup", "/households", `/households?${H}`, "/identity-au
 // 훑기에서 ‘접기’ 가 있는 응답 수(로그인 전 4·소유자 26·관리자 10·관리자와 소유자 28 — 이 목록과 픽스처에서 잰 값). 머리말 화면을 더하거나 빼면 이 값도 고친다.
 // V22.9.151 계획·리포트 개편: 82 → 68. 줄어든 14개는 모두 머리말을 접힌 도움말 카드로 옮긴 두 화면과 넘기기만 하는 옛 주소다 — 소유자 5(/budgets 둘·/reserve-plans 둘·
 //   /my/settings), 관리자 4(/budgets 둘·/reserve-plans 둘), 관리자와 소유자 5(소유자와 같은 다섯). 다른 화면의 단추 수는 이 판 앞 코드와 응답마다 같다.
-const SWEEP_TOGGLES = 68;
+// V22.9.154 관리 화면: 68 → 66. 줄어든 둘은 관리자 세션만 있는 /categories(가계부 없이·있이)다 — 관리 화면은 이제 관리 틀(왼쪽 관리 메뉴)을 쓰고 사용자 셸을 받지 않아
+//   W-1 규칙대로 ‘접기’ 단추를 내지 않는다. 로그인 전·소유자·관리자와 소유자 응답의 단추 수는 이 판 앞 코드와 응답마다 같다.
+const SWEEP_TOGGLES = 66;
 
 async function adminCookie(fx) {
   fx.env.ADMIN_PASSWORD = "admin-pass";

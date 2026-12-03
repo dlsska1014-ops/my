@@ -1,12 +1,14 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.153",
+  "version": "22.9.154",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229154-room-reauth": "node validation/validate-v229154-room-reauth.mjs",
+    "validate:v229154-admin-console": "node validation/validate-v229154-admin-console.mjs",
     "validate:v229153-kakao-parse": "node validation/validate-v229153-kakao-parse.mjs",
     "validate:v229153-backup": "node validation/validate-v229153-backup.mjs",
     "validate:v229152-names-reauth": "node validation/validate-v229152-names-reauth.mjs",

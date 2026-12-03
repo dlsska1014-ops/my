@@ -184,6 +184,8 @@ function normalizeUserFacingUi(html = "") {
   }
   const bodyClasses = ["abV2281"];
   if (/\bclass=["'][^"']*\babLayoutNav\b/.test(source)) bodyClasses.push("abAppSurface");
+  // V22.9.154: 관리 화면 틀(web/admin-console-nav-v229154.js)이 있는 화면 — 넓은 화면에서 왼쪽 관리 메뉴 자리를 본문에서 비운다(사용자 화면에는 없는 표식).
+  if (source.includes('<aside id="adcNav"')) bodyClasses.push("adcBody");
   if (source.includes('id="smartInput"')) bodyClasses.push("abMobileAppSurface");
   if (source.includes("<title>자산·결제수단</title>")) bodyClasses.push("abPageAssets");
   if (source.includes("<title>정기 수입·지출</title>")) bodyClasses.push("abPageReserve");

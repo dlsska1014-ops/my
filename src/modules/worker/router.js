@@ -1,8 +1,9 @@
 // @build:imports-start
 import { AB_REQUEST_SESSION_UNAVAILABLE } from "../runtime/global-state.js";
 import {
-  checkTrafficGuard, cleanupNluOpsRetention, csrfOriginAllowed, csrfRejectedResponse,
-  csrfSignalSummary, rememberOpsEvent, trafficLimitedResponse,
+  adminSameOriginProofV229154, adminStrictOriginRequiredV229154, checkTrafficGuard,
+  cleanupNluOpsRetention, csrfOriginAllowed, csrfRejectedResponse, csrfSignalSummary,
+  rememberOpsEvent, trafficLimitedResponse,
 } from "../runtime/ops-telemetry.js";
 import {
   CORS_HEADERS, READINESS_ALTERNATIVE_RPC_GROUPS, READINESS_CORE_RPCS, READINESS_OPTIONAL_TABLES,
@@ -189,6 +190,10 @@ import {
   roomViewBounceResponseV229130, roomViewGateV229130,
 } from "../auth/kakao-room-open.js";
 import {
+  handleRoomReauthFinishV229154, handleRoomReauthPageV229154, handleRoomReauthStartV229154,
+  roomRetiredNoticeResponseV229154,
+} from "../auth/room-reauth.js";
+import {
   entryProgressGateV229132, entryProgressIsShellV229132, entryProgressShellResponseV229132,
 } from "../web/entry-progress.js";
 import { renderPublicShareCardHtml } from "../admin/dashboard-fragments.js";
@@ -219,6 +224,7 @@ import {
   handleBetaReleaseCandidateFinalPage, handleDomainMigrationGuidePage,
   handleGroupChatbotLaunchGuidePage, handleGroupChatbotTrafficScalePage, handlePersonalUrlAuditPage,
 } from "../admin/launch-guide-pages.js";
+import { routeAdminConsoleV229154 } from "../admin/admin-console-v229154.js";
 // @build:imports-end
 
 // V22.9.34 감사 SIM-10: 사용자가 정한 이름이 일반 객체의 키로 쓰여 "__proto__" 가 들어오면 Object.prototype 이
@@ -435,6 +441,13 @@ const ACCOUNTBOOK_WORKER = {
         return csrfRejectedResponse(url, request);
       }
 
+      // V22.9.154 재검토 #29: 관리자 세션 쿠키를 싣고 온 관리자 전용 변경 요청(옛 이름 바꾸기·삭제 POST 포함)은 새 관리 화면 POST 와 같은
+      // 적극적 같은 출처 증거를 요구한다(runtime/ops-telemetry.js 의 설명). 사건 경로는 고정된 경로 이름으로 남는다.
+      if (adminStrictOriginRequiredV229154(request, url, env) && !adminSameOriginProofV229154(request, url)) {
+        rememberOpsEvent({ kind: "admin_origin_blocked", severity: "warn", path: url.pathname, method: request.method, detail: csrfSignalSummary(request, url) });
+        return csrfRejectedResponse(url, request);
+      }
+
       // V22.9.132 여는 중 화면(사용자 2026-11-20): 사람이 바로 연 가계부 첫 요청(/my·/app·/m — 카카오톡 안의 브라우저이거나 세션 쿠키가 있는 브라우저)에는
       // 저장소를 읽기 전에 ‘여는 중’ 화면을 먼저 보낸다. 그 화면이 같은 주소를 다시 열고, 그 둘째 요청이 아래 처리를 예전 그대로 받는다. 카카오가 식별 값을
       // 붙인 주소(바로 아래의 방 열기)와 카카오톡 밖 브라우저의 방 표식 주소에는 주지 않는다 — 그 처리는 ‘사람이 바로 연 이동’ 인지를 보는데 둘째 요청은
@@ -460,6 +473,10 @@ const ACCOUNTBOOK_WORKER = {
       // 없으면 화면 없는 카카오 로그인을 한 번 해 본 뒤 로그인 화면으로 간다(auth/kakao-room-open.js kakaoRoomEntryResponse).
       const kakaoRoomEntry = await kakaoRoomEntryResponse(request, env, url, ctx);
       if (kakaoRoomEntry) return kakaoRoomEntry;
+      // V22.9.154: 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 — 방 열기가 그 방의 은퇴 표식을 보고 보낸 서명 주소(/my?room_gone=…)는
+      // 로그인·자동 로그인 전에 ‘이 방의 가계부는 지워졌어요’ 안내로 끝낸다(auth/room-reauth.js). 서명이 틀리거나 지났으면 /my 로 보낸다.
+      const roomRetiredNotice = await roomRetiredNoticeResponseV229154(request, env, url);
+      if (roomRetiredNotice) return roomRetiredNotice;
 
       const hiddenFeature = hiddenIncompleteFeatureResponse(request, env, url);
       if (hiddenFeature) return hiddenFeature;
@@ -556,6 +573,16 @@ const ACCOUNTBOOK_WORKER = {
       }
       if (url.pathname === "/my/account-reauth" && request.method === "POST") {
         return await handleAccountReauth(request, env);
+      }
+      // V22.9.154: 카카오톡에서 본인 확인(웹에서 번호 받기 → 카카오톡에서 ‘본인확인 번호’ → 웹에서 마치기). auth/room-reauth.js.
+      if (url.pathname === "/my/room-reauth" && request.method === "GET") {
+        return await handleRoomReauthPageV229154(request, env, url);
+      }
+      if (url.pathname === "/my/room-reauth/start" && request.method === "POST") {
+        return await handleRoomReauthStartV229154(request, env);
+      }
+      if (url.pathname === "/my/room-reauth/finish" && request.method === "POST") {
+        return await handleRoomReauthFinishV229154(request, env);
       }
 
       if (url.pathname === "/my/kakao-claim" && request.method === "GET") {
@@ -866,6 +893,13 @@ const ACCOUNTBOOK_WORKER = {
 
       if (url.pathname === "/admin/recurring/apply" && request.method === "POST") {
         return await handleRecurringApply(request, env);
+      }
+
+      // V22.9.154 관리 화면: 찾기·가계부·사용자 주소는 관리자 세션을 먼저 본다 — 운영자 브라우저에 사용자 로그인이 함께 있어도 사용자 화면에 가려지지 않는다.
+      // 모르는 하위 주소는 null 을 돌려 아래 경로(끝내 404)로 간다. /households 의 사용자 화면 동작은 그대로다.
+      if (url.pathname === "/admin/find" || url.pathname === "/admin/find/" || url.pathname.startsWith("/admin/households") || url.pathname.startsWith("/admin/users")) {
+        const consoleResponse = await routeAdminConsoleV229154(request, env, url);
+        if (consoleResponse) return consoleResponse;
       }
 
       if (url.pathname === "/households" && request.method === "GET") {
@@ -1632,6 +1666,15 @@ const ACCOUNTBOOK_WORKER = {
       return jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404);
     } catch (err) {
       if (err?.httpStatus === 400 || err?.httpStatus === 413) return jsonResponse({ ok: false, error: err.httpStatus === 413 ? "body_too_large" : "invalid_body", message: "입력 내용을 확인해 주세요." }, err.httpStatus);
+      // V22.9.154 Codex 처음 검토 P1: 관리자가 주소로 고른 가계부를 id 로 읽지 못했다(withRequestedAdminHouseholdsV229154). 첫 가계부로 넘어가지 않고
+      // 잠시 뒤 다시 하라는 503 으로 답한다(화면 GET 은 안전모드 화면, 그 밖은 JSON).
+      if (err?.code === "admin_household_read_failed") {
+        let readFailUrl = null;
+        try { readFailUrl = new URL(request.url); } catch (_urlErr) {}
+        rememberOpsEvent({ kind: "admin_household_read_failed", severity: "warn", path: readFailUrl?.pathname || "", method: request.method || "GET", detail: safeError(err?.cause || err) });
+        if (readFailUrl && request.method === "GET" && !isJsonApiPath(readFailUrl.pathname)) return htmlResponse(renderEmergencyErrorHtml(readFailUrl, err, "가계부를 읽지 못했어요"), 503);
+        return jsonResponse({ ok: false, error: "household_read_failed", reason: "household_read_failed", message: "가계부를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요." }, 503);
+      }
       let failedRequestUrl = null;
       try { failedRequestUrl = new URL(request.url); } catch (_urlErr) {}
       logWorkerError({ event: "unhandled_request_error", path: failedRequestUrl?.pathname || "", method: request.method || "GET", error: err });

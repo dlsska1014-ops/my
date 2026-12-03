@@ -201,6 +201,37 @@ async function lookupMemberCodeV229121(env, code = "", { remember = true, ctx = 
   return result;
 }
 
+// V22.9.154 관리 화면(Codex 처음 검토 P1): 권한을 주는 화면은 첫 일치 하나가 아니라 맞는 사람을 모두 본다 — 번호는 40비트라 다른 두 사람이 같은
+// 번호일 수 있다. 기억 줄(다시 계산해 맞는 것만) + 최근 가입 500명 훑기의 모든 일치를 모은다. 기억 줄은 쓰지 않는다(관리자 화면 GET).
+// 돌려주는 값: { userIds, available, scanFailed, cacheFailed, incomplete }. 훑기가 실패하면 scanFailed, 기억 줄을 읽지 못했거나(오류·배열 아님) 그 줄의 값을
+// 읽을 수 없으면 cacheFailed(Codex 재검토 P1 #3 — 예전에는 기억 줄 실패를 ‘기억된 사람 없음’ 으로 봐서, 기억 줄에만 있는 다른 사람을 모른 채 훑기에서
+// 찾은 한 사람에게 권한을 줬다). 둘 중 하나라도 실패하면 incomplete — 같은 번호의 다른 사람이 없는지 모르니 부르는 쪽은 권한을 쓰지 않는다. DB 호출 2.
+// 번호는 그 사람이 ‘내 계정·보안’ 화면을 연 뒤(화면이 보내는 신호 — memberCodeSeenResponseV229121)나 후원자 저장 때 기억되고, 그 밖에는 최근 500명 안에서만 찾는다.
+async function memberCodeCandidatesV229154(env, code = "") {
+  const canonical = normalizeMemberCodeV229121(code);
+  const result = { userIds: [], available: memberCodeAvailableV229121(env), scanFailed: false, cacheFailed: false, incomplete: false };
+  if (!canonical || !result.available) return result;
+  const key = await memberCodeKeyV229121(env);
+  if (!key) return { ...result, available: false };
+  const found = new Set();
+  const [cachedRows, users] = await Promise.all([
+    supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(memberCodeSettingsKeyV229121(canonical))}&select=value&limit=1`, { method: "GET" }).catch(() => null),
+    supabase(env, `/rest/v1/users?select=id&order=created_at.desc,id.desc&limit=${MEMBER_CODE_SCAN_LIMIT_V229121}`, { method: "GET" }).catch(() => null),
+  ]);
+  const cacheRow = Array.isArray(cachedRows) ? cachedRows[0] : null;
+  const cached = cacheRow ? memberCodeCachedUserIdV229121(cacheRow.value) : "";
+  const cacheFailed = !Array.isArray(cachedRows) || (!!cacheRow && !cached);
+  if (cached && await memberCodeWithKeyV229121(key, cached) === canonical) found.add(cached);
+  if (!Array.isArray(users)) return { ...result, userIds: [...found], scanFailed: true, cacheFailed, incomplete: true };
+  const ids = users.map((row) => String(row?.id ?? "").trim()).filter(Boolean);
+  for (let start = 0; start < ids.length; start += MEMBER_CODE_SCAN_CHUNK_V229121) {
+    const chunk = ids.slice(start, start + MEMBER_CODE_SCAN_CHUNK_V229121);
+    const codes = await Promise.all(chunk.map((id) => memberCodeWithKeyV229121(key, id)));
+    codes.forEach((value, index) => { if (value === canonical) found.add(chunk[index]); });
+  }
+  return { ...result, userIds: [...found], cacheFailed, incomplete: cacheFailed };
+}
+
 // V22.9.121: 기억 줄은 화면 GET 에서 쓰지 않는다. 모든 화면의 미리 렌더링 규칙(conservative)이 ‘내 계정·보안’ 을 누르기 시작할 때 미리 열고
 // 누르면 그 화면을 그대로 쓴다 — GET 에서 쓰면 ‘링크된 주소를 GET 으로 열어도 데이터가 바뀌지 않는다’ 는 약속(validate-speculation-rules-v2297)이
 // 깨지고, 미리 렌더링을 빼면 크롬 계열의 앱 안 방문이 빠진다. 그래서 /support 방문 신호(V22.9.97)처럼 화면이 실제로 보일 때(미리 렌더링된 화면은
@@ -240,7 +271,7 @@ async function memberCodeSeenResponseV229121(request, env, url, ctx = null) {
 // @build:exports-start
 export {
   MEMBER_CODE_SEEN_SCRIPT_V229121, lookupMemberCodeV229121, memberCodeAvailableV229121,
-  memberCodeForUserV229121, memberCodeSeenResponseV229121, memberCodesForUsersV229121,
-  normalizeMemberCodeV229121,
+  memberCodeCandidatesV229154, memberCodeForUserV229121, memberCodeSeenResponseV229121,
+  memberCodesForUsersV229121, normalizeMemberCodeV229121,
 };
 // @build:exports-end

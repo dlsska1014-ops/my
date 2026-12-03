@@ -32,6 +32,13 @@ async function fetchUserIdentityLinks(env) {
   return parseStrictSettingsObject(value, "user_identity_links");
 }
 
+// V22.9.154(Codex 검토 P2 — 화면 하나가 전역 식별 링크 표를 판정마다 따로 읽음): 같은 화면의 판정들(비밀번호·카카오 로그인·카카오톡 본인 확인)이
+// 표를 한 번만 읽게 하는 읽기 함수. 처음 부를 때 읽고 그 약속을 다시 준다(실패도 같은 실패 — 판정마다 ‘읽지 못함’ 이 같다). 요청 하나 안에서만 쓴다.
+function identityLinksLoaderV229154(env) {
+  let pending = null;
+  return () => (pending ||= fetchUserIdentityLinks(env));
+}
+
 async function saveUserIdentityLinks(env, links = {}) {
   const clean = safeObject(links);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -140,13 +147,14 @@ async function findUserByLocalLoginIdentity(env, nickname = "", accessCode = "")
   return null;
 }
 
-async function hasBackupLoginIdentity(env, user = {}, detail = null) {
+async function hasBackupLoginIdentity(env, user = {}, detail = null, options = {}) {
   const uid = String(user?.id || "").trim();
   if (!uid) return false;
   try {
     if (await fetchStrongIdentityForUser(env, "local", uid)) return true;
     if (String(user?.kakao_user_key || "").startsWith("local_web:")) return true;
-    const links = await fetchUserIdentityLinks(env);
+    // V22.9.154: 같은 화면의 다른 판정과 한 번 읽은 표를 함께 쓴다(identityLinksLoaderV229154 — 받지 않으면 따로 읽는다).
+    const links = typeof options?.identityLinks === "function" ? await options.identityLinks() : await fetchUserIdentityLinks(env);
     return Object.entries(safeObject(links)).some(([key, value]) => String(key || "").startsWith("local_web:") && String(safeObject(value).user_id || "") === uid);
   } catch (err) {
     // A temporary identity lookup problem must not break login, household, or
@@ -158,13 +166,13 @@ async function hasBackupLoginIdentity(env, user = {}, detail = null) {
   }
 }
 
-async function hasKakaoLoginIdentity(env, user = {}, detail = null) {
+async function hasKakaoLoginIdentity(env, user = {}, detail = null, options = {}) {
   const uid = String(user?.id || "").trim();
   if (!uid) return false;
   try {
     if (await fetchStrongIdentityForUser(env, "kakao", uid)) return true;
     if (String(user?.kakao_user_key || "").startsWith("kakao_login:")) return true;
-    const links = await fetchUserIdentityLinks(env);
+    const links = typeof options?.identityLinks === "function" ? await options.identityLinks() : await fetchUserIdentityLinks(env);
     return Object.entries(safeObject(links)).some(([key, value]) => String(key || "").startsWith("kakao_login:") && String(safeObject(value).user_id || "") === uid);
   } catch (err) {
     rememberOpsEvent({ kind: "kakao_identity_lookup_failed", severity: "warn", path: "", method: "", detail: safeError(err) });
@@ -333,7 +341,7 @@ function clearHouseholdDeleteReauthCookie() {
 
 // V22.9.126 FC-9: 소유자 양도도 같은 쿠키·같은 5분 표를 쓴다. 용도(household-delete·owner-transfer)를 내용과 서명 문자열 둘 다에 넣어
 // 삭제용 표로 양도하거나 양도용 표로 삭제하지 못하게 한다. 용도를 주지 않으면 예전 삭제 표와 같은 바이트다.
-async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = "", purpose = "household-delete") {
+async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = "", purpose = "household-delete", { via = "" } = {}) {
   const payload = {
     v: 1,
     purpose: "household-delete",
@@ -343,6 +351,8 @@ async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = ""
   };
   if (purpose === "owner-transfer") payload.purpose = "owner-transfer";
   else if (purpose !== "household-delete") throw new Error("household_reauth_purpose_invalid");
+  // V22.9.154: 카카오톡 번호 확인(auth/room-reauth.js)으로 준 표에는 via 를 단다 — 칸의 ‘확인 완료’ 글만 가르고 확인 규칙은 같다.
+  if (via === "room") payload.via = "room";
   if (!payload.user_id || !payload.household_id) throw new Error("household_delete_reauth_target_required");
   const data = base64UrlEncodeText(JSON.stringify(payload));
   const signature = await hmacSha256(userSessionSecret(env), `${payload.purpose}:${data}`);
@@ -461,11 +471,12 @@ export {
   boundedFormRequest, clearHouseholdDeleteReauthCookie, effectiveKakaoLoginOwner,
   ensureKakaoLoginUser, fetchStrongIdentityForUser, fetchUserIdentityLinks, findUserByKakaoLoginId,
   findUserByLocalLoginIdentity, handleAccountReauth, hasBackupLoginIdentity, hasKakaoLoginIdentity,
-  householdDeleteReauthCookieName, isPlaceholderUserNickname, kakaoLoginIdentityMatchesUser,
-  linkKakaoLoginToUser, lookupKakaoLoginOwner, makeCredentialProof, makeDeleteRestoreTicket,
-  makeHouseholdDeleteReauthToken, makeQuickUndoTicket, normalizeLocalLoginName,
-  passwordReauthErrorCodeV229126, quickUndoFingerprint, readDeleteRestoreTicket, readPurposeToken,
-  readQuickUndoTicket, replaceLocalLoginForUser, saveUserIdentityLinks, signedPurposeToken,
-  verifyCredentialProof, verifyHouseholdDeleteReauth, verifyPasswordReauth,
+  householdDeleteReauthCookieName, identityLinksLoaderV229154, isPlaceholderUserNickname,
+  kakaoLoginIdentityMatchesUser, linkKakaoLoginToUser, lookupKakaoLoginOwner, makeCredentialProof,
+  makeDeleteRestoreTicket, makeHouseholdDeleteReauthToken, makeQuickUndoTicket,
+  normalizeLocalLoginName, passwordReauthErrorCodeV229126, quickUndoFingerprint,
+  readDeleteRestoreTicket, readPurposeToken, readQuickUndoTicket, replaceLocalLoginForUser,
+  saveUserIdentityLinks, signedPurposeToken, verifyCredentialProof, verifyHouseholdDeleteReauth,
+  verifyPasswordReauth,
 };
 // @build:exports-end

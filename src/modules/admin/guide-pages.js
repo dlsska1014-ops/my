@@ -5,7 +5,9 @@ import { verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { fetchCustomCategories } from "../settings/categories-keywords.js";
 import { fetchPaymentAssets } from "../settings/payment-assets.js";
 import { fetchReservePlans } from "../settings/reserve-plans.js";
-import { fetchAdminHouseholds, fetchAdminRows } from "../data/households-members-rows.js";
+import {
+  adminExactCountV229154, fetchAdminHouseholds, fetchAdminRows,
+} from "../data/households-members-rows.js";
 import { userHouseholdRoleLabel } from "./ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { inspectKakaoLoginConfig, verifyUserSession } from "../auth/user-session.js";
@@ -22,7 +24,7 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 async function handleUiPolishCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const cards = [
@@ -39,7 +41,7 @@ async function handleUiPolishCheckPage(request, env, url) {
 async function handleDeploymentCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const rows = householdId ? await fetchAdminRows(env, { month, householdId, type: "all" }) : [];
@@ -47,9 +49,11 @@ async function handleDeploymentCheckPage(request, env, url) {
   const categories = householdId ? await fetchCustomCategories(env, householdId) : [];
   const payments = householdId ? await fetchPaymentAssets(env, householdId) : [];
   const reserves = householdId ? await fetchReservePlans(env, householdId) : [];
+  // V22.9.154 Codex 처음 검토 P2: 가계부 수는 고르기 목록(맨 처음 + 최근 200곳)의 길이가 아니라 정확한 수다(셀 수 없으면 목록 길이 + ‘이상’).
+  const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
   const checks = [
     ["기본 접속", true, "/health, /app, /menu"],
-    ["가계부", households.length > 0, `${households.length}개`],
+    ["가계부", households.length > 0, Number.isFinite(householdTotal) ? `${householdTotal}개` : `${households.length}개 이상`],
     ["기록 데이터", rows.length >= 0, `${rows.length}건`],
     ["예산 설정", budgets.some((b) => Number(b.amount || 0) > 0), `${budgets.length}개`],
     ["분류·키워드", categories.length >= 0, `${categories.length}개`],
@@ -224,7 +228,7 @@ async function handleKakaoGroupLinksPage(request, env, url) {
   const map = await fetchKakaoGroupLinkMap(env);
   const entries = Object.entries(map || {}).sort((a, b) => String(b[1]?.linked_at || "").localeCompare(String(a[1]?.linked_at || "")));
   const rows = entries.map(([key, item]) => `<tr><td><code>${escapeHtml(maskKakaoGroupKey(key))}</code></td><td><b>${escapeHtml(item.household_name || item.household_id || "가계부")}</b><br/><span class="muted">${escapeHtml(item.household_id || "")}</span></td><td>${escapeHtml(item.invite_code || "")}</td><td>${escapeHtml(item.linked_by || "")}</td><td>${escapeHtml(item.linked_at || "")}</td></tr>`).join("") || `<tr><td colspan="5">저장된 그룹방 연결이 아직 없습니다.</td></tr>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>단톡방 연결 점검</title><style>${kakaoGroupFlowBaseStyle()}</style></head><body>${renderUnifiedNav("group-household-links", { role: "admin" })}<main class="wrap"><section class="hero"><h1>단톡방-가계부 연결 점검</h1><p>관리자 전용 화면입니다. 그룹방 식별키는 일부 마스킹해서 표시합니다.</p><p><a class="btn" href="/kakao-group-flow">단톡방 연결 흐름</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="card"><h2>연결 목록</h2><div class="tableWrap"><table><thead><tr><th>그룹키</th><th>가계부</th><th>초대코드</th><th>연결자</th><th>연결시각</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">이 정보는 Supabase의 방별 연결 설정을 기준으로 조회하며, 기존 kakao_group_links 값은 호환용 미러로만 유지합니다.</p></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>단톡방 연결 점검</title><style>${kakaoGroupFlowBaseStyle()}</style></head><body>${renderUnifiedNav("group-household-links", { role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>단톡방-가계부 연결 점검</h1><p>관리자 전용 화면입니다. 그룹방 식별키는 일부 마스킹해서 표시합니다.</p><p><a class="btn" href="/kakao-group-flow">단톡방 연결 흐름</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="card"><h2>연결 목록</h2><div class="tableWrap"><table><thead><tr><th>그룹키</th><th>가계부</th><th>초대코드</th><th>연결자</th><th>연결시각</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">이 정보는 Supabase의 방별 연결 설정을 기준으로 조회하며, 기존 kakao_group_links 값은 호환용 미러로만 유지합니다.</p></section></main></body></html>`);
 }
 
 async function handleKakaoLoginRecoveryGuidePage(request, env, url) {

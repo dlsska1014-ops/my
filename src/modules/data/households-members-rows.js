@@ -14,8 +14,70 @@ import { supabase } from "./supabase-client.js";
 import { escapeHtml, nextMonthStart } from "../domain/transactions-core.js";
 // @build:imports-end
 
-async function fetchAdminHouseholds(env) {
-  return (await supabase(env, "/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.asc", { method: "GET" })) || [];
+// V22.9.154 관리 화면: 예전에는 모든 가계부를 오래된 순으로 한도 없이 읽어, 운영 API 가 1,000줄에서 잘라 1,000곳 뒤에 만든 가계부를 어느 관리자 화면에서도
+// 고를 수 없었고(가장 최근 가계부가 늘 빠졌다) 요청마다 수천 줄을 읽었다. 이제 맨 처음 가계부 하나 + 최근 200곳(보여 주는 순서는 예전처럼 오래된 것부터)에,
+// 주소·폼으로 고른 가계부(requestedIds)를 id 로 바로 읽어 붙인다. 맨 처음 가계부를 앞에 두는 것은 주소에 가계부가 없을 때 고르는 첫 가계부(households[0])를
+// 예전과 같게 두려는 것이다. 그 밖의 가계부는 /admin/households(쪽 나눔)·/admin/find 로 찾는다.
+const ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154 = 200;
+
+async function fetchAdminHouseholds(env, requestedIds = []) {
+  const select = "select=id,name,invite_code,created_at";
+  // V22.9.154 재검토 #13: 최근 목록·맨 처음 가계부 읽기가 실패해도 주소 가계부 읽기 실패와 같은 코드(admin_household_read_failed)로 던진다 — 관리자 /app 등이
+  // 500 안전 화면이 아니라 503 ‘가계부를 읽지 못했어요’ 로 답한다(라우터·safeHtmlRoute). 목록을 못 읽은 채 다른 가계부로 그리지 않는 것은 예전과 같다.
+  let recent;
+  let first;
+  try {
+    [recent, first] = await Promise.all([
+      supabase(env, `/rest/v1/households?${select}&order=created_at.desc,id.desc&limit=${ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154}`, { method: "GET" }),
+      supabase(env, `/rest/v1/households?${select}&order=created_at.asc,id.asc&limit=1`, { method: "GET" }),
+    ]);
+  } catch (cause) {
+    throw Object.assign(new Error("admin_household_read_failed"), { code: "admin_household_read_failed", cause });
+  }
+  const list = safeArray(recent).slice().reverse();
+  const oldest = safeArray(first)[0];
+  if (oldest?.id && !list.some((h) => String(h?.id || "") === String(oldest.id))) list.unshift(oldest);
+  return withRequestedAdminHouseholdsV229154(env, list, requestedIds);
+}
+
+// 목록에 없는 고른 가계부(최대 5곳)를 id 로 읽어 뒤에 붙인다. 없는 가계부면 목록 그대로(고른 가계부가 없다는 안내 — 404 — 는 각 화면의 길).
+// V22.9.154 Codex 처음 검토 P1: 예전에는 읽기가 실패해도 목록 그대로 돌려줘, 관리자 /app 이 주소의 가계부 대신 첫 가계부로 넘어가 다른 가계부에
+// 기록할 수 있었다. 이제 읽기 실패는 던진다(code admin_household_read_failed — 라우터가 503 으로 답한다). uuid 는 대소문자 없이 견준다(DB 의 uuid 비교와 같게).
+// options.soft: 고른 가계부를 목록에 대 보기만 하는 복구 POST(후보 고르기·최종 확인·적용·되돌리기)는 읽기가 실패하면 예전처럼 목록 그대로 둔다 —
+// 그 화면들은 목록에 없는 가계부면 멈추므로(SIM-7) 다른 가계부로 넘어가지 않는다.
+async function withRequestedAdminHouseholdsV229154(env, households = [], requestedIds = [], options = {}) {
+  const list = safeArray(households);
+  const have = new Set(list.map((h) => String(h?.id || "").toLowerCase()));
+  const wanted = [...new Set((Array.isArray(requestedIds) ? requestedIds : [requestedIds])
+    .map((id) => String(id ?? "").trim().toLowerCase())
+    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) && !have.has(id)))].slice(0, 5);
+  if (!wanted.length) return list;
+  let rows;
+  try {
+    rows = await supabase(env, `/rest/v1/households?id=in.(${wanted.join(",")})&select=id,name,invite_code,created_at`, { method: "GET" });
+  } catch (cause) {
+    if (options.soft === true) return list;
+    throw Object.assign(new Error("admin_household_read_failed"), { code: "admin_household_read_failed", cause });
+  }
+  if (!Array.isArray(rows)) {
+    if (options.soft === true) return list;
+    throw Object.assign(new Error("admin_household_read_failed"), { code: "admin_household_read_failed" });
+  }
+  const extra = rows.filter((h) => h && wanted.includes(String(h.id || "").toLowerCase()));
+  return extra.length ? [...list, ...extra] : list;
+}
+
+// V22.9.154 Codex 처음 검토 P2: 전체 수(가계부·참여자 …)는 고르기 목록의 길이가 아니라 정확한 수로 보인다 — HEAD + count=exact 한 번.
+// 응답에 수가 없거나 읽기가 실패하면 null(목록 전체를 다시 읽어 세지 않는다 — 요청당 DB 호출 상한).
+async function adminExactCountV229154(env, path) {
+  try {
+    const response = await supabase(env, path, { method: "HEAD", headers: new Headers({ prefer: "count=exact", "range-unit": "items" }), rawHeadResponse: true });
+    if (!response?.ok) return null;
+    const match = String(response.headers.get("content-range") || "").match(/\/(\d+)$/);
+    return match ? Number(match[1]) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 async function fetchRowsByPlainIds(env, table = "", ids = [], select = "*") {
@@ -56,7 +118,11 @@ async function getScopedHouseholdsForPage(request, env) {
     const memberships = await fetchUserHouseholds(env, userId);
     return { userId, adminOk, households: memberships.filter((h) => canReadMyHousehold(h.role)), memberships, scope: "user" };
   }
-  if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env), scope: "admin" };
+  if (adminOk) {
+    // 사용자 API 는 ?household= 로도 가계부를 고른다 — 둘 다 id 로 바로 읽어 붙인다(최근 200곳 밖이어도 404 가 아니게).
+    const params = new URL(request.url).searchParams;
+    return { userId: "", adminOk, households: await fetchAdminHouseholds(env, [params.get("household_id") || "", params.get("household") || ""]), scope: "admin" };
+  }
   return { userId: "", adminOk: false, households: [], scope: "none" };
 }
 
@@ -275,6 +341,21 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
     ),
     aliasesPromise,
   ]);
+  const list = await householdMemberEntriesV229154(env, rawMembers, embedded, aliases);
+  // V22.9.154 재검토 #1(CSV 지출자 이름): 명단은 한 번의 읽기라 서버가 1,000줄에서 자른다. 잘렸을 수 있으면 표시해 두고, 그 명단으로 이름을 붙이는 곳
+  // (CSV)이 기록에 나온 사람 가운데 명단에 없는 사람의 지금 참여 여부를 따로 읽는다(completeSpenderMembersV229154). 숨은 값이라 목록·JSON 에는 나오지 않는다.
+  Object.defineProperty(list, "rosterMaybeCappedV229154", { value: safeArray(rawMembers).length >= HOUSEHOLD_ROSTER_PAGE_V229154 });
+  Object.defineProperty(list, "aliasesV229154", { value: aliases });
+  // 같은 요청의 보충 읽기가 몇 번 부를지 미리 셀 때 쓴다(사용자 줄을 함께 읽었으면 조각마다 한 번, 아니면 사용자 줄 한 번 더).
+  Object.defineProperty(list, "embeddedV229154", { value: embedded === true });
+  return list;
+}
+
+// 명단 한 번 읽기의 서버 상한(PostgREST max-rows). 이만큼 읽혔으면 뒤가 잘렸을 수 있다.
+const HOUSEHOLD_ROSTER_PAGE_V229154 = 1000;
+
+// 참여 줄(사용자 줄을 함께 읽었으면 embedded) → 화면·CSV 가 쓰는 참여자 목록. fetchHouseholdMembers 와 completeSpenderMembersV229154 가 같은 규칙으로 쓴다.
+async function householdMemberEntriesV229154(env, rawMembers = [], embedded = false, aliases = {}) {
   const members = dedupeMemberRowsByKey(rawMembers, "user_id");
   const userRows = embedded
     ? members.map((member) => member.users).filter((user) => user && user.id)
@@ -301,6 +382,42 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   // 쓰는 숨은 값이다(백업 가져오기).
   for (const member of list) Object.defineProperty(member, "storedAliasV229152", { value: String(aliases[member.user_id] || "").trim() });
   return list;
+}
+
+// V22.9.154 재검토 #1(CSV 지출자 이름): 명단(fetchHouseholdMembers)이 1,000줄에서 잘렸을 수 있으면, 기록에 나온 사용자 가운데 명단에 없는 사람의 지금 참여 줄을
+// 그 사람들만 골라 읽어 명단에 더한다 — 1,000줄 밖의 지금 참여자가 CSV 에 ‘이전 구성원’ 으로 나가지 않게. 명단이 잘리지 않았으면(대부분) 저장소를 부르지 않는다.
+// 100명씩 한 번(명단을 사용자 줄과 함께 읽지 못한 곳이면 사용자 줄 한 번 더 — 둘)이고, 이 요청의 남은 호출 몫으로 끝까지 읽을 수 없으면 읽기 전에 몫 부족
+// 오류(row_limit_exceeded, budget)로 멈춘다. 읽는 사이 몫이 떨어져도(드물게 함께 읽기가 중간에 거절될 때) 같은 오류로 바꿔 부르는 쪽이 몫 부족으로 알린다.
+// 관리자 CSV·사용자 백업 CSV 가 같은 함수를 쓴다. 이름 번호(‘카카오사용자 2’ 꼴)는 읽은 사람들 사이의 차례로 매긴다.
+async function completeSpenderMembersV229154(env, householdId = "", rows = [], members = []) {
+  if (!members?.rosterMaybeCappedV229154) return members;
+  const known = new Set(safeArray(members).map((member) => String(member?.user_id || "")));
+  const missing = [...new Set(safeArray(rows).map((t) => String(t?.user_id || "").trim()).filter((id) => id && !known.has(id)))].sort();
+  if (!missing.length) return members;
+  const chunks = [];
+  for (let offset = 0; offset < missing.length; offset += 100) chunks.push(missing.slice(offset, offset + 100));
+  const perChunk = members.embeddedV229154 === true ? 1 : 2;
+  const budget = env?.__AB_DB_BUDGET;
+  if (budget && Number(budget.used || 0) + Number(budget.reserved || 0) + chunks.length * perChunk > Number(budget.limit || 50)) throw rowBudgetExceededError(null);
+  const quoted = (id) => `"${id.replace(/["\\]/g, (ch) => `\\${ch}`)}"`;
+  const supplement = [];
+  try {
+    for (const chunk of chunks) {
+      const memberPath = `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=in.(${chunk.map((id) => encodeURIComponent(quoted(id))).join(",")})`;
+      const { rows: rawMembers, embedded } = await supabaseWithEmbedFallback(
+        env,
+        "household_members_users",
+        `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&order=created_at.asc,user_id.asc`,
+        `${memberPath}&select=user_id,role,created_at&order=created_at.asc,user_id.asc`,
+      );
+      const found = safeArray(rawMembers).filter((row) => chunk.includes(String(row?.user_id || "")));
+      supplement.push(...await householdMemberEntriesV229154(env, found, embedded, safeObject(members.aliasesV229154)));
+    }
+  } catch (err) {
+    if (String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") throw rowBudgetExceededError(null);
+    throw err;
+  }
+  return supplement.length ? [...safeArray(members), ...supplement] : members;
 }
 
 async function fetchAllHouseholdMembersMap(env, households = []) {
@@ -881,15 +998,15 @@ async function fetchAdminRowsRange(env, { householdId = "", start = "", end = ""
 }
 // @build:exports-start
 export {
-  attachSpenderNames, attachSpenderNamesWithHistory, bestRoleFromRows, countHouseholdTransactions,
-  dedupeMemberRowsByKey, distinctPersonLabels, fetchAdminHouseholds, fetchAdminRows,
-  fetchAdminRowsRange, fetchAnalysisRowsRange, fetchFormerSpenderMembers,
-  fetchHouseholdMemberCounts, fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows,
-  fetchRowsByPlainIds, getScopedHouseholdsForPage, householdPersonLabels,
-  isDefaultMemberNameShapeV229152, isRowLimitExceededError, isRowsChangedDuringReadError,
-  legacyMemberLabelCandidatesV229152, memberAliasSettingsKey, memberNameMap,
-  normalizeMemberAliasMap, renderSpenderOptions, roleRank, roomViewRoleV229130,
-  roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold, supabaseExactCount,
-  usableMemberAliasV229152,
+  adminExactCountV229154, attachSpenderNames, attachSpenderNamesWithHistory, bestRoleFromRows,
+  completeSpenderMembersV229154, countHouseholdTransactions, dedupeMemberRowsByKey,
+  distinctPersonLabels, fetchAdminHouseholds, fetchAdminRows, fetchAdminRowsRange,
+  fetchAnalysisRowsRange, fetchFormerSpenderMembers, fetchHouseholdMemberCounts,
+  fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows, fetchRowsByPlainIds,
+  getScopedHouseholdsForPage, householdPersonLabels, isDefaultMemberNameShapeV229152,
+  isRowLimitExceededError, isRowsChangedDuringReadError, legacyMemberLabelCandidatesV229152,
+  memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap, renderSpenderOptions, roleRank,
+  roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold,
+  supabaseExactCount, usableMemberAliasV229152, withRequestedAdminHouseholdsV229154,
 };
 // @build:exports-end

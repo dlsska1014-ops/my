@@ -12,7 +12,7 @@ import { fetchAdminHouseholds } from "../data/households-members-rows.js";
 import { renderServerLoginHtml } from "./dashboard-page.js";
 import { safeNavHouseholdId } from "./ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
-import { householdChoiceLabelV229118 } from "../my/access-control.js";
+import { householdChoiceLabelV229118, householdNotFoundResponse } from "../my/access-control.js";
 import { optionalSupabase } from "../domain/budgets.js";
 import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
@@ -248,9 +248,11 @@ function canonicalRouteRows(month = currentMonthKst(), householdId = "") {
 async function handleRouteAuditPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
-  const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
-  const selectedHousehold = households.find((h) => h.id === householdId) || households[0] || null;
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
+  // V22.9.154 Codex 처음 검토 P1: 주소의 가계부가 없으면 첫 가계부의 주소로 바꿔 그리지 않는다(404). 주소에 가계부가 없을 때만 첫 가계부(예전 그대로).
+  const requestedId = String(url.searchParams.get("household_id") || "").trim();
+  const selectedHousehold = requestedId ? households.find((h) => String(h.id).toLowerCase() === requestedId.toLowerCase()) || null : households[0] || null;
+  if (requestedId && !selectedHousehold) return householdNotFoundResponse({ env, requestedId, listHref: "/admin/households" });
   const rows = canonicalRouteRows(month, selectedHousehold?.id || "");
   const body = rows.map(([label, href, purpose]) => `<tr><td><b>${escapeHtml(label)}</b></td><td><a href="${escapeHtml(href)}">${escapeHtml(href)}</a></td><td>${escapeHtml(purpose)}</td><td><span class="ok">표준</span></td></tr>`).join("");
   return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>경로 점검</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1100px;margin:0 auto;padding:18px}.hero{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;box-shadow:0 10px 28px rgba(15,23,42,.055);margin:14px 0}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e7eb;border-radius:18px;overflow:hidden}td,th{border-bottom:1px solid #e5e7eb;padding:11px;text-align:left;font-size:14px}a{color:#2563eb;font-weight:900}.ok{display:inline-flex;border-radius:999px;background:#dcfce7;color:#166534;padding:5px 9px;font-size:12px;font-weight:1000}.note{color:#64748b;line-height:1.6}</style></head><body>${renderUnifiedNav("route-audit", { month, householdId: selectedHousehold?.id || "" })}<main class="wrap"><section class="hero"><h1>경로 점검</h1><p class="note">화면마다 메뉴명이 달라지지 않도록 표준 메뉴명과 진입 경로를 한 곳에서 확인합니다.</p><form class="filters" method="get" action="/route-audit"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === selectedHousehold?.id ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">기준 변경</button></form></section><table><thead><tr><th>표준 메뉴명</th><th>표준 경로</th><th>용도</th><th>상태</th></tr></thead><tbody>${body}</tbody></table></main></body></html>`);

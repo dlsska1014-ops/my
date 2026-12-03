@@ -70,6 +70,9 @@ async function safeHtmlRoute(request, url, handler, label = "화면") {
   } catch (err) {
     logWorkerError({ event: "safe_html_route_error", path: url?.pathname || "", method: request?.method || "GET", label, error: err });
     rememberOpsEvent({ kind: "route_error", severity: "error", path: url?.pathname || "", method: request?.method || "GET", label, detail: safeError(err) });
+    // V22.9.154 Codex 처음 검토 P1: 관리자가 주소로 고른 가계부를 id 로 읽지 못했으면(withRequestedAdminHouseholdsV229154) 첫 가계부로 그리지 않고
+    // 잠시 뒤 다시 하라는 503 이다(라우터 끝의 같은 규칙 — 이 감싸개가 먼저 받는 화면도 같게).
+    if (err?.code === "admin_household_read_failed") return htmlResponse(renderEmergencyErrorHtml(url, err, "가계부를 읽지 못했어요"), 503);
     return htmlResponse(renderEmergencyErrorHtml(url, err, `${label}을 안전모드로 전환했어요`), 500);
   }
 }
