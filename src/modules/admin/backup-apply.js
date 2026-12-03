@@ -90,7 +90,7 @@ async function handleBackupCandidateSelectPost(request, env) {
     const month = view.month;
     const formHouseholdId = String(form.get("household_id") || "").trim();
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
-    households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()]);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
       return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId }), 400);
     }
@@ -251,7 +251,7 @@ async function handleImportFinalCheckPost(request, env) {
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
     const householdId = String(form.get("household_id") || "").trim();
-    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId]);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
     }
@@ -269,7 +269,7 @@ async function handleImportFinalCheckPost(request, env) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: "후보 계획 파일 구조를 먼저 확인해야 합니다." }), 400);
     }
     const planHouseholdId = importPlanHouseholdV229126(plan);
-    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId]);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
     if (!planHouseholdId) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: importPlanHouseholdMissingV229126("확인하지 않았습니다.") }), 400);
     }
@@ -342,7 +342,7 @@ async function handleImportApplyPost(request, env) {
     const password = String(form.get("admin_password") || "").trim();
     month = validMonth(form.get("month")) || currentMonthKst();
     householdId = String(form.get("household_id") || "").trim();
-    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId]);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     const confirmText = String(form.get("confirm_text") || "").trim();
     if (!householdId) {
       return htmlResponse(renderImportApplyHtml({ households, month, householdId, error: "가져올 가계부를 선택해야 합니다." }), 400);
@@ -371,6 +371,8 @@ async function handleImportApplyPost(request, env) {
       return htmlResponse(renderImportApplyHtml({ households, month, householdId, validation, error: `${importPlanHouseholdMissingV229126("적용하지 않았습니다.")} 아무 행도 저장하지 않았습니다.` }), 400);
     }
     if (planHouseholdId !== householdId) {
+      // V22.9.154 Codex 처음 검토 P2: 파일의 가계부를 고른 채 다시 그린다 — 그 가계부가 최근 목록 밖이면 선택지에 없어 다른 가계부가 골라져 보였다.
+      households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
       return htmlResponse(renderImportApplyHtml({ households, month, householdId: planHouseholdId, validation, error: `${importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId)} 아무 행도 저장하지 않았습니다.` }), 400);
     }
     // V22.9.37 감사 SIM-7: 가계부는 읽어 온 목록에 있는 것만 받는다(목록을 못 읽었으면 적용하지 않는다).

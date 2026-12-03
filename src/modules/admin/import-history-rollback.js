@@ -351,7 +351,7 @@ async function handleRollbackFinalCheckPost(request, env) {
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
     const householdId = String(form.get("household_id") || "").trim();
-    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId]);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderRollbackFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
     }
@@ -371,7 +371,7 @@ async function handleRollbackFinalCheckPost(request, env) {
     // V22.9.126 FC-27b: 고른 가계부(비었으면 계획 파일의 가계부) 안에서만 읽는다.
     const planHouseholdId = typeof safeObject(plan).household_id === "string" ? safeObject(plan).household_id.trim() : "";
     const scopeHouseholdId = householdId || planHouseholdId;
-    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId]);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
     if (!scopeHouseholdId) {
       return htmlResponse(renderRollbackFinalCheckHtml({ households, month, householdId, validation, error: "되돌릴 가계부를 고른 뒤 다시 올려 주세요." }), 400);
     }

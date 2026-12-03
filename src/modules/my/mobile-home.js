@@ -981,8 +981,15 @@ async function handleMobileV8Page(request, env, url) {
     }
   } else {
     households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
-    const requestedId = url.searchParams.get("household_id") || households[0]?.id || "";
-    selectedHousehold = households.find((h) => h.id === requestedId) || households[0] || null;
+    // V22.9.154 Codex 처음 검토 P1: 주소의 가계부가 없으면 첫 가계부로 바꿔 그리지 않는다(빠른 입력·숨은 칸이 다른 가계부로 가던 길). 없으면 404,
+    // 읽기가 실패하면 fetchAdminHouseholds 가 던져 라우터가 503 으로 답한다. 주소에 가계부가 없을 때만 첫 가계부다(예전 그대로).
+    const requestedId = String(url.searchParams.get("household_id") || "").trim();
+    if (requestedId) {
+      selectedHousehold = households.find((h) => String(h.id).toLowerCase() === requestedId.toLowerCase()) || null;
+      if (!selectedHousehold) return householdNotFoundResponse({ env, requestedId, listHref: "/admin/households" });
+    } else {
+      selectedHousehold = households[0] || null;
+    }
   }
   const householdId = selectedHousehold?.id || "";
   const mobileType = url.searchParams.get("type") === "income" ? "income" : url.searchParams.get("type") === "expense" ? "expense" : "all";

@@ -5,7 +5,9 @@ import { verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { fetchCustomCategories } from "../settings/categories-keywords.js";
 import { fetchPaymentAssets } from "../settings/payment-assets.js";
 import { fetchReservePlans } from "../settings/reserve-plans.js";
-import { fetchAdminHouseholds, fetchAdminRows } from "../data/households-members-rows.js";
+import {
+  adminExactCountV229154, fetchAdminHouseholds, fetchAdminRows,
+} from "../data/households-members-rows.js";
 import { userHouseholdRoleLabel } from "./ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { inspectKakaoLoginConfig, verifyUserSession } from "../auth/user-session.js";
@@ -47,9 +49,11 @@ async function handleDeploymentCheckPage(request, env, url) {
   const categories = householdId ? await fetchCustomCategories(env, householdId) : [];
   const payments = householdId ? await fetchPaymentAssets(env, householdId) : [];
   const reserves = householdId ? await fetchReservePlans(env, householdId) : [];
+  // V22.9.154 Codex 처음 검토 P2: 가계부 수는 고르기 목록(맨 처음 + 최근 200곳)의 길이가 아니라 정확한 수다(셀 수 없으면 목록 길이 + ‘이상’).
+  const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
   const checks = [
     ["기본 접속", true, "/health, /app, /menu"],
-    ["가계부", households.length > 0, `${households.length}개`],
+    ["가계부", households.length > 0, Number.isFinite(householdTotal) ? `${householdTotal}개` : `${households.length}개 이상`],
     ["기록 데이터", rows.length >= 0, `${rows.length}건`],
     ["예산 설정", budgets.some((b) => Number(b.amount || 0) > 0), `${budgets.length}개`],
     ["분류·키워드", categories.length >= 0, `${categories.length}개`],

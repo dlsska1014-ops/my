@@ -219,6 +219,8 @@ async function handleUnifiedMenuPage(request, env, url) {
       selectedHousehold = access.selected;
     }
   } catch (err) {
+    // V22.9.154: 관리자가 주소로 고른 가계부를 읽지 못했으면 가계부 없이 그리지 않고 503 으로 답한다(라우터 — 다른 화면과 같게).
+    if (err?.code === "admin_household_read_failed") throw err;
     households = [];
   }
   const requested = String(url.searchParams.get("household_id") || "").trim();
