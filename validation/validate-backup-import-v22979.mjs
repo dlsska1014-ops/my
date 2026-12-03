@@ -369,11 +369,12 @@ for (const categoriesPresent of [false, true]) {
     }
 
     // 거래가 한도(15,000건)를 넘으면 연도별 백업을 안내한다
+    // V22.9.153 (Codex 재검토): 백업 읽기는 건수 없는 바뀜 표식으로 쪽을 읽지 않는다(‘읽는 사이 바뀌었다’) — 한도를 넘는 장면은 정확한 건수(20,000건)를 준다.
     const stopBig = intercept(({ url, method }) => {
       if (method !== "GET" || !url.pathname.endsWith("/transactions")) return null;
       const limit = Number(url.searchParams.get("limit") || 1000);
       const offset = Number(url.searchParams.get("offset") || 0);
-      return Response.json(Array.from({ length: limit }, (_, i) => ({ ...base, id: `big-${offset + i}` })));
+      return Response.json(Array.from({ length: limit }, (_, i) => ({ ...base, id: `big-${offset + i}` })), { headers: { "content-range": `${offset}-${offset + limit - 1}/20000` } });
     });
     let big;
     try { big = await exportJson(fx, cookie, `household_id=${HH}&month=2026-07&range=all`); } finally { stopBig(); }

@@ -26,7 +26,9 @@ import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { refundLinksEnabled } from "../domain/refund-links.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById } from "../data/users-household-create.js";
-import { READABLE_CSV_COLUMNS, buildReadableTransactionsCsv } from "../import/csv-duplicates.js";
+import {
+  READABLE_CSV_COLUMNS, buildReadableTransactionsCsv, csvSafeText,
+} from "../import/csv-duplicates.js";
 import {
   cardImportClientMain, cardImportCss, renderCardImportSection,
 } from "./card-import-guide.js";
@@ -104,7 +106,10 @@ async function handleMyBackupCsv(request, env, url) {
       return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_rows_changed`);
     }
     if (!isRowLimitExceededError(err)) throw err;
-    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_too_large`);
+    // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도에 맞게 알린다. 한 달 파일은 이 화면에서 더 나눌 수 없어 ‘월별 CSV로 나눠’ 라고 하지 않는다
+    // (backup_too_large_month). 전체 기간은 4만 건 한도면 그 한도를 적고(backup_too_large_all), 요청의 DB 호출 몫 때문이면 예전 안내(backup_too_large)다.
+    const code = !allRange ? "backup_too_large_month" : err.budget ? "backup_too_large" : "backup_too_large_all";
+    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=${code}`);
   }
   const rows = attachSpenderNames(rawRows, members);
   const csv = buildReadableTransactionsCsv(rows);
@@ -245,6 +250,9 @@ const BACKUP_SPENDER_PLACEHOLDER = /^(?:미지정|이전 구성원(?: ?\d+)?|.{1
 // V22.9.126 FC-22: 같은 원본에서 앞서 저장한 행(같은 고정 ID·출처 열쇠)은 ‘중복 건너뛰기’ 설정과 상관없이 다시 저장하지 않는다.
 // 예전에는 이 행에도 ‘중복 건너뛰기가 켜져 있어…’ 안내가 붙어, 옵션을 끈 채 다음 묶음을 분석해도 켜져 있다고 말했다.
 const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 행이라 다시 저장하지 않았습니다. 중복 건너뛰기 설정과 상관없이 같은 행은 한 번만 저장합니다.";
+// V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 백업 행이 기록ID 와 날짜·구분·금액·내용까지 이 가계부에 남아 있는 기록과 같을 때(createImportDuplicateMatcher 의 consumeRecord).
+const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
+const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLookup = new Map(), jti = "") {
   const internal = safeObject(entry.row);
@@ -345,6 +353,8 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     source_location: entry.source_location,
     spender_explicit: !!spender && !errorCode,
     ...(placeholderRow ? { spender_placeholder: true } : {}),
+    // V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 앱 백업 행의 기록ID(기록 번호 꼴일 때만) — 같은 가계부에 남은 바로 그 기록이면 중복으로 뺀다.
+    ...(placeholderRow && MY_IMPORT_RECORD_ID_V229153.test(String(entry.backup_record_id || "")) ? { backup_record_id: String(entry.backup_record_id).toLowerCase() } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -428,10 +438,10 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
-  const find = (row, explicitSpender) => {
+  const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
     return (groups.get(key(row)) || []).find(item => {
-      if (used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
+      if (!anyUsed && used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
       const known = item.normal || (item.normal = normal(item.row));
       return value.raw && value.raw === known.raw || value.basic === known.basic;
     });
@@ -442,9 +452,22 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     used.add(String(other.row.id)); return other.row;
   },
   // V22.9.153 (Codex 처음 검토 P1): 맞는 기록을 차지하지 않고 보기만 한다 — 지출자를 알 수 없는 행(자리 말)은 중복으로 빼지 않고 ‘같은 기록이 있다’ 고만 알린다.
+  // V22.9.153 (Codex 재검토 P2): 이미 다른 행이 중복으로 차지한 기록도 본다 — 예전에는 같은 8,500원의 정상 지출자 행이 파일에서 앞에 있으면 그 행이 기록을
+  // 차지해 ‘미지정’ 행의 경고가 사라졌다(행 순서만 바꿔도 경고가 달랐다). 차지(used)는 자동으로 빼는 판정(consume)에만 쓴다.
   peek(row) {
-    const other = find(row, false);
+    const other = find(row, false, true);
     return other ? other.row : null;
+  },
+  // V22.9.153 (Codex 재검토 P2): 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록의 번호이고 날짜·구분·금액·내용이 같으면 바로 그 기록이다 — 지출자를 알 수
+  // 없는 행이어도 이미 있는 기록으로 뺀다. 번호는 같은 가계부·날짜·구분·금액의 후보 묶음(groups)에서만 찾는다 — 다른 가계부의 번호(후보에 없음)나 값이
+  // 다르면 null(예전 그대로 후보)이다. 후보 전체로 번호 표를 따로 만들지 않는다(후보 4만 건이면 그것만 수 ms). 같은 기록을 가리키는 행이 둘이면 둘 다 뺀다.
+  // 내용은 내보낼 때 칸 머리에 붙인 작은따옴표(csvSafeText — 수식으로 읽히지 않게)가 남은 꼴도 같은 내용으로 본다.
+  consumeRecord(row, recordId = "") {
+    const id = String(recordId || "").toLowerCase();
+    const item = id ? (groups.get(key(row)) || []).find(entry => String(entry.row.id || "").toLowerCase() === id) : null;
+    const content = normalizeText(row.memo || row.raw_text || "");
+    if (!item || ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
+    used.add(String(item.row.id)); return item.row;
   } };
 }
 
@@ -748,6 +771,13 @@ async function handleMyImport(request, env) {
         continue;
       }
       // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
+      // V22.9.153 (Codex 재검토 P2): 다만 기록ID 로 이 가계부에 남은 바로 그 기록이면(미리보기 뒤에 되살아난 경우 등) 미리보기와 같이 뺀다.
+      if (skipDuplicates && entry.spender_placeholder === true && entry.backup_record_id && matcher.consumeRecord(row, entry.backup_record_id)) {
+        if (!picked) continue;
+        duplicate += 1;
+        outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 });
+        continue;
+      }
       if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
         if (!picked) continue;
         duplicate += 1;
@@ -976,7 +1006,10 @@ async function handleMyImport(request, env) {
     // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
     // 때만 자동으로 뺀다. 내용만 같은 기록은 누구의 것이든 맞출 수 있어 — 예전에는 다른 사람의 같은 거래와 맞춰 확인 화면에 오기 전에 빠졌다 — 중복 ‘후보’로
     // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
-    const matched = savedBefore || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.153 (Codex 재검토 P2): 그런 행도 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 뺀다 — 예전에는
+    // 원본이 남은 가계부로 다시 가져와 그 행을 고르면 같은 8,500원이 새 ID 로 한 번 더 저장됐다. 다른 가계부의 번호이거나 값이 다르면 예전처럼 후보다.
+    const sameRecord = !savedBefore && skipDuplicates && prepared.spender_placeholder && prepared.backup_record_id ? matcher.consumeRecord(prepared.row, prepared.backup_record_id) : null;
+    const matched = savedBefore || sameRecord || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
     if (!matched && skipDuplicates && prepared.spender_placeholder) {
       const similar = matcher.peek(prepared.row);
       if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
@@ -989,7 +1022,7 @@ async function handleMyImport(request, env) {
         continue;
       }
       duplicateBasis.push(String(matched.id));
-      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : {}) });
+      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : {}) });
       continue;
     }
     if (ready.length >= importLimit) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }

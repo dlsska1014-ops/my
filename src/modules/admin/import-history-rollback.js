@@ -107,7 +107,7 @@ async function handleImportHistoryCsv(request, env, url) {
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
-    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, householdId, history: true });
     throw error;
   }
   const header = ["created_at", "transaction_date", "type", "amount", "category", "memo", "payment_method", "source", "id"];

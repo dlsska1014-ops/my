@@ -17,6 +17,11 @@
 //      Codex 처음 검토: 그런 행이 다른 사람의 같은 거래와 중복으로 맞춰져 확인 화면에 오기 전에 빠졌다. 이제 같은 원본에서 앞서 저장한 행(고정 ID·출처
 //      열쇠 — V22.9.126 FC-22)일 때만 자동으로 빼고, 내용만 같으면 중복 ‘후보’로 알린다. 지금 참여자의 기록만 있는 가계부의 백업은 그대로 다시 가져와도
 //      경고가 없다.
+//  Codex 재검토(마지막 — 이 판은 다시 검토받지 않는다): 한 쪽 응답은 그 응답의 정확한 건수가 받은 줄 수와 같을 때만 바로 돌려주고 건수가 빠졌으면 뒤 표식으로
+//      확인한다(1번 — 앞 표식 500 → 501 의 건수 없는 500줄이 200 이었다). 표식의 추정 건수(count=planned·estimated)는 건수 없는 것으로 본다(3번). 첫 쪽의 정확한
+//      건수가 앞 표식과 다르면 그 쪽에서 멈추고 몫을 다시 세며, 건수 없는 앞 표식으로는 쪽을 읽지 않는다 — 몫 부족은 500 이 아니라 안내다(4번). 안내는 고른 범위·
+//      넘은 한도를 적고 더 나눌 수 없으면 그렇게 말한다(5번). 원본이 남은 같은 가계부로 다시 가져온 ‘미지정’ 행은 기록ID·날짜·구분·금액·내용이 같으면 뺀다(6번).
+//      중복 후보 경고는 파일의 행 순서와 상관없다(7번). 최신 20줄 밖의 늦은 쓰기(2번)는 DB 변경이 있어야 막을 수 있어 고치지 않았다 — 아래 ‘알려진 틈’.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 실행: node validation/validate-v229153-backup.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import app from "../src/index.js";
@@ -128,6 +133,9 @@ async function adminCookie(fx) {
   return ((response.headers.get("set-cookie") || "").match(/ab_admin=[^;]+/) || [""])[0];
 }
 const ALL_RANGE = `household_id=${BULK}&month=2026-08&range=all`;
+// 백업 화면이 ‘너무 커서 만들지 않았다’ 를 알리는 문구(kakao/reply-texts.js backup_too_large_month·backup_too_large_all — Codex 재검토 P2).
+const MONTH_TOO_LARGE_TEXT = "선택한 달의 기록이 많아 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 한 달보다 작게 나눠 내려받을 수 없습니다.";
+const ALL_TOO_LARGE_TEXT = "전체 기간 기록이 4만 건을 넘어 한 CSV 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.";
 
 await section("4번 지우고 더함(건수 그대로)", async () => {
   for (const [label, query] of [["전체 기간", ALL_RANGE], ["한 달", `household_id=${BULK}&month=2026-08`]]) {
@@ -409,16 +417,23 @@ await section("4번 호출 몫 경계", async () => {
     const at = await sized(fx, boundary, path, fx.cookie, "web");
     ok(at.res.status === 200 && memosIn(at.res.text).length === boundary && at.calls <= 50, `4번 경계·내 백업 한 달 ${boundary}건: 파일이 내려간다 (${at.res.status}, ${memosIn(at.res.text).length}줄, 호출 ${at.calls})`);
     const over = await sized(fx, boundary + 1, path, fx.cookie, "web");
-    ok(over.res.status === 303 && over.res.location === `/my/backup?household_id=${BULK}&month=2026-08&err=backup_too_large` && over.pages === 0 && over.calls <= 50, `4번 경계·내 백업 한 달 ${boundary + 1}건: 쪽을 읽기 전에 ‘너무 크다’ 안내 (${over.res.status} ${over.res.location}, 쪽 ${over.pages}, 호출 ${over.calls})`);
+    ok(over.res.status === 303 && over.res.location === `/my/backup?household_id=${BULK}&month=2026-08&err=backup_too_large_month` && over.pages === 0 && over.calls <= 50, `4번 경계·내 백업 한 달 ${boundary + 1}건: 쪽을 읽기 전에 ‘너무 크다’ 안내 (${over.res.status} ${over.res.location}, 쪽 ${over.pages}, 호출 ${over.calls})`);
+    // Codex 재검토 P2: 이미 한 달을 고른 사람에게 ‘월별 CSV로 나눠’ 라고 하지 않는다 — 고른 범위(그 달)와 더 나눌 수 없다는 것을 알린다.
+    const overScreen = await get(fx, over.res.location);
+    ok(overScreen.status === 200 && overScreen.text.includes(MONTH_TOO_LARGE_TEXT) && !overScreen.text.includes("월별 CSV로 나눠"), `재검토 5번·내 백업 한 달: 그 달을 더 나눌 수 없다고 알리고 ‘월별 CSV로 나눠’ 라고 하지 않는다 (${overScreen.status})`);
     // 내 백업 전체 기간: 한도(4만 건)를 넘으면 쪽을 읽기 전에 같은 안내다(예전에는 4만 건을 읽은 뒤 알았다).
     const limit = await sized(fx, 40001, `/my/backup.csv?${ALL_RANGE}`, fx.cookie, "web");
-    ok(limit.res.status === 303 && limit.res.location.endsWith("err=backup_too_large") && limit.pages === 0, `4번 경계·내 백업 전체 기간 40,001건: 쪽을 읽기 전에 한도 안내 (${limit.res.status} ${limit.res.location}, 쪽 ${limit.pages})`);
+    ok(limit.res.status === 303 && limit.res.location.endsWith("err=backup_too_large_all") && limit.pages === 0, `4번 경계·내 백업 전체 기간 40,001건: 쪽을 읽기 전에 한도 안내 (${limit.res.status} ${limit.res.location}, 쪽 ${limit.pages})`);
+    const limitScreen = await get(fx, limit.res.location);
+    ok(limitScreen.status === 200 && limitScreen.text.includes(ALL_TOO_LARGE_TEXT), `재검토 5번·내 백업 전체 기간: 넘은 한도(4만 건)를 적고 월별 CSV 를 권한다 (${limitScreen.status})`);
   });
   await fixture(async (fx) => {
     resetIsolateState();
     seedBulk(fx, 0);
     const cookie = await adminCookie(fx);
-    const TOO_LARGE_CSV = "거래가 많아 한 번에 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 가계부나 날짜를 골라 범위를 좁혀 다시 받아 주세요.";
+    // Codex 재검토 P2: 요청한 범위와 넘은 한도를 적고, 그 화면에서 아직 고르지 않은 것만 골라 좁히라고 한다(가져오기 이력은 날짜를 읽지 않는다).
+    const TOO_LARGE_CSV = "고른 가계부의 2026-08 거래가 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 날짜를 골라 범위를 좁혀 다시 받아 주세요.";
+    const TOO_LARGE_HISTORY = "고른 가계부의 2026-08 가져오기 기록이 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 가계부 하나의 한 달보다 작게 나눠 받을 수 없습니다.";
     // 관리자 CSV 한 달: 경계에서 파일, 한 건 더 크면 413 안내(예전 500).
     const csvPath = `/admin/csv?month=2026-08&household_id=${BULK}`;
     const boundary = await measure(fx, csvPath, cookie, "web");
@@ -430,14 +445,14 @@ await section("4번 호출 몫 경계", async () => {
     const historyPath = `/backup/import-history.csv?month=2026-08&household_id=${BULK}`;
     const historyBoundary = await measure(fx, historyPath, cookie, "my_import");
     const history = await sized(fx, historyBoundary + 1, historyPath, cookie, "my_import");
-    ok(history.res.status === 413 && history.res.text.includes(TOO_LARGE_CSV) && history.pages === 0, `4번 경계·가져오기 이력 CSV ${historyBoundary + 1}건: 쪽을 읽기 전에 413 안내 (${history.res.status}, 쪽 ${history.pages})`);
+    ok(history.res.status === 413 && history.res.text.includes(TOO_LARGE_HISTORY) && !history.res.text.includes("날짜") && history.pages === 0, `4번 경계·가져오기 이력 CSV ${historyBoundary + 1}건: 쪽을 읽기 전에 413 안내(날짜를 권하지 않는다) (${history.res.status}, 쪽 ${history.pages})`);
     // 관리자 JSON 한 가계부 한 달: 몫이 모자라는 크기는 413 안내(예전 503). 전체 기간 한도(1만 5천 건)는 쪽을 읽기 전에 예전 안내.
     const jsonPath = `/admin/export/json?month=2026-08&household_id=${BULK}`;
     const jsonBoundary = await measure(fx, jsonPath, cookie, "web");
     const json = await sized(fx, jsonBoundary + 1, jsonPath, cookie, "web");
-    ok(json.res.status === 413 && parse(json.res.text)?.error === "backup_too_large" && parse(json.res.text)?.message === "거래가 많아 요청 한도 안에서 한 파일로 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다." && json.pages === 0, `4번 경계·관리자 JSON 한 달 ${jsonBoundary + 1}건: 쪽을 읽기 전에 413 안내 (${json.res.status} ${parse(json.res.text)?.message || ""}, 쪽 ${json.pages})`);
+    ok(json.res.status === 413 && parse(json.res.text)?.error === "backup_too_large" && parse(json.res.text)?.message === "이 가계부의 2026-08 백업은 거래가 많아 요청 한 번에 읽을 수 있는 양을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 백업센터에서는 한 달보다 작게 나눠 받을 수 없습니다." && json.pages === 0, `4번 경계·관리자 JSON 한 달 ${jsonBoundary + 1}건: 쪽을 읽기 전에 413 안내 (${json.res.status} ${parse(json.res.text)?.message || ""}, 쪽 ${json.pages})`);
     const all = await sized(fx, 15001, `${jsonPath}&range=all`, cookie, "web");
-    ok(all.res.status === 413 && String(parse(all.res.text)?.message || "").startsWith("거래가 15,000건을 넘어 한 파일로 만들지 않았습니다.") && all.pages === 0, `4번 경계·관리자 JSON 전체 기간 15,001건: 쪽을 읽기 전에 한도 안내 (${all.res.status}, 쪽 ${all.pages})`);
+    ok(all.res.status === 413 && parse(all.res.text)?.message === "이 가계부의 전체 기간 백업은 거래가 15,000건을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 연도별 백업을 이용해 주세요." && all.pages === 0, `4번 경계·관리자 JSON 전체 기간 15,001건: 쪽을 읽기 전에 한도 안내 (${all.res.status}, 쪽 ${all.pages})`);
   });
   // 관리자 JSON 모든 가계부(5개) 한 달: 거래를 부속 자료 다음에 읽어 남은 몫과 견준다 — 경계에서 파일, 한 건 더 크면 가계부마다 받으라는 413 안내(예전 503).
   const five = (total) => fixture(async (fx) => {
@@ -464,7 +479,7 @@ await section("4번 호출 몫 경계", async () => {
   const fiveAt = await five(fiveBoundary);
   ok(fiveAt.res.status === 200 && fiveAt.body?.counts?.transactions === fiveBoundary && fiveAt.calls <= 50, `4번 경계·모든 가계부 한 달 ${fiveBoundary}건: 파일이 내려간다 (${fiveAt.res.status} ${fiveAt.body?.error || ""}, 거래 ${fiveAt.body?.counts?.transactions}, 호출 ${fiveAt.calls})`);
   const fiveOver = await five(fiveBoundary + 1);
-  ok(fiveOver.res.status === 413 && fiveOver.body?.error === "backup_too_large" && fiveOver.body?.message === "거래가 많아 요청 한도 안에서 한 파일로 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 백업센터의 ‘가계부별 전체 기간 백업’에서 가계부마다 받아 주세요." && fiveOver.pages === 0 && fiveOver.calls <= 50, `4번 경계·모든 가계부 한 달 ${fiveBoundary + 1}건: 쪽을 읽기 전에 413 안내 (${fiveOver.res.status} ${fiveOver.body?.message || ""}, 쪽 ${fiveOver.pages}, 호출 ${fiveOver.calls})`);
+  ok(fiveOver.res.status === 413 && fiveOver.body?.error === "backup_too_large" && fiveOver.body?.message === "모든 가계부의 2026-07 백업은 거래가 많아 요청 한 번에 읽을 수 있는 양을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 백업센터에서 가계부를 하나씩 골라 ‘현재 가계부 2026-07만 백업’으로 받아 주세요." && fiveOver.pages === 0 && fiveOver.calls <= 50, `4번 경계·모든 가계부 한 달 ${fiveBoundary + 1}건: 쪽을 읽기 전에 413 안내 (${fiveOver.res.status} ${fiveOver.body?.message || ""}, 쪽 ${fiveOver.pages}, 호출 ${fiveOver.calls})`);
 });
 
 await section("4번 거르는 조건과 다시 읽기", async () => {
@@ -513,6 +528,225 @@ await section("4번 거르는 조건과 다시 읽기", async () => {
     try { res = await get(fx, `/admin/csv?month=2026-08&household_id=${BULK}&category=${encodeURIComponent("외식 비용")}`, { cookie }); } finally { restore(); }
     const lines = res.text.trim().split("\n").slice(1);
     ok(res.status === 200 && lines.length === 2 && pageUrls.length === 2 && pageUrls.every((url) => !url.searchParams.has("category")), `4번 거름·빈칸 든 분류: 읽은 뒤 걸러 두 건 (${res.status}, ${lines.length}줄, 쪽 ${pageUrls.length})`);
+  });
+});
+
+// ══ Codex 재검토(마지막) — 4번 백업 읽기 ═══════════════════════════════════════════════════════════════
+// 재검토 2번(알려진 틈 — 고치지 않고 적어 두기만 한다): 1,001건 첫 쪽을 읽은 뒤 기록-00500 을 지우고, 마지막으로 바뀐 20줄 바로 밖의 updated_at(앞 표식을 읽기 전에
+// 시작해 뒤에 커밋된 쓰기)으로 기록 하나를 더하면 앞뒤 표식(건수·20줄)이 같아, 지운 기록이 담기고 내내 있던 기록-00001 이 빠진 1,001줄 파일이 200 이다
+// (2026-12-03 재현 — review-artifacts 의 apply3/repro-after.txt r2). 표식으로는 막을 수 없고 한 스냅숏에서 읽는 DB 함수나 커밋 차례가 보장되는 변경 번호가
+// 있어야 한다(DB 변경 — 추적표 ‘남음’). 앱·DB 코드는 updated_at 을 직접 적지 않아 이 장면은 긴 쓰기가 끝나기 전에 같은 조건에서 20줄 넘는 다른 쓰기가 먼저
+// 커밋될 때만 생긴다(households-members-rows.js 의 ‘남는 틈’). 통과를 기대하는 단언으로 두지 않는다.
+
+// 바뀌는 건수·머리를 주는 큰 가계부 응답(쪽·표식). totalOf() 는 그때의 전체 건수, markHeaders·pageHeaders 로 머리를 바꾸고, onPage(n) 은 n 번째 쪽 요청 직전에 불린다.
+function syntheticShift(totalOf, { source = "web", markHeaders = null, pageHeaders = null, onPage = null } = {}) {
+  const seen = { calls: 0, marks: 0, pages: 0 };
+  const restore = intercept(async ({ url, method }) => {
+    if (url.hostname !== "mock.supabase.co") return null;
+    seen.calls += 1;
+    if (method !== "GET" || !url.pathname.endsWith("/transactions") || !url.search.includes(encodeURIComponent(`eq.${BULK}`))) return null;
+    const mark = url.searchParams.get("order") === MARK_ORDER;
+    if (mark) seen.marks += 1; else { seen.pages += 1; if (onPage) onPage(seen.pages); }
+    const TOTAL = totalOf();
+    const limit = Number(url.searchParams.get("limit") || 1000);
+    const offset = Number(url.searchParams.get("offset") || 0);
+    const count = Math.max(0, Math.min(limit, TOTAL - offset));
+    const rows = Array.from({ length: count }, (_, i) => ({ ...bulkRow(TOTAL - offset - i), source }));
+    const exact = { "content-range": count ? `${offset}-${offset + count - 1}/${TOTAL}` : `*/${TOTAL}`, "range-unit": "items", "preference-applied": "count=exact" };
+    const headers = mark ? (markHeaders ? markHeaders(exact) : exact) : (pageHeaders ? pageHeaders(exact) : exact);
+    return Response.json(mark ? rows.map((row) => ({ id: row.id, updated_at: row.updated_at })) : rows, { headers });
+  });
+  return { seen, restore };
+}
+// 부르는 곳의 그 밖의 호출을 세어 경계(앞 표식 + 쪽 + 뒤 표식이 요청 하나의 몫 50번에 드는 가장 큰 크기)를 구한다(같은 요청을 한 번 먼저 보낸 뒤 센다).
+async function boundaryFor(fx, path, cookie, source = "web") {
+  let other = 0;
+  for (let round = 0; round < 2; round += 1) {
+    const synthetic = syntheticShift(() => 2001, { source });
+    try { await get(fx, path, { cookie }); } finally { synthetic.restore(); }
+    other = synthetic.seen.calls - synthetic.seen.pages - synthetic.seen.marks;
+  }
+  return (50 - other - 2) * 1000;
+}
+// 앞 표식은 from 건, 첫 쪽 요청 직전에 to 건이 된다(다른 구성원이 더하거나 지움).
+async function shiftedRead(fx, path, cookie, from, to, source = "web") {
+  let total = from;
+  const synthetic = syntheticShift(() => total, { source, onPage: (n) => { if (n === 1) total = to; } });
+  let res;
+  try { res = await get(fx, path, { cookie }); } finally { synthetic.restore(); }
+  return { res, ...synthetic.seen };
+}
+const isBulkGet = (url, method) => url.hostname === "mock.supabase.co" && method === "GET" && url.pathname.endsWith("/transactions") && url.search.includes(encodeURIComponent(`eq.${BULK}`));
+
+await section("재검토 1번 한 쪽으로 끝난 읽기", async () => {
+  // Codex 재검토 P1: 앞 표식(500건) 뒤에 한 건이 더해지고 첫 응답이 건수 없이 최신 500줄만 오면, 받은 줄 수가 앞 표식의 건수와 같아 내내 있던 기록-00001 이
+  // 빠진 500줄 파일이 200 이었다. 이제 한 쪽 응답은 그 응답의 정확한 건수가 받은 줄 수와 같을 때만 바로 돌려주고, 건수가 빠졌으면 뒤 표식으로 확인한다.
+  const shortFirst = async (fx, change) => {
+    let first = 0;
+    const watch = watchBulk(fx);
+    const stop = intercept(async ({ url, method, forward }) => {
+      if (!isBulkGet(url, method) || url.searchParams.get("order") === MARK_ORDER || first) return null;
+      first += 1;
+      if (change) change(fx);
+      const data = await (await forward()).json();
+      return Response.json(data.slice(0, 500)); // 건수 머리 없이 앞 500줄
+    });
+    let csv;
+    try { csv = await get(fx, `/my/backup.csv?household_id=${BULK}&month=2026-08`); } finally { stop(); watch.restore(); }
+    return { csv, memos: memosIn(csv.text), seen: watch.seen };
+  };
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 500);
+    const { csv, memos, seen } = await shortFirst(fx, (f) => f.db.transactions.push(bulkRow(2000, "2026-08-20", dbNow())));
+    eq(bulkRows(fx).length, 501, "재검토 1번 더함: 저장소는 501건(장면 확인)");
+    ok(csv.status === 200 && memos.length === 501 && sameList(memos, bulkMemos(fx)) && memos.includes("기록-00001") && memos.includes("기록-02000"), `재검토 1번 앞 표식 500 → 501·건수 없는 500줄 첫 응답: 지금 저장소와 같은 501건 (${csv.status} ${csv.location}, ${memos.length}줄, 기록-00001 ${memos.includes("기록-00001")})`);
+    eq(seen.firstPages, 2, "재검토 1번 더함: 뒤 표식이 바뀜을 보고 처음부터 한 번 다시 읽었다");
+  });
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 500);
+    const { csv, memos, seen } = await shortFirst(fx, null);
+    ok(csv.status === 200 && memos.length === 500 && sameList(memos, bulkMemos(fx)), `재검토 1번 그대로·건수 없는 첫 응답: 뒤 표식으로 확인하고 500건 (${csv.status}, ${memos.length}줄)`);
+    ok(seen.firstPages === 1 && seen.marks === 2, `재검토 1번 그대로: 다시 읽지 않고 앞뒤 표식으로 확인한다 (쪽 ${seen.firstPages} · 표식 ${seen.marks})`);
+  });
+  // 첫 응답의 정확한 건수가 앞 표식과 달라도 그 한 응답이 전부(501줄 = 건수)면 그 한 시점의 전부다 — 다시 읽지 않는다.
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 500);
+    let first = 0;
+    const watch = watchBulk(fx);
+    const stop = intercept(async ({ url, method }) => {
+      if (!isBulkGet(url, method) || url.searchParams.get("order") === MARK_ORDER || first) return null;
+      first += 1;
+      fx.db.transactions.push(bulkRow(2000, "2026-08-20", dbNow()));
+      return null;
+    });
+    let csv;
+    try { csv = await get(fx, `/my/backup.csv?household_id=${BULK}&month=2026-08`); } finally { stop(); watch.restore(); }
+    const memos = memosIn(csv.text);
+    ok(csv.status === 200 && memos.length === 501 && sameList(memos, bulkMemos(fx)), `재검토 1번 정확한 건수 501(앞 표식 500)·501줄 전부: 그대로 담는다 (${csv.status}, ${memos.length}줄)`);
+    ok(watch.seen.firstPages === 1 && watch.seen.marks === 1, `재검토 1번 정확한 건수가 다른 한 쪽 전부: 다시 읽지 않는다 (쪽 ${watch.seen.firstPages} · 표식 ${watch.seen.marks})`);
+  });
+});
+
+await section("재검토 3번 표식의 추정 건수", async () => {
+  // 표식 응답의 Preference-Applied 가 count=exact 가 아니면(planned·estimated) 그 건수를 쓰지 않는다 — 예전에는 count=planned 의 60,100 을 믿고 실제로는
+  // 1,001건인 한 달 백업을 ‘너무 크다’ 로 끝냈다. 건수 없는 표식으로는 쪽을 읽지 않고 표식만 다시 읽는다. 쪽과 같이 Range-Unit 이 items 가 아니거나 상태가
+  // 200·206 이 아닌 표식도 그 건수(여기서는 맞는 1,001)를 쓰지 않는다.
+  const estimatedMarks = (times, { applied = "count=exact", unit = "items", status = 200, total = 60100 } = {}) => {
+    let n = 0;
+    return intercept(async ({ url, method, forward }) => {
+      if (!isBulkGet(url, method) || url.searchParams.get("order") !== MARK_ORDER || ++n > times) return null;
+      const data = await (await forward()).json();
+      return Response.json(data, { status, headers: { "content-range": `0-${data.length - 1}/${total}`, "range-unit": unit, "preference-applied": applied } });
+    });
+  };
+  for (const [label, shape] of [["count=planned", { applied: "count=planned" }], ["count=estimated", { applied: "count=estimated" }], ["Range-Unit bytes", { unit: "bytes", total: 1001 }], ["상태 203", { status: 203, total: 1001 }]]) {
+    await fixture(async (fx) => {
+      resetIsolateState();
+      seedBulk(fx);
+      const watch = watchBulk(fx);
+      const stop = estimatedMarks(Infinity, shape);
+      let csv;
+      try { csv = await get(fx, `/my/backup.csv?household_id=${BULK}&month=2026-08`); } finally { stop(); watch.restore(); }
+      ok(csv.status === 303 && csv.location.endsWith("err=backup_rows_changed") && watch.seen.pages === 0 && watch.seen.marks === 3, `재검토 3번 늘 ${label}(실제 1,001건): 그 건수를 쓰지 않고 확인하지 못했다고 알리며 쪽을 읽지 않는다 (${csv.status} ${csv.location}, 쪽 ${watch.seen.pages}, 표식 ${watch.seen.marks})`);
+    });
+  }
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx);
+    const watch = watchBulk(fx);
+    const stop = estimatedMarks(1, { applied: "count=planned" });
+    let csv;
+    try { csv = await get(fx, `/my/backup.csv?household_id=${BULK}&month=2026-08`); } finally { stop(); watch.restore(); }
+    const memos = memosIn(csv.text);
+    ok(csv.status === 200 && memos.length === 1001 && sameList(memos, bulkMemos(fx)), `재검토 3번 첫 표식만 추정 건수: 표식을 다시 읽어 1,001건 (${csv.status}, ${memos.length}줄)`);
+    ok(watch.seen.pages === 2 && watch.seen.marks === 3, `재검토 3번 첫 표식만 추정 건수: 표식 3번(추정·정확·뒤) + 쪽 2번 (쪽 ${watch.seen.pages} · 표식 ${watch.seen.marks})`);
+  });
+});
+
+await section("재검토 4번 첫 쪽의 건수로 몫을 다시 센다", async () => {
+  // Codex 재검토 P2: 앞 표식이 경계(그 요청의 몫으로 끝까지 읽는 가장 큰 크기)일 때 첫 쪽 전에 한 건이 늘면, 예전에는 경계만큼 쪽을 다 읽은 뒤 뒤 표식에서
+  // 몫이 떨어져 500 이었다. 이제 첫 쪽의 정확한 건수가 앞 표식과 다르면 그 쪽에서 멈추고 새 건수로 남은 몫을 다시 센다 — 처음부터 읽어도 이 요청의 몫을
+  // 넘으면 ‘너무 크다’, 아니면 ‘읽는 사이 바뀌었다’(지금 몫으로는 다시 읽을 수 없을 때) 또는 다시 읽어 파일이다.
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 0);
+    const path = `/my/backup.csv?household_id=${BULK}&month=2026-08`;
+    const boundary = await boundaryFor(fx, path, fx.cookie);
+    const grow = await shiftedRead(fx, path, fx.cookie, boundary, boundary + 1);
+    ok(grow.res.status === 303 && grow.res.location.endsWith("err=backup_too_large_month") && grow.pages === 1 && grow.marks === 1 && grow.calls <= 50, `재검토 4번 내 백업 한 달 ${boundary} → ${boundary + 1}(첫 쪽 전에 한 건 더함): 첫 쪽의 건수로 몫을 다시 세어 표식을 다시 읽지 않고 ‘너무 크다’ (${grow.res.status} ${grow.res.location}, 쪽 ${grow.pages}, 표식 ${grow.marks}, 호출 ${grow.calls})`);
+    const shrink = await shiftedRead(fx, path, fx.cookie, boundary, boundary - 1);
+    ok(shrink.res.status === 303 && shrink.res.location.endsWith("err=backup_rows_changed") && shrink.pages === 1 && shrink.calls <= 50, `재검토 4번 내 백업 한 달 ${boundary} → ${boundary - 1}(한 건 지움): 다시 읽을 몫이 없어 ‘읽는 사이 바뀌었다’ (${shrink.res.status} ${shrink.res.location}, 쪽 ${shrink.pages}, 호출 ${shrink.calls})`);
+    const room = await shiftedRead(fx, path, fx.cookie, boundary - 10000, boundary - 9999);
+    ok(room.res.status === 200 && memosIn(room.res.text).length === boundary - 9999 && room.calls <= 50, `재검토 4번 내 백업 한 달 ${boundary - 10000} → ${boundary - 9999}: 몫이 남아 처음부터 다시 읽어 파일 (${room.res.status}, ${memosIn(room.res.text).length}줄, 호출 ${room.calls})`);
+    // 앞 표식에 건수 머리만 빠진 크기(경계 + 2,001건): 쪽을 읽지 않고 표식만 다시 읽은 뒤 사용자 안내(예전에는 쪽을 읽다가 몫이 떨어져 500).
+    const headless = syntheticShift(() => boundary + 2001, { markHeaders: () => ({}) });
+    let res;
+    try { res = await get(fx, path); } finally { headless.restore(); }
+    ok(res.status === 303 && res.location.endsWith("err=backup_rows_changed") && headless.seen.pages === 0 && headless.seen.marks === 3 && headless.seen.calls <= 50, `재검토 4번 앞 표식 건수 없음·${boundary + 2001}건: 쪽을 읽지 않고 안내 (${res.status} ${res.location}, 쪽 ${headless.seen.pages}, 표식 ${headless.seen.marks})`);
+    // 전체 기간(한도 4만 건): 첫 쪽의 건수가 한도를 넘으면 그 쪽에서 멈추고 한도 안내.
+    const over = await shiftedRead(fx, `/my/backup.csv?${ALL_RANGE}`, fx.cookie, 40000, 40001);
+    ok(over.res.status === 303 && over.res.location.endsWith("err=backup_too_large_all") && over.pages === 1, `재검토 4번 내 백업 전체 기간 40,000 → 40,001: 첫 쪽에서 멈추고 한도 안내 (${over.res.status} ${over.res.location}, 쪽 ${over.pages})`);
+  });
+  // 관리자 CSV·가져오기 이력 CSV·관리자 JSON 한 달도 같은 읽기다 — 경계에서 첫 쪽 전에 한 건이 늘어도 500 이 아니라 413 안내.
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 0);
+    const cookie = await adminCookie(fx);
+    for (const [label, path, source] of [
+      ["관리자 CSV", `/admin/csv?month=2026-08&household_id=${BULK}`, "web"],
+      ["가져오기 이력 CSV", `/backup/import-history.csv?month=2026-08&household_id=${BULK}`, "my_import"],
+      ["관리자 JSON 한 달", `/admin/export/json?month=2026-08&household_id=${BULK}`, "web"],
+    ]) {
+      const boundary = await boundaryFor(fx, path, cookie, source);
+      const grow = await shiftedRead(fx, path, cookie, boundary, boundary + 1, source);
+      ok(grow.res.status === 413 && grow.pages === 1 && grow.calls <= 50, `재검토 4번 ${label} ${boundary} → ${boundary + 1}: 첫 쪽에서 멈추고 413 안내 (${grow.res.status}, 쪽 ${grow.pages}, 호출 ${grow.calls})`);
+    }
+  });
+  // 조회 함수를 작은 몫으로 바로 불러 본다: 몫 4(두 쪽짜리를 읽기 시작할 수 있는 가장 작은 몫)에서 첫 쪽의 건수가 1,001 → 1,002 면 그 쪽에서 멈추고, 처음부터
+  // 읽어도 몫 4 로는 모자라지 않으니(2쪽 + 표식 2) ‘읽는 사이 바뀌었다’ 다. 건수를 모르는 채 몫이 떨어진 읽기는 ‘너무 크다’(rows 없음)다.
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 0);
+    const read = (limit) => rowsModule.fetchAdminRowsRange({ ...fx.env, __AB_DB_BUDGET: { used: 0, limit } }, { householdId: BULK, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true });
+    let total = 1001;
+    const synthetic = syntheticShift(() => total, { onPage: (n) => { if (n === 1) total = 1002; } });
+    let err = null, rows = null;
+    try { rows = await read(4); } catch (error) { err = error; } finally { synthetic.restore(); }
+    ok(!rows && rowsModule.isRowsChangedDuringReadError(err) && err?.status === "budget" && synthetic.seen.pages === 1, `재검토 4번 몫 4·1,001 → 1,002: 첫 쪽에서 멈추고 ‘읽는 사이 바뀌었다’ (${err?.code || (rows ? `rows ${rows.length}` : "no error")} ${err?.status || ""}, 쪽 ${synthetic.seen.pages})`);
+    const headless = syntheticShift(() => 1001, { markHeaders: () => ({}) });
+    let none = null, noneRows = null;
+    try { noneRows = await read(2); } catch (error) { none = error; } finally { headless.restore(); }
+    ok(!noneRows && rowsModule.isRowLimitExceededError(none) && none?.budget === true && none?.rows === null && headless.seen.pages === 0, `재검토 4번 몫 2·표식 건수 없음: 표식만 읽다 몫이 떨어지면 일반 오류가 아니라 ‘너무 크다’ (${none?.code || (noneRows ? `rows ${noneRows.length}` : "no error")} · rows ${none?.rows})`);
+  });
+});
+
+await section("재검토 5번 고른 범위와 넘은 한도", async () => {
+  // Codex 재검토 P2: 안내가 요청한 범위·파일 종류·실제로 넘은 한도를 전하고, 그 화면에서 더 나눌 수 없으면 그렇게 말한다.
+  const sizedOver = async (fx, total, path, cookie, source = "web") => {
+    const synthetic = syntheticShift(() => total, { source });
+    let res;
+    try { res = await get(fx, path, { cookie }); } finally { synthetic.restore(); }
+    return { res, ...synthetic.seen };
+  };
+  await fixture(async (fx) => {
+    resetIsolateState();
+    seedBulk(fx, 0);
+    const cookie = await adminCookie(fx);
+    // 관리자 CSV 에 가계부와 날짜를 모두 골랐으면 더 나눌 것이 없다(날짜는 꼴이 맞을 때만 적는다).
+    const day = await sizedOver(fx, 60000, `/admin/csv?month=2026-08&household_id=${BULK}&date=2026-08-15`, cookie);
+    ok(day.res.status === 413 && day.res.text.includes("고른 가계부의 2026-08-15 거래가 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 가계부 하나의 하루보다 작게 나눠 받을 수 없습니다.") && day.pages === 0, `재검토 5번 관리자 CSV 가계부·날짜를 고름: 더 나눌 수 없다고 알린다 (${day.res.status})`);
+    // 가져오기 이력 CSV 는 날짜를 읽지 않는다 — date 를 주어도 같은 안내이고 날짜를 권하지 않는다.
+    const history = await sizedOver(fx, 60000, `/backup/import-history.csv?month=2026-08&household_id=${BULK}&date=2026-08-15`, cookie, "my_import");
+    ok(history.res.status === 413 && history.res.text.includes("고른 가계부의 2026-08 가져오기 기록이 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다.") && !history.res.text.includes("날짜") && history.pages === 0, `재검토 5번 가져오기 이력 CSV(date 줌): 날짜를 권하지 않는다 (${history.res.status})`);
+    // 관리자 JSON 한 달은 월 한도(100,000건)를 적는다 — 예전에는 전체 기간 한도(15,000건)와 ‘연도별 백업’ 을 말했다.
+    const month = await sizedOver(fx, 100001, `/admin/export/json?month=2026-08&household_id=${BULK}`, cookie);
+    eq(parse(month.res.text)?.message, "이 가계부의 2026-08 백업은 거래가 100,000건을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 백업센터에서는 한 달보다 작게 나눠 받을 수 없습니다.", `재검토 5번 관리자 JSON 한 달 100,001건(${month.res.status}, 쪽 ${month.pages}): 월 한도와 더 나눌 수 없음`);
+    // 연도별 백업은 그해 한도(15,000건)와 달별 백업으로 받는 길.
+    const year = await sizedOver(fx, 15001, `/admin/export/json?month=2026-08&household_id=${BULK}&range=all&year=2026`, cookie);
+    eq(parse(year.res.text)?.message, "이 가계부의 2026년 백업은 거래가 15,000건을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 백업센터에서 2026년의 달을 하나씩 골라 달별 백업으로 받아 주세요.", `재검토 5번 관리자 JSON 2026년 15,001건(${year.res.status}, 쪽 ${year.pages}): 그해 한도와 달별 백업`);
   });
 });
 
@@ -774,6 +1008,80 @@ await section("5번 바뀌지 않은 가계부의 백업 왕복", async () => {
     // 같은 파일을 지우지 않은 가계부에 다시 가져오면 모두 같은 사람의 같은 거래라 중복으로 빠지고 경고가 없다.
     const twice = await importPreview(fx, cookie, exported.text);
     ok(twice.ready.length === 0 && twice.reasonCounts.duplicate === before.length, `5번 왕복·다시 가져옴: 모두 중복으로 빠진다 (ready ${twice.ready.length} · ${JSON.stringify(twice.reasonCounts)})`);
+  });
+});
+
+// ══ Codex 재검토(마지막) — 5번 가져오기 ════════════════════════════════════════════════════════════════
+const lunch153 = (id, userId, extra = {}) => ({ id, household_id: "house-home", user_id: userId, transaction_date: "2026-07-20", type: "expense", amount: 8500, category: "식비", memo: "같은 점심", payment_method: "현금", source: "kakao", raw_text: "점심 8500", created_at: "2026-07-20T03:00:00.000Z", updated_at: "2026-07-20T03:00:00.000Z", ...extra });
+const SAME_RECORD_NOTE = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
+
+await section("재검토 6번 원본이 남은 같은 가계부로 다시 가져오기", async () => {
+  // Codex 재검토 P2: 지출자 없는 8,500원(‘미지정’)의 원본이 남은 가계부로 그 백업을 다시 가져오면, 그 행이 중복 후보로만 남아 고르면 같은 기록이 새 ID 로
+  // 한 번 더 저장됐다. 이제 앱 백업의 기록ID 가 이 가계부에 남은 기록의 번호이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 중복으로 뺀다.
+  const TX = "00153000-0000-4000-8000-0000000000c1";
+  await fixture(async (fx) => {
+    resetIsolateState();
+    useUuids(fx);
+    fx.db.transactions.push(lunch153(TX, null));
+    const cookie = await fx.cookieFor(U.bin);
+    const line = lineOf((await exportCsv(fx, cookie)).text, TX);
+    ok(line.split(",")[6] === "미지정" && line.split(",")[8] === TX, `재검토 6번: 지출자 칸 ‘미지정’·기록ID = 원본 번호 (${line})`);
+    const preview = await importPreview(fx, cookie, `${CSV_HEADER}\n${line}`);
+    const outcome = preview.outcomes.find((item) => item.reason_code === "duplicate");
+    ok(preview.ready.length === 0 && preview.reasonCounts.duplicate === 1 && outcome?.suggestion === SAME_RECORD_NOTE, `재검토 6번 원본이 남은 같은 가계부: 같은 기록이라 중복으로 뺀다 (ready ${preview.ready.length} · ${JSON.stringify(preview.reasonCounts)} · ${outcome?.suggestion || ""})`);
+    await importCommit(fx, cookie, preview, [outcome?.row_number || 2]);
+    ok(stored8500(fx).length === 1 && stored8500(fx)[0].id === TX, `재검토 6번: 그 행을 골라 보내도 원본 하나뿐 (${stored8500(fx).map((row) => row.id).join(" · ")})`);
+    // 기록ID 가 다른 가계부의 번호면(이 가계부에 그 번호가 없음) 예전처럼 체크 안 된 후보로 두고, 내용이 같은 이 가계부의 기록은 중복 후보로 알린다.
+    const OTHER = "00153000-0000-4000-8000-0000000000c9";
+    fx.db.transactions.push(lunch153(OTHER, null, { household_id: "house-other153" }));
+    const foreign = await importPreview(fx, cookie, `${CSV_HEADER}\n${line.replace(TX, OTHER)}`);
+    const foreignEntry = foreign.byMemo("같은 점심");
+    ok(foreignEntry && !foreign.reasonCounts.duplicate && foreign.checked.length === 0 && (foreignEntry.warnings || []).includes(DUPLICATE_NOTE("지출자가 없는 기록")), `재검토 6번 다른 가계부의 기록ID: 빼지 않고 중복 후보로 알린다 (ready ${foreign.ready.length} · ${JSON.stringify(foreign.reasonCounts)})`);
+    // 같은 번호라도 값(내용)이 다르면 같은 기록이 아니다 — 체크 안 된 후보 그대로.
+    const edited = await importPreview(fx, cookie, `${CSV_HEADER}\n${line.replace("같은 점심", "고친 점심")}`);
+    ok(edited.byMemo("고친 점심") && !edited.reasonCounts.duplicate && edited.checked.length === 0, `재검토 6번 같은 기록ID·다른 내용: 빼지 않는다 (ready ${edited.ready.length} · ${JSON.stringify(edited.reasonCounts)})`);
+    // 같은 번호·같은 날짜·금액이어도 구분이 다르면(수입) 빼지 않는다.
+    const income = await importPreview(fx, cookie, `${CSV_HEADER}\n${line.replace(",지출,", ",수입,")}`);
+    ok(income.ready.length === 1 && !income.reasonCounts.duplicate, `재검토 6번 같은 기록ID·다른 구분: 빼지 않는다 (ready ${income.ready.length} · ${JSON.stringify(income.reasonCounts)})`);
+    // 중복 건너뛰기를 끄면 빼지 않는다(의도한 중복).
+    const off = await post(fx, "/my/import", { import_action: "preview", household_id: "house-home", month: "2026-07", csv_text: `${CSV_HEADER}\n${line}` }, { cookie });
+    const offToken = off.text.match(/name="import_token" value="([^"]+)"/)?.[1] || "";
+    const offPayload = offToken ? JSON.parse(Buffer.from(offToken.split(".")[0], "base64url").toString("utf8")) : {};
+    ok((offPayload.ready || []).length === 1 && !(offPayload.reason_counts || {}).duplicate, `재검토 6번 중복 건너뛰기를 끔: 빼지 않는다 (ready ${(offPayload.ready || []).length})`);
+  });
+  // 미리보기 때는 원본이 없어(지운 뒤) 후보였다가 저장 전에 원본이 되살아나면, 저장 단계도 같은 기록이라 저장하지 않는다.
+  await fixture(async (fx) => {
+    resetIsolateState();
+    useUuids(fx);
+    fx.db.transactions.push(lunch153(TX, null));
+    const cookie = await fx.cookieFor(U.bin);
+    const line = lineOf((await exportCsv(fx, cookie)).text, TX);
+    const original = fx.db.transactions.find((row) => row.id === TX);
+    fx.db.transactions = fx.db.transactions.filter((row) => row.id !== TX);
+    const preview = await importPreview(fx, cookie, `${CSV_HEADER}\n${line}`);
+    const entry = preview.byMemo("같은 점심");
+    ok(entry && entry.backup_record_id === TX && preview.checked.length === 0, `재검토 6번 저장 단계: 원본이 없을 때는 체크 안 된 후보(기록ID 를 지님) (${entry ? entry.backup_record_id : "행 없음"})`);
+    fx.db.transactions.push(original);
+    await importCommit(fx, cookie, preview, [entry?.row_number || 2]);
+    ok(stored8500(fx).length === 1 && stored8500(fx)[0].id === TX, `재검토 6번 저장 단계: 고른 행이 되살아난 원본과 같은 기록이면 저장하지 않는다 (${stored8500(fx).map((row) => row.id).join(" · ")})`);
+  });
+});
+
+await section("재검토 7번 행 순서와 중복 후보 경고", async () => {
+  // Codex 재검토 P2: 같은 8,500원에 정상 지출자 행(WIFI♥)과 ‘미지정’ 행이 한 파일에 있으면, 정상 행이 앞에 있을 때 그 행이 기존 기록을 차지해 ‘미지정’ 행의
+  // 중복 후보 경고가 사라졌다(순서만 바꿔도 달랐다). 이제 경고용 조회는 기존 기록 전체를 보고, 차지는 자동으로 빼는 판정에만 쓴다.
+  await fixture(async (fx) => {
+    resetIsolateState();
+    useUuids(fx);
+    fx.db.transactions.push(lunch153("00153000-0000-4000-8000-0000000000c2", U.wifi));
+    const cookie = await fx.cookieFor(U.bin);
+    const named = "2026-07-20,지출,8500,식비,같은 점심,현금,WIFI♥,kakao,";
+    const unset = "2026-07-20,지출,8500,식비,같은 점심,현금,미지정,kakao,";
+    for (const [label, rows] of [["미지정 먼저", [unset, named]], ["WIFI♥ 먼저", [named, unset]]]) {
+      const preview = await importPreview(fx, cookie, [CSV_HEADER, ...rows].join("\n"));
+      const entry = preview.ready.find((item) => (item.warnings || []).some((text) => text.includes("‘미지정’이라")));
+      ok(preview.ready.length === 1 && preview.reasonCounts.duplicate === 1 && entry && (entry.warnings || []).includes(DUPLICATE_NOTE("‘WIFI♥’ 님의 기록")), `재검토 7번 ${label}: 이름이 적힌 행은 중복으로 빠지고 ‘미지정’ 행에는 같은 기록 경고가 붙는다 (ready ${preview.ready.length} · ${JSON.stringify(preview.reasonCounts)} · ${JSON.stringify(entry?.warnings || [])})`);
+    }
   });
 });
 

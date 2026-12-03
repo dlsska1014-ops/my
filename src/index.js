@@ -5609,7 +5609,7 @@ const PUBLIC_UPDATES_V229143 = Object.freeze([
     "카톡으로 ‘점심 9000원 결제 안 했어’처럼 하지 않았다는 말을 보내면 기록하지 않고 다시 묻게 했습니다.",
     "‘삼성카드 1230 결제 5000원’처럼 카드 끝 네 자리가 금액에 더해지던 것을 고쳤습니다.",
     "하려던 금액·여러 번 낸 금액·할인 전 가격이나 날짜 말이 둘인 문장은 저장하지 않고 다시 묻게 했습니다.",
-    "백업을 내려받는 사이 기록을 지우고 더해 건수가 같아도, 바뀐 것을 알아채 파일을 만들지 않게 했습니다.",
+    "백업을 내려받는 동안 기록이 바뀐 흔적이 보이면 다시 읽고, 끝내 확인하지 못하면 파일을 만들지 않게 했습니다.",
     "백업을 가져올 때 나간 분의 기록이 이름이 같은 다른 분 앞으로 저장되지 않게 했습니다.",
   ] },
   { date: "2026-12-03", versions: ["V22.9.152"], title: "단톡방 이름 번호와 카카오 본인 확인 고침", items: [
@@ -21074,7 +21074,10 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
       detailed.row._import_warnings = [...alignmentWarnings, ...safeArray(detailed.row._import_warnings)];
     }
     result.rows.push(detailed.row);
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [] });
+    // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
+    // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
+    const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -21105,8 +21108,17 @@ function adminCsvChangedResponse() {
 
 // V22.9.153 (Codex 처음 검토 P2): 거래가 많아 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없으면(읽기 앞뒤 바뀜 표식이 몫을 두 번 더 쓴다) 쪽을 읽기 전에
 // 끝내고 이렇게 알린다. 예전에는 읽다가 몫이 떨어져 500 이었다.
-function adminCsvTooLargeResponse() {
-  return htmlResponse('<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 나눠 받기</title><p>거래가 많아 한 번에 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 가계부나 날짜를 골라 범위를 좁혀 다시 받아 주세요.</p></html>', 413);
+// V22.9.153 (Codex 재검토 P2): 요청한 범위(가계부·달 또는 날짜)와 넘은 한도를 적고, 그 화면에서 아직 고르지 않은 것만 골라 좁히라고 한다. 가져오기 이력
+// CSV(history)는 가계부와 달만 읽으므로 날짜를 권하지 않는다. 더 나눌 것이 없으면 그렇게 말한다. 날짜는 꼴이 맞을 때만 적는다(주소의 글을 그대로 싣지 않는다).
+function adminCsvTooLargeResponse({ error = null, month = "", date = "", householdId = "", history = false } = {}) {
+  const limit = Number(error?.limit);
+  const reason = error?.budget || !Number.isFinite(limit) || limit <= 0 ? "한 번에 읽을 수 있는 양을 넘어" : `${numberWithCommas(limit)}건을 넘어`;
+  const day = !history && /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? String(date) : "";
+  const period = day || (!history && date ? "고른 날짜" : /^\d{4}-\d{2}$/.test(String(month || "")) ? String(month) : "고른 달");
+  const scope = `${householdId ? "고른 가계부" : "모든 가계부"}의 ${period} ${history ? "가져오기 기록이" : "거래가"}`;
+  const narrow = [!householdId ? "가계부" : "", !history && !date ? "날짜" : ""].filter(Boolean);
+  const next = narrow.length ? `${narrow.join("나 ")}를 골라 범위를 좁혀 다시 받아 주세요.` : `이 화면에서는 가계부 하나의 ${history ? "한 달" : "하루"}보다 작게 나눠 받을 수 없습니다.`;
+  return htmlResponse(`<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 나눠 받기</title><p>${scope} ${reason} CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. ${next}</p></html>`, 413);
 }
 
 async function handleAdminCsv(request, env, url) {
@@ -21123,7 +21135,7 @@ async function handleAdminCsv(request, env, url) {
   try { rows = await fetchAdminRows(env, { month, householdId, type, date, q, quality, category, payment_method: paymentMethod, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
-    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, date, householdId });
     throw error;
   }
   const header = ["date", "type", "amount", "category", "memo", "payment_method", "source", "raw_text"];
@@ -21473,15 +21485,18 @@ function isRowLimitExceededError(error) {
 
 // V22.9.153 (Codex 처음 검토 P2): 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없는 크기(fetchStableRowsV229131 이 쪽을 읽기 전에 낸다). 한도 오류와 같은
 // 코드라 백업 호출부가 ‘너무 커서 만들지 않았다 — 범위를 좁혀라’ 로 알린다. budget 으로 한도(건수) 오류와 가른다.
+// V22.9.153 (Codex 재검토): 건수를 모른 채 몫이 떨어졌으면(표식도 읽지 못함) rows 는 null 이다.
 function rowBudgetExceededError(rows) {
-  return Object.assign(new Error(`조회 결과 ${rows}건을 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없습니다. 기간을 나눠 조회해 주세요.`), { name: "RowLimitExceededError", code: "row_limit_exceeded", limit: null, rows, budget: true });
+  return Object.assign(new Error(`${rows === null ? "조회 결과를" : `조회 결과 ${rows}건을`} 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없습니다. 기간을 나눠 조회해 주세요.`), { name: "RowLimitExceededError", code: "row_limit_exceeded", limit: null, rows, budget: true });
 }
 
 // pageSize를 서버의 PostgREST `max-rows`보다 크게 잡으면 페이지가 짧게 돌아오고
 // 아래 `page.length < remaining` 판정이 이를 데이터 끝으로 오인해 조용히 잘린다.
 // 그래서 기존 클램프 상한(1000)을 넘기지 않는 범위에서만 기본값을 올린다.
 // 1000을 초과하려면 운영 PostgREST의 max-rows 설정을 먼저 확인해야 한다.
-async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, maxRows = 100000, analysisReceipt = false } = {}) {
+// V22.9.153 (Codex 재검토 P2): expectTotal — 바뀜 표식의 정확한 건수를 알고 읽을 때(fetchStableRowsV229131) 쪽의 정확한 건수가 그와 다르거나 그 쪽을 믿을 수
+// 없으면(건수 없음·범위 어긋남) 다음 쪽을 읽지 않는다. 어차피 다시 읽을 읽기라 남은 쪽만큼의 호출 몫을 아낀다(receipt 는 그때까지 본 대로).
+async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, maxRows = 100000, analysisReceipt = false, expectTotal = null } = {}) {
   const parsed = new URL(String(path || ""), "https://postgrest.local");
   parsed.searchParams.delete("limit");
   parsed.searchParams.delete("offset");
@@ -21534,6 +21549,7 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
     if (!page.length) break;
     rows.push(...page);
     offset += page.length;
+    if (analysisReceipt && expectTotal !== null && (receipt.status !== "complete" || receipt.total !== expectTotal)) break;
     if (page.length < remaining) {
       if (analysisReceipt && receipt.total !== null && offset < receipt.total) uncertain("response-cap");
       break;
@@ -21576,19 +21592,31 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
 // 에 id 가 더 작은 새 기록, ③ 먼저 시작해 늦게 끝난 쓰기(앞 표식의 최댓값보다 이른 updated_at)를 지움과 함께 놓쳤고, ④ 앞 표식이 1,001건이어도 건수 없는
 // 짧은 첫 응답(500줄)을 그대로 돌려줬다. 이제
 //  - 여러 쪽 읽기는 앞뒤 표식과 모든 쪽이 정확한 건수를 줄 때만 돌려준다. 건수가 없으면 확인할 수 없어 다시 읽고, 끝내 같은 오류(rows_changed_during_read)다.
-//  - 한 쪽으로 끝난 읽기는 그 쪽이 정확한 건수로 온전함을 보였거나(complete), 건수가 빠졌어도 앞 표식의 정확한 건수와 받은 줄 수가 같을 때만 돌려준다.
-//  - 새 기록의 updated_at 은 넣는 트랜잭션이 시작한 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at)가 그 시각으로 바꾸며
-//    (앱은 이 칸을 직접 쓰지 않는다 — 되살리기·가져오기도 기본값을 받는다), 지우면 건수가 준다. 읽는 사이 끝난 더함·고침은 뒤 표식의 K줄 안에 들면 차례가
-//    달라 보이고, 지움과 더함이 짝지어 건수가 그대로여도 더함 쪽이 K줄 안에서 보인다. 한 트랜잭션에서 함께 쓴 줄(가져오기·정기 반영)은 같은 시각이라 id
-//    차례로 놓인다.
-//  - 남는 틈(알고 둔다 — 그래서 ‘어느 한 시점과 꼭 맞다’ 고 장담하지 않는다): 앞 표식을 읽을 때 이미 시작해 아직 끝나지 않은 쓰기는, 그보다 늦게 시작해
-//    먼저 끝난 쓰기들보다 이른 updated_at 을 갖는다. 그런 줄이 K줄 이상 먼저 끝나 있었으면(그 짧은 틈에 K줄 넘게 한꺼번에 쓴 경우 — 늦은 커밋과 겹친 큰
-//    가져오기) 그 쓰기는 뒤 표식의 K줄 밖에 놓여 보이지 않고, 그 쓰기가 고침이거나 같은 수의 지움과 짝지으면 건수도 그대로다. 같은 마이크로초에 따로 시작한
-//    쓰기가 K줄 넘게 같은 시각을 가질 때도 같다. 관리자 JSON 백업의 참여자·예산·정기·분류·적립은 거래와 따로 읽는다(같은 시점의 묶음이 아니다).
-//  - 호출: 표식은 K줄짜리 조회 한 번이다(20줄 ≈ 2KB, 쪽 1,000줄의 약 0.5%). 한 쪽으로 끝나면 앞 표식 1번만 더(뒤 표식 없음), 여러 쪽이면 앞뒤 표식 2번을
-//    더 부른다. 다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다. 앞 표식의 정확한 건수로 이번 읽기에 드는 호출(쪽 + 뒤 표식)을 미리 세어, 이 요청의 DB 호출 몫에
-//    남은 것보다 많으면 쪽을 읽기 전에 rowBudgetExceededError 로 끝낸다(호출부가 ‘너무 커서 만들지 않았다’ 로 알린다 — 예전에는 읽다가 몫이 떨어져
-//    500·503 이었다). 다시 읽을 몫이 모자라면 ‘읽는 사이 바뀌었다’(status budget)다. 한도(maxRows)를 넘는 건수도 쪽을 읽기 전에 같은 한도 오류로 끝낸다.
+//  - 한 쪽으로 끝난 읽기는 그 응답 자체가 정확한 건수로 온전함을 보였을 때(complete — 건수 = 받은 줄 수)만 바로 돌려준다. V22.9.153 (Codex 재검토 P1):
+//    건수가 빠진 응답은 앞 표식의 건수와 받은 줄 수가 같아도 뒤 표식으로 다시 확인한다 — 앞 표식(500건) 뒤에 한 건이 더해지고 응답이 건수 없이 최신 500줄만
+//    오면, 내내 있던 기록 한 건이 빠진 500줄 파일이 200 이었다.
+//  - 표식의 건수도 쪽처럼 정확한 건수일 때만 쓴다(Preference-Applied 가 count=exact 가 아니면 — planned·estimated — 건수가 없는 것으로 본다. 그 머리가
+//    아예 없으면 쪽과 같이 청한 대로 정확한 건수로 받는다). 건수 없는 앞 표식으로는 쪽을 읽지 않는다(아래 호출).
+//  - 새 기록의 updated_at 은 넣는 트랜잭션이 시작한 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at — 같은 now())가 그 시각으로
+//    바꾸며, 지우면 건수가 준다. 앱 코드와 DB 함수는 이 칸을 직접 적지 않는다(2026-12-03 확인: 거래 쓰기 — 웹·카카오 저장, 고침 RPC·PATCH, 되살리기,
+//    가져오기 RPC, 정기 반영, 사용자 합치기 — 는 기본값·트리거만 받고, 앱은 updated_at 을 쓰기 조건 eq 로만 쓴다). 읽는 사이 끝난 더함·고침은 뒤 표식의
+//    K줄 안에 들면 차례가 달라 보이고, 지움과 더함이 짝지어 건수가 그대로여도 더함 쪽이 K줄 안에서 보인다. 한 트랜잭션에서 함께 쓴 줄(가져오기·정기 반영)은
+//    같은 시각이라 id 차례로 놓인다.
+//  - 남는 틈(코드로 막지 않는다 — 그래서 ‘어느 한 시점과 꼭 맞다’ 고 장담하지 않는다. 막으려면 한 스냅숏에서 읽는 DB 함수나 커밋 차례가 보장되는 변경
+//    번호가 있어야 한다 — DB 변경이라 남음): 같은 조건(가계부·기간)에 쓰는 트랜잭션이 앞 표식을 읽기 전에 시작해 앞 표식 뒤에 커밋되고, 그 사이 같은
+//    조건에서 나중에 시작해 먼저 커밋된 쓰기가 K줄 이상 있으면 그 쓰기의 updated_at 은 마지막으로 바뀐 K줄보다 이르다 — 뒤 표식의 K줄 밖이라 보이지 않는다.
+//    그 쓰기가 고침이거나 같은 수의 지움과 짝지으면 건수도 그대로라, 지운 기록이 담기고 내내 있던 기록이 빠진 파일이 200 일 수 있다. 쓰기 하나는 요청
+//    하나의 트랜잭션(ms 단위)이고 가져오기는 한 번에 1,000줄까지 한 트랜잭션이라, 한 가계부에서 백업을 읽는 사이에 긴 쓰기와 K줄 넘는 다른 쓰기가 겹칠 때만
+//    생긴다. 같은 마이크로초에 따로 시작한 쓰기가 K줄 넘게 같은 시각을 가질 때도 같다. 관리자 JSON 백업의 참여자·예산·정기·분류·적립은 거래와 따로
+//    읽는다(같은 시점의 묶음이 아니다).
+//  - 호출: 표식은 K줄짜리 조회 한 번이다(20줄 ≈ 2KB, 쪽 1,000줄의 약 0.5%). 한 쪽으로 끝나면 앞 표식 1번만 더(건수가 빠진 응답이면 뒤 표식 1번 더),
+//    여러 쪽이면 앞뒤 표식 2번을 더 부른다. 다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다. 앞 표식의 정확한 건수로 이번 읽기에 드는 호출(쪽 + 뒤 표식)을 미리
+//    세어, 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 끝낸다. 몫이 모자라 끝날 때는 그 크기를 처음부터 읽어도 이 요청의 몫을 넘으면 ‘너무
+//    크다’(rowBudgetExceededError — 호출부가 범위를 좁혀 달라고 알린다), 아니면 ‘읽는 사이 바뀌었다’(status budget)다. 한도(maxRows)를 넘는 건수도 쪽을
+//    읽기 전에 같은 한도 오류로 끝낸다. V22.9.153 (Codex 재검토 P2): 쪽의 정확한 건수가 앞 표식과 다르면 그 쪽에서 멈추고(expectTotal) 새 건수로 남은 몫을
+//    다시 센다 — 예전에는 44,000건 표식 뒤 한 건이 늘면 45쪽을 다 읽은 뒤 뒤 표식에서 몫이 떨어져 500 이었다. 건수 없는 앞 표식이면 쪽을 읽지 않고 표식만
+//    다시 읽는다 — 예전에는 표식의 건수 머리만 빠진 46,001건을 끝까지 읽다가 500 이었다. 그 밖에 이 읽기 안에서 몫이 떨어지면 같은 두 오류로 바꿔 올린다
+//    (부르는 곳의 일반 오류 화면으로 가지 않는다).
 function rowsChangedDuringReadError(status = "") {
   return Object.assign(new Error("조회하는 동안 기록이 바뀌어 전체를 한 번에 읽지 못했습니다. 잠시 후 다시 시도해 주세요."), { name: "RowsChangedDuringReadError", code: "rows_changed_during_read", status });
 }
@@ -21598,12 +21626,15 @@ function isRowsChangedDuringReadError(error) {
 }
 
 // V22.9.153 (Codex 처음 검토): 바뀜 표식이 읽는 ‘마지막으로 바뀐 줄’ 수(K). 한 줄이면 같은 시각·더 작은 id 의 새 기록과 늦은 커밋이 맨 위 줄 밑에 숨었다.
-// 20줄이면 그런 쓰기는 그보다 늦게 시작해 먼저 끝난 줄이 20줄을 넘을 때만 숨는다 — 한 가계부에서 한 쓰기가 진행되는 몇 ms 사이에 따로 끝나는 쓰기는 그만큼
-// 없고, 남는 것은 한 트랜잭션으로 20줄 넘게 쓰는 묶음(가져오기)이 그 틈에 끝나는 경우뿐이다. 응답은 20줄 ≈ 2KB 라 해석 비용도 작다.
+// 20줄이면 그런 쓰기는 그보다 늦게 시작해 먼저 끝난 줄이 20줄 이상일 때만 숨는다 — 한 가계부에서 한 쓰기가 진행되는 몇 ms 사이에 따로 끝나는 쓰기는 그만큼
+// 없고, 남는 것은 긴 쓰기(1,000줄 가져오기 등)가 끝나기 전에 같은 가계부에서 20줄 넘게 따로 쓰고 끝난 경우뿐이다(위 ‘남는 틈’ — 숨은 쓰기가 고침이거나 같은
+// 수의 지움과 짝질 때만 건수까지 같다). 응답은 20줄 ≈ 2KB 라 해석 비용도 작다.
 const STABLE_READ_MARK_ROWS_V229153 = 20;
 
 // V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)의 정확한 전체 건수와, 마지막으로 바뀐 K줄의 id·updated_at 차례(updated_at 이 늦은 차례,
 // 같으면 id 가 큰 차례). 서버가 건수를 주지 않거나 건수와 받은 줄(범위)이 맞지 않으면 total 은 null 이다 — 그런 표식으로는 어떤 읽기도 확인하지 않는다.
+// V22.9.153 (Codex 재검토): 쪽(fetchPostgrestRows)과 같이 Range-Unit·Preference-Applied·상태도 본다 — 추정 건수(count=planned·estimated)도 null 이다.
+// 예전에는 count=planned 의 60,100 을 믿고 실제로는 1,001건인 백업을 ‘너무 크다’ 로 끝냈다.
 async function stableReadMarkV229153(env, path) {
   const parsed = new URL(String(path || ""), "https://postgrest.local");
   parsed.searchParams.set("select", "id,updated_at");
@@ -21613,10 +21644,13 @@ async function stableReadMarkV229153(env, path) {
   const response = await supabase(env, `${parsed.pathname}${parsed.search}`, { method: "GET", analysisGetResponse: true, headers: { prefer: "count=exact" } });
   const data = response?.data;
   if (!Array.isArray(data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
-  const match = String(response.meta?.contentRange || "").match(/^(?:(\d+)-(\d+)|\*)\/(\d+)$/);
+  const meta = response.meta || {};
+  const match = String(meta.contentRange || "").match(/^(?:(\d+)-(\d+)|\*)\/(\d+)$/);
   let total = match ? Number(match[3]) : null;
   if (total !== null && (!Number.isSafeInteger(total) || data.length !== Math.min(total, STABLE_READ_MARK_ROWS_V229153) ||
-      (data.length ? Number(match[1]) !== 0 || Number(match[2]) !== data.length - 1 : match[1] != null))) total = null;
+      (data.length ? Number(match[1]) !== 0 || Number(match[2]) !== data.length - 1 : match[1] != null) ||
+      (meta.rangeUnit && meta.rangeUnit !== "items") || (meta.preferenceApplied && /count=(?!exact\b)/i.test(meta.preferenceApplied)) ||
+      ![200, 206].includes(meta.status))) total = null;
   return { total, seq: data.map((row) => `${String(row?.id ?? "")}|${String(row?.updated_at ?? "")}`).join("\n") };
 }
 
@@ -21627,61 +21661,84 @@ function sameStableReadMarkV229153(before, after) {
 async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 3 } = {}) {
   let status = "";
   let mark = null;
+  // V22.9.153 (Codex 재검토 P2): 몫이 모자라 끝날 때 ‘너무 크다’ 와 ‘읽는 사이 바뀌었다’ 를 가르려고, 마지막으로 본 정확한 건수(known)와 이 읽기에서 바뀜을
+  // 본 적이 있는지(changed)를 둔다. 이 요청에 남은 몫은 읽기를 시작할 때(startLeft)와 지금(left) 둘로 본다.
+  let known = null;
+  let changed = false;
   const hardMax = Math.max(1000, Math.floor(Number(maxRows || 100000)));
-  const budgetSpent = (err) => String(err?.code || "") === "supabase_subrequest_budget_before_dispatch";
-  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
-    let result;
-    try {
+  const budget = env?.__AB_DB_BUDGET;
+  const left = () => (budget ? budget.limit - Math.max(0, Number(budget.reserved || 0)) - budget.used : Infinity);
+  const startLeft = left();
+  const pagesOf = (total) => Math.max(1, Math.ceil(total / 1000));
+  // 표식 다음에 드는 호출: 쪽 + 여러 쪽이면 뒤 표식.
+  const readCost = (total) => pagesOf(total) + (pagesOf(total) > 1 ? 1 : 0);
+  // 그 크기를 처음부터(앞 표식부터) 읽어도 이 요청의 몫을 넘으면 ‘너무 크다’ — 범위를 좁혀야 한다. 아니면 ‘읽는 사이 바뀌었다’ — 잠시 뒤 다시 받으면 된다.
+  // 건수를 모른 채(바뀜도 못 본 채) 몫이 떨어졌으면 표식도 읽지 못한 것이라 ‘너무 크다’ 다(모든 가계부 백업처럼 거래 앞에서 몫을 쓴 요청).
+  const outOfBudget = (total) => (total !== null && 1 + readCost(total) > startLeft) || (total === null && !changed)
+    ? rowBudgetExceededError(total) : rowsChangedDuringReadError("budget");
+  try {
+    for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
       if (!mark) mark = await stableReadMarkV229153(env, path);
-      // V22.9.153 (Codex 처음 검토 P2): 앞 표식의 정확한 건수로 미리 본다. 한도(maxRows)를 넘으면 쪽을 읽지 않고 예전과 같은 한도 오류로, 이번 읽기에 드는
-      // 호출(쪽 + 여러 쪽이면 뒤 표식)이 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 ‘너무 크다’(rowBudgetExceededError)로 끝낸다.
-      // 다시 읽기에서 모자라면 ‘읽는 사이 바뀌었다’ 다.
-      if (mark.total !== null) {
-        if (mark.total > hardMax) throw rowLimitExceededError(hardMax);
-        const pages = Math.max(1, Math.ceil(mark.total / 1000));
-        const budget = env?.__AB_DB_BUDGET;
-        if (budget && pages + (pages > 1 ? 1 : 0) > budget.limit - Math.max(0, Number(budget.reserved || 0)) - budget.used) {
-          if (attempt > 1) throw rowsChangedDuringReadError("budget");
-          throw rowBudgetExceededError(mark.total);
-        }
+      // V22.9.153 (Codex 재검토 P2): 건수 없는(추정 건수 포함) 표식으로는 이번 읽기에 드는 호출을 셀 수도, 끝난 뒤 견줄 수도 없다 — 쪽을 읽지 않고 표식만
+      // 다시 읽는다. 끝내 건수가 없으면 ‘읽는 사이 바뀌었다’ 와 같은 오류로 끝난다(파일을 만들지 않는다).
+      if (mark.total === null) {
+        status = "unknown";
+        mark = null;
+        continue;
       }
-      result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true });
-    } catch (err) {
-      // 다시 읽다가 이 요청의 DB 호출 몫이 떨어지면(쪽이 많은 가계부) 오류 화면 대신 ‘바뀌어서 만들지 못했다’ 로 알린다. 첫 읽기의 몫 부족은 예전처럼 그대로 올린다.
-      if (attempt > 1 && budgetSpent(err)) throw rowsChangedDuringReadError("budget");
-      if (!/^Supabase 416\b/.test(String(err?.message || ""))) throw err;
-      status = "range";
-      mark = null;
-      continue;
+      known = mark.total;
+      // V22.9.153 (Codex 처음 검토 P2): 앞 표식의 정확한 건수로 미리 본다. 한도(maxRows)를 넘으면 쪽을 읽지 않고 예전과 같은 한도 오류로, 이번 읽기에 드는
+      // 호출(쪽 + 여러 쪽이면 뒤 표식)이 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 끝낸다(outOfBudget).
+      if (mark.total > hardMax) throw rowLimitExceededError(hardMax);
+      if (readCost(mark.total) > left()) throw outOfBudget(mark.total);
+      let result;
+      try { result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true, expectTotal: mark.total }); }
+      catch (err) {
+        if (!/^Supabase 416\b/.test(String(err?.message || ""))) throw err;
+        status = "range";
+        changed = true;
+        mark = null;
+        continue;
+      }
+      const { rows, receipt } = result;
+      if (receipt.total !== null && receipt.total !== mark.total) {
+        // V22.9.153 (Codex 재검토 P2): 쪽의 정확한 건수가 앞 표식과 다르다 — 그 사이 바뀌었다(fetchPostgrestRows 는 그 쪽에서 멈췄다). 그 한 응답이 정확한
+        // 건수로 전부였으면 한 시점의 전부다. 아니면 새 건수로 한도·남은 몫을 다시 보고 처음부터 다시 읽는다.
+        changed = true;
+        known = receipt.total;
+        if (receipt.status === "complete" && receipt.pages <= 1) return rows;
+        if (receipt.total > hardMax) throw rowLimitExceededError(hardMax);
+        if (1 + readCost(receipt.total) > left()) throw outOfBudget(receipt.total);
+        status = "changed";
+        mark = null;
+        continue;
+      }
+      // 한 쪽으로 끝났고 그 응답이 정확한 건수로 온전함을 보였으면(complete) 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다.
+      if (receipt.status === "complete" && receipt.pages <= 1) return rows;
+      // V22.9.153 (Codex 처음 검토): 여러 쪽은 모든 쪽과 앞 표식이 정확한 건수를 줄 때만 확인할 수 있다. V22.9.153 (Codex 재검토 P1): 건수가 빠진 한 쪽 응답은
+      // 받은 줄 수가 앞 표식의 건수와 같을 때만 뒤 표식으로 확인한다. 그 밖(건수 없는 여러 쪽·범위 어긋남·잘린 응답)은 뒤 표식을 읽지 않고 다시 읽는다.
+      const checkable = receipt.status === "complete" || (receipt.status === "unknown" && receipt.pages <= 1 && rows.length === mark.total);
+      if (!checkable) {
+        if (receipt.status === "inconsistent") changed = true;
+        status = receipt.status;
+        mark = null;
+        continue;
+      }
+      const after = await stableReadMarkV229153(env, path);
+      // 앞뒤 표식(정확한 건수·마지막으로 바뀐 K줄)이 같고 받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 —
+      // 처음부터 다시 읽는다(뒤 표식이 다음 읽기의 앞 표식이다).
+      if (sameStableReadMarkV229153(mark, after) && rows.length === mark.total) return rows;
+      if (after.total !== null) { changed = true; known = after.total; }
+      status = receipt.status === "complete" ? "changed" : "unknown";
+      mark = after;
     }
-    const { rows, receipt } = result;
-    if (receipt.pages <= 1) {
-      // 한 쪽으로 끝났으면 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다. V22.9.153 (Codex 처음 검토): 그 쪽이 정확한 건수로 온전함을 보였거나
-      // (complete), 건수가 빠졌어도 앞 표식의 정확한 건수와 받은 줄 수가 같을 때만이다. 예전에는 앞 표식이 1,001건이어도 건수 없는 500줄 응답을 돌려줬다.
-      if (receipt.status === "complete" || (receipt.status === "unknown" && mark.total !== null && rows.length === mark.total)) return rows;
-      status = receipt.status;
-      mark = null;
-      continue;
-    }
-    // V22.9.153 (Codex 처음 검토): 여러 쪽은 모든 쪽과 앞 표식이 정확한 건수를 줄 때만 확인할 수 있다 — 건수가 없으면 뒤 표식을 읽지 않고 다시 읽는다.
-    if (receipt.status !== "complete" || mark.total === null) {
-      status = receipt.status === "complete" ? "unknown" : receipt.status;
-      mark = null;
-      continue;
-    }
-    let after;
-    try { after = await stableReadMarkV229153(env, path); }
-    catch (err) {
-      if (attempt > 1 && budgetSpent(err)) throw rowsChangedDuringReadError("budget");
-      throw err;
-    }
-    // 앞뒤 표식(정확한 건수·마지막으로 바뀐 K줄)이 같고 쪽의 건수·받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 —
-    // 처음부터 다시 읽는다.
-    if (sameStableReadMarkV229153(mark, after) && receipt.total === mark.total && rows.length === mark.total) return rows;
-    status = "changed";
-    mark = after;
+    throw rowsChangedDuringReadError(status);
+  } catch (err) {
+    // V22.9.153 (Codex 재검토 P2): 이 읽기 안에서 DB 호출 몫이 떨어지면(뒤 표식·다시 읽기·조회 재시도) 부르는 곳이 알리는 두 오류로 바꾼다 — 예전에는 첫
+    // 읽기의 몫 부족이 그대로 올라가 500 이었다.
+    if (String(err?.code || "") !== "supabase_subrequest_budget_before_dispatch") throw err;
+    throw outOfBudget(known);
   }
-  throw rowsChangedDuringReadError(status);
 }
 
 // 분석 화면용 범위 조회. 한도+1건을 받아 잘렸는지 함께 돌려준다. 합계·리포트·백업에는 쓰지 않는다(QA B05).
@@ -22770,6 +22827,20 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   };
 }
 
+// V22.9.153 (Codex 재검토 P2): 관리자 JSON 백업을 ‘너무 커서’ 만들지 않았을 때의 안내 — 요청한 범위, 실제로 넘은 한도(건수 한도는 그 건수, DB 호출 몫,
+// 복구 단계가 받는 8MB), 더 작게 받는 길(이 화면에서 더 나눌 수 없으면 그렇게)을 적는다. 예전에는 한 달 백업도 전체 기간 한도(15,000건)와 ‘연도별
+// 백업’ 을, 8MB 를 넘은 한 달 백업에 ‘달별 백업’ 을 말했다.
+function adminBackupTooLargeMessageV229153({ householdId = "", range = "month", year = "", month = "", error = null, file = false } = {}) {
+  const scope = !householdId ? `모든 가계부의 ${month} 백업` : range === "all" ? (year ? `이 가계부의 ${year}년 백업` : "이 가계부의 전체 기간 백업") : `이 가계부의 ${month} 백업`;
+  const limit = Number(error?.limit);
+  const reason = file ? "파일이 복구 단계가 받는 크기(8MB)를 넘어"
+    : error?.budget || !Number.isFinite(limit) || limit <= 0 ? "거래가 많아 요청 한 번에 읽을 수 있는 양을 넘어" : `거래가 ${numberWithCommas(limit)}건을 넘어`;
+  const next = !householdId ? `백업센터에서 가계부를 하나씩 골라 ‘현재 가계부 ${month}만 백업’으로 받아 주세요.`
+    : range === "all" ? (year ? `백업센터에서 ${year}년의 달을 하나씩 골라 달별 백업으로 받아 주세요.` : "연도별 백업을 이용해 주세요.")
+      : "백업센터에서는 한 달보다 작게 나눠 받을 수 없습니다.";
+  return `${scope}은 ${reason} 만들지 않았습니다.${file ? "" : " 일부만 담긴 파일을 내려보내지 않았습니다."} ${next}`;
+}
+
 async function handleAdminExportJson(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -22784,8 +22855,8 @@ async function handleAdminExportJson(request, env, url) {
   } catch (err) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: safeError(err) });
     // V22.9.153 (Codex 처음 검토 P2): 건수 한도가 아니라 이 요청의 DB 호출 몫 때문에 끝까지 읽을 수 없는 크기(err.budget)는 그 이유와 더 작게 받는 길을 알린다.
-    if (isRowLimitExceededError(err) && err.budget) return jsonResponse({ ok: false, error: "backup_too_large", message: `거래가 많아 요청 한도 안에서 한 파일로 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다.${!householdId ? " 백업센터의 ‘가계부별 전체 기간 백업’에서 가계부마다 받아 주세요." : range === "all" && !yearParam ? " 연도별 백업을 이용해 주세요." : ""}` }, 413);
-    if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: `거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘어 한 파일로 만들지 않았습니다. 연도별 백업을 이용해 주세요.` }, 413);
+    // V22.9.153 (Codex 재검토 P2): 요청한 범위·실제로 넘은 한도를 함께 적는다(adminBackupTooLargeMessageV229153).
+    if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: adminBackupTooLargeMessageV229153({ householdId, range, year: yearParam, month, error: err }) }, 413);
     // V22.9.131: 대상이 없으면 빈 파일 대신 404, 만드는 동안 거래가 바뀌어 겹치거나 빠질 뻔했으면(다시 읽어도 맞지 않음) 409 다.
     if (err?.code === "backup_household_not_found") return jsonResponse({ ok: false, error: "backup_household_not_found", message: "백업할 가계부를 찾지 못해 파일을 만들지 않았습니다. 삭제됐거나 예전에 저장한 주소일 수 있습니다. 백업센터에서 가계부를 다시 골라 주세요." }, 404);
     if (isRowsChangedDuringReadError(err)) return jsonResponse({ ok: false, error: "backup_rows_changed", message: "백업을 만드는 동안 거래가 바뀌어 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 409);
@@ -22796,7 +22867,7 @@ async function handleAdminExportJson(request, env, url) {
   const body = JSON.stringify(payload, null, range === "all" ? 0 : 2);
   if (body.length > ADMIN_BACKUP_FILE_MAX_CHARS) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: `file_too_large:${body.length}` });
-    return jsonResponse({ ok: false, error: "backup_too_large", message: `백업 파일이 복구 단계가 받는 크기(8MB)를 넘어 만들지 않았습니다. ${range === "all" && !yearParam ? "연도별 백업" : "달별 백업"}을 이용해 주세요.` }, 413);
+    return jsonResponse({ ok: false, error: "backup_too_large", message: adminBackupTooLargeMessageV229153({ householdId, range, year: yearParam, month, file: true }) }, 413);
   }
   const scope = householdId ? "household" : "all";
   return backupJsonResponse(body, `accountbook_backup_${range === "all" ? `all-months${yearParam ? `_${yearParam}` : ""}` : month}_${scope}.json`);
@@ -23724,7 +23795,7 @@ async function handleImportHistoryCsv(request, env, url) {
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
-    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, householdId, history: true });
     throw error;
   }
   const header = ["created_at", "transaction_date", "type", "amount", "category", "memo", "payment_method", "source", "id"];
@@ -33181,7 +33252,10 @@ async function handleMyBackupCsv(request, env, url) {
       return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_rows_changed`);
     }
     if (!isRowLimitExceededError(err)) throw err;
-    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_too_large`);
+    // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도에 맞게 알린다. 한 달 파일은 이 화면에서 더 나눌 수 없어 ‘월별 CSV로 나눠’ 라고 하지 않는다
+    // (backup_too_large_month). 전체 기간은 4만 건 한도면 그 한도를 적고(backup_too_large_all), 요청의 DB 호출 몫 때문이면 예전 안내(backup_too_large)다.
+    const code = !allRange ? "backup_too_large_month" : err.budget ? "backup_too_large" : "backup_too_large_all";
+    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=${code}`);
   }
   const rows = attachSpenderNames(rawRows, members);
   const csv = buildReadableTransactionsCsv(rows);
@@ -33322,6 +33396,9 @@ const BACKUP_SPENDER_PLACEHOLDER = /^(?:미지정|이전 구성원(?: ?\d+)?|.{1
 // V22.9.126 FC-22: 같은 원본에서 앞서 저장한 행(같은 고정 ID·출처 열쇠)은 ‘중복 건너뛰기’ 설정과 상관없이 다시 저장하지 않는다.
 // 예전에는 이 행에도 ‘중복 건너뛰기가 켜져 있어…’ 안내가 붙어, 옵션을 끈 채 다음 묶음을 분석해도 켜져 있다고 말했다.
 const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 행이라 다시 저장하지 않았습니다. 중복 건너뛰기 설정과 상관없이 같은 행은 한 번만 저장합니다.";
+// V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 백업 행이 기록ID 와 날짜·구분·금액·내용까지 이 가계부에 남아 있는 기록과 같을 때(createImportDuplicateMatcher 의 consumeRecord).
+const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
+const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLookup = new Map(), jti = "") {
   const internal = safeObject(entry.row);
@@ -33422,6 +33499,8 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     source_location: entry.source_location,
     spender_explicit: !!spender && !errorCode,
     ...(placeholderRow ? { spender_placeholder: true } : {}),
+    // V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 앱 백업 행의 기록ID(기록 번호 꼴일 때만) — 같은 가계부에 남은 바로 그 기록이면 중복으로 뺀다.
+    ...(placeholderRow && MY_IMPORT_RECORD_ID_V229153.test(String(entry.backup_record_id || "")) ? { backup_record_id: String(entry.backup_record_id).toLowerCase() } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -33505,10 +33584,10 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
-  const find = (row, explicitSpender) => {
+  const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
     return (groups.get(key(row)) || []).find(item => {
-      if (used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
+      if (!anyUsed && used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
       const known = item.normal || (item.normal = normal(item.row));
       return value.raw && value.raw === known.raw || value.basic === known.basic;
     });
@@ -33519,9 +33598,22 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     used.add(String(other.row.id)); return other.row;
   },
   // V22.9.153 (Codex 처음 검토 P1): 맞는 기록을 차지하지 않고 보기만 한다 — 지출자를 알 수 없는 행(자리 말)은 중복으로 빼지 않고 ‘같은 기록이 있다’ 고만 알린다.
+  // V22.9.153 (Codex 재검토 P2): 이미 다른 행이 중복으로 차지한 기록도 본다 — 예전에는 같은 8,500원의 정상 지출자 행이 파일에서 앞에 있으면 그 행이 기록을
+  // 차지해 ‘미지정’ 행의 경고가 사라졌다(행 순서만 바꿔도 경고가 달랐다). 차지(used)는 자동으로 빼는 판정(consume)에만 쓴다.
   peek(row) {
-    const other = find(row, false);
+    const other = find(row, false, true);
     return other ? other.row : null;
+  },
+  // V22.9.153 (Codex 재검토 P2): 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록의 번호이고 날짜·구분·금액·내용이 같으면 바로 그 기록이다 — 지출자를 알 수
+  // 없는 행이어도 이미 있는 기록으로 뺀다. 번호는 같은 가계부·날짜·구분·금액의 후보 묶음(groups)에서만 찾는다 — 다른 가계부의 번호(후보에 없음)나 값이
+  // 다르면 null(예전 그대로 후보)이다. 후보 전체로 번호 표를 따로 만들지 않는다(후보 4만 건이면 그것만 수 ms). 같은 기록을 가리키는 행이 둘이면 둘 다 뺀다.
+  // 내용은 내보낼 때 칸 머리에 붙인 작은따옴표(csvSafeText — 수식으로 읽히지 않게)가 남은 꼴도 같은 내용으로 본다.
+  consumeRecord(row, recordId = "") {
+    const id = String(recordId || "").toLowerCase();
+    const item = id ? (groups.get(key(row)) || []).find(entry => String(entry.row.id || "").toLowerCase() === id) : null;
+    const content = normalizeText(row.memo || row.raw_text || "");
+    if (!item || ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
+    used.add(String(item.row.id)); return item.row;
   } };
 }
 
@@ -33825,6 +33917,13 @@ async function handleMyImport(request, env) {
         continue;
       }
       // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
+      // V22.9.153 (Codex 재검토 P2): 다만 기록ID 로 이 가계부에 남은 바로 그 기록이면(미리보기 뒤에 되살아난 경우 등) 미리보기와 같이 뺀다.
+      if (skipDuplicates && entry.spender_placeholder === true && entry.backup_record_id && matcher.consumeRecord(row, entry.backup_record_id)) {
+        if (!picked) continue;
+        duplicate += 1;
+        outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 });
+        continue;
+      }
       if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
         if (!picked) continue;
         duplicate += 1;
@@ -34053,7 +34152,10 @@ async function handleMyImport(request, env) {
     // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
     // 때만 자동으로 뺀다. 내용만 같은 기록은 누구의 것이든 맞출 수 있어 — 예전에는 다른 사람의 같은 거래와 맞춰 확인 화면에 오기 전에 빠졌다 — 중복 ‘후보’로
     // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
-    const matched = savedBefore || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.153 (Codex 재검토 P2): 그런 행도 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 뺀다 — 예전에는
+    // 원본이 남은 가계부로 다시 가져와 그 행을 고르면 같은 8,500원이 새 ID 로 한 번 더 저장됐다. 다른 가계부의 번호이거나 값이 다르면 예전처럼 후보다.
+    const sameRecord = !savedBefore && skipDuplicates && prepared.spender_placeholder && prepared.backup_record_id ? matcher.consumeRecord(prepared.row, prepared.backup_record_id) : null;
+    const matched = savedBefore || sameRecord || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
     if (!matched && skipDuplicates && prepared.spender_placeholder) {
       const similar = matcher.peek(prepared.row);
       if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
@@ -34066,7 +34168,7 @@ async function handleMyImport(request, env) {
         continue;
       }
       duplicateBasis.push(String(matched.id));
-      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : {}) });
+      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : {}) });
       continue;
     }
     if (ready.length >= importLimit) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
@@ -56690,6 +56792,9 @@ function formatMessageText(msg) {
     record_not_found: "기록을 찾지 못했습니다. 이미 삭제됐을 수 있으니 목록을 새로고침해 주세요.",
     amount_unit_required: "금액이 단위 없는 한 자리 숫자로만 읽혀 저장하지 않았습니다. 정말 그 금액이면 \"7원\"처럼 원을 붙이거나 금액 칸을 직접 고쳐 주세요.",
     backup_too_large: "기록이 많아 이 범위를 한 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
+    // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도를 알린다 — 한 달 CSV 에 ‘월별 CSV로 나눠’ 라고 하지 않는다(이 화면은 한 달보다 작게 나눌 수 없다).
+    backup_too_large_month: "선택한 달의 기록이 많아 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 한 달보다 작게 나눠 내려받을 수 없습니다.",
+    backup_too_large_all: "전체 기간 기록이 4만 건을 넘어 한 CSV 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
     // V22.9.131: 내보내는 동안 기록이 더해지거나 지워져 겹치거나 빠진 파일이 될 뻔했다(다시 읽어도 맞지 않음). 파일을 만들지 않았다.
     backup_rows_changed: "내려받는 동안 기록이 바뀌어 백업 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 후 다시 내려받아 주세요.",
     spender_not_member: "지출자는 현재 가계부 참여자 중에서 선택해 주세요.",

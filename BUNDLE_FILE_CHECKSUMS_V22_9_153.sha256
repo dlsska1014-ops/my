@@ -454,10 +454,10 @@ ccc80853fd1a1c7bbc344b7e6128f467fffd2efd735f0c36e0b6069803332df1  ./migrations/V
 d00d73b6c956fa798d354cc22ca21f02c5ccf50199fbb9fbff002df3212f9a57  ./monitoring/worker.mjs
 82920e8b82130767eb2be42ec4e1bac69eb1dff0832fe6437aec6cbfa445a506  ./monitoring/wrangler.jsonc
 85c4c91ee7248aa8c9c75c95e61420e154b947cf4f294d15b45009dc1b462839  ./package.json
-a8b242db58a663796a3ddab47426f704128ca04cd3af1f8b7b3447123f06c2e6  ./src/index.js
+03f95ab260358cc233a14983c3e6ec48d88abb76b86507947039017c2c9e2f5f  ./src/index.js
 bdf6cc428c422c1f930dcdf09b77edb2df165ba95c610ad3ffd8fd30988605bc  ./src/modules/MANIFEST.txt
 8d6433220b9cf1ffc79f1cd0a02219c93b2a9f0826fba3419b83eae55d7522ef  ./src/modules/admin/backup-apply.js
-adc9345d025ee3cfbe35c324a58a544cb87cf9a26dd676f108ce66196cd052f9  ./src/modules/admin/backup-compare.js
+2d5cfb8e0a7c9ae8f2cdad44ae44f794ae541b95a60d7eeca8068627acb69aa4  ./src/modules/admin/backup-compare.js
 64301b6045cb5ea62fe6929c7d54e3848b520f0344ebb21d90a691899e77e75c  ./src/modules/admin/budget-center-recurring.js
 b4877f6b29dc93277ce223b35632ead41de35c48d42a6e11c3c2e702129f7458  ./src/modules/admin/bulk-and-return-paths.js
 de9be594cf92f76be05ce7635bc7ec6048e0384f9e0a9cccfa7ba68d76906993  ./src/modules/admin/category-guide-pages.js
@@ -465,7 +465,7 @@ de9be594cf92f76be05ce7635bc7ec6048e0384f9e0a9cccfa7ba68d76906993  ./src/modules/
 477c645169883bd9e5bd5d148a8341c04d529dbf391bbbc4cc61f5dffccab92f  ./src/modules/admin/dashboard-page.js
 4c8dc77db6876ad716a19a31123e386cecaa9864c6b3dde4a45131f740ac43cf  ./src/modules/admin/guide-pages.js
 fae2b6067ce5cbe6f314221fcb125f942322412b043a79e48d65453560a05bb0  ./src/modules/admin/identity-merge.js
-c2851add48b713b82d77b82c0b151b2811ed0d0485258f1c3954691c6ba7f5b5  ./src/modules/admin/import-history-rollback.js
+aaf0875a2e0e209a0cf3806d91b4f0018a2112e1bf8b12ad4c02070b8236527f  ./src/modules/admin/import-history-rollback.js
 a19d80e418d065ae0617d2b2d4ec81d6f8ce2e674078c88b95a0f761f0910c20  ./src/modules/admin/launch-guide-pages.js
 b9db552ba4fc26dae41272b25d86a3dd4ddde4d1c1e6040decfbc4e7cf4fbecf  ./src/modules/admin/meme-content-pages.js
 45d9be598360007a06d3bf3bd2c6087094fff2e64c4735390c4be65baee82fd9  ./src/modules/admin/nlu-openbuilder-ops.js
@@ -515,7 +515,7 @@ a658ea0b74aa6e62aa635b28cdefb0f636f3f1ddbcbfae65194e719c9829c1b8  ./src/modules/
 96963eeb3e73187ef9b965885972916efa640c26577164b2f9e37d1cd0f51f0e  ./src/modules/client/shared-input-parsers.js
 835d9f87947790768332d93abd29a83019cc786fc53a833afc2cc07f489aad4f  ./src/modules/client/v5-bundle-mains.js
 87556fb7427a80ca17951c6b6d1b65b9aee3fb6a859e9aa83419cf49f2f8a36a  ./src/modules/cron/recurring-auto-apply.js
-458fafbae25711127049370d631625b181ff04945d96a6cf5179518da22cca1f  ./src/modules/data/households-members-rows.js
+5e730e15ebc63f95fc80628f1aba661a4e483cb8d03942154de2565b73a38f05  ./src/modules/data/households-members-rows.js
 6b69371dd6c90120e87811c641af3d067e2cbad6eeae530e3639d27f46f44570  ./src/modules/data/supabase-client.js
 638e8fa010b97017dd227013a53b8488457e2741e68f17726e445c1b9ae995e5  ./src/modules/data/users-household-create.js
 f4443497884af1312dade7d1bf6ec87fbb1e5a7327a3c6a152965ced133af835  ./src/modules/domain/analytics.js
@@ -536,7 +536,7 @@ d20aecd86f7533aea39eb6c0708e8673419b3faa3370cd3214a5419b536f8017  ./src/modules/
 4da49dbc1f1fc4c36effccf6efc563e277b71e452261e5c422bb80d913368e5c  ./src/modules/features/settlement-refund-links.js
 d2456ddbda38df2e8f106f02d70051d669b680453e2331e62ea422271c85ee88  ./src/modules/features/settlement-refund-preview.js
 cdf8cc9871a1989af0efb0dc4df47d94cc1a2dba4ff49f7be46a4ab47a24654e  ./src/modules/import/csv-duplicates.js
-e6cab1d77a683084b4859a81c60a0c73466b3951768a78f7bf514ee53f835bc3  ./src/modules/import/flexible-import-parser.js
+22632887bd3f1edf6ee87339753d94e830683a70044244098f769f385dfb68ce  ./src/modules/import/flexible-import-parser.js
 1bc61178a51645061b5a855483c4b8f21dfb825c8072c72c2f3229c904e58a22  ./src/modules/kakao/edit-flow-v4.js
 44a59742048e949c4266ba293d6e6aaf5a9d366af4df2edda7d125f524daf9ef  ./src/modules/kakao/edit-session-v4.js
 f4389bc0b1a953e6bfcfbe12b746ce9bc05fe52a2309dd28196dcf0b82630475  ./src/modules/kakao/edit-state-machine.js
@@ -548,7 +548,7 @@ bf51d33deaf600cbf985707e0312e8e4b327ce00a684d5c941228d9af96e0765  ./src/modules/
 a1a9245d19b2ad60362f9b07649be917e8ea7375aecfad01d82bf5dffb48bfcb  ./src/modules/kakao/identity-chat-first.js
 902d1c37e7355766f7ec74448c906c8d7cdef272982371ddef2782c154565768  ./src/modules/kakao/intent-nlu.js
 32c1f4538c0fd9b2f7619cf130fe4e94296a9091eb169c57048174e7acd21fb9  ./src/modules/kakao/manual-guides.js
-ab69105eb83d5a71655a0c2e281b282a52046bf02c9de962f4449794fbfc8c46  ./src/modules/kakao/reply-texts.js
+de0e6922c1d7a346f126a23f19bddef46fb9924bd7ea7176569d9b2ccc1d6316  ./src/modules/kakao/reply-texts.js
 654be1031ef05f8717fe0ba67174253b244729fa1dda8b92e4b7e122166e575b  ./src/modules/kakao/request-guards.js
 464ff17e142ead18b91d3780f5c0d3af520e5f8feff8ca3ee139bff6eefde252  ./src/modules/kakao/response-builders.js
 852e673be706c43ec59f3e0c89741807107774fff70a425c0114c215f25ad7bc  ./src/modules/kakao/separate-purchase.js
@@ -557,7 +557,7 @@ ab69105eb83d5a71655a0c2e281b282a52046bf02c9de962f4449794fbfc8c46  ./src/modules/
 039a1cbfb9d09d0cfa90911aba1463147b450666e3499d2dccd88b23fb8e3635  ./src/modules/kakao/transaction-save.js
 a7e6830bb653666b35c6949358f21d269c4d45d09c486f397b30dae87f38cfa9  ./src/modules/my/access-control.js
 75944725cd2c11899f99bc7d9e4fb4883f80341ce8c449b7e41ec7f0a1703a92  ./src/modules/my/analysis-page.js
-9ff1f551dba644020f8171a4a1a1a8b51038a607354ef424767248cf51001965  ./src/modules/my/backup-import.js
+a128104bafce1c0f67212ac360d5eaa26b5483614025338945dc8d2d7b0976df  ./src/modules/my/backup-import.js
 80992f3a997a5eb528a5dfb9046a55f7e10b711de5f47195d799ba538d1802ae  ./src/modules/my/card-import-guide.js
 3621883678cbef5c8a1b4ff5df453420fa63463568ce00157e8eaab6d086dfa4  ./src/modules/my/groups-budget-bulk.js
 661922d660d236c9eecf3086266d875c262180cf6348cafc13ef118ca465dbd0  ./src/modules/my/home-sections.js
@@ -580,7 +580,7 @@ a4e2228ddd04e2771f132704933dae0b5420a5585367ae9cb9eea4ee6e784ccb  ./src/modules/
 626b34974df4328a72c0244fcf5783b7d2befaa3c01f43fcb3f02e30d166e86a  ./src/modules/nlu/date-payment.js
 43a99b8509faf8614febb651a61c84a1bb1b9dcee0ac95616deec62b5408148b  ./src/modules/nlu/transaction-parser.js
 7c234aa637a68998f88218ae127e0665840e3cec6d01ac51b50d4b52a630e08e  ./src/modules/public/content-pages.js
-906ac3681524ff6072fcbc0e6e2c203fa94a66bdae48bbbe92282184a0b6da39  ./src/modules/public/guide-content.js
+f4a72c31b271244ce6b04f6382cbf797e0089330d3010c4690506466732011bd  ./src/modules/public/guide-content.js
 b407cfa546ca4f3f5be7fcd85b55b27e2da91cae171a5dbb7820e344b04e1676  ./src/modules/public/living-cost-articles-v22974.js
 2f93b1005b0ded55b854f28ea1b0f5fa6a1d4c59a5e6f0d860c1927bde3a03ab  ./src/modules/public/living-cost-articles-v22997.js
 f17f794172459d93612d68ec496ff820b0b7ba841f84606b21309ef2bc4f3e43  ./src/modules/public/site-config.js
@@ -676,7 +676,7 @@ bad7cb01e2076c4c757d77435876a47dcaf23b69173b39ec389d5b0ed3175772  ./validation/v
 f04acfe67fe2fcdbbf28b10b0b905b3f93734681b1cd6d31378d211e9f21a844  ./validation/validate-audit-corrections-v22930.mjs
 f3a44b032b5b42fc39f12261973c81c0800d7f31f04e0d0abe43f6f54e5ac7c9  ./validation/validate-audit-hotfix-v22945.mjs
 8bcf267fb34be800562d04ca1e8f38ed6c2b78bc067a36c7ef50fc8ce3d55b30  ./validation/validate-backup-columns-v22978.mjs
-5b187f9227ade8ecc0b7ae389da9c71dc42b699ab4c06130fff2c3324b6dc224  ./validation/validate-backup-import-v22979.mjs
+de42c138d0c887b1384440f34799ea612d47b655e62d53c59e7f1d410c327617  ./validation/validate-backup-import-v22979.mjs
 351041badef7f04b103c8bdcb21a305d619d0c7afbee76d067675c4a51762f99  ./validation/validate-backup-strict-v22977.mjs
 4350034c06357f922711adeae05adabe3448e7dfb9963eb6a7341c9b30e1ee39  ./validation/validate-bot-diagnostics-v22954.mjs
 a3c881e3185ba7a66264c1c34eb6ca230ae34f05b3a21a8a1b2d12151e42385c  ./validation/validate-bot-guidance-v22954.mjs
@@ -704,7 +704,7 @@ ba2178c160735c66612560eeca3984c8daeb9023a4ac03886b241a8a37468134  ./validation/v
 572cc9b5d4f95b5b732708ddcba23bc11d7855e65a71c8bfaec0e3b716d378a1  ./validation/validate-cron-v22979.mjs
 9b5d586e21af73741fe558ebdcb8c2bee3145dd84a461a700245e7030aa68ea8  ./validation/validate-d3-refund-guidance-v22958.mjs
 28d5ff42060e6ec7d695703a009a121eb73d59a1b81c42782c00378262dd8fea  ./validation/validate-dark-screens-v22980.mjs
-0aa3ff54323dec4546d4773a7cf78b4149d8481811861fcbd9b0698504446aaa  ./validation/validate-data-fixes-v22976.mjs
+45a0b348bca125b0aef8d2eecdba0ad994d431bf9a1f9052fbb301c9e50be727  ./validation/validate-data-fixes-v22976.mjs
 6e32e0dc336394f70f732f6aff126c616583577e6f4199e5f340a4b70dded971  ./validation/validate-data-import-v22980.mjs
 efae766c6f31e19f764921af77485f68a30ee8633adeb5c2c49c38139d3de56a  ./validation/validate-data-v22981.mjs
 5252c4cf6ca14e2f089879335a9dae876cf34541711aeee22b9b05d130badd4c  ./validation/validate-db-stall-guard-v22973.mjs
@@ -1011,6 +1011,6 @@ fc7108a679db7b49fbd2ec251278b4a06128818a9120fb1a6bfbe9369a607c2b  ./docs/deploym
 e3546dfd61c095fe6308322f7b1ae4bb24c549695133fa3a9db9d408c4d985a8  ./docs/codex/FOLLOWUP_FINDINGS_V22_9_152.md
 7c3efca313b31ea036e248e590b7b4455db2d349558f580f101df2cd539030fb  ./docs/deployments/V22_9_152_2026_12_03.md
 1f7d457cb07a24120a7e11a01ca38196c0f95bce7470aefdc29d3fc73f5a259f  ./BUNDLE_FILE_CHECKSUMS_V22_9_151.sha256
-317dae0d4c160c0f16367c5ce00eef61e93de1958362f97dd43dcef37a1f71f0  ./validation/validate-v229153-backup.mjs
+05627c8b0936c6f8d9c87a3b65326885a8eecfba0eef319800cf46e90b2b0981  ./validation/validate-v229153-backup.mjs
 31b0dcb48e283a08ebcaf738c3c0755285001cd0eeeb7a59b469098de969e42e  ./validation/validate-v229153-kakao-parse.mjs
 d4894cf90f80b6b72e596729eea876c4bdb5a5ee227e218dc2f71a22ec2b55da  ./BUNDLE_FILE_CHECKSUMS_V22_9_152.sha256

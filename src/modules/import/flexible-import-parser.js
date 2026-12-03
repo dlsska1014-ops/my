@@ -1348,7 +1348,10 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
       detailed.row._import_warnings = [...alignmentWarnings, ...safeArray(detailed.row._import_warnings)];
     }
     result.rows.push(detailed.row);
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [] });
+    // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
+    // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
+    const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -1379,8 +1382,17 @@ function adminCsvChangedResponse() {
 
 // V22.9.153 (Codex 처음 검토 P2): 거래가 많아 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없으면(읽기 앞뒤 바뀜 표식이 몫을 두 번 더 쓴다) 쪽을 읽기 전에
 // 끝내고 이렇게 알린다. 예전에는 읽다가 몫이 떨어져 500 이었다.
-function adminCsvTooLargeResponse() {
-  return htmlResponse('<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 나눠 받기</title><p>거래가 많아 한 번에 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 가계부나 날짜를 골라 범위를 좁혀 다시 받아 주세요.</p></html>', 413);
+// V22.9.153 (Codex 재검토 P2): 요청한 범위(가계부·달 또는 날짜)와 넘은 한도를 적고, 그 화면에서 아직 고르지 않은 것만 골라 좁히라고 한다. 가져오기 이력
+// CSV(history)는 가계부와 달만 읽으므로 날짜를 권하지 않는다. 더 나눌 것이 없으면 그렇게 말한다. 날짜는 꼴이 맞을 때만 적는다(주소의 글을 그대로 싣지 않는다).
+function adminCsvTooLargeResponse({ error = null, month = "", date = "", householdId = "", history = false } = {}) {
+  const limit = Number(error?.limit);
+  const reason = error?.budget || !Number.isFinite(limit) || limit <= 0 ? "한 번에 읽을 수 있는 양을 넘어" : `${numberWithCommas(limit)}건을 넘어`;
+  const day = !history && /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? String(date) : "";
+  const period = day || (!history && date ? "고른 날짜" : /^\d{4}-\d{2}$/.test(String(month || "")) ? String(month) : "고른 달");
+  const scope = `${householdId ? "고른 가계부" : "모든 가계부"}의 ${period} ${history ? "가져오기 기록이" : "거래가"}`;
+  const narrow = [!householdId ? "가계부" : "", !history && !date ? "날짜" : ""].filter(Boolean);
+  const next = narrow.length ? `${narrow.join("나 ")}를 골라 범위를 좁혀 다시 받아 주세요.` : `이 화면에서는 가계부 하나의 ${history ? "한 달" : "하루"}보다 작게 나눠 받을 수 없습니다.`;
+  return htmlResponse(`<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 나눠 받기</title><p>${scope} ${reason} CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. ${next}</p></html>`, 413);
 }
 
 async function handleAdminCsv(request, env, url) {
@@ -1397,7 +1409,7 @@ async function handleAdminCsv(request, env, url) {
   try { rows = await fetchAdminRows(env, { month, householdId, type, date, q, quality, category, payment_method: paymentMethod, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
-    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, date, householdId });
     throw error;
   }
   const header = ["date", "type", "amount", "category", "memo", "payment_method", "source", "raw_text"];
