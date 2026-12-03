@@ -1,7 +1,7 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { appName } from "../public/site-config.js";
-import { safeError } from "../runtime/leases.js";
+import { safeError, withHouseholdDatabaseLease } from "../runtime/leases.js";
 import {
   getCookie, htmlResponse, redirectResponse, redirectResponseWithCookies,
 } from "../runtime/http.js";
@@ -13,6 +13,7 @@ import {
   canManageMyHousehold, getMySelectedHousehold, householdIdWasRemembered, householdNotFoundResponse,
   myAccessStatusResponse,
 } from "./access-control.js";
+import { canonicalHouseholdIdV229154 } from "./households-lifecycle.js";
 import { myNavCss, renderMySideNav } from "../web/login-page-side-nav.js";
 import { formatMessage } from "../kakao/reply-texts.js";
 import { sanitizeWebHouseholdNameInput } from "../kakao/household-budget-commands.js";
@@ -245,11 +246,17 @@ async function handleMySetupNameSave(request, env) {
     return back({ err: "household_role_check_failed" });
   }
   if (!canManageMyHousehold(role)) return back({ err: "household_manage_not_allowed" });
+  // V22.9.154 재검토 #5 와 같은 종류(통합 때 더함): 첫 설정의 이름 저장도 가계부 잠금(household-settings-rmw:<표준 번호>) 안에서 한다 — 삭제는 잠금 안에서
+  // 이름을 다시 대 본 뒤 지우므로, 잠금 없이 바꾸는 길이 있으면 확인한 이름과 다른 이름의 가계부를 지울 수 있었다(/my/household/update 와 같은 꼴).
+  const hid = canonicalHouseholdIdV229154(householdId);
   try {
-    await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ name }),
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ name }),
+      });
     });
     return back({ msg: "household_updated" });
   } catch (err) {

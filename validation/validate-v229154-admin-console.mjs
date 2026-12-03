@@ -1059,6 +1059,13 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     let userBusy;
     try { userBusy = await send(fx, "/my/household/update", { household_id: "house-home", month: "2026-12", household_name: "잠금 중 이름" }, fx.cookie); } finally { dropLock("household-settings-rmw:house-home"); }
     ok(userBusy.location.includes("err=household_update_failed") && nameOf("house-home") === "우리집 새 이름", `C #5 잠금이 잡혀 있으면 사용자 이름 바꾸기도 바꾸지 않는다 (${userBusy.location})`);
+    // 통합 때 더함 — 첫 설정 화면의 이름 저장(/my/setup/name)도 같은 잠금 안에서, 잠금이 잡혀 있으면 바꾸지 않는다.
+    const setupRenamed = await traced(() => send(fx, "/my/setup/name", { household_id: "house-home", month: "2026-12", household_name: "설정 화면 새 이름" }, fx.cookie));
+    ok(setupRenamed.location.includes("msg=household_updated") && nameOf("house-home") === "설정 화면 새 이름" && insideHouseholdLock(setupRenamed.events, "house-home", "PATCH:households"), `C #5 첫 설정의 이름 저장도 가계부 잠금 안에서 (${setupRenamed.location} · ${setupRenamed.events.join(" ")})`);
+    holdLock("household-settings-rmw:house-home");
+    let setupBusy;
+    try { setupBusy = await send(fx, "/my/setup/name", { household_id: "house-home", month: "2026-12", household_name: "잠금 중 설정 이름" }, fx.cookie); } finally { dropLock("household-settings-rmw:house-home"); }
+    ok(setupBusy.location.includes("err=household_update_failed") && nameOf("house-home") === "설정 화면 새 이름", `C #5 잠금이 잡혀 있으면 첫 설정의 이름 저장도 바꾸지 않는다 (${setupBusy.location})`);
   });
 
   await section("C #7 예전 관리자 삭제(대문자 번호 — 표준형으로)", async () => {

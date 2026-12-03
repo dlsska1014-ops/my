@@ -5641,7 +5641,7 @@ const PUBLIC_UPDATES_V229143 = Object.freeze([
     "오픈채팅방에서 만든 가계부도 그 방에 확인 번호를 보내 본인 확인을 하고 지우거나 넘길 수 있게 했습니다.",
     "‘웹 연결 코드’라고 보내도 ‘웹 가계부 열기’와 같은 답을 받게 했습니다.",
     "승인 대기 안내에 누가 어느 화면에서 승인하는지 적었습니다.",
-    "지운 방의 예전 [웹 가계부 열기] 단추를 누르면 그 방의 가계부가 지워졌다는 안내가 나오게 했습니다.",
+    "지운 방의 예전 [웹 가계부 열기] 단추를 누르면 내 가계부로 넘어가지 않고 그 방의 가계부를 열 수 없다고 알려 주게 했습니다.",
     "가계부 삭제·소유자 변경 문의를 찾아 처리하는 운영 화면을 고쳤습니다.",
   ] },
   { date: "2026-12-03", versions: ["V22.9.153"], title: "카톡 기록 해석과 백업 고침", items: [
@@ -32573,11 +32573,17 @@ async function handleMySetupNameSave(request, env) {
     return back({ err: "household_role_check_failed" });
   }
   if (!canManageMyHousehold(role)) return back({ err: "household_manage_not_allowed" });
+  // V22.9.154 재검토 #5 와 같은 종류(통합 때 더함): 첫 설정의 이름 저장도 가계부 잠금(household-settings-rmw:<표준 번호>) 안에서 한다 — 삭제는 잠금 안에서
+  // 이름을 다시 대 본 뒤 지우므로, 잠금 없이 바꾸는 길이 있으면 확인한 이름과 다른 이름의 가계부를 지울 수 있었다(/my/household/update 와 같은 꼴).
+  const hid = canonicalHouseholdIdV229154(householdId);
   try {
-    await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ name }),
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ name }),
+      });
     });
     return back({ msg: "household_updated" });
   } catch (err) {
