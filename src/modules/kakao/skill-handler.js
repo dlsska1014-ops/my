@@ -28,6 +28,9 @@ import { kakaoBudgetStatusParts } from "../domain/budgets.js";
 import { kakaoPrivateWebLinkReply } from "../auth/kakao-web-claim.js";
 import { afterKakaoSkillIdentityWork } from "../auth/kakao-account-link.js";
 import {
+  kakaoRoomReauthReplyV229154, parseRoomReauthUtteranceV229154,
+} from "../auth/room-reauth.js";
+import {
   kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText, kakaoSkillSafeFallbackText,
 } from "./reply-texts.js";
 import {
@@ -496,6 +499,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const payload = await readJson(request);
   const origin = publicBaseUrl(env, new URL(request.url));
   const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));
+  // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
+  // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
+  const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(utterance);
+  if (roomReauthCommandV229154) return kakaoRoomReauthReplyV229154(request, env, payload, roomReauthCommandV229154);
   // V22.9.141 (독립 검토 1): 사람이 ‘수정 NN번 …’ 으로 보낸 한 줄 명령인지 — stripLeadingCommand 가 ‘수정’ 을 떼어 ‘NN번 …’ 이 되므로 원문에서 본다.
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.
   const explicitEditCommandV229141 = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));

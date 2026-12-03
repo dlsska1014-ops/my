@@ -333,7 +333,7 @@ function clearHouseholdDeleteReauthCookie() {
 
 // V22.9.126 FC-9: 소유자 양도도 같은 쿠키·같은 5분 표를 쓴다. 용도(household-delete·owner-transfer)를 내용과 서명 문자열 둘 다에 넣어
 // 삭제용 표로 양도하거나 양도용 표로 삭제하지 못하게 한다. 용도를 주지 않으면 예전 삭제 표와 같은 바이트다.
-async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = "", purpose = "household-delete") {
+async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = "", purpose = "household-delete", { via = "" } = {}) {
   const payload = {
     v: 1,
     purpose: "household-delete",
@@ -343,6 +343,8 @@ async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = ""
   };
   if (purpose === "owner-transfer") payload.purpose = "owner-transfer";
   else if (purpose !== "household-delete") throw new Error("household_reauth_purpose_invalid");
+  // V22.9.154: 카카오톡 번호 확인(auth/room-reauth.js)으로 준 표에는 via 를 단다 — 칸의 ‘확인 완료’ 글만 가르고 확인 규칙은 같다.
+  if (via === "room") payload.via = "room";
   if (!payload.user_id || !payload.household_id) throw new Error("household_delete_reauth_target_required");
   const data = base64UrlEncodeText(JSON.stringify(payload));
   const signature = await hmacSha256(userSessionSecret(env), `${payload.purpose}:${data}`);

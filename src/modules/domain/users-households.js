@@ -284,10 +284,11 @@ async function readHouseholdRoleOrFailure(env, userId, householdId, { path = "",
   }
 }
 
+// V22.9.154: 사용자에게 내부 주소(‘/households 화면’)를 말하지 않는다 — 누가(가계부 소유자·관리자) 어디서(웹 가계부의 ‘참여자·초대’) 하는지 말한다.
 function roleBlockedMessage(role, householdName = "") {
-  if (role === "blocked") return `⛔ 이 가계부에서 사용이 제한되어 있습니다.\n가계부: ${householdName || "-"}\n\n관리자에게 /households 화면에서 권한을 확인해달라고 요청하세요.`;
+  if (role === "blocked") return `⛔ 이 가계부에서 사용이 제한되어 있습니다.\n가계부: ${householdName || "-"}\n\n가계부 소유자나 관리자에게 웹 가계부의 ‘참여자·초대’ 화면에서 내 권한을 바꿔 달라고 요청해 주세요.`;
   if (role === "viewer") return `👀 조회 전용 권한입니다.\n가계부: ${householdName || "-"}\n\n요약/최근 조회는 가능하지만 새 지출 입력은 관리자 승인이 필요합니다.`;
-  if (role === "pending") return `🕒 아직 승인 대기 중입니다.\n가계부: ${householdName || "-"}\n\n관리자가 /households 화면에서 참여자를 승인해야 기록할 수 있습니다.`;
+  if (role === "pending") return `🕒 아직 승인 대기 중입니다.\n가계부: ${householdName || "-"}\n\n가계부 소유자나 관리자가 웹 가계부의 ‘참여자·초대’ 화면에서 승인하면 기록할 수 있어요.`;
   return "";
 }
 // @build:exports-start

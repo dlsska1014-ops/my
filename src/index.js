@@ -2075,6 +2075,8 @@ function rememberedHouseholdRequest(incoming) {
     if (String(request?.method || "GET").toUpperCase() !== "GET") return none;
     const url = new URL(request.url);
     if (!AB_HOUSEHOLD_MEMORY_PATHS.has(url.pathname)) return none;
+    // V22.9.154: 지운 방 안내(/my?room_gone=…, auth/room-reauth.js)는 가계부 화면이 아니다 — 기억한 가계부를 채우면 그 안내가 낡은 기억으로 보여 고르기 화면으로 넘어갔다.
+    if (url.pathname === "/my" && url.searchParams.has("room_gone")) return none;
     const remembered = String(getCookie(request, AB_HOUSEHOLD_MEMORY_COOKIE) || "").trim();
     const requested = String(url.searchParams.get("household_id") || "").trim();
     if (requested || !isRememberableHouseholdId(remembered)) return { request, eligible: true, injected: false, remembered };
@@ -2686,6 +2688,10 @@ const ACCOUNTBOOK_WORKER = {
       // 없으면 화면 없는 카카오 로그인을 한 번 해 본 뒤 로그인 화면으로 간다(auth/kakao-room-open.js kakaoRoomEntryResponse).
       const kakaoRoomEntry = await kakaoRoomEntryResponse(request, env, url, ctx);
       if (kakaoRoomEntry) return kakaoRoomEntry;
+      // V22.9.154: 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 — 방 열기가 그 방의 은퇴 표식을 보고 보낸 서명 주소(/my?room_gone=…)는
+      // 로그인·자동 로그인 전에 ‘이 방의 가계부는 지워졌어요’ 안내로 끝낸다(auth/room-reauth.js). 서명이 틀리거나 지났으면 /my 로 보낸다.
+      const roomRetiredNotice = await roomRetiredNoticeResponseV229154(request, env, url);
+      if (roomRetiredNotice) return roomRetiredNotice;
 
       const hiddenFeature = hiddenIncompleteFeatureResponse(request, env, url);
       if (hiddenFeature) return hiddenFeature;
@@ -2782,6 +2788,16 @@ const ACCOUNTBOOK_WORKER = {
       }
       if (url.pathname === "/my/account-reauth" && request.method === "POST") {
         return await handleAccountReauth(request, env);
+      }
+      // V22.9.154: 카카오톡에서 본인 확인(웹에서 번호 받기 → 카카오톡에서 ‘본인확인 번호’ → 웹에서 마치기). auth/room-reauth.js.
+      if (url.pathname === "/my/room-reauth" && request.method === "GET") {
+        return await handleRoomReauthPageV229154(request, env, url);
+      }
+      if (url.pathname === "/my/room-reauth/start" && request.method === "POST") {
+        return await handleRoomReauthStartV229154(request, env);
+      }
+      if (url.pathname === "/my/room-reauth/finish" && request.method === "POST") {
+        return await handleRoomReauthFinishV229154(request, env);
       }
 
       if (url.pathname === "/my/kakao-claim" && request.method === "GET") {
@@ -30893,7 +30909,7 @@ function clearHouseholdDeleteReauthCookie() {
 
 // V22.9.126 FC-9: 소유자 양도도 같은 쿠키·같은 5분 표를 쓴다. 용도(household-delete·owner-transfer)를 내용과 서명 문자열 둘 다에 넣어
 // 삭제용 표로 양도하거나 양도용 표로 삭제하지 못하게 한다. 용도를 주지 않으면 예전 삭제 표와 같은 바이트다.
-async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = "", purpose = "household-delete") {
+async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = "", purpose = "household-delete", { via = "" } = {}) {
   const payload = {
     v: 1,
     purpose: "household-delete",
@@ -30903,6 +30919,8 @@ async function makeHouseholdDeleteReauthToken(env, userId = "", householdId = ""
   };
   if (purpose === "owner-transfer") payload.purpose = "owner-transfer";
   else if (purpose !== "household-delete") throw new Error("household_reauth_purpose_invalid");
+  // V22.9.154: 카카오톡 번호 확인(auth/room-reauth.js)으로 준 표에는 via 를 단다 — 칸의 ‘확인 완료’ 글만 가르고 확인 규칙은 같다.
+  if (via === "room") payload.via = "room";
   if (!payload.user_id || !payload.household_id) throw new Error("household_delete_reauth_target_required");
   const data = base64UrlEncodeText(JSON.stringify(payload));
   const signature = await hmacSha256(userSessionSecret(env), `${payload.purpose}:${data}`);
@@ -31906,15 +31924,19 @@ async function ownerTransferReauthStateV229126(request, env, userId, user, selec
   // V22.9.126 FC-9 4차: 두 읽기의 실패 표시를 따로 둔다 — 한쪽만 실패해도 다른 쪽에서 읽힌 수단(비밀번호·카카오)은 그대로 쓴다(삭제 칸과 같다).
   const localLookup = {};
   const kakaoLookup = {};
-  const [hasLocalLogin, hasKakaoLogin, kakaoVerified] = await Promise.all([
+  // V22.9.154: 카카오톡 채팅으로 기록하는 계정이면 ‘카카오톡에서 본인 확인’ 을 둔다(auth/room-reauth.js — 읽기 실패는 roomLookup.unavailable).
+  const roomLookup = {};
+  const [hasLocalLogin, hasKakaoLogin, kakaoVerified, roomReachable] = await Promise.all([
     hasBackupLoginIdentity(env, user, localLookup),
     hasKakaoLoginIdentity(env, user, kakaoLookup),
     verifyHouseholdDeleteReauth(request, env, userId, selected.id, "owner-transfer"),
+    roomReauthReachableV229154(env, user, roomLookup),
   ]);
   // V22.9.126 FC-9: 카카오 본인 확인 시작은 카카오톡 인앱 브라우저에서 막힌다(kakao-oauth.js 와 같은 판정) — 그 화면에서는 갈 길을 따로 적는다.
   const inApp = /KAKAOTALK/i.test(request.headers.get("user-agent") || "");
   // V22.9.126 FC-9 3차·4차: 둘 다 읽지 못했으면(unavailable) 비밀번호가 있을 수도 있는 소유자에게 엉뚱한 길을 그리지 않는다. lookupFailed = 한쪽이라도 실패.
-  return { hasLocalLogin, hasKakaoLogin, kakaoVerified, inApp, unavailable: !!(localLookup.unavailable && kakaoLookup.unavailable), lookupFailed: !!(localLookup.unavailable || kakaoLookup.unavailable) };
+  return { hasLocalLogin, hasKakaoLogin, kakaoVerified, inApp, unavailable: !!(localLookup.unavailable && kakaoLookup.unavailable), lookupFailed: !!(localLookup.unavailable || kakaoLookup.unavailable),
+    roomReachable: !kakaoVerified && roomReachable === true, roomLookupFailed: !!roomLookup.unavailable, kakaoViaRoom: kakaoVerified === true && householdReauthViaRoomV229154(request) };
 }
 
 // V22.9.126 FC-9: 가계부 삭제(households-lifecycle.js handleMyHouseholdDelete)와 같은 본인 확인. 로그인 비밀번호가 있으면 비밀번호, 아니면 카카오 본인
@@ -32041,17 +32063,22 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
   const reauth = transferReauth || {};
   const transferKakaoUrl = `/auth/kakao/start?reauth=owner-transfer&household_id=${encodeURIComponent(selected.id)}&return_to=${encodeURIComponent(returnTo)}`;
   const transferKakaoButton = reauth.hasKakaoLogin ? `<a class="reauthButton" href="${escapeHtml(transferKakaoUrl)}">카카오 계정으로 본인 확인</a>` : "";
+  // V22.9.154: ‘카카오톡에서 본인 확인’ 시작 폼(양도 폼 밖에 둔다 — 폼 안에 폼을 둘 수 없다). 비밀번호·카카오 로그인이 없는 방 계정에는 첫 길이다.
+  const transferRoomStart = reauth.roomReachable ? roomReauthStartFormV229154({ purpose: "owner-transfer", householdId: selected.id, returnTo }) : "";
+  const transferRoomOr = transferRoomStart ? `<div class="orText">또는</div>${transferRoomStart}` : "";
   const transferBox = (m) => {
     const form = (field) => `<form method="post" action="/my/household/transfer-owner" class="transferForm" onsubmit="return confirm('이 참여자에게 소유자를 양도할까요? 나는 관리자가 되고, 구성원 권한·가계부 삭제·소유자 양도는 이 참여자만 할 수 있게 됩니다.')"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${field}<button class="transferButton" type="submit">소유자 양도</button></form>`;
-    if (reauth.kakaoVerified) return `<div class="transferBox">${form(`<div class="reauthOk">카카오 계정 본인 확인 완료 · 5분 동안 유효</div>`)}</div>`;
+    if (reauth.kakaoVerified) return `<div class="transferBox">${form(`<div class="reauthOk">${reauth.kakaoViaRoom ? "카카오톡 본인 확인 완료" : "카카오 계정 본인 확인 완료"} · 5분 동안 유효</div>`)}</div>`;
     // V22.9.126 FC-9 3차: 로그인 수단을 읽지 못하면 안내·단추 없이 새로고침 한 줄만 둔다(양도 POST 도 확인을 못 하면 거절한다).
     const reloadBox = `<div class="transferBox"><p class="muted">로그인 수단을 지금 확인하지 못했어요. 잠시 후 이 화면을 새로고침해 주세요.</p></div>`;
     if (reauth.unavailable) return reloadBox;
     // V22.9.126 FC-9 3차: 카카오톡 인앱에서는 카카오 본인 확인 시작이 403 이라 ‘또는 카카오’ 단추를 빼고 비밀번호 칸만 둔다.
-    if (reauth.hasLocalLogin) return `<div class="transferBox">${form(`<label>내 계정 로그인 비밀번호<input name="access_code" type="password" autocomplete="current-password" required/></label>`)}${transferKakaoButton && !reauth.inApp ? `<div class="orText">또는</div>${transferKakaoButton}` : ""}</div>`;
-    if (transferKakaoButton) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 이 계정에 연결된 카카오 계정으로 본인 확인을 완료하세요. 확인 후 양도 단추가 열립니다.${reauth.inApp ? " 카카오톡 안에서는 카카오 본인 확인이 열리지 않아요. Chrome·Safari에서 ‘카카오 로그인’으로 로그인한 뒤 ‘참여자·초대’에서 이 단추를 눌러 주세요." : ""}</p>${transferKakaoButton}</div>`;
+    if (reauth.hasLocalLogin) return `<div class="transferBox">${form(`<label>내 계정 로그인 비밀번호<input name="access_code" type="password" autocomplete="current-password" required/></label>`)}${transferKakaoButton && !reauth.inApp ? `<div class="orText">또는</div>${transferKakaoButton}` : ""}${transferRoomOr}</div>`;
+    if (transferKakaoButton) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 이 계정에 연결된 카카오 계정으로 본인 확인을 완료하세요. 확인 후 양도 단추가 열립니다.${reauth.inApp ? " 카카오톡 안에서는 카카오 본인 확인이 열리지 않아요. Chrome·Safari에서 ‘카카오 로그인’으로 로그인한 뒤 ‘참여자·초대’에서 이 단추를 눌러 주세요." : ""}</p>${transferKakaoButton}${transferRoomOr}</div>`;
     // V22.9.126 FC-9 4차: 한쪽 읽기가 실패했고 남은 쪽에서도 수단을 찾지 못했으면 ④ 대신 새로고침 한 줄(삭제 칸과 같은 판정).
-    if (reauth.lookupFailed) return reloadBox;
+    if (reauth.lookupFailed || reauth.roomLookupFailed) return reloadBox;
+    // V22.9.154: 비밀번호·카카오 로그인이 없는 방 계정(오픈채팅방 소유자 등) — 카카오톡에서 본인 확인이 첫 길이다(1:1 채팅 계정도 같은 길을 쓸 수 있다).
+    if (transferRoomStart) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부의 단톡방(또는 카카오톡 1:1 채팅)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 양도 단추가 열려요.</p>${transferRoomStart}</div>`;
     // V22.9.126 FC-9 2차: 채팅만 쓰는 소유자(비밀번호·카카오 로그인 없음)가 실제로 갈 수 있는 길 — 웹 연결 코드(5분 본인 확인) → 내 계정·보안에서
     // 첫 비밀번호 저장 → 이 화면으로 돌아와 그 비밀번호로 양도. 단추는 코드 칸을 열고, 코드 뒤 내 계정·보안, 저장 뒤 이 화면으로 돌아오게 한다.
     const transferClaimUrl = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(`/my/backup-login?return_to=${encodeURIComponent(returnTo)}`)}#kakao-claim-start`;
@@ -32071,7 +32098,7 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
   }).join("") || `<div class="empty">참여자가 없습니다.</div>`;
   // V22.9.79 F-4: 줄바꿈 없는 긴 표시 이름(영문 닉네임 등)이 참여자 카드를 360px 밖(R=576)으로 밀고 "이름 저장" 단추가 카드 밖으로 나갔다. 모바일 격자를 minmax(0,1fr)로, 이름 칸에 min-width:0·줄바꿈 허용.
   // V22.9.118 U-1c: 다크에서 초대코드 글씨는 셸이 밝은 파랑으로 바꾸는데 칸 바탕은 흰색 그대로(1.80:1)였다 — 다크 선택자에서만 칸 바탕을 다크 토큰으로.
-  return `<!doctype html><html lang="ko"${supporterHtmlAttr(supporterViewer)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 참여자·초대</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px 16px 120px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px}.hero p,.muted{color:#667085;line-height:1.6}.toolbar{display:grid;grid-template-columns:minmax(0,1fr) 160px 100px;gap:8px}.toolbar select,.toolbar input,.toolbar button,.nameForm input,.roleForm select{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.toolbar button,.nameForm button,.roleForm button,.danger,.btn,.transferButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px}.inviteBox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#fffbea;border:1px solid #fde68a;border-radius:18px;padding:14px}.inviteBox code{display:grid;gap:4px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteBox .inviteKey{display:inline-block;width:max-content;max-width:100%;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:12px;padding:6px 12px 6px 14px;overflow-wrap:anywhere}@media(max-width:560px){.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}}.inviteBox button{min-height:42px;border:0;border-radius:13px;background:#FEE500;color:#191919;font-weight:1000;padding:0 14px}.memberGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}.memberCard{border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:12px;min-width:0}.memberHead{display:flex;gap:10px;align-items:center}.avatar{width:42px;height:42px;border-radius:15px;background:#eef2ff;color:#3730a3;display:grid;place-items:center;font-weight:700;font-size:18px}.memberHead>div:last-child{min-width:0}.avatar{flex:none}.memberHead b{overflow-wrap:anywhere}.memberHead b,.memberHead span{display:block}.memberHead span{color:#667085;font-size:12px;margin-top:4px}.nameForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.nameForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:1000}.roleForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.memberFoot{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #edf0f4;padding-top:8px}.memberFoot small{color:#98a2b3}.danger{background:#fee2e2;color:#991b1b!important;min-height:38px}.transferButton{background:#eef2ff;color:#3730a3!important;min-height:38px}.transferBox{display:grid;gap:8px}.transferBox p{margin:0;font-size:13px;line-height:1.55}.transferForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.transferForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:600}.transferForm input{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.transferForm .transferButton{min-height:44px}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;font-size:13px;font-weight:700}.orText{text-align:center;color:#667085;font-size:12px;font-weight:600}.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}@media(max-width:760px){.transferForm{grid-template-columns:minmax(0,1fr)}.transferForm input{font-size:16px}}.memberActions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.ownerBadge{display:inline-flex;justify-self:start;background:#dcfce7;color:#166534;border-radius:999px;padding:8px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.empty{padding:16px;color:#667085;background:#f8fafc;border-radius:16px}@media(max-width:760px){.wrap{padding:10px 10px 126px}.toolbar,.nameForm,.roleForm{grid-template-columns:minmax(0,1fr)}.memberGrid{grid-template-columns:minmax(0,1fr)}.hero,.card{padding:16px;border-radius:19px}.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}.memberFoot{align-items:flex-start}.nameForm input,.roleForm select,.toolbar select,.toolbar input{font-size:16px}}.policyForm{display:grid;gap:8px}.policyOption{display:flex;gap:10px;align-items:flex-start;border:1px solid #e8edf4;border-radius:16px;padding:12px}.policyOption input{width:20px;height:20px;margin:2px 0 0;flex:none}.policyOption b,.policyOption small{display:block}.policyOption small{color:#5f6b7a;margin-top:4px;line-height:1.5}html[data-ab-resolved-theme="dark"] .inviteBox .inviteKey{background:var(--ab12-surface,#1e2026);color:var(--ab12-accent,#93c5fd);border-color:var(--ab12-line,#3b475a)}</style>${supporterHeadHtml({ viewer: supporterViewer, badges: supporterBadges })}</head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "members")}<div class="pageMain"><section class="hero"><h1>참여자·초대 관리</h1><p>초대코드를 공유하고, 승인 대기·기록 가능·조회 전용·이용 제한을 가계부별로 관리합니다. 소유자는 다른 참여자에게 소유자를 양도할 수 있습니다.</p></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}<section class="card"><form class="toolbar" method="get" action="/my/members"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="card"><h2>초대코드</h2><div class="inviteBox"><code><span>초대 문구 · 단톡방이나 참여자에게 그대로 보내세요</span><span>가계부 참여 <b class="inviteKey">${escapeHtml(selected.invite_code || "")}</b></span></code><button type="button" id="copyInvite">초대 문구 복사</button></div><p class="muted">참여자는 자기 카카오 계정 또는 내 계정 로그인 비밀번호로 접속합니다. 초대코드는 가계부 참여용이며 비밀번호가 아닙니다.</p></section>${renderMemberPolicySection({ selected, month, memberPolicy })}<section class="card"><h2>참여자 ${numberWithCommas(members.length)}명</h2><div class="memberGrid">${cards}</div></section></div></div></main><script>(function(){var b=document.getElementById('copyInvite');if(!b)return;var t=${jsonForInlineScript(`가계부 참여 ${selected.invite_code || ""}`)};b.addEventListener('click',function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨';});}else{window.prompt('복사하세요',t);}});})();</script></body></html>`;
+  return `<!doctype html><html lang="ko"${supporterHtmlAttr(supporterViewer)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 참여자·초대</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px 16px 120px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px}.hero p,.muted{color:#667085;line-height:1.6}.toolbar{display:grid;grid-template-columns:minmax(0,1fr) 160px 100px;gap:8px}.toolbar select,.toolbar input,.toolbar button,.nameForm input,.roleForm select{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.toolbar button,.nameForm button,.roleForm button,.danger,.btn,.transferButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px}.inviteBox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#fffbea;border:1px solid #fde68a;border-radius:18px;padding:14px}.inviteBox code{display:grid;gap:4px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteBox .inviteKey{display:inline-block;width:max-content;max-width:100%;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:12px;padding:6px 12px 6px 14px;overflow-wrap:anywhere}@media(max-width:560px){.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}}.inviteBox button{min-height:42px;border:0;border-radius:13px;background:#FEE500;color:#191919;font-weight:1000;padding:0 14px}.memberGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}.memberCard{border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:12px;min-width:0}.memberHead{display:flex;gap:10px;align-items:center}.avatar{width:42px;height:42px;border-radius:15px;background:#eef2ff;color:#3730a3;display:grid;place-items:center;font-weight:700;font-size:18px}.memberHead>div:last-child{min-width:0}.avatar{flex:none}.memberHead b{overflow-wrap:anywhere}.memberHead b,.memberHead span{display:block}.memberHead span{color:#667085;font-size:12px;margin-top:4px}.nameForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.nameForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:1000}.roleForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.memberFoot{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #edf0f4;padding-top:8px}.memberFoot small{color:#98a2b3}.danger{background:#fee2e2;color:#991b1b!important;min-height:38px}.transferButton{background:#eef2ff;color:#3730a3!important;min-height:38px}.transferBox{display:grid;gap:8px}.transferBox p{margin:0;font-size:13px;line-height:1.55}.roomReauthStart{margin:0}.roomReauthStart .reauthButton{width:100%;cursor:pointer;font:inherit;font-weight:600}.transferForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.transferForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:600}.transferForm input{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.transferForm .transferButton{min-height:44px}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;font-size:13px;font-weight:700}.orText{text-align:center;color:#667085;font-size:12px;font-weight:600}.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}@media(max-width:760px){.transferForm{grid-template-columns:minmax(0,1fr)}.transferForm input{font-size:16px}}.memberActions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.ownerBadge{display:inline-flex;justify-self:start;background:#dcfce7;color:#166534;border-radius:999px;padding:8px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.empty{padding:16px;color:#667085;background:#f8fafc;border-radius:16px}@media(max-width:760px){.wrap{padding:10px 10px 126px}.toolbar,.nameForm,.roleForm{grid-template-columns:minmax(0,1fr)}.memberGrid{grid-template-columns:minmax(0,1fr)}.hero,.card{padding:16px;border-radius:19px}.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}.memberFoot{align-items:flex-start}.nameForm input,.roleForm select,.toolbar select,.toolbar input{font-size:16px}}.policyForm{display:grid;gap:8px}.policyOption{display:flex;gap:10px;align-items:flex-start;border:1px solid #e8edf4;border-radius:16px;padding:12px}.policyOption input{width:20px;height:20px;margin:2px 0 0;flex:none}.policyOption b,.policyOption small{display:block}.policyOption small{color:#5f6b7a;margin-top:4px;line-height:1.5}html[data-ab-resolved-theme="dark"] .inviteBox .inviteKey{background:var(--ab12-surface,#1e2026);color:var(--ab12-accent,#93c5fd);border-color:var(--ab12-line,#3b475a)}</style>${supporterHeadHtml({ viewer: supporterViewer, badges: supporterBadges })}</head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "members")}<div class="pageMain"><section class="hero"><h1>참여자·초대 관리</h1><p>초대코드를 공유하고, 승인 대기·기록 가능·조회 전용·이용 제한을 가계부별로 관리합니다. 소유자는 다른 참여자에게 소유자를 양도할 수 있습니다.</p></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}<section class="card"><form class="toolbar" method="get" action="/my/members"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="card"><h2>초대코드</h2><div class="inviteBox"><code><span>초대 문구 · 단톡방이나 참여자에게 그대로 보내세요</span><span>가계부 참여 <b class="inviteKey">${escapeHtml(selected.invite_code || "")}</b></span></code><button type="button" id="copyInvite">초대 문구 복사</button></div><p class="muted">참여자는 자기 카카오 계정 또는 내 계정 로그인 비밀번호로 접속합니다. 초대코드는 가계부 참여용이며 비밀번호가 아닙니다.</p></section>${renderMemberPolicySection({ selected, month, memberPolicy })}<section class="card"><h2>참여자 ${numberWithCommas(members.length)}명</h2><div class="memberGrid">${cards}</div></section></div></div></main><script>(function(){var b=document.getElementById('copyInvite');if(!b)return;var t=${jsonForInlineScript(`가계부 참여 ${selected.invite_code || ""}`)};b.addEventListener('click',function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨';});}else{window.prompt('복사하세요',t);}});})();</script></body></html>`;
 }
 
 // V22.9.152 재검토: 참여자 카드의 이름 칸에 미리 채우는 값 — 정해 둔 별명(없으면 기본 이름 꼴이 아닌 원래 닉네임)이 카드 제목(memberNameMap)과 같을 때만이다.
@@ -40494,7 +40521,8 @@ function householdPageMessage(code = "") {
   };
   // V22.9.76 감사 C-3: 표에 직접 적은 코드만 찾는다(?msg=constructor 가 /my/members 에 함수 본문을 보였다).
   const key = String(code || "");
-  return (Object.hasOwn(map, key) && map[key]) || formatMessageText(code || "");
+  // V22.9.154: 카카오톡 본인 확인(auth/room-reauth.js)의 안내는 그 모듈의 표에서 찾는다(세 화면이 같은 문장).
+  return (Object.hasOwn(map, key) && map[key]) || roomReauthMessageTextV229154(key) || formatMessageText(code || "");
 }
 
 async function handleMyHouseholdsPage(request, env, url) {
@@ -40560,16 +40588,26 @@ async function handleMyHouseholdsPage(request, env, url) {
   const deleteFields = selected ? `<input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><h3>가계부 영구 삭제</h3><p>먼저 <a href="/my/backup?${qsFor(selected)}">CSV 백업</a>을 권장합니다. 삭제하면 참여자·기록·설정·단톡방 연결이 함께 제거되며 복구할 수 없습니다.</p><label>가계부 이름을 그대로 입력<input name="confirm_name" placeholder="${escapeHtml(selected.name || "")}" autocomplete="off" required/></label>` : "";
   let ownerDeletePanel = "";
   if (selected?.role === "owner") {
+    // V22.9.154(사용자 결정 2026-12-03): 카카오톡 채팅으로 기록하는 계정이면 ‘카카오톡에서 본인 확인’(번호를 받아 단톡방·1:1 에서 보내기)을 둔다.
+    // 비밀번호·카카오 로그인이 없는 방 계정(오픈채팅방 소유자 등)에는 이것이 첫 길이다(auth/room-reauth.js). 확인을 마친 칸에는 그리지 않는다.
+    const roomReach = {};
+    const roomReauthOk = !kakaoReauthVerified && await roomReauthReachableV229154(env, user, roomReach);
+    const roomStart = (formId = "") => roomReauthStartFormV229154({ purpose: "household-delete", householdId: selected.id, returnTo: deleteBack, formId });
     if (kakaoReauthVerified || hasLocalLogin) {
+      // 삭제 폼 안에는 폼을 둘 수 없어, 단추가 폼 밖의 숨긴 시작 폼을 보낸다(form 속성).
+      const roomButton = roomReauthOk ? `<div class="orText">또는</div><button class="reauthButton roomReauthButton" type="submit" form="roomReauthDeleteStart">카카오톡에서 본인 확인</button>` : "";
       const verificationField = kakaoReauthVerified
-        ? `<div class="reauthOk">카카오 계정 본인 확인 완료 · 5분 동안 유효</div>`
-        : `<label>내 계정 로그인 비밀번호<input name="access_code" type="password" autocomplete="current-password" required/></label>${kakaoReauthButton ? `<div class="orText">또는</div>${kakaoReauthButton}` : ""}`;
-      ownerDeletePanel = `<form method="post" action="/my/household/delete" class="dangerZone" onsubmit="return confirm('이 가계부의 모든 기록과 설정을 영구 삭제할까요?')">${deleteFields}${verificationField}<label class="check"><input name="understand_members" type="checkbox" value="1" required/> 참여자 ${numberWithCommas(selectedMembers.length)}명과 모든 기록이 삭제됨을 이해했습니다.</label><button type="submit">이 가계부 영구 삭제</button></form>`;
+        ? `<div class="reauthOk">${householdReauthViaRoomV229154(request) ? "카카오톡 본인 확인 완료" : "카카오 계정 본인 확인 완료"} · 5분 동안 유효</div>`
+        : `<label>내 계정 로그인 비밀번호<input name="access_code" type="password" autocomplete="current-password" required/></label>${kakaoReauthButton ? `<div class="orText">또는</div>${kakaoReauthButton}` : ""}${roomButton}`;
+      ownerDeletePanel = `<form method="post" action="/my/household/delete" class="dangerZone" onsubmit="return confirm('이 가계부의 모든 기록과 설정을 영구 삭제할까요?')">${deleteFields}${verificationField}<label class="check"><input name="understand_members" type="checkbox" value="1" required/> 참여자 ${numberWithCommas(selectedMembers.length)}명과 모든 기록이 삭제됨을 이해했습니다.</label><button type="submit">이 가계부 영구 삭제</button></form>${roomButton ? roomStart("roomReauthDeleteStart") : ""}`;
     } else if (hasKakaoLogin) {
-      ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>가계부 비밀번호를 요구하지 않습니다. 먼저 이 계정에 연결된 카카오 계정으로 본인 확인을 완료하세요. 확인 후 삭제 입력란이 열립니다.</p>${kakaoReauthButton}</div>`;
-    } else if (identityLookup.unavailable) {
+      ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>가계부 비밀번호를 요구하지 않습니다. 먼저 이 계정에 연결된 카카오 계정으로 본인 확인을 완료하세요. 확인 후 삭제 입력란이 열립니다.</p>${kakaoReauthButton}${roomReauthOk ? `<div class="orText">또는</div>${roomStart()}` : ""}</div>`;
+    } else if (identityLookup.unavailable || roomReach.unavailable) {
       // V22.9.126 FC-9 3차: 로그인 수단을 읽지 못했으면 비밀번호가 있을 수도 있는 소유자에게 아래 웹 연결 코드 길을 그리지 않는다.
+      // V22.9.154: 카카오톡 본인 확인보다 먼저다 — 읽기 실패 때는 양도 칸과 같이 새로고침 한 줄(두 칸이 같은 수단).
       ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>로그인 수단을 지금 확인하지 못했어요. 잠시 후 이 화면을 새로고침해 주세요.</p></div>`;
+    } else if (roomReauthOk) {
+      ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부의 단톡방(또는 카카오톡 1:1 채팅)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 가계부 비밀번호는 없어요.</p>${roomStart()}</div>`;
     } else {
       // V22.9.126 FC-9 3차: 채팅만 쓰는 소유자의 예전 안내(내 계정·보안 열기)는 본인 확인 표가 없어 막다른 길이었다. 양도 칸과 같은 길로 보낸다 —
       // 웹 연결 코드(5분 본인 확인) → 내 계정·보안에서 첫 비밀번호 저장 → 이 삭제 칸으로 돌아와 그 비밀번호로 삭제.
@@ -40587,7 +40625,7 @@ async function handleMyHouseholdsPage(request, env, url) {
       ${leaveForm}
     </section>` : "";
 
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(appName(env))} · 가계부 전환·관리</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px 16px 120px}.hero,.card,.inviteStage,.accountSecurity{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px;font-size:25px}.hero p,.muted,.inlineHelp,.sectionHead p{color:#5f6b7a;line-height:1.6}.flow{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.flow span,.stepBadge,.eyebrow{display:inline-flex;border-radius:999px;background:#fff7cc;color:#5c4700;padding:6px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0;line-height:1.55}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.createJoin{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:12px}.field{display:grid;gap:8px;margin:12px 0}.field label,.settingsForm label,.dangerZone label{display:grid;gap:8px;font-size:13px;font-weight:1000;color:#475467}.field small{font-weight:700;color:#667085}.field input,.settingsForm input,.dangerZone input{width:100%;height:48px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit;background:#fff}.primaryButton,button,.hhActions a,.stageActions a,.stageActions button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:700;padding:0 12px;cursor:pointer}.primaryButton{width:100%}.inlineHelp a,.dangerZone a{color:#1d4ed8;font-weight:600}.list{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}.hhCard{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:10px;min-width:0}.hhCard.active{border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.1);background:#f0fdfa}.hhMain{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.hhMain b{display:block;font-size:18px;word-break:break-word}.hhMain span{display:block;color:#667085;font-size:12px;margin-top:4px}.hhMain em{font-style:normal;background:#ccfbf1;color:#115e59;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;white-space:nowrap}.hhActions{display:flex;gap:8px;flex-wrap:wrap}.hhActions a{background:#eef2f7;color:#191f28!important;min-height:39px}.hhActions a.primary{background:#111827;color:#fff!important}.hhActions .cancelJoin{display:contents}.hhActions .cancelJoinButton{background:#fee2e2;color:#991b1b!important;min-height:39px}.inviteFold{border-top:1px solid #edf0f4;padding-top:8px}.inviteFold summary{cursor:pointer;font-weight:700;color:#475467}.inviteFold div{display:flex;gap:8px;align-items:center;margin-top:8px}.inviteFold code,.inviteCode{background:#fff7cc;border:1px solid #fde68a;border-radius:13px;padding:12px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteFold code b,.inviteCode b{display:inline-block;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:20px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:10px;padding:4px 10px 4px 12px;margin-left:4px;overflow-wrap:anywhere}.inviteFold button{min-height:38px}.inviteStage{border-color:#fde68a;background:linear-gradient(180deg,#fffef5,#fff)}.inviteStage h2{margin:11px 0 4px}.stageActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.stageActions a{background:#eef2f7;color:#111827!important}.exitGuide{color:#667085;font-size:13px}.sectionHead{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.sectionHead h2{margin:8px 0 0}.closeLink{color:#475467;font-weight:600}.optionGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}.optionGrid a{display:block;text-decoration:none;color:#101828;background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:12px;min-width:0}.optionGrid b,.optionGrid span{display:block}.optionGrid span{color:#5f6b7a;font-size:12px;margin-top:4px;line-height:1.45}.manageGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.settingsForm,.dangerZone{border:1px solid #e5e7eb;border-radius:18px;padding:14px}.settingsForm h3,.dangerZone h3{margin:0 0 10px}.dangerZone{background:#fff7f7;border-color:#fecaca}.dangerZone button{background:#b91c1c;width:100%;margin-top:10px}.dangerZone p{color:#991b1b;font-size:13px;line-height:1.55}.dangerZone .check{grid-template-columns:auto 1fr;align-items:start}.dangerZone .check input{width:20px;height:20px}.accountSecurity{display:flex;align-items:center;justify-content:space-between;gap:14px}.accountSecurity b,.accountSecurity span{display:block}.accountSecurity span{color:#5f6b7a;font-size:13px;line-height:1.55;margin-top:4px}.accountSecurity>a,.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;margin:10px 0;font-weight:900}.orText{text-align:center;color:#667085;font-size:12px;font-weight:900;margin:8px 0}.readOnlyNote,.empty{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:16px;padding:14px;color:#667085}@media(max-width:760px){.wrap{padding:10px 10px 128px}.createJoin,.manageGrid{grid-template-columns:1fr}.list{grid-template-columns:1fr}.optionGrid{grid-template-columns:1fr 1fr}.hero,.card,.inviteStage{border-radius:19px;padding:16px}.hero h1{font-size:22px}.field input,.settingsForm input,.dangerZone input{font-size:16px}.sectionHead{display:block}.closeLink{display:inline-block;margin-top:8px}.stageActions>*{width:100%}.accountSecurity{display:grid}.accountSecurity>a,.reauthButton{width:100%}}@media(max-width:390px){.optionGrid{grid-template-columns:1fr}}html[data-ab-resolved-theme="dark"] .hhCard.active{--abHhActiveBg:var(--ab12-accent-soft,#1d2c42);--abHhActiveLine:var(--ab12-accent,#93c5fd)}html[data-ab-resolved-theme="dark"] :is(.inviteFold code b,.inviteCode b){background:var(--ab12-surface,#1e2026);color:var(--ab12-warn-text,#fcd34d);border-color:var(--ab12-warn-line,#765b26)}</style></head><body>${renderUnifiedNav("my-households", { month, householdId: selected?.id || "", householdName: householdChoiceLabelV229118(selected, households) || selected?.name || "", role: String(selected?.role || "") })}<main class="wrap"><section class="hero"><h1>가계부 전환·관리</h1><p>가계부마다 이름·참여자·초대코드·단톡방·백업·예산을 따로 관리합니다. 가계부 자체에는 비밀번호가 없고, 로그인 보안은 내 계정에 한 번만 설정합니다.</p><div class="flow"><span>1 이름 입력</span><span>2 가계부 생성</span><span>3 초대·단톡방 연결</span></div></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}${accountSecurityCard}${inviteStage}<section class="createJoin"><div class="card" id="create"><span class="eyebrow">1단계 · 이름</span><h2>${preset ? `${escapeHtml(preset.label)} 템플릿으로 만들기` : "새 가계부 만들기"}</h2><p class="muted">가계부 이름과 이 가계부에서 보일 내 이름만 확인하면 됩니다. 비밀번호를 새로 만들거나 다시 입력하지 않습니다.</p><form method="post" action="/my/create"><input type="hidden" name="template" value="${escapeHtml(url.searchParams.get("template") || "")}"/><div class="field"><label>가계부 이름</label><input name="household_name" value="${escapeHtml(url.searchParams.get("household_name") ?? preset?.name ?? "")}" placeholder="예: 우리집 생활비, 제주 여행 경비" minlength="2" maxlength="40" required/></div><div class="field"><label>이 가계부에서 보일 내 이름</label><input name="display_name" value="${escapeHtml(user.nickname || "카카오사용자")}" autocomplete="nickname" maxlength="40" required/></div><button class="primaryButton" type="submit">가계부 만들기</button></form></div><div class="card"><span class="eyebrow">이미 초대받았나요?</span><h2>초대코드로 참여</h2><p class="muted">받은 코드를 입력하면 참여 요청이 접수됩니다. 승인 대기 중에는 같은 코드를 반복 입력할 필요가 없습니다.</p><form method="post" action="/my/join"><input type="hidden" name="return_to" value="/my/households"/><div class="field"><label>초대코드</label><input name="invite_code" placeholder="예: ABCD1234" autocomplete="off" required/></div><button class="primaryButton" type="submit">참여 요청 보내기</button></form></div>${households.length ? "" : kakaoRecordHintCardV22994()}</section><section class="card"><h2>내 가계부 ${numberWithCommas(households.length)}개</h2><p class="muted">카드를 열지 않아도 핵심 작업을 바로 선택할 수 있습니다.</p><div class="list">${cards}</div></section>${selectedManage}</main><script>(function(){document.querySelectorAll('[data-copy]').forEach(function(button){button.addEventListener('click',function(){var text=button.getAttribute('data-copy')||'';var done=function(){button.textContent='복사됨';setTimeout(function(){button.textContent='복사';},1400)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done).catch(function(){window.prompt('복사하세요',text)});}else{window.prompt('복사하세요',text);}});});})();</script></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(appName(env))} · 가계부 전환·관리</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px 16px 120px}.hero,.card,.inviteStage,.accountSecurity{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px;font-size:25px}.hero p,.muted,.inlineHelp,.sectionHead p{color:#5f6b7a;line-height:1.6}.flow{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.flow span,.stepBadge,.eyebrow{display:inline-flex;border-radius:999px;background:#fff7cc;color:#5c4700;padding:6px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0;line-height:1.55}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.createJoin{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:12px}.field{display:grid;gap:8px;margin:12px 0}.field label,.settingsForm label,.dangerZone label{display:grid;gap:8px;font-size:13px;font-weight:1000;color:#475467}.field small{font-weight:700;color:#667085}.field input,.settingsForm input,.dangerZone input{width:100%;height:48px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit;background:#fff}.primaryButton,button,.hhActions a,.stageActions a,.stageActions button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:700;padding:0 12px;cursor:pointer}.primaryButton{width:100%}.inlineHelp a,.dangerZone a{color:#1d4ed8;font-weight:600}.list{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}.hhCard{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:10px;min-width:0}.hhCard.active{border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.1);background:#f0fdfa}.hhMain{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.hhMain b{display:block;font-size:18px;word-break:break-word}.hhMain span{display:block;color:#667085;font-size:12px;margin-top:4px}.hhMain em{font-style:normal;background:#ccfbf1;color:#115e59;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:500;white-space:nowrap}.hhActions{display:flex;gap:8px;flex-wrap:wrap}.hhActions a{background:#eef2f7;color:#191f28!important;min-height:39px}.hhActions a.primary{background:#111827;color:#fff!important}.hhActions .cancelJoin{display:contents}.hhActions .cancelJoinButton{background:#fee2e2;color:#991b1b!important;min-height:39px}.inviteFold{border-top:1px solid #edf0f4;padding-top:8px}.inviteFold summary{cursor:pointer;font-weight:700;color:#475467}.inviteFold div{display:flex;gap:8px;align-items:center;margin-top:8px}.inviteFold code,.inviteCode{background:#fff7cc;border:1px solid #fde68a;border-radius:13px;padding:12px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteFold code b,.inviteCode b{display:inline-block;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:20px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:10px;padding:4px 10px 4px 12px;margin-left:4px;overflow-wrap:anywhere}.inviteFold button{min-height:38px}.inviteStage{border-color:#fde68a;background:linear-gradient(180deg,#fffef5,#fff)}.inviteStage h2{margin:11px 0 4px}.stageActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.stageActions a{background:#eef2f7;color:#111827!important}.exitGuide{color:#667085;font-size:13px}.sectionHead{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.sectionHead h2{margin:8px 0 0}.closeLink{color:#475467;font-weight:600}.optionGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}.optionGrid a{display:block;text-decoration:none;color:#101828;background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:12px;min-width:0}.optionGrid b,.optionGrid span{display:block}.optionGrid span{color:#5f6b7a;font-size:12px;margin-top:4px;line-height:1.45}.manageGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.settingsForm,.dangerZone{border:1px solid #e5e7eb;border-radius:18px;padding:14px}.settingsForm h3,.dangerZone h3{margin:0 0 10px}.dangerZone{background:#fff7f7;border-color:#fecaca}.dangerZone button{background:#b91c1c;width:100%;margin-top:10px}.dangerZone p{color:#991b1b;font-size:13px;line-height:1.55}.dangerZone .check{grid-template-columns:auto 1fr;align-items:start}.dangerZone .check input{width:20px;height:20px}.accountSecurity{display:flex;align-items:center;justify-content:space-between;gap:14px}.accountSecurity b,.accountSecurity span{display:block}.accountSecurity span{color:#5f6b7a;font-size:13px;line-height:1.55;margin-top:4px}.accountSecurity>a,.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}.dangerZone .reauthButton{background:#eef2ff;width:100%;margin-top:0;border:0}.roomReauthStart{margin:0}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;margin:10px 0;font-weight:900}.orText{text-align:center;color:#667085;font-size:12px;font-weight:900;margin:8px 0}.readOnlyNote,.empty{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:16px;padding:14px;color:#667085}@media(max-width:760px){.wrap{padding:10px 10px 128px}.createJoin,.manageGrid{grid-template-columns:1fr}.list{grid-template-columns:1fr}.optionGrid{grid-template-columns:1fr 1fr}.hero,.card,.inviteStage{border-radius:19px;padding:16px}.hero h1{font-size:22px}.field input,.settingsForm input,.dangerZone input{font-size:16px}.sectionHead{display:block}.closeLink{display:inline-block;margin-top:8px}.stageActions>*{width:100%}.accountSecurity{display:grid}.accountSecurity>a,.reauthButton{width:100%}}@media(max-width:390px){.optionGrid{grid-template-columns:1fr}}html[data-ab-resolved-theme="dark"] .hhCard.active{--abHhActiveBg:var(--ab12-accent-soft,#1d2c42);--abHhActiveLine:var(--ab12-accent,#93c5fd)}html[data-ab-resolved-theme="dark"] :is(.inviteFold code b,.inviteCode b){background:var(--ab12-surface,#1e2026);color:var(--ab12-warn-text,#fcd34d);border-color:var(--ab12-warn-line,#765b26)}</style></head><body>${renderUnifiedNav("my-households", { month, householdId: selected?.id || "", householdName: householdChoiceLabelV229118(selected, households) || selected?.name || "", role: String(selected?.role || "") })}<main class="wrap"><section class="hero"><h1>가계부 전환·관리</h1><p>가계부마다 이름·참여자·초대코드·단톡방·백업·예산을 따로 관리합니다. 가계부 자체에는 비밀번호가 없고, 로그인 보안은 내 계정에 한 번만 설정합니다.</p><div class="flow"><span>1 이름 입력</span><span>2 가계부 생성</span><span>3 초대·단톡방 연결</span></div></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}${accountSecurityCard}${inviteStage}<section class="createJoin"><div class="card" id="create"><span class="eyebrow">1단계 · 이름</span><h2>${preset ? `${escapeHtml(preset.label)} 템플릿으로 만들기` : "새 가계부 만들기"}</h2><p class="muted">가계부 이름과 이 가계부에서 보일 내 이름만 확인하면 됩니다. 비밀번호를 새로 만들거나 다시 입력하지 않습니다.</p><form method="post" action="/my/create"><input type="hidden" name="template" value="${escapeHtml(url.searchParams.get("template") || "")}"/><div class="field"><label>가계부 이름</label><input name="household_name" value="${escapeHtml(url.searchParams.get("household_name") ?? preset?.name ?? "")}" placeholder="예: 우리집 생활비, 제주 여행 경비" minlength="2" maxlength="40" required/></div><div class="field"><label>이 가계부에서 보일 내 이름</label><input name="display_name" value="${escapeHtml(user.nickname || "카카오사용자")}" autocomplete="nickname" maxlength="40" required/></div><button class="primaryButton" type="submit">가계부 만들기</button></form></div><div class="card"><span class="eyebrow">이미 초대받았나요?</span><h2>초대코드로 참여</h2><p class="muted">받은 코드를 입력하면 참여 요청이 접수됩니다. 승인 대기 중에는 같은 코드를 반복 입력할 필요가 없습니다.</p><form method="post" action="/my/join"><input type="hidden" name="return_to" value="/my/households"/><div class="field"><label>초대코드</label><input name="invite_code" placeholder="예: ABCD1234" autocomplete="off" required/></div><button class="primaryButton" type="submit">참여 요청 보내기</button></form></div>${households.length ? "" : kakaoRecordHintCardV22994()}</section><section class="card"><h2>내 가계부 ${numberWithCommas(households.length)}개</h2><p class="muted">카드를 열지 않아도 핵심 작업을 바로 선택할 수 있습니다.</p><div class="list">${cards}</div></section>${selectedManage}</main><script>(function(){document.querySelectorAll('[data-copy]').forEach(function(button){button.addEventListener('click',function(){var text=button.getAttribute('data-copy')||'';var done=function(){button.textContent='복사됨';setTimeout(function(){button.textContent='복사';},1400)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done).catch(function(){window.prompt('복사하세요',text)});}else{window.prompt('복사하세요',text);}});});})();</script></body></html>`);
 }
 
 async function handleMyHouseholdsPageLegacyV2264(request, env, url) {
@@ -53369,11 +53407,13 @@ function kakaoLoginStatusBlock(env, returnTo = "") {
 // 그 유무를 읽지 못했을 때), 5분 본인 확인을 마쳤는지(credentialReady). GET 과 저장 오류 화면이 같은 값을 쓴다.
 async function backupLoginAccountStateV229152(request, env, user = {}) {
   const kakaoDetail = {};
-  const [hasKakao, credentialReady] = await Promise.all([
+  // V22.9.154: 카카오톡 채팅으로 기록하는 계정이면(roomReachable) 1번 칸에 ‘카카오톡에서 본인 확인’ 을 둔다(auth/room-reauth.js).
+  const [hasKakao, credentialReady, roomReachable] = await Promise.all([
     hasKakaoLoginIdentity(env, user, kakaoDetail).catch(() => { kakaoDetail.unavailable = true; return false; }),
     verifyCredentialProof(request, env, user.id).catch(() => false),
+    roomReauthReachableV229154(env, user).catch(() => false),
   ]);
-  return { hasKakao: hasKakao === true, kakaoReauthAvailable: hasKakao === true || kakaoDetail.unavailable === true, credentialReady: credentialReady === true };
+  return { hasKakao: hasKakao === true, kakaoReauthAvailable: hasKakao === true || kakaoDetail.unavailable === true, credentialReady: credentialReady === true, roomReachable: roomReachable === true };
 }
 
 async function handleMyBackupLoginPage(request, env, url) {
@@ -53433,7 +53473,7 @@ async function handleMyBackupLoginSave(request, env) {
     if (reauthCode) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: backupLoginErrorText(reauthCode) }), reauthCode === "password_reauth_limited" ? 429 : 503, reauthCode === "password_reauth_limited" ? { "retry-after": "900" } : {});
     // V22.9.152 검토: 카카오 본인 확인 단추가 없는 계정(카카오 로그인 없음)에는 카카오로 확인하라고 하지 않는다 — 1번 칸 안내와 같게.
     // 재검토: 비밀번호가 없는 카카오 로그인 계정에는 ‘현재 로그인 비밀번호’ 를 말하지 않는다(그 계정에는 없는 수단이다).
-    const reauthHint = pageState.kakaoReauthAvailable ? (hasBackup ? "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." : "원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요.") : hasBackup ? "현재 로그인 비밀번호를 확인하지 못했어요. 현재 비밀번호를 다시 입력해 주세요." : "먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.";
+    const reauthHint = pageState.kakaoReauthAvailable ? (hasBackup ? "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." : "원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요.") : hasBackup ? "현재 로그인 비밀번호를 확인하지 못했어요. 현재 비밀번호를 다시 입력해 주세요." : pageState.roomReachable ? "먼저 위 1번의 ‘카카오톡에서 본인 확인’ 으로 본인 확인을 완료하세요." : "먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.";
     return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: reauthHint }), 403);
   }
   try {
@@ -53482,16 +53522,22 @@ function backupLoginErrorText(code = "") {
   };
   const key = String(code || "").trim();
   if (!key) return "";
-  return known[key] || "요청을 처리하지 못했어요. 다시 시도해 주세요.";
+  // V22.9.154: 카카오톡 본인 확인(auth/room-reauth.js)의 코드는 그 모듈의 표에서 찾는다.
+  return known[key] || roomReauthMessageTextV229154(key) || "요청을 처리하지 못했어요. 다시 시도해 주세요.";
 }
 
-function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, hasBackup = false, hasKakao = false, kakaoReauthAvailable = true, returnTo = "/my/households", msg = "", err = "", memberCode = "", credentialReady = false }) {
+function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, hasBackup = false, hasKakao = false, kakaoReauthAvailable = true, returnTo = "/my/households", msg = "", err = "", memberCode = "", credentialReady = false, roomReachable = false }) {
   const title = escapeHtml(appName(env));
   const userName = escapeHtml(user?.nickname || "사용자");
   const safeReturn = escapeHtml(safeUserReturnPath(returnTo, "/my/households"));
   const reauthVerified = msg === "account_reauth_verified";
   // V22.9.152 검토: 채팅만 쓰는 계정(비밀번호·카카오 로그인 없음)의 1번 안내는 아래 웹 연결 코드 칸이다 — 코드를 넣은 뒤 이 화면(2번)으로 돌아오게
   // 돌아올 주소와 ‘같은 계정일 때만’ 표시를 넣는다(kakao-web-claim). 예전에는 돌아올 주소가 없어 /my 로 갔다.
+  // V22.9.154: 카카오톡에서 본인 확인 — 단추는 1번 칸(주 폼 안)에 두고, 보내는 폼은 주 폼 밖에 숨겨 둔다(폼 안에 폼을 둘 수 없다). 돌아올 곳은 이 화면.
+  const roomReauthShown = roomReachable && !credentialReady;
+  const roomReauthButtonHtml = roomReauthShown ? `<button type="submit" class="btn secondary roomReauthButton" form="roomReauthCredentialStart">카카오톡에서 본인 확인</button>` : "";
+  const roomReauthFormHtml = roomReauthShown ? roomReauthStartFormV229154({ purpose: "credential-change", returnTo: `/my/backup-login?return_to=${encodeURIComponent(safeUserReturnPath(returnTo, "/my/households"))}`, formId: "roomReauthCredentialStart" }) : "";
+  const roomMsgText = roomReauthMessageTextV229154(msg);
   const claimBackField = !hasBackup && !hasKakao && !kakaoReauthAvailable && !credentialReady
     ? `<input type="hidden" name="return_to" value="${escapeHtml(`/my/backup-login?return_to=${encodeURIComponent(safeUserReturnPath(returnTo, "/my/households"))}`)}"/><input type="hidden" name="claim_same_account" value="1"/>`
     : "";
@@ -53518,7 +53564,7 @@ function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, has
   // V22.9.79 F-4: "현재 표시 이름" 상자(.identity)가 줄바꿈 없는 긴 영문 닉네임(글자 끝 R=492 @360px)을 상자 밖으로 흘렸다 → overflow-wrap:anywhere.
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 내 계정·보안</title><style>
 *,*:before,*:after{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#fff9d9,#f8fafc 52%,#eef2f7);color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:760px;margin:0 auto;padding:18px 18px 110px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.075)}.badge{display:inline-flex;background:#FEE500;color:#191919;border-radius:999px;padding:7px 11px;font-size:13px;font-weight:400}.hero h1{font-size:28px;letter-spacing:-.05em}.muted{color:#667085;line-height:1.65}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;font-weight:1000;color:#475467}.field input{width:100%;height:50px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;border:0;border-radius:14px;background:#111827;color:#fff!important;font-weight:1000;padding:0 16px;text-decoration:none;width:100%}.btn:disabled,button:disabled{cursor:not-allowed;opacity:.55}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:16px;padding:13px;line-height:1.6}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:16px;padding:13px;line-height:1.6}.guide{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}.identity{background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:13px;color:#475467;line-height:1.6;overflow-wrap:anywhere}.credentialFeedback{min-height:20px;margin:-4px 0 12px;color:#667085;font-size:13px;line-height:1.45}.credentialFeedback[data-state="error"]{color:#b42318}.credentialFeedback[data-state="success"]{color:#067647;font-weight:800}.step{border:1px solid #e8edf4;border-radius:18px;padding:6px 14px 14px;margin:14px 0;min-width:0}.step legend{display:flex;align-items:center;gap:8px;padding:0 6px;font-weight:500}.stepNo{display:inline-flex;width:24px;height:24px;border-radius:50%;background:#111827;color:#fff;font-size:13px;align-items:center;justify-content:center}.step .muted{margin:8px 0 0}.step .btn{margin-top:8px}.card h2{margin:0 0 8px}.memberCodeRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 4px}.memberCode{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:26px;font-weight:800;letter-spacing:.06em;color:#101828;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 14px;white-space:nowrap;user-select:all;-webkit-user-select:all}.memberCodeCopy{width:auto!important;flex:none;padding:0 20px}.memberCodeStatus{display:block;min-height:18px;font-size:13px;font-weight:800;color:#067647}html[data-ab-resolved-theme="dark"] .memberCode{background:var(--ab12-surface-raised,#1f2937)!important;color:var(--ab12-text,#f8fafc)!important;border-color:var(--ab12-line,#374151)!important}html[data-ab-resolved-theme="dark"] .memberCodeStatus{color:#6ee7b7!important}@media(max-width:380px){.memberCode{font-size:22px}}@media(max-width:620px){.wrap{padding:12px 12px 110px}.hero,.card{padding:18px;border-radius:20px}.hero h1{font-size:24px}}
-</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : hasBackup ? (kakaoReauthAvailable ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : "바꾸려면 현재 로그인 비밀번호를 적어 주세요.") : kakaoReauthAvailable ? "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 본인 확인이 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 새 웹 연결 코드를 받고, 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣으면 확인돼요. 그 뒤 5분 안에 2번에서 정하세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div>${kakaoReauthAvailable ? `<a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a>` : ""}</fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm(claimBackField, false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
+</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${roomMsgText ? escapeHtml(roomMsgText) : formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : hasBackup ? (kakaoReauthAvailable ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : "바꾸려면 현재 로그인 비밀번호를 적어 주세요.") : kakaoReauthAvailable ? "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요." : roomReachable ? `처음 정할 때는 본인 확인이 필요해요. 아래 ‘카카오톡에서 본인 확인’ 을 누르고, 나온 번호를 기록하는 단톡방(또는 카카오톡 1:1 채팅)에 ‘@말해가계부 본인확인 번호’ 로 보내면 확인돼요. 1:1 채팅에서 기록하는 계정이면 거기서 받은 웹 연결 코드를 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣어도 돼요. 그 뒤 5분 안에 2번에서 정하세요. ${firstPasswordConsequenceTextV229131(env)}` : "처음 정할 때는 본인 확인이 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 새 웹 연결 코드를 받고, 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣으면 확인돼요. 그 뒤 5분 안에 2번에서 정하세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div>${kakaoReauthAvailable ? `<a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a>` : ""}${roomReauthButtonHtml}</fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form>${roomReauthFormHtml}<p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm(claimBackField, false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
 }
 
 function renderKakaoLoginCheckHtml(env, url) {
@@ -54954,7 +55000,13 @@ async function kakaoRoomOpenResponse(request, env, url, ctx) {
     if (admission.unavailable) return finish("limiter_unavailable", plain);
     if (!admission.allowed) return finish("rate_limited", plain);
     const household = await getLinkedKakaoGroupHousehold(env, groupKey);
-    if (!household?.id) return finish("no_room_household", plain);
+    if (!household?.id) {
+      // V22.9.154: 가계부를 지웠거나 연결을 끊은 방의 옛 단추 — 그 방의 은퇴 표식(markKakaoGroupsRetiredBatch·연결 끊기가 쓰는 줄)이 있을 때만 ‘이 방의
+      // 가계부는 지워졌어요’ 안내로 보낸다. 예전에는 값을 뺀 주소로 가서 옛 세션이면 가계부 만들기 화면, 세션이 없으면 설명 없는 로그인으로 끝났다.
+      // 안내는 방·가계부를 가리키지 않는다(그 방과 상관없는 사람이 눌러도 더 알 수 있는 것이 없다). 표식이 없는 방은 예전 그대로다.
+      if (await kakaoRoomRetiredV229154(env, groupKey)) return finish("room_retired", await roomRetiredNoticeLocationV229154(env));
+      return finish("no_room_household", plain);
+    }
     {
       const held = await roomViewSessionOfRequestV229130(request, env);
       dropHeldRoomView = !!held && held.householdId !== String(household.id) && String(request.headers.get("sec-fetch-site") || "").toLowerCase() === "none";
@@ -55303,6 +55355,420 @@ async function kakaoRoomEntryResponse(request, env, url, ctx) {
   return redirectResponse(`/auth/kakao/start?auto=1&return_to=${encodeURIComponent(entry)}`, KAKAO_ROOM_OPEN_HEADERS);
 }
 
+// V22.9.154 카카오톡에서 본인 확인(사용자 결정 2026-12-03 — 방에서만 쓰는 계정의 본인 확인은 ‘방에서 번호 보내기’).
+// 오픈채팅방에서 만든 가계부의 소유자(카카오 로그인·비밀번호 없는 방 계정)는 웹에서 가계부를 지우거나 소유자를 넘길 수 없었다 — 본인 확인 길이
+// 카카오 로그인(그 계정에 없음)과 1:1 웹 연결 코드(1:1 계정으로 로그인시킴)뿐이었다. 이 모듈은 그 계정이 카카오톡에서 말한다는 사실로 확인한다.
+//  1) 웹(POST /my/room-reauth/start): 6자리 번호를 만들고 설정 표 한 줄(room_reauth_v229154:<사용자 id>, 사람마다 하나 — 새로 시작하면 덮어씀)에
+//     번호의 HMAC·용도·가계부·브라우저 표의 해시·만료(10분)·틀린 횟수·확인 시각을 적는다. 번호 원문은 저장하지 않는다. 브라우저 표(128비트)와 번호는
+//     이 브라우저의 쿠키(ab_room_reauth, HttpOnly)에만 있다. 번호 화면은 GET /my/room-reauth.
+//  2) 봇(‘본인확인 123456’): 기록 해석보다 먼저 받는다. 보낸 사람을 기록 저장과 같은 규칙(ensureUser)으로 계정에 정하고, 그 계정의 줄에서만
+//     번호를 맞춘다(상수 시간). 맞으면 확인 시각을, 틀리면 틀린 횟수를 조건부로 쓴다(값이 그대로일 때만 — 동시에 두 번 와도 한 번).
+//     줄이 없거나 다른 사람이면 같은 답이라 줄이 있는지 드러나지 않는다.
+//  3) 웹(POST /my/room-reauth/finish): 세션 계정 = 줄의 계정, 브라우저 표 일치, 확인됨, 만료 전, 용도·가계부 일치일 때만 줄을 조건부로 지우고
+//     (다시 쓰기 막기) 지금 있는 5분짜리 본인 확인 표를 준다(삭제·양도 = ab_household_delete_reauth, 계정·보안 = ab_credential_reauth).
+// 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 안내도 여기 있다(아래 roomRetired…).
+
+const ROOM_REAUTH_PREFIX_V229154 = "room_reauth_v229154:";
+const ROOM_REAUTH_COOKIE_V229154 = "ab_room_reauth";
+const ROOM_REAUTH_COOKIE_PATH_V229154 = "/my/room-reauth";
+const ROOM_REAUTH_TTL_MS_V229154 = 10 * 60 * 1000;
+const ROOM_REAUTH_MAX_WRONG_V229154 = 5;
+const ROOM_REAUTH_START_LIMIT_V229154 = 10;
+const ROOM_REAUTH_SENDER_LIMIT_V229154 = 10;
+const ROOM_REAUTH_PURPOSES_V229154 = new Set(["household-delete", "owner-transfer", "credential-change"]);
+const ROOM_REAUTH_HOUSEHOLD_ID_V229154 = /^[0-9A-Za-z][0-9A-Za-z_-]{0,79}$/;
+// 봇 답(카카오 말풍선). 줄이 없거나 다른 사람·틀린 번호·만료·잠김은 모두 같은 답이다.
+const ROOM_REAUTH_OK_TEXT_V229154 = "✅ 본인 확인을 마쳤어요. 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.";
+const ROOM_REAUTH_GENERIC_TEXT_V229154 = "번호가 맞지 않거나 시간이 지났어요. 웹 화면에서 새 번호를 받아 주세요.";
+const ROOM_REAUTH_FORMAT_TEXT_V229154 = "웹 화면에 보이는 6자리 번호를 함께 보내 주세요. 예) 본인확인 123456";
+const ROOM_REAUTH_LIMITED_TEXT_V229154 = "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 웹 화면에서 새 번호를 받아 다시 보내 주세요.";
+const ROOM_REAUTH_UNAVAILABLE_TEXT_V229154 = "지금은 본인 확인을 하지 못했어요. 잠시 뒤 다시 보내 주세요.";
+const ROOM_RETIRED_NOTICE_PARAM_V229154 = "room_gone";
+const ROOM_RETIRED_NOTICE_PURPOSE_V229154 = "room-retired-notice-v229154";
+
+function roomReauthKeyV229154(userId = "") {
+  return `${ROOM_REAUTH_PREFIX_V229154}${String(userId || "").trim()}`;
+}
+
+// 카카오톡 채팅에서만 생기는 사용자 키인지(봇이 보낸 사람을 이 계정으로 정할 수 있는 키). 로그인 이름·카카오 로그인·통합된 행·채널 키는 아니다.
+function roomReauthChatKeyV229154(key = "") {
+  const value = String(key || "").trim();
+  return !!value && !/^(?:kakao_login|local_web|local_account|merged|plusfriend|skill_identity):/.test(value);
+}
+
+// 이 계정이 카카오톡 채팅으로 말하는 계정인지 — 사용자 행 자체가 채팅 키이거나, 채팅 키가 별칭(skill_identity:)으로 이 계정에 이어져 있다.
+// 별칭 표를 읽지 못하면 detail.unavailable 을 적고 행만으로 판단한다(통합 전 계정을 가리키는 별칭은 보지 않는다 — 그런 계정은 카카오 로그인이 있다).
+async function roomReauthReachableV229154(env, user = {}, detail = null) {
+  const uid = String(user?.id || "").trim();
+  if (!uid) return false;
+  if (roomReauthChatKeyV229154(user?.kakao_user_key)) return true;
+  try {
+    const links = await fetchUserIdentityLinks(env);
+    return Object.entries(safeObject(links)).some(([key, value]) => String(key || "").startsWith("skill_identity:")
+      && roomReauthChatKeyV229154(String(key).slice("skill_identity:".length)) && String(safeObject(value).user_id || "") === uid);
+  } catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_reach_lookup_failed", severity: "warn", path: "/my", method: "GET", detail: safeError(err) });
+    if (detail && typeof detail === "object") detail.unavailable = true;
+    return false;
+  }
+}
+
+function roomReauthRandomBytesV229154(size = 16) {
+  const bytes = new Uint8Array(size);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+// 6자리 번호(000000~999999). 나머지 치우침이 없게 2^32 의 끝 몫은 버리고 다시 뽑는다.
+function roomReauthRandomCodeV229154() {
+  const limit = Math.floor(4294967296 / 1000000) * 1000000;
+  const word = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(word);
+    if (word[0] < limit) return String(word[0] % 1000000).padStart(6, "0");
+  }
+}
+
+async function roomReauthCodeMacV229154(env, userId = "", nonce = "", code = "") {
+  return hmacSha256(userSessionSecret(env), `room-reauth-v229154:code:${userId}:${nonce}:${code}`);
+}
+
+async function roomReauthBrowserHashV229154(ticket = "") {
+  return sha256Hex(`room-reauth-v229154:browser:${ticket}`);
+}
+
+// 브라우저 쿠키 = ‘표.번호’. 표는 이 브라우저만 마칠 수 있게 하는 값(줄에는 해시만), 번호는 같은 화면을 다시 그릴 때 보여 주려고 둔다.
+function roomReauthCookieValueV229154(request) {
+  const raw = getCookie(request, ROOM_REAUTH_COOKIE_V229154);
+  const match = /^([A-Za-z0-9_-]{16,64})\.(\d{6})$/.exec(String(raw || ""));
+  return match ? { ticket: match[1], code: match[2] } : { ticket: "", code: "" };
+}
+
+function roomReauthSetCookieV229154(value = "") {
+  return `${ROOM_REAUTH_COOKIE_V229154}=${encodeURIComponent(value)}; Path=${ROOM_REAUTH_COOKIE_PATH_V229154}; Max-Age=${Math.round(ROOM_REAUTH_TTL_MS_V229154 / 1000)}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+function roomReauthClearCookieV229154() {
+  return `${ROOM_REAUTH_COOKIE_V229154}=; Path=${ROOM_REAUTH_COOKIE_PATH_V229154}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+}
+
+// 줄의 값을 받아들이는 꼴(모양이 하나라도 틀리면 없는 줄로 본다).
+function parseRoomReauthValueV229154(raw = "") {
+  if (typeof raw !== "string" || !raw || raw.length > 2000) return null;
+  let value;
+  try { value = JSON.parse(raw); } catch (_) { return null; }
+  if (!value || typeof value !== "object" || value.v !== 1) return null;
+  if (!ROOM_REAUTH_PURPOSES_V229154.has(value.purpose) || typeof value.user_id !== "string" || !value.user_id) return null;
+  if (typeof value.household_id !== "string" || (value.purpose === "credential-change" ? value.household_id !== "" : !ROOM_REAUTH_HOUSEHOLD_ID_V229154.test(value.household_id))) return null;
+  if (typeof value.nonce !== "string" || typeof value.code_mac !== "string" || typeof value.browser_hash !== "string" || typeof value.return_to !== "string") return null;
+  if (!Number.isSafeInteger(value.expires_at) || !Number.isSafeInteger(value.wrong) || value.wrong < 0 || !Number.isSafeInteger(value.confirmed_at) || value.confirmed_at < 0) return null;
+  return value;
+}
+
+// 그 사람의 줄 하나를 원문 그대로 읽는다(조건부 쓰기·지우기가 이 원문과 같을 때만 되게). 읽지 못하면 던진다.
+async function readRoomReauthRowV229154(env, userId = "") {
+  const key = roomReauthKeyV229154(userId);
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(key)}&select=key,value&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("room_reauth_read_invalid");
+  const row = rows.find((item) => item?.key === key);
+  return row && typeof row.value === "string" ? { raw: row.value, value: parseRoomReauthValueV229154(row.value) } : null;
+}
+
+// 값이 읽은 원문 그대로일 때만 바꾼다. 바뀐 줄이 하나면 true(그사이 누가 바꿨으면 false).
+async function casRoomReauthRowV229154(env, userId = "", oldRaw = "", next = {}) {
+  const key = roomReauthKeyV229154(userId);
+  const params = new URLSearchParams({ key: `eq.${key}`, value: `eq.${oldRaw}` });
+  const value = JSON.stringify(next);
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value }) });
+  return Array.isArray(rows) && rows.length === 1 && rows[0]?.key === key && rows[0]?.value === value;
+}
+
+// 마칠 때 줄을 지운다 — 원문이 그대로일 때만(동시에 두 번 마쳐도 표는 한 번만 나간다).
+async function deleteRoomReauthRowV229154(env, userId = "", oldRaw = "") {
+  const key = roomReauthKeyV229154(userId);
+  const params = new URLSearchParams({ key: `eq.${key}`, value: `eq.${oldRaw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "DELETE", headers: { Prefer: "return=representation" } });
+  return Array.isArray(rows) && rows.length === 1 && rows[0]?.key === key;
+}
+
+// 시작한 칸으로 돌아갈 주소. 계정·보안은 늘 그 화면(돌아갈 곳은 그 화면의 return_to), 삭제·양도는 받은 주소(안전한 경로만) 또는 그 칸의 기본 주소.
+function roomReauthReturnPathV229154(purpose = "", householdId = "", raw = "") {
+  if (purpose === "credential-change") {
+    const value = safeUserReturnPath(raw, "/my/households");
+    if (/^\/my\/backup-login(?:[?#]|$)/.test(value)) return value;
+    return `/my/backup-login?return_to=${encodeURIComponent(value)}`;
+  }
+  const hid = encodeURIComponent(householdId);
+  const fallback = purpose === "owner-transfer" ? `/my/members?household_id=${hid}` : `/my/households?household_id=${hid}&manage=${hid}#manage`;
+  return safeUserReturnPath(raw, fallback);
+}
+
+// 칸에 두는 시작 단추(POST — 같은 출처 확인은 라우터가 한다). formId 를 주면 다른 폼 안의 단추가 이 폼을 보내도록(form 속성) 폼만 만든다.
+function roomReauthStartFormV229154({ purpose = "", householdId = "", returnTo = "", label = "카카오톡에서 본인 확인", buttonClass = "reauthButton", formId = "" } = {}) {
+  const fields = `<input type="hidden" name="purpose" value="${escapeHtml(purpose)}"/>${householdId ? `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/>` : ""}<input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/>`;
+  if (formId) return `<form method="post" action="/my/room-reauth/start" id="${escapeHtml(formId)}" class="roomReauthStart" hidden>${fields}</form>`;
+  return `<form method="post" action="/my/room-reauth/start" class="roomReauthStart">${fields}<button class="${escapeHtml(buttonClass)}" type="submit">${escapeHtml(label)}</button></form>`;
+}
+
+async function handleRoomReauthStartV229154(request, env) {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const form = await request.formData();
+  const purpose = String(form.get("purpose") || "").trim();
+  const householdId = String(form.get("household_id") || "").trim();
+  if (!ROOM_REAUTH_PURPOSES_V229154.has(purpose)) return redirectResponse("/my/households");
+  const householdPurpose = purpose !== "credential-change";
+  if (householdPurpose && !ROOM_REAUTH_HOUSEHOLD_ID_V229154.test(householdId)) return redirectResponse("/my/households");
+  const back = roomReauthReturnPathV229154(purpose, householdId, String(form.get("return_to") || ""));
+  const fail = (code) => redirectResponse(addQueryToUrl(back, { err: code }));
+  const user = await fetchUserById(env, userId);
+  if (!user?.id) return redirectResponse("/my");
+  if (householdPurpose) {
+    const roleRead = await readHouseholdRoleOrFailure(env, userId, householdId, { path: "/my/room-reauth/start" });
+    if (roleRead.failed) return fail("household_role_check_failed");
+    if (roleRead.role !== "owner") return fail(purpose === "owner-transfer" ? "owner_transfer_not_owner" : "household_delete_owner_only");
+  }
+  const reach = {};
+  if (!(await roomReauthReachableV229154(env, user, reach))) return fail(reach.unavailable ? "room_reauth_unavailable" : "room_reauth_not_chat");
+  const limited = await recordAuthAttempt(env, request, "/my/room-reauth/start", false, { scope: "room-reauth-user", key: userId, limit: ROOM_REAUTH_START_LIMIT_V229154 });
+  if (limited.unavailable) return fail("room_reauth_unavailable");
+  if (!limited.allowed) return fail("room_reauth_limited");
+  const code = roomReauthRandomCodeV229154();
+  const ticket = base64UrlEncode(roomReauthRandomBytesV229154(16));
+  const nonce = base64UrlEncode(roomReauthRandomBytesV229154(12));
+  const value = {
+    v: 1, user_id: String(userId), purpose, household_id: householdPurpose ? householdId : "", return_to: back, nonce,
+    code_mac: await roomReauthCodeMacV229154(env, String(userId), nonce, code),
+    browser_hash: await roomReauthBrowserHashV229154(ticket),
+    expires_at: Date.now() + ROOM_REAUTH_TTL_MS_V229154, wrong: 0, confirmed_at: 0,
+  };
+  try {
+    await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ key: roomReauthKeyV229154(userId), value: JSON.stringify(value) }),
+    });
+  } catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_start_failed", severity: "warn", path: "/my/room-reauth/start", method: "POST", detail: safeError(err) });
+    return fail("room_reauth_unavailable");
+  }
+  return redirectResponseWithCookies("/my/room-reauth", [roomReauthSetCookieV229154(`${ticket}.${code}`)]);
+}
+
+// 번호 화면(GET — 읽기만). 이 브라우저의 표와 번호가 지금 줄에 맞을 때만 번호를 보인다.
+async function handleRoomReauthPageV229154(request, env, url) {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const { ticket, code } = roomReauthCookieValueV229154(request);
+  let row = null;
+  try { row = await readRoomReauthRowV229154(env, userId); }
+  catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_read_failed", severity: "warn", path: "/my/room-reauth", method: "GET", detail: safeError(err) });
+    return htmlResponse(renderRoomReauthHtmlV229154(env, { state: "unavailable" }), 503, { "cache-control": "no-store", "retry-after": "10" });
+  }
+  const value = row?.value || null;
+  const backTo = value && value.user_id === String(userId) ? value.return_to : "/my/households";
+  const mine = !!value && value.user_id === String(userId) && Date.now() < value.expires_at && !!ticket
+    && constantTimeTextEqual(await roomReauthBrowserHashV229154(ticket), value.browser_hash)
+    && constantTimeTextEqual(await roomReauthCodeMacV229154(env, value.user_id, value.nonce, code), value.code_mac);
+  if (!mine) return htmlResponse(renderRoomReauthHtmlV229154(env, { state: "gone", backTo }), 200, { "cache-control": "no-store" });
+  const state = value.confirmed_at ? "confirmed" : value.wrong >= ROOM_REAUTH_MAX_WRONG_V229154 ? "locked" : "waiting";
+  return htmlResponse(renderRoomReauthHtmlV229154(env, { state, value, code, waitNotice: url?.searchParams?.get("wait") === "1" }), 200, { "cache-control": "no-store" });
+}
+
+async function handleRoomReauthFinishV229154(request, env) {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const form = await request.formData();
+  const { ticket } = roomReauthCookieValueV229154(request);
+  let row = null;
+  try { row = await readRoomReauthRowV229154(env, userId); }
+  catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_read_failed", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: safeError(err) });
+    return redirectResponse("/my/room-reauth");
+  }
+  const value = row?.value || null;
+  const own = !!value && value.user_id === String(userId);
+  const back = own ? value.return_to : "/my/households";
+  const fail = (code) => redirectResponseWithCookies(addQueryToUrl(back, { err: code }), [roomReauthClearCookieV229154()]);
+  if (!own) return fail("room_reauth_expired");
+  // 다른 브라우저(표가 없거나 다름)는 마칠 수 없다.
+  if (!ticket || !constantTimeTextEqual(await roomReauthBrowserHashV229154(ticket), value.browser_hash)) return fail("room_reauth_other_browser");
+  if (Date.now() >= value.expires_at) return fail("room_reauth_expired");
+  // 폼의 용도·가계부는 줄과 같아야 한다(다른 용도·다른 가계부로 바꿔 쓰지 못하게). 표는 줄의 값으로만 만든다.
+  if (String(form.get("purpose") || "") !== value.purpose || String(form.get("household_id") || "") !== value.household_id) return fail("room_reauth_mismatch");
+  if (!value.confirmed_at) return redirectResponse("/my/room-reauth?wait=1");
+  const householdPurpose = value.purpose !== "credential-change";
+  if (householdPurpose) {
+    const roleRead = await readHouseholdRoleOrFailure(env, userId, value.household_id, { path: "/my/room-reauth/finish" });
+    if (roleRead.failed) return redirectResponse(addQueryToUrl(back, { err: "household_role_check_failed" }));
+    if (roleRead.role !== "owner") return fail(value.purpose === "owner-transfer" ? "owner_transfer_not_owner" : "household_delete_owner_only");
+  }
+  // 표를 먼저 만든다(만들지 못하면 줄을 남겨 다시 마칠 수 있게). 그다음 줄을 조건부로 지우고, 지운 요청 하나만 표를 받는다.
+  let ticketCookie = "";
+  try {
+    ticketCookie = householdPurpose
+      ? `${householdDeleteReauthCookieName()}=${encodeURIComponent(await makeHouseholdDeleteReauthToken(env, userId, value.household_id, value.purpose, { via: "room" }))}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`
+      : `ab_credential_reauth=${encodeURIComponent(await makeCredentialProof(env, userId))}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`;
+  } catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_ticket_failed", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: safeError(err) });
+    return redirectResponse(addQueryToUrl(back, { err: "room_reauth_unavailable" }));
+  }
+  let consumed = false;
+  try { consumed = await deleteRoomReauthRowV229154(env, userId, row.raw); }
+  catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_finish_failed", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: safeError(err) });
+    return redirectResponse(addQueryToUrl(back, { err: "room_reauth_unavailable" }));
+  }
+  if (!consumed) return fail("room_reauth_expired");
+  const msg = !householdPurpose ? "room_reauth_credential_verified" : value.purpose === "owner-transfer" ? "room_reauth_verified_transfer" : "room_reauth_verified";
+  return redirectResponseWithCookies(addQueryToUrl(back, { msg }), [roomReauthClearCookieV229154(), ticketCookie]);
+}
+
+// 지금 브라우저의 5분 본인 확인 표(삭제·양도)가 카카오톡 번호 확인으로 받은 것인지. 칸의 ‘확인 완료’ 글만 가른다 — 권한 판단은
+// verifyHouseholdDeleteReauth 가 하고, 이것은 그 확인이 통과한 뒤에만 부른다.
+function householdReauthViaRoomV229154(request) {
+  const token = String(getCookie(request, householdDeleteReauthCookieName()) || "");
+  const dot = token.lastIndexOf(".");
+  if (dot < 1 || token.length > 4096) return false;
+  try { return JSON.parse(base64UrlDecodeText(token.slice(0, dot)))?.via === "room"; } catch (_) { return false; }
+}
+
+// 세 화면(가계부 삭제 칸·참여자 화면·내 계정·보안)이 함께 쓰는 안내 문장. 표에 적은 코드만 찾는다.
+const ROOM_REAUTH_MESSAGES_V229154 = {
+  room_reauth_verified: "카카오톡에서 본인 확인을 마쳤어요. 5분 안에 삭제 확인을 마치세요.",
+  room_reauth_verified_transfer: "카카오톡에서 본인 확인을 마쳤어요. 5분 안에 소유자 양도를 마치세요.",
+  room_reauth_credential_verified: "카카오톡에서 본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요.",
+  room_reauth_expired: "본인 확인 번호가 없거나 시간이 지났어요. ‘카카오톡에서 본인 확인’ 을 다시 눌러 새 번호를 받아 주세요. 바뀐 것은 없어요.",
+  room_reauth_other_browser: "번호를 받은 브라우저에서만 본인 확인을 마칠 수 있어요. 이 브라우저에서 ‘카카오톡에서 본인 확인’ 을 다시 눌러 새 번호를 받아 주세요.",
+  room_reauth_mismatch: "다른 칸에서 받은 번호예요. 이 칸에서 ‘카카오톡에서 본인 확인’ 을 다시 눌러 새 번호를 받아 주세요. 바뀐 것은 없어요.",
+  room_reauth_limited: "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 다시 시도해 주세요. 바뀐 것은 없어요.",
+  room_reauth_unavailable: "지금은 카카오톡 본인 확인을 하지 못했어요. 잠시 후 다시 시도해 주세요. 바뀐 것은 없어요.",
+  room_reauth_not_chat: "이 계정은 카카오톡 채팅으로 기록하는 계정이 아니라서 카카오톡에서 본인 확인을 할 수 없어요.",
+};
+function roomReauthMessageTextV229154(code = "") {
+  const key = String(code || "");
+  return (Object.hasOwn(ROOM_REAUTH_MESSAGES_V229154, key) && ROOM_REAUTH_MESSAGES_V229154[key]) || "";
+}
+
+function roomReauthKstClockV229154(ms = 0) {
+  const date = new Date(Number(ms) + 9 * 60 * 60 * 1000);
+  return `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+function renderRoomReauthHtmlV229154(env, { state = "gone", value = null, code = "", waitNotice = false, backTo = "/my/households" } = {}) {
+  const title = escapeHtml(appName(env));
+  const back = escapeHtml(value?.return_to || backTo || "/my/households");
+  const whatFor = value?.purpose === "owner-transfer" ? "소유자 양도" : value?.purpose === "credential-change" ? "로그인 이름·비밀번호 정하기" : "가계부 영구 삭제";
+  const where = value?.purpose === "credential-change" ? "카카오톡에서 기록하는 단톡방(또는 카카오톡 1:1 채팅)" : "이 가계부의 단톡방(또는 카카오톡 1:1 채팅)";
+  const restart = value ? `<form method="post" action="/my/room-reauth/start"><input type="hidden" name="purpose" value="${escapeHtml(value.purpose)}"/>${value.household_id ? `<input type="hidden" name="household_id" value="${escapeHtml(value.household_id)}"/>` : ""}<input type="hidden" name="return_to" value="${escapeHtml(value.return_to)}"/><button type="submit" class="secondary">새 번호 받기</button></form>` : "";
+  const finish = value ? `<form method="post" action="/my/room-reauth/finish"><input type="hidden" name="purpose" value="${escapeHtml(value.purpose)}"/><input type="hidden" name="household_id" value="${escapeHtml(value.household_id)}"/><button type="submit">보냈어요 — 확인</button></form>` : "";
+  const message = `@말해가계부 본인확인 ${code}`;
+  let body = "";
+  if (state === "unavailable") {
+    body = `<h1>카카오톡에서 본인 확인</h1><p class="muted">지금은 확인하지 못했어요. 잠시 뒤 이 화면을 새로 고쳐 주세요.</p><p><a class="btn secondary" href="/my/households">가계부 화면으로</a></p>`;
+  } else if (state === "gone") {
+    body = `<h1>카카오톡에서 본인 확인</h1><p class="muted">번호가 없거나 시간이 지났어요. 처음 화면에서 ‘카카오톡에서 본인 확인’ 을 다시 눌러 새 번호를 받아 주세요.</p><p><a class="btn" href="${back}">처음 화면으로</a></p>`;
+  } else if (state === "confirmed") {
+    body = `<h1>카카오톡에서 확인됐어요</h1><p class="muted">아래 단추를 눌러 마쳐 주세요. 그 뒤 5분 안에 ${escapeHtml(whatFor)}를 마치면 돼요.</p>${finish}<p><a class="btn secondary" href="${back}">취소하고 돌아가기</a></p>`;
+  } else if (state === "locked") {
+    body = `<h1>카카오톡에서 본인 확인</h1><p class="error">틀린 번호가 여러 번 와서 이 번호는 더 쓸 수 없어요. 새 번호를 받아 주세요.</p>${restart}<p><a class="btn secondary" href="${back}">취소하고 돌아가기</a></p>`;
+  } else {
+    // 단톡방의 봇은 @ 로 고른 부름(멘션)이 붙은 말만 받는다 — 글자로 붙여 넣은 ‘@말해가계부’ 는 부름이 되지 않을 수 있어(V22.9.134 M-3),
+    // 복사 단추는 부름을 뺀 ‘본인확인 번호’ 만 담고, 단톡방에서는 평소처럼 봇을 불러 이어 보내라고 적는다(1:1 은 그대로 보내면 된다).
+    const copyText = `본인확인 ${code}`;
+    body = `<h1>카카오톡에서 본인 확인</h1><p class="muted">${escapeHtml(whatFor)} 전에 본인 확인을 해요. ${escapeHtml(where)}에서 아래 글을 보내 주세요.</p>`
+      + `<div class="rrCodeRow"><code class="rrCode" id="rrCode">${escapeHtml(message)}</code><button type="button" class="secondary rrCopy" id="rrCopy" data-copy="${escapeHtml(copyText)}">번호 글 복사</button></div><span class="rrCopyStatus" id="rrCopyStatus" role="status" aria-live="polite"></span>`
+      + `<p class="muted rrHow">단톡방에서는 평소 기록할 때처럼 @말해가계부 를 불러 이어서 보내야 봇이 받아요. 복사한 글에는 봇 부르기가 없어요. 1:1 채팅에서는 복사한 글을 그대로 보내면 돼요.</p>`
+      + `<p class="note">번호를 다른 사람에게 알려 주지 마세요. 직접 요청하지 않았다면 보내지 마세요. 번호는 ${escapeHtml(roomReauthKstClockV229154(value?.expires_at))}까지 쓸 수 있어요.</p>`
+      + (waitNotice ? `<p class="error">아직 카카오톡에서 이 번호를 받지 못했어요. 단톡방에서는 @말해가계부 를 불러 보냈는지 봐 주세요. 봇이 ‘본인 확인을 마쳤어요’ 라고 답하면 다시 눌러 주세요.</p>` : "")
+      + `${finish}${restart}<p><a class="btn secondary" href="${back}">취소하고 돌아가기</a></p>`;
+  }
+  const script = state === "waiting" ? `<script id="roomReauthCopyRuntime">(function(){var b=document.getElementById("rrCopy"),s=document.getElementById("rrCopyStatus");if(!b)return;b.addEventListener("click",function(){var t=b.getAttribute("data-copy")||"";var done=function(){b.textContent="복사됨";if(s)s.textContent="번호 글을 복사했어요.";setTimeout(function(){b.textContent="복사";},1400)};var ask=function(){window.prompt("복사하세요",t)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done).catch(ask)}else{ask()}})})();</script>` : "";
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex"/><title>${title} · 카카오톡에서 본인 확인</title><style>
+*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:640px;margin:0 auto;padding:18px 16px 110px}.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.075)}h1{font-size:24px;margin:0 0 10px;letter-spacing:-.03em}.muted{color:#475467;line-height:1.65}.note{color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:14px;padding:11px 13px;line-height:1.6;font-size:14px}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:14px;padding:11px 13px;line-height:1.6}form{margin:10px 0}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;width:100%;border:0;border-radius:14px;background:#111827;color:#fff!important;font:inherit;font-weight:800;padding:0 16px;text-decoration:none;cursor:pointer}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.rrCodeRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 4px}.rrCode{flex:1 1 220px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:20px;font-weight:800;color:#101828;background:#fffbea;border:1px dashed #e4c45a;border-radius:14px;padding:12px 14px;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}.rrCopy{width:auto!important;flex:none;padding:0 20px}.rrCopyStatus{display:block;min-height:18px;font-size:13px;font-weight:800;color:#067647}html[data-ab-resolved-theme="dark"] .rrCode{background:var(--ab12-surface-raised,#1f2937)!important;color:var(--ab12-text,#f8fafc)!important;border-color:var(--ab12-line,#374151)!important}html[data-ab-resolved-theme="dark"] .rrCopyStatus{color:#6ee7b7!important}
+</style></head><body><main class="wrap"><section class="card">${body}</section></main>${script}</body></html>`;
+}
+
+// ‘본인확인 123456’ — ‘본인 확인’·붙여 쓴 것·‘본인확인번호’, 번호 사이 띄어쓰기·줄표도 받는다. 번호가 6자리가 아니면 code 가 빈 값이다(번호를 알려 달라는 답).
+// ‘본인확인’ 뒤에 낱말이 붙은 말(‘본인확인서 …’)과, 번호 말고 다른 낱말이 함께 온 말(6자리 숫자가 정확히 하나일 때만 받는다)은 예전 길로 간다.
+function parseRoomReauthUtteranceV229154(text = "") {
+  const t = String(text || "").normalize("NFKC").trim();
+  const match = /^본인\s*확인(?:\s*번호)?(?=$|[^가-힣])\s*[:：]?\s*([\s\S]*)$/.exec(t);
+  if (!match) return null;
+  const rest = match[1].trim();
+  const compact = rest.replace(/[\s.\-–—_]/g, "");
+  if (/^\d*$/.test(compact)) return { code: compact.length === 6 ? compact : "" };
+  const sixes = rest.match(/(?<!\d)\d{6}(?!\d)/g) || [];
+  return sixes.length === 1 && !/[0-9][,，]?\d{3}\s*원|원\s*$/.test(rest) ? { code: sixes[0] } : null;
+}
+
+// 봇의 답. 보낸 사람은 기록 저장과 같은 규칙으로 정한다(새 계정은 만들지 않는다).
+async function kakaoRoomReauthReplyV229154(request, env, payload = {}, parsed = {}) {
+  if (!parsed?.code) return kakaoText(ROOM_REAUTH_FORMAT_TEXT_V229154);
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SERVICE_ROLE_KEY) return kakaoText(ROOM_REAUTH_UNAVAILABLE_TEXT_V229154);
+  const senderKey = getKakaoUserKey(payload);
+  // Secret 으로 확인된 카카오 요청 + 채팅 식별 값이 있을 때만 사람을 정한다(위조한 요청으로 남의 줄을 맞출 수 없게).
+  if (!trustedChatFirstSkillCaller(request, env) || !hasChatFirstKakaoIdentity(payload, senderKey)) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+  const limited = await recordAuthAttempt(env, request, "/skill/room-reauth", false, { scope: "room-reauth-sender", key: senderKey, limit: ROOM_REAUTH_SENDER_LIMIT_V229154 });
+  if (limited.unavailable) return kakaoText(ROOM_REAUTH_UNAVAILABLE_TEXT_V229154);
+  if (!limited.allowed) return kakaoText(ROOM_REAUTH_LIMITED_TEXT_V229154);
+  try {
+    const user = await ensureUser(env, senderKey, getKakaoNickname(payload), getKakaoIdentityAliases(payload, senderKey), { seedChatFirst: false, create: false, trustedKakaoCaller: true });
+    if (!user?.id) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    const uid = String(user.id);
+    const row = await readRoomReauthRowV229154(env, uid);
+    const value = row?.value || null;
+    if (!value || value.user_id !== uid || Date.now() >= value.expires_at) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    const match = constantTimeTextEqual(await roomReauthCodeMacV229154(env, uid, value.nonce, parsed.code), value.code_mac);
+    if (value.confirmed_at) return kakaoText(match ? ROOM_REAUTH_OK_TEXT_V229154 : ROOM_REAUTH_GENERIC_TEXT_V229154);
+    if (value.wrong >= ROOM_REAUTH_MAX_WRONG_V229154) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    if (!match) {
+      await casRoomReauthRowV229154(env, uid, row.raw, { ...value, wrong: value.wrong + 1 });
+      return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    }
+    if (await casRoomReauthRowV229154(env, uid, row.raw, { ...value, confirmed_at: Date.now() })) return kakaoText(ROOM_REAUTH_OK_TEXT_V229154);
+    // 그사이 다른 요청이 줄을 바꿨다 — 같은 번호로 이미 확인됐으면 같은 성공 답, 아니면 일반 답.
+    const again = await readRoomReauthRowV229154(env, uid);
+    const now = again?.value;
+    return kakaoText(now && now.nonce === value.nonce && now.confirmed_at && Date.now() < now.expires_at ? ROOM_REAUTH_OK_TEXT_V229154 : ROOM_REAUTH_GENERIC_TEXT_V229154);
+  } catch (err) {
+    rememberOpsEvent({ kind: "room_reauth_skill_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    return kakaoText(ROOM_REAUTH_UNAVAILABLE_TEXT_V229154);
+  }
+}
+
+// ───────── 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 ─────────
+// 방 연결이 없는 방에서 그 방의 은퇴 표식(markKakaoGroupsRetiredBatch·연결 끊기가 쓰는 줄)이 있을 때만 그 사실을 알린다. 표식이 없으면(처음부터 연결이
+// 없던 방 등) 예전처럼 값을 뺀 주소로 간다. 안내 화면은 방·가계부를 가리키지 않는 서명 표(10분)로만 열리고 주소에 카카오 값을 남기지 않는다.
+async function kakaoRoomRetiredV229154(env, groupKey = "") {
+  const value = String(groupKey || "").trim();
+  if (!value) return false;
+  try {
+    const keys = await kakaoGroupFirstKeys(value);
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(keys.retired)}&select=key,value&limit=1`, { method: "GET" });
+    return Array.isArray(rows) && rows.some((row) => row?.key === keys.retired && String(row?.value || "").trim() !== "");
+  } catch (err) {
+    rememberOpsEvent({ kind: "room_retired_read_failed", severity: "warn", path: "/my", method: "GET", detail: safeError(err) });
+    return false;
+  }
+}
+
+async function roomRetiredNoticeLocationV229154(env) {
+  const token = await signedPurposeToken(env, ROOM_RETIRED_NOTICE_PURPOSE_V229154, {}, 600);
+  return `/my?${ROOM_RETIRED_NOTICE_PARAM_V229154}=${encodeURIComponent(token)}`;
+}
+
+async function roomRetiredNoticeResponseV229154(request, env, url) {
+  if (!url || url.pathname !== "/my" || !url.searchParams.has(ROOM_RETIRED_NOTICE_PARAM_V229154)) return null;
+  const method = String(request?.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return null;
+  const payload = await readPurposeToken(env, ROOM_RETIRED_NOTICE_PURPOSE_V229154, url.searchParams.get(ROOM_RETIRED_NOTICE_PARAM_V229154) || "").catch(() => null);
+  if (!payload) return redirectResponse("/my");
+  const title = escapeHtml(appName(env));
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex"/><title>${title} · 이 방의 가계부</title><style>body{margin:0;background:#f8fafc;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:640px;margin:40px auto;padding:20px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:24px;box-shadow:0 18px 44px rgba(15,23,42,.08)}h1{margin-top:0;font-size:22px}.muted{color:#475569;line-height:1.65}.btn{display:inline-flex;align-items:center;justify-content:center;background:#eef2f7;color:#111827!important;border:1px solid #d8dee8;text-decoration:none;border-radius:14px;padding:11px 14px;font-weight:800}</style></head><body><main class="wrap"><section class="card"><h1>이 방의 가계부는 지워졌어요</h1><p class="muted">이 단톡방에서 쓰던 가계부는 삭제됐거나 연결이 해제됐어요. 단톡방에서 @말해가계부 를 부르면 이 방에서 새로 시작할 수 있어요.</p><p><a class="btn" href="/">말해가계부 처음 화면</a></p></section></main></body></html>`;
+  return htmlResponse(html, 200, { "cache-control": "no-store", "referrer-policy": "no-referrer" });
+}
 
 // V22.9.132 여는 중 화면(사용자 2026-11-20 "모바일에서 웹 가계부 들어갈떼 오래걸려서 멈춘것 같아 로딩화면처럼 만들어서 퍼센트 올라가는것 처럼 개선해서
 // 멈춘게 아니라는 인식이 필요해 그냥 빙글빙글 도는 에니메이션도 뭔가 버그라서 멈춘걸로 인식할 수도 있잖아").
@@ -65334,6 +65800,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const payload = await readJson(request);
   const origin = publicBaseUrl(env, new URL(request.url));
   const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));
+  // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
+  // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
+  const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(utterance);
+  if (roomReauthCommandV229154) return kakaoRoomReauthReplyV229154(request, env, payload, roomReauthCommandV229154);
   // V22.9.141 (독립 검토 1): 사람이 ‘수정 NN번 …’ 으로 보낸 한 줄 명령인지 — stripLeadingCommand 가 ‘수정’ 을 떼어 ‘NN번 …’ 이 되므로 원문에서 본다.
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.
   const explicitEditCommandV229141 = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));
@@ -70200,10 +70670,11 @@ async function readHouseholdRoleOrFailure(env, userId, householdId, { path = "",
   }
 }
 
+// V22.9.154: 사용자에게 내부 주소(‘/households 화면’)를 말하지 않는다 — 누가(가계부 소유자·관리자) 어디서(웹 가계부의 ‘참여자·초대’) 하는지 말한다.
 function roleBlockedMessage(role, householdName = "") {
-  if (role === "blocked") return `⛔ 이 가계부에서 사용이 제한되어 있습니다.\n가계부: ${householdName || "-"}\n\n관리자에게 /households 화면에서 권한을 확인해달라고 요청하세요.`;
+  if (role === "blocked") return `⛔ 이 가계부에서 사용이 제한되어 있습니다.\n가계부: ${householdName || "-"}\n\n가계부 소유자나 관리자에게 웹 가계부의 ‘참여자·초대’ 화면에서 내 권한을 바꿔 달라고 요청해 주세요.`;
   if (role === "viewer") return `👀 조회 전용 권한입니다.\n가계부: ${householdName || "-"}\n\n요약/최근 조회는 가능하지만 새 지출 입력은 관리자 승인이 필요합니다.`;
-  if (role === "pending") return `🕒 아직 승인 대기 중입니다.\n가계부: ${householdName || "-"}\n\n관리자가 /households 화면에서 참여자를 승인해야 기록할 수 있습니다.`;
+  if (role === "pending") return `🕒 아직 승인 대기 중입니다.\n가계부: ${householdName || "-"}\n\n가계부 소유자나 관리자가 웹 가계부의 ‘참여자·초대’ 화면에서 승인하면 기록할 수 있어요.`;
   return "";
 }
 
@@ -70419,8 +70890,10 @@ function isInviteCommand(text) {
   return ["INVITE_CODE_SHOW","INVITE_MEMBER"].includes(intent) || /(초대코드|초대 코드|가계부코드|가계부 코드|초대장|초대 링크|초대링크|구성원 초대|멤버 초대|가족 초대|사람 초대|친구 초대|초대 방법|초대방법|초대코드 알려줘|초대코드 보여줘|초대코드 어디|초대 코드 어디|초대해줘|초대)/.test(t);
 }
 
+// V22.9.154: ‘웹 연결 코드’·‘웹연결코드’·‘연결 코드’·‘연결코드’ 는 화면이 부르는 이름 그대로 보낸 말이다 — 웹 가계부 열기 명령과 같게 받는다(1:1 은 코드 발급,
+// 방은 방의 웹 가계부 단추). 예전에는 처음 안내·가계부 고르기 질문으로 빠졌다. 그 말 하나만이고 다른 낱말이 붙은 말은 예전 길이다.
 function isLinkCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "WEB_LINK" || /^(링크|주소|홈페이지|웹페이지|웹|사이트|대시보드|홈|내가계부|내 가계부|웹가계부열기|웹 가계부 열기|가계부시작|가계부 시작|시작링크|시작 링크|안전링크|안전 링크|웹으로 보기|웹에서 보기|상세보기|상세 보기|관리화면|관리 화면|가계부 관리|설정 화면|설정화면)$/i.test(normalizeText(text));
+  return detectKakaoNaturalIntent(text).intent === "WEB_LINK" || /^(링크|주소|홈페이지|웹페이지|웹|사이트|대시보드|홈|내가계부|내 가계부|웹가계부열기|웹 가계부 열기|가계부시작|가계부 시작|시작링크|시작 링크|안전링크|안전 링크|웹으로 보기|웹에서 보기|상세보기|상세 보기|관리화면|관리 화면|가계부 관리|설정 화면|설정화면|웹 연결 코드|웹연결코드|연결 코드|연결코드)$/i.test(normalizeText(text));
 }
 
 function isSettlementCommand(text) {
