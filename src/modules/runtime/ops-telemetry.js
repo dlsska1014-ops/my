@@ -4,7 +4,9 @@ import {
 } from "./global-state.js";
 import { APP_MODE, APP_VERSION, publicBaseUrl } from "../public/site-config.js";
 import { safeError } from "./leases.js";
-import { getCookie, htmlResponse, jsonResponse, wantsTransactionDeleteJson } from "./http.js";
+import {
+  constantTimeTextEqual, getCookie, htmlResponse, jsonResponse, wantsTransactionDeleteJson,
+} from "./http.js";
 import { myReturnLocation } from "../my/access-control.js";
 import {
   KAKAO_GROUP_MENTION_V229134, isUncertainStorageWrite, kakaoGroupMentionLinesV229134,
@@ -863,13 +865,46 @@ function opsDetailWithErrorsV229148(detail = "", errors = []) {
   return out.slice(0, 260);
 }
 
+// V22.9.154 재검토 #9: 관리자 쪽 주소(/admin/·/backup/·/ops-monitor/)의 사건 경로는 고정된 경로 이름으로만 남긴다 — 알려진 경로는 그대로,
+// 모르는 하위 경로(붙여 넣은 글이 들어올 수 있다)는 ‘/admin/households/:id’ 같은 이름으로 바꾼다. 다른 주소의 사건 경로는 예전 그대로다.
+const ADMIN_EVENT_ROUTES_V229154 = new Set([
+  "/admin/find", "/admin/households", "/admin/users", "/admin/households/backup.csv", "/admin/households/add-member",
+  "/admin/households/rename", "/admin/households/owner", "/admin/households/member-role", "/admin/households/remove-member",
+  "/admin/households/delete", "/admin/households/clear-logs",
+  "/admin/transactions", "/admin/delete", "/admin/update", "/admin/bulk", "/admin/budget/save", "/admin/budget/delete",
+  "/admin/recurring/save", "/admin/recurring/delete", "/admin/recurring/apply", "/admin/identity/merge", "/admin/supporters",
+  "/admin/supporters/save", "/admin/supporters/remove", "/admin/member/update", "/admin/member/remove", "/admin/member/nickname",
+  "/admin/category/create", "/admin/category/delete", "/admin/category-keywords/save", "/admin/household/create",
+  "/admin/household/update", "/admin/household/regenerate", "/admin/household/delete", "/admin/csv", "/admin/export/json",
+  "/admin/import/json", "/admin/import/template.csv", "/admin/import/template.xls", "/admin/reserve-plan/create",
+  "/admin/reserve-plan/update", "/admin/reserve-plan/delete", "/admin/payment-asset/create", "/admin/payment-asset/update",
+  "/admin/payment-asset/delete", "/admin/meme/react", "/admin/meme/save", "/admin/meme/delete", "/admin/settings/password",
+  "/backup/preview", "/backup/compare", "/backup/select", "/backup/final-check", "/backup/apply", "/backup/import-history",
+  "/backup/import-history.csv", "/backup/rollback-candidates", "/backup/rollback-final-check",
+  "/ops-monitor/api/summary", "/ops-monitor/api/manual", "/ops-monitor/api/plans", "/ops-monitor/open",
+]);
+
+function opsEventPathV229154(value = "") {
+  const raw = String(value || "");
+  if (!raw.startsWith("/admin/") && !raw.startsWith("/backup/") && !raw.startsWith("/ops-monitor/")) return raw.slice(0, 120);
+  let end = raw.length;
+  while (end > 1 && raw.charCodeAt(end - 1) === 47) end -= 1;
+  const path = raw.slice(0, end);
+  if (ADMIN_EVENT_ROUTES_V229154.has(path)) return path;
+  if (path.startsWith("/admin/households/")) return "/admin/households/:id";
+  if (path.startsWith("/admin/users/")) return "/admin/users/:id";
+  if (path.startsWith("/backup/")) return "/backup/*";
+  if (path.startsWith("/ops-monitor/")) return "/ops-monitor/*";
+  return "/admin/*";
+}
+
 function rememberOpsEvent(event = {}) {
   try {
     const entry = {
       at: new Date().toISOString(),
       kind: String(event.kind || "info").slice(0, 40),
       severity: String(event.severity || "info").slice(0, 20),
-      path: String(event.path || "").slice(0, 120),
+      path: opsEventPathV229154(event.path),
       method: String(event.method || "").slice(0, 12),
       label: String(event.label || "").slice(0, 80),
       detail: event.errors ? opsDetailWithErrorsV229148(event.detail || "", event.errors) : redactOpsDetail(event.detail || ""),
@@ -1005,7 +1040,7 @@ function rememberTrafficEvent(event = {}) {
     AB_TRAFFIC_EVENTS.push({
       at: new Date().toISOString(),
       kind: String(event.kind || "info").slice(0, 40),
-      path: String(event.path || "").slice(0, 120),
+      path: opsEventPathV229154(event.path),
       method: String(event.method || "").slice(0, 12),
       key: event.key ? nluOpsFingerprint(String(event.key || "")) : "",
       detail: redactOpsDetail(event.detail || "").slice(0, 220),
@@ -1135,6 +1170,36 @@ function csrfOriginAllowed(request, url) {
   return true;
 }
 
+// V22.9.154 재검토 #29: 관리자 세션 쿠키(ab_admin)를 싣고 온 관리자 전용 변경 요청(/admin/·/backup/·/ops-monitor/ 의 POST 등)은 새 관리 화면
+// POST 와 같은 적극적 같은 출처 증거를 요구한다 — Origin 이 이 사이트이거나, Origin 이 없거나 null(관리 화면의 referrer-policy: no-referrer 때문에
+// 실제 폼 제출은 Origin: null 로 온다)일 때 Sec-Fetch-Site: same-origin. 공통 확인(csrfOriginAllowed)의 same-site·none·머리 없음 예외를 여기서는 쓰지
+// 않는다. 관리자 쿠키가 없는 요청(사용자와 같이 쓰는 처리기를 사용자 세션으로 부르는 경우)은 예전 그대로이고, 관리자 API 토큰 그 자체로 인증한
+// 요청(Bearer — 브라우저가 저절로 싣지 않는다)도 그대로다. 사용자와 같이 쓰는 /admin/ 처리기는 관리자 세션을 먼저 보므로 쿠키가 있으면 관리자
+// 권한으로 실행된다. /admin/ 밖에서 관리자 세션으로도 쓰는 처리기(표시 설정 저장 두 곳 — 사용자 세션이 없으면 관리자 권한으로 공용 설정을 쓴다)도
+// 같은 확인을 거친다. 저장소를 읽지 않는다(요청당 호출 몫을 쓰지 않는다).
+const ADMIN_SHARED_MUTATION_PATHS_V229154 = new Set(["/cursor-preference/save", "/home-layout/save"]);
+
+function adminSameOriginProofV229154(request, url) {
+  const raw = String(request?.headers?.get("origin") || "").trim();
+  const origin = httpOriginFromHeader(raw);
+  if (origin) return origin === String(url?.origin || "");
+  if (raw && raw.toLowerCase() !== "null") return false;
+  return String(request?.headers?.get("sec-fetch-site") || "").trim().toLowerCase() === "same-origin";
+}
+
+function adminStrictOriginRequiredV229154(request, url, env = {}) {
+  const method = String(request?.method || "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
+  const path = String(url?.pathname || "");
+  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
+  let cookie = "";
+  try { cookie = String(getCookie(request, "ab_admin") || ""); } catch (_) { cookie = ""; }
+  if (!cookie) return false;
+  const token = String(env?.ADMIN_API_TOKEN || "");
+  if (token && constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${token}`)) return false;
+  return true;
+}
+
 function csrfRejectedResponse(url, request = null) {
   if (String(url?.pathname || "").startsWith("/api/") || wantsTransactionDeleteJson(request)) {
     return jsonResponse({ ok: false, error: "cross_site_request_blocked", reason: "cross_site_request_blocked", message: "보안 확인에 실패했습니다. 화면을 새로고침한 뒤 다시 시도해 주세요." }, 403);
@@ -1186,12 +1251,13 @@ function rateLimitedKakaoText(origin = "") {
 }
 // @build:exports-start
 export {
-  AB_KAKAO_INFLIGHT, AB_KAKAO_REPEAT_GUARD, boundedRuntimeNumber, buildOpsSnapshot,
-  checkSkillRateLimit, checkTrafficGuard, cleanupNluOpsRetention, csrfOriginAllowed,
-  csrfRejectedResponse, csrfSignalSummary, duplicateGuardSeconds, duplicateSkippedReturnLocation,
-  getNluOpsSnapshot, getSkillOpsSnapshot, getTrafficOpsSnapshot, isDatabaseBusyError,
-  isDuplicateGuardSource, kakaoNluMarkV229148, markKakaoNluOutcomeV229148, nluOpsConfig,
-  nluOutcomeFromKakaoResponse, pruneExpiringMap, pruneTimestampMap, rateLimitedKakaoText,
+  AB_KAKAO_INFLIGHT, AB_KAKAO_REPEAT_GUARD, adminSameOriginProofV229154,
+  adminStrictOriginRequiredV229154, boundedRuntimeNumber, buildOpsSnapshot, checkSkillRateLimit,
+  checkTrafficGuard, cleanupNluOpsRetention, csrfOriginAllowed, csrfRejectedResponse,
+  csrfSignalSummary, duplicateGuardSeconds, duplicateSkippedReturnLocation, getNluOpsSnapshot,
+  getSkillOpsSnapshot, getTrafficOpsSnapshot, isDatabaseBusyError, isDuplicateGuardSource,
+  kakaoNluMarkV229148, markKakaoNluOutcomeV229148, nluOpsConfig, nluOutcomeFromKakaoResponse,
+  opsEventPathV229154, pruneExpiringMap, pruneTimestampMap, rateLimitedKakaoText,
   rememberDuplicateEvent, rememberNluRuntimeEvent, rememberOpsEvent, rememberSkillEvent,
   scheduleNluOpsPersistence, skillIpGuardLimit, trafficClientKey, trafficLimitedResponse,
   userSafeErrorCode,

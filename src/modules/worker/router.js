@@ -1,8 +1,9 @@
 // @build:imports-start
 import { AB_REQUEST_SESSION_UNAVAILABLE } from "../runtime/global-state.js";
 import {
-  checkTrafficGuard, cleanupNluOpsRetention, csrfOriginAllowed, csrfRejectedResponse,
-  csrfSignalSummary, rememberOpsEvent, trafficLimitedResponse,
+  adminSameOriginProofV229154, adminStrictOriginRequiredV229154, checkTrafficGuard,
+  cleanupNluOpsRetention, csrfOriginAllowed, csrfRejectedResponse, csrfSignalSummary,
+  rememberOpsEvent, trafficLimitedResponse,
 } from "../runtime/ops-telemetry.js";
 import {
   CORS_HEADERS, READINESS_ALTERNATIVE_RPC_GROUPS, READINESS_CORE_RPCS, READINESS_OPTIONAL_TABLES,
@@ -437,6 +438,13 @@ const ACCOUNTBOOK_WORKER = {
 
       if (!csrfOriginAllowed(request, url)) {
         rememberOpsEvent({ kind: "csrf_blocked", severity: "warn", path: url.pathname, method: request.method, detail: csrfSignalSummary(request, url) });
+        return csrfRejectedResponse(url, request);
+      }
+
+      // V22.9.154 재검토 #29: 관리자 세션 쿠키를 싣고 온 관리자 전용 변경 요청(옛 이름 바꾸기·삭제 POST 포함)은 새 관리 화면 POST 와 같은
+      // 적극적 같은 출처 증거를 요구한다(runtime/ops-telemetry.js 의 설명). 사건 경로는 고정된 경로 이름으로 남는다.
+      if (adminStrictOriginRequiredV229154(request, url, env) && !adminSameOriginProofV229154(request, url)) {
+        rememberOpsEvent({ kind: "admin_origin_blocked", severity: "warn", path: url.pathname, method: request.method, detail: csrfSignalSummary(request, url) });
         return csrfRejectedResponse(url, request);
       }
 
