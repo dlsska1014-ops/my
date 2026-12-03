@@ -90,7 +90,7 @@ async function handleMyBackupCsv(request, env, url) {
   // V22.9.26: `range=all` 이면 전 기간을 내보낸다. 영구 삭제 전 백업이 한 달치뿐이면 나머지를 잃는다.
   const allRange = url.searchParams.get("range") === "all";
   // 한도를 넘으면 일부만 담긴 파일을 전체 백업처럼 내려보내지 않고 백업 화면에서 이유를 알린다(QA B05).
-  // 전 기간 4만 건은 요청당 DB 호출 예산(50회) 안에서 끝까지 읽을 수 있는 크기다.
+  // 전 기간 4만 건은 요청당 DB 호출 예산(50회) 안에서 끝까지 읽을 수 있는 크기다(V22.9.153: 읽기 앞뒤 바뀜 표식 2번을 더해 46회).
   // V22.9.131 (Codex 점검 2026-11-19 2번): 1,000건을 넘겨 읽는 사이 다른 구성원이 기록을 더하거나 지우면 같은 기록이 두 번 담기거나 한 건이 빠졌다.
   // stable 조회는 그런 일이 보이면 처음부터 다시 읽고, 끝내 맞지 않으면 파일을 만들지 않고 백업 화면에서 알린다(영구 삭제 전에 받는 파일이다).
   let rawRows;
@@ -226,7 +226,9 @@ function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
   let legacy = false;
   for (const entry of safeArray(entries)) {
     const key = normalizeText(entry?.row?._import_spender || "").toLowerCase().replace(/\s+/g, "");
-    if (!key) continue;
+    // V22.9.153: ‘이전 구성원’·‘미지정’·‘…(나간 구성원)’ 은 사람을 가리키지 않으므로(prepareMyImportEntry) 파일의 이름 규칙을 가리는 데도 쓰지 않는다 —
+    // 그 말이 우연히 한쪽 규칙의 누군가의 이름표와 같아도 다른 행의 지출자를 그 규칙으로 정하게 하지 않는다.
+    if (!key || BACKUP_SPENDER_PLACEHOLDER.test(String(entry?.row?._import_spender || "").trim())) continue;
     const inCurrent = !!lookup.currentLabelKeys?.has(key);
     const inLegacy = !!lookup.legacy?.has(key);
     if (inCurrent && !inLegacy) current = true;
@@ -237,6 +239,7 @@ function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
 
 // V22.9.79 감사 E-15: 백업 CSV 의 지출자 칸에는 지금 참여자가 아닌 사람이 "이전 구성원"(나간 사람)·"미지정"(지출자 없음)으로 적힌다.
 // 이 말은 지출자를 지정한 것이 아니므로(참여자 이름과 같지 않을 때만) 행을 버리지 않고 가져오는 사람 이름으로 두되 확인 후 저장하게 한다.
+// V22.9.153: 참여자 이름과 같아도 같다 — 그 참여자로 찾지 않는다(prepareMyImportEntry).
 const BACKUP_SPENDER_PLACEHOLDER = /^(?:미지정|이전 구성원(?: ?\d+)?|.{1,40}\(나간 구성원\))$/;
 
 // V22.9.126 FC-22: 같은 원본에서 앞서 저장한 행(같은 고정 ID·출처 열쇠)은 ‘중복 건너뛰기’ 설정과 상관없이 다시 저장하지 않는다.
@@ -256,6 +259,11 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
+    // V22.9.153 (점검 2026-12-02 5번): ‘이전 구성원’·‘미지정’·‘…(나간 구성원)’ 은 지출자를 가리키는 이름이 아니라 내보낼 때 참여자가 아니던 분(나간 분·
+    // 지출자 없음)을 뜻하는 말이다. 예전에는 지금 참여자 가운데 그 말과 이름이 같은 분이 있으면(닉네임 ‘이전 구성원’) 나간 분의 8,500원 지출이 경고 없이,
+    // 체크된 채 그분 앞으로 저장됐다. 이런 말은 이름이 같은 분이 있어도 그분으로 찾지 않는다 — 예전 판 이름표(legacy)로도 찾지 않고, 이름이 같은 분이
+    // 없을 때처럼 가져오는 분 이름으로 두되 확인 후 저장하게 한다(처음에 체크되지 않는다). 이름이 같은 분이 있으면 그분을 이름으로 알린다.
+    const placeholder = BACKUP_SPENDER_PLACEHOLDER.test(spender);
     // V22.9.152 검토: 이 판 전 규칙의 이름표로는 다른 사람(또는 여럿)을 가리키는 이름이면 지출자를 정하지 않는다. 언제 내보낸 백업인지 알 수 없어
     // 지금 규칙으로 고르면 다른 분의 기록이 될 수 있다 — 앞사람이 이름을 정한 가계부에서 이 판 전에 내보낸 ‘카카오사용자 2’ 는 지금 규칙의 셋째 사람이고,
     // 지금 규칙의 ‘카카오사용자 2’ 는 둘째 사람이다. 행은 지출자 확인 필요로 빼고, 지출자 칸을 지금 이름으로 고쳐 다시 분석하게 한다.
@@ -271,7 +279,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     const nameOf = (member) => `‘${String(memberLookup.labels?.[member.user_id] || member.nickname || "구성원").slice(0, 40)}’`;
     let picked = null;
     let pickedNote = "";
-    if (rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
+    if (!placeholder && rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
       const now = people(matches);
       const before = people(legacyMatches);
       const shown = spender.slice(0, 40);
@@ -298,8 +306,12 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
         warnings.push(pickedNote);
         needsConfirmation = true;
       }
-    } else if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
-      warnings.push(`지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
+    } else if (placeholder) {
+      // V22.9.153: 이름이 같은 분(가져오는 분 자신은 빼고, 이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
+      const namesakes = people([...matches, ...legacyMatches]).filter((member) => String(member?.user_id || "") !== String(userId));
+      warnings.push(namesakes.length
+        ? `지출자가 ‘${spender.slice(0, 40)}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 그분 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
+        : `지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
       spender = "";
     } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
