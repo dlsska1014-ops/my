@@ -70,7 +70,52 @@ function matchingCssBrace(text, open) {
   throw new CascadeUnsupported("닫히지 않은 { 가 있다");
 }
 
-// 규칙 목록: { selector, decls, context: [{ name, prelude }] }. 규칙 차례는 목록 차례다.
+// 규칙 목록: { selector, decls, context: [{ name, prelude }], lateDecls }. 규칙 차례는 목록 차례다.
+// V22.9.154 재검토(새로 찾음): 중첩 규칙(`body { & .abNavBottom {…} }`)을 펼친다. 예전에는 바깥 선택자(body)가 탭에 직접 맞지 않으면 안의 규칙을 통째로
+// 건너뛰어, 넓은 폭에서 탭을 다시 보이게 하는 중첩 규칙이 있어도 ‘숨는다’ 로 계산했다. 이제 안의 선택자를 CSS 중첩 규칙대로 `:is(바깥) …` 로 이어
+// 붙여(& 는 :is(바깥) 자리, & 가 없으면 바깥의 자손 — 맨 앞 결합자는 그대로) 한 규칙씩 목록에 넣는다. 안의 @media 는 문맥으로, 안에 바로 적힌 선언은 바깥
+// 선택자의 것으로 둔다. 중첩 규칙 뒤에 다시 적힌 선언은 브라우저 판마다 순서 해석이 달라(예전: 바깥 규칙으로 올림, 지금: 그 자리의 &{…}) lateDecls 로 표시하고,
+// 그 선언이 탭에 닿으면 계산기가 멈춘다(닫힌 쪽).
+function composeNestedSelectorV229154(prelude, parent) {
+  const parents = splitCssList(parent);
+  if (!parents.length) throw new CascadeUnsupported(`중첩 규칙의 바깥 선택자가 없다: ${prelude}`);
+  const host = `:is(${parents.join(", ")})`;
+  return splitCssList(prelude).map((sel) => {
+    const s = sel.trim();
+    if (!s) throw new CascadeUnsupported(`빈 중첩 선택자: ${prelude}`);
+    if (/["'\\]/.test(s)) throw new CascadeUnsupported(`따옴표·역슬래시가 든 중첩 선택자는 다루지 않는다: ${s}`);
+    return s.includes("&") ? s.replace(/&/g, host) : `${host} ${s}`;
+  }).join(", ");
+}
+
+function parseNestedStyleBody(body, selector, context, out) {
+  let i = 0;
+  let afterNested = false;
+  let pending = "";
+  const flush = () => {
+    if (pending.trim()) out.push({ selector, decls: pending, context, lateDecls: afterNested });
+    pending = "";
+  };
+  while (i < body.length) {
+    const stop = scanCssUntil(body, i, [";", "{"]);
+    if (stop >= body.length || body[stop] === ";") { pending += body.slice(i, Math.min(stop + 1, body.length)); i = stop + 1; continue; }
+    const prelude = body.slice(i, stop).trim();
+    const close = matchingCssBrace(body, stop);
+    const inner = body.slice(stop + 1, close);
+    flush();
+    afterNested = true;
+    if (prelude.startsWith("@")) {
+      const name = ((/^@([a-zA-Z-]+)/.exec(prelude) || [])[1] || "").toLowerCase();
+      if (!CSS_BLOCK_AT_RULES.has(name)) throw new CascadeUnsupported(`중첩 규칙 안의 @${name} 은 다루지 않는다`);
+      parseNestedStyleBody(inner, selector, [...context, { name, prelude: prelude.slice(1 + name.length).trim() }], out);
+    } else {
+      parseNestedStyleBody(inner, composeNestedSelectorV229154(prelude, selector), context, out);
+    }
+    i = close + 1;
+  }
+  flush();
+}
+
 function parseCssRules(text, context = [], out = []) {
   let i = 0;
   while (i < text.length) {
@@ -91,7 +136,9 @@ function parseCssRules(text, context = [], out = []) {
     if (open >= text.length) break;
     const close = matchingCssBrace(text, open);
     const body = text.slice(open + 1, close);
-    out.push({ selector: text.slice(i, open).trim(), decls: body, context, nested: body.includes("{") });
+    const selector = text.slice(i, open).trim();
+    if (scanCssUntil(body, 0, ["{"]) < body.length) parseNestedStyleBody(body, selector, context, out);
+    else out.push({ selector, decls: body, context, lateDecls: false });
     i = close + 1;
   }
   return out;
@@ -302,13 +349,13 @@ function computedDisplay(sheets, chain, vp) {
   sheets.forEach((sheet, sheetIndex) => {
     for (const rule of parseCssRules(stripCssComments(sheet))) {
       order += 1;
-      const displayDecls = cssDeclarations(rule.nested ? rule.decls.replace(/[^;{}]*\{[^{}]*\}/g, "") : rule.decls).filter((d) => d.prop === "display");
-      if (!displayDecls.length && !rule.nested) continue;
+      const displayDecls = cssDeclarations(rule.decls).filter((d) => d.prop === "display");
+      if (!displayDecls.length) continue;
       for (const selector of splitCssList(rule.selector)) {
         const parsed = parseCssSelector(selector);
         const hit = matchCssSelector(parsed, chain);
         if (hit === "no") continue;
-        if (rule.nested) throw new CascadeUnsupported(`중첩 규칙이 대상에 닿을 수 있다: ${selector}`);
+        if (rule.lateDecls) throw new CascadeUnsupported(`중첩 규칙 뒤에 적힌 display 가 대상에 닿을 수 있다(순서 해석이 브라우저 판마다 다르다): ${selector}`);
         if (hit === "unknown") throw new CascadeUnsupported(`대상에 닿는지 모르는 선택자: ${selector} (sheet ${sheetIndex})`);
         let applies = true;
         for (const ctx of rule.context) {
@@ -422,13 +469,21 @@ try {
   // 아래 탭의 display 최종값을 좁은 폭(390)·넓은 폭(1440)에서 각각 계산한다(위 작은 cascade 계산기 — 다루지 못하는 문법이면 멈춘다).
   const NARROW = { width: 390, height: 844, hover: "none", pointer: "coarse" };
   const WIDE = { width: 1440, height: 900, hover: "hover", pointer: "fine" };
+  // V22.9.154 재검토(새로 찾음): 링크의 속성 순서와 상관없이 읽는다(예전 식은 rel 이 href 앞일 때만 모아, href 가 앞인 정상 스타일시트를 빠뜨렸다).
+  // media 속성이 있으면 그 조건의 @media 로 감싸 계산한다(alternate·disabled 는 기본으로 쓰지 않는 시트라 뺀다).
   const sheetsOf = async (html) => {
     const sheets = [];
-    for (const m of html.matchAll(/<link[^>]+rel="stylesheet"[^>]*href="([^"]+)"[^>]*>|<style[^>]*>([\s\S]*?)<\/style>/g)) {
-      if (!m[1]) { sheets.push(m[2]); continue; }
-      const asset = await get(m[1].replaceAll("&amp;", "&"), "");
-      eq(asset.response.status, 200, `${m[1]} 이 서빙된다`);
-      sheets.push(asset.text);
+    const withMedia = (text, attrs) => { const media = String(attrs.get("media") || "").trim(); return media && media.toLowerCase() !== "all" ? `@media ${media}{${text}}` : text; };
+    for (const m of html.matchAll(/<link\b([^>]*)>|<style\b([^>]*)>([\s\S]*?)<\/style>/gi)) {
+      if (m[1] === undefined) { sheets.push(withMedia(m[3], elementFromStartTag("style", m[2]).attrs)); continue; }
+      const attrs = elementFromStartTag("link", m[1]).attrs;
+      const rel = String(attrs.get("rel") || "").toLowerCase().split(/\s+/);
+      if (!rel.includes("stylesheet") || rel.includes("alternate") || attrs.has("disabled")) continue;
+      const href = String(attrs.get("href") || "");
+      ok(href.length > 0, `스타일시트 링크에 주소가 있다 (${m[0].slice(0, 80)})`);
+      const asset = await get(href.replaceAll("&amp;", "&"), "");
+      eq(asset.response.status, 200, `${href} 이 서빙된다`);
+      sheets.push(withMedia(asset.text, attrs));
     }
     return sheets;
   };
@@ -455,6 +510,24 @@ try {
   let refused = "";
   try { computedDisplay([...homeSheets, "@supports (display:grid){.abNavBottom{display:block}}"], homeChain, WIDE); } catch (error) { refused = error instanceof CascadeUnsupported ? "멈춤" : String(error); }
   eq(refused, "멈춤", "(계산기) 다루지 못하는 문법(@supports 안)이 탭에 닿으면 추측하지 않고 멈춘다");
+  // V22.9.154 재검토(새로 찾음): 중첩 규칙과 속성 순서가 다른 링크.
+  eq(computedDisplay([...homeSheets, "body{& .abNavBottom{display:grid!important}}"], homeChain, WIDE).value, "grid", "(계산기) 바깥 선택자가 탭에 맞지 않아도 중첩 규칙(& 자손)이 넓은 폭에서 다시 보이게 하면 잡는다");
+  eq(computedDisplay([...homeSheets, "body.abV22812Shell{.abNavBottom{display:block!important}}"], homeChain, WIDE).value, "block", "(계산기) & 없는 중첩 선택자는 바깥의 자손으로 잇는다");
+  eq(computedDisplay([...homeSheets, "nav{&.abNavBottom{display:flex!important}}"], homeChain, WIDE).value, "flex", "(계산기) &.클래스 는 바깥과 같은 요소다");
+  eq(computedDisplay([...homeSheets, "body{@media (min-width:900px){.abNavBottom{display:grid!important}}}"], homeChain, WIDE).value, "grid", "(계산기) 중첩 규칙 안의 @media 를 폭으로 계산한다(넓은 폭)");
+  eq(computedDisplay([...homeSheets, "body{@media (min-width:900px){.abNavBottom{display:grid!important}}}"], homeChain, NARROW).value, "grid", "(계산기) 중첩 @media 가 맞지 않는 폭에서는 앞 규칙 그대로(좁은 폭)");
+  eq(computedDisplay([...homeSheets, "body{.abNavBottom{display:none!important}}"], homeChain, NARROW).value, "grid", "(계산기) 중첩 선택자의 구체성은 :is(바깥) 로 센다 — (0,1,1) 은 좁은 폭의 (0,2,1) 규칙을 못 이긴다");
+  eq(computedDisplay([...homeSheets, "html{& body.abV22812Shell{& nav.abNavBottom{display:none!important}}}"], homeChain, NARROW).value, "none", "(계산기) 두 겹 중첩 규칙이 더 구체적이면 좁은 폭에서 탭을 숨기는 것을 잡는다");
+  eq(computedDisplay([...homeSheets, ".abAdminShell{& .abNavBottom{display:grid!important}}"], homeChain, WIDE).value, "none", "(계산기) 몸에 없는 클래스 아래의 중첩 규칙은 닿지 않는다");
+  for (const [css, label] of [["body{@supports (display:grid){.abNavBottom{display:block}}}", "중첩 @supports"], ["body{.abNavTop{color:red}.abNavBottom{color:blue}display:block}", "중첩 뒤 바깥 선언(탭이 아닌 body)"], ["nav{.x{color:red}display:block!important}", "중첩 뒤에 적힌 display 가 탭에 닿음"]]) {
+    let stopped = "";
+    try { stopped = computedDisplay([...homeSheets, css], homeChain, WIDE).value; } catch (error) { stopped = error instanceof CascadeUnsupported ? "멈춤" : String(error); }
+    eq(stopped, label === "중첩 뒤 바깥 선언(탭이 아닌 body)" ? "none" : "멈춤", `(계산기) ${label}: ${label.includes("탭이 아닌") ? "탭에 닿지 않으면 계산을 잇는다" : "추측하지 않고 멈춘다"}`);
+  }
+  const reordered = await sheetsOf('<html><head><link href="/assets/accountbook-shell-v229136.css" rel="stylesheet"><link rel="alternate stylesheet" href="/assets/accountbook-shell-v229136.css"></head><body></body></html>');
+  ok(reordered.length === 1 && reordered[0] === shell.text, "(시트 모으기) href 가 rel 앞인 스타일시트 링크도 모으고, 대체 스타일시트는 뺀다");
+  const mediaSheet = await sheetsOf('<html><head><link media="(min-width:900px)" href="/assets/accountbook-shell-v229136.css" rel="stylesheet"></head><body></body></html>');
+  ok(mediaSheet.length === 1 && mediaSheet[0].startsWith("@media (min-width:900px){"), "(시트 모으기) 링크의 media 조건은 @media 로 감싸 계산한다");
   ok(source.includes("body.abV22812Shell .abGlobalActions{left:calc(var(--abNavWidth,238px) + 22px);right:auto;top:auto;bottom:18px}"), "데스크톱 독은 그대로 남는다");
 } finally {
   fixture.restore();

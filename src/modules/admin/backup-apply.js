@@ -96,7 +96,18 @@ async function handleBackupCandidateSelectPost(request, env) {
     }
     // V22.9.126 FC-26: 백업의 가계부와 고른 가계부가 다르면 후보를 만들지 않고, 후보는 고른 가계부의 기록에서만 고른다.
     const scoped = backupHouseholdScopeV229126({ households, payload, formHouseholdId, rows: view.rows });
-    if (scoped.error) return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId: scoped.householdId, error: scoped.error }), 400);
+    if (scoped.error) {
+      // V22.9.154 재검토 #24: 백업의 가계부와 고른 가계부가 다를 때(안내가 ‘선택 칸을 백업의 가계부로 바꿔 두었다’ 고 한다) 그 가계부가 선택지에 있을 때만 그렇게
+      // 한다. 없거나 읽지 못하면 고른 가계부를 그대로 두고 그렇게 알린다. 다른 까닭(가계부를 알 수 없는 백업·모든 가계부 백업)은 예전 그대로다.
+      if (!scoped.householdId || scoped.householdId === formHouseholdId) {
+        return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId: scoped.householdId, error: scoped.error }), 400);
+      }
+      const choice = await planHouseholdChoiceV229154(env, households, scoped.householdId);
+      households = choice.households;
+      if (choice.state === "present") return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId: choice.id, error: scoped.error }), 400);
+      const error = `이 파일은 ‘${backupHouseholdLabelV229126(households, scoped.householdId)}’ 가계부의 백업이라 고른 가계부(‘${backupHouseholdLabelV229126(households, formHouseholdId)}’)와 다릅니다. 다른 가계부에 기록을 옮겨 담지 않도록 멈췄습니다. ${planHouseholdChoiceNoteV229154(choice.state, "백업")}`;
+      return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId, error }), 400);
+    }
     const currentRows = await fetchAdminRows(env, { month, householdId, type: "all" });
     const compare = compareBackupTransactions(scoped.rows, currentRows);
     return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, compare, households, month, householdId, note: [view.note, scoped.note].filter(Boolean).join(" ") }));
@@ -209,8 +220,34 @@ function importPlanHouseholdMissingV229126(action = "") {
   return `이 계획 파일에는 계획을 만든 가계부가 적혀 있지 않습니다(예전에 만들었거나 고친 파일). 다른 가계부의 기록이 섞이지 않도록 ${action} 백업센터 ‘4. 복구할 항목 고르기’ 에서 백업 파일을 다시 올려 계획을 새로 만드세요.`;
 }
 
-function importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId) {
-  return `이 계획 파일은 ‘${backupHouseholdLabelV229126(households, planHouseholdId)}’ 가계부에서 만든 것이라 고른 가계부(‘${backupHouseholdLabelV229126(households, householdId)}’)와 다릅니다. 다른 가계부에 기록을 옮겨 담지 않도록 멈췄습니다. 선택 칸을 계획의 가계부로 바꿔 두었으니 파일을 다시 골라 올려 주세요.`;
+// V22.9.154 재검토 #24: state 는 계획의 가계부가 선택지에 실제로 있는지(planHouseholdChoiceV229154). 있을 때만 ‘선택 칸을 바꿔 두었다’ 고 한다(예전 글 그대로).
+function importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId, state = "present") {
+  const head = `이 계획 파일은 ‘${backupHouseholdLabelV229126(households, planHouseholdId)}’ 가계부에서 만든 것이라 고른 가계부(‘${backupHouseholdLabelV229126(households, householdId)}’)와 다릅니다. 다른 가계부에 기록을 옮겨 담지 않도록 멈췄습니다.`;
+  return state === "present" ? `${head} 선택 칸을 계획의 가계부로 바꿔 두었으니 파일을 다시 골라 올려 주세요.` : `${head} ${planHouseholdChoiceNoteV229154(state, "계획")}`;
+}
+
+// V22.9.154 재검토 #24: 계획(백업 파일)의 가계부가 고르기 선택지에 실제로 있는지 본다 — 최근 목록에 없으면 id 로 읽어 붙이고, 그 읽기의 실패(unreadable)와
+// 없는 가계부(absent — 지웠거나 다른 곳의 파일)를 가른다. 예전에는 읽기가 실패하거나 가계부가 없어 선택지에 없어도 ‘선택 칸을 계획의 가계부로 바꿔 두었다’ 고
+// 했다(실제로는 다른 가계부가 골라져 보였다). 돌려주는 값: { households(붙인 목록), state: present|absent|unreadable, id(present 일 때 DB 의 id) }.
+async function planHouseholdChoiceV229154(env, households = [], targetId = "") {
+  const wanted = String(targetId || "").trim().toLowerCase();
+  const find = (list) => (wanted ? safeArray(list).find((h) => String(h?.id || "").toLowerCase() === wanted) : null) || null;
+  const have = find(households);
+  if (have) return { households, state: "present", id: String(have.id) };
+  let list = households;
+  try {
+    list = await withRequestedAdminHouseholdsV229154(env, households, [targetId]);
+  } catch (err) {
+    if (err?.code === "admin_household_read_failed") return { households, state: "unreadable", id: "" };
+    throw err;
+  }
+  const found = find(list);
+  return found ? { households: list, state: "present", id: String(found.id) } : { households: list, state: "absent", id: "" };
+}
+
+function planHouseholdChoiceNoteV229154(state = "absent", what = "계획") {
+  if (state === "unreadable") return `${what}의 가계부를 지금 읽지 못해 선택 칸은 그대로 두었습니다. 잠시 뒤 다시 열어 ${what}의 가계부를 고른 뒤 파일을 다시 올려 주세요.`;
+  return `${what}의 가계부를 찾지 못해(지웠거나 다른 곳에서 만든 파일) 선택 칸은 그대로 두었습니다. ${what === "계획" ? "백업센터에서 계획을 새로 만드세요." : "고른 가계부의 백업 파일인지 확인해 주세요."}`;
 }
 
 function renderFinalCheckRows(rows = []) {
@@ -269,12 +306,14 @@ async function handleImportFinalCheckPost(request, env) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: "후보 계획 파일 구조를 먼저 확인해야 합니다." }), 400);
     }
     const planHouseholdId = importPlanHouseholdV229126(plan);
-    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
     if (!planHouseholdId) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: importPlanHouseholdMissingV229126("확인하지 않았습니다.") }), 400);
     }
+    // V22.9.154 재검토 #24: 계획의 가계부가 선택지에 실제로 있는지(읽기 실패·없는 가계부를 가른다).
+    const planChoice = await planHouseholdChoiceV229154(env, households, planHouseholdId);
+    households = planChoice.households;
     if (householdId && planHouseholdId !== householdId) {
-      return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId: planHouseholdId, validation, error: importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId) }), 400);
+      return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId: planChoice.state === "present" ? planChoice.id : householdId, validation, error: importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId, planChoice.state) }), 400);
     }
     // 2차 검토: 읽기 실패는 ‘후보 파일을 다시 생성’ 이 아니라 확인 불가다(계획 파일에는 문제가 없다).
     let currentRows;
@@ -372,8 +411,10 @@ async function handleImportApplyPost(request, env) {
     }
     if (planHouseholdId !== householdId) {
       // V22.9.154 Codex 처음 검토 P2: 파일의 가계부를 고른 채 다시 그린다 — 그 가계부가 최근 목록 밖이면 선택지에 없어 다른 가계부가 골라져 보였다.
-      households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
-      return htmlResponse(renderImportApplyHtml({ households, month, householdId: planHouseholdId, validation, error: `${importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId)} 아무 행도 저장하지 않았습니다.` }), 400);
+      // V22.9.154 재검토 #24: 그 가계부가 실제로 선택지에 있을 때만 고르고 ‘바꿔 두었다’ 고 한다(읽기 실패·없는 가계부면 고른 가계부를 그대로 둔다).
+      const planChoice = await planHouseholdChoiceV229154(env, households, planHouseholdId);
+      households = planChoice.households;
+      return htmlResponse(renderImportApplyHtml({ households, month, householdId: planChoice.state === "present" ? planChoice.id : householdId, validation, error: `${importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId, planChoice.state)} 아무 행도 저장하지 않았습니다.` }), 400);
     }
     // V22.9.37 감사 SIM-7: 가계부는 읽어 온 목록에 있는 것만 받는다(목록을 못 읽었으면 적용하지 않는다).
     if (!households.some((h) => String(h.id) === householdId)) {

@@ -16,8 +16,8 @@ import {
   parseFlexibleImportRecords,
 } from "../import/flexible-import-parser.js";
 import {
-  attachSpenderNames, fetchAdminRows, fetchAdminRowsRange, fetchHouseholdMembers,
-  fetchPostgrestRows, isRowLimitExceededError, isRowsChangedDuringReadError,
+  attachSpenderNames, completeSpenderMembersV229154, fetchAdminRows, fetchAdminRowsRange,
+  fetchHouseholdMembers, fetchPostgrestRows, isRowLimitExceededError, isRowsChangedDuringReadError,
   legacyMemberLabelCandidatesV229152, memberNameMap,
 } from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
@@ -88,7 +88,7 @@ async function handleMyBackupCsv(request, env, url) {
   const { selected, restricted } = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
   if (restricted) return myAccessStatusResponse({ env, user, household: restricted, role: restricted.role, month });
   if (!selected) return redirectResponse("/my?err=no_household");
-  const members = await fetchHouseholdMembers(env, selected.id);
+  let members = await fetchHouseholdMembers(env, selected.id);
   // V22.9.26: `range=all` 이면 전 기간을 내보낸다. 영구 삭제 전 백업이 한 달치뿐이면 나머지를 잃는다.
   const allRange = url.searchParams.get("range") === "all";
   // 한도를 넘으면 일부만 담긴 파일을 전체 백업처럼 내려보내지 않고 백업 화면에서 이유를 알린다(QA B05).
@@ -100,6 +100,8 @@ async function handleMyBackupCsv(request, env, url) {
     rawRows = allRange
       ? await fetchAdminRowsRange(env, { householdId: selected.id, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true })
       : await fetchAdminRows(env, { month, householdId: selected.id, type: "all", stable: true });
+    // V22.9.154 재검토 #1: 명단(1,000줄에서 잘림) 밖의 지금 참여자가 ‘이전 구성원’ 으로 나가지 않게 기록에 나온 그런 사람의 참여 줄을 읽는다(잘렸을 때만 — 관리자 CSV 와 같은 함수).
+    members = await completeSpenderMembersV229154(env, selected.id, rawRows, members);
   } catch (err) {
     if (isRowsChangedDuringReadError(err)) {
       rememberOpsEvent({ kind: "backup_rows_changed", severity: "warn", path: "/my/backup.csv", method: "GET", detail: `${allRange ? "all" : month}:${String(err.status || "")}` });

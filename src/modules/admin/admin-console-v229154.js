@@ -5,10 +5,10 @@ import { csvResponse, htmlResponse, redirectResponse } from "../runtime/http.js"
 import { adminLoginLocation, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { handleAdminMemberRemove, handleAdminMemberUpdate } from "./transactions-households.js";
 import {
-  adminExactCountV229154, attachSpenderNames, bestRoleFromRows, dedupeMemberRowsByKey,
-  fetchAdminRowsRange, fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows,
-  fetchRowsByPlainIds, isRowLimitExceededError, isRowsChangedDuringReadError, memberNameMap,
-  usableMemberAliasV229152,
+  adminExactCountV229154, attachSpenderNames, bestRoleFromRows, completeSpenderMembersV229154,
+  dedupeMemberRowsByKey, fetchAdminRowsRange, fetchHouseholdMembers, fetchMemberAliasMap,
+  fetchPostgrestRows, fetchRowsByPlainIds, isRowLimitExceededError, isRowsChangedDuringReadError,
+  memberNameMap, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
 import { safeArray } from "./backup-compare.js";
 import { identityTypeLabel, maskKey, userHouseholdRoleLabel } from "./ops-diagnostics-pages.js";
@@ -19,7 +19,10 @@ import {
   memberCodeCandidatesV229154, memberCodeForUserV229121, memberCodesForUsersV229121,
   normalizeMemberCodeV229121,
 } from "../my/member-code.js";
-import { householdPageMessage, purgeHouseholdData } from "../my/households-lifecycle.js";
+import {
+  cleanupDeletedHouseholdLeftoversV229154, householdPageMessage, householdPurgeRefusalCodeV229154,
+  purgeHouseholdData,
+} from "../my/households-lifecycle.js";
 import { hasDatabaseRoom } from "../auth/kakao-account-link.js";
 import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import {
@@ -82,7 +85,7 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   admin_member_code_mismatch: "확인한 사람과 회원 번호가 맞지 않아 넣지 않았어요. 회원 번호로 다시 찾아 주세요.",
   admin_role_invalid: "고를 수 없는 역할이에요.",
   admin_find_url_no_id: "붙여 넣은 주소에서 가계부 id·회원 번호를 찾지 못했어요. 주소의 채팅 키로는 찾지 않아요.",
-  admin_logs_cleared: "지운 가계부에 남아 있던 처리 기록을 지웠어요.",
+  admin_logs_cleared: "지운 가계부에 남아 있던 줄을 정리했어요.",
   deleted_logs_left: "가계부는 영구 삭제했어요. 다만 이 가계부의 처리 기록 줄(참여자 id 가 들어 있어요)을 지우지 못했어요 — 아래 ‘남은 처리 기록 지우기’ 를 눌러 주세요.",
   owner_transfer_rolled_back: "소유자를 바꾸지 못해 원래대로 돌려놓았어요. 잠시 뒤 다시 해 주세요.",
   member_code_invalid: "회원 번호는 MB-XXXX-XXXX 꼴이에요.",
@@ -95,6 +98,13 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   backup_too_large: "기록이 4만 건을 넘어 CSV 한 파일로 만들 수 없어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
   owner_transfer_partial: "소유자 바꾸기가 끝까지 되지 않아 지금 소유자가 여러 명이에요. 아래 ‘소유자 바꾸기’ 에서 남길 한 사람을 골라 주세요.",
   household_delete_too_large: "이어진 단톡방·첫 기록 표식이 많아 한 요청의 저장소 호출 한도(50번) 안에서 지울 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
+  // V22.9.154 재검토 #27: 지우지 않은 까닭을 가른다 — 위는 이 요청의 호출 몫, 아래 둘은 한 번에 읽을 수 있는 줄 수와 지울 범위.
+  household_delete_rows_too_many: "참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 다 읽을 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
+  household_delete_scope_too_large: "이어진 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 지울 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
+  // V22.9.154 재검토 #6·#8: 삭제는 끝났는데 뒤따르는 정리 가운데 지우지 못한 줄이 남았다(공용 삭제 결과 cleanupPending).
+  deleted_cleanup_left: "가계부는 지웠지만 정리하지 못한 줄이 남았어요(화면 기억·카카오톡 본인 확인·권한·채팅방 연결 표시 가운데). 아래 ‘남은 줄 정리’ 를 눌러 주세요.",
+  // V22.9.154 재검토 #27: CSV — 4만 건을 넘은 것(backup_too_large)과 이 요청의 호출 몫이 모자란 것을 가른다.
+  backup_budget: "한 요청의 저장소 호출 한도(50번) 안에서 기록을 끝까지 읽지 못해 CSV 를 만들지 않았어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -728,13 +738,21 @@ async function adminConsoleMissingHouseholdPageV229154(env, url, id) {
     : "";
   // 방금 지운 가계부(삭제 뒤 기록 줄 정리가 실패해 이 주소로 온 때)면 삭제는 끝났다고, 그 사이 기록 줄을 지웠으면 ‘영구 삭제했어요’ 만 알린다.
   const justDeleted = url.searchParams.get("msg") === "deleted_logs_left";
-  const lead = justDeleted
+  // V22.9.154 재검토 #6·#8: 처리 기록 밖의 정리(화면 기억·본인 확인·권한·채팅방 연결 표시 …)가 남아 이 주소로 왔으면 그렇다고 알리고 [남은 줄 정리] 를 둔다
+  // (모든 단계를 같은 조건으로 다시 한다 — 이미 정리됐으면 그대로 끝난다). 화면을 연 것만으로는 지우지 않는다(POST).
+  const cleanupLeft = url.searchParams.get("msg") === "deleted_cleanup_left";
+  const cleanupForm = cleanupLeft && ADMIN_CONSOLE_UUID_RE_V229154.test(id)
+    ? `<section class="adcPanel"><h2>남은 줄 정리</h2><p class="adcMuted">가계부를 지운 뒤 정리하지 못한 줄을 같은 조건으로 다시 지워요. 이 id 의 가계부가 다시 있으면 아무것도 지우지 않아요.</p><form method="post" action="/admin/households/clear-logs" class="adcInline"><input type="hidden" name="household_id" value="${escapeHtml(id)}"/><button class="adcBtn danger" type="submit">남은 줄 정리</button></form></section>`
+    : "";
+  const lead = cleanupLeft
+    ? `<div class="adcNotice adcInfo" role="status">${escapeHtml(ADMIN_CONSOLE_MESSAGES_V229154.deleted_cleanup_left)}</div>`
+    : justDeleted
     ? `<div class="adcNotice ${orphan ? "adcInfo" : "adcOk"}" role="status">${escapeHtml(ADMIN_CONSOLE_MESSAGES_V229154[orphan ? "deleted_logs_left" : "deleted"])}</div>`
     : `<div class="adcNotice adcErr" role="alert">${escapeHtml(ADMIN_CONSOLE_MESSAGES_V229154.admin_household_not_found)}</div>`;
   // 주소의 msg·err 안내는 위 한 줄이 대신한다 — 틀(adminConsoleNoticeV229154)이 같은 글을 한 번 더 그리지 않게 뺀 주소를 넘긴다.
   const plain = new URL(url.toString());
   for (const key of ["msg", "err", "log"]) plain.searchParams.delete(key);
-  return htmlResponse(adminConsolePageV229154({ title: "가계부", active: "households", url: plain, body: `${lead}${extra}<p><a class="adcBtn" href="/admin/find">찾기로</a> <a class="adcBtn" href="/admin/households">가계부 목록</a></p>` }), 404);
+  return htmlResponse(adminConsolePageV229154({ title: "가계부", active: "households", url: plain, body: `${lead}${cleanupForm || extra}<p><a class="adcBtn" href="/admin/find">찾기로</a> <a class="adcBtn" href="/admin/households">가계부 목록</a></p>` }), 404);
 }
 
 async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") {
@@ -875,9 +893,13 @@ async function handleAdminHouseholdCsvV229154(request, env, url) {
     hid = String(household.id);
     members = await fetchHouseholdMembers(env, hid);
     rawRows = await fetchAdminRowsRange(env, { householdId: hid, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true });
+    // V22.9.154 재검토 #1: 명단(1,000줄에서 잘림) 밖의 지금 참여자가 ‘이전 구성원’ 으로 나가지 않게, 기록에 나온 그런 사람의 참여 줄을 따로 읽는다(잘렸을 때만).
+    members = await completeSpenderMembersV229154(env, hid, rawRows, members);
   } catch (err) {
     if (isRowsChangedDuringReadError(err)) return back("backup_rows_changed");
-    if (isRowLimitExceededError(err)) return back("backup_too_large");
+    // V22.9.154 재검토 #27: 4만 건 한도를 넘은 것과 이 요청의 호출 몫이 모자란 것(4만 건 이하여도)을 가른다.
+    if (isRowLimitExceededError(err)) return back(err?.budget ? "backup_budget" : "backup_too_large");
+    if (String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") return back("backup_budget");
     rememberOpsEvent({ kind: "admin_console_csv_failed", severity: "warn", path: "/admin/households/backup.csv", method: "GET", detail: safeError(err) });
     return back("admin_action_failed");
   }
@@ -1380,43 +1402,49 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
   } else if (!typed || typed.toLowerCase() !== adminConsoleShortIdV229154(hid).toLowerCase()) {
     return adminConsoleBackV229154(hid, "err=admin_delete_id_mismatch");
   }
+  let result;
   try {
-    await purgeHouseholdData(env, hid, { expectedName: storedName });
+    result = await purgeHouseholdData(env, hid, { expectedName: storedName, opsPath: "/admin/households/delete" });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_household_delete_failed", severity: "error", path: "/admin/households/delete", method: "POST", detail: safeError(err) });
     const detail = String(err?.message || "");
     if (/settings_rmw_household_missing/.test(safeError(err))) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭(줄 수·범위·호출 몫)을 갈라 알린다.
+    const refusal = householdPurgeRefusalCodeV229154(err);
     const code = /^(household_import_pending|household_import_busy|household_delete_name_changed)$/.test(detail) ? detail
-      : detail === "household_purge_too_large" ? "household_delete_too_large"
+      : refusal ? refusal
         : isUncertainStorageWrite(err) ? "db_write_unknown"
           : /settings_rmw_busy/.test(detail) ? "admin_busy" : "household_delete_failed";
     return adminConsoleBackV229154(hid, `err=${code}`);
   }
   // 지운 가계부에는 처리 기록 줄을 새로 쓰지 않는다(삭제가 그 가계부의 기록 줄을 잠금 안에서 모두 지웠고 상세도 열리지 않는다). 운영 사건에만 남긴다.
   rememberOpsEvent({ kind: "admin_household_deleted", severity: "info", path: "/admin/households/delete", method: "POST", detail: "admin console delete" });
-  // 잠금 안의 기록 줄 정리가 실패했으면(운영 사건 admin_log_cleanup_pending — 그 사건에는 가계부 id 가 없다) 그 id 의 주소로 보내 남은 줄을 바로 지우게 한다
-  // (Codex 처음 검토 P1: 정리가 따로 필요하면 다시 할 수 있어야 한다). 지운 가계부에는 늦게 생기는 줄이 없어(기록은 가계부가 있을 때 그 잠금 안에서만 쓴다) 한 번 보면 된다.
-  if (hasDatabaseRoom(env, 1)) {
-    let leftover = false;
-    try { leftover = safeArray(await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${ADMIN_CONSOLE_LOG_PREFIX_V229154}${hid}:*`)}&select=key&limit=1`, { method: "GET" })).length > 0; } catch (_) { leftover = false; }
-    if (leftover) return redirectResponse(`/admin/households/${encodeURIComponent(hid)}?msg=deleted_logs_left`);
-  }
+  // V22.9.154 재검토 #6·#8: 지운 뒤의 정리 결과는 공용 삭제가 돌려준다(cleanupPending — 지우지 못한 단계 이름). 남았으면 그 id 의 주소로 보내 그 자리에서 알리고
+  // [남은 줄 정리]·[남은 처리 기록 지우기] 단추를 둔다(운영 사건 household_cleanup_pending 에도 가계부 id 가 남는다). 예전처럼 지운 뒤 처리 기록 줄을 다시 읽지
+  // 않는다 — 읽기가 실패하거나 호출 몫이 없으면 남은 줄을 알리지 못했고, 처리 기록 밖의 정리(화면 기억·본인 확인·권한 줄)는 보지 않았다.
+  const pendingSteps = safeArray(result?.cleanupPending);
+  if (pendingSteps.length) return adminConsoleBackV229154(hid, `msg=${pendingSteps.every((step) => step === "admin_logs") ? "deleted_logs_left" : "deleted_cleanup_left"}`);
   return redirectResponse("/admin/households?msg=deleted");
 }
 
-// 없는 가계부에 남은 처리 기록 줄 지우기(지울 때 정리하지 못한 줄 — 운영 사건 admin_log_cleanup_pending). 가계부가 있으면 지우지 않는다.
+// 없는 가계부에 남은 줄 정리(지울 때 정리하지 못한 줄 — 운영 사건 household_cleanup_pending·admin_log_cleanup_pending). 가계부가 있거나 있는지 읽지 못하면
+// 아무것도 지우지 않는다. V22.9.154 재검토 #6·#8: 처리 기록 줄만이 아니라 삭제 뒤 정리의 모든 단계(cleanupDeletedHouseholdLeftoversV229154 — 처리 기록·화면 기억·
+// 카카오톡 본인 확인·권한·카드 목표·채팅방 연결 표시·1:1 선택)를 같은 조건으로 다시 한다. 다 지우면 목록으로, 남으면 그 id 의 주소로 돌아가 다시 알린다.
 async function handleAdminHouseholdClearLogsV229154(request, env) {
   const { householdId } = await adminConsoleFormV229154(request);
   const id = adminConsoleUuidLowerV229154(householdId);
   if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  let outcome;
   try {
-    const row = await adminConsoleHouseholdRowV229154(env, id);
-    if (row) return adminConsoleBackV229154(String(row.id));
-    await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${ADMIN_CONSOLE_LOG_PREFIX_V229154}${id}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    outcome = await cleanupDeletedHouseholdLeftoversV229154(env, id, { opsPath: "/admin/households/clear-logs" });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: "/admin/households/clear-logs", method: "POST", detail: safeError(err) });
     return adminConsoleBackV229154(id, "err=admin_action_failed");
   }
+  if (outcome?.status === "exists") return adminConsoleBackV229154(id);
+  if (outcome?.status !== "done") return adminConsoleBackV229154(id, "err=admin_action_failed");
+  const left = safeArray(outcome.cleanupPending);
+  if (left.length) return adminConsoleBackV229154(id, `msg=${left.every((step) => step === "admin_logs") ? "deleted_logs_left" : "deleted_cleanup_left"}`);
   return redirectResponse("/admin/households?msg=admin_logs_cleared");
 }
 

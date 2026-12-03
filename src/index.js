@@ -17075,11 +17075,21 @@ async function handleAdminHouseholdUpdate(request, env) {
   const name = String(form.get("name") || "").trim().slice(0, 80);
   if (!id || !name) return redirectResponse("/households?err=missing");
   // V22.9.76 감사 D-27: 저장 실패가 500 안전모드 화면으로 떨어졌다. 실패를 알리고 기존 이름을 둔다.
+  // V22.9.154 재검토 #5: 관리 화면 삭제는 가계부 잠금(household-settings-rmw:<표준 번호>) 안에서 이름을 다시 대 본 뒤 지운다. 이 예전 화면의 이름 바꾸기가
+  // 잠금 없이 PATCH 하면 그 확인과 삭제 사이에 끼어 관리자가 확인한 이름을 바꿀 수 있었다. DB 에서 읽은 표준 번호로 같은 잠금을 잡고 바꾼다
+  // (폼의 번호가 대문자여도 같은 잠금).
   try {
-    await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ name }),
+    const found = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(id)}&select=id&limit=1`, { method: "GET" });
+    if (!Array.isArray(found)) throw new Error("household_source_invalid");
+    const hid = String(found[0]?.id || "");
+    if (!hid) throw new Error("household_not_found");
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ name }),
+      });
     });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_household_update_failed", severity: "warn", path: "/admin/household/update", method: "POST", detail: safeError(err) });
@@ -17114,22 +17124,54 @@ async function handleAdminHouseholdDelete(request, env) {
   const confirmText = String(form.get("confirm_text") || "").trim();
   if (!id || confirmText !== "삭제") return redirectResponse(`/households?household_id=${encodeURIComponent(id)}&err=delete_confirm_required`);
   // V22.9.76 감사 G-2: 삭제가 거절되거나 실패하면 500 안전모드 대신 이유를 알린다.
+  // V22.9.154 재검토 #7: 공용 삭제가 첫 잠금 전에 번호를 표준형으로 바꾸고, 정리가 남았을 때의 안내도 그 표준 번호로 한다(대문자로 온 번호도 같은 가계부).
+  const hid = canonicalHouseholdIdV229154(id);
+  let result;
   try {
-    await purgeHouseholdData(env, id);
+    result = await purgeHouseholdData(env, hid, { opsPath: "/admin/household/delete" });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_household_delete_failed", severity: "error", path: "/admin/household/delete", method: "POST", detail: safeError(err) });
     const detail = String(err?.message || "");
-    const code = /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : detail === "household_purge_too_large" ? "household_delete_too_large" : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed";
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭(줄 수·범위·호출 몫)을 갈라 알린다.
+    const refusal = householdPurgeRefusalCodeV229154(err);
+    const code = /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : refusal ? refusal : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed";
     return redirectResponse(`/households?household_id=${encodeURIComponent(id)}&err=${code}`);
   }
+  // V22.9.154 재검토 #6·#8: 지운 뒤의 정리가 남았으면 관리 화면의 그 번호 주소로 보낸다 — ‘가계부는 지웠지만 정리하지 못한 줄이 남았어요’ 와 [남은 줄 정리] 단추.
+  const pendingSteps = Array.isArray(result?.cleanupPending) ? result.cleanupPending : [];
+  if (pendingSteps.length && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(hid)) {
+    return redirectResponse(`/admin/households/${encodeURIComponent(hid)}?msg=${pendingSteps.every((step) => step === "admin_logs") ? "deleted_logs_left" : "deleted_cleanup_left"}`);
+  }
   return redirectResponse("/households?msg=deleted");
+}
+
+// V22.9.154 재검토 #1: 역할 바꾸기·내보내기의 판정 자료 — 대상의 줄과 소유자 줄만 직접 읽는다. 예전에는 그 가계부의 참여자 줄 전체를 한 번에 읽어
+// (서버가 1,000줄에서 자른다) 기존 소유자가 1,000줄 밖에 있으면 ‘다른 소유자 없음’ 으로 보고 둘째 소유자를 만들 수 있었다. 소유자 줄이 상한에 닿으면
+// 다 읽었는지 알 수 없으니 판정하지 않는다(닫힌 쪽 — member_role_scope_too_large). 호출 수는 예전과 같다(한 번).
+const MEMBER_ROLE_SCOPE_LIMIT_V229154 = 50;
+async function fetchMemberRoleScopeV229154(env, householdId = "", userId = "") {
+  const who = `user_id.eq.${encodeURIComponent(postgrestQuotedValueV22979(userId))}`;
+  const rows = await supabase(env, `/rest/v1/household_members?select=household_id,user_id,role&household_id=eq.${encodeURIComponent(householdId)}&or=(${who},role.eq.owner)&order=user_id.asc&limit=${MEMBER_ROLE_SCOPE_LIMIT_V229154}`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("member_role_source_invalid");
+  if (rows.length >= MEMBER_ROLE_SCOPE_LIMIT_V229154) throw new Error("member_role_scope_too_large");
+  const targetRows = rows.filter((m) => String(m.user_id || "") === userId);
+  const ownerIds = [...new Set(rows.filter((m) => String(m.role || "") === "owner").map((m) => String(m.user_id || "")).filter(Boolean))];
+  return { targetRows, ownerIds };
+}
+
+// 잠금을 잡기 전에 대상이 이 가계부의 참여자인지 그 한 줄만 본다(예전에는 참여자 전체를 읽어 1,000줄 밖의 참여자를 ‘찾지 못했다’ 고 했다).
+async function memberRowExistsV229154(env, householdId = "", userId = "") {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}&select=user_id&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("household_member_source_invalid");
+  return rows.some((row) => String(row.user_id || "") === userId);
 }
 
 // V22.9.154 관리 화면: hooks.onApplied 를 주면 역할을 실제로 바꾼 뒤(같은 잠금 안에서) 부른다 — 관리 화면이 처리 기록을 그 잠금 안에서 쓰고,
 // 성공 여부를 복귀 주소의 글자가 아니라 이 호출로 안다(Codex 처음 검토 P2). 사용자 화면은 hooks 를 주지 않는다(예전 그대로).
 async function handleAdminMemberUpdate(request, env, hooks = {}) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.154 재검토 #1: 잠금 키는 표준 번호로 — 대문자로 온 번호가 다른 잠금을 잡아 새 양도와 동시에 소유자를 바꾸지 못하게.
+  const householdId = canonicalHouseholdIdV229154(form.get("household_id") || "");
   const adminOk = await verifyAdminSession(request, env);
   const sessionUserId = adminOk ? "" : await verifyUserSession(request, env);
   if (!adminOk) {
@@ -17151,16 +17193,13 @@ async function handleAdminMemberUpdate(request, env, hooks = {}) {
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "선택한 참여자 권한이 올바르지 않습니다." }));
   }
   try {
-    const scopeRows = await fetchRawHouseholdMembers(env, householdId);
-    if (!scopeRows.some((row) => String(row.user_id || "") === userId)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
+    if (!(await memberRowExistsV229154(env, householdId, userId))) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
     return await withKakaoUserLifecycleLease(env, userId, async ({ assertFresh: lifecycleFresh }) => withHouseholdDatabaseLease(env, householdId, async ({ assertFresh: householdFresh }) => {
     const assertFresh = () => { lifecycleFresh(); householdFresh(); };
     const actorRole = adminOk ? "" : await getHouseholdMemberRoleStrict(env, sessionUserId, householdId);
     if (!adminOk && !["owner", "admin"].includes(actorRole)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "member_manage_not_allowed" }));
-    // 권한 변경은 보안 작업이므로 선택 조회 실패를 빈 목록으로 간주하지 않는다.
-    const rows = await supabase(env, `/rest/v1/household_members?select=household_id,user_id,role&household_id=eq.${encodeURIComponent(householdId)}`);
-    if (!Array.isArray(rows)) throw new Error("member_role_source_invalid");
-    const targetRows = rows.filter((m) => String(m.user_id || "") === userId);
+    // 권한 변경은 보안 작업이므로 선택 조회 실패를 빈 목록으로 간주하지 않는다. V22.9.154 재검토 #1: 대상 줄과 소유자 줄만 직접 읽는다(1,000줄 상한 밖의 소유자도 본다).
+    const { targetRows, ownerIds } = await fetchMemberRoleScopeV229154(env, householdId, userId);
     if (!targetRows.length) {
       return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다. 목록을 새로고침한 뒤 다시 확인하세요." }));
     }
@@ -17168,7 +17207,6 @@ async function handleAdminMemberUpdate(request, env, hooks = {}) {
     // V22.9.94 R-3: 관리자는 자기보다 낮은 역할만 다룬다(소유자 역할의 변경·부여와 관리자 지정·변경은 소유자만). 판정은 잠금 안에서 다시 읽은 역할로 한다.
     const roleDenied = memberRoleChangeDeniedV22994({ adminOk, actorRole, targetRole, nextRole: role });
     if (roleDenied) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: roleDenied }));
-    const ownerIds = [...new Set(rows.filter((m) => String(m.role || "") === "owner").map((m) => String(m.user_id || "")).filter(Boolean))];
     if (role === "owner" && ownerIds.some((id) => id !== userId)) {
       return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "이미 소유자가 있습니다. 계정 중복이면 관리자 계정 통합을 먼저 실행하세요." }));
     }
@@ -17191,6 +17229,7 @@ async function handleAdminMemberUpdate(request, env, hooks = {}) {
   } catch (err) {
     rememberOpsEvent({ kind: "member_role_update_failed", severity: "error", path: "/admin/member/update", method: "POST", detail: safeError(err) });
     const detail = safeError(err).toLowerCase();
+    if (String(err?.message || "") === "member_role_scope_too_large") return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "소유자로 적힌 줄이 너무 많아 역할을 바꾸지 않았습니다. 관리자 계정 통합을 먼저 실행하세요." }));
     const message = isHouseholdRoleCheckFailure(err) ? "household_role_check_failed"
       : /(23514|check constraint|invalid input value for enum|role.*constraint)/.test(detail) ? "member_role_rule_rejected"
       : "member_role_save_failed";
@@ -17201,7 +17240,8 @@ async function handleAdminMemberUpdate(request, env, hooks = {}) {
 // V22.9.154 관리 화면: hooks.onApplied — handleAdminMemberUpdate 와 같다(내보낸 뒤, 같은 잠금 안에서).
 async function handleAdminMemberRemove(request, env, hooks = {}) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.154 재검토 #1: 역할 바꾸기와 같이 표준 번호로 잠근다.
+  const householdId = canonicalHouseholdIdV229154(form.get("household_id") || "");
   const adminOk = await verifyAdminSession(request, env);
   const sessionUserId = adminOk ? "" : await verifyUserSession(request, env);
   if (!adminOk) {
@@ -17216,15 +17256,14 @@ async function handleAdminMemberRemove(request, env, hooks = {}) {
   const userId = String(form.get("user_id") || "").trim();
   if (!householdId || !userId) return redirectResponse(returnLocation(form, "/households", { err: "member_missing" }));
   try {
-    const scopeRows = await fetchRawHouseholdMembers(env, householdId);
-    if (!scopeRows.some((row) => String(row.user_id || "") === userId)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
+    if (!(await memberRowExistsV229154(env, householdId, userId))) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "변경할 참여자를 찾지 못했습니다." }));
     return await withKakaoUserLifecycleLease(env, userId, async ({ assertFresh: lifecycleFresh }) => withHouseholdDatabaseLease(env, householdId, async ({ assertFresh: householdFresh }) => {
     const assertFresh = () => { lifecycleFresh(); householdFresh(); };
     const actorRole = adminOk ? "" : await getHouseholdMemberRoleStrict(env, sessionUserId, householdId);
     if (!adminOk && !["owner", "admin"].includes(actorRole)) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "member_manage_not_allowed" }));
-    const rows = await fetchRawHouseholdMembers(env, householdId);
-    const targetRole = bestRoleFromRows(rows.filter((m) => String(m.user_id || "") === userId));
-    const ownerIds = [...new Set(rows.filter((m) => String(m.role || "") === "owner").map((m) => String(m.user_id || "")).filter(Boolean))];
+    // V22.9.154 재검토 #1: 대상 줄과 소유자 줄만 직접 읽는다(1,000줄 상한 밖의 다른 소유자도 세어 ‘유일한 소유자’ 를 바르게 가린다).
+    const { targetRows, ownerIds } = await fetchMemberRoleScopeV229154(env, householdId, userId);
+    const targetRole = bestRoleFromRows(targetRows);
     if (!targetRole) return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "삭제할 참여자를 찾지 못했습니다. 목록을 새로고침한 뒤 다시 확인하세요." }));
     // V22.9.94 R-3: 소유자·관리자는 소유자만 내보낸다(관리자는 자기보다 낮은 역할만).
     const roleDenied = memberRoleChangeDeniedV22994({ adminOk, actorRole, targetRole, nextRole: null });
@@ -17237,10 +17276,15 @@ async function handleAdminMemberRemove(request, env, hooks = {}) {
     assertFresh();
     await markKakaoGroupDeparture(env, userId, householdId, assertFresh);
     assertFresh();
-    await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}`, {
+    // V22.9.154 재검토 #26: 지운 줄을 돌려받아 그 사람이 실제로 빠졌을 때만 뒤 정리·처리 기록(onApplied)을 한다. 앞선 조회 뒤 그 줄이 이미 사라졌으면
+    // 0줄 삭제를 ‘내보냈다’ 고 기록하지 않는다.
+    const removed = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}&select=user_id`, {
       method: "DELETE",
-      headers: { Prefer: "return=minimal" },
+      headers: { Prefer: "return=representation" },
     });
+    if (!(Array.isArray(removed) && removed.some((row) => String(row?.user_id || "") === userId))) {
+      return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "삭제할 참여자를 찾지 못했습니다. 목록을 새로고침한 뒤 다시 확인하세요." }));
+    }
     // V22.9.112 ⑲: 강제 내보내기도 자진 탈퇴(handleMyHouseholdLeave)와 같이 별칭·카카오 선택 가계부를 정리한다. 예전에는 둘 다 빠져 추방된 사용자의 별칭·선택 키가 고아로 남았다.
     try {
       const selectedId = await getKakaoSelectedHouseholdId(env, userId);
@@ -17254,6 +17298,7 @@ async function handleAdminMemberRemove(request, env, hooks = {}) {
     }));
   } catch (err) {
     rememberOpsEvent({ kind: "member_remove_failed", severity: "error", path: "/admin/member/remove", method: "POST", detail: safeError(err) });
+    if (String(err?.message || "") === "member_role_scope_too_large") return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: "소유자로 적힌 줄이 너무 많아 내보내지 않았습니다. 관리자 계정 통합을 먼저 실행하세요." }));
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { err: isHouseholdRoleCheckFailure(err) ? "household_role_check_failed" : "member_remove_failed" }));
   }
 }
@@ -21214,10 +21259,18 @@ const ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154 = 200;
 
 async function fetchAdminHouseholds(env, requestedIds = []) {
   const select = "select=id,name,invite_code,created_at";
-  const [recent, first] = await Promise.all([
-    supabase(env, `/rest/v1/households?${select}&order=created_at.desc,id.desc&limit=${ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154}`, { method: "GET" }),
-    supabase(env, `/rest/v1/households?${select}&order=created_at.asc,id.asc&limit=1`, { method: "GET" }),
-  ]);
+  // V22.9.154 재검토 #13: 최근 목록·맨 처음 가계부 읽기가 실패해도 주소 가계부 읽기 실패와 같은 코드(admin_household_read_failed)로 던진다 — 관리자 /app 등이
+  // 500 안전 화면이 아니라 503 ‘가계부를 읽지 못했어요’ 로 답한다(라우터·safeHtmlRoute). 목록을 못 읽은 채 다른 가계부로 그리지 않는 것은 예전과 같다.
+  let recent;
+  let first;
+  try {
+    [recent, first] = await Promise.all([
+      supabase(env, `/rest/v1/households?${select}&order=created_at.desc,id.desc&limit=${ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154}`, { method: "GET" }),
+      supabase(env, `/rest/v1/households?${select}&order=created_at.asc,id.asc&limit=1`, { method: "GET" }),
+    ]);
+  } catch (cause) {
+    throw Object.assign(new Error("admin_household_read_failed"), { code: "admin_household_read_failed", cause });
+  }
   const list = safeArray(recent).slice().reverse();
   const oldest = safeArray(first)[0];
   if (oldest?.id && !list.some((h) => String(h?.id || "") === String(oldest.id))) list.unshift(oldest);
@@ -21525,6 +21578,21 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
     ),
     aliasesPromise,
   ]);
+  const list = await householdMemberEntriesV229154(env, rawMembers, embedded, aliases);
+  // V22.9.154 재검토 #1(CSV 지출자 이름): 명단은 한 번의 읽기라 서버가 1,000줄에서 자른다. 잘렸을 수 있으면 표시해 두고, 그 명단으로 이름을 붙이는 곳
+  // (CSV)이 기록에 나온 사람 가운데 명단에 없는 사람의 지금 참여 여부를 따로 읽는다(completeSpenderMembersV229154). 숨은 값이라 목록·JSON 에는 나오지 않는다.
+  Object.defineProperty(list, "rosterMaybeCappedV229154", { value: safeArray(rawMembers).length >= HOUSEHOLD_ROSTER_PAGE_V229154 });
+  Object.defineProperty(list, "aliasesV229154", { value: aliases });
+  // 같은 요청의 보충 읽기가 몇 번 부를지 미리 셀 때 쓴다(사용자 줄을 함께 읽었으면 조각마다 한 번, 아니면 사용자 줄 한 번 더).
+  Object.defineProperty(list, "embeddedV229154", { value: embedded === true });
+  return list;
+}
+
+// 명단 한 번 읽기의 서버 상한(PostgREST max-rows). 이만큼 읽혔으면 뒤가 잘렸을 수 있다.
+const HOUSEHOLD_ROSTER_PAGE_V229154 = 1000;
+
+// 참여 줄(사용자 줄을 함께 읽었으면 embedded) → 화면·CSV 가 쓰는 참여자 목록. fetchHouseholdMembers 와 completeSpenderMembersV229154 가 같은 규칙으로 쓴다.
+async function householdMemberEntriesV229154(env, rawMembers = [], embedded = false, aliases = {}) {
   const members = dedupeMemberRowsByKey(rawMembers, "user_id");
   const userRows = embedded
     ? members.map((member) => member.users).filter((user) => user && user.id)
@@ -21551,6 +21619,42 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   // 쓰는 숨은 값이다(백업 가져오기).
   for (const member of list) Object.defineProperty(member, "storedAliasV229152", { value: String(aliases[member.user_id] || "").trim() });
   return list;
+}
+
+// V22.9.154 재검토 #1(CSV 지출자 이름): 명단(fetchHouseholdMembers)이 1,000줄에서 잘렸을 수 있으면, 기록에 나온 사용자 가운데 명단에 없는 사람의 지금 참여 줄을
+// 그 사람들만 골라 읽어 명단에 더한다 — 1,000줄 밖의 지금 참여자가 CSV 에 ‘이전 구성원’ 으로 나가지 않게. 명단이 잘리지 않았으면(대부분) 저장소를 부르지 않는다.
+// 100명씩 한 번(명단을 사용자 줄과 함께 읽지 못한 곳이면 사용자 줄 한 번 더 — 둘)이고, 이 요청의 남은 호출 몫으로 끝까지 읽을 수 없으면 읽기 전에 몫 부족
+// 오류(row_limit_exceeded, budget)로 멈춘다. 읽는 사이 몫이 떨어져도(드물게 함께 읽기가 중간에 거절될 때) 같은 오류로 바꿔 부르는 쪽이 몫 부족으로 알린다.
+// 관리자 CSV·사용자 백업 CSV 가 같은 함수를 쓴다. 이름 번호(‘카카오사용자 2’ 꼴)는 읽은 사람들 사이의 차례로 매긴다.
+async function completeSpenderMembersV229154(env, householdId = "", rows = [], members = []) {
+  if (!members?.rosterMaybeCappedV229154) return members;
+  const known = new Set(safeArray(members).map((member) => String(member?.user_id || "")));
+  const missing = [...new Set(safeArray(rows).map((t) => String(t?.user_id || "").trim()).filter((id) => id && !known.has(id)))].sort();
+  if (!missing.length) return members;
+  const chunks = [];
+  for (let offset = 0; offset < missing.length; offset += 100) chunks.push(missing.slice(offset, offset + 100));
+  const perChunk = members.embeddedV229154 === true ? 1 : 2;
+  const budget = env?.__AB_DB_BUDGET;
+  if (budget && Number(budget.used || 0) + Number(budget.reserved || 0) + chunks.length * perChunk > Number(budget.limit || 50)) throw rowBudgetExceededError(null);
+  const quoted = (id) => `"${id.replace(/["\\]/g, (ch) => `\\${ch}`)}"`;
+  const supplement = [];
+  try {
+    for (const chunk of chunks) {
+      const memberPath = `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=in.(${chunk.map((id) => encodeURIComponent(quoted(id))).join(",")})`;
+      const { rows: rawMembers, embedded } = await supabaseWithEmbedFallback(
+        env,
+        "household_members_users",
+        `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&order=created_at.asc,user_id.asc`,
+        `${memberPath}&select=user_id,role,created_at&order=created_at.asc,user_id.asc`,
+      );
+      const found = safeArray(rawMembers).filter((row) => chunk.includes(String(row?.user_id || "")));
+      supplement.push(...await householdMemberEntriesV229154(env, found, embedded, safeObject(members.aliasesV229154)));
+    }
+  } catch (err) {
+    if (String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") throw rowBudgetExceededError(null);
+    throw err;
+  }
+  return supplement.length ? [...safeArray(members), ...supplement] : members;
 }
 
 async function fetchAllHouseholdMembersMap(env, households = []) {
@@ -23457,7 +23561,18 @@ async function handleBackupCandidateSelectPost(request, env) {
     }
     // V22.9.126 FC-26: 백업의 가계부와 고른 가계부가 다르면 후보를 만들지 않고, 후보는 고른 가계부의 기록에서만 고른다.
     const scoped = backupHouseholdScopeV229126({ households, payload, formHouseholdId, rows: view.rows });
-    if (scoped.error) return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId: scoped.householdId, error: scoped.error }), 400);
+    if (scoped.error) {
+      // V22.9.154 재검토 #24: 백업의 가계부와 고른 가계부가 다를 때(안내가 ‘선택 칸을 백업의 가계부로 바꿔 두었다’ 고 한다) 그 가계부가 선택지에 있을 때만 그렇게
+      // 한다. 없거나 읽지 못하면 고른 가계부를 그대로 두고 그렇게 알린다. 다른 까닭(가계부를 알 수 없는 백업·모든 가계부 백업)은 예전 그대로다.
+      if (!scoped.householdId || scoped.householdId === formHouseholdId) {
+        return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId: scoped.householdId, error: scoped.error }), 400);
+      }
+      const choice = await planHouseholdChoiceV229154(env, households, scoped.householdId);
+      households = choice.households;
+      if (choice.state === "present") return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId: choice.id, error: scoped.error }), 400);
+      const error = `이 파일은 ‘${backupHouseholdLabelV229126(households, scoped.householdId)}’ 가계부의 백업이라 고른 가계부(‘${backupHouseholdLabelV229126(households, formHouseholdId)}’)와 다릅니다. 다른 가계부에 기록을 옮겨 담지 않도록 멈췄습니다. ${planHouseholdChoiceNoteV229154(choice.state, "백업")}`;
+      return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId, error }), 400);
+    }
     const currentRows = await fetchAdminRows(env, { month, householdId, type: "all" });
     const compare = compareBackupTransactions(scoped.rows, currentRows);
     return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, compare, households, month, householdId, note: [view.note, scoped.note].filter(Boolean).join(" ") }));
@@ -23570,8 +23685,34 @@ function importPlanHouseholdMissingV229126(action = "") {
   return `이 계획 파일에는 계획을 만든 가계부가 적혀 있지 않습니다(예전에 만들었거나 고친 파일). 다른 가계부의 기록이 섞이지 않도록 ${action} 백업센터 ‘4. 복구할 항목 고르기’ 에서 백업 파일을 다시 올려 계획을 새로 만드세요.`;
 }
 
-function importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId) {
-  return `이 계획 파일은 ‘${backupHouseholdLabelV229126(households, planHouseholdId)}’ 가계부에서 만든 것이라 고른 가계부(‘${backupHouseholdLabelV229126(households, householdId)}’)와 다릅니다. 다른 가계부에 기록을 옮겨 담지 않도록 멈췄습니다. 선택 칸을 계획의 가계부로 바꿔 두었으니 파일을 다시 골라 올려 주세요.`;
+// V22.9.154 재검토 #24: state 는 계획의 가계부가 선택지에 실제로 있는지(planHouseholdChoiceV229154). 있을 때만 ‘선택 칸을 바꿔 두었다’ 고 한다(예전 글 그대로).
+function importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId, state = "present") {
+  const head = `이 계획 파일은 ‘${backupHouseholdLabelV229126(households, planHouseholdId)}’ 가계부에서 만든 것이라 고른 가계부(‘${backupHouseholdLabelV229126(households, householdId)}’)와 다릅니다. 다른 가계부에 기록을 옮겨 담지 않도록 멈췄습니다.`;
+  return state === "present" ? `${head} 선택 칸을 계획의 가계부로 바꿔 두었으니 파일을 다시 골라 올려 주세요.` : `${head} ${planHouseholdChoiceNoteV229154(state, "계획")}`;
+}
+
+// V22.9.154 재검토 #24: 계획(백업 파일)의 가계부가 고르기 선택지에 실제로 있는지 본다 — 최근 목록에 없으면 id 로 읽어 붙이고, 그 읽기의 실패(unreadable)와
+// 없는 가계부(absent — 지웠거나 다른 곳의 파일)를 가른다. 예전에는 읽기가 실패하거나 가계부가 없어 선택지에 없어도 ‘선택 칸을 계획의 가계부로 바꿔 두었다’ 고
+// 했다(실제로는 다른 가계부가 골라져 보였다). 돌려주는 값: { households(붙인 목록), state: present|absent|unreadable, id(present 일 때 DB 의 id) }.
+async function planHouseholdChoiceV229154(env, households = [], targetId = "") {
+  const wanted = String(targetId || "").trim().toLowerCase();
+  const find = (list) => (wanted ? safeArray(list).find((h) => String(h?.id || "").toLowerCase() === wanted) : null) || null;
+  const have = find(households);
+  if (have) return { households, state: "present", id: String(have.id) };
+  let list = households;
+  try {
+    list = await withRequestedAdminHouseholdsV229154(env, households, [targetId]);
+  } catch (err) {
+    if (err?.code === "admin_household_read_failed") return { households, state: "unreadable", id: "" };
+    throw err;
+  }
+  const found = find(list);
+  return found ? { households: list, state: "present", id: String(found.id) } : { households: list, state: "absent", id: "" };
+}
+
+function planHouseholdChoiceNoteV229154(state = "absent", what = "계획") {
+  if (state === "unreadable") return `${what}의 가계부를 지금 읽지 못해 선택 칸은 그대로 두었습니다. 잠시 뒤 다시 열어 ${what}의 가계부를 고른 뒤 파일을 다시 올려 주세요.`;
+  return `${what}의 가계부를 찾지 못해(지웠거나 다른 곳에서 만든 파일) 선택 칸은 그대로 두었습니다. ${what === "계획" ? "백업센터에서 계획을 새로 만드세요." : "고른 가계부의 백업 파일인지 확인해 주세요."}`;
 }
 
 function renderFinalCheckRows(rows = []) {
@@ -23630,12 +23771,14 @@ async function handleImportFinalCheckPost(request, env) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: "후보 계획 파일 구조를 먼저 확인해야 합니다." }), 400);
     }
     const planHouseholdId = importPlanHouseholdV229126(plan);
-    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
     if (!planHouseholdId) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: importPlanHouseholdMissingV229126("확인하지 않았습니다.") }), 400);
     }
+    // V22.9.154 재검토 #24: 계획의 가계부가 선택지에 실제로 있는지(읽기 실패·없는 가계부를 가른다).
+    const planChoice = await planHouseholdChoiceV229154(env, households, planHouseholdId);
+    households = planChoice.households;
     if (householdId && planHouseholdId !== householdId) {
-      return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId: planHouseholdId, validation, error: importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId) }), 400);
+      return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId: planChoice.state === "present" ? planChoice.id : householdId, validation, error: importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId, planChoice.state) }), 400);
     }
     // 2차 검토: 읽기 실패는 ‘후보 파일을 다시 생성’ 이 아니라 확인 불가다(계획 파일에는 문제가 없다).
     let currentRows;
@@ -23733,8 +23876,10 @@ async function handleImportApplyPost(request, env) {
     }
     if (planHouseholdId !== householdId) {
       // V22.9.154 Codex 처음 검토 P2: 파일의 가계부를 고른 채 다시 그린다 — 그 가계부가 최근 목록 밖이면 선택지에 없어 다른 가계부가 골라져 보였다.
-      households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId], { soft: true });
-      return htmlResponse(renderImportApplyHtml({ households, month, householdId: planHouseholdId, validation, error: `${importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId)} 아무 행도 저장하지 않았습니다.` }), 400);
+      // V22.9.154 재검토 #24: 그 가계부가 실제로 선택지에 있을 때만 고르고 ‘바꿔 두었다’ 고 한다(읽기 실패·없는 가계부면 고른 가계부를 그대로 둔다).
+      const planChoice = await planHouseholdChoiceV229154(env, households, planHouseholdId);
+      households = planChoice.households;
+      return htmlResponse(renderImportApplyHtml({ households, month, householdId: planChoice.state === "present" ? planChoice.id : householdId, validation, error: `${importPlanHouseholdMismatchV229126(households, planHouseholdId, householdId, planChoice.state)} 아무 행도 저장하지 않았습니다.` }), 400);
     }
     // V22.9.37 감사 SIM-7: 가계부는 읽어 온 목록에 있는 것만 받는다(목록을 못 읽었으면 적용하지 않는다).
     if (!households.some((h) => String(h.id) === householdId)) {
@@ -25135,9 +25280,12 @@ async function buildProductionOpsAudit(env) {
     KAKAO_CLIENT_SECRET: kakaoConfig.clientSecretConfigured,
     KAKAO_CONFIG_READY: kakaoConfig.ready,
   };
-  const households = await optionalSupabase(env, "/rest/v1/households?select=id,name&limit=50", { method: "GET" }, []);
+  // V22.9.154 재검토 #23: 표본 읽기가 실패하면 null(빈 목록과 가른다). 있는지는 정확한 수로, 셀 수 없으면 표본으로, 둘 다 읽지 못하면 ‘확인 불가’ 다.
+  const householdSample = await optionalSupabase(env, "/rest/v1/households?select=id,name&limit=50", { method: "GET" }, null);
+  const households = safeArray(householdSample);
   // V22.9.154 Codex 처음 검토 P2: 가계부 수는 위 읽기(50줄까지)의 길이가 아니라 정확한 수다(셀 수 없으면 읽은 줄 수 + ‘이상’).
   const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
+  const householdState = householdPresenceV229154(householdTotal, householdSample);
   const tablePairs = {
     households: await tableCheckPair(env, "households"),
     transactions: await tableCheckPair(env, "transactions"),
@@ -25165,12 +25313,13 @@ async function buildProductionOpsAudit(env) {
     tablePairs,
     households_count: Number.isFinite(householdTotal) ? householdTotal : households.length,
     households_count_exact: Number.isFinite(householdTotal),
+    households_count_known: householdState.known,
     checks: [
       ["필수 환경변수", requiredEnvOk, requiredEnvOk ? "DB·관리자 인증·세션·API·가져오기 Secret 설정됨" : "필수 Secret 또는 관리자 인증값 확인 필요"],
       ["세션 Secret", userSessionOk, userSessionOk ? "사용자·관리자 세션 Secret 설정됨" : "USER_SESSION_SECRET / ADMIN_SESSION_SECRET 설정 필요"],
       ["카카오 로그인", kakaoConfigOk, !kakaoConfig.enabled ? "명시적으로 비활성화됨 · 로컬 로그인 사용 가능" : kakaoConfig.ready ? "공개 주소·Redirect URI·앱 키 로컬 설정 일치" : `설정 불일치로 로그인 버튼 자동 차단: ${kakaoConfig.issues.join(", ")}`],
       ["DB 연결", dbOk, dbOk ? "주요 테이블 접근 가능" : "Supabase 테이블/권한 확인 필요"],
-      ["기본 가계부", households.length > 0, households.length ? (Number.isFinite(householdTotal) ? `${householdTotal}개` : `${households.length}개 이상(셀 수 없음)`) : "운영 전 /households에서 생성 필요"],
+      ["기본 가계부", householdState.exists === true, householdPresenceTextV229154(householdState, householdTotal, households, "운영 전 /households에서 생성 필요")],
       ["UI 단일 메뉴", true, "통합메뉴 + 상단 탭 중복 숨김 유지"],
       ["모바일 운영", true, "/app 기본 최근 10건 + 조건 필터"],
       ["백업/복구 안전장치", true, "백업→미리보기→비교→후보→최종확인→적용→이력"],
@@ -25205,7 +25354,7 @@ async function handleProductionOpsAuditPage(request, env, url) {
     const acceptable = ok || optionalSecret;
     return `<tr><td>${escapeHtml(name)}</td><td><span class="${acceptable ? "okb" : "badb"}">${ok ? "설정됨" : optionalSecret ? "선택" : "확인필요"}</span></td><td>${optionalSecret ? "카카오 앱에서 Client Secret을 켠 경우 필수" : "카카오 로그인 사용 시 필수"}</td></tr>`;
   }).join("");
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>배포운영 점검</title><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;overflow-x:hidden}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055);overflow:hidden}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.okb,.badb{border-radius:999px;padding:5px 9px;font-weight:1000;font-size:12px}.okb{background:#dcfce7;color:#166534}.badb{background:#fee2e2;color:#991b1b}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:760px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.routeGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.routeLink{display:block;text-decoration:none;color:#1e3a8a;background:#eff6ff;border:1px solid #bfdbfe;border-radius:14px;padding:10px;font-weight:900;overflow-wrap:anywhere}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.light{background:#eff6ff;color:#1e3a8a}@media(max-width:720px){.wrap{padding:12px}.hero h1{font-size:24px}.card{padding:14px}table{min-width:680px}.readableTrendGrid{grid-template-columns:repeat(3,1fr)}.weekdayTrendGrid{grid-template-columns:repeat(2,1fr)}}</style></head><body>${renderUnifiedNav("ops-audit")}<main class="wrap"><section class="hero"><h1>배포운영 점검</h1><p>실제 운영 배포 전후로 환경변수, DB 연결, 메뉴/모바일/백업 안전 흐름을 한 화면에서 확인합니다.</p><p class="note">버전: ${escapeHtml(audit.version)}</p><p><a class="btn light" href="/menu">통합메뉴</a></p></section><section class="grid"><div class="metric"><span>운영 상태</span><b>${audit.ok ? "정상" : "확인필요"}</b></div><div class="metric"><span>가계부</span><b>${numberWithCommas(audit.households_count)}개${audit.households_count_exact ? "" : " 이상"}</b></div><div class="metric"><span>UI 경로</span><b>${numberWithCommas(audit.uiRoutes.length)}개</b></div><div class="metric"><span>백업 경로</span><b>${numberWithCommas(audit.backupRoutes.length)}개</b></div></section><section class="card"><h2>운영 체크</h2><div class="tableWrap"><table><thead><tr><th>항목</th><th>상태</th><th>상세</th></tr></thead><tbody>${renderOpsAuditRows(audit.checks)}</tbody></table></div></section><section class="card"><h2>환경변수</h2><div class="tableWrap"><table><thead><tr><th>항목</th><th>상태</th><th>비고</th></tr></thead><tbody>${envRows}</tbody></table></div></section><section class="card"><h2>DB 연결</h2><div class="tableWrap"><table><thead><tr><th>항목</th><th>상태</th><th>상세</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card"><h2>운영 주요 경로</h2><div class="routeGrid">${renderOpsRouteLinks(audit.uiRoutes)}</div></section><section class="card"><h2>백업/복구 안전 경로</h2><p class="warnBox">실제 저장/삭제 기능은 반드시 백업, 후보 선택, 비밀번호 재확인, 확인 문구, 결과 리포트를 거치는 흐름으로 운영하세요.</p><div class="routeGrid">${renderOpsRouteLinks(audit.backupRoutes)}</div></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>배포운영 점검</title><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;overflow-x:hidden}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055);overflow:hidden}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.okb,.badb{border-radius:999px;padding:5px 9px;font-weight:1000;font-size:12px}.okb{background:#dcfce7;color:#166534}.badb{background:#fee2e2;color:#991b1b}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:760px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.routeGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.routeLink{display:block;text-decoration:none;color:#1e3a8a;background:#eff6ff;border:1px solid #bfdbfe;border-radius:14px;padding:10px;font-weight:900;overflow-wrap:anywhere}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.light{background:#eff6ff;color:#1e3a8a}@media(max-width:720px){.wrap{padding:12px}.hero h1{font-size:24px}.card{padding:14px}table{min-width:680px}.readableTrendGrid{grid-template-columns:repeat(3,1fr)}.weekdayTrendGrid{grid-template-columns:repeat(2,1fr)}}</style></head><body>${renderUnifiedNav("ops-audit")}<main class="wrap"><section class="hero"><h1>배포운영 점검</h1><p>실제 운영 배포 전후로 환경변수, DB 연결, 메뉴/모바일/백업 안전 흐름을 한 화면에서 확인합니다.</p><p class="note">버전: ${escapeHtml(audit.version)}</p><p><a class="btn light" href="/menu">통합메뉴</a></p></section><section class="grid"><div class="metric"><span>운영 상태</span><b>${audit.ok ? "정상" : "확인필요"}</b></div><div class="metric"><span>가계부</span><b>${audit.households_count_known === false ? "확인 불가" : `${numberWithCommas(audit.households_count)}개${audit.households_count_exact ? "" : " 이상"}`}</b></div><div class="metric"><span>UI 경로</span><b>${numberWithCommas(audit.uiRoutes.length)}개</b></div><div class="metric"><span>백업 경로</span><b>${numberWithCommas(audit.backupRoutes.length)}개</b></div></section><section class="card"><h2>운영 체크</h2><div class="tableWrap"><table><thead><tr><th>항목</th><th>상태</th><th>상세</th></tr></thead><tbody>${renderOpsAuditRows(audit.checks)}</tbody></table></div></section><section class="card"><h2>환경변수</h2><div class="tableWrap"><table><thead><tr><th>항목</th><th>상태</th><th>비고</th></tr></thead><tbody>${envRows}</tbody></table></div></section><section class="card"><h2>DB 연결</h2><div class="tableWrap"><table><thead><tr><th>항목</th><th>상태</th><th>상세</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card"><h2>운영 주요 경로</h2><div class="routeGrid">${renderOpsRouteLinks(audit.uiRoutes)}</div></section><section class="card"><h2>백업/복구 안전 경로</h2><p class="warnBox">실제 저장/삭제 기능은 반드시 백업, 후보 선택, 비밀번호 재확인, 확인 문구, 결과 리포트를 거치는 흐름으로 운영하세요.</p><div class="routeGrid">${renderOpsRouteLinks(audit.backupRoutes)}</div></section></main></body></html>`);
 }
 
 async function handleDiagnosticsPage(request, env, url) {
@@ -25222,11 +25371,14 @@ async function handleDiagnosticsPage(request, env, url) {
     ["MY_IMPORT_TOKEN_SECRET", !!env.MY_IMPORT_TOKEN_SECRET],
     ["KAKAO_LOGIN_CONFIG", !kakaoConfig.enabled || kakaoConfig.ready],
   ];
-  const households = await optionalSupabase(env, "/rest/v1/households?select=id,name&limit=50", { method: "GET" }, []);
+  // V22.9.154 재검토 #23: 표본 읽기 실패(null)를 빈 목록과 가른다 — 있는지는 정확한 수로, 둘 다 읽지 못하면 ‘확인 불가’.
+  const householdSample = await optionalSupabase(env, "/rest/v1/households?select=id,name&limit=50", { method: "GET" }, null);
+  const households = safeArray(householdSample);
   // V22.9.154 Codex 처음 검토 P2: 가계부 수는 위 읽기(50줄까지)의 길이가 아니라 정확한 수다(셀 수 없으면 읽은 줄 수 + ‘이상’).
   const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
+  const householdState = householdPresenceV229154(householdTotal, householdSample);
   const checks = [
-    ["기본 가계부", households.length > 0, households.length ? (Number.isFinite(householdTotal) ? `${householdTotal}개` : `${households.length}개 이상(셀 수 없음)`) : "가계부가 없습니다"],
+    ["기본 가계부", householdState.exists === true, householdPresenceTextV229154(householdState, householdTotal, households, "가계부가 없습니다")],
     ["거래 테이블", ...(await tableCheckPair(env, "transactions"))],
     ["참여자 테이블", ...(await tableCheckPair(env, "household_members"))],
     ["분류 설정 테이블", ...(await tableCheckPair(env, "accountbook_categories"))],
@@ -25246,12 +25398,26 @@ async function handleDiagnosticsPage(request, env, url) {
     ["배포운영 점검", true, "/ops-audit"],
     ["최종 배포판", true, "/final-release, /feature-map, /deploy-runbook"],
   ];
-  return htmlResponse(renderDiagnosticsHtml({ envStatus, checks, households }));
+  return htmlResponse(renderDiagnosticsHtml({ envStatus, checks, households, householdsReadOk: Array.isArray(householdSample) }));
 }
 
-function renderDiagnosticsHtml({ envStatus, checks, households }) {
+// V22.9.154 재검토 #23: 가계부가 있는지 — 정확한 수(HEAD count=exact)를 먼저 믿고, 셀 수 없으면 표본(50줄) 읽기로, 둘 다 실패하면 모른다(known false).
+// 예전에는 표본 읽기가 실패해 빈 목록이 되면 정확한 수가 양수여도 ‘가계부가 없습니다’·‘생성 필요’ 라고 했다.
+function householdPresenceV229154(total, sample) {
+  if (Number.isFinite(total)) return { known: true, exists: total > 0 };
+  if (Array.isArray(sample)) return { known: true, exists: sample.length > 0 };
+  return { known: false, exists: null };
+}
+
+function householdPresenceTextV229154(state, total, households = [], emptyText = "") {
+  if (!state.known) return "가계부 수를 읽지 못했습니다(확인 불가).";
+  if (!state.exists) return emptyText;
+  return Number.isFinite(total) ? `${total}개` : `${households.length}개 이상(셀 수 없음)`;
+}
+
+function renderDiagnosticsHtml({ envStatus, checks, households, householdsReadOk = true }) {
   const row = (name, ok, detail) => `<tr><td>${escapeHtml(name)}</td><td><span class="${ok ? "okb" : "badb"}">${ok ? "정상" : "확인필요"}</span></td><td>${escapeHtml(detail || "")}</td></tr>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>진단 · 가계부</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{width:100%;max-width:1100px;margin:0 auto;padding:18px}.top{display:flex;justify-content:space-between;gap:10px;align-items:center}.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;border-radius:12px;background:#111827;color:#fff!important;text-decoration:none;font-weight:900;padding:0 12px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:14px 0;box-shadow:0 8px 24px rgba(15,23,42,.055)}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:14px}.okb,.badb{border-radius:999px;padding:5px 9px;font-weight:900;font-size:12px}.okb{background:#dcfce7;color:#166534}.badb{background:#fee2e2;color:#991b1b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.link{display:block;border:1px solid #e5e7eb;border-radius:16px;padding:13px;text-decoration:none;color:#111827;background:#f8fafc;font-weight:900}</style></head><body>${renderUnifiedNav("diagnostics")}<main class="wrap"><div class="top"><div><h1>시스템진단</h1><p>운영 서버와 Supabase 연결 상태를 화면에서 확인합니다. 민감한 키 값은 표시하지 않습니다.</p></div><a class="btn" href="/?legacy=1">관리자 홈</a></div><section class="card"><h2>환경변수</h2><table><tbody>${envStatus.map(([k, ok]) => row(k, ok, ok ? "설정됨" : "미설정")).join("")}</tbody></table></section><section class="card"><h2>DB/기능 테이블</h2><table><tbody>${checks.map((c) => row(c[0], c[1], c[2])).join("")}</tbody></table><p>확인필요 항목이 보이면 운영센터에서 상태를 확인한 뒤 관리자에게 점검을 요청하세요.</p></section><section class="card"><h2>주요 화면 바로가기</h2><div class="grid"><a class="link" href="/app">모바일 앱</a><a class="link" href="/?legacy=1">관리자 홈</a><a class="link" href="/?legacy=1&tab=import">파일 업로드</a><a class="link" href="/households">가계부·참여자</a><a class="link" href="/categories">분류 설정</a><a class="link" href="/budgets">예산 관리</a><a class="link" href="/smart-tools">스마트 도구</a><a class="link" href="/payment-methods">결제수단</a><a class="link" href="/final-release">최종 배포판</a><a class="link" href="/feature-map">기능맵</a><a class="link" href="/deploy-runbook">배포 런북</a><a class="link" href="/kakao-recent">카카오 저장 확인</a><a class="link" href="/ledger">기록 관리</a><a class="link" href="/ops-audit">배포운영 점검</a><a class="link" href="/health">Health</a></div></section><section class="card"><h2>가계부 목록</h2><table><tbody>${households.map((h) => `<tr><td>${escapeHtml(h.name || "")}</td><td>${escapeHtml(h.id || "")}</td></tr>`).join("") || `<tr><td colspan="2">가계부가 없습니다. /households에서 생성하세요.</td></tr>`}</tbody></table></section></main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>진단 · 가계부</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{width:100%;max-width:1100px;margin:0 auto;padding:18px}.top{display:flex;justify-content:space-between;gap:10px;align-items:center}.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;border-radius:12px;background:#111827;color:#fff!important;text-decoration:none;font-weight:900;padding:0 12px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:14px 0;box-shadow:0 8px 24px rgba(15,23,42,.055)}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:14px}.okb,.badb{border-radius:999px;padding:5px 9px;font-weight:900;font-size:12px}.okb{background:#dcfce7;color:#166534}.badb{background:#fee2e2;color:#991b1b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.link{display:block;border:1px solid #e5e7eb;border-radius:16px;padding:13px;text-decoration:none;color:#111827;background:#f8fafc;font-weight:900}</style></head><body>${renderUnifiedNav("diagnostics")}<main class="wrap"><div class="top"><div><h1>시스템진단</h1><p>운영 서버와 Supabase 연결 상태를 화면에서 확인합니다. 민감한 키 값은 표시하지 않습니다.</p></div><a class="btn" href="/?legacy=1">관리자 홈</a></div><section class="card"><h2>환경변수</h2><table><tbody>${envStatus.map(([k, ok]) => row(k, ok, ok ? "설정됨" : "미설정")).join("")}</tbody></table></section><section class="card"><h2>DB/기능 테이블</h2><table><tbody>${checks.map((c) => row(c[0], c[1], c[2])).join("")}</tbody></table><p>확인필요 항목이 보이면 운영센터에서 상태를 확인한 뒤 관리자에게 점검을 요청하세요.</p></section><section class="card"><h2>주요 화면 바로가기</h2><div class="grid"><a class="link" href="/app">모바일 앱</a><a class="link" href="/?legacy=1">관리자 홈</a><a class="link" href="/?legacy=1&tab=import">파일 업로드</a><a class="link" href="/households">가계부·참여자</a><a class="link" href="/categories">분류 설정</a><a class="link" href="/budgets">예산 관리</a><a class="link" href="/smart-tools">스마트 도구</a><a class="link" href="/payment-methods">결제수단</a><a class="link" href="/final-release">최종 배포판</a><a class="link" href="/feature-map">기능맵</a><a class="link" href="/deploy-runbook">배포 런북</a><a class="link" href="/kakao-recent">카카오 저장 확인</a><a class="link" href="/ledger">기록 관리</a><a class="link" href="/ops-audit">배포운영 점검</a><a class="link" href="/health">Health</a></div></section><section class="card"><h2>가계부 목록</h2><table><tbody>${households.map((h) => `<tr><td>${escapeHtml(h.name || "")}</td><td>${escapeHtml(h.id || "")}</td></tr>`).join("") || (householdsReadOk ? `<tr><td colspan="2">가계부가 없습니다. /households에서 생성하세요.</td></tr>` : `<tr><td colspan="2">가계부 목록을 읽지 못했습니다(확인 불가). 잠시 뒤 다시 열어 주세요.</td></tr>`)}</tbody></table></section></main></body></html>`;
 }
 
 function userHouseholdRoleLabel(role = "") {
@@ -33285,7 +33451,7 @@ async function handleMyBackupCsv(request, env, url) {
   const { selected, restricted } = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
   if (restricted) return myAccessStatusResponse({ env, user, household: restricted, role: restricted.role, month });
   if (!selected) return redirectResponse("/my?err=no_household");
-  const members = await fetchHouseholdMembers(env, selected.id);
+  let members = await fetchHouseholdMembers(env, selected.id);
   // V22.9.26: `range=all` 이면 전 기간을 내보낸다. 영구 삭제 전 백업이 한 달치뿐이면 나머지를 잃는다.
   const allRange = url.searchParams.get("range") === "all";
   // 한도를 넘으면 일부만 담긴 파일을 전체 백업처럼 내려보내지 않고 백업 화면에서 이유를 알린다(QA B05).
@@ -33297,6 +33463,8 @@ async function handleMyBackupCsv(request, env, url) {
     rawRows = allRange
       ? await fetchAdminRowsRange(env, { householdId: selected.id, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true })
       : await fetchAdminRows(env, { month, householdId: selected.id, type: "all", stable: true });
+    // V22.9.154 재검토 #1: 명단(1,000줄에서 잘림) 밖의 지금 참여자가 ‘이전 구성원’ 으로 나가지 않게 기록에 나온 그런 사람의 참여 줄을 읽는다(잘렸을 때만 — 관리자 CSV 와 같은 함수).
+    members = await completeSpenderMembersV229154(env, selected.id, rawRows, members);
   } catch (err) {
     if (isRowsChangedDuringReadError(err)) {
       rememberOpsEvent({ kind: "backup_rows_changed", severity: "warn", path: "/my/backup.csv", method: "GET", detail: `${allRange ? "all" : month}:${String(err.status || "")}` });
@@ -40585,6 +40753,9 @@ function householdPageMessage(code = "") {
     household_updated: "가계부 이름을 변경했습니다.",
     household_deleted: "가계부와 모든 기록을 삭제했습니다. 연결된 단톡방도 해제되어 이후 입력은 저장되지 않습니다.",
     household_deleted_import_cleanup_pending: "가계부와 거래 기록을 삭제했지만 일부 가져오기 상태의 정리를 확인하지 못했습니다. 거래를 다시 가져오지 말고 고객지원에 정리 여부를 확인해 주세요.",
+    // V22.9.154 재검토 #6·#8: 삭제는 끝났는데 뒤따르는 정리(화면 기억·본인 확인·권한·채팅방 연결 표시 줄 등) 가운데 지우지 못한 것이 남았다.
+    // 운영 사건(household_cleanup_pending)에 가계부 번호를 남겨 운영자가 관리 화면의 ‘남은 줄 정리’ 로 다시 지운다.
+    household_deleted_cleanup_pending: "가계부와 모든 기록을 삭제했습니다. 다만 일부 정리 항목(화면 설정·채팅방 연결 표시 등)을 지우지 못해 운영 기록에 남겼습니다. 다시 삭제하지 않아도 되며, 궁금한 점은 고객지원에 알려 주세요.",
     household_import_pending: "이전에 시작한 가져오기의 저장 결과를 확인하지 못해 가계부 삭제를 중단했습니다. 원래 미리보기와 기록을 보관하고 저장 결과를 먼저 확인해 주세요.",
     household_import_busy: "다른 가져오기를 처리하고 있어 가계부를 삭제하지 않았습니다. 처리가 끝난 뒤 저장 결과를 확인하고 다시 시도해 주세요.",
     household_left: "가계부에서 나왔습니다. 기존 기록은 정산·감사를 위해 지출 당시 이름과 함께 유지됩니다.",
@@ -40622,6 +40793,10 @@ function householdPageMessage(code = "") {
     household_delete_failed: "가계부 삭제를 완료하지 못했습니다. 데이터는 임의로 숨기지 않았습니다.",
     // V22.9.76 감사 G-2: 연결된 단톡방이 아주 많으면 한 요청의 저장소 호출 한도(50회) 안에 끝낼 수 없어 시작하지 않는다.
     household_delete_too_large: "연결된 단톡방이나 정리할 항목이 많아 한 번에 삭제할 수 없습니다. 아무것도 지우지 않았습니다. 운영자에게 알려 주시면 정리를 도와드릴게요.",
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭을 가른다 — 위는 이 요청의 호출 몫, 아래 둘은 한 번에 읽을 수 있는 줄 수(참여자·첫 기록 표식 1,000줄)와
+    // 지울 범위(이어진 단톡방·가져오기 기록 1,000개)다. 셋 모두 아무것도 지우지 않았다.
+    household_delete_rows_too_many: "참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 삭제할 수 없습니다. 아무것도 지우지 않았습니다. 운영자에게 알려 주시면 정리를 도와드릴게요.",
+    household_delete_scope_too_large: "연결된 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 삭제할 수 없습니다. 아무것도 지우지 않았습니다. 운영자에게 알려 주시면 정리를 도와드릴게요.",
     household_leave_owner_blocked: "소유자는 바로 나갈 수 없습니다. 참여자·초대 화면에서 다른 참여자에게 소유자를 양도한 뒤 나가거나, 가계부를 삭제해 주세요.",
     // V22.9.115: 소유자 양도(참여자·초대 화면 POST /my/household/transfer-owner).
     owner_transferred: "소유자를 양도했습니다. 나는 이제 이 가계부의 관리자입니다.",
@@ -40873,11 +41048,17 @@ async function handleMyHouseholdUpdate(request, env) {
     return redirectResponse(addQueryToUrl(back, { err: "household_role_check_failed" }));
   }
   if (!canManageMyHousehold(role)) return redirectResponse(addQueryToUrl(back, { err: "household_manage_not_allowed" }));
+  // V22.9.154 재검토 #5: 이름 바꾸기도 삭제·관리 화면 이름 바꾸기와 같은 가계부 잠금(household-settings-rmw:<표준 번호>) 안에서 한다. 관리 화면 삭제는 잠금
+  // 안에서 이름을 다시 대 본 뒤 지우는데, 잠금 없이 바꾸는 길이 있으면 그 사이에 이름이 바뀐 가계부를 지울 수 있었다. 잠금 키는 표준 번호다(대문자로 온 번호도 같은 잠금).
+  const hid = canonicalHouseholdIdV229154(householdId);
   try {
-    await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ name }),
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ name }),
+      });
     });
     return redirectResponse(addQueryToUrl(back, { msg: "household_updated" }));
   } catch (err) {
@@ -40931,10 +41112,139 @@ async function markKakaoGroupsRetiredBatch(env, groupKeys = [], assertFresh = ()
   if (unconfirmed.some((key) => !seen.has(key))) throw new Error("household_purge_room_retire_unconfirmed");
 }
 
+// V22.9.154 재검토 #7: 가계부 번호(uuid)의 표준형 — 소문자·하이픈 8-4-4-4-12. DB 의 uuid 칸은 대문자·하이픈을 뺀 꼴·중괄호도 같은 가계부로 받지만, 방 연결·
+// 처리 기록·화면 기억 줄의 글자 키와 잠금 키는 표준형으로만 맞는다(예전 관리자 삭제는 폼의 번호를 그대로 넘겨, 대문자 번호면 잠금과 글자 키 정리가 다른 대상을
+// 봤다). uuid 가 아닌 번호(옛 시험 번호)는 앞뒤 빈칸만 뗀다. 글자만 바꾸므로 저장소를 부르지 않는다.
+function canonicalHouseholdIdV229154(householdId = "") {
+  const raw = String(householdId ?? "").trim();
+  const bare = raw.replace(/^\{([\s\S]*)\}$/, "$1").replace(/-/g, "");
+  if (!/^[0-9a-fA-F]{32}$/.test(bare)) return raw;
+  const hex = bare.toLowerCase();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// V22.9.154 재검토 #27: 삭제를 시작하지 않은 까닭을 셋으로 가른다 — 한 번에 읽을 수 있는 줄 수(참여자·첫 기록 표식이 1,000줄을 넘음, row_limit_exceeded),
+// 지울 범위(이어진 단톡방·가져오기 기록이 1,000개를 넘음, household_purge_scope_too_large — 앱과 삭제 함수 둘 다 낸다), 이 요청의 저장소 호출 몫
+// (household_purge_too_large·호출 전 몫 부족). 셋 모두 가계부를 지우기 전에 멈춘 것이다. 셋이 아니면 ""(부르는 쪽의 예전 판정 — 진행 중 가져오기·결과 모름·실패).
+function householdPurgeRefusalCodeV229154(err) {
+  const message = String(err?.message || "");
+  const code = String(err?.code || "");
+  if (/household_purge_scope_too_large/.test(`${message} ${safeError(err)}`)) return "household_delete_scope_too_large";
+  if (message === "household_purge_too_large" || code === "supabase_subrequest_budget_before_dispatch" || (code === "row_limit_exceeded" && err?.budget)) return "household_delete_too_large";
+  if (code === "row_limit_exceeded") return "household_delete_rows_too_many";
+  return "";
+}
+
+// V22.9.154 재검토 #5·#8: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:<사용자>)과 이 가계부를 가리키는 카카오톡 본인 확인 줄을 고르는 PostgREST
+// or 식(한 번의 DELETE). 큰따옴표로 감싼 값 안의 와일드카드는 * 가 아니라 % 로 보낸다(저장소 규칙 — admin/supporters-admin.js: 따옴표 안에서도 * 가 % 로
+// 바뀌는지 공식 문서로 확인되지 않았다). 두 접두와 번호([A-Za-z0-9-] 만 — 부르는 쪽이 확인)에는 _ 가 없어 LIKE 의 한 글자 와일드카드로 읽힐 글자가 없다.
+function householdScreenRowsLogicV229154(hid = "") {
+  return [
+    ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
+    roomReauthHouseholdRowsLogicV229154(hid),
+  ].filter(Boolean).join(",");
+}
+
+// V22.9.154 재검토 #6·#8: 지운 가계부를 가리키는 줄의 정리(가계부 잠금 밖) — 삭제 직후(purgeHouseholdData)와 관리 화면 ‘남은 줄 정리’
+// (cleanupDeletedHouseholdLeftoversV229154)가 같은 단계·같은 조건으로 쓴다. 지우지 못한 단계는 pending(Set)에 이름을 더하고 운영 사건을 남긴다(삭제는 이미
+// 끝났으니 던지지 않는다). 호출: 화면 기억·본인 확인 1 + 권한 줄 1 + 방 연결 조회 1(+ 남은 방마다 약 10) + 1:1 선택 조회 1(+ 비우기 1) — 예전 삭제 뒤 정리와 같다.
+// 방 연결은 이 가계부를 가리키는 줄을 모두 다시 읽어 지우므로, 끝까지 지웠으면 앞서(잠금 안에서) 실패한 방 연결 정리도 끝난 것이다.
+async function sweepDeletedHouseholdRowsV229154(env, hid = "", pending = new Set(), path = "/my/household/delete") {
+  if (/^[A-Za-z0-9-]+$/.test(hid)) {
+    try { await supabase(env, `/rest/v1/accountbook_settings?or=(${householdScreenRowsLogicV229154(hid)})`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+    catch (error) { pending.add("screen_rows"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+    // V22.9.43: 가계부마다 하나인 구성원 권한 줄도 지운다(소유자 사용자 ID 가 남지 않게).
+    try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(memberPolicySettingsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+    catch (error) { pending.add("member_policy"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+  }
+  // Relational data is already committed atomically. External lookup mappings
+  // are cleaned afterwards and never make the successful deletion look failed.
+  // V22.9.76 감사 G-2: 방 연결은 잠금 안에서 이미 지웠다. 그사이 새로 연결된 방만 한 번의 조회로 찾아 정리한다
+  // (예전에는 모든 방의 연결 행 5,000줄과 옛 연결표를 다시 읽고 방마다 잠금을 잡았다).
+  try {
+    const late = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${hid}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 });
+    for (const row of late) {
+      const link = normalizeKakaoGroupLinkItem(row.value);
+      if (link?.household_id !== hid) continue;
+      // 방 하나를 정리하는 데 약 10회, 뒤의 선택 정리와 잠금 해제에 3회가 든다. 모자라면 남겨 두고 기록만 한다.
+      const budget = env.__AB_DB_BUDGET;
+      if (budget && budget.limit - budget.used < 14) throw new Error("household_link_cleanup_budget");
+      await removeKakaoGroupLink(env, link.group_key, { expectedHouseholdId: hid });
+    }
+    pending.delete("group_links");
+  } catch (err) {
+    pending.add("group_links");
+    rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household link cleanup pending" });
+  }
+  // V22.9.37 감사 H5: 참여자마다 선택 상태를 읽고 지우던 왕복(참여자 수에 비례)을 조회 한 번·upsert 한 번으로 줄인다.
+  // purge RPC 가 같은 행을 지우므로 여기서는 늦게 남은 행만 비운다.
+  try {
+    const selections = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_selected_household_v2251:*")}&value=eq.${encodeURIComponent(hid)}&select=key&order=key.asc`, { maxRows: 1000 });
+    if (selections.length) {
+      await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(selections.map((row) => ({ key: String(row.key || ""), value: "" }))),
+      });
+    }
+  } catch (err) {
+    pending.add("kakao_selection");
+    rememberOpsEvent({ kind: "household_selection_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household selection cleanup pending" });
+  }
+  return pending;
+}
+
+// 정리가 남았으면 운영 사건 하나에 가계부 번호(label — 운영 사건의 상세는 uuid 를 가리므로 따로 둔다)와 남은 단계 이름을 남긴다. 사용자 ID 는 남기지 않는다
+// (V22.9.43 — 지운 가계부의 사용자 ID 를 남기지 않는다). 운영자는 이 번호로 관리 화면 /admin/households/<번호> 를 열어 ‘남은 줄 정리’ 를 누른다.
+function rememberHouseholdCleanupPendingV229154(hid = "", steps = [], path = "/my/household/delete") {
+  if (!steps.length) return;
+  rememberOpsEvent({ kind: "household_cleanup_pending", severity: "warn", path, method: "POST", label: `가계부 ${hid}`, detail: `steps ${steps.join(",")}` });
+}
+
+// V22.9.154 재검토 #6·#8: 이미 지운 가계부의 남은 줄을 다시 정리한다(관리 화면 ‘남은 줄 정리’ — admin/admin-console-v229154.js). 가계부가 아직 있거나 있는지
+// 읽지 못하면 아무것도 지우지 않는다(있는 가계부의 줄은 삭제만 지운다). 단계는 삭제 뒤 정리와 같은 조건(이 가계부를 가리키는 줄만)이고 다시 해도 되는 일이다.
+// 돌려주는 값: { status, cleanupPending } — status 는 invalid(번호 꼴이 아님)·exists(가계부가 있음)·unreadable(있는지 읽지 못함)·done(정리함), cleanupPending 은
+// done 일 때 아직 남은 단계 이름(다 지웠으면 빈 배열 — 삭제 결과와 같은 이름). 호출: 확인 1 + 카드 목표 1 + 처리 기록 1 + 옛 연결표 3(+저장 1) + 위 정리 4
+// (+ 남은 방마다 약 10 — 몫이 모자라면 남기고 group_links) = 남은 줄이 없으면 10회로 한 요청의 한도(50회) 안이다.
+async function cleanupDeletedHouseholdLeftoversV229154(env, householdId = "", options = {}) {
+  const hid = canonicalHouseholdIdV229154(householdId);
+  if (!/^[A-Za-z0-9-]+$/.test(hid)) return { status: "invalid", cleanupPending: [] };
+  const path = String(options.opsPath || "/admin/households/clear-logs");
+  let rows;
+  try { rows = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id&limit=1`, { method: "GET" }); }
+  catch (_) { return { status: "unreadable", cleanupPending: [] }; }
+  if (!Array.isArray(rows)) return { status: "unreadable", cleanupPending: [] };
+  if (rows.length) return { status: "exists", cleanupPending: [] };
+  const pending = new Set();
+  try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(cardTargetsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+  catch (error) { pending.add("card_targets"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+  // 관리 처리 기록 줄(값에 참여자 사용자 ID) — 삭제가 잠금 안에서 지우는 것과 같은 조건.
+  try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`admin_log_v229154:${hid}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+  catch (error) { pending.add("admin_logs"); rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+  // 옛 연결표(방 키 → 가계부)에서 이 가계부를 가리키는 항목 — 삭제가 잠금 안에서 고치는 것과 같다. 고칠 것이 없으면 저장하지 않는다.
+  try {
+    await withSettingsRmwLease(env, "settings-rmw:kakao_group_links", async ({ assertFresh }) => {
+      const map = await fetchLegacyKakaoGroupLinkMap(env, true);
+      const stale = Object.keys(map).filter((key) => String(map[key]?.household_id || "") === hid);
+      if (!stale.length) return;
+      for (const key of stale) delete map[key];
+      assertFresh();
+      await saveSettingValue(env, kakaoGroupLinksSettingsKey(), JSON.stringify(map));
+    });
+  } catch (error) { pending.add("legacy_group_links"); rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household link cleanup pending" }); }
+  await sweepDeletedHouseholdRowsV229154(env, hid, pending, path);
+  const cleanupPending = [...pending];
+  rememberHouseholdCleanupPendingV229154(hid, cleanupPending, path);
+  return { status: "done", cleanupPending };
+}
+
 // V22.9.154 관리 화면(Codex 처음 검토 P1): options.expectedName 을 주면 되돌릴 수 없는 일(표식·삭제)을 하기 전에, 가계부 잠금 안에서 지금 이름을 다시 읽어
 // 그 값과 똑같을 때만 지운다(다르면 household_delete_name_changed). 관리 화면의 이름 바꾸기도 같은 가계부 잠금을 잡으므로 확인과 삭제 사이에 끼지 못한다.
+// V22.9.154 재검토 #6·#8: 돌려주는 값에 cleanupPending(지우지 못한 정리 단계 이름 — 다 지웠으면 빈 배열)을 담는다. 삭제는 끝났으니 정리 실패로 던지지 않고,
+// 부르는 쪽이 ‘삭제했지만 남은 줄이 있다’ 로 알린다(사용자: household_deleted_cleanup_pending, 관리 화면: 남은 줄 정리 단추). options.opsPath 는 운영 사건의 경로.
 async function purgeHouseholdData(env, householdId = "", options = {}) {
-  const hid = String(householdId || "").trim();
+  // V22.9.154 재검토 #7: 첫 잠금(가져오기 잠금) 전에 표준 번호로 바꾼다 — 사용자 삭제·관리 화면·예전 관리자 화면이 모두 같은 잠금·같은 줄을 정리한다.
+  const hid = canonicalHouseholdIdV229154(householdId);
   if (!hid) throw new Error("household_id_required");
   const lease = await claimOperationLease(env, { key: `transaction-import:${hid}`, owner: operationLeaseOwner("household-import-purge"), leaseSeconds: 60 });
   if (!lease.acquired) throw new Error("household_import_busy");
@@ -40945,6 +41255,9 @@ async function purgeHouseholdData(env, householdId = "", options = {}) {
 async function purgeHouseholdDataWithImportLease(env, householdId, importLease, options = {}) {
   const hid = String(householdId || "").trim();
   if (!hid) throw new Error("household_id_required");
+  // V22.9.154 재검토 #6·#8: 삭제(RPC) 뒤 지우지 못한 정리 단계 이름. 운영 사건의 경로는 부르는 화면(사용자 삭제·관리 화면·예전 관리자 화면)을 따른다.
+  const opsPath = String(options.opsPath || "/my/household/delete");
+  const pending = new Set();
   const readPurgeScope = async () => {
     const [members, markers, roomRows, linkRows, legacy] = await Promise.all([
       fetchPostgrestRows(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(hid)}&select=user_id&order=user_id.asc`, { maxRows: 1000 }),
@@ -41004,21 +41317,22 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
       if (!summary?.deleted) throw new Error("household_delete_not_confirmed");
       // New settings are cleaned under the same lease that guards their writers.
       try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(cardTargetsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
-      catch (error) { rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path: "/my/household/delete", method: "POST", detail: safeError(error) }); }
+      catch (error) { pending.add("card_targets"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path: opsPath, method: "POST", detail: safeError(error) }); }
       // V22.9.154: 관리 화면의 처리 기록 줄(admin_log_v229154:<가계부>:<시각> — 값에 참여자 사용자 ID)도 같은 잠금 안에서 지운다. 관리 화면은 기록을 이 가계부
       // 잠금 안에서만 쓰므로(admin/admin-console-v229154.js) 지운 뒤에 늦게 생기는 줄이 없다. 실패하면 운영 사건(정리 남음)으로 남긴다(호출 몫은 예전과 같다 — 옮겼을 뿐).
       if (/^[A-Za-z0-9-]+$/.test(hid)) {
         try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`admin_log_v229154:${hid}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
-        catch (error) { rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: "/my/household/delete", method: "POST", detail: safeError(error) }); }
+        catch (error) { pending.add("admin_logs"); rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: opsPath, method: "POST", detail: safeError(error) }); }
       }
       // V22.9.76 감사 G-2: 방 연결 행은 이미 잡은 방 잠금 안에서 한 번에 지운다. 값에 이 가계부가 적힌 행만 지우므로
       // 그사이 다른 가계부로 다시 연결된 방은 건드리지 않는다. 실패해도 삭제는 이미 끝났으니 기록만 남긴다
       // (남은 연결은 그 방의 다음 메시지가 가계부 없음을 보고 지운다).
-      const linkCleanupPending = () => rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path: "/my/household/delete", method: "POST", detail: "deleted household link cleanup pending" });
+      // V22.9.154 재검토 #6·#8: 실패한 단계 이름을 남긴다 — 방 연결 줄(group_links)은 아래 늦은 연결 정리가 이 가계부를 가리키는 줄을 모두 다시 읽어 지우면 풀린다.
+      const linkCleanupPending = (step) => { pending.add(step); rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path: opsPath, method: "POST", detail: "deleted household link cleanup pending" }); };
       if (current.linkKeys.length) {
         try {
           await supabase(env, `/rest/v1/accountbook_settings?key=in.(${current.linkKeys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&value=like.${encodeURIComponent(`*${hid}*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
-        } catch (error) { linkCleanupPending(); }
+        } catch (error) { linkCleanupPending("group_links"); }
       }
       if (current.legacyKeys.length) {
         try {
@@ -41030,7 +41344,7 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
             assertFresh(); mapFresh();
             await saveSettingValue(env, kakaoGroupLinksSettingsKey(), JSON.stringify(map));
           });
-        } catch (error) { linkCleanupPending(); }
+        } catch (error) { linkCleanupPending("legacy_group_links"); }
       }
       return { summary: { ...summary, importCleanupPending: false }, affectedMembers: current.members };
     }));
@@ -41045,54 +41359,15 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
     }
   }
   if (!purge) throw new Error("household_delete_not_confirmed");
-  if (/^[A-Za-z0-9-]+$/.test(hid)) {
-    // V22.9.154: 관리 화면의 처리 기록 줄은 위 잠금 안에서 지웠다(삭제와 함께).
-    // V22.9.154 통합: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:*)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(auth/room-reauth.js —
-    // 사용자 ID·가계부 번호가 든 줄, Codex 처음 검토 P1)을 한 번의 DELETE(PostgREST or 식)로 지운다. 따로 지우면 호출이 둘 늘어 방 6개에 이어진 가계부를
-    // 지우지 못했다(V22.9.153 은 6개까지). 실패해도 삭제는 끝났으니 기록만 남긴다(남은 본인 확인 줄은 10분 뒤 쓸 수 없고 다음 시작의 묵은 줄 정리가 지운다).
-    const leftoverLogic = [
-      ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:*`))}`),
-      roomReauthHouseholdRowsLogicV229154(hid),
-    ].filter(Boolean).join(",");
-    try { await supabase(env, `/rest/v1/accountbook_settings?or=(${leftoverLogic})`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
-    catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
-    // V22.9.43: 가계부마다 하나인 구성원 권한 줄도 지운다(소유자 사용자 ID 가 남지 않게).
-    try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(memberPolicySettingsKey(hid))}`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
-    catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
-  }
-
-  // Relational data is already committed atomically. External lookup mappings
-  // are cleaned afterwards and never make the successful deletion look failed.
-  // V22.9.76 감사 G-2: 방 연결은 잠금 안에서 이미 지웠다. 그사이 새로 연결된 방만 한 번의 조회로 찾아 정리한다
-  // (예전에는 모든 방의 연결 행 5,000줄과 옛 연결표를 다시 읽고 방마다 잠금을 잡았다).
-  try {
-    const late = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${hid}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 });
-    for (const row of late) {
-      const link = normalizeKakaoGroupLinkItem(row.value);
-      if (link?.household_id !== hid) continue;
-      // 방 하나를 정리하는 데 약 10회, 뒤의 선택 정리와 잠금 해제에 3회가 든다. 모자라면 남겨 두고 기록만 한다.
-      const budget = env.__AB_DB_BUDGET;
-      if (budget && budget.limit - budget.used < 14) throw new Error("household_link_cleanup_budget");
-      await removeKakaoGroupLink(env, link.group_key, { expectedHouseholdId: hid });
-    }
-  } catch (err) {
-    rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path: "/my/household/delete", method: "POST", detail: "deleted household link cleanup pending" });
-  }
-  // V22.9.37 감사 H5: 참여자마다 선택 상태를 읽고 지우던 왕복(참여자 수에 비례)을 조회 한 번·upsert 한 번으로 줄인다.
-  // purge RPC 가 같은 행을 지우므로 여기서는 늦게 남은 행만 비운다.
-  try {
-    const selections = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_selected_household_v2251:*")}&value=eq.${encodeURIComponent(hid)}&select=key&order=key.asc`, { maxRows: 1000 });
-    if (selections.length) {
-      await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(selections.map((row) => ({ key: String(row.key || ""), value: "" }))),
-      });
-    }
-  } catch (err) {
-    rememberOpsEvent({ kind: "household_selection_cleanup_failed", severity: "warn", path: "/my/household/delete", method: "POST", detail: "deleted household selection cleanup pending" });
-  }
-  return { ...safeObject(purge.summary), affectedMembers: purge.affectedMembers.length };
+  // V22.9.154: 관리 화면의 처리 기록 줄은 위 잠금 안에서 지웠다(삭제와 함께).
+  // V22.9.154 통합: 화면 기억 줄 둘(cursor:v1·home-layout:v1)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(auth/room-reauth.js — 사용자 ID·가계부 번호가 든 줄,
+  // Codex 처음 검토 P1)을 한 번의 DELETE(PostgREST or 식)로 지운다. 따로 지우면 호출이 둘 늘어 방 6개에 이어진 가계부를 지우지 못했다(V22.9.153 은 6개까지).
+  // 이어서 권한 줄·늦게 생긴 방 연결·1:1 선택을 정리한다. 실패해도 삭제는 끝났으니 던지지 않고 단계 이름을 남긴다(재검토 #6·#8 — sweepDeletedHouseholdRowsV229154,
+  // 관리 화면 ‘남은 줄 정리’ 와 같은 함수). 호출 수는 예전과 같다(운영 사건은 메모리에만 남는다).
+  await sweepDeletedHouseholdRowsV229154(env, hid, pending, opsPath);
+  const cleanupPending = [...pending];
+  rememberHouseholdCleanupPendingV229154(hid, cleanupPending, opsPath);
+  return { ...safeObject(purge.summary), affectedMembers: purge.affectedMembers.length, cleanupPending };
 }
 
 async function handleMyHouseholdDelete(request, env) {
@@ -41124,12 +41399,15 @@ async function handleMyHouseholdDelete(request, env) {
   }
   try {
     const result = await purgeHouseholdData(env, householdId);
-    const message = result.importCleanupPending ? "household_deleted_import_cleanup_pending" : "household_deleted";
+    // V22.9.154 재검토 #6·#8: 삭제 뒤 정리가 남았으면 ‘삭제했지만 일부 정리 항목을 지우지 못했다’ 로 알린다(운영 사건에 가계부 번호가 남는다).
+    const message = result.importCleanupPending ? "household_deleted_import_cleanup_pending" : result.cleanupPending?.length ? "household_deleted_cleanup_pending" : "household_deleted";
     return redirectResponseWithCookies(`/my/households?month=${encodeURIComponent(month)}&msg=${message}`, [clearHouseholdDeleteReauthCookie()]);
   } catch (err) {
     rememberOpsEvent({ kind: "household_delete_failed", severity: "error", path: "/my/household/delete", method: "POST", detail: safeError(err) });
     const detail = String(err?.message || "");
-    return redirectResponse(addQueryToUrl(back, { err: /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : detail === "household_purge_too_large" ? "household_delete_too_large" : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed" }));
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭(줄 수·범위·호출 몫)을 갈라 알린다.
+    const refusal = householdPurgeRefusalCodeV229154(err);
+    return redirectResponse(addQueryToUrl(back, { err: /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : refusal ? refusal : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed" }));
   }
 }
 
@@ -73617,7 +73895,7 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   admin_member_code_mismatch: "확인한 사람과 회원 번호가 맞지 않아 넣지 않았어요. 회원 번호로 다시 찾아 주세요.",
   admin_role_invalid: "고를 수 없는 역할이에요.",
   admin_find_url_no_id: "붙여 넣은 주소에서 가계부 id·회원 번호를 찾지 못했어요. 주소의 채팅 키로는 찾지 않아요.",
-  admin_logs_cleared: "지운 가계부에 남아 있던 처리 기록을 지웠어요.",
+  admin_logs_cleared: "지운 가계부에 남아 있던 줄을 정리했어요.",
   deleted_logs_left: "가계부는 영구 삭제했어요. 다만 이 가계부의 처리 기록 줄(참여자 id 가 들어 있어요)을 지우지 못했어요 — 아래 ‘남은 처리 기록 지우기’ 를 눌러 주세요.",
   owner_transfer_rolled_back: "소유자를 바꾸지 못해 원래대로 돌려놓았어요. 잠시 뒤 다시 해 주세요.",
   member_code_invalid: "회원 번호는 MB-XXXX-XXXX 꼴이에요.",
@@ -73630,6 +73908,13 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   backup_too_large: "기록이 4만 건을 넘어 CSV 한 파일로 만들 수 없어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
   owner_transfer_partial: "소유자 바꾸기가 끝까지 되지 않아 지금 소유자가 여러 명이에요. 아래 ‘소유자 바꾸기’ 에서 남길 한 사람을 골라 주세요.",
   household_delete_too_large: "이어진 단톡방·첫 기록 표식이 많아 한 요청의 저장소 호출 한도(50번) 안에서 지울 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
+  // V22.9.154 재검토 #27: 지우지 않은 까닭을 가른다 — 위는 이 요청의 호출 몫, 아래 둘은 한 번에 읽을 수 있는 줄 수와 지울 범위.
+  household_delete_rows_too_many: "참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 다 읽을 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
+  household_delete_scope_too_large: "이어진 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 지울 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
+  // V22.9.154 재검토 #6·#8: 삭제는 끝났는데 뒤따르는 정리 가운데 지우지 못한 줄이 남았다(공용 삭제 결과 cleanupPending).
+  deleted_cleanup_left: "가계부는 지웠지만 정리하지 못한 줄이 남았어요(화면 기억·카카오톡 본인 확인·권한·채팅방 연결 표시 가운데). 아래 ‘남은 줄 정리’ 를 눌러 주세요.",
+  // V22.9.154 재검토 #27: CSV — 4만 건을 넘은 것(backup_too_large)과 이 요청의 호출 몫이 모자란 것을 가른다.
+  backup_budget: "한 요청의 저장소 호출 한도(50번) 안에서 기록을 끝까지 읽지 못해 CSV 를 만들지 않았어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -74263,13 +74548,21 @@ async function adminConsoleMissingHouseholdPageV229154(env, url, id) {
     : "";
   // 방금 지운 가계부(삭제 뒤 기록 줄 정리가 실패해 이 주소로 온 때)면 삭제는 끝났다고, 그 사이 기록 줄을 지웠으면 ‘영구 삭제했어요’ 만 알린다.
   const justDeleted = url.searchParams.get("msg") === "deleted_logs_left";
-  const lead = justDeleted
+  // V22.9.154 재검토 #6·#8: 처리 기록 밖의 정리(화면 기억·본인 확인·권한·채팅방 연결 표시 …)가 남아 이 주소로 왔으면 그렇다고 알리고 [남은 줄 정리] 를 둔다
+  // (모든 단계를 같은 조건으로 다시 한다 — 이미 정리됐으면 그대로 끝난다). 화면을 연 것만으로는 지우지 않는다(POST).
+  const cleanupLeft = url.searchParams.get("msg") === "deleted_cleanup_left";
+  const cleanupForm = cleanupLeft && ADMIN_CONSOLE_UUID_RE_V229154.test(id)
+    ? `<section class="adcPanel"><h2>남은 줄 정리</h2><p class="adcMuted">가계부를 지운 뒤 정리하지 못한 줄을 같은 조건으로 다시 지워요. 이 id 의 가계부가 다시 있으면 아무것도 지우지 않아요.</p><form method="post" action="/admin/households/clear-logs" class="adcInline"><input type="hidden" name="household_id" value="${escapeHtml(id)}"/><button class="adcBtn danger" type="submit">남은 줄 정리</button></form></section>`
+    : "";
+  const lead = cleanupLeft
+    ? `<div class="adcNotice adcInfo" role="status">${escapeHtml(ADMIN_CONSOLE_MESSAGES_V229154.deleted_cleanup_left)}</div>`
+    : justDeleted
     ? `<div class="adcNotice ${orphan ? "adcInfo" : "adcOk"}" role="status">${escapeHtml(ADMIN_CONSOLE_MESSAGES_V229154[orphan ? "deleted_logs_left" : "deleted"])}</div>`
     : `<div class="adcNotice adcErr" role="alert">${escapeHtml(ADMIN_CONSOLE_MESSAGES_V229154.admin_household_not_found)}</div>`;
   // 주소의 msg·err 안내는 위 한 줄이 대신한다 — 틀(adminConsoleNoticeV229154)이 같은 글을 한 번 더 그리지 않게 뺀 주소를 넘긴다.
   const plain = new URL(url.toString());
   for (const key of ["msg", "err", "log"]) plain.searchParams.delete(key);
-  return htmlResponse(adminConsolePageV229154({ title: "가계부", active: "households", url: plain, body: `${lead}${extra}<p><a class="adcBtn" href="/admin/find">찾기로</a> <a class="adcBtn" href="/admin/households">가계부 목록</a></p>` }), 404);
+  return htmlResponse(adminConsolePageV229154({ title: "가계부", active: "households", url: plain, body: `${lead}${cleanupForm || extra}<p><a class="adcBtn" href="/admin/find">찾기로</a> <a class="adcBtn" href="/admin/households">가계부 목록</a></p>` }), 404);
 }
 
 async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") {
@@ -74410,9 +74703,13 @@ async function handleAdminHouseholdCsvV229154(request, env, url) {
     hid = String(household.id);
     members = await fetchHouseholdMembers(env, hid);
     rawRows = await fetchAdminRowsRange(env, { householdId: hid, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true });
+    // V22.9.154 재검토 #1: 명단(1,000줄에서 잘림) 밖의 지금 참여자가 ‘이전 구성원’ 으로 나가지 않게, 기록에 나온 그런 사람의 참여 줄을 따로 읽는다(잘렸을 때만).
+    members = await completeSpenderMembersV229154(env, hid, rawRows, members);
   } catch (err) {
     if (isRowsChangedDuringReadError(err)) return back("backup_rows_changed");
-    if (isRowLimitExceededError(err)) return back("backup_too_large");
+    // V22.9.154 재검토 #27: 4만 건 한도를 넘은 것과 이 요청의 호출 몫이 모자란 것(4만 건 이하여도)을 가른다.
+    if (isRowLimitExceededError(err)) return back(err?.budget ? "backup_budget" : "backup_too_large");
+    if (String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") return back("backup_budget");
     rememberOpsEvent({ kind: "admin_console_csv_failed", severity: "warn", path: "/admin/households/backup.csv", method: "GET", detail: safeError(err) });
     return back("admin_action_failed");
   }
@@ -74915,43 +75212,49 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
   } else if (!typed || typed.toLowerCase() !== adminConsoleShortIdV229154(hid).toLowerCase()) {
     return adminConsoleBackV229154(hid, "err=admin_delete_id_mismatch");
   }
+  let result;
   try {
-    await purgeHouseholdData(env, hid, { expectedName: storedName });
+    result = await purgeHouseholdData(env, hid, { expectedName: storedName, opsPath: "/admin/households/delete" });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_household_delete_failed", severity: "error", path: "/admin/households/delete", method: "POST", detail: safeError(err) });
     const detail = String(err?.message || "");
     if (/settings_rmw_household_missing/.test(safeError(err))) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭(줄 수·범위·호출 몫)을 갈라 알린다.
+    const refusal = householdPurgeRefusalCodeV229154(err);
     const code = /^(household_import_pending|household_import_busy|household_delete_name_changed)$/.test(detail) ? detail
-      : detail === "household_purge_too_large" ? "household_delete_too_large"
+      : refusal ? refusal
         : isUncertainStorageWrite(err) ? "db_write_unknown"
           : /settings_rmw_busy/.test(detail) ? "admin_busy" : "household_delete_failed";
     return adminConsoleBackV229154(hid, `err=${code}`);
   }
   // 지운 가계부에는 처리 기록 줄을 새로 쓰지 않는다(삭제가 그 가계부의 기록 줄을 잠금 안에서 모두 지웠고 상세도 열리지 않는다). 운영 사건에만 남긴다.
   rememberOpsEvent({ kind: "admin_household_deleted", severity: "info", path: "/admin/households/delete", method: "POST", detail: "admin console delete" });
-  // 잠금 안의 기록 줄 정리가 실패했으면(운영 사건 admin_log_cleanup_pending — 그 사건에는 가계부 id 가 없다) 그 id 의 주소로 보내 남은 줄을 바로 지우게 한다
-  // (Codex 처음 검토 P1: 정리가 따로 필요하면 다시 할 수 있어야 한다). 지운 가계부에는 늦게 생기는 줄이 없어(기록은 가계부가 있을 때 그 잠금 안에서만 쓴다) 한 번 보면 된다.
-  if (hasDatabaseRoom(env, 1)) {
-    let leftover = false;
-    try { leftover = safeArray(await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${ADMIN_CONSOLE_LOG_PREFIX_V229154}${hid}:*`)}&select=key&limit=1`, { method: "GET" })).length > 0; } catch (_) { leftover = false; }
-    if (leftover) return redirectResponse(`/admin/households/${encodeURIComponent(hid)}?msg=deleted_logs_left`);
-  }
+  // V22.9.154 재검토 #6·#8: 지운 뒤의 정리 결과는 공용 삭제가 돌려준다(cleanupPending — 지우지 못한 단계 이름). 남았으면 그 id 의 주소로 보내 그 자리에서 알리고
+  // [남은 줄 정리]·[남은 처리 기록 지우기] 단추를 둔다(운영 사건 household_cleanup_pending 에도 가계부 id 가 남는다). 예전처럼 지운 뒤 처리 기록 줄을 다시 읽지
+  // 않는다 — 읽기가 실패하거나 호출 몫이 없으면 남은 줄을 알리지 못했고, 처리 기록 밖의 정리(화면 기억·본인 확인·권한 줄)는 보지 않았다.
+  const pendingSteps = safeArray(result?.cleanupPending);
+  if (pendingSteps.length) return adminConsoleBackV229154(hid, `msg=${pendingSteps.every((step) => step === "admin_logs") ? "deleted_logs_left" : "deleted_cleanup_left"}`);
   return redirectResponse("/admin/households?msg=deleted");
 }
 
-// 없는 가계부에 남은 처리 기록 줄 지우기(지울 때 정리하지 못한 줄 — 운영 사건 admin_log_cleanup_pending). 가계부가 있으면 지우지 않는다.
+// 없는 가계부에 남은 줄 정리(지울 때 정리하지 못한 줄 — 운영 사건 household_cleanup_pending·admin_log_cleanup_pending). 가계부가 있거나 있는지 읽지 못하면
+// 아무것도 지우지 않는다. V22.9.154 재검토 #6·#8: 처리 기록 줄만이 아니라 삭제 뒤 정리의 모든 단계(cleanupDeletedHouseholdLeftoversV229154 — 처리 기록·화면 기억·
+// 카카오톡 본인 확인·권한·카드 목표·채팅방 연결 표시·1:1 선택)를 같은 조건으로 다시 한다. 다 지우면 목록으로, 남으면 그 id 의 주소로 돌아가 다시 알린다.
 async function handleAdminHouseholdClearLogsV229154(request, env) {
   const { householdId } = await adminConsoleFormV229154(request);
   const id = adminConsoleUuidLowerV229154(householdId);
   if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  let outcome;
   try {
-    const row = await adminConsoleHouseholdRowV229154(env, id);
-    if (row) return adminConsoleBackV229154(String(row.id));
-    await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${ADMIN_CONSOLE_LOG_PREFIX_V229154}${id}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    outcome = await cleanupDeletedHouseholdLeftoversV229154(env, id, { opsPath: "/admin/households/clear-logs" });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: "/admin/households/clear-logs", method: "POST", detail: safeError(err) });
     return adminConsoleBackV229154(id, "err=admin_action_failed");
   }
+  if (outcome?.status === "exists") return adminConsoleBackV229154(id);
+  if (outcome?.status !== "done") return adminConsoleBackV229154(id, "err=admin_action_failed");
+  const left = safeArray(outcome.cleanupPending);
+  if (left.length) return adminConsoleBackV229154(id, `msg=${left.every((step) => step === "admin_logs") ? "deleted_logs_left" : "deleted_cleanup_left"}`);
   return redirectResponse("/admin/households?msg=admin_logs_cleared");
 }
 
