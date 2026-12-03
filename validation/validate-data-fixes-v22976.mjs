@@ -501,6 +501,8 @@ await section("D-27", async () => {
 // 방마다 잠금을 다시 잡고 표식·연결 행·옛 연결표를 하나씩 고치느라 방 2개부터 저장소 호출이 한 요청 한도(50회)를 넘었다.
 // 그러면 잠금 해제와 연결 정리가 빠진 채 "삭제됨"으로 끝나, 그 방은 잠금이 풀릴 때까지 쓸 수 없고 삭제된 가계부를 가리키는
 // 연결 행이 남았다. 이제 방 6개까지는 한도 안에서 끝나고, 그보다 많으면 아무것도 지우지 않고 이유를 알린다.
+// (V22.9.154: 관리 처리 기록 줄·카카오톡 본인 확인 줄 정리가 더해졌지만, 본인 확인 줄은 화면 기억 줄과 한 번의 DELETE 로 지워 호출 몫이 V22.9.153 과 같다 —
+//  방 6개까지 지우고 7개부터 시작하지 않는다. 통합 전 두 갈래는 방 5개까지만 지웠다: 방 6개 장면을 더해 그 경계를 고정한다.)
 const jsonResponse = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
 const cookiePairs = (headers) => headers.getSetCookie().map((value) => value.split(";")[0]);
 async function householdDeleteReauthCookie(fx) {
@@ -542,14 +544,17 @@ async function deleteHome(fx, { inject } = {}) {
 }
 
 await section("G-2", async () => {
-  for (const count of [0, 2, 5]) {
+  for (const count of [0, 2, 5, 6]) {
     await fixture(async (fx) => withClock("2026-07-15", async () => {
       const rooms = await linkRooms(fx, `g2-room-${count}`, count);
       eq(rooms.length, count, `G-2 방 ${count}개를 이 가계부에 연결했다`);
       const del = await deleteHome(fx);
       ok(del.decoded.includes("msg=household_deleted"), `G-2 방 ${count}개: 삭제가 끝났다고 답한다 (${del.decoded.slice(0, 90)})`);
       ok(!homeExists(fx), `G-2 방 ${count}개: 가계부가 지워졌다`);
-      ok(del.requests <= 46, `G-2 방 ${count}개: 저장소 호출이 한 요청 한도(50회) 안에서 여유 있게 끝난다 (${del.requests}회)`);
+      // V22.9.154: 지운 가계부를 가리키는 줄 정리가 둘 더해졌다 — 관리 처리 기록 줄(admin_log_v229154, 잠금 안)과 카카오톡 본인 확인 줄(room_reauth_v229154,
+      // Codex 처음 검토 P1). 본인 확인 줄은 화면 기억 줄 둘과 한 번의 DELETE 로 지우고, 관리 처리 기록 줄은 접두 정리 하나를 잠금 안으로 옮긴 것이라
+      // 호출 수가 V22.9.153 과 같다(방 5개 45회·6개 47회 — 운영 알림 몫 2 를 더해도 50 안).
+      ok(del.requests <= (count >= 6 ? 47 : 46), `G-2 방 ${count}개: 저장소 호출이 한 요청 한도(50회) 안에서 여유 있게 끝난다 (${del.requests}회)`);
       eq(activeLocks(fx).join(","), "", `G-2 방 ${count}개: 삭제 뒤 풀리지 않은 잠금이 없다`);
       eq(linkRowsFor(fx, HH).join(","), "", `G-2 방 ${count}개: 삭제된 가계부를 가리키는 방 연결 행(옛 연결표 포함)이 남지 않는다`);
       for (const room of rooms) {

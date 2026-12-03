@@ -11,7 +11,8 @@ import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { firstPasswordConsequenceTextV229131, verifyUserSession } from "../auth/user-session.js";
 import {
   clearHouseholdDeleteReauthCookie, hasBackupLoginIdentity, hasKakaoLoginIdentity,
-  passwordReauthErrorCodeV229126, verifyHouseholdDeleteReauth, verifyPasswordReauth,
+  identityLinksLoaderV229154, passwordReauthErrorCodeV229126, verifyHouseholdDeleteReauth,
+  verifyPasswordReauth,
 } from "../auth/identity-reauth.js";
 import { fetchUserById, withKakaoUserLifecycleLease } from "../data/users-household-create.js";
 import {
@@ -28,7 +29,8 @@ import { withSupporterAccentCookieV229121 } from "./supporter-accent.js";
 import { renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { myNavCss, renderMySideNav } from "../web/login-page-side-nav.js";
 import {
-  householdReauthViaRoomV229154, roomReauthReachableV229154, roomReauthStartFormV229154,
+  householdReauthViaRoomV229154, roomReauthOpenChatNoteV229154, roomReauthReachableV229154,
+  roomReauthStartFormV229154,
 } from "../auth/room-reauth.js";
 import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { markKakaoChatFirstHistory } from "../kakao/identity-chat-first.js";
@@ -73,11 +75,13 @@ async function ownerTransferReauthStateV229126(request, env, userId, user, selec
   const kakaoLookup = {};
   // V22.9.154: 카카오톡 채팅으로 기록하는 계정이면 ‘카카오톡에서 본인 확인’ 을 둔다(auth/room-reauth.js — 읽기 실패는 roomLookup.unavailable).
   const roomLookup = {};
+  // V22.9.154(Codex 검토 P2): 세 판정이 전역 식별 링크 표를 한 번만 읽는다(같은 요청 안에서 읽은 것을 함께 쓴다).
+  const identityLinksV229154 = identityLinksLoaderV229154(env);
   const [hasLocalLogin, hasKakaoLogin, kakaoVerified, roomReachable] = await Promise.all([
-    hasBackupLoginIdentity(env, user, localLookup),
-    hasKakaoLoginIdentity(env, user, kakaoLookup),
+    hasBackupLoginIdentity(env, user, localLookup, { identityLinks: identityLinksV229154 }),
+    hasKakaoLoginIdentity(env, user, kakaoLookup, { identityLinks: identityLinksV229154 }),
     verifyHouseholdDeleteReauth(request, env, userId, selected.id, "owner-transfer"),
-    roomReauthReachableV229154(env, user, roomLookup),
+    roomReauthReachableV229154(env, user, roomLookup, { identityLinks: identityLinksV229154 }),
   ]);
   // V22.9.126 FC-9: 카카오 본인 확인 시작은 카카오톡 인앱 브라우저에서 막힌다(kakao-oauth.js 와 같은 판정) — 그 화면에서는 갈 길을 따로 적는다.
   const inApp = /KAKAOTALK/i.test(request.headers.get("user-agent") || "");
@@ -225,7 +229,8 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
     // V22.9.126 FC-9 4차: 한쪽 읽기가 실패했고 남은 쪽에서도 수단을 찾지 못했으면 ④ 대신 새로고침 한 줄(삭제 칸과 같은 판정).
     if (reauth.lookupFailed || reauth.roomLookupFailed) return reloadBox;
     // V22.9.154: 비밀번호·카카오 로그인이 없는 방 계정(오픈채팅방 소유자 등) — 카카오톡에서 본인 확인이 첫 길이다(1:1 채팅 계정도 같은 길을 쓸 수 있다).
-    if (transferRoomStart) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 양도 단추가 열려요.</p>${transferRoomStart}</div>`;
+    // Codex 검토(P2): 확인하는 것은 보낸 사람의 카카오톡 계정이다(같은 계정으로 기록하는 방이면 어느 방이든) — 안내도 그 사실대로.
+    if (transferRoomStart) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 계정으로 기록하는 카카오톡 채팅방에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 양도 단추가 열려요. ${escapeHtml(roomReauthOpenChatNoteV229154())}</p>${transferRoomStart}</div>`;
     // V22.9.126 FC-9 2차: 채팅만 쓰는 소유자(비밀번호·카카오 로그인 없음)가 실제로 갈 수 있는 길 — 웹 연결 코드(5분 본인 확인) → 내 계정·보안에서
     // 첫 비밀번호 저장 → 이 화면으로 돌아와 그 비밀번호로 양도. 단추는 코드 칸을 열고, 코드 뒤 내 계정·보안, 저장 뒤 이 화면으로 돌아오게 한다.
     const transferClaimUrl = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(`/my/backup-login?return_to=${encodeURIComponent(returnTo)}`)}#kakao-claim-start`;

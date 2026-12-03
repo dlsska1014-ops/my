@@ -3,6 +3,7 @@
 //  사용자(2026-11-17): "앱 승인 담당자가 말했듯 웹 가계부 열기 누르면 로그인 없이 바로 가계부가 열려야해", "pc에서도 바로 열리게 해줘".
 //  E-1 답 카드의 단추 주소는 /my?room=<그 방 가계부 번호> 다(방 표식). 1:1 답과 구성원이 아닌 때는 예전 주소 그대로다.
 //  E-2 표식만 온 길(값 없음)에서 세션이 있으면: 그 가계부를 읽을 수 있을 때 그 가계부 홈, 아니면 표식을 뺀 /my — ‘찾을 수 없음’ 을 내지 않고 권한을 넓히지도 않는다.
+//      (V22.9.154 Codex 처음 검토: ‘아니면’ 은 ‘이 링크로 가계부를 열 수 없어요’ 안내 — 지운 가계부와 구별하지 않는다. 안내의 ‘내 가계부 열기’ 가 /my.)
 //  E-3 세션이 없고 카카오톡 밖의 브라우저면: 기본은 로그인 화면이다(그 방 가계부로 돌아올 주소를 갖는다 — E-8). 운영 변수 KAKAO_ROOM_QUIET_LOGIN 을 켠 곳에서는
 //      화면 없는 카카오 로그인을 한 번 해 본다. 되면 그 방 가계부가 열리고, 안 되면 로그인 화면이다. 이미 해 봤거나(ab_kakao_auto) 꺼 두었거나 설정이 없으면
 //      바로 로그인 화면이다. 새 계정은 만들지 않는다. (E-3·E-4·E-5·E-7 의 화면 없는 로그인 장면은 그 변수를 켠 픽스처에서 본다.)
@@ -116,6 +117,14 @@ const tapped = (path, { user = U1, room = ROOM, appUserId = "1801267359" } = {})
   return `${url.pathname}${url.search}`;
 };
 const issuesSession = (cookies) => cookies.some((line) => /^ab_user=[^;]/.test(line));
+// V22.9.154(Codex 처음 검토 P2 — 지운 방의 옛 단추가 PC 에서 말없이 /my·로그인으로 갔다): 세션이 있는데 표식의 가계부를 읽을 수 없으면 서명한 안내 주소
+// (/my?room_gone=…)로 가고, 그 화면은 ‘이 링크로 가계부를 열 수 없어요’ 와 ‘내 가계부 열기’(/my) 단추다. 지운 가계부와 같은 안내라 권한도 있는지도 드러내지 않는다.
+async function accountNoticeV229154(fx, res, jar) {
+  if (!(res.status === 303 && res.location.startsWith("/my?room_gone="))) return { ok: false, title: `${res.status} ${res.location.slice(0, 40)}` };
+  const view = await go(fx, res.location, { jar });
+  const title = (view.html.match(/<h1[^>]*>([^<]*)<\/h1>/) || [])[1] || "";
+  return { ok: view.status === 200 && title === "이 링크로 가계부를 열 수 없어요" && view.html.includes("지금 로그인한 계정으로는 이 링크의 가계부를 열 수 없어요.") && view.html.includes('href="/my">내 가계부 열기</a>') && !issuesSession(view.cookies), title };
+}
 const userByKey = (fx, key) => fx.db.users.find((user) => user.kakao_user_key === key);
 const events = (kind) => (globalThis.__AB_OPS_EVENTS || []).filter((event) => event.kind === kind);
 const lastRoomOpen = () => events("kakao_room_open").at(-1)?.detail || "";
@@ -238,12 +247,14 @@ await roomFixture(async (fx, { u1, u3, hh, hhB }) => {
   check(() => eq(lastEntry(), "session_readable", "E-2 운영 이벤트 session_readable"), "session readable event");
   const home = await go(fx, open.location, { jar: owner });
   check(() => ok(home.status === 200 && home.html.includes(ROOM_HOUSEHOLD_NAME), "E-2 그 방 가계부 홈이 열린다"), "session home");
-  // 남의 방 표식: 열리지 않고, ‘찾을 수 없음’ 도 아니고, 자기 가계부로 간다.
+  // 남의 방 표식: 열리지 않고, ‘찾을 수 없음’ 도 아니다. V22.9.154(Codex 처음 검토 P2): 말없이 /my 로 보내지 않고 ‘이 링크로 가계부를 열 수 없어요’
+  // 안내로 끝낸다(지운 방의 옛 단추와 같은 안내 — 권한·있는지 드러내지 않음). 안내의 ‘내 가계부 열기’(/my)로 자기 가계부가 열린다.
   const foreign = await go(fx, entryPath(hhB), { jar: owner });
-  check(() => ok(foreign.status === 303 && foreign.location === "/my", `E-2 읽을 수 없는 가계부의 표식: 표식을 뺀 /my 로(${foreign.status} ${foreign.location})`), "session foreign");
   check(() => eq(lastEntry(), "session_other", "E-2 운영 이벤트 session_other"), "session foreign event");
-  const own = await go(fx, foreign.location, { jar: owner });
-  check(() => ok(own.status === 303 && own.location.includes(`household_id=${hh}`) && !own.location.includes(hhB), `E-2 그 뒤에는 자기 가계부가 열린다(${own.location})`), "session foreign own");
+  const foreignNotice = await accountNoticeV229154(fx, foreign, owner);
+  check(() => ok(foreignNotice.ok, `E-2 읽을 수 없는 가계부의 표식: ‘이 링크로 가계부를 열 수 없어요’ 안내로(${foreignNotice.title})`), "session foreign");
+  const own = await go(fx, "/my", { jar: owner });
+  check(() => ok(own.status === 303 && own.location.includes(`household_id=${hh}`) && !own.location.includes(hhB), `E-2 안내의 ‘내 가계부 열기’(/my)로 가면 자기 가계부가 열린다(${own.location})`), "session foreign own");
   // 직접 적은 남의 가계부 번호는 예전처럼 ‘찾을 수 없음’ 이다(표식이 그 규칙을 바꾸지 않는다).
   const explicit = await go(fx, `/app?household_id=${hhB}`, { jar: owner });
   check(() => ok(explicit.status === 404 || explicit.status === 403, `E-2 직접 적은 남의 가계부 번호는 예전처럼 열리지 않는다(${explicit.status})`), "explicit foreign");
@@ -251,7 +262,8 @@ await roomFixture(async (fx, { u1, u3, hh, hhB }) => {
   const outsider = await chatSession(fx, U3, ROOM_B).catch(() => null);
   if (outsider) {
     const tried = await go(fx, entryPath(hh), { jar: outsider });
-    check(() => ok(tried.status === 303 && tried.location === "/my" && outsider.user() === u3.id, "E-2 다른 방 사람: 이 방 가계부가 열리지 않고 세션도 그대로"), "outsider");
+    const triedNotice = await accountNoticeV229154(fx, tried, outsider);
+    check(() => ok(triedNotice.ok && outsider.user() === u3.id, `E-2 다른 방 사람: 이 방 가계부가 열리지 않고(V22.9.154 — 안내) 세션도 그대로(${triedNotice.title})`), "outsider");
   } else failures.push("outsider session: U3 chat session not issued");
   // 모양이 틀린 표식·두 번 온 표식은 버린다.
   // 독립 검토 3: UUID 모양이 아닌 값(잘린 복사·손으로 친 값·대문자·남이 꾸민 값)은 역할을 읽기 전에 버린다 — 저장소에 묻지 않고 /my 로 간다.
@@ -537,7 +549,9 @@ await roomFixture(async (fx, { u1, u3, hh, hhB, server }) => {
   const manualBack = await go(fx, `/auth/kakao/callback?code=qa-code&state=${encodeURIComponent(new URL(manual.location || "/", BASE).searchParams.get("state") || "")}`, { jar: manualJar, site: "cross-site" });
   check(() => ok(manualBack.location === entryPath(hh) && manualJar.user() === u3.id, "E-7 직접 누른 로그인은 예전처럼 들어간다(그 방을 못 읽어도)"), "manual still logs in");
   const manualLand = await go(fx, manualBack.location, { jar: manualJar, site: "cross-site" });
-  check(() => eq(manualLand.location, "/my", "E-7 그 뒤 표식 길은 읽을 수 없는 방 대신 자기 가계부로 보낸다"), "manual lands own");
+  // V22.9.154(Codex 처음 검토 P2): 그 방을 못 읽는 계정이면 말없이 /my 로 보내지 않고 ‘이 링크로 가계부를 열 수 없어요’ 안내(단추 = /my)로 끝낸다.
+  const manualNotice = await accountNoticeV229154(fx, manualLand, manualJar);
+  check(() => ok(manualNotice.ok && manualJar.user() === u3.id, `E-7 그 뒤 표식 길은 읽을 수 없는 방을 열지 않고 안내(단추 = 자기 가계부)로 보낸다(${manualNotice.title})`), "manual lands own");
   void u1;
 });
 await roomFixture(async (fx, { hh, server }) => {
@@ -723,7 +737,8 @@ await roomFixture(async (fx, { hh, hhB }) => {
   check(() => ok(staleNoUser.location === entryPath(hhB) && lastRoomOpen() === "no_user_key", `E-8 사용자 키 없는 링크의 옛 표식은 남는다(알려진 한계 — 읽을 수 있는 사람에게만 열린다): ${staleNoUser.location}`), "stale marker pc limitation");
   const owner = await chatSession(fx, U1);
   const land = await go(fx, staleNoUser.location, { jar: owner });
-  check(() => eq(land.location, "/my", "E-8 그 표식의 가계부를 읽을 수 없는 사람에게는 열리지 않는다"), "stale marker not readable");
+  const landNotice = await accountNoticeV229154(fx, land, owner);
+  check(() => ok(landNotice.ok, `E-8 그 표식의 가계부를 읽을 수 없는 사람에게는 열리지 않는다(V22.9.154 — ‘이 링크로 가계부를 열 수 없어요’ 안내)(${landNotice.title})`), "stale marker not readable");
   void hh;
 });
 

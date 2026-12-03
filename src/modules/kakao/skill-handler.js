@@ -28,7 +28,8 @@ import { kakaoBudgetStatusParts } from "../domain/budgets.js";
 import { kakaoPrivateWebLinkReply } from "../auth/kakao-web-claim.js";
 import { afterKakaoSkillIdentityWork } from "../auth/kakao-account-link.js";
 import {
-  kakaoRoomReauthReplyV229154, parseRoomReauthUtteranceV229154,
+  kakaoRoomReauthReplyV229154, parseRoomReauthUtteranceV229154, roomReauthGuardTextV229154,
+  roomReauthMonitorTextV229154,
 } from "../auth/room-reauth.js";
 import {
   kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText, kakaoSkillSafeFallbackText,
@@ -174,7 +175,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
       };
       userKey = getKakaoUserKey(payload);
       utterance = rawUtterance;
-      rememberSkillEvent({ kind: "raw_text_test", user_key: userKey, utterance, detail: "invalid JSON accepted as test utterance" });
+      rememberSkillEvent({ kind: "raw_text_test", user_key: userKey, utterance: parseRoomReauthUtteranceV229154(utterance) ? roomReauthMonitorTextV229154() : utterance, detail: "invalid JSON accepted as test utterance" });
     } else {
       abMonitorOutcome(env, "error");
       // V22.9.148(Codex 3차 검토): JSON 해석 오류 문구에는 본문 일부가 그대로 들어간다(V8: Unexpected token '시', "시험 병원 진료비" is not valid JSON) —
@@ -184,9 +185,14 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     }
   }
 
+  // V22.9.154(Codex 검토 P1·P2): ‘본인확인 123456’ 명령(auth/room-reauth.js — 말 전체가 정확히 그 꼴일 때만)은 번호가 든 말이다. 관제·중복 사건에는
+  // 고정된 명령 이름만 넘기고(번호가 원문으로도 지문으로도 남지 않게), 되풀이 막기·늦은 답은 보낸 말을 예시로 싣는 공통 문장 대신 번호 없는 본인 확인
+  // 답을 쓴다. 되풀이 막기의 열쇠(이 Worker 메모리)는 원문으로 가른다(다른 번호끼리 막지 않게).
+  const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(utterance);
+  const loggedUtteranceV229154 = roomReauthCommandV229154 ? roomReauthMonitorTextV229154() : utterance;
   if (isKakaoQaPayload(payload) && !(await kakaoQaRequestAllowed(request, env))) {
     abMonitorOutcome(env, "fallback");
-    rememberSkillEvent({ kind: "qa_payload_blocked", user_key: userKey, utterance, detail: "production skill rejected a QA identity" });
+    rememberSkillEvent({ kind: "qa_payload_blocked", user_key: userKey, utterance: loggedUtteranceV229154, detail: "production skill rejected a QA identity" });
     return kakaoText(kakaoSkillSafeFallbackText(origin));
   }
 
@@ -203,23 +209,23 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
 
   const skillStartedAt = Date.now();
   const requestId = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : randomEntityId("req");
-  const intentMatch = detectKakaoNaturalIntent(utterance);
+  const intentMatch = detectKakaoNaturalIntent(loggedUtteranceV229154);
   const blockName = String(payload?.userRequest?.block?.name || payload?.intent?.name || "").slice(0, 100);
-  rememberSkillEvent({ kind: "received", user_key: userKey, utterance, detail: `request_id=${requestId}; version=${APP_VERSION}; intent=${intentMatch.intent}; confidence=${intentMatch.confidence}` });
+  rememberSkillEvent({ kind: "received", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; version=${APP_VERSION}; intent=${intentMatch.intent}; confidence=${intentMatch.confidence}` });
 
   const rate = checkSkillRateLimit(userKey, env);
   if (!rate.ok) {
     abMonitorOutcome(env, "fallback");
-    rememberSkillEvent({ kind: "rate_limited", user_key: userKey, utterance, detail: `${rate.count}/${rate.limit}` });
+    rememberSkillEvent({ kind: "rate_limited", user_key: userKey, utterance: loggedUtteranceV229154, detail: `${rate.count}/${rate.limit}` });
     return kakaoGroupCompatibleResponse(rateLimitedKakaoText(origin), payload, origin);
   }
 
   const repeat = checkKakaoRepeatGuard(userKey, utterance, env, payload);
   if (!repeat.ok) {
     abMonitorOutcome(env, "ok");
-    rememberSkillEvent({ kind: "repeat_guard", user_key: userKey, utterance, detail: `${repeat.elapsedMs}ms` });
-    rememberDuplicateEvent({ kind: "kakao_repeat", source: "kakao_skill", user_id: userKey, detail: utterance, path: "/skill", method: "POST" });
-    return kakaoGroupCompatibleResponse(kakaoText(kakaoRepeatGuardText(origin, utterance)), payload, origin);
+    rememberSkillEvent({ kind: "repeat_guard", user_key: userKey, utterance: loggedUtteranceV229154, detail: `${repeat.elapsedMs}ms` });
+    rememberDuplicateEvent({ kind: "kakao_repeat", source: "kakao_skill", user_id: userKey, detail: loggedUtteranceV229154, path: "/skill", method: "POST" });
+    return kakaoGroupCompatibleResponse(kakaoText(roomReauthCommandV229154 ? roomReauthGuardTextV229154("busy") : kakaoRepeatGuardText(origin, utterance)), payload, origin);
   }
 
   // V22.9.44: 카카오는 5초 안에 답이 없으면 '스킬 서버 연결 오류'(폴백 블록 오류 알림)로 끝낸다. 처리가 응답 예산(기본 4초)을
@@ -267,10 +273,10 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     armKakaoRepeatGuard(repeat.key, responsePreview);
     clearKakaoInFlight(repeat.key);
     rememberSkillLatency(latencyMs, { intent: metricIntent(), result: outcome.result });
-    const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: outcome.result, reason: outcome.reason, latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance };
+    const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: outcome.result, reason: outcome.reason, latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
     scheduleNluOpsPersistence(ctx, env, nluEvent);
-    rememberSkillEvent({ kind: "ok", user_key: userKey, utterance, detail: `request_id=${requestId}; intent=${metricIntent()}; result=${outcome.result}; status=${response.status}; normalized=${safeResponse.status}; latency_ms=${latencyMs}; db_retries=${env.__AB_MONITOR_REQUEST?.db_retries || 0}` });
+    rememberSkillEvent({ kind: "ok", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; intent=${metricIntent()}; result=${outcome.result}; status=${response.status}; normalized=${safeResponse.status}; latency_ms=${latencyMs}; db_retries=${env.__AB_MONITOR_REQUEST?.db_retries || 0}` });
     const safeHeaders = new Headers(safeResponse.headers || {});
     safeHeaders.set("x-kakao-skill-latency-ms", String(latencyMs));
     safeHeaders.set("x-accountbook-latency-ms", String(latencyMs));
@@ -283,12 +289,12 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     // V22.9.122 KR-3: 아래 진단 저장이 쓰기를 보내기 전에, 이 요청이 내용 쓰기를 보냈는지 먼저 읽어 둔다(data/supabase-client.js 표시, 없으면 모름).
     const contentWriteV229122 = env.__AB_KAKAO_REQUEST ? env.__AB_KAKAO_REQUEST.contentWriteV229122 || "" : "unknown";
     const latencyMs = Date.now() - skillStartedAt;
-    const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: "error", reason: safeError(err), latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance };
+    const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: "error", reason: safeError(err), latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
     scheduleNluOpsPersistence(ctx, env, nluEvent);
     // V22.9.148(Codex 6차 검토 — V148:C-61): 걸린 시간을 DB 오류 글 앞에 둔다 — 관제 가리기는 첫 ‘Supabase 상태: ’ 뒤를 글 끝까지 응답 본문으로 본다(앞 순서에서는
     // 본문이 ‘; latency_ms=숫자’ 꼴로 끝나면 그 숫자가 남았다).
-    rememberSkillEvent({ kind: "error", user_key: userKey, utterance, detail: `request_id=${requestId}; intent=${metricIntent()}; latency_ms=${latencyMs}; ${safeError(err)}` }, env);
+    rememberSkillEvent({ kind: "error", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; intent=${metricIntent()}; latency_ms=${latencyMs}; ${safeError(err)}` }, env);
     clearKakaoInFlight(repeat.key);
     rememberSkillLatency(latencyMs, { intent: metricIntent(), result: "error" });
     // V22.9.76 감사 B-6: 식별 별칭 저장이 동시 요청으로 바빠 실패하면 기록하기 전에 멈춘 것이다. "다시 보내주세요" 예시만 주던
@@ -327,11 +333,12 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   if (first) return first;
   ctx.waitUntil(work.then(() => {}, () => {}));
   abMonitorOutcome(env, "deferred", work); // V22.9.77(G-5): 뒤 작업이 끝나면 관제에 최종 결과 표본을 한 번 더 보낸다.
-  rememberSkillEvent({ kind: "deferred", user_key: userKey, utterance, detail: `request_id=${requestId}; budget_ms=${budgetMs}` });
+  rememberSkillEvent({ kind: "deferred", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; budget_ms=${budgetMs}` });
   // V22.9.72: 짧은 안내 + 다시 묻는 버튼(기록이면 ‘오늘기록’ 확인, 조회·명령이면 같은 명령). 2026-10-20 디자이너 피드백.
   // V22.9.118 P-3: 지연 답도 그때까지 첫 사용(계정·참여)이 정해졌으면 같은 약관 안내를 단다(정해지기 전에 4초가 지나면 이 답에는 없다).
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
-  const deferredReplyV229153 = withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));
+  const deferredReplyV229153 = roomReauthCommandV229154 ? kakaoText(roomReauthGuardTextV229154("deferred"))
+    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);
@@ -502,7 +509,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
-  const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(utterance);
+  // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
+  const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(String(payload?.userRequest?.utterance || payload?.utterance || ""));
   if (roomReauthCommandV229154) return kakaoRoomReauthReplyV229154(request, env, payload, roomReauthCommandV229154);
   // V22.9.141 (독립 검토 1): 사람이 ‘수정 NN번 …’ 으로 보낸 한 줄 명령인지 — stripLeadingCommand 가 ‘수정’ 을 떼어 ‘NN번 …’ 이 되므로 원문에서 본다.
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.

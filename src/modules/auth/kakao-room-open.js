@@ -24,7 +24,9 @@ import {
   isKakaoTalkInAppBrowser, kakaoAutoLoginFallbackLocation, kakaoAutoLoginPath,
 } from "./kakao-account-link.js";
 import { consentStateCookieFor } from "./kakao-start-screen.js";
-import { kakaoRoomRetiredV229154, roomRetiredNoticeLocationV229154 } from "./room-reauth.js";
+import {
+  kakaoRoomRetiredV229154, roomEntryHouseholdGoneV229154, roomRetiredNoticeLocationV229154,
+} from "./room-reauth.js";
 import { getLinkedKakaoGroupHousehold } from "../kakao/group-links-first-record.js";
 import { getHouseholdMemberRole, readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
@@ -247,10 +249,18 @@ async function kakaoRoomOpenResponse(request, env, url, ctx) {
     if (!admission.allowed) return finish("rate_limited", plain);
     const household = await getLinkedKakaoGroupHousehold(env, groupKey);
     if (!household?.id) {
-      // V22.9.154: 가계부를 지웠거나 연결을 끊은 방의 옛 단추 — 그 방의 은퇴 표식(markKakaoGroupsRetiredBatch·연결 끊기가 쓰는 줄)이 있을 때만 ‘이 방의
-      // 가계부는 지워졌어요’ 안내로 보낸다. 예전에는 값을 뺀 주소로 가서 옛 세션이면 가계부 만들기 화면, 세션이 없으면 설명 없는 로그인으로 끝났다.
-      // 안내는 방·가계부를 가리키지 않는다(그 방과 상관없는 사람이 눌러도 더 알 수 있는 것이 없다). 표식이 없는 방은 예전 그대로다.
-      if (await kakaoRoomRetiredV229154(env, groupKey)) return finish("room_retired", await roomRetiredNoticeLocationV229154(env));
+      // V22.9.154: 가계부를 지웠거나 연결을 끊은 방의 옛 단추 — 그 방의 은퇴 표식(markKakaoGroupsRetiredBatch·연결 끊기가 쓰는 줄)이 있을 때만 안내로
+      // 보낸다. 예전에는 값을 뺀 주소로 가서 옛 세션이면 가계부 만들기 화면, 세션이 없으면 설명 없는 로그인으로 끝났다. 안내는 방·가계부를 가리키지 않는다
+      // (그 방과 상관없는 사람이 눌러도 더 알 수 있는 것이 없다). 표식이 없는 방은 예전 그대로다.
+      // Codex 검토(P2): 은퇴 표식은 지움과 연결 끊기가 함께 쓴다 — ‘지워졌어요’ 는 단추의 방 표식(room)이 가리킨 가계부가 없음을 확인했을 때만,
+      // 그 밖에는 ‘이 방에서 가계부를 열 수 없어요’(확인한 사실 — 방에 이어진 가계부가 없음).
+      if (await kakaoRoomRetiredV229154(env, groupKey)) {
+        const markedV229154 = String(source.searchParams.get(KAKAO_ROOM_ENTRY_PARAM_V229129) || "");
+        const goneV229154 = source.searchParams.getAll(KAKAO_ROOM_ENTRY_PARAM_V229129).length === 1 && KAKAO_ROOM_ENTRY_ID_V229129.test(markedV229154)
+          ? await roomEntryHouseholdGoneV229154(env, markedV229154) : null;
+        const kindV229154 = goneV229154 === true ? "deleted" : "room";
+        return finish("room_retired", await roomRetiredNoticeLocationV229154(env, kindV229154), [], kindV229154);
+      }
       return finish("no_room_household", plain);
     }
     {
@@ -583,10 +593,19 @@ async function kakaoRoomEntryResponse(request, env, url, ctx) {
     }
     const readable = canReadMyHousehold(roleRead.role); // 역할은 readHouseholdRoleOrFailure 가 소문자로 돌려준다
     kakaoRoomEntryProbeV229129(env, ctx, readable ? "session_readable" : "session_other");
+    // V22.9.154(Codex 검토 P2 — 표식만 온 옛 단추가 말없이 내 가계부·가계부 만들기로 갔다): 이 계정으로 열 수 없는 표식이면 그렇다는 안내로 보낸다
+    // (가계부가 있는지·역할은 말하지 않는다 — [내 가계부 열기] 는 예전 길 /my). 승인 대기는 예전처럼 /my 의 상태 화면이다.
+    if (!readable && roleRead.role !== "pending") return redirectResponse(await roomRetiredNoticeLocationV229154(env, "account"), KAKAO_ROOM_OPEN_HEADERS);
     return redirectResponse(readable ? `/app?household_id=${encodeURIComponent(householdId)}` : "/my", KAKAO_ROOM_OPEN_HEADERS);
   }
   // 카카오톡 안의 브라우저(예전의 인앱 자동 로그인이 맡는다)·관리자 쿠키 브라우저·링크 미리보기 수집기는 건드리지 않는다(예전 그대로 /my).
   if (isKakaoTalkInAppBrowser(request) || getCookie(request, "ab_admin") || KAKAO_ROOM_OPEN_CRAWLER.test(String(request.headers.get("user-agent") || ""))) return null;
+  // V22.9.154(Codex 검토 P2): 로그인 전(PC) — 표식의 가계부가 없음을 확인하면 로그인으로 보내지 않고 ‘이 링크로 가계부를 열 수 없어요’ 로 보낸다
+  // (지워졌는지·누구 것이었는지는 말하지 않는다). 읽지 못하면(모름) 예전 그대로 로그인 화면이다.
+  if (await roomEntryHouseholdGoneV229154(env, householdId) === true) {
+    kakaoRoomEntryProbeV229129(env, ctx, "household_gone");
+    return redirectResponse(await roomRetiredNoticeLocationV229154(env, "link"), KAKAO_ROOM_OPEN_HEADERS);
+  }
   const fallback = kakaoAutoLoginFallbackLocation(entry);
   // 화면 없는 로그인은 사람이 바로 연 이동(Sec-Fetch-Site: none — 카카오톡이 띄운 브라우저, 주소 입력)일 때만 해 본다. 다른 사이트의 링크·넘김이 시킨 이동이나
   // 그 머리가 없는 요청은 로그인 화면으로 간다(위의 세션 바꾸기와 같은 기준 — 남의 화면이 이 브라우저를 말없이 로그인시키지 못하게).

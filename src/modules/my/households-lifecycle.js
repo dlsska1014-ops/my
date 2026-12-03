@@ -26,7 +26,8 @@ import {
 } from "../auth/user-session.js";
 import {
   clearHouseholdDeleteReauthCookie, hasBackupLoginIdentity, hasKakaoLoginIdentity,
-  passwordReauthErrorCodeV229126, verifyHouseholdDeleteReauth, verifyPasswordReauth,
+  identityLinksLoaderV229154, passwordReauthErrorCodeV229126, verifyHouseholdDeleteReauth,
+  verifyPasswordReauth,
 } from "../auth/identity-reauth.js";
 import { handleMyLogout } from "../auth/kakao-oauth.js";
 import {
@@ -47,11 +48,12 @@ import { kakaoAccountLinkPrompt } from "../auth/kakao-account-link.js";
 import { myNavCss, renderUserLoginHtml } from "../web/login-page-side-nav.js";
 import { MY_LOGIN_REQUIRED_REASON_V229152 } from "../auth/kakao-start-screen.js";
 import {
-  householdReauthViaRoomV229154, roomReauthMessageTextV229154, roomReauthReachableV229154,
-  roomReauthStartFormV229154,
+  householdReauthViaRoomV229154, roomReauthHouseholdRowsLogicV229154, roomReauthMessageTextV229154,
+  roomReauthOpenChatNoteV229154, roomReauthReachableV229154, roomReauthStartFormV229154,
 } from "../auth/room-reauth.js";
 import { formatMessage, formatMessageText } from "../kakao/reply-texts.js";
 import { isDefiniteStorageFailure, isUncertainStorageWrite } from "../kakao/response-builders.js";
+import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
 import {
   clearKakaoSelectedHousehold, findExistingKakaoHouseholdByNameV2254, getKakaoSelectedHouseholdId,
   parseBareInviteCode, sanitizeWebHouseholdNameInput,
@@ -187,9 +189,11 @@ async function handleMyHouseholdsPage(request, env, url) {
   const step = url.searchParams.get("step") || "";
   const preset = householdTemplatePreset(url.searchParams.get("template") || "");
   const identityLookup = {};
+  // V22.9.154(Codex 검토 P2): 이 화면의 로그인 수단 판정(비밀번호·카카오 로그인·카카오톡 본인 확인)은 전역 식별 링크 표를 한 번만 읽는다.
+  const identityLinksV229154 = identityLinksLoaderV229154(env);
   const [hasLocalLogin, hasKakaoLogin, selectedMembers] = await Promise.all([
-    hasBackupLoginIdentity(env, user, identityLookup),
-    hasKakaoLoginIdentity(env, user, identityLookup),
+    hasBackupLoginIdentity(env, user, identityLookup, { identityLinks: identityLinksV229154 }),
+    hasKakaoLoginIdentity(env, user, identityLookup, { identityLinks: identityLinksV229154 }),
     selected?.id ? fetchHouseholdMembers(env, selected.id) : Promise.resolve([]),
   ]);
   const kakaoReauthVerified = selected?.id && selected.role === "owner"
@@ -237,7 +241,7 @@ async function handleMyHouseholdsPage(request, env, url) {
     // V22.9.154(사용자 결정 2026-12-03): 카카오톡 채팅으로 기록하는 계정이면 ‘카카오톡에서 본인 확인’(번호를 받아 단톡방·1:1 에서 보내기)을 둔다.
     // 비밀번호·카카오 로그인이 없는 방 계정(오픈채팅방 소유자 등)에는 이것이 첫 길이다(auth/room-reauth.js). 확인을 마친 칸에는 그리지 않는다.
     const roomReach = {};
-    const roomReauthOk = !kakaoReauthVerified && await roomReauthReachableV229154(env, user, roomReach);
+    const roomReauthOk = !kakaoReauthVerified && await roomReauthReachableV229154(env, user, roomReach, { identityLinks: identityLinksV229154 });
     const roomStart = (formId = "") => roomReauthStartFormV229154({ purpose: "household-delete", householdId: selected.id, returnTo: deleteBack, formId });
     if (kakaoReauthVerified || hasLocalLogin) {
       // 삭제 폼 안에는 폼을 둘 수 없어, 단추가 폼 밖의 숨긴 시작 폼을 보낸다(form 속성).
@@ -253,7 +257,8 @@ async function handleMyHouseholdsPage(request, env, url) {
       // V22.9.154: 카카오톡 본인 확인보다 먼저다 — 읽기 실패 때는 양도 칸과 같이 새로고침 한 줄(두 칸이 같은 수단).
       ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>로그인 수단을 지금 확인하지 못했어요. 잠시 후 이 화면을 새로고침해 주세요.</p></div>`;
     } else if (roomReauthOk) {
-      ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 가계부 비밀번호는 없어요.</p>${roomStart()}</div>`;
+      // Codex 검토(P2): 확인하는 것은 보낸 사람의 카카오톡 계정이다(같은 계정으로 기록하는 방이면 어느 방이든) — 안내도 그 사실대로.
+      ownerDeletePanel = `<div class="dangerZone"><h3>가계부 영구 삭제</h3><p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 계정으로 기록하는 카카오톡 채팅방에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. ${escapeHtml(roomReauthOpenChatNoteV229154())} 가계부 비밀번호는 없어요.</p>${roomStart()}</div>`;
     } else {
       // V22.9.126 FC-9 3차: 채팅만 쓰는 소유자의 예전 안내(내 계정·보안 열기)는 본인 확인 표가 없어 막다른 길이었다. 양도 칸과 같은 길로 보낸다 —
       // 웹 연결 코드(5분 본인 확인) → 내 계정·보안에서 첫 비밀번호 저장 → 이 삭제 칸으로 돌아와 그 비밀번호로 삭제.
@@ -509,9 +514,10 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
       await markKakaoGroupsRetiredBatch(env, current.groupKeys, assertFresh);
       assertFresh();
       // V22.9.76 감사 G-2: 가져오기 기록 정리 등으로 예상보다 많이 썼으면 지우기 전에 멈춘다. 멈춰도 잠금을 풀 몫은 남아 있다.
-      // 남은 일: 삭제 1 + 설정 정리 1 + 연결 행 1 + 옛 연결표 4 + 잠금 풀기(방·사용자·가계부) + 접두 정리 3(V22.9.154 관리 처리 기록 포함) + 권한 줄 1 + 늦은 연결 1
-      // + 1:1 선택 2 + 가져오기 잠금 1, 그리고 저장소가 아닌 하위 요청 몫 2.
-      const tail = 12 + current.groupKeys.length + current.leaseUserIds.length + (current.legacyKeys.length ? 4 : 0) + 2;
+      // 남은 일: 삭제 1 + 설정 정리 1 + 연결 행 1 + 옛 연결표 4 + 잠금 풀기(방·사용자·가계부) + 접두 정리 2 + 권한 줄 1 + 늦은 연결 1
+      // + 1:1 선택 2 + 가져오기 잠금 1, 그리고 저장소가 아닌 하위 요청 몫 2. V22.9.154: 접두 정리 2 = 관리 처리 기록 줄(잠금 안) 1 + 화면 기억 줄 둘과
+      // 카카오톡 본인 확인 줄을 한 번에 1 — V22.9.153 과 같은 몫이라 방 6개에 이어진 가계부도 그대로 지운다.
+      const tail = 11 + current.groupKeys.length + current.leaseUserIds.length + (current.legacyKeys.length ? 4 : 0) + 2;
       if (budget && budget.limit - budget.used < tail) throw new Error("household_purge_too_large");
       const result = await supabase(env, "/rest/v1/rpc/accountbook_purge_household_v22960", {
         method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ p_household_id: hid }),
@@ -563,10 +569,15 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
   if (!purge) throw new Error("household_delete_not_confirmed");
   if (/^[A-Za-z0-9-]+$/.test(hid)) {
     // V22.9.154: 관리 화면의 처리 기록 줄은 위 잠금 안에서 지웠다(삭제와 함께).
-    for (const prefix of ["cursor:v1", "home-layout:v1"]) {
-      try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}:${hid}:*`)}`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
-      catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
-    }
+    // V22.9.154 통합: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:*)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(auth/room-reauth.js —
+    // 사용자 ID·가계부 번호가 든 줄, Codex 처음 검토 P1)을 한 번의 DELETE(PostgREST or 식)로 지운다. 따로 지우면 호출이 둘 늘어 방 6개에 이어진 가계부를
+    // 지우지 못했다(V22.9.153 은 6개까지). 실패해도 삭제는 끝났으니 기록만 남긴다(남은 본인 확인 줄은 10분 뒤 쓸 수 없고 다음 시작의 묵은 줄 정리가 지운다).
+    const leftoverLogic = [
+      ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:*`))}`),
+      roomReauthHouseholdRowsLogicV229154(hid),
+    ].filter(Boolean).join(",");
+    try { await supabase(env, `/rest/v1/accountbook_settings?or=(${leftoverLogic})`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
+    catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
     // V22.9.43: 가계부마다 하나인 구성원 권한 줄도 지운다(소유자 사용자 ID 가 남지 않게).
     try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(memberPolicySettingsKey(hid))}`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
     catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
