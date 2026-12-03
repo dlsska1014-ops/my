@@ -101,18 +101,76 @@ function normalizeMemberAliasMap(value = {}, options = {}) {
   return out;
 }
 
+// V22.9.152: 기본 이름 꼴 — 이름 대신 화면·답에 쓰는 말(‘카카오사용자’·‘구성원’·‘관리자’·‘이전 구성원’·‘미지정’ 등)에 번호나 ‘(나간 구성원)’ 이
+// 붙은 꼴이다. 이런 이름을 별명으로 두면 다른 사람의 번호(‘카카오사용자 2’)와 겹치거나 나간 사람처럼 보인다. 새로 저장하지 않고(saveMemberAlias),
+// 예전에 저장된 값은 별명이 없는 것으로 본다(usableMemberAliasV229152 — 그 사람은 자기 기본 이름과 번호로 보인다). 공백·대소문자는 가리지 않는다.
+const DEFAULT_MEMBER_NAME_SHAPE_V229152 = /^(?:카카오사용자|가계부사용자|사용자|구성원|관리자|이전구성원|나간구성원|미지정|내|나|unknown|user)\d*(?:\(나간구성원\))?$/;
+
+function memberNameKeyV229152(value = "") {
+  return String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+}
+
+function isDefaultMemberNameShapeV229152(value = "") {
+  const key = memberNameKeyV229152(value);
+  return !key || DEFAULT_MEMBER_NAME_SHAPE_V229152.test(key);
+}
+
+function usableMemberAliasV229152(value = "") {
+  const alias = String(value || "").trim();
+  return alias && !isDefaultMemberNameShapeV229152(alias) ? alias : "";
+}
+
+// V22.9.152: 한 사람의 이름 두 가지 — 기본 이름(별명을 빼고 남는 이름: 사용자 행의 이름, 없으면 명단과 같은 역할 기본값)과 쓸 수 있는 별명.
+// 별명이 없거나 명단에 기본 이름 칸(base_nickname)이 없으면 예전처럼 nickname 하나를 기본 이름으로 본다(나간 사람 줄·칸이 없는 명단).
+function memberLabelPartsV229152(member = {}) {
+  const nickname = String(member?.nickname || "").trim() || "구성원";
+  const rawAlias = typeof member?.display_alias === "string" ? member.display_alias.trim() : "";
+  if (!rawAlias || typeof member?.base_nickname !== "string") return { base: nickname, alias: "" };
+  const base = member.base_nickname.trim() || (member.role === "owner" ? "관리자" : "구성원");
+  return { base, alias: usableMemberAliasV229152(rawAlias) };
+}
+
+// V22.9.152: 같은 가계부의 다른 사람이 지금 보이는 이름(번호가 붙은 이름 포함)·정해 둔 이름(없으면 기본 이름)과 같거나, 그 이름 뒤에 숫자만 붙인
+// 꼴(‘민지2’)이면 겹친다고 본다. 숫자만 붙인 꼴은 같은 이름의 사람이 늘 때 붙는 번호(‘민지 2’)와 겹치기 때문이다.
+function memberAliasTakenV229152(members = [], userId = "", alias = "") {
+  const wanted = memberNameKeyV229152(alias);
+  if (!wanted) return false;
+  const uid = String(userId || "").trim();
+  const labels = memberNameMap(members);
+  for (const member of safeArray(members)) {
+    const id = String(member?.user_id || "").trim();
+    if (!id || id === uid || member.role === "left") continue;
+    const parts = memberLabelPartsV229152(member);
+    for (const name of [labels[id], parts.alias || parts.base].map(memberNameKeyV229152)) {
+      if (!name) continue;
+      if (wanted === name || (wanted.startsWith(name) && /^\d+$/.test(wanted.slice(name.length)))) return true;
+    }
+  }
+  return false;
+}
+
+function memberAliasRejectedV229152(code = "", name = "") {
+  return Object.assign(new Error(code), { code, memberAlias: name });
+}
+
+// V22.9.152: 저장하기 전에 기본 이름 꼴과 같은 가계부의 다른 사람 이름을 거른다. 거르면 이유 코드(err.code = member_alias_default_name ·
+// member_alias_taken)를 단 오류를 던지고 아무것도 쓰지 않는다 — 부르는 곳(카카오 바로 저장·단계형, 웹 설정·가계부 만들기·참여자 관리)이 그 코드로
+// 다시 묻거나 알린다. 겹침은 잠금 안에서 읽은 명단으로 본다(대상 확인에 쓰던 구성원 한 줄 읽기를 명단 읽기로 바꿔 왕복 수는 그대로다).
 async function saveMemberAlias(env, householdId = "", userId = "", alias = "") {
   const hid = String(householdId || "").trim();
   const uid = String(userId || "").trim();
   const name = String(alias || "").trim().slice(0, 80);
   if (!hid || !uid || !name) return {};
+  if (isDefaultMemberNameShapeV229152(name)) throw memberAliasRejectedV229152("member_alias_default_name", name);
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
-    const [memberRows, userRows] = await Promise.all([
-      supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(hid)}&user_id=eq.${encodeURIComponent(uid)}&select=user_id&limit=1`, { method: "GET" }),
+    const aliasesPromise = fetchMemberAliasMap(env, hid, { strict: true });
+    const [map, members, userRows] = await Promise.all([
+      aliasesPromise,
+      fetchHouseholdMembers(env, hid, { aliasesPromise }),
       supabase(env, `/rest/v1/users?id=eq.${encodeURIComponent(uid)}&select=id&limit=1`, { method: "GET" }),
     ]);
-    if (!memberRows?.[0] || !userRows?.[0]) throw new Error("member_alias_target_missing");
-    const map = await fetchMemberAliasMap(env, hid, { strict: true });
+    if (!safeArray(members).some((member) => String(member?.user_id || "") === uid) || !userRows?.[0]) throw new Error("member_alias_target_missing");
+    if (memberAliasTakenV229152(members, uid, name)) throw memberAliasRejectedV229152("member_alias_taken", name);
     map[uid] = name;
     assertFresh();
     await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -208,7 +266,8 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   const usersById = new Map(userRows.map((user) => [String(user.id || ""), user]));
   const list = members.map((m) => {
     const user = usersById.get(String(m.user_id || "")) || {};
-    const alias = aliases[m.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(usableMemberAliasV229152).
+    const alias = usableMemberAliasV229152(aliases[m.user_id]);
     return {
       user_id: m.user_id || "",
       role: m.role || "member",
@@ -449,18 +508,31 @@ function distinctPersonLabels(entries = [], reserved = new Set()) {
   return labels;
 }
 
+// V22.9.152: 지금 구성원의 이름 — 번호는 ‘기본 이름이 같은 사람끼리의 참여 순서’ 로 매기고, 별명을 정한 사람도 그 자리를 그대로 차지한다.
+// 그래서 누가 이름을 바꿔도 다른 사람의 번호가 당겨지지 않는다(예전에는 보이는 이름끼리 묶어, 앞사람이 이름을 바꾸면 그 묶음에서 빠져 뒤 사람 번호가
+// 한 칸씩 당겨졌고 기록에는 사람 id 만 있어 지난 기록의 이름까지 바뀌어 보였다 — 정산의 ‘카카오사용자 1’ 이 받는 사람에서 보내는 사람으로 바뀌었다).
+// 별명이 없는 사람은 그 번호 이름, 별명을 정한 사람은 별명이다. 예전에 저장된 별명끼리 겹치거나 별명이 다른 사람의 번호 이름과 같으면 별명 쪽에
+// 번호를 붙인다(distinctPersonLabels 의 reserved). 아무도 별명을 정하지 않은 가계부는 예전과 같은 이름이다.
+function currentMemberLabelsV229152(entries = []) {
+  const structural = distinctPersonLabels(entries.map((item) => ({ id: item.id, label: item.base })));
+  const fixed = new Set(entries.filter((item) => !item.alias).map((item) => structural.get(item.id)));
+  const aliased = distinctPersonLabels(entries.filter((item) => item.alias).map((item) => ({ id: item.id, label: item.alias })), fixed);
+  return new Map(entries.map((item) => [item.id, item.alias ? aliased.get(item.id) : structural.get(item.id)]));
+}
+
 // 번호는 지금 구성원끼리 참여 순서(가계부에 들어온 시각, fetchHouseholdMembers 와 같은 비교)로 매긴다. 부르는 쪽이 명단을
 // 어떤 순서로 넘겨도, 나간 사람(role "left", fetchFormerSpenderMembers)을 섞어 넘겨도 같은 사람은 요약·정산·기록 목록에서
 // 같은 이름을 받는다. 나간 사람은 나간 사람끼리 번호를 매기고(정산의 formerMap 과 같다), 지금 구성원과 이름이 겹치면
 // 정산의 D-20 규칙처럼 ‘이름(나간 구성원)’으로 쓴다. 겹치지 않으면 예전처럼 기록 당시 이름 그대로다.
+// V22.9.152: 지금 구성원의 번호 규칙은 currentMemberLabelsV229152 다(나간 사람 쪽은 예전 그대로).
 function memberNameMap(members = []) {
   const ordered = safeArray(members)
     .map((member, index) => ({ member, index }))
     .filter(({ member }) => member && member.user_id)
     .sort((a, b) => String(a.member.created_at || "").localeCompare(String(b.member.created_at || "")) || a.index - b.index);
   const entry = ({ member }) => ({ id: String(member.user_id).trim(), label: String(member.nickname || "").trim() || "구성원" });
-  const current = ordered.filter(({ member }) => member.role !== "left").map(entry);
-  const currentLabels = distinctPersonLabels(current);
+  const current = ordered.filter(({ member }) => member.role !== "left").map((item) => ({ ...entry(item), ...memberLabelPartsV229152(item.member) }));
+  const currentLabels = currentMemberLabelsV229152(current);
   const reserved = new Set([...current.map((item) => item.label), ...currentLabels.values()]);
   const departedRaw = ordered.filter(({ member }) => member.role === "left").map(entry);
   const departedNumbered = distinctPersonLabels(departedRaw);
@@ -583,9 +655,10 @@ export {
   dedupeMemberRowsByKey, distinctPersonLabels, fetchAdminHouseholds, fetchAdminRows,
   fetchAdminRowsRange, fetchAnalysisRowsRange, fetchFormerSpenderMembers,
   fetchHouseholdMemberCounts, fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows,
-  fetchRowsByPlainIds, getScopedHouseholdsForPage, householdPersonLabels, isRowLimitExceededError,
-  isRowsChangedDuringReadError, memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap,
-  renderSpenderOptions, roleRank, roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias,
-  selectRequestedScopedHousehold, supabaseExactCount,
+  fetchRowsByPlainIds, getScopedHouseholdsForPage, householdPersonLabels,
+  isDefaultMemberNameShapeV229152, isRowLimitExceededError, isRowsChangedDuringReadError,
+  memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap, renderSpenderOptions, roleRank,
+  roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold,
+  supabaseExactCount, usableMemberAliasV229152,
 };
 // @build:exports-end

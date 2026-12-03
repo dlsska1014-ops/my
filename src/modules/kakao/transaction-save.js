@@ -18,7 +18,8 @@ import {
   applyUserSettingsToParsedTransactions, normalizePaymentAssetList, paymentAssetsKey,
 } from "../settings/payment-assets.js";
 import {
-  fetchHouseholdMembers, memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap,
+  fetchHouseholdMembers, isDefaultMemberNameShapeV229152, memberAliasSettingsKey, memberNameMap,
+  normalizeMemberAliasMap, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
 import { maskKey } from "../admin/ops-diagnostics-pages.js";
 import {
@@ -118,8 +119,10 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // 않으려고 ① 이름이 겹칠 수 있는 사람(별명도 저장된 이름도 없어 기본 이름 ‘카카오사용자’ 등인 사람 — 단톡방 구성원 대부분)만, ② 지출자 줄이 있는
   // 한 건 저장에서만(방 가계부를 막 만든 첫 입력자는 구성원이 혼자라 읽지 않는다 — 방 첫 기록은 이미 요청이 가장 많다), ③ 저장을 기다리지 않고 설정 조회·잠금이 끝난 바로 뒤에 던져 저장(여러 번의 순차 왕복)과 나란히 돌린다(순차 단계는
   // 그대로). 늦거나 실패하면 예전처럼 별명 → 이름으로 쓴다. 별명을 직접 정했거나 저장된 이름이 있는 사람은 읽지 않는다(이름이 겹칠 일이 드물다).
-  const payerBaseName = String(inputAliases?.[user.id] || user.nickname || nickname || "").trim();
-  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName)
+  // V22.9.152: 기본 이름 꼴(‘카카오사용자 2’ 등)로 저장된 예전 별명은 없는 것으로 보고, 기본 이름 꼴이면 번호가 붙을 수 있으니 명단을 읽는다.
+  const payerAlias = usableMemberAliasV229152(inputAliases?.[user.id]);
+  const payerBaseName = String(payerAlias || user.nickname || nickname || "").trim();
+  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && (KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName) || isDefaultMemberNameShapeV229152(payerBaseName))
     ? Array.isArray(context.members) ? Promise.resolve(context.members) : fetchHouseholdMembers(env, household.id, { aliases: inputAliases })
     : null;
   payerMembersPromise?.catch(() => {});
@@ -256,7 +259,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     try { feedbackLine = String(kakaoSaveFeedbackFromDataV229123(feedbackData, saved) || ""); }
     catch (err) { rememberOpsEvent({ kind: "kakao_save_feedback_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
   }
-  const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || aliases?.[user.id] || user.nickname || nickname || "나";
+  const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || usableMemberAliasV229152(aliases?.[user.id]) || user.nickname || nickname || "나";
   const numberedLine = seq ? kakaoRowLabel(saved, seq) : kakaoSavedRowLineV229148(saved, typeText);
   // T2: 오늘이 아닌 날짜로 저장한 기록은 안내에도 그 날짜를 붙인다. 날짜 없는 "수정 01번"은 오늘의 01번이다.
   const dayPrefix = kakaoEditDayPrefixV4(saved.transaction_date);

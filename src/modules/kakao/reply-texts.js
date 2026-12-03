@@ -49,6 +49,9 @@ function formatMessageText(msg) {
     login_required: "이 기능을 사용하려면 먼저 로그인해 주세요.",
     manage_required: "가계부 소유자 또는 관리자만 변경할 수 있습니다.",
     member_missing: "변경할 참여자를 찾지 못했습니다. 목록을 새로 열어 다시 선택해 주세요.",
+    // V22.9.152: 참여자 이름을 저장하지 않은 이유(saveMemberAlias 의 err.code). 기존 이름은 그대로다.
+    member_alias_taken: "같은 가계부의 다른 참여자가 이미 쓰는 이름이라 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
+    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름은 다른 참여자의 번호와 헷갈려 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
     nickname_missing: "표시 이름을 입력해 주세요.",
     password_mismatch: "새 비밀번호 확인이 일치하지 않습니다.",
     password_too_short: "관리자 비밀번호는 10자리 이상으로 설정해 주세요.",
@@ -60,6 +63,9 @@ function formatMessageText(msg) {
     // V22.9.102: 다른 참여자 이름의 같은 기록은 ‘이미 반영됨’이 아니다(규칙 지출자의 기록만 센다). 중복이면 사용자가 고른다.
     recurring_saved_other_recorded: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요. 같은 지출이면 그 기록이나 이 항목의 지출자를 맞춰 주세요.",
     account_reauth_verified: "본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.",
+    // V22.9.152: 카카오 계정으로 본인 확인(로그인 이름·비밀번호를 정하는 길)을 마친 뒤. 예전에는 위 문장(비밀번호로 확인한 뒤 카카오를 잇는 길)을 같이 써
+    // 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
+    kakao_reauth_credential_verified: "카카오 계정으로 본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요.",
     recurring_registered: "반복 항목을 등록했습니다.",
     recurring_save_failed: "반복 항목을 저장하지 못했습니다. 기존 데이터는 유지됩니다.",
     recurring_not_found: "삭제할 반복 항목을 찾지 못했습니다. 이미 지워졌거나 이 가계부의 항목이 아닙니다.",

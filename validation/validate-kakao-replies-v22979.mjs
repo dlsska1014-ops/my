@@ -755,7 +755,9 @@ await scenario("이름 입력 단계의 조회 질문", async (fx) => {
   for (const name of ["정산담당", "기록왕", "엄마", "부산거북이", "등산거사"]) {
     await say(fx, "내 이름 설정");
     const named = (await say(fx, name)).text;
-    ok(named.includes(`‘${name}’로 설정했어요`), `‘${name}’ 같은 이름은 그대로 저장된다 (${named.slice(0, 80)})`);
+    // V22.9.152(V146:S-2): 조사는 이름의 받침으로 고른다 — ‘정산담당’·‘기록왕’ 은 ‘으로’, 나머지는 ‘로’.
+    const particle = ["정산담당", "기록왕"].includes(name) ? "으로" : "로";
+    ok(named.includes(`‘${name}’${particle} 설정했어요`), `‘${name}’ 같은 이름은 그대로 저장된다 (${named.slice(0, 80)})`);
   }
 });
 

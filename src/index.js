@@ -3944,7 +3944,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.151-PLANS-REPORTS";
+const APP_VERSION = "V22.9.152-NAMES-REAUTH";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5602,6 +5602,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-03", versions: ["V22.9.152"], title: "단톡방 이름 번호와 카카오 본인 확인 고침", items: [
+    "단톡방에서 한 분이 이름을 바꿔도 다른 분의 ‘카카오사용자 2’ 같은 번호는 그대로 두게 했습니다.",
+    "이미 이름을 바꾼 분이 있는 방은 이번에 한 번, 번호가 들어온 순서대로 다시 맞춰졌습니다.",
+    "다른 분이 쓰는 이름이나 ‘카카오사용자 2’ 같은 기본 이름은 저장하지 않고 다른 이름을 묻게 했습니다.",
+    "‘내 이름 바꿔줘’는 이름을 물어보고, ‘내 이름 민지로 바꿔줘’는 바로 바꾸게 했습니다.",
+    "내 계정·보안의 카카오 본인 확인은 이 계정에 로그인되는 카카오면 통과하고, 실패하면 까닭을 알려 주게 했습니다.",
+  ] },
   { date: "2026-12-02", versions: ["V22.9.151"], title: "예산·정기·리포트 화면 새 단장", items: [
     "예산 화면 맨 위에 남은 예산과 쓴 비율을 보여 주고, 분류별 한도는 쓴 만큼 막대로 그렸습니다.",
     "예산 고치기는 화면 아래 접힌 편집 칸으로 옮기고, 한 줄에 이름과 금액만 적게 했습니다.",
@@ -17230,6 +17237,8 @@ async function handleAdminMemberNickname(request, env) {
   try {
     await saveMemberAlias(env, householdId, userId, nickname);
   } catch (err) {
+    // V22.9.152: 같은 가계부의 다른 참여자 이름·기본 이름 꼴이면 저장하지 않았다고 그 이유로 알린다(운영 이벤트는 남기지 않는다 — 입력 문제다).
+    if (["member_alias_taken", "member_alias_default_name"].includes(err?.code)) return redirectResponse(returnLocation(form, back, { err: err.code }));
     rememberOpsEvent({ kind: "member_alias_save_failed", severity: "warn", path: "/admin/member/nickname", method: "POST", detail: safeError(err) });
     const code = /member_alias_target_missing/.test(String(err?.message || "")) ? "member_missing" : isUncertainStorageWrite(err) ? "db_write_unknown" : "member_alias_save_failed";
     return redirectResponse(returnLocation(form, back, { err: code }));
@@ -21200,18 +21209,76 @@ function normalizeMemberAliasMap(value = {}, options = {}) {
   return out;
 }
 
+// V22.9.152: 기본 이름 꼴 — 이름 대신 화면·답에 쓰는 말(‘카카오사용자’·‘구성원’·‘관리자’·‘이전 구성원’·‘미지정’ 등)에 번호나 ‘(나간 구성원)’ 이
+// 붙은 꼴이다. 이런 이름을 별명으로 두면 다른 사람의 번호(‘카카오사용자 2’)와 겹치거나 나간 사람처럼 보인다. 새로 저장하지 않고(saveMemberAlias),
+// 예전에 저장된 값은 별명이 없는 것으로 본다(usableMemberAliasV229152 — 그 사람은 자기 기본 이름과 번호로 보인다). 공백·대소문자는 가리지 않는다.
+const DEFAULT_MEMBER_NAME_SHAPE_V229152 = /^(?:카카오사용자|가계부사용자|사용자|구성원|관리자|이전구성원|나간구성원|미지정|내|나|unknown|user)\d*(?:\(나간구성원\))?$/;
+
+function memberNameKeyV229152(value = "") {
+  return String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+}
+
+function isDefaultMemberNameShapeV229152(value = "") {
+  const key = memberNameKeyV229152(value);
+  return !key || DEFAULT_MEMBER_NAME_SHAPE_V229152.test(key);
+}
+
+function usableMemberAliasV229152(value = "") {
+  const alias = String(value || "").trim();
+  return alias && !isDefaultMemberNameShapeV229152(alias) ? alias : "";
+}
+
+// V22.9.152: 한 사람의 이름 두 가지 — 기본 이름(별명을 빼고 남는 이름: 사용자 행의 이름, 없으면 명단과 같은 역할 기본값)과 쓸 수 있는 별명.
+// 별명이 없거나 명단에 기본 이름 칸(base_nickname)이 없으면 예전처럼 nickname 하나를 기본 이름으로 본다(나간 사람 줄·칸이 없는 명단).
+function memberLabelPartsV229152(member = {}) {
+  const nickname = String(member?.nickname || "").trim() || "구성원";
+  const rawAlias = typeof member?.display_alias === "string" ? member.display_alias.trim() : "";
+  if (!rawAlias || typeof member?.base_nickname !== "string") return { base: nickname, alias: "" };
+  const base = member.base_nickname.trim() || (member.role === "owner" ? "관리자" : "구성원");
+  return { base, alias: usableMemberAliasV229152(rawAlias) };
+}
+
+// V22.9.152: 같은 가계부의 다른 사람이 지금 보이는 이름(번호가 붙은 이름 포함)·정해 둔 이름(없으면 기본 이름)과 같거나, 그 이름 뒤에 숫자만 붙인
+// 꼴(‘민지2’)이면 겹친다고 본다. 숫자만 붙인 꼴은 같은 이름의 사람이 늘 때 붙는 번호(‘민지 2’)와 겹치기 때문이다.
+function memberAliasTakenV229152(members = [], userId = "", alias = "") {
+  const wanted = memberNameKeyV229152(alias);
+  if (!wanted) return false;
+  const uid = String(userId || "").trim();
+  const labels = memberNameMap(members);
+  for (const member of safeArray(members)) {
+    const id = String(member?.user_id || "").trim();
+    if (!id || id === uid || member.role === "left") continue;
+    const parts = memberLabelPartsV229152(member);
+    for (const name of [labels[id], parts.alias || parts.base].map(memberNameKeyV229152)) {
+      if (!name) continue;
+      if (wanted === name || (wanted.startsWith(name) && /^\d+$/.test(wanted.slice(name.length)))) return true;
+    }
+  }
+  return false;
+}
+
+function memberAliasRejectedV229152(code = "", name = "") {
+  return Object.assign(new Error(code), { code, memberAlias: name });
+}
+
+// V22.9.152: 저장하기 전에 기본 이름 꼴과 같은 가계부의 다른 사람 이름을 거른다. 거르면 이유 코드(err.code = member_alias_default_name ·
+// member_alias_taken)를 단 오류를 던지고 아무것도 쓰지 않는다 — 부르는 곳(카카오 바로 저장·단계형, 웹 설정·가계부 만들기·참여자 관리)이 그 코드로
+// 다시 묻거나 알린다. 겹침은 잠금 안에서 읽은 명단으로 본다(대상 확인에 쓰던 구성원 한 줄 읽기를 명단 읽기로 바꿔 왕복 수는 그대로다).
 async function saveMemberAlias(env, householdId = "", userId = "", alias = "") {
   const hid = String(householdId || "").trim();
   const uid = String(userId || "").trim();
   const name = String(alias || "").trim().slice(0, 80);
   if (!hid || !uid || !name) return {};
+  if (isDefaultMemberNameShapeV229152(name)) throw memberAliasRejectedV229152("member_alias_default_name", name);
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
-    const [memberRows, userRows] = await Promise.all([
-      supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(hid)}&user_id=eq.${encodeURIComponent(uid)}&select=user_id&limit=1`, { method: "GET" }),
+    const aliasesPromise = fetchMemberAliasMap(env, hid, { strict: true });
+    const [map, members, userRows] = await Promise.all([
+      aliasesPromise,
+      fetchHouseholdMembers(env, hid, { aliasesPromise }),
       supabase(env, `/rest/v1/users?id=eq.${encodeURIComponent(uid)}&select=id&limit=1`, { method: "GET" }),
     ]);
-    if (!memberRows?.[0] || !userRows?.[0]) throw new Error("member_alias_target_missing");
-    const map = await fetchMemberAliasMap(env, hid, { strict: true });
+    if (!safeArray(members).some((member) => String(member?.user_id || "") === uid) || !userRows?.[0]) throw new Error("member_alias_target_missing");
+    if (memberAliasTakenV229152(members, uid, name)) throw memberAliasRejectedV229152("member_alias_taken", name);
     map[uid] = name;
     assertFresh();
     await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -21307,7 +21374,8 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   const usersById = new Map(userRows.map((user) => [String(user.id || ""), user]));
   const list = members.map((m) => {
     const user = usersById.get(String(m.user_id || "")) || {};
-    const alias = aliases[m.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(usableMemberAliasV229152).
+    const alias = usableMemberAliasV229152(aliases[m.user_id]);
     return {
       user_id: m.user_id || "",
       role: m.role || "member",
@@ -21548,18 +21616,31 @@ function distinctPersonLabels(entries = [], reserved = new Set()) {
   return labels;
 }
 
+// V22.9.152: 지금 구성원의 이름 — 번호는 ‘기본 이름이 같은 사람끼리의 참여 순서’ 로 매기고, 별명을 정한 사람도 그 자리를 그대로 차지한다.
+// 그래서 누가 이름을 바꿔도 다른 사람의 번호가 당겨지지 않는다(예전에는 보이는 이름끼리 묶어, 앞사람이 이름을 바꾸면 그 묶음에서 빠져 뒤 사람 번호가
+// 한 칸씩 당겨졌고 기록에는 사람 id 만 있어 지난 기록의 이름까지 바뀌어 보였다 — 정산의 ‘카카오사용자 1’ 이 받는 사람에서 보내는 사람으로 바뀌었다).
+// 별명이 없는 사람은 그 번호 이름, 별명을 정한 사람은 별명이다. 예전에 저장된 별명끼리 겹치거나 별명이 다른 사람의 번호 이름과 같으면 별명 쪽에
+// 번호를 붙인다(distinctPersonLabels 의 reserved). 아무도 별명을 정하지 않은 가계부는 예전과 같은 이름이다.
+function currentMemberLabelsV229152(entries = []) {
+  const structural = distinctPersonLabels(entries.map((item) => ({ id: item.id, label: item.base })));
+  const fixed = new Set(entries.filter((item) => !item.alias).map((item) => structural.get(item.id)));
+  const aliased = distinctPersonLabels(entries.filter((item) => item.alias).map((item) => ({ id: item.id, label: item.alias })), fixed);
+  return new Map(entries.map((item) => [item.id, item.alias ? aliased.get(item.id) : structural.get(item.id)]));
+}
+
 // 번호는 지금 구성원끼리 참여 순서(가계부에 들어온 시각, fetchHouseholdMembers 와 같은 비교)로 매긴다. 부르는 쪽이 명단을
 // 어떤 순서로 넘겨도, 나간 사람(role "left", fetchFormerSpenderMembers)을 섞어 넘겨도 같은 사람은 요약·정산·기록 목록에서
 // 같은 이름을 받는다. 나간 사람은 나간 사람끼리 번호를 매기고(정산의 formerMap 과 같다), 지금 구성원과 이름이 겹치면
 // 정산의 D-20 규칙처럼 ‘이름(나간 구성원)’으로 쓴다. 겹치지 않으면 예전처럼 기록 당시 이름 그대로다.
+// V22.9.152: 지금 구성원의 번호 규칙은 currentMemberLabelsV229152 다(나간 사람 쪽은 예전 그대로).
 function memberNameMap(members = []) {
   const ordered = safeArray(members)
     .map((member, index) => ({ member, index }))
     .filter(({ member }) => member && member.user_id)
     .sort((a, b) => String(a.member.created_at || "").localeCompare(String(b.member.created_at || "")) || a.index - b.index);
   const entry = ({ member }) => ({ id: String(member.user_id).trim(), label: String(member.nickname || "").trim() || "구성원" });
-  const current = ordered.filter(({ member }) => member.role !== "left").map(entry);
-  const currentLabels = distinctPersonLabels(current);
+  const current = ordered.filter(({ member }) => member.role !== "left").map((item) => ({ ...entry(item), ...memberLabelPartsV229152(item.member) }));
+  const currentLabels = currentMemberLabelsV229152(current);
   const reserved = new Set([...current.map((item) => item.label), ...currentLabels.values()]);
   const departedRaw = ordered.filter(({ member }) => member.role === "left").map(entry);
   const departedNumbered = distinctPersonLabels(departedRaw);
@@ -30428,20 +30509,18 @@ async function hasKakaoLoginIdentity(env, user = {}, detail = null) {
   }
 }
 
+// V22.9.152: 카카오 본인 확인은 로그인과 같은 규칙으로 본다 — 이 카카오로 로그인하면 이 계정에 들어오는가(lookupKakaoLoginOwner: 강한 식별 →
+// 식별 링크 표 → 사용자 행, 통합된 계정은 주 계정). 예전에는 이 계정에 강한 식별(대표 카카오, 사람마다 하나)이 있으면 그 하나만 받아, 링크로 이어진
+// 다른 카카오(같은 계정에 로그인되는 카카오)로 확인하면 ‘다른 카카오 계정’ 이 됐다. 대표는 그런 카카오로 웹에 들어올 때마다 그 카카오로 옮겨 적혀
+// (findUserByKakaoLoginId — 이 판에서 멈춤) 카카오톡에서 웹을 연 뒤 PC 에서 원래 카카오로 확인하면 계속 실패했다. 같은 카카오로 이미 이 계정의 새 로그인을
+// 받을 수 있으니 새로 열리는 권한은 없다. 다른 계정의 카카오·통합만 되고 주 계정을 못 찾은 카카오는 예전처럼 거절한다.
 async function kakaoLoginIdentityMatchesUser(env, userId = "", kakaoId = "") {
   const uid = String(userId || "").trim();
   const kid = String(kakaoId || "").trim();
   if (!uid || !kid) return false;
-  const [byUser, bySubject, user] = await Promise.all([
-    fetchStrongIdentityForUser(env, "kakao", uid),
-    fetchStrongIdentityBySubject(env, "kakao", kid),
-    fetchUserById(env, uid),
-  ]);
-  if (byUser?.provider_subject) return constantTimeTextEqual(String(byUser.provider_subject), kid);
-  if (bySubject?.user_id) return constantTimeTextEqual(String(bySubject.user_id), uid);
-  if (constantTimeTextEqual(String(user?.kakao_user_key || ""), kakaoLoginUserKey(kid))) return true;
-  const links = await fetchUserIdentityLinks(env);
-  return constantTimeTextEqual(String(safeObject(links[kakaoLoginUserKey(kid)]).user_id || ""), uid);
+  const found = await lookupKakaoLoginOwner(env, kid);
+  if (!found?.user?.id || found.merged) return false;
+  return constantTimeTextEqual(String(found.user.id), uid);
 }
 
 async function boundedFormRequest(request, limit = 65536) {
@@ -30655,8 +30734,15 @@ async function findUserByKakaoLoginId(env, kakaoId = "") {
   if (!found) return null;
   // 통합된 계정만 찾고 주 계정을 못 찾으면 로그인하지 않는다(그 세션은 거절되고, 새 계정을 만들면 기록이 갈라진다). 관리자 통합 화면에서 고친다.
   if (found.merged) throw new Error("kakao_login_owner_merged_unresolved");
+  // V22.9.152: 링크·사용자 행으로 찾은 로그인은 그 계정에 강한 식별(대표 카카오)이 아직 없을 때만 옮겨 적는다. DB 함수는 사람마다 한 줄을 덮어써
+  // (on conflict (provider, user_id) do update), 예전에는 링크로 이어진 다른 카카오(카카오톡 안 자동 로그인 포함)로 들어올 때마다 대표가 그 카카오로
+  // 바뀌었다 — 그러면 대표 줄 하나로만 이어져 있던 카카오는 다음 로그인 때 계정을 찾지 못해 빈 새 계정이 생겼다(비밀번호·채팅으로 먼저 만든 뒤 카카오를
+  // 이은 계정). 대표를 읽지 못하면 옮겨 적지 않는다(로그인은 그대로 된다).
   if (found.source !== "strong") {
-    try { await linkKakaoLoginToUser(env, kid, found.user.id, { nickname: found.user.nickname || "" }); } catch (err) { rememberOpsEvent({ kind: "legacy_kakao_identity_migration_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: "V22.7 migration required" }); }
+    try {
+      const strong = await fetchStrongIdentityForUser(env, "kakao", found.user.id);
+      if (!strong?.provider_subject) await linkKakaoLoginToUser(env, kid, found.user.id, { nickname: found.user.nickname || "" });
+    } catch (err) { rememberOpsEvent({ kind: "legacy_kakao_identity_migration_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: "V22.7 migration required" }); }
   }
   return found.user;
 }
@@ -31020,7 +31106,9 @@ async function handleKakaoLoginCallback(request, env, url) {
       }
       if (stateProof.mode === "credential-change") {
         const proof = await makeCredentialProof(env, currentUserId);
-        return redirectResponseWithCookies("/my/backup-login?msg=account_reauth_verified", [...clearOauthCookies, `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
+        // V22.9.152: 카카오로 본인 확인을 마친 뒤의 안내는 비밀번호 설정 쪽 말이다(kakao_reauth_credential_verified). 예전에는 비밀번호로 확인한 뒤 카카오를
+        // 잇는 길의 말(account_reauth_verified — ‘카카오 로그인 연결을 진행’)을 같이 써 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
+        return redirectResponseWithCookies("/my/backup-login?msg=kakao_reauth_credential_verified", [...clearOauthCookies, `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
       }
       const transferReauth = stateProof.mode === "owner-transfer";
       if (roleCheckFailed) return redirectResponseWithCookies(addQueryToUrl(reauthReturnTo, { err: "household_role_check_failed" }), clearOauthCookies);
@@ -31296,7 +31384,8 @@ function kakaoRoomMembersFromSnapshot(snapshot, aliases = {}) {
   if (snapshot.members) return snapshot.members;
   return dedupeMemberRowsByKey(snapshot.roomRows || [], "user_id").map(row => {
     const user = row.users || {};
-    const alias = aliases[row.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+    const alias = usableMemberAliasV229152(aliases[row.user_id]);
     return { user_id: row.user_id, role: row.role, nickname: alias || user.nickname || (row.role === "owner" ? "관리자" : "구성원"),
       base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: row.created_at || user.created_at || "" };
   });
@@ -31911,6 +32000,9 @@ function setupPageError(code = "") {
     household_update_failed: "가계부 이름을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
     display_name_required: "이 가계부에서 보일 내 이름을 적어 주세요.",
     member_alias_failed: "내 이름을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
+    // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴은 저장하지 않는다(saveMemberAlias).
+    member_alias_taken: "같은 가계부의 다른 분이 이미 쓰는 이름이에요. 다른 이름을 적어 주세요.",
+    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름은 다른 분의 번호와 헷갈려요. 다른 이름을 적어 주세요.",
     no_household: "먼저 사용할 가계부를 골라 주세요.",
   };
   return known[code] || (code ? "요청을 처리하지 못했어요. 다시 시도해 주세요." : "");
@@ -31994,6 +32086,7 @@ async function handleMySetupMeSave(request, env) {
     await saveMemberAlias(env, householdId, userId, name);
     return back({ msg: "member_alias_updated" });
   } catch (err) {
+    if (["member_alias_taken", "member_alias_default_name"].includes(err?.code)) return back({ err: err.code });
     rememberOpsEvent({ kind: "member_alias_failed", severity: "warn", path: "/my/setup/me", method: "POST", detail: safeError(err) });
     return back({ err: "member_alias_failed" });
   }
@@ -32896,19 +32989,27 @@ function buildMyImportMemberLookup(members = []) {
     if (!lookup.has(key)) lookup.set(key, []);
     if (!lookup.get(key).includes(member)) lookup.get(key).push(member);
   };
-  // V22.9.126 FC-22: 번호를 붙였는지는 memberNameMap 이 그 사람 혼자일 때 주는 이름(번호 없는 기본 이름)이 둘 이상 겹치는지로 본다.
-  // memberNameMap(distinctPersonLabels)이 번호를 붙이는 기준과 같아, 빈 닉네임 기본값이나 ‘민수 2’ 같은 이름을 따로 가정하지 않는다.
+  // V22.9.126 FC-22: 번호를 붙였는지는 memberNameMap 이 그 사람 혼자일 때 주는 이름(번호 없는 이름)과 가계부 전체에서 주는 이름이 다른지로 본다.
+  // 빈 닉네임 기본값이나 ‘민수 2’ 같은 이름을 따로 가정하지 않는다. V22.9.152: 예전에는 혼자일 때의 이름이 둘 이상 겹치는지로 셌는데, 번호가
+  // ‘기본 이름이 같은 사람끼리의 참여 순서’ 로 바뀌어(이름을 정한 사람도 자리를 차지한다) 기본 이름이 하나만 남아도 ‘카카오사용자 2’ 처럼 번호가
+  // 붙는다 — 그런 이름도 번호 붙은 이름으로 적어, 내보낸 뒤 사람이 나가 같은 번호가 다른 사람을 가리키는 행을 확인 후 저장하게 한다.
+  // V22.9.152: 지금 이름표(내보낼 때 적는 이름, 사람마다 다르다)로 먼저 찾고, 닉네임은 그 열쇠가 누구의 이름표도 아닐 때만 더한다 — 새 번호 규칙에서는
+  // 한 사람의 이름표(별명 ‘Bin’)가 다른 사람의 닉네임(별명 없는 ‘Bin’, 이름표는 ‘Bin 2’)과 같을 수 있어, 둘을 한 열쇠에 섞으면 내보낸 ‘Bin’ 행이
+  // 어느 쪽인지 알 수 없는 행이 됐다. 그런 이름표(다른 사람의 닉네임과도 같은 이름)로 찾은 행은 sharedNickname 에 적어 확인 후 저장하게 한다 — 그 다른
+  // 사람이 혼자 ‘Bin’ 이던 때 내보낸 백업이면 그 사람의 행일 수 있다(예전에는 이런 이름을 거절했다).
   const baseOf = (member) => memberNameMap([member])[String(member?.user_id || "").trim()] || "";
-  const baseCount = new Map();
   for (const member of safeArray(members)) {
-    const base = baseOf(member);
-    if (base) baseCount.set(base, (baseCount.get(base) || 0) + 1);
-  }
-  for (const member of safeArray(members)) {
-    add(member.nickname, member);
     add(labels[member.user_id], member);
-    if (labels[member.user_id] && (baseCount.get(baseOf(member)) || 0) > 1) numbered.add(keyOf(labels[member.user_id]));
+    if (labels[member.user_id] && keyOf(labels[member.user_id]) !== keyOf(baseOf(member))) numbered.add(keyOf(labels[member.user_id]));
   }
+  const labelKeys = new Set(lookup.keys());
+  const sharedNickname = new Set();
+  for (const member of safeArray(members)) {
+    const key = keyOf(member.nickname);
+    if (!labelKeys.has(key)) add(member.nickname, member);
+    else if (key && !(lookup.get(key) || []).includes(member)) sharedNickname.add(key);
+  }
+  lookup.sharedNickname = sharedNickname;
   lookup.numbered = numbered;
   lookup.labels = labels;
   return lookup;
@@ -32946,6 +33047,10 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
       row.user_id = matches[0].user_id;
       if (memberLookup.numbered?.has(key)) {
         warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 같은 이름이 여럿이라 붙인 번호로 찾았습니다. 백업한 뒤 참여자가 바뀌었으면 다른 분에게 붙을 수 있으니 지출자 칸을 확인한 뒤 저장하세요.`);
+        needsConfirmation = true;
+      } else if (memberLookup.sharedNickname?.has(key)) {
+        // V22.9.152: 지금 이 이름으로 보이는 분으로 찾되, 다른 참여자의 원래 이름과도 같아 확인 후 저장하게 한다(위 sharedNickname).
+        warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 다른 참여자의 원래 이름과도 같아 지금 이 이름으로 보이는 분으로 찾았습니다. 백업한 뒤 이름을 바꾼 분이 있으면 다른 분에게 붙을 수 있으니 지출자 칸을 확인한 뒤 저장하세요.`);
         needsConfirmation = true;
       }
     }
@@ -40148,7 +40253,8 @@ async function handleMyCreate(request, env) {
     const household = result.household;
     // V22.9.37 감사 H14: 폼의 "이 가계부에서 보일 내 이름"은 새 가계부의 내 이름표(member_aliases)다. 계정 전체 닉네임
     // (users.nickname)과 다른 가계부의 이름표는 바꾸지 않는다. 이름표 저장 실패는 생성 결과를 뒤집지 않는다.
-    if (!result.existed && displayName !== String(user.nickname || "")) {
+    // V22.9.152: 기본 이름 꼴(‘카카오사용자’·‘구성원 2’ 등)이면 이름표를 저장하지 않는다 — 저장하지 않아도 같은 기본 이름으로 보이고, saveMemberAlias 도 거절한다.
+    if (!result.existed && displayName !== String(user.nickname || "") && !isDefaultMemberNameShapeV229152(displayName)) {
       try { await saveMemberAlias(env, household.id, userId, displayName); }
       catch (aliasErr) { rememberOpsEvent({ kind: "household_create_alias_pending", severity: "warn", path: "/my/create", method: "POST", detail: safeError(aliasErr) }); }
     }
@@ -52871,16 +52977,19 @@ async function handleMyBackupLoginPage(request, env, url) {
   // V22.9.102: 카카오 연결 칸은 카카오 로그인 계정이 이미 있으면 ‘연결됨’으로만 보이고, 없을 때만 본인 확인 칸을 그린다.
   // V22.9.121: 회원 번호(후원 확인·문의 때 운영자에게 알려 주는 번호, my/member-code.js)도 함께 계산한다(DB 없음, 서명 한 번).
   // V22.9.126 FC-9 2차: 웹 연결 코드·카카오·비밀번호로 막 본인 확인을 마친 사람(5분 표)에게는 1번 칸이 ‘마쳤어요’ 라고 말한다(양도 칸이 가리키는 길).
+  // V22.9.152: 카카오 본인 확인 단추는 이 계정에 카카오 로그인이 있을 때만 둔다(없으면 눌러도 카카오 화면 없이 바로 실패했다). 카카오 로그인 유무를
+  // 읽지 못했으면(kakaoDetail.unavailable) 예전처럼 단추를 둔다.
+  const kakaoDetail = {};
   const [hasBackup, hasKakao, identity, memberCode, credentialReady] = await Promise.all([
     hasBackupLoginIdentity(env, user),
-    hasKakaoLoginIdentity(env, user).catch(() => false),
+    hasKakaoLoginIdentity(env, user, kakaoDetail).catch(() => { kakaoDetail.unavailable = true; return false; }),
     fetchStrongIdentityForUser(env, "local", user.id),
     memberCodeForUserV229121(env, user.id),
     verifyCredentialProof(request, env, userId).catch(() => false),
   ]);
   const returnTo = safeUserReturnPath(url.searchParams.get("return_to") || "", first ? "/my/households" : "/my/households");
   // V22.9.102: 이 화면은 비밀번호 유무를 실제로 확인했으니 기본 설정 띠가 보는 쿠키(ab_bk=1/0)를 함께 적는다.
-  return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName: identity?.login_name || identity?.provider_subject || user.nickname || "", first, hasBackup, hasKakao, returnTo, msg: url.searchParams.get("msg") || "", err: backupLoginErrorText(url.searchParams.get("err") || ""), memberCode, credentialReady }), 200, { "set-cookie": backupLoginKnownCookie(hasBackup) });
+  return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName: identity?.login_name || identity?.provider_subject || user.nickname || "", first, hasBackup, hasKakao, kakaoReauthAvailable: hasKakao || kakaoDetail.unavailable === true, returnTo, msg: url.searchParams.get("msg") || "", err: backupLoginErrorText(url.searchParams.get("err") || ""), memberCode, credentialReady }), 200, { "set-cookie": backupLoginKnownCookie(hasBackup) });
 }
 
 async function handleMyBackupLoginSave(request, env) {
@@ -52951,13 +53060,19 @@ function backupLoginErrorText(code = "") {
     // V22.9.126 FC-15: 비밀번호 재확인이 시도 제한에 막혔거나 제한 기능에 닿지 못했을 때(예전에는 ‘비밀번호가 맞지 않거나’ 로 보였다).
     password_reauth_limited: "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 다시 시도해 주세요.",
     password_reauth_unavailable: "본인 확인을 지금 하지 못했어요. 잠시 후 다시 시도해 주세요.",
+    // V22.9.152: 카카오 본인 확인이 돌아온 코드(auth/kakao-oauth.js). 예전에는 이 표에 없어 어떤 경우든 ‘요청을 처리하지 못했어요’ 였다.
+    kakao_reauth_account_mismatch: "본인 확인에 쓴 카카오 계정으로는 이 계정에 로그인할 수 없어요. 카카오 화면에서 이 계정에 로그인할 때 쓰는 카카오 계정을 골라 다시 확인하거나, 현재 로그인 비밀번호를 입력해 주세요.",
+    kakao_reauth_cancelled: "카카오 본인 확인을 취소했어요. 바뀐 것은 없어요.",
+    kakao_reauth_failed: "카카오 본인 확인을 마치지 못했어요. 이 화면을 새로 연 뒤 다시 시도해 주세요.",
+    kakao_reauth_unavailable: "지금은 카카오로 본인 확인을 할 수 없어요(이 계정에 카카오 로그인이 없거나 카카오 로그인을 잠시 쓸 수 없어요). 현재 로그인 비밀번호로 확인해 주세요.",
+    login_required: "로그인이 끝나 본인 확인을 시작하지 못했어요. 다시 로그인한 뒤 이 화면에서 시도해 주세요.",
   };
   const key = String(code || "").trim();
   if (!key) return "";
   return known[key] || "요청을 처리하지 못했어요. 다시 시도해 주세요.";
 }
 
-function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, hasBackup = false, hasKakao = false, returnTo = "/my/households", msg = "", err = "", memberCode = "", credentialReady = false }) {
+function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, hasBackup = false, hasKakao = false, kakaoReauthAvailable = true, returnTo = "/my/households", msg = "", err = "", memberCode = "", credentialReady = false }) {
   const title = escapeHtml(appName(env));
   const userName = escapeHtml(user?.nickname || "사용자");
   const safeReturn = escapeHtml(safeUserReturnPath(returnTo, "/my/households"));
@@ -52985,7 +53100,7 @@ function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, has
   // V22.9.79 F-4: "현재 표시 이름" 상자(.identity)가 줄바꿈 없는 긴 영문 닉네임(글자 끝 R=492 @360px)을 상자 밖으로 흘렸다 → overflow-wrap:anywhere.
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 내 계정·보안</title><style>
 *,*:before,*:after{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#fff9d9,#f8fafc 52%,#eef2f7);color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:760px;margin:0 auto;padding:18px 18px 110px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.075)}.badge{display:inline-flex;background:#FEE500;color:#191919;border-radius:999px;padding:7px 11px;font-size:13px;font-weight:400}.hero h1{font-size:28px;letter-spacing:-.05em}.muted{color:#667085;line-height:1.65}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;font-weight:1000;color:#475467}.field input{width:100%;height:50px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;border:0;border-radius:14px;background:#111827;color:#fff!important;font-weight:1000;padding:0 16px;text-decoration:none;width:100%}.btn:disabled,button:disabled{cursor:not-allowed;opacity:.55}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:16px;padding:13px;line-height:1.6}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:16px;padding:13px;line-height:1.6}.guide{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}.identity{background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:13px;color:#475467;line-height:1.6;overflow-wrap:anywhere}.credentialFeedback{min-height:20px;margin:-4px 0 12px;color:#667085;font-size:13px;line-height:1.45}.credentialFeedback[data-state="error"]{color:#b42318}.credentialFeedback[data-state="success"]{color:#067647;font-weight:800}.step{border:1px solid #e8edf4;border-radius:18px;padding:6px 14px 14px;margin:14px 0;min-width:0}.step legend{display:flex;align-items:center;gap:8px;padding:0 6px;font-weight:500}.stepNo{display:inline-flex;width:24px;height:24px;border-radius:50%;background:#111827;color:#fff;font-size:13px;align-items:center;justify-content:center}.step .muted{margin:8px 0 0}.step .btn{margin-top:8px}.card h2{margin:0 0 8px}.memberCodeRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 4px}.memberCode{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:26px;font-weight:800;letter-spacing:.06em;color:#101828;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 14px;white-space:nowrap;user-select:all;-webkit-user-select:all}.memberCodeCopy{width:auto!important;flex:none;padding:0 20px}.memberCodeStatus{display:block;min-height:18px;font-size:13px;font-weight:800;color:#067647}html[data-ab-resolved-theme="dark"] .memberCode{background:var(--ab12-surface-raised,#1f2937)!important;color:var(--ab12-text,#f8fafc)!important;border-color:var(--ab12-line,#374151)!important}html[data-ab-resolved-theme="dark"] .memberCodeStatus{color:#6ee7b7!important}@media(max-width:380px){.memberCode{font-size:22px}}@media(max-width:620px){.wrap{padding:12px 12px 110px}.hero,.card{padding:18px;border-radius:20px}.hero h1{font-size:24px}}
-</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${hasBackup ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div><a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a></fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm("", false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
+</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${hasBackup ? (kakaoReauthAvailable ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : "바꾸려면 현재 로그인 비밀번호를 적어 주세요.") : credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : kakaoReauthAvailable ? "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 본인 확인이 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 새 웹 연결 코드를 받고, 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣으면 확인돼요. 그 뒤 5분 안에 2번에서 정하세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div>${kakaoReauthAvailable ? `<a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a>` : ""}</fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm("", false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
 }
 
 function renderKakaoLoginCheckHtml(env, url) {
@@ -56093,6 +56208,9 @@ function formatMessageText(msg) {
     login_required: "이 기능을 사용하려면 먼저 로그인해 주세요.",
     manage_required: "가계부 소유자 또는 관리자만 변경할 수 있습니다.",
     member_missing: "변경할 참여자를 찾지 못했습니다. 목록을 새로 열어 다시 선택해 주세요.",
+    // V22.9.152: 참여자 이름을 저장하지 않은 이유(saveMemberAlias 의 err.code). 기존 이름은 그대로다.
+    member_alias_taken: "같은 가계부의 다른 참여자가 이미 쓰는 이름이라 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
+    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름은 다른 참여자의 번호와 헷갈려 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
     nickname_missing: "표시 이름을 입력해 주세요.",
     password_mismatch: "새 비밀번호 확인이 일치하지 않습니다.",
     password_too_short: "관리자 비밀번호는 10자리 이상으로 설정해 주세요.",
@@ -56104,6 +56222,9 @@ function formatMessageText(msg) {
     // V22.9.102: 다른 참여자 이름의 같은 기록은 ‘이미 반영됨’이 아니다(규칙 지출자의 기록만 센다). 중복이면 사용자가 고른다.
     recurring_saved_other_recorded: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요. 같은 지출이면 그 기록이나 이 항목의 지출자를 맞춰 주세요.",
     account_reauth_verified: "본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.",
+    // V22.9.152: 카카오 계정으로 본인 확인(로그인 이름·비밀번호를 정하는 길)을 마친 뒤. 예전에는 위 문장(비밀번호로 확인한 뒤 카카오를 잇는 길)을 같이 써
+    // 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
+    kakao_reauth_credential_verified: "카카오 계정으로 본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요.",
     recurring_registered: "반복 항목을 등록했습니다.",
     recurring_save_failed: "반복 항목을 저장하지 못했습니다. 기존 데이터는 유지됩니다.",
     recurring_not_found: "삭제할 반복 항목을 찾지 못했습니다. 이미 지워졌거나 이 가계부의 항목이 아닙니다.",
@@ -62416,29 +62537,67 @@ function isKakaoBudgetSetupCommand(text = "") {
   return /^(예산설정|예산 설정|예산변경|예산 변경|예산수정|예산 수정|예산바꾸기|예산 바꾸기|예산잡기|예산 잡기|카테고리예산설정|카테고리 예산 설정|카테고리예산변경|카테고리 예산 변경|월예산설정|월 예산 설정|월예산변경|월 예산 변경)$/i.test(normalizeText(text));
 }
 
+// V22.9.152: 이름 명령 꼴인데 이름 자리가 명령의 일부뿐인 말(‘내 이름 바꿀래’)도 이름 바꾸기 명령이다 — 이름을 묻는다(matchMemberAliasCommandV229152).
 function isKakaoMemberAliasCommand(text = "") {
   const t = normalizeText(text);
   const nlu = detectKakaoNaturalIntent(t);
-  return nlu.intent === "MEMBER_ALIAS_CHANGE" || /^(내이름설정|내 이름 설정|내이름수정|내 이름 수정|내이름변경|내 이름 변경|내이름바꾸기|내 이름 바꾸기|사용자이름설정|사용자 이름 설정|사용자이름수정|사용자 이름 수정|사용자이름변경|사용자 이름 변경|닉네임|닉네임설정|닉네임 설정|닉네임수정|닉네임 수정|닉네임변경|닉네임 변경|닉네임바꾸기|닉네임 바꾸기|별명|별명설정|별명 설정|별명수정|별명 수정|별명변경|별명 변경|표시명|표시명설정|표시명 설정|표시명수정|표시명 수정|표시명변경|표시명 변경|프로필이름변경|프로필 이름 변경)$/i.test(t);
+  return nlu.intent === "MEMBER_ALIAS_CHANGE" || matchMemberAliasCommandV229152(t).fragment ||/^(내이름설정|내 이름 설정|내이름수정|내 이름 수정|내이름변경|내 이름 변경|내이름바꾸기|내 이름 바꾸기|사용자이름설정|사용자 이름 설정|사용자이름수정|사용자 이름 수정|사용자이름변경|사용자 이름 변경|닉네임|닉네임설정|닉네임 설정|닉네임수정|닉네임 수정|닉네임변경|닉네임 변경|닉네임바꾸기|닉네임 바꾸기|별명|별명설정|별명 설정|별명수정|별명 수정|별명변경|별명 변경|표시명|표시명설정|표시명 설정|표시명수정|표시명 수정|표시명변경|표시명 변경|프로필이름변경|프로필 이름 변경)$/i.test(t);
 }
 
-function parseDirectMemberAliasCommand(text = "") {
+// V22.9.152: 이름 자리에 온 말이 이름이 아니라 명령의 일부(‘바꿔줘’·‘변경해줘’·‘설정해주세요’·‘바꿀래’·‘뭐야’)인지. 예전에는 낱말 여섯을 그대로만
+// 견줘 ‘내 이름 바꿔줘’ 가 이름 ‘바꿔줘’ 로 저장됐다(‘변경해줘’·‘바꿀래’ 도). 이름의 첫머리로 드문 동사 꼴만 보고, ‘수정’ 처럼 이름일 수도 있는 말은
+// 그 낱말 하나일 때만 명령으로 본다(‘수정이’ 는 이름).
+function isMemberAliasCommandFragmentV229152(value = "") {
+  const t = String(value || "").normalize("NFKC").replace(/\s+/g, "");
+  if (!t) return true;
+  if (/^(?:설정|수정|변경|바꾸기|등록|입력|정정|확인|보기|해줘|해주세요|다시|새로|지금|이름|내이름|닉네임|별명|표시명)$/.test(t)) return true;
+  return /^(?:(?:설정|수정|변경|등록|입력|정정)(?:해|할|하|합|함|돼|되)|바꿔|바꿀|바꾸|바꾼|바꿉|바뀌|고쳐|고칠|고치|해줘|해주|해봐|할래|알려|보여|뭐|무엇|어떻게)/.test(t);
+}
+
+// V22.9.152: 이름 명령의 끝말 — ‘바꿔줘’·‘변경해 줘’·‘설정해주세요’·‘바꿀래’·‘로 해줘’. 예전에는 ‘바꿔’·‘해줘’ 같은 몇 꼴만 받아 ‘내 이름 민지로
+// 바꿔줘’·‘이름 민지로 바꿔줘’ 를 읽지 못하고 이름을 다시 묻거나 못 알아들었다.
+const MEMBER_ALIAS_VERB_V229152 = String.raw`(?:(?:설정|수정|변경|등록)\s*(?:해|하기|할래|합니다)?|바꿔|바꾸기|바꿀래|바꿉니다|고쳐|해)(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
+const MEMBER_ALIAS_NAME_V229152 = String.raw`([가-힣A-Za-z0-9._-]{2,30}?)`;
+const MEMBER_ALIAS_PATTERNS_V229152 = Object.freeze([
+  new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}\s*(?:으로|로)?\s*${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  /^(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
+  new RegExp(String.raw`^${MEMBER_ALIAS_NAME_V229152}\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
+  // ‘내 이름은 민지야’ 의 ‘야’·‘예요’·‘입니다’ 는 이름이 아니다(‘은·는’ 이 있을 때만 — ‘소야’ 처럼 두 글자 이름은 아래 꼴이 그대로 받는다).
+  /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)\s*(?:은|는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이에요|이예요|예요|에요|입니다|이야|야|임)$/i,
+  /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)(?:은|는)?\s*([가-힣A-Za-z0-9._-]{2,30})$/i,
+  /^(?:가계부에서\s*)?([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:보이게|표시|저장|불러)(?:해줘|해주세요|해)?$/i,
+]);
+
+// V22.9.152: 이름 명령으로 읽은 결과 — alias(정할 이름)이거나, 이름 명령 꼴인데 이름 자리가 명령의 일부뿐이면 fragment(이름을 물어야 한다).
+function matchMemberAliasCommandV229152(text = "") {
   const t = normalizeText(text);
-  const patterns = [
-    /^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)?\s*(?:설정|수정|변경|바꿔|바꾸기|해줘|해주세요)$/i,
-    /^(?:닉네임|별명|표시명|내\s*이름)\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
-    /^([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름)\s*(?:설정|수정|변경|바꿔|바꾸기|해줘|해주세요)$/i,
-    /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
-    /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)(?:은|는)?\s*([가-힣A-Za-z0-9._-]{2,30})$/i,
-    /^(?:가계부에서\s*)?([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:보이게|표시|저장|불러)(?:해줘|해주세요|해)?$/i,
-  ];
-  for (const re of patterns) {
+  let fragment = false;
+  for (const re of MEMBER_ALIAS_PATTERNS_V229152) {
     const m = t.match(re);
     if (!m) continue;
     const alias = String(m[1] || "").trim().slice(0, 20);
-    if (alias && !/^(설정|수정|변경|바꾸기|해줘|해주세요)$/.test(alias)) return alias;
+    if (alias && !isMemberAliasCommandFragmentV229152(alias)) return { alias, fragment: false };
+    fragment = true;
   }
-  return "";
+  return { alias: "", fragment };
+}
+
+function parseDirectMemberAliasCommand(text = "") {
+  return matchMemberAliasCommandV229152(text).alias;
+}
+
+// V22.9.152: 이름을 묻는 단계의 답에서 이름만 꺼낸다 — 명령째 보낸 답(‘내 이름 민지로 바꿔줘’)은 그 안의 이름, ‘민지로 바꿔줘’ 처럼 끝말이 붙은
+// 답은 끝말 앞의 이름이다(끝말은 ‘으로·로’ 뒤나 띄어 쓴 경우만 — ‘은해’ 처럼 ‘해’ 로 끝나는 이름을 자르지 않는다). 예전에는 답 전체를 이름으로 저장했다.
+function parseMemberAliasAnswerV229152(text = "") {
+  const direct = parseDirectMemberAliasCommand(text);
+  if (direct) return direct;
+  const t = normalizeText(text).replace(/^(?:내\s*이름|이름)(?:(?:을|를|은|는)\s+|\s*)/, "").trim();
+  const m = t.match(new RegExp(String.raw`^([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:(?:으로|로)\s*|\s+)${MEMBER_ALIAS_VERB_V229152}$`, "i"));
+  if (m) return m[1].trim().slice(0, 20);
+  // ‘민지예요’·‘준호입니다’·‘도윤이에요’ 의 끝말도 이름이 아니다(두 글자 이상 남을 때만 — ‘야’·‘임’ 으로 끝나는 이름은 그대로 둔다).
+  const polite = t.match(/^(.{2,30}?)\s*(?:이에요|이예요|예요|에요|입니다)$/);
+  return (polite ? polite[1] : t).trim().slice(0, 20);
 }
 
 function isKakaoFlowCancelCommand(text = "") {
@@ -63518,6 +63677,39 @@ async function kakaoFlowRetryOrExit(env, user, payload, state, reply, exitReply)
   return reply;
 }
 
+// V22.9.152: 이름 명령의 답. 저장한 뒤의 말은 실제와 같게 쓴다 — 기록에는 사람 id 만 있어 내가 전에 남긴 기록도 새 이름으로 보이고, 번호 규칙이
+// 바뀌어 다른 사람 이름은 그대로다(예전 답 ‘앞으로 내가 기록한 수입·지출은 … 집계됩니다’ 는 지난 기록이 그대로인 것처럼 읽혔다).
+// 첫 줄의 조사는 이름의 받침으로 고른다(‘서연’으로·‘민지’로 — V146:S-2, 예전에는 늘 ‘로’).
+function kakaoMemberAliasChangedHeadV229152(alias = "", verb = "변경") {
+  return `이 가계부에서 내 이름을 ‘${alias}’${josa(alias, "으로로")} ${verb}했어요.`;
+}
+
+function kakaoMemberAliasSavedLineV229152(alias = "") {
+  return `내가 전에 남긴 기록도 ‘${alias}’ 이름으로 보여요. 다른 분 이름은 그대로예요.`;
+}
+
+// 저장하지 않은 이유(saveMemberAlias 의 err.code) → 그 이유 한 줄. 그 밖의 오류면 빈 글(부르는 곳이 오류를 그대로 던진다).
+function kakaoMemberAliasRejectedReasonV229152(err) {
+  const code = String(err?.code || "");
+  const name = String(err?.memberAlias || "").trim().slice(0, 20);
+  if (code === "member_alias_taken") return `‘${name}’ 이름은 이 가계부의 다른 분이 쓰고 있어서 바꾸지 않았어요.`;
+  if (code === "member_alias_default_name") return `‘${name}’ 이름은 기본 이름(카카오사용자·구성원 등)과 헷갈려서 쓸 수 없어요.`;
+  return "";
+}
+
+// 다시 묻는 말(이유 + 다른 이름을 입력해 달라는 말). 이유가 없으면 빈 글. 이유 줄은 사용자가 보낸 이름으로 시작하므로 되묻는 말은 따로 한 줄에 둔다
+// (이름이 ‘예: …’ 꼴이어도 관제가 그 줄을 예시 줄로 빼며 되묻기 판정을 놓치지 않게 — validate-v229148-first-record 6-b″).
+function kakaoMemberAliasRejectedTextV229152(err) {
+  const reason = kakaoMemberAliasRejectedReasonV229152(err);
+  return reason ? `${reason}\n다른 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠` : "";
+}
+
+// 이름을 묻는 답의 바로 답 단추. 카카오 이름이 기본 이름 꼴(단톡방의 ‘카카오사용자’)이면 그 단추를 두지 않는다(누르면 저장되지 않는 이름이다).
+function kakaoMemberAliasQuickRepliesV229152(nickname = "") {
+  const name = String(nickname || "").trim();
+  return name && !isDefaultMemberNameShapeV229152(name) ? [[name.slice(0, 14), name], ["취소", "취소"]] : [["취소", "취소"]];
+}
+
 const KAKAO_BUDGET_FLOW_EXIT = Object.freeze({ text: "예산 설정을 멈췄어요. 다시 하려면 ‘예산설정’을 눌러 주세요.", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]] });
 
 // V22.9.63: 단톡방에서 새 가계부를 만든 직후 이 방의 연결을 새 가계부로 바꿀지 묻는다. 현재 연결 가계부의 소유자·관리자가 아니면
@@ -63882,7 +64074,8 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     household = savedHousehold;
   }
   if (state.flow === "member_alias") {
-    const alias = normalizeText(utterance).replace(/^(내 이름|이름)\s*/, "").trim().slice(0, 20);
+    // V22.9.152: 답에서 이름만 꺼낸다(‘내 이름 민지로 바꿔줘’·‘민지로 바꿔줘’ → 민지 — parseMemberAliasAnswerV229152).
+    const alias = parseMemberAliasAnswerV229152(utterance);
     // V22.9.81 U-4: 역할 조회가 실패하면 ‘활성 구성원이 아니어서’라고 하지 않는다. 확인하지 못했다고 알리고 이름도 흐름 상태도 바꾸지 않는다(같은 이름을 다시 보내면 이어진다).
     const aliasLookup = await readHouseholdRoleOrFailure(env, user.id, household.id, { path: "/skill" });
     if (aliasLookup.failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
@@ -63897,10 +64090,20 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
       await clearKakaoFlowState(env, user.id, payload);
       return null;
     }
-    if (!alias || alias.length < 2 || isKakaoGuidedCommand(alias) || isUnsafeKakaoNameInputV2254(alias)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "이름을 2~20자로 입력해 주세요.\n예: 민지, 엄마, 아빠", quickReplies: nickname ? [[nickname.slice(0,14), nickname], ["취소", "취소"]] : [["취소", "취소"]] }, { text: "이름 설정을 멈췄어요. 다시 하려면 ‘이름설정’을 눌러 주세요.", quickReplies: [["이름설정", "이름설정"]] });
-    await saveMemberAlias(env, household.id, user.id, alias);
+    const aliasExit = { text: "이름 설정을 멈췄어요. 다시 하려면 ‘이름설정’을 눌러 주세요.", quickReplies: [["이름설정", "이름설정"]] };
+    // V22.9.152: ‘바꿔줘’ 같은 명령의 일부도 이름으로 받지 않는다(isMemberAliasCommandFragmentV229152).
+    if (!alias || alias.length < 2 || isKakaoGuidedCommand(alias) || isUnsafeKakaoNameInputV2254(alias) || isMemberAliasCommandFragmentV229152(alias)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "이름을 2~20자로 입력해 주세요.\n예: 민지, 엄마, 아빠", quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, aliasExit);
+    // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 한 번 더 묻는다(두 번째도 그러면 흐름을 멈춘다 — 다른 단계와 같다).
+    try {
+      await saveMemberAlias(env, household.id, user.id, alias);
+    } catch (err) {
+      const again = kakaoMemberAliasRejectedTextV229152(err);
+      if (!again) throw err;
+      // 두 번째에도 거르면 흐름을 멈추되, 멈추는 말 앞에 이번 이름을 쓰지 않은 이유를 붙인다(이유 없이 ‘멈췄어요’ 만 보이지 않게).
+      return kakaoFlowRetryOrExit(env, user, payload, state, { text: again, quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, { ...aliasExit, text: `${kakaoMemberAliasRejectedReasonV229152(err)}\n${aliasExit.text}` });
+    }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
-    return { text: `✅ 이 가계부에서 내 이름을 ‘${alias}’로 설정했어요.\n\n앞으로 내가 기록한 수입·지출은 ‘${alias}’ 이름으로 집계됩니다.` + cleanupNotice, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"]] };
+    return { text: `✅ ${kakaoMemberAliasChangedHeadV229152(alias, "설정")}\n\n${kakaoMemberAliasSavedLineV229152(alias)}` + cleanupNotice, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"]] };
   }
   if (state.flow === "budget_setup") {
     // V22.9.81 U-4: 역할 조회가 실패하면 ‘예산은 주인·관리자만’이라 거절하고 흐름을 닫지 않는다(권한이 있는 사람에게 없다고 말했다). V22.9.80 T-35(웹)와 같다:
@@ -65032,15 +65235,28 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   const directAlias = strongTransactionInput ? "" : parseDirectMemberAliasCommand(utterance);
   if (directAlias) {
-    await saveMemberAlias(env, household.id, user.id, directAlias);
+    // V22.9.152: 바로 저장하는 길도 단계형 흐름과 같은 이름 검사(두 글자 이상·명령어·코드·금액이 아닌 말)를 거친다 — 예전에는 검사 없이 저장해
+    // ‘내 이름 정산’·‘내 이름 취소’ 도 이름이 됐다(‘내 이름 5000원’ 은 이름 명령보다 기록 판정이 먼저라 앞 판부터 기록이다). 걸리거나 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 이름을 묻는 단계로 넘긴다.
+    const askAliasAgain = async (text) => {
+      await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
+      return kakaoText(text, kakaoMemberAliasQuickRepliesV229152(nickname));
+    };
+    if (directAlias.length < 2 || isKakaoGuidedCommand(directAlias) || isUnsafeKakaoNameInputV2254(directAlias)) return askAliasAgain("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠");
+    try {
+      await saveMemberAlias(env, household.id, user.id, directAlias);
+    } catch (err) {
+      const again = kakaoMemberAliasRejectedTextV229152(err);
+      if (!again) throw err;
+      return askAliasAgain(again);
+    }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
     return kakaoText(`✅ 가계부: ${household.name}
-이 가계부에서 내 이름을 ‘${directAlias}’로 변경했어요.\n\n앞으로 내가 기록한 수입·지출은 ‘${directAlias}’ 이름으로 집계됩니다.` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
+${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAliasSavedLineV229152(directAlias)}` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
   }
 
   if (!strongTransactionInput && isKakaoMemberAliasCommand(utterance)) {
     await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
-    return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", nickname ? [[nickname.slice(0,14), nickname], ["취소", "취소"]] : [["취소", "취소"]]);
+    return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", kakaoMemberAliasQuickRepliesV229152(nickname));
   }
 
   if (!strongTransactionInput && isKakaoBudgetSetupCommand(utterance)) {
@@ -65230,8 +65446,10 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // 않으려고 ① 이름이 겹칠 수 있는 사람(별명도 저장된 이름도 없어 기본 이름 ‘카카오사용자’ 등인 사람 — 단톡방 구성원 대부분)만, ② 지출자 줄이 있는
   // 한 건 저장에서만(방 가계부를 막 만든 첫 입력자는 구성원이 혼자라 읽지 않는다 — 방 첫 기록은 이미 요청이 가장 많다), ③ 저장을 기다리지 않고 설정 조회·잠금이 끝난 바로 뒤에 던져 저장(여러 번의 순차 왕복)과 나란히 돌린다(순차 단계는
   // 그대로). 늦거나 실패하면 예전처럼 별명 → 이름으로 쓴다. 별명을 직접 정했거나 저장된 이름이 있는 사람은 읽지 않는다(이름이 겹칠 일이 드물다).
-  const payerBaseName = String(inputAliases?.[user.id] || user.nickname || nickname || "").trim();
-  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName)
+  // V22.9.152: 기본 이름 꼴(‘카카오사용자 2’ 등)로 저장된 예전 별명은 없는 것으로 보고, 기본 이름 꼴이면 번호가 붙을 수 있으니 명단을 읽는다.
+  const payerAlias = usableMemberAliasV229152(inputAliases?.[user.id]);
+  const payerBaseName = String(payerAlias || user.nickname || nickname || "").trim();
+  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && (KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName) || isDefaultMemberNameShapeV229152(payerBaseName))
     ? Array.isArray(context.members) ? Promise.resolve(context.members) : fetchHouseholdMembers(env, household.id, { aliases: inputAliases })
     : null;
   payerMembersPromise?.catch(() => {});
@@ -65368,7 +65586,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     try { feedbackLine = String(kakaoSaveFeedbackFromDataV229123(feedbackData, saved) || ""); }
     catch (err) { rememberOpsEvent({ kind: "kakao_save_feedback_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
   }
-  const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || aliases?.[user.id] || user.nickname || nickname || "나";
+  const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || usableMemberAliasV229152(aliases?.[user.id]) || user.nickname || nickname || "나";
   const numberedLine = seq ? kakaoRowLabel(saved, seq) : kakaoSavedRowLineV229148(saved, typeText);
   // T2: 오늘이 아닌 날짜로 저장한 기록은 안내에도 그 날짜를 붙인다. 날짜 없는 "수정 01번"은 오늘의 01번이다.
   const dayPrefix = kakaoEditDayPrefixV4(saved.transaction_date);
@@ -67295,7 +67513,8 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             }
           }
           if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) {
-            const alias = saveContext.inputSettings?.aliases?.[user.id] || "";
+            // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+            const alias = usableMemberAliasV229152(saveContext.inputSettings?.aliases?.[user.id]);
             const current = { user_id: user.id, role, nickname: alias || user.nickname || context.nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() };
             const prior = saveContext.members.find(row => String(row.user_id) === String(user.id));
             saveContext.members = prior ? saveContext.members.map(row => row === prior ? { ...row, role } : row) : [...saveContext.members, current];

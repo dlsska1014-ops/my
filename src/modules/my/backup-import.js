@@ -169,19 +169,27 @@ function buildMyImportMemberLookup(members = []) {
     if (!lookup.has(key)) lookup.set(key, []);
     if (!lookup.get(key).includes(member)) lookup.get(key).push(member);
   };
-  // V22.9.126 FC-22: 번호를 붙였는지는 memberNameMap 이 그 사람 혼자일 때 주는 이름(번호 없는 기본 이름)이 둘 이상 겹치는지로 본다.
-  // memberNameMap(distinctPersonLabels)이 번호를 붙이는 기준과 같아, 빈 닉네임 기본값이나 ‘민수 2’ 같은 이름을 따로 가정하지 않는다.
+  // V22.9.126 FC-22: 번호를 붙였는지는 memberNameMap 이 그 사람 혼자일 때 주는 이름(번호 없는 이름)과 가계부 전체에서 주는 이름이 다른지로 본다.
+  // 빈 닉네임 기본값이나 ‘민수 2’ 같은 이름을 따로 가정하지 않는다. V22.9.152: 예전에는 혼자일 때의 이름이 둘 이상 겹치는지로 셌는데, 번호가
+  // ‘기본 이름이 같은 사람끼리의 참여 순서’ 로 바뀌어(이름을 정한 사람도 자리를 차지한다) 기본 이름이 하나만 남아도 ‘카카오사용자 2’ 처럼 번호가
+  // 붙는다 — 그런 이름도 번호 붙은 이름으로 적어, 내보낸 뒤 사람이 나가 같은 번호가 다른 사람을 가리키는 행을 확인 후 저장하게 한다.
+  // V22.9.152: 지금 이름표(내보낼 때 적는 이름, 사람마다 다르다)로 먼저 찾고, 닉네임은 그 열쇠가 누구의 이름표도 아닐 때만 더한다 — 새 번호 규칙에서는
+  // 한 사람의 이름표(별명 ‘Bin’)가 다른 사람의 닉네임(별명 없는 ‘Bin’, 이름표는 ‘Bin 2’)과 같을 수 있어, 둘을 한 열쇠에 섞으면 내보낸 ‘Bin’ 행이
+  // 어느 쪽인지 알 수 없는 행이 됐다. 그런 이름표(다른 사람의 닉네임과도 같은 이름)로 찾은 행은 sharedNickname 에 적어 확인 후 저장하게 한다 — 그 다른
+  // 사람이 혼자 ‘Bin’ 이던 때 내보낸 백업이면 그 사람의 행일 수 있다(예전에는 이런 이름을 거절했다).
   const baseOf = (member) => memberNameMap([member])[String(member?.user_id || "").trim()] || "";
-  const baseCount = new Map();
   for (const member of safeArray(members)) {
-    const base = baseOf(member);
-    if (base) baseCount.set(base, (baseCount.get(base) || 0) + 1);
-  }
-  for (const member of safeArray(members)) {
-    add(member.nickname, member);
     add(labels[member.user_id], member);
-    if (labels[member.user_id] && (baseCount.get(baseOf(member)) || 0) > 1) numbered.add(keyOf(labels[member.user_id]));
+    if (labels[member.user_id] && keyOf(labels[member.user_id]) !== keyOf(baseOf(member))) numbered.add(keyOf(labels[member.user_id]));
   }
+  const labelKeys = new Set(lookup.keys());
+  const sharedNickname = new Set();
+  for (const member of safeArray(members)) {
+    const key = keyOf(member.nickname);
+    if (!labelKeys.has(key)) add(member.nickname, member);
+    else if (key && !(lookup.get(key) || []).includes(member)) sharedNickname.add(key);
+  }
+  lookup.sharedNickname = sharedNickname;
   lookup.numbered = numbered;
   lookup.labels = labels;
   return lookup;
@@ -219,6 +227,10 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
       row.user_id = matches[0].user_id;
       if (memberLookup.numbered?.has(key)) {
         warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 같은 이름이 여럿이라 붙인 번호로 찾았습니다. 백업한 뒤 참여자가 바뀌었으면 다른 분에게 붙을 수 있으니 지출자 칸을 확인한 뒤 저장하세요.`);
+        needsConfirmation = true;
+      } else if (memberLookup.sharedNickname?.has(key)) {
+        // V22.9.152: 지금 이 이름으로 보이는 분으로 찾되, 다른 참여자의 원래 이름과도 같아 확인 후 저장하게 한다(위 sharedNickname).
+        warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 다른 참여자의 원래 이름과도 같아 지금 이 이름으로 보이는 분으로 찾았습니다. 백업한 뒤 이름을 바꾼 분이 있으면 다른 분에게 붙을 수 있으니 지출자 칸을 확인한 뒤 저장하세요.`);
         needsConfirmation = true;
       }
     }

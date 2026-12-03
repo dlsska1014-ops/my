@@ -57,10 +57,10 @@ import {
 } from "./request-guards.js";
 import {
   clearKakaoFlowState, completeKakaoFlowState, getKakaoFlowState, isKakaoBudgetSetupCommand,
-  isKakaoCreateFlowCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand, isKakaoStartCommand,
-  kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoFlowStateKey,
-  kakaoStartQuickReplies, parseDirectMemberAliasCommand, saveKakaoFlowState,
-  shouldInterruptKakaoFlowV2254,
+  isKakaoCreateFlowCommand, isKakaoGuidedCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand,
+  isKakaoStartCommand, isUnsafeKakaoNameInputV2254, kakaoBudgetRootQuickReplies,
+  kakaoCreateKindQuickReplies, kakaoFlowStateKey, kakaoStartQuickReplies,
+  parseDirectMemberAliasCommand, saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
   KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, clearKakaoSelectedHousehold,
@@ -75,6 +75,8 @@ import {
 } from "./household-budget-commands.js";
 import {
   KAKAO_SKILL_MAX_BODY_BYTES, handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
+  kakaoMemberAliasChangedHeadV229152, kakaoMemberAliasQuickRepliesV229152,
+  kakaoMemberAliasRejectedTextV229152, kakaoMemberAliasSavedLineV229152,
   kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
 } from "./guided-flows.js";
 import { saveKakaoParsedTransactionsReply } from "./transaction-save.js";
@@ -1116,15 +1118,28 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   const directAlias = strongTransactionInput ? "" : parseDirectMemberAliasCommand(utterance);
   if (directAlias) {
-    await saveMemberAlias(env, household.id, user.id, directAlias);
+    // V22.9.152: 바로 저장하는 길도 단계형 흐름과 같은 이름 검사(두 글자 이상·명령어·코드·금액이 아닌 말)를 거친다 — 예전에는 검사 없이 저장해
+    // ‘내 이름 정산’·‘내 이름 취소’ 도 이름이 됐다(‘내 이름 5000원’ 은 이름 명령보다 기록 판정이 먼저라 앞 판부터 기록이다). 걸리거나 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 이름을 묻는 단계로 넘긴다.
+    const askAliasAgain = async (text) => {
+      await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
+      return kakaoText(text, kakaoMemberAliasQuickRepliesV229152(nickname));
+    };
+    if (directAlias.length < 2 || isKakaoGuidedCommand(directAlias) || isUnsafeKakaoNameInputV2254(directAlias)) return askAliasAgain("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠");
+    try {
+      await saveMemberAlias(env, household.id, user.id, directAlias);
+    } catch (err) {
+      const again = kakaoMemberAliasRejectedTextV229152(err);
+      if (!again) throw err;
+      return askAliasAgain(again);
+    }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
     return kakaoText(`✅ 가계부: ${household.name}
-이 가계부에서 내 이름을 ‘${directAlias}’로 변경했어요.\n\n앞으로 내가 기록한 수입·지출은 ‘${directAlias}’ 이름으로 집계됩니다.` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
+${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAliasSavedLineV229152(directAlias)}` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
   }
 
   if (!strongTransactionInput && isKakaoMemberAliasCommand(utterance)) {
     await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
-    return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", nickname ? [[nickname.slice(0,14), nickname], ["취소", "취소"]] : [["취소", "취소"]]);
+    return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", kakaoMemberAliasQuickRepliesV229152(nickname));
   }
 
   if (!strongTransactionInput && isKakaoBudgetSetupCommand(utterance)) {

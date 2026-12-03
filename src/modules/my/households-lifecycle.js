@@ -14,8 +14,8 @@ import { assetHistoryKey, paymentAssetsKey } from "../settings/payment-assets.js
 import { reservePlansKey } from "../settings/reserve-plans.js";
 import { returnLocation, safeUserReturnPath } from "../admin/bulk-and-return-paths.js";
 import {
-  fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows, memberAliasSettingsKey,
-  saveMemberAlias,
+  fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows, isDefaultMemberNameShapeV229152,
+  memberAliasSettingsKey, saveMemberAlias,
 } from "../data/households-members-rows.js";
 import { safeObject } from "../admin/backup-compare.js";
 import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
@@ -315,7 +315,8 @@ async function handleMyCreate(request, env) {
     const household = result.household;
     // V22.9.37 감사 H14: 폼의 "이 가계부에서 보일 내 이름"은 새 가계부의 내 이름표(member_aliases)다. 계정 전체 닉네임
     // (users.nickname)과 다른 가계부의 이름표는 바꾸지 않는다. 이름표 저장 실패는 생성 결과를 뒤집지 않는다.
-    if (!result.existed && displayName !== String(user.nickname || "")) {
+    // V22.9.152: 기본 이름 꼴(‘카카오사용자’·‘구성원 2’ 등)이면 이름표를 저장하지 않는다 — 저장하지 않아도 같은 기본 이름으로 보이고, saveMemberAlias 도 거절한다.
+    if (!result.existed && displayName !== String(user.nickname || "") && !isDefaultMemberNameShapeV229152(displayName)) {
       try { await saveMemberAlias(env, household.id, userId, displayName); }
       catch (aliasErr) { rememberOpsEvent({ kind: "household_create_alias_pending", severity: "warn", path: "/my/create", method: "POST", detail: safeError(aliasErr) }); }
     }

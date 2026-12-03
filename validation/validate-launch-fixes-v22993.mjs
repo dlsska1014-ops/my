@@ -579,7 +579,8 @@ await fixture(async (fx) => {
     const state = new URL(start.headers.get("location") || "https://x.invalid/").searchParams.get("state");
     ok(!!state, "Q-14 시험: 카카오 본인 확인으로 간다");
     const callback = await app.fetch(new Request(`${BASE}/auth/kakao/callback?code=qa-code&state=${encodeURIComponent(state)}`, { headers: { cookie: [fx.cookie, ...cookiePairs(start.headers)].join("; ") } }), fx.env, ctx);
-    ok((callback.headers.get("location") || "").includes("msg=account_reauth_verified"), `Q-14 본인 확인이 끝난다(${callback.headers.get("location")})`);
+    // V22.9.152: 카카오로 본인 확인을 마친 뒤의 안내는 비밀번호 설정 쪽 말(kakao_reauth_credential_verified)이다.
+    ok((callback.headers.get("location") || "").includes("msg=kakao_reauth_credential_verified"), `Q-14 본인 확인이 끝난다(${callback.headers.get("location")})`);
     eq(roleReads, 0, "Q-14 가계부 번호 칸에 글자를 넣어 조회하지 않는다");
   } finally { stop(); }
 });

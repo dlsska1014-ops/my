@@ -680,14 +680,15 @@ await scene("정산의 이름 안내와 줄 수 줄이기", async (fx) => {
   const hidden = await say(fx, "정산", { user: people[0], room });
   const shown = hidden.lines.filter((line) => /^• [^→]+: .+ → .+$/.test(line));
   check(() => ok(shown.length === 8 && shown.every((line) => line.startsWith("• 이름")) && hidden.lines.includes("외 2명은 웹 정산 화면에서 볼 수 있어요.") && !hidden.text.includes("이름을 정해 두면"), `S-1 기본 이름이 ‘외 N명’ 속에만 있으면 이름 안내를 붙이지 않는다(${shown.length}줄)`), "fit hidden default names");
-  // 번호 없는 기본 이름 하나(‘카카오사용자’)만 보일 때: 그 이름을 들어 알린다.
+  // 기본 이름 하나만 보일 때: 보이는 그 이름을 들어 알린다. V22.9.152: 번호는 기본 이름이 같은 사람끼리의 참여 순서라 이름을 정한 아홉 사람도
+  // 자리를 차지한다 — 열째 사람은 이름을 정하기 전과 같은 ‘카카오사용자 10’ 이다(예전에는 다른 사람이 이름을 정하면 ‘카카오사용자’ 로 당겨졌다).
   await say(fx, "내 이름 이름8", { user: people[8], room });
   const household = fx.db.transactions.find((row) => Number(row.amount) === 60000)?.household_id;
   const lastUser = userByKey(fx, people[9]);
   for (const row of fx.db.transactions) if (row.household_id === household && row.user_id === lastUser?.id) row.amount = 59000;
   resetIsolateState();
   const one = await say(fx, "정산", { user: people[0], room });
-  check(() => ok(one.lines.includes("이름이 ‘카카오사용자’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && one.lines.includes(`예) ${BOT} 내 이름 민지`), `S-1 보이는 기본 이름(번호 없는 ‘카카오사용자’)을 들어 안내한다(${one.lines.find((line) => line.includes("이름이 ‘")) || "없음"})`), "fit unnumbered default name");
+  check(() => ok(one.lines.includes("이름이 ‘카카오사용자 10’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && one.lines.includes(`예) ${BOT} 내 이름 민지`), `S-1 보이는 기본 이름(이름을 정하기 전과 같은 번호 ‘카카오사용자 10’)을 들어 안내한다(${one.lines.find((line) => line.includes("이름이 ‘")) || "없음"})`), "fit unnumbered default name");
   // 가계부에서 나간 사람(‘카카오사용자(나간 구성원)’)만 기본 이름이면 안내하지 않는다 — 그 사람은 이름을 정할 수 없다.
   fx.db.household_members = fx.db.household_members.filter((member) => !(member.household_id === household && member.user_id === lastUser?.id));
   resetIsolateState();

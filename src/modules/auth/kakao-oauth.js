@@ -368,7 +368,9 @@ async function handleKakaoLoginCallback(request, env, url) {
       }
       if (stateProof.mode === "credential-change") {
         const proof = await makeCredentialProof(env, currentUserId);
-        return redirectResponseWithCookies("/my/backup-login?msg=account_reauth_verified", [...clearOauthCookies, `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
+        // V22.9.152: 카카오로 본인 확인을 마친 뒤의 안내는 비밀번호 설정 쪽 말이다(kakao_reauth_credential_verified). 예전에는 비밀번호로 확인한 뒤 카카오를
+        // 잇는 길의 말(account_reauth_verified — ‘카카오 로그인 연결을 진행’)을 같이 써 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
+        return redirectResponseWithCookies("/my/backup-login?msg=kakao_reauth_credential_verified", [...clearOauthCookies, `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
       }
       const transferReauth = stateProof.mode === "owner-transfer";
       if (roleCheckFailed) return redirectResponseWithCookies(addQueryToUrl(reauthReturnTo, { err: "household_role_check_failed" }), clearOauthCookies);

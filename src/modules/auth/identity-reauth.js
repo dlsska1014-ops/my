@@ -174,20 +174,18 @@ async function hasKakaoLoginIdentity(env, user = {}, detail = null) {
   }
 }
 
+// V22.9.152: 카카오 본인 확인은 로그인과 같은 규칙으로 본다 — 이 카카오로 로그인하면 이 계정에 들어오는가(lookupKakaoLoginOwner: 강한 식별 →
+// 식별 링크 표 → 사용자 행, 통합된 계정은 주 계정). 예전에는 이 계정에 강한 식별(대표 카카오, 사람마다 하나)이 있으면 그 하나만 받아, 링크로 이어진
+// 다른 카카오(같은 계정에 로그인되는 카카오)로 확인하면 ‘다른 카카오 계정’ 이 됐다. 대표는 그런 카카오로 웹에 들어올 때마다 그 카카오로 옮겨 적혀
+// (findUserByKakaoLoginId — 이 판에서 멈춤) 카카오톡에서 웹을 연 뒤 PC 에서 원래 카카오로 확인하면 계속 실패했다. 같은 카카오로 이미 이 계정의 새 로그인을
+// 받을 수 있으니 새로 열리는 권한은 없다. 다른 계정의 카카오·통합만 되고 주 계정을 못 찾은 카카오는 예전처럼 거절한다.
 async function kakaoLoginIdentityMatchesUser(env, userId = "", kakaoId = "") {
   const uid = String(userId || "").trim();
   const kid = String(kakaoId || "").trim();
   if (!uid || !kid) return false;
-  const [byUser, bySubject, user] = await Promise.all([
-    fetchStrongIdentityForUser(env, "kakao", uid),
-    fetchStrongIdentityBySubject(env, "kakao", kid),
-    fetchUserById(env, uid),
-  ]);
-  if (byUser?.provider_subject) return constantTimeTextEqual(String(byUser.provider_subject), kid);
-  if (bySubject?.user_id) return constantTimeTextEqual(String(bySubject.user_id), uid);
-  if (constantTimeTextEqual(String(user?.kakao_user_key || ""), kakaoLoginUserKey(kid))) return true;
-  const links = await fetchUserIdentityLinks(env);
-  return constantTimeTextEqual(String(safeObject(links[kakaoLoginUserKey(kid)]).user_id || ""), uid);
+  const found = await lookupKakaoLoginOwner(env, kid);
+  if (!found?.user?.id || found.merged) return false;
+  return constantTimeTextEqual(String(found.user.id), uid);
 }
 
 async function boundedFormRequest(request, limit = 65536) {
@@ -401,8 +399,15 @@ async function findUserByKakaoLoginId(env, kakaoId = "") {
   if (!found) return null;
   // 통합된 계정만 찾고 주 계정을 못 찾으면 로그인하지 않는다(그 세션은 거절되고, 새 계정을 만들면 기록이 갈라진다). 관리자 통합 화면에서 고친다.
   if (found.merged) throw new Error("kakao_login_owner_merged_unresolved");
+  // V22.9.152: 링크·사용자 행으로 찾은 로그인은 그 계정에 강한 식별(대표 카카오)이 아직 없을 때만 옮겨 적는다. DB 함수는 사람마다 한 줄을 덮어써
+  // (on conflict (provider, user_id) do update), 예전에는 링크로 이어진 다른 카카오(카카오톡 안 자동 로그인 포함)로 들어올 때마다 대표가 그 카카오로
+  // 바뀌었다 — 그러면 대표 줄 하나로만 이어져 있던 카카오는 다음 로그인 때 계정을 찾지 못해 빈 새 계정이 생겼다(비밀번호·채팅으로 먼저 만든 뒤 카카오를
+  // 이은 계정). 대표를 읽지 못하면 옮겨 적지 않는다(로그인은 그대로 된다).
   if (found.source !== "strong") {
-    try { await linkKakaoLoginToUser(env, kid, found.user.id, { nickname: found.user.nickname || "" }); } catch (err) { rememberOpsEvent({ kind: "legacy_kakao_identity_migration_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: "V22.7 migration required" }); }
+    try {
+      const strong = await fetchStrongIdentityForUser(env, "kakao", found.user.id);
+      if (!strong?.provider_subject) await linkKakaoLoginToUser(env, kid, found.user.id, { nickname: found.user.nickname || "" });
+    } catch (err) { rememberOpsEvent({ kind: "legacy_kakao_identity_migration_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: "V22.7 migration required" }); }
   }
   return found.user;
 }

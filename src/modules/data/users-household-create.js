@@ -7,7 +7,7 @@ import {
 import { sha256Hex } from "../auth/crypto-admin-session.js";
 import {
   bestRoleFromRows, dedupeMemberRowsByKey, fetchHouseholdMembers, fetchRowsByPlainIds, roleRank,
-  roomViewRoleV229130, roomViewScopeForV229130,
+  roomViewRoleV229130, roomViewScopeForV229130, usableMemberAliasV229152,
 } from "./households-members-rows.js";
 import { isDefiniteStorageFailure, isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
@@ -141,7 +141,8 @@ function kakaoRoomMembersFromSnapshot(snapshot, aliases = {}) {
   if (snapshot.members) return snapshot.members;
   return dedupeMemberRowsByKey(snapshot.roomRows || [], "user_id").map(row => {
     const user = row.users || {};
-    const alias = aliases[row.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+    const alias = usableMemberAliasV229152(aliases[row.user_id]);
     return { user_id: row.user_id, role: row.role, nickname: alias || user.nickname || (row.role === "owner" ? "관리자" : "구성원"),
       base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: row.created_at || user.created_at || "" };
   });
