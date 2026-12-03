@@ -129,7 +129,8 @@ function kakaoSkillBadJsonDetailV229148(err, bodyText = "") {
 
 async function handleKakaoSkillStable(request, env, ctx = null) {
   const requestStartedAt = Date.now();
-  // V22.9.153(Codex 검토 P2): 받은 때의 ‘지금’(검증 고정 시계 포함). 늦은 답은 이 시각으로 해석·판정한다(아래 deferredReplyV229153 — 자정을 넘긴 늦은 답).
+  // V22.9.153(Codex 검토 P2): 받은 때의 ‘지금’(검증 고정 시계 포함) — 본문을 읽기 전에 잡는다. 늦은 답(아래 deferredReplyV229153 — 자정을 넘긴 늦은 답)과 본 처리
+  // (handleKakaoSkill 의 해석·안전망 — 적용 3)는 이 시각으로 해석·판정한다.
   const receivedAtMsV229153 = qaFixedNowMs();
   const origin = publicBaseUrl(env, new URL(request.url));
   if (!kakaoSkillCallerAuthorized(request, env)) {
@@ -240,7 +241,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
       body: JSON.stringify(payload || {}),
     });
     let response;
-    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage }); }
+    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage, receivedAtMs: receivedAtMsV229153 }); }
     finally { await finishKakaoMessageLeases(env); }
     // V22.9.115: 방 명령을 처리하다 그 자리에서 이 방 가계부에 들였으면(또는 첫 호출자로 공동 가계부를 준비했으면) 답 맨 앞에 한 줄로 알린다(답 모양과 무관).
     response = await prependKakaoRoomJoinNoticeV229115(response, env);
@@ -491,7 +492,7 @@ function kakaoMixedTypeConfirmationReply(utterance = "") {
   return kakaoText(kakaoTypeChoiceAskTextV229127(text), replies);
 }
 
-async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null } = {}) {
+async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
   const handlerStartedAt = Date.now();
   const payload = await readJson(request);
   const origin = publicBaseUrl(env, new URL(request.url));
@@ -502,13 +503,17 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.93 Q-35: 고치고 지우는 말은 전각 숫자와 끝 문장부호를 다듬어 읽는다(저장 원문은 utterance 그대로다).
   const commandText = kakaoEditInputTextV4(utterance);
   const separatePurchaseCommand = parseKakaoSeparatePurchaseCommand(utterance);
-  const preParsedList = separatePurchaseCommand ? [] : parseMultipleTransactions(utterance, payload);
+  // V22.9.153 적용 3(Codex 재검토 P1): 본 처리의 해석·안전망도 늦은 답과 같은 요청 기준 시각(받은 때 — handleKakaoSkillStable 이 본문을 읽기 전에 잡는다)으로 본다.
+  // 늦은 답에만 받은 때를 써서, 12월 31일 23:59:59 에 받고 본문을 읽는 사이 자정을 넘기면 저장일은 1월 1일·늦은 답 단추는 12월 31일이었다. 동기 작업 한 번 동안만
+  // 쓰고 되돌린다(nlu/date-payment.js withKstNowAtV229153 — 다른 요청·비동기 뒤로 새지 않는다).
+  const atReceivedV229153 = (task) => withKstNowAtV229153(receivedAtMs, task);
+  const preParsedList = separatePurchaseCommand ? [] : atReceivedV229153(() => parseMultipleTransactions(utterance, payload));
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !separatePurchaseCommand && looksLikeKakaoEditCommandV4(commandText);
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
-  if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && parseTransaction(utterance,payload).message === "transaction_type_confirmation_required"))) {
+  if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && atReceivedV229153(() => parseTransaction(utterance,payload)).message === "transaction_type_confirmation_required"))) {
     if (preParsedList.blocked?.reason === "mixed_cues") return kakaoMixedTypeConfirmationReply(utterance);
     return kakaoText("결제·승인 취소 내역으로 보여 새 기록을 저장하지 않았어요. 환불받은 돈을 기록하려면 ‘수입 결제 취소 36000원’처럼 구분을 명시해 주세요.");
   }
@@ -516,8 +521,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 보아 아래 예산 처리기(parseDirectBudgetSetCommand)까지 가지 못했다. 그 달 말 하나 때문에 이 답이 되는 금액 있는 예산 설정 명령이면 건너뛴다
   // (isKakaoBudgetYearMonthCommand — 그 꼴을 떼고 남은 말을 기록 파서의 날짜 말 판정으로 다시 본다). 그 말은 열린 수정 창·단계 흐름도 비켜 가
   // 아래 예산 처리기가 받고, 기록으로 저장하지 않는다. 날을 적은 말(‘2월 30일 …’·‘2월 30 예산’·‘내년 2월 30 …’·‘2/30 …’·‘2.30 …’)과
-  // 1~12 밖의 달(‘2027년 13월 …’)은 예전처럼 이 답이다(독립 검토 F1·F2).
-  if (!separatePurchaseCommand && !editLikeUtterance && !preParsedList.length && parseTransaction(utterance,payload).message === "invalid_transaction_date"
+  // 1~12 밖의 달(‘2027년 13월 …’)은 예전처럼 이 답이다(독립 검토 F1·F2). 예산 명령 판정은 그 말을 받는 아래 예산 처리기와 같은 때(지금)로 본다(V22.9.153 적용 3).
+  if (!separatePurchaseCommand && !editLikeUtterance && !preParsedList.length && atReceivedV229153(() => parseTransaction(utterance,payload)).message === "invalid_transaction_date"
     && !isKakaoBudgetYearMonthCommand(utterance)) return kakaoText("달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.");
   // V22.9.95 R-20: 외화 금액(‘커피 $100’·‘USD 100 커피’)이 하나라도 있는 말은 금액을 읽지 않고 되묻는다(직접·방 같은 입구). 예전에는 $ 를 지운
   // 숫자가 원화로 저장됐다(100원). 고치는 말·예산 말도 같다. 열린 수정 세션·단계 흐름은 그대로 두므로 원화로 다시 보내면 이어진다.
@@ -525,9 +530,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const strongTransactionInput = isStrongKakaoTransactionInput(commandText, preParsedList);
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
-  const guardTodayV229120 = formatDate(nowKstDate());
+  const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
-  const recordGuard = !separatePurchaseCommand ? kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120) : null;
+  const recordGuard = !separatePurchaseCommand ? atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
   const firstRecordInput = strongTransactionInput || isKakaoFirstRecordInput(commandText, preParsedList);
   // V22.9.133(사용자 2026-11-20 "한 번 눌러 새로 시작"): 가계부가 삭제·해제된 방의 ‘이 방에서 새로 시작’ — 정확히 그 말일 때만이다. ‘시작’ 이 든 말이라

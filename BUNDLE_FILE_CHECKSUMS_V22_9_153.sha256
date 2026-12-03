@@ -454,7 +454,7 @@ ccc80853fd1a1c7bbc344b7e6128f467fffd2efd735f0c36e0b6069803332df1  ./migrations/V
 d00d73b6c956fa798d354cc22ca21f02c5ccf50199fbb9fbff002df3212f9a57  ./monitoring/worker.mjs
 82920e8b82130767eb2be42ec4e1bac69eb1dff0832fe6437aec6cbfa445a506  ./monitoring/wrangler.jsonc
 85c4c91ee7248aa8c9c75c95e61420e154b947cf4f294d15b45009dc1b462839  ./package.json
-a8b242db58a663796a3ddab47426f704128ca04cd3af1f8b7b3447123f06c2e6  ./src/index.js
+91b39169964150b538ddf6a6aef3129312d44de154689ee9c08215bb0880e7c2  ./src/index.js
 bdf6cc428c422c1f930dcdf09b77edb2df165ba95c610ad3ffd8fd30988605bc  ./src/modules/MANIFEST.txt
 8d6433220b9cf1ffc79f1cd0a02219c93b2a9f0826fba3419b83eae55d7522ef  ./src/modules/admin/backup-apply.js
 adc9345d025ee3cfbe35c324a58a544cb87cf9a26dd676f108ce66196cd052f9  ./src/modules/admin/backup-compare.js
@@ -549,11 +549,11 @@ a1a9245d19b2ad60362f9b07649be917e8ea7375aecfad01d82bf5dffb48bfcb  ./src/modules/
 902d1c37e7355766f7ec74448c906c8d7cdef272982371ddef2782c154565768  ./src/modules/kakao/intent-nlu.js
 32c1f4538c0fd9b2f7619cf130fe4e94296a9091eb169c57048174e7acd21fb9  ./src/modules/kakao/manual-guides.js
 ab69105eb83d5a71655a0c2e281b282a52046bf02c9de962f4449794fbfc8c46  ./src/modules/kakao/reply-texts.js
-654be1031ef05f8717fe0ba67174253b244729fa1dda8b92e4b7e122166e575b  ./src/modules/kakao/request-guards.js
+57c2cc61e8a9d540b11611c3ee1b541430fead79e273bb83abf4b302a694edb3  ./src/modules/kakao/request-guards.js
 464ff17e142ead18b91d3780f5c0d3af520e5f8feff8ca3ee139bff6eefde252  ./src/modules/kakao/response-builders.js
 852e673be706c43ec59f3e0c89741807107774fff70a425c0114c215f25ad7bc  ./src/modules/kakao/separate-purchase.js
 3134f68970c817876a900281edf8d7b7b857e5e1cd061ae5bdd60d3f53610f16  ./src/modules/kakao/simple-commands.js
-2184e5ff69b17a5d928bed751769543f032bd2b56bb32ccb8b536d50857f0ef0  ./src/modules/kakao/skill-handler.js
+3a9d9f5b2e850e09104eb27bd6760407cfe85efabc800e7fedc1915790146b34  ./src/modules/kakao/skill-handler.js
 039a1cbfb9d09d0cfa90911aba1463147b450666e3499d2dccd88b23fb8e3635  ./src/modules/kakao/transaction-save.js
 a7e6830bb653666b35c6949358f21d269c4d45d09c486f397b30dae87f38cfa9  ./src/modules/my/access-control.js
 75944725cd2c11899f99bc7d9e4fb4883f80341ce8c449b7e41ec7f0a1703a92  ./src/modules/my/analysis-page.js
@@ -578,7 +578,7 @@ be2345ad00dd6441a2158f3732703498ede1b3dbab0025962e56ae66f4cbb293  ./src/modules/
 72a70c09f40714bbfcfda42ca8d5c69e5904d6c2c667e5463612a1c4bf4b9b95  ./src/modules/nlu/amount-parser.js
 a4e2228ddd04e2771f132704933dae0b5420a5585367ae9cb9eea4ee6e784ccb  ./src/modules/nlu/category-rules.js
 626b34974df4328a72c0244fcf5783b7d2befaa3c01f43fcb3f02e30d166e86a  ./src/modules/nlu/date-payment.js
-43a99b8509faf8614febb651a61c84a1bb1b9dcee0ac95616deec62b5408148b  ./src/modules/nlu/transaction-parser.js
+77c040bd7879137f465f4025602ada3ed223e8bf48108fbdbfa297dc21fcc909  ./src/modules/nlu/transaction-parser.js
 7c234aa637a68998f88218ae127e0665840e3cec6d01ac51b50d4b52a630e08e  ./src/modules/public/content-pages.js
 906ac3681524ff6072fcbc0e6e2c203fa94a66bdae48bbbe92282184a0b6da39  ./src/modules/public/guide-content.js
 b407cfa546ca4f3f5be7fcd85b55b27e2da91cae171a5dbb7820e344b04e1676  ./src/modules/public/living-cost-articles-v22974.js
@@ -754,7 +754,7 @@ bef5dc7950a09d1b287d5fde71a3f0a58671a25f71ad331acb2c166c7d33f913  ./validation/v
 39c110749927e42a60639d60e28570eab3858a3fabc95a39b68f2c57bcf583bf  ./validation/validate-kakao-edit-safety-v22934.mjs
 14fe45ffc961c6c62b2766cb79bdf2466ead7784317546d2e2ac4163b6bf08e6  ./validation/validate-kakao-edit-v22977.mjs
 baabcd7a6d6c4d0538ebf5fa11d76cc4ad086fc4840c86b4a9bfe8569c7bb45a  ./validation/validate-kakao-group.mjs
-9b21ff4606e39d263c9b593e3f4d8aebbc907b595330fe6afa4449a7072b0a6e  ./validation/validate-kakao-guard-examples-v229120.mjs
+5f88d5b267fcad8255e5a25e357f9cc22cb0648bd6178e4a5a0d0773a242699c  ./validation/validate-kakao-guard-examples-v229120.mjs
 b27925e1b5f16c890d44bf1e4d2b81a4e9c6c7ee3e2bd6f8a604ae4025bc41b7  ./validation/validate-kakao-home-v229104.mjs
 9fff2a2c6540b98d2da50dbba100b19b0951258e47f259ce620b2560e9158805  ./validation/validate-kakao-income-fixes-v22976.mjs
 3986315ab8656c897beee05a2a92694e6d11f8e78bf0f21ec08905cd8a2c1bb7  ./validation/validate-kakao-input-guards-v229120.mjs
@@ -1012,5 +1012,5 @@ e3546dfd61c095fe6308322f7b1ae4bb24c549695133fa3a9db9d408c4d985a8  ./docs/codex/F
 7c3efca313b31ea036e248e590b7b4455db2d349558f580f101df2cd539030fb  ./docs/deployments/V22_9_152_2026_12_03.md
 1f7d457cb07a24120a7e11a01ca38196c0f95bce7470aefdc29d3fc73f5a259f  ./BUNDLE_FILE_CHECKSUMS_V22_9_151.sha256
 317dae0d4c160c0f16367c5ce00eef61e93de1958362f97dd43dcef37a1f71f0  ./validation/validate-v229153-backup.mjs
-31b0dcb48e283a08ebcaf738c3c0755285001cd0eeeb7a59b469098de969e42e  ./validation/validate-v229153-kakao-parse.mjs
+a7e050f3ff6f0c42f41a8d8c10a4831131fed5a0ea6f08b92fe11bf6062caa84  ./validation/validate-v229153-kakao-parse.mjs
 d4894cf90f80b6b72e596729eea876c4bdb5a5ee227e218dc2f71a22ec2b55da  ./BUNDLE_FILE_CHECKSUMS_V22_9_152.sha256
