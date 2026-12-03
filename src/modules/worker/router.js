@@ -189,6 +189,10 @@ import {
   roomViewBounceResponseV229130, roomViewGateV229130,
 } from "../auth/kakao-room-open.js";
 import {
+  handleRoomReauthFinishV229154, handleRoomReauthPageV229154, handleRoomReauthStartV229154,
+  roomRetiredNoticeResponseV229154,
+} from "../auth/room-reauth.js";
+import {
   entryProgressGateV229132, entryProgressIsShellV229132, entryProgressShellResponseV229132,
 } from "../web/entry-progress.js";
 import { renderPublicShareCardHtml } from "../admin/dashboard-fragments.js";
@@ -460,6 +464,10 @@ const ACCOUNTBOOK_WORKER = {
       // 없으면 화면 없는 카카오 로그인을 한 번 해 본 뒤 로그인 화면으로 간다(auth/kakao-room-open.js kakaoRoomEntryResponse).
       const kakaoRoomEntry = await kakaoRoomEntryResponse(request, env, url, ctx);
       if (kakaoRoomEntry) return kakaoRoomEntry;
+      // V22.9.154: 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 — 방 열기가 그 방의 은퇴 표식을 보고 보낸 서명 주소(/my?room_gone=…)는
+      // 로그인·자동 로그인 전에 ‘이 방의 가계부는 지워졌어요’ 안내로 끝낸다(auth/room-reauth.js). 서명이 틀리거나 지났으면 /my 로 보낸다.
+      const roomRetiredNotice = await roomRetiredNoticeResponseV229154(request, env, url);
+      if (roomRetiredNotice) return roomRetiredNotice;
 
       const hiddenFeature = hiddenIncompleteFeatureResponse(request, env, url);
       if (hiddenFeature) return hiddenFeature;
@@ -556,6 +564,16 @@ const ACCOUNTBOOK_WORKER = {
       }
       if (url.pathname === "/my/account-reauth" && request.method === "POST") {
         return await handleAccountReauth(request, env);
+      }
+      // V22.9.154: 카카오톡에서 본인 확인(웹에서 번호 받기 → 카카오톡에서 ‘본인확인 번호’ → 웹에서 마치기). auth/room-reauth.js.
+      if (url.pathname === "/my/room-reauth" && request.method === "GET") {
+        return await handleRoomReauthPageV229154(request, env, url);
+      }
+      if (url.pathname === "/my/room-reauth/start" && request.method === "POST") {
+        return await handleRoomReauthStartV229154(request, env);
+      }
+      if (url.pathname === "/my/room-reauth/finish" && request.method === "POST") {
+        return await handleRoomReauthFinishV229154(request, env);
       }
 
       if (url.pathname === "/my/kakao-claim" && request.method === "GET") {

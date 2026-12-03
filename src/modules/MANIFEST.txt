@@ -132,6 +132,7 @@ auth/kakao-account-link.js
 web/login-page-side-nav.js
 auth/kakao-start-screen.js
 auth/kakao-room-open.js
+auth/room-reauth.js
 web/entry-progress.js
 domain/analytics.js
 features/meme-engine-premium.js

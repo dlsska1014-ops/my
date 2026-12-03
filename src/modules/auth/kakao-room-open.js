@@ -24,6 +24,7 @@ import {
   isKakaoTalkInAppBrowser, kakaoAutoLoginFallbackLocation, kakaoAutoLoginPath,
 } from "./kakao-account-link.js";
 import { consentStateCookieFor } from "./kakao-start-screen.js";
+import { kakaoRoomRetiredV229154, roomRetiredNoticeLocationV229154 } from "./room-reauth.js";
 import { getLinkedKakaoGroupHousehold } from "../kakao/group-links-first-record.js";
 import { getHouseholdMemberRole, readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
@@ -245,7 +246,13 @@ async function kakaoRoomOpenResponse(request, env, url, ctx) {
     if (admission.unavailable) return finish("limiter_unavailable", plain);
     if (!admission.allowed) return finish("rate_limited", plain);
     const household = await getLinkedKakaoGroupHousehold(env, groupKey);
-    if (!household?.id) return finish("no_room_household", plain);
+    if (!household?.id) {
+      // V22.9.154: 가계부를 지웠거나 연결을 끊은 방의 옛 단추 — 그 방의 은퇴 표식(markKakaoGroupsRetiredBatch·연결 끊기가 쓰는 줄)이 있을 때만 ‘이 방의
+      // 가계부는 지워졌어요’ 안내로 보낸다. 예전에는 값을 뺀 주소로 가서 옛 세션이면 가계부 만들기 화면, 세션이 없으면 설명 없는 로그인으로 끝났다.
+      // 안내는 방·가계부를 가리키지 않는다(그 방과 상관없는 사람이 눌러도 더 알 수 있는 것이 없다). 표식이 없는 방은 예전 그대로다.
+      if (await kakaoRoomRetiredV229154(env, groupKey)) return finish("room_retired", await roomRetiredNoticeLocationV229154(env));
+      return finish("no_room_household", plain);
+    }
     {
       const held = await roomViewSessionOfRequestV229130(request, env);
       dropHeldRoomView = !!held && held.householdId !== String(household.id) && String(request.headers.get("sec-fetch-site") || "").toLowerCase() === "none";

@@ -16,6 +16,9 @@
 // 3차(독립 검토 2차 반영): 채팅 소유자 칸의 결과 한 문장과 5분 표의 서버 만료(FC-9 6), 비밀번호+카카오 칸의 인앱(7), 로그인 수단 읽기 실패
 //  화면(9), 삭제 칸의 같은 길과 다른 상태의 바이트 고정(11), 웹 연결 코드의 돌아갈 곳(12), 시도 제한 기능 장애 문구(FC-8).
 // 4차(독립 검토 3차 반영): 한쪽 읽기만 실패하면 읽힌 수단을 그대로 보이고 삭제 칸과 같은 수단(9 의 4차 a~d).
+// V22.9.154(사용자 결정 2026-12-03 — 방에서만 쓰는 계정의 본인 확인은 ‘방에서 번호 보내기’): 채팅 키가 있는 소유자의 양도·삭제 칸 첫 길이 웹 연결 코드에서
+//  ‘카카오톡에서 본인 확인’ 으로 바뀌어 FC-9 4·6·11 의 칸 문장 단언을 그 길로 고쳐 썼다(웹 연결 코드 길은 1:1 계정과 방 계정이 다른 오픈채팅방 소유자에게
+//  막다른 길이었다). 웹 연결 코드 길 자체(코드 칸·첫 비밀번호·양도·삭제)는 예전 단언 그대로 끝까지 따라가고, 채팅 키가 없는 계정의 예전 칸은 FC-9 4 가 본다.
 // 실제 요청(app.fetch)과 픽스처 DB 로 본다. 카카오 서버는 가로채 흉내 낸다(네트워크 없음). 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 //
 // ── 실행 ──
@@ -297,13 +300,21 @@ await section("FC-9 4 시작 권한·안내", () => fixture(async (fx) => {
   await givePassword(fx, "user-wifi", "v126wifi");
   const adminTry = await transfer(fx, { cookie: wifi, target: "user-bin", password: PASSWORD });
   ok(adminTry.location.includes("err=owner_transfer_not_owner") && rolesNow(fx) === "user-bin:owner,user-wifi:admin", "FC-9 4 관리자는 자기 비밀번호가 맞아도 양도할 수 없다(역할 그대로)");
-  // 채팅만 쓰는 소유자(카카오 로그인·비밀번호 없음): 양도 칸에 실제로 갈 수 있는 길(웹 연결 코드 → 첫 비밀번호), 폼 없음, 보내도 거절. 끝까지 가는 장면은 FC-9 6.
+  // 채팅만 쓰는 소유자(카카오 로그인·비밀번호 없음): 양도 칸에 실제로 갈 수 있는 길, 폼 없음, 보내도 거절. 끝까지 가는 장면은 FC-9 6.
+  // V22.9.154(사용자 결정 2026-12-03): 채팅 키가 있는 계정(봇이 그 사람을 이 계정으로 정할 수 있음)의 첫 길은 ‘카카오톡에서 본인 확인’(번호를 받아
+  // 단톡방·1:1 에서 보내기 — 끝까지는 validate-v229154-room-reauth). 예전 웹 연결 코드 길은 1:1 계정과 방 계정이 다른 오픈채팅방 소유자에게
+  // 막다른 길이었다(코드를 넣으면 다른 계정으로 바뀜). 그래서 이 계정의 양도 칸은 웹 연결 코드 단추 대신 그 시작 단추다.
   fx.db.users.find((row) => row.id === "user-bin").kakao_user_key = "v126-chat-only-key";
   const chatOnly = await http(fx, "GET", MEMBERS, { cookie: fx.cookie });
   const claimHref = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(`/my/backup-login?return_to=${encodeURIComponent(MEMBERS)}`)}#kakao-claim-start`;
-  ok(chatOnly.status === 200 && transferForms(chatOnly.html) === 0 && chatOnly.html.includes("소유자를 양도하려면 내 계정 로그인 비밀번호가 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 웹 연결 코드를 받은 뒤, 아래 ‘웹 연결 코드 넣기’에서 코드를 붙여 넣으세요.") && chatOnly.html.includes(`<a class="reauthButton" href="${claimHref.replace(/&/g, "&amp;")}">웹 연결 코드 넣기</a>`) && !chatOnly.html.includes("로그인 수단을 연결해 주세요"), "FC-9 4 채팅만 쓰는 소유자에게는 웹 연결 코드 길 안내와 ‘웹 연결 코드 넣기’ 단추(예전 ‘로그인 수단을 연결’ 은 갈 수 없는 길)");
+  ok(chatOnly.status === 200 && transferForms(chatOnly.html) === 0 && chatOnly.html.includes("소유자를 양도하려면 먼저 본인 확인을 해요.") && chatOnly.html.includes('<form method="post" action="/my/room-reauth/start" class="roomReauthStart"><input type="hidden" name="purpose" value="owner-transfer"/>') && !chatOnly.html.includes("웹 연결 코드 넣기") && !chatOnly.html.includes("로그인 수단을 연결해 주세요"), "FC-9 4 채팅만 쓰는 소유자에게는 ‘카카오톡에서 본인 확인’ 시작 단추(V22.9.154 — 예전 웹 연결 코드 단추·‘로그인 수단을 연결’ 아님)");
   const chatTry = await transfer(fx);
   ok(chatTry.location.includes("err=owner_transfer_reauth_required") && rolesNow(fx) === "user-bin:owner,user-wifi:admin", "FC-9 4 채팅만 쓰는 소유자의 양도도 거절(역할 그대로)");
+  // V22.9.154: 봇이 채팅으로 사람을 정할 수 없는 계정(채널 키 plusfriend: 뿐 — 비밀번호·카카오 로그인도 없음)에는 예전 웹 연결 코드 길이 그대로다
+  // (그 칸의 문장·단추는 바꾸지 않았다). local_web: 키는 로그인 이름 계정이라 비밀번호 칸이 나온다.
+  fx.db.users.find((row) => row.id === "user-bin").kakao_user_key = "plusfriend:v126-no-chat";
+  const noChat = await http(fx, "GET", MEMBERS, { cookie: fx.cookie });
+  ok(noChat.status === 200 && transferForms(noChat.html) === 0 && noChat.html.includes("소유자를 양도하려면 내 계정 로그인 비밀번호가 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 웹 연결 코드를 받은 뒤, 아래 ‘웹 연결 코드 넣기’에서 코드를 붙여 넣으세요.") && noChat.html.includes(`<a class="reauthButton" href="${claimHref.replace(/&/g, "&amp;")}">웹 연결 코드 넣기</a>`) && !noChat.html.includes("/my/room-reauth/start"), "FC-9 4 채팅 키가 없는 계정은 예전처럼 웹 연결 코드 길 안내와 ‘웹 연결 코드 넣기’ 단추(카카오톡 본인 확인 단추 없음)");
 }));
 
 // ═════════════════════════════════════════════════════════════════════════════════════
@@ -345,8 +356,11 @@ await section("FC-9 6 채팅만 쓰는 방 소유자의 길", () => withClock("2
   const backupPath = `/my/backup-login?return_to=${encodeURIComponent(room.membersPath)}`;
   const claimHref = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(backupPath)}#kakao-claim-start`;
   const view = await http(fx, "GET", room.membersPath, { cookie: cookie(), ua: INAPP });
-  ok(view.status === 200 && transferForms(view.html) === 0 && view.html.includes(`<a class="reauthButton" href="${claimHref.replace(/&/g, "&amp;")}">웹 연결 코드 넣기</a>`) && view.html.includes("이어서 열리는 ‘내 계정·보안’에서 5분 안에 로그인 이름과 비밀번호를 저장하면 이 화면으로 돌아와 그 비밀번호로 양도할 수 있어요."), "FC-9 6 양도 칸: 웹 연결 코드 길 안내와 ‘웹 연결 코드 넣기’ 단추");
-  ok(view.html.includes(`그 비밀번호로 양도할 수 있어요. ${CONSEQUENCE}</p>`), "FC-9 6 (3차) 양도 칸이 저장의 결과(다른 기기·브라우저 로그아웃, 로그인돼 있지 않은 브라우저의 방 단추는 로그인 이름·비밀번호)를 한 문장으로 알린다");
+  // V22.9.154(사용자 결정 2026-12-03): 이 소유자의 양도 칸 첫 길은 ‘카카오톡에서 본인 확인’(그 길의 끝까지는 validate-v229154-room-reauth 2부).
+  // 아래는 내 계정·보안 1번 칸이 1:1 채팅에서도 기록하는 계정에게 함께 알려 주는 웹 연결 코드 길을 예전처럼 끝까지 따라간다(이 장면의 소유자는 1:1 에서도 같은 키).
+  ok(view.status === 200 && transferForms(view.html) === 0 && view.html.includes("소유자를 양도하려면 먼저 본인 확인을 해요.") && view.html.includes('<input type="hidden" name="purpose" value="owner-transfer"/>') && !view.html.includes("웹 연결 코드 넣기"), "FC-9 6 양도 칸: ‘카카오톡에서 본인 확인’ 시작 단추(V22.9.154 — 예전 웹 연결 코드 단추 아님)");
+  // V22.9.154: 이 길은 비밀번호를 정하지 않으므로 양도 칸에 저장 결과 문장이 없다. 그 문장은 첫 비밀번호를 정하는 내 계정·보안 1번 칸에 있다(아래 noProof).
+  ok(!view.html.includes(CONSEQUENCE), "FC-9 6 (V22.9.154) 양도 칸은 비밀번호를 정하지 않는 길이라 저장 결과 문장이 없다");
   const sessionOnly = await transfer(fx, { cookie: cookie(), target: room.memberId, household: room.hid, month: room.month, ua: INAPP });
   ok(sessionOnly.location.includes("err=owner_transfer_reauth_required") && roleOf(fx, room.ownerId, room.hid) === "owner", "FC-9 6 방 링크 세션만으로는 양도되지 않는다");
   const leaveForm = { household_id: room.hid, month: room.month, understand_history: "1" };
@@ -361,9 +375,10 @@ await section("FC-9 6 채팅만 쓰는 방 소유자의 길", () => withClock("2
   const ROOM_PASS = "v126-room-owner-pass";
   const saveForm = { login_name: "v126roomowner", access_code: ROOM_PASS, access_code_confirm: ROOM_PASS, current_password: "", return_to: room.membersPath };
   const noProof = await http(fx, "POST", "/my/backup-login", { cookie: cookie(), ua: INAPP, form: saveForm });
-  // V22.9.152 검토: 카카오 로그인·비밀번호가 없는 계정의 403 문장은 1번 칸 안내(웹 연결 코드)와 같다 — 예전에는 쓸 수 없는 카카오 본인 확인을 권했다.
-  ok(noProof.status === 403 && noProof.html.includes("먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.") && !noProof.html.includes("원래 연결한 카카오 계정으로 먼저 본인 확인을"), "FC-9 6 본인 확인 표 없이는 첫 비밀번호도 저장되지 않는다(예전 안내만 따르면 막다른 길)");
-  // 단추 → 웹 연결 코드 칸(인앱에서 자동 로그인 없이). 코드 뒤 돌아갈 곳 = 내 계정·보안(그 뒤 참여자 화면).
+  // V22.9.152 검토: 카카오 로그인·비밀번호가 없는 계정의 403 문장은 1번 칸 안내와 같다 — 예전에는 쓸 수 없는 카카오 본인 확인을 권했다.
+  // V22.9.154: 채팅 키가 있는 이 계정의 1번 칸 첫 길은 ‘카카오톡에서 본인 확인’ 이라 403 문장도 그 길을 가리키고, 1번 칸이 저장의 결과 문장을 함께 보인다.
+  ok(noProof.status === 403 && noProof.html.includes("먼저 위 1번의 ‘카카오톡에서 본인 확인’ 으로 본인 확인을 완료하세요.") && noProof.html.includes(CONSEQUENCE) && !noProof.html.includes("원래 연결한 카카오 계정으로 먼저 본인 확인을"), "FC-9 6 본인 확인 표 없이는 첫 비밀번호도 저장되지 않는다(403 문장은 카카오톡 본인 확인 길, 1번 칸에 저장 결과 문장)");
+  // 웹 연결 코드 칸(인앱에서 자동 로그인 없이 — 채팅 키가 없는 계정의 삭제·양도 칸 단추가 여는 주소). 코드 뒤 돌아갈 곳 = 내 계정·보안(그 뒤 참여자 화면).
   const claimPage = await http(fx, "GET", claimHref.replace(/#.*$/, ""), { cookie: cookie(), ua: INAPP });
   const claimForm = (claimPage.html.match(/<form method="post" action="\/my\/kakao-claim">[\s\S]*?<\/form>/) || [""])[0];
   ok(claimPage.status === 200 && claimPage.html.includes('id="kakao-claim-start" open') && claimForm.includes(`name="return_to" value="${backupPath.replace(/&/g, "&amp;")}"`), `FC-9 6 ‘웹 연결 코드 넣기’ 는 코드 칸을 펼쳐 열고 코드 뒤 돌아갈 곳을 싣는다 (${claimPage.status})`);
@@ -628,8 +643,10 @@ await section("FC-9 11 삭제 칸 — 채팅만 쓰는 소유자의 길", () => 
   const backupPath = `/my/backup-login?return_to=${encodeURIComponent(deleteBack)}`;
   const claimHref = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(backupPath)}#kakao-claim-start`;
   const before = panelOf((await http(fx, "GET", deleteBack.replace(/#.*$/, ""), { cookie: cookie(), ua: INAPP })).html);
-  ok(before.includes("<p>가계부를 영구 삭제하려면 내 계정 로그인 비밀번호가 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 웹 연결 코드를 받은 뒤, 아래 ‘웹 연결 코드 넣기’에서 코드를 붙여 넣으세요. 이어서 열리는 ‘내 계정·보안’에서 5분 안에 로그인 이름과 비밀번호를 저장하면 이 화면으로 돌아와 그 비밀번호로 삭제할 수 있어요.") && before.includes(`${CONSEQUENCE}</p>`), "FC-9 11 삭제 칸: 양도 칸과 같은 웹 연결 코드 길과 결과 한 문장");
-  ok(before.includes(`<a class="reauthButton" href="${claimHref.replace(/&/g, "&amp;")}">웹 연결 코드 넣기</a>`) && !before.includes("내 계정·보안 열기") && !before.includes('action="/my/household/delete"'), "FC-9 11 삭제 칸 단추 = 웹 연결 코드 칸(돌아갈 곳 = 내 계정·보안 → 이 삭제 칸), 삭제 폼은 아직 없다");
+  // V22.9.154(사용자 결정 2026-12-03): 채팅 키가 있는 이 소유자의 삭제 칸 첫 길은 양도 칸과 같은 ‘카카오톡에서 본인 확인’(끝까지는 validate-v229154-room-reauth 1부).
+  // 비밀번호를 정하지 않는 길이라 저장 결과 문장은 없다. 아래는 1:1 채팅에서도 기록하는 계정의 웹 연결 코드 길(내 계정·보안 1번 칸이 알려 줌)을 예전처럼 끝까지 따라간다.
+  ok(before.includes("<p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 가계부 비밀번호는 없어요.</p>") && before.includes('<input type="hidden" name="purpose" value="household-delete"/>') && !before.includes(CONSEQUENCE), "FC-9 11 삭제 칸: 양도 칸과 같은 ‘카카오톡에서 본인 확인’ 길(V22.9.154 — 예전 웹 연결 코드 길·결과 문장 아님)");
+  ok(!before.includes("웹 연결 코드 넣기") && !before.includes("내 계정·보안 열기") && !before.includes('action="/my/household/delete"'), "FC-9 11 삭제 칸 단추 = 카카오톡 본인 확인 시작(웹 연결 코드 단추 아님), 삭제 폼은 아직 없다");
   const name = fx.db.households.find((row) => row.id === room.hid)?.name || "";
   const noProof = await http(fx, "POST", "/my/household/delete", { cookie: cookie(), ua: INAPP, form: { household_id: room.hid, month: room.month, confirm_name: name, understand_members: "1" } });
   ok(name && noProof.location.includes("err=account_reauth_required") && fx.db.households.some((row) => row.id === room.hid), `FC-9 11 방 링크 세션만으로는 삭제되지 않는다(이름·확인 칸이 맞아도 본인 확인 필요) (${noProof.location.slice(-60)})`);
