@@ -344,6 +344,12 @@ function isRowLimitExceededError(error) {
   return error?.code === "row_limit_exceeded";
 }
 
+// V22.9.153 (Codex 처음 검토 P2): 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없는 크기(fetchStableRowsV229131 이 쪽을 읽기 전에 낸다). 한도 오류와 같은
+// 코드라 백업 호출부가 ‘너무 커서 만들지 않았다 — 범위를 좁혀라’ 로 알린다. budget 으로 한도(건수) 오류와 가른다.
+function rowBudgetExceededError(rows) {
+  return Object.assign(new Error(`조회 결과 ${rows}건을 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없습니다. 기간을 나눠 조회해 주세요.`), { name: "RowLimitExceededError", code: "row_limit_exceeded", limit: null, rows, budget: true });
+}
+
 // pageSize를 서버의 PostgREST `max-rows`보다 크게 잡으면 페이지가 짧게 돌아오고
 // 아래 `page.length < remaining` 판정이 이를 데이터 끝으로 오인해 조용히 잘린다.
 // 그래서 기존 클램프 상한(1000)을 넘기지 않는 범위에서만 기본값을 올린다.
@@ -429,21 +435,33 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
 // 쪽마다 정확한 전체 건수를 함께 받아(분석 화면이 쓰는 receipt — 호출 수는 그대로) 건수가 달라지거나 같은 id 가 다시 오면 처음부터 다시 읽는다.
 // attempts 번 모두 어긋나면 rows_changed_during_read 오류를 낸다 — 겹치거나 빠진 파일을 온전한 백업처럼 내려보내지 않는다.
 //  - complete: 건수·범위·id 가 모두 맞았다. unknown: 서버가 건수를 주지 않았다(겹친 id 는 없다) — 견줄 것이 없어 예전처럼 받는다.
+//    (V22.9.153: unknown 은 더 받지 않는다 — 아래 V22.9.153 절.)
 //  - inconsistent(건수·범위가 달라짐, 같은 id)·response-cap(쪽이 서버 한도로 짧게 옴)·limit: 다시 읽는다.
 //  - 쪽을 넘기는 사이 기록이 지워져 다음 쪽의 시작이 전체 건수를 넘으면 PostgREST 가 416 으로 답한다 — 바뀐 것으로 보고 다시 읽는다.
 //  - 다시 읽는 중에 이 요청의 DB 호출 몫(기본 50)이 떨어지면 같은 오류로 끝낸다(쪽이 스물 몇을 넘는 가계부가 읽는 사이 바뀐 경우).
 // 한 쪽으로 끝나는 조회는 읽기 한 번이라 어긋날 수 없다. 한도(maxRows)를 넘는 오류(row_limit_exceeded)와 그 밖의 오류는 그대로 올린다.
 // V22.9.153 (점검 2026-12-02 4번): 건수·범위·id 만 보면 건수가 그대로인 바뀜을 놓쳤다 — 1,001건에서 첫 쪽을 읽은 뒤 다른 구성원이 첫 쪽의 기록 하나를
 // 지우고 지난 날짜 기록 하나를 더하면, 지운 기록과 새 기록이 함께 담기고 내내 있던 기록 한 건이 빠진 1,001줄 파일이 200 으로 나갔다. 앞 쪽과 뒤 쪽의
-// 기록을 하나씩 고친 경우도 어느 시점과도 맞지 않는 파일이었다. 그래서 여러 쪽을 읽을 때는 읽기 앞뒤에 ‘바뀜 표식’(stableReadMarkV229153 — 같은
-// 조건에서 마지막으로 바뀐 기록 한 줄의 id·updated_at 과 정확한 전체 건수)을 한 번씩 읽어 견주고, 다르면 처음부터 다시 읽는다(뒤 표식이 다음 읽기의
-// 앞 표식이다). 새 기록의 updated_at 은 넣는 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at)가 그 시각으로 바꾸며
-// (앱은 이 칸을 직접 쓰지 않는다 — 되살리기·가져오기도), 지우면 건수가 준다 — 앞뒤 표식이 같고 받은 줄 수가 그 건수와 같으면 그 사이 더하거나
-// 고친 기록도, 지운 기록도 없어 파일이 한 시점의 기록 전부다.
-//  - 호출: 표식은 한 줄짜리 조회다. 한 쪽으로 끝나면 앞 표식 1번만 더(뒤 표식 없음 — 한 번의 SELECT), 여러 쪽이면 앞뒤 표식 2번을 더 부른다.
-//    다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다.
-//  - 남는 틈(알고 둔다): updated_at 은 쓰기를 시작한 시각이라, 앞 표식을 읽을 때 이미 시작해 아직 끝나지 않은 쓰기(PostgREST 한 요청 — 몇 ms)가
-//    그보다 늦게 시작해 먼저 끝난 쓰기보다 이른 시각을 가지면 표식에 보이지 않을 수 있다.
+// 기록을 하나씩 고친 경우도 어느 시점과도 맞지 않는 파일이었다. 그래서 여러 쪽을 읽을 때는 읽기 앞뒤에 ‘바뀜 표식’(stableReadMarkV229153)을 한 번씩
+// 읽어 견주고, 다르면 처음부터 다시 읽는다(뒤 표식이 다음 읽기의 앞 표식이다).
+// V22.9.153 (Codex 처음 검토): 표식은 같은 조건의 정확한 전체 건수와 마지막으로 바뀐 K줄(STABLE_READ_MARK_ROWS_V229153 — updated_at 이 늦은 차례, 같으면
+// id 가 큰 차례)의 id·updated_at 차례다. 처음 고친 판은 맨 위 한 줄만 견줘 ① 건수를 주지 않는 서버에서 지우기만 한 바뀜, ② 지금 최댓값과 같은 updated_at
+// 에 id 가 더 작은 새 기록, ③ 먼저 시작해 늦게 끝난 쓰기(앞 표식의 최댓값보다 이른 updated_at)를 지움과 함께 놓쳤고, ④ 앞 표식이 1,001건이어도 건수 없는
+// 짧은 첫 응답(500줄)을 그대로 돌려줬다. 이제
+//  - 여러 쪽 읽기는 앞뒤 표식과 모든 쪽이 정확한 건수를 줄 때만 돌려준다. 건수가 없으면 확인할 수 없어 다시 읽고, 끝내 같은 오류(rows_changed_during_read)다.
+//  - 한 쪽으로 끝난 읽기는 그 쪽이 정확한 건수로 온전함을 보였거나(complete), 건수가 빠졌어도 앞 표식의 정확한 건수와 받은 줄 수가 같을 때만 돌려준다.
+//  - 새 기록의 updated_at 은 넣는 트랜잭션이 시작한 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at)가 그 시각으로 바꾸며
+//    (앱은 이 칸을 직접 쓰지 않는다 — 되살리기·가져오기도 기본값을 받는다), 지우면 건수가 준다. 읽는 사이 끝난 더함·고침은 뒤 표식의 K줄 안에 들면 차례가
+//    달라 보이고, 지움과 더함이 짝지어 건수가 그대로여도 더함 쪽이 K줄 안에서 보인다. 한 트랜잭션에서 함께 쓴 줄(가져오기·정기 반영)은 같은 시각이라 id
+//    차례로 놓인다.
+//  - 남는 틈(알고 둔다 — 그래서 ‘어느 한 시점과 꼭 맞다’ 고 장담하지 않는다): 앞 표식을 읽을 때 이미 시작해 아직 끝나지 않은 쓰기는, 그보다 늦게 시작해
+//    먼저 끝난 쓰기들보다 이른 updated_at 을 갖는다. 그런 줄이 K줄 이상 먼저 끝나 있었으면(그 짧은 틈에 K줄 넘게 한꺼번에 쓴 경우 — 늦은 커밋과 겹친 큰
+//    가져오기) 그 쓰기는 뒤 표식의 K줄 밖에 놓여 보이지 않고, 그 쓰기가 고침이거나 같은 수의 지움과 짝지으면 건수도 그대로다. 같은 마이크로초에 따로 시작한
+//    쓰기가 K줄 넘게 같은 시각을 가질 때도 같다. 관리자 JSON 백업의 참여자·예산·정기·분류·적립은 거래와 따로 읽는다(같은 시점의 묶음이 아니다).
+//  - 호출: 표식은 K줄짜리 조회 한 번이다(20줄 ≈ 2KB, 쪽 1,000줄의 약 0.5%). 한 쪽으로 끝나면 앞 표식 1번만 더(뒤 표식 없음), 여러 쪽이면 앞뒤 표식 2번을
+//    더 부른다. 다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다. 앞 표식의 정확한 건수로 이번 읽기에 드는 호출(쪽 + 뒤 표식)을 미리 세어, 이 요청의 DB 호출 몫에
+//    남은 것보다 많으면 쪽을 읽기 전에 rowBudgetExceededError 로 끝낸다(호출부가 ‘너무 커서 만들지 않았다’ 로 알린다 — 예전에는 읽다가 몫이 떨어져
+//    500·503 이었다). 다시 읽을 몫이 모자라면 ‘읽는 사이 바뀌었다’(status budget)다. 한도(maxRows)를 넘는 건수도 쪽을 읽기 전에 같은 한도 오류로 끝낸다.
 function rowsChangedDuringReadError(status = "") {
   return Object.assign(new Error("조회하는 동안 기록이 바뀌어 전체를 한 번에 읽지 못했습니다. 잠시 후 다시 시도해 주세요."), { name: "RowsChangedDuringReadError", code: "rows_changed_during_read", status });
 }
@@ -452,33 +470,54 @@ function isRowsChangedDuringReadError(error) {
   return error?.code === "rows_changed_during_read";
 }
 
-// V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)에서 마지막으로 바뀐 기록 한 줄(updated_at 이 가장 늦고, 같으면 id 가 큰 줄)과 정확한 전체 건수.
-// 서버가 건수를 주지 않으면 total 은 null 이다(그때는 그 한 줄만 견준다). 기록이 없으면 id·updatedAt 이 빈 글이다.
+// V22.9.153 (Codex 처음 검토): 바뀜 표식이 읽는 ‘마지막으로 바뀐 줄’ 수(K). 한 줄이면 같은 시각·더 작은 id 의 새 기록과 늦은 커밋이 맨 위 줄 밑에 숨었다.
+// 20줄이면 그런 쓰기는 그보다 늦게 시작해 먼저 끝난 줄이 20줄을 넘을 때만 숨는다 — 한 가계부에서 한 쓰기가 진행되는 몇 ms 사이에 따로 끝나는 쓰기는 그만큼
+// 없고, 남는 것은 한 트랜잭션으로 20줄 넘게 쓰는 묶음(가져오기)이 그 틈에 끝나는 경우뿐이다. 응답은 20줄 ≈ 2KB 라 해석 비용도 작다.
+const STABLE_READ_MARK_ROWS_V229153 = 20;
+
+// V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)의 정확한 전체 건수와, 마지막으로 바뀐 K줄의 id·updated_at 차례(updated_at 이 늦은 차례,
+// 같으면 id 가 큰 차례). 서버가 건수를 주지 않거나 건수와 받은 줄(범위)이 맞지 않으면 total 은 null 이다 — 그런 표식으로는 어떤 읽기도 확인하지 않는다.
 async function stableReadMarkV229153(env, path) {
   const parsed = new URL(String(path || ""), "https://postgrest.local");
   parsed.searchParams.set("select", "id,updated_at");
   parsed.searchParams.set("order", "updated_at.desc,id.desc");
-  parsed.searchParams.set("limit", "1");
+  parsed.searchParams.set("limit", String(STABLE_READ_MARK_ROWS_V229153));
   parsed.searchParams.delete("offset");
   const response = await supabase(env, `${parsed.pathname}${parsed.search}`, { method: "GET", analysisGetResponse: true, headers: { prefer: "count=exact" } });
-  if (!Array.isArray(response?.data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
-  const match = String(response.meta?.contentRange || "").match(/^(?:\d+-\d+|\*)\/(\d+)$/);
-  const newest = response.data[0] || {};
-  return { total: match ? Number(match[1]) : null, id: String(newest.id ?? ""), updatedAt: String(newest.updated_at ?? "") };
+  const data = response?.data;
+  if (!Array.isArray(data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
+  const match = String(response.meta?.contentRange || "").match(/^(?:(\d+)-(\d+)|\*)\/(\d+)$/);
+  let total = match ? Number(match[3]) : null;
+  if (total !== null && (!Number.isSafeInteger(total) || data.length !== Math.min(total, STABLE_READ_MARK_ROWS_V229153) ||
+      (data.length ? Number(match[1]) !== 0 || Number(match[2]) !== data.length - 1 : match[1] != null))) total = null;
+  return { total, seq: data.map((row) => `${String(row?.id ?? "")}|${String(row?.updated_at ?? "")}`).join("\n") };
 }
 
 function sameStableReadMarkV229153(before, after) {
-  return !!before && !!after && before.total === after.total && before.id === after.id && before.updatedAt === after.updatedAt;
+  return !!before && !!after && before.total !== null && before.total === after.total && before.seq === after.seq;
 }
 
 async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 3 } = {}) {
   let status = "";
   let mark = null;
+  const hardMax = Math.max(1000, Math.floor(Number(maxRows || 100000)));
   const budgetSpent = (err) => String(err?.code || "") === "supabase_subrequest_budget_before_dispatch";
   for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
     let result;
     try {
       if (!mark) mark = await stableReadMarkV229153(env, path);
+      // V22.9.153 (Codex 처음 검토 P2): 앞 표식의 정확한 건수로 미리 본다. 한도(maxRows)를 넘으면 쪽을 읽지 않고 예전과 같은 한도 오류로, 이번 읽기에 드는
+      // 호출(쪽 + 여러 쪽이면 뒤 표식)이 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 ‘너무 크다’(rowBudgetExceededError)로 끝낸다.
+      // 다시 읽기에서 모자라면 ‘읽는 사이 바뀌었다’ 다.
+      if (mark.total !== null) {
+        if (mark.total > hardMax) throw rowLimitExceededError(hardMax);
+        const pages = Math.max(1, Math.ceil(mark.total / 1000));
+        const budget = env?.__AB_DB_BUDGET;
+        if (budget && pages + (pages > 1 ? 1 : 0) > budget.limit - Math.max(0, Number(budget.reserved || 0)) - budget.used) {
+          if (attempt > 1) throw rowsChangedDuringReadError("budget");
+          throw rowBudgetExceededError(mark.total);
+        }
+      }
       result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true });
     } catch (err) {
       // 다시 읽다가 이 요청의 DB 호출 몫이 떨어지면(쪽이 많은 가계부) 오류 화면 대신 ‘바뀌어서 만들지 못했다’ 로 알린다. 첫 읽기의 몫 부족은 예전처럼 그대로 올린다.
@@ -488,21 +527,30 @@ async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 
       mark = null;
       continue;
     }
-    if (result.receipt.status !== "complete" && result.receipt.status !== "unknown") {
-      status = result.receipt.status;
+    const { rows, receipt } = result;
+    if (receipt.pages <= 1) {
+      // 한 쪽으로 끝났으면 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다. V22.9.153 (Codex 처음 검토): 그 쪽이 정확한 건수로 온전함을 보였거나
+      // (complete), 건수가 빠졌어도 앞 표식의 정확한 건수와 받은 줄 수가 같을 때만이다. 예전에는 앞 표식이 1,001건이어도 건수 없는 500줄 응답을 돌려줬다.
+      if (receipt.status === "complete" || (receipt.status === "unknown" && mark.total !== null && rows.length === mark.total)) return rows;
+      status = receipt.status;
       mark = null;
       continue;
     }
-    // V22.9.153: 한 쪽으로 끝났으면 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다.
-    if (result.receipt.pages <= 1) return result.rows;
+    // V22.9.153 (Codex 처음 검토): 여러 쪽은 모든 쪽과 앞 표식이 정확한 건수를 줄 때만 확인할 수 있다 — 건수가 없으면 뒤 표식을 읽지 않고 다시 읽는다.
+    if (receipt.status !== "complete" || mark.total === null) {
+      status = receipt.status === "complete" ? "unknown" : receipt.status;
+      mark = null;
+      continue;
+    }
     let after;
     try { after = await stableReadMarkV229153(env, path); }
     catch (err) {
       if (attempt > 1 && budgetSpent(err)) throw rowsChangedDuringReadError("budget");
       throw err;
     }
-    // 앞뒤 표식이 같고 받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 — 처음부터 다시 읽는다.
-    if (sameStableReadMarkV229153(mark, after) && (after.total === null || after.total === result.rows.length)) return result.rows;
+    // 앞뒤 표식(정확한 건수·마지막으로 바뀐 K줄)이 같고 쪽의 건수·받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 —
+    // 처음부터 다시 읽는다.
+    if (sameStableReadMarkV229153(mark, after) && receipt.total === mark.total && rows.length === mark.total) return rows;
     status = "changed";
     mark = after;
   }
@@ -729,7 +777,12 @@ function renderSpenderOptions(members = [], selected = "", blankLabel = "지출�
 }
 
 // V22.9.131: stable — 백업 파일용(fetchStableRowsV229131). 화면·합계는 예전 그대로 읽는다.
-async function fetchAdminRows(env, { month, householdId, type = "all", date = "", q = "", quality = "all", category = "", payment_method = "", stable = false }) {
+// V22.9.153 (Codex 처음 검토 P2): 백업 파일(stable)은 DB 조건으로 같게 옮길 수 있는 거름을 쪽·바뀜 표식이 함께 쓰는 조건에 넣는다 — 거른 뒤 남지 않을
+// 기록이 읽는 사이 바뀌어도 ‘바뀌었다’ 로 다시 읽거나 끝나지 않게. 분류·결제수단 하나와 꼭 같음(eq)은 그대로 옮기고, 가져오기 이력(importSourcesOnly)은
+// source 의 넓은 조건(like 의 ‘_’ 는 아무 한 글자 — 더 많이 맞을 뿐)으로 줄인 뒤 아래에서 예전 판정으로 다시 거른다. 남음: 검색어(q — 여러 칸을 이은 글에서
+// 대소문자 없이 찾는다·PostgREST 조건 글자 이스케이프)·‘__missing’(빈 칸·앞뒤 공백·‘기타’ 등 여러 말)·정리 상태(quality)는 같은 뜻의 DB 조건으로 옮길 수
+// 없어 예전처럼 읽은 뒤 거른다 — 그런 관리자 CSV 는 걸러지지 않는 기록이 바뀌어도 다시 읽는다.
+async function fetchAdminRows(env, { month, householdId, type = "all", date = "", q = "", quality = "all", category = "", payment_method = "", stable = false, importSourcesOnly = false }) {
   const start = `${month}-01`;
   const end = nextMonthStart(month);
   const params = new URLSearchParams();
@@ -739,6 +792,11 @@ async function fetchAdminRows(env, { month, householdId, type = "all", date = ""
   if (householdId) params.set("household_id", `eq.${householdId}`);
   if (type === "income" || type === "expense") params.set("type", `eq.${type}`);
   if (date) params.set("transaction_date", `eq.${date}`);
+  // 빈칸이 든 값은 옮기지 않는다 — 쪽 읽기가 주소를 다시 만들 때 빈칸이 ‘+’ 로 적혀(URLSearchParams) 서버마다 읽는 법이 다를 수 있다. 그런 값은 예전처럼
+  // 읽은 뒤 거른다(아래 거름은 어느 쪽이든 그대로 한 번 더 건다).
+  if (stable && category && category !== "__missing" && !/\s/.test(category)) params.set("category", `eq.${category}`);
+  if (stable && payment_method && payment_method !== "__missing" && !/\s/.test(payment_method)) params.set("payment_method", `eq.${payment_method}`);
+  if (stable && importSourcesOnly) params.set("or", "(source.like.*backup_import_*,source.eq.my_import)");
   params.set("order", "transaction_date.desc,created_at.desc,id.desc");
   let rows = stable ? await fetchStableRowsV229131(env, `/rest/v1/transactions?${params.toString()}`) : await fetchPostgrestRows(env, `/rest/v1/transactions?${params.toString()}`);
   const needle = String(q || "").trim().toLowerCase();

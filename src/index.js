@@ -21103,6 +21103,12 @@ function adminCsvChangedResponse() {
   return htmlResponse('<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 다시 받기</title><p>거래가 바뀌어 CSV 파일을 만들지 않았습니다. 잠시 뒤 다시 시도해 주세요.</p></html>', 409);
 }
 
+// V22.9.153 (Codex 처음 검토 P2): 거래가 많아 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없으면(읽기 앞뒤 바뀜 표식이 몫을 두 번 더 쓴다) 쪽을 읽기 전에
+// 끝내고 이렇게 알린다. 예전에는 읽다가 몫이 떨어져 500 이었다.
+function adminCsvTooLargeResponse() {
+  return htmlResponse('<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 나눠 받기</title><p>거래가 많아 한 번에 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 가계부나 날짜를 골라 범위를 좁혀 다시 받아 주세요.</p></html>', 413);
+}
+
 async function handleAdminCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -21117,6 +21123,7 @@ async function handleAdminCsv(request, env, url) {
   try { rows = await fetchAdminRows(env, { month, householdId, type, date, q, quality, category, payment_method: paymentMethod, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse();
     throw error;
   }
   const header = ["date", "type", "amount", "category", "memo", "payment_method", "source", "raw_text"];
@@ -21464,6 +21471,12 @@ function isRowLimitExceededError(error) {
   return error?.code === "row_limit_exceeded";
 }
 
+// V22.9.153 (Codex 처음 검토 P2): 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없는 크기(fetchStableRowsV229131 이 쪽을 읽기 전에 낸다). 한도 오류와 같은
+// 코드라 백업 호출부가 ‘너무 커서 만들지 않았다 — 범위를 좁혀라’ 로 알린다. budget 으로 한도(건수) 오류와 가른다.
+function rowBudgetExceededError(rows) {
+  return Object.assign(new Error(`조회 결과 ${rows}건을 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없습니다. 기간을 나눠 조회해 주세요.`), { name: "RowLimitExceededError", code: "row_limit_exceeded", limit: null, rows, budget: true });
+}
+
 // pageSize를 서버의 PostgREST `max-rows`보다 크게 잡으면 페이지가 짧게 돌아오고
 // 아래 `page.length < remaining` 판정이 이를 데이터 끝으로 오인해 조용히 잘린다.
 // 그래서 기존 클램프 상한(1000)을 넘기지 않는 범위에서만 기본값을 올린다.
@@ -21549,21 +21562,33 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
 // 쪽마다 정확한 전체 건수를 함께 받아(분석 화면이 쓰는 receipt — 호출 수는 그대로) 건수가 달라지거나 같은 id 가 다시 오면 처음부터 다시 읽는다.
 // attempts 번 모두 어긋나면 rows_changed_during_read 오류를 낸다 — 겹치거나 빠진 파일을 온전한 백업처럼 내려보내지 않는다.
 //  - complete: 건수·범위·id 가 모두 맞았다. unknown: 서버가 건수를 주지 않았다(겹친 id 는 없다) — 견줄 것이 없어 예전처럼 받는다.
+//    (V22.9.153: unknown 은 더 받지 않는다 — 아래 V22.9.153 절.)
 //  - inconsistent(건수·범위가 달라짐, 같은 id)·response-cap(쪽이 서버 한도로 짧게 옴)·limit: 다시 읽는다.
 //  - 쪽을 넘기는 사이 기록이 지워져 다음 쪽의 시작이 전체 건수를 넘으면 PostgREST 가 416 으로 답한다 — 바뀐 것으로 보고 다시 읽는다.
 //  - 다시 읽는 중에 이 요청의 DB 호출 몫(기본 50)이 떨어지면 같은 오류로 끝낸다(쪽이 스물 몇을 넘는 가계부가 읽는 사이 바뀐 경우).
 // 한 쪽으로 끝나는 조회는 읽기 한 번이라 어긋날 수 없다. 한도(maxRows)를 넘는 오류(row_limit_exceeded)와 그 밖의 오류는 그대로 올린다.
 // V22.9.153 (점검 2026-12-02 4번): 건수·범위·id 만 보면 건수가 그대로인 바뀜을 놓쳤다 — 1,001건에서 첫 쪽을 읽은 뒤 다른 구성원이 첫 쪽의 기록 하나를
 // 지우고 지난 날짜 기록 하나를 더하면, 지운 기록과 새 기록이 함께 담기고 내내 있던 기록 한 건이 빠진 1,001줄 파일이 200 으로 나갔다. 앞 쪽과 뒤 쪽의
-// 기록을 하나씩 고친 경우도 어느 시점과도 맞지 않는 파일이었다. 그래서 여러 쪽을 읽을 때는 읽기 앞뒤에 ‘바뀜 표식’(stableReadMarkV229153 — 같은
-// 조건에서 마지막으로 바뀐 기록 한 줄의 id·updated_at 과 정확한 전체 건수)을 한 번씩 읽어 견주고, 다르면 처음부터 다시 읽는다(뒤 표식이 다음 읽기의
-// 앞 표식이다). 새 기록의 updated_at 은 넣는 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at)가 그 시각으로 바꾸며
-// (앱은 이 칸을 직접 쓰지 않는다 — 되살리기·가져오기도), 지우면 건수가 준다 — 앞뒤 표식이 같고 받은 줄 수가 그 건수와 같으면 그 사이 더하거나
-// 고친 기록도, 지운 기록도 없어 파일이 한 시점의 기록 전부다.
-//  - 호출: 표식은 한 줄짜리 조회다. 한 쪽으로 끝나면 앞 표식 1번만 더(뒤 표식 없음 — 한 번의 SELECT), 여러 쪽이면 앞뒤 표식 2번을 더 부른다.
-//    다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다.
-//  - 남는 틈(알고 둔다): updated_at 은 쓰기를 시작한 시각이라, 앞 표식을 읽을 때 이미 시작해 아직 끝나지 않은 쓰기(PostgREST 한 요청 — 몇 ms)가
-//    그보다 늦게 시작해 먼저 끝난 쓰기보다 이른 시각을 가지면 표식에 보이지 않을 수 있다.
+// 기록을 하나씩 고친 경우도 어느 시점과도 맞지 않는 파일이었다. 그래서 여러 쪽을 읽을 때는 읽기 앞뒤에 ‘바뀜 표식’(stableReadMarkV229153)을 한 번씩
+// 읽어 견주고, 다르면 처음부터 다시 읽는다(뒤 표식이 다음 읽기의 앞 표식이다).
+// V22.9.153 (Codex 처음 검토): 표식은 같은 조건의 정확한 전체 건수와 마지막으로 바뀐 K줄(STABLE_READ_MARK_ROWS_V229153 — updated_at 이 늦은 차례, 같으면
+// id 가 큰 차례)의 id·updated_at 차례다. 처음 고친 판은 맨 위 한 줄만 견줘 ① 건수를 주지 않는 서버에서 지우기만 한 바뀜, ② 지금 최댓값과 같은 updated_at
+// 에 id 가 더 작은 새 기록, ③ 먼저 시작해 늦게 끝난 쓰기(앞 표식의 최댓값보다 이른 updated_at)를 지움과 함께 놓쳤고, ④ 앞 표식이 1,001건이어도 건수 없는
+// 짧은 첫 응답(500줄)을 그대로 돌려줬다. 이제
+//  - 여러 쪽 읽기는 앞뒤 표식과 모든 쪽이 정확한 건수를 줄 때만 돌려준다. 건수가 없으면 확인할 수 없어 다시 읽고, 끝내 같은 오류(rows_changed_during_read)다.
+//  - 한 쪽으로 끝난 읽기는 그 쪽이 정확한 건수로 온전함을 보였거나(complete), 건수가 빠졌어도 앞 표식의 정확한 건수와 받은 줄 수가 같을 때만 돌려준다.
+//  - 새 기록의 updated_at 은 넣는 트랜잭션이 시작한 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at)가 그 시각으로 바꾸며
+//    (앱은 이 칸을 직접 쓰지 않는다 — 되살리기·가져오기도 기본값을 받는다), 지우면 건수가 준다. 읽는 사이 끝난 더함·고침은 뒤 표식의 K줄 안에 들면 차례가
+//    달라 보이고, 지움과 더함이 짝지어 건수가 그대로여도 더함 쪽이 K줄 안에서 보인다. 한 트랜잭션에서 함께 쓴 줄(가져오기·정기 반영)은 같은 시각이라 id
+//    차례로 놓인다.
+//  - 남는 틈(알고 둔다 — 그래서 ‘어느 한 시점과 꼭 맞다’ 고 장담하지 않는다): 앞 표식을 읽을 때 이미 시작해 아직 끝나지 않은 쓰기는, 그보다 늦게 시작해
+//    먼저 끝난 쓰기들보다 이른 updated_at 을 갖는다. 그런 줄이 K줄 이상 먼저 끝나 있었으면(그 짧은 틈에 K줄 넘게 한꺼번에 쓴 경우 — 늦은 커밋과 겹친 큰
+//    가져오기) 그 쓰기는 뒤 표식의 K줄 밖에 놓여 보이지 않고, 그 쓰기가 고침이거나 같은 수의 지움과 짝지으면 건수도 그대로다. 같은 마이크로초에 따로 시작한
+//    쓰기가 K줄 넘게 같은 시각을 가질 때도 같다. 관리자 JSON 백업의 참여자·예산·정기·분류·적립은 거래와 따로 읽는다(같은 시점의 묶음이 아니다).
+//  - 호출: 표식은 K줄짜리 조회 한 번이다(20줄 ≈ 2KB, 쪽 1,000줄의 약 0.5%). 한 쪽으로 끝나면 앞 표식 1번만 더(뒤 표식 없음), 여러 쪽이면 앞뒤 표식 2번을
+//    더 부른다. 다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다. 앞 표식의 정확한 건수로 이번 읽기에 드는 호출(쪽 + 뒤 표식)을 미리 세어, 이 요청의 DB 호출 몫에
+//    남은 것보다 많으면 쪽을 읽기 전에 rowBudgetExceededError 로 끝낸다(호출부가 ‘너무 커서 만들지 않았다’ 로 알린다 — 예전에는 읽다가 몫이 떨어져
+//    500·503 이었다). 다시 읽을 몫이 모자라면 ‘읽는 사이 바뀌었다’(status budget)다. 한도(maxRows)를 넘는 건수도 쪽을 읽기 전에 같은 한도 오류로 끝낸다.
 function rowsChangedDuringReadError(status = "") {
   return Object.assign(new Error("조회하는 동안 기록이 바뀌어 전체를 한 번에 읽지 못했습니다. 잠시 후 다시 시도해 주세요."), { name: "RowsChangedDuringReadError", code: "rows_changed_during_read", status });
 }
@@ -21572,33 +21597,54 @@ function isRowsChangedDuringReadError(error) {
   return error?.code === "rows_changed_during_read";
 }
 
-// V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)에서 마지막으로 바뀐 기록 한 줄(updated_at 이 가장 늦고, 같으면 id 가 큰 줄)과 정확한 전체 건수.
-// 서버가 건수를 주지 않으면 total 은 null 이다(그때는 그 한 줄만 견준다). 기록이 없으면 id·updatedAt 이 빈 글이다.
+// V22.9.153 (Codex 처음 검토): 바뀜 표식이 읽는 ‘마지막으로 바뀐 줄’ 수(K). 한 줄이면 같은 시각·더 작은 id 의 새 기록과 늦은 커밋이 맨 위 줄 밑에 숨었다.
+// 20줄이면 그런 쓰기는 그보다 늦게 시작해 먼저 끝난 줄이 20줄을 넘을 때만 숨는다 — 한 가계부에서 한 쓰기가 진행되는 몇 ms 사이에 따로 끝나는 쓰기는 그만큼
+// 없고, 남는 것은 한 트랜잭션으로 20줄 넘게 쓰는 묶음(가져오기)이 그 틈에 끝나는 경우뿐이다. 응답은 20줄 ≈ 2KB 라 해석 비용도 작다.
+const STABLE_READ_MARK_ROWS_V229153 = 20;
+
+// V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)의 정확한 전체 건수와, 마지막으로 바뀐 K줄의 id·updated_at 차례(updated_at 이 늦은 차례,
+// 같으면 id 가 큰 차례). 서버가 건수를 주지 않거나 건수와 받은 줄(범위)이 맞지 않으면 total 은 null 이다 — 그런 표식으로는 어떤 읽기도 확인하지 않는다.
 async function stableReadMarkV229153(env, path) {
   const parsed = new URL(String(path || ""), "https://postgrest.local");
   parsed.searchParams.set("select", "id,updated_at");
   parsed.searchParams.set("order", "updated_at.desc,id.desc");
-  parsed.searchParams.set("limit", "1");
+  parsed.searchParams.set("limit", String(STABLE_READ_MARK_ROWS_V229153));
   parsed.searchParams.delete("offset");
   const response = await supabase(env, `${parsed.pathname}${parsed.search}`, { method: "GET", analysisGetResponse: true, headers: { prefer: "count=exact" } });
-  if (!Array.isArray(response?.data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
-  const match = String(response.meta?.contentRange || "").match(/^(?:\d+-\d+|\*)\/(\d+)$/);
-  const newest = response.data[0] || {};
-  return { total: match ? Number(match[1]) : null, id: String(newest.id ?? ""), updatedAt: String(newest.updated_at ?? "") };
+  const data = response?.data;
+  if (!Array.isArray(data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
+  const match = String(response.meta?.contentRange || "").match(/^(?:(\d+)-(\d+)|\*)\/(\d+)$/);
+  let total = match ? Number(match[3]) : null;
+  if (total !== null && (!Number.isSafeInteger(total) || data.length !== Math.min(total, STABLE_READ_MARK_ROWS_V229153) ||
+      (data.length ? Number(match[1]) !== 0 || Number(match[2]) !== data.length - 1 : match[1] != null))) total = null;
+  return { total, seq: data.map((row) => `${String(row?.id ?? "")}|${String(row?.updated_at ?? "")}`).join("\n") };
 }
 
 function sameStableReadMarkV229153(before, after) {
-  return !!before && !!after && before.total === after.total && before.id === after.id && before.updatedAt === after.updatedAt;
+  return !!before && !!after && before.total !== null && before.total === after.total && before.seq === after.seq;
 }
 
 async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 3 } = {}) {
   let status = "";
   let mark = null;
+  const hardMax = Math.max(1000, Math.floor(Number(maxRows || 100000)));
   const budgetSpent = (err) => String(err?.code || "") === "supabase_subrequest_budget_before_dispatch";
   for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
     let result;
     try {
       if (!mark) mark = await stableReadMarkV229153(env, path);
+      // V22.9.153 (Codex 처음 검토 P2): 앞 표식의 정확한 건수로 미리 본다. 한도(maxRows)를 넘으면 쪽을 읽지 않고 예전과 같은 한도 오류로, 이번 읽기에 드는
+      // 호출(쪽 + 여러 쪽이면 뒤 표식)이 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 ‘너무 크다’(rowBudgetExceededError)로 끝낸다.
+      // 다시 읽기에서 모자라면 ‘읽는 사이 바뀌었다’ 다.
+      if (mark.total !== null) {
+        if (mark.total > hardMax) throw rowLimitExceededError(hardMax);
+        const pages = Math.max(1, Math.ceil(mark.total / 1000));
+        const budget = env?.__AB_DB_BUDGET;
+        if (budget && pages + (pages > 1 ? 1 : 0) > budget.limit - Math.max(0, Number(budget.reserved || 0)) - budget.used) {
+          if (attempt > 1) throw rowsChangedDuringReadError("budget");
+          throw rowBudgetExceededError(mark.total);
+        }
+      }
       result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true });
     } catch (err) {
       // 다시 읽다가 이 요청의 DB 호출 몫이 떨어지면(쪽이 많은 가계부) 오류 화면 대신 ‘바뀌어서 만들지 못했다’ 로 알린다. 첫 읽기의 몫 부족은 예전처럼 그대로 올린다.
@@ -21608,21 +21654,30 @@ async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 
       mark = null;
       continue;
     }
-    if (result.receipt.status !== "complete" && result.receipt.status !== "unknown") {
-      status = result.receipt.status;
+    const { rows, receipt } = result;
+    if (receipt.pages <= 1) {
+      // 한 쪽으로 끝났으면 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다. V22.9.153 (Codex 처음 검토): 그 쪽이 정확한 건수로 온전함을 보였거나
+      // (complete), 건수가 빠졌어도 앞 표식의 정확한 건수와 받은 줄 수가 같을 때만이다. 예전에는 앞 표식이 1,001건이어도 건수 없는 500줄 응답을 돌려줬다.
+      if (receipt.status === "complete" || (receipt.status === "unknown" && mark.total !== null && rows.length === mark.total)) return rows;
+      status = receipt.status;
       mark = null;
       continue;
     }
-    // V22.9.153: 한 쪽으로 끝났으면 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다.
-    if (result.receipt.pages <= 1) return result.rows;
+    // V22.9.153 (Codex 처음 검토): 여러 쪽은 모든 쪽과 앞 표식이 정확한 건수를 줄 때만 확인할 수 있다 — 건수가 없으면 뒤 표식을 읽지 않고 다시 읽는다.
+    if (receipt.status !== "complete" || mark.total === null) {
+      status = receipt.status === "complete" ? "unknown" : receipt.status;
+      mark = null;
+      continue;
+    }
     let after;
     try { after = await stableReadMarkV229153(env, path); }
     catch (err) {
       if (attempt > 1 && budgetSpent(err)) throw rowsChangedDuringReadError("budget");
       throw err;
     }
-    // 앞뒤 표식이 같고 받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 — 처음부터 다시 읽는다.
-    if (sameStableReadMarkV229153(mark, after) && (after.total === null || after.total === result.rows.length)) return result.rows;
+    // 앞뒤 표식(정확한 건수·마지막으로 바뀐 K줄)이 같고 쪽의 건수·받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 —
+    // 처음부터 다시 읽는다.
+    if (sameStableReadMarkV229153(mark, after) && receipt.total === mark.total && rows.length === mark.total) return rows;
     status = "changed";
     mark = after;
   }
@@ -21849,7 +21904,12 @@ function renderSpenderOptions(members = [], selected = "", blankLabel = "지출�
 }
 
 // V22.9.131: stable — 백업 파일용(fetchStableRowsV229131). 화면·합계는 예전 그대로 읽는다.
-async function fetchAdminRows(env, { month, householdId, type = "all", date = "", q = "", quality = "all", category = "", payment_method = "", stable = false }) {
+// V22.9.153 (Codex 처음 검토 P2): 백업 파일(stable)은 DB 조건으로 같게 옮길 수 있는 거름을 쪽·바뀜 표식이 함께 쓰는 조건에 넣는다 — 거른 뒤 남지 않을
+// 기록이 읽는 사이 바뀌어도 ‘바뀌었다’ 로 다시 읽거나 끝나지 않게. 분류·결제수단 하나와 꼭 같음(eq)은 그대로 옮기고, 가져오기 이력(importSourcesOnly)은
+// source 의 넓은 조건(like 의 ‘_’ 는 아무 한 글자 — 더 많이 맞을 뿐)으로 줄인 뒤 아래에서 예전 판정으로 다시 거른다. 남음: 검색어(q — 여러 칸을 이은 글에서
+// 대소문자 없이 찾는다·PostgREST 조건 글자 이스케이프)·‘__missing’(빈 칸·앞뒤 공백·‘기타’ 등 여러 말)·정리 상태(quality)는 같은 뜻의 DB 조건으로 옮길 수
+// 없어 예전처럼 읽은 뒤 거른다 — 그런 관리자 CSV 는 걸러지지 않는 기록이 바뀌어도 다시 읽는다.
+async function fetchAdminRows(env, { month, householdId, type = "all", date = "", q = "", quality = "all", category = "", payment_method = "", stable = false, importSourcesOnly = false }) {
   const start = `${month}-01`;
   const end = nextMonthStart(month);
   const params = new URLSearchParams();
@@ -21859,6 +21919,11 @@ async function fetchAdminRows(env, { month, householdId, type = "all", date = ""
   if (householdId) params.set("household_id", `eq.${householdId}`);
   if (type === "income" || type === "expense") params.set("type", `eq.${type}`);
   if (date) params.set("transaction_date", `eq.${date}`);
+  // 빈칸이 든 값은 옮기지 않는다 — 쪽 읽기가 주소를 다시 만들 때 빈칸이 ‘+’ 로 적혀(URLSearchParams) 서버마다 읽는 법이 다를 수 있다. 그런 값은 예전처럼
+  // 읽은 뒤 거른다(아래 거름은 어느 쪽이든 그대로 한 번 더 건다).
+  if (stable && category && category !== "__missing" && !/\s/.test(category)) params.set("category", `eq.${category}`);
+  if (stable && payment_method && payment_method !== "__missing" && !/\s/.test(payment_method)) params.set("payment_method", `eq.${payment_method}`);
+  if (stable && importSourcesOnly) params.set("or", "(source.like.*backup_import_*,source.eq.my_import)");
   params.set("order", "transaction_date.desc,created_at.desc,id.desc");
   let rows = stable ? await fetchStableRowsV229131(env, `/rest/v1/transactions?${params.toString()}`) : await fetchPostgrestRows(env, `/rest/v1/transactions?${params.toString()}`);
   const needle = String(q || "").trim().toLowerCase();
@@ -22585,7 +22650,8 @@ function backupScopeParams(month, householdId) {
 // (모든 달의 거래·예산, 거래 ADMIN_FULL_BACKUP_ROW_LIMIT 건까지)을 따로 두고, 한 달만 담는 단추에는 그 달을 적는다.
 // 모든 가계부를 한꺼번에 담는 백업은 가계부마다 읽기가 다섯 번씩 늘어 요청 한도(50회)에 걸리므로 계속 한 달 단위다.
 // 전체 기간 백업의 요청 수: 가계부 1 + 거래 쪽수(1,000건당 1, 최대 16) + 참여자·예산·정기·분류·적립 5~6.
-// V22.9.153: 거래를 여러 쪽으로 읽으면 읽기 앞뒤 바뀜 표식 2번이 더해진다(한 쪽이면 1번 — fetchStableRowsV229131).
+// V22.9.153: 거래를 여러 쪽으로 읽으면 읽기 앞뒤 바뀜 표식 2번이 더해진다(한 쪽이면 1번 — fetchStableRowsV229131). 거래는 부속 자료 다음에 읽고,
+// 남은 몫으로 끝까지 읽을 수 없는 크기는 쪽을 읽기 전에 413 으로 알린다(buildBackupPayload).
 const ADMIN_FULL_BACKUP_ROW_LIMIT = 15000;
 // V22.9.79 감사 E-16: 남은 두 가지. (1) 만든 파일이 복구 단계(미리보기·비교·후보 고르기)가 받는 크기(8MB, 글자 수)를 넘으면 받아도 쓸 수 없으므로
 // 만들지 않는다(거래 15,000건이 긴 메모·원문을 가지면 들여쓴 JSON 이 8MB 를 넘을 수 있었다 → 전체 기간 백업은 들여쓰기 없이 만든다).
@@ -22618,9 +22684,6 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   }
   if (!householdId && selectedHouseholds.length > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX) throw Object.assign(new Error(`가계부 ${selectedHouseholds.length}개를 한 번에 백업할 수 없습니다.`), { code: "too_many_households", count: selectedHouseholds.length, limit: ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX });
   const yearOnly = allMonths && /^20\d{2}$/.test(String(year || "")) ? String(year) : "";
-  const transactions = allMonths
-    ? await fetchAdminRowsRange(env, { householdId, ...(yearOnly ? { start: `${yearOnly}-01-01`, end: `${Number(yearOnly) + 1}-01-01` } : {}), type: "all", limit: ADMIN_FULL_BACKUP_ROW_LIMIT, complete: true, stable: true })
-    : await fetchAdminRows(env, { month, householdId, type: "all", stable: true });
   const membersByHousehold = Object.create(null);
   const budgetsByHousehold = Object.create(null);
   const recurringByHousehold = Object.create(null);
@@ -22639,6 +22702,13 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
     reservePlansByHousehold[h.id] = await fetchReservePlans(env, h.id, { strict: true });
     if (refundLinksByHousehold) refundLinksByHousehold[h.id] = await fetchRefundLinksForBackup(env, h.id);
   }
+  // V22.9.153 (Codex 처음 검토 P2): 거래는 가계부마다의 부속 자료를 다 읽은 뒤 마지막에 읽는다. 거래 읽기(fetchStableRowsV229131)가 앞 표식의 건수로 이번
+  // 읽기에 드는 호출을 이 요청에 남은 DB 호출 몫과 미리 견줘, 모자라면 쪽을 읽기 전에 ‘너무 크다’(413)로 끝낸다 — 예전 차례(거래 먼저)에서는 바뀜 표식 2번
+  // 때문에 거래를 다 읽은 뒤 부속 자료에서 몫이 떨어져 503 이었다(모든 가계부 5개 한 달 11,001건). 참여자·예산·정기·분류·적립은 거래와 따로 읽는다 —
+  // 차례와 상관없이 같은 시점의 묶음이 아니다.
+  const transactions = allMonths
+    ? await fetchAdminRowsRange(env, { householdId, ...(yearOnly ? { start: `${yearOnly}-01-01`, end: `${Number(yearOnly) + 1}-01-01` } : {}), type: "all", limit: ADMIN_FULL_BACKUP_ROW_LIMIT, complete: true, stable: true })
+    : await fetchAdminRows(env, { month, householdId, type: "all", stable: true });
   // 연도별 백업은 그해 거래와 이어진 연결만 담는다(한쪽이 다른 해에 있으면 그 id 도 그대로 적는다).
   if (refundLinksByHousehold) {
     const txIds = new Set(transactions.map((row) => String(row?.id || "")));
@@ -22713,6 +22783,8 @@ async function handleAdminExportJson(request, env, url) {
     payload = await buildBackupPayload(env, { month, householdId, range, year: yearParam });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: safeError(err) });
+    // V22.9.153 (Codex 처음 검토 P2): 건수 한도가 아니라 이 요청의 DB 호출 몫 때문에 끝까지 읽을 수 없는 크기(err.budget)는 그 이유와 더 작게 받는 길을 알린다.
+    if (isRowLimitExceededError(err) && err.budget) return jsonResponse({ ok: false, error: "backup_too_large", message: `거래가 많아 요청 한도 안에서 한 파일로 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다.${!householdId ? " 백업센터의 ‘가계부별 전체 기간 백업’에서 가계부마다 받아 주세요." : range === "all" && !yearParam ? " 연도별 백업을 이용해 주세요." : ""}` }, 413);
     if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: `거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘어 한 파일로 만들지 않았습니다. 연도별 백업을 이용해 주세요.` }, 413);
     // V22.9.131: 대상이 없으면 빈 파일 대신 404, 만드는 동안 거래가 바뀌어 겹치거나 빠질 뻔했으면(다시 읽어도 맞지 않음) 409 다.
     if (err?.code === "backup_household_not_found") return jsonResponse({ ok: false, error: "backup_household_not_found", message: "백업할 가계부를 찾지 못해 파일을 만들지 않았습니다. 삭제됐거나 예전에 저장한 주소일 수 있습니다. 백업센터에서 가계부를 다시 골라 주세요." }, 404);
@@ -23589,7 +23661,9 @@ function importHistoryBatchKey(row) {
 }
 
 async function fetchImportHistoryRows(env, { month, householdId, stable = false }) {
-  const rows = await fetchAdminRows(env, { month, householdId, type: "all", stable });
+  // V22.9.153 (Codex 처음 검토 P2): 파일(stable)은 가져온 기록만 DB 조건으로 줄여 읽는다(fetchAdminRows importSourcesOnly) — 가져온 기록이 아닌 기록이
+  // 읽는 사이 바뀌어도 ‘바뀌었다’ 로 끝나지 않게. 판정은 아래 isBackupImportSource 그대로다.
+  const rows = await fetchAdminRows(env, { month, householdId, type: "all", stable, importSourcesOnly: true });
   return rows.filter((r) => isBackupImportSource(r.source));
 }
 
@@ -23650,6 +23724,7 @@ async function handleImportHistoryCsv(request, env, url) {
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse();
     throw error;
   }
   const header = ["created_at", "transaction_date", "type", "amount", "category", "memo", "payment_method", "source", "id"];
@@ -33258,6 +33333,8 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   delete row._import_warnings;
   delete row._import_needs_confirmation;
   let errorCode = "";
+  // V22.9.153 (Codex 처음 검토 P1): 지출자 칸이 자리 말(‘이전 구성원’·‘미지정’·‘…(나간 구성원)’)인 행 — 중복 판정이 이 행을 누구의 기록과도 맞추지 않게 표시한다.
+  let placeholderRow = false;
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
@@ -33309,12 +33386,20 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
         needsConfirmation = true;
       }
     } else if (placeholder) {
-      // V22.9.153: 이름이 같은 분(가져오는 분 자신은 빼고, 이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
-      const namesakes = people([...matches, ...legacyMatches]).filter((member) => String(member?.user_id || "") !== String(userId));
+      // V22.9.153: 이름이 같은 분(이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
+      // V22.9.153 (Codex 처음 검토 P3): 가져오는 분 자신도 이름이 같으면 그렇게 적는다 — 예전에는 자신을 빼고 세어, 닉네임이 ‘미지정’ 인 분이 자기 파일을
+      // 가져와도 ‘지금 참여자와 이어지지 않아’ 라고 했다(이름은 같지만 파일만으로는 누구의 기록인지 알 수 없는 경우다).
+      const sameName = people([...matches, ...legacyMatches]);
+      const self = sameName.some((member) => String(member?.user_id || "") === String(userId));
+      const namesakes = sameName.filter((member) => String(member?.user_id || "") !== String(userId));
+      const shown = spender.slice(0, 40);
       warnings.push(namesakes.length
-        ? `지출자가 ‘${spender.slice(0, 40)}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 그분 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
-        : `지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
+        ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${self ? "가져오는 분과 " : ""}${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 ${self ? `${namesakes.map(nameOf).join("·")} 님` : "그분"} 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
+        : self
+          ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. 가져오는 분의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 파일만으로는 가져오는 분의 기록인지 알 수 없습니다. 확인 후 저장하세요.`
+          : `지출자가 ‘${shown}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
+      placeholderRow = true;
       spender = "";
     } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
       errorCode = "invalid_spender";
@@ -33336,6 +33421,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     row_number: Number(entry.row_number || 0),
     source_location: entry.source_location,
     spender_explicit: !!spender && !errorCode,
+    ...(placeholderRow ? { spender_placeholder: true } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -33419,16 +33505,33 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
-  return { consume(row, explicitSpender = false) {
+  const find = (row, explicitSpender) => {
     const value = normal(row);
-    const other = (groups.get(key(row)) || []).find(item => {
+    return (groups.get(key(row)) || []).find(item => {
       if (used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
       const known = item.normal || (item.normal = normal(item.row));
       return value.raw && value.raw === known.raw || value.basic === known.basic;
     });
+  };
+  return { consume(row, explicitSpender = false) {
+    const other = find(row, explicitSpender);
     if (!other) return null;
     used.add(String(other.row.id)); return other.row;
+  },
+  // V22.9.153 (Codex 처음 검토 P1): 맞는 기록을 차지하지 않고 보기만 한다 — 지출자를 알 수 없는 행(자리 말)은 중복으로 빼지 않고 ‘같은 기록이 있다’ 고만 알린다.
+  peek(row) {
+    const other = find(row, false);
+    return other ? other.row : null;
   } };
+}
+
+// V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행과 날짜·구분·금액·내용이 같은 기록이 가계부에 이미 있을 때 그 행에 붙이는 안내(그 기록의 지출자도 적는다).
+function myImportPlaceholderDuplicateNoteV229153(similar = {}, userId = "", memberLookup = new Map()) {
+  const owner = String(similar?.user_id || "");
+  const label = !owner ? "지출자가 없는 기록"
+    : owner === String(userId) ? "가져오는 분의 기록"
+      : memberLookup.labels?.[owner] ? `‘${String(memberLookup.labels[owner]).slice(0, 40)}’ 님의 기록` : "지금 참여자가 아닌 분의 기록";
+  return `날짜·구분·금액·내용이 같은 기록(${label})이 이미 있어 중복일 수 있습니다. 지출자를 알 수 없는 행이라 중복으로 빼지 않았습니다. 같은 기록이면 선택하지 말고, 다른 기록일 때만 선택해 저장하세요.`;
 }
 
 function importedRowDuplicate(candidates, row, exact = true) {
@@ -33721,7 +33824,8 @@ async function handleMyImport(request, env) {
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION });
         continue;
       }
-      if (skipDuplicates && matcher.consume(row, entry.spender_explicit === true)) {
+      // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
+      if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push(importRejection("duplicate", entry.row_number, entry.raw));
@@ -33946,7 +34050,14 @@ async function handleMyImport(request, env) {
     const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
     if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
-    const matched = savedBefore || (skipDuplicates && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
+    // 때만 자동으로 뺀다. 내용만 같은 기록은 누구의 것이든 맞출 수 있어 — 예전에는 다른 사람의 같은 거래와 맞춰 확인 화면에 오기 전에 빠졌다 — 중복 ‘후보’로
+    // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
+    const matched = savedBefore || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    if (!matched && skipDuplicates && prepared.spender_placeholder) {
+      const similar = matcher.peek(prepared.row);
+      if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
+    }
     if (matched) {
       if (mappingProtocol && matched.source_user_key === prepared.row.source_user_key && myImportStoredValue({ ...prepared.row, id: matched.id }) !== myImportStoredValue(matched)) {
         const conflict = { ...importRejection("write_failed", entry.row_number, entry.raw), source_location: entry.source_location };
