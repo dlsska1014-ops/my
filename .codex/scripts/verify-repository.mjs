@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_152.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_153.sha256",
 );
 const validationScripts = [
   ["V22.9.153 카카오 기록 해석 네 결함(점검 2026-12-02 1·2·3·11번 — 하지 않았다는 말·하려던 금액·같은 금액 여러 번·할인 전 가격·금액 앞 날짜 말 둘은 저장하지 않고 되묻기, 카드사 이름 + 카드 + 네 자리 + 단위 금액 꼴의 끝자리 떼기; 읽는 규칙은 넓히지 않음, 1:1·단톡방 같은 결과)", "validation/validate-v229153-kakao-parse.mjs"],
