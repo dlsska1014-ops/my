@@ -243,8 +243,11 @@ await scene("1부 삭제", async (fx) => {
   const after = await http(fx, "GET", done.location.replace(/#.*$/, ""), { cookie: jarStr(jar), ua: INAPP });
   const verifiedPanel = panelOf(after.html);
   ok(verifiedPanel.includes('action="/my/household/delete"') && verifiedPanel.includes('<div class="reauthOk">카카오톡 본인 확인 완료 · 5분 동안 유효</div>') && after.html.includes("카카오톡에서 본인 확인을 마쳤어요. 5분 안에 삭제 확인을 마치세요."), "1부 돌아온 삭제 칸: ‘카카오톡 본인 확인 완료 · 5분’ 과 삭제 폼");
+  // V22.9.154 관리 화면이 남긴 처리 기록 줄은 사용자가 지워도 함께 지워져야 한다(공용 삭제 함수).
+  fx.db.accountbook_settings.push({ key: `admin_log_v229154:${r.hid}:20261101000000000-ffff0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "rename" }) });
   const removed = await http(fx, "POST", "/my/household/delete", { cookie: jarStr(jar), ua: INAPP, form: { household_id: r.hid, month: MONTH, confirm_name: r.name, understand_members: "1" } });
   ok(removed.location.includes("msg=household_deleted") && !fx.db.households.some((h) => h.id === r.hid), `1부 그 표로 방 가계부가 삭제된다 (${removed.location})`);
+  ok(!fx.db.accountbook_settings.some((row) => String(row.key || "").startsWith(`admin_log_v229154:${r.hid}:`)), "1부 사용자가 지운 가계부의 관리 처리 기록 줄도 함께 지워진다");
 });
 
 // ─── 2부. 소유자 양도 ──────────────────────────────────────────────────────────────────

@@ -349,10 +349,15 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     const near = await send(fx, "/admin/households/delete", { household_id: DEL.id, confirm_name: "지울 가계부 " + "x" }, A);
     ok(near.location.includes("err=admin_delete_name_mismatch") && db.households.some((h) => h.id === DEL.id), "5 비슷한 이름도 지우지 않는다");
     ok(!logsOf(DEL.id).length, "5 지우지 않은 시도는 처리 기록이 없다");
+    // 앞서 남은 처리 기록 줄(값에 참여자 id)과 다른 가계부의 줄을 하나씩 둔다 — 지운 가계부 것만 함께 지워져야 한다.
+    db.accountbook_settings.push({ key: `admin_log_v229154:${DEL.id}:20261101000000000-dddd0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "owner", target: DEL.owner }) });
+    db.accountbook_settings.push({ key: `admin_log_v229154:${REN.id}:20261101000000000-eeee0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "rename" }) });
+    const renLogsBefore = logsOf(REN.id).length;
     const done = await send(fx, "/admin/households/delete", { household_id: DEL.id, confirm_name: "지울 가계부" }, A);
     eq(done.location, "/admin/households?msg=deleted", "5 이름을 그대로 적으면 지우고 목록으로");
     ok(!db.households.some((h) => h.id === DEL.id) && !membersOf(DEL.id).length, "5 가계부·참여자가 지워졌다");
-    eq(logsOf(DEL.id).map((row) => row.action).join(","), "delete", "5 지운 뒤에도 처리 기록은 남는다");
+    eq(logsOf(DEL.id).length, 0, "5 지운 가계부의 처리 기록 줄은 앞서 남은 것까지 모두 지워지고 새로 쓰지 않는다");
+    eq(logsOf(REN.id).length, renLogsBefore, "5 다른 가계부의 처리 기록 줄은 그대로");
     const gone = await get(fx, `/admin/households/${DEL.id}`, A);
     eq(gone.status, 404, "5 지운 가계부 상세는 404");
   });

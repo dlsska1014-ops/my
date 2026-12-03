@@ -925,7 +925,8 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
     const code = /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : detail === "household_purge_too_large" ? "household_delete_too_large" : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed";
     return adminConsoleBackV229154(householdId, `err=${code}`);
   }
-  await adminConsoleLogV229154(env, householdId, { action: "delete" });
+  // 지운 가계부에는 처리 기록 줄을 새로 쓰지 않는다(삭제가 그 가계부의 기록 줄을 모두 지웠고 상세도 열리지 않는다). 운영 사건에만 남긴다.
+  rememberOpsEvent({ kind: "admin_household_deleted", severity: "info", path: "/admin/households/delete", method: "POST", detail: "admin console delete" });
   return redirectResponse("/admin/households?msg=deleted");
 }
 

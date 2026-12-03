@@ -502,9 +502,9 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease) 
       await markKakaoGroupsRetiredBatch(env, current.groupKeys, assertFresh);
       assertFresh();
       // V22.9.76 감사 G-2: 가져오기 기록 정리 등으로 예상보다 많이 썼으면 지우기 전에 멈춘다. 멈춰도 잠금을 풀 몫은 남아 있다.
-      // 남은 일: 삭제 1 + 설정 정리 1 + 연결 행 1 + 옛 연결표 4 + 잠금 풀기(방·사용자·가계부) + 접두 정리 2 + 권한 줄 1 + 늦은 연결 1
+      // 남은 일: 삭제 1 + 설정 정리 1 + 연결 행 1 + 옛 연결표 4 + 잠금 풀기(방·사용자·가계부) + 접두 정리 3(V22.9.154 관리 처리 기록 포함) + 권한 줄 1 + 늦은 연결 1
       // + 1:1 선택 2 + 가져오기 잠금 1, 그리고 저장소가 아닌 하위 요청 몫 2.
-      const tail = 11 + current.groupKeys.length + current.leaseUserIds.length + (current.legacyKeys.length ? 4 : 0) + 2;
+      const tail = 12 + current.groupKeys.length + current.leaseUserIds.length + (current.legacyKeys.length ? 4 : 0) + 2;
       if (budget && budget.limit - budget.used < tail) throw new Error("household_purge_too_large");
       const result = await supabase(env, "/rest/v1/rpc/accountbook_purge_household_v22960", {
         method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ p_household_id: hid }),
@@ -549,7 +549,9 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease) 
   }
   if (!purge) throw new Error("household_delete_not_confirmed");
   if (/^[A-Za-z0-9-]+$/.test(hid)) {
-    for (const prefix of ["cursor:v1", "home-layout:v1"]) {
+    // V22.9.154: 관리 화면의 처리 기록 줄(admin_log_v229154:<가계부>:<시각>)도 지운다 — 값에 참여자 사용자 ID 가 들어 있고,
+    // 지운 가계부의 상세는 열리지 않으니 남겨도 읽을 곳이 없다(접두 이름은 admin/admin-console-v229154.js 와 같게).
+    for (const prefix of ["cursor:v1", "home-layout:v1", "admin_log_v229154"]) {
       try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}:${hid}:*`)}`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
       catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
     }
