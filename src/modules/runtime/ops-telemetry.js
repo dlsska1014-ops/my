@@ -352,6 +352,9 @@ const KAKAO_NLU_MARKS_V229148 = Object.freeze({
   // 줄은 메모 ‘서버 오류 수리비’ 에 오류로 셌다(V148:C-46). 그런 답은 만든 곳이 결과를 적는다. 이 둘은 이름(intent)을 바꾸지 않는다(빈 이름 —
   // skill-handler.js metricIntent 는 빈 표시 이름을 건너뛴다).
   flow_question: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
+  // V22.9.153(Codex 검토 P2): 저장 직전 안전망이 저장하지 않고 되묻는 답(kakao/request-guards.js kakaoRecordGuardReplyV229120 — 예전 종류와 V22.9.153 의 새 종류 모두).
+  // 앞 판들은 글로 읽어 ‘?’·고르는 말이 없는 안전망 답을 ok 로 셌다. 이름은 바꾸지 않는다(기록으로 읽힌 글이면 TRANSACTION 그대로).
+  record_guard: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
   handled: Object.freeze({ intent: "", result: "ok", reason: "handled" }),
   // V22.9.148(6차 고침 중 찾은 것 — V148:C-73): 기록을 지우지 못한 답(저장소 거절·되돌릴 준비 실패)과 지웠는지 모르는 답은 저장 실패·결과 모름과 같이 센다
   // (kakao/edit-session-v4.js kakaoEditDeleteFailedReplyV229148). 앞 판들은 글에 ‘저장하지 못했어요’·‘저장 확인이 지연’ 이 없어 ok 로 셌다.
