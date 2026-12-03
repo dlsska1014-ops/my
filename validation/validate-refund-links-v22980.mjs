@@ -219,6 +219,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
 // V22.9.154(관리 화면·카카오톡 본인 확인, 2026-12-03): 관리자 화면 둘 — candidate(백업 복구 후보)·legacyErr(옛 관리자 대시보드 /?legacy=1) — 이 관리 틀(왼쪽 관리 메뉴·맨 위 찾기 칸,
 // 사용자 앱 메뉴·아래 탭 없음)로 바뀌었고, 판 이름이 들어가는 analysis·backupFull·backupMonth 가 달라졌다. --print-golden 으로 그 5개 값을 다시 얻었고 나머지 20개(사용자 화면·카카오 답·백업 파일·리다이렉트)는 바탕 커밋의 지문 그대로다.
+// V22.9.154 Codex 처음 검토 고침: 관리 틀의 맨 위 찾기 칸이 GET → POST 로 바뀌었다(붙여 넣은 주소의 채팅 키가 주소창·기록에 남지 않게). 두 관리자 화면 원문을
+// 고치기 전 커밋(489b7200)과 견주면 차이는 그 form 의 method 한 곳뿐이다 — --print-golden 으로 candidate·legacyErr 두 값을 다시 얻었고 나머지 23개는 그대로다.
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -237,8 +239,8 @@ const FLAG_OFF_GOLDEN = {
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
   "backupFull": "200 bfed58ad4f946bff7367a813",
   "backupMonth": "200 877620081c1c2a5eaf4c4a0e",
-  "candidate": "200 2568c834198e98189a814a24",
-  "legacyErr": "200 f16b50ac7a1f66c2a135248a",
+  "candidate": "200 48422e08636a4474d2369f95",
+  "legacyErr": "200 7c15a470dc74bd3cef7a3d64",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
   "apiBatch": "200 {\"ok\":true,\"updatedCount\":1}",
   "adminBulk": "303 /?legacy=1&month=2026-10&household_id=house-home&tab=transactions&msg=bulk_updated",

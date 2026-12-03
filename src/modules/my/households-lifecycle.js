@@ -448,16 +448,18 @@ async function markKakaoGroupsRetiredBatch(env, groupKeys = [], assertFresh = ()
   if (unconfirmed.some((key) => !seen.has(key))) throw new Error("household_purge_room_retire_unconfirmed");
 }
 
-async function purgeHouseholdData(env, householdId = "") {
+// V22.9.154 관리 화면(Codex 처음 검토 P1): options.expectedName 을 주면 되돌릴 수 없는 일(표식·삭제)을 하기 전에, 가계부 잠금 안에서 지금 이름을 다시 읽어
+// 그 값과 똑같을 때만 지운다(다르면 household_delete_name_changed). 관리 화면의 이름 바꾸기도 같은 가계부 잠금을 잡으므로 확인과 삭제 사이에 끼지 못한다.
+async function purgeHouseholdData(env, householdId = "", options = {}) {
   const hid = String(householdId || "").trim();
   if (!hid) throw new Error("household_id_required");
   const lease = await claimOperationLease(env, { key: `transaction-import:${hid}`, owner: operationLeaseOwner("household-import-purge"), leaseSeconds: 60 });
   if (!lease.acquired) throw new Error("household_import_busy");
-  try { return await purgeHouseholdDataWithImportLease(env, hid, lease); }
+  try { return await purgeHouseholdDataWithImportLease(env, hid, lease, options); }
   finally { await releaseOperationLease(env, lease); }
 }
 
-async function purgeHouseholdDataWithImportLease(env, householdId, importLease) {
+async function purgeHouseholdDataWithImportLease(env, householdId, importLease, options = {}) {
   const hid = String(householdId || "").trim();
   if (!hid) throw new Error("household_id_required");
   const readPurgeScope = async () => {
@@ -487,12 +489,17 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease) 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const before = await readPurgeScope();
     const budget = env.__AB_DB_BUDGET;
-    const projected = HOUSEHOLD_PURGE_FIXED_REQUESTS + 2 * (before.groupKeys.length + before.leaseUserIds.length) + (before.legacyKeys.length ? 4 : 0);
+    const expectName = typeof options.expectedName === "string";
+    const projected = HOUSEHOLD_PURGE_FIXED_REQUESTS + 2 * (before.groupKeys.length + before.leaseUserIds.length) + (before.legacyKeys.length ? 4 : 0) + (expectName ? 1 : 0);
     if (budget && budget.used + projected > budget.limit) throw new Error("household_purge_too_large");
     const work = async ({ assertFresh: lifecycleFresh }) => withKakaoGroupLifecycleLease(env, before.groupKeys, async ({ assertFresh: roomFresh }) => withHouseholdSettingsRmw(env, hid, async ({ assertFresh: householdFresh }) => {
       const assertFresh = () => { assertSettingsLeaseFresh(importLease); lifecycleFresh(); roomFresh(); householdFresh(); };
       const current = await readPurgeScope();
       if (JSON.stringify(current.userIds) !== JSON.stringify(before.userIds) || JSON.stringify(current.groupKeys) !== JSON.stringify(before.groupKeys)) throw new Error("household_purge_scope_changed");
+      if (expectName) {
+        const named = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" });
+        if (!Array.isArray(named) || !named[0] || String(named[0].name ?? "") !== options.expectedName) throw new Error("household_delete_name_changed");
+      }
       assertFresh();
       await householdMyImportSources(env, hid, assertFresh);
       assertFresh();
@@ -514,6 +521,12 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease) 
       // New settings are cleaned under the same lease that guards their writers.
       try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(cardTargetsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
       catch (error) { rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path: "/my/household/delete", method: "POST", detail: safeError(error) }); }
+      // V22.9.154: 관리 화면의 처리 기록 줄(admin_log_v229154:<가계부>:<시각> — 값에 참여자 사용자 ID)도 같은 잠금 안에서 지운다. 관리 화면은 기록을 이 가계부
+      // 잠금 안에서만 쓰므로(admin/admin-console-v229154.js) 지운 뒤에 늦게 생기는 줄이 없다. 실패하면 운영 사건(정리 남음)으로 남긴다(호출 몫은 예전과 같다 — 옮겼을 뿐).
+      if (/^[A-Za-z0-9-]+$/.test(hid)) {
+        try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`admin_log_v229154:${hid}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+        catch (error) { rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: "/my/household/delete", method: "POST", detail: safeError(error) }); }
+      }
       // V22.9.76 감사 G-2: 방 연결 행은 이미 잡은 방 잠금 안에서 한 번에 지운다. 값에 이 가계부가 적힌 행만 지우므로
       // 그사이 다른 가계부로 다시 연결된 방은 건드리지 않는다. 실패해도 삭제는 이미 끝났으니 기록만 남긴다
       // (남은 연결은 그 방의 다음 메시지가 가계부 없음을 보고 지운다).
@@ -549,9 +562,8 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease) 
   }
   if (!purge) throw new Error("household_delete_not_confirmed");
   if (/^[A-Za-z0-9-]+$/.test(hid)) {
-    // V22.9.154: 관리 화면의 처리 기록 줄(admin_log_v229154:<가계부>:<시각>)도 지운다 — 값에 참여자 사용자 ID 가 들어 있고,
-    // 지운 가계부의 상세는 열리지 않으니 남겨도 읽을 곳이 없다(접두 이름은 admin/admin-console-v229154.js 와 같게).
-    for (const prefix of ["cursor:v1", "home-layout:v1", "admin_log_v229154"]) {
+    // V22.9.154: 관리 화면의 처리 기록 줄은 위 잠금 안에서 지웠다(삭제와 함께).
+    for (const prefix of ["cursor:v1", "home-layout:v1"]) {
       try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}:${hid}:*`)}`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
       catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
     }

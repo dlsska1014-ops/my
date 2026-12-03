@@ -7,7 +7,7 @@ import {
 import { safeError } from "../runtime/leases.js";
 import { htmlResponse, jsonResponse, redirectResponse } from "../runtime/http.js";
 import { kakaoSkillAuthSnapshot, verifyAdminSession } from "../auth/crypto-admin-session.js";
-import { fetchAdminHouseholds } from "../data/households-members-rows.js";
+import { adminExactCountV229154, fetchAdminHouseholds } from "../data/households-members-rows.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { userPolishBaseStyle } from "./guide-pages.js";
 import { ACCOUNTBOOK_THEME_JS_ASSET_PATH } from "../assets/asset-registry.js";
@@ -134,10 +134,12 @@ async function handleReleaseDryRunPage(request, env, url) {
   try { households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]); } catch (err) { households = []; rememberOpsEvent({ kind: "release_dry_run_db", severity: "warn", path: "/release-dry-run", method: "GET", detail: safeError(err) }); }
   const householdId = String(url.searchParams.get("household_id") || households[0]?.id || "").trim();
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
+  // V22.9.154 Codex 처음 검토 P2: 가계부 수는 고르기 목록의 길이가 아니라 정확한 수다(셀 수 없으면 목록 길이 + ‘이상’).
+  const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
   const checks = [
     ["버전", APP_VERSION, true],
     ["사업자 푸터", BUSINESS_FOOTER_INFO.company + " / " + BUSINESS_FOOTER_INFO.businessNumber, true],
-    ["가계부 수", `${households.length}개`, households.length >= 0],
+    ["가계부 수", Number.isFinite(householdTotal) ? `${householdTotal}개` : `${households.length}개 이상`, households.length >= 0],
     ["사용자 메뉴", "/menu 운영 메뉴 숨김", true],
     ["빠른 입력 QA", "/quick-input-qa 샘플 확인", true],
     ["가계부 생성/참여", "/my/households 실제 경로 확인", true],

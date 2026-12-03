@@ -774,7 +774,9 @@ async function handleAdminHouseholdDelete(request, env) {
   return redirectResponse("/households?msg=deleted");
 }
 
-async function handleAdminMemberUpdate(request, env) {
+// V22.9.154 관리 화면: hooks.onApplied 를 주면 역할을 실제로 바꾼 뒤(같은 잠금 안에서) 부른다 — 관리 화면이 처리 기록을 그 잠금 안에서 쓰고,
+// 성공 여부를 복귀 주소의 글자가 아니라 이 호출로 안다(Codex 처음 검토 P2). 사용자 화면은 hooks 를 주지 않는다(예전 그대로).
+async function handleAdminMemberUpdate(request, env, hooks = {}) {
   const form = await request.formData();
   const householdId = String(form.get("household_id") || "").trim();
   const adminOk = await verifyAdminSession(request, env);
@@ -832,6 +834,7 @@ async function handleAdminMemberUpdate(request, env) {
     });
     const applied = Array.isArray(updated) && updated.some((row) => String(row.user_id || "") === userId && String(row.role || "") === role);
     if (!applied) throw new Error("member_role_update_not_applied");
+    if (typeof hooks.onApplied === "function") await hooks.onApplied({ householdId, userId, role, assertFresh });
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { msg: "member_updated" }));
     }));
   } catch (err) {
@@ -844,7 +847,8 @@ async function handleAdminMemberUpdate(request, env) {
   }
 }
 
-async function handleAdminMemberRemove(request, env) {
+// V22.9.154 관리 화면: hooks.onApplied — handleAdminMemberUpdate 와 같다(내보낸 뒤, 같은 잠금 안에서).
+async function handleAdminMemberRemove(request, env, hooks = {}) {
   const form = await request.formData();
   const householdId = String(form.get("household_id") || "").trim();
   const adminOk = await verifyAdminSession(request, env);
@@ -894,6 +898,7 @@ async function handleAdminMemberRemove(request, env) {
     } catch (cleanupErr) {
       rememberOpsEvent({ kind: "member_remove_cleanup_pending", severity: "warn", path: "/admin/member/remove", method: "POST", detail: "selection or alias cleanup pending" });
     }
+    if (typeof hooks.onApplied === "function") await hooks.onApplied({ householdId, userId, role: "", assertFresh });
     return redirectResponse(returnLocation(form, `/households?household_id=${encodeURIComponent(householdId)}`, { msg: "member_removed" }));
     }));
   } catch (err) {

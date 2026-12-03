@@ -574,7 +574,11 @@ async function publicDocumentResponse(request, env, url) {
     ["/inflation-budget-update", "/household-spending-statistics", "#section-7"],
     ["/utility-bills-seasonality", "/apartment-maintenance-fee", "#section-4"],
   ];
-  const path = url.pathname.replace(/\/+$/, "");
+  // V22.9.154: 끝의 / 는 끝에서부터 한 번만 훑어 뗀다 — 정규식 /\/+$/ 는 가운데에 / 가 길게 이어진 경로에서 자리마다 다시 훑어(길이의 제곱)
+  // 모든 공개 요청이 지나는 이 길에서 / 6만 개짜리 주소 하나가 2초 가까이 걸렸다(관리 화면 경로 정리와 같은 꼴, Codex 처음 검토 P2). 결과는 같다.
+  let trimmedEnd = url.pathname.length;
+  while (trimmedEnd > 0 && url.pathname.charCodeAt(trimmedEnd - 1) === 47) trimmedEnd -= 1;
+  const path = url.pathname.slice(0, trimmedEnd);
   const alias = aliases.find(([from]) => from === path);
   if (alias || (path !== url.pathname && PUBLIC_CONTENT_PATHS.includes(path))) {
     return new Response(null, { status: 308, headers: {

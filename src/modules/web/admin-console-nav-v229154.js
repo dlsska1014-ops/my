@@ -101,7 +101,8 @@ function renderAdminConsoleNavV229154(active = "", opts = {}) {
   return `<div class="abNavScope" data-nav-scope="${scope}" data-ab-hh="${escapeHtml(householdId)}" hidden></div>${ADMIN_CONSOLE_NAV_STYLE_V229154}`
     + `<header class="adcBar" id="adcBar"><button type="button" class="adcMenuBtn" id="adcMenuBtn" aria-controls="adcNav" aria-expanded="false">메뉴</button>`
     + `<a class="adcBrand" href="/?legacy=1">말해가계부 관리</a>`
-    + `<form class="adcFind" method="get" action="/admin/find" role="search"><label class="adcSr" for="adcFindQ">가계부·사용자 찾기</label>`
+    // V22.9.154 Codex 처음 검토 P1: 찾기는 POST — 붙여 넣은 카카오 주소의 채팅 키가 주소창·브라우저 기록·복귀 주소에 남지 않게 서버가 허용한 식별자만 남겨 넘긴다.
+    + `<form class="adcFind" method="post" action="/admin/find" role="search"><label class="adcSr" for="adcFindQ">가계부·사용자 찾기</label>`
     + `<input id="adcFindQ" name="q" type="search" value="${escapeHtml(query)}" placeholder="주소·가계부 id·회원 번호·초대코드·이름" autocomplete="off" spellcheck="false" enterkeyhint="search"/>`
     + `<button type="submit">찾기</button></form></header>`
     + `<aside id="adcNav" class="adcNav" aria-label="관리 메뉴"><div class="adcNavHead"><b>관리 메뉴</b><button type="button" class="adcNavClose" id="adcNavClose">닫기</button></div>`

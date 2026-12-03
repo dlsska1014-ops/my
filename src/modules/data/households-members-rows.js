@@ -32,20 +32,43 @@ async function fetchAdminHouseholds(env, requestedIds = []) {
   return withRequestedAdminHouseholdsV229154(env, list, requestedIds);
 }
 
-// 목록에 없는 고른 가계부(최대 5곳)를 id 로 읽어 뒤에 붙인다. 읽기가 실패하면 목록 그대로(고른 가계부가 없다는 안내는 각 화면의 기존 길).
-async function withRequestedAdminHouseholdsV229154(env, households = [], requestedIds = []) {
+// 목록에 없는 고른 가계부(최대 5곳)를 id 로 읽어 뒤에 붙인다. 없는 가계부면 목록 그대로(고른 가계부가 없다는 안내 — 404 — 는 각 화면의 길).
+// V22.9.154 Codex 처음 검토 P1: 예전에는 읽기가 실패해도 목록 그대로 돌려줘, 관리자 /app 이 주소의 가계부 대신 첫 가계부로 넘어가 다른 가계부에
+// 기록할 수 있었다. 이제 읽기 실패는 던진다(code admin_household_read_failed — 라우터가 503 으로 답한다). uuid 는 대소문자 없이 견준다(DB 의 uuid 비교와 같게).
+// options.soft: 고른 가계부를 목록에 대 보기만 하는 복구 POST(후보 고르기·최종 확인·적용·되돌리기)는 읽기가 실패하면 예전처럼 목록 그대로 둔다 —
+// 그 화면들은 목록에 없는 가계부면 멈추므로(SIM-7) 다른 가계부로 넘어가지 않는다.
+async function withRequestedAdminHouseholdsV229154(env, households = [], requestedIds = [], options = {}) {
   const list = safeArray(households);
-  const have = new Set(list.map((h) => String(h?.id || "")));
+  const have = new Set(list.map((h) => String(h?.id || "").toLowerCase()));
   const wanted = [...new Set((Array.isArray(requestedIds) ? requestedIds : [requestedIds])
-    .map((id) => String(id ?? "").trim())
-    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && !have.has(id)))].slice(0, 5);
+    .map((id) => String(id ?? "").trim().toLowerCase())
+    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) && !have.has(id)))].slice(0, 5);
   if (!wanted.length) return list;
+  let rows;
   try {
-    const rows = await supabase(env, `/rest/v1/households?id=in.(${wanted.join(",")})&select=id,name,invite_code,created_at`, { method: "GET" });
-    const extra = safeArray(rows).filter((h) => h && wanted.includes(String(h.id || "")));
-    return extra.length ? [...list, ...extra] : list;
+    rows = await supabase(env, `/rest/v1/households?id=in.(${wanted.join(",")})&select=id,name,invite_code,created_at`, { method: "GET" });
+  } catch (cause) {
+    if (options.soft === true) return list;
+    throw Object.assign(new Error("admin_household_read_failed"), { code: "admin_household_read_failed", cause });
+  }
+  if (!Array.isArray(rows)) {
+    if (options.soft === true) return list;
+    throw Object.assign(new Error("admin_household_read_failed"), { code: "admin_household_read_failed" });
+  }
+  const extra = rows.filter((h) => h && wanted.includes(String(h.id || "").toLowerCase()));
+  return extra.length ? [...list, ...extra] : list;
+}
+
+// V22.9.154 Codex 처음 검토 P2: 전체 수(가계부·참여자 …)는 고르기 목록의 길이가 아니라 정확한 수로 보인다 — HEAD + count=exact 한 번.
+// 응답에 수가 없거나 읽기가 실패하면 null(목록 전체를 다시 읽어 세지 않는다 — 요청당 DB 호출 상한).
+async function adminExactCountV229154(env, path) {
+  try {
+    const response = await supabase(env, path, { method: "HEAD", headers: new Headers({ prefer: "count=exact", "range-unit": "items" }), rawHeadResponse: true });
+    if (!response?.ok) return null;
+    const match = String(response.headers.get("content-range") || "").match(/\/(\d+)$/);
+    return match ? Number(match[1]) : null;
   } catch (_) {
-    return list;
+    return null;
   }
 }
 
@@ -87,7 +110,11 @@ async function getScopedHouseholdsForPage(request, env) {
     const memberships = await fetchUserHouseholds(env, userId);
     return { userId, adminOk, households: memberships.filter((h) => canReadMyHousehold(h.role)), memberships, scope: "user" };
   }
-  if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env, [new URL(request.url).searchParams.get("household_id") || ""]), scope: "admin" };
+  if (adminOk) {
+    // 사용자 API 는 ?household= 로도 가계부를 고른다 — 둘 다 id 로 바로 읽어 붙인다(최근 200곳 밖이어도 404 가 아니게).
+    const params = new URL(request.url).searchParams;
+    return { userId: "", adminOk, households: await fetchAdminHouseholds(env, [params.get("household_id") || "", params.get("household") || ""]), scope: "admin" };
+  }
   return { userId: "", adminOk: false, households: [], scope: "none" };
 }
 
@@ -912,9 +939,9 @@ async function fetchAdminRowsRange(env, { householdId = "", start = "", end = ""
 }
 // @build:exports-start
 export {
-  attachSpenderNames, attachSpenderNamesWithHistory, bestRoleFromRows, countHouseholdTransactions,
-  dedupeMemberRowsByKey, distinctPersonLabels, fetchAdminHouseholds, fetchAdminRows,
-  fetchAdminRowsRange, fetchAnalysisRowsRange, fetchFormerSpenderMembers,
+  adminExactCountV229154, attachSpenderNames, attachSpenderNamesWithHistory, bestRoleFromRows,
+  countHouseholdTransactions, dedupeMemberRowsByKey, distinctPersonLabels, fetchAdminHouseholds,
+  fetchAdminRows, fetchAdminRowsRange, fetchAnalysisRowsRange, fetchFormerSpenderMembers,
   fetchHouseholdMemberCounts, fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows,
   fetchRowsByPlainIds, getScopedHouseholdsForPage, householdPersonLabels,
   isDefaultMemberNameShapeV229152, isRowLimitExceededError, isRowsChangedDuringReadError,

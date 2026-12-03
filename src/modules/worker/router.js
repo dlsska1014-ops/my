@@ -1658,6 +1658,15 @@ const ACCOUNTBOOK_WORKER = {
       return jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404);
     } catch (err) {
       if (err?.httpStatus === 400 || err?.httpStatus === 413) return jsonResponse({ ok: false, error: err.httpStatus === 413 ? "body_too_large" : "invalid_body", message: "입력 내용을 확인해 주세요." }, err.httpStatus);
+      // V22.9.154 Codex 처음 검토 P1: 관리자가 주소로 고른 가계부를 id 로 읽지 못했다(withRequestedAdminHouseholdsV229154). 첫 가계부로 넘어가지 않고
+      // 잠시 뒤 다시 하라는 503 으로 답한다(화면 GET 은 안전모드 화면, 그 밖은 JSON).
+      if (err?.code === "admin_household_read_failed") {
+        let readFailUrl = null;
+        try { readFailUrl = new URL(request.url); } catch (_urlErr) {}
+        rememberOpsEvent({ kind: "admin_household_read_failed", severity: "warn", path: readFailUrl?.pathname || "", method: request.method || "GET", detail: safeError(err?.cause || err) });
+        if (readFailUrl && request.method === "GET" && !isJsonApiPath(readFailUrl.pathname)) return htmlResponse(renderEmergencyErrorHtml(readFailUrl, err, "가계부를 읽지 못했어요"), 503);
+        return jsonResponse({ ok: false, error: "household_read_failed", reason: "household_read_failed", message: "가계부를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요." }, 503);
+      }
       let failedRequestUrl = null;
       try { failedRequestUrl = new URL(request.url); } catch (_urlErr) {}
       logWorkerError({ event: "unhandled_request_error", path: failedRequestUrl?.pathname || "", method: request.method || "GET", error: err });

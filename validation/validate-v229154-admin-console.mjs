@@ -4,24 +4,33 @@
 //  사용자 2026-12-03 “관리자 로그인하고 들어가면 화면이 엉망이야 좌측 탭 메뉴부터 필터 검색 아이디조회 등등 … 삭제나 가계부 권한 위임 등 문의사항이
 //  너무 많이와 찾기도 힘들고 … 가계부 목록도 이름이 다 똑같아서 힘들어”. 예전 관리자 가계부 목록(fetchAdminHouseholds)은 모든 가계부를 오래된 순으로
 //  한도 없이 읽어 운영 API 가 1,000줄에서 잘랐다 — 1,000곳 뒤에 만든 가계부(가장 최근 가계부)는 어느 관리자 화면에서도 고를 수 없었다.
-//  가계부 2,000곳 픽스처(PostgREST 흉내의 줄 상한 1,000 = 운영 API 와 같은 값)로 본다.
-//   1 권한   새 주소는 관리자 세션만 — 로그인 없음·사용자 세션은 관리자 로그인으로 보내고, 사용자 세션의 POST 와 다른 출처 POST 는 아무것도 바꾸지 않는다.
-//   2 목록   최근 순 · 30곳씩 쪽 · 마지막 쪽까지 잘림 없음 · 이름·기간·종류 거르기 · DB 호출 수 상한.
-//   3 상세   목록을 읽지 않고 id 로 바로 읽는다(1,500번째·맨 처음·대문자 id) · 없는 id 는 404 · ?id= 는 바른 주소로 · DB 호출 수 상한.
-//   4 찾기   붙여 넣은 주소(household_id=·/my?room=) · id 전체 · 앞 8자리(앞자리 범위 — 바로 옆 id 는 안 걸린다) · 회원 번호 · 초대코드 · 이름 · 로그인 이름.
-//   5 처리   소유자 바꾸기(소유자 정확히 한 명, 전 소유자는 관리자, 소유자 둘이던 가계부도 한 명으로, 승인 대기는 거절) · 회원 번호로 넣기(구성원·소유자,
-//            차단·없는 번호 거절) · 이름 바꾸기 · 역할 바꾸기·내보내기(옛 처리기) · 영구 삭제(이름이 틀리면 안 지움) · 처리 기록(값은 id·역할만).
-//   6 틀     관리 화면마다 관리 메뉴·찾기 칸이 한 번씩, 사용자 앱 메뉴·아래 탭·옛 판 이름이 없다 · 메뉴 주소는 모두 응답 · 사용자 세션이 함께 있어도 관리 화면.
-//   7 사용자 화면  사용자 범위 내비 출력이 바탕(dd349af4)과 바이트 같다(고정 sha256) · 사용자 화면에 관리 틀이 붙지 않는다.
-//   8 가계부 고르기  fetchAdminHouseholds 는 맨 처음 가계부 + 최근 200곳 + 주소로 고른 가계부(1,000곳 밖도) · 계정 점검 화면이 1,500번째 가계부를 연다.
+//  가계부 2,000곳 픽스처(PostgREST 흉내의 줄 상한 1,000 = 운영 API 와 같은 값)로 본다. Codex 처음 검토(V22.9.154) 지적의 장면을 함께 둔다.
+//   1 권한   새 주소는 관리자 세션만 · 관리 POST 는 같은 출처라는 적극적 증거(Origin 이 같은 출처, 또는 Origin 없음·null 에 Sec-Fetch-Site: same-origin)만 —
+//            사이트 공통 확인이 들이는 Bearer·same-site·none·머리 없음도 막는다 · 막힌 POST 전후의 가계부·이름·역할·처리 기록 줄이 바이트 같다.
+//   2 목록   최근 순 · 30곳씩 쪽 · 마지막 쪽까지 잘림 없음 · 줄마다 그 가계부 소유자의 회원 번호 · 없는 쪽은 줄을 읽지 않고 안내 · 이름 거르기의 ‘_’ 는 글자 ·
+//            붙여 넣은 주소는 찾기로(채팅 키 없이) · DB 호출 수 상한.
+//   3 상세   id 로 바로 읽기(1,500번째·맨 처음·대문자 id) · 없는 id 404 · 참여자 1,200명인 방(정확한 수·앞 100명·1,000명 밖의 소유자·승인 대기가 보인다) ·
+//            이어진 단톡방 수는 봇의 기준(새 연결 줄 먼저, 옛 연결표는 새 줄이 없는 방만) · DB 호출 수 상한.
+//   4 찾기   붙여 넣은 주소(POST 로 받아 uuid·회원 번호만 남긴 주소로) · 채팅 키가 주소·화면·로그인 복귀 주소에 남지 않는다 · id · 앞 8자리 · 회원 번호(겹치면
+//            둘 다 보이고 넘어가지 않는다) · 초대코드 · 이름 · 로그인 이름(가입과 같은 정규화 — 띄어쓰기·한글·회원 번호 꼴) · 없을 때의 안내.
+//   5 처리   소유자 바꾸기(1,000명 밖 소유자도 내림 · 내리기 실패면 되돌림 · 되돌리지도 못하면 ‘여러 명’ 을 보이고 상세에서 한 명으로) · 회원 번호로 넣기
+//            (확인 화면 → POST, 다른 사람 id·겹친 번호·차단·넣는 사이 생긴 차단 줄·잠금 사이 통합·사라진 계정 거절) · 이름 바꾸기 · 역할·내보내기 ·
+//            영구 삭제(이름 확인 · 확인 뒤 바뀐 이름 · 이름 없는 가계부는 id 앞 8자리 · 호출 한도 · 대문자 id) · 처리 기록(그 가계부 잠금 안에서 · 실제 결과로 ·
+//            못 쓰면 알림 · 최근 20줄 새것부터) · 지울 때 정리 못 한 기록 줄 지우기.
+//   6 틀     관리 화면마다 관리 메뉴·찾기 칸(POST)이 한 번씩, 사용자 앱 메뉴·아래 탭·옛 판 이름이 없다 · 메뉴 주소는 모두 응답.
+//   7 사용자 화면  사용자 범위 내비 출력이 바탕(dd349af4)과 바이트 같다(고정 시계 안에서 잰 sha256) · 사용자 화면에 관리 틀이 붙지 않는다.
+//   8 가계부 고르기  fetchAdminHouseholds 는 맨 처음 + 최근 200곳 + 주소로 고른 가계부 · 관리자 /app·경로 점검은 없는 가계부 404, 못 읽으면 503(첫 가계부로 안 감).
+//   9 정확한 수   백업센터·배포운영 점검·모든 가계부 백업의 가계부 수 · 복구 적용이 파일의 가계부(최근 목록 밖)를 골라 다시 그린다.
+//  10 경로   끝의 / 는 끝에서 한 번만 훑는다(/ 가 길게 이어진 주소도 빨리 답한다).
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 실행: node validation/validate-v229154-admin-console.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { createHash } from "node:crypto";
 import app from "../src/index.js";
-import { BASE, ctx, fixture, intercept, withClock } from "./lib-audit-v22934.mjs";
+import { BASE, ctx, failure, fixture, intercept, withClock } from "./lib-audit-v22934.mjs";
 import { renderUnifiedNav } from "../src/modules/web/unified-nav.js";
 import { fetchAdminHouseholds } from "../src/modules/data/households-members-rows.js";
 import { memberCodesForUsersV229121 } from "../src/modules/my/member-code.js";
+import { fetchKakaoGroupLinkMap, kakaoGroupLinkItemSettingsKey } from "../src/modules/kakao/group-links-first-record.js";
 
 let checks = 0;
 const callCounts = {};
@@ -39,20 +48,106 @@ async function get(fx, path, cookie = "") {
   const response = await app.fetch(new Request(`${BASE}${path}`, { headers: { ...(cookie ? { cookie } : {}), accept: "text/html" } }), fx.env, ctx);
   return { status: response.status, location: response.headers.get("location") || "", type: response.headers.get("content-type") || "", text: await response.text() };
 }
-async function send(fx, path, values, cookie = "", { origin = BASE, site = "same-origin" } = {}) {
+// POST. origin·site 가 null 이면 그 머리를 보내지 않는다(출처 증거가 없는 요청). 실제 화면의 폼 제출은 referrer-policy: no-referrer 라 Origin: null 이다.
+async function send(fx, path, values, cookie = "", { origin = BASE, site = "same-origin", headers = {} } = {}) {
   resetIsolateState();
-  const response = await app.fetch(new Request(`${BASE}${path}`, {
-    method: "POST",
-    headers: { ...(cookie ? { cookie } : {}), "content-type": "application/x-www-form-urlencoded", origin, "sec-fetch-site": site, accept: "text/html" },
-    body: new URLSearchParams(values).toString(),
-  }), fx.env, ctx);
+  const h = { "content-type": "application/x-www-form-urlencoded", accept: "text/html", ...(cookie ? { cookie } : {}), ...(origin === null ? {} : { origin }), ...(site === null ? {} : { "sec-fetch-site": site }), ...headers };
+  const response = await app.fetch(new Request(`${BASE}${path}`, { method: "POST", headers: h, body: new URLSearchParams(values).toString() }), fx.env, ctx);
   return { status: response.status, location: response.headers.get("location") || "", text: await response.text() };
+}
+async function upload(fx, path, fields, cookie) {
+  resetIsolateState();
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    if (value && typeof value === "object" && "file" in value) form.set(key, new File([value.file], "plan.json", { type: "application/json" }));
+    else form.set(key, String(value));
+  }
+  const response = await app.fetch(new Request(`${BASE}${path}`, { method: "POST", headers: { cookie, origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: form }), fx.env, ctx);
+  return { status: response.status, text: await response.text() };
+}
+// 찾기의 넘김(찾기 → 줄인 찾기 → 상세)을 따라간다.
+async function follow(fx, path, cookie) {
+  let current = await get(fx, path, cookie);
+  const hops = [path];
+  for (let i = 0; i < 3 && current.status === 303 && current.location.startsWith("/admin/find"); i += 1) {
+    hops.push(current.location);
+    current = await get(fx, current.location, cookie);
+  }
+  if (current.status === 303) hops.push(current.location);
+  return { ...current, hops };
 }
 // 요청 하나가 저장소(/rest/v1/)를 몇 번 부르는지 센다(관리자 세션 확인 포함 — 운영의 요청당 상한 50 과 같은 셈).
 async function counted(task) {
   let calls = 0;
   const restore = intercept(({ url }) => { if (url.pathname.startsWith("/rest/v1/")) calls += 1; return null; });
   try { return { ...(await task()), calls }; } finally { restore(); }
+}
+const bodyOf = (init) => { try { const parsed = JSON.parse(String(init?.body || "{}")); return Array.isArray(parsed) ? parsed[0] || {} : parsed; } catch (_) { return {}; } };
+// 저장소에 보낸 잠금·쓰기를 차례로 적는다: claim:<잠금 키> · release:<잠금 키> · log:<가계부>(처리 기록 줄 쓰기) · logdel:<가계부>(처리 기록 줄 지우기) · <방법>:<표>.
+async function traced(task) {
+  const events = [];
+  const restore = intercept(({ url, method, init }) => {
+    const path = url.pathname.replace("/rest/v1/", "");
+    if (path === "rpc/accountbook_claim_operation") events.push(`claim:${bodyOf(init).p_key}`);
+    else if (path === "rpc/accountbook_release_operation") events.push(`release:${bodyOf(init).p_key}`);
+    else if (path === "accountbook_settings" && method === "POST" && String(bodyOf(init).key || "").startsWith("admin_log_v229154:")) events.push(`log:${String(bodyOf(init).key).split(":")[1]}`);
+    else if (path === "accountbook_settings" && method === "DELETE" && String(url.searchParams.get("key") || "").startsWith("like.admin_log_v229154:")) events.push(`logdel:${String(url.searchParams.get("key")).split(":")[1]}`);
+    else if (method !== "GET" && method !== "HEAD") events.push(`${method}:${path}`);
+    return null;
+  });
+  try { return { ...(await task()), events }; } finally { restore(); }
+}
+// 그 가계부 잠금(가계부 설정 잠금 — 삭제도 같은 키를 잡는다)을 잡은 뒤, 풀기 전에 marker 가 있었는지.
+function insideHouseholdLock(events, hid, marker) {
+  const claim = events.indexOf(`claim:household-settings-rmw:${hid}`);
+  const at = events.indexOf(marker, claim + 1);
+  const release = events.indexOf(`release:household-settings-rmw:${hid}`, at + 1);
+  return claim >= 0 && at > claim && release > at;
+}
+// 저장소 요청 주소를 바꿔 보낸다(운영 PostgreSQL 과 픽스처가 다르게 읽는 것을 흉내 낼 때).
+function rewriteFetch(transform) {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url);
+    const next = transform(url);
+    if (!next) return previous(input, init);
+    return previous(typeof input === "string" ? next.toString() : new Request(next.toString(), input), init);
+  };
+  return () => { globalThis.fetch = previous; };
+}
+// PostgreSQL uuid 칸은 대소문자를 가리지 않는다(픽스처는 글자 그대로 견준다) — id·household_id·user_id 의 uuid 를 소문자로 바꿔 보낸다.
+function pgUuidCase(url) {
+  let changed = false;
+  const next = new URL(url.toString());
+  for (const key of ["id", "household_id", "user_id"]) {
+    const values = next.searchParams.getAll(key);
+    const lowered = values.map((value) => value.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (m) => m.toLowerCase()));
+    if (lowered.some((value, i) => value !== values[i])) {
+      changed = true;
+      next.searchParams.delete(key);
+      for (const value of lowered) next.searchParams.append(key, value);
+    }
+  }
+  return changed ? next : null;
+}
+// SQL LIKE 의 밑줄(아무 한 글자)과 \ 이스케이프를 흉내 낸다 — 픽스처의 ilike 는 밑줄을 글자로만 본다. 이스케이프한 \_ 는 밑줄 글자로, 맨 밑줄은 * 로
+// (한 글자보다 넓지만 ‘a_b’ 가 ‘axb’ 에 걸리는지 보기에는 충분하다). 가계부 이름·사용자 이름 찾기에만 건다.
+function sqlLikeNames(url) {
+  if (!/^\/rest\/v1\/(?:households|users)$/.test(url.pathname)) return null;
+  let changed = false;
+  const next = new URL(url.toString());
+  for (const key of ["name", "nickname"]) {
+    const value = next.searchParams.get(key);
+    if (!value || !value.startsWith("ilike.")) continue;
+    const pattern = value.slice(6);
+    let out = "";
+    for (let i = 0; i < pattern.length; i += 1) {
+      if (pattern[i] === "\\" && i + 1 < pattern.length) { out += pattern[i + 1]; i += 1; continue; }
+      out += pattern[i] === "_" ? "*" : pattern[i];
+    }
+    if (out !== pattern) { next.searchParams.set(key, `ilike.${out}`); changed = true; }
+  }
+  return changed ? next : null;
 }
 const hex = (label) => createHash("sha256").update(label).digest("hex");
 // 단톡방 첫 기록이 만드는 가계부 id 는 셋째 묶음이 5, 넷째 묶음이 8 로 시작한다(kakaoGroupCandidateId). 나머지는 무작위 v4 꼴.
@@ -65,10 +160,13 @@ function uuidOf(label, kind = "web") {
 }
 const linkIds = (html, base) => [...String(html || "").matchAll(new RegExp(`href="${base}/([0-9a-zA-Z_-]+)"`, "g"))].map((m) => m[1]);
 const tableOf = (html) => (String(html || "").match(/<table class="adcTable">[\s\S]*?<\/table>/) || [""])[0];
+const rowsOf = (table) => [...String(table || "").matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => m[1]).filter((row) => !row.includes("<th>"));
 const kstDay = (iso) => new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString().slice(0, 10);
+const selectedOption = (html) => (String(html).match(/<select name="household_id"[^>]*>([\s\S]*?)<\/select>/)?.[1].match(/<option value="([^"]*)"[^>]*\bselected\b/) || [, ""])[1];
 
-// 사용자 범위 내비(renderUnifiedNav 의 user) — 바탕 dd349af4 에서 같은 인자로 그린 출력의 sha256. 관리 틀은 관리자·운영 범위만 바꾸고 사용자 출력은
-// 바이트 그대로여야 한다(사용자 화면 해시를 지키는 검사들과 소비 분석 화면 R3). 사용자 메뉴를 일부러 바꾸는 판은 이 값을 그 판 출력으로 새로 잰다.
+// 사용자 범위 내비(renderUnifiedNav 의 user) — 바탕 dd349af4 에서 같은 인자·같은 고정 시계(2026-12-03 12:00 KST)로 그린 출력의 sha256. 관리 틀은
+// 관리자·운영 범위만 바꾸고 사용자 출력은 바이트 그대로여야 한다(사용자 화면 해시를 지키는 검사들과 소비 분석 화면 R3). 달을 생략한 인자는 그날의 달로
+// 그려지므로 고정 시계 안에서 잰다(Codex 처음 검토 P2 — 시계 밖에서 재면 달이 바뀔 때 실패했다). 사용자 메뉴를 일부러 바꾸는 판은 이 값을 새로 잰다.
 const USER_NAV_CASES = [
   ["home", {}],
   ["home", { month: "2026-12", householdId: "house-home" }],
@@ -86,25 +184,31 @@ const USER_NAV_SHA256_DD349AF4 = "44d3c7d6b8b35559f1c95e6ff5a8cb8427ffadb3987d45
 const USER_NAV_PATTERNS = [/data-nav-scope="user"/, /id="abDesktopSidebar"/, /<nav class="[^"]*\babNavBottom\b/, /<div class="abNavMobileTop"/, /<aside[^>]*class="[^"]*\babLayoutNav\b/];
 const userNavFound = (html) => USER_NAV_PATTERNS.filter((pattern) => pattern.test(String(html || ""))).map(String);
 
-await section("7 사용자 범위 내비 출력", async () => {
-  const outputs = USER_NAV_CASES.map(([active, opts]) => renderUnifiedNav(active, opts));
-  eq(createHash("sha256").update(outputs.join("\n\u0000\n")).digest("hex"), USER_NAV_SHA256_DD349AF4, "7 사용자 범위 내비 출력이 바탕(dd349af4)과 바이트 같다");
-  ok(outputs.every((html) => !html.includes("adcNav") && !html.includes("adcBar")), "7 사용자 범위 내비에 관리 틀이 섞이지 않는다");
-  ok(outputs.every((html) => userNavFound(html).length >= 3), "7 (검사 자체) 사용자 내비 표지가 사용자 출력에서 잡힌다");
-  const admin = renderUnifiedNav("households");
-  ok(admin.includes('<aside id="adcNav"') && admin.includes('data-nav-scope="admin"') && !admin.includes("abDesktopSidebar"), "7 옛 관리자 화면의 내비(인자 없는 households)는 관리 틀이다");
-  const ops = renderUnifiedNav("skill-ops", { scope: "ops" });
-  ok(ops.includes('<aside id="adcNav"') && ops.includes('data-nav-scope="ops"') && ops.includes('aria-current="page"'), "7 운영 범위도 관리 틀 — 지금 화면이 켜진다");
-});
-
 const N = 2000;
 // 픽스처의 기본 가계부 두 곳(2026-07-01)보다 뒤 — 2026-07-10 부터 한 시간 간격(마지막 2026-09-30 무렵).
 const T0 = Date.parse("2026-07-10T00:00:00.000Z");
 const at = (i) => new Date(T0 + i * 3600 * 1000).toISOString();
 const KIND = (i) => (i % 3 === 0 ? "room" : i % 3 === 1 ? "personal" : "web");
 const NAME = (i) => (KIND(i) === "room" ? "이 방의 공동 가계부" : KIND(i) === "personal" ? "내 개인 가계부" : `우리집 ${i % 5}`);
+// 픽스처 비밀값(USER_SESSION_SECRET)에서 회원 번호(HMAC 앞 40비트)가 같은 두 사람 — 생일 탐색으로 찾은 꼬리표(검사 안에서 번호가 같은지 다시 본다).
+const COLLIDE_A = "collide-559428";
+const COLLIDE_B = "collide-855042";
+const SECRET_WORDS = ["SECRETUSERKEY123", "SECRETGROUPKEY456"];
+// 화면이 보이는 안내 글(관리 화면 모듈의 글과 같아야 한다).
+const ADMIN_TEXT = { blocked: "이 가계부에서 차단된 사람이에요" };
 
 await withClock("2026-12-03", () => fixture(async (fx) => {
+  await section("7 사용자 범위 내비 출력", async () => {
+    const outputs = USER_NAV_CASES.map(([active, opts]) => renderUnifiedNav(active, opts));
+    eq(createHash("sha256").update(outputs.join("\n\u0000\n")).digest("hex"), USER_NAV_SHA256_DD349AF4, "7 사용자 범위 내비 출력이 바탕(dd349af4)과 바이트 같다(고정 시계 안)");
+    ok(outputs.every((html) => !html.includes("adcNav") && !html.includes("adcBar")), "7 사용자 범위 내비에 관리 틀이 섞이지 않는다");
+    ok(outputs.every((html) => userNavFound(html).length >= 3), "7 (검사 자체) 사용자 내비 표지가 사용자 출력에서 잡힌다");
+    const admin = renderUnifiedNav("households");
+    ok(admin.includes('<aside id="adcNav"') && admin.includes('data-nav-scope="admin"') && !admin.includes("abDesktopSidebar"), "7 옛 관리자 화면의 내비(인자 없는 households)는 관리 틀이다");
+    const ops = renderUnifiedNav("skill-ops", { scope: "ops" });
+    ok(ops.includes('<aside id="adcNav"') && ops.includes('data-nav-scope="ops"') && ops.includes('aria-current="page"'), "7 운영 범위도 관리 틀 — 지금 화면이 켜진다");
+  });
+
   fx.env.ADMIN_PASSWORD = "admin-console-v229154";
   fx.env.ADMIN_SESSION_SECRET = "admin-console-session-v229154";
   const db = fx.db;
@@ -118,14 +222,16 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     db.users.push({ id: owner, kakao_user_key: kind === "web" ? `kakao_login:${9000 + i}` : hex(`chat-${i}`).slice(0, 40), nickname: "카카오사용자", created_at: at(i) });
     db.household_members.push({ household_id: id, user_id: owner, role: "owner", created_at: at(i) });
   }
-  // 문의 장면에 쓰는 사람·가계부(모두 1,000곳 뒤 — 예전 목록에서는 고를 수 없던 곳).
+  // 문의 장면에 쓰는 사람·가계부(모두 1,000곳 뒤 — 예전 목록에서는 고를 수 없던 곳). 사람은 최근 가입(회원 번호 훑기의 최근 500명 안).
   const T = homes[1499];
   const NAMED = homes[1234];
   db.households.find((h) => h.id === NAMED.id).name = "제주 한달살이 정산";
-  const person = (label, nickname, day) => { const id = uuidOf(`person-${label}`); db.users.push({ id, kakao_user_key: `kakao_login:${label}`, nickname, created_at: `2026-11-${day}T03:00:00.000Z` }); return id; };
+  const person = (label, nickname, day, key = `kakao_login:${label}`) => { const id = uuidOf(`person-${label}`); db.users.push({ id, kakao_user_key: key, nickname, created_at: `2026-11-${day}T03:00:00.000Z` }); return id; };
   const B = person("b", "민지", "20"); const P = person("p", "승인대기분", "20"); const C = person("c", "두번째소유자", "21");
   const X = person("x", "웹계정민지", "25"); const Y = person("y", "새소유자", "26"); const Z = person("z", "차단된분", "27"); const M = person("m", "구성원", "28");
-  const OWN1 = homes[1800]; const OWN2 = homes[1801]; const ADD = homes[1802]; const DEL = homes[1803]; const REN = homes[1804]; const ROLE = homes[1805];
+  const R1 = person("r1", "되돌림구성원", "22"); const R2 = person("r2", "반쯤소유자", "22"); const W = person("w", "겹침대상", "23");
+  const V = person("v", "통합될분", "23"); const Q = person("q", "사라질분", "23"); const UM = person("um", "대문자구성원", "24");
+  const [OWN1, OWN2, ADD, DEL, REN, ROLE, OWN3, OWN4, CONF, MRG, GONE, NONAME, RACE, UPC, LOGM, HUGE, RC, ORPH, DELU, ADD2] = homes.slice(1800, 1820);
   db.household_members.push(
     { household_id: OWN1.id, user_id: B, role: "member", created_at: "2026-11-20T04:00:00.000Z" },
     { household_id: OWN1.id, user_id: P, role: "pending", created_at: "2026-11-20T05:00:00.000Z" },
@@ -133,82 +239,185 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     { household_id: OWN2.id, user_id: B, role: "member", created_at: "2026-11-21T05:00:00.000Z" },
     { household_id: ADD.id, user_id: Z, role: "blocked", created_at: "2026-11-27T04:00:00.000Z" },
     { household_id: ROLE.id, user_id: M, role: "member", created_at: "2026-11-28T04:00:00.000Z" },
+    { household_id: OWN3.id, user_id: R1, role: "member", created_at: "2026-11-22T04:00:00.000Z" },
+    { household_id: OWN4.id, user_id: R2, role: "member", created_at: "2026-11-22T05:00:00.000Z" },
+    { household_id: UPC.id, user_id: UM, role: "member", created_at: "2026-11-24T04:00:00.000Z" },
   );
-  db.households.find((h) => h.id === DEL.id).name = "지울 가계부";
-  (db.accountbook_user_identities ||= []).push({ user_id: X, provider: "local", provider_subject: "minji.web01", created_at: "2026-11-25T03:00:00.000Z" });
+  const nameOf = (hid) => db.households.find((h) => h.id === hid)?.name;
+  const setName = (hid, name) => { db.households.find((h) => h.id === hid).name = name; };
+  setName(DEL.id, "지울 가계부"); setName(NONAME.id, ""); setName(RACE.id, "경주 가계부"); setName(ORPH.id, "기록 남을 가계부"); setName(DELU.id, "대문자로 지울 가계부");
+  (db.accountbook_user_identities ||= []).push(
+    { user_id: X, provider: "local", provider_subject: "minji.web01", created_at: "2026-11-25T03:00:00.000Z" },
+    { user_id: B, provider: "local", provider_subject: "민지 웹", created_at: "2026-11-20T03:00:00.000Z" },
+    { user_id: Y, provider: "local", provider_subject: "mb-2345-6789", created_at: "2026-11-26T03:00:00.000Z" },
+  );
   for (let k = 0; k < 3; k += 1) db.transactions.push({ id: `tx-v229154-${k}`, household_id: T.id, user_id: T.owner, transaction_date: `2026-11-0${k + 1}`, type: "expense", amount: 1000 * (k + 1), category: "식비", memo: `점심 ${k}`, payment_method: "카드", source: "kakao", raw_text: `점심 ${k}`, created_at: `2026-11-0${k + 1}T03:00:00.000Z` });
+  // 참여자 1,200명인 방(참여 순서 마지막이 소유자 — 1,000명 밖). 사람은 오래전 가입(회원 번호 훑기의 최근 500명을 밀어내지 않게), 차단된 BL 만 최근 가입.
+  const BIG = { id: uuidOf("big-household", "room") };
+  db.households.push({ id: BIG.id, name: "이 방의 공동 가계부", invite_code: "BIG00001", created_at: "2026-07-05T00:00:00.000Z" });
+  const bigMembers = [];
+  for (let j = 0; j < 1200; j += 1) {
+    const uid = uuidOf(`big-member-${j}`);
+    const role = j === 1197 ? "blocked" : j === 1198 ? "pending" : j === 1199 ? "owner" : "member";
+    const created = j === 1197 ? "2026-11-29T03:00:00.000Z" : new Date(Date.parse("2026-06-01T00:00:00.000Z") + j * 1000).toISOString();
+    db.users.push({ id: uid, kakao_user_key: hex(`big-chat-${j}`).slice(0, 40), nickname: j === 1199 ? "큰방주인" : j === 1198 ? "큰방대기" : `큰방${j}`, created_at: created });
+    db.household_members.push({ household_id: BIG.id, user_id: uid, role, created_at: new Date(Date.parse("2026-07-05T01:00:00.000Z") + j * 60000).toISOString() });
+    bigMembers.push(uid);
+  }
+  const [BL, PD, OBIG] = [bigMembers[1197], bigMembers[1198], bigMembers[1199]];
+  // 회원 번호가 겹치는 두 사람.
+  const CA = uuidOf(COLLIDE_A); const CB = uuidOf(COLLIDE_B);
+  db.users.push({ id: CA, kakao_user_key: "kakao_login:collide-a", nickname: "겹친번호가", created_at: "2026-11-29T05:00:00.000Z" });
+  db.users.push({ id: CB, kakao_user_key: "kakao_login:collide-b", nickname: "겹친번호나", created_at: "2026-11-29T06:00:00.000Z" });
+  // 밑줄 이름 둘(오래된 가계부 — 첫 쪽에 섞이지 않게).
+  const UNDERSCORE = uuidOf("hh-a_b"); const LOOKALIKE = uuidOf("hh-axb");
+  db.households.push({ id: UNDERSCORE, name: "a_b 모임", invite_code: "UND00001", created_at: "2026-07-06T00:00:00.000Z" });
+  db.households.push({ id: LOOKALIKE, name: "axb 모임", invite_code: "UND00002", created_at: "2026-07-06T01:00:00.000Z" });
+  // 이어진 단톡방: 새 연결 줄(방마다 한 줄)과 옛 연결표(한 설정 줄). 봇은 새 줄을 먼저 본다(fetchKakaoGroupLinkMap).
+  const linkRow = (groupKey, hid) => ({ key: kakaoGroupLinkItemSettingsKey(groupKey), value: JSON.stringify({ group_key: groupKey, household_id: hid, household_name: "방", invite_code: "", linked_by: "", linked_at: "2026-11-01T00:00:00.000Z" }) });
+  db.accountbook_settings.push(linkRow("rc-g1", RC.id), linkRow("rc-g2", RC.id), linkRow("rc-g5", homes[5].id));
+  for (let k = 0; k < 20; k += 1) db.accountbook_settings.push(linkRow(`huge-room-${k}`, HUGE.id));
+  const legacyRow = db.accountbook_settings.find((row) => row.key === "kakao_group_links");
+  const legacy = legacyRow ? JSON.parse(typeof legacyRow.value === "string" ? legacyRow.value : JSON.stringify(legacyRow.value || {})) : {};
+  Object.assign(legacy, { "rc-g1": { household_id: RC.id }, "rc-g4": { household_id: RC.id }, "rc-g5": { household_id: RC.id } });
+  if (legacyRow) legacyRow.value = JSON.stringify(legacy); else db.accountbook_settings.push({ key: "kakao_group_links", value: JSON.stringify(legacy) });
   db.__max_rows = 1000;
-  const codes = await memberCodesForUsersV229121(fx.env, [X, Y, Z, T.owner]);
+  const codes = await memberCodesForUsersV229121(fx.env, [X, Y, Z, W, V, Q, BL, CA, CB, T.owner]);
+  // 픽스처의 ilike 는 밑줄을 글자로만 본다 — 운영 PostgreSQL 처럼 읽게 이름 찾기에 LIKE 흉내를 건다(이 검사 내내).
+  rewriteFetch(sqlLikeNames);
 
   resetIsolateState();
   const loginResponse = await app.fetch(new Request(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: new URLSearchParams({ password: fx.env.ADMIN_PASSWORD, return_to: "/?legacy=1" }).toString() }), fx.env, ctx);
   const A = ((loginResponse.headers.get("set-cookie") || "").match(/ab_admin=[^;]+/) || [""])[0];
   ok(Boolean(A), "관리자 로그인 쿠키");
   const U = fx.cookie;
-  const ordered = db.households.slice().sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? 1 : -1) : a.created_at < b.created_at ? 1 : -1));
+  const ordered = () => db.households.slice().sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? 1 : -1) : a.created_at < b.created_at ? 1 : -1));
+  const membersOf = (hid) => db.household_members.filter((m) => m.household_id === hid);
+  const roleOf = (hid, uid) => membersOf(hid).find((m) => m.user_id === uid)?.role || "";
+  const owners = (hid) => membersOf(hid).filter((m) => m.role === "owner").map((m) => m.user_id).sort();
+  const logsOf = (hid) => db.accountbook_settings.filter((row) => String(row.key || "").startsWith(`admin_log_v229154:${hid}:`)).map((row) => JSON.parse(row.value));
+  const snapshot = () => hex(JSON.stringify({
+    households: db.households.map((h) => `${h.id}|${h.name}`).sort(),
+    members: db.household_members.map((m) => `${m.household_id}|${m.user_id}|${m.role}`).sort(),
+    logs: db.accountbook_settings.filter((row) => String(row.key || "").startsWith("admin_log_v229154:")).map((row) => `${row.key}|${row.value}`).sort(),
+  }));
 
   await section("1 권한", async () => {
-    const paths = ["/admin/find?q=abc", "/admin/households", `/admin/households/${T.id}`, `/admin/households/backup.csv?household_id=${T.id}`, "/admin/users", `/admin/users/${X}`];
+    const paths = ["/admin/find?q=abc", "/admin/households", `/admin/households/${T.id}`, `/admin/households/backup.csv?household_id=${T.id}`, `/admin/households/add-member?household_id=${ADD.id}&member_code=${codes.get(X)}&role=member`, "/admin/users", `/admin/users/${X}`];
     for (const path of paths) {
       const none = await get(fx, path, "");
       ok(none.status === 303 && none.location.startsWith("/admin-view"), `1 로그인 없음 ${path} → 관리자 로그인 (${none.status} ${none.location})`);
       const user = await get(fx, path, U);
       ok(user.status === 303 && user.location.startsWith("/admin-view") && !user.text.includes(T.id), `1 사용자 세션 ${path} → 관리자 로그인 (${user.status} ${user.location})`);
     }
-    const before = JSON.stringify([db.households.length, db.household_members.length, db.households.find((h) => h.id === OWN1.id).name]);
+    // 이 장면의 POST 는 모두 처리되면 무언가 바뀐다 — 막힌 뒤 가계부·이름·참여자 역할·처리 기록 줄이 그대로인지 한 번에 본다(행 수만 보면 역할 바꾸기·기록 줄을 놓친다).
+    db.accountbook_settings.push({ key: `admin_log_v229154:${homes[1700].id}:20261101000000000-bbbb0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "rename" }) });
+    const before = snapshot();
     const posts = [
+      ["/admin/find", { q: T.id }],
       ["/admin/households/rename", { household_id: OWN1.id, name: "바뀐 이름" }],
       ["/admin/households/owner", { household_id: OWN1.id, user_id: B }],
-      ["/admin/households/add-member", { household_id: OWN1.id, member_code: codes.get(X), role: "owner" }],
+      ["/admin/households/add-member", { household_id: OWN1.id, user_id: X, member_code: codes.get(X), role: "owner" }],
       ["/admin/households/member-role", { household_id: OWN1.id, user_id: B, role: "admin", return_to: `/admin/households/${OWN1.id}` }],
       ["/admin/households/remove-member", { household_id: OWN1.id, user_id: B, return_to: `/admin/households/${OWN1.id}` }],
       ["/admin/households/delete", { household_id: OWN1.id, confirm_name: NAME(1800) }],
+      ["/admin/households/clear-logs", { household_id: homes[1700].id }],
+    ];
+    // 사이트 공통 확인은 들이지만 관리 화면은 막아야 하는 머리 조합(같은 출처라는 적극적 증거가 없다).
+    const weak = [
+      ["Bearer 머리·Origin 없음", { origin: null, site: null, headers: { authorization: "Bearer qa-token" } }],
+      ["Origin null + same-site", { origin: "null", site: "same-site" }],
+      ["Origin null + none", { origin: "null", site: "none" }],
+      ["출처 머리 없음", { origin: null, site: null }],
+      // http(s) 가 아닌 Origin(확장 프로그램 등)은 증거가 아니다 — Bearer 머리가 있으면 사이트 공통 확인은 들이므로 관리 화면이 따로 막아야 한다.
+      ["Bearer 머리 + 확장 프로그램 Origin + same-origin", { origin: "chrome-extension://qa-extension", site: "same-origin", headers: { authorization: "Bearer qa-token" } }],
     ];
     for (const [path, values] of posts) {
       const user = await send(fx, path, values, U);
-      ok(user.status === 303 && !user.location.startsWith("/admin/households"), `1 사용자 세션 POST ${path} 는 처리하지 않는다 (${user.status} ${user.location})`);
+      ok(user.status === 303 && !user.location.startsWith("/admin/households") && !user.location.startsWith("/admin/find?q="), `1 사용자 세션 POST ${path} 는 처리하지 않는다 (${user.status} ${user.location})`);
       const cross = await send(fx, path, values, A, { origin: "https://evil.example", site: "cross-site" });
-      ok(cross.status !== 303 || !cross.location.startsWith("/admin/households"), `1 다른 출처 POST ${path} 는 막힌다 (${cross.status} ${cross.location})`);
+      ok(cross.status === 403, `1 다른 출처 POST ${path} 는 막힌다 (${cross.status} ${cross.location})`);
+      for (const [label, opts] of weak) {
+        const blocked = await send(fx, path, values, A, opts);
+        eq(blocked.status, 403, `1 ${label} POST ${path} 는 막힌다(관리 화면은 같은 출처 증거가 있어야 한다)`);
+      }
     }
-    eq(JSON.stringify([db.households.length, db.household_members.length, db.households.find((h) => h.id === OWN1.id).name]), before, "1 막힌 POST 는 가계부·참여자를 바꾸지 않는다");
+    eq(snapshot(), before, "1 막힌 POST 는 가계부·이름·참여자 역할·처리 기록 줄을 바꾸지 않는다");
+    // 실제 화면의 폼 제출(Origin: null + Sec-Fetch-Site: same-origin)은 지난다.
+    const real = await send(fx, "/admin/find", { q: T.id }, A, { origin: "null", site: "same-origin" });
+    eq(real.location, `/admin/find?q=${T.id}`, "1 실제 폼 제출(Origin null + same-origin)은 처리한다");
     const both = await get(fx, "/admin/households", `${A}; ${U}`);
-    ok(both.status === 200 && both.text.includes('<aside id="adcNav"') && both.text.includes(ordered[0].id), "1 사용자 세션이 함께 있어도 /admin/households 는 관리자 목록");
+    ok(both.status === 200 && both.text.includes('<aside id="adcNav"') && both.text.includes(ordered()[0].id), "1 사용자 세션이 함께 있어도 /admin/households 는 관리자 목록");
     const userHouseholds = await get(fx, "/households", `${A}; ${U}`);
     ok(userHouseholds.status === 200 && !userHouseholds.text.includes('<aside id="adcNav"'), "1 /households 의 사용자 화면 동작은 그대로(사용자 세션이 먼저)");
   });
 
   await section("2 목록", async () => {
+    const list = ordered();
     const first = await counted(() => get(fx, "/admin/households", A));
     eq(first.status, 200, "2 목록 열림");
     const rows = linkIds(tableOf(first.text), "/admin/households");
     eq(rows.length, 30, "2 한 쪽 30곳");
-    eq(rows.join(","), ordered.slice(0, 30).map((h) => h.id).join(","), "2 최근에 만든 순(만든 시각 → id)");
+    eq(rows.join(","), list.slice(0, 30).map((h) => h.id).join(","), "2 최근에 만든 순(만든 시각 → id)");
     ok(rows[0] === homes[N - 1].id, "2 가장 최근 가계부(예전 1,000줄 목록에서 빠지던 곳)가 첫 줄");
-    ok(first.text.includes(`전체 ${(N + 2).toLocaleString("ko-KR")}곳 중 1–30`), "2 정확한 전체 수(잘리지 않은 수)");
+    ok(first.text.includes(`전체 ${db.households.length.toLocaleString("ko-KR")}곳 중 1–30`), "2 정확한 전체 수(잘리지 않은 수)");
     ok(first.text.includes('href="/admin/households?page=2"') && !first.text.includes("이전 쪽"), "2 첫 쪽은 다음 쪽만");
     callCounts.list = first.calls;
     ok(first.calls <= 8, `2 목록 DB 호출 ${first.calls}번 ≤ 8`);
     const tops = tableOf(first.text);
     ok(tops.includes('class="adcBadge room">단톡방') && tops.includes('class="adcBadge personal">1:1 개인') && tops.includes('class="adcBadge web">웹'), "2 종류 배지 세 가지");
-    ok(tops.includes(`>${ordered[0].id.slice(0, 8)}<`) && tops.includes(codes.get(T.owner) ? "MB-" : "MB-"), "2 id 앞 8자리·소유자 회원 번호");
+    // 줄마다 그 가계부 소유자의 회원 번호(Codex 처음 검토 P2 — 예전 단언은 양쪽이 모두 ‘MB-’ 라 남의 번호도 통과했다).
+    const ownerOf = new Map(homes.map((h) => [h.id, h.owner]));
+    const pageCodes = await memberCodesForUsersV229121(fx.env, rows.map((id) => ownerOf.get(id)));
+    const perRow = rowsOf(tops).map((row) => {
+      const id = (row.match(/href="\/admin\/households\/([0-9a-f-]+)"/) || [])[1] || "";
+      const ownerCell = (row.match(/data-label="소유자">([\s\S]*?)<\/td>/) || [, ""])[1];
+      const code = (ownerCell.match(/MB-[0-9A-Z]{4}-[0-9A-Z]{4}/) || [""])[0];
+      return { id, code, short: row.includes(`>${id.slice(0, 8)}<`) };
+    });
+    eq(perRow.length, 30, "2 (검사 자체) 표의 줄 30");
+    const wrongCode = perRow.filter((row) => row.code !== pageCodes.get(ownerOf.get(row.id)));
+    eq(wrongCode.map((row) => row.id.slice(0, 8)).join(","), "", "2 줄마다 소유자 칸의 회원 번호 = 그 가계부 소유자의 번호");
+    ok(perRow.every((row) => row.short), "2 줄마다 그 가계부 id 앞 8자리");
     const second = await get(fx, "/admin/households?page=2", A);
-    eq(linkIds(tableOf(second.text), "/admin/households").join(","), ordered.slice(30, 60).map((h) => h.id).join(","), "2 둘째 쪽은 31–60번째");
-    const lastPage = Math.ceil((N + 2) / 30);
+    eq(linkIds(tableOf(second.text), "/admin/households").join(","), list.slice(30, 60).map((h) => h.id).join(","), "2 둘째 쪽은 31–60번째");
+    const lastPage = Math.ceil(db.households.length / 30);
     const last = await counted(() => get(fx, `/admin/households?page=${lastPage}`, A));
     const lastRows = linkIds(tableOf(last.text), "/admin/households");
-    eq(lastRows.join(","), ordered.slice((lastPage - 1) * 30).map((h) => h.id).join(","), "2 마지막 쪽까지 잘림 없이(맨 처음 가계부 포함)");
+    eq(lastRows.join(","), list.slice((lastPage - 1) * 30).map((h) => h.id).join(","), "2 마지막 쪽까지 잘림 없이(맨 처음 가계부 포함)");
     ok(lastRows.includes(homes[0].id) && !last.text.includes("다음 쪽") && last.text.includes("이전 쪽"), "2 마지막 쪽은 이전 쪽만");
     ok(last.calls <= 8, `2 마지막 쪽 DB 호출 ${last.calls}번 ≤ 8`);
+    // 없는 쪽(Codex 처음 검토 P2 — 예전에는 1,000쪽까지 빈 쪽이 열렸다): 줄을 읽지 않고 마지막 쪽을 안내한다.
+    const over = await counted(() => get(fx, "/admin/households?page=999", A));
+    ok(over.status === 200 && over.text.includes("999쪽은 없어요") && over.text.includes(`href="/admin/households?page=${lastPage}"`) && !tableOf(over.text), `2 없는 쪽은 마지막 쪽(${lastPage}쪽) 안내`);
+    ok(over.calls <= 2, `2 없는 쪽은 수만 센다 (DB 호출 ${over.calls}번 ≤ 2)`);
     const named = await get(fx, `/admin/households?name=${encodeURIComponent("한달살이")}`, A);
     eq(linkIds(tableOf(named.text), "/admin/households").join(","), NAMED.id, "2 이름 거르기(전체에서)");
+    const under = await get(fx, `/admin/households?name=${encodeURIComponent("a_b")}`, A);
+    eq(linkIds(tableOf(under.text), "/admin/households").join(","), UNDERSCORE, "2 이름 거르기의 ‘_’ 는 글자(‘axb 모임’ 은 안 걸린다)");
     const fromDay = kstDay(at(1500));
     const toDay = kstDay(at(1507));
     const ranged = await get(fx, `/admin/households?from=${fromDay}&to=${toDay}`, A);
-    const expectRange = ordered.filter((h) => kstDay(h.created_at) >= fromDay && kstDay(h.created_at) <= toDay).map((h) => h.id);
+    const expectRange = list.filter((h) => kstDay(h.created_at) >= fromDay && kstDay(h.created_at) <= toDay).map((h) => h.id);
     eq(linkIds(tableOf(ranged.text), "/admin/households").join(","), expectRange.slice(0, 30).join(","), "2 만든 날 기간 거르기(한국 날짜, ‘까지’ 는 그날 끝까지)");
     const kind = await get(fx, "/admin/households?kind=room", A);
     const kindRows = linkIds(tableOf(kind.text), "/admin/households");
     ok(kindRows.length > 0 && kindRows.every((id) => homes.find((h) => h.id === id)?.kind === "room") && kind.text.includes("이 쪽에서 단톡방"), "2 종류 거르기(이 쪽 안에서, 화면에 그렇게 적음)");
+    // 이름 칸에 붙여 넣은 주소(채팅 키 포함)는 찾기로 — 채팅 키 없이.
+    const pasted = await get(fx, `/admin/households?name=${encodeURIComponent(`https://malhaebook.com/my?room=${T.id}&botUserKey=${SECRET_WORDS[0]}`)}`, A);
+    ok(pasted.status === 303 && pasted.location === `/admin/find?q=${T.id}&from=url` && !SECRET_WORDS.some((word) => pasted.location.includes(word)), `2 이름 칸의 주소는 찾기로(채팅 키 없이) (${pasted.location})`);
+    // 거르기 폼은 POST — 받은 칸을 확인한 GET 주소로 보낸다(이름 칸에 붙여 넣은 원문이 주소창·브라우저 기록에 남지 않게).
+    ok(first.text.includes('<form class="adcFilters" method="post" action="/admin/households">'), "2 거르기 폼은 POST");
+    const filterPost = await send(fx, "/admin/households", { name: "  한달살이 ", from: fromDay, to: "2026-13-99", kind: "room" }, A);
+    eq(filterPost.location, `/admin/households?name=${encodeURIComponent("한달살이")}&from=${fromDay}&kind=room`, "2 거르기 POST → 확인한 칸만 담은 GET 주소(틀린 날짜는 뺀다)");
+    const filterUrl = await send(fx, "/admin/households", { name: `https://malhaebook.com/my?room=${T.id}&botUserKey=${SECRET_WORDS[0]}`, kind: "web" }, A);
+    eq(filterUrl.location, `/admin/find?q=${T.id}&from=url`, "2 거르기 POST 의 이름 칸에 붙여 넣은 주소는 찾기로(채팅 키 없이)");
+    const filterBad = await send(fx, "/admin/households", { name: "x", kind: "evil" }, A);
+    eq(filterBad.location, "/admin/households?name=x", "2 모르는 종류는 버린다");
+    const directUrl = await get(fx, `/admin/households?id=${encodeURIComponent(`https://malhaebook.com/my?room=${T.id}&botGroupKey=${SECRET_WORDS[1]}`)}`, A);
+    eq(directUrl.location, `/admin/find?q=${T.id}&from=url`, "2 ?id= 에 주소를 넣어도 줄인 찾기 주소로(원문을 경로에 옮겨 적지 않는다)");
+    const directUser = await get(fx, `/admin/users?user_id=${encodeURIComponent(`https://malhaebook.com/my?botUserKey=${SECRET_WORDS[0]}`)}`, A);
+    eq(directUser.location, "/admin/find?err=admin_find_url_no_id", "2 사용자 ?user_id= 에 id 없는 주소 → 안내만");
   });
 
   await section("3 상세", async () => {
@@ -217,16 +426,17 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     ok(shown.text.includes(T.id) && shown.text.includes(`>${NAME(1499)}</h1>`), "3 상세에 id·이름");
     ok(shown.text.includes("3건") && shown.text.includes("2026-11-03"), "3 기록 수(정확한 수)·마지막 기록 날");
     ok(shown.text.includes(codes.get(T.owner)) && shown.text.includes(`>${KIND(1499) === "room" ? "단톡방" : KIND(1499) === "personal" ? "1:1 개인" : "웹"}<`), "3 소유자 회원 번호·종류");
-    for (const [needle, label] of [['고를 참여자가 없어요', "소유자 혼자면 회원 번호로 넣으라는 안내"], ['action="/admin/households/add-member"', "회원 번호로 넣기"], ['action="/admin/households/rename"', "이름 바꾸기"], ['action="/admin/households/delete"', "영구 삭제"], [`/admin/households/backup.csv?household_id=${T.id}`, "CSV 받기"]]) {
+    ok(shown.text.includes("<h2>참여자 1명</h2>"), "3 참여자 수(정확한 수)");
+    for (const [needle, label] of [["고를 참여자가 없어요", "소유자 혼자면 회원 번호로 넣으라는 안내"], ['<form method="get" action="/admin/households/add-member"', "회원 번호로 넣기(먼저 사람 확인)"], ['action="/admin/households/rename"', "이름 바꾸기"], ['action="/admin/households/delete"', "영구 삭제"], [`/admin/households/backup.csv?household_id=${T.id}`, "CSV 받기"]]) {
       ok(shown.text.includes(needle), `3 한 화면에 ${label} (${needle})`);
     }
     callCounts.detail = shown.calls;
-    ok(shown.calls <= 14, `3 상세 DB 호출 ${shown.calls}번 ≤ 14`);
+    ok(shown.calls <= 20, `3 상세 DB 호출 ${shown.calls}번 ≤ 20`);
     const many = await counted(() => get(fx, `/admin/households/${OWN1.id}`, A));
     ok(many.text.includes('action="/admin/households/owner"') && many.text.includes(`<option value="${B}">`) && !many.text.includes(`<option value="${P}">`), "3 참여자가 있으면 소유자 바꾸기 폼(승인 대기는 고를 수 없음)");
     ok(many.text.includes('action="/admin/households/member-role"') && many.text.includes('action="/admin/households/remove-member"') && many.text.includes("승인"), "3 참여자 줄마다 역할 바꾸기·내보내기, 승인 대기는 승인");
     callCounts.detail3 = many.calls;
-    ok(many.calls <= 14, `3 참여자 셋인 상세 DB 호출 ${many.calls}번 ≤ 14`);
+    ok(many.calls <= 20, `3 참여자 셋인 상세 DB 호출 ${many.calls}번 ≤ 20`);
     const oldest = await get(fx, `/admin/households/${homes[0].id}`, A);
     ok(oldest.status === 200 && oldest.text.includes(homes[0].id), "3 맨 처음 가계부도 열린다");
     const upper = await get(fx, `/admin/households/${T.id.toUpperCase()}`, A);
@@ -239,14 +449,81 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     ok(csv.status === 200 && /text\/csv/.test(csv.type) && csv.text.includes("점심 2"), "3 기록 CSV 받기");
     callCounts.csv = csv.calls;
     ok(csv.calls <= 50, `3 CSV DB 호출 ${csv.calls}번 ≤ 50`);
+    // 기록이 4만 건을 넘는 가계부(바뀜 표식의 정확한 건수 50,000): CSV 를 만들지 않고 백업센터의 연도별 백업을 알린다(Codex 처음 검토 P2 — 예전에는
+    // ‘처리하지 못했어요’ 만 보여 운영자가 다음에 할 일을 몰랐다).
+    const markTooBig = intercept(({ url, method }) => {
+      if (method !== "GET" || url.pathname !== "/rest/v1/transactions" || url.searchParams.get("select") !== "id,updated_at" || url.searchParams.get("household_id") !== `eq.${T.id}`) return null;
+      const rows = Array.from({ length: 20 }, (_, i) => ({ id: `mark-${i}`, updated_at: "2026-11-30T00:00:00.000Z" }));
+      return new Response(JSON.stringify(rows), { status: 206, headers: { "content-type": "application/json", "content-range": "0-19/50000" } });
+    });
+    let tooBig;
+    try { tooBig = await get(fx, `/admin/households/backup.csv?household_id=${T.id}`, A); } finally { markTooBig(); }
+    eq(tooBig.location, `/admin/households/${T.id}?err=backup_too_large`, "3 기록이 4만 건을 넘으면 CSV 를 만들지 않는다");
+    const tooBigPage = await get(fx, tooBig.location, A);
+    ok(tooBigPage.text.includes("백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요") && tooBigPage.text.includes(`href="/backup?household_id=${T.id}"`), "3 CSV 가 너무 크면 백업센터의 연도별 백업을 알리고 그 길을 둔다");
+    // 이름이 빈 가계부는 이름 대신 id 앞 8자리를 적어 지운다(‘삭제’ 는 아무 가계부에나 맞는 글이라 받지 않는다).
+    const blank = await get(fx, `/admin/households/${NONAME.id}`, A);
+    ok(blank.status === 200 && blank.text.includes(`id 앞 8자리(<b class="adcMono">${NONAME.id.slice(0, 8)}</b>)`), "3 이름 없는 가계부의 지우기 안내는 id 앞 8자리");
+  });
+
+  await section("3 이어진 단톡방 수(봇의 기준)", async () => {
+    const map = await fetchKakaoGroupLinkMap(fx.env);
+    const botCount = Object.values(map).filter((item) => item?.household_id === RC.id).length;
+    eq(botCount, 3, "3 (픽스처) 봇의 연결표에서 RC 로 가는 방은 rc-g1·rc-g2·rc-g4(옛 연결표에만), rc-g5 는 새 줄이 다른 가계부");
+    const page = await get(fx, `/admin/households/${RC.id}`, A);
+    ok(page.text.includes(`<dt>이어진 단톡방</dt><dd>${botCount}곳</dd>`), "3 상세의 이어진 단톡방 수 = 봇의 기준(새 줄 먼저 · 옛 연결표는 새 줄 없는 방만 · 같은 방 한 번)");
+    const huge = await get(fx, `/admin/households/${HUGE.id}`, A);
+    ok(huge.text.includes("<dt>이어진 단톡방</dt><dd>20곳</dd>"), "3 이어진 단톡방 20곳");
+  });
+
+  await section("3 참여자 1,200명인 방", async () => {
+    const shown = await counted(() => get(fx, `/admin/households/${BIG.id}`, A));
+    eq(shown.status, 200, "3 큰 방 상세 열림");
+    ok(shown.text.includes("<h2>참여자 1,200명</h2>"), "3 참여자 수는 정확한 수(1,200명 — 1,000줄 상한에 잘리지 않음)");
+    ok(shown.text.includes("앞 100명과 소유자·승인 대기만 보여요"), "3 잘라 그린 명단은 그렇다고 적는다");
+    ok(shown.text.includes(`/admin/users/${OBIG}`) && shown.text.includes("<dt>소유자</dt><dd>큰방주인"), "3 참여 순서 1,200번째(1,000명 밖) 소유자가 보인다");
+    ok(shown.text.includes(`/admin/users/${PD}`) && shown.text.includes('name="role" value="member"/><button class="adcBtn small primary" type="submit">승인'), "3 1,000명 밖의 승인 대기도 보이고 승인할 수 있다");
+    callCounts.big = shown.calls;
+    ok(shown.calls <= 20, `3 큰 방 상세 DB 호출 ${shown.calls}번 ≤ 20`);
+    // 1,000명 밖의 소유자도 잠그고 내린다(예전에는 참여 줄을 한 번에 읽어 1,000줄에서 잘려 소유자가 둘 남았다).
+    const target = bigMembers[5];
+    const moved = await send(fx, "/admin/households/owner", { household_id: BIG.id, user_id: target }, A);
+    eq(moved.location, `/admin/households/${BIG.id}?msg=owner_changed`, "3 큰 방 소유자 바꾸기");
+    eq(owners(BIG.id).join(), target, "3 큰 방의 소유자는 정확히 한 명(1,000명 밖의 전 소유자도 내렸다)");
+    eq(roleOf(BIG.id, OBIG), "admin", "3 1,000명 밖의 전 소유자는 관리자");
+    // 1,000명 밖의 차단된 사람은 회원 번호로 다시 들이지 않는다(대상 줄을 직접 읽는다).
+    const confirm = await get(fx, `/admin/households/add-member?household_id=${BIG.id}&member_code=${codes.get(BL)}&role=member`, A);
+    ok(confirm.status === 200 && confirm.text.includes(ADMIN_TEXT.blocked) && !confirm.text.includes('<form method="post" action="/admin/households/add-member"'), "3 확인 화면이 1,000명 밖의 차단을 알리고 넣는 단추를 두지 않는다");
+    const forced = await send(fx, "/admin/households/add-member", { household_id: BIG.id, user_id: BL, member_code: codes.get(BL), role: "member" }, A);
+    ok(forced.location.includes("err=admin_member_blocked") && roleOf(BIG.id, BL) === "blocked", `3 1,000명 밖의 차단된 사람은 넣지 않는다 (${forced.location})`);
   });
 
   await section("4 찾기", async () => {
-    const go = async (q) => counted(() => get(fx, `/admin/find?q=${encodeURIComponent(q)}`, A));
-    const byUrl = await go(`https://malhaebook.com/my/settings?household_id=${T.id}&month=2026-12`);
+    const go = async (q) => counted(() => follow(fx, `/admin/find?q=${encodeURIComponent(q)}`, A));
+    const pastedUrl = `https://malhaebook.com/my/settings?household_id=${T.id}&month=2026-12&botUserKey=${SECRET_WORDS[0]}&botGroupKey=${SECRET_WORDS[1]}`;
+    const byUrl = await go(pastedUrl);
+    eq(byUrl.hops[1], `/admin/find?q=${T.id}&from=url`, "4 주소 꼴 글은 uuid·회원 번호만 남긴 찾기 주소로 다시 보낸다");
     eq(byUrl.location, `/admin/households/${T.id}`, "4 붙여 넣은 주소(household_id=) → 그 가계부");
     const byRoom = await go(`malhaebook.com/my?room=${T.id}`);
     eq(byRoom.location, `/admin/households/${T.id}`, "4 /my?room= 주소 → 그 가계부");
+    // 찾기 칸은 POST — 붙여 넣은 원문(채팅 키)이 주소창·브라우저 기록·결과 화면·로그인 복귀 주소에 남지 않는다(Codex 처음 검토 P1).
+    const posted = await send(fx, "/admin/find", { q: pastedUrl }, A);
+    eq(posted.location, `/admin/find?q=${T.id}&from=url`, "4 찾기 POST 는 허용한 식별자만 남긴 주소로");
+    const two = await send(fx, "/admin/find", { q: `${pastedUrl} https://malhaebook.com/my?room=${NAMED.id}&botUserKey=${SECRET_WORDS[0]}` }, A);
+    const twoPage = await get(fx, two.location, A);
+    ok(twoPage.status === 200 && linkIds(tableOf(twoPage.text), "/admin/households").length === 2, `4 두 가계부 주소 → 결과 화면 (${two.location})`);
+    ok(![posted.location, two.location, twoPage.text].some((text) => SECRET_WORDS.some((word) => text.includes(word))), "4 채팅 키는 넘김 주소·결과 화면(찾기 칸 포함)에 없다");
+    ok(twoPage.text.includes(`value="${T.id} ${NAMED.id}"`), "4 찾기 칸에는 줄인 글만");
+    const noId = await send(fx, "/admin/find", { q: `https://malhaebook.com/my?botUserKey=${SECRET_WORDS[0]}` }, A);
+    eq(noId.location, "/admin/find?err=admin_find_url_no_id", "4 id 없는 주소는 안내만(채팅 키로는 찾지 않는다)");
+    for (const cookie of ["", U]) {
+      const loginReturn = await get(fx, `/admin/find?q=${encodeURIComponent(pastedUrl)}`, cookie);
+      ok(loginReturn.status === 303 && loginReturn.location.startsWith("/admin-view") && !SECRET_WORDS.some((word) => decodeURIComponent(loginReturn.location).includes(word)), `4 로그인 복귀 주소에 채팅 키가 없다(${cookie ? "사용자 세션" : "로그인 없음"}) (${loginReturn.location.slice(0, 120)})`);
+      const listReturn = await get(fx, `/admin/households?name=${encodeURIComponent(pastedUrl)}`, cookie);
+      ok(listReturn.status === 303 && !SECRET_WORDS.some((word) => decodeURIComponent(listReturn.location).includes(word)), "4 목록 이름 칸의 주소도 로그인 복귀 주소에 남지 않는다");
+      const idReturn = await get(fx, `/admin/households?id=${encodeURIComponent(pastedUrl)}&page=2`, cookie);
+      ok(idReturn.status === 303 && idReturn.location.startsWith("/admin-view") && !SECRET_WORDS.some((word) => decodeURIComponent(decodeURIComponent(idReturn.location)).includes(word)) && decodeURIComponent(idReturn.location).includes("page=2"), `4 ?id= 칸의 주소도 로그인 복귀 주소에 남지 않는다(다른 칸은 그대로) (${idReturn.location.slice(0, 120)})`);
+    }
     const byId = await go(T.id);
     eq(byId.location, `/admin/households/${T.id}`, "4 id 전체 → 그 가계부");
     const prefix = T.id.slice(0, 8);
@@ -256,8 +533,7 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     eq(byPrefix.location, `/admin/households/${T.id}`, "4 앞 8자리 → 그 가계부(앞자리 범위)");
     // 바로 옆 id(앞 8자리 다음 값)는 범위 밖 — 앞자리를 0·f 로 채운 두 값 사이만 읽는다.
     const nextPrefix = (parseInt(prefix, 16) + 1).toString(16).padStart(8, "0");
-    const neighbour = uuidOf("neighbour");
-    const neighbourId = `${nextPrefix}${neighbour.slice(8)}`;
+    const neighbourId = `${nextPrefix}${uuidOf("neighbour").slice(8)}`;
     db.households.push({ id: neighbourId, name: "옆 가계부", invite_code: "NEXT0001", created_at: "2025-01-01T00:00:00.000Z" });
     const stillOne = await go(prefix);
     eq(stillOne.location, `/admin/households/${T.id}`, "4 앞자리 범위는 바로 옆 id 를 넣지 않는다");
@@ -266,19 +542,34 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     eq(byCode.location, `/admin/users/${X}`, "4 회원 번호 → 그 사람");
     const byLooseCode = await go(codes.get(X).toLowerCase().replace(/-/g, " "));
     eq(byLooseCode.location, `/admin/users/${X}`, "4 소문자·띄어 쓴 회원 번호도");
+    // 번호가 겹치면(40비트) 둘 다 보이고 바로 넘어가지 않는다(Codex 처음 검토 P1).
+    eq(codes.get(CA), codes.get(CB), "4 (픽스처) 두 사람의 회원 번호가 같다");
+    const twin = await go(codes.get(CA));
+    ok(twin.status === 200 && twin.text.includes(`/admin/users/${CA}`) && twin.text.includes(`/admin/users/${CB}`) && twin.text.includes("맞는 사람이 둘 이상"), "4 겹친 회원 번호는 두 사람과 안내");
+    const twinUser = await get(fx, `/admin/users/${codes.get(CA)}`, A);
+    eq(twinUser.location, `/admin/find?q=${codes.get(CA)}`, "4 /admin/users/<겹친 번호> 는 찾기 결과로");
+    const nobody = await go("MB-ZZZZ-ZZZZ");
+    ok(nobody.status === 200 && nobody.text.includes("‘내 계정·보안’ 화면을 연 뒤이거나 최근 가입한 500명 안일 때만"), "4 없는 회원 번호는 찾을 수 있는 조건을 사실대로 알린다");
     const byInvite = await go("INV01234");
     eq(byInvite.location, `/admin/households/${NAMED.id}`, "4 초대코드 → 그 가계부");
     const byName = await go("한달살이");
     eq(byName.location, `/admin/households/${NAMED.id}`, "4 이름 일부(하나) → 그 가계부");
+    const byUnderscore = await go("a_b");
+    eq(byUnderscore.location, `/admin/households/${UNDERSCORE}`, "4 이름의 ‘_’ 는 글자(‘axb 모임’ 은 안 걸린다)");
     const byUser = await go("웹계정민지");
     eq(byUser.location, `/admin/users/${X}`, "4 사용자 이름 → 그 사람");
     const byLogin = await go("Minji.Web01");
     eq(byLogin.location, `/admin/users/${X}`, "4 로그인 이름 → 그 사람");
+    const bySpacedLogin = await go("  민지   웹 ");
+    eq(bySpacedLogin.location, `/admin/users/${B}`, "4 한글·띄어쓰기 로그인 이름(가입과 같은 정규화)");
+    const byCodeLikeLogin = await go("MB-2345-6789");
+    eq(byCodeLikeLogin.location, `/admin/users/${Y}`, "4 회원 번호 꼴 로그인 이름도 로그인 이름으로 찾는다");
     const many = await go("공동 가계부");
     ok(many.status === 200 && linkIds(tableOf(many.text), "/admin/households").length === 20 && many.text.includes("앞 20곳만"), "4 이름이 같은 가계부가 많으면 목록(앞 20곳)");
     ok(/MB-[0-9A-Z]{4}-[0-9A-Z]{4}/.test(tableOf(many.text)) && tableOf(many.text).includes("1명</td>"), "4 같은 이름 가계부들은 소유자 회원 번호·참여자 수로 가른다");
-    callCounts.find = Math.max(...[byUrl, byId, byPrefix, byCode, byInvite, byName, byLogin, many].map((r) => r.calls));
-    ok([byUrl, byId, byPrefix, byCode, byInvite, byName, byLogin, many].every((r) => r.calls <= 12), `4 찾기 DB 호출 ≤ 12 (${[byUrl, byId, byPrefix, byCode, byInvite, byName, byLogin, many].map((r) => r.calls).join("·")})`);
+    const all = [byUrl, byId, byPrefix, byCode, byInvite, byName, byLogin, many, twin];
+    callCounts.find = Math.max(...all.map((r) => r.calls));
+    ok(all.every((r) => r.calls <= 16), `4 찾기 DB 호출 ≤ 16 (넘김 포함 — ${all.map((r) => r.calls).join("·")})`);
     const nothing = await go("없는-가계부-이름-zz");
     ok(nothing.status === 200 && nothing.text.includes("찾지 못했어요"), "4 없으면 찾는 법 안내");
     const userByCode = await get(fx, `/admin/users/${codes.get(X)}`, A);
@@ -288,20 +579,23 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     const chatOwner = await get(fx, `/admin/users/${homes[0].owner}`, A);
     ok(chatOwner.status === 200 && chatOwner.text.includes("카톡 채팅 키") && !chatOwner.text.includes(db.users.find((u) => u.id === homes[0].owner).kakao_user_key), "4 채팅 키는 가려서");
     ok(chatOwner.text.includes(`/admin/households/${homes[0].id}`), "4 사용자 상세에 참여한 가계부 링크");
+    // 사용자 상세의 가계부 수는 정확한 수, 표는 최근 200곳(Codex 처음 검토 P2 — 예전에는 그린 줄 수를 전체 수로 보였다).
+    for (let k = 0; k < 250; k += 1) db.household_members.push({ household_id: homes[k].id, user_id: M, role: "member", created_at: new Date(Date.parse("2026-10-01T00:00:00.000Z") + k * 60000).toISOString() });
+    const busy = await counted(() => get(fx, `/admin/users/${M}`, A));
+    const busyCount = membersOf(ROLE.id).some((m) => m.user_id === M) ? 251 : 250;
+    ok(busy.text.includes(`참여한 가계부 ${busyCount}곳</h2>`) && busy.text.includes("최근 참여한 200곳만 보여요"), `4 사용자 상세의 가계부 수(${busyCount}곳)와 그린 줄(200곳)을 가른다`);
+    ok(busy.calls <= 10, `4 사용자 상세 DB 호출 ${busy.calls}번 ≤ 10`);
+    db.household_members = db.household_members.filter((m) => !(m.user_id === M && homes.slice(0, 250).some((h) => h.id === m.household_id)));
   });
-
-  const membersOf = (hid) => db.household_members.filter((m) => m.household_id === hid);
-  const roleOf = (hid, uid) => membersOf(hid).find((m) => m.user_id === uid)?.role || "";
-  const owners = (hid) => membersOf(hid).filter((m) => m.role === "owner").map((m) => m.user_id);
-  const logsOf = (hid) => db.accountbook_settings.filter((row) => String(row.key || "").startsWith(`admin_log_v229154:${hid}:`)).map((row) => JSON.parse(row.value));
 
   await section("5 소유자 바꾸기", async () => {
     const pending = await send(fx, "/admin/households/owner", { household_id: OWN1.id, user_id: P }, A);
     ok(pending.location.includes("err=admin_owner_target_invalid") && owners(OWN1.id).join() === OWN1.owner, "5 승인 대기는 소유자로 고를 수 없다");
-    const moved = await send(fx, "/admin/households/owner", { household_id: OWN1.id, user_id: B }, A);
+    const moved = await traced(() => send(fx, "/admin/households/owner", { household_id: OWN1.id, user_id: B }, A));
     eq(moved.location, `/admin/households/${OWN1.id}?msg=owner_changed`, "5 소유자 바꾸기 → 상세로");
     eq(owners(OWN1.id).join(), B, "5 소유자는 정확히 한 명(새 소유자)");
     eq(roleOf(OWN1.id, OWN1.owner), "admin", "5 전 소유자는 관리자");
+    ok(insideHouseholdLock(moved.events, OWN1.id, `log:${OWN1.id}`), `5 처리 기록은 그 가계부 잠금 안에서 쓴다 (${moved.events.join(" ")})`);
     const twin = await send(fx, "/admin/households/owner", { household_id: OWN2.id, user_id: B }, A);
     ok(twin.location.endsWith("msg=owner_changed") && owners(OWN2.id).join() === B && roleOf(OWN2.id, C) === "admin" && roleOf(OWN2.id, OWN2.owner) === "admin", "5 소유자가 둘이던 가계부도 한 명으로");
     const log = logsOf(OWN1.id);
@@ -310,37 +604,177 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     ok(page.text.includes("소유자를 바꿨어요") && page.text.includes("소유자 바꿈"), "5 상세에 결과 안내·처리 기록");
   });
 
+  await section("5 소유자 바꾸기 — 내리기 실패", async () => {
+    // 새 소유자를 올린 뒤 전 소유자를 내리지 못하면 바꾼 것을 되돌린다(저장소에 한 번짜리 옮기기가 없다 — Codex 처음 검토 P1).
+    const demoteFails = intercept(({ url, method }) => (method === "PATCH" && url.pathname === "/rest/v1/household_members" && url.searchParams.get("user_id") === `eq.${OWN3.owner}` && url.searchParams.get("role") === "eq.owner" ? failure(503) : null));
+    let back;
+    try { back = await send(fx, "/admin/households/owner", { household_id: OWN3.id, user_id: R1 }, A); } finally { demoteFails(); }
+    ok(back.location.includes("err=owner_transfer_rolled_back"), `5 내리기 실패 → 되돌렸다고 알림 (${back.location})`);
+    eq(owners(OWN3.id).join(), OWN3.owner, "5 되돌린 뒤 소유자는 원래 한 명");
+    eq(roleOf(OWN3.id, R1), "member", "5 올렸던 사람은 원래 역할로");
+    eq(logsOf(OWN3.id).length, 0, "5 바뀐 것이 없으면 처리 기록도 없다(처리기의 실제 결과로 쓴다)");
+    // 되돌리기도 실패하면 소유자가 둘 — ‘끝나지 않음’ 으로 알리고 기록, 상세에서 남길 한 명을 고르면 정리된다.
+    const bothFail = intercept(({ url, method }) => (method === "PATCH" && url.pathname === "/rest/v1/household_members" && url.searchParams.get("role") === "eq.owner" && [`eq.${OWN4.owner}`, `eq.${R2}`].includes(url.searchParams.get("user_id")) && bodyOf({ body: "{}" }) ? failure(503) : null));
+    let partial;
+    try { partial = await send(fx, "/admin/households/owner", { household_id: OWN4.id, user_id: R2 }, A); } finally { bothFail(); }
+    ok(partial.location.includes("err=owner_transfer_partial"), `5 되돌리지도 못하면 ‘끝나지 않음’ (${partial.location})`);
+    eq(owners(OWN4.id).join(), [OWN4.owner, R2].sort().join(), "5 (장면) 소유자가 둘 남았다");
+    ok(logsOf(OWN4.id).some((row) => row.action === "owner_partial" && row.target === R2), "5 끝나지 않은 바꾸기도 처리 기록에 남는다");
+    const detail = await get(fx, `/admin/households/${OWN4.id}?err=owner_transfer_partial`, A);
+    ok(detail.text.includes("소유자가 2명이에요") && detail.text.includes(`<option value="${OWN4.owner}">`) && detail.text.includes("지금 소유자") && detail.text.includes("이 사람만 소유자로"), "5 상세가 소유자 둘을 알리고 지금 소유자도 고르게 한다");
+    const settle = await send(fx, "/admin/households/owner", { household_id: OWN4.id, user_id: OWN4.owner }, A);
+    ok(settle.location.endsWith("msg=owner_changed") && owners(OWN4.id).join() === OWN4.owner && roleOf(OWN4.id, R2) === "admin", "5 남길 한 명을 고르면 소유자는 그 한 명, 다른 소유자는 관리자");
+    // 올리기·내리기는 됐는데 마지막에 다시 읽은 소유자가 그 한 명이 아니면(잠금을 잡지 않는 길이 그 사이 소유자를 더한 장면) ‘끝나지 않음’ 으로 알리고 기록한다.
+    let sneaked = false;
+    const sneak = intercept(({ url, method }) => {
+      if (!sneaked && method === "PATCH" && url.pathname === "/rest/v1/household_members" && url.searchParams.get("user_id") === `eq.${OWN3.owner}` && url.searchParams.get("role") === "eq.owner") {
+        sneaked = true;
+        db.household_members.push({ household_id: OWN3.id, user_id: C, role: "owner", created_at: "2026-11-30T04:00:00.000Z" });
+      }
+      return null;
+    });
+    let after;
+    try { after = await send(fx, "/admin/households/owner", { household_id: OWN3.id, user_id: R1 }, A); } finally { sneak(); }
+    ok(sneaked && after.location.includes("err=owner_transfer_partial") && !after.location.includes("log=missed"), `5 마지막 확인에서 소유자가 여럿이면 ‘끝나지 않음’ (${after.location})`);
+    eq(owners(OWN3.id).join(), [R1, C].sort().join(), "5 (장면) 새 소유자와 끼어든 소유자가 남았다");
+    ok(logsOf(OWN3.id).some((row) => row.action === "owner_partial" && row.target === R1), "5 바뀐 것이 있으니 ‘끝나지 않음’ 으로 처리 기록에 남는다");
+    const settle3 = await send(fx, "/admin/households/owner", { household_id: OWN3.id, user_id: R1 }, A);
+    ok(settle3.location.endsWith("msg=owner_changed") && owners(OWN3.id).join() === R1 && roleOf(OWN3.id, C) === "admin", "5 다시 고르면 소유자는 그 한 명");
+    // 잠금 밖에서 읽은 소유자와 잠금 안의 소유자가 다르면(그 사이 소유자가 생김 — 그 사람의 계정 잠금은 잡지 않았다) 아무것도 바꾸지 않고 다시 하게 한다.
+    const SNEAK = uuidOf("sneaky-owner");
+    let planted = false;
+    const plant = intercept(({ url, method, init }) => {
+      if (!planted && method === "POST" && url.pathname === "/rest/v1/rpc/accountbook_claim_operation" && bodyOf(init).p_key === `household-settings-rmw:${OWN3.id}`) {
+        planted = true;
+        db.household_members.push({ household_id: OWN3.id, user_id: SNEAK, role: "owner", created_at: "2026-11-30T05:00:00.000Z" });
+      }
+      return null;
+    });
+    let retry;
+    try { retry = await send(fx, "/admin/households/owner", { household_id: OWN3.id, user_id: C }, A); } finally { plant(); }
+    ok(planted && retry.location.includes("err=admin_owner_retry") && roleOf(OWN3.id, C) === "admin" && owners(OWN3.id).join() === [R1, SNEAK].sort().join(), `5 잠금 사이 소유자가 바뀌면 바꾸지 않고 다시 하게 한다 (${retry.location})`);
+    db.household_members = db.household_members.filter((m) => !(m.household_id === OWN3.id && m.user_id === SNEAK));
+  });
+
   await section("5 회원 번호로 넣기", async () => {
-    const bad = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: "MB-12", role: "member" }, A);
+    const bad = await get(fx, `/admin/households/add-member?household_id=${ADD.id}&member_code=MB-12&role=member`, A);
     ok(bad.location.includes("err=member_code_invalid"), "5 꼴이 틀린 번호");
-    const unknown = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: "MB-ZZZZ-ZZZZ", role: "member" }, A);
-    ok(unknown.location.includes("err=admin_member_code_not_found") || unknown.location.includes("err=member_code_invalid"), `5 없는 번호 (${unknown.location})`);
-    const blocked = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: codes.get(Z), role: "member" }, A);
-    ok(blocked.location.includes("err=admin_member_blocked") && roleOf(ADD.id, Z) === "blocked", "5 차단된 사람은 넣지 않는다");
-    const added = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: codes.get(X), role: "member" }, A);
-    ok(added.location.endsWith("msg=member_added") && roleOf(ADD.id, X) === "member", "5 회원 번호의 사람을 구성원으로");
-    const again = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: codes.get(X), role: "member" }, A);
+    const unknown = await get(fx, `/admin/households/add-member?household_id=${ADD.id}&member_code=MB-ZZZZ-ZZZZ&role=member`, A);
+    ok(unknown.location.includes("err=admin_member_code_not_found"), `5 없는 번호 (${unknown.location})`);
+    const blocked = await get(fx, `/admin/households/add-member?household_id=${ADD.id}&member_code=${codes.get(Z)}&role=member`, A);
+    ok(blocked.status === 200 && blocked.text.includes(ADMIN_TEXT.blocked) && !blocked.text.includes('<form method="post" action="/admin/households/add-member"'), "5 차단된 사람은 확인 화면에서 막는다");
+    const blockedPost = await send(fx, "/admin/households/add-member", { household_id: ADD.id, user_id: Z, member_code: codes.get(Z), role: "member" }, A);
+    ok(blockedPost.location.includes("err=admin_member_blocked") && roleOf(ADD.id, Z) === "blocked", "5 차단된 사람은 넣지 않는다");
+    // 1단계: 사람 확인(이름·가입일·로그인 수단) — 넣지 않는다.
+    const confirm = await counted(() => get(fx, `/admin/households/add-member?household_id=${ADD.id}&member_code=${codes.get(X)}&role=member`, A));
+    ok(confirm.status === 200 && confirm.text.includes("웹계정민지") && confirm.text.includes("2026-11-25") && confirm.text.includes("로그인 이름 minji.web01") && confirm.text.includes(`name="user_id" value="${X}"`), "5 확인 화면에 이름·가입일·로그인 수단과 그 사람 id");
+    eq(roleOf(ADD.id, X), "", "5 확인 화면만으로는 넣지 않는다");
+    callCounts.confirm = confirm.calls;
+    ok(confirm.calls <= 12, `5 확인 화면 DB 호출 ${confirm.calls}번 ≤ 12`);
+    // 확인을 거치지 않은 POST 는 확인 화면으로, 확인한 사람과 번호가 다르면 넣지 않는다.
+    const skipped = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: codes.get(X), role: "member" }, A);
+    ok(skipped.location.startsWith("/admin/households/add-member?") && roleOf(ADD.id, X) === "", "5 사람 id 없는 POST 는 확인 화면으로");
+    const swapped = await send(fx, "/admin/households/add-member", { household_id: ADD.id, user_id: Y, member_code: codes.get(X), role: "member" }, A);
+    ok(swapped.location.includes("err=admin_member_code_mismatch") && roleOf(ADD.id, Y) === "", "5 확인한 번호와 다른 사람 id 는 넣지 않는다");
+    const added = await traced(() => send(fx, "/admin/households/add-member", { household_id: ADD.id, user_id: X, member_code: codes.get(X), role: "member" }, A));
+    ok(added.location.endsWith("msg=member_added") && roleOf(ADD.id, X) === "member", "5 확인한 사람을 구성원으로");
+    ok(insideHouseholdLock(added.events, ADD.id, `log:${ADD.id}`), "5 넣기 처리 기록은 그 가계부 잠금 안에서");
+    const again = await send(fx, "/admin/households/add-member", { household_id: ADD.id, user_id: X, member_code: codes.get(X), role: "member" }, A);
     ok(again.location.endsWith("msg=admin_member_exists"), "5 같은 역할로 다시 넣으면 그대로");
-    const owner = await send(fx, "/admin/households/add-member", { household_id: ADD.id, member_code: codes.get(Y), role: "owner" }, A);
+    const owner = await send(fx, "/admin/households/add-member", { household_id: ADD.id, user_id: Y, member_code: codes.get(Y), role: "owner" }, A);
     ok(owner.location.endsWith("msg=member_added") && owners(ADD.id).join() === Y && roleOf(ADD.id, ADD.owner) === "admin", "5 소유자로 넣으면 소유자는 그 한 명, 전 소유자는 관리자");
     const log = logsOf(ADD.id);
     ok(log.length === 2 && log.every((row) => row.action === "add") && log.some((row) => row.target === Y && row.role === "owner"), "5 넣기 처리 기록");
+    // 겹친 번호는 POST 로도 넣지 않는다.
+    const twinConfirm = await get(fx, `/admin/households/add-member?household_id=${ADD2.id}&member_code=${codes.get(CA)}&role=member`, A);
+    ok(twinConfirm.location.includes("err=admin_member_code_ambiguous"), "5 겹친 번호는 확인 화면에서 멈춘다");
+    const twinPost = await send(fx, "/admin/households/add-member", { household_id: ADD2.id, user_id: CA, member_code: codes.get(CA), role: "member" }, A);
+    ok(twinPost.location.includes("err=admin_member_code_ambiguous") && roleOf(ADD2.id, CA) === "", "5 겹친 번호는 POST 로도 넣지 않는다");
+    // 찾기로 찾을 수 없는 사람(최근 가입 500명 밖·기억 줄 없음)은 번호가 맞아도 넣지 않는다 — 같은 번호의 다른 사람이 없는지 확인할 수 없다
+    // (확인 화면은 이 사람을 보여 주지 않으니 옛 화면·손으로 만든 요청이다).
+    const oldUser = bigMembers[5];
+    const oldCode = (await memberCodesForUsersV229121(fx.env, [oldUser])).get(oldUser);
+    const unseen = await send(fx, "/admin/households/add-member", { household_id: ADD2.id, user_id: oldUser, member_code: oldCode, role: "member" }, A);
+    ok(Boolean(oldCode) && unseen.location.includes("err=admin_member_code_not_found") && roleOf(ADD2.id, oldUser) === "", `5 찾기로 찾을 수 없는 사람은 번호가 맞아도 넣지 않는다 (${unseen.location})`);
+  });
+
+  await section("5 회원 번호로 넣기 — 그 사이 바뀐 것", async () => {
+    // 넣는 사이(확인 뒤) 같은 사람의 차단 줄이 생겼으면 덮어쓰지 않는다(겹치면 건너뛰고 다시 읽어 판정 — 예전에는 merge 로 역할을 덮어썼다).
+    const ok1 = await get(fx, `/admin/households/add-member?household_id=${CONF.id}&member_code=${codes.get(W)}&role=member`, A);
+    ok(ok1.status === 200 && ok1.text.includes('<form method="post" action="/admin/households/add-member"'), "5 (장면) 확인 화면에서는 넣을 수 있었다");
+    const race = intercept(({ url, method, init }) => {
+      if (method === "POST" && url.pathname === "/rest/v1/household_members" && bodyOf(init).household_id === CONF.id && !membersOf(CONF.id).some((m) => m.user_id === W)) {
+        db.household_members.push({ household_id: CONF.id, user_id: W, role: "blocked", created_at: "2026-12-03T00:00:00.000Z" });
+      }
+      return null;
+    });
+    let raced;
+    try { raced = await send(fx, "/admin/households/add-member", { household_id: CONF.id, user_id: W, member_code: codes.get(W), role: "member" }, A); } finally { race(); }
+    ok(raced.location.includes("err=admin_member_blocked") && roleOf(CONF.id, W) === "blocked", `5 넣는 사이 생긴 차단 줄은 덮어쓰지 않는다 (${raced.location})`);
+    eq(logsOf(CONF.id).length, 0, "5 넣지 않았으면 처리 기록도 없다");
+    // 확인 뒤 계정 통합(같은 사용자 잠금을 잡는다)으로 이전 계정이 됐으면 잠금 안에서 다시 읽어 넣지 않는다(Codex 처음 검토 P1).
+    const merge = intercept(({ url, init }) => {
+      if (url.pathname === "/rest/v1/rpc/accountbook_claim_operation" && String(bodyOf(init).p_key || "").endsWith(`:${V}`)) {
+        const row = db.users.find((u) => u.id === V);
+        if (row) row.kakao_user_key = `merged:${X}`;
+      }
+      return null;
+    });
+    let merged;
+    try { merged = await send(fx, "/admin/households/add-member", { household_id: MRG.id, user_id: V, member_code: codes.get(V), role: "member" }, A); } finally { merge(); }
+    ok(merged.location.includes("err=admin_member_merged") && roleOf(MRG.id, V) === "", `5 잠금 사이 통합된 계정은 넣지 않는다 (${merged.location})`);
+    const vanish = intercept(({ url, init }) => {
+      if (url.pathname === "/rest/v1/rpc/accountbook_claim_operation" && String(bodyOf(init).p_key || "").endsWith(`:${Q}`)) db.users = db.users.filter((u) => u.id !== Q);
+      return null;
+    });
+    let gone;
+    try { gone = await send(fx, "/admin/households/add-member", { household_id: GONE.id, user_id: Q, member_code: codes.get(Q), role: "member" }, A); } finally { vanish(); }
+    ok(gone.location.includes("err=admin_member_user_missing") && roleOf(GONE.id, Q) === "", `5 잠금 사이 사라진 계정은 넣지 않는다 (${gone.location})`);
   });
 
   await section("5 이름·역할·내보내기", async () => {
-    const renamed = await send(fx, "/admin/households/rename", { household_id: REN.id, name: "  새 이름 가계부  " }, A);
-    ok(renamed.location.endsWith("msg=renamed") && db.households.find((h) => h.id === REN.id).name === "새 이름 가계부", "5 이름 바꾸기");
+    // 실제 화면의 폼 제출 모양(Origin: null + same-origin)으로 보낸다.
+    const renamed = await traced(() => send(fx, "/admin/households/rename", { household_id: REN.id, name: "  새 이름 가계부  " }, A, { origin: "null" }));
+    ok(renamed.location.endsWith("msg=renamed") && nameOf(REN.id) === "새 이름 가계부", "5 이름 바꾸기");
+    ok(insideHouseholdLock(renamed.events, REN.id, "PATCH:households") && insideHouseholdLock(renamed.events, REN.id, `log:${REN.id}`), `5 이름 바꾸기와 처리 기록은 삭제와 같은 가계부 잠금(household-settings-rmw) 안에서 (${renamed.events.join(" ")})`);
     const empty = await send(fx, "/admin/households/rename", { household_id: REN.id, name: "   " }, A);
-    ok(empty.location.includes("err=admin_name_required") && db.households.find((h) => h.id === REN.id).name === "새 이름 가계부", "5 빈 이름은 바꾸지 않는다");
+    ok(empty.location.includes("err=admin_name_required") && nameOf(REN.id) === "새 이름 가계부", "5 빈 이름은 바꾸지 않는다");
     const toOwner = await send(fx, "/admin/households/member-role", { household_id: ROLE.id, user_id: M, role: "owner", return_to: `/admin/households/${ROLE.id}` }, A);
     ok(toOwner.location.includes("err=admin_member_is_owner") && roleOf(ROLE.id, M) === "member", "5 역할 바꾸기로 소유자를 만들지 않는다(소유자 바꾸기로)");
-    const viewer = await send(fx, "/admin/households/member-role", { household_id: ROLE.id, user_id: M, role: "viewer", return_to: `/admin/households/${ROLE.id}` }, A);
+    const stranger = await send(fx, "/admin/households/member-role", { household_id: ROLE.id, user_id: X, role: "viewer", return_to: `/admin/households/${ROLE.id}` }, A);
+    ok(stranger.location.startsWith(`/admin/households/${ROLE.id}`) && roleOf(ROLE.id, X) === "", `5 참여자가 아닌 사람의 역할은 바꾸지 않는다 (${stranger.location})`);
+    const viewer = await traced(() => send(fx, "/admin/households/member-role", { household_id: ROLE.id, user_id: M, role: "viewer", return_to: `/admin/households/${ROLE.id}` }, A));
     ok(viewer.location.startsWith(`/admin/households/${ROLE.id}`) && roleOf(ROLE.id, M) === "viewer", `5 역할 바꾸기(옛 처리기) → 이 화면으로 (${viewer.location})`);
+    ok(insideHouseholdLock(viewer.events, ROLE.id, `log:${ROLE.id}`), "5 역할 바꾸기 처리 기록은 옛 처리기의 가계부 잠금 안에서");
     const removed = await send(fx, "/admin/households/remove-member", { household_id: ROLE.id, user_id: M, return_to: `/admin/households/${ROLE.id}` }, A);
     ok(removed.location.startsWith(`/admin/households/${ROLE.id}`) && roleOf(ROLE.id, M) === "", "5 내보내기(옛 처리기)");
-    const actions = logsOf(ROLE.id).map((row) => row.action).sort().join(",");
-    eq(actions, "remove,role", "5 역할·내보내기 처리 기록(거절된 것은 남기지 않음)");
+    eq(logsOf(ROLE.id).map((row) => row.action).sort().join(","), "remove,role", "5 역할·내보내기 처리 기록(거절된 것은 남기지 않음 — 처리기가 실제로 바꾼 뒤에만)");
     eq(logsOf(REN.id).map((row) => row.action).join(","), "rename", "5 이름 바꾸기 처리 기록");
+    // 처리 기록 줄을 못 쓰면 처리는 끝났다고 하되 ‘기록 없음’ 을 따로 알린다(Codex 처음 검토 P2).
+    const logDown = intercept(({ url, method, init }) => (method === "POST" && url.pathname === "/rest/v1/accountbook_settings" && String(bodyOf(init).key || "").startsWith(`admin_log_v229154:${LOGM.id}:`) ? failure(503) : null));
+    let missed;
+    try { missed = await send(fx, "/admin/households/rename", { household_id: LOGM.id, name: "기록 못 남긴 이름" }, A); } finally { logDown(); }
+    ok(missed.location.endsWith("msg=renamed&log=missed") && nameOf(LOGM.id) === "기록 못 남긴 이름", `5 기록 줄을 못 쓰면 log=missed (${missed.location})`);
+    const missedPage = await get(fx, missed.location, A);
+    ok(missedPage.text.includes("처리는 끝났지만 처리 기록 줄을 남기지 못했어요"), "5 상세가 기록을 못 남긴 것을 알린다");
+  });
+
+  await section("5 대문자 id(표준 id 로 잠금·기록)", async () => {
+    // 운영 DB 는 uuid 를 대소문자 없이 견준다 — 대문자로 보낸 id 도 같은 가계부지만, 잠금 키·처리 기록 키는 표준(소문자) id 여야 같은 가계부의 잠금을 비켜 가지 않는다.
+    const restore = rewriteFetch(pgUuidCase);
+    let roleChange;
+    let removal;
+    try {
+      roleChange = await traced(() => send(fx, "/admin/households/member-role", { household_id: UPC.id.toUpperCase(), user_id: UM.toUpperCase(), role: "viewer", return_to: `/admin/households/${UPC.id.toUpperCase()}` }, A));
+      db.accountbook_settings.push({ key: `admin_log_v229154:${DELU.id}:20261101000000000-cccc0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "rename" }) });
+      removal = await traced(() => send(fx, "/admin/households/delete", { household_id: DELU.id.toUpperCase(), confirm_name: "대문자로 지울 가계부" }, A));
+    } finally { restore(); }
+    ok(roleChange.location.startsWith(`/admin/households/${UPC.id}`) && roleOf(UPC.id, UM) === "viewer", `5 대문자 id 의 역할 바꾸기 → 표준 id 화면 (${roleChange.location})`);
+    ok(roleChange.events.includes(`claim:household-settings-rmw:${UPC.id}`) && !roleChange.events.some((e) => e.includes(UPC.id.toUpperCase())), `5 잠금 키는 표준 id (${roleChange.events.filter((e) => e.startsWith("claim:")).join(" ")})`);
+    ok(logsOf(UPC.id).some((row) => row.action === "role") && !db.accountbook_settings.some((row) => String(row.key).includes(UPC.id.toUpperCase())), "5 처리 기록 키는 표준 id");
+    eq(removal.location, "/admin/households?msg=deleted", "5 대문자 id 로도 이름을 맞게 적으면 지운다");
+    ok(!db.households.some((h) => h.id === DELU.id) && logsOf(DELU.id).length === 0, "5 대문자 id 로 지워도 그 가계부의 처리 기록 줄까지 지운다");
+    ok(removal.events.includes(`claim:household-settings-rmw:${DELU.id}`) && !removal.events.some((e) => e.includes(DELU.id.toUpperCase())), "5 지우기의 잠금 키도 표준 id");
   });
 
   await section("5 영구 삭제", async () => {
@@ -353,21 +787,63 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     db.accountbook_settings.push({ key: `admin_log_v229154:${DEL.id}:20261101000000000-dddd0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "owner", target: DEL.owner }) });
     db.accountbook_settings.push({ key: `admin_log_v229154:${REN.id}:20261101000000000-eeee0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "rename" }) });
     const renLogsBefore = logsOf(REN.id).length;
-    const done = await send(fx, "/admin/households/delete", { household_id: DEL.id, confirm_name: "지울 가계부" }, A);
+    const done = await traced(() => send(fx, "/admin/households/delete", { household_id: DEL.id, confirm_name: "지울 가계부" }, A));
     eq(done.location, "/admin/households?msg=deleted", "5 이름을 그대로 적으면 지우고 목록으로");
     ok(!db.households.some((h) => h.id === DEL.id) && !membersOf(DEL.id).length, "5 가계부·참여자가 지워졌다");
     eq(logsOf(DEL.id).length, 0, "5 지운 가계부의 처리 기록 줄은 앞서 남은 것까지 모두 지워지고 새로 쓰지 않는다");
+    ok(insideHouseholdLock(done.events, DEL.id, `logdel:${DEL.id}`), `5 처리 기록 줄은 지우기 잠금(이름 바꾸기·처리 기록과 같은 가계부 잠금) 안에서 지운다 (${done.events.join(" ").slice(0, 300)})`);
     eq(logsOf(REN.id).length, renLogsBefore, "5 다른 가계부의 처리 기록 줄은 그대로");
     const gone = await get(fx, `/admin/households/${DEL.id}`, A);
     eq(gone.status, 404, "5 지운 가계부 상세는 404");
+    // 확인한 뒤 지우기 직전에 이름이 바뀌었으면(잠금 안에서 다시 대 본다) 지우지 않는다(Codex 처음 검토 P1).
+    const renameDuringDelete = intercept(({ url, method }) => {
+      if (method === "GET" && url.pathname === "/rest/v1/households" && url.searchParams.get("id") === `eq.${RACE.id}` && url.searchParams.get("select") === "id,name") setName(RACE.id, "경주 가계부(바뀜)");
+      return null;
+    });
+    let raced;
+    try { raced = await send(fx, "/admin/households/delete", { household_id: RACE.id, confirm_name: "경주 가계부" }, A); } finally { renameDuringDelete(); }
+    ok(raced.location.includes("err=household_delete_name_changed") && db.households.some((h) => h.id === RACE.id), `5 확인 뒤 이름이 바뀌면 지우지 않는다 (${raced.location})`);
+    // 이름이 빈 가계부: ‘삭제’ 는 받지 않고 id 앞 8자리(대소문자 무관)를 받는다.
+    const blankWord = await send(fx, "/admin/households/delete", { household_id: NONAME.id, confirm_name: "삭제" }, A);
+    ok(blankWord.location.includes("err=admin_delete_id_mismatch") && db.households.some((h) => h.id === NONAME.id), "5 이름 없는 가계부는 ‘삭제’ 로 지우지 않는다");
+    const blankId = await send(fx, "/admin/households/delete", { household_id: NONAME.id, confirm_name: NONAME.id.slice(0, 8).toUpperCase() }, A);
+    ok(blankId.location === "/admin/households?msg=deleted" && !db.households.some((h) => h.id === NONAME.id), "5 이름 없는 가계부는 id 앞 8자리로 지운다");
+    // 이어진 방이 많아 한 요청의 호출 한도 안에서 지울 수 없으면 지우지 않고 까닭과 할 일을 알린다.
+    const tooLarge = await send(fx, "/admin/households/delete", { household_id: HUGE.id, confirm_name: nameOf(HUGE.id) }, A);
+    ok(tooLarge.location.includes("err=household_delete_too_large") && db.households.some((h) => h.id === HUGE.id), `5 호출 한도를 넘는 삭제는 하지 않는다 (${tooLarge.location})`);
+    const tooLargePage = await get(fx, tooLarge.location, A);
+    ok(tooLargePage.text.includes("가계부는 지우지 않았어요") && tooLargePage.text.includes("따로 정리해야 해요"), "5 호출 한도 안내는 까닭과 할 일");
+  });
+
+  await section("5 지울 때 남은 처리 기록 줄", async () => {
+    db.accountbook_settings.push({ key: `admin_log_v229154:${ORPH.id}:20261101000000000-ffff0000`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "owner", target: ORPH.owner }) });
+    const cleanupDown = intercept(({ url, method }) => (method === "DELETE" && url.pathname === "/rest/v1/accountbook_settings" && String(url.searchParams.get("key") || "").startsWith(`like.admin_log_v229154:${ORPH.id}:`) ? failure(503) : null));
+    let deleted;
+    try { deleted = await send(fx, "/admin/households/delete", { household_id: ORPH.id, confirm_name: "기록 남을 가계부" }, A); } finally { cleanupDown(); }
+    ok(!db.households.some((h) => h.id === ORPH.id) && logsOf(ORPH.id).length === 1, "5 (장면) 지우기는 끝났고 기록 줄 정리만 실패했다");
+    // 정리가 실패한 것을 그 자리에서 알리고 그 id 의 주소로 보낸다(운영 사건에는 가계부 id 가 없어 나중에는 어느 id 인지 모른다).
+    eq(deleted.location, `/admin/households/${ORPH.id}?msg=deleted_logs_left`, "5 기록 줄 정리가 실패하면 그 id 의 주소로 보낸다");
+    const leftPage = await get(fx, deleted.location, A);
+    ok(leftPage.status === 404 && leftPage.text.split("가계부는 영구 삭제했어요. 다만 이 가계부의 처리 기록 줄").length === 2 && leftPage.text.includes('action="/admin/households/clear-logs"') && !leftPage.text.includes("그 가계부를 찾지 못했어요"), "5 지운 뒤 남은 기록 줄을 한 번만 알리고 지우는 단추를 둔다");
+    const orphan = await get(fx, `/admin/households/${ORPH.id}`, A);
+    ok(orphan.status === 404 && orphan.text.includes('action="/admin/households/clear-logs"') && orphan.text.includes("그 가계부를 찾지 못했어요"), "5 나중에 열어도 없는 가계부의 상세가 남은 처리 기록 줄을 지우는 단추를 보인다");
+    const kept = logsOf(OWN1.id).length;
+    const refuse = await send(fx, "/admin/households/clear-logs", { household_id: OWN1.id }, A);
+    ok(refuse.location.startsWith(`/admin/households/${OWN1.id}`) && logsOf(OWN1.id).length === kept, "5 있는 가계부의 처리 기록 줄은 지우지 않는다");
+    const cleared = await send(fx, "/admin/households/clear-logs", { household_id: ORPH.id }, A);
+    ok(cleared.location === "/admin/households?msg=admin_logs_cleared" && logsOf(ORPH.id).length === 0, "5 남은 처리 기록 줄 지우기");
+    const reload = await get(fx, `/admin/households/${ORPH.id}?msg=deleted_logs_left`, A);
+    ok(reload.status === 404 && reload.text.split("가계부를 영구 삭제했어요.").length === 2 && !reload.text.includes("처리 기록 줄을 지우지 못했어요") && !reload.text.includes('action="/admin/households/clear-logs"'), "5 기록 줄을 지운 뒤 같은 주소를 다시 열면 ‘영구 삭제했어요’ 한 번만");
   });
 
   await section("5 처리 기록 최근 20줄", async () => {
     for (let k = 0; k < 23; k += 1) db.accountbook_settings.push({ key: `admin_log_v229154:${T.id}:202611${String(k + 1).padStart(2, "0")}000000000-aaaa${String(k).padStart(4, "0")}`, value: JSON.stringify({ at: `2026-11-${String(k + 1).padStart(2, "0")}T00:00:00.000Z`, action: "rename" }) });
     const page = await get(fx, `/admin/households/${T.id}`, A);
     const logTable = (page.text.match(/<h2>처리 기록<\/h2>([\s\S]*?)<\/section>/) || ["", ""])[1];
-    eq((logTable.match(/<tr>/g) || []).length - 1, 20, "5 처리 기록은 최근 20줄");
-    ok(logTable.includes("2026-11-23") && !logTable.includes("2026-11-03 09:00"), "5 처리 기록은 새것부터");
+    const times = [...logTable.matchAll(/<td data-label="시각">([^<]*)<\/td>/g)].map((m) => m[1]);
+    // 시각 배열을 그대로 견준다(Codex 처음 검토 P2 — 포함 여부만 보면 거꾸로 그려도 통과했다): 11-23 부터 11-04 까지 새것부터 20줄.
+    const expected = Array.from({ length: 20 }, (_, i) => `2026-11-${String(23 - i).padStart(2, "0")} 09:00`);
+    eq(times.join(","), expected.join(","), "5 처리 기록은 최근 20줄, 새것부터");
   });
 
   await section("6 관리 화면 틀", async () => {
@@ -375,13 +851,13 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
   const CURRENT_LABEL = { "/admin/find": "찾기", "/admin/households": "가계부", "/admin/users": "사용자·회원 번호", "/?legacy=1": "관리 홈", "/households": "가계부", "/identity-audit": "계정 점검",
     "/admin/supporters": "후원자", "/settings": "보안 설정", "/backup": "백업", "/ops-dashboard": "운영 대시보드", "/skill-ops": "스킬 운영", "/nlu-ops": "자연어 운영", "/operation-center": "운영센터",
     "/diagnostics": "시스템 진단", "/deployment-check": "배포 점검", "/categories?household_id=house-home": "기록 관리", "/kakao-group-links": "가계부" };
-    const pages = ["/admin/find", "/admin/households", `/admin/households/${T.id}`, "/admin/users", `/admin/users/${X}`, "/?legacy=1", "/admin-view", "/households", "/identity-audit", "/admin/supporters", "/settings", "/backup", "/ops-dashboard", "/skill-ops", "/nlu-ops", "/operation-center", "/diagnostics", "/deployment-check", "/categories?household_id=house-home", "/kakao-group-links"];
+    const pages = ["/admin/find", "/admin/households", `/admin/households/${T.id}`, `/admin/households/add-member?household_id=${ADD2.id}&member_code=${codes.get(W)}&role=member`, "/admin/users", `/admin/users/${X}`, "/?legacy=1", "/admin-view", "/households", "/identity-audit", "/admin/supporters", "/settings", "/backup", "/ops-dashboard", "/skill-ops", "/nlu-ops", "/operation-center", "/diagnostics", "/deployment-check", "/categories?household_id=house-home", "/kakao-group-links"];
     for (const path of pages) {
       const shown = await get(fx, path, A);
       const text = shown.text;
       ok(shown.status === 200, `6 ${path} 열림 (${shown.status})`);
       eq((text.match(/<aside id="adcNav"/g) || []).length, 1, `6 ${path} 관리 메뉴 한 번`);
-      ok((text.match(/id="adcBar"/g) || []).length === 1 && text.includes('action="/admin/find"'), `6 ${path} 맨 위 찾기 칸`);
+      ok((text.match(/id="adcBar"/g) || []).length === 1 && text.includes('<form class="adcFind" method="post" action="/admin/find"'), `6 ${path} 맨 위 찾기 칸(POST)`);
       const found = userNavFound(text);
       ok(found.length === 0, `6 ${path} 사용자 앱 메뉴·아래 탭 없음 (${found.join(" ")})`);
       ok(!text.includes("V19.3-REPORT"), `6 ${path} 옛 판 이름 없음`);
@@ -390,6 +866,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
       if (CURRENT_LABEL[path]) eq(currents.join(","), CURRENT_LABEL[path], `6 ${path} 메뉴에서 켜진 항목`);
       else ok(currents.length === 1, `6 ${path} 메뉴에서 켜진 항목 하나 (${currents.join(",")})`);
     }
+    const usersPage = await get(fx, "/admin/users", A);
+    ok(usersPage.text.includes('<form class="adcFilters" method="post" action="/admin/find">'), "6 사용자 화면의 찾기 폼도 POST");
     const nav = renderUnifiedNav("households");
     const hrefs = [...nav.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
     ok(hrefs.length >= 17, `6 메뉴 링크 ${hrefs.length}개`);
@@ -412,8 +890,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
   await section("8 가계부 고르기(fetchAdminHouseholds 33곳)", async () => {
     const env = { ...fx.env };
     const list = await fetchAdminHouseholds(env, [T.id, "not-a-uuid"]);
-    const oldestId = ordered[ordered.length - 1].id;
-    eq(String(list[0]?.id), oldestId, "8 맨 앞은 예전처럼 맨 처음 가계부(주소에 가계부가 없을 때 고르는 곳)");
+    const all = ordered();
+    eq(String(list[0]?.id), all[all.length - 1].id, "8 맨 앞은 예전처럼 맨 처음 가계부(주소에 가계부가 없을 때 고르는 곳)");
     ok(list.some((h) => h.id === homes[N - 1].id), "8 가장 최근 가계부가 들어 있다");
     ok(list.some((h) => h.id === T.id), "8 주소로 고른 1,500번째 가계부가 들어 있다(최근 200곳 밖)");
     ok(list.length <= 202, `8 한 번에 읽는 줄은 최근 200곳 + 맨 처음 + 고른 곳 (${list.length})`);
@@ -422,6 +900,55 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     ok(audit.status === 200 && new RegExp(`<option value="${T.id}"[^>]* selected>`).test(audit.text), `8 계정 점검 화면이 1,500번째 가계부를 고른다 (${audit.status} ${optionOf(audit.text, T.id)})`);
     const dash = await get(fx, `/?legacy=1&household_id=${homes[N - 1].id}`, A);
     ok(dash.status === 200 && new RegExp(`<option value="${homes[N - 1].id}"[^>]* selected>`).test(dash.text), `8 관리 홈에서 가장 최근 가계부를 고른다 (${dash.status} ${optionOf(dash.text, homes[N - 1].id)})`);
+    // 관리자 /app: 주소의 가계부가 없으면 404, 읽지 못하면 503 — 첫 가계부로 그리지 않는다(빠른 입력·숨은 칸이 다른 가계부로 가던 길, Codex 처음 검토 P1).
+    const appPage = await get(fx, `/app?household_id=${T.id}`, A);
+    ok(appPage.status === 200 && appPage.text.includes(T.id) && !appPage.text.includes(`value="${all[all.length - 1].id}" selected`), "8 관리자 /app 은 주소의 가계부(1,000곳 밖)");
+    const appMissing = await get(fx, `/app?household_id=${uuidOf("missing-app")}`, A);
+    eq(appMissing.status, 404, "8 관리자 /app 의 없는 가계부는 404(첫 가계부로 가지 않는다)");
+    const readDown = intercept(({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/households" && String(url.searchParams.get("id") || "").startsWith("in.(") && String(url.searchParams.get("id")).includes(T.id) ? failure(503) : null));
+    let appDown;
+    let routeDown;
+    try {
+      appDown = await get(fx, `/app?household_id=${T.id}`, A);
+      routeDown = await get(fx, `/route-audit?household_id=${T.id}`, A);
+    } finally { readDown(); }
+    ok(appDown.status === 503 && !appDown.text.includes(all[all.length - 1].id), `8 관리자 /app 은 고른 가계부를 못 읽으면 503 (${appDown.status})`);
+    eq(routeDown.status, 503, "8 경로 점검도 고른 가계부를 못 읽으면 503");
+    const routeMissing = await get(fx, `/route-audit?household_id=${uuidOf("missing-route")}`, A);
+    eq(routeMissing.status, 404, "8 경로 점검의 없는 가계부는 404");
+    const appUpper = await get(fx, `/app?household_id=${T.id.toUpperCase()}`, A);
+    eq(appUpper.status, 200, "8 관리자 /app 은 대문자 id 도 그 가계부");
+  });
+
+  await section("9 정확한 수", async () => {
+    const total = db.households.length;
+    const center = await get(fx, "/backup", A);
+    ok(center.text.includes(`지금은 가계부가 ${total.toLocaleString("ko-KR")}개라`), `9 백업센터의 가계부 수는 정확한 수(${total}개 — 고르기 목록 길이가 아니다)`);
+    const opsAudit = await get(fx, "/ops-audit", A);
+    ok(opsAudit.text.includes(`<span>가계부</span><b>${total.toLocaleString("ko-KR")}개</b>`), "9 배포운영 점검의 가계부 수는 정확한 수");
+    const allBackup = await get(fx, "/admin/export/json?month=2026-11", A);
+    let body = {};
+    try { body = JSON.parse(allBackup.text); } catch (_) { body = {}; }
+    ok(allBackup.status === 413 && body.households === total && String(body.message || "").includes(`${total.toLocaleString("ko-KR")}개라`), `9 모든 가계부 백업이 막힐 때 알리는 수도 정확한 수 (${allBackup.status} ${body.households})`);
+    // 복구 적용: 파일의 가계부가 최근 목록 밖이어도 선택 칸에 넣어 그 가계부를 고른 채 다시 그린다(Codex 처음 검토 P2).
+    const plan = JSON.stringify({ app: "kakao-accountbook", mode: "candidate_plan_only_no_db_write", selected_count: 1, household_id: T.id, selected: [{ transaction_date: "2026-11-21", type: "expense", amount: 4100, category: "식비", memo: "복구 한 줄", payment_method: "현금", user_id: T.owner }] });
+    const before = db.transactions.length;
+    const applied = await upload(fx, "/backup/apply", { plan_file: { file: plan }, household_id: homes[N - 1].id, month: "2026-11", admin_password: fx.env.ADMIN_PASSWORD, confirm_text: "가져오기 적용" }, A);
+    ok(applied.status === 400 && selectedOption(applied.text) === T.id && applied.text.includes("아무 행도 저장하지 않았습니다"), `9 복구 적용이 다른 가계부면 파일의 가계부(최근 목록 밖)를 고른 채 멈춘다 (${applied.status} ${selectedOption(applied.text).slice(0, 8)})`);
+    eq(db.transactions.length, before, "9 복구 적용이 아무 행도 저장하지 않았다");
+  });
+
+  await section("10 경로", async () => {
+    const slash = await get(fx, "/admin/households///", A);
+    ok(slash.status === 200 && slash.text.includes("<h1>가계부</h1>"), "10 끝의 / 여러 개도 목록");
+    const detailSlash = await get(fx, `/admin/households/${T.id}/`, A);
+    ok(detailSlash.status === 200 && detailSlash.text.includes(T.id), "10 상세 끝의 /");
+    // 가운데에 / 가 길게 이어진 주소: 끝에서 한 번만 훑는다(예전 /\/+$/ 는 자리마다 다시 훑어 길이의 제곱만큼 걸렸다).
+    const long = `/admin/households/${"/".repeat(60000)}x`;
+    const started = performance.now();
+    const shown = await get(fx, long, A);
+    const ms = Math.round(performance.now() - started);
+    ok(shown.status === 404 && ms < 500, `10 / 6만 개가 이어진 주소도 빨리 답한다(관리 경로 정리·공개 경로 정리 모두 한 번 훑기 — 예전에는 둘 다 2초 가까이) (${shown.status} · ${ms}ms < 500)`);
   });
 }));
 
@@ -430,4 +957,4 @@ if (failures.length) {
   for (const failure of failures) console.error(` - ${failure}`);
   process.exit(1);
 }
-console.log(`PASS: V22.9.154 관리 화면 — 권한·최근 순 목록·id 로 바로 읽는 상세·통합 찾기·소유자 한 명·회원 번호로 넣기·이름 확인 삭제·처리 기록·관리 틀·사용자 화면 그대로 — 저장소 호출 목록 ${callCounts.list}·상세 ${callCounts.detail}(참여자 셋 ${callCounts.detail3})·찾기 많아야 ${callCounts.find}·CSV ${callCounts.csv} (${checks} checks)`);
+console.log(`PASS: V22.9.154 관리 화면 — 권한(같은 출처 증거)·최근 순 목록·id 로 바로 읽는 상세(참여자 1,200명)·통합 찾기(채팅 키 없음)·소유자 한 명(되돌림)·회원 번호로 넣기(확인·겹침·사이 바뀜)·이름 확인 삭제(사이 바뀜)·처리 기록(잠금 안)·관리 틀·사용자 화면 그대로·정확한 수 — 저장소 호출 목록 ${callCounts.list}·상세 ${callCounts.detail}(참여자 셋 ${callCounts.detail3}·1,200명 ${callCounts.big})·찾기 많아야 ${callCounts.find}·확인 화면 ${callCounts.confirm}·CSV ${callCounts.csv} (${checks} checks)`);
