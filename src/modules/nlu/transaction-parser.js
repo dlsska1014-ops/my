@@ -21,15 +21,41 @@ const KAKAO_LIST_MARKER_PREFIX = /^(?:\d{1,2}[.)]|[-•*])\s+/;
 // 뒤에 수나 다른 결제수단이 이어지면(‘카드 4567 현금 3000’) 예전처럼 읽는다. ‘포토카드’·‘교통카드’ 같은 물건 이름은 결제 카드가 아니다.
 const AB_CARD_DIGITS_V22994 = /(^|\s)((?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스|체크|신용)+\s*)?카드)\s*\d{3}[1-9](?=\s+(?!현금|계좌|이체|\S*카드|\S*페이)[^\s\d원십백천만억.,])/gi;
 // V22.9.153: 점검(2026-12-02) 2번 — ‘삼성카드 1230 결제 5000원’ 은 끝자리가 0 이라 위 규칙이 떼지 않아 1,230원과 5,000원 두 건으로 저장됐다(‘1234’ 면 5,000원 한 건).
-// 한 꼴에서만 끝자리와 상관없이 뗀다: 카드사 이름(+ 체크·신용) + ‘카드’ 바로 뒤의 네 자리 수 + 빈칸 + (‘결제’·‘승인’ 한 낱말 +) 단위를 붙인 금액(‘5000원’·‘5,000원’·
-// ‘5만’·‘1만2천원’·‘5천’ — 숫자 바로 뒤의 원·만·천). 네 자리 수와 금액 사이에 다른 낱말이 있거나(‘신한카드 5000 결제 점심 3000원’), 뒤 금액에 단위가 없거나
-// (‘삼성카드 2210 주유 55000’), 카드사 이름 없이 ‘카드’ 만 쓴 말, 수가 홀로인 말(‘신한카드 5000’)·다른 카드가 이어지는 말(‘신한카드 5000 국민카드 3000원’)은
-// 예전처럼 읽는다. 뗀 뒤에도 같은 줄에 금액이 남을 때만 쓴다(아래 stripCardDigitsV22994 의 조건 그대로).
-const AB_CARD_DIGITS_AMOUNT_V229153 = /(^|\s)((?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)+\s?(?:체크|신용)?\s?카드)\s?\d{4}(?=\s(?:(?:결제|승인)\s)?(?:\d[\d,]*\s?원|\d[\d,]*(?:\.\d+)?\s?[만천](?:\s?\d[\d,]*\s?[천백])?(?:\s?원|(?![가-힣]))))/gi;
+// 꼴 S = 카드사 이름(+ 체크·신용) + ‘카드’ + 네 자리 수 + 빈칸 + (‘결제’·‘승인’ 한 낱말 + 빈칸 +) 단위를 붙인 금액(‘5000원’·‘5,000원’·‘5만’·‘1만2천원’ — 숫자 바로 뒤의
+// 원·만·천). 줄 안의 가로 빈칸 되풀이(빈칸·탭 — 줄 바꿈은 아님)는 한 칸으로 보고 꼴을 맞춘다(Codex 검토: ‘결제  5000원’ 처럼 두 칸이면 꼴을 놓쳤다).
+// 네 자리 수를 떼는 것은 ‘결제’·‘승인’ 이 있고 그 줄에서 금액 뒤에 다른 결제수단(현금·계좌·이체·…카드·…페이)이나 합계 말(총·합계·전체)이 없을 때뿐이다(끝자리와 상관없이).
+// 그 밖에 꼴 S 가 맞으면 떼지 않는다 — 네 자리 수가 카드 끝 번호인지 금액인지 글로 가를 수 없다(Codex 검토: ‘점심 신한카드 5000 3000원은 현금으로 냄’ 의 5,000원이
+// 사라졌다). 해석기가 그 수를 금액으로 남기면 저장 직전 안전망이 되묻는다(kakao/request-guards.js kakaoGuardCardDigitsV229153). 떼지 않은 줄은 받은 그대로다.
+const AB_CARD_DIGITS_SHAPE_V229153 = /(^|\s)((?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)+\s?(?:체크|신용)?\s?카드)(\s?(\d{4}))\s((?:결제|승인)\s)?(?:\d[\d,]*\s?원|\d[\d,]*(?:\.\d+)?\s?[만천](?:\s?\d[\d,]*\s?[천백])?(?:\s?원|(?![가-힣])))/gi;
+const AB_CARD_DIGITS_OTHER_METHOD_V229153 = /현금|계좌|이체|카드|페이/;
+const AB_CARD_DIGITS_TOTAL_WORD_V229153 = /(?:^|\s)총(?!무)|합계|전체/;
+// 한 줄의 꼴 S 들: 가로 빈칸을 한 칸으로 접은 줄(folded)과 꼴마다 카드 이름·네 자리 수·뗄 자리(at·cut)·결제/승인 말·금액 뒤 다른 결제수단·합계 말.
+function cardDigitsShapesV229153(line = "") {
+  const folded = String(line || "").replace(/[^\S\r\n]+/g, " ");
+  const shapes = [];
+  if (!/카드/.test(folded)) return { folded, shapes };
+  for (const m of folded.matchAll(AB_CARD_DIGITS_SHAPE_V229153)) {
+    const after = folded.slice(m.index + m[0].length);
+    shapes.push({
+      card: m[2], digits: m[4], at: m.index + m[1].length + m[2].length, cut: m[3].length, approval: !!m[5],
+      methodAfter: AB_CARD_DIGITS_OTHER_METHOD_V229153.test(after), totalAfter: AB_CARD_DIGITS_TOTAL_WORD_V229153.test(after),
+    });
+  }
+  return { folded, shapes };
+}
+// 해석기가 네 자리 수를 떼는 꼴(위 설명): ‘결제’·‘승인’ 이 있고 금액 뒤에 다른 결제수단·합계 말이 없다.
+function cardDigitsCutV229153(shape) {
+  return !!shape && shape.approval && !shape.methodAfter && !shape.totalAfter;
+}
 
 function stripCardDigitsV22994(text = "") {
   return String(text || "").split(/(\r?\n)/).map((line) => {
-    const stripped = line.replace(AB_CARD_DIGITS_V22994, "$1$2").replace(AB_CARD_DIGITS_AMOUNT_V229153, "$1$2");
+    let stripped = line.replace(AB_CARD_DIGITS_V22994, "$1$2");
+    if (stripped === line) {
+      const { folded, shapes } = cardDigitsShapesV229153(line);
+      const cuts = shapes.filter(cardDigitsCutV229153);
+      if (cuts.length) stripped = cuts.reduceRight((out, shape) => out.slice(0, shape.at) + out.slice(shape.at + shape.cut), folded);
+    }
     return stripped !== line && findAmountTokenSpans(stripped).length ? stripped : line;
   }).join("");
 }
@@ -463,7 +489,8 @@ function unwrapKakaoParam(value) {
 }
 // @build:exports-start
 export {
-  cardSmsDatesV229122, extractLeadingDateHint, findAmountTokenSpans, hasDateHint,
-  parseMultipleTransactions, parseTransaction,
+  cardDigitsCutV229153, cardDigitsShapesV229153, cardSmsDatesV229122, extractLeadingDateHint,
+  findAmountTokenSpans, hasDateHint, parseMultipleTransactions, parseTransaction,
+  stripCardDigitsV22994,
 };
 // @build:exports-end

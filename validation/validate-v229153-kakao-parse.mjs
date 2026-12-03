@@ -1,13 +1,15 @@
-// 카카오 기록 해석·저장 직전 안전망의 네 결함 검사(2026-12-02 점검 1·2·3·11번 — kakao/request-guards.js kakaoGuardNotDoneV229153·kakaoGuardTwoDatesV229153·
-// kakaoGuardMoreV229153, nlu/transaction-parser.js AB_CARD_DIGITS_AMOUNT_V229153).
-//  1번 not_done: 마지막 금액 바로 뒤가 하지 않았다는 서술어뿐인 말(‘점심 9000원 결제 안 했어’·‘운동화 80000원 사지 않았어’)은 저장하지 않고 되묻는다.
-//  2번 카드 끝자리: 카드사 이름 + ‘카드’ + 네 자리 + (‘결제’·‘승인’ +) 단위를 붙인 금액 꼴이면 끝자리가 0 이어도 끝자리를 뗀다(‘삼성카드 1230 결제 5000원’ → 5,000원 한 건).
-//  3번 intent·repeat·list_price: 하려던 금액(‘10만원 보내려다가 …’)·‘씩 + 횟수’(‘7천원씩 두 번 결제’)·할인 전 가격(‘12만원짜리 운동화 50% 할인해서 샀어’)은 되묻는다.
-//  11번 two_dates: 한 기록의 금액 앞에 다른 날을 뜻하는 날짜 말이 둘이면(‘어제 본 신발 오늘 8만원에 샀어’) 날을 고르지 않고 되묻는다.
-//  그대로 저장할 말(KEEP): 꼴이 하나라도 다른 말은 예전처럼 저장한다 — 맞게 저장되던 말과, 이 판이 넓히지 않은 꼴(카드사 이름 없는 ‘카드 1230 …’·단위 없는 뒤 금액).
-//  장면: 응답 예산을 넘긴 늦은 답(늦은 답 글과 뒤에서 끝난 저장이 맞는지), 다른 날의 시계(답의 날짜), 판정 시간(길이 4배에 8배 이하).
+// 카카오 기록 해석·저장 직전 안전망의 결함 검사(2026-12-02 점검 1·2·3·11번과 그 고침의 Codex 처음 검토 — kakao/request-guards.js kakaoGuardNewV229153,
+// nlu/transaction-parser.js cardDigitsShapesV229153·cardDigitsCutV229153, runtime/ops-telemetry.js record_guard, nlu/date-payment.js withKstNowAtV229153).
+//  카드 끝 번호(2번): 카드사 이름 + ‘카드’ + 네 자리 + 빈칸 + (‘결제’·‘승인’ +) 단위 붙은 금액 꼴. ‘결제’·‘승인’ 이 있고 금액 뒤에 다른 결제수단·합계 말이 없으면 네 자리를
+//    떼고(‘삼성카드 1230 결제 5000원’ → 5,000원 한 건, 빈칸 둘·탭도), 그 밖에 네 자리가 기록 금액으로 남으면 되묻는다(card_digits — ‘신한카드 5000 3000원’). ‘결제’·‘승인’
+//    없이 뒤에 다른 결제수단이 오는 복합 결제(‘점심 신한카드 5000 3000원은 현금으로 냄’)는 바탕 코드와 같게 저장한다(금액·결제수단까지).
+//  not_done(1번): 기록마다 그 기록의 글에서 마지막 금액 바로 뒤가 하지 않았다는 서술어뿐이면 묻는다(다음 줄·앞날 기록이 함께 있어도, ‘안 결제했어’·‘안 받았어’ 어순도).
+//  two_dates(11번): 한 기록의 금액 앞에 다른 날을 뜻하는 날짜 말이 둘이면 묻는다(‘오늘은’·‘오늘도’ 처럼 조사가 붙어도).
+//  intent·repeat·list_price(3번): 해석기가 금액으로 인정한 자리(‘만원’·‘십이만원’ 포함)만 본다. ‘데려다’·‘2회차’·‘할인된 가격에’·다른 줄의 할인 말·다른 기록의 할부는 아니다.
+//  예전 안전망 답(계획·범위·통화·…)은 글이 그대로이고 새 판정보다 먼저다. 저장하지 않고 되묻는 안전망 답은 1:1·단톡방 모두 응답 결과 머리글이 clarify 다.
+//  장면: 응답 예산을 넘긴 늦은 답, 자정을 넘긴 늦은 답(받은 때의 날로 판정·확인 단추), 다른 날의 시계, 판정 시간(실제 여러 줄 글 — 100줄 안팎, 해석기가 읽은 행).
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-02 12:00 KST(점검 보고의 날). 판 이름 글자는 적지 않는다.
-// 바탕 코드(이 고침 전)에서는 BLOCK·FIX 단언이 실패한다(틀린 값을 저장한다). KEEP 은 그 코드도 같게 저장한다 — 지나치게 막거나 넓히지 않는지 지키는 단언이다.
+// 바탕 코드(이 고침 전)에서는 BLOCK·FIX·머리글 단언이 실패한다(틀린 값을 저장하거나 ok 로 센다). KEEP·METHOD 는 그 코드도 같게 저장한다 — 지나치게 막지 않는지 지키는 단언이다.
 import crypto from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { app, BASE, counter, fixture, intercept, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
@@ -16,7 +18,7 @@ const TODAY = "2026-12-02";
 const SECRET = "validate-v229153-kakao-parse-secret";
 const USER = "kakao_login:2265";
 const roomKey = (id) => crypto.createHash("sha256").update(`v229153-kakao-parse-room-${id}`).digest("hex");
-const { ok, eq, done } = counter("카카오 기록 해석 네 결함(하지 않은 말·카드 끝자리·하려던 금액·횟수·할인 전 가격·날짜 말 둘) 검사 통과");
+const { ok, eq, done } = counter("카카오 기록 해석 결함(카드 끝 번호·하지 않은 말·날짜 말 둘·하려던 금액·횟수·할인 전 가격·되묻기 결과·자정 늦은 답) 검사 통과");
 const failures = [];
 const check = (fn, label) => { try { fn(); } catch (error) { failures.push(`${label}: ${String(error.message || error).split("\n")[0].slice(0, 300)}`); } };
 
@@ -36,9 +38,9 @@ const payloadFor = (utterance, room) => {
   return { bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] };
 };
 const textOf = (body) => (body?.template?.outputs || []).map((o) => o.simpleText?.text || [o.textCard?.title, o.textCard?.description].filter(Boolean).join("\n") || "").join("\n");
-async function say(fx, utterance, room) {
+async function say(fx, utterance, room, { tick = 60_000 } = {}) {
   clearGuards();
-  globalThis.__AB_QA_FIXED_NOW_MS += 60_000;
+  globalThis.__AB_QA_FIXED_NOW_MS += tick;
   const jobs = [];
   const response = await app.fetch(new Request(`${BASE}/skill`, {
     method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET }, body: JSON.stringify(payloadFor(utterance, room)),
@@ -53,30 +55,40 @@ async function say(fx, utterance, room) {
   return { text: body ? (room ? withoutRoomMention(textOf(body)) : textOf(body)) : raw.slice(0, 300), labels: replies.map((q) => q.label), result: response.headers.get("x-accountbook-nlu-result") || "" };
 }
 const view = (r) => [String(r.transaction_date), Number(r.amount), r.type === "income" ? "i" : "e"].join("|");
+const viewMethod = (r) => `${view(r)}|${r.payment_method || "-"}`;
 // 사례 하나: 새 픽스처, 방 경로는 ‘시작’ 으로 방 가계부를 먼저 만든다. late: 응답 예산 200ms + 픽스처 DB 요청마다 150ms 지연으로 늦은 답(kakaoDeferredReply) 길.
-async function run(id, path, turns, { late = false, day = TODAY } = {}) {
-  return withClock(day, () => fixture(async (fx) => {
+// midnight: 그 말을 한국 시각 12-31 23:59:59.900 에 받고, 첫 DB 요청에서 시계가 1초 흘러 자정을 넘긴다(늦은 답은 다음 날에 만든다).
+async function run(id, path, turns, { late = false, day = TODAY, midnight = false } = {}) {
+  return withClock(midnight ? "2026-12-31" : day, () => fixture(async (fx) => {
     resetIsolateState();
     fx.env.KAKAO_SKILL_SECRET = SECRET;
     putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
     const room = path === "room" ? roomKey(id) : "";
     if (room) await say(fx, "시작", room);
     const seed = new Map(fx.db.transactions.map((r) => [r.id, JSON.stringify(r)]));
-    const replies = [], addedPerTurn = [];
-    const restore = late ? intercept(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); return null; }) : () => {};
-    if (late) fx.env.KAKAO_RESPONSE_BUDGET_MS = "200";
+    const replies = [], addedPerTurn = [], methodsPerTurn = [];
+    let bumped = !midnight;
+    if (midnight) globalThis.__AB_QA_FIXED_NOW_MS = Date.UTC(2026, 11, 31, 14, 59, 59, 900);
+    const restore = late || midnight ? intercept(async () => {
+      if (!bumped) { bumped = true; globalThis.__AB_QA_FIXED_NOW_MS += 1000; }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return null;
+    }) : () => {};
+    if (late || midnight) fx.env.KAKAO_RESPONSE_BUDGET_MS = "200";
     try {
       for (const turn of turns) {
         const before = new Set(fx.db.transactions.map((r) => r.id));
-        replies.push(await say(fx, turn, room));
-        addedPerTurn.push(fx.db.transactions.filter((r) => !before.has(r.id)).map(view));
+        replies.push(await say(fx, turn, room, { tick: midnight ? 0 : 60_000 }));
+        const added = fx.db.transactions.filter((r) => !before.has(r.id));
+        addedPerTurn.push(added.map(view));
+        methodsPerTurn.push(added.map(viewMethod));
       }
     } finally {
       restore();
       delete fx.env.KAKAO_RESPONSE_BUDGET_MS;
     }
     const touchedSeed = [...seed].filter(([rid, sig]) => { const now = fx.db.transactions.find((r) => r.id === rid); return !now || JSON.stringify(now) !== sig; }).length;
-    return { replies, addedPerTurn, touchedSeed };
+    return { replies, addedPerTurn, methodsPerTurn, touchedSeed, bumped };
   }));
 }
 
@@ -84,14 +96,24 @@ const e = (amount, date = TODAY) => `${date}|${amount}|e`;
 const ONE = ["오늘기록"];
 const BROWSE = ["오늘기록", "이번달요약"];
 const TEXT = {
+  card_digits: (card, digits) => `‘${card} ${digits}’의 숫자가 카드 끝 번호인지 금액인지 몰라서 저장하지 않았어요.\n금액이면 ‘${digits}원’처럼 원을 붙이고, 카드 끝 번호면 빼고 다시 보내 주세요.\n예: 신한카드 5000원`,
   not_done: (said) => `‘${said}’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`,
   two_dates: (w1, d1, w2, d2) => `날짜로 보이는 말이 둘(‘${w1}’ ${d1}, ‘${w2}’ ${d2})이라 어느 날 기록인지 몰라 저장하지 않았어요.\n그날 날짜 하나만 넣어 다시 보내 주세요.\n예: 어제 편의점 3500원`, // 예시 줄은 고정 글(관제가 빼는 예시 줄에 새 보간식을 두지 않는다)
   intent: (word, amount) => `‘${word}’ 앞의 금액(${amount})은 하려던 금액으로 보여서 저장하지 않았어요.\n실제로 쓰거나 보낸 금액만 다시 보내 주세요.\n예: 편의점 6800원`,
   repeat: (phrase) => `‘${phrase}’처럼 같은 금액을 여러 번 낸 말로 보여서 저장하지 않았어요.\n모두 더한 금액으로 다시 보내 주세요.\n예: 버스비 2800원`,
   list_price: (amount) => `할인 전 가격으로 보이는 금액(${amount})이 기록으로 읽혀서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원`,
+  plan: "앞으로의 계획·목표로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.",
 };
-// 막는 말: [가족, 보낸 말, 답 글, 단추]. 바탕 코드는 모두 한 건 이상 저장한다(괄호 안은 바탕 코드가 저장하던 값).
+const D1 = "12월 1일", D2 = "12월 2일";
+// 막는 말: [가족, 보낸 말, 답 글, 단추]. 바탕 코드는 모두 한 건 이상 저장한다(괄호 안은 바탕 코드가 저장하던 값). Codex 처음 검토의 재현 문장은 ‘(검토)’ 로 적는다.
 const BLOCK = [
+  ["card_digits", "신한카드 5000 3000원", TEXT.card_digits("신한카드", "5000"), ONE], // 5,000원·3,000원(검토 — 앞 작업본은 3,000원 한 건)
+  ["card_digits", "삼성카드 4400 4만원쯤 장봄", TEXT.card_digits("삼성카드", "4400"), ONE], // 4,400원·40,000원
+  ["card_digits", "삼성카드 1230 5000원", TEXT.card_digits("삼성카드", "1230"), ONE], // 1,230원·5,000원 — ‘결제’·‘승인’ 이 없으면 떼지 않는다
+  ["card_digits", "삼성카드 1234 5000원", TEXT.card_digits("삼성카드", "1234"), ONE],
+  ["card_digits", "신한카드 5000 5000원", TEXT.card_digits("신한카드", "5000"), ONE], // 5,000원 두 건
+  ["card_digits", "삼성카드 1230 결제 5000원 현금 3000원", TEXT.card_digits("삼성카드", "1230"), ONE], // 세 건 — 금액 뒤에 다른 결제수단
+  ["card_digits", "삼성카드 1230 결제 5000원 총 6230원", TEXT.card_digits("삼성카드", "1230"), ONE], // 1,230원·5,000원 — 금액 뒤에 합계 말(떼면 5,000원·6,230원이 된다)
   ["not_done", "점심 9000원 결제 안 했어", TEXT.not_done("결제 안 했어"), BROWSE], // 9,000원
   ["not_done", "운동화 80000원 사지 않았어", TEXT.not_done("사지 않았어"), BROWSE], // 80,000원
   ["not_done", "운동화 80000원 사지 못했어", TEXT.not_done("사지 못했어"), BROWSE],
@@ -102,39 +124,61 @@ const BLOCK = [
   ["not_done", "점심 9000원 결제안했어", TEXT.not_done("결제안했어"), BROWSE],
   ["not_done", "점심 9000원 커피 4500원 결제 안 했어", TEXT.not_done("결제 안 했어"), BROWSE], // 두 건(13,500원)
   ["not_done", "월세 50만원은 아직 이체를 하지 않았어", TEXT.not_done("이체를 하지 않았어"), BROWSE],
-  ["two_dates", "어제 본 신발 오늘 8만원에 샀어", TEXT.two_dates("어제", "12월 1일", "오늘", "12월 2일"), ONE], // 12-01 80,000원
-  ["two_dates", "어제 시킨 치킨 오늘 도착 2만원", TEXT.two_dates("어제", "12월 1일", "오늘", "12월 2일"), ONE],
-  ["two_dates", "모레 소개팅이라 오늘 니트 69000원 샀어", TEXT.two_dates("모레", "12월 4일", "오늘", "12월 2일"), ONE], // 12-04
-  ["two_dates", "그제 주문한 책 어제 받음 16800원", TEXT.two_dates("그제", "11월 30일", "어제", "12월 1일"), ONE],
-  ["two_dates", "어제 오늘 이틀 동안 택시비 3만원", TEXT.two_dates("어제", "12월 1일", "오늘", "12월 2일"), ONE],
+  ["not_done", "점심 9000원 결제 안 했어\n커피 4500원", TEXT.not_done("결제 안 했어"), BROWSE], // 13,500원(검토 — 다음 줄 기록)
+  ["not_done", "내일 관리비 15만원\n오늘 점심 9000원 결제 안 했어", TEXT.not_done("결제 안 했어"), BROWSE], // 159,000원(검토 — 앞 줄의 앞날 기록)
+  ["not_done", "점심 9000원 안 결제했어", TEXT.not_done("안 결제했어"), BROWSE], // 9,000원(검토)
+  ["not_done", "입금 10000원 안 받았어", TEXT.not_done("안 받았어"), BROWSE], // 수입 10,000원(검토)
+  ["not_done", "용돈 3만원 받지 못했어", TEXT.not_done("받지 못했어"), BROWSE], // 수입 30,000원
+  ["not_done", "신발 만원 안 샀어", TEXT.not_done("안 샀어"), BROWSE], // 10,000원(검토 — 한글 금액)
+  ["two_dates", "어제 본 신발 오늘 8만원에 샀어", TEXT.two_dates("어제", D1, "오늘", D2), ONE], // 12-01 80,000원
+  ["two_dates", "어제 시킨 치킨 오늘 도착 2만원", TEXT.two_dates("어제", D1, "오늘", D2), ONE],
+  ["two_dates", "모레 소개팅이라 오늘 니트 69000원 샀어", TEXT.two_dates("모레", "12월 4일", "오늘", D2), ONE], // 12-04
+  ["two_dates", "그제 주문한 책 어제 받음 16800원", TEXT.two_dates("그제", "11월 30일", "어제", D1), ONE],
+  ["two_dates", "어제 오늘 이틀 동안 택시비 3만원", TEXT.two_dates("어제", D1, "오늘", D2), ONE],
+  ["two_dates", "어제 본 신발 오늘 만원에 샀어", TEXT.two_dates("어제", D1, "오늘", D2), ONE], // 12-01 10,000원(검토 — 한글 금액)
+  ["two_dates", "어제 본 신발 오늘은 8만원에 샀어", TEXT.two_dates("어제", D1, "오늘", D2), ONE], // 12-01(검토 — 조사)
+  ["two_dates", "어제 본 신발 오늘도 8만원에 샀어", TEXT.two_dates("어제", D1, "오늘", D2), ONE],
+  ["two_dates", "오늘 어제 먹은 거 정산 15000원 보냄", TEXT.two_dates("오늘", D2, "어제", D1), ONE], // 12-02 15,000원 — 바탕은 맞게 저장했다(날을 고르지 않는 이 판의 선택, 검토도 같은 뜻)
   ["intent", "10만원 보내려다가 1만원만 보냈어", TEXT.intent("보내려다가", "10만원"), ONE], // 두 건(110,000원)
   ["intent", "5만원 쓰려다 3만원만 씀", TEXT.intent("쓰려다", "5만원"), ONE],
   ["intent", "10만원 이체하려고 했는데 5만원만 보냄", TEXT.intent("이체하려고 했", "10만원"), ONE],
   ["intent", "커피 4500원 사려다가 참았다", TEXT.intent("사려다가", "4500원"), ONE], // 4,500원
   ["intent", "용돈 1만 2천원 친구한테 보내려던 거 취소함", TEXT.intent("보내려던", "1만 2천원"), ONE],
   ["intent", "5만원 내려다가 3만원만 냈어", TEXT.intent("내려다가", "5만원"), ONE], // 두 건(80,000원)
+  ["intent", "만원 보내려다가 오천원만 보냈어", TEXT.intent("보내려다가", "만원"), ONE], // 15,000원(검토 — 한글 금액)
+  ["intent", "5만원 이체하려다 보류하고 만원만 보냄", TEXT.intent("이체하려다", "5만원"), ONE], // 60,000원(검토 — ‘보류’ 는 보다가 아니다)
   ["repeat", "7천원씩 두 번 결제", TEXT.repeat("7천원씩 두 번"), ONE], // 7,000원 한 건
   ["repeat", "버스비 1400원씩 두 번", TEXT.repeat("1400원씩 두 번"), ONE],
   ["repeat", "택시비 12000원씩 3번 냄", TEXT.repeat("12000원씩 3번"), ONE],
+  ["repeat", "택시비 만원씩 두 번 결제", TEXT.repeat("만원씩 두 번"), ONE], // 10,000원(검토 — 한글 금액)
+  ["repeat", "7천원씩 두 번 결제, 휴대폰 5만원 할부", TEXT.repeat("7천원씩 두 번"), ONE], // 57,000원(검토 — 다른 기록의 할부)
   ["list_price", "12만원짜리 운동화 50% 할인해서 샀어", TEXT.list_price("12만원"), ONE], // 120,000원
   ["list_price", "운동화 12만원 50% 할인해서 샀어", TEXT.list_price("12만원"), ONE],
   ["list_price", "정가 39000원짜리 티셔츠 할인해서 27300원에 삼", TEXT.list_price("39000원"), ONE], // 두 건(66,300원)
   ["list_price", "미용실 펌 원래 120000 → 첫방문할인으로 결제 84000원", TEXT.list_price("120000"), ONE],
   ["list_price", "올리브영 35000원 20%할인 받음", TEXT.list_price("35000원"), ONE],
   ["list_price", "패딩 15만원 반값에 삼", TEXT.list_price("15만원"), ONE],
+  ["list_price", "운동화 십이만원짜리 50% 할인해서 샀어", TEXT.list_price("십이만원"), ONE], // 120,000원(검토 — 한글 금액)
+  ["list_price", "12만원짜리 신발 50% OFF로 삼", TEXT.list_price("12만원"), ONE], // 120,000원(검토 — 퍼센트 할인)
 ];
-// 고친 말(2번): 저장하는 기록. 바탕 코드는 카드 끝자리까지 한 건 더 저장한다(‘삼성카드 1230 결제 5000원’ → 1,230원·5,000원).
+// 고친 말(2번): 네 자리를 떼고 저장하는 기록. 바탕 코드는 카드 끝 번호까지 한 건 더 저장한다(‘삼성카드 1230 결제 5000원’ → 1,230원·5,000원).
 const FIX = [
   ["삼성카드 1230 결제 5000원", [e(5000)]],
-  ["삼성카드 1230 5000원", [e(5000)]],
-  ["삼성카드 1234 5000원", [e(5000)]],
+  ["삼성카드 1230 결제  5000원", [e(5000)]], // 빈칸 둘(검토)
+  ["삼성카드 1230\t결제\t5000원", [e(5000)]], // 탭
   ["국민카드 2210 승인 5만원", [e(50000)]],
   ["KB국민카드 7700 결제 12,000원", [e(12000)]],
   ["신한체크카드 4500 결제 1만2천원 점심", [e(12000)]],
-  ["삼성카드 4400 4만원쯤 장봄", [e(40000)]],
+  ["국민 체크카드 4400 결제 12000원", [e(12000)]],
   ["삼성카드 1230 결제 5천", [e(5000)]],
-  // 꼴(카드사 이름 + 카드 + 네 자리 + 단위 붙은 금액)이 그대로면 네 자리가 둥근 수여도 뗀다 — 바탕 코드는 5,000원·3,000원 두 건.
-  ["신한카드 5000 3000원", [e(3000)]],
+  ["점심 신한카드 1230 결제 5000원", [e(5000)]],
+];
+// 금액과 결제수단까지 보는 말: [보낸 말, 기록(날짜|금액|구분|결제수단)]. 복합 결제(검토)는 바탕 코드와 같은 값이다.
+const METHOD = [
+  ["점심 신한카드 5000 3000원은 현금으로 냄", [`${e(5000)}|신한카드`, `${e(3000)}|현금`]],
+  ["점심 신한카드 5000 3000원 현금 총 8000원", [`${e(5000)}|신한카드`, `${e(3000)}|-`]],
+  ["삼성카드 1234 결제 5000원 현금 3000원", [`${e(5000)}|삼성카드`, `${e(3000)}|현금`]], // V22.9.94 규칙 그대로
+  ["삼성카드 1230 결제 5000원", [`${e(5000)}|삼성카드`]],
 ];
 // 그대로 저장할 말: [가족, 보낸 말, 기록]. 바탕 코드와 같은 값이다.
 const KEEP = [
@@ -148,11 +192,14 @@ const KEEP = [
   ["not_done", "택시비 2만원 안되게 나왔어요", [e(20000)]],
   ["not_done", "내일 관리비 15만원 아직 안 냈어", [e(150000, "2026-12-03")]], // 미리 적어 두는 앞날 기록
   ["not_done", "얘들아 나 오늘 점심 11000원 냄 ㄹㅇ 비싸지 않냐?", [e(11000)]],
+  ["not_done", "용돈 5만원 받았는데 아직 안 썼어", ["2026-12-02|50000|i"]],
   ["card", "삼성카드 1234 결제 5000원", [e(5000)]], // V22.9.94 규칙 그대로
-  ["card", "신한카드 5000", [e(5000)]],
+  ["card", "신한카드 5000", [e(5000)]], // 수가 홀로면 예전처럼 금액이다
+  ["card", "신한카드 5000원", [e(5000)]],
   ["card", "신한카드 5000 국민카드 3000원", [e(5000), e(3000)]],
   ["card", "신한카드 5000 결제 점심 3000원", [e(5000), e(3000)]],
   ["card", "농협카드 3000 커피", [e(3000)]],
+  ["card", "[Web발신] 삼성카드 1230 승인 5,000원 12/01 18:30 편의점", [e(5000, "2026-12-01")]], // 카드 승인 문자(검토)
   // 이 판이 넓히지 않은 꼴(예전 그대로): 카드사 이름 없는 ‘카드’, 단위 없는 뒤 금액.
   ["card", "카드 1230 결제 5000원", [e(1230), e(5000)]],
   ["card", "어제 삼성카드 2210 주유 55000", [e(2210, "2026-12-01"), e(55000, "2026-12-01")]],
@@ -165,18 +212,40 @@ const KEEP = [
   ["two_dates", "택시 8000 어제도 탔는데 오늘 또 탐", [e(8000)]],
   ["two_dates", "어젯밤 어제 택시 15000원", [e(15000, "2026-12-01")]],
   ["two_dates", "어제 넷플 17000원 결제됨 해지한다는 거 또 까먹음 내일 꼭 해야지", [e(17000, "2026-12-01")]],
+  ["two_dates", "오늘의집 어제 주문 35000원", [e(35000, "2026-12-01")]], // ‘의’ 는 날짜 말의 조사가 아니다
   ["intent", "점심 김치찌개 시키려다 메뉴 바꿔서 제육 9000원", [e(9000)]],
   ["intent", "한두 개만 사려다 다이소에서 11000원 씀", [e(11000)]],
   ["intent", "택배 기사님이 3층까지 올려다 주셔서 음료값 3000원 드렸다", [e(3000)]],
   ["intent", "택시비 15000원 친구 데려다 주고 옴", [e(15000)]], // ‘데려다 주다’ 는 하려던 말이 아니다
+  ["intent", "택시 14000원 아이 데려다 왔어", [e(14000)]], // (검토)
   ["intent", "보내려고 했던 택배 결국 보냄 택배비 4000원", [e(4000)]],
   ["repeat", "3만원씩 12회 할부", [e(30000)]],
+  ["repeat", "학원비 3만원씩 2회차 결제", [e(30000)]], // ‘2회차’ 는 횟수가 아니다(검토)
   ["list_price", "50% 할인해서 운동화 6만원에 샀어", [e(60000)]],
   ["list_price", "20%할인 받아서 신발 79000", [e(79000)]],
   ["list_price", "타임세일 할인 받아 신발 79000", [e(79000)]],
   ["list_price", "아이폰15 할인 받아서 120만원", [e(1200000)]],
   ["list_price", "GS25 반값택배 1600, 메가커피 아샷추 3000", [e(1600), e(3000)]],
   ["list_price", "2만원짜리 수박 할인마트에서 삼", [e(20000)]],
+  ["list_price", "운동화 6만원 50% 할인된 가격에 샀어", [e(60000)]], // 할인된 값(검토)
+  ["list_price", "운동화 6만원 30% 세일가", [e(60000)]],
+  ["list_price", "운동화 6만원 30% 할인가로 샀어", [e(60000)]],
+  ["list_price", "1만원짜리 티셔츠 샀어\n할인마트 우유 3000원", [e(10000), e(3000)]], // 다른 줄의 할인 말(검토)
+];
+// 예전 안전망 답: [종류, 보낸 말, 답의 첫 줄(또는 글 전체)]. 글은 바탕 코드와 같고, 이 판부터 응답 결과가 clarify 다(바탕 코드는 ok 로 셌다).
+const EXISTING = [
+  ["plan", "어제 봤던 코트 오늘 8만원 살 예정", TEXT.plan], // 계획 안내가 날짜 둘보다 먼저(검토)
+  ["plan", "다음 달 여행 50만원 쓸 예정", TEXT.plan],
+  ["range", "택시 9000~10000원 나옴", "금액이 범위로 적혀 있어서 저장하지 않았어요."],
+  ["currency", "택시 위안 80 냄", "원화가 아닌 금액으로 보여서 저장하지 않았어요."],
+  ["change", "택시 2만원 내고 잔돈 4300원 받았어", "낸 돈과 거스름돈이 함께 적혀 있어서 저장하지 않았어요."],
+  ["discount", "치킨 23000 쿠폰 3000 할인", "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요."],
+  ["unit", "4500원짜리 커피 2잔", "개당 가격과 개수가 함께 적혀 있어서 저장하지 않았어요."],
+  ["split", "택시비 18600 셋이 나눔", "여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요."],
+  ["total_items", "총 11000원 커피 3000 택시 8000", "총액과 내역이 함께 적혀 있어서 저장하지 않았어요."],
+  ["future", "5일 미용실 30000원", "‘5일’이 이번 달 5일(12월 5일, 아직 오지 않은 날)로 읽혀서 저장하지 않았어요."],
+  ["question", "점심 9000원 결제안했어?", "묻는 말로 보여서 기록하지 않았어요."],
+  ["notice_failed", "[Web발신] 삼성카드 승인거절 5,000원 12/01 편의점", "결제나 출금이 되지 않았다는 알림으로 보여서 기록하지 않았어요."],
 ];
 
 for (const path of ["direct", "room"]) {
@@ -188,80 +257,135 @@ for (const path of ["direct", "room"]) {
     check(() => eq(JSON.stringify(reply.labels), JSON.stringify(labels), `${path} [${kind}] ‘${utterance}’: 단추`), "block");
     check(() => ok(!/https?:\/\/|www\./.test(reply.text), `${path} [${kind}] ‘${utterance}’: 글에 주소 없음`), "block");
     check(() => eq(r.touchedSeed, 0, `${path} [${kind}] ‘${utterance}’: 예전 기록 그대로`), "block");
+    check(() => eq(reply.result, "clarify", `${path} [${kind}] ‘${utterance}’: 응답 결과 머리글(되묻기)`), "result");
   }
   for (const [utterance, rows] of FIX) {
     const r = await run(`fix-${utterance}`, path, [utterance]);
-    check(() => eq(JSON.stringify([...r.addedPerTurn[0]].sort()), JSON.stringify([...rows].sort()), `${path} [card] ‘${utterance}’: 카드 끝자리를 떼고 저장 — ${r.replies[0].text.split("\n")[0].slice(0, 60)}`), "fix");
+    check(() => eq(JSON.stringify([...r.addedPerTurn[0]].sort()), JSON.stringify([...rows].sort()), `${path} [card] ‘${utterance}’: 카드 끝 번호를 떼고 저장 — ${r.replies[0].text.split("\n")[0].slice(0, 60)}`), "fix");
+    check(() => eq(r.replies[0].result, "ok", `${path} [card] ‘${utterance}’: 응답 결과 머리글(저장)`), "result");
+  }
+  for (const [utterance, rows] of METHOD) {
+    const r = await run(`method-${utterance}`, path, [utterance]);
+    check(() => eq(JSON.stringify([...r.methodsPerTurn[0]].sort()), JSON.stringify([...rows].sort()), `${path} [card] ‘${utterance}’: 금액·결제수단 — ${r.replies[0].text.split("\n")[0].slice(0, 60)}`), "method");
   }
   for (const [kind, utterance, rows] of KEEP) {
     const r = await run(`keep-${kind}-${utterance}`, path, [utterance]);
     check(() => eq(JSON.stringify([...r.addedPerTurn[0]].sort()), JSON.stringify([...rows].sort()), `${path} [${kind}] ‘${utterance}’: 그대로 저장 — ${r.replies[0].text.split("\n")[0].slice(0, 60)}`), "keep");
+    check(() => eq(r.replies[0].result, "ok", `${path} [${kind}] ‘${utterance}’: 응답 결과 머리글(저장)`), "result");
   }
-  // 되묻는 답대로 다시 보낸 말은 저장된다(날짜 하나·실제 금액 하나).
+  for (const [kind, utterance, head] of EXISTING) {
+    const r = await run(`existing-${kind}-${utterance}`, path, [utterance]);
+    const reply = r.replies[0];
+    check(() => ok(r.addedPerTurn[0].length === 0 && (head.includes("\n") ? reply.text === head : reply.text.split("\n")[0] === head), `${path} 예전 안전망 [${kind}] ‘${utterance}’: 같은 글 — ${JSON.stringify(reply.text.slice(0, 60))}`), "existing");
+    check(() => eq(reply.result, "clarify", `${path} 예전 안전망 [${kind}] ‘${utterance}’: 응답 결과 머리글(되묻기)`), "result");
+  }
+  // 되묻는 답대로 다시 보낸 말은 저장된다(날짜 하나·실제 금액 하나·원을 붙인 금액).
   {
     const r = await run("again-two-dates", path, ["어제 본 신발 오늘 8만원에 샀어", "오늘 신발 8만원"]);
     check(() => eq(JSON.stringify(r.addedPerTurn), JSON.stringify([[], [e(80000)]]), `${path} 날짜 말 둘 → 날짜 하나로 다시 보낸 말은 저장`), "again");
     const p = await run("again-list-price", path, ["12만원짜리 운동화 50% 할인해서 샀어", "운동화 6만원"]);
     check(() => eq(JSON.stringify(p.addedPerTurn), JSON.stringify([[], [e(60000)]]), `${path} 할인 전 가격 → 낸 금액으로 다시 보낸 말은 저장`), "again");
+    const c = await run("again-card", path, ["신한카드 5000 3000원", "신한카드 3000원"]);
+    check(() => eq(JSON.stringify(c.methodsPerTurn), JSON.stringify([[], [`${e(3000)}|신한카드`]]), `${path} 카드 끝 번호 → 끝 번호를 뺀 말은 저장`), "again");
   }
   // 다른 날의 시계: 답의 날짜는 그 요청의 오늘에서 센다(12월 1일에 보낸 말은 11월 30일·12월 1일).
   {
     const r = await run("other-day", path, ["어제 본 신발 오늘 8만원에 샀어"], { day: "2026-12-01" });
     check(() => ok(r.addedPerTurn[0].length === 0 && r.replies[0].text === TEXT.two_dates("어제", "11월 30일", "오늘", "12월 1일"), `${path} 12월 1일의 날짜 말 둘 — ${JSON.stringify(r.replies[0].text.slice(0, 60))}`), "day");
   }
-  // 기존 안전망이 먼저다: 고치는 말이 함께 든 말은 고치기 안내다.
+  // 기존 처리가 먼저다: 고치는 말이 함께 든 말은 고치기 안내다.
   {
     const r = await run("order-edit", path, ["점심 9000원 결제 안 했어 지워줘"]);
     check(() => ok(r.addedPerTurn[0].length === 0 && r.replies[0].text.startsWith("기록을 고치거나 지우려는 말로 보여서"), `${path} 고치는 말이 먼저 — ${JSON.stringify(r.replies[0].text.slice(0, 40))}`), "order");
   }
-  // 장면: 응답 예산을 넘긴 늦은 답도 같은 되묻기이고 저장이 없다. 저장되는 말은 ‘늦어지고 있어요’ 뒤에 저장된다.
-  const LATE = [["점심 9000원 결제 안 했어", TEXT.not_done("결제 안 했어"), []], ["어제 본 신발 오늘 8만원에 샀어", TEXT.two_dates("어제", "12월 1일", "오늘", "12월 2일"), []],
+  // 장면: 응답 예산을 넘긴 늦은 답도 같은 되묻기이고 저장이 없다. 저장되는 말은 ‘늦어지고 있어요’ 뒤에 저장된다(같은 날이면 ‘오늘기록’ 단추 그대로).
+  const LATE = [["점심 9000원 결제 안 했어", TEXT.not_done("결제 안 했어"), []], ["어제 본 신발 오늘 8만원에 샀어", TEXT.two_dates("어제", D1, "오늘", D2), []],
     ["10만원 보내려다가 1만원만 보냈어", TEXT.intent("보내려다가", "10만원"), []], ["7천원씩 두 번 결제", TEXT.repeat("7천원씩 두 번"), []],
-    ["12만원짜리 운동화 50% 할인해서 샀어", TEXT.list_price("12만원"), []], ["삼성카드 1230 결제 5000원", "기록 저장 확인이 조금 늦어지고 있어요", [e(5000)]],
-    ["점심 9000원 결제했어", "기록 저장 확인이 조금 늦어지고 있어요", [e(9000)]]];
+    ["12만원짜리 운동화 50% 할인해서 샀어", TEXT.list_price("12만원"), []], ["신한카드 5000 3000원", TEXT.card_digits("신한카드", "5000"), []],
+    ["삼성카드 1230 결제 5000원", "기록 저장 확인이 조금 늦어지고 있어요", [e(5000)]], ["점심 9000원 결제했어", "기록 저장 확인이 조금 늦어지고 있어요", [e(9000)]]];
   for (const [said, head, rows] of LATE) {
     const r = await run(`late-${said}`, path, [said], { late: true });
     const reply = r.replies[0];
     check(() => ok(reply.result === "deferred" && reply.text.startsWith(head), `${path} 늦은 답 ‘${said}’: ${reply.result} — ${JSON.stringify(reply.text.slice(0, 50))}`), "late");
     check(() => eq(JSON.stringify(r.addedPerTurn[0]), JSON.stringify(rows), `${path} 늦은 답 ‘${said}’: 뒤 작업이 끝난 뒤 기록`), "late");
+    if (rows.length) check(() => ok(reply.text.includes("‘오늘기록’") && reply.labels.includes("오늘기록"), `${path} 늦은 답 ‘${said}’: 같은 날의 확인 단추 ‘오늘기록’ — ${JSON.stringify(reply.labels)}`), "late");
+  }
+  // 장면: 12-31 23:59:59.900 에 받은 말의 늦은 답을 자정 뒤에 만든다. 판정·확인 단추는 받은 때의 날(본 처리가 저장한 날)로 센다(검토 — 앞 코드는 다음 날로 다시 해석해
+  // ‘어제’ 12월 31일·‘오늘’ 1월 1일로 답하고, 12-02 에 저장된 ‘2일 …’ 을 앞날이라 저장하지 않았다고 답했다). 받은 날의 기록은 다음 날의 ‘오늘기록’ 이 아니라 날짜로 가리킨다.
+  const MIDNIGHT = [["어제 본 신발 오늘 8만원에 샀어", [], TEXT.two_dates("어제", "12월 30일", "오늘", "12월 31일"), null],
+    ["점심 9000원", [e(9000, "2026-12-31")], "기록 저장 확인이 조금 늦어지고 있어요", "2026-12-31 기록"],
+    ["2일 미용실 30000원", [e(30000, "2026-12-02")], "기록 저장 확인이 조금 늦어지고 있어요", "2026-12-02 기록"],
+    ["어제 커피 4500원", [e(4500, "2026-12-30")], "기록 저장 확인이 조금 늦어지고 있어요", "2026-12-30 기록"],
+    ["내일 관리비 15만원", [e(150000, "2027-01-01")], "기록 저장 확인이 조금 늦어지고 있어요", "2027-01-01 기록"]];
+  for (const [said, rows, head, command] of MIDNIGHT) {
+    const r = await run(`midnight-${said}`, path, [said], { midnight: true });
+    const reply = r.replies[0];
+    check(() => ok(r.bumped && reply.result === "deferred", `${path} 자정 늦은 답 ‘${said}’: 늦은 답이고 처리 중 자정을 넘김 — ${reply.result}`), "midnight");
+    check(() => eq(JSON.stringify(r.addedPerTurn[0]), JSON.stringify(rows), `${path} 자정 늦은 답 ‘${said}’: 받은 날로 저장`), "midnight");
+    check(() => ok(command ? reply.text.startsWith(head) : reply.text === head, `${path} 자정 늦은 답 ‘${said}’: 답 글 — ${JSON.stringify(reply.text.slice(0, 70))}`), "midnight");
+    if (command) check(() => ok(reply.text.includes(`‘${command}’`) && JSON.stringify(reply.labels) === JSON.stringify([command]), `${path} 자정 늦은 답 ‘${said}’: 확인 단추 ‘${command}’ — ${JSON.stringify(reply.labels)}`), "midnight");
   }
 }
 
-// 판정 시간: 같은 씨앗을 되풀이한 350자·1,400자 글(1,500자 상한 아래)의 판정 시간 비가 8배 이하(길이 4배 — 제곱이면 16배). 새 꼴이 끝까지 도는 씨앗을 고른다.
+// 판정 시간(Codex 검토: 앞 검사는 한 행·300자로 자른 글만 쟀다): 실제 여러 줄 글을 해석기(parseMultipleTransactions)로 읽은 행으로 저장 직전 안전망 전체를 잰다.
+//  ① 줄마다 금액이 다른 같은 꼴의 줄을 25줄 안팎과 100줄 안팎(1,500자 아래 — 안전망이 보는 글 길이 상한)으로 늘려 판정 시간 비가 8배 이하(줄 4배 — 제곱이면 16배).
+//  ② 한 줄 글(한 기록 — 기록의 글이 받은 글 전체)의 350자·1,400자 판정 시간 비도 8배 이하. ③ 100줄 안팎 글의 판정이 TIME_ABS_MS 이하(제곱으로 번지는 꼴을 잡는 넉넉한 상한 —
+//  이 컴퓨터에서 잰 값은 마지막 줄 앞에 적는다. 같은 글의 해석기 시간도 함께 적는다).
+// 판정의 낱말이 줄마다 있어 기록마다 금액 자리를 찾게 하는 줄을 고른다(아무 꼴도 맞지 않아 끝까지 본다). 꼴이 맞는 줄은 첫 기록에서 멈춘다.
 const GUARD_URL = new URL("../src/modules/kakao/request-guards.js", import.meta.url).href;
+const PARSER_URL = new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href;
 const { kakaoRecordGuardV229120: guardFn } = await import(GUARD_URL);
-// 금액 자리가 많은데 아무 꼴도 맞지 않는 씨앗(‘1000 ’·‘정가 1000 ’·‘어제 ’)이 모든 자리를 끝까지 본다. 꼴이 맞는 씨앗은 첫 자리에서 멈춘다.
+const { parseMultipleTransactions } = await import(PARSER_URL);
+const TIME_LINES = ["어제 1000원짜리 오늘 안", "어제 1000원씩 오늘 안", "어제 커피 1000원 오늘", "빵 1000원짜리 아직", "커피 1000원 아직 안 먹음", "정가 1000원 빵",
+  "반값 1000원 빵", "신한카드 1000원 결제", "점심 1000원 결제함", "카드 1000 결제 2000원"];
 const TIME_SEEDS = ["1만원 보내려다가 ", "1000원씩 두 번 ", "1000원짜리 할인 ", "1000 20% 할인 ", "어제 오늘 ", "어제 ", "결제 안 했어 ", "아직 ", "1000 ", "1000원 ", "려다 ", "씩 ", "반값 ", "정가 1000 ", "1만 2천 ", "할인 "];
 const TIME_FLOOR_MS = 0.05;
-const timeRows = (text) => [{ transaction_date: TODAY, amount: 1000, type: "expense", memo: text.slice(0, 160), raw_text: text.slice(0, 300) }];
+const TIME_ABS_MS = 25;
 function guardTime(text) {
-  const rows = timeRows(text);
+  const rows = parseMultipleTransactions(text, {});
   guardFn(text, rows, TODAY);
   const started = performance.now();
   guardFn(text, rows, TODAY);
-  const reps = Math.max(1, Math.min(64, Math.ceil(2 / Math.max(performance.now() - started, 0.001))));
+  const reps = Math.max(1, Math.min(64, Math.ceil(20 / Math.max(performance.now() - started, 0.001)))); // 한 묶음 약 20ms — 한 번만 재면 쓰레기 수거 하나에 흔들린다
   let best = Infinity;
   for (let batch = 0; batch < 5; batch += 1) {
     const at = performance.now();
     for (let i = 0; i < reps; i += 1) guardFn(text, rows, TODAY);
     best = Math.min(best, (performance.now() - at) / reps);
   }
-  return best;
+  return { best, rows: rows.length };
+}
+const parseTime = (text) => { const at = performance.now(); for (let i = 0; i < 3; i += 1) parseMultipleTransactions(text, {}); return (performance.now() - at) / 3; };
+// 줄마다 금액을 달리 적는다(같은 줄이 되풀이되면 한 번의 판정 안에서 금액 자리를 다시 쓰므로 실제보다 빠르게 잰다).
+const lineBody = (line, n) => Array.from({ length: n }, (_, i) => line.replace("1000", String(1000 + i * 10))).join("\n");
+let slowest = { ms: 0, label: "", rows: 0, chars: 0, parse: 0 };
+const ratioCheck = (label, makeShort, makeLong, minRows) => {
+  let short = guardTime(makeShort()), long = guardTime(makeLong());
+  // 다른 일에 밀린 한 구간의 잡음으로 실패하지 않게, 기준을 넘으면 두 번까지 다시 재어 가장 짧은 값을 쓴다(길이의 제곱이면 다시 재도 넘는다).
+  for (let again = 0; again < 2 && (Math.max(long.best, TIME_FLOOR_MS) > 8 * Math.max(short.best, TIME_FLOOR_MS) || long.best > TIME_ABS_MS); again += 1) {
+    short = { ...short, best: Math.min(short.best, guardTime(makeShort()).best) };
+    long = { ...long, best: Math.min(long.best, guardTime(makeLong()).best) };
+  }
+  const text = makeLong();
+  check(() => ok(long.rows >= minRows, `${label}: 해석기가 읽은 행 ${long.rows}개(${minRows}개 이상, ${text.length}자)`), "time");
+  check(() => ok(text.length <= 1500, `${label}: 글 ${text.length}자가 안전망이 보는 길이(1,500자) 이하`), "time");
+  check(() => ok(Math.max(long.best, TIME_FLOOR_MS) <= 8 * Math.max(short.best, TIME_FLOOR_MS), `${label}: 긴 글 ${long.best.toFixed(3)} ms 가 짧은 글 ${short.best.toFixed(3)} ms 의 8배 이하(길이 4배, 제곱이면 16배)`), "time");
+  check(() => ok(long.best <= TIME_ABS_MS, `${label}: 긴 글 판정 ${long.best.toFixed(3)} ms 가 ${TIME_ABS_MS} ms 이하`), "time");
+  if (long.best > slowest.ms) slowest = { ms: long.best, label, rows: long.rows, chars: text.length, parse: parseTime(text) };
+};
+for (const line of TIME_LINES) {
+  const n = Math.min(100, Math.floor(1500 / (line.length + 2))); // 줄 길이에 따라 78~100줄 — 줄마다 기록이 하나 이상이다
+  ratioCheck(`여러 줄 ‘${line}’`, () => lineBody(line, Math.floor(n / 4)), () => lineBody(line, n), n);
+}
+{
+  const mixed = (n) => Array.from({ length: n }, (_, i) => TIME_LINES[i % TIME_LINES.length].replace("1000", String(1000 + i * 10))).join("\n").slice(0, 1500);
+  ratioCheck("여러 줄 섞음", () => mixed(25), () => mixed(100), 90);
 }
 const timeBody = (seed, n) => seed.repeat(Math.ceil(n / seed.length)).slice(0, n);
-// 두 꼴: 끝에 금액이 있는 글(모든 가족이 돈다)과 금액 하나 뒤에 씨앗이 길게 이어지는 글(1번의 꼬리 판정이 가장 긴 꼬리를 본다).
+// 한 줄 글 두 꼴: 끝에 금액이 있는 글과 금액 하나 뒤에 씨앗이 길게 이어지는 글(1번의 꼬리 판정이 가장 긴 꼬리를 본다).
 const TIME_SHAPES = [["끝 금액", (body) => `커피 1000원 ${body} 빵 3000`], ["긴 꼬리", (body) => `커피 1000원 ${body}`]];
 for (const [label, shape] of TIME_SHAPES) {
-  for (const seed of TIME_SEEDS) {
-    let short = guardTime(shape(timeBody(seed, 350)));
-    let long = guardTime(shape(timeBody(seed, 1400)));
-    // 다른 일에 밀린 한 구간의 잡음으로 실패하지 않게, 기준을 넘으면 두 번까지 다시 재어 가장 짧은 값을 쓴다(길이의 제곱이면 다시 재도 넘는다).
-    for (let again = 0; again < 2 && Math.max(long, TIME_FLOOR_MS) > 8 * Math.max(short, TIME_FLOOR_MS); again += 1) {
-      short = Math.min(short, guardTime(shape(timeBody(seed, 350))));
-      long = Math.min(long, guardTime(shape(timeBody(seed, 1400))));
-    }
-    check(() => ok(Math.max(long, TIME_FLOOR_MS) <= 8 * Math.max(short, TIME_FLOOR_MS), `${label} 씨앗 ${JSON.stringify(seed)}: 1,400자 ${long.toFixed(3)} ms 가 350자 ${short.toFixed(3)} ms 의 8배 이하(길이 4배, 제곱이면 16배)`), "time");
-  }
+  for (const seed of TIME_SEEDS) ratioCheck(`한 줄 ${label} 씨앗 ${JSON.stringify(seed)}`, () => shape(timeBody(seed, 350)), () => shape(timeBody(seed, 1400)), 1);
 }
 
 if (failures.length) {
@@ -269,4 +393,5 @@ if (failures.length) {
   for (const line of failures.slice(0, 80)) console.error(`  - ${line}`);
   process.exit(1);
 }
+console.log(`판정 시간(이 컴퓨터): 가장 느린 글 ${slowest.label} — ${slowest.rows}행 ${slowest.chars}자 ${slowest.ms.toFixed(3)} ms (같은 글의 해석기 ${slowest.parse.toFixed(2)} ms)`);
 done();

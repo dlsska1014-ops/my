@@ -134,8 +134,24 @@ function withKstNowScope(task) {
   return task();
 }
 
+// V22.9.153(Codex 검토 P2): 카카오 늦은 답(kakao/request-guards.js kakaoDeferredReply)은 응답 예산(약 4초)이 지난 뒤에 글을 다시 해석하고 안전망을 본다.
+// 자정을 넘기면 다음 날로 읽어, 본 처리(받은 때의 날로 저장·판정)와 다른 날짜·다른 판정을 답했다(‘2일 미용실 30000원’ 을 12-02 로 저장하고 늦은 답은 ‘1월 2일, 아직 오지
+// 않은 날’ 이라 저장하지 않았다고 함 — V22.9.120 부터). 동기 작업 한 번(task) 동안만 ‘지금’ 을 받은 때(ms)로 둔다. await 가 없는 작업이라 다른 요청이 끼어들지 않고,
+// 끝나면(오류여도) 앞 값으로 돌린다. 시각이 없으면(0) 그대로 부른다.
+let kstNowAtMsV229153 = 0;
+function withKstNowAtV229153(ms, task) {
+  if (!(Number.isFinite(ms) && ms > 0)) return task();
+  const before = kstNowAtMsV229153;
+  kstNowAtMsV229153 = ms;
+  try { return task(); } finally { kstNowAtMsV229153 = before; }
+}
+// V22.9.153: 답을 만드는 지금의 KST 날(YYYY-MM-DD) — 위에서 받은 때로 둔 ‘지금’ 과 상관없다. 사용자가 그 답을 읽는 날이라 ‘오늘기록’ 단추가 가리키는 날이다.
+function kstReplyTodayV229153() {
+  return new Date(qaFixedNowMs() + 32400000).toISOString().slice(0, 10);
+}
+
 function nowKstDate() {
-  const kst = new Date(qaFixedNowMs() + 32400000);
+  const kst = new Date((kstNowAtMsV229153 || qaFixedNowMs()) + 32400000);
   return new Date(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate(), kst.getUTCHours(), kst.getUTCMinutes(), kst.getUTCSeconds());
 }
 
@@ -213,8 +229,9 @@ function detectPaymentMethod(text) {
 }
 // @build:exports-start
 export {
-  addDays, currentMonthKst, detectPaymentMethod, extractDate, formatDate, normalizeDateValue,
-  normalizePaymentMethod, nowKstDate, parseDateStrict, qaFixedNowMs, resolveWeekdayPhrase, safeYmd,
-  validMonth, weekdayIndexOfYmd, withKstNowScope,
+  addDays, currentMonthKst, detectPaymentMethod, extractDate, formatDate, kstReplyTodayV229153,
+  normalizeDateValue, normalizePaymentMethod, nowKstDate, parseDateStrict, qaFixedNowMs,
+  resolveWeekdayPhrase, safeYmd, validMonth, weekdayIndexOfYmd, withKstNowAtV229153,
+  withKstNowScope,
 };
 // @build:exports-end
