@@ -17,7 +17,8 @@ import {
 } from "../import/flexible-import-parser.js";
 import {
   attachSpenderNames, fetchAdminRows, fetchAdminRowsRange, fetchHouseholdMembers,
-  fetchPostgrestRows, isRowLimitExceededError, isRowsChangedDuringReadError, memberNameMap,
+  fetchPostgrestRows, isRowLimitExceededError, isRowsChangedDuringReadError,
+  legacyMemberLabelsV229151, memberNameMap,
 } from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
@@ -188,10 +189,25 @@ function buildMyImportMemberLookup(members = []) {
     const key = keyOf(member.nickname);
     if (!labelKeys.has(key)) add(member.nickname, member);
     else if (key && !(lookup.get(key) || []).includes(member)) sharedNickname.add(key);
+    // V22.9.152 검토: 별명을 정한 사람의 원래 이름(base_nickname)이 다른 사람의 이름표와 같아도 확인 후 저장이다 — 그 사람이 별명을 정하기 전에
+    // 내보낸 백업이면 그 이름은 그 사람의 행이다(nickname 에는 별명이 덮여 있어 예전에는 보지 못했다).
+    const baseKey = typeof member.base_nickname === "string" ? keyOf(member.base_nickname) : "";
+    if (baseKey && baseKey !== key && labelKeys.has(baseKey) && !(lookup.get(baseKey) || []).includes(member)) sharedNickname.add(baseKey);
+  }
+  // V22.9.152 검토: 이 판 전 규칙의 이름표(legacyMemberLabelsV229151, 별명 그대로·보이는 이름끼리 번호) — 그 판들이 내보낸 백업의 지출자 칸이
+  // 지금 규칙으로는 다른 사람을 가리키면 그 행의 지출자를 정하지 않는다(prepareMyImportEntry).
+  const legacy = new Map();
+  for (const [id, label] of Object.entries(legacyMemberLabelsV229151(members))) {
+    const member = safeArray(members).find((item) => String(item?.user_id || "").trim() === id);
+    const key = keyOf(label);
+    if (!member || !key) continue;
+    if (!legacy.has(key)) legacy.set(key, []);
+    legacy.get(key).push(member);
   }
   lookup.sharedNickname = sharedNickname;
   lookup.numbered = numbered;
   lookup.labels = labels;
+  lookup.legacy = legacy;
   return lookup;
 }
 
@@ -216,7 +232,17 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
-    if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
+    // V22.9.152 검토: 이 판 전 규칙의 이름표로는 다른 사람(또는 여럿)을 가리키는 이름이면 지출자를 정하지 않는다. 언제 내보낸 백업인지 알 수 없어
+    // 지금 규칙으로 고르면 다른 분의 기록이 될 수 있다 — 앞사람이 이름을 정한 가계부에서 이 판 전에 내보낸 ‘카카오사용자 2’ 는 지금 규칙의 셋째 사람이고,
+    // 지금 규칙의 ‘카카오사용자 2’ 는 둘째 사람이다. 행은 지출자 확인 필요로 빼고, 지출자 칸을 지금 이름으로 고쳐 다시 분석하게 한다.
+    // 두 규칙이 같은 사람(들)을 가리키면 백업한 때와 다를 것이 없으니 보통 길로 간다 — 한 사람이면 그 사람, 대소문자만 다른 ‘Mina’·‘mina’ 처럼
+    // 여럿이면 예전처럼 지출자 오류다(그때는 ‘확인 필요’ 가 아니다).
+    const legacyMatches = memberLookup.legacy?.get(key) || [];
+    const matchedIds = (list) => [...new Set(list.map((member) => String(member?.user_id || "")))].sort().join("|");
+    if (legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
+      errorCode = "ambiguous_spender";
+      warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 백업한 때의 이름 규칙에 따라 다른 참여자를 가리킬 수 있어 정하지 않았습니다. 지출자 칸을 지금 이름으로 고친 뒤 다시 분석해 주세요.`);
+    } else if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
       warnings.push(`지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
       spender = "";
@@ -826,7 +852,13 @@ async function handleMyImport(request, env) {
   const outcomes = parsed.rejected.slice();
   let limited = 0;
   const skipDuplicates = form.get("skip_duplicates") === "1";
-  const members = await fetchHouseholdMembers(env, selected.id);
+  // V22.9.152 검토: 지출자 칸을 이름표로 찾으므로 별명을 읽지 못하면(빈 별명으로 보면 다른 사람의 이름표가 된다) 분석하지 않는다.
+  let members;
+  try { members = await fetchHouseholdMembers(env, selected.id, { strict: true }); }
+  catch (error) {
+    rememberOpsEvent({ kind: "my_import_members_unavailable", severity: "warn", path: "/my/import", method: "POST", detail: safeError(error) });
+    return mappingError("참여자 이름을 지금 확인하지 못해 분석하지 않았습니다. 잠시 뒤 다시 분석해 주세요.", 503);
+  }
   const actor = members.find(member => String(member.user_id) === userId);
   if (!actor || !canWriteMyHousehold(actor.role)) return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&err=write_not_allowed`);
   const memberLookup = buildMyImportMemberLookup(members);
@@ -841,7 +873,7 @@ async function handleMyImport(request, env) {
   const matcher = createImportDuplicateMatcher(duplicateCandidates, ownIds);
   for (const entry of parsed.accepted) {
     const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
-    if (prepared.error_code) { const rejected = importRejection("invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; outcomes.push(rejected); continue; }
+    if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
     const matched = savedBefore || (skipDuplicates && matcher.consume(prepared.row, prepared.spender_explicit));
     if (matched) {

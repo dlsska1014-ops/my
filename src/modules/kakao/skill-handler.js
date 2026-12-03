@@ -58,7 +58,7 @@ import {
 import {
   clearKakaoFlowState, completeKakaoFlowState, getKakaoFlowState, isKakaoBudgetSetupCommand,
   isKakaoCreateFlowCommand, isKakaoGuidedCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand,
-  isKakaoStartCommand, isUnsafeKakaoNameInputV2254, kakaoBudgetRootQuickReplies,
+  isKakaoStartCommand, isUnsafeKakaoMemberAliasInputV229152, kakaoBudgetRootQuickReplies,
   kakaoCreateKindQuickReplies, kakaoFlowStateKey, kakaoStartQuickReplies,
   parseDirectMemberAliasCommand, saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
@@ -74,10 +74,11 @@ import {
   sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
 } from "./household-budget-commands.js";
 import {
-  KAKAO_SKILL_MAX_BODY_BYTES, handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
-  kakaoMemberAliasChangedHeadV229152, kakaoMemberAliasQuickRepliesV229152,
-  kakaoMemberAliasRejectedTextV229152, kakaoMemberAliasSavedLineV229152,
-  kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
+  KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, KAKAO_SKILL_MAX_BODY_BYTES,
+  handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
+  isKakaoMemberAliasRosterUnavailableV229152, kakaoMemberAliasChangedHeadV229152,
+  kakaoMemberAliasQuickRepliesV229152, kakaoMemberAliasRejectedTextV229152,
+  kakaoMemberAliasSavedLineV229152, kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
 } from "./guided-flows.js";
 import { saveKakaoParsedTransactionsReply } from "./transaction-save.js";
 import {
@@ -1116,7 +1117,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(ambiguityReply.text, ambiguityReply.quickReplies || []);
   }
 
-  const directAlias = strongTransactionInput ? "" : parseDirectMemberAliasCommand(utterance);
+  // V22.9.152 검토: 이름을 묻는 흐름이 열려 있으면 명령째 보낸 답(‘내 이름 엄마’)도 그 흐름이 받는다(아래 handleHouseholdGuidedFlow) — 예전에는 이 길이
+  // 먼저 흐름을 새로 저장해 다시 묻는 횟수가 늘 처음으로 돌아갔다(다른 분이 쓰는 이름을 세 번 보내도 계속 물었다).
+  const memberAliasFlowOpen = activeFlowBeforeRouting?.flow === "member_alias";
+  const directAlias = strongTransactionInput || memberAliasFlowOpen ? "" : parseDirectMemberAliasCommand(utterance);
   if (directAlias) {
     // V22.9.152: 바로 저장하는 길도 단계형 흐름과 같은 이름 검사(두 글자 이상·명령어·코드·금액이 아닌 말)를 거친다 — 예전에는 검사 없이 저장해
     // ‘내 이름 정산’·‘내 이름 취소’ 도 이름이 됐다(‘내 이름 5000원’ 은 이름 명령보다 기록 판정이 먼저라 앞 판부터 기록이다). 걸리거나 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 이름을 묻는 단계로 넘긴다.
@@ -1124,20 +1128,23 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
       return kakaoText(text, kakaoMemberAliasQuickRepliesV229152(nickname));
     };
-    if (directAlias.length < 2 || isKakaoGuidedCommand(directAlias) || isUnsafeKakaoNameInputV2254(directAlias)) return askAliasAgain("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠");
+    if (directAlias.length < 2 || isKakaoGuidedCommand(directAlias) || isUnsafeKakaoMemberAliasInputV229152(directAlias)) return askAliasAgain("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠");
+    let savedAliases;
     try {
-      await saveMemberAlias(env, household.id, user.id, directAlias);
+      savedAliases = await saveMemberAlias(env, household.id, user.id, directAlias);
     } catch (err) {
+      if (isKakaoMemberAliasRosterUnavailableV229152(err)) return kakaoText(KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, [["이번달요약", "이번달요약"]]);
       const again = kakaoMemberAliasRejectedTextV229152(err);
       if (!again) throw err;
       return askAliasAgain(again);
     }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
     return kakaoText(`✅ 가계부: ${household.name}
-${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAliasSavedLineV229152(directAlias)}` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
+${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAliasSavedLineV229152(directAlias, savedAliases?.othersRenamedV229152 === true)}` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
   }
 
-  if (!strongTransactionInput && isKakaoMemberAliasCommand(utterance)) {
+  // V22.9.152 검토: 열린 이름 흐름에 명령째 보낸 답(‘내 이름 엄마’)은 위처럼 흐름이 받는다 — 이 길이 흐름을 새로 열어 이름을 다시 묻지 않게.
+  if (!strongTransactionInput && !(memberAliasFlowOpen && parseDirectMemberAliasCommand(utterance)) && isKakaoMemberAliasCommand(utterance)) {
     await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
     return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", kakaoMemberAliasQuickRepliesV229152(nickname));
   }

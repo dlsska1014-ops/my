@@ -8,6 +8,11 @@
 // 4부 = 웹에서 이름 저장(내 설정·참여자 관리·가계부 만들기)과 저장 함수(saveMemberAlias)의 거절 이유 코드, 백업 가져오기의 번호 붙은 이름 표시.
 // 5부 = 내 계정·보안 카카오 본인 확인: 로그인과 같은 판정(링크로 이어진 카카오도 통과, 통합된 계정은 주 계정, 남의 카카오는 거절), 실패 코드 다섯의 문장,
 //       카카오 로그인이 없는 계정의 단추·안내, 성공 뒤의 안내, 웹 로그인이 대표 카카오를 덮어쓰지 않음(빈 새 계정이 생기지 않음).
+// 검토(Codex 처음 검토) 뒤 더한 것: 같은 시각에 들어온 사람의 번호(사람 id 순 — 고른 번호가 저장된 사람까지), 예전에 겹치게 저장된 별명의 저장 답·
+//       이름 답, ‘(나간 구성원)’ 꼴 예약, 정산·환급·참여자 관리 칸의 이름, 이 판 전에 내보낸 백업(예전 번호와 지금 번호가 다른 사람을 가리키면 지출자
+//       확인 — 저장된 사람 id 까지), 이름 명령의 붙여 쓴 끝말·부탁 말·영문 이름·열린 흐름의 다시 묻는 횟수, 본인 확인은 이 계정에 바로 이어진 카카오만
+//       (믿는 별칭만 — 통합된 계정은 시작 화면과 같게 받지 않음), 저장 오류 화면의 계정 상태, 확인 뒤 1번 칸, 웹 연결 코드로 확인한 뒤 돌아오기,
+//       로그인이 끝난 경우의 이유(로그인 화면까지 따라가 본다).
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -134,12 +139,31 @@ const randomMembers = () => {
   ok(reverse.A === "아빠" && reverse.B === "카카오사용자 2" && reverse.C === "카카오사용자 3", "1부 명단을 어떤 순서로 넘겨도 같은 이름이다(참여 시각으로 센다)");
 }
 {
-  const yes = ["카카오사용자", "카카오사용자 2", "카카오 사용자 12", "구성원", "구성원3", "관리자", "이전 구성원", "이전 구성원 2", "나간 구성원", "미지정", "사용자", "가계부사용자 3", "USER", "unknown", "내", "나", "카카오사용자(나간 구성원)", " ", ""];
-  const no = ["민지", "카카오", "사용자님", "구성원들", "관리자님", "아빠", "Bin", "나나", "내사랑", "미지정이", "카카오사용자님", "user1a"];
+  const yes = ["카카오사용자", "카카오사용자 2", "카카오 사용자 12", "구성원", "구성원3", "관리자", "이전 구성원", "이전 구성원 2", "나간 구성원", "미지정", "사용자", "가계부사용자 3", "USER", "unknown", "내", "나", "카카오사용자(나간 구성원)", "서연(나간 구성원)", "아빠 (나간 구성원)", " ", ""];
+  const no = ["민지", "카카오", "사용자님", "구성원들", "관리자님", "아빠", "Bin", "나나", "내사랑", "미지정이", "카카오사용자님", "user1a", "나간사람", "서연(나간)"];
   const wrongYes = yes.filter((name) => !rows.isDefaultMemberNameShapeV229152(name));
   const wrongNo = no.filter((name) => rows.isDefaultMemberNameShapeV229152(name));
   ok(!wrongYes.length && !wrongNo.length, `1부 기본 이름 꼴 판정(맞는 꼴 ${yes.length}·아닌 꼴 ${no.length} — 틀린 것 ${JSON.stringify([wrongYes, wrongNo])})`);
   ok(rows.usableMemberAliasV229152(" 아빠 ") === "아빠" && rows.usableMemberAliasV229152("카카오사용자 2") === "" && rows.usableMemberAliasV229152(undefined) === "", "1부 쓸 수 있는 별명만 남긴다(앞뒤 공백 제거, 기본 이름 꼴·빈 값은 빈 글)");
+}
+{
+  // 검토 P1-6: 같은 시각에 들어온 사람은 사람 id 순(명단을 읽은 순서와 상관없이) — 이름을 정한 사람도 그 자리를 차지한다.
+  const K = "카카오사용자";
+  const tie = [member("u-b", K, "", 0), member("u-c", K, "아빠", 0), member("u-a", K, "", 0, "owner")];
+  const one = rows.memberNameMap(tie), two = rows.memberNameMap([...tie].reverse());
+  ok(JSON.stringify(one) === JSON.stringify(two) && one["u-a"] === "카카오사용자 1" && one["u-b"] === "카카오사용자 2" && one["u-c"] === "아빠", `1부 같은 시각에 들어온 사람은 사람 id 순 — 명단을 어느 순서로 넘겨도 같다(${JSON.stringify(one)} · ${JSON.stringify(two)})`);
+  // 검토 P1-5: 예전에 저장된 ‘서연(나간 구성원)’ 별명은 쓰지 않아 나간 사람 ‘서연’ 의 이름과 겹치지 않는다.
+  const leftSeo = { user_id: "L", nickname: "서연", base_nickname: "서연", role: "left", created_at: stamp(0) };
+  const seoLabels = rows.memberNameMap([leftSeo, member("M", K, "서연(나간 구성원)", 1, "owner"), member("N", K, "", 2)]);
+  ok(seoLabels.M === "카카오사용자 1" && seoLabels.N === "카카오사용자 2" && !["M", "N"].some((id) => seoLabels[id].includes("나간 구성원")) && new Set(Object.values(seoLabels)).size === 3, `1부 예전에 저장된 ‘서연(나간 구성원)’ 별명은 쓰지 않아 나간 사람 이름과 겹치지 않는다(${JSON.stringify(seoLabels)})`);
+  // 검토 P1-1: 이 판 전 규칙의 이름표(백업 가져오기가 예전 백업을 읽을 때 쓴다) — 저장된 별명 그대로(기본 이름 꼴 포함), 보이는 이름끼리 번호.
+  const stored = (m, value) => Object.defineProperty(m, "storedAliasV229152", { value });
+  const room = [stored(member("A", K, "아빠", 0, "owner"), "아빠"), stored(member("B", K, "", 1), ""), stored(member("C", K, "", 2), "")];
+  const legacyRoom = rows.legacyMemberLabelsV229151(room);
+  ok(legacyRoom.A === "아빠" && legacyRoom.B === "카카오사용자 1" && legacyRoom.C === "카카오사용자 2", `1부 이 판 전 규칙: 맨 앞 사람이 이름을 정한 방은 뒤 사람이 1·2(${JSON.stringify(legacyRoom)})`);
+  const minji = [stored(member("P", "민지", "", 0, "owner"), ""), stored(member("Q", "민지", "", 1), ""), stored(member("R", "민지 1", "카카오사용자", 2), "카카오사용자")];
+  const legacyMinji = rows.legacyMemberLabelsV229151(minji), nowMinji = rows.memberNameMap(minji);
+  ok(legacyMinji.P === "민지 1" && legacyMinji.Q === "민지 2" && legacyMinji.R === "카카오사용자" && nowMinji.R !== "카카오사용자", `1부 이 판 전 규칙은 기본 이름 꼴로 저장된 예전 별명도 그때처럼 쓴다(예전 ${JSON.stringify(legacyMinji)} · 지금 ${JSON.stringify(nowMinji)})`);
 }
 
 // ─── 3부(순수 함수). 이름 명령 해석 ───────────────────────────────────────────────────────────
@@ -149,23 +173,36 @@ const randomMembers = () => {
     "민지로 이름 바꿔줘": "민지", "내 이름은 민지야": "민지", "내 이름은 민지예요": "민지", "닉네임 민지로 변경해줘": "민지", "내 이름 민지": "민지",
     "이름 민지": "민지", "내 이름 민지로 변경": "민지", "나를 민지라고 불러줘": "민지", "민지로 표시해줘": "민지", "내 이름 수정이": "수정이",
     "내 이름 은해": "은해", "내 이름 해원": "해원", "내 이름 소야": "소야", "내 이름 바꿔 민지로": "",
+    // 검토: 붙여 쓴 ‘해’ 는 이름의 끝(세 글자 이름도), ‘예요’·‘입니다’ 는 떼고, 영문 이름도 꺼낸다. 부탁 말·이름 자리가 없는 말은 이름이 아니다.
+    "내 이름 송은해": "송은해", "내 이름 지해": "지해", "내 이름 알파예요": "알파", "내 이름 Alice": "Alice", "내 이름 Jenny": "Jenny",
+    "이름 변경 부탁해요": "", "이름을 바꿔 주세요": "", "이름 좀 바꿔줘": "", "내 이름 송은 해": "송은",
   };
   const wrong = Object.entries(direct).filter(([text, alias]) => flow.parseDirectMemberAliasCommand(text) !== alias).map(([text, alias]) => `${text}→${flow.parseDirectMemberAliasCommand(text)}(기대 ${alias})`);
   ok(!wrong.length, `3부 이름 명령에서 이름을 꺼낸다(${Object.keys(direct).length}문장 — 틀린 것 ${wrong.join(", ")})`);
-  const fragments = ["내 이름 바꿔줘", "닉네임 바꿔줘", "내 이름 변경해줘", "내 이름 바꿀래", "내 이름 설정해주세요", "별명 바꿔줘", "내 이름 수정해줘", "표시명 변경해 주세요", "이름 뭐야", "닉네임 알려줘", "내 이름 고쳐줘"];
+  const fragments = ["내 이름 바꿔줘", "닉네임 바꿔줘", "내 이름 변경해줘", "내 이름 바꿀래", "내 이름 설정해주세요", "별명 바꿔줘", "내 이름 수정해줘", "표시명 변경해 주세요", "이름 뭐야", "닉네임 알려줘", "내 이름 고쳐줘", "이름 변경 부탁해요", "이름을 바꿔 주세요", "이름 좀 바꿔줘", "내 이름 바꿔 주실래요"];
   const notAsked = fragments.filter((text) => flow.parseDirectMemberAliasCommand(text) !== "" || !flow.isKakaoMemberAliasCommand(text));
   ok(!notAsked.length, `3부 이름 자리가 명령의 일부뿐인 말은 이름으로 받지 않고 이름 바꾸기 명령으로 본다(${fragments.length}문장 — 틀린 것 ${notAsked.join(", ")})`);
   const plain = ["민지", "점심 12000원", "오늘 기록", "정산", "이름표 3000원"];
   const misread = plain.filter((text) => flow.isKakaoMemberAliasCommand(text) || flow.parseDirectMemberAliasCommand(text));
   ok(!misread.length, `3부 이름 명령이 아닌 말은 그대로다(틀린 것 ${misread.join(", ")})`);
-  const fragmentTable = { "바꿔줘": true, "변경해줘": true, "설정해주세요": true, "바꿀래": true, "수정": true, "수정해": true, "고쳐": true, "뭐야": true, "수정이": false, "은해": false, "해원": false, "지해": false, "변경희": false, "설하": false, "고은": false, "민지": false };
+  const fragmentTable = { "바꿔줘": true, "변경해줘": true, "설정해주세요": true, "바꿀래": true, "수정": true, "수정해": true, "고쳐": true, "뭐야": true, "부탁해요": true, "부탁드려요": true, "해주세요": true, "해주실래요": true, "수정이": false, "은해": false, "해원": false, "지해": false, "변경희": false, "설하": false, "고은": false, "민지": false, "해주": false, "해주원": false };
   const fragmentWrong = Object.entries(fragmentTable).filter(([text, want]) => flow.isMemberAliasCommandFragmentV229152(text) !== want).map(([text]) => text);
   ok(!fragmentWrong.length, `3부 명령의 일부 판정 — ‘수정’·‘바꿔줘’ 는 명령, ‘수정이’·‘은해’ 는 이름(틀린 것 ${fragmentWrong.join(", ")})`);
-  const answers = { "민지로 바꿔줘": "민지", "민지 로 해줘": "민지", "민지 해": "민지", "은해": "은해", "해원": "해원", "지해": "지해", "내 이름 민지로 바꿔줘": "민지", "이름은 민지": "민지", "민지예요": "민지", "준호입니다": "준호", "도윤이에요": "도윤", "소야": "소야" };
+  const answers = { "민지로 바꿔줘": "민지", "민지 로 해줘": "민지", "민지 해": "민지", "은해": "은해", "해원": "해원", "지해": "지해", "내 이름 민지로 바꿔줘": "민지", "이름은 민지": "민지", "민지예요": "민지", "준호입니다": "준호", "도윤이에요": "도윤", "소야": "소야", "해주": "해주", "알파예요": "알파", "내 이름 알파예요": "알파", "송은해": "송은해", "Alice": "Alice" };
   const answerWrong = Object.entries(answers).filter(([text, want]) => flow.parseMemberAliasAnswerV229152(text) !== want).map(([text, want]) => `${text}→${flow.parseMemberAliasAnswerV229152(text)}(기대 ${want})`);
   ok(!answerWrong.length, `3부 이름을 묻는 단계의 답에서 이름만 꺼낸다(틀린 것 ${answerWrong.join(", ")})`);
   ok(JSON.stringify(guided.kakaoMemberAliasQuickRepliesV229152("카카오사용자")) === JSON.stringify([["취소", "취소"]]) && JSON.stringify(guided.kakaoMemberAliasQuickRepliesV229152("민지")) === JSON.stringify([["민지", "민지"], ["취소", "취소"]]), "3부 이름을 물을 때 카카오 이름이 기본 이름 꼴이면 그 단추를 두지 않는다");
   ok(guided.kakaoMemberAliasChangedHeadV229152("서연", "변경") === "이 가계부에서 내 이름을 ‘서연’으로 변경했어요." && guided.kakaoMemberAliasChangedHeadV229152("민지", "설정") === "이 가계부에서 내 이름을 ‘민지’로 설정했어요." && guided.kakaoMemberAliasChangedHeadV229152("하늘", "설정") === "이 가계부에서 내 이름을 ‘하늘’로 설정했어요.", "3부 답의 조사는 이름의 받침으로 고른다(‘서연’으로·‘민지’로·ㄹ 받침 ‘하늘’로 — V146:S-2)");
+  // 검토 P3: 숫자로 끝나면 읽는 소리대로 — 일·칠·팔(ㄹ 받침)은 ‘로’, 삼·육·영은 ‘으로’, 이·사·오·구는 ‘로’.
+  const josaWant = { "민지1": "로", "민지7": "로", "민지8": "로", "민지3": "으로", "민지6": "으로", "민지0": "으로", "민지2": "로", "민지9": "로" };
+  const josaWrong = Object.entries(josaWant).filter(([name, want]) => guided.kakaoMemberAliasChangedHeadV229152(name, "변경") !== `이 가계부에서 내 이름을 ‘${name}’${want} 변경했어요.`).map(([name]) => name);
+  ok(!josaWrong.length, `3부 숫자로 끝나는 이름의 조사(틀린 것 ${josaWrong.join(", ")})`);
+  // 검토: ‘다른 분 이름은 그대로’ 는 저장할 때 견줘 본 결과가 그럴 때만.
+  ok(guided.kakaoMemberAliasSavedLineV229152("아빠") === "내가 전에 남긴 기록도 ‘아빠’ 이름으로 보여요. 다른 분 이름은 그대로예요." && guided.kakaoMemberAliasSavedLineV229152("아빠", true) === "내가 전에 남긴 기록도 ‘아빠’ 이름으로 보여요.\n나와 같은 이름이던 다른 분은 이름 뒤 번호가 바뀌었어요.", "3부 다른 분 이름이 바뀌었으면 ‘그대로’ 라고 하지 않는다");
+  // 검토: 내 이름 자리의 코드 판정은 실제 초대코드 꼴만(영문 이름은 받는다). 명령어·금액 꼴은 예전처럼 거른다.
+  const guardWant = { "Alice": false, "Jenny": false, "May": false, "minji99": false, "MICHELLE": false, "Jennifer": false, "STEPHANIE": false, "민지": false, "첫째": false, "둘째": false, "셋째": false, "다섯째": false, "AB2CD3EF": true, "ABCDEFGH": true, "ab2cd3ef": true, "정산": true, "오늘기록": true, "1번": true, "가족": true, "아니요": true };
+  const guardWrong = Object.entries(guardWant).filter(([text, want]) => flow.isUnsafeKakaoMemberAliasInputV229152(text) !== want).map(([text]) => text);
+  ok(!guardWrong.length, `3부 내 이름 자리 검사 — 영문 이름은 받고 초대코드 꼴·명령어는 거른다(틀린 것 ${guardWrong.join(", ")})`);
 }
 
 // ─── 2부. 단톡방 장면 ───────────────────────────────────────────────────────────────────────
@@ -206,7 +243,7 @@ await scene("2부 단톡방", async (fx) => {
   const dup = await say(fx, "내 이름 아빠", { user: B, room });
   ok(dup.text.startsWith("‘아빠’ 이름은 이 가계부의 다른 분이 쓰고 있어서 바꾸지 않았어요.\n다른 이름을 입력해 주세요.") && aliasesOf(fx, hid)[ids.B] === undefined, `2부 다른 분이 쓰는 이름은 저장하지 않고 다시 묻는다(${short(dup.text)})`);
   const shaped = await say(fx, "카카오사용자 3", { user: B, room });
-  ok(shaped.text.startsWith("‘카카오사용자 3’ 이름은 기본 이름(카카오사용자·구성원 등)과 헷갈려서 쓸 수 없어요.\n다른 이름을 입력해 주세요.") && aliasesOf(fx, hid)[ids.B] === undefined, `2부 이어서 보낸 기본 이름 꼴도 저장하지 않고 한 번 더 묻는다(${short(shaped.text)})`);
+  ok(shaped.text.startsWith("‘카카오사용자 3’ 이름은 기본 이름(카카오사용자·구성원 등)이나 ‘(나간 구성원)’ 이 붙은 이름과 헷갈려서 쓸 수 없어요.\n다른 이름을 입력해 주세요.") && aliasesOf(fx, hid)[ids.B] === undefined, `2부 이어서 보낸 기본 이름 꼴도 저장하지 않고 한 번 더 묻는다(${short(shaped.text)})`);
   const digits = await say(fx, "아빠2", { user: B, room });
   ok(digits.text.startsWith("‘아빠2’ 이름은 이 가계부의 다른 분이 쓰고 있어서 바꾸지 않았어요.") && digits.text.includes("이름 설정을 멈췄어요.") && aliasesOf(fx, hid)[ids.B] === undefined, `2부 다른 분 이름에 숫자만 붙인 이름도 거르고, 두 번째로 거르면 그 이유와 함께 멈춘다(${short(digits.text)})`);
   const named = await say(fx, "내 이름 엄마", { user: B, room });
@@ -221,6 +258,74 @@ await scene("2부 단톡방", async (fx) => {
   ok(aliasesOf(fx, hid)[ids.C] === "카카오사용자 1" && legacy.lines.includes("• 카카오사용자 3 → 아빠: 35,334원") && !legacy.text.includes("카카오사용자 1"), `2부 예전에 저장된 기본 이름 꼴 별명(‘카카오사용자 1’)은 쓰지 않는다(${personLines(legacy.lines).join(" | ")})`);
   const legacySave = await say(fx, "간식 2000원", { user: C, room });
   ok(legacySave.lines.includes("지출자: 카카오사용자 3"), `2부 그 사람의 저장 답 지출자도 자기 번호(${short(legacySave.text, 200)})`);
+});
+
+// 검토: 이 판 전에는 둘이 같은 별명을 저장할 수 있었다 — 저장 답도 요약·정산과 같은 번호, 그중 한 사람이 이름을 바꾸면 ‘그대로’ 라고 하지 않는다.
+await scene("2부 옛 겹친 별명", async (fx) => {
+  const room = key("room-dup"), A = key("A-dup"), B = key("B-dup"), C = key("C-dup");
+  await say(fx, "저녁 10만원", { user: A, room });
+  await say(fx, "커피 5000원", { user: B, room });
+  await say(fx, "택시 3000원", { user: C, room });
+  const hid = householdOf(fx, A);
+  const ids = { A: userOf(fx, A)?.id, B: userOf(fx, B)?.id, C: userOf(fx, C)?.id };
+  putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ [ids.A]: "민지", [ids.B]: "민지" }));
+  resetIsolateState();
+  const saveBefore = await say(fx, "점심 7000원", { user: B, room });
+  ok(saveBefore.lines.includes("지출자: 민지 2"), `2부 예전에 겹치게 저장된 별명: 저장 답의 지출자도 요약·정산과 같은 번호(${short(saveBefore.text, 200)})`);
+  const rename = await say(fx, "내 이름 아빠", { user: A, room });
+  ok(rename.text.includes("‘아빠’로 변경했어요") && rename.text.includes("나와 같은 이름이던 다른 분은 이름 뒤 번호가 바뀌었어요.") && !rename.text.includes("다른 분 이름은 그대로예요."), `2부 그중 한 사람이 이름을 바꾸면 ‘다른 분 이름은 그대로’ 라고 하지 않는다(${short(rename.text, 200)})`);
+  const saveAfter = await say(fx, "간식 2000원", { user: B, room });
+  ok(saveAfter.lines.includes("지출자: 민지"), `2부 그 뒤 다른 사람의 저장 답 지출자는 번호 없는 ‘민지’(${short(saveAfter.text, 200)})`);
+  const plainRename = await say(fx, "내 이름 막내", { user: C, room });
+  ok(plainRename.text.includes("‘막내’로 변경했어요") && plainRename.text.includes("다른 분 이름은 그대로예요."), `2부 다른 사람 이름이 그대로면 그렇게 말한다(${short(plainRename.text, 200)})`);
+  // 단계형(이름설정 → 이름)도 같은 안내다 — 예전에 겹치게 저장된 별명을 다시 두고 그중 한 사람이 단계형으로 바꾼다.
+  putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ [ids.A]: "아빠", [ids.B]: "민지", [ids.C]: "민지" }));
+  resetIsolateState();
+  await say(fx, "이름설정", { user: C, room });
+  const guidedRename = await say(fx, "꼬마", { user: C, room });
+  ok(guidedRename.text.includes("‘꼬마’로 설정했어요") && guidedRename.text.includes("나와 같은 이름이던 다른 분은 이름 뒤 번호가 바뀌었어요.") && aliasesOf(fx, hid)[ids.C] === "꼬마", `2부 단계형 이름 설정도 다른 분 번호가 바뀌면 그렇게 말한다(${short(guidedRename.text, 200)})`);
+});
+
+// 검토 P1-6: 같은 시각에 들어온 사람의 번호는 사람 id 순 — 카카오 지출자 고르기에서 고른 번호가 저장된 사람까지 맞고, 웹 홈과 같고, 명단 순서가 바뀌어도 같다.
+await scene("2부 같은 시각", async (fx) => {
+  const room = key("room-tie"), A = key("A-tie"), B = key("B-tie"), C = key("C-tie");
+  await say(fx, "저녁 10만원", { user: A, room });
+  await say(fx, "커피 5000원", { user: B, room });
+  await say(fx, "택시 3000원", { user: C, room });
+  const hid = householdOf(fx, A);
+  const ids = { A: userOf(fx, A)?.id, B: userOf(fx, B)?.id, C: userOf(fx, C)?.id };
+  const SAME = "2026-11-20T01:00:00.000Z";
+  for (const row of fx.db.household_members) if (row.household_id === hid) row.created_at = SAME;
+  for (const user of fx.db.users) if (Object.values(ids).includes(user.id)) user.created_at = SAME;
+  await say(fx, "내 이름 아빠", { user: A, room });
+  const sorted = [ids.A, ids.B, ids.C].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+  const want = Object.fromEntries([ids.A, ids.B, ids.C].map((id) => [id, id === ids.A ? "아빠" : `카카오사용자 ${sorted.indexOf(id) + 1}`]));
+  const menuOf = async () => {
+    await say(fx, "수정 02번", { user: A, room });
+    const menu = await say(fx, "6", { user: A, room });
+    return { text: menu.text, numbers: Object.fromEntries([...menu.text.matchAll(/(\d+)\. (.+?)(?=\s{2}\d+\. |\n|$)/g)].map((m) => [m[2].trim(), m[1]])) };
+  };
+  const coffee = () => fx.db.transactions.find((row) => row.household_id === hid && row.memo === "커피");
+  const first = await menuOf();
+  const pickC = await say(fx, first.numbers[want[ids.C]] || "9", { user: A, room });
+  const movedToC = coffee()?.user_id === ids.C;
+  const second = await menuOf();
+  await say(fx, second.numbers[want[ids.B]] || "9", { user: A, room });
+  ok(movedToC && coffee()?.user_id === ids.B && first.numbers[want[ids.B]] && first.numbers[want[ids.C]], `2부 같은 시각에 들어온 두 사람: 지출자 고르기에서 고른 번호의 이름이 저장된 사람과 맞다(${short(first.text, 160)} · ${short(pickC.text, 80)})`);
+  const cookieA = await fx.cookieFor(ids.A);
+  const optionMap = async () => {
+    const home = await page(fx, `/app?household_id=${hid}&month=2026-11`, { cookie: cookieA });
+    return Object.fromEntries([...home.html.matchAll(/<option value="([^"]+)"[^>]*>([^<]*) \((?:소유자|구성원|관리자)\)<\/option>/g)].filter((m) => Object.values(ids).includes(m[1])).map((m) => [m[1], m[2]]));
+  };
+  const webBefore = await optionMap();
+  ok(JSON.stringify(Object.keys(want).sort().map((id) => webBefore[id])) === JSON.stringify(Object.keys(want).sort().map((id) => want[id])), `2부 웹 홈의 지출자 이름도 사람 id 순 번호(${JSON.stringify(webBefore)} · 기대 ${JSON.stringify(want)})`);
+  fx.db.household_members.reverse();
+  fx.db.users.reverse();
+  resetIsolateState();
+  const reversedMenu = await menuOf();
+  await say(fx, "취소", { user: A, room });
+  const webAfter = await optionMap();
+  ok(reversedMenu.text === first.text && JSON.stringify(webAfter) === JSON.stringify(webBefore), `2부 명단을 읽는 순서가 바뀌어도 카카오·웹 번호가 같다(${short(reversedMenu.text, 160)} · ${JSON.stringify(webAfter)})`);
 });
 
 // ─── 3부(대화). 이름 명령 ──────────────────────────────────────────────────────────────────
@@ -262,6 +367,38 @@ await scene("3부 이름 명령", async (fx) => {
   const caseTaken = await say(fx, "내 이름 WIFI");
   ok(aliasesOf(fx, "house-home")["user-bin"] === "준호" && caseTaken.text.startsWith("‘WIFI’ 이름은 이 가계부의 다른 분이 쓰고 있어서"), `3부 대소문자만 다른 다른 참여자 이름도 거른다(${short(caseTaken.text, 100)})`);
   await say(fx, "취소");
+  // 검토 P2: 열린 이름 흐름에 명령째 보낸 답도 그 흐름이 받는다 — 다른 분이 쓰는 이름을 두 번 보내면 멈춘다(예전에는 매번 처음부터 다시 물었다).
+  await say(fx, "이름설정");
+  const takenOnce = await say(fx, "내 이름 wifi");
+  const takenTwice = await say(fx, "내 이름 wifi");
+  ok(takenOnce.text.startsWith("‘wifi’ 이름은 이 가계부의 다른 분이 쓰고 있어서") && takenOnce.text.includes("다른 이름을 입력해 주세요.") && takenTwice.text.includes("이름 설정을 멈췄어요.") && aliasesOf(fx, "house-home")["user-bin"] === "준호", `3부 열린 이름 흐름에 같은 거절 이름을 두 번 보내면 멈춘다(${short(takenOnce.text, 60)} · ${short(takenTwice.text, 80)})`);
+  // 검토 P2: 단계형 답과 바로 바꾸기의 결과가 같다(‘…예요’ 를 뗀다).
+  await say(fx, "이름설정");
+  const politeFlow = await say(fx, "내 이름 알파예요");
+  const flowAlias = aliasesOf(fx, "house-home")["user-bin"];
+  const politeDirect = await say(fx, "내 이름 베타예요");
+  ok(flowAlias === "알파" && politeFlow.text.includes("‘알파’로 설정했어요") && aliasesOf(fx, "house-home")["user-bin"] === "베타" && politeDirect.text.includes("‘베타’로 변경했어요"), `3부 ‘내 이름 알파예요’ 는 단계형·바로 바꾸기 모두 ‘알파’(${flowAlias} · ${short(politeDirect.text, 80)})`);
+  // 검토 P2: 부탁 말·이름 자리가 없는 말은 이름으로 저장하지 않고 이름을 묻는다.
+  for (const text of ["이름 변경 부탁해요", "이름을 바꿔 주세요"]) {
+    const before = JSON.stringify(aliasesOf(fx, "house-home"));
+    const reply = await say(fx, text);
+    ok(JSON.stringify(aliasesOf(fx, "house-home")) === before && reply.text.startsWith("가계부에서 표시할 내 이름을 입력해 주세요."), `3부 ‘${text}’ 는 이름을 묻는다(${short(reply.text, 80)})`);
+    await say(fx, "취소");
+  }
+  // 검토 P2: ‘해주’ 는 이름이고, 붙여 쓴 ‘해’ 로 끝나는 이름·영문 이름도 그대로 받는다.
+  await say(fx, "이름설정");
+  const haeju = await say(fx, "해주");
+  const haejuAlias = aliasesOf(fx, "house-home")["user-bin"];
+  const eunhae = await say(fx, "내 이름 송은해");
+  const eunhaeAlias = aliasesOf(fx, "house-home")["user-bin"];
+  const alice = await say(fx, "내 이름 Alice");
+  ok(haejuAlias === "해주" && haeju.text.includes("‘해주’로 설정했어요") && eunhaeAlias === "송은해" && eunhae.text.includes("‘송은해’로 변경했어요") && aliasesOf(fx, "house-home")["user-bin"] === "Alice" && alice.text.includes("‘Alice’로 변경했어요"), `3부 ‘해주’·‘송은해’·‘Alice’ 는 그대로 이름(${[haejuAlias, eunhaeAlias, aliasesOf(fx, "house-home")["user-bin"]].join("/")})`);
+  // ‘둘째’ 같은 가족 별명은 바로 바꾸기·단계형 모두 이름이다(앞 판의 바로 바꾸기와 같다 — 가계부 종류 고르기 말이지만 이름 자리에서는 이름).
+  const secondName = await say(fx, "내 이름 둘째");
+  const secondAlias = aliasesOf(fx, "house-home")["user-bin"];
+  await say(fx, "이름설정");
+  const third = await say(fx, "셋째");
+  ok(secondAlias === "둘째" && secondName.text.includes("‘둘째’로 변경했어요") && aliasesOf(fx, "house-home")["user-bin"] === "셋째" && third.text.includes("‘셋째’로 설정했어요"), `3부 ‘둘째’·‘셋째’ 같은 가족 별명은 바로 바꾸기·단계형 모두 이름(${secondAlias} · ${short(third.text, 80)})`);
 });
 
 // ─── 4부. 웹에서 이름 저장 · 저장 함수 · 백업 가져오기 ─────────────────────────────────────────
@@ -274,6 +411,24 @@ await scene("4부 웹 이름 저장", async (fx) => {
   const hid = householdOf(fx, A);
   const ids = { A: userOf(fx, A)?.id, B: userOf(fx, B)?.id, C: userOf(fx, C)?.id };
   const cookieA = await fx.cookieFor(ids.A);
+  // 검토 P2: 참여자 관리 카드 제목은 요약·정산과 같은 이름, 이름 칸은 저장된 별명(없으면 비우고 지금 이름을 흐린 글로).
+  const membersPage = await page(fx, `/my/members?household_id=${hid}&month=2026-11`, { cookie: cookieA });
+  const cardTitles = [...membersPage.html.matchAll(/<div class="avatar">[^<]*<\/div><div><b>([^<]*)<\/b>/g)].map((m) => m[1]);
+  const nameInputs = [...membersPage.html.matchAll(/<input name="nickname" value="([^"]*)" placeholder="([^"]*)"/g)].map((m) => `${m[1]}|${m[2]}`);
+  ok(membersPage.status === 200 && JSON.stringify(cardTitles) === JSON.stringify(["아빠", "카카오사용자 2", "카카오사용자 3"]) && JSON.stringify(nameInputs) === JSON.stringify(["아빠|아빠", "|카카오사용자 2", "|카카오사용자 3"]), `4부 참여자 관리 카드 제목·이름 칸(${JSON.stringify(cardTitles)} · ${JSON.stringify(nameInputs)})`);
+  // 검토 P1-7: 정산의 비율·인원수·품목별 칸과 환급 미리보기의 수령자도 결과표와 같은 이름(같은 이름 둘이 그대로 보이지 않는다).
+  const ratioPage = await page(fx, `/settlement-summary?household_id=${hid}&month=2026-11&mode=ratio`, { cookie: cookieA });
+  const ratioNames = [...ratioPage.html.matchAll(/<label class="weight"><span>([^<]*)<\/span>/g)].map((m) => m[1]);
+  const itemPage = await page(fx, `/settlement-summary?household_id=${hid}&month=2026-11&mode=item`, { cookie: cookieA });
+  const itemNames = [...new Set([...itemPage.html.matchAll(/name="item_[^"]*"[^>]*\/> ([^<]*)<\/label>/g)].map((m) => m[1]))];
+  const refundPage = await page(fx, `/settlement-summary?refund_preview=1&household_id=${hid}&month=2026-11`, { cookie: cookieA });
+  const recipientNames = [...(refundPage.html.match(/<select name="recipient_user_id"[\s\S]*?<\/select>/)?.[0] || "").matchAll(/<option value="[^"]+"[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]);
+  const three = JSON.stringify(["아빠", "카카오사용자 2", "카카오사용자 3"]);
+  ok(JSON.stringify(ratioNames) === three && JSON.stringify(itemNames) === three && JSON.stringify(recipientNames) === three, `4부 정산 비율·품목별 칸과 환급 수령자의 이름(${JSON.stringify([ratioNames, itemNames, recipientNames])})`);
+  // 검토 P3: 내 설정의 빈 이름은 ‘입력’, 기본 이름 꼴(‘카카오사용자’ 포함)은 공통 검사의 이유.
+  const setupEmpty = await post(fx, "/my/setup/me", { household_id: hid, month: "2026-11", display_name: "" }, { cookie: cookieA });
+  const setupDefault = await post(fx, "/my/setup/me", { household_id: hid, month: "2026-11", display_name: "카카오사용자" }, { cookie: cookieA });
+  ok(setupEmpty.decoded.includes("err=display_name_required") && setupDefault.decoded.includes("err=member_alias_default_name") && aliasesOf(fx, hid)[ids.A] === "아빠", `4부 내 설정: 빈 이름과 기본 이름 꼴은 다른 이유(${setupEmpty.decoded} · ${setupDefault.decoded})`);
   const setupSelf = await post(fx, "/my/setup/me", { household_id: hid, month: "2026-11", display_name: "아빠" }, { cookie: cookieA });
   ok(setupSelf.decoded.includes("msg=member_alias_updated") && aliasesOf(fx, hid)[ids.A] === "아빠", `4부 내 설정: 자기 이름을 그대로 다시 저장하는 것은 겹침이 아니다(${setupSelf.decoded})`);
   const cookieB = await fx.cookieFor(ids.B);
@@ -282,14 +437,14 @@ await scene("4부 웹 이름 저장", async (fx) => {
   ok(setupDup.decoded.includes("err=member_alias_taken") && dupText === "같은 가계부의 다른 분이 이미 쓰는 이름이에요. 다른 이름을 적어 주세요." && aliasesOf(fx, hid)[ids.B] === undefined, `4부 내 설정: 다른 분이 쓰는 이름은 저장하지 않고 이유를 보인다(${setupDup.decoded} · ${dupText})`);
   const setupShape = await post(fx, "/my/setup/me", { household_id: hid, month: "2026-11", display_name: "구성원 7" }, { cookie: cookieB });
   const shapeText = (await page(fx, setupShape.location, { cookie: cookieB })).html.match(/class="(?:error|err)[^"]*"[^>]*>([^<]*)</)?.[1] || "";
-  ok(setupShape.decoded.includes("err=member_alias_default_name") && shapeText.startsWith("‘카카오사용자 2’·‘구성원’ 같은 기본 이름은") && aliasesOf(fx, hid)[ids.B] === undefined, `4부 내 설정: 기본 이름 꼴은 저장하지 않고 이유를 보인다(${setupShape.decoded} · ${shapeText})`);
+  ok(setupShape.decoded.includes("err=member_alias_default_name") && shapeText.startsWith("‘카카오사용자 2’·‘구성원’ 같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은") && aliasesOf(fx, hid)[ids.B] === undefined, `4부 내 설정: 기본 이름 꼴은 저장하지 않고 이유를 보인다(${setupShape.decoded} · ${shapeText})`);
   const setupOk = await post(fx, "/my/setup/me", { household_id: hid, month: "2026-11", display_name: "엄마" }, { cookie: cookieB });
   ok(setupOk.decoded.includes("msg=member_alias_updated") && aliasesOf(fx, hid)[ids.B] === "엄마", `4부 내 설정: 겹치지 않는 이름은 저장한다(${setupOk.decoded})`);
   const nickTaken = await post(fx, "/admin/member/nickname", { household_id: hid, user_id: ids.C, nickname: "엄마" }, { cookie: cookieA });
   const nickPage = await page(fx, nickTaken.location, { cookie: cookieA });
   ok(nickTaken.decoded.includes("err=member_alias_taken") && nickPage.html.includes("같은 가계부의 다른 참여자가 이미 쓰는 이름이라 저장하지 않았습니다.") && aliasesOf(fx, hid)[ids.C] === undefined, `4부 참여자 관리: 다른 참여자 이름은 저장하지 않고 이유를 보인다(${nickTaken.decoded})`);
   const nickShape = await post(fx, "/admin/member/nickname", { household_id: hid, user_id: ids.C, nickname: "카카오사용자" }, { cookie: cookieA });
-  ok(nickShape.decoded.includes("err=member_alias_default_name") && (await page(fx, nickShape.location, { cookie: cookieA })).html.includes("같은 기본 이름은 다른 참여자의 번호와 헷갈려 저장하지 않았습니다.") && aliasesOf(fx, hid)[ids.C] === undefined, `4부 참여자 관리: 기본 이름 꼴은 저장하지 않는다(${nickShape.decoded})`);
+  ok(nickShape.decoded.includes("err=member_alias_default_name") && (await page(fx, nickShape.location, { cookie: cookieA })).html.includes("같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은 다른 참여자와 헷갈려 저장하지 않았습니다.") && aliasesOf(fx, hid)[ids.C] === undefined, `4부 참여자 관리: 기본 이름 꼴은 저장하지 않는다(${nickShape.decoded})`);
   const nickOk = await post(fx, "/admin/member/nickname", { household_id: hid, user_id: ids.C, nickname: "막내" }, { cookie: cookieA });
   ok(nickOk.decoded.includes("msg=member_alias_updated") && aliasesOf(fx, hid)[ids.C] === "막내", `4부 참여자 관리: 겹치지 않는 이름은 저장한다(${nickOk.decoded})`);
   // 저장 함수가 이유 코드를 단 오류를 던지고 아무것도 쓰지 않는다.
@@ -314,6 +469,61 @@ await scene("4부 웹 이름 저장", async (fx) => {
   const payload = token ? JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8")) : {};
   const entry = (payload.ready || [])[0];
   ok(entry?.row?.user_id === ids.C && entry.needs_confirmation === true && entry.warnings.some((line) => line.includes("붙인 번호로 찾았습니다")), `4부 백업 가져오기: 기본 이름이 하나만 남아도 번호 붙은 이름(‘카카오사용자 3’)으로 찾은 행은 확인 후 저장(${JSON.stringify(entry ? [entry.row.user_id === ids.C, entry.needs_confirmation, entry.warnings] : payload).slice(0, 240)})`);
+});
+
+// 검토 P1-1~3: 이 판 전(V22.9.151)에 내보낸 백업 — 맨 앞 사람이 이름을 바꾼 방에서 그때 B = ‘카카오사용자 1’, C = ‘카카오사용자 2’ 였다(고정 입력).
+// 예전 번호와 지금 번호가 다른 사람을 가리키는 행은 지출자를 정하지 않고(확인 필요), 같은 사람을 가리키는 행만 저장 후보다. 저장된 사람 id 까지 본다.
+await scene("4부 예전 백업", async (fx) => {
+  const room = key("room-bk"), A = key("A-bk"), B = key("B-bk"), C = key("C-bk");
+  await say(fx, "저녁 10만원", { user: A, room });
+  await say(fx, "커피 5000원", { user: B, room });
+  await say(fx, "택시 3000원", { user: C, room });
+  await say(fx, "내 이름 아빠", { user: A, room });
+  const hid = householdOf(fx, A);
+  const ids = { A: userOf(fx, A)?.id, B: userOf(fx, B)?.id, C: userOf(fx, C)?.id };
+  // 저장은 UUID 사람 id 만 남긴다(cleanImportedRowsForInsert) — 픽스처의 방 사용자 id(users-N)를 운영처럼 UUID 로 바꿔 저장된 사람 id 까지 본다.
+  const UUID = { A: "0152a000-0000-4000-8000-00000000000a", B: "0152b000-0000-4000-8000-00000000000b", C: "0152c000-0000-4000-8000-00000000000c" };
+  const remap = new Map(Object.entries(ids).map(([name, id]) => [String(id), UUID[name]]));
+  const swap = (value) => remap.get(String(value)) || value;
+  for (const user of fx.db.users) user.id = swap(user.id);
+  for (const row of fx.db.household_members) row.user_id = swap(row.user_id);
+  for (const row of fx.db.transactions) row.user_id = swap(row.user_id);
+  putSetting(fx, `member_aliases:${hid}`, JSON.stringify(Object.fromEntries(Object.entries(aliasesOf(fx, hid)).map(([id, name]) => [swap(id), name]))));
+  Object.assign(ids, UUID);
+  resetIsolateState();
+  const cookieA = await fx.cookieFor(ids.A);
+  const OLD_CSV = [
+    "날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID",
+    "2026-11-05,지출,1000,외식,옛 둘째 행,,카카오사용자 1,kakao,",
+    "2026-11-05,지출,2000,외식,옛 셋째 행,,카카오사용자 2,kakao,",
+    "2026-11-05,지출,3000,외식,아빠 행,,아빠,kakao,",
+    "2026-11-05,지출,4000,외식,셋째 번호 행,,카카오사용자 3,kakao,",
+  ].join("\n");
+  const preview = await post(fx, "/my/import", { import_action: "preview", household_id: hid, month: "2026-11", csv_text: OLD_CSV, skip_duplicates: "1" }, { cookie: cookieA });
+  const token = preview.text.match(/name="import_token" value="([^"]+)"/)?.[1] || "";
+  const payload = token ? JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8")) : {};
+  const ready = payload.ready || [];
+  const byMemo = (memo) => ready.find((item) => item.row?.memo === memo);
+  ok(!byMemo("옛 둘째 행") && !byMemo("옛 셋째 행") && preview.text.includes("지출자 확인 필요") && preview.text.includes("백업한 때의 이름 규칙에 따라 다른 참여자를 가리킬 수 있어"), `4부 예전 백업: 예전 번호와 지금 번호가 다른 사람을 가리키는 행은 지출자를 정하지 않는다(후보 ${ready.map((item) => item.row?.memo).join("/")})`);
+  ok(byMemo("아빠 행")?.row?.user_id === ids.A && byMemo("아빠 행").needs_confirmation !== true && byMemo("셋째 번호 행")?.row?.user_id === ids.C && byMemo("셋째 번호 행").needs_confirmation === true, `4부 예전 백업: 같은 사람을 가리키는 행만 후보(번호로 찾은 행은 확인 후 — ${JSON.stringify(ready.map((item) => [item.row?.memo, item.row?.user_id, item.needs_confirmation]))})`);
+  const values = new URLSearchParams({ import_action: "commit", import_token: token, household_id: hid, month: "2026-11" });
+  for (const item of ready) values.append("selected_rows", String(item.row_number));
+  const saved = await post(fx, "/my/import", values, { cookie: cookieA });
+  const stored = (memo) => fx.db.transactions.find((row) => row.household_id === hid && row.memo === memo);
+  ok(stored("아빠 행")?.user_id === ids.A && stored("셋째 번호 행")?.user_id === ids.C && !stored("옛 둘째 행") && !stored("옛 셋째 행"), `4부 예전 백업: 저장된 지출자 id(${saved.status} ${saved.decoded.slice(0, 80)} · ${JSON.stringify(["아빠 행", "셋째 번호 행", "옛 둘째 행", "옛 셋째 행"].map((memo) => stored(memo)?.user_id || "-"))})`);
+  // P1-2: 원래 닉네임이 ‘민지’ 인 사람(지금 별명 ‘아빠’)이 있으면, 다른 사람의 별명 ‘민지’ 로 찾은 행은 확인 후 저장이다.
+  fx.db.users.find((user) => user.id === ids.A).nickname = "민지";
+  putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ [ids.A]: "아빠", [ids.B]: "민지" }));
+  resetIsolateState();
+  const shared = await post(fx, "/my/import", { import_action: "preview", household_id: hid, month: "2026-11", csv_text: "날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n2026-11-06,지출,5000,외식,민지 행,,민지,kakao,old-5", skip_duplicates: "1" }, { cookie: cookieA });
+  const sharedToken = shared.text.match(/name="import_token" value="([^"]+)"/)?.[1] || "";
+  const sharedEntry = ((sharedToken ? JSON.parse(Buffer.from(sharedToken.split(".")[0], "base64url").toString("utf8")) : {}).ready || [])[0];
+  ok(sharedEntry?.row?.user_id === ids.B && sharedEntry.needs_confirmation === true && sharedEntry.warnings.some((line) => line.includes("다른 참여자의 원래 이름과도 같아")), `4부 예전 백업: 다른 사람의 원래 닉네임과 같은 별명으로 찾은 행은 확인 후 저장(${JSON.stringify(sharedEntry ? [sharedEntry.row.user_id === ids.B, sharedEntry.needs_confirmation, sharedEntry.warnings] : null).slice(0, 240)})`);
+  // P1-3: 이름(별명)을 읽지 못하면 분석하지 않는다 — 별명 없이 찾아 다른 사람에게 붙이지 않게.
+  const restore = intercept(async ({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/accountbook_settings" && url.searchParams.get("key") === `eq.member_aliases:${hid}` ? failure(503) : null));
+  let unread;
+  try { unread = await post(fx, "/my/import", { import_action: "preview", household_id: hid, month: "2026-11", csv_text: "날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n2026-11-06,지출,5000,외식,민지 행,,민지,kakao,old-6", skip_duplicates: "1" }, { cookie: cookieA }); } finally { restore(); }
+  ok(unread.status === 503 && unread.text.includes("참여자 이름을 지금 확인하지 못해 분석하지 않았습니다.") && !/name="import_token" value="[^"]+"/.test(unread.text), `4부 예전 백업: 참여자 이름을 읽지 못하면 분석하지 않는다(${unread.status})`);
 });
 
 // ─── 5부. 내 계정·보안 카카오 본인 확인 ──────────────────────────────────────────────────────
@@ -358,12 +568,14 @@ async function reauth(fx, cookie, kakaoId, { purpose = "credential-change", retu
   const start = await http(fx, `/auth/kakao/start?reauth=${purpose}${household ? `&household_id=${household}` : ""}&return_to=${encodeURIComponent(returnTo)}`, { cookie });
   const jar = applySet(jarFrom(cookie), start.cookies);
   const state = decodeURIComponent(jar.get("kakao_oauth_state") || "");
-  if (!state) return { where: "start", location: start.location, cookies: start.cookies };
+  if (!state) return { where: "start", location: start.location, cookies: start.cookies, jar: jarStr(jar) };
   const restore = kakaoServers(kakaoId);
   let callback;
   try { callback = await http(fx, cancel ? `/auth/kakao/callback?error=access_denied&state=${encodeURIComponent(state)}` : `/auth/kakao/callback?code=qa&state=${encodeURIComponent(state)}`, { cookie: jarStr(jar) }); } finally { restore(); }
-  return { where: "callback", location: callback.location, cookies: callback.cookies };
+  // 검토(검사): 같은 브라우저의 쿠키 그대로 이어 간다 — 콜백이 준 확인 쿠키를 다음 화면에 넣어 본다.
+  return { where: "callback", location: callback.location, cookies: callback.cookies, jar: jarStr(applySet(jar, callback.cookies)) };
 }
+const setCookieLines = (joined) => String(joined || "").split(/,\s*(?=[A-Za-z_]+=)/).filter(Boolean);
 async function kakaoLogin(fx, kakaoId) {
   freshAuth(fx);
   const start = await http(fx, "/auth/kakao/start");
@@ -387,6 +599,24 @@ const backupPage = async (fx, cookie, location = "/my/backup-login") => {
 };
 const strongOf = (fx, userId = "user-bin") => fx.db.accountbook_user_identities.filter((r) => r.provider === "kakao" && r.user_id === userId).map((r) => r.provider_subject).join(",");
 const proofSet = (result) => result.cookies.some((line) => line.startsWith("ab_credential_reauth=") && !/Max-Age=0/i.test(line));
+await scene("3부 큰 명단", async (fx) => {
+  // 검토 P2: 참여자가 1,000명(한 번에 읽는 한도)에 닿은 가계부는 같은 이름이 있는지 다 볼 수 없다 — 이름을 바꾸지 않고 이유를 말한다(카카오 바로
+  // 바꾸기·단계형·웹 내 설정이 모두 같은 저장 함수 saveMemberAlias).
+  const hid = "house-home";
+  for (let index = 0; index < 1000; index += 1) {
+    const id = `user-roster-${String(index).padStart(4, "0")}`;
+    fx.db.users.push({ id, kakao_user_key: `roster-${index}`, nickname: "카카오사용자", created_at: "2026-11-01T00:00:00.000Z" });
+    fx.db.household_members.push({ household_id: hid, user_id: id, role: "member", created_at: `2026-11-01T0${Math.floor(index / 600)}:${String(Math.floor(index / 10) % 60).padStart(2, "0")}:${String(index % 10).padStart(2, "0")}.000Z` });
+  }
+  resetIsolateState();
+  const before = JSON.stringify(aliasesOf(fx, hid));
+  const direct = await say(fx, "내 이름 민지");
+  await say(fx, "이름설정");
+  const guided = await say(fx, "민지");
+  const web = await post(fx, "/my/setup/me", { household_id: hid, month: "2026-11", display_name: "민지" });
+  ok(direct.text.startsWith("참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요.") && guided.text.startsWith("참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해") && web.decoded.includes("err=member_alias_roster_unavailable") && JSON.stringify(aliasesOf(fx, hid)) === before, `3부 참여자가 1,000명에 닿으면 카카오 바로·단계형·웹 내 설정 모두 이름을 바꾸지 않는다(${short(direct.text, 60)} · ${short(guided.text, 60)} · ${web.decoded})`);
+});
+
 async function kakaoScene(name, task) {
   await scene(name, async (fx) => {
     Object.assign(fx.env, KAKAO_ENV);
@@ -405,8 +635,10 @@ await kakaoScene("5부 본인 확인", async (fx) => {
   const first = await backupPage(fx, cookie);
   ok(first.button && !first.error, "5부 카카오 로그인이 있는 계정에는 카카오 본인 확인 단추가 있다");
   const viaB = await reauth(fx, cookie, KB);
-  const afterB = await backupPage(fx, cookie, viaB.location);
-  ok(viaB.location === "/my/backup-login?msg=kakao_reauth_credential_verified" && proofSet(viaB) && !afterB.error, `5부 링크로 이어진 다른 카카오(B)로도 본인 확인이 끝난다(로그인과 같은 판정 — ${viaB.location})`);
+  const afterB = await backupPage(fx, viaB.jar, viaB.location);
+  ok(viaB.location === "/my/backup-login?msg=kakao_reauth_credential_verified" && proofSet(viaB) && !afterB.error, `5부 옛 웹 카카오 로그인이 쓴 링크로 이어진 다른 카카오(B)로도 본인 확인이 끝난다(${viaB.location})`);
+  // 검토 P2: 비밀번호와 카카오가 모두 있는 계정도 확인을 마치면 1번 칸이 ‘마쳤어요’ 다(콜백이 준 쿠키로 다음 화면을 연다).
+  ok(afterB.step1 === "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요.", `5부 본인 확인 뒤 1번 칸은 다시 확인하라고 하지 않는다(${afterB.step1})`);
   ok(afterB.oks.some((text) => text === "카카오 계정으로 본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요.") && !afterB.oks.some((text) => text.includes("카카오 로그인 연결을 진행")), `5부 카카오 본인 확인 뒤의 안내는 비밀번호 설정 쪽 말이다(${afterB.oks.join(" / ")})`);
   const viaA = await reauth(fx, cookie, KA);
   ok(viaA.location === "/my/backup-login?msg=kakao_reauth_credential_verified" && proofSet(viaA), `5부 대표 카카오(A)로도 끝난다(${viaA.location})`);
@@ -417,17 +649,18 @@ await kakaoScene("5부 본인 확인", async (fx) => {
   ok(afterFlipA.location.includes("msg=kakao_reauth_credential_verified") && afterFlipB.location.includes("msg=kakao_reauth_credential_verified"), `5부 그 뒤에도 A·B 모두 본인 확인이 끝난다(${afterFlipA.location} · ${afterFlipB.location})`);
   const other = await reauth(fx, cookie, KW);
   const otherPage = await backupPage(fx, cookie, other.location);
-  ok(other.location === "/my/backup-login?err=kakao_reauth_account_mismatch" && !proofSet(other) && otherPage.error.startsWith("본인 확인에 쓴 카카오 계정으로는 이 계정에 로그인할 수 없어요."), `5부 남의 계정의 카카오는 거절하고 이유를 보인다(${other.location} · ${otherPage.error})`);
+  ok(other.location === "/my/backup-login?err=kakao_reauth_account_mismatch" && !proofSet(other) && otherPage.error.startsWith("본인 확인에 쓴 카카오 계정은 이 계정의 본인 확인에 쓸 수 없어요."), `5부 남의 계정의 카카오는 거절하고 이유를 보인다(${other.location} · ${otherPage.error})`);
   const unknown = await reauth(fx, cookie, KX);
   ok(unknown.location === "/my/backup-login?err=kakao_reauth_account_mismatch" && !proofSet(unknown), `5부 어느 계정에도 없는 카카오도 거절한다(${unknown.location})`);
   const remove = await reauth(fx, cookie, KB, { purpose: "household-delete", household: "house-home", returnTo: "/my/households?household_id=house-home&manage=house-home" });
   ok(remove.location.includes("msg=kakao_reauth_verified"), `5부 같은 판정을 쓰는 가계부 삭제 확인도 B 로 끝난다(${remove.location})`);
-  // 통합된 계정: 옛 계정(merged)의 카카오로 확인하면 주 계정(user-bin)으로 본다. 주 계정을 못 찾는 통합 계정의 카카오는 거절한다.
+  // 통합된 계정: 검토(P2) 뒤로는 민감한 작업의 본인 확인이 통합을 따라가지 않는다 — 이 화면의 카카오 유무 판정과 같게, 옛 계정(merged)에만 남은 카카오는
+  // 받지 않는다(앞 판과 같다). 주 계정을 못 찾는 통합 계정의 카카오도 거절한다.
   fx.db.users.push({ id: "user-old", kakao_user_key: "merged:user-bin", nickname: "옛계정(통합됨)", created_at: "2026-07-01T00:00:00.000Z" });
   fx.db.accountbook_user_identities.push({ user_id: "user-old", provider: "kakao", provider_subject: String(KM), login_name: "" });
   putSetting(fx, "identity_merge_redirect:user-old", JSON.stringify({ secondary_user_id: "user-old", primary_user_id: "user-bin" }));
   const merged = await reauth(fx, cookie, KM);
-  ok(merged.location.includes("msg=kakao_reauth_credential_verified"), `5부 통합된 옛 계정의 카카오는 주 계정으로 보아 통과한다(${merged.location})`);
+  ok(merged.location === "/my/backup-login?err=kakao_reauth_account_mismatch" && !proofSet(merged), `5부 통합된 옛 계정에만 남은 카카오는 본인 확인에 쓰지 않는다(${merged.location})`);
   fx.db.users.push({ id: "user-lost", kakao_user_key: "merged:nowhere", nickname: "잃은계정(통합됨)", created_at: "2026-07-01T00:00:00.000Z" });
   fx.db.accountbook_user_identities.push({ user_id: "user-lost", provider: "kakao", provider_subject: String(KU), login_name: "" });
   const lost = await reauth(fx, cookie, KU);
@@ -435,15 +668,17 @@ await kakaoScene("5부 본인 확인", async (fx) => {
   // 실패 코드 다섯의 문장(예전에는 모두 ‘요청을 처리하지 못했어요’).
   const cancelled = await reauth(fx, cookie, KA, { cancel: true });
   const loggedOut = await reauth(fx, "", KA);
+  // 검토: 로그인이 끝난 사람은 로그인 화면(/my)에서 그 이유를 보고, 로그인한 뒤 이 화면으로 돌아온다(쿠키 없는 브라우저 그대로 따라간다).
+  const loginScreen = await http(fx, loggedOut.location, { cookie: "" });
   const texts = {
     cancel: (await backupPage(fx, cookie, cancelled.location)).error,
-    login: (await backupPage(fx, cookie, loggedOut.location)).error,
+    login: loginScreen.html.includes("로그인이 끝나 이어서 진행하지 못했어요. 다시 로그인한 뒤 이어서 진행해 주세요.") && loginScreen.html.includes('name="return_to" value="/my/backup-login"') ? "로그인 화면에 이유·돌아올 주소" : `(${loginScreen.status} ${loginScreen.location})`,
     failed: (await backupPage(fx, cookie, "/my/backup-login?err=kakao_reauth_failed")).error,
     unavailable: (await backupPage(fx, cookie, "/my/backup-login?err=kakao_reauth_unavailable")).error,
     other: (await backupPage(fx, cookie, "/my/backup-login?err=no_such_code")).error,
   };
   ok(cancelled.location === "/my/backup-login?err=kakao_reauth_cancelled" && texts.cancel === "카카오 본인 확인을 취소했어요. 바뀐 것은 없어요.", `5부 취소의 문장(${texts.cancel})`);
-  ok(loggedOut.location.includes("err=login_required") && texts.login.startsWith("로그인이 끝나 본인 확인을 시작하지 못했어요."), `5부 로그인이 풀린 경우의 문장(${texts.login})`);
+  ok(loggedOut.location === "/my?err=login_required&return_to=%2Fmy%2Fbackup-login" && loginScreen.status === 200 && texts.login === "로그인 화면에 이유·돌아올 주소", `5부 로그인이 풀린 경우: 로그인 화면에서 이유를 보이고 돌아올 주소를 지닌다(${loggedOut.location} · ${texts.login})`);
   ok(texts.failed.startsWith("카카오 본인 확인을 마치지 못했어요.") && texts.unavailable.startsWith("지금은 카카오로 본인 확인을 할 수 없어요") && texts.other === "요청을 처리하지 못했어요. 다시 시도해 주세요.", `5부 실패·쓸 수 없음의 문장, 모르는 코드는 예전 문장(${JSON.stringify(texts)})`);
   const password = await backupPage(fx, cookie, "/my/backup-login?msg=account_reauth_verified");
   ok(password.oks.some((text) => text.includes("본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.")), "5부 비밀번호로 확인한 뒤의 안내(카카오 연결 쪽)는 예전 그대로다");
@@ -452,7 +687,8 @@ await kakaoScene("5부 본인 확인", async (fx) => {
   const lostSelf = await reauthModule.kakaoLoginIdentityMatchesUser(fx.env, "user-lost", String(KU));
   const linkedOwner = await reauthModule.kakaoLoginIdentityMatchesUser(fx.env, "user-bin", String(KB));
   const linkedOther = await reauthModule.kakaoLoginIdentityMatchesUser(fx.env, "user-wifi", String(KB));
-  ok(lostSelf === false && linkedOwner === true && linkedOther === false, `5부 판정 함수: 주 계정을 못 찾는 통합 계정은 자기 카카오로도 거절, 링크 카카오는 주인 계정만 통과(${[lostSelf, linkedOwner, linkedOther].join("/")})`);
+  const mergedPrimary = await reauthModule.kakaoLoginIdentityMatchesUser(fx.env, "user-bin", String(KM));
+  ok(lostSelf === false && linkedOwner === true && linkedOther === false && mergedPrimary === false, `5부 판정 함수: 주 계정을 못 찾는 통합 계정은 자기 카카오로도 거절, 링크 카카오는 주인 계정만 통과, 통합된 옛 계정의 카카오는 주 계정에서도 거절(${[lostSelf, linkedOwner, linkedOther, mergedPrimary].join("/")})`);
   // 카카오 로그인 유무를 읽지 못하면(사용자 행 키로도 알 수 없는 계정) 단추를 예전처럼 둔다(없는 것으로 그리지 않는다).
   const bin = fx.db.users.find((u) => u.id === "user-bin");
   const savedKey = bin.kakao_user_key;
@@ -476,6 +712,10 @@ await kakaoScene("5부 카카오 로그인 없는 계정", async (fx) => {
   ok(!withPassword.button && withPassword.step1 === "바꾸려면 현재 로그인 비밀번호를 적어 주세요.", `5부 카카오 로그인이 없고 비밀번호가 있는 계정: 단추 없이 비밀번호로(${withPassword.step1})`);
   const pressed = await reauth(fx, fx.cookie, KA);
   ok(pressed.where === "start" && pressed.location === "/my/backup-login?err=kakao_reauth_unavailable", `5부 주소로 직접 열어도 카카오 화면 없이 ‘쓸 수 없음’ 으로 돌아온다(${pressed.location})`);
+  // 검토 P2: 저장 오류(틀린 현재 비밀번호) 화면도 GET 과 같은 계정 상태 — 카카오 단추가 다시 나타나지 않고, 카카오로 확인하라고 하지 않는다.
+  freshAuth(fx);
+  const wrong = await post(fx, "/my/backup-login", { login_name: "binbin", access_code: "v152-new-pass-1", access_code_confirm: "v152-new-pass-1", current_password: "wrong-pass-0000", return_to: "/my/households" });
+  ok(wrong.status === 403 && !wrong.text.includes("reauth=credential-change") && wrong.text.includes("현재 로그인 비밀번호를 확인하지 못했어요.") && !wrong.text.includes("원래 연결한 카카오 계정으로 먼저"), `5부 카카오 없는 계정의 저장 오류 화면에 카카오 단추·카카오 안내가 없다(${wrong.status})`);
   // 채팅으로만 쓰는 계정(카카오 로그인·비밀번호 없음): 단추 없음, 1번 칸은 웹 연결 코드로.
   const room = key("room5"), M = key("M5");
   await say(fx, "커피 5000원", { user: M, room });
@@ -483,6 +723,51 @@ await kakaoScene("5부 카카오 로그인 없는 계정", async (fx) => {
   const chatCookie = await fx.cookieFor(chatOnly.id);
   const chatPage = await backupPage(fx, chatCookie);
   ok(!chatPage.button && chatPage.step1.includes("웹 연결 코드") && chatPage.html.includes("카카오에서 기록한 가계부 이어 열기"), `5부 채팅으로만 쓰는 계정: 단추 없이 같은 화면의 웹 연결 코드로 확인하라고 안내한다(${chatPage.step1})`);
+  // 검토 P2: 그 안내대로 웹 연결 코드를 넣으면, 지금 로그인한 계정의 코드일 때만 이 화면(2번)으로 돌아와 1번 칸이 ‘마쳤어요’ 가 된다.
+  // 다른 기록 계정의 코드면 그 계정으로 바뀌므로 보통처럼 /my 로 간다(다른 계정의 보안 화면에서 모르고 비밀번호를 정하지 않게).
+  const P = key("P5");
+  await say(fx, "커피 5000원", { user: P });
+  const codeFor = async () => (await say(fx, "웹 가계부 열기", { user: P })).text.match(/[A-HJ-NP-Z2-9]{8}(?:-[A-HJ-NP-Z2-9]{8}){3}/)?.[0] || "";
+  const personal = userOf(fx, P);
+  const personalCookie = await fx.cookieFor(personal.id);
+  const backField = "/my/backup-login?return_to=%2Fmy%2Fhouseholds";
+  const claimScreen = await backupPage(fx, personalCookie);
+  ok(claimScreen.html.includes(`name="return_to" value="${backField}"`) && claimScreen.html.includes('name="claim_same_account" value="1"'), "5부 채팅으로만 쓰는 계정의 웹 연결 코드 칸은 이 화면으로 돌아올 주소를 지닌다");
+  const sameCode = await codeFor();
+  const sameClaim = await post(fx, "/my/kakao-claim", { kakao_claim_code: sameCode, return_to: backField, claim_same_account: "1" }, { cookie: personalCookie });
+  const claimJar = applySet(jarFrom(personalCookie), setCookieLines(sameClaim.setCookie));
+  const backScreen = await backupPage(fx, jarStr(claimJar), sameClaim.location);
+  ok(sameCode && sameClaim.location === backField && backScreen.step1.startsWith("본인 확인을 마쳤어요."), `5부 같은 계정의 웹 연결 코드면 이 화면으로 돌아와 1번 칸이 ‘마쳤어요’(${sameClaim.status} ${sameClaim.location} · ${backScreen.step1})`);
+  const otherCode = await codeFor();
+  const otherClaim = await post(fx, "/my/kakao-claim", { kakao_claim_code: otherCode, return_to: backField, claim_same_account: "1" }, { cookie: fx.cookie });
+  ok(otherCode && otherClaim.location === "/my", `5부 다른 기록 계정의 웹 연결 코드면 보안 화면으로 돌아오지 않는다(${otherClaim.status} ${otherClaim.location})`);
+});
+await kakaoScene("5부 믿는 별칭", async (fx) => {
+  // 검토 P1-4: 단톡방 요청이 쓴 별칭(provider skill)은 대표 카카오가 있는 계정의 본인 확인 증명으로 쓰지 않는다. 옛 웹 카카오 로그인이 쓴 별칭은 받는다.
+  const KS = 6666;
+  const linkRow = fx.db.accountbook_settings.find((row) => row.key === "user_identity_links");
+  linkRow.value = JSON.stringify({ ...JSON.parse(linkRow.value), [`kakao_login:${KS}`]: { user_id: "user-bin", provider: "skill" } });
+  const viaSkill = await reauth(fx, fx.cookie, KS);
+  const viaTrusted = await reauth(fx, fx.cookie, KB);
+  ok(viaSkill.location === "/my/backup-login?err=kakao_reauth_account_mismatch" && !proofSet(viaSkill) && viaTrusted.location.includes("msg=kakao_reauth_credential_verified"), `5부 대표 카카오가 있는 계정: 단톡방 요청이 쓴 별칭은 거절, 옛 웹 로그인 별칭은 통과(${viaSkill.location} · ${viaTrusted.location})`);
+  // 대표 카카오가 없는 계정은 앞 판처럼 그 별칭도 받는다(그 카카오로 이 계정에 로그인하는 것과 같다).
+  fx.db.accountbook_user_identities = fx.db.accountbook_user_identities.filter((row) => !(row.provider === "kakao" && row.user_id === "user-bin"));
+  const noStrong = await reauth(fx, fx.cookie, KS);
+  ok(noStrong.location.includes("msg=kakao_reauth_credential_verified"), `5부 대표 카카오가 없는 계정은 단톡방 요청이 쓴 별칭도 앞 판처럼 받는다(${noStrong.location})`);
+});
+await kakaoScene("5부 통합 계정만의 카카오", async (fx) => {
+  // 검토 P2: 주 계정에는 비밀번호만 있고 카카오는 통합된 옛 계정에만 있으면 — 단추·시작·콜백 판정이 모두 같은 답(카카오 본인 확인을 받지 않음).
+  fx.db.accountbook_user_identities = fx.db.accountbook_user_identities.filter((row) => !(row.provider === "kakao" && row.user_id === "user-bin"));
+  fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== "user_identity_links");
+  fx.db.users.find((u) => u.id === "user-bin").kakao_user_key = "local_web:bin";
+  fx.db.users.push({ id: "user-old", kakao_user_key: "merged:user-bin", nickname: "옛계정(통합됨)", created_at: "2026-07-01T00:00:00.000Z" });
+  fx.db.accountbook_user_identities.push({ user_id: "user-old", provider: "kakao", provider_subject: String(KM), login_name: "" });
+  putSetting(fx, "identity_merge_redirect:user-old", JSON.stringify({ secondary_user_id: "user-old", primary_user_id: "user-bin" }));
+  const screen = await backupPage(fx, fx.cookie);
+  const started = await reauth(fx, fx.cookie, KM);
+  const reauthModule = await imp("src/modules/auth/identity-reauth.js");
+  const matches = await reauthModule.kakaoLoginIdentityMatchesUser(fx.env, "user-bin", String(KM));
+  ok(!screen.button && started.where === "start" && started.location === "/my/backup-login?err=kakao_reauth_unavailable" && matches === false, `5부 통합된 옛 계정에만 카카오가 있으면 단추·시작·판정 모두 받지 않는다(단추 ${screen.button}, ${started.where} ${started.location}, 판정 ${matches})`);
 });
 await kakaoScene("5부 로그인과 계정 갈림", async (fx) => {
   // 비밀번호·채팅으로 먼저 만든 뒤 카카오 A 를 대표로 이은 계정(사용자 행 키가 kakao_login:A 가 아님) + 링크 B.

@@ -125,13 +125,14 @@ function compact(s) {
 }
 
 // 받침 유무에 따라 을/를, 으로/로 조사만 반환 — "지출자을(를)" 같은 어색함 제거
-// 숫자로 끝나면 읽는 소리 기준 (0,3,6,7,8→받침 있음 / 1→ㄹ받침 / 2,4,5,9→받침 없음)
+// 숫자로 끝나면 읽는 소리 기준 (0,3,6→받침 있음 / 1,7,8→ㄹ받침 / 2,4,5,9→받침 없음)
+// V22.9.152 검토: 칠·팔도 ㄹ 받침이라 ‘으로’ 가 아니라 ‘로’ 다(‘민지7’로·‘8’로 — 예전에는 1만 ㄹ 로 보아 ‘민지7’으로).
 function josa(word, pair) {
   const last = String(word).trim().slice(-1);
   let hasBatchim = false, isRieul = false;
   if (/[0-9]/.test(last)) {
     hasBatchim = "013678".includes(last);
-    isRieul = last === "1"; // 일, 칠·팔은 ㄹ 아님 — 1만 ㄹ
+    isRieul = "178".includes(last); // 일·칠·팔 = ㄹ 받침
   } else {
     const code = last.charCodeAt(0);
     const isHangul = code >= 0xac00 && code <= 0xd7a3;

@@ -9,7 +9,7 @@ import { recordAuthAttempt, sha256Hex, trafficClientIp } from "./crypto-admin-se
 import { safeUserReturnPath } from "../admin/bulk-and-return-paths.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import {
-  identityMergeRedirectSettingsKey, makeUserSession, userSessionSecret,
+  identityMergeRedirectSettingsKey, makeUserSession, userSessionSecret, verifyUserSession,
 } from "./user-session.js";
 import { makeCredentialProof } from "./identity-reauth.js";
 import { fetchUserById } from "../data/users-household-create.js";
@@ -189,11 +189,16 @@ async function handleMyKakaoClaim(request, env) {
     });
     if (!session) return fail("웹 연결 코드가 만료되었거나 이미 사용되었어요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 다시 보내 주세요.");
     await recordAuthAttempt(env, request, "/my/kakao-claim", true, { scope: "subject-client", key: claimSubject });
-    const response = redirectResponse(returnTo || "/my", {
+    const userId = session.slice(0,session.lastIndexOf(".")).split("|")[0];
+    // V22.9.152 검토: 내 계정·보안 1번(채팅만 쓰는 계정의 첫 비밀번호 — claim_same_account)에서 넣은 코드는 지금 로그인한 계정과 같은 기록 계정의
+    // 코드일 때만 그 화면으로 돌려보낸다(5분 본인 확인이 그 계정에 붙는다). 다른 기록 계정의 코드면 이 폼의 안내대로 그 계정으로 바뀌므로 보통처럼 /my 로
+    // 간다 — 다른 계정의 보안 화면에서 모르고 비밀번호를 정하지 않게.
+    const currentUserId = form.get("claim_same_account") === "1" ? String(await verifyUserSession(request, env).catch(() => "") || "") : "";
+    const target = currentUserId && currentUserId !== userId ? "/my" : (returnTo || "/my");
+    const response = redirectResponse(target, {
       "set-cookie": `ab_user=${encodeURIComponent(session)}; Path=/; Max-Age=1209600; HttpOnly; Secure; SameSite=Lax`,
     });
     response.headers.append("set-cookie", "ab_hh=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
-    const userId = session.slice(0,session.lastIndexOf(".")).split("|")[0];
     const proof = await makeCredentialProof(env,userId);
     response.headers.append("set-cookie", `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`);
     // V22.9.104 L-3: 웹 연결 코드로 들어온 계정(대개 단톡방에서 먼저 생겨 동의 기록이 없다)도 동의 기록을 한 번 읽어 홈 동의 팝업 쿠키를 적는다.

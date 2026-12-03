@@ -695,6 +695,19 @@ await scene("정산의 이름 안내와 줄 수 줄이기", async (fx) => {
   const left = await say(fx, "정산", { user: people[0], room });
   check(() => ok(left.text.includes("(나간 구성원)") && !left.text.includes("이름을 정해 두면"), `S-1 나간 사람의 기본 이름으로는 안내하지 않는다(${left.lines.find((line) => line.includes("나간 구성원")) || "없음"})`), "fit departed default name");
 });
+await scene("정산: 기본 이름이 서로 다른 가계부의 번호 없는 기본 이름", async (fx) => {
+  // V22.9.152 검토(검사): 위 장면은 같은 기본 이름 열 사람의 ‘카카오사용자 10’ 이다. 기본 이름이 서로 다른 가계부(웹에서 들어온 사람은 카카오
+  // 닉네임)에서 ‘카카오사용자’ 가 한 명뿐이면 번호 없이 보이고, 안내도 그 이름(번호 없음)을 든다 — 두 동작을 함께 지킨다.
+  const room = key("room-mixed");
+  const [first, second, third] = ["m0", "m1", "m2"].map((label) => key(label));
+  await say(fx, "저녁 60000원", { user: first, room });
+  await say(fx, "간식 9000원", { user: second, room });
+  await say(fx, "택시 3000원", { user: third, room });
+  for (const [person, nickname] of [[second, "서연"], [third, "준호"]]) { const user = userByKey(fx, person); if (user) user.nickname = nickname; }
+  resetIsolateState();
+  const lone = await say(fx, "정산", { user: first, room });
+  check(() => ok(lone.lines.includes("이름이 ‘카카오사용자’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && lone.lines.includes(`예) ${BOT} 내 이름 민지`) && !/카카오사용자 \d/.test(lone.text) && lone.text.includes("서연") && lone.text.includes("준호"), `S-1 기본 이름이 서로 다른 가계부에서 혼자인 ‘카카오사용자’ 는 번호 없이 들어 안내한다(${lone.lines.join(" / ").slice(0, 320)})`), "fit lone default name");
+});
 await scene("정산: 이름이 길어 줄 수를 줄이는 방", async (fx) => {
   const room = key("room-long");
   const people = Array.from({ length: 10 }, (_, index) => key(`l${index}`));

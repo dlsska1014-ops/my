@@ -104,7 +104,9 @@ function normalizeMemberAliasMap(value = {}, options = {}) {
 // V22.9.152: 기본 이름 꼴 — 이름 대신 화면·답에 쓰는 말(‘카카오사용자’·‘구성원’·‘관리자’·‘이전 구성원’·‘미지정’ 등)에 번호나 ‘(나간 구성원)’ 이
 // 붙은 꼴이다. 이런 이름을 별명으로 두면 다른 사람의 번호(‘카카오사용자 2’)와 겹치거나 나간 사람처럼 보인다. 새로 저장하지 않고(saveMemberAlias),
 // 예전에 저장된 값은 별명이 없는 것으로 본다(usableMemberAliasV229152 — 그 사람은 자기 기본 이름과 번호로 보인다). 공백·대소문자는 가리지 않는다.
-const DEFAULT_MEMBER_NAME_SHAPE_V229152 = /^(?:카카오사용자|가계부사용자|사용자|구성원|관리자|이전구성원|나간구성원|미지정|내|나|unknown|user)\d*(?:\(나간구성원\))?$/;
+// V22.9.152 검토: 앞말과 상관없이 ‘…(나간 구성원)’ 으로 끝나는 이름도 같다 — 정산·요약이 나간 사람에게 붙이는 표시라, 지금 구성원이 그 꼴을 쓰면
+// 송금 줄의 보내는 사람과 받는 사람이 같은 이름으로 보였다(‘서연(나간 구성원) → 서연(나간 구성원)’).
+const DEFAULT_MEMBER_NAME_SHAPE_V229152 = /^(?:(?:카카오사용자|가계부사용자|사용자|구성원|관리자|이전구성원|나간구성원|미지정|내|나|unknown|user)\d*(?:\(나간구성원\))?|.+\(나간구성원\))$/;
 
 function memberNameKeyV229152(value = "") {
   return String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
@@ -170,7 +172,14 @@ async function saveMemberAlias(env, householdId = "", userId = "", alias = "") {
       supabase(env, `/rest/v1/users?id=eq.${encodeURIComponent(uid)}&select=id&limit=1`, { method: "GET" }),
     ]);
     if (!safeArray(members).some((member) => String(member?.user_id || "") === uid) || !userRows?.[0]) throw new Error("member_alias_target_missing");
+    // V22.9.152 검토: PostgREST 는 한 번에 1,000줄까지만 돌려준다 — 그만큼 왔으면 명단 끝을 보지 못했을 수 있어, 겹치는지 확인하지 못한 이름은 저장하지 않는다.
+    if (safeArray(members).length >= 1000) throw memberAliasRejectedV229152("member_alias_roster_unavailable", name);
     if (memberAliasTakenV229152(members, uid, name)) throw memberAliasRejectedV229152("member_alias_taken", name);
+    // V22.9.152 검토: 바꾼 뒤 다른 사람의 이름표가 달라지는지 — 예전에 둘이 같은 별명을 저장해 번호가 붙어 있던 가계부에서는 한 사람이 이름을 바꾸면
+    // 다른 사람의 번호가 빠진다. 답이 그때도 ‘다른 분 이름은 그대로’ 라고 하지 않도록 돌려주는 맵에 숨은 값(othersRenamedV229152)으로 붙인다.
+    const before = memberNameMap(members);
+    const after = memberNameMap(safeArray(members).map((member) => String(member?.user_id || "") === uid ? { ...member, nickname: name, display_alias: usableMemberAliasV229152(name) } : member));
+    const othersRenamed = Object.keys(before).some((id) => id !== uid && before[id] !== after[id]);
     map[uid] = name;
     assertFresh();
     await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -178,7 +187,7 @@ async function saveMemberAlias(env, householdId = "", userId = "", alias = "") {
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({ key: memberAliasSettingsKey(hid), value: JSON.stringify(map) }),
     });
-    return map;
+    return Object.defineProperty(map, "othersRenamedV229152", { value: othersRenamed });
   });
 }
 
@@ -254,8 +263,8 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
     supabaseWithEmbedFallback(
       env,
       "household_members_users",
-      `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&order=created_at.asc`,
-      `${memberPath}&select=user_id,role,created_at&order=created_at.asc`,
+      `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&order=created_at.asc,user_id.asc`,
+      `${memberPath}&select=user_id,role,created_at&order=created_at.asc,user_id.asc`,
     ),
     aliasesPromise,
   ]);
@@ -281,6 +290,9 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   // V22.9.126 FC-21: 정기 규칙 지출자 자격을 예약 실행과 같은 판정(보정 전 역할 행, 역할이 비면 자격 없음)으로 붙여 둔다.
   // 화면 판정용 숨은 값이라(열거되지 않음) JSON·백업·비교에는 나오지 않고, role 보정(권한)은 그대로다.
   for (const member of list) Object.defineProperty(member, "recurringSpender", { value: recurringSpenderEligible(rawMembers, member.user_id) });
+  // V22.9.152 검토: 저장된 별명 그대로(기본 이름 꼴이라 쓰지 않는 예전 값 포함) — 이 판 전 규칙의 이름표(legacyMemberLabelsV229151)를 다시 구할 때만
+  // 쓰는 숨은 값이다(백업 가져오기).
+  for (const member of list) Object.defineProperty(member, "storedAliasV229152", { value: String(aliases[member.user_id] || "").trim() });
   return list;
 }
 
@@ -529,7 +541,7 @@ function memberNameMap(members = []) {
   const ordered = safeArray(members)
     .map((member, index) => ({ member, index }))
     .filter(({ member }) => member && member.user_id)
-    .sort((a, b) => String(a.member.created_at || "").localeCompare(String(b.member.created_at || "")) || a.index - b.index);
+    .sort(memberJoinOrderV229152);
   const entry = ({ member }) => ({ id: String(member.user_id).trim(), label: String(member.nickname || "").trim() || "구성원" });
   const current = ordered.filter(({ member }) => member.role !== "left").map((item) => ({ ...entry(item), ...memberLabelPartsV229152(item.member) }));
   const currentLabels = currentMemberLabelsV229152(current);
@@ -543,6 +555,33 @@ function memberNameMap(members = []) {
   const map = Object.create(null);
   for (const [id, label] of currentLabels) map[id] = label;
   for (const [id, label] of distinctPersonLabels(departed, reserved)) if (!(id in map)) map[id] = label;
+  return map;
+}
+
+// V22.9.152 검토: 참여 순서 — 들어온 시각, 같은 시각이면 사용자 id(명단 조회·방 스냅숏의 order=created_at.asc,user_id.asc 와 같은 비교), 시각이 없는
+// 줄(나간 사람)끼리는 넘겨받은 순서. 예전에는 같은 시각이면 넘겨받은 순서여서, 같은 시각에 들어온 두 사람의 번호가 명단을 읽은 곳에 따라 뒤바뀔 수 있었다.
+function memberJoinOrderV229152(a, b) {
+  const at = String(a.member.created_at || "");
+  const bt = String(b.member.created_at || "");
+  if (at !== bt) return at.localeCompare(bt);
+  const au = String(a.member.user_id || "");
+  const bu = String(b.member.user_id || "");
+  if (at && au !== bu) return au < bu ? -1 : 1;
+  return a.index - b.index;
+}
+
+// V22.9.152 검토: 이 판 전(V22.9.151 까지)의 지금 구성원 이름표 — 보이는 이름(저장된 별명 그대로, 없으면 사용자 이름·역할 기본값)끼리 참여 순서 번호.
+// 그 판들이 내보낸 백업의 지출자 칸이 지금 규칙과 다른 사람을 가리키는지 볼 때만 쓴다(backup-import). 나간 사람은 넣지 않는다.
+function legacyMemberLabelsV229151(members = []) {
+  const ordered = safeArray(members)
+    .map((member, index) => ({ member, index }))
+    .filter(({ member }) => member && member.user_id && member.role !== "left")
+    .sort(memberJoinOrderV229152);
+  const visible = ({ member }) => String(member.storedAliasV229152 || "").trim()
+    || String(typeof member.base_nickname === "string" ? member.base_nickname : member.nickname || "").trim()
+    || (member.role === "owner" ? "관리자" : "구성원");
+  const map = Object.create(null);
+  for (const [id, label] of distinctPersonLabels(ordered.map((item) => ({ id: String(item.member.user_id).trim(), label: visible(item) })))) map[id] = label;
   return map;
 }
 
@@ -657,8 +696,8 @@ export {
   fetchHouseholdMemberCounts, fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows,
   fetchRowsByPlainIds, getScopedHouseholdsForPage, householdPersonLabels,
   isDefaultMemberNameShapeV229152, isRowLimitExceededError, isRowsChangedDuringReadError,
-  memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap, renderSpenderOptions, roleRank,
-  roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold,
-  supabaseExactCount, usableMemberAliasV229152,
+  legacyMemberLabelsV229151, memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap,
+  renderSpenderOptions, roleRank, roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias,
+  selectRequestedScopedHousehold, supabaseExactCount, usableMemberAliasV229152,
 };
 // @build:exports-end

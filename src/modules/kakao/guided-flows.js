@@ -17,9 +17,10 @@ import { stripKakaoBotMention } from "./request-guards.js";
 import {
   clearKakaoFlowState, completeKakaoFlowState, getKakaoFlowState,
   isExplicitKakaoFlowCancelCommandV2254, isKakaoGuidedCommand, isMemberAliasCommandFragmentV229152,
-  isUnsafeKakaoNameInputV2254, kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies,
-  kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoStartQuickReplies,
-  parseMemberAliasAnswerV229152, saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
+  isUnsafeKakaoMemberAliasInputV229152, kakaoBudgetAmountQuickReplies,
+  kakaoBudgetCategoryQuickReplies, kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies,
+  kakaoStartQuickReplies, parseMemberAliasAnswerV229152, saveKakaoFlowState,
+  shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
   copyKakaoBudgetsFromPreviousMonth, findExistingKakaoHouseholdByNameV2254, getHouseholdById,
@@ -63,8 +64,19 @@ function kakaoMemberAliasChangedHeadV229152(alias = "", verb = "변경") {
   return `이 가계부에서 내 이름을 ‘${alias}’${josa(alias, "으로로")} ${verb}했어요.`;
 }
 
-function kakaoMemberAliasSavedLineV229152(alias = "") {
-  return `내가 전에 남긴 기록도 ‘${alias}’ 이름으로 보여요. 다른 분 이름은 그대로예요.`;
+// V22.9.152 검토: ‘다른 분 이름은 그대로’ 는 저장할 때 명단으로 견줘 본 결과(saveMemberAlias 의 othersRenamedV229152)가 그럴 때만 말한다 — 예전 판에서
+// 둘이 같은 별명(‘민지’)을 저장해 ‘민지 1·2’ 로 보이던 방에서 한 사람이 이름을 바꾸면 다른 사람은 ‘민지’ 가 된다.
+function kakaoMemberAliasSavedLineV229152(alias = "", othersRenamed = false) {
+  const mine = `내가 전에 남긴 기록도 ‘${alias}’ 이름으로 보여요.`;
+  return othersRenamed ? `${mine}
+나와 같은 이름이던 다른 분은 이름 뒤 번호가 바뀌었어요.` : `${mine} 다른 분 이름은 그대로예요.`;
+}
+
+// V22.9.152 검토: 참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못했을 때(saveMemberAlias 의 member_alias_roster_unavailable) — 다시 물어도
+// 같으니 묻지 않고 흐름을 닫는다.
+const KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152 = "참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요. 웹 가계부의 참여자 관리에서도 같아요.";
+function isKakaoMemberAliasRosterUnavailableV229152(err) {
+  return String(err?.code || "") === "member_alias_roster_unavailable";
 }
 
 // 저장하지 않은 이유(saveMemberAlias 의 err.code) → 그 이유 한 줄. 그 밖의 오류면 빈 글(부르는 곳이 오류를 그대로 던진다).
@@ -72,7 +84,7 @@ function kakaoMemberAliasRejectedReasonV229152(err) {
   const code = String(err?.code || "");
   const name = String(err?.memberAlias || "").trim().slice(0, 20);
   if (code === "member_alias_taken") return `‘${name}’ 이름은 이 가계부의 다른 분이 쓰고 있어서 바꾸지 않았어요.`;
-  if (code === "member_alias_default_name") return `‘${name}’ 이름은 기본 이름(카카오사용자·구성원 등)과 헷갈려서 쓸 수 없어요.`;
+  if (code === "member_alias_default_name") return `‘${name}’ 이름은 기본 이름(카카오사용자·구성원 등)이나 ‘(나간 구성원)’ 이 붙은 이름과 헷갈려서 쓸 수 없어요.`;
   return "";
 }
 
@@ -471,18 +483,23 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     }
     const aliasExit = { text: "이름 설정을 멈췄어요. 다시 하려면 ‘이름설정’을 눌러 주세요.", quickReplies: [["이름설정", "이름설정"]] };
     // V22.9.152: ‘바꿔줘’ 같은 명령의 일부도 이름으로 받지 않는다(isMemberAliasCommandFragmentV229152).
-    if (!alias || alias.length < 2 || isKakaoGuidedCommand(alias) || isUnsafeKakaoNameInputV2254(alias) || isMemberAliasCommandFragmentV229152(alias)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "이름을 2~20자로 입력해 주세요.\n예: 민지, 엄마, 아빠", quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, aliasExit);
+    if (!alias || alias.length < 2 || isKakaoGuidedCommand(alias) || isUnsafeKakaoMemberAliasInputV229152(alias) || isMemberAliasCommandFragmentV229152(alias)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "이름을 2~20자로 입력해 주세요.\n예: 민지, 엄마, 아빠", quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, aliasExit);
     // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 한 번 더 묻는다(두 번째도 그러면 흐름을 멈춘다 — 다른 단계와 같다).
+    let savedAliases;
     try {
-      await saveMemberAlias(env, household.id, user.id, alias);
+      savedAliases = await saveMemberAlias(env, household.id, user.id, alias);
     } catch (err) {
+      if (isKakaoMemberAliasRosterUnavailableV229152(err)) {
+        await clearKakaoFlowState(env, user.id, payload);
+        return { text: KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, quickReplies: [["이번달요약", "이번달요약"]] };
+      }
       const again = kakaoMemberAliasRejectedTextV229152(err);
       if (!again) throw err;
       // 두 번째에도 거르면 흐름을 멈추되, 멈추는 말 앞에 이번 이름을 쓰지 않은 이유를 붙인다(이유 없이 ‘멈췄어요’ 만 보이지 않게).
       return kakaoFlowRetryOrExit(env, user, payload, state, { text: again, quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, { ...aliasExit, text: `${kakaoMemberAliasRejectedReasonV229152(err)}\n${aliasExit.text}` });
     }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
-    return { text: `✅ ${kakaoMemberAliasChangedHeadV229152(alias, "설정")}\n\n${kakaoMemberAliasSavedLineV229152(alias)}` + cleanupNotice, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"]] };
+    return { text: `✅ ${kakaoMemberAliasChangedHeadV229152(alias, "설정")}\n\n${kakaoMemberAliasSavedLineV229152(alias, savedAliases?.othersRenamedV229152 === true)}` + cleanupNotice, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"]] };
   }
   if (state.flow === "budget_setup") {
     // V22.9.81 U-4: 역할 조회가 실패하면 ‘예산은 주인·관리자만’이라 거절하고 흐름을 닫지 않는다(권한이 있는 사람에게 없다고 말했다). V22.9.80 T-35(웹)와 같다:
@@ -612,9 +629,10 @@ async function readRequestTextBounded(request, maxBytes = KAKAO_SKILL_MAX_BODY_B
 }
 // @build:exports-start
 export {
-  KAKAO_SKILL_MAX_BODY_BYTES, handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
-  kakaoMemberAliasChangedHeadV229152, kakaoMemberAliasQuickRepliesV229152,
-  kakaoMemberAliasRejectedTextV229152, kakaoMemberAliasSavedLineV229152,
-  kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
+  KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, KAKAO_SKILL_MAX_BODY_BYTES,
+  handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
+  isKakaoMemberAliasRosterUnavailableV229152, kakaoMemberAliasChangedHeadV229152,
+  kakaoMemberAliasQuickRepliesV229152, kakaoMemberAliasRejectedTextV229152,
+  kakaoMemberAliasSavedLineV229152, kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
 };
 // @build:exports-end

@@ -289,6 +289,17 @@ function kakaoLoginStatusBlock(env, returnTo = "") {
   return `<div class="warn"><b>카카오 로그인 설정을 확인하고 있어요</b><br/>주소나 앱 설정이 맞기 전에는 오류 페이지로 이동하지 않도록 버튼을 숨깁니다.</div><div class="mobileAccessHelp"><b>지금 모바일에서 접속하려면</b><br/>PC의 전체 메뉴 → 내 계정·보안에서 계정 로그인 비밀번호를 설정한 뒤 아래 기존 계정 로그인을 사용하세요.</div>`;
 }
 
+// V22.9.152 검토: 이 화면의 계정 상태 — 카카오 로그인 유무(hasKakao), 카카오 본인 확인 단추를 둘지(kakaoReauthAvailable — 카카오 로그인이 있거나
+// 그 유무를 읽지 못했을 때), 5분 본인 확인을 마쳤는지(credentialReady). GET 과 저장 오류 화면이 같은 값을 쓴다.
+async function backupLoginAccountStateV229152(request, env, user = {}) {
+  const kakaoDetail = {};
+  const [hasKakao, credentialReady] = await Promise.all([
+    hasKakaoLoginIdentity(env, user, kakaoDetail).catch(() => { kakaoDetail.unavailable = true; return false; }),
+    verifyCredentialProof(request, env, user.id).catch(() => false),
+  ]);
+  return { hasKakao: hasKakao === true, kakaoReauthAvailable: hasKakao === true || kakaoDetail.unavailable === true, credentialReady: credentialReady === true };
+}
+
 async function handleMyBackupLoginPage(request, env, url) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
@@ -300,17 +311,15 @@ async function handleMyBackupLoginPage(request, env, url) {
   // V22.9.126 FC-9 2차: 웹 연결 코드·카카오·비밀번호로 막 본인 확인을 마친 사람(5분 표)에게는 1번 칸이 ‘마쳤어요’ 라고 말한다(양도 칸이 가리키는 길).
   // V22.9.152: 카카오 본인 확인 단추는 이 계정에 카카오 로그인이 있을 때만 둔다(없으면 눌러도 카카오 화면 없이 바로 실패했다). 카카오 로그인 유무를
   // 읽지 못했으면(kakaoDetail.unavailable) 예전처럼 단추를 둔다.
-  const kakaoDetail = {};
-  const [hasBackup, hasKakao, identity, memberCode, credentialReady] = await Promise.all([
+  const [hasBackup, pageState, identity, memberCode] = await Promise.all([
     hasBackupLoginIdentity(env, user),
-    hasKakaoLoginIdentity(env, user, kakaoDetail).catch(() => { kakaoDetail.unavailable = true; return false; }),
+    backupLoginAccountStateV229152(request, env, user),
     fetchStrongIdentityForUser(env, "local", user.id),
     memberCodeForUserV229121(env, user.id),
-    verifyCredentialProof(request, env, userId).catch(() => false),
   ]);
   const returnTo = safeUserReturnPath(url.searchParams.get("return_to") || "", first ? "/my/households" : "/my/households");
   // V22.9.102: 이 화면은 비밀번호 유무를 실제로 확인했으니 기본 설정 띠가 보는 쿠키(ab_bk=1/0)를 함께 적는다.
-  return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName: identity?.login_name || identity?.provider_subject || user.nickname || "", first, hasBackup, hasKakao, kakaoReauthAvailable: hasKakao || kakaoDetail.unavailable === true, returnTo, msg: url.searchParams.get("msg") || "", err: backupLoginErrorText(url.searchParams.get("err") || ""), memberCode, credentialReady }), 200, { "set-cookie": backupLoginKnownCookie(hasBackup) });
+  return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName: identity?.login_name || identity?.provider_subject || user.nickname || "", first, hasBackup, ...pageState, returnTo, msg: url.searchParams.get("msg") || "", err: backupLoginErrorText(url.searchParams.get("err") || ""), memberCode }), 200, { "set-cookie": backupLoginKnownCookie(hasBackup) });
 }
 
 async function handleMyBackupLoginSave(request, env) {
@@ -330,18 +339,25 @@ async function handleMyBackupLoginSave(request, env) {
   const accessCode2 = String(form.get("access_code_confirm") || "").trim();
   const returnTo = safeUserReturnPath(form.get("return_to") || "", "/my/households");
   // V22.9.121: 저장 오류·저장 뒤 같은 화면을 다시 그릴 때도 맨 위 회원 번호 카드를 둔다(번호 계산은 DB 없음).
-  const memberCode = await memberCodeForUserV229121(env, user.id).catch(() => "");
-  if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup: false, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
-  if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup: false, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
-  if (accessCode !== accessCode2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup: false, returnTo, err: "확인 입력이 일치하지 않습니다." }), 400);
+  // V22.9.152 검토: 저장 오류 화면도 GET 과 같은 계정 상태(카카오 로그인 유무·카카오 확인 단추·5분 본인 확인)로 그린다 — 예전에는 넘기지 않아
+  // 비밀번호만 있는 계정에서 틀린 비밀번호를 내면 GET 에 없던 카카오 단추가 다시 나타났다.
+  const [memberCode, pageState] = await Promise.all([
+    memberCodeForUserV229121(env, user.id).catch(() => ""),
+    backupLoginAccountStateV229152(request, env, user),
+  ]);
+  if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup: false, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
+  if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup: false, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
+  if (accessCode !== accessCode2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup: false, returnTo, err: "확인 입력이 일치하지 않습니다." }), 400);
   const currentPassword = String(form.get("current_password") || "");
   const reauthWhy = {};
   const reauthenticated = await verifyCredentialProof(request, env, userId) || (currentPassword && await verifyPasswordReauth(request, env, userId, currentPassword, reauthWhy));
   if (!reauthenticated) {
     // V22.9.126 FC-15: 시도 제한 막힘(429)·장애(503)는 그 이유를 알린다. 틀린 비밀번호·본인 확인 전은 예전 문장(403) 그대로다.
     const reauthCode = passwordReauthErrorCodeV229126(reauthWhy.reason, "");
-    if (reauthCode) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, hasBackup, returnTo, err: backupLoginErrorText(reauthCode) }), reauthCode === "password_reauth_limited" ? 429 : 503, reauthCode === "password_reauth_limited" ? { "retry-after": "900" } : {});
-    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, hasBackup, returnTo, err: "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." }), 403);
+    if (reauthCode) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: backupLoginErrorText(reauthCode) }), reauthCode === "password_reauth_limited" ? 429 : 503, reauthCode === "password_reauth_limited" ? { "retry-after": "900" } : {});
+    // V22.9.152 검토: 카카오 본인 확인 단추가 없는 계정(카카오 로그인 없음)에는 카카오로 확인하라고 하지 않는다 — 1번 칸 안내와 같게.
+    const reauthHint = pageState.kakaoReauthAvailable ? "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." : hasBackup ? "현재 로그인 비밀번호를 확인하지 못했어요. 현재 비밀번호를 다시 입력해 주세요." : "먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.";
+    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: reauthHint }), 403);
   }
   try {
     await replaceLocalLoginForUser(env, loginName, accessCode, userId, { revokeSessions: true });
@@ -351,10 +367,10 @@ async function handleMyBackupLoginSave(request, env) {
     // ‘저장하지 못했습니다’라고 해 바뀐 비밀번호를 모르는 채 예전 비밀번호로 로그인하다 막혔다.
     if (isUncertainStorageWrite(err)) {
       rememberOpsEvent({ kind: "backup_login_save_unknown", severity: "warn", path: "/my/backup-login", method: "POST", detail });
-      return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup, returnTo, err: "비밀번호 변경 결과를 확인하지 못했습니다. 이미 바뀌었을 수 있어요. 이 화면을 다시 열어 로그인 화면이 나오면 새 비밀번호로 로그인하고, 그대로 열리면 바뀌지 않은 것이니 다시 저장해 주세요." }), 503);
+      return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "비밀번호 변경 결과를 확인하지 못했습니다. 이미 바뀌었을 수 있어요. 이 화면을 다시 열어 로그인 화면이 나오면 새 비밀번호로 로그인하고, 그대로 열리면 바뀌지 않은 것이니 다시 저장해 주세요." }), 503);
     }
     const message = /login_name_in_use|duplicate key|409/i.test(detail) ? "이미 사용 중인 로그인 이름입니다." : "내 계정 로그인 비밀번호를 저장하지 못했습니다. V22.7 인증 마이그레이션 적용 상태를 확인하세요.";
-    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup, returnTo, err: message }), 409);
+    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: message }), 409);
   }
   // V22.9.88 Y-3: 여기서부터 비밀번호는 바뀌었고 예전 로그인은 모두 끊겼다. 이 기기의 새 로그인을 만들지 못하면(세션 판 조회 실패 등) 저장 실패가
   // 아니라 ‘바꿨으니 새 비밀번호로 다시 로그인’이라고 안내하고, 끊긴 쿠키를 지운다.
@@ -362,7 +378,7 @@ async function handleMyBackupLoginSave(request, env) {
   try { session = await makeUserSession(env, userId); }
   catch (err) {
     rememberOpsEvent({ kind: "backup_login_session_reissue_failed", severity: "warn", path: "/my/backup-login", method: "POST", detail: safeError(err) });
-    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, hasBackup: true, returnTo, msg: "backup_login_saved_relogin" }), 200, {
+    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup: true, returnTo, msg: "backup_login_saved_relogin" }), 200, {
       "set-cookie": "ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
     });
   }
@@ -382,11 +398,10 @@ function backupLoginErrorText(code = "") {
     password_reauth_limited: "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 다시 시도해 주세요.",
     password_reauth_unavailable: "본인 확인을 지금 하지 못했어요. 잠시 후 다시 시도해 주세요.",
     // V22.9.152: 카카오 본인 확인이 돌아온 코드(auth/kakao-oauth.js). 예전에는 이 표에 없어 어떤 경우든 ‘요청을 처리하지 못했어요’ 였다.
-    kakao_reauth_account_mismatch: "본인 확인에 쓴 카카오 계정으로는 이 계정에 로그인할 수 없어요. 카카오 화면에서 이 계정에 로그인할 때 쓰는 카카오 계정을 골라 다시 확인하거나, 현재 로그인 비밀번호를 입력해 주세요.",
+    kakao_reauth_account_mismatch: "본인 확인에 쓴 카카오 계정은 이 계정의 본인 확인에 쓸 수 없어요. 카카오 화면에서 이 계정에 연결해 둔 카카오 계정을 골라 다시 확인하거나, 현재 로그인 비밀번호를 입력해 주세요.",
     kakao_reauth_cancelled: "카카오 본인 확인을 취소했어요. 바뀐 것은 없어요.",
     kakao_reauth_failed: "카카오 본인 확인을 마치지 못했어요. 이 화면을 새로 연 뒤 다시 시도해 주세요.",
     kakao_reauth_unavailable: "지금은 카카오로 본인 확인을 할 수 없어요(이 계정에 카카오 로그인이 없거나 카카오 로그인을 잠시 쓸 수 없어요). 현재 로그인 비밀번호로 확인해 주세요.",
-    login_required: "로그인이 끝나 본인 확인을 시작하지 못했어요. 다시 로그인한 뒤 이 화면에서 시도해 주세요.",
   };
   const key = String(code || "").trim();
   if (!key) return "";
@@ -398,6 +413,11 @@ function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, has
   const userName = escapeHtml(user?.nickname || "사용자");
   const safeReturn = escapeHtml(safeUserReturnPath(returnTo, "/my/households"));
   const reauthVerified = msg === "account_reauth_verified";
+  // V22.9.152 검토: 채팅만 쓰는 계정(비밀번호·카카오 로그인 없음)의 1번 안내는 아래 웹 연결 코드 칸이다 — 코드를 넣은 뒤 이 화면(2번)으로 돌아오게
+  // 돌아올 주소와 ‘같은 계정일 때만’ 표시를 넣는다(kakao-web-claim). 예전에는 돌아올 주소가 없어 /my 로 갔다.
+  const claimBackField = !hasBackup && !hasKakao && !kakaoReauthAvailable && !credentialReady
+    ? `<input type="hidden" name="return_to" value="${escapeHtml(`/my/backup-login?return_to=${encodeURIComponent(safeUserReturnPath(returnTo, "/my/households"))}`)}"/><input type="hidden" name="claim_same_account" value="1"/>`
+    : "";
   // V22.9.102(사용자 2026-11-05 “카카오 연결 전 현재 비밀번호 확인 입력란 배치 엉망”): 한 장에 흩어져 있던 칸을 ‘1 본인 확인 → 2 로그인 이름·비밀번호’
   // 두 단계 묶음으로 바꾸고, 카카오 연결은 따로 한 칸이다 — 카카오 로그인 계정이 있으면 ‘연결됨’, 없으면 현재 비밀번호 칸(.field)과 단추, 본인 확인이 끝난
   // 뒤(5분)에는 연결 단추만 보인다. 주소의 오류 코드는 backupLoginErrorText 가 사람 말로 바꾼다.
@@ -421,7 +441,7 @@ function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, has
   // V22.9.79 F-4: "현재 표시 이름" 상자(.identity)가 줄바꿈 없는 긴 영문 닉네임(글자 끝 R=492 @360px)을 상자 밖으로 흘렸다 → overflow-wrap:anywhere.
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 내 계정·보안</title><style>
 *,*:before,*:after{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#fff9d9,#f8fafc 52%,#eef2f7);color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:760px;margin:0 auto;padding:18px 18px 110px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.075)}.badge{display:inline-flex;background:#FEE500;color:#191919;border-radius:999px;padding:7px 11px;font-size:13px;font-weight:400}.hero h1{font-size:28px;letter-spacing:-.05em}.muted{color:#667085;line-height:1.65}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;font-weight:1000;color:#475467}.field input{width:100%;height:50px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;border:0;border-radius:14px;background:#111827;color:#fff!important;font-weight:1000;padding:0 16px;text-decoration:none;width:100%}.btn:disabled,button:disabled{cursor:not-allowed;opacity:.55}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:16px;padding:13px;line-height:1.6}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:16px;padding:13px;line-height:1.6}.guide{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}.identity{background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:13px;color:#475467;line-height:1.6;overflow-wrap:anywhere}.credentialFeedback{min-height:20px;margin:-4px 0 12px;color:#667085;font-size:13px;line-height:1.45}.credentialFeedback[data-state="error"]{color:#b42318}.credentialFeedback[data-state="success"]{color:#067647;font-weight:800}.step{border:1px solid #e8edf4;border-radius:18px;padding:6px 14px 14px;margin:14px 0;min-width:0}.step legend{display:flex;align-items:center;gap:8px;padding:0 6px;font-weight:500}.stepNo{display:inline-flex;width:24px;height:24px;border-radius:50%;background:#111827;color:#fff;font-size:13px;align-items:center;justify-content:center}.step .muted{margin:8px 0 0}.step .btn{margin-top:8px}.card h2{margin:0 0 8px}.memberCodeRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 4px}.memberCode{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:26px;font-weight:800;letter-spacing:.06em;color:#101828;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 14px;white-space:nowrap;user-select:all;-webkit-user-select:all}.memberCodeCopy{width:auto!important;flex:none;padding:0 20px}.memberCodeStatus{display:block;min-height:18px;font-size:13px;font-weight:800;color:#067647}html[data-ab-resolved-theme="dark"] .memberCode{background:var(--ab12-surface-raised,#1f2937)!important;color:var(--ab12-text,#f8fafc)!important;border-color:var(--ab12-line,#374151)!important}html[data-ab-resolved-theme="dark"] .memberCodeStatus{color:#6ee7b7!important}@media(max-width:380px){.memberCode{font-size:22px}}@media(max-width:620px){.wrap{padding:12px 12px 110px}.hero,.card{padding:18px;border-radius:20px}.hero h1{font-size:24px}}
-</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${hasBackup ? (kakaoReauthAvailable ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : "바꾸려면 현재 로그인 비밀번호를 적어 주세요.") : credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : kakaoReauthAvailable ? "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 본인 확인이 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 새 웹 연결 코드를 받고, 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣으면 확인돼요. 그 뒤 5분 안에 2번에서 정하세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div>${kakaoReauthAvailable ? `<a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a>` : ""}</fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm("", false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
+</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : hasBackup ? (kakaoReauthAvailable ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : "바꾸려면 현재 로그인 비밀번호를 적어 주세요.") : kakaoReauthAvailable ? "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 본인 확인이 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 새 웹 연결 코드를 받고, 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣으면 확인돼요. 그 뒤 5분 안에 2번에서 정하세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div>${kakaoReauthAvailable ? `<a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a>` : ""}</fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm(claimBackField, false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
 }
 
 function renderKakaoLoginCheckHtml(env, url) {

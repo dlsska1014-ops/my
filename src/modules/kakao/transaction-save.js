@@ -122,7 +122,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // V22.9.152: 기본 이름 꼴(‘카카오사용자 2’ 등)로 저장된 예전 별명은 없는 것으로 보고, 기본 이름 꼴이면 번호가 붙을 수 있으니 명단을 읽는다.
   const payerAlias = usableMemberAliasV229152(inputAliases?.[user.id]);
   const payerBaseName = String(payerAlias || user.nickname || nickname || "").trim();
-  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && (KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName) || isDefaultMemberNameShapeV229152(payerBaseName))
+  // V22.9.152 검토: 방 스냅숏에 명단이 이미 있으면(조회가 늘지 않는다) 이름과 상관없이 그 명단으로 쓴다 — 예전에 둘이 같은 별명을 저장한 방에서도
+  // 요약·정산과 같은 번호(‘민지 2’)가 나온다. 명단이 없는 길(1:1 등)은 위 규칙 그대로다.
+  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && (Array.isArray(context.members) || KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName) || isDefaultMemberNameShapeV229152(payerBaseName))
     ? Array.isArray(context.members) ? Promise.resolve(context.members) : fetchHouseholdMembers(env, household.id, { aliases: inputAliases })
     : null;
   payerMembersPromise?.catch(() => {});

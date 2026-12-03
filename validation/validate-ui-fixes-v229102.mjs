@@ -200,7 +200,8 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   ok(memberTry.location.endsWith("err=household_manage_not_allowed") && houseRow().name === originalName, "구성원은 가계부 이름을 바꿀 수 없다");
   // 내 이름 저장
   const placeholder = await post(fx, "/my/setup/me", { household_id: "house-home", month: "2026-07", display_name: "사용자" });
-  ok(placeholder.location.endsWith("err=display_name_required"), "자리 표시 이름은 거절한다");
+  // V22.9.152 검토 P3: 빈 이름만 ‘이름을 입력’ 이고, ‘사용자’ 같은 기본 이름 꼴은 다른 저장 화면과 같은 이유(기본 이름과 헷갈림)로 거절한다.
+  ok(placeholder.location.endsWith("err=member_alias_default_name"), "자리 표시 이름은 거절한다(기본 이름 꼴 — V22.9.152)");
   const alias = await post(fx, "/my/setup/me", { household_id: "house-home", month: "2026-07", display_name: "인남" });
   ok(alias.status === 303 && alias.location.endsWith("msg=member_alias_updated"), "내 이름을 저장한다");
   ok(JSON.parse(db.accountbook_settings.find((row) => row.key === "member_aliases:house-home")?.value || "{}")["user-bin"] === "인남", "저장한 이름은 참여자 별칭 표에 들어간다");

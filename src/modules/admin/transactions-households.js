@@ -945,7 +945,7 @@ async function handleAdminMemberNickname(request, env) {
     await saveMemberAlias(env, householdId, userId, nickname);
   } catch (err) {
     // V22.9.152: 같은 가계부의 다른 참여자 이름·기본 이름 꼴이면 저장하지 않았다고 그 이유로 알린다(운영 이벤트는 남기지 않는다 — 입력 문제다).
-    if (["member_alias_taken", "member_alias_default_name"].includes(err?.code)) return redirectResponse(returnLocation(form, back, { err: err.code }));
+    if (["member_alias_taken", "member_alias_default_name", "member_alias_roster_unavailable"].includes(err?.code)) return redirectResponse(returnLocation(form, back, { err: err.code }));
     rememberOpsEvent({ kind: "member_alias_save_failed", severity: "warn", path: "/admin/member/nickname", method: "POST", detail: safeError(err) });
     const code = /member_alias_target_missing/.test(String(err?.message || "")) ? "member_missing" : isUncertainStorageWrite(err) ? "db_write_unknown" : "member_alias_save_failed";
     return redirectResponse(returnLocation(form, back, { err: code }));

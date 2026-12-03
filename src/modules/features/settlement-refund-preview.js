@@ -4,7 +4,9 @@ import { sha256Hex } from "../auth/crypto-admin-session.js";
 import {
   MAX_TRANSACTION_AMOUNT, isValidTransactionDateString,
 } from "../admin/transactions-households.js";
-import { fetchAdminRows, fetchHouseholdMembers } from "../data/households-members-rows.js";
+import {
+  fetchAdminRows, fetchHouseholdMembers, memberNameMap,
+} from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import {
   buildSettlementModel, parseSettlementConditions, renderSettlementRows, renderTransferRows,
@@ -94,12 +96,14 @@ async function handleSettlementRefundPreview(request,env,url) {
   }
   const expenses=rows.filter(r=>r.type==="expense");
   const refunds=rows.filter(r=>r.type==="income"&&r.category==="환급");
+  // V22.9.152 검토: 수령자·비율·품목 칸의 이름도 결과와 같은 이름(memberNameMap — 같은 이름이면 참여 순서 번호)으로 쓴다(예전에는 원래 닉네임).
+  const refundNames=memberNameMap(members);
   const eligible=members.filter(m=>m.user_id&&settlementRoleAllowed(m.role)&&m.role!=="pending");
   const select=(name,label,items,index)=>`<label>${label}<select name="${name}"><option value="">선택해 주세요</option>${items.map(([value,text])=>`<option value="${escapeHtml(value)}"${String(params.getAll(name)[index]||"")===String(value)?" selected":""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
   const rowOptions=list=>list.map(r=>[r.id,`${r.transaction_date} · ${r.memo||r.category} · ${numberWithCommas(r.amount)}원`]);
-  const fields=Array.from({length:3},(_,i)=>`<fieldset><legend>환급 연결 ${i+1}</legend>${select("expense_id","원래 지출",rowOptions(expenses),i)}${select("refund_id","기존 환급 기록",rowOptions(refunds),i)}${select("recipient_user_id","실제 환급 수령자",eligible.map(m=>[m.user_id,m.nickname||"구성원"]),i)}<label>미리보기에 적용할 환급액<input name="amount" inputmode="numeric" value="${escapeHtml(params.getAll("amount")[i]||"")}"/></label></fieldset>`).join("");
-  const weightInputs=eligible.map(m=>`<label>${escapeHtml(m.nickname||"구성원")} 부담 비율·인원수<input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(conditions.weights[m.user_id]||1)}"/></label>`).join("");
-  const itemInputs=expenses.slice(0,40).map(row=>`<fieldset><legend>${escapeHtml(row.memo||row.category)} 품목별 참여자</legend>${eligible.map(m=>`<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!conditions.itemParticipants[row.id]||conditions.itemParticipants[row.id].includes(m.user_id)?" checked":""}/> ${escapeHtml(m.nickname||"구성원")}</label>`).join("")}</fieldset>`).join("");
+  const fields=Array.from({length:3},(_,i)=>`<fieldset><legend>환급 연결 ${i+1}</legend>${select("expense_id","원래 지출",rowOptions(expenses),i)}${select("refund_id","기존 환급 기록",rowOptions(refunds),i)}${select("recipient_user_id","실제 환급 수령자",eligible.map(m=>[m.user_id,refundNames[m.user_id]||m.nickname||"구성원"]),i)}<label>미리보기에 적용할 환급액<input name="amount" inputmode="numeric" value="${escapeHtml(params.getAll("amount")[i]||"")}"/></label></fieldset>`).join("");
+  const weightInputs=eligible.map(m=>`<label>${escapeHtml(refundNames[m.user_id]||m.nickname||"구성원")} 부담 비율·인원수<input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(conditions.weights[m.user_id]||1)}"/></label>`).join("");
+  const itemInputs=expenses.slice(0,40).map(row=>`<fieldset><legend>${escapeHtml(row.memo||row.category)} 품목별 참여자</legend>${eligible.map(m=>`<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!conditions.itemParticipants[row.id]||conditions.itemParticipants[row.id].includes(m.user_id)?" checked":""}/> ${escapeHtml(refundNames[m.user_id]||m.nickname||"구성원")}</label>`).join("")}</fieldset>`).join("");
   return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>환급 연결 미리보기</title><style>main{max-width:900px;margin:auto;padding:24px;font-family:system-ui}label{display:block;margin:12px 0}input,select,button{min-height:44px;max-width:100%;font:inherit}fieldset,section{margin:20px 0;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #ccc;text-align:left}</style></head><body><main><h1>환급 연결 미리보기</h1><p>${escapeHtml(selected.name)} · ${escapeHtml(month)}</p><p>원래 지출과 기존 환급 수입, 실제 수령자, 미리보기에 적용할 환급액을 선택해 계산을 확인합니다. 수령자는 환급 기록에 지정된 사람과 같아야 합니다. 명시적으로 연결한 적격 환급만 이 미리보기에서 계산합니다. 일반 수입과 연결하지 않은 환급은 미리보기 계산에서 제외합니다.</p><p>${refundNotice} 교차 월과 완료 이력은 다시 계산하지 않습니다.</p>${error}${result}<form method="post" action="/my/settlement/refund-preview"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><label>정산 방식<select name="mode">${[["equal","동일 부담"],["ratio","비율"],["headcount","인원수"],["item","품목별"]].map(([value,text])=>`<option value="${value}"${mode===value?" selected":""}>${text}</option>`).join("")}</select></label>${fields}<details><summary>부담 조건</summary>${weightInputs}${itemInputs}</details><button type="submit">계산 미리보기</button></form><p><a href="/settlement-summary?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}">정산 요약으로 돌아가기</a></p></main></body></html>`,status);
 }
 // @build:exports-start

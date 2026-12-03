@@ -189,7 +189,8 @@ function setupPageError(code = "") {
     member_alias_failed: "내 이름을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
     // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴은 저장하지 않는다(saveMemberAlias).
     member_alias_taken: "같은 가계부의 다른 분이 이미 쓰는 이름이에요. 다른 이름을 적어 주세요.",
-    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름은 다른 분의 번호와 헷갈려요. 다른 이름을 적어 주세요.",
+    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은 다른 분과 헷갈려요. 다른 이름을 적어 주세요.",
+    member_alias_roster_unavailable: "참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요.",
     no_household: "먼저 사용할 가계부를 골라 주세요.",
   };
   return known[code] || (code ? "요청을 처리하지 못했어요. 다시 시도해 주세요." : "");
@@ -266,14 +267,16 @@ async function handleMySetupMeSave(request, env) {
   const back = (extra = {}) => redirectResponseWithCookies(setupPagePath(householdId, month, extra), clearSetupCookies().slice(0, 1));
   if (!householdId) return redirectResponse("/my/households?err=no_household");
   const name = mergedMarkerFreeName(String(form.get("display_name") || ""), 40);
-  if (!name || isPlaceholderUserNickname(name)) return back({ err: "display_name_required" });
+  if (!name) return back({ err: "display_name_required" });
+  // V22.9.152 검토: 기본 이름 꼴은 공통 검사(saveMemberAlias)와 같은 이유로 알린다 — 예전에는 ‘카카오사용자’ 는 ‘이름을 입력’, ‘관리자’ 는 ‘기본 이름’ 이었다.
+  if (isPlaceholderUserNickname(name)) return back({ err: "member_alias_default_name" });
   const { selected } = await getMySelectedHousehold(env, userId, householdId);
   if (!selected || String(selected.id) !== householdId) return redirectResponse("/my/households?err=no_household");
   try {
     await saveMemberAlias(env, householdId, userId, name);
     return back({ msg: "member_alias_updated" });
   } catch (err) {
-    if (["member_alias_taken", "member_alias_default_name"].includes(err?.code)) return back({ err: err.code });
+    if (["member_alias_taken", "member_alias_default_name", "member_alias_roster_unavailable"].includes(err?.code)) return back({ err: err.code });
     rememberOpsEvent({ kind: "member_alias_failed", severity: "warn", path: "/my/setup/me", method: "POST", detail: safeError(err) });
     return back({ err: "member_alias_failed" });
   }

@@ -91,7 +91,9 @@ async function handleKakaoLoginStart(request, env, url) {
   // V22.9.95 R-9 의 동의 체크 칸(consent=1 없으면 400)은 V22.9.114 에서 뺐다(사용자 2026-11-09, 앱 심사 담당자 요청). 보통 로그인(login)도 바로 카카오로
   // 보낸다. 약관 안내는 단추 아래 한 줄(계속하면 동의한 것으로 봄)과 홈의 안내 띠가 맡는다. 주소에 consent 가 붙어 와도 읽지 않는다.
   const currentUserId = linkMode ? await verifyUserSession(request, env) : "";
-  if (linkMode && !currentUserId) return redirectResponse(reauthMode ? addQueryToUrl(reauthReturnTo, { err: "login_required" }) : "/my?err=login_required");
+  // V22.9.152 검토: 본인 확인도 로그인 화면(/my)으로 보내 이유를 알리고, 돌아갈 화면은 return_to 로 넘긴다 — 예전에는 돌아갈 화면에 코드를 붙였는데 그 화면도
+  // 로그인을 요구해 /my 로 다시 넘기며 코드가 사라졌다.
+  if (linkMode && !currentUserId) return redirectResponse(reauthMode ? addQueryToUrl("/my", { err: "login_required", return_to: reauthReturnTo }) : "/my?err=login_required");
   if (reauthMode && /KAKAOTALK/i.test(request.headers.get("user-agent") || "")) return htmlResponse("<p>본인 확인은 Chrome 또는 Safari에서 이 주소를 열어 진행해 주세요.</p>", 403);
   if (linkMode && !reauthMode && !(await verifyCredentialProof(request, env, currentUserId))) return redirectResponse("/my/backup-login?err=account_reauth_required");
   if (reauthMode) {

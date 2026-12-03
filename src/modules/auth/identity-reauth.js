@@ -179,13 +179,22 @@ async function hasKakaoLoginIdentity(env, user = {}, detail = null) {
 // 다른 카카오(같은 계정에 로그인되는 카카오)로 확인하면 ‘다른 카카오 계정’ 이 됐다. 대표는 그런 카카오로 웹에 들어올 때마다 그 카카오로 옮겨 적혀
 // (findUserByKakaoLoginId — 이 판에서 멈춤) 카카오톡에서 웹을 연 뒤 PC 에서 원래 카카오로 확인하면 계속 실패했다. 같은 카카오로 이미 이 계정의 새 로그인을
 // 받을 수 있으니 새로 열리는 권한은 없다. 다른 계정의 카카오·통합만 되고 주 계정을 못 찾은 카카오는 예전처럼 거절한다.
+// V22.9.152 검토(Codex 처음 검토): 민감한 작업(비밀번호 설정·가계부 삭제·소유자 양도)의 증명이라 로그인보다 좁게 받는다 — 이 계정 자신에게 바로 이어진
+// 카카오만 받는다(통합된 다른 계정을 거쳐 찾은 카카오는 받지 않는다. 이 화면의 카카오 유무 판정 hasKakaoLoginIdentity 도 통합을 따라가지 않는다).
+//  - 이 계정의 강한 식별(대표 카카오)과 이 계정의 사용자 키(카카오 웹 로그인으로 만든 계정의 원래 카카오 — 대표가 다른 카카오로 바뀐 뒤에도)는 받는다.
+//  - 식별 링크 표의 별칭은 옛 웹 카카오 로그인이 쓴 것(provider kakao_login — V22.9.117 이 믿는 카카오 로그인)만 늘 받는다. 단톡방 요청이 쓰는
+//    별칭(skill)·관리자 통합 별칭(identity_merge)은 이 계정에 강한 식별이 없을 때만 받는다(앞 판과 같다) — Secret 이 새거나 확인 모드이면 그런 별칭에
+//    남의 카카오 id 를 심을 수 있어(V22.9.117 독립 보안 검토) 대표 카카오가 있는 계정에서는 증명으로 쓰지 않는다.
+const KAKAO_REAUTH_TRUSTED_LINK_PROVIDERS_V229152 = new Set(["kakao_login"]);
 async function kakaoLoginIdentityMatchesUser(env, userId = "", kakaoId = "") {
   const uid = String(userId || "").trim();
   const kid = String(kakaoId || "").trim();
   if (!uid || !kid) return false;
   const found = await lookupKakaoLoginOwner(env, kid);
-  if (!found?.user?.id || found.merged) return false;
-  return constantTimeTextEqual(String(found.user.id), uid);
+  if (!found?.user?.id || found.merged || found.mergedFrom) return false;
+  if (!constantTimeTextEqual(String(found.user.id), uid)) return false;
+  if (found.source !== "link" || KAKAO_REAUTH_TRUSTED_LINK_PROVIDERS_V229152.has(String(found.provider || ""))) return true;
+  return !(await fetchStrongIdentityForUser(env, "kakao", uid))?.provider_subject;
 }
 
 async function boundedFormRequest(request, limit = 65536) {
@@ -374,7 +383,8 @@ async function lookupKakaoLoginOwner(env, kakaoId = "", options = {}) {
   const linkedUserId = String(safeObject(links[key]).user_id || "");
   if (linkedUserId) {
     const linked = await fetchUserById(env, linkedUserId);
-    if (linked) return effectiveKakaoLoginOwner(env, { user: linked, source: "link" });
+    // V22.9.152 검토: 별칭을 쓴 곳(provider)도 함께 돌려준다 — 본인 확인(kakaoLoginIdentityMatchesUser)이 믿는 별칭만 받는다.
+    if (linked) return effectiveKakaoLoginOwner(env, { user: linked, source: "link", provider: String(safeObject(links[key]).provider || "") });
   }
   const existing = await supabase(env, `/rest/v1/users?kakao_user_key=eq.${encodeURIComponent(key)}&select=id,kakao_user_key,nickname&limit=1`, { method: "GET" });
   if (existing?.[0]) return { user: existing[0], source: "user_key" };
