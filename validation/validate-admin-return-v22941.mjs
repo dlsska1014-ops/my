@@ -10,6 +10,7 @@
 //   2. /admin-view 의 로그인 폼은 return_to 를 숨은 칸에 싣고, 외부 주소·/login 은 기본값 /?legacy=1 로 되돌린다
 //   3. 로그인 뒤 return_to 로 돌아가고 세션 쿠키가 붙는다
 //   4. /?legacy=1·/admin-view 옛 관리자 화면은 head 안에 인라인 내비 스타일(unifiedNavStyle)을 갖고 셸 CSS 는 쓰지 않는다
+//      (V22.9.154 관리 화면부터 그 스타일은 관리 틀의 것 — 왼쪽 관리 메뉴 aside#adcNav 와 .adcNav 규칙. 예전 사용자 앱 사이드바 .abLayoutNav·#abDesktopSidebar 는 그리지 않는다)
 //   5. 사용자 범위 화면(/app)은 그대로 셸 CSS 를 쓰고 인라인 내비 스타일이 없다
 // 렌더링은 QA 픽스처와 app.fetch 로만 한다(서버·네트워크 없음).
 import { readFileSync } from "node:fs";
@@ -23,7 +24,8 @@ const hiddenReturnTo = (html) => (html.match(/name="return_to"[^>]*value="([^"]*
 const hasInlineNavStyleInHead = (html) => {
   const style = html.indexOf('<style id="unifiedNavStyle">');
   const head = html.indexOf("</head>");
-  return style >= 0 && head > style && html.slice(style, html.indexOf("</style>", style)).includes(".abLayoutNav{");
+  // V22.9.154: 관리 화면은 관리 틀(aside#adcNav)을 그리므로 그 틀의 규칙(.adcNav{)을 찾는다(예전에는 사용자 앱 사이드바 규칙 .abLayoutNav{).
+  return style >= 0 && head > style && html.slice(style, html.indexOf("</style>", style)).includes(".adcNav{");
 };
 
 await fixture(async (fx) => {
@@ -75,9 +77,9 @@ await fixture(async (fx) => {
   for (const path of ["/?legacy=1", "/admin-view", "/?legacy=1&tab=transactions"]) {
     const r = await page(fx, path, { cookie: admin });
     eq(r.status, 200, `${path} 는 관리자 세션으로 200 이다`);
-    ok(hasInlineNavStyleInHead(r.html), `${path} 의 head 에 인라인 내비 스타일(.abLayoutNav 규칙)이 있다`);
+    ok(hasInlineNavStyleInHead(r.html), `${path} 의 head 에 인라인 내비 스타일(관리 틀 .adcNav 규칙)이 있다`);
     ok(r.html.includes('data-nav-scope="admin"') && !r.html.includes('data-nav-scope="user"'), `${path} 의 내비 범위 표식은 admin 이다`);
-    ok(r.html.includes('id="abDesktopSidebar"'), `${path} 에 사이드바가 있다`);
+    ok(r.html.includes('<aside id="adcNav"') && !r.html.includes('id="abDesktopSidebar"'), `${path} 에 사이드바(관리 메뉴)가 있고 사용자 앱 사이드바는 없다`);
     ok(!/accountbook-shell-v\d+\.css/.test(r.html), `${path} 는 셸 CSS 를 쓰지 않는다(옛 화면 인라인 CSS 와 충돌 방지)`);
     eq((r.html.match(/<style id="unifiedNavStyle">/g) || []).length, 1, `${path} 의 인라인 내비 스타일은 한 번만 있다`);
   }

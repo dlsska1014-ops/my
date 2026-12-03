@@ -281,7 +281,7 @@ function renderBenefitRows(calc){const rows=safeArray(calc?.benefits);if(!rows.l
 function renderMatchedCardRows(rows=[]){const arr=safeArray(rows).slice(0,80);if(!arr.length)return `<tr><td colspan="7">이 카드로 추정되는 거래가 없습니다. 거래 입력 시 결제수단에 카드명을 남기면 더 정확해집니다.</td></tr>`;return arr.map(r=>`<tr><td>${escapeHtml(String(r.transaction_date||""))}</td><td>${r.type==="income"?"수입":"지출"}</td><td>${numberWithCommas(r.amount||0)}원</td><td>${escapeHtml(r.category||"")}</td><td>${escapeHtml(r.memo||r.raw_text||"")}</td><td>${escapeHtml(r.payment_method||"")}</td><td>${escapeHtml(r.id||"")}</td></tr>`).join("");}
 async function buildCardBenefitsPayload(env, url, householdsArg = null) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = householdsArg || await fetchAdminHouseholds(env);
+  const households = householdsArg || await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const requestedHouseholdId = String(url.searchParams.get("household_id") || "").trim();
   const selected = selectRequestedScopedHousehold(households, requestedHouseholdId);
   const householdId = selected?.id || "";

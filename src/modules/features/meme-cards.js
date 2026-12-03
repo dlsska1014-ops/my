@@ -156,7 +156,7 @@ async function resolveMemeScope(request, env, url, { writeOnly = false, manageOn
   const requestedId = String(url.searchParams.get("household_id") || "").trim();
   const adminOk = await verifyAdminSession(request, env);
   if (adminOk) {
-    const households = await fetchAdminHouseholds(env);
+    const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     const selectedHousehold = (requestedId ? households.find((h) => String(h.id) === requestedId) : null) || households[0] || null;
     if (requestedId && !households.some((h) => String(h.id) === requestedId)) {
       return { response: htmlResponse("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>접근할 수 없는 가계부</title><body><main style='max-width:640px;margin:40px auto;padding:20px;font-family:sans-serif'><h1>이 가계부에 접근할 수 없습니다.</h1><p>가계부 목록에서 이용 가능한 가계부를 다시 선택해 주세요.</p><p><a href='/my/households'>가계부 목록으로</a></p></main></body>", 403) };
@@ -183,7 +183,7 @@ async function resolveMemeScope(request, env, url, { writeOnly = false, manageOn
 
 async function loadMemeCardForRequest(env, url, scope = null) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = scope?.households || await fetchAdminHouseholds(env);
+  const households = scope?.households || await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const requestedId = String(url.searchParams.get("household_id") || "").trim();
   const selectedHousehold = scope?.selectedHousehold || (requestedId ? households.find((h) => String(h.id) === requestedId) : null) || households[0] || null;
   const householdId = selectedHousehold?.id || "";

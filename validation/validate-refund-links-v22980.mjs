@@ -217,6 +217,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
 // V22.9.153(카카오 기록 해석·백업, 2026-12-03): 화면 HTML 은 그대로다(카카오 해석·백업 읽기·가져오기 판정만 바뀌었다).
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
+// V22.9.154(관리 화면, 2026-12-03): 관리자 화면 둘 — candidate(백업 복구 후보)·legacyErr(옛 관리자 대시보드 /?legacy=1) — 이 관리 틀(왼쪽 관리 메뉴·맨 위 찾기 칸,
+// 사용자 앱 메뉴·아래 탭 없음)로 바뀌어 그 두 값만 달라졌다. --print-golden 으로 다시 얻은 25개 가운데 나머지 23개(사용자 화면·카카오 답·백업 파일·리다이렉트)는 바탕 커밋의 지문 그대로다.
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -235,8 +237,8 @@ const FLAG_OFF_GOLDEN = {
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
   "backupFull": "200 176841695c721ac86cd85007",
   "backupMonth": "200 ce9bad8c78597467c3f9fe6e",
-  "candidate": "200 d2012b8a509c2b878e7d1999",
-  "legacyErr": "200 dba548c2b89369b26a5c34d4",
+  "candidate": "200 2568c834198e98189a814a24",
+  "legacyErr": "200 f16b50ac7a1f66c2a135248a",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
   "apiBatch": "200 {\"ok\":true,\"updatedCount\":1}",
   "adminBulk": "303 /?legacy=1&month=2026-10&household_id=house-home&tab=transactions&msg=bulk_updated",

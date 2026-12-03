@@ -79,7 +79,10 @@ const KNOWN_ROLE_PAGES = ["/app", "/m", "/menu", "/reports", "/annual", "/annual
   "/my/premium", "/my/analysis", "/my/households", "/my/members", "/my/groups", "/my/backup", "/keyword-guide", "/households", "/start-guide",
   "/meeting-households", "/household-templates", "/travel-households"];
 const OPERATOR_UNTAGGED = ["/app", "/budgets", "/reserve-plans", "/payment-methods", "/annual", "/goals", "/savings-goals", "/home-layout", "/menu", "/start-guide",
-  "/meeting-households", "/backup", "/backup/preview", "/backup/compare", "/backup/select", "/backup/final-check", "/backup/import-history", "/backup/rollback-candidates",
+  "/meeting-households"];
+// V22.9.154 관리 화면: 아래 화면들은 예전에 관리자 세션에서도 사용자 앱 메뉴를 그려 위 목록에 있었다. 이제 관리 틀(왼쪽 관리 메뉴)을 쓰고 사용자 앱 메뉴를 그리지 않으므로
+// ‘표시가 없다’ 대신 ‘관리 틀을 쓰고 사용자 앱 메뉴·관리자 전용 표시가 없다’ 를 직접 열어 본다.
+const OPERATOR_ADMIN_FRAME = ["/backup", "/backup/preview", "/backup/compare", "/backup/select", "/backup/final-check", "/backup/import-history", "/backup/rollback-candidates",
   "/backup/rollback-final-check", "/categories", "/kakao-group-links"];
 
 // ── T-21 ① 내비 규칙(소스 모듈을 직접 호출) ─────────────────────────────────────────────────
@@ -133,6 +136,12 @@ await section("nav", () => withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(!!adminCookie, "관리자 세션 쿠키를 얻었다");
   const operatorPages = await crawl(fx, adminCookie);
   for (const p of OPERATOR_UNTAGGED) t.ok(noneTagged(operatorPages.get(p)), `관리자 세션 ${p}: 예전처럼 표시가 없다`);
+  for (const p of OPERATOR_ADMIN_FRAME) {
+    const opened = await page(fx, `${p}?month=${MONTH}&household_id=${HH}`, { cookie: adminCookie });
+    const html = opened.html || "";
+    t.ok(opened.status === 200 && html.includes('<aside id="adcNav"') && !/<a data-key="members"/.test(html) && !html.includes('data-nav-scope="user"') && !html.includes("abNavAdminTag"),
+      `관리자 세션 ${p}: 관리 틀을 쓰고 사용자 앱 메뉴·‘관리자 전용’ 표시가 없다 (${opened.status})`);
+  }
   const operatorTagged = [...operatorPages].filter(([, info]) => info.scope !== "user" && (info.members || info.groups)).map(([p]) => p);
   t.eq(operatorTagged.join(" "), "", "운영·관리자 범위 화면은 어느 것에도 표시가 없다");
 })));

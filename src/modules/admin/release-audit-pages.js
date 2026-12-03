@@ -51,7 +51,7 @@ async function handleUserReadyCheckPage(request, env, url) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   let households = [];
   try {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   } catch (err) {
     rememberOpsEvent({ kind: "operation_center_db", severity: "warn", path: "/operation-center", method: "GET", detail: safeError(err) });
     households = [];
@@ -72,7 +72,7 @@ async function handleUserReadyCheckPage(request, env, url) {
 async function handleUserReleaseCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const hid = householdId;
   const checks = [
@@ -93,7 +93,7 @@ async function handleOperationCenterPage(request, env, url) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   let households = [];
   try {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   } catch (err) {
     rememberOpsEvent({ kind: "operation_center_db", severity: "warn", path: "/operation-center", method: "GET", detail: safeError(err) });
     households = [];

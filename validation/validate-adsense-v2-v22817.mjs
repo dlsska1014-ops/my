@@ -222,7 +222,9 @@ try {
   ok(source.includes('["stats", "분석", "stats"') && source.includes('["budgets", "예산", "budget"') && source.includes('["groups", "단톡방 연결"') && source.includes('["import", "가져오기"'), "V5 navigation exposes the reviewed mobile destinations and complete available desktop routes");
   ok(source.includes('aria-label="가계부 전체 메뉴"') && source.includes('aria-label="가계부 주요 메뉴"'), "stage 4 navigation regions have accessible names");
   ok(source.includes('aria-controls="abDesktopSidebar" aria-expanded="false"') && source.includes('aria-controls="abDesktopSidebar" aria-expanded="true"'), "mobile and desktop navigation controls expose their expanded state for the same shell");
-  ok(source.includes("syncMobileMenu(open)") && source.includes('setAttribute("aria-expanded",open?"true":"false")'), "mobile menu runtime keeps accessibility state synchronized");
+  // V22.9.154: 예전에는 관리자·운영 화면 인라인 스크립트의 압축된 줄을 찾았다. 관리 화면은 관리 틀 서랍(#adcNavRuntime)을 쓰므로 두 런타임을 따로 본다.
+  ok(source.includes("function syncMobileMenu(open) {") && source.includes('setAttribute("aria-expanded", open ? "true" : "false")'), "mobile menu runtime keeps accessibility state synchronized");
+  ok(source.includes('id="adcMenuBtn"') && source.includes('b.setAttribute("aria-expanded",o?"true":"false")'), "admin console drawer keeps accessibility state synchronized");
   ok(source.includes('class="filterBar abV5FilterBar"') && source.includes('class="kpiRow abV5KpiGrid"'), "interactive analysis uses the shared V5 filter and KPI contracts");
   ok(source.includes('${renderUnifiedNav("stats", { month, householdId: selected.id || "", householdName: selected.name || "가계부", showSidebarDashboard: true') && source.includes('reportChallenge: challenge })}<main class="wrap"><div class="pageMain">'), "interactive statistics uses the shared service shell with its report dashboard context");
   ok(source.includes('const ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH = "/assets/accountbook-nav-v22987.js"'), "V5 navigation ships as a separately versioned asset");

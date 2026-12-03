@@ -72,7 +72,9 @@ ok(source.includes("body.abV22812Shell .abNavMobileLogo>svg{width:18px!important
 // Frozen immutable bodies are tested by their original hashes, not counted as live declarations.
 const activeSource = source.replace(/const AB_HISTORICAL_RUNTIME_ASSETS = \{[\s\S]*?\n\};\n/, "");
 const navLogoBoxRules = (activeSource.match(/\.abNavLogo\{[^}]*\}/g) || []).filter((rule) => rule.includes("width:"));
-eq(navLogoBoxRules.length, 3, "the three historical .abNavLogo container declarations are still accounted for");
+// V22.9.154 관리 화면: 셋째 선언(40px 노랑 그라디언트)은 관리자·운영 화면에만 붙던 인라인 내비 스타일에 있었다. 관리 화면은 이제 관리 틀(로고 칸 없음)을 쓰므로
+// 그 스타일과 함께 없어졌다. 남은 둘(셸·legacy 런타임 — 사용자 화면)은 그대로 센다.
+eq(navLogoBoxRules.length, 2, "the two remaining .abNavLogo container declarations (shell·legacy) are still accounted for");
 for (const rule of navLogoBoxRules) {
   ok(/display:(grid|flex)/.test(rule), `every .abNavLogo container centres its child: ${rule.slice(0, 60)}`);
   ok(/place-items:center|align-items:center/.test(rule), `every .abNavLogo container centres on both axes: ${rule.slice(0, 60)}`);
@@ -80,7 +82,12 @@ for (const rule of navLogoBoxRules) {
 }
 
 // 13. 노랑 그라디언트 로고는 어두운 아이콘을 쓴다(예전에는 색을 상속해 사라졌다).
-ok(source.includes("background:linear-gradient(135deg,#FEE500,#ffd84d);color:#191919;display:grid;place-items:center"), "the yellow logo pins a dark icon colour");
+// V22.9.154 관리 화면: 노랑 로고는 관리자·운영 화면 인라인 내비에만 있었고 관리 틀로 바뀌며 없어졌다. 다시 생기면 어두운 아이콘 색을 함께 가져야 하고, 관리 틀은 로고 칸을 그리지 않는다.
+const yellowLogoRules = activeSource.match(/\.abNavLogo\{[^}]*linear-gradient\(135deg,#FEE500,#ffd84d\)[^}]*\}/g) || [];
+ok(yellowLogoRules.every((rule) => rule.includes("color:#191919")), `the yellow logo, if present, pins a dark icon colour (${yellowLogoRules.length})`);
+const adminConsoleNavStart = activeSource.indexOf("function renderAdminConsoleNavV229154(");
+const adminConsoleNavBody = adminConsoleNavStart >= 0 ? activeSource.slice(adminConsoleNavStart, activeSource.indexOf("\n}\n", adminConsoleNavStart)) : "";
+ok(adminConsoleNavBody.length > 0 && !adminConsoleNavBody.includes("abNavLogo"), "the admin console frame draws no .abNavLogo box");
 
 // 14. 다크에서도 브랜드 배경 + 흰 아이콘을 유지한다.
 ok(source.includes('html[data-ab-resolved-theme="dark"] body.abV22812Shell .abNavLogo{background:var(--brand)!important;color:#fff!important;border-color:transparent!important}'), "dark keeps the brand background and a white icon");

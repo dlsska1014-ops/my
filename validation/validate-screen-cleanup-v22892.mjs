@@ -50,14 +50,16 @@ const snapshot = (db) => JSON.stringify({
 // 죽은 채로 남아 있었다. 세 규칙을 같은 값으로 맞춰 "무엇이 이기는지"를 읽을
 // 필요 자체를 없앤다.
 const drawerRules = [...source.matchAll(/\.abNavMobileDrawer \.abNavLinks\{([^}]*)\}/g)].map((m) => m[1]);
-ok(drawerRules.length >= 3, `서랍 목록 규칙을 모두 찾았다 (${drawerRules.length}개)`);
+// V22.9.154 관리 화면: 셋 중 둘은 관리자·운영 화면에만 붙던 인라인 내비 스타일에 있었고 관리 틀로 바뀌며 없어졌다(관리 화면은 이 서랍을 그리지 않는다). 남은 규칙을 모두 본다.
+ok(drawerRules.length >= 1, `서랍 목록 규칙을 모두 찾았다 (${drawerRules.length}개)`);
 for (const [index, rule] of drawerRules.entries()) {
   const columns = (rule.match(/grid-template-columns:([^;}]*)/) || [])[1] || "";
   eq(columns.trim(), "1fr", `서랍 목록 규칙 ${index + 1}은 1열이다 (${columns.trim()})`);
   eq(/!important/.test(rule), false, `서랍 목록 규칙 ${index + 1}에 !important 가 없다`);
 }
 const drawerItemRules = [...source.matchAll(/\.abNavMobileDrawer \.abNavLinks a\{([^}]*)\}/g)].map((m) => m[1]);
-ok(drawerItemRules.length >= 2, `서랍 항목 규칙을 모두 찾았다 (${drawerItemRules.length}개)`);
+// V22.9.154 관리 화면: 둘 중 하나는 관리자·운영 화면 인라인 내비 스타일에 있었다(위와 같은 까닭).
+ok(drawerItemRules.length >= 1, `서랍 항목 규칙을 모두 찾았다 (${drawerItemRules.length}개)`);
 for (const [index, rule] of drawerItemRules.entries()) {
   const height = (rule.match(/min-height:(\d+)px/) || [])[1] || "";
   eq(height, "48", `서랍 항목 ${index + 1}의 높이는 48px 다 (${height}px)`);

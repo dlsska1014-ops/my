@@ -980,7 +980,7 @@ async function handleMobileV8Page(request, env, url) {
       return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
     }
   } else {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     const requestedId = url.searchParams.get("household_id") || households[0]?.id || "";
     selectedHousehold = households.find((h) => h.id === requestedId) || households[0] || null;
   }

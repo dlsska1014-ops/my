@@ -170,8 +170,11 @@ await section("F-10", () => fixture(async (fx) => {
   const admin = await adminCookie(fx);
   const backup = await page(fx, `/backup?month=2026-07&household_id=${HH}`, { cookie: admin });
   eq(backup.status, 200, "관리자 백업센터가 열린다");
-  const shellPath = assetPath(backup.html, /href="(\/assets\/accountbook-shell-[^"]+\.css)"/);
-  ok(!!shellPath, `백업센터가 셸 스타일시트를 받는다 (${shellPath})`);
+  // V22.9.154 관리 화면: 백업 화면들은 이제 관리 틀(왼쪽 관리 메뉴·맨 위 찾기 칸)을 쓰고 사용자 앱 셸·테마 스크립트를 받지 않는다 — 다른 관리 화면처럼 밝은 화면 하나다
+  // (예전에는 사용자 범위 내비를 그려 셸을 함께 받았다). 셸의 다크 상자 규칙(1)은 셸 자산 그대로 보고, 배치 규칙(2)~(5)는 관리 틀 CSS 로 옮겨 와 화면 HTML 에서 본다.
+  ok(backup.html.includes('<aside id="adcNav"') && !/href="\/assets\/accountbook-shell-/.test(backup.html) && !backup.html.includes('data-nav-scope="user"'), "백업센터는 관리 틀을 쓰고 사용자 셸·사용자 메뉴를 받지 않는다");
+  const shellPath = (bundle.match(/const ACCOUNTBOOK_SHELL_CSS_ASSET_PATH = "([^"]+)"/) || [])[1] || "";
+  ok(/^\/assets\/accountbook-shell-v\d+\.css$/.test(shellPath), `셸 스타일시트 주소를 자산 표에서 읽었다 (${shellPath})`);
   const shell = (await asset(fx, shellPath, admin)).text;
   // (1) 다크 경고·위험 상자: 상자 규칙이 .warnBox·.dangerBox 를 알아야 한다(예전에는 글자만 밝아지고 바탕은 밝은 주황·분홍으로 남았다)
   ok(shell.includes('html[data-ab-resolved-theme="dark"] body.abV22812Shell .warnBox{background:var(--ab12-warn-bg)!important;color:var(--ab12-warn-text)!important;border-color:var(--ab12-warn-line)!important}'), "다크 .warnBox 가 경고 토큰(바탕·글자·선)을 받는다");
@@ -191,12 +194,12 @@ await section("F-10", () => fixture(async (fx) => {
   const apply = await page(fx, `/backup/apply?month=2026-07&household_id=${HH}`, { cookie: admin });
   ok(/<form class="upload"[^>]*action="\/backup\/apply"/.test(apply.html) || /<form[^>]*class="upload"[^>]*action="\/backup\/apply"/.test(apply.html) || /action="\/backup\/apply"[^>]*class="upload"/.test(apply.html), "실제 적용 화면의 입력 폼은 form.upload[action=/backup/apply] 이다(셸 규칙이 겨냥하는 마크업)");
   ok(apply.html.includes('class="dangerBox"'), "실제 적용 화면에 .dangerBox 경고가 있다");
-  ok(/@media\(min-width:981px\)\{body\.abV22812Shell form\.upload\[action="\/backup\/apply"\]\{grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,150px\),1fr\)\)\}/.test(shell), "데스크톱 폭에서 5칸 격자를 칸 수가 줄어드는 격자로 바꾼다(고정 155+155+165+170px 가 카드 밖으로 나갔다)");
-  ok(shell.includes('form.upload[action="/backup/apply"] input[type=file]{grid-column:1/-1}'), "파일 칸은 한 줄을 다 쓴다");
-  ok(/@media\(max-width:980px\)\{body\.abV22812Shell form\.upload\{grid-template-columns:minmax\(0,1fr\)\}\}/.test(shell), "980px 아래 한 열은 minmax(0,1fr) 이라 긴 가계부 이름이 든 select 가 열을 넓히지 않는다");
-  ok(shell.includes("body.abV22812Shell form.upload :is(input,select,button){min-width:0}"), "입력 격자의 입력칸이 줄어들 수 있다(min-width:0)");
-  ok(shell.includes("body.abV22812Shell .filters select{min-width:0;max-width:100%}"), "백업센터·이력·되돌리기 후보의 조회 줄: 긴 가계부 이름이 든 select 가 줄 폭 안으로 줄어든다");
-  ok(shell.includes("body.abV22812Shell .card:has(>table){overflow-x:auto}") && shell.includes("body.abV22812Shell .card:has(>table) :is(th,td){word-break:keep-all}"), "표가 바로 든 카드는 안에서 밀어 보고, 좁은 열의 한글이 글자 하나씩 줄바꿈되지 않는다");
+  ok(/@media\(min-width:981px\)\{body\.adcBody form\.upload\[action="\/backup\/apply"\]\{grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,150px\),1fr\)\)\}/.test(apply.html), "데스크톱 폭에서 5칸 격자를 칸 수가 줄어드는 격자로 바꾼다(고정 155+155+165+170px 가 카드 밖으로 나갔다)");
+  ok(apply.html.includes('form.upload[action="/backup/apply"] input[type=file]{grid-column:1/-1}'), "파일 칸은 한 줄을 다 쓴다");
+  ok(/@media\(max-width:980px\)\{body\.adcBody form\.upload\{grid-template-columns:minmax\(0,1fr\)\}\}/.test(apply.html), "980px 아래 한 열은 minmax(0,1fr) 이라 긴 가계부 이름이 든 select 가 열을 넓히지 않는다");
+  ok(apply.html.includes("body.adcBody form.upload :is(input,select,button){min-width:0}"), "입력 격자의 입력칸이 줄어들 수 있다(min-width:0)");
+  ok(apply.html.includes("body.adcBody .filters select{min-width:0;max-width:100%}"), "백업센터·이력·되돌리기 후보의 조회 줄: 긴 가계부 이름이 든 select 가 줄 폭 안으로 줄어든다");
+  ok(apply.html.includes("body.adcBody .card:has(>table){overflow-x:auto}") && apply.html.includes("body.adcBody .card:has(>table) :is(th,td){word-break:keep-all}"), "표가 바로 든 카드는 안에서 밀어 보고, 좁은 열의 한글이 글자 하나씩 줄바꿈되지 않는다");
   // 미리보기 결과 화면에 실제로 요약 칸 마크업이 나온다(규칙이 겨냥하는 요소가 있다)
   const exported = await app.fetch(new Request(`${BASE}/admin/export/json?month=2026-07&household_id=${HH}`, { headers: { cookie: admin } }), fx.env, ctx);
   const backupText = await exported.text();

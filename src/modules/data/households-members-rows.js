@@ -14,8 +14,39 @@ import { supabase } from "./supabase-client.js";
 import { escapeHtml, nextMonthStart } from "../domain/transactions-core.js";
 // @build:imports-end
 
-async function fetchAdminHouseholds(env) {
-  return (await supabase(env, "/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.asc", { method: "GET" })) || [];
+// V22.9.154 관리 화면: 예전에는 모든 가계부를 오래된 순으로 한도 없이 읽어, 운영 API 가 1,000줄에서 잘라 1,000곳 뒤에 만든 가계부를 어느 관리자 화면에서도
+// 고를 수 없었고(가장 최근 가계부가 늘 빠졌다) 요청마다 수천 줄을 읽었다. 이제 맨 처음 가계부 하나 + 최근 200곳(보여 주는 순서는 예전처럼 오래된 것부터)에,
+// 주소·폼으로 고른 가계부(requestedIds)를 id 로 바로 읽어 붙인다. 맨 처음 가계부를 앞에 두는 것은 주소에 가계부가 없을 때 고르는 첫 가계부(households[0])를
+// 예전과 같게 두려는 것이다. 그 밖의 가계부는 /admin/households(쪽 나눔)·/admin/find 로 찾는다.
+const ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154 = 200;
+
+async function fetchAdminHouseholds(env, requestedIds = []) {
+  const select = "select=id,name,invite_code,created_at";
+  const [recent, first] = await Promise.all([
+    supabase(env, `/rest/v1/households?${select}&order=created_at.desc,id.desc&limit=${ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154}`, { method: "GET" }),
+    supabase(env, `/rest/v1/households?${select}&order=created_at.asc,id.asc&limit=1`, { method: "GET" }),
+  ]);
+  const list = safeArray(recent).slice().reverse();
+  const oldest = safeArray(first)[0];
+  if (oldest?.id && !list.some((h) => String(h?.id || "") === String(oldest.id))) list.unshift(oldest);
+  return withRequestedAdminHouseholdsV229154(env, list, requestedIds);
+}
+
+// 목록에 없는 고른 가계부(최대 5곳)를 id 로 읽어 뒤에 붙인다. 읽기가 실패하면 목록 그대로(고른 가계부가 없다는 안내는 각 화면의 기존 길).
+async function withRequestedAdminHouseholdsV229154(env, households = [], requestedIds = []) {
+  const list = safeArray(households);
+  const have = new Set(list.map((h) => String(h?.id || "")));
+  const wanted = [...new Set((Array.isArray(requestedIds) ? requestedIds : [requestedIds])
+    .map((id) => String(id ?? "").trim())
+    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && !have.has(id)))].slice(0, 5);
+  if (!wanted.length) return list;
+  try {
+    const rows = await supabase(env, `/rest/v1/households?id=in.(${wanted.join(",")})&select=id,name,invite_code,created_at`, { method: "GET" });
+    const extra = safeArray(rows).filter((h) => h && wanted.includes(String(h.id || "")));
+    return extra.length ? [...list, ...extra] : list;
+  } catch (_) {
+    return list;
+  }
 }
 
 async function fetchRowsByPlainIds(env, table = "", ids = [], select = "*") {
@@ -56,7 +87,7 @@ async function getScopedHouseholdsForPage(request, env) {
     const memberships = await fetchUserHouseholds(env, userId);
     return { userId, adminOk, households: memberships.filter((h) => canReadMyHousehold(h.role)), memberships, scope: "user" };
   }
-  if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env), scope: "admin" };
+  if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env, [new URL(request.url).searchParams.get("household_id") || ""]), scope: "admin" };
   return { userId: "", adminOk: false, households: [], scope: "none" };
 }
 
@@ -890,6 +921,6 @@ export {
   legacyMemberLabelCandidatesV229152, memberAliasSettingsKey, memberNameMap,
   normalizeMemberAliasMap, renderSpenderOptions, roleRank, roomViewRoleV229130,
   roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold, supabaseExactCount,
-  usableMemberAliasV229152,
+  usableMemberAliasV229152, withRequestedAdminHouseholdsV229154,
 };
 // @build:exports-end

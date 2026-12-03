@@ -88,7 +88,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
     selected = access.selected;
     householdId = selected?.id || "";
   } else {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     selected = selectRequestedScopedHousehold(households, url.searchParams.get("household_id") || "");
     householdId = selected?.id || "";
   }
