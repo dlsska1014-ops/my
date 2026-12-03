@@ -366,7 +366,11 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
   });
 
   await section("6 관리 화면 틀", async () => {
-    const pages = ["/admin/find", "/admin/households", `/admin/households/${T.id}`, "/admin/users", `/admin/users/${X}`, "/?legacy=1", "/admin-view", "/households", "/identity-audit", "/admin/supporters", "/settings", "/backup", "/ops-dashboard", "/skill-ops", "/nlu-ops", "/operation-center", "/diagnostics", "/deployment-check"];
+  // 화면마다 메뉴에서 켜질 항목(주소 → 메뉴 글자).
+  const CURRENT_LABEL = { "/admin/find": "찾기", "/admin/households": "가계부", "/admin/users": "사용자·회원 번호", "/?legacy=1": "관리 홈", "/households": "가계부", "/identity-audit": "계정 점검",
+    "/admin/supporters": "후원자", "/settings": "보안 설정", "/backup": "백업", "/ops-dashboard": "운영 대시보드", "/skill-ops": "스킬 운영", "/nlu-ops": "자연어 운영", "/operation-center": "운영센터",
+    "/diagnostics": "시스템 진단", "/deployment-check": "배포 점검", "/categories?household_id=house-home": "기록 관리", "/kakao-group-links": "가계부" };
+    const pages = ["/admin/find", "/admin/households", `/admin/households/${T.id}`, "/admin/users", `/admin/users/${X}`, "/?legacy=1", "/admin-view", "/households", "/identity-audit", "/admin/supporters", "/settings", "/backup", "/ops-dashboard", "/skill-ops", "/nlu-ops", "/operation-center", "/diagnostics", "/deployment-check", "/categories?household_id=house-home", "/kakao-group-links"];
     for (const path of pages) {
       const shown = await get(fx, path, A);
       const text = shown.text;
@@ -376,6 +380,10 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
       const found = userNavFound(text);
       ok(found.length === 0, `6 ${path} 사용자 앱 메뉴·아래 탭 없음 (${found.join(" ")})`);
       ok(!text.includes("V19.3-REPORT"), `6 ${path} 옛 판 이름 없음`);
+      // 메뉴에서 지금 화면 항목 하나만 켜진다(운영 대시보드가 운영센터를 켜던 것 — 예전 사용자 앱 메뉴에서 같은 이름을 넘겼다).
+      const currents = [...text.matchAll(/<a href="[^"]*" aria-current="page">([^<]+)<\/a>/g)].map((m) => m[1]);
+      if (CURRENT_LABEL[path]) eq(currents.join(","), CURRENT_LABEL[path], `6 ${path} 메뉴에서 켜진 항목`);
+      else ok(currents.length === 1, `6 ${path} 메뉴에서 켜진 항목 하나 (${currents.join(",")})`);
     }
     const nav = renderUnifiedNav("households");
     const hrefs = [...nav.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
@@ -388,6 +396,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     }
     const narrow = (await get(fx, "/admin/households", A)).text;
     ok(narrow.includes("@media (max-width:1023px)") && narrow.includes('id="adcMenuBtn"') && narrow.includes('aria-controls="adcNav"'), "6 좁은 화면은 [메뉴] 로 여는 서랍");
+    // 화면의 전역 규칙(예: 계정 점검의 button{width:100%})이 머리줄 단추·찾기 칸을 늘리지 않게 너비를 못박는다.
+    ok(/#adcBar \.adcFind input\{[^}]*width:auto!important/.test(narrow) && /#adcBar \.adcFind button,#adcBar \.adcMenuBtn\{[^}]*width:auto!important/.test(narrow) && /#adcNav \.adcNavClose\{[^}]*width:auto!important/.test(narrow), "6 머리줄 단추·찾기 칸·[닫기] 너비를 못박는다");
     for (const path of ["/app?month=2026-07&household_id=house-home", "/my/settings?household_id=house-home", "/households"]) {
       const user = await get(fx, path, U);
       ok(!user.text.includes("adcNav") && !user.text.includes("adcBar"), `7 사용자 화면 ${path} 에 관리 틀 없음`);

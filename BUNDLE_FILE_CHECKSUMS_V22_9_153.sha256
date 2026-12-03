@@ -454,7 +454,7 @@ ccc80853fd1a1c7bbc344b7e6128f467fffd2efd735f0c36e0b6069803332df1  ./migrations/V
 d00d73b6c956fa798d354cc22ca21f02c5ccf50199fbb9fbff002df3212f9a57  ./monitoring/worker.mjs
 82920e8b82130767eb2be42ec4e1bac69eb1dff0832fe6437aec6cbfa445a506  ./monitoring/wrangler.jsonc
 d58730b5c472364ac18185e5ca0b6aeefe9abe8aa28f559985309be86b23214a  ./package.json
-6918dac987a0874e203807f4303190a7ea2bc1eb64e54da3e2365b974cc90cf4  ./src/index.js
+7d7f76e32bf1aba67769c65d42f56652ca5836f062e9c83340282fd082bb9f8c  ./src/index.js
 66d7ef6b73b14c8b571669dd9ea62e36f875d8211570272325dff99bb23f1f67  ./src/modules/MANIFEST.txt
 bda79eb0f4e03b2e17e717c4475bc45846243406bf3158fb11bb17ee2434662f  ./src/modules/admin/backup-apply.js
 d0bf64f917378e79bb66a69ded8fd18e5b2599b62fb87767e100b43e88a3d5be  ./src/modules/admin/backup-compare.js
@@ -532,7 +532,7 @@ e4a90cf95e9127428c4ab0672cc6cf4a4e95d0e2b909960f737be89e8bb2a3b2  ./src/modules/
 7fd5640a0da47018e1ffd5c6318bc7437a3954348b44ebcd18ce9019d3bc110e  ./src/modules/features/meme-cards.js
 d20aecd86f7533aea39eb6c0708e8673419b3faa3370cd3214a5419b536f8017  ./src/modules/features/meme-engine-premium.js
 91db8d2640c5e10b2ead9adc068f04223bc553f125c8f29d834dab48ab97b6c9  ./src/modules/features/payment-methods-page.js
-60d0a90ded55876207fe227dc31360ce5d1dab5424c48b8b266094d31f8cafbf  ./src/modules/features/settlement-ops-pages.js
+e924fee5d703d42d0fa72aa2d065360b9175a412e0d15b4adf53935664f9edab  ./src/modules/features/settlement-ops-pages.js
 4da49dbc1f1fc4c36effccf6efc563e277b71e452261e5c422bb80d913368e5c  ./src/modules/features/settlement-refund-links.js
 d2456ddbda38df2e8f106f02d70051d669b680453e2331e62ea422271c85ee88  ./src/modules/features/settlement-refund-preview.js
 cdf8cc9871a1989af0efb0dc4df47d94cc1a2dba4ff49f7be46a4ab47a24654e  ./src/modules/import/csv-duplicates.js
@@ -829,7 +829,7 @@ b10e65f19123bd41b0d992e4ed798cdc5dff04fc7424201ae2a89cbb010fe6b8  ./validation/v
 9bc2a8012c82b69aa6f81845563c43afcc2da6118f5014e449088e90f9fee9ef  ./validation/validate-recurring-merge-budget-cleanup-v22880.mjs
 7eabba41b0ef9cb7d62c2b872f424725abd2650f02458362b0ea90712c8d44a3  ./validation/validate-recurring-web-v22979.mjs
 967a99c751580f7737be064edc9bbb78a8c6d103fba0abbc2d496bb98613e422  ./validation/validate-refund-links-v22979.mjs
-b9d5306b54be881438dae49cbded95eaf1b4604cad8e97e3b1aa72a5c7ebf7a1  ./validation/validate-refund-links-v22980.mjs
+a60c1b2be1d4a22ff8b31b341a28f77af9d8eec159d907e85d5a7250ab6916b1  ./validation/validate-refund-links-v22980.mjs
 117dfcba9aa0e7a1088162e1f8acaf30f56893972c1485c17b734c173e5aae35  ./validation/validate-refund-links-v22981.mjs
 953e99c402901145e5915f49a903fe40840525097bfc3d49d02d68ae990b740e  ./validation/validate-release-audit-v22968.mjs
 c7f59d9b3c3261f024f15217df4ae08b52d08ab9c39e68e2e6f17413ca6fb154  ./validation/validate-remaining-ops-v22929.mjs
@@ -1015,5 +1015,5 @@ e3546dfd61c095fe6308322f7b1ae4bb24c549695133fa3a9db9d408c4d985a8  ./docs/codex/F
 31b0dcb48e283a08ebcaf738c3c0755285001cd0eeeb7a59b469098de969e42e  ./validation/validate-v229153-kakao-parse.mjs
 d4894cf90f80b6b72e596729eea876c4bdb5a5ee227e218dc2f71a22ec2b55da  ./BUNDLE_FILE_CHECKSUMS_V22_9_152.sha256
 e281f36778c3dec838ee0cedf944f228187245e4d2781b1ef4262c624cc2eb73  ./src/modules/admin/admin-console-v229154.js
-0fd5316a9e037a48e88e207c43976645eb4ff8e8dce7a2ca433c6174d0d0d04c  ./src/modules/web/admin-console-nav-v229154.js
-0d4bf95d4d5a6168be410362c71087c891d2d0ff6d8637f957a1e86f4c201c3a  ./validation/validate-v229154-admin-console.mjs
+9dd36892026e4ce8d9d326c22e17578af95788b783a2a53b8cde8680891a0285  ./src/modules/web/admin-console-nav-v229154.js
+9027ec779c7da2bb5af6d4531cd2a70013bb4e13e4778f161e307e04f10c8364  ./validation/validate-v229154-admin-console.mjs

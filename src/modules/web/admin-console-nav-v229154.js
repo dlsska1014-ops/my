@@ -21,6 +21,8 @@ const ADMIN_CONSOLE_ACTIVE_ALIASES_V229154 = new Map([
   ["backup-preview", "backup"], ["backup-compare", "backup"], ["backup-select", "backup"], ["backup-final", "backup"], ["backup-apply", "backup"], ["import", "backup"],
   ["rollback-candidates", "rollback"], ["rollback-final", "rollback"],
   ["ops-events", "ops-dashboard"], ["ops-health", "ops-dashboard"], ["ops-traffic", "ops-dashboard"],
+  // 관리자 분류 설정은 기록 관리에서, 단톡방 연결 점검은 가계부 문의에서 여는 화면이라 그 항목을 켠다(운영센터가 켜지던 것).
+  ["categories", "ledger"], ["group-household-links", "households"],
 ]);
 const ADMIN_CONSOLE_DATA_KEYS_V229154 = new Set(["ledger", "backup", "rollback", "import-history"]);
 
@@ -51,14 +53,15 @@ const ADMIN_CONSOLE_NAV_STYLE_V229154 = `<style id="unifiedNavStyle">`
   + `.adcBar{position:sticky;top:0;z-index:80;display:flex;align-items:center;gap:12px;min-height:58px;padding:9px 20px;background:#fff;border-bottom:1px solid #e2e8f0;box-sizing:border-box;font-family:inherit}`
   + `.adcBrand{font-size:15px;font-weight:800;color:#0f172a;text-decoration:none;white-space:nowrap}`
   + `.adcFind{display:flex;align-items:center;gap:6px;flex:1;min-width:0;max-width:620px;margin:0 0 0 auto}`
-  + `#adcBar .adcFind input{flex:1;min-width:0;height:40px;margin:0;padding:0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font:inherit;font-size:15px;box-sizing:border-box}`
-  + `#adcBar .adcFind button,#adcBar .adcMenuBtn{height:40px;min-height:40px;margin:0;padding:0 14px;border:0;border-radius:10px;background:#0f172a;color:#fff;font:inherit;font-size:14px;font-weight:700;white-space:nowrap;cursor:pointer}`
+  // 머리줄 단추·찾기 칸·서랍 [닫기] 는 너비를 못박는다 — 계정 점검처럼 화면이 전역으로 `button{width:100%}` 를 쓰면 390 폭에서 [메뉴]·[찾기] 가 한 줄을 다 차지했다.
+  + `#adcBar .adcFind input{flex:1;min-width:0;width:auto!important;height:40px;margin:0;padding:0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font:inherit;font-size:15px;box-sizing:border-box}`
+  + `#adcBar .adcFind button,#adcBar .adcMenuBtn{flex:none;width:auto!important;height:40px;min-height:40px;margin:0;padding:0 14px;border:0;border-radius:10px;background:#0f172a;color:#fff;font:inherit;font-size:14px;font-weight:700;white-space:nowrap;cursor:pointer}`
   + `#adcBar .adcMenuBtn{display:none;background:#e2e8f0;color:#0f172a}`
   + `.adcSr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}`
   + `.adcNav{position:fixed;left:0;top:0;bottom:0;z-index:90;width:var(--adc-w);overflow-y:auto;padding:14px 10px 28px;background:#0f172a;color:#e2e8f0;box-sizing:border-box;font-size:14px;line-height:1.35}`
   + `.adcNavHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px 10px;border-bottom:1px solid #1e293b}`
   + `.adcNavHead b{font-size:15px;color:#fff}`
-  + `.adcNavClose{display:none;min-height:36px;padding:0 10px;border:0;border-radius:8px;background:#1e293b;color:#e2e8f0;font:inherit;cursor:pointer}`
+  + `#adcNav .adcNavClose{display:none;flex:none;width:auto!important;min-height:36px;padding:0 10px;border:0;border-radius:8px;background:#1e293b;color:#e2e8f0;font:inherit;cursor:pointer}`
   + `.adcGroup{margin:10px 0 0}`
   + `.adcGroupTitle{margin:0 12px 4px;font-size:12px;font-weight:700;color:#94a3b8}`
   + `#adcNav a{display:flex;align-items:center;min-height:32px;padding:5px 12px;border-radius:8px;background:transparent;color:#cbd5e1;font-weight:500;text-decoration:none}`
@@ -75,7 +78,7 @@ const ADMIN_CONSOLE_NAV_STYLE_V229154 = `<style id="unifiedNavStyle">`
   + `.adcFind{order:3;flex:1 1 100%;max-width:none;margin:0}`
   + `.adcNav{width:min(84vw,300px);transform:translateX(-102%);visibility:hidden;transition:transform var(--ab12-dur,180ms) var(--ab12-ease,ease),visibility var(--ab12-dur,180ms)}`
   + `html.adcNavOpen .adcNav{transform:none;visibility:visible}`
-  + `.adcNavClose{display:inline-flex;align-items:center}`
+  + `#adcNav .adcNavClose{display:inline-flex;align-items:center}`
   + `}`
   + `@media (prefers-reduced-motion:reduce){.adcNav{transition:none}}`
   + `</style>`;
