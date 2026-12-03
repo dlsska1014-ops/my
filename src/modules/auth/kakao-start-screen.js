@@ -141,13 +141,18 @@ function kakaoStartReturnPath(url) {
   return back.length <= 512 ? back : "";
 }
 
+// V22.9.152 재검토: 로그인이 끝난 채 본인 확인·카카오 연결을 시작한 사람(auth/kakao-oauth 의 /my?err=login_required)에게 그 이유를 알리는 말 — 로그인
+// 화면(/my, my/households-lifecycle.js)과 카카오톡 앱 안의 시작 화면(아래)이 같이 쓴다. 앱 안에서는 이 시작 화면이 /my 처리보다 먼저 답해 이유가 사라졌다.
+const MY_LOGIN_REQUIRED_REASON_V229152 = "로그인이 끝나 이어서 진행하지 못했어요. 다시 로그인한 뒤 이어서 진행해 주세요.";
+
 // 라우터가 자동 로그인(kakaoInAppAutoLoginResponse) 바로 다음에 부른다. 자동 로그인을 보낸 요청은 여기 오지 않는다.
 async function kakaoInAppStartResponse(request, env, url) {
   if (!kakaoInAppStartEligible(request, env, url)) return null;
   if (await verifyUserSession(request, env)) return null;
   const autoCookie = String(getCookie(request, "ab_kakao_auto") || "");
   rememberOpsEvent({ kind: "kakao_inapp_start_shown", severity: "info", path: url.pathname, method: "GET", detail: url.searchParams.get("auto") === "0" ? "auto=0" : autoCookie ? `cookie=${autoCookie.slice(0, 8)}` : "other" });
-  return htmlResponse(renderKakaoStartHtml(env, { returnTo: kakaoStartReturnPath(url) }));
+  const error = url.pathname === "/my" && url.searchParams.get("err") === "login_required" ? MY_LOGIN_REQUIRED_REASON_V229152 : "";
+  return htmlResponse(renderKakaoStartHtml(env, { returnTo: kakaoStartReturnPath(url), error }));
 }
 
 // 카카오 로그인 시작·콜백이 로그인 화면으로 되돌리던 자리(카카오 취소·오류). 인앱 브라우저이고 카카오 로그인이 준비된 서버면 시작 화면에
@@ -203,8 +208,8 @@ async function handleMyConsent(request, env) {
 }
 // @build:exports-start
 export {
-  clearConsentStateCookie, consentStateCookie, consentStateCookieFor, handleMyConsent,
-  kakaoInAppStartResponse, kakaoStartOrLoginHtml, readSignupConsentState,
-  withTermsNoticeBandV229114,
+  MY_LOGIN_REQUIRED_REASON_V229152, clearConsentStateCookie, consentStateCookie,
+  consentStateCookieFor, handleMyConsent, kakaoInAppStartResponse, kakaoStartOrLoginHtml,
+  readSignupConsentState, withTermsNoticeBandV229114,
 };
 // @build:exports-end

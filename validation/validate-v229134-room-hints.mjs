@@ -706,7 +706,7 @@ await scene("정산: 기본 이름이 서로 다른 가계부의 번호 없는 �
   for (const [person, nickname] of [[second, "서연"], [third, "준호"]]) { const user = userByKey(fx, person); if (user) user.nickname = nickname; }
   resetIsolateState();
   const lone = await say(fx, "정산", { user: first, room });
-  check(() => ok(lone.lines.includes("이름이 ‘카카오사용자’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && lone.lines.includes(`예) ${BOT} 내 이름 민지`) && !/카카오사용자 \d/.test(lone.text) && lone.text.includes("서연") && lone.text.includes("준호"), `S-1 기본 이름이 서로 다른 가계부에서 혼자인 ‘카카오사용자’ 는 번호 없이 들어 안내한다(${lone.lines.join(" / ").slice(0, 320)})`), "fit lone default name");
+  check(() => ok(lone.lines.includes("이름이 ‘카카오사용자’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && lone.lines.includes(`예) ${BOT} 내 이름 민지`) && !/카카오사용자 \d/.test(lone.text) && lone.lines.some((line) => line.startsWith("• 카카오사용자:")) && lone.text.includes("서연") && lone.text.includes("준호"), `S-1 기본 이름이 서로 다른 가계부에서 혼자인 ‘카카오사용자’ 는 번호 없이 들어 안내한다(${lone.lines.join(" / ").slice(0, 320)})`), "fit lone default name");
 });
 await scene("정산: 이름이 길어 줄 수를 줄이는 방", async (fx) => {
   const room = key("room-long");

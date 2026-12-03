@@ -339,15 +339,15 @@ async function handleMyBackupLoginSave(request, env) {
   const accessCode2 = String(form.get("access_code_confirm") || "").trim();
   const returnTo = safeUserReturnPath(form.get("return_to") || "", "/my/households");
   // V22.9.121: 저장 오류·저장 뒤 같은 화면을 다시 그릴 때도 맨 위 회원 번호 카드를 둔다(번호 계산은 DB 없음).
-  // V22.9.152 검토: 저장 오류 화면도 GET 과 같은 계정 상태(카카오 로그인 유무·카카오 확인 단추·5분 본인 확인)로 그린다 — 예전에는 넘기지 않아
+  // V22.9.152 검토: 저장 오류 화면도 GET 과 같은 계정 상태(카카오 로그인 유무·카카오 확인 단추·5분 본인 확인 — 재검토: 비밀번호 유무 hasBackup 도)로 그린다 — 예전에는 넘기지 않아
   // 비밀번호만 있는 계정에서 틀린 비밀번호를 내면 GET 에 없던 카카오 단추가 다시 나타났다.
   const [memberCode, pageState] = await Promise.all([
     memberCodeForUserV229121(env, user.id).catch(() => ""),
     backupLoginAccountStateV229152(request, env, user),
   ]);
-  if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup: false, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
-  if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup: false, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
-  if (accessCode !== accessCode2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup: false, returnTo, err: "확인 입력이 일치하지 않습니다." }), 400);
+  if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
+  if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
+  if (accessCode !== accessCode2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "확인 입력이 일치하지 않습니다." }), 400);
   const currentPassword = String(form.get("current_password") || "");
   const reauthWhy = {};
   const reauthenticated = await verifyCredentialProof(request, env, userId) || (currentPassword && await verifyPasswordReauth(request, env, userId, currentPassword, reauthWhy));
@@ -356,7 +356,8 @@ async function handleMyBackupLoginSave(request, env) {
     const reauthCode = passwordReauthErrorCodeV229126(reauthWhy.reason, "");
     if (reauthCode) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: backupLoginErrorText(reauthCode) }), reauthCode === "password_reauth_limited" ? 429 : 503, reauthCode === "password_reauth_limited" ? { "retry-after": "900" } : {});
     // V22.9.152 검토: 카카오 본인 확인 단추가 없는 계정(카카오 로그인 없음)에는 카카오로 확인하라고 하지 않는다 — 1번 칸 안내와 같게.
-    const reauthHint = pageState.kakaoReauthAvailable ? "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." : hasBackup ? "현재 로그인 비밀번호를 확인하지 못했어요. 현재 비밀번호를 다시 입력해 주세요." : "먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.";
+    // 재검토: 비밀번호가 없는 카카오 로그인 계정에는 ‘현재 로그인 비밀번호’ 를 말하지 않는다(그 계정에는 없는 수단이다).
+    const reauthHint = pageState.kakaoReauthAvailable ? (hasBackup ? "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." : "원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요.") : hasBackup ? "현재 로그인 비밀번호를 확인하지 못했어요. 현재 비밀번호를 다시 입력해 주세요." : "먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.";
     return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: reauthHint }), 403);
   }
   try {

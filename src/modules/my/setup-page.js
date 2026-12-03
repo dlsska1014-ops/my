@@ -190,7 +190,8 @@ function setupPageError(code = "") {
     // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴은 저장하지 않는다(saveMemberAlias).
     member_alias_taken: "같은 가계부의 다른 분이 이미 쓰는 이름이에요. 다른 이름을 적어 주세요.",
     member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은 다른 분과 헷갈려요. 다른 이름을 적어 주세요.",
-    member_alias_roster_unavailable: "참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요.",
+    member_alias_roster_unavailable: "참여자가 1,000명 이상인 가계부라 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요.",
+    member_alias_invite_code: "이 가계부의 초대코드와 같은 이름은 쓸 수 없어요. 다른 이름을 적어 주세요.",
     no_household: "먼저 사용할 가계부를 골라 주세요.",
   };
   return known[code] || (code ? "요청을 처리하지 못했어요. 다시 시도해 주세요." : "");
@@ -276,7 +277,7 @@ async function handleMySetupMeSave(request, env) {
     await saveMemberAlias(env, householdId, userId, name);
     return back({ msg: "member_alias_updated" });
   } catch (err) {
-    if (["member_alias_taken", "member_alias_default_name", "member_alias_roster_unavailable"].includes(err?.code)) return back({ err: err.code });
+    if (["member_alias_taken", "member_alias_default_name", "member_alias_roster_unavailable", "member_alias_invite_code"].includes(err?.code)) return back({ err: err.code });
     rememberOpsEvent({ kind: "member_alias_failed", severity: "warn", path: "/my/setup/me", method: "POST", detail: safeError(err) });
     return back({ err: "member_alias_failed" });
   }

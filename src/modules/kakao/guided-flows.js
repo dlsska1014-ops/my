@@ -68,13 +68,14 @@ function kakaoMemberAliasChangedHeadV229152(alias = "", verb = "변경") {
 // 둘이 같은 별명(‘민지’)을 저장해 ‘민지 1·2’ 로 보이던 방에서 한 사람이 이름을 바꾸면 다른 사람은 ‘민지’ 가 된다.
 function kakaoMemberAliasSavedLineV229152(alias = "", othersRenamed = false) {
   const mine = `내가 전에 남긴 기록도 ‘${alias}’ 이름으로 보여요.`;
+  // 재검토: 번호가 바뀐 분이 꼭 ‘나와 같은 이름’ 이던 분은 아니다(예전 별명 ‘민지 1’·‘민지’·‘민지’ 에서 첫 분이 바꾸면 뒤 두 분의 번호가 바뀐다).
   return othersRenamed ? `${mine}
-나와 같은 이름이던 다른 분은 이름 뒤 번호가 바뀌었어요.` : `${mine} 다른 분 이름은 그대로예요.`;
+다른 참여자의 이름 뒤 번호도 바뀌었어요.` : `${mine} 다른 분 이름은 그대로예요.`;
 }
 
-// V22.9.152 검토: 참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못했을 때(saveMemberAlias 의 member_alias_roster_unavailable) — 다시 물어도
+// V22.9.152 검토: 참여자가 1,000명 이상이라 같은 이름이 있는지 다 확인하지 못했을 때(saveMemberAlias 의 member_alias_roster_unavailable) — 다시 물어도
 // 같으니 묻지 않고 흐름을 닫는다.
-const KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152 = "참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요. 웹 가계부의 참여자 관리에서도 같아요.";
+const KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152 = "참여자가 1,000명 이상인 가계부라 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요. 웹 가계부의 참여자 관리에서도 같아요.";
 function isKakaoMemberAliasRosterUnavailableV229152(err) {
   return String(err?.code || "") === "member_alias_roster_unavailable";
 }
@@ -85,6 +86,8 @@ function kakaoMemberAliasRejectedReasonV229152(err) {
   const name = String(err?.memberAlias || "").trim().slice(0, 20);
   if (code === "member_alias_taken") return `‘${name}’ 이름은 이 가계부의 다른 분이 쓰고 있어서 바꾸지 않았어요.`;
   if (code === "member_alias_default_name") return `‘${name}’ 이름은 기본 이름(카카오사용자·구성원 등)이나 ‘(나간 구성원)’ 이 붙은 이름과 헷갈려서 쓸 수 없어요.`;
+  // V22.9.152 재검토: 초대코드는 되풀이하지 않는다(방 답에 코드를 한 번 더 싣지 않게).
+  if (code === "member_alias_invite_code") return "보내 주신 이름은 이 가계부의 초대코드와 같아서 쓸 수 없어요.";
   return "";
 }
 

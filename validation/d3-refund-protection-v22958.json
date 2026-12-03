@@ -1,6 +1,6 @@
 {
   "src/modules/features/settlement-ops-pages.js": {
-    "buildSettlementModel": "3956f1eaf7e981dd680b28f5578d086ebdce307e451509c32c4fb75a86257ace",
+    "buildSettlementModel": "0670423d8c79a7cc9e30bff354fe3fcbbf224cb0fbc2d3e2b2297e2c066d0f81",
     "handleSettlementHistorySave": "38591642a3a4277427c69cb6b7daf71f63f296d0df4847fe25892ed914d88e8a",
     "parseSettlementConditions": "574ec6194495eaef30dc8d560ec71fa461624ff2ae8b15953250dc190c92fd6e",
     "settlementPreviewDigest": "ae3d21a5994da9bf12aa2329641b7c3c8c6a903c64dcb82f54c759211a6a123f",

@@ -45,6 +45,7 @@ import { transactionEditHistoryKey } from "./transactions.js";
 import { addQueryToUrl, renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { kakaoAccountLinkPrompt } from "../auth/kakao-account-link.js";
 import { myNavCss, renderUserLoginHtml } from "../web/login-page-side-nav.js";
+import { MY_LOGIN_REQUIRED_REASON_V229152 } from "../auth/kakao-start-screen.js";
 import { formatMessage, formatMessageText } from "../kakao/reply-texts.js";
 import { isDefiniteStorageFailure, isUncertainStorageWrite } from "../kakao/response-builders.js";
 import {
@@ -725,7 +726,7 @@ async function handleMyPage(request, env, url) {
   // V22.9.104 L-1: 시작 화면의 ‘로그인 이름으로 로그인’(login=1)은 로그인 이름 칸을 연 전체 로그인 화면이다.
   // V22.9.152 검토: 로그인이 끝난 채 본인 확인·카카오 연결을 시작한 사람(auth/kakao-oauth 의 err=login_required)에게 그 이유를 로그인 화면에서 알린다.
   // 예전에는 이 코드를 읽는 화면이 없어(본인 확인은 돌아갈 화면에 코드를 붙였는데 그 화면도 로그인을 요구해 /my 로 넘겼다) 아무 말 없이 로그인 화면만 보였다.
-  const loginReason = url.searchParams.get("err") === "login_required" ? "로그인이 끝나 이어서 진행하지 못했어요. 다시 로그인한 뒤 이어서 진행해 주세요." : "";
+  const loginReason = url.searchParams.get("err") === "login_required" ? MY_LOGIN_REQUIRED_REASON_V229152 : "";
   if (!userId) return htmlResponse(renderUserLoginHtml(env, loginReason, safeUserReturnPath(url.searchParams.get("return_to") || "", ""), url.searchParams.get("login") === "1" ? "login_local" : "login"));
   // V22.9.91 계정 잇기: 이 사람의 카카오톡 방 기록 계정과 웹 계정이 갈라져 있으면(잇기 제안) 가계부보다 확인 화면을 먼저 보인다.
   // ‘나중에’를 골랐거나 방금 이은 뒤(msg=account_linked)는 묻지 않는다.

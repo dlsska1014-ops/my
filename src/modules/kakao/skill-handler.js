@@ -56,11 +56,12 @@ import {
   normalizeKakaoSkillResponse, stripKakaoBotMention, stripLeadingCommand,
 } from "./request-guards.js";
 import {
-  clearKakaoFlowState, completeKakaoFlowState, getKakaoFlowState, isKakaoBudgetSetupCommand,
-  isKakaoCreateFlowCommand, isKakaoGuidedCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand,
-  isKakaoStartCommand, isUnsafeKakaoMemberAliasInputV229152, kakaoBudgetRootQuickReplies,
-  kakaoCreateKindQuickReplies, kakaoFlowStateKey, kakaoStartQuickReplies,
-  parseDirectMemberAliasCommand, saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
+  clearKakaoFlowState, completeKakaoFlowState, getKakaoFlowState,
+  isExplicitKakaoTopLevelCommandV2254, isKakaoBudgetSetupCommand, isKakaoCreateFlowCommand,
+  isKakaoGuidedCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand, isKakaoStartCommand,
+  isUnsafeKakaoMemberAliasInputV229152, kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies,
+  kakaoFlowStateKey, kakaoStartQuickReplies, parseDirectMemberAliasCommand, saveKakaoFlowState,
+  shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
   KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, clearKakaoSelectedHousehold,
@@ -1144,7 +1145,9 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   }
 
   // V22.9.152 검토: 열린 이름 흐름에 명령째 보낸 답(‘내 이름 엄마’)은 위처럼 흐름이 받는다 — 이 길이 흐름을 새로 열어 이름을 다시 묻지 않게.
-  if (!strongTransactionInput && !(memberAliasFlowOpen && parseDirectMemberAliasCommand(utterance)) && isKakaoMemberAliasCommand(utterance)) {
+  // 재검토: 이름 없는 바꾸기 요청(‘내 이름 바꿔줘’)도 열린 흐름이 받는다 — 이 길이 흐름을 새로 저장해 다시 묻는 횟수가 늘 처음으로 돌아갔다(세 번 보내도
+  // 계속 처음 질문). 메뉴 명령(‘이름설정’)은 예전처럼 처음부터 다시 묻는다(열린 흐름은 그 말을 명령으로 끊는다).
+  if (!strongTransactionInput && !(memberAliasFlowOpen && !isExplicitKakaoTopLevelCommandV2254(utterance)) && isKakaoMemberAliasCommand(utterance)) {
     await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
     return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", kakaoMemberAliasQuickRepliesV229152(nickname));
   }

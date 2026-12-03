@@ -194,6 +194,10 @@ async function kakaoLoginIdentityMatchesUser(env, userId = "", kakaoId = "") {
   if (!found?.user?.id || found.merged || found.mergedFrom) return false;
   if (!constantTimeTextEqual(String(found.user.id), uid)) return false;
   if (found.source !== "link" || KAKAO_REAUTH_TRUSTED_LINK_PROVIDERS_V229152.has(String(found.provider || ""))) return true;
+  // V22.9.152 재검토: 별칭이 단톡방·통합 별칭이어도 찾은 계정이 원래 이 카카오로 만든 계정(사용자 행의 kakao_user_key = kakao_login:<id>)이면 받는다 —
+  // 조회가 별칭에서 끝나 사용자 행의 따로 선 소유 근거를 버렸다(원래 카카오로 로그인은 되는데 본인 확인은 ‘다른 카카오 계정’). 사용자 행의 키는 카카오
+  // 웹 로그인만 만들고 별칭처럼 단톡방 요청이 심지 못한다.
+  if (constantTimeTextEqual(String(found.user.kakao_user_key || ""), kakaoLoginUserKey(kid))) return true;
   return !(await fetchStrongIdentityForUser(env, "kakao", uid))?.provider_subject;
 }
 

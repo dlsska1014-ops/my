@@ -10,7 +10,7 @@ import { sha256Hex, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { fetchReservePlans } from "../settings/reserve-plans.js";
 import {
   attachSpenderNames, fetchAdminRows, fetchFormerSpenderMembers, fetchHouseholdMembers,
-  memberNameMap,
+  householdPersonLabels, memberNameMap,
 } from "../data/households-members-rows.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -197,11 +197,14 @@ function buildSettlementModel(rows = [], members = [], options = {}) {
   const share = Math.round(totalExpense / participantCount);
   const departedIds = ids.filter((id) => !memberMap[id]);
   const departedName = (id) => formerMap[id] ? `${formerMap[id]}(나간 구성원)` : departedIds.length > 1 ? `이전 구성원 ${departedIds.indexOf(id) + 1}` : "이전 구성원";
+  // V22.9.152 재검토: 지금 구성원의 이름(원래 닉네임 포함)이 나간 사람의 ‘이름(나간 구성원)’ 과 같으면 송금 줄 양쪽이 같은 이름으로 보였다 —
+  // 카카오 요약(householdPersonLabels, 같은 규칙)처럼 끝에 한 번 더 겹치지 않게 맞춘다. 겹치지 않으면 이름은 예전과 같다(입력칸도 이 이름을 쓴다).
+  const finalNames = householdPersonLabels(members, options.formerMembers, ids);
   const people = ids.map((id) => {
     const paid = Math.round(paidBy[id] || 0);
     const personShare = Math.round(owedBy[id] || 0);
     const balance = paid - personShare;
-    return { user_id: id, name: memberMap[id] || departedName(id), paid, share: personShare, balance, weight: weights[id] || 1 };
+    return { user_id: id, name: finalNames.get(id) || memberMap[id] || departedName(id), paid, share: personShare, balance, weight: weights[id] || 1 };
   }).sort((a, b) => b.paid - a.paid);
   const creditors = people.filter((p) => p.balance > 0).map((p) => ({ ...p, remain: p.balance })).sort((a,b)=>b.remain-a.remain);
   const debtors = people.filter((p) => p.balance < 0).map((p) => ({ ...p, remain: -p.balance })).sort((a,b)=>b.remain-a.remain);

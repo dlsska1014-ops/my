@@ -62,16 +62,22 @@ function isMemberAliasCommandFragmentV229152(value = "") {
   if (/^(?:설정|수정|변경|바꾸기|등록|입력|정정|확인|보기|해줘|해주세요|다시|새로|지금|이름|내이름|닉네임|별명|표시명)$/.test(t)) return true;
   // V22.9.152 검토: ‘부탁해요’ 같은 부탁 말도 명령의 일부다(‘이름 변경 부탁해요’ 가 이름 ‘부탁해요’ 로 저장됐다). ‘해주’ 는 그 낱말만이면 이름이다 —
   // ‘해주세요’·‘해 주실래요’ 처럼 뒤가 붙은 꼴만 명령으로 본다(예전에는 ‘해주’ 로 시작하면 모두 거절해 단계형 답 ‘해주’ 를 받지 못했다).
-  return /^(?:(?:설정|수정|변경|등록|입력|정정)(?:해|할|하|합|함|돼|되)|바꿔|바꿀|바꾸|바꾼|바꿉|바뀌|고쳐|고칠|고치|해줘|해주(?:세요|실|시|라|어|면|고)|해봐|할래|알려|보여|뭐|무엇|어떻게|부탁)/.test(t);
+  // V22.9.152 재검토: ‘해주십시오’·‘정해주세요’·‘정해 줘’ 도 부탁 말이다(이름 ‘해주십시오’·‘정해주세요’ 로 저장됐다). ‘정해’ 로 시작하는 이름(‘정해인’)은
+  // 그대로 두고 ‘정해’ 뒤에 ‘줘·주…’ 가 붙은 꼴만 본다.
+  return /^(?:(?:설정|수정|변경|등록|입력|정정)(?:해|할|하|합|함|돼|되)|바꿔|바꿀|바꾸|바꾼|바꿉|바뀌|고쳐|고칠|고치|해줘|해주(?:세요|실|시|십|라|어|면|고)|정해(?:줘|주(?:세요|실|시|십|라|어|면|고)?$)|해봐|할래|알려|보여|뭐|무엇|어떻게|부탁)/.test(t);
 }
 
 // V22.9.152: 이름 명령의 끝말 — ‘바꿔줘’·‘변경해 줘’·‘설정해주세요’·‘바꿀래’·‘로 해줘’. 예전에는 ‘바꿔’·‘해줘’ 같은 몇 꼴만 받아 ‘내 이름 민지로
 // 바꿔줘’·‘이름 민지로 바꿔줘’ 를 읽지 못하고 이름을 다시 묻거나 못 알아들었다.
 const MEMBER_ALIAS_VERB_V229152 = String.raw`(?:(?:설정|수정|변경|등록)\s*(?:해|하기|할래|합니다)?|바꿔|바꾸기|바꿀래|바꿉니다|고쳐|해)(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
 const MEMBER_ALIAS_NAME_V229152 = String.raw`([가-힣A-Za-z0-9._-]{2,30}?)`;
+// V22.9.152 재검토: 붙여 쓴 끝말 중 이름의 끝으로 읽힐 일이 없는 꼴(‘바꿔줘’·‘변경해줘’·‘설정해 주세요’·‘바꿀래’) — ‘내 이름 민지바꿔줘’ 가 이름 ‘민지바꿔줘’
+// 로 저장됐다(검토 고침이 끝말을 띄어 쓴 경우로만 좁힌 뒤). 짧은 ‘해’·‘해줘’ 는 붙여 쓰면 이름의 끝일 수 있어(‘은해’) 여기에 넣지 않는다.
+const MEMBER_ALIAS_ATTACHED_VERB_V229152 = String.raw`(?:바꿔|바꾸기|바꿀래|바꿉니다|고쳐|(?:설정|수정|변경|등록)(?:해|하기|할래|합니다))(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
 const MEMBER_ALIAS_PATTERNS_V229152 = Object.freeze([
   // V22.9.152 검토: 끝말은 ‘으로·로’ 뒤나 띄어 쓴 경우만 끝말이다 — 붙여 쓴 ‘해’ 를 떼면 ‘내 이름 송은해’ 가 ‘송은’ 이 됐다(단계형 답과 같은 규칙).
   new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}(?:\s*(?:으로|로)\s*|\s+)${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}${MEMBER_ALIAS_ATTACHED_VERB_V229152}$`, "i"),
   /^(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
   new RegExp(String.raw`^${MEMBER_ALIAS_NAME_V229152}\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_VERB_V229152}$`, "i"),
   /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
@@ -92,10 +98,12 @@ function matchMemberAliasCommandV229152(text = "") {
   for (const re of MEMBER_ALIAS_PATTERNS_V229152) {
     const m = t.match(re);
     if (!m) continue;
-    let alias = String(m[1] || "").trim().slice(0, 20);
+    let alias = String(m[1] || "").trim();
     // V22.9.152 검토: ‘내 이름 알파예요’ 의 ‘예요’·‘입니다’ 도 이름이 아니다(단계형 답과 같게 — 두 글자 이상 남을 때만).
+    // 재검토: 끝말을 먼저 떼고 20자로 자른다 — 거꾸로 하면 19자 이름 뒤에 ‘입’ 이 남았다(‘…s입니다’ → ‘…s입’).
     const polite = alias.match(/^(.{2,}?)(?:이에요|이예요|예요|에요|입니다)$/);
     if (polite) alias = polite[1];
+    alias = alias.slice(0, 20);
     if (alias && !isMemberAliasCommandFragmentV229152(alias)) return { alias, fragment: false };
     fragment = true;
   }
@@ -319,6 +327,8 @@ const KAKAO_MEMBER_ALIAS_ORDINAL_NAMES_V229152 = new Set(["첫째", "둘째", "�
 function isUnsafeKakaoMemberAliasInputV229152(text = "") {
   const t = normalizeText(text).trim();
   if (KAKAO_MEMBER_ALIAS_ORDINAL_NAMES_V229152.has(t)) return false;
+  // V22.9.152 재검토: 숫자와 통화 코드만 붙인 값(‘5000KRW’·‘KRW10000’·‘12.5USD’)은 금액이다 — 아래 영문 이름 예외가 금액 검사를 건너뛰어 이름으로 저장됐다.
+  if (/^(?:(?:KRW|USD|JPY|EUR|CNY|GBP|WON)\s*\d[\d,.]*|\d[\d,.]*\s*(?:KRW|USD|JPY|EUR|CNY|GBP|WON))$/i.test(t)) return true;
   if (/^[A-Za-z0-9]{5,12}$/.test(t) && /[A-Za-z]/.test(t) && !looksLikeKakaoInviteCodeV229152(t)) {
     return isExplicitKakaoTopLevelCommandV2254(t) || isKakaoReservedCreateFlowReply(t) || !!parseKakaoCreateKind(t);
   }

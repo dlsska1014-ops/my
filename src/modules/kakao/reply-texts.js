@@ -52,7 +52,8 @@ function formatMessageText(msg) {
     // V22.9.152: 참여자 이름을 저장하지 않은 이유(saveMemberAlias 의 err.code). 기존 이름은 그대로다.
     member_alias_taken: "같은 가계부의 다른 참여자가 이미 쓰는 이름이라 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
     member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은 다른 참여자와 헷갈려 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
-    member_alias_roster_unavailable: "참여자가 1,000명을 넘어 같은 이름이 있는지 다 확인하지 못해 저장하지 않았습니다.",
+    member_alias_roster_unavailable: "참여자가 1,000명 이상인 가계부라 같은 이름이 있는지 다 확인하지 못해 저장하지 않았습니다.",
+    member_alias_invite_code: "이 가계부의 초대코드와 같은 이름이라 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
     nickname_missing: "표시 이름을 입력해 주세요.",
     password_mismatch: "새 비밀번호 확인이 일치하지 않습니다.",
     password_too_short: "관리자 비밀번호는 10자리 이상으로 설정해 주세요.",
