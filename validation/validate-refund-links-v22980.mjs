@@ -217,8 +217,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
 // V22.9.153(카카오 기록 해석·백업, 2026-12-03): 화면 HTML 은 그대로다(카카오 해석·백업 읽기·가져오기 판정만 바뀌었다).
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
-// V22.9.154(관리 화면, 2026-12-03): 관리자 화면 둘 — candidate(백업 복구 후보)·legacyErr(옛 관리자 대시보드 /?legacy=1) — 이 관리 틀(왼쪽 관리 메뉴·맨 위 찾기 칸,
-// 사용자 앱 메뉴·아래 탭 없음)로 바뀌어 그 두 값만 달라졌다. --print-golden 으로 다시 얻은 25개 가운데 나머지 23개(사용자 화면·카카오 답·백업 파일·리다이렉트)는 바탕 커밋의 지문 그대로다.
+// V22.9.154(관리 화면·카카오톡 본인 확인, 2026-12-03): 관리자 화면 둘 — candidate(백업 복구 후보)·legacyErr(옛 관리자 대시보드 /?legacy=1) — 이 관리 틀(왼쪽 관리 메뉴·맨 위 찾기 칸,
+// 사용자 앱 메뉴·아래 탭 없음)로 바뀌었고, 판 이름이 들어가는 analysis·backupFull·backupMonth 가 달라졌다. --print-golden 으로 그 5개 값을 다시 얻었고 나머지 20개(사용자 화면·카카오 답·백업 파일·리다이렉트)는 바탕 커밋의 지문 그대로다.
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -228,15 +228,15 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
   "reportsWeek": "200 08f5018766c72bb40ab70e6c",
-  "analysis": "200 f2e9335475b4df688ed4a638",
+  "analysis": "200 62769517954ac34558917aea",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 176841695c721ac86cd85007",
-  "backupMonth": "200 ce9bad8c78597467c3f9fe6e",
+  "backupFull": "200 bfed58ad4f946bff7367a813",
+  "backupMonth": "200 877620081c1c2a5eaf4c4a0e",
   "candidate": "200 2568c834198e98189a814a24",
   "legacyErr": "200 f16b50ac7a1f66c2a135248a",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",

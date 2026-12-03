@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_153.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_154.sha256",
 );
 const validationScripts = [
   ["V22.9.154 카카오톡에서 본인 확인(방에서 번호 보내기 — 오픈채팅방 계정 소유자의 가계부 삭제·소유자 양도·첫 비밀번호: 웹에서 받은 6자리 번호를 그 사람이 단톡방·1:1 에서 보내면 확인, 같은 방의 다른 사람·다른 브라우저·지난 번호·틀린 번호 5번·용도와 가계부 바꿔치기·다시 쓰기는 막음, ‘본인확인 번호’ 는 기록 해석보다 먼저라 금액으로 저장되지 않음)·‘웹 연결 코드’ 별칭·승인 대기 문구·지운 방의 옛 [웹 가계부 열기] 안내", "validation/validate-v229154-room-reauth.mjs"],
