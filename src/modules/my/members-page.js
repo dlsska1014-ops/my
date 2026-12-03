@@ -225,7 +225,7 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
     // V22.9.126 FC-9 4차: 한쪽 읽기가 실패했고 남은 쪽에서도 수단을 찾지 못했으면 ④ 대신 새로고침 한 줄(삭제 칸과 같은 판정).
     if (reauth.lookupFailed || reauth.roomLookupFailed) return reloadBox;
     // V22.9.154: 비밀번호·카카오 로그인이 없는 방 계정(오픈채팅방 소유자 등) — 카카오톡에서 본인 확인이 첫 길이다(1:1 채팅 계정도 같은 길을 쓸 수 있다).
-    if (transferRoomStart) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부의 단톡방(또는 카카오톡 1:1 채팅)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 양도 단추가 열려요.</p>${transferRoomStart}</div>`;
+    if (transferRoomStart) return `<div class="transferBox"><p class="muted">소유자를 양도하려면 먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 양도 단추가 열려요.</p>${transferRoomStart}</div>`;
     // V22.9.126 FC-9 2차: 채팅만 쓰는 소유자(비밀번호·카카오 로그인 없음)가 실제로 갈 수 있는 길 — 웹 연결 코드(5분 본인 확인) → 내 계정·보안에서
     // 첫 비밀번호 저장 → 이 화면으로 돌아와 그 비밀번호로 양도. 단추는 코드 칸을 열고, 코드 뒤 내 계정·보안, 저장 뒤 이 화면으로 돌아오게 한다.
     const transferClaimUrl = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(`/my/backup-login?return_to=${encodeURIComponent(returnTo)}`)}#kakao-claim-start`;

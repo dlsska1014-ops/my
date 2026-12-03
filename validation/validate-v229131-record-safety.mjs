@@ -1282,7 +1282,7 @@ await section("R-8 첫 비밀번호 안내와 방 단추", async () => {
       const members = await http(fx, `/my/members?household_id=${encodeURIComponent(room.hid)}&month=2026-11`, { cookie: jarStr(owner.jar), ua: INAPP });
       ok(members.status === 200 && members.html.includes("소유자를 양도하려면 먼저 본인 확인을 해요.") && !members.html.includes(sentence) && !members.html.includes(other), `R-8 ${mode} ① 양도 칸은 카카오톡 본인 확인 길(결과 문장 없음)`);
       const households = await http(fx, `/my/households?month=2026-11&household_id=${encodeURIComponent(room.hid)}&manage=${encodeURIComponent(room.hid)}`, { cookie: jarStr(owner.jar), ua: INAPP });
-      ok(households.status === 200 && households.html.includes("이 가계부의 단톡방(또는 카카오톡 1:1 채팅)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요.") && !households.html.includes(sentence) && !households.html.includes(other), `R-8 ${mode} ① 삭제 칸은 카카오톡 본인 확인 길(결과 문장 없음)`);
+      ok(households.status === 200 && households.html.includes("이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요.") && !households.html.includes(sentence) && !households.html.includes(other), `R-8 ${mode} ① 삭제 칸은 카카오톡 본인 확인 길(결과 문장 없음)`);
       const security = await http(fx, "/my/backup-login?return_to=%2Fmy%2Fhouseholds", { cookie: jarStr(owner.jar), ua: INAPP });
       ok(security.status === 200 && security.html.includes(`그 뒤 5분 안에 2번에서 정하세요. ${sentence}</p>`) && !security.html.includes(other), `R-8 ${mode} ① 내 계정·보안 1번 칸의 첫 비밀번호 결과 문장`);
       // ② 안내대로 첫 비밀번호를 저장한 뒤, 로그인돼 있지 않은 브라우저(PC·카카오톡 안)에서 방 단추를 누른다.

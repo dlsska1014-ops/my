@@ -48,9 +48,16 @@ const ROOM_REAUTH_START_LIMIT_V229154 = 10;
 const ROOM_REAUTH_SENDER_LIMIT_V229154 = 10;
 const ROOM_REAUTH_PURPOSES_V229154 = new Set(["household-delete", "owner-transfer", "credential-change"]);
 const ROOM_REAUTH_HOUSEHOLD_ID_V229154 = /^[0-9A-Za-z][0-9A-Za-z_-]{0,79}$/;
-// 봇 답(카카오 말풍선). 줄이 없거나 다른 사람·틀린 번호·만료·잠김은 모두 같은 답이다.
-const ROOM_REAUTH_OK_TEXT_V229154 = "✅ 본인 확인을 마쳤어요. 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.";
+// 봇 답(카카오 말풍선). 보낸 사람의 줄이 있을 때 틀린 번호·만료·잠김은 모두 같은 답이다. 보낸 사람에게 줄이 없으면(다른 계정의 채팅방에서
+// 보냈거나 이미 마침) 보낼 곳을 알린다 — 보낸 사람 자신의 줄만 보므로 다른 사람의 줄에 대해 알려 주는 것이 없다.
+// 오픈채팅방의 계정은 같은 사람의 1:1 채팅 계정과 다르다(문의 2026-12-03) — 그래서 ‘그 가계부에 기록하는 채팅방’ 이라고 말한다.
+const ROOM_REAUTH_PURPOSE_LABELS_V229154 = { "household-delete": "가계부 영구 삭제", "owner-transfer": "소유자 양도", "credential-change": "로그인 이름·비밀번호 정하기" };
+function roomReauthOkTextV229154(purpose = "") {
+  const label = ROOM_REAUTH_PURPOSE_LABELS_V229154[purpose] || "";
+  return `✅ 본인 확인을 마쳤어요${label ? `(${label})` : ""}. 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.`;
+}
 const ROOM_REAUTH_GENERIC_TEXT_V229154 = "번호가 맞지 않거나 시간이 지났어요. 웹 화면에서 새 번호를 받아 주세요.";
+const ROOM_REAUTH_NO_PENDING_TEXT_V229154 = "이 카카오톡 계정에는 기다리는 본인 확인이 없어요. 번호를 받은 가계부에 기록하는 그 채팅방에서 보내 주세요. 오픈채팅방에서 만든 가계부는 그 오픈채팅방에서 보내야 해요.";
 const ROOM_REAUTH_FORMAT_TEXT_V229154 = "웹 화면에 보이는 6자리 번호를 함께 보내 주세요. 예) 본인확인 123456";
 const ROOM_REAUTH_LIMITED_TEXT_V229154 = "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 웹 화면에서 새 번호를 받아 다시 보내 주세요.";
 const ROOM_REAUTH_UNAVAILABLE_TEXT_V229154 = "지금은 본인 확인을 하지 못했어요. 잠시 뒤 다시 보내 주세요.";
@@ -330,8 +337,8 @@ function roomReauthKstClockV229154(ms = 0) {
 function renderRoomReauthHtmlV229154(env, { state = "gone", value = null, code = "", waitNotice = false, backTo = "/my/households" } = {}) {
   const title = escapeHtml(appName(env));
   const back = escapeHtml(value?.return_to || backTo || "/my/households");
-  const whatFor = value?.purpose === "owner-transfer" ? "소유자 양도" : value?.purpose === "credential-change" ? "로그인 이름·비밀번호 정하기" : "가계부 영구 삭제";
-  const where = value?.purpose === "credential-change" ? "카카오톡에서 기록하는 단톡방(또는 카카오톡 1:1 채팅)" : "이 가계부의 단톡방(또는 카카오톡 1:1 채팅)";
+  const whatFor = ROOM_REAUTH_PURPOSE_LABELS_V229154[value?.purpose] || "가계부 영구 삭제";
+  const where = value?.purpose === "credential-change" ? "이 계정으로 기록하는 카카오톡 채팅방(오픈채팅방이면 그 오픈채팅방)" : "이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)";
   const restart = value ? `<form method="post" action="/my/room-reauth/start"><input type="hidden" name="purpose" value="${escapeHtml(value.purpose)}"/>${value.household_id ? `<input type="hidden" name="household_id" value="${escapeHtml(value.household_id)}"/>` : ""}<input type="hidden" name="return_to" value="${escapeHtml(value.return_to)}"/><button type="submit" class="secondary">새 번호 받기</button></form>` : "";
   const finish = value ? `<form method="post" action="/my/room-reauth/finish"><input type="hidden" name="purpose" value="${escapeHtml(value.purpose)}"/><input type="hidden" name="household_id" value="${escapeHtml(value.household_id)}"/><button type="submit">보냈어요 — 확인</button></form>` : "";
   const message = `@말해가계부 본인확인 ${code}`;
@@ -386,23 +393,25 @@ async function kakaoRoomReauthReplyV229154(request, env, payload = {}, parsed = 
   if (!limited.allowed) return kakaoText(ROOM_REAUTH_LIMITED_TEXT_V229154);
   try {
     const user = await ensureUser(env, senderKey, getKakaoNickname(payload), getKakaoIdentityAliases(payload, senderKey), { seedChatFirst: false, create: false, trustedKakaoCaller: true });
-    if (!user?.id) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    if (!user?.id) return kakaoText(ROOM_REAUTH_NO_PENDING_TEXT_V229154);
     const uid = String(user.id);
     const row = await readRoomReauthRowV229154(env, uid);
     const value = row?.value || null;
-    if (!value || value.user_id !== uid || Date.now() >= value.expires_at) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    if (!value || value.user_id !== uid) return kakaoText(ROOM_REAUTH_NO_PENDING_TEXT_V229154);
+    if (Date.now() >= value.expires_at) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
+    const okText = roomReauthOkTextV229154(value.purpose);
     const match = constantTimeTextEqual(await roomReauthCodeMacV229154(env, uid, value.nonce, parsed.code), value.code_mac);
-    if (value.confirmed_at) return kakaoText(match ? ROOM_REAUTH_OK_TEXT_V229154 : ROOM_REAUTH_GENERIC_TEXT_V229154);
+    if (value.confirmed_at) return kakaoText(match ? okText : ROOM_REAUTH_GENERIC_TEXT_V229154);
     if (value.wrong >= ROOM_REAUTH_MAX_WRONG_V229154) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
     if (!match) {
       await casRoomReauthRowV229154(env, uid, row.raw, { ...value, wrong: value.wrong + 1 });
       return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
     }
-    if (await casRoomReauthRowV229154(env, uid, row.raw, { ...value, confirmed_at: Date.now() })) return kakaoText(ROOM_REAUTH_OK_TEXT_V229154);
+    if (await casRoomReauthRowV229154(env, uid, row.raw, { ...value, confirmed_at: Date.now() })) return kakaoText(okText);
     // 그사이 다른 요청이 줄을 바꿨다 — 같은 번호로 이미 확인됐으면 같은 성공 답, 아니면 일반 답.
     const again = await readRoomReauthRowV229154(env, uid);
     const now = again?.value;
-    return kakaoText(now && now.nonce === value.nonce && now.confirmed_at && Date.now() < now.expires_at ? ROOM_REAUTH_OK_TEXT_V229154 : ROOM_REAUTH_GENERIC_TEXT_V229154);
+    return kakaoText(now && now.nonce === value.nonce && now.confirmed_at && Date.now() < now.expires_at ? okText : ROOM_REAUTH_GENERIC_TEXT_V229154);
   } catch (err) {
     rememberOpsEvent({ kind: "room_reauth_skill_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
     return kakaoText(ROOM_REAUTH_UNAVAILABLE_TEXT_V229154);

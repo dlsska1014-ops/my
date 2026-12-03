@@ -454,7 +454,7 @@ ccc80853fd1a1c7bbc344b7e6128f467fffd2efd735f0c36e0b6069803332df1  ./migrations/V
 d00d73b6c956fa798d354cc22ca21f02c5ccf50199fbb9fbff002df3212f9a57  ./monitoring/worker.mjs
 82920e8b82130767eb2be42ec4e1bac69eb1dff0832fe6437aec6cbfa445a506  ./monitoring/wrangler.jsonc
 9cb6b3be7e56631d31931dce9f041e311d21e5cfbc8833a596cc4a9b7ea89ea0  ./package.json
-abafc872c5bc78372f581356ee075705d219cf514aad446b47f382cbcc8d7b8b  ./src/index.js
+3f752016e5cec94e5856355080e70bdcf1aaaa5ed21f784f7a78a60d0304aac6  ./src/index.js
 73475380a95924c30670d98673d82db4fc8fd2ade7ba5ff7813ee294273e3a30  ./src/modules/MANIFEST.txt
 8d6433220b9cf1ffc79f1cd0a02219c93b2a9f0826fba3419b83eae55d7522ef  ./src/modules/admin/backup-apply.js
 adc9345d025ee3cfbe35c324a58a544cb87cf9a26dd676f108ce66196cd052f9  ./src/modules/admin/backup-compare.js
@@ -501,7 +501,7 @@ d7f84285f2432f6cd4c020e80ed26432fbe4ba73883db103d08b58dd1f017014  ./src/modules/
 eec63672d5d12b3c05f2c9a01bb0a66dd282c139f7d8d7091a026738b09db90e  ./src/modules/auth/kakao-room-open.js
 4ae9d03df31fe1239fa84535b47d32db4639a8298d8b1244945dd4360c13a490  ./src/modules/auth/kakao-start-screen.js
 e4effd39b483ffeb23605aea3e1d3092cf42f20675413bd198f10777773a9239  ./src/modules/auth/kakao-web-claim.js
-dc4136548eb3a0151b3fb12da3b27a570592abe7e9ecb903818d15365c767b7f  ./src/modules/auth/local-login-pages.js
+99bbfb289396bc31a9e82e72e3bfe7ec1899e0200e14068b34775fec64149f62  ./src/modules/auth/local-login-pages.js
 fe598920a58f388c82e4ced058aff015899d24a76c1c801a631db176bf8166d0  ./src/modules/auth/user-session.js
 ef34318924609d073dac638d7f30d3f8325e77d201df1c7fcfdcc94b99d14d50  ./src/modules/client/insight-main.js
 c00be1c6d9a3dc9b3cf463e57d3225538653eea82647a63a399f900237804733  ./src/modules/client/legacy-ui-runtime.js
@@ -561,10 +561,10 @@ a7e6830bb653666b35c6949358f21d269c4d45d09c486f397b30dae87f38cfa9  ./src/modules/
 80992f3a997a5eb528a5dfb9046a55f7e10b711de5f47195d799ba538d1802ae  ./src/modules/my/card-import-guide.js
 3621883678cbef5c8a1b4ff5df453420fa63463568ce00157e8eaab6d086dfa4  ./src/modules/my/groups-budget-bulk.js
 661922d660d236c9eecf3086266d875c262180cf6348cafc13ef118ca465dbd0  ./src/modules/my/home-sections.js
-33e9d52a65cb3f28a99c3866f3c4838005343579290543b6388b133cbbe5c933  ./src/modules/my/households-lifecycle.js
+13c33ca720d3cfa0641ac66631c8fa891256c11f931a87794ecc1c1403403cd0  ./src/modules/my/households-lifecycle.js
 be2345ad00dd6441a2158f3732703498ede1b3dbab0025962e56ae66f4cbb293  ./src/modules/my/insight-page.js
 7449c2af8bb8c6f245e445c3079fc6673a027c278a7069916230df4d46890ae4  ./src/modules/my/member-code.js
-800d17c3f3b743586bfa118147420e367c7397b9caa3b62e9e8bac0139be7db0  ./src/modules/my/members-page.js
+f11cf64cb420d6b35a9e9001f83bcd5427de71217186846d043a2663d3ba923f  ./src/modules/my/members-page.js
 74a40ee84c3e285da6eeac0141c64ec7d0f32635ff953701ec54c3fdce269b94  ./src/modules/my/merge-carry.js
 9d266d1ea326c8fd2d6b1090a34b5dc1eda2dd172e9c78bb4221e45879983698  ./src/modules/my/mobile-home.js
 63f93c0ea6dcb7cb35581686cc91e69a6c87d6ac42064b0dad2700f1b16543ac  ./src/modules/my/money-plan-home-layout.js
@@ -894,7 +894,7 @@ d6ced745b0b599e3861c5c6f7e025f8c4b0ecf29fcccca945a5a5cc2cc1040a7  ./validation/v
 79b7800743bae62ae402bdf9813c694d48a6b57f705bca0a6afbda4d54a7615c  ./validation/validate-usage-metrics-v22982.mjs
 c728acd80ed6273cbccc526b4241aced3426f90d6bacba2ebe2e4ce8938c2807  ./validation/validate-user-feedback-v22990.mjs
 1bef0f3886f00dfc319f79428da01f899dfbb93b4ac0b7a4a6335a2a0314b41d  ./validation/validate-ux-principles.mjs
-32f45ba0aaf8285fd79bbc14e921ee0b5cd9ed76f5f289c3059b077ee2dd5ef0  ./validation/validate-v229126-auth.mjs
+d147f33b14ac1f0fcfadf94fa2004a0f0d2498d3d9dd29d980142f0b9922414f  ./validation/validate-v229126-auth.mjs
 ba80a04a486b9ff4c2f640da1d70fb8224843f3363edee17c1274ba2e7e2607d  ./validation/validate-v229126-guards.mjs
 2f3a3b1a86c2ee633903007179398f54c639c112548e1c79b574db7558fc8b02  ./validation/validate-v229126-kakao.mjs
 0d2baecb651c59fc4df3740121aed5a0670043de31b1664024951ba3d81355d3  ./validation/validate-v229126-monitor.mjs
@@ -905,7 +905,7 @@ ba80a04a486b9ff4c2f640da1d70fb8224843f3363edee17c1274ba2e7e2607d  ./validation/v
 6646af7c16961942db5fd892e7be303290eb6d5f383f681c7f07905d9af1ae10  ./validation/validate-v229128-web-check.mjs
 d257ec35ccde0f5a5e293ae4349d531866ec11e6319afe97bac5cdf5fa58a125  ./validation/validate-v229129-pc-room-open.mjs
 2dc9acb9d948f52a93d9f176932aaf6bb14fb1784e56409c1b206ac08c8437b9  ./validation/validate-v229130-room-only-view.mjs
-92a7561e04c9ca4a16523fd59bd3911d2b3c25000f37dc9682fbf92107c7d79b  ./validation/validate-v229131-record-safety.mjs
+0939d49f3671d4b49f0394bc58724ccf8e26e2c8c050e3db1eb7dc00b28a1bba  ./validation/validate-v229131-record-safety.mjs
 e4757ac169572f719a9e54bdd1890f4a0b90a780630f33fe96b01d79b2494cf9  ./validation/validate-v229132-entry-progress.mjs
 e7791b922048233a7ed9be8b0d824755f75cde5bdc28767c87876f05032651f0  ./validation/validate-v229132-room-restart-guide.mjs
 7a36e10c1cd012fee5b547aa1a973cf42a5990c799acc359cb86a01eb5198c2e  ./validation/validate-v229133-room-restart.mjs
@@ -1014,5 +1014,5 @@ e3546dfd61c095fe6308322f7b1ae4bb24c549695133fa3a9db9d408c4d985a8  ./docs/codex/F
 317dae0d4c160c0f16367c5ce00eef61e93de1958362f97dd43dcef37a1f71f0  ./validation/validate-v229153-backup.mjs
 31b0dcb48e283a08ebcaf738c3c0755285001cd0eeeb7a59b469098de969e42e  ./validation/validate-v229153-kakao-parse.mjs
 d4894cf90f80b6b72e596729eea876c4bdb5a5ee227e218dc2f71a22ec2b55da  ./BUNDLE_FILE_CHECKSUMS_V22_9_152.sha256
-b4d9f1478f47cb52bdeade81347229dcc6af723bfbd0626ef865dbc4f567ed3e  ./src/modules/auth/room-reauth.js
-78bb501f564b6dbd930e9f0eddd1f4828898ac6720eaa5358543c9a2ddb3da45  ./validation/validate-v229154-room-reauth.mjs
+203380e937ba2ac9206becad0fc7f62a8fe34b4161585e0fdfebe56d9be55aca  ./src/modules/auth/room-reauth.js
+8813ac5e7d489b4c776cfbc2226fe8878eb4b01260cb0f67e9a8f9dc5c0e0e53  ./validation/validate-v229154-room-reauth.mjs

@@ -645,7 +645,7 @@ await section("FC-9 11 삭제 칸 — 채팅만 쓰는 소유자의 길", () => 
   const before = panelOf((await http(fx, "GET", deleteBack.replace(/#.*$/, ""), { cookie: cookie(), ua: INAPP })).html);
   // V22.9.154(사용자 결정 2026-12-03): 채팅 키가 있는 이 소유자의 삭제 칸 첫 길은 양도 칸과 같은 ‘카카오톡에서 본인 확인’(끝까지는 validate-v229154-room-reauth 1부).
   // 비밀번호를 정하지 않는 길이라 저장 결과 문장은 없다. 아래는 1:1 채팅에서도 기록하는 계정의 웹 연결 코드 길(내 계정·보안 1번 칸이 알려 줌)을 예전처럼 끝까지 따라간다.
-  ok(before.includes("<p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부의 단톡방(또는 카카오톡 1:1 채팅)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 가계부 비밀번호는 없어요.</p>") && before.includes('<input type="hidden" name="purpose" value="household-delete"/>') && !before.includes(CONSEQUENCE), "FC-9 11 삭제 칸: 양도 칸과 같은 ‘카카오톡에서 본인 확인’ 길(V22.9.154 — 예전 웹 연결 코드 길·결과 문장 아님)");
+  ok(before.includes("<p>먼저 본인 확인을 해요. 아래 단추를 누르면 6자리 번호가 나와요. 이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고 돌아와 확인을 누르면 삭제 입력란이 열려요. 가계부 비밀번호는 없어요.</p>") && before.includes('<input type="hidden" name="purpose" value="household-delete"/>') && !before.includes(CONSEQUENCE), "FC-9 11 삭제 칸: 양도 칸과 같은 ‘카카오톡에서 본인 확인’ 길(V22.9.154 — 예전 웹 연결 코드 길·결과 문장 아님)");
   ok(!before.includes("웹 연결 코드 넣기") && !before.includes("내 계정·보안 열기") && !before.includes('action="/my/household/delete"'), "FC-9 11 삭제 칸 단추 = 카카오톡 본인 확인 시작(웹 연결 코드 단추 아님), 삭제 폼은 아직 없다");
   const name = fx.db.households.find((row) => row.id === room.hid)?.name || "";
   const noProof = await http(fx, "POST", "/my/household/delete", { cookie: cookie(), ua: INAPP, form: { household_id: room.hid, month: room.month, confirm_name: name, understand_members: "1" } });

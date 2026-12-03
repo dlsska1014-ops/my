@@ -28,7 +28,17 @@ const short = (text, n = 160) => String(text || "").replace(/\n/g, " ⏎ ").slic
 const INAPP = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 KAKAOTALK 10.8.0";
 const PC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const GENERIC = "번호가 맞지 않거나 시간이 지났어요. 웹 화면에서 새 번호를 받아 주세요.";
-const OK_TEXT = "✅ 본인 확인을 마쳤어요. 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.";
+// 성공 답은 무엇을 위한 확인인지 적는다(직접 요청하지 않은 확인을 알아챌 수 있게). 보낸 사람에게 줄이 없으면 보낼 곳을 알린다(V22.9.154 통합 — 오픈채팅방 계정은 1:1 계정과 다르다).
+const OK_OF = (label) => `✅ 본인 확인을 마쳤어요(${label}). 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.`;
+const OK_DELETE = OK_OF("가계부 영구 삭제");
+const OK_TRANSFER = OK_OF("소유자 양도");
+const OK_CREDENTIAL = OK_OF("로그인 이름·비밀번호 정하기");
+const NO_PENDING = "이 카카오톡 계정에는 기다리는 본인 확인이 없어요. 번호를 받은 가계부에 기록하는 그 채팅방에서 보내 주세요. 오픈채팅방에서 만든 가계부는 그 오픈채팅방에서 보내야 해요.";
+// 단톡방 답에는 방 답의 규칙(V22.9.134)대로 ‘@말해가계부 를 붙여’ 한 줄이 붙는다 — 그 줄만 더 받는다.
+const ROOM_MENTION_HINT = "단톡방에서는 말 앞에 @말해가계부 를 붙여 보내 주세요.";
+const isNoPending = (text = "") => text === NO_PENDING || text === `${NO_PENDING}
+
+${ROOM_MENTION_HINT}`;
 const FORMAT_TEXT = "웹 화면에 보이는 6자리 번호를 함께 보내 주세요. 예) 본인확인 123456";
 const LIMITED_TEXT = "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 웹 화면에서 새 번호를 받아 다시 보내 주세요.";
 const realNow = Date.now;
@@ -169,7 +179,7 @@ await scene("1부 삭제", async (fx) => {
   const manage = await http(fx, "GET", r.managePath, { cookie: jarStr(jar), ua: INAPP });
   const panel = panelOf(manage.html);
   ok(panel.includes('action="/my/room-reauth/start"') && panel.includes('name="purpose" value="household-delete"') && panel.includes(">카카오톡에서 본인 확인</button>"), `1부 삭제 칸에 ‘카카오톡에서 본인 확인’ 시작 단추가 있다 (${short(panel, 300)})`);
-  ok(panel.includes("이 가계부의 단톡방(또는 카카오톡 1:1 채팅)에서 ‘@말해가계부 본인확인 번호’ 를 보내고") && !panel.includes("웹 연결 코드") && !panel.includes('action="/my/household/delete"'), "1부 방 계정 소유자에게 1:1 웹 연결 코드를 권하지 않고, 확인 전에는 삭제 폼이 없다");
+  ok(panel.includes("이 가계부에 기록하는 카카오톡 채팅방(오픈채팅방에서 만든 가계부는 그 오픈채팅방)에서 ‘@말해가계부 본인확인 번호’ 를 보내고") && !panel.includes("웹 연결 코드") && !panel.includes('action="/my/household/delete"'), "1부 방 계정 소유자에게 1:1 웹 연결 코드를 권하지 않고, 확인 전에는 삭제 폼이 없다");
   const noProof = await http(fx, "POST", "/my/household/delete", { cookie: jarStr(jar), ua: INAPP, form: { household_id: r.hid, month: MONTH, confirm_name: r.name, understand_members: "1" } });
   ok(noProof.location.includes("err=account_reauth_required") && fx.db.households.some((h) => h.id === r.hid), `1부 확인 전 삭제는 거절 (${noProof.location})`);
   // 같은 출처 확인: 다른 사이트에서 보낸 시작 POST 는 라우터가 막는다(줄도 브라우저 표 쿠키도 생기지 않는다).
@@ -192,15 +202,15 @@ await scene("1부 삭제", async (fx) => {
 
   const before = txCount(fx);
   const byMember = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.member, room: r.room });
-  ok(byMember.text === GENERIC && rowOf(fx, r.ownerId).confirmed_at === 0, `1부 같은 방의 다른 구성원이 번호를 보내도 확인되지 않는다 (${short(byMember.text)})`);
+  ok(isNoPending(byMember.text) && rowOf(fx, r.ownerId).confirmed_at === 0, `1부 같은 방의 다른 구성원이 번호를 보내도 확인되지 않는다 (${short(byMember.text)})`);
   const byDm = await say(fx, `본인확인 ${s.code}`, { user: r.dm });
-  ok(byDm.text === GENERIC && rowOf(fx, r.ownerId).confirmed_at === 0, `1부 같은 사람의 1:1 계정(다른 계정)이 보내도 확인되지 않는다 (${short(byDm.text)})`);
+  ok(byDm.text === NO_PENDING && rowOf(fx, r.ownerId).confirmed_at === 0, `1부 같은 사람의 1:1 계정(다른 계정)이 보내도 확인되지 않는다 (${short(byDm.text)})`);
   const pending = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: s.finish });
   ok(pending.location === "/my/room-reauth?wait=1" && !cookieLine(pending.cookies, "ab_household_delete_reauth"), `1부 확인 전 [보냈어요 — 확인] 은 기다리는 화면으로 (${pending.location})`);
   const waitView = await http(fx, "GET", pending.location, { cookie: jarStr(jar), ua: INAPP });
   ok(waitView.html.includes("아직 카카오톡에서 이 번호를 받지 못했어요") && codeOnPage(waitView.html) === s.code, "1부 기다리는 화면은 같은 번호와 안내를 보인다");
   const byOwner = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
-  ok(byOwner.text === OK_TEXT && rowOf(fx, r.ownerId).confirmed_at > 0, `1부 소유자가 방에서 보내면 확인된다 (${short(byOwner.text)})`);
+  ok(byOwner.text === OK_DELETE && rowOf(fx, r.ownerId).confirmed_at > 0, `1부 소유자가 방에서 보내면 확인된다 (${short(byOwner.text)})`);
   ok(byOwner.dbCalls < 50 && byOwner.elapsed < 4000, `1부 봇 답의 DB 호출 50 안·4초 안 (${byOwner.dbCalls}·${byOwner.elapsed}ms)`);
   ok(txCount(fx) === before && !amountSaved(fx, s.code), `1부 ‘본인확인 번호’ 는 어느 쪽에서도 기록으로 저장되지 않았다 (${before} → ${txCount(fx)})`);
 
@@ -229,7 +239,7 @@ await scene("1부 삭제", async (fx) => {
   const replay = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(keep), ua: INAPP, form: s.finish });
   ok(replay.location.includes("err=room_reauth_expired") && !cookieLine(replay.cookies, "ab_household_delete_reauth"), `1부 마친 뒤 같은 표로 다시 마칠 수 없다 (${replay.location})`);
   const replayBot = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
-  ok(replayBot.text === GENERIC, `1부 쓴 번호를 다시 보내면 일반 답 (${short(replayBot.text)})`);
+  ok(isNoPending(replayBot.text), `1부 쓴 번호를 다시 보내면(줄이 지워짐) 보낼 곳 답 (${short(replayBot.text)})`);
   const after = await http(fx, "GET", done.location.replace(/#.*$/, ""), { cookie: jarStr(jar), ua: INAPP });
   const verifiedPanel = panelOf(after.html);
   ok(verifiedPanel.includes('action="/my/household/delete"') && verifiedPanel.includes('<div class="reauthOk">카카오톡 본인 확인 완료 · 5분 동안 유효</div>') && after.html.includes("카카오톡에서 본인 확인을 마쳤어요. 5분 안에 삭제 확인을 마치세요."), "1부 돌아온 삭제 칸: ‘카카오톡 본인 확인 완료 · 5분’ 과 삭제 폼");
@@ -247,7 +257,7 @@ await scene("2부 양도", async (fx) => {
   const s = await startFrom(fx, jar, view.html);
   const said = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
   const done = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: s.finish });
-  ok(said.text === OK_TEXT && done.location === `${r.membersPath}&msg=room_reauth_verified_transfer` && cookieLine(done.cookies, "ab_household_delete_reauth"), `2부 방에서 확인 → 마치기 → 참여자 화면으로 (${done.location})`);
+  ok(said.text === OK_TRANSFER && done.location === `${r.membersPath}&msg=room_reauth_verified_transfer` && cookieLine(done.cookies, "ab_household_delete_reauth"), `2부 방에서 확인 → 마치기 → 참여자 화면으로 (${done.location})`);
   applySet(jar, done.cookies);
   const delTry = await http(fx, "POST", "/my/household/delete", { cookie: jarStr(jar), ua: INAPP, form: { household_id: r.hid, month: MONTH, confirm_name: r.name, understand_members: "1" } });
   ok(delTry.location.includes("err=account_reauth_required") && fx.db.households.some((h) => h.id === r.hid), "2부 양도용 표로는 가계부를 지울 수 없다");
@@ -274,7 +284,7 @@ await scene("3부 계정·보안", async (fx) => {
   ok(s.fields.purpose === "credential-change" && !s.fields.household_id && s.fields.return_to === "/my/backup-login?return_to=%2Fmy%2Fhouseholds", `3부 시작 폼 값 (${JSON.stringify(s.fields)})`);
   const said = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
   const done = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: s.finish });
-  ok(said.text === OK_TEXT && done.location === "/my/backup-login?return_to=%2Fmy%2Fhouseholds&msg=room_reauth_credential_verified" && cookieLine(done.cookies, "ab_credential_reauth") && !cookieLine(done.cookies, "ab_household_delete_reauth"), `3부 마치기 → 내 계정·보안으로, 5분 계정 표 (${done.location})`);
+  ok(said.text === OK_CREDENTIAL && done.location === "/my/backup-login?return_to=%2Fmy%2Fhouseholds&msg=room_reauth_credential_verified" && cookieLine(done.cookies, "ab_credential_reauth") && !cookieLine(done.cookies, "ab_household_delete_reauth"), `3부 마치기 → 내 계정·보안으로, 5분 계정 표 (${done.location})`);
   applySet(jar, done.cookies);
   const page1 = await http(fx, "GET", done.location, { cookie: jarStr(jar), ua: INAPP });
   const step1b = (page1.html.match(/<span class="stepNo">1<\/span>본인 확인<\/legend><p class="muted">([^<]*)<\/p>/) || [])[1] || "";
@@ -302,7 +312,7 @@ await scene("4부 틀린 번호", async (fx) => {
   ok(locked.html.includes("틀린 번호가 여러 번 와서 이 번호는 더 쓸 수 없어요") && !codeOnPage(locked.html) && !cookieLine(tryFinish.cookies, "ab_household_delete_reauth"), "4부 잠긴 번호는 화면에서 새 번호를 받으라 하고 마칠 수 없다");
   const again = await startFrom(fx, jar, locked.html);
   const ok2 = await say(fx, `@말해가계부 본인확인 ${again.code}`, { user: r.owner, room: r.room });
-  ok(again.code && ok2.text === OK_TEXT && rowOf(fx, r.ownerId).wrong === 0, `4부 새 번호(덮어씀)는 다시 쓸 수 있다 (${short(ok2.text)})`);
+  ok(again.code && ok2.text === OK_DELETE && rowOf(fx, r.ownerId).wrong === 0, `4부 새 번호(덮어씀)는 다시 쓸 수 있다 (${short(ok2.text)})`);
   // 번호 없이 보내면 번호를 함께 보내 달라고 한다. 방에서는 예시에 @말해가계부 가 붙는다(방 답의 예시 규칙 — V22.9.134).
   const unknownRoom = await say(fx, "@말해가계부 본인확인", { user: r.owner, room: r.room });
   const unknownDm = await say(fx, "본인확인 12345", { user: r.dm });
@@ -322,7 +332,7 @@ await scene("4부 만료", async (fx) => {
   Date.now = () => realNow() + 11 * 60 * 1000;
   let finish;
   try { finish = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: s2.finish }); } finally { Date.now = realNow; }
-  ok(said.text === OK_TEXT && finish.location.includes("err=room_reauth_expired") && !cookieLine(finish.cookies, "ab_household_delete_reauth"), `4부 확인됐어도 10분이 지나면 웹에서 마칠 수 없다 (${finish.location})`);
+  ok(said.text === OK_DELETE && finish.location.includes("err=room_reauth_expired") && !cookieLine(finish.cookies, "ab_household_delete_reauth"), `4부 확인됐어도 10분이 지나면 웹에서 마칠 수 없다 (${finish.location})`);
 });
 await scene("4부 시도 제한", async (fx) => {
   const r = await makeRoom(fx, "limit");
@@ -351,11 +361,11 @@ await scene("5부 기록 아님", async (fx) => {
   ];
   for (const [label, text, who] of cases) {
     const reply = await say(fx, text, who);
-    ok(reply.text === GENERIC, `5부 ${label} ‘${text}’ → 일반 답 (${short(reply.text)})`);
+    ok(isNoPending(reply.text), `5부 ${label} ‘${text}’ → 본인 확인 답(줄 없음) (${short(reply.text)})`);
   }
   ok(txCount(fx) === before && !amountSaved(fx, "123456"), `5부 어느 말도 기록으로 저장되지 않았다 (${before} → ${txCount(fx)})`);
   const record = await say(fx, "본인확인서 발급 5000원", { user: r.dm });
-  ok(txCount(fx) === before + 1 && !record.text.includes(GENERIC), "5부 ‘본인확인서 발급 5000원’ 은 예전처럼 기록이다(명령 꼴이 아님)");
+  ok(txCount(fx) === before + 1 && !record.text.includes(GENERIC) && !record.text.includes(NO_PENDING), "5부 ‘본인확인서 발급 5000원’ 은 예전처럼 기록이다(명령 꼴이 아님)");
 });
 
 // ─── 6부. ‘웹 연결 코드’ 별칭·승인 대기 문구·지운 방의 옛 단추 ─────────────────────────────
