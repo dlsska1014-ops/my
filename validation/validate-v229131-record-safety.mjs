@@ -680,9 +680,11 @@ const bulkMemos = (fx) => fx.db.transactions.filter((row) => row.household_id ==
 const memosIn = (text) => (String(text).match(/기록-\d{4}/g) || []);
 // 큰 가계부의 기록 조회를 지켜본다. onSecondPage(횟수) 는 둘째 쪽(offset=1000) 요청이 저장소에 닿기 직전에 불린다 — 그 사이 다른 구성원이 기록을 바꾼 것처럼.
 function watchBulk(fx, onSecondPage = null) {
-  const seen = { firstPages: 0, secondPages: 0, counted: 0, uncounted: 0 };
+  const seen = { firstPages: 0, secondPages: 0, counted: 0, uncounted: 0, marks: 0 };
   const restore = intercept(async ({ url, method, init }) => {
     if (url.hostname !== "mock.supabase.co" || method !== "GET" || !url.pathname.endsWith("/transactions") || !url.search.includes(encodeURIComponent(`eq.${BULK}`))) return null;
+    // V22.9.153: 여러 쪽 읽기 앞뒤의 바뀜 표식(마지막으로 바뀐 한 줄 조회 — validate-v229153-backup 이 본다)은 쪽이 아니라 따로 센다.
+    if (url.searchParams.get("order") === "updated_at.desc,id.desc") { seen.marks += 1; return null; }
     if (/count=exact/i.test(new Headers(init.headers || {}).get("prefer") || "")) seen.counted += 1; else seen.uncounted += 1;
     const offset = Number(url.searchParams.get("offset") || 0);
     if (offset === 0) seen.firstPages += 1;
@@ -749,6 +751,8 @@ await section("R-2 백업 CSV", async () => {
   });
   // 다시 읽는 중에 이 요청의 DB 호출 몫이 떨어지면(쪽이 많은 가계부) 몫 오류가 아니라 ‘읽는 사이 바뀌었다’ 로 끝난다 → 화면은 같은 안내를 낸다.
   // 조회 함수를 작은 몫으로 바로 불러 본다(두 쪽짜리 가계부, 몫 3 = 첫 읽기 두 번 + 다시 읽기의 첫 쪽). 첫 읽기에서 몫이 떨어지면 예전처럼 그 오류 그대로다.
+  // V22.9.153: 여러 쪽 읽기 앞뒤에 바뀜 표식을 한 번씩 읽는다 — 몫 3 = 앞 표식 + 첫 읽기 두 쪽(둘째 쪽에서 바뀜)이고 다시 읽기의 앞 표식에서 떨어진다.
+  // 바뀌지 않은 두 쪽짜리 읽기는 몫 4(앞 표식 + 두 쪽 + 뒤 표식)로 끝난다(예전 몫 3).
   await fixture(async (fx) => {
     seedBulk(fx);
     const read = (limit) => rowsModule.fetchAdminRowsRange({ ...fx.env, __AB_DB_BUDGET: { used: 0, limit } }, { householdId: BULK, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true });
@@ -759,7 +763,7 @@ await section("R-2 백업 CSV", async () => {
     let first = null;
     try { await read(1); } catch (err) { first = err; }
     ok(String(first?.code || "") === "supabase_subrequest_budget_before_dispatch", `R-2 첫 읽기에서 몫이 떨어짐: 예전처럼 그 오류 그대로 (${first?.code || first?.message || "no error"})`);
-    const calm = await read(3);
+    const calm = await read(4);
     eq(calm.length, 1002, "R-2 바뀌지 않으면 같은 몫 안에서 모두 읽는다");
   });
   // 바뀌지 않으면 읽는 횟수가 예전과 같다(1,001건 = 두 쪽), 한 쪽으로 끝나는 가계부는 한 번.
@@ -773,12 +777,15 @@ await section("R-2 백업 CSV", async () => {
   });
   await fixture(async (fx) => {
     let calls = 0;
-    const restore = intercept(async ({ url, method }) => { if (url.hostname === "mock.supabase.co" && method === "GET" && url.pathname.endsWith("/transactions")) calls += 1; return null; });
+    let marks = 0;
+    // V22.9.153: 읽기 앞의 바뀜 표식(한 줄짜리 조회)은 따로 센다 — 한 쪽으로 끝나면 뒤 표식은 읽지 않는다(한 번의 SELECT 가 한 시점).
+    const restore = intercept(async ({ url, method }) => { if (url.hostname === "mock.supabase.co" && method === "GET" && url.pathname.endsWith("/transactions")) { if (url.searchParams.get("order") === "updated_at.desc,id.desc") marks += 1; else calls += 1; } return null; });
     let csv;
     try { csv = await get(fx, `/my/backup.csv?household_id=${HOME}&month=2026-07`); } finally { restore(); }
     const stored = fx.db.transactions.filter((row) => row.household_id === HOME && String(row.transaction_date).startsWith("2026-07")).length;
     ok(csv.status === 200 && stored > 0 && csv.text.trim().split("\n").length === stored + 1, `R-2 한 쪽짜리 가계부: 머리줄 + ${stored}줄 (${csv.text.trim().split("\n").length}줄)`);
     eq(calls, 1, "R-2 한 쪽짜리 가계부: 기록 조회 한 번");
+    eq(marks, 1, "R-2 한 쪽짜리 가계부: 바뀜 표식은 앞 표식 한 번(V22.9.153)");
   });
   // 쪽을 넘기는 사이 기록이 지워져 다음 쪽의 시작이 전체 건수를 넘으면 실제 저장소(PostgREST)는 416 으로 답한다(픽스처는 빈 쪽을 준다).
   // 그 답을 한 번 흉내 내, 오류 화면이 아니라 처음부터 다시 읽어 온전한 파일을 주는지 본다.

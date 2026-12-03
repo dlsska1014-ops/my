@@ -385,7 +385,7 @@ for (const categoriesPresent of [false, true]) {
 await fixture(async (fx) => {
   const cookie = await adminCookie(fx);
   const addHouseholds = (count) => { for (let i = 0; i < count; i += 1) fx.db.households.push({ id: `extra-${i}`, name: `추가 가계부 ${i}`, invite_code: `X${i}`, created_at: `2026-08-0${(i % 9) + 1}T00:00:00Z` }); };
-  // 가계부 5개: 한 번에 받는다(공통 읽기 3 + 가계부당 7 = 38회)
+  // 가계부 5개: 한 번에 받는다(공통 읽기 3 + 가계부당 7 = 38회. V22.9.153 부터 거래 읽기 앞의 바뀜 표식 1번을 더해 39회)
   addHouseholds(3);
   const five = await dbRequests(() => exportJson(fx, cookie, "month=2026-07"));
   ok(five.result.status === 200 && five.result.json?.households.length === 5, `E-16 가계부 5개: 모든 가계부 한 달 백업이 만들어진다 (${five.result.status})`);

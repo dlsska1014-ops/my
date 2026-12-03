@@ -433,6 +433,17 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
 //  - 쪽을 넘기는 사이 기록이 지워져 다음 쪽의 시작이 전체 건수를 넘으면 PostgREST 가 416 으로 답한다 — 바뀐 것으로 보고 다시 읽는다.
 //  - 다시 읽는 중에 이 요청의 DB 호출 몫(기본 50)이 떨어지면 같은 오류로 끝낸다(쪽이 스물 몇을 넘는 가계부가 읽는 사이 바뀐 경우).
 // 한 쪽으로 끝나는 조회는 읽기 한 번이라 어긋날 수 없다. 한도(maxRows)를 넘는 오류(row_limit_exceeded)와 그 밖의 오류는 그대로 올린다.
+// V22.9.153 (점검 2026-12-02 4번): 건수·범위·id 만 보면 건수가 그대로인 바뀜을 놓쳤다 — 1,001건에서 첫 쪽을 읽은 뒤 다른 구성원이 첫 쪽의 기록 하나를
+// 지우고 지난 날짜 기록 하나를 더하면, 지운 기록과 새 기록이 함께 담기고 내내 있던 기록 한 건이 빠진 1,001줄 파일이 200 으로 나갔다. 앞 쪽과 뒤 쪽의
+// 기록을 하나씩 고친 경우도 어느 시점과도 맞지 않는 파일이었다. 그래서 여러 쪽을 읽을 때는 읽기 앞뒤에 ‘바뀜 표식’(stableReadMarkV229153 — 같은
+// 조건에서 마지막으로 바뀐 기록 한 줄의 id·updated_at 과 정확한 전체 건수)을 한 번씩 읽어 견주고, 다르면 처음부터 다시 읽는다(뒤 표식이 다음 읽기의
+// 앞 표식이다). 새 기록의 updated_at 은 넣는 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at)가 그 시각으로 바꾸며
+// (앱은 이 칸을 직접 쓰지 않는다 — 되살리기·가져오기도), 지우면 건수가 준다 — 앞뒤 표식이 같고 받은 줄 수가 그 건수와 같으면 그 사이 더하거나
+// 고친 기록도, 지운 기록도 없어 파일이 한 시점의 기록 전부다.
+//  - 호출: 표식은 한 줄짜리 조회다. 한 쪽으로 끝나면 앞 표식 1번만 더(뒤 표식 없음 — 한 번의 SELECT), 여러 쪽이면 앞뒤 표식 2번을 더 부른다.
+//    다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다.
+//  - 남는 틈(알고 둔다): updated_at 은 쓰기를 시작한 시각이라, 앞 표식을 읽을 때 이미 시작해 아직 끝나지 않은 쓰기(PostgREST 한 요청 — 몇 ms)가
+//    그보다 늦게 시작해 먼저 끝난 쓰기보다 이른 시각을 가지면 표식에 보이지 않을 수 있다.
 function rowsChangedDuringReadError(status = "") {
   return Object.assign(new Error("조회하는 동안 기록이 바뀌어 전체를 한 번에 읽지 못했습니다. 잠시 후 다시 시도해 주세요."), { name: "RowsChangedDuringReadError", code: "rows_changed_during_read", status });
 }
@@ -441,20 +452,59 @@ function isRowsChangedDuringReadError(error) {
   return error?.code === "rows_changed_during_read";
 }
 
+// V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)에서 마지막으로 바뀐 기록 한 줄(updated_at 이 가장 늦고, 같으면 id 가 큰 줄)과 정확한 전체 건수.
+// 서버가 건수를 주지 않으면 total 은 null 이다(그때는 그 한 줄만 견준다). 기록이 없으면 id·updatedAt 이 빈 글이다.
+async function stableReadMarkV229153(env, path) {
+  const parsed = new URL(String(path || ""), "https://postgrest.local");
+  parsed.searchParams.set("select", "id,updated_at");
+  parsed.searchParams.set("order", "updated_at.desc,id.desc");
+  parsed.searchParams.set("limit", "1");
+  parsed.searchParams.delete("offset");
+  const response = await supabase(env, `${parsed.pathname}${parsed.search}`, { method: "GET", analysisGetResponse: true, headers: { prefer: "count=exact" } });
+  if (!Array.isArray(response?.data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
+  const match = String(response.meta?.contentRange || "").match(/^(?:\d+-\d+|\*)\/(\d+)$/);
+  const newest = response.data[0] || {};
+  return { total: match ? Number(match[1]) : null, id: String(newest.id ?? ""), updatedAt: String(newest.updated_at ?? "") };
+}
+
+function sameStableReadMarkV229153(before, after) {
+  return !!before && !!after && before.total === after.total && before.id === after.id && before.updatedAt === after.updatedAt;
+}
+
 async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 3 } = {}) {
   let status = "";
+  let mark = null;
+  const budgetSpent = (err) => String(err?.code || "") === "supabase_subrequest_budget_before_dispatch";
   for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
     let result;
-    try { result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true }); }
-    catch (err) {
+    try {
+      if (!mark) mark = await stableReadMarkV229153(env, path);
+      result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true });
+    } catch (err) {
       // 다시 읽다가 이 요청의 DB 호출 몫이 떨어지면(쪽이 많은 가계부) 오류 화면 대신 ‘바뀌어서 만들지 못했다’ 로 알린다. 첫 읽기의 몫 부족은 예전처럼 그대로 올린다.
-      if (attempt > 1 && String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") throw rowsChangedDuringReadError("budget");
+      if (attempt > 1 && budgetSpent(err)) throw rowsChangedDuringReadError("budget");
       if (!/^Supabase 416\b/.test(String(err?.message || ""))) throw err;
       status = "range";
+      mark = null;
       continue;
     }
-    if (result.receipt.status === "complete" || result.receipt.status === "unknown") return result.rows;
-    status = result.receipt.status;
+    if (result.receipt.status !== "complete" && result.receipt.status !== "unknown") {
+      status = result.receipt.status;
+      mark = null;
+      continue;
+    }
+    // V22.9.153: 한 쪽으로 끝났으면 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다.
+    if (result.receipt.pages <= 1) return result.rows;
+    let after;
+    try { after = await stableReadMarkV229153(env, path); }
+    catch (err) {
+      if (attempt > 1 && budgetSpent(err)) throw rowsChangedDuringReadError("budget");
+      throw err;
+    }
+    // 앞뒤 표식이 같고 받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 — 처음부터 다시 읽는다.
+    if (sameStableReadMarkV229153(mark, after) && (after.total === null || after.total === result.rows.length)) return result.rows;
+    status = "changed";
+    mark = after;
   }
   throw rowsChangedDuringReadError(status);
 }
