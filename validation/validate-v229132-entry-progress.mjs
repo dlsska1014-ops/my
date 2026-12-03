@@ -786,9 +786,10 @@ await scene(async (fx) => {
   const readers = [];
   const walk = (dir, prefix) => { for (const item of readdirSync(dir, { withFileTypes: true })) { const full = new URL(`${item.name}${item.isDirectory() ? "/" : ""}`, dir); if (item.isDirectory()) walk(full, `${prefix}${item.name}/`); else if (item.name.endsWith(".js") && !/historical-runtime-assets/.test(item.name)) { const count = (readFileSync(full, "utf8").match(/["'`]sec-fetch-site["'`]/gi) || []).length; if (count) readers.push(`${prefix}${item.name}:${count}`); } } };
   walk(new URL("../src/modules/", import.meta.url), "");
-  // V22.9.154: 관리 화면 POST 의 같은 출처 확인(admin/admin-console-v229154.js — /admin/* POST 만, 요청을 막기만 한다)이 더해졌다. ‘여는 중’ 화면은
+  // V22.9.154: 관리 화면 POST 의 같은 출처 확인이 더해졌다 — 재검토(#29)에서 관리 화면의 확인과 관리자 전용 옛 변경 경로(/admin/·/backup/·/ops-monitor/ 의
+  // POST, 관리자 쿠키가 있을 때)의 확인을 한 함수(runtime/ops-telemetry.js 의 adminSameOriginProofV229154)로 모았다. 요청을 막기만 하고, ‘여는 중’ 화면은
   // /my·/app·/m 의 GET 에만 나가므로 주는 조건과 겹치지 않는다(다시 봄).
-  check(() => eq(readers.sort().join(" "), "admin/admin-console-v229154.js:1 auth/kakao-oauth.js:1 auth/kakao-room-open.js:3 my/member-code.js:1 public/support-page.js:1 runtime/ops-telemetry.js:2 web/entry-progress.js:2", "원본: Sec-Fetch-Site 를 읽는 곳이 알려진 목록과 같다(바뀌면 ‘여는 중’ 화면을 주는 조건을 다시 본다)"), "sec-fetch-site readers");
+  check(() => eq(readers.sort().join(" "), "auth/kakao-oauth.js:1 auth/kakao-room-open.js:3 my/member-code.js:1 public/support-page.js:1 runtime/ops-telemetry.js:3 web/entry-progress.js:2", "원본: Sec-Fetch-Site 를 읽는 곳이 알려진 목록과 같다(바뀌면 ‘여는 중’ 화면을 주는 조건을 다시 본다)"), "sec-fetch-site readers");
   const roomParams = ((/const KAKAO_ROOM_OPEN_PARAMS = \[([^\]]*)\];/.exec(room) || ["", ""])[1].match(/"[^"]+"/g) || []).join(",");
   const entryParams = ((/const ENTRY_PROGRESS_KAKAO_VALUE_PARAMS_V229132 = \[([^\]]*)\];/.exec(entry) || ["", ""])[1].match(/"[^"]+"/g) || []).join(",");
   check(() => ok(roomParams.length > 10 && roomParams === entryParams, `원본: 화면을 주지 않는 카카오 값 이름이 방 열기가 받는 이름과 같다(${entryParams})`), "kakao value names");

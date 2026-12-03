@@ -1,5 +1,7 @@
 // @build:imports-start
-import { csrfRejectedResponse, rememberOpsEvent } from "../runtime/ops-telemetry.js";
+import {
+  adminSameOriginProofV229154, csrfRejectedResponse, opsEventPathV229154, rememberOpsEvent,
+} from "../runtime/ops-telemetry.js";
 import { safeError, withHouseholdDatabaseLease } from "../runtime/leases.js";
 import { csvResponse, htmlResponse, redirectResponse } from "../runtime/http.js";
 import { adminLoginLocation, verifyAdminSession } from "../auth/crypto-admin-session.js";
@@ -47,8 +49,16 @@ const ADMIN_CONSOLE_PAGE_SIZE_V229154 = 30;
 const ADMIN_CONSOLE_MEMBER_SHOW_V229154 = 100;
 const ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154 = 20;
 const ADMIN_CONSOLE_PENDING_SHOW_V229154 = 50;
+// 정확한 수를 세지 못했을 때 여는 마지막 쪽(Codex 재검토 P2 #22 — 이 쪽에서는 ‘다음 쪽’ 을 두지 않고 까닭을 적는다).
+const ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154 = 1000;
+// 붙여 넣은 글을 읽는 길이(Codex 재검토 P2 #21·#9): 어떤 정규식보다 먼저 이 길이로 자른다. 주소에 긴 채팅 키가 붙어도 2,000자면 충분하다.
+const ADMIN_CONSOLE_TEXT_CAP_V229154 = 2000;
+// 알려진 채팅 키 이름(소문자 비교). 이 이름이 든 글은 주소 꼴로 보고, 이 칸의 값은 값이 무엇이든 어디에도 옮기지 않는다.
+const ADMIN_CONSOLE_SECRET_NAMES_V229154 = ["botuserkey", "botgroupkey", "appuserid", "plusfrienduserkey", "kakao_user_key"];
+// 붙여 넣은 주소에서 읽는 칸: 가계부·방·사용자 id(uuid 전체가 정확히 맞을 때만)와 회원 번호. 다른 칸은 값이 uuid 꼴이어도 읽지 않는다.
+const ADMIN_CONSOLE_URL_ID_FIELDS_V229154 = new Set(["household_id", "room", "id", "user_id"]);
+const ADMIN_CONSOLE_URL_CODE_FIELDS_V229154 = new Set(["member_code", "id", "user_id"]);
 const ADMIN_CONSOLE_UUID_G_RE_V229154 = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const ADMIN_CONSOLE_MEMBER_CODE_G_RE_V229154 = /\bMB[-\s]?[0-9A-Za-z]{4}[-\s]?[0-9A-Za-z]{4}\b/gi;
 const ADMIN_CONSOLE_LOG_PREFIX_V229154 = "admin_log_v229154:";
 const ADMIN_CONSOLE_LOG_LIMIT_V229154 = 20;
 const ADMIN_CONSOLE_ROOM_NAME_V229154 = "이 방의 공동 가계부";
@@ -90,13 +100,16 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   owner_transfer_rolled_back: "소유자를 바꾸지 못해 원래대로 돌려놓았어요. 잠시 뒤 다시 해 주세요.",
   member_code_invalid: "회원 번호는 MB-XXXX-XXXX 꼴이에요.",
   member_code_unavailable: "회원 번호를 계산할 수 없어요. 운영 설정을 확인해 주세요.",
-  member_code_lookup_failed: "회원 번호로 찾다가 사용자 목록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
+  member_code_lookup_failed: "회원 번호로 찾다가 기억해 둔 번호나 최근 사용자 목록을 읽지 못해, 같은 번호의 다른 사람이 없는지 확인할 수 없어요. 잠시 뒤 다시 해 주세요.",
   admin_household_not_found: "그 가계부를 찾지 못했어요. 이미 지웠거나 id 가 틀렸어요.",
   admin_action_failed: "처리하지 못했어요. 잠시 뒤 다시 해 주세요.",
   admin_busy: "이 가계부나 사람에 다른 처리가 진행 중이에요. 잠시 뒤 다시 해 주세요.",
   backup_rows_changed: "백업을 읽는 사이 기록이 바뀌었어요. 다시 받아 주세요.",
   backup_too_large: "기록이 4만 건을 넘어 CSV 한 파일로 만들 수 없어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
   owner_transfer_partial: "소유자 바꾸기가 끝까지 되지 않아 지금 소유자가 여러 명이에요. 아래 ‘소유자 바꾸기’ 에서 남길 한 사람을 골라 주세요.",
+  owner_transfer_unknown: "소유자 바꾸기 결과를 확인하지 못했어요. 화면을 새로 열어 소유자를 확인해 주세요 — 소유자가 여러 명이면 아래 ‘소유자 바꾸기’ 에서 남길 한 사람을 골라 주세요.",
+  owner_transfer_unverified: "소유자를 바꿨지만 마지막 확인에서 소유자 목록을 읽지 못했어요. 화면을 새로 열어 소유자가 한 명인지 확인해 주세요.",
+  admin_member_left_admin: "소유자로 넣지 못했어요. 넣는 중에 준 관리자 역할을 되돌리지 못했거나 되돌렸는지 확인하지 못했어요 — 참여자 표에서 그 사람의 역할을 보고, 관리자로 남아 있으면 내보내거나 역할을 바꿔 주세요.",
   household_delete_too_large: "이어진 단톡방·첫 기록 표식이 많아 한 요청의 저장소 호출 한도(50번) 안에서 지울 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
   // V22.9.154 재검토 #27: 지우지 않은 까닭을 가른다 — 위는 이 요청의 호출 몫, 아래 둘은 한 번에 읽을 수 있는 줄 수와 지울 범위.
   household_delete_rows_too_many: "참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 다 읽을 수 없어요. 가계부는 지우지 않았어요. 다시 눌러도 같은 이유로 멈추니, 이 가계부 id 를 적어 두고 따로 정리해야 해요.",
@@ -108,7 +121,8 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
-  rename: "이름 바꿈", owner: "소유자 바꿈", owner_partial: "소유자 바꾸기(끝나지 않음)", add: "회원 번호로 넣음", role: "역할 바꿈", remove: "내보냄", delete: "영구 삭제",
+  rename: "이름 바꿈", owner: "소유자 바꿈", owner_partial: "소유자 바꾸기(끝나지 않음)", owner_unknown: "소유자 바꾸기(결과 확인 못 함)",
+  owner_unverified: "소유자 바꿈(마지막 확인 못 함)", add: "회원 번호로 넣음", role: "역할 바꿈", remove: "내보냄", delete: "영구 삭제",
 };
 
 // 화면 안 style(새 1년 캐시 자산 없음). 좁은 화면(720px 이하)에서는 표 한 줄이 카드 한 장이 되고 칸 이름이 앞에 붙는다.
@@ -263,18 +277,93 @@ function adminConsoleIlikeV229154(name = "") {
   return encodeURIComponent(`*${String(name || "").replace(/_/g, "\\_")}*`);
 }
 
-// 붙여 넣은 주소에는 채팅 키(botUserKey·botGroupKey …)가 함께 올 수 있다(Codex 처음 검토 P1). 주소 꼴이면 허용한 식별자(uuid·회원 번호)만 남겨
-// 찾기 칸·결과 화면·브라우저 기록·로그인 복귀 주소에 원문이 남지 않게 한다. 주소 꼴: ://, www.·/ 로 시작, malhaebook.com, ?·& 뒤의 이름=값, …Key 낱말.
-function adminConsoleLooksLikeUrlV229154(text = "") {
-  return /:\/\/|^\s*(?:www\.|\/)|malhaebook\.com|[?&][A-Za-z_][\w.-]*=|\b[a-z]*(?:user|group|room|chat|bot)[a-z]*key\b/i.test(String(text || ""));
+// 붙여 넣은 글은 어떤 정규식보다 먼저 이 길이로 자른다(Codex 재검토 P2 #21·#9).
+function adminConsoleCapV229154(text = "") {
+  return String(text ?? "").slice(0, ADMIN_CONSOLE_TEXT_CAP_V229154);
 }
 
+// 값이 uuid 전체와 정확히 같을 때만 소문자 uuid, 회원 번호 꼴 전체일 때만 표준 회원 번호(MB-XXXX-XXXX). 글 안의 일부는 읽지 않는다.
+function adminConsoleExactUuidV229154(value = "") {
+  const raw = String(value ?? "").trim();
+  return raw.length === 36 && ADMIN_CONSOLE_UUID_RE_V229154.test(raw) ? raw.toLowerCase() : "";
+}
+
+function adminConsoleExactMemberCodeV229154(value = "") {
+  const raw = String(value ?? "").trim();
+  if (raw.length > 14 || !/^MB[-\s]?[0-9A-Za-z]{4}[-\s]?[0-9A-Za-z]{4}$/i.test(raw)) return "";
+  return normalizeMemberCodeV229121(raw) || "";
+}
+
+// 붙여 넣은 주소에는 채팅 키(botUserKey·botGroupKey …)가 함께 올 수 있다(Codex 처음 검토 P1). 주소 꼴이면 허용한 식별자만 새로 골라 찾기 칸·결과 화면·
+// 브라우저 기록·로그인 복귀 주소에 원문이 남지 않게 한다. 판별은 선형이다(Codex 재검토 P2 #21·#9 — 예전 정규식은 가변 길이 영문 구간 둘을 겹쳐 되짚었고,
+// ‘chatmonkey’ 같은 보통 낱말도 ‘chat…key’ 로 주소 꼴이 되어 로그인 이름 찾기 전에 버려졌다): 길이를 먼저 자르고, 고정된 글자 찾기(://·malhaebook.com·
+// www.·/ 로 시작·알려진 채팅 키 이름)와 경계가 정해진 짧은 식 하나(맨 앞이나 공백·?·& 뒤의 이름=값)만 본다.
+function adminConsoleLooksLikeUrlV229154(text = "") {
+  const lower = adminConsoleCapV229154(text).toLowerCase();
+  if (lower.includes("://") || lower.includes("malhaebook.com")) return true;
+  const lead = lower.trimStart();
+  if (lead.startsWith("www.") || lead.startsWith("/")) return true;
+  if (ADMIN_CONSOLE_SECRET_NAMES_V229154.some((name) => lower.includes(name))) return true;
+  return /(?:^|[\s?&])[a-z_][a-z0-9_.-]{0,40}=/.test(lower);
+}
+
+// 낱말 하나를 주소로 읽는다: 경로와 칸(이름·값 쌍). 주소 꼴 낱말이 아니면 null, 읽을 수 없으면 빈 결과.
+function adminConsoleParseUrlTokenV229154(token = "") {
+  const text = String(token || "");
+  const lower = text.toLowerCase();
+  const urlish = lower.includes("://") || lower.startsWith("www.") || lower.startsWith("/") || lower.includes("malhaebook.com") || text.includes("?") || text.includes("=");
+  if (!urlish) return null;
+  let parsed = null;
+  try {
+    if (lower.includes("://")) parsed = new URL(text);
+    else if (lower.startsWith("/")) parsed = new URL(text, "https://malhaebook.com");
+    else if (text.includes("?") || lower.startsWith("www.") || lower.includes("malhaebook.com")) parsed = new URL(`https://${text}`);
+  } catch (_) {
+    parsed = null;
+  }
+  if (parsed) return { path: parsed.pathname, params: [...parsed.searchParams] };
+  // 이름=값 만 붙여 넣은 글(household_id=…&month=…).
+  if (text.includes("=")) {
+    try { return { path: "", params: [...new URLSearchParams(text.startsWith("?") ? text.slice(1) : text)] }; } catch (_) { return { path: "", params: [] }; }
+  }
+  return { path: "", params: [] };
+}
+
+// 주소 꼴 글에서 찾을 값만 새로 만든다(Codex 재검토 P1 #9 — 예전에는 원문 어디서나 uuid 꼴을 뽑아 다른 칸(채팅 키 칸 포함)에 든 uuid 꼴 값도 결과 주소에
+// 옮겼다): 주소 낱말은 허용한 칸(household_id·room·id·user_id 는 uuid 전체, member_code·id·user_id 는 회원 번호 전체)과 관리 화면 경로
+// (/admin/households/<uuid>·/admin/users/<uuid 또는 회원 번호>)만 읽는다. 주소가 아닌 낱말은 낱말 전체가 uuid·회원 번호일 때만 읽고, 채팅 키 이름이 든
+// 낱말과 그 바로 뒤 낱말(‘botUserKey: …’)은 읽지 않는다. id 5개·회원 번호 2개까지.
 function adminConsoleSafeQueryV229154(raw = "") {
-  const q = String(raw || "").trim().slice(0, 300);
-  if (!q || !adminConsoleLooksLikeUrlV229154(q)) return q;
-  const ids = [...new Set((q.match(ADMIN_CONSOLE_UUID_G_RE_V229154) || []).map((id) => id.toLowerCase()))].slice(0, 5);
-  const codes = [...new Set((q.match(ADMIN_CONSOLE_MEMBER_CODE_G_RE_V229154) || []).map((code) => normalizeMemberCodeV229121(code)).filter(Boolean))].slice(0, 2);
-  return [...ids, ...codes].join(" ");
+  const text = adminConsoleCapV229154(raw).trim();
+  if (!text || !adminConsoleLooksLikeUrlV229154(text)) return text.slice(0, 300);
+  const ids = [];
+  const codes = [];
+  const addId = (value) => { const id = adminConsoleExactUuidV229154(value); if (id && !ids.includes(id)) ids.push(id); return Boolean(id); };
+  const addCode = (value) => { const code = adminConsoleExactMemberCodeV229154(value); if (code && !codes.includes(code)) codes.push(code); return Boolean(code); };
+  let previousSecret = false;
+  for (const token of text.split(/\s+/)) {
+    if (!token) continue;
+    const lower = token.toLowerCase();
+    const secret = ADMIN_CONSOLE_SECRET_NAMES_V229154.some((name) => lower.includes(name));
+    const parsed = adminConsoleParseUrlTokenV229154(token);
+    if (parsed) {
+      for (const [name, value] of parsed.params) {
+        const field = String(name || "").toLowerCase();
+        if (ADMIN_CONSOLE_URL_ID_FIELDS_V229154.has(field) && addId(value)) continue;
+        if (ADMIN_CONSOLE_URL_CODE_FIELDS_V229154.has(field)) addCode(value);
+      }
+      const parts = parsed.path.split("/");
+      if (parts.length === 4 && parts[0] === "" && parts[1] === "admin" && (parts[2] === "households" || parts[2] === "users")) {
+        let segment = "";
+        try { segment = decodeURIComponent(parts[3]); } catch (_) { segment = ""; }
+        if (!addId(segment) && parts[2] === "users") addCode(segment);
+      }
+    } else if (!secret && !previousSecret && !addId(token)) {
+      addCode(token);
+    }
+    previousSecret = secret;
+  }
+  return [...ids.slice(0, 5), ...codes.slice(0, 2)].join(" ");
 }
 
 // uuid 앞자리 → id 범위. uuid 는 바이트 순서 = 16진 글자 순서라 앞자리를 0 과 f 로 채운 두 값 사이가 그 앞자리로 시작하는 id 다.
@@ -348,7 +437,7 @@ const ADMIN_CONSOLE_FIND_HELP_V229154 = `<ul class="adcHelp"><li>사용자가 �
 // 찾기 칸(맨 위 머리줄·사용자 화면)은 POST 로 보낸다 — 붙여 넣은 주소 원문이 주소창·브라우저 기록에 남지 않게 서버가 허용한 식별자만 남겨 GET 으로 넘긴다.
 async function handleAdminFindPostV229154(request) {
   let raw = "";
-  try { raw = String((await request.formData()).get("q") || ""); } catch (_) { raw = ""; }
+  try { raw = adminConsoleCapV229154((await request.formData()).get("q") || ""); } catch (_) { raw = ""; }
   const fromUrl = adminConsoleLooksLikeUrlV229154(raw);
   const safe = adminConsoleSafeQueryV229154(raw);
   if (!safe) return redirectResponse(fromUrl ? "/admin/find?err=admin_find_url_no_id" : "/admin/find");
@@ -356,7 +445,7 @@ async function handleAdminFindPostV229154(request) {
 }
 
 async function handleAdminFindV229154(request, env, url) {
-  const rawQ = String(url.searchParams.get("q") || "");
+  const rawQ = adminConsoleCapV229154(url.searchParams.get("q") || "");
   // GET 으로 온 주소 꼴 글(즐겨찾기·직접 친 주소)도 같은 규칙으로 줄인 주소로 다시 보낸다 — 원문은 이 화면에 그리지 않는다.
   if (adminConsoleLooksLikeUrlV229154(rawQ)) {
     const safe = adminConsoleSafeQueryV229154(rawQ);
@@ -391,10 +480,11 @@ async function handleAdminFindV229154(request, env, url) {
     // 맞는 사람을 모두 본다(번호가 겹치면 둘 다 보이고 바로 넘어가지 않는다 — Codex 처음 검토 P1).
     tasks.push(memberCodeCandidatesV229154(env, target.member).then(async (found) => {
       if (!found.available) { notes.push(ADMIN_CONSOLE_MESSAGES_V229154.member_code_unavailable); return; }
-      if (found.scanFailed) notes.push(ADMIN_CONSOLE_MESSAGES_V229154.member_code_lookup_failed);
+      // 기억 줄이나 최근 500명 중 하나라도 읽지 못했으면 같은 번호의 다른 사람이 빠졌을 수 있다(Codex 재검토 P1 #3) — 알리고 한 사람으로 바로 넘어가지 않는다.
+      if (found.incomplete) notes.push(ADMIN_CONSOLE_MESSAGES_V229154.member_code_lookup_failed);
       if (found.userIds.length > 1) notes.push("이 회원 번호에 맞는 사람이 둘 이상이에요. 이름·가입일·로그인 수단으로 확인해 주세요.");
       if (found.userIds.length) addUsers(await read(`/rest/v1/users?id=in.(${found.userIds.map((id) => encodeURIComponent(id)).join(",")})&${userSelect}`));
-      else if (!found.scanFailed) hints.push(ADMIN_CONSOLE_MESSAGES_V229154.admin_member_code_not_found);
+      else if (!found.incomplete) hints.push(ADMIN_CONSOLE_MESSAGES_V229154.admin_member_code_not_found);
     }));
   }
   if (target.invite) tasks.push(read(`/rest/v1/households?invite_code=eq.${encodeURIComponent(target.invite)}&${hhSelect}&limit=5`).then(addHouseholds));
@@ -433,11 +523,32 @@ async function handleAdminFindV229154(request, env, url) {
 }
 
 // 목록 쪽 범위: 정확한 전체 수를 먼저 세어 마지막 쪽을 정하고, 넘친 쪽은 줄을 읽지 않고 안내한다(Codex 처음 검토 P2 — 예전에는 1,000쪽까지 빈 쪽이 열렸다).
-// 셀 수 없으면 1,000쪽까지만 열고 다음 쪽은 한 줄 더 읽어 정한다.
+// 셀 수 없으면 1,000쪽까지만 열고 다음 쪽은 한 줄 더 읽어 정한다. 1,000쪽에서는 ‘다음 쪽’ 을 두지 않고 까닭을 적는다(Codex 재검토 P2 #22 — 예전에는
+// 1,000쪽에도 ‘다음 쪽’ 이 생겨 1,001쪽을 누르면 같은 1,000쪽이 다시 열렸다). capped: 셀 수 없어 마지막으로 여는 쪽, clamped: 그보다 뒤를 달라고 했다.
 function adminConsolePagePlanV229154(requested, total) {
   const lastPage = Number.isFinite(total) ? Math.max(1, Math.ceil(total / ADMIN_CONSOLE_PAGE_SIZE_V229154)) : null;
-  const page = lastPage === null ? Math.min(1000, requested) : requested;
-  return { page, lastPage, overflow: lastPage !== null && page > lastPage, offset: (page - 1) * ADMIN_CONSOLE_PAGE_SIZE_V229154 };
+  const page = lastPage === null ? Math.min(ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154, requested) : requested;
+  return {
+    page,
+    lastPage,
+    overflow: lastPage !== null && page > lastPage,
+    offset: (page - 1) * ADMIN_CONSOLE_PAGE_SIZE_V229154,
+    capped: lastPage === null && page >= ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154,
+    clamped: lastPage === null && requested > ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154,
+  };
+}
+
+// 다음 쪽이 있는지: 정확한 수가 있으면 그 수로, 없으면 한 줄 더 읽은 결과로 — 셀 수 없어 마지막으로 여는 쪽(1,000쪽)에서는 두지 않는다.
+function adminConsoleHasNextPageV229154(plan, fetched) {
+  if (plan.lastPage !== null) return plan.page < plan.lastPage;
+  return !plan.capped && fetched > ADMIN_CONSOLE_PAGE_SIZE_V229154;
+}
+
+// 셀 수 없어 1,000쪽에서 멈췄을 때의 안내(뒤에 더 있거나 그보다 뒤 쪽을 달라고 했을 때만).
+function adminConsoleCappedNoteV229154(plan, fetched, where) {
+  if (!plan.capped || !(fetched > ADMIN_CONSOLE_PAGE_SIZE_V229154 || plan.clamped)) return "";
+  const last = ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154.toLocaleString("ko-KR");
+  return `<div class="adcNotice adcInfo" role="status">${escapeHtml(`전체 수를 세지 못해 ${last}쪽까지만 열어요${plan.clamped ? ` — ${plan.page.toLocaleString("ko-KR")}쪽을 보여요` : ""}. ${where}`)}</div>`;
 }
 
 function adminConsoleOverflowHtmlV229154(plan, total, unit, href) {
@@ -482,7 +593,7 @@ async function adminConsolePageMembersV229154(env, households = []) {
 async function handleAdminHouseholdListPostV229154(request) {
   let form = null;
   try { form = await request.formData(); } catch (_) { form = null; }
-  const rawName = String(form?.get("name") || "");
+  const rawName = adminConsoleCapV229154(form?.get("name") || "");
   if (adminConsoleLooksLikeUrlV229154(rawName)) {
     const safe = adminConsoleSafeQueryV229154(rawName);
     return redirectResponse(safe ? `/admin/find?q=${encodeURIComponent(safe)}&from=url` : "/admin/find?err=admin_find_url_no_id");
@@ -501,7 +612,7 @@ async function handleAdminHouseholdListPostV229154(request) {
 }
 
 async function handleAdminHouseholdListV229154(request, env, url) {
-  const rawName = String(url.searchParams.get("name") || "");
+  const rawName = adminConsoleCapV229154(url.searchParams.get("name") || "");
   // 이름 칸에 붙여 넣은 주소(채팅 키가 함께 올 수 있다)는 이 화면에 그리지 않고 찾기로 넘긴다(허용한 식별자만 남긴 주소).
   if (adminConsoleLooksLikeUrlV229154(rawName)) {
     const safe = adminConsoleSafeQueryV229154(rawName);
@@ -549,7 +660,8 @@ async function handleAdminHouseholdListV229154(request, env, url) {
   }
   const all = safeArray(rows);
   const pageRows = all.slice(0, ADMIN_CONSOLE_PAGE_SIZE_V229154);
-  const hasNext = plan.lastPage !== null ? page < plan.lastPage : all.length > ADMIN_CONSOLE_PAGE_SIZE_V229154;
+  const hasNext = adminConsoleHasNextPageV229154(plan, all.length);
+  const cappedNote = adminConsoleCappedNoteV229154(plan, all.length, "더 뒤의 가계부는 이름·만든 날로 걸러 찾아 주세요.");
   const shown = kind ? pageRows.filter((h) => adminConsoleHouseholdKindV229154(h) === kind) : pageRows;
   let extra = { owners: new Map(), counts: null, codes: new Map() };
   let memberNote = "";
@@ -565,7 +677,7 @@ async function handleAdminHouseholdListV229154(request, env, url) {
     : `${start}–${end}번째`;
   const pager = `<div class="adcPager"><span class="adcMuted">${escapeHtml(totalText)}${kind ? ` · 이 쪽에서 ${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[kind])} ${shown.length}곳` : ""}</span><span class="adcInline">`
     + `${page > 1 ? `<a class="adcBtn" href="${escapeHtml(keep({ page: String(page - 1) }))}">이전 쪽</a>` : ""}${hasNext ? `<a class="adcBtn" href="${escapeHtml(keep({ page: String(page + 1) }))}">다음 쪽</a>` : ""}</span></div>`;
-  const body = `<section class="adcPanel">${filtersHtml}</section>${memberNote}<section class="adcPanel">${adminConsoleHouseholdTableV229154(shown, extra)}${pager}</section>`;
+  const body = `<section class="adcPanel">${filtersHtml}</section>${memberNote}<section class="adcPanel">${adminConsoleHouseholdTableV229154(shown, extra)}${pager}${cappedNote}</section>`;
   return htmlResponse(adminConsolePageV229154({ title: "가계부", active: "households", url, lead, body }));
 }
 
@@ -623,14 +735,17 @@ function adminConsoleRoleSortV229154(a, b) {
 async function adminConsoleDetailMembersV229154(env, householdId) {
   const base = `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}`;
   const select = "select=user_id,role,created_at&order=created_at.asc,user_id.asc";
-  const [total, first, owners, pending, aliases] = await Promise.all([
+  // 소유자·승인 대기는 보이는 수보다 한 줄 더 읽어 정말 넘쳤는지 가른다(Codex 재검토 P3 #1 — 예전에는 정확히 20명·50명이어도 ‘넘었다’ 고 했다).
+  const [total, first, ownerRead, pendingRead, aliases] = await Promise.all([
     adminConsoleCountV229154(env, `${base}&select=user_id&limit=1`),
     supabase(env, `${base}&${select}&limit=${ADMIN_CONSOLE_MEMBER_SHOW_V229154}`, { method: "GET" }),
-    supabase(env, `${base}&role=eq.owner&${select}&limit=${ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154}`, { method: "GET" }),
-    supabase(env, `${base}&role=eq.pending&${select}&limit=${ADMIN_CONSOLE_PENDING_SHOW_V229154}`, { method: "GET" }),
+    supabase(env, `${base}&role=eq.owner&${select}&limit=${ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154 + 1}`, { method: "GET" }),
+    supabase(env, `${base}&role=eq.pending&${select}&limit=${ADMIN_CONSOLE_PENDING_SHOW_V229154 + 1}`, { method: "GET" }),
     fetchMemberAliasMap(env, householdId),
   ]);
-  if (!Array.isArray(first) || !Array.isArray(owners) || !Array.isArray(pending)) throw new Error("admin_member_rows_invalid");
+  if (!Array.isArray(first) || !Array.isArray(ownerRead) || !Array.isArray(pendingRead)) throw new Error("admin_member_rows_invalid");
+  const owners = ownerRead.slice(0, ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154);
+  const pending = pendingRead.slice(0, ADMIN_CONSOLE_PENDING_SHOW_V229154);
   const windowFull = first.length >= ADMIN_CONSOLE_MEMBER_SHOW_V229154;
   const firstIds = new Set(first.map((row) => String(row?.user_id || "")));
   const rows = dedupeMemberRowsByKey([...first, ...owners, ...pending], "user_id");
@@ -652,31 +767,74 @@ async function adminConsoleDetailMembersV229154(env, householdId) {
     };
   });
   const truncated = Number.isFinite(total) ? total > list.length : windowFull;
-  return { total, list, truncated, ownerCapped: owners.length >= ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154, pendingCapped: pending.length >= ADMIN_CONSOLE_PENDING_SHOW_V229154 };
+  return { total, list, truncated, ownerCapped: ownerRead.length > ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154, pendingCapped: pendingRead.length > ADMIN_CONSOLE_PENDING_SHOW_V229154 };
 }
 
-// 이어진 단톡방 수(Codex 처음 검토 P2): 봇이 방의 가계부를 고르는 기준(방마다 새 연결 줄이 먼저, 없으면 옛 연결표 — fetchKakaoGroupLinkMap)과 같게
-// 센다. 같은 방은 한 번. 옛 연결표의 방이 새 연결 줄을 따로 가지면(다른 가계부로 다시 이었으면) 봇은 새 줄을 따르니 세지 않는다. 못 읽으면 던진다(‘읽지 못함’).
+// 이어진 단톡방 수(Codex 처음 검토 P2·재검토 P2 #25): 봇이 방 하나의 가계부를 고르는 규칙(getLinkedKakaoGroupHousehold·readKakaoGroupFirstSnapshot)과
+// 같게 센다 — 그 방의 새 연결 줄을 방 키로 보완해 읽고(normalizeKakaoGroupLinkItem(값, 방 키) — 줄에 group_key 가 빠진 호환 꼴도 읽힌다), 줄이 있는데
+// 읽을 수 없으면 그 방은 어디로도 가지 않고, 줄이 없을 때만 옛 연결표를 본다. 같은 방은 한 번. 못 읽으면 던진다(‘읽지 못함’).
+//  · 새 연결 줄 키는 방 키의 해시라, group_key 가 빠진 줄은 옛 연결표의 방 키를 해시해 맞춰 본다. 어느 방 키인지 모르는 그런 줄도 그 방에서는 봇이
+//    값의 가계부로 가므로(빠진 group_key 를 그 방 키로 채운다) 한 방으로 센다.
+//  · 옛 연결표에서 이 가계부로 가는 방은 그 방의 새 연결 줄(값까지)을 읽어 같은 규칙으로 판정한다.
 async function adminConsoleRoomLinkCountV229154(env, householdId) {
   const [rows, legacy] = await Promise.all([
     fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
   ]);
-  const groups = new Set();
+  const legacyKeys = Object.keys(legacy);
+  let legacyByItemKey = null;
+  const legacyKeyOf = (itemKey) => {
+    if (!legacyByItemKey) legacyByItemKey = new Map(legacyKeys.map((groupKey) => [kakaoGroupLinkItemSettingsKey(groupKey), groupKey]));
+    return legacyByItemKey.get(itemKey) || "";
+  };
+  // 봇의 판정 한 번: 방 키(모르면 ""), 그 방의 새 연결 줄 값(없으면 undefined) → 이 가계부로 가는가.
+  const routesHere = (groupKey, itemValue) => {
+    if (itemValue !== undefined && itemValue !== null && itemValue !== "") {
+      const primary = normalizeKakaoGroupLinkItem(itemValue, groupKey);
+      return primary?.household_id === householdId;
+    }
+    return legacy[groupKey]?.household_id === householdId;
+  };
+  const rooms = new Set();
+  const itemValueByKey = new Map();
   for (const row of safeArray(rows)) {
-    const link = normalizeKakaoGroupLinkItem(row?.value);
-    if (link?.household_id === householdId) groups.add(link.group_key);
+    const itemKey = String(row?.key || "");
+    if (!itemKey) continue;
+    itemValueByKey.set(itemKey, row?.value);
+    let stated = "";
+    try {
+      const item = typeof row?.value === "string" ? JSON.parse(row.value || "{}") : row?.value;
+      stated = item && typeof item === "object" && !Array.isArray(item) ? String(item.group_key || "").trim() : "";
+    } catch (_) {
+      stated = "";
+    }
+    if (stated) {
+      // 값에 방 키가 있으면 그 방의 줄일 때만(봇은 방 키를 해시한 키의 줄을 읽는다).
+      if (kakaoGroupLinkItemSettingsKey(stated) === itemKey && routesHere(stated, row?.value)) rooms.add(`room:${stated}`);
+      continue;
+    }
+    const known = legacyKeyOf(itemKey);
+    if (known) {
+      if (routesHere(known, row?.value)) rooms.add(`room:${known}`);
+    } else if (normalizeKakaoGroupLinkItem(row?.value, itemKey)?.household_id === householdId) {
+      // 방 키를 모르는 호환 꼴 줄: 그 방에서 봇은 빠진 group_key 를 방 키로 채워 값의 가계부로 간다.
+      rooms.add(`row:${itemKey}`);
+    }
   }
-  const legacyOnly = Object.entries(legacy).filter(([groupKey, item]) => item?.household_id === householdId && !groups.has(groupKey)).map(([groupKey]) => groupKey);
-  for (let start = 0; start < legacyOnly.length; start += 100) {
-    const chunk = legacyOnly.slice(start, start + 100);
+  const legacyHere = legacyKeys.filter((groupKey) => legacy[groupKey]?.household_id === householdId && !rooms.has(`room:${groupKey}`));
+  const unread = legacyHere.filter((groupKey) => !itemValueByKey.has(kakaoGroupLinkItemSettingsKey(groupKey)));
+  for (let start = 0; start < unread.length; start += 100) {
+    const chunk = unread.slice(start, start + 100);
     const keys = chunk.map((groupKey) => kakaoGroupLinkItemSettingsKey(groupKey));
-    const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key`, { method: "GET" });
+    const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key,value`, { method: "GET" });
     if (!Array.isArray(present)) throw new Error("admin_room_links_invalid");
-    const seen = new Set(present.map((row) => String(row?.key || "")));
-    chunk.forEach((groupKey, index) => { if (!seen.has(keys[index])) groups.add(groupKey); });
+    for (const row of present) itemValueByKey.set(String(row?.key || ""), row?.value);
   }
-  return groups.size;
+  for (const groupKey of legacyHere) {
+    const itemKey = kakaoGroupLinkItemSettingsKey(groupKey);
+    if (routesHere(groupKey, itemValueByKey.has(itemKey) ? itemValueByKey.get(itemKey) : undefined)) rooms.add(`room:${groupKey}`);
+  }
+  return rooms.size;
 }
 
 // 로그인 수단·계정 글(상세·확인 화면이 같이 쓴다). 채팅 키는 가려서만 보인다.
@@ -871,7 +1029,7 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   const body = `<section class="adcPanel">${factsHtml}<p class="adcInline" style="margin:14px 0 0"><a class="adcBtn" href="/admin/households/backup.csv?household_id=${encodeURIComponent(hid)}">기록 CSV 받기</a><a class="adcBtn" href="/admin/export/json?household_id=${encodeURIComponent(hid)}&amp;range=all">전체 백업(JSON) 받기</a><a class="adcBtn" href="/backup?household_id=${encodeURIComponent(hid)}">백업센터(연도별)</a><a class="adcBtn" href="/?legacy=1&amp;tab=transactions&amp;household_id=${encodeURIComponent(hid)}">기록 관리</a></p></section>`
     + `<section class="adcPanel"><h2>${escapeHtml(memberHeading)}</h2>${memberList.length ? `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>이름</th><th>역할</th><th>계정</th><th>회원 번호</th><th>참여일</th><th>처리</th></tr></thead><tbody>${memberRows}</tbody></table></div>` : `<p class="adcMuted">참여자가 없어요.</p>`}${memberNotes}</section>`
     + `<div class="adcGrid"><section class="adcPanel"><h2>소유자 바꾸기</h2>${ownerLead}${ownerForm}${memberInfo.truncated ? `<p class="adcMuted">앞 ${ADMIN_CONSOLE_MEMBER_SHOW_V229154}명 밖의 사람은 ‘회원 번호로 사람 넣기’ 에서 소유자로 고르세요.</p>` : ""}</section>`
-    + `<section class="adcPanel"><h2>회원 번호로 사람 넣기</h2><p class="adcMuted">같은 사람의 다른 계정(1:1 채팅·웹)으로 넘길 때 그 계정의 회원 번호를 받아 넣으세요. 다음 화면에서 사람을 확인한 뒤 넣어요.</p><form method="get" action="/admin/households/add-member" class="adcInline">${hidField}<label class="adcSr" for="adcAddCode">회원 번호</label><input id="adcAddCode" type="text" name="member_code" placeholder="MB-XXXX-XXXX" autocomplete="off" spellcheck="false" required/><label class="adcSr" for="adcAddRole">역할</label><select id="adcAddRole" name="role"><option value="member">구성원</option><option value="admin">관리자</option><option value="owner">소유자</option></select><button class="adcBtn primary" type="submit">사람 확인</button></form></section>`
+    + `<section class="adcPanel"><h2>회원 번호로 사람 넣기</h2><p class="adcMuted">같은 사람의 다른 계정(1:1 채팅·웹)으로 넘길 때 그 계정의 회원 번호를 받아 넣으세요. 다음 화면에서 사람을 확인한 뒤 넣어요.</p><form method="post" action="/admin/households/add-member" class="adcInline">${hidField}<label class="adcSr" for="adcAddCode">회원 번호</label><input id="adcAddCode" type="text" name="member_code" placeholder="MB-XXXX-XXXX" autocomplete="off" spellcheck="false" required/><label class="adcSr" for="adcAddRole">역할</label><select id="adcAddRole" name="role"><option value="member">구성원</option><option value="admin">관리자</option><option value="owner">소유자</option></select><button class="adcBtn primary" type="submit">사람 확인</button></form></section>`
     + `<section class="adcPanel"><h2>이름 바꾸기</h2><form method="post" action="/admin/households/rename" class="adcInline">${hidField}<label class="adcSr" for="adcRename">새 이름</label><input id="adcRename" type="text" name="name" value="${escapeHtml(household.name || "")}" maxlength="80" required/><button class="adcBtn" type="submit">이름 저장</button></form></section></div>`
     + `<section class="adcPanel"><h2>처리 기록</h2>${adminConsoleLogTableV229154(logs)}</section>`
     + `<section class="adcPanel danger"><h2>영구 삭제</h2><p class="adcMuted">기록·참여자·단톡방 연결이 모두 지워지고 되돌릴 수 없어요. 먼저 백업을 받아 두세요. ${deleteHelp}</p><form method="post" action="/admin/households/delete" class="adcInline">${hidField}<label class="adcSr" for="adcDeleteName">${trimmedName ? "가계부 이름" : "id 앞 8자리"}</label><input id="adcDeleteName" type="text" name="confirm_name" placeholder="${trimmedName ? "가계부 이름" : "id 앞 8자리"}" autocomplete="off" required/><button class="adcBtn danger" type="submit">영구 삭제</button></form></section>`;
@@ -926,12 +1084,13 @@ async function handleAdminUserListV229154(request, env, url) {
   }
   const all = safeArray(rows);
   const list = all.slice(0, ADMIN_CONSOLE_PAGE_SIZE_V229154);
-  const hasNext = plan.lastPage !== null ? page < plan.lastPage : all.length > ADMIN_CONSOLE_PAGE_SIZE_V229154;
+  const hasNext = adminConsoleHasNextPageV229154(plan, all.length);
+  const cappedNote = adminConsoleCappedNoteV229154(plan, all.length, "더 뒤의 사용자는 위 찾기(회원 번호·이름)로 찾아 주세요.");
   const codes = await memberCodesForUsersV229121(env, list.map((u) => u.id));
   const end = plan.offset + list.length;
   const range = `${list.length ? plan.offset + 1 : 0}–${end}`;
   const pager = `<div class="adcPager"><span class="adcMuted">${Number.isFinite(total) ? `전체 ${total.toLocaleString("ko-KR")}명 중 ${range} · ${page}/${plan.lastPage}쪽` : range}</span><span class="adcInline">${page > 1 ? `<a class="adcBtn" href="${href(page - 1)}">이전 쪽</a>` : ""}${hasNext ? `<a class="adcBtn" href="${href(page + 1)}">다음 쪽</a>` : ""}</span></div>`;
-  const body = `${findForm}<section class="adcPanel"><h2>최근 가입</h2>${adminConsoleUserTableV229154(list, codes)}${pager}</section>`;
+  const body = `${findForm}<section class="adcPanel"><h2>최근 가입</h2>${adminConsoleUserTableV229154(list, codes)}${pager}${cappedNote}</section>`;
   return htmlResponse(adminConsolePageV229154({ title: "사용자·회원 번호", active: "users", url, lead, body }));
 }
 
@@ -943,8 +1102,8 @@ async function handleAdminUserDetailV229154(request, env, url, rawId = "") {
     if (!code) return adminConsoleErrorPageV229154(url, "사용자", ADMIN_CONSOLE_MESSAGES_V229154.member_code_invalid, 404, "users");
     const found = await memberCodeCandidatesV229154(env, code);
     if (!found.available) return adminConsoleErrorPageV229154(url, "사용자", ADMIN_CONSOLE_MESSAGES_V229154.member_code_unavailable, 503, "users");
-    if (found.userIds.length === 1 && !found.scanFailed) return redirectResponse(`/admin/users/${encodeURIComponent(found.userIds[0])}`);
-    if (found.userIds.length || found.scanFailed) return redirectResponse(`/admin/find?q=${encodeURIComponent(code)}`);
+    if (found.userIds.length === 1 && !found.incomplete) return redirectResponse(`/admin/users/${encodeURIComponent(found.userIds[0])}`);
+    if (found.userIds.length || found.incomplete) return redirectResponse(`/admin/find?q=${encodeURIComponent(code)}`);
     return adminConsoleErrorPageV229154(url, "사용자", ADMIN_CONSOLE_MESSAGES_V229154.admin_member_code_not_found, 404, "users");
   }
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(id)) return adminConsoleErrorPageV229154(url, "사용자", "그 사용자를 찾지 못했어요.", 404, "users");
@@ -1027,9 +1186,57 @@ function adminConsoleOwnerIdsV229154(rows = []) {
   return [...new Set(rows.filter((row) => row.role === "owner").map((row) => row.user_id))];
 }
 
+// 한 사람의 지금 역할(줄이 없으면 ""). 읽지 못하면 null — 던지지 않는다(되돌리기 판정에 쓴다).
+async function adminConsoleReadRoleV229154(env, householdId, userId) {
+  try { return bestRoleFromRows(await adminConsoleTargetRowsV229154(env, householdId, userId)) || ""; } catch (_) { return null; }
+}
+
+// 지금 소유자 id(정렬). 읽지 못하면 null.
+async function adminConsoleReadOwnersV229154(env, householdId) {
+  try { return adminConsoleOwnerIdsV229154(await adminConsoleOwnerRowsV229154(env, householdId)).sort(); } catch (_) { return null; }
+}
+
+// 결과를 모르는 쓰기를 부르는 곳에 알린다(처리기는 db_write_unknown 으로 안내한다 — ‘다시 보내지 말고 먼저 확인’).
+function adminConsoleUnknownWriteErrorV229154(detail = "") {
+  const err = new Error(`supabase_write_result_unknown: ${detail}`);
+  err.code = "supabase_write_result_unknown";
+  err.uncertain_write = true;
+  return err;
+}
+
+// 조건부 역할 쓰기 한 번(던지지 않는다). "applied": 바뀐 것을 확인, "not_applied": 바뀌지 않은 것이 분명(4xx·맞는 줄 없음·보내지 못함),
+// "unknown": 보냈지만 결과를 모른다(응답이 끊겼거나 시한에 걸렸다 — 다시 읽어도 아직 그대로면 늦게 반영될 수 있다).
+// 예전에는 결과를 모르는 쓰기를 ‘안 됨’ 으로 보고 되돌리기에서 빠뜨려, 실제로 내려간 소유자를 다시 올리지 않은 채 새 소유자까지 내렸다(Codex 재검토 P1 #2).
+async function adminConsoleRoleWriteV229154(env, householdId, userId, fromRole, toRole) {
+  let rows;
+  try {
+    rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}&role=eq.${encodeURIComponent(fromRole)}&select=user_id,role`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ role: toRole }),
+    });
+  } catch (err) {
+    if (!isUncertainStorageWrite(err)) return "not_applied";
+    return (await adminConsoleReadRoleV229154(env, householdId, userId)) === toRole ? "applied" : "unknown";
+  }
+  if (Array.isArray(rows) && rows.length >= 1 && rows.every((row) => String(row?.user_id || "") === userId && String(row?.role || "") === toRole)) return "applied";
+  if (Array.isArray(rows) && !rows.length) return "not_applied";
+  // 성공 응답인데 본문이 뜻밖이면(요청은 끝났다) 다시 읽어 가른다.
+  const role = await adminConsoleReadRoleV229154(env, householdId, userId);
+  return role === toRole ? "applied" : role === null ? "unknown" : "not_applied";
+}
+
+// 소유자 바꾸기 결과를 모를 때: 운영 사건 + ‘결과 확인 못 함’(바뀐 것이 있을 수 있어 처리 기록에 남긴다).
+function adminConsoleOwnerUnknownV229154(detail = "") {
+  rememberOpsEvent({ kind: "owner_transfer_unknown", severity: "error", path: "/admin/households/owner", method: "POST", detail });
+  return { code: "owner_transfer_unknown", applied: true };
+}
+
 // 소유자 옮기기(잠금 안): 새 소유자를 먼저 올리고(조건부 — 그 사이 역할이 바뀌었으면 안 바뀐다) 다른 소유자를 관리자로 내린 뒤 다시 읽어
 // 소유자가 정확히 그 한 명인지 본다. 반대 순서(먼저 내림)는 실패 때 소유자 없는 가계부를 남겨 쓰지 않는다(handleMyOwnerTransfer 와 같은 순서).
-// 저장소에 소유자 옮기기 한 번짜리 함수가 없어(사용자 쪽 양도도 같은 두 단계) 내리기가 실패하면 이번에 바꾼 것을 되돌린다(Codex 처음 검토 P1).
+// 저장소에 소유자 옮기기 한 번짜리 함수가 없어(사용자 쪽 양도도 같은 두 단계) 내리기가 끝까지 되지 않으면 맞춰 되돌린다(Codex 처음 검토 P1).
+// 결과를 모르는 쓰기는 따로 다룬다(Codex 재검토 P1·P2 #2): 올리기 결과를 모르면 아무도 내리지 않고 ‘결과 확인 못 함’, 마지막 확인 읽기가 실패하면
+// ‘마지막 확인 못 함’ 으로 기록한다. 새 소유자를 올린 뒤에는 던지지 않는다(바뀐 것이 있는데 기록 없이 실패로 끝나지 않게).
 async function adminConsoleOwnerStepsV229154(env, householdId, targetId, rows, assertFresh) {
   const targetRole = bestRoleFromRows(rows.filter((row) => row.user_id === targetId));
   if (!["owner", "admin", "member", "viewer"].includes(targetRole)) return { code: "admin_owner_target_invalid" };
@@ -1040,17 +1247,28 @@ async function adminConsoleOwnerStepsV229154(env, householdId, targetId, rows, a
   if (targetRole !== "owner") {
     await markKakaoChatFirstHistory(env, targetId);
     assertFresh();
-    if (!(await adminConsolePatchRoleV229154(env, householdId, targetId, `&role=eq.${encodeURIComponent(targetRole)}`, "owner"))) throw new Error("admin_owner_promote_not_applied");
+    const promoted = await adminConsoleRoleWriteV229154(env, householdId, targetId, targetRole, "owner");
+    if (promoted === "not_applied") throw new Error("admin_owner_promote_not_applied");
+    if (promoted === "unknown") return adminConsoleOwnerUnknownV229154("admin_promote_unknown");
   }
-  const demoted = [];
+  const attempts = new Map();
   for (const uid of others) {
-    assertFresh();
-    let ok = false;
-    try { ok = await adminConsolePatchRoleV229154(env, householdId, uid, "&role=eq.owner", "admin"); } catch (_) { ok = false; }
-    if (!ok) return adminConsoleOwnerRollbackV229154(env, householdId, { targetId, targetRole, demoted, originalOwners });
-    demoted.push(uid);
+    try {
+      assertFresh();
+    } catch (err) {
+      // 아직 아무것도 바꾸지 않았으면 예전처럼 실패로. 바꾼 뒤에 잠금을 잃었으면 더 쓰지 않는다(지금 소유자는 새 소유자 + 아직 안 내린 사람).
+      if (targetRole === "owner" && !attempts.size) throw err;
+      return adminConsoleOwnerUnknownV229154("admin_owner_lease_lost");
+    }
+    const result = await adminConsoleRoleWriteV229154(env, householdId, uid, "owner", "admin");
+    attempts.set(uid, result);
+    if (result !== "applied") return adminConsoleOwnerReconcileV229154(env, householdId, { targetId, targetRole, others, attempts });
   }
-  const finalOwners = adminConsoleOwnerIdsV229154(await adminConsoleOwnerRowsV229154(env, householdId));
+  const finalOwners = await adminConsoleReadOwnersV229154(env, householdId);
+  if (!finalOwners) {
+    rememberOpsEvent({ kind: "owner_transfer_unverified", severity: "warn", path: "/admin/households/owner", method: "POST", detail: "admin_owner_final_read_failed" });
+    return { code: "owner_transfer_unverified", applied: true };
+  }
   if (finalOwners.length !== 1 || finalOwners[0] !== targetId) {
     rememberOpsEvent({ kind: "owner_transfer_partial", severity: "error", path: "/admin/households/owner", method: "POST", detail: "admin_owner_count_after_transfer" });
     // 올리기·내리기는 됐는데 다시 읽은 소유자가 그 한 명이 아니다 — 바뀐 것이 있으니 ‘끝나지 않음’ 으로 기록한다(실제 결과로 쓴다).
@@ -1059,40 +1277,63 @@ async function adminConsoleOwnerStepsV229154(env, householdId, targetId, rows, a
   return { code: "owner_changed" };
 }
 
-// 내리기가 실패했을 때: 이번에 내린 소유자는 다시 소유자로, 새로 올린 사람은 원래 역할로 되돌린다(모두 조건부 — 그 사이 다른 길이 바꿨으면 건드리지 않는다).
-// 다시 읽어 소유자가 처음과 같으면 ‘원래대로’, 아니면 운영 사건 + ‘여러 명’ 안내(상세에서 남길 소유자를 고른다 — 지금 소유자도 선택지에 있다).
-async function adminConsoleOwnerRollbackV229154(env, householdId, { targetId, targetRole, demoted, originalOwners }) {
-  for (const uid of demoted) {
-    try { await adminConsolePatchRoleV229154(env, householdId, uid, "&role=eq.admin", "owner"); } catch (_) { /* 아래에서 다시 읽어 판정한다 */ }
+// 다른 소유자를 내리다 멈췄을 때(Codex 재검토 P1 #2): 잠금 안에서 원래 소유자들의 실제 역할을 다시 읽어, 내렸거나 내렸을 수 있는 사람이 소유자가
+// 아니면 다시 소유자로 올린다. 그다음 다시 읽어 원래 소유자 한 명이 소유자인 것을 확인한 뒤에만 새 소유자를 원래 역할로 내린다. 결과를 모르는 내리기를
+// 받은 사람은(늦게 반영될 수 있다) 지금 소유자로 읽혀도 그 확인에 쓰지 않는다. 확인하지 못하면 새 소유자를 그대로 둔다 — 소유자 0명이 되는 길이 없다.
+// 결과: 처음과 같으면 ‘원래대로’, 소유자가 여러 명이면 ‘끝나지 않음’, 그 밖(읽기 실패·늦게 반영될 쓰기가 남음)은 ‘결과 확인 못 함’.
+async function adminConsoleOwnerReconcileV229154(env, householdId, { targetId, targetRole, others, attempts }) {
+  const originalOwners = [...others, ...(targetRole === "owner" ? [targetId] : [])].sort();
+  let now = await adminConsoleReadOwnersV229154(env, householdId);
+  if (!now) return adminConsoleOwnerUnknownV229154("admin_owner_reconcile_read_failed");
+  const landed = new Set();
+  let outstanding = false;
+  for (const uid of others) {
+    const tried = attempts.get(uid);
+    if (now.includes(uid) || (tried !== "applied" && tried !== "unknown")) continue;
+    // 지금 소유자가 아니다 — 이번 내리기가 반영됐다(더 늦게 반영될 내리기는 없다). 다시 소유자로(조건부 admin → owner).
+    landed.add(uid);
+    if ((await adminConsoleRoleWriteV229154(env, householdId, uid, "admin", "owner")) === "unknown") outstanding = true;
   }
-  if (targetRole !== "owner") {
-    try { await adminConsolePatchRoleV229154(env, householdId, targetId, "&role=eq.owner", targetRole); } catch (_) { /* 아래에서 다시 읽어 판정한다 */ }
+  if ([...attempts].some(([uid, result]) => result === "unknown" && !landed.has(uid))) outstanding = true;
+  now = await adminConsoleReadOwnersV229154(env, householdId);
+  if (!now) return adminConsoleOwnerUnknownV229154("admin_owner_restore_read_failed");
+  const restored = others.some((uid) => now.includes(uid) && (attempts.get(uid) !== "unknown" || landed.has(uid)));
+  if (restored && targetRole !== "owner") {
+    if ((await adminConsoleRoleWriteV229154(env, householdId, targetId, "owner", targetRole)) === "unknown") outstanding = true;
+    now = await adminConsoleReadOwnersV229154(env, householdId);
+    if (!now) return adminConsoleOwnerUnknownV229154("admin_owner_rollback_read_failed");
   }
-  let now = null;
-  try { now = adminConsoleOwnerIdsV229154(await adminConsoleOwnerRowsV229154(env, householdId)); } catch (_) { now = null; }
-  const same = Array.isArray(now) && now.slice().sort().join(",") === originalOwners.slice().sort().join(",");
-  if (same) {
+  if (!outstanding && now.join(",") === originalOwners.join(",")) {
     rememberOpsEvent({ kind: "owner_transfer_rolled_back", severity: "warn", path: "/admin/households/owner", method: "POST", detail: "admin_demote_not_applied" });
     return { code: "owner_transfer_rolled_back" };
   }
-  rememberOpsEvent({ kind: "owner_transfer_partial", severity: "error", path: "/admin/households/owner", method: "POST", detail: "admin_demote_not_applied" });
-  return { code: "owner_transfer_partial", applied: true };
+  if (!outstanding && now.length >= 2) {
+    rememberOpsEvent({ kind: "owner_transfer_partial", severity: "error", path: "/admin/households/owner", method: "POST", detail: restored ? "admin_demote_not_applied" : "admin_owner_restore_unconfirmed" });
+    return { code: "owner_transfer_partial", applied: true };
+  }
+  return adminConsoleOwnerUnknownV229154(restored ? "admin_owner_write_unknown" : "admin_owner_restore_unconfirmed");
 }
 
-// 가계부 잠금 + 관련 사람(새 소유자·지금 소유자들·넣을 사람)의 계정 잠금 안에서 일한다. 잠금 밖에서 읽은 소유자가 잠금 안에서 달라졌으면 다시 하게 한다.
+// 가계부 잠금 + 관련 사람(새 소유자·지금 소유자들·넣을 사람)의 계정 잠금 안에서 일한다. 잠금 밖에서 읽은 소유자와 잠금 안에서 읽은 소유자가 하나라도
+// 다르면(새로 생겼거나 빠졌거나 대상이 소유자가 됐으면) 다시 하게 한다(Codex 재검토 P2 #2 — 예전에는 새로 생긴 소유자만 봤다).
 // 잠금 안에서는 소유자 줄과 대상 사람의 줄만 다시 읽는다(전체 명단을 읽지 않는다). task 에는 아직 풀지 않은 잠금 수(pendingReleases)를 넘긴다(처리 기록 몫).
 async function adminConsoleLockedV229154(env, householdId, userIds, task) {
-  const before = await adminConsoleOwnerRowsV229154(env, householdId);
-  const lockIds = [...new Set([...userIds, ...adminConsoleOwnerIdsV229154(before)].filter(Boolean))].sort();
+  const beforeOwners = adminConsoleOwnerIdsV229154(await adminConsoleOwnerRowsV229154(env, householdId)).sort();
+  const lockIds = [...new Set([...userIds, ...beforeOwners].filter(Boolean))].sort();
   return withKakaoUserLifecycleLease(env, lockIds, async ({ assertFresh: lifecycleFresh }) => withHouseholdDatabaseLease(env, householdId, async ({ assertFresh: householdFresh }) => {
     const assertFresh = () => { lifecycleFresh(); householdFresh(); };
     const [owners, ...targets] = await Promise.all([
       adminConsoleOwnerRowsV229154(env, householdId),
       ...userIds.map((uid) => adminConsoleTargetRowsV229154(env, householdId, uid)),
     ]);
-    if (adminConsoleOwnerIdsV229154(owners).some((uid) => !lockIds.includes(uid))) return { code: "admin_owner_retry" };
+    if (adminConsoleOwnerIdsV229154(owners).sort().join(",") !== beforeOwners.join(",")) return { code: "admin_owner_retry" };
     return task({ rows: [...owners, ...targets.flat()], assertFresh, pendingReleases: lockIds.length + 1 });
   }));
+}
+
+// 소유자 바꾸기 결과 → 처리 기록 이름(끝까지 됨·여러 명·결과 모름·마지막 확인 못 함). 그 밖은 fallback.
+function adminConsoleOwnerLogActionV229154(code = "", fallback = "owner") {
+  return { owner_changed: "owner", owner_transfer_partial: "owner_partial", owner_transfer_unknown: "owner_unknown", owner_transfer_unverified: "owner_unverified" }[code] || fallback;
 }
 
 function adminConsoleErrorCodeV229154(err) {
@@ -1170,9 +1411,10 @@ async function handleAdminHouseholdOwnerV229154(request, env) {
   try {
     outcome = await adminConsoleLockedV229154(env, hid, [targetId], async ({ rows, assertFresh, pendingReleases }) => {
       const result = await adminConsoleOwnerStepsV229154(env, hid, targetId, rows, assertFresh);
-      // 처리 기록은 같은 잠금 안에서, 처리기가 돌려준 실제 결과로 쓴다(끝까지 됐으면 ‘소유자 바꿈’, 여러 명이 남았으면 ‘끝나지 않음’).
+      // 처리 기록은 같은 잠금 안에서, 처리기가 돌려준 실제 결과로 쓴다(끝까지 됐으면 ‘소유자 바꿈’, 여러 명이 남았으면 ‘끝나지 않음’,
+      // 결과를 모르면 ‘결과 확인 못 함’, 마지막 확인 읽기만 실패했으면 ‘마지막 확인 못 함’).
       if (result.code === "owner_changed" || result.applied) {
-        result.logged = await adminConsoleLogV229154(env, hid, { action: result.code === "owner_changed" ? "owner" : "owner_partial", target: targetId, role: "owner" }, 1 + pendingReleases);
+        result.logged = await adminConsoleLogV229154(env, hid, { action: adminConsoleOwnerLogActionV229154(result.code, "owner_partial"), target: targetId, role: "owner" }, 1 + pendingReleases);
       }
       return result;
     });
@@ -1201,10 +1443,11 @@ async function handleAdminHouseholdAddConfirmV229154(request, env, url) {
   if (!["member", "admin", "owner"].includes(role)) return adminConsoleBackV229154(hid, "err=admin_role_invalid");
   if (!code) return adminConsoleBackV229154(hid, "err=member_code_invalid");
   let found;
-  try { found = await memberCodeCandidatesV229154(env, code); } catch (_) { found = { userIds: [], available: true, scanFailed: true }; }
+  try { found = await memberCodeCandidatesV229154(env, code); } catch (_) { found = { userIds: [], available: true, scanFailed: true, incomplete: true }; }
   if (!found.available) return adminConsoleBackV229154(hid, "err=member_code_unavailable");
   if (found.userIds.length > 1) return adminConsoleBackV229154(hid, "err=admin_member_code_ambiguous");
-  if (found.scanFailed) return adminConsoleBackV229154(hid, "err=member_code_lookup_failed");
+  // 두 자료원(기억 줄·최근 500명) 중 하나라도 읽지 못했으면 같은 번호의 다른 사람이 없는지 모른다 — 권한을 주는 화면으로 가지 않는다(Codex 재검토 P1 #3).
+  if (found.incomplete) return adminConsoleBackV229154(hid, "err=member_code_lookup_failed");
   if (!found.userIds.length) return adminConsoleBackV229154(hid, "err=admin_member_code_not_found");
   const userId = found.userIds[0];
   let user;
@@ -1247,10 +1490,12 @@ async function handleAdminHouseholdAddConfirmV229154(request, env, url) {
 // 넣기 판정(잠금 안): 없으면 넣고(소유자면 관리자로 넣은 뒤 소유자 옮기기), 승인 대기면 그 역할로 올리고, 이미 있으면 역할만 맞춘다. 차단된 사람은 넣지 않는다.
 // 넣기는 겹치면 건너뛴다(ignore-duplicates) — 예전 merge-duplicates 는 확인한 뒤 그 사이 생긴 줄(차단 포함)의 역할을 덮어썼다(Codex 처음 검토 P1).
 // 겹쳤으면 그 사람 줄을 다시 읽어 지금 역할로 다시 판정한다. logRole: 바꾼 것이 있으면 처리 기록에 남길 역할.
+// 소유자로 넣을 때는 넣기 전 상태(prior: "none" = 이번에 줄을 만들었다, "pending" = 승인 대기를 관리자로 올렸다)를 들고 있다가, 소유자 옮기기가
+// 되지 않으면 그 상태로 되돌린다(Codex 재검토 P1 #2 — 예전에는 관리자로 남겨 둔 채 ‘원래대로 돌려놓았어요’ 라고 했다).
 async function adminConsoleAddStepsV229154(env, householdId, userId, role, rows, assertFresh) {
   let current = rows;
   let existing = bestRoleFromRows(current.filter((row) => row.user_id === userId));
-  let changedRole = "";
+  let prior = "";
   if (!existing) {
     assertFresh();
     await markKakaoChatFirstHistory(env, userId);
@@ -1264,7 +1509,7 @@ async function adminConsoleAddStepsV229154(env, householdId, userId, role, rows,
     if (Array.isArray(inserted) && inserted.some((row) => String(row?.user_id || "") === userId)) {
       if (role !== "owner") return { code: "member_added", logRole: role };
       existing = startRole;
-      changedRole = startRole;
+      prior = "none";
       current = [...current.filter((row) => row.user_id !== userId), { user_id: userId, role: startRole }];
     } else {
       const again = await adminConsoleTargetRowsV229154(env, householdId, userId);
@@ -1273,7 +1518,7 @@ async function adminConsoleAddStepsV229154(env, householdId, userId, role, rows,
       current = [...current.filter((row) => row.user_id !== userId), ...again];
     }
   }
-  if (!changedRole) {
+  if (!prior) {
     if (existing === "blocked") return { code: "admin_member_blocked" };
     if (existing === "owner" && role !== "owner") return { code: "admin_member_is_owner" };
     if (role !== "owner") {
@@ -1286,16 +1531,47 @@ async function adminConsoleAddStepsV229154(env, householdId, userId, role, rows,
     }
     if (existing === "pending") {
       assertFresh();
-      if (!(await adminConsolePatchRoleV229154(env, householdId, userId, "&role=eq.pending", "admin"))) throw new Error("admin_member_role_not_applied");
-      changedRole = "admin";
+      const raised = await adminConsoleRoleWriteV229154(env, householdId, userId, "pending", "admin");
+      if (raised === "not_applied") throw new Error("admin_member_role_not_applied");
+      // 올렸는지 모르면 소유자로 옮기지 않는다(늦게 관리자가 될 수 있다 — ‘결과를 확인하지 못함’ 으로 안내).
+      if (raised === "unknown") throw adminConsoleUnknownWriteErrorV229154("admin_member_pending_raise_unknown");
+      prior = "pending";
       current = [...current.filter((row) => row.user_id !== userId), { user_id: userId, role: "admin" }];
     }
   }
-  const moved = await adminConsoleOwnerStepsV229154(env, householdId, userId, current, assertFresh);
+  let moved;
+  try {
+    moved = await adminConsoleOwnerStepsV229154(env, householdId, userId, current, assertFresh);
+  } catch (err) {
+    // 소유자로 올리기 전에 멈췄다(소유자는 그대로) — 이번에 넣거나 올린 것을 되돌린 것을 확인했으면 예전처럼 실패로 알린다.
+    if (!prior || (await adminConsoleUndoAddV229154(env, householdId, userId, prior))) throw err;
+    return { code: "admin_member_left_admin", logRole: "admin" };
+  }
   if (moved.code === "owner_changed") return { code: "member_added", logRole: "owner" };
   if (moved.code === "admin_owner_same") return { code: "admin_member_exists" };
-  // 소유자로 올리지 못했어도 넣었거나 올린 것(관리자)은 남는다 — 그 역할로 기록한다. 여러 명이 남았으면 ‘끝나지 않음’ 으로.
-  return { ...moved, logRole: moved.applied ? "owner" : changedRole };
+  // 소유자로 올라갔거나 올라갔을 수 있다(여러 명·결과 모름·마지막 확인 못 함) — 그대로 두고 그 결과로 기록한다.
+  if (moved.applied) return { ...moved, logRole: "owner" };
+  // 소유자로 올리지 못하고 원래대로 돌렸다 — 넣기 전 상태(참여 안 함·승인 대기)까지 되돌린다. 되돌린 것을 확인하지 못하면 관리자로 남았을 수 있다고 알린다.
+  if (!prior || (await adminConsoleUndoAddV229154(env, householdId, userId, prior))) return moved;
+  return { code: "admin_member_left_admin", logRole: "admin" };
+}
+
+// 소유자로 넣다 멈췄을 때 넣기 전 상태로: 이번에 만든 줄은 관리자일 때만 지우고(조건부 DELETE), 승인 대기였던 사람은 관리자일 때만 승인 대기로 돌린다.
+// 다시 읽어 넣기 전과 같으면 true. 쓰기나 읽기가 실패하면 false(운영 사건).
+async function adminConsoleUndoAddV229154(env, householdId, userId, prior) {
+  try {
+    if (prior === "none") {
+      await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}&role=eq.admin`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    } else {
+      await adminConsoleRoleWriteV229154(env, householdId, userId, "admin", "pending");
+    }
+  } catch (_) {
+    /* 아래에서 다시 읽어 판정한다 */
+  }
+  const role = await adminConsoleReadRoleV229154(env, householdId, userId);
+  const undone = role === (prior === "none" ? "" : "pending");
+  if (!undone) rememberOpsEvent({ kind: "admin_member_add_undo_failed", severity: "error", path: "/admin/households/add-member", method: "POST", detail: `prior_${prior}` });
+  return undone;
 }
 
 // 회원 번호로 사람 넣기 2단계(POST): 확인 화면이 실어 보낸 사용자 id 의 회원 번호를 서버가 다시 계산해 맞을 때만 넣는다(확인 뒤 다른 사람 id 로 바꾼 요청을 막는다).
@@ -1305,24 +1581,26 @@ async function handleAdminHouseholdAddMemberV229154(request, env) {
   const role = String(form.get("role") || "member").trim();
   const rawCode = String(form.get("member_code") || "").trim().slice(0, 40);
   const userId = adminConsoleUuidLowerV229154(String(form.get("user_id") || "").trim());
-  // 확인 화면을 거치지 않은 POST(예전 상세 폼·직접 보낸 요청)는 확인 화면으로 보낸다 — 권한은 사람을 보고 확인한 뒤에만 준다.
-  if (!userId) return redirectResponse(`/admin/households/add-member?household_id=${encodeURIComponent(householdId)}&member_code=${encodeURIComponent(rawCode)}&role=${encodeURIComponent(role)}`);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
   if (!["member", "admin", "owner"].includes(role)) return adminConsoleBackV229154(hid, "err=admin_role_invalid");
   const code = normalizeMemberCodeV229121(rawCode);
   if (!code) return adminConsoleBackV229154(hid, "err=member_code_invalid");
+  // 처음 입력(상세 화면의 회원 번호 칸)과 확인 화면을 거치지 않은 POST 는 확인 화면으로 보낸다 — 권한은 사람을 보고 확인한 뒤에만 준다. 확인 주소에는
+  // 다시 만든 값(저장소의 가계부 id·표준 회원 번호·고른 역할)만 싣는다(Codex 재검토 P1 #9 — 예전 상세 폼은 GET 이라 잘못 붙여 넣은 글이 검사 전에
+  // 브라우저 기록에 남았고, 이 길도 받은 원문을 Location 에 옮겨 적었다).
+  if (!userId) return redirectResponse(`/admin/households/add-member?household_id=${encodeURIComponent(hid)}&member_code=${encodeURIComponent(code)}&role=${encodeURIComponent(role)}`);
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(userId)) return adminConsoleBackV229154(hid, "err=admin_member_code_mismatch");
   const expected = await memberCodeForUserV229121(env, userId);
   if (!expected) return adminConsoleBackV229154(hid, "err=member_code_unavailable");
   if (expected !== code) return adminConsoleBackV229154(hid, "err=admin_member_code_mismatch");
   // 확인 화면과 같은 찾기를 한 번 더 — 그 번호에 맞는 사람이 이 사람 하나일 때만 넣는다(겹치는 번호는 확인 화면을 거치지 않은 요청이어도 넣지 않는다).
   let found;
-  try { found = await memberCodeCandidatesV229154(env, code); } catch (_) { found = { userIds: [], available: true, scanFailed: true }; }
+  try { found = await memberCodeCandidatesV229154(env, code); } catch (_) { found = { userIds: [], available: true, scanFailed: true, incomplete: true }; }
   if (!found.available) return adminConsoleBackV229154(hid, "err=member_code_unavailable");
   if (found.userIds.length > 1) return adminConsoleBackV229154(hid, "err=admin_member_code_ambiguous");
-  if (found.scanFailed) return adminConsoleBackV229154(hid, "err=member_code_lookup_failed");
+  if (found.incomplete) return adminConsoleBackV229154(hid, "err=member_code_lookup_failed");
   if (found.userIds[0] !== userId) return adminConsoleBackV229154(hid, "err=admin_member_code_not_found");
   let outcome;
   try {
@@ -1335,7 +1613,7 @@ async function handleAdminHouseholdAddMemberV229154(request, env) {
       if (adminConsoleMergedUserV229154(user)) return { code: "admin_member_merged" };
       const result = await adminConsoleAddStepsV229154(env, hid, userId, role, rows, assertFresh);
       if (result.logRole) {
-        result.logged = await adminConsoleLogV229154(env, hid, { action: result.code === "owner_transfer_partial" ? "owner_partial" : "add", target: userId, role: result.logRole }, 1 + pendingReleases);
+        result.logged = await adminConsoleLogV229154(env, hid, { action: result.code === "member_added" ? "add" : adminConsoleOwnerLogActionV229154(result.code, "add"), target: userId, role: result.logRole }, 1 + pendingReleases);
       }
       return result;
     });
@@ -1456,46 +1734,76 @@ function adminConsoleTrimPathV229154(pathname = "") {
   return raw.slice(0, end);
 }
 
-function adminConsoleHttpOriginV229154(raw = "") {
-  try {
-    const parsed = new URL(String(raw || ""));
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.origin : "";
-  } catch (_) {
-    return "";
-  }
-}
-
-// 관리 화면 POST 는 같은 출처라는 적극적 증거를 요구한다(Codex 처음 검토): Origin 이 이 사이트이거나, Origin 이 없거나 null(화면의 referrer-policy:
-// no-referrer 때문에 실제 폼 제출은 Origin: null 로 온다)일 때 Sec-Fetch-Site: same-origin. 사이트 공통 확인(csrfOriginAllowed)의 Bearer·same-site·none·
-// 머리 없음 예외는 여기서 쓰지 않는다(공통 확인은 그대로 — 라우터 앞단에서 먼저 지난다).
-function adminConsoleSameOriginPostV229154(request, url) {
-  const raw = String(request.headers.get("origin") || "").trim();
-  const origin = adminConsoleHttpOriginV229154(raw);
-  if (origin) return origin === url.origin;
-  if (raw && raw.toLowerCase() !== "null") return false;
-  return String(request.headers.get("sec-fetch-site") || "").trim().toLowerCase() === "same-origin";
-}
-
-// 로그인으로 돌려보낼 때 복귀 주소에 붙여 넣은 주소 원문(채팅 키가 있을 수 있다)을 싣지 않는다 — 찾기 글은 허용한 식별자만, 다른 칸(목록 이름·?id= 등)은 뺀다.
+// 로그인으로 돌려보낼 때의 복귀 주소(Codex 재검토 P1 #9): 원문 주소를 고쳐 쓰지 않고 경로마다 허용한 칸 이름과 값 꼴로 새로 만든다 — 그 밖의 칸
+// (botUserKey 처럼 이름 자체가 민감한 칸 포함)은 값이 평범해도 남기지 않는다(예전에는 칸의 값만 보고 주소 꼴이 아니면 남겼다). 찾기 글에 붙여 넣은
+// 주소는 허용한 식별자만, 목록 이름 칸의 주소는 빼고, id 칸은 uuid(사용자 쪽은 회원 번호도) 꼴만 남긴다. 모르는 하위 경로는 그 목록으로.
 function adminConsoleLoginReturnUrlV229154(url) {
-  const next = new URL(url.toString());
-  for (const key of [...new Set(next.searchParams.keys())]) {
-    const value = next.searchParams.getAll(key).join(" ");
-    if (!adminConsoleLooksLikeUrlV229154(value)) continue;
-    const safe = key === "q" ? adminConsoleSafeQueryV229154(value) : "";
-    if (safe) { next.searchParams.set(key, safe); next.searchParams.set("from", "url"); } else next.searchParams.delete(key);
+  const path = adminConsoleTrimPathV229154(url.pathname);
+  const read = (key) => adminConsoleCapV229154(url.searchParams.get(key) || "").trim();
+  const out = new URLSearchParams();
+  const put = (key, value) => { if (value) out.set(key, value); };
+  const code = (key) => { const value = read(key); if (/^[a-z0-9_]{1,60}$/.test(value)) put(key, value); };
+  const notices = () => { code("msg"); code("err"); if (read("log") === "missed") put("log", "missed"); };
+  const page = () => { const value = read("page"); if (/^[1-9][0-9]{0,8}$/.test(value)) put("page", value); };
+  let target = path;
+  if (path === "/admin/find") {
+    const q = read("q");
+    if (adminConsoleLooksLikeUrlV229154(q)) {
+      const safe = adminConsoleSafeQueryV229154(q);
+      if (safe) { put("q", safe); put("from", "url"); }
+    } else {
+      put("q", q.slice(0, 300));
+      if (read("from") === "url") put("from", "url");
+    }
+    code("err");
+  } else if (path === "/admin/households") {
+    put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
+    const name = read("name");
+    if (!adminConsoleLooksLikeUrlV229154(name)) put("name", adminConsoleNameTextV229154(name));
+    for (const key of ["from", "to"]) { const value = read(key); if (/^\d{4}-\d{2}-\d{2}$/.test(value)) put(key, value); }
+    const kind = read("kind");
+    if (Object.hasOwn(ADMIN_CONSOLE_KIND_LABELS_V229154, kind)) put("kind", kind);
+    page();
+    notices();
+  } else if (path === "/admin/users") {
+    const direct = read("id") || read("user_id");
+    put("id", adminConsoleExactUuidV229154(direct) || adminConsoleExactMemberCodeV229154(direct));
+    page();
+  } else if (path === "/admin/households/backup.csv") {
+    put("household_id", adminConsoleExactUuidV229154(read("household_id")));
+  } else if (path === "/admin/households/add-member") {
+    put("household_id", adminConsoleExactUuidV229154(read("household_id")));
+    put("member_code", normalizeMemberCodeV229121(read("member_code").slice(0, 40)));
+    const role = read("role");
+    if (["member", "admin", "owner"].includes(role)) put("role", role);
+  } else if (path.startsWith("/admin/households/") || path.startsWith("/admin/users/")) {
+    const users = path.startsWith("/admin/users/");
+    let segment = "";
+    try { segment = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1)); } catch (_) { segment = ""; }
+    const id = adminConsoleExactUuidV229154(segment) || (users ? adminConsoleExactMemberCodeV229154(segment) : "");
+    target = id ? `${users ? "/admin/users/" : "/admin/households/"}${id}` : users ? "/admin/users" : "/admin/households";
+    if (id) notices();
+  } else {
+    target = "/admin/find";
   }
-  return next;
+  const text = out.toString();
+  return new URL(`${target}${text ? `?${text}` : ""}`, url.origin);
 }
 
 // 라우터에서 부른다: 관리자 세션을 먼저 본다(사용자 세션이 함께 있어도 관리 화면이 열린다). 모르는 하위 주소는 null(아래 경로가 404 로).
-// ?id= 로 온 값은 그 상세 주소로. 주소 꼴(채팅 키가 함께 올 수 있다)이면 찾기 규칙으로 줄인 주소로 보낸다 — 원문을 경로에 옮겨 적지 않는다.
+// ?id= 로 온 값은 꼴을 보고 새로 만든 상세 주소로(Codex 재검토 P1 #9): uuid 전체면 소문자 uuid, 사용자 쪽은 회원 번호도 표준 꼴로. 주소 꼴(채팅 키가 함께
+// 올 수 있다)이면 찾기 규칙으로 줄인 주소로 — 원문을 경로에 옮겨 적지 않는다. 그 밖의 짧은 id 꼴은 예전처럼 그 상세로(없으면 ‘찾지 못함’), 다른 글은 목록으로.
 function adminConsoleDirectRedirectV229154(direct, base) {
-  if (adminConsoleLooksLikeUrlV229154(direct)) {
-    const safe = adminConsoleSafeQueryV229154(direct);
+  const raw = adminConsoleCapV229154(direct).trim();
+  if (adminConsoleLooksLikeUrlV229154(raw)) {
+    const safe = adminConsoleSafeQueryV229154(raw);
     return redirectResponse(safe ? `/admin/find?q=${encodeURIComponent(safe)}&from=url` : "/admin/find?err=admin_find_url_no_id");
   }
-  return redirectResponse(`${base}${encodeURIComponent(direct)}`);
+  const users = base === "/admin/users/";
+  const id = adminConsoleExactUuidV229154(raw) || (users ? adminConsoleExactMemberCodeV229154(raw) : "");
+  if (id) return redirectResponse(`${base}${id}`);
+  if (ADMIN_CONSOLE_ID_RE_V229154.test(raw)) return redirectResponse(`${base}${encodeURIComponent(raw)}`);
+  return redirectResponse(users ? "/admin/users" : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
 }
 
 async function routeAdminConsoleV229154(request, env, url) {
@@ -1505,8 +1813,10 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (!isGet && method !== "POST") return null;
   const known = path === "/admin/find" || path === "/admin/households" || path === "/admin/users" || /^\/admin\/(?:households|users)\/[^/]+$/.test(path);
   if (!known) return null;
-  if (!isGet && !adminConsoleSameOriginPostV229154(request, url)) {
-    rememberOpsEvent({ kind: "admin_console_origin_blocked", severity: "warn", path, method, detail: "admin console post without same-origin proof" });
+  // 관리 화면 POST 는 같은 출처라는 적극적 증거를 요구한다(Codex 처음 검토 — 판정은 라우터 앞단의 관리자 전용 확인과 같은 함수). 사이트 공통 확인
+  // (csrfOriginAllowed)의 Bearer·same-site·none·머리 없음 예외는 여기서 쓰지 않는다. 사건에는 고정된 경로 이름만 남긴다(Codex 재검토 P1 #9).
+  if (!isGet && !adminSameOriginProofV229154(request, url)) {
+    rememberOpsEvent({ kind: "admin_console_origin_blocked", severity: "warn", path: opsEventPathV229154(path), method, detail: "admin console post without same-origin proof" });
     return csrfRejectedResponse(url, request);
   }
   if (!(await verifyAdminSession(request, env))) return isGet ? redirectResponse(adminLoginLocation(adminConsoleLoginReturnUrlV229154(url))) : redirectResponse("/admin-view");
