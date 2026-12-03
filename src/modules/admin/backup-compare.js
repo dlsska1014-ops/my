@@ -41,6 +41,8 @@ function backupScopeParams(month, householdId) {
 // (모든 달의 거래·예산, 거래 ADMIN_FULL_BACKUP_ROW_LIMIT 건까지)을 따로 두고, 한 달만 담는 단추에는 그 달을 적는다.
 // 모든 가계부를 한꺼번에 담는 백업은 가계부마다 읽기가 다섯 번씩 늘어 요청 한도(50회)에 걸리므로 계속 한 달 단위다.
 // 전체 기간 백업의 요청 수: 가계부 1 + 거래 쪽수(1,000건당 1, 최대 16) + 참여자·예산·정기·분류·적립 5~6.
+// V22.9.153: 거래를 여러 쪽으로 읽으면 읽기 앞뒤 바뀜 표식 2번이 더해진다(한 쪽이면 1번 — fetchStableRowsV229131). 거래는 부속 자료 다음에 읽고,
+// 남은 몫으로 끝까지 읽을 수 없는 크기는 쪽을 읽기 전에 413 으로 알린다(buildBackupPayload).
 const ADMIN_FULL_BACKUP_ROW_LIMIT = 15000;
 // V22.9.79 감사 E-16: 남은 두 가지. (1) 만든 파일이 복구 단계(미리보기·비교·후보 고르기)가 받는 크기(8MB, 글자 수)를 넘으면 받아도 쓸 수 없으므로
 // 만들지 않는다(거래 15,000건이 긴 메모·원문을 가지면 들여쓴 JSON 이 8MB 를 넘을 수 있었다 → 전체 기간 백업은 들여쓰기 없이 만든다).
@@ -73,9 +75,6 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   }
   if (!householdId && selectedHouseholds.length > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX) throw Object.assign(new Error(`가계부 ${selectedHouseholds.length}개를 한 번에 백업할 수 없습니다.`), { code: "too_many_households", count: selectedHouseholds.length, limit: ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX });
   const yearOnly = allMonths && /^20\d{2}$/.test(String(year || "")) ? String(year) : "";
-  const transactions = allMonths
-    ? await fetchAdminRowsRange(env, { householdId, ...(yearOnly ? { start: `${yearOnly}-01-01`, end: `${Number(yearOnly) + 1}-01-01` } : {}), type: "all", limit: ADMIN_FULL_BACKUP_ROW_LIMIT, complete: true, stable: true })
-    : await fetchAdminRows(env, { month, householdId, type: "all", stable: true });
   const membersByHousehold = Object.create(null);
   const budgetsByHousehold = Object.create(null);
   const recurringByHousehold = Object.create(null);
@@ -94,6 +93,13 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
     reservePlansByHousehold[h.id] = await fetchReservePlans(env, h.id, { strict: true });
     if (refundLinksByHousehold) refundLinksByHousehold[h.id] = await fetchRefundLinksForBackup(env, h.id);
   }
+  // V22.9.153 (Codex 처음 검토 P2): 거래는 가계부마다의 부속 자료를 다 읽은 뒤 마지막에 읽는다. 거래 읽기(fetchStableRowsV229131)가 앞 표식의 건수로 이번
+  // 읽기에 드는 호출을 이 요청에 남은 DB 호출 몫과 미리 견줘, 모자라면 쪽을 읽기 전에 ‘너무 크다’(413)로 끝낸다 — 예전 차례(거래 먼저)에서는 바뀜 표식 2번
+  // 때문에 거래를 다 읽은 뒤 부속 자료에서 몫이 떨어져 503 이었다(모든 가계부 5개 한 달 11,001건). 참여자·예산·정기·분류·적립은 거래와 따로 읽는다 —
+  // 차례와 상관없이 같은 시점의 묶음이 아니다.
+  const transactions = allMonths
+    ? await fetchAdminRowsRange(env, { householdId, ...(yearOnly ? { start: `${yearOnly}-01-01`, end: `${Number(yearOnly) + 1}-01-01` } : {}), type: "all", limit: ADMIN_FULL_BACKUP_ROW_LIMIT, complete: true, stable: true })
+    : await fetchAdminRows(env, { month, householdId, type: "all", stable: true });
   // 연도별 백업은 그해 거래와 이어진 연결만 담는다(한쪽이 다른 해에 있으면 그 id 도 그대로 적는다).
   if (refundLinksByHousehold) {
     const txIds = new Set(transactions.map((row) => String(row?.id || "")));
@@ -155,6 +161,20 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   };
 }
 
+// V22.9.153 (Codex 재검토 P2): 관리자 JSON 백업을 ‘너무 커서’ 만들지 않았을 때의 안내 — 요청한 범위, 실제로 넘은 한도(건수 한도는 그 건수, DB 호출 몫,
+// 복구 단계가 받는 8MB), 더 작게 받는 길(이 화면에서 더 나눌 수 없으면 그렇게)을 적는다. 예전에는 한 달 백업도 전체 기간 한도(15,000건)와 ‘연도별
+// 백업’ 을, 8MB 를 넘은 한 달 백업에 ‘달별 백업’ 을 말했다.
+function adminBackupTooLargeMessageV229153({ householdId = "", range = "month", year = "", month = "", error = null, file = false } = {}) {
+  const scope = !householdId ? `모든 가계부의 ${month} 백업` : range === "all" ? (year ? `이 가계부의 ${year}년 백업` : "이 가계부의 전체 기간 백업") : `이 가계부의 ${month} 백업`;
+  const limit = Number(error?.limit);
+  const reason = file ? "파일이 복구 단계가 받는 크기(8MB)를 넘어"
+    : error?.budget || !Number.isFinite(limit) || limit <= 0 ? "거래가 많아 요청 한 번에 읽을 수 있는 양을 넘어" : `거래가 ${numberWithCommas(limit)}건을 넘어`;
+  const next = !householdId ? `백업센터에서 가계부를 하나씩 골라 ‘현재 가계부 ${month}만 백업’으로 받아 주세요.`
+    : range === "all" ? (year ? `백업센터에서 ${year}년의 달을 하나씩 골라 달별 백업으로 받아 주세요.` : "연도별 백업을 이용해 주세요.")
+      : "백업센터에서는 한 달보다 작게 나눠 받을 수 없습니다.";
+  return `${scope}은 ${reason} 만들지 않았습니다.${file ? "" : " 일부만 담긴 파일을 내려보내지 않았습니다."} ${next}`;
+}
+
 async function handleAdminExportJson(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -168,7 +188,9 @@ async function handleAdminExportJson(request, env, url) {
     payload = await buildBackupPayload(env, { month, householdId, range, year: yearParam });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: safeError(err) });
-    if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: `거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘어 한 파일로 만들지 않았습니다. 연도별 백업을 이용해 주세요.` }, 413);
+    // V22.9.153 (Codex 처음 검토 P2): 건수 한도가 아니라 이 요청의 DB 호출 몫 때문에 끝까지 읽을 수 없는 크기(err.budget)는 그 이유와 더 작게 받는 길을 알린다.
+    // V22.9.153 (Codex 재검토 P2): 요청한 범위·실제로 넘은 한도를 함께 적는다(adminBackupTooLargeMessageV229153).
+    if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: adminBackupTooLargeMessageV229153({ householdId, range, year: yearParam, month, error: err }) }, 413);
     // V22.9.131: 대상이 없으면 빈 파일 대신 404, 만드는 동안 거래가 바뀌어 겹치거나 빠질 뻔했으면(다시 읽어도 맞지 않음) 409 다.
     if (err?.code === "backup_household_not_found") return jsonResponse({ ok: false, error: "backup_household_not_found", message: "백업할 가계부를 찾지 못해 파일을 만들지 않았습니다. 삭제됐거나 예전에 저장한 주소일 수 있습니다. 백업센터에서 가계부를 다시 골라 주세요." }, 404);
     if (isRowsChangedDuringReadError(err)) return jsonResponse({ ok: false, error: "backup_rows_changed", message: "백업을 만드는 동안 거래가 바뀌어 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 409);
@@ -179,7 +201,7 @@ async function handleAdminExportJson(request, env, url) {
   const body = JSON.stringify(payload, null, range === "all" ? 0 : 2);
   if (body.length > ADMIN_BACKUP_FILE_MAX_CHARS) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: `file_too_large:${body.length}` });
-    return jsonResponse({ ok: false, error: "backup_too_large", message: `백업 파일이 복구 단계가 받는 크기(8MB)를 넘어 만들지 않았습니다. ${range === "all" && !yearParam ? "연도별 백업" : "달별 백업"}을 이용해 주세요.` }, 413);
+    return jsonResponse({ ok: false, error: "backup_too_large", message: adminBackupTooLargeMessageV229153({ householdId, range, year: yearParam, month, file: true }) }, 413);
   }
   const scope = householdId ? "household" : "all";
   return backupJsonResponse(body, `accountbook_backup_${range === "all" ? `all-months${yearParam ? `_${yearParam}` : ""}` : month}_${scope}.json`);

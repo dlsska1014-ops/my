@@ -3,9 +3,11 @@ import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { safeError } from "../runtime/leases.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import { checkAdminPassword, verifyAdminSession } from "../auth/crypto-admin-session.js";
-import { adminCsvChangedResponse } from "../import/flexible-import-parser.js";
 import {
-  fetchAdminHouseholds, fetchAdminRows, isRowsChangedDuringReadError,
+  adminCsvChangedResponse, adminCsvTooLargeResponse,
+} from "../import/flexible-import-parser.js";
+import {
+  fetchAdminHouseholds, fetchAdminRows, isRowLimitExceededError, isRowsChangedDuringReadError,
 } from "../data/households-members-rows.js";
 import { safeArray, safeObject, selectAdminFileHousehold } from "./backup-compare.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
@@ -42,7 +44,9 @@ function importHistoryBatchKey(row) {
 }
 
 async function fetchImportHistoryRows(env, { month, householdId, stable = false }) {
-  const rows = await fetchAdminRows(env, { month, householdId, type: "all", stable });
+  // V22.9.153 (Codex 처음 검토 P2): 파일(stable)은 가져온 기록만 DB 조건으로 줄여 읽는다(fetchAdminRows importSourcesOnly) — 가져온 기록이 아닌 기록이
+  // 읽는 사이 바뀌어도 ‘바뀌었다’ 로 끝나지 않게. 판정은 아래 isBackupImportSource 그대로다.
+  const rows = await fetchAdminRows(env, { month, householdId, type: "all", stable, importSourcesOnly: true });
   return rows.filter((r) => isBackupImportSource(r.source));
 }
 
@@ -103,6 +107,7 @@ async function handleImportHistoryCsv(request, env, url) {
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, householdId, history: true });
     throw error;
   }
   const header = ["created_at", "transaction_date", "type", "amount", "category", "memo", "payment_method", "source", "id"];

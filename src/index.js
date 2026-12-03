@@ -1071,6 +1071,9 @@ const KAKAO_NLU_MARKS_V229148 = Object.freeze({
   // 줄은 메모 ‘서버 오류 수리비’ 에 오류로 셌다(V148:C-46). 그런 답은 만든 곳이 결과를 적는다. 이 둘은 이름(intent)을 바꾸지 않는다(빈 이름 —
   // skill-handler.js metricIntent 는 빈 표시 이름을 건너뛴다).
   flow_question: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
+  // V22.9.153(Codex 검토 P2): 저장 직전 안전망이 저장하지 않고 되묻는 답(kakao/request-guards.js kakaoRecordGuardReplyV229120 — 예전 종류와 V22.9.153 의 새 종류 모두).
+  // 앞 판들은 글로 읽어 ‘?’·고르는 말이 없는 안전망 답을 ok 로 셌다. 이름은 바꾸지 않는다(기록으로 읽힌 글이면 TRANSACTION 그대로).
+  record_guard: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
   handled: Object.freeze({ intent: "", result: "ok", reason: "handled" }),
   // V22.9.148(6차 고침 중 찾은 것 — V148:C-73): 기록을 지우지 못한 답(저장소 거절·되돌릴 준비 실패)과 지웠는지 모르는 답은 저장 실패·결과 모름과 같이 센다
   // (kakao/edit-session-v4.js kakaoEditDeleteFailedReplyV229148). 앞 판들은 글에 ‘저장하지 못했어요’·‘저장 확인이 지연’ 이 없어 ok 로 셌다.
@@ -3944,7 +3947,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.152-NAMES-REAUTH";
+const APP_VERSION = "V22.9.153-PARSE-BACKUP";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5602,6 +5605,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-03", versions: ["V22.9.153"], title: "카톡 기록 해석과 백업 고침", items: [
+    "카톡으로 ‘점심 9000원 결제 안 했어’처럼 하지 않았다는 말을 보내면 기록하지 않고 다시 묻게 했습니다.",
+    "‘삼성카드 1230 결제 5000원’처럼 카드 끝 네 자리가 금액에 더해지던 것을 고쳤습니다.",
+    "하려던 금액·여러 번 낸 금액·할인 전 가격이나 날짜 말이 둘인 문장은 저장하지 않고 다시 묻게 했습니다.",
+    "백업을 내려받는 동안 기록이 바뀐 흔적이 보이면 다시 읽고, 끝내 확인하지 못하면 파일을 만들지 않게 했습니다.",
+    "백업을 가져올 때 나간 분의 기록이 이름이 같은 다른 분 앞으로 저장되지 않게 했습니다.",
+  ] },
   { date: "2026-12-03", versions: ["V22.9.152"], title: "단톡방 이름 번호와 카카오 본인 확인 고침", items: [
     "단톡방에서 한 분이 이름을 바꿔도 다른 분의 ‘카카오사용자 2’ 같은 번호는 그대로 두게 했습니다.",
     "이미 이름을 바꾼 분이 있는 방은 이번에 한 번, 번호가 들어온 순서대로 다시 맞춰졌습니다.",
@@ -21064,7 +21074,10 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
       detailed.row._import_warnings = [...alignmentWarnings, ...safeArray(detailed.row._import_warnings)];
     }
     result.rows.push(detailed.row);
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [] });
+    // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
+    // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
+    const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -21093,6 +21106,21 @@ function adminCsvChangedResponse() {
   return htmlResponse('<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 다시 받기</title><p>거래가 바뀌어 CSV 파일을 만들지 않았습니다. 잠시 뒤 다시 시도해 주세요.</p></html>', 409);
 }
 
+// V22.9.153 (Codex 처음 검토 P2): 거래가 많아 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없으면(읽기 앞뒤 바뀜 표식이 몫을 두 번 더 쓴다) 쪽을 읽기 전에
+// 끝내고 이렇게 알린다. 예전에는 읽다가 몫이 떨어져 500 이었다.
+// V22.9.153 (Codex 재검토 P2): 요청한 범위(가계부·달 또는 날짜)와 넘은 한도를 적고, 그 화면에서 아직 고르지 않은 것만 골라 좁히라고 한다. 가져오기 이력
+// CSV(history)는 가계부와 달만 읽으므로 날짜를 권하지 않는다. 더 나눌 것이 없으면 그렇게 말한다. 날짜는 꼴이 맞을 때만 적는다(주소의 글을 그대로 싣지 않는다).
+function adminCsvTooLargeResponse({ error = null, month = "", date = "", householdId = "", history = false } = {}) {
+  const limit = Number(error?.limit);
+  const reason = error?.budget || !Number.isFinite(limit) || limit <= 0 ? "한 번에 읽을 수 있는 양을 넘어" : `${numberWithCommas(limit)}건을 넘어`;
+  const day = !history && /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? String(date) : "";
+  const period = day || (!history && date ? "고른 날짜" : /^\d{4}-\d{2}$/.test(String(month || "")) ? String(month) : "고른 달");
+  const scope = `${householdId ? "고른 가계부" : "모든 가계부"}의 ${period} ${history ? "가져오기 기록이" : "거래가"}`;
+  const narrow = [!householdId ? "가계부" : "", !history && !date ? "날짜" : ""].filter(Boolean);
+  const next = narrow.length ? `${narrow.join("나 ")}를 골라 범위를 좁혀 다시 받아 주세요.` : `이 화면에서는 가계부 하나의 ${history ? "한 달" : "하루"}보다 작게 나눠 받을 수 없습니다.`;
+  return htmlResponse(`<!doctype html><html lang="ko"><meta charset="utf-8"><title>CSV 나눠 받기</title><p>${scope} ${reason} CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. ${next}</p></html>`, 413);
+}
+
 async function handleAdminCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -21107,6 +21135,7 @@ async function handleAdminCsv(request, env, url) {
   try { rows = await fetchAdminRows(env, { month, householdId, type, date, q, quality, category, payment_method: paymentMethod, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, date, householdId });
     throw error;
   }
   const header = ["date", "type", "amount", "category", "memo", "payment_method", "source", "raw_text"];
@@ -21454,11 +21483,20 @@ function isRowLimitExceededError(error) {
   return error?.code === "row_limit_exceeded";
 }
 
+// V22.9.153 (Codex 처음 검토 P2): 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없는 크기(fetchStableRowsV229131 이 쪽을 읽기 전에 낸다). 한도 오류와 같은
+// 코드라 백업 호출부가 ‘너무 커서 만들지 않았다 — 범위를 좁혀라’ 로 알린다. budget 으로 한도(건수) 오류와 가른다.
+// V22.9.153 (Codex 재검토): 건수를 모른 채 몫이 떨어졌으면(표식도 읽지 못함) rows 는 null 이다.
+function rowBudgetExceededError(rows) {
+  return Object.assign(new Error(`${rows === null ? "조회 결과를" : `조회 결과 ${rows}건을`} 이 요청의 DB 호출 몫 안에서 끝까지 읽을 수 없습니다. 기간을 나눠 조회해 주세요.`), { name: "RowLimitExceededError", code: "row_limit_exceeded", limit: null, rows, budget: true });
+}
+
 // pageSize를 서버의 PostgREST `max-rows`보다 크게 잡으면 페이지가 짧게 돌아오고
 // 아래 `page.length < remaining` 판정이 이를 데이터 끝으로 오인해 조용히 잘린다.
 // 그래서 기존 클램프 상한(1000)을 넘기지 않는 범위에서만 기본값을 올린다.
 // 1000을 초과하려면 운영 PostgREST의 max-rows 설정을 먼저 확인해야 한다.
-async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, maxRows = 100000, analysisReceipt = false } = {}) {
+// V22.9.153 (Codex 재검토 P2): expectTotal — 바뀜 표식의 정확한 건수를 알고 읽을 때(fetchStableRowsV229131) 쪽의 정확한 건수가 그와 다르거나 그 쪽을 믿을 수
+// 없으면(건수 없음·범위 어긋남) 다음 쪽을 읽지 않는다. 어차피 다시 읽을 읽기라 남은 쪽만큼의 호출 몫을 아낀다(receipt 는 그때까지 본 대로).
+async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, maxRows = 100000, analysisReceipt = false, expectTotal = null } = {}) {
   const parsed = new URL(String(path || ""), "https://postgrest.local");
   parsed.searchParams.delete("limit");
   parsed.searchParams.delete("offset");
@@ -21511,6 +21549,7 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
     if (!page.length) break;
     rows.push(...page);
     offset += page.length;
+    if (analysisReceipt && expectTotal !== null && (receipt.status !== "complete" || receipt.total !== expectTotal)) break;
     if (page.length < remaining) {
       if (analysisReceipt && receipt.total !== null && offset < receipt.total) uncertain("response-cap");
       break;
@@ -21539,10 +21578,45 @@ async function fetchPostgrestRows(env, path, { pageSize = 1000, limit = null, ma
 // 쪽마다 정확한 전체 건수를 함께 받아(분석 화면이 쓰는 receipt — 호출 수는 그대로) 건수가 달라지거나 같은 id 가 다시 오면 처음부터 다시 읽는다.
 // attempts 번 모두 어긋나면 rows_changed_during_read 오류를 낸다 — 겹치거나 빠진 파일을 온전한 백업처럼 내려보내지 않는다.
 //  - complete: 건수·범위·id 가 모두 맞았다. unknown: 서버가 건수를 주지 않았다(겹친 id 는 없다) — 견줄 것이 없어 예전처럼 받는다.
+//    (V22.9.153: unknown 은 더 받지 않는다 — 아래 V22.9.153 절.)
 //  - inconsistent(건수·범위가 달라짐, 같은 id)·response-cap(쪽이 서버 한도로 짧게 옴)·limit: 다시 읽는다.
 //  - 쪽을 넘기는 사이 기록이 지워져 다음 쪽의 시작이 전체 건수를 넘으면 PostgREST 가 416 으로 답한다 — 바뀐 것으로 보고 다시 읽는다.
 //  - 다시 읽는 중에 이 요청의 DB 호출 몫(기본 50)이 떨어지면 같은 오류로 끝낸다(쪽이 스물 몇을 넘는 가계부가 읽는 사이 바뀐 경우).
 // 한 쪽으로 끝나는 조회는 읽기 한 번이라 어긋날 수 없다. 한도(maxRows)를 넘는 오류(row_limit_exceeded)와 그 밖의 오류는 그대로 올린다.
+// V22.9.153 (점검 2026-12-02 4번): 건수·범위·id 만 보면 건수가 그대로인 바뀜을 놓쳤다 — 1,001건에서 첫 쪽을 읽은 뒤 다른 구성원이 첫 쪽의 기록 하나를
+// 지우고 지난 날짜 기록 하나를 더하면, 지운 기록과 새 기록이 함께 담기고 내내 있던 기록 한 건이 빠진 1,001줄 파일이 200 으로 나갔다. 앞 쪽과 뒤 쪽의
+// 기록을 하나씩 고친 경우도 어느 시점과도 맞지 않는 파일이었다. 그래서 여러 쪽을 읽을 때는 읽기 앞뒤에 ‘바뀜 표식’(stableReadMarkV229153)을 한 번씩
+// 읽어 견주고, 다르면 처음부터 다시 읽는다(뒤 표식이 다음 읽기의 앞 표식이다).
+// V22.9.153 (Codex 처음 검토): 표식은 같은 조건의 정확한 전체 건수와 마지막으로 바뀐 K줄(STABLE_READ_MARK_ROWS_V229153 — updated_at 이 늦은 차례, 같으면
+// id 가 큰 차례)의 id·updated_at 차례다. 처음 고친 판은 맨 위 한 줄만 견줘 ① 건수를 주지 않는 서버에서 지우기만 한 바뀜, ② 지금 최댓값과 같은 updated_at
+// 에 id 가 더 작은 새 기록, ③ 먼저 시작해 늦게 끝난 쓰기(앞 표식의 최댓값보다 이른 updated_at)를 지움과 함께 놓쳤고, ④ 앞 표식이 1,001건이어도 건수 없는
+// 짧은 첫 응답(500줄)을 그대로 돌려줬다. 이제
+//  - 여러 쪽 읽기는 앞뒤 표식과 모든 쪽이 정확한 건수를 줄 때만 돌려준다. 건수가 없으면 확인할 수 없어 다시 읽고, 끝내 같은 오류(rows_changed_during_read)다.
+//  - 한 쪽으로 끝난 읽기는 그 응답 자체가 정확한 건수로 온전함을 보였을 때(complete — 건수 = 받은 줄 수)만 바로 돌려준다. V22.9.153 (Codex 재검토 P1):
+//    건수가 빠진 응답은 앞 표식의 건수와 받은 줄 수가 같아도 뒤 표식으로 다시 확인한다 — 앞 표식(500건) 뒤에 한 건이 더해지고 응답이 건수 없이 최신 500줄만
+//    오면, 내내 있던 기록 한 건이 빠진 500줄 파일이 200 이었다.
+//  - 표식의 건수도 쪽처럼 정확한 건수일 때만 쓴다(Preference-Applied 가 count=exact 가 아니면 — planned·estimated — 건수가 없는 것으로 본다. 그 머리가
+//    아예 없으면 쪽과 같이 청한 대로 정확한 건수로 받는다). 건수 없는 앞 표식으로는 쪽을 읽지 않는다(아래 호출).
+//  - 새 기록의 updated_at 은 넣는 트랜잭션이 시작한 시각(DB 기본값 now())이고, 고칠 때마다 트리거(set_transactions_updated_at — 같은 now())가 그 시각으로
+//    바꾸며, 지우면 건수가 준다. 앱 코드와 DB 함수는 이 칸을 직접 적지 않는다(2026-12-03 확인: 거래 쓰기 — 웹·카카오 저장, 고침 RPC·PATCH, 되살리기,
+//    가져오기 RPC, 정기 반영, 사용자 합치기 — 는 기본값·트리거만 받고, 앱은 updated_at 을 쓰기 조건 eq 로만 쓴다). 읽는 사이 끝난 더함·고침은 뒤 표식의
+//    K줄 안에 들면 차례가 달라 보이고, 지움과 더함이 짝지어 건수가 그대로여도 더함 쪽이 K줄 안에서 보인다. 한 트랜잭션에서 함께 쓴 줄(가져오기·정기 반영)은
+//    같은 시각이라 id 차례로 놓인다.
+//  - 남는 틈(코드로 막지 않는다 — 그래서 ‘어느 한 시점과 꼭 맞다’ 고 장담하지 않는다. 막으려면 한 스냅숏에서 읽는 DB 함수나 커밋 차례가 보장되는 변경
+//    번호가 있어야 한다 — DB 변경이라 남음): 같은 조건(가계부·기간)에 쓰는 트랜잭션이 앞 표식을 읽기 전에 시작해 앞 표식 뒤에 커밋되고, 그 사이 같은
+//    조건에서 나중에 시작해 먼저 커밋된 쓰기가 K줄 이상 있으면 그 쓰기의 updated_at 은 마지막으로 바뀐 K줄보다 이르다 — 뒤 표식의 K줄 밖이라 보이지 않는다.
+//    그 쓰기가 고침이거나 같은 수의 지움과 짝지으면 건수도 그대로라, 지운 기록이 담기고 내내 있던 기록이 빠진 파일이 200 일 수 있다. 쓰기 하나는 요청
+//    하나의 트랜잭션(ms 단위)이고 가져오기는 한 번에 1,000줄까지 한 트랜잭션이라, 한 가계부에서 백업을 읽는 사이에 긴 쓰기와 K줄 넘는 다른 쓰기가 겹칠 때만
+//    생긴다. 같은 마이크로초에 따로 시작한 쓰기가 K줄 넘게 같은 시각을 가질 때도 같다. 관리자 JSON 백업의 참여자·예산·정기·분류·적립은 거래와 따로
+//    읽는다(같은 시점의 묶음이 아니다).
+//  - 호출: 표식은 K줄짜리 조회 한 번이다(20줄 ≈ 2KB, 쪽 1,000줄의 약 0.5%). 한 쪽으로 끝나면 앞 표식 1번만 더(건수가 빠진 응답이면 뒤 표식 1번 더),
+//    여러 쪽이면 앞뒤 표식 2번을 더 부른다. 다시 읽을 때마다 모든 쪽 + 뒤 표식 1번이다. 앞 표식의 정확한 건수로 이번 읽기에 드는 호출(쪽 + 뒤 표식)을 미리
+//    세어, 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 끝낸다. 몫이 모자라 끝날 때는 그 크기를 처음부터 읽어도 이 요청의 몫을 넘으면 ‘너무
+//    크다’(rowBudgetExceededError — 호출부가 범위를 좁혀 달라고 알린다), 아니면 ‘읽는 사이 바뀌었다’(status budget)다. 한도(maxRows)를 넘는 건수도 쪽을
+//    읽기 전에 같은 한도 오류로 끝낸다. V22.9.153 (Codex 재검토 P2): 쪽의 정확한 건수가 앞 표식과 다르면 그 쪽에서 멈추고(expectTotal) 새 건수로 남은 몫을
+//    다시 센다 — 예전에는 44,000건 표식 뒤 한 건이 늘면 45쪽을 다 읽은 뒤 뒤 표식에서 몫이 떨어져 500 이었다. 건수 없는 앞 표식이면 쪽을 읽지 않고 표식만
+//    다시 읽는다 — 예전에는 표식의 건수 머리만 빠진 46,001건을 끝까지 읽다가 500 이었다. 그 밖에 이 읽기 안에서 몫이 떨어지면 같은 두 오류로 바꿔 올린다
+//    (부르는 곳의 일반 오류 화면으로 가지 않는다).
 function rowsChangedDuringReadError(status = "") {
   return Object.assign(new Error("조회하는 동안 기록이 바뀌어 전체를 한 번에 읽지 못했습니다. 잠시 후 다시 시도해 주세요."), { name: "RowsChangedDuringReadError", code: "rows_changed_during_read", status });
 }
@@ -21551,22 +21625,120 @@ function isRowsChangedDuringReadError(error) {
   return error?.code === "rows_changed_during_read";
 }
 
+// V22.9.153 (Codex 처음 검토): 바뀜 표식이 읽는 ‘마지막으로 바뀐 줄’ 수(K). 한 줄이면 같은 시각·더 작은 id 의 새 기록과 늦은 커밋이 맨 위 줄 밑에 숨었다.
+// 20줄이면 그런 쓰기는 그보다 늦게 시작해 먼저 끝난 줄이 20줄 이상일 때만 숨는다 — 한 가계부에서 한 쓰기가 진행되는 몇 ms 사이에 따로 끝나는 쓰기는 그만큼
+// 없고, 남는 것은 긴 쓰기(1,000줄 가져오기 등)가 끝나기 전에 같은 가계부에서 20줄 넘게 따로 쓰고 끝난 경우뿐이다(위 ‘남는 틈’ — 숨은 쓰기가 고침이거나 같은
+// 수의 지움과 짝질 때만 건수까지 같다). 응답은 20줄 ≈ 2KB 라 해석 비용도 작다.
+const STABLE_READ_MARK_ROWS_V229153 = 20;
+
+// V22.9.153: 바뀜 표식 — path 와 같은 조건(가계부·기간·구분)의 정확한 전체 건수와, 마지막으로 바뀐 K줄의 id·updated_at 차례(updated_at 이 늦은 차례,
+// 같으면 id 가 큰 차례). 서버가 건수를 주지 않거나 건수와 받은 줄(범위)이 맞지 않으면 total 은 null 이다 — 그런 표식으로는 어떤 읽기도 확인하지 않는다.
+// V22.9.153 (Codex 재검토): 쪽(fetchPostgrestRows)과 같이 Range-Unit·Preference-Applied·상태도 본다 — 추정 건수(count=planned·estimated)도 null 이다.
+// 예전에는 count=planned 의 60,100 을 믿고 실제로는 1,001건인 백업을 ‘너무 크다’ 로 끝냈다.
+async function stableReadMarkV229153(env, path) {
+  const parsed = new URL(String(path || ""), "https://postgrest.local");
+  parsed.searchParams.set("select", "id,updated_at");
+  parsed.searchParams.set("order", "updated_at.desc,id.desc");
+  parsed.searchParams.set("limit", String(STABLE_READ_MARK_ROWS_V229153));
+  parsed.searchParams.delete("offset");
+  const response = await supabase(env, `${parsed.pathname}${parsed.search}`, { method: "GET", analysisGetResponse: true, headers: { prefer: "count=exact" } });
+  const data = response?.data;
+  if (!Array.isArray(data)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
+  const meta = response.meta || {};
+  const match = String(meta.contentRange || "").match(/^(?:(\d+)-(\d+)|\*)\/(\d+)$/);
+  let total = match ? Number(match[3]) : null;
+  if (total !== null && (!Number.isSafeInteger(total) || data.length !== Math.min(total, STABLE_READ_MARK_ROWS_V229153) ||
+      (data.length ? Number(match[1]) !== 0 || Number(match[2]) !== data.length - 1 : match[1] != null) ||
+      (meta.rangeUnit && meta.rangeUnit !== "items") || (meta.preferenceApplied && /count=(?!exact\b)/i.test(meta.preferenceApplied)) ||
+      ![200, 206].includes(meta.status))) total = null;
+  return { total, seq: data.map((row) => `${String(row?.id ?? "")}|${String(row?.updated_at ?? "")}`).join("\n") };
+}
+
+function sameStableReadMarkV229153(before, after) {
+  return !!before && !!after && before.total !== null && before.total === after.total && before.seq === after.seq;
+}
+
 async function fetchStableRowsV229131(env, path, { maxRows = 100000, attempts = 3 } = {}) {
   let status = "";
-  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
-    let result;
-    try { result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true }); }
-    catch (err) {
-      // 다시 읽다가 이 요청의 DB 호출 몫이 떨어지면(쪽이 많은 가계부) 오류 화면 대신 ‘바뀌어서 만들지 못했다’ 로 알린다. 첫 읽기의 몫 부족은 예전처럼 그대로 올린다.
-      if (attempt > 1 && String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") throw rowsChangedDuringReadError("budget");
-      if (!/^Supabase 416\b/.test(String(err?.message || ""))) throw err;
-      status = "range";
-      continue;
+  let mark = null;
+  // V22.9.153 (Codex 재검토 P2): 몫이 모자라 끝날 때 ‘너무 크다’ 와 ‘읽는 사이 바뀌었다’ 를 가르려고, 마지막으로 본 정확한 건수(known)와 이 읽기에서 바뀜을
+  // 본 적이 있는지(changed)를 둔다. 이 요청에 남은 몫은 읽기를 시작할 때(startLeft)와 지금(left) 둘로 본다.
+  let known = null;
+  let changed = false;
+  const hardMax = Math.max(1000, Math.floor(Number(maxRows || 100000)));
+  const budget = env?.__AB_DB_BUDGET;
+  const left = () => (budget ? budget.limit - Math.max(0, Number(budget.reserved || 0)) - budget.used : Infinity);
+  const startLeft = left();
+  const pagesOf = (total) => Math.max(1, Math.ceil(total / 1000));
+  // 표식 다음에 드는 호출: 쪽 + 여러 쪽이면 뒤 표식.
+  const readCost = (total) => pagesOf(total) + (pagesOf(total) > 1 ? 1 : 0);
+  // 그 크기를 처음부터(앞 표식부터) 읽어도 이 요청의 몫을 넘으면 ‘너무 크다’ — 범위를 좁혀야 한다. 아니면 ‘읽는 사이 바뀌었다’ — 잠시 뒤 다시 받으면 된다.
+  // 건수를 모른 채(바뀜도 못 본 채) 몫이 떨어졌으면 표식도 읽지 못한 것이라 ‘너무 크다’ 다(모든 가계부 백업처럼 거래 앞에서 몫을 쓴 요청).
+  const outOfBudget = (total) => (total !== null && 1 + readCost(total) > startLeft) || (total === null && !changed)
+    ? rowBudgetExceededError(total) : rowsChangedDuringReadError("budget");
+  try {
+    for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
+      if (!mark) mark = await stableReadMarkV229153(env, path);
+      // V22.9.153 (Codex 재검토 P2): 건수 없는(추정 건수 포함) 표식으로는 이번 읽기에 드는 호출을 셀 수도, 끝난 뒤 견줄 수도 없다 — 쪽을 읽지 않고 표식만
+      // 다시 읽는다. 끝내 건수가 없으면 ‘읽는 사이 바뀌었다’ 와 같은 오류로 끝난다(파일을 만들지 않는다).
+      if (mark.total === null) {
+        status = "unknown";
+        mark = null;
+        continue;
+      }
+      known = mark.total;
+      // V22.9.153 (Codex 처음 검토 P2): 앞 표식의 정확한 건수로 미리 본다. 한도(maxRows)를 넘으면 쪽을 읽지 않고 예전과 같은 한도 오류로, 이번 읽기에 드는
+      // 호출(쪽 + 여러 쪽이면 뒤 표식)이 이 요청의 DB 호출 몫에 남은 것보다 많으면 쪽을 읽기 전에 끝낸다(outOfBudget).
+      if (mark.total > hardMax) throw rowLimitExceededError(hardMax);
+      if (readCost(mark.total) > left()) throw outOfBudget(mark.total);
+      let result;
+      try { result = await fetchPostgrestRows(env, path, { maxRows, analysisReceipt: true, expectTotal: mark.total }); }
+      catch (err) {
+        if (!/^Supabase 416\b/.test(String(err?.message || ""))) throw err;
+        status = "range";
+        changed = true;
+        mark = null;
+        continue;
+      }
+      const { rows, receipt } = result;
+      if (receipt.total !== null && receipt.total !== mark.total) {
+        // V22.9.153 (Codex 재검토 P2): 쪽의 정확한 건수가 앞 표식과 다르다 — 그 사이 바뀌었다(fetchPostgrestRows 는 그 쪽에서 멈췄다). 그 한 응답이 정확한
+        // 건수로 전부였으면 한 시점의 전부다. 아니면 새 건수로 한도·남은 몫을 다시 보고 처음부터 다시 읽는다.
+        changed = true;
+        known = receipt.total;
+        if (receipt.status === "complete" && receipt.pages <= 1) return rows;
+        if (receipt.total > hardMax) throw rowLimitExceededError(hardMax);
+        if (1 + readCost(receipt.total) > left()) throw outOfBudget(receipt.total);
+        status = "changed";
+        mark = null;
+        continue;
+      }
+      // 한 쪽으로 끝났고 그 응답이 정확한 건수로 온전함을 보였으면(complete) 그 한 번의 SELECT 가 한 시점이다 — 뒤 표식을 읽지 않는다.
+      if (receipt.status === "complete" && receipt.pages <= 1) return rows;
+      // V22.9.153 (Codex 처음 검토): 여러 쪽은 모든 쪽과 앞 표식이 정확한 건수를 줄 때만 확인할 수 있다. V22.9.153 (Codex 재검토 P1): 건수가 빠진 한 쪽 응답은
+      // 받은 줄 수가 앞 표식의 건수와 같을 때만 뒤 표식으로 확인한다. 그 밖(건수 없는 여러 쪽·범위 어긋남·잘린 응답)은 뒤 표식을 읽지 않고 다시 읽는다.
+      const checkable = receipt.status === "complete" || (receipt.status === "unknown" && receipt.pages <= 1 && rows.length === mark.total);
+      if (!checkable) {
+        if (receipt.status === "inconsistent") changed = true;
+        status = receipt.status;
+        mark = null;
+        continue;
+      }
+      const after = await stableReadMarkV229153(env, path);
+      // 앞뒤 표식(정확한 건수·마지막으로 바뀐 K줄)이 같고 받은 줄 수가 그 건수와 같을 때만 돌려준다. 다르면 그 사이 누가 더하거나 고치거나 지웠다 —
+      // 처음부터 다시 읽는다(뒤 표식이 다음 읽기의 앞 표식이다).
+      if (sameStableReadMarkV229153(mark, after) && rows.length === mark.total) return rows;
+      if (after.total !== null) { changed = true; known = after.total; }
+      status = receipt.status === "complete" ? "changed" : "unknown";
+      mark = after;
     }
-    if (result.receipt.status === "complete" || result.receipt.status === "unknown") return result.rows;
-    status = result.receipt.status;
+    throw rowsChangedDuringReadError(status);
+  } catch (err) {
+    // V22.9.153 (Codex 재검토 P2): 이 읽기 안에서 DB 호출 몫이 떨어지면(뒤 표식·다시 읽기·조회 재시도) 부르는 곳이 알리는 두 오류로 바꾼다 — 예전에는 첫
+    // 읽기의 몫 부족이 그대로 올라가 500 이었다.
+    if (String(err?.code || "") !== "supabase_subrequest_budget_before_dispatch") throw err;
+    throw outOfBudget(known);
   }
-  throw rowsChangedDuringReadError(status);
 }
 
 // 분석 화면용 범위 조회. 한도+1건을 받아 잘렸는지 함께 돌려준다. 합계·리포트·백업에는 쓰지 않는다(QA B05).
@@ -21789,7 +21961,12 @@ function renderSpenderOptions(members = [], selected = "", blankLabel = "지출�
 }
 
 // V22.9.131: stable — 백업 파일용(fetchStableRowsV229131). 화면·합계는 예전 그대로 읽는다.
-async function fetchAdminRows(env, { month, householdId, type = "all", date = "", q = "", quality = "all", category = "", payment_method = "", stable = false }) {
+// V22.9.153 (Codex 처음 검토 P2): 백업 파일(stable)은 DB 조건으로 같게 옮길 수 있는 거름을 쪽·바뀜 표식이 함께 쓰는 조건에 넣는다 — 거른 뒤 남지 않을
+// 기록이 읽는 사이 바뀌어도 ‘바뀌었다’ 로 다시 읽거나 끝나지 않게. 분류·결제수단 하나와 꼭 같음(eq)은 그대로 옮기고, 가져오기 이력(importSourcesOnly)은
+// source 의 넓은 조건(like 의 ‘_’ 는 아무 한 글자 — 더 많이 맞을 뿐)으로 줄인 뒤 아래에서 예전 판정으로 다시 거른다. 남음: 검색어(q — 여러 칸을 이은 글에서
+// 대소문자 없이 찾는다·PostgREST 조건 글자 이스케이프)·‘__missing’(빈 칸·앞뒤 공백·‘기타’ 등 여러 말)·정리 상태(quality)는 같은 뜻의 DB 조건으로 옮길 수
+// 없어 예전처럼 읽은 뒤 거른다 — 그런 관리자 CSV 는 걸러지지 않는 기록이 바뀌어도 다시 읽는다.
+async function fetchAdminRows(env, { month, householdId, type = "all", date = "", q = "", quality = "all", category = "", payment_method = "", stable = false, importSourcesOnly = false }) {
   const start = `${month}-01`;
   const end = nextMonthStart(month);
   const params = new URLSearchParams();
@@ -21799,6 +21976,11 @@ async function fetchAdminRows(env, { month, householdId, type = "all", date = ""
   if (householdId) params.set("household_id", `eq.${householdId}`);
   if (type === "income" || type === "expense") params.set("type", `eq.${type}`);
   if (date) params.set("transaction_date", `eq.${date}`);
+  // 빈칸이 든 값은 옮기지 않는다 — 쪽 읽기가 주소를 다시 만들 때 빈칸이 ‘+’ 로 적혀(URLSearchParams) 서버마다 읽는 법이 다를 수 있다. 그런 값은 예전처럼
+  // 읽은 뒤 거른다(아래 거름은 어느 쪽이든 그대로 한 번 더 건다).
+  if (stable && category && category !== "__missing" && !/\s/.test(category)) params.set("category", `eq.${category}`);
+  if (stable && payment_method && payment_method !== "__missing" && !/\s/.test(payment_method)) params.set("payment_method", `eq.${payment_method}`);
+  if (stable && importSourcesOnly) params.set("or", "(source.like.*backup_import_*,source.eq.my_import)");
   params.set("order", "transaction_date.desc,created_at.desc,id.desc");
   let rows = stable ? await fetchStableRowsV229131(env, `/rest/v1/transactions?${params.toString()}`) : await fetchPostgrestRows(env, `/rest/v1/transactions?${params.toString()}`);
   const needle = String(q || "").trim().toLowerCase();
@@ -22525,6 +22707,8 @@ function backupScopeParams(month, householdId) {
 // (모든 달의 거래·예산, 거래 ADMIN_FULL_BACKUP_ROW_LIMIT 건까지)을 따로 두고, 한 달만 담는 단추에는 그 달을 적는다.
 // 모든 가계부를 한꺼번에 담는 백업은 가계부마다 읽기가 다섯 번씩 늘어 요청 한도(50회)에 걸리므로 계속 한 달 단위다.
 // 전체 기간 백업의 요청 수: 가계부 1 + 거래 쪽수(1,000건당 1, 최대 16) + 참여자·예산·정기·분류·적립 5~6.
+// V22.9.153: 거래를 여러 쪽으로 읽으면 읽기 앞뒤 바뀜 표식 2번이 더해진다(한 쪽이면 1번 — fetchStableRowsV229131). 거래는 부속 자료 다음에 읽고,
+// 남은 몫으로 끝까지 읽을 수 없는 크기는 쪽을 읽기 전에 413 으로 알린다(buildBackupPayload).
 const ADMIN_FULL_BACKUP_ROW_LIMIT = 15000;
 // V22.9.79 감사 E-16: 남은 두 가지. (1) 만든 파일이 복구 단계(미리보기·비교·후보 고르기)가 받는 크기(8MB, 글자 수)를 넘으면 받아도 쓸 수 없으므로
 // 만들지 않는다(거래 15,000건이 긴 메모·원문을 가지면 들여쓴 JSON 이 8MB 를 넘을 수 있었다 → 전체 기간 백업은 들여쓰기 없이 만든다).
@@ -22557,9 +22741,6 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   }
   if (!householdId && selectedHouseholds.length > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX) throw Object.assign(new Error(`가계부 ${selectedHouseholds.length}개를 한 번에 백업할 수 없습니다.`), { code: "too_many_households", count: selectedHouseholds.length, limit: ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX });
   const yearOnly = allMonths && /^20\d{2}$/.test(String(year || "")) ? String(year) : "";
-  const transactions = allMonths
-    ? await fetchAdminRowsRange(env, { householdId, ...(yearOnly ? { start: `${yearOnly}-01-01`, end: `${Number(yearOnly) + 1}-01-01` } : {}), type: "all", limit: ADMIN_FULL_BACKUP_ROW_LIMIT, complete: true, stable: true })
-    : await fetchAdminRows(env, { month, householdId, type: "all", stable: true });
   const membersByHousehold = Object.create(null);
   const budgetsByHousehold = Object.create(null);
   const recurringByHousehold = Object.create(null);
@@ -22578,6 +22759,13 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
     reservePlansByHousehold[h.id] = await fetchReservePlans(env, h.id, { strict: true });
     if (refundLinksByHousehold) refundLinksByHousehold[h.id] = await fetchRefundLinksForBackup(env, h.id);
   }
+  // V22.9.153 (Codex 처음 검토 P2): 거래는 가계부마다의 부속 자료를 다 읽은 뒤 마지막에 읽는다. 거래 읽기(fetchStableRowsV229131)가 앞 표식의 건수로 이번
+  // 읽기에 드는 호출을 이 요청에 남은 DB 호출 몫과 미리 견줘, 모자라면 쪽을 읽기 전에 ‘너무 크다’(413)로 끝낸다 — 예전 차례(거래 먼저)에서는 바뀜 표식 2번
+  // 때문에 거래를 다 읽은 뒤 부속 자료에서 몫이 떨어져 503 이었다(모든 가계부 5개 한 달 11,001건). 참여자·예산·정기·분류·적립은 거래와 따로 읽는다 —
+  // 차례와 상관없이 같은 시점의 묶음이 아니다.
+  const transactions = allMonths
+    ? await fetchAdminRowsRange(env, { householdId, ...(yearOnly ? { start: `${yearOnly}-01-01`, end: `${Number(yearOnly) + 1}-01-01` } : {}), type: "all", limit: ADMIN_FULL_BACKUP_ROW_LIMIT, complete: true, stable: true })
+    : await fetchAdminRows(env, { month, householdId, type: "all", stable: true });
   // 연도별 백업은 그해 거래와 이어진 연결만 담는다(한쪽이 다른 해에 있으면 그 id 도 그대로 적는다).
   if (refundLinksByHousehold) {
     const txIds = new Set(transactions.map((row) => String(row?.id || "")));
@@ -22639,6 +22827,20 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   };
 }
 
+// V22.9.153 (Codex 재검토 P2): 관리자 JSON 백업을 ‘너무 커서’ 만들지 않았을 때의 안내 — 요청한 범위, 실제로 넘은 한도(건수 한도는 그 건수, DB 호출 몫,
+// 복구 단계가 받는 8MB), 더 작게 받는 길(이 화면에서 더 나눌 수 없으면 그렇게)을 적는다. 예전에는 한 달 백업도 전체 기간 한도(15,000건)와 ‘연도별
+// 백업’ 을, 8MB 를 넘은 한 달 백업에 ‘달별 백업’ 을 말했다.
+function adminBackupTooLargeMessageV229153({ householdId = "", range = "month", year = "", month = "", error = null, file = false } = {}) {
+  const scope = !householdId ? `모든 가계부의 ${month} 백업` : range === "all" ? (year ? `이 가계부의 ${year}년 백업` : "이 가계부의 전체 기간 백업") : `이 가계부의 ${month} 백업`;
+  const limit = Number(error?.limit);
+  const reason = file ? "파일이 복구 단계가 받는 크기(8MB)를 넘어"
+    : error?.budget || !Number.isFinite(limit) || limit <= 0 ? "거래가 많아 요청 한 번에 읽을 수 있는 양을 넘어" : `거래가 ${numberWithCommas(limit)}건을 넘어`;
+  const next = !householdId ? `백업센터에서 가계부를 하나씩 골라 ‘현재 가계부 ${month}만 백업’으로 받아 주세요.`
+    : range === "all" ? (year ? `백업센터에서 ${year}년의 달을 하나씩 골라 달별 백업으로 받아 주세요.` : "연도별 백업을 이용해 주세요.")
+      : "백업센터에서는 한 달보다 작게 나눠 받을 수 없습니다.";
+  return `${scope}은 ${reason} 만들지 않았습니다.${file ? "" : " 일부만 담긴 파일을 내려보내지 않았습니다."} ${next}`;
+}
+
 async function handleAdminExportJson(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -22652,7 +22854,9 @@ async function handleAdminExportJson(request, env, url) {
     payload = await buildBackupPayload(env, { month, householdId, range, year: yearParam });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: safeError(err) });
-    if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: `거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘어 한 파일로 만들지 않았습니다. 연도별 백업을 이용해 주세요.` }, 413);
+    // V22.9.153 (Codex 처음 검토 P2): 건수 한도가 아니라 이 요청의 DB 호출 몫 때문에 끝까지 읽을 수 없는 크기(err.budget)는 그 이유와 더 작게 받는 길을 알린다.
+    // V22.9.153 (Codex 재검토 P2): 요청한 범위·실제로 넘은 한도를 함께 적는다(adminBackupTooLargeMessageV229153).
+    if (isRowLimitExceededError(err)) return jsonResponse({ ok: false, error: "backup_too_large", message: adminBackupTooLargeMessageV229153({ householdId, range, year: yearParam, month, error: err }) }, 413);
     // V22.9.131: 대상이 없으면 빈 파일 대신 404, 만드는 동안 거래가 바뀌어 겹치거나 빠질 뻔했으면(다시 읽어도 맞지 않음) 409 다.
     if (err?.code === "backup_household_not_found") return jsonResponse({ ok: false, error: "backup_household_not_found", message: "백업할 가계부를 찾지 못해 파일을 만들지 않았습니다. 삭제됐거나 예전에 저장한 주소일 수 있습니다. 백업센터에서 가계부를 다시 골라 주세요." }, 404);
     if (isRowsChangedDuringReadError(err)) return jsonResponse({ ok: false, error: "backup_rows_changed", message: "백업을 만드는 동안 거래가 바뀌어 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 409);
@@ -22663,7 +22867,7 @@ async function handleAdminExportJson(request, env, url) {
   const body = JSON.stringify(payload, null, range === "all" ? 0 : 2);
   if (body.length > ADMIN_BACKUP_FILE_MAX_CHARS) {
     rememberOpsEvent({ kind: "admin_backup_export_failed", severity: "warn", path: "/admin/export/json", method: "GET", detail: `file_too_large:${body.length}` });
-    return jsonResponse({ ok: false, error: "backup_too_large", message: `백업 파일이 복구 단계가 받는 크기(8MB)를 넘어 만들지 않았습니다. ${range === "all" && !yearParam ? "연도별 백업" : "달별 백업"}을 이용해 주세요.` }, 413);
+    return jsonResponse({ ok: false, error: "backup_too_large", message: adminBackupTooLargeMessageV229153({ householdId, range, year: yearParam, month, file: true }) }, 413);
   }
   const scope = householdId ? "household" : "all";
   return backupJsonResponse(body, `accountbook_backup_${range === "all" ? `all-months${yearParam ? `_${yearParam}` : ""}` : month}_${scope}.json`);
@@ -23528,7 +23732,9 @@ function importHistoryBatchKey(row) {
 }
 
 async function fetchImportHistoryRows(env, { month, householdId, stable = false }) {
-  const rows = await fetchAdminRows(env, { month, householdId, type: "all", stable });
+  // V22.9.153 (Codex 처음 검토 P2): 파일(stable)은 가져온 기록만 DB 조건으로 줄여 읽는다(fetchAdminRows importSourcesOnly) — 가져온 기록이 아닌 기록이
+  // 읽는 사이 바뀌어도 ‘바뀌었다’ 로 끝나지 않게. 판정은 아래 isBackupImportSource 그대로다.
+  const rows = await fetchAdminRows(env, { month, householdId, type: "all", stable, importSourcesOnly: true });
   return rows.filter((r) => isBackupImportSource(r.source));
 }
 
@@ -23589,6 +23795,7 @@ async function handleImportHistoryCsv(request, env, url) {
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
     if (isRowsChangedDuringReadError(error)) return adminCsvChangedResponse();
+    if (isRowLimitExceededError(error)) return adminCsvTooLargeResponse({ error, month, householdId, history: true });
     throw error;
   }
   const header = ["created_at", "transaction_date", "type", "amount", "category", "memo", "payment_method", "source", "id"];
@@ -33031,7 +33238,7 @@ async function handleMyBackupCsv(request, env, url) {
   // V22.9.26: `range=all` 이면 전 기간을 내보낸다. 영구 삭제 전 백업이 한 달치뿐이면 나머지를 잃는다.
   const allRange = url.searchParams.get("range") === "all";
   // 한도를 넘으면 일부만 담긴 파일을 전체 백업처럼 내려보내지 않고 백업 화면에서 이유를 알린다(QA B05).
-  // 전 기간 4만 건은 요청당 DB 호출 예산(50회) 안에서 끝까지 읽을 수 있는 크기다.
+  // 전 기간 4만 건은 요청당 DB 호출 예산(50회) 안에서 끝까지 읽을 수 있는 크기다(V22.9.153: 읽기 앞뒤 바뀜 표식 2번을 더해 46회).
   // V22.9.131 (Codex 점검 2026-11-19 2번): 1,000건을 넘겨 읽는 사이 다른 구성원이 기록을 더하거나 지우면 같은 기록이 두 번 담기거나 한 건이 빠졌다.
   // stable 조회는 그런 일이 보이면 처음부터 다시 읽고, 끝내 맞지 않으면 파일을 만들지 않고 백업 화면에서 알린다(영구 삭제 전에 받는 파일이다).
   let rawRows;
@@ -33045,7 +33252,10 @@ async function handleMyBackupCsv(request, env, url) {
       return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_rows_changed`);
     }
     if (!isRowLimitExceededError(err)) throw err;
-    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_too_large`);
+    // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도에 맞게 알린다. 한 달 파일은 이 화면에서 더 나눌 수 없어 ‘월별 CSV로 나눠’ 라고 하지 않는다
+    // (backup_too_large_month). 전체 기간은 4만 건 한도면 그 한도를 적고(backup_too_large_all), 요청의 DB 호출 몫 때문이면 예전 안내(backup_too_large)다.
+    const code = !allRange ? "backup_too_large_month" : err.budget ? "backup_too_large" : "backup_too_large_all";
+    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=${code}`);
   }
   const rows = attachSpenderNames(rawRows, members);
   const csv = buildReadableTransactionsCsv(rows);
@@ -33167,7 +33377,9 @@ function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
   let legacy = false;
   for (const entry of safeArray(entries)) {
     const key = normalizeText(entry?.row?._import_spender || "").toLowerCase().replace(/\s+/g, "");
-    if (!key) continue;
+    // V22.9.153: ‘이전 구성원’·‘미지정’·‘…(나간 구성원)’ 은 사람을 가리키지 않으므로(prepareMyImportEntry) 파일의 이름 규칙을 가리는 데도 쓰지 않는다 —
+    // 그 말이 우연히 한쪽 규칙의 누군가의 이름표와 같아도 다른 행의 지출자를 그 규칙으로 정하게 하지 않는다.
+    if (!key || BACKUP_SPENDER_PLACEHOLDER.test(String(entry?.row?._import_spender || "").trim())) continue;
     const inCurrent = !!lookup.currentLabelKeys?.has(key);
     const inLegacy = !!lookup.legacy?.has(key);
     if (inCurrent && !inLegacy) current = true;
@@ -33178,11 +33390,15 @@ function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
 
 // V22.9.79 감사 E-15: 백업 CSV 의 지출자 칸에는 지금 참여자가 아닌 사람이 "이전 구성원"(나간 사람)·"미지정"(지출자 없음)으로 적힌다.
 // 이 말은 지출자를 지정한 것이 아니므로(참여자 이름과 같지 않을 때만) 행을 버리지 않고 가져오는 사람 이름으로 두되 확인 후 저장하게 한다.
+// V22.9.153: 참여자 이름과 같아도 같다 — 그 참여자로 찾지 않는다(prepareMyImportEntry).
 const BACKUP_SPENDER_PLACEHOLDER = /^(?:미지정|이전 구성원(?: ?\d+)?|.{1,40}\(나간 구성원\))$/;
 
 // V22.9.126 FC-22: 같은 원본에서 앞서 저장한 행(같은 고정 ID·출처 열쇠)은 ‘중복 건너뛰기’ 설정과 상관없이 다시 저장하지 않는다.
 // 예전에는 이 행에도 ‘중복 건너뛰기가 켜져 있어…’ 안내가 붙어, 옵션을 끈 채 다음 묶음을 분석해도 켜져 있다고 말했다.
 const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 행이라 다시 저장하지 않았습니다. 중복 건너뛰기 설정과 상관없이 같은 행은 한 번만 저장합니다.";
+// V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 백업 행이 기록ID 와 날짜·구분·금액·내용까지 이 가계부에 남아 있는 기록과 같을 때(createImportDuplicateMatcher 의 consumeRecord).
+const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
+const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLookup = new Map(), jti = "") {
   const internal = safeObject(entry.row);
@@ -33194,9 +33410,16 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   delete row._import_warnings;
   delete row._import_needs_confirmation;
   let errorCode = "";
+  // V22.9.153 (Codex 처음 검토 P1): 지출자 칸이 자리 말(‘이전 구성원’·‘미지정’·‘…(나간 구성원)’)인 행 — 중복 판정이 이 행을 누구의 기록과도 맞추지 않게 표시한다.
+  let placeholderRow = false;
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
+    // V22.9.153 (점검 2026-12-02 5번): ‘이전 구성원’·‘미지정’·‘…(나간 구성원)’ 은 지출자를 가리키는 이름이 아니라 내보낼 때 참여자가 아니던 분(나간 분·
+    // 지출자 없음)을 뜻하는 말이다. 예전에는 지금 참여자 가운데 그 말과 이름이 같은 분이 있으면(닉네임 ‘이전 구성원’) 나간 분의 8,500원 지출이 경고 없이,
+    // 체크된 채 그분 앞으로 저장됐다. 이런 말은 이름이 같은 분이 있어도 그분으로 찾지 않는다 — 예전 판 이름표(legacy)로도 찾지 않고, 이름이 같은 분이
+    // 없을 때처럼 가져오는 분 이름으로 두되 확인 후 저장하게 한다(처음에 체크되지 않는다). 이름이 같은 분이 있으면 그분을 이름으로 알린다.
+    const placeholder = BACKUP_SPENDER_PLACEHOLDER.test(spender);
     // V22.9.152 검토: 이 판 전 규칙의 이름표로는 다른 사람(또는 여럿)을 가리키는 이름이면 지출자를 정하지 않는다. 언제 내보낸 백업인지 알 수 없어
     // 지금 규칙으로 고르면 다른 분의 기록이 될 수 있다 — 앞사람이 이름을 정한 가계부에서 이 판 전에 내보낸 ‘카카오사용자 2’ 는 지금 규칙의 셋째 사람이고,
     // 지금 규칙의 ‘카카오사용자 2’ 는 둘째 사람이다. 행은 지출자 확인 필요로 빼고, 지출자 칸을 지금 이름으로 고쳐 다시 분석하게 한다.
@@ -33212,7 +33435,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     const nameOf = (member) => `‘${String(memberLookup.labels?.[member.user_id] || member.nickname || "구성원").slice(0, 40)}’`;
     let picked = null;
     let pickedNote = "";
-    if (rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
+    if (!placeholder && rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
       const now = people(matches);
       const before = people(legacyMatches);
       const shown = spender.slice(0, 40);
@@ -33239,9 +33462,21 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
         warnings.push(pickedNote);
         needsConfirmation = true;
       }
-    } else if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
-      warnings.push(`지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
+    } else if (placeholder) {
+      // V22.9.153: 이름이 같은 분(이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
+      // V22.9.153 (Codex 처음 검토 P3): 가져오는 분 자신도 이름이 같으면 그렇게 적는다 — 예전에는 자신을 빼고 세어, 닉네임이 ‘미지정’ 인 분이 자기 파일을
+      // 가져와도 ‘지금 참여자와 이어지지 않아’ 라고 했다(이름은 같지만 파일만으로는 누구의 기록인지 알 수 없는 경우다).
+      const sameName = people([...matches, ...legacyMatches]);
+      const self = sameName.some((member) => String(member?.user_id || "") === String(userId));
+      const namesakes = sameName.filter((member) => String(member?.user_id || "") !== String(userId));
+      const shown = spender.slice(0, 40);
+      warnings.push(namesakes.length
+        ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${self ? "가져오는 분과 " : ""}${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 ${self ? `${namesakes.map(nameOf).join("·")} 님` : "그분"} 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
+        : self
+          ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. 가져오는 분의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 파일만으로는 가져오는 분의 기록인지 알 수 없습니다. 확인 후 저장하세요.`
+          : `지출자가 ‘${shown}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
+      placeholderRow = true;
       spender = "";
     } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
       errorCode = "invalid_spender";
@@ -33263,6 +33498,9 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     row_number: Number(entry.row_number || 0),
     source_location: entry.source_location,
     spender_explicit: !!spender && !errorCode,
+    ...(placeholderRow ? { spender_placeholder: true } : {}),
+    // V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 앱 백업 행의 기록ID(기록 번호 꼴일 때만) — 같은 가계부에 남은 바로 그 기록이면 중복으로 뺀다.
+    ...(placeholderRow && MY_IMPORT_RECORD_ID_V229153.test(String(entry.backup_record_id || "")) ? { backup_record_id: String(entry.backup_record_id).toLowerCase() } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -33346,16 +33584,46 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
-  return { consume(row, explicitSpender = false) {
+  const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
-    const other = (groups.get(key(row)) || []).find(item => {
-      if (used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
+    return (groups.get(key(row)) || []).find(item => {
+      if (!anyUsed && used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
       const known = item.normal || (item.normal = normal(item.row));
       return value.raw && value.raw === known.raw || value.basic === known.basic;
     });
+  };
+  return { consume(row, explicitSpender = false) {
+    const other = find(row, explicitSpender);
     if (!other) return null;
     used.add(String(other.row.id)); return other.row;
+  },
+  // V22.9.153 (Codex 처음 검토 P1): 맞는 기록을 차지하지 않고 보기만 한다 — 지출자를 알 수 없는 행(자리 말)은 중복으로 빼지 않고 ‘같은 기록이 있다’ 고만 알린다.
+  // V22.9.153 (Codex 재검토 P2): 이미 다른 행이 중복으로 차지한 기록도 본다 — 예전에는 같은 8,500원의 정상 지출자 행이 파일에서 앞에 있으면 그 행이 기록을
+  // 차지해 ‘미지정’ 행의 경고가 사라졌다(행 순서만 바꿔도 경고가 달랐다). 차지(used)는 자동으로 빼는 판정(consume)에만 쓴다.
+  peek(row) {
+    const other = find(row, false, true);
+    return other ? other.row : null;
+  },
+  // V22.9.153 (Codex 재검토 P2): 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록의 번호이고 날짜·구분·금액·내용이 같으면 바로 그 기록이다 — 지출자를 알 수
+  // 없는 행이어도 이미 있는 기록으로 뺀다. 번호는 같은 가계부·날짜·구분·금액의 후보 묶음(groups)에서만 찾는다 — 다른 가계부의 번호(후보에 없음)나 값이
+  // 다르면 null(예전 그대로 후보)이다. 후보 전체로 번호 표를 따로 만들지 않는다(후보 4만 건이면 그것만 수 ms). 같은 기록을 가리키는 행이 둘이면 둘 다 뺀다.
+  // 내용은 내보낼 때 칸 머리에 붙인 작은따옴표(csvSafeText — 수식으로 읽히지 않게)가 남은 꼴도 같은 내용으로 본다.
+  consumeRecord(row, recordId = "") {
+    const id = String(recordId || "").toLowerCase();
+    const item = id ? (groups.get(key(row)) || []).find(entry => String(entry.row.id || "").toLowerCase() === id) : null;
+    const content = normalizeText(row.memo || row.raw_text || "");
+    if (!item || ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
+    used.add(String(item.row.id)); return item.row;
   } };
+}
+
+// V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행과 날짜·구분·금액·내용이 같은 기록이 가계부에 이미 있을 때 그 행에 붙이는 안내(그 기록의 지출자도 적는다).
+function myImportPlaceholderDuplicateNoteV229153(similar = {}, userId = "", memberLookup = new Map()) {
+  const owner = String(similar?.user_id || "");
+  const label = !owner ? "지출자가 없는 기록"
+    : owner === String(userId) ? "가져오는 분의 기록"
+      : memberLookup.labels?.[owner] ? `‘${String(memberLookup.labels[owner]).slice(0, 40)}’ 님의 기록` : "지금 참여자가 아닌 분의 기록";
+  return `날짜·구분·금액·내용이 같은 기록(${label})이 이미 있어 중복일 수 있습니다. 지출자를 알 수 없는 행이라 중복으로 빼지 않았습니다. 같은 기록이면 선택하지 말고, 다른 기록일 때만 선택해 저장하세요.`;
 }
 
 function importedRowDuplicate(candidates, row, exact = true) {
@@ -33648,7 +33916,15 @@ async function handleMyImport(request, env) {
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION });
         continue;
       }
-      if (skipDuplicates && matcher.consume(row, entry.spender_explicit === true)) {
+      // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
+      // V22.9.153 (Codex 재검토 P2): 다만 기록ID 로 이 가계부에 남은 바로 그 기록이면(미리보기 뒤에 되살아난 경우 등) 미리보기와 같이 뺀다.
+      if (skipDuplicates && entry.spender_placeholder === true && entry.backup_record_id && matcher.consumeRecord(row, entry.backup_record_id)) {
+        if (!picked) continue;
+        duplicate += 1;
+        outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 });
+        continue;
+      }
+      if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push(importRejection("duplicate", entry.row_number, entry.raw));
@@ -33873,7 +34149,17 @@ async function handleMyImport(request, env) {
     const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
     if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
-    const matched = savedBefore || (skipDuplicates && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
+    // 때만 자동으로 뺀다. 내용만 같은 기록은 누구의 것이든 맞출 수 있어 — 예전에는 다른 사람의 같은 거래와 맞춰 확인 화면에 오기 전에 빠졌다 — 중복 ‘후보’로
+    // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
+    // V22.9.153 (Codex 재검토 P2): 그런 행도 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 뺀다 — 예전에는
+    // 원본이 남은 가계부로 다시 가져와 그 행을 고르면 같은 8,500원이 새 ID 로 한 번 더 저장됐다. 다른 가계부의 번호이거나 값이 다르면 예전처럼 후보다.
+    const sameRecord = !savedBefore && skipDuplicates && prepared.spender_placeholder && prepared.backup_record_id ? matcher.consumeRecord(prepared.row, prepared.backup_record_id) : null;
+    const matched = savedBefore || sameRecord || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    if (!matched && skipDuplicates && prepared.spender_placeholder) {
+      const similar = matcher.peek(prepared.row);
+      if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
+    }
     if (matched) {
       if (mappingProtocol && matched.source_user_key === prepared.row.source_user_key && myImportStoredValue({ ...prepared.row, id: matched.id }) !== myImportStoredValue(matched)) {
         const conflict = { ...importRejection("write_failed", entry.row_number, entry.raw), source_location: entry.source_location };
@@ -33882,7 +34168,7 @@ async function handleMyImport(request, env) {
         continue;
       }
       duplicateBasis.push(String(matched.id));
-      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : {}) });
+      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : {}) });
       continue;
     }
     if (ready.length >= importLimit) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
@@ -56506,6 +56792,9 @@ function formatMessageText(msg) {
     record_not_found: "기록을 찾지 못했습니다. 이미 삭제됐을 수 있으니 목록을 새로고침해 주세요.",
     amount_unit_required: "금액이 단위 없는 한 자리 숫자로만 읽혀 저장하지 않았습니다. 정말 그 금액이면 \"7원\"처럼 원을 붙이거나 금액 칸을 직접 고쳐 주세요.",
     backup_too_large: "기록이 많아 이 범위를 한 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
+    // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도를 알린다 — 한 달 CSV 에 ‘월별 CSV로 나눠’ 라고 하지 않는다(이 화면은 한 달보다 작게 나눌 수 없다).
+    backup_too_large_month: "선택한 달의 기록이 많아 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 한 달보다 작게 나눠 내려받을 수 없습니다.",
+    backup_too_large_all: "전체 기간 기록이 4만 건을 넘어 한 CSV 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
     // V22.9.131: 내보내는 동안 기록이 더해지거나 지워져 겹치거나 빠진 파일이 될 뻔했다(다시 읽어도 맞지 않음). 파일을 만들지 않았다.
     backup_rows_changed: "내려받는 동안 기록이 바뀌어 백업 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 후 다시 내려받아 주세요.",
     spender_not_member: "지출자는 현재 가계부 참여자 중에서 선택해 주세요.",
@@ -61319,7 +61608,10 @@ function kakaoRecordCheckCommands(utterance = "", payload = {}) {
   const today = formatDate(nowKstDate());
   const dates = [...new Set(parseMultipleTransactions(stripLeadingCommand(utterance), payload).map(row => row.transaction_date))].slice(0, 2);
   // V22.9.72: 버튼 이름이 곧 명령이므로 짧은 형태(오늘기록 · 2026-10-19 기록)로 맞춘다. 두 형태 모두 날짜 목록 명령으로 읽힌다.
-  return (dates.length ? dates : [today]).map(date => date === today ? "오늘기록" : `${date} 기록`);
+  // V22.9.153(Codex 검토 P2): 늦은 답은 받은 때의 날로 해석한다(skill-handler — nlu/date-payment.js withKstNowAtV229153). 답을 만드는 지금이 자정을 넘겨 다른 날이면
+  // ‘오늘기록’ 은 사용자가 읽는 날(다음 날)을 가리키므로 날짜로 적는다. 늦은 답이 아니면 두 날이 늘 같다(예전 그대로).
+  const sameDay = today === kstReplyTodayV229153();
+  return (dates.length ? dates : [today]).map(date => sameDay && date === today ? "오늘기록" : `${date} 기록`);
 }
 
 function kakaoRecordCheckReply(text, utterance = "", payload = {}) {
@@ -61380,7 +61672,9 @@ function kakaoRecordChangeListCommandV229126(text = "") {
   const target = parseKakaoDeleteCommandV4(t) || parseKakaoEditCommandV4(t);
   if (target?.latest || (!target && isKakaoTransactionSpenderChangeCommand(t))) return "최근기록";
   const date = target?.prefix && !target.dateError ? String(target.date || "") : "";
-  return date && date !== formatDate(nowKstDate()) ? `${date} 기록` : "오늘기록";
+  // V22.9.153 적용 3(Codex 재검토 P2): 기록 저장 확인 단추(kakaoRecordCheckCommands)처럼 답하는 때의 날과도 견준다. 받은 날(늦은 답은 받은 때로 해석)과만 견주어
+  // 12-31 에 받은 ‘2026년 12월 31일 삭제 01번’ 의 늦은 답이 1월 1일에 ‘오늘기록’ 을 주었다(누르면 다른 날 목록).
+  return date && (date !== formatDate(nowKstDate()) || date !== kstReplyTodayV229153()) ? `${date} 기록` : "오늘기록";
 }
 
 function kakaoDeferredReply(utterance = "", payload = {}) {
@@ -62623,6 +62917,323 @@ function kakaoGuardFractionDateV229131(text, rows) {
   return null;
 }
 
+// V22.9.153: 점검(2026-12-02) 1·2·3·11번 — 지금도 틀리게 저장되는 꼴 여섯 가지를 저장하지 않고 되묻는다. 읽는 규칙은 넓히지 않고 글이 아래 꼴과 꼭 맞을 때만 묻는다
+// (그 밖의 말은 예전처럼 저장한다). 셈을 대신하거나 날을 골라 저장하지 않고, 실제 금액·날짜를 다시 보내 달라고만 한다. 이 판정들은 위의 예전 안전망이 모두 받지 않은
+// 말에만 쓴다(kakaoRecordGuardV229120 의 맨 끝 — 예전 되묻기 답은 그대로다. Codex 검토 P2: ‘어제 봤던 코트 오늘 8만원 살 예정’ 의 계획 안내가 날짜 둘 답으로 바뀌었다).
+// 금액은 해석기가 그 글에서 금액으로 인정한 자리·값만 본다(nlu/transaction-parser.js findAmountTokenSpans — Codex 검토 K4: 이 안전망이 따로 찾던 금액 자리는 ‘만원’·
+// ‘만원씩’ 을 놓치고 ‘십이만원’ 의 값을 NaN 으로 두었다). 금액을 새로 읽지 않으므로 저장할 수 있는 금액 표현은 넓어지지 않는다. 기록 금액은 해석기가 그 말에서 낸 기록의 금액이다.
+//  card_digits — 카드사 이름 + ‘카드’ + 네 자리 수 + 빈칸 + (‘결제’·‘승인’ +) 단위 붙은 금액 꼴(transaction-parser.js cardDigitsShapesV229153)인데 해석기가 네 자리
+//    수를 떼지 않고 기록 금액으로 남겼다(‘신한카드 5000 3000원’ — 카드 끝 번호인지 금액인지 모른다. Codex 검토 K1: 앞 작업본은 3,000원 한 건으로 정했다).
+//    ‘결제’·‘승인’ 없이 같은 거래 조각에 다른 결제수단만 오면(‘점심 신한카드 5000 3000원은 현금으로 냄’ — 카드별 금액일 수 있다) 예전처럼 저장한다(아래 함수 설명).
+//  not_done — 금액 바로 뒤가 (조사·‘아직’ 같은 말 하나 +) 하지 않았다는 서술어다(‘점심 9000원 결제 안 했어’·‘운동화 80000원 사지 않았어’·‘점심 9000원 안 결제했어’·
+//    ‘입금 10000원 안 받았어’), 또는 금액 없는 줄·조각·문장이 그 서술어뿐이다(‘점심 9000원⏎결제 안 했어’). 받은 글을 해석기처럼 나눠 본다(kakaoGuardNotDoneV229153 설명).
+//    앞날 기록(‘내일 관리비 15만원 아직 안 냈어’ — 미리 적어 두는 말)의 금액은 보지 않는다. 금액과 그 말 사이에 다른 말이 끼거나(‘다이소 1만 2백원 ㅋㅋ 별거 안 샀는데’),
+//    이음 꼴 뒤에 같은 돈을 이어 말하거나(‘9000원 결제 안 하고 현금으로 냄’), ‘안 먹었어’ 처럼 돈이 오가는 말이 아닌 서술어는 보지 않는다.
+//  two_dates — 한 기록의 글에서 금액보다 앞에 서로 다른 날을 뜻하는 날짜 말이 둘 있다(‘어제 본 신발 오늘 8만원에 샀어’ — 해석기는 앞의 ‘어제’ 를 쓴다). 날짜 말은
+//    해석기(client/shared-input-parsers.js quickInputDate)의 낱말로 찾고, 뒤에 조사 은·는·도·에·엔·부터가 붙어도 날짜 말로 센다(Codex 검토 K6: ‘오늘은’·‘오늘도’ 를
+//    놓쳤다 — ‘오늘의집’ 의 ‘의’ 는 아니다). 금액 뒤의 날짜 말(‘어제 넷플 17000원 결제됨 … 내일 꼭 해야지’)과 줄·쉼표로 나뉜 기록(‘어제 커피 4500 오늘 택시 8000’ —
+//    기록마다 날짜 말 하나)은 예전처럼 저장한다.
+//  intent — 기록 금액 바로 뒤(낱말 하나까지 건너)가 ‘…려다(가)·려던·려고 했’ 이다(‘10만원 보내려다가 1만원만 보냈어’ — 하려던 금액까지 기록이 됐다). 뒤에 주다·보다·
+//    드리다·놓다·두다의 끝난 낱말(‘주셔서’·‘봄’·‘보니’ — 낱말 경계까지)이 붙은 말(‘올려다 주셔서’·‘내려다 봄’)과 ‘데려다’(데려다 주·왔·놓 — 데리고 간 말)는 아니다
+//    (Codex 검토: ‘보류’ 의 ‘보’ 를 보다로 보아 놓쳤고, ‘아이 데려다 왔어’ 를 막았다). 금액이 그 말 뒤에 오는 기록(‘커피 사려다 편의점에서 3000원’)은 그대로 저장한다.
+//  repeat — 기록 금액 바로 뒤가 ‘씩 + 두 번·3회’ 다(‘7천원씩 두 번 결제’ — 한 번 값만 저장됐다). 그 금액 뒤(조각 안에서 다음 금액 앞까지)에 할부가 있으면
+//    (‘3만원씩 12회 할부’) 보지 않는다. 적용 3(Codex 재검토 P1): 앞 금액 끝부터 보아 앞 거래의 할부가 들어갔다(‘3만원 할부 교통비 7000원씩 두 번 결제’ → 37,000원).
+//    ‘2회차’·‘2번째’ 는 횟수가 아니다. ‘번’ 은 세는 말 표(KAKAO_GUARD_QTY_*)에 넣지 않는다 — ‘3번 출구’ 처럼 번호로도 쓰인다. ‘씩’ 바로 뒤의 횟수만 본다.
+//  list_price — 할인 전 가격이 기록이 됐다: 금액 바로 뒤에 ‘20% 할인’·‘반값’ 이 붙었거나(‘운동화 12만원 50% 할인해서 샀어’), ‘짜리’·‘정가’·‘원래’ 가 붙은 금액
+//    뒤 같은 기록(조각 안에서 다음 금액 앞까지)에 퍼센트 할인(‘50% OFF’ 포함)이 있거나 할인 말이 있고 같은 조각에 뒤 금액이 있다(‘12만원짜리 운동화 50% 할인해서 샀어’·
+//    ‘정가 39000원짜리 티셔츠 할인해서 27300원에 삼’). 금액 바로 뒤가 ‘N% 할인된 가격에(으로)’·‘N% 할인가’·‘N% 세일가’ 면 낸 값이다(Codex 검토) — 같은 조각에 뒤 금액이
+//    없을 때만이다(적용 3, Codex 재검토 P1: ‘운동화 12만원 50% 할인가 6만원에 샀어’ 는 뒤 6만원이 낸 값이다). 정가 표시 금액이 조각의 마지막 금액이고 같은 줄의 다음 조각이
+//    쉼표·‘하고’ 로 나뉘었으면 그 조각의 첫 금액 앞까지도 같은 묶음으로 본다(적용 3: ‘정가 120000원, 50% 할인해서 60000원에 삼’·‘12만원짜리 신발 할인하고 6만원에 샀어’).
+//    할인 말 뒤에 적은 금액(‘50% 할인해서 운동화 6만원에 샀어’·‘20%할인 받아서 신발 79000’)도 낸 값이라 그대로 저장한다. ‘반값택배’ 는 할인 말이 아니다. 다른 줄의
+//    할인 말(‘1만원짜리 티셔츠 샀어 ⏎ 할인마트 우유 3000원’)은 보지 않는다(Codex 검토: 두 줄을 이어 두 건 모두 막았다).
+//  같은 기록의 조각 = 줄, 그리고 해석기(transaction-parser.js splitTransactionClauses)가 기록을 나누는 쉼표·세미콜론·띄운 빗금·가운뎃점·이음말(그리고·또·추가로·
+//    다음으로, …랑·…하고). 해석기는 조각을 다시 금액 끝에서 나누므로(‘정가 39000원짜리 …’ 의 ‘짜리 …’ 는 다음 기록의 글이 된다) 조각 안에서는 앞뒤 금액 사이를 본다.
+const KAKAO_GUARD_NOT_DONE_DEAL_V229153 = "결제|계산|구매|구입|주문|이체|송금|지불|납부|입금";
+const KAKAO_GUARD_NOT_DONE_END_V229153 = "(?:어|어요|다|음|습니다|지|죠|네|네요|는데|는데요|어용|엉|당)?";
+// 하지 않았다는 서술어 갈래(맺는 꼴). 끝말(KAKAO_GUARD_NOT_DONE_END_V229153)은 붙지 않아도 된다.
+const KAKAO_GUARD_NOT_DONE_CORE_V229153 = String.raw`(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:은|는|을|를|도|이|가)?\s?(?:안|못)\s?(?:했${KAKAO_GUARD_NOT_DONE_END_V229153}|함|됐${KAKAO_GUARD_NOT_DONE_END_V229153}|됨|되었${KAKAO_GUARD_NOT_DONE_END_V229153})`
+  + String.raw`|(?:안|못)\s?(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})\s?(?:했${KAKAO_GUARD_NOT_DONE_END_V229153}|함|됐${KAKAO_GUARD_NOT_DONE_END_V229153}|됨|되었${KAKAO_GUARD_NOT_DONE_END_V229153})`
+  + String.raw`|(?:안|못)\s?(?:샀|냈|썼|보냈|긁었|시켰|질렀|사\s?먹었|받았)${KAKAO_GUARD_NOT_DONE_END_V229153}|(?:안|못)\s?(?:삼|냄|씀|보냄|긁음|시킴|지름|사\s?먹음|받음)`
+  + String.raw`|(?:사|내|쓰|보내|긁|시키|지르|사\s?먹|받|(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:을|를|은|는|도)?\s?하)지\s?(?:않았${KAKAO_GUARD_NOT_DONE_END_V229153}|못했${KAKAO_GUARD_NOT_DONE_END_V229153}|않음|못함)`;
+// V22.9.153 적용 3(Codex 재검토 P1 둘·P2 하나): 하지 않은 말은 기록의 글(raw_text)이 아니라 받은 글을 해석기처럼 나눈 조각으로 본다. 기록의 글로 보면 금액 없는 다음 줄
+// (‘점심 9000원⏎결제 안 했어’)은 어느 기록에도 남지 않고, 마침표 뒤 문장(‘…결제 안 했어. 커피 4500원 냈어’)·금액 뒤 조사(‘9000원은 안 냈고’)·해석기가 둘째 기록에 붙인
+// 날짜(‘어제 점심 9000원 결제 안 했어 커피 4500원’) 때문에 꼴을 놓쳤으며, 줄을 바꿔 새로 시작한 거래(‘점심 9000원⏎결제 안 하고 현금으로 4500원 냄’)의 첫말을 앞 거래의
+// 말로 보았다. 조각 = 해석기가 읽는 글(카드 끝 번호를 뗀 글)의 줄 → 세미콜론 → 문장([.!?…] + 빈칸) → 해석기의 조각(쉼표·가운뎃점·띄운 빗금·이음말). 금액 자리는 해석기의
+// 것(findAmountTokenSpans)이다.
+//  ① 금액 바로 뒤(조사 하나·‘아직’ 같은 말 하나까지 건너)가 서술어이고 낱말이 거기서 끝나면 그 금액의 말이다. 맺는 꼴(‘결제 안 했어’·‘안 냄’)은 뒤에 말이 이어져도 묻는다.
+//     이음 꼴(‘…하고·…고·…는데·…지만·…으니(까)·…서’)은 같은 조각에 뒤 금액이 있거나(‘9000원은 안 냈고 커피 4500원 냈어’) 뒤에 이어지는 말이 없을 때만 묻는다 —
+//     ‘점심 9000원 결제 안 하고 현금으로 냄’·‘…결제 안 했는데 현금으로 냄’ 은 같은 돈을 어떻게 냈는지 이어 말한 것이라 저장한다(같은 문장의 금액 없는 다음 조각으로
+//     이어져도 같다). 서술어는 조각을 넘지 않는다(‘점심 9000원. 결제 안 하고 …’ 처럼 문장 끝 부호로 시작하면 붙은 서술어가 아니다).
+//  ② 금액 없는 조각이 (조사·‘아직’ 같은 말 +) 서술어뿐이면(끝의 부호·ㅋㅎㅠ·그림 글자는 뗀다) 바로 앞 금액의 말이다(‘점심 9000원⏎결제 안 했어’·‘…9000원. 결제 안 했어’).
+//  ③ 금액이 있는 조각이 그 말로 시작하면 새 거래다(‘결제 안 하고 현금으로 4500원 냄’ — 앞 금액의 말로 보지 않는다. 첫 기록 맨 앞도 같다).
+// 앞날 기록(‘내일 관리비 15만원 아직 안 냈어’ — 미리 적어 두는 말)의 금액은 보지 않는다. 앞날 기록이 있으면 금액 자리와 기록을 차례대로 값이 같은 것끼리 짝짓고, 짝이 없는
+// 금액은 앞날로 보지 않는다(묻는 쪽). 꾸미는 꼴(‘결제 안 했던 커피값’)·돈이 오가지 않는 서술어(‘안 먹었어’·‘안 비쌌고’)는 보지 않는다.
+const KAKAO_GUARD_NOT_DONE_ADVERB_V229153 = "아직도?|일단|결국|끝내|그냥|아예|전혀|절대|차마";
+const KAKAO_GUARD_NOT_DONE_PRED_V229153 = String.raw`(?:` + KAKAO_GUARD_NOT_DONE_CORE_V229153
+  + String.raw`|(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:은|는|을|를|도|이|가)?\s?(?:안|못)\s?하고|(?:안|못)\s?(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})\s?하고)`
+  + "(?:고|는데|지만|으니까?|어서|서)?";
+// 금액 끝에서 끈끈이(y)로 한 번만 맞춰 본다(금액 자리마다 글 끝까지 다시 훑지 않는다). 낱말이 거기서 끝나야 한다(‘결제 안 했던’ 의 ‘했’ 은 아니다).
+const KAKAO_GUARD_NOT_DONE_AFTER_V229153 = new RegExp(String.raw`원?\s?(?:은|는|을|를|도|이|가)?(?:\s?(?:${KAKAO_GUARD_NOT_DONE_ADVERB_V229153}))?\s?(${KAKAO_GUARD_NOT_DONE_PRED_V229153})(?![가-힣A-Za-z0-9])`, "y");
+const KAKAO_GUARD_NOT_DONE_ONLY_V229153 = new RegExp(String.raw`^(?:(?:은|는|을|를|도|이|가)\s?)?(?:(?:${KAKAO_GUARD_NOT_DONE_ADVERB_V229153})\s?)?(${KAKAO_GUARD_NOT_DONE_PRED_V229153})$`);
+const KAKAO_GUARD_NOT_DONE_LINK_V229153 = /(?:고|는데|지만|으니까?|서)$/;
+// 문장 끝 부호 뒤의 빈칸 하나에서 나눈다(빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다 — 남는 빈칸은 다듬기가 지운다).
+const KAKAO_GUARD_SENTENCE_END_V229153 = /(?<=[.!?…。])\s/;
+// 기록 하나의 글(raw_text — 한 건이면 받은 글)을 해석기와 같게 다듬은 글(n). 금액 자리는 그 글에 판정의 낱말이 있을 때만 찾는다(kakaoGuardRowSpansV229153 — 판정 시간:
+// 금액 자리 찾기가 이 판정에서 가장 무거운 일이라, 낱말이 없는 기록은 찾지 않는다. 낱말이 없으면 판정이 맞을 수 없으니 결과는 같다).
+function kakaoGuardRowTextV229153(row, text, rows) {
+  const source = typeof row?.raw_text === "string" ? row.raw_text : rows.length === 1 ? String(text || "") : "";
+  if (!source) return null;
+  const read = stripCardDigitsV22994(foldInputWidth(source));
+  return { read, n: normalizeText(read) };
+}
+// 글 전체로 보는 첫 거름(낱말이 없으면 기록마다 보지 않는다)은 해석기의 다듬기처럼 폭 없는 글자를 빼고 본다(‘어\u200b제’ 도 해석기에는 ‘어제’ 다).
+function kakaoGuardGateTextV229153(text) {
+  return String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
+}
+// 해석기가 그 글에서 금액으로 인정한 자리(start·end·raw·amount — n 의 자리).
+function kakaoGuardRowSpansV229153(rowText, spansOf = findAmountTokenSpans) {
+  return spansOf(rowText.read);
+}
+// 한 번의 판정 안에서 같은 글의 금액 자리는 한 번만 찾는다(기록의 글과 조각이 같은 글인 때가 많다 — 판정 시간). 금액 자리 찾기는 글만 보므로 같은 글이면 결과가 같다.
+function kakaoGuardSpanMemoV229153() {
+  const memo = new Map();
+  return (s) => {
+    let spans = memo.get(s);
+    if (!spans) { spans = findAmountTokenSpans(s); memo.set(s, spans); }
+    return spans;
+  };
+}
+// 끝의 부호·ㅋㅎㅠ·그림 글자를 뗀 글(그것뿐이면 빈 글).
+function kakaoGuardNotDoneTrimV229153(s) {
+  return kakaoGuardTrimTailV229120(kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(s))).trim();
+}
+function kakaoGuardNotDoneV229153(text, rows, today, spansOf = findAmountTokenSpans) {
+  if (!/안|못|않/.test(kakaoGuardGateTextV229153(text))) return "";
+  const pieces = []; // 조각(n — 문장을 다듬은 글을 나눈 것)과 같은 문장의 다음 조각 자리(next, 없으면 -1)
+  for (const line of stripCardDigitsV22994(foldInputWidth(String(text || ""))).split(/\r?\n/)) {
+    for (const part of line.split(/[;；]/)) { // 다듬기(normalizeText)가 세미콜론·물음표·느낌표를 지우므로 먼저 나눈다
+      for (const sentence of part.split(KAKAO_GUARD_SENTENCE_END_V229153)) {
+        const bits = kakaoGuardSplitPiecesV229153(normalizeText(sentence)).filter(({ piece }) => piece);
+        bits.forEach(({ piece }, j) => pieces.push({ n: piece, next: j + 1 < bits.length ? pieces.length + 1 : -1 }));
+      }
+    }
+  }
+  // 조각을 해석기처럼 한 번 더 다듬은 글(t)과 해석기가 인정한 금액 자리(spans — t 의 자리). 필요한 조각만 한 번씩 찾는다.
+  const unit = (i) => pieces[i].u || (pieces[i].u = { t: normalizeText(pieces[i].n), spans: spansOf(pieces[i].n) });
+  let ahead = null; // 앞날 기록과 짝지은 금액 자리(‘조각:차례’)
+  if (rows.some((row) => String(row.transaction_date || "") > today)) {
+    const queue = new Map();
+    for (const row of rows) {
+      const value = Number(row.amount);
+      if (!queue.has(value)) queue.set(value, []);
+      queue.get(value).push(String(row.transaction_date || "") > today);
+    }
+    ahead = new Set();
+    pieces.forEach((_, i) => unit(i).spans.forEach((span, k) => { if (queue.get(span.amount)?.shift()) ahead.add(`${i}:${k}`); }));
+  }
+  const later = (i, k) => !!ahead && ahead.has(`${i}:${k}`);
+  let scanned = 0;
+  let last = null; // 앞 조각들의 마지막 금액 자리(②) — 조각을 차례로 한 번씩만 본다
+  const before = (i) => {
+    for (; scanned < i; scanned += 1) {
+      const { spans } = unit(scanned);
+      if (spans.length) last = { i: scanned, k: spans.length - 1 };
+    }
+    return last;
+  };
+  const said = (s) => s.replace(/\s/g, " ").trim(); // 다듬은 글의 빈칸은 한 칸씩이다(위 정규식의 \s?) — 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다
+  for (let i = 0; i < pieces.length; i += 1) {
+    if (!/안|못|않/.test(pieces[i].n)) continue;
+    const { t, spans } = unit(i);
+    if (!spans.length) {
+      const only = kakaoGuardNotDoneTrimV229153(t).match(KAKAO_GUARD_NOT_DONE_ONLY_V229153);
+      const prev = only ? before(i) : null;
+      if (prev && !later(prev.i, prev.k)) return said(only[1]);
+      continue;
+    }
+    for (let k = 0; k < spans.length; k += 1) {
+      KAKAO_GUARD_NOT_DONE_AFTER_V229153.lastIndex = spans[k].end;
+      const m = KAKAO_GUARD_NOT_DONE_AFTER_V229153.exec(t);
+      if (!m) continue;
+      const end = m.index + m[0].length;
+      if (k + 1 < spans.length && end > spans[k + 1].start) continue;
+      if (k + 1 === spans.length && KAKAO_GUARD_NOT_DONE_LINK_V229153.test(m[1])) {
+        if (kakaoGuardNotDoneTrimV229153(t.slice(end))) continue; // 이음 꼴 뒤에 같은 돈을 이어 말했다
+        const next = pieces[i].next;
+        if (next >= 0 && !unit(next).spans.length) continue; // 같은 문장의 금액 없는 다음 조각으로 이어 말했다
+      }
+      if (!later(i, k)) return said(m[1]);
+    }
+  }
+  return "";
+}
+// V22.9.153: quickInputDate 의 날짜 말과 같다(그 함수는 화면 자산에도 실려 고치지 않고 여기 옮겨 적는다 — 그쪽 목록이 바뀌면 함께 바꾼다). 경계는 그 함수보다 넓게
+// 조사 은·는·도·에·엔·부터까지 본다(묻기만 하는 판정이라 넓혀도 저장되는 날짜는 바뀌지 않는다).
+const KAKAO_GUARD_DAY_WORD_V229153 = /(?:^|\s)(그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:은|는|도|에|엔|부터)?(?:\s|$))/g;
+const KAKAO_GUARD_DAY_ANY_V229153 = /그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레/g;
+const KAKAO_GUARD_DAY_SHIFT_V229153 = { 그끄저께: -3, 그끄제: -3, 엊그저께: -2, 엊그제: -2, 그저께: -2, 그제: -2, 어젯밤: -1, 엊저녁: -1, 어제: -1, 전날: -1, 내일: 1, 모레: 2 };
+function kakaoGuardTwoDatesV229153(text, rows, today, spansOf = findAmountTokenSpans) {
+  if ((kakaoGuardGateTextV229153(text).match(KAKAO_GUARD_DAY_ANY_V229153) || []).length < 2) return null; // 날짜 말이 둘 없으면 기록마다 보지 않는다
+  for (const row of rows) {
+    const money = kakaoGuardRowTextV229153(row, text, rows);
+    if (!money || (money.n.match(KAKAO_GUARD_DAY_ANY_V229153) || []).length < 2) continue; // 그 기록의 글에 날짜 말이 둘 없으면 금액 자리를 찾지 않는다
+    const spans = kakaoGuardRowSpansV229153(money, spansOf);
+    if (!spans.length) continue;
+    const moneyAt = spans[spans.length - 1].start;
+    const seen = new Map();
+    for (const m of money.n.matchAll(KAKAO_GUARD_DAY_WORD_V229153)) {
+      if (m.index + m[0].length - m[1].length >= moneyAt) break;
+      const shift = KAKAO_GUARD_DAY_SHIFT_V229153[m[1]] || 0;
+      if (!seen.has(shift)) seen.set(shift, m[1]);
+    }
+    if (seen.size > 1) return [...seen].slice(0, 2).map(([shift, word]) => ({ word, date: kakaoGuardDateAfterV229120(today, shift) }));
+  }
+  return null;
+}
+// V22.9.153: 금액 자리 바로 뒤에서만 맞춰 보는 꼴은 끈끈이(y) 정규식으로 그 자리에서 한 번만 본다(금액 자리마다 글 끝까지 다시 훑지 않는다 — 판정 시간이 길이에 비례).
+// intent 의 끝난 낱말: 주다·보다·드리다·놓다·두다가 낱말 경계까지 끝난 꼴만 예외다(‘보류’·‘보고서’ 는 아니다). 앞 낱말 끝 ‘가’ 를 빼고 맞춰 볼 때도 같은 예외다(‘가?’).
+const KAKAO_GUARD_INTENT_DONE_V229153 = "(?:보|주|드리|놓|두)(?:다|고|니|니까|면|며|는|던|세요|셔서|셨어|셨다|셨음|셨네|셨는데)?|(?:봐|줘|드려|놔|둬)(?:서|요|도)?"
+  + "|(?:봤|줬|드렸|놨|뒀)(?:어|다|고|음|지|네|는데|어요|습니다)?|봄|본|볼|줌|준|줄|드림|놓음|둠|둔";
+const KAKAO_GUARD_INTENT_AT_V229153 = new RegExp(String.raw`원?\s?(?:을|를|은|는|도|만|으로|로)?\s?(?:[가-힣A-Za-z]{1,8}\s)?([가-힣]{0,6}(?:(?<!데)려다가?|려던|려고\s?(?:했|하다가?|하던)|려구\s?(?:했|하다가?)|려\s?했))`
+  + String.raw`(?!가?\s?(?:${KAKAO_GUARD_INTENT_DONE_V229153})(?![가-힣]))`, "y");
+const KAKAO_GUARD_REPEAT_AT_V229153 = /원?\s?씩\s?((?:두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\d)\s?(?:번|회|차례))(?!\s?째|차)/y;
+const KAKAO_GUARD_PCT_OFF_V229153 = String.raw`(?:\d{1,2}(?:\.\d)?\s?(?:%|퍼센트|프로|퍼)\s?(?:할인|세일|디씨|DC|off|오프(?!라인))|(?:할인|세일)\s?\d{1,2}(?:\.\d)?\s?(?:%|퍼센트|프로)|반(?:값|액)(?:에|으로|이|이라)?(?![가-힣]))`;
+const KAKAO_GUARD_PCT_ANY_V229153 = new RegExp(KAKAO_GUARD_PCT_OFF_V229153, "i");
+const KAKAO_GUARD_PCT_AT_V229153 = new RegExp(String.raw`원?\s?${KAKAO_GUARD_PCT_OFF_V229153}`, "iy");
+// 금액 바로 뒤 퍼센트 할인 다음이 ‘된 가격에(으로)’·‘가격에’·‘가(로·에)’ 면 그 금액은 할인된 값(낸 값)이다(‘6만원 50% 할인된 가격에 샀어’·‘6만원 30% 세일가’).
+const KAKAO_GUARD_PAID_AT_V229153 = /(?:\s?(?:된\s?)?가격\s?(?:에|으로)|가(?:로|에)?)(?![가-힣])/y;
+const KAKAO_GUARD_LIST_MARK_BEFORE_V229153 = /(?:정가|정상가|원가|원래|소비자가|출고가)\s?(?:는|은|가|이|도)?\s?$/;
+const KAKAO_GUARD_LIST_MARK_AT_V229153 = /원?\s?짜리/y;
+const KAKAO_GUARD_SALE_WORD_V229153 = /할인|세일|반값|반액|디씨/;
+// 셋 판정(intent·repeat·list_price)의 낱말이 하나도 없는 말은 조각을 나누지 않는다(판정 시간).
+const KAKAO_GUARD_MORE_CUE_V229153 = /려다|려던|려고|려구|려\s?했|씩|짜리|정가|정상가|원가|원래|소비자가|출고가|%|퍼|프로|반값|반액|할인|세일|디씨|dc|off|오프/i;
+const KAKAO_GUARD_PIECE_SPLIT_V229153 = /\s?((?<!\d),(?!\d)|,(?!\d)|(?<!\d),|(?<=\s)\/|\/(?=\s)|·|(?<=^|\s)(?:그리고|또|추가로|다음으로)\s|(?<=[가-힣]{2})(?:랑|하고)\s)\s?/;
+// 다듬은 글을 해석기의 조각으로 나눈다: 조각(piece)과 그 뒤에서 나눈 말(sep — 마지막 조각은 빈 글).
+function kakaoGuardSplitPiecesV229153(n) {
+  const bits = String(n || "").split(KAKAO_GUARD_PIECE_SPLIT_V229153);
+  const out = [];
+  for (let b = 0; b < bits.length; b += 2) out.push({ piece: bits[b] || "", sep: bits[b + 1] || "" });
+  return out;
+}
+// 같은 기록의 조각(위 설명)마다 해석기와 같게 다듬은 글(t)과 해석기가 인정한 금액 자리(spans — t 의 자리). 해석기(parseMultipleTransactions)처럼 글 전체를 접고 카드 끝
+// 번호를 뗀 뒤 줄을 다듬어 나누고, 조각의 금액은 해석기의 parseTransaction 처럼 조각을 다시 다듬어 읽는다(다듬기는 두 번 하면 띄어 쓴 한글 수 ‘삼만 이천 오백원’ 이 달라질
+// 수 있어 해석기와 같은 횟수로 한다). next = 쉼표·‘하고’ 로 나뉜 같은 줄의 다음 조각(정가 표시 금액의 할인 묶음 — list_price).
+function kakaoGuardPiecesV229153(raw, spansOf = findAmountTokenSpans) {
+  const pieces = [];
+  for (const line of stripCardDigitsV22994(foldInputWidth(raw)).split("\n")) {
+    for (const part of line.split(/[;；]/)) { // 다듬기(normalizeText)가 세미콜론을 지우므로 먼저 나눈다
+      const bits = kakaoGuardSplitPiecesV229153(normalizeText(part));
+      bits.forEach(({ piece, sep }, b) => {
+        if (!piece || !KAKAO_GUARD_MORE_CUE_V229153.test(piece)) return; // 셋 판정의 낱말이 없는 조각은 금액 자리를 찾지 않는다(판정 시간)
+        const spans = spansOf(piece);
+        if (spans.length) pieces.push({ t: normalizeText(piece), spans, next: /^(?:,|하고)/.test(sep) && b + 1 < bits.length ? bits[b + 1].piece : "" });
+      });
+    }
+  }
+  return pieces;
+}
+// 적용 3(Codex 재검토 P1·P2): 해석기와 같은 판단을 쓴다 — 해석기가 읽은 글(stripCardDigitsV22994 로 실제로 뗀 결과)을 다시 만들어 그 글에 남은 꼴만 본다(예전에는
+// ‘뗄 꼴’ 을 따로 판단해, 예전 규칙이 앞 꼴을 떼고 새 규칙을 건너뛴 줄의 뒤 꼴 5670 을 뗐다고 보고 넘어갔다). 남은 꼴은 아래일 때만 넘어가고 나머지는 묻는다.
+//   ① 네 자리 수가 기록 금액으로 쓰이지 않았다: 그 값의 기록 수가 글에 단위(원·만·천)를 붙여 적은 같은 값 금액 자리 수보다 많지 않다(값만 보면 승인액이 끝 번호와
+//      같은 ‘[Web발신] 삼성카드 1230 승인 1,230원 …’ 을 되물었다).
+//   ② ‘결제’·‘승인’ 없이 같은 거래 조각에 다른 결제수단이 있고 그 조각에 다른 금액이 없다(카드별 금액 — ‘점심 신한카드 5000 3000원은 현금으로 냄’). 조각에 금액이
+//      더 있으면(‘삼성카드 1230 5000원 커피 현금 3000원’) 그 결제수단은 다른 거래의 것일 수 있어 묻는다.
+//   ③ 같은 거래 조각에 합계 말 + 금액이 있고 해석기가 그 합계 끝말을 뺐다(합계 값이 기록 금액에 없다 — 합이 맞았다, ‘삼성카드 5000 결제 3000원 합 8000원’ = 5,000 +
+//      3,000원). 합계 값이 기록으로 남았으면 네 자리 수가 금액인지 모르므로 묻는다.
+function kakaoGuardCardDigitsV229153(text, rows) {
+  const raw = String(text || "");
+  if (!/카드/.test(raw)) return null;
+  const lines = stripCardDigitsV22994(foldInputWidth(raw)).split(/\r?\n/);
+  const amounts = new Map();
+  for (const row of rows) amounts.set(Number(row.amount), (amounts.get(Number(row.amount)) || 0) + 1);
+  let written = null; // 글에 단위를 붙여 적은 금액 자리 수(값마다) — 남은 꼴의 네 자리 수가 기록 금액과 값이 같을 때 한 번만 센다
+  for (const line of lines) {
+    const { folded, shapes } = cardDigitsShapesV229153(line);
+    for (const shape of shapes) {
+      const digits = Number(shape.digits);
+      const used = amounts.get(digits) || 0;
+      if (!used) continue;
+      if (!written) {
+        written = new Map();
+        for (const one of lines) for (const span of findAmountTokenSpans(one)) if (/[원만천]/.test(span.raw)) written.set(span.amount, (written.get(span.amount) || 0) + 1);
+      }
+      if (used <= (written.get(digits) || 0)) continue;
+      if (!shape.approval && shape.method && !findAmountTokenSpans(folded.slice(shape.from, shape.to)).length) continue;
+      if (shape.total >= 0) {
+        const total = findAmountTokenSpans(folded.slice(shape.total, shape.to))[0]?.amount;
+        if (total && !amounts.has(total)) continue;
+      }
+      return { kind: "card_digits", text: `‘${shape.card} ${shape.digits}’의 숫자가 카드 끝 번호인지 금액인지 몰라서 저장하지 않았어요.\n금액이면 ‘${shape.digits}원’처럼 원을 붙이고, 카드 끝 번호면 빼고 다시 보내 주세요.\n예: 신한카드 5000원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+    }
+  }
+  return null;
+}
+function kakaoGuardMoreV229153(text, rows, spansOf = findAmountTokenSpans) {
+  const raw = String(text || "").replace(/\r/g, "");
+  // 카드 승인 문자로 읽힌 기록은 보지 않는다(kakaoGuardMoreV229126 과 같은 조건).
+  if (rows.length === 1 && /승인/.test(raw) && (KAKAO_NOTICE_WEB_TAG_V229122.test(raw) || KAKAO_NOTICE_MASKED_NAME_V229122.test(raw) || KAKAO_GUARD_SMS_MARK_V229126.test(raw))) return null;
+  if (!KAKAO_GUARD_MORE_CUE_V229153.test(kakaoGuardGateTextV229153(raw))) return null;
+  const amounts = new Set(rows.map((row) => Number(row.amount)));
+  const ask = (kind, body) => ({ kind, text: body, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 });
+  const at = (re, t, pos) => { re.lastIndex = pos; return re.exec(t); };
+  const pieces = kakaoGuardPiecesV229153(raw, spansOf);
+  // 기록 금액(해석기가 낸 기록의 금액과 값이 같은 자리)만 본다. 답에는 글에 적힌 금액 그대로(raw) 보인다.
+  for (const { t, spans } of pieces) {
+    for (const span of spans) {
+      if (!amounts.has(span.amount)) continue;
+      const intent = at(KAKAO_GUARD_INTENT_AT_V229153, t, span.end);
+      if (intent) return ask("intent", `‘${intent[1]}’ 앞의 금액(${span.raw})은 하려던 금액으로 보여서 저장하지 않았어요.\n실제로 쓰거나 보낸 금액만 다시 보내 주세요.\n예: 편의점 6800원`);
+    }
+  }
+  for (const { t, spans } of pieces) {
+    for (let k = 0; k < spans.length; k += 1) {
+      if (!amounts.has(spans[k].amount)) continue;
+      const repeat = at(KAKAO_GUARD_REPEAT_AT_V229153, t, spans[k].end);
+      if (!repeat || t.slice(spans[k].end, k + 1 < spans.length ? spans[k + 1].start : t.length).includes("할부")) continue; // 그 금액 뒤의 할부만(앞 거래의 할부는 아니다)
+      return ask("repeat", `‘${spans[k].raw}씩 ${repeat[1]}’처럼 같은 금액을 여러 번 낸 말로 보여서 저장하지 않았어요.\n모두 더한 금액으로 다시 보내 주세요.\n예: 버스비 2800원`);
+    }
+  }
+  for (const { t, spans, next } of pieces) {
+    for (let k = 0; k < spans.length; k += 1) {
+      const span = spans[k];
+      if (!amounts.has(span.amount)) continue;
+      const pct = at(KAKAO_GUARD_PCT_AT_V229153, t, span.end);
+      // ‘N% 할인가·할인된 가격에’ 는 낸 값이다 — 같은 조각에 뒤 금액이 없을 때만(있으면 뒤 금액이 낸 값이다).
+      let listed = !!pct && (!at(KAKAO_GUARD_PAID_AT_V229153, t, pct.index + pct[0].length) || k + 1 < spans.length);
+      if (!listed && (at(KAKAO_GUARD_LIST_MARK_AT_V229153, t, span.end) || KAKAO_GUARD_LIST_MARK_BEFORE_V229153.test(t.slice(Math.max(0, span.start - 12), span.start)))) {
+        let after = t.slice(span.end, k + 1 < spans.length ? spans[k + 1].start : t.length);
+        let paid = k + 1 < spans.length;
+        if (!paid && next) { // 조각의 마지막 금액이면 쉼표·‘하고’ 로 이어진 다음 조각의 첫 금액 앞까지 같은 묶음이다
+          const nextText = normalizeText(next);
+          const nextSpans = spansOf(next);
+          after += ` ${nextText.slice(0, nextSpans.length ? nextSpans[0].start : nextText.length)}`;
+          paid = nextSpans.length > 0;
+        }
+        listed = KAKAO_GUARD_PCT_ANY_V229153.test(after) || (KAKAO_GUARD_SALE_WORD_V229153.test(after) && paid);
+      }
+      if (listed) return ask("list_price", `할인 전 가격으로 보이는 금액(${span.raw})이 기록으로 읽혀서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원`);
+    }
+  }
+  return null;
+}
+// V22.9.153: 위 여섯 판정을 차례로 본다(예전 안전망이 모두 받지 않은 말에만 — kakaoRecordGuardV229120 의 끝).
+function kakaoGuardNewV229153(text, rows, today) {
+  const spansOf = kakaoGuardSpanMemoV229153();
+  const browse = [["오늘기록", "오늘기록"], ["이번달요약", "이번달요약"]];
+  const card = kakaoGuardCardDigitsV229153(text, rows);
+  if (card) return card;
+  const notDone = kakaoGuardNotDoneV229153(text, rows, today, spansOf);
+  if (notDone) {
+    return { kind: "not_done", text: `‘${notDone}’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`, quickReplies: browse };
+  }
+  const twoDates = kakaoGuardTwoDatesV229153(text, rows, today, spansOf);
+  if (twoDates) {
+    const day = (ymd) => `${Number(ymd.slice(5, 7))}월 ${Number(ymd.slice(8, 10))}일`;
+    return { kind: "two_dates", text: `날짜로 보이는 말이 둘(‘${twoDates[0].word}’ ${day(twoDates[0].date)}, ‘${twoDates[1].word}’ ${day(twoDates[1].date)})이라 어느 날 기록인지 몰라 저장하지 않았어요.\n그날 날짜 하나만 넣어 다시 보내 주세요.\n예: 어제 편의점 3500원`, quickReplies: [["오늘기록", "오늘기록"]] };
+  }
+  return kakaoGuardMoreV229153(text, rows, spansOf);
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate())) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -62681,7 +63292,8 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
     const why = notRecord === "plan" ? "앞으로의 계획·목표로 보여서" : "다른 사람에게 들은 말로 보여서";
     return { kind: notRecord, text: `${why} 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`, quickReplies: browse };
   }
-  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows);
+  // V22.9.153: 새 판정(카드 끝 번호·하지 않은 말·날짜 말 둘·하려던 금액·횟수·할인 전 가격)은 예전 판정이 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로).
+  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
@@ -62765,9 +63377,13 @@ function kakaoGuardHeadLineV229141(text, rows, today) {
   return null;
 }
 // 열린 수정 세션을 끝내고 기록 경로로 넘어온 말이 안전망에 걸리면 ‘새 기록으로 처리했어요’ 대신 ‘수정은 끝냈어요’ 로 알린다.
-function kakaoRecordGuardReplyV229120(guard, sessionNotice = "") {
+// V22.9.153(Codex 검토 P2): 저장하지 않고 되묻는 답이므로 만든 곳에서 관제 결과를 되묻기(clarify)로 적는다(runtime/ops-telemetry.js record_guard — 앞 판들은 글로 읽어
+// 안전망 답 대부분을 ok 로 셌다). env 를 넘기지 않는 늦은 답(kakaoDeferredReply)은 응답 결과가 늘 deferred 다.
+function kakaoRecordGuardReplyV229120(guard, sessionNotice = "", env = null) {
   const notice = String(sessionNotice || "").replace("수정은 끝내고, 보낸 내용을 새 기록으로 처리했어요.", "수정은 끝냈어요.");
-  return kakaoText(`${notice}${guard.text}`, guard.quickReplies);
+  const text = `${notice}${guard.text}`;
+  if (env) markKakaoNluOutcomeV229148(env, "record_guard", text);
+  return kakaoText(text, guard.quickReplies);
 }
 
 // -----------------------------------------------------------------------------
@@ -64553,6 +65169,9 @@ function kakaoSkillBadJsonDetailV229148(err, bodyText = "") {
 
 async function handleKakaoSkillStable(request, env, ctx = null) {
   const requestStartedAt = Date.now();
+  // V22.9.153(Codex 검토 P2): 받은 때의 ‘지금’(검증 고정 시계 포함) — 본문을 읽기 전에 잡는다. 늦은 답(아래 deferredReplyV229153 — 자정을 넘긴 늦은 답)과 본 처리
+  // (handleKakaoSkill 의 해석·안전망 — 적용 3)는 이 시각으로 해석·판정한다.
+  const receivedAtMsV229153 = qaFixedNowMs();
   const origin = publicBaseUrl(env, new URL(request.url));
   if (!kakaoSkillCallerAuthorized(request, env)) {
     abMonitorOutcome(env, "auth_denied");
@@ -64662,7 +65281,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
       body: JSON.stringify(payload || {}),
     });
     let response;
-    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage }); }
+    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage, receivedAtMs: receivedAtMsV229153 }); }
     finally { await finishKakaoMessageLeases(env); }
     // V22.9.115: 방 명령을 처리하다 그 자리에서 이 방 가계부에 들였으면(또는 첫 호출자로 공동 가계부를 준비했으면) 답 맨 앞에 한 줄로 알린다(답 모양과 무관).
     response = await prependKakaoRoomJoinNoticeV229115(response, env);
@@ -64748,7 +65367,9 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   rememberSkillEvent({ kind: "deferred", user_key: userKey, utterance, detail: `request_id=${requestId}; budget_ms=${budgetMs}` });
   // V22.9.72: 짧은 안내 + 다시 묻는 버튼(기록이면 ‘오늘기록’ 확인, 조회·명령이면 같은 명령). 2026-10-20 디자이너 피드백.
   // V22.9.118 P-3: 지연 답도 그때까지 첫 사용(계정·참여)이 정해졌으면 같은 약관 안내를 단다(정해지기 전에 4초가 지나면 이 답에는 없다).
-  const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(kakaoDeferredReply(utterance, payload), payload, origin), env, origin, payload);
+  // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
+  const deferredReplyV229153 = withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));
+  const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);
   if (!noticeInDeferred) ctx.waitUntil(work.then(() => { if (env.__AB_KAKAO_REQUEST?.termsNoticeV229118) noteKakaoTermsNoticeDroppedV229118(env, "deferred"); }, () => {}));
@@ -64911,7 +65532,7 @@ function kakaoMixedTypeConfirmationReply(utterance = "") {
   return kakaoText(kakaoTypeChoiceAskTextV229127(text), replies);
 }
 
-async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null } = {}) {
+async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
   const handlerStartedAt = Date.now();
   const payload = await readJson(request);
   const origin = publicBaseUrl(env, new URL(request.url));
@@ -64922,13 +65543,17 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.93 Q-35: 고치고 지우는 말은 전각 숫자와 끝 문장부호를 다듬어 읽는다(저장 원문은 utterance 그대로다).
   const commandText = kakaoEditInputTextV4(utterance);
   const separatePurchaseCommand = parseKakaoSeparatePurchaseCommand(utterance);
-  const preParsedList = separatePurchaseCommand ? [] : parseMultipleTransactions(utterance, payload);
+  // V22.9.153 적용 3(Codex 재검토 P1): 본 처리의 해석·안전망도 늦은 답과 같은 요청 기준 시각(받은 때 — handleKakaoSkillStable 이 본문을 읽기 전에 잡는다)으로 본다.
+  // 늦은 답에만 받은 때를 써서, 12월 31일 23:59:59 에 받고 본문을 읽는 사이 자정을 넘기면 저장일은 1월 1일·늦은 답 단추는 12월 31일이었다. 동기 작업 한 번 동안만
+  // 쓰고 되돌린다(nlu/date-payment.js withKstNowAtV229153 — 다른 요청·비동기 뒤로 새지 않는다).
+  const atReceivedV229153 = (task) => withKstNowAtV229153(receivedAtMs, task);
+  const preParsedList = separatePurchaseCommand ? [] : atReceivedV229153(() => parseMultipleTransactions(utterance, payload));
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !separatePurchaseCommand && looksLikeKakaoEditCommandV4(commandText);
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
-  if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && parseTransaction(utterance,payload).message === "transaction_type_confirmation_required"))) {
+  if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && atReceivedV229153(() => parseTransaction(utterance,payload)).message === "transaction_type_confirmation_required"))) {
     if (preParsedList.blocked?.reason === "mixed_cues") return kakaoMixedTypeConfirmationReply(utterance);
     return kakaoText("결제·승인 취소 내역으로 보여 새 기록을 저장하지 않았어요. 환불받은 돈을 기록하려면 ‘수입 결제 취소 36000원’처럼 구분을 명시해 주세요.");
   }
@@ -64936,8 +65561,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 보아 아래 예산 처리기(parseDirectBudgetSetCommand)까지 가지 못했다. 그 달 말 하나 때문에 이 답이 되는 금액 있는 예산 설정 명령이면 건너뛴다
   // (isKakaoBudgetYearMonthCommand — 그 꼴을 떼고 남은 말을 기록 파서의 날짜 말 판정으로 다시 본다). 그 말은 열린 수정 창·단계 흐름도 비켜 가
   // 아래 예산 처리기가 받고, 기록으로 저장하지 않는다. 날을 적은 말(‘2월 30일 …’·‘2월 30 예산’·‘내년 2월 30 …’·‘2/30 …’·‘2.30 …’)과
-  // 1~12 밖의 달(‘2027년 13월 …’)은 예전처럼 이 답이다(독립 검토 F1·F2).
-  if (!separatePurchaseCommand && !editLikeUtterance && !preParsedList.length && parseTransaction(utterance,payload).message === "invalid_transaction_date"
+  // 1~12 밖의 달(‘2027년 13월 …’)은 예전처럼 이 답이다(독립 검토 F1·F2). 예산 명령 판정은 그 말을 받는 아래 예산 처리기와 같은 때(지금)로 본다(V22.9.153 적용 3).
+  if (!separatePurchaseCommand && !editLikeUtterance && !preParsedList.length && atReceivedV229153(() => parseTransaction(utterance,payload)).message === "invalid_transaction_date"
     && !isKakaoBudgetYearMonthCommand(utterance)) return kakaoText("달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.");
   // V22.9.95 R-20: 외화 금액(‘커피 $100’·‘USD 100 커피’)이 하나라도 있는 말은 금액을 읽지 않고 되묻는다(직접·방 같은 입구). 예전에는 $ 를 지운
   // 숫자가 원화로 저장됐다(100원). 고치는 말·예산 말도 같다. 열린 수정 세션·단계 흐름은 그대로 두므로 원화로 다시 보내면 이어진다.
@@ -64945,9 +65570,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const strongTransactionInput = isStrongKakaoTransactionInput(commandText, preParsedList);
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
-  const guardTodayV229120 = formatDate(nowKstDate());
+  const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
-  const recordGuard = !separatePurchaseCommand ? kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120) : null;
+  const recordGuard = !separatePurchaseCommand ? atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
   const firstRecordInput = strongTransactionInput || isKakaoFirstRecordInput(commandText, preParsedList);
   // V22.9.133(사용자 2026-11-20 "한 번 눌러 새로 시작"): 가계부가 삭제·해제된 방의 ‘이 방에서 새로 시작’ — 정확히 그 말일 때만이다. ‘시작’ 이 든 말이라
@@ -65386,7 +66011,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (room?.observed.link && (room.observed.done || !room.observed.marker) && room.membership.household && !room.redirectValue && !String(user.kakao_user_key || "").startsWith("merged:") && !/\(통합됨\)\s*$/.test(String(user.nickname || ""))) {
       const role = bestRoleFromRows(room.membership.roomRows.filter(row => String(row.user_id) === String(user.id)));
       if (["owner", "admin", "member"].includes(role)) {
-        if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice);
+        if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
         if (tooLarge) return tooLargeReply();
         const household = { ...room.membership.household, role, from_group_link: true, bot_group_key: botGroupKey };
         return await saveKakaoParsedTransactionsReply(env, { ...common, household, householdLabel: kakaoHouseholdReplyName(household, room.membership.households), firstNotice: editSessionNotice });
@@ -65404,7 +66029,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
           return joined;
         }, { cost: 26 });
       }
-      return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice);
+      return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
     }
     if (tooLarge) return tooLargeReply();
     return await tryKakaoGroupFirstRecord(env, common);
@@ -65460,7 +66085,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   }
   if (!botGroupKey && seedChatFirst && firstRecordInput && !selectedHouseholdId &&
       (!households.length || (households.length === 1 && households[0].role === "owner"))) {
-    if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice); // V22.9.120 후속: 안전망 → 금액 상한(세 저장 지점 같은 순서)
+    if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env); // V22.9.120 후속: 안전망 → 금액 상한(세 저장 지점 같은 순서)
     const tooLarge = preParsedList.slice(0, boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80)).find((parsed) => Number(parsed.amount || 0) > MAX_TRANSACTION_AMOUNT);
     if (tooLarge) return kakaoText(`금액이 너무 커서 저장하지 않았어요.\n입력 금액: ${numberWithCommas(tooLarge.amount)}원\n최대 ${numberWithCommas(MAX_TRANSACTION_AMOUNT)}원까지 기록할 수 있어요. 금액을 확인해 다시 보내 주세요.`);
     const firstReply = await tryKakaoChatFirstRecord(env, { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, selectedHouseholdId });
@@ -65686,7 +66311,7 @@ ${formatRecentTransactions(rows)}`);
   if (looksLikeKakaoChangeRequest(commandText)) return kakaoChangeRequestReply();
   // T-44: 조회 전용은 위 판정에서 막는다. 조회 판정이 넓어져도 새 기록 저장에는 닿지 않게 저장 바로 앞에서 한 번 더 본다.
   if (accessRole === "viewer") return kakaoText(roleBlockedMessage(accessRole, household.name));
-  if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice);
+  if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
   // V22.9.43: 단톡방 연결 가계부에는 역할이 실려 있지 않다. 저장 안내가 구성원 권한(기록만)을 알 수 있게 실제 역할을 붙인다.
   // V22.9.77 감사 D-6: 같은 이름의 가계부가 내 목록에 또 있으면 답장의 ‘가계부:’ 줄에 역할·만든 날을 붙인다(이미 읽은 목록이라 조회는 늘지 않는다).
   const savedHousehold = household.role ? household : { ...household, role: accessRole };
@@ -70185,10 +70810,57 @@ const KAKAO_LIST_MARKER_PREFIX = /^(?:\d{1,2}[.)]|[-•*])\s+/;
 // 네 자리 수 뒤에 낱말이 이어질 때만이다. 다른 금액이 없거나(‘신한카드 1234’) 단위가 붙거나(‘카드 1234원’) 줄 끝이거나(‘신한카드 1234 국민카드 5678’)
 // 뒤에 수나 다른 결제수단이 이어지면(‘카드 4567 현금 3000’) 예전처럼 읽는다. ‘포토카드’·‘교통카드’ 같은 물건 이름은 결제 카드가 아니다.
 const AB_CARD_DIGITS_V22994 = /(^|\s)((?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스|체크|신용)+\s*)?카드)\s*\d{3}[1-9](?=\s+(?!현금|계좌|이체|\S*카드|\S*페이)[^\s\d원십백천만억.,])/gi;
+// V22.9.153: 점검(2026-12-02) 2번 — ‘삼성카드 1230 결제 5000원’ 은 끝자리가 0 이라 위 규칙이 떼지 않아 1,230원과 5,000원 두 건으로 저장됐다(‘1234’ 면 5,000원 한 건).
+// 꼴 S = 카드사 이름(+ 체크·신용) + ‘카드’ + 네 자리 수 + 빈칸 + (‘결제’·‘승인’ 한 낱말 + 빈칸 +) 단위를 붙인 금액(‘5000원’·‘5,000원’·‘5만’·‘1만2천원’ — 숫자 바로 뒤의
+// 원·만·천). 줄 안의 가로 빈칸 되풀이(빈칸·탭 — 줄 바꿈은 아님)는 한 칸으로 보고 꼴을 맞춘다(Codex 검토: ‘결제  5000원’ 처럼 두 칸이면 꼴을 놓쳤다).
+// 네 자리 수를 떼는 것은 ‘결제’·‘승인’ 이 있고 그 꼴의 같은 거래 조각(아래)에 다른 결제수단(현금·계좌·이체·…카드·…페이)이나 합계 말이 없을 때뿐이다(끝자리와 상관없이).
+// 그 밖에 꼴 S 가 맞으면 떼지 않는다 — 네 자리 수가 카드 끝 번호인지 금액인지 글로 가를 수 없다(Codex 검토: ‘점심 신한카드 5000 3000원은 현금으로 냄’ 의 5,000원이
+// 사라졌다). 해석기가 그 수를 금액으로 남기면 저장 직전 안전망이 되묻는다(kakao/request-guards.js kakaoGuardCardDigitsV229153). 떼지 않은 줄은 받은 그대로다.
+// 적용 3(Codex 재검토 P1·P2): 다른 결제수단·합계 말을 꼴 뒤 줄 끝까지 찾아서, 뒤 거래의 ‘현금’·‘신한카드’ 나 상호 ‘총각네’ 가 앞 꼴을 떼지 못하게 했고(‘삼성카드 1230
+// 5000원, 커피 현금 3000원’ → 9,230원), 꼴마다 줄 끝까지 다시 찾아 한 줄에 꼴이 많으면 길이의 제곱으로 느려졌다. 이제 꼴마다 같은 거래 조각 = 단위 금액 끝부터 다음 꼴의
+// 시작·쉼표(숫자 사이 제외)·세미콜론·가운뎃점·띄운 빗금·문장 끝([.!?] + 빈칸이나 글 끝)·이음말(splitTransactionClauses 와 같은 말) 가운데 먼저 오는 곳까지만 본다
+// (경계는 줄을 한 번 훑어 모으고 조각은 겹치지 않아, 꼴이 많아도 길이에 비례한다). 합계 말은 해석기의 합계 끝말과 같은 낱말이 홀로 서고(앞은 글 처음·빈칸, 뒤는
+// 조사·빈칸·숫자) 뒤에 금액이 올 때만이다(예전 목록 총·합계·전체는 ‘합 8000원’·‘모두 8000원’ 을 몰라 5,000원을 끝 번호로 뗐다).
+const AB_CARD_DIGITS_SHAPE_V229153 = /(^|\s)((?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)+\s?(?:체크|신용)?\s?카드)(\s?(\d{4}))\s((?:결제|승인)\s)?(?:\d[\d,]*\s?원|\d[\d,]*(?:\.\d+)?\s?[만천](?:\s?\d[\d,]*\s?[천백])?(?:\s?원|(?![가-힣])))/gi;
+const AB_CARD_DIGITS_OTHER_METHOD_V229153 = /현금|계좌|이체|카드|페이/;
+const AB_CARD_DIGITS_TOTAL_V229153 = /(?:^|\s)(?:(?:총합계|총금액|총비용|총합|총액|총계|합계|도합|토탈|총|합)(?:은|는|이|가|을|를)?|전체|모두|전부|합쳐서|다\s?해서)(?=\s?(?:\d|[일이삼사오육칠팔구십백천만]+\s?원))/;
+const AB_CARD_DIGITS_SEGMENT_END_V229153 = /(?<!\d)[,，]|[,，](?!\d)|[;；·]|(?<=\s)\/|\/(?=\s)|[.!?](?=\s|$)|(?<=^|\s)(?:그리고|또|추가로|다음으로)\s|(?<=[가-힣]{2})(?:랑|하고)\s/g;
+// 한 줄의 꼴 S 들: 가로 빈칸을 한 칸으로 접은 줄(folded)과 꼴마다 카드 이름·네 자리 수·뗄 자리(at·cut)·결제/승인 말·같은 거래 조각(from·to — folded 의 자리)과
+// 그 조각 안의 다른 결제수단(method)·합계 말 끝 자리(total — 없으면 -1).
+function cardDigitsShapesV229153(line = "") {
+  const folded = String(line || "").replace(/[^\S\r\n]+/g, " ");
+  const shapes = [];
+  if (!/카드/.test(folded)) return { folded, shapes };
+  const found = [...folded.matchAll(AB_CARD_DIGITS_SHAPE_V229153)];
+  if (!found.length) return { folded, shapes };
+  const ends = [...folded.matchAll(AB_CARD_DIGITS_SEGMENT_END_V229153)].map((m) => m.index);
+  let e = 0;
+  found.forEach((m, i) => {
+    const from = m.index + m[0].length;
+    while (e < ends.length && ends[e] < from) e += 1;
+    const to = Math.min(i + 1 < found.length ? found[i + 1].index : folded.length, e < ends.length ? ends[e] : folded.length);
+    const segment = folded.slice(from, to);
+    const total = AB_CARD_DIGITS_TOTAL_V229153.exec(segment);
+    shapes.push({
+      card: m[2], digits: m[4], at: m.index + m[1].length + m[2].length, cut: m[3].length, approval: !!m[5], from, to,
+      method: AB_CARD_DIGITS_OTHER_METHOD_V229153.test(segment), total: total ? from + total.index + total[0].length : -1,
+    });
+  });
+  return { folded, shapes };
+}
+// 해석기가 네 자리 수를 떼는 꼴(위 설명): ‘결제’·‘승인’ 이 있고 같은 거래 조각에 다른 결제수단·합계 말이 없다.
+function cardDigitsCutV229153(shape) {
+  return !!shape && shape.approval && !shape.method && shape.total < 0;
+}
 
+// 적용 3(Codex 재검토 P1): 예전 규칙(V22.9.94)이 한 꼴을 떼면 그 줄의 새 규칙을 통째로 건너뛰어 ‘삼성카드 1234 승인 5000원, 삼성카드 5670 승인 7000원’ 의 5670 이
+// 금액으로 남았다(5,000 + 5,670 + 7,000원). 예전 규칙을 적용한 뒤 남은 꼴에 새 규칙을 적용한다. 저장 직전 안전망도 이 함수로 뗀 결과를 다시 만들어 남은 꼴만 본다.
 function stripCardDigitsV22994(text = "") {
   return String(text || "").split(/(\r?\n)/).map((line) => {
-    const stripped = line.replace(AB_CARD_DIGITS_V22994, "$1$2");
+    let stripped = line.replace(AB_CARD_DIGITS_V22994, "$1$2");
+    const { folded, shapes } = cardDigitsShapesV229153(stripped);
+    const cuts = shapes.filter(cardDigitsCutV229153);
+    if (cuts.length) stripped = cuts.reduceRight((out, shape) => out.slice(0, shape.at) + out.slice(shape.at + shape.cut), folded);
     return stripped !== line && findAmountTokenSpans(stripped).length ? stripped : line;
   }).join("");
 }
@@ -70889,8 +71561,24 @@ function withKstNowScope(task) {
   return task();
 }
 
+// V22.9.153(Codex 검토 P2): 카카오 늦은 답(kakao/request-guards.js kakaoDeferredReply)은 응답 예산(약 4초)이 지난 뒤에 글을 다시 해석하고 안전망을 본다.
+// 자정을 넘기면 다음 날로 읽어, 본 처리(받은 때의 날로 저장·판정)와 다른 날짜·다른 판정을 답했다(‘2일 미용실 30000원’ 을 12-02 로 저장하고 늦은 답은 ‘1월 2일, 아직 오지
+// 않은 날’ 이라 저장하지 않았다고 함 — V22.9.120 부터). 동기 작업 한 번(task) 동안만 ‘지금’ 을 받은 때(ms)로 둔다. await 가 없는 작업이라 다른 요청이 끼어들지 않고,
+// 끝나면(오류여도) 앞 값으로 돌린다. 시각이 없으면(0) 그대로 부른다.
+let kstNowAtMsV229153 = 0;
+function withKstNowAtV229153(ms, task) {
+  if (!(Number.isFinite(ms) && ms > 0)) return task();
+  const before = kstNowAtMsV229153;
+  kstNowAtMsV229153 = ms;
+  try { return task(); } finally { kstNowAtMsV229153 = before; }
+}
+// V22.9.153: 답을 만드는 지금의 KST 날(YYYY-MM-DD) — 위에서 받은 때로 둔 ‘지금’ 과 상관없다. 사용자가 그 답을 읽는 날이라 ‘오늘기록’ 단추가 가리키는 날이다.
+function kstReplyTodayV229153() {
+  return new Date(qaFixedNowMs() + 32400000).toISOString().slice(0, 10);
+}
+
 function nowKstDate() {
-  const kst = new Date(qaFixedNowMs() + 32400000);
+  const kst = new Date((kstNowAtMsV229153 || qaFixedNowMs()) + 32400000);
   return new Date(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate(), kst.getUTCHours(), kst.getUTCMinutes(), kst.getUTCSeconds());
 }
 

@@ -282,11 +282,12 @@ await section("E-16", async () => {
     ok(monthOnly.transactions.length > 0 && monthOnly.transactions.every((row) => String(row.transaction_date).startsWith("2026-07")), "한 달 백업은 그 달 거래만 담는다(그대로)");
 
     // 한도를 넘으면 잘린 파일 대신 이유를 알린다. 거래 읽기에 끝없이 1,000건씩 돌려주는 가짜 응답을 끼운다.
+    // V22.9.153 (Codex 재검토): 백업 읽기는 건수 없는 바뀜 표식으로 쪽을 읽지 않는다(‘읽는 사이 바뀌었다’) — 한도를 넘는 장면은 정확한 건수(20,000건)를 준다.
     const stopBig = intercept(({ url, method }) => {
       if (method !== "GET" || !url.pathname.endsWith("/transactions")) return null;
       const limit = Number(url.searchParams.get("limit") || 1000);
       const offset = Number(url.searchParams.get("offset") || 0);
-      return Response.json(Array.from({ length: limit }, (_, i) => ({ ...base, id: `big-${offset + i}` })));
+      return Response.json(Array.from({ length: limit }, (_, i) => ({ ...base, id: `big-${offset + i}` })), { headers: { "content-range": `${offset}-${offset + limit - 1}/20000` } });
     });
     let big;
     try { big = await page(fx, `/admin/export/json?household_id=${HH}&month=2026-07&range=all`, { cookie: admin }); } finally { stopBig(); }

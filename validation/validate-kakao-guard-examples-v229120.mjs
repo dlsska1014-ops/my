@@ -170,7 +170,8 @@ await withClock(DAY, async () => {
 {
   const handler = read("../src/modules/kakao/skill-handler.js");
   const builders = read("../src/modules/kakao/response-builders.js");
-  c.ok(handler.includes("const guardTodayV229120 = formatDate(nowKstDate());") && handler.includes("env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;")
+  // V22.9.153 적용 3: 판정한 오늘은 받은 때의 시각 안에서 센다(본문을 읽는 사이 자정을 넘겨도 해석·안전망·늦은 답이 같은 날 — atReceivedV229153).
+  c.ok(handler.includes("const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));") && handler.includes("env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;")
     && handler.includes("kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)"), "5 skill-handler 는 안전망을 판정한 오늘을 그 요청에 남긴다(같은 날로 판정)");
   for (const [file, call] of [["transaction-save.js", "kakaoSameTextExistsTextV229119("], ["edit-flow-v4.js", "kakaoEditSameTextTextV229119("], ["separate-purchase.js", "kakaoSeparateSameTextTextV229119("]]) {
     const source = read(`../src/modules/kakao/${file}`);

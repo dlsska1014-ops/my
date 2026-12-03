@@ -26,7 +26,9 @@ import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { refundLinksEnabled } from "../domain/refund-links.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById } from "../data/users-household-create.js";
-import { READABLE_CSV_COLUMNS, buildReadableTransactionsCsv } from "../import/csv-duplicates.js";
+import {
+  READABLE_CSV_COLUMNS, buildReadableTransactionsCsv, csvSafeText,
+} from "../import/csv-duplicates.js";
 import {
   cardImportClientMain, cardImportCss, renderCardImportSection,
 } from "./card-import-guide.js";
@@ -90,7 +92,7 @@ async function handleMyBackupCsv(request, env, url) {
   // V22.9.26: `range=all` 이면 전 기간을 내보낸다. 영구 삭제 전 백업이 한 달치뿐이면 나머지를 잃는다.
   const allRange = url.searchParams.get("range") === "all";
   // 한도를 넘으면 일부만 담긴 파일을 전체 백업처럼 내려보내지 않고 백업 화면에서 이유를 알린다(QA B05).
-  // 전 기간 4만 건은 요청당 DB 호출 예산(50회) 안에서 끝까지 읽을 수 있는 크기다.
+  // 전 기간 4만 건은 요청당 DB 호출 예산(50회) 안에서 끝까지 읽을 수 있는 크기다(V22.9.153: 읽기 앞뒤 바뀜 표식 2번을 더해 46회).
   // V22.9.131 (Codex 점검 2026-11-19 2번): 1,000건을 넘겨 읽는 사이 다른 구성원이 기록을 더하거나 지우면 같은 기록이 두 번 담기거나 한 건이 빠졌다.
   // stable 조회는 그런 일이 보이면 처음부터 다시 읽고, 끝내 맞지 않으면 파일을 만들지 않고 백업 화면에서 알린다(영구 삭제 전에 받는 파일이다).
   let rawRows;
@@ -104,7 +106,10 @@ async function handleMyBackupCsv(request, env, url) {
       return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_rows_changed`);
     }
     if (!isRowLimitExceededError(err)) throw err;
-    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=backup_too_large`);
+    // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도에 맞게 알린다. 한 달 파일은 이 화면에서 더 나눌 수 없어 ‘월별 CSV로 나눠’ 라고 하지 않는다
+    // (backup_too_large_month). 전체 기간은 4만 건 한도면 그 한도를 적고(backup_too_large_all), 요청의 DB 호출 몫 때문이면 예전 안내(backup_too_large)다.
+    const code = !allRange ? "backup_too_large_month" : err.budget ? "backup_too_large" : "backup_too_large_all";
+    return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}&err=${code}`);
   }
   const rows = attachSpenderNames(rawRows, members);
   const csv = buildReadableTransactionsCsv(rows);
@@ -226,7 +231,9 @@ function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
   let legacy = false;
   for (const entry of safeArray(entries)) {
     const key = normalizeText(entry?.row?._import_spender || "").toLowerCase().replace(/\s+/g, "");
-    if (!key) continue;
+    // V22.9.153: ‘이전 구성원’·‘미지정’·‘…(나간 구성원)’ 은 사람을 가리키지 않으므로(prepareMyImportEntry) 파일의 이름 규칙을 가리는 데도 쓰지 않는다 —
+    // 그 말이 우연히 한쪽 규칙의 누군가의 이름표와 같아도 다른 행의 지출자를 그 규칙으로 정하게 하지 않는다.
+    if (!key || BACKUP_SPENDER_PLACEHOLDER.test(String(entry?.row?._import_spender || "").trim())) continue;
     const inCurrent = !!lookup.currentLabelKeys?.has(key);
     const inLegacy = !!lookup.legacy?.has(key);
     if (inCurrent && !inLegacy) current = true;
@@ -237,11 +244,15 @@ function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
 
 // V22.9.79 감사 E-15: 백업 CSV 의 지출자 칸에는 지금 참여자가 아닌 사람이 "이전 구성원"(나간 사람)·"미지정"(지출자 없음)으로 적힌다.
 // 이 말은 지출자를 지정한 것이 아니므로(참여자 이름과 같지 않을 때만) 행을 버리지 않고 가져오는 사람 이름으로 두되 확인 후 저장하게 한다.
+// V22.9.153: 참여자 이름과 같아도 같다 — 그 참여자로 찾지 않는다(prepareMyImportEntry).
 const BACKUP_SPENDER_PLACEHOLDER = /^(?:미지정|이전 구성원(?: ?\d+)?|.{1,40}\(나간 구성원\))$/;
 
 // V22.9.126 FC-22: 같은 원본에서 앞서 저장한 행(같은 고정 ID·출처 열쇠)은 ‘중복 건너뛰기’ 설정과 상관없이 다시 저장하지 않는다.
 // 예전에는 이 행에도 ‘중복 건너뛰기가 켜져 있어…’ 안내가 붙어, 옵션을 끈 채 다음 묶음을 분석해도 켜져 있다고 말했다.
 const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 행이라 다시 저장하지 않았습니다. 중복 건너뛰기 설정과 상관없이 같은 행은 한 번만 저장합니다.";
+// V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 백업 행이 기록ID 와 날짜·구분·금액·내용까지 이 가계부에 남아 있는 기록과 같을 때(createImportDuplicateMatcher 의 consumeRecord).
+const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
+const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLookup = new Map(), jti = "") {
   const internal = safeObject(entry.row);
@@ -253,9 +264,16 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   delete row._import_warnings;
   delete row._import_needs_confirmation;
   let errorCode = "";
+  // V22.9.153 (Codex 처음 검토 P1): 지출자 칸이 자리 말(‘이전 구성원’·‘미지정’·‘…(나간 구성원)’)인 행 — 중복 판정이 이 행을 누구의 기록과도 맞추지 않게 표시한다.
+  let placeholderRow = false;
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
+    // V22.9.153 (점검 2026-12-02 5번): ‘이전 구성원’·‘미지정’·‘…(나간 구성원)’ 은 지출자를 가리키는 이름이 아니라 내보낼 때 참여자가 아니던 분(나간 분·
+    // 지출자 없음)을 뜻하는 말이다. 예전에는 지금 참여자 가운데 그 말과 이름이 같은 분이 있으면(닉네임 ‘이전 구성원’) 나간 분의 8,500원 지출이 경고 없이,
+    // 체크된 채 그분 앞으로 저장됐다. 이런 말은 이름이 같은 분이 있어도 그분으로 찾지 않는다 — 예전 판 이름표(legacy)로도 찾지 않고, 이름이 같은 분이
+    // 없을 때처럼 가져오는 분 이름으로 두되 확인 후 저장하게 한다(처음에 체크되지 않는다). 이름이 같은 분이 있으면 그분을 이름으로 알린다.
+    const placeholder = BACKUP_SPENDER_PLACEHOLDER.test(spender);
     // V22.9.152 검토: 이 판 전 규칙의 이름표로는 다른 사람(또는 여럿)을 가리키는 이름이면 지출자를 정하지 않는다. 언제 내보낸 백업인지 알 수 없어
     // 지금 규칙으로 고르면 다른 분의 기록이 될 수 있다 — 앞사람이 이름을 정한 가계부에서 이 판 전에 내보낸 ‘카카오사용자 2’ 는 지금 규칙의 셋째 사람이고,
     // 지금 규칙의 ‘카카오사용자 2’ 는 둘째 사람이다. 행은 지출자 확인 필요로 빼고, 지출자 칸을 지금 이름으로 고쳐 다시 분석하게 한다.
@@ -271,7 +289,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     const nameOf = (member) => `‘${String(memberLookup.labels?.[member.user_id] || member.nickname || "구성원").slice(0, 40)}’`;
     let picked = null;
     let pickedNote = "";
-    if (rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
+    if (!placeholder && rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
       const now = people(matches);
       const before = people(legacyMatches);
       const shown = spender.slice(0, 40);
@@ -298,9 +316,21 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
         warnings.push(pickedNote);
         needsConfirmation = true;
       }
-    } else if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
-      warnings.push(`지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
+    } else if (placeholder) {
+      // V22.9.153: 이름이 같은 분(이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
+      // V22.9.153 (Codex 처음 검토 P3): 가져오는 분 자신도 이름이 같으면 그렇게 적는다 — 예전에는 자신을 빼고 세어, 닉네임이 ‘미지정’ 인 분이 자기 파일을
+      // 가져와도 ‘지금 참여자와 이어지지 않아’ 라고 했다(이름은 같지만 파일만으로는 누구의 기록인지 알 수 없는 경우다).
+      const sameName = people([...matches, ...legacyMatches]);
+      const self = sameName.some((member) => String(member?.user_id || "") === String(userId));
+      const namesakes = sameName.filter((member) => String(member?.user_id || "") !== String(userId));
+      const shown = spender.slice(0, 40);
+      warnings.push(namesakes.length
+        ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${self ? "가져오는 분과 " : ""}${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 ${self ? `${namesakes.map(nameOf).join("·")} 님` : "그분"} 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
+        : self
+          ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. 가져오는 분의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 파일만으로는 가져오는 분의 기록인지 알 수 없습니다. 확인 후 저장하세요.`
+          : `지출자가 ‘${shown}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
+      placeholderRow = true;
       spender = "";
     } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
       errorCode = "invalid_spender";
@@ -322,6 +352,9 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     row_number: Number(entry.row_number || 0),
     source_location: entry.source_location,
     spender_explicit: !!spender && !errorCode,
+    ...(placeholderRow ? { spender_placeholder: true } : {}),
+    // V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 앱 백업 행의 기록ID(기록 번호 꼴일 때만) — 같은 가계부에 남은 바로 그 기록이면 중복으로 뺀다.
+    ...(placeholderRow && MY_IMPORT_RECORD_ID_V229153.test(String(entry.backup_record_id || "")) ? { backup_record_id: String(entry.backup_record_id).toLowerCase() } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -405,16 +438,46 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
-  return { consume(row, explicitSpender = false) {
+  const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
-    const other = (groups.get(key(row)) || []).find(item => {
-      if (used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
+    return (groups.get(key(row)) || []).find(item => {
+      if (!anyUsed && used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
       const known = item.normal || (item.normal = normal(item.row));
       return value.raw && value.raw === known.raw || value.basic === known.basic;
     });
+  };
+  return { consume(row, explicitSpender = false) {
+    const other = find(row, explicitSpender);
     if (!other) return null;
     used.add(String(other.row.id)); return other.row;
+  },
+  // V22.9.153 (Codex 처음 검토 P1): 맞는 기록을 차지하지 않고 보기만 한다 — 지출자를 알 수 없는 행(자리 말)은 중복으로 빼지 않고 ‘같은 기록이 있다’ 고만 알린다.
+  // V22.9.153 (Codex 재검토 P2): 이미 다른 행이 중복으로 차지한 기록도 본다 — 예전에는 같은 8,500원의 정상 지출자 행이 파일에서 앞에 있으면 그 행이 기록을
+  // 차지해 ‘미지정’ 행의 경고가 사라졌다(행 순서만 바꿔도 경고가 달랐다). 차지(used)는 자동으로 빼는 판정(consume)에만 쓴다.
+  peek(row) {
+    const other = find(row, false, true);
+    return other ? other.row : null;
+  },
+  // V22.9.153 (Codex 재검토 P2): 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록의 번호이고 날짜·구분·금액·내용이 같으면 바로 그 기록이다 — 지출자를 알 수
+  // 없는 행이어도 이미 있는 기록으로 뺀다. 번호는 같은 가계부·날짜·구분·금액의 후보 묶음(groups)에서만 찾는다 — 다른 가계부의 번호(후보에 없음)나 값이
+  // 다르면 null(예전 그대로 후보)이다. 후보 전체로 번호 표를 따로 만들지 않는다(후보 4만 건이면 그것만 수 ms). 같은 기록을 가리키는 행이 둘이면 둘 다 뺀다.
+  // 내용은 내보낼 때 칸 머리에 붙인 작은따옴표(csvSafeText — 수식으로 읽히지 않게)가 남은 꼴도 같은 내용으로 본다.
+  consumeRecord(row, recordId = "") {
+    const id = String(recordId || "").toLowerCase();
+    const item = id ? (groups.get(key(row)) || []).find(entry => String(entry.row.id || "").toLowerCase() === id) : null;
+    const content = normalizeText(row.memo || row.raw_text || "");
+    if (!item || ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
+    used.add(String(item.row.id)); return item.row;
   } };
+}
+
+// V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행과 날짜·구분·금액·내용이 같은 기록이 가계부에 이미 있을 때 그 행에 붙이는 안내(그 기록의 지출자도 적는다).
+function myImportPlaceholderDuplicateNoteV229153(similar = {}, userId = "", memberLookup = new Map()) {
+  const owner = String(similar?.user_id || "");
+  const label = !owner ? "지출자가 없는 기록"
+    : owner === String(userId) ? "가져오는 분의 기록"
+      : memberLookup.labels?.[owner] ? `‘${String(memberLookup.labels[owner]).slice(0, 40)}’ 님의 기록` : "지금 참여자가 아닌 분의 기록";
+  return `날짜·구분·금액·내용이 같은 기록(${label})이 이미 있어 중복일 수 있습니다. 지출자를 알 수 없는 행이라 중복으로 빼지 않았습니다. 같은 기록이면 선택하지 말고, 다른 기록일 때만 선택해 저장하세요.`;
 }
 
 function importedRowDuplicate(candidates, row, exact = true) {
@@ -707,7 +770,15 @@ async function handleMyImport(request, env) {
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION });
         continue;
       }
-      if (skipDuplicates && matcher.consume(row, entry.spender_explicit === true)) {
+      // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
+      // V22.9.153 (Codex 재검토 P2): 다만 기록ID 로 이 가계부에 남은 바로 그 기록이면(미리보기 뒤에 되살아난 경우 등) 미리보기와 같이 뺀다.
+      if (skipDuplicates && entry.spender_placeholder === true && entry.backup_record_id && matcher.consumeRecord(row, entry.backup_record_id)) {
+        if (!picked) continue;
+        duplicate += 1;
+        outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 });
+        continue;
+      }
+      if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push(importRejection("duplicate", entry.row_number, entry.raw));
@@ -932,7 +1003,17 @@ async function handleMyImport(request, env) {
     const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
     if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
-    const matched = savedBefore || (skipDuplicates && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
+    // 때만 자동으로 뺀다. 내용만 같은 기록은 누구의 것이든 맞출 수 있어 — 예전에는 다른 사람의 같은 거래와 맞춰 확인 화면에 오기 전에 빠졌다 — 중복 ‘후보’로
+    // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
+    // V22.9.153 (Codex 재검토 P2): 그런 행도 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 뺀다 — 예전에는
+    // 원본이 남은 가계부로 다시 가져와 그 행을 고르면 같은 8,500원이 새 ID 로 한 번 더 저장됐다. 다른 가계부의 번호이거나 값이 다르면 예전처럼 후보다.
+    const sameRecord = !savedBefore && skipDuplicates && prepared.spender_placeholder && prepared.backup_record_id ? matcher.consumeRecord(prepared.row, prepared.backup_record_id) : null;
+    const matched = savedBefore || sameRecord || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    if (!matched && skipDuplicates && prepared.spender_placeholder) {
+      const similar = matcher.peek(prepared.row);
+      if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
+    }
     if (matched) {
       if (mappingProtocol && matched.source_user_key === prepared.row.source_user_key && myImportStoredValue({ ...prepared.row, id: matched.id }) !== myImportStoredValue(matched)) {
         const conflict = { ...importRejection("write_failed", entry.row_number, entry.raw), source_location: entry.source_location };
@@ -941,7 +1022,7 @@ async function handleMyImport(request, env) {
         continue;
       }
       duplicateBasis.push(String(matched.id));
-      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : {}) });
+      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : {}) });
       continue;
     }
     if (ready.length >= importLimit) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
