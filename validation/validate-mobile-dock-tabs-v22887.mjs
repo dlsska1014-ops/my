@@ -104,7 +104,9 @@ try {
   ok(nav.text.includes('"plus":"M5 12h14m-7-7v14"'), "배포되는 자산에도 ＋ 아이콘이 담긴다");
 
   // 10. 데스크톱은 건드리지 않았다. 하단 탭은 900px 이상에서 숨고, 독은 그대로다.
-  ok(source.includes(".abNavBottom{display:none!important}"), "데스크톱에서는 하단 탭이 숨는다");
+  // V22.9.154: 예전에는 관리자·운영 화면의 인라인 내비 스타일에 있던 ‘.abNavBottom{display:none!important}’ 를 찾았다. 관리 화면은 이제 아래 탭을 그리지 않으므로
+  // (관리 틀) 사용자 화면이 받는 셸의 기본 규칙을 본다 — 셸은 아래 탭을 기본으로 숨기고 좁은 폭에서만 보인다.
+  ok(shell.text.includes("body.abV22812Shell .abNavMobileTop,body.abV22812Shell .abNavBottom{display:none}"), "데스크톱에서는 하단 탭이 숨는다(셸 기본값)");
   ok(source.includes("body.abV22812Shell .abGlobalActions{left:calc(var(--abNavWidth,238px) + 22px);right:auto;top:auto;bottom:18px}"), "데스크톱 독은 그대로 남는다");
 } finally {
   fixture.restore();

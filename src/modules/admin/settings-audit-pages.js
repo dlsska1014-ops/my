@@ -248,7 +248,7 @@ function canonicalRouteRows(month = currentMonthKst(), householdId = "") {
 async function handleRouteAuditPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const selectedHousehold = households.find((h) => h.id === householdId) || households[0] || null;
   const rows = canonicalRouteRows(month, selectedHousehold?.id || "");

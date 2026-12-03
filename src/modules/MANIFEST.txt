@@ -167,4 +167,6 @@ nlu/category-rules.js
 domain/transactions-core.js
 domain/strict-input.js
 admin/launch-guide-pages.js
+web/admin-console-nav-v229154.js
+admin/admin-console-v229154.js
 worker/test-exports.js

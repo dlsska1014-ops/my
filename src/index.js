@@ -3094,6 +3094,13 @@ const ACCOUNTBOOK_WORKER = {
         return await handleRecurringApply(request, env);
       }
 
+      // V22.9.154 관리 화면: 찾기·가계부·사용자 주소는 관리자 세션을 먼저 본다 — 운영자 브라우저에 사용자 로그인이 함께 있어도 사용자 화면에 가려지지 않는다.
+      // 모르는 하위 주소는 null 을 돌려 아래 경로(끝내 404)로 간다. /households 의 사용자 화면 동작은 그대로다.
+      if (url.pathname === "/admin/find" || url.pathname === "/admin/find/" || url.pathname.startsWith("/admin/households") || url.pathname.startsWith("/admin/users")) {
+        const consoleResponse = await routeAdminConsoleV229154(request, env, url);
+        if (consoleResponse) return consoleResponse;
+      }
+
       if (url.pathname === "/households" && request.method === "GET") {
         const userId = await verifyUserSession(request, env);
         if (userId) return await handleHouseholdUserPage(request, env, url, userId);
@@ -15042,6 +15049,8 @@ function normalizeUserFacingUi(html = "") {
   }
   const bodyClasses = ["abV2281"];
   if (/\bclass=["'][^"']*\babLayoutNav\b/.test(source)) bodyClasses.push("abAppSurface");
+  // V22.9.154: 관리 화면 틀(web/admin-console-nav-v229154.js)이 있는 화면 — 넓은 화면에서 왼쪽 관리 메뉴 자리를 본문에서 비운다(사용자 화면에는 없는 표식).
+  if (source.includes('<aside id="adcNav"')) bodyClasses.push("adcBody");
   if (source.includes('id="smartInput"')) bodyClasses.push("abMobileAppSurface");
   if (source.includes("<title>자산·결제수단</title>")) bodyClasses.push("abPageAssets");
   if (source.includes("<title>정기 수입·지출</title>")) bodyClasses.push("abPageReserve");
@@ -19412,7 +19421,7 @@ function keywordGuideChips(name = "", type = "expense", current = []) {
 async function handleChatbotEditGuidePage(request, env, url) {
   const adminOk = await verifyAdminSession(request, env);
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = adminOk ? await fetchAdminHouseholds(env) : [];
+  const households = adminOk ? await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]) : [];
   const householdId = adminOk ? (url.searchParams.get("household_id") || households[0]?.id || "") : "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const examples = [
@@ -19467,7 +19476,7 @@ async function handleKeywordGuidePage(request, env, url) {
 
 async function handleCategoryAdminPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || "";
   const selected = households.find((h) => h.id === householdId) || null;
   const custom = await fetchCustomCategories(env, householdId);
@@ -19603,7 +19612,7 @@ function renderCategoryAdminHtml({ env, households, selected, householdId, custo
     const deleteForm = isCustom ? `<form method="post" action="/admin/category/delete"><input type="hidden" name="household_id" value="${escapeHtml(c.household_id || householdId)}"/><input type="hidden" name="id" value="${escapeHtml(c.id)}"/><button class="danger" type="submit">삭제</button></form>` : `<span class="baseBadge">기본</span>`;
     return `<div class="catCard"><div class="catHead"><div><b>${escapeHtml(c.name)}</b><span>${c.type === "income" ? "수입" : "지출"}</span></div>${deleteForm}</div><div class="kwBox">${keywordChips}</div><div class="suggestBox"><strong>추천 키워드</strong>${keywordGuideChips(c.name, c.type, keywords)}</div><form class="kwForm" method="post" action="/admin/category-keywords/save"><input type="hidden" name="household_id" value="${escapeHtml(c.household_id || householdId)}"/><input type="hidden" name="type" value="${escapeHtml(c.type || "expense")}"/><input type="hidden" name="name" value="${escapeHtml(c.name)}"/><input name="keywords" value="${escapeHtml(keywordText)}" placeholder="예: 스타벅스, 커피, 투썸"/><button class="primary" type="submit">키워드 저장</button></form></div>`;
   }).join("") : `<p class="muted">분류를 선택하거나 내 분류를 추가하면 키워드를 관리할 수 있습니다.</p>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 분류 설정</title><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#2563eb));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.filters,.formGrid,.kwForm{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}.filters select,.filters button,.formGrid input,.formGrid select,.formGrid button,.kwForm input,.kwForm button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.filters button,.formGrid button,.kwForm button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}.catCard{background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px}.catHead{display:flex;align-items:center;justify-content:space-between;gap:10px}.catHead b{display:block;font-size:17px}.catHead span,.muted{color:#64748b;font-size:13px;line-height:1.45}.pill,.kw,.emptyKw,.baseBadge,.kwSuggest{display:inline-flex;border-radius:999px;padding:6px 10px;margin:3px;font-size:12px;font-weight:900}.pill{background:#f1f5f9;border:1px solid #e2e8f0}.kw{background:#e0f2fe;color:#075985}.kwSuggest{border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;cursor:pointer}.emptyKw{background:#f1f5f9;color:#64748b}.baseBadge{background:#ecfdf5;color:#065f46}.danger{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 10px}.ok{background:#e8f1e9;color:#365b41;border:1px solid #c9decf;border-radius:12px;padding:10px}.error{background:#f7e8e4;color:#8f463d;border:1px solid #e7c4bd;border-radius:12px;padding:10px}.tip{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.filters,.formGrid,.kwForm{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("categories", { householdId, role: "admin" })}<main class="wrap"><section class="hero"><h1>분류·키워드 설정</h1><p>같은 단어라도 집마다 분류 기준이 다를 수 있습니다. 예를 들어 “커피”를 식비로 볼 수도 있고, 용돈으로 볼 수도 있습니다. 우리집 기준에 맞게 키워드를 연결하세요.</p><form class="filters" method="get" action="/categories"><select name="household_id"><option value="">가계부 선택</option>${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><button type="submit">조회</button></form></section>${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}<section class="card"><h2>내 분류 추가</h2><div class="guideLine">키워드는 순서와 상관없이 동작합니다. 대신 “가족이 실제로 입력할 말”을 넣어야 자동분류가 잘 됩니다. 예: 커피, 스벅, 스타벅스, 점심, 주유, 자동차보험 <a href="/keyword-guide" style="font-weight:1000;color:#1d4ed8">키워드 안내 보기</a></div><form class="formGrid" method="post" action="/admin/category/create"><input type="hidden" name="household_id" value="${escapeHtml(householdId || selected?.id || "")}"/><input name="name" placeholder="예: 용돈, 아이간식, 렌즈소모품"/><select name="type"><option value="expense">지출</option><option value="income">수입</option></select><input name="keywords" placeholder="키워드 예: 커피, 스벅, 편의점"/><button type="submit">추가</button></form><p class="tip">키워드는 쉼표로 여러 개 입력할 수 있습니다. 챗봇 입력과 카드/문자 내역 분류에 우선 반영됩니다.</p></section><section class="card"><h2>기본 분류</h2><p class="muted">기본 분류도 키워드를 연결할 수 있습니다.</p><div>${presets}</div></section><section class="card"><h2>키워드 관리</h2><div class="grid">${categoryCards}</div></section><script>function addKeywordToInput(btn){var form=btn.closest(".catCard")?.querySelector(".kwForm");if(!form)return;var input=form.querySelector('input[name="keywords"]');if(!input)return;var kw=btn.getAttribute("data-kw")||btn.textContent.trim();var parts=input.value.split(/[,\n|/]+/).map(function(x){return x.trim()}).filter(Boolean);if(!parts.some(function(x){return x.toLowerCase()===kw.toLowerCase()})){parts.push(kw)}input.value=parts.join(", ");input.focus()}</script></main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 분류 설정</title><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#2563eb));color:#fff;border-radius:28px;padding:22px;margin:12px 0;box-shadow:0 18px 42px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:28px}.hero p{line-height:1.55;opacity:.92}.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.filters,.formGrid,.kwForm{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}.filters select,.filters button,.formGrid input,.formGrid select,.formGrid button,.kwForm input,.kwForm button{height:44px;border:1px solid #d1d5db;border-radius:14px;padding:0 12px;background:#fff;font:inherit}.filters button,.formGrid button,.kwForm button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}.catCard{background:#f8fafc;border:1px solid #e5e7eb;border-radius:20px;padding:14px}.catHead{display:flex;align-items:center;justify-content:space-between;gap:10px}.catHead b{display:block;font-size:17px}.catHead span,.muted{color:#64748b;font-size:13px;line-height:1.45}.pill,.kw,.emptyKw,.baseBadge,.kwSuggest{display:inline-flex;border-radius:999px;padding:6px 10px;margin:3px;font-size:12px;font-weight:900}.pill{background:#f1f5f9;border:1px solid #e2e8f0}.kw{background:#e0f2fe;color:#075985}.kwSuggest{border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;cursor:pointer}.emptyKw{background:#f1f5f9;color:#64748b}.baseBadge{background:#ecfdf5;color:#065f46}.danger{height:34px;border:0;border-radius:11px;background:#fee2e2;color:#991b1b;font-weight:900;padding:0 10px}.ok{background:#e8f1e9;color:#365b41;border:1px solid #c9decf;border-radius:12px;padding:10px}.error{background:#f7e8e4;color:#8f463d;border:1px solid #e7c4bd;border-radius:12px;padding:10px}.tip{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:16px;padding:12px;line-height:1.55}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.filters,.formGrid,.kwForm{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("categories", { householdId, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>분류·키워드 설정</h1><p>같은 단어라도 집마다 분류 기준이 다를 수 있습니다. 예를 들어 “커피”를 식비로 볼 수도 있고, 용돈으로 볼 수도 있습니다. 우리집 기준에 맞게 키워드를 연결하세요.</p><form class="filters" method="get" action="/categories"><select name="household_id"><option value="">가계부 선택</option>${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><button type="submit">조회</button></form></section>${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}<section class="card"><h2>내 분류 추가</h2><div class="guideLine">키워드는 순서와 상관없이 동작합니다. 대신 “가족이 실제로 입력할 말”을 넣어야 자동분류가 잘 됩니다. 예: 커피, 스벅, 스타벅스, 점심, 주유, 자동차보험 <a href="/keyword-guide" style="font-weight:1000;color:#1d4ed8">키워드 안내 보기</a></div><form class="formGrid" method="post" action="/admin/category/create"><input type="hidden" name="household_id" value="${escapeHtml(householdId || selected?.id || "")}"/><input name="name" placeholder="예: 용돈, 아이간식, 렌즈소모품"/><select name="type"><option value="expense">지출</option><option value="income">수입</option></select><input name="keywords" placeholder="키워드 예: 커피, 스벅, 편의점"/><button type="submit">추가</button></form><p class="tip">키워드는 쉼표로 여러 개 입력할 수 있습니다. 챗봇 입력과 카드/문자 내역 분류에 우선 반영됩니다.</p></section><section class="card"><h2>기본 분류</h2><p class="muted">기본 분류도 키워드를 연결할 수 있습니다.</p><div>${presets}</div></section><section class="card"><h2>키워드 관리</h2><div class="grid">${categoryCards}</div></section><script>function addKeywordToInput(btn){var form=btn.closest(".catCard")?.querySelector(".kwForm");if(!form)return;var input=form.querySelector('input[name="keywords"]');if(!input)return;var kw=btn.getAttribute("data-kw")||btn.textContent.trim();var parts=input.value.split(/[,\n|/]+/).map(function(x){return x.trim()}).filter(Boolean);if(!parts.some(function(x){return x.toLowerCase()===kw.toLowerCase()})){parts.push(kw)}input.value=parts.join(", ");input.focus()}</script></main></body></html>`;
 }
 
 async function handleAdminBulkUpdate(request, env) {
@@ -21141,8 +21150,39 @@ async function handleAdminCsv(request, env, url) {
   });
 }
 
-async function fetchAdminHouseholds(env) {
-  return (await supabase(env, "/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.asc", { method: "GET" })) || [];
+// V22.9.154 관리 화면: 예전에는 모든 가계부를 오래된 순으로 한도 없이 읽어, 운영 API 가 1,000줄에서 잘라 1,000곳 뒤에 만든 가계부를 어느 관리자 화면에서도
+// 고를 수 없었고(가장 최근 가계부가 늘 빠졌다) 요청마다 수천 줄을 읽었다. 이제 맨 처음 가계부 하나 + 최근 200곳(보여 주는 순서는 예전처럼 오래된 것부터)에,
+// 주소·폼으로 고른 가계부(requestedIds)를 id 로 바로 읽어 붙인다. 맨 처음 가계부를 앞에 두는 것은 주소에 가계부가 없을 때 고르는 첫 가계부(households[0])를
+// 예전과 같게 두려는 것이다. 그 밖의 가계부는 /admin/households(쪽 나눔)·/admin/find 로 찾는다.
+const ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154 = 200;
+
+async function fetchAdminHouseholds(env, requestedIds = []) {
+  const select = "select=id,name,invite_code,created_at";
+  const [recent, first] = await Promise.all([
+    supabase(env, `/rest/v1/households?${select}&order=created_at.desc,id.desc&limit=${ADMIN_RECENT_HOUSEHOLDS_LIMIT_V229154}`, { method: "GET" }),
+    supabase(env, `/rest/v1/households?${select}&order=created_at.asc,id.asc&limit=1`, { method: "GET" }),
+  ]);
+  const list = safeArray(recent).slice().reverse();
+  const oldest = safeArray(first)[0];
+  if (oldest?.id && !list.some((h) => String(h?.id || "") === String(oldest.id))) list.unshift(oldest);
+  return withRequestedAdminHouseholdsV229154(env, list, requestedIds);
+}
+
+// 목록에 없는 고른 가계부(최대 5곳)를 id 로 읽어 뒤에 붙인다. 읽기가 실패하면 목록 그대로(고른 가계부가 없다는 안내는 각 화면의 기존 길).
+async function withRequestedAdminHouseholdsV229154(env, households = [], requestedIds = []) {
+  const list = safeArray(households);
+  const have = new Set(list.map((h) => String(h?.id || "")));
+  const wanted = [...new Set((Array.isArray(requestedIds) ? requestedIds : [requestedIds])
+    .map((id) => String(id ?? "").trim())
+    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && !have.has(id)))].slice(0, 5);
+  if (!wanted.length) return list;
+  try {
+    const rows = await supabase(env, `/rest/v1/households?id=in.(${wanted.join(",")})&select=id,name,invite_code,created_at`, { method: "GET" });
+    const extra = safeArray(rows).filter((h) => h && wanted.includes(String(h.id || "")));
+    return extra.length ? [...list, ...extra] : list;
+  } catch (_) {
+    return list;
+  }
 }
 
 async function fetchRowsByPlainIds(env, table = "", ids = [], select = "*") {
@@ -21183,7 +21223,7 @@ async function getScopedHouseholdsForPage(request, env) {
     const memberships = await fetchUserHouseholds(env, userId);
     return { userId, adminOk, households: memberships.filter((h) => canReadMyHousehold(h.role)), memberships, scope: "user" };
   }
-  if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env), scope: "admin" };
+  if (adminOk) return { userId: "", adminOk, households: await fetchAdminHouseholds(env, [new URL(request.url).searchParams.get("household_id") || ""]), scope: "admin" };
   return { userId: "", adminOk: false, households: [], scope: "none" };
 }
 
@@ -22251,7 +22291,7 @@ function legacyDashboardErrorText(err = "") {
 async function renderServerDashboardHtml(env, url) {
   const title = escapeHtml(appName(env));
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const defaultHouseholdId = households[0]?.id || "";
   const householdId = url.searchParams.get("household_id") || "";
   const type = url.searchParams.get("type") || "all";
@@ -22344,14 +22384,14 @@ async function renderServerDashboardHtml(env, url) {
 <html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title}</title>
 <style>${SERVER_DASHBOARD_CSS}</style>
 </head><body class="desktopLedger tab-${escapeHtml(tab)}">${renderUnifiedNav(tab === "transactions" ? "records" : tab === "overview" ? "home" : tab, { month, householdId: householdValue, scope: "admin" })}${renderPcSidebar(tab, month, householdValue, selectedHousehold?.name || title)}<main class="wrap">
-<section class="hero"><div class="brand"><div class="logo">💸</div><div><h1>${tab === "transactions" ? "기록 관리" : title}</h1><div class="subtitle">통합 가계부 · ${escapeHtml(selectedHousehold?.name || "전체 가계부")} · 페이지 버전: V19.3-REPORT</div></div></div><div class="topMiniActions"><a class="btn ghost" href="/menu?month=${escapeHtml(month)}${householdValue ? `&household_id=${encodeURIComponent(householdValue)}` : ""}">통합메뉴</a><a class="btn ghost" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="btn ghost" href="/households${householdValue ? `?household_id=${encodeURIComponent(householdValue)}` : ""}">가계부·참여자</a><a class="btn ghost" href="/categories${householdValue ? `?household_id=${encodeURIComponent(householdValue)}` : ""}">분류 설정</a><a class="btn ghost" href="/settings">설정</a><a class="btn ghost" href="/app?month=${escapeHtml(month)}&household_id=${escapeHtml(householdValue)}">모바일 입력</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form></div></section>
+<section class="hero"><div class="brand"><div class="logo">💸</div><div><h1>${tab === "transactions" ? "기록 관리" : title}</h1><div class="subtitle">통합 가계부 · ${escapeHtml(selectedHousehold?.name || "전체 가계부")}</div></div></div></section>
 ${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${legacyDashboardErrorText(err)}</div>` : ""}
 <section class="card filterCard"><form method="get" action="/" class="calmFilters"><input type="hidden" name="tab" value="${escapeHtml(tab)}"/><div class="filterTop"><div class="field"><label>가계부</label><select name="household_id"><option value=""${!selectedHousehold ? " selected" : ""}>전체 가계부</option>${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === selectedHousehold?.id ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select></div><div class="field"><label>월 선택</label><input type="month" name="month" value="${escapeHtml(month)}"/></div><div class="field"><label>구분</label><select name="type"><option value="all"${type === "all" ? " selected" : ""}>전체</option><option value="expense"${type === "expense" ? " selected" : ""}>지출</option><option value="income"${type === "income" ? " selected" : ""}>수입</option></select></div><div class="field"><label>검색</label><input name="q" value="${escapeHtml(q)}" placeholder="예: 커피, 병원, 카드"/></div><div class="filterActions"><button type="submit">조회</button><a class="btn ghost" href="/?legacy=1">초기화</a></div></div><div class="quickFilters"><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "all", group_by: groupBy }))}">전체 보기</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "expense", group_by: groupBy }))}">지출만</a><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "income", group_by: groupBy }))}">수입만</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, quality: "missing_any", group_by: groupBy }))}">정리 필요</a><a class="chip" href="${escapeHtml(csvHref)}">CSV 다운로드</a></div><details class="filterDetails"><summary>상세 조건 열기</summary><div class="filterMore"><div class="field"><label>날짜</label><input type="date" name="date" value="${escapeHtml(date)}"/></div><div class="field"><label>분류</label><select name="category"><option value="">분류 전체</option><option value="__missing"${categoryFilter === "__missing" ? " selected" : ""}>미분류만</option>${categoryOptions.map((c) => `<option value="${escapeHtml(c)}"${categoryFilter === c ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div><div class="field"><label>결제수단</label><select name="payment_method"><option value="">수단 전체</option><option value="__missing"${paymentFilter === "__missing" ? " selected" : ""}>수단 미입력만</option>${paymentOptions.map((p) => `<option value="${escapeHtml(p)}"${paymentFilter === p ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select></div><div class="field"><label>정리 상태</label><select name="quality">${renderQualityOptions(quality)}</select></div><div class="field"><label>묶어 보기</label><select name="group_by">${renderGroupOptions(groupBy)}</select></div><div class="filterActions"><button type="submit">적용</button></div></div></details></form>${selectedHousehold ? `<div class="quick"><a class="chip blue" href="/households?household_id=${escapeHtml(selectedHousehold.id)}">가계부·참여자 관리</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "analysis", type: "expense", group_by: "category" }))}">분석 확장</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "calendar", group_by: groupBy }))}">캘린더</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "partners", group_by: groupBy }))}">생활비 팁</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "premium", group_by: groupBy }))}">고급 분석</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">초대코드는 보안상 이 화면에 표시하지 않습니다. <b>가계부·참여자 관리</b>에서 필요한 때만 확인하세요.</p>` : `<div class="quick"><span class="chip blue">전체 가계부 보기</span><a class="chip hot" href="${escapeHtml(dashboardQuery(month, "", { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, "", { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="/ledger?all=1">기록 전체</a><a class="chip" href="/households">가계부·참여자</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">현재 모든 가계부의 기록을 합쳐 보고 있습니다. 새 기록은 가계부를 하나 고른 뒤 입력하세요.</p>`}</section>
 <section class="portalQuick">
   <a class="portalAction primary" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}"><b>기록 관리</b><span>입력, 수정, 삭제, 일괄정리</span></a>
   <a class="portalAction" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "calendar", group_by: groupBy }))}"><b>달력 보기</b><span>날짜별 소비 확인</span></a>
   <a class="portalAction" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "analysis", group_by: groupBy }))}"><b>분석</b><span>분류/결제수단 통계</span></a>
-  <a class="portalAction" href="/households${householdValue ? `?household_id=${encodeURIComponent(householdValue)}` : ""}"><b>가계부·참여자</b><span>승인, 방출, 초대코드</span></a>
+  <a class="portalAction" href="/admin/households${householdValue ? `/${encodeURIComponent(householdValue)}` : ""}"><b>가계부·참여자</b><span>찾기, 소유자 바꾸기, 삭제</span></a>
   <a class="portalAction" href="/categories${householdValue ? `?household_id=${encodeURIComponent(householdValue)}` : ""}"><b>분류 설정</b><span>추천 분류와 내 분류</span></a>
   <a class="portalAction" href="/settings"><b>설정</b><span>비밀번호와 보안 설정</span></a>
   <a class="portalAction" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "import", group_by: groupBy }))}"><b>파일 업로드</b><span>엑셀/CSV 가져오기</span></a><a class="portalAction" href="/diagnostics"><b>시스템진단</b><span>DB/화면 연결 점검</span></a>
@@ -22593,7 +22633,7 @@ function canonicalRouteRows(month = currentMonthKst(), householdId = "") {
 async function handleRouteAuditPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const selectedHousehold = households.find((h) => h.id === householdId) || households[0] || null;
   const rows = canonicalRouteRows(month, selectedHousehold?.id || "");
@@ -22803,7 +22843,7 @@ async function handleAdminExportJson(request, env, url) {
 }
 
 async function selectAdminFileHousehold(env, url, month) {
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const requested = url.searchParams.get("household_id");
   const selected = requested === null ? households[0] : households.find((row) => row.id === requested);
   if (selected) return { households, hid: selected.id, selectedHousehold: selected };
@@ -22847,7 +22887,7 @@ async function handleBackupCenterPage(request, env, url) {
   ].map(([label, value, desc]) => `<div class="metric"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b><small>${escapeHtml(desc)}</small></div>`).join("");
   // V22.9.126 FC-26: 복구 단계 요청 본문은 라우터가 64KB 에서 자른다. 15,000건 안내만 있어 큰 백업을 올리면 오류가 났으니 복구에 올릴 크기를 함께 적는다.
   // 3·4단계 단추는 가계부를 싣지 않아 선택 칸이 ‘백업 파일의 가계부’ 로 열린다(2차 검토: 지금 보던 가계부가 미리 골라져 다른 가계부 백업이 한 번 멈췄다).
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업센터</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metric span,.metric small{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin:6px 0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.actions{display:flex;gap:8px;flex-wrap:wrap}.stepActions{margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.green{background:#059669}.btn.light{background:#eff6ff;color:#1e3a8a}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin" })}<main class="wrap"><section class="hero"><h1>백업센터</h1><p>새 기능을 추가하기 전, 현재 가계부 데이터를 안전하게 내려받아 보관합니다. PC 로컬 저장 구조가 아니라 Supabase 클라우드 데이터를 export합니다.</p><form class="filters" method="get" action="/backup"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">백업 기준 변경</button></form></section><section class="grid">${cards}</section><section class="card"><h2>내보내기</h2><p class="warn">JSON 백업은 거래 기록, 예산, 고정항목, 사용자 분류, 참여자 정보를 함께 담습니다. CSV는 거래 목록 확인/엑셀 검토용입니다. 전체 기간 백업은 선택한 가계부의 모든 달(거래 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건까지)을 보관용으로, ‘${escapeHtml(month)}만’ 단추는 그 달만 담습니다. 거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘는 가계부는 아래 연도별 단추로 해마다 받으세요. 아래 복구 단계(2~6)에 올릴 수 있는 파일은 약 64KB까지라, 한 달 백업으로 거래 150건 안팎입니다. 복구할 때는 그 달만 담은 백업을 올리고, 그보다 큰 파일은 보관용으로 두세요. ‘모든 가계부’ 백업은 요청 한도 때문에 가계부 ${ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX}개까지·한 달 치만 만들 수 있어, 모든 가계부의 전체 기간은 아래 ‘가계부별 전체 기간 백업’에서 가계부마다 받으세요.${manyHouseholds ? ` 지금은 가계부가 ${numberWithCommas(households.length)}개라 ‘모든 가계부’ 단추를 두지 않았습니다.` : ""}</p><div class="actions"><a class="btn green" href="/admin/export/json?${escapeHtml(fullQs)}">1. 현재 가계부 전체 기간 백업</a><a class="btn light" href="/admin/export/json?${escapeHtml(qs)}">현재 가계부 ${escapeHtml(month)}만 백업</a><a class="btn light" href="/admin/csv?${escapeHtml(qs)}">거래내역 엑셀용 CSV(${escapeHtml(month)})</a>${allButton}</div>${yearLinks ? `<h3>현재 가계부 연도별 전체 기간 백업</h3><div class="actions">${yearLinks}</div>` : ""}${householdLinks ? `<h3>가계부별 전체 기간 백업</h3><div class="actions">${householdLinks}</div>${households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? `<p class="muted">가계부가 ${numberWithCommas(households.length)}개라 처음 ${ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS}개만 보여 줍니다. 나머지는 위 선택 칸에서 가계부를 골라 ‘백업 기준 변경’ 뒤 받으세요.</p>` : ""}` : ""}<div class="actions stepActions"><a class="btn light" href="/backup/preview">2. 백업 파일 확인</a><a class="btn light" href="/backup/compare?${escapeHtml(allQs)}">3. 중복/충돌 확인</a><a class="btn light" href="/backup/select?${escapeHtml(allQs)}">4. 복구할 항목 고르기</a><a class="btn light" href="/backup/final-check?${escapeHtml(qs)}">5. 복구 전 최종 확인</a><a class="btn light" href="/backup/apply?${escapeHtml(qs)}">6. 선택 항목 복구 실행</a><a class="btn light" href="/backup/import-history?${escapeHtml(qs)}">복구 이력 보기</a><a class="btn light" href="/backup/rollback-candidates?${escapeHtml(qs)}">되돌릴 항목 고르기</a><a class="btn light" href="/backup/rollback-final-check?${escapeHtml(qs)}">되돌리기 전 최종 확인</a></div></section><section class="card"><h2>운영 안전 원칙</h2><ul><li>복구와 되돌리기는 단계별 확인 후 진행합니다. 실제 적용 전에는 반드시 현재 데이터를 먼저 백업하세요.</li><li>백업 파일에는 민감한 가계부 데이터가 포함되므로 외부 공유를 피하세요.</li><li>큰 구조 변경 전에는 이 화면에서 JSON 백업을 먼저 내려받으세요.</li></ul></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업센터</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metric span,.metric small{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin:6px 0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.actions{display:flex;gap:8px;flex-wrap:wrap}.stepActions{margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.green{background:#059669}.btn.light{background:#eff6ff;color:#1e3a8a}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업센터</h1><p>새 기능을 추가하기 전, 현재 가계부 데이터를 안전하게 내려받아 보관합니다. PC 로컬 저장 구조가 아니라 Supabase 클라우드 데이터를 export합니다.</p><form class="filters" method="get" action="/backup"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">백업 기준 변경</button></form></section><section class="grid">${cards}</section><section class="card"><h2>내보내기</h2><p class="warn">JSON 백업은 거래 기록, 예산, 고정항목, 사용자 분류, 참여자 정보를 함께 담습니다. CSV는 거래 목록 확인/엑셀 검토용입니다. 전체 기간 백업은 선택한 가계부의 모든 달(거래 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건까지)을 보관용으로, ‘${escapeHtml(month)}만’ 단추는 그 달만 담습니다. 거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘는 가계부는 아래 연도별 단추로 해마다 받으세요. 아래 복구 단계(2~6)에 올릴 수 있는 파일은 약 64KB까지라, 한 달 백업으로 거래 150건 안팎입니다. 복구할 때는 그 달만 담은 백업을 올리고, 그보다 큰 파일은 보관용으로 두세요. ‘모든 가계부’ 백업은 요청 한도 때문에 가계부 ${ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX}개까지·한 달 치만 만들 수 있어, 모든 가계부의 전체 기간은 아래 ‘가계부별 전체 기간 백업’에서 가계부마다 받으세요.${manyHouseholds ? ` 지금은 가계부가 ${numberWithCommas(households.length)}개라 ‘모든 가계부’ 단추를 두지 않았습니다.` : ""}</p><div class="actions"><a class="btn green" href="/admin/export/json?${escapeHtml(fullQs)}">1. 현재 가계부 전체 기간 백업</a><a class="btn light" href="/admin/export/json?${escapeHtml(qs)}">현재 가계부 ${escapeHtml(month)}만 백업</a><a class="btn light" href="/admin/csv?${escapeHtml(qs)}">거래내역 엑셀용 CSV(${escapeHtml(month)})</a>${allButton}</div>${yearLinks ? `<h3>현재 가계부 연도별 전체 기간 백업</h3><div class="actions">${yearLinks}</div>` : ""}${householdLinks ? `<h3>가계부별 전체 기간 백업</h3><div class="actions">${householdLinks}</div>${households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? `<p class="muted">가계부가 ${numberWithCommas(households.length)}개라 처음 ${ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS}개만 보여 줍니다. 나머지는 위 선택 칸에서 가계부를 골라 ‘백업 기준 변경’ 뒤 받으세요.</p>` : ""}` : ""}<div class="actions stepActions"><a class="btn light" href="/backup/preview">2. 백업 파일 확인</a><a class="btn light" href="/backup/compare?${escapeHtml(allQs)}">3. 중복/충돌 확인</a><a class="btn light" href="/backup/select?${escapeHtml(allQs)}">4. 복구할 항목 고르기</a><a class="btn light" href="/backup/final-check?${escapeHtml(qs)}">5. 복구 전 최종 확인</a><a class="btn light" href="/backup/apply?${escapeHtml(qs)}">6. 선택 항목 복구 실행</a><a class="btn light" href="/backup/import-history?${escapeHtml(qs)}">복구 이력 보기</a><a class="btn light" href="/backup/rollback-candidates?${escapeHtml(qs)}">되돌릴 항목 고르기</a><a class="btn light" href="/backup/rollback-final-check?${escapeHtml(qs)}">되돌리기 전 최종 확인</a></div></section><section class="card"><h2>운영 안전 원칙</h2><ul><li>복구와 되돌리기는 단계별 확인 후 진행합니다. 실제 적용 전에는 반드시 현재 데이터를 먼저 백업하세요.</li><li>백업 파일에는 민감한 가계부 데이터가 포함되므로 외부 공유를 피하세요.</li><li>큰 구조 변경 전에는 이 화면에서 JSON 백업을 먼저 내려받으세요.</li></ul></section></main></body></html>`);
 }
 
 function safeArray(value) {
@@ -22946,7 +22986,7 @@ function renderBackupPreviewHtml({ payload = null, validation = null, summary = 
   const topRows = (summary?.topCategories || []).map(([name, amount]) => `<tr><td>${escapeHtml(name)}</td><td>${numberWithCommas(amount)}원</td></tr>`).join("");
   const statusBox = error ? `<section class="card bad"><h2>파일을 읽지 못했습니다</h2><p>${escapeHtml(error)}</p></section>` : hasPayload ? `<section class="card ${validation.ok ? "good" : "bad"}"><h2>${validation.ok ? "검증 통과" : "검증 실패"}</h2><p>${validation.ok ? "백업 파일 구조가 정상입니다. 아직 복구 적용은 하지 않고 미리보기만 제공합니다." : "필수 구조가 부족합니다. 이 파일은 복구용으로 사용하지 않는 것이 안전합니다."}</p>${errors ? `<h3>오류</h3><ul>${errors}</ul>` : ""}${warnings ? `<h3>주의</h3><ul>${warnings}</ul>` : ""}</section>` : "";
   const summaryHtml = hasPayload ? `<section class="grid">${metricCards}</section><section class="card"><h2>백업 요약</h2><div class="summaryGrid"><div><span>백업 버전</span><b>${escapeHtml(summary.version || "미상")}</b></div><div><span>생성 시각</span><b>${escapeHtml(summary.exported_at || "미상")}</b></div><div><span>기간</span><b>${escapeHtml(summary.firstDate || "-")} ~ ${escapeHtml(summary.lastDate || "-")}</b></div><div><span>수입</span><b>${numberWithCommas(summary.income || 0)}원</b></div><div><span>지출</span><b>${numberWithCommas(summary.expense || 0)}원</b></div><div><span>잔액</span><b>${numberWithCommas(summary.balance || 0)}원</b></div></div></section><section class="card"><h2>상위 분류</h2><table><thead><tr><th>분류</th><th>금액</th></tr></thead><tbody>${topRows || `<tr><td colspan="2">표시할 분류가 없습니다.</td></tr>`}</tbody></table></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업 미리보기</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.upload{display:grid;gap:10px}.upload input[type=file]{padding:16px;border:2px dashed #cbd5e1;border-radius:18px;background:#f8fafc}.btn,.upload button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.summaryGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.summaryGrid div{background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:12px}.summaryGrid span{display:block;color:#64748b;font-size:13px}.summaryGrid b{display:block;margin-top:4px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { role: "admin" })}<main class="wrap"><section class="hero"><h1>백업 미리보기</h1><p>내려받은 JSON 백업 파일을 복구하기 전에 구조와 건수를 확인합니다. 이 화면은 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup">백업센터로 돌아가기</a></p></section><section class="card"><h2>JSON 백업 파일 선택</h2><p class="warn">민감한 데이터가 포함될 수 있으므로 본인 백업 파일만 확인하세요. 현재 단계에서는 복구 자동 적용을 하지 않습니다.</p><form class="upload" method="post" action="/backup/preview" enctype="multipart/form-data"><input type="file" name="backup_file" accept="application/json,.json" required/><button type="submit">백업 파일 검증/미리보기</button></form></section>${statusBox}${summaryHtml}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업 미리보기</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.upload{display:grid;gap:10px}.upload input[type=file]{padding:16px;border:2px dashed #cbd5e1;border-radius:18px;background:#f8fafc}.btn,.upload button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.summaryGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.summaryGrid div{background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:12px}.summaryGrid span{display:block;color:#64748b;font-size:13px}.summaryGrid b{display:block;margin-top:4px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업 미리보기</h1><p>내려받은 JSON 백업 파일을 복구하기 전에 구조와 건수를 확인합니다. 이 화면은 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup">백업센터로 돌아가기</a></p></section><section class="card"><h2>JSON 백업 파일 선택</h2><p class="warn">민감한 데이터가 포함될 수 있으므로 본인 백업 파일만 확인하세요. 현재 단계에서는 복구 자동 적용을 하지 않습니다.</p><form class="upload" method="post" action="/backup/preview" enctype="multipart/form-data"><input type="file" name="backup_file" accept="application/json,.json" required/><button type="submit">백업 파일 검증/미리보기</button></form></section>${statusBox}${summaryHtml}</main></body></html>`;
 }
 
 async function handleBackupPreviewPage(request, env, url) {
@@ -23115,7 +23155,7 @@ function renderBackupCompareHtml({ payload = null, validation = null, summary = 
   const errorBox = error ? `<section class="card bad"><h2>비교 실패</h2><p>${escapeHtml(error)}</p></section>` : "";
   const validationBox = validation ? `<section class="card ${validation.ok ? "good" : "bad"}"><h2>백업 파일 구조: ${validation.ok ? "정상" : "확인 필요"}</h2>${validation.errors?.length ? `<h3>오류</h3><ul>${validation.errors.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${validation.warnings?.length ? `<h3>주의</h3><ul>${validation.warnings.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}</section>` : "";
   const resultHtml = hasResult ? `<section class="card ${compare.risk}"><h2>비교 결과: ${escapeHtml(riskLabel)}</h2><p>${escapeHtml(riskText)}</p></section><section class="grid">${cards}</section><section class="card"><h2>충돌 항목</h2><p class="note">같은 ID인데 백업과 현재 데이터 내용이 다른 항목입니다.</p><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>ID/차이</th></tr></thead><tbody>${renderBackupCompareRows(compare.conflicts, "conflict")}</tbody></table></section><section class="card"><h2>신규 후보</h2><p class="note">현재 데이터에 없어 보이는 백업 거래입니다. 아직 DB에 저장하지 않습니다.</p><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>ID</th></tr></thead><tbody>${renderBackupCompareRows(compare.newCandidates, "new")}</tbody></table></section><section class="card"><h2>중복 가능 항목</h2><p class="note">ID 또는 내용 기준으로 이미 존재하는 거래입니다.</p><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>ID</th></tr></thead><tbody>${renderBackupCompareRows([...compare.sameId.slice(0, 15), ...compare.contentDuplicates.slice(0, 15)], "dup")}</tbody></table></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업 비교</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1140px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7c2d12));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.danger,.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button{background:#111827;color:#fff;font-weight:1000;cursor:pointer}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}table{width:100%;border-collapse:collapse;background:#fff}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}table{min-width:760px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin" })}<main class="wrap"><section class="hero"><h1>백업 비교/중복 위험 분석</h1><p>백업 JSON을 현재 Supabase 데이터와 비교해, 복구 전에 중복·충돌 위험을 확인합니다. 이 화면은 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup">백업센터</a> <a class="btn light" href="/backup/preview">백업 미리보기</a></p></section><section class="card"><h2>백업 파일 비교</h2><p class="warnBox">복구 자동 적용 전 단계입니다. 같은 ID, 같은 내용, 충돌 항목, 신규 후보만 분석합니다.</p><form class="upload" method="post" action="/backup/compare" enctype="multipart/form-data"><input type="file" name="backup_file" accept="application/json,.json" required/><select name="household_id"><option value="">백업 파일의 가계부</option>${householdOptions}</select><label class="note">전체 기간 백업이면 비교할 달 <input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/></label><button type="submit">비교 분석</button></form></section>${errorBox}${noteBox}${validationBox}${resultHtml}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업 비교</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1140px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7c2d12));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.danger,.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button{background:#111827;color:#fff;font-weight:1000;cursor:pointer}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}table{width:100%;border-collapse:collapse;background:#fff}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}table{min-width:760px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업 비교/중복 위험 분석</h1><p>백업 JSON을 현재 Supabase 데이터와 비교해, 복구 전에 중복·충돌 위험을 확인합니다. 이 화면은 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup">백업센터</a> <a class="btn light" href="/backup/preview">백업 미리보기</a></p></section><section class="card"><h2>백업 파일 비교</h2><p class="warnBox">복구 자동 적용 전 단계입니다. 같은 ID, 같은 내용, 충돌 항목, 신규 후보만 분석합니다.</p><form class="upload" method="post" action="/backup/compare" enctype="multipart/form-data"><input type="file" name="backup_file" accept="application/json,.json" required/><select name="household_id"><option value="">백업 파일의 가계부</option>${householdOptions}</select><label class="note">전체 기간 백업이면 비교할 달 <input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/></label><button type="submit">비교 분석</button></form></section>${errorBox}${noteBox}${validationBox}${resultHtml}</main></body></html>`;
 }
 
 // V22.9.126 FC-26: 복구 단계가 백업의 가계부를 보지 않아, 고른 가계부(선택 칸 기본값 = 첫 가계부)와 다른 가계부의 백업이나 모든 가계부 백업의
@@ -23150,7 +23190,7 @@ function backupHouseholdScopeV229126({ households = [], payload = null, formHous
 
 async function handleBackupComparePage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   // V22.9.126 FC-26: 주소에 가계부가 없으면 첫 가계부 대신 ‘백업 파일의 가계부’ 를 기본으로 둔다.
   const householdId = url.searchParams.get("household_id") || "";
   return htmlResponse(renderBackupCompareHtml({ households, householdId, month: currentMonthKst() }));
@@ -23178,6 +23218,7 @@ async function handleBackupComparePost(request, env) {
     const month = view.month;
     const formHouseholdId = String(form.get("household_id") || "").trim();
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
+    households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()]);
     if (!validation.ok) {
       return htmlResponse(renderBackupCompareHtml({ payload, validation, summary, households, month, householdId }), 400);
     }
@@ -23225,12 +23266,12 @@ function renderBackupCandidateSelectHtml({ payload = null, validation = null, co
   const summary = compare ? `<section class="grid"><div class="metric"><span>신규 후보</span><b>${numberWithCommas(candidates.length)}</b></div><div class="metric"><span>충돌</span><b>${numberWithCommas(conflictCount)}</b></div><div class="metric"><span>중복 가능</span><b>${numberWithCommas(duplicateCount)}</b></div><div class="metric"><span>현재만 있음</span><b>${numberWithCommas(compare.counts.current_only || 0)}</b></div></section>` : "";
   const riskBox = compare ? `<section class="card ${conflictCount ? "bad" : duplicateCount ? "warn" : "good"}"><h2>${conflictCount ? "충돌 항목 확인 필요" : duplicateCount ? "중복 가능성 있음" : "신규 후보 선택 가능"}</h2><p>${conflictCount ? "같은 ID인데 내용이 다른 항목이 있어 자동 가져오기를 진행하면 안 됩니다." : "아래 신규 후보 중 실제로 가져올 항목을 체크해 가져오기 계획만 만들 수 있습니다. 아직 DB에는 저장하지 않습니다."}</p></section>` : "";
   const candidateBox = compare ? `<section class="card"><div class="cardTitle"><div><h2>가져오기 후보 선택</h2><p class="note">현재 데이터에 없어 보이는 거래만 표시합니다. 체크박스는 가져오기 계획 생성용이며, DB 저장은 하지 않습니다.</p></div><div class="actions"><button type="button" class="btn light" onclick="setCandidateChecks(true)">전체 선택</button><button type="button" class="btn light" onclick="setCandidateChecks(false)">선택 해제</button><button type="button" class="btn green" onclick="downloadImportPlan()">선택 계획 JSON 저장</button></div></div><div class="selectedBar"><b id="candidateSelectedCount">0건 선택</b><span id="candidateSelectedAmount">0원</span></div><input type="hidden" id="candidateJson" value="${renderImportCandidateHiddenJson(candidates)}" data-household-id="${escapeHtml(householdId)}"/><div class="tableWrap"><table><thead><tr><th>선택</th><th>#</th><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th></tr></thead><tbody>${renderImportCandidateRows(candidates)}</tbody></table></div>${candidates.length > 200 ? `<p class="note">후보가 많아 상위 200건만 표시합니다.</p>` : ""}</section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 후보 선택</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#14532d);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.btn.green{background:#059669;color:#fff}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.cardTitle{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}.actions{display:flex;gap:8px;flex-wrap:wrap}.selectedBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:12px;border-radius:16px;background:#eff6ff;color:#1e3a8a;font-weight:1000}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.candidateCheck{width:20px;height:20px}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 후보 선택</h1><p>백업 파일에서 현재 데이터에 없는 거래 후보만 골라 가져오기 계획을 만듭니다. 이 단계도 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup">백업센터</a> <a class="btn light" href="/backup/compare">백업 비교</a></p></section><section class="card"><h2>백업 파일 분석</h2><p class="warnBox">복구 자동 적용 전 단계입니다. 선택 결과는 JSON 계획 파일로만 저장되며, Supabase 데이터는 변경하지 않습니다.</p><form class="upload" method="post" action="/backup/select" enctype="multipart/form-data"><input type="file" name="backup_file" accept="application/json,.json" required/><select name="household_id"><option value="">백업 파일의 가계부</option>${householdOptions}</select><label class="note">전체 기간 백업이면 고를 달 <input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/></label><button type="submit">후보 분석</button></form></section>${errorBox}${noteBox}${refundLinkBox}${validationBox}${summary}${riskBox}${candidateBox}</main><script>(function(){function money(n){n=Number(n||0);return n.toLocaleString('ko-KR')+'원'}window.setCandidateChecks=function(v){document.querySelectorAll('.candidateCheck').forEach(function(x){x.checked=!!v});updateCandidateSelection()};function updateCandidateSelection(){var count=0, amount=0;document.querySelectorAll('.candidateCheck').forEach(function(x){if(x.checked){count++;if((x.getAttribute('data-type')||'expense')==='income')amount-=Number(x.getAttribute('data-amount')||0);else amount+=Number(x.getAttribute('data-amount')||0)}});var c=document.getElementById('candidateSelectedCount');var a=document.getElementById('candidateSelectedAmount');if(c)c.textContent=count+'건 선택';if(a)a.textContent='순지출 기준 '+money(amount)}document.querySelectorAll('.candidateCheck').forEach(function(x){x.addEventListener('change',updateCandidateSelection)});window.downloadImportPlan=function(){var raw=document.getElementById('candidateJson');var rows=[];try{rows=JSON.parse(raw?raw.value:'[]')}catch(e){rows=[]}var selected=[];document.querySelectorAll('.candidateCheck').forEach(function(x,idx){if(x.checked&&rows[idx])selected.push(rows[idx])});var payload={app:'kakao-accountbook',version:'V19.8-BUDGET-ALERT',created_at:new Date().toISOString(),mode:'candidate_plan_only_no_db_write',household_id:(raw&&raw.getAttribute('data-household-id'))||'',selected_count:selected.length,selected:selected};var blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='accountbook_import_candidate_plan.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000)};updateCandidateSelection();})();</script></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 후보 선택</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#14532d);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.btn.green{background:#059669;color:#fff}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.cardTitle{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}.actions{display:flex;gap:8px;flex-wrap:wrap}.selectedBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:12px;border-radius:16px;background:#eff6ff;color:#1e3a8a;font-weight:1000}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.candidateCheck{width:20px;height:20px}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 후보 선택</h1><p>백업 파일에서 현재 데이터에 없는 거래 후보만 골라 가져오기 계획을 만듭니다. 이 단계도 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup">백업센터</a> <a class="btn light" href="/backup/compare">백업 비교</a></p></section><section class="card"><h2>백업 파일 분석</h2><p class="warnBox">복구 자동 적용 전 단계입니다. 선택 결과는 JSON 계획 파일로만 저장되며, Supabase 데이터는 변경하지 않습니다.</p><form class="upload" method="post" action="/backup/select" enctype="multipart/form-data"><input type="file" name="backup_file" accept="application/json,.json" required/><select name="household_id"><option value="">백업 파일의 가계부</option>${householdOptions}</select><label class="note">전체 기간 백업이면 고를 달 <input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/></label><button type="submit">후보 분석</button></form></section>${errorBox}${noteBox}${refundLinkBox}${validationBox}${summary}${riskBox}${candidateBox}</main><script>(function(){function money(n){n=Number(n||0);return n.toLocaleString('ko-KR')+'원'}window.setCandidateChecks=function(v){document.querySelectorAll('.candidateCheck').forEach(function(x){x.checked=!!v});updateCandidateSelection()};function updateCandidateSelection(){var count=0, amount=0;document.querySelectorAll('.candidateCheck').forEach(function(x){if(x.checked){count++;if((x.getAttribute('data-type')||'expense')==='income')amount-=Number(x.getAttribute('data-amount')||0);else amount+=Number(x.getAttribute('data-amount')||0)}});var c=document.getElementById('candidateSelectedCount');var a=document.getElementById('candidateSelectedAmount');if(c)c.textContent=count+'건 선택';if(a)a.textContent='순지출 기준 '+money(amount)}document.querySelectorAll('.candidateCheck').forEach(function(x){x.addEventListener('change',updateCandidateSelection)});window.downloadImportPlan=function(){var raw=document.getElementById('candidateJson');var rows=[];try{rows=JSON.parse(raw?raw.value:'[]')}catch(e){rows=[]}var selected=[];document.querySelectorAll('.candidateCheck').forEach(function(x,idx){if(x.checked&&rows[idx])selected.push(rows[idx])});var payload={app:'kakao-accountbook',version:'V19.8-BUDGET-ALERT',created_at:new Date().toISOString(),mode:'candidate_plan_only_no_db_write',household_id:(raw&&raw.getAttribute('data-household-id'))||'',selected_count:selected.length,selected:selected};var blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='accountbook_import_candidate_plan.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000)};updateCandidateSelection();})();</script></body></html>`;
 }
 
 async function handleBackupCandidateSelectPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   // V22.9.126 FC-26: 주소에 가계부가 없으면 첫 가계부 대신 ‘백업 파일의 가계부’ 를 기본으로 둔다.
   const householdId = url.searchParams.get("household_id") || "";
   return htmlResponse(renderBackupCandidateSelectHtml({ households, householdId, month: currentMonthKst() }));
@@ -23257,6 +23298,7 @@ async function handleBackupCandidateSelectPost(request, env) {
     const month = view.month;
     const formHouseholdId = String(form.get("household_id") || "").trim();
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
+    households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()]);
     if (!validation.ok) {
       return htmlResponse(renderBackupCandidateSelectHtml({ payload, validation, households, month, householdId }), 400);
     }
@@ -23396,12 +23438,12 @@ function renderImportFinalCheckHtml({ households = [], householdId = "", month =
   const finalTitle = finalCheck ? (finalCheck.counts.now_duplicate ? "중복 재확인 필요" : excludedCount ? "일부 행은 적용에서 빠집니다" : "최종 확인 통과") : "";
   const finalText = finalCheck ? (finalCheck.counts.now_duplicate ? "계획 생성 이후 현재 DB에 이미 들어간 항목이 있어 보입니다. 실제 가져오기 전 후보 계획을 다시 만드는 것이 안전합니다." : excludedCount ? "형식이 틀리거나 선택한 달 밖이거나 지출자가 이 가계부의 활성 참여자가 아닌 행은 적용 단계에서도 저장하지 않습니다. 아래 ‘적용에서 빠질 행’ 의 사유를 확인하세요. 이 화면은 DB에 저장하지 않습니다." : "계획 파일의 모든 후보가 현재 DB에 아직 없어 보입니다. 그래도 이 화면은 DB에 저장하지 않습니다.") : "";
   const finalHtml = finalCheck ? `<section class="card ${finalCheck.counts.now_duplicate || excludedCount ? "warn" : "good"}"><h2>${finalTitle}</h2><p>${finalText}</p><div class="grid mini"><div class="metric"><span>계획 후보</span><b>${numberWithCommas(finalCheck.counts.plan)}</b></div><div class="metric"><span>현재 거래</span><b>${numberWithCommas(finalCheck.counts.current)}</b></div><div class="metric"><span>아직 신규</span><b>${numberWithCommas(finalCheck.counts.still_new)}</b></div><div class="metric"><span>현재 중복</span><b>${numberWithCommas(finalCheck.counts.now_duplicate)}</b></div><div class="metric"><span>적용에서 빠짐</span><b>${numberWithCommas(excludedCount)}</b></div></div></section>${excludedCount ? `<section class="card warn"><h2>적용에서 빠질 행</h2><div class="tableWrap"><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>사유</th></tr></thead><tbody>${renderImportApplyRows(finalCheck.excluded)}</tbody></table></div></section>` : ""}<section class="card"><h2>아직 신규 후보</h2><p class="note">다음 실제 가져오기 단계에서 대상이 될 수 있는 항목입니다. 이 화면에서는 저장하지 않습니다.</p><div class="tableWrap"><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th></tr></thead><tbody>${renderFinalCheckRows(finalCheck.stillNew)}</tbody></table></div></section><section class="card"><h2>현재 중복 후보</h2><p class="note">계획 생성 이후 이미 현재 데이터에 있는 것으로 보이는 항목입니다.</p><div class="tableWrap"><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th></tr></thead><tbody>${renderFinalCheckRows(finalCheck.nowDuplicate)}</tbody></table></div></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 최종 확인</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7f1d1d));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:760px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:840px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 최종 확인</h1><p>v10.4에서 저장한 후보 계획 JSON을 실제 가져오기 전 다시 검증하고, 관리자 비밀번호를 재확인합니다. 이 단계도 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup/select">후보 선택</a> <a class="btn light" href="/backup/compare">백업 비교</a></p></section><section class="card"><h2>후보 계획 파일 최종 확인</h2><p class="warnBox">선택 계획 JSON과 관리자 비밀번호를 함께 확인합니다. 비밀번호가 맞아도 아직 Supabase에는 저장하지 않습니다.</p><form class="upload" method="post" action="/backup/final-check" enctype="multipart/form-data"><input type="file" name="plan_file" accept="application/json,.json" required/><select name="household_id"><option value="">가계부 선택</option>${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/><input type="password" name="admin_password" placeholder="관리자 비밀번호" autocomplete="current-password" required/><button type="submit">최종 확인</button></form></section>${errorBox}${validationBox}${finalHtml}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 최종 확인</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7f1d1d));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:760px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:840px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 최종 확인</h1><p>v10.4에서 저장한 후보 계획 JSON을 실제 가져오기 전 다시 검증하고, 관리자 비밀번호를 재확인합니다. 이 단계도 DB에 아무것도 저장하지 않습니다.</p><p><a class="btn light" href="/backup/select">후보 선택</a> <a class="btn light" href="/backup/compare">백업 비교</a></p></section><section class="card"><h2>후보 계획 파일 최종 확인</h2><p class="warnBox">선택 계획 JSON과 관리자 비밀번호를 함께 확인합니다. 비밀번호가 맞아도 아직 Supabase에는 저장하지 않습니다.</p><form class="upload" method="post" action="/backup/final-check" enctype="multipart/form-data"><input type="file" name="plan_file" accept="application/json,.json" required/><select name="household_id"><option value="">가계부 선택</option>${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/><input type="password" name="admin_password" placeholder="관리자 비밀번호" autocomplete="current-password" required/><button type="submit">최종 확인</button></form></section>${errorBox}${validationBox}${finalHtml}</main></body></html>`;
 }
 
 async function handleImportFinalCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   return htmlResponse(renderImportFinalCheckHtml({ households, householdId, month }));
@@ -23417,6 +23459,7 @@ async function handleImportFinalCheckPost(request, env) {
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
     const householdId = String(form.get("household_id") || "").trim();
+    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId]);
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
     }
@@ -23434,6 +23477,7 @@ async function handleImportFinalCheckPost(request, env) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: "후보 계획 파일 구조를 먼저 확인해야 합니다." }), 400);
     }
     const planHouseholdId = importPlanHouseholdV229126(plan);
+    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId]);
     if (!planHouseholdId) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, validation, error: importPlanHouseholdMissingV229126("확인하지 않았습니다.") }), 400);
     }
@@ -23483,12 +23527,12 @@ function renderImportApplyHtml({ households = [], householdId = "", month = "", 
   const validationBox = validation ? `<section class="card ${validation.ok ? "good" : "bad"}"><h2>계획 파일 검증: ${validation.ok ? "정상" : "확인 필요"}</h2><div class="grid mini"><div class="metric"><span>계획 후보</span><b>${numberWithCommas(validation.counts.selected)}</b></div><div class="metric"><span>수입</span><b>${numberWithCommas(validation.counts.income)}원</b></div><div class="metric"><span>지출</span><b>${numberWithCommas(validation.counts.expense)}원</b></div><div class="metric"><span>잔액 영향</span><b>${numberWithCommas(validation.counts.balance)}원</b></div></div>${validation.errors?.length ? `<h3>오류</h3><ul>${validation.errors.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${validation.warnings?.length ? `<h3>주의</h3><ul>${validation.warnings.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}</section>` : "";
   const finalBox = finalCheck ? `<section class="card ${finalCheck.counts.now_duplicate ? "warn" : "good"}"><h2>적용 직전 중복 재검사</h2><div class="grid mini"><div class="metric"><span>계획 후보</span><b>${numberWithCommas(finalCheck.counts.plan)}</b></div><div class="metric"><span>아직 신규</span><b>${numberWithCommas(finalCheck.counts.still_new)}</b></div><div class="metric"><span>현재 중복</span><b>${numberWithCommas(finalCheck.counts.now_duplicate)}</b></div><div class="metric"><span>1회 적용 제한</span><b>${numberWithCommas(IMPORT_APPLY_LIMIT)}건</b></div></div><p class="note">${finalCheck.counts.now_duplicate ? "현재 DB에 이미 들어간 항목은 자동으로 제외합니다." : "중복 항목 없이 신규 후보만 적용 대상입니다."}</p></section>` : "";
   const resultBox = result ? `<section class="card ${result.failed || result.unknown ? "warn" : "good"}"><h2>적용 결과</h2><div class="grid mini"><div class="metric"><span>요청 후보</span><b>${numberWithCommas(result.requested)}</b></div><div class="metric"><span>적용 대상</span><b>${numberWithCommas(result.to_apply)}</b></div><div class="metric"><span>성공</span><b>${numberWithCommas(result.applied)}</b></div><div class="metric"><span>실패</span><b>${numberWithCommas(result.failed)}</b></div><div class="metric"><span>확인 필요</span><b>${numberWithCommas(result.unknown || 0)}</b></div><div class="metric"><span>중복 제외</span><b>${numberWithCommas(result.skipped_duplicate)}</b></div><div class="metric"><span>제한 초과 제외</span><b>${numberWithCommas(result.skipped_limit)}</b></div><div class="metric"><span>형식·범위·중단 제외</span><b>${numberWithCommas(result.skipped_excluded || 0)}</b></div></div><p class="note">적용 성공 건은 Supabase transactions 테이블에 저장되었습니다. 실패/제외 항목은 아래 표에서 확인하세요.</p>${result.unknown ? `<p class="dangerBox">저장 여부를 확인하지 못한 행이 ${numberWithCommas(result.unknown)}건 있습니다. 거래 목록에서 확인한 뒤에만 같은 계획을 다시 제출하세요.</p>` : ""}</section><section class="card"><h2>성공 항목</h2><div class="tableWrap"><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>상태</th></tr></thead><tbody>${renderImportApplyRows(result.success, "저장됨")}</tbody></table></div></section><section class="card"><h2>실패/제외 항목</h2><div class="tableWrap"><table><thead><tr><th>날짜</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>상태</th></tr></thead><tbody>${renderImportApplyRows([...result.failed_rows, ...safeArray(result.unknown_rows), ...result.duplicate_rows, ...result.limit_rows, ...safeArray(result.excluded_rows)])}</tbody></table></div></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 실제 적용</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#4c0519));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 155px 155px 165px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.btn.danger{background:#dc2626}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.dangerBox{background:#fef2f2;border:1px solid #fecaca;border-radius:16px;padding:12px;color:#991b1b;line-height:1.55;font-weight:800}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:820px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:980px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 실제 적용</h1><p>후보 계획 JSON을 최종 재검사한 뒤 신규 후보만 Supabase에 저장합니다. 안전을 위해 1회 최대 ${IMPORT_APPLY_LIMIT}건만 적용합니다.</p><p><a class="btn light" href="/backup/final-check">최종 확인</a> <a class="btn light" href="/backup/select">후보 선택</a></p></section><section class="card"><h2>실제 적용 전 확인</h2><p class="dangerBox">이 화면은 실제 DB에 거래를 추가합니다. 적용 전 반드시 백업을 내려받고, 확인 문구에 <b>${IMPORT_CONFIRM_TEXT}</b>을 정확히 입력하세요.</p><form class="upload" method="post" action="/backup/apply" enctype="multipart/form-data"><input type="file" name="plan_file" accept="application/json,.json" required/><select name="household_id" required><option value="">가계부 선택</option>${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}" required/><input type="password" name="admin_password" placeholder="관리자 비밀번호" autocomplete="current-password" required/><input name="confirm_text" placeholder="${escapeHtml(IMPORT_CONFIRM_TEXT)}" required/><button class="btn danger" type="submit">최대 ${IMPORT_APPLY_LIMIT}건 적용</button></form></section>${errorBox}${validationBox}${finalBox}${resultBox}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 실제 적용</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#4c0519));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 155px 155px 165px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.btn.danger{background:#dc2626}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.dangerBox{background:#fef2f2;border:1px solid #fecaca;border-radius:16px;padding:12px;color:#991b1b;line-height:1.55;font-weight:800}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:820px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:980px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 실제 적용</h1><p>후보 계획 JSON을 최종 재검사한 뒤 신규 후보만 Supabase에 저장합니다. 안전을 위해 1회 최대 ${IMPORT_APPLY_LIMIT}건만 적용합니다.</p><p><a class="btn light" href="/backup/final-check">최종 확인</a> <a class="btn light" href="/backup/select">후보 선택</a></p></section><section class="card"><h2>실제 적용 전 확인</h2><p class="dangerBox">이 화면은 실제 DB에 거래를 추가합니다. 적용 전 반드시 백업을 내려받고, 확인 문구에 <b>${IMPORT_CONFIRM_TEXT}</b>을 정확히 입력하세요.</p><form class="upload" method="post" action="/backup/apply" enctype="multipart/form-data"><input type="file" name="plan_file" accept="application/json,.json" required/><select name="household_id" required><option value="">가계부 선택</option>${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}" required/><input type="password" name="admin_password" placeholder="관리자 비밀번호" autocomplete="current-password" required/><input name="confirm_text" placeholder="${escapeHtml(IMPORT_CONFIRM_TEXT)}" required/><button class="btn danger" type="submit">최대 ${IMPORT_APPLY_LIMIT}건 적용</button></form></section>${errorBox}${validationBox}${finalBox}${resultBox}</main></body></html>`;
 }
 
 async function handleImportApplyPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   return htmlResponse(renderImportApplyHtml({ households, householdId, month }));
@@ -23506,6 +23550,7 @@ async function handleImportApplyPost(request, env) {
     const password = String(form.get("admin_password") || "").trim();
     month = validMonth(form.get("month")) || currentMonthKst();
     householdId = String(form.get("household_id") || "").trim();
+    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId]);
     const confirmText = String(form.get("confirm_text") || "").trim();
     if (!householdId) {
       return htmlResponse(renderImportApplyHtml({ households, month, householdId, error: "가져올 가계부를 선택해야 합니다." }), 400);
@@ -23709,7 +23754,7 @@ async function handleImportHistoryPage(request, env, url) {
   qs.set("month", month);
   if (hid) qs.set("household_id", hid);
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("");
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 이력</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1e3a8a));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:980px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 이력/감사 로그</h1><p>백업 가져오기로 실제 저장된 거래를 확인합니다. source 값이 가져오기(my_import·backup_import_*)인 거래를 집계하므로 백업 복구와 웹 파일 가져오기로 저장한 거래가 함께 보입니다. 시각은 한국 시간입니다.</p><form class="filters" method="get" action="/backup/import-history"><select name="household_id">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="grid"><div class="metric"><span>가져오기 건수</span><b>${numberWithCommas(summary.total)}건</b></div><div class="metric"><span>수입 합계</span><b>${numberWithCommas(summary.income)}원</b></div><div class="metric"><span>지출 합계</span><b>${numberWithCommas(summary.expense)}원</b></div><div class="metric"><span>잔액 영향</span><b>${numberWithCommas(summary.balance)}원</b></div></section><section class="card"><h2>내보내기</h2><p class="warnBox">가져오기 이력은 실제 저장된 거래 기준입니다. 필요하면 CSV로 내려받아 보관하세요.</p><p><a class="btn light" href="/backup/import-history.csv?${escapeHtml(qs.toString())}">이력 CSV 다운로드</a> <a class="btn" href="/backup/apply?${escapeHtml(qs.toString())}">가져오기 실제 적용</a></p></section><section class="card"><h2>시간대별 요약</h2><div class="tableWrap"><table><thead><tr><th>배치 추정</th><th>건수</th><th>수입</th><th>지출</th><th>시작</th><th>마지막</th></tr></thead><tbody>${renderImportHistoryBatchRows(summary.batches)}</tbody></table></div></section><section class="card"><h2>상세 이력</h2><p class="note">최근 300건까지만 화면에 표시합니다. 전체는 CSV로 확인하세요.</p><div class="tableWrap"><table><thead><tr><th>저장시각</th><th>거래일</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>source</th><th>ID</th></tr></thead><tbody>${renderImportHistoryRows(rows)}</tbody></table></div></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>가져오기 이력</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1e3a8a));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:980px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("import-history", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>가져오기 이력/감사 로그</h1><p>백업 가져오기로 실제 저장된 거래를 확인합니다. source 값이 가져오기(my_import·backup_import_*)인 거래를 집계하므로 백업 복구와 웹 파일 가져오기로 저장한 거래가 함께 보입니다. 시각은 한국 시간입니다.</p><form class="filters" method="get" action="/backup/import-history"><select name="household_id">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="grid"><div class="metric"><span>가져오기 건수</span><b>${numberWithCommas(summary.total)}건</b></div><div class="metric"><span>수입 합계</span><b>${numberWithCommas(summary.income)}원</b></div><div class="metric"><span>지출 합계</span><b>${numberWithCommas(summary.expense)}원</b></div><div class="metric"><span>잔액 영향</span><b>${numberWithCommas(summary.balance)}원</b></div></section><section class="card"><h2>내보내기</h2><p class="warnBox">가져오기 이력은 실제 저장된 거래 기준입니다. 필요하면 CSV로 내려받아 보관하세요.</p><p><a class="btn light" href="/backup/import-history.csv?${escapeHtml(qs.toString())}">이력 CSV 다운로드</a> <a class="btn" href="/backup/apply?${escapeHtml(qs.toString())}">가져오기 실제 적용</a></p></section><section class="card"><h2>시간대별 요약</h2><div class="tableWrap"><table><thead><tr><th>배치 추정</th><th>건수</th><th>수입</th><th>지출</th><th>시작</th><th>마지막</th></tr></thead><tbody>${renderImportHistoryBatchRows(summary.batches)}</tbody></table></div></section><section class="card"><h2>상세 이력</h2><p class="note">최근 300건까지만 화면에 표시합니다. 전체는 CSV로 확인하세요.</p><div class="tableWrap"><table><thead><tr><th>저장시각</th><th>거래일</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>source</th><th>ID</th></tr></thead><tbody>${renderImportHistoryRows(rows)}</tbody></table></div></section></main></body></html>`);
 }
 
 function csvCell(value) {
@@ -23795,7 +23840,7 @@ async function handleRollbackCandidatePage(request, env, url) {
   if (hid) qs.set("household_id", hid);
   const sourceOptions = Object.keys(allSources).sort().map((src) => `<option value="${escapeHtml(src)}"${src === sourceFilter ? " selected" : ""}>${escapeHtml(src)}</option>`).join("");
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("");
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>되돌리기 후보</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1200px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7c2d12));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.btn.green{background:#059669}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.selectedBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:12px;border-radius:16px;background:#fff7ed;color:#9a3412;font-weight:1000}.actions{display:flex;gap:8px;flex-wrap:wrap}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:1080px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.rollbackCheck{width:20px;height:20px}code{background:#f1f5f9;border-radius:8px;padding:3px 6px}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin" })}<main class="wrap"><section class="hero"><h1>되돌리기 후보 화면</h1><p>가져오기 이력 중 되돌릴 후보만 선택해 계획 JSON을 만듭니다. 이 화면은 DB에서 삭제하지 않습니다.</p><form class="filters" method="get" action="/backup/rollback-candidates"><select name="household_id">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="source"><option value="">source 전체</option>${sourceOptions}</select><button type="submit">후보 조회</button></form></section><section class="grid"><div class="metric"><span>되돌리기 후보</span><b>${numberWithCommas(summary.count)}건</b></div><div class="metric"><span>수입 후보</span><b>${numberWithCommas(summary.income)}원</b></div><div class="metric"><span>지출 후보</span><b>${numberWithCommas(summary.expense)}원</b></div><div class="metric"><span>잔액 영향</span><b>${numberWithCommas(summary.balance)}원</b></div></section><section class="card"><h2>주의</h2><p class="warnBox">되돌리기 후보 화면은 계획 파일만 만듭니다. 실제 삭제는 다음 단계에서 관리자 비밀번호 재확인, 확인 문구, 중복/존재 재검사 후 제한적으로 처리하는 방식이 안전합니다.</p><div class="actions"><a class="btn light" href="/backup/import-history?${escapeHtml(qs.toString())}">가져오기 이력으로 돌아가기</a><button type="button" class="btn light" onclick="setRollbackChecks(true)">전체 선택</button><button type="button" class="btn light" onclick="setRollbackChecks(false)">선택 해제</button><button type="button" class="btn green" onclick="downloadRollbackPlan()">선택 계획 JSON 저장</button></div><div class="selectedBar"><b id="rollbackSelectedCount">0건 선택</b><span id="rollbackSelectedAmount">0원</span></div></section><section class="card"><h2>source별 후보</h2><div class="tableWrap"><table><thead><tr><th>source</th><th>건수</th></tr></thead><tbody>${renderRollbackSourceRows(summary.bySource)}</tbody></table></div></section><section class="card"><h2>되돌리기 후보 상세</h2><p class="note">최근 500건까지만 화면에 표시합니다. 선택 계획은 거래 ID와 거래 요약을 포함합니다.</p><div class="tableWrap"><table><thead><tr><th>선택</th><th>저장시각</th><th>거래일</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>source</th><th>ID</th></tr></thead><tbody>${renderRollbackCandidateRows(rows)}</tbody></table></div></section></main><script>(function(){function money(n){n=Number(n||0);return n.toLocaleString('ko-KR')+'원'}window.setRollbackChecks=function(v){document.querySelectorAll('.rollbackCheck').forEach(function(x){x.checked=!!v});updateRollbackSelection()};function selectedRows(){var out=[];document.querySelectorAll('.rollbackCheck').forEach(function(x){if(!x.checked)return;var tr=x.closest('tr');var payload=tr?tr.querySelector('.rollbackPayload'):null;try{if(payload)out.push(JSON.parse(payload.value||'{}'))}catch(e){}});return out}function updateRollbackSelection(){var rows=selectedRows();var amount=0;rows.forEach(function(r){if((r.type||'expense')==='income')amount-=Number(r.amount||0);else amount+=Number(r.amount||0)});var c=document.getElementById('rollbackSelectedCount');var a=document.getElementById('rollbackSelectedAmount');if(c)c.textContent=rows.length+'건 선택';if(a)a.textContent='되돌리기 순지출 영향 '+money(amount)}document.querySelectorAll('.rollbackCheck').forEach(function(x){x.addEventListener('change',updateRollbackSelection)});window.downloadRollbackPlan=function(){var selected=selectedRows();var payload={app:'kakao-accountbook',version:'V19.8-BUDGET-ALERT',created_at:new Date().toISOString(),mode:'rollback_candidate_plan_only_no_db_write',month:${JSON.stringify(month)},household_id:${JSON.stringify(hid)},selected_count:selected.length,selected:selected};var blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='accountbook_import_rollback_candidate_plan.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000)};updateRollbackSelection();})();</script></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>되돌리기 후보</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1200px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7c2d12));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.btn.green{background:#059669}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.selectedBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:12px;border-radius:16px;background:#fff7ed;color:#9a3412;font-weight:1000}.actions{display:flex;gap:8px;flex-wrap:wrap}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:1080px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}.rollbackCheck{width:20px;height:20px}code{background:#f1f5f9;border-radius:8px;padding:3px 6px}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("rollback-candidates", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>되돌리기 후보 화면</h1><p>가져오기 이력 중 되돌릴 후보만 선택해 계획 JSON을 만듭니다. 이 화면은 DB에서 삭제하지 않습니다.</p><form class="filters" method="get" action="/backup/rollback-candidates"><select name="household_id">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="source"><option value="">source 전체</option>${sourceOptions}</select><button type="submit">후보 조회</button></form></section><section class="grid"><div class="metric"><span>되돌리기 후보</span><b>${numberWithCommas(summary.count)}건</b></div><div class="metric"><span>수입 후보</span><b>${numberWithCommas(summary.income)}원</b></div><div class="metric"><span>지출 후보</span><b>${numberWithCommas(summary.expense)}원</b></div><div class="metric"><span>잔액 영향</span><b>${numberWithCommas(summary.balance)}원</b></div></section><section class="card"><h2>주의</h2><p class="warnBox">되돌리기 후보 화면은 계획 파일만 만듭니다. 실제 삭제는 다음 단계에서 관리자 비밀번호 재확인, 확인 문구, 중복/존재 재검사 후 제한적으로 처리하는 방식이 안전합니다.</p><div class="actions"><a class="btn light" href="/backup/import-history?${escapeHtml(qs.toString())}">가져오기 이력으로 돌아가기</a><button type="button" class="btn light" onclick="setRollbackChecks(true)">전체 선택</button><button type="button" class="btn light" onclick="setRollbackChecks(false)">선택 해제</button><button type="button" class="btn green" onclick="downloadRollbackPlan()">선택 계획 JSON 저장</button></div><div class="selectedBar"><b id="rollbackSelectedCount">0건 선택</b><span id="rollbackSelectedAmount">0원</span></div></section><section class="card"><h2>source별 후보</h2><div class="tableWrap"><table><thead><tr><th>source</th><th>건수</th></tr></thead><tbody>${renderRollbackSourceRows(summary.bySource)}</tbody></table></div></section><section class="card"><h2>되돌리기 후보 상세</h2><p class="note">최근 500건까지만 화면에 표시합니다. 선택 계획은 거래 ID와 거래 요약을 포함합니다.</p><div class="tableWrap"><table><thead><tr><th>선택</th><th>저장시각</th><th>거래일</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>수단</th><th>source</th><th>ID</th></tr></thead><tbody>${renderRollbackCandidateRows(rows)}</tbody></table></div></section></main><script>(function(){function money(n){n=Number(n||0);return n.toLocaleString('ko-KR')+'원'}window.setRollbackChecks=function(v){document.querySelectorAll('.rollbackCheck').forEach(function(x){x.checked=!!v});updateRollbackSelection()};function selectedRows(){var out=[];document.querySelectorAll('.rollbackCheck').forEach(function(x){if(!x.checked)return;var tr=x.closest('tr');var payload=tr?tr.querySelector('.rollbackPayload'):null;try{if(payload)out.push(JSON.parse(payload.value||'{}'))}catch(e){}});return out}function updateRollbackSelection(){var rows=selectedRows();var amount=0;rows.forEach(function(r){if((r.type||'expense')==='income')amount-=Number(r.amount||0);else amount+=Number(r.amount||0)});var c=document.getElementById('rollbackSelectedCount');var a=document.getElementById('rollbackSelectedAmount');if(c)c.textContent=rows.length+'건 선택';if(a)a.textContent='되돌리기 순지출 영향 '+money(amount)}document.querySelectorAll('.rollbackCheck').forEach(function(x){x.addEventListener('change',updateRollbackSelection)});window.downloadRollbackPlan=function(){var selected=selectedRows();var payload={app:'kakao-accountbook',version:'V19.8-BUDGET-ALERT',created_at:new Date().toISOString(),mode:'rollback_candidate_plan_only_no_db_write',month:${JSON.stringify(month)},household_id:${JSON.stringify(hid)},selected_count:selected.length,selected:selected};var blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='accountbook_import_rollback_candidate_plan.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000)};updateRollbackSelection();})();</script></body></html>`);
 }
 
 function safeRollbackPlanRows(plan) {
@@ -23947,12 +23992,12 @@ function renderRollbackFinalCheckHtml({ households = [], householdId = "", month
   const errorBox = error ? `<section class="card bad"><h2>최종 확인 실패</h2><p>${escapeHtml(error)}</p></section>` : "";
   const validationBox = validation ? `<section class="card ${validation.ok ? "good" : "bad"}"><h2>계획 파일 검증: ${validation.ok ? "정상" : "확인 필요"}</h2><div class="grid mini"><div class="metric"><span>선택 후보</span><b>${numberWithCommas(validation.counts.selected)}</b></div><div class="metric"><span>수입 후보</span><b>${numberWithCommas(validation.counts.income)}원</b></div><div class="metric"><span>지출 후보</span><b>${numberWithCommas(validation.counts.expense)}원</b></div><div class="metric"><span>잔액 영향</span><b>${numberWithCommas(validation.counts.balance)}원</b></div></div>${validation.errors?.length ? `<h3>오류</h3><ul>${validation.errors.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${validation.warnings?.length ? `<h3>주의</h3><ul>${validation.warnings.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}</section>` : "";
   const finalHtml = finalCheck ? `<section class="card ${finalCheck.ok ? "good" : "warn"}"><h2>${finalCheck.ok ? "삭제 전 최종 확인 통과" : "삭제 전 확인 필요"}</h2><p>${finalCheck.ok ? "계획 파일의 후보가 현재 DB에도 동일하게 존재합니다. 그래도 이 화면은 DB에서 삭제하지 않습니다." : "일부 후보가 현재 DB와 다르거나, 고른 가계부에 없거나, 읽지 못해 확인하지 못했거나, 삭제 대상이 아닙니다. 실제 삭제 전 계획을 다시 만드는 것이 안전합니다."}</p><div class="grid mini"><div class="metric"><span>계획 후보</span><b>${numberWithCommas(finalCheck.counts.plan)}</b></div><div class="metric"><span>삭제 가능 후보</span><b>${numberWithCommas(finalCheck.counts.deletable)}</b></div><div class="metric"><span>현재 없음</span><b>${numberWithCommas(finalCheck.counts.missing)}</b></div><div class="metric"><span>확인 불가</span><b>${numberWithCommas(finalCheck.counts.unverified || 0)}</b></div><div class="metric"><span>내용 차이</span><b>${numberWithCommas(finalCheck.counts.mismatch)}</b></div><div class="metric"><span>차단</span><b>${numberWithCommas(finalCheck.counts.blocked)}</b></div><div class="metric"><span>지출 되돌림 영향</span><b>${numberWithCommas(finalCheck.counts.expense)}원</b></div></div></section><section class="card"><h2>삭제 가능 후보</h2><p class="note">다음 실제 되돌리기 단계에서 대상이 될 수 있는 항목입니다. 이 화면에서는 삭제하지 않습니다.</p><div class="tableWrap"><table><thead><tr><th>ID</th><th>거래일</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>source</th><th>상태</th></tr></thead><tbody>${renderRollbackFinalRows(finalCheck.deletable)}</tbody></table></div></section><section class="card"><h2>삭제 제외/확인 필요</h2><p class="note">현재 없거나, 읽지 못해 확인하지 못했거나, source가 다르거나, 내용이 달라진 항목입니다.</p><div class="tableWrap"><table><thead><tr><th>ID</th><th>거래일</th><th>유형</th><th>금액</th><th>분류</th><th>메모</th><th>source</th><th>사유</th></tr></thead><tbody>${renderRollbackFinalRows([...finalCheck.missing, ...safeArray(finalCheck.unverified), ...finalCheck.mismatch, ...finalCheck.blocked])}</tbody></table></div></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>되돌리기 최종 확인</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7f1d1d));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:900px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:840px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("backup", { month, householdId, role: "admin" })}<main class="wrap"><section class="hero"><h1>되돌리기 최종 확인</h1><p>v10.9에서 만든 되돌리기 계획 JSON을 실제 삭제 전 다시 검증하고, 관리자 비밀번호를 재확인합니다. 이 단계도 DB에서 아무것도 삭제하지 않습니다.</p><p><a class="btn light" href="/backup/rollback-candidates">되돌리기 후보</a> <a class="btn light" href="/backup/import-history">가져오기 이력</a></p></section><section class="card"><h2>되돌리기 계획 파일 최종 확인</h2><p class="warnBox">계획 JSON과 관리자 비밀번호를 함께 확인합니다. 비밀번호가 맞아도 아직 Supabase에서 삭제하지 않습니다.</p><form class="upload" method="post" action="/backup/rollback-final-check" enctype="multipart/form-data"><input type="file" name="rollback_plan_file" accept="application/json,.json" required/><select name="household_id"><option value="">가계부 선택</option>${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/><input type="password" name="admin_password" placeholder="관리자 비밀번호" autocomplete="current-password" required/><button type="submit">최종 확인</button></form></section>${errorBox}${validationBox}${finalHtml}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>되돌리기 최종 확인</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7f1d1d));color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.card.good{border-color:#86efac;background:#f0fdf4}.card.warn{border-color:#fde68a;background:#fffbeb}.card.bad{border-color:#fecaca;background:#fef2f2}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:24px;margin-top:6px}.upload{display:grid;grid-template-columns:1fr 160px 170px 170px;gap:10px}.upload input,.upload select,.upload button{min-height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.upload input[type=file]{padding:10px}.upload button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border:0;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px;cursor:pointer}.btn.light{background:#eff6ff;color:#1e3a8a}.note{color:#64748b;line-height:1.55}.warnBox{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;min-width:900px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:13px;vertical-align:top}@media(max-width:840px){.wrap{padding:12px}.hero h1{font-size:24px}.upload{grid-template-columns:1fr}.card{overflow-x:auto}}</style></head><body>${renderUnifiedNav("rollback-final", { month, householdId, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>되돌리기 최종 확인</h1><p>v10.9에서 만든 되돌리기 계획 JSON을 실제 삭제 전 다시 검증하고, 관리자 비밀번호를 재확인합니다. 이 단계도 DB에서 아무것도 삭제하지 않습니다.</p><p><a class="btn light" href="/backup/rollback-candidates">되돌리기 후보</a> <a class="btn light" href="/backup/import-history">가져오기 이력</a></p></section><section class="card"><h2>되돌리기 계획 파일 최종 확인</h2><p class="warnBox">계획 JSON과 관리자 비밀번호를 함께 확인합니다. 비밀번호가 맞아도 아직 Supabase에서 삭제하지 않습니다.</p><form class="upload" method="post" action="/backup/rollback-final-check" enctype="multipart/form-data"><input type="file" name="rollback_plan_file" accept="application/json,.json" required/><select name="household_id"><option value="">가계부 선택</option>${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month || currentMonthKst())}"/><input type="password" name="admin_password" placeholder="관리자 비밀번호" autocomplete="current-password" required/><button type="submit">최종 확인</button></form></section>${errorBox}${validationBox}${finalHtml}</main></body></html>`;
 }
 
 async function handleRollbackFinalCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   return htmlResponse(renderRollbackFinalCheckHtml({ households, householdId, month }));
@@ -23967,6 +24012,7 @@ async function handleRollbackFinalCheckPost(request, env) {
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
     const householdId = String(form.get("household_id") || "").trim();
+    households = await withRequestedAdminHouseholdsV229154(env, households, [householdId]);
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderRollbackFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
     }
@@ -23986,6 +24032,7 @@ async function handleRollbackFinalCheckPost(request, env) {
     // V22.9.126 FC-27b: 고른 가계부(비었으면 계획 파일의 가계부) 안에서만 읽는다.
     const planHouseholdId = typeof safeObject(plan).household_id === "string" ? safeObject(plan).household_id.trim() : "";
     const scopeHouseholdId = householdId || planHouseholdId;
+    households = await withRequestedAdminHouseholdsV229154(env, households, [planHouseholdId]);
     if (!scopeHouseholdId) {
       return htmlResponse(renderRollbackFinalCheckHtml({ households, month, householdId, validation, error: "되돌릴 가계부를 고른 뒤 다시 올려 주세요." }), 400);
     }
@@ -24034,7 +24081,7 @@ async function handleUserReadyCheckPage(request, env, url) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   let households = [];
   try {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   } catch (err) {
     rememberOpsEvent({ kind: "operation_center_db", severity: "warn", path: "/operation-center", method: "GET", detail: safeError(err) });
     households = [];
@@ -24055,7 +24102,7 @@ async function handleUserReadyCheckPage(request, env, url) {
 async function handleUserReleaseCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const hid = householdId;
   const checks = [
@@ -24076,7 +24123,7 @@ async function handleOperationCenterPage(request, env, url) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   let households = [];
   try {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   } catch (err) {
     rememberOpsEvent({ kind: "operation_center_db", severity: "warn", path: "/operation-center", method: "GET", detail: safeError(err) });
     households = [];
@@ -24588,7 +24635,7 @@ function renderBenefitRows(calc){const rows=safeArray(calc?.benefits);if(!rows.l
 function renderMatchedCardRows(rows=[]){const arr=safeArray(rows).slice(0,80);if(!arr.length)return `<tr><td colspan="7">이 카드로 추정되는 거래가 없습니다. 거래 입력 시 결제수단에 카드명을 남기면 더 정확해집니다.</td></tr>`;return arr.map(r=>`<tr><td>${escapeHtml(String(r.transaction_date||""))}</td><td>${r.type==="income"?"수입":"지출"}</td><td>${numberWithCommas(r.amount||0)}원</td><td>${escapeHtml(r.category||"")}</td><td>${escapeHtml(r.memo||r.raw_text||"")}</td><td>${escapeHtml(r.payment_method||"")}</td><td>${escapeHtml(r.id||"")}</td></tr>`).join("");}
 async function buildCardBenefitsPayload(env, url, householdsArg = null) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = householdsArg || await fetchAdminHouseholds(env);
+  const households = householdsArg || await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const requestedHouseholdId = String(url.searchParams.get("household_id") || "").trim();
   const selected = selectRequestedScopedHousehold(households, requestedHouseholdId);
   const householdId = selected?.id || "";
@@ -25093,7 +25140,7 @@ async function handleHouseholdUserPage(request, env, url, userId) {
 
 async function handleHouseholdAdminPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const selectedId = String(url.searchParams.get("household_id") || "").trim();
   const selected = selectRequestedScopedHousehold(households, selectedId);
   // V22.9.37 감사 H8: 가계부마다 참여자(2회)와 거래 수(1회)를 따로 읽어 16개부터 요청당 DB 호출 예산(50회)을 넘었다.
@@ -25125,8 +25172,8 @@ function renderHouseholdAdminHtml({ env, households, memberCounts = {}, selected
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
 <title>${title} · 가계부·참여자</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;font-size:14px}.top{height:58px;background:#fff;border-bottom:1px solid #e5e8eb;display:flex;align-items:center;justify-content:space-between;padding:0 22px;position:sticky;top:0}.logo{font-weight:1000;color:#1d4ed8;font-size:18px;text-decoration:none}.wrap{max-width:1220px;margin:18px auto;padding:0 16px}.grid{display:grid;grid-template-columns:360px 1fr;gap:18px}.card{background:#fff;border:1px solid #e5e8eb;border-radius:16px;padding:18px;box-shadow:0 4px 16px rgba(15,23,42,.055)}.list{display:grid;gap:8px}.hh{display:block;text-decoration:none;color:#1f2937;border:1px solid #e5e8eb;border-radius:14px;padding:12px;background:#fff}.hh.active{border-color:#1d4ed8;background:#eff6ff}.hh b{display:block}.muted{color:#667085;font-size:12px}.row{display:grid;gap:8px;margin:12px 0}.row label{font-size:12px;font-weight:900;color:#4b5563}.row input{height:40px;border:1px solid #d1d5db;border-radius:10px;padding:0 10px;font:inherit}.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;border-radius:10px;border:1px solid #d1d5db;background:#fff;color:#334155;text-decoration:none;font-weight:900;padding:0 12px;cursor:pointer}.primary{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.danger{background:#fee2e2;color:#991b1b;border:0}.ok{background:#e8f1e9;color:#365b41;border:1px solid #c9decf;border-radius:12px;padding:10px;margin-bottom:12px}.error{background:#f7e8e4;color:#8f463d;border:1px solid #e7c4bd;border-radius:12px;padding:10px;margin-bottom:12px}.members{width:100%;border-collapse:collapse}.members th,.members td{border-bottom:1px solid #e5e8eb;padding:10px;text-align:left}.codeBox{display:inline-flex;gap:8px;align-items:center;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:12px;padding:10px 12px;font-weight:900}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:11px;margin:12px 0}@media(max-width:860px){.grid{grid-template-columns:1fr}}</style></head>
-<body>${renderUnifiedNav("households")}<header class="top"><a class="logo" href="/manage">가계부·참여자</a><div><a class="btn primary" href="/?legacy=1">관리자 홈</a> <a class="btn" href="/settings">설정</a> <a class="btn" href="/ledger?all=1">기록 관리</a> <a class="btn" href="/households">가계부·참여자</a> <a class="btn" href="/?legacy=1">기존관리</a> <a class="btn" href="/app">모바일 입력</a></div></header><main class="wrap">
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;font-size:14px}.top{height:58px;background:#fff;border-bottom:1px solid #e5e8eb;display:flex;align-items:center;justify-content:space-between;padding:0 22px;position:sticky;top:0}.logo{font-weight:1000;color:#1d4ed8;font-size:18px;text-decoration:none}.wrap{max-width:1220px;margin:18px auto;padding:0 16px}.grid{display:grid;grid-template-columns:360px 1fr;gap:18px}.grid>*{min-width:0}.card{background:#fff;border:1px solid #e5e8eb;border-radius:16px;padding:18px;box-shadow:0 4px 16px rgba(15,23,42,.055)}.list{display:grid;gap:8px}.hh{display:block;text-decoration:none;color:#1f2937;border:1px solid #e5e8eb;border-radius:14px;padding:12px;background:#fff}.hh.active{border-color:#1d4ed8;background:#eff6ff}.hh b{display:block}.muted{color:#667085;font-size:12px}.row{display:grid;gap:8px;margin:12px 0}.row label{font-size:12px;font-weight:900;color:#4b5563}.row input{height:40px;border:1px solid #d1d5db;border-radius:10px;padding:0 10px;font:inherit}.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;border-radius:10px;border:1px solid #d1d5db;background:#fff;color:#334155;text-decoration:none;font-weight:900;padding:0 12px;cursor:pointer}.primary{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.danger{background:#fee2e2;color:#991b1b;border:0}.ok{background:#e8f1e9;color:#365b41;border:1px solid #c9decf;border-radius:12px;padding:10px;margin-bottom:12px}.error{background:#f7e8e4;color:#8f463d;border:1px solid #e7c4bd;border-radius:12px;padding:10px;margin-bottom:12px}.members{width:100%;border-collapse:collapse}@media(max-width:860px){.members{display:block;overflow-x:auto}.members button{white-space:nowrap}}.members th,.members td{border-bottom:1px solid #e5e8eb;padding:10px;text-align:left}.codeBox{display:inline-flex;gap:8px;align-items:center;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:12px;padding:10px 12px;font-weight:900}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:11px;margin:12px 0}@media(max-width:860px){.grid{grid-template-columns:1fr}}</style></head>
+<body>${renderUnifiedNav("households")}<main class="wrap"><p class="adcLegacyNote" style="margin:0 0 14px;padding:10px 14px;border:1px solid #bfdbfe;border-radius:10px;background:#eff6ff;color:#1e3a8a">옛 가계부·참여자 화면이에요. 찾기·소유자 바꾸기·회원 번호로 넣기·삭제는 <a href="/admin/households" style="font-weight:700;color:#1d4ed8">새 가계부 화면</a>에서 해요.</p>
 ${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(/^[a-z0-9_]+$/.test(err) ? householdPageMessage(err) : err)}</div>` : ""}
 <section class="grid"><aside class="card"><h2>가계부 목록</h2>${countNote ? `<p class="muted">${escapeHtml(countNote)}</p>` : ""}<div class="list">${households.map((h) => `<a class="hh ${selected?.id === h.id ? "active" : ""}" href="/households?household_id=${encodeURIComponent(h.id)}"><b>${escapeHtml(h.name)}</b><span class="muted">참여자 ${memberCounts[h.id] || 0}명 · ${Object.hasOwn(counts, h.id) ? `거래 ${counts[h.id] || 0}건` : "거래 확인 못 함"}</span></a>`).join("") || `<div class="muted">가계부가 없습니다.</div>`}</div><hr/><form method="post" action="/admin/household/create"><div class="row"><label>새 가계부 이름</label><input name="name" placeholder="예: 우리집 생활비"/></div><button class="btn primary" type="submit">가계부 추가</button></form></aside>
 <section class="card">${selected ? `<h2>${escapeHtml(selected.name)}</h2><form method="post" action="/admin/household/update"><input type="hidden" name="id" value="${escapeHtml(selected.id)}"/><div class="row"><label>가계부 이름 수정</label><input name="name" value="${escapeHtml(selected.name)}"/></div><button class="btn primary" type="submit">이름 저장</button></form><h3>참여자 명단</h3><table class="members"><thead><tr><th>이름</th><th>역할</th><th>참여일</th><th>관리</th></tr></thead><tbody>${selectedMembers.map((m) => `<tr><td><form method="post" action="/admin/member/nickname" style="display:flex;gap:6px"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input name="nickname" value="${escapeHtml(m.nickname || "구성원")}" style="height:34px;min-width:110px"/><button class="btn" type="submit">저장</button></form></td><td><form method="post" action="/admin/member/update" style="display:flex;gap:6px"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><select name="role" style="height:34px;border:1px solid #d1d5db;border-radius:8px"><option value="pending"${m.role === "pending" ? " selected" : ""}>승인대기</option><option value="member"${m.role === "member" ? " selected" : ""}>구성원</option><option value="viewer"${m.role === "viewer" ? " selected" : ""}>조회만</option><option value="blocked"${m.role === "blocked" ? " selected" : ""}>제한</option><option value="admin"${m.role === "admin" ? " selected" : ""}>관리자</option><option value="owner"${m.role === "owner" ? " selected" : ""}>소유자</option>${["pending", "member", "viewer", "blocked", "admin", "owner"].includes(m.role) ? "" : `<option value="${escapeHtml(m.role || "")}" selected>현재 값(${escapeHtml(m.role || "없음")})</option>`}</select><button class="btn primary" type="submit">${m.role === "pending" ? "승인" : "권한저장"}</button></form></td><td>${escapeHtml(String(m.created_at || "").slice(0, 10))}</td><td><form method="post" action="/admin/member/remove" onsubmit="return confirm('이 참여자를 방출할까요?')" style="margin-top:6px"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><button class="btn danger" type="submit">방출</button></form></td></tr>`).join("") || `<tr><td colspan="4">참여자가 없습니다.</td></tr>`}</tbody></table><h3>초대 코드</h3><p class="muted">초대 코드는 이 관리 화면에서만 표시합니다. 새 참여자는 승인대기 상태로 들어오며, 관리자가 구성원으로 승인해야 정상 사용합니다. 이름 저장은 이 가계부의 표시명만 바꾸며 로그인 식별정보에는 영향을 주지 않습니다.</p><div class="codeBox">가계부 참여 ${escapeHtml(selected.invite_code || "")}</div><form method="post" action="/admin/household/regenerate" onsubmit="return confirm('초대코드를 새로 만들까요? 기존 초대코드는 더 이상 사용할 수 없습니다.')" style="margin-top:10px"><input type="hidden" name="id" value="${escapeHtml(selected.id)}"/><button class="btn" type="submit">초대코드 재발급</button></form><h3>위험 구역</h3><div class="warn">삭제하면 이 가계부의 거래내역과 참여자 연결이 함께 삭제됩니다. 복구할 수 없습니다.</div><form method="post" action="/admin/household/delete" onsubmit="return confirm('정말 삭제할까요? 거래내역도 함께 삭제됩니다.')"><input type="hidden" name="id" value="${escapeHtml(selected.id)}"/><div class="row"><label>삭제하려면 아래에 '삭제' 입력</label><input name="confirm_text" placeholder="삭제"/></div><button class="btn danger" type="submit">가계부 삭제</button></form>` : `<h2>가계부를 선택하세요</h2>`}</section></section></main></body></html>`;
@@ -25229,6 +25276,9 @@ function renderUnifiedNav(active = "home", opts = {}) {
   const navScope = ["user", "ops", "admin"].includes(requestedScope)
     ? requestedScope
     : (implicitAdminScope ? "admin" : opts.showOps || opsKeys.has(active) ? "ops" : "user");
+  // V22.9.154: 관리자·운영 범위는 관리 화면 틀(admin-console-nav-v229154.js)로 그린다 — 사용자 앱 메뉴·아래 탭 없이 관리 메뉴와 통합 찾기 칸.
+  // 이 아래는 늘 사용자 범위다(사용자 화면 출력은 바이트 그대로).
+  if (navScope !== "user") return renderAdminConsoleNavV229154(active, { scope: navScope, householdId, adminQuery: opts.adminQuery });
   // V22.8.81: 예산·정기·설정은 한 묶음이라 어느 탭에 있어도 "예산·정기" 하나만 켠다.
   // V22.9.83: 정기 수입·지출이 제 항목을 가져서 그 화면에서는 그 항목을 켠다. 종합 리포트 보기(analysis)는 소비 분석을 켠다.
   const activeAliases = new Map([["home", "app"], ["keyword-guide", "categories"], ["households", "my-households"], ["settings", "budgets"], ["analysis", "stats"]]);
@@ -25298,157 +25348,13 @@ function renderUnifiedNav(active = "home", opts = {}) {
   // 셸의 --ab12-muted 와 같은 #5f6b7a(5.43:1)로 바꿨다. 같은 길이의 값이라 HTML 바이트는 그대로다.
   // V22.9.37 감사 H1·U3: 실제로 그린 가계부·월을 표식에 싣는다. 쿠키로 채운 진입(설치 앱 /app, 예산 바로가기)은 주소에
   // household_id 가 없어서 검색·알림·즐겨찾기·목표·활동 레일이 첫 가계부로 갔다. 클라이언트는 이 표식을 먼저 읽는다.
-  return `<div class="abNavScope" data-nav-scope="${navScope}" data-ab-hh="${escapeHtml(householdId)}" hidden></div>${navScope === "user" ? "" : `<style id="unifiedNavStyle">
-:root{--abNavW:238px;--abNavCollapsed:72px;--abSafeTop:env(safe-area-inset-top,0px);--abSafeBottom:env(safe-area-inset-bottom,0px)}
-.abLayoutNav{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;color:#111827}
-.abNavIconSvg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-@media(min-width:900px){
-  body{padding-left:var(--abNavW)!important;transition:padding-left var(--ab12-dur,180ms) var(--ab12-ease,cubic-bezier(.2,.8,.2,1))}
-  body.abNavCollapsed{padding-left:var(--abNavCollapsed)!important}
-  .abLayoutNav{position:fixed;left:0;top:0;bottom:0;width:var(--abNavW);z-index:2100;background:linear-gradient(180deg,#ffffff 0%,#fbfcff 100%);border-right:1px solid #edf0f5;box-shadow:10px 0 28px rgba(15,23,42,.055);display:flex;flex-direction:column;transition:width var(--ab12-dur,180ms) var(--ab12-ease,cubic-bezier(.2,.8,.2,1))}
-  body.abNavCollapsed .abLayoutNav{width:var(--abNavCollapsed)}
-  .abNavMobileTop,.abNavBottom{display:none!important}
-}
-@media(max-width:899px){
-  body{padding-left:0!important;padding-top:calc(48px + var(--abSafeTop))!important;padding-bottom:calc(82px + var(--abSafeBottom))!important;overflow-x:hidden!important}
-  .abLayoutNav{display:none!important}
-  .abNavMobileTop{position:fixed;top:0;left:0;right:0;height:calc(48px + var(--abSafeTop));z-index:2200;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-bottom:1px solid #eef0f3;display:flex;align-items:center;justify-content:space-between;padding:var(--abSafeTop) 14px 0 14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;transition:transform var(--ab12-dur,180ms) var(--ab12-ease,cubic-bezier(.2,.8,.2,1))}
-  body.abTopHidden .abNavMobileTop{transform:translateY(-110%)}
-  .abNavMobileTop a{color:#111827;text-decoration:none;font-weight:800;font-size:15px;max-width:72vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .abNavMobileTop button{border:0;background:#F2F4F6;color:#333;border-radius:11px;min-height:32px;padding:0 12px;font-weight:800;font-size:13px}
-  .abNavMobileDrawer{position:fixed;left:0;right:0;top:calc(48px + var(--abSafeTop));z-index:2199;background:#fff;border-bottom:1px solid #e5e7eb;box-shadow:0 18px 36px rgba(15,23,42,.16);padding:10px;max-height:calc(80vh - var(--abSafeTop));overflow:auto;-webkit-overflow-scrolling:touch;display:none}
-  body.abMobileNavOpen .abNavMobileDrawer{display:block!important}
-  .abNavBottom{position:fixed;left:0;right:0;bottom:0;z-index:2200;height:calc(72px + var(--abSafeBottom));padding-bottom:var(--abSafeBottom);background:rgba(255,255,255,.97);backdrop-filter:blur(18px);border-top:1px solid #eef0f3;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}
-  .abNavBottom a{display:flex;align-items:center;justify-content:center;color:#5f6b7a;text-decoration:none;font-size:12px;font-weight:800;min-width:0;min-height:48px;text-align:center;padding:0 2px;line-height:1.2}
-}
-.abNavTop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 12px;border-bottom:1px solid #f1f5f9}
-.abNavBrand{display:flex;align-items:center;gap:9px;min-width:0;text-decoration:none;color:#111827!important;font-weight:1000}
-.abNavLogo{width:40px;height:40px;border-radius:16px;background:linear-gradient(135deg,#FEE500,#ffd84d);color:#191919;display:grid;place-items:center;box-shadow:0 10px 20px rgba(250,204,21,.22)}
-.abNavBrandText{display:flex;flex-direction:column;line-height:1.15}.abNavBrandText small{font-size:11px;color:#8b95a1;margin-top:2px;font-weight:800}
-.abNavToggle{width:36px;height:36px;border:0;border-radius:13px;background:#f3f4f6;color:#111827;font-size:18px;font-weight:1000;cursor:pointer}
-.abNavBody{flex:1;overflow:auto;padding:10px}
-.abNavGroup{margin:6px 0;border-radius:16px}
-.abNavGroup summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;min-height:42px;padding:0 11px;border-radius:15px;color:#4b5563;font-weight:1000}
-.abNavGroup summary::-webkit-details-marker{display:none}
-.abNavGroup[open] summary{background:#f3f6fb;color:#111827;box-shadow:inset 0 0 0 1px #eef2f7}.abNavGroup summary i{font-style:normal;width:26px;text-align:center;font-size:17px;flex:0 0 26px}.abNavGroup summary b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.abNavLinks{display:grid;gap:4px;padding:6px 0 8px 36px}.abNavLinks a{min-height:38px;display:flex;align-items:center;border-radius:13px;padding:0 10px;color:#374151;text-decoration:none;font-size:13px;font-weight:900}.abNavLinks a:hover{background:#f3f4f6}.abNavLinks a.active{background:linear-gradient(135deg,#111827,#334155);color:#fff!important;box-shadow:0 8px 18px rgba(15,23,42,.18)}
-.abNavFooter{padding:12px;border-top:1px solid #f1f5f9}.abNavGuide{display:block;text-decoration:none;background:linear-gradient(135deg,#ecfdf5,#f0fdfa);border:1px solid #a7f3d0;color:#065f46;border-radius:18px;padding:12px;font-weight:1000;font-size:13px;box-shadow:0 8px 18px rgba(16,185,129,.08)}.abNavGuide small{display:block;color:#047857;font-size:11px;margin-top:3px;font-weight:800}.abNavGuideActive{background:linear-gradient(135deg,#10b981,#059669);border-color:#059669;color:#fff!important;box-shadow:0 10px 22px rgba(16,185,129,.28)}.abNavGuideActive small{color:#d1fae5!important}
-body.abNavCollapsed .abNavBrandText,body.abNavCollapsed .abNavGroup summary b,body.abNavCollapsed .abNavLinks,body.abNavCollapsed .abNavGuide small,body.abNavCollapsed .abNavGuide span{display:none}
-body.abNavCollapsed .abNavTop{justify-content:center;flex-direction:column}body.abNavCollapsed .abNavToggle{transform:rotate(180deg)}body.abNavCollapsed .abNavGroup summary{justify-content:center;padding:0}body.abNavCollapsed .abNavFooter{padding:9px}.abNavMobileDrawer .abNavGroup summary{min-height:44px}.abNavMobileDrawer .abNavLinks{padding-left:10px;grid-template-columns:1fr;display:grid}.abNavMobileDrawer .abNavLinks a{min-height:48px;background:#f8fafc}
-.abNavBottom a{flex-direction:column;gap:3px;letter-spacing:-.04em;position:relative}.abNavBottom a i{font-style:normal;font-size:19px;line-height:1;opacity:.75}.abNavBottom a span{display:block;font-size:10px}.abNavBottom a.active{color:#111827!important}.abNavBottom a.active i{opacity:1}.abNavBottom a.active span{font-weight:900}.abNavBottom a.active:before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:26px;height:3px;border-radius:0 0 4px 4px;background:#FEE500}
-body.abMobileNavOpen{overflow:hidden!important}
-body.abMobileNavOpen .abNavMobileTop{transform:none!important}
-body.abMobileNavOpen:after{content:"";position:fixed;left:0;right:0;top:calc(48px + var(--abSafeTop));bottom:calc(58px + var(--abSafeBottom));background:rgba(15,23,42,.22);z-index:2198}
-.abNavMobileDrawer{border-radius:0 0 22px 22px}.abNavMobileDrawer .abNavGroup[open] summary{background:#111827;color:#fff}.abNavMobileDrawer .abNavLinks a.active{background:#FEE500!important;color:#191919!important}
-@media(max-width:420px){.abNavMobileTop button{min-width:64px}.abNavMobileDrawer .abNavLinks{grid-template-columns:1fr}.abNavBottom a{font-size:11px}.abNavBottom a span{font-size:10px}}
-/* v18.8 global stability additions */
-select[size],select:focus{max-height:45vh}
-@media(max-width:640px){
-  .weekdayTrendGrid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-  .readableTrendGrid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-  .activeDayGrid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-  .fullCalendar .calendarGrid{max-height:none;overflow:visible}
-}
-
-/* v18.7 visual readability stabilizer */
-.hero,.card,.panel,.homeBudget,.heroCard{box-shadow:0 12px 28px rgba(15,23,42,.055)}
-button,.filters button,.formGrid button{font-weight:1000;letter-spacing:-.03em}
-.note,.tip,.muted{line-height:1.55}
-@media(max-width:640px){
-  .basisGrid li{grid-template-columns:1fr auto!important}
-  .basisGrid li b{font-size:15px!important;word-break:keep-all!important}
-  .basisGrid li span{font-size:14px!important;white-space:nowrap!important}
-  .readableTrendGrid{grid-template-columns:repeat(3,1fr)!important}
-}
-
-/* v18.6 common UI/UX stabilizer */
-*{min-width:0}
-html{scroll-padding-top:calc(60px + var(--abSafeTop));}
-body{overflow-x:hidden!important}
-.card,.panel,.hero,.heroCard,.homeBudget{overflow:hidden}
-input,select,textarea,button{max-width:100%;font-family:inherit}
-button,a,.abNavLinks a,.abNavBottom a{-webkit-tap-highlight-color:rgba(254,229,0,.35)}
-.tableWrap,.calendarWrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-@media(min-width:900px){
-  main.wrap,.wrap{max-width:min(1180px,calc(100vw - var(--abNavW) - 32px));}
-  body.abNavCollapsed main.wrap,body.abNavCollapsed .wrap{max-width:min(1240px,calc(100vw - var(--abNavCollapsed) - 32px));}
-}
-@media(max-width:899px){
-  main,.wrap,header{width:100%!important;max-width:100%!important}
-  .wrap,main{padding-left:12px!important;padding-right:12px!important}
-  .hero,.card,.panel,.homeBudget,.heroCard{border-radius:20px!important}
-  .appTop{top:calc(48px + var(--abSafeTop))!important;z-index:1800!important}
-  .selectLine,.filters,.formGrid,.manualGrid,.mobileFilterForm{grid-template-columns:1fr!important}
-  .filters select,.filters input,.filters button,.formGrid input,.formGrid select,.formGrid button,.manualGrid input,.manualGrid select,.manualGrid button,.mobileFilterForm input,.mobileFilterForm select,.mobileFilterForm button,.selectLine select,.selectLine input{width:100%!important;min-height:46px!important;font-size:16px!important}
-  .toolbar,.topbar,.row{gap:8px!important}
-  .toolbar>*,.row>*{min-width:0}
-  table{font-size:13px}
-  th,td{white-space:normal}
-}
-@media(max-width:640px){
-  .hero h1,.heroCard h1{font-size:23px!important;line-height:1.25!important}
-  .card,.panel{padding:14px!important}
-  .metricGrid,.grid-kpi{grid-template-columns:1fr 1fr!important}.basisGrid{grid-template-columns:1fr!important}
-  .metric b,.kpi b{font-size:20px!important}
-  .tableWrap:before,.calendarWrap:before{content:"좌우로 밀어서 전체 보기";display:block;color:#64748b;font-size:11px;margin:0 0 6px 2px}
-}
-
-/* ================================================================
-   v19.0 통합 디자인 시스템 — 화면마다 제각각이던 히어로 색상/그림자/여백을
-   카카오톡·토스 스타일의 하나의 톤(화이트 베이스 + 옐로우 포인트)으로 통일합니다.
-   기존 각 화면의 <style>은 그대로 두고, 아래 규칙으로 겉모습만 안전하게 덮어씁니다.
-   ================================================================ */
-:root{
-  --ab-bg:#F7F8FA;--ab-surface:#FFFFFF;--ab-ink:#191919;--ab-sub:#6B7280;
-  --ab-line:#ECEFF3;--ab-accent:#FEE500;--ab-dark:#111827;--ab-blue:#3182F6;
-  --ab-green:#0AA96B;--ab-red:#F04452;
-  --ab-shadow:0 2px 14px rgba(15,23,42,.06);
-  --ab-radius:20px;--ab-radius-sm:16px;
-}
-body{background:var(--ab-bg)!important}
-/* 히어로: 화면마다 다른 보라/초록/주황/남색 그라데이션 → 하나의 화이트 톤 */
-.hero{background:var(--ab-surface)!important;color:var(--ab-ink)!important;border:1px solid var(--ab-line)!important;box-shadow:var(--ab-shadow)!important;border-radius:var(--ab-radius)!important;padding:22px 20px!important}
-.hero h1{color:var(--ab-ink)!important;font-size:21px!important;font-weight:800!important;letter-spacing:-.02em!important;margin:0 0 6px!important;opacity:1!important}
-.hero p{color:var(--ab-sub)!important;font-size:14px!important;line-height:1.6!important;opacity:1!important;margin:0}
-.hero .progress,.hero .skill{background:#EEF0F3!important;color:var(--ab-ink)!important}
-.hero .progress i,.hero .bar{background:var(--ab-accent)!important}
-/* 카드/위젯류: 과한 그림자를 하나의 은은한 그림자로, 모서리도 하나의 값으로 통일 */
-.card,.panel,.metric,.opCard,.link,.hhCard,.memberCard,.catCard,.guideCard,.assetCard,
-.reserveCard,.ex,.flowCard,.sample,.menuCard,.step,.stepCard,.linkCard,.miniMetric,
-.groupCard{box-shadow:var(--ab-shadow)!important;border-radius:18px!important}
-.metric,.miniMetric{border-radius:16px!important}
-.card,.panel{padding:18px!important}
-main.wrap>section,.wrap>section{margin:14px 0!important}
-.card h2,.panel h2,.card h3,.panel h3{font-size:16px!important;font-weight:800!important;margin:0 0 10px!important;color:var(--ab-ink)!important}
-/* 숫자 위계: 핵심 숫자는 크고 굵게, 라벨은 작고 흐리게 — 화면마다 다르던 크기를 통일 */
-.metric span,.miniMetric span{color:var(--ab-sub)!important;font-size:12px!important;font-weight:700!important}
-.metric b,.miniMetric b{font-size:21px!important;font-weight:800!important;letter-spacing:-.02em!important;color:var(--ab-ink)!important;margin-top:6px!important}
-/* 버튼: 터치 영역과 굵기를 통일(의미가 있는 색상은 그대로 유지) */
-.btn,.filters button,.formGrid button,.kwForm button,.miniForm button,form>button[type="submit"]{border-radius:14px!important;font-weight:800!important;letter-spacing:-.01em!important;min-height:44px!important}
-input,select,textarea{border-radius:13px!important}
-.tableWrap table,table{font-size:13px!important}
-.tableWrap th,.tableWrap td,table th,table td{padding:12px 10px!important}
-@media(max-width:760px){
-  main.wrap,.wrap{padding:12px 12px 28px!important}
-  main.wrap>section,.wrap>section{margin:12px 0!important}
-  .hero{padding:18px 16px!important;border-radius:16px!important}
-  .hero h1{font-size:19px!important}
-  .card,.panel{padding:16px!important;border-radius:16px!important}
-  .grid{gap:8px!important}
-}
-@media(min-width:900px){
-  .hero{padding:26px 26px!important}
-  .hero h1{font-size:24px!important}
-  .card,.panel{padding:22px!important}
-  .metric b{font-size:24px!important}
-}
-</style>`}<aside id="abDesktopSidebar" class="abLayoutNav abNavMobileDrawer" aria-label="가계부 전체 메뉴"><div class="abNavTop"><a class="abNavBrand" href="${escapeHtml(app)}"><span class="abNavLogo">${renderAccountbookBrandIcon()}</span><span class="abNavBrandText" title="${escapeHtml(householdName)}">${escapeHtml(householdName)}<small>말해가계부</small></span></a><button id="abDesktopNavToggle" class="abNavToggle" type="button" onclick="toggleAbSideNav()" aria-controls="abDesktopSidebar" aria-expanded="true" aria-label="사이드바 접기"><svg class="abNavToggleIcon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m12.5 5-5 5 5 5"></path></svg></button></div>${sidebarDashboardHtml}<nav class="abNavBody">${groupHtml}</nav><div class="abNavFooter"><a class="abNavGuide" href="/start-guide?month=${encodeURIComponent(month)}${hh}"><span>처음 사용 가이드</span><small>첫 기록까지 차근차근</small></a>${navScope === "user" ? NAV_SUPPORT_LINK_V22997 : ""}</div></aside><div class="abNavMobileTop"><a href="${escapeHtml(app)}"><span class="abNavMobileLogo">${renderAccountbookBrandIcon("abBrandIcon abBrandIconMobile")}</span>${escapeHtml(householdName)}</a><button id="abMobileMenuButton" type="button" onclick="toggleAbMobileNav()" aria-controls="abDesktopSidebar" aria-expanded="false">전체 메뉴</button></div><nav class="abNavBottom" aria-label="가계부 주요 메뉴">${bottomLinks}</nav>${navScope === "user" ? "" : `<script>(function(){function syncMobileMenu(open){document.body.classList.toggle("abMobileNavOpen",!!open);var button=document.getElementById("abMobileMenuButton");if(button)button.setAttribute("aria-expanded",open?"true":"false");}function syncSideNav(collapsed){document.body.classList.toggle("abNavCollapsed",!!collapsed);var button=document.getElementById("abDesktopNavToggle");if(button){button.setAttribute("aria-expanded",collapsed?"false":"true");button.setAttribute("aria-label",collapsed?"사이드바 펼치기":"사이드바 접기");}}window.syncAbMobileMenu=syncMobileMenu;window.syncAbSideNav=syncSideNav;try{syncSideNav(localStorage.getItem("abNavCollapsed")==="1")}catch(e){syncSideNav(false)}document.addEventListener("click",function(ev){var link=ev.target&&ev.target.closest&&ev.target.closest(".abLayoutNav a");if(link&&window.matchMedia&&window.matchMedia("(max-width:899px)").matches){syncMobileMenu(false);return;}var drawer=ev.target&&ev.target.closest&&ev.target.closest(".abLayoutNav");var top=ev.target&&ev.target.closest&&ev.target.closest(".abNavMobileTop");if(document.body.classList.contains("abMobileNavOpen")&&!drawer&&!top)syncMobileMenu(false);});document.addEventListener("keydown",function(ev){if(ev.key==="Escape")syncMobileMenu(false);});})();function toggleAbSideNav(){var collapsed=!document.body.classList.contains("abNavCollapsed");if(window.syncAbSideNav)window.syncAbSideNav(collapsed);try{localStorage.setItem("abNavCollapsed",collapsed?"1":"0")}catch(e){}}function toggleAbMobileNav(){if(window.syncAbMobileMenu)window.syncAbMobileMenu(!document.body.classList.contains("abMobileNavOpen"))}</script>`}`;
+  return `<div class="abNavScope" data-nav-scope="${navScope}" data-ab-hh="${escapeHtml(householdId)}" hidden></div><aside id="abDesktopSidebar" class="abLayoutNav abNavMobileDrawer" aria-label="가계부 전체 메뉴"><div class="abNavTop"><a class="abNavBrand" href="${escapeHtml(app)}"><span class="abNavLogo">${renderAccountbookBrandIcon()}</span><span class="abNavBrandText" title="${escapeHtml(householdName)}">${escapeHtml(householdName)}<small>말해가계부</small></span></a><button id="abDesktopNavToggle" class="abNavToggle" type="button" onclick="toggleAbSideNav()" aria-controls="abDesktopSidebar" aria-expanded="true" aria-label="사이드바 접기"><svg class="abNavToggleIcon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m12.5 5-5 5 5 5"></path></svg></button></div>${sidebarDashboardHtml}<nav class="abNavBody">${groupHtml}</nav><div class="abNavFooter"><a class="abNavGuide" href="/start-guide?month=${encodeURIComponent(month)}${hh}"><span>처음 사용 가이드</span><small>첫 기록까지 차근차근</small></a>${NAV_SUPPORT_LINK_V22997}</div></aside><div class="abNavMobileTop"><a href="${escapeHtml(app)}"><span class="abNavMobileLogo">${renderAccountbookBrandIcon("abBrandIcon abBrandIconMobile")}</span>${escapeHtml(householdName)}</a><button id="abMobileMenuButton" type="button" onclick="toggleAbMobileNav()" aria-controls="abDesktopSidebar" aria-expanded="false">전체 메뉴</button></div><nav class="abNavBottom" aria-label="가계부 주요 메뉴">${bottomLinks}</nav>`;
 }
 
 async function handleUiPolishCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const cards = [
@@ -25465,7 +25371,7 @@ async function handleUiPolishCheckPage(request, env, url) {
 async function handleDeploymentCheckPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const householdId = url.searchParams.get("household_id") || households[0]?.id || "";
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const rows = householdId ? await fetchAdminRows(env, { month, householdId, type: "all" }) : [];
@@ -25650,7 +25556,7 @@ async function handleKakaoGroupLinksPage(request, env, url) {
   const map = await fetchKakaoGroupLinkMap(env);
   const entries = Object.entries(map || {}).sort((a, b) => String(b[1]?.linked_at || "").localeCompare(String(a[1]?.linked_at || "")));
   const rows = entries.map(([key, item]) => `<tr><td><code>${escapeHtml(maskKakaoGroupKey(key))}</code></td><td><b>${escapeHtml(item.household_name || item.household_id || "가계부")}</b><br/><span class="muted">${escapeHtml(item.household_id || "")}</span></td><td>${escapeHtml(item.invite_code || "")}</td><td>${escapeHtml(item.linked_by || "")}</td><td>${escapeHtml(item.linked_at || "")}</td></tr>`).join("") || `<tr><td colspan="5">저장된 그룹방 연결이 아직 없습니다.</td></tr>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>단톡방 연결 점검</title><style>${kakaoGroupFlowBaseStyle()}</style></head><body>${renderUnifiedNav("group-household-links", { role: "admin" })}<main class="wrap"><section class="hero"><h1>단톡방-가계부 연결 점검</h1><p>관리자 전용 화면입니다. 그룹방 식별키는 일부 마스킹해서 표시합니다.</p><p><a class="btn" href="/kakao-group-flow">단톡방 연결 흐름</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="card"><h2>연결 목록</h2><div class="tableWrap"><table><thead><tr><th>그룹키</th><th>가계부</th><th>초대코드</th><th>연결자</th><th>연결시각</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">이 정보는 Supabase의 방별 연결 설정을 기준으로 조회하며, 기존 kakao_group_links 값은 호환용 미러로만 유지합니다.</p></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>단톡방 연결 점검</title><style>${kakaoGroupFlowBaseStyle()}</style></head><body>${renderUnifiedNav("group-household-links", { role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>단톡방-가계부 연결 점검</h1><p>관리자 전용 화면입니다. 그룹방 식별키는 일부 마스킹해서 표시합니다.</p><p><a class="btn" href="/kakao-group-flow">단톡방 연결 흐름</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="card"><h2>연결 목록</h2><div class="tableWrap"><table><thead><tr><th>그룹키</th><th>가계부</th><th>초대코드</th><th>연결자</th><th>연결시각</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">이 정보는 Supabase의 방별 연결 설정을 기준으로 조회하며, 기존 kakao_group_links 값은 호환용 미러로만 유지합니다.</p></section></main></body></html>`);
 }
 
 async function handleKakaoLoginRecoveryGuidePage(request, env, url) {
@@ -25968,7 +25874,7 @@ async function handleReleaseDryRunPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/my");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   let households = [];
-  try { households = await fetchAdminHouseholds(env); } catch (err) { households = []; rememberOpsEvent({ kind: "release_dry_run_db", severity: "warn", path: "/release-dry-run", method: "GET", detail: safeError(err) }); }
+  try { households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]); } catch (err) { households = []; rememberOpsEvent({ kind: "release_dry_run_db", severity: "warn", path: "/release-dry-run", method: "GET", detail: safeError(err) }); }
   const householdId = String(url.searchParams.get("household_id") || households[0]?.id || "").trim();
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const checks = [
@@ -29735,7 +29641,7 @@ async function handleNluOpsPage(request, env, url) {
   const cfg = nluOpsConfig(env);
   const metricSource = persistent.total ? persistent : { total: runtime.total, success_rate: runtime.success_rate, fallback_rate: runtime.fallback_rate, clarify_rate: runtime.clarify_rate, error_rate: runtime.error_rate, avg_latency_ms: runtime.latency.p50, latency_max_ms: runtime.latency.max };
   const configRows = Object.entries(cfg).map(([k,v]) => `<tr><td><code>${escapeHtml(k)}</code></td><td>${escapeHtml(String(v))}</td></tr>`).join("");
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>NLU 운영·학습</title><style>*{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1220px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#4f46e5));color:#fff;border-radius:28px;padding:24px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.2)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.94}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.metric,.card{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:16px;box-shadow:0 10px 28px rgba(15,23,42,.05)}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.card{margin:12px 0}.tableWrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:720px}th,td{padding:10px;border-bottom:1px solid #e5e7eb;text-align:left;font-size:13px;vertical-align:top}.pill{display:inline-flex;border-radius:999px;padding:5px 9px;background:#f1f5f9;font-weight:900}.fallback{background:#ffedd5;color:#9a3412}.clarify{background:#e0e7ff;color:#3730a3}.error{background:#fee2e2;color:#991b1b}.ok{background:#dcfce7;color:#166534}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 12px;margin:3px}.btn.light{background:#eef2ff;color:#3730a3}.notice{background:#fffbeb;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:13px;line-height:1.55}code{background:#f1f5f9;border-radius:8px;padding:3px 6px}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("operation-center", { showOps: true })}<main class="wrap"><section class="hero"><h1>자연어 운영·학습 센터</h1><p>실패 발화, 확인 질문, 의도별 성공률과 응답시간을 확인해 실제 사용자 표현을 안전하게 개선합니다.</p><p><a class="btn light" href="/nlu-ops.json?hours=${hours}&days=${days}">JSON 보기</a><a class="btn light" href="/nlu-failures.csv?days=${days}">실패 샘플 CSV</a><a class="btn light" href="/nlu-intents.json">Intent 목록</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="grid"><div class="metric"><span>집계 요청</span><b>${numberWithCommas(metricSource.total || 0)}</b></div><div class="metric"><span>성공률</span><b>${numberWithCommas(metricSource.success_rate || 0)}%</b></div><div class="metric"><span>폴백률</span><b>${numberWithCommas(metricSource.fallback_rate || 0)}%</b></div><div class="metric"><span>확인질문률</span><b>${numberWithCommas(metricSource.clarify_rate || 0)}%</b></div><div class="metric"><span>오류율</span><b>${numberWithCommas(metricSource.error_rate || 0)}%</b></div><div class="metric"><span>지연</span><b>${numberWithCommas(persistent.total ? persistent.avg_latency_ms : runtime.latency.p95)}ms</b></div></section><section class="card"><h2>집계 설정</h2><div class="tableWrap"><table><tbody>${configRows}</tbody></table></div><p class="notice">기본값은 DB 영구 로그 비활성입니다. 선택 SQL 적용 후 NLU_METRICS_ENABLED=1로 집계만 켜고, 실패 문장 수집은 개인정보 검토 후 별도로 켜세요.</p></section><section class="card"><h2>상위 의도</h2><div class="tableWrap"><table><thead><tr><th>의도</th><th>건수</th></tr></thead><tbody>${topIntents}</tbody></table></div></section><section class="card"><h2>현재 인스턴스의 최근 확인·실패</h2><div class="tableWrap"><table><thead><tr><th>시간</th><th>결과</th><th>의도</th><th>비식별 샘플</th><th>사유</th><th>지연</th></tr></thead><tbody>${recentProblems}</tbody></table></div></section><section class="card"><h2>영구 실패 샘플 · 최근 ${days}일</h2><div class="tableWrap"><table><thead><tr><th>최근</th><th>결과</th><th>의도</th><th>비식별 문장</th><th>반복</th><th>버전</th></tr></thead><tbody>${persistentProblems}</tbody></table></div></section><section class="notice"><b>개선 순서</b><br/>반복 샘플 확인 → 기존 의도 누락인지 판단 → 사전·규칙·되묻기 보강 → 평가 데이터셋 추가 → 전체 회귀시험 → 점진 배포. 실패 문장을 OpenBuilder 블록에 무조건 학습시키지 않습니다.</section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>NLU 운영·학습</title><style>*{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1220px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#4f46e5));color:#fff;border-radius:28px;padding:24px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.2)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.94}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.metric,.card{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:16px;box-shadow:0 10px 28px rgba(15,23,42,.05)}.metric span{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin-top:6px}.card{margin:12px 0}.tableWrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:720px}th,td{padding:10px;border-bottom:1px solid #e5e7eb;text-align:left;font-size:13px;vertical-align:top}.pill{display:inline-flex;border-radius:999px;padding:5px 9px;background:#f1f5f9;font-weight:900}.fallback{background:#ffedd5;color:#9a3412}.clarify{background:#e0e7ff;color:#3730a3}.error{background:#fee2e2;color:#991b1b}.ok{background:#dcfce7;color:#166534}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 12px;margin:3px}.btn.light{background:#eef2ff;color:#3730a3}.notice{background:#fffbeb;border:1px solid #fde68a;color:#854d0e;border-radius:16px;padding:13px;line-height:1.55}code{background:#f1f5f9;border-radius:8px;padding:3px 6px}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("nlu-ops", { showOps: true })}<main class="wrap"><section class="hero"><h1>자연어 운영·학습 센터</h1><p>실패 발화, 확인 질문, 의도별 성공률과 응답시간을 확인해 실제 사용자 표현을 안전하게 개선합니다.</p><p><a class="btn light" href="/nlu-ops.json?hours=${hours}&days=${days}">JSON 보기</a><a class="btn light" href="/nlu-failures.csv?days=${days}">실패 샘플 CSV</a><a class="btn light" href="/nlu-intents.json">Intent 목록</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="grid"><div class="metric"><span>집계 요청</span><b>${numberWithCommas(metricSource.total || 0)}</b></div><div class="metric"><span>성공률</span><b>${numberWithCommas(metricSource.success_rate || 0)}%</b></div><div class="metric"><span>폴백률</span><b>${numberWithCommas(metricSource.fallback_rate || 0)}%</b></div><div class="metric"><span>확인질문률</span><b>${numberWithCommas(metricSource.clarify_rate || 0)}%</b></div><div class="metric"><span>오류율</span><b>${numberWithCommas(metricSource.error_rate || 0)}%</b></div><div class="metric"><span>지연</span><b>${numberWithCommas(persistent.total ? persistent.avg_latency_ms : runtime.latency.p95)}ms</b></div></section><section class="card"><h2>집계 설정</h2><div class="tableWrap"><table><tbody>${configRows}</tbody></table></div><p class="notice">기본값은 DB 영구 로그 비활성입니다. 선택 SQL 적용 후 NLU_METRICS_ENABLED=1로 집계만 켜고, 실패 문장 수집은 개인정보 검토 후 별도로 켜세요.</p></section><section class="card"><h2>상위 의도</h2><div class="tableWrap"><table><thead><tr><th>의도</th><th>건수</th></tr></thead><tbody>${topIntents}</tbody></table></div></section><section class="card"><h2>현재 인스턴스의 최근 확인·실패</h2><div class="tableWrap"><table><thead><tr><th>시간</th><th>결과</th><th>의도</th><th>비식별 샘플</th><th>사유</th><th>지연</th></tr></thead><tbody>${recentProblems}</tbody></table></div></section><section class="card"><h2>영구 실패 샘플 · 최근 ${days}일</h2><div class="tableWrap"><table><thead><tr><th>최근</th><th>결과</th><th>의도</th><th>비식별 문장</th><th>반복</th><th>버전</th></tr></thead><tbody>${persistentProblems}</tbody></table></div></section><section class="notice"><b>개선 순서</b><br/>반복 샘플 확인 → 기존 의도 누락인지 판단 → 사전·규칙·되묻기 보강 → 평가 데이터셋 추가 → 전체 회귀시험 → 점진 배포. 실패 문장을 OpenBuilder 블록에 무조건 학습시키지 않습니다.</section></main></body></html>`);
 }
 
 async function handleSkillOpsPage(request, env, url) {
@@ -29745,7 +29651,7 @@ async function handleSkillOpsPage(request, env, url) {
   const snap = getSkillOpsSnapshot();
   const rows = snap.recent.map((e) => `<tr><td>${escapeHtml(e.at)}</td><td><span class="kind ${escapeHtml(e.kind)}">${escapeHtml(e.kind)}</span></td><td>${escapeHtml(maskKey(e.user_key || ""))}</td><td>${escapeHtml(e.utterance || "")}</td><td>${escapeHtml(e.detail || "")}</td></tr>`).join("") || `<tr><td colspan="5">아직 이벤트가 없습니다.</td></tr>`;
   const kindRows = Object.entries(snap.byKind || {}).map(([k, v]) => `<span>${escapeHtml(k)} ${numberWithCommas(v)}건</span>`).join("");
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 스킬 운영상태</title><style>body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7c3aed));color:#fff}.hero p{color:#e9d5ff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.box{background:#f8fafc;border:1px solid #e8edf4;border-radius:18px;padding:14px}.box b{display:block;font-size:24px}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.chips{display:flex;gap:8px;flex-wrap:wrap}.chips span{background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:999px;padding:8px 11px;font-weight:900;font-size:12px}.kind{border-radius:999px;padding:5px 9px;background:#f1f5f9;font-weight:900}.rate_limited{background:#ffedd5;color:#9a3412}.error,.bad_json{background:#fee2e2;color:#991b1b}.ok{background:#dcfce7;color:#166534}.muted{color:#667085;line-height:1.6}.scroll{overflow:auto;border:1px solid #e8edf4;border-radius:18px}</style></head><body><main class="wrap"><section class="hero"><h1>카카오 스킬 운영상태</h1><p>이 화면은 현재 Worker 인스턴스의 최근 /skill 이벤트와 과도 요청 제한 상태를 보여줍니다.</p></section><section class="grid"><div class="box"><span>활성 요청 버킷</span><b>${numberWithCommas(snap.activeBuckets)}</b></div><div class="box"><span>최근 이벤트</span><b>${numberWithCommas(snap.recent.length)}</b></div><div class="box"><span>기본 제한</span><b>${numberWithCommas(boundedRuntimeNumber(env.SKILL_RATE_LIMIT, 60, 10, 10000))}/분</b></div></section><section class="card"><h2>이벤트 요약</h2><div class="chips">${kindRows || "<span>이벤트 없음</span>"}</div><p class="muted">Cloudflare Worker 메모리 기반 임시 로그라 인스턴스 재시작 시 초기화됩니다. 장기 로그가 필요하면 별도 DB 로그 테이블을 추가하세요.</p></section><section class="card"><h2>최근 이벤트</h2><div class="scroll"><table><thead><tr><th>시간</th><th>종류</th><th>사용자키</th><th>발화</th><th>상세</th></tr></thead><tbody>${rows}</tbody></table></div></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 스킬 운영상태</title><style>body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1160px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#7c3aed));color:#fff}.hero p{color:#e9d5ff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.box{background:#f8fafc;border:1px solid #e8edf4;border-radius:18px;padding:14px}.box b{display:block;font-size:24px}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.chips{display:flex;gap:8px;flex-wrap:wrap}.chips span{background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:999px;padding:8px 11px;font-weight:900;font-size:12px}.kind{border-radius:999px;padding:5px 9px;background:#f1f5f9;font-weight:900}.rate_limited{background:#ffedd5;color:#9a3412}.error,.bad_json{background:#fee2e2;color:#991b1b}.ok{background:#dcfce7;color:#166534}.muted{color:#667085;line-height:1.6}.scroll{overflow:auto;border:1px solid #e8edf4;border-radius:18px}</style></head><body>${renderUnifiedNav("skill-ops", { scope: "ops" })}<main class="wrap"><section class="hero"><h1>카카오 스킬 운영상태</h1><p>이 화면은 현재 Worker 인스턴스의 최근 /skill 이벤트와 과도 요청 제한 상태를 보여줍니다.</p></section><section class="grid"><div class="box"><span>활성 요청 버킷</span><b>${numberWithCommas(snap.activeBuckets)}</b></div><div class="box"><span>최근 이벤트</span><b>${numberWithCommas(snap.recent.length)}</b></div><div class="box"><span>기본 제한</span><b>${numberWithCommas(boundedRuntimeNumber(env.SKILL_RATE_LIMIT, 60, 10, 10000))}/분</b></div></section><section class="card"><h2>이벤트 요약</h2><div class="chips">${kindRows || "<span>이벤트 없음</span>"}</div><p class="muted">Cloudflare Worker 메모리 기반 임시 로그라 인스턴스 재시작 시 초기화됩니다. 장기 로그가 필요하면 별도 DB 로그 테이블을 추가하세요.</p></section><section class="card"><h2>최근 이벤트</h2><div class="scroll"><table><thead><tr><th>시간</th><th>종류</th><th>사용자키</th><th>발화</th><th>상세</th></tr></thead><tbody>${rows}</tbody></table></div></section></main></body></html>`);
 }
 
 async function handleOpenBuilderGuidePage(request, env, url) {
@@ -29933,7 +29839,7 @@ async function handleBeginnerGuidePage(request, env, url) {
     return htmlResponse(renderPublicStartGuideHtml({ env, url }));
   }
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   // V22.9.37 감사 H9: 관리자도 목록에 없는 가계부 id 를 첫 가계부로 바꾸지 않는다.
   const requestedHousehold = String(url.searchParams.get("household_id") || "").trim();
   if (requestedHousehold && !households.some((h) => String(h.id) === requestedHousehold)) return householdNotFoundResponse({ env, requestedId: requestedHousehold, listHref: "/households" });
@@ -29979,7 +29885,7 @@ async function handleUnifiedMenuPage(request, env, url) {
   let selectedHousehold = null;
   try {
     if (adminOk) {
-      households = await fetchAdminHouseholds(env);
+      households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
       // V22.9.37 감사 H9: 없는 가계부 id 는 첫 가계부로 바꾸지 않고 찾을 수 없다고 알린다(관리자·사용자 모두).
       const requestedAdmin = String(url.searchParams.get("household_id") || "").trim();
       if (requestedAdmin && !households.some((h) => String(h.id) === requestedAdmin)) return householdNotFoundResponse({ env, requestedId: requestedAdmin, listHref: "/households" });
@@ -43705,7 +43611,7 @@ async function resolveMemeScope(request, env, url, { writeOnly = false, manageOn
   const requestedId = String(url.searchParams.get("household_id") || "").trim();
   const adminOk = await verifyAdminSession(request, env);
   if (adminOk) {
-    const households = await fetchAdminHouseholds(env);
+    const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     const selectedHousehold = (requestedId ? households.find((h) => String(h.id) === requestedId) : null) || households[0] || null;
     if (requestedId && !households.some((h) => String(h.id) === requestedId)) {
       return { response: htmlResponse("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>접근할 수 없는 가계부</title><body><main style='max-width:640px;margin:40px auto;padding:20px;font-family:sans-serif'><h1>이 가계부에 접근할 수 없습니다.</h1><p>가계부 목록에서 이용 가능한 가계부를 다시 선택해 주세요.</p><p><a href='/my/households'>가계부 목록으로</a></p></main></body>", 403) };
@@ -43732,7 +43638,7 @@ async function resolveMemeScope(request, env, url, { writeOnly = false, manageOn
 
 async function loadMemeCardForRequest(env, url, scope = null) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = scope?.households || await fetchAdminHouseholds(env);
+  const households = scope?.households || await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   const requestedId = String(url.searchParams.get("household_id") || "").trim();
   const selectedHousehold = scope?.selectedHousehold || (requestedId ? households.find((h) => String(h.id) === requestedId) : null) || households[0] || null;
   const householdId = selectedHousehold?.id || "";
@@ -51567,7 +51473,7 @@ async function handleMobileV8Page(request, env, url) {
       return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
     }
   } else {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     const requestedId = url.searchParams.get("household_id") || households[0]?.id || "";
     selectedHousehold = households.find((h) => h.id === requestedId) || households[0] || null;
   }
@@ -52256,7 +52162,7 @@ async function handleHomeLayoutPage(request, env, url) {
     households = access.households;
     selected = access.selected;
   } else {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     selected = selectRequestedScopedHousehold(households, url.searchParams.get("household_id") || "");
   }
   if (!selected) return redirectResponse(userId ? "/my/households?err=no_household" : "/?legacy=1");
@@ -52779,7 +52685,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
     selected = access.selected;
     householdId = selected?.id || "";
   } else {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     selected = selectRequestedScopedHousehold(households, url.searchParams.get("household_id") || "");
     householdId = selected?.id || "";
   }
@@ -68757,7 +68663,7 @@ async function countUserTransactionsInHousehold(env, householdId = "", userId = 
 }
 
 async function buildIdentityAudit(env, householdId = "") {
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [householdId]);
   const selected = selectRequestedScopedHousehold(households, householdId);
   const members = selected ? await fetchHouseholdMembers(env, selected.id) : [];
   // V22.9.126 FC-24: 참여자마다 거래 수를 세어 47명부터 예산(50회)을 넘겨 500 이었다. 뒤의 계정 잇기 진단(DB 2회)을 남기고 남은 예산 안에서만 세며,
@@ -69328,7 +69234,7 @@ async function handleSupportersAdminPage(request, env, url) {
     ? `<nav class="pager" aria-label="사용자 목록 쪽">${pageNo > 1 ? `<a href="${escapeHtml(supporterAdminUserListLinkV229121(query, pageNo - 1))}">이전 50명</a>` : ""}${hasNext ? `<a href="${escapeHtml(supporterAdminUserListLinkV229121(query, pageNo + 1))}">다음 50명</a>` : ""}</nav>`
     : "";
   const userList = `<section class="card" id="users"><h2>전체 사용자 목록</h2><p class="muted">최근에 가입한 순서로 50명씩 보여요. 표시 이름 일부, 회원 번호(MB-XXXX-XXXX), user_id 앞자리(4자 이상)로 찾을 수 있어요.</p><form method="get" action="/admin/supporters#users" class="userFilter"><label class="field">찾기<input name="q" value="${escapeHtml(query.text)}" maxlength="60" autocomplete="off" placeholder="이름 · MB-XXXX-XXXX · user_id 앞자리"/></label><button type="submit">찾기</button>${query.text ? `<a href="/admin/supporters#users">전체 보기</a>` : ""}</form>${lookupNote}${range}<div class="tableWrap"><table><thead><tr><th scope="col">회원 번호</th><th scope="col">표시 이름</th><th scope="col">계정 유형</th><th scope="col">가입일(KST)</th><th scope="col">user_id 앞 8자</th><th scope="col">후원 상태</th><th scope="col">후원자 표시</th></tr></thead><tbody>${userRows}</tbody></table></div>${pager}</section>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>후원자 관리</title><style>*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 28px rgba(15,23,42,.06)}.hero{background:#111827;color:#fff}.hero p{color:#ede9fe;line-height:1.6}.hero a{color:#fff}.ok,.error,.warn{border-radius:15px;padding:12px;line-height:1.55}.ok{background:#ecfdf5;border:1px solid #86efac;color:#166534}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412}.muted{color:#475467;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0;font-weight:700}.field input,.field select{height:44px;border:1px solid #d0d5dd;border-radius:12px;padding:0 12px;font:inherit;font-weight:400}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-top:1px solid #e5e7eb;padding:10px 8px;text-align:left;vertical-align:top}code{font-size:12px;word-break:break-all}button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:800;background:#111827;color:#fff;cursor:pointer}button.danger{background:#b42318}.inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.inline input{height:36px;width:72px;border:1px solid #d0d5dd;border-radius:10px;padding:0 8px}.state{display:inline-block;border-radius:999px;padding:2px 8px;font-weight:800;font-size:12px}.state.on{background:#dcfce7;color:#166534}.state.off,.state.none{background:#f2f4f7;color:#475467}.state.wait{background:#eff6ff;color:#1d4ed8}.state.bad{background:#fef2f2;color:#991b1b}.state.merged{background:#fef3c7;color:#92400e}.userFilter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.userFilter .field{flex:1 1 280px;margin:0}.userFilter a,.pager a{font-weight:800;color:#1d4ed8}.pager{display:flex;gap:16px;justify-content:flex-end;margin:12px 0 0}@media(max-width:720px){.grid{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("identity-audit", { scope: "admin" })}<main class="wrap"><section class="hero"><h1>후원자 관리</h1><p>송금을 확인한 사용자에게 후원자 배지와 포인트 색을 켜요. 기능은 후원과 관계없이 같아요. 오늘(KST) ${escapeHtml(today)} 기준으로 끝나는 날이 지나면 저절로 꺼져요.</p><p>후원한 분이 알려 준 회원 번호(MB-XXXX-XXXX, 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 보여요)로 찾거나, 아래 전체 사용자 목록에서 골라 주세요.</p><p><a href="/ops-dashboard">운영 대시보드</a> · <a href="/support">공개 후원 안내</a></p></section>${msg ? `<p class="ok" role="status">${escapeHtml(msg)}</p>` : ""}${err ? `<p class="error" role="alert">${escapeHtml(err)}</p>` : ""}<section class="card"><h2>후원자 목록</h2><div class="tableWrap"><table><thead><tr><th scope="col">user_id</th><th scope="col">표시 이름</th><th scope="col">상태</th><th scope="col">시작일(since)</th><th scope="col">끝나는 날(until)</th><th scope="col">메모(note)</th><th scope="col">명단 이름(public_name)</th><th scope="col">고치기</th><th scope="col">제거</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card" id="edit"><h2>${editing ? "후원자 표시 고치기" : "후원자 표시 추가"}</h2><form method="post" action="/admin/supporters/save">${finder}<div class="grid"><label class="field">시작일(비우면 ${editing ? "그대로" : "오늘"})<input name="since" placeholder="YYYY-MM-DD" value="${value("since")}" inputmode="numeric" maxlength="10"/></label><label class="field">끝나는 날(비우면 끝없음)<input name="until" placeholder="YYYY-MM-DD" value="${value("until")}" inputmode="numeric" maxlength="10"/></label><label class="field">메모(관리자만 봐요, 200자)<input name="note" value="${value("note")}" maxlength="200" autocomplete="off"/></label><label class="field">명단 이름(공개 /support 에 보임, 비우면 안 보임, 30자)<input name="public_name" value="${value("public_name")}" maxlength="30" autocomplete="off"/></label></div><p class="warn">명단 이름은 본인이 공개해도 된다고 한 이름만 적어요. 메모에는 계좌번호·금액 같은 결제 정보를 적지 않아요.</p><button type="submit">저장</button></form></section>${userList}</main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>후원자 관리</title><style>*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 28px rgba(15,23,42,.06)}.hero{background:#111827;color:#fff}.hero p{color:#ede9fe;line-height:1.6}.hero a{color:#fff}.ok,.error,.warn{border-radius:15px;padding:12px;line-height:1.55}.ok{background:#ecfdf5;border:1px solid #86efac;color:#166534}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412}.muted{color:#475467;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0;font-weight:700}.field input,.field select{height:44px;border:1px solid #d0d5dd;border-radius:12px;padding:0 12px;font:inherit;font-weight:400}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-top:1px solid #e5e7eb;padding:10px 8px;text-align:left;vertical-align:top}code{font-size:12px;word-break:break-all}button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:800;background:#111827;color:#fff;cursor:pointer}button.danger{background:#b42318}.inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.inline input{height:36px;width:72px;border:1px solid #d0d5dd;border-radius:10px;padding:0 8px}.state{display:inline-block;border-radius:999px;padding:2px 8px;font-weight:800;font-size:12px}.state.on{background:#dcfce7;color:#166534}.state.off,.state.none{background:#f2f4f7;color:#475467}.state.wait{background:#eff6ff;color:#1d4ed8}.state.bad{background:#fef2f2;color:#991b1b}.state.merged{background:#fef3c7;color:#92400e}.userFilter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.userFilter .field{flex:1 1 280px;margin:0}.userFilter a,.pager a{font-weight:800;color:#1d4ed8}.pager{display:flex;gap:16px;justify-content:flex-end;margin:12px 0 0}@media(max-width:720px){.grid{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("supporters", { scope: "admin" })}<main class="wrap"><section class="hero"><h1>후원자 관리</h1><p>송금을 확인한 사용자에게 후원자 배지와 포인트 색을 켜요. 기능은 후원과 관계없이 같아요. 오늘(KST) ${escapeHtml(today)} 기준으로 끝나는 날이 지나면 저절로 꺼져요.</p><p>후원한 분이 알려 준 회원 번호(MB-XXXX-XXXX, 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 보여요)로 찾거나, 아래 전체 사용자 목록에서 골라 주세요.</p><p><a href="/ops-dashboard">운영 대시보드</a> · <a href="/support">공개 후원 안내</a></p></section>${msg ? `<p class="ok" role="status">${escapeHtml(msg)}</p>` : ""}${err ? `<p class="error" role="alert">${escapeHtml(err)}</p>` : ""}<section class="card"><h2>후원자 목록</h2><div class="tableWrap"><table><thead><tr><th scope="col">user_id</th><th scope="col">표시 이름</th><th scope="col">상태</th><th scope="col">시작일(since)</th><th scope="col">끝나는 날(until)</th><th scope="col">메모(note)</th><th scope="col">명단 이름(public_name)</th><th scope="col">고치기</th><th scope="col">제거</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card" id="edit"><h2>${editing ? "후원자 표시 고치기" : "후원자 표시 추가"}</h2><form method="post" action="/admin/supporters/save">${finder}<div class="grid"><label class="field">시작일(비우면 ${editing ? "그대로" : "오늘"})<input name="since" placeholder="YYYY-MM-DD" value="${value("since")}" inputmode="numeric" maxlength="10"/></label><label class="field">끝나는 날(비우면 끝없음)<input name="until" placeholder="YYYY-MM-DD" value="${value("until")}" inputmode="numeric" maxlength="10"/></label><label class="field">메모(관리자만 봐요, 200자)<input name="note" value="${value("note")}" maxlength="200" autocomplete="off"/></label><label class="field">명단 이름(공개 /support 에 보임, 비우면 안 보임, 30자)<input name="public_name" value="${value("public_name")}" maxlength="30" autocomplete="off"/></label></div><p class="warn">명단 이름은 본인이 공개해도 된다고 한 이름만 적어요. 메모에는 계좌번호·금액 같은 결제 정보를 적지 않아요.</p><button type="submit">저장</button></form></section>${userList}</main></body></html>`);
 }
 
 async function handleSupportersAdminSave(request, env, ctx = null) {
@@ -72468,6 +72374,1047 @@ async function handlePersonalUrlAuditPage(request, env, url) {
 
 function releaseCandidateDomainStyle() {
   return `*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;letter-spacing:-.025em}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.65}.tag,.badge{display:inline-flex;border-radius:999px;background:#eff6ff;color:#1e3a8a;font-size:12px;font-weight:1000;padding:6px 10px}.hero .tag{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.25)}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 12px;margin:3px}.btn.light{background:#eff6ff;color:#1e3a8a}.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:18px}table{width:100%;border-collapse:collapse;background:#fff;min-width:760px}th,td{border-bottom:1px solid #e5e7eb;padding:11px;text-align:left;vertical-align:top}th{width:210px;background:#f8fafc}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.tile{display:block;text-decoration:none;color:#111827;background:#f8fafc;border:1px solid #e5e7eb;border-radius:18px;padding:15px}.tile b{display:block}.tile span{display:block;color:#64748b;margin-top:6px;word-break:break-all}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:16px;padding:12px;line-height:1.55}.note{color:#64748b;line-height:1.6}pre{white-space:pre-wrap;background:#0f172a;color:#e2e8f0;border-radius:18px;padding:15px;overflow:auto}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:25px}table{min-width:640px}}`;
+}
+// V22.9.154 관리 화면 틀: 관리자 화면에는 사용자 앱 메뉴(기록·분석·예산·자산·함께·설정)와 휴대폰 아래 탭이 함께 그려졌고, 메뉴가 본문 제목 첫 글자를
+// 덮었으며 화면마다 오른쪽 위 단추 줄이 달랐다(사용자 2026-12-03 “좌측 탭 메뉴부터 필터 검색 아이디조회 등등 … 전체적으로 개선해야해”).
+// 관리자·운영 범위의 내비는 이 틀 하나로 그린다 — 같은 머리줄(맨 위 통합 찾기 칸) + 문의 처리·운영·데이터·점검·설정 묶음의 왼쪽 메뉴.
+// 사용자 범위 내비(renderUnifiedNav 의 user)는 그대로다. 메뉴에는 실제로 응답하는 주소만 둔다.
+
+const ADMIN_CONSOLE_MENU_V229154 = [
+  { title: "", items: [["home", "관리 홈", "/?legacy=1"]] },
+  { title: "문의 처리", items: [["find", "찾기", "/admin/find"], ["households", "가계부", "/admin/households"], ["users", "사용자·회원 번호", "/admin/users"], ["supporters", "후원자", "/admin/supporters"]] },
+  { title: "운영", items: [["ops-dashboard", "운영 대시보드", "/ops-dashboard"], ["ops-monitor", "관제", "/ops-monitor"], ["skill-ops", "스킬 운영", "/skill-ops"], ["nlu-ops", "자연어 운영", "/nlu-ops"], ["operation-center", "운영센터", "/operation-center"]] },
+  { title: "데이터", items: [["ledger", "기록 관리", "/?legacy=1&tab=transactions"], ["backup", "백업", "/backup"], ["rollback", "복구", "/backup/rollback-candidates"], ["import-history", "가져오기 이력", "/backup/import-history"]] },
+  { title: "점검", items: [["identity-audit", "계정 점검", "/identity-audit"], ["diagnostics", "시스템 진단", "/diagnostics"], ["deployment-check", "배포 점검", "/deployment-check"]] },
+  { title: "설정", items: [["settings", "보안 설정", "/settings"]] },
+];
+
+// 옛 화면이 넘기는 active 이름을 메뉴 항목으로 옮긴다. 메뉴에 없는 운영 화면(릴리스 점검·감사 화면들)은 운영센터를 켠다.
+const ADMIN_CONSOLE_ACTIVE_ALIASES_V229154 = new Map([
+  ["overview", "home"], ["records", "ledger"], ["transactions", "ledger"], ["household-detail", "households"], ["user-detail", "users"],
+  ["backup-preview", "backup"], ["backup-compare", "backup"], ["backup-select", "backup"], ["backup-final", "backup"], ["backup-apply", "backup"], ["import", "backup"],
+  ["rollback-candidates", "rollback"], ["rollback-final", "rollback"],
+  ["ops-events", "ops-dashboard"], ["ops-health", "ops-dashboard"], ["ops-traffic", "ops-dashboard"],
+]);
+const ADMIN_CONSOLE_DATA_KEYS_V229154 = new Set(["ledger", "backup", "rollback", "import-history"]);
+
+function adminConsoleActiveKeyV229154(active = "") {
+  const key = String(active || "").trim();
+  if (ADMIN_CONSOLE_MENU_V229154.some((group) => group.items.some((item) => item[0] === key))) return key;
+  if (ADMIN_CONSOLE_ACTIVE_ALIASES_V229154.has(key)) return ADMIN_CONSOLE_ACTIVE_ALIASES_V229154.get(key);
+  return "operation-center";
+}
+
+// 화면 안 style 하나(새 1년 캐시 자산 없음). id 는 예전 관리자 내비 style 과 같은 unifiedNavStyle 이라 공용 후처리가 <head> 로 옮긴다.
+// 넓은 화면(1024px 이상)은 왼쪽 232px 고정 메뉴 + 본문 왼쪽 여백, 좁은 화면은 머리줄의 [메뉴] 로 여는 서랍이다. 옛 관리자 화면의 고정 사이드바·아래 탭은 숨긴다.
+const ADMIN_CONSOLE_NAV_STYLE_V229154 = `<style id="unifiedNavStyle">`
+  + `:root{--adc-w:232px}`
+  + `body.adcBody{padding-left:var(--adc-w)!important;box-sizing:border-box}`
+  + `body.adcBody .pcSidebar,body.adcBody .mobileBottomNav,body.adcBody .abNavBottom,body.adcBody nav.bottom,body.adcBody .topMiniActions{display:none!important}`
+  + `body.adcBody.desktopLedger .wrap{margin-left:0!important;max-width:1280px}`
+  + `body.adcBody .hero{position:static!important;top:auto!important;margin-left:0!important;margin-right:0!important;height:auto!important;min-height:0!important}`
+  // 관리 홈(옛 대시보드)의 머리는 PC 에서 맨 위 띠(높이 64·위 여백 0)였다 — 관리 틀 머리줄 바로 밑에 붙어 보여 카드 모양으로 띄운다.
+  + `@media (min-width:1024px){body.adcBody.desktopLedger .hero{margin:16px 0 14px!important;padding:12px 18px!important;border:1px solid #e2e8f0!important;border-radius:14px!important}}`
+  // 기록 관리 탭: 빠른 입력(270px)을 표 왼쪽에 두면 1440 폭에서도 표의 금액·처리 칸이 잘렸다(예전부터) — 넓은 화면이 아니면 빠른 입력을 표 위로.
+  + `@media (max-width:1600px){body.adcBody.desktopLedger.tab-transactions .txPageGrid{grid-template-columns:1fr!important}body.adcBody.desktopLedger.tab-transactions #quickAddSection{position:relative!important;top:auto!important;width:100%!important}}`
+  + `body.adcBody .card{content-visibility:visible}`
+  // 백업 화면(백업센터·적용·비교·후보·이력)은 예전에 사용자 셸을 함께 받아 셸의 V22.9.79 F-10 규칙(긴 가계부 이름이 든 select·5칸 격자·표가 든 카드)이 붙었다.
+  // 관리 화면은 이제 셸을 받지 않으므로 그 배치 규칙만 관리 틀로 옮긴다(다크 모드는 관리 화면에 없다).
+  + `body.adcBody form.upload :is(input,select,button){min-width:0}body.adcBody .card:has(>table){overflow-x:auto}body.adcBody .card:has(>table) :is(th,td){word-break:keep-all}body.adcBody .filters select{min-width:0;max-width:100%}`
+  + `@media(max-width:980px){body.adcBody form.upload{grid-template-columns:minmax(0,1fr)}}@media(min-width:981px){body.adcBody form.upload[action="/backup/apply"]{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}body.adcBody form.upload[action="/backup/apply"] input[type=file]{grid-column:1/-1}}`
+  + `.adcBar{position:sticky;top:0;z-index:80;display:flex;align-items:center;gap:12px;min-height:58px;padding:9px 20px;background:#fff;border-bottom:1px solid #e2e8f0;box-sizing:border-box;font-family:inherit}`
+  + `.adcBrand{font-size:15px;font-weight:800;color:#0f172a;text-decoration:none;white-space:nowrap}`
+  + `.adcFind{display:flex;align-items:center;gap:6px;flex:1;min-width:0;max-width:620px;margin:0 0 0 auto}`
+  + `#adcBar .adcFind input{flex:1;min-width:0;height:40px;margin:0;padding:0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font:inherit;font-size:15px;box-sizing:border-box}`
+  + `#adcBar .adcFind button,#adcBar .adcMenuBtn{height:40px;min-height:40px;margin:0;padding:0 14px;border:0;border-radius:10px;background:#0f172a;color:#fff;font:inherit;font-size:14px;font-weight:700;white-space:nowrap;cursor:pointer}`
+  + `#adcBar .adcMenuBtn{display:none;background:#e2e8f0;color:#0f172a}`
+  + `.adcSr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}`
+  + `.adcNav{position:fixed;left:0;top:0;bottom:0;z-index:90;width:var(--adc-w);overflow-y:auto;padding:14px 10px 28px;background:#0f172a;color:#e2e8f0;box-sizing:border-box;font-size:14px;line-height:1.35}`
+  + `.adcNavHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px 10px;border-bottom:1px solid #1e293b}`
+  + `.adcNavHead b{font-size:15px;color:#fff}`
+  + `.adcNavClose{display:none;min-height:36px;padding:0 10px;border:0;border-radius:8px;background:#1e293b;color:#e2e8f0;font:inherit;cursor:pointer}`
+  + `.adcGroup{margin:10px 0 0}`
+  + `.adcGroupTitle{margin:0 12px 4px;font-size:12px;font-weight:700;color:#94a3b8}`
+  + `#adcNav a{display:flex;align-items:center;min-height:32px;padding:5px 12px;border-radius:8px;background:transparent;color:#cbd5e1;font-weight:500;text-decoration:none}`
+  + `#adcNav a:hover,#adcNav a:focus-visible{background:#1e293b;color:#fff}`
+  + `#adcNav a[aria-current="page"]{background:#2563eb;color:#fff;font-weight:700}`
+  + `#adcNav form{margin:12px 2px 0;padding:10px 0 0;border-top:1px solid #1e293b}`
+  + `#adcNav .adcLogout{width:100%;min-height:38px;padding:0 12px;border:1px solid #334155;border-radius:8px;background:transparent;color:#e2e8f0;font:inherit;text-align:left;cursor:pointer}`
+  + `.adcScrim{position:fixed;inset:0;z-index:85;background:rgba(15,23,42,.45)}`
+  + `.adcScrim[hidden]{display:none}`
+  + `@media (max-width:1023px){`
+  + `body.adcBody{padding-left:0!important}`
+  + `.adcBar{flex-wrap:wrap;padding:8px 12px;gap:8px}`
+  + `#adcBar .adcMenuBtn{display:inline-flex;align-items:center}`
+  + `.adcFind{order:3;flex:1 1 100%;max-width:none;margin:0}`
+  + `.adcNav{width:min(84vw,300px);transform:translateX(-102%);visibility:hidden;transition:transform var(--ab12-dur,180ms) var(--ab12-ease,ease),visibility var(--ab12-dur,180ms)}`
+  + `html.adcNavOpen .adcNav{transform:none;visibility:visible}`
+  + `.adcNavClose{display:inline-flex;align-items:center}`
+  + `}`
+  + `@media (prefers-reduced-motion:reduce){.adcNav{transition:none}}`
+  + `</style>`;
+
+// 서랍 여닫기(좁은 화면). 바깥(어두운 막)·Esc·[닫기] 로 닫는다. 넓은 화면에서는 단추가 숨어 있어 쓰이지 않는다.
+const ADMIN_CONSOLE_NAV_SCRIPT_V229154 = `<script id="adcNavRuntime">(function(){var d=document.documentElement,b=document.getElementById("adcMenuBtn"),n=document.getElementById("adcNav"),s=document.getElementById("adcScrim"),c=document.getElementById("adcNavClose");if(!b||!n)return;function set(o){d.classList.toggle("adcNavOpen",o);b.setAttribute("aria-expanded",o?"true":"false");if(s)s.hidden=!o;if(o){var a=n.querySelector("a");if(a)a.focus();}}b.addEventListener("click",function(){set(!d.classList.contains("adcNavOpen"));});if(s)s.addEventListener("click",function(){set(false);});if(c)c.addEventListener("click",function(){set(false);b.focus();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&d.classList.contains("adcNavOpen")){set(false);b.focus();}});})();</script>`;
+
+function renderAdminConsoleNavV229154(active = "", opts = {}) {
+  const scope = ["ops", "admin"].includes(String(opts.scope || "")) ? String(opts.scope) : "admin";
+  const householdId = String(opts.householdId || "");
+  const hhQuery = householdId ? `household_id=${encodeURIComponent(householdId)}` : "";
+  const current = adminConsoleActiveKeyV229154(active);
+  const link = ([key, label, href]) => {
+    // 데이터 묶음은 지금 보던 가계부를 그대로 넘긴다(백업·복구·가져오기 이력·기록 관리가 같은 가계부로 열린다).
+    const target = hhQuery && ADMIN_CONSOLE_DATA_KEYS_V229154.has(key) ? `${href}${href.includes("?") ? "&" : "?"}${hhQuery}` : href;
+    return `<a href="${escapeHtml(target)}"${key === current ? ' aria-current="page"' : ""}>${escapeHtml(label)}</a>`;
+  };
+  const groups = ADMIN_CONSOLE_MENU_V229154.map((group) => `<div class="adcGroup"${group.title ? ` role="group" aria-label="${escapeHtml(group.title)}"` : ""}>${group.title ? `<p class="adcGroupTitle">${escapeHtml(group.title)}</p>` : ""}${group.items.map(link).join("")}</div>`).join("");
+  const query = String(opts.adminQuery || "");
+  return `<div class="abNavScope" data-nav-scope="${scope}" data-ab-hh="${escapeHtml(householdId)}" hidden></div>${ADMIN_CONSOLE_NAV_STYLE_V229154}`
+    + `<header class="adcBar" id="adcBar"><button type="button" class="adcMenuBtn" id="adcMenuBtn" aria-controls="adcNav" aria-expanded="false">메뉴</button>`
+    + `<a class="adcBrand" href="/?legacy=1">말해가계부 관리</a>`
+    + `<form class="adcFind" method="get" action="/admin/find" role="search"><label class="adcSr" for="adcFindQ">가계부·사용자 찾기</label>`
+    + `<input id="adcFindQ" name="q" type="search" value="${escapeHtml(query)}" placeholder="주소·가계부 id·회원 번호·초대코드·이름" autocomplete="off" spellcheck="false" enterkeyhint="search"/>`
+    + `<button type="submit">찾기</button></form></header>`
+    + `<aside id="adcNav" class="adcNav" aria-label="관리 메뉴"><div class="adcNavHead"><b>관리 메뉴</b><button type="button" class="adcNavClose" id="adcNavClose">닫기</button></div>`
+    + `<nav>${groups}<form method="post" action="/logout"><button type="submit" class="adcLogout">로그아웃</button></form></nav></aside>`
+    + `<div class="adcScrim" id="adcScrim" hidden></div>${ADMIN_CONSOLE_NAV_SCRIPT_V229154}`;
+}
+// V22.9.154 관리 화면(문의 처리): 운영자가 매일 받는 문의(가계부 삭제·소유자 바꾸기·계정 찾기)를 한 곳에서 처리한다.
+// 예전에는 /households 가 모든 가계부를 오래된 순으로 한도 없이 읽어 운영 API 가 1,000줄에서 잘랐고(그 뒤에 만든 가계부는 고를 수 없었다),
+// 이름이 같은 ‘이 방의 공동 가계부’ 수십 개를 가를 표시가 없었으며, 사용자 로그인이 함께 있는 운영자 브라우저에서는 사용자 화면이 먼저 열렸다.
+// 새 주소: /admin/find(통합 찾기) · /admin/households(최근 순·쪽 나눔) · /admin/households/<id>(id 로 바로 읽는 상세·처리) ·
+// /admin/users · /admin/users/<id|회원 번호>. 모두 관리자 세션을 먼저 본다(routeAdminConsoleV229154). POST 는 라우터 앞단의 같은 출처 확인을 지난다.
+// DB 표·칸은 그대로다. 처리 기록은 설정 표(accountbook_settings)에 한 줄씩(값에는 id·역할만) 남긴다.
+
+const ADMIN_CONSOLE_PAGE_SIZE_V229154 = 30;
+const ADMIN_CONSOLE_LOG_PREFIX_V229154 = "admin_log_v229154:";
+const ADMIN_CONSOLE_LOG_LIMIT_V229154 = 20;
+const ADMIN_CONSOLE_ROOM_NAME_V229154 = "이 방의 공동 가계부";
+const ADMIN_CONSOLE_PERSONAL_NAME_V229154 = "내 개인 가계부";
+const ADMIN_CONSOLE_ID_RE_V229154 = /^[A-Za-z0-9_-]{1,160}$/;
+const ADMIN_CONSOLE_UUID_RE_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 단톡방 첫 기록이 만드는 가계부 id 는 방 키의 해시로 만든 꼴(셋째 묶음이 5, 넷째 묶음이 8 로 시작 — kakaoGroupCandidateId)이다.
+const ADMIN_CONSOLE_ROOM_ID_RE_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ADMIN_CONSOLE_ROLE_ORDER_V229154 = ["owner", "admin", "member", "viewer", "pending", "blocked"];
+const ADMIN_CONSOLE_KIND_LABELS_V229154 = { room: "단톡방", personal: "1:1 개인", web: "웹" };
+
+const ADMIN_CONSOLE_MESSAGES_V229154 = {
+  renamed: "가계부 이름을 바꿨어요.",
+  owner_changed: "소유자를 바꿨어요. 전 소유자는 관리자가 됐어요.",
+  member_added: "회원 번호의 사람을 넣었어요.",
+  member_updated: "역할을 바꿨어요.",
+  member_removed: "참여자를 내보냈어요.",
+  deleted: "가계부를 영구 삭제했어요.",
+  admin_name_required: "새 이름을 적어 주세요.",
+  admin_delete_name_mismatch: "가계부 이름이 맞지 않아 지우지 않았어요. 이름을 그대로 적어 주세요.",
+  admin_owner_target_invalid: "소유자로 고를 수 없는 사람이에요. 승인 대기·차단이면 먼저 역할을 바꿔 주세요.",
+  admin_owner_retry: "그 사이 소유자가 바뀌었어요. 화면을 새로 열고 다시 해 주세요.",
+  admin_owner_same: "이미 이 사람이 소유자예요.",
+  admin_member_blocked: "이 가계부에서 차단된 사람이에요. 참여자 표에서 역할을 먼저 바꿔 주세요.",
+  admin_member_merged: "통합된 이전 계정이에요. 통합된 쪽 계정의 회원 번호로 넣어 주세요.",
+  admin_member_is_owner: "이미 소유자예요. 소유자 역할은 ‘소유자 바꾸기’ 로 옮겨 주세요.",
+  admin_member_exists: "이미 같은 역할로 참여 중이에요.",
+  admin_member_code_not_found: "그 회원 번호의 사람을 찾지 못했어요. 번호를 다시 확인해 주세요.",
+  admin_role_invalid: "고를 수 없는 역할이에요.",
+  member_code_invalid: "회원 번호는 MB-XXXX-XXXX 꼴이에요.",
+  member_code_unavailable: "회원 번호를 계산할 수 없어요. 운영 설정을 확인해 주세요.",
+  member_code_lookup_failed: "회원 번호로 찾다가 사용자 목록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
+  admin_household_not_found: "그 가계부를 찾지 못했어요. 이미 지웠거나 id 가 틀렸어요.",
+  admin_action_failed: "처리하지 못했어요. 잠시 뒤 다시 해 주세요.",
+  admin_busy: "이 가계부나 사람에 다른 처리가 진행 중이에요. 잠시 뒤 다시 해 주세요.",
+  backup_rows_changed: "백업을 읽는 사이 기록이 바뀌었어요. 다시 받아 주세요.",
+  backup_too_large: "기록이 많아 CSV 한 파일로 받을 수 없어요. 전체 백업(JSON)을 받아 주세요.",
+  owner_transfer_partial: "소유자 바꾸기가 끝까지 되지 않았어요. 같은 사람으로 다시 누르면 이어서 고쳐요.",
+  household_delete_too_large: "기록이 너무 많아 한 번에 지우지 못했어요. 잠시 뒤 다시 눌러 이어서 지워 주세요.",
+};
+
+const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
+  rename: "이름 바꿈", owner: "소유자 바꿈", add: "회원 번호로 넣음", role: "역할 바꿈", remove: "내보냄", delete: "영구 삭제",
+};
+
+// 화면 안 style(새 1년 캐시 자산 없음). 좁은 화면(720px 이하)에서는 표 한 줄이 카드 한 장이 되고 칸 이름이 앞에 붙는다.
+const ADMIN_CONSOLE_PAGE_STYLE_V229154 = `<style id="adcPageStyleV229154">`
+  + `body.adcPage{margin:0;background:#f8fafc;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;font-size:15px;line-height:1.5;-webkit-text-size-adjust:100%}`
+  + `.adcMain{max-width:1180px;margin:0 auto;padding:20px 24px 56px;box-sizing:border-box}`
+  + `.adcMain h1{margin:6px 0 4px;font-size:22px;line-height:1.3;word-break:keep-all;overflow-wrap:anywhere}`
+  + `.adcMain h2{margin:0 0 10px;font-size:16px}`
+  + `.adcLead{margin:0 0 16px;color:#475569}`
+  + `.adcPanel{margin:0 0 16px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:14px;background:#fff;box-sizing:border-box;min-width:0}`
+  + `.adcPanel.danger{border-color:#fecaca;background:#fffafa}`
+  + `.adcGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 16px}`
+  + `.adcGrid>.adcPanel{margin:0}`
+  + `.adcNotice{margin:0 0 14px;padding:10px 14px;border-radius:10px;font-weight:600}`
+  + `.adcNotice.adcOk{border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46}`
+  + `.adcNotice.adcErr{border:1px solid #fecaca;background:#fef2f2;color:#991b1b}`
+  + `.adcNotice.adcInfo{border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-weight:500}`
+  + `.adcFilters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}`
+  + `.adcFilters label,.adcField{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px;font-weight:600;color:#475569}`
+  + `.adcMain input[type=text],.adcMain input[type=search],.adcMain input[type=date],.adcMain select{height:40px;min-height:40px;margin:0;padding:0 10px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#0f172a;font:inherit;font-size:15px;box-sizing:border-box;max-width:100%}`
+  + `.adcBtn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;margin:0;padding:0 14px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#0f172a;font:inherit;font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;cursor:pointer;box-sizing:border-box}`
+  + `.adcBtn.primary{border-color:#2563eb;background:#2563eb;color:#fff}`
+  + `.adcBtn.danger{border-color:#dc2626;background:#dc2626;color:#fff}`
+  + `.adcBtn.small{min-height:34px;padding:0 10px;font-size:13px}`
+  + `.adcInline{display:flex;flex-wrap:wrap;gap:8px;align-items:center}`
+  + `.adcInline>input[type=text]{flex:1 1 200px;min-width:0}`
+  + `.adcTableWrap{overflow-x:auto}`
+  + `.adcTable{width:100%;border-collapse:collapse;font-size:14px}`
+  + `.adcTable th{padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:12px;font-weight:700;text-align:left;white-space:nowrap}`
+  + `.adcTable td{padding:10px;border-bottom:1px solid #f1f5f9;vertical-align:top;overflow-wrap:anywhere}`
+  + `.adcTable tr.adcOwner td{background:#f8fbff}`
+  + `.adcTable a{color:#1d4ed8;font-weight:700;text-decoration:none}`
+  + `.adcTable a:hover{text-decoration:underline}`
+  + `.adcBadge{display:inline-block;margin:0 0 0 6px;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:700;vertical-align:1px;white-space:nowrap}`
+  + `.adcBadge.room{background:#dbeafe;color:#1e40af}.adcBadge.personal{background:#dcfce7;color:#166534}.adcBadge.web{background:#f1f5f9;color:#334155}.adcBadge.role{background:#fef3c7;color:#92400e}`
+  + `.adcMono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;color:#475569}`
+  + `.adcMuted{color:#64748b;font-size:13px}`
+  + `.adcFacts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:0}`
+  + `.adcFacts dt{color:#64748b;font-size:13px}`
+  + `.adcFacts dd{margin:0;min-width:0;overflow-wrap:anywhere}`
+  + `.adcPager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:12px 0 0}`
+  + `.adcRowForms{display:flex;flex-wrap:wrap;gap:6px;align-items:center}`
+  + `.adcRowForms form{display:flex;gap:6px;align-items:center;margin:0}`
+  + `.adcRowForms select{height:34px;min-height:34px;font-size:13px}`
+  + `.adcHelp{margin:8px 0 0;padding:0 0 0 18px;color:#475569;font-size:14px}`
+  + `@media (max-width:720px){`
+  + `.adcMain{padding:14px 12px 48px}`
+  + `.adcPanel{padding:14px}`
+  + `.adcTable thead{display:none}`
+  + `.adcTable,.adcTable tbody,.adcTable tr,.adcTable td{display:block;width:100%;box-sizing:border-box}`
+  + `.adcTable tr{margin:0 0 10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}`
+  + `.adcTable td{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:5px 0;border:0;text-align:right}`
+  + `.adcTable td::before{content:attr(data-label);flex:0 0 auto;color:#64748b;font-size:12px;font-weight:700;text-align:left}`
+  + `.adcTable td.adcMainCell{display:block;text-align:left}`
+  + `.adcTable td.adcMainCell::before{content:none}`
+  + `.adcFacts{grid-template-columns:1fr;gap:2px}`
+  + `.adcFacts dd{margin:0 0 8px}`
+  + `.adcFilters>label{flex:1 1 140px}`
+  + `}`
+  + `</style>`;
+
+// id 복사 단추(상세 화면). 클립보드가 막히면 글을 골라 둔다.
+const ADMIN_CONSOLE_COPY_SCRIPT_V229154 = `<script id="adcCopyRuntime">(function(){document.addEventListener("click",function(e){var b=e.target&&e.target.closest&&e.target.closest("[data-adc-copy]");if(!b)return;var t=b.getAttribute("data-adc-copy")||"",s=document.getElementById("adcCopyStatus");function done(m){if(s)s.textContent=m;}function pick(){var el=document.getElementById("adcFullId");if(!el)return;var r=document.createRange();r.selectNodeContents(el);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);done("id 를 골라 두었어요. 복사해 주세요.");}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done("복사했어요.");},pick);}else pick();});})();</script>`;
+
+function adminConsoleKstV229154(value = "", withTime = true) {
+  const time = Date.parse(String(value || ""));
+  if (!Number.isFinite(time)) return "";
+  const iso = new Date(time + 9 * 3600 * 1000).toISOString();
+  return withTime ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso.slice(0, 10);
+}
+
+// 한국 날짜(YYYY-MM-DD)의 0시를 UTC 시각 글자로. dayOffset 1 이면 다음 날 0시(‘까지’ 를 그날 끝까지로 읽는다).
+function adminConsoleKstDayStartIsoV229154(ymd = "", dayOffset = 0) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ""))) return "";
+  const time = Date.parse(`${ymd}T00:00:00+09:00`);
+  if (!Number.isFinite(time)) return "";
+  return new Date(time + dayOffset * 86400000).toISOString();
+}
+
+function adminConsoleShortIdV229154(id = "") {
+  return String(id || "").slice(0, 8);
+}
+
+// 종류: 단톡방 첫 기록이 만든 가계부(방 키로 만든 id 꼴 또는 ‘이 방의 공동 가계부’ 이름, 상세에서는 이어진 방이 있으면), 1:1 채팅 첫 기록이 만든
+// ‘내 개인 가계부’, 그 밖(웹에서 만들었거나 이름을 바꾼 가계부)은 웹. 이름을 바꾼 1:1 가계부는 웹으로 보인다 — 목록 안내에 적는다.
+function adminConsoleHouseholdKindV229154(household = {}, roomLinks = 0) {
+  const id = String(household?.id || "");
+  const name = String(household?.name || "").trim();
+  if (ADMIN_CONSOLE_ROOM_ID_RE_V229154.test(id) || name === ADMIN_CONSOLE_ROOM_NAME_V229154 || Number(roomLinks || 0) > 0) return "room";
+  if (name === ADMIN_CONSOLE_PERSONAL_NAME_V229154) return "personal";
+  return "web";
+}
+
+function adminConsoleKindBadgeV229154(kind = "web") {
+  const key = Object.hasOwn(ADMIN_CONSOLE_KIND_LABELS_V229154, kind) ? kind : "web";
+  return `<span class="adcBadge ${key}">${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[key])}</span>`;
+}
+
+// 계정 종류: 사용자 키의 머리(카카오 로그인·웹 계정·통합된 이전 계정 …, 머리 없는 채팅 키는 이 가계부의 종류로 단톡방·1:1 채팅) + 로그인 수단 표.
+function adminConsoleAccountKindsV229154(key = "", providers = new Set(), householdKind = "") {
+  const raw = String(key || "");
+  const kinds = [];
+  if (!raw) kinds.push("키 없음");
+  else if (/^(?:kakao_login|local_web|app_user|plusfriend|merged):/.test(raw)) kinds.push(identityTypeLabel(raw));
+  else kinds.push(householdKind === "room" ? "단톡방 채팅" : householdKind === "personal" ? "1:1 채팅" : "카톡 채팅");
+  if (providers.has("kakao") && !kinds.includes("카카오 웹 로그인")) kinds.push("카카오 로그인");
+  if (providers.has("local")) kinds.push("비밀번호");
+  return kinds;
+}
+
+function adminConsoleMessageV229154(code = "") {
+  const key = String(code || "").trim();
+  if (!key) return "";
+  if (Object.hasOwn(ADMIN_CONSOLE_MESSAGES_V229154, key)) return ADMIN_CONSOLE_MESSAGES_V229154[key];
+  // 옛 처리기(역할 바꾸기·내보내기)가 돌려주는 한국어 안내는 그대로, 코드면 가계부 화면의 안내 표를 쓴다.
+  if (/[가-힣]/.test(key)) return key.slice(0, 200);
+  if (/^[a-z0-9_]{1,60}$/.test(key)) return householdPageMessage(key) || ADMIN_CONSOLE_MESSAGES_V229154.admin_action_failed;
+  return ADMIN_CONSOLE_MESSAGES_V229154.admin_action_failed;
+}
+
+function adminConsoleNoticeV229154(url) {
+  const msg = adminConsoleMessageV229154(url?.searchParams?.get("msg") || "");
+  const err = adminConsoleMessageV229154(url?.searchParams?.get("err") || "");
+  return `${msg ? `<div class="adcNotice adcOk" role="status">${escapeHtml(msg)}</div>` : ""}${err ? `<div class="adcNotice adcErr" role="alert">${escapeHtml(err)}</div>` : ""}`;
+}
+
+function adminConsolePageV229154({ title = "관리", active = "find", householdId = "", query = "", lead = "", body = "", url = null, extraScript = "" } = {}) {
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>`
+    + `<meta name="robots" content="noindex,nofollow"/><meta name="color-scheme" content="light"/><title>${escapeHtml(title)} · 관리</title>${ADMIN_CONSOLE_PAGE_STYLE_V229154}</head>`
+    + `<body class="adcPage">${renderAdminConsoleNavV229154(active, { scope: "admin", householdId, adminQuery: query })}`
+    + `<main class="adcMain" id="adcMain"><h1>${escapeHtml(title)}</h1>${lead ? `<p class="adcLead">${lead}</p>` : ""}${adminConsoleNoticeV229154(url)}${body}</main>${extraScript}</body></html>`;
+}
+
+function adminConsoleErrorPageV229154(url, title, text, status = 503, active = "find") {
+  return htmlResponse(adminConsolePageV229154({ title, active, url, body: `<div class="adcNotice adcErr" role="alert">${escapeHtml(text)}</div><p><a class="adcBtn" href="/admin/find">찾기로</a> <a class="adcBtn" href="/admin/households">가계부 목록</a></p>` }), status);
+}
+
+// 정확한 수(HEAD + count=exact) 한 번. 응답에 수가 없으면 null — 예전 셈 함수처럼 목록 전체를 다시 읽지 않는다(요청당 DB 호출 상한).
+async function adminConsoleCountV229154(env, path) {
+  try {
+    const response = await supabase(env, path, { method: "HEAD", headers: new Headers({ prefer: "count=exact", "range-unit": "items" }), rawHeadResponse: true });
+    if (!response?.ok) return null;
+    const match = String(response.headers.get("content-range") || "").match(/\/(\d+)$/);
+    return match ? Number(match[1]) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// uuid 앞자리 → id 범위. uuid 는 바이트 순서 = 16진 글자 순서라 앞자리를 0 과 f 로 채운 두 값 사이가 그 앞자리로 시작하는 id 다.
+function adminConsoleUuidRangeV229154(prefix = "") {
+  const raw = String(prefix || "").trim().toLowerCase();
+  if (!/^[0-9a-f-]{6,35}$/.test(raw)) return null;
+  // 줄표는 uuid 의 자리(8·13·18·23번째)에만 올 수 있다.
+  for (let i = 0; i < raw.length; i += 1) if ((raw[i] === "-") !== [8, 13, 18, 23].includes(i)) return null;
+  const hex = raw.replace(/-/g, "");
+  if (hex.length < 6 || hex.length >= 32) return null;
+  const shape = (value) => `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20, 32)}`;
+  return { low: shape(hex.padEnd(32, "0")), high: shape(hex.padEnd(32, "f")) };
+}
+
+// 찾기 칸의 글을 읽는다: 주소 전체(…household_id=·…/my?room=·경로의 uuid), uuid 전체, uuid 앞자리, 회원 번호(MB-XXXX-XXXX), 초대코드, 로그인 이름, 이름 일부.
+function adminConsoleFindTargetsV229154(raw = "") {
+  const q = String(raw || "").trim().slice(0, 300);
+  const out = { q, ids: [], prefix: "", member: "", invite: "", name: "", login: "", url: false };
+  if (!q) return out;
+  // 가계부·사용자 번호 칸은 uuid 형이라 uuid 꼴만 읽는다(다른 글자는 저장소가 형 변환 오류로 답한다). 주소 안의 household_id=·room=·경로의 번호가 모두 이 꼴이다.
+  const ids = new Set((q.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || []).map((id) => id.toLowerCase()));
+  // 주소를 붙여 넣었으면 이름 찾기로 넘기지 않는다(주소 글자가 이름에 걸리지 않게).
+  if (/^(?:https?:\/\/|www\.|malhaebook\.com\b|\/)/i.test(q) || /[?&](?:household_id|room|hid|user_id|uid|id)=/i.test(q)) out.url = true;
+  out.ids = [...ids].slice(0, 5);
+  const memberMatch = q.match(/\bMB[-\s]?[0-9A-Za-z]{4}[-\s]?[0-9A-Za-z]{4}\b/i) || q.match(/^[0-9A-Za-z]{4}-[0-9A-Za-z]{4}$/);
+  if (memberMatch) out.member = normalizeMemberCodeV229121(memberMatch[0]);
+  if (out.url || out.ids.length || out.member) return out;
+  if (adminConsoleUuidRangeV229154(q)) out.prefix = q.toLowerCase();
+  const invite = q.replace(/^가계부\s*연결\s*/, "").trim();
+  if (/^[A-Za-z0-9]{6,12}$/.test(invite)) out.invite = invite.toUpperCase();
+  if (/^[A-Za-z0-9._@-]{3,64}$/.test(q)) out.login = normalizeLocalLoginName(q);
+  // 이름 찾기 글: PostgREST 패턴 기호(*·%)와 목록 기호는 뺀다.
+  const name = q.replace(/[*%,()"\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+  if (name) out.name = name;
+  return out;
+}
+
+function adminConsoleHouseholdRowsHtmlV229154(rows = [], { owners = new Map(), counts = null, codes = new Map() } = {}) {
+  return rows.map((h) => {
+    const id = String(h.id || "");
+    const kind = adminConsoleHouseholdKindV229154(h);
+    const owner = owners.get(id);
+    const ownerHtml = owner
+      ? `${escapeHtml(owner.nickname || "이름 없음")}${owner.more ? ` <span class="adcMuted">외 ${owner.more}명</span>` : ""}${codes.get(owner.id) ? `<br/><span class="adcMono">${escapeHtml(codes.get(owner.id))}</span>` : ""}`
+      : `<span class="adcMuted">${owners.size || counts ? "없음" : "-"}</span>`;
+    const count = counts ? (Object.hasOwn(counts, id) ? `${counts[id]}명` : "-") : "-";
+    return `<tr><td class="adcMainCell" data-label="가계부"><a href="/admin/households/${encodeURIComponent(id)}">${escapeHtml(h.name || "이름 없음")}</a>${adminConsoleKindBadgeV229154(kind)}<br/><span class="adcMono" title="${escapeHtml(id)}">${escapeHtml(adminConsoleShortIdV229154(id))}</span>${h.invite_code ? ` <span class="adcMuted">초대 ${escapeHtml(h.invite_code)}</span>` : ""}</td>`
+      + `<td data-label="만든 날">${escapeHtml(adminConsoleKstV229154(h.created_at)) || "-"}</td><td data-label="소유자">${ownerHtml}</td><td data-label="참여자">${escapeHtml(count)}</td></tr>`;
+  }).join("");
+}
+
+function adminConsoleHouseholdTableV229154(rows = [], extra = {}) {
+  if (!rows.length) return `<p class="adcMuted">맞는 가계부가 없어요.</p>`;
+  return `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>가계부</th><th>만든 날</th><th>소유자</th><th>참여자</th></tr></thead><tbody>${adminConsoleHouseholdRowsHtmlV229154(rows, extra)}</tbody></table></div>`;
+}
+
+function adminConsoleUserTableV229154(users = [], codes = new Map()) {
+  if (!users.length) return `<p class="adcMuted">맞는 사용자가 없어요.</p>`;
+  const rows = users.map((u) => {
+    const id = String(u.id || "");
+    return `<tr><td class="adcMainCell" data-label="사용자"><a href="/admin/users/${encodeURIComponent(id)}">${escapeHtml(u.nickname || "이름 없음")}</a><br/><span class="adcMono">${escapeHtml(adminConsoleShortIdV229154(id))}</span></td>`
+      + `<td data-label="회원 번호"><span class="adcMono">${escapeHtml(codes.get(id) || "-")}</span></td><td data-label="계정">${escapeHtml(identityTypeLabel(String(u.kakao_user_key || "")))}</td><td data-label="가입">${escapeHtml(adminConsoleKstV229154(u.created_at, false)) || "-"}</td></tr>`;
+  }).join("");
+  return `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>사용자</th><th>회원 번호</th><th>계정</th><th>가입</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+const ADMIN_CONSOLE_FIND_HELP_V229154 = `<ul class="adcHelp"><li>사용자가 보낸 주소를 그대로 붙여 넣어도 돼요(…household_id=… · …/my?room=…).</li>`
+  + `<li>가계부 id 전체 또는 앞 8자리, 회원 번호(MB-XXXX-XXXX), 초대코드, 로그인 이름</li>`
+  + `<li>가계부 이름·사용자 이름의 일부(가계부 안에서 붙는 ‘카카오사용자 1’ 같은 번호 이름은 저장된 이름이 아니라 찾지 못해요)</li></ul>`;
+
+async function handleAdminFindV229154(request, env, url) {
+  const target = adminConsoleFindTargetsV229154(url.searchParams.get("q") || "");
+  if (!target.q) {
+    return htmlResponse(adminConsolePageV229154({ title: "찾기", active: "find", url, lead: "문의에 적힌 무엇이든 위 찾기 칸에 넣으세요.", body: `<section class="adcPanel"><h2>이렇게 찾을 수 있어요</h2>${ADMIN_CONSOLE_FIND_HELP_V229154}</section><p><a class="adcBtn" href="/admin/households">최근 가계부 보기</a> <a class="adcBtn" href="/admin/users">최근 사용자 보기</a></p>` }));
+  }
+  const households = new Map();
+  const users = new Map();
+  const notes = [];
+  const addHouseholds = (rows) => { for (const row of safeArray(rows)) if (row?.id && !households.has(String(row.id))) households.set(String(row.id), row); };
+  const addUsers = (rows) => { for (const row of safeArray(rows)) if (row?.id && !users.has(String(row.id))) users.set(String(row.id), row); };
+  const read = (path) => supabase(env, path, { method: "GET" });
+  const tasks = [];
+  const hhSelect = "select=id,name,invite_code,created_at";
+  const userSelect = "select=id,nickname,kakao_user_key,created_at";
+  if (target.ids.length) {
+    const list = target.ids.map((id) => encodeURIComponent(id)).join(",");
+    tasks.push(read(`/rest/v1/households?id=in.(${list})&${hhSelect}`).then(addHouseholds));
+    tasks.push(read(`/rest/v1/users?id=in.(${list})&${userSelect}`).then(addUsers));
+  }
+  const range = target.prefix ? adminConsoleUuidRangeV229154(target.prefix) : null;
+  if (range) {
+    const filter = `id=gte.${encodeURIComponent(range.low)}&id=lte.${encodeURIComponent(range.high)}&order=id.asc&limit=20`;
+    tasks.push(read(`/rest/v1/households?${filter}&${hhSelect}`).then(addHouseholds));
+    tasks.push(read(`/rest/v1/users?${filter}&${userSelect}`).then(addUsers));
+  }
+  if (target.member) {
+    tasks.push(lookupMemberCodeV229121(env, target.member, { remember: false }).then(async (found) => {
+      if (!found.available) { notes.push(ADMIN_CONSOLE_MESSAGES_V229154.member_code_unavailable); return; }
+      if (found.scanFailed) { notes.push(ADMIN_CONSOLE_MESSAGES_V229154.member_code_lookup_failed); return; }
+      if (found.userId) addUsers(await read(`/rest/v1/users?id=eq.${encodeURIComponent(found.userId)}&${userSelect}&limit=1`));
+    }));
+  }
+  if (target.invite) tasks.push(read(`/rest/v1/households?invite_code=eq.${encodeURIComponent(target.invite)}&${hhSelect}&limit=5`).then(addHouseholds));
+  if (target.login) {
+    tasks.push(read(`/rest/v1/accountbook_user_identities?provider=eq.local&provider_subject=eq.${encodeURIComponent(target.login)}&select=user_id&limit=2`).then(async (rows) => {
+      const ids = [...new Set(safeArray(rows).map((row) => String(row?.user_id || "")).filter((id) => ADMIN_CONSOLE_ID_RE_V229154.test(id)))];
+      if (ids.length) addUsers(await read(`/rest/v1/users?id=in.(${ids.map(encodeURIComponent).join(",")})&${userSelect}`));
+    }));
+  }
+  if (target.name) {
+    const pattern = encodeURIComponent(`*${target.name}*`);
+    tasks.push(read(`/rest/v1/households?name=ilike.${pattern}&${hhSelect}&order=created_at.desc,id.desc&limit=20`).then(addHouseholds));
+    tasks.push(read(`/rest/v1/users?nickname=ilike.${pattern}&${userSelect}&order=created_at.desc,id.desc&limit=20`).then(addUsers));
+  }
+  const settled = await Promise.allSettled(tasks);
+  if (settled.some((item) => item.status === "rejected")) notes.push("일부 찾기를 읽지 못했어요. 결과가 빠졌을 수 있어요.");
+  const total = households.size + users.size;
+  if (total === 1 && !notes.length) {
+    if (households.size) return redirectResponse(`/admin/households/${encodeURIComponent([...households.keys()][0])}`);
+    return redirectResponse(`/admin/users/${encodeURIComponent([...users.keys()][0])}`);
+  }
+  const householdList = [...households.values()].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+  const userList = [...users.values()].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+  const codes = await memberCodesForUsersV229121(env, userList.map((u) => u.id));
+  // 이름이 같은 가계부가 여럿 나오면 소유자·참여자 수로 가른다(목록과 같은 읽기 — 못 읽으면 그 칸만 비운다).
+  let memberInfo = {};
+  if (householdList.length) {
+    try { memberInfo = await adminConsolePageMembersV229154(env, householdList); } catch (_) { memberInfo = {}; }
+  }
+  const how = [target.url ? "주소" : "", target.ids.length ? "id" : "", range ? "id 앞자리" : "", target.member ? "회원 번호" : "", target.invite ? "초대코드" : "", target.login ? "로그인 이름" : "", target.name ? "이름" : ""].filter(Boolean).join("·");
+  const body = `${notes.map((note) => `<div class="adcNotice adcErr" role="alert">${escapeHtml(note)}</div>`).join("")}`
+    + `<section class="adcPanel"><h2>가계부 ${households.size}곳</h2>${adminConsoleHouseholdTableV229154(householdList, memberInfo)}${households.size >= 20 ? `<p class="adcMuted">많이 맞아서 앞 20곳만 보여요. 더 길게 적거나 <a href="/admin/households?name=${encodeURIComponent(target.name)}">가계부 목록에서 거르세요</a>.</p>` : ""}</section>`
+    + `<section class="adcPanel"><h2>사용자 ${users.size}명</h2>${adminConsoleUserTableV229154(userList, codes)}</section>`
+    + (total ? "" : `<section class="adcPanel"><h2>찾지 못했어요</h2>${ADMIN_CONSOLE_FIND_HELP_V229154}</section>`);
+  return htmlResponse(adminConsolePageV229154({ title: "찾기 결과", active: "find", url, query: target.q, lead: `‘${escapeHtml(target.q)}’ 를 ${escapeHtml(how || "이름")}(으)로 찾았어요.`, body }));
+}
+
+// 쪽 하나의 소유자·참여자 수: 그 쪽 가계부들의 참여 행을 한 번(1,000줄 넘으면 다음 쪽)에 읽는다.
+async function adminConsolePageMembersV229154(env, households = []) {
+  const ids = households.map((h) => String(h.id || "")).filter((id) => ADMIN_CONSOLE_ID_RE_V229154.test(id));
+  const counts = Object.create(null);
+  const ownerIds = new Map();
+  if (!ids.length) return { counts, owners: new Map(), codes: new Map() };
+  for (const id of ids) counts[id] = 0;
+  const rows = await fetchPostgrestRows(env, `/rest/v1/household_members?household_id=in.(${ids.join(",")})&select=household_id,user_id,role,created_at&order=household_id.asc,created_at.asc,user_id.asc`, { pageSize: 1000, maxRows: 5000 });
+  const seen = new Set();
+  for (const row of safeArray(rows)) {
+    const hid = String(row?.household_id || "");
+    const uid = String(row?.user_id || "");
+    if (!hid || !uid || seen.has(`${hid}|${uid}`) || !Object.hasOwn(counts, hid)) continue;
+    seen.add(`${hid}|${uid}`);
+    counts[hid] += 1;
+    if (String(row.role || "") === "owner") {
+      if (!ownerIds.has(hid)) ownerIds.set(hid, []);
+      ownerIds.get(hid).push(uid);
+    }
+  }
+  const allOwnerIds = [...new Set([...ownerIds.values()].flat())];
+  const userRows = allOwnerIds.length ? await fetchRowsByPlainIds(env, "users", allOwnerIds, "id,nickname,kakao_user_key") : [];
+  const usersById = new Map(safeArray(userRows).map((user) => [String(user.id || ""), user]));
+  const owners = new Map();
+  for (const [hid, list] of ownerIds) {
+    const user = usersById.get(list[0]) || { id: list[0], nickname: "" };
+    owners.set(hid, { id: list[0], nickname: user.nickname || "", more: list.length - 1 });
+  }
+  const codes = await memberCodesForUsersV229121(env, allOwnerIds);
+  return { counts, owners, codes };
+}
+
+async function handleAdminHouseholdListV229154(request, env, url) {
+  const page = Math.min(1000, Math.max(1, Math.floor(Number(url.searchParams.get("page") || 1)) || 1));
+  const name = String(url.searchParams.get("name") || "").replace(/[*%,()"\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get("from") || "")) ? String(url.searchParams.get("from")) : "";
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get("to") || "")) ? String(url.searchParams.get("to")) : "";
+  const kindParam = String(url.searchParams.get("kind") || "");
+  const kind = Object.hasOwn(ADMIN_CONSOLE_KIND_LABELS_V229154, kindParam) ? kindParam : "";
+  const filters = [];
+  if (name) filters.push(`name=ilike.${encodeURIComponent(`*${name}*`)}`);
+  if (from) filters.push(`created_at=gte.${encodeURIComponent(adminConsoleKstDayStartIsoV229154(from))}`);
+  if (to) filters.push(`created_at=lt.${encodeURIComponent(adminConsoleKstDayStartIsoV229154(to, 1))}`);
+  const filterQuery = filters.map((item) => `&${item}`).join("");
+  const offset = (page - 1) * ADMIN_CONSOLE_PAGE_SIZE_V229154;
+  let rows;
+  let total;
+  let extra = { owners: new Map(), counts: null, codes: new Map() };
+  try {
+    // 최근 순(만든 시각 → 같은 시각이면 id)으로 한 쪽 + 1줄(다음 쪽이 있는지). 쪽마다 따로 읽으니 1,000줄 상한에 걸리지 않는다.
+    [rows, total] = await Promise.all([
+      supabase(env, `/rest/v1/households?select=id,name,invite_code,created_at${filterQuery}&order=created_at.desc,id.desc&limit=${ADMIN_CONSOLE_PAGE_SIZE_V229154 + 1}&offset=${offset}`, { method: "GET" }),
+      adminConsoleCountV229154(env, `/rest/v1/households?select=id${filterQuery}&limit=1`),
+    ]);
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_list_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
+    return adminConsoleErrorPageV229154(url, "가계부", "가계부 목록을 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "households");
+  }
+  const all = safeArray(rows);
+  const hasNext = all.length > ADMIN_CONSOLE_PAGE_SIZE_V229154;
+  const pageRows = all.slice(0, ADMIN_CONSOLE_PAGE_SIZE_V229154);
+  const shown = kind ? pageRows.filter((h) => adminConsoleHouseholdKindV229154(h) === kind) : pageRows;
+  let memberNote = "";
+  try {
+    extra = await adminConsolePageMembersV229154(env, shown);
+  } catch (err) {
+    memberNote = `<div class="adcNotice adcErr" role="alert">소유자·참여자 수를 읽지 못했어요. 목록만 보여요.</div>`;
+  }
+  const keep = (overrides = {}) => {
+    const params = new URLSearchParams();
+    const values = { name, from, to, kind, page: String(page), ...overrides };
+    for (const [key, value] of Object.entries(values)) if (value && !(key === "page" && value === "1")) params.set(key, value);
+    const text = params.toString();
+    return `/admin/households${text ? `?${text}` : ""}`;
+  };
+  const option = (value, label) => `<option value="${value}"${kind === value ? " selected" : ""}>${label}</option>`;
+  const start = pageRows.length ? offset + 1 : 0;
+  const end = offset + pageRows.length;
+  const totalText = Number.isFinite(total) ? `전체 ${total.toLocaleString("ko-KR")}곳 중 ${start.toLocaleString("ko-KR")}–${end.toLocaleString("ko-KR")}` : `${start}–${end}번째`;
+  const filtersHtml = `<form class="adcFilters" method="get" action="/admin/households"><label>이름에 든 글자<input type="search" name="name" value="${escapeHtml(name)}" placeholder="예: 공동, 여행"/></label>`
+    + `<label>만든 날부터<input type="date" name="from" value="${escapeHtml(from)}"/></label><label>까지<input type="date" name="to" value="${escapeHtml(to)}"/></label>`
+    + `<label>종류<select name="kind">${option("", "전체")}${option("room", "단톡방")}${option("personal", "1:1 개인")}${option("web", "웹")}</select></label>`
+    + `<button class="adcBtn primary" type="submit">거르기</button>${name || from || to || kind ? ` <a class="adcBtn" href="/admin/households">처음으로</a>` : ""}</form>`
+    + `<p class="adcMuted">종류는 이 쪽(${ADMIN_CONSOLE_PAGE_SIZE_V229154}곳) 안에서만 걸러요 — 만든 길(단톡방 첫 기록의 id 꼴·처음 이름)로 가려서, 이름을 바꾼 1:1 가계부는 웹으로 보여요. 이름·기간은 전체에서 걸러요.</p>`;
+  const pager = `<div class="adcPager"><span class="adcMuted">${escapeHtml(totalText)}${kind ? ` · 이 쪽에서 ${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[kind])} ${shown.length}곳` : ""}</span><span class="adcInline">`
+    + `${page > 1 ? `<a class="adcBtn" href="${escapeHtml(keep({ page: String(page - 1) }))}">이전 쪽</a>` : ""}${hasNext ? `<a class="adcBtn" href="${escapeHtml(keep({ page: String(page + 1) }))}">다음 쪽</a>` : ""}</span></div>`;
+  const body = `<section class="adcPanel">${filtersHtml}</section>${memberNote}<section class="adcPanel">${adminConsoleHouseholdTableV229154(shown, extra)}${pager}</section>`;
+  return htmlResponse(adminConsolePageV229154({ title: "가계부", active: "households", url, lead: "최근에 만든 가계부부터 보여요. 이름이 같아도 종류·id 앞자리·만든 날·소유자로 가를 수 있어요.", body }));
+}
+
+async function adminConsoleReadLogsV229154(env, householdId) {
+  try {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${ADMIN_CONSOLE_LOG_PREFIX_V229154}${householdId}:*`)}&select=key,value&order=key.desc&limit=${ADMIN_CONSOLE_LOG_LIMIT_V229154}`, { method: "GET" });
+    return safeArray(rows).map((row) => {
+      let value = {};
+      try { value = typeof row.value === "string" ? JSON.parse(row.value) : (row.value || {}); } catch (_) { value = {}; }
+      return { key: String(row.key || ""), at: String(value.at || ""), action: String(value.action || ""), target: String(value.target || ""), role: String(value.role || "") };
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+// 처리 기록 한 줄. 값에는 한 일·대상 id·역할만 둔다(이름·채팅 글은 두지 않는다). 키는 시각 순으로 정렬되는 꼴이라 최근 20줄을 키 순서로 읽는다.
+async function adminConsoleLogV229154(env, householdId, entry = {}) {
+  const hid = String(householdId || "");
+  if (!ADMIN_CONSOLE_ID_RE_V229154.test(hid) || !hasDatabaseRoom(env, 1)) return false;
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[-:.TZ]/g, "").slice(0, 17);
+  const key = `${ADMIN_CONSOLE_LOG_PREFIX_V229154}${hid}:${stamp}-${crypto.randomUUID().slice(0, 8)}`;
+  const value = { at: now.toISOString(), action: String(entry.action || ""), ...(entry.target ? { target: String(entry.target) } : {}), ...(entry.role ? { role: String(entry.role) } : {}) };
+  try {
+    await supabase(env, "/rest/v1/accountbook_settings", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ key, value: JSON.stringify(value) }) });
+    return true;
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_log_failed", severity: "warn", path: "/admin/households", method: "POST", detail: safeError(err) });
+    return false;
+  }
+}
+
+function adminConsoleLogTableV229154(logs) {
+  if (logs === null) return `<p class="adcMuted">처리 기록을 읽지 못했어요.</p>`;
+  if (!logs.length) return `<p class="adcMuted">아직 관리자가 이 가계부에 한 일이 없어요.</p>`;
+  const rows = logs.map((log) => `<tr><td data-label="시각">${escapeHtml(adminConsoleKstV229154(log.at)) || "-"}</td><td data-label="한 일">${escapeHtml(ADMIN_CONSOLE_LOG_LABELS_V229154[log.action] || log.action || "-")}${log.role ? ` <span class="adcBadge role">${escapeHtml(userHouseholdRoleLabel(log.role))}</span>` : ""}</td>`
+    + `<td data-label="대상">${log.target ? `<a class="adcMono" href="/admin/users/${encodeURIComponent(log.target)}">${escapeHtml(adminConsoleShortIdV229154(log.target))}</a>` : "-"}</td></tr>`).join("");
+  return `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>시각</th><th>한 일</th><th>대상</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function adminConsoleRoleSortV229154(a, b) {
+  return ADMIN_CONSOLE_ROLE_ORDER_V229154.indexOf(a) - ADMIN_CONSOLE_ROLE_ORDER_V229154.indexOf(b);
+}
+
+async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") {
+  let id = String(rawId || "").trim();
+  if (!ADMIN_CONSOLE_ID_RE_V229154.test(id)) return adminConsoleErrorPageV229154(url, "가계부", ADMIN_CONSOLE_MESSAGES_V229154.admin_household_not_found, 404, "households");
+  // 가계부 번호 칸은 uuid 형이다 — 대문자로 붙여 넣은 번호도 같은 가계부로(방 연결 글자 찾기는 소문자로 저장돼 있다).
+  if (ADMIN_CONSOLE_UUID_RE_V229154.test(id)) id = id.toLowerCase();
+  let household;
+  let members;
+  let txCount;
+  let lastTx;
+  let linkRows;
+  let logs;
+  try {
+    // 목록을 읽지 않고 id 로 바로 읽는다(1,000곳 밖이어도 열린다).
+    const rows = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(id)}&select=id,name,invite_code,created_at&limit=1`, { method: "GET" });
+    household = safeArray(rows)[0];
+    if (!household?.id) return adminConsoleErrorPageV229154(url, "가계부", ADMIN_CONSOLE_MESSAGES_V229154.admin_household_not_found, 404, "households");
+    [members, txCount, lastTx, linkRows, logs] = await Promise.all([
+      fetchHouseholdMembers(env, id),
+      adminConsoleCountV229154(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(id)}&select=id&limit=1`),
+      supabase(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(id)}&select=transaction_date,created_at&order=created_at.desc&limit=1`, { method: "GET" }).catch(() => null),
+      supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${id}*`)}&select=key,value&limit=100`, { method: "GET" }).catch(() => null),
+      adminConsoleReadLogsV229154(env, id),
+    ]);
+  } catch (err) {
+    // uuid 꼴이 아닌 번호는 저장소가 형 변환 오류로 답한다 — 읽기 실패가 아니라 없는 가계부다.
+    if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return adminConsoleErrorPageV229154(url, "가계부", ADMIN_CONSOLE_MESSAGES_V229154.admin_household_not_found, 404, "households");
+    rememberOpsEvent({ kind: "admin_console_detail_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
+    return adminConsoleErrorPageV229154(url, "가계부", "가계부를 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "households");
+  }
+  const roomLinks = Array.isArray(linkRows) ? linkRows.filter((row) => normalizeKakaoGroupLinkItem(row?.value)?.household_id === id).length : null;
+  const kind = adminConsoleHouseholdKindV229154(household, roomLinks || 0);
+  const memberList = safeArray(members);
+  const memberIds = memberList.map((m) => String(m.user_id || "")).filter((uid) => ADMIN_CONSOLE_ID_RE_V229154.test(uid));
+  const [identityRows, codes] = await Promise.all([
+    memberIds.length ? supabase(env, `/rest/v1/accountbook_user_identities?user_id=in.(${memberIds.slice(0, 100).join(",")})&select=user_id,provider`, { method: "GET" }).catch(() => null) : [],
+    memberCodesForUsersV229121(env, memberIds),
+  ]);
+  const providers = new Map();
+  for (const row of safeArray(identityRows)) {
+    const uid = String(row?.user_id || "");
+    if (!providers.has(uid)) providers.set(uid, new Set());
+    providers.get(uid).add(String(row?.provider || ""));
+  }
+  const labels = memberNameMap(memberList);
+  const hidField = `<input type="hidden" name="household_id" value="${escapeHtml(id)}"/>`;
+  const back = `/admin/households/${encodeURIComponent(id)}`;
+  const returnField = `<input type="hidden" name="return_to" value="${escapeHtml(back)}"/>`;
+  const roleOption = (value, current) => `<option value="${value}"${value === current ? " selected" : ""}>${escapeHtml(userHouseholdRoleLabel(value))}</option>`;
+  const memberRows = memberList.map((m) => {
+    const uid = String(m.user_id || "");
+    const role = String(m.role || "member");
+    const label = labels[uid] || m.nickname || "구성원";
+    const base = String(m.base_nickname || "");
+    const kinds = adminConsoleAccountKindsV229154(m.kakao_user_key, providers.get(uid) || new Set(), kind);
+    let actions = "";
+    if (role === "owner") {
+      actions = `<span class="adcMuted">소유자는 아래 ‘소유자 바꾸기’ 로</span>`;
+    } else if (role === "pending") {
+      actions = `<form method="post" action="/admin/households/member-role">${hidField}${returnField}<input type="hidden" name="user_id" value="${escapeHtml(uid)}"/><input type="hidden" name="role" value="member"/><button class="adcBtn small primary" type="submit">승인</button></form>`
+        + `<form method="post" action="/admin/households/remove-member">${hidField}${returnField}<input type="hidden" name="user_id" value="${escapeHtml(uid)}"/><button class="adcBtn small" type="submit">거절</button></form>`;
+    } else {
+      actions = `<form method="post" action="/admin/households/member-role">${hidField}${returnField}<input type="hidden" name="user_id" value="${escapeHtml(uid)}"/><label class="adcSr" for="adcRole-${escapeHtml(uid)}">${escapeHtml(label)} 역할</label><select id="adcRole-${escapeHtml(uid)}" name="role">${["admin", "member", "viewer", "blocked"].map((value) => roleOption(value, role)).join("")}</select><button class="adcBtn small" type="submit">역할 저장</button></form>`
+        + `<form method="post" action="/admin/households/remove-member">${hidField}${returnField}<input type="hidden" name="user_id" value="${escapeHtml(uid)}"/><button class="adcBtn small" type="submit">내보내기</button></form>`;
+    }
+    return `<tr${role === "owner" ? ' class="adcOwner"' : ""}><td class="adcMainCell" data-label="이름"><a href="/admin/users/${encodeURIComponent(uid)}">${escapeHtml(label)}</a>${base && base !== label ? ` <span class="adcMuted">(저장 이름 ${escapeHtml(base)})</span>` : ""}<br/><span class="adcMono">${escapeHtml(adminConsoleShortIdV229154(uid))}</span></td>`
+      + `<td data-label="역할"><span class="adcBadge role">${escapeHtml(userHouseholdRoleLabel(role))}</span></td><td data-label="계정">${escapeHtml(kinds.join(" · "))}</td>`
+      + `<td data-label="회원 번호"><span class="adcMono">${escapeHtml(codes.get(uid) || "-")}</span></td><td data-label="참여일">${escapeHtml(adminConsoleKstV229154(m.created_at, false)) || "-"}</td>`
+      + `<td data-label="처리"><div class="adcRowForms">${actions}</div></td></tr>`;
+  }).join("");
+  const ownerCandidates = memberList.filter((m) => ["admin", "member", "viewer"].includes(String(m.role || "")))
+    .sort((a, b) => adminConsoleRoleSortV229154(String(a.role), String(b.role)));
+  const owners = memberList.filter((m) => String(m.role || "") === "owner");
+  const ownerNames = owners.map((m) => labels[m.user_id] || m.nickname || "소유자").join(", ");
+  const lastRecord = safeArray(lastTx)[0];
+  const facts = [
+    ["종류", `${adminConsoleKindBadgeV229154(kind)}`],
+    ["id", `<span class="adcMono" id="adcFullId">${escapeHtml(id)}</span> <button class="adcBtn small" type="button" data-adc-copy="${escapeHtml(id)}">id 복사</button> <span class="adcMuted" id="adcCopyStatus" aria-live="polite"></span>`],
+    ["만든 날", escapeHtml(adminConsoleKstV229154(household.created_at)) || "-"],
+    ["초대코드", household.invite_code ? `<span class="adcMono">${escapeHtml(household.invite_code)}</span>` : "-"],
+    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : `${roomLinks}곳`],
+    ["기록", txCount === null ? "셀 수 없음" : `${Number(txCount).toLocaleString("ko-KR")}건`],
+    ["마지막 기록", lastRecord ? `${escapeHtml(adminConsoleKstV229154(lastRecord.created_at))} 저장 <span class="adcMuted">(쓴 날 ${escapeHtml(String(lastRecord.transaction_date || "-"))})</span>` : "없음"],
+    ["소유자", owners.length ? `${escapeHtml(ownerNames)}${owners.length > 1 ? ` <span class="adcBadge role">소유자 ${owners.length}명 — 한 명으로 정리하세요</span>` : ""}` : `<span class="adcBadge role">소유자 없음</span>`],
+  ];
+  const factsHtml = `<dl class="adcFacts">${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
+  const ownerForm = ownerCandidates.length
+    ? `<form method="post" action="/admin/households/owner" class="adcInline">${hidField}<label class="adcSr" for="adcOwnerTarget">새 소유자</label><select id="adcOwnerTarget" name="user_id">${ownerCandidates.map((m) => `<option value="${escapeHtml(m.user_id)}">${escapeHtml(labels[m.user_id] || m.nickname || "구성원")} · ${escapeHtml(userHouseholdRoleLabel(m.role))}${codes.get(String(m.user_id)) ? ` · ${escapeHtml(codes.get(String(m.user_id)))}` : ""}</option>`).join("")}</select><button class="adcBtn primary" type="submit">소유자 바꾸기</button></form>`
+    : `<p class="adcMuted">고를 참여자가 없어요. 아래 ‘회원 번호로 사람 넣기’ 에서 소유자로 넣을 수 있어요.</p>`;
+  const body = `<section class="adcPanel">${factsHtml}<p class="adcInline" style="margin:14px 0 0"><a class="adcBtn" href="/admin/households/backup.csv?household_id=${encodeURIComponent(id)}">기록 CSV 받기</a><a class="adcBtn" href="/admin/export/json?household_id=${encodeURIComponent(id)}&amp;range=all">전체 백업(JSON) 받기</a><a class="adcBtn" href="/?legacy=1&amp;tab=transactions&amp;household_id=${encodeURIComponent(id)}">기록 관리</a></p></section>`
+    + `<section class="adcPanel"><h2>참여자 ${memberList.length}명</h2>${memberList.length ? `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>이름</th><th>역할</th><th>계정</th><th>회원 번호</th><th>참여일</th><th>처리</th></tr></thead><tbody>${memberRows}</tbody></table></div>` : `<p class="adcMuted">참여자가 없어요.</p>`}${memberIds.length > 100 ? `<p class="adcMuted">로그인 수단은 앞 100명만 읽었어요.</p>` : ""}</section>`
+    + `<div class="adcGrid"><section class="adcPanel"><h2>소유자 바꾸기</h2><p class="adcMuted">소유자는 늘 한 명이에요. 지금 소유자는 관리자가 돼요.</p>${ownerForm}</section>`
+    + `<section class="adcPanel"><h2>회원 번호로 사람 넣기</h2><p class="adcMuted">같은 사람의 다른 계정(1:1 채팅·웹)으로 넘길 때 그 계정의 회원 번호를 받아 넣으세요.</p><form method="post" action="/admin/households/add-member" class="adcInline">${hidField}<label class="adcSr" for="adcAddCode">회원 번호</label><input id="adcAddCode" type="text" name="member_code" placeholder="MB-XXXX-XXXX" autocomplete="off" spellcheck="false" required/><label class="adcSr" for="adcAddRole">역할</label><select id="adcAddRole" name="role"><option value="member">구성원</option><option value="admin">관리자</option><option value="owner">소유자</option></select><button class="adcBtn primary" type="submit">넣기</button></form></section>`
+    + `<section class="adcPanel"><h2>이름 바꾸기</h2><form method="post" action="/admin/households/rename" class="adcInline">${hidField}<label class="adcSr" for="adcRename">새 이름</label><input id="adcRename" type="text" name="name" value="${escapeHtml(household.name || "")}" maxlength="80" required/><button class="adcBtn" type="submit">이름 저장</button></form></section></div>`
+    + `<section class="adcPanel"><h2>처리 기록</h2>${adminConsoleLogTableV229154(logs)}</section>`
+    + `<section class="adcPanel danger"><h2>영구 삭제</h2><p class="adcMuted">기록·참여자·단톡방 연결이 모두 지워지고 되돌릴 수 없어요. 먼저 백업을 받아 두세요. ${String(household.name || "").trim() ? `지우려면 아래 칸에 가계부 이름(<b>${escapeHtml(String(household.name).trim())}</b>)을 그대로 적으세요.` : "이름이 없는 가계부예요. 지우려면 아래 칸에 ‘삭제’ 를 적으세요."}</p><form method="post" action="/admin/households/delete" class="adcInline">${hidField}<label class="adcSr" for="adcDeleteName">가계부 이름</label><input id="adcDeleteName" type="text" name="confirm_name" placeholder="가계부 이름" autocomplete="off" required/><button class="adcBtn danger" type="submit">영구 삭제</button></form></section>`;
+  return htmlResponse(adminConsolePageV229154({ title: household.name || "이름 없는 가계부", active: "households", householdId: id, url, lead: `<a href="/admin/households">가계부 목록</a> · 만든 날 ${escapeHtml(adminConsoleKstV229154(household.created_at, false)) || "-"}`, body, extraScript: ADMIN_CONSOLE_COPY_SCRIPT_V229154 }));
+}
+
+// 관리자용 기록 CSV — 사용자 백업 CSV(/my/backup.csv?range=all)와 같은 읽기·같은 열이다. 4만 건을 넘거나 읽는 사이 바뀌면 파일을 만들지 않는다.
+async function handleAdminHouseholdCsvV229154(request, env, url) {
+  const id = String(url.searchParams.get("household_id") || "").trim();
+  const back = (code) => redirectResponse(`/admin/households/${encodeURIComponent(id)}?err=${code}`);
+  if (!ADMIN_CONSOLE_ID_RE_V229154.test(id)) return redirectResponse("/admin/households?err=admin_household_not_found");
+  let household;
+  let members;
+  let rawRows;
+  try {
+    const rows = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(id)}&select=id,name&limit=1`, { method: "GET" });
+    household = safeArray(rows)[0];
+    if (!household?.id) return redirectResponse("/admin/households?err=admin_household_not_found");
+    members = await fetchHouseholdMembers(env, id);
+    rawRows = await fetchAdminRowsRange(env, { householdId: id, start: "2000-01-01", end: "2100-01-01", type: "all", limit: 40000, stable: true });
+  } catch (err) {
+    if (isRowsChangedDuringReadError(err)) return back("backup_rows_changed");
+    if (isRowLimitExceededError(err)) return back("backup_too_large");
+    if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse("/admin/households?err=admin_household_not_found");
+    rememberOpsEvent({ kind: "admin_console_csv_failed", severity: "warn", path: "/admin/households/backup.csv", method: "GET", detail: safeError(err) });
+    return back("admin_action_failed");
+  }
+  const csv = buildReadableTransactionsCsv(attachSpenderNames(rawRows, members));
+  return csvResponse(csv, `accountbook_all_${String(household.name || "backup").replace(/[^\w가-힣-]+/g, "_")}_${adminConsoleShortIdV229154(id)}.csv`);
+}
+
+async function handleAdminUserListV229154(request, env, url) {
+  const page = Math.min(1000, Math.max(1, Math.floor(Number(url.searchParams.get("page") || 1)) || 1));
+  const offset = (page - 1) * ADMIN_CONSOLE_PAGE_SIZE_V229154;
+  let rows;
+  let total;
+  try {
+    [rows, total] = await Promise.all([
+      supabase(env, `/rest/v1/users?select=id,nickname,kakao_user_key,created_at&order=created_at.desc,id.desc&limit=${ADMIN_CONSOLE_PAGE_SIZE_V229154 + 1}&offset=${offset}`, { method: "GET" }),
+      adminConsoleCountV229154(env, "/rest/v1/users?select=id&limit=1"),
+    ]);
+  } catch (err) {
+    return adminConsoleErrorPageV229154(url, "사용자", "사용자 목록을 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "users");
+  }
+  const all = safeArray(rows);
+  const list = all.slice(0, ADMIN_CONSOLE_PAGE_SIZE_V229154);
+  const codes = await memberCodesForUsersV229121(env, list.map((u) => u.id));
+  const end = offset + list.length;
+  const pager = `<div class="adcPager"><span class="adcMuted">${Number.isFinite(total) ? `전체 ${total.toLocaleString("ko-KR")}명 중 ` : ""}${list.length ? offset + 1 : 0}–${end}</span><span class="adcInline">${page > 1 ? `<a class="adcBtn" href="/admin/users${page - 1 > 1 ? `?page=${page - 1}` : ""}">이전 쪽</a>` : ""}${all.length > ADMIN_CONSOLE_PAGE_SIZE_V229154 ? `<a class="adcBtn" href="/admin/users?page=${page + 1}">다음 쪽</a>` : ""}</span></div>`;
+  const body = `<section class="adcPanel"><form class="adcFilters" method="get" action="/admin/find"><label>회원 번호·이름·로그인 이름<input type="search" name="q" placeholder="MB-XXXX-XXXX"/></label><button class="adcBtn primary" type="submit">찾기</button></form></section>`
+    + `<section class="adcPanel"><h2>최근 가입</h2>${adminConsoleUserTableV229154(list, codes)}${pager}</section>`;
+  return htmlResponse(adminConsolePageV229154({ title: "사용자·회원 번호", active: "users", url, lead: "회원 번호(MB-XXXX-XXXX)는 사용자가 ‘내 계정·보안’ 화면에서 보고 알려 주는 번호예요.", body }));
+}
+
+async function handleAdminUserDetailV229154(request, env, url, rawId = "") {
+  let id = String(rawId || "").trim();
+  // 회원 번호로 연 주소(/admin/users/MB-XXXX-XXXX)는 그 사람의 id 주소로 보낸다.
+  if (/^MB[-\s]?[0-9A-Za-z]{4}[-\s]?[0-9A-Za-z]{4}$/i.test(id)) {
+    const code = normalizeMemberCodeV229121(id);
+    const found = code ? await lookupMemberCodeV229121(env, code, { remember: false }) : { userId: "", available: true };
+    if (found.userId) return redirectResponse(`/admin/users/${encodeURIComponent(found.userId)}`);
+    const reason = !code ? "member_code_invalid" : !found.available ? "member_code_unavailable" : found.scanFailed ? "member_code_lookup_failed" : "admin_member_code_not_found";
+    return adminConsoleErrorPageV229154(url, "사용자", ADMIN_CONSOLE_MESSAGES_V229154[reason], 404, "users");
+  }
+  if (!ADMIN_CONSOLE_ID_RE_V229154.test(id)) return adminConsoleErrorPageV229154(url, "사용자", "그 사용자를 찾지 못했어요.", 404, "users");
+  if (ADMIN_CONSOLE_UUID_RE_V229154.test(id)) id = id.toLowerCase();
+  let user;
+  let identities;
+  let memberships;
+  let households = [];
+  try {
+    const rows = await supabase(env, `/rest/v1/users?id=eq.${encodeURIComponent(id)}&select=id,nickname,kakao_user_key,created_at&limit=1`, { method: "GET" });
+    user = safeArray(rows)[0];
+    if (!user?.id) return adminConsoleErrorPageV229154(url, "사용자", "그 사용자를 찾지 못했어요.", 404, "users");
+    [identities, memberships] = await Promise.all([
+      supabase(env, `/rest/v1/accountbook_user_identities?user_id=eq.${encodeURIComponent(id)}&select=provider,provider_subject`, { method: "GET" }).catch(() => null),
+      supabase(env, `/rest/v1/household_members?user_id=eq.${encodeURIComponent(id)}&select=household_id,role,created_at&order=created_at.desc&limit=200`, { method: "GET" }),
+    ]);
+    const ids = [...new Set(safeArray(memberships).map((m) => String(m?.household_id || "")).filter((hid) => ADMIN_CONSOLE_ID_RE_V229154.test(hid)))];
+    households = ids.length ? await fetchRowsByPlainIds(env, "households", ids, "id,name,invite_code,created_at") : [];
+  } catch (err) {
+    if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return adminConsoleErrorPageV229154(url, "사용자", "그 사용자를 찾지 못했어요.", 404, "users");
+    rememberOpsEvent({ kind: "admin_console_user_failed", severity: "warn", path: "/admin/users", method: "GET", detail: safeError(err) });
+    return adminConsoleErrorPageV229154(url, "사용자", "사용자를 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "users");
+  }
+  const codes = await memberCodesForUsersV229121(env, [id]);
+  const key = String(user.kakao_user_key || "");
+  const providerList = safeArray(identities);
+  const logins = [];
+  if (key.startsWith("kakao_login:") || providerList.some((row) => row?.provider === "kakao")) logins.push("카카오 로그인");
+  for (const row of providerList.filter((item) => item?.provider === "local")) logins.push(`비밀번호(로그인 이름 ${escapeHtml(String(row.provider_subject || ""))})`);
+  const mergedInto = key.startsWith("merged:") ? key.slice("merged:".length) : "";
+  const keyText = !key ? "-" : /^(?:kakao_login|local_web|app_user|plusfriend|merged):/.test(key) ? escapeHtml(identityTypeLabel(key)) : `카톡 채팅 키 <span class="adcMono">${escapeHtml(maskKey(key))}</span>`;
+  const byId = new Map(safeArray(households).map((h) => [String(h.id || ""), h]));
+  const rows = safeArray(memberships).map((m) => {
+    const hid = String(m?.household_id || "");
+    const h = byId.get(hid);
+    if (!h) return "";
+    return `<tr><td class="adcMainCell" data-label="가계부"><a href="/admin/households/${encodeURIComponent(hid)}">${escapeHtml(h.name || "이름 없음")}</a>${adminConsoleKindBadgeV229154(adminConsoleHouseholdKindV229154(h))}<br/><span class="adcMono">${escapeHtml(adminConsoleShortIdV229154(hid))}</span></td>`
+      + `<td data-label="역할"><span class="adcBadge role">${escapeHtml(userHouseholdRoleLabel(String(m.role || "")))}</span></td><td data-label="참여일">${escapeHtml(adminConsoleKstV229154(m.created_at, false)) || "-"}</td><td data-label="만든 날">${escapeHtml(adminConsoleKstV229154(h.created_at, false)) || "-"}</td></tr>`;
+  }).join("");
+  const facts = [
+    ["회원 번호", `<span class="adcMono">${escapeHtml(codes.get(id) || "계산할 수 없음")}</span>`],
+    ["id", `<span class="adcMono" id="adcFullId">${escapeHtml(id)}</span> <button class="adcBtn small" type="button" data-adc-copy="${escapeHtml(id)}">id 복사</button> <span class="adcMuted" id="adcCopyStatus" aria-live="polite"></span>`],
+    ["가입", escapeHtml(adminConsoleKstV229154(user.created_at)) || "-"],
+    ["계정", keyText],
+    ["로그인 수단", logins.length ? logins.join(" · ") : identities === null ? "읽지 못함" : "없음(채팅만)"],
+  ];
+  if (mergedInto && ADMIN_CONSOLE_ID_RE_V229154.test(mergedInto)) facts.push(["통합된 곳", `<a class="adcMono" href="/admin/users/${encodeURIComponent(mergedInto)}">${escapeHtml(mergedInto)}</a>`]);
+  const body = `<section class="adcPanel"><dl class="adcFacts">${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join("")}</dl></section>`
+    + `<section class="adcPanel"><h2>참여한 가계부 ${safeArray(memberships).length}곳</h2>${rows ? `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>가계부</th><th>역할</th><th>참여일</th><th>만든 날</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="adcMuted">참여한 가계부가 없어요.</p>`}</section>`;
+  return htmlResponse(adminConsolePageV229154({ title: user.nickname || "이름 없는 사용자", active: "users", url, lead: `<a href="/admin/users">사용자 목록</a>`, body, extraScript: ADMIN_CONSOLE_COPY_SCRIPT_V229154 }));
+}
+
+// 쓰기 전 확인용 역할 읽기 — 실패를 빈 목록으로 보지 않는다(권한 작업).
+async function adminConsoleMemberRowsV229154(env, householdId) {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&select=user_id,role`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("admin_member_rows_invalid");
+  return rows.map((row) => ({ user_id: String(row?.user_id || ""), role: String(row?.role || "") })).filter((row) => row.user_id);
+}
+
+async function adminConsolePatchRoleV229154(env, householdId, userId, condition, role) {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&user_id=eq.${encodeURIComponent(userId)}${condition}&select=user_id,role`, {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ role }),
+  });
+  return Array.isArray(rows) && rows.length >= 1 && rows.every((row) => String(row?.user_id || "") === userId && String(row?.role || "") === role);
+}
+
+function adminConsoleOwnerIdsV229154(rows = []) {
+  return [...new Set(rows.filter((row) => row.role === "owner").map((row) => row.user_id))];
+}
+
+// 소유자 옮기기(잠금 안): 새 소유자를 먼저 올리고(조건부 — 그 사이 역할이 바뀌었으면 안 바뀐다) 다른 소유자를 관리자로 내린 뒤 다시 읽어
+// 소유자가 정확히 그 한 명인지 본다. 반대 순서(먼저 내림)는 실패 때 소유자 없는 가계부를 남겨 쓰지 않는다(handleMyOwnerTransfer 와 같은 순서).
+async function adminConsoleOwnerStepsV229154(env, householdId, targetId, rows, assertFresh) {
+  const targetRole = bestRoleFromRows(rows.filter((row) => row.user_id === targetId));
+  if (!["owner", "admin", "member", "viewer"].includes(targetRole)) return { code: "admin_owner_target_invalid" };
+  const others = adminConsoleOwnerIdsV229154(rows).filter((uid) => uid !== targetId);
+  if (targetRole === "owner" && !others.length) return { code: "admin_owner_same" };
+  assertFresh();
+  if (targetRole !== "owner") {
+    await markKakaoChatFirstHistory(env, targetId);
+    assertFresh();
+    if (!(await adminConsolePatchRoleV229154(env, householdId, targetId, `&role=eq.${encodeURIComponent(targetRole)}`, "owner"))) throw new Error("admin_owner_promote_not_applied");
+  }
+  for (const uid of others) {
+    assertFresh();
+    let demoted = false;
+    try { demoted = await adminConsolePatchRoleV229154(env, householdId, uid, "&role=eq.owner", "admin"); } catch (err) { demoted = false; }
+    if (!demoted) {
+      rememberOpsEvent({ kind: "owner_transfer_partial", severity: "error", path: "/admin/households/owner", method: "POST", detail: "admin_demote_not_applied" });
+      return { code: "owner_transfer_partial" };
+    }
+  }
+  const after = await adminConsoleMemberRowsV229154(env, householdId);
+  const finalOwners = adminConsoleOwnerIdsV229154(after);
+  if (finalOwners.length !== 1 || finalOwners[0] !== targetId) return { code: "owner_transfer_partial" };
+  return { code: "owner_changed" };
+}
+
+// 가계부 잠금 + 관련 사람(새 소유자·지금 소유자들·넣을 사람)의 계정 잠금 안에서 일한다. 잠금 밖에서 읽은 소유자가 잠금 안에서 달라졌으면 다시 하게 한다.
+async function adminConsoleLockedV229154(env, householdId, userIds, task) {
+  const before = await adminConsoleMemberRowsV229154(env, householdId);
+  const lockIds = [...new Set([...userIds, ...adminConsoleOwnerIdsV229154(before)].filter(Boolean))].sort();
+  return withKakaoUserLifecycleLease(env, lockIds, async ({ assertFresh: lifecycleFresh }) => withHouseholdDatabaseLease(env, householdId, async ({ assertFresh: householdFresh }) => {
+    const assertFresh = () => { lifecycleFresh(); householdFresh(); };
+    const rows = await adminConsoleMemberRowsV229154(env, householdId);
+    if (adminConsoleOwnerIdsV229154(rows).some((uid) => !lockIds.includes(uid))) return { code: "admin_owner_retry" };
+    return task({ rows, assertFresh });
+  }));
+}
+
+function adminConsoleErrorCodeV229154(err) {
+  if (isUncertainStorageWrite(err)) return "db_write_unknown";
+  if (isHouseholdRoleCheckFailure(err)) return "household_role_check_failed";
+  if (/lease|busy|claim/i.test(String(err?.code || err?.message || ""))) return "admin_busy";
+  return "admin_action_failed";
+}
+
+async function adminConsoleFormV229154(request) {
+  const form = await request.formData();
+  const householdId = String(form.get("household_id") || "").trim();
+  return { form, householdId, valid: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
+}
+
+function adminConsoleBackV229154(householdId, query) {
+  return redirectResponse(`/admin/households/${encodeURIComponent(householdId)}?${query}`);
+}
+
+async function handleAdminHouseholdRenameV229154(request, env) {
+  const { form, householdId, valid } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse("/admin/households?err=admin_household_not_found");
+  const name = String(form.get("name") || "").trim().slice(0, 80);
+  if (!name) return adminConsoleBackV229154(householdId, "err=admin_name_required");
+  try {
+    const rows = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}&select=id,name`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ name }) });
+    if (!safeArray(rows).length) return redirectResponse("/admin/households?err=admin_household_not_found");
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_rename_failed", severity: "warn", path: "/admin/households/rename", method: "POST", detail: safeError(err) });
+    return adminConsoleBackV229154(householdId, `err=${isUncertainStorageWrite(err) ? "db_write_unknown" : "household_update_failed"}`);
+  }
+  await adminConsoleLogV229154(env, householdId, { action: "rename" });
+  return adminConsoleBackV229154(householdId, "msg=renamed");
+}
+
+async function handleAdminHouseholdOwnerV229154(request, env) {
+  const { form, householdId, valid } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse("/admin/households?err=admin_household_not_found");
+  const targetId = String(form.get("user_id") || "").trim();
+  if (!ADMIN_CONSOLE_ID_RE_V229154.test(targetId)) return adminConsoleBackV229154(householdId, "err=admin_owner_target_invalid");
+  let outcome;
+  try {
+    outcome = await adminConsoleLockedV229154(env, householdId, [targetId], ({ rows, assertFresh }) => adminConsoleOwnerStepsV229154(env, householdId, targetId, rows, assertFresh));
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_owner_failed", severity: "warn", path: "/admin/households/owner", method: "POST", detail: safeError(err) });
+    return adminConsoleBackV229154(householdId, `err=${adminConsoleErrorCodeV229154(err)}`);
+  }
+  if (outcome.code !== "owner_changed") return adminConsoleBackV229154(householdId, `err=${outcome.code}`);
+  await adminConsoleLogV229154(env, householdId, { action: "owner", target: targetId, role: "owner" });
+  return adminConsoleBackV229154(householdId, "msg=owner_changed");
+}
+
+// 회원 번호로 사람 넣기: 오픈채팅·단톡방 가계부를 같은 사람의 1:1·웹 계정으로 넘기는 문의용. 없으면 넣고(소유자면 관리자로 넣은 뒤 소유자 옮기기),
+// 승인 대기면 그 역할로 올리고, 이미 있으면 역할만 맞춘다. 차단된 사람·통합된 이전 계정은 넣지 않는다.
+async function handleAdminHouseholdAddMemberV229154(request, env) {
+  const { form, householdId, valid } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse("/admin/households?err=admin_household_not_found");
+  const role = String(form.get("role") || "member").trim();
+  if (!["member", "admin", "owner"].includes(role)) return adminConsoleBackV229154(householdId, "err=admin_role_invalid");
+  const code = normalizeMemberCodeV229121(String(form.get("member_code") || ""));
+  if (!code) return adminConsoleBackV229154(householdId, "err=member_code_invalid");
+  let userId = "";
+  try {
+    const found = await lookupMemberCodeV229121(env, code, { remember: false });
+    if (!found.available) return adminConsoleBackV229154(householdId, "err=member_code_unavailable");
+    if (found.scanFailed) return adminConsoleBackV229154(householdId, "err=member_code_lookup_failed");
+    userId = String(found.userId || "");
+    if (!userId) return adminConsoleBackV229154(householdId, "err=admin_member_code_not_found");
+    const [users, households] = await Promise.all([
+      supabase(env, `/rest/v1/users?id=eq.${encodeURIComponent(userId)}&select=id,kakao_user_key&limit=1`, { method: "GET" }),
+      supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}&select=id&limit=1`, { method: "GET" }),
+    ]);
+    const user = safeArray(users)[0];
+    if (!user?.id) return adminConsoleBackV229154(householdId, "err=admin_member_code_not_found");
+    if (String(user.kakao_user_key || "").startsWith("merged:")) return adminConsoleBackV229154(householdId, "err=admin_member_merged");
+    if (!safeArray(households).length) return redirectResponse("/admin/households?err=admin_household_not_found");
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_add_lookup_failed", severity: "warn", path: "/admin/households/add-member", method: "POST", detail: safeError(err) });
+    return adminConsoleBackV229154(householdId, "err=member_code_lookup_failed");
+  }
+  let outcome;
+  try {
+    outcome = await adminConsoleLockedV229154(env, householdId, [userId], async ({ rows, assertFresh }) => {
+      const existing = bestRoleFromRows(rows.filter((row) => row.user_id === userId));
+      if (existing === "blocked") return { code: "admin_member_blocked" };
+      if (existing === "owner" && role !== "owner") return { code: "admin_member_is_owner" };
+      let current = rows;
+      if (!existing) {
+        assertFresh();
+        await markKakaoChatFirstHistory(env, userId);
+        assertFresh();
+        await supabase(env, "/rest/v1/household_members?on_conflict=household_id,user_id", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify({ household_id: householdId, user_id: userId, role: role === "owner" ? "admin" : role }),
+        });
+        current = await adminConsoleMemberRowsV229154(env, householdId);
+        if (!current.some((row) => row.user_id === userId)) throw new Error("admin_member_insert_not_applied");
+      } else if (role !== "owner" && existing !== role) {
+        assertFresh();
+        await markKakaoChatFirstHistory(env, userId);
+        assertFresh();
+        if (!(await adminConsolePatchRoleV229154(env, householdId, userId, `&role=eq.${encodeURIComponent(existing)}`, role))) throw new Error("admin_member_role_not_applied");
+      } else if (role !== "owner") {
+        return { code: "admin_member_exists" };
+      }
+      if (role === "owner") {
+        if (existing === "pending") {
+          assertFresh();
+          if (!(await adminConsolePatchRoleV229154(env, householdId, userId, "&role=eq.pending", "admin"))) throw new Error("admin_member_role_not_applied");
+          current = await adminConsoleMemberRowsV229154(env, householdId);
+        }
+        const moved = await adminConsoleOwnerStepsV229154(env, householdId, userId, current, assertFresh);
+        if (moved.code !== "owner_changed" && !(moved.code === "admin_owner_same" && existing === "owner")) return moved;
+        if (moved.code === "admin_owner_same") return { code: "admin_member_exists" };
+      }
+      return { code: "member_added" };
+    });
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_add_failed", severity: "warn", path: "/admin/households/add-member", method: "POST", detail: safeError(err) });
+    return adminConsoleBackV229154(householdId, `err=${adminConsoleErrorCodeV229154(err)}`);
+  }
+  if (outcome.code !== "member_added") return adminConsoleBackV229154(householdId, `${outcome.code === "admin_member_exists" ? "msg" : "err"}=${outcome.code}`);
+  await adminConsoleLogV229154(env, householdId, { action: "add", target: userId, role });
+  return adminConsoleBackV229154(householdId, "msg=member_added");
+}
+
+// 역할 바꾸기·승인·내보내기는 예전 관리자 처리기(잠금·마지막 소유자 막기·뒷정리)를 그대로 쓴다. 이 화면으로 돌아오게 하고(return_to),
+// 처리기가 ‘바꿨다·내보냈다’ 로 돌려보낸 때만 처리 기록을 남긴다. 소유자 역할은 여기서 바꾸지 않는다(‘소유자 바꾸기’ 로).
+async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
+  const peek = await request.clone().formData();
+  const householdId = String(peek.get("household_id") || "").trim();
+  if (!ADMIN_CONSOLE_ID_RE_V229154.test(householdId)) return redirectResponse("/admin/households?err=admin_household_not_found");
+  const userId = String(peek.get("user_id") || "").trim();
+  const role = String(peek.get("role") || "").trim().toLowerCase();
+  if (action === "role" && role === "owner") return adminConsoleBackV229154(householdId, "err=admin_member_is_owner");
+  const response = action === "role" ? await handleAdminMemberUpdate(request, env) : await handleAdminMemberRemove(request, env);
+  const location = String(response.headers.get("location") || "");
+  let done = false;
+  try { done = new URL(location, "https://admin.local").searchParams.get("msg") === (action === "role" ? "member_updated" : "member_removed"); } catch (_) { done = false; }
+  if (done) await adminConsoleLogV229154(env, householdId, { action, target: userId, ...(action === "role" ? { role } : {}) });
+  return response;
+}
+
+// 영구 삭제: 가계부 이름을 그대로 적어야 지운다(예전 관리자 화면의 ‘삭제’ 입력은 그 화면에서만 받는다 — /admin/household/delete).
+async function handleAdminHouseholdDeleteV229154(request, env) {
+  const { form, householdId, valid } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse("/admin/households?err=admin_household_not_found");
+  const typed = String(form.get("confirm_name") || "").trim();
+  let household;
+  try {
+    const rows = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}&select=id,name&limit=1`, { method: "GET" });
+    household = safeArray(rows)[0];
+  } catch (err) {
+    return adminConsoleBackV229154(householdId, "err=admin_action_failed");
+  }
+  if (!household?.id) return redirectResponse("/admin/households?err=admin_household_not_found");
+  const expected = String(household.name || "").trim() || "삭제";
+  if (!typed || typed !== expected) return adminConsoleBackV229154(householdId, "err=admin_delete_name_mismatch");
+  try {
+    await purgeHouseholdData(env, householdId);
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_household_delete_failed", severity: "error", path: "/admin/households/delete", method: "POST", detail: safeError(err) });
+    const detail = String(err?.message || "");
+    const code = /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : detail === "household_purge_too_large" ? "household_delete_too_large" : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed";
+    return adminConsoleBackV229154(householdId, `err=${code}`);
+  }
+  await adminConsoleLogV229154(env, householdId, { action: "delete" });
+  return redirectResponse("/admin/households?msg=deleted");
+}
+
+// 라우터에서 부른다: 관리자 세션을 먼저 본다(사용자 세션이 함께 있어도 관리 화면이 열린다). 모르는 하위 주소는 null(아래 경로가 404 로).
+async function routeAdminConsoleV229154(request, env, url) {
+  const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : url.pathname;
+  const method = request.method;
+  const isGet = method === "GET" || method === "HEAD";
+  if (!isGet && method !== "POST") return null;
+  const known = path === "/admin/find" || path === "/admin/households" || path === "/admin/users" || /^\/admin\/(?:households|users)\/[^/]+$/.test(path);
+  if (!known) return null;
+  if (!(await verifyAdminSession(request, env))) return isGet ? redirectResponse(adminLoginLocation(url)) : redirectResponse("/admin-view");
+  if (isGet) {
+    if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
+    if (path === "/admin/households") {
+      const direct = String(url.searchParams.get("id") || url.searchParams.get("household_id") || "").trim();
+      if (direct) return redirectResponse(`/admin/households/${encodeURIComponent(direct)}`);
+      return handleAdminHouseholdListV229154(request, env, url);
+    }
+    if (path === "/admin/households/backup.csv") return handleAdminHouseholdCsvV229154(request, env, url);
+    if (path === "/admin/users") {
+      const direct = String(url.searchParams.get("id") || url.searchParams.get("user_id") || "").trim();
+      if (direct) return redirectResponse(`/admin/users/${encodeURIComponent(direct)}`);
+      return handleAdminUserListV229154(request, env, url);
+    }
+    let segment = "";
+    try { segment = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1)); } catch (_) { segment = ""; }
+    if (path.startsWith("/admin/households/")) return handleAdminHouseholdDetailV229154(request, env, url, segment);
+    return handleAdminUserDetailV229154(request, env, url, segment);
+  }
+  if (path === "/admin/households/rename") return handleAdminHouseholdRenameV229154(request, env);
+  if (path === "/admin/households/owner") return handleAdminHouseholdOwnerV229154(request, env);
+  if (path === "/admin/households/add-member") return handleAdminHouseholdAddMemberV229154(request, env);
+  if (path === "/admin/households/member-role") return handleAdminHouseholdMemberProxyV229154(request, env, "role");
+  if (path === "/admin/households/remove-member") return handleAdminHouseholdMemberProxyV229154(request, env, "remove");
+  if (path === "/admin/households/delete") return handleAdminHouseholdDeleteV229154(request, env);
+  return null;
 }
 
 export {

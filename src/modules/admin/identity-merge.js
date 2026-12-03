@@ -48,7 +48,7 @@ async function countUserTransactionsInHousehold(env, householdId = "", userId = 
 }
 
 async function buildIdentityAudit(env, householdId = "") {
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [householdId]);
   const selected = selectRequestedScopedHousehold(households, householdId);
   const members = selected ? await fetchHouseholdMembers(env, selected.id) : [];
   // V22.9.126 FC-24: 참여자마다 거래 수를 세어 47명부터 예산(50회)을 넘겨 500 이었다. 뒤의 계정 잇기 진단(DB 2회)을 남기고 남은 예산 안에서만 세며,

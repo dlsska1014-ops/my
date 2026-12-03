@@ -128,7 +128,7 @@ async function handleHomeLayoutPage(request, env, url) {
     households = access.households;
     selected = access.selected;
   } else {
-    households = await fetchAdminHouseholds(env);
+    households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
     selected = selectRequestedScopedHousehold(households, url.searchParams.get("household_id") || "");
   }
   if (!selected) return redirectResponse(userId ? "/my/households?err=no_household" : "/?legacy=1");

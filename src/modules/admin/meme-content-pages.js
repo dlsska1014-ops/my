@@ -131,7 +131,7 @@ async function handleReleaseDryRunPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/my");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   let households = [];
-  try { households = await fetchAdminHouseholds(env); } catch (err) { households = []; rememberOpsEvent({ kind: "release_dry_run_db", severity: "warn", path: "/release-dry-run", method: "GET", detail: safeError(err) }); }
+  try { households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]); } catch (err) { households = []; rememberOpsEvent({ kind: "release_dry_run_db", severity: "warn", path: "/release-dry-run", method: "GET", detail: safeError(err) }); }
   const householdId = String(url.searchParams.get("household_id") || households[0]?.id || "").trim();
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   const checks = [

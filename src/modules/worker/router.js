@@ -219,6 +219,7 @@ import {
   handleBetaReleaseCandidateFinalPage, handleDomainMigrationGuidePage,
   handleGroupChatbotLaunchGuidePage, handleGroupChatbotTrafficScalePage, handlePersonalUrlAuditPage,
 } from "../admin/launch-guide-pages.js";
+import { routeAdminConsoleV229154 } from "../admin/admin-console-v229154.js";
 // @build:imports-end
 
 // V22.9.34 감사 SIM-10: 사용자가 정한 이름이 일반 객체의 키로 쓰여 "__proto__" 가 들어오면 Object.prototype 이
@@ -866,6 +867,13 @@ const ACCOUNTBOOK_WORKER = {
 
       if (url.pathname === "/admin/recurring/apply" && request.method === "POST") {
         return await handleRecurringApply(request, env);
+      }
+
+      // V22.9.154 관리 화면: 찾기·가계부·사용자 주소는 관리자 세션을 먼저 본다 — 운영자 브라우저에 사용자 로그인이 함께 있어도 사용자 화면에 가려지지 않는다.
+      // 모르는 하위 주소는 null 을 돌려 아래 경로(끝내 404)로 간다. /households 의 사용자 화면 동작은 그대로다.
+      if (url.pathname === "/admin/find" || url.pathname === "/admin/find/" || url.pathname.startsWith("/admin/households") || url.pathname.startsWith("/admin/users")) {
+        const consoleResponse = await routeAdminConsoleV229154(request, env, url);
+        if (consoleResponse) return consoleResponse;
       }
 
       if (url.pathname === "/households" && request.method === "GET") {

@@ -158,7 +158,7 @@ async function handleBeginnerGuidePage(request, env, url) {
     return htmlResponse(renderPublicStartGuideHtml({ env, url }));
   }
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env);
+  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
   // V22.9.37 감사 H9: 관리자도 목록에 없는 가계부 id 를 첫 가계부로 바꾸지 않는다.
   const requestedHousehold = String(url.searchParams.get("household_id") || "").trim();
   if (requestedHousehold && !households.some((h) => String(h.id) === requestedHousehold)) return householdNotFoundResponse({ env, requestedId: requestedHousehold, listHref: "/households" });
@@ -204,7 +204,7 @@ async function handleUnifiedMenuPage(request, env, url) {
   let selectedHousehold = null;
   try {
     if (adminOk) {
-      households = await fetchAdminHouseholds(env);
+      households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
       // V22.9.37 감사 H9: 없는 가계부 id 는 첫 가계부로 바꾸지 않고 찾을 수 없다고 알린다(관리자·사용자 모두).
       const requestedAdmin = String(url.searchParams.get("household_id") || "").trim();
       if (requestedAdmin && !households.some((h) => String(h.id) === requestedAdmin)) return householdNotFoundResponse({ env, requestedId: requestedAdmin, listHref: "/households" });
