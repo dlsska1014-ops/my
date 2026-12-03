@@ -283,8 +283,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
   if (legacyRow) legacyRow.value = JSON.stringify(legacy); else db.accountbook_settings.push({ key: "kakao_group_links", value: JSON.stringify(legacy) });
   db.__max_rows = 1000;
   const codes = await memberCodesForUsersV229121(fx.env, [X, Y, Z, W, V, Q, BL, CA, CB, T.owner]);
-  // 픽스처의 ilike 는 밑줄을 글자로만 본다 — 운영 PostgreSQL 처럼 읽게 이름 찾기에 LIKE 흉내를 건다(이 검사 내내).
-  rewriteFetch(sqlLikeNames);
+  // 이름 찾기의 LIKE 흉내(sqlLikeNames)는 걸지 않는다 — 픽스처(qa-fixture wildcardRegex)가 이제 like·ilike 를 운영 PostgreSQL 뜻(_ = 한 글자, \_ = 밑줄 글자)으로
+  // 읽는다(V22.9.154 재검토 갈래 A). 흉내를 함께 걸면 \_ 를 _ 로 바꿔 한 글자 와일드카드가 되어 ‘axb 모임’ 까지 걸린다(두 번 옮김).
 
   resetIsolateState();
   const loginResponse = await app.fetch(new Request(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: new URLSearchParams({ password: fx.env.ADMIN_PASSWORD, return_to: "/?legacy=1" }).toString() }), fx.env, ctx);

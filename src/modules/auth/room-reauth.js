@@ -1,7 +1,7 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { appName } from "../public/site-config.js";
-import { safeError } from "../runtime/leases.js";
+import { safeError, withHouseholdSettingsRmw } from "../runtime/leases.js";
 import {
   base64UrlDecodeText, base64UrlEncode, constantTimeTextEqual, getCookie, htmlResponse,
   redirectResponse, redirectResponseWithCookies,
@@ -18,7 +18,6 @@ import { fetchUserById } from "../data/users-household-create.js";
 import { addQueryToUrl } from "./local-login-pages.js";
 import { kakaoText } from "../kakao/response-builders.js";
 import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
-import { stripKakaoBotMention } from "../kakao/request-guards.js";
 import { kakaoGroupFirstKeys } from "../kakao/group-links-first-record.js";
 import {
   getKakaoIdentityAliases, getKakaoNickname, getKakaoUserKey, hasChatFirstKakaoIdentity,
@@ -47,6 +46,10 @@ import { escapeHtml } from "../domain/transactions-core.js";
 // 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 안내도 여기 있다(아래 roomRetired…).
 
 const ROOM_REAUTH_PREFIX_V229154 = "room_reauth_v229154:";
+// Codex 재검토(P2 — 처음 검토 #8 고침이 만든 새 결함): 실제 PostgreSQL LIKE 에서 _ 는 아무 한 글자다. 줄 열쇠 머리·값의 칸 이름에 든 _ 를 \_ 로 적어
+// 글자 그대로 찾는다(\ 는 LIKE 의 기본 이스케이프). 와일드카드는 따로 붙인다.
+const roomReauthLikeLiteralV229154 = (text = "") => String(text).replace(/[\\%_]/g, (ch) => `\\${ch}`);
+const ROOM_REAUTH_PREFIX_LIKE_V229154 = roomReauthLikeLiteralV229154(ROOM_REAUTH_PREFIX_V229154);
 const ROOM_REAUTH_COOKIE_V229154 = "ab_room_reauth";
 const ROOM_REAUTH_COOKIE_PATH_V229154 = "/my/room-reauth";
 const ROOM_REAUTH_TTL_MS_V229154 = 10 * 60 * 1000;
@@ -79,6 +82,8 @@ const ROOM_REAUTH_GUARD_TEXTS_V229154 = {
   busy: "같은 본인 확인 번호를 지금 확인하고 있어요. 잠시 뒤 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.",
   deferred: "본인 확인 번호를 확인하고 있어요. 잠시 뒤 웹 화면에서 [보냈어요 — 확인]을 눌러 주세요.",
 };
+// 취소를 확인하지 못했을 때 돌아가는 번호 화면(쿠키를 그대로 두어 다시 취소할 수 있다 — 화면 맨 위에 다시 누르라는 한 줄).
+const ROOM_REAUTH_CANCEL_RETRY_PATH_V229154 = "/my/room-reauth?cancel=retry";
 const ROOM_RETIRED_NOTICE_PARAM_V229154 = "room_gone";
 const ROOM_RETIRED_NOTICE_PURPOSE_V229154 = "room-retired-notice-v229154";
 
@@ -209,6 +214,29 @@ async function deleteRoomReauthRowV229154(env, userId = "", oldRaw = "") {
   return Array.isArray(rows) && rows.length === 1 && rows[0]?.key === key;
 }
 
+// 취소(Codex 재검토 P2 — #16): 이 브라우저가 시작한 발급 건(처음 읽은 줄과 브라우저 표의 해시·nonce 가 같은 줄)만 지운다. 조건부 지우기가 0행이면(그사이
+// 봇이 확인했거나 틀린 번호를 셌다 — 같은 발급 건의 다른 칸이 바뀜) 다시 읽어 같은 발급 건일 때만 다시 지운다. 줄이 없어졌거나 다른 발급 건(새 번호 —
+// 다른 브라우저의 줄일 수 있다)으로 바뀌었으면 건드리지 않는다 — 이 브라우저의 번호는 이미 쓸 수 없으니 끝난 것이다. true = 지웠거나 이 발급 건이 없어짐을
+// 확인함, false = 확인하지 못함(지우기·읽기 실패, 정해 둔 횟수 안에 끝나지 않음).
+async function cancelRoomReauthRowV229154(env, userId = "", row = null) {
+  const first = row?.value || null;
+  if (!first) return true;
+  let current = row;
+  for (let attempt = 0; attempt < ROOM_REAUTH_CAS_TRIES_V229154; attempt += 1) {
+    try {
+      if (await deleteRoomReauthRowV229154(env, userId, current.raw)) return true;
+      current = await readRoomReauthRowV229154(env, userId);
+    } catch (err) {
+      rememberOpsEvent({ kind: "room_reauth_cancel_failed", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: safeError(err) });
+      return false;
+    }
+    const value = current?.value || null;
+    if (!value || value.user_id !== String(userId) || value.nonce !== first.nonce || value.browser_hash !== first.browser_hash) return true;
+  }
+  rememberOpsEvent({ kind: "room_reauth_cancel_contended", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: `tries=${ROOM_REAUTH_CAS_TRIES_V229154}` });
+  return false;
+}
+
 // 시작한 칸으로 돌아갈 주소. 계정·보안은 늘 그 화면(돌아갈 곳은 그 화면의 return_to), 삭제·양도는 받은 주소(안전한 경로만) 또는 그 칸의 기본 주소.
 function roomReauthReturnPathV229154(purpose = "", householdId = "", raw = "") {
   if (purpose === "credential-change") {
@@ -262,12 +290,30 @@ async function handleRoomReauthStartV229154(request, env) {
     browser_hash: await roomReauthBrowserHashV229154(ticket),
     expires_at: Date.now() + ROOM_REAUTH_TTL_MS_V229154, wrong: 0, confirmed_at: 0,
   };
+  const writeRow = () => supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({ key: roomReauthKeyV229154(userId), value: JSON.stringify(value) }),
+  });
   try {
-    await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
-      method: "POST",
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ key: roomReauthKeyV229154(userId), value: JSON.stringify(value) }),
-    });
+    if (householdPurpose) {
+      // Codex 재검토(P1 — 처음 검토 #8 덜 고침): 권한을 읽고 기다리는 사이 가계부 삭제가 끝나면, 그 뒤의 쓰기가 지운 가계부 번호·사용자 ID 줄을 다시 만들었다.
+      // 삭제(my/households-lifecycle.js purgeHouseholdData)는 이 가계부의 설정 잠금(household-settings-rmw:<가계부>)을 잡고 지우고, 잠금을 푼 뒤 이 가계부를
+      // 가리키는 본인 확인 줄을 지운다. 그래서 줄은 같은 잠금 안에서만 쓴다 — 잠금이 가계부가 아직 있는지 먼저 보고(없으면 쓰지 않음), 그 안에서 권한을 다시
+      // 읽어 소유자일 때만 쓴다. 삭제보다 먼저 쓴 줄은 삭제가 뒤에 지우고, 삭제 뒤에 온 시작은 가계부가 없음을 본다. 잠금이 바쁘거나(삭제 중) 가계부가
+      // 없으면 줄을 쓰지 않고 다시 시도하라고 한다(바뀐 것은 없다).
+      const refused = await withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
+        const again = await readHouseholdRoleOrFailure(env, userId, householdId, { path: "/my/room-reauth/start" });
+        if (again.failed) return "household_role_check_failed";
+        if (again.role !== "owner") return purpose === "owner-transfer" ? "owner_transfer_not_owner" : "household_delete_owner_only";
+        assertFresh();
+        await writeRow();
+        return "";
+      }, { missingHousehold: "noop", missingResult: "room_reauth_unavailable" });
+      if (refused) return fail(refused);
+    } else {
+      await writeRow();
+    }
   } catch (err) {
     rememberOpsEvent({ kind: "room_reauth_start_failed", severity: "warn", path: "/my/room-reauth/start", method: "POST", detail: safeError(err) });
     return fail("room_reauth_unavailable");
@@ -280,7 +326,8 @@ async function handleRoomReauthStartV229154(request, env) {
 // (넣을 때 기본값, 고칠 때 트리거)이다. 지우지 못해도 시작은 그대로다(다음 시작이 다시 지운다).
 async function sweepStaleRoomReauthRowsV229154(env) {
   const params = new URLSearchParams();
-  params.append("key", `like.${ROOM_REAUTH_PREFIX_V229154}*`);
+  // 머리의 _ 는 \_ 로(글자 그대로) — ‘room-reauth-v229154:…’ 처럼 그 자리만 다른 열쇠를 지우지 않게(맨 바깥 필터라 * 는 PostgREST 가 % 로 바꾼다).
+  params.append("key", `like.${ROOM_REAUTH_PREFIX_LIKE_V229154}*`);
   params.append("updated_at", "not.is.null");
   params.append("updated_at", `lt.${new Date(Date.now() - ROOM_REAUTH_SWEEP_AFTER_MS_V229154).toISOString()}`);
   try { await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
@@ -291,11 +338,14 @@ async function sweepStaleRoomReauthRowsV229154(env) {
 // 계정·보안 줄은 그대로). 번호는 시작이 적은 꼴(UUID 는 소문자)로 맞춘다.
 // V22.9.154 통합: 삭제가 화면 기억 줄과 함께 한 번의 DELETE 로 지우도록(따로 지우면 호출이 늘어 방 6개에 이어진 가계부를 지우지 못했다) 여기서는 지우지 않고
 // PostgREST 논리식 항목 and(…) 을 돌려준다. 값은 큰따옴표로 감싸고 \" 와 \\ 만 이스케이프한다(PostgREST pQuotedValue — kakao/edit-session-v4.js 와 같은 규칙).
+// Codex 재검토(P2): 열쇠 머리와 값의 칸 이름 household_id 의 _ 는 \_ 로 글자 그대로 찾는다(큰따옴표 값 안의 \ 는 위 이스케이프로 \\ 가 되어 서버에는 \_ 로
+// 간다). 큰따옴표 값 안의 와일드카드는 * 대신 SQL 의 % 를 쓴다 — 논리식의 큰따옴표 안에서도 * 가 % 로 바뀌는지 공식 문서로 확인되지 않아서다
+// (V22.9.121 저장소 규칙, admin/supporters-admin.js). 꼴(논리식 한 조각, 틀린 번호면 '')은 그대로다 — 삭제가 이 조각을 그대로 끼워 쓴다.
 function roomReauthHouseholdRowsLogicV229154(householdId = "") {
   const hid = roomReauthHouseholdIdV229154(householdId);
   if (!/^[A-Za-z0-9-]+$/.test(hid)) return "";
   const quoted = (value) => encodeURIComponent(postgrestQuotedValueV22979(value));
-  return `and(key.like.${quoted(`${ROOM_REAUTH_PREFIX_V229154}*`)},value.like.${quoted(`*"household_id":"${hid}"*`)})`;
+  return `and(key.like.${quoted(`${ROOM_REAUTH_PREFIX_LIKE_V229154}%`)},value.like.${quoted(`%"${roomReauthLikeLiteralV229154("household_id")}":"${hid}"%`)})`;
 }
 
 // 번호 화면(GET — 읽기만). 이 브라우저의 표와 번호가 지금 줄에 맞을 때만 번호를 보인다.
@@ -316,7 +366,7 @@ async function handleRoomReauthPageV229154(request, env, url) {
     && constantTimeTextEqual(await roomReauthCodeMacV229154(env, value.user_id, value.nonce, code), value.code_mac);
   if (!mine) return htmlResponse(renderRoomReauthHtmlV229154(env, { state: "gone", backTo }), 200, { "cache-control": "no-store" });
   const state = value.confirmed_at ? "confirmed" : value.wrong >= ROOM_REAUTH_MAX_WRONG_V229154 ? "locked" : "waiting";
-  return htmlResponse(renderRoomReauthHtmlV229154(env, { state, value, code, waitNotice: url?.searchParams?.get("wait") === "1" }), 200, { "cache-control": "no-store" });
+  return htmlResponse(renderRoomReauthHtmlV229154(env, { state, value, code, waitNotice: url?.searchParams?.get("wait") === "1", cancelRetry: url?.searchParams?.get("cancel") === "retry" }), 200, { "cache-control": "no-store" });
 }
 
 async function handleRoomReauthFinishV229154(request, env) {
@@ -329,8 +379,9 @@ async function handleRoomReauthFinishV229154(request, env) {
   try { row = await readRoomReauthRowV229154(env, userId); }
   catch (err) {
     rememberOpsEvent({ kind: "room_reauth_read_failed", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: safeError(err) });
-    // 취소는 이 브라우저의 쿠키만 버려도 끝난다(표가 없으면 줄로는 마칠 수 없다 — 줄은 10분 뒤 만료·정리).
-    if (cancel) return redirectResponseWithCookies(addQueryToUrl("/my/households", { msg: "room_reauth_cancelled" }), [roomReauthClearCookieV229154()]);
+    // Codex 재검토(P2 — 처음 검토 #16 덜 고침): 줄을 읽지 못하면 취소됐는지 알 수 없다(그사이 봇이 확인한 줄은 그대로 쓸 수 있다) — 끝났다고 말하지 않고
+    // 쿠키도 두어 번호 화면에서 다시 취소할 수 있게 한다.
+    if (cancel) return redirectResponse(ROOM_REAUTH_CANCEL_RETRY_PATH_V229154);
     return redirectResponse("/my/room-reauth");
   }
   const value = row?.value || null;
@@ -338,13 +389,14 @@ async function handleRoomReauthFinishV229154(request, env) {
   const back = own ? value.return_to : "/my/households";
   const ticketOk = own && !!ticket && constantTimeTextEqual(await roomReauthBrowserHashV229154(ticket), value.browser_hash);
   // Codex 검토(P2 — ‘취소하고 돌아가기’ 가 링크라 줄이 남아 그 뒤에도 마칠 수 있었다): 취소는 이 브라우저가 시작한 줄을 지우고 쿠키를 버린다.
-  // 다른 브라우저가 새로 시작한 줄(표가 다름)은 건드리지 않는다. 바뀌는 것은 없다(지우는 것은 아직 쓰지 않은 번호뿐).
+  // 다른 브라우저가 새로 시작한 줄(표가 다름)·줄이 없음은 건드리지 않고 쿠키만 버린다 — 이 브라우저가 받은 번호는 이미 쓸 수 없다(줄이 없거나 다른 발급 건).
+  // Codex 재검토(P2 — #16 덜 고침): 조건부 지우기가 0행이거나 실패해도 ‘받은 번호는 더 쓸 수 없어요’ 라고 했다 — 그사이 봇이 확인했으면 그 줄과 표는 그대로
+  // 쓸 수 있었다. 이제 지운 것(또는 이 발급 건이 없어진 것)을 확인했을 때만 그렇게 말한다(cancelRoomReauthRowV229154). 확인하지 못하면 쿠키를 두고
+  // 번호 화면으로 돌아가 다시 누르라고 한다.
   if (cancel) {
-    if (ticketOk) {
-      try { await deleteRoomReauthRowV229154(env, userId, row.raw); }
-      catch (err) { rememberOpsEvent({ kind: "room_reauth_cancel_failed", severity: "warn", path: "/my/room-reauth/finish", method: "POST", detail: safeError(err) }); }
-    }
-    return redirectResponseWithCookies(addQueryToUrl(ticketOk ? back : "/my/households", { msg: "room_reauth_cancelled" }), [roomReauthClearCookieV229154()]);
+    if (!ticketOk) return redirectResponseWithCookies(addQueryToUrl("/my/households", { msg: "room_reauth_cancelled" }), [roomReauthClearCookieV229154()]);
+    if (!(await cancelRoomReauthRowV229154(env, userId, row))) return redirectResponse(ROOM_REAUTH_CANCEL_RETRY_PATH_V229154);
+    return redirectResponseWithCookies(addQueryToUrl(back, { msg: "room_reauth_cancelled" }), [roomReauthClearCookieV229154()]);
   }
   const fail = (code) => redirectResponseWithCookies(addQueryToUrl(back, { err: code }), [roomReauthClearCookieV229154()]);
   if (!own) return fail("room_reauth_expired");
@@ -419,7 +471,7 @@ function roomReauthKstClockV229154(ms = 0) {
   return `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
 }
 
-function renderRoomReauthHtmlV229154(env, { state = "gone", value = null, code = "", waitNotice = false, backTo = "/my/households" } = {}) {
+function renderRoomReauthHtmlV229154(env, { state = "gone", value = null, code = "", waitNotice = false, cancelRetry = false, backTo = "/my/households" } = {}) {
   const title = escapeHtml(appName(env));
   const back = escapeHtml(value?.return_to || backTo || "/my/households");
   const whatFor = ROOM_REAUTH_PURPOSE_LABELS_V229154[value?.purpose] || "가계부 영구 삭제";
@@ -430,20 +482,22 @@ function renderRoomReauthHtmlV229154(env, { state = "gone", value = null, code =
   // Codex 검토(P2): 취소는 링크가 아니라 POST — 이 브라우저의 줄과 쿠키를 버린다(같은 마치기 주소의 cancel=1, 새 주소를 라우터에 더하지 않는다).
   const cancelForm = value ? `<form method="post" action="/my/room-reauth/finish" class="rrCancel"><input type="hidden" name="cancel" value="1"/><input type="hidden" name="purpose" value="${escapeHtml(value.purpose)}"/><input type="hidden" name="household_id" value="${escapeHtml(value.household_id)}"/><button type="submit" class="secondary">취소하고 돌아가기</button></form>` : "";
   const message = `@말해가계부 본인확인 ${code}`;
+  // Codex 재검토(P2 — #16): 취소를 확인하지 못하고 돌아온 화면(?cancel=retry). 번호는 아직 쓸 수 있을 수 있어 끝났다고 말하지 않는다.
+  const retryNote = cancelRetry ? `<p class="error">취소를 마치지 못했어요. 잠시 뒤 ‘취소하고 돌아가기’ 를 다시 눌러 주세요.</p>` : "";
   let body = "";
   if (state === "unavailable") {
     body = `<h1>카카오톡에서 본인 확인</h1><p class="muted">지금은 확인하지 못했어요. 잠시 뒤 이 화면을 새로 고쳐 주세요.</p><p><a class="btn secondary" href="/my/households">가계부 화면으로</a></p>`;
   } else if (state === "gone") {
     body = `<h1>카카오톡에서 본인 확인</h1><p class="muted">번호가 없거나 시간이 지났어요. 처음 화면에서 ‘카카오톡에서 본인 확인’ 을 다시 눌러 새 번호를 받아 주세요.</p><p><a class="btn" href="${back}">처음 화면으로</a></p>`;
   } else if (state === "confirmed") {
-    body = `<h1>카카오톡에서 확인됐어요</h1><p class="muted">아래 단추를 눌러 마쳐 주세요. 그 뒤 5분 안에 ${escapeHtml(whatFor)}를 마치면 돼요.</p>${finish}${cancelForm}`;
+    body = `<h1>카카오톡에서 확인됐어요</h1>${retryNote}<p class="muted">아래 단추를 눌러 마쳐 주세요. 그 뒤 5분 안에 ${escapeHtml(whatFor)}를 마치면 돼요.</p>${finish}${cancelForm}`;
   } else if (state === "locked") {
-    body = `<h1>카카오톡에서 본인 확인</h1><p class="error">틀린 번호가 여러 번 와서 이 번호는 더 쓸 수 없어요. 새 번호를 받아 주세요.</p>${restart}${cancelForm}`;
+    body = `<h1>카카오톡에서 본인 확인</h1>${retryNote}<p class="error">틀린 번호가 여러 번 와서 이 번호는 더 쓸 수 없어요. 새 번호를 받아 주세요.</p>${restart}${cancelForm}`;
   } else {
     // 단톡방의 봇은 @ 로 고른 부름(멘션)이 붙은 말만 받는다 — 글자로 붙여 넣은 ‘@말해가계부’ 는 부름이 되지 않을 수 있어(V22.9.134 M-3),
     // 복사 단추는 부름을 뺀 ‘본인확인 번호’ 만 담고, 단톡방에서는 평소처럼 봇을 불러 이어 보내라고 적는다(1:1 은 그대로 보내면 된다).
     const copyText = `본인확인 ${code}`;
-    body = `<h1>카카오톡에서 본인 확인</h1><p class="muted">${escapeHtml(whatFor)} 전에 본인 확인을 해요. ${escapeHtml(where)}에서 아래 글을 보내 주세요.</p>`
+    body = `<h1>카카오톡에서 본인 확인</h1>${retryNote}<p class="muted">${escapeHtml(whatFor)} 전에 본인 확인을 해요. ${escapeHtml(where)}에서 아래 글을 보내 주세요.</p>`
       + `<div class="rrCodeRow"><code class="rrCode" id="rrCode">${escapeHtml(message)}</code><button type="button" class="secondary rrCopy" id="rrCopy" data-copy="${escapeHtml(copyText)}">번호 글 복사</button></div><span class="rrCopyStatus" id="rrCopyStatus" role="status" aria-live="polite"></span>`
       + `<p class="muted rrHow">단톡방에서는 평소 기록할 때처럼 @말해가계부 를 불러 이어서 보내야 봇이 받아요. 복사한 글에는 봇 부르기가 없어요. 1:1 채팅에서는 복사한 글을 그대로 보내면 돼요.</p>`
       + `<p class="muted rrWhere">같은 카카오톡 계정으로 기록하는 채팅방이면 어느 방에서 보내도 돼요. ${escapeHtml(ROOM_REAUTH_OPEN_CHAT_NOTE_V229154)}</p>`
@@ -461,8 +515,12 @@ function renderRoomReauthHtmlV229154(env, { state = "gone", value = null, code =
 // 빼고 말 전체가 정확히 ‘본인확인’ + 6자리일 때만 명령이다(‘본인 확인’ 띄어쓰기·번호 앞 빈칸은 있어도 된다). 기다리는 확인이 없어도 같은 규칙이다.
 // ‘본인확인’ 만 보낸 말은 번호를 함께 보내 달라고 답한다(금액이 없는 말이라 기록을 가로채지 않는다). 그 밖의 꼴(‘기록 본인확인 …’, 번호 사이 빈칸,
 // 5·7자리, 다른 낱말이 붙은 말)은 모두 예전 길로 간다. 받는 말은 카카오가 보낸 원문이다(‘기록’ 머리를 떼기 전).
+// Codex 재검토(P2 — 처음 검토 #12 덜 고침): 공용 부름 떼기(kakao/request-guards.js stripKakaoBotMention)는 봇 이름을 뗀 뒤 아무 ‘@이름 ’ 도 하나 더 뗀다 —
+// ‘@가맹점 본인확인 654321’·‘@말해가계부 @가맹점 본인확인 654321’ 도 명령이 됐다. 이 명령은 봇 호칭(공용 함수 첫 규칙과 같은 꼴 — 앞의 @ 는 있어도 없어도,
+// 옛 이름·‘봇’ 붙임 포함)만 맨 앞에서 한 번 뗀다. 공용 함수는 그대로라 다른 호출자의 동작은 바뀌지 않는다.
+// 정규식은 replace 안에 그대로 둔다 — 옛 이름은 멘션을 벗기는 replace 자리에만 남아야 한다(validate-brand-rename-v22920 이 번들 줄로 본다).
 function parseRoomReauthUtteranceV229154(text = "") {
-  const t = stripKakaoBotMention(String(text || "").normalize("NFKC")).trim();
+  const t = String(text || "").normalize("NFKC").trim().replace(/^@?(?:말해가계부|똑똑한가계부)(?:봇)?\s*/i, "").trim();
   const match = /^본인\s*확인\s*(\d{6})?$/.exec(t);
   return match ? { code: match[1] || "" } : null;
 }
@@ -488,10 +546,16 @@ async function kakaoRoomReauthReplyV229154(request, env, payload = {}, parsed = 
     const user = await ensureUser(env, senderKey, getKakaoNickname(payload), getKakaoIdentityAliases(payload, senderKey), { seedChatFirst: false, create: false, trustedKakaoCaller: true });
     if (!user?.id) return kakaoText(ROOM_REAUTH_NO_PENDING_TEXT_V229154);
     const uid = String(user.id);
+    // Codex 재검토(P2 — 처음 검토 #10 고침이 만든 새 결함): 다시 읽은 줄이 새 번호(같은 사람이 새로 시작해 nonce 가 바뀐 줄)여도 받아들여, 옛 번호에 대해
+    // 처리 중이던 틀린 번호들이 새 번호에 쌓여 받자마자 잠길 수 있었다. 처음 읽은 발급 건의 nonce 를 잡아 두고, 다시 시도는 같은 발급 건에서만 한다 —
+    // 바뀌었으면 이 말은 그 번호에 대한 것이 아니므로 세지도 맞추지도 않고 일반 답을 한다(새 번호를 받으라는 말).
+    let issuedNonce = "";
     for (let attempt = 0; attempt < ROOM_REAUTH_CAS_TRIES_V229154; attempt += 1) {
       const row = await readRoomReauthRowV229154(env, uid);
       const value = row?.value || null;
       if (!value || value.user_id !== uid) return kakaoText(ROOM_REAUTH_NO_PENDING_TEXT_V229154);
+      if (attempt === 0) issuedNonce = value.nonce;
+      else if (value.nonce !== issuedNonce) return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
       if (Date.now() >= value.expires_at) {
         await deleteRoomReauthRowV229154(env, uid, row.raw).catch(() => false);
         return kakaoText(ROOM_REAUTH_GENERIC_TEXT_V229154);
@@ -515,20 +579,39 @@ async function kakaoRoomReauthReplyV229154(request, env, payload = {}, parsed = 
 // ───────── 지운(또는 연결을 끊은) 방의 옛 [웹 가계부 열기] 단추 ─────────
 // 방 연결이 없는 방에서 그 방의 은퇴 표식(markKakaoGroupsRetiredBatch·연결 끊기가 쓰는 줄)이 있을 때만 그 사실을 알린다. 표식이 없으면(처음부터 연결이
 // 없던 방 등) 예전처럼 값을 뺀 주소로 간다. 안내 화면은 방·가계부를 가리키지 않는 서명 표(10분)로만 열리고 주소에 카카오 값을 남기지 않는다.
-async function kakaoRoomRetiredV229154(env, groupKey = "") {
+// Codex 재검토(P2 — 처음 검토 #20 고침이 만든 새 결함): 은퇴한 방의 카카오 값에 아무 가계부 번호(room)나 붙이면, 그 번호의 가계부가 있는지에 따라 ‘지워졌어요’
+// 와 ‘열 수 없어요’ 가 갈려 가계부가 있는지 알 수 있었다. 이제 ‘지워졌어요’(deleted)는 그 방이 그 가계부를 만들었다는 서버 쪽 기록이 있을 때만 낸다 —
+// 방의 첫 기록 완료 표식(kakao_group_first_done_v22931:<방 지문> — 방 키 group_key 와 그 방이 만든 가계부 candidate_id 를 적고, 가계부를 지워도 남는다)이 그
+// 번호를 가리키고, 그 가계부가 없음을 읽어 확인했을 때. 그 밖(표식 없음·다른 번호·완료 표식 없음·읽지 못함)은 가계부를 읽지 않고 확인한 사실만 말한다(room).
+// 은퇴 표식과 완료 표식은 한 번에 읽는다(저장소 호출 1회 + 관계가 확인된 번호일 때만 가계부 읽기 1회 — 예전과 같거나 적다).
+// 돌려주는 값: null = 은퇴 표식이 없음(또는 읽지 못함 — 예전 길), "deleted" | "room" = 안내 종류(서명 표에 싣는 값).
+const ROOM_RETIRED_UUID_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+async function roomRetiredNoticeKindV229154(env, groupKey = "", markedHouseholdId = "") {
   const value = String(groupKey || "").trim();
-  if (!value) return false;
+  if (!value) return null;
+  let keys = null, rows = null;
   try {
-    const keys = await kakaoGroupFirstKeys(value);
-    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(keys.retired)}&select=key,value&limit=1`, { method: "GET" });
-    return Array.isArray(rows) && rows.some((row) => row?.key === keys.retired && String(row?.value || "").trim() !== "");
+    keys = await kakaoGroupFirstKeys(value);
+    rows = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${[keys.retired, keys.done].map((item) => encodeURIComponent(`"${item}"`)).join(",")})&select=key,value&limit=2`, { method: "GET" });
   } catch (err) {
     rememberOpsEvent({ kind: "room_retired_read_failed", severity: "warn", path: "/my", method: "GET", detail: safeError(err) });
-    return false;
+    return null;
   }
+  if (!Array.isArray(rows)) return null;
+  const valueOf = (rowKey) => { const raw = rows.find((item) => item?.key === rowKey)?.value; return raw && typeof raw === "object" ? JSON.stringify(raw) : String(raw ?? ""); };
+  if (!valueOf(keys.retired).trim()) return null;
+  let made = "";
+  try {
+    const done = JSON.parse(valueOf(keys.done) || "null");
+    if (done && done.version === 1 && done.phase === "complete" && done.group_key === value && ROOM_RETIRED_UUID_V229154.test(String(done.candidate_id || "").toLowerCase())) made = String(done.candidate_id).toLowerCase();
+  } catch (_) { made = ""; }
+  const marked = String(markedHouseholdId || "").trim();
+  if (!made || marked !== made) return "room";
+  return (await roomEntryHouseholdGoneV229154(env, made)) === true ? "deleted" : "room";
 }
 
 // 방 표식(room=<가계부 번호>)이 가리키는 가계부가 없는지 — true = 없음을 확인함, false = 있음, null = 모름(모양이 틀림·읽지 못함). 저장소 호출 1회.
+// 그 방이 만든 가계부임을 확인한 번호에만 쓴다(roomRetiredNoticeKindV229154).
 async function roomEntryHouseholdGoneV229154(env, householdId = "") {
   const hid = String(householdId || "").trim();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(hid)) return null;
@@ -542,14 +625,15 @@ async function roomEntryHouseholdGoneV229154(env, householdId = "") {
   }
 }
 
-// Codex 검토(P2): 안내는 확인한 사실만 말한다. 은퇴 표식은 ‘지움’ 과 ‘연결 끊기’ 가 함께 쓰므로, 지웠다고 말하는 것은 단추가 가리킨 가계부가 없음을
-// 확인했을 때뿐이다(deleted). 그 밖에는 방에 이어진 가계부가 없다는 것까지(room). 방 표식만 온 길(PC)은 로그인한 계정으로 열 수 없다는 것(account),
-// 로그인 전이면 표식의 가계부를 찾을 수 없다는 것(link)만 말한다 — 권한·역할은 말하지 않는다.
+// Codex 검토(P2): 안내는 확인한 사실만 말한다. 은퇴 표식은 ‘지움’ 과 ‘연결 끊기’ 가 함께 쓰므로, 지웠다고 말하는 것은 그 방이 만든 가계부를 단추가
+// 가리켰고 그 가계부가 없음을 확인했을 때뿐이다(deleted — roomRetiredNoticeKindV229154). 그 밖에는 방에 이어진 가계부가 없다는 것까지(room). 방 표식만 온
+// 길(PC)은 로그인한 계정으로 열 수 없다는 것(account)만 말한다 — 권한·역할·가계부가 있는지는 말하지 않는다.
+// Codex 재검토(P2): 로그인 전 PC 의 방 표식에는 안내를 내지 않는다(예전 link — ‘찾을 수 없어요’ 와 로그인 화면이 갈려 서명 없는 번호의 가계부가 있는지
+// 드러났다). 로그인 전에는 표식의 가계부가 있든 없든 같은 로그인 화면이다(auth/kakao-room-open.js kakaoRoomEntryResponse).
 const ROOM_RETIRED_NOTICE_KINDS_V229154 = {
   deleted: { title: "이 방의 가계부는 지워졌어요", text: "이 단톡방에서 쓰던 가계부는 삭제됐어요. 단톡방에서 @말해가계부 를 부르면 이 방에서 새로 시작할 수 있어요.", href: "/", label: "말해가계부 처음 화면" },
   room: { title: "이 방에서 가계부를 열 수 없어요", text: "이 단톡방에는 지금 이어진 가계부가 없어요. 쓰던 가계부가 삭제됐거나 이 방과의 연결이 해제됐어요. 단톡방에서 @말해가계부 를 부르면 이 방에서 새로 시작할 수 있어요.", href: "/", label: "말해가계부 처음 화면" },
   account: { title: "이 링크로 가계부를 열 수 없어요", text: "지금 로그인한 계정으로는 이 링크의 가계부를 열 수 없어요. 단톡방에서 쓰던 가계부라면 단톡방에서 @말해가계부 를 불러 ‘웹 가계부 열기’ 를 보내 새 링크를 받아 주세요.", href: "/my", label: "내 가계부 열기" },
-  link: { title: "이 링크로 가계부를 열 수 없어요", text: "이 링크가 가리키는 가계부를 찾을 수 없어요. 단톡방에서 쓰던 가계부라면 단톡방에서 @말해가계부 를 불러 ‘웹 가계부 열기’ 를 보내 새 링크를 받아 주세요.", href: "/", label: "말해가계부 처음 화면" },
 };
 
 async function roomRetiredNoticeLocationV229154(env, kind = "room") {
@@ -572,10 +656,10 @@ async function roomRetiredNoticeResponseV229154(request, env, url) {
 // @build:exports-start
 export {
   handleRoomReauthFinishV229154, handleRoomReauthPageV229154, handleRoomReauthStartV229154,
-  householdReauthViaRoomV229154, kakaoRoomReauthReplyV229154, kakaoRoomRetiredV229154,
-  parseRoomReauthUtteranceV229154, roomEntryHouseholdGoneV229154, roomReauthGuardTextV229154,
-  roomReauthHouseholdRowsLogicV229154, roomReauthMessageTextV229154, roomReauthMonitorTextV229154,
-  roomReauthOpenChatNoteV229154, roomReauthReachableV229154, roomReauthStartFormV229154,
-  roomRetiredNoticeLocationV229154, roomRetiredNoticeResponseV229154,
+  householdReauthViaRoomV229154, kakaoRoomReauthReplyV229154, parseRoomReauthUtteranceV229154,
+  roomReauthGuardTextV229154, roomReauthHouseholdRowsLogicV229154, roomReauthMessageTextV229154,
+  roomReauthMonitorTextV229154, roomReauthOpenChatNoteV229154, roomReauthReachableV229154,
+  roomReauthStartFormV229154, roomRetiredNoticeKindV229154, roomRetiredNoticeLocationV229154,
+  roomRetiredNoticeResponseV229154,
 };
 // @build:exports-end
