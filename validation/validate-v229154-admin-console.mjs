@@ -952,6 +952,394 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
   });
 }));
 
+// ── 재검토 갈래 C ──
+// V22.9.154 Codex 재검토(마지막 차례)의 갈래 C — 예전 관리 처리기·공용 삭제·자료 읽기. 앞 장면과 따로 픽스처를 하나 더 잡는다(가계부 몇십 곳 — 최근 목록
+// 200곳 안, 줄 상한 1,000 은 같다). 장면마다 그 결함을 되살리면 떨어지는 단언을 둔다(변이 시험은 판 폴더의 fix2-legacy/REPORT.md).
+//  #1      예전 역할 바꾸기(/admin/member/update)가 참여자 전체를 한 번에 읽어(1,000줄에서 잘림) 그 밖의 소유자를 못 보고 둘째 소유자를 만들던 것 ·
+//          소유자 줄이 읽는 상한(50줄)에 닿으면 판정하지 않는다(닫힌 쪽)
+//  #5      예전 이름 바꾸기(/admin/household/update)·사용자 이름 바꾸기가 가계부 잠금 없이 PATCH 하던 것 — 표준 번호의 잠금 안에서, 잡혀 있으면 바꾸지 않는다
+//  #7      예전 관리자 삭제가 대문자 번호를 그대로 넘겨 다른 잠금·다른 글자 키를 보던 것 — 공용 삭제가 첫 잠금 전에 표준형으로
+//  #6·#8   삭제 뒤 정리 실패를 ‘지웠다’ 로만 알리던 것 — 그 번호의 주소·안내·[남은 줄 정리], 운영 사건에 가계부 번호(사용자 ID 없음) · 남은 줄 정리는
+//          가계부가 있거나 있는지 못 읽으면 거절, 남은 방 연결이 많아도 한 요청 50회 안(남으면 다시 알린다)
+//  #1(CSV) 명단(1,000줄) 밖의 지금 참여자가 CSV 에 ‘이전 구성원’ 으로 나가던 것(관리자 CSV·사용자 백업 CSV)
+//  #13     관리자 /app 의 최근 목록 읽기 실패가 500 이던 것 → 503
+//  #23     진단·배포운영 점검의 ‘가계부 있음’ — 정확한 수로, 둘 다 못 읽으면 ‘확인 불가’
+//  #24     복구 계획의 가계부가 선택지에 없는데 ‘바꿔 두었다’ 고 하던 것 — 없음·못 읽음을 가른다
+//  #26     내보내기 DELETE 가 0줄이어도 ‘내보냈다’ 고 기록하던 것
+//  #27     삭제 거절의 까닭(줄 수·범위)과 CSV 의 호출 몫 부족을 가른다(삭제의 호출 몫은 위 ‘5 영구 삭제’)
+await withClock("2026-12-03", () => fixture(async (fx) => {
+  fx.env.ADMIN_PASSWORD = "admin-console-v229154";
+  fx.env.ADMIN_SESSION_SECRET = "admin-console-session-v229154";
+  const db = fx.db;
+  db.__max_rows = 1000;
+  const home = (label, name, createdAt) => {
+    const id = uuidOf(`c2-hh-${label}`);
+    const owner = uuidOf(`c2-owner-${label}`);
+    db.households.push({ id, name, invite_code: `CC${hex(label).slice(0, 6).toUpperCase()}`, created_at: createdAt });
+    db.users.push({ id: owner, kakao_user_key: `kakao_login:c2-${label}`, nickname: `${name} 주인`, created_at: createdAt });
+    db.household_members.push({ household_id: id, user_id: owner, role: "owner", created_at: createdAt });
+    return { id, owner };
+  };
+  const nameOf = (hid) => db.households.find((h) => h.id === hid)?.name;
+  const exists = (hid) => db.households.some((h) => h.id === hid);
+  const membersOf = (hid) => db.household_members.filter((m) => m.household_id === hid);
+  const owners = (hid) => membersOf(hid).filter((m) => m.role === "owner").map((m) => m.user_id).sort();
+  const logsOf = (hid) => db.accountbook_settings.filter((row) => String(row.key || "").startsWith(`admin_log_v229154:${hid}:`)).map((row) => JSON.parse(row.value));
+  const keysWith = (hid) => db.accountbook_settings.filter((row) => String(row.key || "").includes(hid)).map((row) => row.key).sort();
+  // 다른 요청이 그 잠금을 쥐고 있다(픽스처의 잠금 표는 키마다 한 줄 — 앞서 풀린 줄이 있으면 그 줄을 다시 쥔 것으로 바꾼다).
+  const holdLock = (key) => {
+    const held = { operation_key: key, owner: "c2-other-request", locked_until: new Date(Date.now() + 10 * 60 * 1000).toISOString(), updated_at: new Date(Date.now()).toISOString() };
+    const row = db.accountbook_operation_locks.find((item) => item.operation_key === key);
+    if (row) Object.assign(row, held); else db.accountbook_operation_locks.push(held);
+  };
+  const dropLock = (key) => { const at = db.accountbook_operation_locks.findIndex((row) => row.operation_key === key); if (at >= 0) db.accountbook_operation_locks.splice(at, 1); };
+  // 복귀 주소의 안내 글(URLSearchParams 꼴 — 빈칸이 +)을 읽는다.
+  const where = (res) => { try { return decodeURIComponent(String(res.location || "").replace(/\+/g, " ")); } catch (_) { return String(res.location || ""); } };
+  const opsNow = () => new Set(globalThis.__AB_OPS_EVENTS || []);
+  const opsSince = (seen) => (globalThis.__AB_OPS_EVENTS || []).filter((event) => !seen.has(event));
+  // 삭제 함수(RPC)의 uuid 인자도 PostgreSQL 에서는 대소문자를 가리지 않는다(픽스처는 글자 그대로 견준다) — 본문의 uuid 를 소문자로 바꿔 보낸다. 그래야 표준형을
+  // 빼먹은 코드가 ‘삭제 실패’ 가 아니라 운영과 같은 모습(가계부는 지웠지만 다른 글자의 잠금·남은 글자 키 줄)으로 드러난다.
+  const pgUuidRpcBody = () => {
+    const previous = globalThis.fetch;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = new URL(typeof input === "string" ? input : input.url);
+      if (!url.pathname.startsWith("/rest/v1/rpc/") || typeof init?.body !== "string") return previous(input, init);
+      return previous(input, { ...init, body: init.body.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (m) => m.toLowerCase()) });
+    };
+    return () => { globalThis.fetch = previous; };
+  };
+  resetIsolateState();
+  const login = await app.fetch(new Request(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: new URLSearchParams({ password: fx.env.ADMIN_PASSWORD, return_to: "/?legacy=1" }).toString() }), fx.env, ctx);
+  const A = ((login.headers.get("set-cookie") || "").match(/ab_admin=[^;]+/) || [""])[0];
+  ok(Boolean(A), "C 관리자 로그인 쿠키");
+
+  await section("C #1 예전 역할 바꾸기(1,000줄 밖 소유자)", async () => {
+    const BIGO = uuidOf("c2-hh-bigo");
+    db.households.push({ id: BIGO, name: "참여자 많은 방", invite_code: "CCBIGO01", created_at: "2026-08-01T00:00:00.000Z" });
+    const first = uuidOf("c2-bigo-member-0");
+    for (let j = 0; j < 1100; j += 1) {
+      const uid = j === 0 ? first : uuidOf(`c2-bigo-member-${j}`);
+      db.users.push({ id: uid, kakao_user_key: hex(`c2-bigo-chat-${j}`).slice(0, 40), nickname: `방사람${j}`, created_at: "2026-06-01T00:00:00.000Z" });
+      db.household_members.push({ household_id: BIGO, user_id: uid, role: "member", created_at: new Date(Date.parse("2026-08-01T01:00:00.000Z") + j * 1000).toISOString() });
+    }
+    // 소유자 줄은 어느 차례로 읽어도(넣은 차례·참여 시각·사용자 번호) 1,000줄 밖이다.
+    const OWNER = "ffffffff-ffff-4fff-afff-fffffffffff1";
+    db.users.push({ id: OWNER, kakao_user_key: hex("c2-bigo-owner").slice(0, 40), nickname: "큰방주인", created_at: "2026-06-01T00:00:00.000Z" });
+    db.household_members.push({ household_id: BIGO, user_id: OWNER, role: "owner", created_at: "2026-08-02T00:00:00.000Z" });
+    const promoted = await send(fx, "/admin/member/update", { household_id: BIGO, user_id: first, role: "owner" }, A);
+    ok(where(promoted).includes("이미 소유자가 있습니다") && owners(BIGO).join(",") === OWNER, `C #1 예전 역할 바꾸기는 1,000줄 밖의 소유자를 보고 둘째 소유자를 만들지 않는다 (${where(promoted).slice(0, 120)} · 소유자 ${owners(BIGO).length})`);
+    eq(membersOf(BIGO).find((m) => m.user_id === first)?.role, "member", "C #1 대상의 역할은 그대로");
+    const restore = rewriteFetch(pgUuidCase);
+    let upper;
+    try { upper = await traced(() => send(fx, "/admin/member/update", { household_id: BIGO.toUpperCase(), user_id: first, role: "owner" }, A)); } finally { restore(); }
+    ok(where(upper).includes("이미 소유자가 있습니다") && owners(BIGO).join(",") === OWNER, "C #1 대문자 번호로 보내도 둘째 소유자를 만들지 않는다");
+    ok(upper.events.includes(`claim:household-settings-rmw:${BIGO}`) && !upper.events.some((e) => e.includes(BIGO.toUpperCase())), `C #1 예전 역할 바꾸기의 잠금 키는 표준 번호(새 양도와 같은 잠금) (${upper.events.filter((e) => e.startsWith("claim:")).join(" ")})`);
+    // 소유자로 적힌 줄이 읽는 상한(50줄)에 닿으면 다 읽었는지 모르니 판정하지 않는다(닫힌 쪽).
+    const MANY = home("many-owners", "소유자 줄 많은 가계부", "2026-08-05T00:00:00.000Z");
+    for (let j = 0; j < 50; j += 1) db.household_members.push({ household_id: MANY.id, user_id: uuidOf(`c2-many-owner-${j}`), role: "owner", created_at: "2026-08-05T01:00:00.000Z" });
+    const ownersBefore = owners(MANY.id).length;
+    const demote = await send(fx, "/admin/member/update", { household_id: MANY.id, user_id: MANY.owner, role: "member" }, A);
+    ok(where(demote).includes("소유자로 적힌 줄이 너무 많아 역할을 바꾸지 않았습니다") && owners(MANY.id).length === ownersBefore, `C #1 소유자 줄이 상한에 닿으면 역할을 바꾸지 않는다 (${where(demote).slice(0, 120)})`);
+  });
+
+  await section("C #5 예전 이름 바꾸기·사용자 이름 바꾸기(가계부 잠금)", async () => {
+    const RENO = home("reno", "예전 화면 이름", "2026-08-06T00:00:00.000Z");
+    const restore = rewriteFetch(pgUuidCase);
+    let renamed;
+    try { renamed = await traced(() => send(fx, "/admin/household/update", { id: RENO.id.toUpperCase(), name: "예전 화면 새 이름" }, A)); } finally { restore(); }
+    ok(renamed.location.includes("msg=updated") && nameOf(RENO.id) === "예전 화면 새 이름", `C #5 예전 이름 바꾸기(대문자 번호) (${renamed.location})`);
+    ok(insideHouseholdLock(renamed.events, RENO.id, "PATCH:households") && !renamed.events.some((e) => e.includes(RENO.id.toUpperCase())), `C #5 예전 이름 바꾸기는 DB 에서 읽은 표준 번호의 가계부 잠금 안에서 (${renamed.events.join(" ")})`);
+    holdLock(`household-settings-rmw:${RENO.id}`);
+    let busy;
+    try { busy = await send(fx, "/admin/household/update", { id: RENO.id, name: "잠금 중 이름" }, A); } finally { dropLock(`household-settings-rmw:${RENO.id}`); }
+    ok(busy.location.includes("err=household_update_failed") && nameOf(RENO.id) === "예전 화면 새 이름", `C #5 그 가계부 잠금(삭제·관리 화면 이름 바꾸기와 같은 잠금)이 잡혀 있으면 바꾸지 않는다 (${busy.location})`);
+    const userRenamed = await traced(() => send(fx, "/my/household/update", { household_id: "house-home", month: "2026-12", household_name: "우리집 새 이름" }, fx.cookie));
+    ok(userRenamed.location.includes("msg=household_updated") && nameOf("house-home") === "우리집 새 이름" && insideHouseholdLock(userRenamed.events, "house-home", "PATCH:households"), `C #5 사용자 이름 바꾸기도 가계부 잠금 안에서 (${userRenamed.events.join(" ")})`);
+    holdLock("household-settings-rmw:house-home");
+    let userBusy;
+    try { userBusy = await send(fx, "/my/household/update", { household_id: "house-home", month: "2026-12", household_name: "잠금 중 이름" }, fx.cookie); } finally { dropLock("household-settings-rmw:house-home"); }
+    ok(userBusy.location.includes("err=household_update_failed") && nameOf("house-home") === "우리집 새 이름", `C #5 잠금이 잡혀 있으면 사용자 이름 바꾸기도 바꾸지 않는다 (${userBusy.location})`);
+  });
+
+  await section("C #7 예전 관리자 삭제(대문자 번호 — 표준형으로)", async () => {
+    const UPD = home("upd", "대문자 예전 삭제", "2026-08-07T00:00:00.000Z");
+    db.accountbook_settings.push(
+      { key: `cursor:v1:${UPD.id}:${UPD.owner}`, value: "{}" },
+      { key: `home-layout:v1:${UPD.id}:${UPD.owner}`, value: "{}" },
+      { key: `admin_log_v229154:${UPD.id}:20261101000000000-c2c2c2c2`, value: JSON.stringify({ at: "2026-11-01T00:00:00.000Z", action: "rename" }) },
+    );
+    const restore = rewriteFetch(pgUuidCase);
+    const restoreRpc = pgUuidRpcBody();
+    let gone;
+    try { gone = await traced(() => send(fx, "/admin/household/delete", { id: UPD.id.toUpperCase(), confirm_text: "삭제" }, A)); } finally { restoreRpc(); restore(); }
+    eq(gone.location, "/households?msg=deleted", "C #7 예전 관리자 삭제가 대문자 번호로도 끝난다");
+    ok(!exists(UPD.id), "C #7 가계부가 지워졌다");
+    ok(gone.events.includes(`claim:transaction-import:${UPD.id}`) && gone.events.includes(`claim:household-settings-rmw:${UPD.id}`) && !gone.events.some((e) => e.includes(UPD.id.toUpperCase())), `C #7 첫 잠금(가져오기)부터 표준 번호 (${gone.events.filter((e) => e.startsWith("claim:")).join(" ")})`);
+    eq(keysWith(UPD.id).join(","), "", "C #7 표준 번호의 글자 키 줄(화면 기억·처리 기록)까지 지웠다");
+    // 공용 삭제 진입점 자체도 첫 잠금 전에 표준형으로 바꾼다 — 부르는 쪽이 대문자 번호를 넘겨도 같은 잠금·같은 줄(모듈을 바로 불러 본다).
+    const { purgeHouseholdData } = await import("../src/modules/my/households-lifecycle.js");
+    const UPP = home("upp", "공용 삭제 대문자", "2026-08-07T01:00:00.000Z");
+    db.accountbook_settings.push({ key: `cursor:v1:${UPP.id}:${UPP.owner}`, value: "{}" });
+    const restoreDirect = rewriteFetch(pgUuidCase);
+    const restoreDirectRpc = pgUuidRpcBody();
+    let direct;
+    try { direct = await traced(async () => ({ result: await purgeHouseholdData({ ...fx.env, __AB_DB_BUDGET: { used: 0, limit: 50 } }, UPP.id.toUpperCase(), { opsPath: "/validation/purge" }) })); } finally { restoreDirectRpc(); restoreDirect(); }
+    ok(!exists(UPP.id) && direct.events.includes(`claim:transaction-import:${UPP.id}`) && direct.events.includes(`claim:household-settings-rmw:${UPP.id}`) && !direct.events.some((e) => e.includes(UPP.id.toUpperCase())), `C #7 purgeHouseholdData 는 대문자 번호를 받아도 첫 잠금부터 표준 번호 (${direct.events.filter((e) => e.startsWith("claim:")).join(" ")})`);
+    ok(keysWith(UPP.id).length === 0 && Array.isArray(direct.result?.cleanupPending) && direct.result.cleanupPending.length === 0, `C #7 그 표준 번호의 글자 키 줄까지 지우고 결과의 cleanupPending 은 빈 배열 (${JSON.stringify(direct.result?.cleanupPending)})`);
+  });
+
+  await section("C #6·#8 삭제 뒤 정리가 남으면 — 남은 줄 정리", async () => {
+    const screenDown = (hid) => intercept(({ url, method }) => (method === "DELETE" && String(url.searchParams.get("or") || "").includes(`cursor:v1:${hid}:`) ? failure(503) : null));
+    const CLN = home("cln", "정리 남을 가계부", "2026-08-08T00:00:00.000Z");
+    db.accountbook_settings.push({ key: `cursor:v1:${CLN.id}:${CLN.owner}`, value: "{}" }, { key: `home-layout:v1:${CLN.id}:${CLN.owner}`, value: "{}" });
+    const seen = opsNow();
+    let down = screenDown(CLN.id);
+    let res;
+    try { res = await send(fx, "/admin/households/delete", { household_id: CLN.id, confirm_name: "정리 남을 가계부" }, A); } finally { down(); }
+    ok(!exists(CLN.id) && keysWith(CLN.id).length === 2, "C #6 (장면) 가계부는 지웠고 화면 기억 줄 정리만 실패했다");
+    eq(res.location, `/admin/households/${CLN.id}?msg=deleted_cleanup_left`, "C #6 정리가 남으면 ‘지웠다’ 로 끝내지 않고 그 id 의 주소로");
+    const events = opsSince(seen);
+    eq(events.filter((e) => e.kind === "household_cleanup_pending").map((e) => `${e.label}|${e.detail}`).join(";"), `가계부 ${CLN.id}|steps screen_rows`, "C #6 운영 사건 하나에 가계부 번호와 남은 단계");
+    ok(!JSON.stringify(events).includes(CLN.owner), "C #6 운영 사건에 사용자 ID 가 없다");
+    const left = await get(fx, res.location, A);
+    ok(left.status === 404 && left.text.split("가계부는 지웠지만 정리하지 못한 줄이 남았어요").length === 2 && left.text.includes('action="/admin/households/clear-logs"') && left.text.includes(">남은 줄 정리</button>"), "C #6 그 주소가 ‘가계부는 지웠지만 정리하지 못한 줄이 남았어요’ 를 한 번 보이고 [남은 줄 정리] 단추를 둔다");
+    const readDown = intercept(({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/households" && url.searchParams.get("id") === `eq.${CLN.id}` && url.searchParams.get("select") === "id" ? failure(503) : null));
+    let unreadable;
+    try { unreadable = await send(fx, "/admin/households/clear-logs", { household_id: CLN.id }, A); } finally { readDown(); }
+    ok(unreadable.location.includes("err=admin_action_failed") && keysWith(CLN.id).length === 2, `C #8 가계부가 있는지 읽지 못하면 남은 줄을 지우지 않는다 (${unreadable.location})`);
+    const cleaned = await counted(() => send(fx, "/admin/households/clear-logs", { household_id: CLN.id }, A));
+    eq(cleaned.location, "/admin/households?msg=admin_logs_cleared", "C #8 남은 줄 정리가 끝나면 목록으로");
+    eq(keysWith(CLN.id).join(","), "", "C #8 남은 화면 기억 줄까지 정리했다");
+    ok(cleaned.calls <= 15, `C #8 남은 줄 정리(남은 방 연결 없음)는 호출 ${cleaned.calls}회`);
+    callCounts["C 남은 줄 정리(방 연결 없음)"] = cleaned.calls;
+    const LIVE = home("live", "있는 가계부", "2026-08-09T00:00:00.000Z");
+    db.accountbook_settings.push({ key: `cursor:v1:${LIVE.id}:${LIVE.owner}`, value: "{}" });
+    const refused = await send(fx, "/admin/households/clear-logs", { household_id: LIVE.id }, A);
+    ok(refused.location.startsWith(`/admin/households/${LIVE.id}`) && !refused.location.includes("msg=") && keysWith(LIVE.id).length === 1, `C #8 있는 가계부의 줄은 남은 줄 정리가 지우지 않는다 (${refused.location})`);
+    const LGP = home("lgp", "예전 화면 정리 남음", "2026-08-10T00:00:00.000Z");
+    db.accountbook_settings.push({ key: `cursor:v1:${LGP.id}:${LGP.owner}`, value: "{}" });
+    down = screenDown(LGP.id);
+    let legacy;
+    try { legacy = await send(fx, "/admin/household/delete", { id: LGP.id, confirm_text: "삭제" }, A); } finally { down(); }
+    ok(!exists(LGP.id) && legacy.location === `/admin/households/${LGP.id}?msg=deleted_cleanup_left`, `C #6 예전 관리자 삭제도 정리가 남으면 관리 화면의 그 id 주소로 (${legacy.location})`);
+    // 지운 가계부를 가리키는 방 연결이 6개 남았다: 한 번에 50회 안에서 몫만큼 지우고, 남으면 다시 알린다(1:1 선택 정리는 거르지 않는다).
+    const GHOST = uuidOf("c2-ghost-household");
+    for (let k = 0; k < 6; k += 1) db.accountbook_settings.push({ key: kakaoGroupLinkItemSettingsKey(`c2-ghost-room-${k}`), value: JSON.stringify({ group_key: `c2-ghost-room-${k}`, household_id: GHOST, household_name: "방", invite_code: "", linked_by: "", linked_at: "2026-11-01T00:00:00.000Z" }) });
+    const ghostLinks = () => db.accountbook_settings.filter((row) => String(row.key).startsWith("kakao_group_link_v2254:") && String(row.value).includes(GHOST)).length;
+    const rounds = [];
+    for (let round = 0; round < 4 && ghostLinks() > 0; round += 1) {
+      const before = ghostLinks();
+      const step = await counted(() => send(fx, "/admin/households/clear-logs", { household_id: GHOST }, A));
+      rounds.push(`${before}→${ghostLinks()} ${step.calls}회 ${step.location.replace(/^.*\?/, "")}`);
+      ok(step.calls <= 50, `C #8 남은 방 연결 정리 한 번은 50회 안 (${step.calls}회)`);
+    }
+    callCounts["C 남은 줄 정리(방 연결 6개)"] = rounds.join(" / ");
+    ok(ghostLinks() === 0 && rounds.length >= 2 && rounds[rounds.length - 1].endsWith("msg=admin_logs_cleared") && rounds.slice(0, -1).every((r) => r.endsWith("msg=deleted_cleanup_left")), `C #8 남은 방 연결 6개는 몫만큼씩 지우고 남으면 다시 알린다 (${rounds.join(" / ")})`);
+  });
+
+  await section("C #1(CSV) 명단 1,000줄 밖의 지금 참여자 이름", async () => {
+    const CSVH = home("csvh", "참여자 많은 가계부", "2026-08-11T00:00:00.000Z");
+    db.household_members.find((m) => m.household_id === CSVH.id && m.user_id === CSVH.owner).created_at = "2026-08-12T00:00:00.000Z";
+    for (let j = 0; j < 1000; j += 1) {
+      const uid = uuidOf(`c2-csv-front-${j}`);
+      db.users.push({ id: uid, kakao_user_key: hex(`c2-csv-front-${j}`).slice(0, 40), nickname: `앞사람${j}`, created_at: "2026-06-01T00:00:00.000Z" });
+      db.household_members.push({ household_id: CSVH.id, user_id: uid, role: "member", created_at: new Date(Date.parse("2026-08-11T01:00:00.000Z") + j * 1000).toISOString() });
+    }
+    const LATE = uuidOf("c2-csv-late");
+    db.users.push({ id: LATE, kakao_user_key: "kakao_login:c2-csv-late", nickname: "늦게온사람", created_at: "2026-06-01T00:00:00.000Z" });
+    db.household_members.push({ household_id: CSVH.id, user_id: LATE, role: "member", created_at: "2026-08-13T00:00:00.000Z" });
+    const LEFT = uuidOf("c2-csv-left");
+    const tx = (id, user, memo) => db.transactions.push({ id, household_id: CSVH.id, user_id: user, transaction_date: "2026-11-05", type: "expense", amount: 5300, category: "식비", memo, payment_method: "카드", source: "web", raw_text: memo, created_at: "2026-11-05T03:00:00.000Z" });
+    tx("tx-c2-late", LATE, "늦게 온 사람 점심"); tx("tx-c2-owner", CSVH.owner, "주인 점심"); tx("tx-c2-left", LEFT, "나간 사람 점심");
+    const csv = await counted(() => get(fx, `/admin/households/backup.csv?household_id=${CSVH.id}`, A));
+    const lineOf = (memo) => csv.text.split(/\r?\n/).find((line) => line.includes(memo)) || "";
+    ok(csv.status === 200 && lineOf("늦게 온 사람 점심").includes("늦게온사람") && !lineOf("늦게 온 사람 점심").includes("이전 구성원"), `C #1 관리자 CSV: 명단 1,000줄 밖의 지금 참여자는 이름으로 (${csv.status} ${lineOf("늦게 온 사람 점심").slice(0, 120)})`);
+    ok(lineOf("주인 점심") && !lineOf("주인 점심").includes("이전 구성원"), `C #1 관리자 CSV: 1,000줄 밖의 소유자도 ‘이전 구성원’ 이 아니다 (${lineOf("주인 점심").slice(0, 120)})`);
+    ok(lineOf("나간 사람 점심").includes("이전 구성원"), "C #1 관리자 CSV: 나간 사람은 그대로 ‘이전 구성원’");
+    ok(csv.calls <= 50, `C #1 관리자 CSV 의 호출 ${csv.calls}회`);
+    callCounts["C 관리자 CSV(명단 밖 2명 보충)"] = csv.calls;
+    // 사용자 백업 CSV(/my/backup.csv?range=all)도 같은 함수 — 명단 앞을 1,000명으로 채워 기록이 있는 지금 참여자 둘을 명단 밖으로 보낸다.
+    const userCsv = () => get(fx, "/my/backup.csv?household_id=house-home&range=all", fx.cookie);
+    const previous = (text) => String(text || "").split("이전 구성원").length - 1;
+    const baseline = await userCsv();
+    for (let j = 0; j < 1000; j += 1) db.household_members.push({ household_id: "house-home", user_id: `c2-front-${String(j).padStart(4, "0")}`, role: "member", created_at: "2026-06-30T00:00:00.000Z" });
+    let after;
+    try { after = await userCsv(); } finally { for (let i = db.household_members.length - 1; i >= 0; i -= 1) if (String(db.household_members[i].user_id).startsWith("c2-front-")) db.household_members.splice(i, 1); }
+    ok(baseline.status === 200 && after.status === 200 && previous(after.text) === previous(baseline.text) && after.text.includes("Bin"), `C #1 사용자 백업 CSV: 명단 1,000줄 밖으로 밀린 지금 참여자도 ‘이전 구성원’ 이 아니다 (이전 구성원 ${previous(baseline.text)} → ${previous(after.text)} · ${after.status})`);
+  });
+
+  await section("C #27 CSV — 호출 몫이 모자라면 backup_budget", async () => {
+    const BUD = home("bud", "기록한 사람 많은 가계부", "2026-08-14T00:00:00.000Z");
+    for (let j = 0; j < 1000; j += 1) db.household_members.push({ household_id: BUD.id, user_id: uuidOf(`c2-bud-front-${j}`), role: "member", created_at: "2026-08-13T00:00:00.000Z" });
+    const late = (from, to) => {
+      for (let j = from; j < to; j += 1) {
+        const uid = uuidOf(`c2-bud-late-${j}`);
+        db.household_members.push({ household_id: BUD.id, user_id: uid, role: "member", created_at: "2026-08-15T00:00:00.000Z" });
+        db.transactions.push({ id: `tx-c2-bud-${j}`, household_id: BUD.id, user_id: uid, transaction_date: "2026-11-06", type: "expense", amount: 1000, category: "식비", memo: `기록 ${j}`, payment_method: "카드", source: "web", raw_text: `기록 ${j}`, created_at: "2026-11-06T03:00:00.000Z" });
+      }
+    };
+    const previousOf = (text) => String(text || "").split("이전 구성원").length - 1;
+    // 명단 밖 기록한 사람 2,400명(100명씩 24번): 명단을 사용자 줄과 함께 읽었으니 보충도 한 번씩이라 몫 안에서 다 읽는다(조각마다 두 번으로 어림하면 여기서 거절한다).
+    late(0, 2400);
+    const fits = await counted(() => get(fx, `/admin/households/backup.csv?household_id=${BUD.id}`, A));
+    ok(fits.status === 200 && previousOf(fits.text) === 0 && fits.calls <= 50, `C #27 명단 밖 2,400명은 이 요청의 몫 안에서 다 읽어 CSV 를 만든다 (${fits.status} · ${fits.calls}회 · 이전 구성원 ${previousOf(fits.text)} · ${fits.location})`);
+    callCounts["C 관리자 CSV(명단 밖 2,400명 보충)"] = fits.calls;
+    // 4,800명(48번)은 끝까지 읽을 몫이 없다 — 보충 읽기 전에 멈추고 몫 부족으로 알린다(4만 건 한도와 다른 까닭).
+    late(2400, 4800);
+    const csv = await counted(() => get(fx, `/admin/households/backup.csv?household_id=${BUD.id}`, A));
+    eq(csv.location, `/admin/households/${BUD.id}?err=backup_budget`, `C #27 명단 밖 기록한 사람을 다 읽을 몫이 없으면 CSV 를 만들지 않고 몫 부족으로 알린다 (${csv.status} · ${csv.calls}회)`);
+    ok(csv.calls <= 20, `C #27 몫 부족은 보충 읽기 전에 멈춘다 (${csv.calls}회)`);
+    callCounts["C 관리자 CSV(명단 밖 4,800명 — 몫 부족)"] = csv.calls;
+    const shown = await get(fx, csv.location, A);
+    ok(shown.text.includes("한 요청의 저장소 호출 한도(50번) 안에서 기록을 끝까지 읽지 못해 CSV 를 만들지 않았어요"), "C #27 상세가 몫 부족(4만 건 한도와 다른 까닭)을 알린다");
+    // 보충 중에 함께 읽기가 거절되면(드묾 — 그 뒤로는 사용자 줄을 따로 읽어 조각마다 두 번) 몫이 읽는 사이에 떨어진다. 사용자 백업 CSV 도 500 이 아니라 백업 화면의
+    // 몫 부족 안내로 돌아간다(관리자 CSV 와 같은 함수).
+    const support = globalThis.__AB_POSTGREST_EMBED_SUPPORT;
+    const added = (row) => String(row?.user_id || "").startsWith("c2-mid-");
+    for (let j = 0; j < 1000; j += 1) db.household_members.push({ household_id: "house-home", user_id: `c2-mid-front-${String(j).padStart(4, "0")}`, role: "member", created_at: "2026-06-30T00:00:00.000Z" });
+    for (let j = 0; j < 2400; j += 1) {
+      const uid = `c2-mid-late-${String(j).padStart(4, "0")}`;
+      db.household_members.push({ household_id: "house-home", user_id: uid, role: "member", created_at: "2026-08-20T00:00:00.000Z" });
+      db.transactions.push({ id: `tx-c2-mid-${j}`, household_id: "house-home", user_id: uid, transaction_date: "2026-11-07", type: "expense", amount: 1000, category: "식비", memo: `중간 ${j}`, payment_method: "카드", source: "web", raw_text: `중간 ${j}`, created_at: "2026-11-07T03:00:00.000Z" });
+    }
+    const rejectEmbed = intercept(({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/household_members" && String(url.searchParams.get("user_id") || "").startsWith("in.(") && String(url.searchParams.get("select") || "").includes("users(")
+      ? new Response(JSON.stringify({ code: "PGRST200", message: "c2 embed rejected" }), { status: 400, headers: { "content-type": "application/json" } })
+      : null));
+    let mid;
+    try { mid = await counted(() => get(fx, "/my/backup.csv?household_id=house-home&range=all", fx.cookie)); } finally {
+      rejectEmbed();
+      if (support) support.household_members_users = true;
+      for (let i = db.household_members.length - 1; i >= 0; i -= 1) if (added(db.household_members[i])) db.household_members.splice(i, 1);
+      for (let i = db.transactions.length - 1; i >= 0; i -= 1) if (added(db.transactions[i])) db.transactions.splice(i, 1);
+    }
+    ok(/^\/my\/backup\?/.test(mid.location) && mid.location.includes("err=backup_too_large") && !mid.location.includes("backup_too_large_all") && mid.calls <= 50, `C #27 사용자 백업 CSV: 보충 중에 몫이 떨어지면 500 이 아니라 몫 부족 안내로 (${mid.status} · ${mid.calls}회 · ${mid.location})`);
+  });
+
+  await section("C #13 관리자 /app — 최근 목록을 못 읽으면 503", async () => {
+    const down = intercept(({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/households" && String(url.searchParams.get("order") || "").startsWith("created_at.desc") ? failure(503) : null));
+    let shown;
+    try { shown = await get(fx, "/app", A); } finally { down(); }
+    ok(shown.status === 503 && shown.text.includes("가계부를 읽지 못했어요"), `C #13 관리자 /app 의 최근 가계부 목록 읽기가 실패하면 500 이 아니라 503 ‘가계부를 읽지 못했어요’ (${shown.status})`);
+  });
+
+  await section("C #23 진단·배포운영 점검 — 가계부 있음은 정확한 수로", async () => {
+    const total = db.households.length;
+    const sampleRead = ({ url, method }) => method === "GET" && url.pathname === "/rest/v1/households" && url.searchParams.get("select") === "id,name" && url.searchParams.get("limit") === "50";
+    const countRead = ({ url, method }) => method === "HEAD" && url.pathname === "/rest/v1/households" && url.searchParams.get("select") === "id";
+    let restore = intercept((request) => (sampleRead(request) ? failure(503) : null));
+    let diag;
+    try { diag = await get(fx, "/diagnostics", A); } finally { restore(); }
+    ok(diag.status === 200 && !diag.text.includes("가계부가 없습니다") && diag.text.includes(`${total}개`) && diag.text.includes("가계부 목록을 읽지 못했습니다(확인 불가)"), `C #23 표본 읽기만 실패하면 정확한 수(${total}개)로 판정한다 — ‘가계부가 없습니다’ 가 아니다`);
+    restore = intercept((request) => (sampleRead(request) || countRead(request) ? failure(503) : null));
+    let both;
+    let audit;
+    try { both = await get(fx, "/diagnostics", A); audit = await get(fx, "/ops-audit", A); } finally { restore(); }
+    ok(both.text.includes("가계부 수를 읽지 못했습니다(확인 불가).") && !both.text.includes("가계부가 없습니다"), "C #23 둘 다 못 읽으면 진단은 ‘확인 불가’");
+    ok(audit.text.includes("<span>가계부</span><b>확인 불가</b>") && audit.text.includes("가계부 수를 읽지 못했습니다(확인 불가).") && !audit.text.includes("운영 전 /households에서 생성 필요"), "C #23 배포운영 점검도 ‘확인 불가’(‘생성 필요’ 가 아니다)");
+  });
+
+  await section("C #24 복구 계획의 가계부가 선택지에 없을 때", async () => {
+    const CHOSEN = home("chosen", "고른 가계부", "2026-08-16T00:00:00.000Z");
+    const ABSENT = uuidOf("c2-plan-absent");
+    const plan = JSON.stringify({ app: "kakao-accountbook", mode: "candidate_plan_only_no_db_write", selected_count: 1, household_id: ABSENT, selected: [{ transaction_date: "2026-11-21", type: "expense", amount: 4100, category: "식비", memo: "복구 한 줄", payment_method: "현금", user_id: CHOSEN.owner }] });
+    const fields = { plan_file: { file: plan }, household_id: CHOSEN.id, month: "2026-11", admin_password: fx.env.ADMIN_PASSWORD, confirm_text: "가져오기 적용" };
+    const before = db.transactions.length;
+    const absent = await upload(fx, "/backup/apply", fields, A);
+    ok(absent.status === 400 && selectedOption(absent.text) === CHOSEN.id && absent.text.includes("계획의 가계부를 찾지 못해(지웠거나 다른 곳에서 만든 파일) 선택 칸은 그대로 두었습니다") && !absent.text.includes("바꿔 두었으니") && absent.text.includes("아무 행도 저장하지 않았습니다"), `C #24 적용: 계획의 가계부가 없으면 ‘바꿔 두었다’ 고 하지 않고 고른 가계부를 그대로 둔다 (${absent.status} ${selectedOption(absent.text).slice(0, 8)})`);
+    const readDown = intercept(({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/households" && String(url.searchParams.get("id") || "").includes(ABSENT) ? failure(503) : null));
+    let unreadable;
+    try { unreadable = await upload(fx, "/backup/apply", fields, A); } finally { readDown(); }
+    ok(unreadable.status === 400 && selectedOption(unreadable.text) === CHOSEN.id && unreadable.text.includes("계획의 가계부를 지금 읽지 못해 선택 칸은 그대로 두었습니다") && !unreadable.text.includes("바꿔 두었으니"), `C #24 적용: 계획의 가계부를 읽지 못하면 그렇다고 알리고 고른 가계부를 그대로 둔다 (${unreadable.status})`);
+    const finalCheck = await upload(fx, "/backup/final-check", { plan_file: { file: plan }, household_id: CHOSEN.id, month: "2026-11", admin_password: fx.env.ADMIN_PASSWORD }, A);
+    ok(finalCheck.status === 400 && selectedOption(finalCheck.text) === CHOSEN.id && finalCheck.text.includes("계획의 가계부를 찾지 못해") && !finalCheck.text.includes("바꿔 두었으니"), `C #24 최종 확인도 같다 (${finalCheck.status})`);
+    // 백업 파일 후보 고르기(/backup/select)도 같다 — 백업의 가계부가 없으면 고른 가계부를 그대로 두고, 있으면 예전처럼 그 가계부로 바꿔 둔다.
+    const backupOf = (hid) => JSON.stringify({ app: "kakao-accountbook", version: "V22.9.154", exported_at: "2026-12-01T00:00:00.000Z", scope: { month: "2026-11", household_id: hid }, households: [], transactions: [], household_members: {}, budgets: {}, recurring: {}, categories: {} });
+    const pickAbsent = await upload(fx, "/backup/select", { backup_file: { file: backupOf(ABSENT) }, household_id: CHOSEN.id, month: "2026-11" }, A);
+    ok(pickAbsent.status === 400 && selectedOption(pickAbsent.text) === CHOSEN.id && pickAbsent.text.includes("백업의 가계부를 찾지 못해(지웠거나 다른 곳에서 만든 파일) 선택 칸은 그대로 두었습니다") && !pickAbsent.text.includes("바꿔 두었으니"), `C #24 후보 고르기: 백업의 가계부가 없으면 ‘바꿔 두었다’ 고 하지 않는다 (${pickAbsent.status} ${selectedOption(pickAbsent.text).slice(0, 8)})`);
+    const pickPresent = await upload(fx, "/backup/select", { backup_file: { file: backupOf("house-trip") }, household_id: CHOSEN.id, month: "2026-11" }, A);
+    ok(pickPresent.status === 400 && selectedOption(pickPresent.text) === "house-trip" && pickPresent.text.includes("선택 칸을 백업의 가계부로 바꿔 두었으니"), `C #24 후보 고르기: 백업의 가계부가 선택지에 있으면 예전처럼 그 가계부로 바꿔 둔다 (${pickPresent.status} ${selectedOption(pickPresent.text)})`);
+    // 가계부가 다르다는 까닭이 아닐 때(모든 가계부 백업을 가계부 없이 올림)는 ‘바꿔 두었다’ 를 말하지 않는 예전 안내 그대로다 — 가계부 선택 확인을 거치지 않는다.
+    const pickAll = await upload(fx, "/backup/select", { backup_file: { file: backupOf("") }, household_id: "", month: "2026-11" }, A);
+    ok(pickAll.status === 400 && pickAll.text.includes("복구할 가계부를 하나 고른 뒤") && !pickAll.text.includes("찾지 못해(지웠거나") && !pickAll.text.includes("지금 읽지 못해"), `C #24 후보 고르기: 다른 까닭(모든 가계부 백업을 가계부 없이 올림)은 예전 안내 그대로 (${pickAll.status})`);
+    eq(db.transactions.length, before, "C #24 아무 행도 저장하지 않았다");
+  });
+
+  await section("C #26 내보내기 — 지운 줄이 없으면 ‘내보냈다’ 고 하지 않는다", async () => {
+    const RMV = home("rmv", "내보내기 경주", "2026-08-17T00:00:00.000Z");
+    const MR = uuidOf("c2-rmv-member");
+    db.users.push({ id: MR, kakao_user_key: "kakao_login:c2-rmv", nickname: "경주구성원", created_at: "2026-06-01T00:00:00.000Z" });
+    const join = () => db.household_members.push({ household_id: RMV.id, user_id: MR, role: "member", created_at: "2026-08-17T01:00:00.000Z" });
+    // 앞선 확인 뒤 지우기 직전에 다른 요청이 그 줄을 지웠다 — 지운 줄이 없는 DELETE.
+    const vanish = () => intercept(({ url, method }) => {
+      if (method !== "DELETE" || url.pathname !== "/rest/v1/household_members" || url.searchParams.get("user_id") !== `eq.${MR}`) return null;
+      for (let i = db.household_members.length - 1; i >= 0; i -= 1) if (db.household_members[i].household_id === RMV.id && db.household_members[i].user_id === MR) db.household_members.splice(i, 1);
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    join();
+    let stop = vanish();
+    let viaConsole;
+    try { viaConsole = await send(fx, "/admin/households/remove-member", { household_id: RMV.id, user_id: MR, return_to: `/admin/households/${RMV.id}` }, A); } finally { stop(); }
+    ok(!logsOf(RMV.id).some((row) => row.action === "remove") && !viaConsole.location.includes("msg=member_removed"), `C #26 관리 화면 내보내기: 지운 줄이 없으면 ‘내보냄’ 처리 기록을 쓰지 않는다 (${where(viaConsole).slice(0, 120)})`);
+    join();
+    stop = vanish();
+    let viaLegacy;
+    try { viaLegacy = await send(fx, "/admin/member/remove", { household_id: RMV.id, user_id: MR }, A); } finally { stop(); }
+    ok(where(viaLegacy).includes("삭제할 참여자를 찾지 못했습니다") && !viaLegacy.location.includes("msg=member_removed"), `C #26 예전 내보내기도 지운 줄이 없으면 ‘내보냈다’ 고 하지 않는다 (${where(viaLegacy).slice(0, 120)})`);
+    join();
+    const real = await send(fx, "/admin/households/remove-member", { household_id: RMV.id, user_id: MR, return_to: `/admin/households/${RMV.id}` }, A);
+    ok(!membersOf(RMV.id).some((m) => m.user_id === MR) && logsOf(RMV.id).some((row) => row.action === "remove"), `C #26 실제로 지우면 내보내고 처리 기록을 남긴다 (${where(real).slice(0, 120)})`);
+  });
+
+  await section("C 내보낸 함수의 꼴(통합 계약)", async () => {
+    const lifecycle = await import("../src/modules/my/households-lifecycle.js");
+    const canon = lifecycle.canonicalHouseholdIdV229154;
+    eq(canon(" {ABCDEF01-2345-4678-89AB-CDEF01234567} "), "abcdef01-2345-4678-89ab-cdef01234567", "C canonicalHouseholdIdV229154: 중괄호·대문자 → 소문자 표준형");
+    eq(canon("ABCDEF0123454678 89AB-CDEF01234567".replace(" ", "")), "abcdef01-2345-4678-89ab-cdef01234567", "C canonicalHouseholdIdV229154: 하이픈 없는 꼴도 표준형");
+    eq(canon(" house-home "), "house-home", "C canonicalHouseholdIdV229154: uuid 가 아닌 번호는 앞뒤 빈칸만 뗀다");
+    const refusal = lifecycle.householdPurgeRefusalCodeV229154;
+    const rowLimit = Object.assign(new Error("조회 결과가 안전 한도 1000건을 넘었습니다."), { code: "row_limit_exceeded", limit: 1000 });
+    eq(refusal(rowLimit), "household_delete_rows_too_many", "C 거절 까닭: 줄 수(row_limit_exceeded)");
+    eq(refusal(Object.assign(new Error("몫"), { code: "row_limit_exceeded", budget: true })), "household_delete_too_large", "C 거절 까닭: 읽을 몫 부족(row_limit_exceeded + budget)");
+    eq(refusal(new Error("household_purge_too_large")), "household_delete_too_large", "C 거절 까닭: 삭제의 호출 몫");
+    eq(refusal(Object.assign(new Error("budget"), { code: "supabase_subrequest_budget_before_dispatch" })), "household_delete_too_large", "C 거절 까닭: 호출 전 몫 부족");
+    eq(refusal(new Error("household_purge_scope_too_large")), "household_delete_scope_too_large", "C 거절 까닭: 범위(앱)");
+    eq(refusal(new Error('Supabase 400: {"code":"P0001","message":"household_purge_scope_too_large"}')), "household_delete_scope_too_large", "C 거절 까닭: 범위(삭제 함수)");
+    eq(refusal(new Error("household_import_busy")), "", "C 거절 까닭이 아니면 빈 글자(부르는 쪽의 예전 판정)");
+    const cleanup = lifecycle.cleanupDeletedHouseholdLeftoversV229154;
+    const invalid = await cleanup({ ...fx.env, __AB_DB_BUDGET: { used: 0, limit: 50 } }, "bad id!");
+    eq(JSON.stringify(invalid), JSON.stringify({ status: "invalid", cleanupPending: [] }), "C cleanupDeletedHouseholdLeftoversV229154: 번호 꼴이 아니면 invalid(저장소를 부르지 않는다)");
+    const live = await cleanup({ ...fx.env, __AB_DB_BUDGET: { used: 0, limit: 50 } }, "house-trip");
+    eq(JSON.stringify(live), JSON.stringify({ status: "exists", cleanupPending: [] }), "C cleanupDeletedHouseholdLeftoversV229154: 있는 가계부는 exists(지우지 않는다)");
+  });
+
+  await section("C #27 삭제 거절의 까닭 — 줄 수·범위", async () => {
+    const R1K = home("r1k", "참여자 천 명 넘는 가계부", "2026-08-18T00:00:00.000Z");
+    for (let j = 0; j < 1001; j += 1) db.household_members.push({ household_id: R1K.id, user_id: uuidOf(`c2-r1k-${j}`), role: "member", created_at: "2026-08-18T01:00:00.000Z" });
+    const rows = await send(fx, "/admin/households/delete", { household_id: R1K.id, confirm_name: "참여자 천 명 넘는 가계부" }, A);
+    ok(rows.location.includes("err=household_delete_rows_too_many") && exists(R1K.id), `C #27 관리 화면: 참여자가 1,000줄을 넘으면 줄 수 까닭으로 (${rows.location})`);
+    const rowsPage = await get(fx, rows.location, A);
+    ok(rowsPage.text.includes("참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 다 읽을 수 없어요") && rowsPage.text.includes("가계부는 지우지 않았어요"), "C #27 관리 화면이 줄 수 까닭을 알린다");
+    const legacyRows = await send(fx, "/admin/household/delete", { id: R1K.id, confirm_text: "삭제" }, A);
+    ok(legacyRows.location.includes("err=household_delete_rows_too_many") && exists(R1K.id), `C #27 예전 화면도 줄 수 까닭 (${legacyRows.location})`);
+    const legacyPage = await get(fx, legacyRows.location, A);
+    ok(legacyPage.text.includes("참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 삭제할 수 없습니다"), "C #27 예전 화면이 줄 수 까닭을 알린다");
+    const SCP = home("scp", "방이 아주 많은 가계부", "2026-08-19T00:00:00.000Z");
+    const legacyRow = db.accountbook_settings.find((row) => row.key === "kakao_group_links");
+    const saved = legacyRow ? legacyRow.value : null;
+    const map = legacyRow ? JSON.parse(typeof legacyRow.value === "string" ? legacyRow.value : JSON.stringify(legacyRow.value || {})) : {};
+    for (let k = 0; k < 1001; k += 1) map[`c2-scope-room-${k}`] = { household_id: SCP.id };
+    if (legacyRow) legacyRow.value = JSON.stringify(map); else db.accountbook_settings.push({ key: "kakao_group_links", value: JSON.stringify(map) });
+    let scope;
+    try { scope = await send(fx, "/admin/households/delete", { household_id: SCP.id, confirm_name: "방이 아주 많은 가계부" }, A); } finally {
+      const at = db.accountbook_settings.findIndex((row) => row.key === "kakao_group_links");
+      if (saved === null) db.accountbook_settings.splice(at, 1); else db.accountbook_settings[at].value = saved;
+    }
+    ok(scope.location.includes("err=household_delete_scope_too_large") && exists(SCP.id), `C #27 관리 화면: 이어진 방이 1,000개를 넘으면 범위 까닭으로 (${scope.location})`);
+    const scopePage = await get(fx, scope.location, A);
+    ok(scopePage.text.includes("이어진 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 지울 수 없어요"), "C #27 관리 화면이 범위 까닭을 알린다");
+  });
+}));
+
 if (failures.length) {
   console.error(`FAIL: V22.9.154 관리 화면 — ${failures.length} of ${checks} checks`);
   for (const failure of failures) console.error(` - ${failure}`);

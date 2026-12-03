@@ -107,6 +107,9 @@ function householdPageMessage(code = "") {
     household_updated: "가계부 이름을 변경했습니다.",
     household_deleted: "가계부와 모든 기록을 삭제했습니다. 연결된 단톡방도 해제되어 이후 입력은 저장되지 않습니다.",
     household_deleted_import_cleanup_pending: "가계부와 거래 기록을 삭제했지만 일부 가져오기 상태의 정리를 확인하지 못했습니다. 거래를 다시 가져오지 말고 고객지원에 정리 여부를 확인해 주세요.",
+    // V22.9.154 재검토 #6·#8: 삭제는 끝났는데 뒤따르는 정리(화면 기억·본인 확인·권한·채팅방 연결 표시 줄 등) 가운데 지우지 못한 것이 남았다.
+    // 운영 사건(household_cleanup_pending)에 가계부 번호를 남겨 운영자가 관리 화면의 ‘남은 줄 정리’ 로 다시 지운다.
+    household_deleted_cleanup_pending: "가계부와 모든 기록을 삭제했습니다. 다만 일부 정리 항목(화면 설정·채팅방 연결 표시 등)을 지우지 못해 운영 기록에 남겼습니다. 다시 삭제하지 않아도 되며, 궁금한 점은 고객지원에 알려 주세요.",
     household_import_pending: "이전에 시작한 가져오기의 저장 결과를 확인하지 못해 가계부 삭제를 중단했습니다. 원래 미리보기와 기록을 보관하고 저장 결과를 먼저 확인해 주세요.",
     household_import_busy: "다른 가져오기를 처리하고 있어 가계부를 삭제하지 않았습니다. 처리가 끝난 뒤 저장 결과를 확인하고 다시 시도해 주세요.",
     household_left: "가계부에서 나왔습니다. 기존 기록은 정산·감사를 위해 지출 당시 이름과 함께 유지됩니다.",
@@ -144,6 +147,10 @@ function householdPageMessage(code = "") {
     household_delete_failed: "가계부 삭제를 완료하지 못했습니다. 데이터는 임의로 숨기지 않았습니다.",
     // V22.9.76 감사 G-2: 연결된 단톡방이 아주 많으면 한 요청의 저장소 호출 한도(50회) 안에 끝낼 수 없어 시작하지 않는다.
     household_delete_too_large: "연결된 단톡방이나 정리할 항목이 많아 한 번에 삭제할 수 없습니다. 아무것도 지우지 않았습니다. 운영자에게 알려 주시면 정리를 도와드릴게요.",
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭을 가른다 — 위는 이 요청의 호출 몫, 아래 둘은 한 번에 읽을 수 있는 줄 수(참여자·첫 기록 표식 1,000줄)와
+    // 지울 범위(이어진 단톡방·가져오기 기록 1,000개)다. 셋 모두 아무것도 지우지 않았다.
+    household_delete_rows_too_many: "참여자나 첫 기록 표식이 1,000개를 넘어 한 번에 삭제할 수 없습니다. 아무것도 지우지 않았습니다. 운영자에게 알려 주시면 정리를 도와드릴게요.",
+    household_delete_scope_too_large: "연결된 단톡방이나 가져오기 기록이 1,000개를 넘어 한 번에 삭제할 수 없습니다. 아무것도 지우지 않았습니다. 운영자에게 알려 주시면 정리를 도와드릴게요.",
     household_leave_owner_blocked: "소유자는 바로 나갈 수 없습니다. 참여자·초대 화면에서 다른 참여자에게 소유자를 양도한 뒤 나가거나, 가계부를 삭제해 주세요.",
     // V22.9.115: 소유자 양도(참여자·초대 화면 POST /my/household/transfer-owner).
     owner_transferred: "소유자를 양도했습니다. 나는 이제 이 가계부의 관리자입니다.",
@@ -395,11 +402,17 @@ async function handleMyHouseholdUpdate(request, env) {
     return redirectResponse(addQueryToUrl(back, { err: "household_role_check_failed" }));
   }
   if (!canManageMyHousehold(role)) return redirectResponse(addQueryToUrl(back, { err: "household_manage_not_allowed" }));
+  // V22.9.154 재검토 #5: 이름 바꾸기도 삭제·관리 화면 이름 바꾸기와 같은 가계부 잠금(household-settings-rmw:<표준 번호>) 안에서 한다. 관리 화면 삭제는 잠금
+  // 안에서 이름을 다시 대 본 뒤 지우는데, 잠금 없이 바꾸는 길이 있으면 그 사이에 이름이 바뀐 가계부를 지울 수 있었다. 잠금 키는 표준 번호다(대문자로 온 번호도 같은 잠금).
+  const hid = canonicalHouseholdIdV229154(householdId);
   try {
-    await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(householdId)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ name }),
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ name }),
+      });
     });
     return redirectResponse(addQueryToUrl(back, { msg: "household_updated" }));
   } catch (err) {
@@ -453,10 +466,139 @@ async function markKakaoGroupsRetiredBatch(env, groupKeys = [], assertFresh = ()
   if (unconfirmed.some((key) => !seen.has(key))) throw new Error("household_purge_room_retire_unconfirmed");
 }
 
+// V22.9.154 재검토 #7: 가계부 번호(uuid)의 표준형 — 소문자·하이픈 8-4-4-4-12. DB 의 uuid 칸은 대문자·하이픈을 뺀 꼴·중괄호도 같은 가계부로 받지만, 방 연결·
+// 처리 기록·화면 기억 줄의 글자 키와 잠금 키는 표준형으로만 맞는다(예전 관리자 삭제는 폼의 번호를 그대로 넘겨, 대문자 번호면 잠금과 글자 키 정리가 다른 대상을
+// 봤다). uuid 가 아닌 번호(옛 시험 번호)는 앞뒤 빈칸만 뗀다. 글자만 바꾸므로 저장소를 부르지 않는다.
+function canonicalHouseholdIdV229154(householdId = "") {
+  const raw = String(householdId ?? "").trim();
+  const bare = raw.replace(/^\{([\s\S]*)\}$/, "$1").replace(/-/g, "");
+  if (!/^[0-9a-fA-F]{32}$/.test(bare)) return raw;
+  const hex = bare.toLowerCase();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// V22.9.154 재검토 #27: 삭제를 시작하지 않은 까닭을 셋으로 가른다 — 한 번에 읽을 수 있는 줄 수(참여자·첫 기록 표식이 1,000줄을 넘음, row_limit_exceeded),
+// 지울 범위(이어진 단톡방·가져오기 기록이 1,000개를 넘음, household_purge_scope_too_large — 앱과 삭제 함수 둘 다 낸다), 이 요청의 저장소 호출 몫
+// (household_purge_too_large·호출 전 몫 부족). 셋 모두 가계부를 지우기 전에 멈춘 것이다. 셋이 아니면 ""(부르는 쪽의 예전 판정 — 진행 중 가져오기·결과 모름·실패).
+function householdPurgeRefusalCodeV229154(err) {
+  const message = String(err?.message || "");
+  const code = String(err?.code || "");
+  if (/household_purge_scope_too_large/.test(`${message} ${safeError(err)}`)) return "household_delete_scope_too_large";
+  if (message === "household_purge_too_large" || code === "supabase_subrequest_budget_before_dispatch" || (code === "row_limit_exceeded" && err?.budget)) return "household_delete_too_large";
+  if (code === "row_limit_exceeded") return "household_delete_rows_too_many";
+  return "";
+}
+
+// V22.9.154 재검토 #5·#8: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:<사용자>)과 이 가계부를 가리키는 카카오톡 본인 확인 줄을 고르는 PostgREST
+// or 식(한 번의 DELETE). 큰따옴표로 감싼 값 안의 와일드카드는 * 가 아니라 % 로 보낸다(저장소 규칙 — admin/supporters-admin.js: 따옴표 안에서도 * 가 % 로
+// 바뀌는지 공식 문서로 확인되지 않았다). 두 접두와 번호([A-Za-z0-9-] 만 — 부르는 쪽이 확인)에는 _ 가 없어 LIKE 의 한 글자 와일드카드로 읽힐 글자가 없다.
+function householdScreenRowsLogicV229154(hid = "") {
+  return [
+    ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
+    roomReauthHouseholdRowsLogicV229154(hid),
+  ].filter(Boolean).join(",");
+}
+
+// V22.9.154 재검토 #6·#8: 지운 가계부를 가리키는 줄의 정리(가계부 잠금 밖) — 삭제 직후(purgeHouseholdData)와 관리 화면 ‘남은 줄 정리’
+// (cleanupDeletedHouseholdLeftoversV229154)가 같은 단계·같은 조건으로 쓴다. 지우지 못한 단계는 pending(Set)에 이름을 더하고 운영 사건을 남긴다(삭제는 이미
+// 끝났으니 던지지 않는다). 호출: 화면 기억·본인 확인 1 + 권한 줄 1 + 방 연결 조회 1(+ 남은 방마다 약 10) + 1:1 선택 조회 1(+ 비우기 1) — 예전 삭제 뒤 정리와 같다.
+// 방 연결은 이 가계부를 가리키는 줄을 모두 다시 읽어 지우므로, 끝까지 지웠으면 앞서(잠금 안에서) 실패한 방 연결 정리도 끝난 것이다.
+async function sweepDeletedHouseholdRowsV229154(env, hid = "", pending = new Set(), path = "/my/household/delete") {
+  if (/^[A-Za-z0-9-]+$/.test(hid)) {
+    try { await supabase(env, `/rest/v1/accountbook_settings?or=(${householdScreenRowsLogicV229154(hid)})`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+    catch (error) { pending.add("screen_rows"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+    // V22.9.43: 가계부마다 하나인 구성원 권한 줄도 지운다(소유자 사용자 ID 가 남지 않게).
+    try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(memberPolicySettingsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+    catch (error) { pending.add("member_policy"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+  }
+  // Relational data is already committed atomically. External lookup mappings
+  // are cleaned afterwards and never make the successful deletion look failed.
+  // V22.9.76 감사 G-2: 방 연결은 잠금 안에서 이미 지웠다. 그사이 새로 연결된 방만 한 번의 조회로 찾아 정리한다
+  // (예전에는 모든 방의 연결 행 5,000줄과 옛 연결표를 다시 읽고 방마다 잠금을 잡았다).
+  try {
+    const late = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${hid}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 });
+    for (const row of late) {
+      const link = normalizeKakaoGroupLinkItem(row.value);
+      if (link?.household_id !== hid) continue;
+      // 방 하나를 정리하는 데 약 10회, 뒤의 선택 정리와 잠금 해제에 3회가 든다. 모자라면 남겨 두고 기록만 한다.
+      const budget = env.__AB_DB_BUDGET;
+      if (budget && budget.limit - budget.used < 14) throw new Error("household_link_cleanup_budget");
+      await removeKakaoGroupLink(env, link.group_key, { expectedHouseholdId: hid });
+    }
+    pending.delete("group_links");
+  } catch (err) {
+    pending.add("group_links");
+    rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household link cleanup pending" });
+  }
+  // V22.9.37 감사 H5: 참여자마다 선택 상태를 읽고 지우던 왕복(참여자 수에 비례)을 조회 한 번·upsert 한 번으로 줄인다.
+  // purge RPC 가 같은 행을 지우므로 여기서는 늦게 남은 행만 비운다.
+  try {
+    const selections = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_selected_household_v2251:*")}&value=eq.${encodeURIComponent(hid)}&select=key&order=key.asc`, { maxRows: 1000 });
+    if (selections.length) {
+      await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(selections.map((row) => ({ key: String(row.key || ""), value: "" }))),
+      });
+    }
+  } catch (err) {
+    pending.add("kakao_selection");
+    rememberOpsEvent({ kind: "household_selection_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household selection cleanup pending" });
+  }
+  return pending;
+}
+
+// 정리가 남았으면 운영 사건 하나에 가계부 번호(label — 운영 사건의 상세는 uuid 를 가리므로 따로 둔다)와 남은 단계 이름을 남긴다. 사용자 ID 는 남기지 않는다
+// (V22.9.43 — 지운 가계부의 사용자 ID 를 남기지 않는다). 운영자는 이 번호로 관리 화면 /admin/households/<번호> 를 열어 ‘남은 줄 정리’ 를 누른다.
+function rememberHouseholdCleanupPendingV229154(hid = "", steps = [], path = "/my/household/delete") {
+  if (!steps.length) return;
+  rememberOpsEvent({ kind: "household_cleanup_pending", severity: "warn", path, method: "POST", label: `가계부 ${hid}`, detail: `steps ${steps.join(",")}` });
+}
+
+// V22.9.154 재검토 #6·#8: 이미 지운 가계부의 남은 줄을 다시 정리한다(관리 화면 ‘남은 줄 정리’ — admin/admin-console-v229154.js). 가계부가 아직 있거나 있는지
+// 읽지 못하면 아무것도 지우지 않는다(있는 가계부의 줄은 삭제만 지운다). 단계는 삭제 뒤 정리와 같은 조건(이 가계부를 가리키는 줄만)이고 다시 해도 되는 일이다.
+// 돌려주는 값: { status, cleanupPending } — status 는 invalid(번호 꼴이 아님)·exists(가계부가 있음)·unreadable(있는지 읽지 못함)·done(정리함), cleanupPending 은
+// done 일 때 아직 남은 단계 이름(다 지웠으면 빈 배열 — 삭제 결과와 같은 이름). 호출: 확인 1 + 카드 목표 1 + 처리 기록 1 + 옛 연결표 3(+저장 1) + 위 정리 4
+// (+ 남은 방마다 약 10 — 몫이 모자라면 남기고 group_links) = 남은 줄이 없으면 10회로 한 요청의 한도(50회) 안이다.
+async function cleanupDeletedHouseholdLeftoversV229154(env, householdId = "", options = {}) {
+  const hid = canonicalHouseholdIdV229154(householdId);
+  if (!/^[A-Za-z0-9-]+$/.test(hid)) return { status: "invalid", cleanupPending: [] };
+  const path = String(options.opsPath || "/admin/households/clear-logs");
+  let rows;
+  try { rows = await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id&limit=1`, { method: "GET" }); }
+  catch (_) { return { status: "unreadable", cleanupPending: [] }; }
+  if (!Array.isArray(rows)) return { status: "unreadable", cleanupPending: [] };
+  if (rows.length) return { status: "exists", cleanupPending: [] };
+  const pending = new Set();
+  try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(cardTargetsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+  catch (error) { pending.add("card_targets"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+  // 관리 처리 기록 줄(값에 참여자 사용자 ID) — 삭제가 잠금 안에서 지우는 것과 같은 조건.
+  try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`admin_log_v229154:${hid}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
+  catch (error) { pending.add("admin_logs"); rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path, method: "POST", detail: safeError(error) }); }
+  // 옛 연결표(방 키 → 가계부)에서 이 가계부를 가리키는 항목 — 삭제가 잠금 안에서 고치는 것과 같다. 고칠 것이 없으면 저장하지 않는다.
+  try {
+    await withSettingsRmwLease(env, "settings-rmw:kakao_group_links", async ({ assertFresh }) => {
+      const map = await fetchLegacyKakaoGroupLinkMap(env, true);
+      const stale = Object.keys(map).filter((key) => String(map[key]?.household_id || "") === hid);
+      if (!stale.length) return;
+      for (const key of stale) delete map[key];
+      assertFresh();
+      await saveSettingValue(env, kakaoGroupLinksSettingsKey(), JSON.stringify(map));
+    });
+  } catch (error) { pending.add("legacy_group_links"); rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household link cleanup pending" }); }
+  await sweepDeletedHouseholdRowsV229154(env, hid, pending, path);
+  const cleanupPending = [...pending];
+  rememberHouseholdCleanupPendingV229154(hid, cleanupPending, path);
+  return { status: "done", cleanupPending };
+}
+
 // V22.9.154 관리 화면(Codex 처음 검토 P1): options.expectedName 을 주면 되돌릴 수 없는 일(표식·삭제)을 하기 전에, 가계부 잠금 안에서 지금 이름을 다시 읽어
 // 그 값과 똑같을 때만 지운다(다르면 household_delete_name_changed). 관리 화면의 이름 바꾸기도 같은 가계부 잠금을 잡으므로 확인과 삭제 사이에 끼지 못한다.
+// V22.9.154 재검토 #6·#8: 돌려주는 값에 cleanupPending(지우지 못한 정리 단계 이름 — 다 지웠으면 빈 배열)을 담는다. 삭제는 끝났으니 정리 실패로 던지지 않고,
+// 부르는 쪽이 ‘삭제했지만 남은 줄이 있다’ 로 알린다(사용자: household_deleted_cleanup_pending, 관리 화면: 남은 줄 정리 단추). options.opsPath 는 운영 사건의 경로.
 async function purgeHouseholdData(env, householdId = "", options = {}) {
-  const hid = String(householdId || "").trim();
+  // V22.9.154 재검토 #7: 첫 잠금(가져오기 잠금) 전에 표준 번호로 바꾼다 — 사용자 삭제·관리 화면·예전 관리자 화면이 모두 같은 잠금·같은 줄을 정리한다.
+  const hid = canonicalHouseholdIdV229154(householdId);
   if (!hid) throw new Error("household_id_required");
   const lease = await claimOperationLease(env, { key: `transaction-import:${hid}`, owner: operationLeaseOwner("household-import-purge"), leaseSeconds: 60 });
   if (!lease.acquired) throw new Error("household_import_busy");
@@ -467,6 +609,9 @@ async function purgeHouseholdData(env, householdId = "", options = {}) {
 async function purgeHouseholdDataWithImportLease(env, householdId, importLease, options = {}) {
   const hid = String(householdId || "").trim();
   if (!hid) throw new Error("household_id_required");
+  // V22.9.154 재검토 #6·#8: 삭제(RPC) 뒤 지우지 못한 정리 단계 이름. 운영 사건의 경로는 부르는 화면(사용자 삭제·관리 화면·예전 관리자 화면)을 따른다.
+  const opsPath = String(options.opsPath || "/my/household/delete");
+  const pending = new Set();
   const readPurgeScope = async () => {
     const [members, markers, roomRows, linkRows, legacy] = await Promise.all([
       fetchPostgrestRows(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(hid)}&select=user_id&order=user_id.asc`, { maxRows: 1000 }),
@@ -526,21 +671,22 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
       if (!summary?.deleted) throw new Error("household_delete_not_confirmed");
       // New settings are cleaned under the same lease that guards their writers.
       try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(cardTargetsKey(hid))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
-      catch (error) { rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path: "/my/household/delete", method: "POST", detail: safeError(error) }); }
+      catch (error) { pending.add("card_targets"); rememberOpsEvent({ kind: "household_preference_cleanup_pending", severity: "warn", path: opsPath, method: "POST", detail: safeError(error) }); }
       // V22.9.154: 관리 화면의 처리 기록 줄(admin_log_v229154:<가계부>:<시각> — 값에 참여자 사용자 ID)도 같은 잠금 안에서 지운다. 관리 화면은 기록을 이 가계부
       // 잠금 안에서만 쓰므로(admin/admin-console-v229154.js) 지운 뒤에 늦게 생기는 줄이 없다. 실패하면 운영 사건(정리 남음)으로 남긴다(호출 몫은 예전과 같다 — 옮겼을 뿐).
       if (/^[A-Za-z0-9-]+$/.test(hid)) {
         try { await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`admin_log_v229154:${hid}:*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); }
-        catch (error) { rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: "/my/household/delete", method: "POST", detail: safeError(error) }); }
+        catch (error) { pending.add("admin_logs"); rememberOpsEvent({ kind: "admin_log_cleanup_pending", severity: "warn", path: opsPath, method: "POST", detail: safeError(error) }); }
       }
       // V22.9.76 감사 G-2: 방 연결 행은 이미 잡은 방 잠금 안에서 한 번에 지운다. 값에 이 가계부가 적힌 행만 지우므로
       // 그사이 다른 가계부로 다시 연결된 방은 건드리지 않는다. 실패해도 삭제는 이미 끝났으니 기록만 남긴다
       // (남은 연결은 그 방의 다음 메시지가 가계부 없음을 보고 지운다).
-      const linkCleanupPending = () => rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path: "/my/household/delete", method: "POST", detail: "deleted household link cleanup pending" });
+      // V22.9.154 재검토 #6·#8: 실패한 단계 이름을 남긴다 — 방 연결 줄(group_links)은 아래 늦은 연결 정리가 이 가계부를 가리키는 줄을 모두 다시 읽어 지우면 풀린다.
+      const linkCleanupPending = (step) => { pending.add(step); rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path: opsPath, method: "POST", detail: "deleted household link cleanup pending" }); };
       if (current.linkKeys.length) {
         try {
           await supabase(env, `/rest/v1/accountbook_settings?key=in.(${current.linkKeys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&value=like.${encodeURIComponent(`*${hid}*`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
-        } catch (error) { linkCleanupPending(); }
+        } catch (error) { linkCleanupPending("group_links"); }
       }
       if (current.legacyKeys.length) {
         try {
@@ -552,7 +698,7 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
             assertFresh(); mapFresh();
             await saveSettingValue(env, kakaoGroupLinksSettingsKey(), JSON.stringify(map));
           });
-        } catch (error) { linkCleanupPending(); }
+        } catch (error) { linkCleanupPending("legacy_group_links"); }
       }
       return { summary: { ...summary, importCleanupPending: false }, affectedMembers: current.members };
     }));
@@ -567,54 +713,15 @@ async function purgeHouseholdDataWithImportLease(env, householdId, importLease, 
     }
   }
   if (!purge) throw new Error("household_delete_not_confirmed");
-  if (/^[A-Za-z0-9-]+$/.test(hid)) {
-    // V22.9.154: 관리 화면의 처리 기록 줄은 위 잠금 안에서 지웠다(삭제와 함께).
-    // V22.9.154 통합: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:*)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(auth/room-reauth.js —
-    // 사용자 ID·가계부 번호가 든 줄, Codex 처음 검토 P1)을 한 번의 DELETE(PostgREST or 식)로 지운다. 따로 지우면 호출이 둘 늘어 방 6개에 이어진 가계부를
-    // 지우지 못했다(V22.9.153 은 6개까지). 실패해도 삭제는 끝났으니 기록만 남긴다(남은 본인 확인 줄은 10분 뒤 쓸 수 없고 다음 시작의 묵은 줄 정리가 지운다).
-    const leftoverLogic = [
-      ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:*`))}`),
-      roomReauthHouseholdRowsLogicV229154(hid),
-    ].filter(Boolean).join(",");
-    try { await supabase(env, `/rest/v1/accountbook_settings?or=(${leftoverLogic})`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
-    catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
-    // V22.9.43: 가계부마다 하나인 구성원 권한 줄도 지운다(소유자 사용자 ID 가 남지 않게).
-    try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(memberPolicySettingsKey(hid))}`, {method:"DELETE",headers:{Prefer:"return=minimal"}}); }
-    catch(error) { rememberOpsEvent({kind:"household_preference_cleanup_pending",severity:"warn",path:"/my/household/delete",method:"POST",detail:safeError(error)}); }
-  }
-
-  // Relational data is already committed atomically. External lookup mappings
-  // are cleaned afterwards and never make the successful deletion look failed.
-  // V22.9.76 감사 G-2: 방 연결은 잠금 안에서 이미 지웠다. 그사이 새로 연결된 방만 한 번의 조회로 찾아 정리한다
-  // (예전에는 모든 방의 연결 행 5,000줄과 옛 연결표를 다시 읽고 방마다 잠금을 잡았다).
-  try {
-    const late = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${hid}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 });
-    for (const row of late) {
-      const link = normalizeKakaoGroupLinkItem(row.value);
-      if (link?.household_id !== hid) continue;
-      // 방 하나를 정리하는 데 약 10회, 뒤의 선택 정리와 잠금 해제에 3회가 든다. 모자라면 남겨 두고 기록만 한다.
-      const budget = env.__AB_DB_BUDGET;
-      if (budget && budget.limit - budget.used < 14) throw new Error("household_link_cleanup_budget");
-      await removeKakaoGroupLink(env, link.group_key, { expectedHouseholdId: hid });
-    }
-  } catch (err) {
-    rememberOpsEvent({ kind: "household_group_link_cleanup_failed", severity: "warn", path: "/my/household/delete", method: "POST", detail: "deleted household link cleanup pending" });
-  }
-  // V22.9.37 감사 H5: 참여자마다 선택 상태를 읽고 지우던 왕복(참여자 수에 비례)을 조회 한 번·upsert 한 번으로 줄인다.
-  // purge RPC 가 같은 행을 지우므로 여기서는 늦게 남은 행만 비운다.
-  try {
-    const selections = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_selected_household_v2251:*")}&value=eq.${encodeURIComponent(hid)}&select=key&order=key.asc`, { maxRows: 1000 });
-    if (selections.length) {
-      await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(selections.map((row) => ({ key: String(row.key || ""), value: "" }))),
-      });
-    }
-  } catch (err) {
-    rememberOpsEvent({ kind: "household_selection_cleanup_failed", severity: "warn", path: "/my/household/delete", method: "POST", detail: "deleted household selection cleanup pending" });
-  }
-  return { ...safeObject(purge.summary), affectedMembers: purge.affectedMembers.length };
+  // V22.9.154: 관리 화면의 처리 기록 줄은 위 잠금 안에서 지웠다(삭제와 함께).
+  // V22.9.154 통합: 화면 기억 줄 둘(cursor:v1·home-layout:v1)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(auth/room-reauth.js — 사용자 ID·가계부 번호가 든 줄,
+  // Codex 처음 검토 P1)을 한 번의 DELETE(PostgREST or 식)로 지운다. 따로 지우면 호출이 둘 늘어 방 6개에 이어진 가계부를 지우지 못했다(V22.9.153 은 6개까지).
+  // 이어서 권한 줄·늦게 생긴 방 연결·1:1 선택을 정리한다. 실패해도 삭제는 끝났으니 던지지 않고 단계 이름을 남긴다(재검토 #6·#8 — sweepDeletedHouseholdRowsV229154,
+  // 관리 화면 ‘남은 줄 정리’ 와 같은 함수). 호출 수는 예전과 같다(운영 사건은 메모리에만 남는다).
+  await sweepDeletedHouseholdRowsV229154(env, hid, pending, opsPath);
+  const cleanupPending = [...pending];
+  rememberHouseholdCleanupPendingV229154(hid, cleanupPending, opsPath);
+  return { ...safeObject(purge.summary), affectedMembers: purge.affectedMembers.length, cleanupPending };
 }
 
 async function handleMyHouseholdDelete(request, env) {
@@ -646,12 +753,15 @@ async function handleMyHouseholdDelete(request, env) {
   }
   try {
     const result = await purgeHouseholdData(env, householdId);
-    const message = result.importCleanupPending ? "household_deleted_import_cleanup_pending" : "household_deleted";
+    // V22.9.154 재검토 #6·#8: 삭제 뒤 정리가 남았으면 ‘삭제했지만 일부 정리 항목을 지우지 못했다’ 로 알린다(운영 사건에 가계부 번호가 남는다).
+    const message = result.importCleanupPending ? "household_deleted_import_cleanup_pending" : result.cleanupPending?.length ? "household_deleted_cleanup_pending" : "household_deleted";
     return redirectResponseWithCookies(`/my/households?month=${encodeURIComponent(month)}&msg=${message}`, [clearHouseholdDeleteReauthCookie()]);
   } catch (err) {
     rememberOpsEvent({ kind: "household_delete_failed", severity: "error", path: "/my/household/delete", method: "POST", detail: safeError(err) });
     const detail = String(err?.message || "");
-    return redirectResponse(addQueryToUrl(back, { err: /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : detail === "household_purge_too_large" ? "household_delete_too_large" : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed" }));
+    // V22.9.154 재검토 #27: 시작하지 않은 까닭(줄 수·범위·호출 몫)을 갈라 알린다.
+    const refusal = householdPurgeRefusalCodeV229154(err);
+    return redirectResponse(addQueryToUrl(back, { err: /^(household_import_pending|household_import_busy)$/.test(detail) ? detail : refusal ? refusal : isUncertainStorageWrite(err) ? "db_write_unknown" : "household_delete_failed" }));
   }
 }
 
@@ -817,8 +927,10 @@ async function handleMyPage(request, env, url) {
 }
 // @build:exports-start
 export {
+  canonicalHouseholdIdV229154, cleanupDeletedHouseholdLeftoversV229154,
   createHouseholdForUserV229104, handleMyCreate, handleMyHouseholdDelete, handleMyHouseholdLeave,
   handleMyHouseholdUpdate, handleMyHouseholdsPage, handleMyJoin, handleMyPage,
-  householdJoinFeedback, householdPageMessage, purgeHouseholdData, removeMemberAlias,
+  householdJoinFeedback, householdPageMessage, householdPurgeRefusalCodeV229154, purgeHouseholdData,
+  removeMemberAlias,
 };
 // @build:exports-end
