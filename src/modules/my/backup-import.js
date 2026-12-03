@@ -256,6 +256,8 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   delete row._import_warnings;
   delete row._import_needs_confirmation;
   let errorCode = "";
+  // V22.9.153 (Codex 처음 검토 P1): 지출자 칸이 자리 말(‘이전 구성원’·‘미지정’·‘…(나간 구성원)’)인 행 — 중복 판정이 이 행을 누구의 기록과도 맞추지 않게 표시한다.
+  let placeholderRow = false;
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
@@ -307,12 +309,20 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
         needsConfirmation = true;
       }
     } else if (placeholder) {
-      // V22.9.153: 이름이 같은 분(가져오는 분 자신은 빼고, 이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
-      const namesakes = people([...matches, ...legacyMatches]).filter((member) => String(member?.user_id || "") !== String(userId));
+      // V22.9.153: 이름이 같은 분(이 판 전 규칙의 이름표 포함)이 있으면 그분 앞으로 정하지 않았다는 것을 그분 이름과 함께 알린다.
+      // V22.9.153 (Codex 처음 검토 P3): 가져오는 분 자신도 이름이 같으면 그렇게 적는다 — 예전에는 자신을 빼고 세어, 닉네임이 ‘미지정’ 인 분이 자기 파일을
+      // 가져와도 ‘지금 참여자와 이어지지 않아’ 라고 했다(이름은 같지만 파일만으로는 누구의 기록인지 알 수 없는 경우다).
+      const sameName = people([...matches, ...legacyMatches]);
+      const self = sameName.some((member) => String(member?.user_id || "") === String(userId));
+      const namesakes = sameName.filter((member) => String(member?.user_id || "") !== String(userId));
+      const shown = spender.slice(0, 40);
       warnings.push(namesakes.length
-        ? `지출자가 ‘${spender.slice(0, 40)}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 그분 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
-        : `지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
+        ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. ${self ? "가져오는 분과 " : ""}${namesakes.map(nameOf).join("·")} 님의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 ${self ? `${namesakes.map(nameOf).join("·")} 님` : "그분"} 앞으로 정하지 않았습니다. 확인 후 저장하세요.`
+        : self
+          ? `지출자가 ‘${shown}’이라 누구의 기록인지 알 수 없어 가져오는 분 이름으로 저장합니다. 가져오는 분의 이름(업데이트 전 이름 포함)과 같지만, 백업 파일의 이 말은 내보낼 때 참여자가 아니던 분(나간 분·지출자 없음)을 뜻하기도 해 파일만으로는 가져오는 분의 기록인지 알 수 없습니다. 확인 후 저장하세요.`
+          : `지출자가 ‘${shown}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
+      placeholderRow = true;
       spender = "";
     } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
       errorCode = "invalid_spender";
@@ -334,6 +344,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     row_number: Number(entry.row_number || 0),
     source_location: entry.source_location,
     spender_explicit: !!spender && !errorCode,
+    ...(placeholderRow ? { spender_placeholder: true } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -417,16 +428,33 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
-  return { consume(row, explicitSpender = false) {
+  const find = (row, explicitSpender) => {
     const value = normal(row);
-    const other = (groups.get(key(row)) || []).find(item => {
+    return (groups.get(key(row)) || []).find(item => {
       if (used.has(String(item.row.id)) || explicitSpender && String(item.row.user_id) !== String(row.user_id)) return false;
       const known = item.normal || (item.normal = normal(item.row));
       return value.raw && value.raw === known.raw || value.basic === known.basic;
     });
+  };
+  return { consume(row, explicitSpender = false) {
+    const other = find(row, explicitSpender);
     if (!other) return null;
     used.add(String(other.row.id)); return other.row;
+  },
+  // V22.9.153 (Codex 처음 검토 P1): 맞는 기록을 차지하지 않고 보기만 한다 — 지출자를 알 수 없는 행(자리 말)은 중복으로 빼지 않고 ‘같은 기록이 있다’ 고만 알린다.
+  peek(row) {
+    const other = find(row, false);
+    return other ? other.row : null;
   } };
+}
+
+// V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행과 날짜·구분·금액·내용이 같은 기록이 가계부에 이미 있을 때 그 행에 붙이는 안내(그 기록의 지출자도 적는다).
+function myImportPlaceholderDuplicateNoteV229153(similar = {}, userId = "", memberLookup = new Map()) {
+  const owner = String(similar?.user_id || "");
+  const label = !owner ? "지출자가 없는 기록"
+    : owner === String(userId) ? "가져오는 분의 기록"
+      : memberLookup.labels?.[owner] ? `‘${String(memberLookup.labels[owner]).slice(0, 40)}’ 님의 기록` : "지금 참여자가 아닌 분의 기록";
+  return `날짜·구분·금액·내용이 같은 기록(${label})이 이미 있어 중복일 수 있습니다. 지출자를 알 수 없는 행이라 중복으로 빼지 않았습니다. 같은 기록이면 선택하지 말고, 다른 기록일 때만 선택해 저장하세요.`;
 }
 
 function importedRowDuplicate(candidates, row, exact = true) {
@@ -719,7 +747,8 @@ async function handleMyImport(request, env) {
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION });
         continue;
       }
-      if (skipDuplicates && matcher.consume(row, entry.spender_explicit === true)) {
+      // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
+      if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push(importRejection("duplicate", entry.row_number, entry.raw));
@@ -944,7 +973,14 @@ async function handleMyImport(request, env) {
     const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
     if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
-    const matched = savedBefore || (skipDuplicates && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
+    // 때만 자동으로 뺀다. 내용만 같은 기록은 누구의 것이든 맞출 수 있어 — 예전에는 다른 사람의 같은 거래와 맞춰 확인 화면에 오기 전에 빠졌다 — 중복 ‘후보’로
+    // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
+    const matched = savedBefore || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    if (!matched && skipDuplicates && prepared.spender_placeholder) {
+      const similar = matcher.peek(prepared.row);
+      if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
+    }
     if (matched) {
       if (mappingProtocol && matched.source_user_key === prepared.row.source_user_key && myImportStoredValue({ ...prepared.row, id: matched.id }) !== myImportStoredValue(matched)) {
         const conflict = { ...importRejection("write_failed", entry.row_number, entry.raw), source_location: entry.source_location };
