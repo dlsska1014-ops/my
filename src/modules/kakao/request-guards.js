@@ -1567,6 +1567,110 @@ function kakaoGuardFractionDateV229131(text, rows) {
   return null;
 }
 
+// V22.9.153: 점검(2026-12-02) 1·3·11번 — 지금도 틀리게 저장되는 꼴 다섯 가지를 저장하지 않고 되묻는다. 읽는 규칙은 넓히지 않고 글이 아래 꼴과 꼭 맞을 때만 묻는다
+// (그 밖의 말은 예전처럼 저장한다). 셈을 대신하거나 날을 골라 저장하지 않고, 실제 금액·날짜를 다시 보내 달라고만 한다.
+//  not_done — 마지막 금액 바로 뒤가 (조사·‘아직’ 같은 말 하나 +) 하지 않았다는 서술어뿐이다(‘점심 9000원 결제 안 했어’·‘운동화 80000원 사지 않았어’·
+//    ‘관리비 15만원 아직 안 냈어’). 금액과 그 말 사이에 다른 말이 끼거나(‘다이소 1만 2백원 ㅋㅋ 별거 안 샀는데’), 뒤에 말이 이어지거나(‘9000원 결제 안 하고 현금으로 냄’),
+//    앞날 기록(‘내일 관리비 15만원 아직 안 냈어’ — 미리 적어 두는 말)이면 보지 않는다. ‘안 먹었어’ 처럼 돈이 오가는 말이 아닌 서술어도 보지 않는다.
+//  two_dates — 한 기록의 원문에서 금액보다 앞에 서로 다른 날을 뜻하는 날짜 말이 둘 있다(‘어제 본 신발 오늘 8만원에 샀어’ — 해석기는 앞의 ‘어제’ 를 쓴다).
+//    날짜 말은 해석기(client/shared-input-parsers.js quickInputDate)와 같은 낱말·같은 경계로 찾는다(‘어제도’ 는 날짜 말이 아니다). 금액 뒤의 날짜 말
+//    (‘어제 넷플 17000원 결제됨 … 내일 꼭 해야지’)과 줄·쉼표로 나뉜 기록(‘어제 커피 4500 오늘 택시 8000’ — 기록마다 날짜 말 하나)은 예전처럼 저장한다.
+//  intent — 금액 바로 뒤(낱말 하나까지 건너)가 ‘…려다(가)·려던·려고 했’ 이다(‘10만원 보내려다가 1만원만 보냈어’ — 하려던 금액까지 기록이 됐다).
+//    ‘올려다 주셔서’·‘내려다 봄’ 처럼 뒤에 주다·보다가 붙은 말은 아니다. 금액이 그 말 뒤에 오는 기록(‘커피 사려다 편의점에서 3000원’)은 그대로 저장한다.
+//  repeat — 금액 바로 뒤가 ‘씩 + 두 번·3회’ 다(‘7천원씩 두 번 결제’ — 한 번 값만 저장됐다). 할부(‘3만원씩 12회 할부’)는 보지 않는다.
+//    ‘번’ 은 세는 말 표(KAKAO_GUARD_QTY_*)에 넣지 않는다 — ‘3번 출구’ 처럼 번호로도 쓰인다. ‘씩’ 바로 뒤의 횟수만 본다.
+//  list_price — 할인 전 가격이 기록이 됐다: ‘짜리’·‘정가’·‘원래’ 가 붙은 금액 뒤에 할인 말과 (퍼센트·반값이나 다른 금액)이 오거나(‘12만원짜리 운동화 50% 할인해서 샀어’·
+//    ‘정가 39000원짜리 티셔츠 할인해서 27300원에 삼’), 금액 바로 뒤에 ‘20% 할인’·‘반값’ 이 붙었고(‘운동화 12만원 50% 할인해서 샀어’) 그 금액이 기록일 때.
+//    할인 말 뒤에 적은 금액(‘50% 할인해서 운동화 6만원에 샀어’·‘20%할인 받아서 신발 79000’)은 낸 값이라 그대로 저장한다. ‘반값택배’ 는 할인 말이 아니다.
+const KAKAO_GUARD_NOT_DONE_DEAL_V229153 = "결제|계산|구매|구입|주문|이체|송금|지불|납부|입금";
+const KAKAO_GUARD_NOT_DONE_END_V229153 = "(?:어|어요|다|음|습니다|지|죠|네|네요|는데|는데요|어용|엉|당)?";
+const KAKAO_GUARD_NOT_DONE_V229153 = new RegExp(String.raw`^원?\s?(?:은|는|을|를|도|이|가)?(?:\s?(?:아직도?|일단|결국|끝내|그냥|아예|전혀|절대|차마))?\s?(`
+  + String.raw`(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:은|는|을|를|도|이|가)?\s?(?:안|못)\s?(?:했${KAKAO_GUARD_NOT_DONE_END_V229153}|함|됐${KAKAO_GUARD_NOT_DONE_END_V229153}|됨|되었${KAKAO_GUARD_NOT_DONE_END_V229153})`
+  + String.raw`|(?:안|못)\s?(?:샀|냈|썼|보냈|긁었|시켰|질렀|사\s?먹었)${KAKAO_GUARD_NOT_DONE_END_V229153}|(?:안|못)\s?(?:삼|냄|씀|보냄|긁음|시킴|지름|사\s?먹음)`
+  + String.raw`|(?:사|내|쓰|보내|긁|시키|지르|사\s?먹|(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:을|를|은|는|도)?\s?하)지\s?(?:않았${KAKAO_GUARD_NOT_DONE_END_V229153}|못했${KAKAO_GUARD_NOT_DONE_END_V229153}|않음|못함))$`);
+function kakaoGuardNotDoneV229153(text, rows, today) {
+  if (rows.some((row) => String(row.transaction_date || "") > today)) return "";
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  let last = null;
+  for (const span of kakaoGuardMoneySpansV229126(t)) if (span.money) last = span;
+  if (!last) return "";
+  const tail = kakaoGuardTrimTailV229120(kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(t.slice(last.end))));
+  const m = tail.match(KAKAO_GUARD_NOT_DONE_V229153);
+  return m ? m[1].replace(/\s/g, " ").trim() : ""; // 꼴 안의 빈칸은 한 칸씩이다(위 정규식의 \s?) — 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다
+}
+// V22.9.153: quickInputDate 의 날짜 말·경계와 같다(그 함수는 화면 자산에도 실려 고치지 않고 여기 옮겨 적는다 — 그쪽 목록이 바뀌면 함께 바꾼다).
+const KAKAO_GUARD_DAY_WORD_V229153 = /(?:^|\s)(그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))/g;
+const KAKAO_GUARD_DAY_SHIFT_V229153 = { 그끄저께: -3, 그끄제: -3, 엊그저께: -2, 엊그제: -2, 그저께: -2, 그제: -2, 어젯밤: -1, 엊저녁: -1, 어제: -1, 전날: -1, 내일: 1, 모레: 2 };
+function kakaoGuardTwoDatesV229153(text, rows, today) {
+  for (const row of rows) {
+    const source = typeof row?.raw_text === "string" ? row.raw_text : rows.length === 1 ? String(text || "") : "";
+    if (!source) continue;
+    const n = normalizeText(source); // 해석기(extractDate)가 날짜 말을 찾는 글과 같게 고른다
+    let moneyAt = -1;
+    for (const span of kakaoGuardMoneySpansV229126(n)) if (span.money) moneyAt = span.start;
+    if (moneyAt < 0) continue;
+    const seen = new Map();
+    for (const m of n.matchAll(KAKAO_GUARD_DAY_WORD_V229153)) {
+      if (m.index + m[0].length - m[1].length >= moneyAt) break;
+      const shift = KAKAO_GUARD_DAY_SHIFT_V229153[m[1]] || 0;
+      if (!seen.has(shift)) seen.set(shift, m[1]);
+    }
+    if (seen.size > 1) return [...seen].slice(0, 2).map(([shift, word]) => ({ word, date: kakaoGuardDateAfterV229120(today, shift) }));
+  }
+  return null;
+}
+// V22.9.153: 금액 자리 바로 뒤에서만 맞춰 보는 꼴은 끈끈이(y) 정규식으로 그 자리에서 한 번만 본다. ‘뒤 어딘가에 있다’ 는 마지막 자리 하나로 안다
+// (금액 자리마다 글 끝까지 다시 훑지 않는다 — 판정 시간이 길이에 비례).
+const KAKAO_GUARD_INTENT_AT_V229153 = /원?\s?(?:을|를|은|는|도|만|으로|로)?\s?(?:[가-힣A-Za-z]{1,8}\s)?([가-힣]{0,6}(?:려다가?|려던|려고\s?(?:했|하다가?|하던)|려구\s?(?:했|하다가?)|려\s?했))(?![가-힣]{0,2}\s?(?:보|봤|봄|본|주|줘|줌|준|줬|드|놓))/y;
+const KAKAO_GUARD_REPEAT_AT_V229153 = /원?\s?씩\s?((?:두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\d)\s?(?:번|회|차례))(?!\s?째)/y;
+const KAKAO_GUARD_PCT_OFF_V229153 = String.raw`(?:\d{1,2}(?:\.\d)?\s?(?:%|퍼센트|프로|퍼)\s?(?:할인|세일|디씨|DC|off|오프(?!라인))|(?:할인|세일)\s?\d{1,2}(?:\.\d)?\s?(?:%|퍼센트|프로)|반(?:값|액)(?:에|으로|이|이라)?(?![가-힣]))`;
+const KAKAO_GUARD_PCT_ALL_V229153 = new RegExp(KAKAO_GUARD_PCT_OFF_V229153, "gi");
+const KAKAO_GUARD_PCT_AT_V229153 = new RegExp(String.raw`원?\s?${KAKAO_GUARD_PCT_OFF_V229153}`, "iy");
+const KAKAO_GUARD_LIST_MARK_BEFORE_V229153 = /(?:정가|정상가|원가|원래|소비자가|출고가)\s?(?:는|은|가|이|도)?\s?$/;
+const KAKAO_GUARD_LIST_MARK_AT_V229153 = /원?\s?짜리/y;
+const KAKAO_GUARD_SALE_WORD_ALL_V229153 = /할인|세일|반값|반액|디씨/g;
+function kakaoGuardMoreV229153(text, rows) {
+  const raw = String(text || "").replace(/\r/g, "");
+  // 카드 승인 문자로 읽힌 기록은 보지 않는다(kakaoGuardMoreV229126 과 같은 조건).
+  if (rows.length === 1 && /승인/.test(raw) && (KAKAO_NOTICE_WEB_TAG_V229122.test(raw) || KAKAO_NOTICE_MASKED_NAME_V229122.test(raw) || KAKAO_GUARD_SMS_MARK_V229126.test(raw))) return null;
+  const t = kakaoGuardNormV229120(raw);
+  const spans = kakaoGuardMoneySpansV229126(t);
+  if (!spans.some((span) => span.like)) return null;
+  const ask = (kind, body) => ({ kind, text: body, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 });
+  const at = (re, pos) => { re.lastIndex = pos; return re.exec(t); };
+  // 붙어 쓴 금액(‘1만 2천원’)은 첫 자리부터 한 금액이다. 답에는 글에 적힌 그대로 보인다(단위 뒤 ‘원’ 까지). 묶음의 마지막 자리 뒤만 본다.
+  const head = (k) => { let j = k; while (j > 0 && spans[j - 1].like && kakaoGuardJoinedV229126(t, spans[j - 1], spans[j])) j -= 1; return j; };
+  const shown = (k) => { const s = t.slice(spans[head(k)].start, spans[k].end).trim(); return t[spans[k].end] === "원" ? s + "원" : s; };
+  const ends = [];
+  spans.forEach((span, k) => { if (span.like && !(k + 1 < spans.length && spans[k + 1].like && kakaoGuardJoinedV229126(t, span, spans[k + 1]))) ends.push(k); });
+  for (const k of ends) {
+    const intent = at(KAKAO_GUARD_INTENT_AT_V229153, spans[k].end);
+    if (intent) return ask("intent", `‘${intent[1]}’ 앞의 금액(${shown(k)})은 하려던 금액으로 보여서 저장하지 않았어요.\n실제로 쓰거나 보낸 금액만 다시 보내 주세요.\n예: 편의점 6800원`);
+  }
+  if (!/할부/.test(t)) {
+    for (const k of ends) {
+      const repeat = at(KAKAO_GUARD_REPEAT_AT_V229153, spans[k].end);
+      if (repeat) return ask("repeat", `‘${shown(k)}씩 ${repeat[1]}’처럼 같은 금액을 여러 번 낸 말로 보여서 저장하지 않았어요.\n모두 더한 금액으로 다시 보내 주세요.\n예: 버스비 2800원`);
+    }
+  }
+  const amounts = new Set(rows.map((row) => Number(row.amount)));
+  let saleAt = -1;
+  let pctAt = -1;
+  for (const m of t.matchAll(KAKAO_GUARD_SALE_WORD_ALL_V229153)) saleAt = m.index;
+  for (const m of t.matchAll(KAKAO_GUARD_PCT_ALL_V229153)) pctAt = m.index;
+  const lastEnd = ends[ends.length - 1];
+  for (const k of ends) {
+    const j = head(k);
+    if (!amounts.has(kakaoGuardSpanValueV229126(t, spans, j))) continue;
+    const end = spans[k].end;
+    const marked = !!at(KAKAO_GUARD_LIST_MARK_AT_V229153, end) || KAKAO_GUARD_LIST_MARK_BEFORE_V229153.test(t.slice(Math.max(0, spans[j].start - 12), spans[j].start));
+    if (at(KAKAO_GUARD_PCT_AT_V229153, end) || (marked && saleAt >= end && (pctAt >= end || lastEnd > k))) {
+      return ask("list_price", `할인 전 가격으로 보이는 금액(${shown(k)})이 기록으로 읽혀서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원`);
+    }
+  }
+  return null;
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate())) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -1579,6 +1683,16 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   const browse = [["오늘기록", "오늘기록"], ["이번달요약", "이번달요약"]];
   if (notRecord === "question") {
     return { kind: "question", text: "묻는 말로 보여서 기록하지 않았어요.\n쓴 돈을 적으려면 ‘커피 4500원’처럼 보내 주세요.\n내역은 아래 ‘오늘기록’·‘이번달요약’으로 볼 수 있어요.", quickReplies: browse };
+  }
+  // V22.9.153: 하지 않았다는 말(‘결제 안 했어’)과 한 기록의 날짜 말 둘(‘어제 본 … 오늘 …’)은 날짜·계획 안내보다 먼저 본다(더 분명한 신호다).
+  const notDone = kakaoGuardNotDoneV229153(text, rows, today);
+  if (notDone) {
+    return { kind: "not_done", text: `‘${notDone}’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`, quickReplies: browse };
+  }
+  const twoDates = kakaoGuardTwoDatesV229153(text, rows, today);
+  if (twoDates) {
+    const day = (ymd) => `${Number(ymd.slice(5, 7))}월 ${Number(ymd.slice(8, 10))}일`;
+    return { kind: "two_dates", text: `날짜로 보이는 말이 둘(‘${twoDates[0].word}’ ${day(twoDates[0].date)}, ‘${twoDates[1].word}’ ${day(twoDates[1].date)})이라 어느 날 기록인지 몰라 저장하지 않았어요.\n그날 날짜 하나만 넣어 다시 보내 주세요.\n예: 어제 편의점 3500원`, quickReplies: [["오늘기록", "오늘기록"]] };
   }
   const dateWord = kakaoGuardDateLeftV229120(text, rows, today);
   if (dateWord) {
@@ -1625,7 +1739,7 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
     const why = notRecord === "plan" ? "앞으로의 계획·목표로 보여서" : "다른 사람에게 들은 말로 보여서";
     return { kind: notRecord, text: `${why} 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`, quickReplies: browse };
   }
-  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows);
+  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardMoreV229153(text, rows);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
