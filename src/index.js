@@ -5609,7 +5609,7 @@ const PUBLIC_UPDATES_V229143 = Object.freeze([
     "카톡으로 ‘점심 9000원 결제 안 했어’처럼 하지 않았다는 말을 보내면 기록하지 않고 다시 묻게 했습니다.",
     "‘삼성카드 1230 결제 5000원’처럼 카드 끝 네 자리가 금액에 더해지던 것을 고쳤습니다.",
     "하려던 금액·여러 번 낸 금액·할인 전 가격이나 날짜 말이 둘인 문장은 저장하지 않고 다시 묻게 했습니다.",
-    "백업 파일은 내려받는 동안 기록이 바뀌면 만들지 않아, 한 시점의 기록과 꼭 맞게 했습니다.",
+    "백업을 내려받는 사이 기록을 지우고 더해 건수가 같아도, 바뀐 것을 알아채 파일을 만들지 않게 했습니다.",
     "백업을 가져올 때 나간 분의 기록이 이름이 같은 다른 분 앞으로 저장되지 않게 했습니다.",
   ] },
   { date: "2026-12-03", versions: ["V22.9.152"], title: "단톡방 이름 번호와 카카오 본인 확인 고침", items: [
@@ -62842,11 +62842,20 @@ function kakaoGuardFractionDateV229131(text, rows) {
 //    다음으로, …랑·…하고). 해석기는 조각을 다시 금액 끝에서 나누므로(‘정가 39000원짜리 …’ 의 ‘짜리 …’ 는 다음 기록의 글이 된다) 조각 안에서는 앞뒤 금액 사이를 본다.
 const KAKAO_GUARD_NOT_DONE_DEAL_V229153 = "결제|계산|구매|구입|주문|이체|송금|지불|납부|입금";
 const KAKAO_GUARD_NOT_DONE_END_V229153 = "(?:어|어요|다|음|습니다|지|죠|네|네요|는데|는데요|어용|엉|당)?";
-const KAKAO_GUARD_NOT_DONE_V229153 = new RegExp(String.raw`^원?\s?(?:은|는|을|를|도|이|가)?(?:\s?(?:아직도?|일단|결국|끝내|그냥|아예|전혀|절대|차마))?\s?(`
-  + String.raw`(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:은|는|을|를|도|이|가)?\s?(?:안|못)\s?(?:했${KAKAO_GUARD_NOT_DONE_END_V229153}|함|됐${KAKAO_GUARD_NOT_DONE_END_V229153}|됨|되었${KAKAO_GUARD_NOT_DONE_END_V229153})`
+// 하지 않았다는 서술어 갈래(아래 두 정규식이 함께 쓴다). 끝말(KAKAO_GUARD_NOT_DONE_END_V229153)은 붙지 않아도 된다.
+const KAKAO_GUARD_NOT_DONE_CORE_V229153 = String.raw`(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:은|는|을|를|도|이|가)?\s?(?:안|못)\s?(?:했${KAKAO_GUARD_NOT_DONE_END_V229153}|함|됐${KAKAO_GUARD_NOT_DONE_END_V229153}|됨|되었${KAKAO_GUARD_NOT_DONE_END_V229153})`
   + String.raw`|(?:안|못)\s?(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})\s?(?:했${KAKAO_GUARD_NOT_DONE_END_V229153}|함|됐${KAKAO_GUARD_NOT_DONE_END_V229153}|됨|되었${KAKAO_GUARD_NOT_DONE_END_V229153})`
   + String.raw`|(?:안|못)\s?(?:샀|냈|썼|보냈|긁었|시켰|질렀|사\s?먹었|받았)${KAKAO_GUARD_NOT_DONE_END_V229153}|(?:안|못)\s?(?:삼|냄|씀|보냄|긁음|시킴|지름|사\s?먹음|받음)`
-  + String.raw`|(?:사|내|쓰|보내|긁|시키|지르|사\s?먹|받|(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:을|를|은|는|도)?\s?하)지\s?(?:않았${KAKAO_GUARD_NOT_DONE_END_V229153}|못했${KAKAO_GUARD_NOT_DONE_END_V229153}|않음|못함))$`);
+  + String.raw`|(?:사|내|쓰|보내|긁|시키|지르|사\s?먹|받|(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:을|를|은|는|도)?\s?하)지\s?(?:않았${KAKAO_GUARD_NOT_DONE_END_V229153}|못했${KAKAO_GUARD_NOT_DONE_END_V229153}|않음|못함)`;
+const KAKAO_GUARD_NOT_DONE_V229153 = new RegExp(String.raw`^원?\s?(?:은|는|을|를|도|이|가)?(?:\s?(?:아직도?|일단|결국|끝내|그냥|아예|전혀|절대|차마))?\s?(` + KAKAO_GUARD_NOT_DONE_CORE_V229153 + ")$");
+// V22.9.153(통합 확인 — Codex 재검토 전): 해석기는 기록을 금액 끝에서 나누므로 한 줄에 이어 쓴 ‘점심 9000원 결제 안 했어 커피 4500원’·‘점심 9000원 안 냈고 커피 4500원
+// 냈어’ 의 서술어는 다음 기록의 글 맨 앞(‘결제 안 했어 커피 4500원’)으로 넘어가 위 꼴(금액 바로 뒤가 서술어뿐)이 보지 못하고 두 건 모두 저장됐다. 둘째 기록부터 그 글의
+// 맨 앞(금액 앞)이 이 서술어(맺는 꼴, 또는 이음 꼴 ‘…고·…는데·…지만·…으니(까)·…어서·…서’, ‘결제 안 하고’)로 시작해 빈칸이나 글 끝으로 이어지면 앞 기록을 하지 않은 돈으로
+// 보고 묻는다(‘점심 9000원 결제 안 하고 현금 9000원 냄’ 처럼 같은 돈을 두 번 적은 말도 함께 묻는다). 첫 기록에는 쓰지 않는다 — ‘결제 안 하고 현금으로 9000원 냄’ 은
+// 결제수단만 바꾼 말이라 저장이 맞다. 꾸미는 꼴(‘결제 안 했던 커피값 4500원 냄’ — 지금 낸 돈)은 보지 않는다.
+const KAKAO_GUARD_NOT_DONE_HEAD_V229153 = new RegExp(String.raw`^(?:(?:아직도?|일단|결국|끝내|그냥|아예|전혀|절대|차마)\s?)?((?:` + KAKAO_GUARD_NOT_DONE_CORE_V229153
+  + String.raw`|(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})(?:은|는|을|를|도|이|가)?\s?(?:안|못)\s?하고|(?:안|못)\s?(?:${KAKAO_GUARD_NOT_DONE_DEAL_V229153})\s?하고`
+  + String.raw`)(?:고|는데|지만|으니까?|어서|서)?)(?=\s|$)`);
 // 기록 하나의 글(raw_text — 한 건이면 받은 글)을 해석기와 같게 다듬은 글(n). 금액 자리는 그 글에 판정의 낱말이 있을 때만 찾는다(kakaoGuardRowSpansV229153 — 판정 시간:
 // 금액 자리 찾기가 이 판정에서 가장 무거운 일이라, 낱말이 없는 기록은 찾지 않는다. 낱말이 없으면 판정이 맞을 수 없으니 결과는 같다).
 function kakaoGuardRowTextV229153(row, text, rows) {
@@ -62874,16 +62883,25 @@ function kakaoGuardSpanMemoV229153() {
 }
 function kakaoGuardNotDoneV229153(text, rows, today, spansOf = findAmountTokenSpans) {
   if (!/안|못|않/.test(kakaoGuardGateTextV229153(text))) return "";
-  for (const row of rows) {
-    if (String(row.transaction_date || "") > today) continue; // 앞날 기록은 그 기록만 보지 않는다
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const own = String(row.transaction_date || "") <= today; // 앞날 기록은 그 기록만 보지 않는다
+    const prev = i > 0 && String(rows[i - 1].transaction_date || "") <= today; // 글 맨 앞의 서술어는 앞 기록의 말이다 — 앞 기록이 앞날이면 보지 않는다
+    if (!own && !prev) continue;
     const money = kakaoGuardRowTextV229153(row, text, rows);
     if (!money || !/안|못|않/.test(money.n)) continue;
     const spans = kakaoGuardRowSpansV229153(money, spansOf);
     const last = spans[spans.length - 1];
     if (!last) continue;
-    const tail = kakaoGuardTrimTailV229120(kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(money.n.slice(last.end))));
-    const m = tail.match(KAKAO_GUARD_NOT_DONE_V229153);
-    if (m) return m[1].replace(/\s/g, " ").trim(); // 다듬은 글의 빈칸은 한 칸씩이다(위 정규식의 \s?) — 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다
+    if (own) {
+      const tail = kakaoGuardTrimTailV229120(kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(money.n.slice(last.end))));
+      const m = tail.match(KAKAO_GUARD_NOT_DONE_V229153);
+      if (m) return m[1].replace(/\s/g, " ").trim(); // 다듬은 글의 빈칸은 한 칸씩이다(위 정규식의 \s?) — 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다
+    }
+    if (prev) {
+      const h = money.n.slice(0, spans[0].start).trim().match(KAKAO_GUARD_NOT_DONE_HEAD_V229153);
+      if (h) return h[1].replace(/\s/g, " ").trim();
+    }
   }
   return "";
 }
