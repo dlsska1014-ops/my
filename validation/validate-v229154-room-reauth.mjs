@@ -10,9 +10,15 @@
 //       화면 하나가 전역 식별 링크 표를 한 번만 읽는다.
 // Codex 처음 검토(V22.9.154) 뒤: 동시 장면은 되풀이 막기 표시를 지우지 않고 보낸다(sayRaw). DB 호출 수는 답 뒤 일(waitUntil)까지 센 뒤 계수기를 푼다.
 // 기록 여부는 요청 전후로 새로 생긴 줄만 본다. 틀린 번호는 받은 번호에서 1 이상 떨어진 값이다(otherCode).
+// Codex 재검토(마지막 차례) 뒤: 시작은 삭제와 같은 가계부 잠금 안에서 권한을 다시 읽고 쓴다(4부 시작↔삭제), 로그인 전 PC 의 방 표식은 가계부가 있든
+// 없든 같은 답이고 ‘지워졌어요’ 는 그 방이 만든 가계부일 때만(6부), 봇의 다시 시도는 같은 발급 건에서만(4부 새 번호 경쟁), 명령은 봇 호칭만 맨 앞에서
+// 한 번 뗀다(0부·5부), 취소는 지운 것을 확인했을 때만 끝났다고 한다(4부 취소), 저장(POST)도 식별 링크 표를 한 번만 읽는다(7부), 줄 정리의 LIKE 는
+// _ 를 글자 그대로 찾는다(4부 줄 정리 — 픽스처가 SQL LIKE 뜻으로 읽는다). 동시 오답은 요청마다 DB 호출을 따로 센다(AsyncLocalStorage).
 // 실행: node validation/validate-v229154-room-reauth.mjs (분류 표 없는 운영 모드는 AB_QA_CATEGORIES_ABSENT=1)
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -24,6 +30,7 @@ const usersHouseholds = await imp("src/modules/domain/users-households.js");
 const roomReauth = await imp("src/modules/auth/room-reauth.js");
 const amountParser = await imp("src/modules/nlu/amount-parser.js");
 const groupLinks = await imp("src/modules/kakao/group-links-first-record.js");
+const requestGuards = await imp("src/modules/kakao/request-guards.js");
 
 const results = [];
 const ok = (cond, label) => { results.push({ name: label, ok: Boolean(cond) }); };
@@ -101,13 +108,24 @@ async function say(fx, utterance, who) {
   } finally { restore(); }
   return { status, raw, text: replyText(raw), dbCalls, elapsed };
 }
-// 동시 장면용: 되풀이 막기 표시를 지우지 않고, 계수기를 걸지 않는다(여러 요청이 겹치면 fetch 덮어쓰기가 서로 풀린다). 답 뒤 일까지 마친다.
+// 동시 장면용: 되풀이 막기 표시를 지우지 않는다. 답 뒤 일까지 마친다.
+// Codex 재검토(검사): 동시 장면에도 요청마다 DB 호출 계수기를 둔다. 요청마다 가로채기를 걸고 풀면 겹친 요청끼리 fetch 덮어쓰기가 서로 풀리므로, 장면이
+// 가로채기 하나(countCallsInScope)를 걸고 요청은 제 상자(AsyncLocalStorage)에 센다 — 답 뒤 일(waitUntil)도 그 요청의 비동기 흐름이라 같은 상자다.
+// 답이 온 때까지의 호출 수(atReply)·걸린 시간(elapsed)과 답 뒤 일까지의 호출 수(total)를 따로 둔다. 가로채기를 걸지 않은 장면에서는 0 이다.
+const callScope = new AsyncLocalStorage();
+const countCallsInScope = () => intercept(async ({ url }) => { const box = callScope.getStore(); if (box && url.pathname.startsWith("/rest/v1/")) box.total += 1; return null; });
 async function sayRaw(fx, utterance, who) {
-  const jobs = [];
-  const response = await app.fetch(skillRequest(utterance, who), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
-  const raw = await response.text();
-  for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
-  return { status: response.status, raw, text: replyText(raw) };
+  const box = { total: 0, atReply: 0, elapsed: 0 };
+  return callScope.run(box, async () => {
+    const jobs = [];
+    const startedAt = realNow();
+    const response = await app.fetch(skillRequest(utterance, who), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
+    box.elapsed = realNow() - startedAt;
+    box.atReply = box.total;
+    const raw = await response.text();
+    for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
+    return { status: response.status, raw, text: replyText(raw), calls: box };
+  });
 }
 // 웹 요청 한 번. POST 는 같은 출처 머리글. DB 호출 수를 답 뒤 일까지 센다.
 async function http(fx, method, path, { cookie = "", form = null, ua = PC } = {}) {
@@ -143,6 +161,11 @@ const sessionUserOf = (jar) => decodeURIComponent(jar.get("ab_user") || "").spli
 const userOf = (fx, k) => fx.db.users.find((u) => u.kakao_user_key === k);
 const rowKey = (uid) => `room_reauth_v229154:${uid}`;
 const rowOf = (fx, uid) => { const row = fx.db.accountbook_settings.find((r) => r.key === rowKey(uid)); return row ? JSON.parse(row.value) : null; };
+// 줄의 원문(값 글자열)을 읽고 바꾼다 — 경쟁 장면에서 ‘그사이 다른 요청이 쓴 줄’ 을 끼워 넣을 때.
+const rowRaw = (fx, uid) => fx.db.accountbook_settings.find((r) => r.key === rowKey(uid))?.value ?? null;
+const setRowRaw = (fx, uid, raw) => { const row = fx.db.accountbook_settings.find((r) => r.key === rowKey(uid)); if (row) row.value = raw; else fx.db.accountbook_settings.push({ key: rowKey(uid), value: raw, updated_at: new Date(realNow()).toISOString() }); };
+// 이 사람의 본인 확인 줄을 겨눈 요청인지(열쇠 = room_reauth_v229154:<사람>).
+const hitsRow = (url, uid) => url.pathname.endsWith("/accountbook_settings") && url.searchParams.get("key") === `eq.${rowKey(uid)}`;
 const panelOf = (html) => (html.match(/<(form|div)[^>]*class="dangerZone"[\s\S]*?<\/\1>/) || [""])[0];
 const transferForms = (html) => html.split('action="/my/household/transfer-owner"').length - 1;
 const codeOnPage = (html) => (html.match(/@말해가계부 본인확인 (\d{6})/) || [])[1] || "";
@@ -242,6 +265,24 @@ async function follow(fx, path, jar, ua) {
     ok(parse(text) === null, `0부 ‘${text}’ 은 본인 확인 명령이 아니다(예전 길)`);
   }
   ok(roomReauth.roomReauthMonitorTextV229154() === "본인확인", "0부 관제·중복 사건에 넘기는 이름은 고정된 ‘본인확인’(번호 없음)");
+  // Codex 재검토(P2 — 처음 검토 #12 덜 고침): 공용 부름 떼기는 봇 이름 뒤 아무 ‘@이름 ’ 도 하나 더 뗐다 — ‘@가맹점 본인확인 654321’ 이 명령이 됐다. 이 명령은
+  // 봇 호칭(@ 있음·없음, 옛 이름·‘봇’ 붙임)만 맨 앞에서 한 번 뗀다.
+  for (const [text, code] of [["@말해가계부봇 본인확인 123456", "123456"], ["말해가계부봇본인확인 123456", "123456"], ["@말해가계부   본인확인 123456", "123456"]]) {
+    ok(parse(text)?.code === code, `0부 봇 호칭 ‘${text}’ → 번호 ‘${code}’ (${JSON.stringify(parse(text))})`);
+  }
+  // 옛 이름은 검사 파일에 글로 쓰지 않는다(validate-brand-rename-v22920). 대신 이 명령의 봇 호칭 규칙이 공용 함수의 첫 규칙과 글자 하나까지 같은지 원문으로 보고,
+  // 그 규칙에 든 이름마다(옛 이름 포함) ‘@이름 본인확인 번호’ 를 읽는지 본다.
+  const botCallRule = (path) => (/\.replace\((\/\^@\?\(\?:[^\n]*?\/i), ""\)/.exec(readFileSync(join(TREE, path), "utf8")) || [])[1] || "";
+  const reauthBotRule = botCallRule("src/modules/auth/room-reauth.js");
+  ok(reauthBotRule && reauthBotRule === botCallRule("src/modules/kakao/request-guards.js"), `0부 봇 호칭 규칙은 공용 멘션 함수의 첫 규칙과 같다 (${reauthBotRule.length}자)`);
+  const botNames = (/^\/\^@\?\(\?:([^)]+)\)/.exec(reauthBotRule) || [])[1]?.split("|") || [];
+  ok(botNames.length >= 2 && botNames.every((name) => parse(`@${name} 본인확인 123456`)?.code === "123456" && parse(`${name}봇 본인확인 123456`)?.code === "123456"), `0부 규칙의 이름마다(옛 이름 포함) ‘@이름 본인확인 번호’·‘이름봇 본인확인 번호’ 를 읽는다 (${botNames.length}개)`);
+  for (const text of ["@가맹점 본인확인 654321", "@말해가계부 @가맹점 본인확인 654321", "@가맹점 @말해가계부 본인확인 654321", "말해가계부 @가맹점 본인확인 654321",
+    "@말해가계부 @말해가계부 본인확인 654321", "@가맹점본인확인 654321", "@다른봇 본인확인", "@ 본인확인 654321", "@@말해가계부 본인확인 654321"]) {
+    ok(parse(text) === null, `0부 ‘${text}’ 은 본인 확인 명령이 아니다(봇 호칭이 아닌 @이름·두 번 부름)`);
+  }
+  // 공용 함수(다른 호출자)의 동작은 그대로다 — 봇 이름 뒤 @이름 하나를 더 뗀다.
+  ok(requestGuards.stripKakaoBotMention("@가맹점 커피 3000") === "커피 3000" && requestGuards.stripKakaoBotMention("@말해가계부 @가맹점 커피 3000") === "커피 3000" && requestGuards.stripKakaoBotMention("@말해가계부봇 점심 9000") === "점심 9000", "0부 공용 부름 떼기(stripKakaoBotMention)의 동작은 그대로다");
 }
 
 // ─── 1부. 삭제: 오픈채팅방 소유자의 처음부터 끝까지 ─────────────────────────────────────
@@ -408,8 +449,18 @@ await scene("4부 틀린 번호", async (fx) => {
 await scene("4부 동시 오답", async (fx) => {
   const { r, s } = await beginDelete(fx, "concurrent-wrong");
   resetIsolateState();
-  const replies = await Promise.all([1, 2, 3, 4, 5].map((i) => sayRaw(fx, `@말해가계부 본인확인 ${otherCode(s.code, i)}`, { user: r.owner, room: r.room })));
+  const restoreCount = countCallsInScope();
+  let replies = [];
+  try { replies = await Promise.all([1, 2, 3, 4, 5].map((i) => sayRaw(fx, `@말해가계부 본인확인 ${otherCode(s.code, i)}`, { user: r.owner, room: r.room }))); } finally { restoreCount(); }
   ok(replies.every((x) => x.text === GENERIC) && rowOf(fx, r.ownerId)?.wrong === 5, `4부 동시에 온 틀린 번호 다섯은 다섯 번으로 센다 (${rowOf(fx, r.ownerId)?.wrong} · ${[...new Set(replies.map((x) => short(x.text, 30)))].join(" / ")})`);
+  // Codex 재검토(검사): 동시 장면도 요청마다 잰다 — 답이 온 때까지 4초·DB 50 안, 답 뒤 일(waitUntil)까지 DB 50 안. 진 조건부 쓰기마다 다시 읽기·다시 쓰기
+  // (2회)가 붙는다. 한 번 이긴 요청은 끝나므로 k 번째로 끝난 요청은 많아야 k-1 번 진다 — 호출 수를 줄 세우면 i 번째는 가장 적은 것 + 2·i 를 넘지 않는다.
+  const atReply = replies.map((x) => `${x.calls.atReply}회·${x.calls.elapsed}ms`).join(", ");
+  const totals = replies.map((x) => x.calls.total);
+  const sorted = [...totals].sort((a, b) => a - b);
+  ok(replies.length === 5 && replies.every((x) => x.calls.atReply > 0 && x.calls.atReply < 50 && x.calls.elapsed < 4000), `4부 동시 오답 다섯 — 답이 온 때까지 요청마다 DB 50 안·4초 안 (${atReply})`);
+  ok(replies.length === 5 && replies.every((x) => x.calls.total >= x.calls.atReply && x.calls.total < 50), `4부 동시 오답 다섯 — 답 뒤 일까지 요청마다 DB 50 안 (${totals.join("·")})`);
+  ok(sorted.length === 5 && sorted.every((n, i) => n <= sorted[0] + 2 * i) && sorted[4] > sorted[0], `4부 동시 오답 — 진 횟수만큼만 2회씩 늘어난다(줄 세운 호출 수 ${sorted.join("·")}, Codex 실측 4·6·8·10·12)`);
   const late = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
   ok(late.text === GENERIC && rowOf(fx, r.ownerId)?.confirmed_at === 0, `4부 그 뒤 맞는 번호는 받지 않는다 (${short(late.text)})`);
   // 맞는 번호와 틀린 번호 넷이 동시에 와도 맞는 번호는 진 경쟁 뒤 다시 읽어 확인된다(틀린 횟수가 5 에 닿지 않으니).
@@ -420,6 +471,130 @@ await scene("4부 동시 오답", async (fx) => {
     sayRaw(fx, `@말해가계부 본인확인 ${otherCode(b.s.code, 4)}`, { user: b.r.owner, room: b.r.room })]);
   const mixedRow = rowOf(fx, b.r.ownerId);
   ok(mixed[1].text === OK_DELETE && mixedRow?.confirmed_at > 0 && mixedRow.wrong <= 4, `4부 맞는 번호와 틀린 번호 넷이 동시에 와도 맞는 번호는 확인된다 (${short(mixed[1].text, 40)} · 틀린 횟수 ${mixedRow?.wrong})`);
+});
+// Codex 재검토(P2 — 처음 검토 #10 고침이 만든 새 결함): 옛 번호에 대한 틀린 번호가 처리되는 사이 같은 사람이 웹에서 새 번호를 받으면, 진 조건부 쓰기 뒤
+// 다시 읽은 새 줄(새 nonce)에 틀린 횟수를 더했다 — 새 번호가 받자마자 잠길 수 있었다. 다시 시도는 처음 읽은 발급 건(nonce)에서만 한다.
+await scene("4부 새 번호 경쟁", async (fx) => {
+  const { r, jar, manage, s } = await beginDelete(fx, "renew-race");
+  const rawA = rowRaw(fx, r.ownerId);
+  const s2 = await startFrom(fx, jar, manage.html); // 웹에서 새로 시작한 발급 건(번호 B) — 이 브라우저의 쿠키는 B 를 들고 있다.
+  const rawB = rowRaw(fx, r.ownerId);
+  const nonceA = JSON.parse(rawA).nonce, nonceB = JSON.parse(rawB).nonce;
+  ok(s2.code && nonceA && nonceB && nonceA !== nonceB, "4부 새 번호 경쟁 준비: 발급 건 A·B 의 nonce 가 다르다");
+  // A 의 줄로 되돌려 두고, A 에 대한 틀린 번호가 첫 조건부 쓰기를 보내기 직전에 B 의 시작이 끝난 것으로 만든다(B 의 실제 줄을 끼움).
+  setRowRaw(fx, r.ownerId, rawA);
+  let wrong = 1;
+  while (otherCode(s.code, wrong) === s2.code) wrong += 1;
+  let swapped = 0, patches = 0;
+  const restore = intercept(async ({ url, method }) => {
+    if (method === "PATCH" && hitsRow(url, r.ownerId)) { patches += 1; if (!swapped) { swapped = 1; setRowRaw(fx, r.ownerId, rawB); } }
+    return null;
+  });
+  let reply;
+  try { reply = await say(fx, `@말해가계부 본인확인 ${otherCode(s.code, wrong)}`, { user: r.owner, room: r.room }); } finally { restore(); }
+  const after = rowOf(fx, r.ownerId);
+  ok(swapped === 1 && reply.text === GENERIC && after?.nonce === nonceB && after.wrong === 0 && after.confirmed_at === 0 && patches === 1, `4부 옛 번호에 대한 틀린 번호는 새 번호(B)에 세지 않는다 — 다시 읽어 발급 건이 바뀌었으면 쓰지 않고 일반 답 (틀린 횟수 ${after?.wrong} · 조건부 쓰기 ${patches}번 · ${short(reply.text, 40)})`);
+  const okB = await say(fx, `@말해가계부 본인확인 ${s2.code}`, { user: r.owner, room: r.room });
+  ok(okB.text === OK_DELETE && rowOf(fx, r.ownerId)?.confirmed_at > 0, `4부 새 번호(B)는 그대로 쓸 수 있다 (${short(okB.text, 40)})`);
+  // 같은 발급 건에서 진 쓰기(그사이 다른 틀린 번호가 셈)는 예전처럼 다시 읽어 다시 쓴다 — 위 ‘동시 오답’ 이 다섯 번을 모두 센다.
+});
+// Codex 재검토(P1 — 처음 검토 #8 덜 고침): 시작이 소유자 권한을 읽고 기다리는 사이 가계부 삭제가 끝나면, 그 뒤의 쓰기가 지운 가계부 번호·사용자 ID 줄을
+// 다시 만들었다. 이제 가계부 대상 시작은 삭제와 같은 가계부 잠금(household-settings-rmw:<가계부>) 안에서 권한을 다시 읽고 쓴다 — 잠금이 가계부가 있는지
+// 먼저 보고, 바쁘면(다른 곳이 지우는 중) 쓰지 않는다.
+const START_PATH = "/my/room-reauth/start";
+const reauthRowsFor = (fx, hid) => fx.db.accountbook_settings.filter((row) => row.key.startsWith("room_reauth_v229154:") && String(row.value || "").includes(hid));
+await scene("4부 시작↔삭제", async (fx) => {
+  // (가) 잠금 밖의 첫 권한 읽기가 끝난 뒤(답을 돌려주기 전) 삭제가 끝난다 → 잠금 안에서 가계부가 없음을 보고 쓰지 않는다.
+  {
+    const r = await makeRoom(fx, "start-purge");
+    const jar = await openFromRoom(fx, r.room, r.owner);
+    const manage = await http(fx, "GET", r.managePath, { cookie: jarStr(jar), ua: INAPP });
+    let held = false;
+    const restore = intercept(async ({ url, method, forward }) => {
+      if (!held && method === "GET" && url.pathname.endsWith("/household_members") && url.searchParams.get("user_id") === `eq.${r.ownerId}` && url.searchParams.get("household_id") === `eq.${r.hid}`) {
+        held = true;
+        const answer = await forward();
+        await runtime.purgeHouseholdData(fx.env, r.hid);
+        return answer;
+      }
+      return null;
+    });
+    let start;
+    try { start = await http(fx, "POST", START_PATH, { cookie: jarStr(jar), ua: INAPP, form: fieldsOf(manage.html, START_PATH) }); } finally { restore(); }
+    ok(held && !fx.db.households.some((h) => h.id === r.hid) && start.location.includes("err=room_reauth_unavailable") && !cookieLine(start.cookies, "ab_room_reauth") && !rowOf(fx, r.ownerId) && reauthRowsFor(fx, r.hid).length === 0, `4부 권한을 읽은 뒤 삭제가 끝나면 시작은 줄을 쓰지 않는다(지운 가계부를 가리키는 줄 없음) (${start.location.slice(-40)})`);
+  }
+  // (나) 다른 곳(다른 Worker)이 이 가계부 잠금을 잡고 있다(지우는 중) → 바쁨 — 쓰지 않고 다시 시도 안내.
+  {
+    const r = await makeRoom(fx, "start-busy");
+    const jar = await openFromRoom(fx, r.room, r.owner);
+    const manage = await http(fx, "GET", r.managePath, { cookie: jarStr(jar), ua: INAPP });
+    // 픽스처의 잠금 표는 열쇠마다 한 줄이다(방을 만들 때 잡았다 푼 줄이 이미 있다) — 그 줄을 다른 Worker 가 잡은 것으로 바꾼다.
+    const lockKey = `household-settings-rmw:${r.hid}`;
+    const held = { owner: "other-worker:purge", locked_until: new Date(realNow() + 60 * 1000).toISOString(), updated_at: new Date(realNow()).toISOString() };
+    let lock = fx.db.accountbook_operation_locks.find((row) => row.operation_key === lockKey);
+    const previous = lock ? { ...lock } : null;
+    if (lock) Object.assign(lock, held); else fx.db.accountbook_operation_locks.push(lock = { operation_key: lockKey, ...held });
+    let start;
+    try { start = await http(fx, "POST", START_PATH, { cookie: jarStr(jar), ua: INAPP, form: fieldsOf(manage.html, START_PATH) }); }
+    finally { if (previous) Object.assign(lock, previous); else fx.db.accountbook_operation_locks.splice(fx.db.accountbook_operation_locks.indexOf(lock), 1); }
+    ok(start.location.includes("err=room_reauth_unavailable") && !cookieLine(start.cookies, "ab_room_reauth") && !rowOf(fx, r.ownerId), `4부 가계부 잠금이 바쁘면(지우는 중) 줄을 쓰지 않고 다시 시도 안내 (${start.location.slice(-40)})`);
+    const shown = await http(fx, "GET", start.location.replace(/#.*$/, ""), { cookie: jarStr(jar), ua: INAPP });
+    ok(shown.html.includes("지금은 카카오톡 본인 확인을 하지 못했어요. 잠시 후 다시 시도해 주세요. 바뀐 것은 없어요."), "4부 그 칸에 ‘잠시 후 다시 시도’ 안내가 보인다");
+  }
+  // (다) 첫 권한 읽기 뒤 소유자가 바뀌었다(양도가 끝남) → 잠금 안에서 다시 읽은 권한으로 거절한다.
+  {
+    const r = await makeRoom(fx, "start-role");
+    const jar = await openFromRoom(fx, r.room, r.owner);
+    const manage = await http(fx, "GET", r.managePath, { cookie: jarStr(jar), ua: INAPP });
+    let flipped = false;
+    const restore = intercept(async ({ url, method, forward }) => {
+      if (!flipped && method === "GET" && url.pathname.endsWith("/household_members") && url.searchParams.get("user_id") === `eq.${r.ownerId}` && url.searchParams.get("household_id") === `eq.${r.hid}`) {
+        flipped = true;
+        const answer = await forward();
+        for (const m of fx.db.household_members) if (m.household_id === r.hid) m.role = String(m.user_id) === r.ownerId ? "member" : String(m.user_id) === r.memberId ? "owner" : m.role;
+        return answer;
+      }
+      return null;
+    });
+    let start;
+    try { start = await http(fx, "POST", START_PATH, { cookie: jarStr(jar), ua: INAPP, form: fieldsOf(manage.html, START_PATH) }); } finally { restore(); }
+    ok(flipped && start.location.includes("err=household_delete_owner_only") && !cookieLine(start.cookies, "ab_room_reauth") && !rowOf(fx, r.ownerId), `4부 첫 확인 뒤 소유자가 바뀌면 잠금 안에서 다시 읽어 거절한다 (${start.location.slice(-40)})`);
+  }
+  // (라) 평소의 시작: 잠금 잡기 → 권한 다시 읽기 → 줄 쓰기 → 잠금 풀기 차례이고, 잠금은 남지 않는다.
+  {
+    const r = await makeRoom(fx, "start-order");
+    const jar = await openFromRoom(fx, r.room, r.owner);
+    const manage = await http(fx, "GET", r.managePath, { cookie: jarStr(jar), ua: INAPP });
+    const lockKey = `household-settings-rmw:${r.hid}`;
+    const steps = [];
+    const restore = intercept(async ({ url, method, init }) => {
+      const body = (() => { try { return JSON.parse(String(init?.body || "null")); } catch (_) { return null; } })();
+      if (method === "POST" && url.pathname.endsWith("/rpc/accountbook_claim_operation") && body?.p_key === lockKey) steps.push("claim");
+      else if (method === "POST" && url.pathname.endsWith("/rpc/accountbook_release_operation") && body?.p_key === lockKey) steps.push("release");
+      else if (method === "GET" && url.pathname.endsWith("/household_members") && url.searchParams.get("user_id") === `eq.${r.ownerId}` && url.searchParams.get("household_id") === `eq.${r.hid}`) steps.push("role");
+      else if (method === "POST" && url.pathname.endsWith("/accountbook_settings") && body?.key === rowKey(r.ownerId)) steps.push("write");
+      return null;
+    });
+    let start;
+    try { start = await http(fx, "POST", START_PATH, { cookie: jarStr(jar), ua: INAPP, form: fieldsOf(manage.html, START_PATH) }); } finally { restore(); }
+    const order = steps.join(" → ");
+    ok(start.location === "/my/room-reauth" && order === "role → claim → role → write → release" && rowOf(fx, r.ownerId)?.household_id === r.hid && !fx.db.accountbook_operation_locks.some((row) => row.operation_key === lockKey && Date.parse(row.locked_until) > Date.now()), `4부 시작은 가계부 잠금 안에서 권한을 다시 읽고 쓴 뒤 잠금을 푼다 (${order} · DB ${start.dbCalls}회)`);
+    ok(start.dbCalls < 50, `4부 잠금을 더한 시작의 DB 호출도 50 안 (${start.dbCalls})`);
+  }
+  // 계정·보안(가계부가 없는 용도)은 가계부 잠금을 잡지 않는다.
+  {
+    const c = await makeRoom(fx, "start-credential");
+    const jar = await openFromRoom(fx, c.room, c.owner);
+    const page = await http(fx, "GET", "/my/backup-login?return_to=%2Fmy%2Fhouseholds", { cookie: jarStr(jar), ua: INAPP });
+    let claims = 0;
+    const restore = intercept(async ({ url, method, init }) => {
+      if (method === "POST" && url.pathname.endsWith("/rpc/accountbook_claim_operation") && String(init?.body || "").includes("household-settings-rmw:")) claims += 1;
+      return null;
+    });
+    let s;
+    try { s = await startFrom(fx, jar, page.html); } finally { restore(); }
+    ok(s.code && rowOf(fx, c.ownerId)?.purpose === "credential-change" && claims === 0, `4부 계정·보안 용도의 시작은 가계부 잠금 없이 쓴다 (잠금 ${claims}번)`);
+  }
 });
 await scene("4부 만료", async (fx) => {
   const { r, jar, manage, s } = await beginDelete(fx, "expire");
@@ -483,6 +658,86 @@ await scene("4부 취소", async (fx) => {
   const bot = await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
   ok(after.location.includes("err=room_reauth_expired") && !cookieLine(after.cookies, "ab_household_delete_reauth") && isNoPending(bot.text), `4부 취소한 번호로는 (예전 쿠키를 들고 와도) 마칠 수 없고 봇도 받지 않는다 (${after.location})`);
 });
+// Codex 재검토(P2 — 처음 검토 #16 덜 고침): 취소의 조건부 지우기가 0행(그사이 봇이 확인함)이거나 실패해도 ‘받은 번호는 더 쓸 수 없어요’ 라고 하고 쿠키를
+// 버렸다 — 확인된 줄과 예전 쿠키로는 그대로 마칠 수 있었다. 이제 같은 발급 건(브라우저 표·nonce)이면 다시 읽어 지우고, 지운 것(또는 이 발급 건이 없어진 것)을
+// 확인했을 때만 끝났다고 한다. 확인하지 못하면 쿠키를 두고 번호 화면에서 다시 누르라고 한다. 다른 브라우저가 새로 만든 줄은 건드리지 않는다.
+const CANCEL_RETRY = "/my/room-reauth?cancel=retry";
+const CANCEL_RETRY_NOTE = "취소를 마치지 못했어요. 잠시 뒤 ‘취소하고 돌아가기’ 를 다시 눌러 주세요.";
+const CANCELLED_NOTE = "카카오톡 본인 확인을 취소했어요. 받은 번호는 더 쓸 수 없어요. 바뀐 것은 없어요.";
+await scene("4부 취소 경쟁", async (fx) => {
+  // (가) 취소의 지우기 직전에 봇이 같은 발급 건을 확인했다(조건부 지우기 0행) → 다시 읽어 같은 발급 건이면 지운다.
+  {
+    const { r, jar, s } = await beginDelete(fx, "cancel-race");
+    const page = await http(fx, "GET", "/my/room-reauth", { cookie: jarStr(jar), ua: INAPP });
+    const keep = new Map(jar);
+    let deletes = 0;
+    const restore = intercept(async ({ url, method }) => {
+      if (method === "DELETE" && hitsRow(url, r.ownerId)) {
+        deletes += 1;
+        if (deletes === 1) { const value = rowOf(fx, r.ownerId); setRowRaw(fx, r.ownerId, JSON.stringify({ ...value, confirmed_at: Date.now() })); }
+      }
+      return null;
+    });
+    let cancelled;
+    try { cancelled = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: cancelFieldsOf(page.html) || {} }); } finally { restore(); }
+    ok(deletes === 2 && cancelled.location === `${r.managePath}&msg=room_reauth_cancelled#manage` && clears(cancelled.cookies, "ab_room_reauth") && !rowOf(fx, r.ownerId), `4부 취소 중 봇이 확인해도(지우기 0행) 같은 발급 건이면 다시 읽어 지우고 끝난다 (지우기 ${deletes}번 · ${cancelled.location.slice(-45)})`);
+    const replay = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(keep), ua: INAPP, form: s.finish });
+    ok(replay.location.includes("err=room_reauth_expired") && !cookieLine(replay.cookies, "ab_household_delete_reauth"), `4부 그 취소 뒤 예전 쿠키로 마쳐도 5분 표가 나가지 않는다 (${replay.location.slice(-40)})`);
+  }
+  // (나) 취소의 지우기가 실패했다(503) → 끝났다고 하지 않고 쿠키를 둔 채 번호 화면(다시 누르라는 한 줄)으로. 다시 누르면 끝난다.
+  {
+    const { r, jar, s } = await beginDelete(fx, "cancel-fail");
+    await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
+    const page = await http(fx, "GET", "/my/room-reauth", { cookie: jarStr(jar), ua: INAPP });
+    const restore = intercept(async ({ url, method }) => (method === "DELETE" && hitsRow(url, r.ownerId) ? new Response(JSON.stringify({ code: "QA", message: "simulated" }), { status: 503, headers: { "content-type": "application/json" } }) : null));
+    let failedCancel;
+    try { failedCancel = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: cancelFieldsOf(page.html) || {} }); } finally { restore(); }
+    ok(failedCancel.location === CANCEL_RETRY && !clears(failedCancel.cookies, "ab_room_reauth") && !failedCancel.location.includes("room_reauth_cancelled") && rowOf(fx, r.ownerId)?.confirmed_at > 0, `4부 취소의 지우기가 실패하면 끝났다고 하지 않고 쿠키를 둔다 (${failedCancel.location})`);
+    applySet(jar, failedCancel.cookies);
+    const retryView = await http(fx, "GET", failedCancel.location, { cookie: jarStr(jar), ua: INAPP });
+    ok(retryView.status === 200 && retryView.html.includes(CANCEL_RETRY_NOTE) && !retryView.html.includes(CANCELLED_NOTE) && cancelFieldsOf(retryView.html)?.cancel === "1", "4부 다시 누르라는 번호 화면(취소 폼이 그대로 있다)");
+    const plain = await http(fx, "GET", "/my/room-reauth", { cookie: jarStr(jar), ua: INAPP });
+    ok(!plain.html.includes(CANCEL_RETRY_NOTE), "4부 그 한 줄은 취소를 확인하지 못하고 돌아온 화면에만");
+    const again = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: cancelFieldsOf(retryView.html) || {} });
+    ok(again.location === `${r.managePath}&msg=room_reauth_cancelled#manage` && clears(again.cookies, "ab_room_reauth") && !rowOf(fx, r.ownerId), `4부 다시 누르면 취소가 끝난다 (${again.location.slice(-45)})`);
+  }
+  // (다) 취소할 때 줄을 읽지 못했다 → 끝났다고 하지 않고 쿠키를 둔다(그사이 확인된 줄은 그대로 쓸 수 있으니).
+  {
+    const { r, jar, s } = await beginDelete(fx, "cancel-read");
+    await say(fx, `@말해가계부 본인확인 ${s.code}`, { user: r.owner, room: r.room });
+    const page = await http(fx, "GET", "/my/room-reauth", { cookie: jarStr(jar), ua: INAPP });
+    const restore = intercept(async ({ url, method }) => (method === "GET" && hitsRow(url, r.ownerId) ? new Response(JSON.stringify({ code: "QA", message: "simulated" }), { status: 503, headers: { "content-type": "application/json" } }) : null));
+    let unread;
+    try { unread = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: cancelFieldsOf(page.html) || {} }); } finally { restore(); }
+    ok(unread.location === CANCEL_RETRY && !clears(unread.cookies, "ab_room_reauth") && rowOf(fx, r.ownerId)?.confirmed_at > 0, `4부 취소할 때 줄을 읽지 못하면 끝났다고 하지 않고 쿠키를 둔다 (${unread.location})`);
+  }
+  // (라) 다른 브라우저의 새 줄은 지키는 비교 그대로: 이 브라우저(A)가 받은 뒤 다른 브라우저(B)가 새로 시작했으면 A 의 취소는 B 의 줄을 지우지 않는다 —
+  // 미리 바뀐 경우(표가 다름)와 A 의 지우기 직전에 바뀐 경우(조건부 지우기 0행 → 다시 읽으니 다른 발급 건) 둘 다.
+  {
+    const { r, jar, manage } = await beginDelete(fx, "cancel-other");
+    const pageA = await http(fx, "GET", "/my/room-reauth", { cookie: jarStr(jar), ua: INAPP });
+    const jarB = new Map([["ab_user", jar.get("ab_user")]]);
+    const sB = await startFrom(fx, jarB, manage.html, PC);
+    const rawB = rowRaw(fx, r.ownerId);
+    const early = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(jar), ua: INAPP, form: cancelFieldsOf(pageA.html) || {} });
+    ok(sB.code && early.location.includes("msg=room_reauth_cancelled") && clears(early.cookies, "ab_room_reauth") && rowRaw(fx, r.ownerId) === rawB, `4부 다른 브라우저가 먼저 새로 시작했으면 A 의 취소는 B 의 줄을 그대로 둔다 (${early.location.slice(-40)})`);
+    const c = await beginDelete(fx, "cancel-other-race");
+    const pageC = await http(fx, "GET", "/my/room-reauth", { cookie: jarStr(c.jar), ua: INAPP });
+    const jarD = new Map([["ab_user", c.jar.get("ab_user")]]);
+    const rawC = rowRaw(fx, c.r.ownerId);
+    await startFrom(fx, jarD, c.manage.html, PC);
+    const rawD = rowRaw(fx, c.r.ownerId);
+    setRowRaw(fx, c.r.ownerId, rawC);
+    let swapped = 0, deletes = 0;
+    const restore = intercept(async ({ url, method }) => {
+      if (method === "DELETE" && hitsRow(url, c.r.ownerId)) { deletes += 1; if (!swapped) { swapped = 1; setRowRaw(fx, c.r.ownerId, rawD); } }
+      return null;
+    });
+    let raced;
+    try { raced = await http(fx, "POST", "/my/room-reauth/finish", { cookie: jarStr(c.jar), ua: INAPP, form: cancelFieldsOf(pageC.html) || {} }); } finally { restore(); }
+    ok(swapped === 1 && deletes === 1 && raced.location.includes("msg=room_reauth_cancelled") && rowRaw(fx, c.r.ownerId) === rawD, `4부 A 의 지우기 직전에 B 가 새로 시작했으면(0행 → 다른 발급 건) B 의 줄을 지우지 않는다 (지우기 ${deletes}번)`);
+  }
+});
 // Codex 처음 검토(P2): 스킬 Secret 이 없으면 봇은 보낸 사람을 정하지 않는다(채팅 처리기와 같은 조건) — 번호를 주면 막다른 길이라 단추도 번호도 없다.
 await scene("4부 Secret 없음", async (fx) => {
   const r = await makeRoom(fx, "nosecret");
@@ -510,9 +765,22 @@ await scene("4부 줄 정리", async (fx) => {
   const memoKeys = (hid) => [`cursor:v1:${hid}:user-a`, `home-layout:v1:${hid}:user-a`];
   for (const key of [...memoKeys(a.r.hid), ...memoKeys(b.r.hid)]) fx.db.accountbook_settings.push({ key, value: "x", updated_at: new Date(realNow()).toISOString() });
   const hasKey = (k) => fx.db.accountbook_settings.some((row) => row.key === k);
+  // Codex 재검토(P2 — #8 고침이 만든 새 결함): 실제 LIKE 에서 _ 는 아무 한 글자다(픽스처도 이제 그렇게 읽는다). 열쇠 머리·값의 칸 이름 household_id 의 _ 자리만
+  // 다른 줄은 본인 확인 줄이 아니니 지우지 않는다.
+  const lookalikeValue = (field) => JSON.stringify({ v: 1, user_id: "lookalike-user", [field]: a.r.hid, nonce: "n" });
+  const lookalikes = [
+    { key: "room-reauth-v229154:lookalike-a", value: lookalikeValue("household_id") },
+    { key: "roomXreauthXv229154:lookalike-b", value: lookalikeValue("household_id") },
+    { key: "room_reauth_v229154:lookalike-c", value: lookalikeValue("household-id") },
+    { key: "room_reauth_v229154:lookalike-d", value: lookalikeValue("householdXid") },
+  ];
+  for (const row of lookalikes) fx.db.accountbook_settings.push({ ...row, updated_at: new Date(realNow()).toISOString() });
+  const logic = roomReauth.roomReauthHouseholdRowsLogicV229154(a.r.hid);
+  ok(decodeURIComponent(logic) === `and(key.like."room\\\\_reauth\\\\_v229154:%",value.like."%\\"household\\\\_id\\":\\"${a.r.hid}\\"%")` && roomReauth.roomReauthHouseholdRowsLogicV229154("bad id!") === "", `4부 삭제 조건: 큰따옴표 값의 와일드카드는 %, _ 는 \\_(따옴표 안에서 \\\\_) — 꼴(논리식 한 조각, 틀린 번호면 '')은 그대로 (${decodeURIComponent(logic).slice(0, 90)})`);
   await runtime.purgeHouseholdData(fx.env, a.r.hid);
   ok(memoKeys(a.r.hid).every((k) => !hasKey(k)) && memoKeys(b.r.hid).every(hasKey), "4부 화면 기억 줄 둘도 같은 DELETE 로 — 지운 가계부의 것만 지워지고 다른 가계부의 것은 그대로");
   ok(!fx.db.households.some((h) => h.id === a.r.hid) && !rowOf(fx, a.r.ownerId) && rowOf(fx, b.r.ownerId)?.household_id === b.r.hid && rowOf(fx, c.ownerId)?.purpose === "credential-change", "4부 가계부를 지우면 그 가계부를 가리키는 줄만 지운다(다른 가계부·계정 줄은 그대로)");
+  ok(lookalikes.every((row) => hasKey(row.key)), `4부 열쇠 머리·칸 이름의 _ 자리만 다른 줄은 가계부 삭제가 지우지 않는다(LIKE 의 _ 를 글자 그대로) (${lookalikes.filter((row) => !hasKey(row.key)).map((row) => row.key).join(", ") || "모두 남음"})`);
   // 시작할 때 오래된 줄(마지막으로 바뀐 지 20분이 지난 줄)을 지운다. 바뀐 시각이 없는 줄·20분이 안 된 줄·다른 열쇠는 그대로다.
   const stamp = (msAgo) => new Date(realNow() - msAgo).toISOString();
   const staleValue = JSON.stringify({ v: 1, user_id: "stale-user", purpose: "credential-change", household_id: "", return_to: "/my/households", nonce: "n", code_mac: "m", browser_hash: "h", expires_at: realNow() - 15 * 60 * 1000, wrong: 0, confirmed_at: 0 });
@@ -521,10 +789,18 @@ await scene("4부 줄 정리", async (fx) => {
     { key: "room_reauth_v229154:fresh-user", value: staleValue, updated_at: stamp(5 * 60 * 1000) },
     { key: "room_reauth_v229154:nostamp-user", value: staleValue },
     { key: "room_reauth_note_v229154:other", value: "x", updated_at: stamp(60 * 60 * 1000) },
+    // _ 자리만 다른 오래된 열쇠 — 실제 LIKE 에서 이스케이프하지 않은 _ 는 여기에도 맞는다.
+    { key: "room-reauth-v229154:stale-lookalike", value: staleValue, updated_at: stamp(25 * 60 * 1000) },
+    { key: "roomXreauthXv229154:stale-lookalike", value: staleValue, updated_at: stamp(25 * 60 * 1000) },
   );
   const has = (k) => fx.db.accountbook_settings.some((row) => row.key === k);
-  await startFrom(fx, b.jar, b.manage.html);
+  const sweeps = [];
+  const watch = intercept(async ({ url, method }) => { if (method === "DELETE" && url.pathname.endsWith("/accountbook_settings") && url.searchParams.has("updated_at")) sweeps.push(url.searchParams.get("key")); return null; });
+  try { await startFrom(fx, b.jar, b.manage.html); } finally { watch(); }
   ok(!has("room_reauth_v229154:stale-user") && has("room_reauth_v229154:fresh-user") && has("room_reauth_v229154:nostamp-user") && has("room_reauth_note_v229154:other") && rowOf(fx, b.r.ownerId)?.household_id === b.r.hid, "4부 시작은 오래된 줄만 지운다(새 줄·바뀐 시각 없는 줄·다른 열쇠·방금 쓴 줄은 그대로)");
+  // 꼴(보낸 조건 글)과 동작(실제로 남는 줄)을 따로 본다 — 동작 단언은 픽스처가 _ 를 SQL 뜻으로 읽을 때만 결함을 잡는다(예전 픽스처는 _ 를 글자 그대로 읽었다).
+  ok(sweeps.length === 1 && sweeps[0] === "like.room\\_reauth\\_v229154:*", `4부 묵은 줄 정리의 조건 글은 _ 를 \\_ 로 보낸다 (${sweeps.join(" | ")})`);
+  ok(has("room-reauth-v229154:stale-lookalike") && has("roomXreauthXv229154:stale-lookalike"), "4부 묵은 줄 정리는 _ 자리만 다른 오래된 열쇠를 지우지 않는다(LIKE 의 _ 를 글자 그대로)");
 });
 
 // ─── 5부. 명령 꼴은 기록이 되지 않고, 다른 꼴은 예전 길 ─────────────────────────────────────
@@ -552,6 +828,15 @@ await scene("5부 기록 아님", async (fx) => {
   }
   const record = await say(fx, "본인확인서 발급 5000원", { user: r.dm });
   ok(!isReauthReply(record.text) && fx.db.transactions.some((row) => Number(row.amount) === 5000), "5부 ‘본인확인서 발급 5000원’ 은 예전처럼 기록이다(명령 꼴이 아님)");
+  // Codex 재검토(P2 — #12 덜 고침): 봇 호칭이 아닌 @이름이 앞에 붙은 말은 명령이 아니다 — 본인 확인 답이 아니라 예전 길. 진짜 번호가 기다리는 줄이 있어도
+  // 그 말로 확인되지 않는다.
+  const g = await beginDelete(fx, "foreign-mention");
+  for (const [label, text, who] of [["방 @가맹점", `@가맹점 본인확인 ${g.s.code}`, { user: g.r.owner, room: g.r.room }], ["방 봇 뒤 @가맹점", `@말해가계부 @가맹점 본인확인 ${g.s.code}`, { user: g.r.owner, room: g.r.room }], ["1:1 @가맹점", `@가맹점 본인확인 ${g.s.code}`, { user: g.r.dm }]]) {
+    const reply = await say(fx, text, who);
+    ok(!isReauthReply(reply.text) && rowOf(fx, g.r.ownerId)?.confirmed_at === 0, `5부 ${label} ‘${text.replace(g.s.code, "<번호>")}’ 은 본인 확인 명령이 아니다(예전 길·확인 안 됨) (${short(reply.text, 60).replace(g.s.code, "<번호>")})`);
+  }
+  const real = await say(fx, `@말해가계부 본인확인 ${g.s.code}`, { user: g.r.owner, room: g.r.room });
+  ok(real.text === OK_DELETE, `5부 봇 호칭만 붙인 같은 번호는 그대로 확인된다 (${short(real.text, 40)})`);
   // 정책(Codex 처음 검토 P2 — 계정 소지 확인): 같은 카카오톡 계정이면 번호를 받은 방이 아닌 다른 방에서 보내도 확인된다.
   const d = await beginDelete(fx, "other-room");
   const elsewhere = await say(fx, `@말해가계부 본인확인 ${d.s.code}`, { user: d.r.owner, room: key("other-room-elsewhere") });
@@ -588,8 +873,16 @@ await scene("6부 승인 대기", async (fx) => {
 const NOTICE_DELETED = ["이 방의 가계부는 지워졌어요", "이 단톡방에서 쓰던 가계부는 삭제됐어요. 단톡방에서 @말해가계부 를 부르면 이 방에서 새로 시작할 수 있어요."];
 const NOTICE_ROOM = ["이 방에서 가계부를 열 수 없어요", "이 단톡방에는 지금 이어진 가계부가 없어요. 쓰던 가계부가 삭제됐거나 이 방과의 연결이 해제됐어요. 단톡방에서 @말해가계부 를 부르면 이 방에서 새로 시작할 수 있어요."];
 const NOTICE_ACCOUNT = ["이 링크로 가계부를 열 수 없어요", "지금 로그인한 계정으로는 이 링크의 가계부를 열 수 없어요."];
-const NOTICE_LINK = ["이 링크로 가계부를 열 수 없어요", "이 링크가 가리키는 가계부를 찾을 수 없어요."];
 const showsNotice = (x, [title, text]) => x.last.status === 200 && titleOf(x.last.html) === title && x.last.html.includes(text) && x.first.status === 303 && x.first.location.startsWith("/my?room_gone=");
+// Codex 재검토(P1 — #20 고침이 만든 새 결함): 로그인 전 PC 의 방 표식(room=<번호>, 서명 없음)은 그 번호의 가계부가 있든 없든 같은 답이어야 한다 — 앞 고침은
+// 없는 가계부면 안내, 있으면 로그인이라 번호 하나로 가계부가 있는지 알 수 있었다. 답을 번호만 가린 꼴로 견준다(상태·넘길 곳·쿠키 이름·본문).
+// 가계부 표(households)를 읽지도 않는다.
+const anonymousShape = (res, hid) => JSON.stringify({ status: res.status, location: res.location.split(hid).join("<번호>"), cookies: res.cookies.map((line) => line.split("=")[0]).sort(), html: res.html.split(hid).join("<번호>") });
+async function anonymousRoomEntry(fx, hid) {
+  let householdReads = 0;
+  const restore = intercept(async ({ url }) => { if (url.pathname.endsWith("/rest/v1/households")) householdReads += 1; return null; });
+  try { const res = await http(fx, "GET", `/my?room=${hid}`, { ua: PC }); return { res, householdReads, shape: anonymousShape(res, hid) }; } finally { restore(); }
+}
 await scene("6부 지운 방", async (fx) => {
   fx.env.ENTRY_PROGRESS_DISABLED = "1";
   const r = await makeRoom(fx, "deleted");
@@ -613,11 +906,32 @@ await scene("6부 지운 방", async (fx) => {
   // Codex 처음 검토(P2): 방 표식이 없는 옛 단추는 지웠는지 연결을 끊었는지 모른다 — 확인한 사실(이 방에 이어진 가계부가 없음)만.
   const keysOnly = await follow(fx, `/my?botUserKey=${r.owner}&botGroupKey=${r.room}`, new Map(), INAPP);
   ok(showsNotice(keysOnly, NOTICE_ROOM) && !keysOnly.last.html.includes("지워졌어요"), `6부 표식 없는 옛 단추: ‘이 방에서 가계부를 열 수 없어요’ (${keysOnly.hops})`);
-  // Codex 처음 검토(P2): PC 에서 방 표식(room)만 온 옛 단추도 안내로 끝난다 — 옛 세션이면 이 계정으로 열 수 없다는 것, 쿠키가 없으면 표식의 가계부를 찾을 수 없다는 것.
+  // Codex 처음 검토(P2): PC 에서 방 표식(room)만 온 옛 단추 — 옛 세션이면 이 계정으로 열 수 없다는 안내.
   const pcSession = await follow(fx, `/my?room=${r.hid}`, new Map(oldJar), PC);
   ok(showsNotice(pcSession, NOTICE_ACCOUNT) && pcSession.last.html.includes('href="/my">내 가계부 열기</a>'), `6부 PC 표식만 · 옛 세션: ‘이 링크로 가계부를 열 수 없어요’(이 계정으로) (${pcSession.hops})`);
+  // Codex 재검토(P1): 쿠키가 없으면(로그인 전) 지운 가계부·있는 가계부(다른 방)·없는 번호 모두 같은 답(로그인 화면 — 돌아올 주소에 표식만)이고 가계부를 읽지 않는다.
+  const live = await makeRoom(fx, "deleted-neighbor");
+  const randomHid = "0f1e2d3c-4b5a-4968-8776-655443322110";
+  const anonDeleted = await anonymousRoomEntry(fx, r.hid);
+  const anonLive = await anonymousRoomEntry(fx, live.hid);
+  const anonRandom = await anonymousRoomEntry(fx, randomHid);
+  ok(fx.db.households.some((h) => h.id === live.hid) && !fx.db.households.some((h) => h.id === randomHid) && anonDeleted.shape === anonLive.shape && anonLive.shape === anonRandom.shape, `6부 PC 표식만 · 쿠키 없음: 지운 가계부·있는 가계부·없는 번호의 답이 같다 (${anonDeleted.res.status} ${anonDeleted.res.location.split(r.hid).join("<번호>").slice(0, 70)})`);
+  ok(anonDeleted.res.status === 303 && !anonDeleted.res.location.startsWith("/my?room_gone=") && anonDeleted.res.location.includes("return_to=") && [anonDeleted, anonLive, anonRandom].every((x) => x.householdReads === 0), `6부 PC 표식만 · 쿠키 없음: 안내가 아니라 로그인 화면이고 가계부를 읽지 않는다 (읽기 ${[anonDeleted, anonLive, anonRandom].map((x) => x.householdReads).join("·")})`);
   const pcNoCookie = await follow(fx, `/my?room=${r.hid}`, new Map(), PC);
-  ok(showsNotice(pcNoCookie, NOTICE_LINK) && !pcNoCookie.last.html.includes("지워졌어요"), `6부 PC 표식만 · 쿠키 없음: 로그인이 아니라 ‘이 링크의 가계부를 찾을 수 없어요’ (${pcNoCookie.hops})`);
+  ok(pcNoCookie.last.status === 200 && !pcNoCookie.hops.includes("room_gone") && !pcNoCookie.last.html.includes("지워졌어요") && !pcNoCookie.last.html.includes("이 링크로 가계부를 열 수 없어요"), `6부 PC 표식만 · 쿠키 없음: 따라가도 안내가 아니라 로그인 화면으로 끝난다 (${pcNoCookie.hops})`);
+  // Codex 재검토(P2): 은퇴한 방의 카카오 값에 그 방과 관계없는 번호를 붙여도 ‘지워졌어요’ 와 ‘열 수 없어요’ 가 갈리지 않는다 — ‘지워졌어요’ 는 그 방이 만든
+  // 가계부(방의 첫 기록 완료 표식이 가리키는 번호)일 때만이고, 그 밖의 번호는 가계부를 읽지 않고 ‘이 방에서 가계부를 열 수 없어요’ 다.
+  for (const [label, hid] of [["없는 번호", randomHid], ["다른 방의 있는 가계부", live.hid]]) {
+    let householdReads = 0;
+    const restore = intercept(async ({ url }) => { if (url.pathname.endsWith("/rest/v1/households")) householdReads += 1; return null; });
+    let x;
+    try { x = await follow(fx, `/my?room=${hid}&botUserKey=${r.owner}&botGroupKey=${r.room}`, new Map(), INAPP); } finally { restore(); }
+    ok(showsNotice(x, NOTICE_ROOM) && !x.last.html.includes("지워졌어요") && householdReads === 0, `6부 은퇴한 방 + ${label}: ‘이 방에서 가계부를 열 수 없어요’ 이고 가계부를 읽지 않는다 (${x.hops} · 읽기 ${householdReads})`);
+  }
+  // 서명 표에는 정한 값만 실린다 — 서명 없는 값(room)은 안내 종류를 바꾸지 못한다.
+  const own = await follow(fx, button, new Map(), INAPP);
+  const tokenKind = (loc) => { const token = new URL(loc, BASE).searchParams.get("room_gone") || ""; try { return JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8")).k || ""; } catch (_) { return ""; } };
+  ok(tokenKind(own.first.location) === "deleted" && showsNotice(own, NOTICE_DELETED), `6부 그 방이 만든 가계부의 번호면 ‘지워졌어요’(서명 표의 값 deleted) (${tokenKind(own.first.location)})`);
   const tampered = await http(fx, "GET", "/my?room_gone=abc.def", { ua: PC });
   ok(tampered.status === 303 && tampered.location === "/my", `6부 서명이 틀린 안내 주소는 /my 로 (${tampered.location})`);
   const never = key("never-room");
@@ -649,6 +963,30 @@ await scene("6부 연결 끊은 방", async (fx) => {
   ok(waiting.status === 303 && waiting.location === "/my", `6부 PC 표식만 · 승인 대기 세션: 예전처럼 /my (${waiting.location})`);
 });
 
+// 사건 기록에서 번호가 새어 나갈 수 있는 칸(runtime/ops-telemetry.js 가 남기는 칸 가운데 말·글이 들어가는 것). 시각·버전·지연 같은 칸과 서버가 만든 요청 번호는
+// 보지 않는다. 칸 안의 UUID 모양(스킬 상세의 맨 앞 ‘request_id=<UUID>; ’ 등 서버가 만든 번호)은 가린 뒤 찾는다.
+const LEAK_FIELDS_V229154 = {
+  __AB_NLU_RUNTIME_EVENTS: (e) => [e.sample, e.sample_hash, e.reason, e.block, e.intent],
+  __AB_SKILL_EVENTS: (e) => [e.utterance, e.detail, e.kind],
+  __AB_DUPLICATE_EVENTS: (e) => [e.detail, e.source, e.transaction_date, e.amount],
+  __AB_OPS_EVENTS: (e) => [e.detail, e.label, e.path, e.kind],
+};
+const UUID_ANYWHERE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const snapshotStores = () => Object.fromEntries(Object.keys(LEAK_FIELDS_V229154).map((name) => [name, Array.isArray(globalThis[name]) ? globalThis[name].slice() : []]));
+function findLeaks(stores, codes, fingerprints) {
+  const found = [];
+  for (const [name, events] of Object.entries(stores)) {
+    for (const event of events || []) {
+      for (const field of LEAK_FIELDS_V229154[name](event || {})) {
+        const text = String(field ?? "").replace(UUID_ANYWHERE, "<uuid>");
+        const hit = codes.find((code) => code && text.includes(code)) || fingerprints.find((fp) => fp && text.includes(fp));
+        if (hit) found.push(`${name}:${hit}`);
+      }
+    }
+  }
+  return found;
+}
+
 // ─── 7부. 되풀이 막기·늦은 답·관제에 번호가 남지 않는다 · 식별 링크 표는 화면마다 한 번 ─────────
 await scene("7부 관제", async (fx) => {
   fx.env.NLU_PERSIST_FAILURE_SAMPLES = "1"; // 실패 사례 저장을 켠 가장 나쁜 경우로 본다.
@@ -670,10 +1008,17 @@ await scene("7부 관제", async (fx) => {
   try { resetIsolateState(); late = await sayRaw(fx, `@말해가계부 본인확인 ${t.s.code}`, { user: t.r.owner, room: t.r.room }); } finally { slow(); delete fx.env.KAKAO_RESPONSE_BUDGET_MS; }
   ok(isText(late.text, DEFERRED_TEXT) && !late.raw.includes(t.s.code) && rowOf(fx, t.r.ownerId)?.confirmed_at > 0, `7부 늦은 답은 번호 없는 본인 확인 답, 확인은 답 뒤에 끝난다 (${short(late.text, 60)})`);
   // 관제·중복 사건: 원문·지문 어디에도 번호가 없다 — 지문은 고정된 명령 이름(‘본인확인’)의 지문뿐이다(Codex 처음 검토 P2 — 100만 번호를 넣어 보면 번호가 나왔다).
-  const stores = ["__AB_NLU_RUNTIME_EVENTS", "__AB_SKILL_EVENTS", "__AB_DUPLICATE_EVENTS", "__AB_OPS_EVENTS"].map((name) => JSON.stringify(globalThis[name] || []));
-  const sentTexts = [s.code, wrong, t.s.code].flatMap((code) => [`@말해가계부 본인확인 ${code}`, `본인확인 ${code}`]);
+  // Codex 재검토(검사): 사건 JSON 전체에서 여섯 글자를 찾으면 서버가 따로 만든 요청 번호(UUID)와 겹쳐 거짓 실패가 났다. 번호가 새어 나갈 수 있는 칸(말·표본·
+  // 상세·지문·까닭·금액 등)만 보고, 그 칸 안의 서버가 만든 UUID(스킬 상세의 맨 앞 request_id 등)는 가린 뒤 찾는다.
+  const codes = [s.code, wrong, t.s.code];
+  const sentTexts = codes.flatMap((code) => [`@말해가계부 본인확인 ${code}`, `본인확인 ${code}`]);
   const fingerprints = sentTexts.map(fnvOf);
-  ok(stores.every((json) => ![s.code, wrong, t.s.code].some((code) => json.includes(code)) && !fingerprints.some((fp) => json.includes(fp))), "7부 관제·중복 사건 어디에도 번호 원문·번호 문장의 지문이 없다");
+  const leaks = findLeaks(snapshotStores(), codes, fingerprints);
+  ok(leaks.length === 0, `7부 관제·중복 사건의 말·표본·상세·지문 칸 어디에도 번호 원문·번호 문장의 지문이 없다 (${leaks.slice(0, 3).join(" | ") || "없음"})`);
+  // 찾는 함수 자체 확인: 칸에 번호를 심으면 잡고, 서버 요청 번호(UUID) 안에서만 겹치는 여섯 글자는 잡지 않는다.
+  const planted = findLeaks({ __AB_NLU_RUNTIME_EVENTS: [{ request_id: `0${s.code}0-0000-4000-8000-000000000000`, sample: `본인확인 ${s.code}`, sample_hash: "nlu_00000000" }] }, [s.code], []);
+  const uuidOnly = findLeaks({ __AB_NLU_RUNTIME_EVENTS: [{ request_id: `0${s.code}0-0000-4000-8000-000000000000`, sample: "", sample_hash: "nlu_00000000" }], __AB_SKILL_EVENTS: [{ detail: `request_id=${s.code}00-0000-4000-8000-000000000000; kind=x` }] }, [s.code], []);
+  ok(planted.length === 1 && uuidOnly.length === 0, `7부 번호 찾기: 표본 칸의 번호는 잡고(${planted.length}) 요청 번호 UUID 안의 여섯 글자는 잡지 않는다(${uuidOnly.length})`);
   const nlu = (globalThis.__AB_NLU_RUNTIME_EVENTS || []);
   const dup = (globalThis.__AB_DUPLICATE_EVENTS || []).filter((e) => e.kind === "kakao_repeat");
   ok(nlu.length >= 3 && nlu.every((e) => e.sample_hash === fnvOf("본인확인") && (!e.sample || e.sample === "본인확인")) && dup.length >= 1 && dup.every((e) => String(e.detail || "").includes(fnvOf("본인확인"))), `7부 NLU 사건·되풀이 사건의 지문은 고정된 이름의 것 (${nlu.length}·${dup.length} · ${nlu[0]?.sample_hash})`);
@@ -697,6 +1042,19 @@ await scene("7부 식별 표 읽기", async (fx) => {
     counts.now = 0;
     const manage = await http(fx, "GET", r.managePath, { cookie: jarStr(jar), ua: INAPP });
     ok(panelOf(manage.html).includes('action="/my/room-reauth/start"') && counts.now <= 1, `7부 방 계정의 삭제 칸: 식별 링크 표는 한 번까지 (${counts.now}번)`);
+    // Codex 재검토(P2 — #19 덜 고침): 저장(POST /my/backup-login)의 오류 화면도 GET 처럼 한 번까지 — 비밀번호 유무와 화면의 계정 상태가 같은 읽기를 쓴다.
+    // 입력 오류(이름 짧음·비밀번호 짧음·확인 다름)와 본인 확인 전 거절은 계정 상태를 그린 뒤 돌아간다.
+    for (const [label, form] of [
+      ["이름 짧음", { login_name: "a", access_code: "v154-pass-1", access_code_confirm: "v154-pass-1", return_to: "/my/households" }],
+      ["확인 다름", { login_name: "v154links", access_code: "v154-pass-1", access_code_confirm: "v154-pass-2", return_to: "/my/households" }],
+      ["본인 확인 전", { login_name: "v154links", access_code: "v154-pass-1", access_code_confirm: "v154-pass-1", current_password: "", return_to: "/my/households" }],
+    ]) {
+      for (const [who, cookie] of [["시험 계정", fx.cookie], ["방 계정", jarStr(jar)]]) {
+        counts.now = 0;
+        const saved = await http(fx, "POST", "/my/backup-login", { cookie, form, ua: who === "방 계정" ? INAPP : PC });
+        ok(saved.status >= 400 && saved.html.includes("내 계정") && counts.now <= 1, `7부 저장 오류 화면(${label} · ${who}): 식별 링크 표는 한 번까지 (${saved.status} · ${counts.now}번)`);
+      }
+    }
   } finally { restore(); }
 });
 

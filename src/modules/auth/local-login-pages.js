@@ -338,8 +338,11 @@ async function handleMyBackupLoginSave(request, env) {
   const user = await fetchUserById(env, userId);
   if (!user) return handleMyLogout();
   let hasBackup = false;
+  // V22.9.154 Codex 재검토(P2 — 처음 검토 #19 덜 고침): 저장(POST)도 GET 처럼 전역 식별 링크 표를 한 요청에 한 번만 읽는다 — 비밀번호 유무와 화면의
+  // 계정 상태(카카오 로그인 유무·카카오톡 본인 확인 길)가 같은 읽기 함수를 함께 쓴다. 예전에는 저장 오류 화면 하나에 그 표를 두 번 읽었다.
+  const identityLinksV229154 = identityLinksLoaderV229154(env);
   try {
-    hasBackup = await hasBackupLoginIdentity(env, user);
+    hasBackup = await hasBackupLoginIdentity(env, user, null, { identityLinks: identityLinksV229154 });
   } catch (err) {
     rememberOpsEvent({ kind: "backup_login_status_deferred", severity: "warn", path: "/my/backup-login", method: "POST", detail: safeError(err) });
   }
@@ -353,7 +356,7 @@ async function handleMyBackupLoginSave(request, env) {
   // 비밀번호만 있는 계정에서 틀린 비밀번호를 내면 GET 에 없던 카카오 단추가 다시 나타났다.
   const [memberCode, pageState] = await Promise.all([
     memberCodeForUserV229121(env, user.id).catch(() => ""),
-    backupLoginAccountStateV229152(request, env, user),
+    backupLoginAccountStateV229152(request, env, user, { identityLinks: identityLinksV229154 }),
   ]);
   if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
   if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
