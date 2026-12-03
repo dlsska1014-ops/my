@@ -227,7 +227,9 @@ await fixture(async (fx) => {
   eq((stranger.payload?.ready || []).length, 0, "E-15 지출자: 참여자도 ‘이전 구성원’ 표시도 아닌 이름은 예전처럼 후보가 되지 못한다");
 });
 
-// 7) 이름이 같은 구성원(단톡방 ‘카카오사용자’ 여럿): 내보낼 때 ‘Bin 1’·‘Bin 2’ 로 구분해 적은 이름으로 그 구성원을 찾는다
+// 7) 이름이 같은 구성원(단톡방 ‘카카오사용자’ 여럿): 내보낼 때 ‘Bin’·‘Bin 2’ 로 구분해 적은 이름으로 그 구성원을 찾는다
+// V22.9.152: 번호는 기본 이름이 같은 사람끼리의 참여 순서다. 픽스처의 user-bin 은 별명 ‘Bin’(기본 이름도 Bin), 새 TWIN 은 별명 없는 ‘Bin’ — TWIN 은
+// 기본 이름 묶음의 둘째 자리 ‘Bin 2’, user-bin 은 겹치지 않는 별명 그대로 ‘Bin’ 이다(예전에는 보이는 이름끼리 묶어 ‘Bin 1’·‘Bin 2’).
 await fixture(async (fx) => {
   await uuidFixture(fx);
   const TWIN = "44444444-4444-4444-8444-444444444444";
@@ -236,15 +238,19 @@ await fixture(async (fx) => {
   fx.db.transactions.push({ household_id: HH, source: "kakao", created_at: "2026-07-20T01:00:00Z", type: "expense", category: "외식", payment_method: "", raw_text: "", id: "twin-1", user_id: TWIN, transaction_date: "2026-07-20", amount: 8800, memo: "같은 이름 둘째" });
   const exported = await exportCsv(fx);
   const names = [...new Set(exported.text.split("\r\n").slice(1).map((line) => line.split(",")[6]))];
-  ok(names.includes("Bin 1") && names.includes("Bin 2"), `E-15 같은 이름 구성원: 내보낸 지출자 칸이 ‘Bin 1’·‘Bin 2’ 로 구분된다 (${names.join(" | ")})`);
+  ok(names.includes("Bin") && names.includes("Bin 2") && !names.includes("Bin 1"), `E-15 같은 이름 구성원: 내보낸 지출자 칸이 ‘Bin’·‘Bin 2’ 로 구분된다 (${names.join(" | ")})`);
   fx.db.transactions = fx.db.transactions.filter((row) => row.household_id !== HH);
   const restore = await importPreview(fx, exported.text);
   const ready = restore.payload?.ready || [];
-  eq(ready.length, exported.text.split("\r\n").length - 1, "E-15 같은 이름 구성원: 두 사람의 기록이 모두 저장 후보다(예전에는 ‘Bin 1’·‘Bin 2’ 를 찾지 못해 지출자 오류로 빠졌다)");
+  eq(ready.length, exported.text.split("\r\n").length - 1, "E-15 같은 이름 구성원: 두 사람의 기록이 모두 저장 후보다(예전에는 번호 붙은 이름을 찾지 못해 지출자 오류로 빠졌다)");
   eq(ready.find((entry) => entry.raw.includes("같은 이름 둘째"))?.row.user_id, TWIN, "E-15 같은 이름 구성원: ‘Bin 2’ 행의 지출자가 그 구성원이다");
-  ok(ready.filter((entry) => entry.raw.includes(",Bin 1,")).length > 0 && ready.filter((entry) => entry.raw.includes(",Bin 1,")).every((entry) => entry.row.user_id === BIN), "E-15 같은 이름 구성원: ‘Bin 1’ 행의 지출자는 먼저 들어온 구성원이다");
+  ok(ready.filter((entry) => entry.raw.includes(",Bin,")).length > 0 && ready.filter((entry) => entry.raw.includes(",Bin,")).every((entry) => entry.row.user_id === BIN), "E-15 같은 이름 구성원: ‘Bin’ 행의 지출자는 그 별명을 정한 구성원이다");
   const ambiguous = await importPreview(fx, "날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n2026-07-05,지출,3000,외식,어느 쪽인지 모르는 행,,Bin,kakao,x-1");
-  eq((ambiguous.payload?.ready || []).length, 0, "E-15 같은 이름 구성원: 닉네임 그대로(‘Bin’)는 둘 중 누구인지 알 수 없어 예전처럼 거절한다");
+  // V22.9.152: ‘Bin’ 은 지금 user-bin 의 이름표(겹치지 않는 별명)라 그분으로 찾되, TWIN 의 원래 이름과도 같아 확인 후 저장하게 한다(예전에는 거절).
+  const ambiguousReady = ambiguous.payload?.ready || [];
+  ok(ambiguousReady.length === 1 && ambiguousReady[0].row.user_id === BIN && ambiguousReady[0].needs_confirmation === true && ambiguousReady[0].warnings.some((line) => line.includes("다른 참여자의 원래 이름과도 같아")), `E-15 같은 이름 구성원: 다른 사람의 원래 이름과도 같은 이름표(‘Bin’)는 그 이름표의 주인으로 찾되 확인 후 저장한다(${JSON.stringify(ambiguousReady.map((entry) => [entry.row.user_id, entry.needs_confirmation]))})`);
+  // 둘째 행부터 내보낸 대로(‘Bin’·‘Bin 2’) 찾은 행: ‘Bin 2’ 는 번호로 찾아 확인 필요, ‘Bin’ 도 위와 같은 이유로 확인 필요다.
+  ok(ready.filter((entry) => entry.raw.includes(",Bin,")).every((entry) => entry.needs_confirmation === true) && ready.filter((entry) => entry.raw.includes(",Bin 2,")).every((entry) => entry.needs_confirmation === true), "E-15 같은 이름 구성원: 겹칠 수 있는 이름(‘Bin’·‘Bin 2’)으로 찾은 행은 모두 확인 후 저장이다");
 });
 
 // ── E-11 ────────────────────────────────────────────────────────────────────────

@@ -46,29 +46,85 @@ function isKakaoBudgetSetupCommand(text = "") {
   return /^(예산설정|예산 설정|예산변경|예산 변경|예산수정|예산 수정|예산바꾸기|예산 바꾸기|예산잡기|예산 잡기|카테고리예산설정|카테고리 예산 설정|카테고리예산변경|카테고리 예산 변경|월예산설정|월 예산 설정|월예산변경|월 예산 변경)$/i.test(normalizeText(text));
 }
 
+// V22.9.152: 이름 명령 꼴인데 이름 자리가 명령의 일부뿐인 말(‘내 이름 바꿀래’)도 이름 바꾸기 명령이다 — 이름을 묻는다(matchMemberAliasCommandV229152).
 function isKakaoMemberAliasCommand(text = "") {
   const t = normalizeText(text);
   const nlu = detectKakaoNaturalIntent(t);
-  return nlu.intent === "MEMBER_ALIAS_CHANGE" || /^(내이름설정|내 이름 설정|내이름수정|내 이름 수정|내이름변경|내 이름 변경|내이름바꾸기|내 이름 바꾸기|사용자이름설정|사용자 이름 설정|사용자이름수정|사용자 이름 수정|사용자이름변경|사용자 이름 변경|닉네임|닉네임설정|닉네임 설정|닉네임수정|닉네임 수정|닉네임변경|닉네임 변경|닉네임바꾸기|닉네임 바꾸기|별명|별명설정|별명 설정|별명수정|별명 수정|별명변경|별명 변경|표시명|표시명설정|표시명 설정|표시명수정|표시명 수정|표시명변경|표시명 변경|프로필이름변경|프로필 이름 변경)$/i.test(t);
+  return nlu.intent === "MEMBER_ALIAS_CHANGE" || matchMemberAliasCommandV229152(t).fragment ||/^(내이름설정|내 이름 설정|내이름수정|내 이름 수정|내이름변경|내 이름 변경|내이름바꾸기|내 이름 바꾸기|사용자이름설정|사용자 이름 설정|사용자이름수정|사용자 이름 수정|사용자이름변경|사용자 이름 변경|닉네임|닉네임설정|닉네임 설정|닉네임수정|닉네임 수정|닉네임변경|닉네임 변경|닉네임바꾸기|닉네임 바꾸기|별명|별명설정|별명 설정|별명수정|별명 수정|별명변경|별명 변경|표시명|표시명설정|표시명 설정|표시명수정|표시명 수정|표시명변경|표시명 변경|프로필이름변경|프로필 이름 변경)$/i.test(t);
+}
+
+// V22.9.152: 이름 자리에 온 말이 이름이 아니라 명령의 일부(‘바꿔줘’·‘변경해줘’·‘설정해주세요’·‘바꿀래’·‘뭐야’)인지. 예전에는 낱말 여섯을 그대로만
+// 견줘 ‘내 이름 바꿔줘’ 가 이름 ‘바꿔줘’ 로 저장됐다(‘변경해줘’·‘바꿀래’ 도). 이름의 첫머리로 드문 동사 꼴만 보고, ‘수정’ 처럼 이름일 수도 있는 말은
+// 그 낱말 하나일 때만 명령으로 본다(‘수정이’ 는 이름).
+function isMemberAliasCommandFragmentV229152(value = "") {
+  const t = String(value || "").normalize("NFKC").replace(/\s+/g, "");
+  if (!t) return true;
+  if (/^(?:설정|수정|변경|바꾸기|등록|입력|정정|확인|보기|해줘|해주세요|다시|새로|지금|이름|내이름|닉네임|별명|표시명)$/.test(t)) return true;
+  // V22.9.152 검토: ‘부탁해요’ 같은 부탁 말도 명령의 일부다(‘이름 변경 부탁해요’ 가 이름 ‘부탁해요’ 로 저장됐다). ‘해주’ 는 그 낱말만이면 이름이다 —
+  // ‘해주세요’·‘해 주실래요’ 처럼 뒤가 붙은 꼴만 명령으로 본다(예전에는 ‘해주’ 로 시작하면 모두 거절해 단계형 답 ‘해주’ 를 받지 못했다).
+  // V22.9.152 재검토: ‘해주십시오’·‘정해주세요’·‘정해 줘’ 도 부탁 말이다(이름 ‘해주십시오’·‘정해주세요’ 로 저장됐다). ‘정해’ 로 시작하는 이름(‘정해인’)은
+  // 그대로 두고 ‘정해’ 뒤에 ‘줘·주…’ 가 붙은 꼴만 본다.
+  return /^(?:(?:설정|수정|변경|등록|입력|정정)(?:해|할|하|합|함|돼|되)|바꿔|바꿀|바꾸|바꾼|바꿉|바뀌|고쳐|고칠|고치|해줘|해주(?:세요|실|시|십|라|어|면|고)|정해(?:줘|주(?:세요|실|시|십|라|어|면|고)?$)|해봐|할래|알려|보여|뭐|무엇|어떻게|부탁)/.test(t);
+}
+
+// V22.9.152: 이름 명령의 끝말 — ‘바꿔줘’·‘변경해 줘’·‘설정해주세요’·‘바꿀래’·‘로 해줘’. 예전에는 ‘바꿔’·‘해줘’ 같은 몇 꼴만 받아 ‘내 이름 민지로
+// 바꿔줘’·‘이름 민지로 바꿔줘’ 를 읽지 못하고 이름을 다시 묻거나 못 알아들었다.
+const MEMBER_ALIAS_VERB_V229152 = String.raw`(?:(?:설정|수정|변경|등록)\s*(?:해|하기|할래|합니다)?|바꿔|바꾸기|바꿀래|바꿉니다|고쳐|해)(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
+const MEMBER_ALIAS_NAME_V229152 = String.raw`([가-힣A-Za-z0-9._-]{2,30}?)`;
+// V22.9.152 재검토: 붙여 쓴 끝말 중 이름의 끝으로 읽힐 일이 없는 꼴(‘바꿔줘’·‘변경해줘’·‘설정해 주세요’·‘바꿀래’) — ‘내 이름 민지바꿔줘’ 가 이름 ‘민지바꿔줘’
+// 로 저장됐다(검토 고침이 끝말을 띄어 쓴 경우로만 좁힌 뒤). 짧은 ‘해’·‘해줘’ 는 붙여 쓰면 이름의 끝일 수 있어(‘은해’) 여기에 넣지 않는다.
+const MEMBER_ALIAS_ATTACHED_VERB_V229152 = String.raw`(?:바꿔|바꾸기|바꿀래|바꿉니다|고쳐|(?:설정|수정|변경|등록)(?:해|하기|할래|합니다))(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
+const MEMBER_ALIAS_PATTERNS_V229152 = Object.freeze([
+  // V22.9.152 검토: 끝말은 ‘으로·로’ 뒤나 띄어 쓴 경우만 끝말이다 — 붙여 쓴 ‘해’ 를 떼면 ‘내 이름 송은해’ 가 ‘송은’ 이 됐다(단계형 답과 같은 규칙).
+  new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}(?:\s*(?:으로|로)\s*|\s+)${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}${MEMBER_ALIAS_ATTACHED_VERB_V229152}$`, "i"),
+  /^(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
+  new RegExp(String.raw`^${MEMBER_ALIAS_NAME_V229152}\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
+  // ‘내 이름은 민지야’ 의 ‘야’·‘예요’·‘입니다’ 는 이름이 아니다(‘은·는’ 이 있을 때만 — ‘소야’ 처럼 두 글자 이름은 아래 꼴이 그대로 받는다).
+  /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)\s*(?:은|는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이에요|이예요|예요|에요|입니다|이야|야|임)$/i,
+  /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)(?:은|는)?\s*([가-힣A-Za-z0-9._-]{2,30})$/i,
+  /^(?:가계부에서\s*)?([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:보이게|표시|저장|불러)(?:해줘|해주세요|해)?$/i,
+]);
+
+// V22.9.152 검토: 이름 자리가 없는 이름 바꾸기 말(‘이름을 바꿔 주세요’·‘이름 좀 바꿔줘’·‘이름 변경 어떻게 해’) — 위 꼴로 이름을 찾지 못했을 때 문장 전체로
+// 보고 이름을 묻는다(예전에는 ‘무슨 뜻인지 이해하지 못했어요’ 였다). 숫자가 든 말(‘이름 수정 3번’)은 아니다.
+const MEMBER_ALIAS_REQUEST_ONLY_V229152 = /^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*(?:좀\s*)?(?:바꿔|바꾸|바꿀|변경|수정|설정|고쳐|고치|정해|다시\s*정)[가-힣\s]*$/;
+
+// V22.9.152: 이름 명령으로 읽은 결과 — alias(정할 이름)이거나, 이름 명령 꼴인데 이름 자리가 명령의 일부뿐이면 fragment(이름을 물어야 한다).
+function matchMemberAliasCommandV229152(text = "") {
+  const t = normalizeText(text);
+  let fragment = false;
+  for (const re of MEMBER_ALIAS_PATTERNS_V229152) {
+    const m = t.match(re);
+    if (!m) continue;
+    let alias = String(m[1] || "").trim();
+    // V22.9.152 검토: ‘내 이름 알파예요’ 의 ‘예요’·‘입니다’ 도 이름이 아니다(단계형 답과 같게 — 두 글자 이상 남을 때만).
+    // 재검토: 끝말을 먼저 떼고 20자로 자른다 — 거꾸로 하면 19자 이름 뒤에 ‘입’ 이 남았다(‘…s입니다’ → ‘…s입’).
+    const polite = alias.match(/^(.{2,}?)(?:이에요|이예요|예요|에요|입니다)$/);
+    if (polite) alias = polite[1];
+    alias = alias.slice(0, 20);
+    if (alias && !isMemberAliasCommandFragmentV229152(alias)) return { alias, fragment: false };
+    fragment = true;
+  }
+  return { alias: "", fragment: fragment || MEMBER_ALIAS_REQUEST_ONLY_V229152.test(t) };
 }
 
 function parseDirectMemberAliasCommand(text = "") {
-  const t = normalizeText(text);
-  const patterns = [
-    /^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)?\s*(?:설정|수정|변경|바꿔|바꾸기|해줘|해주세요)$/i,
-    /^(?:닉네임|별명|표시명|내\s*이름)\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
-    /^([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름)\s*(?:설정|수정|변경|바꿔|바꾸기|해줘|해주세요)$/i,
-    /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
-    /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)(?:은|는)?\s*([가-힣A-Za-z0-9._-]{2,30})$/i,
-    /^(?:가계부에서\s*)?([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:보이게|표시|저장|불러)(?:해줘|해주세요|해)?$/i,
-  ];
-  for (const re of patterns) {
-    const m = t.match(re);
-    if (!m) continue;
-    const alias = String(m[1] || "").trim().slice(0, 20);
-    if (alias && !/^(설정|수정|변경|바꾸기|해줘|해주세요)$/.test(alias)) return alias;
-  }
-  return "";
+  return matchMemberAliasCommandV229152(text).alias;
+}
+
+// V22.9.152: 이름을 묻는 단계의 답에서 이름만 꺼낸다 — 명령째 보낸 답(‘내 이름 민지로 바꿔줘’)은 그 안의 이름, ‘민지로 바꿔줘’ 처럼 끝말이 붙은
+// 답은 끝말 앞의 이름이다(끝말은 ‘으로·로’ 뒤나 띄어 쓴 경우만 — ‘은해’ 처럼 ‘해’ 로 끝나는 이름을 자르지 않는다). 예전에는 답 전체를 이름으로 저장했다.
+function parseMemberAliasAnswerV229152(text = "") {
+  const direct = parseDirectMemberAliasCommand(text);
+  if (direct) return direct;
+  const t = normalizeText(text).replace(/^(?:내\s*이름|이름)(?:(?:을|를|은|는)\s+|\s*)/, "").trim();
+  const m = t.match(new RegExp(String.raw`^([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:(?:으로|로)\s*|\s+)${MEMBER_ALIAS_VERB_V229152}$`, "i"));
+  if (m) return m[1].trim().slice(0, 20);
+  // ‘민지예요’·‘준호입니다’·‘도윤이에요’ 의 끝말도 이름이 아니다(두 글자 이상 남을 때만 — ‘야’·‘임’ 으로 끝나는 이름은 그대로 둔다).
+  const polite = t.match(/^(.{2,30}?)\s*(?:이에요|이예요|예요|에요|입니다)$/);
+  return (polite ? polite[1] : t).trim().slice(0, 20);
 }
 
 function isKakaoFlowCancelCommand(text = "") {
@@ -258,6 +314,27 @@ function isUnsafeHouseholdNameContent(text = "") {
   return false;
 }
 
+// V22.9.152 검토: 내 이름(별명) 자리 검사 — 가계부 이름 검사(isUnsafeKakaoNameInputV2254)와 같되 초대코드 꼴만 좁힌다. 가계부 이름은 영문·숫자 5~12자를
+// 모두 코드로 보지만 사람 이름은 ‘Alice’·‘Jenny’·‘minji99’ 가 흔하다(바로 저장 길에 이 검사를 넣으며 ‘내 이름 Alice’ 를 다시 묻게 됐다). 이름에서는
+// 실제로 만드는 초대코드 꼴(makeInviteCode 의 글자 32개 — I·O·0·1 없음 — 로 된 8자: 대문자로만 썼거나 숫자가 섞였을 때)만 코드로 본다.
+const KAKAO_INVITE_CODE_LETTERS_V229152 = /^[A-HJ-NP-Z2-9]{8}$/i;
+function looksLikeKakaoInviteCodeV229152(t = "") {
+  return KAKAO_INVITE_CODE_LETTERS_V229152.test(t) && (/^[A-Z2-9]+$/.test(t) || /[2-9]/.test(t));
+}
+// V22.9.152: 가족 방에서 흔한 별명 ‘첫째’·‘둘째’·‘셋째’·‘넷째’·‘다섯째’ 는 가계부 만들기의 종류 고르기 말이라 가계부 이름 검사가 거르지만 사람 이름
+// 자리에서는 이름이다 — 앞 판의 바로 바꾸기(‘내 이름 둘째’)는 그대로 저장했으니, 이 판이 바로 바꾸기에 이름 검사를 붙이며 막히지 않게 둘 다 받는다.
+const KAKAO_MEMBER_ALIAS_ORDINAL_NAMES_V229152 = new Set(["첫째", "둘째", "셋째", "넷째", "다섯째"]);
+function isUnsafeKakaoMemberAliasInputV229152(text = "") {
+  const t = normalizeText(text).trim();
+  if (KAKAO_MEMBER_ALIAS_ORDINAL_NAMES_V229152.has(t)) return false;
+  // V22.9.152 재검토: 숫자와 통화 코드만 붙인 값(‘5000KRW’·‘KRW10000’·‘12.5USD’)은 금액이다 — 아래 영문 이름 예외가 금액 검사를 건너뛰어 이름으로 저장됐다.
+  if (/^(?:(?:KRW|USD|JPY|EUR|CNY|GBP|WON)\s*\d[\d,.]*|\d[\d,.]*\s*(?:KRW|USD|JPY|EUR|CNY|GBP|WON))$/i.test(t)) return true;
+  if (/^[A-Za-z0-9]{5,12}$/.test(t) && /[A-Za-z]/.test(t) && !looksLikeKakaoInviteCodeV229152(t)) {
+    return isExplicitKakaoTopLevelCommandV2254(t) || isKakaoReservedCreateFlowReply(t) || !!parseKakaoCreateKind(t);
+  }
+  return isUnsafeKakaoNameInputV2254(t);
+}
+
 function isUnsafeKakaoNameInputV2254(text = "") {
   const t = normalizeText(text).trim();
   if (!t) return true;
@@ -332,9 +409,10 @@ export {
   isExplicitKakaoFlowCancelCommandV2254, isExplicitKakaoTopLevelCommandV2254,
   isKakaoBudgetSetupCommand, isKakaoCreateFlowCommand, isKakaoFlowCancelCommand,
   isKakaoGuidedCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand, isKakaoStartCommand,
+  isMemberAliasCommandFragmentV229152, isUnsafeKakaoMemberAliasInputV229152,
   isUnsafeKakaoNameInputV2254, kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies,
   kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoFlowStateKey,
-  kakaoStartQuickReplies, parseDirectMemberAliasCommand, saveKakaoFlowState,
-  shouldInterruptKakaoFlowV2254,
+  kakaoStartQuickReplies, parseDirectMemberAliasCommand, parseMemberAliasAnswerV229152,
+  saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
 };
 // @build:exports-end

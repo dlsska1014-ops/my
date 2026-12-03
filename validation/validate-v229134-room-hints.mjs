@@ -680,19 +680,33 @@ await scene("정산의 이름 안내와 줄 수 줄이기", async (fx) => {
   const hidden = await say(fx, "정산", { user: people[0], room });
   const shown = hidden.lines.filter((line) => /^• [^→]+: .+ → .+$/.test(line));
   check(() => ok(shown.length === 8 && shown.every((line) => line.startsWith("• 이름")) && hidden.lines.includes("외 2명은 웹 정산 화면에서 볼 수 있어요.") && !hidden.text.includes("이름을 정해 두면"), `S-1 기본 이름이 ‘외 N명’ 속에만 있으면 이름 안내를 붙이지 않는다(${shown.length}줄)`), "fit hidden default names");
-  // 번호 없는 기본 이름 하나(‘카카오사용자’)만 보일 때: 그 이름을 들어 알린다.
+  // 기본 이름 하나만 보일 때: 보이는 그 이름을 들어 알린다. V22.9.152: 번호는 기본 이름이 같은 사람끼리의 참여 순서라 이름을 정한 아홉 사람도
+  // 자리를 차지한다 — 열째 사람은 이름을 정하기 전과 같은 ‘카카오사용자 10’ 이다(예전에는 다른 사람이 이름을 정하면 ‘카카오사용자’ 로 당겨졌다).
   await say(fx, "내 이름 이름8", { user: people[8], room });
   const household = fx.db.transactions.find((row) => Number(row.amount) === 60000)?.household_id;
   const lastUser = userByKey(fx, people[9]);
   for (const row of fx.db.transactions) if (row.household_id === household && row.user_id === lastUser?.id) row.amount = 59000;
   resetIsolateState();
   const one = await say(fx, "정산", { user: people[0], room });
-  check(() => ok(one.lines.includes("이름이 ‘카카오사용자’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && one.lines.includes(`예) ${BOT} 내 이름 민지`), `S-1 보이는 기본 이름(번호 없는 ‘카카오사용자’)을 들어 안내한다(${one.lines.find((line) => line.includes("이름이 ‘")) || "없음"})`), "fit unnumbered default name");
+  check(() => ok(one.lines.includes("이름이 ‘카카오사용자 10’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && one.lines.includes(`예) ${BOT} 내 이름 민지`), `S-1 보이는 기본 이름(이름을 정하기 전과 같은 번호 ‘카카오사용자 10’)을 들어 안내한다(${one.lines.find((line) => line.includes("이름이 ‘")) || "없음"})`), "fit unnumbered default name");
   // 가계부에서 나간 사람(‘카카오사용자(나간 구성원)’)만 기본 이름이면 안내하지 않는다 — 그 사람은 이름을 정할 수 없다.
   fx.db.household_members = fx.db.household_members.filter((member) => !(member.household_id === household && member.user_id === lastUser?.id));
   resetIsolateState();
   const left = await say(fx, "정산", { user: people[0], room });
   check(() => ok(left.text.includes("(나간 구성원)") && !left.text.includes("이름을 정해 두면"), `S-1 나간 사람의 기본 이름으로는 안내하지 않는다(${left.lines.find((line) => line.includes("나간 구성원")) || "없음"})`), "fit departed default name");
+});
+await scene("정산: 기본 이름이 서로 다른 가계부의 번호 없는 기본 이름", async (fx) => {
+  // V22.9.152 검토(검사): 위 장면은 같은 기본 이름 열 사람의 ‘카카오사용자 10’ 이다. 기본 이름이 서로 다른 가계부(웹에서 들어온 사람은 카카오
+  // 닉네임)에서 ‘카카오사용자’ 가 한 명뿐이면 번호 없이 보이고, 안내도 그 이름(번호 없음)을 든다 — 두 동작을 함께 지킨다.
+  const room = key("room-mixed");
+  const [first, second, third] = ["m0", "m1", "m2"].map((label) => key(label));
+  await say(fx, "저녁 60000원", { user: first, room });
+  await say(fx, "간식 9000원", { user: second, room });
+  await say(fx, "택시 3000원", { user: third, room });
+  for (const [person, nickname] of [[second, "서연"], [third, "준호"]]) { const user = userByKey(fx, person); if (user) user.nickname = nickname; }
+  resetIsolateState();
+  const lone = await say(fx, "정산", { user: first, room });
+  check(() => ok(lone.lines.includes("이름이 ‘카카오사용자’처럼 보이는 분은 이름을 정해 두면 알아보기 쉬워요.") && lone.lines.includes(`예) ${BOT} 내 이름 민지`) && !/카카오사용자 \d/.test(lone.text) && lone.lines.some((line) => line.startsWith("• 카카오사용자:")) && lone.text.includes("서연") && lone.text.includes("준호"), `S-1 기본 이름이 서로 다른 가계부에서 혼자인 ‘카카오사용자’ 는 번호 없이 들어 안내한다(${lone.lines.join(" / ").slice(0, 320)})`), "fit lone default name");
 });
 await scene("정산: 이름이 길어 줄 수를 줄이는 방", async (fx) => {
   const room = key("room-long");

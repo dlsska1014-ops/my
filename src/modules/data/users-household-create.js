@@ -7,7 +7,7 @@ import {
 import { sha256Hex } from "../auth/crypto-admin-session.js";
 import {
   bestRoleFromRows, dedupeMemberRowsByKey, fetchHouseholdMembers, fetchRowsByPlainIds, roleRank,
-  roomViewRoleV229130, roomViewScopeForV229130,
+  roomViewRoleV229130, roomViewScopeForV229130, usableMemberAliasV229152,
 } from "./households-members-rows.js";
 import { isDefiniteStorageFailure, isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
@@ -117,7 +117,9 @@ async function fetchRoomMembershipSnapshot(env, userId, householdId, aliasesProm
     const params = new URLSearchParams({
       or: `(user_id.eq.${postgrestQuotedValueV22979(userId)},household_id.eq.${postgrestQuotedValueV22979(householdId)})`,
       select: "household_id,user_id,role,created_at,households(id,name,invite_code,created_at),users(id,nickname,kakao_user_key,created_at)",
-      order: "created_at.asc",
+      // V22.9.152 검토: 같은 시각에 들어온 두 사람의 순서도 fetchHouseholdMembers 와 같게(사람 id 순). 번호 이름표는 memberNameMap 이 참여 순서·사람 id 로
+      // 다시 정렬하므로 지금 결과는 같다 — 명단 순서를 그대로 쓰는 곳이 생겨도 화면과 같게 두는 방어다(변이 M29 는 결과로는 볼 수 없다).
+      order: "created_at.asc,user_id.asc",
     });
     try {
       const rows = await supabase(env, `/rest/v1/household_members?${params}`, { method: "GET" });
@@ -141,7 +143,8 @@ function kakaoRoomMembersFromSnapshot(snapshot, aliases = {}) {
   if (snapshot.members) return snapshot.members;
   return dedupeMemberRowsByKey(snapshot.roomRows || [], "user_id").map(row => {
     const user = row.users || {};
-    const alias = aliases[row.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+    const alias = usableMemberAliasV229152(aliases[row.user_id]);
     return { user_id: row.user_id, role: row.role, nickname: alias || user.nickname || (row.role === "owner" ? "관리자" : "구성원"),
       base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: row.created_at || user.created_at || "" };
   });

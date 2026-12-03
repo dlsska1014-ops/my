@@ -3944,7 +3944,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.151-PLANS-REPORTS";
+const APP_VERSION = "V22.9.152-NAMES-REAUTH";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5602,6 +5602,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-03", versions: ["V22.9.152"], title: "단톡방 이름 번호와 카카오 본인 확인 고침", items: [
+    "단톡방에서 한 분이 이름을 바꿔도 다른 분의 ‘카카오사용자 2’ 같은 번호는 그대로 두게 했습니다.",
+    "이미 이름을 바꾼 분이 있는 방은 이번에 한 번, 번호가 들어온 순서대로 다시 맞춰졌습니다.",
+    "다른 분이 쓰는 이름이나 ‘카카오사용자 2’ 같은 기본 이름은 저장하지 않고 다른 이름을 묻게 했습니다.",
+    "‘내 이름 바꿔줘’는 이름을 물어보고, ‘내 이름 민지로 바꿔줘’는 바로 바꾸게 했습니다.",
+    "내 계정·보안의 카카오 본인 확인은 이 계정에 로그인되는 카카오면 통과하고, 실패하면 까닭을 알려 주게 했습니다.",
+  ] },
   { date: "2026-12-02", versions: ["V22.9.151"], title: "예산·정기·리포트 화면 새 단장", items: [
     "예산 화면 맨 위에 남은 예산과 쓴 비율을 보여 주고, 분류별 한도는 쓴 만큼 막대로 그렸습니다.",
     "예산 고치기는 화면 아래 접힌 편집 칸으로 옮기고, 한 줄에 이름과 금액만 적게 했습니다.",
@@ -17230,6 +17237,8 @@ async function handleAdminMemberNickname(request, env) {
   try {
     await saveMemberAlias(env, householdId, userId, nickname);
   } catch (err) {
+    // V22.9.152: 같은 가계부의 다른 참여자 이름·기본 이름 꼴이면 저장하지 않았다고 그 이유로 알린다(운영 이벤트는 남기지 않는다 — 입력 문제다).
+    if (["member_alias_taken", "member_alias_default_name", "member_alias_roster_unavailable", "member_alias_invite_code"].includes(err?.code)) return redirectResponse(returnLocation(form, back, { err: err.code }));
     rememberOpsEvent({ kind: "member_alias_save_failed", severity: "warn", path: "/admin/member/nickname", method: "POST", detail: safeError(err) });
     const code = /member_alias_target_missing/.test(String(err?.message || "")) ? "member_missing" : isUncertainStorageWrite(err) ? "db_write_unknown" : "member_alias_save_failed";
     return redirectResponse(returnLocation(form, back, { err: code }));
@@ -19899,6 +19908,8 @@ const IMPORT_REJECTION_GUIDE = Object.freeze({
   invalid_field: ["명시한 필드 값 확인 필요", "분류는 80자, 결제수단은 40자 이내이며 제어 문자를 포함할 수 없습니다. 다른 열에서 대신 채우지 않았습니다."],
   memo_too_long: ["메모 저장 한도 초과", "메모는 160자까지 저장할 수 있습니다. 원본을 자르거나 저장하지 않았습니다. 원본을 보관한 뒤 메모를 직접 수정해 다시 분석해 주세요."],
   payment_too_long: ["결제수단 저장 한도 초과", "결제수단은 40자까지 저장할 수 있습니다. 원본을 자르거나 저장하지 않았습니다. 원본을 보관한 뒤 결제수단을 직접 수정해 다시 분석해 주세요."],
+  // V22.9.152 검토: 이 판 전 이름 규칙으로 내보낸 백업의 지출자 칸이 지금 규칙으로는 다른 사람을 가리키는 행(backup-import prepareMyImportEntry).
+  ambiguous_spender: ["지출자 확인 필요", "지출자 칸의 이름이 누구인지 한 분으로 정할 수 없어 지출자를 정하지 않았습니다. 지출자 칸을 그분의 지금 이름으로 고친 뒤 다시 분석해 주세요."],
   invalid_spender: ["지출자 권한 확인 필요", "현재 가계부의 기록 가능한 참여자 한 명을 지정해야 합니다. 다른 사람의 지출자는 소유자·관리자만 지정할 수 있습니다."],
 });
 
@@ -21200,18 +21211,92 @@ function normalizeMemberAliasMap(value = {}, options = {}) {
   return out;
 }
 
+// V22.9.152: 기본 이름 꼴 — 이름 대신 화면·답에 쓰는 말(‘카카오사용자’·‘구성원’·‘관리자’·‘이전 구성원’·‘미지정’ 등)에 번호나 ‘(나간 구성원)’ 이
+// 붙은 꼴이다. 이런 이름을 별명으로 두면 다른 사람의 번호(‘카카오사용자 2’)와 겹치거나 나간 사람처럼 보인다. 새로 저장하지 않고(saveMemberAlias),
+// 예전에 저장된 값은 별명이 없는 것으로 본다(usableMemberAliasV229152 — 그 사람은 자기 기본 이름과 번호로 보인다). 공백·대소문자는 가리지 않는다.
+// V22.9.152 검토: 앞말과 상관없이 ‘…(나간 구성원)’ 으로 끝나는 이름도 같다 — 정산·요약이 나간 사람에게 붙이는 표시라, 지금 구성원이 그 꼴을 쓰면
+// 송금 줄의 보내는 사람과 받는 사람이 같은 이름으로 보였다(‘서연(나간 구성원) → 서연(나간 구성원)’).
+const DEFAULT_MEMBER_NAME_SHAPE_V229152 = /^(?:(?:카카오사용자|가계부사용자|사용자|구성원|관리자|이전구성원|나간구성원|미지정|내|나|unknown|user)\d*(?:\(나간구성원\))?|.+\(나간구성원\))$/;
+
+function memberNameKeyV229152(value = "") {
+  return String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+}
+
+function isDefaultMemberNameShapeV229152(value = "") {
+  const key = memberNameKeyV229152(value);
+  return !key || DEFAULT_MEMBER_NAME_SHAPE_V229152.test(key);
+}
+
+function usableMemberAliasV229152(value = "") {
+  const alias = String(value || "").trim();
+  return alias && !isDefaultMemberNameShapeV229152(alias) ? alias : "";
+}
+
+// V22.9.152: 한 사람의 이름 두 가지 — 기본 이름(별명을 빼고 남는 이름: 사용자 행의 이름, 없으면 명단과 같은 역할 기본값)과 쓸 수 있는 별명.
+// 별명이 없거나 명단에 기본 이름 칸(base_nickname)이 없으면 예전처럼 nickname 하나를 기본 이름으로 본다(나간 사람 줄·칸이 없는 명단).
+function memberLabelPartsV229152(member = {}) {
+  const nickname = String(member?.nickname || "").trim() || "구성원";
+  const rawAlias = typeof member?.display_alias === "string" ? member.display_alias.trim() : "";
+  if (!rawAlias || typeof member?.base_nickname !== "string") return { base: nickname, alias: "" };
+  const base = member.base_nickname.trim() || (member.role === "owner" ? "관리자" : "구성원");
+  return { base, alias: usableMemberAliasV229152(rawAlias) };
+}
+
+// V22.9.152: 같은 가계부의 다른 사람이 지금 보이는 이름(번호가 붙은 이름 포함)·정해 둔 이름(없으면 기본 이름)과 같거나, 그 이름 뒤에 숫자만 붙인
+// 꼴(‘민지2’)이면 겹친다고 본다. 숫자만 붙인 꼴은 같은 이름의 사람이 늘 때 붙는 번호(‘민지 2’)와 겹치기 때문이다.
+function memberAliasTakenV229152(members = [], userId = "", alias = "") {
+  const wanted = memberNameKeyV229152(alias);
+  if (!wanted) return false;
+  const uid = String(userId || "").trim();
+  const labels = memberNameMap(members);
+  for (const member of safeArray(members)) {
+    const id = String(member?.user_id || "").trim();
+    if (!id || id === uid || member.role === "left") continue;
+    const parts = memberLabelPartsV229152(member);
+    for (const name of [labels[id], parts.alias || parts.base].map(memberNameKeyV229152)) {
+      if (!name) continue;
+      if (wanted === name || (wanted.startsWith(name) && /^\d+$/.test(wanted.slice(name.length)))) return true;
+    }
+  }
+  return false;
+}
+
+function memberAliasRejectedV229152(code = "", name = "") {
+  return Object.assign(new Error(code), { code, memberAlias: name });
+}
+
+// V22.9.152: 저장하기 전에 기본 이름 꼴과 같은 가계부의 다른 사람 이름을 거른다. 거르면 이유 코드(err.code = member_alias_default_name ·
+// member_alias_taken)를 단 오류를 던지고 아무것도 쓰지 않는다 — 부르는 곳(카카오 바로 저장·단계형, 웹 설정·가계부 만들기·참여자 관리)이 그 코드로
+// 다시 묻거나 알린다. 겹침은 잠금 안에서 읽은 명단으로 본다(대상 확인에 쓰던 구성원 한 줄 읽기를 명단 읽기로 바꿔 왕복 수는 그대로다).
 async function saveMemberAlias(env, householdId = "", userId = "", alias = "") {
   const hid = String(householdId || "").trim();
   const uid = String(userId || "").trim();
   const name = String(alias || "").trim().slice(0, 80);
   if (!hid || !uid || !name) return {};
+  if (isDefaultMemberNameShapeV229152(name)) throw memberAliasRejectedV229152("member_alias_default_name", name);
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
-    const [memberRows, userRows] = await Promise.all([
-      supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(hid)}&user_id=eq.${encodeURIComponent(uid)}&select=user_id&limit=1`, { method: "GET" }),
+    const aliasesPromise = fetchMemberAliasMap(env, hid, { strict: true });
+    const [map, members, userRows, householdRows] = await Promise.all([
+      aliasesPromise,
+      fetchHouseholdMembers(env, hid, { aliasesPromise }),
       supabase(env, `/rest/v1/users?id=eq.${encodeURIComponent(uid)}&select=id&limit=1`, { method: "GET" }),
+      // V22.9.152 재검토: 이 가계부의 초대코드와 같은 이름은 받지 않는다(아래) — 다른 읽기와 나란히 읽어 직렬 깊이는 그대로다.
+      supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=invite_code&limit=1`, { method: "GET" }),
     ]);
-    if (!memberRows?.[0] || !userRows?.[0]) throw new Error("member_alias_target_missing");
-    const map = await fetchMemberAliasMap(env, hid, { strict: true });
+    // V22.9.152 검토: PostgREST 는 한 번에 1,000줄까지만 돌려준다 — 그만큼 왔으면 명단 끝을 보지 못했을 수 있어, 겹치는지 확인하지 못한 이름은 저장하지 않는다.
+    // 재검토: 대상이 1,000줄 뒤에 있으면 ‘대상 없음’ 으로 보이므로 명단을 다 읽었는지부터 본다.
+    if (safeArray(members).length >= 1000) throw memberAliasRejectedV229152("member_alias_roster_unavailable", name);
+    if (!safeArray(members).some((member) => String(member?.user_id || "") === uid) || !userRows?.[0]) throw new Error("member_alias_target_missing");
+    // V22.9.152 재검토: 영문 이름(‘Alice’)을 받으며 실제 초대코드 꼴만 거르는데(isUnsafeKakaoMemberAliasInputV229152), 참여 길은 코드를 대소문자 없이
+    // 읽어 ‘abcdefgh’ 도 그 가계부의 코드다 — 이 가계부의 초대코드와 같은 이름(공백·붙임표·대소문자 무시)이면 저장하지 않는다(이름은 요약·정산 공유 글에 나간다).
+    const inviteCode = String(householdRows?.[0]?.invite_code || "").replace(/[\s-]/g, "").toUpperCase();
+    if (inviteCode && name.replace(/[\s-]/g, "").toUpperCase() === inviteCode) throw memberAliasRejectedV229152("member_alias_invite_code", name);
+    if (memberAliasTakenV229152(members, uid, name)) throw memberAliasRejectedV229152("member_alias_taken", name);
+    // V22.9.152 검토: 바꾼 뒤 다른 사람의 이름표가 달라지는지 — 예전에 둘이 같은 별명을 저장해 번호가 붙어 있던 가계부에서는 한 사람이 이름을 바꾸면
+    // 다른 사람의 번호가 빠진다. 답이 그때도 ‘다른 분 이름은 그대로’ 라고 하지 않도록 돌려주는 맵에 숨은 값(othersRenamedV229152)으로 붙인다.
+    const before = memberNameMap(members);
+    const after = memberNameMap(safeArray(members).map((member) => String(member?.user_id || "") === uid ? { ...member, nickname: name, display_alias: usableMemberAliasV229152(name) } : member));
+    const othersRenamed = Object.keys(before).some((id) => id !== uid && before[id] !== after[id]);
     map[uid] = name;
     assertFresh();
     await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -21219,7 +21304,7 @@ async function saveMemberAlias(env, householdId = "", userId = "", alias = "") {
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({ key: memberAliasSettingsKey(hid), value: JSON.stringify(map) }),
     });
-    return map;
+    return Object.defineProperty(map, "othersRenamedV229152", { value: othersRenamed });
   });
 }
 
@@ -21295,8 +21380,8 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
     supabaseWithEmbedFallback(
       env,
       "household_members_users",
-      `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&order=created_at.asc`,
-      `${memberPath}&select=user_id,role,created_at&order=created_at.asc`,
+      `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&order=created_at.asc,user_id.asc`,
+      `${memberPath}&select=user_id,role,created_at&order=created_at.asc,user_id.asc`,
     ),
     aliasesPromise,
   ]);
@@ -21307,7 +21392,8 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   const usersById = new Map(userRows.map((user) => [String(user.id || ""), user]));
   const list = members.map((m) => {
     const user = usersById.get(String(m.user_id || "")) || {};
-    const alias = aliases[m.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(usableMemberAliasV229152).
+    const alias = usableMemberAliasV229152(aliases[m.user_id]);
     return {
       user_id: m.user_id || "",
       role: m.role || "member",
@@ -21321,6 +21407,9 @@ async function fetchHouseholdMembers(env, householdId, options = {}) {
   // V22.9.126 FC-21: 정기 규칙 지출자 자격을 예약 실행과 같은 판정(보정 전 역할 행, 역할이 비면 자격 없음)으로 붙여 둔다.
   // 화면 판정용 숨은 값이라(열거되지 않음) JSON·백업·비교에는 나오지 않고, role 보정(권한)은 그대로다.
   for (const member of list) Object.defineProperty(member, "recurringSpender", { value: recurringSpenderEligible(rawMembers, member.user_id) });
+  // V22.9.152 검토: 저장된 별명 그대로(기본 이름 꼴이라 쓰지 않는 예전 값 포함) — 이 판 전 규칙의 이름표(legacyMemberLabelsV229151)를 다시 구할 때만
+  // 쓰는 숨은 값이다(백업 가져오기).
+  for (const member of list) Object.defineProperty(member, "storedAliasV229152", { value: String(aliases[member.user_id] || "").trim() });
   return list;
 }
 
@@ -21548,18 +21637,31 @@ function distinctPersonLabels(entries = [], reserved = new Set()) {
   return labels;
 }
 
+// V22.9.152: 지금 구성원의 이름 — 번호는 ‘기본 이름이 같은 사람끼리의 참여 순서’ 로 매기고, 별명을 정한 사람도 그 자리를 그대로 차지한다.
+// 그래서 누가 이름을 바꿔도 다른 사람의 번호가 당겨지지 않는다(예전에는 보이는 이름끼리 묶어, 앞사람이 이름을 바꾸면 그 묶음에서 빠져 뒤 사람 번호가
+// 한 칸씩 당겨졌고 기록에는 사람 id 만 있어 지난 기록의 이름까지 바뀌어 보였다 — 정산의 ‘카카오사용자 1’ 이 받는 사람에서 보내는 사람으로 바뀌었다).
+// 별명이 없는 사람은 그 번호 이름, 별명을 정한 사람은 별명이다. 예전에 저장된 별명끼리 겹치거나 별명이 다른 사람의 번호 이름과 같으면 별명 쪽에
+// 번호를 붙인다(distinctPersonLabels 의 reserved). 아무도 별명을 정하지 않은 가계부는 예전과 같은 이름이다.
+function currentMemberLabelsV229152(entries = []) {
+  const structural = distinctPersonLabels(entries.map((item) => ({ id: item.id, label: item.base })));
+  const fixed = new Set(entries.filter((item) => !item.alias).map((item) => structural.get(item.id)));
+  const aliased = distinctPersonLabels(entries.filter((item) => item.alias).map((item) => ({ id: item.id, label: item.alias })), fixed);
+  return new Map(entries.map((item) => [item.id, item.alias ? aliased.get(item.id) : structural.get(item.id)]));
+}
+
 // 번호는 지금 구성원끼리 참여 순서(가계부에 들어온 시각, fetchHouseholdMembers 와 같은 비교)로 매긴다. 부르는 쪽이 명단을
 // 어떤 순서로 넘겨도, 나간 사람(role "left", fetchFormerSpenderMembers)을 섞어 넘겨도 같은 사람은 요약·정산·기록 목록에서
 // 같은 이름을 받는다. 나간 사람은 나간 사람끼리 번호를 매기고(정산의 formerMap 과 같다), 지금 구성원과 이름이 겹치면
 // 정산의 D-20 규칙처럼 ‘이름(나간 구성원)’으로 쓴다. 겹치지 않으면 예전처럼 기록 당시 이름 그대로다.
+// V22.9.152: 지금 구성원의 번호 규칙은 currentMemberLabelsV229152 다(나간 사람 쪽은 예전 그대로).
 function memberNameMap(members = []) {
   const ordered = safeArray(members)
     .map((member, index) => ({ member, index }))
     .filter(({ member }) => member && member.user_id)
-    .sort((a, b) => String(a.member.created_at || "").localeCompare(String(b.member.created_at || "")) || a.index - b.index);
+    .sort(memberJoinOrderV229152);
   const entry = ({ member }) => ({ id: String(member.user_id).trim(), label: String(member.nickname || "").trim() || "구성원" });
-  const current = ordered.filter(({ member }) => member.role !== "left").map(entry);
-  const currentLabels = distinctPersonLabels(current);
+  const current = ordered.filter(({ member }) => member.role !== "left").map((item) => ({ ...entry(item), ...memberLabelPartsV229152(item.member) }));
+  const currentLabels = currentMemberLabelsV229152(current);
   const reserved = new Set([...current.map((item) => item.label), ...currentLabels.values()]);
   const departedRaw = ordered.filter(({ member }) => member.role === "left").map(entry);
   const departedNumbered = distinctPersonLabels(departedRaw);
@@ -21571,6 +21673,64 @@ function memberNameMap(members = []) {
   for (const [id, label] of currentLabels) map[id] = label;
   for (const [id, label] of distinctPersonLabels(departed, reserved)) if (!(id in map)) map[id] = label;
   return map;
+}
+
+// V22.9.152 검토: 참여 순서 — 들어온 시각, 같은 시각이면 사용자 id(명단 조회·방 스냅숏의 order=created_at.asc,user_id.asc 와 같은 비교), 시각이 없는
+// 줄(나간 사람)끼리는 넘겨받은 순서. 예전에는 같은 시각이면 넘겨받은 순서여서, 같은 시각에 들어온 두 사람의 번호가 명단을 읽은 곳에 따라 뒤바뀔 수 있었다.
+function memberJoinOrderV229152(a, b) {
+  const at = String(a.member.created_at || "");
+  const bt = String(b.member.created_at || "");
+  if (at !== bt) return at.localeCompare(bt);
+  const au = String(a.member.user_id || "");
+  const bu = String(b.member.user_id || "");
+  if (at && au !== bu) return au < bu ? -1 : 1;
+  return a.index - b.index;
+}
+
+// V22.9.152 검토: 이 판 전(V22.9.151 까지)의 지금 구성원 이름표 — 보이는 이름(저장된 별명 그대로, 없으면 사용자 이름·역할 기본값)끼리 참여 순서 번호.
+// 그 판들이 내보낸 백업의 지출자 칸이 지금 규칙과 다른 사람을 가리키는지 볼 때만 쓴다(backup-import). 나간 사람은 넣지 않는다.
+function legacyMemberVisibleNameV229151(member = {}) {
+  return String(member.storedAliasV229152 || "").trim()
+    || String(typeof member.base_nickname === "string" ? member.base_nickname : member.nickname || "").trim()
+    || (member.role === "owner" ? "관리자" : "구성원");
+}
+
+function legacyMemberOrderV229151(members = []) {
+  return safeArray(members)
+    .map((member, index) => ({ member, index }))
+    .filter(({ member }) => member && member.user_id && member.role !== "left")
+    .sort(memberJoinOrderV229152);
+}
+
+function legacyMemberLabelsV229151(members = []) {
+  const ordered = legacyMemberOrderV229151(members);
+  const map = Object.create(null);
+  for (const [id, label] of distinctPersonLabels(ordered.map((item) => ({ id: String(item.member.user_id).trim(), label: legacyMemberVisibleNameV229151(item.member) })))) map[id] = label;
+  return map;
+}
+
+// V22.9.152 재검토: 이 판 전 이름표마다 그 이름표였을 수 있는 사람(Map 이름표 → 사람 id 목록). 그 판들은 같은 시각에 들어온 사람끼리의 순서를
+// DB 가 돌려준 순서로 매겼다(정해진 순서가 아니었다) — 보이는 이름과 참여 시각이 같은 사람들이 차지한 번호들은 그중 누구의 것이었는지 알 수 없어
+// 그 번호마다 그 사람들을 모두 후보로 둔다(같은 묶음 안에서 순서만 바뀌면 번호 묶음은 같고 누가 받는지만 바뀐다). 가져오기만 쓴다.
+function legacyMemberLabelCandidatesV229152(members = []) {
+  const labels = legacyMemberLabelsV229151(members);
+  const runs = new Map();
+  for (const { member } of legacyMemberOrderV229151(members)) {
+    const id = String(member.user_id).trim();
+    const run = `${legacyMemberVisibleNameV229151(member)}\u0000${String(member.created_at || "")}`;
+    if (!runs.has(run)) runs.set(run, []);
+    if (!runs.get(run).includes(id)) runs.get(run).push(id);
+  }
+  const out = new Map();
+  for (const ids of runs.values()) {
+    for (const id of ids) {
+      const label = labels[id];
+      if (!label) continue;
+      if (!out.has(label)) out.set(label, []);
+      for (const candidate of ids) if (!out.get(label).includes(candidate)) out.get(label).push(candidate);
+    }
+  }
+  return out;
 }
 
 // V22.9.77 감사 B-5: 카카오 요약의 지출자별 합계에 쓰는 이름. 정산(buildSettlementModel, V22.9.58 지문으로 고정)과 같은 규칙이다 —
@@ -27675,11 +27835,14 @@ function buildSettlementModel(rows = [], members = [], options = {}) {
   const share = Math.round(totalExpense / participantCount);
   const departedIds = ids.filter((id) => !memberMap[id]);
   const departedName = (id) => formerMap[id] ? `${formerMap[id]}(나간 구성원)` : departedIds.length > 1 ? `이전 구성원 ${departedIds.indexOf(id) + 1}` : "이전 구성원";
+  // V22.9.152 재검토: 지금 구성원의 이름(원래 닉네임 포함)이 나간 사람의 ‘이름(나간 구성원)’ 과 같으면 송금 줄 양쪽이 같은 이름으로 보였다 —
+  // 카카오 요약(householdPersonLabels, 같은 규칙)처럼 끝에 한 번 더 겹치지 않게 맞춘다. 겹치지 않으면 이름은 예전과 같다(입력칸도 이 이름을 쓴다).
+  const finalNames = householdPersonLabels(members, options.formerMembers, ids);
   const people = ids.map((id) => {
     const paid = Math.round(paidBy[id] || 0);
     const personShare = Math.round(owedBy[id] || 0);
     const balance = paid - personShare;
-    return { user_id: id, name: memberMap[id] || departedName(id), paid, share: personShare, balance, weight: weights[id] || 1 };
+    return { user_id: id, name: finalNames.get(id) || memberMap[id] || departedName(id), paid, share: personShare, balance, weight: weights[id] || 1 };
   }).sort((a, b) => b.paid - a.paid);
   const creditors = people.filter((p) => p.balance > 0).map((p) => ({ ...p, remain: p.balance })).sort((a,b)=>b.remain-a.remain);
   const debtors = people.filter((p) => p.balance < 0).map((p) => ({ ...p, remain: -p.balance })).sort((a,b)=>b.remain-a.remain);
@@ -27985,10 +28148,15 @@ function renderSettlementConfig({ mode = "equal", members = [], rows = [], weigh
   const paidIds = new Set(safeArray(rows).filter((row) => row.type !== "income" && Number(row.amount || 0) > 0 && row.user_id).map((row) => String(row.user_id)));
   const activeMembers = safeArray(members).filter((m) => settlementBaseParticipant(m) || (String(m.role || "").toLowerCase() === "viewer" && paidIds.has(String(m.user_id || ""))));
   const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>`;
+  // V22.9.152 검토: 입력칸의 이름도 결과표와 같은 이름(계산의 참여자 people, 없으면 memberNameMap — 같은 이름이면 참여 순서 번호)으로 쓴다. 예전에는
+  // 원래 닉네임을 그대로 써 이름이 같은 두 사람(‘카카오사용자’ 둘)의 부담 비율·품목 칸을 가릴 수 없었다(값은 사람 id 로 저장된다).
+  const memberLabels = memberNameMap(members);
+  const peopleLabels = new Map(safeArray(people).map((p) => [String(p.user_id), p.name]));
+  const shownName = (m) => peopleLabels.get(String(m.user_id)) || memberLabels[m.user_id] || m.nickname || "구성원";
   if (mode === "equal") return `<div class="note">모든 참여자가 같은 금액을 부담합니다. 총액의 원 단위 나머지는 마지막 참여자에게 자동 보정됩니다.</div>`;
   if (mode === "ratio" || mode === "headcount") {
     const label = mode === "ratio" ? "부담 비율" : "적용 인원수";
-    const fields = activeMembers.map((m) => `<label class="weight"><span>${escapeHtml(m.nickname || "구성원")}</span><input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(weights[m.user_id] || 1)}"/><small>${label}</small></label>`).join("");
+    const fields = activeMembers.map((m) => `<label class="weight"><span>${escapeHtml(shownName(m))}</span><input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(weights[m.user_id] || 1)}"/><small>${label}</small></label>`).join("");
     return `<form method="get" action="/settlement-summary">${hidden}<div class="weightGrid">${fields}</div><button type="submit">${label}로 다시 계산</button></form>`;
   }
   const memberMap = memberNameMap(members);
@@ -28000,7 +28168,7 @@ function renderSettlementConfig({ mode = "equal", members = [], rows = [], weigh
   const items = safeArray(rows).slice(0, 40).filter((row) => !Array.isArray(people) || String(row.user_id || "").trim()).map((row) => {
     const selected = safeArray(itemParticipants[row.id]);
     const hasSelection = selected.length > 0;
-    const checks = candidates.map((m) => `<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!hasSelection || selected.includes(String(m.user_id)) ? " checked" : ""}/> ${escapeHtml(m.nickname || "구성원")}</label>`).join("");
+    const checks = candidates.map((m) => `<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!hasSelection || selected.includes(String(m.user_id)) ? " checked" : ""}/> ${escapeHtml(shownName(m))}</label>`).join("");
     return `<article class="itemSplit"><div><b>${escapeHtml(row.memo || row.raw_text || row.category || "지출")}</b><span>${escapeHtml(row.transaction_date || "")} · 결제 ${escapeHtml(memberMap[row.user_id] || peopleNames.get(String(row.user_id || "")) || "지출자 미지정")} · ${numberWithCommas(row.amount)}원</span></div><div class="checks">${checks}</div></article>`;
   }).join("") || `<p>분배할 지출 기록이 없습니다.</p>`;
   return `<form method="get" action="/settlement-summary">${hidden}<p class="note">각 지출을 함께 부담할 참여자를 선택하세요. 선택이 없는 항목은 전체 참여자에게 동일 분배됩니다.</p><div class="itemGrid">${items}</div>${rows.length > 40 ? `<p class="note">화면 성능을 위해 최근 표시 40건까지만 품목별 지정합니다. 나머지는 전체 참여자에게 동일 분배됩니다.</p>` : ""}<button type="submit">품목별 참여자로 다시 계산</button></form>`;
@@ -28240,12 +28408,14 @@ async function handleSettlementRefundPreview(request,env,url) {
   }
   const expenses=rows.filter(r=>r.type==="expense");
   const refunds=rows.filter(r=>r.type==="income"&&r.category==="환급");
+  // V22.9.152 검토: 수령자·비율·품목 칸의 이름도 결과와 같은 이름(memberNameMap — 같은 이름이면 참여 순서 번호)으로 쓴다(예전에는 원래 닉네임).
+  const refundNames=memberNameMap(members);
   const eligible=members.filter(m=>m.user_id&&settlementRoleAllowed(m.role)&&m.role!=="pending");
   const select=(name,label,items,index)=>`<label>${label}<select name="${name}"><option value="">선택해 주세요</option>${items.map(([value,text])=>`<option value="${escapeHtml(value)}"${String(params.getAll(name)[index]||"")===String(value)?" selected":""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
   const rowOptions=list=>list.map(r=>[r.id,`${r.transaction_date} · ${r.memo||r.category} · ${numberWithCommas(r.amount)}원`]);
-  const fields=Array.from({length:3},(_,i)=>`<fieldset><legend>환급 연결 ${i+1}</legend>${select("expense_id","원래 지출",rowOptions(expenses),i)}${select("refund_id","기존 환급 기록",rowOptions(refunds),i)}${select("recipient_user_id","실제 환급 수령자",eligible.map(m=>[m.user_id,m.nickname||"구성원"]),i)}<label>미리보기에 적용할 환급액<input name="amount" inputmode="numeric" value="${escapeHtml(params.getAll("amount")[i]||"")}"/></label></fieldset>`).join("");
-  const weightInputs=eligible.map(m=>`<label>${escapeHtml(m.nickname||"구성원")} 부담 비율·인원수<input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(conditions.weights[m.user_id]||1)}"/></label>`).join("");
-  const itemInputs=expenses.slice(0,40).map(row=>`<fieldset><legend>${escapeHtml(row.memo||row.category)} 품목별 참여자</legend>${eligible.map(m=>`<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!conditions.itemParticipants[row.id]||conditions.itemParticipants[row.id].includes(m.user_id)?" checked":""}/> ${escapeHtml(m.nickname||"구성원")}</label>`).join("")}</fieldset>`).join("");
+  const fields=Array.from({length:3},(_,i)=>`<fieldset><legend>환급 연결 ${i+1}</legend>${select("expense_id","원래 지출",rowOptions(expenses),i)}${select("refund_id","기존 환급 기록",rowOptions(refunds),i)}${select("recipient_user_id","실제 환급 수령자",eligible.map(m=>[m.user_id,refundNames[m.user_id]||m.nickname||"구성원"]),i)}<label>미리보기에 적용할 환급액<input name="amount" inputmode="numeric" value="${escapeHtml(params.getAll("amount")[i]||"")}"/></label></fieldset>`).join("");
+  const weightInputs=eligible.map(m=>`<label>${escapeHtml(refundNames[m.user_id]||m.nickname||"구성원")} 부담 비율·인원수<input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(conditions.weights[m.user_id]||1)}"/></label>`).join("");
+  const itemInputs=expenses.slice(0,40).map(row=>`<fieldset><legend>${escapeHtml(row.memo||row.category)} 품목별 참여자</legend>${eligible.map(m=>`<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!conditions.itemParticipants[row.id]||conditions.itemParticipants[row.id].includes(m.user_id)?" checked":""}/> ${escapeHtml(refundNames[m.user_id]||m.nickname||"구성원")}</label>`).join("")}</fieldset>`).join("");
   return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>환급 연결 미리보기</title><style>main{max-width:900px;margin:auto;padding:24px;font-family:system-ui}label{display:block;margin:12px 0}input,select,button{min-height:44px;max-width:100%;font:inherit}fieldset,section{margin:20px 0;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #ccc;text-align:left}</style></head><body><main><h1>환급 연결 미리보기</h1><p>${escapeHtml(selected.name)} · ${escapeHtml(month)}</p><p>원래 지출과 기존 환급 수입, 실제 수령자, 미리보기에 적용할 환급액을 선택해 계산을 확인합니다. 수령자는 환급 기록에 지정된 사람과 같아야 합니다. 명시적으로 연결한 적격 환급만 이 미리보기에서 계산합니다. 일반 수입과 연결하지 않은 환급은 미리보기 계산에서 제외합니다.</p><p>${refundNotice} 교차 월과 완료 이력은 다시 계산하지 않습니다.</p>${error}${result}<form method="post" action="/my/settlement/refund-preview"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><label>정산 방식<select name="mode">${[["equal","동일 부담"],["ratio","비율"],["headcount","인원수"],["item","품목별"]].map(([value,text])=>`<option value="${value}"${mode===value?" selected":""}>${text}</option>`).join("")}</select></label>${fields}<details><summary>부담 조건</summary>${weightInputs}${itemInputs}</details><button type="submit">계산 미리보기</button></form><p><a href="/settlement-summary?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}">정산 요약으로 돌아가기</a></p></main></body></html>`,status);
 }
 // V22.9.79 V44 D-5·V76 M-7: 환불 연결 계산(요청 없음). 연결은 accountbook_refund_links 표(검토용 SQL
@@ -30428,20 +30598,31 @@ async function hasKakaoLoginIdentity(env, user = {}, detail = null) {
   }
 }
 
+// V22.9.152: 카카오 본인 확인은 로그인과 같은 규칙으로 본다 — 이 카카오로 로그인하면 이 계정에 들어오는가(lookupKakaoLoginOwner: 강한 식별 →
+// 식별 링크 표 → 사용자 행, 통합된 계정은 주 계정). 예전에는 이 계정에 강한 식별(대표 카카오, 사람마다 하나)이 있으면 그 하나만 받아, 링크로 이어진
+// 다른 카카오(같은 계정에 로그인되는 카카오)로 확인하면 ‘다른 카카오 계정’ 이 됐다. 대표는 그런 카카오로 웹에 들어올 때마다 그 카카오로 옮겨 적혀
+// (findUserByKakaoLoginId — 이 판에서 멈춤) 카카오톡에서 웹을 연 뒤 PC 에서 원래 카카오로 확인하면 계속 실패했다. 같은 카카오로 이미 이 계정의 새 로그인을
+// 받을 수 있으니 새로 열리는 권한은 없다. 다른 계정의 카카오·통합만 되고 주 계정을 못 찾은 카카오는 예전처럼 거절한다.
+// V22.9.152 검토(Codex 처음 검토): 민감한 작업(비밀번호 설정·가계부 삭제·소유자 양도)의 증명이라 로그인보다 좁게 받는다 — 이 계정 자신에게 바로 이어진
+// 카카오만 받는다(통합된 다른 계정을 거쳐 찾은 카카오는 받지 않는다. 이 화면의 카카오 유무 판정 hasKakaoLoginIdentity 도 통합을 따라가지 않는다).
+//  - 이 계정의 강한 식별(대표 카카오)과 이 계정의 사용자 키(카카오 웹 로그인으로 만든 계정의 원래 카카오 — 대표가 다른 카카오로 바뀐 뒤에도)는 받는다.
+//  - 식별 링크 표의 별칭은 옛 웹 카카오 로그인이 쓴 것(provider kakao_login — V22.9.117 이 믿는 카카오 로그인)만 늘 받는다. 단톡방 요청이 쓰는
+//    별칭(skill)·관리자 통합 별칭(identity_merge)은 이 계정에 강한 식별이 없을 때만 받는다(앞 판과 같다) — Secret 이 새거나 확인 모드이면 그런 별칭에
+//    남의 카카오 id 를 심을 수 있어(V22.9.117 독립 보안 검토) 대표 카카오가 있는 계정에서는 증명으로 쓰지 않는다.
+const KAKAO_REAUTH_TRUSTED_LINK_PROVIDERS_V229152 = new Set(["kakao_login"]);
 async function kakaoLoginIdentityMatchesUser(env, userId = "", kakaoId = "") {
   const uid = String(userId || "").trim();
   const kid = String(kakaoId || "").trim();
   if (!uid || !kid) return false;
-  const [byUser, bySubject, user] = await Promise.all([
-    fetchStrongIdentityForUser(env, "kakao", uid),
-    fetchStrongIdentityBySubject(env, "kakao", kid),
-    fetchUserById(env, uid),
-  ]);
-  if (byUser?.provider_subject) return constantTimeTextEqual(String(byUser.provider_subject), kid);
-  if (bySubject?.user_id) return constantTimeTextEqual(String(bySubject.user_id), uid);
-  if (constantTimeTextEqual(String(user?.kakao_user_key || ""), kakaoLoginUserKey(kid))) return true;
-  const links = await fetchUserIdentityLinks(env);
-  return constantTimeTextEqual(String(safeObject(links[kakaoLoginUserKey(kid)]).user_id || ""), uid);
+  const found = await lookupKakaoLoginOwner(env, kid);
+  if (!found?.user?.id || found.merged || found.mergedFrom) return false;
+  if (!constantTimeTextEqual(String(found.user.id), uid)) return false;
+  if (found.source !== "link" || KAKAO_REAUTH_TRUSTED_LINK_PROVIDERS_V229152.has(String(found.provider || ""))) return true;
+  // V22.9.152 재검토: 별칭이 단톡방·통합 별칭이어도 찾은 계정이 원래 이 카카오로 만든 계정(사용자 행의 kakao_user_key = kakao_login:<id>)이면 받는다 —
+  // 조회가 별칭에서 끝나 사용자 행의 따로 선 소유 근거를 버렸다(원래 카카오로 로그인은 되는데 본인 확인은 ‘다른 카카오 계정’). 사용자 행의 키는 카카오
+  // 웹 로그인만 만들고 별칭처럼 단톡방 요청이 심지 못한다.
+  if (constantTimeTextEqual(String(found.user.kakao_user_key || ""), kakaoLoginUserKey(kid))) return true;
+  return !(await fetchStrongIdentityForUser(env, "kakao", uid))?.provider_subject;
 }
 
 async function boundedFormRequest(request, limit = 65536) {
@@ -30630,7 +30811,8 @@ async function lookupKakaoLoginOwner(env, kakaoId = "", options = {}) {
   const linkedUserId = String(safeObject(links[key]).user_id || "");
   if (linkedUserId) {
     const linked = await fetchUserById(env, linkedUserId);
-    if (linked) return effectiveKakaoLoginOwner(env, { user: linked, source: "link" });
+    // V22.9.152 검토: 별칭을 쓴 곳(provider)도 함께 돌려준다 — 본인 확인(kakaoLoginIdentityMatchesUser)이 믿는 별칭만 받는다.
+    if (linked) return effectiveKakaoLoginOwner(env, { user: linked, source: "link", provider: String(safeObject(links[key]).provider || "") });
   }
   const existing = await supabase(env, `/rest/v1/users?kakao_user_key=eq.${encodeURIComponent(key)}&select=id,kakao_user_key,nickname&limit=1`, { method: "GET" });
   if (existing?.[0]) return { user: existing[0], source: "user_key" };
@@ -30655,8 +30837,15 @@ async function findUserByKakaoLoginId(env, kakaoId = "") {
   if (!found) return null;
   // 통합된 계정만 찾고 주 계정을 못 찾으면 로그인하지 않는다(그 세션은 거절되고, 새 계정을 만들면 기록이 갈라진다). 관리자 통합 화면에서 고친다.
   if (found.merged) throw new Error("kakao_login_owner_merged_unresolved");
+  // V22.9.152: 링크·사용자 행으로 찾은 로그인은 그 계정에 강한 식별(대표 카카오)이 아직 없을 때만 옮겨 적는다. DB 함수는 사람마다 한 줄을 덮어써
+  // (on conflict (provider, user_id) do update), 예전에는 링크로 이어진 다른 카카오(카카오톡 안 자동 로그인 포함)로 들어올 때마다 대표가 그 카카오로
+  // 바뀌었다 — 그러면 대표 줄 하나로만 이어져 있던 카카오는 다음 로그인 때 계정을 찾지 못해 빈 새 계정이 생겼다(비밀번호·채팅으로 먼저 만든 뒤 카카오를
+  // 이은 계정). 대표를 읽지 못하면 옮겨 적지 않는다(로그인은 그대로 된다).
   if (found.source !== "strong") {
-    try { await linkKakaoLoginToUser(env, kid, found.user.id, { nickname: found.user.nickname || "" }); } catch (err) { rememberOpsEvent({ kind: "legacy_kakao_identity_migration_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: "V22.7 migration required" }); }
+    try {
+      const strong = await fetchStrongIdentityForUser(env, "kakao", found.user.id);
+      if (!strong?.provider_subject) await linkKakaoLoginToUser(env, kid, found.user.id, { nickname: found.user.nickname || "" });
+    } catch (err) { rememberOpsEvent({ kind: "legacy_kakao_identity_migration_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: "V22.7 migration required" }); }
   }
   return found.user;
 }
@@ -30743,7 +30932,9 @@ async function handleKakaoLoginStart(request, env, url) {
   // V22.9.95 R-9 의 동의 체크 칸(consent=1 없으면 400)은 V22.9.114 에서 뺐다(사용자 2026-11-09, 앱 심사 담당자 요청). 보통 로그인(login)도 바로 카카오로
   // 보낸다. 약관 안내는 단추 아래 한 줄(계속하면 동의한 것으로 봄)과 홈의 안내 띠가 맡는다. 주소에 consent 가 붙어 와도 읽지 않는다.
   const currentUserId = linkMode ? await verifyUserSession(request, env) : "";
-  if (linkMode && !currentUserId) return redirectResponse(reauthMode ? addQueryToUrl(reauthReturnTo, { err: "login_required" }) : "/my?err=login_required");
+  // V22.9.152 검토: 본인 확인도 로그인 화면(/my)으로 보내 이유를 알리고, 돌아갈 화면은 return_to 로 넘긴다 — 예전에는 돌아갈 화면에 코드를 붙였는데 그 화면도
+  // 로그인을 요구해 /my 로 다시 넘기며 코드가 사라졌다.
+  if (linkMode && !currentUserId) return redirectResponse(reauthMode ? addQueryToUrl("/my", { err: "login_required", return_to: reauthReturnTo }) : "/my?err=login_required");
   if (reauthMode && /KAKAOTALK/i.test(request.headers.get("user-agent") || "")) return htmlResponse("<p>본인 확인은 Chrome 또는 Safari에서 이 주소를 열어 진행해 주세요.</p>", 403);
   if (linkMode && !reauthMode && !(await verifyCredentialProof(request, env, currentUserId))) return redirectResponse("/my/backup-login?err=account_reauth_required");
   if (reauthMode) {
@@ -31020,7 +31211,9 @@ async function handleKakaoLoginCallback(request, env, url) {
       }
       if (stateProof.mode === "credential-change") {
         const proof = await makeCredentialProof(env, currentUserId);
-        return redirectResponseWithCookies("/my/backup-login?msg=account_reauth_verified", [...clearOauthCookies, `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
+        // V22.9.152: 카카오로 본인 확인을 마친 뒤의 안내는 비밀번호 설정 쪽 말이다(kakao_reauth_credential_verified). 예전에는 비밀번호로 확인한 뒤 카카오를
+        // 잇는 길의 말(account_reauth_verified — ‘카카오 로그인 연결을 진행’)을 같이 써 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
+        return redirectResponseWithCookies("/my/backup-login?msg=kakao_reauth_credential_verified", [...clearOauthCookies, `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
       }
       const transferReauth = stateProof.mode === "owner-transfer";
       if (roleCheckFailed) return redirectResponseWithCookies(addQueryToUrl(reauthReturnTo, { err: "household_role_check_failed" }), clearOauthCookies);
@@ -31272,7 +31465,9 @@ async function fetchRoomMembershipSnapshot(env, userId, householdId, aliasesProm
     const params = new URLSearchParams({
       or: `(user_id.eq.${postgrestQuotedValueV22979(userId)},household_id.eq.${postgrestQuotedValueV22979(householdId)})`,
       select: "household_id,user_id,role,created_at,households(id,name,invite_code,created_at),users(id,nickname,kakao_user_key,created_at)",
-      order: "created_at.asc",
+      // V22.9.152 검토: 같은 시각에 들어온 두 사람의 순서도 fetchHouseholdMembers 와 같게(사람 id 순). 번호 이름표는 memberNameMap 이 참여 순서·사람 id 로
+      // 다시 정렬하므로 지금 결과는 같다 — 명단 순서를 그대로 쓰는 곳이 생겨도 화면과 같게 두는 방어다(변이 M29 는 결과로는 볼 수 없다).
+      order: "created_at.asc,user_id.asc",
     });
     try {
       const rows = await supabase(env, `/rest/v1/household_members?${params}`, { method: "GET" });
@@ -31296,7 +31491,8 @@ function kakaoRoomMembersFromSnapshot(snapshot, aliases = {}) {
   if (snapshot.members) return snapshot.members;
   return dedupeMemberRowsByKey(snapshot.roomRows || [], "user_id").map(row => {
     const user = row.users || {};
-    const alias = aliases[row.user_id] || "";
+    // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+    const alias = usableMemberAliasV229152(aliases[row.user_id]);
     return { user_id: row.user_id, role: row.role, nickname: alias || user.nickname || (row.role === "owner" ? "관리자" : "구성원"),
       base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: row.created_at || user.created_at || "" };
   });
@@ -31725,6 +31921,9 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
     const transferClaimUrl = `/my/kakao-claim?auto=0&return_to=${encodeURIComponent(`/my/backup-login?return_to=${encodeURIComponent(returnTo)}`)}#kakao-claim-start`;
     return `<div class="transferBox"><p class="muted">소유자를 양도하려면 내 계정 로그인 비밀번호가 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 웹 연결 코드를 받은 뒤, 아래 ‘웹 연결 코드 넣기’에서 코드를 붙여 넣으세요. 이어서 열리는 ‘내 계정·보안’에서 5분 안에 로그인 이름과 비밀번호를 저장하면 이 화면으로 돌아와 그 비밀번호로 양도할 수 있어요. ${firstPasswordConsequenceTextV229131(env)}</p><a class="reauthButton" href="${escapeHtml(transferClaimUrl)}">웹 연결 코드 넣기</a></div>`;
   };
+  // V22.9.152 검토: 카드 제목은 요약·정산과 같은 이름(memberNameMap — 같은 이름이면 참여 순서 번호), 이름 칸은 저장된 별명(없으면 비우고 지금 이름을
+  // 흐린 글로 — 원래 닉네임이 기본 이름 꼴이 아니면 그 닉네임)이다. 예전에는 둘 다 원래 닉네임이라 같은 날 들어온 같은 권한의 두 ‘카카오사용자’ 카드를 가릴 수 없었고, 칸을 그대로 저장하면 기본 이름이었다.
+  const cardNames = memberNameMap(members);
   const cards = safeArray(members).map((m) => {
     const role = String(m.role || "member");
     const owner = role === "owner";
@@ -31732,11 +31931,19 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
     // V22.9.115: 소유자 양도 단추(소유자가 보는 화면의 관리자·구성원 카드). 승인 대기·조회 전용·이용 제한은 먼저 권한을 바꾼 뒤 양도한다.
     const transfer = owner || !viewerIsOwner || !["admin", "member"].includes(role) ? "" : transferBox(m);
     const remove = owner ? "" : `<form method="post" action="/admin/member/remove" onsubmit="return confirm('이 참여자를 가계부에서 내보낼까요?')"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/><button class="danger" type="submit">내보내기</button></form>`;
-    return `<article class="memberCard"><div class="memberHead"><div class="avatar">${escapeHtml(String(m.nickname || "구").slice(0, 1))}</div><div><b>${escapeHtml(m.nickname || "구성원")}${supporterIds.has(String(m.user_id || "")) ? supporterBadgeHtml() : ""}</b><span>${escapeHtml(userHouseholdRoleLabel(role))} · ${escapeHtml(String(m.created_at || "").slice(0, 10) || "참여일 미상")}</span></div></div><form method="post" action="/admin/member/nickname" class="nameForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/><label>이 가계부에서 보일 이름<input name="nickname" value="${escapeHtml(m.nickname || "")}" maxlength="40" required/></label><button type="submit">이름 저장</button></form>${roleForm}${transfer}<div class="memberFoot"><small>표시 이름과 권한으로 구분합니다.</small><div class="memberActions">${remove}</div></div></article>`;
+    return `<article class="memberCard"><div class="memberHead"><div class="avatar">${escapeHtml(String(cardNames[m.user_id] || m.nickname || "구").slice(0, 1))}</div><div><b>${escapeHtml(cardNames[m.user_id] || m.nickname || "구성원")}${supporterIds.has(String(m.user_id || "")) ? supporterBadgeHtml() : ""}</b><span>${escapeHtml(userHouseholdRoleLabel(role))} · ${escapeHtml(String(m.created_at || "").slice(0, 10) || "참여일 미상")}</span></div></div><form method="post" action="/admin/member/nickname" class="nameForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/><label>이 가계부에서 보일 이름<input name="nickname" value="${escapeHtml(memberCardNameValueV229152(m, cardNames))}" placeholder="${escapeHtml(cardNames[m.user_id] || m.nickname || "")}" maxlength="40" required/></label><button type="submit">이름 저장</button></form>${roleForm}${transfer}<div class="memberFoot"><small>표시 이름과 권한으로 구분합니다.</small><div class="memberActions">${remove}</div></div></article>`;
   }).join("") || `<div class="empty">참여자가 없습니다.</div>`;
   // V22.9.79 F-4: 줄바꿈 없는 긴 표시 이름(영문 닉네임 등)이 참여자 카드를 360px 밖(R=576)으로 밀고 "이름 저장" 단추가 카드 밖으로 나갔다. 모바일 격자를 minmax(0,1fr)로, 이름 칸에 min-width:0·줄바꿈 허용.
   // V22.9.118 U-1c: 다크에서 초대코드 글씨는 셸이 밝은 파랑으로 바꾸는데 칸 바탕은 흰색 그대로(1.80:1)였다 — 다크 선택자에서만 칸 바탕을 다크 토큰으로.
   return `<!doctype html><html lang="ko"${supporterHtmlAttr(supporterViewer)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 참여자·초대</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px 16px 120px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px}.hero p,.muted{color:#667085;line-height:1.6}.toolbar{display:grid;grid-template-columns:minmax(0,1fr) 160px 100px;gap:8px}.toolbar select,.toolbar input,.toolbar button,.nameForm input,.roleForm select{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.toolbar button,.nameForm button,.roleForm button,.danger,.btn,.transferButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px}.inviteBox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#fffbea;border:1px solid #fde68a;border-radius:18px;padding:14px}.inviteBox code{display:grid;gap:4px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteBox .inviteKey{display:inline-block;width:max-content;max-width:100%;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:12px;padding:6px 12px 6px 14px;overflow-wrap:anywhere}@media(max-width:560px){.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}}.inviteBox button{min-height:42px;border:0;border-radius:13px;background:#FEE500;color:#191919;font-weight:1000;padding:0 14px}.memberGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}.memberCard{border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:12px;min-width:0}.memberHead{display:flex;gap:10px;align-items:center}.avatar{width:42px;height:42px;border-radius:15px;background:#eef2ff;color:#3730a3;display:grid;place-items:center;font-weight:700;font-size:18px}.memberHead>div:last-child{min-width:0}.avatar{flex:none}.memberHead b{overflow-wrap:anywhere}.memberHead b,.memberHead span{display:block}.memberHead span{color:#667085;font-size:12px;margin-top:4px}.nameForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.nameForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:1000}.roleForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.memberFoot{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #edf0f4;padding-top:8px}.memberFoot small{color:#98a2b3}.danger{background:#fee2e2;color:#991b1b!important;min-height:38px}.transferButton{background:#eef2ff;color:#3730a3!important;min-height:38px}.transferBox{display:grid;gap:8px}.transferBox p{margin:0;font-size:13px;line-height:1.55}.transferForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.transferForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:600}.transferForm input{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.transferForm .transferButton{min-height:44px}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;font-size:13px;font-weight:700}.orText{text-align:center;color:#667085;font-size:12px;font-weight:600}.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}@media(max-width:760px){.transferForm{grid-template-columns:minmax(0,1fr)}.transferForm input{font-size:16px}}.memberActions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.ownerBadge{display:inline-flex;justify-self:start;background:#dcfce7;color:#166534;border-radius:999px;padding:8px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.empty{padding:16px;color:#667085;background:#f8fafc;border-radius:16px}@media(max-width:760px){.wrap{padding:10px 10px 126px}.toolbar,.nameForm,.roleForm{grid-template-columns:minmax(0,1fr)}.memberGrid{grid-template-columns:minmax(0,1fr)}.hero,.card{padding:16px;border-radius:19px}.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}.memberFoot{align-items:flex-start}.nameForm input,.roleForm select,.toolbar select,.toolbar input{font-size:16px}}.policyForm{display:grid;gap:8px}.policyOption{display:flex;gap:10px;align-items:flex-start;border:1px solid #e8edf4;border-radius:16px;padding:12px}.policyOption input{width:20px;height:20px;margin:2px 0 0;flex:none}.policyOption b,.policyOption small{display:block}.policyOption small{color:#5f6b7a;margin-top:4px;line-height:1.5}html[data-ab-resolved-theme="dark"] .inviteBox .inviteKey{background:var(--ab12-surface,#1e2026);color:var(--ab12-accent,#93c5fd);border-color:var(--ab12-line,#3b475a)}</style>${supporterHeadHtml({ viewer: supporterViewer, badges: supporterBadges })}</head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "members")}<div class="pageMain"><section class="hero"><h1>참여자·초대 관리</h1><p>초대코드를 공유하고, 승인 대기·기록 가능·조회 전용·이용 제한을 가계부별로 관리합니다. 소유자는 다른 참여자에게 소유자를 양도할 수 있습니다.</p></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}<section class="card"><form class="toolbar" method="get" action="/my/members"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="card"><h2>초대코드</h2><div class="inviteBox"><code><span>초대 문구 · 단톡방이나 참여자에게 그대로 보내세요</span><span>가계부 참여 <b class="inviteKey">${escapeHtml(selected.invite_code || "")}</b></span></code><button type="button" id="copyInvite">초대 문구 복사</button></div><p class="muted">참여자는 자기 카카오 계정 또는 내 계정 로그인 비밀번호로 접속합니다. 초대코드는 가계부 참여용이며 비밀번호가 아닙니다.</p></section>${renderMemberPolicySection({ selected, month, memberPolicy })}<section class="card"><h2>참여자 ${numberWithCommas(members.length)}명</h2><div class="memberGrid">${cards}</div></section></div></div></main><script>(function(){var b=document.getElementById('copyInvite');if(!b)return;var t=${jsonForInlineScript(`가계부 참여 ${selected.invite_code || ""}`)};b.addEventListener('click',function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨';});}else{window.prompt('복사하세요',t);}});})();</script></body></html>`;
+}
+
+// V22.9.152 재검토: 참여자 카드의 이름 칸에 미리 채우는 값 — 정해 둔 별명(없으면 기본 이름 꼴이 아닌 원래 닉네임)이 카드 제목(memberNameMap)과 같을 때만이다.
+// 별명 없는 같은 닉네임 두 사람(‘민지 1’·‘민지 2’)의 칸이 둘 다 ‘민지’ 로 채워져, 그대로 저장하면 다른 분이 쓰는 이름이라 거절됐다 — 그럴 때는 비우고
+// 지금 이름을 흐린 글(placeholder)로 보인다.
+function memberCardNameValueV229152(member = {}, cardNames = {}) {
+  const own = String(member.display_alias || usableMemberAliasV229152(member.base_nickname) || "").trim();
+  return own && own === String(cardNames[member.user_id] || "").trim() ? own : "";
 }
 
 function renderMyMembersHtmlLegacyV2264({ env, month, households, selected, members = [], msg = "", err = "" }) {
@@ -31911,6 +32118,11 @@ function setupPageError(code = "") {
     household_update_failed: "가계부 이름을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
     display_name_required: "이 가계부에서 보일 내 이름을 적어 주세요.",
     member_alias_failed: "내 이름을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
+    // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴은 저장하지 않는다(saveMemberAlias).
+    member_alias_taken: "같은 가계부의 다른 분이 이미 쓰는 이름이에요. 다른 이름을 적어 주세요.",
+    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은 다른 분과 헷갈려요. 다른 이름을 적어 주세요.",
+    member_alias_roster_unavailable: "참여자가 1,000명 이상인 가계부라 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요.",
+    member_alias_invite_code: "이 가계부의 초대코드와 같은 이름은 쓸 수 없어요. 다른 이름을 적어 주세요.",
     no_household: "먼저 사용할 가계부를 골라 주세요.",
   };
   return known[code] || (code ? "요청을 처리하지 못했어요. 다시 시도해 주세요." : "");
@@ -31987,13 +32199,16 @@ async function handleMySetupMeSave(request, env) {
   const back = (extra = {}) => redirectResponseWithCookies(setupPagePath(householdId, month, extra), clearSetupCookies().slice(0, 1));
   if (!householdId) return redirectResponse("/my/households?err=no_household");
   const name = mergedMarkerFreeName(String(form.get("display_name") || ""), 40);
-  if (!name || isPlaceholderUserNickname(name)) return back({ err: "display_name_required" });
+  if (!name) return back({ err: "display_name_required" });
+  // V22.9.152 검토: 기본 이름 꼴은 공통 검사(saveMemberAlias)와 같은 이유로 알린다 — 예전에는 ‘카카오사용자’ 는 ‘이름을 입력’, ‘관리자’ 는 ‘기본 이름’ 이었다.
+  if (isPlaceholderUserNickname(name)) return back({ err: "member_alias_default_name" });
   const { selected } = await getMySelectedHousehold(env, userId, householdId);
   if (!selected || String(selected.id) !== householdId) return redirectResponse("/my/households?err=no_household");
   try {
     await saveMemberAlias(env, householdId, userId, name);
     return back({ msg: "member_alias_updated" });
   } catch (err) {
+    if (["member_alias_taken", "member_alias_default_name", "member_alias_roster_unavailable", "member_alias_invite_code"].includes(err?.code)) return back({ err: err.code });
     rememberOpsEvent({ kind: "member_alias_failed", severity: "warn", path: "/my/setup/me", method: "POST", detail: safeError(err) });
     return back({ err: "member_alias_failed" });
   }
@@ -32896,22 +33111,69 @@ function buildMyImportMemberLookup(members = []) {
     if (!lookup.has(key)) lookup.set(key, []);
     if (!lookup.get(key).includes(member)) lookup.get(key).push(member);
   };
-  // V22.9.126 FC-22: 번호를 붙였는지는 memberNameMap 이 그 사람 혼자일 때 주는 이름(번호 없는 기본 이름)이 둘 이상 겹치는지로 본다.
-  // memberNameMap(distinctPersonLabels)이 번호를 붙이는 기준과 같아, 빈 닉네임 기본값이나 ‘민수 2’ 같은 이름을 따로 가정하지 않는다.
+  // V22.9.126 FC-22: 번호를 붙였는지는 memberNameMap 이 그 사람 혼자일 때 주는 이름(번호 없는 이름)과 가계부 전체에서 주는 이름이 다른지로 본다.
+  // 빈 닉네임 기본값이나 ‘민수 2’ 같은 이름을 따로 가정하지 않는다. V22.9.152: 예전에는 혼자일 때의 이름이 둘 이상 겹치는지로 셌는데, 번호가
+  // ‘기본 이름이 같은 사람끼리의 참여 순서’ 로 바뀌어(이름을 정한 사람도 자리를 차지한다) 기본 이름이 하나만 남아도 ‘카카오사용자 2’ 처럼 번호가
+  // 붙는다 — 그런 이름도 번호 붙은 이름으로 적어, 내보낸 뒤 사람이 나가 같은 번호가 다른 사람을 가리키는 행을 확인 후 저장하게 한다.
+  // V22.9.152: 지금 이름표(내보낼 때 적는 이름, 사람마다 다르다)로 먼저 찾고, 닉네임은 그 열쇠가 누구의 이름표도 아닐 때만 더한다 — 새 번호 규칙에서는
+  // 한 사람의 이름표(별명 ‘Bin’)가 다른 사람의 닉네임(별명 없는 ‘Bin’, 이름표는 ‘Bin 2’)과 같을 수 있어, 둘을 한 열쇠에 섞으면 내보낸 ‘Bin’ 행이
+  // 어느 쪽인지 알 수 없는 행이 됐다. 그런 이름표(다른 사람의 닉네임과도 같은 이름)로 찾은 행은 sharedNickname 에 적어 확인 후 저장하게 한다 — 그 다른
+  // 사람이 혼자 ‘Bin’ 이던 때 내보낸 백업이면 그 사람의 행일 수 있다(예전에는 이런 이름을 거절했다).
   const baseOf = (member) => memberNameMap([member])[String(member?.user_id || "").trim()] || "";
-  const baseCount = new Map();
   for (const member of safeArray(members)) {
-    const base = baseOf(member);
-    if (base) baseCount.set(base, (baseCount.get(base) || 0) + 1);
-  }
-  for (const member of safeArray(members)) {
-    add(member.nickname, member);
     add(labels[member.user_id], member);
-    if (labels[member.user_id] && (baseCount.get(baseOf(member)) || 0) > 1) numbered.add(keyOf(labels[member.user_id]));
+    if (labels[member.user_id] && keyOf(labels[member.user_id]) !== keyOf(baseOf(member))) numbered.add(keyOf(labels[member.user_id]));
   }
+  const labelKeys = new Set(lookup.keys());
+  const sharedNickname = new Set();
+  for (const member of safeArray(members)) {
+    const key = keyOf(member.nickname);
+    if (!labelKeys.has(key)) add(member.nickname, member);
+    else if (key && !(lookup.get(key) || []).includes(member)) sharedNickname.add(key);
+    // V22.9.152 검토: 별명을 정한 사람의 원래 이름(base_nickname)이 다른 사람의 이름표와 같아도 확인 후 저장이다 — 그 사람이 별명을 정하기 전에
+    // 내보낸 백업이면 그 이름은 그 사람의 행이다(nickname 에는 별명이 덮여 있어 예전에는 보지 못했다).
+    const baseKey = typeof member.base_nickname === "string" ? keyOf(member.base_nickname) : "";
+    if (baseKey && baseKey !== key && labelKeys.has(baseKey) && !(lookup.get(baseKey) || []).includes(member)) sharedNickname.add(baseKey);
+  }
+  // V22.9.152 검토: 이 판 전 규칙의 이름표(legacyMemberLabelsV229151, 별명 그대로·보이는 이름끼리 번호) — 그 판들이 내보낸 백업의 지출자 칸이
+  // 지금 규칙으로는 다른 사람을 가리키면 그 행의 지출자를 정하지 않는다(prepareMyImportEntry).
+  // V22.9.152 재검토: 같은 시각에 들어온 사람끼리는 그 판들의 순서를 알 수 없어 그 번호마다 후보를 모두 둔다(legacyMemberLabelCandidatesV229152).
+  const legacy = new Map();
+  for (const [label, ids] of legacyMemberLabelCandidatesV229152(members)) {
+    const key = keyOf(label);
+    if (!key) continue;
+    for (const id of ids) {
+      const member = safeArray(members).find((item) => String(item?.user_id || "").trim() === id);
+      if (!member) continue;
+      if (!legacy.has(key)) legacy.set(key, []);
+      if (!legacy.get(key).includes(member)) legacy.get(key).push(member);
+    }
+  }
+  lookup.sharedNickname = sharedNickname;
   lookup.numbered = numbered;
   lookup.labels = labels;
+  lookup.legacy = legacy;
+  // 파일이 어느 규칙으로 적혔는지 가릴 때 쓰는 지금 이름표 열쇠(닉네임은 넣지 않는다 — myImportSpenderRuleV229152).
+  lookup.currentLabelKeys = new Set(Object.values(labels).map(keyOf).filter(Boolean));
+  lookup.rule = "";
   return lookup;
+}
+
+// V22.9.152 재검토: 백업 파일의 지출자 칸이 어느 이름 규칙으로 적혔는지 — 지금 규칙에만 있는 이름표(앞사람이 이름을 정한 방의 ‘카카오사용자 3’ 처럼)가
+// 있으면 지금 규칙(이 판 뒤에 내보낸 파일), 이 판 전 규칙에만 있는 이름표가 있으면 예전 규칙이다. 둘 다 있거나(내보낸 뒤 참여자가 바뀜) 둘 다 없으면
+// 알 수 없어 행마다 정한다(prepareMyImportEntry). 이 판 뒤에 내보낸 파일을 그대로 다시 가져와도 지출자가 빠지지 않게 한다.
+function myImportSpenderRuleV229152(entries = [], lookup = new Map()) {
+  let current = false;
+  let legacy = false;
+  for (const entry of safeArray(entries)) {
+    const key = normalizeText(entry?.row?._import_spender || "").toLowerCase().replace(/\s+/g, "");
+    if (!key) continue;
+    const inCurrent = !!lookup.currentLabelKeys?.has(key);
+    const inLegacy = !!lookup.legacy?.has(key);
+    if (inCurrent && !inLegacy) current = true;
+    if (inLegacy && !inCurrent) legacy = true;
+  }
+  return current === legacy ? "" : current ? "current" : "legacy";
 }
 
 // V22.9.79 감사 E-15: 백업 CSV 의 지출자 칸에는 지금 참여자가 아닌 사람이 "이전 구성원"(나간 사람)·"미지정"(지출자 없음)으로 적힌다.
@@ -32935,7 +33197,49 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
   if (spender) {
     const key = normalizeText(spender).toLowerCase().replace(/\s+/g, "");
     const matches = memberLookup.get(key) || [];
-    if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
+    // V22.9.152 검토: 이 판 전 규칙의 이름표로는 다른 사람(또는 여럿)을 가리키는 이름이면 지출자를 정하지 않는다. 언제 내보낸 백업인지 알 수 없어
+    // 지금 규칙으로 고르면 다른 분의 기록이 될 수 있다 — 앞사람이 이름을 정한 가계부에서 이 판 전에 내보낸 ‘카카오사용자 2’ 는 지금 규칙의 셋째 사람이고,
+    // 지금 규칙의 ‘카카오사용자 2’ 는 둘째 사람이다. 행은 지출자 확인 필요로 빼고, 지출자 칸을 지금 이름으로 고쳐 다시 분석하게 한다.
+    // 두 규칙이 같은 사람(들)을 가리키면 백업한 때와 다를 것이 없으니 보통 길로 간다 — 한 사람이면 그 사람, 대소문자만 다른 ‘Mina’·‘mina’ 처럼
+    // 여럿이면 예전처럼 지출자 오류다(그때는 ‘확인 필요’ 가 아니다).
+    // V22.9.152 재검토: 파일이 어느 규칙으로 적혔는지 알면(memberLookup.rule — myImportSpenderRuleV229152) 그 규칙으로 찾는다. 지금 규칙이면 보통 길이다 —
+    // 이 판 뒤에 내보낸 백업을 그대로 다시 가져와도 지출자가 빠지지 않는다. 알 수 없으면 한쪽 규칙에만 한 사람이 있을 때 그 사람으로 찾되 확인 후
+    // 저장하게 하고, 다른 후보를 이름으로 알린다(확인할 행은 미리보기에서 체크되어 있지 않다). 한 사람으로 정할 수 없을 때만 지출자를 정하지 않는다.
+    const legacyMatches = memberLookup.legacy?.get(key) || [];
+    const people = (list) => [...new Map(list.map((member) => [String(member?.user_id || ""), member])).values()];
+    const matchedIds = (list) => people(list).map((member) => String(member?.user_id || "")).sort().join("|");
+    const rule = memberLookup.rule || "";
+    const nameOf = (member) => `‘${String(memberLookup.labels?.[member.user_id] || member.nickname || "구성원").slice(0, 40)}’`;
+    let picked = null;
+    let pickedNote = "";
+    if (rule !== "current" && legacyMatches.length && matchedIds(legacyMatches) !== matchedIds(matches)) {
+      const now = people(matches);
+      const before = people(legacyMatches);
+      const shown = spender.slice(0, 40);
+      if (rule === "legacy" ? before.length === 1 : (!now.length && before.length === 1)) {
+        picked = before[0];
+        pickedNote = `지출자 ‘${shown}’은 이름 번호가 바뀐 업데이트 전의 이름이라 지금 ${nameOf(picked)} 님으로 찾았습니다. 확인 후 저장하세요.`;
+      } else if (!rule && now.length === 1) {
+        picked = now[0];
+        const others = before.filter((member) => String(member.user_id) !== String(picked.user_id));
+        pickedNote = `지출자 ‘${shown}’은 지금 ${nameOf(picked)} 님의 이름입니다. 이름 번호가 바뀐 업데이트 전에 내려받은 백업이면 ${others.map(nameOf).join("·")} 님의 기록일 수 있으니 확인 후 저장하세요.`;
+      } else {
+        errorCode = "ambiguous_spender";
+        warnings.push(`지출자 ‘${shown}’이 누구인지 한 분으로 정할 수 없어 저장하지 않았습니다(${people([...now, ...before]).map(nameOf).join("·")} 가운데 한 분). 지출자 칸을 그분의 지금 이름으로 고친 뒤 다시 분석해 주세요.`);
+      }
+    }
+    if (errorCode) {
+      // 위에서 한 사람으로 정하지 못했다.
+    } else if (picked) {
+      if (!canWriteMyHousehold(picked.role) || (!canManageMyHousehold(selected.role) && picked.user_id !== userId)) {
+        errorCode = "invalid_spender";
+        warnings.push("명시한 지출자를 현재 권한으로 저장할 수 없습니다. 지출자와 참여 권한을 확인한 뒤 다시 분석해 주세요.");
+      } else {
+        row.user_id = picked.user_id;
+        warnings.push(pickedNote);
+        needsConfirmation = true;
+      }
+    } else if (!matches.length && BACKUP_SPENDER_PLACEHOLDER.test(spender)) {
       warnings.push(`지출자가 ‘${spender.slice(0, 40)}’이라 지금 참여자와 이어지지 않아 가져오는 분 이름으로 저장합니다. 확인 후 저장하세요.`);
       needsConfirmation = true;
       spender = "";
@@ -32946,6 +33250,10 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
       row.user_id = matches[0].user_id;
       if (memberLookup.numbered?.has(key)) {
         warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 같은 이름이 여럿이라 붙인 번호로 찾았습니다. 백업한 뒤 참여자가 바뀌었으면 다른 분에게 붙을 수 있으니 지출자 칸을 확인한 뒤 저장하세요.`);
+        needsConfirmation = true;
+      } else if (memberLookup.sharedNickname?.has(key)) {
+        // V22.9.152: 지금 이 이름으로 보이는 분으로 찾되, 다른 참여자의 원래 이름과도 같아 확인 후 저장하게 한다(위 sharedNickname).
+        warnings.push(`지출자 ‘${spender.slice(0, 40)}’은 다른 참여자의 원래 이름과도 같아 지금 이 이름으로 보이는 분으로 찾았습니다. 백업한 뒤 이름을 바꾼 분이 있으면 다른 분에게 붙을 수 있으니 지출자 칸을 확인한 뒤 저장하세요.`);
         needsConfirmation = true;
       }
     }
@@ -33541,10 +33849,17 @@ async function handleMyImport(request, env) {
   const outcomes = parsed.rejected.slice();
   let limited = 0;
   const skipDuplicates = form.get("skip_duplicates") === "1";
-  const members = await fetchHouseholdMembers(env, selected.id);
+  // V22.9.152 검토: 지출자 칸을 이름표로 찾으므로 별명을 읽지 못하면(빈 별명으로 보면 다른 사람의 이름표가 된다) 분석하지 않는다.
+  let members;
+  try { members = await fetchHouseholdMembers(env, selected.id, { strict: true }); }
+  catch (error) {
+    rememberOpsEvent({ kind: "my_import_members_unavailable", severity: "warn", path: "/my/import", method: "POST", detail: safeError(error) });
+    return mappingError("참여자 이름을 지금 확인하지 못해 분석하지 않았습니다. 잠시 뒤 다시 분석해 주세요.", 503);
+  }
   const actor = members.find(member => String(member.user_id) === userId);
   if (!actor || !canWriteMyHousehold(actor.role)) return redirectResponse(`/my/backup?household_id=${encodeURIComponent(selected.id)}&err=write_not_allowed`);
   const memberLookup = buildMyImportMemberLookup(members);
+  memberLookup.rule = myImportSpenderRuleV229152(parsed.accepted, memberLookup);
   const jti = retryCurrentMapping ? currentMapping.jti : sameBasis ? (previous?.jti || currentMapping?.jti) : randomHex(12);
   const ready = [];
   const duplicateBasis = [];
@@ -33556,7 +33871,7 @@ async function handleMyImport(request, env) {
   const matcher = createImportDuplicateMatcher(duplicateCandidates, ownIds);
   for (const entry of parsed.accepted) {
     const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
-    if (prepared.error_code) { const rejected = importRejection("invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; outcomes.push(rejected); continue; }
+    if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
     const matched = savedBefore || (skipDuplicates && matcher.consume(prepared.row, prepared.spender_explicit));
     if (matched) {
@@ -40148,7 +40463,8 @@ async function handleMyCreate(request, env) {
     const household = result.household;
     // V22.9.37 감사 H14: 폼의 "이 가계부에서 보일 내 이름"은 새 가계부의 내 이름표(member_aliases)다. 계정 전체 닉네임
     // (users.nickname)과 다른 가계부의 이름표는 바꾸지 않는다. 이름표 저장 실패는 생성 결과를 뒤집지 않는다.
-    if (!result.existed && displayName !== String(user.nickname || "")) {
+    // V22.9.152: 기본 이름 꼴(‘카카오사용자’·‘구성원 2’ 등)이면 이름표를 저장하지 않는다 — 저장하지 않아도 같은 기본 이름으로 보이고, saveMemberAlias 도 거절한다.
+    if (!result.existed && displayName !== String(user.nickname || "") && !isDefaultMemberNameShapeV229152(displayName)) {
       try { await saveMemberAlias(env, household.id, userId, displayName); }
       catch (aliasErr) { rememberOpsEvent({ kind: "household_create_alias_pending", severity: "warn", path: "/my/create", method: "POST", detail: safeError(aliasErr) }); }
     }
@@ -40555,7 +40871,10 @@ async function handleMyJoin(request, env) {
 async function handleMyPage(request, env, url) {
   const userId = await verifyUserSession(request, env);
   // V22.9.104 L-1: 시작 화면의 ‘로그인 이름으로 로그인’(login=1)은 로그인 이름 칸을 연 전체 로그인 화면이다.
-  if (!userId) return htmlResponse(renderUserLoginHtml(env, "", safeUserReturnPath(url.searchParams.get("return_to") || "", ""), url.searchParams.get("login") === "1" ? "login_local" : "login"));
+  // V22.9.152 검토: 로그인이 끝난 채 본인 확인·카카오 연결을 시작한 사람(auth/kakao-oauth 의 err=login_required)에게 그 이유를 로그인 화면에서 알린다.
+  // 예전에는 이 코드를 읽는 화면이 없어(본인 확인은 돌아갈 화면에 코드를 붙였는데 그 화면도 로그인을 요구해 /my 로 넘겼다) 아무 말 없이 로그인 화면만 보였다.
+  const loginReason = url.searchParams.get("err") === "login_required" ? MY_LOGIN_REQUIRED_REASON_V229152 : "";
+  if (!userId) return htmlResponse(renderUserLoginHtml(env, loginReason, safeUserReturnPath(url.searchParams.get("return_to") || "", ""), url.searchParams.get("login") === "1" ? "login_local" : "login"));
   // V22.9.91 계정 잇기: 이 사람의 카카오톡 방 기록 계정과 웹 계정이 갈라져 있으면(잇기 제안) 가계부보다 확인 화면을 먼저 보인다.
   // ‘나중에’를 골랐거나 방금 이은 뒤(msg=account_linked)는 묻지 않는다.
   // V22.9.130: 방 전용 보기(가계부 하나·보기 전용 세션)에서는 계정 잇기 확인 화면으로 보내지 않는다 — 그 화면은 로그인해야 열린다.
@@ -52862,6 +53181,17 @@ function kakaoLoginStatusBlock(env, returnTo = "") {
   return `<div class="warn"><b>카카오 로그인 설정을 확인하고 있어요</b><br/>주소나 앱 설정이 맞기 전에는 오류 페이지로 이동하지 않도록 버튼을 숨깁니다.</div><div class="mobileAccessHelp"><b>지금 모바일에서 접속하려면</b><br/>PC의 전체 메뉴 → 내 계정·보안에서 계정 로그인 비밀번호를 설정한 뒤 아래 기존 계정 로그인을 사용하세요.</div>`;
 }
 
+// V22.9.152 검토: 이 화면의 계정 상태 — 카카오 로그인 유무(hasKakao), 카카오 본인 확인 단추를 둘지(kakaoReauthAvailable — 카카오 로그인이 있거나
+// 그 유무를 읽지 못했을 때), 5분 본인 확인을 마쳤는지(credentialReady). GET 과 저장 오류 화면이 같은 값을 쓴다.
+async function backupLoginAccountStateV229152(request, env, user = {}) {
+  const kakaoDetail = {};
+  const [hasKakao, credentialReady] = await Promise.all([
+    hasKakaoLoginIdentity(env, user, kakaoDetail).catch(() => { kakaoDetail.unavailable = true; return false; }),
+    verifyCredentialProof(request, env, user.id).catch(() => false),
+  ]);
+  return { hasKakao: hasKakao === true, kakaoReauthAvailable: hasKakao === true || kakaoDetail.unavailable === true, credentialReady: credentialReady === true };
+}
+
 async function handleMyBackupLoginPage(request, env, url) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
@@ -52871,16 +53201,17 @@ async function handleMyBackupLoginPage(request, env, url) {
   // V22.9.102: 카카오 연결 칸은 카카오 로그인 계정이 이미 있으면 ‘연결됨’으로만 보이고, 없을 때만 본인 확인 칸을 그린다.
   // V22.9.121: 회원 번호(후원 확인·문의 때 운영자에게 알려 주는 번호, my/member-code.js)도 함께 계산한다(DB 없음, 서명 한 번).
   // V22.9.126 FC-9 2차: 웹 연결 코드·카카오·비밀번호로 막 본인 확인을 마친 사람(5분 표)에게는 1번 칸이 ‘마쳤어요’ 라고 말한다(양도 칸이 가리키는 길).
-  const [hasBackup, hasKakao, identity, memberCode, credentialReady] = await Promise.all([
+  // V22.9.152: 카카오 본인 확인 단추는 이 계정에 카카오 로그인이 있을 때만 둔다(없으면 눌러도 카카오 화면 없이 바로 실패했다). 카카오 로그인 유무를
+  // 읽지 못했으면(kakaoDetail.unavailable) 예전처럼 단추를 둔다.
+  const [hasBackup, pageState, identity, memberCode] = await Promise.all([
     hasBackupLoginIdentity(env, user),
-    hasKakaoLoginIdentity(env, user).catch(() => false),
+    backupLoginAccountStateV229152(request, env, user),
     fetchStrongIdentityForUser(env, "local", user.id),
     memberCodeForUserV229121(env, user.id),
-    verifyCredentialProof(request, env, userId).catch(() => false),
   ]);
   const returnTo = safeUserReturnPath(url.searchParams.get("return_to") || "", first ? "/my/households" : "/my/households");
   // V22.9.102: 이 화면은 비밀번호 유무를 실제로 확인했으니 기본 설정 띠가 보는 쿠키(ab_bk=1/0)를 함께 적는다.
-  return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName: identity?.login_name || identity?.provider_subject || user.nickname || "", first, hasBackup, hasKakao, returnTo, msg: url.searchParams.get("msg") || "", err: backupLoginErrorText(url.searchParams.get("err") || ""), memberCode, credentialReady }), 200, { "set-cookie": backupLoginKnownCookie(hasBackup) });
+  return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName: identity?.login_name || identity?.provider_subject || user.nickname || "", first, hasBackup, ...pageState, returnTo, msg: url.searchParams.get("msg") || "", err: backupLoginErrorText(url.searchParams.get("err") || ""), memberCode }), 200, { "set-cookie": backupLoginKnownCookie(hasBackup) });
 }
 
 async function handleMyBackupLoginSave(request, env) {
@@ -52900,18 +53231,26 @@ async function handleMyBackupLoginSave(request, env) {
   const accessCode2 = String(form.get("access_code_confirm") || "").trim();
   const returnTo = safeUserReturnPath(form.get("return_to") || "", "/my/households");
   // V22.9.121: 저장 오류·저장 뒤 같은 화면을 다시 그릴 때도 맨 위 회원 번호 카드를 둔다(번호 계산은 DB 없음).
-  const memberCode = await memberCodeForUserV229121(env, user.id).catch(() => "");
-  if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup: false, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
-  if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup: false, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
-  if (accessCode !== accessCode2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup: false, returnTo, err: "확인 입력이 일치하지 않습니다." }), 400);
+  // V22.9.152 검토: 저장 오류 화면도 GET 과 같은 계정 상태(카카오 로그인 유무·카카오 확인 단추·5분 본인 확인 — 재검토: 비밀번호 유무 hasBackup 도)로 그린다 — 예전에는 넘기지 않아
+  // 비밀번호만 있는 계정에서 틀린 비밀번호를 내면 GET 에 없던 카카오 단추가 다시 나타났다.
+  const [memberCode, pageState] = await Promise.all([
+    memberCodeForUserV229121(env, user.id).catch(() => ""),
+    backupLoginAccountStateV229152(request, env, user),
+  ]);
+  if (normalizeLocalLoginName(loginName).length < 2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "로그인 이름은 2자 이상 입력하세요." }), 400);
+  if (accessCode.length < 8) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "내 계정 로그인 비밀번호는 8자리 이상으로 입력하세요." }), 400);
+  if (accessCode !== accessCode2) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "확인 입력이 일치하지 않습니다." }), 400);
   const currentPassword = String(form.get("current_password") || "");
   const reauthWhy = {};
   const reauthenticated = await verifyCredentialProof(request, env, userId) || (currentPassword && await verifyPasswordReauth(request, env, userId, currentPassword, reauthWhy));
   if (!reauthenticated) {
     // V22.9.126 FC-15: 시도 제한 막힘(429)·장애(503)는 그 이유를 알린다. 틀린 비밀번호·본인 확인 전은 예전 문장(403) 그대로다.
     const reauthCode = passwordReauthErrorCodeV229126(reauthWhy.reason, "");
-    if (reauthCode) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, hasBackup, returnTo, err: backupLoginErrorText(reauthCode) }), reauthCode === "password_reauth_limited" ? 429 : 503, reauthCode === "password_reauth_limited" ? { "retry-after": "900" } : {});
-    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, hasBackup, returnTo, err: "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." }), 403);
+    if (reauthCode) return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: backupLoginErrorText(reauthCode) }), reauthCode === "password_reauth_limited" ? 429 : 503, reauthCode === "password_reauth_limited" ? { "retry-after": "900" } : {});
+    // V22.9.152 검토: 카카오 본인 확인 단추가 없는 계정(카카오 로그인 없음)에는 카카오로 확인하라고 하지 않는다 — 1번 칸 안내와 같게.
+    // 재검토: 비밀번호가 없는 카카오 로그인 계정에는 ‘현재 로그인 비밀번호’ 를 말하지 않는다(그 계정에는 없는 수단이다).
+    const reauthHint = pageState.kakaoReauthAvailable ? (hasBackup ? "현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요." : "원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요.") : hasBackup ? "현재 로그인 비밀번호를 확인하지 못했어요. 현재 비밀번호를 다시 입력해 주세요." : "먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.";
+    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup, returnTo, err: reauthHint }), 403);
   }
   try {
     await replaceLocalLoginForUser(env, loginName, accessCode, userId, { revokeSessions: true });
@@ -52921,10 +53260,10 @@ async function handleMyBackupLoginSave(request, env) {
     // ‘저장하지 못했습니다’라고 해 바뀐 비밀번호를 모르는 채 예전 비밀번호로 로그인하다 막혔다.
     if (isUncertainStorageWrite(err)) {
       rememberOpsEvent({ kind: "backup_login_save_unknown", severity: "warn", path: "/my/backup-login", method: "POST", detail });
-      return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup, returnTo, err: "비밀번호 변경 결과를 확인하지 못했습니다. 이미 바뀌었을 수 있어요. 이 화면을 다시 열어 로그인 화면이 나오면 새 비밀번호로 로그인하고, 그대로 열리면 바뀌지 않은 것이니 다시 저장해 주세요." }), 503);
+      return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: "비밀번호 변경 결과를 확인하지 못했습니다. 이미 바뀌었을 수 있어요. 이 화면을 다시 열어 로그인 화면이 나오면 새 비밀번호로 로그인하고, 그대로 열리면 바뀌지 않은 것이니 다시 저장해 주세요." }), 503);
     }
     const message = /login_name_in_use|duplicate key|409/i.test(detail) ? "이미 사용 중인 로그인 이름입니다." : "내 계정 로그인 비밀번호를 저장하지 못했습니다. V22.7 인증 마이그레이션 적용 상태를 확인하세요.";
-    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, first: true, hasBackup, returnTo, err: message }), 409);
+    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, first: true, hasBackup, returnTo, err: message }), 409);
   }
   // V22.9.88 Y-3: 여기서부터 비밀번호는 바뀌었고 예전 로그인은 모두 끊겼다. 이 기기의 새 로그인을 만들지 못하면(세션 판 조회 실패 등) 저장 실패가
   // 아니라 ‘바꿨으니 새 비밀번호로 다시 로그인’이라고 안내하고, 끊긴 쿠키를 지운다.
@@ -52932,7 +53271,7 @@ async function handleMyBackupLoginSave(request, env) {
   try { session = await makeUserSession(env, userId); }
   catch (err) {
     rememberOpsEvent({ kind: "backup_login_session_reissue_failed", severity: "warn", path: "/my/backup-login", method: "POST", detail: safeError(err) });
-    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, hasBackup: true, returnTo, msg: "backup_login_saved_relogin" }), 200, {
+    return htmlResponse(renderMyBackupLoginHtml({ env, user, loginName, memberCode, ...pageState, hasBackup: true, returnTo, msg: "backup_login_saved_relogin" }), 200, {
       "set-cookie": "ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
     });
   }
@@ -52951,17 +53290,27 @@ function backupLoginErrorText(code = "") {
     // V22.9.126 FC-15: 비밀번호 재확인이 시도 제한에 막혔거나 제한 기능에 닿지 못했을 때(예전에는 ‘비밀번호가 맞지 않거나’ 로 보였다).
     password_reauth_limited: "본인 확인 시도가 많아 잠시 막혔어요. 15분쯤 뒤 다시 시도해 주세요.",
     password_reauth_unavailable: "본인 확인을 지금 하지 못했어요. 잠시 후 다시 시도해 주세요.",
+    // V22.9.152: 카카오 본인 확인이 돌아온 코드(auth/kakao-oauth.js). 예전에는 이 표에 없어 어떤 경우든 ‘요청을 처리하지 못했어요’ 였다.
+    kakao_reauth_account_mismatch: "본인 확인에 쓴 카카오 계정은 이 계정의 본인 확인에 쓸 수 없어요. 카카오 화면에서 이 계정에 연결해 둔 카카오 계정을 골라 다시 확인하거나, 현재 로그인 비밀번호를 입력해 주세요.",
+    kakao_reauth_cancelled: "카카오 본인 확인을 취소했어요. 바뀐 것은 없어요.",
+    kakao_reauth_failed: "카카오 본인 확인을 마치지 못했어요. 이 화면을 새로 연 뒤 다시 시도해 주세요.",
+    kakao_reauth_unavailable: "지금은 카카오로 본인 확인을 할 수 없어요(이 계정에 카카오 로그인이 없거나 카카오 로그인을 잠시 쓸 수 없어요). 현재 로그인 비밀번호로 확인해 주세요.",
   };
   const key = String(code || "").trim();
   if (!key) return "";
   return known[key] || "요청을 처리하지 못했어요. 다시 시도해 주세요.";
 }
 
-function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, hasBackup = false, hasKakao = false, returnTo = "/my/households", msg = "", err = "", memberCode = "", credentialReady = false }) {
+function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, hasBackup = false, hasKakao = false, kakaoReauthAvailable = true, returnTo = "/my/households", msg = "", err = "", memberCode = "", credentialReady = false }) {
   const title = escapeHtml(appName(env));
   const userName = escapeHtml(user?.nickname || "사용자");
   const safeReturn = escapeHtml(safeUserReturnPath(returnTo, "/my/households"));
   const reauthVerified = msg === "account_reauth_verified";
+  // V22.9.152 검토: 채팅만 쓰는 계정(비밀번호·카카오 로그인 없음)의 1번 안내는 아래 웹 연결 코드 칸이다 — 코드를 넣은 뒤 이 화면(2번)으로 돌아오게
+  // 돌아올 주소와 ‘같은 계정일 때만’ 표시를 넣는다(kakao-web-claim). 예전에는 돌아올 주소가 없어 /my 로 갔다.
+  const claimBackField = !hasBackup && !hasKakao && !kakaoReauthAvailable && !credentialReady
+    ? `<input type="hidden" name="return_to" value="${escapeHtml(`/my/backup-login?return_to=${encodeURIComponent(safeUserReturnPath(returnTo, "/my/households"))}`)}"/><input type="hidden" name="claim_same_account" value="1"/>`
+    : "";
   // V22.9.102(사용자 2026-11-05 “카카오 연결 전 현재 비밀번호 확인 입력란 배치 엉망”): 한 장에 흩어져 있던 칸을 ‘1 본인 확인 → 2 로그인 이름·비밀번호’
   // 두 단계 묶음으로 바꾸고, 카카오 연결은 따로 한 칸이다 — 카카오 로그인 계정이 있으면 ‘연결됨’, 없으면 현재 비밀번호 칸(.field)과 단추, 본인 확인이 끝난
   // 뒤(5분)에는 연결 단추만 보인다. 주소의 오류 코드는 backupLoginErrorText 가 사람 말로 바꾼다.
@@ -52985,7 +53334,7 @@ function renderMyBackupLoginHtml({ env, user, loginName = "", first = false, has
   // V22.9.79 F-4: "현재 표시 이름" 상자(.identity)가 줄바꿈 없는 긴 영문 닉네임(글자 끝 R=492 @360px)을 상자 밖으로 흘렸다 → overflow-wrap:anywhere.
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 내 계정·보안</title><style>
 *,*:before,*:after{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#fff9d9,#f8fafc 52%,#eef2f7);color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:760px;margin:0 auto;padding:18px 18px 110px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 44px rgba(15,23,42,.075)}.badge{display:inline-flex;background:#FEE500;color:#191919;border-radius:999px;padding:7px 11px;font-size:13px;font-weight:400}.hero h1{font-size:28px;letter-spacing:-.05em}.muted{color:#667085;line-height:1.65}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;font-weight:1000;color:#475467}.field input{width:100%;height:50px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;border:0;border-radius:14px;background:#111827;color:#fff!important;font-weight:1000;padding:0 16px;text-decoration:none;width:100%}.btn:disabled,button:disabled{cursor:not-allowed;opacity:.55}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:16px;padding:13px;line-height:1.6}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:16px;padding:13px;line-height:1.6}.guide{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}.identity{background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:13px;color:#475467;line-height:1.6;overflow-wrap:anywhere}.credentialFeedback{min-height:20px;margin:-4px 0 12px;color:#667085;font-size:13px;line-height:1.45}.credentialFeedback[data-state="error"]{color:#b42318}.credentialFeedback[data-state="success"]{color:#067647;font-weight:800}.step{border:1px solid #e8edf4;border-radius:18px;padding:6px 14px 14px;margin:14px 0;min-width:0}.step legend{display:flex;align-items:center;gap:8px;padding:0 6px;font-weight:500}.stepNo{display:inline-flex;width:24px;height:24px;border-radius:50%;background:#111827;color:#fff;font-size:13px;align-items:center;justify-content:center}.step .muted{margin:8px 0 0}.step .btn{margin-top:8px}.card h2{margin:0 0 8px}.memberCodeRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 4px}.memberCode{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:26px;font-weight:800;letter-spacing:.06em;color:#101828;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 14px;white-space:nowrap;user-select:all;-webkit-user-select:all}.memberCodeCopy{width:auto!important;flex:none;padding:0 20px}.memberCodeStatus{display:block;min-height:18px;font-size:13px;font-weight:800;color:#067647}html[data-ab-resolved-theme="dark"] .memberCode{background:var(--ab12-surface-raised,#1f2937)!important;color:var(--ab12-text,#f8fafc)!important;border-color:var(--ab12-line,#374151)!important}html[data-ab-resolved-theme="dark"] .memberCodeStatus{color:#6ee7b7!important}@media(max-width:380px){.memberCode{font-size:22px}}@media(max-width:620px){.wrap{padding:12px 12px 110px}.hero,.card{padding:18px;border-radius:20px}.hero h1{font-size:24px}}
-</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${hasBackup ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div><a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a></fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm("", false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
+</style></head><body><main class="wrap"><section class="hero"><span class="badge">${title}</span><h1>내 계정·보안</h1><p class="muted">이 비밀번호는 가계부마다 만드는 비밀번호가 아닙니다. 모든 가계부에 공통인 내 계정 로그인·복구 수단이며 다른 참여자와 공유하지 않습니다.</p>${hasBackup ? `<div class="ok">내 계정 로그인 비밀번호가 설정되어 있습니다. 새로 저장하면 이전 비밀번호는 사용할 수 없게 바뀝니다.</div>` : ""}${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${escapeHtml(err)}</div>` : ""}</section>${memberCodeCard}<section class="card"><h2>로그인 이름·비밀번호</h2><div class="identity"><b>현재 표시 이름</b><br/>${userName}<br/><span class="muted">표시 이름은 내 프로필에서 별도로 변경합니다. 여기서 정하는 로그인 이름과는 다릅니다.</span></div><form method="post" action="/my/backup-login"><input type="hidden" name="return_to" value="${safeReturn}"/><fieldset class="step"><legend><span class="stepNo">1</span>본인 확인</legend><p class="muted">${credentialReady ? "본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요. 현재 비밀번호 칸은 비워 두세요." : hasBackup ? (kakaoReauthAvailable ? "바꾸려면 현재 로그인 비밀번호를 적거나, 원래 연결한 카카오 계정으로 본인 확인을 합니다." : "바꾸려면 현재 로그인 비밀번호를 적어 주세요.") : kakaoReauthAvailable ? "처음 정할 때는 원래 연결한 카카오 계정으로 본인 확인을 합니다. 현재 비밀번호 칸은 비워 두세요." : "처음 정할 때는 본인 확인이 필요해요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 보내 새 웹 연결 코드를 받고, 아래 ‘카카오에서 기록한 가계부 이어 열기’에 넣으면 확인돼요. 그 뒤 5분 안에 2번에서 정하세요."}</p><div class="field"><label for="currentPassword">현재 로그인 비밀번호</label><input id="currentPassword" name="current_password" type="password" autocomplete="current-password"/></div>${kakaoReauthAvailable ? `<a class="btn secondary" href="/auth/kakao/start?reauth=credential-change&amp;return_to=%2Fmy%2Fbackup-login">원래 연결한 카카오 계정으로 본인 확인</a>` : ""}</fieldset><fieldset class="step"><legend><span class="stepNo">2</span>로그인 이름·비밀번호</legend><div class="field"><label for="backupLoginName">로그인 이름</label><input id="backupLoginName" name="login_name" value="${escapeHtml(loginName || user?.nickname || "")}" placeholder="로그인할 때 사용할 이름" autocomplete="username" minlength="2" required/></div><div class="field"><label for="backupPassword">내 계정 로그인 비밀번호</label><input id="backupPassword" name="access_code" type="password" minlength="8" autocomplete="new-password" placeholder="8자리 이상" aria-describedby="backupPasswordStatus" required/></div><div class="field"><label for="backupPasswordConfirm">내 계정 로그인 비밀번호 확인</label><input id="backupPasswordConfirm" name="access_code_confirm" type="password" minlength="8" autocomplete="new-password" placeholder="같은 비밀번호를 한 번 더 입력" aria-describedby="backupPasswordStatus" required/></div><div id="backupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><button id="backupPasswordSubmit" type="submit">저장하고 이전 화면으로</button></fieldset></form><p><a class="btn secondary" href="${safeReturn}">취소하고 이전 화면으로</a></p></section><section class="card"><h2>카카오 로그인 연결</h2>${kakaoCard}</section><section class="guide"><b>이탈 방지 안내</b><br/>저장하면 현재 세션을 새 보안 버전으로 갱신한 뒤 지금 보던 화면으로 자동 복귀합니다.</section><section class="card"><h2>카카오 챗봇 기록 계정</h2>${renderKakaoClaimForm(claimBackField, false)}</section><section class="card" aria-labelledby="logoutTitle"><h2 id="logoutTitle">로그아웃</h2><p class="muted">이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p><form method="post" action="/my/logout"><button type="submit" class="secondary">로그아웃</button></form></section></main><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"backupPassword",confirmationId:"backupPasswordConfirm",statusId:"backupPasswordStatus",buttonId:"backupPasswordSubmit"});</script>${memberCodeScript}</body></html>`;
 }
 
 function renderKakaoLoginCheckHtml(env, url) {
@@ -53129,7 +53478,8 @@ async function kakaoPrivateWebLinkReply(request, env, payload, kakaoUserKey, nic
 async function handleMyKakaoClaim(request, env) {
   const form = await request.formData();
   const returnTo = safeUserReturnPath(String(form.get("return_to") || ""), "");
-  const fail = (message, status = 401, headers = {}) => htmlResponse(renderUserLoginHtml(env, message, returnTo, "kakao_claim"), status, headers);
+  const sameAccountOnly = form.get("claim_same_account") === "1";
+  const fail = (message, status = 401, headers = {}) => htmlResponse(renderUserLoginHtml(env, message, returnTo, "kakao_claim", {}, { claimSameAccount: sameAccountOnly }), status, headers);
   const rawCode = String(form.get("kakao_claim_code") || "").trim();
   const code = normalizeKakaoWebClaimCode(rawCode);
   // V22.9.102 J-12: 네 묶음 가운데 한 묶음(8자)만 넣은 경우가 실제로 있었다. 빈 칸과 꼴이 다른 입력을 나눠 안내한다.
@@ -53171,11 +53521,18 @@ async function handleMyKakaoClaim(request, env) {
     });
     if (!session) return fail("웹 연결 코드가 만료되었거나 이미 사용되었어요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 다시 보내 주세요.");
     await recordAuthAttempt(env, request, "/my/kakao-claim", true, { scope: "subject-client", key: claimSubject });
-    const response = redirectResponse(returnTo || "/my", {
+    const userId = session.slice(0,session.lastIndexOf(".")).split("|")[0];
+    // V22.9.152 검토: 내 계정·보안 1번(채팅만 쓰는 계정의 첫 비밀번호 — claim_same_account)에서 넣은 코드는 지금 로그인한 계정과 같은 기록 계정의
+    // 코드일 때만 그 화면으로 돌려보낸다(5분 본인 확인이 그 계정에 붙는다). 다른 기록 계정의 코드면 이 폼의 안내대로 그 계정으로 바뀌므로 보통처럼 /my 로
+    // 간다 — 다른 계정의 보안 화면에서 모르고 비밀번호를 정하지 않게.
+    // 재검토: 지금 로그인한 계정과 코드의 계정이 둘 다 확인되고 같을 때만 그 화면으로 간다 — 예전에는 로그인이 끝난 채 보내면(지금 계정을 모르면) 다른 계정의
+    // 코드도 돌아갈 주소(그 계정의 보안 화면)로 보냈다.
+    const currentUserId = sameAccountOnly ? String(await verifyUserSession(request, env).catch(() => "") || "") : "";
+    const target = sameAccountOnly && !(currentUserId && currentUserId === userId) ? "/my" : (returnTo || "/my");
+    const response = redirectResponse(target, {
       "set-cookie": `ab_user=${encodeURIComponent(session)}; Path=/; Max-Age=1209600; HttpOnly; Secure; SameSite=Lax`,
     });
     response.headers.append("set-cookie", "ab_hh=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
-    const userId = session.slice(0,session.lastIndexOf(".")).split("|")[0];
     const proof = await makeCredentialProof(env,userId);
     response.headers.append("set-cookie", `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`);
     // V22.9.104 L-3: 웹 연결 코드로 들어온 계정(대개 단톡방에서 먼저 생겨 동의 기록이 없다)도 동의 기록을 한 번 읽어 홈 동의 팝업 쿠키를 적는다.
@@ -53908,7 +54265,7 @@ async function renderKakaoAccountLinkDiagnostics(env) {
 
 // V22.9.76 감사 F-9: 가입 오류 뒤 다시 그린 폼이 비어 있었다. 비밀이 아닌 칸(로그인 이름·표시 이름·초대 코드)만
 // signupValues 로 받아 다시 채운다. 비밀번호는 절대 다시 쓰지 않는다. 값은 escapeHtml 로 속성에 넣는다.
-function renderUserLoginHtml(env, error = "", returnTo = "", authMode = "login", signupValues = {}) {
+function renderUserLoginHtml(env, error = "", returnTo = "", authMode = "login", signupValues = {}, options = {}) {
   const keep = (key) => escapeHtml(String(signupValues?.[key] ?? "").slice(0, 80));
   const title = escapeHtml(appName(env));
   const signupMode = authMode === "signup";
@@ -53926,6 +54283,9 @@ function renderUserLoginHtml(env, error = "", returnTo = "", authMode = "login",
   const errorSummary = error ? `<a class="authErrorSummary" href="#${authTarget}" role="alert" autofocus><b>입력 내용을 확인해 주세요.</b><span>${escapeHtml(error)}</span><strong>${claimMode ? "카카오 기록 연결로 이동" : signupMode ? "새 계정 만들기로 이동" : "로그인으로 이동"}</strong></a>` : "";
   // 로그인이 풀려 튕겨 나온 사람은 원래 보던 화면으로 돌아가야 한다.
   const backField = returnTo ? `<input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/>` : "";
+  // V22.9.152 재검토: 내 계정·보안에서 연 웹 연결 코드 칸(claim_same_account)이 코드 오류로 이 화면에 다시 그려져도 그 조건을 잃지 않게 코드 칸에만 다시 싣는다
+  // (예전에는 돌아갈 주소만 남아 다른 기록 계정의 코드를 넣으면 그 계정의 보안 화면으로 갔다).
+  const claimBackField = backField + (claimMode && options?.claimSameAccount ? `<input type="hidden" name="claim_same_account" value="1"/>` : "");
   // V22.9.87 T-20: 시작 화면은 로그인이 먼저다(머리 → 제목·한 줄 → 카카오 로그인 → 로그인 이름 칸 → 새 계정·둘러보기 → 예시 카드 → 가입 → 기능 미리보기).
   // 카카오 로그인이 첫 화면의 유일한 채운 버튼이고, 로그인 이름 칸은 그 아래 접힌 칸(<details>, 스크립트 없이 열리고 제출된다)이다. 카카오 로그인을 쓸 수 없거나
   // 로그인 오류로 다시 그린 화면은 그 칸을 열어 둔다. 서버 검증·문구는 그대로이고(맨 위 오류 요약), 칸에 해당하는 두 서버 오류만 칸 아래에도 짧게 보인다.
@@ -53943,7 +54303,7 @@ function renderUserLoginHtml(env, error = "", returnTo = "", authMode = "login",
   // 54px 을 덮지 않게 한다. 화면 끝에 이용약관·개인정보처리방침·문의 줄(.loginLegal)을 둔다(로그인 화면에 방침 링크가 없었다).
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><meta name="theme-color" content="#3182f6"/><title>${title} · 시작</title><style>
   *,*:before,*:after{box-sizing:border-box}:root{color-scheme:light}html{scroll-behavior:smooth}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;color:#172033;letter-spacing:-.025em}.skipLink{position:absolute;left:12px;top:-80px;z-index:10000;background:#111827;color:#fff!important;padding:12px 16px;border-radius:12px;font-weight:800}.skipLink:focus{top:12px}.eyebrow{display:inline-flex;align-items:center;min-height:30px;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:400;letter-spacing:-.01em;background:#e7efff;color:#20479f}.previewSection{scroll-margin-top:18px;padding:32px 0 24px}.sectionHead{display:flex;justify-content:space-between;align-items:end;gap:20px;margin-bottom:18px}.sectionHead h2{margin:8px 0 0;font-size:clamp(28px,3.2vw,42px);letter-spacing:-.06em}.sectionHead p{max-width:520px;margin:0;color:#586579;line-height:1.65}.sampleNotice{margin:0 0 18px;border:1px solid #eadb92;background:#fffbea;color:#66520b;border-radius:16px;padding:12px 14px;line-height:1.55;font-size:14px}.demoPanel,.sampleCard{background:#fff;border:1px solid #dfe5ed;box-shadow:0 12px 34px rgba(27,45,78,.055)}.demoPanel{border-radius:24px;padding:22px}.demoPanel h3,.sampleCard h3{margin:0 0 14px;font-size:18px}.chatStack{display:grid;gap:12px}.chatBubble{max-width:88%;border-radius:18px;padding:12px 16px;line-height:1.55}.chatBubble.user{justify-self:end;background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-text,#191f28);border-bottom-right-radius:6px;font-weight:700}.chatBubble.bot{justify-self:start;background:#eff3f8;color:#364152;border-bottom-left-radius:6px}.chatCaption{margin:14px 0 0;color:#5f6b7a;font-size:13px;line-height:1.5}.sampleGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.sampleGrid>.demoPanel{grid-column:1/-1}.chatStack{max-width:640px}.sampleCard{border-radius:22px;padding:20px;min-width:0}.cardKicker{display:block;color:#68758a;font-size:12px;font-weight:400;margin-bottom:6px}.metricLine{display:flex;justify-content:space-between;align-items:end;gap:12px}.metricLine strong{font-size:24px;letter-spacing:-.045em}.metricLine span{color:#586579;font-size:13px}.progressTrack{height:10px;border-radius:999px;background:#e9eef5;overflow:hidden;margin:16px 0 10px}.progressTrack i{display:block;width:70%;height:100%;background:var(--ab12-action,#2457d6);border-radius:inherit}.sampleMeta{display:flex;justify-content:space-between;gap:12px;color:#5e6b7f;font-size:13px}.summaryList{display:grid;gap:8px;margin-top:12px}.summaryList div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #edf0f4;padding-top:8px}.summaryList span{color:#657187}.settlementFlow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;margin:14px 0}.person{background:#f2f5f9;border-radius:14px;padding:12px;text-align:center;font-weight:400}.flowArrow{color:var(--ab12-action,#2457d6);font-weight:900}.settlementAmount{border-radius:14px;background:#eaf8f1;color:#0c6344;padding:12px;text-align:center;font-weight:700}.muted{color:#667085;line-height:1.65}.field{display:grid;gap:8px;margin:12px 0}.field input{width:100%;height:50px;padding:0 13px;font:inherit}button{display:inline-flex;align-items:center;justify-content:center;min-height:50px;border:0;border-radius:12px;background:#172033;color:#fff!important;font-weight:800;padding:0 16px;text-decoration:none;cursor:pointer;width:100%}button:disabled{cursor:not-allowed;opacity:.55}.secondary{border:1px solid}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:13px;padding:12px;line-height:1.55;margin:10px 0}.authErrorSummary{display:grid;gap:5px;margin:0 auto 18px;max-width:460px;padding:15px 17px;border:1px solid #fecaca;border-radius:16px;background:#fef2f2;color:#991b1b;text-decoration:none;line-height:1.5;box-shadow:0 10px 28px rgba(127,29,29,.08)}.authErrorSummary:focus{outline:3px solid #991b1b;outline-offset:3px}.authErrorSummary span{color:#7f1d1d}.authErrorSummary strong{font-size:13px;text-decoration:underline}html[data-ab-resolved-theme="dark"] .authErrorSummary{background:#3f1d2a;border-color:#7f3545;color:#fecaca;box-shadow:none;--ab12-text:#fecaca;--ab12-accent:#fecaca}html[data-ab-resolved-theme="dark"] .authErrorSummary span{color:#fecaca}html[data-ab-resolved-theme="dark"] .authErrorSummary:focus{outline-color:#fecaca}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:13px;padding:12px;margin:10px 0}.hint{font-size:12px;color:#5f6b7a;line-height:1.5;margin-top:-4px}form+.hint{margin-top:8px}.loginOptional summary,.signupCard>summary{cursor:pointer;min-height:44px}.signupCard>summary{display:grid;gap:4px}.signupCard>summary span{color:#667085;font-size:13px;font-weight:400}.signupBody{padding-top:10px}.credentialFeedback{min-height:20px;margin:-3px 0 10px;color:#5f6b7a;font-size:13px;line-height:1.45}.credentialFeedback[data-state="error"]{color:#b42318}.credentialFeedback[data-state="success"]{color:#067647;font-weight:800}.kakaoProgress{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px;background:rgba(15,23,42,.62);backdrop-filter:blur(3px)}.kakaoProgress[hidden]{display:none}.kakaoProgressCard{width:min(100%,380px);background:#fff;color:#101828;border-radius:22px;padding:26px 22px;text-align:center;box-shadow:0 24px 60px rgba(15,23,42,.35)}.kakaoProgressCard h2{margin:14px 0 6px;font-size:20px}.kakaoProgressCard p{margin:0;color:#667085;line-height:1.55;font-size:14px}.kakaoSpinner{width:44px;height:44px;margin:0 auto;border-radius:50%;border:4px solid #fde68a;border-top-color:#f59e0b;animation:kakaoSpin .9s linear infinite}.kakaoTip{margin-top:18px;background:#fffbea;border:1px solid #fde68a;border-radius:14px;padding:13px;text-align:left}.kakaoTip b{display:block;font-size:12px;color:#92400e;margin-bottom:4px}.kakaoTip span{display:block;font-size:14px;line-height:1.55;color:#3f3f46;min-height:44px}.kakaoSlow{margin-top:14px}.kakaoSlow button{min-height:42px;width:auto;padding:0 16px;margin-top:8px}html.kakaoProgressOpen body{overflow:hidden}@keyframes kakaoSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.kakaoSpinner{animation-duration:2.4s}}.loginTop{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1180px;min-height:60px;margin:0 auto;padding:0 20px}.loginBrand{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:18px;text-decoration:none}.loginBrand b{color:var(--ab12-text,#191f28);font-weight:800}.loginMark{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--ab12-brand,#3182f6)}.loginMark svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}body.abPageLogin .loginTop .loginAbout,body.abPageLogin .loginNext .loginTour{display:inline-flex;align-items:center;min-height:44px;color:var(--ab12-muted,#5f6b7a)!important;font-size:14px;font-weight:600;text-decoration:none}.landingPage{max-width:1180px;margin:0 auto;padding:4px 20px 96px}.landingHero{display:grid;gap:12px;max-width:460px;margin:0 auto;padding:8px 0 20px}.landingHero h1{margin:0;font-size:27px;line-height:1.32;letter-spacing:-.035em}.landingHero h1 strong{color:var(--ab12-accent,#1d4ed8)}.heroLead{margin:-4px 0 6px;color:var(--ab12-muted,#5f6b7a);font-size:16px;line-height:1.6}.kakaoBtn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:54px;border-radius:12px;background:#fee500!important;color:rgba(0,0,0,.85)!important;font-size:16px;font-weight:800;text-decoration:none}.kakaoBtn svg{width:22px;height:22px;fill:#000}body.abPageLogin .loginLocal>summary{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border:1px solid var(--ab12-line,#e9ebee);border-radius:12px;background:var(--ab12-surface,#fff);font-size:14px;font-weight:600;list-style:none;cursor:pointer}.loginLocal>summary::-webkit-details-marker{display:none}body.abPageLogin .landingHero .loginLocal[open]>summary{border-color:var(--ab12-accent,#1d4ed8);background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-accent,#1d4ed8)!important}.loginLocal svg,.pwToggle svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}body.abPageLogin .landingHero .loginCard{margin:10px 0 0!important}.fieldError{display:flex;align-items:center;gap:6px;margin:0;color:var(--neg,#c0362c);font-size:12.5px;font-weight:600}.fieldError:before{content:"!";display:grid;place-items:center;flex:none;width:16px;height:16px;border-radius:50%;background:currentColor;color:var(--ab12-surface,#fff);font-size:11px;font-weight:900}.fieldError:empty,.pwToggle[hidden]{display:none}body.abPageLogin .field input[aria-invalid="true"]{border-color:var(--neg,#c0362c)!important}.pwWrap{position:relative}.field .pwWrap input{padding-right:52px}.pwToggle{position:absolute;top:50%;right:3px;transform:translateY(-50%);width:44px;min-height:44px;padding:0;background:none;color:var(--ab12-muted,#5f6b7a)!important}.pwToggle[aria-pressed="true"]{color:var(--ab12-accent,#1d4ed8)!important}body.abPageLogin .loginOptional{border-color:var(--ab12-line,#edf0f4)}.loginNext{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;margin:0;color:var(--ab12-muted,#5f6b7a);font-size:14px}.loginNext a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}body.abPageLogin .landingPage .signupCard{max-width:460px;margin:0 auto 16px!important}.loginExample{display:grid;gap:10px;max-width:460px;margin:0 auto 16px;padding:18px;border:1px solid var(--ab12-line,#e9ebee);border-radius:20px;background:var(--ab12-surface,#fff);box-shadow:var(--ab12-shadow,0 4px 16px rgba(15,23,42,.045))}.loginExample p{margin:0}.exLabel{color:var(--ab12-muted,#5f6b7a);font-size:13px;font-weight:400}.exBubble{justify-self:end;max-width:85%;padding:10px 14px;border-radius:16px 16px 4px 16px;background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-text,#191f28);font-size:14px;font-weight:400}.exRow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px;border-radius:14px;background:var(--ab12-surface-raised,#f4f6f8)}.exRow small{display:block;color:var(--ab12-muted,#5f6b7a);font-size:13px}.exRow strong{font-size:14px}@media(min-width:760px){.landingPage{padding-top:20px}.landingHero h1{font-size:32px}}@media(max-width:900px){.sampleGrid{grid-template-columns:1fr 1fr}.sampleCard:last-child{grid-column:1/-1}.sectionHead{align-items:start;flex-direction:column}}@media(max-width:680px){.loginTop{padding:0 16px}.landingPage{padding:4px 16px 90px}.previewSection{padding-top:22px}.sampleGrid{grid-template-columns:1fr}.sampleCard:last-child{grid-column:auto}.demoPanel,.sampleCard{padding:18px;border-radius:19px}.field input{font-size:16px}.kakaoProgressCard{padding:24px 18px}}.consentRow{display:flex;align-items:flex-start;gap:8px;margin:0 0 10px;font-size:13.5px;line-height:1.55;text-align:left;cursor:pointer}.consentRow input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--ab12-action,#2457d6)}.consentRow span{min-width:0;overflow-wrap:anywhere}.consentRow a{font-weight:600}.consentRow+.fieldError{margin:-4px 0 10px 29px}.termsNote{margin:8px 0 0;color:#5f6b7a;font-size:12.5px;line-height:1.5;text-align:center;overflow-wrap:anywhere}.termsNote a{font-weight:700;text-decoration:underline}body.abPageLogin .kakaoStart button.kakaoBtn{min-height:54px!important;font-family:inherit;letter-spacing:inherit}.loginLegal{display:flex;flex-wrap:wrap;justify-content:center;gap:0 18px;margin:28px 0 0;font-size:13px}.loginLegal a{display:inline-flex;align-items:center;min-height:44px;color:var(--ab12-muted,#5f6b7a)!important}
-  </style></head><body><a class="skipLink" href="#feature-preview">기능 미리보기로 건너뛰기</a><header class="loginTop"><a class="loginBrand" href="/"><span class="loginMark">${ledgerMarkSvg()}</span><b>${title}</b></a><a class="loginAbout" href="/">서비스 소개</a></header><main class="landingPage">${errorSummary}<section id="login-start" class="landingHero" aria-labelledby="landingTitle"><h1 id="landingTitle">말하듯 기록하고,<br/><strong>숫자로 바로 이해하세요.</strong></h1><p class="heroLead">카카오톡에서 한 줄로 적고, 웹에서 예산과 정산까지 확인해요.</p><div class="loginMethods">${kakaoPart}</div><details class="loginLocal" id="login-local"${localOpen}><summary>${icon("M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0")}로그인 이름으로 로그인</summary><div class="card loginCard">${loginMode && error && !fieldError ? `<div class="error">${escapeHtml(error)}</div>` : ""}<form method="post" action="/my/local-login">${backField}<div class="field"><label for="loginName">로그인 이름</label><input id="loginName" name="login_name" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="PC에서 쓰던 로그인 이름" aria-describedby="loginNameError" required${invalid("loginName")}/><p class="fieldError" id="loginNameError">${fieldNote("loginName")}</p></div><div class="field"><label for="loginPassword">비밀번호</label><div class="pwWrap"><input id="loginPassword" name="access_code" type="password" autocomplete="current-password" minlength="4" enterkeyhint="go" placeholder="계정 로그인 비밀번호" aria-describedby="loginPasswordError" required${invalid("loginPassword")}/><button class="pwToggle" id="loginPasswordToggle" type="button" aria-controls="loginPassword" aria-pressed="false" aria-label="비밀번호 보기" hidden>${icon("M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0")}</button></div><p class="fieldError" id="loginPasswordError">${fieldNote("loginPassword")}</p></div><details class="loginOptional"><summary>초대코드도 함께 입력</summary><div class="field"><label for="loginInvite">초대코드 (선택)</label><input id="loginInvite" name="invite_code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="로그인과 동시에 참여할 때만 입력"/></div></details><button type="submit">로그인</button></form><p class="hint legacyHelp"><b>기존 4자리 접속코드도 사용할 수 있습니다.</b> 정상 로그인하면 새 보안 방식으로 자동 전환됩니다.</p></div></details>${claimMode && error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderKakaoClaimForm(backField, claimMode)}<p class="loginNext"><span>처음이신가요? <a href="#signup-start" data-signup-entry>새 계정 만들기</a></span><a class="loginTour" href="/demo">먼저 둘러보기 →</a></p></section><section class="loginExample" aria-label="이렇게 기록돼요"><p class="exLabel">카카오톡에 이렇게 보내면</p><p class="exBubble">점심 12000 국민카드</p><p class="exLabel"><span aria-hidden="true">↓ </span>웹 가계부에 이렇게 정리돼요</p><div class="exRow"><span class="abCat" data-ck="food" aria-hidden="true"><i class="abCatIcon"></i></span><div><b>점심</b><small>식비 · 국민카드 · 오늘</small></div><strong>-12,000원</strong></div><p class="hint">예시 화면이에요. 실제 기록은 로그인한 계정의 가계부에만 저장돼요.</p></section><details class="card signupCard" id="signup-start"${signupMode ? " open" : ""}><summary><b>처음이라면 새 계정 만들기</b><span>가입 후 가계부 생성·참여로 이어집니다.</span></summary><div class="signupBody">${signupMode && error && !signupConsentError ? `<div class="error">${escapeHtml(error)}</div>` : ""}<form method="post" action="/my/local-signup"><div class="field"><label for="signupName">로그인 이름</label><input id="signupName" name="login_name" value="${keep("login_name")}" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="2" placeholder="계속 사용할 로그인 이름" required/></div><div class="hint">표시 이름을 나중에 바꿔도 로그인 이름은 유지됩니다.</div><div class="field"><label for="signupDisplay">가계부에 표시할 이름</label><input id="signupDisplay" name="display_name" value="${keep("display_name")}" autocomplete="nickname" placeholder="예: Bin, 엄마, 아빠" required/></div><div class="field"><label for="signupPassword">새 비밀번호</label><input id="signupPassword" name="access_code" type="password" autocomplete="new-password" minlength="8" placeholder="8자리 이상" aria-describedby="signupPasswordStatus" required/></div><div class="field"><label for="signupPasswordConfirm">새 비밀번호 확인</label><input id="signupPasswordConfirm" name="access_code_confirm" type="password" autocomplete="new-password" minlength="8" placeholder="같은 비밀번호를 다시 입력" aria-describedby="signupPasswordStatus" required/></div><div id="signupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><div class="field"><label for="signupInvite">초대코드 (선택)</label><input id="signupInvite" name="invite_code" value="${keep("invite_code")}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="받은 코드가 있으면 입력"/></div>${signupConsentFieldHtml("signupConsent", signupConsentError)}<button id="signupPasswordSubmit" class="secondary" type="submit">새 계정 만들기</button></form></div></details><section id="feature-preview" class="previewSection" aria-labelledby="previewTitle"><div class="sectionHead"><div><span class="eyebrow">로그인 전 기능 미리보기</span><h2 id="previewTitle">한 줄 입력이 가계부 정보로 정리됩니다.</h2></div><p>대화 입력부터 예산 확인과 공동 정산까지, 실제 사용 흐름을 예시로 먼저 살펴보세요.</p></div><p class="sampleNotice"><b>예시 데이터 · 실제 저장 아님</b><br/>이 영역의 이름, 금액, 기록은 모두 설명용으로 만든 예시 정보입니다. 버튼 제출, 네트워크 요청, 쿠키나 브라우저 저장소 사용이 없습니다.</p><div class="sampleGrid"><article class="demoPanel"><h3>카카오톡 대화 예시</h3><div class="chatStack" aria-label="대화 기록 예시"><div class="chatBubble user">점심 12000원 국민카드</div><div class="chatBubble bot"><b>지출 12,000원 기록 예시</b><br/>오늘 · 식비 · 국민카드</div><div class="chatBubble user">어제 택시 18000원</div><div class="chatBubble bot"><b>지출 18,000원 기록 예시</b><br/>어제 · 교통 · 결제수단 미지정</div></div><p class="chatCaption">실제 카카오톡에서는 챗봇을 호출한 뒤 명령을 보냅니다. 새 사용자는 웹 로그인 없이 첫 개인 기록을 시작할 수 있습니다. <b>웹 가계부 열기</b>는 나중에 이름·예산을 설정하고 분석을 볼 때 사용하세요.</p></article><article class="sampleCard"><span class="cardKicker">예시 예산 카드</span><h3>식비 예산</h3><div class="metricLine"><strong>420,000원</strong><span>600,000원 중</span></div><div class="progressTrack" role="progressbar" aria-label="예시 식비 예산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="70"><i></i></div><div class="sampleMeta"><span>사용률 70%</span><b>180,000원 남음</b></div></article><article class="sampleCard"><span class="cardKicker">예시 월간 리포트</span><h3>10월 리포트</h3><div class="summaryList"><div><span>수입</span><b>3,200,000원</b></div><div><span>지출</span><b>1,286,000원</b></div><div><span>남은 금액</span><b>1,914,000원</b></div></div></article><article class="sampleCard"><span class="cardKicker">예시 정산 카드</span><h3>함께 쓴 비용 정산</h3><div class="settlementFlow"><div class="person">민지</div><span class="flowArrow" aria-hidden="true">→</span><div class="person">준호</div></div><div class="settlementAmount">42,500원 보내기 예시</div></article></div></section><p class="loginLegal"><a href="/articles">생활비 계산표</a><a href="/guides">사용 가이드</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/contact">문의</a></p></main><div id="kakaoLoginProgress" class="kakaoProgress" role="alertdialog" aria-modal="true" aria-labelledby="kakaoProgressTitle" aria-describedby="kakaoProgressTip" hidden><div class="kakaoProgressCard"><div class="kakaoSpinner" aria-hidden="true"></div><h2 id="kakaoProgressTitle">로그인 중입니다</h2><p>카카오 인증 화면으로 이동하고 있어요. 잠시만 기다려 주세요.</p><div class="kakaoTip" aria-live="polite"><b>가계부 사용 팁</b><span id="kakaoProgressTip"></span></div><div id="kakaoProgressSlow" class="kakaoSlow" hidden><p>평소보다 오래 걸리고 있어요. 네트워크 상태에 따라 10초 이상 걸릴 수 있습니다.</p><button id="kakaoProgressCancel" type="button" class="secondary">취소하고 다른 방법 선택</button></div></div></div><script id="kakaoLoginProgressRuntime">(${kakaoLoginProgressClientMain.toString()})({overlayId:"kakaoLoginProgress",tipId:"kakaoProgressTip",slowId:"kakaoProgressSlow",cancelId:"kakaoProgressCancel",tips:${JSON.stringify(KAKAO_LOGIN_PROGRESS_TIPS)}});</script><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"signupPassword",confirmationId:"signupPasswordConfirm",statusId:"signupPasswordStatus",buttonId:"signupPasswordSubmit"});</script><script id="loginEntryAnchorRuntime">(${loginEntryAnchorClientMain.toString()})();</script><script id="loginFieldRuntime">(${loginFieldClientMain.toString()})({nameId:"loginName",passwordId:"loginPassword",toggleId:"loginPasswordToggle",min:4,nameMsg:${JSON.stringify(fieldMessages.loginName)},passwordMsg:${JSON.stringify(fieldMessages.loginPassword)}});</script>${error ? `<script id="authErrorJumpRuntime">(${authErrorJumpClientMain.toString()})(${JSON.stringify(jumpFields)});</script>` : ""}</body></html>`;
+  </style></head><body><a class="skipLink" href="#feature-preview">기능 미리보기로 건너뛰기</a><header class="loginTop"><a class="loginBrand" href="/"><span class="loginMark">${ledgerMarkSvg()}</span><b>${title}</b></a><a class="loginAbout" href="/">서비스 소개</a></header><main class="landingPage">${errorSummary}<section id="login-start" class="landingHero" aria-labelledby="landingTitle"><h1 id="landingTitle">말하듯 기록하고,<br/><strong>숫자로 바로 이해하세요.</strong></h1><p class="heroLead">카카오톡에서 한 줄로 적고, 웹에서 예산과 정산까지 확인해요.</p><div class="loginMethods">${kakaoPart}</div><details class="loginLocal" id="login-local"${localOpen}><summary>${icon("M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0")}로그인 이름으로 로그인</summary><div class="card loginCard">${loginMode && error && !fieldError ? `<div class="error">${escapeHtml(error)}</div>` : ""}<form method="post" action="/my/local-login">${backField}<div class="field"><label for="loginName">로그인 이름</label><input id="loginName" name="login_name" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="PC에서 쓰던 로그인 이름" aria-describedby="loginNameError" required${invalid("loginName")}/><p class="fieldError" id="loginNameError">${fieldNote("loginName")}</p></div><div class="field"><label for="loginPassword">비밀번호</label><div class="pwWrap"><input id="loginPassword" name="access_code" type="password" autocomplete="current-password" minlength="4" enterkeyhint="go" placeholder="계정 로그인 비밀번호" aria-describedby="loginPasswordError" required${invalid("loginPassword")}/><button class="pwToggle" id="loginPasswordToggle" type="button" aria-controls="loginPassword" aria-pressed="false" aria-label="비밀번호 보기" hidden>${icon("M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0")}</button></div><p class="fieldError" id="loginPasswordError">${fieldNote("loginPassword")}</p></div><details class="loginOptional"><summary>초대코드도 함께 입력</summary><div class="field"><label for="loginInvite">초대코드 (선택)</label><input id="loginInvite" name="invite_code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="로그인과 동시에 참여할 때만 입력"/></div></details><button type="submit">로그인</button></form><p class="hint legacyHelp"><b>기존 4자리 접속코드도 사용할 수 있습니다.</b> 정상 로그인하면 새 보안 방식으로 자동 전환됩니다.</p></div></details>${claimMode && error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderKakaoClaimForm(claimBackField, claimMode)}<p class="loginNext"><span>처음이신가요? <a href="#signup-start" data-signup-entry>새 계정 만들기</a></span><a class="loginTour" href="/demo">먼저 둘러보기 →</a></p></section><section class="loginExample" aria-label="이렇게 기록돼요"><p class="exLabel">카카오톡에 이렇게 보내면</p><p class="exBubble">점심 12000 국민카드</p><p class="exLabel"><span aria-hidden="true">↓ </span>웹 가계부에 이렇게 정리돼요</p><div class="exRow"><span class="abCat" data-ck="food" aria-hidden="true"><i class="abCatIcon"></i></span><div><b>점심</b><small>식비 · 국민카드 · 오늘</small></div><strong>-12,000원</strong></div><p class="hint">예시 화면이에요. 실제 기록은 로그인한 계정의 가계부에만 저장돼요.</p></section><details class="card signupCard" id="signup-start"${signupMode ? " open" : ""}><summary><b>처음이라면 새 계정 만들기</b><span>가입 후 가계부 생성·참여로 이어집니다.</span></summary><div class="signupBody">${signupMode && error && !signupConsentError ? `<div class="error">${escapeHtml(error)}</div>` : ""}<form method="post" action="/my/local-signup"><div class="field"><label for="signupName">로그인 이름</label><input id="signupName" name="login_name" value="${keep("login_name")}" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="2" placeholder="계속 사용할 로그인 이름" required/></div><div class="hint">표시 이름을 나중에 바꿔도 로그인 이름은 유지됩니다.</div><div class="field"><label for="signupDisplay">가계부에 표시할 이름</label><input id="signupDisplay" name="display_name" value="${keep("display_name")}" autocomplete="nickname" placeholder="예: Bin, 엄마, 아빠" required/></div><div class="field"><label for="signupPassword">새 비밀번호</label><input id="signupPassword" name="access_code" type="password" autocomplete="new-password" minlength="8" placeholder="8자리 이상" aria-describedby="signupPasswordStatus" required/></div><div class="field"><label for="signupPasswordConfirm">새 비밀번호 확인</label><input id="signupPasswordConfirm" name="access_code_confirm" type="password" autocomplete="new-password" minlength="8" placeholder="같은 비밀번호를 다시 입력" aria-describedby="signupPasswordStatus" required/></div><div id="signupPasswordStatus" class="credentialFeedback" data-state="hint" role="status" aria-live="polite">비밀번호는 8자리 이상 입력해 주세요.</div><div class="field"><label for="signupInvite">초대코드 (선택)</label><input id="signupInvite" name="invite_code" value="${keep("invite_code")}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="받은 코드가 있으면 입력"/></div>${signupConsentFieldHtml("signupConsent", signupConsentError)}<button id="signupPasswordSubmit" class="secondary" type="submit">새 계정 만들기</button></form></div></details><section id="feature-preview" class="previewSection" aria-labelledby="previewTitle"><div class="sectionHead"><div><span class="eyebrow">로그인 전 기능 미리보기</span><h2 id="previewTitle">한 줄 입력이 가계부 정보로 정리됩니다.</h2></div><p>대화 입력부터 예산 확인과 공동 정산까지, 실제 사용 흐름을 예시로 먼저 살펴보세요.</p></div><p class="sampleNotice"><b>예시 데이터 · 실제 저장 아님</b><br/>이 영역의 이름, 금액, 기록은 모두 설명용으로 만든 예시 정보입니다. 버튼 제출, 네트워크 요청, 쿠키나 브라우저 저장소 사용이 없습니다.</p><div class="sampleGrid"><article class="demoPanel"><h3>카카오톡 대화 예시</h3><div class="chatStack" aria-label="대화 기록 예시"><div class="chatBubble user">점심 12000원 국민카드</div><div class="chatBubble bot"><b>지출 12,000원 기록 예시</b><br/>오늘 · 식비 · 국민카드</div><div class="chatBubble user">어제 택시 18000원</div><div class="chatBubble bot"><b>지출 18,000원 기록 예시</b><br/>어제 · 교통 · 결제수단 미지정</div></div><p class="chatCaption">실제 카카오톡에서는 챗봇을 호출한 뒤 명령을 보냅니다. 새 사용자는 웹 로그인 없이 첫 개인 기록을 시작할 수 있습니다. <b>웹 가계부 열기</b>는 나중에 이름·예산을 설정하고 분석을 볼 때 사용하세요.</p></article><article class="sampleCard"><span class="cardKicker">예시 예산 카드</span><h3>식비 예산</h3><div class="metricLine"><strong>420,000원</strong><span>600,000원 중</span></div><div class="progressTrack" role="progressbar" aria-label="예시 식비 예산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="70"><i></i></div><div class="sampleMeta"><span>사용률 70%</span><b>180,000원 남음</b></div></article><article class="sampleCard"><span class="cardKicker">예시 월간 리포트</span><h3>10월 리포트</h3><div class="summaryList"><div><span>수입</span><b>3,200,000원</b></div><div><span>지출</span><b>1,286,000원</b></div><div><span>남은 금액</span><b>1,914,000원</b></div></div></article><article class="sampleCard"><span class="cardKicker">예시 정산 카드</span><h3>함께 쓴 비용 정산</h3><div class="settlementFlow"><div class="person">민지</div><span class="flowArrow" aria-hidden="true">→</span><div class="person">준호</div></div><div class="settlementAmount">42,500원 보내기 예시</div></article></div></section><p class="loginLegal"><a href="/articles">생활비 계산표</a><a href="/guides">사용 가이드</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/contact">문의</a></p></main><div id="kakaoLoginProgress" class="kakaoProgress" role="alertdialog" aria-modal="true" aria-labelledby="kakaoProgressTitle" aria-describedby="kakaoProgressTip" hidden><div class="kakaoProgressCard"><div class="kakaoSpinner" aria-hidden="true"></div><h2 id="kakaoProgressTitle">로그인 중입니다</h2><p>카카오 인증 화면으로 이동하고 있어요. 잠시만 기다려 주세요.</p><div class="kakaoTip" aria-live="polite"><b>가계부 사용 팁</b><span id="kakaoProgressTip"></span></div><div id="kakaoProgressSlow" class="kakaoSlow" hidden><p>평소보다 오래 걸리고 있어요. 네트워크 상태에 따라 10초 이상 걸릴 수 있습니다.</p><button id="kakaoProgressCancel" type="button" class="secondary">취소하고 다른 방법 선택</button></div></div></div><script id="kakaoLoginProgressRuntime">(${kakaoLoginProgressClientMain.toString()})({overlayId:"kakaoLoginProgress",tipId:"kakaoProgressTip",slowId:"kakaoProgressSlow",cancelId:"kakaoProgressCancel",tips:${JSON.stringify(KAKAO_LOGIN_PROGRESS_TIPS)}});</script><script id="credentialMatchRuntime">(${passwordMatchFeedbackClientMain.toString()})({passwordId:"signupPassword",confirmationId:"signupPasswordConfirm",statusId:"signupPasswordStatus",buttonId:"signupPasswordSubmit"});</script><script id="loginEntryAnchorRuntime">(${loginEntryAnchorClientMain.toString()})();</script><script id="loginFieldRuntime">(${loginFieldClientMain.toString()})({nameId:"loginName",passwordId:"loginPassword",toggleId:"loginPasswordToggle",min:4,nameMsg:${JSON.stringify(fieldMessages.loginName)},passwordMsg:${JSON.stringify(fieldMessages.loginPassword)}});</script>${error ? `<script id="authErrorJumpRuntime">(${authErrorJumpClientMain.toString()})(${JSON.stringify(jumpFields)});</script>` : ""}</body></html>`;
 }
 // V22.9.87 T-20: 로그인 이름 칸 아래 오류(aria-invalid·aria-describedby)와 비밀번호 보기 버튼. 스크립트가 없으면 required·minlength 기본 검사가 그대로 막고
 // 보기 버튼은 숨은 채다. toString 으로 페이지에 들어가므로 Worker 의 이름을 쓰지 않는다. 제출할 때 보이던 비밀번호는 다시 가린다(브라우저가 글자 칸으로 기억하지 않게).
@@ -54128,13 +54488,18 @@ function kakaoStartReturnPath(url) {
   return back.length <= 512 ? back : "";
 }
 
+// V22.9.152 재검토: 로그인이 끝난 채 본인 확인·카카오 연결을 시작한 사람(auth/kakao-oauth 의 /my?err=login_required)에게 그 이유를 알리는 말 — 로그인
+// 화면(/my, my/households-lifecycle.js)과 카카오톡 앱 안의 시작 화면(아래)이 같이 쓴다. 앱 안에서는 이 시작 화면이 /my 처리보다 먼저 답해 이유가 사라졌다.
+const MY_LOGIN_REQUIRED_REASON_V229152 = "로그인이 끝나 이어서 진행하지 못했어요. 다시 로그인한 뒤 이어서 진행해 주세요.";
+
 // 라우터가 자동 로그인(kakaoInAppAutoLoginResponse) 바로 다음에 부른다. 자동 로그인을 보낸 요청은 여기 오지 않는다.
 async function kakaoInAppStartResponse(request, env, url) {
   if (!kakaoInAppStartEligible(request, env, url)) return null;
   if (await verifyUserSession(request, env)) return null;
   const autoCookie = String(getCookie(request, "ab_kakao_auto") || "");
   rememberOpsEvent({ kind: "kakao_inapp_start_shown", severity: "info", path: url.pathname, method: "GET", detail: url.searchParams.get("auto") === "0" ? "auto=0" : autoCookie ? `cookie=${autoCookie.slice(0, 8)}` : "other" });
-  return htmlResponse(renderKakaoStartHtml(env, { returnTo: kakaoStartReturnPath(url) }));
+  const error = url.pathname === "/my" && url.searchParams.get("err") === "login_required" ? MY_LOGIN_REQUIRED_REASON_V229152 : "";
+  return htmlResponse(renderKakaoStartHtml(env, { returnTo: kakaoStartReturnPath(url), error }));
 }
 
 // 카카오 로그인 시작·콜백이 로그인 화면으로 되돌리던 자리(카카오 취소·오류). 인앱 브라우저이고 카카오 로그인이 준비된 서버면 시작 화면에
@@ -56093,6 +56458,11 @@ function formatMessageText(msg) {
     login_required: "이 기능을 사용하려면 먼저 로그인해 주세요.",
     manage_required: "가계부 소유자 또는 관리자만 변경할 수 있습니다.",
     member_missing: "변경할 참여자를 찾지 못했습니다. 목록을 새로 열어 다시 선택해 주세요.",
+    // V22.9.152: 참여자 이름을 저장하지 않은 이유(saveMemberAlias 의 err.code). 기존 이름은 그대로다.
+    member_alias_taken: "같은 가계부의 다른 참여자가 이미 쓰는 이름이라 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
+    member_alias_default_name: "‘카카오사용자 2’·‘구성원’ 같은 기본 이름이나 ‘(나간 구성원)’ 이 붙은 이름은 다른 참여자와 헷갈려 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
+    member_alias_roster_unavailable: "참여자가 1,000명 이상인 가계부라 같은 이름이 있는지 다 확인하지 못해 저장하지 않았습니다.",
+    member_alias_invite_code: "이 가계부의 초대코드와 같은 이름이라 저장하지 않았습니다. 다른 이름으로 다시 저장해 주세요.",
     nickname_missing: "표시 이름을 입력해 주세요.",
     password_mismatch: "새 비밀번호 확인이 일치하지 않습니다.",
     password_too_short: "관리자 비밀번호는 10자리 이상으로 설정해 주세요.",
@@ -56104,6 +56474,9 @@ function formatMessageText(msg) {
     // V22.9.102: 다른 참여자 이름의 같은 기록은 ‘이미 반영됨’이 아니다(규칙 지출자의 기록만 센다). 중복이면 사용자가 고른다.
     recurring_saved_other_recorded: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요. 같은 지출이면 그 기록이나 이 항목의 지출자를 맞춰 주세요.",
     account_reauth_verified: "본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.",
+    // V22.9.152: 카카오 계정으로 본인 확인(로그인 이름·비밀번호를 정하는 길)을 마친 뒤. 예전에는 위 문장(비밀번호로 확인한 뒤 카카오를 잇는 길)을 같이 써
+    // 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
+    kakao_reauth_credential_verified: "카카오 계정으로 본인 확인을 마쳤어요. 5분 안에 아래 2번에서 로그인 이름과 비밀번호를 정해 저장하세요.",
     recurring_registered: "반복 항목을 등록했습니다.",
     recurring_save_failed: "반복 항목을 저장하지 못했습니다. 기존 데이터는 유지됩니다.",
     recurring_not_found: "삭제할 반복 항목을 찾지 못했습니다. 이미 지워졌거나 이 가계부의 항목이 아닙니다.",
@@ -58865,13 +59238,14 @@ function compact(s) {
 }
 
 // 받침 유무에 따라 을/를, 으로/로 조사만 반환 — "지출자을(를)" 같은 어색함 제거
-// 숫자로 끝나면 읽는 소리 기준 (0,3,6,7,8→받침 있음 / 1→ㄹ받침 / 2,4,5,9→받침 없음)
+// 숫자로 끝나면 읽는 소리 기준 (0,3,6→받침 있음 / 1,7,8→ㄹ받침 / 2,4,5,9→받침 없음)
+// V22.9.152 검토: 칠·팔도 ㄹ 받침이라 ‘으로’ 가 아니라 ‘로’ 다(‘민지7’로·‘8’로 — 예전에는 1만 ㄹ 로 보아 ‘민지7’으로).
 function josa(word, pair) {
   const last = String(word).trim().slice(-1);
   let hasBatchim = false, isRieul = false;
   if (/[0-9]/.test(last)) {
     hasBatchim = "013678".includes(last);
-    isRieul = last === "1"; // 일, 칠·팔은 ㄹ 아님 — 1만 ㄹ
+    isRieul = "178".includes(last); // 일·칠·팔 = ㄹ 받침
   } else {
     const code = last.charCodeAt(0);
     const isHangul = code >= 0xac00 && code <= 0xd7a3;
@@ -62416,29 +62790,85 @@ function isKakaoBudgetSetupCommand(text = "") {
   return /^(예산설정|예산 설정|예산변경|예산 변경|예산수정|예산 수정|예산바꾸기|예산 바꾸기|예산잡기|예산 잡기|카테고리예산설정|카테고리 예산 설정|카테고리예산변경|카테고리 예산 변경|월예산설정|월 예산 설정|월예산변경|월 예산 변경)$/i.test(normalizeText(text));
 }
 
+// V22.9.152: 이름 명령 꼴인데 이름 자리가 명령의 일부뿐인 말(‘내 이름 바꿀래’)도 이름 바꾸기 명령이다 — 이름을 묻는다(matchMemberAliasCommandV229152).
 function isKakaoMemberAliasCommand(text = "") {
   const t = normalizeText(text);
   const nlu = detectKakaoNaturalIntent(t);
-  return nlu.intent === "MEMBER_ALIAS_CHANGE" || /^(내이름설정|내 이름 설정|내이름수정|내 이름 수정|내이름변경|내 이름 변경|내이름바꾸기|내 이름 바꾸기|사용자이름설정|사용자 이름 설정|사용자이름수정|사용자 이름 수정|사용자이름변경|사용자 이름 변경|닉네임|닉네임설정|닉네임 설정|닉네임수정|닉네임 수정|닉네임변경|닉네임 변경|닉네임바꾸기|닉네임 바꾸기|별명|별명설정|별명 설정|별명수정|별명 수정|별명변경|별명 변경|표시명|표시명설정|표시명 설정|표시명수정|표시명 수정|표시명변경|표시명 변경|프로필이름변경|프로필 이름 변경)$/i.test(t);
+  return nlu.intent === "MEMBER_ALIAS_CHANGE" || matchMemberAliasCommandV229152(t).fragment ||/^(내이름설정|내 이름 설정|내이름수정|내 이름 수정|내이름변경|내 이름 변경|내이름바꾸기|내 이름 바꾸기|사용자이름설정|사용자 이름 설정|사용자이름수정|사용자 이름 수정|사용자이름변경|사용자 이름 변경|닉네임|닉네임설정|닉네임 설정|닉네임수정|닉네임 수정|닉네임변경|닉네임 변경|닉네임바꾸기|닉네임 바꾸기|별명|별명설정|별명 설정|별명수정|별명 수정|별명변경|별명 변경|표시명|표시명설정|표시명 설정|표시명수정|표시명 수정|표시명변경|표시명 변경|프로필이름변경|프로필 이름 변경)$/i.test(t);
+}
+
+// V22.9.152: 이름 자리에 온 말이 이름이 아니라 명령의 일부(‘바꿔줘’·‘변경해줘’·‘설정해주세요’·‘바꿀래’·‘뭐야’)인지. 예전에는 낱말 여섯을 그대로만
+// 견줘 ‘내 이름 바꿔줘’ 가 이름 ‘바꿔줘’ 로 저장됐다(‘변경해줘’·‘바꿀래’ 도). 이름의 첫머리로 드문 동사 꼴만 보고, ‘수정’ 처럼 이름일 수도 있는 말은
+// 그 낱말 하나일 때만 명령으로 본다(‘수정이’ 는 이름).
+function isMemberAliasCommandFragmentV229152(value = "") {
+  const t = String(value || "").normalize("NFKC").replace(/\s+/g, "");
+  if (!t) return true;
+  if (/^(?:설정|수정|변경|바꾸기|등록|입력|정정|확인|보기|해줘|해주세요|다시|새로|지금|이름|내이름|닉네임|별명|표시명)$/.test(t)) return true;
+  // V22.9.152 검토: ‘부탁해요’ 같은 부탁 말도 명령의 일부다(‘이름 변경 부탁해요’ 가 이름 ‘부탁해요’ 로 저장됐다). ‘해주’ 는 그 낱말만이면 이름이다 —
+  // ‘해주세요’·‘해 주실래요’ 처럼 뒤가 붙은 꼴만 명령으로 본다(예전에는 ‘해주’ 로 시작하면 모두 거절해 단계형 답 ‘해주’ 를 받지 못했다).
+  // V22.9.152 재검토: ‘해주십시오’·‘정해주세요’·‘정해 줘’ 도 부탁 말이다(이름 ‘해주십시오’·‘정해주세요’ 로 저장됐다). ‘정해’ 로 시작하는 이름(‘정해인’)은
+  // 그대로 두고 ‘정해’ 뒤에 ‘줘·주…’ 가 붙은 꼴만 본다.
+  return /^(?:(?:설정|수정|변경|등록|입력|정정)(?:해|할|하|합|함|돼|되)|바꿔|바꿀|바꾸|바꾼|바꿉|바뀌|고쳐|고칠|고치|해줘|해주(?:세요|실|시|십|라|어|면|고)|정해(?:줘|주(?:세요|실|시|십|라|어|면|고)?$)|해봐|할래|알려|보여|뭐|무엇|어떻게|부탁)/.test(t);
+}
+
+// V22.9.152: 이름 명령의 끝말 — ‘바꿔줘’·‘변경해 줘’·‘설정해주세요’·‘바꿀래’·‘로 해줘’. 예전에는 ‘바꿔’·‘해줘’ 같은 몇 꼴만 받아 ‘내 이름 민지로
+// 바꿔줘’·‘이름 민지로 바꿔줘’ 를 읽지 못하고 이름을 다시 묻거나 못 알아들었다.
+const MEMBER_ALIAS_VERB_V229152 = String.raw`(?:(?:설정|수정|변경|등록)\s*(?:해|하기|할래|합니다)?|바꿔|바꾸기|바꿀래|바꿉니다|고쳐|해)(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
+const MEMBER_ALIAS_NAME_V229152 = String.raw`([가-힣A-Za-z0-9._-]{2,30}?)`;
+// V22.9.152 재검토: 붙여 쓴 끝말 중 이름의 끝으로 읽힐 일이 없는 꼴(‘바꿔줘’·‘변경해줘’·‘설정해 주세요’·‘바꿀래’) — ‘내 이름 민지바꿔줘’ 가 이름 ‘민지바꿔줘’
+// 로 저장됐다(검토 고침이 끝말을 띄어 쓴 경우로만 좁힌 뒤). 짧은 ‘해’·‘해줘’ 는 붙여 쓰면 이름의 끝일 수 있어(‘은해’) 여기에 넣지 않는다.
+const MEMBER_ALIAS_ATTACHED_VERB_V229152 = String.raw`(?:바꿔|바꾸기|바꿀래|바꿉니다|고쳐|(?:설정|수정|변경|등록)(?:해|하기|할래|합니다))(?:\s*(?:줘요|줘|주세요|줄래요|줄래|봐|요))?`;
+const MEMBER_ALIAS_PATTERNS_V229152 = Object.freeze([
+  // V22.9.152 검토: 끝말은 ‘으로·로’ 뒤나 띄어 쓴 경우만 끝말이다 — 붙여 쓴 ‘해’ 를 떼면 ‘내 이름 송은해’ 가 ‘송은’ 이 됐다(단계형 답과 같은 규칙).
+  new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}(?:\s*(?:으로|로)\s*|\s+)${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  new RegExp(String.raw`^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_NAME_V229152}${MEMBER_ALIAS_ATTACHED_VERB_V229152}$`, "i"),
+  /^(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
+  new RegExp(String.raw`^${MEMBER_ALIAS_NAME_V229152}\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름|이름)\s*(?:을|를)?\s*${MEMBER_ALIAS_VERB_V229152}$`, "i"),
+  /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
+  // ‘내 이름은 민지야’ 의 ‘야’·‘예요’·‘입니다’ 는 이름이 아니다(‘은·는’ 이 있을 때만 — ‘소야’ 처럼 두 글자 이름은 아래 꼴이 그대로 받는다).
+  /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)\s*(?:은|는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이에요|이예요|예요|에요|입니다|이야|야|임)$/i,
+  /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)(?:은|는)?\s*([가-힣A-Za-z0-9._-]{2,30})$/i,
+  /^(?:가계부에서\s*)?([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:보이게|표시|저장|불러)(?:해줘|해주세요|해)?$/i,
+]);
+
+// V22.9.152 검토: 이름 자리가 없는 이름 바꾸기 말(‘이름을 바꿔 주세요’·‘이름 좀 바꿔줘’·‘이름 변경 어떻게 해’) — 위 꼴로 이름을 찾지 못했을 때 문장 전체로
+// 보고 이름을 묻는다(예전에는 ‘무슨 뜻인지 이해하지 못했어요’ 였다). 숫자가 든 말(‘이름 수정 3번’)은 아니다.
+const MEMBER_ALIAS_REQUEST_ONLY_V229152 = /^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*(?:좀\s*)?(?:바꿔|바꾸|바꿀|변경|수정|설정|고쳐|고치|정해|다시\s*정)[가-힣\s]*$/;
+
+// V22.9.152: 이름 명령으로 읽은 결과 — alias(정할 이름)이거나, 이름 명령 꼴인데 이름 자리가 명령의 일부뿐이면 fragment(이름을 물어야 한다).
+function matchMemberAliasCommandV229152(text = "") {
+  const t = normalizeText(text);
+  let fragment = false;
+  for (const re of MEMBER_ALIAS_PATTERNS_V229152) {
+    const m = t.match(re);
+    if (!m) continue;
+    let alias = String(m[1] || "").trim();
+    // V22.9.152 검토: ‘내 이름 알파예요’ 의 ‘예요’·‘입니다’ 도 이름이 아니다(단계형 답과 같게 — 두 글자 이상 남을 때만).
+    // 재검토: 끝말을 먼저 떼고 20자로 자른다 — 거꾸로 하면 19자 이름 뒤에 ‘입’ 이 남았다(‘…s입니다’ → ‘…s입’).
+    const polite = alias.match(/^(.{2,}?)(?:이에요|이예요|예요|에요|입니다)$/);
+    if (polite) alias = polite[1];
+    alias = alias.slice(0, 20);
+    if (alias && !isMemberAliasCommandFragmentV229152(alias)) return { alias, fragment: false };
+    fragment = true;
+  }
+  return { alias: "", fragment: fragment || MEMBER_ALIAS_REQUEST_ONLY_V229152.test(t) };
 }
 
 function parseDirectMemberAliasCommand(text = "") {
-  const t = normalizeText(text);
-  const patterns = [
-    /^(?:내\s*)?(?:닉네임|별명|표시명|이름)\s*(?:을|를)?\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)?\s*(?:설정|수정|변경|바꿔|바꾸기|해줘|해주세요)$/i,
-    /^(?:닉네임|별명|표시명|내\s*이름)\s*(?:설정|수정|변경|바꾸기)?\s+([가-힣A-Za-z0-9._-]{2,30})$/i,
-    /^([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:닉네임|별명|표시명|내\s*이름)\s*(?:설정|수정|변경|바꿔|바꾸기|해줘|해주세요)$/i,
-    /^(?:나를|저를|나는|저는)\s*([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:이라고|라고|으로|로)\s*(?:불러|불러줘|표시해|표시해줘|해줘|해주세요)$/i,
-    /^(?:가계부에서\s*)?(?:내\s*)?(?:이름|닉네임|별명|표시명)(?:은|는)?\s*([가-힣A-Za-z0-9._-]{2,30})$/i,
-    /^(?:가계부에서\s*)?([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:으로|로)\s*(?:보이게|표시|저장|불러)(?:해줘|해주세요|해)?$/i,
-  ];
-  for (const re of patterns) {
-    const m = t.match(re);
-    if (!m) continue;
-    const alias = String(m[1] || "").trim().slice(0, 20);
-    if (alias && !/^(설정|수정|변경|바꾸기|해줘|해주세요)$/.test(alias)) return alias;
-  }
-  return "";
+  return matchMemberAliasCommandV229152(text).alias;
+}
+
+// V22.9.152: 이름을 묻는 단계의 답에서 이름만 꺼낸다 — 명령째 보낸 답(‘내 이름 민지로 바꿔줘’)은 그 안의 이름, ‘민지로 바꿔줘’ 처럼 끝말이 붙은
+// 답은 끝말 앞의 이름이다(끝말은 ‘으로·로’ 뒤나 띄어 쓴 경우만 — ‘은해’ 처럼 ‘해’ 로 끝나는 이름을 자르지 않는다). 예전에는 답 전체를 이름으로 저장했다.
+function parseMemberAliasAnswerV229152(text = "") {
+  const direct = parseDirectMemberAliasCommand(text);
+  if (direct) return direct;
+  const t = normalizeText(text).replace(/^(?:내\s*이름|이름)(?:(?:을|를|은|는)\s+|\s*)/, "").trim();
+  const m = t.match(new RegExp(String.raw`^([가-힣A-Za-z0-9._-]{2,30}?)\s*(?:(?:으로|로)\s*|\s+)${MEMBER_ALIAS_VERB_V229152}$`, "i"));
+  if (m) return m[1].trim().slice(0, 20);
+  // ‘민지예요’·‘준호입니다’·‘도윤이에요’ 의 끝말도 이름이 아니다(두 글자 이상 남을 때만 — ‘야’·‘임’ 으로 끝나는 이름은 그대로 둔다).
+  const polite = t.match(/^(.{2,30}?)\s*(?:이에요|이예요|예요|에요|입니다)$/);
+  return (polite ? polite[1] : t).trim().slice(0, 20);
 }
 
 function isKakaoFlowCancelCommand(text = "") {
@@ -62626,6 +63056,27 @@ function isUnsafeHouseholdNameContent(text = "") {
   if (!/[\p{L}\p{N}]/u.test(t) || /^\d{1,2}\s*번?$/.test(t)) return true;
   if (parseAmountValue(t) > 0 && !/[가-힣A-Za-z]{2,}/.test(t.replace(/[억만천백십원\d,.\s]/g, ""))) return true;
   return false;
+}
+
+// V22.9.152 검토: 내 이름(별명) 자리 검사 — 가계부 이름 검사(isUnsafeKakaoNameInputV2254)와 같되 초대코드 꼴만 좁힌다. 가계부 이름은 영문·숫자 5~12자를
+// 모두 코드로 보지만 사람 이름은 ‘Alice’·‘Jenny’·‘minji99’ 가 흔하다(바로 저장 길에 이 검사를 넣으며 ‘내 이름 Alice’ 를 다시 묻게 됐다). 이름에서는
+// 실제로 만드는 초대코드 꼴(makeInviteCode 의 글자 32개 — I·O·0·1 없음 — 로 된 8자: 대문자로만 썼거나 숫자가 섞였을 때)만 코드로 본다.
+const KAKAO_INVITE_CODE_LETTERS_V229152 = /^[A-HJ-NP-Z2-9]{8}$/i;
+function looksLikeKakaoInviteCodeV229152(t = "") {
+  return KAKAO_INVITE_CODE_LETTERS_V229152.test(t) && (/^[A-Z2-9]+$/.test(t) || /[2-9]/.test(t));
+}
+// V22.9.152: 가족 방에서 흔한 별명 ‘첫째’·‘둘째’·‘셋째’·‘넷째’·‘다섯째’ 는 가계부 만들기의 종류 고르기 말이라 가계부 이름 검사가 거르지만 사람 이름
+// 자리에서는 이름이다 — 앞 판의 바로 바꾸기(‘내 이름 둘째’)는 그대로 저장했으니, 이 판이 바로 바꾸기에 이름 검사를 붙이며 막히지 않게 둘 다 받는다.
+const KAKAO_MEMBER_ALIAS_ORDINAL_NAMES_V229152 = new Set(["첫째", "둘째", "셋째", "넷째", "다섯째"]);
+function isUnsafeKakaoMemberAliasInputV229152(text = "") {
+  const t = normalizeText(text).trim();
+  if (KAKAO_MEMBER_ALIAS_ORDINAL_NAMES_V229152.has(t)) return false;
+  // V22.9.152 재검토: 숫자와 통화 코드만 붙인 값(‘5000KRW’·‘KRW10000’·‘12.5USD’)은 금액이다 — 아래 영문 이름 예외가 금액 검사를 건너뛰어 이름으로 저장됐다.
+  if (/^(?:(?:KRW|USD|JPY|EUR|CNY|GBP|WON)\s*\d[\d,.]*|\d[\d,.]*\s*(?:KRW|USD|JPY|EUR|CNY|GBP|WON))$/i.test(t)) return true;
+  if (/^[A-Za-z0-9]{5,12}$/.test(t) && /[A-Za-z]/.test(t) && !looksLikeKakaoInviteCodeV229152(t)) {
+    return isExplicitKakaoTopLevelCommandV2254(t) || isKakaoReservedCreateFlowReply(t) || !!parseKakaoCreateKind(t);
+  }
+  return isUnsafeKakaoNameInputV2254(t);
 }
 
 function isUnsafeKakaoNameInputV2254(text = "") {
@@ -63518,6 +63969,53 @@ async function kakaoFlowRetryOrExit(env, user, payload, state, reply, exitReply)
   return reply;
 }
 
+// V22.9.152: 이름 명령의 답. 저장한 뒤의 말은 실제와 같게 쓴다 — 기록에는 사람 id 만 있어 내가 전에 남긴 기록도 새 이름으로 보이고, 번호 규칙이
+// 바뀌어 다른 사람 이름은 그대로다(예전 답 ‘앞으로 내가 기록한 수입·지출은 … 집계됩니다’ 는 지난 기록이 그대로인 것처럼 읽혔다).
+// 첫 줄의 조사는 이름의 받침으로 고른다(‘서연’으로·‘민지’로 — V146:S-2, 예전에는 늘 ‘로’).
+function kakaoMemberAliasChangedHeadV229152(alias = "", verb = "변경") {
+  return `이 가계부에서 내 이름을 ‘${alias}’${josa(alias, "으로로")} ${verb}했어요.`;
+}
+
+// V22.9.152 검토: ‘다른 분 이름은 그대로’ 는 저장할 때 명단으로 견줘 본 결과(saveMemberAlias 의 othersRenamedV229152)가 그럴 때만 말한다 — 예전 판에서
+// 둘이 같은 별명(‘민지’)을 저장해 ‘민지 1·2’ 로 보이던 방에서 한 사람이 이름을 바꾸면 다른 사람은 ‘민지’ 가 된다.
+function kakaoMemberAliasSavedLineV229152(alias = "", othersRenamed = false) {
+  const mine = `내가 전에 남긴 기록도 ‘${alias}’ 이름으로 보여요.`;
+  // 재검토: 번호가 바뀐 분이 꼭 ‘나와 같은 이름’ 이던 분은 아니다(예전 별명 ‘민지 1’·‘민지’·‘민지’ 에서 첫 분이 바꾸면 뒤 두 분의 번호가 바뀐다).
+  return othersRenamed ? `${mine}
+다른 참여자의 이름 뒤 번호도 바뀌었어요.` : `${mine} 다른 분 이름은 그대로예요.`;
+}
+
+// V22.9.152 검토: 참여자가 1,000명 이상이라 같은 이름이 있는지 다 확인하지 못했을 때(saveMemberAlias 의 member_alias_roster_unavailable) — 다시 물어도
+// 같으니 묻지 않고 흐름을 닫는다.
+const KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152 = "참여자가 1,000명 이상인 가계부라 같은 이름이 있는지 다 확인하지 못해 이름을 바꾸지 않았어요. 웹 가계부의 참여자 관리에서도 같아요.";
+function isKakaoMemberAliasRosterUnavailableV229152(err) {
+  return String(err?.code || "") === "member_alias_roster_unavailable";
+}
+
+// 저장하지 않은 이유(saveMemberAlias 의 err.code) → 그 이유 한 줄. 그 밖의 오류면 빈 글(부르는 곳이 오류를 그대로 던진다).
+function kakaoMemberAliasRejectedReasonV229152(err) {
+  const code = String(err?.code || "");
+  const name = String(err?.memberAlias || "").trim().slice(0, 20);
+  if (code === "member_alias_taken") return `‘${name}’ 이름은 이 가계부의 다른 분이 쓰고 있어서 바꾸지 않았어요.`;
+  if (code === "member_alias_default_name") return `‘${name}’ 이름은 기본 이름(카카오사용자·구성원 등)이나 ‘(나간 구성원)’ 이 붙은 이름과 헷갈려서 쓸 수 없어요.`;
+  // V22.9.152 재검토: 초대코드는 되풀이하지 않는다(방 답에 코드를 한 번 더 싣지 않게).
+  if (code === "member_alias_invite_code") return "보내 주신 이름은 이 가계부의 초대코드와 같아서 쓸 수 없어요.";
+  return "";
+}
+
+// 다시 묻는 말(이유 + 다른 이름을 입력해 달라는 말). 이유가 없으면 빈 글. 이유 줄은 사용자가 보낸 이름으로 시작하므로 되묻는 말은 따로 한 줄에 둔다
+// (이름이 ‘예: …’ 꼴이어도 관제가 그 줄을 예시 줄로 빼며 되묻기 판정을 놓치지 않게 — validate-v229148-first-record 6-b″).
+function kakaoMemberAliasRejectedTextV229152(err) {
+  const reason = kakaoMemberAliasRejectedReasonV229152(err);
+  return reason ? `${reason}\n다른 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠` : "";
+}
+
+// 이름을 묻는 답의 바로 답 단추. 카카오 이름이 기본 이름 꼴(단톡방의 ‘카카오사용자’)이면 그 단추를 두지 않는다(누르면 저장되지 않는 이름이다).
+function kakaoMemberAliasQuickRepliesV229152(nickname = "") {
+  const name = String(nickname || "").trim();
+  return name && !isDefaultMemberNameShapeV229152(name) ? [[name.slice(0, 14), name], ["취소", "취소"]] : [["취소", "취소"]];
+}
+
 const KAKAO_BUDGET_FLOW_EXIT = Object.freeze({ text: "예산 설정을 멈췄어요. 다시 하려면 ‘예산설정’을 눌러 주세요.", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]] });
 
 // V22.9.63: 단톡방에서 새 가계부를 만든 직후 이 방의 연결을 새 가계부로 바꿀지 묻는다. 현재 연결 가계부의 소유자·관리자가 아니면
@@ -63882,7 +64380,8 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     household = savedHousehold;
   }
   if (state.flow === "member_alias") {
-    const alias = normalizeText(utterance).replace(/^(내 이름|이름)\s*/, "").trim().slice(0, 20);
+    // V22.9.152: 답에서 이름만 꺼낸다(‘내 이름 민지로 바꿔줘’·‘민지로 바꿔줘’ → 민지 — parseMemberAliasAnswerV229152).
+    const alias = parseMemberAliasAnswerV229152(utterance);
     // V22.9.81 U-4: 역할 조회가 실패하면 ‘활성 구성원이 아니어서’라고 하지 않는다. 확인하지 못했다고 알리고 이름도 흐름 상태도 바꾸지 않는다(같은 이름을 다시 보내면 이어진다).
     const aliasLookup = await readHouseholdRoleOrFailure(env, user.id, household.id, { path: "/skill" });
     if (aliasLookup.failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
@@ -63897,10 +64396,25 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
       await clearKakaoFlowState(env, user.id, payload);
       return null;
     }
-    if (!alias || alias.length < 2 || isKakaoGuidedCommand(alias) || isUnsafeKakaoNameInputV2254(alias)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "이름을 2~20자로 입력해 주세요.\n예: 민지, 엄마, 아빠", quickReplies: nickname ? [[nickname.slice(0,14), nickname], ["취소", "취소"]] : [["취소", "취소"]] }, { text: "이름 설정을 멈췄어요. 다시 하려면 ‘이름설정’을 눌러 주세요.", quickReplies: [["이름설정", "이름설정"]] });
-    await saveMemberAlias(env, household.id, user.id, alias);
+    const aliasExit = { text: "이름 설정을 멈췄어요. 다시 하려면 ‘이름설정’을 눌러 주세요.", quickReplies: [["이름설정", "이름설정"]] };
+    // V22.9.152: ‘바꿔줘’ 같은 명령의 일부도 이름으로 받지 않는다(isMemberAliasCommandFragmentV229152).
+    if (!alias || alias.length < 2 || isKakaoGuidedCommand(alias) || isUnsafeKakaoMemberAliasInputV229152(alias) || isMemberAliasCommandFragmentV229152(alias)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "이름을 2~20자로 입력해 주세요.\n예: 민지, 엄마, 아빠", quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, aliasExit);
+    // V22.9.152: 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 한 번 더 묻는다(두 번째도 그러면 흐름을 멈춘다 — 다른 단계와 같다).
+    let savedAliases;
+    try {
+      savedAliases = await saveMemberAlias(env, household.id, user.id, alias);
+    } catch (err) {
+      if (isKakaoMemberAliasRosterUnavailableV229152(err)) {
+        await clearKakaoFlowState(env, user.id, payload);
+        return { text: KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, quickReplies: [["이번달요약", "이번달요약"]] };
+      }
+      const again = kakaoMemberAliasRejectedTextV229152(err);
+      if (!again) throw err;
+      // 두 번째에도 거르면 흐름을 멈추되, 멈추는 말 앞에 이번 이름을 쓰지 않은 이유를 붙인다(이유 없이 ‘멈췄어요’ 만 보이지 않게).
+      return kakaoFlowRetryOrExit(env, user, payload, state, { text: again, quickReplies: kakaoMemberAliasQuickRepliesV229152(nickname) }, { ...aliasExit, text: `${kakaoMemberAliasRejectedReasonV229152(err)}\n${aliasExit.text}` });
+    }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
-    return { text: `✅ 이 가계부에서 내 이름을 ‘${alias}’로 설정했어요.\n\n앞으로 내가 기록한 수입·지출은 ‘${alias}’ 이름으로 집계됩니다.` + cleanupNotice, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"]] };
+    return { text: `✅ ${kakaoMemberAliasChangedHeadV229152(alias, "설정")}\n\n${kakaoMemberAliasSavedLineV229152(alias, savedAliases?.othersRenamedV229152 === true)}` + cleanupNotice, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"]] };
   }
   if (state.flow === "budget_setup") {
     // V22.9.81 U-4: 역할 조회가 실패하면 ‘예산은 주인·관리자만’이라 거절하고 흐름을 닫지 않는다(권한이 있는 사람에게 없다고 말했다). V22.9.80 T-35(웹)와 같다:
@@ -65030,17 +65544,38 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(ambiguityReply.text, ambiguityReply.quickReplies || []);
   }
 
-  const directAlias = strongTransactionInput ? "" : parseDirectMemberAliasCommand(utterance);
+  // V22.9.152 검토: 이름을 묻는 흐름이 열려 있으면 명령째 보낸 답(‘내 이름 엄마’)도 그 흐름이 받는다(아래 handleHouseholdGuidedFlow) — 예전에는 이 길이
+  // 먼저 흐름을 새로 저장해 다시 묻는 횟수가 늘 처음으로 돌아갔다(다른 분이 쓰는 이름을 세 번 보내도 계속 물었다).
+  const memberAliasFlowOpen = activeFlowBeforeRouting?.flow === "member_alias";
+  const directAlias = strongTransactionInput || memberAliasFlowOpen ? "" : parseDirectMemberAliasCommand(utterance);
   if (directAlias) {
-    await saveMemberAlias(env, household.id, user.id, directAlias);
+    // V22.9.152: 바로 저장하는 길도 단계형 흐름과 같은 이름 검사(두 글자 이상·명령어·코드·금액이 아닌 말)를 거친다 — 예전에는 검사 없이 저장해
+    // ‘내 이름 정산’·‘내 이름 취소’ 도 이름이 됐다(‘내 이름 5000원’ 은 이름 명령보다 기록 판정이 먼저라 앞 판부터 기록이다). 걸리거나 같은 가계부의 다른 분이 쓰는 이름·기본 이름 꼴이면 저장하지 않고 이름을 묻는 단계로 넘긴다.
+    const askAliasAgain = async (text) => {
+      await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
+      return kakaoText(text, kakaoMemberAliasQuickRepliesV229152(nickname));
+    };
+    if (directAlias.length < 2 || isKakaoGuidedCommand(directAlias) || isUnsafeKakaoMemberAliasInputV229152(directAlias)) return askAliasAgain("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠");
+    let savedAliases;
+    try {
+      savedAliases = await saveMemberAlias(env, household.id, user.id, directAlias);
+    } catch (err) {
+      if (isKakaoMemberAliasRosterUnavailableV229152(err)) return kakaoText(KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, [["이번달요약", "이번달요약"]]);
+      const again = kakaoMemberAliasRejectedTextV229152(err);
+      if (!again) throw err;
+      return askAliasAgain(again);
+    }
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
     return kakaoText(`✅ 가계부: ${household.name}
-이 가계부에서 내 이름을 ‘${directAlias}’로 변경했어요.\n\n앞으로 내가 기록한 수입·지출은 ‘${directAlias}’ 이름으로 집계됩니다.` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
+${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAliasSavedLineV229152(directAlias, savedAliases?.othersRenamedV229152 === true)}` + cleanupNotice, [["이번달요약", "이번달요약"], ["기록방법", "기록방법"]]);
   }
 
-  if (!strongTransactionInput && isKakaoMemberAliasCommand(utterance)) {
+  // V22.9.152 검토: 열린 이름 흐름에 명령째 보낸 답(‘내 이름 엄마’)은 위처럼 흐름이 받는다 — 이 길이 흐름을 새로 열어 이름을 다시 묻지 않게.
+  // 재검토: 이름 없는 바꾸기 요청(‘내 이름 바꿔줘’)도 열린 흐름이 받는다 — 이 길이 흐름을 새로 저장해 다시 묻는 횟수가 늘 처음으로 돌아갔다(세 번 보내도
+  // 계속 처음 질문). 메뉴 명령(‘이름설정’)은 예전처럼 처음부터 다시 묻는다(열린 흐름은 그 말을 명령으로 끊는다).
+  if (!strongTransactionInput && !(memberAliasFlowOpen && !isExplicitKakaoTopLevelCommandV2254(utterance)) && isKakaoMemberAliasCommand(utterance)) {
     await saveKakaoFlowState(env, user.id, payload, { flow: "member_alias", step: "name", data: { household_id: household.id } });
-    return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", nickname ? [[nickname.slice(0,14), nickname], ["취소", "취소"]] : [["취소", "취소"]]);
+    return kakaoText("가계부에서 표시할 내 이름을 입력해 주세요.\n예: 민지, 엄마, 아빠", kakaoMemberAliasQuickRepliesV229152(nickname));
   }
 
   if (!strongTransactionInput && isKakaoBudgetSetupCommand(utterance)) {
@@ -65230,8 +65765,12 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // 않으려고 ① 이름이 겹칠 수 있는 사람(별명도 저장된 이름도 없어 기본 이름 ‘카카오사용자’ 등인 사람 — 단톡방 구성원 대부분)만, ② 지출자 줄이 있는
   // 한 건 저장에서만(방 가계부를 막 만든 첫 입력자는 구성원이 혼자라 읽지 않는다 — 방 첫 기록은 이미 요청이 가장 많다), ③ 저장을 기다리지 않고 설정 조회·잠금이 끝난 바로 뒤에 던져 저장(여러 번의 순차 왕복)과 나란히 돌린다(순차 단계는
   // 그대로). 늦거나 실패하면 예전처럼 별명 → 이름으로 쓴다. 별명을 직접 정했거나 저장된 이름이 있는 사람은 읽지 않는다(이름이 겹칠 일이 드물다).
-  const payerBaseName = String(inputAliases?.[user.id] || user.nickname || nickname || "").trim();
-  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName)
+  // V22.9.152: 기본 이름 꼴(‘카카오사용자 2’ 등)로 저장된 예전 별명은 없는 것으로 보고, 기본 이름 꼴이면 번호가 붙을 수 있으니 명단을 읽는다.
+  const payerAlias = usableMemberAliasV229152(inputAliases?.[user.id]);
+  const payerBaseName = String(payerAlias || user.nickname || nickname || "").trim();
+  // V22.9.152 검토: 방 스냅숏에 명단이 이미 있으면(조회가 늘지 않는다) 이름과 상관없이 그 명단으로 쓴다 — 예전에 둘이 같은 별명을 저장한 방에서도
+  // 요약·정산과 같은 번호(‘민지 2’)가 나온다. 명단이 없는 길(1:1 등)은 위 규칙 그대로다.
+  const payerMembersPromise = parsedList.length === 1 && context.soleMember !== true && (Array.isArray(context.members) || KAKAO_DEFAULT_PERSON_NAMES_V22979.has(payerBaseName) || isDefaultMemberNameShapeV229152(payerBaseName))
     ? Array.isArray(context.members) ? Promise.resolve(context.members) : fetchHouseholdMembers(env, household.id, { aliases: inputAliases })
     : null;
   payerMembersPromise?.catch(() => {});
@@ -65368,7 +65907,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     try { feedbackLine = String(kakaoSaveFeedbackFromDataV229123(feedbackData, saved) || ""); }
     catch (err) { rememberOpsEvent({ kind: "kakao_save_feedback_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
   }
-  const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || aliases?.[user.id] || user.nickname || nickname || "나";
+  const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || usableMemberAliasV229152(aliases?.[user.id]) || user.nickname || nickname || "나";
   const numberedLine = seq ? kakaoRowLabel(saved, seq) : kakaoSavedRowLineV229148(saved, typeText);
   // T2: 오늘이 아닌 날짜로 저장한 기록은 안내에도 그 날짜를 붙인다. 날짜 없는 "수정 01번"은 오늘의 01번이다.
   const dayPrefix = kakaoEditDayPrefixV4(saved.transaction_date);
@@ -67295,7 +67834,8 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             }
           }
           if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) {
-            const alias = saveContext.inputSettings?.aliases?.[user.id] || "";
+            // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+            const alias = usableMemberAliasV229152(saveContext.inputSettings?.aliases?.[user.id]);
             const current = { user_id: user.id, role, nickname: alias || user.nickname || context.nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() };
             const prior = saveContext.members.find(row => String(row.user_id) === String(user.id));
             saveContext.members = prior ? saveContext.members.map(row => row === prior ? { ...row, role } : row) : [...saveContext.members, current];

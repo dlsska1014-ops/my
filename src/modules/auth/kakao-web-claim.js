@@ -9,7 +9,7 @@ import { recordAuthAttempt, sha256Hex, trafficClientIp } from "./crypto-admin-se
 import { safeUserReturnPath } from "../admin/bulk-and-return-paths.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import {
-  identityMergeRedirectSettingsKey, makeUserSession, userSessionSecret,
+  identityMergeRedirectSettingsKey, makeUserSession, userSessionSecret, verifyUserSession,
 } from "./user-session.js";
 import { makeCredentialProof } from "./identity-reauth.js";
 import { fetchUserById } from "../data/users-household-create.js";
@@ -147,7 +147,8 @@ async function kakaoPrivateWebLinkReply(request, env, payload, kakaoUserKey, nic
 async function handleMyKakaoClaim(request, env) {
   const form = await request.formData();
   const returnTo = safeUserReturnPath(String(form.get("return_to") || ""), "");
-  const fail = (message, status = 401, headers = {}) => htmlResponse(renderUserLoginHtml(env, message, returnTo, "kakao_claim"), status, headers);
+  const sameAccountOnly = form.get("claim_same_account") === "1";
+  const fail = (message, status = 401, headers = {}) => htmlResponse(renderUserLoginHtml(env, message, returnTo, "kakao_claim", {}, { claimSameAccount: sameAccountOnly }), status, headers);
   const rawCode = String(form.get("kakao_claim_code") || "").trim();
   const code = normalizeKakaoWebClaimCode(rawCode);
   // V22.9.102 J-12: 네 묶음 가운데 한 묶음(8자)만 넣은 경우가 실제로 있었다. 빈 칸과 꼴이 다른 입력을 나눠 안내한다.
@@ -189,11 +190,18 @@ async function handleMyKakaoClaim(request, env) {
     });
     if (!session) return fail("웹 연결 코드가 만료되었거나 이미 사용되었어요. 카카오 1:1 채팅에서 ‘웹 가계부 열기’를 다시 보내 주세요.");
     await recordAuthAttempt(env, request, "/my/kakao-claim", true, { scope: "subject-client", key: claimSubject });
-    const response = redirectResponse(returnTo || "/my", {
+    const userId = session.slice(0,session.lastIndexOf(".")).split("|")[0];
+    // V22.9.152 검토: 내 계정·보안 1번(채팅만 쓰는 계정의 첫 비밀번호 — claim_same_account)에서 넣은 코드는 지금 로그인한 계정과 같은 기록 계정의
+    // 코드일 때만 그 화면으로 돌려보낸다(5분 본인 확인이 그 계정에 붙는다). 다른 기록 계정의 코드면 이 폼의 안내대로 그 계정으로 바뀌므로 보통처럼 /my 로
+    // 간다 — 다른 계정의 보안 화면에서 모르고 비밀번호를 정하지 않게.
+    // 재검토: 지금 로그인한 계정과 코드의 계정이 둘 다 확인되고 같을 때만 그 화면으로 간다 — 예전에는 로그인이 끝난 채 보내면(지금 계정을 모르면) 다른 계정의
+    // 코드도 돌아갈 주소(그 계정의 보안 화면)로 보냈다.
+    const currentUserId = sameAccountOnly ? String(await verifyUserSession(request, env).catch(() => "") || "") : "";
+    const target = sameAccountOnly && !(currentUserId && currentUserId === userId) ? "/my" : (returnTo || "/my");
+    const response = redirectResponse(target, {
       "set-cookie": `ab_user=${encodeURIComponent(session)}; Path=/; Max-Age=1209600; HttpOnly; Secure; SameSite=Lax`,
     });
     response.headers.append("set-cookie", "ab_hh=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
-    const userId = session.slice(0,session.lastIndexOf(".")).split("|")[0];
     const proof = await makeCredentialProof(env,userId);
     response.headers.append("set-cookie", `ab_credential_reauth=${encodeURIComponent(proof)}; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax`);
     // V22.9.104 L-3: 웹 연결 코드로 들어온 계정(대개 단톡방에서 먼저 생겨 동의 기록이 없다)도 동의 기록을 한 번 읽어 홈 동의 팝업 쿠키를 적는다.

@@ -361,7 +361,8 @@ await section("FC-9 6 채팅만 쓰는 방 소유자의 길", () => withClock("2
   const ROOM_PASS = "v126-room-owner-pass";
   const saveForm = { login_name: "v126roomowner", access_code: ROOM_PASS, access_code_confirm: ROOM_PASS, current_password: "", return_to: room.membersPath };
   const noProof = await http(fx, "POST", "/my/backup-login", { cookie: cookie(), ua: INAPP, form: saveForm });
-  ok(noProof.status === 403 && noProof.html.includes("현재 로그인 비밀번호 또는 원래 연결한 카카오 계정으로 먼저 본인 확인을 완료하세요."), "FC-9 6 본인 확인 표 없이는 첫 비밀번호도 저장되지 않는다(예전 안내만 따르면 막다른 길)");
+  // V22.9.152 검토: 카카오 로그인·비밀번호가 없는 계정의 403 문장은 1번 칸 안내(웹 연결 코드)와 같다 — 예전에는 쓸 수 없는 카카오 본인 확인을 권했다.
+  ok(noProof.status === 403 && noProof.html.includes("먼저 위 1번의 웹 연결 코드로 본인 확인을 완료하세요.") && !noProof.html.includes("원래 연결한 카카오 계정으로 먼저 본인 확인을"), "FC-9 6 본인 확인 표 없이는 첫 비밀번호도 저장되지 않는다(예전 안내만 따르면 막다른 길)");
   // 단추 → 웹 연결 코드 칸(인앱에서 자동 로그인 없이). 코드 뒤 돌아갈 곳 = 내 계정·보안(그 뒤 참여자 화면).
   const claimPage = await http(fx, "GET", claimHref.replace(/#.*$/, ""), { cookie: cookie(), ua: INAPP });
   const claimForm = (claimPage.html.match(/<form method="post" action="\/my\/kakao-claim">[\s\S]*?<\/form>/) || [""])[0];

@@ -282,10 +282,11 @@ await scenario(async (fx) => {
   t.ok(/이번 달 (?:함께 쓴 돈 12,000원을 [0-9]+명이 똑같이 나눴어요|쓴 돈은 12,000원이에요)/.test(settlement.text), "14 문장대로 환급 5,000원을 빼지 않은 총 지출");
 
   const alias = await say(fx, "내 이름 빈빈");
-  t.ok(alias.text.includes("앞으로 내가 기록한 수입·지출은 ‘빈빈’ 이름으로 집계됩니다.") && !alias.text.includes("지출로 집계"), "15 이름 설정 답장은 수입도 포함한다(바로 바꾸기)");
+  // V22.9.152: 둘째 문단은 실제 동작대로 ‘내가 전에 남긴 기록도 … 이름으로 보여요. 다른 분 이름은 그대로예요.’ 다(수입·지출을 가리지 않는 ‘기록’).
+  t.ok(alias.text.includes("내가 전에 남긴 기록도 ‘빈빈’ 이름으로 보여요. 다른 분 이름은 그대로예요.") && !alias.text.includes("지출로 집계") && !alias.text.includes("앞으로 내가 기록한"), "15 이름 설정 답장은 수입·지출 모두인 ‘기록’ 을 말한다(바로 바꾸기)");
   await say(fx, "이름설정");
   const flowAlias = await say(fx, "빈둥");
-  t.ok(flowAlias.text.includes("앞으로 내가 기록한 수입·지출은 ‘빈둥’ 이름으로 집계됩니다."), "15 이름 설정 단계형 답장도 같다");
+  t.ok(flowAlias.text.includes("내가 전에 남긴 기록도 ‘빈둥’ 이름으로 보여요. 다른 분 이름은 그대로예요."), "15 이름 설정 단계형 답장도 같다");
 
   const keyword = await say(fx, "키워드 안내");
   // V22.9.88 Y-7: 주소는 글이 아니라 링크 버튼으로 준다(카카오 심사 의견).

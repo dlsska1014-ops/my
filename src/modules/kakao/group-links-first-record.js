@@ -7,7 +7,7 @@ import {
 } from "../runtime/leases.js";
 import { sha256Hex } from "../auth/crypto-admin-session.js";
 import {
-  bestRoleFromRows, memberAliasSettingsKey, normalizeMemberAliasMap,
+  bestRoleFromRows, memberAliasSettingsKey, normalizeMemberAliasMap, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeObject } from "../admin/backup-compare.js";
@@ -517,7 +517,8 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             }
           }
           if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) {
-            const alias = saveContext.inputSettings?.aliases?.[user.id] || "";
+            // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+            const alias = usableMemberAliasV229152(saveContext.inputSettings?.aliases?.[user.id]);
             const current = { user_id: user.id, role, nickname: alias || user.nickname || context.nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() };
             const prior = saveContext.members.find(row => String(row.user_id) === String(user.id));
             saveContext.members = prior ? saveContext.members.map(row => row === prior ? { ...row, role } : row) : [...saveContext.members, current];

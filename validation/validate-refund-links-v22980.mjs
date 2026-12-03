@@ -213,6 +213,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // --print-golden 으로 바뀐 것은 home·homeTrend·homePrev·analysis·backupFull·backupMonth 뿐이고 나머지 19개는 그대로다.
 // V22.9.151(계획·리포트 개편, 2026-12-02): 예산(/budgets)·생활비 리포트(/reports 월간·주간) 화면을 새로 짜 budgets·reports·reportsWeek 가 바뀌었다 — 세 플래그 값(없음·"0"·"false")이 서로 같다는 뜻은 그대로다(아래 대조가 세 값을 모두 이 지문과 견준다).
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 도 달라졌다. --print-golden 으로 그 6개 값을 다시 얻었고 나머지 19개는 그대로다(바탕 커밋의 지문과 견줬다).
+// V22.9.152(단톡방 이름 번호·카카오 본인 확인, 2026-12-03): 화면 HTML 은 그대로다(이름 번호 규칙이 바뀌었지만 이 픽스처의 이름표는 겹치지 않아 같은 이름을 그린다).
+// 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -222,15 +224,15 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
   "reportsWeek": "200 08f5018766c72bb40ab70e6c",
-  "analysis": "200 5bab02e1a791ef53ee1e8fee",
+  "analysis": "200 4ecc4b11118eba1167e07a66",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 3408b6fbf366d64e296e6b00",
-  "backupMonth": "200 ead3e45b84f8708934906803",
+  "backupFull": "200 40ed511752553bc1159933af",
+  "backupMonth": "200 425adb939497a7c1c34f4f81",
   "candidate": "200 d2012b8a509c2b878e7d1999",
   "legacyErr": "200 dba548c2b89369b26a5c34d4",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",

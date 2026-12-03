@@ -46,6 +46,9 @@ for(const [rel,names] of Object.entries(protection)){
 // 더해(settlementSameCompletionV229148 — 배포 경계에서 같은 완료가 두 건 저장되던 것) 세 지문을 새로 적었다. 0.1 단위 몫의 결과와 지금 지문은 그대로다.
 // V22.9.148(Codex 3차 검토): handleSettlementHistorySave 의 5분 중복 확인을 도우미 하나(settlementDuplicateCompletionV229148 — 환불 연결 저장 길과 함께 쓴다)로
 // 옮기고, 이 판 전 지문을 비교할 이력이 있을 때만 만들게(부르면 만드는 함수로 넘긴다) 그 지문을 새로 적었다. 저장·거절 결과와 지금 지문은 그대로다.
+// V22.9.152(Codex 재검토 P1-2): 지금 구성원의 원래 닉네임이 나간 사람의 ‘이름(나간 구성원)’ 과 같으면 송금 제안의 양쪽이 같은 이름으로 보였다 —
+// buildSettlementModel 의 사람 이름을 지금·나간 사람을 한 번에 겹치지 않게 정하는 householdPersonLabels 로 바꿔 그 지문을 새로 적었다. 금액·송금 계산과
+// 겹치지 않는 이름은 예전과 같다(아래 값 검사 그대로 통과, validate-v229152-names-reauth 1부가 겹치는 경우를 본다).
  for(const [name,hash]of Object.entries(names)){const node=ast.body.find(n=>n.id?.name===name);ok(!!node,"protected function exists "+name);eq(sha(source.slice(node.start,node.end)),hash,"V57 unchanged contract "+name);}
 }
 const renderer=readFileSync(new URL("../src/modules/my/analysis-page.js",import.meta.url),"utf8");

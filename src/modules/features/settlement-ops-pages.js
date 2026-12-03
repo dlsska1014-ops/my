@@ -10,7 +10,7 @@ import { sha256Hex, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { fetchReservePlans } from "../settings/reserve-plans.js";
 import {
   attachSpenderNames, fetchAdminRows, fetchFormerSpenderMembers, fetchHouseholdMembers,
-  memberNameMap,
+  householdPersonLabels, memberNameMap,
 } from "../data/households-members-rows.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -197,11 +197,14 @@ function buildSettlementModel(rows = [], members = [], options = {}) {
   const share = Math.round(totalExpense / participantCount);
   const departedIds = ids.filter((id) => !memberMap[id]);
   const departedName = (id) => formerMap[id] ? `${formerMap[id]}(나간 구성원)` : departedIds.length > 1 ? `이전 구성원 ${departedIds.indexOf(id) + 1}` : "이전 구성원";
+  // V22.9.152 재검토: 지금 구성원의 이름(원래 닉네임 포함)이 나간 사람의 ‘이름(나간 구성원)’ 과 같으면 송금 줄 양쪽이 같은 이름으로 보였다 —
+  // 카카오 요약(householdPersonLabels, 같은 규칙)처럼 끝에 한 번 더 겹치지 않게 맞춘다. 겹치지 않으면 이름은 예전과 같다(입력칸도 이 이름을 쓴다).
+  const finalNames = householdPersonLabels(members, options.formerMembers, ids);
   const people = ids.map((id) => {
     const paid = Math.round(paidBy[id] || 0);
     const personShare = Math.round(owedBy[id] || 0);
     const balance = paid - personShare;
-    return { user_id: id, name: memberMap[id] || departedName(id), paid, share: personShare, balance, weight: weights[id] || 1 };
+    return { user_id: id, name: finalNames.get(id) || memberMap[id] || departedName(id), paid, share: personShare, balance, weight: weights[id] || 1 };
   }).sort((a, b) => b.paid - a.paid);
   const creditors = people.filter((p) => p.balance > 0).map((p) => ({ ...p, remain: p.balance })).sort((a,b)=>b.remain-a.remain);
   const debtors = people.filter((p) => p.balance < 0).map((p) => ({ ...p, remain: -p.balance })).sort((a,b)=>b.remain-a.remain);
@@ -507,10 +510,15 @@ function renderSettlementConfig({ mode = "equal", members = [], rows = [], weigh
   const paidIds = new Set(safeArray(rows).filter((row) => row.type !== "income" && Number(row.amount || 0) > 0 && row.user_id).map((row) => String(row.user_id)));
   const activeMembers = safeArray(members).filter((m) => settlementBaseParticipant(m) || (String(m.role || "").toLowerCase() === "viewer" && paidIds.has(String(m.user_id || ""))));
   const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>`;
+  // V22.9.152 검토: 입력칸의 이름도 결과표와 같은 이름(계산의 참여자 people, 없으면 memberNameMap — 같은 이름이면 참여 순서 번호)으로 쓴다. 예전에는
+  // 원래 닉네임을 그대로 써 이름이 같은 두 사람(‘카카오사용자’ 둘)의 부담 비율·품목 칸을 가릴 수 없었다(값은 사람 id 로 저장된다).
+  const memberLabels = memberNameMap(members);
+  const peopleLabels = new Map(safeArray(people).map((p) => [String(p.user_id), p.name]));
+  const shownName = (m) => peopleLabels.get(String(m.user_id)) || memberLabels[m.user_id] || m.nickname || "구성원";
   if (mode === "equal") return `<div class="note">모든 참여자가 같은 금액을 부담합니다. 총액의 원 단위 나머지는 마지막 참여자에게 자동 보정됩니다.</div>`;
   if (mode === "ratio" || mode === "headcount") {
     const label = mode === "ratio" ? "부담 비율" : "적용 인원수";
-    const fields = activeMembers.map((m) => `<label class="weight"><span>${escapeHtml(m.nickname || "구성원")}</span><input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(weights[m.user_id] || 1)}"/><small>${label}</small></label>`).join("");
+    const fields = activeMembers.map((m) => `<label class="weight"><span>${escapeHtml(shownName(m))}</span><input type="number" name="weight_${escapeHtml(m.user_id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(weights[m.user_id] || 1)}"/><small>${label}</small></label>`).join("");
     return `<form method="get" action="/settlement-summary">${hidden}<div class="weightGrid">${fields}</div><button type="submit">${label}로 다시 계산</button></form>`;
   }
   const memberMap = memberNameMap(members);
@@ -522,7 +530,7 @@ function renderSettlementConfig({ mode = "equal", members = [], rows = [], weigh
   const items = safeArray(rows).slice(0, 40).filter((row) => !Array.isArray(people) || String(row.user_id || "").trim()).map((row) => {
     const selected = safeArray(itemParticipants[row.id]);
     const hasSelection = selected.length > 0;
-    const checks = candidates.map((m) => `<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!hasSelection || selected.includes(String(m.user_id)) ? " checked" : ""}/> ${escapeHtml(m.nickname || "구성원")}</label>`).join("");
+    const checks = candidates.map((m) => `<label><input type="checkbox" name="item_${escapeHtml(row.id)}" value="${escapeHtml(m.user_id)}"${!hasSelection || selected.includes(String(m.user_id)) ? " checked" : ""}/> ${escapeHtml(shownName(m))}</label>`).join("");
     return `<article class="itemSplit"><div><b>${escapeHtml(row.memo || row.raw_text || row.category || "지출")}</b><span>${escapeHtml(row.transaction_date || "")} · 결제 ${escapeHtml(memberMap[row.user_id] || peopleNames.get(String(row.user_id || "")) || "지출자 미지정")} · ${numberWithCommas(row.amount)}원</span></div><div class="checks">${checks}</div></article>`;
   }).join("") || `<p>분배할 지출 기록이 없습니다.</p>`;
   return `<form method="get" action="/settlement-summary">${hidden}<p class="note">각 지출을 함께 부담할 참여자를 선택하세요. 선택이 없는 항목은 전체 참여자에게 동일 분배됩니다.</p><div class="itemGrid">${items}</div>${rows.length > 40 ? `<p class="note">화면 성능을 위해 최근 표시 40건까지만 품목별 지정합니다. 나머지는 전체 참여자에게 동일 분배됩니다.</p>` : ""}<button type="submit">품목별 참여자로 다시 계산</button></form>`;
