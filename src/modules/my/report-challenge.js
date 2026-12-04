@@ -158,7 +158,10 @@ function buildReportChallenge(rows = [], month = currentMonthKst(), value = {}, 
   }
   // V22.9.89 Astra 4: 챌린지 시작일부터 오늘까지 직접 적은 기록(정기 자동 기록 제외)이 하나도 없으면 지난 날을 성공으로 세지 않는다.
   // 기록이 없는 가계부가 "무지출 4/4일 · 목표를 달성했습니다"였다. 그런 동안은 날짜 칸 대신 달성률(0/N일)로 보인다(아래 displayMode).
-  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= today; });
+  // V22.9.159 D5: 기록을 본 끝은 오늘과 챌린지 끝날 가운데 이른 날이다. 예전에는 끝난 뒤에 적은 기록(11/1~3 챌린지에 11/8 점심) 하나로 기록이 없던
+  // 챌린지 기간을 ‘무지출 3/3일 · 목표를 달성했습니다’ 로 셌다.
+  const recordingEnd = today < settings.targetDate ? today : settings.targetDate;
+  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= recordingEnd; });
   let completed = 0;
   if (recording) for (let offset = 0; offset < evaluatedDays; offset++) {
     const date = shiftChallengeDate(settings.startDate, offset);

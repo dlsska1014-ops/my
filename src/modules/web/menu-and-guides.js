@@ -177,12 +177,13 @@ async function handleBeginnerGuidePage(request, env, url) {
   const hasPayment = payments.length > 0;
   const hasReserve = reserves.length > 0;
   const hasTx = rows.length > 0;
+  // V22.9.159 W5: 5단계(분류·키워드)도 다른 단계처럼 보던 달(month)을 싣는다.
   const steps = [
     { no: 1, title: "우리집 가계부 선택", done: hasHousehold, body: "가족/부부/모임 단위로 장부를 나눕니다.", href: "/households", action: "가계부 관리" },
     { no: 2, title: "월 수입 기준 입력", done: hasIncomeBudget, body: "월급이나 평균 수입을 기준으로 예산 비율을 계산합니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "수입 기준 입력" },
     { no: 3, title: "월 전체 예산 정하기", done: hasTotalBudget, body: "이번 달 쓸 수 있는 총 금액을 정합니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "전체 예산 입력" },
     { no: 4, title: "분류별 예산 나누기", done: hasCategoryBudget, body: "식비, 교통, 보험처럼 자주 쓰는 분류별로 예산을 나눕니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "분류 예산 설정" },
-    { no: 5, title: "분류·키워드 설정", done: hasKeywords, body: "커피를 식비로 볼지 용돈으로 볼지 우리집 기준을 정합니다.", href: householdId ? `/categories?household_id=${encodeURIComponent(householdId)}` : "/categories", action: "키워드 설정" },
+    { no: 5, title: "분류·키워드 설정", done: hasKeywords, body: "커피를 식비로 볼지 용돈으로 볼지 우리집 기준을 정합니다.", href: `/categories?month=${encodeURIComponent(month)}${hh}`, action: "키워드 설정" },
     { no: 6, title: "카드·현금·통장 등록", done: hasPayment, body: "신용카드, 체크카드, 현금, 통장, 간편결제를 나눠 등록합니다.", href: `/payment-methods?month=${encodeURIComponent(month)}${hh}`, action: "결제수단 등록" },
     { no: 7, title: "정기지출 준비", done: hasReserve, body: "재산세, 자동차세, 자동차보험처럼 큰돈을 미리 준비합니다.", href: `/reserve-plans?month=${encodeURIComponent(month)}${hh}`, action: "정기지출 등록" },
     { no: 8, title: "첫 기록 입력", done: hasTx, body: "카톡이나 모바일에서 '점심 12000원 국민카드'처럼 입력합니다.", href: `/app?month=${encodeURIComponent(month)}${hh}#add`, action: "첫 기록 입력" },

@@ -1102,12 +1102,19 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
 
   const typeVal = canonicalImportValue(obj, "type");
   const normalizedType = normalizeImportTypeValue(typeVal);
+  // V22.9.159 D1: 금액이 수입(입금)·지출(출금) 금액 칸 가운데 한쪽에만 있으면 그 칸이 방향을 정한다. 구분 글이 반대로 읽히면(출금 칸 + ‘입금’·
+  // ‘급여이체 출금’·‘Credit Card Purchase’, 입금 칸 + ‘출금’) 금액 칸을 따르고 구분 글은 없던 것처럼 본다(음수의 환불·수입 정정 규칙도 금액 칸으로).
+  // 예전에는 구분 글이 이겨 출금 칸의 돈이 수입으로 저장됐다. 그 행은 까닭 글과 함께 확인 필요로 두어 미리보기에서 기본 선택하지 않는다.
+  // 구분 글이 금액 칸과 같은 쪽이거나, 금액 칸이 하나뿐인 표(부호·구분 글로 정하는 표)는 예전 그대로다. 금액·날짜 읽기는 넓히지 않는다.
+  const typeConflictV229159 = !!(normalizedType && forcedType && normalizedType !== forcedType);
+  const directionTypeV229159 = typeConflictV229159 ? "" : normalizedType;
+  if (typeConflictV229159) warnings.push(`구분 칸(‘${String(typeVal).slice(0, 30)}’)은 ${normalizedType === "income" ? "수입으로" : "지출로"} 읽히지만 금액이 ${forcedType === "income" ? "수입(입금)" : "지출(출금)"} 금액 칸에 있어 금액 칸을 따랐습니다. 확인 후 저장하세요.`);
   // V22.9.37 감사 T9: 문맥으로 구분을 정할 때는 칸을 구분자 대신 공백으로 이어 본다. "…,급여,월급,…" 처럼 쉼표에
   // 붙은 수입 말은 단어 경계(공백) 규칙에 걸리지 않아 월급·판매가 지출이 됐다. 규칙 자체는 공용 detectType(D2)이다.
   const cellsText = safeArray(contextCells).length > 1 ? contextCells.map((cell) => String(cell ?? "")).join(" ") : contextText;
   // V22.9.37 감사 T10: 파일 전체가 부호로 수입·지출을 적은 내보내기(음수 = 지출, 양수 = 수입)면 음수를 환불로 뒤집지 않는다.
   const signedFile = options.signConvention === "signed";
-  let type = normalizedType || forcedType || (chosen.negative ? "expense" : "");
+  let type = directionTypeV229159 || forcedType || (chosen.negative ? "expense" : "");
   if (!type && signedFile) {
     type = "income";
     if (detectType(cellsText) === "expense") warnings.push("파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.");
@@ -1128,7 +1135,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // V22.9.94 C-8: 부호 파일(음수 = 지출)이라도 환불 말이 든 음수 행은 부호 규칙과 맞지 않는다(그런 파일의 환불은 양수다). 행 수로 뜻이 바뀌지
   // 않게 한 행만 가져올 때와 같이 환급(수입)·확인 필요로 둔다. 예전에는 같은 행이 둘 이상이면 양수 지출로 기본 선택됐다.
   const signedRefund = signedFile && chosen.negative && !backup && importRefundContextV22994(contextText);
-  if ((!signedFile || signedRefund) && chosen.negative && (normalizedType === "expense" || forcedType === "expense" || genericNegative)) {
+  if ((!signedFile || signedRefund) && chosen.negative && (directionTypeV229159 === "expense" || forcedType === "expense" || genericNegative)) {
     type = "income";
     refundFlipped = true;
     warnings.push("음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.");
@@ -1137,7 +1144,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // V22.9.76 감사 P1-3: 구분 열이 수입인데 금액이 음수면 수입 취소·정정이다. 예전에는 부호를 떼어 양수 수입으로 저장해
   // 수입이 오히려 늘었다. 음수 지출과 같은 규칙으로 반대 구분(지출)으로 돌리고, 확인 표시를 남겨 미리보기에서 기본 선택하지 않는다.
   let incomeReversed = false;
-  if (!signedFile && chosen.negative && !refundFlipped && (normalizedType === "income" || (!normalizedType && forcedType === "income"))) {
+  if (!signedFile && chosen.negative && !refundFlipped && (directionTypeV229159 === "income" || (!directionTypeV229159 && forcedType === "income"))) {
     type = "expense";
     incomeReversed = true;
     warnings.push("음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.");
@@ -1178,7 +1185,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159,
   };
   return { row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal) };
 }

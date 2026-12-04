@@ -14,7 +14,8 @@ import {
   fetchPaymentAssets, normalizePaymentAssetList, paymentAssetKindMeta, paymentAssetsKey,
 } from "../settings/payment-assets.js";
 import {
-  isIncomeReservePlan, normalizeReservePlanList, reservePlanStatus, reservePlansKey,
+  isIncomeReservePlan, normalizeReservePlanList, recurringDayLabelV229149, reservePlanStatus,
+  reservePlansKey,
 } from "../settings/reserve-plans.js";
 import {
   fetchAdminRows, fetchAdminRowsRange, isRowLimitExceededError,
@@ -1007,9 +1008,11 @@ function renderRecurringCandidateCards(candidates = [], selected = {}, month = c
   if (!candidates.length) return `<p class="muted">최근 3개월에서 같은 이름·금액으로 반복된 새 후보가 없습니다. 메모를 같은 이름으로 기록하면 더 정확하게 찾아드립니다.</p>`;
   const canManage = canManageMyHousehold(selected?.role || "");
   return `<div class="candidateGrid">${candidates.map((c) => {
-    const day = Math.min(28, Math.max(1, Number(c.dayOfMonth || 1)));
+    // V22.9.159 D3: 지정일은 정기 화면의 ‘지난 기록에서 찾기’ 와 같이 1~31 그대로 보낸다(31 = 말일). 예전 28 상한은 말일·30일·31일에 나가던 지출을
+    // 28일로 넣었다(자동 반영이 그달에 없는 날은 말일로 맞춘다). 글도 정기 화면과 같이 31이면 ‘말일’ 이다.
+    const day = Math.min(31, Math.max(1, Math.round(Number(c.dayOfMonth || 1))));
     const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(selected?.id || "")}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="memo" value="${escapeHtml(c.memo || "정기지출")}"/><input type="hidden" name="amount" value="${escapeHtml(c.amount || 0)}"/><input type="hidden" name="category" value="${escapeHtml(c.category || "정기지출")}"/><input type="hidden" name="payment_method" value="${escapeHtml(c.paymentMethod || "")}"/><input type="hidden" name="day_of_month" value="${escapeHtml(day)}"/>`;
-    return `<article class="candidate"><div><b>${escapeHtml(c.memo || "이름 없음")}</b><span>${escapeHtml(c.category || "미분류")} · ${c.hitMonths}개월 반복 · 매월 ${day}일 제안</span></div><strong>${numberWithCommas(c.amount)}원</strong>${canManage ? `<form method="post" action="/my/recurring/from-candidate">${hidden}<label><input type="checkbox" name="confirmed" value="yes" required/> 매월 자동 기록에 동의</label><button type="submit">확정하고 자동 등록</button></form>` : `<small>소유자·관리자가 확정할 수 있습니다.</small>`}</article>`;
+    return `<article class="candidate"><div><b>${escapeHtml(c.memo || "이름 없음")}</b><span>${escapeHtml(c.category || "미분류")} · ${c.hitMonths}개월 반복 · 매월 ${recurringDayLabelV229149(day)} 제안</span></div><strong>${numberWithCommas(c.amount)}원</strong>${canManage ? `<form method="post" action="/my/recurring/from-candidate">${hidden}<label><input type="checkbox" name="confirmed" value="yes" required/> 매월 자동 기록에 동의</label><button type="submit">확정하고 자동 등록</button></form>` : `<small>소유자·관리자가 확정할 수 있습니다.</small>`}</article>`;
   }).join("")}</div>`;
 }
 
