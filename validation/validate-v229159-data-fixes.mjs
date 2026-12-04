@@ -10,12 +10,16 @@
 //                  돌려줌(다른 확인 필요 까닭은 예전처럼 저장, 업로드 화면 글에도 보임) · JSON 백업 복구 길은 해석기를 쓰지 않음.
 //                  (Codex 처음 검토) 금액 칸 우선은 수입·지출 금액 칸이 둘 다 있는 통장 꼴 표만(‘승인금액’·‘결제금액’ 하나뿐인 표는 예전 그대로 — 16),
 //                  여러 음수 행의 부호 규칙이 칸 순서와 상관없음(17), 관리자 길 저장 0(18), 미리보기 위 설명 = 행 판정(21).
+//                  (Codex 재검토) 통장 꼴은 제목이 별칭과 꼭 같은 수입·지출 금액 칸(또는 열 연결로 지정한 칸)만 셈 — 빈 ‘입금상태’·‘입금계좌’·‘입금은행’ 은
+//                  아님(16) · 금액 칸 차례(수입 > 지출 > 금액)를 부호 추론과 행 해석이 같은 함수로 — ‘거래금액,입금액,출금액’ 여섯 차례가 같음(17) · 위 설명은
+//                  고를 수 있는 행에서만 세고 없으면 뺌(21) · 관리자 길은 보류 행을 전부 돌려주고 화면은 행 번호(앞 10개 + 나머지 수)와 ‘보류된 행만 따로’ 안내,
+//                  저장 0 이면 까닭별 행(방향 다름·날짜 오류 등) · 앞 판이 같은 파일에서 저장한 정상 행(그 id)이 있는 가계부에 다시 내도 두 번 넣지 않음.
 //   B D2 정기 항목  고치기 칸의 숨김 판(rev) = 고칠 수 있는 칸 여덟의 해시(last_applied_month 는 빼고) · 두 창에서 고치면 나중 저장은 쓰지 않고
 //                  recurring_changed_elsewhere 로 돌려보냄(쓰기 0) · 안내 글 · 새 판으로 다시 저장하면 됨 · 판 없는(빈) 고치기는 두 길 다 쓰지 않고
 //                  recurring_reload_required(잠금·읽기 없음 — Codex 처음 검토 19) · 새 항목 추가는 판을 보지 않음 · 옛 길 /my/recurring/save 도 같은
 //                  확인 · 판이 달라도 저장해서 바뀌는 칸이 없으면(같은 칸을 두 번 누름, 다른 창이 같은 값으로 먼저 저장) 쓰지 않고 그 길의 보통 저장
 //                  성공(설정·행 쓰기 0, 잠금 잡기·풀기만) — 켜짐은 저장 규칙대로(꺼 둔 채·다시 켜기), 옛 길의 보내지 않은 지출자는 기존 값으로 견줌 ·
-//                  기존 행은 잠금을 잡은 뒤 읽음(순서) · 말일에 앞 요청이 이번 달 몫만 못 넣었으면 같은 칸을 다시 보낼 때 넣음(두 번 넣지 않음 — 20).
+//                  기존 행은 잠금을 잡은 뒤 읽음(순서 — 두 길 모두 같은 가계부 잠금 키, Codex 재검토) · 말일에 앞 요청이 이번 달 몫만 못 넣었으면 같은 칸을 다시 보낼 때 넣음(두 번 넣지 않음 — 20).
 //   C D3 스마트 도구  반복 후보의 지정일 상한 31(31 = ‘말일’), 1~30 은 그 날 그대로.
 //   D D3+ 반복 후보  본 날이 모두 그달 말일이면 31, 하나라도 아니면 평균 · 생활비 리포트의 후보 글도 ‘말일’.
 //   E D5 무지출 챌린지  기록 여부는 오늘과 챌린지 끝날 가운데 이른 날까지 본다(끝난 뒤 기록 하나로 지난 기간을 성공으로 세지 않음) · 달을 걸친
@@ -25,7 +29,7 @@
 //   H W9  가계부 전체 기록 0건 + 쓸 수 있음 + 이번 달 = 머리 카드 말이 ‘첫 기록 남기기’(data-ab-quick-open), 예산 권유는 그 아래 · 데스크톱 CSS 가
 //         숨기지 않음 · 기록이 있거나 모르거나 쓸 수 없거나 다른 달이면 그대로 · 존재 확인 읽기는 한 번.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
-// 변이 시험(고친 줄을 하나씩 되돌리거나 비틀면 이 검사가 떨어지는지 — 36개)은 판 폴더의 work/mutation-data/ 에 있다.
+// 변이 시험(고친 줄을 하나씩 되돌리거나 비틀면 이 검사가 떨어지는지 — 50개)은 판 폴더의 work/mutation-data/ 에 있다.
 // 실행: node validation/validate-v229159-data-fixes.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -187,6 +191,9 @@ async function adminImport(fx, admin, raw) {
   const res = await app.fetch(new Request(`${BASE}/admin/import/json`, { method: "POST", headers: { cookie: admin, "content-type": "application/json", accept: "application/json", origin: BASE, "sec-fetch-site": "same-origin" }, body: JSON.stringify({ household_id: HH, user_id: "user-bin", raw_text: raw }) }), fx.env, ctx);
   return { status: res.status, body: await res.json(), added: fx.db.transactions.slice(before) };
 }
+// (Codex 재검토) 업로드 화면 글의 보류 안내 — 행 id 가 원문 전체로 정해져 고친 파일 전체를 다시 올리면 저장한 행이 다시 들어갈 수 있다.
+const HELD_GUIDE = "구분 칸과 금액 칸의 수입·지출 방향이 달라요. 보류된 행만 고쳐서 따로 올려 주세요. 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있어요.";
+const CONFLICT_REASON = "구분 칸과 금액 칸의 수입·지출 방향이 다름";
 const heldWord = (row, typeText, read, column) => `${row}행: 구분 칸(‘${typeText}’)은 ${read} 읽히지만 금액이 ${column} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.`;
 
 await section("A6 관리자 가져오기", async () => {
@@ -209,7 +216,10 @@ await section("A6 관리자 가져오기", async () => {
     // 어긋난 행뿐이면 아무것도 저장하지 않고 까닭을 알린다(입금 칸 + ‘출금’ 쪽도).
     const only = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", "2026-11-07,입금,카드 결제,9000,", "2026-11-08,출금,이자,,1200"].join(NL));
     ok(only.status === 400 && only.body.ok === false && only.body.error === "import_rows_need_review" && only.body.held === 2 && only.added.length === 0, `A6 어긋난 행뿐이면 저장 0 (${only.status} ${JSON.stringify(only.body).slice(0, 160)})`);
-    ok(String(only.body.message || "").startsWith("구분 칸과 금액 칸의 수입·지출 방향이 다른 2행뿐이라 아무것도 저장하지 않았습니다. ") && only.body.message.includes(heldWord(2, "입금", "수입으로", "지출(출금)")) && only.body.message.includes(heldWord(3, "출금", "지출로", "수입(입금)")), `A6 어긋난 행뿐일 때의 안내 (${only.body.message})`);
+    // (Codex 재검토) 저장할 행이 없으면 까닭별 행(reasons)과 그 글을 싣는다 — 이 표는 방향이 다른 두 행뿐이다. 행마다의 까닭 글은 held_rows 에 그대로.
+    eq(JSON.stringify(only.body.reasons), JSON.stringify([{ reason_code: "type_conflict", reason: CONFLICT_REASON, rows: [2, 3] }]), "A6 어긋난 행뿐일 때 까닭별 행");
+    eq(only.body.message, `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${CONFLICT_REASON} 2행(2행, 3행). 행을 고친 뒤 다시 올려 주세요.`, "A6 어긋난 행뿐일 때의 안내");
+    eq((only.body.held_rows || []).map((h) => h.message).join(" "), `${heldWord(2, "입금", "수입으로", "지출(출금)")} ${heldWord(3, "출금", "지출로", "수입(입금)")}`, "A6 어긋난 행마다 까닭 글");
     // 다른 확인 필요 까닭(출금 칸 음수 = 환불 수입)은 이 판이 바꾸지 않는다 — 예전처럼 저장한다(바탕 동작, 기록에 적음).
     const other = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", "2026-11-09,,카드 환불,-7000,"].join(NL));
     ok(other.status === 200 && other.body.inserted === 1 && !("held" in other.body) && !("held_rows" in other.body), `A6 다른 확인 필요 까닭의 행은 예전처럼 저장 (${JSON.stringify(other.body).slice(0, 160)})`);
@@ -232,11 +242,39 @@ await section("A6 관리자 가져오기", async () => {
       return elements.get("importStatus")?.textContent || "";
     };
     const shown = await statusAfter(res.body);
-    ok(shown.startsWith("업로드 완료: 1건 저장, 2건 제외 · 확인이 필요해 저장하지 않은 행 2건: ") && shown.includes(res.body.held_rows[0].message) && shown.includes(res.body.held_rows[1].message), `A6 업로드 화면 글에 보류한 행과 까닭 (${shown.slice(0, 160)})`);
+    eq(shown, `업로드 완료: 1건 저장, 2건 제외 · 확인이 필요해 저장하지 않은 행 2건(2행, 3행) — ${HELD_GUIDE} · 날짜 예시: 2026-11-04`, "A6 업로드 화면 글에 보류한 행 번호와 ‘보류된 행만 따로’ 안내");
     const plain = await statusAfter({ ok: true, inserted: 1, skipped: 0, date_samples: ["2026-11-04"] });
     eq(plain, "업로드 완료: 1건 저장, 0건 제외 · 날짜 예시: 2026-11-04", "A6 보류한 행이 없으면 예전 글 그대로");
     const refused = await statusAfter(only.body, 400);
     ok(refused === `업로드 실패: ${only.body.message}`, `A6 어긋난 행뿐이면 실패 글에 까닭 (${refused.slice(0, 120)})`);
+    // (Codex 재검토) 보류한 행은 전부 돌려준다(예전 20개까지) — 정상 지출 8,000원 한 행 + 어긋난 21행. 업로드 화면 글은 행 번호 앞 10개 + 나머지 수와 안내.
+    const conflicts21 = Array.from({ length: 21 }, (_, i) => `2026-11-${String((i % 20) + 2).padStart(2, "0")},입금,카드 결제 ${i + 1},${1000 + i},`);
+    const wide = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", "2026-11-01,출금,편의점,8000,", ...conflicts21].join(NL));
+    ok(wide.status === 200 && wide.body.inserted === 1 && wide.body.held === 21 && wide.body.skipped === 21 && wide.added.length === 1, `A6 정상 1행 저장·어긋난 21행 보류 (${JSON.stringify(wide.body).slice(0, 160)})`);
+    eq((wide.body.held_rows || []).map((h) => h.row_number).join(","), Array.from({ length: 21 }, (_, i) => i + 3).join(","), "A6 보류한 21행을 모두 돌려준다(3~23행 — 예전 20개)");
+    eq(await statusAfter(wide.body), `업로드 완료: 1건 저장, 21건 제외 · 확인이 필요해 저장하지 않은 행 21건(3행, 4행, 5행, 6행, 7행, 8행, 9행, 10행, 11행, 12행 외 11건) — ${HELD_GUIDE} · 날짜 예시: 2026-11-01`, "A6 업로드 화면 글: 보류 행 번호 앞 10개 + 나머지 수 + 안내");
+    // 저장할 행이 없을 때도 보류 행 전부와 까닭별 행 전부를 돌려준다(글에는 앞 10개 + 나머지 수).
+    const wideOnly = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", ...conflicts21].join(NL));
+    ok(wideOnly.status === 400 && wideOnly.body.error === "import_rows_need_review" && wideOnly.body.held === 21 && wideOnly.added.length === 0, `A6 어긋난 21행뿐이면 저장 0 (${wideOnly.status})`);
+    eq([(wideOnly.body.held_rows || []).length, (wideOnly.body.reasons?.[0]?.rows || []).length].join(","), "21,21", "A6 400 응답에도 보류 행 21개·까닭별 행 21개");
+    eq(wideOnly.body.message, `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${CONFLICT_REASON} 21행(2행, 3행, 4행, 5행, 6행, 7행, 8행, 9행, 10행, 11행 외 11행). 행을 고친 뒤 다시 올려 주세요.`, "A6 많은 행은 글에 앞 10개 + 나머지 수");
+    // 방향이 다른 행과 날짜 오류 행이 함께 빠지면 둘 다 알린다(예전 글 ‘방향이 다른 1행뿐’ 은 날짜 오류 행을 가렸다).
+    const mixedOut = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", "2026-11-07,입금,카드 결제,9000,", "2026-13-45,출금,편의점,3000,"].join(NL));
+    ok(mixedOut.status === 400 && mixedOut.body.error === "import_rows_need_review" && mixedOut.body.held === 1 && mixedOut.added.length === 0, `A6 어긋난 행 + 날짜 오류 행이면 저장 0 (${mixedOut.status} ${JSON.stringify(mixedOut.body).slice(0, 160)})`);
+    eq(JSON.stringify(mixedOut.body.reasons), JSON.stringify([{ reason_code: "type_conflict", reason: CONFLICT_REASON, rows: [2] }, { reason_code: "invalid_date", reason: "날짜 형식을 해석하지 못함", rows: [3] }]), "A6 까닭별 행: 방향 다름 2행·날짜 오류 3행");
+    eq(mixedOut.body.message, `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${CONFLICT_REASON} 1행(2행) · 날짜 형식을 해석하지 못함 1행(3행). 행을 고친 뒤 다시 올려 주세요.`, "A6 날짜 오류 행을 가리지 않는 안내");
+    eq(await statusAfter(mixedOut.body, 400), `업로드 실패: ${mixedOut.body.message}`, "A6 업로드 화면 글에도 까닭별 행");
+  }));
+  // (Codex 재검토 검사 지적) 앞 판(4e6132c4 — 운영 V22.9.157)이 같은 파일을 받아 저장한 정상 행이 이미 있는 가계부에 다시 낸다. 이 판도 그 행에 같은 id
+  // (원문 전체 + 저장 후보 전체에서의 차례)를 주므로 다시 넣지 않는다 — 보류 행을 빼고 차례를 매기면 id 가 달라져 같은 지출이 둘이 된다. 같은 판에서 두 번
+  // 내는 위 장면은 그런 변이도 통과하므로 따로 본다. 아래 행(id·저장 값)은 앞 판 트리로 돌려 얻었다(판 폴더 work/codex2-data/base-admin-ids.txt).
+  await withClock("2026-11-20", () => fixture(async (fx) => {
+    const admin = await adminCookieOf(fx);
+    const PREV = { household_id: HH, type: "expense", amount: 15000, category: "편의점", memo: "편의점", payment_method: "", transaction_date: "2026-11-04", source: "my_import", raw_text: "2026-11-04,출금,편의점,15000,,717000", id: "10fbb974-afff-489e-811c-7d243207181f", user_id: "user-bin", source_user_key: "", created_at: "2026-11-19T03:00:00.000Z" };
+    fx.db.transactions.push({ ...PREV });
+    const res = await adminImport(fx, admin, BANK);
+    ok(res.status === 200 && res.body.inserted === 0 && res.body.duplicates === 1 && res.body.held === 2 && res.added.length === 0, `A6 앞 판이 저장한 정상 행은 다시 넣지 않는다 (${res.status} ${JSON.stringify(res.body).slice(0, 200)})`);
+    eq(fx.db.transactions.filter((r) => r.household_id === HH && r.source === "my_import" && r.transaction_date === "2026-11-04" && r.amount === 15000).map((r) => r.id).join(","), PREV.id, "A6 그날 가져온 15,000원 기록은 앞 판이 저장한 하나뿐");
   }));
   // JSON 백업 복구(admin/backup-apply.js)는 구분이 파일에 적힌 행을 그대로 쓰고 CSV 해석기를 부르지 않는다 — 이 고침의 범위 밖이다.
   const applySource = readFileSync(new URL("../src/modules/admin/backup-apply.js", import.meta.url), "utf8");
@@ -269,12 +307,42 @@ await section("A7 금액 칸이 하나뿐인 표", async () => {
   const bank = keyed({ 날짜: "2026-11-05", 구분: "입금", 출금액: "10000", 입금액: "" });
   ok(bank.row?.type === "expense" && bank.row?._import_needs_confirmation === true && bank.typeConflict?.amount === "expense" && bank.typeConflict?.text === "입금", `A7 키 꼴 통장 행(출금액·입금액 키)은 금액 칸 방향 (${JSON.stringify({ type: bank.row?.type, conflict: bank.typeConflict })})`);
   const card = keyed({ 날짜: "2026-11-05", 구분: "수입", 승인금액: "10000" });
+  // (Codex 재검토 16) 통장 꼴은 제목이 수입·지출 금액 칸 별칭과 꼭 같은 칸(또는 열 연결로 지정한 칸)만 센다. ‘입금’ 이 든 금액 아닌 칸(‘입금상태’·‘입금계좌’·
+  // ‘입금은행’)이 비어 있어도 금액 칸은 ‘승인금액’ 하나다 — 처음 고침은 이 칸으로 통장 꼴을 만들어 ‘수입·카드취소’ 를 지출 후보로 바꿨다. 기대값 = 바탕 해석.
+  for (const extra of ["입금상태", "입금계좌", "입금은행"]) {
+    const row = parse(`거래일자,거래구분,적요,승인금액,${extra}${NL}2026-11-05,수입,카드취소,10000,`).rows[0];
+    eq(rowBrief(row), "income:10000:기타수입:true", `A7 승인금액 + 빈 ‘${extra}’ + 수입·카드취소 = 수입·확인 필요(취소 말)`);
+    ok(!conflictOf(row), `A7 승인금액 + 빈 ‘${extra}’: 방향 어긋남 글이 없다 (${JSON.stringify(row?._import_warnings)})`);
+  }
+  const keyedStatus = keyed({ 날짜: "2026-11-05", 구분: "수입", 승인금액: "10000", 입금상태: "" });
+  ok(keyedStatus.row?.type === "income" && !("typeConflict" in keyedStatus), `A7 키 꼴: 승인금액 + 빈 ‘입금상태’ 키도 통장 꼴이 아니다 (${keyedStatus.row?.type})`);
+  // 별칭과 꼭 같은 다른 꼴(괄호 단위·‘찾으신금액·맡기신금액’)은 그대로 통장 꼴이다.
+  for (const [out, inn] of [["출금액(원)", "입금액(원)"], ["찾으신금액", "맡기신금액"]]) {
+    const row = parse(`거래일자,거래구분,적요,${out},${inn}${NL}2026-11-05,입금,카드 결제,9000,`).rows[0];
+    ok(rowBrief(row) === "expense:9000:기타지출:true" && conflictOf(row), `A7 ${out}·${inn} + ‘입금’ = 통장 꼴(지출·확인 필요·어긋남 글) (${rowBrief(row)})`);
+  }
+  // 열 연결에서 수입·지출 금액으로 지정한 칸은 제목이 별칭이 아니어도 센다 — ‘출금액’ + 별칭이 아닌 ‘맡긴돈’ 은 연결하지 않으면 지출 칸 하나뿐인 표(구분 글
+  // ‘입금’ 이 먼저 — 바탕 그대로), ‘맡긴돈’ 을 수입 금액으로 연결하면 통장 꼴(금액 칸 방향·확인 필요)이다.
+  const mappedCsv = `거래일자,거래구분,적요,출금액,맡긴돈${NL}2026-11-05,입금,카드 결제,9000,`;
+  const mappedParse = (mappingDelta) => parseFlexibleImportRecords(mappedCsv, HH, "user-x", { importYear: 2026, source: "my_import", ...(mappingDelta ? { mappingDelta } : {}) }).rows[0];
+  const unmappedRow = mappedParse(null);
+  ok(rowBrief(unmappedRow) === "income:9000:기타수입:false" && !conflictOf(unmappedRow), `A7 연결하지 않은 ‘맡긴돈’ 은 세지 않는다(바탕 그대로) (${rowBrief(unmappedRow)})`);
+  const mappedRow = mappedParse([{ section: 1, column_index: 4, field: "income" }]);
+  ok(rowBrief(mappedRow) === "expense:9000:기타지출:true" && conflictOf(mappedRow), `A7 열 연결로 수입 금액에 지정한 ‘맡긴돈’ + ‘출금액’ = 통장 꼴 (${rowBrief(mappedRow)} ${JSON.stringify(mappedRow?._import_warnings)})`);
+  await importFixture(async (fx) => {
+    const pv = await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-11", csv_text: `거래일자,거래구분,적요,승인금액,입금상태${NL}2026-11-05,수입,카드취소,10000,`, skip_duplicates: "1", date_basis_mode: "default" });
+    eq(previewPicks(pv.text).map((p) => `${p.type}:${p.amount}:${p.review ? "확인" : "-"}:${p.checked ? "체크" : "해제"}`).join(" "), "income:10000:확인:해제", "A7 미리보기: 승인금액 + 빈 ‘입금상태’ = 수입·확인 필요·기본 선택 안 함(바탕 그대로)");
+    ok(!pv.text.includes('id="importSignConvention"'), "A7 미리보기 위 부호 설명 없음(음수 행 없음)");
+  });
   ok(card.row?.type === "income" && !("typeConflict" in card), `A7 키 꼴 승인금액 하나는 예전처럼 구분 글 (${card.row?.type})`);
   await withClock("2026-11-20", () => fixture(async (fx) => {
     const admin = await adminCookieOf(fx);
     const res = await adminImport(fx, admin, `거래일자,거래구분,적요,승인금액${NL}2026-11-05,수입,카드취소,10000`);
     ok(res.status === 200 && res.body.inserted === 1 && !("held" in res.body), `A7 관리자 길: 승인금액 하나 + 수입·카드취소는 보류하지 않는다 (${JSON.stringify(res.body).slice(0, 160)})`);
     eq(res.added.map((r) => `${r.type}:${r.amount}`).join(" "), "income:10000", "A7 관리자 길도 예전처럼 수입으로 저장(이 판 처음 고침은 지출 10,000원)");
+    const status = await adminImport(fx, admin, `거래일자,거래구분,적요,승인금액,입금상태${NL}2026-11-06,수입,카드취소,10000,`);
+    ok(status.status === 200 && status.body.inserted === 1 && !("held" in status.body), `A7 관리자 길: 승인금액 + 빈 ‘입금상태’ 도 보류하지 않는다 (${JSON.stringify(status.body).slice(0, 160)})`);
+    eq(status.added.map((r) => `${r.type}:${r.amount}`).join(" "), "income:10000", "A7 관리자 길: 승인금액 + 빈 ‘입금상태’ 는 바탕처럼 수입으로 저장");
   }));
 });
 
@@ -305,6 +373,21 @@ await section("A8 여러 음수 행·칸 순서", async () => {
   // 금액 칸이 하나뿐인 표(정상 꼴)는 예전 그대로다.
   eq(shape(`날짜,구분,금액,내용${NL}2026-07-01,지출,-4500,커피${NL}2026-07-02,지출,-12000,점심`), "signed|expense:4500:카페/간식:false expense:12000:외식:false", "A8 한 금액 칸 + 지출 음수(구분 앞) = 예전 그대로");
   eq(shape(`날짜,금액,구분,내용${NL}2026-07-01,-4500,지출,커피${NL}2026-07-02,-12000,지출,점심`), "signed|expense:4500:카페/간식:false expense:12000:외식:false", "A8 한 금액 칸 + 지출 음수(구분 뒤) = 예전 그대로");
+  // (Codex 재검토 17) 금액 칸이 여럿인 행은 부호 추론과 행 해석이 같은 함수(수입 > 지출 > 금액)로 같은 칸을 본다 — ‘거래금액,입금액,출금액’ 에
+  // ‘-10000,-10000,(빈칸)’ 인 두 행은 세 칸의 여섯 차례 모두 보통 파일·수입 정정(지출) 둘·확인 필요다(예전: 거래금액이 앞이면 음수 = 지출 파일·수입 둘·기본 선택).
+  const perms = (list) => (list.length <= 1 ? [list] : list.flatMap((item, i) => perms([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [item, ...rest])));
+  const moneyTable = (order, values) => [`거래일자,적요,${order.join(",")}`, ...["2026-11-05", "2026-11-06"].map((date) => `${date},정정,${order.map((name) => values[name] ?? "").join(",")}`)].join(NL);
+  const CORRECTION = { 거래금액: "-10000", 입금액: "-10000", 출금액: "" };
+  const EXPECT_CORRECTION = "default|expense:10000:기타지출:true expense:10000:기타지출:true";
+  for (const order of perms(["거래금액", "입금액", "출금액"])) eq(shape(moneyTable(order, CORRECTION)), EXPECT_CORRECTION, `A8 ${order.join(",")} = ‘-10000,-10000,빈칸’ 두 행: 칸 차례와 상관없이 같다`);
+  for (const order of [["거래금액", "입금액"], ["입금액", "거래금액"]]) eq(shape(moneyTable(order, CORRECTION)), EXPECT_CORRECTION, `A8 출금 칸 없는 ${order.join(",")}`);
+  await importFixture(async (fx) => {
+    for (const order of [["거래금액", "입금액", "출금액"], ["입금액", "거래금액", "출금액"]]) {
+      const pv = await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-11", csv_text: moneyTable(order, CORRECTION), skip_duplicates: "1", date_basis_mode: "default" });
+      eq(previewPicks(pv.text).map((p) => `${p.type}:${p.amount}:${p.review ? "확인" : "-"}:${p.checked ? "체크" : "해제"}`).join(" "), "expense:10000:확인:해제 expense:10000:확인:해제", `A8 미리보기 ${order.join(",")}: 지출 둘·확인 필요·기본 선택 안 함`);
+      eq(text((pv.text.match(/<p class="notice" id="importSignConvention">[\s\S]*?<\/p>/) || [""])[0]), "부호 규칙: 음수 금액 2행은 수입 쪽이라 수입 취소·정정(지출)으로 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.", `A8 미리보기 ${order.join(",")}: 위 설명 = 행 판정`);
+    }
+  });
 });
 
 // (Codex 처음 검토 21) 미리보기 위 부호 설명은 행 판정과 맞는다 — 지출 쪽 음수 = 취소·환불(수입), 수입 쪽 음수 = 수입 취소·정정(지출).
@@ -323,6 +406,29 @@ await section("A9 미리보기 위 설명", async () => {
       const pv = await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-11", csv_text: csv, skip_duplicates: "1", date_basis_mode: "default" });
       eq(previewPicks(pv.text).map((p) => p.type).join(" "), rows, `A9 ${name}: 행 판정`);
       eq(notice(pv.text), sentence, `A9 ${name}: 위 설명 = 행 판정`);
+    }
+  });
+  // (Codex 재검토 21) 위 설명은 아래 표의 고를 수 있는 행에서만 센다 — 중복·날짜 오류로 빠진 음수 행은 세지 않고, 그런 행이 없으면 설명을 싣지 않는다.
+  await importFixture(async (fx) => {
+    const preview = (csv) => post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-11", csv_text: csv, skip_duplicates: "1", date_basis_mode: "default" });
+    const first = `거래일자,적요,출금액,입금액${NL}2026-11-05,급여 정정,,-10000`;
+    const pv1 = await preview(first);
+    const token = (pv1.text.match(/name="import_token" value="([^"]+)"/) || [, ""])[1];
+    const form = new URLSearchParams({ import_action: "commit", import_token: token, household_id: HH, month: "2026-11" });
+    form.append("selected_rows", "2"); form.append("row_type_2", "expense");
+    await post(fx, "/my/import", form);
+    ok(fx.db.transactions.some((r) => r.household_id === HH && r.transaction_date === "2026-11-05" && r.type === "expense" && r.amount === 10000), "A9 수입 정정 행(지출 10,000원)을 먼저 저장해 둔다");
+    const pick = (html) => previewPicks(html).map((p) => `${p.type}:${p.amount}:${p.checked ? "체크" : "해제"}`).join(" ");
+    for (const [name, csv, rows, sentence] of [
+      ["중복으로 빠진 수입 정정 행 + 정상 지출 8,000원", `${first}${NL}2026-11-06,편의점,8000,`, "expense:8000:체크", ""],
+      ["날짜 오류로 빠진 수입 정정 행 + 정상 지출 8,000원", `거래일자,적요,출금액,입금액${NL}2026-13-45,급여 정정,,-10000${NL}2026-11-06,편의점,8000,`, "expense:8000:체크", ""],
+      ["날짜 오류로 빠진 환불 행 + 정상 지출 8,000원", `거래일자,적요,출금액,입금액${NL}2026-13-45,카드 환불,-7000,${NL}2026-11-06,편의점,8000,`, "expense:8000:체크", ""],
+      ["환불 두 행 가운데 하나만 날짜 오류", `거래일자,적요,출금액,입금액${NL}2026-13-45,카드 환불,-7000,${NL}2026-11-07,카드 환불,-6000,`, "income:6000:해제", `부호 규칙: 음수 금액 1행은 취소·환불(수입)로${TAIL}`],
+      ["환불 행 + 중복으로 빠진 수입 정정 행", `${first}${NL}2026-11-08,카드 환불,-6000,`, "income:6000:해제", `부호 규칙: 음수 금액 1행은 취소·환불(수입)로${TAIL}`],
+    ]) {
+      const pv = await preview(csv);
+      eq(pick(pv.text), rows, `A9 ${name}: 고를 수 있는 행`);
+      eq(notice(pv.text), sentence, `A9 ${name}: 위 설명${sentence ? "" : " 없음"}`);
     }
   });
   // 위 설명은 아래 표의 행을 그 행의 안내 글로 센다 — 해석 결과는 바꾸지 않는다(부호 요약은 수입 정정 행이 있어도 예전 세 칸 그대로, 행 안내 글도 예전 글).
@@ -596,12 +702,16 @@ await section("B6 판이 달라도 바뀌는 칸이 없으면", async () => {
 
 // B7 (Codex 처음 검토 검사 지적) 판 견주기는 잠금 안에서 한다 — 부른 차례가 잠금 잡기 → 기존 행 읽기 → 잠금 풀기이고, 잠금 전에는 정기 항목을 읽지 않는다.
 // (두 창 장면은 요청을 차례로 보내므로, 이 순서를 보지 않으면 읽기·견주기를 잠금 밖으로 옮겨도 통과한다.)
+// (Codex 재검토 검사 지적) 두 저장 길이 같은 가계부 잠금 키를 쓰는지도 본다 — 잡기·풀기 RPC 본문의 p_key 가 모두 ‘household-settings-rmw:<가계부 id>’.
+// 키가 길마다 다르면 두 길의 저장이 서로를 막지 못한다(차례만 보면 통과한다).
 await section("B7 잠금 안에서 기존 행 읽기", async () => {
   const inLease = (label, calls) => {
     const claim = calls.findIndex((c) => c.method === "POST" && c.table === "rpc/accountbook_claim_operation");
     const read = calls.findIndex((c) => c.method === "GET" && c.table === "accountbook_recurring" && c.search.includes("id=eq.recurring-mgmt"));
     const release = calls.findIndex((c) => c.method === "POST" && c.table === "rpc/accountbook_release_operation");
     const readsBefore = calls.slice(0, Math.max(0, claim)).filter((c) => c.table.startsWith("accountbook_recurring")).length;
+    const keys = calls.filter((c) => c.method === "POST" && /^rpc\/accountbook_(claim|release)_operation$/.test(c.table)).map((c) => `${c.table.replace("rpc/accountbook_", "").replace("_operation", "")}:${JSON.parse(c.body || "{}").p_key}`).join(" ");
+    eq(keys, `claim:household-settings-rmw:${HH} release:household-settings-rmw:${HH}`, `${label}: 잠금 키(같은 가계부 키)`);
     ok(claim >= 0 && read > claim && release > read && readsBefore === 0, `${label}: 잠금 잡기 → 기존 행 읽기 → 잠금 풀기 (잡기 ${claim} · 읽기 ${read} · 풀기 ${release} · 잠금 전 정기 항목 읽기 ${readsBefore} · ${calls.map((c) => `${c.method} ${c.table}`).join(" > ").slice(0, 300)})`);
   };
   await recurringFixture(async (fx) => {
