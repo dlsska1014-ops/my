@@ -242,7 +242,7 @@ const FLAG_OFF_GOLDEN = {
   "backupFull": "200 d1366e86155132410582475b",
   "backupMonth": "200 1c66a6f59622ef86b9ab34ff",
   "candidate": "200 48422e08636a4474d2369f95",
-  "legacyErr": "200 c3aeec10e7e4691f7a2e764f",
+  "legacyErr": "200 d21b6cf8cf13d882d68f977e",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
   "apiBatch": "200 {\"ok\":true,\"updatedCount\":1}",
   "adminBulk": "303 /?legacy=1&month=2026-10&household_id=house-home&tab=transactions&msg=bulk_updated",

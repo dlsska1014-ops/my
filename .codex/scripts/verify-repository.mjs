@@ -499,7 +499,8 @@ function run(command, args, label) {
 // V22.9.152: 이름 번호·이름 명령·카카오 본인 확인 검사(validate-v229152-names-reauth)와 추적표 V152 항목이 더해지고, 예전 동작을 고정해 둔 검사 8개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 115,236 / 115,229 중 작은 값.
 // V22.9.153: 카카오 기록 해석·백업 검사(validate-v229153-kakao-parse·validate-v229153-backup)와 추적표 V153 항목이 더해지고, 예전 동작을 고정해 둔 검사 5개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 117,401 / 117,394 중 작은 값.
 // V22.9.154: 관리 화면·카카오톡 본인 확인 검사(validate-v229154-room-reauth·validate-v229154-admin-console)와 추적표 V154 항목이 더해지고, 예전 동작을 고정해 둔 검사 15개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 118,543 / 118,536 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 118536;
+// V22.9.155: 관리 홈·기록 관리 검사(validate-v229155-admin-home)와 추적표 V155 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 119,342 / 119,335 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 119335;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
