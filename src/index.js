@@ -16809,6 +16809,15 @@ async function handleAdminAddTransaction(request, env) {
   }
 }
 
+// V22.9.155 Codex 처음 검토(P1): 관리자 세션의 기록 하나 수정·삭제는 기록 행의 가계부로 처리해, 가계부 A 화면의 폼에 B 의 기록 id 가 들어가면(오래 열어 둔
+// 화면·손으로 만든 요청) B 의 기록을 고치거나 지웠다. 이제 폼의 숨은 household_id(서로 다른 값 여럿·빈 값은 안 됨)가 그 기록의 가계부와 같을 때만 한다.
+// 사용자 세션은 그대로다(그 기록의 가계부에서 본 역할로 판단). 거절하면 아무것도 쓰지 않는다.
+const ADMIN_RECORD_SCOPE_ERROR_V229155 = "이 기록은 지금 고른 가계부의 기록이 아니라 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+function adminRecordScopeMismatchV229155(form, targetRow) {
+  const ids = [...new Set(form.getAll("household_id").map((value) => String(value || "").trim()).filter(Boolean))];
+  return !targetRow || ids.length !== 1 || ids[0] !== String(targetRow.household_id || "");
+}
+
 async function handleAdminDeleteTransaction(request, env) {
   const wantsJson = wantsTransactionDeleteJson(request);
   const form = await request.formData();
@@ -16835,6 +16844,10 @@ async function handleAdminDeleteTransaction(request, env) {
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
+  }
+  if (access.admin && adminRecordScopeMismatchV229155(form, targetRow)) {
+    if (wantsJson) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: ADMIN_RECORD_SCOPE_ERROR_V229155 }), { err: ADMIN_RECORD_SCOPE_ERROR_V229155 }));
   }
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 지우지 못한다(소유자·관리자는 그대로).
   if (!isManager) {
@@ -16979,6 +16992,11 @@ async function handleAdminUpdateTransaction(request, env) {
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
+  }
+  if (access.admin && adminRecordScopeMismatchV229155(form, targetRow)) {
+    // 가계부 칸이 비면 예전 안내(아래 입력 확인과 같은 ‘가계부를 선택하세요.’)를 그대로 쓴다 — 거절하고 아무것도 쓰지 않는 것은 같다.
+    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
   }
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 고치지 못한다(소유자·관리자는 그대로).
   if (!isManager) {
@@ -21298,7 +21316,7 @@ async function handleAdminCsv(request, env, url) {
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   const householdId = url.searchParams.get("household_id") || "";
   // V22.9.155: 가계부를 고르지 않으면 모든 가계부의 기록을 내보내지 않는다 — 기록 관리의 가계부 고르기로 돌려보내 알린다.
-  if (!householdId.trim()) return redirectResponse(`${adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"))}&err=admin_csv_household_required`);
+  if (!householdId.trim()) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_csv_household_required" }));
   const type = url.searchParams.get("type") || "all";
   const date = url.searchParams.get("date") || "";
   const q = url.searchParams.get("q") || "";
@@ -22596,15 +22614,23 @@ function legacyDashboardErrorText(err = "") {
   return /^[a-z][a-z0-9_]*$/.test(value) ? formatMessage(value) : escapeHtml(value);
 }
 
+// 주소의 가계부 id: 앞뒤 빈칸을 빼고, uuid 꼴(대소문자 무관)이면 소문자로(DB 의 id 는 소문자 — 예전에는 대문자 주소가 ‘찾을 수 없어요’ 였다).
+function adminLedgerHouseholdParamV229155(raw) {
+  const value = String(raw ?? "").trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
+}
+
 async function renderServerDashboardHtml(env, url) {
   // V22.9.155: 가계부를 고르지 않았으면(household_id 없음) 모든 가계부를 합친 옛 화면을 그리지 않는다 — 탭이 없거나 overview 면 관리 홈,
   // 옛 탭이면 그 탭의 가계부 고르기(admin/admin-home-v229155.js). 아래는 늘 주소의 가계부 하나만 그린다.
-  if (!url.searchParams.get("household_id")) return renderAdminLedgerLandingV229155(env, url);
+  // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자) 고르기 갈래·읽기·견주기에 같이 쓴다 — 빈칸 하나는
+  // 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
+  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  if (!householdId) return renderAdminLedgerLandingV229155(env, url);
   const title = escapeHtml(appName(env));
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
+  const households = await fetchAdminHouseholds(env, [householdId]);
   const defaultHouseholdId = households[0]?.id || "";
-  const householdId = url.searchParams.get("household_id") || "";
   const type = url.searchParams.get("type") || "all";
   const requestedDate = String(url.searchParams.get("date") || "").trim();
   const date = isValidTransactionDateString(requestedDate) ? requestedDate : "";
@@ -22623,6 +22649,9 @@ async function renderServerDashboardHtml(env, url) {
   if (householdId && !selectedHousehold) return renderHouseholdNotFoundHtml({ env, requestedId: householdId, listHref: adminLedgerTabV229155(tab) ? adminLedgerTabHrefV229155(tab, "", url.searchParams.get("month")) : "/admin/households" });
   const activeHouseholdId = selectedHousehold?.id || "";
   const householdMembers = selectedHousehold ? await fetchHouseholdMembers(env, selectedHousehold.id) : [];
+  // 고정 머리의 종류는 가계부 상세와 같은 근거로 — id·이름으로 단톡방이 아니면 이어진 방 수를 센다(못 세면 0, Codex 처음 검토 P2).
+  const roomLinks = selectedHousehold && adminConsoleHouseholdKindV229154(selectedHousehold) !== "room"
+    ? Number(await adminConsoleRoomLinkCountV229154(env, selectedHousehold.id).catch(() => 0)) || 0 : 0;
   const needsDeepAnalytics = ["overview", "analysis", "partners", "premium"].includes(tab);
   const needsCalendarData = ["overview", "calendar", "premium"].includes(tab);
 
@@ -22699,7 +22728,7 @@ async function renderServerDashboardHtml(env, url) {
 </head><body class="desktopLedger tab-${escapeHtml(tab)}">${renderUnifiedNav(tab === "transactions" ? "records" : tab === "overview" ? "home" : tab, { month, householdId: householdValue, scope: "admin" })}${renderPcSidebar(tab, month, householdValue, selectedHousehold?.name || title)}<main class="wrap">
 <section class="hero"><div class="brand"><div class="logo">💸</div><div><h1>${tab === "transactions" ? "기록 관리" : title}</h1><div class="subtitle">통합 가계부 · ${escapeHtml(selectedHousehold?.name || "전체 가계부")}</div></div></div></section>
 ${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${legacyDashboardErrorText(err)}</div>` : ""}
-<section class="card filterCard"><form method="get" action="/" class="calmFilters"><input type="hidden" name="tab" value="${escapeHtml(tab)}"/><div class="filterTop">${adminLedgerFixedHouseholdV229155(selectedHousehold, tab, url.searchParams.get("month"))}<div class="field"><label>월 선택</label><input type="month" name="month" value="${escapeHtml(month)}"/></div><div class="field"><label>구분</label><select name="type"><option value="all"${type === "all" ? " selected" : ""}>전체</option><option value="expense"${type === "expense" ? " selected" : ""}>지출</option><option value="income"${type === "income" ? " selected" : ""}>수입</option></select></div><div class="field"><label>검색</label><input name="q" value="${escapeHtml(q)}" placeholder="예: 커피, 병원, 카드"/></div><div class="filterActions"><button type="submit">조회</button><a class="btn ghost" href="${escapeHtml(dashboardQuery("", householdValue, { tab }))}">초기화</a></div></div><div class="quickFilters"><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "all", group_by: groupBy }))}">전체 보기</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "expense", group_by: groupBy }))}">지출만</a><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "income", group_by: groupBy }))}">수입만</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, quality: "missing_any", group_by: groupBy }))}">정리 필요</a><a class="chip" href="${escapeHtml(csvHref)}">CSV 다운로드</a></div><details class="filterDetails"><summary>상세 조건 열기</summary><div class="filterMore"><div class="field"><label>날짜</label><input type="date" name="date" value="${escapeHtml(date)}"/></div><div class="field"><label>분류</label><select name="category"><option value="">분류 전체</option><option value="__missing"${categoryFilter === "__missing" ? " selected" : ""}>미분류만</option>${categoryOptions.map((c) => `<option value="${escapeHtml(c)}"${categoryFilter === c ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div><div class="field"><label>결제수단</label><select name="payment_method"><option value="">수단 전체</option><option value="__missing"${paymentFilter === "__missing" ? " selected" : ""}>수단 미입력만</option>${paymentOptions.map((p) => `<option value="${escapeHtml(p)}"${paymentFilter === p ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select></div><div class="field"><label>정리 상태</label><select name="quality">${renderQualityOptions(quality)}</select></div><div class="field"><label>묶어 보기</label><select name="group_by">${renderGroupOptions(groupBy)}</select></div><div class="filterActions"><button type="submit">적용</button></div></div></details></form>${selectedHousehold ? `<div class="quick"><a class="chip blue" href="/households?household_id=${escapeHtml(selectedHousehold.id)}">가계부·참여자 관리</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "analysis", type: "expense", group_by: "category" }))}">분석 확장</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "calendar", group_by: groupBy }))}">캘린더</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "partners", group_by: groupBy }))}">생활비 팁</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "premium", group_by: groupBy }))}">고급 분석</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">초대코드는 보안상 이 화면에 표시하지 않습니다. <b>가계부·참여자 관리</b>에서 필요한 때만 확인하세요.</p>` : `<div class="quick"><span class="chip blue">전체 가계부 보기</span><a class="chip hot" href="${escapeHtml(dashboardQuery(month, "", { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, "", { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="/ledger?all=1">기록 전체</a><a class="chip" href="/households">가계부·참여자</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">현재 모든 가계부의 기록을 합쳐 보고 있습니다. 새 기록은 가계부를 하나 고른 뒤 입력하세요.</p>`}</section>
+<section class="card filterCard"><form method="get" action="/" class="calmFilters"><input type="hidden" name="legacy" value="1"/><input type="hidden" name="tab" value="${escapeHtml(tab)}"/><div class="filterTop">${adminLedgerFixedHouseholdV229155(selectedHousehold, tab, url.searchParams.get("month"), roomLinks)}<div class="field"><label>월 선택</label><input type="month" name="month" value="${escapeHtml(month)}"/></div><div class="field"><label>구분</label><select name="type"><option value="all"${type === "all" ? " selected" : ""}>전체</option><option value="expense"${type === "expense" ? " selected" : ""}>지출</option><option value="income"${type === "income" ? " selected" : ""}>수입</option></select></div><div class="field"><label>검색</label><input name="q" value="${escapeHtml(q)}" placeholder="예: 커피, 병원, 카드"/></div><div class="filterActions"><button type="submit">조회</button><a class="btn ghost" href="${escapeHtml(dashboardQuery("", householdValue, { tab }))}">초기화</a></div></div><div class="quickFilters"><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "all", group_by: groupBy }))}">전체 보기</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "expense", group_by: groupBy }))}">지출만</a><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "income", group_by: groupBy }))}">수입만</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, quality: "missing_any", group_by: groupBy }))}">정리 필요</a><a class="chip" href="${escapeHtml(csvHref)}">CSV 다운로드</a></div><details class="filterDetails"><summary>상세 조건 열기</summary><div class="filterMore"><div class="field"><label>날짜</label><input type="date" name="date" value="${escapeHtml(date)}"/></div><div class="field"><label>분류</label><select name="category"><option value="">분류 전체</option><option value="__missing"${categoryFilter === "__missing" ? " selected" : ""}>미분류만</option>${categoryOptions.map((c) => `<option value="${escapeHtml(c)}"${categoryFilter === c ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div><div class="field"><label>결제수단</label><select name="payment_method"><option value="">수단 전체</option><option value="__missing"${paymentFilter === "__missing" ? " selected" : ""}>수단 미입력만</option>${paymentOptions.map((p) => `<option value="${escapeHtml(p)}"${paymentFilter === p ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select></div><div class="field"><label>정리 상태</label><select name="quality">${renderQualityOptions(quality)}</select></div><div class="field"><label>묶어 보기</label><select name="group_by">${renderGroupOptions(groupBy)}</select></div><div class="filterActions"><button type="submit">적용</button></div></div></details></form>${selectedHousehold ? `<div class="quick"><a class="chip blue" href="/households?household_id=${escapeHtml(selectedHousehold.id)}">가계부·참여자 관리</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "analysis", type: "expense", group_by: "category" }))}">분석 확장</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "calendar", group_by: groupBy }))}">캘린더</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "partners", group_by: groupBy }))}">생활비 팁</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "premium", group_by: groupBy }))}">고급 분석</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">초대코드는 보안상 이 화면에 표시하지 않습니다. <b>가계부·참여자 관리</b>에서 필요한 때만 확인하세요.</p>` : `<div class="quick"><span class="chip blue">전체 가계부 보기</span><a class="chip hot" href="${escapeHtml(dashboardQuery(month, "", { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, "", { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="/ledger?all=1">기록 전체</a><a class="chip" href="/households">가계부·참여자</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">현재 모든 가계부의 기록을 합쳐 보고 있습니다. 새 기록은 가계부를 하나 고른 뒤 입력하세요.</p>`}</section>
 <section class="portalQuick">
   <a class="portalAction primary" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}"><b>기록 관리</b><span>입력, 수정, 삭제, 일괄정리</span></a>
   <a class="portalAction" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "calendar", group_by: groupBy }))}"><b>달력 보기</b><span>날짜별 소비 확인</span></a>
@@ -23177,10 +23206,14 @@ async function handleAdminExportJson(request, env, url) {
   return backupJsonResponse(body, `accountbook_backup_${range === "all" ? `all-months${yearParam ? `_${yearParam}` : ""}` : month}_${scope}.json`);
 }
 
-async function selectAdminFileHousehold(env, url, month) {
-  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
-  const requested = url.searchParams.get("household_id");
-  const selected = requested === null ? households[0] : households.find((row) => row.id === requested);
+// V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않고 연 파일 화면(백업·가져오기 이력·복구 — target)은 예전에 가장 먼저 만든 가계부를 골라 그렸다.
+// 이제 그 화면의 가계부 고르기(관리 틀)를 그린다. 주소에 적힌 가계부가 없으면 예전처럼 ‘다시 선택’ 화면이다.
+async function selectAdminFileHousehold(env, url, month, target = "backup") {
+  const rawRequested = url.searchParams.get("household_id");
+  const requested = rawRequested === null ? "" : String(rawRequested).trim();
+  if (!requested) return { response: htmlResponse(await renderAdminLedgerChooserV229155(env, url, target)) };
+  const households = await fetchAdminHouseholds(env, [requested]);
+  const selected = households.find((row) => row.id === requested);
   if (selected) return { households, hid: selected.id, selectedHousehold: selected };
   if (requested) {
     const rows = await fetchRowsByPlainIds(env, "households", [requested], "id,name,created_at");
@@ -23196,7 +23229,7 @@ async function selectAdminFileHousehold(env, url, month) {
 async function handleBackupCenterPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month);
+  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month, "backup");
   if (response) return response;
   const rows = await fetchAdminRows(env, { month, householdId: hid, type: "all" });
   const members = hid ? await fetchHouseholdMembers(env, hid) : [];
@@ -24127,7 +24160,7 @@ function renderImportHistoryBatchRows(batches = []) {
 async function handleImportHistoryPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month);
+  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month, "import-history");
   if (response) return response;
   const rows = await fetchImportHistoryRows(env, { month, householdId: hid });
   const summary = summarizeImportHistory(rows);
@@ -24146,6 +24179,8 @@ async function handleImportHistoryCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   const householdId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않은 가져오기 이력 CSV 는 모든 가계부의 가져온 기록을 내보냈다 — 기록 CSV(/admin/csv)처럼 막고 그 화면의 고르기로.
+  if (!householdId) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_import_csv_household_required" }));
   let rows;
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
@@ -24209,7 +24244,7 @@ function renderRollbackSourceRows(bySource = {}) {
 async function handleRollbackCandidatePage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month);
+  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month, "rollback");
   if (response) return response;
   const sourceFilter = String(url.searchParams.get("source") || "").trim();
   let rows = await fetchImportHistoryRows(env, { month, householdId: hid });
@@ -30467,12 +30502,11 @@ function renderGuideTab({ month, household, origin = "", skillUrl = "" }) {
 function renderImportTab({ month, households = [], household, defaultHouseholdId = "", members = [] }) {
   const effectiveHouseholdId = household?.id || defaultHouseholdId || households[0]?.id || "";
   const selectedHousehold = households.find((h) => h.id === effectiveHouseholdId) || household || households[0] || null;
-  const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === effectiveHouseholdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "이름 없는 가계부")}</option>`).join("");
   const importSpenderOptions = renderSpenderOptions(members, "", "업로드 기본 지출자 선택");
   if (!households.length) {
     return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">업로드하려면 먼저 가계부가 필요합니다.</p><div class="onboardActions"><a href="/households">가계부 만들기</a></div></section>`;
   }
-  return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">업로드할 가계부를 먼저 선택한 뒤 파일을 올리세요. 선택값은 Supabase에 저장될 household_id로 사용됩니다.</p><div class="templateLinks"><a class="btn ghost" href="/admin/import/template.csv">CSV 양식 다운로드</a><a class="btn ghost" href="/admin/import/template.xls">엑셀 양식 다운로드</a></div></section><section class="card"><h3>1. 업로드 대상 가계부 선택</h3><form method="get" action="/" class="calmFilters" style="margin:0"><input type="hidden" name="legacy" value="1"/><input type="hidden" name="tab" value="import"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><div class="filterTop"><div class="field"><label>가계부</label><select id="importHouseholdSelect" name="household_id" onchange="this.form.submit()">${householdOptions}</select></div><div class="filterActions"><button type="submit">선택 적용</button><a class="btn ghost" href="/households">가계부·참여자</a></div></div></form><p class="muted" style="margin-top:10px">현재 업로드 대상: <b>${escapeHtml(selectedHousehold?.name || "선택 안 됨")}</b></p></section><section class="importGrid"><div class="card"><h3>2. 파일 업로드</h3><div class="formField"><label>업로드 기본 지출자</label><select id="importUserId">${importSpenderOptions}</select></div><div class="importDrop"><input id="importFile" type="file" accept=".csv,.txt,.tsv,.xls,.xlsx"/><div class="fileHint">CSV, TXT, TSV는 바로 분석합니다. XLS/XLSX는 브라우저에서 변환을 시도하며, 안 되면 엑셀에서 CSV로 저장 후 업로드하세요.</div></div><h3 style="margin-top:18px">또는 내용 붙여넣기</h3><textarea id="importText" class="importPaste" placeholder="엑셀에서 복사해 붙여넣거나, 자유 형식으로 입력하세요.&#10;예:&#10;2026-06-18,지출,12000,식비,점심,카드&#10;어제 병원 만오천원&#10;수입 300만원 급여"></textarea><div class="onboardActions"><button type="button" onclick="previewImportRows()">미리보기</button><button type="button" onclick="uploadImportRows()">업로드</button><button class="soft" type="button" onclick="clearImportRows()">비우기</button></div><div id="importStatus" class="importStatus" style="margin-top:12px">파일을 선택하거나 내용을 붙여넣은 뒤 미리보기를 누르세요.</div></div><div class="card"><h3>자동 분석 기준</h3><div class="mappingList"><div><b>날짜</b><br/>날짜, 일자, 거래일, 사용일, 승인일, date, 1/1/26</div><div><b>금액</b><br/>금액, 결제금액, 실지출, 지출, 수입, 출금, 입금</div><div><b>분류/내용</b><br/>분류, 카테고리, 내용, 메모, 적요, 사용처, 가맹점</div><div><b>결제수단</b><br/>카드, 현금, 계좌, 결제수단, payment</div></div><p class="muted">분류가 비어 있으면 기존 카카오 입력 분석 규칙으로 자동 분류합니다.</p></div></section><section class="card"><h3>업로드 미리보기</h3><div id="importPreview" class="importPreview"><div class="empty">아직 미리보기 데이터가 없습니다.</div></div></section><script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script><script>
+  return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">위 ‘가계부’ 칸의 가계부에 올립니다. 다른 가계부에 올리려면 그 칸의 ‘다른 가계부’ 를 누르세요.</p><div class="templateLinks"><a class="btn ghost" href="/admin/import/template.csv">CSV 양식 다운로드</a><a class="btn ghost" href="/admin/import/template.xls">엑셀 양식 다운로드</a></div></section><section class="card"><h3>1. 업로드 대상 가계부</h3><p class="muted" style="margin:0">현재 업로드 대상: <b id="importTargetName">${escapeHtml(selectedHousehold?.name || "선택 안 됨")}</b> — 위 ‘가계부’ 칸의 가계부예요.</p></section><section class="importGrid"><div class="card"><h3>2. 파일 업로드</h3><div class="formField"><label>업로드 기본 지출자</label><select id="importUserId">${importSpenderOptions}</select></div><div class="importDrop"><input id="importFile" type="file" accept=".csv,.txt,.tsv,.xls,.xlsx"/><div class="fileHint">CSV, TXT, TSV는 바로 분석합니다. XLS/XLSX는 브라우저에서 변환을 시도하며, 안 되면 엑셀에서 CSV로 저장 후 업로드하세요.</div></div><h3 style="margin-top:18px">또는 내용 붙여넣기</h3><textarea id="importText" class="importPaste" placeholder="엑셀에서 복사해 붙여넣거나, 자유 형식으로 입력하세요.&#10;예:&#10;2026-06-18,지출,12000,식비,점심,카드&#10;어제 병원 만오천원&#10;수입 300만원 급여"></textarea><div class="onboardActions"><button type="button" onclick="previewImportRows()">미리보기</button><button type="button" onclick="uploadImportRows()">업로드</button><button class="soft" type="button" onclick="clearImportRows()">비우기</button></div><div id="importStatus" class="importStatus" style="margin-top:12px">파일을 선택하거나 내용을 붙여넣은 뒤 미리보기를 누르세요.</div></div><div class="card"><h3>자동 분석 기준</h3><div class="mappingList"><div><b>날짜</b><br/>날짜, 일자, 거래일, 사용일, 승인일, date, 1/1/26</div><div><b>금액</b><br/>금액, 결제금액, 실지출, 지출, 수입, 출금, 입금</div><div><b>분류/내용</b><br/>분류, 카테고리, 내용, 메모, 적요, 사용처, 가맹점</div><div><b>결제수단</b><br/>카드, 현금, 계좌, 결제수단, payment</div></div><p class="muted">분류가 비어 있으면 기존 카카오 입력 분석 규칙으로 자동 분류합니다.</p></div></section><section class="card"><h3>업로드 미리보기</h3><div id="importPreview" class="importPreview"><div class="empty">아직 미리보기 데이터가 없습니다.</div></div></section><script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script><script>
 window.__IMPORT_HOUSEHOLD_ID__=${JSON.stringify(effectiveHouseholdId)};
 function setImportStatus(msg, cls){var el=document.getElementById('importStatus');if(!el)return;el.className='importStatus '+(cls||'');el.textContent=msg;}
 function clearImportRows(){document.getElementById('importText').value='';document.getElementById('importPreview').innerHTML='<div class="empty">아직 미리보기 데이터가 없습니다.</div>';setImportStatus('내용을 비웠습니다.','');}
@@ -74019,6 +74053,8 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   backup_budget: "한 요청의 저장소 호출 한도(50번) 안에서 기록을 끝까지 읽지 못해 CSV 를 만들지 않았어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
   // V22.9.155: 가계부를 고르지 않은 기록 CSV(/admin/csv)는 모든 가계부를 내보내지 않고 기록 관리의 가계부 고르기로 돌려보낸다.
   admin_csv_household_required: "기록 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 기록을 한꺼번에 내보내지 않아요.",
+  // V22.9.155 Codex 처음 검토: 가계부를 고르지 않은 가져오기 이력 CSV 도 막고 그 화면의 가계부 고르기로 돌려보낸다.
+  admin_import_csv_household_required: "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -74346,11 +74382,11 @@ async function handleAdminFindPostV229154(request) {
   try {
     const form = await request.formData();
     raw = adminConsoleCapV229154(form.get("q") || "");
-    forTab = adminLedgerTabV229155(form.get("for"));
+    forTab = adminChooserTargetV229155(form.get("for"));
   } catch (_) { raw = ""; forTab = ""; }
   const fromUrl = adminConsoleLooksLikeUrlV229154(raw);
   const safe = adminConsoleSafeQueryV229154(raw);
-  if (!safe && forTab) return redirectResponse(`${adminLedgerTabHrefV229155(forTab)}${fromUrl ? "&err=admin_find_url_no_id" : ""}`);
+  if (!safe && forTab) return redirectResponse(adminChooserHrefV229155(forTab, "", "", fromUrl ? { err: "admin_find_url_no_id" } : {}));
   if (!safe) return redirectResponse(fromUrl ? "/admin/find?err=admin_find_url_no_id" : "/admin/find");
   return redirectResponse(`/admin/find?q=${encodeURIComponent(safe)}${fromUrl ? "&from=url" : ""}${forTab ? `&for=${forTab}` : ""}`);
 }
@@ -74358,18 +74394,18 @@ async function handleAdminFindPostV229154(request) {
 async function handleAdminFindV229154(request, env, url) {
   const rawQ = adminConsoleCapV229154(url.searchParams.get("q") || "");
   // V22.9.155: for=<탭>(가계부 고르기에서 온 찾기) — 가계부 하나만 맞으면 상세 대신 그 탭으로, 여럿이면 결과 표의 가계부 링크가 그 탭으로 간다(사용자 결과는 그대로).
-  const forTab = adminLedgerTabV229155(url.searchParams.get("for"));
+  const forTab = adminChooserTargetV229155(url.searchParams.get("for"));
   const forPart = forTab ? `&for=${forTab}` : "";
   // GET 으로 온 주소 꼴 글(즐겨찾기·직접 친 주소)도 같은 규칙으로 줄인 주소로 다시 보낸다 — 원문은 이 화면에 그리지 않는다.
   if (adminConsoleLooksLikeUrlV229154(rawQ)) {
     const safe = adminConsoleSafeQueryV229154(rawQ);
-    if (!safe && forTab) return redirectResponse(`${adminLedgerTabHrefV229155(forTab)}&err=admin_find_url_no_id`);
+    if (!safe && forTab) return redirectResponse(adminChooserHrefV229155(forTab, "", "", { err: "admin_find_url_no_id" }));
     return redirectResponse(safe ? `/admin/find?q=${encodeURIComponent(safe)}&from=url${forPart}` : "/admin/find?err=admin_find_url_no_id");
   }
   const target = adminConsoleFindTargetsV229154(rawQ, { url: url.searchParams.get("from") === "url" });
   if (!target.q && forTab) {
     const err = String(url.searchParams.get("err") || "");
-    return redirectResponse(`${adminLedgerTabHrefV229155(forTab)}${/^[a-z0-9_]{1,60}$/.test(err) ? `&err=${err}` : ""}`);
+    return redirectResponse(adminChooserHrefV229155(forTab, "", "", { err }));
   }
   if (!target.q) {
     return htmlResponse(adminConsolePageV229154({ title: "찾기", active: "find", url, lead: "문의에 적힌 무엇이든 위 찾기 칸에 넣으세요.", body: `<section class="adcPanel"><h2>이렇게 찾을 수 있어요</h2>${ADMIN_CONSOLE_FIND_HELP_V229154}</section><p><a class="adcBtn" href="/admin/households">최근 가계부 보기</a> <a class="adcBtn" href="/admin/users">최근 사용자 보기</a></p>` }));
@@ -74422,7 +74458,7 @@ async function handleAdminFindV229154(request, env, url) {
   if (settled.some((item) => item.status === "rejected")) notes.push("일부 찾기를 읽지 못했어요. 결과가 빠졌을 수 있어요.");
   const total = households.size + users.size;
   if (total === 1 && !notes.length) {
-    if (households.size && forTab) return redirectResponse(adminLedgerTabHrefV229155(forTab, [...households.keys()][0]));
+    if (households.size && forTab) return redirectResponse(adminChooserHrefV229155(forTab, [...households.keys()][0]));
     if (households.size) return redirectResponse(`/admin/households/${encodeURIComponent([...households.keys()][0])}`);
     return redirectResponse(`/admin/users/${encodeURIComponent([...users.keys()][0])}`);
   }
@@ -74435,8 +74471,8 @@ async function handleAdminFindV229154(request, env, url) {
     try { memberInfo = await adminConsolePageMembersV229154(env, householdList); } catch (_) { memberInfo = {}; }
   }
   const how = [target.url ? "주소" : "", target.ids.length ? "id" : "", range ? "id 앞자리" : "", target.member ? "회원 번호" : "", target.invite ? "초대코드" : "", target.login ? "로그인 이름" : "", target.name ? "이름" : ""].filter(Boolean).join("·");
-  const forNote = forTab ? `<div class="adcNotice adcInfo" role="status">가계부를 누르면 그 가계부의 ‘${escapeHtml(ADMIN_LEDGER_TABS_V229155[forTab])}’ 화면으로 가요.</div>` : "";
-  const householdExtra = forTab ? { ...memberInfo, hrefOf: (id) => adminLedgerTabHrefV229155(forTab, id) } : memberInfo;
+  const forNote = forTab ? `<div class="adcNotice adcInfo" role="status">가계부를 누르면 그 가계부의 ‘${escapeHtml(adminChooserLabelV229155(forTab))}’ 화면으로 가요.</div>` : "";
+  const householdExtra = forTab ? { ...memberInfo, hrefOf: (id) => adminChooserHrefV229155(forTab, id) } : memberInfo;
   const body = `${notes.map((note) => `<div class="adcNotice adcErr" role="alert">${escapeHtml(note)}</div>`).join("")}${forNote}`
     + `<section class="adcPanel"><h2>가계부 ${households.size}곳</h2>${adminConsoleHouseholdTableV229154(householdList, householdExtra)}${households.size >= 20 ? `<p class="adcMuted">많이 맞아서 앞 20곳만 보여요. 더 길게 적거나 <a href="/admin/households?name=${encodeURIComponent(target.name)}">가계부 목록에서 거르세요</a>.</p>` : ""}</section>`
     + `<section class="adcPanel"><h2>사용자 ${users.size}명</h2>${adminConsoleUserTableV229154(userList, codes)}</section>`
@@ -75679,7 +75715,7 @@ function adminConsoleLoginReturnUrlV229154(url) {
     }
     code("err");
     // V22.9.155: 가계부 고르기에서 온 찾기의 탭(허용 목록만).
-    put("for", adminLedgerTabV229155(read("for")));
+    put("for", adminChooserTargetV229155(read("for")));
   } else if (path === "/admin/households") {
     put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
     const name = read("name");
@@ -75743,7 +75779,18 @@ async function routeAdminConsoleV229154(request, env, url) {
     rememberOpsEvent({ kind: "admin_console_origin_blocked", severity: "warn", path: opsEventPathV229154(path), method, detail: "admin console post without same-origin proof" });
     return csrfRejectedResponse(url, request);
   }
-  if (!(await verifyAdminSession(request, env))) return isGet ? redirectResponse(adminLoginLocation(adminConsoleLoginReturnUrlV229154(url))) : redirectResponse("/admin-view");
+  if (!(await verifyAdminSession(request, env))) {
+    if (isGet) return redirectResponse(adminLoginLocation(adminConsoleLoginReturnUrlV229154(url)));
+    // V22.9.155 Codex 처음 검토(P2): 가계부 고르기를 열어 둔 사이 세션이 끝나 찾기를 보내면, 로그인 뒤 그 화면의 고르기로 돌아오게 한다
+    // (찾던 글은 복귀 주소에 싣지 않는다 — for 는 허용 목록만).
+    if (path === "/admin/find") {
+      let forTab = "";
+      try { forTab = adminChooserTargetV229155((await request.formData()).get("for")); } catch (_) { forTab = ""; }
+      // adminLoginLocation 은 URL 객체를 받는다(pathname·search) — 고르기 주소를 이 요청의 출처로 풀어 넘긴다.
+      if (forTab) return redirectResponse(adminLoginLocation(new URL(adminChooserHrefV229155(forTab), url)));
+    }
+    return redirectResponse("/admin-view");
+  }
   if (isGet) {
     if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
     if (path === "/admin/households") {
@@ -75787,6 +75834,13 @@ const ADMIN_LEDGER_TABS_V229155 = {
   transactions: "기록 관리", calendar: "달력", analysis: "분석", cleanup: "정리",
   import: "파일", guide: "가이드", premium: "스마트", partners: "생활비 팁",
 };
+// Codex 처음 검토(P1): 가계부를 고르지 않고 연 백업·가져오기 이력·복구 화면은 가장 먼저 만든 가계부를 골라 그렸다 — 이 셋도 가계부 고르기를 먼저 그린다.
+// 키 = 관리 메뉴의 쪽 이름(web/admin-console-nav-v229154.js), path = 그 화면 주소(가계부는 household_id 로 받는다).
+const ADMIN_FILE_TARGETS_V229155 = {
+  backup: { label: "백업", path: "/backup" },
+  "import-history": { label: "가져오기 이력", path: "/backup/import-history" },
+  rollback: { label: "복구", path: "/backup/rollback-candidates" },
+};
 const ADMIN_HOME_RECENT_LIMIT_V229155 = 10;
 const ADMIN_HOME_LOG_LIMIT_V229155 = 10;
 
@@ -75829,14 +75883,47 @@ function adminLedgerTabV229155(value = "") {
   return Object.hasOwn(ADMIN_LEDGER_TABS_V229155, key) ? key : "";
 }
 
+// 알림 코드(msg·err)는 소문자·숫자·밑줄 꼴만 잇는다.
+function adminChooserNoticeParamsV229155(params, extra = {}) {
+  for (const key of ["msg", "err"]) {
+    const value = String(extra?.[key] || "");
+    if (/^[a-z0-9_]{1,60}$/.test(value)) params.set(key, value);
+  }
+}
+
 // 옛 탭 주소. 가계부 id 가 없으면 그 탭의 가계부 고르기다. month 는 꼴이 맞을 때만 잇는다.
-function adminLedgerTabHrefV229155(tab = "", householdId = "", month = "") {
+function adminLedgerTabHrefV229155(tab = "", householdId = "", month = "", extra = {}) {
   const params = new URLSearchParams();
   params.set("legacy", "1");
   params.set("tab", adminLedgerTabV229155(tab) || "transactions");
   if (householdId) params.set("household_id", String(householdId));
   if (validMonth(month)) params.set("month", String(month));
+  adminChooserNoticeParamsV229155(params, extra);
   return `/?${params.toString()}`;
+}
+
+// 가계부 고르기가 받는 대상 = 옛 탭 여덟 + 파일 화면 셋(찾기의 for 값도 이것만 받는다).
+function adminChooserTargetV229155(value = "") {
+  const key = String(value ?? "").trim();
+  return adminLedgerTabV229155(key) || (Object.hasOwn(ADMIN_FILE_TARGETS_V229155, key) ? key : "");
+}
+
+function adminChooserLabelV229155(target = "") {
+  const key = adminChooserTargetV229155(target);
+  if (!key) return "";
+  return Object.hasOwn(ADMIN_FILE_TARGETS_V229155, key) ? ADMIN_FILE_TARGETS_V229155[key].label : ADMIN_LEDGER_TABS_V229155[key];
+}
+
+// 대상 화면 주소. 가계부 id 가 없으면 그 화면의 가계부 고르기다(옛 탭은 /?legacy=1&tab=…, 파일 화면은 그 주소 그대로).
+function adminChooserHrefV229155(target = "", householdId = "", month = "", extra = {}) {
+  const key = adminChooserTargetV229155(target);
+  if (!key || !Object.hasOwn(ADMIN_FILE_TARGETS_V229155, key)) return adminLedgerTabHrefV229155(key || "transactions", householdId, month, extra);
+  const params = new URLSearchParams();
+  if (householdId) params.set("household_id", String(householdId));
+  if (validMonth(month)) params.set("month", String(month));
+  adminChooserNoticeParamsV229155(params, extra);
+  const qs = params.toString();
+  return qs ? `${ADMIN_FILE_TARGETS_V229155[key].path}?${qs}` : ADMIN_FILE_TARGETS_V229155[key].path;
 }
 
 // 가계부를 고르지 않은 /?legacy=1·/admin-view: 옛 탭이면 그 탭의 가계부 고르기, 아니면(탭 없음·overview·모르는 값) 관리 홈.
@@ -75867,23 +75954,24 @@ function adminHomeRecentTableV229155(recent, hrefOf = null) {
 }
 
 // 모든 가계부의 처리 기록 최근 10줄(넣은 시각 순, 새것부터). 키에서 가계부 id 를 떼어 낸다. 못 읽으면 null.
+// Codex 처음 검토(P2): LIKE 의 밑줄(_)은 아무 한 글자라 비슷한 이름의 설정 줄도 걸렸다 — 밑줄은 글자 그대로(\_) 찾고, 키 꼴이 쓰는 쪽
+// (admin_log_v229154:<가계부 id>:<시각 17자리>-<임의 8자리>, admin-console-v229154.js adminConsoleLogV229154)과 다른 줄은 그리지 않는다.
 async function adminHomeReadLogsV229155(env) {
   const prefix = ADMIN_CONSOLE_LOG_PREFIX_V229154;
   try {
-    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}*`)}&select=key,value,updated_at&order=updated_at.desc,key.desc&limit=${ADMIN_HOME_LOG_LIMIT_V229155}`, { method: "GET" });
-    return safeArray(rows).slice(0, ADMIN_HOME_LOG_LIMIT_V229155).map((row) => {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix.replace(/_/g, "\\_")}*`)}&select=key,value,updated_at&order=updated_at.desc,key.desc&limit=${ADMIN_HOME_LOG_LIMIT_V229155}`, { method: "GET" });
+    return safeArray(rows).slice(0, ADMIN_HOME_LOG_LIMIT_V229155).flatMap((row) => {
       const key = String(row?.key || "");
-      const rest = key.startsWith(prefix) ? key.slice(prefix.length) : "";
-      const cut = rest.indexOf(":");
-      const householdId = cut > 0 ? rest.slice(0, cut) : "";
+      const match = key.startsWith(prefix) ? /^([^:]+):(\d{17})-([0-9a-f]{8})$/.exec(key.slice(prefix.length)) : null;
+      if (!match || !ADMIN_CONSOLE_ID_RE_V229154.test(match[1])) return [];
       let value = {};
       try { value = typeof row?.value === "string" ? JSON.parse(row.value) : (row?.value || {}); } catch (_) { value = {}; }
       if (!value || typeof value !== "object") value = {};
-      return {
-        householdId: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) ? householdId : "",
+      return [{
+        householdId: match[1],
         at: String(value.at || row?.updated_at || ""), action: String(value.action || ""),
         target: String(value.target || ""), role: String(value.role || ""),
-      };
+      }];
     });
   } catch (_) {
     return null;
@@ -75906,13 +75994,16 @@ function adminHomeLogTableV229155(logs) {
 
 // 사용자가 단톡방·오픈채팅방 가계부를 직접 지우거나 넘기려 할 때 보낼 말(사용자 화면·명령 이름 그대로 — auth/room-reauth.js·my/households-lifecycle.js·
 // my/members-page.js·kakao/simple-commands.js isLinkCommand).
+// Codex 처음 검토(P2): 영구 삭제·소유자 양도 단추는 그 가계부의 소유자에게만 보이고(관리자·구성원에게는 없다), 양도는 넘겨받을 사람(관리자·구성원)의
+// 카드에서 본인 확인을 먼저 해야 ‘소유자 양도’ 단추가 열린다 — 첫 줄에 소유자 조건, 2·5번에 그 순서를 적는다.
 const ADMIN_HOME_SELF_SCRIPT_V229155 = [
-  "그 단톡방(오픈채팅방)에서 이렇게 해 주세요.",
+  "가계부를 지우거나 소유자를 넘기는 일은 그 가계부의 소유자만 할 수 있어요. 소유자가 그 단톡방(오픈채팅방)에서 이렇게 해 주세요.",
   "1. 방에 ‘@말해가계부 웹가계부’ 를 보내고, 답에 나온 [웹 가계부 열기] 를 눌러요.",
-  "2. 지우려면 ‘설정 → 가계부 전환·추가’ 의 ‘가계부 영구 삭제’, 소유자를 넘기려면 ‘함께 → 참여자·초대’ 의 ‘소유자 양도’ 로 가요.",
-  "3. ‘카카오톡에서 본인 확인’ 을 누르면 6자리 번호가 나와요.",
+  "2. 지우려면 ‘설정 → 가계부 전환·추가’ 에서 그 가계부의 관리를 열고 맨 아래 ‘가계부 영구 삭제’ 로 가요. 소유자를 넘기려면 ‘함께 → 참여자·초대’ 에서 넘겨받을 사람(관리자나 구성원)의 카드로 가요.",
+  "3. 그곳의 ‘카카오톡에서 본인 확인’ 을 누르면 6자리 번호가 나와요.",
   "4. 같은 방에 ‘@말해가계부 본인확인 123456’ 처럼 받은 번호를 보내요. 오픈채팅방 계정은 1:1 채팅 계정과 달라서, 오픈채팅방에서만 기록했다면 그 오픈채팅방에서 보내야 해요.",
-  "5. 웹 화면으로 돌아와 [보냈어요 — 확인] 을 누르고 5분 안에 삭제(또는 양도)를 마쳐요.",
+  "5. 웹 화면으로 돌아와 [보냈어요 — 확인] 을 누르고, 5분 안에 가계부 이름을 그대로 적어 삭제하거나 그 카드의 ‘소유자 양도’ 를 눌러요.",
+  "소유자가 아니면 이 단추들이 보이지 않아요. 소유자에게 부탁하거나, 가계부 주소를 보내 주시면 저희가 처리해 드려요.",
 ].join("\n");
 
 function adminHomeFaqHtmlV229155() {
@@ -75928,8 +76019,8 @@ function adminHomeFaqHtmlV229155() {
     ], [["/admin/find", "찾기"], ["/admin/households", "최근 가계부"]])
     + card("adhFaqOwner", "소유자를 바꿔 주세요", [
       "찾기로 가계부 상세를 열어요.",
-      "새 소유자가 이미 참여 중이면 ‘소유자 바꾸기’ 에서 골라요. 전 소유자는 관리자가 돼요.",
-      "아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
+      "새 소유자가 이미 참여 중이고 ‘소유자 바꾸기’ 목록에 보이면 거기서 골라요(목록은 참여자 앞 100명 가운데 고를 수 있는 사람만). 전 소유자는 관리자가 돼요.",
+      "목록에 보이지 않거나 아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
     ], [["/admin/find", "찾기"], ["/admin/users", "사용자·회원 번호"]])
     + card("adhFaqSelf", "단톡방·오픈채팅 가계부를 직접 지우거나 넘기고 싶어요", [
       "아래 글을 눌러 고른 뒤 복사해 보내 주세요.",
@@ -75962,32 +76053,36 @@ async function renderAdminHomeV229155(env, url) {
     + stat("all-households", "전체 가계부", allHouseholds, "곳") + stat("all-users", "전체 사용자", allUsers, "명")
     + `</div><p class="adcMuted">새 가계부·새 사용자는 오늘 0시(한국 시간)부터 만든 수예요.</p></section>`
     + `<section class="adcPanel" id="adhRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent)}<p class="adcInline"><a class="adcBtn" href="/admin/households">가계부 전체 보기</a></p></section>`
-    + `<section class="adcPanel" id="adhLogs"><h2>최근 처리 기록</h2>${adminHomeLogTableV229155(logs)}<p class="adcMuted">관리자가 모든 가계부에 한 일(이름 바꾸기·소유자 바꾸기·사람 넣기·역할·내보내기)의 최근 ${ADMIN_HOME_LOG_LIMIT_V229155}줄이에요. 지운 가계부의 줄은 함께 지워져 보이지 않아요.</p></section>`
+    + `<section class="adcPanel" id="adhLogs"><h2>최근 처리 기록</h2>${adminHomeLogTableV229155(logs)}<p class="adcMuted">관리자가 모든 가계부에 한 일(이름 바꾸기·소유자 바꾸기·사람 넣기·역할·내보내기)의 최근 ${ADMIN_HOME_LOG_LIMIT_V229155}줄이에요. 가계부를 지우면 그 가계부의 줄도 함께 지워요 — 정리하지 못한 줄이 남으면 그 줄의 가계부 링크에서 ‘남은 처리 기록 지우기’ 로 지울 수 있어요.</p></section>`
     + `<section class="adcPanel" id="adhOps"><h2>운영</h2><p class="adcInline"><a class="adcBtn" href="/ops-dashboard">운영 대시보드</a><a class="adcBtn" href="/ops-monitor">관제</a><a class="adcBtn" href="/skill-ops">스킬 운영</a><a class="adcBtn" href="/deployment-check">배포 점검</a></p>`
     + `<p class="adcMuted">지금 판: <span class="adcMono" id="adhVersion">${escapeHtml(APP_VERSION)}</span></p></section>`;
   return adminConsolePageV229154({ title: "관리 홈", active: "home", url, head: ADMIN_HOME_STYLE_V229155, lead: "문의를 처리할 때 자주 쓰는 순서와 오늘 숫자예요. 사용자가 보낸 주소·회원 번호는 맨 위 찾기 칸에 그대로 넣으세요.", body });
 }
 
-// 가계부를 고르지 않은 옛 탭: 모든 가계부를 합친 표·분석·일괄 수정 대신 가계부를 먼저 고르게 한다(기록 표·일괄·빠른 기록 폼 없음).
-async function renderAdminLedgerChooserV229155(env, url, tab) {
-  const title = ADMIN_LEDGER_TABS_V229155[tab];
+// 가계부를 고르지 않은 옛 탭·파일 화면(백업·가져오기 이력·복구): 모든 가계부를 합친 표·분석·일괄 수정이나 가장 먼저 만든 가계부 대신 가계부를 먼저 고르게 한다
+// (기록 표·일괄·빠른 기록 폼 없음). target = 옛 탭 이름 또는 파일 화면 키(adminChooserTargetV229155).
+async function renderAdminLedgerChooserV229155(env, url, target) {
+  const tab = adminChooserTargetV229155(target) || "transactions";
+  const file = Object.hasOwn(ADMIN_FILE_TARGETS_V229155, tab) ? ADMIN_FILE_TARGETS_V229155[tab] : null;
+  const title = adminChooserLabelV229155(tab);
   const month = validMonth(url.searchParams.get("month")) || "";
-  const recent = await adminHomeRecentHouseholdsV229155(env, url.pathname === "/admin-view" ? "/admin-view" : "/");
+  const recent = await adminHomeRecentHouseholdsV229155(env, file ? file.path : url.pathname === "/admin-view" ? "/admin-view" : "/");
   const body = `<section class="adcPanel" id="adlChooserFind"><h2>찾아서 고르기</h2>`
     + `<form class="adcFilters" method="post" action="/admin/find" role="search"><input type="hidden" name="for" value="${escapeHtml(tab)}"/>`
     + `<label>주소·가계부 id·회원 번호·이름<input type="search" name="q" autocomplete="off" placeholder="사용자가 보낸 주소를 붙여 넣어도 돼요"/></label>`
     + `<button class="adcBtn primary" type="submit">찾기</button></form><p class="adcMuted">한 곳만 맞으면 그 가계부의 이 화면으로 바로 가요.</p></section>`
-    + `<section class="adcPanel" id="adlChooserRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent, (id) => adminLedgerTabHrefV229155(tab, id, month))}`
-    + `<p class="adcMuted">가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요.</p></section>`;
+    + `<section class="adcPanel" id="adlChooserRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent, (id) => adminChooserHrefV229155(tab, id, month))}`
+    + `<p class="adcMuted">${file ? "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요." : "가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요."}</p></section>`;
   // 메뉴의 지금 쪽은 가계부를 고른 뒤의 같은 탭 화면과 같게(옛 화면이 넘기는 이름 — transactions 는 기록 관리, 나머지는 관리 메뉴의 별칭 규칙).
   return adminConsolePageV229154({ title, active: tab === "transactions" ? "ledger" : tab, url, head: ADMIN_HOME_STYLE_V229155, lead: "어느 가계부를 볼지 먼저 고르세요. 모든 가계부를 한꺼번에 보거나 고치지 않아요.", body });
 }
 
 // 가계부를 고른 옛 화면의 거르기 칸 첫 자리: 고른 가계부(이름·종류·id 앞자리)와 ‘가계부 상세’·‘다른 가계부’(같은 탭의 고르기, 홈 탭이면 가계부 목록).
 // 숨은 칸으로 household_id 를 그대로 보낸다(월·구분·검색 거르기는 그대로). month 는 주소에 적힌 달만 잇는다(기본값인 이번 달은 잇지 않는다).
-function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "") {
+// roomLinks = 이 가계부에 이어진 단톡방 수(가계부 상세와 같은 근거 — 셀 수 없으면 0, Codex 처음 검토 P2).
+function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "", roomLinks = 0) {
   const id = String(household?.id || "");
-  const kind = adminConsoleHouseholdKindV229154(household);
+  const kind = adminConsoleHouseholdKindV229154(household, roomLinks);
   const name = String(household?.name || "").trim() || "이름 없음";
   const chooserTab = adminLedgerTabV229155(tab);
   const other = chooserTab ? adminLedgerTabHrefV229155(chooserTab, "", month) : "/admin/households";

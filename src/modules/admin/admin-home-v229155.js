@@ -27,6 +27,13 @@ const ADMIN_LEDGER_TABS_V229155 = {
   transactions: "기록 관리", calendar: "달력", analysis: "분석", cleanup: "정리",
   import: "파일", guide: "가이드", premium: "스마트", partners: "생활비 팁",
 };
+// Codex 처음 검토(P1): 가계부를 고르지 않고 연 백업·가져오기 이력·복구 화면은 가장 먼저 만든 가계부를 골라 그렸다 — 이 셋도 가계부 고르기를 먼저 그린다.
+// 키 = 관리 메뉴의 쪽 이름(web/admin-console-nav-v229154.js), path = 그 화면 주소(가계부는 household_id 로 받는다).
+const ADMIN_FILE_TARGETS_V229155 = {
+  backup: { label: "백업", path: "/backup" },
+  "import-history": { label: "가져오기 이력", path: "/backup/import-history" },
+  rollback: { label: "복구", path: "/backup/rollback-candidates" },
+};
 const ADMIN_HOME_RECENT_LIMIT_V229155 = 10;
 const ADMIN_HOME_LOG_LIMIT_V229155 = 10;
 
@@ -69,14 +76,47 @@ function adminLedgerTabV229155(value = "") {
   return Object.hasOwn(ADMIN_LEDGER_TABS_V229155, key) ? key : "";
 }
 
+// 알림 코드(msg·err)는 소문자·숫자·밑줄 꼴만 잇는다.
+function adminChooserNoticeParamsV229155(params, extra = {}) {
+  for (const key of ["msg", "err"]) {
+    const value = String(extra?.[key] || "");
+    if (/^[a-z0-9_]{1,60}$/.test(value)) params.set(key, value);
+  }
+}
+
 // 옛 탭 주소. 가계부 id 가 없으면 그 탭의 가계부 고르기다. month 는 꼴이 맞을 때만 잇는다.
-function adminLedgerTabHrefV229155(tab = "", householdId = "", month = "") {
+function adminLedgerTabHrefV229155(tab = "", householdId = "", month = "", extra = {}) {
   const params = new URLSearchParams();
   params.set("legacy", "1");
   params.set("tab", adminLedgerTabV229155(tab) || "transactions");
   if (householdId) params.set("household_id", String(householdId));
   if (validMonth(month)) params.set("month", String(month));
+  adminChooserNoticeParamsV229155(params, extra);
   return `/?${params.toString()}`;
+}
+
+// 가계부 고르기가 받는 대상 = 옛 탭 여덟 + 파일 화면 셋(찾기의 for 값도 이것만 받는다).
+function adminChooserTargetV229155(value = "") {
+  const key = String(value ?? "").trim();
+  return adminLedgerTabV229155(key) || (Object.hasOwn(ADMIN_FILE_TARGETS_V229155, key) ? key : "");
+}
+
+function adminChooserLabelV229155(target = "") {
+  const key = adminChooserTargetV229155(target);
+  if (!key) return "";
+  return Object.hasOwn(ADMIN_FILE_TARGETS_V229155, key) ? ADMIN_FILE_TARGETS_V229155[key].label : ADMIN_LEDGER_TABS_V229155[key];
+}
+
+// 대상 화면 주소. 가계부 id 가 없으면 그 화면의 가계부 고르기다(옛 탭은 /?legacy=1&tab=…, 파일 화면은 그 주소 그대로).
+function adminChooserHrefV229155(target = "", householdId = "", month = "", extra = {}) {
+  const key = adminChooserTargetV229155(target);
+  if (!key || !Object.hasOwn(ADMIN_FILE_TARGETS_V229155, key)) return adminLedgerTabHrefV229155(key || "transactions", householdId, month, extra);
+  const params = new URLSearchParams();
+  if (householdId) params.set("household_id", String(householdId));
+  if (validMonth(month)) params.set("month", String(month));
+  adminChooserNoticeParamsV229155(params, extra);
+  const qs = params.toString();
+  return qs ? `${ADMIN_FILE_TARGETS_V229155[key].path}?${qs}` : ADMIN_FILE_TARGETS_V229155[key].path;
 }
 
 // 가계부를 고르지 않은 /?legacy=1·/admin-view: 옛 탭이면 그 탭의 가계부 고르기, 아니면(탭 없음·overview·모르는 값) 관리 홈.
@@ -107,23 +147,24 @@ function adminHomeRecentTableV229155(recent, hrefOf = null) {
 }
 
 // 모든 가계부의 처리 기록 최근 10줄(넣은 시각 순, 새것부터). 키에서 가계부 id 를 떼어 낸다. 못 읽으면 null.
+// Codex 처음 검토(P2): LIKE 의 밑줄(_)은 아무 한 글자라 비슷한 이름의 설정 줄도 걸렸다 — 밑줄은 글자 그대로(\_) 찾고, 키 꼴이 쓰는 쪽
+// (admin_log_v229154:<가계부 id>:<시각 17자리>-<임의 8자리>, admin-console-v229154.js adminConsoleLogV229154)과 다른 줄은 그리지 않는다.
 async function adminHomeReadLogsV229155(env) {
   const prefix = ADMIN_CONSOLE_LOG_PREFIX_V229154;
   try {
-    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}*`)}&select=key,value,updated_at&order=updated_at.desc,key.desc&limit=${ADMIN_HOME_LOG_LIMIT_V229155}`, { method: "GET" });
-    return safeArray(rows).slice(0, ADMIN_HOME_LOG_LIMIT_V229155).map((row) => {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix.replace(/_/g, "\\_")}*`)}&select=key,value,updated_at&order=updated_at.desc,key.desc&limit=${ADMIN_HOME_LOG_LIMIT_V229155}`, { method: "GET" });
+    return safeArray(rows).slice(0, ADMIN_HOME_LOG_LIMIT_V229155).flatMap((row) => {
       const key = String(row?.key || "");
-      const rest = key.startsWith(prefix) ? key.slice(prefix.length) : "";
-      const cut = rest.indexOf(":");
-      const householdId = cut > 0 ? rest.slice(0, cut) : "";
+      const match = key.startsWith(prefix) ? /^([^:]+):(\d{17})-([0-9a-f]{8})$/.exec(key.slice(prefix.length)) : null;
+      if (!match || !ADMIN_CONSOLE_ID_RE_V229154.test(match[1])) return [];
       let value = {};
       try { value = typeof row?.value === "string" ? JSON.parse(row.value) : (row?.value || {}); } catch (_) { value = {}; }
       if (!value || typeof value !== "object") value = {};
-      return {
-        householdId: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) ? householdId : "",
+      return [{
+        householdId: match[1],
         at: String(value.at || row?.updated_at || ""), action: String(value.action || ""),
         target: String(value.target || ""), role: String(value.role || ""),
-      };
+      }];
     });
   } catch (_) {
     return null;
@@ -146,13 +187,16 @@ function adminHomeLogTableV229155(logs) {
 
 // 사용자가 단톡방·오픈채팅방 가계부를 직접 지우거나 넘기려 할 때 보낼 말(사용자 화면·명령 이름 그대로 — auth/room-reauth.js·my/households-lifecycle.js·
 // my/members-page.js·kakao/simple-commands.js isLinkCommand).
+// Codex 처음 검토(P2): 영구 삭제·소유자 양도 단추는 그 가계부의 소유자에게만 보이고(관리자·구성원에게는 없다), 양도는 넘겨받을 사람(관리자·구성원)의
+// 카드에서 본인 확인을 먼저 해야 ‘소유자 양도’ 단추가 열린다 — 첫 줄에 소유자 조건, 2·5번에 그 순서를 적는다.
 const ADMIN_HOME_SELF_SCRIPT_V229155 = [
-  "그 단톡방(오픈채팅방)에서 이렇게 해 주세요.",
+  "가계부를 지우거나 소유자를 넘기는 일은 그 가계부의 소유자만 할 수 있어요. 소유자가 그 단톡방(오픈채팅방)에서 이렇게 해 주세요.",
   "1. 방에 ‘@말해가계부 웹가계부’ 를 보내고, 답에 나온 [웹 가계부 열기] 를 눌러요.",
-  "2. 지우려면 ‘설정 → 가계부 전환·추가’ 의 ‘가계부 영구 삭제’, 소유자를 넘기려면 ‘함께 → 참여자·초대’ 의 ‘소유자 양도’ 로 가요.",
-  "3. ‘카카오톡에서 본인 확인’ 을 누르면 6자리 번호가 나와요.",
+  "2. 지우려면 ‘설정 → 가계부 전환·추가’ 에서 그 가계부의 관리를 열고 맨 아래 ‘가계부 영구 삭제’ 로 가요. 소유자를 넘기려면 ‘함께 → 참여자·초대’ 에서 넘겨받을 사람(관리자나 구성원)의 카드로 가요.",
+  "3. 그곳의 ‘카카오톡에서 본인 확인’ 을 누르면 6자리 번호가 나와요.",
   "4. 같은 방에 ‘@말해가계부 본인확인 123456’ 처럼 받은 번호를 보내요. 오픈채팅방 계정은 1:1 채팅 계정과 달라서, 오픈채팅방에서만 기록했다면 그 오픈채팅방에서 보내야 해요.",
-  "5. 웹 화면으로 돌아와 [보냈어요 — 확인] 을 누르고 5분 안에 삭제(또는 양도)를 마쳐요.",
+  "5. 웹 화면으로 돌아와 [보냈어요 — 확인] 을 누르고, 5분 안에 가계부 이름을 그대로 적어 삭제하거나 그 카드의 ‘소유자 양도’ 를 눌러요.",
+  "소유자가 아니면 이 단추들이 보이지 않아요. 소유자에게 부탁하거나, 가계부 주소를 보내 주시면 저희가 처리해 드려요.",
 ].join("\n");
 
 function adminHomeFaqHtmlV229155() {
@@ -168,8 +212,8 @@ function adminHomeFaqHtmlV229155() {
     ], [["/admin/find", "찾기"], ["/admin/households", "최근 가계부"]])
     + card("adhFaqOwner", "소유자를 바꿔 주세요", [
       "찾기로 가계부 상세를 열어요.",
-      "새 소유자가 이미 참여 중이면 ‘소유자 바꾸기’ 에서 골라요. 전 소유자는 관리자가 돼요.",
-      "아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
+      "새 소유자가 이미 참여 중이고 ‘소유자 바꾸기’ 목록에 보이면 거기서 골라요(목록은 참여자 앞 100명 가운데 고를 수 있는 사람만). 전 소유자는 관리자가 돼요.",
+      "목록에 보이지 않거나 아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
     ], [["/admin/find", "찾기"], ["/admin/users", "사용자·회원 번호"]])
     + card("adhFaqSelf", "단톡방·오픈채팅 가계부를 직접 지우거나 넘기고 싶어요", [
       "아래 글을 눌러 고른 뒤 복사해 보내 주세요.",
@@ -202,32 +246,36 @@ async function renderAdminHomeV229155(env, url) {
     + stat("all-households", "전체 가계부", allHouseholds, "곳") + stat("all-users", "전체 사용자", allUsers, "명")
     + `</div><p class="adcMuted">새 가계부·새 사용자는 오늘 0시(한국 시간)부터 만든 수예요.</p></section>`
     + `<section class="adcPanel" id="adhRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent)}<p class="adcInline"><a class="adcBtn" href="/admin/households">가계부 전체 보기</a></p></section>`
-    + `<section class="adcPanel" id="adhLogs"><h2>최근 처리 기록</h2>${adminHomeLogTableV229155(logs)}<p class="adcMuted">관리자가 모든 가계부에 한 일(이름 바꾸기·소유자 바꾸기·사람 넣기·역할·내보내기)의 최근 ${ADMIN_HOME_LOG_LIMIT_V229155}줄이에요. 지운 가계부의 줄은 함께 지워져 보이지 않아요.</p></section>`
+    + `<section class="adcPanel" id="adhLogs"><h2>최근 처리 기록</h2>${adminHomeLogTableV229155(logs)}<p class="adcMuted">관리자가 모든 가계부에 한 일(이름 바꾸기·소유자 바꾸기·사람 넣기·역할·내보내기)의 최근 ${ADMIN_HOME_LOG_LIMIT_V229155}줄이에요. 가계부를 지우면 그 가계부의 줄도 함께 지워요 — 정리하지 못한 줄이 남으면 그 줄의 가계부 링크에서 ‘남은 처리 기록 지우기’ 로 지울 수 있어요.</p></section>`
     + `<section class="adcPanel" id="adhOps"><h2>운영</h2><p class="adcInline"><a class="adcBtn" href="/ops-dashboard">운영 대시보드</a><a class="adcBtn" href="/ops-monitor">관제</a><a class="adcBtn" href="/skill-ops">스킬 운영</a><a class="adcBtn" href="/deployment-check">배포 점검</a></p>`
     + `<p class="adcMuted">지금 판: <span class="adcMono" id="adhVersion">${escapeHtml(APP_VERSION)}</span></p></section>`;
   return adminConsolePageV229154({ title: "관리 홈", active: "home", url, head: ADMIN_HOME_STYLE_V229155, lead: "문의를 처리할 때 자주 쓰는 순서와 오늘 숫자예요. 사용자가 보낸 주소·회원 번호는 맨 위 찾기 칸에 그대로 넣으세요.", body });
 }
 
-// 가계부를 고르지 않은 옛 탭: 모든 가계부를 합친 표·분석·일괄 수정 대신 가계부를 먼저 고르게 한다(기록 표·일괄·빠른 기록 폼 없음).
-async function renderAdminLedgerChooserV229155(env, url, tab) {
-  const title = ADMIN_LEDGER_TABS_V229155[tab];
+// 가계부를 고르지 않은 옛 탭·파일 화면(백업·가져오기 이력·복구): 모든 가계부를 합친 표·분석·일괄 수정이나 가장 먼저 만든 가계부 대신 가계부를 먼저 고르게 한다
+// (기록 표·일괄·빠른 기록 폼 없음). target = 옛 탭 이름 또는 파일 화면 키(adminChooserTargetV229155).
+async function renderAdminLedgerChooserV229155(env, url, target) {
+  const tab = adminChooserTargetV229155(target) || "transactions";
+  const file = Object.hasOwn(ADMIN_FILE_TARGETS_V229155, tab) ? ADMIN_FILE_TARGETS_V229155[tab] : null;
+  const title = adminChooserLabelV229155(tab);
   const month = validMonth(url.searchParams.get("month")) || "";
-  const recent = await adminHomeRecentHouseholdsV229155(env, url.pathname === "/admin-view" ? "/admin-view" : "/");
+  const recent = await adminHomeRecentHouseholdsV229155(env, file ? file.path : url.pathname === "/admin-view" ? "/admin-view" : "/");
   const body = `<section class="adcPanel" id="adlChooserFind"><h2>찾아서 고르기</h2>`
     + `<form class="adcFilters" method="post" action="/admin/find" role="search"><input type="hidden" name="for" value="${escapeHtml(tab)}"/>`
     + `<label>주소·가계부 id·회원 번호·이름<input type="search" name="q" autocomplete="off" placeholder="사용자가 보낸 주소를 붙여 넣어도 돼요"/></label>`
     + `<button class="adcBtn primary" type="submit">찾기</button></form><p class="adcMuted">한 곳만 맞으면 그 가계부의 이 화면으로 바로 가요.</p></section>`
-    + `<section class="adcPanel" id="adlChooserRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent, (id) => adminLedgerTabHrefV229155(tab, id, month))}`
-    + `<p class="adcMuted">가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요.</p></section>`;
+    + `<section class="adcPanel" id="adlChooserRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent, (id) => adminChooserHrefV229155(tab, id, month))}`
+    + `<p class="adcMuted">${file ? "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요." : "가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요."}</p></section>`;
   // 메뉴의 지금 쪽은 가계부를 고른 뒤의 같은 탭 화면과 같게(옛 화면이 넘기는 이름 — transactions 는 기록 관리, 나머지는 관리 메뉴의 별칭 규칙).
   return adminConsolePageV229154({ title, active: tab === "transactions" ? "ledger" : tab, url, head: ADMIN_HOME_STYLE_V229155, lead: "어느 가계부를 볼지 먼저 고르세요. 모든 가계부를 한꺼번에 보거나 고치지 않아요.", body });
 }
 
 // 가계부를 고른 옛 화면의 거르기 칸 첫 자리: 고른 가계부(이름·종류·id 앞자리)와 ‘가계부 상세’·‘다른 가계부’(같은 탭의 고르기, 홈 탭이면 가계부 목록).
 // 숨은 칸으로 household_id 를 그대로 보낸다(월·구분·검색 거르기는 그대로). month 는 주소에 적힌 달만 잇는다(기본값인 이번 달은 잇지 않는다).
-function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "") {
+// roomLinks = 이 가계부에 이어진 단톡방 수(가계부 상세와 같은 근거 — 셀 수 없으면 0, Codex 처음 검토 P2).
+function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "", roomLinks = 0) {
   const id = String(household?.id || "");
-  const kind = adminConsoleHouseholdKindV229154(household);
+  const kind = adminConsoleHouseholdKindV229154(household, roomLinks);
   const name = String(household?.name || "").trim() || "이름 없음";
   const chooserTab = adminLedgerTabV229155(tab);
   const other = chooserTab ? adminLedgerTabHrefV229155(chooserTab, "", month) : "/admin/households";
@@ -240,7 +288,8 @@ function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "") 
 }
 // @build:exports-start
 export {
-  ADMIN_LEDGER_STYLE_V229155, ADMIN_LEDGER_TABS_V229155, adminLedgerFixedHouseholdV229155,
-  adminLedgerTabHrefV229155, adminLedgerTabV229155, renderAdminLedgerLandingV229155,
+  ADMIN_LEDGER_STYLE_V229155, adminChooserHrefV229155, adminChooserLabelV229155,
+  adminChooserTargetV229155, adminLedgerFixedHouseholdV229155, adminLedgerTabHrefV229155,
+  adminLedgerTabV229155, renderAdminLedgerChooserV229155, renderAdminLedgerLandingV229155,
 };
 // @build:exports-end

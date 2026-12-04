@@ -1249,7 +1249,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
 
   await section("9 정확한 수", async () => {
     const total = db.households.length;
-    const center = await get(fx, "/backup", A);
+    // V22.9.155 Codex 처음 검토: 가계부 없이 연 백업센터는 가계부 고르기를 그린다(가장 먼저 만든 가계부를 고르지 않는다) — 가계부를 고른 백업센터로 본다.
+    const center = await get(fx, `/backup?household_id=${encodeURIComponent(T.id)}`, A);
     ok(center.text.includes(`지금은 가계부가 ${total.toLocaleString("ko-KR")}개라`), `9 백업센터의 가계부 수는 정확한 수(${total}개 — 고르기 목록 길이가 아니다)`);
     const opsAudit = await get(fx, "/ops-audit", A);
     ok(opsAudit.text.includes(`<span>가계부</span><b>${total.toLocaleString("ko-KR")}개</b>`), "9 배포운영 점검의 가계부 수는 정확한 수");

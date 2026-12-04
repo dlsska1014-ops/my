@@ -14,6 +14,15 @@
 //   C 가계부를 고른 옛 화면  가계부 select 없음·고정 머리(이름·종류·id 앞자리·‘가계부 상세’·‘다른 가계부’)·거르기 폼의 숨은 household_id · 탭 아홉 모두 ·
 //               기록 관리의 접힌 두 패널(닫힘 — 빠른 기록·선택 기록 일괄) · 줄마다 수정·삭제와 표는 접기 밖 · 일괄 폼 household_id = 고른 가계부 ·
 //               다른 가계부 기록이 섞인 일괄 거절(바뀜 없음) · 고른 가계부만의 일괄은 그대로 · 없는 가계부의 목록 링크(그 탭의 고르기·가계부 목록).
+//   Codex 처음 검토 고침(V22.9.155 안에서):
+//     A  처리 기록 읽기는 밑줄을 글자 그대로(\_) 찾고 키 꼴이 다른 줄은 그리지 않는다(비슷한 이름의 줄은 DB 조건에서 빠지고 열 줄이 그대로) · 안내 글은
+//        소유자 조건·차례(넘겨받을 사람의 카드)·마지막 줄까지 차례대로, 사용자 화면에서 소유자만 영구 삭제·양도 칸을 본다 · 처리 기록 줄의 updated_at 은
+//        쓰는 쪽이 보내지 않고 DB 기본값(넣은 시각)으로 채워진다(픽스처가 넣을 때 그 기본값을 흉내 — 넣은 뒤 고치지 않는다).
+//     B  파일 화면 셋(백업·가져오기 이력·복구)도 가계부 없이 열면 그 화면의 가계부 고르기(찾기 for·최근 10곳 링크·메뉴 지금 쪽) · 가계부 없는 가져오기
+//        이력 CSV 막기 · 세션이 끝난 뒤 보낸 찾기 POST 는 로그인 뒤 그 화면의 고르기로(찾던 글은 싣지 않음).
+//     C  거르기 폼을 실제로 보내 같은 가계부·탭에 머무는지(예전에는 공개 첫 화면) · 주소 가계부 id 다듬기(빈칸·대문자 uuid) · 파일 탭의 두 번째 가계부
+//        고르기 없음 · 고정 머리의 종류 = 상세와 같은 근거(이어진 단톡방) · 관리자 세션의 기록 하나 수정·삭제는 폼의 가계부 = 그 기록의 가계부일 때만 ·
+//        고른 화면의 폼마다 household_id 는 하나.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 변이 시험(핵심 줄을 되돌리면 이 검사가 떨어지는지)은 판 폴더의 mutation/ 에 있다.
 // 실행: node validation/validate-v229155-admin-home.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
@@ -21,6 +30,7 @@ import { createHash } from "node:crypto";
 import app from "../src/index.js";
 import { BASE, ctx, failure, fixture, intercept, withClock } from "./lib-audit-v22934.mjs";
 import { APP_VERSION } from "../src/modules/public/site-config.js";
+import { kakaoGroupLinkItemSettingsKey } from "../src/modules/kakao/group-links-first-record.js";
 
 let checks = 0;
 const failures = [];
@@ -88,6 +98,28 @@ const tableOf = (html) => (String(html || "").match(/<table class="adcTable">[\s
 const rowsOf = (table) => [...String(table || "").matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => m[1]).filter((row) => !row.includes("<th>"));
 const firstHref = (row) => (String(row || "").match(/href="([^"]+)"/) || ["", ""])[1];
 const textOf = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+// 폼 하나가 GET 으로 보낼 칸(브라우저와 같은 규칙의 간단한 흉내): 이름 있는 input(누르는 단추·파일 빼고, 체크 칸은 checked 만)과 select(selected, 없으면 첫 option).
+const unamp = (text) => String(text || "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+function formParams(formHtml) {
+  const params = new URLSearchParams();
+  const attr = (attrs, name) => { const m = String(attrs).match(new RegExp(`\\b${name}="([^"]*)"`)); return m ? m[1] : null; };
+  // input 과 select 를 문서 차례대로(select 만 닫는 태그까지 — input 뒤의 칸을 삼키지 않게 두 꼴을 나눠 적는다).
+  for (const [tag, attrs, inner] of [...String(formHtml || "").matchAll(/<input\b([^>]*)>|<select\b([^>]*)>([\s\S]*?)<\/select>/g)].map((m) => (m[1] !== undefined ? ["input", m[1], ""] : ["select", m[2], m[3] || ""]))) {
+    const name = attr(attrs, "name");
+    if (!name || /\bdisabled\b/.test(attrs)) continue;
+    if (tag === "input") {
+      const type = (attr(attrs, "type") || "text").toLowerCase();
+      if (["submit", "button", "reset", "file", "image"].includes(type)) continue;
+      if ((type === "checkbox" || type === "radio") && !/\bchecked\b/.test(attrs)) continue;
+      params.append(name, unamp(attr(attrs, "value") ?? (type === "checkbox" ? "on" : "")));
+    } else {
+      const options = [...inner.matchAll(/<option\b([^>]*)>([^<]*)/g)].map((m) => ({ value: unamp(attr(m[1], "value") ?? m[2]), selected: /\bselected\b/.test(m[1]) }));
+      const chosen = options.find((option) => option.selected) || options[0];
+      if (chosen) params.append(name, chosen.value);
+    }
+  }
+  return params;
+}
 const currentNav = (html) => [...String(html || "").matchAll(/<a href="[^"]*" aria-current="page">([^<]+)<\/a>/g)].map((m) => m[1]);
 const statOf = (html, key) => (String(html || "").match(new RegExp(`<div class="adhStat" data-adh-stat="${key}"><span>[^<]*</span><b[^>]*>([^<]*)</b></div>`)) || ["", "(없음)"])[1];
 const kst = (iso) => new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ");
@@ -181,8 +213,23 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     ok(["‘기록 CSV 받기’", "‘전체 백업(JSON) 받기’", "‘영구 삭제’"].every((word) => del.includes(word)) && del.indexOf("백업") < del.indexOf("‘영구 삭제’"), "A 지우기 카드: 백업을 먼저 받고 영구 삭제(상세 화면의 단추 이름)");
     const owner = textOf(between(faq, 'id="adhFaqOwner"', "</section>"));
     ok(owner.includes("‘소유자 바꾸기’") && owner.includes("‘회원 번호로 사람 넣기’") && owner.includes("‘내 계정·보안’"), "A 소유자 카드: 소유자 바꾸기·회원 번호로 사람 넣기(상세 화면의 절 이름)");
+    // Codex 처음 검토(P2): 상세의 소유자 고르기 목록은 참여자 앞 100명 가운데 고를 수 있는 사람만 — 목록에 없으면 회원 번호로(상세 화면 안내와 같은 순서).
+    ok(owner.includes("앞 100명") && owner.indexOf("‘소유자 바꾸기’") < owner.indexOf("목록에 보이지 않거나") && owner.indexOf("목록에 보이지 않거나") < owner.indexOf("‘회원 번호로 사람 넣기’"), "A 소유자 카드: 목록(앞 100명)에 보이면 고르고, 보이지 않으면 회원 번호로");
     const script = textOf(between(faq, 'id="adhSelfScript"', "</div>"));
     ok(["‘@말해가계부 웹가계부’", "[웹 가계부 열기]", "‘가계부 영구 삭제’", "‘소유자 양도’", "‘카카오톡에서 본인 확인’", "‘@말해가계부 본인확인 123456’", "5분 안에"].every((word) => script.includes(word)), `A 직접 지우기·넘기기 안내 글: 웹 가계부 열기 → 본인 확인 → 방에 번호 → 5분 안에 (${script.slice(0, 80)})`);
+    // Codex 처음 검토(P2): 낱말이 있는지만이 아니라 줄 차례와 소유자 조건을 본다 — 첫 줄 = 소유자만, 1~5 차례, 2 = 지우기 자리와 넘겨받을 사람의 카드,
+    // 3 = 본인 확인 단추, 4 = 방에 번호, 5 = [보냈어요 — 확인] 뒤 5분 안에 이름 적어 삭제 또는 ‘소유자 양도’, 끝 줄 = 소유자가 아니면.
+    const scriptRaw = (faq.match(/<div class="adhScript" id="adhSelfScript" tabindex="0">([\s\S]*?)<\/div>/) || ["", ""])[1].replace(/&amp;/g, "&");
+    const lines = scriptRaw.split("\n");
+    eq(lines.length, 7, "A 안내 글은 일곱 줄(소유자 조건·1~5·소유자가 아니면)");
+    ok(lines[0].includes("소유자만 할 수 있어요") && lines[0].includes("소유자가 그 단톡방(오픈채팅방)에서"), `A 안내 글 첫 줄 = 소유자만 (${lines[0]})`);
+    ok([1, 2, 3, 4, 5].every((n) => (lines[n] || "").startsWith(`${n}. `)), "A 안내 글 1~5 가 차례대로");
+    ok((lines[1] || "").includes("‘@말해가계부 웹가계부’") && (lines[1] || "").includes("[웹 가계부 열기]"), "A 1 = 방에서 웹 가계부 열기");
+    ok((lines[2] || "").includes("‘설정 → 가계부 전환·추가’") && (lines[2] || "").includes("맨 아래 ‘가계부 영구 삭제’") && (lines[2] || "").includes("‘함께 → 참여자·초대’") && (lines[2] || "").includes("넘겨받을 사람(관리자나 구성원)의 카드"), "A 2 = 지우기 자리·넘겨받을 사람의 카드");
+    ok((lines[3] || "").includes("‘카카오톡에서 본인 확인’") && (lines[3] || "").includes("6자리 번호"), "A 3 = 본인 확인 단추 → 6자리 번호");
+    ok((lines[4] || "").includes("‘@말해가계부 본인확인 123456’") && (lines[4] || "").includes("오픈채팅방에서 보내야"), "A 4 = 같은 방에 번호(오픈채팅방 계정 구분)");
+    ok((lines[5] || "").includes("[보냈어요 — 확인]") && (lines[5] || "").indexOf("[보냈어요 — 확인]") < (lines[5] || "").indexOf("5분 안에") && (lines[5] || "").includes("가계부 이름을 그대로") && (lines[5] || "").includes("그 카드의 ‘소유자 양도’"), "A 5 = 확인 뒤 5분 안에 이름 적어 삭제 또는 소유자 양도");
+    ok((lines[6] || "").startsWith("소유자가 아니면 이 단추들이 보이지 않아요"), "A 끝 줄 = 소유자가 아니면");
     ok(between(faq, 'id="adhFaqRecords"', "</section>").includes(`href="${amp("/?legacy=1&tab=transactions")}"`), "A 기록 카드: 기록 관리(가계부 고르기)로 가는 링크");
     const ops = between(home.text, 'id="adhOps"', "</section>");
     ok(["/ops-dashboard", "/ops-monitor", "/skill-ops", "/deployment-check"].every((href) => ops.includes(`href="${href}"`)), "A 운영 절: 운영 대시보드·관제·스킬 운영·배포 점검 링크");
@@ -273,26 +320,61 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     eq(shown.map((row) => row.target).join(","), byTime.map((log) => log.target || "").join(","), "A 대상은 사용자 상세 링크(없으면 -)");
     ok(rows.every((row) => !row.includes("<a") || /href="\/admin\/(households|users)\/[0-9a-f-]{36}"/.test(row)) && rows.some((row) => row.includes(`>${HA.slice(0, 8)}</a>`)), "A 가계부 칸은 id 앞자리 → 상세 링크");
     ok(rows.some((row) => row.includes('<span class="adcBadge role">')), "A 역할을 바꾼 줄은 역할 표");
-    // 관리 화면에서 이름을 바꾸면 그 줄이 맨 위(설정 표의 updated_at = 넣은 시각 — 픽스처는 이 칸을 채우지 않아 운영의 default now() 를 흉내 내 채운다).
+    // 관리 화면에서 이름을 바꾸면 그 줄이 맨 위. 설정 표의 updated_at 은 운영 DB 가 넣을 때 채운다(default now() — 2026-11-19 운영 스키마 덤프:
+    // ‘updated_at timestamptz DEFAULT now() NOT NULL’ + BEFORE UPDATE 트리거). 쓰는 쪽은 이 칸을 보내지 않는다 — Codex 처음 검토(P2): 넣은 뒤에 검사가
+    // 고치지 않고, 픽스처가 넣는 순간 DB 기본값을 흉내 낸다(DB 시계 = 시드보다 뒤의 고정 시각).
     const before = new Set(db.accountbook_settings.map((row) => row.key));
-    const renamed = await send(fx, "/admin/households/rename", { household_id: R[7].id, name: "이름 바꾼 가계부" }, A);
+    const DB_CLOCK = "2026-12-04T02:59:00.000Z";
+    const settingsRows = db.accountbook_settings;
+    const pushBefore = settingsRows.push;
+    const sentUpdatedAt = [];
+    settingsRows.push = function pushWithDefaultNow(...rows) {
+      for (const row of rows) {
+        if (String(row?.key || "").startsWith("admin_log_v229154:")) sentUpdatedAt.push(Object.hasOwn(row, "updated_at"));
+        if (row && !row.updated_at) row.updated_at = DB_CLOCK;
+      }
+      return pushBefore.apply(this, rows);
+    };
+    let renamed;
+    try { renamed = await send(fx, "/admin/households/rename", { household_id: R[7].id, name: "이름 바꾼 가계부" }, A); } finally { settingsRows.push = pushBefore; }
     const fresh = db.accountbook_settings.filter((row) => !before.has(row.key) && String(row.key || "").startsWith(`admin_log_v229154:${R[7].id}:`));
     ok(renamed.status === 303 && fresh.length === 1, `A (장면) 관리 화면 이름 바꾸기가 처리 기록 한 줄을 남긴다 (${renamed.status} ${fresh.length})`);
-    if (fresh[0]) fresh[0].updated_at = "2026-12-04T02:59:00.000Z";
+    ok(sentUpdatedAt.length === 1 && sentUpdatedAt[0] === false && fresh[0]?.updated_at === DB_CLOCK, `A 처리 기록 줄의 updated_at 은 쓰는 쪽이 보내지 않고 DB 기본값(넣은 시각)으로 채워진다 (${sentUpdatedAt.join(",")})`);
     const after = await get(fx, "/?legacy=1", A);
     const top = rowsOf(tableOf(between(after.text, 'id="adhLogs"', 'id="adhOps"')));
     ok(top.length === 10 && top[0].includes(`/admin/households/${R[7].id}`) && textOf(top[0]).includes("이름 바꿈") && !top.some((row) => row.includes(byTime[9].key.split(":")[1]) && textOf(row).includes(kst(byTime[9].at))), "A 방금 한 이름 바꾸기가 맨 위, 가장 오래된 줄이 밀려난다");
     if (fresh[0]) db.accountbook_settings.splice(db.accountbook_settings.indexOf(fresh[0]), 1);
-    const broken = await failing(({ table, search, method }) => method === "GET" && table === "accountbook_settings" && search.includes("admin_log_v229154"), () => get(fx, "/?legacy=1", A));
+    // 처리 기록 읽기의 DB 조건: 밑줄은 글자 그대로(\_ — LIKE 의 밑줄은 아무 한 글자다, Codex 처음 검토 P2).
+    const logRead = await counted(() => get(fx, "/?legacy=1", A));
+    ok(logRead.paths.some((line) => line.startsWith("GET accountbook_settings?key=like.admin\\_log\\_v229154:*&")), `A 처리 기록은 밑줄을 글자 그대로 찾는다(key=like.admin\\_log\\_v229154:*) (${logRead.paths.filter((line) => line.includes("accountbook_settings")).join(" / ").slice(0, 200)})`);
+    const broken = await failing(({ table, search, method }) => method === "GET" && table === "accountbook_settings" && search.includes("admin\\_log\\_v229154"), () => get(fx, "/?legacy=1", A));
     const brokenLogs = between(broken.text, 'id="adhLogs"', 'id="adhOps"');
     ok(broken.status === 200 && brokenLogs.includes("처리 기록을 읽지 못했어요") && !tableOf(brokenLogs) && rowsOf(tableOf(between(broken.text, 'id="adhRecent"', 'id="adhLogs"'))).length === 10, "A 처리 기록을 못 읽으면 ‘읽지 못했어요’(다른 절은 그대로)");
-    // 알 수 없는 꼴의 줄(값이 JSON 이 아님·키에 가계부 id 없음)도 화면을 깨지 않는다.
-    db.accountbook_settings.push({ key: "admin_log_v229154:", value: "not json", updated_at: "2026-12-04T02:58:00.000Z" });
+    // 기준: 방금 넣은 줄을 뺀 지금(시드 12줄)의 화면 — 가장 새 10줄.
+    const logRowsOf = async () => rowsOf(tableOf(between((await get(fx, "/?legacy=1", A)).text, 'id="adhLogs"', 'id="adhOps"')));
+    const baseline = await logRowsOf();
+    ok(baseline.length === 10 && textOf(baseline[0]).includes(kst(byTime[0].at)), `A (장면) 기준 화면은 시드의 가장 새 10줄 (${baseline.length})`);
+    // 밑줄 자리만 다른 비슷한 이름의 줄(가장 새것)은 DB 조건에서 빠진다 — 기준과 똑같은 10줄(밑줄을 아무 한 글자로 읽으면 이 줄이 읽기 한도 한 칸을
+    // 차지해 화면은 아홉 줄이 된다).
+    const lookalike = { key: `adminXlogXv229154:${HA}:20261204025830000-0000abcd`, value: JSON.stringify({ at: "2026-12-04T02:58:30.000Z", action: "rename" }), updated_at: "2026-12-04T02:58:30.000Z" };
+    db.accountbook_settings.push(lookalike);
     try {
-      const odd = await get(fx, "/?legacy=1", A);
-      const oddRows = rowsOf(tableOf(between(odd.text, 'id="adhLogs"', 'id="adhOps"')));
-      ok(odd.status === 200 && oddRows.length === 10 && /<td data-label="가계부">-<\/td>/.test(oddRows[0]), "A 꼴이 이상한 처리 기록 줄은 가계부 칸 ‘-’ 로 그린다");
-    } finally { db.accountbook_settings.pop(); }
+      const lookRows = await logRowsOf();
+      ok(lookRows.length === 10 && lookRows.join("|") === baseline.join("|") && !textOf(lookRows.join("")).includes(kst("2026-12-04T02:58:30.000Z")), `A 밑줄 자리만 다른 비슷한 이름의 줄은 처리 기록에 없다(기준과 같은 10줄) (${lookRows.length})`);
+    } finally { db.accountbook_settings.splice(db.accountbook_settings.indexOf(lookalike), 1); }
+    // 키 꼴이 쓰는 쪽과 다른 줄(가계부 id·시각 없음)은 그리지 않는다 — 가장 새것이어도 빠진다(읽기 한도 10 의 한 칸이라 화면은 그 아래 줄들만).
+    // 값이 깨진 줄은 키 꼴이 맞으면 한 일 ‘-’·DB 시각으로 그린다.
+    const odd = { key: "admin_log_v229154:", value: "not json", updated_at: "2026-12-04T02:58:00.000Z" };
+    const brokenValue = { key: `admin_log_v229154:${HB}:20261204025700000-0000beef`, value: "not json", updated_at: "2026-12-04T02:57:00.000Z" };
+    db.accountbook_settings.push(odd, brokenValue);
+    try {
+      const oddRows = await logRowsOf();
+      ok(oddRows.length === 9 && !oddRows.some((row) => /<td data-label="가계부">-<\/td>/.test(row)) && oddRows.slice(1).join("|") === baseline.slice(0, 8).join("|"), `A 키 꼴이 다른 처리 기록 줄은 그리지 않는다(그 줄 자리만 빠지고 나머지는 기준 차례 그대로) (${oddRows.length})`);
+      ok(oddRows[0]?.includes(`/admin/households/${HB}`) && /<td data-label="한 일">-<\/td>/.test(oddRows[0] || "") && textOf(oddRows[0]).includes(kst("2026-12-04T02:57:00.000Z")), "A 값이 깨진 줄은 키 꼴이 맞으면 한 일 ‘-’·DB 시각으로 그린다");
+    } finally {
+      db.accountbook_settings.splice(db.accountbook_settings.indexOf(odd), 1);
+      db.accountbook_settings.splice(db.accountbook_settings.indexOf(brokenValue), 1);
+    }
   });
 
   await section("A DB 호출 수", async () => {
@@ -397,6 +479,87 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     eq(`${anon.status} ${anon.location}`, "303 /?legacy=1", "B 세션 없는 CSV 는 예전처럼 /?legacy=1 로");
   });
 
+  // ── B′ 파일 화면 셋(백업·가져오기 이력·복구) — Codex 처음 검토 P1: 가계부 없이 열면 가장 먼저 만든 가계부를 골라 그렸다 ─────────
+  const FILES = [["backup", "/backup", "백업"], ["import-history", "/backup/import-history", "가져오기 이력"], ["rollback", "/backup/rollback-candidates", "복구"]];
+  const FILE_HINT = "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요.";
+  await section("B 파일 화면 셋 = 가계부 고르기", async () => {
+    const expected = recentIds();
+    for (const [key, path, label] of FILES) {
+      for (const query of ["", "?household_id=", "?household_id=%20%20", "?month=2026-07"]) {
+        const reply = await counted(() => get(fx, `${path}${query}`, A));
+        const main = mainOf(reply.text);
+        const month = query.includes("month=") ? "2026-07" : "";
+        ok(reply.status === 200 && reply.text.includes(`<title>${label} · 관리</title>`) && main.includes(`<h1>${label}</h1>`) && main.includes(`<p class="adcLead">${LEAD}</p>`), `B ${path}${query} 는 ‘${label}’ 가계부 고르기 (${reply.status})`);
+        ok(main.includes(`<form class="adcFilters" method="post" action="/admin/find" role="search"><input type="hidden" name="for" value="${key}"/>`), `B ${path}${query} 찾기 폼(POST /admin/find, 숨은 for=${key})`);
+        eq(rowsOf(tableOf(main)).map(firstHref).join(","), expected.map((id) => amp(`${path}?household_id=${id}${month ? `&month=${month}` : ""}`)).join(","), `B ${path}${query} 최근 10곳 링크 = 그 화면·그 가계부${month ? "·같은 달" : ""}`);
+        ok(!/<select\b[^>]*\bname="household_id"/.test(reply.text) && !reply.text.includes("가계부 다시 선택") && textOf(main).includes(FILE_HINT), `B ${path}${query} 가계부 select·옛 ‘다시 선택’ 화면 없음, 상세 안내 한 줄`);
+        eq(currentNav(reply.text).join(","), label, `B ${path}${query} 메뉴의 ‘${label}’ 이 지금 쪽`);
+        ok(reply.calls <= 8 && !reply.paths.some((line) => line.startsWith("GET transactions")), `B ${path}${query} 기록을 읽지 않고 저장소 호출 8번 안쪽 (${reply.calls}: ${reply.paths.map((line) => line.split("?")[0]).join(", ")})`);
+        eq(oldFound(reply.text).join(" | "), "", `B ${path}${query} 옛 통합 화면의 글·폼·표가 없다`);
+      }
+      const chosen = await get(fx, `${path}?household_id=house-home`, A);
+      ok(chosen.status === 200 && !mainOf(chosen.text).includes(LEAD) && !chosen.text.includes(`<input type="hidden" name="for" value="${key}"/>`), `B ${path}?household_id=house-home 는 예전처럼 그 가계부의 화면 (${chosen.status})`);
+      const anon = await get(fx, path);
+      eq(`${anon.status} ${anon.location}`, "303 /?legacy=1", `B 세션 없는 ${path} 는 예전처럼 /?legacy=1 로`);
+    }
+    // 가계부를 고르지 않은 가져오기 이력 CSV: 가져온 기록을 읽지 않고 그 화면의 고르기로(그 화면에 맞는 안내).
+    const IMPORT_CSV_NOTICE = "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.";
+    for (const [query, location] of [["", "/backup/import-history?month=2026-12&err=admin_import_csv_household_required"], ["?month=2026-07", "/backup/import-history?month=2026-07&err=admin_import_csv_household_required"], ["?month=2026-07&household_id=", "/backup/import-history?month=2026-07&err=admin_import_csv_household_required"], ["?household_id=%20", "/backup/import-history?month=2026-12&err=admin_import_csv_household_required"]]) {
+      const reply = await counted(() => get(fx, `/backup/import-history.csv${query}`, A));
+      ok(reply.status === 303 && reply.location === location && !reply.type.includes("csv") && reply.calls <= 1, `B /backup/import-history.csv${query} 는 가져온 기록을 읽지 않고 그 화면의 고르기로 (${reply.status} ${reply.location} · 저장소 ${reply.calls})`);
+    }
+    const back = await get(fx, "/backup/import-history?month=2026-07&err=admin_import_csv_household_required", A);
+    ok(back.status === 200 && back.text.includes(`<div class="adcNotice adcErr" role="alert">${IMPORT_CSV_NOTICE}</div>`) && mainOf(back.text).includes(LEAD) && firstHref(rowsOf(tableOf(mainOf(back.text)))[0]) === amp(`/backup/import-history?household_id=${expected[0]}&month=2026-07`), "B 가져오기 이력 고르기에 ‘가계부를 하나 고른 뒤’ 안내, 링크는 같은 달");
+    const one = await get(fx, "/backup/import-history.csv?month=2026-07&household_id=house-home", A);
+    ok(one.status === 200 && one.type.includes("csv"), `B 가계부를 고른 가져오기 이력 CSV 는 그대로 (${one.status} ${one.type})`);
+    const anonCsv = await get(fx, "/backup/import-history.csv?month=2026-07");
+    eq(`${anonCsv.status} ${anonCsv.location}`, "303 /?legacy=1", "B 세션 없는 가져오기 이력 CSV 는 예전처럼 /?legacy=1 로");
+  });
+
+  await section("B 찾기 for = 파일 화면", async () => {
+    const one = R[7].id;
+    for (const [key, path, label] of FILES) {
+      const posted = await send(fx, "/admin/find", { q: one.slice(0, 8), for: key }, A);
+      ok(posted.status === 303 && posted.location.startsWith("/admin/find?") && new URL(posted.location, BASE).searchParams.get("for") === key, `B 찾기 POST 는 for=${key} 를 GET 으로 잇는다 (${posted.location})`);
+      const landed = await follow(fx, posted, A);
+      eq(landed.hops[landed.hops.length - 1], `${path}?household_id=${one}`, `B 가계부 하나만 맞으면 그 가계부의 ‘${label}’ 화면으로`);
+      ok(landed.status === 200 && !mainOf(landed.text).includes(LEAD), `B 넘어간 곳은 그 가계부를 고른 ${path}`);
+      eq((await send(fx, "/admin/find", { q: "  ", for: key }, A)).location, path, `B 빈 찾기 + for=${key} 는 그 화면의 고르기로`);
+      eq((await send(fx, "/admin/find", { q: `https://malhaebook.com/app?user_key=${SECRET_WORDS[0]}`, for: key }, A)).location, `${path}?err=admin_find_url_no_id`, `B 가계부 id 가 없는 주소 + for=${key} 는 그 화면의 고르기로(오류 안내)`);
+      const anon = await get(fx, `/admin/find?q=abc&for=${key}`);
+      const backTo = new URL(anon.location || "/", BASE).searchParams.get("return_to") || "";
+      ok(anon.status === 303 && backTo.startsWith("/admin/find?") && backTo.includes(`for=${key}`), `B 세션 없는 찾기의 로그인 복귀 주소에 for=${key} 가 남는다 (${backTo})`);
+    }
+    const many = await follow(fx, await send(fx, "/admin/find", { q: "같은 이름 모임", for: "rollback" }, A), A);
+    const manyMain = mainOf(many.text);
+    const hrefs = [...manyMain.matchAll(/<td class="adcMainCell" data-label="가계부"><a href="([^"]+)"/g)].map((m) => m[1]);
+    ok(many.status === 200 && hrefs.length === 2 && hrefs.every((href) => href.startsWith("/backup/rollback-candidates?household_id=")) && [R[3].id, R[4].id].every((id) => hrefs.some((href) => href.includes(id))) && manyMain.includes("가계부를 누르면 그 가계부의 ‘복구’ 화면으로 가요"), `B 여럿이면 결과 표의 가계부 링크가 ‘복구’ 화면으로, 안내 한 줄 (${hrefs.join(" ")})`);
+    for (const bad of ["Backup", "backup/../admin", "/backup", "import_history"]) {
+      const posted = await send(fx, "/admin/find", { q: one, for: bad }, A);
+      ok(posted.status === 303 && !posted.location.includes("for="), `B 허용 밖 for(${bad}) 는 잇지 않는다 (${posted.location})`);
+    }
+  });
+
+  await section("B 세션이 끝난 뒤 보낸 찾기", async () => {
+    // 고르기를 열어 둔 사이 관리자 세션이 끝나 찾기를 보내면, 로그인 뒤 그 화면의 고르기로(찾던 글은 복귀 주소에 싣지 않는다 — for 는 허용 목록만).
+    for (const [values, returnTo] of [
+      [{ q: "abc-v155", for: "transactions" }, "/?legacy=1&tab=transactions"], [{ q: "abc-v155", for: "calendar" }, "/?legacy=1&tab=calendar"],
+      [{ q: "abc-v155", for: "backup" }, "/backup"], [{ q: "abc-v155", for: "import-history" }, "/backup/import-history"], [{ q: "abc-v155", for: "rollback" }, "/backup/rollback-candidates"],
+      [{ q: "abc-v155" }, ""], [{ q: "abc-v155", for: "evil" }, ""], [{ q: "abc-v155", for: "/backup" }, ""],
+    ]) {
+      for (const [who, cookie] of [["세션 없음", ""], ["사용자 세션", U]]) {
+        const reply = await send(fx, "/admin/find", values, cookie);
+        const expectedLocation = returnTo ? `/admin-view?return_to=${encodeURIComponent(returnTo)}` : "/admin-view";
+        ok(reply.status === 303 && reply.location === expectedLocation && !reply.location.includes("abc-v155"), `B ${who} 찾기 POST(for=${values.for || "없음"}) 는 ${returnTo ? `로그인 뒤 ${returnTo}` : "관리자 로그인"} 으로 (${reply.status} ${reply.location})`);
+      }
+    }
+    // 로그인하면 그 고르기로 돌아온다(복귀 주소 그대로).
+    resetIsolateState();
+    const login = await app.fetch(new Request(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: new URLSearchParams({ password: fx.env.ADMIN_PASSWORD, return_to: "/backup" }).toString() }), fx.env, ctx);
+    const landing = login.headers.get("location") || "";
+    ok(login.status === 303 && new URL(landing, BASE).pathname + new URL(landing, BASE).search === "/backup", `B 로그인 뒤 복귀 주소(/backup)로 돌아간다 (${login.status} ${landing})`);
+  });
+
   // ── C 가계부를 고른 옛 화면 ────────────────────────────────────────────────
   await section("C 고정 머리(탭 아홉)", async () => {
     for (const tab of ["", ...TABS.map(([key]) => key)]) {
@@ -405,11 +568,22 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
         const reply = await get(fx, path, A);
         const fixed = (reply.text.match(/<div class="field adlFixedField">[\s\S]*?<\/div><input type="hidden" name="household_id" value="[^"]*"\/><\/div>/) || [""])[0];
         const other = tab ? amp(`/?legacy=1&tab=${tab}${month ? `&month=${month}` : ""}`) : "/admin/households";
-        ok(reply.status === 200 && !/<select name="household_id"/.test(reply.text) && !reply.text.includes("전체 가계부</option>"), `C ${path} 가계부 select 가 없다 (${reply.status})`);
+        // 속성 차례와 상관없이 household_id 를 고르는 select 가 없다(파일 탭의 두 번째 고르기 importHouseholdSelect 포함 — Codex 처음 검토 검사 지적).
+        ok(reply.status === 200 && !/<select\b[^>]*\bname="household_id"/.test(reply.text) && !reply.text.includes('id="importHouseholdSelect"') && !reply.text.includes("전체 가계부</option>"), `C ${path} 가계부 select 가 없다 (${reply.status})`);
+        // 폼마다 household_id 는 많아야 하나(숨은 칸이 둘이면 서버는 첫 값을 읽는다 — 겹치면 안 된다).
+        const doubled = (reply.text.match(/<form\b[\s\S]*?<\/form>/g) || []).filter((form) => (form.match(/\bname="household_id"/g) || []).length > 1);
+        eq(doubled.length, 0, `C ${path} 폼마다 household_id 는 많아야 하나`);
         ok(fixed.includes('<b class="adlFixedName" title="우리집 생활비">우리집 생활비</b>') && fixed.includes('<span class="adlBadge web">웹</span>') && fixed.includes('<span class="adlFixedId" title="house-home">house-ho</span>'), `C ${path} 고정 머리: 이름·종류·id 앞자리`);
         ok(fixed.includes('<a href="/admin/households/house-home">가계부 상세</a>') && fixed.includes(`<a href="${other}">다른 가계부</a>`), `C ${path} 고정 머리: ‘가계부 상세’·‘다른 가계부’(→ ${tab ? "그 탭의 고르기" : "가계부 목록"})`);
         const filter = (reply.text.match(/<form method="get" action="\/" class="calmFilters">[\s\S]*?<\/form>/) || [""])[0];
         ok(filter.includes(fixed) && fixed.endsWith('<input type="hidden" name="household_id" value="house-home"/></div>') && filter.includes('name="month"') && filter.includes('name="type"') && filter.includes('name="q"'), `C ${path} 거르기 폼: 숨은 household_id + 월·구분·검색 그대로`);
+        eq((filter.match(/\bname="household_id"/g) || []).length, 1, `C ${path} 거르기 폼의 household_id 는 하나`);
+        // 거르기 폼을 실제로 보낸다(폼의 칸 그대로 GET /) — 같은 가계부·같은 탭의 옛 관리 화면에 머문다(예전에는 legacy 가 빠져 공개 첫 화면으로 갔다 — Codex 처음
+        // 검토 P1).
+        const params = formParams(filter);
+        const submitted = await get(fx, `/?${params.toString()}`, A);
+        ok(params.get("legacy") === "1" && params.get("tab") === (tab || "overview") && params.getAll("household_id").join(",") === "house-home", `C ${path} 거르기 폼이 보내는 칸: legacy=1·tab·household_id 하나 (${params.toString().slice(0, 160)})`);
+        ok(submitted.status === 200 && submitted.text.includes('id="adlFixedHousehold"') && submitted.text.includes('<input type="hidden" name="household_id" value="house-home"/>') && submitted.text.includes('<aside id="adcNav"') === reply.text.includes('<aside id="adcNav"') && submitted.text.includes('class="calmFilters"'), `C ${path} 거르기 폼을 보내도 같은 가계부의 옛 관리 화면 (${submitted.status})`);
         ok(reply.text.includes(`<a class="btn ghost" href="${amp(`/?legacy=1&household_id=house-home&tab=${tab || "overview"}`)}">초기화</a>`), `C ${path} 초기화는 고른 가계부·탭에 머문다`);
         ok(reply.text.includes('<style id="adminLedgerStyleV229155">') && !reply.text.includes("현재 모든 가계부의 기록을 합쳐 보고 있습니다"), `C ${path} 고정 머리 style, 합친 보기 안내 없음`);
       }
@@ -418,6 +592,80 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     ok(trip.text.includes('<b class="adlFixedName" title="7월 제주여행">7월 제주여행</b>') && trip.text.includes('<input type="hidden" name="household_id" value="house-trip"/>') && !trip.text.includes('value="house-home"/></div>'), "C 다른 가계부(house-trip)도 그 가계부를 고정한다");
     const room = await get(fx, `/?legacy=1&tab=transactions&household_id=${R[12].id}`, A);
     ok(room.text.includes('<span class="adlBadge room">단톡방</span>') && room.text.includes(`<span class="adlFixedId" title="${R[12].id}">${R[12].id.slice(0, 8)}</span>`), "C 단톡방 가계부는 단톡방 표");
+    // id 꼴로는 웹 가계부지만 단톡방이 이어진 가계부(‘단톡방연결 초대코드’) — 고정 머리의 종류는 가계부 상세와 같은 근거(이어진 단톡방 수)로 단톡방
+    // (Codex 처음 검토 P2 — 예전에는 id 꼴만 보고 ‘웹’).
+    const linked = R[7].id;
+    const linkRow = { key: kakaoGroupLinkItemSettingsKey("v155-linked-room"), value: JSON.stringify({ group_key: "v155-linked-room", household_id: linked, household_name: "방", invite_code: "", linked_by: "", linked_at: "2026-11-01T00:00:00.000Z" }) };
+    const plainWeb = await get(fx, `/?legacy=1&tab=transactions&household_id=${linked}`, A);
+    ok(plainWeb.text.includes('<span class="adlBadge web">웹</span>'), "C (장면) 이어진 단톡방이 없으면 웹 표");
+    db.accountbook_settings.push(linkRow);
+    try {
+      const linkedPage = await get(fx, `/?legacy=1&tab=transactions&household_id=${linked}`, A);
+      const detail = await get(fx, `/admin/households/${linked}`, A);
+      ok(linkedPage.text.includes('<span class="adlBadge room">단톡방</span>') && detail.text.includes('class="adcBadge room">단톡방'), "C 단톡방이 이어진 웹 꼴 가계부는 고정 머리도 상세처럼 단톡방 표");
+    } finally { db.accountbook_settings.splice(db.accountbook_settings.indexOf(linkRow), 1); }
+    // 주소의 가계부 id 다듬기(Codex 처음 검토 P2): 앞뒤 빈칸은 떼고, 대문자로 적은 uuid 는 소문자로 — 같은 가계부를 고정하고 숨은 칸·링크도 다듬은 값.
+    // 빈칸뿐이면 가계부를 고르지 않은 것(그 탭의 고르기).
+    const spaced = await get(fx, "/?legacy=1&tab=transactions&household_id=%20house-home%20", A);
+    // 되돌아갈 주소(숨은 return_to = 요청 주소 그대로 — 그 주소도 다시 열 때 같은 다듬기를 거친다)만 빼고 본다.
+    const withoutReturn = (html) => String(html || "").replace(/<input type="hidden" name="return_to" value="[^"]*"\/>/g, "");
+    ok(spaced.status === 200 && spaced.text.includes('<input type="hidden" name="household_id" value="house-home"/>') && spaced.text.includes('<a href="/admin/households/house-home">가계부 상세</a>') && !withoutReturn(spaced.text).includes("%20house-home") && !withoutReturn(spaced.text).includes("house-home%20") && !spaced.text.includes('value=" house-home'), "C 앞뒤 빈칸이 붙은 household_id 는 뗀 값으로 고정(링크·숨은 칸 모두)");
+    const upper = await get(fx, `/?legacy=1&tab=calendar&household_id=${R[12].id.toUpperCase()}`, A);
+    ok(upper.status === 200 && upper.text.includes(`<input type="hidden" name="household_id" value="${R[12].id}"/>`) && upper.text.includes(`<span class="adlFixedId" title="${R[12].id}">`) && !withoutReturn(upper.text).includes(R[12].id.toUpperCase()), "C 대문자 uuid 는 소문자로 고정(찾지 못함이 아니다 — 링크·숨은 칸 모두)");
+    const blank = await get(fx, "/?legacy=1&tab=transactions&household_id=%20%20", A);
+    ok(blank.status === 200 && mainOf(blank.text).includes(LEAD) && !blank.text.includes('id="adlFixedHousehold"'), "C 빈칸뿐인 household_id 는 기록 관리의 가계부 고르기");
+  });
+
+  await section("C 파일 탭의 업로드 대상", async () => {
+    // 파일 탭에 있던 두 번째 가계부 고르기(importHouseholdSelect)를 뺐다 — 올리는 곳은 위 ‘가계부’ 칸(고정 머리)의 가계부 하나(Codex 처음 검토 P1).
+    const reply = await get(fx, "/?legacy=1&tab=import&household_id=house-trip", A);
+    ok(reply.status === 200 && !reply.text.includes('id="importHouseholdSelect"') && !/<select\b[^>]*\bname="household_id"/.test(reply.text), "C 파일 탭에 가계부 고르기가 없다");
+    ok(reply.text.includes('현재 업로드 대상: <b id="importTargetName">7월 제주여행</b> — 위 ‘가계부’ 칸의 가계부예요.') && reply.text.includes("위 ‘가계부’ 칸의 가계부에 올립니다. 다른 가계부에 올리려면 그 칸의 ‘다른 가계부’ 를 누르세요."), "C 파일 탭: 업로드 대상 = 고정 머리의 가계부(이름)·안내");
+    ok(reply.text.includes('window.__IMPORT_HOUSEHOLD_ID__="house-trip";') && reply.text.includes('<input type="hidden" name="household_id" value="house-trip"/>'), "C 파일 탭의 업로드 스크립트가 쓰는 가계부 = 고른 가계부");
+  });
+
+  await section("C 관리자 기록 하나 수정·삭제는 고른 가계부의 기록만", async () => {
+    // 관리자 세션의 기록 하나 수정·삭제는 폼의 household_id(서로 다른 값 여럿·빈 값·없음은 안 됨)가 그 기록의 가계부와 같을 때만(Codex 처음 검토 P1 —
+    // 예전에는 기록 행의 가계부로 처리해 A 화면의 폼에 B 의 기록 id 가 들어가면 B 의 기록을 고치거나 지웠다). 거절하면 아무것도 쓰지 않는다.
+    const SCOPE_ERR = "이 기록은 지금 고른 가계부의 기록이 아니라 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+    // 이 장면만의 기록 넷(다른 장면의 TX 를 건드리지 않는다): 앞 셋 = 우리집 생활비, 끝 = 7월 제주여행.
+    const SX = ["scope-home-1", "scope-home-2", "scope-home-3", "scope-trip-1"].map((label) => uuidOf(`v155-${label}`));
+    for (const [i, id] of SX.entries()) {
+      db.transactions.push({ id, household_id: i < 3 ? "house-home" : "house-trip", user_id: "user-bin", transaction_date: `2026-07-1${i}`, type: "expense", amount: 20000 + i, category: i < 3 ? "식비" : "여행", memo: `가계부 확인 장면 ${i}`, payment_method: "카드", source: "web", raw_text: `가계부 확인 장면 ${i}`, created_at: "2026-07-10T00:00:00.000Z" });
+    }
+    const decoded = (location) => decodeURIComponent(String(location || "")).replace(/\+/g, " ");
+    const page = await get(fx, "/?legacy=1&tab=transactions&household_id=house-home&month=2026-07", A);
+    const deleteForm = (page.text.match(/<form method="post" action="\/admin\/delete"[^>]*>[\s\S]*?<\/form>/) || [""])[0];
+    const hidden = [...deleteForm.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"\/>/g)].map((m) => [m[1], m[2].replace(/&amp;/g, "&")]);
+    ok(hidden.filter(([name]) => name === "household_id").length === 1 && hidden.find(([name]) => name === "household_id")?.[1] === "house-home", "C 줄마다 삭제 폼의 household_id 는 하나, 고른 가계부");
+    const base = hidden.filter(([name]) => name !== "id" && name !== "household_id");
+    const snapshot = () => JSON.stringify(db.transactions);
+    const rowOf = (id) => db.transactions.find((row) => String(row.id) === id) || null;
+    const editValues = (row, householdValues, changes = {}) => {
+      const fields = { id: row.id, month: "2026-07", return_to: "/?legacy=1&tab=transactions&household_id=house-home&month=2026-07", type: row.type, transaction_date: row.transaction_date, amount: String(row.amount), memo: row.memo ?? "", category: row.category ?? "", payment_method: row.payment_method ?? "", user_id: row.user_id, ...changes };
+      for (const key of ["type", "transaction_date", "amount", "category", "memo", "payment_method", "user_id"]) fields[`orig_${key}`] = String(row[key] ?? "");
+      return [...Object.entries(fields), ...householdValues.map((value) => ["household_id", value])];
+    };
+    const CASES = [["다른 가계부의 기록 id", SX[3], ["house-home"]], ["서로 다른 household_id 둘", SX[1], ["house-home", "house-trip"]], ["빈 household_id", SX[1], [""]], ["household_id 없음", SX[1], []]];
+    for (const [what, txId, householdValues] of CASES) {
+      const before = snapshot();
+      const removed = await send(fx, "/admin/delete", [...base, ["id", txId], ...householdValues.map((value) => ["household_id", value])], A);
+      ok(removed.status === 303 && decoded(removed.location).includes(SCOPE_ERR) && snapshot() === before, `C 관리자 삭제: ${what} 은 거절, 기록 그대로 (${removed.status} ${decoded(removed.location).slice(0, 100)})`);
+      const row = rowOf(txId);
+      const edited = await send(fx, "/admin/update", editValues(row, householdValues, { memo: "고치면 안 되는 메모" }), A);
+      // 수정은 가계부 칸(첫 값)이 비면 예전 안내 ‘가계부를 선택하세요.’(입력 확인과 같은 문장), 아니면 이 판의 안내.
+      const updateErr = householdValues[0] ? SCOPE_ERR : "가계부를 선택하세요.";
+      ok(edited.status === 303 && decoded(edited.location).includes(updateErr) && snapshot() === before, `C 관리자 수정: ${what} 은 거절(‘${updateErr.slice(0, 12)}…’), 기록 그대로 (${edited.status} ${decoded(edited.location).slice(0, 100)})`);
+    }
+    // JSON 삭제(사용자 앱의 삭제 — 관리자 쿠키가 함께 있는 운영자)도 같은 판단: 다른 가계부의 기록이면 404, 기록 그대로.
+    const beforeJson = snapshot();
+    const json = await send(fx, "/admin/delete", [["id", SX[3]], ["household_id", "house-home"]], A, { headers: { accept: "application/json" } });
+    ok(json.status === 404 && JSON.parse(json.text || "{}").error === "record_not_found" && snapshot() === beforeJson, `C 관리자 JSON 삭제: 다른 가계부의 기록이면 404, 기록 그대로 (${json.status})`);
+    // 고른 가계부의 기록이면 예전처럼 고치고 지운다(같은 값을 두 번 적어도 하나로 본다).
+    const edited = await send(fx, "/admin/update", editValues(rowOf(SX[2]), ["house-home", "house-home"], { memo: "관리자가 고친 메모" }), A);
+    ok(edited.status === 303 && !decoded(edited.location).includes("err=") && rowOf(SX[2])?.memo === "관리자가 고친 메모", `C 고른 가계부의 기록은 예전처럼 고친다(같은 household_id 두 번은 하나로) (${decoded(edited.location).slice(0, 100)})`);
+    const removed = await send(fx, "/admin/delete", [...base, ["id", SX[1]], ["household_id", "house-home"]], A);
+    ok(removed.status === 303 && !decoded(removed.location).includes("err=") && !rowOf(SX[1]) && rowOf(SX[3]), `C 고른 가계부의 기록은 예전처럼 지운다(다른 가계부 기록은 그대로) (${decoded(removed.location).slice(0, 100)})`);
   });
 
   await section("C 기록 관리의 접힌 두 패널", async () => {

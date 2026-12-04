@@ -386,6 +386,15 @@ async function handleAdminAddTransaction(request, env) {
   }
 }
 
+// V22.9.155 Codex 처음 검토(P1): 관리자 세션의 기록 하나 수정·삭제는 기록 행의 가계부로 처리해, 가계부 A 화면의 폼에 B 의 기록 id 가 들어가면(오래 열어 둔
+// 화면·손으로 만든 요청) B 의 기록을 고치거나 지웠다. 이제 폼의 숨은 household_id(서로 다른 값 여럿·빈 값은 안 됨)가 그 기록의 가계부와 같을 때만 한다.
+// 사용자 세션은 그대로다(그 기록의 가계부에서 본 역할로 판단). 거절하면 아무것도 쓰지 않는다.
+const ADMIN_RECORD_SCOPE_ERROR_V229155 = "이 기록은 지금 고른 가계부의 기록이 아니라 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+function adminRecordScopeMismatchV229155(form, targetRow) {
+  const ids = [...new Set(form.getAll("household_id").map((value) => String(value || "").trim()).filter(Boolean))];
+  return !targetRow || ids.length !== 1 || ids[0] !== String(targetRow.household_id || "");
+}
+
 async function handleAdminDeleteTransaction(request, env) {
   const wantsJson = wantsTransactionDeleteJson(request);
   const form = await request.formData();
@@ -412,6 +421,10 @@ async function handleAdminDeleteTransaction(request, env) {
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
+  }
+  if (access.admin && adminRecordScopeMismatchV229155(form, targetRow)) {
+    if (wantsJson) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: ADMIN_RECORD_SCOPE_ERROR_V229155 }), { err: ADMIN_RECORD_SCOPE_ERROR_V229155 }));
   }
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 지우지 못한다(소유자·관리자는 그대로).
   if (!isManager) {
@@ -556,6 +569,11 @@ async function handleAdminUpdateTransaction(request, env) {
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
+  }
+  if (access.admin && adminRecordScopeMismatchV229155(form, targetRow)) {
+    // 가계부 칸이 비면 예전 안내(아래 입력 확인과 같은 ‘가계부를 선택하세요.’)를 그대로 쓴다 — 거절하고 아무것도 쓰지 않는 것은 같다.
+    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
   }
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 고치지 못한다(소유자·관리자는 그대로).
   if (!isManager) {

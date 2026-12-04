@@ -19,6 +19,7 @@ import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
 import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
+import { adminChooserHrefV229155 } from "./admin-home-v229155.js";
 // @build:imports-end
 
 // V22.9.126 FC-27a: 복구 적용은 기록을 source "my_import" 로 저장한다(저장 RPC 가 backup_import_v19_3 밖의 가져오기 source 를 my_import 로 바꾸고,
@@ -85,7 +86,7 @@ function renderImportHistoryBatchRows(batches = []) {
 async function handleImportHistoryPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month);
+  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month, "import-history");
   if (response) return response;
   const rows = await fetchImportHistoryRows(env, { month, householdId: hid });
   const summary = summarizeImportHistory(rows);
@@ -104,6 +105,8 @@ async function handleImportHistoryCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   const householdId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않은 가져오기 이력 CSV 는 모든 가계부의 가져온 기록을 내보냈다 — 기록 CSV(/admin/csv)처럼 막고 그 화면의 고르기로.
+  if (!householdId) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_import_csv_household_required" }));
   let rows;
   try { rows = await fetchImportHistoryRows(env, { month, householdId, stable: true }); }
   catch (error) {
@@ -167,7 +170,7 @@ function renderRollbackSourceRows(bySource = {}) {
 async function handleRollbackCandidatePage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month);
+  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month, "rollback");
   if (response) return response;
   const sourceFilter = String(url.searchParams.get("source") || "").trim();
   let rows = await fetchImportHistoryRows(env, { month, householdId: hid });
