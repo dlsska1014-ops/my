@@ -189,6 +189,8 @@ function adminHomeLogTableV229155(logs) {
 // my/members-page.js·kakao/simple-commands.js isLinkCommand).
 // Codex 처음 검토(P2): 영구 삭제·소유자 양도 단추는 그 가계부의 소유자에게만 보이고(관리자·구성원에게는 없다), 양도는 넘겨받을 사람(관리자·구성원)의
 // 카드에서 본인 확인을 먼저 해야 ‘소유자 양도’ 단추가 열린다 — 첫 줄에 소유자 조건, 2·5번에 그 순서를 적는다.
+// Codex 재검토(P2): 끝 줄은 소유자에게 요청하라는 말로 끝낸다 — 예전의 ‘가계부 주소를 보내 주시면 저희가 처리해 드려요’ 는 소유자가 아닌 사람에게도
+// 지우기·넘기기를 해 주겠다고 약속했다(실제로는 소유자만 할 수 있는 일이다).
 const ADMIN_HOME_SELF_SCRIPT_V229155 = [
   "가계부를 지우거나 소유자를 넘기는 일은 그 가계부의 소유자만 할 수 있어요. 소유자가 그 단톡방(오픈채팅방)에서 이렇게 해 주세요.",
   "1. 방에 ‘@말해가계부 웹가계부’ 를 보내고, 답에 나온 [웹 가계부 열기] 를 눌러요.",
@@ -196,7 +198,7 @@ const ADMIN_HOME_SELF_SCRIPT_V229155 = [
   "3. 그곳의 ‘카카오톡에서 본인 확인’ 을 누르면 6자리 번호가 나와요.",
   "4. 같은 방에 ‘@말해가계부 본인확인 123456’ 처럼 받은 번호를 보내요. 오픈채팅방 계정은 1:1 채팅 계정과 달라서, 오픈채팅방에서만 기록했다면 그 오픈채팅방에서 보내야 해요.",
   "5. 웹 화면으로 돌아와 [보냈어요 — 확인] 을 누르고, 5분 안에 가계부 이름을 그대로 적어 삭제하거나 그 카드의 ‘소유자 양도’ 를 눌러요.",
-  "소유자가 아니면 이 단추들이 보이지 않아요. 소유자에게 부탁하거나, 가계부 주소를 보내 주시면 저희가 처리해 드려요.",
+  "소유자가 아니면 이 단추들이 보이지 않아요. 가계부 소유자에게 요청해 주세요.",
 ].join("\n");
 
 function adminHomeFaqHtmlV229155() {
@@ -212,8 +214,11 @@ function adminHomeFaqHtmlV229155() {
     ], [["/admin/find", "찾기"], ["/admin/households", "최근 가계부"]])
     + card("adhFaqOwner", "소유자를 바꿔 주세요", [
       "찾기로 가계부 상세를 열어요.",
-      "새 소유자가 이미 참여 중이고 ‘소유자 바꾸기’ 목록에 보이면 거기서 골라요(목록은 참여자 앞 100명 가운데 고를 수 있는 사람만). 전 소유자는 관리자가 돼요.",
-      "목록에 보이지 않거나 아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
+      // Codex 재검토(P2): 상세의 고르기 목록(admin-console-v229154.js ownerChoices)은 참여자 앞 100명 가운데 관리자·구성원·조회 전용이고, 소유자가
+      // 둘 이상이면 따로 읽은 지금 소유자들도 앞에 둔다. 회원 번호로 넣기는 이 가계부에서 차단된 사람·통합된 이전 계정을 거절한다 — 셋을 나눠 적는다.
+      "새 소유자가 이미 참여 중이면 ‘소유자 바꾸기’ 목록에서 골라요. 목록에는 참여자 앞 100명 가운데 관리자·구성원·조회 전용인 사람이 나오고, 소유자가 둘 이상인 가계부면 지금 소유자들도 나와요(고른 사람만 소유자로 남아요). 전 소유자는 관리자가 돼요.",
+      "목록에 보이지 않는 참여자(앞 100명 밖·승인 대기)나 아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
+      "이 가계부에서 차단된 사람은 참여자 표에서 역할을 먼저 바꿔야 넣을 수 있고, 통합된 이전 계정은 통합된 쪽 계정의 회원 번호로 넣어요.",
     ], [["/admin/find", "찾기"], ["/admin/users", "사용자·회원 번호"]])
     + card("adhFaqSelf", "단톡방·오픈채팅 가계부를 직접 지우거나 넘기고 싶어요", [
       "아래 글을 눌러 고른 뒤 복사해 보내 주세요.",
@@ -272,24 +277,38 @@ async function renderAdminLedgerChooserV229155(env, url, target) {
 
 // 가계부를 고른 옛 화면의 거르기 칸 첫 자리: 고른 가계부(이름·종류·id 앞자리)와 ‘가계부 상세’·‘다른 가계부’(같은 탭의 고르기, 홈 탭이면 가계부 목록).
 // 숨은 칸으로 household_id 를 그대로 보낸다(월·구분·검색 거르기는 그대로). month 는 주소에 적힌 달만 잇는다(기본값인 이번 달은 잇지 않는다).
-// roomLinks = 이 가계부에 이어진 단톡방 수(가계부 상세와 같은 근거 — 셀 수 없으면 0, Codex 처음 검토 P2).
+// roomLinks = 이 가계부에 이어진 단톡방 수(가계부 상세와 같은 근거, Codex 처음 검토 P2). null 이면 정하지 못한 것(대조 상한·읽기 실패 — Codex 재검토 P1):
+// id·이름으로 단톡방이면 단톡방, 아니면 ‘종류 확인 못 함’ 을 보인다(예전처럼 웹으로 보이지 않는다).
 function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "", roomLinks = 0) {
   const id = String(household?.id || "");
-  const kind = adminConsoleHouseholdKindV229154(household, roomLinks);
+  const kind = roomLinks === null
+    ? (adminConsoleHouseholdKindV229154(household, 0) === "room" ? "room" : "")
+    : adminConsoleHouseholdKindV229154(household, roomLinks);
   const name = String(household?.name || "").trim() || "이름 없음";
   const chooserTab = adminLedgerTabV229155(tab);
   const other = chooserTab ? adminLedgerTabHrefV229155(chooserTab, "", month) : "/admin/households";
   return `<div class="field adlFixedField"><span class="adlCaption" id="adlFixedCaption">가계부</span>`
     + `<div class="adlFixed" id="adlFixedHousehold" role="group" aria-labelledby="adlFixedCaption"><b class="adlFixedName" title="${escapeHtml(name)}">${escapeHtml(name)}</b>`
-    + `<span class="adlBadge ${escapeHtml(kind)}">${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[kind] || ADMIN_CONSOLE_KIND_LABELS_V229154.web)}</span>`
+    + (kind
+      ? `<span class="adlBadge ${escapeHtml(kind)}">${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[kind] || ADMIN_CONSOLE_KIND_LABELS_V229154.web)}</span>`
+      : `<span class="adlBadge unknown" title="이어진 단톡방을 다 확인하지 못했어요. 가계부 상세에서 다시 봐요.">종류 확인 못 함</span>`)
     + `<span class="adlFixedId" title="${escapeHtml(id)}">${escapeHtml(adminConsoleShortIdV229154(id))}</span>`
     + `<span class="adlFixedLinks"><a href="/admin/households/${encodeURIComponent(id)}">가계부 상세</a><a href="${escapeHtml(other)}">다른 가계부</a></span></div>`
     + `<input type="hidden" name="household_id" value="${escapeHtml(id)}"/></div>`;
 }
+
+// 주소의 가계부 id: 앞뒤 빈칸을 빼고, uuid 꼴(대소문자 무관)이면 소문자로(DB 의 id 는 소문자 — 예전에는 대문자 주소가 ‘찾을 수 없어요’ 였다).
+// 옛 탭(dashboard-page.js)·파일 화면 셋(backup-compare.js)·CSV 둘(/admin/csv·가져오기 이력 CSV)이 같이 쓴다(Codex 재검토 P2 — 파일 화면은 빈칸만 떼고
+// 대소문자는 그대로 견줘 대문자 주소가 ‘가계부를 다시 선택해 주세요’(404) 였다. CSV 둘은 DB 의 uuid 칸이 대소문자와 상관없이 찾지만 같은 값으로 읽게 한다).
+function adminLedgerHouseholdParamV229155(raw) {
+  const value = String(raw ?? "").trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
+}
 // @build:exports-start
 export {
   ADMIN_LEDGER_STYLE_V229155, adminChooserHrefV229155, adminChooserLabelV229155,
-  adminChooserTargetV229155, adminLedgerFixedHouseholdV229155, adminLedgerTabHrefV229155,
-  adminLedgerTabV229155, renderAdminLedgerChooserV229155, renderAdminLedgerLandingV229155,
+  adminChooserTargetV229155, adminLedgerFixedHouseholdV229155, adminLedgerHouseholdParamV229155,
+  adminLedgerTabHrefV229155, adminLedgerTabV229155, renderAdminLedgerChooserV229155,
+  renderAdminLedgerLandingV229155,
 };
 // @build:exports-end

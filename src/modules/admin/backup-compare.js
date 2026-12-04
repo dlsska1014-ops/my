@@ -20,7 +20,9 @@ import { fetchBudgets, fetchRecurringStrict } from "../domain/budgets.js";
 import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
-import { renderAdminLedgerChooserV229155 } from "./admin-home-v229155.js";
+import {
+  adminLedgerHouseholdParamV229155, renderAdminLedgerChooserV229155,
+} from "./admin-home-v229155.js";
 // @build:imports-end
 
 function backupJsonResponse(body, filename) {
@@ -218,9 +220,9 @@ async function handleAdminExportJson(request, env, url) {
 
 // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않고 연 파일 화면(백업·가져오기 이력·복구 — target)은 예전에 가장 먼저 만든 가계부를 골라 그렸다.
 // 이제 그 화면의 가계부 고르기(관리 틀)를 그린다. 주소에 적힌 가계부가 없으면 예전처럼 ‘다시 선택’ 화면이다.
+// Codex 재검토(P2): 주소의 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자 — adminLedgerHouseholdParamV229155)를 거쳐 읽고 견준다.
 async function selectAdminFileHousehold(env, url, month, target = "backup") {
-  const rawRequested = url.searchParams.get("household_id");
-  const requested = rawRequested === null ? "" : String(rawRequested).trim();
+  const requested = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
   if (!requested) return { response: htmlResponse(await renderAdminLedgerChooserV229155(env, url, target)) };
   const households = await fetchAdminHouseholds(env, [requested]);
   const selected = households.find((row) => row.id === requested);

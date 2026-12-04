@@ -4,7 +4,8 @@ import { safeError } from "../runtime/leases.js";
 import { redirectResponse } from "../runtime/http.js";
 import { safeAdminReturnPath, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import {
-  fetchTransactionRowsByIds, isValidTransactionDateString, transactionReturnFallback,
+  FORM_HOUSEHOLD_MANY_ERROR_V229155, fetchTransactionRowsByIds, formHouseholdChoiceV229155,
+  isValidTransactionDateString, transactionReturnFallback,
 } from "./transactions-households.js";
 import { fetchHouseholdMembers } from "../data/households-members-rows.js";
 import { refundLinkLockedReason } from "../domain/refund-links.js";
@@ -25,10 +26,16 @@ async function handleAdminBulkUpdate(request, env) {
     form = await request.formData();
     const ids = [...new Set(form.getAll("ids").map((x) => String(x || "").trim()).filter(Boolean))];
     month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-    householdId = String(form.get("household_id") || "").trim();
+    // V22.9.155 Codex 재검토(P2): 가계부 칸은 기록 하나 수정·삭제·빠른 기록과 같은 규칙(formHouseholdChoiceV229155)으로 한 번만 정한다 — 서로 다른 값이
+    // 둘 이상이면 일괄 함수 전에 거절한다(예전에는 첫 값으로 진행했다).
+    const householdChoice = formHouseholdChoiceV229155(form);
+    householdId = householdChoice.id;
 
     if (!ids.length) {
       return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: "선택된 거래가 없습니다." }), { err: "선택된 거래가 없습니다." }));
+    }
+    if (householdChoice.many) {
+      return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }));
     }
     if (!householdId) {
       return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: "가계부를 먼저 선택하세요." }), { err: "가계부를 먼저 선택하세요." }));

@@ -41,8 +41,8 @@ import {
   adminConsoleHouseholdKindV229154, adminConsoleRoomLinkCountV229154,
 } from "./admin-console-v229154.js";
 import {
-  ADMIN_LEDGER_STYLE_V229155, adminLedgerFixedHouseholdV229155, adminLedgerTabHrefV229155,
-  adminLedgerTabV229155, renderAdminLedgerLandingV229155,
+  ADMIN_LEDGER_STYLE_V229155, adminLedgerFixedHouseholdV229155, adminLedgerHouseholdParamV229155,
+  adminLedgerTabHrefV229155, adminLedgerTabV229155, renderAdminLedgerLandingV229155,
 } from "./admin-home-v229155.js";
 // @build:imports-end
 
@@ -332,17 +332,11 @@ function legacyDashboardErrorText(err = "") {
   return /^[a-z][a-z0-9_]*$/.test(value) ? formatMessage(value) : escapeHtml(value);
 }
 
-// 주소의 가계부 id: 앞뒤 빈칸을 빼고, uuid 꼴(대소문자 무관)이면 소문자로(DB 의 id 는 소문자 — 예전에는 대문자 주소가 ‘찾을 수 없어요’ 였다).
-function adminLedgerHouseholdParamV229155(raw) {
-  const value = String(raw ?? "").trim();
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
-}
-
 async function renderServerDashboardHtml(env, url) {
   // V22.9.155: 가계부를 고르지 않았으면(household_id 없음) 모든 가계부를 합친 옛 화면을 그리지 않는다 — 탭이 없거나 overview 면 관리 홈,
   // 옛 탭이면 그 탭의 가계부 고르기(admin/admin-home-v229155.js). 아래는 늘 주소의 가계부 하나만 그린다.
-  // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자) 고르기 갈래·읽기·견주기에 같이 쓴다 — 빈칸 하나는
-  // 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
+  // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자 — admin-home-v229155.js) 고르기 갈래·읽기·견주기에 같이
+  // 쓴다 — 빈칸 하나는 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
   const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
   if (!householdId) return renderAdminLedgerLandingV229155(env, url);
   const title = escapeHtml(appName(env));
@@ -367,9 +361,11 @@ async function renderServerDashboardHtml(env, url) {
   if (householdId && !selectedHousehold) return renderHouseholdNotFoundHtml({ env, requestedId: householdId, listHref: adminLedgerTabV229155(tab) ? adminLedgerTabHrefV229155(tab, "", url.searchParams.get("month")) : "/admin/households" });
   const activeHouseholdId = selectedHousehold?.id || "";
   const householdMembers = selectedHousehold ? await fetchHouseholdMembers(env, selectedHousehold.id) : [];
-  // 고정 머리의 종류는 가계부 상세와 같은 근거로 — id·이름으로 단톡방이 아니면 이어진 방 수를 센다(못 세면 0, Codex 처음 검토 P2).
+  // 고정 머리의 종류는 가계부 상세와 같은 근거로 — id·이름으로 단톡방이 아니면 이어진 방을 본다(Codex 처음 검토 P2). 종류만 알면 되므로 하나를 찾는 대로
+  // 끝내고 옛 연결표 대조는 두 번(200곳)까지만 — 그 안에서 못 정하거나 못 읽으면 null(고정 머리에 ‘종류 확인 못 함’). 예전에는 끝까지 세어 옛 연결이
+  // 많은 가계부에서 뒤의 기록 읽기 몫(요청당 DB 50)까지 써 500 이 났다(Codex 재검토 P1).
   const roomLinks = selectedHousehold && adminConsoleHouseholdKindV229154(selectedHousehold) !== "room"
-    ? Number(await adminConsoleRoomLinkCountV229154(env, selectedHousehold.id).catch(() => 0)) || 0 : 0;
+    ? await adminConsoleRoomLinkCountV229154(env, selectedHousehold.id, { stopAtFirst: true, maxChunks: 2 }).catch(() => null) : 0;
   const needsDeepAnalytics = ["overview", "analysis", "partners", "premium"].includes(tab);
   const needsCalendarData = ["overview", "calendar", "premium"].includes(tab);
 

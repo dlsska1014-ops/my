@@ -16709,7 +16709,11 @@ function transactionAddRedirectExtras(form, extra = {}, mode = "success") {
 async function handleAdminAddTransaction(request, env) {
   const form = await request.formData();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-  const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.155 Codex 재검토(P2): 가계부 칸은 formHouseholdChoiceV229155 로 한 번만 정한다(빈 값은 빼고 같은 값은 하나로) — 서로 다른 값이 둘 이상이면
+  // 저장하지 않는다(예전에는 첫 값으로 저장했다). 정상 화면은 늘 하나를 보낸다.
+  const householdChoice = formHouseholdChoiceV229155(form);
+  const householdId = householdChoice.id;
+  if (householdChoice.many) return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), transactionAddRedirectExtras(form, { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }, "error")));
   const access = await resolveTransactionAccess(request, env, householdId);
   if (!access.ok) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), transactionAddRedirectExtras(form, { err: denied }, "error"))); }
@@ -16812,10 +16816,19 @@ async function handleAdminAddTransaction(request, env) {
 // V22.9.155 Codex 처음 검토(P1): 관리자 세션의 기록 하나 수정·삭제는 기록 행의 가계부로 처리해, 가계부 A 화면의 폼에 B 의 기록 id 가 들어가면(오래 열어 둔
 // 화면·손으로 만든 요청) B 의 기록을 고치거나 지웠다. 이제 폼의 숨은 household_id(서로 다른 값 여럿·빈 값은 안 됨)가 그 기록의 가계부와 같을 때만 한다.
 // 사용자 세션은 그대로다(그 기록의 가계부에서 본 역할로 판단). 거절하면 아무것도 쓰지 않는다.
-const ADMIN_RECORD_SCOPE_ERROR_V229155 = "이 기록은 지금 고른 가계부의 기록이 아니라 처리하지 않았습니다. 화면을 새로고침해 주세요.";
-function adminRecordScopeMismatchV229155(form, targetRow) {
+// Codex 재검토(P1): 관리자에게는 기록이 없을 때와 다른 가계부의 기록일 때를 같은 답(같은 안내·같은 복귀 주소)으로 돌려 둘을 가를 수 없게 한다 — 예전에는
+// 없는 기록이 안내 없이 로그인이 풀린 쓰기처럼 넘어갔다. 가계부 칸이 비면 두 처리기 모두 예전 안내 ‘가계부를 선택하세요.’.
+// Codex 재검토(P2): 폼의 가계부 칸은 formHouseholdChoiceV229155 로 한 번만 정해 확인·저장·복귀에 같이 쓴다(빠른 기록·일괄도 같은 값) — 예전에는 처리기마다
+// 첫 값을 따로 읽어 [빈 값, A]·[A, 빈 값]·[A, B] 가 처리기마다 갈렸다. 서로 다른 값이 둘 이상이면 어떤 쓰기도 하지 않는다.
+const ADMIN_RECORD_SCOPE_ERROR_V229155 = "지금 고른 가계부에서 이 기록을 찾지 못해 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+const FORM_HOUSEHOLD_MANY_ERROR_V229155 = "가계부가 둘 이상 실려 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+// 폼의 가계부 칸(공백을 뗀 서로 다른 값): 정확히 하나면 id, 없으면 "", 둘 이상이면 many(id 는 ""). 정상 화면은 늘 하나를 보낸다.
+function formHouseholdChoiceV229155(form) {
   const ids = [...new Set(form.getAll("household_id").map((value) => String(value || "").trim()).filter(Boolean))];
-  return !targetRow || ids.length !== 1 || ids[0] !== String(targetRow.household_id || "");
+  return { id: ids.length === 1 ? ids[0] : "", many: ids.length > 1 };
+}
+function adminRecordScopeMismatchV229155(householdId, targetRow) {
+  return !targetRow || !householdId || householdId !== String(targetRow.household_id || "");
 }
 
 async function handleAdminDeleteTransaction(request, env) {
@@ -16823,10 +16836,12 @@ async function handleAdminDeleteTransaction(request, env) {
   const form = await request.formData();
   const id = String(form.get("id") || "").trim();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-  const householdId = String(form.get("household_id") || "").trim();
+  const householdChoice = formHouseholdChoiceV229155(form);
+  const householdId = householdChoice.id;
   if (wantsJson && (!id || !householdId || id.length > 120 || householdId.length > 120)) {
     return jsonResponse({ ok: false, error: "invalid_scope", message: "가계부와 거래 ID를 확인해 주세요." }, 400);
   }
+  if (householdChoice.many) return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }));
   const targetRow = await fetchTransactionRowById(env, id, TX_DELETE_GUARD_SELECT_V229104);
   const rowHousehold = String(targetRow?.household_id || householdId || "");
   const access = await resolveTransactionAccess(request, env, rowHousehold);
@@ -16841,13 +16856,15 @@ async function handleAdminDeleteTransaction(request, env) {
     if (!targetRow || rowHousehold !== householdId) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
     if (!isManager && !recordAllowed) return jsonResponse({ ok: false, error: "forbidden", message: "이 기록을 삭제할 권한이 없습니다." }, 403);
   }
+  // 관리자: 없는 기록·다른 가계부의 기록 = 같은 거절(아래 공통 거절보다 먼저 — 그 길은 없는 기록을 로그인 풀림 넘김으로 보냈다).
+  if (access.admin && adminRecordScopeMismatchV229155(householdId, targetRow)) {
+    if (wantsJson) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
+    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
+  }
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
-  }
-  if (access.admin && adminRecordScopeMismatchV229155(form, targetRow)) {
-    if (wantsJson) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
-    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: ADMIN_RECORD_SCOPE_ERROR_V229155 }), { err: ADMIN_RECORD_SCOPE_ERROR_V229155 }));
   }
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 지우지 못한다(소유자·관리자는 그대로).
   if (!isManager) {
@@ -16981,7 +16998,9 @@ async function handleAdminUpdateTransaction(request, env) {
   const form = await request.formData();
   const id = String(form.get("id") || "").trim();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-  const householdId = String(form.get("household_id") || "").trim();
+  const householdChoice = formHouseholdChoiceV229155(form);
+  const householdId = householdChoice.id;
+  if (householdChoice.many) return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }));
   const targetRow = await fetchTransactionRowById(env, id);
   const rowHousehold = String(targetRow?.household_id || householdId || "");
   const access = await resolveTransactionAccess(request, env, rowHousehold);
@@ -16989,14 +17008,15 @@ async function handleAdminUpdateTransaction(request, env) {
   // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 구성원도 이 기록의 가계부에서 쓰기 권한이 있으면 다른 사람의 기록을 고치고 지운다(canManageMyRecord —
   // 예전에는 지출자 = 나인 기록만). access 는 이 기록의 가계부에서 본 역할이다. ‘기록만’ 정책은 아래에서 따로 막는다.
   const recordAllowed = !!targetRow && !!access.userId && canManageMyRecord(access.role, targetRow, access.userId);
+  // 관리자: 없는 기록·다른 가계부의 기록 = 같은 거절(아래 공통 거절보다 먼저). 가계부 칸이 비면 예전 안내(아래 입력 확인과 같은 ‘가계부를 선택하세요.’)를
+  // 그대로 쓴다 — 거절하고 아무것도 쓰지 않는 것은 같다.
+  if (access.admin && adminRecordScopeMismatchV229155(householdId, targetRow)) {
+    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
+  }
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
-  }
-  if (access.admin && adminRecordScopeMismatchV229155(form, targetRow)) {
-    // 가계부 칸이 비면 예전 안내(아래 입력 확인과 같은 ‘가계부를 선택하세요.’)를 그대로 쓴다 — 거절하고 아무것도 쓰지 않는 것은 같다.
-    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
-    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
   }
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 고치지 못한다(소유자·관리자는 그대로).
   if (!isManager) {
@@ -19805,10 +19825,16 @@ async function handleAdminBulkUpdate(request, env) {
     form = await request.formData();
     const ids = [...new Set(form.getAll("ids").map((x) => String(x || "").trim()).filter(Boolean))];
     month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-    householdId = String(form.get("household_id") || "").trim();
+    // V22.9.155 Codex 재검토(P2): 가계부 칸은 기록 하나 수정·삭제·빠른 기록과 같은 규칙(formHouseholdChoiceV229155)으로 한 번만 정한다 — 서로 다른 값이
+    // 둘 이상이면 일괄 함수 전에 거절한다(예전에는 첫 값으로 진행했다).
+    const householdChoice = formHouseholdChoiceV229155(form);
+    householdId = householdChoice.id;
 
     if (!ids.length) {
       return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: "선택된 거래가 없습니다." }), { err: "선택된 거래가 없습니다." }));
+    }
+    if (householdChoice.many) {
+      return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }));
     }
     if (!householdId) {
       return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: "가계부를 먼저 선택하세요." }), { err: "가계부를 먼저 선택하세요." }));
@@ -21314,9 +21340,10 @@ function adminCsvTooLargeResponse({ error = null, month = "", date = "", househo
 async function handleAdminCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const householdId = url.searchParams.get("household_id") || "";
+  // V22.9.155 Codex 재검토(P2): 주소의 가계부 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거쳐 읽는다.
+  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
   // V22.9.155: 가계부를 고르지 않으면 모든 가계부의 기록을 내보내지 않는다 — 기록 관리의 가계부 고르기로 돌려보내 알린다.
-  if (!householdId.trim()) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_csv_household_required" }));
+  if (!householdId) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_csv_household_required" }));
   const type = url.searchParams.get("type") || "all";
   const date = url.searchParams.get("date") || "";
   const q = url.searchParams.get("q") || "";
@@ -22614,17 +22641,11 @@ function legacyDashboardErrorText(err = "") {
   return /^[a-z][a-z0-9_]*$/.test(value) ? formatMessage(value) : escapeHtml(value);
 }
 
-// 주소의 가계부 id: 앞뒤 빈칸을 빼고, uuid 꼴(대소문자 무관)이면 소문자로(DB 의 id 는 소문자 — 예전에는 대문자 주소가 ‘찾을 수 없어요’ 였다).
-function adminLedgerHouseholdParamV229155(raw) {
-  const value = String(raw ?? "").trim();
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
-}
-
 async function renderServerDashboardHtml(env, url) {
   // V22.9.155: 가계부를 고르지 않았으면(household_id 없음) 모든 가계부를 합친 옛 화면을 그리지 않는다 — 탭이 없거나 overview 면 관리 홈,
   // 옛 탭이면 그 탭의 가계부 고르기(admin/admin-home-v229155.js). 아래는 늘 주소의 가계부 하나만 그린다.
-  // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자) 고르기 갈래·읽기·견주기에 같이 쓴다 — 빈칸 하나는
-  // 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
+  // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자 — admin-home-v229155.js) 고르기 갈래·읽기·견주기에 같이
+  // 쓴다 — 빈칸 하나는 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
   const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
   if (!householdId) return renderAdminLedgerLandingV229155(env, url);
   const title = escapeHtml(appName(env));
@@ -22649,9 +22670,11 @@ async function renderServerDashboardHtml(env, url) {
   if (householdId && !selectedHousehold) return renderHouseholdNotFoundHtml({ env, requestedId: householdId, listHref: adminLedgerTabV229155(tab) ? adminLedgerTabHrefV229155(tab, "", url.searchParams.get("month")) : "/admin/households" });
   const activeHouseholdId = selectedHousehold?.id || "";
   const householdMembers = selectedHousehold ? await fetchHouseholdMembers(env, selectedHousehold.id) : [];
-  // 고정 머리의 종류는 가계부 상세와 같은 근거로 — id·이름으로 단톡방이 아니면 이어진 방 수를 센다(못 세면 0, Codex 처음 검토 P2).
+  // 고정 머리의 종류는 가계부 상세와 같은 근거로 — id·이름으로 단톡방이 아니면 이어진 방을 본다(Codex 처음 검토 P2). 종류만 알면 되므로 하나를 찾는 대로
+  // 끝내고 옛 연결표 대조는 두 번(200곳)까지만 — 그 안에서 못 정하거나 못 읽으면 null(고정 머리에 ‘종류 확인 못 함’). 예전에는 끝까지 세어 옛 연결이
+  // 많은 가계부에서 뒤의 기록 읽기 몫(요청당 DB 50)까지 써 500 이 났다(Codex 재검토 P1).
   const roomLinks = selectedHousehold && adminConsoleHouseholdKindV229154(selectedHousehold) !== "room"
-    ? Number(await adminConsoleRoomLinkCountV229154(env, selectedHousehold.id).catch(() => 0)) || 0 : 0;
+    ? await adminConsoleRoomLinkCountV229154(env, selectedHousehold.id, { stopAtFirst: true, maxChunks: 2 }).catch(() => null) : 0;
   const needsDeepAnalytics = ["overview", "analysis", "partners", "premium"].includes(tab);
   const needsCalendarData = ["overview", "calendar", "premium"].includes(tab);
 
@@ -23208,9 +23231,9 @@ async function handleAdminExportJson(request, env, url) {
 
 // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않고 연 파일 화면(백업·가져오기 이력·복구 — target)은 예전에 가장 먼저 만든 가계부를 골라 그렸다.
 // 이제 그 화면의 가계부 고르기(관리 틀)를 그린다. 주소에 적힌 가계부가 없으면 예전처럼 ‘다시 선택’ 화면이다.
+// Codex 재검토(P2): 주소의 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자 — adminLedgerHouseholdParamV229155)를 거쳐 읽고 견준다.
 async function selectAdminFileHousehold(env, url, month, target = "backup") {
-  const rawRequested = url.searchParams.get("household_id");
-  const requested = rawRequested === null ? "" : String(rawRequested).trim();
+  const requested = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
   if (!requested) return { response: htmlResponse(await renderAdminLedgerChooserV229155(env, url, target)) };
   const households = await fetchAdminHouseholds(env, [requested]);
   const selected = households.find((row) => row.id === requested);
@@ -24178,7 +24201,8 @@ function csvCell(value) {
 async function handleImportHistoryCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const householdId = String(url.searchParams.get("household_id") || "").trim();
+  // Codex 재검토(P2): 주소의 가계부 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거쳐 읽는다.
+  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
   // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않은 가져오기 이력 CSV 는 모든 가계부의 가져온 기록을 내보냈다 — 기록 CSV(/admin/csv)처럼 막고 그 화면의 고르기로.
   if (!householdId) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_import_csv_household_required" }));
   let rows;
@@ -74734,7 +74758,10 @@ async function adminConsoleDetailMembersV229154(env, householdId) {
 //  · 새 연결 줄 키는 방 키의 해시라, group_key 가 빠진 줄은 옛 연결표의 방 키를 해시해 맞춰 본다. 어느 방 키인지 모르는 그런 줄도 그 방에서는 봇이
 //    값의 가계부로 가므로(빠진 group_key 를 그 방 키로 채운다) 한 방으로 센다.
 //  · 옛 연결표에서 이 가계부로 가는 방은 그 방의 새 연결 줄(값까지)을 읽어 같은 규칙으로 판정한다.
-async function adminConsoleRoomLinkCountV229154(env, householdId) {
+// V22.9.155 Codex 재검토(P1): 가계부를 고른 옛 관리 화면의 고정 머리는 종류(단톡방에 이어졌는지)만 알면 된다 — stopAtFirst 면 이어진 방을 하나 찾는
+// 대로 끝내고, 옛 연결표의 방을 maxChunks 번(100곳씩) 대조해도 정하지 못하면 null(‘확인 못 함’)을 돌려 뒤의 기록 읽기 몫(요청당 DB 50)을 남긴다.
+// 옵션 없이 부르는 가계부 상세는 예전처럼 끝까지 센다(판정 차례만 바뀌고 같은 수).
+async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
   const [rows, legacy] = await Promise.all([
     fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
@@ -74779,18 +74806,26 @@ async function adminConsoleRoomLinkCountV229154(env, householdId) {
       rooms.add(`row:${itemKey}`);
     }
   }
+  if (stopAtFirst && rooms.size) return rooms.size;
   const legacyHere = legacyKeys.filter((groupKey) => legacy[groupKey]?.household_id === householdId && !rooms.has(`room:${groupKey}`));
   const unread = legacyHere.filter((groupKey) => !itemValueByKey.has(kakaoGroupLinkItemSettingsKey(groupKey)));
-  for (let start = 0; start < unread.length; start += 100) {
+  // 방마다 그 방의 새 연결 줄(읽은 값)만 보고 정한다 — 이미 읽은 방부터 정하고, 나머지는 100곳씩 읽어 가며 정한다(차례가 달라도 셈은 같다).
+  const decide = (groupKey) => {
+    const itemKey = kakaoGroupLinkItemSettingsKey(groupKey);
+    if (routesHere(groupKey, itemValueByKey.has(itemKey) ? itemValueByKey.get(itemKey) : undefined)) rooms.add(`room:${groupKey}`);
+  };
+  const unreadSet = new Set(unread);
+  for (const groupKey of legacyHere) if (!unreadSet.has(groupKey)) decide(groupKey);
+  if (stopAtFirst && rooms.size) return rooms.size;
+  for (let start = 0, chunks = 0; start < unread.length; start += 100, chunks += 1) {
+    if (chunks >= maxChunks) return null;
     const chunk = unread.slice(start, start + 100);
     const keys = chunk.map((groupKey) => kakaoGroupLinkItemSettingsKey(groupKey));
     const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key,value`, { method: "GET" });
     if (!Array.isArray(present)) throw new Error("admin_room_links_invalid");
     for (const row of present) itemValueByKey.set(String(row?.key || ""), row?.value);
-  }
-  for (const groupKey of legacyHere) {
-    const itemKey = kakaoGroupLinkItemSettingsKey(groupKey);
-    if (routesHere(groupKey, itemValueByKey.has(itemKey) ? itemValueByKey.get(itemKey) : undefined)) rooms.add(`room:${groupKey}`);
+    for (const groupKey of chunk) decide(groupKey);
+    if (stopAtFirst && rooms.size) return rooms.size;
   }
   return rooms.size;
 }
@@ -75996,6 +76031,8 @@ function adminHomeLogTableV229155(logs) {
 // my/members-page.js·kakao/simple-commands.js isLinkCommand).
 // Codex 처음 검토(P2): 영구 삭제·소유자 양도 단추는 그 가계부의 소유자에게만 보이고(관리자·구성원에게는 없다), 양도는 넘겨받을 사람(관리자·구성원)의
 // 카드에서 본인 확인을 먼저 해야 ‘소유자 양도’ 단추가 열린다 — 첫 줄에 소유자 조건, 2·5번에 그 순서를 적는다.
+// Codex 재검토(P2): 끝 줄은 소유자에게 요청하라는 말로 끝낸다 — 예전의 ‘가계부 주소를 보내 주시면 저희가 처리해 드려요’ 는 소유자가 아닌 사람에게도
+// 지우기·넘기기를 해 주겠다고 약속했다(실제로는 소유자만 할 수 있는 일이다).
 const ADMIN_HOME_SELF_SCRIPT_V229155 = [
   "가계부를 지우거나 소유자를 넘기는 일은 그 가계부의 소유자만 할 수 있어요. 소유자가 그 단톡방(오픈채팅방)에서 이렇게 해 주세요.",
   "1. 방에 ‘@말해가계부 웹가계부’ 를 보내고, 답에 나온 [웹 가계부 열기] 를 눌러요.",
@@ -76003,7 +76040,7 @@ const ADMIN_HOME_SELF_SCRIPT_V229155 = [
   "3. 그곳의 ‘카카오톡에서 본인 확인’ 을 누르면 6자리 번호가 나와요.",
   "4. 같은 방에 ‘@말해가계부 본인확인 123456’ 처럼 받은 번호를 보내요. 오픈채팅방 계정은 1:1 채팅 계정과 달라서, 오픈채팅방에서만 기록했다면 그 오픈채팅방에서 보내야 해요.",
   "5. 웹 화면으로 돌아와 [보냈어요 — 확인] 을 누르고, 5분 안에 가계부 이름을 그대로 적어 삭제하거나 그 카드의 ‘소유자 양도’ 를 눌러요.",
-  "소유자가 아니면 이 단추들이 보이지 않아요. 소유자에게 부탁하거나, 가계부 주소를 보내 주시면 저희가 처리해 드려요.",
+  "소유자가 아니면 이 단추들이 보이지 않아요. 가계부 소유자에게 요청해 주세요.",
 ].join("\n");
 
 function adminHomeFaqHtmlV229155() {
@@ -76019,8 +76056,11 @@ function adminHomeFaqHtmlV229155() {
     ], [["/admin/find", "찾기"], ["/admin/households", "최근 가계부"]])
     + card("adhFaqOwner", "소유자를 바꿔 주세요", [
       "찾기로 가계부 상세를 열어요.",
-      "새 소유자가 이미 참여 중이고 ‘소유자 바꾸기’ 목록에 보이면 거기서 골라요(목록은 참여자 앞 100명 가운데 고를 수 있는 사람만). 전 소유자는 관리자가 돼요.",
-      "목록에 보이지 않거나 아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
+      // Codex 재검토(P2): 상세의 고르기 목록(admin-console-v229154.js ownerChoices)은 참여자 앞 100명 가운데 관리자·구성원·조회 전용이고, 소유자가
+      // 둘 이상이면 따로 읽은 지금 소유자들도 앞에 둔다. 회원 번호로 넣기는 이 가계부에서 차단된 사람·통합된 이전 계정을 거절한다 — 셋을 나눠 적는다.
+      "새 소유자가 이미 참여 중이면 ‘소유자 바꾸기’ 목록에서 골라요. 목록에는 참여자 앞 100명 가운데 관리자·구성원·조회 전용인 사람이 나오고, 소유자가 둘 이상인 가계부면 지금 소유자들도 나와요(고른 사람만 소유자로 남아요). 전 소유자는 관리자가 돼요.",
+      "목록에 보이지 않는 참여자(앞 100명 밖·승인 대기)나 아직 참여하지 않은 사람이면 회원 번호(MB-XXXX-XXXX)를 받아 ‘회원 번호로 사람 넣기’ 에서 역할을 소유자로 골라 넣어요. 회원 번호는 사용자의 ‘내 계정·보안’ 화면에 있어요.",
+      "이 가계부에서 차단된 사람은 참여자 표에서 역할을 먼저 바꿔야 넣을 수 있고, 통합된 이전 계정은 통합된 쪽 계정의 회원 번호로 넣어요.",
     ], [["/admin/find", "찾기"], ["/admin/users", "사용자·회원 번호"]])
     + card("adhFaqSelf", "단톡방·오픈채팅 가계부를 직접 지우거나 넘기고 싶어요", [
       "아래 글을 눌러 고른 뒤 복사해 보내 주세요.",
@@ -76079,19 +76119,32 @@ async function renderAdminLedgerChooserV229155(env, url, target) {
 
 // 가계부를 고른 옛 화면의 거르기 칸 첫 자리: 고른 가계부(이름·종류·id 앞자리)와 ‘가계부 상세’·‘다른 가계부’(같은 탭의 고르기, 홈 탭이면 가계부 목록).
 // 숨은 칸으로 household_id 를 그대로 보낸다(월·구분·검색 거르기는 그대로). month 는 주소에 적힌 달만 잇는다(기본값인 이번 달은 잇지 않는다).
-// roomLinks = 이 가계부에 이어진 단톡방 수(가계부 상세와 같은 근거 — 셀 수 없으면 0, Codex 처음 검토 P2).
+// roomLinks = 이 가계부에 이어진 단톡방 수(가계부 상세와 같은 근거, Codex 처음 검토 P2). null 이면 정하지 못한 것(대조 상한·읽기 실패 — Codex 재검토 P1):
+// id·이름으로 단톡방이면 단톡방, 아니면 ‘종류 확인 못 함’ 을 보인다(예전처럼 웹으로 보이지 않는다).
 function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "", roomLinks = 0) {
   const id = String(household?.id || "");
-  const kind = adminConsoleHouseholdKindV229154(household, roomLinks);
+  const kind = roomLinks === null
+    ? (adminConsoleHouseholdKindV229154(household, 0) === "room" ? "room" : "")
+    : adminConsoleHouseholdKindV229154(household, roomLinks);
   const name = String(household?.name || "").trim() || "이름 없음";
   const chooserTab = adminLedgerTabV229155(tab);
   const other = chooserTab ? adminLedgerTabHrefV229155(chooserTab, "", month) : "/admin/households";
   return `<div class="field adlFixedField"><span class="adlCaption" id="adlFixedCaption">가계부</span>`
     + `<div class="adlFixed" id="adlFixedHousehold" role="group" aria-labelledby="adlFixedCaption"><b class="adlFixedName" title="${escapeHtml(name)}">${escapeHtml(name)}</b>`
-    + `<span class="adlBadge ${escapeHtml(kind)}">${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[kind] || ADMIN_CONSOLE_KIND_LABELS_V229154.web)}</span>`
+    + (kind
+      ? `<span class="adlBadge ${escapeHtml(kind)}">${escapeHtml(ADMIN_CONSOLE_KIND_LABELS_V229154[kind] || ADMIN_CONSOLE_KIND_LABELS_V229154.web)}</span>`
+      : `<span class="adlBadge unknown" title="이어진 단톡방을 다 확인하지 못했어요. 가계부 상세에서 다시 봐요.">종류 확인 못 함</span>`)
     + `<span class="adlFixedId" title="${escapeHtml(id)}">${escapeHtml(adminConsoleShortIdV229154(id))}</span>`
     + `<span class="adlFixedLinks"><a href="/admin/households/${encodeURIComponent(id)}">가계부 상세</a><a href="${escapeHtml(other)}">다른 가계부</a></span></div>`
     + `<input type="hidden" name="household_id" value="${escapeHtml(id)}"/></div>`;
+}
+
+// 주소의 가계부 id: 앞뒤 빈칸을 빼고, uuid 꼴(대소문자 무관)이면 소문자로(DB 의 id 는 소문자 — 예전에는 대문자 주소가 ‘찾을 수 없어요’ 였다).
+// 옛 탭(dashboard-page.js)·파일 화면 셋(backup-compare.js)·CSV 둘(/admin/csv·가져오기 이력 CSV)이 같이 쓴다(Codex 재검토 P2 — 파일 화면은 빈칸만 떼고
+// 대소문자는 그대로 견줘 대문자 주소가 ‘가계부를 다시 선택해 주세요’(404) 였다. CSV 둘은 DB 의 uuid 칸이 대소문자와 상관없이 찾지만 같은 값으로 읽게 한다).
+function adminLedgerHouseholdParamV229155(raw) {
+  const value = String(raw ?? "").trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
 }
 
 export {

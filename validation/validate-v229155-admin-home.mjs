@@ -23,14 +23,22 @@
 //     C  거르기 폼을 실제로 보내 같은 가계부·탭에 머무는지(예전에는 공개 첫 화면) · 주소 가계부 id 다듬기(빈칸·대문자 uuid) · 파일 탭의 두 번째 가계부
 //        고르기 없음 · 고정 머리의 종류 = 상세와 같은 근거(이어진 단톡방) · 관리자 세션의 기록 하나 수정·삭제는 폼의 가계부 = 그 기록의 가계부일 때만 ·
 //        고른 화면의 폼마다 household_id 는 하나.
+//   Codex 재검토 고침(V22.9.155 안에서):
+//     A  소유자 카드 = 상세의 고르기 목록 범위(앞 100명 가운데 관리자·구성원·조회 전용, 소유자가 둘 이상이면 지금 소유자들)·목록 밖은 회원 번호로·회원
+//        번호 길의 거절 둘(차단·통합된 이전 계정) · 안내 글 끝 줄은 소유자에게 요청(대신 처리하겠다는 약속 없음).
+//     C  관리자의 기록 하나 수정·삭제: 없는 기록과 다른 가계부의 기록이 같은 답(상태·복귀 주소·안내) · 거절 동안 저장소 쓰기 0 · 가계부 칸은 한 번만 정한다
+//        (빈 값은 빼고 같은 값은 하나로 — [빈 값, A] = [A, 빈 값], 서로 다른 둘은 수정·삭제·빠른 기록·일괄 모두 거절) · 두 로그인(관리자+사용자)의 정상 폼은
+//        그대로 · 고정 머리의 단톡방 대조는 하나를 찾으면 끝내고 두 번(200곳)까지만(옛 연결 5,000곳 픽스처 — 단톡방 또는 ‘종류 확인 못 함’, 기록 표 그대로,
+//        DB 호출 수, 읽기 실패) · 파일 화면 셋·CSV 둘의 대문자 uuid · 파일 탭의 업로드 스크립트를 실제로 돌려 보낸 본문의 가계부.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 변이 시험(핵심 줄을 되돌리면 이 검사가 떨어지는지)은 판 폴더의 mutation/ 에 있다.
 // 실행: node validation/validate-v229155-admin-home.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { createHash } from "node:crypto";
+import vm from "node:vm";
 import app from "../src/index.js";
 import { BASE, ctx, failure, fixture, intercept, withClock } from "./lib-audit-v22934.mjs";
 import { APP_VERSION } from "../src/modules/public/site-config.js";
-import { kakaoGroupLinkItemSettingsKey } from "../src/modules/kakao/group-links-first-record.js";
+import { kakaoGroupLinkItemSettingsKey, kakaoGroupLinksSettingsKey } from "../src/modules/kakao/group-links-first-record.js";
 
 let checks = 0;
 const failures = [];
@@ -137,6 +145,21 @@ const OLD_MARKERS = ["통합 가계부", "처음 시작하기", "현재 모든 �
 const oldFound = (html) => OLD_MARKERS.filter((marker) => String(html || "").includes(marker));
 const LOG_LABELS = { rename: "이름 바꿈", owner: "소유자 바꿈", add: "회원 번호로 넣음", role: "역할 바꿈", remove: "내보냄", delete: "영구 삭제" };
 const CSV_NOTICE = "기록 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 기록을 한꺼번에 내보내지 않아요.";
+// 가계부 칸에 서로 다른 값이 둘 이상 실린 쓰기의 안내(Codex 재검토 P2 — 수정·삭제·빠른 기록·일괄 같은 문장).
+const MANY_ERR = "가계부가 둘 이상 실려 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+// 저장소 쓰기(GET·HEAD 가 아닌 /rest/v1/ 요청 — 기록·처리 기록·잠금 어느 것이든)를 센다(Codex 재검토 검사 지적 — 기록 표만 견주면 처리 기록만 쓰는
+// 회귀를 놓친다).
+async function writesDuring(task) {
+  const writes = [];
+  const restore = intercept(({ url, method }) => { if (url.pathname.startsWith("/rest/v1/") && method !== "GET" && method !== "HEAD") writes.push(`${method} ${url.pathname.replace("/rest/v1/", "")}`); return null; });
+  try { return { ...(await task()), writes }; } finally { restore(); }
+}
+// 설정 표의 줄을 제자리에서 걸러 낸다(픽스처가 같은 배열을 계속 읽는다).
+function keepSettings(db, keep) {
+  const rows = db.accountbook_settings.filter(keep);
+  db.accountbook_settings.length = 0;
+  for (const row of rows) db.accountbook_settings.push(row);
+}
 
 // 가계부 13곳(픽스처의 기본 두 곳 2026-07-01 보다 뒤). 9·10 번째는 만든 시각이 같다(id 순으로 가른다). 끝 셋은 한국 시간 0시 경계 앞(어제 23:59:59)·
 // 경계(오늘 0시)·오늘 11시.
@@ -213,8 +236,15 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     ok(["‘기록 CSV 받기’", "‘전체 백업(JSON) 받기’", "‘영구 삭제’"].every((word) => del.includes(word)) && del.indexOf("백업") < del.indexOf("‘영구 삭제’"), "A 지우기 카드: 백업을 먼저 받고 영구 삭제(상세 화면의 단추 이름)");
     const owner = textOf(between(faq, 'id="adhFaqOwner"', "</section>"));
     ok(owner.includes("‘소유자 바꾸기’") && owner.includes("‘회원 번호로 사람 넣기’") && owner.includes("‘내 계정·보안’"), "A 소유자 카드: 소유자 바꾸기·회원 번호로 사람 넣기(상세 화면의 절 이름)");
-    // Codex 처음 검토(P2): 상세의 소유자 고르기 목록은 참여자 앞 100명 가운데 고를 수 있는 사람만 — 목록에 없으면 회원 번호로(상세 화면 안내와 같은 순서).
-    ok(owner.includes("앞 100명") && owner.indexOf("‘소유자 바꾸기’") < owner.indexOf("목록에 보이지 않거나") && owner.indexOf("목록에 보이지 않거나") < owner.indexOf("‘회원 번호로 사람 넣기’"), "A 소유자 카드: 목록(앞 100명)에 보이면 고르고, 보이지 않으면 회원 번호로");
+    // Codex 처음 검토(P2)·재검토(P2): 상세의 고르기 목록(admin-console-v229154.js ownerChoices) = 참여자 앞 100명 가운데 관리자·구성원·조회 전용, 소유자가
+    // 둘 이상인 가계부면 따로 읽은 지금 소유자들도. 목록 밖 참여자(앞 100명 밖·승인 대기)와 참여하지 않은 사람은 회원 번호로, 차단된 사람·통합된 이전
+    // 계정은 회원 번호 길에서도 거절된다(그 길의 안내 글 admin_member_blocked·admin_member_merged 와 같은 말).
+    const ownerSteps = [...between(faq, 'id="adhFaqOwner"', "</section>").matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => unamp(m[1]));
+    eq(ownerSteps.length, 4, "A 소유자 카드는 네 단계(상세 열기·목록에서 고르기·회원 번호로 넣기·회원 번호 길의 거절 둘)");
+    const [, pick = "", byNumber = "", refused = ""] = ownerSteps;
+    ok(pick.includes("‘소유자 바꾸기’ 목록에서 골라요") && pick.includes("앞 100명 가운데 관리자·구성원·조회 전용") && pick.includes("소유자가 둘 이상인 가계부면 지금 소유자들도 나와요") && pick.includes("고른 사람만 소유자로 남아요"), `A 소유자 카드 2 = 고르기 목록의 범위(앞 100명·고를 수 있는 역할·소유자가 둘 이상일 때) (${pick})`);
+    ok(byNumber.includes("앞 100명 밖·승인 대기") && byNumber.includes("아직 참여하지 않은 사람") && byNumber.includes("‘회원 번호로 사람 넣기’"), `A 소유자 카드 3 = 목록 밖 참여자·참여하지 않은 사람은 회원 번호로 (${byNumber})`);
+    ok(refused.includes("차단된 사람은 참여자 표에서 역할을 먼저 바꿔야") && refused.includes("통합된 이전 계정은 통합된 쪽 계정의 회원 번호로"), `A 소유자 카드 4 = 회원 번호 길에서도 거절되는 둘 (${refused})`);
     const script = textOf(between(faq, 'id="adhSelfScript"', "</div>"));
     ok(["‘@말해가계부 웹가계부’", "[웹 가계부 열기]", "‘가계부 영구 삭제’", "‘소유자 양도’", "‘카카오톡에서 본인 확인’", "‘@말해가계부 본인확인 123456’", "5분 안에"].every((word) => script.includes(word)), `A 직접 지우기·넘기기 안내 글: 웹 가계부 열기 → 본인 확인 → 방에 번호 → 5분 안에 (${script.slice(0, 80)})`);
     // Codex 처음 검토(P2): 낱말이 있는지만이 아니라 줄 차례와 소유자 조건을 본다 — 첫 줄 = 소유자만, 1~5 차례, 2 = 지우기 자리와 넘겨받을 사람의 카드,
@@ -229,7 +259,9 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     ok((lines[3] || "").includes("‘카카오톡에서 본인 확인’") && (lines[3] || "").includes("6자리 번호"), "A 3 = 본인 확인 단추 → 6자리 번호");
     ok((lines[4] || "").includes("‘@말해가계부 본인확인 123456’") && (lines[4] || "").includes("오픈채팅방에서 보내야"), "A 4 = 같은 방에 번호(오픈채팅방 계정 구분)");
     ok((lines[5] || "").includes("[보냈어요 — 확인]") && (lines[5] || "").indexOf("[보냈어요 — 확인]") < (lines[5] || "").indexOf("5분 안에") && (lines[5] || "").includes("가계부 이름을 그대로") && (lines[5] || "").includes("그 카드의 ‘소유자 양도’"), "A 5 = 확인 뒤 5분 안에 이름 적어 삭제 또는 소유자 양도");
-    ok((lines[6] || "").startsWith("소유자가 아니면 이 단추들이 보이지 않아요"), "A 끝 줄 = 소유자가 아니면");
+    // Codex 재검토(P2): 끝 줄은 소유자에게 요청하라는 말로 끝난다 — 소유자가 아닌 사람에게 지우기·넘기기를 대신 해 주겠다는 약속이 없다.
+    eq(lines[6] || "", "소유자가 아니면 이 단추들이 보이지 않아요. 가계부 소유자에게 요청해 주세요.", "A 끝 줄 = 소유자가 아니면 소유자에게 요청");
+    ok(!/저희가 처리|처리해 드려요|보내 주시면/.test(scriptRaw), "A 안내 글에 대신 처리해 주겠다는 약속이 없다");
     ok(between(faq, 'id="adhFaqRecords"', "</section>").includes(`href="${amp("/?legacy=1&tab=transactions")}"`), "A 기록 카드: 기록 관리(가계부 고르기)로 가는 링크");
     const ops = between(home.text, 'id="adhOps"', "</section>");
     ok(["/ops-dashboard", "/ops-monitor", "/skill-ops", "/deployment-check"].every((href) => ops.includes(`href="${href}"`)), "A 운영 절: 운영 대시보드·관제·스킬 운영·배포 점검 링크");
@@ -604,6 +636,41 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
       const detail = await get(fx, `/admin/households/${linked}`, A);
       ok(linkedPage.text.includes('<span class="adlBadge room">단톡방</span>') && detail.text.includes('class="adcBadge room">단톡방'), "C 단톡방이 이어진 웹 꼴 가계부는 고정 머리도 상세처럼 단톡방 표");
     } finally { db.accountbook_settings.splice(db.accountbook_settings.indexOf(linkRow), 1); }
+    // 옛 연결표(kakao_group_links)에 이 가계부로 가는 방이 아주 많을 때(Codex 재검토 P1 — 예전에는 고정 머리의 종류 하나를 위해 방마다 새 연결 줄을 100곳씩
+    // 끝까지 대조해 요청당 DB 몫을 다 쓰고 500): 이어진 방 하나를 찾는 대로 끝내고(대조 한 번), 두 번 대조해도 못 정하면 ‘종류 확인 못 함’ — 어느 쪽이든
+    // 기록 표가 그대로 나온다. 가계부 상세는 예전처럼 끝까지 센다(이 장면 밖).
+    const LEGACY_KEY = kakaoGroupLinksSettingsKey();
+    const legacyBefore = db.accountbook_settings.filter((row) => row.key === LEGACY_KEY);
+    const ROOMS = Array.from({ length: 5000 }, (_, i) => `v155-legacy-room-${i}`);
+    const legacyMap = Object.fromEntries(ROOMS.map((groupKey) => [groupKey, { household_id: "house-home", household_name: "우리집 생활비", invite_code: "", linked_by: "", linked_at: "2026-10-01T00:00:00.000Z" }]));
+    const elsewhereRows = ROOMS.map((groupKey) => ({ key: kakaoGroupLinkItemSettingsKey(groupKey), value: JSON.stringify({ group_key: groupKey, household_id: "house-trip", household_name: "제주", invite_code: "", linked_by: "", linked_at: "2026-11-01T00:00:00.000Z" }) }));
+    const ledgerPath = "/?legacy=1&tab=transactions&household_id=house-home&month=2026-07";
+    const bodyOk = (reply) => reply.status === 200 && reply.text.includes('class="ledgerTable"') && reply.text.includes("tx-expense-1") && reply.text.includes('id="adlFixedHousehold"');
+    const UNKNOWN_BADGE = '<span class="adlBadge unknown" title="이어진 단톡방을 다 확인하지 못했어요. 가계부 상세에서 다시 봐요.">종류 확인 못 함</span>';
+    const plainLedger = await counted(() => get(fx, ledgerPath, A));
+    ok(bodyOk(plainLedger) && plainLedger.text.includes('<span class="adlBadge web">웹</span>'), `C (장면) 옛 연결이 없으면 웹 표·기록 표 (${plainLedger.status} DB ${plainLedger.calls})`);
+    keepSettings(db, (row) => row.key !== LEGACY_KEY);
+    db.accountbook_settings.push({ key: LEGACY_KEY, value: JSON.stringify(legacyMap) });
+    try {
+      // (가) 새 연결 줄이 없는 방 5,000곳 — 첫 대조(100곳)에서 이어진 방을 찾아 끝낸다.
+      const manyLegacy = await counted(() => get(fx, ledgerPath, A));
+      ok(bodyOk(manyLegacy) && manyLegacy.text.includes('<span class="adlBadge room">단톡방</span>') && manyLegacy.calls <= plainLedger.calls + 1, `C 옛 연결 5,000곳(새 줄 없음): 단톡방 표·기록 표, 대조 한 번 (${manyLegacy.status} DB ${manyLegacy.calls} · 연결 없을 때 ${plainLedger.calls})`);
+      // (나) 같은 방들의 새 연결 줄이 모두 다른 가계부로 간다 — 두 번 대조해도 못 정하면 ‘종류 확인 못 함’(웹으로 보이지 않는다), 기록 표는 그대로.
+      for (const row of elsewhereRows) db.accountbook_settings.push(row);
+      try {
+        const undecided = await counted(() => get(fx, ledgerPath, A));
+        ok(bodyOk(undecided) && undecided.text.includes(UNKNOWN_BADGE) && !/<span class="adlBadge (web|room|personal)">/.test(undecided.text) && undecided.calls <= plainLedger.calls + 2, `C 옛 연결 5,000곳(새 줄은 다른 가계부): ‘종류 확인 못 함’·기록 표, 대조 두 번까지 (${undecided.status} DB ${undecided.calls} · 연결 없을 때 ${plainLedger.calls})`);
+      } finally { const drop = new Set(elsewhereRows); keepSettings(db, (row) => !drop.has(row)); }
+    } finally {
+      keepSettings(db, (row) => row.key !== LEGACY_KEY);
+      for (const row of legacyBefore) db.accountbook_settings.push(row);
+    }
+    // (다) 연결 줄을 읽지 못하면 ‘종류 확인 못 함’(예전에는 0 으로 셈해 웹 표), 기록 표는 그대로.
+    const readFail = await failing(({ table, search }) => table === "accountbook_settings" && search.includes("kakao_group_link_v2254"), () => get(fx, ledgerPath, A));
+    ok(bodyOk(readFail) && readFail.text.includes(UNKNOWN_BADGE), `C 연결 줄을 읽지 못하면 ‘종류 확인 못 함’·기록 표 (${readFail.status})`);
+    // id·이름으로 단톡방인 가계부는 대조하지 않는다 — 읽기가 실패해도 단톡방 표.
+    const roomFail = await failing(({ table, search }) => table === "accountbook_settings" && search.includes("kakao_group_link_v2254"), () => get(fx, `/?legacy=1&tab=transactions&household_id=${R[12].id}`, A));
+    ok(roomFail.status === 200 && roomFail.text.includes('<span class="adlBadge room">단톡방</span>'), `C 단톡방 꼴 가계부는 연결 줄을 읽지 못해도 단톡방 표 (${roomFail.status})`);
     // 주소의 가계부 id 다듬기(Codex 처음 검토 P2): 앞뒤 빈칸은 떼고, 대문자로 적은 uuid 는 소문자로 — 같은 가계부를 고정하고 숨은 칸·링크도 다듬은 값.
     // 빈칸뿐이면 가계부를 고르지 않은 것(그 탭의 고르기).
     const spaced = await get(fx, "/?legacy=1&tab=transactions&household_id=%20house-home%20", A);
@@ -622,12 +689,64 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     ok(reply.status === 200 && !reply.text.includes('id="importHouseholdSelect"') && !/<select\b[^>]*\bname="household_id"/.test(reply.text), "C 파일 탭에 가계부 고르기가 없다");
     ok(reply.text.includes('현재 업로드 대상: <b id="importTargetName">7월 제주여행</b> — 위 ‘가계부’ 칸의 가계부예요.') && reply.text.includes("위 ‘가계부’ 칸의 가계부에 올립니다. 다른 가계부에 올리려면 그 칸의 ‘다른 가계부’ 를 누르세요."), "C 파일 탭: 업로드 대상 = 고정 머리의 가계부(이름)·안내");
     ok(reply.text.includes('window.__IMPORT_HOUSEHOLD_ID__="house-trip";') && reply.text.includes('<input type="hidden" name="household_id" value="house-trip"/>'), "C 파일 탭의 업로드 스크립트가 쓰는 가계부 = 고른 가계부");
+    // 업로드 스크립트를 실제로 돌려 보낸 본문의 가계부를 본다(Codex 재검토 검사 지적 — 화면의 값만 보면 스크립트가 다른 id 를 실어도 통과한다). 화면에 있는
+    // id 의 요소만 돌려주는 문서 흉내 + 보낸 요청을 받아 두는 fetch 흉내로, 두 가계부 각각의 파일 탭에서 부른다.
+    for (const hid of ["house-trip", "house-home"]) {
+      const pageHtml = hid === "house-trip" ? reply.text : (await get(fx, `/?legacy=1&tab=import&household_id=${hid}`, A)).text;
+      const uploadScript = [...pageHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("function uploadImportRows")) || "";
+      const sent = [];
+      const elements = new Map();
+      const element = (id) => ({ id, value: id === "importText" ? "날짜,금액,메모\n2026-07-01,1000,시험" : "", innerHTML: "", textContent: "", className: "", style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {} });
+      const context = {
+        console: { log() {}, error() {}, warn() {} }, TextDecoder, setTimeout, clearTimeout, JSON,
+        document: { getElementById: (id) => (pageHtml.includes(`id="${id}"`) ? (elements.get(id) || elements.set(id, element(id)).get(id)) : null), querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
+        fetch: async (url, init) => { sent.push({ url, init }); return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, inserted: 1, skipped: 0 }) }; },
+      };
+      context.window = context;
+      let ran = "";
+      try {
+        vm.createContext(context);
+        vm.runInContext(uploadScript, context);
+        await vm.runInContext("uploadImportRows()", context);
+      } catch (error) { ran = String(error?.message || error).slice(0, 120); }
+      const body = sent[0] ? JSON.parse(String(sent[0].init?.body || "{}")) : {};
+      ok(Boolean(uploadScript) && !ran && sent.length === 1 && sent[0].url === "/admin/import/json" && body.household_id === hid && body.raw_text === "날짜,금액,메모\n2026-07-01,1000,시험", `C 파일 탭(${hid})의 업로드 스크립트가 보내는 household_id = 고른 가계부 (${ran || `${sent.length}번 ${JSON.stringify(body).slice(0, 100)}`})`);
+    }
+  });
+
+  await section("C 파일 화면·CSV 의 대문자 uuid", async () => {
+    // 파일 화면 셋과 CSV 둘도 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)로 주소의 가계부를 읽는다(Codex 재검토 P2 — 예전에는 파일 화면이
+    // 대문자 주소를 ‘가계부를 다시 선택해 주세요’(404)로 받았다). CSV 둘은 운영 DB 의 uuid 칸이 대소문자와 상관없이 찾지만 메모리 픽스처는 글자로 견주므로,
+    // 같은 다듬기를 거쳐 읽는지를 여기서 본다.
+    const hid = R[12].id;
+    const UP = hid.toUpperCase();
+    const added = [
+      { id: uuidOf("v155-upper-web"), household_id: hid, user_id: R[12].owner, transaction_date: "2026-12-03", type: "expense", amount: 4100, category: "식비", memo: "대문자 장면 기록", payment_method: "카드", source: "web", raw_text: "대문자 장면 기록 4100", created_at: "2026-12-03T01:00:00.000Z" },
+      { id: uuidOf("v155-upper-import"), household_id: hid, user_id: R[12].owner, transaction_date: "2026-12-03", type: "expense", amount: 4200, category: "식비", memo: "대문자 장면 가져온 기록", payment_method: "카드", source: "my_import", raw_text: "대문자 장면 가져온 기록 4200", created_at: "2026-12-03T01:00:00.000Z" },
+    ];
+    for (const row of added) db.transactions.push(row);
+    try {
+      for (const path of ["/backup", "/backup/import-history", "/backup/rollback-candidates"]) {
+        const lower = await get(fx, `${path}?household_id=${hid}&month=2026-12`, A);
+        const upper = await get(fx, `${path}?household_id=${UP}&month=2026-12`, A);
+        const spaced = await get(fx, `${path}?household_id=%20${UP}%20&month=2026-12`, A);
+        ok(lower.status === 200 && !lower.text.includes("가계부를 다시 선택해 주세요") && lower.text.includes(hid), `C ${path} 소문자 uuid 는 그 가계부 (${lower.status})`);
+        ok(upper.status === 200 && !upper.text.includes("가계부를 다시 선택해 주세요") && upper.text.includes(hid), `C ${path} 대문자 uuid 도 그 가계부(‘다시 선택’ 이 아니다) (${upper.status})`);
+        ok(spaced.status === 200 && !spaced.text.includes("가계부를 다시 선택해 주세요") && spaced.text.includes(hid), `C ${path} 앞뒤 빈칸 + 대문자 uuid 도 그 가계부 (${spaced.status})`);
+      }
+      for (const [path, memo] of [["/admin/csv", "대문자 장면 기록"], ["/backup/import-history.csv", "대문자 장면 가져온 기록"]]) {
+        const lower = await get(fx, `${path}?household_id=${hid}&month=2026-12`, A);
+        const upper = await get(fx, `${path}?household_id=${UP}&month=2026-12`, A);
+        ok(lower.status === 200 && lower.text.includes(memo), `C ${path} 소문자 uuid 는 그 가계부의 기록을 담는다 (${lower.status})`);
+        ok(upper.status === 200 && upper.text.includes(memo) && upper.text === lower.text, `C ${path} 대문자 uuid 도 같은 CSV (${upper.status} ${upper.text.length}/${lower.text.length})`);
+      }
+    } finally { db.transactions = db.transactions.filter((row) => !added.includes(row)); }
   });
 
   await section("C 관리자 기록 하나 수정·삭제는 고른 가계부의 기록만", async () => {
     // 관리자 세션의 기록 하나 수정·삭제는 폼의 household_id(서로 다른 값 여럿·빈 값·없음은 안 됨)가 그 기록의 가계부와 같을 때만(Codex 처음 검토 P1 —
     // 예전에는 기록 행의 가계부로 처리해 A 화면의 폼에 B 의 기록 id 가 들어가면 B 의 기록을 고치거나 지웠다). 거절하면 아무것도 쓰지 않는다.
-    const SCOPE_ERR = "이 기록은 지금 고른 가계부의 기록이 아니라 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+    const SCOPE_ERR = "지금 고른 가계부에서 이 기록을 찾지 못해 처리하지 않았습니다. 화면을 새로고침해 주세요.";
     // 이 장면만의 기록 넷(다른 장면의 TX 를 건드리지 않는다): 앞 셋 = 우리집 생활비, 끝 = 7월 제주여행.
     const SX = ["scope-home-1", "scope-home-2", "scope-home-3", "scope-trip-1"].map((label) => uuidOf(`v155-${label}`));
     for (const [i, id] of SX.entries()) {
@@ -646,26 +765,68 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
       for (const key of ["type", "transaction_date", "amount", "category", "memo", "payment_method", "user_id"]) fields[`orig_${key}`] = String(row[key] ?? "");
       return [...Object.entries(fields), ...householdValues.map((value) => ["household_id", value])];
     };
-    const CASES = [["다른 가계부의 기록 id", SX[3], ["house-home"]], ["서로 다른 household_id 둘", SX[1], ["house-home", "house-trip"]], ["빈 household_id", SX[1], [""]], ["household_id 없음", SX[1], []]];
-    for (const [what, txId, householdValues] of CASES) {
+    // 가계부 칸의 꼴마다 기대: 다른 가계부의 기록 = 이 판의 안내, 서로 다른 값 둘 = ‘가계부가 둘 이상’, 빈 값·없음 = 예전 안내 ‘가계부를 선택하세요.’(수정·삭제
+    // 같은 문장 — Codex 재검토 P1). [빈 값, A]·[A, 빈 값] 은 A 하나로 본다(처리기 넷 모두 — Codex 재검토 P2). 거절 동안 저장소 쓰기는 없다.
+    const CASES = [
+      ["다른 가계부의 기록 id", SX[3], ["house-home"], SCOPE_ERR],
+      ["서로 다른 household_id 둘", SX[1], ["house-home", "house-trip"], MANY_ERR],
+      ["서로 다른 household_id 둘(뒤가 기록의 가계부)", SX[1], ["house-trip", "house-home"], MANY_ERR],
+      ["빈 household_id", SX[1], [""], "가계부를 선택하세요."],
+      ["household_id 없음", SX[1], [], "가계부를 선택하세요."],
+      ["빈 값과 다른 가계부(앞이 빈 값)", SX[1], ["", "house-trip"], SCOPE_ERR],
+      ["다른 가계부와 빈 값(뒤가 빈 값)", SX[1], ["house-trip", ""], SCOPE_ERR],
+    ];
+    for (const [what, txId, householdValues, expected] of CASES) {
       const before = snapshot();
-      const removed = await send(fx, "/admin/delete", [...base, ["id", txId], ...householdValues.map((value) => ["household_id", value])], A);
-      ok(removed.status === 303 && decoded(removed.location).includes(SCOPE_ERR) && snapshot() === before, `C 관리자 삭제: ${what} 은 거절, 기록 그대로 (${removed.status} ${decoded(removed.location).slice(0, 100)})`);
-      const row = rowOf(txId);
-      const edited = await send(fx, "/admin/update", editValues(row, householdValues, { memo: "고치면 안 되는 메모" }), A);
-      // 수정은 가계부 칸(첫 값)이 비면 예전 안내 ‘가계부를 선택하세요.’(입력 확인과 같은 문장), 아니면 이 판의 안내.
-      const updateErr = householdValues[0] ? SCOPE_ERR : "가계부를 선택하세요.";
-      ok(edited.status === 303 && decoded(edited.location).includes(updateErr) && snapshot() === before, `C 관리자 수정: ${what} 은 거절(‘${updateErr.slice(0, 12)}…’), 기록 그대로 (${edited.status} ${decoded(edited.location).slice(0, 100)})`);
+      const removed = await writesDuring(() => send(fx, "/admin/delete", [...base, ["id", txId], ...householdValues.map((value) => ["household_id", value])], A));
+      ok(removed.status === 303 && decoded(removed.location).includes(`err=${expected}`) && snapshot() === before && removed.writes.length === 0, `C 관리자 삭제: ${what} 은 거절(‘${expected.slice(0, 14)}…’), 쓰기 없음 (${removed.status} ${decoded(removed.location).slice(0, 100)} 쓰기 ${removed.writes.join(",")})`);
+      const edited = await writesDuring(() => send(fx, "/admin/update", editValues(rowOf(txId), householdValues, { memo: "고치면 안 되는 메모" }), A));
+      ok(edited.status === 303 && decoded(edited.location).includes(`err=${expected}`) && snapshot() === before && edited.writes.length === 0, `C 관리자 수정: ${what} 은 거절(‘${expected.slice(0, 14)}…’), 쓰기 없음 (${edited.status} ${decoded(edited.location).slice(0, 100)} 쓰기 ${edited.writes.join(",")})`);
     }
-    // JSON 삭제(사용자 앱의 삭제 — 관리자 쿠키가 함께 있는 운영자)도 같은 판단: 다른 가계부의 기록이면 404, 기록 그대로.
-    const beforeJson = snapshot();
-    const json = await send(fx, "/admin/delete", [["id", SX[3]], ["household_id", "house-home"]], A, { headers: { accept: "application/json" } });
-    ok(json.status === 404 && JSON.parse(json.text || "{}").error === "record_not_found" && snapshot() === beforeJson, `C 관리자 JSON 삭제: 다른 가계부의 기록이면 404, 기록 그대로 (${json.status})`);
+    // 없는 기록 id 와 다른 가계부의 기록 id 는 관리자에게 같은 답(상태·복귀 주소·안내가 글자까지 같다 — 둘을 가를 수 없다, Codex 재검토 P1). JSON 은 둘 다 404.
+    const missing = uuidOf("v155-scope-missing");
+    for (const [path, valuesOf] of [["/admin/delete", (txId) => [...base, ["id", txId], ["household_id", "house-home"]]], ["/admin/update", (txId) => editValues(rowOf(SX[3]), ["house-home"], { id: txId, memo: "고치면 안 되는 메모" })]]) {
+      const before = snapshot();
+      const other = await writesDuring(() => send(fx, path, valuesOf(SX[3]), A));
+      const none = await writesDuring(() => send(fx, path, valuesOf(missing), A));
+      ok(other.status === 303 && none.status === other.status && none.location === other.location && decoded(other.location).includes(`err=${SCOPE_ERR}`) && snapshot() === before && other.writes.length + none.writes.length === 0, `C 관리자 ${path}: 없는 기록과 다른 가계부의 기록이 같은 답 (${other.status}/${none.status} ${decoded(other.location).slice(0, 70)} | ${decoded(none.location).slice(0, 70)})`);
+    }
+    for (const [what, txId] of [["다른 가계부의 기록", SX[3]], ["없는 기록", missing]]) {
+      const before = snapshot();
+      const json = await writesDuring(() => send(fx, "/admin/delete", [["id", txId], ["household_id", "house-home"]], A, { headers: { accept: "application/json" } }));
+      ok(json.status === 404 && JSON.parse(json.text || "{}").error === "record_not_found" && snapshot() === before && json.writes.length === 0, `C 관리자 JSON 삭제: ${what} 은 404, 쓰기 없음 (${json.status})`);
+    }
+    const jsonMany = await writesDuring(() => send(fx, "/admin/delete", [["id", SX[0]], ["household_id", "house-home"], ["household_id", "house-trip"]], A, { headers: { accept: "application/json" } }));
+    ok(jsonMany.status === 400 && JSON.parse(jsonMany.text || "{}").error === "invalid_scope" && rowOf(SX[0]) && jsonMany.writes.length === 0, `C 관리자 JSON 삭제: 서로 다른 household_id 둘은 400, 쓰기 없음 (${jsonMany.status})`);
     // 고른 가계부의 기록이면 예전처럼 고치고 지운다(같은 값을 두 번 적어도 하나로 본다).
     const edited = await send(fx, "/admin/update", editValues(rowOf(SX[2]), ["house-home", "house-home"], { memo: "관리자가 고친 메모" }), A);
     ok(edited.status === 303 && !decoded(edited.location).includes("err=") && rowOf(SX[2])?.memo === "관리자가 고친 메모", `C 고른 가계부의 기록은 예전처럼 고친다(같은 household_id 두 번은 하나로) (${decoded(edited.location).slice(0, 100)})`);
     const removed = await send(fx, "/admin/delete", [...base, ["id", SX[1]], ["household_id", "house-home"]], A);
     ok(removed.status === 303 && !decoded(removed.location).includes("err=") && !rowOf(SX[1]) && rowOf(SX[3]), `C 고른 가계부의 기록은 예전처럼 지운다(다른 가계부 기록은 그대로) (${decoded(removed.location).slice(0, 100)})`);
+    // [빈 값, 고른 가계부]·[고른 가계부, 빈 값] 은 고른 가계부 하나로 본다(예전에는 수정이 첫 값만 읽어 앞이 빈 값이면 ‘가계부를 선택하세요.’ 였다).
+    for (const [householdValues, memo] of [[["", "house-home"], "빈 값 앞 관리자 메모"], [["house-home", ""], "빈 값 뒤 관리자 메모"]]) {
+      const fixed = await send(fx, "/admin/update", editValues(rowOf(SX[2]), householdValues, { memo }), A);
+      ok(fixed.status === 303 && !decoded(fixed.location).includes("err=") && rowOf(SX[2])?.memo === memo, `C 관리자 수정: [${householdValues.map((v) => v || "빈 값").join(", ")}] 은 고른 가계부로 고친다 (${decoded(fixed.location).slice(0, 100)})`);
+    }
+    // 관리자 로그인과 사용자 로그인이 함께 있는 브라우저(운영자)의 사용자 앱 폼: 그 기록의 가계부 하나를 실어 보내므로 그대로 고치고 지운다(Codex 재검토
+    // 검사 지적 — 관리자 세션이 먼저라 관리자 기준으로 확인한다).
+    const both = `${A}; ${U}`;
+    const userEdit = await send(fx, "/admin/update", editValues(rowOf(SX[0]), ["house-home"], { memo: "두 로그인으로 고친 메모" }), both);
+    ok(userEdit.status === 303 && !decoded(userEdit.location).includes("err=") && rowOf(SX[0])?.memo === "두 로그인으로 고친 메모", `C 두 로그인(관리자+사용자)의 정상 수정 폼은 그대로 고친다 (${decoded(userEdit.location).slice(0, 100)})`);
+    const userJson = await send(fx, "/admin/delete", [["id", SX[0]], ["household_id", "house-home"]], both, { headers: { accept: "application/json" } });
+    const userJsonBody = JSON.parse(userJson.text || "{}");
+    ok(userJson.status === 200 && userJsonBody.ok === true && userJsonBody.deleted === true && !rowOf(SX[0]), `C 두 로그인의 정상 JSON 삭제는 그대로 지운다 (${userJson.status} ${userJson.text.slice(0, 80)})`);
+    const tailDelete = await send(fx, "/admin/delete", [...base, ["id", SX[2]], ["household_id", "house-home"], ["household_id", ""]], A);
+    ok(tailDelete.status === 303 && !decoded(tailDelete.location).includes("err=") && !rowOf(SX[2]) && rowOf(SX[3]), `C 관리자 삭제: [고른 가계부, 빈 값] 은 고른 가계부로 지운다 (${decoded(tailDelete.location).slice(0, 100)})`);
+    // 빠른 기록(관리자 입력)도 같은 규칙: 서로 다른 둘이면 저장하지 않고, [빈 값, 고른 가계부] 는 고른 가계부에 저장한다(Codex 재검토 P2 — 예전에는 첫 값).
+    const quick = (householdValues, memo) => [["month", "2026-07"], ["return_to", "/?legacy=1&tab=transactions&household_id=house-home&month=2026-07"], ["type", "expense"], ["transaction_date", "2026-07-15"], ["amount", "3300"], ["category", "식비"], ["memo", memo], ["payment_method", "카드"], ["user_id", "user-bin"], ...householdValues.map((value) => ["household_id", value])];
+    const quickBefore = snapshot();
+    const quickMany = await writesDuring(() => send(fx, "/admin/transactions", quick(["house-home", "house-trip"], "두 가계부 빠른 기록"), A));
+    ok(quickMany.status === 303 && decoded(quickMany.location).includes(`err=${MANY_ERR}`) && snapshot() === quickBefore && quickMany.writes.length === 0, `C 빠른 기록: 서로 다른 household_id 둘은 저장하지 않는다 (${quickMany.status} ${decoded(quickMany.location).slice(0, 100)})`);
+    const quickBlank = await send(fx, "/admin/transactions", quick(["", "house-home"], "빈 값 앞 빠른 기록"), A);
+    const quickRow = db.transactions.find((row) => row.memo === "빈 값 앞 빠른 기록") || null;
+    ok(quickBlank.status === 303 && !decoded(quickBlank.location).includes("err=") && quickRow?.household_id === "house-home", `C 빠른 기록: [빈 값, 고른 가계부] 는 고른 가계부에 저장한다 (${decoded(quickBlank.location).slice(0, 100)} → ${quickRow?.household_id || "없음"})`);
+    if (quickRow) db.transactions = db.transactions.filter((row) => row !== quickRow);
   });
 
   await section("C 기록 관리의 접힌 두 패널", async () => {
@@ -711,10 +872,17 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
         const reply2 = await send(fx, "/admin/bulk", values, A);
         ok(reply2.status === 303 && decodeURIComponent(reply2.location).replace(/\+/g, " ").includes("다른 가계부 기록이 섞여") && snapshot() === before && rpcCalls.length === 0, `C 일괄 ${what} 은 일괄 함수 전에 거절, 기록 그대로 (${reply2.status} 함수 ${rpcCalls.length}번)`);
       }
+      // 가계부 칸에 서로 다른 값이 둘이면 일괄 함수 전에 거절(Codex 재검토 P2 — 예전에는 첫 값으로 진행했다).
+      const bulkMany = await writesDuring(() => send(fx, "/admin/bulk", [...Object.entries(hidden).filter(([name]) => name !== "household_id"), ["household_id", "house-home"], ["household_id", "house-trip"], ["ids", TX[1]], ["bulk_category", "생활"]], A));
+      ok(bulkMany.status === 303 && decodeURIComponent(bulkMany.location).replace(/\+/g, " ").includes(MANY_ERR) && snapshot() === before && rpcCalls.length === 0 && bulkMany.writes.length === 0, `C 일괄: 서로 다른 household_id 둘은 일괄 함수 전에 거절 (${bulkMany.status} 함수 ${rpcCalls.length}번 쓰기 ${bulkMany.writes.length})`);
       // 고른 가계부 기록만이면 예전처럼 바뀐다(폼의 숨은 칸 그대로 + 고른 기록).
       const good = await send(fx, "/admin/bulk", [...Object.entries(hidden), ["ids", TX[1]], ["ids", TX[2]], ["bulk_category", "생활"]], A);
       const changed = db.transactions.filter((row) => row.id === TX[1] || row.id === TX[2]);
       ok(good.status === 303 && !decodeURIComponent(good.location).includes("err=") && changed.length === 2 && changed.every((row) => row.category === "생활") && db.transactions.find((row) => row.id === TX[0])?.category === "식비" && db.transactions.find((row) => row.id === TX[3])?.category === "여행" && rpcCalls.length === 1 && rpcCalls[0].p_household_id === "house-home", `C 고른 가계부 기록만의 일괄은 그대로 바뀐다 (${good.status} ${decodeURIComponent(good.location).slice(0, 120)})`);
+      // [빈 값, 고른 가계부] 는 고른 가계부 하나로 본다(기록 하나 수정·삭제·빠른 기록과 같은 규칙 — Codex 재검토 P2).
+      const bulkBlank = await send(fx, "/admin/bulk", [...Object.entries(hidden).filter(([name]) => name !== "household_id"), ["household_id", ""], ["household_id", "house-home"], ["ids", TX[1]], ["ids", TX[2]], ["bulk_category", "식비"]], A);
+      const restored = db.transactions.filter((row) => row.id === TX[1] || row.id === TX[2]);
+      ok(bulkBlank.status === 303 && !decodeURIComponent(bulkBlank.location).includes("err=") && restored.length === 2 && restored.every((row) => row.category === "식비") && rpcCalls.length === 2 && rpcCalls[1].p_household_id === "house-home", `C 일괄: [빈 값, 고른 가계부] 는 고른 가계부로 바꾼다 (${decodeURIComponent(bulkBlank.location).slice(0, 100)} 함수 ${rpcCalls.length}번)`);
     } finally { restoreRpc(); }
   });
 
