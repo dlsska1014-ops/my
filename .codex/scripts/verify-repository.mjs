@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_155.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_156.sha256",
 );
 const validationScripts = [
   ["V22.9.156 관리 화면 남은 것(관리자 JSON API 의 가계부 범위 — 가계부 없음 400·가계부 칸 여럿 400·bootstrap 최근 30곳·일괄 수정은 고른 가계부의 기록만(없는 기록과 같은 답), 가계부 없는 백업 = 백업 화면의 가계부 고르기, 옛 관리 화면 머리 ‘관리 · 가계부 이름’, 가계부 상세의 이어진 단톡방 대조 상한 ‘N곳 이상’, 관제 2.0.1 관리 홈 링크)", "validation/validate-v229156-admin-scope.mjs"],
