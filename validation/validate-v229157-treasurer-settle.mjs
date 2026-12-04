@@ -199,7 +199,7 @@ const amountsOf = (html) => ({ total: kpiOf(html, "나눌 지출"), people: pers
 // (정규화 = nonce 와 이 판·바탕의 판 이름(바탕 V22.9.156 의 ADMIN-SCOPE, 이 판 V22.9.157 의 TREASURER-SETTLE — 검사 파일에 판 이름 전체를 글자로 두면
 // validate-version-single-source-v22915 가 떨어지므로 조각으로만 적는다)만 — 판 이름을 올려도 견줄 수 있게. 바이트도 정규화한 본문으로
 // 잰다. 1년 캐시 자산 주소(…-v229NNN.css 등)를 비롯한 그 밖은 그대로 견준다 — 재검토 검사 지적: 예전에는 자산 주소의 판 번호까지 가려 주소를 바꿔도 같았다).
-const BASE_PIN_COMMIT = "03a066bf";
+const BASE_PIN_COMMIT = "24a2bcdf";
 const BASE_PINS = {
   "화면 소유자·동일": "200||6|41649|94f42eee298c5280",
   "화면 소유자·비율": "200||6|42239|0f59b904051f44ee",
@@ -1111,6 +1111,15 @@ await section("H 관리 스위치", () => withClock("2026-11-20", () => fixture(
   ok(missing.location === "/admin/households?err=admin_household_not_found" && !rowOf(fx, SWITCH(MISSING)), `H 없는 가계부에는 줄을 만들지 않는다 (${missing.location})`);
   const badId = await send(fx, "/admin/households/treasurer", { household_id: "../x", turn: "on" }, A, { origin: "null", site: "same-origin" });
   ok(badId.location === "/admin/households?err=admin_household_not_found", "H id 꼴이 틀리면 찾지 못함");
+  // V22.9.156 위로 다시 얹은 뒤: 관리 쓰기 폼 일곱과 같게 주소·폼에 서로 다른 가계부가 둘 이상이면 아무것도 바꾸지 않고 목록과 그 안내(admin_household_many_write).
+  const beforeMany = JSON.stringify(rowOf(fx, SWITCH(HID)) || null);
+  const twoInForm = new URLSearchParams([["household_id", HID], ["household_id", MISSING], ["turn", "off"]]);
+  const manyForm = await send(fx, "/admin/households/treasurer", twoInForm, A, { origin: "null", site: "same-origin" });
+  ok(manyForm.location === "/admin/households?err=admin_household_many_write" && JSON.stringify(rowOf(fx, SWITCH(HID)) || null) === beforeMany && !rowOf(fx, SWITCH(MISSING)), `H 폼에 가계부 둘 = 쓰기 0·목록과 둘 이상 안내 (${manyForm.location})`);
+  const manyMixed = await send(fx, `/admin/households/treasurer?household_id=${MISSING}`, { household_id: HID, turn: "off" }, A, { origin: "null", site: "same-origin" });
+  ok(manyMixed.location === "/admin/households?err=admin_household_many_write" && JSON.stringify(rowOf(fx, SWITCH(HID)) || null) === beforeMany, `H 주소와 폼의 가계부가 다름 = 쓰기 0·둘 이상 안내 (${manyMixed.location})`);
+  const sameTwice = await send(fx, "/admin/households/treasurer", new URLSearchParams([["household_id", HID], ["household_id", HID.toUpperCase()], ["turn", "on"]]), A, { origin: "null", site: "same-origin" });
+  ok(sameTwice.location.endsWith("msg=treasurer_same"), `H 같은 가계부를 두 번(대소문자만 다름) 적으면 하나로 본다 (${sameTwice.location})`);
   // 메시지 문장
   const msgDetail = await get(fx, `/admin/households/${HID}?msg=treasurer_same`, A);
   ok(msgDetail.text.includes("이미 그 상태예요."), "H 같은 상태 알림 문장");
