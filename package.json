@@ -8,6 +8,7 @@
   },
   "scripts": {
     "validate:v229159-kakao-fixes": "node validation/validate-v229159-kakao-fixes.mjs",
+    "validate:v229159-data-fixes": "node validation/validate-v229159-data-fixes.mjs",
     "validate:v229157-treasurer-settle": "node validation/validate-v229157-treasurer-settle.mjs",
     "validate:v229156-admin-scope": "node validation/validate-v229156-admin-scope.mjs",
     "validate:v229155-admin-home": "node validation/validate-v229155-admin-home.mjs",

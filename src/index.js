@@ -19103,7 +19103,8 @@ function renderRecurringItemFormV229149({ row = null, householdId = "", month = 
   const preview = editing && memo && rawAmount > 0 ? recurringPreviewTextV229149({ memo, amount: rawAmount, day, type }) : "이름과 금액을 넣으면 어떻게 기록되는지 여기에 보여 드려요.";
   const off = editing && (row.is_active === false || String(row.is_active) === "false");
   const chips = editing ? "" : `<div class="rp2Chips" data-rp2-chips hidden><p class="rp2Label" id="rp2ChipsLabel">자주 쓰는 항목</p><div class="rp2ChipRow" role="group" aria-labelledby="rp2ChipsLabel">${RECURRING_PRESETS_V229149.map((preset) => `<button type="button" class="rp2Chip${preset.type === "income" ? " is-in" : ""}" data-rp2-preset data-memo="${escapeHtml(preset.memo)}" data-type="${preset.type}" data-category="${escapeHtml(preset.category)}" aria-pressed="false">${escapeHtml(preset.memo)}</button>`).join("")}</div></div>`;
-  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(row.id)}"/><input type="hidden" name="return_to" value="/reserve-plans?month=${escapeHtml(month)}&amp;household_id=${escapeHtml(householdId)}#rp-${escapeHtml(row.id)}"/>` : ""}`;
+  // V22.9.159 D2: 고치기 칸에는 이 항목의 판(rev — 고칠 수 있는 칸의 해시)을 싣는다. 두 창에서 같은 항목을 고치면 나중 저장은 처리기가 쓰지 않고 돌려보낸다.
+  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(row.id)}"/><input type="hidden" name="rev" value="${escapeHtml(recurringRuleRevV229159(row))}"/><input type="hidden" name="return_to" value="/reserve-plans?month=${escapeHtml(month)}&amp;household_id=${escapeHtml(householdId)}#rp-${escapeHtml(row.id)}"/>` : ""}`;
   // 꺼 둔 항목은 고쳐도 꺼 둔 채다(처리기가 지킨다). 다시 켜기는 따로 고른다.
   const offNote = off ? `<p class="rp2Fine is-warn">꺼 둔 항목이에요. 고친 내용만 저장하고, 아래 ‘다시 켜기’를 고르지 않으면 계속 꺼 둡니다.</p>` : "";
   const reactivate = off ? `<label class="rp2Check"><input type="checkbox" name="reactivate" value="1"/><span>저장하면서 다시 켜기<small>켜면 매달 자동 기록이 다시 시작돼요</small></span></label>` : "";
@@ -21093,12 +21094,19 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
 
   const typeVal = canonicalImportValue(obj, "type");
   const normalizedType = normalizeImportTypeValue(typeVal);
+  // V22.9.159 D1: 금액이 수입(입금)·지출(출금) 금액 칸 가운데 한쪽에만 있으면 그 칸이 방향을 정한다. 구분 글이 반대로 읽히면(출금 칸 + ‘입금’·
+  // ‘급여이체 출금’·‘Credit Card Purchase’, 입금 칸 + ‘출금’) 금액 칸을 따르고 구분 글은 없던 것처럼 본다(음수의 환불·수입 정정 규칙도 금액 칸으로).
+  // 예전에는 구분 글이 이겨 출금 칸의 돈이 수입으로 저장됐다. 그 행은 까닭 글과 함께 확인 필요로 두어 미리보기에서 기본 선택하지 않는다.
+  // 구분 글이 금액 칸과 같은 쪽이거나, 금액 칸이 하나뿐인 표(부호·구분 글로 정하는 표)는 예전 그대로다. 금액·날짜 읽기는 넓히지 않는다.
+  const typeConflictV229159 = !!(normalizedType && forcedType && normalizedType !== forcedType);
+  const directionTypeV229159 = typeConflictV229159 ? "" : normalizedType;
+  if (typeConflictV229159) warnings.push(`구분 칸(‘${String(typeVal).slice(0, 30)}’)은 ${normalizedType === "income" ? "수입으로" : "지출로"} 읽히지만 금액이 ${forcedType === "income" ? "수입(입금)" : "지출(출금)"} 금액 칸에 있어 금액 칸을 따랐습니다. 확인 후 저장하세요.`);
   // V22.9.37 감사 T9: 문맥으로 구분을 정할 때는 칸을 구분자 대신 공백으로 이어 본다. "…,급여,월급,…" 처럼 쉼표에
   // 붙은 수입 말은 단어 경계(공백) 규칙에 걸리지 않아 월급·판매가 지출이 됐다. 규칙 자체는 공용 detectType(D2)이다.
   const cellsText = safeArray(contextCells).length > 1 ? contextCells.map((cell) => String(cell ?? "")).join(" ") : contextText;
   // V22.9.37 감사 T10: 파일 전체가 부호로 수입·지출을 적은 내보내기(음수 = 지출, 양수 = 수입)면 음수를 환불로 뒤집지 않는다.
   const signedFile = options.signConvention === "signed";
-  let type = normalizedType || forcedType || (chosen.negative ? "expense" : "");
+  let type = directionTypeV229159 || forcedType || (chosen.negative ? "expense" : "");
   if (!type && signedFile) {
     type = "income";
     if (detectType(cellsText) === "expense") warnings.push("파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.");
@@ -21119,7 +21127,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // V22.9.94 C-8: 부호 파일(음수 = 지출)이라도 환불 말이 든 음수 행은 부호 규칙과 맞지 않는다(그런 파일의 환불은 양수다). 행 수로 뜻이 바뀌지
   // 않게 한 행만 가져올 때와 같이 환급(수입)·확인 필요로 둔다. 예전에는 같은 행이 둘 이상이면 양수 지출로 기본 선택됐다.
   const signedRefund = signedFile && chosen.negative && !backup && importRefundContextV22994(contextText);
-  if ((!signedFile || signedRefund) && chosen.negative && (normalizedType === "expense" || forcedType === "expense" || genericNegative)) {
+  if ((!signedFile || signedRefund) && chosen.negative && (directionTypeV229159 === "expense" || forcedType === "expense" || genericNegative)) {
     type = "income";
     refundFlipped = true;
     warnings.push("음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.");
@@ -21128,7 +21136,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // V22.9.76 감사 P1-3: 구분 열이 수입인데 금액이 음수면 수입 취소·정정이다. 예전에는 부호를 떼어 양수 수입으로 저장해
   // 수입이 오히려 늘었다. 음수 지출과 같은 규칙으로 반대 구분(지출)으로 돌리고, 확인 표시를 남겨 미리보기에서 기본 선택하지 않는다.
   let incomeReversed = false;
-  if (!signedFile && chosen.negative && !refundFlipped && (normalizedType === "income" || (!normalizedType && forcedType === "income"))) {
+  if (!signedFile && chosen.negative && !refundFlipped && (directionTypeV229159 === "income" || (!directionTypeV229159 && forcedType === "income"))) {
     type = "expense";
     incomeReversed = true;
     warnings.push("음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.");
@@ -21169,7 +21177,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159,
   };
   return { row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal) };
 }
@@ -31567,12 +31575,13 @@ async function handleBeginnerGuidePage(request, env, url) {
   const hasPayment = payments.length > 0;
   const hasReserve = reserves.length > 0;
   const hasTx = rows.length > 0;
+  // V22.9.159 W5: 5단계(분류·키워드)도 다른 단계처럼 보던 달(month)을 싣는다.
   const steps = [
     { no: 1, title: "우리집 가계부 선택", done: hasHousehold, body: "가족/부부/모임 단위로 장부를 나눕니다.", href: "/households", action: "가계부 관리" },
     { no: 2, title: "월 수입 기준 입력", done: hasIncomeBudget, body: "월급이나 평균 수입을 기준으로 예산 비율을 계산합니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "수입 기준 입력" },
     { no: 3, title: "월 전체 예산 정하기", done: hasTotalBudget, body: "이번 달 쓸 수 있는 총 금액을 정합니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "전체 예산 입력" },
     { no: 4, title: "분류별 예산 나누기", done: hasCategoryBudget, body: "식비, 교통, 보험처럼 자주 쓰는 분류별로 예산을 나눕니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "분류 예산 설정" },
-    { no: 5, title: "분류·키워드 설정", done: hasKeywords, body: "커피를 식비로 볼지 용돈으로 볼지 우리집 기준을 정합니다.", href: householdId ? `/categories?household_id=${encodeURIComponent(householdId)}` : "/categories", action: "키워드 설정" },
+    { no: 5, title: "분류·키워드 설정", done: hasKeywords, body: "커피를 식비로 볼지 용돈으로 볼지 우리집 기준을 정합니다.", href: `/categories?month=${encodeURIComponent(month)}${hh}`, action: "키워드 설정" },
     { no: 6, title: "카드·현금·통장 등록", done: hasPayment, body: "신용카드, 체크카드, 현금, 통장, 간편결제를 나눠 등록합니다.", href: `/payment-methods?month=${encodeURIComponent(month)}${hh}`, action: "결제수단 등록" },
     { no: 7, title: "정기지출 준비", done: hasReserve, body: "재산세, 자동차세, 자동차보험처럼 큰돈을 미리 준비합니다.", href: `/reserve-plans?month=${encodeURIComponent(month)}${hh}`, action: "정기지출 등록" },
     { no: 8, title: "첫 기록 입력", done: hasTx, body: "카톡이나 모바일에서 '점심 12000원 국민카드'처럼 입력합니다.", href: `/app?month=${encodeURIComponent(month)}${hh}#add`, action: "첫 기록 입력" },
@@ -35915,6 +35924,11 @@ function renderMyImportPreviewHtml({ env, selected, month, payload = {}, token =
   const duplicate = Number(reasonCounts.duplicate || 0);
   const income = ready.filter((entry) => entry.row?.type === "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
   const expense = ready.filter((entry) => entry.row?.type !== "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
+  // V22.9.159 D1: ‘N건 선택’·‘선택한 수입·지출’ 의 처음 값은 처음에 체크된 행(확인 필요가 아닌 행)만 더한다 — 화면 스크립트가 그리는 값·기본 선택 그대로 저장한 결과와
+  // 같다. 예전에는 저장 후보 전체를 적어, 확인 필요로 체크를 푼 행(구분 충돌·음수 환불 등)이 스크립트 전·스크립트 없는 화면에서 ‘선택한’ 합계에 들어 있었다.
+  const selectedReadyV229159 = ready.filter((entry) => !entry.needs_confirmation);
+  const selectedIncomeV229159 = selectedReadyV229159.filter((entry) => entry.row?.type === "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
+  const selectedExpenseV229159 = selectedReadyV229159.filter((entry) => entry.row?.type !== "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
   const back = `/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}`;
   const rows = ready.map((entry) => {
     const row = safeObject(entry.row);
@@ -35930,7 +35944,7 @@ function renderMyImportPreviewHtml({ env, selected, month, payload = {}, token =
     ? `<p class="notice" id="importSignConvention">부호 규칙: 금액이 있는 ${numberWithCommas(sign.amount_rows || 0)}행 중 ${numberWithCommas(sign.negative_rows || 0)}행이 음수라 <b>음수 = 지출, 양수 = 수입</b>으로 읽었습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>`
     : Number(sign.negative_rows || 0) > 0 ? `<p class="notice" id="importSignConvention">부호 규칙: 음수 금액 ${numberWithCommas(sign.negative_rows)}행은 취소·환불(수입)로 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>` : "";
   const twoDigitNotice = Number(payload.parsed?.two_digit_year_rows || 0) > 0 ? `<p class="notice" id="importTwoDigitYear">두 자리 연도 날짜(예: 10/12/25) ${numberWithCommas(payload.parsed.two_digit_year_rows)}행은 월/일/연도 순서로 읽었습니다. 날짜 열을 확인해 주세요.</p>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 가져오기 미리보기</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:26px;padding:21px;margin:13px 0;box-shadow:0 12px 32px rgba(15,23,42,.06)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:19px;padding:14px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.notice,.error{border-radius:16px;padding:12px;line-height:1.6}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.mapping{display:flex;flex-wrap:wrap;gap:7px}.mapping span{background:#f8fafc;border:1px solid #e5e7eb;border-radius:999px;padding:7px 10px;font-size:12px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:14px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 14px;cursor:pointer}.soft{background:#eef2f7;color:#111827}.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:17px}table{width:100%;border-collapse:collapse;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;vertical-align:top;font-size:13px}td small{display:block;color:#64748b;line-height:1.45;margin-top:4px}.importPick{width:22px;height:22px}.importTypePick{min-height:36px;border:1px solid #cbd5e1;border-radius:10px;padding:4px 8px;font:inherit;background:#fff;color:#111827}button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:760px){.wrap{padding:12px}.hero{border-radius:22px}.metrics{grid-template-columns:1fr 1fr}.card{padding:16px}.btn,button{width:100%}}</style></head><body class="abImportPreview"><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "backup")}<div class="pageMain"><section class="hero"><h1>저장 전 미리보기</h1><p>${escapeHtml(selected.name || "가계부")}에 저장될 후보를 확인하고 필요한 행만 선택하세요. 아직 거래는 저장되지 않았습니다.</p></section>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderMyImportSourceReselect(selected, month, payload)}<div id="myImportWorkspace">${renderMyImportMappingEditor(payload)}<section class="metrics"><div class="metric"><span>원본 행</span><b>${numberWithCommas(payload.parsed?.total_rows || 0)}</b></div><div class="metric"><span>인식 행</span><b>${numberWithCommas(payload.parsed?.accepted_count || 0)}</b></div><div class="metric"><span>저장 후보</span><b>${numberWithCommas(ready.length)}</b></div><div class="metric"><span>중복 제외</span><b>${numberWithCommas(duplicate)}</b></div><div class="metric"><span>저장 후보 전체 수입</span><b>${numberWithCommas(income)}원</b></div><div class="metric"><span>저장 후보 전체 지출</span><b>${numberWithCommas(expense)}원</b></div></section><section class="card"><h2>인식 기준</h2><div class="mapping">${mappings}</div>${signNotice}${twoDigitNotice}${myImportBasisNotice(payload.parsed, payload.limited)}<p class="notice"><b>안전 확인 단계</b><br/>체크한 행만 저장합니다. 이 미리보기는 30분 뒤 만료되며, 저장 직전에 중복과 권한을 다시 확인합니다.</p></section><form id="myImportCommitForm" method="post" action="/my/import"><input type="hidden" name="import_action" value="commit"/><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="import_token" value="${escapeHtml(token)}"/><section class="card"><h2>저장할 행 선택</h2><div class="toolbar"><button id="selectAllImport" type="button" class="soft">전체 선택</button><button id="clearImport" type="button" class="soft">전체 해제</button><button id="reviewImportRows" type="button" class="soft" aria-pressed="false">확인 필요한 행 보기</button><b id="selectedImportCount" aria-live="polite">${numberWithCommas(ready.length)}건 선택</b></div><div class="tableWrap"><table><thead><tr><th>선택</th><th>행</th><th>날짜</th><th>구분</th><th>금액</th><th>지출자</th><th>분류·내용</th><th>결제수단·보정</th></tr></thead><tbody>${rows}</tbody></table></div><section class="importSelectionSummary" aria-label="선택한 항목의 저장 예정 금액"><div><span>선택한 수입</span><b id="selectedImportIncome">${numberWithCommas(income)}원</b></div><div><span>선택한 지출</span><b id="selectedImportExpense">${numberWithCommas(expense)}원</b></div><p id="selectedImportReview" role="status"></p><small>선택한 행 기준입니다. 저장 직전 중복 검사를 거치면 실제 저장 건수와 금액이 줄어들 수 있습니다. 확인 필요 필터를 바꿔도 선택은 유지됩니다.</small></section><div class="toolbar"><button id="commitImport" type="submit"${ready.length ? "" : " disabled"}>선택한 항목 저장</button><a class="btn soft" href="${escapeHtml(back)}">취소하고 돌아가기</a></div></section></form><section class="card"><h2>제외된 행과 이유</h2><div class="tableWrap"><table><thead><tr><th>행</th><th>이유 / 해결 방법</th><th>원본 미리보기</th></tr></thead><tbody>${rejectedRows}</tbody></table></div>${outcomes.length > 40 ? `<p class="notice">처음 40행만 표시했습니다. 전체 사유 건수는 분석 결과에 반영되어 있습니다.</p>` : ""}</section></div></div></div></main><script>(${myBackupImportClientMain.toString()})();(${importMappingClientMain.toString()})(${importPreviewClientMain.toString()});</script></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 가져오기 미리보기</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:26px;padding:21px;margin:13px 0;box-shadow:0 12px 32px rgba(15,23,42,.06)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:19px;padding:14px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.notice,.error{border-radius:16px;padding:12px;line-height:1.6}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.mapping{display:flex;flex-wrap:wrap;gap:7px}.mapping span{background:#f8fafc;border:1px solid #e5e7eb;border-radius:999px;padding:7px 10px;font-size:12px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:14px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 14px;cursor:pointer}.soft{background:#eef2f7;color:#111827}.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:17px}table{width:100%;border-collapse:collapse;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;vertical-align:top;font-size:13px}td small{display:block;color:#64748b;line-height:1.45;margin-top:4px}.importPick{width:22px;height:22px}.importTypePick{min-height:36px;border:1px solid #cbd5e1;border-radius:10px;padding:4px 8px;font:inherit;background:#fff;color:#111827}button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:760px){.wrap{padding:12px}.hero{border-radius:22px}.metrics{grid-template-columns:1fr 1fr}.card{padding:16px}.btn,button{width:100%}}</style></head><body class="abImportPreview"><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "backup")}<div class="pageMain"><section class="hero"><h1>저장 전 미리보기</h1><p>${escapeHtml(selected.name || "가계부")}에 저장될 후보를 확인하고 필요한 행만 선택하세요. 아직 거래는 저장되지 않았습니다.</p></section>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderMyImportSourceReselect(selected, month, payload)}<div id="myImportWorkspace">${renderMyImportMappingEditor(payload)}<section class="metrics"><div class="metric"><span>원본 행</span><b>${numberWithCommas(payload.parsed?.total_rows || 0)}</b></div><div class="metric"><span>인식 행</span><b>${numberWithCommas(payload.parsed?.accepted_count || 0)}</b></div><div class="metric"><span>저장 후보</span><b>${numberWithCommas(ready.length)}</b></div><div class="metric"><span>중복 제외</span><b>${numberWithCommas(duplicate)}</b></div><div class="metric"><span>저장 후보 전체 수입</span><b>${numberWithCommas(income)}원</b></div><div class="metric"><span>저장 후보 전체 지출</span><b>${numberWithCommas(expense)}원</b></div></section><section class="card"><h2>인식 기준</h2><div class="mapping">${mappings}</div>${signNotice}${twoDigitNotice}${myImportBasisNotice(payload.parsed, payload.limited)}<p class="notice"><b>안전 확인 단계</b><br/>체크한 행만 저장합니다. 이 미리보기는 30분 뒤 만료되며, 저장 직전에 중복과 권한을 다시 확인합니다.</p></section><form id="myImportCommitForm" method="post" action="/my/import"><input type="hidden" name="import_action" value="commit"/><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="import_token" value="${escapeHtml(token)}"/><section class="card"><h2>저장할 행 선택</h2><div class="toolbar"><button id="selectAllImport" type="button" class="soft">전체 선택</button><button id="clearImport" type="button" class="soft">전체 해제</button><button id="reviewImportRows" type="button" class="soft" aria-pressed="false">확인 필요한 행 보기</button><b id="selectedImportCount" aria-live="polite">${numberWithCommas(selectedReadyV229159.length)}건 선택</b></div><div class="tableWrap"><table><thead><tr><th>선택</th><th>행</th><th>날짜</th><th>구분</th><th>금액</th><th>지출자</th><th>분류·내용</th><th>결제수단·보정</th></tr></thead><tbody>${rows}</tbody></table></div><section class="importSelectionSummary" aria-label="선택한 항목의 저장 예정 금액"><div><span>선택한 수입</span><b id="selectedImportIncome">${numberWithCommas(selectedIncomeV229159)}원</b></div><div><span>선택한 지출</span><b id="selectedImportExpense">${numberWithCommas(selectedExpenseV229159)}원</b></div><p id="selectedImportReview" role="status"></p><small>선택한 행 기준입니다. 저장 직전 중복 검사를 거치면 실제 저장 건수와 금액이 줄어들 수 있습니다. 확인 필요 필터를 바꿔도 선택은 유지됩니다.</small></section><div class="toolbar"><button id="commitImport" type="submit"${ready.length ? "" : " disabled"}>선택한 항목 저장</button><a class="btn soft" href="${escapeHtml(back)}">취소하고 돌아가기</a></div></section></form><section class="card"><h2>제외된 행과 이유</h2><div class="tableWrap"><table><thead><tr><th>행</th><th>이유 / 해결 방법</th><th>원본 미리보기</th></tr></thead><tbody>${rejectedRows}</tbody></table></div>${outcomes.length > 40 ? `<p class="notice">처음 40행만 표시했습니다. 전체 사유 건수는 분석 결과에 반영되어 있습니다.</p>` : ""}</section></div></div></div></main><script>(${myBackupImportClientMain.toString()})();(${importMappingClientMain.toString()})(${importPreviewClientMain.toString()});</script></body></html>`;
 }
 
 function renderMyImportResultHtml({ env, selected, month, parsed, outcomes = [], acceptedWarnings = [], imported = 0, duplicate = 0, failed = 0, unknown = 0, limited = 0, importLimit = 120, selectedCount = 0 }) {
@@ -37552,7 +37566,10 @@ function buildReportChallenge(rows = [], month = currentMonthKst(), value = {}, 
   }
   // V22.9.89 Astra 4: 챌린지 시작일부터 오늘까지 직접 적은 기록(정기 자동 기록 제외)이 하나도 없으면 지난 날을 성공으로 세지 않는다.
   // 기록이 없는 가계부가 "무지출 4/4일 · 목표를 달성했습니다"였다. 그런 동안은 날짜 칸 대신 달성률(0/N일)로 보인다(아래 displayMode).
-  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= today; });
+  // V22.9.159 D5: 기록을 본 끝은 오늘과 챌린지 끝날 가운데 이른 날이다. 예전에는 끝난 뒤에 적은 기록(11/1~3 챌린지에 11/8 점심) 하나로 기록이 없던
+  // 챌린지 기간을 ‘무지출 3/3일 · 목표를 달성했습니다’ 로 셌다.
+  const recordingEnd = today < settings.targetDate ? today : settings.targetDate;
+  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= recordingEnd; });
   let completed = 0;
   if (recording) for (let offset = 0; offset < evaluatedDays; offset++) {
     const date = shiftChallengeDate(settings.startDate, offset);
@@ -38848,9 +38865,11 @@ function renderRecurringCandidateCards(candidates = [], selected = {}, month = c
   if (!candidates.length) return `<p class="muted">최근 3개월에서 같은 이름·금액으로 반복된 새 후보가 없습니다. 메모를 같은 이름으로 기록하면 더 정확하게 찾아드립니다.</p>`;
   const canManage = canManageMyHousehold(selected?.role || "");
   return `<div class="candidateGrid">${candidates.map((c) => {
-    const day = Math.min(28, Math.max(1, Number(c.dayOfMonth || 1)));
+    // V22.9.159 D3: 지정일은 정기 화면의 ‘지난 기록에서 찾기’ 와 같이 1~31 그대로 보낸다(31 = 말일). 예전 28 상한은 말일·30일·31일에 나가던 지출을
+    // 28일로 넣었다(자동 반영이 그달에 없는 날은 말일로 맞춘다). 글도 정기 화면과 같이 31이면 ‘말일’ 이다.
+    const day = Math.min(31, Math.max(1, Math.round(Number(c.dayOfMonth || 1))));
     const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(selected?.id || "")}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="memo" value="${escapeHtml(c.memo || "정기지출")}"/><input type="hidden" name="amount" value="${escapeHtml(c.amount || 0)}"/><input type="hidden" name="category" value="${escapeHtml(c.category || "정기지출")}"/><input type="hidden" name="payment_method" value="${escapeHtml(c.paymentMethod || "")}"/><input type="hidden" name="day_of_month" value="${escapeHtml(day)}"/>`;
-    return `<article class="candidate"><div><b>${escapeHtml(c.memo || "이름 없음")}</b><span>${escapeHtml(c.category || "미분류")} · ${c.hitMonths}개월 반복 · 매월 ${day}일 제안</span></div><strong>${numberWithCommas(c.amount)}원</strong>${canManage ? `<form method="post" action="/my/recurring/from-candidate">${hidden}<label><input type="checkbox" name="confirmed" value="yes" required/> 매월 자동 기록에 동의</label><button type="submit">확정하고 자동 등록</button></form>` : `<small>소유자·관리자가 확정할 수 있습니다.</small>`}</article>`;
+    return `<article class="candidate"><div><b>${escapeHtml(c.memo || "이름 없음")}</b><span>${escapeHtml(c.category || "미분류")} · ${c.hitMonths}개월 반복 · 매월 ${recurringDayLabelV229149(day)} 제안</span></div><strong>${numberWithCommas(c.amount)}원</strong>${canManage ? `<form method="post" action="/my/recurring/from-candidate">${hidden}<label><input type="checkbox" name="confirmed" value="yes" required/> 매월 자동 기록에 동의</label><button type="submit">확정하고 자동 등록</button></form>` : `<small>소유자·관리자가 확정할 수 있습니다.</small>`}</article>`;
   }).join("")}</div>`;
 }
 
@@ -39071,10 +39090,11 @@ function renderLivingReportPartsV229151({ report, selected, month, range = "mont
       + (!report.recurringAvailable ? `<p class="rp3Empty">정기 항목을 불러오지 못했습니다. 새로고침하면 다시 시도합니다.</p>`
         : report.ruleItems.length ? `<ul class="rp3List">${report.ruleItems.map((r) => `<li class="has-day">${rp3DayBadgeV229151(r.day)}<div><b>${escapeHtml(r.memo)}</b><small>매월 ${r.day}일${r.category ? ` · ${escapeHtml(r.category)}` : ""}</small></div><div class="amt">${won(r.amount)}<span class="lrTag ${r.applied ? "isOk" : r.spenderCheck && report.historyAvailable ? "isWarn" : ""}">${!report.historyAvailable ? "반영 확인 불가" : r.applied ? month === currentMonthKst() ? "이번 달 반영" : "선택한 달 반영" : r.spenderCheck ? "지출자 확인 필요" : "반영 전"}</span></div></li>`).join("")}</ul>`
           : `<p class="rp3Empty">등록한 정기 지출이 없어요. <a href="${escapeHtml(reserveHref(month))}">정기 수입·지출</a>에서 월세·통신비 같은 고정비를 등록하면 여기에 모입니다.</p>`);
+  // V22.9.159 D3+: 본 날이 모두 말일인 후보는 지정일이 31 이다 — ‘매월 31일 무렵’ 이 아니라 정기 화면과 같은 ‘매월 말일 무렵’ 이다(1~30 은 예전 글 그대로).
   const candidateBlock = !report.historyAvailable || !report.recurringAvailable
     ? `<p class="rp3Hint">조회하지 못한 기록이나 정기 항목이 있어 반복 지출 후보를 확인할 수 없어요.</p>`
     : report.candidates.length
-      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${c.dayOfMonth}일 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
+      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${recurringDayLabelV229149(c.dayOfMonth)} 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
       : `<p class="rp3Hint">반복 지출 후보가 아직 없어요. 석 달 넘게 기록이 쌓이면 찾아 드립니다.</p>`;
   const upcomingBlock = report.upcoming.length
     ? `<h3 class="rp3Sub">30일 안에 나갈 적립 계획</h3><ul class="rp3List">${report.upcoming.map((u) => `<li class="has-day">${rp3DayBadgeV229151(Number(String(u.due_date).slice(8, 10)) || "", `${Number(String(u.due_date).slice(5, 7)) || ""}월`)}<div><b>${escapeHtml(u.name)}</b><small>${escapeHtml(rp3DueTextV229151(u.due_date, u.days_left))}</small></div><div class="amt">${won(u.amount)}</div></li>`).join("")}</ul>`
@@ -41301,10 +41321,17 @@ async function handleMyRecurringSave(request, env) {
     }
     const applied = {};
     if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, selected.id, row, null, applied);
+    // V22.9.159 D2: 이 옛 길(화면에서 빠진 길 — 지금 화면은 /admin/recurring/save 로 보낸다)도 같은 판(rev) 확인을 한다. 판을 실은 고치기가 기존 행과
+    // 다르면 쓰지 않는다 — 저장해서 바뀌는 칸이 있으면 돌려보내고, 없으면(두 번 누름·같은 값) 보통 저장 성공으로 돌아간다. 이 길은 지출자를 보내지 않은
+    // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
+    // 판을 싣지 않은 요청은 새 길과 같이 예전처럼 받는다.
+    const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
+    let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
       assertFresh();
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
@@ -41317,6 +41344,7 @@ async function handleMyRecurringSave(request, env) {
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 말일 예약 실행 뒤에 만들거나 다시 켠 규칙은 이번 달 몫을 넣을 실행이 없어 빠졌다. 말일에만 저장 직후 넣는다.
       await settleRecurringMonthEndAfterSave(env, selected.id, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/my/recurring/save" });
     });
+    if (changedElsewhereV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_changed_elsewhere" }));
     return redirectResponse(mySettingsLocation(month, selected.id, { msg: applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved" }));
   } catch (err) {
     // V22.9.76 감사 D-25: 두 번 누른 저장의 두 번째 요청은 첫 요청이 쓰는 동안 잠금을 못 얻는다. 저장 공간 장애로 안내하지 않는다.
@@ -43485,6 +43513,50 @@ async function fetchRecurringMarkerRows(env, householdId = "", month = "") {
   return rows;
 }
 
+// V22.9.159 D2: 정기 항목 고치기 칸의 판(rev). 고칠 수 있는 칸(구분·금액·분류·이름·결제수단·날짜·지출자·켜짐)만으로 만든다 — 예약 실행이 바꾸는
+// last_applied_month·만든 시각은 넣지 않는다(자동 반영이 돌았다고 고치기가 막히지 않게). 정기 화면이 고치기 칸을 그릴 때 숨김 칸 rev 로 싣고, 저장 처리기가
+// 잠금 안에서 이미 읽는 기존 행으로 다시 만들어 견준다. 다르면 다른 창·다른 사람이 먼저 바꾼 것이라 쓰지 않는다(예전에는 나중 저장이 앞 저장을 덮었다).
+// 같은 내용인지만 보는 값이라 동기 해시(53비트 cyrb53)다 — 비밀 값이 아니고, DB 를 더 읽지 않는다.
+function recurringRuleRevV229159(row = {}) {
+  const r = row && typeof row === "object" ? row : {};
+  const text = JSON.stringify([
+    r.type === "income" ? "income" : "expense",
+    Math.round(Number(r.amount) || 0),
+    String(r.category ?? ""),
+    String(r.memo ?? ""),
+    String(r.payment_method ?? ""),
+    Math.round(Number(r.day_of_month) || 0),
+    String(r.user_id ?? ""),
+    r.is_active === false || String(r.is_active) === "false" ? 0 : 1,
+  ]);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. rev 를 싣지 않은 요청(이 판 전에 열어 둔 화면·화면 밖 요청)은 예전처럼 받는다(true).
+function recurringRuleRevMatchesV229159(existing, sentRev = "") {
+  const rev = String(sentRev || "").trim();
+  return !rev || !existing || recurringRuleRevV229159(existing) === rev;
+}
+
+// V22.9.159 D2: 판이 다른 고치기라도 저장해서 바뀌는 칸이 없는가(같은 고치기 칸을 두 번 눌러 간 둘째 요청, 다른 창이 우연히 같은 값으로 먼저 저장한 때).
+// 그러면 덮을 다른 고침이 없으니 처리기는 쓰지 않고 그 길의 보통 저장 성공으로 돌려보낸다. row = 처리기가 쓸 값(저장할 때와 같은 규칙으로 정규화한 값)이다.
+// 기존 행 위에 row 를 얹은 행 — PATCH 뒤에 남을 행 — 의 판을 기존 행의 판과 견준다: PATCH 는 row 에 있는 칸만 쓰므로 row 에 없는 칸은 기존 값 그대로 남는다
+// (옛 길 /my/recurring/save 는 지출자를 보내지 않은 고치기에서 user_id 를 row 에 넣지 않는다).
+function recurringRuleSaveUnchangedV229159(existing, row = {}) {
+  if (!existing || typeof existing !== "object") return false;
+  return recurringRuleRevV229159({ ...existing, ...(row && typeof row === "object" ? row : {}) }) === recurringRuleRevV229159(existing);
+}
+
 async function fetchRecurringRuleByIdStrict(env, id = "") {
   const rid = String(id || "").trim();
   if (!rid) return null;
@@ -43912,6 +43984,7 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_invalid": return escapeHtml("납부·입금월은 1~12월 중에서 골라 주세요. 저장하지 않았습니다.");
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
+    case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
     case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");
@@ -53008,7 +53081,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
     budgets: `<a href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>예산</b><span>남은 돈</span></a>`,
     "reserve-plans": `<a href="/reserve-plans?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>정기 수입·지출</b><span>세금·보험</span></a>`,
     "smart-tools": `<a href="/smart-tools?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>스마트</b><span>스마트 도구</span></a>`,
-    categories: `<a href="/categories?household_id=${encodeURIComponent(householdId)}"><b>분류</b><span>키워드</span></a>`,
+    // V22.9.159 W5: 분류·키워드도 다른 바로가기처럼 보던 달을 싣는다(예전에는 지난달 홈에서 눌러도 이번 달 키워드 화면이 열렸다).
+    categories: `<a href="/categories?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>분류</b><span>키워드</span></a>`,
     menu: `<a href="/menu?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>전체</b><span>메뉴</span></a>`,
   };
   const homeShortcutsInner = applyHomeLayoutSection(homeLayout.shortcuts, homeShortcutParts);
@@ -53245,12 +53319,18 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // (roomOnly. roomView 는 로그인하면 쓸 수 있는 사람의 방 전용 보기만이다 — V150 Codex 13·재검토 13).
   // 문장·덧말 가운데 금액이 든 것에만 hv2Money — 금액 가리기의 첫 그림 흐림은 그것만 덮는다(금액 없는 문장은 늘 보인다 — 재검토 18).
   const homeMoneyClsV2 = (text) => (/\d[\d,]*(?:\.\d+)?\s*(?:억|천|만|원)/.test(String(text || "").replace(/<[^>]*>/g, "")) ? ' class="hv2Money"' : "");
+  // V22.9.159 W9: 가계부 전체에 기록이 0건(아래 onboardingHtml 이 쓰는 같은 존재 확인 ledgerHasRecords — 더 읽지 않는다)이고 쓸 수 있으면, 이번 달
+  // 머리 카드의 말은 ‘첫 기록 남기기’ 다(빠른 입력 시트를 여는 같은 장치 data-ab-quick-open — 스크립트가 없으면 #add 로 간다). 예산 설정 권유는 그 아래로
+  // 내린다. 입력 바(.abEntryBar)는 900px 이상에서 화면 CSS 가 숨기지만 이 링크는 머리 카드의 말(.hv2Say a)이라 데스크톱에서도 보인다.
+  // 기록이 하나라도 있거나, 0건인지 모르거나(읽기 실패·기록 탭), 쓸 수 없거나, 이번 달이 아니면 예전 그대로다.
+  const homeFirstRecordV229159 = isCurrentMonth && ledgerHasRecords === false && appCanWrite ? `<a href="#add" data-ab-quick-open>첫 기록 남기기</a>` : "";
   const homeSayV2 = !budgetTotal
-    ? (budgetReadFailed ? `<div class="hv2Say"><p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+    ? (budgetReadFailed ? `<div class="hv2Say">${homeFirstRecordV229159}<p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+      : homeFirstRecordV229159 ? `<div class="hv2Say">${homeFirstRecordV229159}${roomOnly ? "" : `<small><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></small>`}</div>`
       : !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
     : homeOverUnsureV2 ? `<div class="hv2Say"><p>환불 차감을 확인하지 못했어요. 쓸 수 있는 돈과 사용률은 차감 전 금액으로 셈한 값이에요. 예산이 남았는지는 잠시 뒤 새로고침해 확인해 주세요.</p></div>`
     : !isCurrentMonth ? (homeEndedMonthV2 && budgetOverAmt > 0 ? `<div class="hv2Say is-over"><p class="hv2Money">예산을 ${numberWithCommas(budgetOverAmt)}원 넘었어요.</p></div>` : "")
-      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
+      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}">${homeFirstRecordV229159}<p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
   // 오늘 뒤 날짜의 기록(V150 Codex 1·재검토 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록이고 그래프의 오늘 점은 오늘까지다. 그 차이를 이루는
   // 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 밝힌다(home-v2-model 의 aheadExpense·aheadRefund). 그래프가 없는 달에도 큰 숫자의 범위를 말한다.
   const homeAheadExpenseV2 = isCurrentMonth && homePaceV2 ? homePaceV2.aheadExpense : 0;
@@ -53745,20 +53825,27 @@ function detectRecurringCandidates(historyRows = [], month = currentMonthKst(), 
     if (!windowMonths.includes(ym)) continue;
     const key = normalizeRecurringKey(r);
     if (!key || registeredKeys.has(key)) continue;
-    if (!byKey[key]) byKey[key] = { memo: String(r.memo || r.raw_text || "").trim(), amount: Math.round(Number(r.amount || 0)), categories: Object.create(null), payments: Object.create(null), days: [], months: new Set() };
+    if (!byKey[key]) byKey[key] = { memo: String(r.memo || r.raw_text || "").trim(), amount: Math.round(Number(r.amount || 0)), categories: Object.create(null), payments: Object.create(null), days: [], months: new Set(), monthEnds: 0 };
     // V22.9.37 감사 SIM-4: 분류·결제수단은 처음 만난 기록이 아니라 가장 많이 쓴 값이다. 첫 기록만 비어 있어도 분류를 잃었다.
     const category = String(r.category || "").trim();
     if (category) byKey[key].categories[category] = (byKey[key].categories[category] || 0) + 1;
     const payment = String(r.payment_method || "").trim();
     if (payment) byKey[key].payments[payment] = (byKey[key].payments[payment] || 0) + 1;
     const day = Number(String(r.transaction_date || "").slice(8, 10));
-    if (Number.isFinite(day) && day >= 1 && day <= 31) byKey[key].days.push(day);
+    if (Number.isFinite(day) && day >= 1 && day <= 31) {
+      byKey[key].days.push(day);
+      // V22.9.159 D3+: 그달의 마지막 날인가(30일 달의 30일·2월 28일 등). 날짜만 보며 DB 를 더 읽지 않는다.
+      const [y, m] = ym.split("-").map(Number);
+      if (day === new Date(Date.UTC(y, m, 0)).getUTCDate()) byKey[key].monthEnds += 1;
+    }
     byKey[key].months.add(ym);
   }
   const mostCounted = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
   return Object.values(byKey)
     .filter((v) => v.months.size >= 2 && v.amount >= 1000)
-    .map((v) => ({ memo: v.memo, amount: v.amount, category: mostCounted(v.categories), paymentMethod: mostCounted(v.payments), dayOfMonth: v.days.length ? Math.round(v.days.reduce((s, x) => s + x, 0) / v.days.length) : 1, hitMonths: v.months.size }))
+    // V22.9.159 D3+: 본 날이 모두 그달의 말일이면(9/30·10/31·11/30) 지정일은 31(= 말일)이다. 평균(30)으로 두면 31일까지 있는 달에 하루 일찍 넣었다.
+    // 하나라도 말일이 아니면 예전처럼 평균이다(30일마다 나가는 지출은 30일 그대로).
+    .map((v) => ({ memo: v.memo, amount: v.amount, category: mostCounted(v.categories), paymentMethod: mostCounted(v.payments), dayOfMonth: v.days.length ? (v.monthEnds === v.days.length ? 31 : Math.round(v.days.reduce((s, x) => s + x, 0) / v.days.length)) : 1, hitMonths: v.months.size }))
     .sort((a, b) => b.hitMonths - a.hitMonths || b.amount - a.amount)
     .slice(0, 8);
 }
@@ -54422,7 +54509,7 @@ async function carryUserSettingsAfterMergeV229121(env, primaryId, secondaryId, o
 // V22.9.151 예산 화면(/budgets) 개편 — ‘이번 달 계획’ 의 그리기 조각. 숫자는 모두 budgetCenterSummary(domain/budgets.js)가 만든 값을 옮겨 놓기만 한다
 // (새로 셈하는 것은 막대의 길이 비율과 ‘예상 수입 − 지출 예산’ 뺄셈 하나뿐이다).
 // 홈(V22.9.150)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 색만으로 말하지 않는다(상태는 글로도).
-// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획상 남는 돈).
+// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획 차액 — V22.9.159 W8 전 이름 ‘계획상 남는 돈’).
 // - 분류별 한도: 목록(쓴 돈 / 한도 · 막대 · 남음). 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 …’ 으로도 정한다)만 있는 가계부에는 그 사실과 한 칸짜리 고치기.
 // - 들어오는 돈: 예상 수입 종류마다 실제 들어온 돈(이름이 같은 수입 분류)을 한 줄에. 예상에 없던 수입 분류는 따로 줄.
 // 금액 가리기: 숫자와 ‘원’ 이 한 글 조각이면 공용 스크립트가 싸고(‘N원’), 큰 숫자만 단위 표식(data-ab-num-unit)을 단다. 첫 그림 흐림은 화면 CSS 의 목록.
@@ -54486,7 +54573,9 @@ function renderBudgetPlanHeroV229151({ center = null, monthLabel = "이번 달",
   ].filter(Boolean).map((text) => `<p class="pl2Aside${plWonClsV229151(text)}">${escapeHtml(text)}</p>`).join("");
   const foot = `<dl class="k2Foot"><div><dt>예상 수입</dt><dd${m.incomePlan ? "" : ' class="is-muted"'}>${m.incomePlan ? plWonV229151(m.incomePlan) : "없음"}</dd></div>`
     + `<div><dt>지출 예산</dt><dd>${plWonV229151(m.total)}</dd></div>`
-    + `<div><dt>계획상 남는 돈</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
+    // V22.9.159 W8: 셋째 칸은 계획끼리의 차이다(예상 수입 − 지출 예산 — 쓴 돈과 상관없다). ‘계획상 남는 돈’ 이라 하면 예산을 넘긴 달에도 ‘남는 돈 1,900,000원’ 으로
+    // 읽혀 큰 숫자(남은 예산)와 헷갈렸다. 이름에 식을 함께 적는다.
+    + `<div><dt>계획 차액(예상 수입 − 지출 예산)</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
   return `<section class="k2Card pl2Hero${cls}" aria-labelledby="pl2HeroT">${head}`
     + `<p class="k2Big${numberWithCommas(m.remaining).length >= 11 ? " is-long" : ""}"><b data-ab-num="${m.remaining}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(monthLabel)} 남은 예산">${numberWithCommas(m.remaining)}</b><small>원</small></p>`
     + `<p class="pl2Say${plWonClsV229151(say)}">${say}</p>${asides}${renderBudgetPlanLanesV229151(m, monthLabel)}${foot}</section>`;
@@ -54775,6 +54864,8 @@ async function handleRecurringSave(request, env) {
   const returnTo = safeAdminReturnPath(form.get("return_to") || "", `/reserve-plans?month=${encodeURIComponent(_month)}&household_id=${encodeURIComponent(String(form.get("household_id") || "").trim())}#fixed`);
   const members = await fetchHouseholdMembers(env, householdId);
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.159 D2: 고치기 칸이 실어 보낸 그 항목의 판(rev). 잠금 안에서 기존 행으로 다시 만들어 견준다(아래). 새 항목 추가(id 없음)는 보지 않는다.
+  const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
   // V22.9.149: 새 정기 항목에 지출자를 비워 보내면 넣는 사람이다(활성 참여자일 때 — /my/recurring/save 의 새 규칙과 같은 규칙). 정기 화면의 새 추가 칸은
   // 지출자를 접힌 ‘더 정하기’ 안에 두고 넣는 사람을 미리 골라 둔다. 고치기(id 있음)는 예전처럼 보낸 지출자만 받는다.
   // 자격은 예약 실행과 같은 판정(spenderEligibleAsJob — 저장된 역할이 비면 화면에 ‘구성원’ 이라 보여도 예약 실행은 건너뛴다)이다. 예전 판정은 그런 사람을
@@ -54816,12 +54907,18 @@ async function handleRecurringSave(request, env) {
     // 새 행을 실제로 넣었는가 — 두 번 보낸 같은 새 항목(D-25)은 넣지 않고 돌아가므로, 그때는 ‘다른 참여자 기록’ 안내를 붙이지 않는다. 그 안내의 ‘이번 달은
     // 반영된 것으로 둔다’ 는 이번 요청이 넣은 행의 이야기라, 먼저 만든 같은 항목에는 맞지 않을 수 있다(V149 Codex 재검토).
     let inserted = false;
+    let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, householdId, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
       assertFresh();
       // V22.9.149: 꺼 둔 항목은 고쳐도 꺼 둔 채다. 다시 켜기는 고치기 칸의 ‘다시 켜기’ 를 고른 때만이다(예전에는 고치기만 해도 조용히 켜져 다음 날 기록이 들어갔다).
+      // (V22.9.159: 아래 판 확인이 ‘저장하면 바뀌는 칸이 있는가’ 를 이 켜짐 값까지 넣어 보므로, 판 확인보다 먼저 정한다.)
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
+      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
+      // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
@@ -54833,6 +54930,7 @@ async function handleRecurringSave(request, env) {
       if (!ruleId && Array.isArray(written) && written[0]?.id) addedId = String(written[0].id);
       await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
     });
+    if (changedElsewhereV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_changed_elsewhere" }));
     // V22.9.149: 정기 화면에서 새로 만든 항목은 그 줄로 돌아간다(id 를 added 로 함께 보내 ‘방금 추가’ 를 표시한다). 안내 코드는 예전 그대로 recurring_saved 다.
     const toRecurringScreen = Boolean(addedId) && returnTo.startsWith("/reserve-plans?");
     const savedCode = inserted && applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";

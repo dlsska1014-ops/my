@@ -39,7 +39,8 @@ import {
 } from "../client/lucian-d-budget.js";
 import {
   budgetCenterSummary, budgetPlanFingerprint, budgetPlanMessage, fetchBudgets,
-  fetchRecurringRuleByIdStrict, fetchRecurringStrict,
+  fetchRecurringRuleByIdStrict, fetchRecurringStrict, recurringRuleRevMatchesV229159,
+  recurringRuleSaveUnchangedV229159,
 } from "../domain/budgets.js";
 import { spenderEligibleAsJob } from "../domain/spending-outlook.js";
 import { LEDGER_KIT_CSS_ASSET_PATH } from "../assets/asset-registry.js";
@@ -223,6 +224,8 @@ async function handleRecurringSave(request, env) {
   const returnTo = safeAdminReturnPath(form.get("return_to") || "", `/reserve-plans?month=${encodeURIComponent(_month)}&household_id=${encodeURIComponent(String(form.get("household_id") || "").trim())}#fixed`);
   const members = await fetchHouseholdMembers(env, householdId);
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.159 D2: 고치기 칸이 실어 보낸 그 항목의 판(rev). 잠금 안에서 기존 행으로 다시 만들어 견준다(아래). 새 항목 추가(id 없음)는 보지 않는다.
+  const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
   // V22.9.149: 새 정기 항목에 지출자를 비워 보내면 넣는 사람이다(활성 참여자일 때 — /my/recurring/save 의 새 규칙과 같은 규칙). 정기 화면의 새 추가 칸은
   // 지출자를 접힌 ‘더 정하기’ 안에 두고 넣는 사람을 미리 골라 둔다. 고치기(id 있음)는 예전처럼 보낸 지출자만 받는다.
   // 자격은 예약 실행과 같은 판정(spenderEligibleAsJob — 저장된 역할이 비면 화면에 ‘구성원’ 이라 보여도 예약 실행은 건너뛴다)이다. 예전 판정은 그런 사람을
@@ -264,12 +267,18 @@ async function handleRecurringSave(request, env) {
     // 새 행을 실제로 넣었는가 — 두 번 보낸 같은 새 항목(D-25)은 넣지 않고 돌아가므로, 그때는 ‘다른 참여자 기록’ 안내를 붙이지 않는다. 그 안내의 ‘이번 달은
     // 반영된 것으로 둔다’ 는 이번 요청이 넣은 행의 이야기라, 먼저 만든 같은 항목에는 맞지 않을 수 있다(V149 Codex 재검토).
     let inserted = false;
+    let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, householdId, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
       assertFresh();
       // V22.9.149: 꺼 둔 항목은 고쳐도 꺼 둔 채다. 다시 켜기는 고치기 칸의 ‘다시 켜기’ 를 고른 때만이다(예전에는 고치기만 해도 조용히 켜져 다음 날 기록이 들어갔다).
+      // (V22.9.159: 아래 판 확인이 ‘저장하면 바뀌는 칸이 있는가’ 를 이 켜짐 값까지 넣어 보므로, 판 확인보다 먼저 정한다.)
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
+      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
+      // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
@@ -281,6 +290,7 @@ async function handleRecurringSave(request, env) {
       if (!ruleId && Array.isArray(written) && written[0]?.id) addedId = String(written[0].id);
       await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
     });
+    if (changedElsewhereV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_changed_elsewhere" }));
     // V22.9.149: 정기 화면에서 새로 만든 항목은 그 줄로 돌아간다(id 를 added 로 함께 보내 ‘방금 추가’ 를 표시한다). 안내 코드는 예전 그대로 recurring_saved 다.
     const toRecurringScreen = Boolean(addedId) && returnTo.startsWith("/reserve-plans?");
     const savedCode = inserted && applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";

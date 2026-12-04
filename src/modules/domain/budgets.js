@@ -176,6 +176,50 @@ async function fetchRecurringMarkerRows(env, householdId = "", month = "") {
   return rows;
 }
 
+// V22.9.159 D2: 정기 항목 고치기 칸의 판(rev). 고칠 수 있는 칸(구분·금액·분류·이름·결제수단·날짜·지출자·켜짐)만으로 만든다 — 예약 실행이 바꾸는
+// last_applied_month·만든 시각은 넣지 않는다(자동 반영이 돌았다고 고치기가 막히지 않게). 정기 화면이 고치기 칸을 그릴 때 숨김 칸 rev 로 싣고, 저장 처리기가
+// 잠금 안에서 이미 읽는 기존 행으로 다시 만들어 견준다. 다르면 다른 창·다른 사람이 먼저 바꾼 것이라 쓰지 않는다(예전에는 나중 저장이 앞 저장을 덮었다).
+// 같은 내용인지만 보는 값이라 동기 해시(53비트 cyrb53)다 — 비밀 값이 아니고, DB 를 더 읽지 않는다.
+function recurringRuleRevV229159(row = {}) {
+  const r = row && typeof row === "object" ? row : {};
+  const text = JSON.stringify([
+    r.type === "income" ? "income" : "expense",
+    Math.round(Number(r.amount) || 0),
+    String(r.category ?? ""),
+    String(r.memo ?? ""),
+    String(r.payment_method ?? ""),
+    Math.round(Number(r.day_of_month) || 0),
+    String(r.user_id ?? ""),
+    r.is_active === false || String(r.is_active) === "false" ? 0 : 1,
+  ]);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. rev 를 싣지 않은 요청(이 판 전에 열어 둔 화면·화면 밖 요청)은 예전처럼 받는다(true).
+function recurringRuleRevMatchesV229159(existing, sentRev = "") {
+  const rev = String(sentRev || "").trim();
+  return !rev || !existing || recurringRuleRevV229159(existing) === rev;
+}
+
+// V22.9.159 D2: 판이 다른 고치기라도 저장해서 바뀌는 칸이 없는가(같은 고치기 칸을 두 번 눌러 간 둘째 요청, 다른 창이 우연히 같은 값으로 먼저 저장한 때).
+// 그러면 덮을 다른 고침이 없으니 처리기는 쓰지 않고 그 길의 보통 저장 성공으로 돌려보낸다. row = 처리기가 쓸 값(저장할 때와 같은 규칙으로 정규화한 값)이다.
+// 기존 행 위에 row 를 얹은 행 — PATCH 뒤에 남을 행 — 의 판을 기존 행의 판과 견준다: PATCH 는 row 에 있는 칸만 쓰므로 row 에 없는 칸은 기존 값 그대로 남는다
+// (옛 길 /my/recurring/save 는 지출자를 보내지 않은 고치기에서 user_id 를 row 에 넣지 않는다).
+function recurringRuleSaveUnchangedV229159(existing, row = {}) {
+  if (!existing || typeof existing !== "object") return false;
+  return recurringRuleRevV229159({ ...existing, ...(row && typeof row === "object" ? row : {}) }) === recurringRuleRevV229159(existing);
+}
+
 async function fetchRecurringRuleByIdStrict(env, id = "") {
   const rid = String(id || "").trim();
   if (!rid) return null;
@@ -603,6 +647,7 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_invalid": return escapeHtml("납부·입금월은 1~12월 중에서 골라 주세요. 저장하지 않았습니다.");
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
+    case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
     case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");
@@ -617,6 +662,7 @@ export {
   budgetSummary, fetchBudgets, fetchMobileHomeSettings, fetchObservationMonthRows,
   fetchRecurringMarkerRows, fetchRecurringRuleByIdStrict, fetchRecurringStrict,
   kakaoBudgetStatusParts, kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123,
-  kakaoSaveFeedbackTextV229123, optionalSupabase,
+  kakaoSaveFeedbackTextV229123, optionalSupabase, recurringRuleRevMatchesV229159,
+  recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
 };
 // @build:exports-end

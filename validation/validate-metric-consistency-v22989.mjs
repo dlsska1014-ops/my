@@ -379,6 +379,20 @@ await withClock("2026-10-06", async () => {
     const line = (html.match(/<p class="homeChallengeDone"[^>]*>[\s\S]*?<\/p>/) || [""])[0];
     t.ok(text(line).includes("무지출 데이 4일 챌린지가 끝났어요") && !/성공|\d+\/4일/.test(text(line)), `Astra 4 기록이 없는 가계부의 홈 한 줄은 ‘챌린지가 끝났어요’ 뿐이다 (${text(line).trim()})`);
   });
+  // V22.9.159 D5 + Astra 4(끝난 뒤 기록): 기본 챌린지(10/1~4)가 끝난 뒤(10/5)에 처음 적은 기록은 그 기간에 직접 적은 기록이 아니다 — 기록 여부는 오늘과
+  // 챌린지 끝날 가운데 이른 날까지 본다. 홈 한 줄·소비 분석 카드 모두 기록 없는 가계부와 같은 판정이다(예전에는 10/5 점심 하나로 ‘챌린지 성공 ✓’·
+  // ‘무지출 4/4일 · 목표를 달성했습니다’). 기간 안(10/2)에 직접 적은 기록이 함께 있으면 예전처럼 센다.
+  await fixture(async (fx) => {
+    seedV2(fx, [tx("after-end", "2026-10-05", "expense", 6800, "식비", "점심", "국민카드")]);
+    const line = ((await page(fx, `/app?${Q}`)).html.match(/<p class="homeChallengeDone"[^>]*>[\s\S]*?<\/p>/) || [""])[0];
+    t.ok(text(line).includes("무지출 데이 4일 챌린지가 끝났어요") && !/성공|\d+\/4일/.test(text(line)), `Astra 4 끝난 뒤 기록만 있는 가계부의 홈 한 줄도 ‘챌린지가 끝났어요’ 뿐이다 (${text(line).trim()})`);
+    const analysis = text((await page(fx, `/my/analysis?${Q}`)).html);
+    t.ok(has(analysis, "무지출 0/4일") && has(analysis, "직접 적은 기록이 없어 성공한 날을 세지 않았어요") && !has(analysis, "목표를 달성했습니다"), "Astra 4 끝난 뒤 기록만으로는 소비 분석 챌린지도 성공한 날을 세지 않는다");
+    seedV2(fx, [tx("in-period", "2026-10-02", "income", 50000, "부수입", "중고 판매", "계좌이체"), tx("after-end", "2026-10-05", "expense", 6800, "식비", "점심", "국민카드")]);
+    const counted = ((await page(fx, `/app?${Q}`)).html.match(/<p class="homeChallengeDone"[^>]*>[\s\S]*?<\/p>/) || [""])[0];
+    t.ok(text(counted).includes("무지출 데이 4일 챌린지 성공 ✓"), `Astra 4 기간 안 기록이 있으면 끝난 뒤 기록과 함께여도 예전처럼 센다 (${text(counted).trim()})`);
+    t.ok(has(text((await page(fx, `/my/analysis?${Q}`)).html), "무지출 4/4일"), "Astra 4 기간 안 기록이 있으면 소비 분석 챌린지도 4/4일");
+  });
 });
 
 t.done();
