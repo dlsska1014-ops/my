@@ -32,7 +32,8 @@ import {
   settlementRefundDigest, settlementRefundPageParts,
 } from "./settlement-refund-links.js";
 import {
-  treasurerEntryCardV229157, treasurerSettlementSettingsV229157,
+  treasurerEntryCardV229157, treasurerHistoryItemV229158, treasurerSettlementHistoryRowV229158,
+  treasurerSettlementSettingsV229157,
 } from "./treasurer-settlement-v229157.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById, fetchUserHouseholds } from "../data/users-household-create.js";
@@ -550,9 +551,11 @@ function settlementCompletedDayKst(value) {
 function renderSettlementHistory(history = []) {
   // V22.9.81 U-27: 완료 달 표식(잘려 나간 달의 잠금용)은 정산 표에 보이지 않는다.
   // V22.9.93 X-17: 손으로 고친 이력의 null·객체 아닌 항목은 건너뛴다.
+  // V22.9.158: 총무 정산 항목(kind treasurer_v229157 — month 칸 없음)은 총무 모듈이 그린다(대상 월 칸 = 기간·행사면 ‘이름 · 기간’, 방식 칸 = ‘총무 정산’·
+  // ‘총무 정산(취소)’, 단추 없음 — 취소·지우기는 총무 화면에서만). 다른 항목의 줄은 예전 글 그대로라 총무 항목이 없으면 표는 바이트까지 같다.
   const rows = safeArray(history).filter((item) => item && typeof item === "object" && !isSettlementMonthMarker(item)).reverse().slice(0, 8);
   if (!rows.length) return `<p class="muted">완료 처리한 정산이 아직 없습니다.</p>`;
-  return `<div class="tableWrap"><table><thead><tr><th>완료일</th><th>대상 월</th><th>방식</th><th>총 지출</th><th>부담액</th><th>메모</th></tr></thead><tbody>${rows.map((item) => `<tr><td>${escapeHtml(settlementCompletedDayKst(item.completed_at))}</td><td>${escapeHtml(item.month || "")}</td><td>${escapeHtml({ equal: "동일", ratio: "비율", headcount: "인원수", item: "품목별" }[item.mode] || item.mode || "동일")}</td><td>${numberWithCommas(item.total_expense)}원${Number(item.refund_total) > 0 ? ` (환불 ${numberWithCommas(item.refund_total)}원 뺌)` : ""}</td><td>${Array.isArray(item.shares) && item.shares.length ? item.shares.map((share) => `${escapeHtml(share.name || "구성원")} ${numberWithCommas(share.share)}원`).join(" · ") : "-"}</td><td>${escapeHtml(item.note || "-")}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="tableWrap"><table><thead><tr><th>완료일</th><th>대상 월</th><th>방식</th><th>총 지출</th><th>부담액</th><th>메모</th></tr></thead><tbody>${rows.map((item) => treasurerHistoryItemV229158(item) ? treasurerSettlementHistoryRowV229158(item, settlementCompletedDayKst(item.completed_at)) : `<tr><td>${escapeHtml(settlementCompletedDayKst(item.completed_at))}</td><td>${escapeHtml(item.month || "")}</td><td>${escapeHtml({ equal: "동일", ratio: "비율", headcount: "인원수", item: "품목별" }[item.mode] || item.mode || "동일")}</td><td>${numberWithCommas(item.total_expense)}원${Number(item.refund_total) > 0 ? ` (환불 ${numberWithCommas(item.refund_total)}원 뺌)` : ""}</td><td>${Array.isArray(item.shares) && item.shares.length ? item.shares.map((share) => `${escapeHtml(share.name || "구성원")} ${numberWithCommas(share.share)}원`).join(" · ") : "-"}</td><td>${escapeHtml(item.note || "-")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 async function handleSettlementSummaryPage(request, env, url) {
@@ -706,8 +709,8 @@ export {
   handleMeetingHouseholdTemplatePage, handleOpsDashboardPage, handleReleaseCandidateCheckPage,
   handleSettlementHistorySave, handleSettlementSummaryPage, handleTrafficOpsPage,
   parseSettlementConditions, renderSettlementRows, renderTransferRows,
-  settlementAllocationFormulaV229148, settlementBaseParticipant, settlementConditionPairs,
-  settlementConditionQuery, settlementDuplicateCompletionV229148, settlementHistoryForSave,
-  settlementHistoryKey, settlementPreviewDigest, settlementRoleAllowed,
+  settlementAllocationFormulaV229148, settlementBaseParticipant, settlementCompletedDayKst,
+  settlementConditionPairs, settlementConditionQuery, settlementDuplicateCompletionV229148,
+  settlementHistoryForSave, settlementHistoryKey, settlementPreviewDigest, settlementRoleAllowed,
 };
 // @build:exports-end
