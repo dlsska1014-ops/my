@@ -18,11 +18,13 @@
 import { readFileSync } from "node:fs";
 import { runRecurringAutoApply } from "../src/index.js";
 import { longestNoSpendStreak, renderV8TxDayGroups } from "../src/modules/my/home-sections.js";
-import { budgetCenterSummary } from "../src/modules/domain/budgets.js";
+import { budgetCenterSummary, recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
 import { detectRecurringCandidates, renderMonthlySeriesChart } from "../src/modules/admin/pc-analysis-calendar.js";
 import {
   BASE, app, counter, ctx, failure, fixture, formFields, intercept, page, post, putSetting, settingValue, skill, withClock,
 } from "./lib-audit-v22934.mjs";
+// V22.9.159 (Codex 처음 검토 19): 있는 정기 항목 고치기는 그 칸을 열 때의 판(rev)을 싣는다(판 없는 고치기는 쓰지 않고 돌려보낸다) — 지금 행의 판.
+const revOf = (fx, id) => recurringRuleRevV229159(fx.db.accountbook_recurring.find((row) => row.id === id));
 
 const { ok, eq, done } = counter("V22.9.37 감사 묶음 A 통과");
 const source = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
@@ -239,14 +241,14 @@ await withClock("2026-07-15", async () => {
 // V22.9.149: 실제 날짜가 KST 말일이면 규칙 저장이 그달 몫을 바로 넣고 표식을 그달로 옮겨(V22.9.122 T-1) ‘T8 반영 표식도 그대로다’ 가 다달이 말일에 떨어졌다 — 다른 묶음처럼 2026-07-15 로 시계를 고정한다.
 await withClock("2026-07-15", () => fixture(async (fx) => {
   rentRow(fx).user_id = "user-wifi";
-  const edited = await post(fx, "/my/recurring/save", { id: "recurring-rent", household_id: HOME, month: "2026-07", type: "expense", memo: "월세", amount: "660000", category: "주거/관리", payment_method: "계좌이체", day_of_month: "5" });
+  const edited = await post(fx, "/my/recurring/save", { id: "recurring-rent", rev: revOf(fx, "recurring-rent"), household_id: HOME, month: "2026-07", type: "expense", memo: "월세", amount: "660000", category: "주거/관리", payment_method: "계좌이체", day_of_month: "5" });
   ok(edited.decoded.includes("msg=recurring_saved") && Number(rentRow(fx).amount) === 660000, "T8 수정은 저장된다");
   eq(rentRow(fx).user_id, "user-wifi", "T8 지출자를 보내지 않은 수정은 기존 지출자를 유지한다(예전에는 고친 사람으로 바뀌었다)");
   eq(rentRow(fx).last_applied_month, "2026-06", "T8 반영 표식도 그대로다");
   const created = await post(fx, "/my/recurring/save", { household_id: HOME, month: "2026-07", type: "expense", memo: "새구독", amount: "7900", category: "구독", day_of_month: "1" });
   ok(created.decoded.includes("msg=recurring_saved") && fx.db.accountbook_recurring.find((row) => row.memo === "새구독")?.user_id === "user-bin", "T8 새 규칙은 만든 사람을 지출자로 둔다");
   addViewer(fx);
-  const viewer = await post(fx, "/my/recurring/save", { id: "recurring-rent", household_id: HOME, month: "2026-07", type: "expense", memo: "월세", amount: "660000", category: "주거/관리", payment_method: "계좌이체", day_of_month: "5", user_id: "user-view" });
+  const viewer = await post(fx, "/my/recurring/save", { id: "recurring-rent", rev: revOf(fx, "recurring-rent"), household_id: HOME, month: "2026-07", type: "expense", memo: "월세", amount: "660000", category: "주거/관리", payment_method: "계좌이체", day_of_month: "5", user_id: "user-view" });
   ok(viewer.decoded.includes("err=recurring_spender_ineligible") && rentRow(fx).user_id === "user-wifi", "T8 명시적으로 보낸 지출자도 자격이 없으면 거절한다");
   const shown = await viaSettings(fx, "month=2026-07&household_id=house-home&err=recurring_spender_ineligible");
   ok(shown.html.includes("소유자·관리자·구성원"), "T8 거절 사유가 설정 화면에 보인다");

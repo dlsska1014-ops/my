@@ -20,6 +20,9 @@
 // 사용: node validation/validate-cron-v22979.mjs
 import app from "../src/index.js";
 import { counter, failure, fixture, intercept, post, putSetting, settingValue } from "./lib-audit-v22934.mjs";
+import { recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
+// V22.9.159 (Codex 처음 검토 19): 있는 정기 항목 고치기는 그 칸을 열 때의 판(rev)을 싣는다(판 없는 고치기는 쓰지 않고 돌려보낸다) — 지금 행의 판.
+const revOf = (fx, id) => recurringRuleRevV229159(fx.db.accountbook_recurring.find((row) => row.id === id));
 
 const { ok, eq, deepEq, done } = counter("V22.9.79 예약 실행 말일 바퀴·주간 스냅숏·수정 경로 다시 만들기 검사 통과");
 const KST = (ymd, hm = "09:10") => Date.parse(`${ymd}T${hm}:00+09:00`);
@@ -364,7 +367,7 @@ for (const path of ["/my/recurring/save", "/admin/recurring/save"]) {
     const restore = intercept(({ url, method, init }) => (method === "POST" && url.pathname.endsWith("/accountbook_settings") && String(init.body || "").includes(monthlyKey("house-home")) ? failure(503) : null));
     let saved;
     try {
-      saved = await post(fx, path, { id: "n10-rent", household_id: "house-home", month: "2026-11", type: "expense", memo: "월세", amount: "700000", day_of_month: "31", category: "주거/관리", payment_method: "계좌이체", user_id: "user-bin", return_to: "/reserve-plans?household_id=house-home&month=2026-11#fixed" });
+      saved = await post(fx, path, { id: "n10-rent", rev: revOf(fx, "n10-rent"), household_id: "house-home", month: "2026-11", type: "expense", memo: "월세", amount: "700000", day_of_month: "31", category: "주거/관리", payment_method: "계좌이체", user_id: "user-bin", return_to: "/reserve-plans?household_id=house-home&month=2026-11#fixed" });
     } finally { restore(); }
     const events = opsEvents().slice(mark ? opsEvents().indexOf(mark) + 1 : 0);
     ok(saved.status === 303 && /recurring_saved/.test(saved.decoded), `N10-A ${path} 스냅숏을 못 만들어도 고친 내용은 저장된다 (${saved.decoded.slice(0, 120)})`);
@@ -398,7 +401,7 @@ await fixture(async (fx) => {
   });
   let saved;
   try {
-    saved = await post(fx, "/my/recurring/save", { id: "n10b-rent", household_id: "house-home", month: "2026-11", type: "expense", memo: "월세", amount: "700000", day_of_month: "31", category: "주거/관리", payment_method: "계좌이체", user_id: "user-bin", return_to: "/my/settings?household_id=house-home" });
+    saved = await post(fx, "/my/recurring/save", { id: "n10b-rent", rev: revOf(fx, "n10b-rent"), household_id: "house-home", month: "2026-11", type: "expense", memo: "월세", amount: "700000", day_of_month: "31", category: "주거/관리", payment_method: "계좌이체", user_id: "user-bin", return_to: "/my/settings?household_id=house-home" });
   } finally { restore(); }
   const events = opsEvents().slice(mark ? opsEvents().indexOf(mark) + 1 : 0);
   ok(saved.status === 303 && /recurring_saved/.test(saved.decoded), `N10-B 대기에 넣지 못해도 고친 내용은 저장된다 (${saved.decoded.slice(0, 120)})`);
@@ -418,7 +421,7 @@ await fixture(async (fx) => {
   const staleWeek = snapshot(fx, weeklyKey("house-home", "2026-11-01"));
   ok(staleMonth && staleWeek && applied(fx, "n10c-sub").length === 0, "N10-C 10월 월간·10/26~11/1 주간 스냅숏은 있고 10월 31일 몫은 아직 없다");
   globalThis.__AB_QA_FIXED_NOW_MS = KST("2026-11-03", "10:00");
-  const saved = await post(fx, "/my/recurring/save", { id: "n10c-sub", household_id: "house-home", month: "2026-11", type: "expense", memo: "영상", amount: "15000", day_of_month: "31", category: "구독", payment_method: "", user_id: "user-bin", return_to: "/my/settings?household_id=house-home" });
+  const saved = await post(fx, "/my/recurring/save", { id: "n10c-sub", rev: revOf(fx, "n10c-sub"), household_id: "house-home", month: "2026-11", type: "expense", memo: "영상", amount: "15000", day_of_month: "31", category: "구독", payment_method: "", user_id: "user-bin", return_to: "/my/settings?household_id=house-home" });
   ok(saved.status === 303 && /recurring_saved/.test(saved.decoded), "N10-C 고친 내용을 저장한다");
   eq(applied(fx, "n10c-sub").map((t) => `${t.transaction_date}:${t.amount}`).join(","), "2026-10-31:13000", "N10-C 놓친 10월 31일 몫이 고치기 전 금액으로 들어간다");
   ok(grew(snapshot(fx, monthlyKey("house-home")), staleMonth, 13000, 1), "N10-C 고친 요청이 10월 월간 스냅숏을 다시 만든다");

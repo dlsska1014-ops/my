@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TREE = fileURLToPath(new URL("..", import.meta.url));
 const audit = await import(pathToFileURL(join(TREE, "validation/lib-audit-v22934.mjs")).href);
+// V22.9.159 (Codex 처음 검토 19): 있는 정기 항목 고치기는 그 칸을 열 때의 판(rev)을 싣는다(판 없는 고치기는 쓰지 않고 돌려보낸다) — 지금 행의 판.
+const { recurringRuleRevV229159 } = await import(pathToFileURL(join(TREE, "src/modules/domain/budgets.js")).href);
 const HH = "house-home";
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok: Boolean(ok), detail }); };
@@ -238,10 +240,10 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const longRow = fx.db.accountbook_recurring.find((r) => r.memo === "긴 결제 시험");
   check("A 이름 앞뒤 빈칸 뗌·결제수단 60자 그대로·빈 분류 = 기타", Boolean(longRow) && longRow.payment_method === longPay && longRow.category === "기타", `${saveLong.decoded} · ${longRow ? `${longRow.payment_method.length}자 ${longRow.category}` : "행 없음"}`);
   check("A 새 항목 저장 → added + 그 줄 주소", /msg=recurring_saved&added=[^#&]+#rp-/.test(saveLong.decoded), saveLong.decoded);
-  const keepOff = await audit.post(fx, "/admin/recurring/save", form({ id: "rec-off", memo: "꺼 둔 구독 이름 고침", amount: "15000", day_of_month: "20", user_id: "user-bin" }));
+  const keepOff = await audit.post(fx, "/admin/recurring/save", form({ id: "rec-off", rev: recurringRuleRevV229159(fx.db.accountbook_recurring.find((r) => r.id === "rec-off")), memo: "꺼 둔 구독 이름 고침", amount: "15000", day_of_month: "20", user_id: "user-bin" }));
   const offAfter = fx.db.accountbook_recurring.find((r) => r.id === "rec-off");
   check("A 꺼 둔 항목 고치기 = 꺼진 채", offAfter && offAfter.memo === "꺼 둔 구독 이름 고침" && (offAfter.is_active === false || String(offAfter.is_active) === "false"), `${keepOff.decoded} · is_active=${offAfter?.is_active}`);
-  const turnOn = await audit.post(fx, "/admin/recurring/save", form({ id: "rec-off", memo: "꺼 둔 구독 이름 고침", amount: "15000", day_of_month: "20", user_id: "user-bin", reactivate: "1" }));
+  const turnOn = await audit.post(fx, "/admin/recurring/save", form({ id: "rec-off", rev: recurringRuleRevV229159(fx.db.accountbook_recurring.find((r) => r.id === "rec-off")), memo: "꺼 둔 구독 이름 고침", amount: "15000", day_of_month: "20", user_id: "user-bin", reactivate: "1" }));
   const onAfter = fx.db.accountbook_recurring.find((r) => r.id === "rec-off");
   check("A ‘다시 켜기’ = 켜짐", onAfter && onAfter.is_active === true, `${turnOn.decoded} · is_active=${onAfter?.is_active}`);
   const otherRec = await audit.post(fx, "/admin/recurring/save", form({ memo: "주말 장보기", amount: "148000", day_of_month: "4" }));
