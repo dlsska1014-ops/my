@@ -1,4 +1,4 @@
-// 2.0.1(V22.9.156, 2026-12-04): 화면 머리에 관리 홈(/?legacy=1)으로 돌아가는 링크 하나를 더했다(dashboard.mjs). 수집·알림·묶음·저장은 2.0.0 그대로.
+// 2.0.1(V22.9.156, 2026-12-04): 화면 머리에 앱 관리 홈(https://malhaebook.com/?legacy=1)으로 돌아가는 링크 하나를 더했다(dashboard.mjs). 수집·알림·묶음·저장은 2.0.0 그대로.
 export const MONITOR_VERSION = "2.0.1";
 export const PRICING_VERIFIED_AT = "2026-10-01";
 export const DAY = 86400000;

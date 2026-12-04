@@ -29,10 +29,13 @@ const ADMIN_LEDGER_TABS_V229155 = {
 };
 // Codex 처음 검토(P1): 가계부를 고르지 않고 연 백업·가져오기 이력·복구 화면은 가장 먼저 만든 가계부를 골라 그렸다 — 이 셋도 가계부 고르기를 먼저 그린다.
 // 키 = 관리 메뉴의 쪽 이름(web/admin-console-nav-v229154.js), path = 그 화면 주소(가계부는 household_id 로 받는다).
+// V22.9.156 Codex 처음 검토(P1): 카카오 저장 확인(/kakao-recent — 시스템 진단에서 여는 화면)도 가계부를 고른 뒤 그 가계부의 최근 카카오 기록만 보인다
+// — 가계부 없이 열면 이 고르기다(예전에는 모든 가계부의 최근 카카오 기록을 한 표에 보였다). note = 고르기 화면 아래의 안내(없으면 파일 화면 안내).
 const ADMIN_FILE_TARGETS_V229155 = {
   backup: { label: "백업", path: "/backup" },
   "import-history": { label: "가져오기 이력", path: "/backup/import-history" },
   rollback: { label: "복구", path: "/backup/rollback-candidates" },
+  "kakao-recent": { label: "카카오 저장 확인", path: "/kakao-recent", note: "가계부를 고르면 그 가계부의 최근 카카오 저장 기록만 보여요." },
 };
 const ADMIN_HOME_RECENT_LIMIT_V229155 = 10;
 const ADMIN_HOME_LOG_LIMIT_V229155 = 10;
@@ -270,7 +273,7 @@ async function renderAdminLedgerChooserV229155(env, url, target) {
     + `<label>주소·가계부 id·회원 번호·이름<input type="search" name="q" autocomplete="off" placeholder="사용자가 보낸 주소를 붙여 넣어도 돼요"/></label>`
     + `<button class="adcBtn primary" type="submit">찾기</button></form><p class="adcMuted">한 곳만 맞으면 그 가계부의 이 화면으로 바로 가요.</p></section>`
     + `<section class="adcPanel" id="adlChooserRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent, (id) => adminChooserHrefV229155(tab, id, month))}`
-    + `<p class="adcMuted">${file ? "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요." : "가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요."}</p></section>`;
+    + `<p class="adcMuted">${file ? escapeHtml(file.note || "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요.") : "가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요."}</p></section>`;
   // 메뉴의 지금 쪽은 가계부를 고른 뒤의 같은 탭 화면과 같게(옛 화면이 넘기는 이름 — transactions 는 기록 관리, 나머지는 관리 메뉴의 별칭 규칙).
   return adminConsolePageV229154({ title, active: tab === "transactions" ? "ledger" : tab, url, head: ADMIN_HOME_STYLE_V229155, lead: "어느 가계부를 볼지 먼저 고르세요. 모든 가계부를 한꺼번에 보거나 고치지 않아요.", body });
 }
@@ -304,11 +307,22 @@ function adminLedgerHouseholdParamV229155(raw) {
   const value = String(raw ?? "").trim();
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
 }
+
+// V22.9.156 Codex 처음 검토(P1): 주소의 가계부 칸(household_id)은 모두 모아(getAll) 한 번만 다듬는다 — 값마다 위 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면
+// 소문자), 빈 값은 빼고 같은 값은 하나로. 서로 다른 값이 정확히 하나면 id, 없으면 "", 둘 이상이면 many(id 는 "") — 그 화면·파일은 가계부와 자료를
+// 읽기 전에 그 화면의 가계부 고르기로 돌려보낸다(안내 admin_household_many). 예전에는 첫 값만 읽어 [A, B] 는 A 로, [빈 값, A] 는 고르기로 가 순서에
+// 따라 갈렸다. 옛 탭(/?legacy=1·/admin-view)·파일 화면 셋·백업 파일·CSV 둘·카카오 저장 확인이 같이 쓴다(관리자 JSON API 는 본문 칸까지 보는
+// adminApiHouseholdChoiceV229156 이 같은 다듬기를 쓴다).
+function adminHouseholdChoiceV229156(searchParams) {
+  const values = searchParams && typeof searchParams.getAll === "function" ? searchParams.getAll("household_id") : [];
+  const ids = [...new Set(values.map((value) => adminLedgerHouseholdParamV229155(value)).filter(Boolean))];
+  return { id: ids.length === 1 ? ids[0] : "", many: ids.length > 1 };
+}
 // @build:exports-start
 export {
   ADMIN_LEDGER_STYLE_V229155, adminChooserHrefV229155, adminChooserLabelV229155,
-  adminChooserTargetV229155, adminLedgerFixedHouseholdV229155, adminLedgerHouseholdParamV229155,
-  adminLedgerTabHrefV229155, adminLedgerTabV229155, renderAdminLedgerChooserV229155,
-  renderAdminLedgerLandingV229155,
+  adminChooserTargetV229155, adminHouseholdChoiceV229156, adminLedgerFixedHouseholdV229155,
+  adminLedgerHouseholdParamV229155, adminLedgerTabHrefV229155, adminLedgerTabV229155,
+  renderAdminLedgerChooserV229155, renderAdminLedgerLandingV229155,
 };
 // @build:exports-end

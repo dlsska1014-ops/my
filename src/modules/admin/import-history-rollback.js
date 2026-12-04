@@ -19,7 +19,7 @@ import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
 import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
-import { adminChooserHrefV229155, adminLedgerHouseholdParamV229155 } from "./admin-home-v229155.js";
+import { adminChooserHrefV229155, adminHouseholdChoiceV229156 } from "./admin-home-v229155.js";
 // @build:imports-end
 
 // V22.9.126 FC-27a: 복구 적용은 기록을 source "my_import" 로 저장한다(저장 RPC 가 backup_import_v19_3 밖의 가져오기 source 를 my_import 로 바꾸고,
@@ -105,7 +105,10 @@ async function handleImportHistoryCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   // Codex 재검토(P2): 주소의 가계부 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거쳐 읽는다.
-  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다 — 서로 다른 값이 둘 이상이면 파일을 만들지 않고(이력을 읽기 전) 이 화면의 고르기로.
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_household_many" }));
+  const householdId = householdChoice.id;
   // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않은 가져오기 이력 CSV 는 모든 가계부의 가져온 기록을 내보냈다 — 기록 CSV(/admin/csv)처럼 막고 그 화면의 고르기로.
   if (!householdId) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_import_csv_household_required" }));
   let rows;

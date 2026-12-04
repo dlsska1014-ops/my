@@ -1,6 +1,7 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { appName } from "../public/site-config.js";
+import { safeError } from "../runtime/leases.js";
 import { constantTimeTextEqual, jsonResponse } from "../runtime/http.js";
 import { verifyAdminSession } from "../auth/crypto-admin-session.js";
 import {
@@ -20,6 +21,7 @@ import {
   numberWithCommas, updateTransaction,
 } from "../domain/transactions-core.js";
 import { parseStrictAmount } from "../domain/strict-input.js";
+import { adminLedgerHouseholdParamV229155 } from "../admin/admin-home-v229155.js";
 // @build:imports-end
 
 // V22.9.119 O-1 후속 2(재검토 P3): 카카오 기록의 날짜·금액·구분을 바꿔 같은 날·같은 문장·같은 금액의 내 카카오 기록이 둘이 되면 운영 유니크 인덱스
@@ -45,6 +47,8 @@ const ADMIN_API_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리�
 const ADMIN_API_SCOPE_MISMATCH_V229156 = "고른 가계부에서 찾지 못한 기록이 있어 아무것도 바꾸지 않았습니다. 기록 목록을 새로 읽은 뒤 다시 골라 주세요.";
 
 // 요청의 가계부 칸(주소 + 본문). 본문의 household_id 가 글자가 아니면(숫자·배열·객체) 가계부가 없는 요청으로 본다(invalid).
+// Codex 처음 검토(P2): 값마다 관리 화면과 같은 다듬기(adminLedgerHouseholdParamV229155 — 앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거친다. 예전에는 같은
+// 가계부를 대문자·소문자로 적으면 둘(household_many)로, 대문자 하나만 적으면 DB 의 소문자 id 와 달라 일괄 수정이 409 였다.
 function adminApiHouseholdChoiceV229156(url, body = null) {
   const values = url.searchParams.getAll("household_id");
   let invalid = false;
@@ -52,8 +56,63 @@ function adminApiHouseholdChoiceV229156(url, body = null) {
     if (typeof body.household_id === "string") values.push(body.household_id);
     else invalid = true;
   }
-  const ids = [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
+  const ids = [...new Set(values.map((value) => adminLedgerHouseholdParamV229155(value)).filter(Boolean))];
   return { id: !invalid && ids.length === 1 ? ids[0] : "", many: ids.length > 1, invalid };
+}
+
+// Codex 처음 검토(P1): 기록을 만들고 고친 답(item)은 저장소·RPC 가 돌려준 행 전체가 아니라 기록 목록(GET /api/transactions)과 같은 칸만 싣는다
+// (+ 고친 시각) — 예전에는 기록 하나 수정이 RPC 가 돌려준 행 전체를 실어 카카오 기록의 채팅 키(source_user_key)가 답에 나갔다. 처리 표시(앞에 __ 가
+// 붙은 참·거짓 값 — 같은 기록 건너뜀·다시 보낸 요청 등)는 예전처럼 둔다.
+const ADMIN_API_ITEM_FIELDS_V229156 = ["id", "household_id", "user_id", "type", "amount", "category", "memo", "payment_method", "transaction_date", "source", "raw_text", "created_at", "updated_at"];
+function adminApiItemV229156(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return row ?? null;
+  // 계산된 키로 빈 객체에 쓰지 않는다(원형 오염 방지 검사 SIM-10) — 고른 짝으로 새 객체를 만든다.
+  return Object.fromEntries([
+    ...ADMIN_API_ITEM_FIELDS_V229156.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]),
+    ...Object.entries(row).filter(([key, value]) => key.startsWith("__") && typeof value === "boolean"),
+  ]);
+}
+
+// Codex 처음 검토(P2): 일괄 수정의 ids 는 배열이고 원소마다 비지 않은 uuid 꼴 글자여야 한다 — 하나라도 아니면 전체를 거절한다(아무것도 바꾸지 않음).
+// 예전에는 문자열이면 500, 배열 안의 배열은 글자로 바뀌고, 빈 id 는 조용히 빠져 나머지만 고쳤다. 통과한 id 는 소문자로 맞춰 같은 기록은 하나로 센 뒤
+// 상한(500)을 본다(대문자·소문자로 두 번 적은 같은 기록이 ‘없는 기록’ 409 가 되지 않게).
+const ADMIN_API_UUID_RE_V229156 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function adminApiBatchIdsV229156(raw) {
+  if (raw === undefined || raw === null || (Array.isArray(raw) && !raw.length)) return { error: "ids_required" };
+  if (!Array.isArray(raw) || raw.some((value) => typeof value !== "string" || !ADMIN_API_UUID_RE_V229156.test(value.trim()))) return { error: "invalid_ids" };
+  return { ids: [...new Set(raw.map((value) => value.trim().toLowerCase()))] };
+}
+
+// Codex 처음 검토(P2): 사전 조회 뒤 대상이 사라지거나 다른 가계부로 판정되면 DB 함수가 bulk_household_scope_mismatch·transaction_not_found 로 멈춘다
+// (변경 없음). 예전에는 그 오류가 500 으로 나갔다 — 사전 검사와 같은 답(409 household_scope_mismatch, 같은 안내)으로 바꾼다.
+function adminApiScopeDbErrorV229156(err) {
+  return /\b(?:bulk_household_scope_mismatch|transaction_not_found)\b/.test(safeError(err));
+}
+function adminApiScopeMismatchResponseV229156() {
+  return jsonResponse({ ok: false, error: "household_scope_mismatch", reason: "household_scope_mismatch", message: ADMIN_API_SCOPE_MISMATCH_V229156 }, 409);
+}
+
+// Codex 처음 검토(P1): JSON.parse 는 같은 이름의 앞 칸을 버린다 — 본문에 household_id 가 두 번 적히면(서로 다른 값이어도) 마지막 값만 남아 가계부
+// 확인을 지났다. 원문을 한 번 훑어 실제 칸 이름(따옴표 글자 뒤에 ‘:’ 가 오는 것 — \u005f 처럼 백슬래시로 적은 글자는 풀어서 본다. 값 안의 글자는 칸 이름이 아니다)
+// 으로 name 이 몇 번 나오는지 센다(어느 깊이든). JSON.parse 를 지난 원문만 받는다. 원문 길이에 비례한다.
+function adminApiJsonKeyCountV229156(text = "", name = "") {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) !== 34) continue;
+    let j = i + 1;
+    let escaped = false;
+    while (j < text.length && text.charCodeAt(j) !== 34) {
+      if (text.charCodeAt(j) === 92) { escaped = true; j += 2; } else j += 1;
+    }
+    let k = j + 1;
+    while (k < text.length && /\s/.test(text[k])) k += 1;
+    if (text.charCodeAt(k) === 58) {
+      const token = text.slice(i, j + 1);
+      if ((escaped ? JSON.parse(token) : token.slice(1, -1)) === name) count += 1;
+    }
+    i = j;
+  }
+  return count;
 }
 
 // 가계부 칸이 하나가 아니면 그 답(400), 하나면 null. extra = 답에 함께 실을 칸(bootstrap 의 가계부 목록).
@@ -72,8 +131,9 @@ async function handleApi(request, env, url) {
   const path = url.pathname;
 
   if (path === "/api/bootstrap" && method === "GET") {
-    const read = safeArrayV229156(await supabase(env, `/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.desc,id.desc&limit=${ADMIN_API_HOUSEHOLD_LIMIT_V229156 + 1}`, { method: "GET" }));
-    const households = read.slice(0, ADMIN_API_HOUSEHOLD_LIMIT_V229156);
+    // Codex 처음 검토(P2): 고르기 목록은 id·이름·만든 시각만 — 예전에는 초대코드까지 읽어 실었다(가계부 없는 400 에도). 초대코드는 가계부 상세에서 본다.
+    const read = safeArrayV229156(await supabase(env, `/rest/v1/households?select=id,name,created_at&order=created_at.desc,id.desc&limit=${ADMIN_API_HOUSEHOLD_LIMIT_V229156 + 1}`, { method: "GET" }));
+    const households = read.slice(0, ADMIN_API_HOUSEHOLD_LIMIT_V229156).map((row) => ({ id: row?.id, name: row?.name, created_at: row?.created_at }));
     const listing = { households, households_limit: ADMIN_API_HOUSEHOLD_LIMIT_V229156, households_more: read.length > ADMIN_API_HOUSEHOLD_LIMIT_V229156 };
     const choice = adminApiHouseholdChoiceV229156(url);
     const scopeError = adminApiHouseholdErrorV229156(choice, listing);
@@ -109,15 +169,17 @@ async function handleApi(request, env, url) {
     const members = await fetchHouseholdMembers(env, body.household_id);
     if (!activeSpenderExists(members, body.user_id)) return jsonResponse({ ok: false, error: "spender_not_household_member", reason: "spender_not_household_member", message: "선택한 지출자가 이 가계부의 활성 참여자가 아닙니다." }, 400);
     const created = await createManualTransaction(env, body);
-    return jsonResponse({ ok: true, item: created });
+    return jsonResponse({ ok: true, item: adminApiItemV229156(created) });
   }
 
   if (path === "/api/transactions/batch" && method === "PATCH") {
     const parsed = await readAdminApiJson(request);
     if (!parsed.ok) return parsed.response;
     const body = parsed.body;
-    const ids = [...new Set((body.ids || []).map((x) => String(x || "").trim()).filter(Boolean))];
-    if (!ids.length) return jsonResponse({ ok: false, error: "ids_required", reason: "ids_required", message: "처리할 기록을 먼저 선택해 주세요." }, 400);
+    const idCheck = adminApiBatchIdsV229156(body.ids);
+    if (idCheck.error === "ids_required") return jsonResponse({ ok: false, error: "ids_required", reason: "ids_required", message: "처리할 기록을 먼저 선택해 주세요." }, 400);
+    if (idCheck.error) return jsonResponse({ ok: false, error: "invalid_ids", reason: "invalid_ids", message: "기록 id(ids)는 uuid 꼴 글자의 배열이어야 합니다. 아무것도 바꾸지 않았습니다." }, 400);
+    const ids = idCheck.ids;
     if (ids.length > 500) return jsonResponse({ ok: false, error: "too_many_ids", reason: "too_many_ids", message: "한 번에 최대 500건까지 처리할 수 있습니다." }, 400);
     // V22.9.156: 일괄 수정은 요청이 고른 가계부(주소·본문의 household_id — 하나만)의 기록만 고친다. 본문의 household_id 는 바꿀 칸이 아니라 범위다
     // (바꿀 칸 검사에는 넣지 않는다 — 출처 source 는 예전처럼 바꿀 수 없는 칸).
@@ -131,7 +193,7 @@ async function handleApi(request, env, url) {
     if (!Object.keys(patch).length) return jsonResponse({ ok: false, error: "empty_patch", reason: "empty_patch", message: "변경할 내용이 없습니다." }, 400);
     const targets = await fetchTransactionRowsByIds(env, ids);
     // 없는 기록과 다른 가계부의 기록은 같은 답(V22.9.155 관리자 기록 하나 수정·삭제와 같은 규칙 — 둘을 가를 수 없게).
-    if (targets.length !== ids.length || targets.some((row) => String(row?.household_id || "") !== choice.id)) return jsonResponse({ ok: false, error: "household_scope_mismatch", reason: "household_scope_mismatch", message: ADMIN_API_SCOPE_MISMATCH_V229156 }, 409);
+    if (targets.length !== ids.length || targets.some((row) => String(row?.household_id || "") !== choice.id)) return adminApiScopeMismatchResponseV229156();
     if (patch.user_id) {
       const members = await fetchHouseholdMembers(env, choice.id);
       if (!activeSpenderExists(members, patch.user_id)) return jsonResponse({ ok: false, error: "spender_not_household_member", reason: "spender_not_household_member", message: "선택한 지출자가 이 가계부의 활성 참여자가 아닙니다." }, 400);
@@ -141,6 +203,7 @@ async function handleApi(request, env, url) {
     try {
       outcome = await bulkUpdateSkippingRefundLocks(env, ids, choice.id, patch, { actorKind: "admin_api_bulk" });
     } catch (err) {
+      if (adminApiScopeDbErrorV229156(err)) return adminApiScopeMismatchResponseV229156();
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "batch"); if (same) return same; throw err; }
       return jsonResponse({ ok: false, error: "refund_link_locked", reason, message: "환불과 연결된 기록이 있어 아무것도 바꾸지 않았습니다. 연결은 정산 화면의 ‘환불·환급’에서 먼저 풀어 주세요.", ...(err.refundLinkSkipped ? { skipped: err.refundLinkSkipped } : {}) }, 409);
@@ -151,36 +214,52 @@ async function handleApi(request, env, url) {
     return jsonResponse({ ok: true, updatedCount: ids.length });
   }
 
+  // V22.9.156 Codex 처음 검토(확인 필요 → 고침): 기록 하나 수정·삭제는 예전처럼 가계부를 적지 않아도 된다(그 기록의 가계부로 처리). 다만 주소에 가계부
+  // (household_id)를 적었으면 그 가계부의 기록일 때만 처리한다 — 다른 가계부의 기록과 없는 기록은 일괄 수정과 같은 답(409 household_scope_mismatch,
+  // 같은 안내, 쓰기 0)이다. 예전에는 A 를 적어도 B 의 기록을 고치고 지웠다. 가계부가 둘 이상 실리면 400 household_many. 본문의 가계부 칸은 예전처럼
+  // 바꿀 수 없는 칸(immutable_field)이다. 사전 조회 뒤 기록이 사라져 DB 함수가 transaction_not_found 로 멈추면 없는 기록과 같은 답이다(예전 500).
   const txMatch = path.match(/^\/api\/transactions\/([0-9a-fA-F-]{32,36})$/);
+  const txId = txMatch ? adminLedgerHouseholdParamV229155(txMatch[1]) : "";
+  const missingResponse = (scope) => (scope.id ? adminApiScopeMismatchResponseV229156() : jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404));
   if (txMatch && method === "PATCH") {
     const parsed = await readAdminApiJson(request);
     if (!parsed.ok) return parsed.response;
     const invalid = validateAdminApiTransactionBody(parsed.body, true);
     if (invalid) return invalid;
+    const scope = adminApiHouseholdChoiceV229156(url);
+    if (scope.many) return adminApiHouseholdErrorV229156(scope);
     const body = normalizeApiTransactionBody(parsed.body, true);
     if (!Object.keys(body).length) return jsonResponse({ ok: false, error: "empty_patch", reason: "empty_patch", message: "변경할 내용이 없습니다." }, 400);
-    const target = await fetchTransactionRowById(env, txMatch[1]);
-    if (!target) return jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404);
+    const target = await fetchTransactionRowById(env, txId);
+    if (!target || (scope.id && String(target.household_id || "") !== scope.id)) return missingResponse(scope);
     if (body.user_id) {
       const members = await fetchHouseholdMembers(env, target.household_id);
       if (!activeSpenderExists(members, body.user_id)) return jsonResponse({ ok: false, error: "spender_not_household_member", reason: "spender_not_household_member", message: "선택한 지출자가 이 가계부의 활성 참여자가 아닙니다." }, 400);
     }
     let updated;
     try {
-      updated = await updateTransaction(env, txMatch[1], body, { householdId: target.household_id, actorKind: "admin_api" });
+      updated = await updateTransaction(env, txId, body, { householdId: target.household_id, actorKind: "admin_api" });
     } catch (err) {
+      if (/\btransaction_not_found\b/.test(safeError(err))) return missingResponse(scope);
       // V22.9.80 T-12: 환불 연결 보호 트리거가 막은 수정은 일반 오류(500)가 아니라 이유와 함께 409 로 답한다.
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "single"); if (same) return same; throw err; }
       return jsonResponse({ ok: false, error: "refund_link_locked", reason, message: "환불과 연결된 기록이라 이 변경은 저장하지 않았습니다. 정산 화면의 ‘환불·환급’에서 연결을 먼저 풀어 주세요." }, 409);
     }
-    return jsonResponse({ ok: true, item: updated });
+    return jsonResponse({ ok: true, item: adminApiItemV229156(updated) });
   }
 
   if (txMatch && method === "DELETE") {
-    const target = await fetchTransactionRowById(env, txMatch[1]);
-    if (!target) return jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404);
-    await deleteTransactionWithAudit(env, txMatch[1], target.household_id, { actorKind: "admin_api" });
+    const scope = adminApiHouseholdChoiceV229156(url);
+    if (scope.many) return adminApiHouseholdErrorV229156(scope);
+    const target = await fetchTransactionRowById(env, txId);
+    if (!target || (scope.id && String(target.household_id || "") !== scope.id)) return missingResponse(scope);
+    try {
+      await deleteTransactionWithAudit(env, txId, target.household_id, { actorKind: "admin_api" });
+    } catch (err) {
+      if (/\btransaction_not_found\b/.test(safeError(err))) return missingResponse(scope);
+      throw err;
+    }
     return jsonResponse({ ok: true });
   }
 
@@ -238,13 +317,18 @@ function normalizeApiTransactionBody(body = {}, partial = false) {
 async function readAdminApiJson(request) {
   const text = await request.text();
   if (!text.trim()) return { ok: false, response: jsonResponse({ ok: false, error: "json_required", reason: "json_required", message: "JSON 요청 본문이 필요합니다." }, 400) };
+  let body;
   try {
-    const body = JSON.parse(text);
+    body = JSON.parse(text);
     if (!body || Array.isArray(body) || typeof body !== "object") throw new Error("json_object_required");
-    return { ok: true, body };
   } catch (err) {
     return { ok: false, response: jsonResponse({ ok: false, error: "invalid_json", reason: "invalid_json", message: "올바른 JSON 객체를 보내 주세요." }, 400) };
   }
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸(household_id)이 본문에 두 번 이상 적혔으면 어느 값으로도 처리하지 않는다(400 household_many, 쓰기 0).
+  if (adminApiJsonKeyCountV229156(text, "household_id") > 1) {
+    return { ok: false, response: jsonResponse({ ok: false, error: "household_many", reason: "household_many", message: ADMIN_API_HOUSEHOLD_MANY_V229156 }, 400) };
+  }
+  return { ok: true, body };
 }
 
 function validateAdminApiTransactionBody(body = {}, partial = false) {

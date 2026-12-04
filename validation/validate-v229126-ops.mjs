@@ -16,18 +16,69 @@ const t = counter("V22.9.126 ops screens");
 const failures = [];
 const ok = (value, message) => { if (value) t.ok(true, message); else failures.push(message); };
 const eq = (actual, expected, message) => ok(actual === expected, `${message} (실제 ${JSON.stringify(actual)}, 기대 ${JSON.stringify(expected)})`);
-// V22.9.156 C(추적표 V155:F-7): 가계부마다 받은 한 달 백업 파일들을 예전 ‘모든 가계부’ 한 달 백업 꼴로 합친다(옛 파일이 복구 단계에 올라오는 장면).
-function mergeAllHouseholdBackupV229156(parts) {
-  const merged = JSON.parse(JSON.stringify(parts[0]));
-  merged.scope = { ...merged.scope, household_id: "", household_scope: "all" };
-  merged.households = parts.flatMap((part) => part.households || []);
-  merged.transactions = parts.flatMap((part) => part.transactions || []);
-  for (const key of ["household_members", "budgets", "recurring", "categories", "reserve_plans", "refund_links"]) {
-    if (parts.some((part) => part[key])) merged[key] = Object.assign({}, ...parts.map((part) => part[key] || {}));
-  }
-  merged.counts = { ...merged.counts, households: merged.households.length, transactions: merged.transactions.length };
-  return JSON.stringify(merged, null, 2);
-}
+// V22.9.156 C(추적표 V155:F-7)·Codex 처음 검토: 예전 판(V22.9.155 까지)의 백업센터가 만들던 ‘모든 가계부’ 한 달 백업 파일(가계부 없는
+// /admin/export/json?month=2026-07). 이 판부터 그 파일을 만들지 않지만, 받아 둔 파일은 복구 단계에 올라올 수 있다. 아래 값은 바탕 958313b5(V22.9.155)가
+// FC-26 장면에서 실제로 내보낸 파일 그대로다(판 이름·구조·모든 건수 포함) — 매번 달라지는 exported_at 과 그 장면이 만든 제주여행 기록 3건의 id·created_at
+// 만 고정했다(복구 비교는 그 가계부만 보므로 영향 없음). 두 파일을 합쳐 만들지 않는다(합치는 규칙이 바뀌어도 예전 파일 꼴을 그대로 본다).
+const ALL_HOUSEHOLD_MONTH_BACKUP_V229156 = {
+  "app": "kakao-accountbook",
+  "version": "V22.9.155-ADMIN-HOME",
+  "exported_at": "2026-08-01T00:00:00.000Z",
+  "scope": {"month":"2026-07","range":"month","household_id":"","household_scope":"all"},
+  "counts": {"households":2,"transactions":8,"members":4,"budgets":6,"recurring":1,"categories":0,"reserve_plans":1},
+  "households": [
+    {"id":"house-home","name":"우리집 생활비","created_at":"2026-07-01T00:00:00.000Z"},
+    {"id":"house-trip","name":"7월 제주여행","created_at":"2026-07-01T00:00:00.000Z"},
+  ],
+  "household_members": {
+    "house-home": [
+      {"user_id":"11111111-1111-4111-8111-111111111111","role":"owner","nickname":"Bin","base_nickname":"Bin","display_alias":"Bin","created_at":"2026-07-01T00:00:00.000Z"},
+      {"user_id":"22222222-2222-4222-8222-222222222222","role":"member","nickname":"WIFI♥","base_nickname":"WIFI♥","display_alias":"WIFI♥","created_at":"2026-07-02T00:00:00.000Z"},
+    ],
+    "house-trip": [
+      {"user_id":"11111111-1111-4111-8111-111111111111","role":"owner","nickname":"Bin","base_nickname":"Bin","display_alias":"","created_at":"2026-07-03T00:00:00.000Z"},
+      {"user_id":"44444444-4444-4444-8444-444444444444","role":"member","nickname":"Guest","base_nickname":"Guest","display_alias":"","created_at":"2026-07-03T00:00:00.000Z"},
+    ],
+  },
+  "transactions": [
+    {"id":"fc260000-0000-4000-8000-000000000001","household_id":"house-trip","user_id":"44444444-4444-4444-8444-444444444444","type":"expense","transaction_date":"2026-07-14","amount":33000,"category":"교통","memo":"렌터카 주유","payment_method":"현금","raw_text":"렌터카 주유","source":"my_import","created_at":"2026-07-20T00:00:00.000Z"},
+    {"id":"fc260000-0000-4000-8000-000000000002","household_id":"house-trip","user_id":"11111111-1111-4111-8111-111111111111","type":"expense","transaction_date":"2026-07-13","amount":64000,"category":"식비","memo":"흑돼지","payment_method":"국민카드","raw_text":"흑돼지","source":"my_import","created_at":"2026-07-20T00:00:00.000Z"},
+    {"id":"fc260000-0000-4000-8000-000000000003","household_id":"house-trip","user_id":"11111111-1111-4111-8111-111111111111","type":"expense","transaction_date":"2026-07-12","amount":215000,"category":"여행","memo":"숙소 예약","payment_method":"국민카드","raw_text":"숙소 예약","source":"my_import","created_at":"2026-07-20T00:00:00.000Z"},
+    {"id":"tx-expense-3","household_id":"house-home","user_id":"11111111-1111-4111-8111-111111111111","transaction_date":"2026-07-09","type":"expense","amount":28600,"category":"카페/간식","memo":"가족 카페","payment_method":"카카오페이","source":"kakao","raw_text":"카페 28600 카카오페이"},
+    {"id":"tx-expense-2","household_id":"house-home","user_id":"11111111-1111-4111-8111-111111111111","transaction_date":"2026-07-07","type":"expense","amount":72000,"category":"교통","memo":"주유","payment_method":"현대카드","source":"web","raw_text":"주유 72000 현대카드"},
+    {"id":"tx-income-2","household_id":"house-home","user_id":"11111111-1111-4111-8111-111111111111","transaction_date":"2026-07-05","type":"income","amount":180000,"category":"부수입","memo":"중고판매","payment_method":"카카오뱅크","source":"kakao","raw_text":"당근 18만원 입금"},
+    {"id":"tx-expense-1","household_id":"house-home","user_id":"22222222-2222-4222-8222-222222222222","transaction_date":"2026-07-04","type":"expense","amount":148000,"category":"식비","memo":"주말 장보기","payment_method":"국민카드","source":"kakao","raw_text":"마트 148000 국민카드"},
+    {"id":"tx-income-1","household_id":"house-home","user_id":"11111111-1111-4111-8111-111111111111","transaction_date":"2026-07-01","type":"income","amount":3200000,"category":"급여","memo":"7월 월급","payment_method":"급여통장","source":"web","raw_text":"월급 320만원"},
+  ],
+  "budgets": {
+    "house-home": [
+      {"id":"budget-income-1","household_id":"house-home","month":"2026-07","category":"__income:급여","amount":3200000,"created_at":"2026-07-01T00:00:00.000Z"},
+      {"id":"budget-income-2","household_id":"house-home","month":"2026-07","category":"__income:부수입","amount":300000,"created_at":"2026-07-01T00:00:00.000Z"},
+      {"id":"budget-legacy-total","household_id":"house-home","month":"2026-07","category":"__total","amount":2500000,"created_at":"2026-07-01T00:00:00.000Z"},
+      {"id":"budget-traffic","household_id":"house-home","month":"2026-07","category":"교통","amount":250000,"created_at":"2026-07-01T00:00:00.000Z"},
+      {"id":"budget-food","household_id":"house-home","month":"2026-07","category":"식비","amount":800000,"created_at":"2026-07-01T00:00:00.000Z"},
+      {"id":"budget-cafe","household_id":"house-home","month":"2026-07","category":"카페/간식","amount":180000,"created_at":"2026-07-01T00:00:00.000Z"},
+    ],
+    "house-trip": [],
+  },
+  "recurring": {
+    "house-home": [
+      {"id":"recurring-rent","household_id":"house-home","type":"expense","amount":650000,"category":"주거/관리","memo":"월세","payment_method":"계좌이체","day_of_month":5,"user_id":"11111111-1111-4111-8111-111111111111","is_active":true,"last_applied_month":"2026-06","created_at":"2026-07-01T00:00:00.000Z"},
+    ],
+    "house-trip": [],
+  },
+  "categories": {
+    "house-home": [],
+    "house-trip": [],
+  },
+  "reserve_plans": {
+    "house-home": [
+      {"id":"reserve-1","household_id":"house-home","name":"자동차보험","amount":1200000,"type":"expense","is_recurring":false,"category":"세금/수수료","payment_method":"","recurrence":"annual","due_months":[8],"due_day":1,"alert_days":[90,60,30],"memo":"","created_at":"1970-01-01T00:00:00.000Z"},
+    ],
+    "house-trip": [],
+  },
+  "notes": ["이 파일은 백업용 JSON입니다.","민감한 가계부 데이터가 포함될 수 있으므로 외부 공유를 피하세요.","복구 자동 반영 기능은 아직 제공하지 않으며, 운영 안정화를 위해 먼저 내보내기만 제공합니다.","선택한 달(2026-07)의 거래와 예산만 담은 백업입니다."],
+};
 
 async function section(name, task) {
   try { await task(); } catch (error) { failures.push(`${name}: 예외 ${String(error?.stack || error).slice(0, 600)}`); }
@@ -259,15 +310,15 @@ try {
 
     // 모든 가계부 백업: 고른 가계부의 기록만 비교하고, 가계부를 고르지 않으면 멈춘다.
     // V22.9.156 C(추적표 V155:F-7): 백업센터는 이제 ‘모든 가계부’ 백업을 만들지 않는다(가계부 없는 주소는 백업 화면의 가계부 고르기로). 예전에 받아 둔
-    // 그 꼴의 파일은 복구 단계에 여전히 올라올 수 있으므로, 가계부마다 받은 두 파일을 예전 ‘모든 가계부’ 한 달 파일 꼴(scope.household_id "" ·
-    // household_scope "all", 가계부별 칸을 합침)로 합쳐 복구 쪽 규칙을 그대로 본다.
+    // 그 꼴의 파일은 복구 단계에 여전히 올라올 수 있으므로, 예전 판이 실제로 만들던 파일(ALL_HOUSEHOLD_MONTH_BACKUP_V229156 — 고정값)로 복구 쪽 규칙을 그대로 본다.
     const allGone = await page(fx, "/admin/export/json?month=2026-07", { cookie });
     ok(allGone.status === 303 && allGone.location === "/backup?month=2026-07&err=admin_backup_household_required", `FC-26 가계부 없는 백업 주소는 파일 대신 백업 화면의 가계부 고르기로 (${allGone.status} ${allGone.location})`);
-    const parts = [];
-    for (const hid of [HOME, TRIP]) parts.push(JSON.parse((await page(fx, `/admin/export/json?month=2026-07&household_id=${hid}`, { cookie })).html));
-    const all = { html: mergeAllHouseholdBackupV229156(parts) };
+    const all = { html: JSON.stringify(ALL_HOUSEHOLD_MONTH_BACKUP_V229156, null, 2) };
     const allScope = JSON.parse(all.html).scope;
-    ok(allScope.household_id === "" && allScope.household_scope === "all" && JSON.parse(all.html).households.length === 2 && JSON.parse(all.html).transactions.some((row) => row.household_id === TRIP), "FC-26 장면: 예전 ‘모든 가계부’ 한 달 백업 꼴의 파일(가계부 둘)");
+    const allData = JSON.parse(all.html);
+    const allCounts = { households: allData.households.length, transactions: allData.transactions.length, members: Object.values(allData.household_members).flat().length, budgets: Object.values(allData.budgets).flat().length, recurring: Object.values(allData.recurring).flat().length, categories: Object.values(allData.categories).flat().length, reserve_plans: Object.values(allData.reserve_plans).flat().length };
+    ok(allData.version === "V22.9.155-ADMIN-HOME" && allScope.household_id === "" && allScope.household_scope === "all" && allScope.range === "month" && allData.households.length === 2 && allData.transactions.some((row) => row.household_id === TRIP) && JSON.stringify(allCounts) === JSON.stringify(allData.counts), `FC-26 장면: 예전 판이 만들던 ‘모든 가계부’ 한 달 백업 파일(가계부 둘·건수가 본문과 같음) (${JSON.stringify(allCounts)})`);
+    ok(allData.transactions.filter((row) => row.household_id === HOME).map((row) => row.id).sort().join(",") === fx.db.transactions.filter((row) => row.household_id === HOME && String(row.transaction_date).startsWith("2026-07")).map((row) => row.id).sort().join(","), "FC-26 장면: 고정 파일의 HOME 기록 = 지금 저장소의 HOME 7월 기록(같은 장면)");
     const allHome = await upload(fx, cookie, "/backup/select", { backup_file: { file: all.html }, household_id: HOME, month: "2026-07" });
     const allMetrics = metrics(allHome.html);
     ok(allHome.status === 200 && (candidatesOf(allHome.html) || []).length === 0 && allMetrics["신규 후보"] === "0", `FC-26 모든 가계부 백업을 HOME 으로 고르면 TRIP 기록은 후보가 되지 않는다(예전 3건) (${JSON.stringify(allMetrics)})`);

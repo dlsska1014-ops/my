@@ -41,7 +41,7 @@ import {
   adminConsoleHouseholdKindV229154, adminConsoleRoomLinkCountV229154,
 } from "./admin-console-v229154.js";
 import {
-  ADMIN_LEDGER_STYLE_V229155, adminLedgerFixedHouseholdV229155, adminLedgerHouseholdParamV229155,
+  ADMIN_LEDGER_STYLE_V229155, adminHouseholdChoiceV229156, adminLedgerFixedHouseholdV229155,
   adminLedgerTabHrefV229155, adminLedgerTabV229155, renderAdminLedgerLandingV229155,
 } from "./admin-home-v229155.js";
 // @build:imports-end
@@ -337,7 +337,9 @@ async function renderServerDashboardHtml(env, url) {
   // 옛 탭이면 그 탭의 가계부 고르기(admin/admin-home-v229155.js). 아래는 늘 주소의 가계부 하나만 그린다.
   // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자 — admin-home-v229155.js) 고르기 갈래·읽기·견주기에 같이
   // 쓴다 — 빈칸 하나는 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
-  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 handleAdminPage 가 먼저
+  // 그 탭의 고르기로 돌려보낸다(여기에 오면 가계부 없음과 같게 고르기·관리 홈). 예전에는 첫 값의 가계부를 그렸다.
+  const householdId = adminHouseholdChoiceV229156(url.searchParams).id;
   if (!householdId) return renderAdminLedgerLandingV229155(env, url);
   const title = escapeHtml(appName(env));
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();

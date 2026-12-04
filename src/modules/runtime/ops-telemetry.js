@@ -1187,11 +1187,15 @@ function adminSameOriginProofV229154(request, url) {
   return String(request?.headers?.get("sec-fetch-site") || "").trim().toLowerCase() === "same-origin";
 }
 
+// V22.9.156 Codex 처음 검토(P1): 관리자 JSON API(/api/ — 관리자 세션 쿠키 또는 관리자 API 토큰으로만 열린다)의 쓰기(POST·PATCH·DELETE)도 쿠키로 왔으면
+// 같은 확인을 거친다. 예전에는 /api/ 가 이 목록에 없어, 공통 확인을 지나는 요청(출처 머리 없음·Sec-Fetch-Site: same-site)이 관리자 쿠키만으로 기록을
+// 만들고 고치고 지웠다(관리 화면 POST 는 같은 요청을 막았다). 관리자 API 토큰(Bearer)으로 부른 요청과 읽기(GET)는 그대로다. 앱 화면·자산은 /api/ 를
+// 부르지 않는다(사용자 화면의 API 는 /u/api/, 관제 화면은 /ops-monitor/api/).
 function adminStrictOriginRequiredV229154(request, url, env = {}) {
   const method = String(request?.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
   const path = String(url?.pathname || "");
-  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
+  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !path.startsWith("/api/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
   let cookie = "";
   try { cookie = String(getCookie(request, "ab_admin") || ""); } catch (_) { cookie = ""; }
   if (!cookie) return false;

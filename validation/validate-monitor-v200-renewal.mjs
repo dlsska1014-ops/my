@@ -830,11 +830,11 @@ try {
       ok((script.match(/setInterval\(load,300000\)/g) || []).length === 1 && !/https?:\/\//.test(script), `${base || "관제 직접"}: 5분마다 새로 읽기는 하나, 스크립트 안에 바깥 주소가 없다`);
       let compiled = true; try { new vm.Script(script); } catch (_) { compiled = false; }
       ok(compiled, `${base || "관제 직접"}: 화면 스크립트가 문법 오류 없이 읽힌다`);
-      // 2.0.1(V22.9.156): 머리의 ‘관리 홈’ 링크 — 앱 안(/ops-monitor)은 앱 도메인의 상대 주소, 관제 주소에서 직접 연 화면은 앱 주소(‘기존 운영 화면’ 과 같은 규칙).
-      // 앞 판의 머리 단추·링크(최신 기록 조회·별도 관제 열기·기존 운영 화면)는 그대로다.
+      // 2.0.1(V22.9.156): 머리 단추 줄 맨 앞의 ‘관리 홈’ 링크 — base 와 상관없이 늘 앱 정본 절대 주소(Codex 처음 검토: 관제 주소에서 직접 열어 base 를
+      // 붙여도 관제 호스트의 /?legacy=1 로 가지 않게). 앞 판의 머리 단추·링크(최신 기록 조회·별도 관제 열기·기존 운영 화면)는 그대로다.
       const actions = (html.match(/<div class="actions">([\s\S]*?)<\/div><\/header>/) || ["", ""])[1];
-      const home = base ? "/?legacy=1" : "https://malhaebook.com/?legacy=1";
-      ok(actions.includes(`<a class="button" id="adminHome" href="${home}">관리 홈</a>`) && (html.match(/id="adminHome"/g) || []).length === 1, `${base || "관제 직접"}: 머리에 관리 홈 링크가 하나(${home})`);
+      const home = "https://malhaebook.com/?legacy=1";
+      ok(actions.startsWith(`<a class="button" id="adminHome" href="${home}">관리 홈</a>`) && (html.match(/id="adminHome"/g) || []).length === 1, `${base || "관제 직접"}: 머리 단추 줄의 첫 링크가 관리 홈 하나(${home})`);
       ok(actions.includes('<button class="primary" id="refresh">최신 기록 조회</button>') && actions.includes(base ? '<a class="button" href="/ops-monitor/open">별도 관제 열기</a>' : '<a class="button" href="https://malhaebook.com/ops-dashboard">기존 운영 화면</a>'), `${base || "관제 직접"}: 앞 판의 머리 단추·링크는 그대로`);
     }
   });

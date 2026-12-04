@@ -130,6 +130,9 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   admin_import_csv_household_required: "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.",
   // V22.9.156 C: 가계부를 고르지 않은 백업 파일(JSON) 주소도 모든 가계부를 내보내지 않고 백업 화면의 가계부 고르기로 돌려보낸다.
   admin_backup_household_required: "백업 파일(JSON)은 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부를 한 파일로 내보내지 않아요.",
+  // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실린 화면·파일 요청(adminHouseholdChoiceV229156 의 many)은 어느 가계부도 읽지 않고
+  // 그 화면의 가계부 고르기로 돌려보낸다(V22.9.155 관리 쓰기의 FORM_HOUSEHOLD_MANY_ERROR_V229155 와 같은 말투).
+  admin_household_many: "가계부가 둘 이상 실려 열지 않았습니다. 가계부를 하나만 골라 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -821,11 +824,18 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, options = {}) 
   return tally.capped ? null : tally.count;
 }
 
+// V22.9.156 Codex 처음 검토(P1): 새 연결 줄(이 가계부 id 가 값에 든 줄)은 앞 1,000줄 + 그다음 줄이 있는지만 읽는다(ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156).
+// 예전에는 1,001줄째가 있으면 읽기가 예외를 던져 앞의 1,000줄까지 버리고 ‘읽지 못함’·종류 ‘웹’ 이 됐다. 이제 1,000줄 안에서 이 가계부로 가는 방을
+// 같은 규칙으로 세고, 줄이 더 있었으면 capped(센 수 = 아래 끝)를 함께 돌려준다 — 옛 연결표 대조의 상한과 같은 표시(‘N곳 이상(끝까지 세지 않았어요)’).
+const ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156 = 1000;
+
 async function adminConsoleRoomLinkTallyV229156(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
-  const [rows, legacy] = await Promise.all([
-    fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
+  const [newRead, legacy] = await Promise.all([
+    fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { limit: ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156 + 1 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
   ]);
+  const newCapped = safeArray(newRead).length > ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156;
+  const rows = safeArray(newRead).slice(0, ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156);
   const legacyKeys = Object.keys(legacy);
   let legacyByItemKey = null;
   const legacyKeyOf = (itemKey) => {
@@ -887,7 +897,7 @@ async function adminConsoleRoomLinkTallyV229156(env, householdId, { stopAtFirst 
     for (const groupKey of chunk) decide(groupKey);
     if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   }
-  return { count: rooms.size, capped: false };
+  return { count: rooms.size, capped: newCapped };
 }
 
 // 로그인 수단·계정 글(상세·확인 화면이 같이 쓴다). 채팅 키는 가려서만 보인다.
@@ -1000,9 +1010,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   }
   // V22.9.156 D: roomLinks = 이어진 단톡방 수(못 읽으면 null — 예전처럼 ‘읽지 못함’, 종류는 id·이름으로). 상한에 닿아 끝까지 세지 않았으면(roomCapped) 센 수는
   // 아래 끝이다 — 하나라도 찾았으면 단톡방, 하나도 못 찾았으면 id·이름으로 단톡방일 때만 단톡방이고 아니면 종류를 정하지 않는다(웹으로 보이지 않는다).
+  // Codex 처음 검토(P1): 못 읽었을 때(roomTally null)도 같다 — 예전에는 ‘읽지 못함’ 이면서 종류를 0곳처럼 ‘웹’ 으로 보였다. 이제 id·이름으로 단톡방일
+  // 때만 단톡방이고 아니면 ‘종류 확인 못 함’ 이다(기록 관리 고정 머리 adminLedgerFixedHouseholdV229155 와 같은 규칙).
   const roomLinks = roomTally ? roomTally.count : null;
   const roomCapped = Boolean(roomTally?.capped);
-  const kind = roomCapped && !roomLinks
+  const kind = roomLinks === null || (roomCapped && !roomLinks)
     ? (adminConsoleHouseholdKindV229154(household, 0) === "room" ? "room" : "")
     : adminConsoleHouseholdKindV229154(household, roomLinks || 0);
   const memberList = memberInfo.list;
@@ -1057,7 +1069,7 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   const lastRecord = safeArray(lastTx)[0];
   const memberTotal = memberInfo.total;
   const facts = [
-    ["종류", kind ? `${adminConsoleKindBadgeV229154(kind)}` : `<span class="adcBadge role" title="이어진 단톡방을 끝까지 세지 않아 종류를 정하지 못했어요.">종류 확인 못 함</span>`],
+    ["종류", kind ? `${adminConsoleKindBadgeV229154(kind)}` : `<span class="adcBadge role" title="${roomLinks === null ? "이어진 단톡방을 읽지 못해 종류를 정하지 못했어요." : "이어진 단톡방을 끝까지 세지 않아 종류를 정하지 못했어요."}">종류 확인 못 함</span>`],
     ["id", `<span class="adcMono" id="adcFullId">${escapeHtml(hid)}</span> <button class="adcBtn small" type="button" data-adc-copy="${escapeHtml(hid)}">id 복사</button> <span class="adcMuted" id="adcCopyStatus" aria-live="polite"></span>`],
     ["만든 날", escapeHtml(adminConsoleKstV229154(household.created_at)) || "-"],
     ["초대코드", household.invite_code ? `<span class="adcMono">${escapeHtml(household.invite_code)}</span>` : "-"],
