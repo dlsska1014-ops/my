@@ -11,9 +11,10 @@ import {
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
 import {
-  buildSettlementModel, parseSettlementConditions, settlementAllocationFormulaV229148,
-  settlementConditionPairs, settlementConditionQuery, settlementDuplicateCompletionV229148,
-  settlementHistoryForSave, settlementHistoryKey, settlementPreviewDigest,
+  buildSettlementModel, isSettingsVersionConflictV229158, parseSettlementConditions,
+  readSettlementHistoryV229158, settlementAllocationFormulaV229148, settlementConditionPairs,
+  settlementConditionQuery, settlementDuplicateCompletionV229148, settlementHistoryForSave,
+  settlementHistoryKey, settlementPreviewDigest, writeSettlementHistoryV229158,
 } from "./settlement-ops-pages.js";
 import {
   applyRefundLinkNetting, buildRefundReviewItems, isRefundIncomeRow, isRefundLinksAbsentError,
@@ -572,10 +573,11 @@ async function handleSettlementHistorySaveV22979(request, env) {
     const submittedDigest = String(form.get("preview_digest") || "").trim();
     const note = String(form.get("note") || "").trim().slice(0, 160);
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
-      const [monthRows, members, historyValue] = await Promise.all([
+      // V22.9.158: 이력은 버전 확인으로 읽는다(깨진 응답은 던진다) — 아래 쓰기가 읽은 버전 그대로일 때만 고친다(settlement-ops-pages.js).
+      const [monthRows, members, historyRead] = await Promise.all([
         fetchAdminRows(env, { month, householdId: selected.id, type: "all" }),
         fetchHouseholdMembers(env, selected.id),
-        getSettingValueStrict(env, settlementHistoryKey(selected.id)),
+        readSettlementHistoryV229158(env, settlementHistoryKey(selected.id)),
       ]);
       const rows = monthRows.filter((row) => row.type === "expense");
       const refund = await loadRefundLinkMonthState(env, { householdId: selected.id, monthRows });
@@ -587,7 +589,7 @@ async function handleSettlementHistorySaveV22979(request, env) {
       if (submittedDigest && submittedDigest !== digest) return "changed";
       // V22.9.148(Codex 3차 검토): 이 판 전 지문은 비교할 이력이 있을 때만 만든다(settlementDuplicateCompletionV229148).
       const legacyDigest = () => settlementRefundDigest({ month, mode, conditions, rows, links: refund.links, members, allocationFormula: false });
-      const history = parseJsonArraySettingStrict(historyValue, "settlement_history_json_invalid");
+      const history = parseJsonArraySettingStrict(historyRead.value, "settlement_history_json_invalid");
       const duplicate = await settlementDuplicateCompletionV229148(history, { month, mode, note, userId, model, digest, legacyDigest });
       if (duplicate) return "duplicate";
       const linked = refund.links.length > 0;
@@ -614,7 +616,7 @@ async function handleSettlementHistorySaveV22979(request, env) {
       });
       assertFresh();
       // V22.9.81 U-27: 30건으로 자를 때 잘려 나가는 달은 완료 달 표식으로 남긴다(플래그 꺼짐 저장과 같은 규칙).
-      await saveSettingValue(env, settlementHistoryKey(selected.id), settlementHistoryForSave(history));
+      await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), historyRead, settlementHistoryForSave(history));
       return "saved";
     });
     if (outcome === "changed") return redirectResponse(`${backTo}&err=settlement_changed`);
@@ -622,6 +624,8 @@ async function handleSettlementHistorySaveV22979(request, env) {
   } catch (err) {
     rememberOpsEvent({ kind: "settlement_history_save_failed", severity: "warn", path: "/my/settlement/save", method: "POST", detail: safeError(err) });
     if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(`${backTo}&err=settlement_busy`);
+    // V22.9.158: 읽은 뒤 다른 저장이 이력을 바꿨다 — 쓰지 않았다(플래그 꺼짐 저장과 같은 코드·문장).
+    if (isSettingsVersionConflictV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_conflict`);
     return redirectResponse(`${backTo}&err=settlement_save_failed`);
   }
 }

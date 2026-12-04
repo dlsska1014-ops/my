@@ -16,6 +16,12 @@
 //   N 이력·겹침    총무 화면 아래 이력(최근 10건, 이름 = 행사 이름·‘2026-07’·‘07/01~07/15’, 상태, 단추는 소유자·관리자만) · 겹치는 완료 정산 알림(달 정산·표식·다른
 //                 총무 정산, 3개까지, 막지 않음, 방금 완료한 같은 정산은 빼고, 취소한 것·겹치지 않는 것은 빼고).
 //   P 문장·그대로  설계 3.4 (158) 문장 그대로 · 금지 낱말 없음 · 카카오 ‘정산’ 답·홈은 총무 이력이 있어도 같다 · 새 주소는 return await.
+//   Q 처음 검토 고침  지문 변이(단위·기간·행사 이름·행 날짜·고정 금액·몫·규칙 — 원래 지문이면 쓰기 0, 바꾸지 않은 같은 폼은 저장)·cv 만 낡은 값·고정·면제·소수 몫을
+//                 섞은 정상 완료의 사람별 금액과 송금 줄(검사 안에서 따로 셈)·총무 완료 직후 같은 합계의 달 정산 완료(5분 중복에 들지 않음) · 반영 뒤 응답 유실 =
+//                 결과 모름 + 이력 1건(넣기·고치기) · 늦게 반영된 쓰기(총무 → 달 정산, 환불 길의 달 정산 → 총무) = 읽은 버전이 바뀌어 0줄 · HTTP 200 + 깨진 본문의
+//                 이력 읽기 = 쓰기 0(네 저장 길) · 넣기 겹침(409)·고치기 겹침 = 덮어쓰지 않고 겹침 안내 · 이름 GET 재시도·결합 조회 없는 명단 = 남겨 둔 몫으로 잠금을
+//                 한 번 풀기 · 엄격한 총무 항목 판정(month 칸이 붙은 총무 꼴)·읽을 수 없는 원소 = 쓰기 0 · 32 KB 경계(취소 칸 자리)·큰 항목 30건·11번째 항목 취소와
+//                 중복 안내 · 메모 UTF-16 160 단위와 대리 쌍.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 안쪽 함수(문장·환불 판정)는 원본 모듈을 임시 폴더에 옮겨
 // 이름을 모두 내보낸 뒤 읽는다(번들 내보내기 목록은 그대로). 장면마다 따로 잡아 하나가 실패해도 나머지를 본다. 변이 시험은 판 폴더의 mutation/ 에 있다.
 // 실행: node validation/validate-v229158-treasurer-complete.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
@@ -100,10 +106,54 @@ async function atClaim(flip, task) {
 }
 // 조건에 맞는 저장소 요청만 실패(503)로 바꾼다.
 async function failing(match, task) {
-  const restore = intercept(({ url, method, init }) => (url.pathname.startsWith("/rest/v1/") && match({ table: url.pathname.replace("/rest/v1/", ""), search: decodeURIComponent(url.search), method, body: String(init?.body || "") }) ? failure(503) : null));
+  return failingWith(503, match, task);
+}
+// 같은 일을 상태를 골라서(예: 400 = 분명한 거절). traced 는 이 안쪽에 두어야 실패로 바꾼 요청도 센다.
+async function failingWith(status, match, task) {
+  const restore = intercept(({ url, method, init }) => (url.pathname.startsWith("/rest/v1/") && match({ table: url.pathname.replace("/rest/v1/", ""), search: decodeURIComponent(url.search), method, body: String(init?.body || "") }) ? failure(status) : null));
   try { return await task(); } finally { restore(); }
 }
-const historyWrites = (calls, hid = "house-home") => calls.filter((c) => c.method !== "GET" && c.table === "accountbook_settings" && c.body.includes(`settlement_history:${hid}`));
+// 아래 넷은 Codex 처음 검토 고침의 실패·부하 장면(traced 는 안쪽에 둔다 — 바꾼 요청도 센다). match 는 failingWith 와 같은 { table, search, method, body }.
+const requestOf = (url, method, init) => ({ table: url.pathname.replace("/rest/v1/", ""), search: decodeURIComponent(url.search), method, body: String(init?.body || "") });
+// 반영 뒤 응답 유실: 조건에 맞는 첫 요청을 저장소에 실제로 보낸 뒤(반영됨) 보낸 쪽에는 연결이 끊긴 것처럼 TypeError 를 던진다.
+async function lostAfter(match, task) {
+  let fired = false;
+  const restore = intercept(async ({ url, method, init, forward }) => {
+    if (fired || !url.pathname.startsWith("/rest/v1/") || !match(requestOf(url, method, init))) return null;
+    fired = true;
+    await (await forward()).text();
+    throw new TypeError("fetch failed");
+  });
+  try { return { ...(await task()), fired }; } finally { restore(); }
+}
+// 늦게 반영되는 쓰기: 조건에 맞는 첫 요청을 보내지 않고 쥐고 있다가(보낸 쪽에는 TypeError — 결과 모름) late() 가 그때 저장소에 보낸다.
+function deferFirst(match) {
+  let held = null;
+  const restore = intercept(({ url, method, init, forward }) => {
+    if (held || !url.pathname.startsWith("/rest/v1/") || !match(requestOf(url, method, init))) return null;
+    held = forward;
+    throw new TypeError("fetch failed");
+  });
+  return { restore, held: () => Boolean(held), late: async () => { const response = await held(); return { status: response.status, body: await response.text() }; } };
+}
+// 조건에 맞는 요청마다 make() 의 응답을 돌려준다(예: HTTP 200 + 깨진 본문).
+async function answering(match, make, task) {
+  const restore = intercept(({ url, method, init }) => (url.pathname.startsWith("/rest/v1/") && match(requestOf(url, method, init)) ? make() : null));
+  try { return await task(); } finally { restore(); }
+}
+// 조건에 맞는 첫 요청 하나만 연결 오류(TypeError — 조회는 저장소 호출이 한 번 다시 보낸다).
+async function throwingOnce(match, task) {
+  let thrown = false;
+  const restore = intercept(({ url, method, init }) => {
+    if (thrown || !url.pathname.startsWith("/rest/v1/") || !match(requestOf(url, method, init))) return null;
+    thrown = true;
+    throw new TypeError("fetch failed");
+  });
+  try { return { ...(await task()), thrown }; } finally { restore(); }
+}
+// 이력 줄 쓰기: 넣기(POST — 본문에 키)와 버전 확인 고치기(PATCH — 주소의 key=eq.<키>, Codex 처음 검토 고침부터) 둘 다 센다.
+const historyWrites = (calls, hid = "house-home") => calls.filter((c) => c.method !== "GET" && c.table === "accountbook_settings"
+  && (c.body.includes(`settlement_history:${hid}`) || new RegExp(`[?&]key=eq\\.settlement_history:${hid}(?:&|$)`).test(c.search)));
 const claims = (calls) => calls.filter((c) => c.table === "rpc/accountbook_claim_operation");
 
 // ── 픽스처 도우미 ──
@@ -135,6 +185,9 @@ function holdLock(fx) {
   fx.db.accountbook_operation_locks.push({ operation_key: LOCK_KEY, owner: "someone-else", locked_until: new Date(Date.now() + 60000).toISOString(), updated_at: new Date().toISOString() });
 }
 function freeLock(fx) { fx.db.accountbook_operation_locks = fx.db.accountbook_operation_locks.filter((row) => row.operation_key !== LOCK_KEY); }
+// 가계부 잠금이 풀려 있다 — 그 키의 줄이 없거나 만료 시각이 지났다(픽스처의 풀기 RPC 는 만료 시각을 지금으로 바꾼다 — 잠금을 쥔 채면 90초 뒤다).
+const lockFree = (fx, key = LOCK_KEY) => fx.db.accountbook_operation_locks.filter((row) => row.operation_key === key).every((row) => Date.parse(row.locked_until) <= Date.now());
+const releases = (calls) => calls.filter((c) => c.table === "rpc/accountbook_release_operation");
 // 지금 정산(달) 항목·총무 항목(저장 꼴 그대로)의 시험용 값.
 const monthEntry = (month, extra = {}) => ({ id: `month-${month}-${extra.tag || "a"}`, schema_version: 2, month, mode: "equal", total_expense: 100000, participant_count: 2, shares: [{ user_id: "user-bin", name: "Bin", share: 50000 }, { user_id: "user-wifi", name: "WIFI♥", share: 50000 }], transfers: [], rows_digest: "m".repeat(32), note: `${month} 정산`, completed_by: "user-bin", completed_at: "2026-08-01T03:00:00.000Z", status: "completed", ...extra });
 const treasurerEntry = (id, { unit = "event", start = "2026-07-04", end = "2026-07-06", name = "여름 MT", status = "completed", digest = "", total = 90000, at = "2026-08-02T03:00:00.000Z" } = {}) => ({
@@ -182,9 +235,16 @@ function completeBody(html, { note = "", confirmed = true } = {}) {
   if (confirmed) fields.append("confirmed", "yes");
   return fields;
 }
-// 총무 정산 이력 줄: 완료일·이름·총 지출·참여자·상태(·바꾸기 칸의 동작).
-function historyRowsOf(html) {
-  const card = historyCardOf(html);
+// 이력 칸의 접힌 칸(최근 10건 뒤 — Codex 처음 검토 P2-5): { open, summary, html }(없으면 null).
+function historyOlderOf(html) {
+  const m = historyCardOf(html).match(/<details class="tsMore tsHistoryOlder"( open)?><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/);
+  return m ? { open: Boolean(m[1]), summary: m[2], html: m[3] } : null;
+}
+// 총무 정산 이력 줄: 완료일·이름·총 지출·참여자·상태(·바꾸기 칸의 동작). part = "recent"(접힌 칸 밖 — 최근 10건)·"older"(접힌 칸 안)·없으면 모두.
+function historyRowsOf(html, part = "") {
+  const whole = historyCardOf(html);
+  const older = historyOlderOf(html);
+  const card = part === "older" ? (older?.html || "") : part === "recent" ? whole.replace(/<details class="tsMore tsHistoryOlder"[\s\S]*?<\/details>/, "") : whole;
   return [...card.matchAll(/<tr><td data-label="완료일">([^<]*)<\/td><td data-label="이름">([\s\S]*?)<\/td><td data-label="총 지출">([^<]*)<\/td><td data-label="참여자">([^<]*)<\/td><td data-label="상태">([^<]*)<\/td>(?:<td data-label="바꾸기">([\s\S]*?)<\/td>)?<\/tr>/g)]
     .map((m) => ({ day: m[1], name: decodeHtml(m[2].replace(/<small class="tsMuted">([^<]*)<\/small>/, "($1)").replace(/<[^>]+>/g, "").trim()), total: m[3], people: m[4], state: m[5], act: (String(m[6] || "").match(/name="action" value="([a-z]+)"/) || [])[1] || "" }));
 }
@@ -194,6 +254,14 @@ function actFormOf(html, entryId) {
 function actBody(html, entryId, { confirmed = true } = {}) {
   const fields = fieldsOf(actFormOf(html, entryId));
   if (confirmed) fields.append("confirmed", "yes");
+  return fields;
+}
+// 지금 정산 화면의 실제 완료 폼(달 정산 — /my/settlement/save)과 브라우저가 보내는 값(확인 체크 포함).
+const settleFormOf = (html) => (String(html).match(/<form class="complete" method="post" action="\/my\/settlement\/save">[\s\S]*?<\/form>/) || [""])[0];
+function settleBody(html, { note = "" } = {}) {
+  const fields = fieldsOf(settleFormOf(html));
+  fields.set("note", note);
+  fields.append("confirmed", "yes");
   return fields;
 }
 // 지금 정산 화면의 완료 이력 표(정산 표 — 완료일·대상 월·방식·총 지출·부담액·메모).
@@ -214,7 +282,19 @@ const EXPECTED_158 = {
   history_cancelled: "총무 정산을 취소했어요.",
   history_deleted: "취소한 총무 정산을 지웠어요.",
   complete_member: "소유자·관리자가 완료할 수 있어요.",
+  // Codex 처음 검토 고침(P1-2 겹침·P2-3 결과 모름·P2-6 읽을 수 없는 원소·P2-2 화면의 호출 몫·P2-5 이력 안내)
+  complete_conflict: "정산 이력이 방금 바뀌어 저장하지 않았어요. 아래 이력을 확인한 뒤 다시 완료해 주세요.",
+  complete_uncertain: "처리 결과를 확인하지 못했어요. 이력을 먼저 확인해 주세요.",
+  complete_unrecognized: "정산 이력에 읽을 수 없는 항목이 있어 저장하지 않았어요. 이력은 그대로 두었어요.",
+  complete_hidden_budget: "이 범위는 한 번에 완료할 수 없어요. 기간을 줄여 다시 계산해 주세요.",
+  history_conflict: "정산 이력이 방금 바뀌어 바꾸지 않았어요. 아래 이력을 확인한 뒤 다시 눌러 주세요.",
+  history_uncertain: "처리 결과를 확인하지 못했어요. 이력을 먼저 확인해 주세요.",
+  history_unrecognized: "정산 이력에 읽을 수 없는 항목이 있어 바꾸지 않았어요. 이력은 그대로 두었어요.",
+  history_hint: "취소한 정산만 지울 수 있어요.",
 };
+// 지금 달 정산 화면의 겹침 문장(Codex 처음 검토 P1-2 — 그 화면의 오류 문장 표).
+const SETTLE_CONFLICT = "정산 이력이 방금 바뀌어 저장하지 않았어요. 이력을 확인한 뒤 다시 완료해 주세요.";
+const settleErrorOf = (html) => (String(html).match(/<div class="error">([^<]*)<\/div>/) || [])[1] || "";
 const JULY = "household_id=house-home&month=2026-07";
 const ENTRY_KEYS = ["id", "kind", "treasurer_schema", "mode", "unit", "period", "event_name", "basis", "conditions", "row_count", "total_expense", "fixed_total", "unknown_paid", "participant_count", "shares", "transfers", "rows_digest", "note", "completed_by", "completed_at", "status"];
 const dbCalls = {};
@@ -322,7 +402,8 @@ await section("K 완료 저장·항목 꼴·중복·확인 체크", () => withCl
   // 중복
   const dup = await traced(() => send(fx, COMPLETE_POST, completeBody(after.text), fx.cookie));
   ok(locTail(dup.location) === "msg=treasurer_complete_duplicate" && !historyWrites(dup.calls).length && historyOf(fx).length === 1, `K 같은 조건 다시 완료 = 중복(쓰지 않음) (${locTail(dup.location)})`);
-  eq(okOf((await get(fx, dup.location, fx.cookie)).text), EXPECTED_158.complete_duplicate, "K 중복 문장");
+  // Codex 처음 검토 P2-5: 중복 문장 뒤에 이미 있는 그 정산(기간·이름 = 지금 정산 이력 표의 대상 칸 글·완료일 = 저장된 시각의 한국 날짜)을 붙인다.
+  eq(okOf((await get(fx, dup.location, fx.cookie)).text), `${EXPECTED_158.complete_duplicate} 이미 있는 정산: ‘2026-07’ · 완료일 ${kstDay(entry.completed_at)}.`, "K 중복 문장(이미 있는 그 정산을 알아보게)");
   // 지금 정산 화면의 이력 표
   const settle = await get(fx, S(JULY), fx.cookie);
   same(settleRowsOf(settle.text), [[kstDay(entry.completed_at), "2026-07", "총무 정산", "248,600원", "WIFI♥ 124,300원 · Bin 124,300원", "메".repeat(160)]], "K 지금 정산 이력 표 = ‘총무 정산’ 줄(대상 월 칸 = 기간)");
@@ -527,12 +608,16 @@ await section("K 32 KB 상한·31번째 저장의 표식·바쁨·실패", () =>
   eq(errorOf((await get(fx, busy.location, fx.cookie)).text), EXPECTED_158.complete_busy, "K 잠금 바쁨 문장");
   ok(busy.events.some((event) => event.kind === "treasurer_complete_failed" && event.path === COMPLETE_POST && event.method === "POST") && !busy.events.some((event) => JSON.stringify(event).includes("비밀메모")), `K 바쁨도 운영 사건(메모 글 없음) (${JSON.stringify(busy.events)})`);
   freeLock(fx);
-  // 저장 실패
+  // 저장 실패 — Codex 처음 검토 P2-3 부터 저장소가 503(보낸 뒤 결과를 모름)이면 ‘결과 모름’, 4xx(분명한 거절)면 ‘저장하지 못함’ 이다.
   fx.db.__fail_next_settings_write = true;
   const failed = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text, { note: "비밀메모-실패" }), fx.cookie));
-  ok(locTail(failed.location) === "err=treasurer_complete_failed" && historyText(fx) === null, `K 저장 실패 = 실패 알림 (${locTail(failed.location)})`);
+  ok(locTail(failed.location) === "err=treasurer_complete_uncertain" && historyText(fx) === null, `K 저장 503 = 결과 모름 알림(픽스처는 반영 전 실패라 이력 없음) (${locTail(failed.location)})`);
+  eq(errorOf((await get(fx, failed.location, fx.cookie)).text), "처리 결과를 확인하지 못했어요. 이력을 먼저 확인해 주세요.", "K 결과 모름 문장");
   const event = failed.events.find((e) => e.kind === "treasurer_complete_failed");
   ok(event && event.severity === "warn" && event.path === COMPLETE_POST && !JSON.stringify(failed.events).includes("비밀메모") && !JSON.stringify(failed.events).includes("user-bin"), `K 운영 사건 treasurer_complete_failed(detail 만 — 메모·사용자 없음) (${JSON.stringify(event)})`);
+  const refusedWrite = await failingWith(400, ({ table, method, body, search }) => table === "accountbook_settings" && method !== "GET" && (body.includes("settlement_history:house-home") || search.includes("settlement_history:house-home")), () => traced(() => send(fx, COMPLETE_POST, completeBody(page.text, { note: "비밀메모-거절" }), fx.cookie)));
+  ok(locTail(refusedWrite.location) === "err=treasurer_complete_failed" && historyText(fx) === null && historyWrites(refusedWrite.calls).length === 1, `K 저장 4xx = 저장하지 못함 알림 (${locTail(refusedWrite.location)})`);
+  ok(lockFree(fx), "K 실패한 저장 뒤에도 잠금은 풀려 있다");
   // 이력 줄 꼴이 틀림 = 덮어쓰지 않는다
   setRow(fx, HISTORY("house-home"), "{망가진 줄");
   const broken = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
@@ -585,21 +670,42 @@ await section("K DB 호출 수(최악 — 기록 1,000건·참여자 50·나간 
 await section("K DB 호출 몫의 끝(이름을 하나씩 찾는 id)", () => withClock("2026-11-20", () => fixture(async (fx) => {
   setRow(fx, SWITCH("house-home"), ON_ROW());
   const period = "household_id=house-home&unit=period&month=2026-10&start=2026-10-01&end=2026-10-31";
-  // 점이 든 id 는 묶어 찾지 못해 한 사람에 한 호출이다. 완료는 잠금 안의 읽기 11번 + 이름 조회 + 쓰기·잠금 풀기 2번이 몫(50) 안이어야 한다.
-  for (const [n, expected] of [[38, "err=treasurer_complete_unavailable"], [37, "msg=treasurer_complete_saved"]]) {
+  // 점이 든 id 는 묶어 찾지 못해 한 사람에 한 호출이다. 완료는 잠금 밖 확인 3 + 잠금 잡기·가계부 확인 2 + 잠금 안 읽기 6 + 이름 조회 + 쓰기·잠금 풀기 2번이
+  // 몫(50) 안이어야 한다 — 37명 = 50(저장), 38명 = 51(거절). Codex 처음 검토 P2-2 부터 화면 GET 이 같은 식으로 미리 세어 38~42명이면 폼 대신 까닭 한 줄을
+  // 보인다(금액은 그대로 — 화면 GET 자체는 8 + 이름 조회라 42명까지 그린다, 43명부터는 범위를 줄이라는 안내). 38명의 POST 는 몫을 60 으로 올린 요청에서
+  // 그린 폼으로 보낸다(몫 50 인 완료 POST 가 예전처럼 거절하는지).
+  const MSG_BUDGET = "이 범위는 한 번에 완료할 수 없어요. 기간을 줄여 다시 계산해 주세요.";
+  const reasonOf = (html) => (completeCardOf(html).match(/<p class="tsMuted">([^<]*)<\/p>/) || [])[1] || "";
+  const prepare = (n) => {
     fx.db.transactions = fx.db.transactions.filter((row) => !row.transaction_date.startsWith("2026-10"));
     setRow(fx, HISTORY("house-home"), null);
     for (let i = 0; i < n; i += 1) {
       const id = `dot.${n}.${i}`;
-      fx.db.users.push({ id, kakao_user_key: `kakao_login:${id}`, nickname: `점${n}-${i}`, created_at: "2026-01-01T00:00:00.000Z" });
+      if (!fx.db.users.some((user) => user.id === id)) fx.db.users.push({ id, kakao_user_key: `kakao_login:${id}`, nickname: `점${n}-${i}`, created_at: "2026-01-01T00:00:00.000Z" });
       addTx(fx, "house-home", id, "2026-10-05", 1000, "점 지출");
     }
     addTx(fx, "house-home", "user-bin", "2026-10-06", 50000, "숙소");
-    const page = await traced(() => get(fx, P(`${period}&set=1&basis=equal&p=user-bin&p=user-wifi`), fx.cookie));
+  };
+  const query = `${period}&set=1&basis=equal&p=user-bin&p=user-wifi`;
+  for (const n of [37, 38, 42]) {
+    prepare(n);
+    const page = await traced(() => get(fx, P(query), fx.cookie));
+    dbCalls[`화면(하나씩 찾는 id ${n}명)`] = page.calls.length;
+    if (n === 37) ok(page.status === 200 && Boolean(completeFormOf(page.text)) && !completeCardOf(page.text).includes(MSG_BUDGET), `K 하나씩 찾는 id 37명 = 화면에 완료 폼(까닭 줄 없음) (화면 ${page.calls.length} 호출)`);
+    else ok(page.status === 200 && !completeFormOf(page.text) && reasonOf(page.text) === MSG_BUDGET && kpiOf(page.text, "나눌 지출") === `${(n * 1000 + 50000).toLocaleString("en-US")}원` && transferRows(page.text).length > 0, `K 하나씩 찾는 id ${n}명 = 금액·송금은 보이고 완료 폼 대신 ‘${MSG_BUDGET}’ (‘${reasonOf(page.text)}’, 화면 ${page.calls.length} 호출)`);
+  }
+  prepare(43);
+  const tooMany = await get(fx, P(query), fx.cookie);
+  ok(tooMany.status === 200 && !completeFormOf(tooMany.text) && !kpiOf(tooMany.text, "나눌 지출"), "K 하나씩 찾는 id 43명 = 화면도 범위를 줄이라는 안내(장면 대조 — 157 그대로)");
+  for (const [n, expected] of [[38, "err=treasurer_complete_unavailable"], [37, "msg=treasurer_complete_saved"]]) {
+    prepare(n);
+    if (n === 38) fx.env.DB_CALL_BUDGET = "60";
+    const page = await get(fx, P(query), fx.cookie);
+    delete fx.env.DB_CALL_BUDGET;
     const r = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
     dbCalls[`완료(하나씩 찾는 id ${n}명)`] = r.calls.length;
-    ok(Boolean(completeFormOf(page.text)) && locTail(r.location) === expected && r.calls.length <= 50 && historyWrites(r.calls).length === (expected.startsWith("msg=") ? 1 : 0), `K 하나씩 찾는 id ${n}명 = ${expected} (${locTail(r.location)}, 화면 ${page.calls.length}·완료 ${r.calls.length} 호출)`);
-    ok(r.calls.some((c) => c.table === "rpc/accountbook_release_operation"), `K 하나씩 찾는 id ${n}명 = 잠금을 푼다`);
+    ok(Boolean(completeFormOf(page.text)) && locTail(r.location) === expected && r.calls.length <= 50 && historyWrites(r.calls).length === (expected.startsWith("msg=") ? 1 : 0), `K 하나씩 찾는 id ${n}명 = ${expected} (${locTail(r.location)}, 완료 ${r.calls.length} 호출)`);
+    ok(releases(r.calls).length === 1 && lockFree(fx), `K 하나씩 찾는 id ${n}명 = 잠금을 한 번 풀고 잠금이 남지 않는다`);
   }
 })));
 
@@ -691,10 +797,11 @@ await section("M 취소·지우기 — 총무 항목만·상태·달 항목 거�
     const r = await send(fx, HISTORY_POST, f, fx.cookie);
     ok(locTail(r.location) === expected && historyText(fx) === before, `M ${label} = ${expected} (${locTail(r.location)})`);
   }
-  // 같은 id 가 둘(손으로 고친 이력) = 어느 것도 바꾸지 않는다
+  // 같은 id 가 둘(손으로 고친 이력) = 어느 것도 바꾸지 않는다(요청 전에 원문을 잡아 두고 요청 뒤 같은지·쓰기 0 — Codex 처음 검토)
   setRow(fx, HISTORY("house-home"), [month, other, mine, { ...mine }]);
-  const twice = await send(fx, HISTORY_POST, actBody(view.text, mine.id), fx.cookie);
-  ok(locTail(twice.location) === "err=treasurer_history_missing" && historyOf(fx).length === 4, `M 같은 id 둘 = 바꾸지 않음 (${locTail(twice.location)})`);
+  const twiceBefore = historyText(fx);
+  const twice = await traced(() => send(fx, HISTORY_POST, actBody(view.text, mine.id), fx.cookie));
+  ok(locTail(twice.location) === "err=treasurer_history_missing" && historyText(fx) === twiceBefore && !historyWrites(twice.calls).length, `M 같은 id 둘 = 바꾸지 않음·쓰기 0 (${locTail(twice.location)})`);
   setRow(fx, HISTORY("house-home"), before);
   // 잠금 안 역할·스위치
   const binRow = memberRow(fx, "user-bin");
@@ -712,9 +819,13 @@ await section("M 취소·지우기 — 총무 항목만·상태·달 항목 거�
   ok(locTail(busy.location) === "err=treasurer_history_busy" && historyText(fx) === before && busy.events.some((e) => e.kind === "treasurer_history_failed"), `M 잠금 바쁨 = 바꾸지 않음·운영 사건 (${locTail(busy.location)})`);
   eq(errorOf((await get(fx, busy.location, fx.cookie)).text), EXPECTED_158.history_busy, "M 잠금 바쁨 문장");
   freeLock(fx);
+  // 저장 실패 — 503(보낸 뒤 결과를 모름) = ‘결과 모름’, 4xx = ‘바꾸지 못함’(Codex 처음 검토 P2-3)
   fx.db.__fail_next_settings_write = true;
   const failed = await traced(() => send(fx, HISTORY_POST, actBody(view.text, mine.id), fx.cookie));
-  ok(locTail(failed.location) === "err=treasurer_history_failed" && historyText(fx) === before && failed.events.some((e) => e.kind === "treasurer_history_failed" && e.path === HISTORY_POST && e.severity === "warn"), `M 저장 실패 = 실패 알림·운영 사건 (${locTail(failed.location)})`);
+  ok(locTail(failed.location) === "err=treasurer_history_uncertain" && historyText(fx) === before && failed.events.some((e) => e.kind === "treasurer_history_failed" && e.path === HISTORY_POST && e.severity === "warn"), `M 저장 503 = 결과 모름 알림·운영 사건 (${locTail(failed.location)})`);
+  eq(errorOf((await get(fx, failed.location, fx.cookie)).text), "처리 결과를 확인하지 못했어요. 이력을 먼저 확인해 주세요.", "M 결과 모름 문장");
+  const refusedWrite = await failingWith(400, ({ table, method, search }) => table === "accountbook_settings" && method === "PATCH" && search.includes("settlement_history:house-home"), () => traced(() => send(fx, HISTORY_POST, actBody(view.text, mine.id), fx.cookie)));
+  ok(locTail(refusedWrite.location) === "err=treasurer_history_failed" && historyText(fx) === before && historyWrites(refusedWrite.calls).length === 1 && lockFree(fx), `M 저장 4xx = 바꾸지 못함 알림·잠금 풀림 (${locTail(refusedWrite.location)})`);
   // 취소
   const cancel = await traced(() => send(fx, HISTORY_POST, actBody(view.text, mine.id), fx.cookie));
   const cancelledList = historyOf(fx);
@@ -732,9 +843,10 @@ await section("M 취소·지우기 — 총무 항목만·상태·달 항목 거�
   const settle = await get(fx, S(JULY), fx.cookie);
   same(settleRowsOf(settle.text).map((row) => `${row[1]}|${row[2]}`), ["2026-07|총무 정산(취소)", "다른 행사 · 07/04~07/06|총무 정산", "2026-06|동일"], "M 지금 정산 이력 표 = ‘총무 정산(취소)’·행사는 ‘이름 · 기간’");
   ok(!settleTableOf(settle.text).includes("<form") && !settleTableOf(settle.text).includes("<button"), "M 지금 정산 이력 표에는 단추가 없다");
-  const again = await send(fx, HISTORY_POST, (() => { const f = actBody(view.text, mine.id); f.set("action", "cancel"); return f; })(), fx.cookie);
+  // 다시 취소: 요청 전에 원문을 잡아 두고 요청 뒤 같은지·쓰기 0(Codex 처음 검토 — 예전에는 요청 뒤에 잡아 늘 같았다)
   const cancelledText = historyText(fx);
-  ok(locTail(again.location) === "err=treasurer_history_cancel_state" && historyText(fx) === cancelledText, `M 이미 취소한 것 다시 취소 = 거절 (${locTail(again.location)})`);
+  const again = await traced(() => send(fx, HISTORY_POST, (() => { const f = actBody(view.text, mine.id); f.set("action", "cancel"); return f; })(), fx.cookie));
+  ok(locTail(again.location) === "err=treasurer_history_cancel_state" && historyText(fx) === cancelledText && !historyWrites(again.calls).length, `M 이미 취소한 것 다시 취소 = 거절·원문 그대로·쓰기 0 (${locTail(again.location)})`);
   // 지우기
   const del = await traced(() => send(fx, HISTORY_POST, actBody(afterCancel.text, mine.id), fx.cookie));
   ok(locTail(del.location) === "msg=treasurer_history_deleted" && historyWrites(del.calls).length === 1, `M 지우기 (${locTail(del.location)})`);
@@ -798,11 +910,15 @@ await section("N 총무 정산 이력(최근 10건·이름)·겹치는 완료 �
   ok(!notesOf(sep.text).some((text) => text.startsWith("이 기간과")), "N 겹치는 완료 정산이 없으면 알림 없음");
   const jan = await get(fx, P("household_id=house-home&month=2026-01&unit=period&start=2026-01-01&end=2026-01-05"), fx.cookie);
   same(notesOf(jan.text).filter((text) => text.startsWith("이 기간과")), ["이 기간과 겹치는 완료 정산이 있어요: 총무 정산(2025-12-30~2026-01-02)."], "N 해를 넘는 기간 이름 = 날짜 전체");
-  // 12건 → 10건만
+  // 12건 → 표는 최근 10건, 그 앞 2건은 아래 접힌 칸(같은 줄·같은 단추 — Codex 처음 검토 P2-5)
   const many = Array.from({ length: 12 }, (_, i) => treasurerEntry(`t-many-${String(i).padStart(2, "0")}`, { name: `행사${i}`, start: "2026-03-01", end: "2026-03-02", at: `2026-03-${String(10 + i).padStart(2, "0")}T03:00:00.000Z` }));
   setRow(fx, HISTORY("house-home"), many);
-  const tenRows = historyRowsOf((await get(fx, P(JULY), fx.cookie)).text);
-  ok(tenRows.length === 10 && tenRows[0].name.startsWith("행사11") && tenRows[9].name.startsWith("행사2"), `N 이력은 최근 10건 (${tenRows.length}건, ${tenRows[0]?.name} … ${tenRows[9]?.name})`);
+  const manyPage = (await get(fx, P(JULY), fx.cookie)).text;
+  const tenRows = historyRowsOf(manyPage, "recent");
+  ok(tenRows.length === 10 && tenRows[0].name.startsWith("행사11") && tenRows[9].name.startsWith("행사2"), `N 이력 표는 최근 10건 (${tenRows.length}건, ${tenRows[0]?.name} … ${tenRows[9]?.name})`);
+  const olderPart = historyOlderOf(manyPage);
+  same([olderPart?.open, olderPart?.summary, historyRowsOf(manyPage, "older").map((row) => `${row.name}|${row.state}|${row.act}`)], [false, "이전 총무 정산 2건", ["행사1 (03/01~03/02)|완료|cancel", "행사0 (03/01~03/02)|완료|cancel"]], "N 그 앞 2건 = 접힌 칸(기본은 닫힘)·같은 줄·[취소]");
+  ok(historyCardOf(manyPage).includes("<p class=\"tsMuted\">취소한 정산만 지울 수 있어요.</p>") && !historyCardOf(manyPage).includes("최근 10건까지"), "N 이력 안내 = ‘취소한 정산만 지울 수 있어요.’(10건 제한 말 없음)");
   // 방금 완료한 같은 정산은 빼고, 같은 기간의 다른 조건은 알린다
   setRow(fx, HISTORY("house-home"), null);
   const first = await get(fx, P(JULY), fx.cookie);
@@ -811,6 +927,443 @@ await section("N 총무 정산 이력(최근 10건·이름)·겹치는 완료 �
   ok(!notesOf(same1.text).some((text) => text.startsWith("이 기간과")), "N 방금 완료한 같은 조건 = 겹침 알림 없음");
   const share = await get(fx, P(`${JULY}&set=1&basis=share&p=user-bin&p=user-wifi&w_user-bin=2`), fx.cookie);
   same(notesOf(share.text).filter((text) => text.startsWith("이 기간과")), ["이 기간과 겹치는 완료 정산이 있어요: 총무 정산(2026-07)."], "N 같은 달의 다른 조건 = 완료한 총무 정산을 알린다");
+})));
+
+// ── Q Codex 처음 검토 고침 ─────────────────────────────────────────────────────────────
+await section("Q 지문 변이(조건 하나씩)·cv 만 낡은 값·섞은 규칙의 저장 금액·5분 중복", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  // 조건 하나를 바꾸고 원래 지문(미리 본 지문)으로 보낸다 → 바뀜·설정 쓰기 0. 바꾸지 않은 같은 폼은 저장된다(장면 대조 — 그 뒤 이력을 비운다).
+  const variant = async (label, q, edit) => {
+    const page = await get(fx, P(q), fx.cookie);
+    const form = completeFormOf(page.text);
+    const body = completeBody(page.text);
+    const undo = await edit(body);
+    const r = await traced(() => send(fx, COMPLETE_POST, body, fx.cookie));
+    ok(Boolean(form) && locTail(r.location) === "err=treasurer_complete_changed" && !historyWrites(r.calls).length && historyText(fx) === null, `Q 지문 변이 ${label} = 바뀜·쓰기 0 (${locTail(r.location)})`);
+    undo?.();
+    const control = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+    ok(locTail(control.location) === "msg=treasurer_complete_saved" && historyWrites(control.calls).length === 1, `Q 지문 변이 ${label}: 바꾸지 않은 같은 폼은 저장(장면 대조) (${locTail(control.location)})`);
+    setRow(fx, HISTORY("house-home"), null);
+  };
+  const PERIOD = "household_id=house-home&month=2026-07&unit=period&start=2026-07-01&end=2026-07-15";
+  const EVENT = `household_id=house-home&month=2026-07&unit=event&start=2026-07-04&end=2026-07-09&event=${encodeURIComponent("여름 장보기")}&set=1&basis=equal&p=user-bin&p=user-wifi&e=tx-expense-1&e=tx-expense-2&e=tx-expense-3`;
+  await variant("단위(달 → 같은 날짜의 기간)", JULY, (body) => { body.set("unit", "period"); body.set("start", "2026-07-01"); body.set("end", "2026-07-31"); });
+  await variant("기간(끝 날 하루 당김 — 넣는 기록은 같음)", PERIOD, (body) => { body.set("end", "2026-07-14"); });
+  await variant("행사 이름", EVENT, (body) => { body.set("event", "다른 이름"); });
+  await variant("행 날짜(같은 달 안에서 옮김)", JULY, () => {
+    const row = fx.db.transactions.find((item) => item.id === "tx-expense-2");
+    const was = row.transaction_date;
+    row.transaction_date = "2026-07-20";
+    return () => { row.transaction_date = was; };
+  });
+  await variant("고정 금액", `${JULY}&set=1&basis=equal&p=user-bin&p=user-wifi&r_user-bin=fixed&f_user-bin=50000`, (body) => { body.set("f_user-bin", "50001"); });
+  await variant("몫", `${JULY}&set=1&basis=share&p=user-bin&p=user-wifi&w_user-bin=1.5`, (body) => { body.set("w_user-bin", "1.6"); });
+  await variant("규칙(면제 → 나누기)", `${JULY}&set=1&basis=equal&p=user-bin&p=user-wifi&r_user-wifi=exempt`, (body) => { body.delete("r_user-wifi"); });
+  // cv(명단 지문)만 낡은 값: 명단이 달랐던 때 연 화면의 cv 로 바꾸고 다른 칸·지문은 지금 화면 그대로 보낸다 → 바뀜·쓰기 0.
+  const CV_Q = `${JULY}&set=1&basis=equal&p=user-bin&p=user-wifi`;
+  addUser(fx, "user-cv", "잠깐");
+  addMember(fx, "house-home", "user-cv", "member", "2026-07-05T00:00:00.000Z");
+  const staleCv = fieldsOf(completeFormOf((await get(fx, P(CV_Q), fx.cookie)).text)).get("cv");
+  fx.db.household_members = fx.db.household_members.filter((row) => row.user_id !== "user-cv");
+  {
+    const page = await get(fx, P(CV_Q), fx.cookie);
+    const body = completeBody(page.text);
+    const freshCv = body.get("cv");
+    ok(/^[0-9a-f]{16}$/.test(staleCv || "") && /^[0-9a-f]{16}$/.test(freshCv || "") && staleCv !== freshCv, `Q cv: 명단이 달랐던 때의 값과 지금 값이 다르다 (${staleCv} · ${freshCv})`);
+    body.set("cv", staleCv);
+    const r = await traced(() => send(fx, COMPLETE_POST, body, fx.cookie));
+    ok(locTail(r.location) === "err=treasurer_complete_changed" && !historyWrites(r.calls).length && historyText(fx) === null, `Q cv 만 낡은 값(다른 칸·지문은 지금 그대로) = 바뀜·쓰기 0 (${locTail(r.location)})`);
+    const control = await send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie);
+    ok(locTail(control.location) === "msg=treasurer_complete_saved", `Q cv 지금 값 = 저장(장면 대조) (${locTail(control.location)})`);
+    setRow(fx, HISTORY("house-home"), null);
+  }
+  // 고정·면제·소수 몫을 섞은 정상 완료 — 저장된 사람별 낸 금액·부담·차액·규칙·몫과 송금 줄을 계산식(정해진 금액 먼저, 나머지를 몫 비율로 내림, 참여자 순서의
+  // 맨 뒤 나누는 사람이 끝전)으로 검사 안에서 따로 셈해 맞춘다.
+  addUser(fx, "user-k1", "케이일");
+  addUser(fx, "user-k2", "케이이");
+  addMember(fx, "house-home", "user-k1", "member", "2026-07-06T00:00:00.000Z");
+  addMember(fx, "house-home", "user-k2", "member", "2026-07-07T00:00:00.000Z");
+  const k1Spend = addTx(fx, "house-home", "user-k1", "2026-07-12", 33333, "케이 장보기");
+  const mixQ = `${JULY}&set=1&basis=share&p=user-bin&p=user-wifi&p=user-k1&p=user-k2&r_user-bin=fixed&f_user-bin=50000&r_user-wifi=exempt&w_user-k1=1.5&w_user-k2=1.3`;
+  const mixPage = await get(fx, P(mixQ), fx.cookie);
+  const mixSaved = await send(fx, COMPLETE_POST, completeBody(mixPage.text), fx.cookie);
+  const mix = historyOf(fx)[0] || {};
+  ok(locTail(mixSaved.location) === "msg=treasurer_complete_saved", `Q 섞은 규칙 완료 = 저장 (${locTail(mixSaved.location)})`);
+  const julyRows = fx.db.transactions.filter((row) => row.household_id === "house-home" && row.type === "expense" && row.transaction_date.startsWith("2026-07"));
+  const paidOf = (id) => julyRows.filter((row) => row.user_id === id).reduce((sum, row) => sum + row.amount, 0);
+  const total = julyRows.reduce((sum, row) => sum + row.amount, 0);
+  const fixedRule = { "user-bin": 50000 };
+  const exemptRule = new Set(["user-wifi"]);
+  const tenths = { "user-k1": 15, "user-k2": 13 };
+  const joined = Array.isArray(mix.conditions?.participants) ? mix.conditions.participants : [];
+  same([...joined].sort(), ["user-bin", "user-k1", "user-k2", "user-wifi"], "Q 섞은 규칙: 참여자 넷(후보 순서로 저장)");
+  const sharers = joined.filter((id) => !(id in fixedRule) && !exemptRule.has(id));
+  const unitTotal = sharers.reduce((sum, id) => sum + tenths[id], 0);
+  const rest = total - 50000;
+  const shareOf = { "user-bin": 50000, "user-wifi": 0 };
+  let given = 0;
+  sharers.forEach((id, index) => { const value = index === sharers.length - 1 ? rest - given : Math.floor((rest * tenths[id]) / unitTotal); shareOf[id] = value; given += value; });
+  ok((rest * tenths[sharers[0]]) % unitTotal !== 0, "Q 섞은 규칙: 몫 나눗셈이 나누어떨어지지 않는다(끝전 규칙을 본다)");
+  const nameOfId = { "user-bin": "Bin", "user-wifi": "WIFI♥", "user-k1": "케이일", "user-k2": "케이이" };
+  const ruleOfId = (id) => (id in fixedRule ? "fixed" : exemptRule.has(id) ? "exempt" : "share");
+  const expectedShares = joined.map((id) => ({ user_id: id, name: nameOfId[id], paid: paidOf(id), share: shareOf[id], balance: paidOf(id) - shareOf[id], rule: ruleOfId(id), weight: ruleOfId(id) === "share" ? (tenths[id] / 10).toFixed(1) : null }));
+  const byId = (list) => [...list].sort((a, b) => (a.user_id < b.user_id ? -1 : 1));
+  same(byId(mix.shares || []), byId(expectedShares), "Q 섞은 규칙: 사람별 낸 금액·부담·차액·규칙·몫 = 계산식");
+  same([mix.total_expense, mix.fixed_total, mix.participant_count, mix.basis, mix.conditions?.rules, mix.conditions?.weights], [total, 50000, 4, "share", { "user-bin": { t: "fixed", amount: 50000 }, "user-wifi": { t: "exempt" } }, { "user-k1": "1.5", "user-k2": "1.3" }], "Q 섞은 규칙: 합계·정해진 금액·참여자 수·방식·조건(규칙·몫)");
+  const idOfName = new Map((mix.shares || []).map((share) => [share.name, share.user_id]));
+  const net = Object.fromEntries(joined.map((id) => [id, 0]));
+  let wholeAmounts = true;
+  for (const t of mix.transfers || []) {
+    if (!(Number.isInteger(t.amount) && t.amount > 0)) wholeAmounts = false;
+    net[idOfName.get(t.to)] += t.amount;
+    net[idOfName.get(t.from)] -= t.amount;
+  }
+  same(net, Object.fromEntries(joined.map((id) => [id, paidOf(id) - shareOf[id]])), "Q 섞은 규칙: 송금 줄이 사람별 차액을 모두 맞춘다(받는 사람 +·보내는 사람 −)");
+  ok(wholeAmounts && (mix.transfers || []).length > 0 && (mix.transfers || []).length < joined.length, `Q 섞은 규칙: 송금은 양의 원 단위·참여자 수보다 적은 줄 (${(mix.transfers || []).length}줄)`);
+  same((mix.transfers || []).map((t) => `${t.from} → ${t.to} ${t.amount.toLocaleString("en-US")}원`), transferRows(mixPage.text), "Q 섞은 규칙: 저장한 송금 줄 = 화면의 송금 줄");
+  // 5분 중복: 총무 완료 바로 뒤에 지금 정산 화면의 실제 완료 폼(같은 달·같은 합계·같은 메모)을 보낸다 → 두 항목이 다 남는다(총무 항목은 달 정산의 5분 중복에 들지 않는다).
+  setRow(fx, HISTORY("house-home"), null);
+  fx.db.transactions = fx.db.transactions.filter((row) => row.id !== k1Spend);
+  fx.db.household_members = fx.db.household_members.filter((row) => !["user-k1", "user-k2"].includes(row.user_id));
+  const tPage = await get(fx, P(JULY), fx.cookie);
+  const tSaved = await send(fx, COMPLETE_POST, completeBody(tPage.text), fx.cookie);
+  const mSaved = await traced(async () => send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie));
+  const both = historyOf(fx);
+  ok(locTail(tSaved.location) === "msg=treasurer_complete_saved" && locTail(mSaved.location) === "msg=settlement_completed" && historyWrites(mSaved.calls).length === 1, `Q 총무 완료 뒤 지금 달 정산 완료 = 저장 (${locTail(tSaved.location)} · ${locTail(mSaved.location)})`);
+  ok(both.length === 2 && both[0].kind === "treasurer_v229157" && both[1].month === "2026-07" && both[1].mode === "equal" && both[1].total_expense === both[0].total_expense && both[1].note === both[0].note && Date.parse(both[1].completed_at) - Date.parse(both[0].completed_at) < 5 * 60 * 1000, `Q 5분 안·같은 합계·같은 메모라도 두 항목이 다 남는다 (${both.length}건)`);
+  const mAgain = await send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie);
+  ok(locTail(mAgain.location) === "msg=settlement_already_completed" && historyOf(fx).length === 2, `Q 장면 대조: 같은 달 정산을 한 번 더 = 5분 중복으로 막힘 (${locTail(mAgain.location)})`);
+})));
+
+await section("Q 결과 모름(반영 뒤 응답 유실)·늦게 반영된 쓰기·HTTP 200 깨진 본문·겹침(넣기·고치기)", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  const isHistoryWrite = ({ table, method, body, search }) => table === "accountbook_settings" && method !== "GET" && (body.includes("settlement_history:house-home") || search.includes("settlement_history:house-home"));
+  const isHistoryRead = ({ table, method, search }) => table === "accountbook_settings" && method === "GET" && search.includes("key=eq.settlement_history:house-home") && search.includes("updated_at");
+  // 반영 뒤 응답 유실 — 첫 완료(줄 없음 = 넣기)
+  {
+    const page = await get(fx, P(JULY), fx.cookie);
+    const r = await lostAfter(isHistoryWrite, () => traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie)));
+    const list = historyOf(fx);
+    ok(r.fired && locTail(r.location) === "err=treasurer_complete_uncertain" && list.length === 1 && list[0].kind === "treasurer_v229157" && releases(r.calls).length === 1 && lockFree(fx), `Q 반영 뒤 응답 유실(첫 완료 — 넣기) = 결과 모름·이력 1건·잠금 풀림 (${locTail(r.location)}, ${list.length}건)`);
+    const shown = await get(fx, r.location, fx.cookie);
+    ok(errorOf(shown.text) === EXPECTED_158.complete_uncertain && historyRowsOf(shown.text).length === 1, "Q 결과 모름 화면 = 그 문장 + 이력 칸에 반영된 1건");
+    const again = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+    ok(locTail(again.location) === "msg=treasurer_complete_duplicate" && !historyWrites(again.calls).length && historyOf(fx).length === 1, `Q 결과 모름 뒤 같은 폼 = 중복(반영된 것을 알아봄) (${locTail(again.location)})`);
+    // 취소(고치기)의 응답 유실
+    const entry = historyOf(fx)[0];
+    const lost = await lostAfter(isHistoryWrite, () => traced(() => send(fx, HISTORY_POST, actBody(shown.text, entry.id), fx.cookie)));
+    ok(lost.fired && locTail(lost.location) === "err=treasurer_history_uncertain" && historyOf(fx)[0]?.status === "cancelled" && releases(lost.calls).length === 1 && lockFree(fx), `Q 반영 뒤 응답 유실(취소 — 고치기) = 결과 모름·취소는 반영됨·잠금 풀림 (${locTail(lost.location)})`);
+  }
+  // 늦게 반영된 쓰기 1: A(총무 완료)의 고치기를 쥐고 있는 사이 B(지금 달 정산 완료)가 저장된다 → A 가 늦게 반영돼도 읽은 버전이 바뀌어 0줄, B 의 달 항목이 남는다.
+  setRow(fx, HISTORY("house-home"), [monthEntry("2026-06")]);
+  {
+    const page = await get(fx, P(JULY), fx.cookie);
+    const hold = deferFirst(isHistoryWrite);
+    let a;
+    try { a = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie)); } finally { hold.restore(); }
+    ok(hold.held() && locTail(a.location) === "err=treasurer_complete_uncertain" && historyOf(fx).length === 1 && lockFree(fx), `Q A 의 쓰기를 쥠 = A 는 결과 모름·아직 반영 안 됨 (${locTail(a.location)})`);
+    const b = await send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie);
+    const afterB = historyText(fx);
+    ok(locTail(b.location) === "msg=settlement_completed" && historyOf(fx).some((item) => item.month === "2026-07"), `Q B(지금 달 정산 완료) = 저장 (${locTail(b.location)})`);
+    const late = await hold.late();
+    same([late.status, late.body], [200, "[]"], "Q 늦게 반영된 A 의 고치기 = 0줄(읽은 버전이 이미 바뀜)");
+    ok(historyText(fx) === afterB && !historyOf(fx).some((item) => item.kind === "treasurer_v229157"), "Q 늦게 반영된 A 가 B 의 달 항목을 지우지 않는다(이력 = B 뒤 그대로)");
+  }
+  // 늦게 반영된 쓰기 2(환불 연결을 켠 저장 길): A(지금 달 정산 완료)의 고치기를 쥔 사이 B(총무 완료)가 저장된다 → A 는 0줄, B 의 총무 항목이 남는다.
+  setRow(fx, HISTORY("house-home"), [monthEntry("2026-06")]);
+  fx.env.REFUND_LINKS_ENABLED = "1";
+  try {
+    const settle = await get(fx, S(JULY), fx.cookie);
+    const hold = deferFirst(isHistoryWrite);
+    let a;
+    try { a = await traced(() => send(fx, "/my/settlement/save", settleBody(settle.text), fx.cookie)); } finally { hold.restore(); }
+    ok(hold.held() && locTail(a.location) === "err=settlement_save_failed" && historyOf(fx).length === 1 && lockFree(fx), `Q 환불 길 A 의 쓰기를 쥠 = 저장 못 함 안내(그 길의 기존 꼴)·아직 반영 안 됨 (${locTail(a.location)})`);
+    const b = await send(fx, COMPLETE_POST, completeBody((await get(fx, P(JULY), fx.cookie)).text), fx.cookie);
+    const afterB = historyText(fx);
+    ok(locTail(b.location) === "msg=treasurer_complete_saved" && historyOf(fx).some((item) => item.kind === "treasurer_v229157"), `Q B(총무 완료) = 저장 (${locTail(b.location)})`);
+    const late = await hold.late();
+    same([late.status, late.body], [200, "[]"], "Q 늦게 반영된 환불 길 A 의 고치기 = 0줄");
+    ok(historyText(fx) === afterB && !historyOf(fx).some((item) => item.month === "2026-07"), "Q 늦게 반영된 환불 길 A 가 B 의 총무 항목을 지우지 않는다");
+  } finally { delete fx.env.REFUND_LINKS_ENABLED; }
+  // HTTP 200 + 깨진 본문의 이력 읽기(잠금 안 버전 확인 읽기) = 빈 이력으로 보지 않는다 → 쓰기 0·원본 그대로(완료·지금 달 정산·환불 길·취소).
+  setRow(fx, HISTORY("house-home"), [monthEntry("2026-06"), treasurerEntry("t-q-broken")]);
+  const brokenBefore = historyText(fx);
+  const brokenBodies = [
+    ["HTML 글", "<html>잠시 뒤</html>"],
+    ["배열이 아닌 객체", JSON.stringify({ value: "[]", updated_at: "2026-01-01T00:00:00.000001+00:00" })],
+    ["수정 시각 없는 줄", JSON.stringify([{ value: "[]" }])],
+    ["줄 둘", JSON.stringify([{ value: "[]", updated_at: "2026-01-01T00:00:00.000001+00:00" }, { value: "[]", updated_at: "2026-01-01T00:00:00.000002+00:00" }])],
+  ];
+  const brokenPage = await get(fx, P(JULY), fx.cookie);
+  for (const [label, text] of brokenBodies) {
+    const r = await answering(isHistoryRead, () => new Response(text, { status: 200, headers: { "content-type": "application/json" } }), () => traced(() => send(fx, COMPLETE_POST, completeBody(brokenPage.text), fx.cookie)));
+    ok(locTail(r.location) === "err=treasurer_complete_failed" && !historyWrites(r.calls).length && historyText(fx) === brokenBefore && lockFree(fx), `Q 총무 완료: 이력 읽기가 200 + ${label} = 쓰지 않음 (${locTail(r.location)})`);
+  }
+  const objectBody = () => new Response(brokenBodies[1][1], { status: 200, headers: { "content-type": "application/json" } });
+  const brokenCancel = await answering(isHistoryRead, objectBody, () => traced(() => send(fx, HISTORY_POST, actBody(brokenPage.text, "t-q-broken"), fx.cookie)));
+  ok(locTail(brokenCancel.location) === "err=treasurer_history_failed" && !historyWrites(brokenCancel.calls).length && historyText(fx) === brokenBefore, `Q 총무 취소: 이력 읽기가 200 + 객체 = 쓰지 않음 (${locTail(brokenCancel.location)})`);
+  for (const refund of [false, true]) {
+    if (refund) fx.env.REFUND_LINKS_ENABLED = "1";
+    try {
+      const settle = await get(fx, S(JULY), fx.cookie);
+      const r = await answering(isHistoryRead, objectBody, () => traced(() => send(fx, "/my/settlement/save", settleBody(settle.text), fx.cookie)));
+      ok(locTail(r.location) === "err=settlement_save_failed" && !historyWrites(r.calls).length && historyText(fx) === brokenBefore, `Q 지금 달 정산 완료${refund ? "(환불 길)" : ""}: 이력 읽기가 200 + 객체 = 쓰지 않음 (${locTail(r.location)})`);
+    } finally { delete fx.env.REFUND_LINKS_ENABLED; }
+  }
+  // 겹침 — 줄 없는 첫 저장의 넣기가 그사이 생긴 줄과 부딪힘(409·23505) = 덮어쓰지 않고 겹침 안내(총무 완료·지금 달 정산·환불 길).
+  const otherWriter = [monthEntry("2026-05", { tag: "other" })];
+  const insertRace = async (task) => {
+    setRow(fx, HISTORY("house-home"), null);
+    fx.db.__before_settings_write = (items) => { if (items.some((item) => item.key === HISTORY("house-home")) && historyText(fx) === null) setRow(fx, HISTORY("house-home"), otherWriter); };
+    try { return await traced(task); } finally { delete fx.db.__before_settings_write; }
+  };
+  {
+    const page = await get(fx, P(JULY), fx.cookie);
+    const r = await insertRace(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+    ok(locTail(r.location) === "err=treasurer_complete_conflict" && historyText(fx) === JSON.stringify(otherWriter) && historyWrites(r.calls).length === 1 && lockFree(fx), `Q 총무 첫 완료의 넣기가 겹침(409) = 덮어쓰지 않음·겹침 안내 (${locTail(r.location)})`);
+    eq(errorOf((await get(fx, r.location, fx.cookie)).text), EXPECTED_158.complete_conflict, "Q 총무 완료 겹침 문장");
+    const retry = await send(fx, COMPLETE_POST, completeBody((await get(fx, P(JULY), fx.cookie)).text), fx.cookie);
+    ok(locTail(retry.location) === "msg=treasurer_complete_saved" && historyOf(fx).length === 2 && historyOf(fx)[0].month === "2026-05", `Q 다시 열어 완료 = 이번에는 고치기로 저장(두 항목) (${locTail(retry.location)})`);
+  }
+  for (const refund of [false, true]) {
+    if (refund) fx.env.REFUND_LINKS_ENABLED = "1";
+    try {
+      setRow(fx, HISTORY("house-home"), null);
+      const settle = await get(fx, S(JULY), fx.cookie);
+      const r = await insertRace(() => send(fx, "/my/settlement/save", settleBody(settle.text), fx.cookie));
+      ok(locTail(r.location) === "err=settlement_history_conflict" && historyText(fx) === JSON.stringify(otherWriter) && historyWrites(r.calls).length === 1, `Q 지금 달 정산 첫 완료${refund ? "(환불 길)" : ""}의 넣기가 겹침 = 덮어쓰지 않음·겹침 안내 (${locTail(r.location)})`);
+      eq(settleErrorOf((await get(fx, r.location, fx.cookie)).text), SETTLE_CONFLICT, `Q 지금 달 정산${refund ? "(환불 길)" : ""} 겹침 문장`);
+    } finally { delete fx.env.REFUND_LINKS_ENABLED; }
+  }
+  // 겹침 — 읽은 뒤 다른 저장이 줄을 고침(버전이 바뀜) = 고치기 0줄 → 겹침 안내, 다른 저장의 내용이 남는다(총무 완료·취소).
+  const patchRace = async (task) => {
+    let raced = false;
+    fx.db.__before_settings_write = () => { if (!raced) { raced = true; setRow(fx, HISTORY("house-home"), [...historyOf(fx), monthEntry("2026-04", { tag: "race" })]); } };
+    try { return await traced(task); } finally { delete fx.db.__before_settings_write; }
+  };
+  {
+    setRow(fx, HISTORY("house-home"), [monthEntry("2026-05")]);
+    const page = await get(fx, P(JULY), fx.cookie);
+    const r = await patchRace(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+    const list = historyOf(fx);
+    ok(locTail(r.location) === "err=treasurer_complete_conflict" && list.length === 2 && list[1].month === "2026-04" && !list.some((item) => item.kind === "treasurer_v229157") && lockFree(fx), `Q 총무 완료: 읽은 뒤 줄이 바뀜 = 고치지 않음·겹침 안내·다른 저장의 항목이 남는다 (${locTail(r.location)})`);
+    setRow(fx, HISTORY("house-home"), [monthEntry("2026-05"), treasurerEntry("t-q-race")]);
+    const view = await get(fx, P(JULY), fx.cookie);
+    const h = await patchRace(() => send(fx, HISTORY_POST, actBody(view.text, "t-q-race"), fx.cookie));
+    const after = historyOf(fx);
+    ok(locTail(h.location) === "err=treasurer_history_conflict" && after.find((item) => item.id === "t-q-race")?.status === "completed" && after.some((item) => item.month === "2026-04") && lockFree(fx), `Q 총무 취소: 읽은 뒤 줄이 바뀜 = 바꾸지 않음·겹침 안내 (${locTail(h.location)})`);
+    eq(errorOf((await get(fx, h.location, fx.cookie)).text), EXPECTED_158.history_conflict, "Q 총무 취소 겹침 문장");
+  }
+})));
+
+await section("Q 이름 조회 재시도·명단 대체 조회 = 남겨 둔 몫으로 잠금을 한 번 푼다", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  const period = "household_id=house-home&unit=period&month=2026-10&start=2026-10-01&end=2026-10-31";
+  const query = `${period}&set=1&basis=equal&p=user-bin&p=user-wifi`;
+  // 나간 지출자 37명(점이 든 id — 한 사람에 한 호출): 완료 호출이 몫(50)과 같다. 이름 GET 하나가 연결 오류로 다시 보내지면 한 호출이 모자란다.
+  for (let i = 0; i < 37; i += 1) {
+    const id = `dot.retry.${i}`;
+    fx.db.users.push({ id, kakao_user_key: `kakao_login:${id}`, nickname: `다시${i}`, created_at: "2026-01-01T00:00:00.000Z" });
+    addTx(fx, "house-home", id, "2026-10-05", 1000, "점 지출");
+  }
+  addTx(fx, "house-home", "user-bin", "2026-10-06", 50000, "숙소");
+  const page = await get(fx, P(query), fx.cookie);
+  ok(Boolean(completeFormOf(page.text)), "Q 재시도: 37명 화면에 완료 폼(완료 호출 = 몫 50)");
+  const r = await throwingOnce(({ table, method, search }) => table === "users" && method === "GET" && search.includes("dot.retry."), () => traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie)));
+  ok(r.thrown && locTail(r.location) === "err=treasurer_complete_unavailable" && !historyWrites(r.calls).length && historyText(fx) === null, `Q 이름 GET 재시도 = 다시 보내기 전에 막혀 완료하지 못함·쓰기 0 (${locTail(r.location)})`);
+  ok(releases(r.calls).length === 1 && lockFree(fx) && r.calls.length <= 50, `Q 이름 GET 재시도 = 잠금을 한 번 풀고 잠금이 남지 않는다 (풀기 ${releases(r.calls).length}·호출 ${r.calls.length})`);
+  dbCalls["완료(이름 GET 재시도 — 37명)"] = r.calls.length;
+  const fine = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+  ok(locTail(fine.location) === "msg=treasurer_complete_saved" && fine.calls.length === 50 && releases(fine.calls).length === 1 && lockFree(fx), `Q 장면 대조: 재시도가 없으면 50 호출로 저장하고 잠금을 푼다 (${locTail(fine.location)}, ${fine.calls.length})`);
+  setRow(fx, HISTORY("house-home"), null);
+  // 구성원·사용자 결합 조회를 쓸 수 없는 곳: 명단의 사용자 줄을 따로 찾는다(점이 든 id 의 조회 전용 구성원 39명 = 39 호출). 화면은 같은 셈으로 폼 대신 까닭 한 줄,
+  // 몫을 60 으로 올린 화면에서 받은 폼을 몫 50 인 완료로 보내면 명단 조회가 남은 몫을 넘기 전에 막혀 잠금을 한 번 푼다.
+  fx.db.transactions = fx.db.transactions.filter((row) => !row.transaction_date.startsWith("2026-10"));
+  addTx(fx, "house-home", "user-bin", "2026-10-06", 50000, "숙소");
+  for (let i = 0; i < 39; i += 1) {
+    const id = `dot.viewer.${i}`;
+    fx.db.users.push({ id, kakao_user_key: `kakao_login:${id}`, nickname: `보기${i}`, created_at: "2026-01-01T00:00:00.000Z" });
+    addMember(fx, "house-home", id, "viewer", `2026-07-1${i % 10}T00:00:00.000Z`);
+  }
+  const embedMemory = globalThis.__AB_POSTGREST_EMBED_SUPPORT;
+  const embedWas = embedMemory?.household_members_users;
+  if (embedMemory) embedMemory.household_members_users = false;
+  try {
+    const plain = await traced(() => get(fx, P(query), fx.cookie));
+    dbCalls["화면(결합 조회 없음 — 조회 전용 구성원 39명)"] = plain.calls.length;
+    ok(plain.status === 200 && !completeFormOf(plain.text) && completeCardOf(plain.text).includes(EXPECTED_158.complete_hidden_budget) && plain.calls.length <= 50, `Q 결합 조회 없음·구성원 39명 = 화면은 폼 대신 까닭 한 줄 (화면 ${plain.calls.length} 호출)`);
+    fx.env.DB_CALL_BUDGET = "60";
+    const wide = await get(fx, P(query), fx.cookie);
+    delete fx.env.DB_CALL_BUDGET;
+    const r2 = await traced(() => send(fx, COMPLETE_POST, completeBody(wide.text), fx.cookie));
+    dbCalls["완료(결합 조회 없음 — 조회 전용 구성원 39명)"] = r2.calls.length;
+    ok(Boolean(completeFormOf(wide.text)) && locTail(r2.location) === "err=treasurer_complete_unavailable" && !historyWrites(r2.calls).length && historyText(fx) === null, `Q 결합 조회 없음·구성원 39명의 완료 = 완료하지 못함·쓰기 0 (${locTail(r2.location)})`);
+    ok(releases(r2.calls).length === 1 && lockFree(fx) && r2.calls.length <= 50, `Q 결합 조회 없음·구성원 39명 = 잠금을 한 번 풀고 잠금이 남지 않는다 (풀기 ${releases(r2.calls).length}·호출 ${r2.calls.length})`);
+  } finally {
+    if (embedMemory) embedMemory.household_members_users = embedWas;
+    delete fx.env.DB_CALL_BUDGET;
+  }
+})));
+
+await section("Q 엄격한 총무 항목 판정·읽을 수 없는 원소", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  // month 칸이 붙은 총무 꼴(손상 항목 — 환불 잠금은 그 달을 완료로 본다): 취소·지우기 = 달 정산처럼 거절, 이력 칸에 단추 없이 보이고, 겹침 알림·중복 판정에 쓰지 않는다.
+  const first = await get(fx, P(JULY), fx.cookie);
+  const digest = fieldsOf(completeFormOf(first.text)).get("preview_digest");
+  const damaged = { ...treasurerEntry("t-q-month", { unit: "month", start: "2026-07-01", end: "2026-07-31", total: 248600 }), month: "2026-07", rows_digest: digest };
+  const damagedCancelled = { ...treasurerEntry("t-q-month-c", { unit: "month", start: "2026-07-01", end: "2026-07-31", status: "cancelled" }), month: "2026-07" };
+  // 지문이 다른(지금 화면의 것이 아닌) 손상 완료 항목 — 겹침 알림이 엄격한 판정을 쓰는지 본다(위 damaged 는 지금 화면과 지문이 같아 ‘방금 완료한 같은 정산’ 으로도 빠진다).
+  const damagedOther = { ...treasurerEntry("t-q-month-p", { unit: "period", start: "2026-07-10", end: "2026-07-12", at: "2026-08-05T03:00:00.000Z" }), month: "2026-07" };
+  const strictOne = treasurerEntry("t-q-ok", { name: "정상 행사", at: "2026-08-20T03:00:00.000Z" });
+  setRow(fx, HISTORY("house-home"), [damaged, damagedCancelled, damagedOther, strictOne]);
+  eq(R.settlementMonthCompleted([damaged], "2026-07"), true, "Q month 칸이 붙은 총무 꼴 = 환불 잠금이 그 달을 완료로 본다(그래서 바꾸면 안 된다)");
+  const view = await get(fx, P(JULY), fx.cookie);
+  same(historyRowsOf(view.text).map((row) => `${row.name}|${row.state}|${row.act}`), ["정상 행사 (07/04~07/06)|완료|cancel", "07/10~07/12|완료|", "2026-07|취소됨|", "2026-07|완료|"], "Q 엄격한 판정 밖 총무 꼴 = 이력 칸에 단추 없이 보인다(정상 항목만 단추)");
+  same(notesOf(view.text).filter((text) => text.startsWith("이 기간과")), ["이 기간과 겹치는 완료 정산이 있어요: 총무 정산 ‘정상 행사’(07/04~07/06)."], "Q 엄격한 판정 밖 총무 꼴 = 겹침 알림에 들지 않는다(정상 항목만)");
+  ok(Boolean(completeFormOf(view.text)), "Q 엄격한 판정 밖 총무 꼴이 있어도 완료 폼은 그대로");
+  const before = historyText(fx);
+  for (const [label, entryId, action] of [["완료 상태 취소", "t-q-month", "cancel"], ["취소 상태 지우기", "t-q-month-c", "delete"]]) {
+    const body = actBody(view.text, "t-q-ok");
+    body.set("entry", entryId);
+    body.set("action", action);
+    const r = await traced(() => send(fx, HISTORY_POST, body, fx.cookie));
+    ok(locTail(r.location) === "err=treasurer_history_month" && !historyWrites(r.calls).length && historyText(fx) === before, `Q month 칸이 붙은 총무 꼴 ${label} = 거절·쓰기 0 (${locTail(r.location)})`);
+  }
+  const dupCheck = await traced(() => send(fx, COMPLETE_POST, completeBody(view.text), fx.cookie));
+  ok(locTail(dupCheck.location) === "msg=treasurer_complete_saved" && historyOf(fx).length === 5, `Q 같은 지문의 손상 항목은 중복 판정에 쓰지 않는다(정상 완료가 저장됨) (${locTail(dupCheck.location)})`);
+  // 읽을 수 없는 원소(지금 달 정산 항목·완료 달 표식·엄격한 총무 항목이 아닌 것)가 섞인 이력 = 총무 완료·취소·지우기 모두 쓰지 않는다(원본 그대로·안내).
+  const odd = [
+    ["null", null], ["숫자", 7], ["글", "줄"], ["배열", [1]], ["다른 객체", { foo: 1 }],
+    ["month 없는 다른 판 총무 꼴", { ...treasurerEntry("t-q-v2"), treasurer_schema: 2 }],
+    ["month 없는 총무 꼴(상태 모름)", { ...treasurerEntry("t-q-st"), status: "paused" }],
+    ["month 꼴이 틀린 달 항목", { ...monthEntry("2026-06"), month: "2026-6" }],
+  ];
+  for (const [label, item] of odd) {
+    setRow(fx, HISTORY("house-home"), [monthEntry("2026-06"), item, strictOne, { ...treasurerEntry("t-q-gone", { status: "cancelled", at: "2026-08-21T03:00:00.000Z" }) }]);
+    const oddBefore = historyText(fx);
+    const page = await get(fx, P(JULY), fx.cookie);
+    const c = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+    const cancel = await traced(() => send(fx, HISTORY_POST, actBody(page.text, "t-q-ok"), fx.cookie));
+    const del = await traced(() => send(fx, HISTORY_POST, actBody(page.text, "t-q-gone"), fx.cookie));
+    ok(locTail(c.location) === "err=treasurer_complete_unrecognized" && locTail(cancel.location) === "err=treasurer_history_unrecognized" && locTail(del.location) === "err=treasurer_history_unrecognized"
+      && ![c, cancel, del].some((r) => historyWrites(r.calls).length) && historyText(fx) === oddBefore && lockFree(fx), `Q 읽을 수 없는 원소(${label}) = 완료·취소·지우기 쓰지 않음·원본 그대로 (${locTail(c.location)} · ${locTail(cancel.location)} · ${locTail(del.location)})`);
+    if (label === "null") {
+      eq(errorOf((await get(fx, c.location, fx.cookie)).text), EXPECTED_158.complete_unrecognized, "Q 완료 — 읽을 수 없는 원소 문장");
+      eq(errorOf((await get(fx, cancel.location, fx.cookie)).text), EXPECTED_158.history_unrecognized, "Q 취소·지우기 — 읽을 수 없는 원소 문장");
+      // 지금 달 정산 완료의 동작은 그대로(원소 확인 없음 — 버전 확인만 더함): 같은 이력에서 저장된다.
+      const m = await send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie);
+      ok(locTail(m.location) === "msg=settlement_completed" && historyOf(fx).length === 5 && historyOf(fx)[1] === null, `Q 지금 달 정산 완료는 그대로(읽을 수 없는 원소가 있어도 저장) (${locTail(m.location)})`);
+    }
+  }
+  // 장면 대조: 알아보는 원소만이면 완료·취소·지우기가 된다.
+  setRow(fx, HISTORY("house-home"), [monthEntry("2026-06"), { kind: "settlement_month_completed", month: "2025-01", status: "completed" }, strictOne, treasurerEntry("t-q-gone", { status: "cancelled", at: "2026-08-21T03:00:00.000Z" })]);
+  const fine = await get(fx, P(JULY), fx.cookie);
+  const fc = await send(fx, COMPLETE_POST, completeBody(fine.text), fx.cookie);
+  const fcancel = await send(fx, HISTORY_POST, actBody(fine.text, "t-q-ok"), fx.cookie);
+  const fdel = await send(fx, HISTORY_POST, actBody(fine.text, "t-q-gone"), fx.cookie);
+  same([locTail(fc.location), locTail(fcancel.location), locTail(fdel.location)], ["msg=treasurer_complete_saved", "msg=treasurer_history_cancelled", "msg=treasurer_history_deleted"], "Q 장면 대조: 달 항목·완료 달 표식·엄격한 총무 항목만이면 완료·취소·지우기가 된다");
+})));
+
+await section("Q 32 KB 경계(취소 칸 자리)·큰 항목 30건", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  // 완료할 때의 상한 = 32 KB − 취소 칸 자리(사용자 id 의 가장 긴 꼴 160자 × UTF-8 3바이트와 ISO 시각 24자의 두 칸) — 검사 안에서 따로 셈한다.
+  const ROOM = Buffer.byteLength(`,"cancelled_by":${JSON.stringify("가".repeat(160))},"cancelled_at":"2026-01-01T00:00:00.000Z"`, "utf8");
+  const CAP = 32768 - ROOM;
+  const bytesOf = (item) => Buffer.byteLength(JSON.stringify(item), "utf8");
+  const period = "household_id=house-home&unit=period&month=2026-10&start=2026-10-01&end=2026-10-31";
+  for (let i = 0; i < 120; i += 1) {
+    const id = `qcap-${String(i).padStart(4, "0")}`;
+    fx.db.users.push({ id, kakao_user_key: `kakao_login:${id}`, nickname: `${"길".repeat(13)}${i}`, created_at: "2026-01-01T00:00:00.000Z" });
+    addTx(fx, "house-home", id, "2026-10-05", 1000, "나간 사람 지출");
+  }
+  addTx(fx, "house-home", "user-bin", "2026-10-06", 50000, "숙소");
+  const query = `${period}&set=1&basis=equal&p=user-bin&p=user-wifi`;
+  const page = await get(fx, P(query), fx.cookie);
+  // 메모로 항목 크기를 1바이트 단위로 맞춘다(한글 3바이트·é 2바이트·a 1바이트, 160 단위 안).
+  const noteOf = (bytes) => { const x = Math.floor(bytes / 3); const r = bytes % 3; return `${"가".repeat(x)}${r === 1 ? "a" : r === 2 ? "é" : ""}`; };
+  const probe = await send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie);
+  const s0 = bytesOf(historyOf(fx)[0] || {});
+  ok(locTail(probe.location) === "msg=treasurer_complete_saved" && s0 < CAP && CAP - s0 <= 479, `Q 경계: 메모 없는 항목 ${s0} 바이트 — 메모로 상한 ${CAP} 까지 맞출 수 있다 (취소 칸 자리 ${ROOM})`);
+  setRow(fx, HISTORY("house-home"), null);
+  const over = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text, { note: noteOf(CAP - s0 + 1) }), fx.cookie));
+  ok(locTail(over.location) === "err=treasurer_complete_too_large" && !historyWrites(over.calls).length && historyText(fx) === null, `Q 경계: 상한 + 1 바이트(${CAP + 1}) = 거절·쓰기 0 (${locTail(over.location)})`);
+  const exact = await send(fx, COMPLETE_POST, completeBody(page.text, { note: noteOf(CAP - s0) }), fx.cookie);
+  const edge = historyOf(fx)[0] || {};
+  ok(locTail(exact.location) === "msg=treasurer_complete_saved" && bytesOf(edge) === CAP && edge.note.length <= 160, `Q 경계: 상한 그대로(${CAP}) = 저장 (${locTail(exact.location)}, ${bytesOf(edge)} 바이트·메모 ${edge.note?.length} 단위)`);
+  // 상한 경계의 항목을 가장 긴 id(160자)의 관리자가 취소한다 → 취소 칸이 붙어도 32 KB 안(딱 32,768). 취소는 크기로 거절하지 않는다.
+  const LONG = "가".repeat(160);
+  addUser(fx, LONG, "긴아이디");
+  addMember(fx, "house-home", LONG, "admin");
+  const longCookie = await fx.cookieFor(LONG);
+  // 구성원이 늘어 명단·후보가 바뀌었다 — 아래 새 완료는 다시 연 화면의 폼으로 보낸다(항목 크기는 같다: 그 관리자는 참여자·지출자가 아니다).
+  const pageAfter = await get(fx, P(query), fx.cookie);
+  const longView = await get(fx, P(query), longCookie);
+  const cancel = await send(fx, HISTORY_POST, actBody(longView.text, edge.id), longCookie);
+  const cancelled = historyOf(fx).find((item) => item.id === edge.id) || {};
+  ok(locTail(cancel.location) === "msg=treasurer_history_cancelled" && cancelled.cancelled_by === LONG && bytesOf(cancelled) <= 32768, `Q 경계 항목을 가장 긴 id 로 취소 = 32 KB 안 (${locTail(cancel.location)}, ${bytesOf(cancelled)} 바이트)`);
+  eq(bytesOf(cancelled), 32768, "Q 취소 칸 자리는 가장 긴 꼴에 딱 맞는다(32,768 바이트)");
+  // 큰 항목 30건(모두 상한 근처) — 이력 칸에서 모두 닿고(최근 10건 + 접힌 칸 20건, 단추 포함), 가장 오래된 것을 취소해도 32 KB 안, 새 완료(31번째)는 30건으로
+  // 자르며 잘려 나간 총무 항목은 완료 달 표식을 남기지 않는다.
+  const big = Array.from({ length: 30 }, (_, i) => ({ ...edge, status: "completed", cancelled_by: undefined, cancelled_at: undefined, id: `00000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`, rows_digest: `${String(i).padStart(2, "0")}${"b".repeat(30)}`, completed_at: `2026-09-${String(1 + i).padStart(2, "0")}T03:00:00.000Z` }))
+    .map((item) => JSON.parse(JSON.stringify(item)));
+  ok(big.every((item) => bytesOf(item) <= CAP + 1), `Q 큰 항목 30건 = 하나하나가 상한 근처 (${Math.min(...big.map(bytesOf))}~${Math.max(...big.map(bytesOf))} 바이트)`);
+  setRow(fx, HISTORY("house-home"), big);
+  const bigView = await get(fx, P(query), longCookie);
+  const recent = historyRowsOf(bigView.text, "recent");
+  const older = historyRowsOf(bigView.text, "older");
+  ok(recent.length === 10 && older.length === 20 && [...recent, ...older].every((row) => row.act === "cancel") && historyOlderOf(bigView.text)?.summary === "이전 총무 정산 20건", `Q 큰 항목 30건 = 표 10건 + 접힌 칸 20건, 모두 [취소] (${recent.length}·${older.length})`);
+  const oldest = big[0].id;
+  const cancelOld = await send(fx, HISTORY_POST, actBody(bigView.text, oldest), longCookie);
+  const oldCancelled = historyOf(fx).find((item) => item.id === oldest) || {};
+  ok(locTail(cancelOld.location) === "msg=treasurer_history_cancelled" && oldCancelled.status === "cancelled" && bytesOf(oldCancelled) <= 32768, `Q 큰 항목 30건: 접힌 칸의 가장 오래된 것 취소 = 32 KB 안 (${bytesOf(oldCancelled)} 바이트)`);
+  const added = await send(fx, COMPLETE_POST, completeBody(pageAfter.text, { note: noteOf(CAP - s0) }), fx.cookie);
+  const after = historyOf(fx);
+  ok(locTail(added.location) === "msg=treasurer_complete_saved" && after.length === 30 && !after.some((item) => item.id === oldest) && !after.some((item) => item.kind === "settlement_month_completed") && after.every((item) => bytesOf(item) <= 32768) && bytesOf(after[29]) === CAP, `Q 큰 항목 30건 + 새 완료 = 30건으로 자름(가장 오래된 총무 항목이 표식 없이 빠짐)·모두 32 KB 안 (${locTail(added.location)}, ${after.length}건)`);
+})));
+
+await section("Q 11번째 이후 총무 항목 — 접힌 칸에서 취소·중복 안내가 그 항목을 알아보게", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  const page = await get(fx, P(JULY), fx.cookie);
+  const digest = fieldsOf(completeFormOf(page.text)).get("preview_digest");
+  // 가장 오래된(11번째) 총무 항목이 지금 화면과 같은 지문의 완료 상태다 — 새 완료를 중복으로 막는다.
+  const eleven = [
+    treasurerEntry("t-q11-old", { unit: "month", start: "2026-07-01", end: "2026-07-31", digest, total: 248600, at: "2026-08-01T03:00:00.000Z" }),
+    ...Array.from({ length: 10 }, (_, i) => treasurerEntry(`t-q11-${String(i).padStart(2, "0")}`, { name: `행사${i}`, start: "2026-03-01", end: "2026-03-02", at: `2026-08-${String(10 + i).padStart(2, "0")}T03:00:00.000Z` })),
+  ];
+  setRow(fx, HISTORY("house-home"), eleven);
+  const dup = await traced(() => send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie));
+  ok(locTail(dup.location) === "msg=treasurer_complete_duplicate" && !historyWrites(dup.calls).length, `Q 11번째 항목과 같은 조건 = 중복 (${locTail(dup.location)})`);
+  const back = await get(fx, dup.location, fx.cookie);
+  eq(okOf(back.text), `${EXPECTED_158.complete_duplicate} 이미 있는 정산: ‘2026-07’ · 완료일 2026-08-01.`, "Q 중복 안내 = 이미 있는 그 정산의 기간·이름·완료일");
+  const olderPart = historyOlderOf(back.text);
+  ok(olderPart?.open === true && historyRowsOf(back.text, "older").some((row) => row.name === "2026-07" && row.act === "cancel"), "Q 그 항목이 접힌 칸에 있으면 칸을 펼쳐 보이고 [취소] 가 있다");
+  ok(historyOlderOf((await get(fx, P(JULY), fx.cookie)).text)?.open === false, "Q 그냥 연 화면의 접힌 칸은 닫혀 있다");
+  const cancel = await send(fx, HISTORY_POST, actBody(back.text, "t-q11-old"), fx.cookie);
+  ok(locTail(cancel.location) === "msg=treasurer_history_cancelled" && historyOf(fx).find((item) => item.id === "t-q11-old")?.status === "cancelled", `Q 11번째 항목 취소 = 된다 (${locTail(cancel.location)})`);
+  const saved = await send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie);
+  ok(locTail(saved.location) === "msg=treasurer_complete_saved" && historyOf(fx).length === 12, `Q 취소한 뒤 같은 조건 = 저장 (${locTail(saved.location)})`);
+  // 최근 10건 안의 같은 지문이면 칸을 펼치지 않는다(이미 보인다).
+  const again = await send(fx, COMPLETE_POST, completeBody(page.text), fx.cookie);
+  const againView = await get(fx, again.location, fx.cookie);
+  ok(locTail(again.location) === "msg=treasurer_complete_duplicate" && okOf(againView.text).startsWith(`${EXPECTED_158.complete_duplicate} 이미 있는 정산: ‘2026-07’ · 완료일 `) && historyOlderOf(againView.text)?.open === false, "Q 최근 10건 안의 같은 정산 = 안내만(접힌 칸은 닫힌 채)");
+})));
+
+await section("Q 메모 = UTF-16 160 단위(브라우저 maxlength 와 같음)·대리 쌍은 가르지 않음", () => withClock("2026-11-20", () => fixture(async (fx) => {
+  setRow(fx, SWITCH("house-home"), ON_ROW());
+  const page = await get(fx, P(JULY), fx.cookie);
+  ok(completeFormOf(page.text).includes('name="note" maxlength="160"'), "Q 메모 칸 maxlength 160(UTF-16 단위)");
+  for (const [label, note, expected] of [
+    ["😀 100개(200 단위)", "😀".repeat(100), "😀".repeat(80)],
+    ["a + 😀 100개(160번째 단위가 쌍의 앞 반)", `a${"😀".repeat(100)}`, `a${"😀".repeat(79)}`],
+    ["한글 159 + 😀(161 단위)", `${"가".repeat(159)}😀`, "가".repeat(159)],
+    ["😀 80개(딱 160 단위)", "😀".repeat(80), "😀".repeat(80)],
+    ["앞뒤 공백 + 한글 170", `  ${"메".repeat(170)}  `, "메".repeat(160)],
+  ]) {
+    setRow(fx, HISTORY("house-home"), null);
+    const r = await send(fx, COMPLETE_POST, completeBody(page.text, { note }), fx.cookie);
+    const saved = historyOf(fx)[0]?.note ?? null;
+    ok(locTail(r.location) === "msg=treasurer_complete_saved" && saved === expected && saved.length <= 160 && !/[\ud800-\udbff]$/.test(saved), `Q 메모 ${label} = ${expected.length} 단위 (${saved?.length} 단위)`);
+  }
 })));
 
 // ── P 문장·그대로 ───────────────────────────────────────────────────────────────────
