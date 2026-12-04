@@ -109,6 +109,9 @@ import {
   handleSettlementHistorySaveV22979, refundLinksReadiness,
 } from "../features/settlement-refund-links.js";
 import {
+  handleTreasurerDefaultsPostV229157, handleTreasurerSettlementPageV229157,
+} from "../features/treasurer-settlement-v229157.js";
+import {
   handleKakaoStabilityGuidePage, handleNluFailuresCsv, handleNluOpsJson, handleNluOpsPage,
   handleOpenBuilderGuidePage, handleOpenBuilderReportPage, handleSkillOpsPage,
   handleWelcomeLinkGuidePage,
@@ -1482,6 +1485,14 @@ const ACCOUNTBOOK_WORKER = {
       }
       if ((url.pathname === "/settlement-summary" || url.pathname === "/split-summary" || url.pathname === "/meeting-settlement") && request.method === "GET") {
         return safeHtmlRoute(request, url, async () => handleSettlementSummaryPage(request, env, url), "모임 정산 요약");
+      }
+
+      // V22.9.157 총무 정산: 운영자가 켠 가계부만 열린다(꺼짐 = 지금 정산 화면으로). 기본값 저장은 소유자·관리자(features/treasurer-settlement-v229157.js).
+      if (url.pathname === "/settlement-summary/treasurer" && request.method === "GET") {
+        return safeHtmlRoute(request, url, async () => handleTreasurerSettlementPageV229157(request, env, url), "총무 정산");
+      }
+      if (url.pathname === "/my/settlement/treasurer-defaults" && request.method === "POST") {
+        return await handleTreasurerDefaultsPostV229157(request, env);
       }
 
       if (url.pathname === "/my/settlement/save" && request.method === "POST") {

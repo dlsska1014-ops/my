@@ -193,6 +193,8 @@ function normalizeUserFacingUi(html = "") {
   if (source.includes(" · 가계부 전환·관리</title>")) bodyClasses.push("abPageHouseholds");
   if (source.includes(" · 참여자·초대</title>")) bodyClasses.push("abPageMembers");
   if (source.includes(" · 고급 정산</title>")) bodyClasses.push("abPageSettlement");
+  // V22.9.157 총무 정산 화면도 정산 화면의 어두운 테마 규칙(assets/accountbook-shell-css.js body.abPageSettlement)을 같이 쓴다.
+  if (source.includes(" · 총무 정산</title>")) bodyClasses.push("abPageSettlement");
   if (source.includes(" · 설정</title>") && source.includes('action="/my/settings"')) bodyClasses.push("abPageSettings");
   if (source.includes("<title>전체 메뉴</title>")) bodyClasses.push("abPageMenu");
   if (source.includes(" · 시작</title>") && source.includes('action="/my/local-login"')) bodyClasses.push("abPageLogin");

@@ -348,6 +348,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
       ["/admin/households/remove-member", { household_id: OWN1.id, user_id: B, return_to: `/admin/households/${OWN1.id}` }],
       ["/admin/households/delete", { household_id: OWN1.id, confirm_name: NAME(1800) }],
       ["/admin/households/clear-logs", { household_id: GONE_LOGS }],
+      // V22.9.157 총무 기능 켜기(처리되면 처리 기록 줄이 생긴다 — 아래 snapshot 이 잡는다).
+      ["/admin/households/treasurer", { household_id: OWN1.id, turn: "on" }],
     ];
     // 사이트 공통 확인은 들이지만 관리 화면은 막아야 하는 머리 조합(같은 출처라는 적극적 증거가 없다).
     const weak = [

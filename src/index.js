@@ -3781,6 +3781,14 @@ const ACCOUNTBOOK_WORKER = {
         return safeHtmlRoute(request, url, async () => handleSettlementSummaryPage(request, env, url), "모임 정산 요약");
       }
 
+      // V22.9.157 총무 정산: 운영자가 켠 가계부만 열린다(꺼짐 = 지금 정산 화면으로). 기본값 저장은 소유자·관리자(features/treasurer-settlement-v229157.js).
+      if (url.pathname === "/settlement-summary/treasurer" && request.method === "GET") {
+        return safeHtmlRoute(request, url, async () => handleTreasurerSettlementPageV229157(request, env, url), "총무 정산");
+      }
+      if (url.pathname === "/my/settlement/treasurer-defaults" && request.method === "POST") {
+        return await handleTreasurerDefaultsPostV229157(request, env);
+      }
+
       if (url.pathname === "/my/settlement/save" && request.method === "POST") {
         // V22.9.79 D-5: 환불 연결 플래그가 켜지면 연결한 환불을 뺀 정산을 완료 이력에 남긴다(꺼지면 예전 처리 그대로).
         if (refundLinksEnabled(env)) return await handleSettlementHistorySaveV22979(request, env);
@@ -15186,6 +15194,8 @@ function normalizeUserFacingUi(html = "") {
   if (source.includes(" · 가계부 전환·관리</title>")) bodyClasses.push("abPageHouseholds");
   if (source.includes(" · 참여자·초대</title>")) bodyClasses.push("abPageMembers");
   if (source.includes(" · 고급 정산</title>")) bodyClasses.push("abPageSettlement");
+  // V22.9.157 총무 정산 화면도 정산 화면의 어두운 테마 규칙(assets/accountbook-shell-css.js body.abPageSettlement)을 같이 쓴다.
+  if (source.includes(" · 총무 정산</title>")) bodyClasses.push("abPageSettlement");
   if (source.includes(" · 설정</title>") && source.includes('action="/my/settings"')) bodyClasses.push("abPageSettings");
   if (source.includes("<title>전체 메뉴</title>")) bodyClasses.push("abPageMenu");
   if (source.includes(" · 시작</title>") && source.includes('action="/my/local-login"')) bodyClasses.push("abPageLogin");
@@ -28792,7 +28802,10 @@ async function handleSettlementSummaryPage(request, env, url) {
   const selected = access.selected;
   // V22.9.79 D-5: 환불 연결 플래그가 켜지면 같은 달 환급 행까지 한 번에 읽어 연결을 붙인다. 정산 계산·지문·설정에는 지출 행만 쓴다.
   const refundLinksOn = refundLinksEnabled(env);
-  const [members, monthRows, historyValue] = await Promise.all([fetchHouseholdMembers(env, selected.id), fetchAdminRows(env, { month, householdId: selected.id, type: refundLinksOn ? "all" : "expense" }), getSettingValue(env, settlementHistoryKey(selected.id))]);
+  // V22.9.157 총무 정산: 운영자가 관리 화면에서 켠 가계부만 머리 아래에 ‘총무 정산’ 카드를 둔다(features/treasurer-settlement-v229157.js — 못 읽으면 꺼짐).
+  // 꺼진 가계부는 카드 자리가 빈 글이라 응답이 예전과 바이트까지 같다(스위치 읽기 한 번만 는다).
+  const [members, monthRows, historyValue, treasurerOn] = await Promise.all([fetchHouseholdMembers(env, selected.id), fetchAdminRows(env, { month, householdId: selected.id, type: refundLinksOn ? "all" : "expense" }), getSettingValue(env, settlementHistoryKey(selected.id)), treasurerEnabledV229157(env, selected.id)]);
+  const treasurerCard = treasurerOn ? treasurerEntryCardV229157({ householdId: selected.id, month }) : "";
   const rows = refundLinksOn ? monthRows.filter((row) => row.type === "expense") : monthRows;
   const refundState = refundLinksOn ? await loadRefundLinkMonthState(env, { householdId: selected.id, monthRows, withExpenses: true }) : null;
   const mode = ["equal", "ratio", "headcount", "item"].includes(String(url.searchParams.get("mode") || "")) ? String(url.searchParams.get("mode")) : "equal";
@@ -28831,7 +28844,7 @@ async function handleSettlementSummaryPage(request, env, url) {
     : settlementError
       ? `<div class="error">정산 상태를 저장하지 못했습니다. 확인 체크와 관리 권한을 확인해 주세요.</div>`
       : "";
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 고급 정산</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.filters{display:grid;grid-template-columns:1fr 150px 160px 100px;gap:8px}.filters select,.filters input,.filters button,.weight input{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.filters button,button{background:#111827;color:#fff;border:0;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.weightGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}.weight{display:grid;gap:5px;border:1px solid #e5e7eb;border-radius:16px;padding:11px}.weight span{font-weight:1000}.weight small{color:#64748b}.itemGrid{display:grid;gap:9px;margin:10px 0}.itemSplit{border:1px solid #e5e7eb;border-radius:17px;padding:13px}.itemSplit span{display:block;color:#64748b;font-size:12px;margin-top:4px}.checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.checks label{background:#f8fafc;border-radius:999px;padding:7px 10px;font-size:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 12px;text-decoration:none;color:#fff!important;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.muted{color:#64748b;line-height:1.6}.complete{display:grid;gap:8px}.complete input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit}@media(max-width:760px){.wrap{padding:12px}.filters{grid-template-columns:1fr}.btn,button{width:100%;margin:4px 0}.checks{display:grid}.hero h1{font-size:25px}}</style></head><body>${renderUnifiedNav("settlement", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, access.households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${message}${error}${refundParts?.flashHtml || ""}<section class="hero"><h1>고급 정산</h1><p>${escapeHtml(selected.name || "가계부")} · 동일, 비율, 인원수, 품목별 참여자 중 실제 모임 규칙에 맞는 방식을 선택하세요.</p><form class="filters" method="get" action="/settlement-summary"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="mode" aria-label="정산 방식">${modeOptions}</select><button type="submit">조회</button></form></section><section class="card"><h2>${escapeHtml(modeLabel)} 설정</h2><p class="abLinkRow">${refundLink}</p><p class="note">${refundNotice}</p>${renderSettlementConfig({ mode, members, rows, weights, itemParticipants, month, householdId: selected.id, people: model.people })}</section>${refundParts?.sectionHtml || ""}<section class="grid"><div class="metric"><span>정산 대상 지출</span><b>${numberWithCommas(model.totalExpense)}원</b></div><div class="metric"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric"><span>평균 부담</span><b>${numberWithCommas(model.share)}원</b></div><div class="metric"><span>지출 건수</span><b>${numberWithCommas(model.itemCount)}건</b></div><div class="metric"><span>최소 송금 제안</span><b>${numberWithCommas(model.transfers.length)}건</b></div>${refundParts?.metricHtml || ""}</section>${model.unknownPaid ? `<section class="card"><div class="error">지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했습니다. 기록 화면에서 지출자를 지정한 뒤 다시 계산하세요.</div></section>` : ""}<section class="card"><h2>참여자별 정산</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th></tr></thead><tbody>${renderSettlementRows(model)}</tbody></table></div></section><section class="card"><h2>송금 횟수를 줄인 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(model.transfers)}</tbody></table></div><p class="muted">받을 금액과 보낼 금액을 큰 순서로 맞춰 불필요한 교차 송금을 줄였습니다. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section><section class="card"><h2>공유 문구</h2><div class="copy" id="settlementCopy">${escapeHtml(selected.name || "가계부")} ${escapeHtml(month)} 정산<br/>${refundNotice}<br/>방식: ${escapeHtml(modeLabel)}<br/>총 지출: ${numberWithCommas(model.totalExpense)}원<br/>참여자: ${numberWithCommas(model.participantCount)}명<br/><br/>${escapeHtml(transferText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copySettlement">문구 복사</button><a class="btn light" href="/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}#quick">기록 추가</a></p></section><section class="card"><h2>정산 완료·이력</h2><p class="note">${refundNotice} 완료 이력은 저장 당시 일반 정산 결과입니다. 과거 이력은 다시 계산하거나 변경하지 않습니다.</p>${canComplete ? `<form class="complete" method="post" action="/my/settlement/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>${completionHidden}<input type="text" name="note" placeholder="예: 7월 여행 정산 완료" maxlength="160"/><label><input type="checkbox" name="confirmed" value="yes" required/> ${refundParts?.confirmText || "참여자와 환급 미리보기 계산이 포함되지 않은 금액을 확인했고 완료 이력으로 저장합니다."}</label><button type="submit">정산 완료로 저장</button></form>` : `<p class="note">소유자·관리자가 완료 상태를 저장할 수 있습니다.</p>`}${renderSettlementHistory(history)}</section><section class="card"><h2>공동 생활비·정산 참고 계산표</h2><p class="note">소득·이용량·합의 비율 비교나 중도 입퇴거 일할 계산이 필요할 때 공개 계산표에서 바로 비교할 수 있습니다.</p><p><a class="btn light" href="/shared-living-cost-rules">공동 생활비 4가지 분담 계산표</a><a class="btn light" href="/roommate-shared-ledger">중도 입퇴거 일할 계산표</a><a class="btn light" href="/group-accountbook">공동 가계부·모임 정산 가이드</a></p></section></main><script>(function(){var b=document.getElementById('copySettlement'),box=document.getElementById('settlementCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 고급 정산</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.filters{display:grid;grid-template-columns:1fr 150px 160px 100px;gap:8px}.filters select,.filters input,.filters button,.weight input{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.filters button,button{background:#111827;color:#fff;border:0;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.weightGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}.weight{display:grid;gap:5px;border:1px solid #e5e7eb;border-radius:16px;padding:11px}.weight span{font-weight:1000}.weight small{color:#64748b}.itemGrid{display:grid;gap:9px;margin:10px 0}.itemSplit{border:1px solid #e5e7eb;border-radius:17px;padding:13px}.itemSplit span{display:block;color:#64748b;font-size:12px;margin-top:4px}.checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.checks label{background:#f8fafc;border-radius:999px;padding:7px 10px;font-size:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 12px;text-decoration:none;color:#fff!important;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.muted{color:#64748b;line-height:1.6}.complete{display:grid;gap:8px}.complete input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit}@media(max-width:760px){.wrap{padding:12px}.filters{grid-template-columns:1fr}.btn,button{width:100%;margin:4px 0}.checks{display:grid}.hero h1{font-size:25px}}</style></head><body>${renderUnifiedNav("settlement", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, access.households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${message}${error}${refundParts?.flashHtml || ""}<section class="hero"><h1>고급 정산</h1><p>${escapeHtml(selected.name || "가계부")} · 동일, 비율, 인원수, 품목별 참여자 중 실제 모임 규칙에 맞는 방식을 선택하세요.</p><form class="filters" method="get" action="/settlement-summary"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="mode" aria-label="정산 방식">${modeOptions}</select><button type="submit">조회</button></form></section>${treasurerCard}<section class="card"><h2>${escapeHtml(modeLabel)} 설정</h2><p class="abLinkRow">${refundLink}</p><p class="note">${refundNotice}</p>${renderSettlementConfig({ mode, members, rows, weights, itemParticipants, month, householdId: selected.id, people: model.people })}</section>${refundParts?.sectionHtml || ""}<section class="grid"><div class="metric"><span>정산 대상 지출</span><b>${numberWithCommas(model.totalExpense)}원</b></div><div class="metric"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric"><span>평균 부담</span><b>${numberWithCommas(model.share)}원</b></div><div class="metric"><span>지출 건수</span><b>${numberWithCommas(model.itemCount)}건</b></div><div class="metric"><span>최소 송금 제안</span><b>${numberWithCommas(model.transfers.length)}건</b></div>${refundParts?.metricHtml || ""}</section>${model.unknownPaid ? `<section class="card"><div class="error">지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했습니다. 기록 화면에서 지출자를 지정한 뒤 다시 계산하세요.</div></section>` : ""}<section class="card"><h2>참여자별 정산</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th></tr></thead><tbody>${renderSettlementRows(model)}</tbody></table></div></section><section class="card"><h2>송금 횟수를 줄인 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(model.transfers)}</tbody></table></div><p class="muted">받을 금액과 보낼 금액을 큰 순서로 맞춰 불필요한 교차 송금을 줄였습니다. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section><section class="card"><h2>공유 문구</h2><div class="copy" id="settlementCopy">${escapeHtml(selected.name || "가계부")} ${escapeHtml(month)} 정산<br/>${refundNotice}<br/>방식: ${escapeHtml(modeLabel)}<br/>총 지출: ${numberWithCommas(model.totalExpense)}원<br/>참여자: ${numberWithCommas(model.participantCount)}명<br/><br/>${escapeHtml(transferText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copySettlement">문구 복사</button><a class="btn light" href="/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}#quick">기록 추가</a></p></section><section class="card"><h2>정산 완료·이력</h2><p class="note">${refundNotice} 완료 이력은 저장 당시 일반 정산 결과입니다. 과거 이력은 다시 계산하거나 변경하지 않습니다.</p>${canComplete ? `<form class="complete" method="post" action="/my/settlement/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>${completionHidden}<input type="text" name="note" placeholder="예: 7월 여행 정산 완료" maxlength="160"/><label><input type="checkbox" name="confirmed" value="yes" required/> ${refundParts?.confirmText || "참여자와 환급 미리보기 계산이 포함되지 않은 금액을 확인했고 완료 이력으로 저장합니다."}</label><button type="submit">정산 완료로 저장</button></form>` : `<p class="note">소유자·관리자가 완료 상태를 저장할 수 있습니다.</p>`}${renderSettlementHistory(history)}</section><section class="card"><h2>공동 생활비·정산 참고 계산표</h2><p class="note">소득·이용량·합의 비율 비교나 중도 입퇴거 일할 계산이 필요할 때 공개 계산표에서 바로 비교할 수 있습니다.</p><p><a class="btn light" href="/shared-living-cost-rules">공동 생활비 4가지 분담 계산표</a><a class="btn light" href="/roommate-shared-ledger">중도 입퇴거 일할 계산표</a><a class="btn light" href="/group-accountbook">공동 가계부·모임 정산 가이드</a></p></section></main><script>(function(){var b=document.getElementById('copySettlement'),box=document.getElementById('settlementCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script></body></html>`);
 }
 
 async function handleMeetingArchiveGuidePage(request, env, url) {
@@ -30083,6 +30096,731 @@ async function refundLinksReadiness(env) {
   ]);
   const missingRpcs = [["accountbook_link_refund_v22979", link], ["accountbook_unlink_refund_v22979", unlink]].filter(([, available]) => !available).map(([name]) => name);
   return { enabled: true, available: table === "ok" && !missingRpcs.length, table, missing_rpcs: missingRpcs };
+}
+// V22.9.157 총무 정산(1단계 — 사용자 2026-12-04 “총무 기능 관련해서도 진행”, 물음 창: 총무 첫 판 = 정산 확장, 공개 = 가계부별 스위치).
+// 운영자가 관리 화면 가계부 상세(/admin/households/<id>)에서 켠 가계부에만 웹 정산 화면 머리 아래 ‘총무 정산’ 카드와 새 화면
+// /settlement-summary/treasurer 가 생긴다. 꺼진 가계부는 정산 화면 응답이 바이트까지 같고(카드 자리에 빈 글), 카카오 답·내비·홈·전체 메뉴는 스위치를
+// 읽지 않는다. 지금 네 방식(동일·비율·인원수·품목별)과 그 완료 이력·환불 연결은 그대로다 — 이 판은 정산 이력 줄(settlement_history:<가계부>)에 쓰지 않는다
+// (완료·취소·지우기는 다음 판).
+//
+// ── 저장(DB 표·칸 그대로 — 설정 표 accountbook_settings 의 줄 둘) ──
+//  스위치  treasurer_v229157:<가계부>           {"v":1,"on":true,"source":"admin","by":"admin","at":"<UTC ISO>"} — 관리 화면 POST 만 쓴다(같은 출처 증거·가계부
+//          잠금·처리 기록). 읽는 함수는 treasurerStateV229157 하나이고 줄 없음·읽기 실패·꼴 틀림(JSON 아님·객체 아님·v≠1·on 이 불리언 아님·1 KB 넘음)·
+//          until 이 지났거나 꼴이 틀림 = 꺼짐이다. until 은 이 판이 쓰지 않지만 읽는다(나중 판이 기간을 단 줄을 쓴 뒤 이 판으로 되돌려도 지난 스위치를 켜진 것으로
+//          읽지 않게).
+//  기본값  treasurer_defaults_v229157:<가계부>  {"v":1,"exclude":[…],"include":[…],"basis":"equal|share","weights":{"<사용자>":"1.5"},"saved_by","saved_at"} —
+//          소유자·관리자가 총무 화면에서 저장한다(가계부 잠금 안에서 스위치를 다시 읽고 꺼졌으면 쓰지 않는다). exclude = 기본에서 뺄 지금 구성원(뒤에 들어온
+//          구성원은 기본으로 고른다), include = 고른 조회 전용(조회 전용은 원래 기본 참여자가 아니라 ‘이 선택’ 을 그대로 되살리려고 적는다), weights = 1 이
+//          아닌 몫. 정해진 금액·면제는 담지 않는다.
+//  둘 다 가계부 삭제 뒤 정리(my/households-lifecycle.js householdScreenRowsLogicV229154 의 or 식 — 호출 수 그대로)가 지우고, 백업·가져오기에는 들지 않는다.
+//
+// ── 계산(treasurerModelV229157 — 지금 정산 buildSettlementModel 과 같은 규칙) ──
+//  ① 정해진 금액의 합 F 를 나눌 지출 T 에서 먼저 뺀다(F > T 면 오류) ② 남은 돈 R 을 ‘나누기’ 사람(후보 순서)에게 몫대로 BigInt 로 나눈다 — 앞사람은 내림,
+//  나누는 사람 가운데 맨 뒤가 남는 원을 모두 갖는다(지금 정산의 allocate 와 같은 끝전 규칙, 사용자 결정 A) ③ 면제 = 0, 참여하지 않은 지출자 = 0(낸 돈만
+//  돌려받음 — 사용자 결정) ④ 사람 목록은 낸 돈이 큰 순, 송금은 남은 금액이 큰 순으로 짝짓는다. 기본 참여자·정해진 금액 없음·똑같이(또는 소수 첫째 자리 몫)면
+//  사람별 금액·송금 줄까지 지금 정산과 같다(검사가 무작위로 대조한다).
+// ── 권한 ──  보기·계산 = 지금 정산과 같다(그 가계부의 소유자·관리자·구성원·조회 전용). 기본값 저장·지우기 = 소유자·관리자. 단톡방 전용 보기 세션은 들어오지 못한다
+//  (auth/kakao-room-open.js 의 허용 주소에 없다).
+// 화면 글에는 값·결제 말이나 앞날 약속을 쓰지 않는다(검사가 훑는다).
+
+const TREASURER_SWITCH_PREFIX_V229157 = "treasurer_v229157:";
+const TREASURER_DEFAULTS_PREFIX_V229157 = "treasurer_defaults_v229157:";
+const TREASURER_SWITCH_MAX_BYTES_V229157 = 1024;
+// 기본값 줄: 뺄 사람은 명단 한 번 읽기(1,000줄)까지 — 참여자는 한 정산에 50명까지라 51명 넘는 방에서 고른 기본값은 뺄 사람이 50명을 넘는다(설계 2.5 의
+// 50개·4 KB 를 넓혔다). 고른 조회 전용·몫은 참여자 상한(50)까지. 1,000개 × 사용자 id(36자) ≈ 39 KB 라 줄 상한은 48 KB.
+const TREASURER_DEFAULTS_MAX_BYTES_V229157 = 49152;
+const TREASURER_DEFAULTS_MAX_EXCLUDE_V229157 = 1000;
+const TREASURER_MAX_PARTICIPANTS_V229157 = 50;
+const TREASURER_MAX_EVENT_ROWS_V229157 = 100;
+const TREASURER_MAX_PERIOD_DAYS_V229157 = 366;
+const TREASURER_PERIOD_ROW_LIMIT_V229157 = 6000;
+const TREASURER_EVENT_NAME_MAX_V229157 = 40;
+const TREASURER_FIXED_MAX_V229157 = 1000000000;
+const TREASURER_MAX_PARAMS_V229157 = 1200;
+const TREASURER_ID_RE_V229157 = /^[A-Za-z0-9_-]{1,160}$/;
+const TREASURER_ISO_UTC_RE_V229157 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+const TREASURER_MESSAGES_V229157 = {
+  no_participants: "참여자를 한 명 이상 고르세요.",
+  date: "시작 날짜와 끝 날짜를 달력에 있는 날로 넣어 주세요.",
+  date_order: "끝 날짜가 시작 날짜보다 빨라요.",
+  date_span: `기간은 ${TREASURER_MAX_PERIOD_DAYS_V229157}일까지 고를 수 있어요.`,
+  event_name: `행사 이름을 1~${TREASURER_EVENT_NAME_MAX_V229157}자로 적어 주세요.`,
+  event_rows: `이 기간의 지출이 ${TREASURER_MAX_EVENT_ROWS_V229157}건을 넘어 행사로 고를 수 없어요. 기간을 줄이거나 ‘기간’으로 나누세요.`,
+  row_limit: "이 기간의 기록이 너무 많아 계산하지 않았어요. 기간을 줄여 주세요.",
+  weight: "몫은 0.1부터 1000까지, 소수 첫째 자리까지 적어 주세요(예: 1, 1.5, 2).",
+  amount_empty: "정해진 금액을 숫자로 적어 주세요(예: 10000).",
+  unknown_person: "이 가계부에 없는 사람이 들어 있어 계산하지 않았어요. 화면을 새로 열어 주세요.",
+  form: "고른 값을 읽지 못해 계산하지 않았어요. 화면을 새로 열어 주세요.",
+  empty: "나눌 지출이 없어요.",
+  defaults_saved: "이 선택을 기본값으로 저장했어요.",
+  defaults_cleared: "기본값을 지웠어요.",
+  defaults_manage: "기본값은 소유자·관리자만 저장할 수 있어요.",
+  defaults_invalid: "고른 값에 읽지 못한 것이 있어 기본값으로 저장하지 않았어요.",
+  defaults_too_large: "기본값이 너무 커서 저장하지 않았어요.",
+  defaults_too_many: `참여자가 ${TREASURER_MAX_PARTICIPANTS_V229157}명을 넘는 선택은 기본값으로 저장하지 않아요.`,
+  defaults_busy: "다른 저장이 진행 중이에요. 잠시 뒤 다시 해 주세요.",
+  defaults_failed: "기본값을 저장하지 못했어요. 잠시 뒤 다시 해 주세요.",
+  defaults_unreadable: "기본값을 읽지 못해 쓰지 않았어요.",
+  refund_flag: "환불 연결은 총무 정산 계산에 들어가지 않아요.",
+  roster_capped: "참여자가 많아 구성원 명단의 앞 1,000명만 후보로 보여요.",
+};
+
+function treasurerSwitchKeyV229157(householdId = "") {
+  return `${TREASURER_SWITCH_PREFIX_V229157}${String(householdId || "").trim()}`.slice(0, 180);
+}
+
+function treasurerDefaultsKeyV229157(householdId = "") {
+  return `${TREASURER_DEFAULTS_PREFIX_V229157}${String(householdId || "").trim()}`.slice(0, 180);
+}
+
+function treasurerByteLengthV229157(text = "") {
+  return new TextEncoder().encode(String(text)).length;
+}
+
+function treasurerIsoMsV229157(value) {
+  if (typeof value !== "string" || !TREASURER_ISO_UTC_RE_V229157.test(value)) return NaN;
+  return Date.parse(value);
+}
+
+// 스위치 줄 값 → { on, exists, valid, expired, row }. 켜짐은 v === 1 · on === true(불리언) · until 이 없거나(칸 자체가 없음) 지금보다 뒤인 UTC ISO 시각일 때뿐이다.
+function treasurerSwitchFromValueV229157(value, nowMs = qaFixedNowMs()) {
+  const text = typeof value === "string" ? value : value === null || value === undefined ? "" : JSON.stringify(value);
+  if (!text) return { on: false, exists: false, valid: true, expired: false, row: null };
+  const broken = { on: false, exists: true, valid: false, expired: false, row: null };
+  if (treasurerByteLengthV229157(text) > TREASURER_SWITCH_MAX_BYTES_V229157) return broken;
+  let row;
+  try { row = JSON.parse(text); } catch (_) { return broken; }
+  if (!row || typeof row !== "object" || Array.isArray(row) || row.v !== 1 || typeof row.on !== "boolean") return broken;
+  if (Object.hasOwn(row, "until")) {
+    const until = treasurerIsoMsV229157(row.until);
+    if (!Number.isFinite(until)) return { ...broken, row };
+    if (until <= nowMs) return { on: false, exists: true, valid: true, expired: true, row };
+  }
+  return { on: row.on === true, exists: true, valid: true, expired: false, row };
+}
+
+// 스위치를 판단하는 곳은 모두 이 함수다(정산 화면의 카드·총무 화면의 문·기본값 POST 의 잠금 안 확인·관리 상세의 상태 칸·관리 POST).
+// strict 가 아니면 읽기 실패 = 꺼짐(readable: false), strict 면 실패를 던진다(쓰기 전 확인 — 못 읽으면 쓰지 않는다).
+async function treasurerStateV229157(env, householdId = "", { strict = false } = {}) {
+  const hid = String(householdId || "").trim();
+  if (!hid) return { on: false, readable: true, exists: false, valid: true, expired: false, row: null };
+  let value;
+  try {
+    value = await getSettingValueStrict(env, treasurerSwitchKeyV229157(hid));
+  } catch (err) {
+    if (strict) throw err;
+    return { on: false, readable: false, exists: false, valid: false, expired: false, row: null };
+  }
+  return { ...treasurerSwitchFromValueV229157(value), readable: true };
+}
+
+async function treasurerEnabledV229157(env, householdId = "") {
+  return (await treasurerStateV229157(env, householdId)).on === true;
+}
+
+// 관리 화면이 쓰는 줄 값(켜기·끄기 모두 줄을 남긴다 — 끈 때도 ‘마지막으로 끈 때’ 가 보이게).
+function treasurerSwitchValueV229157(on, at = new Date().toISOString()) {
+  return JSON.stringify({ v: 1, on: on === true, source: "admin", by: "admin", at: String(at) });
+}
+
+// ── 값 읽기(꼴이 정확히 맞을 때만 — 잘라 고쳐 읽지 않는다) ──
+// 몫: 0.1~1000, 소수 첫째 자리까지 → 10분의 1 단위 정수(1.5 → 15). 아니면 null.
+function treasurerWeightTenthsV229157(text) {
+  const match = /^(\d{1,4})(?:\.(\d))?$/.exec(String(text ?? "").trim());
+  if (!match) return null;
+  const tenths = Number(match[1]) * 10 + Number(match[2] || 0);
+  return tenths >= 1 && tenths <= 10000 ? tenths : null;
+}
+
+function treasurerTenthsTextV229157(tenths = 10) {
+  const value = Math.round(Number(tenths) || 0);
+  return value % 10 === 0 ? String(value / 10) : `${Math.floor(value / 10)}.${value % 10}`;
+}
+
+// 정해진 금액: 숫자만(쉼표는 세 자리마다만), 0~10억 원. ‘만·원·소수’ 는 받지 않는다. 아니면 null.
+function treasurerFixedAmountV229157(text) {
+  const value = String(text ?? "").trim();
+  if (!/^\d{1,10}$/.test(value) && !/^\d{1,3}(?:,\d{3})+$/.test(value)) return null;
+  const amount = Number(value.replaceAll(",", ""));
+  return Number.isSafeInteger(amount) && amount <= TREASURER_FIXED_MAX_V229157 ? amount : null;
+}
+
+function treasurerEventNameV229157(text) {
+  const value = String(text ?? "").trim();
+  const chars = [...value];
+  // 제어 글자·줄 나눔(U+2028·U+2029 포함)은 받지 않는다.
+  const bad = chars.some((ch) => { const code = ch.codePointAt(0); return code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029; });
+  if (!chars.length || chars.length > TREASURER_EVENT_NAME_MAX_V229157 || bad) return null;
+  return value;
+}
+
+function treasurerDayMsV229157(ymd = "") {
+  return Date.parse(`${ymd}T00:00:00Z`);
+}
+
+function treasurerNextDayV229157(ymd = "") {
+  return new Date(treasurerDayMsV229157(ymd) + 86400000).toISOString().slice(0, 10);
+}
+
+function treasurerMonthEndV229157(month = "") {
+  const [year, mon] = String(month).split("-").map(Number);
+  return `${month}-${String(new Date(Date.UTC(year, mon, 0)).getUTCDate()).padStart(2, "0")}`;
+}
+
+// ── 계산 ──
+// rows: 이 단위의 지출 행(행사면 고른 행만). order: 후보 순서(사용자 id). participants: 참여자(순서는 order 로 다시 놓는다).
+// rules: 사용자 id → { t: "share", tenths } | { t: "fixed", amount } | { t: "exempt" } (없으면 나누기·몫 1). basis: "equal"(모두 몫 1) | "share".
+// 돌려주는 값의 people·transfers 는 사용자 id 로 적는다(이름은 그리는 쪽이 붙인다). 오류면 { error: { code, … } } 이고 사람별 금액이 없다.
+function treasurerModelV229157({ rows = [], order = [], participants = [], basis = "equal", rules = null } = {}) {
+  const mode = basis === "share" ? "share" : "equal";
+  const ruleOf = (id) => (rules && Object.hasOwn(rules, id) && rules[id]) || { t: "share", tenths: 10 };
+  const paidBy = Object.create(null);
+  const payers = [];
+  let total = 0;
+  let unknownPaid = 0;
+  let itemCount = 0;
+  for (const row of safeArray(rows)) {
+    if (!row || row.type === "income") continue;
+    const amount = Math.round(Number(row.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const uid = String(row.user_id || "").trim();
+    if (!uid) { unknownPaid += amount; continue; }
+    total += amount;
+    itemCount += 1;
+    if (!(uid in paidBy)) { paidBy[uid] = 0; payers.push(uid); }
+    paidBy[uid] += amount;
+  }
+  const ids = [];
+  const seen = new Set();
+  for (const raw of safeArray(order)) {
+    const id = String(raw ?? "").trim();
+    if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
+  }
+  for (const id of payers) if (!seen.has(id)) { seen.add(id); ids.push(id); }
+  const chosen = new Set(safeArray(participants).map((id) => String(id ?? "").trim()));
+  const joined = ids.filter((id) => chosen.has(id));
+  const joinedSet = new Set(joined);
+  const head = { basis: mode, total, unknownPaid, itemCount, participantCount: joined.length };
+  if (!joined.length) return { ...head, error: { code: "no_participants" } };
+  if (joined.length > TREASURER_MAX_PARTICIPANTS_V229157) return { ...head, error: { code: "too_many_participants", count: joined.length } };
+  let fixedTotal = 0;
+  for (const id of joined) {
+    const rule = ruleOf(id);
+    if (rule.t === "fixed") fixedTotal += Math.round(Number(rule.amount) || 0);
+  }
+  if (fixedTotal > total) return { ...head, fixedTotal, error: { code: "fixed_over", fixed: fixedTotal, total } };
+  const rest = total - fixedTotal;
+  const sharers = joined.filter((id) => ruleOf(id).t === "share");
+  if (!sharers.length && rest > 0) return { ...head, fixedTotal, rest, error: { code: "no_sharers", rest } };
+  const units = sharers.map((id) => BigInt(mode === "equal" ? 10 : ruleOf(id).tenths));
+  const unitTotal = units.reduce((sum, unit) => sum + unit, 0n);
+  const restBig = BigInt(rest);
+  const shareOf = Object.create(null);
+  const detailOf = Object.create(null);
+  let allocated = 0n;
+  sharers.forEach((id, index) => {
+    const product = restBig * units[index];
+    const floor = unitTotal > 0n ? product / unitTotal : 0n;
+    const value = index === sharers.length - 1 ? restBig - allocated : floor;
+    allocated += value;
+    shareOf[id] = Number(value);
+    detailOf[id] = { floor: Number(floor), extra: Number(value - floor), exact: unitTotal > 0n ? product % unitTotal === 0n : true, units: Number(units[index]) };
+  });
+  const people = ids.filter((id) => joinedSet.has(id) || id in paidBy).map((id) => {
+    const paid = paidBy[id] || 0;
+    if (!joinedSet.has(id)) return { user_id: id, paid, share: 0, balance: paid, rule: "absent", tenths: null, amount: null, detail: null };
+    const rule = ruleOf(id);
+    const share = rule.t === "fixed" ? Math.round(Number(rule.amount) || 0) : rule.t === "exempt" ? 0 : shareOf[id];
+    return {
+      user_id: id, paid, share, balance: paid - share, rule: rule.t === "fixed" || rule.t === "exempt" ? rule.t : "share",
+      tenths: rule.t === "fixed" || rule.t === "exempt" ? null : mode === "equal" ? 10 : rule.tenths,
+      amount: rule.t === "fixed" ? share : null, detail: detailOf[id] || null,
+    };
+  }).sort((a, b) => b.paid - a.paid);
+  const shareSum = people.reduce((sum, person) => sum + person.share, 0);
+  if (shareSum !== total) throw new Error("treasurer_share_sum_mismatch");
+  // 송금: 지금 정산(buildSettlementModel)과 같은 짝짓기 — 받을·보낼 사람을 남은 금액이 큰 순(같으면 위 목록 순서)으로 놓고 큰 쪽끼리 맞춘다.
+  const creditors = people.filter((p) => p.balance > 0).map((p) => ({ id: p.user_id, remain: p.balance })).sort((a, b) => b.remain - a.remain);
+  const debtors = people.filter((p) => p.balance < 0).map((p) => ({ id: p.user_id, remain: -p.balance })).sort((a, b) => b.remain - a.remain);
+  const transfers = [];
+  let i = 0;
+  let j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const amount = Math.min(debtors[i].remain, creditors[j].remain);
+    if (amount > 0) transfers.push({ from: debtors[i].id, to: creditors[j].id, amount: Math.round(amount) });
+    debtors[i].remain -= amount;
+    creditors[j].remain -= amount;
+    if (debtors[i].remain <= 0) i++;
+    if (creditors[j].remain <= 0) j++;
+  }
+  return { ...head, fixedTotal, rest, sharerCount: sharers.length, unitTotal: Number(unitTotal), people, transfers, absent: people.filter((p) => p.rule === "absent") };
+}
+
+// 사람마다 계산 근거 한 줄(서버가 정수로 만든 값만 쓴다).
+function treasurerReasonV229157(person = {}, model = {}) {
+  const won = (value) => `${numberWithCommas(value)}원`;
+  if (person.rule === "absent") return `참여 안 함 — 낸 ${won(person.paid)}을 돌려받음`;
+  if (person.rule === "exempt") return "면제";
+  if (person.rule === "fixed") return `정해진 금액 ${won(person.amount)}`;
+  const detail = person.detail || { floor: person.share, extra: 0, exact: true, units: 10 };
+  const pool = model.fixedTotal > 0 ? `남은 돈 ${won(model.rest)}(${won(model.total)} − 정해진 금액 ${won(model.fixedTotal)})` : won(model.rest);
+  const head = model.basis === "share"
+    ? `${pool} × ${treasurerTenthsTextV229157(detail.units)}/${treasurerTenthsTextV229157(model.unitTotal)}몫 = ${won(detail.floor)}`
+    : `${pool} ÷ ${numberWithCommas(model.sharerCount)}명 = ${won(detail.floor)}`;
+  return `${head}${detail.exact ? "" : "(원 아래 버림)"}${detail.extra > 0 ? ` + 끝전 ${won(detail.extra)}(나누는 사람 가운데 맨 뒤)` : ""}`;
+}
+
+function treasurerModelErrorTextV229157(error = {}) {
+  const won = (value) => `${numberWithCommas(value)}원`;
+  if (error.code === "too_many_participants") return `한 정산의 참여자는 ${TREASURER_MAX_PARTICIPANTS_V229157}명까지예요(지금 ${numberWithCommas(error.count)}명).`;
+  if (error.code === "fixed_over") return `정해진 금액의 합(${won(error.fixed)})이 나눌 지출(${won(error.total)})보다 많아요. 정해진 금액을 줄이거나 지출을 더 고르세요.`;
+  if (error.code === "no_sharers") return `정해진 금액과 면제를 빼고 남은 ${won(error.rest)}을 나눌 사람이 없어요. 한 명 이상을 ‘나누기’로 두세요.`;
+  if (error.code === "amount") return `‘${String(error.value ?? "").slice(0, 20)}’은 금액으로 읽지 못했어요. 숫자만 적어 주세요(예: 10000).`;
+  return TREASURER_MESSAGES_V229157[error.code] || TREASURER_MESSAGES_V229157.form;
+}
+
+// ── 후보·기본값 ──
+// 후보 순서(표 순서이자 끝전의 ‘맨 뒤’ 기준) — 지금 정산의 참여자 순서와 같게: ① 기본 참여자(구성원 명단 순서 — settlementBaseParticipant)
+// ② 이 범위 지출자 가운데 ①에 없는 사람(기록 순서, 역할과 상관없이 — 나간 사람·조회 전용·승인 대기·차단도 지금 정산처럼 넣는다) ③ 지출을 내지 않은 조회 전용(명단 순서).
+// 지출을 내지 않은 승인 대기·차단은 후보가 아니다. base = ①, payers = ②까지의 지출자.
+function treasurerCandidatesV229157(members = [], rows = []) {
+  const order = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const id = String(raw ?? "").trim();
+    if (id && !seen.has(id)) { seen.add(id); order.push(id); }
+  };
+  const base = new Set();
+  for (const member of safeArray(members)) {
+    if (!settlementBaseParticipant(member)) continue;
+    add(member.user_id);
+    base.add(String(member.user_id).trim());
+  }
+  const payers = new Set();
+  for (const row of safeArray(rows)) {
+    if (!row || row.type === "income") continue;
+    const amount = Math.round(Number(row.amount || 0));
+    const uid = String(row.user_id || "").trim();
+    if (!Number.isFinite(amount) || amount <= 0 || !uid) continue;
+    payers.add(uid);
+    add(uid);
+  }
+  for (const member of safeArray(members)) if (member?.user_id && String(member.role || "").toLowerCase() === "viewer") add(member.user_id);
+  return { order, base, payers };
+}
+
+// 기본값 줄 값 → { exclude:Set, include:Set, basis, weights(id → 10분의 1 단위) } 또는 null(없음). 꼴이 틀리면 { invalid: true }(기본값 없음으로 보고 알린다).
+function treasurerDefaultsFromValueV229157(value) {
+  const text = typeof value === "string" ? value : value === null || value === undefined ? "" : JSON.stringify(value);
+  if (!text) return null;
+  if (treasurerByteLengthV229157(text) > TREASURER_DEFAULTS_MAX_BYTES_V229157) return { invalid: true };
+  let row;
+  try { row = JSON.parse(text); } catch (_) { return { invalid: true }; }
+  if (!row || typeof row !== "object" || Array.isArray(row) || row.v !== 1) return { invalid: true };
+  const excludeList = row.exclude === undefined ? [] : row.exclude;
+  const includeList = row.include === undefined ? [] : row.include;
+  const weightMap = row.weights === undefined ? {} : row.weights;
+  if (!Array.isArray(excludeList) || excludeList.length > TREASURER_DEFAULTS_MAX_EXCLUDE_V229157) return { invalid: true };
+  if (!Array.isArray(includeList) || includeList.length > TREASURER_MAX_PARTICIPANTS_V229157) return { invalid: true };
+  if (!weightMap || typeof weightMap !== "object" || Array.isArray(weightMap)) return { invalid: true };
+  if (row.basis !== undefined && row.basis !== "equal" && row.basis !== "share") return { invalid: true };
+  const idSet = (list) => {
+    const set = new Set();
+    for (const id of list) {
+      if (typeof id !== "string" || !TREASURER_ID_RE_V229157.test(id)) return null;
+      set.add(id);
+    }
+    return set;
+  };
+  const exclude = idSet(excludeList);
+  const include = idSet(includeList);
+  if (!exclude || !include) return { invalid: true };
+  const weights = Object.create(null);
+  const weightEntries = Object.entries(weightMap);
+  if (weightEntries.length > TREASURER_MAX_PARTICIPANTS_V229157) return { invalid: true };
+  for (const [id, raw] of weightEntries) {
+    const tenths = typeof raw === "string" ? treasurerWeightTenthsV229157(raw) : null;
+    if (!TREASURER_ID_RE_V229157.test(id) || tenths === null) return { invalid: true };
+    weights[id] = tenths;
+  }
+  return { exclude, include, basis: row.basis === "share" ? "share" : "equal", weights };
+}
+
+// 처음 고른 참여자 = (기본 참여자 ∪ 이 범위 지출자 − exclude) ∪ (include 가운데 후보), 후보 순서. 기본값이 없으면 지금 정산의 참여자와 같은 사람들이다.
+function treasurerDefaultPeopleV229157(order = [], base = new Set(), payers = new Set(), defaults = null) {
+  return safeArray(order).filter((id) => ((base.has(id) || payers.has(id)) && !defaults?.exclude?.has(id)) || Boolean(defaults?.include?.has(id)));
+}
+
+// ── 주소 읽기 ──
+// unit(month|period|event)·month·start·end·event 와 set=1(계산 폼으로 보냄 — 없으면 기본값을 쓴다)·basis·p(참여자, 여러 번)·w_<id>(몫)·r_<id>(share|fixed|exempt)·
+// f_<id>(정해진 금액)·e(행사에 넣을 기록, 여러 번 — 체크된 것만 오므로 ‘넣을’ 기록을 싣는다. 설계의 x(뺀 기록)는 스크립트 없이 보낼 수 없어 바꿨다).
+// 날짜·이름은 꼴이 맞을 때만 받는다. 오류의 scope: range = 범위를 못 읽음(기록을 읽지 않는다), set = 고른 값을 못 읽음(범위는 그대로 보인다).
+// 사람 id 를 후보와 대조하는 일은 후보를 안 뒤(아래 페이지)에 한다.
+function treasurerAskV229157(params, { month = "", today = "" } = {}) {
+  const entries = [...params];
+  const ask = { unit: "month", month, start: "", end: "", event: "", eventText: "", set: params.get("set") === "1", basis: "", people: [], weights: Object.create(null), rules: Object.create(null), amounts: Object.create(null), included: [], ids: new Set(), error: null };
+  const fail = (scope, code) => {
+    ask.error = { scope, code };
+    return ask;
+  };
+  if (entries.length > TREASURER_MAX_PARAMS_V229157) return fail("range", "form");
+  const unit = params.get("unit");
+  if (unit !== null && !["month", "period", "event"].includes(unit)) return fail("range", "form");
+  ask.unit = unit || "month";
+  ask.eventText = String(params.get("event") ?? "").slice(0, 200);
+  if (ask.unit !== "month") {
+    const startRaw = params.get("start");
+    const endRaw = params.get("end");
+    if (startRaw === null && endRaw === null && !ask.set) {
+      const current = month === String(today).slice(0, 7);
+      ask.start = ask.unit === "period" ? `${month}-01` : current ? today : `${month}-01`;
+      ask.end = ask.unit === "period" ? (current ? today : treasurerMonthEndV229157(month)) : ask.start;
+    } else {
+      ask.start = String(startRaw ?? "").trim();
+      ask.end = String(endRaw ?? "").trim();
+      if (!isValidTransactionDateString(ask.start) || !isValidTransactionDateString(ask.end)) return fail("range", "date");
+      const span = (treasurerDayMsV229157(ask.end) - treasurerDayMsV229157(ask.start)) / 86400000;
+      if (span < 0) return fail("range", "date_order");
+      if (span + 1 > TREASURER_MAX_PERIOD_DAYS_V229157) return fail("range", "date_span");
+    }
+    if (ask.unit === "event") {
+      const name = treasurerEventNameV229157(params.get("event"));
+      if (name === null) return fail("range", "event_name");
+      ask.event = name;
+    }
+  }
+  if (!ask.set) return ask;
+  const basis = params.get("basis");
+  if (basis !== "equal" && basis !== "share") return fail("set", "form");
+  ask.basis = basis;
+  for (const [key, raw] of entries) {
+    const value = String(raw ?? "");
+    if (key === "p") {
+      if (!TREASURER_ID_RE_V229157.test(value)) return fail("set", "unknown_person");
+      if (!ask.people.includes(value)) ask.people.push(value);
+      ask.ids.add(value);
+      continue;
+    }
+    if (key === "e") {
+      if (!TREASURER_ID_RE_V229157.test(value)) return fail("set", "form");
+      if (!ask.included.includes(value)) ask.included.push(value);
+      if (ask.included.length > TREASURER_MAX_EVENT_ROWS_V229157) return fail("set", "form");
+      continue;
+    }
+    const field = /^([wrf])_(.+)$/.exec(key);
+    if (!field) continue;
+    if (!TREASURER_ID_RE_V229157.test(field[2])) return fail("set", "unknown_person");
+    ask.ids.add(field[2]);
+    if (field[1] === "w") ask.weights[field[2]] = value;
+    else if (field[1] === "r") {
+      if (!["share", "fixed", "exempt"].includes(value)) return fail("set", "form");
+      ask.rules[field[2]] = value;
+    } else ask.amounts[field[2]] = value;
+  }
+  return ask;
+}
+
+// 범위만 담은 주소 칸(계산 폼의 숨은 칸·다시 여는 주소).
+function treasurerRangeQueryV229157(householdId, ask) {
+  const params = new URLSearchParams();
+  params.set("household_id", householdId);
+  params.set("unit", ask.unit);
+  params.set("month", ask.month);
+  if (ask.unit !== "month") { params.set("start", ask.start); params.set("end", ask.end); }
+  if (ask.unit === "event") params.set("event", ask.event);
+  return params;
+}
+
+// ── 화면 ──
+// 지금 정산 화면(features/settlement-ops-pages.js handleSettlementSummaryPage)이 켜진 가계부에만 머리 아래에 넣는 카드. 꺼진 가계부는 빈 글이다(부르는 쪽).
+function treasurerEntryCardV229157({ householdId = "", month = "" } = {}) {
+  const href = `/settlement-summary/treasurer?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}`;
+  return `<section class="card"><h2>총무 정산</h2><p class="note">기간이나 행사로 묶고, 참여자·몫·정해진 금액·면제를 정해 나눕니다. 아래 정산 방식(동일·비율·인원수·품목별)은 그대로입니다.</p><p><a class="btn" href="${escapeHtml(href)}">총무 정산 열기</a></p></section>`;
+}
+
+const TREASURER_PAGE_STYLE_V229157 = `<style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.hero a{color:inherit}h2{font-size:18px;margin:0 0 10px}h3{font-size:15px;margin:14px 0 8px}.tsCols{display:grid;gap:0 16px}.tsCols>div{min-width:0}@media(min-width:960px){.tsCols{grid-template-columns:380px minmax(0,1fr);align-items:start}}.tsChoices{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;border:0;padding:0}.tsChoices legend{font-weight:900;margin-bottom:8px;padding:0}.tsChoices label{display:inline-flex;align-items:center;gap:6px;min-height:40px;border:1px solid #e5e7eb;border-radius:999px;padding:6px 12px;background:#f8fafc}.tsField{display:grid;gap:6px;margin:10px 0}.tsField span{font-size:13px;font-weight:900;color:#475467}.tsDates{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}input[type=text],input[type=date],input[type=month],input[type=number]{width:100%;min-width:0;height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.tsPeople{display:grid;gap:8px}.tsPerson{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;border:1px solid #e5e7eb;border-radius:16px;padding:10px 12px}.tsPerson label{display:inline-flex;align-items:center;gap:8px}.tsPerson small,.tsMuted{color:#64748b}.tsWeight{display:inline-flex;align-items:center;gap:6px}.tsWeight input{width:96px}.tsMore{border:1px solid #e5e7eb;border-radius:16px;padding:10px 12px;margin:10px 0}.tsMore summary{cursor:pointer;font-weight:900;min-height:32px}.tsRule{border:1px solid #e5e7eb;border-radius:14px;padding:10px;margin:8px 0}.tsRule legend{font-weight:900;padding:0 4px}.tsRule label{display:inline-flex;align-items:center;gap:6px;margin:4px 10px 4px 0}.tsRule input[type=text]{width:140px;height:40px}.tsRows label{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid #f1f5f9}.tsMuted a{color:inherit;font-weight:900}.tsActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 14px;text-decoration:none;border:0;background:#111827;color:#fff!important;font:inherit;font-weight:1000;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:21px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px;vertical-align:top}.tsReason{color:#475467;font-size:12px;line-height:1.5}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6;margin:8px 0}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.tsRange:has(#tsUnitMonth:checked) :is(.tsDates,.tsEventName){display:none}.tsRange:has(#tsUnitPeriod:checked) :is(.tsMonth,.tsEventName){display:none}.tsRange:has(#tsUnitEvent:checked) .tsMonth{display:none}.tsSplit:has(#tsBasisEqual:checked) .tsWeight{display:none}html[data-ab-resolved-theme="dark"] :is(.tsPerson,.tsChoices label,.tsMore,.tsRule){background:var(--ab12-surface-raised,#1e2026);color:var(--ab12-text,#edeff3);border-color:var(--ab12-line,#3b475a)}html[data-ab-resolved-theme="dark"] :is(.tsReason,.tsMuted,.tsPerson small,.tsField span){color:var(--ab12-text-muted,#aeb6c8)}@media(max-width:760px){.wrap{padding:12px}.btn,button{width:100%}.hero h1{font-size:25px}}</style>`;
+
+function treasurerRuleLabelV229157(person = {}, basis = "equal") {
+  if (person.rule === "absent") return "참여 안 함";
+  if (person.rule === "exempt") return "면제";
+  if (person.rule === "fixed") return "정해진 금액";
+  return basis === "share" ? `나누기 · 몫 ${treasurerTenthsTextV229157(person.tenths)}` : "나누기";
+}
+
+function treasurerRangeLabelV229157(ask = {}) {
+  if (ask.unit === "month") return ask.month;
+  const range = ask.start === ask.end ? ask.start : `${ask.start}~${ask.end}`;
+  return ask.unit === "event" ? `${ask.event} (${range})` : range;
+}
+
+// GET /settlement-summary/treasurer — 켜진 가계부만(꺼짐·못 읽음 = 지금 정산 화면으로 303, 알림 없음). 자바스크립트 없이 두 GET 폼(범위·계산)으로 돈다.
+async function handleTreasurerSettlementPageV229157(request, env, url) {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
+  const user = await fetchUserById(env, userId);
+  const access = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
+  if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
+  if (!access.selected) return redirectResponse("/my?err=household_required");
+  const selected = access.selected;
+  const hid = String(selected.id);
+  const settlementHref = `/settlement-summary?household_id=${encodeURIComponent(hid)}&month=${encodeURIComponent(month)}`;
+  // 스위치부터 본다 — 꺼졌으면 기록·명단을 읽지 않는다.
+  if (!(await treasurerEnabledV229157(env, hid))) return redirectResponse(settlementHref);
+  const today = formatDate(nowKstDate());
+  const ask = treasurerAskV229157(url.searchParams, { month, today });
+  const view = {
+    env, url, ask, month, today, hid, settlementHref, role: String(selected.role || ""), canManage: canManageMyHousehold(selected.role),
+    householdName: householdChoiceLabelV229118(selected, access.households) || selected.name || "가계부", notices: [],
+  };
+  if (refundLinksEnabled(env)) view.notices.push(TREASURER_MESSAGES_V229157.refund_flag);
+  if (ask.error?.scope === "range") return htmlResponse(renderTreasurerPageV229157({ ...view, rangeError: ask.error }));
+  const [members, defaultsRead, rowsRead] = await Promise.all([
+    fetchHouseholdMembers(env, hid),
+    getSettingValueStrict(env, treasurerDefaultsKeyV229157(hid)).then((value) => ({ value }), () => ({ failed: true })),
+    (ask.unit === "month"
+      ? fetchAdminRows(env, { month: ask.month, householdId: hid, type: "expense" })
+      : fetchAdminRowsRange(env, { householdId: hid, start: ask.start, end: treasurerNextDayV229157(ask.end), type: "expense", limit: TREASURER_PERIOD_ROW_LIMIT_V229157 })
+    ).then((rows) => ({ rows }), (err) => {
+      if (isRowLimitExceededError(err)) return { limited: true };
+      throw err;
+    }),
+  ]);
+  if (rowsRead.limited) return htmlResponse(renderTreasurerPageV229157({ ...view, rangeError: { scope: "range", code: "row_limit" } }));
+  const expenseRows = safeArray(rowsRead.rows).filter((row) => row && row.type !== "income" && Math.round(Number(row.amount || 0)) > 0);
+  if (ask.unit === "event" && expenseRows.length > TREASURER_MAX_EVENT_ROWS_V229157) return htmlResponse(renderTreasurerPageV229157({ ...view, rangeError: { scope: "range", code: "event_rows" } }));
+  const { order, base, payers } = treasurerCandidatesV229157(members, expenseRows);
+  const former = await fetchFormerSpenderMembers(env, expenseRows, members);
+  const names = householdPersonLabels(members, former, order);
+  const nameOf = (id) => names.get(id) || "구성원";
+  const roleOf = new Map(safeArray(members).filter((m) => m?.user_id).map((m) => [String(m.user_id).trim(), String(m.role || "member").toLowerCase()]));
+  if (members?.rosterMaybeCappedV229154) view.notices.push(TREASURER_MESSAGES_V229157.roster_capped);
+  // 고른 값: 계산 폼으로 보냈으면(set=1) 그 값, 아니면 기본값 줄(없으면 지금 정산과 같은 참여자 — 기본 참여자 + 이 범위 지출자, 모두 ‘나누기’·몫 1).
+  let basis = "equal";
+  let people = [];
+  const weightTenths = Object.create(null);
+  const rules = Object.create(null);
+  let inputError = ask.error;
+  if (ask.set) {
+    basis = ask.basis || "equal";
+    people = order.filter((id) => ask.people.includes(id));
+    if (!inputError && [...ask.ids].some((id) => !order.includes(id))) inputError = { scope: "set", code: "unknown_person" };
+    for (const id of people) {
+      const choice = ask.rules[id] || "share";
+      const rawWeight = ask.weights[id];
+      const parsedWeight = rawWeight === undefined || String(rawWeight).trim() === "" ? 10 : treasurerWeightTenthsV229157(rawWeight);
+      weightTenths[id] = parsedWeight ?? 10;
+      if (choice === "exempt") rules[id] = { t: "exempt" };
+      else if (choice === "fixed") {
+        const raw = String(ask.amounts[id] ?? "").trim();
+        const amount = treasurerFixedAmountV229157(raw);
+        if (amount === null && !inputError) inputError = raw ? { scope: "set", code: "amount", value: raw } : { scope: "set", code: "amount_empty" };
+        rules[id] = { t: "fixed", amount: amount ?? 0, text: raw };
+      } else {
+        // ‘똑같이’ 면 몫 칸은 숨겨진 채 오므로 읽지 않는다(꼴이 틀려도 오류가 아니다).
+        if (basis === "share" && parsedWeight === null && !inputError) inputError = { scope: "set", code: "weight" };
+        rules[id] = { t: "share", tenths: basis === "share" ? parsedWeight ?? 10 : 10 };
+      }
+    }
+  } else {
+    const defaults = defaultsRead.failed ? null : treasurerDefaultsFromValueV229157(defaultsRead.value);
+    if (defaultsRead.failed || defaults?.invalid) view.notices.push(TREASURER_MESSAGES_V229157.defaults_unreadable);
+    const usable = defaults && !defaults.invalid ? defaults : null;
+    basis = usable?.basis || "equal";
+    people = treasurerDefaultPeopleV229157(order, base, payers, usable);
+    if (usable) {
+      const known = new Set([...roleOf.keys(), ...order]);
+      const stale = new Set([...usable.exclude, ...usable.include, ...Object.keys(usable.weights)].filter((id) => !known.has(id)));
+      if (stale.size) view.notices.push(`기본값의 ${numberWithCommas(stale.size)}명은 지금 구성원이 아니어서 뺐어요.`);
+    }
+    const joined = new Set(people);
+    for (const id of order) {
+      const tenths = usable && Object.hasOwn(usable.weights, id) ? usable.weights[id] : 10;
+      weightTenths[id] = tenths;
+      if (joined.has(id)) rules[id] = { t: "share", tenths: basis === "share" ? tenths : 10 };
+    }
+  }
+  // 행사: 계산 폼으로 보냈으면 고른 기록(e)만, 처음 열면 그 기간의 지출 모두.
+  const pickedRows = ask.unit === "event" && ask.set ? new Set(ask.included) : null;
+  const calcRows = pickedRows ? expenseRows.filter((row) => pickedRows.has(String(row.id))) : expenseRows;
+  const model = inputError ? null : treasurerModelV229157({ rows: calcRows, order, participants: people, basis, rules });
+  const error = inputError ? treasurerModelErrorTextV229157(inputError) : model.error ? treasurerModelErrorTextV229157(model.error) : "";
+  return htmlResponse(renderTreasurerPageV229157({ ...view, order, people, basis, rules, weightTenths, nameOf, roleOf, expenseRows, calcRows, model, error, inputError }));
+}
+
+function renderTreasurerPageV229157(view) {
+  const { env, url, ask, month, today, hid, householdName, role, canManage, settlementHref, notices = [], rangeError = null } = view;
+  const won = (value) => `${numberWithCommas(value)}원`;
+  const msg = String(url.searchParams.get("msg") || "");
+  const err = String(url.searchParams.get("err") || "");
+  const flashOk = msg === "treasurer_defaults_saved" ? TREASURER_MESSAGES_V229157.defaults_saved : msg === "treasurer_defaults_cleared" ? TREASURER_MESSAGES_V229157.defaults_cleared : "";
+  const flashErr = /^treasurer_defaults_(manage|invalid|too_large|too_many|busy|failed)$/.test(err) ? TREASURER_MESSAGES_V229157[err.replace("treasurer_", "")] : "";
+  const flash = `${flashOk ? `<div class="ok" role="status">${escapeHtml(flashOk)}</div>` : ""}${flashErr ? `<div class="error" role="alert">${escapeHtml(flashErr)}</div>` : ""}`;
+  const unitRadio = (value, id, label) => `<label><input type="radio" id="${id}" name="unit" value="${value}"${ask.unit === value ? " checked" : ""}/> ${label}</label>`;
+  const validDay = (value) => (isValidTransactionDateString(value) ? value : "");
+  const defaultStart = validDay(ask.start) || `${month}-01`;
+  const defaultEnd = validDay(ask.end) || (month === today.slice(0, 7) ? today : treasurerMonthEndV229157(month));
+  const rangeForm = `<section class="card abV5SectionCard"><h2>① 무엇을 나눌까요</h2><form class="tsRange" method="get" action="/settlement-summary/treasurer"><input type="hidden" name="household_id" value="${escapeHtml(hid)}"/>`
+    + `<fieldset class="tsChoices"><legend class="tsMuted">단위</legend>${unitRadio("month", "tsUnitMonth", "달")}${unitRadio("period", "tsUnitPeriod", "기간")}${unitRadio("event", "tsUnitEvent", "행사")}</fieldset>`
+    + `<label class="tsField tsMonth"><span>달</span><input type="month" name="month" value="${escapeHtml(month)}"/></label>`
+    + `<div class="tsDates"><label class="tsField"><span>시작 날짜</span><input type="date" name="start" value="${escapeHtml(defaultStart)}"/></label><label class="tsField"><span>끝 날짜</span><input type="date" name="end" value="${escapeHtml(defaultEnd)}"/></label></div>`
+    + `<label class="tsField tsEventName"><span>행사 이름</span><input type="text" name="event" value="${escapeHtml(ask.event || ask.eventText)}" maxlength="${TREASURER_EVENT_NAME_MAX_V229157}" placeholder="예: 11월 MT"/></label>`
+    + `<div class="tsActions"><button type="submit">이 범위로 보기</button></div><p class="tsMuted">범위를 바꾸면 참여자와 몫은 기본값으로 다시 시작해요.</p></form></section>`;
+  const noticeHtml = notices.map((text) => `<div class="note">${escapeHtml(text)}</div>`).join("");
+  const head = `<section class="hero abV5PageHeader"><div class="abV5PageHeaderTop"><div class="abV5PageTitle"><h1>총무 정산</h1><p>${escapeHtml(householdName)} · <a href="${escapeHtml(settlementHref)}">‹ 정산으로 돌아가기</a></p></div></div></section>`;
+  let splitForm;
+  let resultHtml;
+  let transferHtml = "";
+  let copyHtml = "";
+  if (rangeError) {
+    splitForm = `<section class="card abV5SectionCard"><h2>② 어떻게 나눌까요</h2><p class="tsMuted">위 범위를 고친 뒤 [이 범위로 보기]를 눌러 주세요.</p></section>`;
+    resultHtml = `<section class="card abV5SectionCard"><h2>결과</h2>${noticeHtml}<div class="error" role="alert">${escapeHtml(treasurerModelErrorTextV229157(rangeError))}</div><p class="tsMuted">계산하지 않았어요.</p></section>`;
+  } else {
+    const { order, people, basis, rules, weightTenths, nameOf, roleOf, expenseRows, calcRows, model, error, inputError } = view;
+    const joined = new Set(people);
+    const rangeQuery = treasurerRangeQueryV229157(hid, ask);
+    const rangeHidden = [...rangeQuery].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}"/>`).join("");
+    const basisRadio = (value, id, label) => `<label><input type="radio" id="${id}" name="basis" value="${value}"${basis === value ? " checked" : ""}/> ${label}</label>`;
+    const paidIn = Object.create(null);
+    for (const row of safeArray(calcRows)) {
+      const uid = String(row.user_id || "").trim();
+      if (uid) paidIn[uid] = (paidIn[uid] || 0) + Math.round(Number(row.amount || 0));
+    }
+    // 참여자가 상한을 넘으면 몫·규칙 칸을 그리지 않는다(주소가 너무 길어지지 않게 — 줄인 뒤 [계산하기]를 누르면 생긴다).
+    const showInputs = people.length <= TREASURER_MAX_PARTICIPANTS_V229157;
+    const personRows = order.map((id) => {
+      const name = nameOf(id);
+      const weightInput = joined.has(id) && showInputs ? `<label class="tsWeight"><span class="tsMuted">몫</span><input type="number" name="w_${escapeHtml(id)}" min="0.1" max="1000" step="0.1" value="${escapeHtml(treasurerTenthsTextV229157(weightTenths[id] ?? 10))}" aria-label="${escapeHtml(name)} 몫"/></label>` : "";
+      const facts = [roleOf.has(id) ? userHouseholdRoleLabel(roleOf.get(id)) : "", paidIn[id] ? `낸 ${won(paidIn[id])}` : ""].filter(Boolean).join(" · ");
+      return `<div class="tsPerson"><label><input type="checkbox" name="p" value="${escapeHtml(id)}"${joined.has(id) ? " checked" : ""}/> <b>${escapeHtml(name)}</b>${facts ? ` <small>${escapeHtml(facts)}</small>` : ""}</label>${weightInput}</div>`;
+    }).join("");
+    const ruleRows = showInputs ? people.map((id) => {
+      const name = nameOf(id);
+      const rule = rules[id] || { t: "share" };
+      const fixedValue = rule.t === "fixed" ? String(rule.text ?? rule.amount ?? "") : "";
+      const radio = (value, label) => `<label><input type="radio" name="r_${escapeHtml(id)}" value="${value}"${rule.t === value ? " checked" : ""}/> ${label}</label>`;
+      return `<fieldset class="tsRule"><legend>${escapeHtml(name)}</legend>${radio("share", "나누기")}${radio("fixed", "정해진 금액")}<input type="text" inputmode="numeric" name="f_${escapeHtml(id)}" value="${escapeHtml(fixedValue)}" maxlength="16" placeholder="예: 10000" aria-label="${escapeHtml(name)} 정해진 금액"/>원 ${radio("exempt", "면제")}</fieldset>`;
+    }).join("") : "";
+    const moreOpen = people.some((id) => rules[id] && rules[id].t !== "share") || ["amount", "amount_empty"].includes(inputError?.code);
+    const moreBlock = ruleRows ? `<details class="tsMore"${moreOpen ? " open" : ""}><summary>더 자세히 — 정해진 금액·면제</summary><p class="tsMuted">정해진 금액은 먼저 빼고, 남은 돈을 ‘나누기’ 사람끼리 나눠요. 면제는 부담이 없어요. 참여자를 바꾼 뒤에는 [계산하기]를 누르면 그 사람의 칸이 생겨요.</p>${ruleRows}</details>` : "";
+    const eventBlock = ask.unit === "event" ? `<details class="tsMore tsRows" open><summary>행사에 넣을 지출 — ${numberWithCommas(expenseRows.length)}건 중 ${numberWithCommas(calcRows.length)}건</summary>${expenseRows.map((row) => {
+      const uid = String(row.user_id || "").trim();
+      const day = String(row.transaction_date || "").slice(5).replace("-", "/");
+      return `<label><input type="checkbox" name="e" value="${escapeHtml(row.id)}"${calcRows.includes(row) ? " checked" : ""}/> <span>${escapeHtml(day)} ${escapeHtml(row.memo || row.category || "지출")} · ${escapeHtml(uid ? nameOf(uid) : "지출자 미지정")} · ${won(Math.round(Number(row.amount || 0)))}</span></label>`;
+    }).join("") || `<p class="tsMuted">이 기간에 지출 기록이 없어요.</p>`}</details>` : "";
+    const noneHref = `/settlement-summary/treasurer?${rangeQuery.toString()}&set=1&basis=${encodeURIComponent(basis)}`;
+    const pickNone = order.length > 10 || people.length > TREASURER_MAX_PARTICIPANTS_V229157 ? `<p class="tsMuted"><a href="${escapeHtml(noneHref)}">모두 빼고 다시 고르기</a></p>` : "";
+    const manageButtons = canManage
+      ? `<button type="submit" class="light" formmethod="post" formaction="/my/settlement/treasurer-defaults" name="defaults" value="save">이 선택을 기본값으로</button><button type="submit" class="light" formmethod="post" formaction="/my/settlement/treasurer-defaults" name="defaults" value="clear">기본값 지우기</button>`
+      : "";
+    splitForm = `<section class="card abV5SectionCard"><form class="tsSplit" method="get" action="/settlement-summary/treasurer">${rangeHidden}<input type="hidden" name="set" value="1"/>`
+      + `<h2>② 어떻게 나눌까요</h2><fieldset class="tsChoices"><legend class="tsMuted">나누는 법</legend>${basisRadio("equal", "tsBasisEqual", "똑같이")}${basisRadio("share", "tsBasisShare", "몫")}</fieldset>`
+      + `<h2>③ 누가 나눌까요 — ${numberWithCommas(order.length)}명 중 ${numberWithCommas(people.length)}명</h2>${pickNone}<div class="tsPeople">${personRows || `<p class="tsMuted">후보가 없어요. 참여자·초대 화면에서 구성원을 확인해 주세요.</p>`}</div>`
+      + `${moreBlock}${eventBlock}<div class="tsActions"><button type="submit">계산하기</button>${manageButtons}</div>`
+      + `${canManage ? "" : `<p class="tsMuted">기본값은 소유자·관리자가 저장할 수 있어요.</p>`}</form></section>`;
+    if (error) {
+      resultHtml = `<section class="card abV5SectionCard"><h2>결과</h2>${noticeHtml}<div class="error" role="alert">${escapeHtml(error)}</div><p class="tsMuted">계산하지 않았어요. 조건을 고친 뒤 [계산하기]를 눌러 주세요.</p></section>`;
+    } else {
+      const extra = [
+        model.unknownPaid ? `지출자 미지정 ${won(model.unknownPaid)}은 정산에서 뺐어요. 기록 화면에서 지출자를 정한 뒤 다시 계산하세요.` : "",
+        ...model.absent.filter((p) => p.paid > 0).map((p) => `${nameOf(p.user_id)} 님은 이번 정산에 참여하지 않아 낸 ${won(p.paid)}을 모두 돌려받아요.`),
+        model.total ? "" : TREASURER_MESSAGES_V229157.empty,
+      ].filter(Boolean).map((text) => `<div class="note">${escapeHtml(text)}</div>`).join("");
+      const tableRows = model.people.map((p) => {
+        const cls = p.balance > 0 ? "plus" : p.balance < 0 ? "minus" : "zero";
+        const state = p.balance > 0 ? `받을 금액 ${won(p.balance)}` : p.balance < 0 ? `보낼 금액 ${won(Math.abs(p.balance))}` : "정산 차액 없음";
+        return `<tr><td data-label="참여자"><b>${escapeHtml(nameOf(p.user_id))}</b></td><td data-label="정하기">${escapeHtml(treasurerRuleLabelV229157(p, model.basis))}</td><td data-label="낸 금액">${won(p.paid)}</td><td data-label="부담액">${won(p.share)}</td><td data-label="정산 상태" class="${cls}">${state}</td><td data-label="근거" class="tsReason">${escapeHtml(treasurerReasonV229157(p, model))}</td></tr>`;
+      }).join("");
+      resultHtml = `<section class="card abV5SectionCard"><h2>결과 — ${escapeHtml(treasurerRangeLabelV229157(ask))}</h2>${noticeHtml}`
+        + `<div class="grid abV5KpiGrid"><div class="metric abV5Kpi"><span>나눌 지출</span><b>${won(model.total)}</b><small class="tsMuted">${numberWithCommas(model.itemCount)}건</small></div><div class="metric abV5Kpi"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric abV5Kpi"><span>정해진 금액</span><b>${won(model.fixedTotal)}</b></div><div class="metric abV5Kpi"><span>${model.basis === "share" ? "몫으로 나눈 돈" : "똑같이 나눈 돈"}</span><b>${won(model.rest)}</b></div></div>`
+        + `${extra}<h3>사람별</h3><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>정하기</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th><th>근거</th></tr></thead><tbody>${tableRows || `<tr><td colspan="6">정산할 참여자가 없어요.</td></tr>`}</tbody></table></div></section>`;
+      const named = model.transfers.map((t) => ({ from: nameOf(t.from), to: nameOf(t.to), amount: t.amount }));
+      transferHtml = `<section class="card abV5SectionCard"><h2>송금 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(named)}</tbody></table></div><p class="tsMuted">받을 금액과 보낼 금액을 큰 순서로 맞춰 송금 횟수를 줄였어요. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section>`;
+      const transferText = named.map((t) => `${t.from} → ${t.to} ${won(t.amount)}`).join("\n") || "송금 제안 없음";
+      const copyText = [
+        `${householdName} 총무 정산 · ${treasurerRangeLabelV229157(ask)}`,
+        `나누는 법: ${model.basis === "share" ? "몫" : "똑같이"}`,
+        `나눌 지출: ${won(model.total)}(${numberWithCommas(model.itemCount)}건)`,
+        `참여자: ${numberWithCommas(model.participantCount)}명`,
+        ...(model.fixedTotal ? [`정해진 금액: ${won(model.fixedTotal)}`] : []),
+        "",
+        transferText,
+      ].join("\n");
+      copyHtml = `<section class="card abV5SectionCard"><h2>공유 문구</h2><div class="copy" id="treasurerCopy">${escapeHtml(copyText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copyTreasurer">문구 복사</button></p></section>`;
+    }
+  }
+  const script = copyHtml ? `<script>(function(){var b=document.getElementById('copyTreasurer'),box=document.getElementById('treasurerCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script>` : "";
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 총무 정산</title>${TREASURER_PAGE_STYLE_V229157}</head><body>${renderUnifiedNav("settlement", { month, householdId: hid, householdName, role })}<main class="wrap">${flash}${head}<div class="tsCols"><div>${rangeForm}${splitForm}</div><div>${resultHtml}${transferHtml}${copyHtml}</div></div></main>${script}</body></html>`;
+}
+
+// ── 기본값 저장·지우기(POST /my/settlement/treasurer-defaults — 총무 화면 계산 폼의 두 단추가 formaction 으로 보낸다) ──
+// 소유자·관리자만(같은 출처 확인은 라우터 앞단의 csrfOriginAllowed — /my/settlement/save 와 같다). 기본값 = 뺄 사람(지금 구성원 가운데 고르지 않은 사람 — 승인 대기·
+// 차단은 원래 후보가 아니라 넣지 않는다)·고른 조회 전용·나누는 법·1 이 아닌 몫(고른 지금 구성원만). 나간 사람·다른 가계부 id 는 담지 않는다. 가계부 잠금 안에서
+// 스위치를 엄격하게 다시 읽어 꺼졌으면(관리자가 끈 직후 등) 쓰지 않고 지금 정산 화면으로 보낸다. 끝나면 같은 고른 값으로 총무 화면을 다시 연다.
+async function handleTreasurerDefaultsPostV229157(request, env) {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const form = await request.formData();
+  const householdId = String(form.get("household_id") || "").trim();
+  const { selected } = await getMySelectedHousehold(env, userId, householdId);
+  if (!selected || String(selected.id) !== householdId) return redirectResponse("/my?err=no_household");
+  const hid = String(selected.id);
+  const back = new URLSearchParams();
+  let kept = 0;
+  for (const [key, raw] of form) {
+    if (kept >= TREASURER_MAX_PARAMS_V229157) break;
+    const value = String(raw ?? "");
+    if (key === "household_id" || value.length > 200 || !/^(?:unit|month|start|end|event|basis|set|p|e|[wrf]_[A-Za-z0-9_-]{1,160})$/.test(key)) continue;
+    back.append(key, value);
+    kept += 1;
+  }
+  const backTo = (extra) => redirectResponse(`/settlement-summary/treasurer?household_id=${encodeURIComponent(hid)}${kept ? `&${back.toString()}` : ""}&${extra}`);
+  if (!canManageMyHousehold(selected.role)) return backTo("err=treasurer_defaults_manage");
+  const action = String(form.get("defaults") || "");
+  if (action !== "save" && action !== "clear") return backTo("err=treasurer_defaults_invalid");
+  let value = "";
+  if (action === "save") {
+    const basis = String(form.get("basis") || "");
+    if (basis !== "equal" && basis !== "share") return backTo("err=treasurer_defaults_invalid");
+    const members = await fetchHouseholdMembers(env, hid);
+    const picked = new Set(form.getAll("p").map((id) => String(id || "").trim()));
+    const current = safeArray(members).filter((m) => m?.user_id && !["pending", "blocked"].includes(String(m.role || "").toLowerCase()));
+    const currentIds = [...new Set(current.map((m) => String(m.user_id).trim()))];
+    const viewers = new Set(current.filter((m) => String(m.role || "").toLowerCase() === "viewer").map((m) => String(m.user_id).trim()));
+    if (currentIds.filter((id) => picked.has(id)).length > TREASURER_MAX_PARTICIPANTS_V229157) return backTo("err=treasurer_defaults_too_many");
+    const exclude = currentIds.filter((id) => !picked.has(id));
+    const include = currentIds.filter((id) => viewers.has(id) && picked.has(id));
+    const weights = Object.create(null);
+    if (basis === "share") {
+      for (const id of currentIds) {
+        if (!picked.has(id)) continue;
+        const raw = form.get(`w_${id}`);
+        if (raw === null || String(raw).trim() === "") continue;
+        const tenths = treasurerWeightTenthsV229157(raw);
+        if (tenths === null) return backTo("err=treasurer_defaults_invalid");
+        if (tenths !== 10) weights[id] = treasurerTenthsTextV229157(tenths);
+      }
+    }
+    if (exclude.length > TREASURER_DEFAULTS_MAX_EXCLUDE_V229157) return backTo("err=treasurer_defaults_too_large");
+    value = JSON.stringify({ v: 1, exclude, include, basis, weights, saved_by: userId, saved_at: new Date().toISOString() });
+    if (treasurerByteLengthV229157(value) > TREASURER_DEFAULTS_MAX_BYTES_V229157) return backTo("err=treasurer_defaults_too_large");
+  }
+  let outcome;
+  try {
+    outcome = await withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
+      const state = await treasurerStateV229157(env, hid, { strict: true });
+      if (!state.on) return "off";
+      assertFresh();
+      await saveSettingValue(env, treasurerDefaultsKeyV229157(hid), value);
+      return "saved";
+    });
+  } catch (err) {
+    rememberOpsEvent({ kind: "treasurer_defaults_save_failed", severity: "warn", path: "/my/settlement/treasurer-defaults", method: "POST", detail: safeError(err) });
+    return backTo(/settings_rmw_busy/.test(safeError(err)) ? "err=treasurer_defaults_busy" : "err=treasurer_defaults_failed");
+  }
+  if (outcome === "off") return redirectResponse(`/settlement-summary?household_id=${encodeURIComponent(hid)}&month=${encodeURIComponent(validMonth(String(form.get("month") || "")) || currentMonthKst())}`);
+  return backTo(`msg=${action === "save" ? "treasurer_defaults_saved" : "treasurer_defaults_cleared"}`);
 }
 
 function expectedOpenBuilderRows() {
@@ -41362,13 +42100,15 @@ function householdPurgeRefusalCodeV229154(err) {
   return "";
 }
 
-// V22.9.154 재검토 #5·#8: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:<사용자>)과 이 가계부를 가리키는 카카오톡 본인 확인 줄을 고르는 PostgREST
+// V22.9.154 재검토 #5·#8: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:<사용자>)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(V22.9.157 부터 총무 정산 줄 둘도)을 고르는 PostgREST
 // or 식(한 번의 DELETE). 큰따옴표로 감싼 값 안의 와일드카드는 * 가 아니라 % 로 보낸다(저장소 규칙 — admin/supporters-admin.js: 따옴표 안에서도 * 가 % 로
 // 바뀌는지 공식 문서로 확인되지 않았다). 두 접두와 번호([A-Za-z0-9-] 만 — 부르는 쪽이 확인)에는 _ 가 없어 LIKE 의 한 글자 와일드카드로 읽힐 글자가 없다.
 function householdScreenRowsLogicV229154(hid = "") {
   return [
     ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
+    // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
+    ...[treasurerSwitchKeyV229157(hid), treasurerDefaultsKeyV229157(hid)].map((key) => `key.eq.${encodeURIComponent(postgrestQuotedValueV22979(key))}`),
   ].filter(Boolean).join(",");
 }
 
@@ -74380,11 +75120,18 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   // V22.9.156 Codex 재검토(P1): 관리 상세의 쓰기 폼(이름·소유자·역할·내보내기·회원 번호로 넣기·영구 삭제·남은 줄 정리)에 주소·폼을 합쳐 서로 다른 가계부가
   // 둘 이상 실렸다 — 어느 가계부도 읽거나 바꾸지 않고 목록으로 돌려보낸다(어느 가계부의 상세로 돌아갈지 모른다).
   admin_household_many_write: "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.",
+  // V22.9.157 총무 기능 스위치(가계부 상세의 ‘총무 기능’ 판 — features/treasurer-settlement-v229157.js).
+  treasurer_on: "총무 기능을 켰어요.",
+  treasurer_off: "총무 기능을 껐어요.",
+  treasurer_same: "이미 그 상태예요.",
+  treasurer_unreadable: "총무 기능 상태를 읽지 못해 바꾸지 않았어요.",
+  treasurer_failed: "총무 기능을 바꾸지 못했어요. 잠시 뒤 다시 해 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
   rename: "이름 바꿈", owner: "소유자 바꿈", owner_partial: "소유자 바꾸기(끝나지 않음)", owner_unknown: "소유자 바꾸기(결과 확인 못 함)",
   owner_unverified: "소유자 바꿈(마지막 확인 못 함)", add: "회원 번호로 넣음", role: "역할 바꿈", remove: "내보냄", delete: "영구 삭제",
+  treasurer_on: "총무 기능 켬", treasurer_off: "총무 기능 끔",
 };
 
 // 화면 안 style(새 1년 캐시 자산 없음). 좁은 화면(720px 이하)에서는 표 한 줄이 카드 한 장이 되고 칸 이름이 앞에 붙는다.
@@ -75243,13 +75990,16 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   let lastTx;
   let roomTally;
   let logs;
+  let treasurer;
   try {
-    [memberInfo, txCount, lastTx, roomTally, logs] = await Promise.all([
+    [memberInfo, txCount, lastTx, roomTally, logs, treasurer] = await Promise.all([
       adminConsoleDetailMembersV229154(env, hid),
       adminConsoleCountV229154(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=id&limit=1`),
       supabase(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=transaction_date,created_at&order=created_at.desc&limit=1`, { method: "GET" }).catch(() => null),
       adminConsoleRoomLinkTallyV229156(env, hid, { maxChunks: ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 }).catch(() => null),
       adminConsoleReadLogsV229154(env, hid),
+      // V22.9.157 총무 기능 스위치 상태(못 읽으면 ‘읽지 못함’ — 이 읽기로 상세가 실패하지 않는다).
+      treasurerStateV229157(env, hid),
     ]);
   } catch (err) {
     rememberOpsEvent({ kind: "admin_console_detail_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
@@ -75325,6 +76075,16 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
     ["마지막 기록", lastRecord ? `${escapeHtml(adminConsoleKstV229154(lastRecord.created_at))} 저장 <span class="adcMuted">(쓴 날 ${escapeHtml(String(lastRecord.transaction_date || "-"))})</span>` : "없음"],
     ["소유자", owners.length ? `${escapeHtml(ownerNames)}${owners.length > 1 ? ` <span class="adcBadge role">소유자 ${owners.length}명 — 한 명으로 정리하세요</span>` : ""}` : `<span class="adcBadge role">소유자 없음</span>`],
   ];
+  const treasurerAt = treasurer?.row?.at ? escapeHtml(adminConsoleKstV229154(String(treasurer.row.at))) : "";
+  facts.push(["총무 기능", !treasurer?.readable ? "읽지 못함"
+    : treasurer.on ? `<span class="adcBadge role">켜짐</span>${treasurerAt ? ` <span class="adcMuted">${treasurerAt} 관리자가 켬</span>` : ""}`
+    : treasurer.expired ? `꺼짐 <span class="adcMuted">(기간이 지남)</span>`
+    : treasurer.exists && !treasurer.valid ? `꺼짐 <span class="adcMuted">(저장된 값을 읽지 못함 — 켜면 새로 써요)</span>`
+    : treasurer.exists && treasurerAt ? `꺼짐 <span class="adcMuted">(${treasurerAt} 끔)</span>` : "꺼짐"]);
+  const treasurerButton = (turn, label, primary) => `<form method="post" action="/admin/households/treasurer" class="adcInline">${hidField}<input type="hidden" name="turn" value="${turn}"/><button class="adcBtn${primary ? " primary" : ""}" type="submit">${label}</button></form>`;
+  const treasurerPanel = `<section class="adcPanel"><h2>총무 기능</h2><p class="adcMuted">켜면 이 가계부의 웹 정산 화면에 ‘총무 정산’(기간·행사 단위, 참여자·몫·정해진 금액·면제)이 보여요. 지금 정산 방식과 카카오 답은 그대로예요.</p>`
+    + `<p>지금: <b>${!treasurer?.readable ? "읽지 못함" : treasurer.on ? "켜짐" : "꺼짐"}</b></p>`
+    + `${!treasurer?.readable ? `${treasurerButton("on", "총무 기능 켜기", true)}${treasurerButton("off", "총무 기능 끄기", false)}` : treasurer.on ? treasurerButton("off", "총무 기능 끄기", false) : treasurerButton("on", "총무 기능 켜기", true)}</section>`;
   const factsHtml = `<dl class="adcFacts">${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
   const ownerLead = owners.length > 1
     ? `<div class="adcNotice adcErr" role="alert">소유자가 ${owners.length}명이에요. 남길 한 사람을 고르면 나머지 소유자는 관리자가 돼요.</div>`
@@ -75348,7 +76108,7 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
     + `<section class="adcPanel"><h2>${escapeHtml(memberHeading)}</h2>${memberList.length ? `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>이름</th><th>역할</th><th>계정</th><th>회원 번호</th><th>참여일</th><th>처리</th></tr></thead><tbody>${memberRows}</tbody></table></div>` : `<p class="adcMuted">참여자가 없어요.</p>`}${memberNotes}</section>`
     + `<div class="adcGrid"><section class="adcPanel"><h2>소유자 바꾸기</h2>${ownerLead}${ownerForm}${memberInfo.truncated ? `<p class="adcMuted">앞 ${ADMIN_CONSOLE_MEMBER_SHOW_V229154}명 밖의 사람은 ‘회원 번호로 사람 넣기’ 에서 소유자로 고르세요.</p>` : ""}</section>`
     + `<section class="adcPanel"><h2>회원 번호로 사람 넣기</h2><p class="adcMuted">같은 사람의 다른 계정(1:1 채팅·웹)으로 넘길 때 그 계정의 회원 번호를 받아 넣으세요. 다음 화면에서 사람을 확인한 뒤 넣어요.</p><form method="post" action="/admin/households/add-member" class="adcInline">${hidField}<label class="adcSr" for="adcAddCode">회원 번호</label><input id="adcAddCode" type="text" name="member_code" placeholder="MB-XXXX-XXXX" autocomplete="off" spellcheck="false" required/><label class="adcSr" for="adcAddRole">역할</label><select id="adcAddRole" name="role"><option value="member">구성원</option><option value="admin">관리자</option><option value="owner">소유자</option></select><button class="adcBtn primary" type="submit">사람 확인</button></form></section>`
-    + `<section class="adcPanel"><h2>이름 바꾸기</h2><form method="post" action="/admin/households/rename" class="adcInline">${hidField}<label class="adcSr" for="adcRename">새 이름</label><input id="adcRename" type="text" name="name" value="${escapeHtml(household.name || "")}" maxlength="80" required/><button class="adcBtn" type="submit">이름 저장</button></form></section></div>`
+    + `<section class="adcPanel"><h2>이름 바꾸기</h2><form method="post" action="/admin/households/rename" class="adcInline">${hidField}<label class="adcSr" for="adcRename">새 이름</label><input id="adcRename" type="text" name="name" value="${escapeHtml(household.name || "")}" maxlength="80" required/><button class="adcBtn" type="submit">이름 저장</button></form></section>${treasurerPanel}</div>`
     + `<section class="adcPanel"><h2>처리 기록</h2>${adminConsoleLogTableV229154(logs)}</section>`
     + `<section class="adcPanel danger"><h2>영구 삭제</h2><p class="adcMuted">기록·참여자·단톡방 연결이 모두 지워지고 되돌릴 수 없어요. 먼저 백업을 받아 두세요. ${deleteHelp}</p><form method="post" action="/admin/households/delete" class="adcInline">${hidField}<label class="adcSr" for="adcDeleteName">${trimmedName ? "가계부 이름" : "id 앞 8자리"}</label><input id="adcDeleteName" type="text" name="confirm_name" placeholder="${trimmedName ? "가계부 이름" : "id 앞 8자리"}" autocomplete="off" required/><button class="adcBtn danger" type="submit">영구 삭제</button></form></section>`;
   return htmlResponse(adminConsolePageV229154({ title: household.name || "이름 없는 가계부", active: "households", householdId: hid, url, lead: `<a href="/admin/households">가계부 목록</a> · 만든 날 ${escapeHtml(adminConsoleKstV229154(household.created_at, false)) || "-"}`, body, extraScript: ADMIN_CONSOLE_COPY_SCRIPT_V229154 }));
@@ -75722,6 +76482,40 @@ async function handleAdminHouseholdRenameV229154(request, env) {
   }
   if (outcome.code !== "renamed") return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   return adminConsoleDoneV229154(hid, "renamed", outcome.logged);
+}
+
+// V22.9.157 총무 기능 켜기·끄기(features/treasurer-settlement-v229157.js 의 스위치 줄). 이름 바꾸기와 같은 가계부 잠금 안에서 지금 상태를 엄격하게 다시 읽고
+// (못 읽으면 바꾸지 않는다), 이미 그 상태면 쓰지도 기록하지도 않는다. 끌 때도 줄을 지우지 않고 on:false 로 덮는다(상세에 끈 때가 남는다). 가계부가 없으면 잠금이
+// 멈춰(settings_rmw_household_missing) 지운 가계부에 줄이 되살아나지 않는다.
+async function handleAdminHouseholdTreasurerV229157(request, env) {
+  // V22.9.156 의 관리 쓰기 폼 일곱과 같다: 주소·폼에 서로 다른 가계부가 둘 이상이면 아무것도 읽거나 바꾸지 않고 목록과 그 안내로.
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const target = await adminConsoleMutationTargetV229154(env, householdId);
+  if (target.response) return target.response;
+  const hid = target.hid;
+  const turn = String(form.get("turn") || "");
+  if (turn !== "on" && turn !== "off") return adminConsoleBackV229154(hid, "err=treasurer_failed");
+  let outcome;
+  try {
+    outcome = await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      let state;
+      try { state = await treasurerStateV229157(env, hid, { strict: true }); } catch (_) { return { code: "treasurer_unreadable" }; }
+      if (state.on === (turn === "on")) return { code: "treasurer_same" };
+      assertFresh();
+      await saveSettingValue(env, treasurerSwitchKeyV229157(hid), treasurerSwitchValueV229157(turn === "on"));
+      const action = turn === "on" ? "treasurer_on" : "treasurer_off";
+      return { code: action, logged: await adminConsoleLogV229154(env, hid, { action }, 2) };
+    });
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_treasurer_failed", severity: "warn", path: "/admin/households/treasurer", method: "POST", detail: safeError(err) });
+    const code = adminConsoleErrorCodeV229154(err);
+    if (code === "admin_household_not_found") return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+    return adminConsoleBackV229154(hid, `err=${code === "admin_action_failed" ? "treasurer_failed" : code}`);
+  }
+  if (outcome.code === "treasurer_unreadable") return adminConsoleBackV229154(hid, "err=treasurer_unreadable");
+  if (outcome.code === "treasurer_same") return adminConsoleBackV229154(hid, "msg=treasurer_same");
+  return adminConsoleDoneV229154(hid, outcome.code, outcome.logged);
 }
 
 async function handleAdminHouseholdOwnerV229154(request, env) {
@@ -76210,6 +77004,7 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (path === "/admin/households/remove-member") return handleAdminHouseholdMemberProxyV229154(request, env, "remove");
   if (path === "/admin/households/delete") return handleAdminHouseholdDeleteV229154(request, env);
   if (path === "/admin/households/clear-logs") return handleAdminHouseholdClearLogsV229154(request, env);
+  if (path === "/admin/households/treasurer") return handleAdminHouseholdTreasurerV229157(request, env);
   return null;
 }
 // V22.9.155 관리 홈·기록 관리: 관리자 로그인 뒤 첫 화면(/?legacy=1·/admin-view, 가계부를 고르지 않음)이 모든 가계부를 합친 옛 ‘통합 가계부’ 였고,

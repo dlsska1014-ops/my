@@ -22,6 +22,9 @@ import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { settlementHistoryKey } from "../features/settlement-ops-pages.js";
 import {
+  treasurerDefaultsKeyV229157, treasurerSwitchKeyV229157,
+} from "../features/treasurer-settlement-v229157.js";
+import {
   firstPasswordConsequenceTextV229131, mergedMarkerFreeName, verifyUserSession,
 } from "../auth/user-session.js";
 import {
@@ -489,13 +492,15 @@ function householdPurgeRefusalCodeV229154(err) {
   return "";
 }
 
-// V22.9.154 재검토 #5·#8: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:<사용자>)과 이 가계부를 가리키는 카카오톡 본인 확인 줄을 고르는 PostgREST
+// V22.9.154 재검토 #5·#8: 화면 기억 줄 둘(cursor:v1·home-layout:v1 — <접두>:<가계부>:<사용자>)과 이 가계부를 가리키는 카카오톡 본인 확인 줄(V22.9.157 부터 총무 정산 줄 둘도)을 고르는 PostgREST
 // or 식(한 번의 DELETE). 큰따옴표로 감싼 값 안의 와일드카드는 * 가 아니라 % 로 보낸다(저장소 규칙 — admin/supporters-admin.js: 따옴표 안에서도 * 가 % 로
 // 바뀌는지 공식 문서로 확인되지 않았다). 두 접두와 번호([A-Za-z0-9-] 만 — 부르는 쪽이 확인)에는 _ 가 없어 LIKE 의 한 글자 와일드카드로 읽힐 글자가 없다.
 function householdScreenRowsLogicV229154(hid = "") {
   return [
     ...["cursor:v1", "home-layout:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
+    // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
+    ...[treasurerSwitchKeyV229157(hid), treasurerDefaultsKeyV229157(hid)].map((key) => `key.eq.${encodeURIComponent(postgrestQuotedValueV22979(key))}`),
   ].filter(Boolean).join(",");
 }
 

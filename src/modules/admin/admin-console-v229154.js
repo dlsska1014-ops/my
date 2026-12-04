@@ -14,6 +14,9 @@ import {
 } from "../data/households-members-rows.js";
 import { safeArray } from "./backup-compare.js";
 import { identityTypeLabel, maskKey, userHouseholdRoleLabel } from "./ops-diagnostics-pages.js";
+import {
+  treasurerStateV229157, treasurerSwitchKeyV229157, treasurerSwitchValueV229157,
+} from "../features/treasurer-settlement-v229157.js";
 import { normalizeLocalLoginName } from "../auth/identity-reauth.js";
 import { withKakaoUserLifecycleLease } from "../data/users-household-create.js";
 import { buildReadableTransactionsCsv } from "../import/csv-duplicates.js";
@@ -21,6 +24,7 @@ import {
   memberCodeCandidatesV229154, memberCodeForUserV229121, memberCodesForUsersV229121,
   normalizeMemberCodeV229121,
 } from "../my/member-code.js";
+import { saveSettingValue } from "../my/reports-premium.js";
 import {
   cleanupDeletedHouseholdLeftoversV229154, householdPageMessage, householdPurgeRefusalCodeV229154,
   purgeHouseholdData,
@@ -140,11 +144,18 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   // V22.9.156 Codex 재검토(P1): 관리 상세의 쓰기 폼(이름·소유자·역할·내보내기·회원 번호로 넣기·영구 삭제·남은 줄 정리)에 주소·폼을 합쳐 서로 다른 가계부가
   // 둘 이상 실렸다 — 어느 가계부도 읽거나 바꾸지 않고 목록으로 돌려보낸다(어느 가계부의 상세로 돌아갈지 모른다).
   admin_household_many_write: "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.",
+  // V22.9.157 총무 기능 스위치(가계부 상세의 ‘총무 기능’ 판 — features/treasurer-settlement-v229157.js).
+  treasurer_on: "총무 기능을 켰어요.",
+  treasurer_off: "총무 기능을 껐어요.",
+  treasurer_same: "이미 그 상태예요.",
+  treasurer_unreadable: "총무 기능 상태를 읽지 못해 바꾸지 않았어요.",
+  treasurer_failed: "총무 기능을 바꾸지 못했어요. 잠시 뒤 다시 해 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
   rename: "이름 바꿈", owner: "소유자 바꿈", owner_partial: "소유자 바꾸기(끝나지 않음)", owner_unknown: "소유자 바꾸기(결과 확인 못 함)",
   owner_unverified: "소유자 바꿈(마지막 확인 못 함)", add: "회원 번호로 넣음", role: "역할 바꿈", remove: "내보냄", delete: "영구 삭제",
+  treasurer_on: "총무 기능 켬", treasurer_off: "총무 기능 끔",
 };
 
 // 화면 안 style(새 1년 캐시 자산 없음). 좁은 화면(720px 이하)에서는 표 한 줄이 카드 한 장이 되고 칸 이름이 앞에 붙는다.
@@ -1003,13 +1014,16 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   let lastTx;
   let roomTally;
   let logs;
+  let treasurer;
   try {
-    [memberInfo, txCount, lastTx, roomTally, logs] = await Promise.all([
+    [memberInfo, txCount, lastTx, roomTally, logs, treasurer] = await Promise.all([
       adminConsoleDetailMembersV229154(env, hid),
       adminConsoleCountV229154(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=id&limit=1`),
       supabase(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=transaction_date,created_at&order=created_at.desc&limit=1`, { method: "GET" }).catch(() => null),
       adminConsoleRoomLinkTallyV229156(env, hid, { maxChunks: ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 }).catch(() => null),
       adminConsoleReadLogsV229154(env, hid),
+      // V22.9.157 총무 기능 스위치 상태(못 읽으면 ‘읽지 못함’ — 이 읽기로 상세가 실패하지 않는다).
+      treasurerStateV229157(env, hid),
     ]);
   } catch (err) {
     rememberOpsEvent({ kind: "admin_console_detail_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
@@ -1085,6 +1099,16 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
     ["마지막 기록", lastRecord ? `${escapeHtml(adminConsoleKstV229154(lastRecord.created_at))} 저장 <span class="adcMuted">(쓴 날 ${escapeHtml(String(lastRecord.transaction_date || "-"))})</span>` : "없음"],
     ["소유자", owners.length ? `${escapeHtml(ownerNames)}${owners.length > 1 ? ` <span class="adcBadge role">소유자 ${owners.length}명 — 한 명으로 정리하세요</span>` : ""}` : `<span class="adcBadge role">소유자 없음</span>`],
   ];
+  const treasurerAt = treasurer?.row?.at ? escapeHtml(adminConsoleKstV229154(String(treasurer.row.at))) : "";
+  facts.push(["총무 기능", !treasurer?.readable ? "읽지 못함"
+    : treasurer.on ? `<span class="adcBadge role">켜짐</span>${treasurerAt ? ` <span class="adcMuted">${treasurerAt} 관리자가 켬</span>` : ""}`
+    : treasurer.expired ? `꺼짐 <span class="adcMuted">(기간이 지남)</span>`
+    : treasurer.exists && !treasurer.valid ? `꺼짐 <span class="adcMuted">(저장된 값을 읽지 못함 — 켜면 새로 써요)</span>`
+    : treasurer.exists && treasurerAt ? `꺼짐 <span class="adcMuted">(${treasurerAt} 끔)</span>` : "꺼짐"]);
+  const treasurerButton = (turn, label, primary) => `<form method="post" action="/admin/households/treasurer" class="adcInline">${hidField}<input type="hidden" name="turn" value="${turn}"/><button class="adcBtn${primary ? " primary" : ""}" type="submit">${label}</button></form>`;
+  const treasurerPanel = `<section class="adcPanel"><h2>총무 기능</h2><p class="adcMuted">켜면 이 가계부의 웹 정산 화면에 ‘총무 정산’(기간·행사 단위, 참여자·몫·정해진 금액·면제)이 보여요. 지금 정산 방식과 카카오 답은 그대로예요.</p>`
+    + `<p>지금: <b>${!treasurer?.readable ? "읽지 못함" : treasurer.on ? "켜짐" : "꺼짐"}</b></p>`
+    + `${!treasurer?.readable ? `${treasurerButton("on", "총무 기능 켜기", true)}${treasurerButton("off", "총무 기능 끄기", false)}` : treasurer.on ? treasurerButton("off", "총무 기능 끄기", false) : treasurerButton("on", "총무 기능 켜기", true)}</section>`;
   const factsHtml = `<dl class="adcFacts">${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
   const ownerLead = owners.length > 1
     ? `<div class="adcNotice adcErr" role="alert">소유자가 ${owners.length}명이에요. 남길 한 사람을 고르면 나머지 소유자는 관리자가 돼요.</div>`
@@ -1108,7 +1132,7 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
     + `<section class="adcPanel"><h2>${escapeHtml(memberHeading)}</h2>${memberList.length ? `<div class="adcTableWrap"><table class="adcTable"><thead><tr><th>이름</th><th>역할</th><th>계정</th><th>회원 번호</th><th>참여일</th><th>처리</th></tr></thead><tbody>${memberRows}</tbody></table></div>` : `<p class="adcMuted">참여자가 없어요.</p>`}${memberNotes}</section>`
     + `<div class="adcGrid"><section class="adcPanel"><h2>소유자 바꾸기</h2>${ownerLead}${ownerForm}${memberInfo.truncated ? `<p class="adcMuted">앞 ${ADMIN_CONSOLE_MEMBER_SHOW_V229154}명 밖의 사람은 ‘회원 번호로 사람 넣기’ 에서 소유자로 고르세요.</p>` : ""}</section>`
     + `<section class="adcPanel"><h2>회원 번호로 사람 넣기</h2><p class="adcMuted">같은 사람의 다른 계정(1:1 채팅·웹)으로 넘길 때 그 계정의 회원 번호를 받아 넣으세요. 다음 화면에서 사람을 확인한 뒤 넣어요.</p><form method="post" action="/admin/households/add-member" class="adcInline">${hidField}<label class="adcSr" for="adcAddCode">회원 번호</label><input id="adcAddCode" type="text" name="member_code" placeholder="MB-XXXX-XXXX" autocomplete="off" spellcheck="false" required/><label class="adcSr" for="adcAddRole">역할</label><select id="adcAddRole" name="role"><option value="member">구성원</option><option value="admin">관리자</option><option value="owner">소유자</option></select><button class="adcBtn primary" type="submit">사람 확인</button></form></section>`
-    + `<section class="adcPanel"><h2>이름 바꾸기</h2><form method="post" action="/admin/households/rename" class="adcInline">${hidField}<label class="adcSr" for="adcRename">새 이름</label><input id="adcRename" type="text" name="name" value="${escapeHtml(household.name || "")}" maxlength="80" required/><button class="adcBtn" type="submit">이름 저장</button></form></section></div>`
+    + `<section class="adcPanel"><h2>이름 바꾸기</h2><form method="post" action="/admin/households/rename" class="adcInline">${hidField}<label class="adcSr" for="adcRename">새 이름</label><input id="adcRename" type="text" name="name" value="${escapeHtml(household.name || "")}" maxlength="80" required/><button class="adcBtn" type="submit">이름 저장</button></form></section>${treasurerPanel}</div>`
     + `<section class="adcPanel"><h2>처리 기록</h2>${adminConsoleLogTableV229154(logs)}</section>`
     + `<section class="adcPanel danger"><h2>영구 삭제</h2><p class="adcMuted">기록·참여자·단톡방 연결이 모두 지워지고 되돌릴 수 없어요. 먼저 백업을 받아 두세요. ${deleteHelp}</p><form method="post" action="/admin/households/delete" class="adcInline">${hidField}<label class="adcSr" for="adcDeleteName">${trimmedName ? "가계부 이름" : "id 앞 8자리"}</label><input id="adcDeleteName" type="text" name="confirm_name" placeholder="${trimmedName ? "가계부 이름" : "id 앞 8자리"}" autocomplete="off" required/><button class="adcBtn danger" type="submit">영구 삭제</button></form></section>`;
   return htmlResponse(adminConsolePageV229154({ title: household.name || "이름 없는 가계부", active: "households", householdId: hid, url, lead: `<a href="/admin/households">가계부 목록</a> · 만든 날 ${escapeHtml(adminConsoleKstV229154(household.created_at, false)) || "-"}`, body, extraScript: ADMIN_CONSOLE_COPY_SCRIPT_V229154 }));
@@ -1482,6 +1506,40 @@ async function handleAdminHouseholdRenameV229154(request, env) {
   }
   if (outcome.code !== "renamed") return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   return adminConsoleDoneV229154(hid, "renamed", outcome.logged);
+}
+
+// V22.9.157 총무 기능 켜기·끄기(features/treasurer-settlement-v229157.js 의 스위치 줄). 이름 바꾸기와 같은 가계부 잠금 안에서 지금 상태를 엄격하게 다시 읽고
+// (못 읽으면 바꾸지 않는다), 이미 그 상태면 쓰지도 기록하지도 않는다. 끌 때도 줄을 지우지 않고 on:false 로 덮는다(상세에 끈 때가 남는다). 가계부가 없으면 잠금이
+// 멈춰(settings_rmw_household_missing) 지운 가계부에 줄이 되살아나지 않는다.
+async function handleAdminHouseholdTreasurerV229157(request, env) {
+  // V22.9.156 의 관리 쓰기 폼 일곱과 같다: 주소·폼에 서로 다른 가계부가 둘 이상이면 아무것도 읽거나 바꾸지 않고 목록과 그 안내로.
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const target = await adminConsoleMutationTargetV229154(env, householdId);
+  if (target.response) return target.response;
+  const hid = target.hid;
+  const turn = String(form.get("turn") || "");
+  if (turn !== "on" && turn !== "off") return adminConsoleBackV229154(hid, "err=treasurer_failed");
+  let outcome;
+  try {
+    outcome = await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      let state;
+      try { state = await treasurerStateV229157(env, hid, { strict: true }); } catch (_) { return { code: "treasurer_unreadable" }; }
+      if (state.on === (turn === "on")) return { code: "treasurer_same" };
+      assertFresh();
+      await saveSettingValue(env, treasurerSwitchKeyV229157(hid), treasurerSwitchValueV229157(turn === "on"));
+      const action = turn === "on" ? "treasurer_on" : "treasurer_off";
+      return { code: action, logged: await adminConsoleLogV229154(env, hid, { action }, 2) };
+    });
+  } catch (err) {
+    rememberOpsEvent({ kind: "admin_console_treasurer_failed", severity: "warn", path: "/admin/households/treasurer", method: "POST", detail: safeError(err) });
+    const code = adminConsoleErrorCodeV229154(err);
+    if (code === "admin_household_not_found") return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+    return adminConsoleBackV229154(hid, `err=${code === "admin_action_failed" ? "treasurer_failed" : code}`);
+  }
+  if (outcome.code === "treasurer_unreadable") return adminConsoleBackV229154(hid, "err=treasurer_unreadable");
+  if (outcome.code === "treasurer_same") return adminConsoleBackV229154(hid, "msg=treasurer_same");
+  return adminConsoleDoneV229154(hid, outcome.code, outcome.logged);
 }
 
 async function handleAdminHouseholdOwnerV229154(request, env) {
@@ -1970,6 +2028,7 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (path === "/admin/households/remove-member") return handleAdminHouseholdMemberProxyV229154(request, env, "remove");
   if (path === "/admin/households/delete") return handleAdminHouseholdDeleteV229154(request, env);
   if (path === "/admin/households/clear-logs") return handleAdminHouseholdClearLogsV229154(request, env);
+  if (path === "/admin/households/treasurer") return handleAdminHouseholdTreasurerV229157(request, env);
   return null;
 }
 // @build:exports-start
