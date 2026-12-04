@@ -414,11 +414,13 @@ try {
   await section("FC-27f", () => fixture(async (fx) => {
     const cookie = await adminCookie(fx);
     const quick = (html) => (String(html).match(/<section id="quickAddSection"[\s\S]*?<\/section>/) || [""])[0];
+    // V22.9.155: 가계부를 고르지 않은 기록 관리는 모든 가계부를 합친 화면 대신 ‘가계부 고르기’(관리 화면 틀)다 — 지키려던 것(가계부를 고르기 전에는
+    // 빠른 입력 폼이 없고, 가계부를 고르라고 안내하며 가계부로 가는 단추가 있다)을 그 화면에서 본다.
     const all = await page(fx, "/?legacy=1&tab=transactions&month=2026-07", { cookie });
-    const section = quick(all.html);
-    ok(all.status === 200 && section && !section.includes("<form") && textOf(section).includes("기록할 가계부를 고르면 입력 칸이 나옵니다"), "FC-27f ‘전체 가계부’ 보기에서는 빠른 입력 폼 대신 가계부를 고르라고 안내한다");
-    ok(section.includes(`household_id=${HOME}`) && section.includes(`household_id=${TRIP}`), "FC-27f 안내에 가계부로 가는 단추가 있다");
-    ok(!all.html.includes("새 입력은 기본 가계부에 저장됩니다") && all.html.includes("새 기록은 가계부를 하나 고른 뒤 입력하세요"), "FC-27f ‘기본 가계부에 저장됩니다’ 안내를 고쳤다");
+    const chooser = (String(all.html).match(/<main class="adcMain"[\s\S]*?<\/main>/) || [""])[0];
+    ok(all.status === 200 && chooser && !all.html.includes('action="/admin/transactions"') && !quick(all.html) && textOf(chooser).includes("어느 가계부를 볼지 먼저 고르세요"), "FC-27f 가계부를 고르지 않은 기록 관리에서는 빠른 입력 폼 대신 가계부를 고르라고 안내한다(V22.9.155 가계부 고르기)");
+    ok(chooser.includes(`household_id=${HOME}`) && chooser.includes(`household_id=${TRIP}`) && chooser.includes(`/?legacy=1&amp;tab=transactions&amp;household_id=${HOME}&amp;month=2026-07`), "FC-27f 안내에 가계부로 가는 단추가 있다(그 가계부의 기록 관리·같은 달)");
+    ok(!all.html.includes("새 입력은 기본 가계부에 저장됩니다") && textOf(chooser).includes("모든 가계부를 한꺼번에 보거나 고치지 않아요"), "FC-27f ‘기본 가계부에 저장됩니다’ 안내를 고쳤다(가계부 고르기는 모든 가계부를 한꺼번에 고치지 않는다고 알린다)");
     const one = await page(fx, `/?legacy=1&tab=transactions&household_id=${HOME}&month=2026-07`, { cookie });
     ok(quick(one.html).includes('<form method="post" action="/admin/transactions"'), "FC-27f 가계부를 고르면 빠른 입력 폼이 그대로 있다");
     // 고치기 전 장면: 전체 보기의 폼(첫 가계부·빈 지출자)으로 보내면 저장되지 않았다.

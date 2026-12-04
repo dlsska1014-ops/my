@@ -20,6 +20,9 @@ import { fetchBudgets, fetchRecurringStrict } from "../domain/budgets.js";
 import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
+import {
+  adminLedgerHouseholdParamV229155, renderAdminLedgerChooserV229155,
+} from "./admin-home-v229155.js";
 // @build:imports-end
 
 function backupJsonResponse(body, filename) {
@@ -215,10 +218,14 @@ async function handleAdminExportJson(request, env, url) {
   return backupJsonResponse(body, `accountbook_backup_${range === "all" ? `all-months${yearParam ? `_${yearParam}` : ""}` : month}_${scope}.json`);
 }
 
-async function selectAdminFileHousehold(env, url, month) {
-  const households = await fetchAdminHouseholds(env, [url.searchParams.get("household_id")]);
-  const requested = url.searchParams.get("household_id");
-  const selected = requested === null ? households[0] : households.find((row) => row.id === requested);
+// V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않고 연 파일 화면(백업·가져오기 이력·복구 — target)은 예전에 가장 먼저 만든 가계부를 골라 그렸다.
+// 이제 그 화면의 가계부 고르기(관리 틀)를 그린다. 주소에 적힌 가계부가 없으면 예전처럼 ‘다시 선택’ 화면이다.
+// Codex 재검토(P2): 주소의 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자 — adminLedgerHouseholdParamV229155)를 거쳐 읽고 견준다.
+async function selectAdminFileHousehold(env, url, month, target = "backup") {
+  const requested = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  if (!requested) return { response: htmlResponse(await renderAdminLedgerChooserV229155(env, url, target)) };
+  const households = await fetchAdminHouseholds(env, [requested]);
+  const selected = households.find((row) => row.id === requested);
   if (selected) return { households, hid: selected.id, selectedHousehold: selected };
   if (requested) {
     const rows = await fetchRowsByPlainIds(env, "households", [requested], "id,name,created_at");
@@ -234,7 +241,7 @@ async function selectAdminFileHousehold(env, url, month) {
 async function handleBackupCenterPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month);
+  const { households, hid, selectedHousehold, response } = await selectAdminFileHousehold(env, url, month, "backup");
   if (response) return response;
   const rows = await fetchAdminRows(env, { month, householdId: hid, type: "all" });
   const members = hid ? await fetchHouseholdMembers(env, hid) : [];

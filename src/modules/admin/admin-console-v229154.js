@@ -35,6 +35,9 @@ import { isHouseholdRoleCheckFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
 import { escapeHtml } from "../domain/transactions-core.js";
 import { renderAdminConsoleNavV229154 } from "../web/admin-console-nav-v229154.js";
+import {
+  adminChooserHrefV229155, adminChooserLabelV229155, adminChooserTargetV229155,
+} from "./admin-home-v229155.js";
 // @build:imports-end
 // V22.9.154 관리 화면(문의 처리): 운영자가 매일 받는 문의(가계부 삭제·소유자 바꾸기·계정 찾기)를 한 곳에서 처리한다.
 // 예전에는 /households 가 모든 가계부를 오래된 순으로 한도 없이 읽어 운영 API 가 1,000줄에서 잘랐고(그 뒤에 만든 가계부는 고를 수 없었다),
@@ -118,6 +121,10 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   deleted_cleanup_left: "가계부는 지웠지만 정리하지 못한 줄이 남았어요(화면 기억·카카오톡 본인 확인·권한·채팅방 연결 표시 가운데). 아래 ‘남은 줄 정리’ 를 눌러 주세요.",
   // V22.9.154 재검토 #27: CSV — 4만 건을 넘은 것(backup_too_large)과 이 요청의 호출 몫이 모자란 것을 가른다.
   backup_budget: "한 요청의 저장소 호출 한도(50번) 안에서 기록을 끝까지 읽지 못해 CSV 를 만들지 않았어요. 백업센터에서 연도별 백업(JSON)으로 나눠 받아 주세요.",
+  // V22.9.155: 가계부를 고르지 않은 기록 CSV(/admin/csv)는 모든 가계부를 내보내지 않고 기록 관리의 가계부 고르기로 돌려보낸다.
+  admin_csv_household_required: "기록 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 기록을 한꺼번에 내보내지 않아요.",
+  // V22.9.155 Codex 처음 검토: 가계부를 고르지 않은 가져오기 이력 CSV 도 막고 그 화면의 가계부 고르기로 돌려보낸다.
+  admin_import_csv_household_required: "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -252,9 +259,10 @@ function adminConsoleNoticeV229154(url) {
   return `${msg ? `<div class="adcNotice adcOk" role="status">${escapeHtml(msg)}</div>` : ""}${err ? `<div class="adcNotice adcErr" role="alert">${escapeHtml(err)}</div>` : ""}${logMissed}`;
 }
 
-function adminConsolePageV229154({ title = "관리", active = "find", householdId = "", query = "", lead = "", body = "", url = null, extraScript = "" } = {}) {
+// head: 화면 하나만 쓰는 style 을 틀 style 뒤에 더한다(V22.9.155 관리 홈·가계부 고르기).
+function adminConsolePageV229154({ title = "관리", active = "find", householdId = "", query = "", lead = "", body = "", url = null, extraScript = "", head = "" } = {}) {
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>`
-    + `<meta name="robots" content="noindex,nofollow"/><meta name="color-scheme" content="light"/><title>${escapeHtml(title)} · 관리</title>${ADMIN_CONSOLE_PAGE_STYLE_V229154}</head>`
+    + `<meta name="robots" content="noindex,nofollow"/><meta name="color-scheme" content="light"/><title>${escapeHtml(title)} · 관리</title>${ADMIN_CONSOLE_PAGE_STYLE_V229154}${head}</head>`
     + `<body class="adcPage">${renderAdminConsoleNavV229154(active, { scope: "admin", householdId, adminQuery: query })}`
     + `<main class="adcMain" id="adcMain"><h1>${escapeHtml(title)}</h1>${lead ? `<p class="adcLead">${lead}</p>` : ""}${adminConsoleNoticeV229154(url)}${body}</main>${extraScript}</body></html>`;
 }
@@ -401,16 +409,18 @@ function adminConsoleFindTargetsV229154(raw = "", { url = false } = {}) {
   return out;
 }
 
-function adminConsoleHouseholdRowsHtmlV229154(rows = [], { owners = new Map(), counts = null, codes = new Map() } = {}) {
+// hrefOf(id): 가계부 줄이 갈 주소(V22.9.155 가계부 고르기·찾기 for — 그 옛 탭). 없으면 가계부 상세.
+function adminConsoleHouseholdRowsHtmlV229154(rows = [], { owners = new Map(), counts = null, codes = new Map(), hrefOf = null } = {}) {
   return rows.map((h) => {
     const id = String(h.id || "");
+    const href = typeof hrefOf === "function" ? escapeHtml(hrefOf(id)) : `/admin/households/${encodeURIComponent(id)}`;
     const kind = adminConsoleHouseholdKindV229154(h);
     const owner = owners.get(id);
     const ownerHtml = owner
       ? `${escapeHtml(owner.nickname || "이름 없음")}${owner.more ? ` <span class="adcMuted">외 ${owner.more}명</span>` : ""}${codes.get(owner.id) ? `<br/><span class="adcMono">${escapeHtml(codes.get(owner.id))}</span>` : ""}`
       : `<span class="adcMuted">${owners.size || counts ? "없음" : "-"}</span>`;
     const count = counts ? (Object.hasOwn(counts, id) ? `${counts[id]}명` : "-") : "-";
-    return `<tr><td class="adcMainCell" data-label="가계부"><a href="/admin/households/${encodeURIComponent(id)}">${escapeHtml(h.name || "이름 없음")}</a>${adminConsoleKindBadgeV229154(kind)}<br/><span class="adcMono" title="${escapeHtml(id)}">${escapeHtml(adminConsoleShortIdV229154(id))}</span>${h.invite_code ? ` <span class="adcMuted">초대 ${escapeHtml(h.invite_code)}</span>` : ""}</td>`
+    return `<tr><td class="adcMainCell" data-label="가계부"><a href="${href}">${escapeHtml(h.name || "이름 없음")}</a>${adminConsoleKindBadgeV229154(kind)}<br/><span class="adcMono" title="${escapeHtml(id)}">${escapeHtml(adminConsoleShortIdV229154(id))}</span>${h.invite_code ? ` <span class="adcMuted">초대 ${escapeHtml(h.invite_code)}</span>` : ""}</td>`
       + `<td data-label="만든 날">${escapeHtml(adminConsoleKstV229154(h.created_at)) || "-"}</td><td data-label="소유자">${ownerHtml}</td><td data-label="참여자">${escapeHtml(count)}</td></tr>`;
   }).join("");
 }
@@ -435,23 +445,38 @@ const ADMIN_CONSOLE_FIND_HELP_V229154 = `<ul class="adcHelp"><li>사용자가 �
   + `<li>가계부 이름·사용자 이름의 일부(가계부 안에서 붙는 ‘카카오사용자 1’ 같은 번호 이름은 저장된 이름이 아니라 찾지 못해요)</li></ul>`;
 
 // 찾기 칸(맨 위 머리줄·사용자 화면)은 POST 로 보낸다 — 붙여 넣은 주소 원문이 주소창·브라우저 기록에 남지 않게 서버가 허용한 식별자만 남겨 GET 으로 넘긴다.
+// V22.9.155: 가계부 고르기 화면(옛 탭)에서 온 찾기는 숨은 칸 for=<탭>(허용 목록만)을 GET 으로 이어 준다. 찾을 것이 없으면 그 고르기로 돌아간다.
 async function handleAdminFindPostV229154(request) {
   let raw = "";
-  try { raw = adminConsoleCapV229154((await request.formData()).get("q") || ""); } catch (_) { raw = ""; }
+  let forTab = "";
+  try {
+    const form = await request.formData();
+    raw = adminConsoleCapV229154(form.get("q") || "");
+    forTab = adminChooserTargetV229155(form.get("for"));
+  } catch (_) { raw = ""; forTab = ""; }
   const fromUrl = adminConsoleLooksLikeUrlV229154(raw);
   const safe = adminConsoleSafeQueryV229154(raw);
+  if (!safe && forTab) return redirectResponse(adminChooserHrefV229155(forTab, "", "", fromUrl ? { err: "admin_find_url_no_id" } : {}));
   if (!safe) return redirectResponse(fromUrl ? "/admin/find?err=admin_find_url_no_id" : "/admin/find");
-  return redirectResponse(`/admin/find?q=${encodeURIComponent(safe)}${fromUrl ? "&from=url" : ""}`);
+  return redirectResponse(`/admin/find?q=${encodeURIComponent(safe)}${fromUrl ? "&from=url" : ""}${forTab ? `&for=${forTab}` : ""}`);
 }
 
 async function handleAdminFindV229154(request, env, url) {
   const rawQ = adminConsoleCapV229154(url.searchParams.get("q") || "");
+  // V22.9.155: for=<탭>(가계부 고르기에서 온 찾기) — 가계부 하나만 맞으면 상세 대신 그 탭으로, 여럿이면 결과 표의 가계부 링크가 그 탭으로 간다(사용자 결과는 그대로).
+  const forTab = adminChooserTargetV229155(url.searchParams.get("for"));
+  const forPart = forTab ? `&for=${forTab}` : "";
   // GET 으로 온 주소 꼴 글(즐겨찾기·직접 친 주소)도 같은 규칙으로 줄인 주소로 다시 보낸다 — 원문은 이 화면에 그리지 않는다.
   if (adminConsoleLooksLikeUrlV229154(rawQ)) {
     const safe = adminConsoleSafeQueryV229154(rawQ);
-    return redirectResponse(safe ? `/admin/find?q=${encodeURIComponent(safe)}&from=url` : "/admin/find?err=admin_find_url_no_id");
+    if (!safe && forTab) return redirectResponse(adminChooserHrefV229155(forTab, "", "", { err: "admin_find_url_no_id" }));
+    return redirectResponse(safe ? `/admin/find?q=${encodeURIComponent(safe)}&from=url${forPart}` : "/admin/find?err=admin_find_url_no_id");
   }
   const target = adminConsoleFindTargetsV229154(rawQ, { url: url.searchParams.get("from") === "url" });
+  if (!target.q && forTab) {
+    const err = String(url.searchParams.get("err") || "");
+    return redirectResponse(adminChooserHrefV229155(forTab, "", "", { err }));
+  }
   if (!target.q) {
     return htmlResponse(adminConsolePageV229154({ title: "찾기", active: "find", url, lead: "문의에 적힌 무엇이든 위 찾기 칸에 넣으세요.", body: `<section class="adcPanel"><h2>이렇게 찾을 수 있어요</h2>${ADMIN_CONSOLE_FIND_HELP_V229154}</section><p><a class="adcBtn" href="/admin/households">최근 가계부 보기</a> <a class="adcBtn" href="/admin/users">최근 사용자 보기</a></p>` }));
   }
@@ -503,6 +528,7 @@ async function handleAdminFindV229154(request, env, url) {
   if (settled.some((item) => item.status === "rejected")) notes.push("일부 찾기를 읽지 못했어요. 결과가 빠졌을 수 있어요.");
   const total = households.size + users.size;
   if (total === 1 && !notes.length) {
+    if (households.size && forTab) return redirectResponse(adminChooserHrefV229155(forTab, [...households.keys()][0]));
     if (households.size) return redirectResponse(`/admin/households/${encodeURIComponent([...households.keys()][0])}`);
     return redirectResponse(`/admin/users/${encodeURIComponent([...users.keys()][0])}`);
   }
@@ -515,8 +541,10 @@ async function handleAdminFindV229154(request, env, url) {
     try { memberInfo = await adminConsolePageMembersV229154(env, householdList); } catch (_) { memberInfo = {}; }
   }
   const how = [target.url ? "주소" : "", target.ids.length ? "id" : "", range ? "id 앞자리" : "", target.member ? "회원 번호" : "", target.invite ? "초대코드" : "", target.login ? "로그인 이름" : "", target.name ? "이름" : ""].filter(Boolean).join("·");
-  const body = `${notes.map((note) => `<div class="adcNotice adcErr" role="alert">${escapeHtml(note)}</div>`).join("")}`
-    + `<section class="adcPanel"><h2>가계부 ${households.size}곳</h2>${adminConsoleHouseholdTableV229154(householdList, memberInfo)}${households.size >= 20 ? `<p class="adcMuted">많이 맞아서 앞 20곳만 보여요. 더 길게 적거나 <a href="/admin/households?name=${encodeURIComponent(target.name)}">가계부 목록에서 거르세요</a>.</p>` : ""}</section>`
+  const forNote = forTab ? `<div class="adcNotice adcInfo" role="status">가계부를 누르면 그 가계부의 ‘${escapeHtml(adminChooserLabelV229155(forTab))}’ 화면으로 가요.</div>` : "";
+  const householdExtra = forTab ? { ...memberInfo, hrefOf: (id) => adminChooserHrefV229155(forTab, id) } : memberInfo;
+  const body = `${notes.map((note) => `<div class="adcNotice adcErr" role="alert">${escapeHtml(note)}</div>`).join("")}${forNote}`
+    + `<section class="adcPanel"><h2>가계부 ${households.size}곳</h2>${adminConsoleHouseholdTableV229154(householdList, householdExtra)}${households.size >= 20 ? `<p class="adcMuted">많이 맞아서 앞 20곳만 보여요. 더 길게 적거나 <a href="/admin/households?name=${encodeURIComponent(target.name)}">가계부 목록에서 거르세요</a>.</p>` : ""}</section>`
     + `<section class="adcPanel"><h2>사용자 ${users.size}명</h2>${adminConsoleUserTableV229154(userList, codes)}</section>`
     + (total ? "" : `<section class="adcPanel"><h2>찾지 못했어요</h2>${hints.map((hint) => `<div class="adcNotice adcInfo" role="status">${escapeHtml(hint)}</div>`).join("")}${ADMIN_CONSOLE_FIND_HELP_V229154}</section>`);
   return htmlResponse(adminConsolePageV229154({ title: "찾기 결과", active: "find", url, query: target.q, lead: `‘${escapeHtml(target.q)}’ 를 ${escapeHtml(how || "이름")}(으)로 찾았어요.`, body }));
@@ -776,7 +804,10 @@ async function adminConsoleDetailMembersV229154(env, householdId) {
 //  · 새 연결 줄 키는 방 키의 해시라, group_key 가 빠진 줄은 옛 연결표의 방 키를 해시해 맞춰 본다. 어느 방 키인지 모르는 그런 줄도 그 방에서는 봇이
 //    값의 가계부로 가므로(빠진 group_key 를 그 방 키로 채운다) 한 방으로 센다.
 //  · 옛 연결표에서 이 가계부로 가는 방은 그 방의 새 연결 줄(값까지)을 읽어 같은 규칙으로 판정한다.
-async function adminConsoleRoomLinkCountV229154(env, householdId) {
+// V22.9.155 Codex 재검토(P1): 가계부를 고른 옛 관리 화면의 고정 머리는 종류(단톡방에 이어졌는지)만 알면 된다 — stopAtFirst 면 이어진 방을 하나 찾는
+// 대로 끝내고, 옛 연결표의 방을 maxChunks 번(100곳씩) 대조해도 정하지 못하면 null(‘확인 못 함’)을 돌려 뒤의 기록 읽기 몫(요청당 DB 50)을 남긴다.
+// 옵션 없이 부르는 가계부 상세는 예전처럼 끝까지 센다(판정 차례만 바뀌고 같은 수).
+async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
   const [rows, legacy] = await Promise.all([
     fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
@@ -821,18 +852,26 @@ async function adminConsoleRoomLinkCountV229154(env, householdId) {
       rooms.add(`row:${itemKey}`);
     }
   }
+  if (stopAtFirst && rooms.size) return rooms.size;
   const legacyHere = legacyKeys.filter((groupKey) => legacy[groupKey]?.household_id === householdId && !rooms.has(`room:${groupKey}`));
   const unread = legacyHere.filter((groupKey) => !itemValueByKey.has(kakaoGroupLinkItemSettingsKey(groupKey)));
-  for (let start = 0; start < unread.length; start += 100) {
+  // 방마다 그 방의 새 연결 줄(읽은 값)만 보고 정한다 — 이미 읽은 방부터 정하고, 나머지는 100곳씩 읽어 가며 정한다(차례가 달라도 셈은 같다).
+  const decide = (groupKey) => {
+    const itemKey = kakaoGroupLinkItemSettingsKey(groupKey);
+    if (routesHere(groupKey, itemValueByKey.has(itemKey) ? itemValueByKey.get(itemKey) : undefined)) rooms.add(`room:${groupKey}`);
+  };
+  const unreadSet = new Set(unread);
+  for (const groupKey of legacyHere) if (!unreadSet.has(groupKey)) decide(groupKey);
+  if (stopAtFirst && rooms.size) return rooms.size;
+  for (let start = 0, chunks = 0; start < unread.length; start += 100, chunks += 1) {
+    if (chunks >= maxChunks) return null;
     const chunk = unread.slice(start, start + 100);
     const keys = chunk.map((groupKey) => kakaoGroupLinkItemSettingsKey(groupKey));
     const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key,value`, { method: "GET" });
     if (!Array.isArray(present)) throw new Error("admin_room_links_invalid");
     for (const row of present) itemValueByKey.set(String(row?.key || ""), row?.value);
-  }
-  for (const groupKey of legacyHere) {
-    const itemKey = kakaoGroupLinkItemSettingsKey(groupKey);
-    if (routesHere(groupKey, itemValueByKey.has(itemKey) ? itemValueByKey.get(itemKey) : undefined)) rooms.add(`room:${groupKey}`);
+    for (const groupKey of chunk) decide(groupKey);
+    if (stopAtFirst && rooms.size) return rooms.size;
   }
   return rooms.size;
 }
@@ -1756,6 +1795,8 @@ function adminConsoleLoginReturnUrlV229154(url) {
       if (read("from") === "url") put("from", "url");
     }
     code("err");
+    // V22.9.155: 가계부 고르기에서 온 찾기의 탭(허용 목록만).
+    put("for", adminChooserTargetV229155(read("for")));
   } else if (path === "/admin/households") {
     put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
     const name = read("name");
@@ -1819,7 +1860,18 @@ async function routeAdminConsoleV229154(request, env, url) {
     rememberOpsEvent({ kind: "admin_console_origin_blocked", severity: "warn", path: opsEventPathV229154(path), method, detail: "admin console post without same-origin proof" });
     return csrfRejectedResponse(url, request);
   }
-  if (!(await verifyAdminSession(request, env))) return isGet ? redirectResponse(adminLoginLocation(adminConsoleLoginReturnUrlV229154(url))) : redirectResponse("/admin-view");
+  if (!(await verifyAdminSession(request, env))) {
+    if (isGet) return redirectResponse(adminLoginLocation(adminConsoleLoginReturnUrlV229154(url)));
+    // V22.9.155 Codex 처음 검토(P2): 가계부 고르기를 열어 둔 사이 세션이 끝나 찾기를 보내면, 로그인 뒤 그 화면의 고르기로 돌아오게 한다
+    // (찾던 글은 복귀 주소에 싣지 않는다 — for 는 허용 목록만).
+    if (path === "/admin/find") {
+      let forTab = "";
+      try { forTab = adminChooserTargetV229155((await request.formData()).get("for")); } catch (_) { forTab = ""; }
+      // adminLoginLocation 은 URL 객체를 받는다(pathname·search) — 고르기 주소를 이 요청의 출처로 풀어 넘긴다.
+      if (forTab) return redirectResponse(adminLoginLocation(new URL(adminChooserHrefV229155(forTab), url)));
+    }
+    return redirectResponse("/admin-view");
+  }
   if (isGet) {
     if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
     if (path === "/admin/households") {
@@ -1851,5 +1903,11 @@ async function routeAdminConsoleV229154(request, env, url) {
   return null;
 }
 // @build:exports-start
-export { routeAdminConsoleV229154 };
+export {
+  ADMIN_CONSOLE_ID_RE_V229154, ADMIN_CONSOLE_KIND_LABELS_V229154, ADMIN_CONSOLE_LOG_LABELS_V229154,
+  ADMIN_CONSOLE_LOG_PREFIX_V229154, adminConsoleCountV229154, adminConsoleHouseholdKindV229154,
+  adminConsoleHouseholdTableV229154, adminConsoleKstDayStartIsoV229154, adminConsoleKstV229154,
+  adminConsolePageMembersV229154, adminConsolePageV229154, adminConsoleRoomLinkCountV229154,
+  adminConsoleShortIdV229154, routeAdminConsoleV229154,
+};
 // @build:exports-end

@@ -266,10 +266,11 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
       const mobileBtn = find(overviewM.html, (n) => n.classes.includes("filterActions"), { label: "모바일 필터 단추 칸" }, desc);
       ok(mobileBtn && valueOf(overviewM.css, mobileBtn, "flex", 390) !== "none", `U-17 390px ${label} 모바일 단추 배치는 그대로(데스크톱 규칙이 닿지 않는다)`);
     }
-    // 가져오기 탭 가계부 선택 폼: 단추 칸이 둘째 칸(150px)에 들어가 1440px 에서도 잘렸다.
-    const importActions = find(importTab.html, (n) => n.classes.includes("filterActions") && n.nth === 2, { label: "가져오기 탭 단추 칸" });
-    for (const width of [1321, 1440, 1920]) eq(valueOf(importTab.css, importActions, "grid-column", width), "2/-1", `U-17 ${width}px 가져오기 탭 선택 적용·가계부·참여자 단추 칸이 끝 칸까지 늘어난다`);
-    eq(valueOf(importTab.css, importActions, "grid-column", 1280), "1/-1", "U-17 1280px 가져오기 탭 단추도 줄을 따로 쓴다");
+    // 가져오기 탭 가계부 선택 폼: 단추 칸이 둘째 칸(150px)에 들어가 1440px 에서도 잘렸다(V22.9.81). V22.9.155(Codex 처음 검토 P1)부터 이 폼이 없다 —
+    // 업로드 대상은 위 거르기 칸의 고정 머리(고른 가계부 하나)이고, 그 자리는 대상 이름 한 줄이다. 잘릴 단추 칸 자체가 없어졌는지 본다.
+    const importForms = (importTab.html.match(/<form\b[\s\S]*?<\/form>/g) || []).filter((form) => form.includes('id="importHouseholdSelect"') || /<select\b[^>]*\bname="household_id"/.test(form));
+    eq(importForms.length, 0, "U-17 가져오기 탭에 가계부 선택 폼(단추 칸이 잘리던 곳)이 없다(V22.9.155 — 업로드 대상 = 고정 머리의 가계부)");
+    ok(importTab.html.includes('<b id="importTargetName">') && importTab.html.includes('id="adlFixedHousehold"'), "U-17 가져오기 탭: 업로드 대상 이름 한 줄과 고정 머리");
   });
 }));
 

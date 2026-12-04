@@ -12,9 +12,10 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_154.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_155.sha256",
 );
 const validationScripts = [
+  ["V22.9.155 관리 홈·기록 관리(관리자 로그인 뒤 첫 화면 = 문의 처리용 관리 홈 — 자주 오는 문의·오늘 수(한국 시간 경계)·최근 만든 가계부·가계부를 넘은 최근 처리 기록·운영 링크, 가계부를 고르지 않은 옛 탭 여덟 = 가계부 고르기(찾기 for·/admin/csv 막기), 가계부를 고른 옛 화면 = 고정 머리·접힌 빠른 기록·일괄 패널, 섞인 일괄 거절)", "validation/validate-v229155-admin-home.mjs"],
   ["V22.9.154 카카오톡에서 본인 확인(방에서 번호 보내기 — 오픈채팅방 계정 소유자의 가계부 삭제·소유자 양도·첫 비밀번호: 웹에서 받은 6자리 번호를 그 사람이 단톡방·1:1 에서 보내면 확인, 같은 방의 다른 사람·다른 브라우저·지난 번호·틀린 번호 5번·용도와 가계부 바꿔치기·다시 쓰기는 막음, ‘본인확인 번호’ 는 기록 해석보다 먼저라 금액으로 저장되지 않음)·‘웹 연결 코드’ 별칭·승인 대기 문구·지운 방의 옛 [웹 가계부 열기] 안내", "validation/validate-v229154-room-reauth.mjs"],
   ["V22.9.154 관리 화면(문의 처리 — 관리 틀·통합 찾기·최근 순 가계부 목록·id 로 바로 읽는 상세·소유자 한 명·회원 번호로 넣기·이름 확인 삭제·처리 기록, 가계부 2,000곳·줄 상한 1,000 픽스처, 사용자 화면 그대로)", "validation/validate-v229154-admin-console.mjs"],
   ["V22.9.153 카카오 기록 해석 네 결함(점검 2026-12-02 1·2·3·11번 — 하지 않았다는 말·하려던 금액·같은 금액 여러 번·할인 전 가격·금액 앞 날짜 말 둘은 저장하지 않고 되묻기, 카드사 이름 + 카드 + 네 자리 + 단위 금액 꼴의 끝자리 떼기; 읽는 규칙은 넓히지 않음, 1:1·단톡방 같은 결과)", "validation/validate-v229153-kakao-parse.mjs"],
@@ -498,7 +499,8 @@ function run(command, args, label) {
 // V22.9.152: 이름 번호·이름 명령·카카오 본인 확인 검사(validate-v229152-names-reauth)와 추적표 V152 항목이 더해지고, 예전 동작을 고정해 둔 검사 8개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 115,236 / 115,229 중 작은 값.
 // V22.9.153: 카카오 기록 해석·백업 검사(validate-v229153-kakao-parse·validate-v229153-backup)와 추적표 V153 항목이 더해지고, 예전 동작을 고정해 둔 검사 5개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 117,401 / 117,394 중 작은 값.
 // V22.9.154: 관리 화면·카카오톡 본인 확인 검사(validate-v229154-room-reauth·validate-v229154-admin-console)와 추적표 V154 항목이 더해지고, 예전 동작을 고정해 둔 검사 15개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 118,543 / 118,536 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 118536;
+// V22.9.155: 관리 홈·기록 관리 검사(validate-v229155-admin-home)와 추적표 V155 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 119,342 / 119,335 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 119335;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

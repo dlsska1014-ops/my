@@ -286,7 +286,11 @@ function transactionAddRedirectExtras(form, extra = {}, mode = "success") {
 async function handleAdminAddTransaction(request, env) {
   const form = await request.formData();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-  const householdId = String(form.get("household_id") || "").trim();
+  // V22.9.155 Codex 재검토(P2): 가계부 칸은 formHouseholdChoiceV229155 로 한 번만 정한다(빈 값은 빼고 같은 값은 하나로) — 서로 다른 값이 둘 이상이면
+  // 저장하지 않는다(예전에는 첫 값으로 저장했다). 정상 화면은 늘 하나를 보낸다.
+  const householdChoice = formHouseholdChoiceV229155(form);
+  const householdId = householdChoice.id;
+  if (householdChoice.many) return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), transactionAddRedirectExtras(form, { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }, "error")));
   const access = await resolveTransactionAccess(request, env, householdId);
   if (!access.ok) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), transactionAddRedirectExtras(form, { err: denied }, "error"))); }
@@ -386,15 +390,35 @@ async function handleAdminAddTransaction(request, env) {
   }
 }
 
+// V22.9.155 Codex 처음 검토(P1): 관리자 세션의 기록 하나 수정·삭제는 기록 행의 가계부로 처리해, 가계부 A 화면의 폼에 B 의 기록 id 가 들어가면(오래 열어 둔
+// 화면·손으로 만든 요청) B 의 기록을 고치거나 지웠다. 이제 폼의 숨은 household_id(서로 다른 값 여럿·빈 값은 안 됨)가 그 기록의 가계부와 같을 때만 한다.
+// 사용자 세션은 그대로다(그 기록의 가계부에서 본 역할로 판단). 거절하면 아무것도 쓰지 않는다.
+// Codex 재검토(P1): 관리자에게는 기록이 없을 때와 다른 가계부의 기록일 때를 같은 답(같은 안내·같은 복귀 주소)으로 돌려 둘을 가를 수 없게 한다 — 예전에는
+// 없는 기록이 안내 없이 로그인이 풀린 쓰기처럼 넘어갔다. 가계부 칸이 비면 두 처리기 모두 예전 안내 ‘가계부를 선택하세요.’.
+// Codex 재검토(P2): 폼의 가계부 칸은 formHouseholdChoiceV229155 로 한 번만 정해 확인·저장·복귀에 같이 쓴다(빠른 기록·일괄도 같은 값) — 예전에는 처리기마다
+// 첫 값을 따로 읽어 [빈 값, A]·[A, 빈 값]·[A, B] 가 처리기마다 갈렸다. 서로 다른 값이 둘 이상이면 어떤 쓰기도 하지 않는다.
+const ADMIN_RECORD_SCOPE_ERROR_V229155 = "지금 고른 가계부에서 이 기록을 찾지 못해 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+const FORM_HOUSEHOLD_MANY_ERROR_V229155 = "가계부가 둘 이상 실려 처리하지 않았습니다. 화면을 새로고침해 주세요.";
+// 폼의 가계부 칸(공백을 뗀 서로 다른 값): 정확히 하나면 id, 없으면 "", 둘 이상이면 many(id 는 ""). 정상 화면은 늘 하나를 보낸다.
+function formHouseholdChoiceV229155(form) {
+  const ids = [...new Set(form.getAll("household_id").map((value) => String(value || "").trim()).filter(Boolean))];
+  return { id: ids.length === 1 ? ids[0] : "", many: ids.length > 1 };
+}
+function adminRecordScopeMismatchV229155(householdId, targetRow) {
+  return !targetRow || !householdId || householdId !== String(targetRow.household_id || "");
+}
+
 async function handleAdminDeleteTransaction(request, env) {
   const wantsJson = wantsTransactionDeleteJson(request);
   const form = await request.formData();
   const id = String(form.get("id") || "").trim();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-  const householdId = String(form.get("household_id") || "").trim();
+  const householdChoice = formHouseholdChoiceV229155(form);
+  const householdId = householdChoice.id;
   if (wantsJson && (!id || !householdId || id.length > 120 || householdId.length > 120)) {
     return jsonResponse({ ok: false, error: "invalid_scope", message: "가계부와 거래 ID를 확인해 주세요." }, 400);
   }
+  if (householdChoice.many) return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }));
   const targetRow = await fetchTransactionRowById(env, id, TX_DELETE_GUARD_SELECT_V229104);
   const rowHousehold = String(targetRow?.household_id || householdId || "");
   const access = await resolveTransactionAccess(request, env, rowHousehold);
@@ -408,6 +432,12 @@ async function handleAdminDeleteTransaction(request, env) {
     if (!access.ok) return jsonResponse({ ok: false, error: "forbidden", message: "이 기록을 삭제할 권한이 없습니다." }, 403);
     if (!targetRow || rowHousehold !== householdId) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
     if (!isManager && !recordAllowed) return jsonResponse({ ok: false, error: "forbidden", message: "이 기록을 삭제할 권한이 없습니다." }, 403);
+  }
+  // 관리자: 없는 기록·다른 가계부의 기록 = 같은 거절(아래 공통 거절보다 먼저 — 그 길은 없는 기록을 로그인 풀림 넘김으로 보냈다).
+  if (access.admin && adminRecordScopeMismatchV229155(householdId, targetRow)) {
+    if (wantsJson) return jsonResponse({ ok: false, error: "record_not_found", message: "이 가계부에서 기록을 찾지 못했습니다." }, 404);
+    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
   }
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
@@ -545,7 +575,9 @@ async function handleAdminUpdateTransaction(request, env) {
   const form = await request.formData();
   const id = String(form.get("id") || "").trim();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
-  const householdId = String(form.get("household_id") || "").trim();
+  const householdChoice = formHouseholdChoiceV229155(form);
+  const householdId = householdChoice.id;
+  if (householdChoice.many) return redirectResponse(returnLocation(form, transactionReturnFallback(month, "", { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }), { err: FORM_HOUSEHOLD_MANY_ERROR_V229155 }));
   const targetRow = await fetchTransactionRowById(env, id);
   const rowHousehold = String(targetRow?.household_id || householdId || "");
   const access = await resolveTransactionAccess(request, env, rowHousehold);
@@ -553,6 +585,12 @@ async function handleAdminUpdateTransaction(request, env) {
   // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 구성원도 이 기록의 가계부에서 쓰기 권한이 있으면 다른 사람의 기록을 고치고 지운다(canManageMyRecord —
   // 예전에는 지출자 = 나인 기록만). access 는 이 기록의 가계부에서 본 역할이다. ‘기록만’ 정책은 아래에서 따로 막는다.
   const recordAllowed = !!targetRow && !!access.userId && canManageMyRecord(access.role, targetRow, access.userId);
+  // 관리자: 없는 기록·다른 가계부의 기록 = 같은 거절(아래 공통 거절보다 먼저). 가계부 칸이 비면 예전 안내(아래 입력 확인과 같은 ‘가계부를 선택하세요.’)를
+  // 그대로 쓴다 — 거절하고 아무것도 쓰지 않는 것은 같다.
+  if (access.admin && adminRecordScopeMismatchV229155(householdId, targetRow)) {
+    const scopeError = householdId ? ADMIN_RECORD_SCOPE_ERROR_V229155 : "가계부를 선택하세요.";
+    return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: scopeError }), { err: scopeError }));
+  }
   if (!access.ok || !targetRow || (!isManager && !recordAllowed)) {
     if (!access.admin && access.userId) { const denied = transactionDenialCode(access, { row: targetRow, householdId }); return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: denied }), { err: denied })); }
     return redirectResponse(signedOutWriteRedirect(form));
@@ -1006,12 +1044,13 @@ async function handleAdminMemberNickname(request, env) {
 }
 // @build:exports-start
 export {
-  MAX_TRANSACTION_AMOUNT, abEditOriginalFields, dashboardQuery, fetchTransactionRowById,
-  fetchTransactionRowsByIds, handleAdminAddTransaction, handleAdminDeleteTransaction,
-  handleAdminHouseholdCreate, handleAdminHouseholdDelete, handleAdminHouseholdRegenerate,
-  handleAdminHouseholdUpdate, handleAdminLogin, handleAdminLogout, handleAdminMemberNickname,
-  handleAdminMemberRemove, handleAdminMemberUpdate, handleAdminPage, handleAdminUpdateTransaction,
-  handleTransactionEditPage, isValidTransactionDateString, normalizeTransactionType,
-  parseFormAmountValue, readOptionalFormAmount, resolveTransactionAccess, transactionReturnFallback,
+  FORM_HOUSEHOLD_MANY_ERROR_V229155, MAX_TRANSACTION_AMOUNT, abEditOriginalFields, dashboardQuery,
+  fetchTransactionRowById, fetchTransactionRowsByIds, formHouseholdChoiceV229155,
+  handleAdminAddTransaction, handleAdminDeleteTransaction, handleAdminHouseholdCreate,
+  handleAdminHouseholdDelete, handleAdminHouseholdRegenerate, handleAdminHouseholdUpdate,
+  handleAdminLogin, handleAdminLogout, handleAdminMemberNickname, handleAdminMemberRemove,
+  handleAdminMemberUpdate, handleAdminPage, handleAdminUpdateTransaction, handleTransactionEditPage,
+  isValidTransactionDateString, normalizeTransactionType, parseFormAmountValue,
+  readOptionalFormAmount, resolveTransactionAccess, transactionReturnFallback,
 };
 // @build:exports-end

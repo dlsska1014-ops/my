@@ -1222,8 +1222,11 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     const audit = await get(fx, `/identity-audit?household_id=${T.id}`, A);
     const optionOf = (html, id) => (String(html || "").match(new RegExp(`<option value="${id}"[^>]*>`)) || ["(없음)"])[0].slice(-60);
     ok(audit.status === 200 && new RegExp(`<option value="${T.id}"[^>]* selected>`).test(audit.text), `8 계정 점검 화면이 1,500번째 가계부를 고른다 (${audit.status} ${optionOf(audit.text, T.id)})`);
+    // V22.9.155: 가계부를 고른 옛 화면은 거르기 칸의 가계부 select 대신 고른 가계부를 고정해 보인다(‘가계부 상세’ 링크 + 숨은 household_id) —
+    // 지키려던 것(1,000곳 밖의 가장 최근 가계부가 그 화면의 가계부다)을 고정 머리로 본다.
     const dash = await get(fx, `/?legacy=1&household_id=${homes[N - 1].id}`, A);
-    ok(dash.status === 200 && new RegExp(`<option value="${homes[N - 1].id}"[^>]* selected>`).test(dash.text), `8 관리 홈에서 가장 최근 가계부를 고른다 (${dash.status} ${optionOf(dash.text, homes[N - 1].id)})`);
+    const fixedOf = (html) => (String(html || "").match(/<div class="adlFixed" id="adlFixedHousehold"[\s\S]*?<\/div><input type="hidden" name="household_id" value="[^"]*"\/>/) || ["(없음)"])[0];
+    ok(dash.status === 200 && fixedOf(dash.text).includes(`<a href="/admin/households/${homes[N - 1].id}">가계부 상세</a>`) && fixedOf(dash.text).endsWith(`<input type="hidden" name="household_id" value="${homes[N - 1].id}"/>`) && !/<select name="household_id"/.test(dash.text), `8 관리 홈(가계부를 고른 옛 화면)이 가장 최근 가계부를 고정해 보인다 (${dash.status} ${fixedOf(dash.text).slice(-200)})`);
     // 관리자 /app: 주소의 가계부가 없으면 404, 읽지 못하면 503 — 첫 가계부로 그리지 않는다(빠른 입력·숨은 칸이 다른 가계부로 가던 길, Codex 처음 검토 P1).
     const appPage = await get(fx, `/app?household_id=${T.id}`, A);
     ok(appPage.status === 200 && appPage.text.includes(T.id) && !appPage.text.includes(`value="${all[all.length - 1].id}" selected`), "8 관리자 /app 은 주소의 가계부(1,000곳 밖)");
@@ -1246,7 +1249,8 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
 
   await section("9 정확한 수", async () => {
     const total = db.households.length;
-    const center = await get(fx, "/backup", A);
+    // V22.9.155 Codex 처음 검토: 가계부 없이 연 백업센터는 가계부 고르기를 그린다(가장 먼저 만든 가계부를 고르지 않는다) — 가계부를 고른 백업센터로 본다.
+    const center = await get(fx, `/backup?household_id=${encodeURIComponent(T.id)}`, A);
     ok(center.text.includes(`지금은 가계부가 ${total.toLocaleString("ko-KR")}개라`), `9 백업센터의 가계부 수는 정확한 수(${total}개 — 고르기 목록 길이가 아니다)`);
     const opsAudit = await get(fx, "/ops-audit", A);
     ok(opsAudit.text.includes(`<span>가계부</span><b>${total.toLocaleString("ko-KR")}개</b>`), "9 배포운영 점검의 가계부 수는 정확한 수");
