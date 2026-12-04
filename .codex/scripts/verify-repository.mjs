@@ -503,7 +503,8 @@ function run(command, args, label) {
 // V22.9.154: 관리 화면·카카오톡 본인 확인 검사(validate-v229154-room-reauth·validate-v229154-admin-console)와 추적표 V154 항목이 더해지고, 예전 동작을 고정해 둔 검사 15개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 118,543 / 118,536 중 작은 값.
 // V22.9.155: 관리 홈·기록 관리 검사(validate-v229155-admin-home)와 추적표 V155 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 119,342 / 119,335 중 작은 값.
 // V22.9.156: 관리 화면 남은 것 검사(validate-v229156-admin-scope)와 추적표 V156 항목이 더해지고, 예전 동작을 고정해 둔 검사 17개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 120,037 / 120,030 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 120030;
+// V22.9.157: 총무 정산 검사(validate-v229157-treasurer-settle)와 추적표 V157 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 121,050 / 121,043 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 121043;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
