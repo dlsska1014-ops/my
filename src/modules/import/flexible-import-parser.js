@@ -78,6 +78,25 @@ function adminImportHeldRowV229159(entry = {}) {
   const typeRead = conflict.amount === "income" ? "지출로" : "수입으로";
   return { row_number: rowNumber, message: `${rowNumber}행: 구분 칸(‘${String(conflict.text || "")}’)은 ${typeRead} 읽히지만 금액이 ${amountSide} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.` };
 }
+// V22.9.159 (Codex 재검토 — 관리자 보류 행): 저장할 행이 없을 때(400 import_rows_need_review) 까닭별로 행 번호(파일의 줄)를 묶는다 — 방향이 다른 행만이
+// 아니라 해석기가 뺀 행(날짜·금액 오류, 제목·합계 행 등)도 까닭마다 보인다. 예전 글은 ‘방향이 다른 1행뿐’ 이라 함께 빠진 날짜 오류 행을 가렸다.
+const ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159 = "구분 칸과 금액 칸의 수입·지출 방향이 다름";
+function adminImportReasonGroupsV229159(heldRows = [], rejected = []) {
+  const groups = new Map();
+  const add = (code, reason, rowNumber) => {
+    if (!groups.has(code)) groups.set(code, { reason_code: code, reason, rows: [] });
+    groups.get(code).rows.push(rowNumber);
+  };
+  for (const held of safeArray(heldRows)) add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
+  for (const item of safeArray(rejected)) add(String(item?.reason_code || "unsupported_row"), String(item?.reason || "제외"), Number(item?.source_location?.start_line || item?.row_number || 0));
+  return [...groups.values()];
+}
+// 까닭마다 ‘까닭 N행(2행, 3행 … 외 M행)’ — 행 번호는 앞 10개까지 적고 나머지는 수로 적는다(전체 번호는 held_rows·reasons 에 있다).
+function adminImportReasonMessageV229159(groups = []) {
+  const list = (rows) => `${rows.slice(0, 10).map((row) => `${row}행`).join(", ")}${rows.length > 10 ? ` 외 ${numberWithCommas(rows.length - 10)}행` : ""}`;
+  const parts = safeArray(groups).map((group) => `${group.reason} ${numberWithCommas(group.rows.length)}행(${list(group.rows)})`);
+  return `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${parts.join(" · ")}. 행을 고친 뒤 다시 올려 주세요.`;
+}
 
 async function handleAdminImportJson(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return jsonResponse({ ok: false, error: "import_recovery_read_only", message: "복구 모드에서는 가져오기를 저장하지 않습니다. 원본과 기존 미리보기를 보관해 주세요." }, 503);
@@ -100,6 +119,9 @@ async function handleAdminImportJson(request, env) {
     // V22.9.159 (Codex 처음 검토 18): 통장 꼴 표에서 구분 글과 금액 칸의 수입·지출 방향이 어긋난 행(D1 — 미리보기에서는 확인 필요로 기본 선택하지 않는
     // 행)은 이 길이 확인 없이 바로 저장하므로 저장하지 않고 행 번호·까닭을 돌려준다(held_rows·warnings). 행 id 는 예전처럼 저장 후보 전체의 순서로 정해
     // 같은 파일을 다시 내도 저장한 행은 다시 넣지 않는다. 다른 확인 필요 까닭(음수 환불·수입 정정·취소 말·연도 기준·외화 표시)은 예전처럼 저장한다.
+    // (Codex 재검토) 보류한 행은 응답에 전부 싣는다(예전 20개까지). 저장할 행이 없으면 400 에 까닭별 행(reasons — 방향 다름·날짜 오류 등)을 싣는다.
+    // 행 id 를 정하는 방식(원문 전체 + 저장 후보 전체의 순서)은 바탕 동작이라 바꾸지 않는다 — 고친 파일 전체를 다시 올리면 저장한 행이 다시 들어갈 수
+    // 있어, 업로드 화면 글은 보류한 행만 고쳐 따로 올리라고 안내한다(web/menu-and-guides.js).
     const heldEntriesV229159 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.type_conflict && entry.row).map((entry) => [entry.row, entry]));
     const candidates = [];
     for (const parsedRow of safeArray(parsed.rows)) {
@@ -119,7 +141,10 @@ async function handleAdminImportJson(request, env) {
       rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
     }
     const heldWarnings = heldRows.map((item) => item.message);
-    if (!rows.length && heldRows.length) return jsonResponse({ ok: false, error: "import_rows_need_review", held: heldRows.length, held_rows: heldRows.slice(0, 20), skipped: parsed.skipped + heldRows.length, warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), message: `구분 칸과 금액 칸의 수입·지출 방향이 다른 ${numberWithCommas(heldRows.length)}행뿐이라 아무것도 저장하지 않았습니다. ${heldWarnings.slice(0, 3).join(" ")}` }, 400);
+    if (!rows.length && heldRows.length) {
+      const reasons = adminImportReasonGroupsV229159(heldRows, parsed.rejected);
+      return jsonResponse({ ok: false, error: "import_rows_need_review", held: heldRows.length, held_rows: heldRows, reasons, skipped: parsed.skipped + heldRows.length, warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), message: adminImportReasonMessageV229159(reasons) }, 400);
+    }
     if (!rows.length) return jsonResponse({ ok: false, error: "no_valid_rows", message: "저장 가능한 행을 찾지 못했습니다.", skipped: parsed.skipped }, 400);
     if (rows.some((row) => !activeSpenderExists(members, row.user_id))) return jsonResponse({ ok: false, error: "spender_not_member", message: "가져오기 행의 지출자가 현재 가계부의 활성 참여자가 아닙니다." }, 400);
     let inserted = 0, duplicates = 0, committedRows = 0;
@@ -140,7 +165,7 @@ async function handleAdminImportJson(request, env) {
     }
     const found = await reconcileImportedTransactionIds(env, householdId, rows.map(row => ({ ...row, source: "my_import" })));
     if (found.size !== rows.length) return jsonResponse({ ok: false, error: "import_write_unknown", inserted, message: "저장된 내용을 파일과 맞춰 보지 못했습니다. 거래 목록에서 결과를 확인해 주세요. 같은 파일을 그대로 다시 제출해도 이미 저장된 행은 다시 넣지 않습니다." }, 503);
-    return jsonResponse({ ok: true, inserted, skipped: parsed.skipped + duplicates + heldRows.length, duplicates, rows: rows.length, date_samples: rows.slice(0, 5).map(r => r.transaction_date), warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), ...(heldRows.length ? { held: heldRows.length, held_rows: heldRows.slice(0, 20) } : {}) });
+    return jsonResponse({ ok: true, inserted, skipped: parsed.skipped + duplicates + heldRows.length, duplicates, rows: rows.length, date_samples: rows.slice(0, 5).map(r => r.transaction_date), warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), ...(heldRows.length ? { held: heldRows.length, held_rows: heldRows } : {}) });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_import_failed", severity: "error", path: "/admin/import/json", method: "POST", detail: safeError(err) });
     return jsonResponse({ ok: false, error: "import_failed", message: "가져오기를 완료하지 못했습니다. 거래 목록에서 저장 결과를 확인한 뒤 같은 파일을 다시 제출해 주세요." }, 500);
@@ -662,25 +687,51 @@ function importDateFromFreeText(text = "", options = {}) {
   return importDateYearAllowed(quickInputDate(raw, context.reference_date), options);
 }
 
-// 날짜 열(제목 표의 date 필드, 키:값 행의 날짜 항목, 객체의 날짜 키)이 있는 행인지.
 // V22.9.159 (Codex 처음 검토 16·17): 금액 칸이 수입·지출 방향을 정하는 규칙(D1)은 수입(입금)·지출(출금) 금액 칸이 둘 다 있는 표 — 통장 꼴 — 에서만 쓴다.
 // ‘승인금액’·‘결제금액’ 처럼 지출 칸 별칭인 금액 칸 하나만 있는 카드 명세서는 승인과 취소를 한 칸에 적으므로 구분 글·취소 문맥이 먼저다(예전 그대로).
 // 외화 금액 칸은 세지 않는다(해석이 원화 금액 칸만 쓰는 것과 같다).
+// V22.9.159 (Codex 재검토 16): 통장 꼴로 세는 칸은 제목이 수입·지출 금액 칸 별칭과 꼭 같은 칸(‘입금액’·‘출금액(원)’·‘맡기신금액’·‘찾으신금액’ 등 —
+// canonicalImportHeaderField)이나 열 연결에서 수입·지출 금액으로 지정한 칸뿐이다(두 경우 모두 칸의 exact 가 field 와 같다). ‘입금상태’·‘입금계좌’·
+// ‘입금은행’ 처럼 ‘입금’ 이 든 금액 아닌 칸은 열 연결이 예전처럼 수입 칸으로 어림해 읽어도 통장 꼴을 만들지 않는다 — 처음 고침은 빈 ‘입금상태’ 칸 하나로
+// ‘승인금액’ 하나뿐인 카드 명세서를 통장 꼴로 보아 ‘수입·카드취소 10,000’ 을 지출 후보로 바꿨다(관리자 길은 저장하지 않았다).
 const IMPORT_FOREIGN_HEADER_V229159 = /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i;
 function importBankbookColumnsV229159(columns = [], headers = []) {
-  const has = (field) => safeArray(columns).some((column, index) => column?.field === field && !column.foreign && !IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? "")));
+  const has = (field) => safeArray(columns).some((column, index) => column?.field === field && column.exact === field && !column.foreign && !IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? "")));
   return has("income") && has("expense");
 }
-// 한 행(가져오기 객체)이 통장 꼴 표에서 왔는가. 제목 행으로 만든 객체는 표의 칸 구성(__bankbook)을, 그 밖의 객체는 칸 이름(키)을 본다.
+// 한 행(가져오기 객체)이 통장 꼴 표에서 왔는가. 제목 행으로 만든 객체는 표의 칸 구성(__bankbook)을, 그 밖의 객체는 칸 이름(키)이 수입·지출 금액 칸
+// 별칭과 꼭 같은지를 본다(Codex 재검토 16 — 어림해 읽은 칸 이름과 그 이름으로 채운 __canonical 의 칸은 세지 않는다).
 function importBankbookRowV229159(obj = {}) {
   if (obj.__mapped === true) return obj.__bankbook === true;
   const fields = new Set();
-  for (const header of safeArray(obj.__headers)) if (!IMPORT_FOREIGN_HEADER_V229159.test(String(header))) fields.add(canonicalImportField(header));
-  for (const key of Object.keys(safeObject(obj.__canonical))) fields.add(key);
-  for (const key of Object.keys(obj || {})) if (!key.startsWith("__") && !IMPORT_FOREIGN_HEADER_V229159.test(key)) fields.add(canonicalImportField(key));
+  for (const header of safeArray(obj.__headers)) if (!IMPORT_FOREIGN_HEADER_V229159.test(String(header))) fields.add(canonicalImportHeaderField(header));
+  for (const key of Object.keys(obj || {})) if (!key.startsWith("__") && !IMPORT_FOREIGN_HEADER_V229159.test(key)) fields.add(canonicalImportHeaderField(key));
   return fields.has("income") && fields.has("expense");
 }
 
+// V22.9.159 (Codex 재검토 17): 한 행에서 금액을 읽을 칸의 차례 — 행 해석(normalizeImportedRecordDetailed)과 파일 부호 추론(detectImportSignConvention)이
+// 이 함수 하나를 같이 쓴다. 수입(입금) 금액 칸 > 지출(출금) 금액 칸 > 금액 칸 차례로 금액이 0 보다 큰 칸을 고른다(행 해석의 예전 차례 그대로).
+// 예전에는 부호 추론만 표의 왼쪽부터 처음 금액이 든 칸을 골라, ‘거래금액,입금액,출금액’ 에 ‘-10000,-10000,(빈칸)’ 인 두 행이 거래금액이 앞이면
+// 음수 = 지출 파일(행은 수입 둘, 기본 선택), 입금액이 앞이면 보통 파일(행은 지출 둘, 확인 필요)이 됐다.
+function importPickMoneyV229159(incomeInfo = {}, expenseInfo = {}, amountInfo = {}) {
+  if (incomeInfo.amount > 0) return { info: incomeInfo, field: "income" };
+  if (expenseInfo.amount > 0) return { info: expenseInfo, field: "expense" };
+  return { info: amountInfo, field: "amount" };
+}
+// 부호 추론에서 한 행의 수입·지출·금액 칸마다 값을 읽을 칸 번호(없으면 -1). 가져오기 객체(importObjectFromHeaders)가 행 해석에 넘기는 값과 같은 칸을
+// 고른다 — 외화 칸은 빼고, 값이 든 첫 칸, 원화 표시 칸(local)이 있으면 그 칸.
+function importMoneyColumnIndexesV229159(columns = [], headers = [], cells = []) {
+  const indexes = { income: -1, expense: -1, amount: -1 };
+  safeArray(columns).forEach((column, index) => {
+    const field = column?.field;
+    if (!["income", "expense", "amount"].includes(field) || column.foreign || IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? ""))) return;
+    if (!String(cells[index] ?? "").trim()) return;
+    if (column.local || indexes[field] < 0) indexes[field] = index;
+  });
+  return indexes;
+}
+
+// 날짜 열(제목 표의 date 필드, 키:값 행의 날짜 항목, 객체의 날짜 키)이 있는 행인지.
 function importHasDateField(obj = {}) {
   if (obj.__mapped === true) return obj.__has_date === true;
   if (safeArray(obj.__headers).some((header) => canonicalImportField(header) === "date")) return true;
@@ -743,13 +794,19 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     let moneyField = "";
     let typed = "";
     if (aligned.matched) {
+      // V22.9.159 (Codex 재검토 17): 금액 칸은 행 해석과 같은 차례(importPickMoneyV229159)로 고른 칸 하나만 본다 — 칸마다 행 해석이 읽는 값(외화 칸은
+      // 빼고, 값이 든 첫 칸, 원화 표시 칸이 있으면 그 칸)을 놓고 수입 > 지출 > 금액. 예전에는 왼쪽부터 처음 금액이 든 칸이라 칸 순서에 따라 행 해석과
+      // 다른 칸을 봤다. 구분 칸의 글과 고른 금액 칸 가운데 뒤에 있는 쪽이 구분(typed)이 되는 것은 예전 그대로다(통장 꼴은 아래에서 금액 칸으로 정한다).
+      const moneyIndexes = importMoneyColumnIndexesV229159(columns, headers, aligned.cells);
+      const infoAt = (index) => parseImportAmountCell(index >= 0 ? String(aligned.cells[index] ?? "").trim() : "");
+      const picked = importPickMoneyV229159(infoAt(moneyIndexes.income), infoAt(moneyIndexes.expense), infoAt(moneyIndexes.amount));
+      const pickedIndex = picked.info.amount > 0 ? moneyIndexes[picked.field] : -1;
       fields.forEach((field, index) => {
         const value = String(aligned.cells[index] ?? "").trim();
         if (!value) return;
         if (field === "type") typed = normalizeImportTypeValue(value) || typed;
-        if (!["amount", "income", "expense"].includes(field) || money || /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(String(headers[index]))) return;
-        const info = parseImportAmountCell(value);
-        if (info.amount > 0) { money = info; moneyField = field; if (field !== "amount") typed = field; }
+        if (index !== pickedIndex) return;
+        money = picked.info; moneyField = field; if (field !== "amount") typed = field;
       });
     }
     // V22.9.159 (Codex 처음 검토 17): 통장 꼴 표는 행 해석(D1)처럼 금액이 든 수입·지출 칸이 구분 글보다 먼저다 — 열을 다 본 뒤 정하므로 칸 순서와 상관없다.
@@ -1102,9 +1159,11 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   if ([incomeInfo, expenseInfo, amountInfo].some((info) => info.present && !info.valid)) return { row: null, rejection: importRejection("invalid_amount", options.rowNumber, rawText), warnings };
   if (incomeInfo.amount > 0 && expenseInfo.amount > 0) return { row: null, rejection: importRejection("both_income_expense", options.rowNumber, rawText), warnings };
 
-  let chosen = incomeInfo.amount > 0 ? incomeInfo : expenseInfo.amount > 0 ? expenseInfo : amountInfo;
+  // V22.9.159 (Codex 재검토 17): 금액 칸의 차례는 파일 부호 추론과 같은 함수로 정한다(수입 > 지출 > 금액 — 예전 차례 그대로).
+  const pickedMoneyV229159 = importPickMoneyV229159(incomeInfo, expenseInfo, amountInfo);
+  let chosen = pickedMoneyV229159.info;
   if (IMPORT_FOREIGN_MARK_V22994.test(chosen.raw || "")) return importForeignAmountRejectionV22994(options.rowNumber, rawText);
-  let forcedType = incomeInfo.amount > 0 ? "income" : expenseInfo.amount > 0 ? "expense" : "";
+  let forcedType = pickedMoneyV229159.field === "amount" ? "" : pickedMoneyV229159.field;
   const anyAmountPresent = amountInfo.present || incomeInfo.present || expenseInfo.present;
   let inferredAmount = false, inferredLocal = false;
   if (!chosen.amount && !canonicalImportValue(obj, "amount") && !canonicalImportValue(obj, "income") && !canonicalImportValue(obj, "expense")) {
