@@ -72,6 +72,24 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
 
 const KAKAO_PIN_TIP_V229123 = "💡 이 채팅방을 상단에 고정해 두면 다음에도 바로 기록할 수 있어요.";
 
+// V22.9.159(K2c — Codex 처음 검토 #10): 여러 건 저장 답에서 여섯 줄 밖으로 빠진 결과 줄의 안내. 셈은 빠진 결과 줄 수(중복으로 건너뛴 줄 포함 — 그 기록은 이미
+// 그날 목록에 있다)이고, 볼 곳은 그 줄들의 실제 날짜로 정한다: 모두 오늘이면 ‘오늘기록’, 한 날이면 그날 목록 명령(‘M월 D일 기록’ — 올해가 아니면 연도를 붙인다),
+// 여러 날이면 날짜별 목록 명령을 예로 든다. 예전에는 늘 ‘오늘기록’ 이라 어제 날짜로 넣은 기록을 찾지 못했다.
+function kakaoBulkOmittedLineV229159(omitted = []) {
+  const today = formatDate(nowKstDate());
+  const count = omitted.length;
+  const dates = [...new Set(omitted.map((row) => String(row?.transaction_date || "")))];
+  const dayCommand = (ymd) => {
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(ymd)) return "";
+    const [y, m, d] = ymd.split("-").map(Number);
+    return `${ymd.slice(0, 4) === today.slice(0, 4) ? "" : `${y}년 `}${m}월 ${d}일 기록`;
+  };
+  if (dates.length === 1 && dates[0] === today) return `외 ${count}건은 ‘오늘기록’에서 볼 수 있어요.`;
+  const first = dayCommand(dates[0]) || dayCommand(dates.find((ymd) => dayCommand(ymd)) || "");
+  if (dates.length === 1 && first) return `외 ${count}건은 ‘${first}’에서 볼 수 있어요.`;
+  return first ? `외 ${count}건은 날짜별로 ‘${first}’처럼 보내면 볼 수 있어요.` : `외 ${count}건은 날짜별 기록 목록에서 볼 수 있어요.`;
+}
+
 // V22.9.148(독립 검토): 저장한 답(새로 저장·중복 저장 안 함)은 관제에 저장 성공(TRANSACTION/ok)으로 표시한다. 답에 사용자의 메모·원래 문장이
 // 되풀이되어(‘서버 오류 수리비’·‘잠시 후 다시 갈 커피’) 글로 짐작하면 오류·되묻기로 세어졌다 — 단톡방 카드 답(월요일·월초 요약 단추)까지.
 function kakaoSavedReplyV229148(env, text, quickReplies = null) {
@@ -234,7 +252,8 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장했으면(호출부가 stopFlowV229159 를 넘긴 때만) 그 흐름을 닫고 답 끝에 한 줄을 붙인다.
   // 예전에는 흐름이 30분 남아 다음 물음(‘얼마 남았어’)을 금액 답으로 삼켰다. 닫지 못하면 줄도 붙이지 않는다(기록 저장은 이미 끝났다).
   let flowStopNotice = "";
-  if (typeof context.stopFlowV229159 === "function") {
+  // Codex 처음 검토 #9: 실제 새 저장이 있을 때만 닫는다(같은 기록을 다시 보내 새 저장이 0건이면 흐름을 그대로 둔다).
+  if (typeof context.stopFlowV229159 === "function" && newCount > 0) {
     try {
       const line = await context.stopFlowV229159();
       if (line) flowStopNotice = `\n\n${line}`;
@@ -247,7 +266,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     // 대량 입력에서 번호 조회를 건별 순차 실행하면 카카오 제한 시간을 넘길 수 있어 저장 결과만 즉시 반환합니다.
     const lines = savedRows.slice(0, 6).map((row) => kakaoSavedBulkRowLineV229148(row));
     // V22.9.159(제보 점검 2026-12-05 — K2c): 6건이 넘으면 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
-    if (savedRows.length > 6) lines.push(`외 ${savedRows.length - 6}건은 ‘오늘기록’에서 볼 수 있어요.`);
+    if (savedRows.length > 6) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(6)));
     const bulkGuide = String(household.role || "").toLowerCase() === "member" && memberPolicy === MEMBER_POLICY_RECORD_ONLY
       ? "구성원 권한: 기록만 · 수정·삭제는 소유자나 관리자에게 요청해 주세요." : "수정할 번호는 ‘오늘기록’에서 확인해 주세요.";
     return kakaoSavedReplyV229148(env, `${firstNotice}✅ ${resultLine}\n가계부: ${householdLine}\n${lines.join("\n")}\n\n${bulkGuide}${finalizeNotice}${pinTip}${flowStopNotice}`);

@@ -2,6 +2,7 @@
 import { markKakaoNluOutcomeV229148 } from "../runtime/ops-telemetry.js";
 import { explicitDateIntent, moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
+import { withHouseholdDatabaseLease } from "../runtime/leases.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import { fetchCustomCategories } from "../settings/categories-keywords.js";
 import { kakaoReserveAlert } from "../settings/reserve-plans.js";
@@ -172,19 +173,93 @@ function parseKakaoHouseholdChoice(text = "", rows = []) {
 // 그 가계부가 어떤 단톡방과도 이어진 흔적이 없음. 흔적은 값에 가계부 번호가 든 설정 줄 한 번의 읽기로 찾는다: 새 연결 줄(kakao_group_link_v2254:*)·옛 연결표
 // (kakao_group_links)·방 첫 기록 표식(kakao_group_first*)·방 참여 시도(kakao_group_member_attempt_v22931:*)를 ‘kakao_group’ 으로, 방 새로 시작 표식
 // (kakao_room_restart_v229133:*)을 따로. 1:1 첫 기록 표식(kakao_first_record_v22928:*)은 방이 아니라서 보지 않는다. 읽기가 실패하면 이어진 것으로 본다(묻는 쪽).
-async function kakaoSoleOwnedHouseholdV229159(env, activeHouseholds = [], { blocked = false } = {}) {
+// Codex 처음 검토(2026-12-05) 고침:
+//  #1 조건을 둘 더한다 — 이 챗봇 계정이 웹 로그인과 이어져 있음(계정 키 kakao_login:·local_web:·local_account:, 또는 강한 로그인 줄 accountbook_user_identities 의
+//     kakao·local — 큰 식별 링크 표는 읽지 않는다)·그 가계부의 구성원이 나 하나뿐(승인 대기·막힘 줄도 센다). 확인하지 못하면(읽기 실패 포함) 묻는다.
+//     ‘구성원이 나 하나’ 면 방을 거쳐 남이 들어온 가계부(수동 연결 → 해제한 것 포함 — 해제 표식에는 가계부 번호가 없다, #3)는 빠진다.
+//  #2 흔적·구성원 확인과 선택 쓰기는 그 가계부 잠금(household-settings-rmw — 방 연결 bindKakaoGroupByInviteCode 가 연결 줄을 쓰는 동안 잡는 것과 같다) 안에서
+//     다시 하고, 선택과 함께 ‘자동으로 고름’ 표식(kakao_auto_selected_v229159:<사용자> = 가계부 번호 — 선택 값의 꼴은 그대로)을 한 번에 쓴다. 그 가계부가 나중에
+//     방에 이어지면 연결 길이 그 사람의 자동 선택을 지운다(clearKakaoAutoSelectionsForHouseholdV229159) — 다음 1:1 기록은 다시 고른다.
+const KAKAO_AUTO_SELECTED_PREFIX_V229159 = "kakao_auto_selected_v229159:";
+function kakaoAutoSelectedKeyV229159(userId = "") {
+  return `${KAKAO_AUTO_SELECTED_PREFIX_V229159}${String(userId || "anonymous").slice(0, 80)}`;
+}
+// 그 가계부가 단톡방과 이어진 흔적이 있는지. 읽기가 실패하면 있다고 본다(묻는 쪽).
+async function kakaoHouseholdRoomTraceV229159(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return true;
+  const keyLike = (pattern) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(pattern))}`;
+  try {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?select=key&value=like.${encodeURIComponent(`*${hid}*`)}&or=(${keyLike("kakao_group%")},${keyLike("kakao_room_restart_v229133:%")})&limit=1`, { method: "GET" });
+    return !Array.isArray(rows) || rows.length > 0;
+  } catch (_) {
+    return true;
+  }
+}
+// 웹 로그인과 이어진 계정인지. 읽기가 실패하면 예외를 그대로 던진다(부르는 쪽이 묻는 쪽으로 처리).
+async function kakaoUserHasWebLoginV229159(env, user = {}) {
+  if (/^(?:kakao_login|local_web|local_account):/.test(String(user?.kakao_user_key || ""))) return true;
+  const uid = String(user?.id || "").trim();
+  if (!uid) return false;
+  const rows = await supabase(env, `/rest/v1/accountbook_user_identities?user_id=eq.${encodeURIComponent(uid)}&provider=in.(kakao,local)&select=provider&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("kakao_web_login_lookup_invalid");
+  return rows.length > 0;
+}
+// 그 가계부의 구성원 줄이 나 하나뿐인지. 읽기가 실패하면 예외를 그대로 던진다.
+async function kakaoHouseholdOnlyMeV229159(env, householdId = "", userId = "") {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&select=user_id&limit=2`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("kakao_household_members_lookup_invalid");
+  return rows.length === 1 && String(rows[0]?.user_id || "") === String(userId || "");
+}
+async function kakaoSoleOwnedHouseholdV229159(env, user = {}, activeHouseholds = [], { blocked = false } = {}) {
   if (blocked || !Array.isArray(activeHouseholds) || activeHouseholds.length !== 1) return null;
   const only = activeHouseholds[0];
   const hid = String(only?.id || "").trim();
   if (!hid || String(only?.role || "") !== "owner") return null;
-  const keyLike = (pattern) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(pattern))}`;
   try {
-    const rows = await supabase(env, `/rest/v1/accountbook_settings?select=key&value=like.${encodeURIComponent(`*${hid}*`)}&or=(${keyLike("kakao_group%")},${keyLike("kakao_room_restart_v229133:%")})&limit=1`, { method: "GET" });
-    if (!Array.isArray(rows) || rows.length) return null;
+    if (!(await kakaoUserHasWebLoginV229159(env, user))) return null;
   } catch (_) {
     return null;
   }
   return only;
+}
+// 고르기: 그 가계부 잠금 안에서 흔적·구성원을 다시 보고 선택과 표식을 한 번에 쓴다. 잠금을 잡지 못했거나(방 연결 중) 조건이 바뀌었으면 false.
+async function kakaoAutoSelectSoleHouseholdV229159(env, user = {}, household = {}) {
+  const hid = String(household?.id || "").trim();
+  const uid = String(user?.id || "").trim();
+  if (!hid || !uid) return false;
+  return withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+    if (await kakaoHouseholdRoomTraceV229159(env, hid)) return false;
+    if (!(await kakaoHouseholdOnlyMeV229159(env, hid, uid))) return false;
+    assertFresh();
+    await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify([{ key: kakaoSelectedHouseholdKey(uid), value: hid }, { key: kakaoAutoSelectedKeyV229159(uid), value: hid }]),
+    });
+    return true;
+  });
+}
+// 방 연결(bindKakaoGroupByInviteCode)이 그 가계부 잠금 안에서 연결 줄을 쓰기 전에 부른다: 그 가계부를 자동으로 고른 사람의 선택을 비우고 표식을 지운다.
+// 선택은 값이 아직 그 가계부일 때만 비운다(그사이 사람이 다른 가계부를 골랐으면 그대로). 사람이 직접 고른 선택(표식 없음)은 건드리지 않는다.
+// 읽기·쓰기 실패는 그대로 던진다(연결을 하지 않는다 — 자동 선택이 방 가계부를 가리킨 채 남지 않게).
+async function clearKakaoAutoSelectionsForHouseholdV229159(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return 0;
+  const marks = await supabase(env, `/rest/v1/accountbook_settings?select=key&key=like.${encodeURIComponent(`${KAKAO_AUTO_SELECTED_PREFIX_V229159}*`)}&value=eq.${encodeURIComponent(hid)}`, { method: "GET" });
+  if (!Array.isArray(marks)) throw new Error("kakao_auto_select_marks_invalid");
+  let cleared = 0;
+  for (const mark of marks) {
+    const key = String(mark?.key || "");
+    const uid = key.startsWith(KAKAO_AUTO_SELECTED_PREFIX_V229159) ? key.slice(KAKAO_AUTO_SELECTED_PREFIX_V229159.length) : "";
+    if (!uid) continue;
+    const selection = new URLSearchParams({ key: `eq.${kakaoSelectedHouseholdKey(uid)}`, value: `eq.${hid}` });
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?${selection}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
+    if (Array.isArray(rows) && rows.length) cleared += 1;
+    const markRow = new URLSearchParams({ key: `eq.${key}`, value: `eq.${hid}` });
+    await supabase(env, `/rest/v1/accountbook_settings?${markRow}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  }
+  return cleared;
 }
 
 async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false } = {}) {
@@ -596,6 +671,15 @@ async function getHouseholdById(env, householdId = "") {
   return rows[0] || null;
 }
 
+// V22.9.159(K1): 주·달을 가리킨 기록 목록 말·‘주간 기록·요약’. 요약 기간 읽기(parseKakaoSummaryRange)와 이름 입력 단계의 조회 판정
+// (guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8: 예전에는 ‘이름설정’ 직후의 이 말이 이름으로 저장됐다)이 함께 쓴다.
+const KAKAO_PERIOD_RECORD_ASK_V229159 = /^(이번|지난|지지난)\s?(주|달)\s?(?:기록|내역|목록)(?:\s?(?:보기|보여줘|알려줘))?$/;
+const KAKAO_WEEKLY_ASK_V229159 = /^주간\s?(?:기록|요약)$/;
+function isKakaoPeriodRecordAskV229159(text = "") {
+  const t = normalizeText(text).replace(/^(?:저번\s*달|전달|전월)(?=\s|$|요약|수입|얼마)/, "지난달").replace(/^저번\s*주(?=\s|$|요약|수입|얼마)/, "지난주");
+  return KAKAO_PERIOD_RECORD_ASK_V229159.test(t) || KAKAO_WEEKLY_ASK_V229159.test(t);
+}
+
 function parseKakaoSummaryRange(text = "") {
   let t = normalizeText(text);
   // V22.9.76 감사 A-13: ‘저번달’·‘전달’·‘저번주’는 지난달·지난주와 같은 말이다. 예전에는 기간을 못 읽어 이번 달로 답했다.
@@ -603,9 +687,9 @@ function parseKakaoSummaryRange(text = "") {
   // V22.9.159(제보 점검 2026-12-05 — K1): 주·달을 가리킨 기록 목록 말(‘이번 주 기록’·‘지난달 내역 보여줘’)과 ‘주간 기록’·‘주간 요약’ 은 그 기간의 요약으로
   // 답한다(예전에는 못 알아들음, ‘주간 요약’ 은 ‘기간을 읽지 못했어요’). ‘월간’ 이 이번 달이듯 ‘주간’ 은 이번 주다. 하루를 가리킨 ‘오늘·어제 기록’ 은
   // 그날 목록(isKakaoDailyListCommand)이다. 꼴이 끝까지 맞아야 하므로 금액이 든 말은 여기 오지 않는다.
-  const recordAskV229159 = t.match(/^(이번|지난|지지난)\s?(주|달)\s?(?:기록|내역|목록)(?:\s?(?:보기|보여줘|알려줘))?$/);
+  const recordAskV229159 = t.match(KAKAO_PERIOD_RECORD_ASK_V229159);
   if (recordAskV229159) t = `${recordAskV229159[1]} ${recordAskV229159[2]} 요약`;
-  else if (/^주간\s?(?:기록|요약)$/.test(t)) t = "이번 주 요약";
+  else if (KAKAO_WEEKLY_ASK_V229159.test(t)) t = "이번 주 요약";
   // V22.9.76 카카오 감사 9: "이번달 수입"·"지난달 수입 얼마"·"수입 내역"·"월급 얼마 들어왔어"도 요약으로 답하고 수입 줄을
   // 함께 보인다. 예전에는 요약으로 알아듣지 못해 다른 안내가 나갔다. 금액이 있는 말은 기록이므로 여기 오지 않는다.
   let focus = "";
@@ -877,14 +961,16 @@ async function kakaoMemberPolicyReply(env, { household = {}, user = {}, role = "
 // @build:exports-start
 export {
   KAKAO_RETIRED_ROOM_RESTART_LINES_V229132, KAKAO_RETIRED_ROOM_RESTART_REPLIES_V229132,
-  KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, clearKakaoSelectedHousehold,
+  KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice,
+  clearKakaoAutoSelectionsForHouseholdV229159, clearKakaoSelectedHousehold,
   copyKakaoBudgetsFromPreviousMonth, findExistingKakaoHouseholdByNameV2254, getHouseholdById,
   getKakaoSelectedHouseholdId, inferKakaoCreateKind, isKakaoBudgetYearMonthCommand,
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
-  isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds,
-  kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText, kakaoDateSummaryParts,
-  kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
-  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
+  isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133,
+  kakaoActiveHouseholds, kakaoAutoSelectSoleHouseholdV229159, kakaoBudgetAmountTooLargeText,
+  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdChoiceQuickReplies,
+  kakaoHouseholdLabelParts, kakaoHouseholdListLines, kakaoHouseholdReplyName,
+  kakaoHouseholdRoomTraceV229159, kakaoInviteManagementText, kakaoInviteNotAllowedText,
   kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey,
   kakaoSoleOwnedHouseholdV229159, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
   kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode, parseBudgetMonthHint,

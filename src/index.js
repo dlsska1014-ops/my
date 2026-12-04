@@ -65660,26 +65660,43 @@ function kakaoGuardNewV229153(text, rows, today) {
 //  K5 내 계좌 사이 이체: ‘내 통장에서 … 내 다른 통장으로’·‘통장 간 이체’·‘계좌 간 이체’·‘내 계좌로 … 옮김’ 은 쓴 돈이 아니다(예전에는 계좌이체 지출로 저장).
 //     분명한 이 꼴만 본다(‘적금 통장으로 50만원 이체’·‘월세 50만원 이체’ 는 예전 그대로). 정산에서 저축·투자를 빼는 일은 하지 않는다(결정 대기).
 //  K4 받은 돈 방향: 준 사람(이·가·께서) + ‘나한테·나에게·내게·저한테·제게’ + 보냈·입금했·송금했·이체했 은 들어온 돈일 수 있다(예전에는 지출로 저장).
-//     맺는 꼴 ‘보냄·송금함·이체함’(띄어 쓴 ‘송금 함’·‘이체 함’ 포함)도 같다 — 이 셋은 낱말 끝일 때만 본다(뒤에 글자가 붙으면 보지 않는다).
-//     ‘입금함’ 은 넣지 않는다: 4차 E(KAKAO_GUARD_GIVE_V229126)가 이미 받아 같은 되묻기를 하고, 그 판정이 일부러 받지 않은 말
-//     (‘친구가 급하다고 해서 나한테 5만원 입금함’ — 사이에 이음꼴)의 답이 이 판정으로 바뀌지 않게 한다.
+//     맺는 꼴 ‘보냄·송금함·이체함’(띄어 쓴 ‘송금 함’·‘이체 함’ 포함)도 같다 — 낱말 끝일 때만 본다(뒤에 글자가 붙으면 보지 않는다).
+//     (처음에는 ‘입금함’ 을 4차 E(KAKAO_GUARD_GIVE_V229126)에 맡겨 넣지 않았다 — Codex 처음 검토 #12 에서 넣었다, 아래.)
 //     V22.9.126 4차 E(‘보내줬’ 꼴)와 같은 되묻기 답(kakaoGuardTypeConflictReplyV229126)이다. 지출로 읽힌 한 건만 본다.
 //  K6 한글 금액 띄어쓰기: ‘택시 만삼천 이백원’ 이 13,000원·200원 두 건으로 갈렸다(공용 해석 함수 client/shared-input-nlu.js 는 웹 자산에도 실려 이 판에서 고치지 않는다).
 //     한 줄의 한글 수 금액 둘이 빈칸만 사이에 두고 이어지고(사이에 메모 글이 없음), 뒤 금액이 앞 금액의 끝자리 단위보다 작고(13,000 뒤 200), 실제로 두 건으로 읽혔을 때만 되묻는다
 //     (‘커피 사천 오백원’·‘회비 삼만 오천원’·‘택시 만 삼천 이백원’ 처럼 한 건으로 읽힌 말은 그대로 저장한다).
+// Codex 처음 검토(2026-12-05) 고침:
+//  #11 K4·K5 는 원문 줄마다 본다. 앞에 ‘지출’·‘수입’ 을 붙인 줄은 그 줄만 건너뛰고(예전에는 첫 줄의 구분이 묶음 전체에 닿았다), 그 줄의 기록은 한 줄 글이면
+//      받은 기록, 여러 줄이면 그 줄만 다시 읽은 기록이다(해석기도 줄을 먼저 나누고 줄마다 같은 규칙으로 읽는다). 한 줄이라도 걸리면 묶음 전체를 저장하지 않는다.
+//  #12 K4 는 준 사람(이·가·께서 로 끝나는 낱말 — 호칭 목록만이 아님) 뒤에서 ‘나한테’ 류·금액·맺는 송금 말이 한 마디(사이에 이음꼴 없음)에 있을 때만 본다.
+//      맺는 꼴만 본다(‘보냈던·보낸·보낼’ 처럼 이름씨를 꾸미는 꼴은 아니다 — ‘친구가 나한테 보냈던 택배 반송비 3500원’ 에서 보낸 것은 택배). ‘입금함’ 도 맺는 꼴이다
+//      (4차 E 가 받지 않은 ‘친구가 급하다고 해서 나한테 5만원 입금함’ — 준 사람과 맺는 말 사이의 이음꼴은 그 판정의 조건 — 도 되묻는다).
+//  #13 K5 는 수수료 줄·수입으로 읽힌 줄을 보지 않는다(‘계좌 간 이체 수수료 500원’·‘계좌 간 이체로 급여 300만원 받았어’).
+//  #14 K6 의 합계는 같은 줄의 기록과만 맞대 본다. 긴 줄(120자 넘음)은 한글 수 쌍 둘레만 잘라 본다(예전에는 긴 줄을 건너뛰어 갈린 금액이 그대로 저장됐다).
+//  #15 K6 의 앞 금액 끝자리 단위는 끝 글자로 정한다 — 끝이 수사(일~구)면 일의 자리(‘백오원 십원’ 은 105원·10원 두 건이다).
 const KAKAO_GUARD_OWN_TRANSFER_V229159 = [
   /(?<![가-힣])내\s?(?:통장|계좌)[^\n]{0,20}?에서[^\n]{0,40}?(?<![가-힣])내\s?(?:다른\s?)?(?:통장|계좌)/,
   /(?:통장|계좌)\s?간\s?이체/,
   /(?<![가-힣])내\s?(?:통장|계좌)(?:으로|로)[^\n]{0,20}?옮/,
 ];
-const KAKAO_GUARD_TO_ME_V229159 = /(?<![가-힣])(?:나한테|나에게|내게|저한테|제게)(?![가-힣])/;
-const KAKAO_GUARD_SENT_V229159 = /(?:보냈|입금\s?했|송금\s?했|이체\s?했|(?:보냄|송금\s?함|이체\s?함)(?![가-힣]))/g;
+const KAKAO_GUARD_OWN_FEE_V229159 = /수수료/;
+const KAKAO_GUARD_TO_ME_V229159 = /(?<![가-힣])(?:나한테|나에게|내게|저한테|저에게|제게)(?![가-힣])/;
+const KAKAO_GUARD_TO_ME_ALL_V229159 = new RegExp(KAKAO_GUARD_TO_ME_V229159.source, "g");
+// 맺는 송금 말(낱말 끝): 보냈·보냈어/다/음/네/지/당/습니다/대/래(+요)·보냄·입금/송금/이체 했…·입금/송금/이체 함. 줄은 정규화돼 빈칸이 하나다.
+const KAKAO_GUARD_SENT_V229159 = /(?:보냈(?:어|다|음|네|지|당|습니다|대|래)?|보냄|(?:입금|송금|이체) ?(?:했(?:어|다|음|네|지|습니다)?|함))요?(?![가-힣])/g;
+// 준 사람: ‘나한테’ 류 앞의 이·가·께서 로 끝나는 낱말. 이 로 끝나는 어찌씨는 사람이 아니다.
+const KAKAO_GUARD_SUBJECT_V229159 = /^[가-힣A-Za-z0-9]{1,12}(?:이|가|께서)$/;
+const KAKAO_GUARD_SUBJECT_NOT_V229159 = /^(?:같이|많이|깊이|높이|굳이|일찍이|깨끗이|똑같이|가까이|없이|틈틈이|곰곰이|낱낱이|일일이|번번이|겹겹이|간간이|고이|길이|기꺼이|새로이|헛되이|가벼이|너그러이|반가이|즐거이|쉬이|버젓이|느긋이|따뜻이|뚜렷이|넉넉이)$/;
 const KAKAO_GUARD_HAN_AMOUNT_V229159 = /^[일이삼사오육칠팔구십백천만억]+$/;
 const KAKAO_GUARD_HAN_UNIT_VALUE_V229159 = Object.freeze({ 십: 10, 백: 100, 천: 1000, 만: 10000, 억: 100000000 });
-// 금액 자리 찾기(findAmountTokenSpans)는 긴 숫자 줄에서 길이보다 빨리 느려지므로, 한글 수 둘이 빈칸 하나를 두고 붙은 줄(정규화한 줄은 빈칸이 하나)이고
-// 짧은 줄(120자까지)일 때만 부른다. 긴 줄은 예전처럼 둔다(되묻기만 빠진다).
+// 금액 자리 찾기(findAmountTokenSpans)는 긴 숫자 줄에서 길이보다 빨리 느려지므로, 한글 수 둘이 빈칸 하나를 두고 붙은 줄(정규화한 줄은 빈칸이 하나)에서만 부른다.
+// 120자까지는 줄 전체, 그보다 긴 줄은 쌍마다 앞뒤 24자 창(쌍 여덟 개까지)에서만 부른다.
 const KAKAO_GUARD_HAN_PAIR_V229159 = /[일이삼사오육칠팔구십백천만억](?: ?원)? [일이삼사오육칠팔구십백천만억]/;
+const KAKAO_GUARD_HAN_PAIRS_V229159 = new RegExp(KAKAO_GUARD_HAN_PAIR_V229159.source, "g");
 const KAKAO_GUARD_SPLIT_LINE_MAX_V229159 = 120;
+const KAKAO_GUARD_SPLIT_WINDOW_V229159 = 24;
+const KAKAO_GUARD_SPLIT_WINDOWS_MAX_V229159 = 8;
 function kakaoGuardCommasV229159(value) {
   return String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
@@ -65689,42 +65706,111 @@ function kakaoGuardWonTextV229159(amount) {
   return value > 0 && value % 10000 === 0 ? `${value / 10000}만원` : `${value}원`;
 }
 function kakaoGuardSentToMeV229159(t, rows) {
-  if (rows.length !== 1 || rows[0].type !== "expense" || KAKAO_GUARD_SELF_V229126.test(t)) return false;
-  const to = KAKAO_GUARD_TO_ME_V229159.exec(t);
-  if (!to) return false;
-  let giver = null;
-  for (const m of t.matchAll(KAKAO_GUARD_GIVER_V229126)) if (m.index < to.index && !m[0].endsWith("에서")) giver = m;
-  if (!giver) return false;
-  for (const m of t.matchAll(KAKAO_GUARD_SENT_V229159)) {
-    if (m.index <= to.index) continue;
-    // 바로 앞이 ‘안·못’(홀로 쓴 낱말이거나 붙여 쓴 첫 글자)이면 보낸 말이 아니다(‘안 보냈어’).
-    let p = m.index;
-    if (p > 0 && t[p - 1] === " ") p -= 1;
-    const negated = p > 0 && (t[p - 1] === "안" || t[p - 1] === "못") && (p - 2 < 0 || !/[가-힣]/.test(t[p - 2]));
-    if (!negated) return true;
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0].type !== "expense" || KAKAO_GUARD_SELF_V229126.test(t)) return false;
+  const g = kakaoGuardAmountGroupsV229126(t, kakaoGuardMoneySpansV229126(t)).only(rows[0].amount);
+  if (!g) return false;
+  const words = kakaoGuardWordsV229120(t);
+  for (const to of t.matchAll(KAKAO_GUARD_TO_ME_ALL_V229159)) {
+    // 마디의 처음 = ‘나한테’ 류와 금액 가운데 앞선 자리. 준 사람은 그 앞의 낱말이다.
+    const from = Math.min(to.index, g.start);
+    if (!words.some((w) => w.end <= from && KAKAO_GUARD_SUBJECT_V229159.test(w.core) && !KAKAO_GUARD_SUBJECT_NOT_V229159.test(w.core))) continue;
+    const after = Math.max(to.index + to[0].length, g.end);
+    for (const m of t.matchAll(KAKAO_GUARD_SENT_V229159)) {
+      if (m.index < after) continue;
+      // 바로 앞이 ‘안·못’(홀로 쓴 낱말이거나 붙여 쓴 첫 글자)이면 보낸 말이 아니다(‘안 보냈어’).
+      let p = m.index;
+      if (p > 0 && t[p - 1] === " ") p -= 1;
+      const negated = p > 0 && (t[p - 1] === "안" || t[p - 1] === "못") && (p - 2 < 0 || !/[가-힣]/.test(t[p - 2]));
+      if (negated) continue;
+      // 한 마디: 마디의 처음부터 맺는 말 앞까지 이음꼴(…서·…고·…는데 …)로 끝나는 낱말이 없다.
+      if (words.some((w) => w.start >= from && w.end <= m.index && w.core && KAKAO_GUARD_LINK_V229126.test(w.core))) continue;
+      return true;
+    }
   }
   return false;
+}
+// #11: 줄마다 K5·K4 를 본다. 걸린 첫 줄(원문 줄 번호 — 빈 줄도 센다, 분수 날짜 되묻기와 같다)을 돌려준다.
+// 여러 줄 글에서 줄을 다시 읽는 일은 해석기를 그 줄마다 한 번 부른다(한 번에 0.1 ms 안팎 — 1,500자 글이면 수백 줄이라 글 전체 해석보다 오래 걸렸다).
+// 받은 돈·내 계좌 말이 든 줄은 한 번에 저장하는 기본 상한(25건)만큼만 다시 읽고, 그 뒤 줄은 이 판 전처럼 보지 않는다.
+const KAKAO_GUARD_DIRECTION_REREAD_MAX_V229159 = 25;
+function kakaoGuardDirectionLineV229159(text, rows) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const filled = lines.filter((line) => line.trim()).length;
+  let reread = 0;
+  for (let li = 0; li < lines.length; li += 1) {
+    const t = kakaoGuardNormV229120(lines[li]);
+    if (!t || KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t)) continue;
+    const own = !KAKAO_GUARD_OWN_FEE_V229159.test(t) && KAKAO_GUARD_OWN_TRANSFER_V229159.some((re) => re.test(t));
+    const toMe = KAKAO_GUARD_TO_ME_V229159.test(t);
+    if (!own && !toMe) continue;
+    if (filled > 1 && (reread += 1) > KAKAO_GUARD_DIRECTION_REREAD_MAX_V229159) break;
+    const lineRows = filled === 1 ? rows : parseMultipleTransactions(lines[li], {});
+    if (!Array.isArray(lineRows) || !lineRows.length) continue;
+    if (own && !lineRows.some((row) => row.type === "income")) return { kind: "own_transfer", lineNo: li + 1, line: t, filled };
+    if (toMe && kakaoGuardSentToMeV229159(t, lineRows)) return { kind: "type_conflict", lineNo: li + 1, line: t, filled };
+  }
+  return null;
+}
+// 여러 건 묶음의 되묻기: 걸린 줄(한 줄 글이면 그 말)을 보이고 묶음 전체를 저장하지 않았다고 알린다.
+function kakaoGuardDirectionManyReplyV229159(hit, rows) {
+  const chars = Array.from(hit.line);
+  const shown = chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : hit.line;
+  const unit = hit.filled > 1 ? "줄" : "말";
+  const where = hit.filled > 1 ? `${hit.lineNo}번째 줄 ‘${shown}’` : `‘${shown}’`;
+  const text = hit.kind === "own_transfer"
+    ? `내 계좌 사이에서 옮긴 돈으로 보이는 ${unit}이 있어서 ${rows.length}건 모두 저장하지 않았어요.\n${where}\n옮긴 돈은 빼고 다시 보내 주세요. 쓴 돈이면 그 ${unit} 앞에 ‘지출’을 붙여 주세요.`
+    : `받은 돈인지 보낸 돈인지 헷갈리는 ${unit}이 있어서 ${rows.length}건 모두 저장하지 않았어요.\n${where}\n그 ${unit} 앞에 ‘수입’이나 ‘지출’을 붙여 전체를 다시 보내 주세요.`;
+  return { kind: hit.kind, text, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+}
+// #14: 한 줄에서 이어진 금액 자리 쌍. 120자까지는 줄 전체, 긴 줄은 한글 수 쌍 둘레 창에서만 찾는다(창 끝에 닿아 잘렸을 수 있는 자리는 뺀다).
+function kakaoGuardHanPairSpansV229159(line) {
+  if (line.length <= KAKAO_GUARD_SPLIT_LINE_MAX_V229159) {
+    const spans = findAmountTokenSpans(line);
+    return spans.slice(1).map((b, k) => [spans[k], b]);
+  }
+  const pairs = [];
+  let windows = 0;
+  for (const m of line.matchAll(KAKAO_GUARD_HAN_PAIRS_V229159)) {
+    windows += 1;
+    if (windows > KAKAO_GUARD_SPLIT_WINDOWS_MAX_V229159) break;
+    // 창 양 끝의 빈칸은 떼고 본다(금액 자리 찾기가 글을 다시 정리하며 앞 빈칸을 지우면 자리가 한 칸 밀린다). 자리는 줄의 그 글자와 같을 때만 쓴다.
+    let from = Math.max(0, m.index - KAKAO_GUARD_SPLIT_WINDOW_V229159);
+    let to = Math.min(line.length, m.index + m[0].length + KAKAO_GUARD_SPLIT_WINDOW_V229159);
+    if (line[from] === " ") from += 1;
+    if (to > from && line[to - 1] === " ") to -= 1;
+    const cutHead = from > 0 && line[from - 1] !== " ";
+    const cutTail = to < line.length && line[to] !== " ";
+    const spans = findAmountTokenSpans(line.slice(from, to)).map((span) => ({ ...span, start: span.start + from, end: span.end + from }))
+      .filter((span) => line.slice(span.start, span.end) === String(span.raw));
+    for (let k = 0; k + 1 < spans.length; k += 1) {
+      if ((cutHead && spans[k].start <= from) || (cutTail && spans[k + 1].end >= to)) continue;
+      pairs.push([spans[k], spans[k + 1]]);
+    }
+  }
+  return pairs;
 }
 function kakaoGuardKoreanSplitV229159(text, rows) {
   if (rows.length < 2) return null;
   const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const filled = lines.filter((item) => item.trim()).length;
   const amounts = rows.map((row) => Number(row.amount));
   for (let li = 0; li < lines.length; li += 1) {
-    if (lines[li].length > KAKAO_GUARD_SPLIT_LINE_MAX_V229159 * 2) continue;
     const line = normalizeText(lines[li]);
-    if (!line || line.length > KAKAO_GUARD_SPLIT_LINE_MAX_V229159 || !KAKAO_GUARD_HAN_PAIR_V229159.test(line)) continue;
-    const spans = findAmountTokenSpans(line);
-    for (let k = 0; k + 1 < spans.length; k += 1) {
-      const a = spans[k];
-      const b = spans[k + 1];
+    if (!line || !KAKAO_GUARD_HAN_PAIR_V229159.test(line)) continue;
+    let lineAmounts = null; // 이 줄의 기록 금액(한 줄 글이면 받은 기록, 여러 줄이면 이 줄만 다시 읽는다 — 필요할 때 한 번)
+    for (const [a, b] of kakaoGuardHanPairSpansV229159(line)) {
       const head = String(a.raw).replace(/ ?원$/, "");
       if (!KAKAO_GUARD_HAN_AMOUNT_V229159.test(head) || !KAKAO_GUARD_HAN_AMOUNT_V229159.test(String(b.raw).replace(/ ?원$/, ""))) continue;
       if (!/^ +$/.test(line.slice(a.end, b.start))) continue;
-      const lastUnit = [...head].reverse().find((ch) => Object.hasOwn(KAKAO_GUARD_HAN_UNIT_VALUE_V229159, ch));
-      if (!lastUnit || !(Number(b.amount) < KAKAO_GUARD_HAN_UNIT_VALUE_V229159[lastUnit])) continue;
+      // #15: 앞 금액의 끝자리 단위 — 끝 글자가 단위(십·백·천·만·억)면 그 단위, 수사(일~구)면 일의 자리.
+      const tail = head[head.length - 1];
+      const place = Object.hasOwn(KAKAO_GUARD_HAN_UNIT_VALUE_V229159, tail) ? KAKAO_GUARD_HAN_UNIT_VALUE_V229159[tail] : 1;
+      if (!(Number(b.amount) < place)) continue;
       const sum = Number(a.amount) + Number(b.amount);
-      if (!amounts.includes(Number(a.amount)) || !amounts.includes(Number(b.amount)) || amounts.includes(sum)) continue;
-      return { line, a, b, sum, multi: lines.filter((item) => item.trim()).length > 1 };
+      if (!amounts.includes(Number(a.amount)) || !amounts.includes(Number(b.amount))) continue;
+      if (!lineAmounts) lineAmounts = (filled === 1 ? rows : parseMultipleTransactions(lines[li], {})).map((row) => Number(row.amount));
+      if (!lineAmounts.includes(Number(a.amount)) || !lineAmounts.includes(Number(b.amount)) || lineAmounts.includes(sum)) continue;
+      return { line, a, b, sum, multi: filled > 1 };
     }
   }
   return null;
@@ -65746,13 +65832,13 @@ function kakaoGuardKoreanSplitReplyV229159(split, rows) {
   return { kind: "korean_split", text: reply.join("\n"), quickReplies };
 }
 function kakaoGuardNewV229159(text, rows) {
-  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
-  const explicit = KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t);
-  if (!explicit && KAKAO_GUARD_OWN_TRANSFER_V229159.some((re) => re.test(t))) {
-    const ownTransferExample = rows.length === 1 && Number(rows[0].amount) > 0 ? `관리비 ${kakaoGuardWonTextV229159(rows[0].amount)} 이체` : "관리비 50만원 이체";
+  const hit = kakaoGuardDirectionLineV229159(text, rows);
+  if (hit && rows.length === 1) {
+    if (hit.kind === "type_conflict") return kakaoGuardTypeConflictReplyV229126(text, rows);
+    const ownTransferExample = Number(rows[0].amount) > 0 ? `관리비 ${kakaoGuardWonTextV229159(rows[0].amount)} 이체` : "관리비 50만원 이체";
     return { kind: "own_transfer", text: `내 계좌 사이에서 옮긴 돈으로 보여서 지출로 넣지 않았어요.\n지출이면 쓴 곳을 적어 다시 보내 주세요.\n예: ${ownTransferExample}`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
   }
-  if (!explicit && kakaoGuardSentToMeV229159(t, rows)) return kakaoGuardTypeConflictReplyV229126(text, rows);
+  if (hit) return kakaoGuardDirectionManyReplyV229159(hit, rows);
   const split = kakaoGuardKoreanSplitV229159(text, rows);
   return split ? kakaoGuardKoreanSplitReplyV229159(split, rows) : null;
 }
@@ -66175,7 +66261,9 @@ function isKakaoReadQuestionV22979(text = "") {
   return /(?:뭐|뭘|얼마나?)\s*(?:썼|샀|나갔|벌었|들어왔)/.test(t) ||
     /(?:쓴|산|나간)\s*(?:거|것|내역)(?:은|는|이|가|을|를|도|만|좀|요|야)?(?=\s|$)/.test(t) ||
     /기록\s*(?:보여|보기|봐|확인|알려)/.test(t) ||
-    /^(?:최근|오늘|어제|그제|이번\s*주|이번\s*달|지난\s*주|저번\s*주|지난\s*달|저번\s*달|\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)\s*(?:기록|내역|지출|수입|요약|정산)/.test(t) || /[?？]\s*$/.test(raw);
+    /^(?:최근|오늘|어제|그제|이번\s*주|이번\s*달|지난\s*주|저번\s*주|지난\s*달|저번\s*달|\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)\s*(?:기록|내역|지출|수입|요약|정산)/.test(t) || /[?？]\s*$/.test(raw) ||
+    // V22.9.159(Codex 처음 검토 #8): 이 판에 더한 고정 조회 말(‘주간 기록’·‘지난달 목록’·‘잔액’·‘이번 달 얼마 남았어’)도 이름이 아니라 조회다 — 그 명령의 판정을 같이 쓴다.
+    isKakaoPeriodRecordAskV229159(raw) || isKakaoBudgetLeftAskV229159(raw);
 }
 
 // rawText 는 앞 ‘기록 ’·‘/’를 떼기 전(멘션만 뗀) 원문이다. ‘기록 보여줘’는 떼고 나면 ‘보여줘’만 남아 조회 질문으로 못 본다.
@@ -66244,6 +66332,9 @@ async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = u
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
       return null;
     }
+    // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
+    // (clearKakaoFlowStateIfUnchangedV229159). 열거되지 않아 상태 값·비교에는 나타나지 않는다.
+    if (typeof raw === "string") Object.defineProperty(valid, "rawV229159", { value: raw, enumerable: false });
     return valid;
   } catch (err) {
     await clearKakaoFlowState(env, userId, payload);
@@ -66277,6 +66368,16 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ key: kakaoFlowStateKey(userId, payload), value: "{}" }),
   });
+}
+
+// V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
+// 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null) {
+  const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
+  if (!raw) return false;
+  const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "{}" }) });
+  return Array.isArray(rows) && rows.length > 0;
 }
 
 async function completeKakaoFlowState(env, userId = "", payload = {}) {
@@ -66421,19 +66522,93 @@ function parseKakaoHouseholdChoice(text = "", rows = []) {
 // 그 가계부가 어떤 단톡방과도 이어진 흔적이 없음. 흔적은 값에 가계부 번호가 든 설정 줄 한 번의 읽기로 찾는다: 새 연결 줄(kakao_group_link_v2254:*)·옛 연결표
 // (kakao_group_links)·방 첫 기록 표식(kakao_group_first*)·방 참여 시도(kakao_group_member_attempt_v22931:*)를 ‘kakao_group’ 으로, 방 새로 시작 표식
 // (kakao_room_restart_v229133:*)을 따로. 1:1 첫 기록 표식(kakao_first_record_v22928:*)은 방이 아니라서 보지 않는다. 읽기가 실패하면 이어진 것으로 본다(묻는 쪽).
-async function kakaoSoleOwnedHouseholdV229159(env, activeHouseholds = [], { blocked = false } = {}) {
+// Codex 처음 검토(2026-12-05) 고침:
+//  #1 조건을 둘 더한다 — 이 챗봇 계정이 웹 로그인과 이어져 있음(계정 키 kakao_login:·local_web:·local_account:, 또는 강한 로그인 줄 accountbook_user_identities 의
+//     kakao·local — 큰 식별 링크 표는 읽지 않는다)·그 가계부의 구성원이 나 하나뿐(승인 대기·막힘 줄도 센다). 확인하지 못하면(읽기 실패 포함) 묻는다.
+//     ‘구성원이 나 하나’ 면 방을 거쳐 남이 들어온 가계부(수동 연결 → 해제한 것 포함 — 해제 표식에는 가계부 번호가 없다, #3)는 빠진다.
+//  #2 흔적·구성원 확인과 선택 쓰기는 그 가계부 잠금(household-settings-rmw — 방 연결 bindKakaoGroupByInviteCode 가 연결 줄을 쓰는 동안 잡는 것과 같다) 안에서
+//     다시 하고, 선택과 함께 ‘자동으로 고름’ 표식(kakao_auto_selected_v229159:<사용자> = 가계부 번호 — 선택 값의 꼴은 그대로)을 한 번에 쓴다. 그 가계부가 나중에
+//     방에 이어지면 연결 길이 그 사람의 자동 선택을 지운다(clearKakaoAutoSelectionsForHouseholdV229159) — 다음 1:1 기록은 다시 고른다.
+const KAKAO_AUTO_SELECTED_PREFIX_V229159 = "kakao_auto_selected_v229159:";
+function kakaoAutoSelectedKeyV229159(userId = "") {
+  return `${KAKAO_AUTO_SELECTED_PREFIX_V229159}${String(userId || "anonymous").slice(0, 80)}`;
+}
+// 그 가계부가 단톡방과 이어진 흔적이 있는지. 읽기가 실패하면 있다고 본다(묻는 쪽).
+async function kakaoHouseholdRoomTraceV229159(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return true;
+  const keyLike = (pattern) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(pattern))}`;
+  try {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?select=key&value=like.${encodeURIComponent(`*${hid}*`)}&or=(${keyLike("kakao_group%")},${keyLike("kakao_room_restart_v229133:%")})&limit=1`, { method: "GET" });
+    return !Array.isArray(rows) || rows.length > 0;
+  } catch (_) {
+    return true;
+  }
+}
+// 웹 로그인과 이어진 계정인지. 읽기가 실패하면 예외를 그대로 던진다(부르는 쪽이 묻는 쪽으로 처리).
+async function kakaoUserHasWebLoginV229159(env, user = {}) {
+  if (/^(?:kakao_login|local_web|local_account):/.test(String(user?.kakao_user_key || ""))) return true;
+  const uid = String(user?.id || "").trim();
+  if (!uid) return false;
+  const rows = await supabase(env, `/rest/v1/accountbook_user_identities?user_id=eq.${encodeURIComponent(uid)}&provider=in.(kakao,local)&select=provider&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("kakao_web_login_lookup_invalid");
+  return rows.length > 0;
+}
+// 그 가계부의 구성원 줄이 나 하나뿐인지. 읽기가 실패하면 예외를 그대로 던진다.
+async function kakaoHouseholdOnlyMeV229159(env, householdId = "", userId = "") {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&select=user_id&limit=2`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("kakao_household_members_lookup_invalid");
+  return rows.length === 1 && String(rows[0]?.user_id || "") === String(userId || "");
+}
+async function kakaoSoleOwnedHouseholdV229159(env, user = {}, activeHouseholds = [], { blocked = false } = {}) {
   if (blocked || !Array.isArray(activeHouseholds) || activeHouseholds.length !== 1) return null;
   const only = activeHouseholds[0];
   const hid = String(only?.id || "").trim();
   if (!hid || String(only?.role || "") !== "owner") return null;
-  const keyLike = (pattern) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(pattern))}`;
   try {
-    const rows = await supabase(env, `/rest/v1/accountbook_settings?select=key&value=like.${encodeURIComponent(`*${hid}*`)}&or=(${keyLike("kakao_group%")},${keyLike("kakao_room_restart_v229133:%")})&limit=1`, { method: "GET" });
-    if (!Array.isArray(rows) || rows.length) return null;
+    if (!(await kakaoUserHasWebLoginV229159(env, user))) return null;
   } catch (_) {
     return null;
   }
   return only;
+}
+// 고르기: 그 가계부 잠금 안에서 흔적·구성원을 다시 보고 선택과 표식을 한 번에 쓴다. 잠금을 잡지 못했거나(방 연결 중) 조건이 바뀌었으면 false.
+async function kakaoAutoSelectSoleHouseholdV229159(env, user = {}, household = {}) {
+  const hid = String(household?.id || "").trim();
+  const uid = String(user?.id || "").trim();
+  if (!hid || !uid) return false;
+  return withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+    if (await kakaoHouseholdRoomTraceV229159(env, hid)) return false;
+    if (!(await kakaoHouseholdOnlyMeV229159(env, hid, uid))) return false;
+    assertFresh();
+    await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify([{ key: kakaoSelectedHouseholdKey(uid), value: hid }, { key: kakaoAutoSelectedKeyV229159(uid), value: hid }]),
+    });
+    return true;
+  });
+}
+// 방 연결(bindKakaoGroupByInviteCode)이 그 가계부 잠금 안에서 연결 줄을 쓰기 전에 부른다: 그 가계부를 자동으로 고른 사람의 선택을 비우고 표식을 지운다.
+// 선택은 값이 아직 그 가계부일 때만 비운다(그사이 사람이 다른 가계부를 골랐으면 그대로). 사람이 직접 고른 선택(표식 없음)은 건드리지 않는다.
+// 읽기·쓰기 실패는 그대로 던진다(연결을 하지 않는다 — 자동 선택이 방 가계부를 가리킨 채 남지 않게).
+async function clearKakaoAutoSelectionsForHouseholdV229159(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return 0;
+  const marks = await supabase(env, `/rest/v1/accountbook_settings?select=key&key=like.${encodeURIComponent(`${KAKAO_AUTO_SELECTED_PREFIX_V229159}*`)}&value=eq.${encodeURIComponent(hid)}`, { method: "GET" });
+  if (!Array.isArray(marks)) throw new Error("kakao_auto_select_marks_invalid");
+  let cleared = 0;
+  for (const mark of marks) {
+    const key = String(mark?.key || "");
+    const uid = key.startsWith(KAKAO_AUTO_SELECTED_PREFIX_V229159) ? key.slice(KAKAO_AUTO_SELECTED_PREFIX_V229159.length) : "";
+    if (!uid) continue;
+    const selection = new URLSearchParams({ key: `eq.${kakaoSelectedHouseholdKey(uid)}`, value: `eq.${hid}` });
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?${selection}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
+    if (Array.isArray(rows) && rows.length) cleared += 1;
+    const markRow = new URLSearchParams({ key: `eq.${key}`, value: `eq.${hid}` });
+    await supabase(env, `/rest/v1/accountbook_settings?${markRow}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  }
+  return cleared;
 }
 
 async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false } = {}) {
@@ -66845,6 +67020,15 @@ async function getHouseholdById(env, householdId = "") {
   return rows[0] || null;
 }
 
+// V22.9.159(K1): 주·달을 가리킨 기록 목록 말·‘주간 기록·요약’. 요약 기간 읽기(parseKakaoSummaryRange)와 이름 입력 단계의 조회 판정
+// (guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8: 예전에는 ‘이름설정’ 직후의 이 말이 이름으로 저장됐다)이 함께 쓴다.
+const KAKAO_PERIOD_RECORD_ASK_V229159 = /^(이번|지난|지지난)\s?(주|달)\s?(?:기록|내역|목록)(?:\s?(?:보기|보여줘|알려줘))?$/;
+const KAKAO_WEEKLY_ASK_V229159 = /^주간\s?(?:기록|요약)$/;
+function isKakaoPeriodRecordAskV229159(text = "") {
+  const t = normalizeText(text).replace(/^(?:저번\s*달|전달|전월)(?=\s|$|요약|수입|얼마)/, "지난달").replace(/^저번\s*주(?=\s|$|요약|수입|얼마)/, "지난주");
+  return KAKAO_PERIOD_RECORD_ASK_V229159.test(t) || KAKAO_WEEKLY_ASK_V229159.test(t);
+}
+
 function parseKakaoSummaryRange(text = "") {
   let t = normalizeText(text);
   // V22.9.76 감사 A-13: ‘저번달’·‘전달’·‘저번주’는 지난달·지난주와 같은 말이다. 예전에는 기간을 못 읽어 이번 달로 답했다.
@@ -66852,9 +67036,9 @@ function parseKakaoSummaryRange(text = "") {
   // V22.9.159(제보 점검 2026-12-05 — K1): 주·달을 가리킨 기록 목록 말(‘이번 주 기록’·‘지난달 내역 보여줘’)과 ‘주간 기록’·‘주간 요약’ 은 그 기간의 요약으로
   // 답한다(예전에는 못 알아들음, ‘주간 요약’ 은 ‘기간을 읽지 못했어요’). ‘월간’ 이 이번 달이듯 ‘주간’ 은 이번 주다. 하루를 가리킨 ‘오늘·어제 기록’ 은
   // 그날 목록(isKakaoDailyListCommand)이다. 꼴이 끝까지 맞아야 하므로 금액이 든 말은 여기 오지 않는다.
-  const recordAskV229159 = t.match(/^(이번|지난|지지난)\s?(주|달)\s?(?:기록|내역|목록)(?:\s?(?:보기|보여줘|알려줘))?$/);
+  const recordAskV229159 = t.match(KAKAO_PERIOD_RECORD_ASK_V229159);
   if (recordAskV229159) t = `${recordAskV229159[1]} ${recordAskV229159[2]} 요약`;
-  else if (/^주간\s?(?:기록|요약)$/.test(t)) t = "이번 주 요약";
+  else if (KAKAO_WEEKLY_ASK_V229159.test(t)) t = "이번 주 요약";
   // V22.9.76 카카오 감사 9: "이번달 수입"·"지난달 수입 얼마"·"수입 내역"·"월급 얼마 들어왔어"도 요약으로 답하고 수입 줄을
   // 함께 보인다. 예전에는 요약으로 알아듣지 못해 다른 안내가 나갔다. 금액이 있는 말은 기록이므로 여기 오지 않는다.
   let focus = "";
@@ -67544,6 +67728,49 @@ function kakaoBudgetAmountQuestionV229148(env, category = "") {
   return { text, quickReplies: kakaoBudgetAmountQuickReplies() };
 }
 
+// V22.9.159(Codex 처음 검토 #5): 예산 금액 되묻기(K2a, skill-handler.js kakaoBudgetFlowRecordAskV229159) 단추가 보내는 흐름 전용 말. 흐름 밖에서는 뜻이 없다.
+// 단톡방 단추는 이름을 보내므로 이름 = 보낼 글이고 14자 안이다. 기록 해석·다른 명령에 걸리지 않는 말이다(금액 없음, 고정 명령 아님).
+const KAKAO_BUDGET_ASK_SET_V229159 = "예산으로 정하기";
+const KAKAO_BUDGET_ASK_RECORD_V229159 = "기록으로 하기";
+function isKakaoBudgetAskTokenV229159(utterance = "") {
+  const t = normalizeText(utterance);
+  return t === KAKAO_BUDGET_ASK_SET_V229159 || t === KAKAO_BUDGET_ASK_RECORD_V229159;
+}
+// 단추 말을 받는다. 그 되묻기를 남긴 예산 흐름이 살아 있고(금액 단계·되묻기 때 금액이 남아 있음) 지금 가계부(1:1 고른 가계부·방 연결 가계부)와 흐름의
+// 가계부가 같고 흐름의 달·되묻기 때의 달이 지금 달과 같을 때만 뜻대로 한다 — [예산으로 정하기] 는 그 금액으로 확인 단계(‘설정하기’ 를 눌러야 저장),
+// [기록으로 하기] 는 예산 설정을 멈추고(읽은 상태 그대로일 때만) 다시 보내 달라고 한다. 아니면 아무것도 쓰지 않고 다시 시작하라고 한다.
+async function answerKakaoBudgetAskTokenV229159(env, { utterance, state, user, payload, currentHouseholdId = "" } = {}) {
+  const t = normalizeText(utterance);
+  const ask = state?.flow === "budget_setup" && state.step === "amount" ? safeObject(state.data?.ask_v229159) : null;
+  const amount = Math.trunc(Number(ask?.amount || 0));
+  const flowHouseholdId = String(state?.data?.household_id || "");
+  const nowMonth = currentMonthKst();
+  const valid = !!ask && amount > 0 && amount <= MAX_TRANSACTION_AMOUNT && !!flowHouseholdId && flowHouseholdId === String(currentHouseholdId || "")
+    && String(ask.month || "") === nowMonth && validMonth(state.data?.month) === nowMonth;
+  const restart = () => {
+    const text = "예산 설정이 끝났거나 가계부·달이 바뀌어서 아무것도 바꾸지 않았어요.\n예산을 정하려면 ‘예산설정’을 다시 보내 주세요.";
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
+  };
+  if (!valid) return restart();
+  if (t === KAKAO_BUDGET_ASK_RECORD_V229159) {
+    if (!(await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state))) return restart();
+    const text = "예산 설정은 멈췄어요. 아직 아무것도 저장하지 않았어요.\n같은 내용을 다시 보내면 기록으로 저장돼요.";
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return { text, quickReplies: [["오늘기록", "오늘기록"]] };
+  }
+  // 예산: 흐름의 다른 단계와 같은 역할 확인(실패하면 바꾸지 않고 알린다) 뒤 그 금액으로 확인 단계.
+  const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, flowHouseholdId, { path: "/skill" });
+  if (failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
+  if (!["owner", "admin"].includes(role)) {
+    await clearKakaoFlowState(env, user.id, payload);
+    return { text: "예산은 가계부 주인·관리자만 정할 수 있어요.", quickReplies: [["남은예산", "남은예산"]] };
+  }
+  const category = String(state.data?.category || "__total");
+  await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "confirm", data: { household_id: flowHouseholdId, month: nowMonth, category, amount } });
+  return { text: `${nowMonth} ${category === "__total" ? "전체 월" : category} 예산을\n${numberWithCommas(amount)}원으로 설정할까요?`, quickReplies: [["설정하기", "설정하기"], ["다시 입력", "다시 입력"], ["취소", "취소"]] };
+}
+
 async function handleHouseholdGuidedFlow(env, { utterance, user, payload, household, nickname, origin }) {
   let state = await getKakaoFlowState(env, user.id, payload);
   if (!state || !["budget_setup", "member_alias"].includes(state.flow)) return null;
@@ -68125,55 +68352,47 @@ function kakaoMixedTypeConfirmationReply(utterance = "") {
 const KAKAO_BUDGET_FLOW_STOPPED_V229159 = "예산 설정은 멈췄어요. 다시 하려면 ‘예산설정’을 보내 주세요.";
 
 // V22.9.159(제보 점검 2026-12-05 — K2a): 예산 금액·확인 단계에서 온 강한 기록의 되묻기. 어느 쪽으로도 저장하지 않는다.
-//  한 건(한 줄): 흐름은 금액 단계로 둔다(확인 단계였으면 금액 단계로 되돌린다). 두 길을 보인다 — [<범위> 예산 <금액>으로](‘전체 예산 90만원’: 흐름이 있으면
-//   그 흐름의 금액 답이 되고, 흐름이 끝났어도 바로 예산 명령이라 지출로 저장되지 않는다)·[지출로 기록](‘지출 <원문>’: 앞에 구분을 붙인 말은 이 되묻기를 건너
-//   그대로 저장되고 흐름을 닫는다 — K2b). 지출·수입 단추는 보낼 글이 80자 안이고 해석기가 같은 금액·구분 한 건으로 읽을 때만 단다(V22.9.126 되묻기와 같은 규칙).
-//   단톡방 단추는 이름을 보내므로(kakaoGroupChoiceButtons) 보낼 글이 14자를 넘는 예산 단추는 단톡방에 내지 않는다(글의 예시는 남는다).
+//  한 건(한 줄): 흐름은 금액 단계로 둔다(확인 단계였으면 금액 단계로 되돌린다).
 //  여러 건·여러 줄: 예산 여럿을 한 번에 적은 것일 수도 있어 저장하지 않고, 흐름을 닫은 뒤 다시 보내 달라고 한다(다시 보내면 기록으로 저장된다).
-async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload, inRoom = false } = {}) {
+// Codex 처음 검토(2026-12-05) #5: 단추는 흐름 안에서만 뜻이 있는 말을 보낸다 — [예산으로 정하기](그 흐름의 확인 단계로)·[기록으로 하기](예산 설정을 멈추고
+//  다시 보내 달라고)·[취소]. 예전 단추(‘전체 예산 90만원’·‘지출 <원문>’)는 흐름 밖에서도 바로 저장되는 말이라 만료 뒤·다른 가계부·다음 달에 눌러도 그대로
+//  쓰였다. 되묻기 때의 금액·달을 흐름 상태(data.ask_v229159)에 남기고, 단추를 받는 곳(guided-flows.js answerKakaoBudgetAskTokenV229159)이 흐름·가계부·달을 본다.
+//  앞에 ‘지출’·‘수입’ 을 붙여 직접 보낸 한 줄은 예전처럼 그 구분대로 저장되고 흐름을 닫는다(K2b — 사람이 지금 보낸 말이다).
+//  흐름을 닫을 때는 읽었던 상태가 그대로일 때만 닫는다(#9 — clearKakaoFlowStateIfUnchangedV229159).
+async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload } = {}) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   const text = String(utterance || "").trim();
   if (rows.length !== 1 || /\n/.test(text)) {
-    await clearKakaoFlowState(env, user.id, payload);
-    const reply = ["예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요.", "예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.", "기록이면 같은 내용을 다시 보내 주세요."].join("\n");
+    const closed = await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+    const reply = [closed ? "예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요." : "예산 금액을 묻는 중이라 아직 저장하지 않았어요.", "예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.", "기록이면 같은 내용을 다시 보내 주세요."].join("\n");
     markKakaoNluOutcomeV229148(env, "flow_question", reply);
     return { text: reply, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
   }
   const row = rows[0];
   const amount = Math.trunc(Number(row.amount || 0));
   const category = String(state?.data?.category || "__total");
-  const budgetCommand = `${category === "__total" ? "전체" : category} 예산 ${amount % 10000 === 0 ? `${amount / 10000}만원` : `${amount}원`}`;
-  const income = row.type === "income";
-  const typeWord = income ? "수입" : "지출";
-  const typed = `${typeWord} ${text}`;
-  if (state?.step === "confirm") {
-    await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: state.data?.household_id, month: state.data?.month, category }, attempts: 0 });
-  }
+  const won = amount % 10000 === 0 ? `${amount / 10000}만원` : `${amount}원`;
+  await saveKakaoFlowState(env, user.id, payload, {
+    flow: "budget_setup",
+    step: "amount",
+    data: { household_id: state?.data?.household_id, month: state?.data?.month, category, ask_v229159: { amount, month: currentMonthKst() } },
+    attempts: Number(state?.attempts || 0),
+  });
   const reply = [
     "예산 금액을 묻는 중이라 아직 저장하지 않았어요.",
-    `예산이면 ‘${budgetCommand}’처럼 보내 주세요.`,
-    text.length <= 40 ? `${income ? "들어온" : "쓴"} 돈 기록이면 ‘${typed}’처럼 앞에 ‘${typeWord}’을 붙여 보내 주세요.`
-      : `${income ? "들어온" : "쓴"} 돈 기록이면 보낸 문장 맨 앞에 ‘${typeWord}’을 붙여 다시 보내 주세요.`,
+    `${category === "__total" ? "전체" : category} 예산을 ${won}으로 정하려면 ‘${KAKAO_BUDGET_ASK_SET_V229159}’를 눌러 주세요.`,
+    `${row.type === "income" ? "들어온" : "쓴"} 돈 기록이면 ‘${KAKAO_BUDGET_ASK_RECORD_V229159}’를 누른 뒤 같은 내용을 다시 보내 주세요.`,
   ].join("\n");
-  const quickReplies = [];
-  if (!inRoom || budgetCommand.length <= 14) {
-    const label = `${budgetCommand}으로`.length <= 14 ? `${budgetCommand}으로` : budgetCommand.length <= 14 ? budgetCommand : "예산으로 설정";
-    quickReplies.push([label, budgetCommand]);
-  }
-  if (typed.length <= KAKAO_QR_MESSAGE_MAX_V229127) {
-    const again = parseMultipleTransactions(typed, {});
-    if (again.length === 1 && Math.trunc(Number(again[0].amount || 0)) === amount && again[0].type === row.type) quickReplies.push([income ? "수입으로 기록" : "지출로 기록", typed]);
-  }
-  quickReplies.push(["취소", "취소"]);
   markKakaoNluOutcomeV229148(env, "flow_question", reply);
-  return { text: reply, quickReplies };
+  return { text: reply, quickReplies: [[KAKAO_BUDGET_ASK_SET_V229159, KAKAO_BUDGET_ASK_SET_V229159], [KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_RECORD_V229159], ["취소", "취소"]] };
 }
 
 // V22.9.159(K3 ①): 묻지 않고 고른 가계부를 선택 표식에 쓴다. 쓰지 못하면 고르지 않고 예전처럼 묻는다(표식 없이 저장하지 않는다).
+// Codex 처음 검토(K3 ②): 그 가계부 잠금 안에서 흔적·구성원을 다시 보고 선택과 ‘자동으로 고름’ 표식을 함께 쓴다(kakaoAutoSelectSoleHouseholdV229159).
+// 잠금을 잡지 못했거나(방 연결 중) 그사이 조건이 바뀌었으면 고르지 않고 묻는다.
 async function kakaoAutoSelectHouseholdV229159(env, user, household) {
   try {
-    await setKakaoSelectedHousehold(env, user.id, household.id);
-    return true;
+    return await kakaoAutoSelectSoleHouseholdV229159(env, user, household);
   } catch (err) {
     rememberOpsEvent({ kind: "kakao_auto_select_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
     return false;
@@ -68514,8 +68733,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     const current = active.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
     if (!current) {
       if (selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
-      // V22.9.159(K3 ①): 가계부가 하나뿐이고 내가 소유자이며 어떤 단톡방과도 이어지지 않았으면 묻지 않고 그 가계부로 고른다(아래 일반 길과 같은 규칙).
-      const sole = await kakaoSoleOwnedHouseholdV229159(env, active);
+      // V22.9.159(K3 ①): 가계부가 하나뿐이고 내가 소유자이며 어떤 단톡방과도 이어지지 않았으면 묻지 않고 그 가계부로 고른다(아래 일반 길과 같은 규칙 — 웹 로그인·구성원 나 하나 포함).
+      const sole = await kakaoSoleOwnedHouseholdV229159(env, user, active);
       if (sole && await kakaoAutoSelectHouseholdV229159(env, user, sole)) return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${sole.name}` });
       const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
       return kakaoText(choice.text, choice.quickReplies || []);
@@ -68550,6 +68769,18 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   const flowSnapshot = roomContext ? (await roomContext.settingsPromise).get(roomContext.flowKey) ?? null : routingSnapshot?.flow;
   const activeFlowBeforeRouting = await getKakaoFlowState(env, user.id, payload, flowSnapshot);
+  // V22.9.159(Codex 처음 검토 #5): 예산 금액 되묻기(K2a) 단추가 보내는 흐름 전용 말(‘예산으로 정하기’·‘기록으로 하기’). 그 되묻기를 남긴 흐름이 살아 있고 가계부·달이 같을 때만 뜻이 있다
+  // (예전 단추는 흐름 밖에서도 바로 저장되는 예산 명령이라, 만료 뒤·다른 가계부·다음 달에 눌러도 확인 없이 예산이 바뀌었다).
+  if (isKakaoBudgetAskTokenV229159(utterance)) {
+    let currentHouseholdId = "";
+    try {
+      currentHouseholdId = botGroupKey ? String((await settle(linkedGroupPromise))?.id || "") : String(await settle(selectedHouseholdIdPromise) || "");
+    } catch (_) {
+      currentHouseholdId = "";
+    }
+    const answer = await answerKakaoBudgetAskTokenV229159(env, { utterance, state: activeFlowBeforeRouting, user, payload, currentHouseholdId });
+    return kakaoText(answer.text, answer.quickReplies || []);
+  }
   if (activeFlowBeforeRouting && ["create_household", "join_household", "household_choice"].includes(activeFlowBeforeRouting.flow)) {
     // V22.9.144 독립 검토 F3: 해 말·연도 + N월을 적은 금액 있는 예산 설정 명령은 새 가계부 이름·가계부 고르기 단계의 입력값이 아니다(예전에는
     // 달력 답이 먼저 받았다). 흐름을 끊고 아래 길로 보낸다.
@@ -68564,14 +68795,26 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 예전에는 강한 기록이라 흐름을 건너뛰어 900,000원 지출로 저장됐다. 앞에 ‘지출’·‘수입’ 을 붙인 말(되묻기 단추가 보내는 글)은 묻지 않고 그 구분대로 저장한다
   // (저장한 답 끝에서 흐름을 닫는다 — K2b). 1:1·단톡방 같은 길이고, 흐름이 없거나 다른 단계면 예전 그대로다.
   // 단톡방은 강한 기록이 아니어도 기록으로 읽힌 말(groupFirstRecord — ‘월 90만원’)을 흐름보다 먼저 저장하므로 그 말도 같이 되묻는다(1:1 은 그런 말을 흐름이 받는다).
-  if (activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""))
+  // Codex 처음 검토(2026-12-05) 고침:
+  //  #7 금액·확인 단계에서는 여러 줄인지 먼저 본다. 금액이 든 여러 줄은 앞말(‘지출’·‘수입’)이 있어도 어느 쪽으로도 쓰지 않고 흐름을 닫은 뒤 다시 받는다(예전에는
+  //     첫 줄의 ‘지출’ 이 묶음 전체를 되묻기에서 빼 예산 줄까지 지출로 저장됐고, 반대로 기록 한 줄을 예산 금액으로 묻기도 했다). 앞말 예외는 한 줄일 때만이다.
+  //  #6 받은 돈·내 계좌 이체처럼 저장 직전 안전망(recordGuard)에 걸리는 한 줄은 이 되묻기 대신 그 안전망 답을 받는다(아래 저장 지점) — 방향이 불확실한 말로
+  //     예산·기록을 고르는 단추를 만들지 않는다.
+  const budgetAmountStepV229159 = activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""));
+  const multiLineV229159 = String(utterance || "").split(/\r?\n/).filter((line) => line.trim()).length > 1;
+  if (budgetAmountStepV229159 && multiLineV229159 && (preParsedList.length || parseAmountValue(utterance) > 0)) {
+    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
+    return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
+  }
+  if (budgetAmountStepV229159 && !recordGuard
     && (strongTransactionInput || groupFirstRecord) && preParsedList.length && !/^(?:지출|수입)(?=\s|[:：]|$)/.test(normalizeText(utterance))) {
-    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload, inRoom: !!botGroupKey });
+    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
     return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
   }
   // V22.9.159(K2b): 예산 설정이 열린 채 기록을 저장하면 저장한 답 끝에서 그 흐름을 닫는다(transaction-save.js — 저장 세 곳에 같은 함수를 넘긴다).
+  // Codex 처음 검토 #9: 읽었던 흐름 상태가 그대로일 때만 닫는다(그사이 다른 요청이 연 새 흐름을 지우지 않게). 실제 새 저장이 있을 때만 부른다(transaction-save.js).
   const stopFlowV229159 = activeFlowBeforeRouting?.flow === "budget_setup"
-    ? async () => { await clearKakaoFlowState(env, user.id, payload); return KAKAO_BUDGET_FLOW_STOPPED_V229159; }
+    ? async () => ((await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting)) ? KAKAO_BUDGET_FLOW_STOPPED_V229159 : "")
     : null;
 
   if (!strongTransactionInput && isKakaoCreateFlowCommand(utterance)) {
@@ -68600,7 +68843,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   if (!strongTransactionInput && isHouseholdSwitchCommand(utterance)) {
     const households = await settle(householdsPromise);
-    const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice: !!botGroupKey });
+    // V22.9.159(Codex 처음 검토 — K3 #4, 바탕 동작이지만 함께 고침): 1:1 에서 후보가 하나여도 그 가계부에 단톡방 흔적이 있으면(읽기 실패 포함) 바로 고르지 않고
+    // 목록을 보여 번호·이름으로 고르게 한다(예전에는 방 가계부를 바로 골라 다음 1:1 기록이 방 가계부에 들어갔다). 흔적이 없는 하나는 예전처럼 바로 고른다.
+    const switchCandidates = botGroupKey ? [] : kakaoActiveHouseholds(households);
+    const forceChoice = !!botGroupKey || (switchCandidates.length === 1 && await kakaoHouseholdRoomTraceV229159(env, switchCandidates[0].id));
+    const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice });
     return kakaoText(choice.text, choice.quickReplies || []);
   }
 
@@ -68793,10 +69040,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     // V22.9.159(제보 점검 2026-12-05 — K3 ①): 고른 가계부가 없는 1:1 사용자 중 좁은 경우만 묻지 않고 고른 뒤 이 말을 원래대로 처리한다(첫 기록이면 그 가계부에
     // 저장). 활성 가계부가 하나·소유자·어떤 단톡방과도 이어지지 않음·초대·연결·가계부 바꾸기 명령이 아님(kakaoSoleOwnedHouseholdV229159). 웹에서 가입해
     // 개인 가계부 하나만 둔 사람의 첫 카카오 기록이 선택 물음에 걸려 버려지던 길이다. 그 밖(단톡방 가계부·구성원·가계부 둘·방에 이어진 개인 가계부)은 예전처럼 묻는다.
+    // Codex 처음 검토: 웹 로그인과 이어진 계정이고 그 가계부의 구성원이 나 하나일 때만이다. 흔적·구성원은 그 가계부 잠금 안에서 다시 본다(방 연결과 엇갈리지 않게).
     if (!household && activeHouseholds.length) {
       const autoBlocked = inviteCommandV229126 || isInviteCommand(utterance) || isLinkCommand(utterance) || isGroupLinkInfoCommand(utterance)
         || !!parseGroupBindCommand(utterance) || isHouseholdSwitchCommand(utterance);
-      const sole = await kakaoSoleOwnedHouseholdV229159(env, activeHouseholds, { blocked: autoBlocked });
+      const sole = await kakaoSoleOwnedHouseholdV229159(env, user, activeHouseholds, { blocked: autoBlocked });
       if (sole && await kakaoAutoSelectHouseholdV229159(env, user, sole)) household = sole;
     }
     if (!household && activeHouseholds.length) {
@@ -69027,6 +69275,24 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
 
 const KAKAO_PIN_TIP_V229123 = "💡 이 채팅방을 상단에 고정해 두면 다음에도 바로 기록할 수 있어요.";
 
+// V22.9.159(K2c — Codex 처음 검토 #10): 여러 건 저장 답에서 여섯 줄 밖으로 빠진 결과 줄의 안내. 셈은 빠진 결과 줄 수(중복으로 건너뛴 줄 포함 — 그 기록은 이미
+// 그날 목록에 있다)이고, 볼 곳은 그 줄들의 실제 날짜로 정한다: 모두 오늘이면 ‘오늘기록’, 한 날이면 그날 목록 명령(‘M월 D일 기록’ — 올해가 아니면 연도를 붙인다),
+// 여러 날이면 날짜별 목록 명령을 예로 든다. 예전에는 늘 ‘오늘기록’ 이라 어제 날짜로 넣은 기록을 찾지 못했다.
+function kakaoBulkOmittedLineV229159(omitted = []) {
+  const today = formatDate(nowKstDate());
+  const count = omitted.length;
+  const dates = [...new Set(omitted.map((row) => String(row?.transaction_date || "")))];
+  const dayCommand = (ymd) => {
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(ymd)) return "";
+    const [y, m, d] = ymd.split("-").map(Number);
+    return `${ymd.slice(0, 4) === today.slice(0, 4) ? "" : `${y}년 `}${m}월 ${d}일 기록`;
+  };
+  if (dates.length === 1 && dates[0] === today) return `외 ${count}건은 ‘오늘기록’에서 볼 수 있어요.`;
+  const first = dayCommand(dates[0]) || dayCommand(dates.find((ymd) => dayCommand(ymd)) || "");
+  if (dates.length === 1 && first) return `외 ${count}건은 ‘${first}’에서 볼 수 있어요.`;
+  return first ? `외 ${count}건은 날짜별로 ‘${first}’처럼 보내면 볼 수 있어요.` : `외 ${count}건은 날짜별 기록 목록에서 볼 수 있어요.`;
+}
+
 // V22.9.148(독립 검토): 저장한 답(새로 저장·중복 저장 안 함)은 관제에 저장 성공(TRANSACTION/ok)으로 표시한다. 답에 사용자의 메모·원래 문장이
 // 되풀이되어(‘서버 오류 수리비’·‘잠시 후 다시 갈 커피’) 글로 짐작하면 오류·되묻기로 세어졌다 — 단톡방 카드 답(월요일·월초 요약 단추)까지.
 function kakaoSavedReplyV229148(env, text, quickReplies = null) {
@@ -69189,7 +69455,8 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장했으면(호출부가 stopFlowV229159 를 넘긴 때만) 그 흐름을 닫고 답 끝에 한 줄을 붙인다.
   // 예전에는 흐름이 30분 남아 다음 물음(‘얼마 남았어’)을 금액 답으로 삼켰다. 닫지 못하면 줄도 붙이지 않는다(기록 저장은 이미 끝났다).
   let flowStopNotice = "";
-  if (typeof context.stopFlowV229159 === "function") {
+  // Codex 처음 검토 #9: 실제 새 저장이 있을 때만 닫는다(같은 기록을 다시 보내 새 저장이 0건이면 흐름을 그대로 둔다).
+  if (typeof context.stopFlowV229159 === "function" && newCount > 0) {
     try {
       const line = await context.stopFlowV229159();
       if (line) flowStopNotice = `\n\n${line}`;
@@ -69202,7 +69469,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     // 대량 입력에서 번호 조회를 건별 순차 실행하면 카카오 제한 시간을 넘길 수 있어 저장 결과만 즉시 반환합니다.
     const lines = savedRows.slice(0, 6).map((row) => kakaoSavedBulkRowLineV229148(row));
     // V22.9.159(제보 점검 2026-12-05 — K2c): 6건이 넘으면 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
-    if (savedRows.length > 6) lines.push(`외 ${savedRows.length - 6}건은 ‘오늘기록’에서 볼 수 있어요.`);
+    if (savedRows.length > 6) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(6)));
     const bulkGuide = String(household.role || "").toLowerCase() === "member" && memberPolicy === MEMBER_POLICY_RECORD_ONLY
       ? "구성원 권한: 기록만 · 수정·삭제는 소유자나 관리자에게 요청해 주세요." : "수정할 번호는 ‘오늘기록’에서 확인해 주세요.";
     return kakaoSavedReplyV229148(env, `${firstNotice}✅ ${resultLine}\n가계부: ${householdLine}\n${lines.join("\n")}\n\n${bulkGuide}${finalizeNotice}${pinTip}${flowStopNotice}`);
@@ -71683,6 +71950,10 @@ async function bindKakaoGroupByInviteCode(env, user = {}, groupKey = "", code = 
     if (freshRoles.some(rows => !Array.isArray(rows) || !["owner", "admin"].includes(bestRoleFromRows(rows)))) return { ok: false, error: "not_allowed", household };
     const snapshot = await readKakaoGroupFirstSnapshot(env, groupKey);
     if (String(snapshot.link?.household_id || "") !== String(current?.id || "")) throw new Error("kakao_group_bind_scope_changed");
+    // V22.9.159(Codex 처음 검토 — K3 ②): 이 가계부를 1:1 에서 자동으로 고른 사람의 선택을 비운다(사람이 직접 고른 선택은 그대로). 이 가계부 잠금 안이고,
+    // 자동 고르기(kakaoAutoSelectSoleHouseholdV229159)도 같은 잠금 안에서 흔적을 다시 보고 쓴다 — 둘이 엇갈려 방 가계부가 자동 선택으로 남지 않는다.
+    await clearKakaoAutoSelectionsForHouseholdV229159(env, household.id);
+    assertFresh();
     await markKakaoGroupRetired(env, groupKey, assertFresh);
     assertFresh();
     const linked = await saveKakaoGroupLink(env, groupKey, household, user.id);
@@ -73661,8 +73932,13 @@ function isSummaryCommand(text) {
 // 못 알아들음으로 떨어졌다). 띄어쓰기 차이와 끝 물음표만 받고 오타 꼴(‘얼마남앗나’)은 넓게 잡지 않는다.
 const KAKAO_BUDGET_LEFT_ASK_V229159 = /^(?:이번\s?달\s?얼마\s?남았(?:어|나)|얼마\s?남았나|남은\s?(?:돈|예산)\s?알려\s?줘|잔액(?:\s?알려\s?줘)?)\s?[?？]?$/;
 
+// 이름 입력 단계의 조회 판정(guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8)도 이 꼴을 쓴다.
+function isKakaoBudgetLeftAskV229159(text = "") {
+  return KAKAO_BUDGET_LEFT_ASK_V229159.test(normalizeText(text));
+}
+
 function isBudgetCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || KAKAO_BUDGET_LEFT_ASK_V229159.test(normalizeText(text)) || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
+  return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || isKakaoBudgetLeftAskV229159(text) || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
 }
 
 function isRecentCommand(text) {
