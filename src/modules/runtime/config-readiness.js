@@ -144,7 +144,8 @@ const AB_HOUSEHOLD_MEMORY_COOKIE_ATTRS = "Path=/; Max-Age=31536000; HttpOnly; Se
 const AB_HOUSEHOLD_MEMORY_PATHS = new Set([
   "/my", "/app", "/m", "/menu", "/budgets", "/reports", "/my/analysis", "/my/settings", "/reserve-plans",
   "/payment-methods", "/goals", "/savings-goals", "/annual", "/annual-report",
-  "/settlement-summary", "/split-summary", "/meeting-settlement", "/budget-alerts", "/today-budget",
+  // V22.9.157 (Codex 처음 검토 13번): 총무 정산 화면도 지금 정산과 같은 기억 길(가계부 id 없이 열면 기억한 가계부, 낡은 기억은 정산과 같은 처리).
+  "/settlement-summary", "/settlement-summary/treasurer", "/split-summary", "/meeting-settlement", "/budget-alerts", "/today-budget",
   "/monthly-forecast", "/smart-tools", "/my/premium", "/keyword-guide", "/my/members", "/my/backup",
   "/my/groups", "/my/households", "/my/setup",
 ]);

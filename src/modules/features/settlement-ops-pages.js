@@ -12,7 +12,7 @@ import {
   attachSpenderNames, fetchAdminRows, fetchFormerSpenderMembers, fetchHouseholdMembers,
   householdPersonLabels, memberNameMap,
 } from "../data/households-members-rows.js";
-import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
+import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { maskKey, userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
@@ -32,7 +32,7 @@ import {
   settlementRefundDigest, settlementRefundPageParts,
 } from "./settlement-refund-links.js";
 import {
-  treasurerEnabledV229157, treasurerEntryCardV229157,
+  treasurerEntryCardV229157, treasurerSettlementSettingsV229157,
 } from "./treasurer-settlement-v229157.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById, fetchUserHouseholds } from "../data/users-household-create.js";
@@ -568,8 +568,8 @@ async function handleSettlementSummaryPage(request, env, url) {
   // V22.9.79 D-5: 환불 연결 플래그가 켜지면 같은 달 환급 행까지 한 번에 읽어 연결을 붙인다. 정산 계산·지문·설정에는 지출 행만 쓴다.
   const refundLinksOn = refundLinksEnabled(env);
   // V22.9.157 총무 정산: 운영자가 관리 화면에서 켠 가계부만 머리 아래에 ‘총무 정산’ 카드를 둔다(features/treasurer-settlement-v229157.js — 못 읽으면 꺼짐).
-  // 꺼진 가계부는 카드 자리가 빈 글이라 응답이 예전과 바이트까지 같다(스위치 읽기 한 번만 는다).
-  const [members, monthRows, historyValue, treasurerOn] = await Promise.all([fetchHouseholdMembers(env, selected.id), fetchAdminRows(env, { month, householdId: selected.id, type: refundLinksOn ? "all" : "expense" }), getSettingValue(env, settlementHistoryKey(selected.id)), treasurerEnabledV229157(env, selected.id)]);
+  // 꺼진 가계부는 카드 자리가 빈 글이라 응답이 예전과 바이트까지 같다. 스위치는 정산 이력 줄과 한 번에 읽어 DB 호출 수도 예전과 같다(Codex 처음 검토 1번).
+  const [members, monthRows, { historyValue, treasurerOn }] = await Promise.all([fetchHouseholdMembers(env, selected.id), fetchAdminRows(env, { month, householdId: selected.id, type: refundLinksOn ? "all" : "expense" }), treasurerSettlementSettingsV229157(env, selected.id, settlementHistoryKey(selected.id))]);
   const treasurerCard = treasurerOn ? treasurerEntryCardV229157({ householdId: selected.id, month }) : "";
   const rows = refundLinksOn ? monthRows.filter((row) => row.type === "expense") : monthRows;
   const refundState = refundLinksOn ? await loadRefundLinkMonthState(env, { householdId: selected.id, monthRows, withExpenses: true }) : null;
