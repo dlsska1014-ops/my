@@ -21,7 +21,7 @@ import {
   isMemberAliasCommandFragmentV229152, isUnsafeKakaoMemberAliasInputV229152,
   kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies, kakaoBudgetRootQuickReplies,
   kakaoCreateKindQuickReplies, kakaoStartQuickReplies, parseMemberAliasAnswerV229152,
-  saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
+  saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
   copyKakaoBudgetsFromPreviousMonth, findExistingKakaoHouseholdByNameV2254, getHouseholdById,
@@ -492,21 +492,28 @@ async function answerKakaoBudgetAskTokenV229159(env, { utterance, state, user, p
     return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
   };
   if (!valid) return restart();
+  // 두 단추 모두 그 가계부의 지금 역할을 먼저 본다(실패하면 아무것도 바꾸지 않고 알린다). Codex 재검토: 흐름을 닫거나 바꾸는 쓰기는 읽은 상태 그대로일
+  // 때만 한다 — 그사이 다른 요청이 연 흐름(‘이름설정’ 등)을 덮지 않는다(바뀌었으면 아무것도 바꾸지 않았다고 답한다).
+  const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, flowHouseholdId, { path: "/skill" });
+  if (failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
   if (t === KAKAO_BUDGET_ASK_RECORD_V229159) {
     if (!(await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state))) return restart();
-    const text = "예산 설정은 멈췄어요. 아직 아무것도 저장하지 않았어요.\n같은 내용을 다시 보내면 기록으로 저장돼요.";
+    // Codex 재검토: 되묻기 뒤 조회 전용 등으로 바뀐 사람에게 ‘다시 보내면 저장돼요’ 라고 하지 않는다(다시 보내도 권한 거절이다).
+    const writable = ["owner", "admin", "member"].includes(String(role || ""));
+    const text = writable
+      ? "예산 설정은 멈췄어요. 아직 아무것도 저장하지 않았어요.\n같은 내용을 다시 보내면 기록으로 저장돼요."
+      : "예산 설정은 멈췄어요. 아직 아무것도 저장하지 않았어요.\n지금 권한으로는 이 가계부에 기록을 남길 수 없어요. 가계부 소유자나 관리자에게 권한을 확인해 주세요.";
     markKakaoNluOutcomeV229148(env, "flow_question", text);
     return { text, quickReplies: [["오늘기록", "오늘기록"]] };
   }
-  // 예산: 흐름의 다른 단계와 같은 역할 확인(실패하면 바꾸지 않고 알린다) 뒤 그 금액으로 확인 단계.
-  const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, flowHouseholdId, { path: "/skill" });
-  if (failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
+  // 예산: 흐름의 다른 단계와 같은 역할 확인 뒤 그 금액으로 확인 단계.
   if (!["owner", "admin"].includes(role)) {
-    await clearKakaoFlowState(env, user.id, payload);
+    await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
     return { text: "예산은 가계부 주인·관리자만 정할 수 있어요.", quickReplies: [["남은예산", "남은예산"]] };
   }
   const category = String(state.data?.category || "__total");
-  await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "confirm", data: { household_id: flowHouseholdId, month: nowMonth, category, amount } });
+  const next = { flow: "budget_setup", step: "confirm", data: { household_id: flowHouseholdId, month: nowMonth, category, amount } };
+  if (!(await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next))) return restart();
   return { text: `${nowMonth} ${category === "__total" ? "전체 월" : category} 예산을\n${numberWithCommas(amount)}원으로 설정할까요?`, quickReplies: [["설정하기", "설정하기"], ["다시 입력", "다시 입력"], ["취소", "취소"]] };
 }
 

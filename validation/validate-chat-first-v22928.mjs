@@ -362,9 +362,8 @@ for (const merged of ["marked-row", "redirect-only", "missing-security"]) {
 }
 
 // A stale initial "no history" read must not win after explicit use commits.
-// V22.9.159(K3 — Codex 처음 검토): "create-web" 는 같은 경합에서 웹 로그인과 이어진 계정이다. 직접 만든 가계부가 하나뿐이고(소유자·구성원 나 하나·
-// 단톡방 흔적 없음) 고른 가계부가 없으면 그 가계부를 묻지 않고 고른다 — 그때 기록은 낡은 자동 흐름이 아니라 방금 직접 만든 가계부에 들어간다.
-// 챗봇에서만 쓰는 계정("create")·참여("join")는 예전처럼 저장하지 않는다.
+// V22.9.159(K3 — Codex 재검토): "create-web" 는 같은 경합에서 웹 로그인과 이어진 계정이다. 1:1 자동 선택은 이 판에서 뺐으므로 직접 만든 가계부가
+// 하나뿐이어도 묻지 않고 고르지 않는다 — 챗봇에서만 쓰는 계정("create")·참여("join")와 같이 저장하지 않고, 고르는 물음에 ‘아직 저장하지 않았어요’ 를 붙인다.
 for (const manual of ["create", "join", "create-web"]) {
   await withFixture(async (f) => {
     await skill(f, "시작");
@@ -396,14 +395,11 @@ for (const manual of ["create", "join", "create-web"]) {
     ok(interleaved, `${manual}: explicit use commits after stale initial auto-history read`);
     ok(lifecycleClaims >= 2, `${manual}: explicit and auto paths use the same user database lifecycle lease`);
     eq(f.db.households.length, before + (manual === "join" ? 0 : 1), `${manual}: no automatic fallback ledger after explicit commit`);
-    if (manual !== "create-web") eq(f.db.transactions.filter((row) => row.source_user_key === f.key).length, 0, `${manual}: no transaction through stale automatic context`);
-    else {
-      const saved = f.db.transactions.filter((row) => row.source_user_key === f.key);
-      const explicitLedger = f.db.households.find((row) => row.name === "Synthetic concurrent manual ledger");
-      eq(saved.length, 1, `${manual}: the record goes to the sole explicit ledger, not through the stale automatic context`);
-      eq(saved[0]?.household_id, explicitLedger?.id, `${manual}: the saved row belongs to the explicitly created ledger`);
-      eq(setting(f, `kakao_selected_household_v2251:${userId}`)?.value, explicitLedger?.id, `${manual}: the sole explicit ledger is selected`);
-      eq(setting(f, `kakao_auto_selected_v229159:${userId}`)?.value, explicitLedger?.id, `${manual}: the selection is marked as automatic in its own key`);
+    eq(f.db.transactions.filter((row) => row.source_user_key === f.key).length, 0, `${manual}: no transaction through stale automatic context`);
+    if (manual === "create-web") {
+      ok(!setting(f, `kakao_selected_household_v2251:${userId}`)?.value, `${manual}: the sole explicit ledger is not selected without the user's choice`);
+      ok(!f.db.accountbook_settings.some((row) => /auto_selected/.test(String(row.key))), `${manual}: no automatic-selection mark is written`);
+      ok(textOf(result.body).startsWith("아직 저장하지 않았어요") && /번호|이름/.test(textOf(result.body)), `${manual}: the reply says nothing was saved and asks which ledger to use`);
     }
     ok(setting(f, historyKey), `${manual}: durable explicit history remains`);
   });
