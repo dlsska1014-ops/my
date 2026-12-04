@@ -144,7 +144,8 @@ const AB_HOUSEHOLD_MEMORY_COOKIE_ATTRS = "Path=/; Max-Age=31536000; HttpOnly; Se
 const AB_HOUSEHOLD_MEMORY_PATHS = new Set([
   "/my", "/app", "/m", "/menu", "/budgets", "/reports", "/my/analysis", "/my/settings", "/reserve-plans",
   "/payment-methods", "/goals", "/savings-goals", "/annual", "/annual-report",
-  "/settlement-summary", "/split-summary", "/meeting-settlement", "/budget-alerts", "/today-budget",
+  // V22.9.157 (Codex 처음 검토 13번): 총무 정산 화면도 지금 정산과 같은 기억 길(가계부 id 없이 열면 기억한 가계부, 낡은 기억은 정산과 같은 처리).
+  "/settlement-summary", "/settlement-summary/treasurer", "/split-summary", "/meeting-settlement", "/budget-alerts", "/today-budget",
   "/monthly-forecast", "/smart-tools", "/my/premium", "/keyword-guide", "/my/members", "/my/backup",
   "/my/groups", "/my/households", "/my/setup",
 ]);
@@ -178,7 +179,10 @@ function rememberedHouseholdRequest(incoming) {
     if (url.pathname === "/my" && url.searchParams.has("room_gone")) return none;
     const remembered = String(getCookie(request, AB_HOUSEHOLD_MEMORY_COOKIE) || "").trim();
     const requested = String(url.searchParams.get("household_id") || "").trim();
-    if (requested || !isRememberableHouseholdId(remembered)) return { request, eligible: true, injected: false, remembered };
+    // V22.9.157 (Codex 재검토 R2-8): 총무 정산 화면은 household_id 가 두 번 이상 오면(빈 값 포함) 범위 오류로 본다 — 첫 값이 비었다고 기억을 채우면 set() 이
+    // 뒤의 값을 지워 기억한 가계부로 계산했다. 그런 요청은 기억을 채우지 않고 그대로 넘긴다(다른 주소는 그대로).
+    const repeatedTreasurerId = url.pathname === "/settlement-summary/treasurer" && url.searchParams.getAll("household_id").length > 1;
+    if (requested || repeatedTreasurerId || !isRememberableHouseholdId(remembered)) return { request, eligible: true, injected: false, remembered };
     url.searchParams.set("household_id", remembered);
     // V22.9.63 감사(웹 2): 쿠키로 채운 ID 는 사용자가 직접 적은 ID 와 구분한다. 낡은 기억은 404 가 아니라 예전처럼 고르기 화면(200)으로
     // 가고 그 자리에서 지워진다. 직접 적은 남의 가계부 ID 만 찾을 수 없음(404)이다.

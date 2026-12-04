@@ -12,9 +12,10 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_156.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_157.sha256",
 );
 const validationScripts = [
+  ["V22.9.157 총무 정산(운영자가 관리 상세에서 켠 가계부에만 정산 화면의 ‘총무 정산’ 카드와 /settlement-summary/treasurer — 기간·행사 단위, 참여자·몫·정해진 금액·면제, 원 단위 근거, 기본값(소유자·관리자) · 꺼진 가계부는 정산 화면·카카오 답·홈이 바이트까지 같음 · 기본 조건 = 지금 정산(무작위 3,000건) · 삭제 뒤 정리가 두 줄을 같은 DELETE 로)", "validation/validate-v229157-treasurer-settle.mjs"],
   ["V22.9.156 관리 화면 남은 것(관리자 JSON API 의 가계부 범위 — 가계부 없음 400·가계부 칸 여럿 400·bootstrap 최근 30곳·일괄 수정은 고른 가계부의 기록만(없는 기록과 같은 답), 가계부 없는 백업 = 백업 화면의 가계부 고르기, 옛 관리 화면 머리 ‘관리 · 가계부 이름’, 가계부 상세의 이어진 단톡방 대조 상한 ‘N곳 이상’, 관제 2.0.1 관리 홈 링크)", "validation/validate-v229156-admin-scope.mjs"],
   ["V22.9.155 관리 홈·기록 관리(관리자 로그인 뒤 첫 화면 = 문의 처리용 관리 홈 — 자주 오는 문의·오늘 수(한국 시간 경계)·최근 만든 가계부·가계부를 넘은 최근 처리 기록·운영 링크, 가계부를 고르지 않은 옛 탭 여덟 = 가계부 고르기(찾기 for·/admin/csv 막기), 가계부를 고른 옛 화면 = 고정 머리·접힌 빠른 기록·일괄 패널, 섞인 일괄 거절)", "validation/validate-v229155-admin-home.mjs"],
   ["V22.9.154 카카오톡에서 본인 확인(방에서 번호 보내기 — 오픈채팅방 계정 소유자의 가계부 삭제·소유자 양도·첫 비밀번호: 웹에서 받은 6자리 번호를 그 사람이 단톡방·1:1 에서 보내면 확인, 같은 방의 다른 사람·다른 브라우저·지난 번호·틀린 번호 5번·용도와 가계부 바꿔치기·다시 쓰기는 막음, ‘본인확인 번호’ 는 기록 해석보다 먼저라 금액으로 저장되지 않음)·‘웹 연결 코드’ 별칭·승인 대기 문구·지운 방의 옛 [웹 가계부 열기] 안내", "validation/validate-v229154-room-reauth.mjs"],
@@ -502,7 +503,8 @@ function run(command, args, label) {
 // V22.9.154: 관리 화면·카카오톡 본인 확인 검사(validate-v229154-room-reauth·validate-v229154-admin-console)와 추적표 V154 항목이 더해지고, 예전 동작을 고정해 둔 검사 15개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 118,543 / 118,536 중 작은 값.
 // V22.9.155: 관리 홈·기록 관리 검사(validate-v229155-admin-home)와 추적표 V155 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 119,342 / 119,335 중 작은 값.
 // V22.9.156: 관리 화면 남은 것 검사(validate-v229156-admin-scope)와 추적표 V156 항목이 더해지고, 예전 동작을 고정해 둔 검사 17개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 120,037 / 120,030 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 120030;
+// V22.9.157: 총무 정산 검사(validate-v229157-treasurer-settle)와 추적표 V157 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 121,050 / 121,043 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 121043;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

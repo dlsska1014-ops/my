@@ -60,6 +60,7 @@ features/settlement-ops-pages.js
 features/settlement-refund-preview.js
 domain/refund-links.js
 features/settlement-refund-links.js
+features/treasurer-settlement-v229157.js
 admin/nlu-openbuilder-ops.js
 web/menu-and-guides.js
 auth/user-session.js
