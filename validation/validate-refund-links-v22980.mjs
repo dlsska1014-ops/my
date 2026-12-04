@@ -664,7 +664,8 @@ for (const flag of [undefined, "0", "false"]) {
     // 연결이 없는 기록의 수정·일괄 수정은 예전과 같은 한 번의 요청이다.
     const update = await post(fx, "/my/update", { id: E2, household_id: HH, month: MONTH, type: "expense", amount: "31000", transaction_date: "2026-10-05", memo: "점심", category: "식비", payment_method: "카드" });
     values.myUpdate = `${update.status} ${update.location}`;
-    const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E2], category: "외식" });
+    // V22.9.156 B: 관리자 API 일괄 수정은 요청에 가계부(household_id)를 실어야 한다 — 지문(apiBatch)은 가계부를 실은 같은 요청의 답이다(JSON 본문 그대로).
+    const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E2], household_id: HH, category: "외식" });
     values.apiBatch = `${batch.status} ${JSON.stringify(batch.data)}`;
     const bulk = await post(fx, "/admin/bulk", new URLSearchParams([["ids", E2], ["household_id", HH], ["month", MONTH], ["bulk_payment_method", "현금"]]), { cookie: admin });
     values.adminBulk = `${bulk.status} ${bulk.location}`;
@@ -835,11 +836,12 @@ await scenario("T-12 수정 안내", async (fx) => {
 await scenario("T-12 일괄 수정 건너뛰기", async (fx) => {
   seed(fx, { flag: "1", links: LINKS() });
   const log = refundDb(fx);
-  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, R1, E2], transaction_date: "2026-10-20" });
+  // V22.9.156 B: 일괄 수정은 요청에 가계부(household_id)를 실어야 한다(아래 셋 모두).
+  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, R1, E2], household_id: HH, transaction_date: "2026-10-20" });
   t.ok(batch.status === 200 && batch.data?.ok === true && batch.data?.updatedCount === 2 && batch.data?.skippedCount === 1 && batch.data?.skipped?.[0]?.id === E1 && batch.data?.skipped?.[0]?.reason === "date", `T-12 API 일괄: 막힌 원지출만 빼고 고친다(${show(batch.data)})`);
   t.deepEq([findTx(fx, E1)?.transaction_date, findTx(fx, R1)?.transaction_date, findTx(fx, E2)?.transaction_date], ["2026-10-03", "2026-10-20", "2026-10-20"], "T-12 API 일괄: 고친 기록과 그대로인 기록");
   t.ok(log.bulk.length === 2 && log.bulk[1].length === 2 && !log.bulk[1].includes(E1), "T-12 API 일괄: 첫 요청이 막히면 연결을 읽고 막힌 기록을 뺀 한 번만 다시 보낸다");
-  const all = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1], type: "income" });
+  const all = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1], household_id: HH, type: "income" });
   t.ok(all.status === 409 && all.data?.error === "refund_link_locked" && all.data?.reason === "kind", `T-12 API 일괄: 모두 막히면 409(${show(all.data)})`);
   const admin = await adminCookie(fx);
   const bulk = await post(fx, "/admin/bulk", new URLSearchParams([["ids", E1], ["ids", E2], ["household_id", HH], ["month", MONTH], ["bulk_quick_type", "income"]]), { cookie: admin });
@@ -852,7 +854,7 @@ await scenario("T-12 일괄 수정 건너뛰기", async (fx) => {
 await scenario("T-12 일괄 수정·연결 읽기 실패", async (fx) => {
   seed(fx, { flag: "1", links: LINKS() });
   const log = refundDb(fx, { linkReads: "fail" });
-  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, E2], type: "income" });
+  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, E2], household_id: HH, type: "income" });
   t.ok(batch.status === 409 && batch.data?.error === "refund_link_locked" && log.bulk.length === 1, `T-12: 막힌 기록을 가려내지 못하면 다시 보내지 않고 아무것도 바꾸지 않는다(${batch.status})`);
   t.deepEq([findTx(fx, E1)?.type, findTx(fx, E2)?.type], ["expense", "expense"], "T-12: 연결 읽기 실패 때 두 기록 모두 그대로");
 });

@@ -52,6 +52,9 @@ const ADMIN_CONSOLE_PAGE_SIZE_V229154 = 30;
 const ADMIN_CONSOLE_MEMBER_SHOW_V229154 = 100;
 const ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154 = 20;
 const ADMIN_CONSOLE_PENDING_SHOW_V229154 = 50;
+// V22.9.156 D: 가계부 상세가 ‘이어진 단톡방’ 을 셀 때 옛 연결표의 방을 대조하는 횟수 상한(한 번에 100곳). 상세 한 번의 다른 읽기(관리자 세션·가계부·참여자·
+// 기록 수·마지막 기록·처리 기록·로그인 수단·회원 번호)를 다 하고도 요청당 DB 몫(50)이 남게 둔다 — 상한에 닿으면 ‘N곳 이상(끝까지 세지 않았어요)’.
+const ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 = 10;
 // 정확한 수를 세지 못했을 때 여는 마지막 쪽(Codex 재검토 P2 #22 — 이 쪽에서는 ‘다음 쪽’ 을 두지 않고 까닭을 적는다).
 const ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154 = 1000;
 // 붙여 넣은 글을 읽는 길이(Codex 재검토 P2 #21·#9): 어떤 정규식보다 먼저 이 길이로 자른다. 주소에 긴 채팅 키가 붙어도 2,000자면 충분하다.
@@ -125,6 +128,8 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   admin_csv_household_required: "기록 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 기록을 한꺼번에 내보내지 않아요.",
   // V22.9.155 Codex 처음 검토: 가계부를 고르지 않은 가져오기 이력 CSV 도 막고 그 화면의 가계부 고르기로 돌려보낸다.
   admin_import_csv_household_required: "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.",
+  // V22.9.156 C: 가계부를 고르지 않은 백업 파일(JSON) 주소도 모든 가계부를 내보내지 않고 백업 화면의 가계부 고르기로 돌려보낸다.
+  admin_backup_household_required: "백업 파일(JSON)은 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부를 한 파일로 내보내지 않아요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -807,7 +812,16 @@ async function adminConsoleDetailMembersV229154(env, householdId) {
 // V22.9.155 Codex 재검토(P1): 가계부를 고른 옛 관리 화면의 고정 머리는 종류(단톡방에 이어졌는지)만 알면 된다 — stopAtFirst 면 이어진 방을 하나 찾는
 // 대로 끝내고, 옛 연결표의 방을 maxChunks 번(100곳씩) 대조해도 정하지 못하면 null(‘확인 못 함’)을 돌려 뒤의 기록 읽기 몫(요청당 DB 50)을 남긴다.
 // 옵션 없이 부르는 가계부 상세는 예전처럼 끝까지 센다(판정 차례만 바뀌고 같은 수).
-async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
+// V22.9.156 D: 셈은 adminConsoleRoomLinkTallyV229156 이 하고 { count, capped } 를 돌려준다 — capped = maxChunks 번 대조해도 옛 연결표의 방이 남아 끝까지
+// 세지 않았다(count 는 그때까지 이 가계부로 간다고 정한 방 수 = 실제 수의 아래 끝). 이 함수는 예전 약속 그대로(상한에 닿으면 null) 고정 머리가 쓰고,
+// 가계부 상세는 상한을 두고 셈을 직접 받아 ‘N곳 이상(끝까지 세지 않았어요)’ 로 보인다(예전에는 상한 없이 끝까지 세어 옛 연결이 아주 많은 가계부에서
+// 요청당 DB 몫 50 을 다 써 500 이 날 수 있었다).
+async function adminConsoleRoomLinkCountV229154(env, householdId, options = {}) {
+  const tally = await adminConsoleRoomLinkTallyV229156(env, householdId, options);
+  return tally.capped ? null : tally.count;
+}
+
+async function adminConsoleRoomLinkTallyV229156(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
   const [rows, legacy] = await Promise.all([
     fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
@@ -852,7 +866,7 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst 
       rooms.add(`row:${itemKey}`);
     }
   }
-  if (stopAtFirst && rooms.size) return rooms.size;
+  if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   const legacyHere = legacyKeys.filter((groupKey) => legacy[groupKey]?.household_id === householdId && !rooms.has(`room:${groupKey}`));
   const unread = legacyHere.filter((groupKey) => !itemValueByKey.has(kakaoGroupLinkItemSettingsKey(groupKey)));
   // 방마다 그 방의 새 연결 줄(읽은 값)만 보고 정한다 — 이미 읽은 방부터 정하고, 나머지는 100곳씩 읽어 가며 정한다(차례가 달라도 셈은 같다).
@@ -862,18 +876,18 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst 
   };
   const unreadSet = new Set(unread);
   for (const groupKey of legacyHere) if (!unreadSet.has(groupKey)) decide(groupKey);
-  if (stopAtFirst && rooms.size) return rooms.size;
+  if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   for (let start = 0, chunks = 0; start < unread.length; start += 100, chunks += 1) {
-    if (chunks >= maxChunks) return null;
+    if (chunks >= maxChunks) return { count: rooms.size, capped: true };
     const chunk = unread.slice(start, start + 100);
     const keys = chunk.map((groupKey) => kakaoGroupLinkItemSettingsKey(groupKey));
     const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key,value`, { method: "GET" });
     if (!Array.isArray(present)) throw new Error("admin_room_links_invalid");
     for (const row of present) itemValueByKey.set(String(row?.key || ""), row?.value);
     for (const groupKey of chunk) decide(groupKey);
-    if (stopAtFirst && rooms.size) return rooms.size;
+    if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   }
-  return rooms.size;
+  return { count: rooms.size, capped: false };
 }
 
 // 로그인 수단·계정 글(상세·확인 화면이 같이 쓴다). 채팅 키는 가려서만 보인다.
@@ -970,21 +984,27 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   let memberInfo;
   let txCount;
   let lastTx;
-  let roomLinks;
+  let roomTally;
   let logs;
   try {
-    [memberInfo, txCount, lastTx, roomLinks, logs] = await Promise.all([
+    [memberInfo, txCount, lastTx, roomTally, logs] = await Promise.all([
       adminConsoleDetailMembersV229154(env, hid),
       adminConsoleCountV229154(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=id&limit=1`),
       supabase(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=transaction_date,created_at&order=created_at.desc&limit=1`, { method: "GET" }).catch(() => null),
-      adminConsoleRoomLinkCountV229154(env, hid).catch(() => null),
+      adminConsoleRoomLinkTallyV229156(env, hid, { maxChunks: ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 }).catch(() => null),
       adminConsoleReadLogsV229154(env, hid),
     ]);
   } catch (err) {
     rememberOpsEvent({ kind: "admin_console_detail_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
     return adminConsoleErrorPageV229154(url, "가계부", "가계부를 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "households");
   }
-  const kind = adminConsoleHouseholdKindV229154(household, roomLinks || 0);
+  // V22.9.156 D: roomLinks = 이어진 단톡방 수(못 읽으면 null — 예전처럼 ‘읽지 못함’, 종류는 id·이름으로). 상한에 닿아 끝까지 세지 않았으면(roomCapped) 센 수는
+  // 아래 끝이다 — 하나라도 찾았으면 단톡방, 하나도 못 찾았으면 id·이름으로 단톡방일 때만 단톡방이고 아니면 종류를 정하지 않는다(웹으로 보이지 않는다).
+  const roomLinks = roomTally ? roomTally.count : null;
+  const roomCapped = Boolean(roomTally?.capped);
+  const kind = roomCapped && !roomLinks
+    ? (adminConsoleHouseholdKindV229154(household, 0) === "room" ? "room" : "")
+    : adminConsoleHouseholdKindV229154(household, roomLinks || 0);
   const memberList = memberInfo.list;
   const memberIds = memberList.map((m) => String(m.user_id || "")).filter((uid) => ADMIN_CONSOLE_ID_RE_V229154.test(uid));
   const identityChunks = [];
@@ -1037,11 +1057,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   const lastRecord = safeArray(lastTx)[0];
   const memberTotal = memberInfo.total;
   const facts = [
-    ["종류", `${adminConsoleKindBadgeV229154(kind)}`],
+    ["종류", kind ? `${adminConsoleKindBadgeV229154(kind)}` : `<span class="adcBadge role" title="이어진 단톡방을 끝까지 세지 않아 종류를 정하지 못했어요.">종류 확인 못 함</span>`],
     ["id", `<span class="adcMono" id="adcFullId">${escapeHtml(hid)}</span> <button class="adcBtn small" type="button" data-adc-copy="${escapeHtml(hid)}">id 복사</button> <span class="adcMuted" id="adcCopyStatus" aria-live="polite"></span>`],
     ["만든 날", escapeHtml(adminConsoleKstV229154(household.created_at)) || "-"],
     ["초대코드", household.invite_code ? `<span class="adcMono">${escapeHtml(household.invite_code)}</span>` : "-"],
-    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : `${roomLinks}곳`],
+    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : roomCapped ? (roomLinks ? `${roomLinks.toLocaleString("ko-KR")}곳 이상(끝까지 세지 않았어요)` : "확인 못 함(끝까지 세지 않았어요)") : `${roomLinks}곳`],
     ["기록", txCount === null ? "셀 수 없음" : `${Number(txCount).toLocaleString("ko-KR")}건`],
     ["마지막 기록", lastRecord ? `${escapeHtml(adminConsoleKstV229154(lastRecord.created_at))} 저장 <span class="adcMuted">(쓴 날 ${escapeHtml(String(lastRecord.transaction_date || "-"))})</span>` : "없음"],
     ["소유자", owners.length ? `${escapeHtml(ownerNames)}${owners.length > 1 ? ` <span class="adcBadge role">소유자 ${owners.length}명 — 한 명으로 정리하세요</span>` : ""}` : `<span class="adcBadge role">소유자 없음</span>`],

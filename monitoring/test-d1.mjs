@@ -462,7 +462,7 @@ try {
     want(badSupport.length===0,`V22.9.97 후원: 모양이 틀린 support 칸은 그 칸만 버리고 이용 현황은 정상으로 받는다: ${badSupport.join(" | ")}`);
     usageExtra={};
     const health=await (await worker.fetch(new Request("https://monitor.example/health"),r4Env,{})).json();
-    want(health.version==="2.0.0",`관제 판은 2.0.0 이다(종합 관제 2.0 시간별 묶음·추세 그래프. 1.8.0 은 V22.9.126 알림 기록 순서·화면 5분 새로 읽기): ${health.version}`);
+    want(health.version==="2.0.1",`관제 판은 2.0.1 이다(2.0.1 = V22.9.156 화면 머리의 관리 홈 링크, 2.0.0 = 종합 관제 2.0 시간별 묶음·추세 그래프. 1.8.0 은 V22.9.126 알림 기록 순서·화면 5분 새로 읽기): ${health.version}`);
     r4.store.close();
     // ── 1.7.0(V22.9.102): /ready 는 30분에 한 번만 묻고 그 사이는 마지막 정상 답을 재사용한다 ─────────────────
     {

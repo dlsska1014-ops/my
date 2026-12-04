@@ -258,7 +258,8 @@ await section("E-16", async () => {
     ok(!!full && full.href.includes(`household_id=${HH}`), "백업센터에 선택한 가계부의 전체 기간 백업 단추가 있다");
     ok(!!full && full.label.includes("전체 기간"), `전체 기간 백업 단추 이름이 전체 기간이라고 말한다 (${full?.label})`);
     const monthLinks = links.filter((item) => item.href.startsWith("/admin/export/json") && !item.href.includes("range=all"));
-    ok(monthLinks.length === 2 && monthLinks.every((link) => link.label.includes("2026-07")), `한 달만 담는 백업 단추는 이름에 그 달을 적는다 (${monthLinks.map((link) => link.label).join(" / ")})`);
+    // V22.9.156 C: ‘모든 가계부 한 달’ 단추는 없앴다 — 한 달만 담는 단추는 선택한 가계부 하나이고 이름에 그 달을 적는다.
+    ok(monthLinks.length === 1 && monthLinks.every((link) => link.label.includes("2026-07") && link.href.includes(`household_id=${HH}`)) && !links.some((link) => link.label.startsWith("모든 가계부")), `한 달만 담는 백업 단추는 선택한 가계부 하나이고 이름에 그 달을 적는다 (${monthLinks.map((link) => link.label).join(" / ")})`);
 
     const log = [];
     const stop = intercept(({ url }) => { log.push(url.pathname); });

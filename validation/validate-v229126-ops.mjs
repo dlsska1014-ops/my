@@ -16,6 +16,19 @@ const t = counter("V22.9.126 ops screens");
 const failures = [];
 const ok = (value, message) => { if (value) t.ok(true, message); else failures.push(message); };
 const eq = (actual, expected, message) => ok(actual === expected, `${message} (실제 ${JSON.stringify(actual)}, 기대 ${JSON.stringify(expected)})`);
+// V22.9.156 C(추적표 V155:F-7): 가계부마다 받은 한 달 백업 파일들을 예전 ‘모든 가계부’ 한 달 백업 꼴로 합친다(옛 파일이 복구 단계에 올라오는 장면).
+function mergeAllHouseholdBackupV229156(parts) {
+  const merged = JSON.parse(JSON.stringify(parts[0]));
+  merged.scope = { ...merged.scope, household_id: "", household_scope: "all" };
+  merged.households = parts.flatMap((part) => part.households || []);
+  merged.transactions = parts.flatMap((part) => part.transactions || []);
+  for (const key of ["household_members", "budgets", "recurring", "categories", "reserve_plans", "refund_links"]) {
+    if (parts.some((part) => part[key])) merged[key] = Object.assign({}, ...parts.map((part) => part[key] || {}));
+  }
+  merged.counts = { ...merged.counts, households: merged.households.length, transactions: merged.transactions.length };
+  return JSON.stringify(merged, null, 2);
+}
+
 async function section(name, task) {
   try { await task(); } catch (error) { failures.push(`${name}: 예외 ${String(error?.stack || error).slice(0, 600)}`); }
 }
@@ -245,9 +258,16 @@ try {
     eq(metrics(rollback.html)["되돌리기 후보"], `${tripRows.length}건`, "FC-27a 되돌리기 후보에도 보인다(예전 0건)");
 
     // 모든 가계부 백업: 고른 가계부의 기록만 비교하고, 가계부를 고르지 않으면 멈춘다.
-    const all = await page(fx, "/admin/export/json?month=2026-07", { cookie });
+    // V22.9.156 C(추적표 V155:F-7): 백업센터는 이제 ‘모든 가계부’ 백업을 만들지 않는다(가계부 없는 주소는 백업 화면의 가계부 고르기로). 예전에 받아 둔
+    // 그 꼴의 파일은 복구 단계에 여전히 올라올 수 있으므로, 가계부마다 받은 두 파일을 예전 ‘모든 가계부’ 한 달 파일 꼴(scope.household_id "" ·
+    // household_scope "all", 가계부별 칸을 합침)로 합쳐 복구 쪽 규칙을 그대로 본다.
+    const allGone = await page(fx, "/admin/export/json?month=2026-07", { cookie });
+    ok(allGone.status === 303 && allGone.location === "/backup?month=2026-07&err=admin_backup_household_required", `FC-26 가계부 없는 백업 주소는 파일 대신 백업 화면의 가계부 고르기로 (${allGone.status} ${allGone.location})`);
+    const parts = [];
+    for (const hid of [HOME, TRIP]) parts.push(JSON.parse((await page(fx, `/admin/export/json?month=2026-07&household_id=${hid}`, { cookie })).html));
+    const all = { html: mergeAllHouseholdBackupV229156(parts) };
     const allScope = JSON.parse(all.html).scope;
-    ok(all.status === 200 && allScope.household_id === "" && allScope.household_scope === "all", "FC-26 모든 가계부 한 달 백업을 만든다");
+    ok(allScope.household_id === "" && allScope.household_scope === "all" && JSON.parse(all.html).households.length === 2 && JSON.parse(all.html).transactions.some((row) => row.household_id === TRIP), "FC-26 장면: 예전 ‘모든 가계부’ 한 달 백업 꼴의 파일(가계부 둘)");
     const allHome = await upload(fx, cookie, "/backup/select", { backup_file: { file: all.html }, household_id: HOME, month: "2026-07" });
     const allMetrics = metrics(allHome.html);
     ok(allHome.status === 200 && (candidatesOf(allHome.html) || []).length === 0 && allMetrics["신규 후보"] === "0", `FC-26 모든 가계부 백업을 HOME 으로 고르면 TRIP 기록은 후보가 되지 않는다(예전 3건) (${JSON.stringify(allMetrics)})`);
@@ -390,12 +410,13 @@ try {
     ok(kakaoRow?.household_id === HOME && String(kakaoRow?.transaction_date || "").startsWith("2026-07") && fx.db.users.some((u) => u.kakao_user_key && u.kakao_user_key === kakaoRow?.source_user_key), "FC-27d 장면: 카카오로 저장한 기록의 source_user_key 에 사용자 키가 있다");
     const secrets = [...new Set([...fx.db.users.map((u) => u.kakao_user_key), ...fx.db.households.map((h) => h.invite_code), ...fx.db.transactions.map((row) => row.source_user_key)].map((value) => String(value || "")).filter((value) => value.length >= 6))];
     ok(secrets.length >= 4 && fx.db.households.some((h) => h.id === HOME && h.invite_code), `FC-27d 장면: 저장소의 사용자 키·초대코드 값 ${secrets.length}개`);
-    for (const query of [`month=2026-07&household_id=${HOME}`, `month=2026-07&household_id=${HOME}&range=all`, "month=2026-07"]) {
+    // V22.9.156 C: 가계부 없는 ‘모든 가계부’ 한 달 백업은 없앴다 — 그 자리에서 다른 가계부(TRIP)의 한 달 백업을 본다(카카오 기록은 HOME 에만 있다).
+    for (const [query, hasKakao] of [[`month=2026-07&household_id=${HOME}`, true], [`month=2026-07&household_id=${HOME}&range=all`, true], [`month=2026-07&household_id=${TRIP}`, false]]) {
       const exported = await page(fx, `/admin/export/json?${query}`, { cookie });
       const data = JSON.parse(exported.html);
       const members = Object.values(data.household_members || {}).flat();
       const leaked = secrets.filter((value) => exported.html.includes(value)).length;
-      ok(exported.status === 200 && leaked === 0 && data.transactions.some((row) => row.id === kakaoRow?.id), `FC-27d 백업 파일 어디에도 사용자 키·초대코드 값이 없고 카카오 기록은 들어 있다 (${query}; 남은 값 ${leaked}개)`);
+      ok(exported.status === 200 && leaked === 0 && data.transactions.some((row) => row.id === kakaoRow?.id) === hasKakao, `FC-27d 백업 파일 어디에도 사용자 키·초대코드 값이 없고 카카오 기록은 ${hasKakao ? "들어 있다" : "그 가계부(HOME) 파일에만 있다"} (${query}; 남은 값 ${leaked}개)`);
       ok(members.length > 0 && members.every((m) => m.user_id && m.role) && data.households.every((h) => h.id && h.name), `FC-27d 참여자·가계부의 나머지 칸은 그대로다 (${query})`);
     }
     const exported = JSON.parse((await page(fx, `/admin/export/json?month=2026-07&household_id=${HOME}`, { cookie })).html);

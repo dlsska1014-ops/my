@@ -638,7 +638,7 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     } finally { db.accountbook_settings.splice(db.accountbook_settings.indexOf(linkRow), 1); }
     // 옛 연결표(kakao_group_links)에 이 가계부로 가는 방이 아주 많을 때(Codex 재검토 P1 — 예전에는 고정 머리의 종류 하나를 위해 방마다 새 연결 줄을 100곳씩
     // 끝까지 대조해 요청당 DB 몫을 다 쓰고 500): 이어진 방 하나를 찾는 대로 끝내고(대조 한 번), 두 번 대조해도 못 정하면 ‘종류 확인 못 함’ — 어느 쪽이든
-    // 기록 표가 그대로 나온다. 가계부 상세는 예전처럼 끝까지 센다(이 장면 밖).
+    // 기록 표가 그대로 나온다. 가계부 상세는 V22.9.156 부터 대조 10번(1,000곳)까지만 센다(이 장면 밖 — validate-v229156-admin-scope D).
     const LEGACY_KEY = kakaoGroupLinksSettingsKey();
     const legacyBefore = db.accountbook_settings.filter((row) => row.key === LEGACY_KEY);
     const ROOMS = Array.from({ length: 5000 }, (_, i) => `v155-legacy-room-${i}`);
