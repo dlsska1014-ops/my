@@ -31,7 +31,7 @@ import { kakaoEditSessionKeyV4 } from "./edit-session-v4.js";
 import { kakaoFlowStateKey } from "./guided-flow-state.js";
 import {
   KAKAO_RETIRED_ROOM_RESTART_LINES_V229132, KAKAO_RETIRED_ROOM_RESTART_REPLIES_V229132,
-  getHouseholdById, kakaoUnlinkedRoomStateLine,
+  clearKakaoAutoSelectionsForHouseholdV229159, getHouseholdById, kakaoUnlinkedRoomStateLine,
 } from "./household-budget-commands.js";
 import {
   fetchKakaoCategoryRows, kakaoInputSettingKeys, kakaoWriteLeaseKey, parseKakaoInputSettings,
@@ -832,6 +832,10 @@ async function bindKakaoGroupByInviteCode(env, user = {}, groupKey = "", code = 
     if (freshRoles.some(rows => !Array.isArray(rows) || !["owner", "admin"].includes(bestRoleFromRows(rows)))) return { ok: false, error: "not_allowed", household };
     const snapshot = await readKakaoGroupFirstSnapshot(env, groupKey);
     if (String(snapshot.link?.household_id || "") !== String(current?.id || "")) throw new Error("kakao_group_bind_scope_changed");
+    // V22.9.159(Codex 처음 검토 — K3 ②): 이 가계부를 1:1 에서 자동으로 고른 사람의 선택을 비운다(사람이 직접 고른 선택은 그대로). 이 가계부 잠금 안이고,
+    // 자동 고르기(kakaoAutoSelectSoleHouseholdV229159)도 같은 잠금 안에서 흔적을 다시 보고 쓴다 — 둘이 엇갈려 방 가계부가 자동 선택으로 남지 않는다.
+    await clearKakaoAutoSelectionsForHouseholdV229159(env, household.id);
+    assertFresh();
     await markKakaoGroupRetired(env, groupKey, assertFresh);
     assertFresh();
     const linked = await saveKakaoGroupLink(env, groupKey, household, user.id);
