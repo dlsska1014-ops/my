@@ -411,6 +411,20 @@ async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload =
   return Array.isArray(rows) && rows.length > 0;
 }
 
+// V22.9.159(Codex 재검토 — 예산 단추): 읽었던 흐름 상태가 그대로일 때만 다음 단계로 바꾼다(위와 같은 한 번의 조건부 쓰기). 그사이 다른 요청이 새 흐름
+// (‘이름설정’ 등)을 열었으면 덮지 않는다. 읽은 값을 모르면 쓰지 않는다. 바꿨으면 true.
+async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, next = {}) {
+  const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
+  if (!raw) return false;
+  const flow = String(next?.flow || "").trim();
+  const step = String(next?.step || "").trim();
+  if (!KAKAO_FLOW_STEPS_V2254[flow]?.includes(step)) throw new Error(`invalid_kakao_flow_state:${flow}:${step}`);
+  const value = { flow, step, data: safeObject(next?.data), attempts: Math.max(0, Math.min(5, Number(next?.attempts || 0))), state_version: "v2254", expires_at: Date.now() + 30 * 60 * 1000 };
+  const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(value) }) });
+  return Array.isArray(rows) && rows.length > 0;
+}
+
 async function completeKakaoFlowState(env, userId = "", payload = {}) {
   try {
     await clearKakaoFlowState(env, userId, payload);
@@ -429,6 +443,6 @@ export {
   isUnsafeKakaoNameInputV2254, kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies,
   kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoFlowStateKey,
   kakaoStartQuickReplies, parseDirectMemberAliasCommand, parseMemberAliasAnswerV229152,
-  saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
+  saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
 };
 // @build:exports-end

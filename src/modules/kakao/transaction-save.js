@@ -75,7 +75,18 @@ const KAKAO_PIN_TIP_V229123 = "💡 이 채팅방을 상단에 고정해 두면 
 // V22.9.159(K2c — Codex 처음 검토 #10): 여러 건 저장 답에서 여섯 줄 밖으로 빠진 결과 줄의 안내. 셈은 빠진 결과 줄 수(중복으로 건너뛴 줄 포함 — 그 기록은 이미
 // 그날 목록에 있다)이고, 볼 곳은 그 줄들의 실제 날짜로 정한다: 모두 오늘이면 ‘오늘기록’, 한 날이면 그날 목록 명령(‘M월 D일 기록’ — 올해가 아니면 연도를 붙인다),
 // 여러 날이면 날짜별 목록 명령을 예로 든다. 예전에는 늘 ‘오늘기록’ 이라 어제 날짜로 넣은 기록을 찾지 못했다.
+// Codex 재검토: 그날 목록(‘M월 D일 기록’·‘오늘기록’)은 그날의 최근 20건만 보인다(edit-flow-v4 의 KAKAO_DAILY_LIST_MAX_ROWS_V22977). 이 묶음에서 새로 저장한
+// 기록은 그날의 가장 최근 기록이라, 빠진 줄(일곱째부터) 뒤에 저장된 기록이 20건 아래면 목록에 보인다. 중복으로 건너뛴 줄은 전에 저장한 기록이라 그날 기록이
+// 20건을 넘으면 목록에 없을 수 있다(예전 안내는 그래도 ‘그날 기록에서 볼 수 있어요’ 라 했다). 빠진 줄에 중복이 있거나 빠진 줄이 20건을 넘으면 웹 가계부 기록을
+// 함께 안내한다. 그날 기록 수는 더 읽지 않는다(저장 답의 DB 호출을 늘리지 않는다 — 안내 글이 ‘20건을 넘으면’ 으로 조건을 말한다).
+const KAKAO_DAILY_LIST_ROWS_V229159 = 20;
+const KAKAO_BULK_OMITTED_WEB_V229159 = "그날 기록이 20건을 넘으면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.";
 function kakaoBulkOmittedLineV229159(omitted = []) {
+  const line = kakaoBulkOmittedPlaceV229159(omitted);
+  const mayHide = omitted.some((row) => row?.__duplicate_skipped) || omitted.length > KAKAO_DAILY_LIST_ROWS_V229159;
+  return mayHide ? `${line}\n${KAKAO_BULK_OMITTED_WEB_V229159}` : line;
+}
+function kakaoBulkOmittedPlaceV229159(omitted = []) {
   const today = formatDate(nowKstDate());
   const count = omitted.length;
   const dates = [...new Set(omitted.map((row) => String(row?.transaction_date || "")))];
