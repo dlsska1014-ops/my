@@ -9,7 +9,9 @@
 //                  결과 · 모두 고르면 ‘저장 후보 전체’ 와 같은 저장 · 관리자 가져오기(/admin/import/json)도 같은 방향 · JSON 백업 복구 길은 해석기를 쓰지 않음.
 //   B D2 정기 항목  고치기 칸의 숨김 판(rev) = 고칠 수 있는 칸 여덟의 해시(last_applied_month 는 빼고) · 두 창에서 고치면 나중 저장은 쓰지 않고
 //                  recurring_changed_elsewhere 로 돌려보냄(쓰기 0) · 안내 글 · 새 판으로 다시 저장하면 됨 · 판 없는 요청은 예전처럼 받음 · 새 항목
-//                  추가는 판을 보지 않음 · 옛 길 /my/recurring/save 도 같은 확인.
+//                  추가는 판을 보지 않음 · 옛 길 /my/recurring/save 도 같은 확인 · 판이 달라도 저장해서 바뀌는 칸이 없으면(같은 칸을 두 번 누름, 다른
+//                  창이 같은 값으로 먼저 저장) 쓰지 않고 그 길의 보통 저장 성공(설정·행 쓰기 0, 잠금 잡기·풀기만) — 켜짐은 저장 규칙대로(꺼 둔 채·다시
+//                  켜기), 옛 길의 보내지 않은 지출자는 기존 값으로 견줌.
 //   C D3 스마트 도구  반복 후보의 지정일 상한 31(31 = ‘말일’), 1~30 은 그 날 그대로.
 //   D D3+ 반복 후보  본 날이 모두 그달 말일이면 31, 하나라도 아니면 평균 · 생활비 리포트의 후보 글도 ‘말일’.
 //   E D5 무지출 챌린지  기록 여부는 오늘과 챌린지 끝날 가운데 이른 날까지 본다(끝난 뒤 기록 하나로 지난 기간을 성공으로 세지 않음).
@@ -18,7 +20,7 @@
 //   H W9  가계부 전체 기록 0건 + 쓸 수 있음 + 이번 달 = 머리 카드 말이 ‘첫 기록 남기기’(data-ab-quick-open), 예산 권유는 그 아래 · 데스크톱 CSS 가
 //         숨기지 않음 · 기록이 있거나 모르거나 쓸 수 없거나 다른 달이면 그대로 · 존재 확인 읽기는 한 번.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
-// 변이 시험(고친 줄을 하나씩 되돌리거나 비틀면 이 검사가 떨어지는지 — 18개)은 판 폴더의 work/mutation-data/ 에 있다.
+// 변이 시험(고친 줄을 하나씩 되돌리거나 비틀면 이 검사가 떨어지는지 — 22개)은 판 폴더의 work/mutation-data/ 에 있다.
 // 실행: node validation/validate-v229159-data-fixes.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { readFileSync } from "node:fs";
 import app, { buildReportChallenge, parseFlexibleImportRecords, renderReportChallenge, reportChallengeSettingsKey } from "../src/index.js";
@@ -313,6 +315,106 @@ await section("B5 옛 길 /my/recurring/save", async () => {
     ok(legacy.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 66000, "B5 옛 길의 판 없는 요청은 예전처럼 저장");
   });
   eq(budgetPlanMessage("recurring_changed_elsewhere"), CHANGED_TEXT, "B5 안내 코드는 메시지 표에 있다");
+});
+
+// B6 판이 달라도 저장해서 바뀌는 칸이 없으면(같은 칸을 두 번 누름, 다른 창이 우연히 같은 값으로 먼저 저장) 쓰지 않고 그 길의 보통 저장 성공으로 돌아간다.
+// 장면마다 쓰기를 셈한다: 설정 표(accountbook_settings)·정기 항목·기록 쓰기 0, 남는 쓰기는 잠금 잡기·풀기 RPC 둘뿐(견주기는 잠금 안에서 한다).
+const settingsWrites = (writes) => writes.filter((w) => /^accountbook_settings/.test(w.table));
+const LEASE_PAIR = "POST rpc/accountbook_claim_operation | POST rpc/accountbook_release_operation";
+const writeList = (writes) => writes.map((w) => `${w.method} ${w.table}`).join(" | ");
+function noWrites(label, writes) {
+  eq(settingsWrites(writes).length, 0, `${label} 설정 쓰기 0`);
+  eq(recurringWrites(writes).length, 0, `${label} 정기 항목·기록 쓰기 0`);
+  eq(writeList(writes), LEASE_PAIR, `${label} 쓰기는 잠금 잡기·풀기뿐`);
+}
+await section("B6 판이 달라도 바뀌는 칸이 없으면", async () => {
+  // ① 같은 고치기 칸을 두 번 보냄 → 첫 요청이 저장, 둘째도 보통 저장 성공(같은 주소) · 쓰기 0.
+  await recurringFixture(async (fx) => {
+    const f = ruleForm((await page(fx, RP)).html);
+    f.fields.set("amount", "65000");
+    const { result: first, writes: firstWrites } = await recorded(() => post(fx, "/admin/recurring/save", f.fields));
+    ok(first.status === 303 && first.decoded.includes("msg=recurring_saved") && !first.decoded.includes("err="), `B6① 첫 요청 저장 (${first.decoded})`);
+    eq(recurringWrites(firstWrites).map((w) => `${w.method} ${w.table.split("?")[0]}`).join(" | "), "PATCH accountbook_recurring", "B6① 첫 요청은 정기 항목 한 줄을 쓴다");
+    eq(settingsWrites(firstWrites).length, 0, "B6① 첫 요청의 설정 쓰기 0");
+    const { result: second, writes } = await recorded(() => post(fx, "/admin/recurring/save", f.fields));
+    eq(second.status, 303, "B6① 둘째 요청도 303");
+    eq(second.location, first.location, "B6① 둘째 요청은 첫 요청과 같은 보통 저장 성공 주소");
+    ok(second.decoded.includes("msg=recurring_saved") && !second.decoded.includes("err="), `B6① 둘째 요청의 안내 = 저장 성공 (${second.decoded})`);
+    noWrites("B6① 둘째 요청", writes);
+    eq(`${ruleNow(fx).amount}:${ruleNow(fx).day_of_month}:${ruleNow(fx).is_active}`, "65000:5:true", "B6① 저장된 값은 첫 요청 그대로");
+    ok(!text((await page(fx, second.location)).html).includes(CHANGED_TEXT), "B6① 둘째 요청이 돌아간 화면에 ‘다른 곳에서 먼저 바뀌어’ 가 없다");
+  });
+  // ② 다른 창이 다른 값으로 먼저 저장 → changed_elsewhere · 쓰기 0.
+  await recurringFixture(async (fx) => {
+    const a = ruleForm((await page(fx, RP)).html);
+    const b = ruleForm((await page(fx, RP)).html);
+    a.fields.set("amount", "65000");
+    b.fields.set("amount", "70000");
+    const ra = await post(fx, "/admin/recurring/save", a.fields);
+    ok(ra.decoded.includes("msg=recurring_saved"), `B6② 창 A 저장 (${ra.decoded})`);
+    const { result: rb, writes } = await recorded(() => post(fx, "/admin/recurring/save", b.fields));
+    ok(rb.status === 303 && rb.decoded.includes("err=recurring_changed_elsewhere") && !rb.decoded.includes("msg="), `B6② 창 B(다른 값)는 돌려보낸다 (${rb.decoded})`);
+    noWrites("B6② 창 B", writes);
+    eq(ruleNow(fx).amount, 65000, "B6② 창 A 의 값이 남는다");
+  });
+  // ③ 다른 창이 우연히 같은 값으로 먼저 저장 → 보통 저장 성공 · 쓰기 0.
+  await recurringFixture(async (fx) => {
+    const a = ruleForm((await page(fx, RP)).html);
+    const b = ruleForm((await page(fx, RP)).html);
+    for (const w of [a, b]) { w.fields.set("amount", "65000"); w.fields.set("memo", "관리비(공용)"); }
+    const ra = await post(fx, "/admin/recurring/save", a.fields);
+    ok(ra.decoded.includes("msg=recurring_saved"), `B6③ 창 A 저장 (${ra.decoded})`);
+    const { result: rb, writes } = await recorded(() => post(fx, "/admin/recurring/save", b.fields));
+    eq(rb.status, 303, "B6③ 창 B 도 303");
+    eq(rb.location, ra.location, "B6③ 창 B(같은 값)는 창 A 와 같은 보통 저장 성공 주소");
+    ok(rb.decoded.includes("msg=recurring_saved") && !rb.decoded.includes("err="), `B6③ 창 B 의 안내 = 저장 성공 (${rb.decoded})`);
+    noWrites("B6③ 창 B", writes);
+    eq(`${ruleNow(fx).amount}:${ruleNow(fx).memo}`, "65000:관리비(공용)", "B6③ 저장된 값 = 두 창이 같이 보낸 값");
+  });
+  // ④ 켜짐은 저장할 때와 같은 규칙으로 견준다: 다른 창이 꺼 둔 항목에 예전 칸(다시 켜기 칸 없음)을 그대로 보내면 저장은 꺼 둔 채라 바뀌는 칸이 없다 → 성공·쓰기 0,
+  //    다시 켜기를 고른 늦은 저장은 켜짐이 바뀌므로 돌려보낸다.
+  await recurringFixture(async (fx) => {
+    const stale = ruleForm((await page(fx, RP)).html);
+    ruleNow(fx).is_active = false; // 다른 창이 껐다
+    const { result: r, writes } = await recorded(() => post(fx, "/admin/recurring/save", stale.fields));
+    ok(r.status === 303 && r.decoded.includes("msg=recurring_saved") && !r.decoded.includes("err="), `B6④ 다른 창이 끈 항목에 바뀐 칸 없는 늦은 저장 = 성공 (${r.decoded})`);
+    noWrites("B6④ 바뀐 칸 없는 늦은 저장", writes);
+    eq(ruleNow(fx).is_active, false, "B6④ 꺼 둔 채로 남는다(몰래 켜지 않는다)");
+  });
+  await recurringFixture(async (fx) => {
+    ruleNow(fx).is_active = false;
+    const a = ruleForm((await page(fx, RP)).html);
+    const b = ruleForm((await page(fx, RP)).html);
+    a.fields.set("memo", "관리비(공용)");
+    b.fields.set("memo", "관리비(공용)");
+    b.fields.set("reactivate", "1");
+    const ra = await post(fx, "/admin/recurring/save", a.fields);
+    ok(ra.decoded.includes("msg=recurring_saved") && ruleNow(fx).is_active === false, `B6④ 창 A(꺼 둔 채 고침) 저장 (${ra.decoded})`);
+    const { result: rb, writes } = await recorded(() => post(fx, "/admin/recurring/save", b.fields));
+    ok(rb.decoded.includes("err=recurring_changed_elsewhere"), `B6④ 같은 값이라도 다시 켜기를 고른 늦은 저장은 돌려보낸다 (${rb.decoded})`);
+    noWrites("B6④ 다시 켜기 늦은 저장", writes);
+    eq(ruleNow(fx).is_active, false, "B6④ 돌려보낸 다시 켜기는 쓰지 않았다");
+  });
+  // ⑤ 옛 길 /my/recurring/save: 지출자를 보내지 않은 고치기는 기존 지출자를 두므로(PATCH 에 칸 없음) 기존 행 위에 얹어 견준다 → 두 번 보낸 둘째는 성공·쓰기 0.
+  //    꺼 둔 항목은 이 길에서 고치면 다시 켜지므로 같은 값이라도 바뀌는 칸이 있다 → 돌려보낸다.
+  await recurringFixture(async (fx) => {
+    const sent = { id: "recurring-mgmt", household_id: HH, month: "2026-11", memo: "관리비", amount: "65000", type: "expense", category: "주거/관리", payment_method: "", day_of_month: "5", rev: recurringRuleRevV229159(ruleNow(fx)) };
+    const first = await post(fx, "/my/recurring/save", sent);
+    ok(first.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 65000 && ruleNow(fx).user_id === "user-bin", `B6⑤ 옛 길 첫 요청 저장·지출자 그대로 (${first.decoded})`);
+    const { result: second, writes } = await recorded(() => post(fx, "/my/recurring/save", sent));
+    eq(second.status, 303, "B6⑤ 옛 길 둘째 요청도 303");
+    eq(second.location, first.location, "B6⑤ 옛 길 둘째 요청은 같은 보통 저장 성공 주소");
+    ok(second.decoded.includes("msg=recurring_saved") && !second.decoded.includes("err="), `B6⑤ 옛 길 둘째 요청의 안내 = 저장 성공 (${second.decoded})`);
+    noWrites("B6⑤ 옛 길 둘째 요청", writes);
+  });
+  await recurringFixture(async (fx) => {
+    const sent = { id: "recurring-mgmt", household_id: HH, month: "2026-11", memo: "관리비", amount: "50000", type: "expense", category: "주거/관리", payment_method: "", day_of_month: "5", rev: recurringRuleRevV229159(ruleNow(fx)) };
+    ruleNow(fx).is_active = false; // 판을 받은 뒤 다른 곳에서 껐다
+    const { result: r, writes } = await recorded(() => post(fx, "/my/recurring/save", sent));
+    ok(r.decoded.includes("err=recurring_changed_elsewhere"), `B6⑤ 옛 길: 꺼진 항목을 다시 켜게 될 늦은 저장은 돌려보낸다 (${r.decoded})`);
+    noWrites("B6⑤ 옛 길 다시 켜게 될 늦은 저장", writes);
+    eq(ruleNow(fx).is_active, false, "B6⑤ 옛 길: 꺼 둔 채로 남는다");
+  });
 });
 
 // ─────────────────────────── C. D3 스마트 도구 반복 후보의 말일 ───────────────────────────

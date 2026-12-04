@@ -41322,14 +41322,16 @@ async function handleMyRecurringSave(request, env) {
     const applied = {};
     if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, selected.id, row, null, applied);
     // V22.9.159 D2: 이 옛 길(화면에서 빠진 길 — 지금 화면은 /admin/recurring/save 로 보낸다)도 같은 판(rev) 확인을 한다. 판을 실은 고치기가 기존 행과
-    // 다르면 쓰지 않는다. 판을 싣지 않은 요청은 새 길과 같이 예전처럼 받는다.
+    // 다르면 쓰지 않는다 — 저장해서 바뀌는 칸이 있으면 돌려보내고, 없으면(두 번 누름·같은 값) 보통 저장 성공으로 돌아간다. 이 길은 지출자를 보내지 않은
+    // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
+    // 판을 싣지 않은 요청은 새 길과 같이 예전처럼 받는다.
     const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
     let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
       assertFresh();
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { changedElsewhereV229159 = true; return; }
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
@@ -43544,6 +43546,15 @@ function recurringRuleRevV229159(row = {}) {
 function recurringRuleRevMatchesV229159(existing, sentRev = "") {
   const rev = String(sentRev || "").trim();
   return !rev || !existing || recurringRuleRevV229159(existing) === rev;
+}
+
+// V22.9.159 D2: 판이 다른 고치기라도 저장해서 바뀌는 칸이 없는가(같은 고치기 칸을 두 번 눌러 간 둘째 요청, 다른 창이 우연히 같은 값으로 먼저 저장한 때).
+// 그러면 덮을 다른 고침이 없으니 처리기는 쓰지 않고 그 길의 보통 저장 성공으로 돌려보낸다. row = 처리기가 쓸 값(저장할 때와 같은 규칙으로 정규화한 값)이다.
+// 기존 행 위에 row 를 얹은 행 — PATCH 뒤에 남을 행 — 의 판을 기존 행의 판과 견준다: PATCH 는 row 에 있는 칸만 쓰므로 row 에 없는 칸은 기존 값 그대로 남는다
+// (옛 길 /my/recurring/save 는 지출자를 보내지 않은 고치기에서 user_id 를 row 에 넣지 않는다).
+function recurringRuleSaveUnchangedV229159(existing, row = {}) {
+  if (!existing || typeof existing !== "object") return false;
+  return recurringRuleRevV229159({ ...existing, ...(row && typeof row === "object" ? row : {}) }) === recurringRuleRevV229159(existing);
 }
 
 async function fetchRecurringRuleByIdStrict(env, id = "") {
@@ -54901,11 +54912,13 @@ async function handleRecurringSave(request, env) {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
       assertFresh();
-      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않고
-      // 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { changedElsewhereV229159 = true; return; }
       // V22.9.149: 꺼 둔 항목은 고쳐도 꺼 둔 채다. 다시 켜기는 고치기 칸의 ‘다시 켜기’ 를 고른 때만이다(예전에는 고치기만 해도 조용히 켜져 다음 날 기록이 들어갔다).
+      // (V22.9.159: 아래 판 확인이 ‘저장하면 바뀌는 칸이 있는가’ 를 이 켜짐 값까지 넣어 보므로, 판 확인보다 먼저 정한다.)
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
+      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
+      // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.

@@ -40,6 +40,7 @@ import {
 import {
   budgetCenterSummary, budgetPlanFingerprint, budgetPlanMessage, fetchBudgets,
   fetchRecurringRuleByIdStrict, fetchRecurringStrict, recurringRuleRevMatchesV229159,
+  recurringRuleSaveUnchangedV229159,
 } from "../domain/budgets.js";
 import { spenderEligibleAsJob } from "../domain/spending-outlook.js";
 import { LEDGER_KIT_CSS_ASSET_PATH } from "../assets/asset-registry.js";
@@ -271,11 +272,13 @@ async function handleRecurringSave(request, env) {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
       assertFresh();
-      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않고
-      // 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { changedElsewhereV229159 = true; return; }
       // V22.9.149: 꺼 둔 항목은 고쳐도 꺼 둔 채다. 다시 켜기는 고치기 칸의 ‘다시 켜기’ 를 고른 때만이다(예전에는 고치기만 해도 조용히 켜져 다음 날 기록이 들어갔다).
+      // (V22.9.159: 아래 판 확인이 ‘저장하면 바뀌는 칸이 있는가’ 를 이 켜짐 값까지 넣어 보므로, 판 확인보다 먼저 정한다.)
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
+      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
+      // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.

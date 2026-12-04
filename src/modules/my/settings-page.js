@@ -27,6 +27,7 @@ import {
 } from "./access-control.js";
 import {
   fetchRecurringRuleByIdStrict, fetchRecurringStrict, recurringRuleRevMatchesV229159,
+  recurringRuleSaveUnchangedV229159,
 } from "../domain/budgets.js";
 import { normalizeRecurringKey } from "../admin/pc-analysis-calendar.js";
 import { normalizeRecurringDay } from "../admin/budget-center-recurring.js";
@@ -227,14 +228,16 @@ async function handleMyRecurringSave(request, env) {
     const applied = {};
     if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, selected.id, row, null, applied);
     // V22.9.159 D2: 이 옛 길(화면에서 빠진 길 — 지금 화면은 /admin/recurring/save 로 보낸다)도 같은 판(rev) 확인을 한다. 판을 실은 고치기가 기존 행과
-    // 다르면 쓰지 않는다. 판을 싣지 않은 요청은 새 길과 같이 예전처럼 받는다.
+    // 다르면 쓰지 않는다 — 저장해서 바뀌는 칸이 있으면 돌려보내고, 없으면(두 번 누름·같은 값) 보통 저장 성공으로 돌아간다. 이 길은 지출자를 보내지 않은
+    // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
+    // 판을 싣지 않은 요청은 새 길과 같이 예전처럼 받는다.
     const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
     let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
       assertFresh();
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { changedElsewhereV229159 = true; return; }
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;

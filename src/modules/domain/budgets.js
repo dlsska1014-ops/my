@@ -211,6 +211,15 @@ function recurringRuleRevMatchesV229159(existing, sentRev = "") {
   return !rev || !existing || recurringRuleRevV229159(existing) === rev;
 }
 
+// V22.9.159 D2: 판이 다른 고치기라도 저장해서 바뀌는 칸이 없는가(같은 고치기 칸을 두 번 눌러 간 둘째 요청, 다른 창이 우연히 같은 값으로 먼저 저장한 때).
+// 그러면 덮을 다른 고침이 없으니 처리기는 쓰지 않고 그 길의 보통 저장 성공으로 돌려보낸다. row = 처리기가 쓸 값(저장할 때와 같은 규칙으로 정규화한 값)이다.
+// 기존 행 위에 row 를 얹은 행 — PATCH 뒤에 남을 행 — 의 판을 기존 행의 판과 견준다: PATCH 는 row 에 있는 칸만 쓰므로 row 에 없는 칸은 기존 값 그대로 남는다
+// (옛 길 /my/recurring/save 는 지출자를 보내지 않은 고치기에서 user_id 를 row 에 넣지 않는다).
+function recurringRuleSaveUnchangedV229159(existing, row = {}) {
+  if (!existing || typeof existing !== "object") return false;
+  return recurringRuleRevV229159({ ...existing, ...(row && typeof row === "object" ? row : {}) }) === recurringRuleRevV229159(existing);
+}
+
 async function fetchRecurringRuleByIdStrict(env, id = "") {
   const rid = String(id || "").trim();
   if (!rid) return null;
@@ -654,6 +663,6 @@ export {
   fetchRecurringMarkerRows, fetchRecurringRuleByIdStrict, fetchRecurringStrict,
   kakaoBudgetStatusParts, kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123,
   kakaoSaveFeedbackTextV229123, optionalSupabase, recurringRuleRevMatchesV229159,
-  recurringRuleRevV229159,
+  recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
 };
 // @build:exports-end
