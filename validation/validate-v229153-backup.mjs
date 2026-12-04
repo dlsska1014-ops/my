@@ -454,7 +454,9 @@ await section("4번 호출 몫 경계", async () => {
     const all = await sized(fx, 15001, `${jsonPath}&range=all`, cookie, "web");
     ok(all.res.status === 413 && parse(all.res.text)?.message === "이 가계부의 전체 기간 백업은 거래가 15,000건을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 연도별 백업을 이용해 주세요." && all.pages === 0, `4번 경계·관리자 JSON 전체 기간 15,001건: 쪽을 읽기 전에 한도 안내 (${all.res.status}, 쪽 ${all.pages})`);
   });
-  // 관리자 JSON 모든 가계부(5개) 한 달: 거래를 부속 자료 다음에 읽어 남은 몫과 견준다 — 경계에서 파일, 한 건 더 크면 가계부마다 받으라는 413 안내(예전 503).
+  // V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 ‘모든 가계부’ 한 달 백업은 없앴다. 예전에 이 절이 지키던 것(가계부 5개 한 달: 경계에서 파일,
+  // 한 건 더 크면 가계부마다 받으라는 413 — 예전 503)은 ‘가계부 없는 요청은 거래가 아무리 많아도 거래를 읽지 않고 백업 화면의 가계부 고르기로’ 로
+  // 옮겼다. 가계부 하나의 한 달·전체 기간 경계는 위 줄들이 그대로 지킨다.
   const five = (total) => fixture(async (fx) => {
     resetIsolateState();
     const cookie = await adminCookie(fx);
@@ -473,13 +475,11 @@ await section("4번 호출 몫 경계", async () => {
     try { res = await get(fx, "/admin/export/json?month=2026-07", { cookie }); } finally { restore(); }
     return { res, body: parse(res.text), households: fx.db.households.length, ...seen };
   });
-  const small = await five(2001);
-  const fiveBoundary = (50 - (small.calls - small.pages - small.marks) - 2) * 1000;
-  eq(small.households, 5, "4번 경계·모든 가계부: 가계부 5개(장면 확인)");
-  const fiveAt = await five(fiveBoundary);
-  ok(fiveAt.res.status === 200 && fiveAt.body?.counts?.transactions === fiveBoundary && fiveAt.calls <= 50, `4번 경계·모든 가계부 한 달 ${fiveBoundary}건: 파일이 내려간다 (${fiveAt.res.status} ${fiveAt.body?.error || ""}, 거래 ${fiveAt.body?.counts?.transactions}, 호출 ${fiveAt.calls})`);
-  const fiveOver = await five(fiveBoundary + 1);
-  ok(fiveOver.res.status === 413 && fiveOver.body?.error === "backup_too_large" && fiveOver.body?.message === "모든 가계부의 2026-07 백업은 거래가 많아 요청 한 번에 읽을 수 있는 양을 넘어 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 백업센터에서 가계부를 하나씩 골라 ‘현재 가계부 2026-07만 백업’으로 받아 주세요." && fiveOver.pages === 0 && fiveOver.calls <= 50, `4번 경계·모든 가계부 한 달 ${fiveBoundary + 1}건: 쪽을 읽기 전에 413 안내 (${fiveOver.res.status} ${fiveOver.body?.message || ""}, 쪽 ${fiveOver.pages}, 호출 ${fiveOver.calls})`);
+  for (const total of [2001, 47001]) {
+    const none = await five(total);
+    eq(none.households, 5, `4번 경계·가계부 없는 한 달 백업(거래 ${total}건): 가계부 5개(장면 확인)`);
+    ok(none.res.status === 303 && none.res.location === "/backup?month=2026-07&err=admin_backup_household_required" && !parse(none.res.text) && none.pages === 0 && none.marks === 0 && none.calls <= 1, `4번 경계·가계부 없는 한 달 백업(거래 ${total}건): 거래를 읽지 않고 백업 화면의 가계부 고르기로 (${none.res.status} ${none.res.location}, 쪽 ${none.pages}, 호출 ${none.calls})`);
+  }
 });
 
 await section("4번 거르는 조건과 다시 읽기", async () => {

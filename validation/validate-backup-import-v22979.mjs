@@ -86,7 +86,7 @@ async function exportJson(fx, cookie, query) {
   const response = await page(fx, `/admin/export/json?${query}`, { cookie });
   let json = null;
   try { json = JSON.parse(response.html); } catch (_) { /* 파일이 아닌 오류 답 */ }
-  return { status: response.status, text: response.html, json };
+  return { status: response.status, location: response.location, text: response.html, json };
 }
 async function dbRequests(task) {
   let calls = 0;
@@ -322,9 +322,10 @@ for (const categoriesPresent of [false, true]) {
     deepEq(perHousehold.map((item) => new URL(item.href, BASE).searchParams.get("household_id")).sort(), ["house-home", "house-trip"], `E-16 ${mode}: ‘가계부별 전체 기간 백업’ 목록에 모든 가계부가 하나씩 있다 (${perHousehold.map((item) => item.label).join(", ")})`);
     const years = full.filter((item) => item.href.includes("year="));
     deepEq(years.map((item) => item.label), ["2026년만", "2025년만", "2024년만", "2023년만", "2022년만"], `E-16 ${mode}: 현재 가계부의 연도별 전체 기간 단추가 최근 5년이다`);
+    // V22.9.156 C: ‘모든 가계부 한 달’ 단추는 없앴다 — 한 달만 담는 단추는 현재 가계부 하나뿐이고 이름에 그 달을 적는다.
     const monthOnly = list.filter((item) => item.href.startsWith("/admin/export/json") && !item.href.includes("range=all"));
-    ok(monthOnly.length === 2 && monthOnly.every((item) => item.label.includes("2026-07")), `E-16 ${mode}: 한 달만 담는 단추는 이름에 그 달을 적는다 (${monthOnly.map((item) => item.label).join(" / ")})`);
-    ok(center.html.includes("가계부별 전체 기간 백업") && center.html.includes("5개까지"), `E-16 ${mode}: 안내문이 ‘모든 가계부’ 백업의 한계(5개까지·한 달)와 대안을 적는다`);
+    ok(monthOnly.length === 1 && monthOnly.every((item) => item.label.includes("2026-07") && item.href.includes(`household_id=${HH}`)), `E-16 ${mode}: 한 달만 담는 단추는 현재 가계부 하나이고 이름에 그 달을 적는다 (${monthOnly.map((item) => item.label).join(" / ")})`);
+    ok(center.html.includes("가계부별 전체 기간 백업") && center.html.includes("백업 파일은 가계부마다 따로 만듭니다") && !list.some((item) => item.label.startsWith("모든 가계부")) && list.filter((item) => item.href.startsWith("/admin/export/json")).every((item) => item.href.includes("household_id=")), `E-16 ${mode}: 안내문이 가계부마다 따로 받는 길(가계부별 전체 기간 백업)을 적고 ‘모든 가계부’ 단추·가계부 없는 백업 주소가 없다`);
 
     // 전체 기간 백업: 들여쓰기 없는 한 줄 JSON, 모든 달
     const fullBackup = await exportJson(fx, cookie, `household_id=${HH}&month=2026-07&range=all`);
@@ -383,30 +384,34 @@ for (const categoriesPresent of [false, true]) {
 }
 
 // 가계부가 많을 때(요청 한도 50회)
+// V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 ‘모든 가계부’ 백업은 없앴다 — 예전에 이 절이 지키던 것(가계부 5개는 50회 안에 만들고 8개는
+// 읽기 전에 알림)은 ‘가계부 없는 요청은 가계부 수와 상관없이 아무것도 읽지 않고 백업 화면의 가계부 고르기로’ 로 옮겼다. 가계부별 단추 수와
+// 가계부 하나의 백업이 가계부 수와 상관없이 되는 것은 그대로 지킨다.
 await fixture(async (fx) => {
   const cookie = await adminCookie(fx);
-  const addHouseholds = (count) => { for (let i = 0; i < count; i += 1) fx.db.households.push({ id: `extra-${i}`, name: `추가 가계부 ${i}`, invite_code: `X${i}`, created_at: `2026-08-0${(i % 9) + 1}T00:00:00Z` }); };
-  // 가계부 5개: 한 번에 받는다(공통 읽기 3 + 가계부당 7 = 38회. V22.9.153 부터 거래 읽기 앞의 바뀜 표식 1번을 더해 39회)
-  addHouseholds(3);
-  const five = await dbRequests(() => exportJson(fx, cookie, "month=2026-07"));
-  ok(five.result.status === 200 && five.result.json?.households.length === 5, `E-16 가계부 5개: 모든 가계부 한 달 백업이 만들어진다 (${five.result.status})`);
-  ok(five.calls <= 50, `E-16 가계부 5개: 저장소 요청이 50회 안이다 (${five.calls}회)`);
-  const centerFive = links((await page(fx, `/backup?household_id=${HH}&month=2026-07`, { cookie })).html);
-  ok(centerFive.some((item) => item.label.startsWith("모든 가계부")), "E-16 가계부 5개: 백업센터에 ‘모든 가계부’ 단추가 있다");
-  // 가계부 8개: 읽다가 503 이 되지 않고 읽기 전에 이유를 알린다
-  addHouseholds(3);
-  const eight = await dbRequests(() => exportJson(fx, cookie, "month=2026-07"));
-  ok(eight.result.status === 413 && eight.result.json?.error === "backup_too_many_households" && eight.result.json.households === 8 && eight.result.json.limit === 5, `E-16 가계부 8개: 모든 가계부 백업은 413 backup_too_many_households 로 이유를 알린다 (${eight.result.status} ${eight.result.json?.error || ""})`);
-  ok(eight.calls <= 4, `E-16 가계부 8개: 가계부를 읽기도 전에 거절한다(저장소 요청 ${eight.calls}회, 예전에는 50회를 쓰다 503)`);
-  ok(String(eight.result.json?.message).includes("가계부별 전체 기간 백업"), "E-16 가계부 8개: 거절 안내가 대안(가계부별 전체 기간 백업)을 알린다");
-  const centerEight = await page(fx, `/backup?household_id=${HH}&month=2026-07`, { cookie });
-  const listEight = links(centerEight.html);
-  ok(!listEight.some((item) => item.label.startsWith("모든 가계부")) && centerEight.html.includes("단추를 두지 않았습니다"), "E-16 가계부 8개: 안 되는 ‘모든 가계부’ 단추를 두지 않고 이유를 적는다");
-  const per = listEight.filter((item) => item.href.includes("range=all") && !item.href.includes("year=") && !item.label.includes("전체 기간"));
-  eq(per.length, 8, "E-16 가계부 8개: 가계부별 전체 기간 단추는 8개다");
+  const addHouseholds = (count) => { for (let i = 0; i < count; i += 1) fx.db.households.push({ id: `extra-${fx.db.households.length}`, name: `추가 가계부 ${fx.db.households.length}`, invite_code: `X${fx.db.households.length}`, created_at: `2026-08-0${(fx.db.households.length % 9) + 1}T00:00:00Z` }); };
+  const CHOOSER = "/backup?month=2026-07&err=admin_backup_household_required";
+  for (const [count, label] of [[5, "가계부 5개"], [8, "가계부 8개"]]) {
+    addHouseholds(count - fx.db.households.length);
+    eq(fx.db.households.length, count, `E-16 ${label}: 픽스처 가계부 수`);
+    for (const query of ["month=2026-07", "month=2026-07&range=all", "month=2026-07&range=all&year=2026", "household_id=&month=2026-07", "household_id=%20&month=2026-07"]) {
+      const none = await dbRequests(() => exportJson(fx, cookie, query));
+      ok(none.result.status === 303 && none.result.location === CHOOSER && !none.result.json, `E-16 ${label}: 가계부 없는 백업(${query})은 파일을 만들지 않고 백업 화면의 가계부 고르기로 (${none.result.status} ${none.result.location})`);
+      ok(none.calls <= 1, `E-16 ${label}: 가계부 없는 백업(${query})은 관리자 확인 말고는 저장소를 읽지 않는다(${none.calls}회, 예전에는 가계부 5개 39회·8개 4회)`);
+    }
+    const center = await page(fx, `/backup?household_id=${HH}&month=2026-07`, { cookie });
+    const list = links(center.html);
+    ok(!list.some((item) => item.label.startsWith("모든 가계부")) && !center.html.includes("단추를 두지 않았습니다") && !center.html.includes("5개까지"), `E-16 ${label}: 백업센터에 ‘모든 가계부’ 단추·그 한계 안내가 없다`);
+    const per = list.filter((item) => item.href.includes("range=all") && !item.href.includes("year=") && !item.label.includes("전체 기간"));
+    eq(per.length, count, `E-16 ${label}: 가계부별 전체 기간 단추는 ${count}개다`);
+  }
+  const chooser = await page(fx, CHOOSER, { cookie });
+  ok(chooser.status === 200 && chooser.html.includes("백업 파일(JSON)은 가계부를 하나 고른 뒤 받을 수 있어요"), "E-16 가계부 고르기 위에 가계부를 하나 고른 뒤 받으라는 안내");
   // 가계부 하나를 고른 백업은 가계부가 아무리 많아도 그대로 된다
   const single = await dbRequests(() => exportJson(fx, cookie, `household_id=house-home&month=2026-07&range=all`));
   ok(single.result.status === 200 && single.calls <= 12, `E-16 가계부 8개: 가계부 하나의 전체 기간 백업은 요청 ${single.calls}회로 된다 (${single.result.status})`);
+  const singleMonth = await dbRequests(() => exportJson(fx, cookie, `household_id=house-home&month=2026-07`));
+  ok(singleMonth.result.status === 200 && singleMonth.result.json?.households.length === 1 && singleMonth.result.json.households[0].id === "house-home" && singleMonth.calls <= 12, `E-16 가계부 8개: 가계부 하나의 한 달 백업도 그대로(그 가계부만, 요청 ${singleMonth.calls}회)`);
 });
 
 // 복구 단계가 받는 크기(8MB)를 넘는 파일은 만들지 않는다

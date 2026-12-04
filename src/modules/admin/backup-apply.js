@@ -10,9 +10,9 @@ import {
   fetchAdminHouseholds, fetchAdminRows, fetchHouseholdMembers, withRequestedAdminHouseholdsV229154,
 } from "../data/households-members-rows.js";
 import {
-  backupHouseholdLabelV229126, backupHouseholdScopeV229126, backupRestoreView,
-  compareBackupTransactions, safeArray, safeObject, transactionComparable, transactionSignature,
-  validateBackupPayloadShape,
+  BACKUP_RESTORE_HOUSEHOLD_MANY_V229156, backupHouseholdLabelV229126, backupHouseholdScopeV229126,
+  backupRestoreFormV229156, backupRestoreView, compareBackupTransactions, safeArray, safeObject,
+  transactionComparable, transactionSignature, validateBackupPayloadShape,
 } from "./backup-compare.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { reconcileImportedTransactionIds } from "../my/backup-import.js";
@@ -71,10 +71,14 @@ async function handleBackupCandidateSelectPage(request, env, url) {
 
 async function handleBackupCandidateSelectPost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCandidateSelectHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCandidateSelectHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -88,7 +92,7 @@ async function handleBackupCandidateSelectPost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -281,13 +285,17 @@ async function handleImportFinalCheckPage(request, env, url) {
 async function handleImportFinalCheckPost(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return htmlResponse("복구 모드에서는 가져오기 저장을 시작하지 않습니다. 원본과 기존 미리보기를 보관해 주세요.", 503);
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderImportFinalCheckHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
-    const householdId = String(form.get("household_id") || "").trim();
+    const householdId = restoreForm.householdId;
     households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
@@ -372,15 +380,19 @@ async function handleImportApplyPage(request, env, url) {
 async function handleImportApplyPost(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return htmlResponse("복구 모드에서는 가져오기를 저장하지 않습니다. 원본과 기존 미리보기를 보관해 주세요.", 503);
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderImportApplyHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   let month = currentMonthKst();
   let householdId = "";
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const password = String(form.get("admin_password") || "").trim();
     month = validMonth(form.get("month")) || currentMonthKst();
-    householdId = String(form.get("household_id") || "").trim();
+    householdId = restoreForm.householdId;
     households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     const confirmText = String(form.get("confirm_text") || "").trim();
     if (!householdId) {

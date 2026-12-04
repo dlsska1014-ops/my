@@ -1187,17 +1187,29 @@ function adminSameOriginProofV229154(request, url) {
   return String(request?.headers?.get("sec-fetch-site") || "").trim().toLowerCase() === "same-origin";
 }
 
+// V22.9.156 Codex 처음 검토(P1): 관리자 JSON API(/api/ — 관리자 세션 쿠키 또는 관리자 API 토큰으로만 열린다)의 쓰기(POST·PATCH·DELETE)도 쿠키로 왔으면
+// 같은 확인을 거친다. 예전에는 /api/ 가 이 목록에 없어, 공통 확인을 지나는 요청(출처 머리 없음·Sec-Fetch-Site: same-site)이 관리자 쿠키만으로 기록을
+// 만들고 고치고 지웠다(관리 화면 POST 는 같은 요청을 막았다). 관리자 API 토큰(Bearer)으로 부른 요청과 읽기(GET)는 그대로다. 앱 화면·자산은 /api/ 를
+// 부르지 않는다(사용자 화면의 API 는 /u/api/, 관제 화면은 /ops-monitor/api/).
 function adminStrictOriginRequiredV229154(request, url, env = {}) {
   const method = String(request?.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
   const path = String(url?.pathname || "");
-  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
+  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !path.startsWith("/api/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
   let cookie = "";
   try { cookie = String(getCookie(request, "ab_admin") || ""); } catch (_) { cookie = ""; }
   if (!cookie) return false;
-  const token = String(env?.ADMIN_API_TOKEN || "");
-  if (token && constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${token}`)) return false;
+  if (adminApiBearerMatchesV229156(request, env)) return false;
   return true;
+}
+
+// V22.9.156 Codex 재검토(P2): 관리자 API 토큰(Authorization: Bearer) 판정 하나 — 관리자 JSON API 의 인증(api/admin-api.js 의 isAdmin)과 위 쿠키 동반 쓰기의
+// 같은 출처 예외가 같은 판정을 쓴다. 설정 값은 앞뒤 빈칸을 떼고 본다(예전에는 인증만 떼어, 설정에 빈칸이 붙어 있으면 같은 토큰이 쿠키와 함께 올 때만 403
+// 이었다). 설정이 비어 있으면 어떤 머리도 맞지 않는다.
+function adminApiBearerMatchesV229156(request, env = {}) {
+  const expected = String(env?.ADMIN_API_TOKEN || "").trim();
+  if (!expected) return false;
+  return constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${expected}`);
 }
 
 function csrfRejectedResponse(url, request = null) {
@@ -1251,15 +1263,15 @@ function rateLimitedKakaoText(origin = "") {
 }
 // @build:exports-start
 export {
-  AB_KAKAO_INFLIGHT, AB_KAKAO_REPEAT_GUARD, adminSameOriginProofV229154,
-  adminStrictOriginRequiredV229154, boundedRuntimeNumber, buildOpsSnapshot, checkSkillRateLimit,
-  checkTrafficGuard, cleanupNluOpsRetention, csrfOriginAllowed, csrfRejectedResponse,
-  csrfSignalSummary, duplicateGuardSeconds, duplicateSkippedReturnLocation, getNluOpsSnapshot,
-  getSkillOpsSnapshot, getTrafficOpsSnapshot, isDatabaseBusyError, isDuplicateGuardSource,
-  kakaoNluMarkV229148, markKakaoNluOutcomeV229148, nluOpsConfig, nluOutcomeFromKakaoResponse,
-  opsEventPathV229154, pruneExpiringMap, pruneTimestampMap, rateLimitedKakaoText,
-  rememberDuplicateEvent, rememberNluRuntimeEvent, rememberOpsEvent, rememberSkillEvent,
-  scheduleNluOpsPersistence, skillIpGuardLimit, trafficClientKey, trafficLimitedResponse,
-  userSafeErrorCode,
+  AB_KAKAO_INFLIGHT, AB_KAKAO_REPEAT_GUARD, adminApiBearerMatchesV229156,
+  adminSameOriginProofV229154, adminStrictOriginRequiredV229154, boundedRuntimeNumber,
+  buildOpsSnapshot, checkSkillRateLimit, checkTrafficGuard, cleanupNluOpsRetention,
+  csrfOriginAllowed, csrfRejectedResponse, csrfSignalSummary, duplicateGuardSeconds,
+  duplicateSkippedReturnLocation, getNluOpsSnapshot, getSkillOpsSnapshot, getTrafficOpsSnapshot,
+  isDatabaseBusyError, isDuplicateGuardSource, kakaoNluMarkV229148, markKakaoNluOutcomeV229148,
+  nluOpsConfig, nluOutcomeFromKakaoResponse, opsEventPathV229154, pruneExpiringMap,
+  pruneTimestampMap, rateLimitedKakaoText, rememberDuplicateEvent, rememberNluRuntimeEvent,
+  rememberOpsEvent, rememberSkillEvent, scheduleNluOpsPersistence, skillIpGuardLimit,
+  trafficClientKey, trafficLimitedResponse, userSafeErrorCode,
 };
 // @build:exports-end

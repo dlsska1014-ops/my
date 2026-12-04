@@ -4,9 +4,10 @@ import {
 } from "../runtime/ops-telemetry.js";
 import {
   assertSettingsLeaseFresh, claimOperationLease, deferKakaoAfterReply, operationLeaseOwner,
-  parseStrictSettingsObject, releaseOperationLease, safeError, withSettingsRmwLease,
+  parseStrictSettingsObject, releaseOperationLease, safeError, supabaseErrorBodyV229156,
+  withSettingsRmwLease,
 } from "../runtime/leases.js";
-import { htmlResponse } from "../runtime/http.js";
+import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import { sha256Hex } from "../auth/crypto-admin-session.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import {
@@ -46,6 +47,10 @@ import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas, sameTransactionCore } from "../domain/transactions-core.js";
+import {
+  adminChooserHrefV229155, adminHouseholdChoiceV229156, adminLedgerTabHrefV229155,
+  renderAdminLedgerChooserV229155,
+} from "../admin/admin-home-v229155.js";
 // @build:imports-end
 
 // V22.9.79 감사 N-4: 이름 없이 만들어진 사람의 기본 이름(채팅 사용자 ‘카카오사용자’, 이름 칸이 빈 구성원·관리자). 이 이름은 여러 사람이 같이 쓴다.
@@ -626,15 +631,46 @@ async function kakaoRowsByIds(env, householdId, ids = []) {
   return rows;
 }
 
+// V22.9.156 Codex 처음 검토(P1): 카카오 저장 확인(/kakao-recent, 관리자)은 예전에 가계부 조건 없이 모든 가계부의 최근 카카오 기록(금액·메모·원문·가계부
+// id)을 한 표에 보였고 주소의 household_id 도 읽지 않았다. 이제 V22.9.155 관리 화면 규칙대로 가계부를 먼저 고른다 — 가계부 없이 열면 그 화면의
+// 가계부 고르기(찾기·최근 가계부, 기록 읽기 없음), 서로 다른 가계부가 둘 이상이면 고르기로 돌려보내 알리고, 없는 가계부면 ‘찾지 못함’ 안내와 함께
+// 고르기로. 가계부를 고르면 그 가계부의 기록만 읽는다(DB 조건 household_id=eq.). 예전의 ‘기록 전체 보기’(/ledger?all=1 — V22.9.155 부터 기록 관리의
+// 가계부 고르기) 대신 그 가계부의 기록 관리·다른 가계부 링크를 둔다.
 async function handleKakaoRecentDebug(request, env, url) {
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminChooserHrefV229155("kakao-recent", "", "", { err: "admin_household_many" }));
+  if (!householdChoice.id) return htmlResponse(await renderAdminLedgerChooserV229155(env, url, "kakao-recent"));
+  const hid = householdChoice.id;
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
-  const params = new URLSearchParams();
-  params.set("select", "id,household_id,user_id,type,amount,category,memo,payment_method,transaction_date,source,source_user_key,raw_text,created_at");
-  params.set("source", "eq.kakao_skill");
-  params.set("order", "created_at.desc");
-  params.set("limit", String(limit));
-  const rows = await supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" }) || [];
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>Kakao Recent</title><style>body{font-family:system-ui,sans-serif;background:#f6f7f9;margin:0;padding:20px}table{width:100%;border-collapse:collapse;background:#fff}th,td{border:1px solid #ddd;padding:8px;font-size:13px}th{background:#f1f5f9}code{font-size:12px}</style></head><body><h2>최근 카카오 저장 내역</h2><p>최근 ${rows.length}건 · <a href="/ledger?all=1">기록 전체 보기</a></p><table><thead><tr><th>created</th><th>date</th><th>type</th><th>amount</th><th>category</th><th>memo</th><th>household</th><th>user key(마스킹)</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.created_at || "")}</td><td>${escapeHtml(r.transaction_date || "")}</td><td>${escapeHtml(r.type || "")}</td><td>${numberWithCommas(r.amount)}</td><td>${escapeHtml(r.category || "")}</td><td>${escapeHtml(r.memo || r.raw_text || "")}</td><td><code>${escapeHtml(r.household_id || "")}</code></td><td><code>${escapeHtml(maskKey(r.source_user_key || ""))}</code></td></tr>`).join("")}</tbody></table></body></html>`);
+  let household = null;
+  let rows;
+  try {
+    // Codex 재검토(P2): 운영 가계부 id 칸은 uuid 라 uuid 꼴이 아닌 값은 DB 가 형 변환 오류(22P02)로 거절한다 — 그 오류는 저장소 장애(503·운영 사건)가
+    // 아니라 ‘찾지 못함’ 이다(예전에는 503 과 kakao_recent_read_failed 경고). 글자 id 로 찾는 길(메모리 픽스처·옛 꼴)은 그대로 두고, 다른 읽기 오류는 예전처럼 503.
+    const found = /^[A-Za-z0-9_-]{1,160}$/.test(hid)
+      ? await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" }).catch((err) => {
+        if (supabaseErrorBodyV229156(err)?.code === "22P02") return [];
+        throw err;
+      })
+      : [];
+    if (!Array.isArray(found)) throw new Error("kakao_recent_household_invalid");
+    household = found[0] || null;
+    if (!household) return redirectResponse(adminChooserHrefV229155("kakao-recent", "", "", { err: "admin_household_not_found" }));
+    const params = new URLSearchParams();
+    params.set("select", "id,household_id,user_id,type,amount,category,memo,payment_method,transaction_date,source,source_user_key,raw_text,created_at");
+    params.set("household_id", `eq.${hid}`);
+    params.set("source", "eq.kakao_skill");
+    params.set("order", "created_at.desc");
+    params.set("limit", String(limit));
+    rows = await supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" });
+    if (!Array.isArray(rows)) throw new Error("kakao_recent_rows_invalid");
+  } catch (err) {
+    rememberOpsEvent({ kind: "kakao_recent_read_failed", severity: "warn", path: "/kakao-recent", method: "GET", detail: safeError(err) });
+    return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>Kakao Recent</title></head><body><h2>최근 카카오 저장 내역</h2><p>가계부나 기록을 읽지 못했습니다. 잠시 뒤 다시 열어 주세요.</p><p><a href="/kakao-recent">다른 가계부 고르기</a></p></body></html>`, 503);
+  }
+  const householdName = String(household?.name || "").trim() || "이름 없음";
+  const ledgerHref = adminLedgerTabHrefV229155("transactions", hid);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>Kakao Recent</title><style>body{font-family:system-ui,sans-serif;background:#f6f7f9;margin:0;padding:20px}table{width:100%;border-collapse:collapse;background:#fff}th,td{border:1px solid #ddd;padding:8px;font-size:13px}th{background:#f1f5f9}code{font-size:12px}</style></head><body><h2>최근 카카오 저장 내역</h2><p id="kakaoRecentHousehold">가계부: <b>${escapeHtml(householdName)}</b> <code>${escapeHtml(hid)}</code> · <a href="${escapeHtml(ledgerHref)}">이 가계부의 기록 관리</a> · <a href="/kakao-recent">다른 가계부</a></p><p>이 가계부의 최근 카카오 기록 ${rows.length}건</p><table><thead><tr><th>created</th><th>date</th><th>type</th><th>amount</th><th>category</th><th>memo</th><th>household</th><th>user key(마스킹)</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.created_at || "")}</td><td>${escapeHtml(r.transaction_date || "")}</td><td>${escapeHtml(r.type || "")}</td><td>${numberWithCommas(r.amount)}</td><td>${escapeHtml(r.category || "")}</td><td>${escapeHtml(r.memo || r.raw_text || "")}</td><td><code>${escapeHtml(r.household_id || "")}</code></td><td><code>${escapeHtml(maskKey(r.source_user_key || ""))}</code></td></tr>`).join("")}</tbody></table></body></html>`);
 }
 // @build:exports-start
 export {

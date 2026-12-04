@@ -60,6 +60,7 @@ import {
   deleteTransactionIfUnchangedResultV229104, deleteTransactionWithAudit, escapeHtml,
   fetchDeleteAuditIdV22994, makeInviteCode, numberWithCommas, updateTransactionIfUnchangedV22994,
 } from "../domain/transactions-core.js";
+import { adminHouseholdChoiceV229156, adminLedgerTabHrefV229155 } from "./admin-home-v229155.js";
 // @build:imports-end
 
 async function handleAdminLogin(request, env) {
@@ -125,6 +126,11 @@ async function handleAdminPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) {
     const returnTo = safeAdminReturnPath(url?.searchParams?.get("return_to") || "", "/?legacy=1");
     return htmlResponse(renderServerLoginHtml(env, "", returnTo));
+  }
+  // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실리면(가계부 칸 여럿) 어느 가계부도 읽지 않고 그 탭의 가계부 고르기로 돌려보내
+  // 알린다(예전에는 첫 값의 가계부를 그렸다).
+  if (adminHouseholdChoiceV229156(url.searchParams).many) {
+    return redirectResponse(adminLedgerTabHrefV229155(url.searchParams.get("tab"), "", url.searchParams.get("month"), { err: "admin_household_many" }));
   }
   return htmlResponse(await renderServerDashboardHtml(env, url));
 }

@@ -540,7 +540,8 @@ await withClock(DAY, () => withFx(async (fx) => {
   const single = await patch(`/api/transactions/${newer}`, { transaction_date: "2026-11-11" });
   c.ok(single.status === 409 && single.json?.error === "record_same_kakao_text" && single.json?.message === WEB_SAME && dates(fx, key) === `2026-11-11,${DAY}`, `G5 관리자 API 한 건 수정이 걸리면 409·record_same_kakao_text·웹과 같은 문장, 기록 그대로(후속 2 전: 500 ‘잠시 후 다시 시도’) (${single.status} ${single.json?.error})`);
   fx.state.hook = bulkRpcHook(fx);
-  const batch = await patch("/api/transactions/batch", { ids: [newer], transaction_date: "2026-11-11" });
+  // V22.9.156 B: 일괄 수정은 요청에 가계부(household_id)를 실어야 한다 — 같은 카카오 글 막기는 가계부를 실은 요청에서 그대로 본다.
+  const batch = await patch("/api/transactions/batch", { ids: [newer], household_id: "house-home", transaction_date: "2026-11-11" });
   fx.state.hook = null;
   c.ok(batch.status === 409 && batch.json?.error === "record_same_kakao_text" && batch.json?.message === WEB_SAME && dates(fx, key) === `2026-11-11,${DAY}`, `G6 관리자 API 일괄 수정도 같은 409·문장, 기록 그대로(후속 2 전: 500) (${batch.status} ${batch.json?.error})`);
   const fine = await patch(`/api/transactions/${newer}`, { amount: 1600 });

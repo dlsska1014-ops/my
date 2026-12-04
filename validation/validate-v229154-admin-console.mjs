@@ -1251,13 +1251,15 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     const total = db.households.length;
     // V22.9.155 Codex 처음 검토: 가계부 없이 연 백업센터는 가계부 고르기를 그린다(가장 먼저 만든 가계부를 고르지 않는다) — 가계부를 고른 백업센터로 본다.
     const center = await get(fx, `/backup?household_id=${encodeURIComponent(T.id)}`, A);
-    ok(center.text.includes(`지금은 가계부가 ${total.toLocaleString("ko-KR")}개라`), `9 백업센터의 가계부 수는 정확한 수(${total}개 — 고르기 목록 길이가 아니다)`);
+    // V22.9.156 C: ‘모든 가계부’ 단추와 그 안내(‘지금은 가계부가 N개라 … 두지 않았습니다’)는 없앴다 — 가계부 수는 ‘가계부별 전체 기간 백업’ 의 ‘처음 40개만’ 안내에 남는다.
+    ok(center.text.includes(`가계부가 ${total.toLocaleString("ko-KR")}개라 처음 40개만 보여 줍니다`) && !center.text.includes("모든 가계부 "), `9 백업센터의 가계부 수는 정확한 수(${total}개 — 고르기 목록 길이가 아니다)`);
     const opsAudit = await get(fx, "/ops-audit", A);
     ok(opsAudit.text.includes(`<span>가계부</span><b>${total.toLocaleString("ko-KR")}개</b>`), "9 배포운영 점검의 가계부 수는 정확한 수");
+    // V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 백업은 가계부 수를 세거나 읽지 않고 백업 화면의 가계부 고르기로 간다(예전: 413 과 가계부 수).
     const allBackup = await get(fx, "/admin/export/json?month=2026-11", A);
-    let body = {};
-    try { body = JSON.parse(allBackup.text); } catch (_) { body = {}; }
-    ok(allBackup.status === 413 && body.households === total && String(body.message || "").includes(`${total.toLocaleString("ko-KR")}개라`), `9 모든 가계부 백업이 막힐 때 알리는 수도 정확한 수 (${allBackup.status} ${body.households})`);
+    let body = null;
+    try { body = JSON.parse(allBackup.text); } catch (_) { body = null; }
+    ok(allBackup.status === 303 && allBackup.location === "/backup?month=2026-11&err=admin_backup_household_required" && !body, `9 가계부 없는 백업은 파일·가계부 수 대신 백업 화면의 가계부 고르기로 (${allBackup.status} ${allBackup.location})`);
     // 복구 적용: 파일의 가계부가 최근 목록 밖이어도 선택 칸에 넣어 그 가계부를 고른 채 다시 그린다(Codex 처음 검토 P2).
     const plan = JSON.stringify({ app: "kakao-accountbook", mode: "candidate_plan_only_no_db_write", selected_count: 1, household_id: T.id, selected: [{ transaction_date: "2026-11-21", type: "expense", amount: 4100, category: "식비", memo: "복구 한 줄", payment_method: "현금", user_id: T.owner }] });
     const before = db.transactions.length;

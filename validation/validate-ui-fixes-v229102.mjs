@@ -256,7 +256,7 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   ok((await page(fx, otherNotice.location)).html.includes("다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요"), "설정(→ 예산) 화면이 그 안내를 사람 말로 보인다");
 
   // ── 7. 관제 1.7.0 ─────────────────────────────────────────────────────────────────────────
-  eq(MONITOR_VERSION, "2.0.0", "관제 판 2.0.0(종합 관제 2.0 — 1.7.0 의 /ready 30분 간격은 그대로)");
+  eq(MONITOR_VERSION, "2.0.1", "관제 판 2.0.1(2.0.0 종합 관제 2.0 + V22.9.156 관리 홈 링크 — 1.7.0 의 /ready 30분 간격은 그대로)");
   const worker = read("monitoring/worker.mjs");
   ok(worker.includes("const READY_REUSE_MS=27.5*60000;") && worker.includes("const READY_PROBE_AFTER_FAILURE_MS=60*60000;"), "재사용 창 27.5분·실패 뒤 1시간 상수");
   ok(read("monitoring/dashboard.mjs").includes("' · 30분마다 확인(마지막 '"), "화면이 재사용한 /ready 줄을 표시한다");

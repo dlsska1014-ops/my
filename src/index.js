@@ -1904,17 +1904,29 @@ function adminSameOriginProofV229154(request, url) {
   return String(request?.headers?.get("sec-fetch-site") || "").trim().toLowerCase() === "same-origin";
 }
 
+// V22.9.156 Codex 처음 검토(P1): 관리자 JSON API(/api/ — 관리자 세션 쿠키 또는 관리자 API 토큰으로만 열린다)의 쓰기(POST·PATCH·DELETE)도 쿠키로 왔으면
+// 같은 확인을 거친다. 예전에는 /api/ 가 이 목록에 없어, 공통 확인을 지나는 요청(출처 머리 없음·Sec-Fetch-Site: same-site)이 관리자 쿠키만으로 기록을
+// 만들고 고치고 지웠다(관리 화면 POST 는 같은 요청을 막았다). 관리자 API 토큰(Bearer)으로 부른 요청과 읽기(GET)는 그대로다. 앱 화면·자산은 /api/ 를
+// 부르지 않는다(사용자 화면의 API 는 /u/api/, 관제 화면은 /ops-monitor/api/).
 function adminStrictOriginRequiredV229154(request, url, env = {}) {
   const method = String(request?.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
   const path = String(url?.pathname || "");
-  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
+  if (!path.startsWith("/admin/") && !path.startsWith("/backup/") && !path.startsWith("/ops-monitor/") && !path.startsWith("/api/") && !ADMIN_SHARED_MUTATION_PATHS_V229154.has(path)) return false;
   let cookie = "";
   try { cookie = String(getCookie(request, "ab_admin") || ""); } catch (_) { cookie = ""; }
   if (!cookie) return false;
-  const token = String(env?.ADMIN_API_TOKEN || "");
-  if (token && constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${token}`)) return false;
+  if (adminApiBearerMatchesV229156(request, env)) return false;
   return true;
+}
+
+// V22.9.156 Codex 재검토(P2): 관리자 API 토큰(Authorization: Bearer) 판정 하나 — 관리자 JSON API 의 인증(api/admin-api.js 의 isAdmin)과 위 쿠키 동반 쓰기의
+// 같은 출처 예외가 같은 판정을 쓴다. 설정 값은 앞뒤 빈칸을 떼고 본다(예전에는 인증만 떼어, 설정에 빈칸이 붙어 있으면 같은 토큰이 쿠키와 함께 올 때만 403
+// 이었다). 설정이 비어 있으면 어떤 머리도 맞지 않는다.
+function adminApiBearerMatchesV229156(request, env = {}) {
+  const expected = String(env?.ADMIN_API_TOKEN || "").trim();
+  if (!expected) return false;
+  return constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${expected}`);
 }
 
 function csrfRejectedResponse(url, request = null) {
@@ -4049,7 +4061,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.155-ADMIN-HOME";
+const APP_VERSION = "V22.9.156-ADMIN-SCOPE";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5707,6 +5719,12 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-04", versions: ["V22.9.156"], title: "운영 화면의 가계부 범위 정리", items: [
+    "운영 화면에서 가계부를 고르지 않으면 모든 가계부의 기록을 한꺼번에 읽거나 내보내지 않게 했습니다.",
+    "운영 화면에서 가계부가 둘 이상 실린 요청은 읽거나 바꾸지 않게 했습니다.",
+    "운영 화면의 가계부 상세가 단톡방 연결을 끝까지 세지 못하면 센 수와 함께 그렇다고 알리게 했습니다.",
+    "운영 화면에서 가계부를 고른 뒤 보이는 머리 글을 그 가계부 이름으로 바로잡았습니다.",
+  ] },
   { date: "2026-12-04", versions: ["V22.9.155"], title: "운영 화면의 첫 화면과 기록 관리 고침", items: [
     "운영자가 문의를 처리할 때 여는 운영 화면의 첫 화면을 문의 처리 순서에 맞게 다시 만들었습니다.",
     "운영 화면에서 가계부 기록을 볼 때 가계부를 먼저 고르게 해 다른 가계부 기록을 잘못 고치지 않게 했습니다.",
@@ -15650,6 +15668,18 @@ function isUniqueConstraintError(err) {
   return /(?:Supabase\s+409|\b23505\b|duplicate key|unique constraint)/i.test(safeError(err));
 }
 
+// V22.9.156 Codex 재검토(P2): 저장소 호출(data/supabase-client.js 의 supabase())이 던진 ‘Supabase <상태>: <본문>’ 오류에서 PostgREST 본문의 code
+// (SQLSTATE — DB 함수의 raise exception 은 P0001, uuid 칸의 형 변환 오류는 22P02)와 message 만 꺼낸다. details·hint 는 돌려주지 않는다(기록 원문이 들어갈
+// 수 있다 — 오류를 이름으로 가르는 곳이 그 글자에 속지 않게). 그 꼴이 아니거나 본문이 JSON 객체가 아니면(500자에서 잘린 본문 포함) null.
+function supabaseErrorBodyV229156(err) {
+  const match = /^Supabase (\d{3}): ([\s\S]*)$/.exec(String(err?.message || ""));
+  if (!match) return null;
+  let body = null;
+  try { body = JSON.parse(match[2]); } catch (_) { return null; }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  return { status: Number(match[1]), code: typeof body.code === "string" ? body.code : "", message: typeof body.message === "string" ? body.message : "" };
+}
+
 function isOperationLockRpcUnavailable(err) {
   return /(?:Supabase\s+404|\bPGRST202\b|\b42883\b|schema cache|function\s+.*accountbook_(?:claim|release)_operation.*does not exist|could not find.*accountbook_(?:claim|release)_operation)/i.test(safeError(err));
 }
@@ -16548,6 +16578,11 @@ async function handleAdminPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) {
     const returnTo = safeAdminReturnPath(url?.searchParams?.get("return_to") || "", "/?legacy=1");
     return htmlResponse(renderServerLoginHtml(env, "", returnTo));
+  }
+  // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실리면(가계부 칸 여럿) 어느 가계부도 읽지 않고 그 탭의 가계부 고르기로 돌려보내
+  // 알린다(예전에는 첫 값의 가계부를 그렸다).
+  if (adminHouseholdChoiceV229156(url.searchParams).many) {
+    return redirectResponse(adminLedgerTabHrefV229155(url.searchParams.get("tab"), "", url.searchParams.get("month"), { err: "admin_household_many" }));
   }
   return htmlResponse(await renderServerDashboardHtml(env, url));
 }
@@ -21341,7 +21376,11 @@ async function handleAdminCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   // V22.9.155 Codex 재검토(P2): 주소의 가계부 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거쳐 읽는다.
-  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다 — 서로 다른 값이 둘 이상이면 파일을 만들지 않고(기록을 읽기 전) 기록 관리의 고르기로
+  // 돌려보내 알린다(예전에는 첫 값의 가계부 기록을 내보냈다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_household_many" }));
+  const householdId = householdChoice.id;
   // V22.9.155: 가계부를 고르지 않으면 모든 가계부의 기록을 내보내지 않는다 — 기록 관리의 가계부 고르기로 돌려보내 알린다.
   if (!householdId) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_csv_household_required" }));
   const type = url.searchParams.get("type") || "all";
@@ -22646,7 +22685,9 @@ async function renderServerDashboardHtml(env, url) {
   // 옛 탭이면 그 탭의 가계부 고르기(admin/admin-home-v229155.js). 아래는 늘 주소의 가계부 하나만 그린다.
   // Codex 처음 검토(P2): 주소의 가계부 id 는 한 번만 다듬어(앞뒤 빈칸 빼기, uuid 꼴이면 소문자 — admin-home-v229155.js) 고르기 갈래·읽기·견주기에 같이
   // 쓴다 — 빈칸 하나는 고르기로 가고, 대문자로 적은 uuid 도 그 가계부를 찾는다.
-  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 handleAdminPage 가 먼저
+  // 그 탭의 고르기로 돌려보낸다(여기에 오면 가계부 없음과 같게 고르기·관리 홈). 예전에는 첫 값의 가계부를 그렸다.
+  const householdId = adminHouseholdChoiceV229156(url.searchParams).id;
   if (!householdId) return renderAdminLedgerLandingV229155(env, url);
   const title = escapeHtml(appName(env));
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -22744,12 +22785,15 @@ async function renderServerDashboardHtml(env, url) {
   const transactionsHtml = `<section class="txPageGrid">${manualFormHtml}${transactionManager("기록 관리", "깔끔한 표 형태로 기록을 확인하고 빠르게 수정합니다.", rowsBase, "transactionsSection", true)}</section>`;
   const cleanupHtml = `<section class="layout2"><div class="card"><h3>정리 센터</h3><div class="cleanupGrid"><a class="cleanupBox" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}"><b>${analysis.missingAny}건</b><span>전체 정리 필요</span></a><a class="cleanupBox" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_category", group_by: groupBy }))}"><b>${analysis.missingCategory}건</b><span>카테고리 미분류</span></a><a class="cleanupBox" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_payment", group_by: groupBy }))}"><b>${analysis.missingPayment}건</b><span>결제수단 미입력</span></a></div><p class="muted">정리 센터에서 미입력 데이터를 먼저 잡으면 통계 정확도가 크게 올라갑니다.</p></div><div class="card"><h3>추천 정리 순서</h3><ol class="guideList"><li>미분류부터 카테고리 지정</li><li>지출 건의 결제수단 채우기</li><li>큰 금액 순으로 메모 보정</li><li>월말에 CSV로 백업</li></ol></div></section>${transactionManager("정리 대상 거래", "미분류 또는 결제수단 미입력 거래를 필터링해서 일괄 수정하세요.", rowsBase, "transactionsSection")}`;
   const tabHtml = tab === "guide" ? guideHtml : tab === "import" ? importHtml : tab === "calendar" ? calendarHtml : tab === "analysis" ? analysisHtml : tab === "transactions" ? transactionsHtml : tab === "cleanup" ? cleanupHtml : tab === "partners" ? affiliateHtml : tab === "premium" ? premiumHtml : overviewHtml;
+  // V22.9.156 A: 머리의 작은 글은 ‘관리 · <가계부 이름>’(이름이 비면 고정 머리와 같은 ‘이름 없음’). 이 화면은 늘 가계부 하나를 고른 때만 그려진다(위의 고르기·
+  // ‘찾지 못함’ 갈래) — 예전 글 ‘통합 가계부 · …’ 와 이름이 빈 가계부의 ‘전체 가계부’ 는 모든 가계부를 합쳐 보던 때의 이름이라 사실과 달랐다.
+  const heroHouseholdNameV229156 = String(selectedHousehold?.name || "").trim() || "이름 없음";
 
   return `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title}</title>
 <style>${SERVER_DASHBOARD_CSS}</style>${ADMIN_LEDGER_STYLE_V229155}
 </head><body class="desktopLedger tab-${escapeHtml(tab)}">${renderUnifiedNav(tab === "transactions" ? "records" : tab === "overview" ? "home" : tab, { month, householdId: householdValue, scope: "admin" })}${renderPcSidebar(tab, month, householdValue, selectedHousehold?.name || title)}<main class="wrap">
-<section class="hero"><div class="brand"><div class="logo">💸</div><div><h1>${tab === "transactions" ? "기록 관리" : title}</h1><div class="subtitle">통합 가계부 · ${escapeHtml(selectedHousehold?.name || "전체 가계부")}</div></div></div></section>
+<section class="hero"><div class="brand"><div class="logo">💸</div><div><h1>${tab === "transactions" ? "기록 관리" : title}</h1><div class="subtitle">관리 · ${escapeHtml(heroHouseholdNameV229156)}</div></div></div></section>
 ${msg ? `<div class="ok">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error">${legacyDashboardErrorText(err)}</div>` : ""}
 <section class="card filterCard"><form method="get" action="/" class="calmFilters"><input type="hidden" name="legacy" value="1"/><input type="hidden" name="tab" value="${escapeHtml(tab)}"/><div class="filterTop">${adminLedgerFixedHouseholdV229155(selectedHousehold, tab, url.searchParams.get("month"), roomLinks)}<div class="field"><label>월 선택</label><input type="month" name="month" value="${escapeHtml(month)}"/></div><div class="field"><label>구분</label><select name="type"><option value="all"${type === "all" ? " selected" : ""}>전체</option><option value="expense"${type === "expense" ? " selected" : ""}>지출</option><option value="income"${type === "income" ? " selected" : ""}>수입</option></select></div><div class="field"><label>검색</label><input name="q" value="${escapeHtml(q)}" placeholder="예: 커피, 병원, 카드"/></div><div class="filterActions"><button type="submit">조회</button><a class="btn ghost" href="${escapeHtml(dashboardQuery("", householdValue, { tab }))}">초기화</a></div></div><div class="quickFilters"><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "all", group_by: groupBy }))}">전체 보기</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "expense", group_by: groupBy }))}">지출만</a><a class="chip blue" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, type: "income", group_by: groupBy }))}">수입만</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab, quality: "missing_any", group_by: groupBy }))}">정리 필요</a><a class="chip" href="${escapeHtml(csvHref)}">CSV 다운로드</a></div><details class="filterDetails"><summary>상세 조건 열기</summary><div class="filterMore"><div class="field"><label>날짜</label><input type="date" name="date" value="${escapeHtml(date)}"/></div><div class="field"><label>분류</label><select name="category"><option value="">분류 전체</option><option value="__missing"${categoryFilter === "__missing" ? " selected" : ""}>미분류만</option>${categoryOptions.map((c) => `<option value="${escapeHtml(c)}"${categoryFilter === c ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div><div class="field"><label>결제수단</label><select name="payment_method"><option value="">수단 전체</option><option value="__missing"${paymentFilter === "__missing" ? " selected" : ""}>수단 미입력만</option>${paymentOptions.map((p) => `<option value="${escapeHtml(p)}"${paymentFilter === p ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select></div><div class="field"><label>정리 상태</label><select name="quality">${renderQualityOptions(quality)}</select></div><div class="field"><label>묶어 보기</label><select name="group_by">${renderGroupOptions(groupBy)}</select></div><div class="filterActions"><button type="submit">적용</button></div></div></details></form>${selectedHousehold ? `<div class="quick"><a class="chip blue" href="/households?household_id=${escapeHtml(selectedHousehold.id)}">가계부·참여자 관리</a><a class="chip hot" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "analysis", type: "expense", group_by: "category" }))}">분석 확장</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "calendar", group_by: groupBy }))}">캘린더</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "partners", group_by: groupBy }))}">생활비 팁</a><a class="chip" href="${escapeHtml(dashboardQuery(month, householdValue, { tab: "premium", group_by: groupBy }))}">고급 분석</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">초대코드는 보안상 이 화면에 표시하지 않습니다. <b>가계부·참여자 관리</b>에서 필요한 때만 확인하세요.</p>` : `<div class="quick"><span class="chip blue">전체 가계부 보기</span><a class="chip hot" href="${escapeHtml(dashboardQuery(month, "", { tab: "cleanup", quality: "missing_any", group_by: groupBy }))}">정리 필요 ${analysis.missingAny}건</a><a class="chip" href="${escapeHtml(dashboardQuery(month, "", { tab: "transactions", group_by: groupBy }))}">기록 관리</a><a class="chip" href="/ledger?all=1">기록 전체</a><a class="chip" href="/households">가계부·참여자</a><a class="chip" href="/my">카카오 사용자 웹</a></div><p class="muted">현재 모든 가계부의 기록을 합쳐 보고 있습니다. 새 기록은 가계부를 하나 고른 뒤 입력하세요.</p>`}</section>
 <section class="portalQuick">
@@ -23065,8 +23109,8 @@ const ADMIN_FULL_BACKUP_ROW_LIMIT = 15000;
 // (2) 모든 가계부 백업은 가계부마다 읽기가 7번(별명·참여자·예산·정기·분류 표·분류 설정·적립) 늘어 공통 읽기 3번과 합쳐 가계부 7개부터 요청
 // 한도(50회)를 넘는다 — 읽다가 503 으로 끝나지 않게 가계부 5개까지만 받고, 그보다 많으면 읽기 전에 알린다. 전체 기간을 가계부마다 받는 단추와
 // 거래가 15,000건을 넘는 가계부를 해마다 나눠 받는 연도별 단추(year=)를 백업센터에 둔다.
+// V22.9.156 C: (2)의 ‘모든 가계부’ 백업은 없앴다 — 가계부를 고르지 않은 내보내기는 백업 화면의 가계부 고르기로 간다(가계부 5곳 상한도 함께 뺐다).
 const ADMIN_BACKUP_FILE_MAX_CHARS = 8 * 1024 * 1024;
-const ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX = 5;
 const ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS = 40;
 
 async function fetchAllBudgetsForBackup(env, householdId) {
@@ -23082,20 +23126,11 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   // V22.9.131 (Codex 점검 2026-11-19 3번): 고른 가계부는 id 로 바로 읽는다. 예전에는 전체 목록(읽기 한 번, 서버가 한 번에 주는 줄 수까지)에서 찾아서,
   // 지워진 가계부의 옛 링크는 가계부 0개·거래 0건인 파일이 정상으로 내려갔고, 목록 범위 밖의 가계부는 거래만 담기고 참여자·예산·정기·분류·적립이 빠졌다.
   // 못 찾으면 파일을 만들지 않는다(backup_household_not_found). 거래가 0건인 가계부는 가계부 1개·거래 0건인 정상 파일이라 둘이 구분된다.
-  let selectedHouseholds;
-  if (householdId) {
-    selectedHouseholds = safeArray(await fetchRowsByPlainIds(env, "households", [householdId], "id,name,invite_code,created_at")).filter((h) => String(h?.id || "") === householdId);
-    if (!selectedHouseholds.length) throw Object.assign(new Error("백업할 가계부를 찾지 못했습니다."), { code: "backup_household_not_found" });
-  } else {
-    // V22.9.154 Codex 처음 검토 P2: ‘모든 가계부’ 는 오래된 순 한도+1 곳만 읽는다. 한도를 넘으면 정확한 수(HEAD count)로 알린다 — 예전에는 고르기 목록
-    // (맨 처음 + 최근 200곳)의 길이를 가계부 수로 알렸다(가계부 2,000곳이면 ‘201개’). 한도 안이면 읽은 것이 모든 가계부다(예전과 같은 차례).
-    selectedHouseholds = safeArray(await supabase(env, `/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.asc,id.asc&limit=${ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX + 1}`, { method: "GET" }));
-    if (selectedHouseholds.length > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX) {
-      const count = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
-      const shown = Number.isFinite(count) ? count : selectedHouseholds.length;
-      throw Object.assign(new Error(`가계부 ${Number.isFinite(count) ? `${count}개` : `${shown}개 이상`}를 한 번에 백업할 수 없습니다.`), { code: "too_many_households", count: shown, countExact: Number.isFinite(count), limit: ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX });
-    }
-  }
+  // V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 ‘모든 가계부’ 한 달 백업(V22.9.76 E-16 — 가계부 5곳까지)은 만들지 않는다. 내보내기 주소는 가계부
+  // 없는 요청을 백업 화면의 가계부 고르기로 돌려보내고(handleAdminExportJson), 여기서도 가계부 없이 부르면 아무것도 읽지 않고 멈춘다.
+  if (!householdId) throw Object.assign(new Error("백업할 가계부를 고르지 않았습니다."), { code: "backup_household_required" });
+  const selectedHouseholds = safeArray(await fetchRowsByPlainIds(env, "households", [householdId], "id,name,invite_code,created_at")).filter((h) => String(h?.id || "") === householdId);
+  if (!selectedHouseholds.length) throw Object.assign(new Error("백업할 가계부를 찾지 못했습니다."), { code: "backup_household_not_found" });
   const yearOnly = allMonths && /^20\d{2}$/.test(String(year || "")) ? String(year) : "";
   const membersByHousehold = Object.create(null);
   const budgetsByHousehold = Object.create(null);
@@ -23200,9 +23235,16 @@ function adminBackupTooLargeMessageV229153({ householdId = "", range = "month", 
 async function handleAdminExportJson(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const householdId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 요청(한 달·전체 기간·연도별 모두)은 모든 가계부를 내보내지 않고 백업 화면의 가계부 고르기로
+  // 돌려보낸다(V22.9.155 의 /admin/csv·가져오기 이력 CSV 와 같은 꼴 — 고르기 위에 까닭을 알린다). 예전에는 가계부 5곳까지 모든 가계부의 한 달을 담았고
+  // (화면 단추는 V22.9.155 부터 없음), 전체 기간은 400 이었다. 가계부 하나의 백업은 그대로다.
+  // Codex 처음 검토(P1·P2): 가계부 칸은 모두 모아 다듬는다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 파일을 만들지 않고(가계부·자료를
+  // 읽기 전) 고르기로, uuid 는 소문자로 맞춰 대문자로 적은 주소도 그 가계부의 파일이다(예전에는 첫 값의 가계부 파일, 대문자면 404).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminChooserHrefV229155("backup", "", url.searchParams.get("month"), { err: "admin_household_many" }));
+  const householdId = householdChoice.id;
+  if (!householdId) return redirectResponse(adminChooserHrefV229155("backup", "", url.searchParams.get("month"), { err: "admin_backup_household_required" }));
   const range = url.searchParams.get("range") === "all" ? "all" : "month";
-  if (range === "all" && !householdId) return jsonResponse({ ok: false, error: "household_required", message: "전체 기간 백업은 가계부를 하나 골라야 만들 수 있습니다." }, 400);
   const yearParam = String(url.searchParams.get("year") || "").trim();
   if (yearParam && (range !== "all" || !/^20\d{2}$/.test(yearParam))) return jsonResponse({ ok: false, error: "invalid_year", message: "연도별 백업은 전체 기간 백업에서 2000년대 연도(예: 2026) 하나만 받을 수 있습니다." }, 400);
   let payload;
@@ -23216,7 +23258,6 @@ async function handleAdminExportJson(request, env, url) {
     // V22.9.131: 대상이 없으면 빈 파일 대신 404, 만드는 동안 거래가 바뀌어 겹치거나 빠질 뻔했으면(다시 읽어도 맞지 않음) 409 다.
     if (err?.code === "backup_household_not_found") return jsonResponse({ ok: false, error: "backup_household_not_found", message: "백업할 가계부를 찾지 못해 파일을 만들지 않았습니다. 삭제됐거나 예전에 저장한 주소일 수 있습니다. 백업센터에서 가계부를 다시 골라 주세요." }, 404);
     if (isRowsChangedDuringReadError(err)) return jsonResponse({ ok: false, error: "backup_rows_changed", message: "백업을 만드는 동안 거래가 바뀌어 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 409);
-    if (err?.code === "too_many_households") return jsonResponse({ ok: false, error: "backup_too_many_households", households: err.count, limit: err.limit, message: `가계부가 ${numberWithCommas(err.count)}개${err.countExact === false ? " 이상" : ""}라 요청 한도 때문에 한 번에 담지 못했습니다(${numberWithCommas(err.limit)}개까지). 백업센터의 ‘가계부별 전체 기간 백업’에서 가계부마다 받아 주세요.` }, 413);
     return jsonResponse({ ok: false, error: "backup_read_failed", message: "백업에 넣을 자료 일부를 읽지 못해 파일을 만들지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 503);
   }
   // 전체 기간 백업은 들여쓰기 없이 만든다(같은 내용에서 약 22% 작고 만드는 시간이 짧다). 복구 단계가 받는 8MB 를 넘는 파일은 만들지 않는다.
@@ -23232,8 +23273,12 @@ async function handleAdminExportJson(request, env, url) {
 // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않고 연 파일 화면(백업·가져오기 이력·복구 — target)은 예전에 가장 먼저 만든 가계부를 골라 그렸다.
 // 이제 그 화면의 가계부 고르기(관리 틀)를 그린다. 주소에 적힌 가계부가 없으면 예전처럼 ‘다시 선택’ 화면이다.
 // Codex 재검토(P2): 주소의 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자 — adminLedgerHouseholdParamV229155)를 거쳐 읽고 견준다.
+// V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 어느 가계부도 그리지 않고
+// 그 화면의 가계부 고르기로 돌려보내 알린다(예전에는 첫 값의 가계부를 그렸다).
 async function selectAdminFileHousehold(env, url, month, target = "backup") {
-  const requested = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return { response: redirectResponse(adminChooserHrefV229155(target, "", url.searchParams.get("month"), { err: "admin_household_many" })) };
+  const requested = householdChoice.id;
   if (!requested) return { response: htmlResponse(await renderAdminLedgerChooserV229155(env, url, target)) };
   const households = await fetchAdminHouseholds(env, [requested]);
   const selected = households.find((row) => row.id === requested);
@@ -23263,15 +23308,18 @@ async function handleBackupCenterPage(request, env, url) {
   const qs = backupScopeParams(month, hid);
   const allQs = backupScopeParams(month, "");
   const fullQs = `${qs}&range=all`;
-  // V22.9.79 감사 E-16: 연도별 단추(거래 15,000건 넘는 가계부), 가계부별 전체 기간 단추, 모든 가계부 한 달 단추(가계부 5개까지).
+  // V22.9.79 감사 E-16: 연도별 단추(거래 15,000건 넘는 가계부), 가계부별 전체 기간 단추. V22.9.156 C: ‘모든 가계부 한 달’ 단추와 그 안내는 뺐다(그 주소는
+  // 가계부를 고르지 않으면 백업 화면의 가계부 고르기로 돌려보낸다 — handleAdminExportJson).
   const thisYear = Number(currentMonthKst().slice(0, 4));
   const yearLinks = hid ? [0, 1, 2, 3, 4].map((back) => `<a class="btn light" href="/admin/export/json?${escapeHtml(fullQs)}&amp;year=${thisYear - back}">${thisYear - back}년만</a>`).join("") : "";
   const householdLinks = households.slice(0, ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS).map((h) => `<a class="btn light" href="/admin/export/json?${escapeHtml(backupScopeParams(month, h.id))}&amp;range=all">${escapeHtml(h.name || "가계부")}</a>`).join("");
   // V22.9.154 Codex 처음 검토 P2: 가계부 수는 고르기 목록(맨 처음 + 최근 200곳)의 길이가 아니라 정확한 수로 본다. 셀 수 없으면 목록 길이(‘이상’).
-  const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
+  // V22.9.156: 그 수는 ‘처음 40개만 보여 줍니다’ 안내에만 쓰므로 가계부가 그보다 많을 때만 센다(‘모든 가계부’ 단추를 둘지 가르던 쓰임이 없어졌다).
+  const householdTotal = households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1") : NaN;
   const householdCountText = Number.isFinite(householdTotal) ? `${numberWithCommas(householdTotal)}개` : `${numberWithCommas(households.length)}개 이상`;
-  const manyHouseholds = (Number.isFinite(householdTotal) ? householdTotal : households.length) > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX;
-  const allButton = manyHouseholds ? "" : `<a class="btn" href="/admin/export/json?${escapeHtml(allQs)}">모든 가계부 ${escapeHtml(month)}만 백업</a>`;
+  // Codex 처음 검토(P2): 위 선택 칸은 맨 처음·최근 200곳·지금 가계부만 담아 가계부가 아주 많으면 고를 수 없는 가계부가 생긴다 — 다른 가계부는 찾기가
+  // 되는 백업 화면의 가계부 고르기(/backup, 가계부 없이)로 안내한다. 연도 안내도 단추가 주는 해(올해부터 다섯 해)와 그보다 오래된 해를 받는 길을 적는다.
+  const chooserHref = adminChooserHrefV229155("backup", "", month);
   const cards = [
     ["거래 기록", `${numberWithCommas(rows.length)}건`, "현재 선택한 월의 수입·지출 데이터"],
     ["참여자", `${numberWithCommas(members.length)}명`, "가계부 구성원 정보"],
@@ -23281,7 +23329,7 @@ async function handleBackupCenterPage(request, env, url) {
   ].map(([label, value, desc]) => `<div class="metric"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b><small>${escapeHtml(desc)}</small></div>`).join("");
   // V22.9.126 FC-26: 복구 단계 요청 본문은 라우터가 64KB 에서 자른다. 15,000건 안내만 있어 큰 백업을 올리면 오류가 났으니 복구에 올릴 크기를 함께 적는다.
   // 3·4단계 단추는 가계부를 싣지 않아 선택 칸이 ‘백업 파일의 가계부’ 로 열린다(2차 검토: 지금 보던 가계부가 미리 골라져 다른 가계부 백업이 한 번 멈췄다).
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업센터</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metric span,.metric small{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin:6px 0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.actions{display:flex;gap:8px;flex-wrap:wrap}.stepActions{margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.green{background:#059669}.btn.light{background:#eff6ff;color:#1e3a8a}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업센터</h1><p>새 기능을 추가하기 전, 현재 가계부 데이터를 안전하게 내려받아 보관합니다. PC 로컬 저장 구조가 아니라 Supabase 클라우드 데이터를 export합니다.</p><form class="filters" method="get" action="/backup"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">백업 기준 변경</button></form></section><section class="grid">${cards}</section><section class="card"><h2>내보내기</h2><p class="warn">JSON 백업은 거래 기록, 예산, 고정항목, 사용자 분류, 참여자 정보를 함께 담습니다. CSV는 거래 목록 확인/엑셀 검토용입니다. 전체 기간 백업은 선택한 가계부의 모든 달(거래 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건까지)을 보관용으로, ‘${escapeHtml(month)}만’ 단추는 그 달만 담습니다. 거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘는 가계부는 아래 연도별 단추로 해마다 받으세요. 아래 복구 단계(2~6)에 올릴 수 있는 파일은 약 64KB까지라, 한 달 백업으로 거래 150건 안팎입니다. 복구할 때는 그 달만 담은 백업을 올리고, 그보다 큰 파일은 보관용으로 두세요. ‘모든 가계부’ 백업은 요청 한도 때문에 가계부 ${ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX}개까지·한 달 치만 만들 수 있어, 모든 가계부의 전체 기간은 아래 ‘가계부별 전체 기간 백업’에서 가계부마다 받으세요.${manyHouseholds ? ` 지금은 가계부가 ${householdCountText}라 ‘모든 가계부’ 단추를 두지 않았습니다.` : ""}</p><div class="actions"><a class="btn green" href="/admin/export/json?${escapeHtml(fullQs)}">1. 현재 가계부 전체 기간 백업</a><a class="btn light" href="/admin/export/json?${escapeHtml(qs)}">현재 가계부 ${escapeHtml(month)}만 백업</a><a class="btn light" href="/admin/csv?${escapeHtml(qs)}">거래내역 엑셀용 CSV(${escapeHtml(month)})</a>${allButton}</div>${yearLinks ? `<h3>현재 가계부 연도별 전체 기간 백업</h3><div class="actions">${yearLinks}</div>` : ""}${householdLinks ? `<h3>가계부별 전체 기간 백업</h3><div class="actions">${householdLinks}</div>${households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? `<p class="muted">가계부가 ${householdCountText}라 처음 ${ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS}개만 보여 줍니다. 나머지는 위 선택 칸에서 가계부를 골라 ‘백업 기준 변경’ 뒤 받으세요.</p>` : ""}` : ""}<div class="actions stepActions"><a class="btn light" href="/backup/preview">2. 백업 파일 확인</a><a class="btn light" href="/backup/compare?${escapeHtml(allQs)}">3. 중복/충돌 확인</a><a class="btn light" href="/backup/select?${escapeHtml(allQs)}">4. 복구할 항목 고르기</a><a class="btn light" href="/backup/final-check?${escapeHtml(qs)}">5. 복구 전 최종 확인</a><a class="btn light" href="/backup/apply?${escapeHtml(qs)}">6. 선택 항목 복구 실행</a><a class="btn light" href="/backup/import-history?${escapeHtml(qs)}">복구 이력 보기</a><a class="btn light" href="/backup/rollback-candidates?${escapeHtml(qs)}">되돌릴 항목 고르기</a><a class="btn light" href="/backup/rollback-final-check?${escapeHtml(qs)}">되돌리기 전 최종 확인</a></div></section><section class="card"><h2>운영 안전 원칙</h2><ul><li>복구와 되돌리기는 단계별 확인 후 진행합니다. 실제 적용 전에는 반드시 현재 데이터를 먼저 백업하세요.</li><li>백업 파일에는 민감한 가계부 데이터가 포함되므로 외부 공유를 피하세요.</li><li>큰 구조 변경 전에는 이 화면에서 JSON 백업을 먼저 내려받으세요.</li></ul></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업센터</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metric span,.metric small{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin:6px 0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.actions{display:flex;gap:8px;flex-wrap:wrap}.stepActions{margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.green{background:#059669}.btn.light{background:#eff6ff;color:#1e3a8a}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업센터</h1><p>새 기능을 추가하기 전, 현재 가계부 데이터를 안전하게 내려받아 보관합니다. PC 로컬 저장 구조가 아니라 Supabase 클라우드 데이터를 export합니다.</p><form class="filters" method="get" action="/backup"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">백업 기준 변경</button></form></section><section class="grid">${cards}</section><section class="card"><h2>내보내기</h2><p class="warn">JSON 백업은 거래 기록, 예산, 고정항목, 사용자 분류, 참여자 정보를 함께 담습니다. CSV는 거래 목록 확인/엑셀 검토용입니다. 전체 기간 백업은 선택한 가계부의 모든 달(거래 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건까지)을 보관용으로, ‘${escapeHtml(month)}만’ 단추는 그 달만 담습니다. 거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘는 가계부는 아래 연도별 단추(${thisYear - 4}~${thisYear}년)로 해마다 받고, 그보다 오래된 해는 위에서 달을 골라 ‘백업 기준 변경’ 뒤 그 달만 받으세요. 아래 복구 단계(2~6)에 올릴 수 있는 파일은 약 64KB까지라, 한 달 백업으로 거래 150건 안팎입니다. 복구할 때는 그 달만 담은 백업을 올리고, 그보다 큰 파일은 보관용으로 두세요. 백업 파일은 가계부마다 따로 만듭니다. 다른 가계부는 <a href="${escapeHtml(chooserHref)}">가계부 고르기</a>에서 주소·가계부 id·회원 번호·이름으로 찾아 고르거나, 아래 ‘가계부별 전체 기간 백업’ 에 단추가 있으면 거기서 받으세요.</p><div class="actions"><a class="btn green" href="/admin/export/json?${escapeHtml(fullQs)}">1. 현재 가계부 전체 기간 백업</a><a class="btn light" href="/admin/export/json?${escapeHtml(qs)}">현재 가계부 ${escapeHtml(month)}만 백업</a><a class="btn light" href="/admin/csv?${escapeHtml(qs)}">거래내역 엑셀용 CSV(${escapeHtml(month)})</a></div>${yearLinks ? `<h3>현재 가계부 연도별 전체 기간 백업</h3><div class="actions">${yearLinks}</div>` : ""}${householdLinks ? `<h3>가계부별 전체 기간 백업</h3><div class="actions">${householdLinks}</div>${households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? `<p class="muted">가계부가 ${householdCountText}라 처음 ${ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS}개만 보여 줍니다. 나머지 가계부는 <a href="${escapeHtml(chooserHref)}">가계부 고르기</a>에서 찾아 고른 뒤 받으세요.</p>` : ""}` : ""}<div class="actions stepActions"><a class="btn light" href="/backup/preview">2. 백업 파일 확인</a><a class="btn light" href="/backup/compare?${escapeHtml(allQs)}">3. 중복/충돌 확인</a><a class="btn light" href="/backup/select?${escapeHtml(allQs)}">4. 복구할 항목 고르기</a><a class="btn light" href="/backup/final-check?${escapeHtml(qs)}">5. 복구 전 최종 확인</a><a class="btn light" href="/backup/apply?${escapeHtml(qs)}">6. 선택 항목 복구 실행</a><a class="btn light" href="/backup/import-history?${escapeHtml(qs)}">복구 이력 보기</a><a class="btn light" href="/backup/rollback-candidates?${escapeHtml(qs)}">되돌릴 항목 고르기</a><a class="btn light" href="/backup/rollback-final-check?${escapeHtml(qs)}">되돌리기 전 최종 확인</a></div></section><section class="card"><h2>운영 안전 원칙</h2><ul><li>복구와 되돌리기는 단계별 확인 후 진행합니다. 실제 적용 전에는 반드시 현재 데이터를 먼저 백업하세요.</li><li>백업 파일에는 민감한 가계부 데이터가 포함되므로 외부 공유를 피하세요.</li><li>큰 구조 변경 전에는 이 화면에서 JSON 백업을 먼저 내려받으세요.</li></ul></section></main></body></html>`);
 }
 
 function safeArray(value) {
@@ -23592,10 +23640,14 @@ async function handleBackupComparePage(request, env, url) {
 
 async function handleBackupComparePost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCompareHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCompareHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -23610,7 +23662,7 @@ async function handleBackupComparePost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -23625,6 +23677,17 @@ async function handleBackupComparePost(request, env) {
     rememberOpsEvent({ kind: "backup_compare_failed", severity: "warn", path: "/backup/compare", method: "POST", detail: safeError(err) });
     return htmlResponse(renderBackupCompareHtml({ households, error: "백업 비교를 완료하지 못했습니다. 파일 구조와 선택한 가계부를 확인해 주세요." }), 400);
   }
+}
+// V22.9.156 Codex 재검토(P1): 백업 복구 단계(비교·후보 고르기·최종 확인·적용 — POST)의 폼을 먼저 읽고 가계부 칸(주소의 household_id + 폼의 household_id 모두)을
+// 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다. 서로 다른 값이 둘 이상이면 many — 부르는 곳은 가계부 목록·백업(계획) 파일·DB 를 읽거나 쓰기 전에
+// 400 으로 멈춘다(그 뒤의 파일 가계부 대조는 예전 그대로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 비교·복구했다(적용 단계는
+// 계획 파일의 가계부가 첫 값과 같으면 저장했다). 폼을 읽지 못하면 error 를 돌려준다(부르는 곳이 예전과 같은 실패 길로 던진다).
+const BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 파일 내용은 보지 않았고 아무 행도 저장하지 않았습니다. 화면을 새로고침한 뒤 가계부를 하나만 골라 주세요.";
+async function backupRestoreFormV229156(request) {
+  let form = null;
+  try { form = await request.formData(); } catch (err) { return { form: null, error: err, householdId: "", many: false, month: currentMonthKst() }; }
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  return { form, error: null, householdId: choice.id, many: choice.many, month: validMonth(form.get("month")) || currentMonthKst() };
 }
 
 function renderImportCandidateRows(rows = []) {
@@ -23673,10 +23736,14 @@ async function handleBackupCandidateSelectPage(request, env, url) {
 
 async function handleBackupCandidateSelectPost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCandidateSelectHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCandidateSelectHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -23690,7 +23757,7 @@ async function handleBackupCandidateSelectPost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -23883,13 +23950,17 @@ async function handleImportFinalCheckPage(request, env, url) {
 async function handleImportFinalCheckPost(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return htmlResponse("복구 모드에서는 가져오기 저장을 시작하지 않습니다. 원본과 기존 미리보기를 보관해 주세요.", 503);
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderImportFinalCheckHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
-    const householdId = String(form.get("household_id") || "").trim();
+    const householdId = restoreForm.householdId;
     households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
@@ -23974,15 +24045,19 @@ async function handleImportApplyPage(request, env, url) {
 async function handleImportApplyPost(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return htmlResponse("복구 모드에서는 가져오기를 저장하지 않습니다. 원본과 기존 미리보기를 보관해 주세요.", 503);
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderImportApplyHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   let month = currentMonthKst();
   let householdId = "";
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const password = String(form.get("admin_password") || "").trim();
     month = validMonth(form.get("month")) || currentMonthKst();
-    householdId = String(form.get("household_id") || "").trim();
+    householdId = restoreForm.householdId;
     households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     const confirmText = String(form.get("confirm_text") || "").trim();
     if (!householdId) {
@@ -24202,7 +24277,10 @@ async function handleImportHistoryCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   // Codex 재검토(P2): 주소의 가계부 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거쳐 읽는다.
-  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다 — 서로 다른 값이 둘 이상이면 파일을 만들지 않고(이력을 읽기 전) 이 화면의 고르기로.
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_household_many" }));
+  const householdId = householdChoice.id;
   // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않은 가져오기 이력 CSV 는 모든 가계부의 가져온 기록을 내보냈다 — 기록 CSV(/admin/csv)처럼 막고 그 화면의 고르기로.
   if (!householdId) return redirectResponse(adminChooserHrefV229155("import-history", "", month, { err: "admin_import_csv_household_required" }));
   let rows;
@@ -25557,7 +25635,7 @@ function householdPresenceTextV229154(state, total, households = [], emptyText =
 
 function renderDiagnosticsHtml({ envStatus, checks, households, householdsReadOk = true }) {
   const row = (name, ok, detail) => `<tr><td>${escapeHtml(name)}</td><td><span class="${ok ? "okb" : "badb"}">${ok ? "정상" : "확인필요"}</span></td><td>${escapeHtml(detail || "")}</td></tr>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>진단 · 가계부</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{width:100%;max-width:1100px;margin:0 auto;padding:18px}.top{display:flex;justify-content:space-between;gap:10px;align-items:center}.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;border-radius:12px;background:#111827;color:#fff!important;text-decoration:none;font-weight:900;padding:0 12px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:14px 0;box-shadow:0 8px 24px rgba(15,23,42,.055)}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:14px}.okb,.badb{border-radius:999px;padding:5px 9px;font-weight:900;font-size:12px}.okb{background:#dcfce7;color:#166534}.badb{background:#fee2e2;color:#991b1b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.link{display:block;border:1px solid #e5e7eb;border-radius:16px;padding:13px;text-decoration:none;color:#111827;background:#f8fafc;font-weight:900}</style></head><body>${renderUnifiedNav("diagnostics")}<main class="wrap"><div class="top"><div><h1>시스템진단</h1><p>운영 서버와 Supabase 연결 상태를 화면에서 확인합니다. 민감한 키 값은 표시하지 않습니다.</p></div><a class="btn" href="/?legacy=1">관리자 홈</a></div><section class="card"><h2>환경변수</h2><table><tbody>${envStatus.map(([k, ok]) => row(k, ok, ok ? "설정됨" : "미설정")).join("")}</tbody></table></section><section class="card"><h2>DB/기능 테이블</h2><table><tbody>${checks.map((c) => row(c[0], c[1], c[2])).join("")}</tbody></table><p>확인필요 항목이 보이면 운영센터에서 상태를 확인한 뒤 관리자에게 점검을 요청하세요.</p></section><section class="card"><h2>주요 화면 바로가기</h2><div class="grid"><a class="link" href="/app">모바일 앱</a><a class="link" href="/?legacy=1">관리자 홈</a><a class="link" href="/?legacy=1&tab=import">파일 업로드</a><a class="link" href="/households">가계부·참여자</a><a class="link" href="/categories">분류 설정</a><a class="link" href="/budgets">예산 관리</a><a class="link" href="/smart-tools">스마트 도구</a><a class="link" href="/payment-methods">결제수단</a><a class="link" href="/final-release">최종 배포판</a><a class="link" href="/feature-map">기능맵</a><a class="link" href="/deploy-runbook">배포 런북</a><a class="link" href="/kakao-recent">카카오 저장 확인</a><a class="link" href="/ledger">기록 관리</a><a class="link" href="/ops-audit">배포운영 점검</a><a class="link" href="/health">Health</a></div></section><section class="card"><h2>가계부 목록</h2><table><tbody>${households.map((h) => `<tr><td>${escapeHtml(h.name || "")}</td><td>${escapeHtml(h.id || "")}</td></tr>`).join("") || (householdsReadOk ? `<tr><td colspan="2">가계부가 없습니다. /households에서 생성하세요.</td></tr>` : `<tr><td colspan="2">가계부 목록을 읽지 못했습니다(확인 불가). 잠시 뒤 다시 열어 주세요.</td></tr>`)}</tbody></table></section></main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>진단 · 가계부</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{width:100%;max-width:1100px;margin:0 auto;padding:18px}.top{display:flex;justify-content:space-between;gap:10px;align-items:center}.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;border-radius:12px;background:#111827;color:#fff!important;text-decoration:none;font-weight:900;padding:0 12px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:14px 0;box-shadow:0 8px 24px rgba(15,23,42,.055)}table{width:100%;border-collapse:collapse;background:#fff}td,th{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;font-size:14px}.okb,.badb{border-radius:999px;padding:5px 9px;font-weight:900;font-size:12px}.okb{background:#dcfce7;color:#166534}.badb{background:#fee2e2;color:#991b1b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.link{display:block;border:1px solid #e5e7eb;border-radius:16px;padding:13px;text-decoration:none;color:#111827;background:#f8fafc;font-weight:900}</style></head><body>${renderUnifiedNav("diagnostics")}<main class="wrap"><div class="top"><div><h1>시스템진단</h1><p>운영 서버와 Supabase 연결 상태를 화면에서 확인합니다. 민감한 키 값은 표시하지 않습니다.</p></div><a class="btn" href="/?legacy=1">관리자 홈</a></div><section class="card"><h2>환경변수</h2><table><tbody>${envStatus.map(([k, ok]) => row(k, ok, ok ? "설정됨" : "미설정")).join("")}</tbody></table></section><section class="card"><h2>DB/기능 테이블</h2><table><tbody>${checks.map((c) => row(c[0], c[1], c[2])).join("")}</tbody></table><p>확인필요 항목이 보이면 운영센터에서 상태를 확인한 뒤 관리자에게 점검을 요청하세요.</p></section><section class="card"><h2>주요 화면 바로가기</h2><div class="grid"><a class="link" href="/app">모바일 앱</a><a class="link" href="/?legacy=1">관리자 홈</a><a class="link" href="/?legacy=1&tab=import">파일 업로드</a><a class="link" href="/households">가계부·참여자</a><a class="link" href="/categories">분류 설정</a><a class="link" href="/budgets">예산 관리</a><a class="link" href="/smart-tools">스마트 도구</a><a class="link" href="/payment-methods">결제수단</a><a class="link" href="/final-release">최종 배포판</a><a class="link" href="/feature-map">기능맵</a><a class="link" href="/deploy-runbook">배포 런북</a><a class="link" href="/kakao-recent">카카오 저장 확인(가계부별)</a><a class="link" href="/ledger">기록 관리</a><a class="link" href="/ops-audit">배포운영 점검</a><a class="link" href="/health">Health</a></div></section><section class="card"><h2>가계부 목록</h2><table><tbody>${households.map((h) => `<tr><td>${escapeHtml(h.name || "")}</td><td>${escapeHtml(h.id || "")}</td></tr>`).join("") || (householdsReadOk ? `<tr><td colspan="2">가계부가 없습니다. /households에서 생성하세요.</td></tr>` : `<tr><td colspan="2">가계부 목록을 읽지 못했습니다(확인 불가). 잠시 뒤 다시 열어 주세요.</td></tr>`)}</tbody></table></section></main></body></html>`;
 }
 
 function userHouseholdRoleLabel(role = "") {
@@ -68088,15 +68166,46 @@ async function kakaoRowsByIds(env, householdId, ids = []) {
   return rows;
 }
 
+// V22.9.156 Codex 처음 검토(P1): 카카오 저장 확인(/kakao-recent, 관리자)은 예전에 가계부 조건 없이 모든 가계부의 최근 카카오 기록(금액·메모·원문·가계부
+// id)을 한 표에 보였고 주소의 household_id 도 읽지 않았다. 이제 V22.9.155 관리 화면 규칙대로 가계부를 먼저 고른다 — 가계부 없이 열면 그 화면의
+// 가계부 고르기(찾기·최근 가계부, 기록 읽기 없음), 서로 다른 가계부가 둘 이상이면 고르기로 돌려보내 알리고, 없는 가계부면 ‘찾지 못함’ 안내와 함께
+// 고르기로. 가계부를 고르면 그 가계부의 기록만 읽는다(DB 조건 household_id=eq.). 예전의 ‘기록 전체 보기’(/ledger?all=1 — V22.9.155 부터 기록 관리의
+// 가계부 고르기) 대신 그 가계부의 기록 관리·다른 가계부 링크를 둔다.
 async function handleKakaoRecentDebug(request, env, url) {
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminChooserHrefV229155("kakao-recent", "", "", { err: "admin_household_many" }));
+  if (!householdChoice.id) return htmlResponse(await renderAdminLedgerChooserV229155(env, url, "kakao-recent"));
+  const hid = householdChoice.id;
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
-  const params = new URLSearchParams();
-  params.set("select", "id,household_id,user_id,type,amount,category,memo,payment_method,transaction_date,source,source_user_key,raw_text,created_at");
-  params.set("source", "eq.kakao_skill");
-  params.set("order", "created_at.desc");
-  params.set("limit", String(limit));
-  const rows = await supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" }) || [];
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>Kakao Recent</title><style>body{font-family:system-ui,sans-serif;background:#f6f7f9;margin:0;padding:20px}table{width:100%;border-collapse:collapse;background:#fff}th,td{border:1px solid #ddd;padding:8px;font-size:13px}th{background:#f1f5f9}code{font-size:12px}</style></head><body><h2>최근 카카오 저장 내역</h2><p>최근 ${rows.length}건 · <a href="/ledger?all=1">기록 전체 보기</a></p><table><thead><tr><th>created</th><th>date</th><th>type</th><th>amount</th><th>category</th><th>memo</th><th>household</th><th>user key(마스킹)</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.created_at || "")}</td><td>${escapeHtml(r.transaction_date || "")}</td><td>${escapeHtml(r.type || "")}</td><td>${numberWithCommas(r.amount)}</td><td>${escapeHtml(r.category || "")}</td><td>${escapeHtml(r.memo || r.raw_text || "")}</td><td><code>${escapeHtml(r.household_id || "")}</code></td><td><code>${escapeHtml(maskKey(r.source_user_key || ""))}</code></td></tr>`).join("")}</tbody></table></body></html>`);
+  let household = null;
+  let rows;
+  try {
+    // Codex 재검토(P2): 운영 가계부 id 칸은 uuid 라 uuid 꼴이 아닌 값은 DB 가 형 변환 오류(22P02)로 거절한다 — 그 오류는 저장소 장애(503·운영 사건)가
+    // 아니라 ‘찾지 못함’ 이다(예전에는 503 과 kakao_recent_read_failed 경고). 글자 id 로 찾는 길(메모리 픽스처·옛 꼴)은 그대로 두고, 다른 읽기 오류는 예전처럼 503.
+    const found = /^[A-Za-z0-9_-]{1,160}$/.test(hid)
+      ? await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" }).catch((err) => {
+        if (supabaseErrorBodyV229156(err)?.code === "22P02") return [];
+        throw err;
+      })
+      : [];
+    if (!Array.isArray(found)) throw new Error("kakao_recent_household_invalid");
+    household = found[0] || null;
+    if (!household) return redirectResponse(adminChooserHrefV229155("kakao-recent", "", "", { err: "admin_household_not_found" }));
+    const params = new URLSearchParams();
+    params.set("select", "id,household_id,user_id,type,amount,category,memo,payment_method,transaction_date,source,source_user_key,raw_text,created_at");
+    params.set("household_id", `eq.${hid}`);
+    params.set("source", "eq.kakao_skill");
+    params.set("order", "created_at.desc");
+    params.set("limit", String(limit));
+    rows = await supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" });
+    if (!Array.isArray(rows)) throw new Error("kakao_recent_rows_invalid");
+  } catch (err) {
+    rememberOpsEvent({ kind: "kakao_recent_read_failed", severity: "warn", path: "/kakao-recent", method: "GET", detail: safeError(err) });
+    return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>Kakao Recent</title></head><body><h2>최근 카카오 저장 내역</h2><p>가계부나 기록을 읽지 못했습니다. 잠시 뒤 다시 열어 주세요.</p><p><a href="/kakao-recent">다른 가계부 고르기</a></p></body></html>`, 503);
+  }
+  const householdName = String(household?.name || "").trim() || "이름 없음";
+  const ledgerHref = adminLedgerTabHrefV229155("transactions", hid);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>Kakao Recent</title><style>body{font-family:system-ui,sans-serif;background:#f6f7f9;margin:0;padding:20px}table{width:100%;border-collapse:collapse;background:#fff}th,td{border:1px solid #ddd;padding:8px;font-size:13px}th{background:#f1f5f9}code{font-size:12px}</style></head><body><h2>최근 카카오 저장 내역</h2><p id="kakaoRecentHousehold">가계부: <b>${escapeHtml(householdName)}</b> <code>${escapeHtml(hid)}</code> · <a href="${escapeHtml(ledgerHref)}">이 가계부의 기록 관리</a> · <a href="/kakao-recent">다른 가계부</a></p><p>이 가계부의 최근 카카오 기록 ${rows.length}건</p><table><thead><tr><th>created</th><th>date</th><th>type</th><th>amount</th><th>category</th><th>memo</th><th>household</th><th>user key(마스킹)</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.created_at || "")}</td><td>${escapeHtml(r.transaction_date || "")}</td><td>${escapeHtml(r.type || "")}</td><td>${numberWithCommas(r.amount)}</td><td>${escapeHtml(r.category || "")}</td><td>${escapeHtml(r.memo || r.raw_text || "")}</td><td><code>${escapeHtml(r.household_id || "")}</code></td><td><code>${escapeHtml(maskKey(r.source_user_key || ""))}</code></td></tr>`).join("")}</tbody></table></body></html>`);
 }
 // A confirmation is a server-issued action, never a platform event identity.
 function parseKakaoSeparatePurchaseCommand(text = "") {
@@ -68986,6 +69095,112 @@ function adminApiSameKakaoTextV229119(err, detail = "") {
   return jsonResponse({ ok: false, error: "record_same_kakao_text", reason: "record_same_kakao_text", message: formatMessageText("record_same_kakao_text") }, 409);
 }
 
+// V22.9.156 B(추적표 V155:F-6): 관리자 JSON API 의 가계부 범위. 예전에는 가계부를 고르지 않은 읽기(bootstrap 통계·기록 목록·통계·달력)가 모든 가계부를
+// 합쳐 읽었고, bootstrap 은 모든 가계부를 오래된 순으로 개수 제한 없이 읽었으며(PostgREST 1,000줄에서 잘림), 일괄 수정은 대상들이 한 가계부에 속하는지만
+// 봤다(어느 가계부인지는 묻지 않았다). 이제 가계부를 하나 고른 요청만 읽고 고친다 — V22.9.155 관리 화면(가계부 고르기·기록 하나 수정·삭제·일괄)과 같은 규칙.
+//  · 가계부 칸 = 주소의 household_id(여럿일 수 있다)와 본문의 household_id. 공백을 뗀 서로 다른 값이 정확히 하나일 때만 그 가계부, 없으면 400
+//    household_required, 둘 이상이면 400 household_many(어느 것도 읽거나 쓰지 않는다 — formHouseholdChoiceV229155 와 같은 규칙).
+//  · bootstrap 의 가계부 목록 = 관리 화면 가계부 목록과 같은 꼴(만든 시각 → 같으면 id, 새것부터) ADMIN_API_HOUSEHOLD_LIMIT_V229156 곳(더 있으면
+//    households_more). 가계부를 고르지 않은 bootstrap 은 통계 없이 400 이고 이 목록을 함께 싣는다(화면의 가계부 고르기와 같은 몫).
+//  · 일괄 수정은 고른 가계부의 기록일 때만 — 없는 기록과 다른 가계부의 기록은 같은 답(409 household_scope_mismatch, 같은 안내)이다.
+const ADMIN_API_HOUSEHOLD_LIMIT_V229156 = 30;
+const ADMIN_API_HOUSEHOLD_REQUIRED_V229156 = "가계부를 하나 고른 뒤 다시 요청해 주세요(household_id). 모든 가계부를 합쳐 읽거나 고치지 않아요.";
+const ADMIN_API_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 요청에 가계부(household_id)를 하나만 실어 주세요.";
+const ADMIN_API_SCOPE_MISMATCH_V229156 = "고른 가계부에서 찾지 못한 기록이 있어 아무것도 바꾸지 않았습니다. 기록 목록을 새로 읽은 뒤 다시 골라 주세요.";
+// Codex 재검토(P1): 가계부 칸이 본문 안쪽(객체·배열 속)에 있는 요청, 본문을 실은 기록 하나 삭제 — 둘 다 아무것도 읽거나 바꾸지 않고 400.
+const ADMIN_API_HOUSEHOLD_NESTED_V229156 = "가계부(household_id)는 주소나 본문 맨 바깥에만 적어 주세요. 본문 안쪽(객체·배열 속)에 적힌 요청이라 아무것도 바꾸지 않았습니다.";
+const ADMIN_API_DELETE_BODY_V229156 = "기록 삭제 요청에는 본문을 싣지 않아요. 가계부는 주소의 household_id 로 적어 주세요. 아무것도 지우지 않았습니다.";
+
+// 요청의 가계부 칸(주소 + 본문). 본문의 household_id 가 글자가 아니면(숫자·배열·객체) 가계부가 없는 요청으로 본다(invalid).
+// Codex 처음 검토(P2): 값마다 관리 화면과 같은 다듬기(adminLedgerHouseholdParamV229155 — 앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거친다. 예전에는 같은
+// 가계부를 대문자·소문자로 적으면 둘(household_many)로, 대문자 하나만 적으면 DB 의 소문자 id 와 달라 일괄 수정이 409 였다.
+function adminApiHouseholdChoiceV229156(url, body = null) {
+  const values = url.searchParams.getAll("household_id");
+  let invalid = false;
+  if (body && Object.hasOwn(body, "household_id") && body.household_id !== undefined && body.household_id !== null) {
+    if (typeof body.household_id === "string") values.push(body.household_id);
+    else invalid = true;
+  }
+  const ids = [...new Set(values.map((value) => adminLedgerHouseholdParamV229155(value)).filter(Boolean))];
+  return { id: !invalid && ids.length === 1 ? ids[0] : "", many: ids.length > 1, invalid };
+}
+
+// Codex 처음 검토(P1): 기록을 만들고 고친 답(item)은 저장소·RPC 가 돌려준 행 전체가 아니라 기록 목록(GET /api/transactions)과 같은 칸만 싣는다
+// (+ 고친 시각) — 예전에는 기록 하나 수정이 RPC 가 돌려준 행 전체를 실어 카카오 기록의 채팅 키(source_user_key)가 답에 나갔다. 처리 표시(앞에 __ 가
+// 붙은 참·거짓 값 — 같은 기록 건너뜀·다시 보낸 요청 등)는 예전처럼 둔다.
+const ADMIN_API_ITEM_FIELDS_V229156 = ["id", "household_id", "user_id", "type", "amount", "category", "memo", "payment_method", "transaction_date", "source", "raw_text", "created_at", "updated_at"];
+function adminApiItemV229156(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return row ?? null;
+  // 계산된 키로 빈 객체에 쓰지 않는다(원형 오염 방지 검사 SIM-10) — 고른 짝으로 새 객체를 만든다.
+  return Object.fromEntries([
+    ...ADMIN_API_ITEM_FIELDS_V229156.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]),
+    ...Object.entries(row).filter(([key, value]) => key.startsWith("__") && typeof value === "boolean"),
+  ]);
+}
+
+// Codex 처음 검토(P2): 일괄 수정의 ids 는 배열이고 원소마다 비지 않은 uuid 꼴 글자여야 한다 — 하나라도 아니면 전체를 거절한다(아무것도 바꾸지 않음).
+// 예전에는 문자열이면 500, 배열 안의 배열은 글자로 바뀌고, 빈 id 는 조용히 빠져 나머지만 고쳤다. 통과한 id 는 소문자로 맞춰 같은 기록은 하나로 센 뒤
+// 상한(500)을 본다(대문자·소문자로 두 번 적은 같은 기록이 ‘없는 기록’ 409 가 되지 않게).
+const ADMIN_API_UUID_RE_V229156 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function adminApiBatchIdsV229156(raw) {
+  if (raw === undefined || raw === null || (Array.isArray(raw) && !raw.length)) return { error: "ids_required" };
+  if (!Array.isArray(raw) || raw.some((value) => typeof value !== "string" || !ADMIN_API_UUID_RE_V229156.test(value.trim()))) return { error: "invalid_ids" };
+  return { ids: [...new Set(raw.map((value) => value.trim().toLowerCase()))] };
+}
+
+// Codex 처음 검토(P2): 사전 조회 뒤 대상이 사라지거나 다른 가계부로 판정되면 DB 함수가 bulk_household_scope_mismatch·transaction_not_found 로 멈춘다
+// (변경 없음). 예전에는 그 오류가 500 으로 나갔다 — 사전 검사와 같은 답(409 household_scope_mismatch, 같은 안내)으로 바꾼다.
+// Codex 재검토(P2): 그 예외는 PostgREST 오류 본문의 SQLSTATE(P0001 — raise exception)와 message 의 정확한 값으로만 가른다(supabaseErrorBodyV229156 —
+// details·hint 는 보지 않는다). 예전에는 오류 글 전체에서 이름을 찾아, 카카오 기록의 같은 글 중복(23505)처럼 details 에 기록 원문이 실리는 다른 오류가
+// 그 글자를 담으면 409·404 로 바뀌었다. names = 이 길에서 범위 오류로 볼 이름(일괄 = 둘, 기록 하나 = transaction_not_found).
+function adminApiDbRaisedV229156(err, names = []) {
+  const parsed = supabaseErrorBodyV229156(err);
+  return Boolean(parsed && parsed.code === "P0001" && names.includes(parsed.message));
+}
+function adminApiScopeMismatchResponseV229156() {
+  return jsonResponse({ ok: false, error: "household_scope_mismatch", reason: "household_scope_mismatch", message: ADMIN_API_SCOPE_MISMATCH_V229156 }, 409);
+}
+
+// Codex 처음 검토(P1): JSON.parse 는 같은 이름의 앞 칸을 버린다 — 본문에 household_id 가 두 번 적히면(서로 다른 값이어도) 마지막 값만 남아 가계부
+// 확인을 지났다. 원문을 한 번 훑어 실제 칸 이름(따옴표 글자 뒤에 ‘:’ 가 오는 것 — \u005f 처럼 백슬래시로 적은 글자는 풀어서 본다. 값 안의 글자는 칸 이름이 아니다)
+// 으로 name 이 몇 번 나오는지 센다. JSON.parse 를 지난 원문만 받는다. 원문 길이에 비례한다.
+// Codex 재검토(P1): 본문 맨 바깥(top — 깊이 1)과 안쪽 객체·배열 속(nested)을 따로 센다. 가계부 범위는 맨 바깥 칸만 읽으므로, 예전처럼 모두 합쳐 세면
+// 안쪽에 하나만 적힌 household_id 는 개수 검사를 지나 범위 판정에서 사라졌다(readAdminApiJson 이 안쪽 칸을 거절한다). 글자 밖의 { [ 는 깊이를 올리고 } ] 는 내린다.
+function adminApiJsonKeyPlacesV229156(text = "", name = "") {
+  let top = 0;
+  let nested = 0;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 123 || code === 91) { depth += 1; continue; }
+    if (code === 125 || code === 93) { depth -= 1; continue; }
+    if (code !== 34) continue;
+    let j = i + 1;
+    let escaped = false;
+    while (j < text.length && text.charCodeAt(j) !== 34) {
+      if (text.charCodeAt(j) === 92) { escaped = true; j += 2; } else j += 1;
+    }
+    let k = j + 1;
+    while (k < text.length && /\s/.test(text[k])) k += 1;
+    if (text.charCodeAt(k) === 58) {
+      const token = text.slice(i, j + 1);
+      if ((escaped ? JSON.parse(token) : token.slice(1, -1)) === name) {
+        if (depth === 1) top += 1;
+        else nested += 1;
+      }
+    }
+    i = j;
+  }
+  return { top, nested };
+}
+
+// 가계부 칸이 하나가 아니면 그 답(400), 하나면 null. extra = 답에 함께 실을 칸(bootstrap 의 가계부 목록).
+function adminApiHouseholdErrorV229156(choice, extra = {}) {
+  if (choice.many && !choice.invalid) return jsonResponse({ ok: false, error: "household_many", reason: "household_many", message: ADMIN_API_HOUSEHOLD_MANY_V229156, ...extra }, 400);
+  if (!choice.id) return jsonResponse({ ok: false, error: "household_required", reason: "household_required", message: ADMIN_API_HOUSEHOLD_REQUIRED_V229156, ...extra }, 400);
+  return null;
+}
+
 async function handleApi(request, env, url) {
   if (!isAdmin(request, env) && !(await verifyAdminSession(request, env))) {
     return jsonResponse({ ok: false, error: "unauthorized", reason: "unauthorized", message: "로그인이 필요합니다. 다시 로그인해 주세요." }, 401);
@@ -68995,16 +69210,31 @@ async function handleApi(request, env, url) {
   const path = url.pathname;
 
   if (path === "/api/bootstrap" && method === "GET") {
-    const households = await supabase(env, "/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.asc", { method: "GET" }) || [];
+    // Codex 재검토(P2): 가계부 칸부터 본다 — 서로 다른 가계부가 둘 이상이면 가계부 목록도 읽지 않고 400 household_many(예전에는 목록을 먼저 읽어 그 400 에도
+    // 실었다). 고르기 목록은 가계부를 적지 않은 400 과 가계부를 고른 답에만 싣는다.
+    const choice = adminApiHouseholdChoiceV229156(url);
+    if (choice.many) return adminApiHouseholdErrorV229156(choice);
+    // Codex 처음 검토(P2): 고르기 목록은 id·이름·만든 시각만 — 예전에는 초대코드까지 읽어 실었다(가계부 없는 400 에도). 초대코드는 가계부 상세에서 본다.
+    const read = safeArrayV229156(await supabase(env, `/rest/v1/households?select=id,name,created_at&order=created_at.desc,id.desc&limit=${ADMIN_API_HOUSEHOLD_LIMIT_V229156 + 1}`, { method: "GET" }));
+    const households = read.slice(0, ADMIN_API_HOUSEHOLD_LIMIT_V229156).map((row) => ({ id: row?.id, name: row?.name, created_at: row?.created_at }));
+    const listing = { households, households_limit: ADMIN_API_HOUSEHOLD_LIMIT_V229156, households_more: read.length > ADMIN_API_HOUSEHOLD_LIMIT_V229156 };
+    const scopeError = adminApiHouseholdErrorV229156(choice, listing);
+    if (scopeError) return scopeError;
     const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-    const householdId = url.searchParams.get("household_id") || "";
-    const defaultHouseholdId = households[0]?.id || "";
+    const householdId = choice.id;
     const stats = await getStats(env, householdId, month);
-    return jsonResponse({ ok: true, app: appName(env), month, selected_household_id: householdId, default_household_id: defaultHouseholdId, households, summary: { total_balance: stats.totals.balance, month_income: stats.totals.income, month_expense: stats.totals.expense }, stats });
+    // default_household_id 는 고른 가계부다(예전 = 가장 먼저 만든 가계부 — 가계부를 고르지 않은 요청이 그 가계부를 기본으로 삼지 않게).
+    return jsonResponse({ ok: true, app: appName(env), month, selected_household_id: householdId, default_household_id: householdId, ...listing, summary: { total_balance: stats.totals.balance, month_income: stats.totals.income, month_expense: stats.totals.expense }, stats });
   }
 
   if (path === "/api/transactions" && method === "GET") {
-    return listTransactions(env, url);
+    const choice = adminApiHouseholdChoiceV229156(url);
+    const scopeError = adminApiHouseholdErrorV229156(choice);
+    if (scopeError) return scopeError;
+    // 목록 읽기(listTransactions)는 주소의 household_id 를 그대로 쓰므로 다듬은 값 하나로 바꿔 넘긴다.
+    const scoped = new URL(url.toString());
+    scoped.searchParams.set("household_id", choice.id);
+    return listTransactions(env, scoped);
   }
 
   if (path === "/api/transactions" && method === "POST") {
@@ -69012,36 +69242,50 @@ async function handleApi(request, env, url) {
     if (!parsed.ok) return parsed.response;
     const invalid = validateAdminApiTransactionBody(parsed.body, false);
     if (invalid) return invalid;
+    // V22.9.156: 본문의 가계부와 주소의 가계부가 다르면(가계부 칸이 둘) 쓰지 않는다. 쓰는 가계부는 앞뒤 빈칸을 뗀 값이다.
+    const choice = adminApiHouseholdChoiceV229156(url, parsed.body);
+    const scopeError = adminApiHouseholdErrorV229156(choice);
+    if (scopeError) return scopeError;
     const body = normalizeApiTransactionBody(parsed.body);
+    body.household_id = choice.id;
     const members = await fetchHouseholdMembers(env, body.household_id);
     if (!activeSpenderExists(members, body.user_id)) return jsonResponse({ ok: false, error: "spender_not_household_member", reason: "spender_not_household_member", message: "선택한 지출자가 이 가계부의 활성 참여자가 아닙니다." }, 400);
     const created = await createManualTransaction(env, body);
-    return jsonResponse({ ok: true, item: created });
+    return jsonResponse({ ok: true, item: adminApiItemV229156(created) });
   }
 
   if (path === "/api/transactions/batch" && method === "PATCH") {
     const parsed = await readAdminApiJson(request);
     if (!parsed.ok) return parsed.response;
     const body = parsed.body;
-    const ids = [...new Set((body.ids || []).map((x) => String(x || "").trim()).filter(Boolean))];
-    if (!ids.length) return jsonResponse({ ok: false, error: "ids_required", reason: "ids_required", message: "처리할 기록을 먼저 선택해 주세요." }, 400);
+    const idCheck = adminApiBatchIdsV229156(body.ids);
+    if (idCheck.error === "ids_required") return jsonResponse({ ok: false, error: "ids_required", reason: "ids_required", message: "처리할 기록을 먼저 선택해 주세요." }, 400);
+    if (idCheck.error) return jsonResponse({ ok: false, error: "invalid_ids", reason: "invalid_ids", message: "기록 id(ids)는 uuid 꼴 글자의 배열이어야 합니다. 아무것도 바꾸지 않았습니다." }, 400);
+    const ids = idCheck.ids;
     if (ids.length > 500) return jsonResponse({ ok: false, error: "too_many_ids", reason: "too_many_ids", message: "한 번에 최대 500건까지 처리할 수 있습니다." }, 400);
-    const invalid = validateAdminApiTransactionBody(body, true);
+    // V22.9.156: 일괄 수정은 요청이 고른 가계부(주소·본문의 household_id — 하나만)의 기록만 고친다. 본문의 household_id 는 바꿀 칸이 아니라 범위다
+    // (바꿀 칸 검사에는 넣지 않는다 — 출처 source 는 예전처럼 바꿀 수 없는 칸).
+    const choice = adminApiHouseholdChoiceV229156(url, body);
+    const scopeError = adminApiHouseholdErrorV229156(choice);
+    if (scopeError) return scopeError;
+    const { household_id: _scopeHouseholdId, ...patchBody } = body;
+    const invalid = validateAdminApiTransactionBody(patchBody, true);
     if (invalid) return invalid;
-    const patch = normalizeApiTransactionBody(body, true);
+    const patch = normalizeApiTransactionBody(patchBody, true);
     if (!Object.keys(patch).length) return jsonResponse({ ok: false, error: "empty_patch", reason: "empty_patch", message: "변경할 내용이 없습니다." }, 400);
     const targets = await fetchTransactionRowsByIds(env, ids);
-    const householdIds = [...new Set(targets.map((row) => String(row.household_id || "")).filter(Boolean))];
-    if (targets.length !== ids.length || householdIds.length !== 1) return jsonResponse({ ok: false, error: "household_scope_mismatch", reason: "household_scope_mismatch", message: "다른 가계부의 기록이 섞여 있어 처리할 수 없습니다." }, 409);
+    // 없는 기록과 다른 가계부의 기록은 같은 답(V22.9.155 관리자 기록 하나 수정·삭제와 같은 규칙 — 둘을 가를 수 없게).
+    if (targets.length !== ids.length || targets.some((row) => String(row?.household_id || "") !== choice.id)) return adminApiScopeMismatchResponseV229156();
     if (patch.user_id) {
-      const members = await fetchHouseholdMembers(env, householdIds[0]);
+      const members = await fetchHouseholdMembers(env, choice.id);
       if (!activeSpenderExists(members, patch.user_id)) return jsonResponse({ ok: false, error: "spender_not_household_member", reason: "spender_not_household_member", message: "선택한 지출자가 이 가계부의 활성 참여자가 아닙니다." }, 400);
     }
     // V22.9.80 T-12: 환불과 연결돼 트리거가 막는 기록은 빼고 나머지만 고친다(빠진 기록은 skipped 로 알린다).
     let outcome;
     try {
-      outcome = await bulkUpdateSkippingRefundLocks(env, ids, householdIds[0], patch, { actorKind: "admin_api_bulk" });
+      outcome = await bulkUpdateSkippingRefundLocks(env, ids, choice.id, patch, { actorKind: "admin_api_bulk" });
     } catch (err) {
+      if (adminApiDbRaisedV229156(err, ["bulk_household_scope_mismatch", "transaction_not_found"])) return adminApiScopeMismatchResponseV229156();
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "batch"); if (same) return same; throw err; }
       return jsonResponse({ ok: false, error: "refund_link_locked", reason, message: "환불과 연결된 기록이 있어 아무것도 바꾸지 않았습니다. 연결은 정산 화면의 ‘환불·환급’에서 먼저 풀어 주세요.", ...(err.refundLinkSkipped ? { skipped: err.refundLinkSkipped } : {}) }, 409);
@@ -69052,50 +69296,77 @@ async function handleApi(request, env, url) {
     return jsonResponse({ ok: true, updatedCount: ids.length });
   }
 
+  // V22.9.156 Codex 처음 검토(확인 필요 → 고침): 기록 하나 수정·삭제는 예전처럼 가계부를 적지 않아도 된다(그 기록의 가계부로 처리). 다만 주소에 가계부
+  // (household_id)를 적었으면 그 가계부의 기록일 때만 처리한다 — 다른 가계부의 기록과 없는 기록은 일괄 수정과 같은 답(409 household_scope_mismatch,
+  // 같은 안내, 쓰기 0)이다. 예전에는 A 를 적어도 B 의 기록을 고치고 지웠다. 가계부가 둘 이상 실리면 400 household_many. 본문의 가계부 칸은 예전처럼
+  // 바꿀 수 없는 칸(immutable_field)이다. 사전 조회 뒤 기록이 사라져 DB 함수가 transaction_not_found 로 멈추면 없는 기록과 같은 답이다(예전 500).
   const txMatch = path.match(/^\/api\/transactions\/([0-9a-fA-F-]{32,36})$/);
+  const txId = txMatch ? adminLedgerHouseholdParamV229155(txMatch[1]) : "";
+  const missingResponse = (scope) => (scope.id ? adminApiScopeMismatchResponseV229156() : jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404));
   if (txMatch && method === "PATCH") {
     const parsed = await readAdminApiJson(request);
     if (!parsed.ok) return parsed.response;
     const invalid = validateAdminApiTransactionBody(parsed.body, true);
     if (invalid) return invalid;
+    const scope = adminApiHouseholdChoiceV229156(url);
+    if (scope.many) return adminApiHouseholdErrorV229156(scope);
     const body = normalizeApiTransactionBody(parsed.body, true);
     if (!Object.keys(body).length) return jsonResponse({ ok: false, error: "empty_patch", reason: "empty_patch", message: "변경할 내용이 없습니다." }, 400);
-    const target = await fetchTransactionRowById(env, txMatch[1]);
-    if (!target) return jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404);
+    const target = await fetchTransactionRowById(env, txId);
+    if (!target || (scope.id && String(target.household_id || "") !== scope.id)) return missingResponse(scope);
     if (body.user_id) {
       const members = await fetchHouseholdMembers(env, target.household_id);
       if (!activeSpenderExists(members, body.user_id)) return jsonResponse({ ok: false, error: "spender_not_household_member", reason: "spender_not_household_member", message: "선택한 지출자가 이 가계부의 활성 참여자가 아닙니다." }, 400);
     }
     let updated;
     try {
-      updated = await updateTransaction(env, txMatch[1], body, { householdId: target.household_id, actorKind: "admin_api" });
+      updated = await updateTransaction(env, txId, body, { householdId: target.household_id, actorKind: "admin_api" });
     } catch (err) {
+      if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);
       // V22.9.80 T-12: 환불 연결 보호 트리거가 막은 수정은 일반 오류(500)가 아니라 이유와 함께 409 로 답한다.
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "single"); if (same) return same; throw err; }
       return jsonResponse({ ok: false, error: "refund_link_locked", reason, message: "환불과 연결된 기록이라 이 변경은 저장하지 않았습니다. 정산 화면의 ‘환불·환급’에서 연결을 먼저 풀어 주세요." }, 409);
     }
-    return jsonResponse({ ok: true, item: updated });
+    return jsonResponse({ ok: true, item: adminApiItemV229156(updated) });
   }
 
   if (txMatch && method === "DELETE") {
-    const target = await fetchTransactionRowById(env, txMatch[1]);
-    if (!target) return jsonResponse({ ok: false, error: "not_found", reason: "not_found", message: "요청한 내용을 찾지 못했습니다." }, 404);
-    await deleteTransactionWithAudit(env, txMatch[1], target.household_id, { actorKind: "admin_api" });
+    // Codex 재검토(P1): 기록 하나 삭제는 본문을 받지 않는다 — 비어 있지 않은 본문(빈칸뿐인 본문은 빈 것으로 본다)이면 기록을 읽기 전에 400
+    // delete_body_not_allowed(쓰기 0), 본문을 읽지 못해도 같다. 예전에는 본문을 읽지 않아 본문에 다른 가계부를 적어도 그 범위를 보지 않고 지웠다.
+    // 가계부 범위는 주소의 household_id 로만 준다(본문 없는 삭제는 예전 그대로).
+    let deleteBody = "";
+    try { deleteBody = await request.text(); } catch (_) { deleteBody = null; }
+    if (deleteBody === null || deleteBody.trim()) return jsonResponse({ ok: false, error: "delete_body_not_allowed", reason: "delete_body_not_allowed", message: ADMIN_API_DELETE_BODY_V229156 }, 400);
+    const scope = adminApiHouseholdChoiceV229156(url);
+    if (scope.many) return adminApiHouseholdErrorV229156(scope);
+    const target = await fetchTransactionRowById(env, txId);
+    if (!target || (scope.id && String(target.household_id || "") !== scope.id)) return missingResponse(scope);
+    try {
+      await deleteTransactionWithAudit(env, txId, target.household_id, { actorKind: "admin_api" });
+    } catch (err) {
+      if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);
+      throw err;
+    }
     return jsonResponse({ ok: true });
   }
 
+  // V22.9.156: 통계·달력도 가계부를 고르지 않으면 모든 가계부를 합치지 않고 400 이다(bootstrap·기록 목록과 같은 규칙).
   if (path === "/api/stats" && method === "GET") {
+    const choice = adminApiHouseholdChoiceV229156(url);
+    const scopeError = adminApiHouseholdErrorV229156(choice);
+    if (scopeError) return scopeError;
     const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-    const householdId = url.searchParams.get("household_id") || "";
-    const stats = await getStats(env, householdId, month);
+    const stats = await getStats(env, choice.id, month);
     return jsonResponse({ ok: true, month, ...stats });
   }
 
   if (path === "/api/calendar" && method === "GET") {
+    const choice = adminApiHouseholdChoiceV229156(url);
+    const scopeError = adminApiHouseholdErrorV229156(choice);
+    if (scopeError) return scopeError;
     const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-    const householdId = url.searchParams.get("household_id") || "";
-    const calendar = await getCalendar(env, householdId, month);
+    const calendar = await getCalendar(env, choice.id, month);
     return jsonResponse({ ok: true, month, days: calendar });
   }
 
@@ -69134,13 +69405,24 @@ function normalizeApiTransactionBody(body = {}, partial = false) {
 async function readAdminApiJson(request) {
   const text = await request.text();
   if (!text.trim()) return { ok: false, response: jsonResponse({ ok: false, error: "json_required", reason: "json_required", message: "JSON 요청 본문이 필요합니다." }, 400) };
+  let body;
   try {
-    const body = JSON.parse(text);
+    body = JSON.parse(text);
     if (!body || Array.isArray(body) || typeof body !== "object") throw new Error("json_object_required");
-    return { ok: true, body };
   } catch (err) {
     return { ok: false, response: jsonResponse({ ok: false, error: "invalid_json", reason: "invalid_json", message: "올바른 JSON 객체를 보내 주세요." }, 400) };
   }
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸(household_id)이 본문에 두 번 이상 적혔으면 어느 값으로도 처리하지 않는다(400 household_many, 쓰기 0).
+  // Codex 재검토(P1): 가계부 칸은 본문 맨 바깥에서만 받는다 — 안쪽 객체·배열 속에 하나라도 있으면 기록을 읽기 전에 400 household_nested(쓰기 0).
+  // 예전에는 안쪽에 하나만 있으면 개수 검사를 지나고 범위 판정(맨 바깥만 읽음)에서 그 값이 사라져, 주소의 가계부로 그대로 고쳤다.
+  const places = adminApiJsonKeyPlacesV229156(text, "household_id");
+  if (places.top + places.nested > 1) {
+    return { ok: false, response: jsonResponse({ ok: false, error: "household_many", reason: "household_many", message: ADMIN_API_HOUSEHOLD_MANY_V229156 }, 400) };
+  }
+  if (places.nested) {
+    return { ok: false, response: jsonResponse({ ok: false, error: "household_nested", reason: "household_nested", message: ADMIN_API_HOUSEHOLD_NESTED_V229156 }, 400) };
+  }
+  return { ok: true, body };
 }
 
 function validateAdminApiTransactionBody(body = {}, partial = false) {
@@ -69161,11 +69443,14 @@ function validateAdminApiTransactionBody(body = {}, partial = false) {
   return null;
 }
 
+function safeArrayV229156(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+// V22.9.156 Codex 재검토(P2): 관리자 API 토큰 판정은 쿠키 동반 쓰기의 같은 출처 예외와 같은 함수다(runtime/ops-telemetry.js 의 adminApiBearerMatchesV229156 —
+// 설정 값의 앞뒤 빈칸을 떼고 본다. 판정은 예전 이 함수와 같다).
 function isAdmin(request, env) {
-  const expected = String(env.ADMIN_API_TOKEN || "").trim();
-  if (!expected) return false;
-  const auth = request.headers.get("authorization") || "";
-  return constantTimeTextEqual(auth, `Bearer ${expected}`);
+  return adminApiBearerMatchesV229156(request, env);
 }
 
 async function readJson(request) {
@@ -73907,6 +74192,8 @@ const ADMIN_CONSOLE_ACTIVE_ALIASES_V229154 = new Map([
   ["ops-events", "ops-dashboard"], ["ops-health", "ops-dashboard"], ["ops-traffic", "ops-dashboard"],
   // 관리자 분류 설정은 기록 관리에서, 단톡방 연결 점검은 가계부 문의에서 여는 화면이라 그 항목을 켠다(운영센터가 켜지던 것).
   ["categories", "ledger"], ["group-household-links", "households"],
+  // V22.9.156: 카카오 저장 확인(/kakao-recent)의 가계부 고르기는 그 화면을 여는 시스템 진단 항목을 켠다.
+  ["kakao-recent", "diagnostics"],
 ]);
 const ADMIN_CONSOLE_DATA_KEYS_V229154 = new Set(["ledger", "backup", "rollback", "import-history"]);
 
@@ -74006,6 +74293,9 @@ const ADMIN_CONSOLE_PAGE_SIZE_V229154 = 30;
 const ADMIN_CONSOLE_MEMBER_SHOW_V229154 = 100;
 const ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154 = 20;
 const ADMIN_CONSOLE_PENDING_SHOW_V229154 = 50;
+// V22.9.156 D: 가계부 상세가 ‘이어진 단톡방’ 을 셀 때 옛 연결표의 방을 대조하는 횟수 상한(한 번에 100곳). 상세 한 번의 다른 읽기(관리자 세션·가계부·참여자·
+// 기록 수·마지막 기록·처리 기록·로그인 수단·회원 번호)를 다 하고도 요청당 DB 몫(50)이 남게 둔다 — 상한에 닿으면 ‘N곳 이상(끝까지 세지 않았어요)’.
+const ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 = 10;
 // 정확한 수를 세지 못했을 때 여는 마지막 쪽(Codex 재검토 P2 #22 — 이 쪽에서는 ‘다음 쪽’ 을 두지 않고 까닭을 적는다).
 const ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154 = 1000;
 // 붙여 넣은 글을 읽는 길이(Codex 재검토 P2 #21·#9): 어떤 정규식보다 먼저 이 길이로 자른다. 주소에 긴 채팅 키가 붙어도 2,000자면 충분하다.
@@ -74027,6 +74317,9 @@ const ADMIN_CONSOLE_ROOM_ID_RE_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-
 const ADMIN_CONSOLE_ROLE_ORDER_V229154 = ["owner", "admin", "member", "viewer", "pending", "blocked"];
 const ADMIN_CONSOLE_KIND_LABELS_V229154 = { room: "단톡방", personal: "1:1 개인", web: "웹" };
 const ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154 = "/admin/households?err=admin_household_not_found";
+// V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 요청 — 여는 것(상세 기록 CSV·회원 번호 넣기 확인·?id= 바로 가기)과 쓰기 폼은 목록으로, 안내만 다르다.
+const ADMIN_CONSOLE_MANY_REDIRECT_V229156 = "/admin/households?err=admin_household_many";
+const ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 = "/admin/households?err=admin_household_many_write";
 
 const ADMIN_CONSOLE_MESSAGES_V229154 = {
   renamed: "가계부 이름을 바꿨어요.",
@@ -74079,6 +74372,14 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   admin_csv_household_required: "기록 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 기록을 한꺼번에 내보내지 않아요.",
   // V22.9.155 Codex 처음 검토: 가계부를 고르지 않은 가져오기 이력 CSV 도 막고 그 화면의 가계부 고르기로 돌려보낸다.
   admin_import_csv_household_required: "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.",
+  // V22.9.156 C: 가계부를 고르지 않은 백업 파일(JSON) 주소도 모든 가계부를 내보내지 않고 백업 화면의 가계부 고르기로 돌려보낸다.
+  admin_backup_household_required: "백업 파일(JSON)은 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부를 한 파일로 내보내지 않아요.",
+  // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실린 화면·파일 요청(adminHouseholdChoiceV229156 의 many)은 어느 가계부도 읽지 않고
+  // 그 화면의 가계부 고르기로 돌려보낸다(V22.9.155 관리 쓰기의 FORM_HOUSEHOLD_MANY_ERROR_V229155 와 같은 말투).
+  admin_household_many: "가계부가 둘 이상 실려 열지 않았습니다. 가계부를 하나만 골라 주세요.",
+  // V22.9.156 Codex 재검토(P1): 관리 상세의 쓰기 폼(이름·소유자·역할·내보내기·회원 번호로 넣기·영구 삭제·남은 줄 정리)에 주소·폼을 합쳐 서로 다른 가계부가
+  // 둘 이상 실렸다 — 어느 가계부도 읽거나 바꾸지 않고 목록으로 돌려보낸다(어느 가계부의 상세로 돌아갈지 모른다).
+  admin_household_many_write: "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -74761,11 +75062,27 @@ async function adminConsoleDetailMembersV229154(env, householdId) {
 // V22.9.155 Codex 재검토(P1): 가계부를 고른 옛 관리 화면의 고정 머리는 종류(단톡방에 이어졌는지)만 알면 된다 — stopAtFirst 면 이어진 방을 하나 찾는
 // 대로 끝내고, 옛 연결표의 방을 maxChunks 번(100곳씩) 대조해도 정하지 못하면 null(‘확인 못 함’)을 돌려 뒤의 기록 읽기 몫(요청당 DB 50)을 남긴다.
 // 옵션 없이 부르는 가계부 상세는 예전처럼 끝까지 센다(판정 차례만 바뀌고 같은 수).
-async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
-  const [rows, legacy] = await Promise.all([
-    fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
+// V22.9.156 D: 셈은 adminConsoleRoomLinkTallyV229156 이 하고 { count, capped } 를 돌려준다 — capped = maxChunks 번 대조해도 옛 연결표의 방이 남아 끝까지
+// 세지 않았다(count 는 그때까지 이 가계부로 간다고 정한 방 수 = 실제 수의 아래 끝). 이 함수는 예전 약속 그대로(상한에 닿으면 null) 고정 머리가 쓰고,
+// 가계부 상세는 상한을 두고 셈을 직접 받아 ‘N곳 이상(끝까지 세지 않았어요)’ 로 보인다(예전에는 상한 없이 끝까지 세어 옛 연결이 아주 많은 가계부에서
+// 요청당 DB 몫 50 을 다 써 500 이 날 수 있었다).
+async function adminConsoleRoomLinkCountV229154(env, householdId, options = {}) {
+  const tally = await adminConsoleRoomLinkTallyV229156(env, householdId, options);
+  return tally.capped ? null : tally.count;
+}
+
+// V22.9.156 Codex 처음 검토(P1): 새 연결 줄(이 가계부 id 가 값에 든 줄)은 앞 1,000줄 + 그다음 줄이 있는지만 읽는다(ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156).
+// 예전에는 1,001줄째가 있으면 읽기가 예외를 던져 앞의 1,000줄까지 버리고 ‘읽지 못함’·종류 ‘웹’ 이 됐다. 이제 1,000줄 안에서 이 가계부로 가는 방을
+// 같은 규칙으로 세고, 줄이 더 있었으면 capped(센 수 = 아래 끝)를 함께 돌려준다 — 옛 연결표 대조의 상한과 같은 표시(‘N곳 이상(끝까지 세지 않았어요)’).
+const ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156 = 1000;
+
+async function adminConsoleRoomLinkTallyV229156(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
+  const [newRead, legacy] = await Promise.all([
+    fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { limit: ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156 + 1 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
   ]);
+  const newCapped = safeArray(newRead).length > ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156;
+  const rows = safeArray(newRead).slice(0, ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156);
   const legacyKeys = Object.keys(legacy);
   let legacyByItemKey = null;
   const legacyKeyOf = (itemKey) => {
@@ -74806,7 +75123,7 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst 
       rooms.add(`row:${itemKey}`);
     }
   }
-  if (stopAtFirst && rooms.size) return rooms.size;
+  if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   const legacyHere = legacyKeys.filter((groupKey) => legacy[groupKey]?.household_id === householdId && !rooms.has(`room:${groupKey}`));
   const unread = legacyHere.filter((groupKey) => !itemValueByKey.has(kakaoGroupLinkItemSettingsKey(groupKey)));
   // 방마다 그 방의 새 연결 줄(읽은 값)만 보고 정한다 — 이미 읽은 방부터 정하고, 나머지는 100곳씩 읽어 가며 정한다(차례가 달라도 셈은 같다).
@@ -74816,18 +75133,18 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst 
   };
   const unreadSet = new Set(unread);
   for (const groupKey of legacyHere) if (!unreadSet.has(groupKey)) decide(groupKey);
-  if (stopAtFirst && rooms.size) return rooms.size;
+  if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   for (let start = 0, chunks = 0; start < unread.length; start += 100, chunks += 1) {
-    if (chunks >= maxChunks) return null;
+    if (chunks >= maxChunks) return { count: rooms.size, capped: true };
     const chunk = unread.slice(start, start + 100);
     const keys = chunk.map((groupKey) => kakaoGroupLinkItemSettingsKey(groupKey));
     const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key,value`, { method: "GET" });
     if (!Array.isArray(present)) throw new Error("admin_room_links_invalid");
     for (const row of present) itemValueByKey.set(String(row?.key || ""), row?.value);
     for (const groupKey of chunk) decide(groupKey);
-    if (stopAtFirst && rooms.size) return rooms.size;
+    if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   }
-  return rooms.size;
+  return { count: rooms.size, capped: newCapped };
 }
 
 // 로그인 수단·계정 글(상세·확인 화면이 같이 쓴다). 채팅 키는 가려서만 보인다.
@@ -74924,21 +75241,29 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   let memberInfo;
   let txCount;
   let lastTx;
-  let roomLinks;
+  let roomTally;
   let logs;
   try {
-    [memberInfo, txCount, lastTx, roomLinks, logs] = await Promise.all([
+    [memberInfo, txCount, lastTx, roomTally, logs] = await Promise.all([
       adminConsoleDetailMembersV229154(env, hid),
       adminConsoleCountV229154(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=id&limit=1`),
       supabase(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=transaction_date,created_at&order=created_at.desc&limit=1`, { method: "GET" }).catch(() => null),
-      adminConsoleRoomLinkCountV229154(env, hid).catch(() => null),
+      adminConsoleRoomLinkTallyV229156(env, hid, { maxChunks: ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 }).catch(() => null),
       adminConsoleReadLogsV229154(env, hid),
     ]);
   } catch (err) {
     rememberOpsEvent({ kind: "admin_console_detail_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
     return adminConsoleErrorPageV229154(url, "가계부", "가계부를 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "households");
   }
-  const kind = adminConsoleHouseholdKindV229154(household, roomLinks || 0);
+  // V22.9.156 D: roomLinks = 이어진 단톡방 수(못 읽으면 null — 예전처럼 ‘읽지 못함’, 종류는 id·이름으로). 상한에 닿아 끝까지 세지 않았으면(roomCapped) 센 수는
+  // 아래 끝이다 — 하나라도 찾았으면 단톡방, 하나도 못 찾았으면 id·이름으로 단톡방일 때만 단톡방이고 아니면 종류를 정하지 않는다(웹으로 보이지 않는다).
+  // Codex 처음 검토(P1): 못 읽었을 때(roomTally null)도 같다 — 예전에는 ‘읽지 못함’ 이면서 종류를 0곳처럼 ‘웹’ 으로 보였다. 이제 id·이름으로 단톡방일
+  // 때만 단톡방이고 아니면 ‘종류 확인 못 함’ 이다(기록 관리 고정 머리 adminLedgerFixedHouseholdV229155 와 같은 규칙).
+  const roomLinks = roomTally ? roomTally.count : null;
+  const roomCapped = Boolean(roomTally?.capped);
+  const kind = roomLinks === null || (roomCapped && !roomLinks)
+    ? (adminConsoleHouseholdKindV229154(household, 0) === "room" ? "room" : "")
+    : adminConsoleHouseholdKindV229154(household, roomLinks || 0);
   const memberList = memberInfo.list;
   const memberIds = memberList.map((m) => String(m.user_id || "")).filter((uid) => ADMIN_CONSOLE_ID_RE_V229154.test(uid));
   const identityChunks = [];
@@ -74991,11 +75316,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   const lastRecord = safeArray(lastTx)[0];
   const memberTotal = memberInfo.total;
   const facts = [
-    ["종류", `${adminConsoleKindBadgeV229154(kind)}`],
+    ["종류", kind ? `${adminConsoleKindBadgeV229154(kind)}` : `<span class="adcBadge role" title="${roomLinks === null ? "이어진 단톡방을 읽지 못해 종류를 정하지 못했어요." : "이어진 단톡방을 끝까지 세지 않아 종류를 정하지 못했어요."}">종류 확인 못 함</span>`],
     ["id", `<span class="adcMono" id="adcFullId">${escapeHtml(hid)}</span> <button class="adcBtn small" type="button" data-adc-copy="${escapeHtml(hid)}">id 복사</button> <span class="adcMuted" id="adcCopyStatus" aria-live="polite"></span>`],
     ["만든 날", escapeHtml(adminConsoleKstV229154(household.created_at)) || "-"],
     ["초대코드", household.invite_code ? `<span class="adcMono">${escapeHtml(household.invite_code)}</span>` : "-"],
-    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : `${roomLinks}곳`],
+    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : roomCapped ? (roomLinks ? `${roomLinks.toLocaleString("ko-KR")}곳 이상(끝까지 세지 않았어요)` : "확인 못 함(끝까지 세지 않았어요)") : `${roomLinks}곳`],
     ["기록", txCount === null ? "셀 수 없음" : `${Number(txCount).toLocaleString("ko-KR")}건`],
     ["마지막 기록", lastRecord ? `${escapeHtml(adminConsoleKstV229154(lastRecord.created_at))} 저장 <span class="adcMuted">(쓴 날 ${escapeHtml(String(lastRecord.transaction_date || "-"))})</span>` : "없음"],
     ["소유자", owners.length ? `${escapeHtml(ownerNames)}${owners.length > 1 ? ` <span class="adcBadge role">소유자 ${owners.length}명 — 한 명으로 정리하세요</span>` : ""}` : `<span class="adcBadge role">소유자 없음</span>`],
@@ -75031,7 +75356,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
 
 // 관리자용 기록 CSV — 사용자 백업 CSV(/my/backup.csv?range=all)와 같은 읽기·같은 열이다. 4만 건을 넘거나 읽는 사이 바뀌면 파일을 만들지 않는다.
 async function handleAdminHouseholdCsvV229154(request, env, url) {
-  const rawId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소의 가계부 칸은 모두 모아 본다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 가계부·명단·기록을 읽기 전에
+  // 목록으로 돌려보내 알린다(예전에는 첫 값의 가계부로 전체 기간 CSV 를 만들었다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawId = householdChoice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawId)) return redirectResponse("/admin/households?err=admin_household_not_found");
   let household;
   let members;
@@ -75338,10 +75667,13 @@ function adminConsoleErrorCodeV229154(err) {
   return "admin_action_failed";
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부 칸은 주소와 폼의 household_id 를 모두 모아 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다 — 서로 다른 값이
+// 둘 이상이면 many(valid 아님 — 부르는 곳이 가계부를 읽기 전에 목록으로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 를, 주소 B·폼 A 는 A 를 바꿨다.
 async function adminConsoleFormV229154(request) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
-  return { form, householdId, valid: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  const householdId = choice.id;
+  return { form, householdId, many: choice.many, valid: !choice.many && ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
 }
 
 function adminConsoleBackV229154(householdId, query = "") {
@@ -75367,8 +75699,8 @@ async function adminConsoleMutationTargetV229154(env, rawId = "") {
 
 // 이름 바꾸기: 삭제와 같은 가계부 잠금 안에서 바꾸고 기록한다(Codex 처음 검토 P1 — 삭제가 이름을 확인한 뒤 지우기 전에 이름이 바뀌는 틈을 막는다).
 async function handleAdminHouseholdRenameV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -75393,8 +75725,8 @@ async function handleAdminHouseholdRenameV229154(request, env) {
 }
 
 async function handleAdminHouseholdOwnerV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -75424,7 +75756,10 @@ async function handleAdminHouseholdOwnerV229154(request, env) {
 // 회원 번호로 사람 넣기 1단계(GET): 번호로 찾은 사람(이름·가입일·로그인 수단·이 가계부의 지금 역할)을 보여 주고 확인을 받는다.
 // 번호는 40비트라 다른 두 사람이 같은 번호일 수 있다 — 맞는 사람이 둘 이상이면 넣지 않는다(Codex 처음 검토 P1). 훑기가 실패했으면 겹치는지 몰라 넣지 않는다.
 async function handleAdminHouseholdAddConfirmV229154(request, env, url) {
-  const rawHid = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소에 서로 다른 가계부가 둘 이상이면 가계부·사람을 읽기 전에 목록으로(예전에는 첫 값의 가계부로 확인 화면을 그렸다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawHid = householdChoice.id;
   const role = String(url.searchParams.get("role") || "member").trim();
   const code = normalizeMemberCodeV229121(String(url.searchParams.get("member_code") || ""));
   let household;
@@ -75569,8 +75904,8 @@ async function adminConsoleUndoAddV229154(env, householdId, userId, prior) {
 
 // 회원 번호로 사람 넣기 2단계(POST): 확인 화면이 실어 보낸 사용자 id 의 회원 번호를 서버가 다시 계산해 맞을 때만 넣는다(확인 뒤 다른 사람 id 로 바꾼 요청을 막는다).
 async function handleAdminHouseholdAddMemberV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const role = String(form.get("role") || "member").trim();
   const rawCode = String(form.get("member_code") || "").trim().slice(0, 40);
   const userId = adminConsoleUuidLowerV229154(String(form.get("user_id") || "").trim());
@@ -75625,7 +75960,10 @@ async function handleAdminHouseholdAddMemberV229154(request, env) {
 // 처리 기록을 쓴다(예전에는 복귀 주소의 글자로 성공을 짐작했다). 소유자 역할은 여기서 바꾸지 않는다(‘소유자 바꾸기’ 로).
 async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
   const peek = await request.clone().formData();
-  const rawHid = String(peek.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소·폼의 가계부 칸을 모두 본다 — 서로 다른 값이 둘 이상이면 넘기지 않고 목록으로(예전에는 폼의 첫 값만 넘겼다).
+  const choice = adminRequestHouseholdChoiceV229156(request, peek);
+  if (choice.many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
+  const rawHid = choice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawHid)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, rawHid);
   if (target.response) return target.response;
@@ -75660,8 +75998,8 @@ async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
 // 확인한 이름은 지우기 직전(가계부 잠금 안)에 다시 대 본다 — 그 사이 이름이 바뀌었으면 지우지 않는다(Codex 처음 검토 P1, purgeHouseholdData 의 expectedName).
 // 예전 관리자 화면(/admin/household/delete)의 ‘삭제’ 입력은 그 화면에서만 계속 받는다(즐겨찾기·옛 화면 호환).
 async function handleAdminHouseholdDeleteV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const typed = String(form.get("confirm_name") || "").trim();
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
@@ -75702,7 +76040,8 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
 // 아무것도 지우지 않는다. V22.9.154 재검토 #6·#8: 처리 기록 줄만이 아니라 삭제 뒤 정리의 모든 단계(cleanupDeletedHouseholdLeftoversV229154 — 처리 기록·화면 기억·
 // 카카오톡 본인 확인·권한·카드 목표·채팅방 연결 표시·1:1 선택)를 같은 조건으로 다시 한다. 다 지우면 목록으로, 남으면 그 id 의 주소로 돌아가 다시 알린다.
 async function handleAdminHouseholdClearLogsV229154(request, env) {
-  const { householdId } = await adminConsoleFormV229154(request);
+  const { householdId, many } = await adminConsoleFormV229154(request);
+  if (many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
   const id = adminConsoleUuidLowerV229154(householdId);
   if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   let outcome;
@@ -75727,6 +76066,15 @@ function adminConsoleTrimPathV229154(pathname = "") {
   return raw.slice(0, end);
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부를 여는 GET 주소에 서로 다른 가계부가 둘 이상 실렸는지 — 목록(/admin/households)은 ?id= 와 ?household_id= 를 함께,
+// 상세 기록 CSV·회원 번호 넣기 확인은 ?household_id= 를 공용 판정(adminHouseholdChoiceV229156)으로 본다. 다른 주소는 false.
+function adminConsoleHouseholdManyV229156(url, path = "") {
+  if (path !== "/admin/households" && path !== "/admin/households/backup.csv" && path !== "/admin/households/add-member") return false;
+  const params = new URLSearchParams();
+  for (const key of path === "/admin/households" ? ["id", "household_id"] : ["household_id"]) for (const value of url.searchParams.getAll(key)) params.append("household_id", value);
+  return adminHouseholdChoiceV229156(params).many;
+}
+
 // 로그인으로 돌려보낼 때의 복귀 주소(Codex 재검토 P1 #9): 원문 주소를 고쳐 쓰지 않고 경로마다 허용한 칸 이름과 값 꼴로 새로 만든다 — 그 밖의 칸
 // (botUserKey 처럼 이름 자체가 민감한 칸 포함)은 값이 평범해도 남기지 않는다(예전에는 칸의 값만 보고 주소 꼴이 아니면 남겼다). 찾기 글에 붙여 넣은
 // 주소는 허용한 식별자만, 목록 이름 칸의 주소는 빼고, id 칸은 uuid(사용자 쪽은 회원 번호도) 꼴만 남긴다. 모르는 하위 경로는 그 목록으로.
@@ -75737,6 +76085,7 @@ function adminConsoleLoginReturnUrlV229154(url) {
   const put = (key, value) => { if (value) out.set(key, value); };
   const code = (key) => { const value = read(key); if (/^[a-z0-9_]{1,60}$/.test(value)) put(key, value); };
   const notices = () => { code("msg"); code("err"); if (read("log") === "missed") put("log", "missed"); };
+  const householdMany = adminConsoleHouseholdManyV229156(url, path);
   const page = () => { const value = read("page"); if (/^[1-9][0-9]{0,8}$/.test(value)) put("page", value); };
   let target = path;
   if (path === "/admin/find") {
@@ -75751,6 +76100,11 @@ function adminConsoleLoginReturnUrlV229154(url) {
     code("err");
     // V22.9.155: 가계부 고르기에서 온 찾기의 탭(허용 목록만).
     put("for", adminChooserTargetV229155(read("for")));
+  } else if (householdMany) {
+    // V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 주소(목록의 ?id=·?household_id=, 상세 기록 CSV, 회원 번호 넣기 확인)는 첫 값을 남기지 않고 목록과
+    // 그 안내로 돌아간다 — 로그인 뒤에도 그 요청을 첫 값의 가계부로 열지 않는다.
+    target = "/admin/households";
+    put("err", "admin_household_many");
   } else if (path === "/admin/households") {
     put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
     const name = read("name");
@@ -75829,6 +76183,8 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (isGet) {
     if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
     if (path === "/admin/households") {
+      // V22.9.156 Codex 재검토(P1): ?id=·?household_id= 에 서로 다른 가계부가 둘 이상이면 어느 상세로도 가지 않고 목록과 안내로(예전에는 첫 값의 상세로).
+      if (adminConsoleHouseholdManyV229156(url, path)) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
       const direct = String(url.searchParams.get("id") || url.searchParams.get("household_id") || "").trim();
       if (direct) return adminConsoleDirectRedirectV229154(direct, "/admin/households/");
       return handleAdminHouseholdListV229154(request, env, url);
@@ -75871,10 +76227,13 @@ const ADMIN_LEDGER_TABS_V229155 = {
 };
 // Codex 처음 검토(P1): 가계부를 고르지 않고 연 백업·가져오기 이력·복구 화면은 가장 먼저 만든 가계부를 골라 그렸다 — 이 셋도 가계부 고르기를 먼저 그린다.
 // 키 = 관리 메뉴의 쪽 이름(web/admin-console-nav-v229154.js), path = 그 화면 주소(가계부는 household_id 로 받는다).
+// V22.9.156 Codex 처음 검토(P1): 카카오 저장 확인(/kakao-recent — 시스템 진단에서 여는 화면)도 가계부를 고른 뒤 그 가계부의 최근 카카오 기록만 보인다
+// — 가계부 없이 열면 이 고르기다(예전에는 모든 가계부의 최근 카카오 기록을 한 표에 보였다). note = 고르기 화면 아래의 안내(없으면 파일 화면 안내).
 const ADMIN_FILE_TARGETS_V229155 = {
   backup: { label: "백업", path: "/backup" },
   "import-history": { label: "가져오기 이력", path: "/backup/import-history" },
   rollback: { label: "복구", path: "/backup/rollback-candidates" },
+  "kakao-recent": { label: "카카오 저장 확인", path: "/kakao-recent", note: "가계부를 고르면 그 가계부의 최근 카카오 저장 기록만 보여요." },
 };
 const ADMIN_HOME_RECENT_LIMIT_V229155 = 10;
 const ADMIN_HOME_LOG_LIMIT_V229155 = 10;
@@ -76112,7 +76471,7 @@ async function renderAdminLedgerChooserV229155(env, url, target) {
     + `<label>주소·가계부 id·회원 번호·이름<input type="search" name="q" autocomplete="off" placeholder="사용자가 보낸 주소를 붙여 넣어도 돼요"/></label>`
     + `<button class="adcBtn primary" type="submit">찾기</button></form><p class="adcMuted">한 곳만 맞으면 그 가계부의 이 화면으로 바로 가요.</p></section>`
     + `<section class="adcPanel" id="adlChooserRecent"><h2>최근 만든 가계부</h2>${adminHomeRecentTableV229155(recent, (id) => adminChooserHrefV229155(tab, id, month))}`
-    + `<p class="adcMuted">${file ? "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요." : "가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요."}</p></section>`;
+    + `<p class="adcMuted">${file ? escapeHtml(file.note || "가계부 상세에서도 그 가계부의 기록 CSV·전체 백업을 받을 수 있어요.") : "가계부 상세의 ‘기록 관리’ 단추로도 들어올 수 있어요."}</p></section>`;
   // 메뉴의 지금 쪽은 가계부를 고른 뒤의 같은 탭 화면과 같게(옛 화면이 넘기는 이름 — transactions 는 기록 관리, 나머지는 관리 메뉴의 별칭 규칙).
   return adminConsolePageV229154({ title, active: tab === "transactions" ? "ledger" : tab, url, head: ADMIN_HOME_STYLE_V229155, lead: "어느 가계부를 볼지 먼저 고르세요. 모든 가계부를 한꺼번에 보거나 고치지 않아요.", body });
 }
@@ -76145,6 +76504,27 @@ function adminLedgerFixedHouseholdV229155(household = {}, tab = "", month = "", 
 function adminLedgerHouseholdParamV229155(raw) {
   const value = String(raw ?? "").trim();
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : value;
+}
+
+// V22.9.156 Codex 처음 검토(P1): 주소의 가계부 칸(household_id)은 모두 모아(getAll) 한 번만 다듬는다 — 값마다 위 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면
+// 소문자), 빈 값은 빼고 같은 값은 하나로. 서로 다른 값이 정확히 하나면 id, 없으면 "", 둘 이상이면 many(id 는 "") — 그 화면·파일은 가계부와 자료를
+// 읽기 전에 그 화면의 가계부 고르기로 돌려보낸다(안내 admin_household_many). 예전에는 첫 값만 읽어 [A, B] 는 A 로, [빈 값, A] 는 고르기로 가 순서에
+// 따라 갈렸다. 옛 탭(/?legacy=1·/admin-view)·파일 화면 셋·백업 파일·CSV 둘·카카오 저장 확인이 같이 쓴다(관리자 JSON API 는 본문 칸까지 보는
+// adminApiHouseholdChoiceV229156 이 같은 다듬기를 쓴다).
+function adminHouseholdChoiceV229156(searchParams) {
+  const values = searchParams && typeof searchParams.getAll === "function" ? searchParams.getAll("household_id") : [];
+  const ids = [...new Set(values.map((value) => adminLedgerHouseholdParamV229155(value)).filter(Boolean))];
+  return { id: ids.length === 1 ? ids[0] : "", many: ids.length > 1 };
+}
+
+// V22.9.156 Codex 재검토(P1): 쓰기 POST(관리 상세의 폼·백업 복구 단계)와 그 확인 화면의 가계부 칸 = 주소의 household_id 와 폼의 household_id 를 모두 모은 것.
+// 판정은 위 adminHouseholdChoiceV229156 과 같다(앞뒤 빈칸 떼기·uuid 소문자·빈 값 빼기·같은 값 하나) — 서로 다른 값이 둘 이상이면 many 이고, 부르는 곳은
+// 대상 가계부·파일을 읽거나 쓰기 전에 거절한다. 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 처리했다. form = 이미 읽은 FormData(없으면 null).
+function adminRequestHouseholdChoiceV229156(request, form = null) {
+  const params = new URLSearchParams();
+  try { for (const value of new URL(String(request?.url || "")).searchParams.getAll("household_id")) params.append("household_id", value); } catch (_) { /* 주소를 못 읽으면 폼만 본다 */ }
+  if (form && typeof form.getAll === "function") for (const value of form.getAll("household_id")) params.append("household_id", String(value ?? ""));
+  return adminHouseholdChoiceV229156(params);
 }
 
 export {

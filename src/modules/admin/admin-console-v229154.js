@@ -37,6 +37,7 @@ import { escapeHtml } from "../domain/transactions-core.js";
 import { renderAdminConsoleNavV229154 } from "../web/admin-console-nav-v229154.js";
 import {
   adminChooserHrefV229155, adminChooserLabelV229155, adminChooserTargetV229155,
+  adminHouseholdChoiceV229156, adminRequestHouseholdChoiceV229156,
 } from "./admin-home-v229155.js";
 // @build:imports-end
 // V22.9.154 관리 화면(문의 처리): 운영자가 매일 받는 문의(가계부 삭제·소유자 바꾸기·계정 찾기)를 한 곳에서 처리한다.
@@ -52,6 +53,9 @@ const ADMIN_CONSOLE_PAGE_SIZE_V229154 = 30;
 const ADMIN_CONSOLE_MEMBER_SHOW_V229154 = 100;
 const ADMIN_CONSOLE_OWNER_READ_LIMIT_V229154 = 20;
 const ADMIN_CONSOLE_PENDING_SHOW_V229154 = 50;
+// V22.9.156 D: 가계부 상세가 ‘이어진 단톡방’ 을 셀 때 옛 연결표의 방을 대조하는 횟수 상한(한 번에 100곳). 상세 한 번의 다른 읽기(관리자 세션·가계부·참여자·
+// 기록 수·마지막 기록·처리 기록·로그인 수단·회원 번호)를 다 하고도 요청당 DB 몫(50)이 남게 둔다 — 상한에 닿으면 ‘N곳 이상(끝까지 세지 않았어요)’.
+const ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 = 10;
 // 정확한 수를 세지 못했을 때 여는 마지막 쪽(Codex 재검토 P2 #22 — 이 쪽에서는 ‘다음 쪽’ 을 두지 않고 까닭을 적는다).
 const ADMIN_CONSOLE_UNCOUNTED_LAST_PAGE_V229154 = 1000;
 // 붙여 넣은 글을 읽는 길이(Codex 재검토 P2 #21·#9): 어떤 정규식보다 먼저 이 길이로 자른다. 주소에 긴 채팅 키가 붙어도 2,000자면 충분하다.
@@ -73,6 +77,9 @@ const ADMIN_CONSOLE_ROOM_ID_RE_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-
 const ADMIN_CONSOLE_ROLE_ORDER_V229154 = ["owner", "admin", "member", "viewer", "pending", "blocked"];
 const ADMIN_CONSOLE_KIND_LABELS_V229154 = { room: "단톡방", personal: "1:1 개인", web: "웹" };
 const ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154 = "/admin/households?err=admin_household_not_found";
+// V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 요청 — 여는 것(상세 기록 CSV·회원 번호 넣기 확인·?id= 바로 가기)과 쓰기 폼은 목록으로, 안내만 다르다.
+const ADMIN_CONSOLE_MANY_REDIRECT_V229156 = "/admin/households?err=admin_household_many";
+const ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 = "/admin/households?err=admin_household_many_write";
 
 const ADMIN_CONSOLE_MESSAGES_V229154 = {
   renamed: "가계부 이름을 바꿨어요.",
@@ -125,6 +132,14 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   admin_csv_household_required: "기록 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 기록을 한꺼번에 내보내지 않아요.",
   // V22.9.155 Codex 처음 검토: 가계부를 고르지 않은 가져오기 이력 CSV 도 막고 그 화면의 가계부 고르기로 돌려보낸다.
   admin_import_csv_household_required: "가져오기 이력 CSV 는 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부의 가져온 기록을 한꺼번에 내보내지 않아요.",
+  // V22.9.156 C: 가계부를 고르지 않은 백업 파일(JSON) 주소도 모든 가계부를 내보내지 않고 백업 화면의 가계부 고르기로 돌려보낸다.
+  admin_backup_household_required: "백업 파일(JSON)은 가계부를 하나 고른 뒤 받을 수 있어요. 모든 가계부를 한 파일로 내보내지 않아요.",
+  // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실린 화면·파일 요청(adminHouseholdChoiceV229156 의 many)은 어느 가계부도 읽지 않고
+  // 그 화면의 가계부 고르기로 돌려보낸다(V22.9.155 관리 쓰기의 FORM_HOUSEHOLD_MANY_ERROR_V229155 와 같은 말투).
+  admin_household_many: "가계부가 둘 이상 실려 열지 않았습니다. 가계부를 하나만 골라 주세요.",
+  // V22.9.156 Codex 재검토(P1): 관리 상세의 쓰기 폼(이름·소유자·역할·내보내기·회원 번호로 넣기·영구 삭제·남은 줄 정리)에 주소·폼을 합쳐 서로 다른 가계부가
+  // 둘 이상 실렸다 — 어느 가계부도 읽거나 바꾸지 않고 목록으로 돌려보낸다(어느 가계부의 상세로 돌아갈지 모른다).
+  admin_household_many_write: "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -807,11 +822,27 @@ async function adminConsoleDetailMembersV229154(env, householdId) {
 // V22.9.155 Codex 재검토(P1): 가계부를 고른 옛 관리 화면의 고정 머리는 종류(단톡방에 이어졌는지)만 알면 된다 — stopAtFirst 면 이어진 방을 하나 찾는
 // 대로 끝내고, 옛 연결표의 방을 maxChunks 번(100곳씩) 대조해도 정하지 못하면 null(‘확인 못 함’)을 돌려 뒤의 기록 읽기 몫(요청당 DB 50)을 남긴다.
 // 옵션 없이 부르는 가계부 상세는 예전처럼 끝까지 센다(판정 차례만 바뀌고 같은 수).
-async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
-  const [rows, legacy] = await Promise.all([
-    fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { maxRows: 1000 }),
+// V22.9.156 D: 셈은 adminConsoleRoomLinkTallyV229156 이 하고 { count, capped } 를 돌려준다 — capped = maxChunks 번 대조해도 옛 연결표의 방이 남아 끝까지
+// 세지 않았다(count 는 그때까지 이 가계부로 간다고 정한 방 수 = 실제 수의 아래 끝). 이 함수는 예전 약속 그대로(상한에 닿으면 null) 고정 머리가 쓰고,
+// 가계부 상세는 상한을 두고 셈을 직접 받아 ‘N곳 이상(끝까지 세지 않았어요)’ 로 보인다(예전에는 상한 없이 끝까지 세어 옛 연결이 아주 많은 가계부에서
+// 요청당 DB 몫 50 을 다 써 500 이 날 수 있었다).
+async function adminConsoleRoomLinkCountV229154(env, householdId, options = {}) {
+  const tally = await adminConsoleRoomLinkTallyV229156(env, householdId, options);
+  return tally.capped ? null : tally.count;
+}
+
+// V22.9.156 Codex 처음 검토(P1): 새 연결 줄(이 가계부 id 가 값에 든 줄)은 앞 1,000줄 + 그다음 줄이 있는지만 읽는다(ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156).
+// 예전에는 1,001줄째가 있으면 읽기가 예외를 던져 앞의 1,000줄까지 버리고 ‘읽지 못함’·종류 ‘웹’ 이 됐다. 이제 1,000줄 안에서 이 가계부로 가는 방을
+// 같은 규칙으로 세고, 줄이 더 있었으면 capped(센 수 = 아래 끝)를 함께 돌려준다 — 옛 연결표 대조의 상한과 같은 표시(‘N곳 이상(끝까지 세지 않았어요)’).
+const ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156 = 1000;
+
+async function adminConsoleRoomLinkTallyV229156(env, householdId, { stopAtFirst = false, maxChunks = Infinity } = {}) {
+  const [newRead, legacy] = await Promise.all([
+    fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_group_link_v2254:*")}&value=like.${encodeURIComponent(`*${householdId}*`)}&select=key,value&order=key.asc`, { limit: ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156 + 1 }),
     fetchLegacyKakaoGroupLinkMap(env, true),
   ]);
+  const newCapped = safeArray(newRead).length > ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156;
+  const rows = safeArray(newRead).slice(0, ADMIN_CONSOLE_ROOM_NEW_ROWS_V229156);
   const legacyKeys = Object.keys(legacy);
   let legacyByItemKey = null;
   const legacyKeyOf = (itemKey) => {
@@ -852,7 +883,7 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst 
       rooms.add(`row:${itemKey}`);
     }
   }
-  if (stopAtFirst && rooms.size) return rooms.size;
+  if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   const legacyHere = legacyKeys.filter((groupKey) => legacy[groupKey]?.household_id === householdId && !rooms.has(`room:${groupKey}`));
   const unread = legacyHere.filter((groupKey) => !itemValueByKey.has(kakaoGroupLinkItemSettingsKey(groupKey)));
   // 방마다 그 방의 새 연결 줄(읽은 값)만 보고 정한다 — 이미 읽은 방부터 정하고, 나머지는 100곳씩 읽어 가며 정한다(차례가 달라도 셈은 같다).
@@ -862,18 +893,18 @@ async function adminConsoleRoomLinkCountV229154(env, householdId, { stopAtFirst 
   };
   const unreadSet = new Set(unread);
   for (const groupKey of legacyHere) if (!unreadSet.has(groupKey)) decide(groupKey);
-  if (stopAtFirst && rooms.size) return rooms.size;
+  if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   for (let start = 0, chunks = 0; start < unread.length; start += 100, chunks += 1) {
-    if (chunks >= maxChunks) return null;
+    if (chunks >= maxChunks) return { count: rooms.size, capped: true };
     const chunk = unread.slice(start, start + 100);
     const keys = chunk.map((groupKey) => kakaoGroupLinkItemSettingsKey(groupKey));
     const present = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map((key) => encodeURIComponent(`"${key}"`)).join(",")})&select=key,value`, { method: "GET" });
     if (!Array.isArray(present)) throw new Error("admin_room_links_invalid");
     for (const row of present) itemValueByKey.set(String(row?.key || ""), row?.value);
     for (const groupKey of chunk) decide(groupKey);
-    if (stopAtFirst && rooms.size) return rooms.size;
+    if (stopAtFirst && rooms.size) return { count: rooms.size, capped: false };
   }
-  return rooms.size;
+  return { count: rooms.size, capped: newCapped };
 }
 
 // 로그인 수단·계정 글(상세·확인 화면이 같이 쓴다). 채팅 키는 가려서만 보인다.
@@ -970,21 +1001,29 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   let memberInfo;
   let txCount;
   let lastTx;
-  let roomLinks;
+  let roomTally;
   let logs;
   try {
-    [memberInfo, txCount, lastTx, roomLinks, logs] = await Promise.all([
+    [memberInfo, txCount, lastTx, roomTally, logs] = await Promise.all([
       adminConsoleDetailMembersV229154(env, hid),
       adminConsoleCountV229154(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=id&limit=1`),
       supabase(env, `/rest/v1/transactions?household_id=eq.${encodeURIComponent(hid)}&select=transaction_date,created_at&order=created_at.desc&limit=1`, { method: "GET" }).catch(() => null),
-      adminConsoleRoomLinkCountV229154(env, hid).catch(() => null),
+      adminConsoleRoomLinkTallyV229156(env, hid, { maxChunks: ADMIN_CONSOLE_DETAIL_ROOM_CHUNKS_V229156 }).catch(() => null),
       adminConsoleReadLogsV229154(env, hid),
     ]);
   } catch (err) {
     rememberOpsEvent({ kind: "admin_console_detail_failed", severity: "warn", path: "/admin/households", method: "GET", detail: safeError(err) });
     return adminConsoleErrorPageV229154(url, "가계부", "가계부를 읽지 못했어요. 잠시 뒤 다시 열어 주세요.", 503, "households");
   }
-  const kind = adminConsoleHouseholdKindV229154(household, roomLinks || 0);
+  // V22.9.156 D: roomLinks = 이어진 단톡방 수(못 읽으면 null — 예전처럼 ‘읽지 못함’, 종류는 id·이름으로). 상한에 닿아 끝까지 세지 않았으면(roomCapped) 센 수는
+  // 아래 끝이다 — 하나라도 찾았으면 단톡방, 하나도 못 찾았으면 id·이름으로 단톡방일 때만 단톡방이고 아니면 종류를 정하지 않는다(웹으로 보이지 않는다).
+  // Codex 처음 검토(P1): 못 읽었을 때(roomTally null)도 같다 — 예전에는 ‘읽지 못함’ 이면서 종류를 0곳처럼 ‘웹’ 으로 보였다. 이제 id·이름으로 단톡방일
+  // 때만 단톡방이고 아니면 ‘종류 확인 못 함’ 이다(기록 관리 고정 머리 adminLedgerFixedHouseholdV229155 와 같은 규칙).
+  const roomLinks = roomTally ? roomTally.count : null;
+  const roomCapped = Boolean(roomTally?.capped);
+  const kind = roomLinks === null || (roomCapped && !roomLinks)
+    ? (adminConsoleHouseholdKindV229154(household, 0) === "room" ? "room" : "")
+    : adminConsoleHouseholdKindV229154(household, roomLinks || 0);
   const memberList = memberInfo.list;
   const memberIds = memberList.map((m) => String(m.user_id || "")).filter((uid) => ADMIN_CONSOLE_ID_RE_V229154.test(uid));
   const identityChunks = [];
@@ -1037,11 +1076,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
   const lastRecord = safeArray(lastTx)[0];
   const memberTotal = memberInfo.total;
   const facts = [
-    ["종류", `${adminConsoleKindBadgeV229154(kind)}`],
+    ["종류", kind ? `${adminConsoleKindBadgeV229154(kind)}` : `<span class="adcBadge role" title="${roomLinks === null ? "이어진 단톡방을 읽지 못해 종류를 정하지 못했어요." : "이어진 단톡방을 끝까지 세지 않아 종류를 정하지 못했어요."}">종류 확인 못 함</span>`],
     ["id", `<span class="adcMono" id="adcFullId">${escapeHtml(hid)}</span> <button class="adcBtn small" type="button" data-adc-copy="${escapeHtml(hid)}">id 복사</button> <span class="adcMuted" id="adcCopyStatus" aria-live="polite"></span>`],
     ["만든 날", escapeHtml(adminConsoleKstV229154(household.created_at)) || "-"],
     ["초대코드", household.invite_code ? `<span class="adcMono">${escapeHtml(household.invite_code)}</span>` : "-"],
-    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : `${roomLinks}곳`],
+    ["이어진 단톡방", roomLinks === null ? "읽지 못함" : roomCapped ? (roomLinks ? `${roomLinks.toLocaleString("ko-KR")}곳 이상(끝까지 세지 않았어요)` : "확인 못 함(끝까지 세지 않았어요)") : `${roomLinks}곳`],
     ["기록", txCount === null ? "셀 수 없음" : `${Number(txCount).toLocaleString("ko-KR")}건`],
     ["마지막 기록", lastRecord ? `${escapeHtml(adminConsoleKstV229154(lastRecord.created_at))} 저장 <span class="adcMuted">(쓴 날 ${escapeHtml(String(lastRecord.transaction_date || "-"))})</span>` : "없음"],
     ["소유자", owners.length ? `${escapeHtml(ownerNames)}${owners.length > 1 ? ` <span class="adcBadge role">소유자 ${owners.length}명 — 한 명으로 정리하세요</span>` : ""}` : `<span class="adcBadge role">소유자 없음</span>`],
@@ -1077,7 +1116,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
 
 // 관리자용 기록 CSV — 사용자 백업 CSV(/my/backup.csv?range=all)와 같은 읽기·같은 열이다. 4만 건을 넘거나 읽는 사이 바뀌면 파일을 만들지 않는다.
 async function handleAdminHouseholdCsvV229154(request, env, url) {
-  const rawId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소의 가계부 칸은 모두 모아 본다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 가계부·명단·기록을 읽기 전에
+  // 목록으로 돌려보내 알린다(예전에는 첫 값의 가계부로 전체 기간 CSV 를 만들었다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawId = householdChoice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawId)) return redirectResponse("/admin/households?err=admin_household_not_found");
   let household;
   let members;
@@ -1384,10 +1427,13 @@ function adminConsoleErrorCodeV229154(err) {
   return "admin_action_failed";
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부 칸은 주소와 폼의 household_id 를 모두 모아 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다 — 서로 다른 값이
+// 둘 이상이면 many(valid 아님 — 부르는 곳이 가계부를 읽기 전에 목록으로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 를, 주소 B·폼 A 는 A 를 바꿨다.
 async function adminConsoleFormV229154(request) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
-  return { form, householdId, valid: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  const householdId = choice.id;
+  return { form, householdId, many: choice.many, valid: !choice.many && ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
 }
 
 function adminConsoleBackV229154(householdId, query = "") {
@@ -1413,8 +1459,8 @@ async function adminConsoleMutationTargetV229154(env, rawId = "") {
 
 // 이름 바꾸기: 삭제와 같은 가계부 잠금 안에서 바꾸고 기록한다(Codex 처음 검토 P1 — 삭제가 이름을 확인한 뒤 지우기 전에 이름이 바뀌는 틈을 막는다).
 async function handleAdminHouseholdRenameV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -1439,8 +1485,8 @@ async function handleAdminHouseholdRenameV229154(request, env) {
 }
 
 async function handleAdminHouseholdOwnerV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -1470,7 +1516,10 @@ async function handleAdminHouseholdOwnerV229154(request, env) {
 // 회원 번호로 사람 넣기 1단계(GET): 번호로 찾은 사람(이름·가입일·로그인 수단·이 가계부의 지금 역할)을 보여 주고 확인을 받는다.
 // 번호는 40비트라 다른 두 사람이 같은 번호일 수 있다 — 맞는 사람이 둘 이상이면 넣지 않는다(Codex 처음 검토 P1). 훑기가 실패했으면 겹치는지 몰라 넣지 않는다.
 async function handleAdminHouseholdAddConfirmV229154(request, env, url) {
-  const rawHid = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소에 서로 다른 가계부가 둘 이상이면 가계부·사람을 읽기 전에 목록으로(예전에는 첫 값의 가계부로 확인 화면을 그렸다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawHid = householdChoice.id;
   const role = String(url.searchParams.get("role") || "member").trim();
   const code = normalizeMemberCodeV229121(String(url.searchParams.get("member_code") || ""));
   let household;
@@ -1615,8 +1664,8 @@ async function adminConsoleUndoAddV229154(env, householdId, userId, prior) {
 
 // 회원 번호로 사람 넣기 2단계(POST): 확인 화면이 실어 보낸 사용자 id 의 회원 번호를 서버가 다시 계산해 맞을 때만 넣는다(확인 뒤 다른 사람 id 로 바꾼 요청을 막는다).
 async function handleAdminHouseholdAddMemberV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const role = String(form.get("role") || "member").trim();
   const rawCode = String(form.get("member_code") || "").trim().slice(0, 40);
   const userId = adminConsoleUuidLowerV229154(String(form.get("user_id") || "").trim());
@@ -1671,7 +1720,10 @@ async function handleAdminHouseholdAddMemberV229154(request, env) {
 // 처리 기록을 쓴다(예전에는 복귀 주소의 글자로 성공을 짐작했다). 소유자 역할은 여기서 바꾸지 않는다(‘소유자 바꾸기’ 로).
 async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
   const peek = await request.clone().formData();
-  const rawHid = String(peek.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소·폼의 가계부 칸을 모두 본다 — 서로 다른 값이 둘 이상이면 넘기지 않고 목록으로(예전에는 폼의 첫 값만 넘겼다).
+  const choice = adminRequestHouseholdChoiceV229156(request, peek);
+  if (choice.many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
+  const rawHid = choice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawHid)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, rawHid);
   if (target.response) return target.response;
@@ -1706,8 +1758,8 @@ async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
 // 확인한 이름은 지우기 직전(가계부 잠금 안)에 다시 대 본다 — 그 사이 이름이 바뀌었으면 지우지 않는다(Codex 처음 검토 P1, purgeHouseholdData 의 expectedName).
 // 예전 관리자 화면(/admin/household/delete)의 ‘삭제’ 입력은 그 화면에서만 계속 받는다(즐겨찾기·옛 화면 호환).
 async function handleAdminHouseholdDeleteV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const typed = String(form.get("confirm_name") || "").trim();
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
@@ -1748,7 +1800,8 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
 // 아무것도 지우지 않는다. V22.9.154 재검토 #6·#8: 처리 기록 줄만이 아니라 삭제 뒤 정리의 모든 단계(cleanupDeletedHouseholdLeftoversV229154 — 처리 기록·화면 기억·
 // 카카오톡 본인 확인·권한·카드 목표·채팅방 연결 표시·1:1 선택)를 같은 조건으로 다시 한다. 다 지우면 목록으로, 남으면 그 id 의 주소로 돌아가 다시 알린다.
 async function handleAdminHouseholdClearLogsV229154(request, env) {
-  const { householdId } = await adminConsoleFormV229154(request);
+  const { householdId, many } = await adminConsoleFormV229154(request);
+  if (many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
   const id = adminConsoleUuidLowerV229154(householdId);
   if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   let outcome;
@@ -1773,6 +1826,15 @@ function adminConsoleTrimPathV229154(pathname = "") {
   return raw.slice(0, end);
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부를 여는 GET 주소에 서로 다른 가계부가 둘 이상 실렸는지 — 목록(/admin/households)은 ?id= 와 ?household_id= 를 함께,
+// 상세 기록 CSV·회원 번호 넣기 확인은 ?household_id= 를 공용 판정(adminHouseholdChoiceV229156)으로 본다. 다른 주소는 false.
+function adminConsoleHouseholdManyV229156(url, path = "") {
+  if (path !== "/admin/households" && path !== "/admin/households/backup.csv" && path !== "/admin/households/add-member") return false;
+  const params = new URLSearchParams();
+  for (const key of path === "/admin/households" ? ["id", "household_id"] : ["household_id"]) for (const value of url.searchParams.getAll(key)) params.append("household_id", value);
+  return adminHouseholdChoiceV229156(params).many;
+}
+
 // 로그인으로 돌려보낼 때의 복귀 주소(Codex 재검토 P1 #9): 원문 주소를 고쳐 쓰지 않고 경로마다 허용한 칸 이름과 값 꼴로 새로 만든다 — 그 밖의 칸
 // (botUserKey 처럼 이름 자체가 민감한 칸 포함)은 값이 평범해도 남기지 않는다(예전에는 칸의 값만 보고 주소 꼴이 아니면 남겼다). 찾기 글에 붙여 넣은
 // 주소는 허용한 식별자만, 목록 이름 칸의 주소는 빼고, id 칸은 uuid(사용자 쪽은 회원 번호도) 꼴만 남긴다. 모르는 하위 경로는 그 목록으로.
@@ -1783,6 +1845,7 @@ function adminConsoleLoginReturnUrlV229154(url) {
   const put = (key, value) => { if (value) out.set(key, value); };
   const code = (key) => { const value = read(key); if (/^[a-z0-9_]{1,60}$/.test(value)) put(key, value); };
   const notices = () => { code("msg"); code("err"); if (read("log") === "missed") put("log", "missed"); };
+  const householdMany = adminConsoleHouseholdManyV229156(url, path);
   const page = () => { const value = read("page"); if (/^[1-9][0-9]{0,8}$/.test(value)) put("page", value); };
   let target = path;
   if (path === "/admin/find") {
@@ -1797,6 +1860,11 @@ function adminConsoleLoginReturnUrlV229154(url) {
     code("err");
     // V22.9.155: 가계부 고르기에서 온 찾기의 탭(허용 목록만).
     put("for", adminChooserTargetV229155(read("for")));
+  } else if (householdMany) {
+    // V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 주소(목록의 ?id=·?household_id=, 상세 기록 CSV, 회원 번호 넣기 확인)는 첫 값을 남기지 않고 목록과
+    // 그 안내로 돌아간다 — 로그인 뒤에도 그 요청을 첫 값의 가계부로 열지 않는다.
+    target = "/admin/households";
+    put("err", "admin_household_many");
   } else if (path === "/admin/households") {
     put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
     const name = read("name");
@@ -1875,6 +1943,8 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (isGet) {
     if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
     if (path === "/admin/households") {
+      // V22.9.156 Codex 재검토(P1): ?id=·?household_id= 에 서로 다른 가계부가 둘 이상이면 어느 상세로도 가지 않고 목록과 안내로(예전에는 첫 값의 상세로).
+      if (adminConsoleHouseholdManyV229156(url, path)) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
       const direct = String(url.searchParams.get("id") || url.searchParams.get("household_id") || "").trim();
       if (direct) return adminConsoleDirectRedirectV229154(direct, "/admin/households/");
       return handleAdminHouseholdListV229154(request, env, url);

@@ -23,6 +23,8 @@ const ADMIN_CONSOLE_ACTIVE_ALIASES_V229154 = new Map([
   ["ops-events", "ops-dashboard"], ["ops-health", "ops-dashboard"], ["ops-traffic", "ops-dashboard"],
   // 관리자 분류 설정은 기록 관리에서, 단톡방 연결 점검은 가계부 문의에서 여는 화면이라 그 항목을 켠다(운영센터가 켜지던 것).
   ["categories", "ledger"], ["group-household-links", "households"],
+  // V22.9.156: 카카오 저장 확인(/kakao-recent)의 가계부 고르기는 그 화면을 여는 시스템 진단 항목을 켠다.
+  ["kakao-recent", "diagnostics"],
 ]);
 const ADMIN_CONSOLE_DATA_KEYS_V229154 = new Set(["ledger", "backup", "rollback", "import-history"]);
 

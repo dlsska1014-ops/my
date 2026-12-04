@@ -305,11 +305,12 @@ await fixture(async (fx) => {
   t.ok(res.status === 400 && res.data?.error === "empty_patch" && fx.db.__rpc_calls.filter((item) => item.name === "accountbook_update_transaction_v227").length === auditsBefore,
     "Y-5 빈 수정은 empty_patch 이고 수정 함수(감사 기록)를 부르지 않는다 (예전: 출처 기본값이 끼어 무변경 수정·감사 기록이 남았다)");
   try {
-    res = await call("/api/transactions/batch", "PATCH", { ids: [ids[2]], memo: "" });
+    // V22.9.156 B: 일괄 수정은 요청에 가계부(household_id)를 실어야 한다 — 가계부 칸은 대상 범위로만 쓰고 수정 값(p_patch)에는 들어가지 않는다(아래 deepEq).
+    res = await call("/api/transactions/batch", "PATCH", { ids: [ids[2]], household_id: HH, memo: "" });
     t.ok(res.status === 200 && row(ids[2]).memo === "" && row(ids[2]).payment_method === "국민카드", "Y-5 일괄 수정도 memo:\"\" 로 메모만 지운다");
     t.deepEq(bulkPatches.at(-1), { memo: "" }, "Y-5 일괄 수정 함수에 넘기는 값은 메모 한 칸이다(출처 기본값 source 가 끼지 않는다)");
     const calls = bulkPatches.length;
-    res = await call("/api/transactions/batch", "PATCH", { ids: [ids[2]] });
+    res = await call("/api/transactions/batch", "PATCH", { ids: [ids[2]], household_id: HH });
     t.ok(res.status === 400 && res.data?.error === "empty_patch" && bulkPatches.length === calls, "Y-5 바꿀 칸이 없는 일괄 수정은 empty_patch 이고 함수를 부르지 않는다");
   } finally { restoreBulk(); }
 });

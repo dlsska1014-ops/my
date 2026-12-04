@@ -17,11 +17,11 @@ import { refundLinksEnabled } from "../domain/refund-links.js";
 import { fetchRefundLinksForBackup } from "../features/settlement-refund-links.js";
 import { householdChoiceLabelV229118 } from "../my/access-control.js";
 import { fetchBudgets, fetchRecurringStrict } from "../domain/budgets.js";
-import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 import {
-  adminLedgerHouseholdParamV229155, renderAdminLedgerChooserV229155,
+  adminChooserHrefV229155, adminHouseholdChoiceV229156, adminRequestHouseholdChoiceV229156,
+  renderAdminLedgerChooserV229155,
 } from "./admin-home-v229155.js";
 // @build:imports-end
 
@@ -54,8 +54,8 @@ const ADMIN_FULL_BACKUP_ROW_LIMIT = 15000;
 // (2) 모든 가계부 백업은 가계부마다 읽기가 7번(별명·참여자·예산·정기·분류 표·분류 설정·적립) 늘어 공통 읽기 3번과 합쳐 가계부 7개부터 요청
 // 한도(50회)를 넘는다 — 읽다가 503 으로 끝나지 않게 가계부 5개까지만 받고, 그보다 많으면 읽기 전에 알린다. 전체 기간을 가계부마다 받는 단추와
 // 거래가 15,000건을 넘는 가계부를 해마다 나눠 받는 연도별 단추(year=)를 백업센터에 둔다.
+// V22.9.156 C: (2)의 ‘모든 가계부’ 백업은 없앴다 — 가계부를 고르지 않은 내보내기는 백업 화면의 가계부 고르기로 간다(가계부 5곳 상한도 함께 뺐다).
 const ADMIN_BACKUP_FILE_MAX_CHARS = 8 * 1024 * 1024;
-const ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX = 5;
 const ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS = 40;
 
 async function fetchAllBudgetsForBackup(env, householdId) {
@@ -71,20 +71,11 @@ async function buildBackupPayload(env, { month, householdId, range = "month", ye
   // V22.9.131 (Codex 점검 2026-11-19 3번): 고른 가계부는 id 로 바로 읽는다. 예전에는 전체 목록(읽기 한 번, 서버가 한 번에 주는 줄 수까지)에서 찾아서,
   // 지워진 가계부의 옛 링크는 가계부 0개·거래 0건인 파일이 정상으로 내려갔고, 목록 범위 밖의 가계부는 거래만 담기고 참여자·예산·정기·분류·적립이 빠졌다.
   // 못 찾으면 파일을 만들지 않는다(backup_household_not_found). 거래가 0건인 가계부는 가계부 1개·거래 0건인 정상 파일이라 둘이 구분된다.
-  let selectedHouseholds;
-  if (householdId) {
-    selectedHouseholds = safeArray(await fetchRowsByPlainIds(env, "households", [householdId], "id,name,invite_code,created_at")).filter((h) => String(h?.id || "") === householdId);
-    if (!selectedHouseholds.length) throw Object.assign(new Error("백업할 가계부를 찾지 못했습니다."), { code: "backup_household_not_found" });
-  } else {
-    // V22.9.154 Codex 처음 검토 P2: ‘모든 가계부’ 는 오래된 순 한도+1 곳만 읽는다. 한도를 넘으면 정확한 수(HEAD count)로 알린다 — 예전에는 고르기 목록
-    // (맨 처음 + 최근 200곳)의 길이를 가계부 수로 알렸다(가계부 2,000곳이면 ‘201개’). 한도 안이면 읽은 것이 모든 가계부다(예전과 같은 차례).
-    selectedHouseholds = safeArray(await supabase(env, `/rest/v1/households?select=id,name,invite_code,created_at&order=created_at.asc,id.asc&limit=${ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX + 1}`, { method: "GET" }));
-    if (selectedHouseholds.length > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX) {
-      const count = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
-      const shown = Number.isFinite(count) ? count : selectedHouseholds.length;
-      throw Object.assign(new Error(`가계부 ${Number.isFinite(count) ? `${count}개` : `${shown}개 이상`}를 한 번에 백업할 수 없습니다.`), { code: "too_many_households", count: shown, countExact: Number.isFinite(count), limit: ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX });
-    }
-  }
+  // V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 ‘모든 가계부’ 한 달 백업(V22.9.76 E-16 — 가계부 5곳까지)은 만들지 않는다. 내보내기 주소는 가계부
+  // 없는 요청을 백업 화면의 가계부 고르기로 돌려보내고(handleAdminExportJson), 여기서도 가계부 없이 부르면 아무것도 읽지 않고 멈춘다.
+  if (!householdId) throw Object.assign(new Error("백업할 가계부를 고르지 않았습니다."), { code: "backup_household_required" });
+  const selectedHouseholds = safeArray(await fetchRowsByPlainIds(env, "households", [householdId], "id,name,invite_code,created_at")).filter((h) => String(h?.id || "") === householdId);
+  if (!selectedHouseholds.length) throw Object.assign(new Error("백업할 가계부를 찾지 못했습니다."), { code: "backup_household_not_found" });
   const yearOnly = allMonths && /^20\d{2}$/.test(String(year || "")) ? String(year) : "";
   const membersByHousehold = Object.create(null);
   const budgetsByHousehold = Object.create(null);
@@ -189,9 +180,16 @@ function adminBackupTooLargeMessageV229153({ householdId = "", range = "month", 
 async function handleAdminExportJson(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  const householdId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 C(추적표 V155:F-7): 가계부를 고르지 않은 요청(한 달·전체 기간·연도별 모두)은 모든 가계부를 내보내지 않고 백업 화면의 가계부 고르기로
+  // 돌려보낸다(V22.9.155 의 /admin/csv·가져오기 이력 CSV 와 같은 꼴 — 고르기 위에 까닭을 알린다). 예전에는 가계부 5곳까지 모든 가계부의 한 달을 담았고
+  // (화면 단추는 V22.9.155 부터 없음), 전체 기간은 400 이었다. 가계부 하나의 백업은 그대로다.
+  // Codex 처음 검토(P1·P2): 가계부 칸은 모두 모아 다듬는다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 파일을 만들지 않고(가계부·자료를
+  // 읽기 전) 고르기로, uuid 는 소문자로 맞춰 대문자로 적은 주소도 그 가계부의 파일이다(예전에는 첫 값의 가계부 파일, 대문자면 404).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminChooserHrefV229155("backup", "", url.searchParams.get("month"), { err: "admin_household_many" }));
+  const householdId = householdChoice.id;
+  if (!householdId) return redirectResponse(adminChooserHrefV229155("backup", "", url.searchParams.get("month"), { err: "admin_backup_household_required" }));
   const range = url.searchParams.get("range") === "all" ? "all" : "month";
-  if (range === "all" && !householdId) return jsonResponse({ ok: false, error: "household_required", message: "전체 기간 백업은 가계부를 하나 골라야 만들 수 있습니다." }, 400);
   const yearParam = String(url.searchParams.get("year") || "").trim();
   if (yearParam && (range !== "all" || !/^20\d{2}$/.test(yearParam))) return jsonResponse({ ok: false, error: "invalid_year", message: "연도별 백업은 전체 기간 백업에서 2000년대 연도(예: 2026) 하나만 받을 수 있습니다." }, 400);
   let payload;
@@ -205,7 +203,6 @@ async function handleAdminExportJson(request, env, url) {
     // V22.9.131: 대상이 없으면 빈 파일 대신 404, 만드는 동안 거래가 바뀌어 겹치거나 빠질 뻔했으면(다시 읽어도 맞지 않음) 409 다.
     if (err?.code === "backup_household_not_found") return jsonResponse({ ok: false, error: "backup_household_not_found", message: "백업할 가계부를 찾지 못해 파일을 만들지 않았습니다. 삭제됐거나 예전에 저장한 주소일 수 있습니다. 백업센터에서 가계부를 다시 골라 주세요." }, 404);
     if (isRowsChangedDuringReadError(err)) return jsonResponse({ ok: false, error: "backup_rows_changed", message: "백업을 만드는 동안 거래가 바뀌어 파일을 만들지 않았습니다. 겹치거나 빠진 파일을 내려보내지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 409);
-    if (err?.code === "too_many_households") return jsonResponse({ ok: false, error: "backup_too_many_households", households: err.count, limit: err.limit, message: `가계부가 ${numberWithCommas(err.count)}개${err.countExact === false ? " 이상" : ""}라 요청 한도 때문에 한 번에 담지 못했습니다(${numberWithCommas(err.limit)}개까지). 백업센터의 ‘가계부별 전체 기간 백업’에서 가계부마다 받아 주세요.` }, 413);
     return jsonResponse({ ok: false, error: "backup_read_failed", message: "백업에 넣을 자료 일부를 읽지 못해 파일을 만들지 않았습니다. 잠시 뒤 다시 시도해 주세요." }, 503);
   }
   // 전체 기간 백업은 들여쓰기 없이 만든다(같은 내용에서 약 22% 작고 만드는 시간이 짧다). 복구 단계가 받는 8MB 를 넘는 파일은 만들지 않는다.
@@ -221,8 +218,12 @@ async function handleAdminExportJson(request, env, url) {
 // V22.9.155 Codex 처음 검토(P1): 가계부를 고르지 않고 연 파일 화면(백업·가져오기 이력·복구 — target)은 예전에 가장 먼저 만든 가계부를 골라 그렸다.
 // 이제 그 화면의 가계부 고르기(관리 틀)를 그린다. 주소에 적힌 가계부가 없으면 예전처럼 ‘다시 선택’ 화면이다.
 // Codex 재검토(P2): 주소의 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자 — adminLedgerHouseholdParamV229155)를 거쳐 읽고 견준다.
+// V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 어느 가계부도 그리지 않고
+// 그 화면의 가계부 고르기로 돌려보내 알린다(예전에는 첫 값의 가계부를 그렸다).
 async function selectAdminFileHousehold(env, url, month, target = "backup") {
-  const requested = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return { response: redirectResponse(adminChooserHrefV229155(target, "", url.searchParams.get("month"), { err: "admin_household_many" })) };
+  const requested = householdChoice.id;
   if (!requested) return { response: htmlResponse(await renderAdminLedgerChooserV229155(env, url, target)) };
   const households = await fetchAdminHouseholds(env, [requested]);
   const selected = households.find((row) => row.id === requested);
@@ -252,15 +253,18 @@ async function handleBackupCenterPage(request, env, url) {
   const qs = backupScopeParams(month, hid);
   const allQs = backupScopeParams(month, "");
   const fullQs = `${qs}&range=all`;
-  // V22.9.79 감사 E-16: 연도별 단추(거래 15,000건 넘는 가계부), 가계부별 전체 기간 단추, 모든 가계부 한 달 단추(가계부 5개까지).
+  // V22.9.79 감사 E-16: 연도별 단추(거래 15,000건 넘는 가계부), 가계부별 전체 기간 단추. V22.9.156 C: ‘모든 가계부 한 달’ 단추와 그 안내는 뺐다(그 주소는
+  // 가계부를 고르지 않으면 백업 화면의 가계부 고르기로 돌려보낸다 — handleAdminExportJson).
   const thisYear = Number(currentMonthKst().slice(0, 4));
   const yearLinks = hid ? [0, 1, 2, 3, 4].map((back) => `<a class="btn light" href="/admin/export/json?${escapeHtml(fullQs)}&amp;year=${thisYear - back}">${thisYear - back}년만</a>`).join("") : "";
   const householdLinks = households.slice(0, ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS).map((h) => `<a class="btn light" href="/admin/export/json?${escapeHtml(backupScopeParams(month, h.id))}&amp;range=all">${escapeHtml(h.name || "가계부")}</a>`).join("");
   // V22.9.154 Codex 처음 검토 P2: 가계부 수는 고르기 목록(맨 처음 + 최근 200곳)의 길이가 아니라 정확한 수로 본다. 셀 수 없으면 목록 길이(‘이상’).
-  const householdTotal = await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1");
+  // V22.9.156: 그 수는 ‘처음 40개만 보여 줍니다’ 안내에만 쓰므로 가계부가 그보다 많을 때만 센다(‘모든 가계부’ 단추를 둘지 가르던 쓰임이 없어졌다).
+  const householdTotal = households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? await adminExactCountV229154(env, "/rest/v1/households?select=id&limit=1") : NaN;
   const householdCountText = Number.isFinite(householdTotal) ? `${numberWithCommas(householdTotal)}개` : `${numberWithCommas(households.length)}개 이상`;
-  const manyHouseholds = (Number.isFinite(householdTotal) ? householdTotal : households.length) > ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX;
-  const allButton = manyHouseholds ? "" : `<a class="btn" href="/admin/export/json?${escapeHtml(allQs)}">모든 가계부 ${escapeHtml(month)}만 백업</a>`;
+  // Codex 처음 검토(P2): 위 선택 칸은 맨 처음·최근 200곳·지금 가계부만 담아 가계부가 아주 많으면 고를 수 없는 가계부가 생긴다 — 다른 가계부는 찾기가
+  // 되는 백업 화면의 가계부 고르기(/backup, 가계부 없이)로 안내한다. 연도 안내도 단추가 주는 해(올해부터 다섯 해)와 그보다 오래된 해를 받는 길을 적는다.
+  const chooserHref = adminChooserHrefV229155("backup", "", month);
   const cards = [
     ["거래 기록", `${numberWithCommas(rows.length)}건`, "현재 선택한 월의 수입·지출 데이터"],
     ["참여자", `${numberWithCommas(members.length)}명`, "가계부 구성원 정보"],
@@ -270,7 +274,7 @@ async function handleBackupCenterPage(request, env, url) {
   ].map(([label, value, desc]) => `<div class="metric"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b><small>${escapeHtml(desc)}</small></div>`).join("");
   // V22.9.126 FC-26: 복구 단계 요청 본문은 라우터가 64KB 에서 자른다. 15,000건 안내만 있어 큰 백업을 올리면 오류가 났으니 복구에 올릴 크기를 함께 적는다.
   // 3·4단계 단추는 가계부를 싣지 않아 선택 칸이 ‘백업 파일의 가계부’ 로 열린다(2차 검토: 지금 보던 가계부가 미리 골라져 다른 가계부 백업이 한 번 멈췄다).
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업센터</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metric span,.metric small{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin:6px 0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.actions{display:flex;gap:8px;flex-wrap:wrap}.stepActions{margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.green{background:#059669}.btn.light{background:#eff6ff;color:#1e3a8a}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업센터</h1><p>새 기능을 추가하기 전, 현재 가계부 데이터를 안전하게 내려받아 보관합니다. PC 로컬 저장 구조가 아니라 Supabase 클라우드 데이터를 export합니다.</p><form class="filters" method="get" action="/backup"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">백업 기준 변경</button></form></section><section class="grid">${cards}</section><section class="card"><h2>내보내기</h2><p class="warn">JSON 백업은 거래 기록, 예산, 고정항목, 사용자 분류, 참여자 정보를 함께 담습니다. CSV는 거래 목록 확인/엑셀 검토용입니다. 전체 기간 백업은 선택한 가계부의 모든 달(거래 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건까지)을 보관용으로, ‘${escapeHtml(month)}만’ 단추는 그 달만 담습니다. 거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘는 가계부는 아래 연도별 단추로 해마다 받으세요. 아래 복구 단계(2~6)에 올릴 수 있는 파일은 약 64KB까지라, 한 달 백업으로 거래 150건 안팎입니다. 복구할 때는 그 달만 담은 백업을 올리고, 그보다 큰 파일은 보관용으로 두세요. ‘모든 가계부’ 백업은 요청 한도 때문에 가계부 ${ADMIN_ALL_HOUSEHOLDS_BACKUP_MAX}개까지·한 달 치만 만들 수 있어, 모든 가계부의 전체 기간은 아래 ‘가계부별 전체 기간 백업’에서 가계부마다 받으세요.${manyHouseholds ? ` 지금은 가계부가 ${householdCountText}라 ‘모든 가계부’ 단추를 두지 않았습니다.` : ""}</p><div class="actions"><a class="btn green" href="/admin/export/json?${escapeHtml(fullQs)}">1. 현재 가계부 전체 기간 백업</a><a class="btn light" href="/admin/export/json?${escapeHtml(qs)}">현재 가계부 ${escapeHtml(month)}만 백업</a><a class="btn light" href="/admin/csv?${escapeHtml(qs)}">거래내역 엑셀용 CSV(${escapeHtml(month)})</a>${allButton}</div>${yearLinks ? `<h3>현재 가계부 연도별 전체 기간 백업</h3><div class="actions">${yearLinks}</div>` : ""}${householdLinks ? `<h3>가계부별 전체 기간 백업</h3><div class="actions">${householdLinks}</div>${households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? `<p class="muted">가계부가 ${householdCountText}라 처음 ${ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS}개만 보여 줍니다. 나머지는 위 선택 칸에서 가계부를 골라 ‘백업 기준 변경’ 뒤 받으세요.</p>` : ""}` : ""}<div class="actions stepActions"><a class="btn light" href="/backup/preview">2. 백업 파일 확인</a><a class="btn light" href="/backup/compare?${escapeHtml(allQs)}">3. 중복/충돌 확인</a><a class="btn light" href="/backup/select?${escapeHtml(allQs)}">4. 복구할 항목 고르기</a><a class="btn light" href="/backup/final-check?${escapeHtml(qs)}">5. 복구 전 최종 확인</a><a class="btn light" href="/backup/apply?${escapeHtml(qs)}">6. 선택 항목 복구 실행</a><a class="btn light" href="/backup/import-history?${escapeHtml(qs)}">복구 이력 보기</a><a class="btn light" href="/backup/rollback-candidates?${escapeHtml(qs)}">되돌릴 항목 고르기</a><a class="btn light" href="/backup/rollback-final-check?${escapeHtml(qs)}">되돌리기 전 최종 확인</a></div></section><section class="card"><h2>운영 안전 원칙</h2><ul><li>복구와 되돌리기는 단계별 확인 후 진행합니다. 실제 적용 전에는 반드시 현재 데이터를 먼저 백업하세요.</li><li>백업 파일에는 민감한 가계부 데이터가 포함되므로 외부 공유를 피하세요.</li><li>큰 구조 변경 전에는 이 화면에서 JSON 백업을 먼저 내려받으세요.</li></ul></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>백업센터</title><style>body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:18px}.hero{background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border-radius:26px;padding:22px;margin:14px 0;box-shadow:0 18px 40px rgba(15,23,42,.18)}.hero h1{margin:0;font-size:30px}.hero p{line-height:1.6;opacity:.9}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters select,.filters input,.filters button{height:42px;border:1px solid #d1d5db;border-radius:13px;padding:0 12px;background:#fff;font:inherit}.filters button{background:#111827;color:#fff;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:15px;box-shadow:0 10px 28px rgba(15,23,42,.055)}.metric span,.metric small{display:block;color:#64748b}.metric b{display:block;font-size:25px;margin:6px 0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:22px;padding:18px;margin:12px 0;box-shadow:0 10px 28px rgba(15,23,42,.055)}.actions{display:flex;gap:8px;flex-wrap:wrap}.stepActions{margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 13px}.btn.green{background:#059669}.btn.light{background:#eff6ff;color:#1e3a8a}.warn{background:#fff7ed;border:1px solid #fed7aa;border-radius:16px;padding:12px;color:#9a3412;line-height:1.55}@media(max-width:640px){.wrap{padding:12px}.hero h1{font-size:24px}}</style></head><body>${renderUnifiedNav("backup", { month, householdId: hid, role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>백업센터</h1><p>새 기능을 추가하기 전, 현재 가계부 데이터를 안전하게 내려받아 보관합니다. PC 로컬 저장 구조가 아니라 Supabase 클라우드 데이터를 export합니다.</p><form class="filters" method="get" action="/backup"><select name="household_id">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === hid ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">백업 기준 변경</button></form></section><section class="grid">${cards}</section><section class="card"><h2>내보내기</h2><p class="warn">JSON 백업은 거래 기록, 예산, 고정항목, 사용자 분류, 참여자 정보를 함께 담습니다. CSV는 거래 목록 확인/엑셀 검토용입니다. 전체 기간 백업은 선택한 가계부의 모든 달(거래 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건까지)을 보관용으로, ‘${escapeHtml(month)}만’ 단추는 그 달만 담습니다. 거래가 ${numberWithCommas(ADMIN_FULL_BACKUP_ROW_LIMIT)}건을 넘는 가계부는 아래 연도별 단추(${thisYear - 4}~${thisYear}년)로 해마다 받고, 그보다 오래된 해는 위에서 달을 골라 ‘백업 기준 변경’ 뒤 그 달만 받으세요. 아래 복구 단계(2~6)에 올릴 수 있는 파일은 약 64KB까지라, 한 달 백업으로 거래 150건 안팎입니다. 복구할 때는 그 달만 담은 백업을 올리고, 그보다 큰 파일은 보관용으로 두세요. 백업 파일은 가계부마다 따로 만듭니다. 다른 가계부는 <a href="${escapeHtml(chooserHref)}">가계부 고르기</a>에서 주소·가계부 id·회원 번호·이름으로 찾아 고르거나, 아래 ‘가계부별 전체 기간 백업’ 에 단추가 있으면 거기서 받으세요.</p><div class="actions"><a class="btn green" href="/admin/export/json?${escapeHtml(fullQs)}">1. 현재 가계부 전체 기간 백업</a><a class="btn light" href="/admin/export/json?${escapeHtml(qs)}">현재 가계부 ${escapeHtml(month)}만 백업</a><a class="btn light" href="/admin/csv?${escapeHtml(qs)}">거래내역 엑셀용 CSV(${escapeHtml(month)})</a></div>${yearLinks ? `<h3>현재 가계부 연도별 전체 기간 백업</h3><div class="actions">${yearLinks}</div>` : ""}${householdLinks ? `<h3>가계부별 전체 기간 백업</h3><div class="actions">${householdLinks}</div>${households.length > ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS ? `<p class="muted">가계부가 ${householdCountText}라 처음 ${ADMIN_BACKUP_CENTER_HOUSEHOLD_LINKS}개만 보여 줍니다. 나머지 가계부는 <a href="${escapeHtml(chooserHref)}">가계부 고르기</a>에서 찾아 고른 뒤 받으세요.</p>` : ""}` : ""}<div class="actions stepActions"><a class="btn light" href="/backup/preview">2. 백업 파일 확인</a><a class="btn light" href="/backup/compare?${escapeHtml(allQs)}">3. 중복/충돌 확인</a><a class="btn light" href="/backup/select?${escapeHtml(allQs)}">4. 복구할 항목 고르기</a><a class="btn light" href="/backup/final-check?${escapeHtml(qs)}">5. 복구 전 최종 확인</a><a class="btn light" href="/backup/apply?${escapeHtml(qs)}">6. 선택 항목 복구 실행</a><a class="btn light" href="/backup/import-history?${escapeHtml(qs)}">복구 이력 보기</a><a class="btn light" href="/backup/rollback-candidates?${escapeHtml(qs)}">되돌릴 항목 고르기</a><a class="btn light" href="/backup/rollback-final-check?${escapeHtml(qs)}">되돌리기 전 최종 확인</a></div></section><section class="card"><h2>운영 안전 원칙</h2><ul><li>복구와 되돌리기는 단계별 확인 후 진행합니다. 실제 적용 전에는 반드시 현재 데이터를 먼저 백업하세요.</li><li>백업 파일에는 민감한 가계부 데이터가 포함되므로 외부 공유를 피하세요.</li><li>큰 구조 변경 전에는 이 화면에서 JSON 백업을 먼저 내려받으세요.</li></ul></section></main></body></html>`);
 }
 
 function safeArray(value) {
@@ -581,10 +585,14 @@ async function handleBackupComparePage(request, env, url) {
 
 async function handleBackupComparePost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCompareHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCompareHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -599,7 +607,7 @@ async function handleBackupComparePost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -615,11 +623,23 @@ async function handleBackupComparePost(request, env) {
     return htmlResponse(renderBackupCompareHtml({ households, error: "백업 비교를 완료하지 못했습니다. 파일 구조와 선택한 가계부를 확인해 주세요." }), 400);
   }
 }
+// V22.9.156 Codex 재검토(P1): 백업 복구 단계(비교·후보 고르기·최종 확인·적용 — POST)의 폼을 먼저 읽고 가계부 칸(주소의 household_id + 폼의 household_id 모두)을
+// 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다. 서로 다른 값이 둘 이상이면 many — 부르는 곳은 가계부 목록·백업(계획) 파일·DB 를 읽거나 쓰기 전에
+// 400 으로 멈춘다(그 뒤의 파일 가계부 대조는 예전 그대로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 비교·복구했다(적용 단계는
+// 계획 파일의 가계부가 첫 값과 같으면 저장했다). 폼을 읽지 못하면 error 를 돌려준다(부르는 곳이 예전과 같은 실패 길로 던진다).
+const BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 파일 내용은 보지 않았고 아무 행도 저장하지 않았습니다. 화면을 새로고침한 뒤 가계부를 하나만 골라 주세요.";
+async function backupRestoreFormV229156(request) {
+  let form = null;
+  try { form = await request.formData(); } catch (err) { return { form: null, error: err, householdId: "", many: false, month: currentMonthKst() }; }
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  return { form, error: null, householdId: choice.id, many: choice.many, month: validMonth(form.get("month")) || currentMonthKst() };
+}
 // @build:exports-start
 export {
-  backupHouseholdLabelV229126, backupHouseholdScopeV229126, backupRestoreView,
-  compareBackupTransactions, handleAdminExportJson, handleBackupCenterPage, handleBackupComparePage,
-  handleBackupComparePost, handleBackupPreviewPage, handleBackupPreviewPost, safeArray, safeObject,
-  selectAdminFileHousehold, transactionComparable, transactionSignature, validateBackupPayloadShape,
+  BACKUP_RESTORE_HOUSEHOLD_MANY_V229156, backupHouseholdLabelV229126, backupHouseholdScopeV229126,
+  backupRestoreFormV229156, backupRestoreView, compareBackupTransactions, handleAdminExportJson,
+  handleBackupCenterPage, handleBackupComparePage, handleBackupComparePost, handleBackupPreviewPage,
+  handleBackupPreviewPost, safeArray, safeObject, selectAdminFileHousehold, transactionComparable,
+  transactionSignature, validateBackupPayloadShape,
 };
 // @build:exports-end

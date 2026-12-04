@@ -374,7 +374,8 @@ await fixture(async (fx) => {
   ok(res.status === 400 && res.data?.error === "spender_required", "N13 단건 수정의 객체 지출자는 400 이다");
   res = await call(`/api/transactions/${id}`, "PATCH", { amount: 700 });
   ok(res.status === 200 && fx.db.transactions.find((row) => row.id === id)?.amount === 700, "N13 정수 금액 수정은 된다");
-  res = await call("/api/transactions/batch", "PATCH", { ids: [id], amount: "1e3" });
+  // V22.9.156 B: 일괄 수정은 요청에 가계부(household_id)를 실어야 한다 — 금액 검사는 가계부를 실은 요청에서 그대로 본다.
+  res = await call("/api/transactions/batch", "PATCH", { ids: [id], household_id: "house-home", amount: "1e3" });
   ok(res.status === 400 && res.data?.error === "invalid_amount", "N13 일괄 수정의 지수 금액은 400 이다");
   eq(fx.db.transactions.find((row) => row.id === id)?.amount, 700, "N13 거절된 일괄 수정은 금액을 바꾸지 않는다");
 });

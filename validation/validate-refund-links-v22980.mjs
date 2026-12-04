@@ -223,6 +223,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 고치기 전 커밋(489b7200)과 견주면 차이는 그 form 의 method 한 곳뿐이다 — --print-golden 으로 candidate·legacyErr 두 값을 다시 얻었고 나머지 23개는 그대로다.
 // V22.9.155(관리 화면·카카오톡 본인 확인, 2026-12-04): 사용자 화면 HTML 은 그대로다(관리 화면이 관리 틀로 바뀌고 본인 확인 안내가 더해졌다).
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 와 관리 화면 legacyErr 만 달라졌다. --print-golden 으로 그 4개 값을 다시 얻었고 나머지 21개는 그대로다(바탕 커밋의 지문과 견줬다).
+// V22.9.156(관리 화면 가계부 범위, 2026-12-04): 사용자 화면 HTML 은 그대로다(가계부를 고른 옛 관리 화면(legacyErr)의 머리 작은 글이 ‘관리 · <가계부 이름>’ 이 됐다).
+// 판 이름이 들어가는 analysis·backupFull·backupMonth 와 관리 화면 legacyErr 만 달라졌다. --print-golden 으로 그 4개 값을 다시 얻었고 나머지 21개는 그대로다(바탕 커밋의 지문과 견줬다).
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -232,17 +234,17 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
   "reportsWeek": "200 08f5018766c72bb40ab70e6c",
-  "analysis": "200 fb53e4368ab09ad6dd3e5971",
+  "analysis": "200 76a58727a9ed744a841772d7",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 d1366e86155132410582475b",
-  "backupMonth": "200 1c66a6f59622ef86b9ab34ff",
+  "backupFull": "200 0d0882f28882b887752e6c08",
+  "backupMonth": "200 7fd48abb216483b3d5c5ea95",
   "candidate": "200 48422e08636a4474d2369f95",
-  "legacyErr": "200 d21b6cf8cf13d882d68f977e",
+  "legacyErr": "200 6bf48206a5c0bb2bfdd06a26",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
   "apiBatch": "200 {\"ok\":true,\"updatedCount\":1}",
   "adminBulk": "303 /?legacy=1&month=2026-10&household_id=house-home&tab=transactions&msg=bulk_updated",
@@ -664,7 +666,8 @@ for (const flag of [undefined, "0", "false"]) {
     // 연결이 없는 기록의 수정·일괄 수정은 예전과 같은 한 번의 요청이다.
     const update = await post(fx, "/my/update", { id: E2, household_id: HH, month: MONTH, type: "expense", amount: "31000", transaction_date: "2026-10-05", memo: "점심", category: "식비", payment_method: "카드" });
     values.myUpdate = `${update.status} ${update.location}`;
-    const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E2], category: "외식" });
+    // V22.9.156 B: 관리자 API 일괄 수정은 요청에 가계부(household_id)를 실어야 한다 — 지문(apiBatch)은 가계부를 실은 같은 요청의 답이다(JSON 본문 그대로).
+    const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E2], household_id: HH, category: "외식" });
     values.apiBatch = `${batch.status} ${JSON.stringify(batch.data)}`;
     const bulk = await post(fx, "/admin/bulk", new URLSearchParams([["ids", E2], ["household_id", HH], ["month", MONTH], ["bulk_payment_method", "현금"]]), { cookie: admin });
     values.adminBulk = `${bulk.status} ${bulk.location}`;
@@ -835,11 +838,12 @@ await scenario("T-12 수정 안내", async (fx) => {
 await scenario("T-12 일괄 수정 건너뛰기", async (fx) => {
   seed(fx, { flag: "1", links: LINKS() });
   const log = refundDb(fx);
-  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, R1, E2], transaction_date: "2026-10-20" });
+  // V22.9.156 B: 일괄 수정은 요청에 가계부(household_id)를 실어야 한다(아래 셋 모두).
+  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, R1, E2], household_id: HH, transaction_date: "2026-10-20" });
   t.ok(batch.status === 200 && batch.data?.ok === true && batch.data?.updatedCount === 2 && batch.data?.skippedCount === 1 && batch.data?.skipped?.[0]?.id === E1 && batch.data?.skipped?.[0]?.reason === "date", `T-12 API 일괄: 막힌 원지출만 빼고 고친다(${show(batch.data)})`);
   t.deepEq([findTx(fx, E1)?.transaction_date, findTx(fx, R1)?.transaction_date, findTx(fx, E2)?.transaction_date], ["2026-10-03", "2026-10-20", "2026-10-20"], "T-12 API 일괄: 고친 기록과 그대로인 기록");
   t.ok(log.bulk.length === 2 && log.bulk[1].length === 2 && !log.bulk[1].includes(E1), "T-12 API 일괄: 첫 요청이 막히면 연결을 읽고 막힌 기록을 뺀 한 번만 다시 보낸다");
-  const all = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1], type: "income" });
+  const all = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1], household_id: HH, type: "income" });
   t.ok(all.status === 409 && all.data?.error === "refund_link_locked" && all.data?.reason === "kind", `T-12 API 일괄: 모두 막히면 409(${show(all.data)})`);
   const admin = await adminCookie(fx);
   const bulk = await post(fx, "/admin/bulk", new URLSearchParams([["ids", E1], ["ids", E2], ["household_id", HH], ["month", MONTH], ["bulk_quick_type", "income"]]), { cookie: admin });
@@ -852,7 +856,7 @@ await scenario("T-12 일괄 수정 건너뛰기", async (fx) => {
 await scenario("T-12 일괄 수정·연결 읽기 실패", async (fx) => {
   seed(fx, { flag: "1", links: LINKS() });
   const log = refundDb(fx, { linkReads: "fail" });
-  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, E2], type: "income" });
+  const batch = await adminApi(fx, "/api/transactions/batch", "PATCH", { ids: [E1, E2], household_id: HH, type: "income" });
   t.ok(batch.status === 409 && batch.data?.error === "refund_link_locked" && log.bulk.length === 1, `T-12: 막힌 기록을 가려내지 못하면 다시 보내지 않고 아무것도 바꾸지 않는다(${batch.status})`);
   t.deepEq([findTx(fx, E1)?.type, findTx(fx, E2)?.type], ["expense", "expense"], "T-12: 연결 읽기 실패 때 두 기록 모두 그대로");
 });

@@ -28,7 +28,7 @@ import { cleanMemo, inferCategory } from "../nlu/category-rules.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
 import { parseStrictAmount, parseStrictDate } from "../domain/strict-input.js";
 import {
-  adminLedgerHouseholdParamV229155, adminLedgerTabHrefV229155,
+  adminHouseholdChoiceV229156, adminLedgerTabHrefV229155,
 } from "../admin/admin-home-v229155.js";
 // @build:imports-end
 
@@ -1402,7 +1402,11 @@ async function handleAdminCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   // V22.9.155 Codex 재검토(P2): 주소의 가계부 id 는 옛 탭과 같은 다듬기(앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거쳐 읽는다.
-  const householdId = adminLedgerHouseholdParamV229155(url.searchParams.get("household_id"));
+  // V22.9.156 Codex 처음 검토(P1): 가계부 칸은 모두 모아 다듬는다 — 서로 다른 값이 둘 이상이면 파일을 만들지 않고(기록을 읽기 전) 기록 관리의 고르기로
+  // 돌려보내 알린다(예전에는 첫 값의 가계부 기록을 내보냈다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_household_many" }));
+  const householdId = householdChoice.id;
   // V22.9.155: 가계부를 고르지 않으면 모든 가계부의 기록을 내보내지 않는다 — 기록 관리의 가계부 고르기로 돌려보내 알린다.
   if (!householdId) return redirectResponse(adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"), { err: "admin_csv_household_required" }));
   const type = url.searchParams.get("type") || "all";

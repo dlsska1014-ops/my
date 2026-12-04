@@ -228,7 +228,7 @@ globalThis.fetch = async (input) => {
 try {
   // ── 0. 판과 칸 차례 ──────────────────────────────────────────────────────────
   await section("0 판과 칸 차례", async () => {
-    eq(model.MONITOR_VERSION, "2.0.0", "관제 판은 2.0.0 이다(종합 관제 2.0: 시간별 묶음·추세 그래프·지금 알아야 할 것)");
+    eq(model.MONITOR_VERSION, "2.0.1", "관제 판은 2.0.1 이다(2.0.0 종합 관제 2.0: 시간별 묶음·추세 그래프·지금 알아야 할 것 + 2.0.1 V22.9.156 화면 머리의 관리 홈 링크)");
     same(FIELDS, ["m", "rq", "er", "sr", "cpu", "cl", "rl", "arq", "aer", "acl", "fx", "dc", "dx", "cn", "cm", "mm", "db", "d1m", "rr", "rw", "ds", "hn", "hf", "ha", "hx", "yn", "yf", "ks", "ws", "kf", "wf", "ti", "tn", "df", "ac", "rc", "wc", "ae", "re"], "시간별 묶음의 칸 차례(39칸 — 검토 고침의 df·ac·rc·wc·ae·re 도 맨 뒤)는 고정이다 — 저장된 옛 줄을 같은 차례로 읽으므로 뒤에만 더한다");
     ok(Object.isFrozen(model.HOURLY_FIELDS) && Object.isFrozen(model.LATENCY_EDGES), "칸 차례와 응답 시간 구간은 바꿀 수 없는 목록이다");
     same([...model.LATENCY_EDGES], [300, 600, 1000, 1500, 2000, 3500, 5000], "응답 시간 구간: ≤300·≤600·≤1000·≤1500·≤2000·≤3500(주의선)·≤5000(카카오 제한)·그 위(8칸)");
@@ -830,6 +830,12 @@ try {
       ok((script.match(/setInterval\(load,300000\)/g) || []).length === 1 && !/https?:\/\//.test(script), `${base || "관제 직접"}: 5분마다 새로 읽기는 하나, 스크립트 안에 바깥 주소가 없다`);
       let compiled = true; try { new vm.Script(script); } catch (_) { compiled = false; }
       ok(compiled, `${base || "관제 직접"}: 화면 스크립트가 문법 오류 없이 읽힌다`);
+      // 2.0.1(V22.9.156): 머리 단추 줄 맨 앞의 ‘관리 홈’ 링크 — base 와 상관없이 늘 앱 정본 절대 주소(Codex 처음 검토: 관제 주소에서 직접 열어 base 를
+      // 붙여도 관제 호스트의 /?legacy=1 로 가지 않게). 앞 판의 머리 단추·링크(최신 기록 조회·별도 관제 열기·기존 운영 화면)는 그대로다.
+      const actions = (html.match(/<div class="actions">([\s\S]*?)<\/div><\/header>/) || ["", ""])[1];
+      const home = "https://malhaebook.com/?legacy=1";
+      ok(actions.startsWith(`<a class="button" id="adminHome" href="${home}">관리 홈</a>`) && (html.match(/id="adminHome"/g) || []).length === 1, `${base || "관제 직접"}: 머리 단추 줄의 첫 링크가 관리 홈 하나(${home})`);
+      ok(actions.includes('<button class="primary" id="refresh">최신 기록 조회</button>') && actions.includes(base ? '<a class="button" href="/ops-monitor/open">별도 관제 열기</a>' : '<a class="button" href="https://malhaebook.com/ops-dashboard">기존 운영 화면</a>'), `${base || "관제 직접"}: 앞 판의 머리 단추·링크는 그대로`);
     }
   });
 } finally {
