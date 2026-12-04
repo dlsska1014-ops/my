@@ -221,6 +221,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 사용자 앱 메뉴·아래 탭 없음)로 바뀌었고, 판 이름이 들어가는 analysis·backupFull·backupMonth 가 달라졌다. --print-golden 으로 그 5개 값을 다시 얻었고 나머지 20개(사용자 화면·카카오 답·백업 파일·리다이렉트)는 바탕 커밋의 지문 그대로다.
 // V22.9.154 Codex 처음 검토 고침: 관리 틀의 맨 위 찾기 칸이 GET → POST 로 바뀌었다(붙여 넣은 주소의 채팅 키가 주소창·기록에 남지 않게). 두 관리자 화면 원문을
 // 고치기 전 커밋(489b7200)과 견주면 차이는 그 form 의 method 한 곳뿐이다 — --print-golden 으로 candidate·legacyErr 두 값을 다시 얻었고 나머지 23개는 그대로다.
+// V22.9.155(관리 화면·카카오톡 본인 확인, 2026-12-04): 사용자 화면 HTML 은 그대로다(관리 화면이 관리 틀로 바뀌고 본인 확인 안내가 더해졌다).
+// 판 이름이 들어가는 analysis·backupFull·backupMonth 와 관리 화면 legacyErr 만 달라졌다. --print-golden 으로 그 4개 값을 다시 얻었고 나머지 21개는 그대로다(바탕 커밋의 지문과 견줬다).
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -230,17 +232,17 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
   "reportsWeek": "200 08f5018766c72bb40ab70e6c",
-  "analysis": "200 62769517954ac34558917aea",
+  "analysis": "200 fb53e4368ab09ad6dd3e5971",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 bfed58ad4f946bff7367a813",
-  "backupMonth": "200 877620081c1c2a5eaf4c4a0e",
+  "backupFull": "200 d1366e86155132410582475b",
+  "backupMonth": "200 1c66a6f59622ef86b9ab34ff",
   "candidate": "200 48422e08636a4474d2369f95",
-  "legacyErr": "200 7c15a470dc74bd3cef7a3d64",
+  "legacyErr": "200 c3aeec10e7e4691f7a2e764f",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
   "apiBatch": "200 {\"ok\":true,\"updatedCount\":1}",
   "adminBulk": "303 /?legacy=1&month=2026-10&household_id=house-home&tab=transactions&msg=bulk_updated",

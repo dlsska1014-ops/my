@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_154.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_155.sha256",
 );
 const validationScripts = [
   ["V22.9.155 관리 홈·기록 관리(관리자 로그인 뒤 첫 화면 = 문의 처리용 관리 홈 — 자주 오는 문의·오늘 수(한국 시간 경계)·최근 만든 가계부·가계부를 넘은 최근 처리 기록·운영 링크, 가계부를 고르지 않은 옛 탭 여덟 = 가계부 고르기(찾기 for·/admin/csv 막기), 가계부를 고른 옛 화면 = 고정 머리·접힌 빠른 기록·일괄 패널, 섞인 일괄 거절)", "validation/validate-v229155-admin-home.mjs"],
