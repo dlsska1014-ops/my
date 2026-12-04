@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_156.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_157.sha256",
 );
 const validationScripts = [
   ["V22.9.157 총무 정산(운영자가 관리 상세에서 켠 가계부에만 정산 화면의 ‘총무 정산’ 카드와 /settlement-summary/treasurer — 기간·행사 단위, 참여자·몫·정해진 금액·면제, 원 단위 근거, 기본값(소유자·관리자) · 꺼진 가계부는 정산 화면·카카오 답·홈이 바이트까지 같음 · 기본 조건 = 지금 정산(무작위 3,000건) · 삭제 뒤 정리가 두 줄을 같은 DELETE 로)", "validation/validate-v229157-treasurer-settle.mjs"],
