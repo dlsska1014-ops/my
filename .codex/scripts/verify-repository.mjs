@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_157.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_158.sha256",
 );
 const validationScripts = [
   ["V22.9.158 총무 정산 완료·취소·지우기·이력(총무 화면 결과 아래 완료 — 소유자·관리자, 숨은 조건·미리 본 지문·확인 체크, 잠금 안에서 스위치·역할·이력·명단·지출을 다시 읽어 같은 계산으로 지문 대조 · 중복·32 KB 상한 · 항목에 month 칸 없음(환불 잠금·완료 달 표식에 걸리지 않음) · 총무 항목만 취소 → 지우기 · 총무 정산 이력 최근 10건 · 지금 정산 이력 표의 ‘총무 정산’ 줄(총무 항목이 없으면 바이트까지 같음) · 겹치는 완료 정산 알림)", "validation/validate-v229158-treasurer-complete.mjs"],

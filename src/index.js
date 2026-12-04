@@ -4080,7 +4080,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.157-TREASURER-SETTLE";
+const APP_VERSION = "V22.9.158-TREASURER-COMPLETE";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5738,6 +5738,10 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-05", versions: ["V22.9.158"], title: "정산 완료 이력 저장 보호", items: [
+    "정산 완료를 누르는 사이 다른 곳에서 이력이 바뀌면 덮어쓰지 않고 다시 확인하도록 했습니다.",
+    "정산 완료의 처리 결과를 확인하지 못하면 이력을 먼저 확인하라고 알리도록 했습니다.",
+  ] },
   { date: "2026-12-04", versions: ["V22.9.157"], title: "운영 화면의 가계부 설정 칸", items: [
     "운영 화면의 가계부 상세에 가계부마다 따로 켜는 설정 칸을 더했습니다.",
   ] },
