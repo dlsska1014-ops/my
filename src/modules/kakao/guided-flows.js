@@ -1,5 +1,6 @@
 // @build:imports-start
 import { markKakaoNluOutcomeV229148, rememberOpsEvent } from "../runtime/ops-telemetry.js";
+import { moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { safeError } from "../runtime/leases.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import {
@@ -168,7 +169,11 @@ function kakaoRoomJoinScopeNoteV229122(joined = {}, code = "", linkedHousehold =
   ].join("\n");
 }
 
-async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise = null }) {
+// V22.9.159(K3 ②): 가계부를 고르기 전에 온 기록 말에 붙이는 첫 줄(skill-handler 의 첫 선택 물음과 고르는 단계가 같이 쓴다).
+const KAKAO_CHOICE_NOT_SAVED_V229159 = "아직 저장하지 않았어요. 아래에서 가계부를 고른 뒤 다시 보내 주세요.";
+
+// recordLike(V22.9.159): 이 말이 기록으로 읽히는지(skill-handler 의 firstRecordInput). 고르는 단계에서만 쓴다.
+async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise = null, recordLike = false }) {
   let state = await getKakaoFlowState(env, user.id, payload);
   if (!state || !["create_household", "join_household", "household_choice"].includes(state.flow)) return null;
   if (isExplicitKakaoFlowCancelCommandV2254(utterance)) {
@@ -269,10 +274,20 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       };
     }
     if (!chosen) {
-      return kakaoFlowRetryOrExit(env, user, payload, state, {
+      // V22.9.159(제보 점검 2026-12-05 — K3 ②): 고르는 중 온 기록 말은 어느 가계부에도 쓰지 않는다. 저장하지 않았다고 알리고 같은 목록을 다시 보인다
+      // (예전에는 ‘가계부를 찾지 못했어요’ 만 나가 기록이 버려진 줄 몰랐다). 고르기 실패로 세지 않는다 — 두 번째 기록에 선택이 멈추지 않는다.
+      if (recordLike) {
+        const text = [KAKAO_CHOICE_NOT_SAVED_V229159, "", ...kakaoHouseholdListLines(candidates)].join("\n");
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
+      }
+      // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다(예전에는 글에 고르는 말이 없어 ok 로 셌다).
+      const retry = {
         text: "가계부를 찾지 못했어요. 아래에서 눌러 골라 주세요.",
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
-      }, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
+      };
+      markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
+      return kakaoFlowRetryOrExit(env, user, payload, state, retry, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
     }
     const storedAction = String(state.data?.action || "select");
     // 단톡방 안에서는 어떤 경로로 왔든 1:1 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
@@ -439,6 +454,13 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
 // V22.9.148(Codex 4차 검토 — V148:C-40): 분류 예산의 금액 물음은 분류 이름(사용자가 정한 값)으로 줄이 시작한다. 이름이 ‘예: 점심’·‘가계부: 점심’ 이면
 // 관제가 그 줄을 예시·이름 줄로 빼 되묻기를 ok 로 셌다(이름이 ‘점심 / 5,000원 / 카드’ 면 기록 줄로). 만든 곳이 되묻기로 적는다(이름은 그대로 — 빈 이름 표시).
 // 답 글은 예전과 같다.
+// V22.9.159(K2b): 예산 금액 단계에서 ‘수가 없는 말’ — 아라비아 숫자도 한글 수 금액(공용 금액 찾기 moneyTokenSpans)도 없는 말. 이 단계의 단추 말은 뺀다.
+function kakaoBudgetAmountNumberlessV229159(utterance = "") {
+  const t = normalizeText(utterance);
+  if (!t || /^(?:다시 입력|설정하기)$/.test(t)) return false;
+  return !/[0-9０-９]/.test(t) && !moneyTokenSpans(t).length;
+}
+
 function kakaoBudgetAmountQuestionV229148(env, category = "") {
   const text = `${category} 예산을 얼마로 설정할까요?`;
   markKakaoNluOutcomeV229148(env, "flow_question", text);
@@ -520,7 +542,8 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category: "__total" } });
         return { text: "전체 월 예산을 얼마로 설정할까요?", quickReplies: kakaoBudgetAmountQuickReplies() };
       }
-      if (t === "카테고리별 예산") {
+      // V22.9.159(제보 점검 2026-12-05 — N3): ‘분류별 예산’ 은 ‘카테고리별 예산’ 과 같다(정확한 말만 — 예전에는 ‘아래 버튼 중 하나를 눌러 주세요’).
+      if (t === "카테고리별 예산" || t === "분류별 예산") {
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "category", data: { household_id: household.id, month } });
         return { text: "예산을 설정할 카테고리를 선택해 주세요.", quickReplies: kakaoBudgetCategoryQuickReplies() };
       }
@@ -564,7 +587,18 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     if (state.step === "amount") {
       if (normalizeText(utterance) === "직접 입력") return { text: "금액을 직접 입력해 주세요.\n예: 80만원", quickReplies: [["취소", "취소"]] };
       const amount = parseAmountValue(utterance);
-      if (!amount) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "금액을 확인하지 못했어요.\n예: 50만원", quickReplies: kakaoBudgetAmountQuickReplies() }, KAKAO_BUDGET_FLOW_EXIT);
+      if (!amount) {
+        // V22.9.159(제보 점검 2026-12-05 — K2b): 수가 하나도 없는 말(‘얼마 남았어’ 같은 물음·다른 명령)은 금액 답이 아니다. 실패로 세지 않고 흐름을 닫은 뒤
+        // 원래 처리로 보낸다(예전에는 ‘금액을 확인하지 못했어요’ 로 물음을 삼켰다). 이 단계의 단추 말(‘다시 입력’·‘설정하기’)은 예전처럼 다시 묻는다.
+        if (kakaoBudgetAmountNumberlessV229159(utterance)) {
+          await clearKakaoFlowState(env, user.id, payload);
+          return null;
+        }
+        // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다.
+        const retry = { text: "금액을 확인하지 못했어요.\n예: 50만원", quickReplies: kakaoBudgetAmountQuickReplies() };
+        markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
+        return kakaoFlowRetryOrExit(env, user, payload, state, retry, KAKAO_BUDGET_FLOW_EXIT);
+      }
       // V22.9.37 감사 NEW-8: "50억"은 예산으로 저장하지 않고 상한을 알리고 다시 묻는다(웹 예산 저장과 같은 20억 상한).
       if (amount > MAX_TRANSACTION_AMOUNT) return { text: kakaoBudgetAmountTooLargeText(amount), quickReplies: kakaoBudgetAmountQuickReplies() };
       const category = state.data?.category || "__total";
@@ -632,8 +666,8 @@ async function readRequestTextBounded(request, maxBytes = KAKAO_SKILL_MAX_BODY_B
 }
 // @build:exports-start
 export {
-  KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, KAKAO_SKILL_MAX_BODY_BYTES,
-  handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
+  KAKAO_CHOICE_NOT_SAVED_V229159, KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152,
+  KAKAO_SKILL_MAX_BODY_BYTES, handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
   isKakaoMemberAliasRosterUnavailableV229152, kakaoMemberAliasChangedHeadV229152,
   kakaoMemberAliasQuickRepliesV229152, kakaoMemberAliasRejectedTextV229152,
   kakaoMemberAliasSavedLineV229152, kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,

@@ -389,7 +389,15 @@ for (const manual of ["create", "join"]) {
     ok(interleaved, `${manual}: explicit use commits after stale initial auto-history read`);
     ok(lifecycleClaims >= 2, `${manual}: explicit and auto paths use the same user database lifecycle lease`);
     eq(f.db.households.length, before + (manual === "create" ? 1 : 0), `${manual}: no automatic fallback ledger after explicit commit`);
-    eq(f.db.transactions.filter((row) => row.source_user_key === f.key).length, 0, `${manual}: no transaction through stale automatic context`);
+    // V22.9.159(K3): 직접 만든 가계부가 하나뿐이고(소유자·단톡방 흔적 없음) 고른 가계부가 없으면 묻지 않고 그 가계부를 고른다 — 그때 기록은 낡은 자동 흐름이
+    // 아니라 방금 직접 만든 가계부에 들어간다(자동 가계부는 여전히 만들지 않는다). 참여(구성원)는 예전처럼 묻고 저장하지 않는다.
+    const saved = f.db.transactions.filter((row) => row.source_user_key === f.key);
+    if (manual === "create") {
+      const explicitLedger = f.db.households.find((row) => row.name === "Synthetic concurrent manual ledger");
+      eq(saved.length, 1, `${manual}: the record goes to the sole explicit ledger, not through the stale automatic context`);
+      eq(saved[0]?.household_id, explicitLedger?.id, `${manual}: the saved row belongs to the explicitly created ledger`);
+      eq(setting(f, `kakao_selected_household_v2251:${userId}`)?.value, explicitLedger?.id, `${manual}: the sole explicit ledger is selected`);
+    } else eq(saved.length, 0, `${manual}: no transaction through stale automatic context`);
     ok(setting(f, historyKey), `${manual}: durable explicit history remains`);
   });
 }

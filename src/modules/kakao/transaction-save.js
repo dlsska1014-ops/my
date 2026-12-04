@@ -231,13 +231,26 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
       finalizeNotice = "\n\n기록 저장은 완료되었지만 선택 상태 준비가 지연됐어요. ‘가계부전환’에서 내 개인 가계부를 선택할 수 있어요.";
     }
   }
+  // V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장했으면(호출부가 stopFlowV229159 를 넘긴 때만) 그 흐름을 닫고 답 끝에 한 줄을 붙인다.
+  // 예전에는 흐름이 30분 남아 다음 물음(‘얼마 남았어’)을 금액 답으로 삼켰다. 닫지 못하면 줄도 붙이지 않는다(기록 저장은 이미 끝났다).
+  let flowStopNotice = "";
+  if (typeof context.stopFlowV229159 === "function") {
+    try {
+      const line = await context.stopFlowV229159();
+      if (line) flowStopNotice = `\n\n${line}`;
+    } catch (err) {
+      rememberOpsEvent({ kind: "kakao_flow_stop_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    }
+  }
 
   if (limitedParsedList.length > 1) {
     // 대량 입력에서 번호 조회를 건별 순차 실행하면 카카오 제한 시간을 넘길 수 있어 저장 결과만 즉시 반환합니다.
     const lines = savedRows.slice(0, 6).map((row) => kakaoSavedBulkRowLineV229148(row));
+    // V22.9.159(제보 점검 2026-12-05 — K2c): 6건이 넘으면 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
+    if (savedRows.length > 6) lines.push(`외 ${savedRows.length - 6}건은 ‘오늘기록’에서 볼 수 있어요.`);
     const bulkGuide = String(household.role || "").toLowerCase() === "member" && memberPolicy === MEMBER_POLICY_RECORD_ONLY
       ? "구성원 권한: 기록만 · 수정·삭제는 소유자나 관리자에게 요청해 주세요." : "수정할 번호는 ‘오늘기록’에서 확인해 주세요.";
-    return kakaoSavedReplyV229148(env, `${firstNotice}✅ ${resultLine}\n가계부: ${householdLine}\n${lines.join("\n")}\n\n${bulkGuide}${finalizeNotice}${pinTip}`);
+    return kakaoSavedReplyV229148(env, `${firstNotice}✅ ${resultLine}\n가계부: ${householdLine}\n${lines.join("\n")}\n\n${bulkGuide}${finalizeNotice}${pinTip}${flowStopNotice}`);
   }
 
   const parsed = limitedParsedList[0];
@@ -291,9 +304,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const summary = [firstNotice + kakaoRowLabel(saved, seq) + " · " + icon + " " + typeText + " 저장했어요. (" + saved.transaction_date + ")", "가계부: " + householdLine, (parsed.type === "income" ? "수입자: " : "지출자: ") + payerName];
     if (feedbackLine) summary.push(feedbackLine);
     const guide = inRoom || recordOnlyMember || onSaved || !seq || ownSeq === 1 || dayPrefix ? editGuide : "";
-    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip, summaryReplies);
+    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice, summaryReplies);
   }
-  return kakaoSavedReplyV229148(env, `${firstNotice}${icon} ${typeText} ${newCount ? "저장했어요" : "중복 저장 안 함"} 😊\n${resultLine}\n날짜: ${saved.transaction_date}\n가계부: ${householdLine}\n${numberedLine}${parsed.type === "income" ? `\n수입자: ${payerName}` : `\n지출자: ${payerName}`}${feedbackLine ? `\n${feedbackLine}` : ""}${editGuide}${finalizeNotice}${pinTip}`, summaryReplies);
+  return kakaoSavedReplyV229148(env, `${firstNotice}${icon} ${typeText} ${newCount ? "저장했어요" : "중복 저장 안 함"} 😊\n${resultLine}\n날짜: ${saved.transaction_date}\n가계부: ${householdLine}\n${numberedLine}${parsed.type === "income" ? `\n수입자: ${payerName}` : `\n지출자: ${payerName}`}${feedbackLine ? `\n${feedbackLine}` : ""}${editGuide}${finalizeNotice}${pinTip}${flowStopNotice}`, summaryReplies);
   } finally { if (messageLease?.acquired && !context.messageLeasePromise) await deferKakaoAfterReply(env, () => releaseOperationLease(env, messageLease), { cost: 1, critical: true }); }
 }
 

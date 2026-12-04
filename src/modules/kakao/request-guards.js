@@ -1893,6 +1893,105 @@ function kakaoGuardNewV229153(text, rows, today) {
   return kakaoGuardMoreV229153(text, rows, spansOf);
 }
 
+// V22.9.159(제보 점검 2026-12-05 — K4·K5·K6): 아래 세 꼴은 예전 안전망이 모두 받지 않은 말에만 본다(kakaoRecordGuardV229120 의 끝). 읽는 규칙은 그대로 두고
+// 저장하지 않고 되묻는다. 앞에 ‘지출’·‘수입’ 을 붙인 말(되묻기 단추가 보내는 글)은 K4·K5 를 보지 않는다 — 그 구분 그대로 저장한다.
+//  K5 내 계좌 사이 이체: ‘내 통장에서 … 내 다른 통장으로’·‘통장 간 이체’·‘계좌 간 이체’·‘내 계좌로 … 옮김’ 은 쓴 돈이 아니다(예전에는 계좌이체 지출로 저장).
+//     분명한 이 꼴만 본다(‘적금 통장으로 50만원 이체’·‘월세 50만원 이체’ 는 예전 그대로). 정산에서 저축·투자를 빼는 일은 하지 않는다(결정 대기).
+//  K4 받은 돈 방향: 준 사람(이·가·께서) + ‘나한테·나에게·내게·저한테·제게’ + 보냈·입금했·송금했·이체했 은 들어온 돈일 수 있다(예전에는 지출로 저장).
+//     V22.9.126 4차 E(‘보내줬’ 꼴)와 같은 되묻기 답(kakaoGuardTypeConflictReplyV229126)이다. 지출로 읽힌 한 건만 본다.
+//  K6 한글 금액 띄어쓰기: ‘택시 만삼천 이백원’ 이 13,000원·200원 두 건으로 갈렸다(공용 해석 함수 client/shared-input-nlu.js 는 웹 자산에도 실려 이 판에서 고치지 않는다).
+//     한 줄의 한글 수 금액 둘이 빈칸만 사이에 두고 이어지고(사이에 메모 글이 없음), 뒤 금액이 앞 금액의 끝자리 단위보다 작고(13,000 뒤 200), 실제로 두 건으로 읽혔을 때만 되묻는다
+//     (‘커피 사천 오백원’·‘회비 삼만 오천원’·‘택시 만 삼천 이백원’ 처럼 한 건으로 읽힌 말은 그대로 저장한다).
+const KAKAO_GUARD_OWN_TRANSFER_V229159 = [
+  /(?<![가-힣])내\s?(?:통장|계좌)[^\n]{0,20}?에서[^\n]{0,40}?(?<![가-힣])내\s?(?:다른\s?)?(?:통장|계좌)/,
+  /(?:통장|계좌)\s?간\s?이체/,
+  /(?<![가-힣])내\s?(?:통장|계좌)(?:으로|로)[^\n]{0,20}?옮/,
+];
+const KAKAO_GUARD_TO_ME_V229159 = /(?<![가-힣])(?:나한테|나에게|내게|저한테|제게)(?![가-힣])/;
+const KAKAO_GUARD_SENT_V229159 = /(?:보냈|입금\s?했|송금\s?했|이체\s?했)/g;
+const KAKAO_GUARD_HAN_AMOUNT_V229159 = /^[일이삼사오육칠팔구십백천만억]+$/;
+const KAKAO_GUARD_HAN_UNIT_VALUE_V229159 = Object.freeze({ 십: 10, 백: 100, 천: 1000, 만: 10000, 억: 100000000 });
+// 금액 자리 찾기(findAmountTokenSpans)는 긴 숫자 줄에서 길이보다 빨리 느려지므로, 한글 수 둘이 빈칸 하나를 두고 붙은 줄(정규화한 줄은 빈칸이 하나)이고
+// 짧은 줄(120자까지)일 때만 부른다. 긴 줄은 예전처럼 둔다(되묻기만 빠진다).
+const KAKAO_GUARD_HAN_PAIR_V229159 = /[일이삼사오육칠팔구십백천만억](?: ?원)? [일이삼사오육칠팔구십백천만억]/;
+const KAKAO_GUARD_SPLIT_LINE_MAX_V229159 = 120;
+function kakaoGuardCommasV229159(value) {
+  return String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+// 예시·단추에 쓰는 금액 글(‘90만원’·‘4500원’ — 해석기가 같은 금액으로 읽는 꼴).
+function kakaoGuardWonTextV229159(amount) {
+  const value = Math.trunc(Number(amount) || 0);
+  return value > 0 && value % 10000 === 0 ? `${value / 10000}만원` : `${value}원`;
+}
+function kakaoGuardSentToMeV229159(t, rows) {
+  if (rows.length !== 1 || rows[0].type !== "expense" || KAKAO_GUARD_SELF_V229126.test(t)) return false;
+  const to = KAKAO_GUARD_TO_ME_V229159.exec(t);
+  if (!to) return false;
+  let giver = null;
+  for (const m of t.matchAll(KAKAO_GUARD_GIVER_V229126)) if (m.index < to.index && !m[0].endsWith("에서")) giver = m;
+  if (!giver) return false;
+  for (const m of t.matchAll(KAKAO_GUARD_SENT_V229159)) {
+    if (m.index <= to.index) continue;
+    // 바로 앞이 ‘안·못’(홀로 쓴 낱말이거나 붙여 쓴 첫 글자)이면 보낸 말이 아니다(‘안 보냈어’).
+    let p = m.index;
+    if (p > 0 && t[p - 1] === " ") p -= 1;
+    const negated = p > 0 && (t[p - 1] === "안" || t[p - 1] === "못") && (p - 2 < 0 || !/[가-힣]/.test(t[p - 2]));
+    if (!negated) return true;
+  }
+  return false;
+}
+function kakaoGuardKoreanSplitV229159(text, rows) {
+  if (rows.length < 2) return null;
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const amounts = rows.map((row) => Number(row.amount));
+  for (let li = 0; li < lines.length; li += 1) {
+    if (lines[li].length > KAKAO_GUARD_SPLIT_LINE_MAX_V229159 * 2) continue;
+    const line = normalizeText(lines[li]);
+    if (!line || line.length > KAKAO_GUARD_SPLIT_LINE_MAX_V229159 || !KAKAO_GUARD_HAN_PAIR_V229159.test(line)) continue;
+    const spans = findAmountTokenSpans(line);
+    for (let k = 0; k + 1 < spans.length; k += 1) {
+      const a = spans[k];
+      const b = spans[k + 1];
+      const head = String(a.raw).replace(/ ?원$/, "");
+      if (!KAKAO_GUARD_HAN_AMOUNT_V229159.test(head) || !KAKAO_GUARD_HAN_AMOUNT_V229159.test(String(b.raw).replace(/ ?원$/, ""))) continue;
+      if (!/^ +$/.test(line.slice(a.end, b.start))) continue;
+      const lastUnit = [...head].reverse().find((ch) => Object.hasOwn(KAKAO_GUARD_HAN_UNIT_VALUE_V229159, ch));
+      if (!lastUnit || !(Number(b.amount) < KAKAO_GUARD_HAN_UNIT_VALUE_V229159[lastUnit])) continue;
+      const sum = Number(a.amount) + Number(b.amount);
+      if (!amounts.includes(Number(a.amount)) || !amounts.includes(Number(b.amount)) || amounts.includes(sum)) continue;
+      return { line, a, b, sum, multi: lines.filter((item) => item.trim()).length > 1 };
+    }
+  }
+  return null;
+}
+function kakaoGuardKoreanSplitReplyV229159(split, rows) {
+  const { line, a, b, sum, multi } = split;
+  // 정규화한 줄(빈칸 하나)을 잘라 붙이므로 빈칸이 겹치지 않는다.
+  const corrected = `${line.slice(0, a.start)}${sum}원${line.slice(b.end).replace(/^ ?원/, "")}`.trim();
+  const koreanSplitExample = corrected.length <= 60 ? corrected : `${sum}원`;
+  const reply = [`‘${line.slice(a.start, b.end).trim()}’ 부분이 두 금액(${kakaoGuardCommasV229159(a.amount)}원·${kakaoGuardCommasV229159(b.amount)}원)으로 나뉘어 읽혀서 저장하지 않았어요.`];
+  reply.push(multi ? "한 금액이면 그 줄의 금액을 숫자로 고쳐 전체를 다시 보내 주세요." : "한 금액이면 숫자로 다시 보내 주세요.");
+  reply.push(`예: ${koreanSplitExample}`);
+  // 숫자 꼴 단추 하나: 한 줄 글이고 고친 글이 같은 금액 한 건으로 읽힐 때만, 단톡방에서도 단추 이름이 곧 보낼 글이 되는 길이(14자)까지만(kakaoGroupChoiceButtons).
+  let quickReplies = KAKAO_GUARD_ONE_REPLY_V229126;
+  if (!multi && corrected.length <= 14) {
+    const got = parseMultipleTransactions(corrected, {});
+    if (got.length === rows.length - 1 && got.some((row) => Number(row.amount) === sum)) quickReplies = [[`${kakaoGuardCommasV229159(sum)}원으로 기록`, corrected]];
+  }
+  return { kind: "korean_split", text: reply.join("\n"), quickReplies };
+}
+function kakaoGuardNewV229159(text, rows) {
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  const explicit = KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t);
+  if (!explicit && KAKAO_GUARD_OWN_TRANSFER_V229159.some((re) => re.test(t))) {
+    const ownTransferExample = rows.length === 1 && Number(rows[0].amount) > 0 ? `관리비 ${kakaoGuardWonTextV229159(rows[0].amount)} 이체` : "관리비 50만원 이체";
+    return { kind: "own_transfer", text: `내 계좌 사이에서 옮긴 돈으로 보여서 지출로 넣지 않았어요.\n지출이면 쓴 곳을 적어 다시 보내 주세요.\n예: ${ownTransferExample}`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  if (!explicit && kakaoGuardSentToMeV229159(t, rows)) return kakaoGuardTypeConflictReplyV229126(text, rows);
+  const split = kakaoGuardKoreanSplitV229159(text, rows);
+  return split ? kakaoGuardKoreanSplitReplyV229159(split, rows) : null;
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate())) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -1952,7 +2051,8 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
     return { kind: notRecord, text: `${why} 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`, quickReplies: browse };
   }
   // V22.9.153: 새 판정(카드 끝 번호·하지 않은 말·날짜 말 둘·하려던 금액·횟수·할인 전 가격)은 예전 판정이 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로).
-  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today);
+  // V22.9.159: 내 계좌 사이 이체·받은 돈 방향·한글 금액 띄어쓰기(kakaoGuardNewV229159)는 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.

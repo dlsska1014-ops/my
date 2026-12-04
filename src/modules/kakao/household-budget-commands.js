@@ -24,6 +24,7 @@ import { fetchBudgets, optionalSupabase } from "../domain/budgets.js";
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import { normalizeHouseholdNameText } from "./intent-nlu.js";
 import { dedupeQuickReplies, kakaoQr } from "./response-builders.js";
+import { postgrestQuotedValueV22979 } from "./edit-session-v4.js";
 import { normalizeKakaoEditAmountValue } from "./edit-state-machine.js";
 import {
   isExplicitKakaoTopLevelCommandV2254, isKakaoFlowCancelCommand, isUnsafeKakaoNameInputV2254,
@@ -164,6 +165,26 @@ function parseKakaoHouseholdChoice(text = "", rows = []) {
   const matches = rows.filter((h) => normalizeText(h?.name || "") === stripped);
   if (matches.length > 1) return { ambiguous: true, name: matches[0].name, count: matches.length };
   return matches[0] || null;
+}
+
+// V22.9.159(제보 점검 2026-12-05 — K3 ①, 운영자가 고른 ‘좁게 자동 선택 + 안내’): 1:1 에서 고른 가계부가 없을 때 묻지 않고 그 가계부로 잇는 좁은 경우.
+// 아래를 모두 만족할 때만 그 가계부를 돌려준다 — 활성 가계부가 정확히 하나 · 내 역할이 소유자 · 초대·연결 명령이 아님(호출부가 blocked 로 넘긴다) ·
+// 그 가계부가 어떤 단톡방과도 이어진 흔적이 없음. 흔적은 값에 가계부 번호가 든 설정 줄 한 번의 읽기로 찾는다: 새 연결 줄(kakao_group_link_v2254:*)·옛 연결표
+// (kakao_group_links)·방 첫 기록 표식(kakao_group_first*)·방 참여 시도(kakao_group_member_attempt_v22931:*)를 ‘kakao_group’ 으로, 방 새로 시작 표식
+// (kakao_room_restart_v229133:*)을 따로. 1:1 첫 기록 표식(kakao_first_record_v22928:*)은 방이 아니라서 보지 않는다. 읽기가 실패하면 이어진 것으로 본다(묻는 쪽).
+async function kakaoSoleOwnedHouseholdV229159(env, activeHouseholds = [], { blocked = false } = {}) {
+  if (blocked || !Array.isArray(activeHouseholds) || activeHouseholds.length !== 1) return null;
+  const only = activeHouseholds[0];
+  const hid = String(only?.id || "").trim();
+  if (!hid || String(only?.role || "") !== "owner") return null;
+  const keyLike = (pattern) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(pattern))}`;
+  try {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?select=key&value=like.${encodeURIComponent(`*${hid}*`)}&or=(${keyLike("kakao_group%")},${keyLike("kakao_room_restart_v229133:%")})&limit=1`, { method: "GET" });
+    if (!Array.isArray(rows) || rows.length) return null;
+  } catch (_) {
+    return null;
+  }
+  return only;
 }
 
 async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false } = {}) {
@@ -579,6 +600,12 @@ function parseKakaoSummaryRange(text = "") {
   let t = normalizeText(text);
   // V22.9.76 감사 A-13: ‘저번달’·‘전달’·‘저번주’는 지난달·지난주와 같은 말이다. 예전에는 기간을 못 읽어 이번 달로 답했다.
   t = t.replace(/^(?:저번\s*달|전달|전월)(?=\s|$|요약|수입|얼마)/, "지난달").replace(/^저번\s*주(?=\s|$|요약|수입|얼마)/, "지난주");
+  // V22.9.159(제보 점검 2026-12-05 — K1): 주·달을 가리킨 기록 목록 말(‘이번 주 기록’·‘지난달 내역 보여줘’)과 ‘주간 기록’·‘주간 요약’ 은 그 기간의 요약으로
+  // 답한다(예전에는 못 알아들음, ‘주간 요약’ 은 ‘기간을 읽지 못했어요’). ‘월간’ 이 이번 달이듯 ‘주간’ 은 이번 주다. 하루를 가리킨 ‘오늘·어제 기록’ 은
+  // 그날 목록(isKakaoDailyListCommand)이다. 꼴이 끝까지 맞아야 하므로 금액이 든 말은 여기 오지 않는다.
+  const recordAskV229159 = t.match(/^(이번|지난|지지난)\s?(주|달)\s?(?:기록|내역|목록)(?:\s?(?:보기|보여줘|알려줘))?$/);
+  if (recordAskV229159) t = `${recordAskV229159[1]} ${recordAskV229159[2]} 요약`;
+  else if (/^주간\s?(?:기록|요약)$/.test(t)) t = "이번 주 요약";
   // V22.9.76 카카오 감사 9: "이번달 수입"·"지난달 수입 얼마"·"수입 내역"·"월급 얼마 들어왔어"도 요약으로 답하고 수입 줄을
   // 함께 보인다. 예전에는 요약으로 알아듣지 못해 다른 안내가 나갔다. 금액이 있는 말은 기록이므로 여기 오지 않는다.
   let focus = "";
@@ -858,12 +885,12 @@ export {
   kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText, kakaoDateSummaryParts,
   kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
   kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
-  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
-  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta,
-  parseBareInviteCode, parseBudgetMonthHint, parseDirectBudgetSetCommand,
-  parseInviteCodeJoinCommand, parseKakaoCreateKind, parseKakaoHouseholdChoice,
-  parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName,
-  sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput, saveKakaoBudget,
-  setKakaoSelectedHousehold, suggestedHouseholdName,
+  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey,
+  kakaoSoleOwnedHouseholdV229159, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
+  kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode, parseBudgetMonthHint,
+  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoCreateKind,
+  parseKakaoHouseholdChoice, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
+  resolveBudgetCategoryName, sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput,
+  saveKakaoBudget, setKakaoSelectedHousehold, suggestedHouseholdName,
 };
 // @build:exports-end

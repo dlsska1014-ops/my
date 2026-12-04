@@ -73,14 +73,14 @@ import {
   isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoBudgetAmountTooLargeText,
   kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdReplyName,
   kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
-  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
-  kakaoUnlinkedGroupStartText, parseBudgetMonthHint, parseDirectBudgetSetCommand,
-  parseInviteCodeJoinCommand, parseKakaoSummaryRange, resolveBudgetCategoryName,
-  sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
+  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoSoleOwnedHouseholdV229159, kakaoStartText,
+  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, parseBudgetMonthHint,
+  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoSummaryRange,
+  resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
 } from "./household-budget-commands.js";
 import {
-  KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, KAKAO_SKILL_MAX_BODY_BYTES,
-  handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
+  KAKAO_CHOICE_NOT_SAVED_V229159, KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152,
+  KAKAO_SKILL_MAX_BODY_BYTES, handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
   isKakaoMemberAliasRosterUnavailableV229152, kakaoMemberAliasChangedHeadV229152,
   kakaoMemberAliasQuickRepliesV229152, kakaoMemberAliasRejectedTextV229152,
   kakaoMemberAliasSavedLineV229152, kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
@@ -502,6 +502,65 @@ function kakaoMixedTypeConfirmationReply(utterance = "") {
   return kakaoText(kakaoTypeChoiceAskTextV229127(text), replies);
 }
 
+// V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장해 그 흐름을 닫았을 때 저장한 답 끝에 붙이는 한 줄.
+const KAKAO_BUDGET_FLOW_STOPPED_V229159 = "예산 설정은 멈췄어요. 다시 하려면 ‘예산설정’을 보내 주세요.";
+
+// V22.9.159(제보 점검 2026-12-05 — K2a): 예산 금액·확인 단계에서 온 강한 기록의 되묻기. 어느 쪽으로도 저장하지 않는다.
+//  한 건(한 줄): 흐름은 금액 단계로 둔다(확인 단계였으면 금액 단계로 되돌린다). 두 길을 보인다 — [<범위> 예산 <금액>으로](‘전체 예산 90만원’: 흐름이 있으면
+//   그 흐름의 금액 답이 되고, 흐름이 끝났어도 바로 예산 명령이라 지출로 저장되지 않는다)·[지출로 기록](‘지출 <원문>’: 앞에 구분을 붙인 말은 이 되묻기를 건너
+//   그대로 저장되고 흐름을 닫는다 — K2b). 지출·수입 단추는 보낼 글이 80자 안이고 해석기가 같은 금액·구분 한 건으로 읽을 때만 단다(V22.9.126 되묻기와 같은 규칙).
+//   단톡방 단추는 이름을 보내므로(kakaoGroupChoiceButtons) 보낼 글이 14자를 넘는 예산 단추는 단톡방에 내지 않는다(글의 예시는 남는다).
+//  여러 건·여러 줄: 예산 여럿을 한 번에 적은 것일 수도 있어 저장하지 않고, 흐름을 닫은 뒤 다시 보내 달라고 한다(다시 보내면 기록으로 저장된다).
+async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload, inRoom = false } = {}) {
+  const rows = Array.isArray(parsedList) ? parsedList : [];
+  const text = String(utterance || "").trim();
+  if (rows.length !== 1 || /\n/.test(text)) {
+    await clearKakaoFlowState(env, user.id, payload);
+    const reply = ["예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요.", "예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.", "기록이면 같은 내용을 다시 보내 주세요."].join("\n");
+    markKakaoNluOutcomeV229148(env, "flow_question", reply);
+    return { text: reply, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
+  }
+  const row = rows[0];
+  const amount = Math.trunc(Number(row.amount || 0));
+  const category = String(state?.data?.category || "__total");
+  const budgetCommand = `${category === "__total" ? "전체" : category} 예산 ${amount % 10000 === 0 ? `${amount / 10000}만원` : `${amount}원`}`;
+  const income = row.type === "income";
+  const typeWord = income ? "수입" : "지출";
+  const typed = `${typeWord} ${text}`;
+  if (state?.step === "confirm") {
+    await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: state.data?.household_id, month: state.data?.month, category }, attempts: 0 });
+  }
+  const reply = [
+    "예산 금액을 묻는 중이라 아직 저장하지 않았어요.",
+    `예산이면 ‘${budgetCommand}’처럼 보내 주세요.`,
+    text.length <= 40 ? `${income ? "들어온" : "쓴"} 돈 기록이면 ‘${typed}’처럼 앞에 ‘${typeWord}’을 붙여 보내 주세요.`
+      : `${income ? "들어온" : "쓴"} 돈 기록이면 보낸 문장 맨 앞에 ‘${typeWord}’을 붙여 다시 보내 주세요.`,
+  ].join("\n");
+  const quickReplies = [];
+  if (!inRoom || budgetCommand.length <= 14) {
+    const label = `${budgetCommand}으로`.length <= 14 ? `${budgetCommand}으로` : budgetCommand.length <= 14 ? budgetCommand : "예산으로 설정";
+    quickReplies.push([label, budgetCommand]);
+  }
+  if (typed.length <= KAKAO_QR_MESSAGE_MAX_V229127) {
+    const again = parseMultipleTransactions(typed, {});
+    if (again.length === 1 && Math.trunc(Number(again[0].amount || 0)) === amount && again[0].type === row.type) quickReplies.push([income ? "수입으로 기록" : "지출로 기록", typed]);
+  }
+  quickReplies.push(["취소", "취소"]);
+  markKakaoNluOutcomeV229148(env, "flow_question", reply);
+  return { text: reply, quickReplies };
+}
+
+// V22.9.159(K3 ①): 묻지 않고 고른 가계부를 선택 표식에 쓴다. 쓰지 못하면 고르지 않고 예전처럼 묻는다(표식 없이 저장하지 않는다).
+async function kakaoAutoSelectHouseholdV229159(env, user, household) {
+  try {
+    await setKakaoSelectedHousehold(env, user.id, household.id);
+    return true;
+  } catch (err) {
+    rememberOpsEvent({ kind: "kakao_auto_select_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    return false;
+  }
+}
+
 async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
   const handlerStartedAt = Date.now();
   const payload = await readJson(request);
@@ -836,6 +895,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     const current = active.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
     if (!current) {
       if (selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
+      // V22.9.159(K3 ①): 가계부가 하나뿐이고 내가 소유자이며 어떤 단톡방과도 이어지지 않았으면 묻지 않고 그 가계부로 고른다(아래 일반 길과 같은 규칙).
+      const sole = await kakaoSoleOwnedHouseholdV229159(env, active);
+      if (sole && await kakaoAutoSelectHouseholdV229159(env, user, sole)) return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${sole.name}` });
       const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
       return kakaoText(choice.text, choice.quickReplies || []);
     }
@@ -875,10 +937,23 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (shouldInterruptKakaoFlowV2254(activeFlowBeforeRouting, utterance) || isKakaoBudgetYearMonthCommand(utterance)) {
       await clearKakaoFlowState(env, user.id, payload);
     } else {
-      const activePreFlow = await handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise: linkedGroupPromise });
+      const activePreFlow = await handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise: linkedGroupPromise, recordLike: firstRecordInput });
       if (activePreFlow) return kakaoText(activePreFlow.text, activePreFlow.quickReplies || []);
     }
   }
+  // V22.9.159(제보 점검 2026-12-05 — K2a): 예산 설정의 금액·확인 단계에서 온 ‘강한 기록’(‘식비로 90만원’·‘식비 90만원’·‘전체 90만원’)은 저장하지 않고 되묻는다.
+  // 예전에는 강한 기록이라 흐름을 건너뛰어 900,000원 지출로 저장됐다. 앞에 ‘지출’·‘수입’ 을 붙인 말(되묻기 단추가 보내는 글)은 묻지 않고 그 구분대로 저장한다
+  // (저장한 답 끝에서 흐름을 닫는다 — K2b). 1:1·단톡방 같은 길이고, 흐름이 없거나 다른 단계면 예전 그대로다.
+  // 단톡방은 강한 기록이 아니어도 기록으로 읽힌 말(groupFirstRecord — ‘월 90만원’)을 흐름보다 먼저 저장하므로 그 말도 같이 되묻는다(1:1 은 그런 말을 흐름이 받는다).
+  if (activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""))
+    && (strongTransactionInput || groupFirstRecord) && preParsedList.length && !/^(?:지출|수입)(?=\s|[:：]|$)/.test(normalizeText(utterance))) {
+    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload, inRoom: !!botGroupKey });
+    return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
+  }
+  // V22.9.159(K2b): 예산 설정이 열린 채 기록을 저장하면 저장한 답 끝에서 그 흐름을 닫는다(transaction-save.js — 저장 세 곳에 같은 함수를 넘긴다).
+  const stopFlowV229159 = activeFlowBeforeRouting?.flow === "budget_setup"
+    ? async () => { await clearKakaoFlowState(env, user.id, payload); return KAKAO_BUDGET_FLOW_STOPPED_V229159; }
+    : null;
 
   if (!strongTransactionInput && isKakaoCreateFlowCommand(utterance)) {
     const directName = sanitizeHouseholdNameInput(parseCreateHouseholdCommand(utterance));
@@ -982,7 +1057,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (!recordGuard && tooLarge) return tooLargeReply();
     // V22.9.79 감사 N-5: 방 기록의 저장 답장도 같은 이름 가계부를 구별한다 — 이미 던져 둔 내 가계부 목록을 답장 만들 때 쓰도록 넘긴다(조회는 늘지 않는다).
     const room = roomContext ? await roomContext.ready : null;
-    const common = { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, groupKey: botGroupKey, editSessionNotice, householdRowsPromise: householdsPromise.then((result) => result.value || null), ...(room || {}) };
+    const common = { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, groupKey: botGroupKey, editSessionNotice, householdRowsPromise: householdsPromise.then((result) => result.value || null), ...(room || {}), stopFlowV229159 };
     if (room?.observed.link && (room.observed.done || !room.observed.marker) && room.membership.household && !room.redirectValue && !String(user.kakao_user_key || "").startsWith("merged:") && !/\(통합됨\)\s*$/.test(String(user.nickname || ""))) {
       const role = bestRoleFromRows(room.membership.roomRows.filter(row => String(row.user_id) === String(user.id)));
       if (["owner", "admin", "member"].includes(role)) {
@@ -1096,12 +1171,27 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   } else {
     household = activeHouseholds.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
     if (!household && selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
+    // V22.9.159(제보 점검 2026-12-05 — K3 ①): 고른 가계부가 없는 1:1 사용자 중 좁은 경우만 묻지 않고 고른 뒤 이 말을 원래대로 처리한다(첫 기록이면 그 가계부에
+    // 저장). 활성 가계부가 하나·소유자·어떤 단톡방과도 이어지지 않음·초대·연결·가계부 바꾸기 명령이 아님(kakaoSoleOwnedHouseholdV229159). 웹에서 가입해
+    // 개인 가계부 하나만 둔 사람의 첫 카카오 기록이 선택 물음에 걸려 버려지던 길이다. 그 밖(단톡방 가계부·구성원·가계부 둘·방에 이어진 개인 가계부)은 예전처럼 묻는다.
+    if (!household && activeHouseholds.length) {
+      const autoBlocked = inviteCommandV229126 || isInviteCommand(utterance) || isLinkCommand(utterance) || isGroupLinkInfoCommand(utterance)
+        || !!parseGroupBindCommand(utterance) || isHouseholdSwitchCommand(utterance);
+      const sole = await kakaoSoleOwnedHouseholdV229159(env, activeHouseholds, { blocked: autoBlocked });
+      if (sole && await kakaoAutoSelectHouseholdV229159(env, user, sole)) household = sole;
+    }
     if (!household && activeHouseholds.length) {
       const choice = await beginKakaoHouseholdChoice(env, {
         user, payload, households: activeHouseholds,
         action: inviteCommandV229126 ? "invite" : "select",
         origin, forceChoice: true,
       });
+      // V22.9.159(K3 ②): 기록으로 읽히는 말이 이 물음을 불렀으면 저장하지 않았다고 먼저 알린다(예전에는 선택 물음만 나가 기록이 버려진 줄 몰랐다).
+      if (firstRecordInput && !inviteCommandV229126) {
+        const text = `${KAKAO_CHOICE_NOT_SAVED_V229159}\n\n${choice.text}`;
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return kakaoText(text, choice.quickReplies || []);
+      }
       return kakaoText(choice.text, choice.quickReplies || []);
     }
     accessRole = household?.role || "";
@@ -1243,7 +1333,12 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // V22.9.81 U-25: 달력에 없는 날은 다른 날로 넘겨 요약하지 않는다(제목·분석 링크도 만들지 않는다). 날짜 기록 목록의 안내와 같은 말을 쓴다.
   if (summaryRange?.invalidDate) return kakaoText(`‘${summaryRange.text}’은 달력에 없는 날짜라서 요약하지 않았어요.\n이렇게 보내 주세요: 어제 요약 · 7월 10일 요약 · 9월 요약`);
   // V22.9.76 감사 A-13: 읽지 못한 기간을 이번 달로 바꿔 답하지 않는다.
-  if (summaryRange?.unreadable) return kakaoText(`요약할 기간을 읽지 못했어요${summaryRange.text ? `: ‘${summaryRange.text}’` : ""}.\n이렇게 보내 주세요: 이번 달 요약 · 지난달 요약 · 9월 요약 · 어제 요약 · 이번 주 요약`);
+  // V22.9.159(N1): 기간을 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다(예전에는 글에 고르는 말이 없어 ok 로 셌다).
+  if (summaryRange?.unreadable) {
+    const text = `요약할 기간을 읽지 못했어요${summaryRange.text ? `: ‘${summaryRange.text}’` : ""}.\n이렇게 보내 주세요: 이번 달 요약 · 지난달 요약 · 9월 요약 · 어제 요약 · 이번 주 요약`;
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return kakaoText(text);
+  }
   if (summaryRange) {
     const dateSummary = await kakaoDateSummaryParts(env, household, user, summaryRange, origin);
     return dateSummary.empty ? kakaoNextStepReply(dateSummary.text, payload) : kakaoText(dateSummary.text);
@@ -1291,7 +1386,7 @@ ${formatRecentTransactions(rows)}`);
   // V22.9.77 감사 D-6: 같은 이름의 가계부가 내 목록에 또 있으면 답장의 ‘가계부:’ 줄에 역할·만든 날을 붙인다(이미 읽은 목록이라 조회는 늘지 않는다).
   const savedHousehold = household.role ? household : { ...household, role: accessRole };
   const roomSave = roomContext?.householdId === savedHousehold.id ? await roomContext.ready : null;
-  return await saveKakaoParsedTransactionsReply(env, { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey });
+  return await saveKakaoParsedTransactionsReply(env, { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey, stopFlowV229159 });
 }
 // @build:exports-start
 export { handleKakaoSkillStable, normalizeKakaoButtonLabel };
