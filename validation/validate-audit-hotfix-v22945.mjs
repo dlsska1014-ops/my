@@ -138,12 +138,17 @@ async function c1() {
     const login = await post(fx, "/login", { password: fx.env.ADMIN_PASSWORD, return_to: "/?legacy=1" }, { cookie: "" });
     eq(login.status, 303, "synthetic administrator login succeeds");
     const cookie = login.setCookie.split(/,(?=\s*\w+=)/).map((part) => part.split(";")[0].trim()).join("; ");
+    // V22.9.155: household_id 가 없는 /?legacy=1·/admin-view 는 관리 홈(달력 거르기 스크립트 없음)이라, 달력 거르기의 날짜 검사는 가계부를 고른
+    // 같은 화면(옛 대시보드 — 달력 거르기 스크립트가 그대로 있다)으로 옮겨 본다. 관리 홈도 같은 날짜 값에 열리고 스크립트가 새지 않는지 함께 본다.
     for (const path of ["/?legacy=1", "/admin-view"]) {
       for (const date of [payload, "2026-02-30", "2026-13-01", "invalid", "2026-07-15"]) {
-        const reply = await page(fx, `${path}${path.includes("?") ? "&" : "?"}date=${encodeURIComponent(date)}`, { cookie });
-        eq(reply.status, 200, `${path}: administrator dashboard remains accessible`);
-        ok(!reply.html.includes(payload), `${path}: raw script breakout is absent`);
-        ok(reply.html.includes(`var active=${JSON.stringify(date === "2026-07-15" ? date : "")};`), `${path}: only a real calendar date is active`);
+        const home = await page(fx, `${path}${path.includes("?") ? "&" : "?"}date=${encodeURIComponent(date)}`, { cookie });
+        eq(home.status, 200, `${path}: administrator home remains accessible`);
+        ok(!home.html.includes(payload), `${path}: raw script breakout is absent on the administrator home`);
+        const reply = await page(fx, `${path}${path.includes("?") ? "&" : "?"}household_id=house-home&date=${encodeURIComponent(date)}`, { cookie });
+        eq(reply.status, 200, `${path}&household_id: administrator dashboard remains accessible`);
+        ok(!reply.html.includes(payload), `${path}&household_id: raw script breakout is absent`);
+        ok(reply.html.includes(`var active=${JSON.stringify(date === "2026-07-15" ? date : "")};`), `${path}&household_id: only a real calendar date is active`);
       }
     }
   });

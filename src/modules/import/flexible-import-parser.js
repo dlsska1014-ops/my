@@ -27,6 +27,7 @@ import {
 import { cleanMemo, inferCategory } from "../nlu/category-rules.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
 import { parseStrictAmount, parseStrictDate } from "../domain/strict-input.js";
+import { adminLedgerTabHrefV229155 } from "../admin/admin-home-v229155.js";
 // @build:imports-end
 
 async function handleImportTemplateCsv(request, env) {
@@ -1399,6 +1400,8 @@ async function handleAdminCsv(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
   const householdId = url.searchParams.get("household_id") || "";
+  // V22.9.155: 가계부를 고르지 않으면 모든 가계부의 기록을 내보내지 않는다 — 기록 관리의 가계부 고르기로 돌려보내 알린다.
+  if (!householdId.trim()) return redirectResponse(`${adminLedgerTabHrefV229155("transactions", "", url.searchParams.get("month"))}&err=admin_csv_household_required`);
   const type = url.searchParams.get("type") || "all";
   const date = url.searchParams.get("date") || "";
   const q = url.searchParams.get("q") || "";

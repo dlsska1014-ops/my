@@ -170,4 +170,5 @@ domain/strict-input.js
 admin/launch-guide-pages.js
 web/admin-console-nav-v229154.js
 admin/admin-console-v229154.js
+admin/admin-home-v229155.js
 worker/test-exports.js

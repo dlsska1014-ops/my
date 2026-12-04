@@ -1222,8 +1222,11 @@ await withClock("2026-12-03", () => fixture(async (fx) => {
     const audit = await get(fx, `/identity-audit?household_id=${T.id}`, A);
     const optionOf = (html, id) => (String(html || "").match(new RegExp(`<option value="${id}"[^>]*>`)) || ["(없음)"])[0].slice(-60);
     ok(audit.status === 200 && new RegExp(`<option value="${T.id}"[^>]* selected>`).test(audit.text), `8 계정 점검 화면이 1,500번째 가계부를 고른다 (${audit.status} ${optionOf(audit.text, T.id)})`);
+    // V22.9.155: 가계부를 고른 옛 화면은 거르기 칸의 가계부 select 대신 고른 가계부를 고정해 보인다(‘가계부 상세’ 링크 + 숨은 household_id) —
+    // 지키려던 것(1,000곳 밖의 가장 최근 가계부가 그 화면의 가계부다)을 고정 머리로 본다.
     const dash = await get(fx, `/?legacy=1&household_id=${homes[N - 1].id}`, A);
-    ok(dash.status === 200 && new RegExp(`<option value="${homes[N - 1].id}"[^>]* selected>`).test(dash.text), `8 관리 홈에서 가장 최근 가계부를 고른다 (${dash.status} ${optionOf(dash.text, homes[N - 1].id)})`);
+    const fixedOf = (html) => (String(html || "").match(/<div class="adlFixed" id="adlFixedHousehold"[\s\S]*?<\/div><input type="hidden" name="household_id" value="[^"]*"\/>/) || ["(없음)"])[0];
+    ok(dash.status === 200 && fixedOf(dash.text).includes(`<a href="/admin/households/${homes[N - 1].id}">가계부 상세</a>`) && fixedOf(dash.text).endsWith(`<input type="hidden" name="household_id" value="${homes[N - 1].id}"/>`) && !/<select name="household_id"/.test(dash.text), `8 관리 홈(가계부를 고른 옛 화면)이 가장 최근 가계부를 고정해 보인다 (${dash.status} ${fixedOf(dash.text).slice(-200)})`);
     // 관리자 /app: 주소의 가계부가 없으면 404, 읽지 못하면 503 — 첫 가계부로 그리지 않는다(빠른 입력·숨은 칸이 다른 가계부로 가던 길, Codex 처음 검토 P1).
     const appPage = await get(fx, `/app?household_id=${T.id}`, A);
     ok(appPage.status === 200 && appPage.text.includes(T.id) && !appPage.text.includes(`value="${all[all.length - 1].id}" selected`), "8 관리자 /app 은 주소의 가계부(1,000곳 밖)");
