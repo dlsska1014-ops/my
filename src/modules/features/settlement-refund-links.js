@@ -14,7 +14,8 @@ import {
   buildSettlementModel, isSettingsVersionConflictV229158, parseSettlementConditions,
   readSettlementHistoryV229158, settlementAllocationFormulaV229148, settlementConditionPairs,
   settlementConditionQuery, settlementDuplicateCompletionV229148, settlementHistoryForSave,
-  settlementHistoryKey, settlementPreviewDigest, writeSettlementHistoryV229158,
+  settlementHistoryKey, settlementHistoryWriteUncertainV229158, settlementPreviewDigest,
+  writeSettlementHistoryV229158,
 } from "./settlement-ops-pages.js";
 import {
   applyRefundLinkNetting, buildRefundReviewItems, isRefundIncomeRow, isRefundLinksAbsentError,
@@ -569,6 +570,8 @@ async function handleSettlementHistorySaveV22979(request, env) {
   if (String(form.get("confirmed") || "") !== "yes") return redirectResponse(`${returnTo}&err=confirmation_required`);
   if (rawMode !== mode) return redirectResponse(`${returnTo}&err=invalid_mode`);
   let backTo = returnTo;
+  // V22.9.158 (Codex 재검토 P1·P2-c): 이력 쓰기를 보낸 뒤인지 — 그 쓰기의 결과를 모를 때만 ‘결과 모름’ 이고 잠금을 시한에 맡긴다(플래그 꺼짐 저장과 같다).
+  let writing = false;
   try {
     const submittedDigest = String(form.get("preview_digest") || "").trim();
     const note = String(form.get("note") || "").trim().slice(0, 160);
@@ -616,9 +619,10 @@ async function handleSettlementHistorySaveV22979(request, env) {
       });
       assertFresh();
       // V22.9.81 U-27: 30건으로 자를 때 잘려 나가는 달은 완료 달 표식으로 남긴다(플래그 꺼짐 저장과 같은 규칙).
+      writing = true;
       await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), historyRead, settlementHistoryForSave(history));
       return "saved";
-    });
+    }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
     if (outcome === "changed") return redirectResponse(`${backTo}&err=settlement_changed`);
     return redirectResponse(`${backTo}&msg=${outcome === "duplicate" ? "settlement_already_completed" : "settlement_completed"}`);
   } catch (err) {
@@ -626,6 +630,8 @@ async function handleSettlementHistorySaveV22979(request, env) {
     if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(`${backTo}&err=settlement_busy`);
     // V22.9.158: 읽은 뒤 다른 저장이 이력을 바꿨다 — 쓰지 않았다(플래그 꺼짐 저장과 같은 코드·문장).
     if (isSettingsVersionConflictV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_conflict`);
+    // V22.9.158 (Codex 재검토 P2-c): 이력 쓰기를 보낸 뒤 결과를 모른다 — 반영됐을 수 있어 ‘저장하지 못함’ 으로 단정하지 않는다(플래그 꺼짐 저장과 같은 코드·문장).
+    if (writing && settlementHistoryWriteUncertainV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_uncertain`);
     return redirectResponse(`${backTo}&err=settlement_save_failed`);
   }
 }

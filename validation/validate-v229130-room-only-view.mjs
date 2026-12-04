@@ -467,6 +467,14 @@ await roomFixture(async (fx, { hh }) => {
     }
     return fields;
   };
+  // 폼의 method·action 그대로 보낸다(브라우저처럼 — Codex 재검토 검사 코드 3: 예전에는 값만 폼에서 읽고 방식·주소는 검사가 정해, 단추가 다른 곳으로 가도
+  // 대조군이 통과했다). GET 폼이면 값을 주소에 붙인다.
+  const formRequest = (formHtml, body) => {
+    const head = (String(formHtml).match(/^<form\b([^>]*)>/) || [, ""])[1];
+    const method = ((head.match(/\bmethod="([^"]*)"/) || [])[1] || "get").toUpperCase();
+    const action = unescape((head.match(/\baction="([^"]*)"/) || [])[1] || "");
+    return method === "POST" ? { method, path: action, body } : { method: "GET", path: `${action}${action.includes("?") ? "&" : "?"}${body}`, body: null };
+  };
   const jar = await roomViewJar(fx);
   const full = new Jar();
   full.items.set("ab_user", encodeURIComponent(await sessionModule.makeUserSession(fx.env, WEB_USER)));
@@ -478,14 +486,16 @@ await roomFixture(async (fx, { hh }) => {
   completeBody.append("confirmed", "yes");
   check(() => ok(page.status === 200 && completeForm.includes(`name="household_id" value="${hh}"`) && /^[0-9a-f]{32}$/.test(completeBody.get("preview_digest") || ""), `R-4 대조군: 관리자의 온전한 세션 화면에 실제 완료 폼(${page.status})`), "treasurer real complete form");
   // 같은 폼을 방 전용 세션·로그인하지 않은 사람이 보낸다(먼저) → 서로 같은 응답, 세션을 새로 주지 않음, 이력 그대로.
-  const blocked = async (path, body) => {
-    const scoped = await send(fx, "POST", path, { jar: new Jar(jar), body });
-    const anonymous = await send(fx, "POST", path, { body });
+  const blocked = async ({ method, path, body }) => {
+    const scoped = await send(fx, method, path, { jar: new Jar(jar), body });
+    const anonymous = await send(fx, method, path, { body });
     return { scoped, anonymous, same: scoped.status === anonymous.status && norm(scoped.location) === norm(anonymous.location) && !issuesSession(scoped.cookies) && !issuesSession(anonymous.cookies) };
   };
-  const c = await blocked("/my/settlement/treasurer-complete", completeBody);
+  const completeRequest = formRequest(completeForm, completeBody);
+  check(() => ok(completeRequest.method === "POST" && completeRequest.path === "/my/settlement/treasurer-complete", `R-4 대조군: 실제 완료 폼 = POST /my/settlement/treasurer-complete(${completeRequest.method} ${completeRequest.path})`), "treasurer complete form target");
+  const c = await blocked(completeRequest);
   check(() => ok(c.same && !/treasurer_complete_saved/.test(c.scoped.location) && historyNow() === null, `R-4 실제 완료 폼: 방 전용 세션 = 로그인하지 않은 사람과 같고 이력에 쓰지 않는다(${c.scoped.status} ${c.scoped.location.slice(0, 60)})`), "treasurer complete blocked for scoped");
-  const saved = await send(fx, "POST", "/my/settlement/treasurer-complete", { jar: new Jar(full), body: completeBody });
+  const saved = await send(fx, completeRequest.method, completeRequest.path, { jar: new Jar(full), body: completeRequest.body });
   const entries = JSON.parse(historyNow() || "[]");
   check(() => ok(/[?&]msg=treasurer_complete_saved(?:&|$)/.test(saved.location) && entries.length === 1 && entries[0].kind === "treasurer_v229157" && entries[0].status === "completed", `R-4 대조군: 같은 폼을 온전한 세션이 보내면 저장된다(${saved.location.slice(0, 80)}, ${entries.length}건)`), "treasurer complete saved for full");
   // 이력 바꾸기(취소): 저장된 항목의 실제 단추 폼.
@@ -494,10 +504,12 @@ await roomFixture(async (fx, { hh }) => {
   const actBody = formFields(actForm);
   actBody.append("confirmed", "yes");
   check(() => ok(actBody.get("action") === "cancel" && actBody.get("entry") === entries[0]?.id, `R-4 대조군: 저장된 항목의 실제 [취소] 폼(${actBody.get("action")})`), "treasurer real cancel form");
+  const actRequest = formRequest(actForm, actBody);
+  check(() => ok(actRequest.method === "POST" && actRequest.path === "/my/settlement/treasurer-history", `R-4 대조군: 실제 [취소] 폼 = POST /my/settlement/treasurer-history(${actRequest.method} ${actRequest.path})`), "treasurer cancel form target");
   const beforeCancel = historyNow();
-  const h = await blocked("/my/settlement/treasurer-history", actBody);
+  const h = await blocked(actRequest);
   check(() => ok(h.same && !/treasurer_history_cancelled/.test(h.scoped.location) && historyNow() === beforeCancel, `R-4 실제 취소 폼: 방 전용 세션 = 로그인하지 않은 사람과 같고 이력을 바꾸지 않는다(${h.scoped.status} ${h.scoped.location.slice(0, 60)})`), "treasurer history blocked for scoped");
-  const cancelled = await send(fx, "POST", "/my/settlement/treasurer-history", { jar: new Jar(full), body: actBody });
+  const cancelled = await send(fx, actRequest.method, actRequest.path, { jar: new Jar(full), body: actRequest.body });
   check(() => ok(/[?&]msg=treasurer_history_cancelled(?:&|$)/.test(cancelled.location) && JSON.parse(historyNow() || "[]")[0]?.status === "cancelled", `R-4 대조군: 같은 취소 폼을 온전한 세션이 보내면 취소된다(${cancelled.location.slice(0, 80)})`), "treasurer history cancelled for full");
 }, { role: "admin" });
 

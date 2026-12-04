@@ -130,14 +130,19 @@ function fixtureRowIdentityV229121(table, row) {
 // 버전을 싣고, updated_at=eq.<값> 을 단 설정 PATCH 는 지금 버전이 그 값인 줄만 고친다(버전은 PostgREST 의 시각 꼴 — 2026-01-01T00:00:00.000001+00:00).
 // 버전은 일련번호로 만든다(벽시계에 기대지 않는다).
 // 검사가 updated_at 칸을 넣어 심은 줄(관리 기록처럼 그 시각을 화면에 그리는 줄)은 그 칸이 운영의 그 칸이다 — 그 값을 그대로 버전으로 돌려주고,
-// 버전 확인 고치기는 그 칸을 이전과 다른 새 값으로 바꾼다(트리거 흉내). 예전 쓰기(병합 넣기)는 지금처럼 그 칸을 바꾸지 않으므로, 버전 확인 쓰기를
-// 보는 검사는 그 칸 없이 심는다.
+// 그 줄을 고치는 쓰기(버전 확인 고치기·병합 넣기·보통 고치기 — 운영에서는 모두 UPDATE)는 그 칸을 이전과 다른 새 값으로 바꾼다(트리거 흉내 — Codex 재검토
+// 검사 코드 1: 예전에는 병합 넣기·보통 고치기가 그 칸을 그대로 두어, 지난 버전의 고치기가 그사이 저장된 값을 덮어썼다). 심은 값은 첫 고침 전까지만 쓴다.
 const FIXTURE_SETTING_VERSIONS_V229158 = new WeakMap();
 let fixtureSettingVersionSeqV229158 = 0;
 function fixtureNextSettingVersionV229158() {
   fixtureSettingVersionSeqV229158 += 1;
   const n = fixtureSettingVersionSeqV229158;
   return `${new Date(Date.UTC(2026, 0, 1) + Math.floor(n / 1e6) * 1000).toISOString().slice(0, 19)}.${String(n % 1e6).padStart(6, "0")}+00:00`;
+}
+// 이미 있는 설정 줄을 고친 뒤(병합 넣기·보통 고치기): 그 줄에 updated_at 칸이 있었으면 새 버전으로 바꾼다. 칸이 없던 줄은 새 객체라 다음에 볼 때 새 버전이다.
+function fixtureTouchSettingV229158(before, after) {
+  if (before && typeof before.updated_at === "string" && before.updated_at && after) after.updated_at = fixtureNextSettingVersionV229158();
+  return after;
 }
 function fixtureSettingVersionV229158(db, key) {
   let versions = FIXTURE_SETTING_VERSIONS_V229158.get(db);
@@ -694,7 +699,10 @@ export async function createV2265QaFixture(options = {}) {
       return new Response(JSON.stringify({ code: "PGRST202", message: "RPC not found" }), { status: 404, headers: { "content-type": "application/json" } });
     }
     const table = url.pathname.split("/").filter(Boolean).at(-1);
-    if (lifecycle.protects(table, method, data ? (Array.isArray(data) ? data : [data]) : [], method === "GET" || method === "HEAD" ? [] : filteredRows(db, table, url))) return Response.json({ code: "P0001", message: "legacy_contract_upgrade_required" }, { status: 400 });
+    // V22.9.158 (Codex 재검토 검사 코드 1): 버전 확인 설정 고치기는 가져오기 보호를 아래 그 길에서 실제로 고칠 줄(버전까지 맞춘 줄)에 건다 — 여기의
+    // 주소 거르기는 updated_at 을 줄의 칸으로 견주어(심을 때 칸이 없던 줄은 대상 0) 보호가 실제 고치기와 다른 줄을 보았다.
+    const versionedSettingsPatch = method === "PATCH" && table === "accountbook_settings" && url.searchParams.has("updated_at");
+    if (!versionedSettingsPatch && lifecycle.protects(table, method, data ? (Array.isArray(data) ? data : [data]) : [], method === "GET" || method === "HEAD" ? [] : filteredRows(db, table, url))) return Response.json({ code: "P0001", message: "legacy_contract_upgrade_required" }, { status: 400 });
     if (table === "accountbook_categories" && !categoriesPresent) return new Response(JSON.stringify({ code: "PGRST205", message: "Could not find the table public.accountbook_categories in the schema cache" }), { status: 404, headers: { "content-type": "application/json" } });
     if (!db[table]) db[table] = [];
     if (method === "HEAD" && /count=exact/i.test(new Headers(init.headers || {}).get("prefer") || "")) {
@@ -792,13 +800,25 @@ export async function createV2265QaFixture(options = {}) {
         if (ignoreDuplicates && db[table].some(row => conflictKeys.every(key => String(row[key] ?? "") === String(item[key] ?? "")))) return [];
         if (table === "users") return upsert(db, table, item, ["kakao_user_key"], sequence);
         if (table === "household_members") return upsert(db, table, item, ["household_id", "user_id"], sequence);
-        if (table === "accountbook_settings") return upsert(db, table, item, ["key"], sequence);
+        if (table === "accountbook_settings") {
+          const before = db.accountbook_settings.find((row) => String(row?.key ?? "") === String(item?.key ?? ""));
+          const saved = upsert(db, table, item, ["key"], sequence);
+          if (before) {
+            const stored = fixtureTouchSettingV229158(before, db.accountbook_settings.find((row) => String(row?.key ?? "") === String(item?.key ?? "")));
+            if (stored?.updated_at !== undefined) saved.updated_at = stored.updated_at;
+          }
+          return saved;
+        }
         if (table === "accountbook_budgets") return upsert(db, table, item, ["household_id", "month", "category"], sequence);
         return upsert(db, table, item, ["id"], sequence, statementAt);
       });
       if (table === "transactions" && Number(db.__lose_next_transaction_response || 0) > 0) {
         db.__lose_next_transaction_response = Number(db.__lose_next_transaction_response) - 1;
         return new Response(JSON.stringify({ code: "QA_RESPONSE_LOST", message: "simulated lost response after commit" }), { status: 503, headers: { "content-type": "application/json" } });
+      }
+      // V22.9.158 (Codex 재검토 P2-b): select 를 적고 return=representation 으로 넣은 설정 줄은 운영 PostgREST 처럼 그 칸만 돌려준다(select=key → [{"key":"…"}]).
+      if (table === "accountbook_settings" && url.searchParams.has("select") && /return=representation/.test(new Headers(init.headers || {}).get("Prefer") || "")) {
+        return new Response(JSON.stringify(projectSelectedColumns(saved, url.searchParams.get("select"))), { status: 201, headers: { "content-type": "application/json" } });
       }
       return new Response(JSON.stringify(saved), { status: 201, headers: { "content-type": "application/json" } });
     }
@@ -818,6 +838,8 @@ export async function createV2265QaFixture(options = {}) {
       }
       const expected = versionFilter.startsWith("eq.") ? versionFilter.slice(3) : null;
       const matches = filteredRows(db, table, patchUrl).filter((row) => expected !== null && fixtureSettingVersionV229158(db, row.key) === expected);
+      // 가져오기 보호(운영 BEFORE UPDATE 트리거 — P0001)는 바로 이 줄들에 건다(Codex 재검토 검사 코드 1).
+      if (lifecycle.protects(table, method, [data || {}], matches)) return Response.json({ code: "P0001", message: "legacy_contract_upgrade_required" }, { status: 400 });
       // 고친 줄: 줄에 updated_at 칸이 있으면(검사가 그 칸을 넣어 심은 줄) 이전과 다른 새 값으로 바꾼다 — 없으면 새 객체라 다음에 볼 때 새 버전이다.
       const touched = new Map(matches.map((row) => {
         const next = { ...row, ...data };
@@ -839,8 +861,10 @@ export async function createV2265QaFixture(options = {}) {
       }
       // V22.9.135: auditUpdates 이면 운영 트리거처럼 고친 기록의 updated_at 을 바꾼다.
       const stamp = auditUpdates && table === "transactions" ? { updated_at: new Date().toISOString() } : {};
-      db[table] = db[table].map((row) => ids.has(fixtureRowIdentityV229121(table, row)) ? { ...row, ...data, ...stamp } : row);
-      return new Response(JSON.stringify(matches.map((row) => ({ ...row, ...data, ...stamp }))), { status: 200, headers: { "content-type": "application/json" } });
+      // V22.9.158 (Codex 재검토 검사 코드 1): updated_at 칸을 넣어 심은 설정 줄을 고치면 그 칸도 새 버전(운영 BEFORE UPDATE 트리거).
+      const patched = new Map(matches.map((row) => [fixtureRowIdentityV229121(table, row), table === "accountbook_settings" ? fixtureTouchSettingV229158(row, { ...row, ...data, ...stamp }) : { ...row, ...data, ...stamp }]));
+      db[table] = db[table].map((row) => patched.get(fixtureRowIdentityV229121(table, row)) || row);
+      return new Response(JSON.stringify([...patched.values()].map((row) => ({ ...row }))), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (method === "DELETE") {
       const matches = filteredRows(db, table, url);

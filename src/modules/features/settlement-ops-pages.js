@@ -47,6 +47,7 @@ import {
 } from "../domain/budgets.js";
 import { spendingOutlookBreakdown } from "../domain/spending-outlook.js";
 import { ACCOUNTBOOK_THEME_JS_ASSET_PATH } from "../assets/asset-registry.js";
+import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, nextMonthStart, numberWithCommas } from "../domain/transactions-core.js";
@@ -353,8 +354,9 @@ function settlementHistoryForSave(history = []) {
 // 총무 취소/지우기)의 버전 확인 읽기·쓰기. 설정 표의 수정 시각(updated_at — 넣을 때 now(), 고칠 때마다 BEFORE UPDATE 트리거가 now())을 버전으로 쓴다.
 //  읽기: 값과 수정 시각을 함께 읽는다. 응답이 배열이 아니거나(HTTP 200 의 깨진 본문 포함) 줄의 꼴이 틀리면 던진다 — 예전 읽기는 깨진 본문을 빈 이력으로 보아
 //        기존 이력을 덮어쓸 수 있었다. 0줄 = 줄 없음.
-//  쓰기: 줄이 있었으면 읽은 수정 시각 그대로일 때만 고친다(돌아온 줄 1 = 저장, 0 = 겹침, 그 밖 = 결과 모름). 줄이 없었으면 넣기만 한다(on_conflict 없이 —
-//        그사이 생긴 줄이면 409·23505 = 겹침). 예전 쓰기는 키만 보고 덮어써, 결과를 모른 채 늦게 반영된 쓰기가 뒤에 저장된 달 정산을 지울 수 있었다.
+//  쓰기: 줄이 있었으면 읽은 수정 시각 그대로일 때만 고친다(돌아온 줄 = 그 키 하나면 저장, 0줄 = 겹침, 그 밖 = 결과 모름). 줄이 없었으면 넣기만 한다
+//        (on_conflict 없이 — 그사이 생긴 줄이면 409·23505 = 겹침, 돌아온 줄 = 그 키 하나면 저장, 그 밖의 2xx = 결과 모름 — Codex 재검토 P2-b). 예전 쓰기는 키만
+//        보고 덮어써, 결과를 모른 채 늦게 반영된 쓰기가 뒤에 저장된 달 정산을 지울 수 있었다.
 //  시한·연결 끊김·5xx 처럼 보낸 뒤 결과를 모르는 쓰기는 저장소 호출이 던진 ‘결과 불확실’ 오류 그대로 올린다(isUncertainStorageWrite 가 알아본다).
 //  호출 수는 예전과 같다(읽기 1 + 쓰기 1).
 function settingsReadMalformedV229158() {
@@ -380,29 +382,50 @@ async function readSettlementHistoryV229158(env, key) {
   return { exists: true, value: row.value ?? "", version: row.updated_at };
 }
 
+// V22.9.158 (Codex 재검토 P2-b): 쓰기 응답이 요청한 줄 하나(돌아온 key = 요청한 키)인가. 고치기·넣기 모두 select=key + return=representation 으로 받는다
+// (운영 PostgREST 의 꼴은 [{"key":"…"}]). 2xx 인데 이 꼴이 아니면([null]·다른 key·줄 둘·HTML 글·빈 본문) 저장했다고 보지 않고 결과 모름이다 — 예전에는 배열
+// 길이만 보았고(고치기) 넣기는 본문을 보지 않아, 저장하지 않은 200 응답도 ‘완료’ 로 안내했다.
+function settingsWriteResultUnknownV229158() {
+  return Object.assign(new Error("settings_write_result_unknown"), { code: "settings_write_result_unknown", uncertain_write: true });
+}
+
+function settingsWroteKeyV229158(rows, key) {
+  return Array.isArray(rows) && rows.length === 1 && Boolean(rows[0]) && typeof rows[0] === "object" && !Array.isArray(rows[0]) && rows[0].key === key;
+}
+
+// V22.9.158 (Codex 재검토 P1·P2-c): 이력 쓰기를 보낸 뒤 결과를 모르는가 — 저장소 호출의 ‘결과 불확실’(supabase_write_result_unknown — 시한·연결 끊김·5xx·
+// 본문 유실)과 위의 예상 밖 응답(settings_write_result_unknown) 모두 uncertain_write 표시를 단다(isUncertainStorageWrite 가 원인 사슬까지 본다). 네 길은 쓰기를
+// 보낸 뒤(writing)에만 이 판정을 쓴다 — 결과 모름이면 ‘이력을 먼저 확인’ 안내와 함께 가계부 잠금을 풀지 않는다(runtime/leases.js keepLeaseOnError).
+function settlementHistoryWriteUncertainV229158(err) {
+  return isUncertainStorageWrite(err) || err?.uncertain_write === true;
+}
+
 async function writeSettlementHistoryV229158(env, key, read, value) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
+  const wanted = String(key).slice(0, 180);
   if (read?.exists) {
-    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(key)}&updated_at=eq.${encodeURIComponent(read.version)}&select=key`, {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(wanted)}&updated_at=eq.${encodeURIComponent(read.version)}&select=key`, {
       method: "PATCH",
       headers: { Prefer: "return=representation" },
       body: JSON.stringify({ value: text }),
     });
-    if (Array.isArray(rows) && rows.length === 1) return;
+    if (settingsWroteKeyV229158(rows, wanted)) return;
     if (Array.isArray(rows) && rows.length === 0) throw settingsVersionConflictV229158();
-    throw Object.assign(new Error("settings_write_result_unknown"), { code: "settings_write_result_unknown", uncertain_write: true });
+    throw settingsWriteResultUnknownV229158();
   }
+  let rows;
   try {
-    await supabase(env, "/rest/v1/accountbook_settings", {
+    rows = await supabase(env, "/rest/v1/accountbook_settings?select=key", {
       method: "POST",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ key: String(key).slice(0, 180), value: text }),
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ key: wanted, value: text }),
     });
   } catch (err) {
     const message = String(err?.message || "");
     if (/^Supabase 409:/.test(message) && /"code"\s*:\s*"23505"/.test(message)) throw settingsVersionConflictV229158();
     throw err;
   }
+  if (!settingsWroteKeyV229158(rows, wanted)) throw settingsWriteResultUnknownV229158();
 }
 
 async function handleSettlementHistorySave(request, env) {
@@ -420,6 +443,8 @@ async function handleSettlementHistorySave(request, env) {
   if (String(form.get("confirmed") || "") !== "yes") return redirectResponse(`${returnTo}&err=confirmation_required`);
   if (rawMode !== mode) return redirectResponse(`${returnTo}&err=invalid_mode`);
   let backTo = returnTo;
+  // V22.9.158 (Codex 재검토 P1·P2-c): 이력 쓰기를 보낸 뒤인지 — 그 쓰기의 결과를 모를 때만 ‘결과 모름’ 이고 잠금을 시한에 맡긴다.
+  let writing = false;
   try {
     const rows = await fetchAdminRows(env, { month, householdId: selected.id, type: "expense" });
     const members = await fetchHouseholdMembers(env, selected.id);
@@ -460,15 +485,18 @@ async function handleSettlementHistorySave(request, env) {
         status: "completed",
       });
       assertFresh();
+      writing = true;
       await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), read, settlementHistoryForSave(history));
       return "saved";
-    });
+    }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
     return redirectResponse(`${backTo}&msg=${outcome === "duplicate" ? "settlement_already_completed" : "settlement_completed"}`);
   } catch (err) {
     rememberOpsEvent({ kind: "settlement_history_save_failed", severity: "warn", path: "/my/settlement/save", method: "POST", detail: safeError(err) });
     if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(`${backTo}&err=settlement_busy`);
     // V22.9.158: 읽은 뒤 다른 저장이 이력을 바꿨다(버전이 다름·그사이 줄이 생김) — 쓰지 않았다.
     if (isSettingsVersionConflictV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_conflict`);
+    // V22.9.158 (Codex 재검토 P2-c): 이력 쓰기를 보낸 뒤 결과를 모른다 — 반영됐을 수 있어 ‘저장하지 못함’ 으로 단정하지 않는다(잠금은 시한에 맡겼다).
+    if (writing && settlementHistoryWriteUncertainV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_uncertain`);
     return redirectResponse(`${backTo}&err=settlement_save_failed`);
   }
 }
@@ -667,6 +695,8 @@ async function handleSettlementSummaryPage(request, env, url) {
       ? `<div class="error">화면을 연 뒤 이 달 지출 기록이나 참여자가 바뀌어 저장하지 않았습니다. 바뀐 내용으로 다시 계산된 금액을 확인한 뒤 완료해 주세요.</div>`
     : settlementError === "settlement_history_conflict"
       ? `<div class="error">정산 이력이 방금 바뀌어 저장하지 않았어요. 이력을 확인한 뒤 다시 완료해 주세요.</div>`
+    : settlementError === "settlement_history_uncertain"
+      ? `<div class="error">처리 결과를 확인하지 못했어요. 정산 이력을 먼저 확인해 주세요.</div>`
     : settlementError === "settlement_save_failed"
       ? `<div class="error">정산 완료 이력을 저장하지 못했습니다. 기존 이력은 유지됩니다. 같은 버튼을 반복하지 말고 잠시 후 다시 시도해 주세요.</div>`
     : settlementError
@@ -768,11 +798,11 @@ export {
   handleDuplicateSafetyPage, handleHouseholdCreateJoinGuidePage, handleMeetingArchiveGuidePage,
   handleMeetingHouseholdTemplatePage, handleOpsDashboardPage, handleReleaseCandidateCheckPage,
   handleSettlementHistorySave, handleSettlementSummaryPage, handleTrafficOpsPage,
-  isSettingsVersionConflictV229158, isSettlementMonthMarker, parseSettlementConditions,
-  readSettlementHistoryV229158, renderSettlementRows, renderTransferRows,
-  settlementAllocationFormulaV229148, settlementBaseParticipant, settlementCompletedDayKst,
-  settlementConditionPairs, settlementConditionQuery, settlementDuplicateCompletionV229148,
-  settlementHistoryForSave, settlementHistoryKey, settlementPreviewDigest, settlementRoleAllowed,
-  writeSettlementHistoryV229158,
+  isSettingsVersionConflictV229158, parseSettlementConditions, readSettlementHistoryV229158,
+  renderSettlementRows, renderTransferRows, settlementAllocationFormulaV229148,
+  settlementBaseParticipant, settlementCompletedDayKst, settlementConditionPairs,
+  settlementConditionQuery, settlementDuplicateCompletionV229148, settlementHistoryForSave,
+  settlementHistoryKey, settlementHistoryWriteUncertainV229158, settlementPreviewDigest,
+  settlementRoleAllowed, writeSettlementHistoryV229158,
 };
 // @build:exports-end

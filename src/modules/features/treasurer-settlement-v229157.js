@@ -7,16 +7,16 @@ import { sha256Hex } from "../auth/crypto-admin-session.js";
 import { isValidTransactionDateString } from "../admin/transactions-households.js";
 import {
   dedupeMemberRowsByKey, fetchRowsByPlainIds, householdPersonLabels, memberAliasSettingsKey,
-  memberNameMap, normalizeMemberAliasMap, usableMemberAliasV229152,
+  memberNameMap, normalizeMemberAliasMap, settleAllInOrderV229158, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import {
-  isSettingsVersionConflictV229158, isSettlementMonthMarker, readSettlementHistoryV229158,
-  renderTransferRows, settlementBaseParticipant, settlementCompletedDayKst,
-  settlementHistoryForSave, settlementHistoryKey, writeSettlementHistoryV229158,
+  isSettingsVersionConflictV229158, readSettlementHistoryV229158, renderTransferRows,
+  settlementBaseParticipant, settlementCompletedDayKst, settlementHistoryForSave,
+  settlementHistoryKey, settlementHistoryWriteUncertainV229158, writeSettlementHistoryV229158,
 } from "./settlement-ops-pages.js";
 import { refundLinksEnabled } from "../domain/refund-links.js";
 import { verifyUserSession } from "../auth/user-session.js";
@@ -28,7 +28,6 @@ import { parseJsonArraySettingStrict, saveSettingValue } from "../my/reports-pre
 import {
   canManageMyHousehold, getMySelectedHousehold, householdChoiceLabelV229118, myAccessStatusResponse,
 } from "../my/access-control.js";
-import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { getHouseholdMemberRoleStrict } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
 import {
@@ -173,7 +172,9 @@ const TREASURER_DIGEST_HEAD_V229158 = "treasurer-v229157";
 const TREASURER_FORMULA_V229158 = "fixed-first-floor-last-bigint-v229157";
 // 완료·취소·지우기가 잠금 안에서 마지막에 쓰는 DB 호출(이력 쓰기 1 + 잠금 풀기 1) — 잠금을 잡은 작업이 처음부터 예약해 둔다(treasurerWithTailReserveV229158).
 const TREASURER_COMPLETE_TAIL_CALLS_V229158 = 2;
-// 완료 POST 의 잠금 잡기·가계부 확인(runtime/leases.js withSettingsRmwLease)과 잠금 안 읽기(스위치·역할·이력·지출·명단·별명) 호출 수 — treasurerCompleteCallsV229158.
+// 완료 POST 의 잠금 밖 확인(세션 1·가계부 1·스위치 1 — 저장소가 결합 조회를 받는 보통 길), 잠금 잡기·가계부 확인(runtime/leases.js withSettingsRmwLease)과 잠금 안
+// 읽기(스위치·역할·이력·지출·명단·별명) 호출 수 — treasurerCompleteCallsV229158(Codex 재검토 P2-d 부터 잠금 밖 몫도 정해진 수).
+const TREASURER_COMPLETE_PRELOCK_CALLS_V229158 = 3;
 const TREASURER_COMPLETE_LOCK_CALLS_V229158 = 2;
 const TREASURER_COMPLETE_READ_CALLS_V229158 = 6;
 
@@ -199,6 +200,8 @@ const TREASURER_MESSAGES_V229158 = {
   complete_hidden_unshown: "금액을 모두 보인 화면에서만 완료할 수 있어요.",
   complete_hidden_history: "총무 정산 이력을 읽지 못해 지금은 완료할 수 없어요. 화면을 새로 열어 주세요.",
   complete_hidden_budget: "이 범위는 한 번에 완료할 수 없어요. 기간을 줄여 다시 계산해 주세요.",
+  // V22.9.158 (Codex 재검토 P2-d): 명단 몫만으로 넘는 가계부(결합 조회를 쓸 수 없어 구성원마다 사용자 줄을 묻는 곳) — 기간과 상관없다.
+  complete_hidden_roster: "이 가계부는 구성원이 많아 한 번에 완료할 수 없어요.",
   history_cancelled: "총무 정산을 취소했어요.",
   history_deleted: "취소한 총무 정산을 지웠어요.",
   history_confirm: "단추 옆의 확인 칸을 체크한 뒤 눌러 주세요.",
@@ -824,23 +827,29 @@ async function treasurerRosterV229157(env, hid, { names = true } = {}) {
     : Promise.resolve({ aliases: Object.create(null) });
   let read = null;
   let embedded = false;
-  if (names && AB_POSTGREST_EMBED_SUPPORT[embedKey] !== false) {
-    try {
-      read = await treasurerOneReadV229157(env, `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&${order}`);
-      embedded = true;
-    } catch (err) {
-      if (!isPostgrestEmbedRejection(err)) throw err;
-      AB_POSTGREST_EMBED_SUPPORT[embedKey] = false;
-      rememberOpsEvent({ kind: "postgrest_embed_unavailable", severity: "warn", path: "/rest/v1/household_members", method: "GET", detail: `${embedKey}: ${safeError(err)}` });
+  try {
+    if (names && AB_POSTGREST_EMBED_SUPPORT[embedKey] !== false) {
+      try {
+        read = await treasurerOneReadV229157(env, `${memberPath}&select=user_id,role,created_at,users(id,nickname,kakao_user_key,created_at)&${order}`);
+        embedded = true;
+      } catch (err) {
+        if (!isPostgrestEmbedRejection(err)) throw err;
+        AB_POSTGREST_EMBED_SUPPORT[embedKey] = false;
+        rememberOpsEvent({ kind: "postgrest_embed_unavailable", severity: "warn", path: "/rest/v1/household_members", method: "GET", detail: `${embedKey}: ${safeError(err)}` });
+      }
     }
+    if (!read) read = await treasurerOneReadV229157(env, `${memberPath}&select=user_id,role,created_at&${order}`);
+  } catch (err) {
+    // V22.9.158 (Codex 재검토 P2-a): 명단 읽기가 실패해도 함께 보낸 별명 읽기가 끝난 뒤에 던진다(별명 읽기는 실패를 { failed } 로 바꿔 던지지 않는다).
+    await aliasRead;
+    throw err;
   }
-  if (!read) read = await treasurerOneReadV229157(env, `${memberPath}&select=user_id,role,created_at&${order}`);
   const { aliases = Object.create(null), failed = false } = await aliasRead;
   if (!read.complete) return { members: [], complete: false, namesFailed: failed, embedded };
   const rows = dedupeMemberRowsByKey(read.rows, "user_id");
   const userRows = !names ? [] : embedded
     ? rows.map((member) => member.users).filter((user) => user && user.id)
-    : await fetchRowsByPlainIds(env, "users", rows.map((member) => member.user_id), "id,nickname,kakao_user_key,created_at");
+    : await fetchRowsByPlainIds(env, "users", rows.map((member) => member.user_id), "id,nickname,kakao_user_key,created_at", { settleAll: true });
   const usersById = new Map(safeArray(userRows).map((user) => [String(user.id || ""), user]));
   const members = rows.map((m) => {
     const user = usersById.get(String(m.user_id || "")) || {};
@@ -865,7 +874,8 @@ async function treasurerFormerNamesV229157(env, rows = [], members = []) {
   const known = memberNameMap(members);
   const missing = [...new Set(safeArray(rows).map((t) => String(t?.user_id || "").trim()).filter((id) => id && !known[id]))];
   if (!missing.length) return [];
-  const users = await fetchRowsByPlainIds(env, "users", missing, "id,nickname");
+  // V22.9.158 (Codex 재검토 P2-a): 한 사람씩 묻는 조회가 하나 실패해도 나머지가 모두 끝난 뒤에 던진다(잠금 안 완료 POST 가 부른다).
+  const users = await fetchRowsByPlainIds(env, "users", missing, "id,nickname", { settleAll: true });
   return safeArray(users)
     .filter((user) => user?.id && String(user.nickname || "").trim())
     .map((user) => ({ user_id: String(user.id), nickname: String(user.nickname).trim(), role: "left" }));
@@ -904,12 +914,15 @@ function treasurerLookupCallsV229158(ids = []) {
   return Math.ceil(bulk / 100) + (clean.length - bulk);
 }
 
-// V22.9.158 (Codex 처음 검토 P2-2): 완료 POST 한 번의 DB 호출 수(설계 6.2 차례) — 잠금 밖 확인(preLock: 세션·가계부·스위치), 잠금 잡기·가계부 확인 2, 잠금 안
+// V22.9.158 (Codex 처음 검토 P2-2): 완료 POST 한 번의 DB 호출 수(설계 6.2 차례) — 잠금 밖 확인 3(세션·가계부·스위치), 잠금 잡기·가계부 확인 2, 잠금 안
 // 읽기 6(스위치·역할·이력·지출·명단·별명 — 명단을 사용자 줄과 함께 읽지 못하는 곳이면 그 사용자 줄 조회가 더), 나간 지출자 이름 조회, 이력 쓰기·잠금 풀기 2.
 // 총무 화면 GET(폼을 보일지)과 완료 POST(이름을 찾기 전)가 이 함수 하나로 센다 — 몫(treasurerCompleteLimitV229158)을 넘으면 GET 은 폼 대신 까닭 한 줄,
 // POST 는 ‘확인하지 못함’ 으로 거절한다.
-function treasurerCompleteCallsV229158({ preLock = 0, embedded = true, memberIds = [], unnamedIds = [] } = {}) {
-  return Number(preLock || 0) + TREASURER_COMPLETE_LOCK_CALLS_V229158 + TREASURER_COMPLETE_READ_CALLS_V229158
+// V22.9.158 (Codex 재검토 P2-d): 실제로 쓴 호출 수가 아니라 정해진 식(고정 몫 + 명단 조회 수 + 이름 조회 수)으로 센다 — 예전에는 잠금 밖 확인의 몫을 그 요청이
+// 실제로 쓴 수로 재어, 화면 GET 에서만 생긴 조회 재시도가 다음 POST 의 예상 비용에 섞여 저장할 수 있는 폼을 숨겼다. 완료 POST 의 실제 몫은 그 POST 의 남은 몫
+// 확인(treasurerBudgetLeftV229157)과 끝 몫 예약(treasurerWithTailReserveV229158)이 지킨다.
+function treasurerCompleteCallsV229158({ embedded = true, memberIds = [], unnamedIds = [] } = {}) {
+  return TREASURER_COMPLETE_PRELOCK_CALLS_V229158 + TREASURER_COMPLETE_LOCK_CALLS_V229158 + TREASURER_COMPLETE_READ_CALLS_V229158
     + (embedded ? 0 : treasurerLookupCallsV229158(memberIds)) + treasurerLookupCallsV229158(unnamedIds) + TREASURER_COMPLETE_TAIL_CALLS_V229158;
 }
 
@@ -1099,16 +1112,21 @@ function treasurerHistoryItemV229158(item) {
 // V22.9.158 (Codex 처음 검토 P1-3): 취소·지우기의 대상, 이력 칸의 단추 있는 줄, 겹침 알림·중복 판정에 드는 총무 항목 — 아래를 모두 만족해야 한다. 총무 표지만
 // 보던 예전 판정은 month 칸이 붙은 손상 항목(환불 잠금 settlementMonthCompleted 는 month 만 본다)을 취소·지우기로 다뤄 그 달의 잠금을 풀 수 있었다.
 // 이 판정에 들지 않는 총무 표지 항목은 이력 칸·지금 정산 이력 표에 단추 없이 보이고, 겹침 알림·중복 판정에 쓰지 않는다.
+// V22.9.158 (Codex 재검토 P2-g): id 는 이력 칸의 단추와 같은 검사(treasurerIdAcceptableV229157 — 앞뒤 공백·제어 글자·짝 없는 대리 글자·160자 넘음 = 아님)를
+// 지나야 한다. 예전에는 id " " 인 완료 항목이 같은 지문의 새 완료를 막는데도 단추가 없어 취소할 수 없었다(이제 알아볼 수 없는 원소 — 총무 쓰기를 하지 않는다).
 function treasurerHistoryStrictV229158(item) {
   return treasurerHistoryItemV229158(item) && !Array.isArray(item) && !Object.prototype.hasOwnProperty.call(item, "month")
     && item.treasurer_schema === TREASURER_HISTORY_SCHEMA_V229158 && item.mode === "treasurer"
-    && (item.status === "completed" || item.status === "cancelled") && typeof item.id === "string" && item.id !== "";
+    && (item.status === "completed" || item.status === "cancelled") && treasurerIdAcceptableV229157(item.id);
 }
 
 // V22.9.158 (Codex 처음 검토 P2-6): 총무 완료·취소·지우기가 알아보는 이력 원소 — 지금 달 정산 항목(객체 + validMonth 에 맞는 month 글), 완료 달 표식,
 // 위 판정의 총무 항목. 그 밖의 원소(null·숫자·글·배열·다른 객체)가 하나라도 있으면 쓰지 않는다 — 예전에는 그런 원소가 30건 보관 자리를 차지해 정상 항목이 잘렸다.
+// V22.9.158 (Codex 재검토 P2-g): 완료 달 표식도 유효한 month 글이 있어야 한다 — 30건 정리(settlementHistoryForSave)는 그런 표식만 남기므로, 예전에는 month 없는
+// 표식이 쓰기 전 검사를 지난 뒤 31번째 저장에서 사라졌다.
 function treasurerHistoryRecognizedV229158(item) {
-  if (treasurerHistoryStrictV229158(item) || isSettlementMonthMarker(item)) return true;
+  if (treasurerHistoryStrictV229158(item)) return true;
+  // 지금 달 정산 항목과 완료 달 표식(kind settlement_month_completed) 모두 이 줄로 본다 — 유효한 month 글이 있는 객체.
   return Boolean(item) && typeof item === "object" && !Array.isArray(item) && typeof item.month === "string" && Boolean(validMonth(item.month));
 }
 
@@ -1118,7 +1136,7 @@ function treasurerFailureCodeV229158(err, { writing = false, budgetCode = "faile
   if (/settings_rmw_busy/.test(safeError(err))) return "busy";
   if (String(err?.code || "") === "supabase_subrequest_budget_before_dispatch") return budgetCode;
   if (isSettingsVersionConflictV229158(err)) return "conflict";
-  if (writing && isUncertainStorageWrite(err)) return "uncertain";
+  if (writing && settlementHistoryWriteUncertainV229158(err)) return "uncertain";
   return "failed";
 }
 
@@ -1163,10 +1181,13 @@ function treasurerSettlementHistoryRowV229158(item = {}, day = "") {
 }
 
 // 화면 GET 의 정산 이력 읽기(완료 POST 는 잠금 안에서 따로 엄격히 읽는다). 못 읽거나 꼴이 틀리면 { failed } — 이력 칸은 그 사실만 알리고 완료 폼을 숨긴다.
+// V22.9.158 (Codex 재검토 P2-f): 완료 POST 와 같은 엄격한 읽기(readSettlementHistoryV229158 — 응답이 줄 배열이 아니거나 줄의 꼴이 틀리면 던진다)를 쓴다. 예전
+// 읽기(getSettingValueStrict)는 HTTP 200 의 깨진 본문을 ‘줄 없음’ 으로 보아, 이력이 있는 가계부에 ‘아직 없어요’ 와 완료 폼을 함께 보였다(‘결과를 확인하지
+// 못했어요 — 이력을 먼저 확인’ 을 따라온 사람이 반영 여부를 잘못 볼 수 있었다). 호출 수는 같다(읽기 1).
 async function treasurerHistoryReadV229158(env, hid) {
   try {
-    const value = await getSettingValueStrict(env, settlementHistoryKey(hid));
-    return { list: parseJsonArraySettingStrict(value, "settlement_history_json_invalid").filter((item) => item && typeof item === "object") };
+    const read = await readSettlementHistoryV229158(env, settlementHistoryKey(hid));
+    return { list: parseJsonArraySettingStrict(read.value, "settlement_history_json_invalid").filter((item) => item && typeof item === "object") };
   } catch (_) {
     return { failed: true };
   }
@@ -1306,12 +1327,14 @@ function treasurerHistoryCardV229158(view = {}) {
   return `${head}${table(items.slice(0, TREASURER_HISTORY_SHOWN_V229158))}${olderHtml}<p class="tsMuted">${escapeHtml(M.history_hint)}</p></section>`;
 }
 
-// V22.9.158 (Codex 처음 검토 P2-5): 중복으로 돌아온 화면에서 이미 있는 그 정산을 알아보게 한다 — 같은 지문의 완료 상태 총무 항목(엄격한 판정)의 기간·이름
-// (지금 정산 이력 표의 대상 칸과 같은 글 — 행사면 ‘이름 · 기간’)·완료일과, 그 항목이 이력 칸의 접힌 칸(최근 10건 뒤)에 있는지.
-function treasurerDuplicateOfV229158(list = [], digest = "") {
-  if (!digest) return null;
+// V22.9.158 (Codex 처음 검토 P2-5): 중복으로 돌아온 화면에서 이미 있는 그 정산을 알아보게 한다 — 그 총무 항목(엄격한 판정)의 기간·이름(지금 정산 이력 표의
+// 대상 칸과 같은 글 — 행사면 ‘이름 · 기간’)·완료일과, 그 항목이 이력 칸의 접힌 칸(최근 10건 뒤)에 있는지.
+// V22.9.158 (Codex 재검토 P2-e): 항목은 완료 POST 가 중복으로 찾은 그 id(돌아갈 주소의 dup)로 찾는다. 예전에는 돌아온 화면이 다시 계산한 지문으로 찾아, POST 와
+// GET 사이에 기록이 바뀌면 다른 항목의 완료일을 알렸고 hold=1(계산하지 않는 화면)이면 알리지도 펼치지도 않았다. 찾지 못하면 null(일반 문장만).
+function treasurerDuplicateOfV229158(list = [], entryId = "") {
+  if (!treasurerIdAcceptableV229157(entryId)) return null;
   const items = safeArray(list).filter(treasurerHistoryItemV229158).reverse();
-  const at = items.findIndex((item) => treasurerHistoryStrictV229158(item) && item.status === "completed" && item.rows_digest === digest);
+  const at = items.findIndex((item) => treasurerHistoryStrictV229158(item) && item.id === entryId);
   if (at < 0) return null;
   const item = items[at];
   const target = treasurerHistoryTargetV229158(item) || "-";
@@ -1326,12 +1349,7 @@ async function handleTreasurerSettlementPageV229157(request, env, url) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
   const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
-  // V22.9.158 (Codex 처음 검토 P2-2): 완료 POST 의 잠금 밖 확인(세션·가계부·스위치)에 드는 호출 수를 이 화면의 같은 확인으로 잰다 — 완료 POST 는 사용자 줄
-  // (fetchUserById)을 따로 읽지 않으므로 그 몫은 뺀다.
-  const usedNow = () => Number(env.__AB_DB_BUDGET?.used || 0);
-  const beforeUser = usedNow();
   const user = await fetchUserById(env, userId);
-  const userCalls = usedNow() - beforeUser;
   const access = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
   if (access.restricted) return myAccessStatusResponse({ env, user, household: access.restricted, role: access.restricted.role, month });
   if (!access.selected) return redirectResponse("/my?err=household_required");
@@ -1340,7 +1358,6 @@ async function handleTreasurerSettlementPageV229157(request, env, url) {
   const settlementHref = `/settlement-summary?household_id=${encodeURIComponent(hid)}&month=${encodeURIComponent(month)}`;
   // 스위치부터 본다 — 꺼졌으면 기록·명단을 읽지 않는다.
   if (!(await treasurerEnabledV229157(env, hid))) return redirectResponse(settlementHref);
-  const preLockCalls = usedNow() - userCalls;
   const today = formatDate(nowKstDate());
   const ask = treasurerAskV229157(url.searchParams, { month, today });
   const view = {
@@ -1359,6 +1376,16 @@ async function handleTreasurerSettlementPageV229157(request, env, url) {
   ]);
   // 범위를 읽은 뒤의 안내 화면(범위 오류 포함)에도 이력 칸을 보인다(rangePage 가 부를 때의 view 를 쓴다).
   view.history = historyRead;
+  // V22.9.158 (Codex 처음 검토 P2-5 · 재검토 P2-e): 중복으로 돌아온 화면 — 완료 POST 가 찾은 그 항목(dup = 항목 id)의 이름·완료일을 알림에 붙이고, 접힌 칸에
+  // 있으면 펼친다. 계산 여부와 상관없이(hold=1·범위 안내 화면 포함) 이력만으로 찾는다. 못 찾으면 일반 문장만.
+  const dupIds = url.searchParams.getAll("dup");
+  if (String(url.searchParams.get("msg") || "") === "treasurer_complete_duplicate" && dupIds.length === 1 && !historyRead.failed) {
+    const duplicate = treasurerDuplicateOfV229158(historyRead.list, dupIds[0]);
+    if (duplicate) {
+      view.duplicateText = duplicate.text;
+      view.openOlder = duplicate.older;
+    }
+  }
   if (rowsRead.error) return rangePage({ scope: "range", code: rowsRead.error });
   if (!roster.complete) return rangePage({ scope: "range", code: "roster_incomplete" });
   const members = roster.members;
@@ -1388,7 +1415,10 @@ async function handleTreasurerSettlementPageV229157(request, env, url) {
   const nameOf = (id) => names.get(id) || "구성원";
   const roleOf = new Map(safeArray(members).filter((m) => m?.user_id).map((m) => [String(m.user_id).trim(), String(m.role || "member").toLowerCase()]));
   // V22.9.158 (Codex 처음 검토 P2-2): 이 범위를 완료하는 POST 에 들 DB 호출 수(완료 POST 와 같은 함수) — 몫을 넘으면 폼 대신 까닭 한 줄(금액은 그대로 보인다).
-  const completeCalls = treasurerCompleteCallsV229158({ preLock: preLockCalls, embedded: roster.embedded, memberIds: members.map((m) => m.user_id), unnamedIds: unnamed });
+  // V22.9.158 (Codex 재검토 P2-d): 명단 몫만으로(이 범위의 나간 지출자 이름 조회 없이) 넘으면 기간을 줄여도 풀리지 않는다 — 그 까닭을 따로 알린다.
+  const memberIds = members.map((m) => m.user_id);
+  const rosterCalls = treasurerCompleteCallsV229158({ embedded: roster.embedded, memberIds });
+  const completeCalls = treasurerCompleteCallsV229158({ embedded: roster.embedded, memberIds, unnamedIds: unnamed });
   // V22.9.157 (Codex 재검토 R2-4): 계산 폼(set=1)이 실은 명단 지문(cv)이 지금 명단과 다르면 그 폼의 선택을 다시 쓰지 않는다 — 새 구성원을 기본 포함한 처음
   // 화면과 알림(폼의 cv 는 새 값). 예전에는 이전 선택으로 계산하면서 cv 만 새 값으로 바꿔, 이어 누른 [이 선택을 기본값으로]가 새 구성원을 ‘뺄 사람’ 으로
   // 저장했다. cv 없이 온 계산 주소는 그대로 계산하되 폼의 cv 를 비운다(어느 명단에서 고른 것인지 모르므로 그 폼으로는 기본값을 저장하지 않는다).
@@ -1413,18 +1443,11 @@ async function handleTreasurerSettlementPageV229157(request, env, url) {
     if (!historyRead.failed) {
       const overlap = treasurerOverlapTextV229158(historyRead.list, ask, digest);
       if (overlap) view.notices.push(overlap);
-      // V22.9.158 (Codex 처음 검토 P2-5): 중복으로 돌아온 화면 — 이미 있는 그 정산의 이름·완료일을 알림에 붙이고, 접힌 칸에 있으면 펼친다.
-      if (String(url.searchParams.get("msg") || "") === "treasurer_complete_duplicate") {
-        const duplicate = treasurerDuplicateOfV229158(historyRead.list, digest);
-        if (duplicate) {
-          view.duplicateText = duplicate.text;
-          view.openOlder = duplicate.older;
-        }
-      }
     }
     if (error) completionReason = TREASURER_MESSAGES_V229158.complete_hidden_error;
     else if (!model || !(model.total > 0)) completionReason = TREASURER_MESSAGES_V229158.complete_hidden_empty;
     else if (historyRead.failed) completionReason = TREASURER_MESSAGES_V229158.complete_hidden_history;
+    else if (rosterCalls > treasurerCompleteLimitV229158(env)) completionReason = TREASURER_MESSAGES_V229158.complete_hidden_roster;
     else if (completeCalls > treasurerCompleteLimitV229158(env)) completionReason = TREASURER_MESSAGES_V229158.complete_hidden_budget;
     else completion = { digest, query: treasurerCompletionQueryV229158(hid, ask, { people, rules, basis, calcRows, rosterDigest }) };
   }
@@ -1677,16 +1700,17 @@ async function handleTreasurerCompletePostV229158(request, env) {
   }
   if (confirmed !== "yes") return backTo("err=treasurer_complete_confirm");
   const note = treasurerNoteV229158(noteText);
-  // V22.9.158 (Codex 처음 검토 P2-2): 잠금 밖 확인(세션·가계부·스위치)에 든 호출 수 — 완료 호출 수 셈(treasurerCompleteCallsV229158)의 첫 몫. 화면 GET 도 같은 함수로 센다.
-  const preLockCalls = Number(env.__AB_DB_BUDGET?.used || 0);
   let outcome;
   // 이력 쓰기를 보낸 뒤인지(그 쓰기의 결과를 모를 때만 ‘결과 모름’ — P2-3).
   let writing = false;
   try {
     // V22.9.158 (Codex 처음 검토 P2-1): 잠금을 잡은 작업이 처음부터 이력 쓰기·잠금 풀기 몫을 예약한다(treasurerWithTailReserveV229158).
+    // V22.9.158 (Codex 재검토 P1): 이력 쓰기를 보낸 뒤 결과를 모르면 잠금을 풀지 않고 시한(90초)에 맡긴다(keepLeaseOnError — 그동안 가계부 지우기는 바쁨).
     outcome = await withHouseholdSettingsRmw(env, hid, ({ assertFresh }) => treasurerWithTailReserveV229158(env, async ({ spendWrite }) => {
       // V22.9.158 (Codex 처음 검토 P1-1·P1-2): 이력은 버전 확인으로 읽고(깨진 응답은 던진다) 아래에서 읽은 버전 그대로일 때만 쓴다.
-      const [state, role, historyRead, roster, rowsRead] = await Promise.all([
+      // V22.9.158 (Codex 재검토 P2-a): 다섯 갈래가 모두 끝난 뒤에 첫 실패를 던진다(settleAllInOrderV229158) — 하나가 먼저 실패해도 남은 조회(다시 보내기 포함)가
+      // 끝 몫 예약이 살아 있는 동안 끝나, 작업이 끝난 뒤 날아가는 조회가 잠금 풀기 몫을 쓰지 않는다. 보내는 차례·호출 수는 예전과 같다.
+      const [state, role, historyRead, roster, rowsRead] = await settleAllInOrderV229158([
         treasurerStateV229157(env, hid, { strict: true }),
         getHouseholdMemberRoleStrict(env, userId, hid),
         readSettlementHistoryV229158(env, settlementHistoryKey(hid)),
@@ -1709,7 +1733,7 @@ async function handleTreasurerCompletePostV229158(request, env) {
       // 이미 예약됨 — P2-1)도 본다. 넘으면 ‘확인하지 못함’. 그 뒤 조회 재시도 같은 뜻밖의 호출은 예약 덕에 보내기 전에 막혀 잠금은 그대로 풀린다.
       const named = memberNameMap(members);
       const unnamed = [...new Set(expenseRows.map((row) => String(row?.user_id || "").trim()).filter((id) => id && !named[id]))];
-      const calls = treasurerCompleteCallsV229158({ preLock: preLockCalls, embedded: roster.embedded, memberIds: members.map((m) => m.user_id), unnamedIds: unnamed });
+      const calls = treasurerCompleteCallsV229158({ embedded: roster.embedded, memberIds: members.map((m) => m.user_id), unnamedIds: unnamed });
       if (calls > treasurerCompleteLimitV229158(env) || treasurerLookupCallsV229158(unnamed) > treasurerBudgetLeftV229157(env)) return { refused: "unavailable" };
       const former = await treasurerFormerNamesV229157(env, expenseRows, members);
       const names = householdPersonLabels(members, former, order);
@@ -1723,7 +1747,9 @@ async function handleTreasurerCompletePostV229158(request, env) {
       const digest = await treasurerPreviewDigestV229158({ ask, order, roleOf, people, rules, basis, calcRows, expenseRows });
       if (digest !== previewDigest) return { refused: "changed" };
       if (model.error || !(model.total > 0)) return { refused: "invalid" };
-      if (history.some((item) => treasurerHistoryStrictV229158(item) && item.status === "completed" && item.rows_digest === digest)) return { duplicate: true };
+      // V22.9.158 (Codex 재검토 P2-e): 찾은 항목(가장 최근 것)의 id 를 돌아갈 주소에 싣는다 — 돌아온 화면이 그 항목을 알리고 펼친다.
+      const same = [...history].reverse().find((item) => treasurerHistoryStrictV229158(item) && item.status === "completed" && item.rows_digest === digest);
+      if (same) return { duplicate: true, id: same.id };
       const entry = treasurerHistoryEntryV229158({ ask, model, order, people, rules, calcRows, expenseRows, nameOf, digest, note, userId });
       // V22.9.158 (Codex 처음 검토 P2-4): 취소 칸이 붙을 자리를 남긴 상한 — 취소한 뒤에도 32 KB 안이다.
       if (treasurerByteLengthV229157(JSON.stringify(entry)) > TREASURER_HISTORY_MAX_BYTES_V229158 - TREASURER_CANCEL_ROOM_V229158) return { refused: "too_large" };
@@ -1732,14 +1758,14 @@ async function handleTreasurerCompletePostV229158(request, env) {
       writing = true;
       await writeSettlementHistoryV229158(env, settlementHistoryKey(hid), historyRead, settlementHistoryForSave([...history, entry]));
       return { saved: true };
-    }));
+    }), { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
   } catch (err) {
     rememberOpsEvent({ kind: "treasurer_complete_failed", severity: "warn", path: "/my/settlement/treasurer-complete", method: "POST", detail: safeError(err) });
     // V22.9.158 (Codex 처음 검토 P2-3·P1-2·P2-1): 잠금 바쁨·몫 막힘(확인하지 못함)·겹침·결과 모름·그 밖의 실패를 나눈다.
     return backTo(`err=treasurer_complete_${treasurerFailureCodeV229158(err, { writing, budgetCode: "unavailable" })}`);
   }
   if (outcome?.off) return redirectResponse(settlementHref);
-  if (outcome?.duplicate) return backTo("msg=treasurer_complete_duplicate", "saved");
+  if (outcome?.duplicate) return backTo(`msg=treasurer_complete_duplicate&dup=${encodeURIComponent(outcome.id)}`, "saved");
   if (outcome?.refused) return backTo(`err=treasurer_complete_${outcome.refused}`);
   return backTo("msg=treasurer_complete_saved", "saved");
 }
@@ -1772,10 +1798,10 @@ async function handleTreasurerHistoryPostV229158(request, env) {
   // 이력 쓰기를 보낸 뒤인지(그 쓰기의 결과를 모를 때만 ‘결과 모름’ — P2-3).
   let writing = false;
   try {
-    // V22.9.158 (Codex 처음 검토 P2-1): 완료와 같이 잠금을 잡은 작업이 처음부터 이력 쓰기·잠금 풀기 몫을 예약한다.
+    // V22.9.158 (Codex 처음 검토 P2-1): 완료와 같이 잠금을 잡은 작업이 처음부터 이력 쓰기·잠금 풀기 몫을 예약한다. 결과 모름이면 잠금을 시한에 맡긴다(재검토 P1).
     outcome = await withHouseholdSettingsRmw(env, hid, ({ assertFresh }) => treasurerWithTailReserveV229158(env, async ({ spendWrite }) => {
-      // V22.9.158 (Codex 처음 검토 P1-1·P1-2): 버전 확인 읽기 — 아래 쓰기는 읽은 버전 그대로일 때만.
-      const [state, role, historyRead] = await Promise.all([
+      // V22.9.158 (Codex 처음 검토 P1-1·P1-2): 버전 확인 읽기 — 아래 쓰기는 읽은 버전 그대로일 때만. 세 갈래가 모두 끝난 뒤에 첫 실패를 던진다(재검토 P2-a).
+      const [state, role, historyRead] = await settleAllInOrderV229158([
         treasurerStateV229157(env, hid, { strict: true }),
         getHouseholdMemberRoleStrict(env, userId, hid),
         readSettlementHistoryV229158(env, settlementHistoryKey(hid)),
@@ -1806,7 +1832,7 @@ async function handleTreasurerHistoryPostV229158(request, env) {
       writing = true;
       await writeSettlementHistoryV229158(env, settlementHistoryKey(hid), historyRead, settlementHistoryForSave(next));
       return { done: action };
-    }));
+    }), { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
   } catch (err) {
     rememberOpsEvent({ kind: "treasurer_history_failed", severity: "warn", path: "/my/settlement/treasurer-history", method: "POST", detail: safeError(err) });
     // V22.9.158 (Codex 처음 검토 P2-3·P1-2): 잠금 바쁨·겹침·결과 모름·그 밖의 실패를 나눈다(몫 막힘은 ‘바꾸지 못함’).
