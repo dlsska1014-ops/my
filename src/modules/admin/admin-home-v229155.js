@@ -318,11 +318,22 @@ function adminHouseholdChoiceV229156(searchParams) {
   const ids = [...new Set(values.map((value) => adminLedgerHouseholdParamV229155(value)).filter(Boolean))];
   return { id: ids.length === 1 ? ids[0] : "", many: ids.length > 1 };
 }
+
+// V22.9.156 Codex 재검토(P1): 쓰기 POST(관리 상세의 폼·백업 복구 단계)와 그 확인 화면의 가계부 칸 = 주소의 household_id 와 폼의 household_id 를 모두 모은 것.
+// 판정은 위 adminHouseholdChoiceV229156 과 같다(앞뒤 빈칸 떼기·uuid 소문자·빈 값 빼기·같은 값 하나) — 서로 다른 값이 둘 이상이면 many 이고, 부르는 곳은
+// 대상 가계부·파일을 읽거나 쓰기 전에 거절한다. 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 처리했다. form = 이미 읽은 FormData(없으면 null).
+function adminRequestHouseholdChoiceV229156(request, form = null) {
+  const params = new URLSearchParams();
+  try { for (const value of new URL(String(request?.url || "")).searchParams.getAll("household_id")) params.append("household_id", value); } catch (_) { /* 주소를 못 읽으면 폼만 본다 */ }
+  if (form && typeof form.getAll === "function") for (const value of form.getAll("household_id")) params.append("household_id", String(value ?? ""));
+  return adminHouseholdChoiceV229156(params);
+}
 // @build:exports-start
 export {
   ADMIN_LEDGER_STYLE_V229155, adminChooserHrefV229155, adminChooserLabelV229155,
   adminChooserTargetV229155, adminHouseholdChoiceV229156, adminLedgerFixedHouseholdV229155,
   adminLedgerHouseholdParamV229155, adminLedgerTabHrefV229155, adminLedgerTabV229155,
-  renderAdminLedgerChooserV229155, renderAdminLedgerLandingV229155,
+  adminRequestHouseholdChoiceV229156, renderAdminLedgerChooserV229155,
+  renderAdminLedgerLandingV229155,
 };
 // @build:exports-end

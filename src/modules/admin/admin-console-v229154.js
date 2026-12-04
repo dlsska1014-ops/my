@@ -37,6 +37,7 @@ import { escapeHtml } from "../domain/transactions-core.js";
 import { renderAdminConsoleNavV229154 } from "../web/admin-console-nav-v229154.js";
 import {
   adminChooserHrefV229155, adminChooserLabelV229155, adminChooserTargetV229155,
+  adminHouseholdChoiceV229156, adminRequestHouseholdChoiceV229156,
 } from "./admin-home-v229155.js";
 // @build:imports-end
 // V22.9.154 관리 화면(문의 처리): 운영자가 매일 받는 문의(가계부 삭제·소유자 바꾸기·계정 찾기)를 한 곳에서 처리한다.
@@ -76,6 +77,9 @@ const ADMIN_CONSOLE_ROOM_ID_RE_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-
 const ADMIN_CONSOLE_ROLE_ORDER_V229154 = ["owner", "admin", "member", "viewer", "pending", "blocked"];
 const ADMIN_CONSOLE_KIND_LABELS_V229154 = { room: "단톡방", personal: "1:1 개인", web: "웹" };
 const ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154 = "/admin/households?err=admin_household_not_found";
+// V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 요청 — 여는 것(상세 기록 CSV·회원 번호 넣기 확인·?id= 바로 가기)과 쓰기 폼은 목록으로, 안내만 다르다.
+const ADMIN_CONSOLE_MANY_REDIRECT_V229156 = "/admin/households?err=admin_household_many";
+const ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 = "/admin/households?err=admin_household_many_write";
 
 const ADMIN_CONSOLE_MESSAGES_V229154 = {
   renamed: "가계부 이름을 바꿨어요.",
@@ -133,6 +137,9 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실린 화면·파일 요청(adminHouseholdChoiceV229156 의 many)은 어느 가계부도 읽지 않고
   // 그 화면의 가계부 고르기로 돌려보낸다(V22.9.155 관리 쓰기의 FORM_HOUSEHOLD_MANY_ERROR_V229155 와 같은 말투).
   admin_household_many: "가계부가 둘 이상 실려 열지 않았습니다. 가계부를 하나만 골라 주세요.",
+  // V22.9.156 Codex 재검토(P1): 관리 상세의 쓰기 폼(이름·소유자·역할·내보내기·회원 번호로 넣기·영구 삭제·남은 줄 정리)에 주소·폼을 합쳐 서로 다른 가계부가
+  // 둘 이상 실렸다 — 어느 가계부도 읽거나 바꾸지 않고 목록으로 돌려보낸다(어느 가계부의 상세로 돌아갈지 모른다).
+  admin_household_many_write: "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -1109,7 +1116,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
 
 // 관리자용 기록 CSV — 사용자 백업 CSV(/my/backup.csv?range=all)와 같은 읽기·같은 열이다. 4만 건을 넘거나 읽는 사이 바뀌면 파일을 만들지 않는다.
 async function handleAdminHouseholdCsvV229154(request, env, url) {
-  const rawId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소의 가계부 칸은 모두 모아 본다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 가계부·명단·기록을 읽기 전에
+  // 목록으로 돌려보내 알린다(예전에는 첫 값의 가계부로 전체 기간 CSV 를 만들었다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawId = householdChoice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawId)) return redirectResponse("/admin/households?err=admin_household_not_found");
   let household;
   let members;
@@ -1416,10 +1427,13 @@ function adminConsoleErrorCodeV229154(err) {
   return "admin_action_failed";
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부 칸은 주소와 폼의 household_id 를 모두 모아 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다 — 서로 다른 값이
+// 둘 이상이면 many(valid 아님 — 부르는 곳이 가계부를 읽기 전에 목록으로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 를, 주소 B·폼 A 는 A 를 바꿨다.
 async function adminConsoleFormV229154(request) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
-  return { form, householdId, valid: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  const householdId = choice.id;
+  return { form, householdId, many: choice.many, valid: !choice.many && ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
 }
 
 function adminConsoleBackV229154(householdId, query = "") {
@@ -1445,8 +1459,8 @@ async function adminConsoleMutationTargetV229154(env, rawId = "") {
 
 // 이름 바꾸기: 삭제와 같은 가계부 잠금 안에서 바꾸고 기록한다(Codex 처음 검토 P1 — 삭제가 이름을 확인한 뒤 지우기 전에 이름이 바뀌는 틈을 막는다).
 async function handleAdminHouseholdRenameV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -1471,8 +1485,8 @@ async function handleAdminHouseholdRenameV229154(request, env) {
 }
 
 async function handleAdminHouseholdOwnerV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -1502,7 +1516,10 @@ async function handleAdminHouseholdOwnerV229154(request, env) {
 // 회원 번호로 사람 넣기 1단계(GET): 번호로 찾은 사람(이름·가입일·로그인 수단·이 가계부의 지금 역할)을 보여 주고 확인을 받는다.
 // 번호는 40비트라 다른 두 사람이 같은 번호일 수 있다 — 맞는 사람이 둘 이상이면 넣지 않는다(Codex 처음 검토 P1). 훑기가 실패했으면 겹치는지 몰라 넣지 않는다.
 async function handleAdminHouseholdAddConfirmV229154(request, env, url) {
-  const rawHid = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소에 서로 다른 가계부가 둘 이상이면 가계부·사람을 읽기 전에 목록으로(예전에는 첫 값의 가계부로 확인 화면을 그렸다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawHid = householdChoice.id;
   const role = String(url.searchParams.get("role") || "member").trim();
   const code = normalizeMemberCodeV229121(String(url.searchParams.get("member_code") || ""));
   let household;
@@ -1647,8 +1664,8 @@ async function adminConsoleUndoAddV229154(env, householdId, userId, prior) {
 
 // 회원 번호로 사람 넣기 2단계(POST): 확인 화면이 실어 보낸 사용자 id 의 회원 번호를 서버가 다시 계산해 맞을 때만 넣는다(확인 뒤 다른 사람 id 로 바꾼 요청을 막는다).
 async function handleAdminHouseholdAddMemberV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const role = String(form.get("role") || "member").trim();
   const rawCode = String(form.get("member_code") || "").trim().slice(0, 40);
   const userId = adminConsoleUuidLowerV229154(String(form.get("user_id") || "").trim());
@@ -1703,7 +1720,10 @@ async function handleAdminHouseholdAddMemberV229154(request, env) {
 // 처리 기록을 쓴다(예전에는 복귀 주소의 글자로 성공을 짐작했다). 소유자 역할은 여기서 바꾸지 않는다(‘소유자 바꾸기’ 로).
 async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
   const peek = await request.clone().formData();
-  const rawHid = String(peek.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소·폼의 가계부 칸을 모두 본다 — 서로 다른 값이 둘 이상이면 넘기지 않고 목록으로(예전에는 폼의 첫 값만 넘겼다).
+  const choice = adminRequestHouseholdChoiceV229156(request, peek);
+  if (choice.many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
+  const rawHid = choice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawHid)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, rawHid);
   if (target.response) return target.response;
@@ -1738,8 +1758,8 @@ async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
 // 확인한 이름은 지우기 직전(가계부 잠금 안)에 다시 대 본다 — 그 사이 이름이 바뀌었으면 지우지 않는다(Codex 처음 검토 P1, purgeHouseholdData 의 expectedName).
 // 예전 관리자 화면(/admin/household/delete)의 ‘삭제’ 입력은 그 화면에서만 계속 받는다(즐겨찾기·옛 화면 호환).
 async function handleAdminHouseholdDeleteV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const typed = String(form.get("confirm_name") || "").trim();
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
@@ -1780,7 +1800,8 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
 // 아무것도 지우지 않는다. V22.9.154 재검토 #6·#8: 처리 기록 줄만이 아니라 삭제 뒤 정리의 모든 단계(cleanupDeletedHouseholdLeftoversV229154 — 처리 기록·화면 기억·
 // 카카오톡 본인 확인·권한·카드 목표·채팅방 연결 표시·1:1 선택)를 같은 조건으로 다시 한다. 다 지우면 목록으로, 남으면 그 id 의 주소로 돌아가 다시 알린다.
 async function handleAdminHouseholdClearLogsV229154(request, env) {
-  const { householdId } = await adminConsoleFormV229154(request);
+  const { householdId, many } = await adminConsoleFormV229154(request);
+  if (many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
   const id = adminConsoleUuidLowerV229154(householdId);
   if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   let outcome;
@@ -1805,6 +1826,15 @@ function adminConsoleTrimPathV229154(pathname = "") {
   return raw.slice(0, end);
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부를 여는 GET 주소에 서로 다른 가계부가 둘 이상 실렸는지 — 목록(/admin/households)은 ?id= 와 ?household_id= 를 함께,
+// 상세 기록 CSV·회원 번호 넣기 확인은 ?household_id= 를 공용 판정(adminHouseholdChoiceV229156)으로 본다. 다른 주소는 false.
+function adminConsoleHouseholdManyV229156(url, path = "") {
+  if (path !== "/admin/households" && path !== "/admin/households/backup.csv" && path !== "/admin/households/add-member") return false;
+  const params = new URLSearchParams();
+  for (const key of path === "/admin/households" ? ["id", "household_id"] : ["household_id"]) for (const value of url.searchParams.getAll(key)) params.append("household_id", value);
+  return adminHouseholdChoiceV229156(params).many;
+}
+
 // 로그인으로 돌려보낼 때의 복귀 주소(Codex 재검토 P1 #9): 원문 주소를 고쳐 쓰지 않고 경로마다 허용한 칸 이름과 값 꼴로 새로 만든다 — 그 밖의 칸
 // (botUserKey 처럼 이름 자체가 민감한 칸 포함)은 값이 평범해도 남기지 않는다(예전에는 칸의 값만 보고 주소 꼴이 아니면 남겼다). 찾기 글에 붙여 넣은
 // 주소는 허용한 식별자만, 목록 이름 칸의 주소는 빼고, id 칸은 uuid(사용자 쪽은 회원 번호도) 꼴만 남긴다. 모르는 하위 경로는 그 목록으로.
@@ -1815,6 +1845,7 @@ function adminConsoleLoginReturnUrlV229154(url) {
   const put = (key, value) => { if (value) out.set(key, value); };
   const code = (key) => { const value = read(key); if (/^[a-z0-9_]{1,60}$/.test(value)) put(key, value); };
   const notices = () => { code("msg"); code("err"); if (read("log") === "missed") put("log", "missed"); };
+  const householdMany = adminConsoleHouseholdManyV229156(url, path);
   const page = () => { const value = read("page"); if (/^[1-9][0-9]{0,8}$/.test(value)) put("page", value); };
   let target = path;
   if (path === "/admin/find") {
@@ -1829,6 +1860,11 @@ function adminConsoleLoginReturnUrlV229154(url) {
     code("err");
     // V22.9.155: 가계부 고르기에서 온 찾기의 탭(허용 목록만).
     put("for", adminChooserTargetV229155(read("for")));
+  } else if (householdMany) {
+    // V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 주소(목록의 ?id=·?household_id=, 상세 기록 CSV, 회원 번호 넣기 확인)는 첫 값을 남기지 않고 목록과
+    // 그 안내로 돌아간다 — 로그인 뒤에도 그 요청을 첫 값의 가계부로 열지 않는다.
+    target = "/admin/households";
+    put("err", "admin_household_many");
   } else if (path === "/admin/households") {
     put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
     const name = read("name");
@@ -1907,6 +1943,8 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (isGet) {
     if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
     if (path === "/admin/households") {
+      // V22.9.156 Codex 재검토(P1): ?id=·?household_id= 에 서로 다른 가계부가 둘 이상이면 어느 상세로도 가지 않고 목록과 안내로(예전에는 첫 값의 상세로).
+      if (adminConsoleHouseholdManyV229156(url, path)) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
       const direct = String(url.searchParams.get("id") || url.searchParams.get("household_id") || "").trim();
       if (direct) return adminConsoleDirectRedirectV229154(direct, "/admin/households/");
       return handleAdminHouseholdListV229154(request, env, url);

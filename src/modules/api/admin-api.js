@@ -1,8 +1,8 @@
 // @build:imports-start
-import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
+import { adminApiBearerMatchesV229156, rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { appName } from "../public/site-config.js";
-import { safeError } from "../runtime/leases.js";
-import { constantTimeTextEqual, jsonResponse } from "../runtime/http.js";
+import { supabaseErrorBodyV229156 } from "../runtime/leases.js";
+import { jsonResponse } from "../runtime/http.js";
 import { verifyAdminSession } from "../auth/crypto-admin-session.js";
 import {
   MAX_TRANSACTION_AMOUNT, fetchTransactionRowById, fetchTransactionRowsByIds,
@@ -45,6 +45,9 @@ const ADMIN_API_HOUSEHOLD_LIMIT_V229156 = 30;
 const ADMIN_API_HOUSEHOLD_REQUIRED_V229156 = "가계부를 하나 고른 뒤 다시 요청해 주세요(household_id). 모든 가계부를 합쳐 읽거나 고치지 않아요.";
 const ADMIN_API_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 요청에 가계부(household_id)를 하나만 실어 주세요.";
 const ADMIN_API_SCOPE_MISMATCH_V229156 = "고른 가계부에서 찾지 못한 기록이 있어 아무것도 바꾸지 않았습니다. 기록 목록을 새로 읽은 뒤 다시 골라 주세요.";
+// Codex 재검토(P1): 가계부 칸이 본문 안쪽(객체·배열 속)에 있는 요청, 본문을 실은 기록 하나 삭제 — 둘 다 아무것도 읽거나 바꾸지 않고 400.
+const ADMIN_API_HOUSEHOLD_NESTED_V229156 = "가계부(household_id)는 주소나 본문 맨 바깥에만 적어 주세요. 본문 안쪽(객체·배열 속)에 적힌 요청이라 아무것도 바꾸지 않았습니다.";
+const ADMIN_API_DELETE_BODY_V229156 = "기록 삭제 요청에는 본문을 싣지 않아요. 가계부는 주소의 household_id 로 적어 주세요. 아무것도 지우지 않았습니다.";
 
 // 요청의 가계부 칸(주소 + 본문). 본문의 household_id 가 글자가 아니면(숫자·배열·객체) 가계부가 없는 요청으로 본다(invalid).
 // Codex 처음 검토(P2): 값마다 관리 화면과 같은 다듬기(adminLedgerHouseholdParamV229155 — 앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거친다. 예전에는 같은
@@ -85,8 +88,12 @@ function adminApiBatchIdsV229156(raw) {
 
 // Codex 처음 검토(P2): 사전 조회 뒤 대상이 사라지거나 다른 가계부로 판정되면 DB 함수가 bulk_household_scope_mismatch·transaction_not_found 로 멈춘다
 // (변경 없음). 예전에는 그 오류가 500 으로 나갔다 — 사전 검사와 같은 답(409 household_scope_mismatch, 같은 안내)으로 바꾼다.
-function adminApiScopeDbErrorV229156(err) {
-  return /\b(?:bulk_household_scope_mismatch|transaction_not_found)\b/.test(safeError(err));
+// Codex 재검토(P2): 그 예외는 PostgREST 오류 본문의 SQLSTATE(P0001 — raise exception)와 message 의 정확한 값으로만 가른다(supabaseErrorBodyV229156 —
+// details·hint 는 보지 않는다). 예전에는 오류 글 전체에서 이름을 찾아, 카카오 기록의 같은 글 중복(23505)처럼 details 에 기록 원문이 실리는 다른 오류가
+// 그 글자를 담으면 409·404 로 바뀌었다. names = 이 길에서 범위 오류로 볼 이름(일괄 = 둘, 기록 하나 = transaction_not_found).
+function adminApiDbRaisedV229156(err, names = []) {
+  const parsed = supabaseErrorBodyV229156(err);
+  return Boolean(parsed && parsed.code === "P0001" && names.includes(parsed.message));
 }
 function adminApiScopeMismatchResponseV229156() {
   return jsonResponse({ ok: false, error: "household_scope_mismatch", reason: "household_scope_mismatch", message: ADMIN_API_SCOPE_MISMATCH_V229156 }, 409);
@@ -94,11 +101,18 @@ function adminApiScopeMismatchResponseV229156() {
 
 // Codex 처음 검토(P1): JSON.parse 는 같은 이름의 앞 칸을 버린다 — 본문에 household_id 가 두 번 적히면(서로 다른 값이어도) 마지막 값만 남아 가계부
 // 확인을 지났다. 원문을 한 번 훑어 실제 칸 이름(따옴표 글자 뒤에 ‘:’ 가 오는 것 — \u005f 처럼 백슬래시로 적은 글자는 풀어서 본다. 값 안의 글자는 칸 이름이 아니다)
-// 으로 name 이 몇 번 나오는지 센다(어느 깊이든). JSON.parse 를 지난 원문만 받는다. 원문 길이에 비례한다.
-function adminApiJsonKeyCountV229156(text = "", name = "") {
-  let count = 0;
+// 으로 name 이 몇 번 나오는지 센다. JSON.parse 를 지난 원문만 받는다. 원문 길이에 비례한다.
+// Codex 재검토(P1): 본문 맨 바깥(top — 깊이 1)과 안쪽 객체·배열 속(nested)을 따로 센다. 가계부 범위는 맨 바깥 칸만 읽으므로, 예전처럼 모두 합쳐 세면
+// 안쪽에 하나만 적힌 household_id 는 개수 검사를 지나 범위 판정에서 사라졌다(readAdminApiJson 이 안쪽 칸을 거절한다). 글자 밖의 { [ 는 깊이를 올리고 } ] 는 내린다.
+function adminApiJsonKeyPlacesV229156(text = "", name = "") {
+  let top = 0;
+  let nested = 0;
+  let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) !== 34) continue;
+    const code = text.charCodeAt(i);
+    if (code === 123 || code === 91) { depth += 1; continue; }
+    if (code === 125 || code === 93) { depth -= 1; continue; }
+    if (code !== 34) continue;
     let j = i + 1;
     let escaped = false;
     while (j < text.length && text.charCodeAt(j) !== 34) {
@@ -108,11 +122,14 @@ function adminApiJsonKeyCountV229156(text = "", name = "") {
     while (k < text.length && /\s/.test(text[k])) k += 1;
     if (text.charCodeAt(k) === 58) {
       const token = text.slice(i, j + 1);
-      if ((escaped ? JSON.parse(token) : token.slice(1, -1)) === name) count += 1;
+      if ((escaped ? JSON.parse(token) : token.slice(1, -1)) === name) {
+        if (depth === 1) top += 1;
+        else nested += 1;
+      }
     }
     i = j;
   }
-  return count;
+  return { top, nested };
 }
 
 // 가계부 칸이 하나가 아니면 그 답(400), 하나면 null. extra = 답에 함께 실을 칸(bootstrap 의 가계부 목록).
@@ -131,11 +148,14 @@ async function handleApi(request, env, url) {
   const path = url.pathname;
 
   if (path === "/api/bootstrap" && method === "GET") {
+    // Codex 재검토(P2): 가계부 칸부터 본다 — 서로 다른 가계부가 둘 이상이면 가계부 목록도 읽지 않고 400 household_many(예전에는 목록을 먼저 읽어 그 400 에도
+    // 실었다). 고르기 목록은 가계부를 적지 않은 400 과 가계부를 고른 답에만 싣는다.
+    const choice = adminApiHouseholdChoiceV229156(url);
+    if (choice.many) return adminApiHouseholdErrorV229156(choice);
     // Codex 처음 검토(P2): 고르기 목록은 id·이름·만든 시각만 — 예전에는 초대코드까지 읽어 실었다(가계부 없는 400 에도). 초대코드는 가계부 상세에서 본다.
     const read = safeArrayV229156(await supabase(env, `/rest/v1/households?select=id,name,created_at&order=created_at.desc,id.desc&limit=${ADMIN_API_HOUSEHOLD_LIMIT_V229156 + 1}`, { method: "GET" }));
     const households = read.slice(0, ADMIN_API_HOUSEHOLD_LIMIT_V229156).map((row) => ({ id: row?.id, name: row?.name, created_at: row?.created_at }));
     const listing = { households, households_limit: ADMIN_API_HOUSEHOLD_LIMIT_V229156, households_more: read.length > ADMIN_API_HOUSEHOLD_LIMIT_V229156 };
-    const choice = adminApiHouseholdChoiceV229156(url);
     const scopeError = adminApiHouseholdErrorV229156(choice, listing);
     if (scopeError) return scopeError;
     const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -203,7 +223,7 @@ async function handleApi(request, env, url) {
     try {
       outcome = await bulkUpdateSkippingRefundLocks(env, ids, choice.id, patch, { actorKind: "admin_api_bulk" });
     } catch (err) {
-      if (adminApiScopeDbErrorV229156(err)) return adminApiScopeMismatchResponseV229156();
+      if (adminApiDbRaisedV229156(err, ["bulk_household_scope_mismatch", "transaction_not_found"])) return adminApiScopeMismatchResponseV229156();
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "batch"); if (same) return same; throw err; }
       return jsonResponse({ ok: false, error: "refund_link_locked", reason, message: "환불과 연결된 기록이 있어 아무것도 바꾸지 않았습니다. 연결은 정산 화면의 ‘환불·환급’에서 먼저 풀어 주세요.", ...(err.refundLinkSkipped ? { skipped: err.refundLinkSkipped } : {}) }, 409);
@@ -240,7 +260,7 @@ async function handleApi(request, env, url) {
     try {
       updated = await updateTransaction(env, txId, body, { householdId: target.household_id, actorKind: "admin_api" });
     } catch (err) {
-      if (/\btransaction_not_found\b/.test(safeError(err))) return missingResponse(scope);
+      if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);
       // V22.9.80 T-12: 환불 연결 보호 트리거가 막은 수정은 일반 오류(500)가 아니라 이유와 함께 409 로 답한다.
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "single"); if (same) return same; throw err; }
@@ -250,6 +270,12 @@ async function handleApi(request, env, url) {
   }
 
   if (txMatch && method === "DELETE") {
+    // Codex 재검토(P1): 기록 하나 삭제는 본문을 받지 않는다 — 비어 있지 않은 본문(빈칸뿐인 본문은 빈 것으로 본다)이면 기록을 읽기 전에 400
+    // delete_body_not_allowed(쓰기 0), 본문을 읽지 못해도 같다. 예전에는 본문을 읽지 않아 본문에 다른 가계부를 적어도 그 범위를 보지 않고 지웠다.
+    // 가계부 범위는 주소의 household_id 로만 준다(본문 없는 삭제는 예전 그대로).
+    let deleteBody = "";
+    try { deleteBody = await request.text(); } catch (_) { deleteBody = null; }
+    if (deleteBody === null || deleteBody.trim()) return jsonResponse({ ok: false, error: "delete_body_not_allowed", reason: "delete_body_not_allowed", message: ADMIN_API_DELETE_BODY_V229156 }, 400);
     const scope = adminApiHouseholdChoiceV229156(url);
     if (scope.many) return adminApiHouseholdErrorV229156(scope);
     const target = await fetchTransactionRowById(env, txId);
@@ -257,7 +283,7 @@ async function handleApi(request, env, url) {
     try {
       await deleteTransactionWithAudit(env, txId, target.household_id, { actorKind: "admin_api" });
     } catch (err) {
-      if (/\btransaction_not_found\b/.test(safeError(err))) return missingResponse(scope);
+      if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);
       throw err;
     }
     return jsonResponse({ ok: true });
@@ -325,8 +351,14 @@ async function readAdminApiJson(request) {
     return { ok: false, response: jsonResponse({ ok: false, error: "invalid_json", reason: "invalid_json", message: "올바른 JSON 객체를 보내 주세요." }, 400) };
   }
   // V22.9.156 Codex 처음 검토(P1): 가계부 칸(household_id)이 본문에 두 번 이상 적혔으면 어느 값으로도 처리하지 않는다(400 household_many, 쓰기 0).
-  if (adminApiJsonKeyCountV229156(text, "household_id") > 1) {
+  // Codex 재검토(P1): 가계부 칸은 본문 맨 바깥에서만 받는다 — 안쪽 객체·배열 속에 하나라도 있으면 기록을 읽기 전에 400 household_nested(쓰기 0).
+  // 예전에는 안쪽에 하나만 있으면 개수 검사를 지나고 범위 판정(맨 바깥만 읽음)에서 그 값이 사라져, 주소의 가계부로 그대로 고쳤다.
+  const places = adminApiJsonKeyPlacesV229156(text, "household_id");
+  if (places.top + places.nested > 1) {
     return { ok: false, response: jsonResponse({ ok: false, error: "household_many", reason: "household_many", message: ADMIN_API_HOUSEHOLD_MANY_V229156 }, 400) };
+  }
+  if (places.nested) {
+    return { ok: false, response: jsonResponse({ ok: false, error: "household_nested", reason: "household_nested", message: ADMIN_API_HOUSEHOLD_NESTED_V229156 }, 400) };
   }
   return { ok: true, body };
 }
@@ -353,11 +385,10 @@ function safeArrayV229156(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// V22.9.156 Codex 재검토(P2): 관리자 API 토큰 판정은 쿠키 동반 쓰기의 같은 출처 예외와 같은 함수다(runtime/ops-telemetry.js 의 adminApiBearerMatchesV229156 —
+// 설정 값의 앞뒤 빈칸을 떼고 본다. 판정은 예전 이 함수와 같다).
 function isAdmin(request, env) {
-  const expected = String(env.ADMIN_API_TOKEN || "").trim();
-  if (!expected) return false;
-  const auth = request.headers.get("authorization") || "";
-  return constantTimeTextEqual(auth, `Bearer ${expected}`);
+  return adminApiBearerMatchesV229156(request, env);
 }
 
 async function readJson(request) {

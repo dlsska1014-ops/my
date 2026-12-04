@@ -1916,9 +1916,17 @@ function adminStrictOriginRequiredV229154(request, url, env = {}) {
   let cookie = "";
   try { cookie = String(getCookie(request, "ab_admin") || ""); } catch (_) { cookie = ""; }
   if (!cookie) return false;
-  const token = String(env?.ADMIN_API_TOKEN || "");
-  if (token && constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${token}`)) return false;
+  if (adminApiBearerMatchesV229156(request, env)) return false;
   return true;
+}
+
+// V22.9.156 Codex 재검토(P2): 관리자 API 토큰(Authorization: Bearer) 판정 하나 — 관리자 JSON API 의 인증(api/admin-api.js 의 isAdmin)과 위 쿠키 동반 쓰기의
+// 같은 출처 예외가 같은 판정을 쓴다. 설정 값은 앞뒤 빈칸을 떼고 본다(예전에는 인증만 떼어, 설정에 빈칸이 붙어 있으면 같은 토큰이 쿠키와 함께 올 때만 403
+// 이었다). 설정이 비어 있으면 어떤 머리도 맞지 않는다.
+function adminApiBearerMatchesV229156(request, env = {}) {
+  const expected = String(env?.ADMIN_API_TOKEN || "").trim();
+  if (!expected) return false;
+  return constantTimeTextEqual(String(request?.headers?.get("authorization") || ""), `Bearer ${expected}`);
 }
 
 function csrfRejectedResponse(url, request = null) {
@@ -15659,6 +15667,18 @@ function isUniqueConstraintError(err) {
   return /(?:Supabase\s+409|\b23505\b|duplicate key|unique constraint)/i.test(safeError(err));
 }
 
+// V22.9.156 Codex 재검토(P2): 저장소 호출(data/supabase-client.js 의 supabase())이 던진 ‘Supabase <상태>: <본문>’ 오류에서 PostgREST 본문의 code
+// (SQLSTATE — DB 함수의 raise exception 은 P0001, uuid 칸의 형 변환 오류는 22P02)와 message 만 꺼낸다. details·hint 는 돌려주지 않는다(기록 원문이 들어갈
+// 수 있다 — 오류를 이름으로 가르는 곳이 그 글자에 속지 않게). 그 꼴이 아니거나 본문이 JSON 객체가 아니면(500자에서 잘린 본문 포함) null.
+function supabaseErrorBodyV229156(err) {
+  const match = /^Supabase (\d{3}): ([\s\S]*)$/.exec(String(err?.message || ""));
+  if (!match) return null;
+  let body = null;
+  try { body = JSON.parse(match[2]); } catch (_) { return null; }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  return { status: Number(match[1]), code: typeof body.code === "string" ? body.code : "", message: typeof body.message === "string" ? body.message : "" };
+}
+
 function isOperationLockRpcUnavailable(err) {
   return /(?:Supabase\s+404|\bPGRST202\b|\b42883\b|schema cache|function\s+.*accountbook_(?:claim|release)_operation.*does not exist|could not find.*accountbook_(?:claim|release)_operation)/i.test(safeError(err));
 }
@@ -23619,10 +23639,14 @@ async function handleBackupComparePage(request, env, url) {
 
 async function handleBackupComparePost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCompareHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCompareHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -23637,7 +23661,7 @@ async function handleBackupComparePost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -23652,6 +23676,17 @@ async function handleBackupComparePost(request, env) {
     rememberOpsEvent({ kind: "backup_compare_failed", severity: "warn", path: "/backup/compare", method: "POST", detail: safeError(err) });
     return htmlResponse(renderBackupCompareHtml({ households, error: "백업 비교를 완료하지 못했습니다. 파일 구조와 선택한 가계부를 확인해 주세요." }), 400);
   }
+}
+// V22.9.156 Codex 재검토(P1): 백업 복구 단계(비교·후보 고르기·최종 확인·적용 — POST)의 폼을 먼저 읽고 가계부 칸(주소의 household_id + 폼의 household_id 모두)을
+// 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다. 서로 다른 값이 둘 이상이면 many — 부르는 곳은 가계부 목록·백업(계획) 파일·DB 를 읽거나 쓰기 전에
+// 400 으로 멈춘다(그 뒤의 파일 가계부 대조는 예전 그대로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 비교·복구했다(적용 단계는
+// 계획 파일의 가계부가 첫 값과 같으면 저장했다). 폼을 읽지 못하면 error 를 돌려준다(부르는 곳이 예전과 같은 실패 길로 던진다).
+const BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 파일 내용은 보지 않았고 아무 행도 저장하지 않았습니다. 화면을 새로고침한 뒤 가계부를 하나만 골라 주세요.";
+async function backupRestoreFormV229156(request) {
+  let form = null;
+  try { form = await request.formData(); } catch (err) { return { form: null, error: err, householdId: "", many: false, month: currentMonthKst() }; }
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  return { form, error: null, householdId: choice.id, many: choice.many, month: validMonth(form.get("month")) || currentMonthKst() };
 }
 
 function renderImportCandidateRows(rows = []) {
@@ -23700,10 +23735,14 @@ async function handleBackupCandidateSelectPage(request, env, url) {
 
 async function handleBackupCandidateSelectPost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCandidateSelectHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCandidateSelectHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -23717,7 +23756,7 @@ async function handleBackupCandidateSelectPost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -23910,13 +23949,17 @@ async function handleImportFinalCheckPage(request, env, url) {
 async function handleImportFinalCheckPost(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return htmlResponse("복구 모드에서는 가져오기 저장을 시작하지 않습니다. 원본과 기존 미리보기를 보관해 주세요.", 503);
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderImportFinalCheckHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const password = String(form.get("admin_password") || "").trim();
     const month = validMonth(form.get("month")) || currentMonthKst();
-    const householdId = String(form.get("household_id") || "").trim();
+    const householdId = restoreForm.householdId;
     households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     if (!(await checkAdminPassword(env, password))) {
       return htmlResponse(renderImportFinalCheckHtml({ households, month, householdId, error: "관리자 비밀번호 재확인에 실패했습니다." }), 401);
@@ -24001,15 +24044,19 @@ async function handleImportApplyPage(request, env, url) {
 async function handleImportApplyPost(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return htmlResponse("복구 모드에서는 가져오기를 저장하지 않습니다. 원본과 기존 미리보기를 보관해 주세요.", 503);
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderImportApplyHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   let month = currentMonthKst();
   let householdId = "";
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const password = String(form.get("admin_password") || "").trim();
     month = validMonth(form.get("month")) || currentMonthKst();
-    householdId = String(form.get("household_id") || "").trim();
+    householdId = restoreForm.householdId;
     households = await withRequestedAdminHouseholdsV229154(env, households, [householdId], { soft: true });
     const confirmText = String(form.get("confirm_text") || "").trim();
     if (!householdId) {
@@ -68132,8 +68179,13 @@ async function handleKakaoRecentDebug(request, env, url) {
   let household = null;
   let rows;
   try {
+    // Codex 재검토(P2): 운영 가계부 id 칸은 uuid 라 uuid 꼴이 아닌 값은 DB 가 형 변환 오류(22P02)로 거절한다 — 그 오류는 저장소 장애(503·운영 사건)가
+    // 아니라 ‘찾지 못함’ 이다(예전에는 503 과 kakao_recent_read_failed 경고). 글자 id 로 찾는 길(메모리 픽스처·옛 꼴)은 그대로 두고, 다른 읽기 오류는 예전처럼 503.
     const found = /^[A-Za-z0-9_-]{1,160}$/.test(hid)
-      ? await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" })
+      ? await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" }).catch((err) => {
+        if (supabaseErrorBodyV229156(err)?.code === "22P02") return [];
+        throw err;
+      })
       : [];
     if (!Array.isArray(found)) throw new Error("kakao_recent_household_invalid");
     household = found[0] || null;
@@ -69054,6 +69106,9 @@ const ADMIN_API_HOUSEHOLD_LIMIT_V229156 = 30;
 const ADMIN_API_HOUSEHOLD_REQUIRED_V229156 = "가계부를 하나 고른 뒤 다시 요청해 주세요(household_id). 모든 가계부를 합쳐 읽거나 고치지 않아요.";
 const ADMIN_API_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 요청에 가계부(household_id)를 하나만 실어 주세요.";
 const ADMIN_API_SCOPE_MISMATCH_V229156 = "고른 가계부에서 찾지 못한 기록이 있어 아무것도 바꾸지 않았습니다. 기록 목록을 새로 읽은 뒤 다시 골라 주세요.";
+// Codex 재검토(P1): 가계부 칸이 본문 안쪽(객체·배열 속)에 있는 요청, 본문을 실은 기록 하나 삭제 — 둘 다 아무것도 읽거나 바꾸지 않고 400.
+const ADMIN_API_HOUSEHOLD_NESTED_V229156 = "가계부(household_id)는 주소나 본문 맨 바깥에만 적어 주세요. 본문 안쪽(객체·배열 속)에 적힌 요청이라 아무것도 바꾸지 않았습니다.";
+const ADMIN_API_DELETE_BODY_V229156 = "기록 삭제 요청에는 본문을 싣지 않아요. 가계부는 주소의 household_id 로 적어 주세요. 아무것도 지우지 않았습니다.";
 
 // 요청의 가계부 칸(주소 + 본문). 본문의 household_id 가 글자가 아니면(숫자·배열·객체) 가계부가 없는 요청으로 본다(invalid).
 // Codex 처음 검토(P2): 값마다 관리 화면과 같은 다듬기(adminLedgerHouseholdParamV229155 — 앞뒤 빈칸 떼기, uuid 꼴이면 소문자)를 거친다. 예전에는 같은
@@ -69094,8 +69149,12 @@ function adminApiBatchIdsV229156(raw) {
 
 // Codex 처음 검토(P2): 사전 조회 뒤 대상이 사라지거나 다른 가계부로 판정되면 DB 함수가 bulk_household_scope_mismatch·transaction_not_found 로 멈춘다
 // (변경 없음). 예전에는 그 오류가 500 으로 나갔다 — 사전 검사와 같은 답(409 household_scope_mismatch, 같은 안내)으로 바꾼다.
-function adminApiScopeDbErrorV229156(err) {
-  return /\b(?:bulk_household_scope_mismatch|transaction_not_found)\b/.test(safeError(err));
+// Codex 재검토(P2): 그 예외는 PostgREST 오류 본문의 SQLSTATE(P0001 — raise exception)와 message 의 정확한 값으로만 가른다(supabaseErrorBodyV229156 —
+// details·hint 는 보지 않는다). 예전에는 오류 글 전체에서 이름을 찾아, 카카오 기록의 같은 글 중복(23505)처럼 details 에 기록 원문이 실리는 다른 오류가
+// 그 글자를 담으면 409·404 로 바뀌었다. names = 이 길에서 범위 오류로 볼 이름(일괄 = 둘, 기록 하나 = transaction_not_found).
+function adminApiDbRaisedV229156(err, names = []) {
+  const parsed = supabaseErrorBodyV229156(err);
+  return Boolean(parsed && parsed.code === "P0001" && names.includes(parsed.message));
 }
 function adminApiScopeMismatchResponseV229156() {
   return jsonResponse({ ok: false, error: "household_scope_mismatch", reason: "household_scope_mismatch", message: ADMIN_API_SCOPE_MISMATCH_V229156 }, 409);
@@ -69103,11 +69162,18 @@ function adminApiScopeMismatchResponseV229156() {
 
 // Codex 처음 검토(P1): JSON.parse 는 같은 이름의 앞 칸을 버린다 — 본문에 household_id 가 두 번 적히면(서로 다른 값이어도) 마지막 값만 남아 가계부
 // 확인을 지났다. 원문을 한 번 훑어 실제 칸 이름(따옴표 글자 뒤에 ‘:’ 가 오는 것 — \u005f 처럼 백슬래시로 적은 글자는 풀어서 본다. 값 안의 글자는 칸 이름이 아니다)
-// 으로 name 이 몇 번 나오는지 센다(어느 깊이든). JSON.parse 를 지난 원문만 받는다. 원문 길이에 비례한다.
-function adminApiJsonKeyCountV229156(text = "", name = "") {
-  let count = 0;
+// 으로 name 이 몇 번 나오는지 센다. JSON.parse 를 지난 원문만 받는다. 원문 길이에 비례한다.
+// Codex 재검토(P1): 본문 맨 바깥(top — 깊이 1)과 안쪽 객체·배열 속(nested)을 따로 센다. 가계부 범위는 맨 바깥 칸만 읽으므로, 예전처럼 모두 합쳐 세면
+// 안쪽에 하나만 적힌 household_id 는 개수 검사를 지나 범위 판정에서 사라졌다(readAdminApiJson 이 안쪽 칸을 거절한다). 글자 밖의 { [ 는 깊이를 올리고 } ] 는 내린다.
+function adminApiJsonKeyPlacesV229156(text = "", name = "") {
+  let top = 0;
+  let nested = 0;
+  let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) !== 34) continue;
+    const code = text.charCodeAt(i);
+    if (code === 123 || code === 91) { depth += 1; continue; }
+    if (code === 125 || code === 93) { depth -= 1; continue; }
+    if (code !== 34) continue;
     let j = i + 1;
     let escaped = false;
     while (j < text.length && text.charCodeAt(j) !== 34) {
@@ -69117,11 +69183,14 @@ function adminApiJsonKeyCountV229156(text = "", name = "") {
     while (k < text.length && /\s/.test(text[k])) k += 1;
     if (text.charCodeAt(k) === 58) {
       const token = text.slice(i, j + 1);
-      if ((escaped ? JSON.parse(token) : token.slice(1, -1)) === name) count += 1;
+      if ((escaped ? JSON.parse(token) : token.slice(1, -1)) === name) {
+        if (depth === 1) top += 1;
+        else nested += 1;
+      }
     }
     i = j;
   }
-  return count;
+  return { top, nested };
 }
 
 // 가계부 칸이 하나가 아니면 그 답(400), 하나면 null. extra = 답에 함께 실을 칸(bootstrap 의 가계부 목록).
@@ -69140,11 +69209,14 @@ async function handleApi(request, env, url) {
   const path = url.pathname;
 
   if (path === "/api/bootstrap" && method === "GET") {
+    // Codex 재검토(P2): 가계부 칸부터 본다 — 서로 다른 가계부가 둘 이상이면 가계부 목록도 읽지 않고 400 household_many(예전에는 목록을 먼저 읽어 그 400 에도
+    // 실었다). 고르기 목록은 가계부를 적지 않은 400 과 가계부를 고른 답에만 싣는다.
+    const choice = adminApiHouseholdChoiceV229156(url);
+    if (choice.many) return adminApiHouseholdErrorV229156(choice);
     // Codex 처음 검토(P2): 고르기 목록은 id·이름·만든 시각만 — 예전에는 초대코드까지 읽어 실었다(가계부 없는 400 에도). 초대코드는 가계부 상세에서 본다.
     const read = safeArrayV229156(await supabase(env, `/rest/v1/households?select=id,name,created_at&order=created_at.desc,id.desc&limit=${ADMIN_API_HOUSEHOLD_LIMIT_V229156 + 1}`, { method: "GET" }));
     const households = read.slice(0, ADMIN_API_HOUSEHOLD_LIMIT_V229156).map((row) => ({ id: row?.id, name: row?.name, created_at: row?.created_at }));
     const listing = { households, households_limit: ADMIN_API_HOUSEHOLD_LIMIT_V229156, households_more: read.length > ADMIN_API_HOUSEHOLD_LIMIT_V229156 };
-    const choice = adminApiHouseholdChoiceV229156(url);
     const scopeError = adminApiHouseholdErrorV229156(choice, listing);
     if (scopeError) return scopeError;
     const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
@@ -69212,7 +69284,7 @@ async function handleApi(request, env, url) {
     try {
       outcome = await bulkUpdateSkippingRefundLocks(env, ids, choice.id, patch, { actorKind: "admin_api_bulk" });
     } catch (err) {
-      if (adminApiScopeDbErrorV229156(err)) return adminApiScopeMismatchResponseV229156();
+      if (adminApiDbRaisedV229156(err, ["bulk_household_scope_mismatch", "transaction_not_found"])) return adminApiScopeMismatchResponseV229156();
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "batch"); if (same) return same; throw err; }
       return jsonResponse({ ok: false, error: "refund_link_locked", reason, message: "환불과 연결된 기록이 있어 아무것도 바꾸지 않았습니다. 연결은 정산 화면의 ‘환불·환급’에서 먼저 풀어 주세요.", ...(err.refundLinkSkipped ? { skipped: err.refundLinkSkipped } : {}) }, 409);
@@ -69249,7 +69321,7 @@ async function handleApi(request, env, url) {
     try {
       updated = await updateTransaction(env, txId, body, { householdId: target.household_id, actorKind: "admin_api" });
     } catch (err) {
-      if (/\btransaction_not_found\b/.test(safeError(err))) return missingResponse(scope);
+      if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);
       // V22.9.80 T-12: 환불 연결 보호 트리거가 막은 수정은 일반 오류(500)가 아니라 이유와 함께 409 로 답한다.
       const reason = refundLinkLockedReason(err);
       if (!reason) { const same = adminApiSameKakaoTextV229119(err, "single"); if (same) return same; throw err; }
@@ -69259,6 +69331,12 @@ async function handleApi(request, env, url) {
   }
 
   if (txMatch && method === "DELETE") {
+    // Codex 재검토(P1): 기록 하나 삭제는 본문을 받지 않는다 — 비어 있지 않은 본문(빈칸뿐인 본문은 빈 것으로 본다)이면 기록을 읽기 전에 400
+    // delete_body_not_allowed(쓰기 0), 본문을 읽지 못해도 같다. 예전에는 본문을 읽지 않아 본문에 다른 가계부를 적어도 그 범위를 보지 않고 지웠다.
+    // 가계부 범위는 주소의 household_id 로만 준다(본문 없는 삭제는 예전 그대로).
+    let deleteBody = "";
+    try { deleteBody = await request.text(); } catch (_) { deleteBody = null; }
+    if (deleteBody === null || deleteBody.trim()) return jsonResponse({ ok: false, error: "delete_body_not_allowed", reason: "delete_body_not_allowed", message: ADMIN_API_DELETE_BODY_V229156 }, 400);
     const scope = adminApiHouseholdChoiceV229156(url);
     if (scope.many) return adminApiHouseholdErrorV229156(scope);
     const target = await fetchTransactionRowById(env, txId);
@@ -69266,7 +69344,7 @@ async function handleApi(request, env, url) {
     try {
       await deleteTransactionWithAudit(env, txId, target.household_id, { actorKind: "admin_api" });
     } catch (err) {
-      if (/\btransaction_not_found\b/.test(safeError(err))) return missingResponse(scope);
+      if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);
       throw err;
     }
     return jsonResponse({ ok: true });
@@ -69334,8 +69412,14 @@ async function readAdminApiJson(request) {
     return { ok: false, response: jsonResponse({ ok: false, error: "invalid_json", reason: "invalid_json", message: "올바른 JSON 객체를 보내 주세요." }, 400) };
   }
   // V22.9.156 Codex 처음 검토(P1): 가계부 칸(household_id)이 본문에 두 번 이상 적혔으면 어느 값으로도 처리하지 않는다(400 household_many, 쓰기 0).
-  if (adminApiJsonKeyCountV229156(text, "household_id") > 1) {
+  // Codex 재검토(P1): 가계부 칸은 본문 맨 바깥에서만 받는다 — 안쪽 객체·배열 속에 하나라도 있으면 기록을 읽기 전에 400 household_nested(쓰기 0).
+  // 예전에는 안쪽에 하나만 있으면 개수 검사를 지나고 범위 판정(맨 바깥만 읽음)에서 그 값이 사라져, 주소의 가계부로 그대로 고쳤다.
+  const places = adminApiJsonKeyPlacesV229156(text, "household_id");
+  if (places.top + places.nested > 1) {
     return { ok: false, response: jsonResponse({ ok: false, error: "household_many", reason: "household_many", message: ADMIN_API_HOUSEHOLD_MANY_V229156 }, 400) };
+  }
+  if (places.nested) {
+    return { ok: false, response: jsonResponse({ ok: false, error: "household_nested", reason: "household_nested", message: ADMIN_API_HOUSEHOLD_NESTED_V229156 }, 400) };
   }
   return { ok: true, body };
 }
@@ -69362,11 +69446,10 @@ function safeArrayV229156(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// V22.9.156 Codex 재검토(P2): 관리자 API 토큰 판정은 쿠키 동반 쓰기의 같은 출처 예외와 같은 함수다(runtime/ops-telemetry.js 의 adminApiBearerMatchesV229156 —
+// 설정 값의 앞뒤 빈칸을 떼고 본다. 판정은 예전 이 함수와 같다).
 function isAdmin(request, env) {
-  const expected = String(env.ADMIN_API_TOKEN || "").trim();
-  if (!expected) return false;
-  const auth = request.headers.get("authorization") || "";
-  return constantTimeTextEqual(auth, `Bearer ${expected}`);
+  return adminApiBearerMatchesV229156(request, env);
 }
 
 async function readJson(request) {
@@ -74233,6 +74316,9 @@ const ADMIN_CONSOLE_ROOM_ID_RE_V229154 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-
 const ADMIN_CONSOLE_ROLE_ORDER_V229154 = ["owner", "admin", "member", "viewer", "pending", "blocked"];
 const ADMIN_CONSOLE_KIND_LABELS_V229154 = { room: "단톡방", personal: "1:1 개인", web: "웹" };
 const ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154 = "/admin/households?err=admin_household_not_found";
+// V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 요청 — 여는 것(상세 기록 CSV·회원 번호 넣기 확인·?id= 바로 가기)과 쓰기 폼은 목록으로, 안내만 다르다.
+const ADMIN_CONSOLE_MANY_REDIRECT_V229156 = "/admin/households?err=admin_household_many";
+const ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 = "/admin/households?err=admin_household_many_write";
 
 const ADMIN_CONSOLE_MESSAGES_V229154 = {
   renamed: "가계부 이름을 바꿨어요.",
@@ -74290,6 +74376,9 @@ const ADMIN_CONSOLE_MESSAGES_V229154 = {
   // V22.9.156 Codex 처음 검토(P1): 주소에 서로 다른 가계부가 둘 이상 실린 화면·파일 요청(adminHouseholdChoiceV229156 의 many)은 어느 가계부도 읽지 않고
   // 그 화면의 가계부 고르기로 돌려보낸다(V22.9.155 관리 쓰기의 FORM_HOUSEHOLD_MANY_ERROR_V229155 와 같은 말투).
   admin_household_many: "가계부가 둘 이상 실려 열지 않았습니다. 가계부를 하나만 골라 주세요.",
+  // V22.9.156 Codex 재검토(P1): 관리 상세의 쓰기 폼(이름·소유자·역할·내보내기·회원 번호로 넣기·영구 삭제·남은 줄 정리)에 주소·폼을 합쳐 서로 다른 가계부가
+  // 둘 이상 실렸다 — 어느 가계부도 읽거나 바꾸지 않고 목록으로 돌려보낸다(어느 가계부의 상세로 돌아갈지 모른다).
+  admin_household_many_write: "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.",
 };
 
 const ADMIN_CONSOLE_LOG_LABELS_V229154 = {
@@ -75266,7 +75355,11 @@ async function handleAdminHouseholdDetailV229154(request, env, url, rawId = "") 
 
 // 관리자용 기록 CSV — 사용자 백업 CSV(/my/backup.csv?range=all)와 같은 읽기·같은 열이다. 4만 건을 넘거나 읽는 사이 바뀌면 파일을 만들지 않는다.
 async function handleAdminHouseholdCsvV229154(request, env, url) {
-  const rawId = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소의 가계부 칸은 모두 모아 본다(adminHouseholdChoiceV229156) — 서로 다른 값이 둘 이상이면 가계부·명단·기록을 읽기 전에
+  // 목록으로 돌려보내 알린다(예전에는 첫 값의 가계부로 전체 기간 CSV 를 만들었다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawId = householdChoice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawId)) return redirectResponse("/admin/households?err=admin_household_not_found");
   let household;
   let members;
@@ -75573,10 +75666,13 @@ function adminConsoleErrorCodeV229154(err) {
   return "admin_action_failed";
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부 칸은 주소와 폼의 household_id 를 모두 모아 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다 — 서로 다른 값이
+// 둘 이상이면 many(valid 아님 — 부르는 곳이 가계부를 읽기 전에 목록으로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 를, 주소 B·폼 A 는 A 를 바꿨다.
 async function adminConsoleFormV229154(request) {
   const form = await request.formData();
-  const householdId = String(form.get("household_id") || "").trim();
-  return { form, householdId, valid: ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  const householdId = choice.id;
+  return { form, householdId, many: choice.many, valid: !choice.many && ADMIN_CONSOLE_ID_RE_V229154.test(householdId) };
 }
 
 function adminConsoleBackV229154(householdId, query = "") {
@@ -75602,8 +75698,8 @@ async function adminConsoleMutationTargetV229154(env, rawId = "") {
 
 // 이름 바꾸기: 삭제와 같은 가계부 잠금 안에서 바꾸고 기록한다(Codex 처음 검토 P1 — 삭제가 이름을 확인한 뒤 지우기 전에 이름이 바뀌는 틈을 막는다).
 async function handleAdminHouseholdRenameV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -75628,8 +75724,8 @@ async function handleAdminHouseholdRenameV229154(request, env) {
 }
 
 async function handleAdminHouseholdOwnerV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
   const hid = target.hid;
@@ -75659,7 +75755,10 @@ async function handleAdminHouseholdOwnerV229154(request, env) {
 // 회원 번호로 사람 넣기 1단계(GET): 번호로 찾은 사람(이름·가입일·로그인 수단·이 가계부의 지금 역할)을 보여 주고 확인을 받는다.
 // 번호는 40비트라 다른 두 사람이 같은 번호일 수 있다 — 맞는 사람이 둘 이상이면 넣지 않는다(Codex 처음 검토 P1). 훑기가 실패했으면 겹치는지 몰라 넣지 않는다.
 async function handleAdminHouseholdAddConfirmV229154(request, env, url) {
-  const rawHid = String(url.searchParams.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소에 서로 다른 가계부가 둘 이상이면 가계부·사람을 읽기 전에 목록으로(예전에는 첫 값의 가계부로 확인 화면을 그렸다).
+  const householdChoice = adminHouseholdChoiceV229156(url.searchParams);
+  if (householdChoice.many) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
+  const rawHid = householdChoice.id;
   const role = String(url.searchParams.get("role") || "member").trim();
   const code = normalizeMemberCodeV229121(String(url.searchParams.get("member_code") || ""));
   let household;
@@ -75804,8 +75903,8 @@ async function adminConsoleUndoAddV229154(env, householdId, userId, prior) {
 
 // 회원 번호로 사람 넣기 2단계(POST): 확인 화면이 실어 보낸 사용자 id 의 회원 번호를 서버가 다시 계산해 맞을 때만 넣는다(확인 뒤 다른 사람 id 로 바꾼 요청을 막는다).
 async function handleAdminHouseholdAddMemberV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const role = String(form.get("role") || "member").trim();
   const rawCode = String(form.get("member_code") || "").trim().slice(0, 40);
   const userId = adminConsoleUuidLowerV229154(String(form.get("user_id") || "").trim());
@@ -75860,7 +75959,10 @@ async function handleAdminHouseholdAddMemberV229154(request, env) {
 // 처리 기록을 쓴다(예전에는 복귀 주소의 글자로 성공을 짐작했다). 소유자 역할은 여기서 바꾸지 않는다(‘소유자 바꾸기’ 로).
 async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
   const peek = await request.clone().formData();
-  const rawHid = String(peek.get("household_id") || "").trim();
+  // V22.9.156 Codex 재검토(P1): 주소·폼의 가계부 칸을 모두 본다 — 서로 다른 값이 둘 이상이면 넘기지 않고 목록으로(예전에는 폼의 첫 값만 넘겼다).
+  const choice = adminRequestHouseholdChoiceV229156(request, peek);
+  if (choice.many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
+  const rawHid = choice.id;
   if (!ADMIN_CONSOLE_ID_RE_V229154.test(rawHid)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const target = await adminConsoleMutationTargetV229154(env, rawHid);
   if (target.response) return target.response;
@@ -75895,8 +75997,8 @@ async function handleAdminHouseholdMemberProxyV229154(request, env, action) {
 // 확인한 이름은 지우기 직전(가계부 잠금 안)에 다시 대 본다 — 그 사이 이름이 바뀌었으면 지우지 않는다(Codex 처음 검토 P1, purgeHouseholdData 의 expectedName).
 // 예전 관리자 화면(/admin/household/delete)의 ‘삭제’ 입력은 그 화면에서만 계속 받는다(즐겨찾기·옛 화면 호환).
 async function handleAdminHouseholdDeleteV229154(request, env) {
-  const { form, householdId, valid } = await adminConsoleFormV229154(request);
-  if (!valid) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
+  const { form, householdId, valid, many } = await adminConsoleFormV229154(request);
+  if (!valid) return redirectResponse(many ? ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156 : ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   const typed = String(form.get("confirm_name") || "").trim();
   const target = await adminConsoleMutationTargetV229154(env, householdId);
   if (target.response) return target.response;
@@ -75937,7 +76039,8 @@ async function handleAdminHouseholdDeleteV229154(request, env) {
 // 아무것도 지우지 않는다. V22.9.154 재검토 #6·#8: 처리 기록 줄만이 아니라 삭제 뒤 정리의 모든 단계(cleanupDeletedHouseholdLeftoversV229154 — 처리 기록·화면 기억·
 // 카카오톡 본인 확인·권한·카드 목표·채팅방 연결 표시·1:1 선택)를 같은 조건으로 다시 한다. 다 지우면 목록으로, 남으면 그 id 의 주소로 돌아가 다시 알린다.
 async function handleAdminHouseholdClearLogsV229154(request, env) {
-  const { householdId } = await adminConsoleFormV229154(request);
+  const { householdId, many } = await adminConsoleFormV229154(request);
+  if (many) return redirectResponse(ADMIN_CONSOLE_MANY_WRITE_REDIRECT_V229156);
   const id = adminConsoleUuidLowerV229154(householdId);
   if (!ADMIN_CONSOLE_UUID_RE_V229154.test(id)) return redirectResponse(ADMIN_CONSOLE_NOT_FOUND_REDIRECT_V229154);
   let outcome;
@@ -75962,6 +76065,15 @@ function adminConsoleTrimPathV229154(pathname = "") {
   return raw.slice(0, end);
 }
 
+// V22.9.156 Codex 재검토(P1): 가계부를 여는 GET 주소에 서로 다른 가계부가 둘 이상 실렸는지 — 목록(/admin/households)은 ?id= 와 ?household_id= 를 함께,
+// 상세 기록 CSV·회원 번호 넣기 확인은 ?household_id= 를 공용 판정(adminHouseholdChoiceV229156)으로 본다. 다른 주소는 false.
+function adminConsoleHouseholdManyV229156(url, path = "") {
+  if (path !== "/admin/households" && path !== "/admin/households/backup.csv" && path !== "/admin/households/add-member") return false;
+  const params = new URLSearchParams();
+  for (const key of path === "/admin/households" ? ["id", "household_id"] : ["household_id"]) for (const value of url.searchParams.getAll(key)) params.append("household_id", value);
+  return adminHouseholdChoiceV229156(params).many;
+}
+
 // 로그인으로 돌려보낼 때의 복귀 주소(Codex 재검토 P1 #9): 원문 주소를 고쳐 쓰지 않고 경로마다 허용한 칸 이름과 값 꼴로 새로 만든다 — 그 밖의 칸
 // (botUserKey 처럼 이름 자체가 민감한 칸 포함)은 값이 평범해도 남기지 않는다(예전에는 칸의 값만 보고 주소 꼴이 아니면 남겼다). 찾기 글에 붙여 넣은
 // 주소는 허용한 식별자만, 목록 이름 칸의 주소는 빼고, id 칸은 uuid(사용자 쪽은 회원 번호도) 꼴만 남긴다. 모르는 하위 경로는 그 목록으로.
@@ -75972,6 +76084,7 @@ function adminConsoleLoginReturnUrlV229154(url) {
   const put = (key, value) => { if (value) out.set(key, value); };
   const code = (key) => { const value = read(key); if (/^[a-z0-9_]{1,60}$/.test(value)) put(key, value); };
   const notices = () => { code("msg"); code("err"); if (read("log") === "missed") put("log", "missed"); };
+  const householdMany = adminConsoleHouseholdManyV229156(url, path);
   const page = () => { const value = read("page"); if (/^[1-9][0-9]{0,8}$/.test(value)) put("page", value); };
   let target = path;
   if (path === "/admin/find") {
@@ -75986,6 +76099,11 @@ function adminConsoleLoginReturnUrlV229154(url) {
     code("err");
     // V22.9.155: 가계부 고르기에서 온 찾기의 탭(허용 목록만).
     put("for", adminChooserTargetV229155(read("for")));
+  } else if (householdMany) {
+    // V22.9.156 Codex 재검토(P1): 가계부가 둘 이상 실린 주소(목록의 ?id=·?household_id=, 상세 기록 CSV, 회원 번호 넣기 확인)는 첫 값을 남기지 않고 목록과
+    // 그 안내로 돌아간다 — 로그인 뒤에도 그 요청을 첫 값의 가계부로 열지 않는다.
+    target = "/admin/households";
+    put("err", "admin_household_many");
   } else if (path === "/admin/households") {
     put("id", adminConsoleExactUuidV229154(read("id") || read("household_id")));
     const name = read("name");
@@ -76064,6 +76182,8 @@ async function routeAdminConsoleV229154(request, env, url) {
   if (isGet) {
     if (path === "/admin/find") return handleAdminFindV229154(request, env, url);
     if (path === "/admin/households") {
+      // V22.9.156 Codex 재검토(P1): ?id=·?household_id= 에 서로 다른 가계부가 둘 이상이면 어느 상세로도 가지 않고 목록과 안내로(예전에는 첫 값의 상세로).
+      if (adminConsoleHouseholdManyV229156(url, path)) return redirectResponse(ADMIN_CONSOLE_MANY_REDIRECT_V229156);
       const direct = String(url.searchParams.get("id") || url.searchParams.get("household_id") || "").trim();
       if (direct) return adminConsoleDirectRedirectV229154(direct, "/admin/households/");
       return handleAdminHouseholdListV229154(request, env, url);
@@ -76394,6 +76514,16 @@ function adminHouseholdChoiceV229156(searchParams) {
   const values = searchParams && typeof searchParams.getAll === "function" ? searchParams.getAll("household_id") : [];
   const ids = [...new Set(values.map((value) => adminLedgerHouseholdParamV229155(value)).filter(Boolean))];
   return { id: ids.length === 1 ? ids[0] : "", many: ids.length > 1 };
+}
+
+// V22.9.156 Codex 재검토(P1): 쓰기 POST(관리 상세의 폼·백업 복구 단계)와 그 확인 화면의 가계부 칸 = 주소의 household_id 와 폼의 household_id 를 모두 모은 것.
+// 판정은 위 adminHouseholdChoiceV229156 과 같다(앞뒤 빈칸 떼기·uuid 소문자·빈 값 빼기·같은 값 하나) — 서로 다른 값이 둘 이상이면 many 이고, 부르는 곳은
+// 대상 가계부·파일을 읽거나 쓰기 전에 거절한다. 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 처리했다. form = 이미 읽은 FormData(없으면 null).
+function adminRequestHouseholdChoiceV229156(request, form = null) {
+  const params = new URLSearchParams();
+  try { for (const value of new URL(String(request?.url || "")).searchParams.getAll("household_id")) params.append("household_id", value); } catch (_) { /* 주소를 못 읽으면 폼만 본다 */ }
+  if (form && typeof form.getAll === "function") for (const value of form.getAll("household_id")) params.append("household_id", String(value ?? ""));
+  return adminHouseholdChoiceV229156(params);
 }
 
 export {

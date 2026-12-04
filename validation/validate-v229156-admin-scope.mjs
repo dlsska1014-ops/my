@@ -35,6 +35,16 @@
 //   F10 bootstrap 목록 칸 = id·이름·만든 시각(초대코드 없음), 30곳 경계(정확히 30곳 = ‘더 있음’ 아님).
 //   F11 기록 하나 수정·삭제에 가계부를 적으면 그 가계부의 기록일 때만(다르거나 없으면 일괄과 같은 409), 적지 않으면 예전 그대로.
 //   F12 백업센터 안내 = 찾기가 되는 가계부 고르기 링크·연도 단추가 주는 해. F13 관제 ‘관리 홈’ = 늘 앱 절대 주소, 단추 줄 맨 앞.
+//  Codex 재검토(review-2)로 고친 것:
+//   R2 F1 가계부 상세의 기록 CSV·회원 번호 넣기 확인·목록 바로 열기(?id=·?household_id=)에 서로 다른 가계부 둘 = 읽기 전에 목록 + 안내, 세션이 없을 때의
+//                      로그인 복귀 주소도 목록 + 안내(첫 값의 가계부가 아님) · 같은 가계부 두 번은 그대로.
+//   R2-9 관리 상세의 쓰기 폼(이름·소유자·역할·넣기·내보내기·삭제·남은 줄 정리)에 가계부 둘(폼 둘·주소와 폼이 다름) = 대상 읽기·쓰기 0, 목록 + 안내.
+//   R2-10 백업 복구 네 단계(비교·후보·최종 확인·적용)에 가계부 둘(폼 둘·주소와 폼이 다름) = 400·가계부 목록·기록 읽기 0·쓰기 0, 가계부 하나는 그대로.
+//   R2-7 카카오 저장 확인에 uuid 꼴이 아닌 가계부 값(DB 형 변환 오류 22P02) = ‘찾지 못함’(운영 경고 없음), 실제 읽기 장애만 503·경고.
+//   R2 F3 틀린 토큰 + 쿠키 = 403, 같은 출처 Origin 만 = 저장, 설정 토큰 앞뒤 빈칸 = 토큰만·쿠키 동반 같은 판정.
+//   R2 F5 본문 안쪽(객체·배열 속)의 가계부 칸 하나 = 400 household_nested·기록 읽기·쓰기 0. R2 F9 DB 오류 = SQLSTATE P0001 + message 로만(details·hint 안 봄).
+//   R2 F10 bootstrap 가계부 둘 = 가계부 읽기 0·고르기 목록 없음, 목록 읽기 select = id,name,created_at. R2 F11 본문을 실은 삭제 = 400·읽기·쓰기 0(빈칸뿐인 본문은 그대로).
+//   V-4 새 연결 줄의 앞 1,000줄이 모두 다른 가계부·1,001째만 이 가계부 = 수·종류 ‘확인 못 함’. F12 다른 해(2028)의 연도 단추·안내, 가계부 40곳·41곳의 ‘나머지’ 안내.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 변이 시험(핵심 줄을 되돌리면 이 검사가 떨어지는지)은 판 폴더의 mutation/ 에 있다.
 // 실행: node validation/validate-v229156-admin-scope.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
@@ -654,6 +664,113 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     ok(delScoped.status === 200 && delPlain.status === 200 && !db.transactions.some((row) => victims.includes(row.id)), `F11 삭제: 그 기록의 가계부를 적거나 적지 않으면 예전처럼 지운다 (${delScoped.status} · ${delPlain.status})`);
   });
 
+  // ── Codex 재검토(review-2)로 고친 것 — 관리자 JSON API ─────────────────────────────────────────
+  const writesOf = (paths) => paths.filter((line) => !/^(GET|HEAD) /.test(line));
+  await section("R2 F3 토큰 판정·출처 확인", async () => {
+    const body = { household_id: HH, user_id: "user-bin", type: "expense", amount: 3579, transaction_date: "2026-07-26", category: "식비", payment_method: "카드" };
+    // 틀린 토큰 + 유효한 관리자 쿠키, 출처 증거 없음 = 쿠키로 부른 쓰기 → 403·쓰기 0(틀린 토큰이 출처 확인을 비켜 가지 않는다).
+    const before = JSON.stringify(db.transactions);
+    const wrong = await writesDuring(() => api(fx, "/api/transactions", { method: "POST", body: { ...body, memo: "v156 틀린 토큰" }, cookie: A, token: "v156-wrong-token", proof: false }));
+    ok(wrong.status === 403 && wrong.data?.error === "cross_site_request_blocked" && wrong.writes.length === 0 && JSON.stringify(db.transactions) === before, `R2 F3 틀린 토큰 + 관리자 쿠키(출처 증거 없음) = 403·쓰기 0 (${wrong.status} ${wrong.data?.error} · 쓰기 ${wrong.writes.length})`);
+    // 같은 출처 Origin 만(Sec-Fetch-Site 없음) = 출처 증거 → 저장.
+    const originOnly = await api(fx, "/api/transactions", { method: "POST", body: { ...body, memo: "v156 Origin 만" }, cookie: A, token: "", proof: false, headers: { origin: BASE } });
+    ok(originOnly.status === 200 && db.transactions.some((row) => row.memo === "v156 Origin 만"), `R2 F3 쿠키·같은 출처 Origin 만(Sec-Fetch-Site 없음) = 저장 (${originOnly.status} ${originOnly.data?.error || ""})`);
+    // 설정 토큰에 앞뒤 빈칸 — 인증과 쿠키 동반 쓰기의 출처 예외가 같은 판정(예전 = 토큰만은 저장, 쿠키가 붙으면 403).
+    const saved = fx.env.ADMIN_API_TOKEN;
+    fx.env.ADMIN_API_TOKEN = `  ${TOKEN}  `;
+    try {
+      for (const [what, memo, opts] of [["토큰만", "v156 빈칸 설정 토큰만", { proof: false }], ["토큰과 쿠키", "v156 빈칸 설정 토큰과 쿠키", { cookie: A, proof: false }]]) {
+        const reply = await api(fx, "/api/transactions", { method: "POST", body: { ...body, memo }, ...opts });
+        ok(reply.status === 200 && db.transactions.some((row) => row.memo === memo), `R2 F3 설정 토큰 앞뒤 빈칸·${what}(출처 머리 없음) = 저장 (${reply.status} ${reply.data?.error || ""})`);
+      }
+      const wrongSpaced = await writesDuring(() => api(fx, "/api/transactions", { method: "POST", body: { ...body, memo: "v156 빈칸 설정 틀린 토큰" }, cookie: A, token: "v156-wrong-token", proof: false }));
+      ok(wrongSpaced.status === 403 && wrongSpaced.writes.length === 0, `R2 F3 설정 토큰 앞뒤 빈칸·틀린 토큰 + 쿠키(출처 증거 없음) = 403·쓰기 0 (${wrongSpaced.status})`);
+    } finally { fx.env.ADMIN_API_TOKEN = saved; }
+  });
+
+  await section("R2 F5 안쪽의 가계부 칸", async () => {
+    const NESTED = "가계부(household_id)는 주소나 본문 맨 바깥에만 적어 주세요. 본문 안쪽(객체·배열 속)에 적힌 요청이라 아무것도 바꾸지 않았습니다.";
+    const escapedName = `household${String.fromCharCode(92)}u005fid`;
+    const tail = `"user_id":"user-bin","type":"expense","amount":2323,"transaction_date":"2026-07-28"`;
+    const snapshot = JSON.stringify(db.transactions);
+    const rpc = bulkRpc();
+    try {
+      for (const [what, path, method, raw] of [
+        ["일괄: 주소 집·본문 안쪽 객체에 제주 하나", `/api/transactions/batch?household_id=${HH}`, "PATCH", `{"ids":["${TX[0]}"],"category":"안쪽","meta":{"household_id":"${TRIP}"}}`],
+        ["일괄: 주소 없음·본문 안쪽에만 집", "/api/transactions/batch", "PATCH", `{"ids":["${TX[0]}"],"category":"안쪽","meta":{"household_id":"${HH}"}}`],
+        ["일괄: 안쪽 칸 이름을 이스케이프로", `/api/transactions/batch?household_id=${HH}`, "PATCH", `{"ids":["${TX[0]}"],"category":"안쪽","meta":{"${escapedName}":"${TRIP}"}}`],
+        ["기록 하나: 주소 집·안쪽 객체에 제주", `/api/transactions/${TX[0]}?household_id=${HH}`, "PATCH", `{"memo":"안쪽","meta":{"household_id":"${TRIP}"}}`],
+        ["기록 하나: 주소 없음·배열 안 객체에 제주", `/api/transactions/${TX[0]}`, "PATCH", `{"memo":"배열 안","tags":[{"household_id":"${TRIP}"}]}`],
+        ["생성: 안쪽에만 집", "/api/transactions", "POST", `{${tail},"memo":"v156 안쪽만","meta":{"household_id":"${HH}"}}`],
+      ]) {
+        const reply = await counted(() => api(fx, path, { method, raw }));
+        ok(reply.status === 400 && reply.data?.error === "household_nested" && reply.data?.message === NESTED && writesOf(reply.paths).length === 0 && rpc.calls.length === 0 && transactionReads(reply.paths).length === 0 && JSON.stringify(db.transactions) === snapshot, `R2 F5 ${what} = 400 household_nested·기록 읽기 0·쓰기 0 (${reply.status} ${reply.data?.error} · 읽기 ${transactionReads(reply.paths).length} · 쓰기 ${writesOf(reply.paths).length})`);
+      }
+    } finally { rpc.restore(); }
+    // 글 값 속의 "household_id": 는 칸이 아니다(기록 하나 수정도 그대로 고친다).
+    const insideText = await api(fx, `/api/transactions/${TX[0]}?household_id=${HH}`, { method: "PATCH", raw: `{"memo":"안쪽 글 \\"household_id\\":\\"${TRIP}\\" 그대로"}` });
+    ok(insideText.status === 200 && db.transactions.find((row) => row.id === TX[0])?.memo === `안쪽 글 "household_id":"${TRIP}" 그대로`, `R2 F5 글 값 속의 "household_id": 는 칸이 아니다(그대로 고침) (${insideText.status} ${insideText.data?.error || ""})`);
+  });
+
+  await section("R2 F9 DB 오류는 SQLSTATE·message 로만", async () => {
+    // 다른 오류의 details·hint(기록 원문이 들어갈 수 있다)에 범위 오류 이름이 들어 있어도 409·404 로 바뀌지 않는다. SQLSTATE 가 P0001 이 아니면 이름이 같아도 그렇다.
+    const json = (status, body) => () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const dup = json(409, { code: "23505", details: "Key (household_id, source_user_key, transaction_date, type, amount, raw_text)=(x, y, 2026-07-20, expense, 10000, 점심 transaction_not_found bulk_household_scope_mismatch) already exists.", hint: null, message: "duplicate key value violates unique constraint \"transactions_kakao_request_unique_idx\"" });
+    const otherRaise = json(400, { code: "P0001", details: "bulk_household_scope_mismatch transaction_not_found", hint: "transaction_not_found", message: "other_failure" });
+    const otherCode = json(400, { code: "42501", details: null, hint: null, message: "transaction_not_found" });
+    const cases = [
+      ["일괄", "accountbook_bulk_transactions_v227", "PATCH", "/api/transactions/batch", { ids: [TX[0]], household_id: HH, category: "x" }],
+      ["기록 하나 수정(가계부 적음)", "accountbook_update_transaction_v227", "PATCH", `/api/transactions/${TX[0]}?household_id=${HH}`, { memo: "x" }],
+      ["기록 하나 수정", "accountbook_update_transaction_v227", "PATCH", `/api/transactions/${TX[0]}`, { memo: "x" }],
+      ["기록 하나 삭제", "accountbook_delete_transaction_v227", "DELETE", `/api/transactions/${TX[0]}`, undefined],
+    ];
+    const snapshot = JSON.stringify(db.transactions);
+    for (const [label, make, expect] of [
+      ["카카오 같은 글 중복(23505·details 에 이름)", dup, (what, reply) => (what === "기록 하나 삭제" ? reply.status === 500 : reply.status === 409 && reply.data?.error === "record_same_kakao_text")],
+      ["다른 DB 예외(P0001·details·hint 에 이름)", otherRaise, (_, reply) => reply.status === 500],
+      ["SQLSTATE 가 P0001 이 아닌 같은 이름(42501)", otherCode, (_, reply) => reply.status === 500],
+    ]) {
+      for (const [what, rpcName, method, path, body] of cases) {
+        const restore = intercept(({ url }) => (url.pathname === `/rest/v1/rpc/${rpcName}` ? make() : null));
+        let reply;
+        try { reply = await api(fx, path, { method, body }); } finally { restore(); }
+        ok(expect(what, reply) && reply.data?.error !== "household_scope_mismatch" && reply.data?.error !== "not_found", `R2 F9 ${label} · ${what} = 범위·없음으로 바꾸지 않는다 (${reply.status} ${reply.data?.error || ""})`);
+      }
+    }
+    ok(JSON.stringify(db.transactions) === snapshot, "R2 F9 (장면) 기록은 그대로");
+  });
+
+  await section("R2 F10 bootstrap 가계부 둘·목록 읽기 칸", async () => {
+    const many = await counted(() => api(fx, `/api/bootstrap?household_id=${HH}&household_id=${TRIP}&month=${MONTH}`));
+    const householdReads = many.paths.filter((line) => /^GET households\b/.test(line));
+    ok(many.status === 400 && many.data?.error === "household_many" && householdReads.length === 0 && Boolean(many.data) && !("households" in many.data) && !("households_more" in many.data), `R2 F10 bootstrap 가계부 둘 = 400 household_many·가계부 읽기 0·고르기 목록 없음 (${many.status} ${many.data?.error} · 가계부 읽기 ${householdReads.length} · 목록 ${(many.data?.households || []).length})`);
+    for (const [label, path] of [["가계부 없음", `/api/bootstrap?month=${MONTH}`], ["가계부 고름", `/api/bootstrap?household_id=${HH}&month=${MONTH}`]]) {
+      const reply = await counted(() => api(fx, path));
+      const reads = reply.paths.filter((line) => /^GET households\?/.test(line) && line.includes("order=created_at.desc,id.desc"));
+      const select = (reads[0] || "").match(/[?&]select=([^&]*)/)?.[1] || "";
+      ok(reads.length === 1 && select === "id,name,created_at", `R2 F10 bootstrap(${label})의 목록 읽기 칸 = 정확히 id,name,created_at (${reads.length}번 · ${select})`);
+    }
+  });
+
+  await section("R2 F11 본문을 실은 삭제", async () => {
+    const DELETE_BODY = "기록 삭제 요청에는 본문을 싣지 않아요. 가계부는 주소의 household_id 로 적어 주세요. 아무것도 지우지 않았습니다.";
+    const victim = uuidOf("v156-r2-delete-body");
+    db.transactions.push({ id: victim, household_id: HH, user_id: "user-bin", transaction_date: "2026-07-29", type: "expense", amount: 800, category: "기타", memo: "본문 삭제 장면", payment_method: "", source: "web", raw_text: "본문 삭제 장면", created_at: "2026-07-29T00:00:00.000Z" });
+    for (const [what, path, raw] of [
+      ["주소에 가계부 없음·본문에 다른 가계부", `/api/transactions/${victim}`, JSON.stringify({ household_id: TRIP })],
+      ["주소 집·본문에 다른 가계부", `/api/transactions/${victim}?household_id=${HH}`, JSON.stringify({ household_id: TRIP })],
+      ["주소 집·본문에 같은 가계부", `/api/transactions/${victim}?household_id=${HH}`, JSON.stringify({ household_id: HH })],
+      ["빈 객체 본문", `/api/transactions/${victim}`, "{}"],
+      ["JSON 이 아닌 본문", `/api/transactions/${victim}`, "지워 주세요"],
+    ]) {
+      const reply = await counted(() => api(fx, path, { method: "DELETE", raw }));
+      ok(reply.status === 400 && reply.data?.error === "delete_body_not_allowed" && reply.data?.message === DELETE_BODY && transactionReads(reply.paths).length === 0 && writesOf(reply.paths).length === 0 && db.transactions.some((row) => row.id === victim), `R2 F11 삭제 ${what} = 400 delete_body_not_allowed·기록 읽기 0·쓰기 0·기록 남음 (${reply.status} ${reply.data?.error} · 읽기 ${transactionReads(reply.paths).length} · 쓰기 ${writesOf(reply.paths).length})`);
+    }
+    // 빈칸뿐인 본문은 본문 없는 삭제와 같다(그대로 지운다).
+    const blank = await api(fx, `/api/transactions/${victim}`, { method: "DELETE", raw: "  \n " });
+    ok(blank.status === 200 && !db.transactions.some((row) => row.id === victim), `R2 F11 빈칸뿐인 본문의 삭제 = 예전처럼 지운다 (${blank.status} ${blank.data?.error || ""})`);
+  });
+
   await section("B 달력: 같은 날 두 가계부", async () => {
     const day = "2026-07-16";
     const homeDay = db.transactions.filter((row) => row.household_id === HH && row.transaction_date === day);
@@ -686,6 +803,175 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
       delete fx.env.OPS_MONITOR;
       delete fx.env.OPS_MONITOR_TOKEN;
     }
+  });
+}));
+
+// ── Codex 재검토(review-2)로 고친 것 — 관리 상세·백업 복구·카카오 저장 확인(uuid 가계부 둘의 픽스처) ──────────────────────
+await withClock("2026-12-04", () => fixture(async (fx) => {
+  fx.env.ADMIN_PASSWORD = "admin-scope-g-v229156";
+  fx.env.ADMIN_SESSION_SECRET = "admin-scope-g-session-v229156";
+  const db = fx.db;
+  const GA = uuidOf("v156-g-a");
+  const GB = uuidOf("v156-g-b");
+  const GU = uuidOf("v156-g-user");
+  db.users.push({ id: GU, kakao_user_key: "kakao_login:5150", nickname: "G 사람", created_at: "2026-11-01T00:00:00.000Z" });
+  db.households.push({ id: GA, name: "G 가계부 A", invite_code: "V156GA01", created_at: "2026-11-20T00:00:00.000Z" }, { id: GB, name: "G 가계부 B", invite_code: "V156GB01", created_at: "2026-11-21T00:00:00.000Z" });
+  for (const hid of [GA, GB]) db.household_members.push({ household_id: hid, user_id: GU, role: "owner", created_at: "2026-11-20T00:00:00.000Z" }, { household_id: hid, user_id: "user-bin", role: "member", created_at: "2026-11-20T00:00:00.000Z" });
+  const GTX = [uuidOf("v156-g-tx-a1"), uuidOf("v156-g-tx-a2"), uuidOf("v156-g-tx-b1")];
+  db.transactions.push(
+    { id: GTX[0], household_id: GA, user_id: GU, transaction_date: "2026-07-10", type: "expense", amount: 1111, category: "식비", memo: "G A 기록", payment_method: "카드", source: "web", raw_text: "G A 기록", created_at: "2026-07-10T01:00:00.000Z" },
+    { id: GTX[1], household_id: GA, user_id: GU, transaction_date: "2026-07-11", type: "expense", amount: 1212, category: "교통", memo: "G A 기록 둘", payment_method: "현금", source: "web", raw_text: "G A 기록 둘", created_at: "2026-07-11T01:00:00.000Z" },
+    { id: GTX[2], household_id: GB, user_id: GU, transaction_date: "2026-07-10", type: "expense", amount: 2222, category: "식비", memo: "G B 기록", payment_method: "카드", source: "web", raw_text: "G B 기록", created_at: "2026-07-10T02:00:00.000Z" },
+  );
+  resetIsolateState();
+  const loginResponse = await app.fetch(new Request(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: new URLSearchParams({ password: fx.env.ADMIN_PASSWORD, return_to: "/?legacy=1" }).toString() }), fx.env, ctx);
+  const A = ((loginResponse.headers.get("set-cookie") || "").match(/ab_admin=[^;]+/) || [""])[0];
+  ok(Boolean(A), "G 관리자 로그인 쿠키");
+  const upper = (value) => String(value).toUpperCase();
+  const adminOnly = (paths) => paths.every((line) => line.includes("accountbook_admin_security"));
+  const writesOf = (paths) => paths.filter((line) => !/^(GET|HEAD) /.test(line));
+  const others = (paths) => paths.filter((line) => !line.includes("accountbook_admin_security")).join(" | ").slice(0, 140);
+  const returnTo = (location) => { try { return new URL(location, BASE).searchParams.get("return_to") || ""; } catch (_) { return ""; } };
+  // 관리 화면 폼 POST(같은 출처 머리). 값이 배열이면 같은 칸을 여러 번 싣는다. multipart = 복구 단계(파일 + 칸).
+  const post = async (path, fields, { multipart = false } = {}) => {
+    resetIsolateState();
+    const headers = { cookie: A, accept: "text/html", origin: BASE, "sec-fetch-site": "same-origin" };
+    let body;
+    if (multipart) {
+      body = new FormData();
+      for (const [key, value] of Object.entries(fields)) {
+        for (const item of Array.isArray(value) ? value : [value]) {
+          if (item && typeof item === "object" && "file" in item) body.append(key, new File([item.file], "file.json", { type: "application/json" }));
+          else body.append(key, String(item));
+        }
+      }
+    } else {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(fields)) for (const item of Array.isArray(value) ? value : [value]) params.append(key, String(item));
+      body = params.toString();
+      headers["content-type"] = "application/x-www-form-urlencoded";
+    }
+    const response = await app.fetch(new Request(`${BASE}${path}`, { method: "POST", headers, body }), fx.env, ctx);
+    return { status: response.status, location: response.headers.get("location") || "", text: await response.text() };
+  };
+  const MANY_REDIRECT = "/admin/households?err=admin_household_many";
+  const MANY_WRITE_REDIRECT = "/admin/households?err=admin_household_many_write";
+  const MANY_WRITE_NOTICE = "가계부가 둘 이상 실려 아무것도 바꾸지 않았습니다. 목록에서 가계부를 하나 골라 다시 해 주세요.";
+  const RESTORE_MANY = "가계부가 둘 이상 실려 처리하지 않았습니다. 파일 내용은 보지 않았고 아무 행도 저장하지 않았습니다. 화면을 새로고침한 뒤 가계부를 하나만 골라 주세요.";
+  const pairs = [[`household_id=${GA}&household_id=${GB}`, "A → B"], [`household_id=${GB}&household_id=${GA}`, "B → A"], [`household_id=${GA}&household_id=&household_id=${GB}`, "A → 빈 값 → B"], [`household_id=${GA}&household_id=${upper(GB)}`, "A → 대문자 B"]];
+
+  await section("R2 F1 가계부 상세의 기록 CSV·회원 번호 넣기 확인·목록 바로 열기(가계부 둘)", async () => {
+    for (const [what, pathOf] of [
+      ["상세 기록 CSV", (q) => `/admin/households/backup.csv?${q}`],
+      ["회원 번호 넣기 확인", (q) => `/admin/households/add-member?${q}&member_code=AB12-CD34&role=member`],
+      ["목록 바로 열기", (q) => `/admin/households?${q}`],
+    ]) {
+      for (const [q, order] of pairs) {
+        const reply = await counted(() => get(fx, pathOf(q), A));
+        ok(reply.status === 303 && reply.location === MANY_REDIRECT && !/attachment/.test(reply.disposition) && adminOnly(reply.paths), `R2 F1 ${what} 가계부 둘(${order}) = 목록 + 안내, 가계부·명단·기록 읽기 없음 (${reply.status} ${reply.location} · ${others(reply.paths)})`);
+        const anon = await get(fx, pathOf(q));
+        eq(returnTo(anon.location), MANY_REDIRECT, `R2 F1 세션 없이 연 ${what} 가계부 둘(${order})의 로그인 복귀 주소 = 목록 + 안내(첫 값의 가계부가 아님)`);
+      }
+    }
+    for (const [q, order] of [[`id=${GA}&household_id=${GB}`, "id A · household_id B"], [`id=${GA}&id=${GB}`, "id 둘"], [`household_id=${GB}&id=${GA}`, "household_id B · id A"]]) {
+      const reply = await counted(() => get(fx, `/admin/households?${q}`, A));
+      ok(reply.status === 303 && reply.location === MANY_REDIRECT && adminOnly(reply.paths), `R2 F1 목록 바로 열기 ${order} = 목록 + 안내 (${reply.status} ${reply.location})`);
+      const anon = await get(fx, `/admin/households?${q}`);
+      eq(returnTo(anon.location), MANY_REDIRECT, `R2 F1 세션 없이 연 목록 바로 열기 ${order}의 로그인 복귀 주소 = 목록 + 안내`);
+    }
+    // 가계부 하나(같은 값 두 번·대소문자 포함)는 예전 그대로.
+    const csv = await get(fx, `/admin/households/backup.csv?household_id=${GA}&household_id=${upper(GA)}`, A);
+    ok(csv.status === 200 && /text\/csv/.test(csv.type) && csv.text.includes("G A 기록") && !csv.text.includes("G B 기록"), `R2 F1 같은 가계부를 두 번 적은 상세 기록 CSV = 그 가계부의 CSV (${csv.status} ${csv.type})`);
+    const direct = await get(fx, `/admin/households?id=${GA}&household_id=${GA}`, A);
+    eq(`${direct.status} ${direct.location}`, `303 /admin/households/${GA}`, "R2 F1 목록 바로 열기에 같은 가계부 두 번 = 그 상세");
+    const anonCsv = await get(fx, `/admin/households/backup.csv?household_id=${GA}`);
+    eq(returnTo(anonCsv.location), `/admin/households/backup.csv?household_id=${GA}`, "R2 F1 세션 없이 연 상세 기록 CSV(가계부 하나)의 로그인 복귀 주소는 예전 그대로");
+    for (const [err, notice] of [["admin_household_many", MANY_NOTICE], ["admin_household_many_write", MANY_WRITE_NOTICE]]) {
+      const page = await get(fx, `/admin/households?err=${err}`, A);
+      ok(page.status === 200 && page.text.includes(notice), `R2 F1 목록 위 안내 ${err} = ‘${notice.slice(0, 26)}…’ (${page.status})`);
+    }
+  });
+
+  await section("R2-9 관리 상세의 쓰기 폼(가계부 둘·주소와 폼이 다름)", async () => {
+    const state = () => JSON.stringify([db.households, db.household_members, db.transactions, db.accountbook_settings]);
+    const before = state();
+    for (const [what, path, fields] of [
+      ["이름 바꾸기", "/admin/households/rename", { name: "바뀐 이름" }],
+      ["소유자 바꾸기", "/admin/households/owner", { user_id: "user-bin" }],
+      ["구성원 역할", "/admin/households/member-role", { user_id: "user-bin", role: "admin" }],
+      ["회원 번호로 넣기", "/admin/households/add-member", { member_code: "AB12-CD34", role: "member" }],
+      ["내보내기", "/admin/households/remove-member", { user_id: "user-bin" }],
+      ["영구 삭제", "/admin/households/delete", { confirm_name: "G 가계부 A" }],
+      ["남은 줄 정리", "/admin/households/clear-logs", {}],
+    ]) {
+      for (const [label, url, household] of [["폼 [A, B]", path, [GA, GB]], ["폼 [B, A]", path, [GB, GA]], ["주소 B·폼 A", `${path}?household_id=${GB}`, GA], ["주소 [A, B]·폼 없음", `${path}?household_id=${GA}&household_id=${GB}`, undefined]]) {
+        const reply = await counted(() => post(url, household === undefined ? fields : { household_id: household, ...fields }));
+        ok(reply.status === 303 && reply.location === MANY_WRITE_REDIRECT && adminOnly(reply.paths) && writesOf(reply.paths).length === 0 && state() === before, `R2-9 ${what} ${label} = 목록 + ‘아무것도 바꾸지 않았습니다’, 대상 읽기·쓰기 0 (${reply.status} ${reply.location} · ${others(reply.paths)})`);
+      }
+    }
+    // 가계부 하나(주소와 폼이 같은 값이어도)면 예전처럼 바꾼다.
+    const renamed = await post(`/admin/households/rename?household_id=${GA}`, { household_id: GA, name: "G 가계부 A 새 이름" });
+    ok(renamed.status === 303 && renamed.location.startsWith(`/admin/households/${GA}`) && db.households.find((row) => row.id === GA)?.name === "G 가계부 A 새 이름" && db.households.find((row) => row.id === GB)?.name === "G 가계부 B", `R2-9 주소·폼이 같은 가계부의 이름 바꾸기 = 그 가계부만 바꾼다 (${renamed.status} ${renamed.location})`);
+    const role = await post("/admin/households/member-role", { household_id: GA, user_id: "user-bin", role: "admin" });
+    ok(role.status === 303 && db.household_members.find((row) => row.household_id === GA && row.user_id === "user-bin")?.role === "admin" && db.household_members.find((row) => row.household_id === GB && row.user_id === "user-bin")?.role === "member", `R2-9 폼에 가계부 하나인 구성원 역할 = 그 가계부만 바꾼다 (${role.status} ${role.location})`);
+  });
+
+  await section("R2-7 카카오 저장 확인의 가계부 값 꼴", async () => {
+    const events = globalThis.__AB_OPS_EVENTS || [];
+    const failedEvents = () => events.filter((event) => event.kind === "kakao_recent_read_failed").length;
+    for (const value of ["abc123", "G 가계부"]) {
+      const restore = intercept(({ url }) => (url.pathname === "/rest/v1/households" && decodeURIComponent(url.search).includes(`id=eq.${value}`) ? new Response(JSON.stringify({ code: "22P02", details: null, hint: null, message: `invalid input syntax for type uuid: "${value}"` }), { status: 400, headers: { "content-type": "application/json" } }) : null));
+      events.length = 0;
+      let reply;
+      try { reply = await counted(() => get(fx, `/kakao-recent?household_id=${encodeURIComponent(value)}`, A)); } finally { restore(); }
+      ok(reply.status === 303 && reply.location === "/kakao-recent?err=admin_household_not_found" && transactionReads(reply.paths).length === 0 && failedEvents() === 0, `R2-7 uuid 꼴이 아닌 가계부 값(${value} — DB 형 변환 오류 22P02) = 고르기 + ‘찾지 못함’, 운영 경고 없음 (${reply.status} ${reply.location} · 경고 ${failedEvents()})`);
+    }
+    for (const [what, make] of [["저장소 503", () => new Response("upstream down", { status: 503 })], ["다른 400(42501)", () => new Response(JSON.stringify({ code: "42501", details: null, hint: null, message: "permission denied for table households" }), { status: 400, headers: { "content-type": "application/json" } })]]) {
+      const restore = intercept(({ url }) => (url.pathname === "/rest/v1/households" ? make() : null));
+      events.length = 0;
+      let reply;
+      try { reply = await get(fx, `/kakao-recent?household_id=${GA}`, A); } finally { restore(); }
+      ok(reply.status === 503 && failedEvents() === 1, `R2-7 ${what} = 예전처럼 503·운영 경고 kakao_recent_read_failed 하나 (${reply.status} · 경고 ${failedEvents()})`);
+    }
+  });
+
+  await section("R2-10 백업 복구 단계(가계부 둘)", async () => {
+    const exported = await get(fx, `/admin/export/json?household_id=${GA}&month=2026-07`, A);
+    let parsed = null;
+    try { parsed = JSON.parse(exported.text); } catch (_) { parsed = null; }
+    ok(exported.status === 200 && parsed?.scope?.household_id === GA && (parsed?.transactions || []).length === 2, `R2-10 (장면) A 의 백업 파일 (${exported.status} · ${(parsed?.transactions || []).length}건)`);
+    const backup = exported.text;
+    db.transactions.splice(0, db.transactions.length, ...db.transactions.filter((row) => row.household_id !== GA));
+    const casesOf = (fileField, file, extra) => [
+      ["폼 [A, B]", "", { [fileField]: { file }, household_id: [GA, GB], month: "2026-07", ...extra }],
+      ["폼 [B, A]", "", { [fileField]: { file }, household_id: [GB, GA], month: "2026-07", ...extra }],
+      ["주소 B·폼 A", `?household_id=${GB}`, { [fileField]: { file }, household_id: GA, month: "2026-07", ...extra }],
+    ];
+    const stage = async (what, path, cases) => {
+      for (const [label, query, fields] of cases) {
+        const reply = await counted(() => post(`${path}${query}`, fields, { multipart: true }));
+        ok(reply.status === 400 && reply.text.includes(RESTORE_MANY) && adminOnly(reply.paths) && writesOf(reply.paths).length === 0 && !db.transactions.some((row) => row.household_id === GA), `R2-10 ${what} ${label} = 400·안내, 가계부 목록·기록 읽기 0·쓰기 0 (${reply.status} · ${others(reply.paths)})`);
+      }
+    };
+    await stage("비교", "/backup/compare", casesOf("backup_file", backup, {}));
+    await stage("후보 고르기", "/backup/select", casesOf("backup_file", backup, {}));
+    // 가계부 하나면 예전처럼 비교·후보·최종 확인·적용.
+    const compared = await post("/backup/compare", { backup_file: { file: backup }, household_id: GA, month: "2026-07" }, { multipart: true });
+    ok(compared.status === 200 && !compared.text.includes(RESTORE_MANY), `R2-10 비교(가계부 하나)는 그대로 (${compared.status})`);
+    const selectedPage = await post("/backup/select", { backup_file: { file: backup }, household_id: GA, month: "2026-07" }, { multipart: true });
+    const unescape = (text) => String(text).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    let selected = [];
+    try { selected = JSON.parse(unescape((selectedPage.text.match(/id="candidateJson" value="([^"]*)"/) || ["", "[]"])[1])); } catch (_) { selected = []; }
+    ok(selectedPage.status === 200 && Array.isArray(selected) && selected.length === 2, `R2-10 후보 고르기(가계부 하나)는 그대로 — 후보 ${selected.length}건 (${selectedPage.status})`);
+    const plan = JSON.stringify({ app: "kakao-accountbook", version: "V22.9.156", created_at: "2026-07-20T03:00:00.000Z", mode: "candidate_plan_only_no_db_write", household_id: GA, selected_count: selected.length, selected });
+    const password = fx.env.ADMIN_PASSWORD;
+    await stage("최종 확인", "/backup/final-check", casesOf("plan_file", plan, { admin_password: password }));
+    await stage("적용", "/backup/apply", casesOf("plan_file", plan, { admin_password: password, confirm_text: "가져오기 적용" }));
+    const checked = await post("/backup/final-check", { plan_file: { file: plan }, household_id: GA, month: "2026-07", admin_password: password }, { multipart: true });
+    ok(checked.status === 200 && !checked.text.includes(RESTORE_MANY), `R2-10 최종 확인(가계부 하나)은 그대로 (${checked.status})`);
+    const applied = await post("/backup/apply", { plan_file: { file: plan }, household_id: GA, month: "2026-07", admin_password: password, confirm_text: "가져오기 적용" }, { multipart: true });
+    const restored = db.transactions.filter((row) => row.household_id === GA).length;
+    ok(applied.status === 200 && restored === 2 && db.transactions.filter((row) => row.household_id === GB).length === 1, `R2-10 적용(가계부 하나)은 그대로 — A 의 기록 ${restored}건, B 그대로 (${applied.status})`);
   });
 }));
 
@@ -791,6 +1077,22 @@ await withClock("2026-12-04", () => fixture(async (fx) => {
     setLegacy([]);
   });
 
+  // Codex 재검토(검사 V-4): 이 가계부 id 가 값에 든 새 연결 줄의 앞 1,000줄(키 순)이 모두 다른 가계부로 가고 1,001째 줄만 이 가계부로 가면, 앞 1,000줄
+  // 안에서는 이 가계부로 가는 방을 못 찾았고 끝까지 세지 않았으니 수·종류 모두 ‘확인 못 함’ 이다(‘0곳’·웹이 아니다).
+  await section("D 새 연결 줄 — 앞 1,000줄이 모두 다른 가계부", async () => {
+    setLegacy([]);
+    const lines = Array.from({ length: 1001 }, (_, i) => `v156-v4-${i}`).map((groupKey) => ({ groupKey, itemKey: kakaoGroupLinkItemSettingsKey(groupKey) })).sort((a, b) => (a.itemKey < b.itemKey ? -1 : 1));
+    for (const [i, { groupKey, itemKey }] of lines.entries()) {
+      const here = i === lines.length - 1;
+      db.accountbook_settings.push({ key: itemKey, value: JSON.stringify({ group_key: groupKey, household_id: here ? HH : TRIP, household_name: here ? "새 연결" : `${HH} 에서 옮김`, invite_code: "", linked_by: "", linked_at: "2026-11-20T00:00:00.000Z" }) });
+    }
+    const reply = await detail(HH);
+    ok(reply.status === 200 && factOf(reply.text, "이어진 단톡방") === "확인 못 함(끝까지 세지 않았어요)" && kindOf(reply.text) === CAPPED_UNKNOWN_BADGE, `D 앞 1,000줄이 모두 다른 가계부·1,001째만 이 가계부 = 수·종류 모두 ‘확인 못 함’(‘0곳’·웹 아님) (${factOf(reply.text, "이어진 단톡방")} · ${kindOf(reply.text).replace(/<[^>]+>/g, "")})`);
+    const newReads = reply.paths.filter((line) => line.includes("key=like.kakao_group_link_v2254:"));
+    ok(newReads.length === 2 && newReads.every((line) => line.includes("order=key.asc")) && newReads[0].includes("limit=1000&offset=0") && newReads[1].includes("limit=1&offset=1000"), `D 그때 새 연결 읽기 = 키 순 1,000줄 + 그다음 1줄(1,001줄째가 있는지) (${newReads.length}번 · ${newReads.map((line) => (line.match(/limit=[0-9]+&offset=[0-9]+/) || ["?"])[0]).join(" , ")})`);
+    setLegacy([]);
+  });
+
   await section("D 못 읽음", async () => {
     setLegacy(rooms("v156-fail", 20, HH));
     const fail = await failing(({ table, search }) => table === "accountbook_settings" && search.includes("kakao_group_links"), () => get(fx, `/admin/households/${HH}`, A));
@@ -821,6 +1123,43 @@ await section("E 관제 판·머리 링크", async () => {
     ok(response.status === 200 && html.includes(`id="adminHome" href="${home}"`), `E 관제 Worker ${path} 의 관리 홈 링크 = ${home} (${response.status})`);
   }
 });
+
+// ── F12 백업센터: 다른 해·가계부 40곳과 41곳(Codex 재검토 — 검사) ─────────────────────────────────────
+await withClock("2028-03-15", () => fixture(async (fx) => {
+  fx.env.ADMIN_PASSWORD = "admin-scope-f12-v229156";
+  fx.env.ADMIN_SESSION_SECRET = "admin-scope-f12-session-v229156";
+  const db = fx.db;
+  resetIsolateState();
+  const loginResponse = await app.fetch(new Request(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin", accept: "text/html" }, body: new URLSearchParams({ password: fx.env.ADMIN_PASSWORD, return_to: "/?legacy=1" }).toString() }), fx.env, ctx);
+  const A = ((loginResponse.headers.get("set-cookie") || "").match(/ab_admin=[^;]+/) || [""])[0];
+  ok(Boolean(A), "F12 관리자 로그인 쿠키");
+  const center = () => get(fx, `/backup?household_id=${HH}&month=2028-03`, A);
+  const householdButtons = (html) => {
+    const block = (String(html).match(/<h3>가계부별 전체 기간 백업<\/h3><div class="actions">([\s\S]*?)<\/div>/) || ["", ""])[1];
+    return [...block.matchAll(/<a class="btn light" href="\/admin\/export\/json\?/g)].length;
+  };
+
+  await section("F12 다른 해의 연도 단추·안내", async () => {
+    const page = await center();
+    const years = [...page.text.matchAll(/&amp;year=(\d{4})">\d{4}년만<\/a>/g)].map((m) => m[1]);
+    eq(years.join(","), "2028,2027,2026,2025,2024", "F12 2028년의 연도 단추 = 2028년부터 다섯 해");
+    ok(page.status === 200 && page.text.includes("아래 연도별 단추(2024~2028년)로 해마다 받고, 그보다 오래된 해는 위에서 달을 골라 ‘백업 기준 변경’ 뒤 그 달만 받으세요.") && !page.text.includes("(2022~2026년)"), `F12 2028년의 연도 안내 = 단추가 주는 해 (${page.status})`);
+  });
+
+  await section("F12 가계부 40곳·41곳", async () => {
+    const first = db.households.length;
+    for (let i = 0; db.households.length < 40; i += 1) db.households.push({ id: uuidOf(`v156-f12-hh-${i}`), name: `F12 가계부 ${i}`, invite_code: `V156F${String(i).padStart(3, "0")}`, created_at: `2028-01-${String(1 + (i % 28)).padStart(2, "0")}T00:00:00.000Z` });
+    const forty = await center();
+    ok(forty.status === 200 && householdButtons(forty.text) === 40 && !forty.text.includes("개만 보여 줍니다"), `F12 가계부 40곳 = 가계부별 단추 40개·‘처음 40개만’ 안내 없음 (단추 ${householdButtons(forty.text)}, 픽스처 처음 ${first}곳)`);
+    db.households.push({ id: uuidOf("v156-f12-hh-41"), name: "F12 가계부 마흔하나", invite_code: "V156F041", created_at: "2028-02-01T00:00:00.000Z" });
+    const fortyOne = await center();
+    const notice = (fortyOne.text.match(/<p class="muted">(가계부가 [^<]*개만 보여 줍니다\.[^<]*<a href="[^"]*">가계부 고르기<\/a>[^<]*)<\/p>/) || ["", ""])[1];
+    eq(notice, "가계부가 41개라 처음 40개만 보여 줍니다. 나머지 가계부는 <a href=\"/backup?month=2028-03\">가계부 고르기</a>에서 찾아 고른 뒤 받으세요.", "F12 가계부 41곳 = ‘나머지 가계부’ 안내(정확한 수)와 고르기 링크");
+    eq(householdButtons(fortyOne.text), 40, "F12 가계부 41곳이어도 가계부별 단추는 40개");
+    const chooser = await get(fx, "/backup?month=2028-03", A);
+    ok(chooser.status === 200 && chooser.text.includes('action="/admin/find"') && chooser.text.includes('name="for" value="backup"'), `F12 그 링크 = 찾기가 되는 백업 가계부 고르기 (${chooser.status})`);
+  });
+}));
 
 if (failures.length) {
   console.log(`FAIL: V22.9.156 관리 화면 남은 것 — ${failures.length} of ${checks} checks`);

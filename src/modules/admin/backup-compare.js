@@ -20,7 +20,8 @@ import { fetchBudgets, fetchRecurringStrict } from "../domain/budgets.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 import {
-  adminChooserHrefV229155, adminHouseholdChoiceV229156, renderAdminLedgerChooserV229155,
+  adminChooserHrefV229155, adminHouseholdChoiceV229156, adminRequestHouseholdChoiceV229156,
+  renderAdminLedgerChooserV229155,
 } from "./admin-home-v229155.js";
 // @build:imports-end
 
@@ -584,10 +585,14 @@ async function handleBackupComparePage(request, env, url) {
 
 async function handleBackupComparePost(request, env) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/?legacy=1");
+  // V22.9.156 Codex 재검토(P1): 폼을 먼저 읽고 가계부 칸(주소 + 폼)이 서로 다른 둘 이상이면 가계부 목록·파일·DB 를 읽기 전에 멈춘다(backupRestoreFormV229156).
+  const restoreForm = await backupRestoreFormV229156(request);
+  if (restoreForm.many) return htmlResponse(renderBackupCompareHtml({ households: [], month: restoreForm.month, error: BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 }), 400);
   let households = [];
   try { households = await fetchAdminHouseholds(env); } catch (_) {}
   try {
-    const form = await request.formData();
+    if (restoreForm.error) throw restoreForm.error;
+    const form = restoreForm.form;
     const file = form.get("backup_file");
     if (!file || typeof file.text !== "function") {
       return htmlResponse(renderBackupCompareHtml({ households, error: "업로드된 JSON 파일이 없습니다." }), 400);
@@ -602,7 +607,7 @@ async function handleBackupComparePost(request, env) {
     const scope = safeObject(payload.scope);
     const view = backupRestoreView(payload, form.get("month"));
     const month = view.month;
-    const formHouseholdId = String(form.get("household_id") || "").trim();
+    const formHouseholdId = restoreForm.householdId;
     const householdId = formHouseholdId || String(scope.household_id || "").trim();
     households = await withRequestedAdminHouseholdsV229154(env, households, [formHouseholdId, String(scope.household_id || "").trim()], { soft: true });
     if (!validation.ok) {
@@ -618,11 +623,23 @@ async function handleBackupComparePost(request, env) {
     return htmlResponse(renderBackupCompareHtml({ households, error: "백업 비교를 완료하지 못했습니다. 파일 구조와 선택한 가계부를 확인해 주세요." }), 400);
   }
 }
+// V22.9.156 Codex 재검토(P1): 백업 복구 단계(비교·후보 고르기·최종 확인·적용 — POST)의 폼을 먼저 읽고 가계부 칸(주소의 household_id + 폼의 household_id 모두)을
+// 공용 판정(adminRequestHouseholdChoiceV229156)으로 본다. 서로 다른 값이 둘 이상이면 many — 부르는 곳은 가계부 목록·백업(계획) 파일·DB 를 읽거나 쓰기 전에
+// 400 으로 멈춘다(그 뒤의 파일 가계부 대조는 예전 그대로). 예전에는 폼의 첫 값만 읽어 [A, B] 는 A 로, 주소 B·폼 A 는 A 로 비교·복구했다(적용 단계는
+// 계획 파일의 가계부가 첫 값과 같으면 저장했다). 폼을 읽지 못하면 error 를 돌려준다(부르는 곳이 예전과 같은 실패 길로 던진다).
+const BACKUP_RESTORE_HOUSEHOLD_MANY_V229156 = "가계부가 둘 이상 실려 처리하지 않았습니다. 파일 내용은 보지 않았고 아무 행도 저장하지 않았습니다. 화면을 새로고침한 뒤 가계부를 하나만 골라 주세요.";
+async function backupRestoreFormV229156(request) {
+  let form = null;
+  try { form = await request.formData(); } catch (err) { return { form: null, error: err, householdId: "", many: false, month: currentMonthKst() }; }
+  const choice = adminRequestHouseholdChoiceV229156(request, form);
+  return { form, error: null, householdId: choice.id, many: choice.many, month: validMonth(form.get("month")) || currentMonthKst() };
+}
 // @build:exports-start
 export {
-  backupHouseholdLabelV229126, backupHouseholdScopeV229126, backupRestoreView,
-  compareBackupTransactions, handleAdminExportJson, handleBackupCenterPage, handleBackupComparePage,
-  handleBackupComparePost, handleBackupPreviewPage, handleBackupPreviewPost, safeArray, safeObject,
-  selectAdminFileHousehold, transactionComparable, transactionSignature, validateBackupPayloadShape,
+  BACKUP_RESTORE_HOUSEHOLD_MANY_V229156, backupHouseholdLabelV229126, backupHouseholdScopeV229126,
+  backupRestoreFormV229156, backupRestoreView, compareBackupTransactions, handleAdminExportJson,
+  handleBackupCenterPage, handleBackupComparePage, handleBackupComparePost, handleBackupPreviewPage,
+  handleBackupPreviewPost, safeArray, safeObject, selectAdminFileHousehold, transactionComparable,
+  transactionSignature, validateBackupPayloadShape,
 };
 // @build:exports-end

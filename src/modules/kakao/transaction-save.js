@@ -4,7 +4,8 @@ import {
 } from "../runtime/ops-telemetry.js";
 import {
   assertSettingsLeaseFresh, claimOperationLease, deferKakaoAfterReply, operationLeaseOwner,
-  parseStrictSettingsObject, releaseOperationLease, safeError, withSettingsRmwLease,
+  parseStrictSettingsObject, releaseOperationLease, safeError, supabaseErrorBodyV229156,
+  withSettingsRmwLease,
 } from "../runtime/leases.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import { sha256Hex } from "../auth/crypto-admin-session.js";
@@ -644,8 +645,13 @@ async function handleKakaoRecentDebug(request, env, url) {
   let household = null;
   let rows;
   try {
+    // Codex 재검토(P2): 운영 가계부 id 칸은 uuid 라 uuid 꼴이 아닌 값은 DB 가 형 변환 오류(22P02)로 거절한다 — 그 오류는 저장소 장애(503·운영 사건)가
+    // 아니라 ‘찾지 못함’ 이다(예전에는 503 과 kakao_recent_read_failed 경고). 글자 id 로 찾는 길(메모리 픽스처·옛 꼴)은 그대로 두고, 다른 읽기 오류는 예전처럼 503.
     const found = /^[A-Za-z0-9_-]{1,160}$/.test(hid)
-      ? await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" })
+      ? await supabase(env, `/rest/v1/households?id=eq.${encodeURIComponent(hid)}&select=id,name&limit=1`, { method: "GET" }).catch((err) => {
+        if (supabaseErrorBodyV229156(err)?.code === "22P02") return [];
+        throw err;
+      })
       : [];
     if (!Array.isArray(found)) throw new Error("kakao_recent_household_invalid");
     household = found[0] || null;

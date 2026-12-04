@@ -28,6 +28,18 @@ function isUniqueConstraintError(err) {
   return /(?:Supabase\s+409|\b23505\b|duplicate key|unique constraint)/i.test(safeError(err));
 }
 
+// V22.9.156 Codex 재검토(P2): 저장소 호출(data/supabase-client.js 의 supabase())이 던진 ‘Supabase <상태>: <본문>’ 오류에서 PostgREST 본문의 code
+// (SQLSTATE — DB 함수의 raise exception 은 P0001, uuid 칸의 형 변환 오류는 22P02)와 message 만 꺼낸다. details·hint 는 돌려주지 않는다(기록 원문이 들어갈
+// 수 있다 — 오류를 이름으로 가르는 곳이 그 글자에 속지 않게). 그 꼴이 아니거나 본문이 JSON 객체가 아니면(500자에서 잘린 본문 포함) null.
+function supabaseErrorBodyV229156(err) {
+  const match = /^Supabase (\d{3}): ([\s\S]*)$/.exec(String(err?.message || ""));
+  if (!match) return null;
+  let body = null;
+  try { body = JSON.parse(match[2]); } catch (_) { return null; }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  return { status: Number(match[1]), code: typeof body.code === "string" ? body.code : "", message: typeof body.message === "string" ? body.message : "" };
+}
+
 function isOperationLockRpcUnavailable(err) {
   return /(?:Supabase\s+404|\bPGRST202\b|\b42883\b|schema cache|function\s+.*accountbook_(?:claim|release)_operation.*does not exist|could not find.*accountbook_(?:claim|release)_operation)/i.test(safeError(err));
 }
@@ -230,7 +242,7 @@ export {
   assertSettingsLeaseFresh, claimOperationLease, deferKakaoAfterReply, finishKakaoMessageLeases,
   isUniqueConstraintError, logWorkerError, operationLeaseOwner, parseStrictSettingsArray,
   parseStrictSettingsObject, releaseOperationLease, runKakaoAfterReply, safeError,
-  settingsDataError, withGlobalIdentitySettingsRmw, withHouseholdDatabaseLease,
-  withHouseholdSettingsRmw, withOperationMutex, withSettingsRmwLease,
+  settingsDataError, supabaseErrorBodyV229156, withGlobalIdentitySettingsRmw,
+  withHouseholdDatabaseLease, withHouseholdSettingsRmw, withOperationMutex, withSettingsRmwLease,
 };
 // @build:exports-end
