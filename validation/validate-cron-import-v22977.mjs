@@ -17,6 +17,9 @@ import { CATEGORY_RULES } from "../src/modules/nlu/category-rules.js";
 import { nowKstDate, withKstNowScope } from "../src/modules/nlu/date-payment.js";
 import { transactionTypeFromText } from "../src/modules/client/shared-input-parsers.js";
 import { fixture, intercept, post, putSetting, settingValue, counter } from "./lib-audit-v22934.mjs";
+import { recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
+// V22.9.159 (Codex 처음 검토 19): 있는 정기 항목 고치기는 그 칸을 열 때의 판(rev)을 싣는다(판 없는 고치기는 쓰지 않고 돌려보낸다) — 지금 행의 판.
+const revOf = (fx, id) => recurringRuleRevV229159(fx.db.accountbook_recurring.find((row) => row.id === id));
 
 const args = process.argv.slice(2);
 const only = args.find((arg) => arg === "m8" || arg === "e1") || "";
@@ -161,7 +164,7 @@ async function m8() {
       }
       ok(stale && recurringTx(fx, "m8d-rent").length === 0, `M-8-D ${path} 10월 스냅숏은 있고 10월 31일 월세는 아직 없다`);
       globalThis.__AB_QA_FIXED_NOW_MS = KST("2026-11-01", "20:00");
-      const saved = await post(fx, path, { id: "m8d-rent", household_id: "house-home", month: "2026-11", type: "expense", memo: "월세", amount: "700000", day_of_month: "31", category: "주거/관리", payment_method: "계좌이체", user_id: "user-bin", return_to: "/reserve-plans?household_id=house-home&month=2026-11#fixed" });
+      const saved = await post(fx, path, { id: "m8d-rent", rev: revOf(fx, "m8d-rent"), household_id: "house-home", month: "2026-11", type: "expense", memo: "월세", amount: "700000", day_of_month: "31", category: "주거/관리", payment_method: "계좌이체", user_id: "user-bin", return_to: "/reserve-plans?household_id=house-home&month=2026-11#fixed" });
       ok(saved.status === 303 && /recurring_saved/.test(saved.decoded), `M-8-D ${path} 월세를 70만 원으로 고친다`);
       eq(recurringTx(fx, "m8d-rent").map((t) => t.amount).join(","), "650000", `M-8-D ${path} 놓친 10월 몫이 고치기 전 금액으로 들어간다`);
       const rebuilt = snapshotOf(fx, "house-home", "2026-10");

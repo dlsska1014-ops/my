@@ -20057,6 +20057,20 @@ async function handleImportTemplateXls(request, env) {
 const ADMIN_IMPORT_MAX_ROWS = 3000;
 const ADMIN_IMPORT_BATCH_ROWS = 1000;
 
+// V22.9.159 (Codex 처음 검토 21): 음수 금액 행을 어느 쪽으로 읽었는지 행마다 남기는 안내 글(예전 글 그대로). 미리보기 위 부호 설명(my/backup-import.js)이
+// 표의 행을 이 글로 세어 행 판정과 맞춘다 — 해석 결과(rows·accepted·sign_convention)는 바꾸지 않는다.
+const IMPORT_REFUND_WARNING_V229159 = "음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.";
+const IMPORT_INCOME_REVERSED_WARNING_V229159 = "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.";
+// V22.9.159 (Codex 처음 검토 18): 관리자 가져오기가 저장하지 않은 방향 어긋남 행(D1)의 안내 — 행 번호(파일의 줄)와 까닭. 다시 올릴 때 이미 저장한 행이
+// 겹치지 않게 그 행만 고쳐 따로 올리라고 한다(행 id 는 원문 전체로 정하므로 고친 파일 전체를 다시 올리면 저장한 행을 같은 행으로 알아보지 못한다).
+function adminImportHeldRowV229159(entry = {}) {
+  const conflict = safeObject(entry.type_conflict);
+  const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0);
+  const amountSide = conflict.amount === "income" ? "수입(입금)" : "지출(출금)";
+  const typeRead = conflict.amount === "income" ? "지출로" : "수입으로";
+  return { row_number: rowNumber, message: `${rowNumber}행: 구분 칸(‘${String(conflict.text || "")}’)은 ${typeRead} 읽히지만 금액이 ${amountSide} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.` };
+}
+
 async function handleAdminImportJson(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return jsonResponse({ ok: false, error: "import_recovery_read_only", message: "복구 모드에서는 가져오기를 저장하지 않습니다. 원본과 기존 미리보기를 보관해 주세요." }, 503);
   try {
@@ -20075,13 +20089,29 @@ async function handleAdminImportJson(request, env) {
     // 같은 파일을 다시 내면 두 번 저장됐다. 이제 id 를 (가계부·기본 지출자·원문, 행 순서)로 정해 같은 파일을 다시 제출해도 이미
     // 저장된 행은 건너뛴다. 저장은 1,000행씩 나눠 최대 ADMIN_IMPORT_MAX_ROWS 행까지 하고(저장소 호출: 묶음당 1번 + 확인 80행당 1번),
     // 그보다 많거나 파일을 끝까지 읽지 못했으면 아무것도 저장하지 않고 나눠 올리라고 답한다.
-    const cleaned = cleanImportedRowsForInsert(parsed.rows);
+    // V22.9.159 (Codex 처음 검토 18): 통장 꼴 표에서 구분 글과 금액 칸의 수입·지출 방향이 어긋난 행(D1 — 미리보기에서는 확인 필요로 기본 선택하지 않는
+    // 행)은 이 길이 확인 없이 바로 저장하므로 저장하지 않고 행 번호·까닭을 돌려준다(held_rows·warnings). 행 id 는 예전처럼 저장 후보 전체의 순서로 정해
+    // 같은 파일을 다시 내도 저장한 행은 다시 넣지 않는다. 다른 확인 필요 까닭(음수 환불·수입 정정·취소 말·연도 기준·외화 표시)은 예전처럼 저장한다.
+    const heldEntriesV229159 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.type_conflict && entry.row).map((entry) => [entry.row, entry]));
+    const candidates = [];
+    for (const parsedRow of safeArray(parsed.rows)) {
+      const [clean] = cleanImportedRowsForInsert([parsedRow]);
+      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null });
+    }
+    const cleaned = candidates.map((candidate) => candidate.row);
     if (parsed.analysis_complete === false || cleaned.length > ADMIN_IMPORT_MAX_ROWS) {
       return jsonResponse({ ok: false, error: "import_too_many_rows", rows: cleaned.length, max_rows: ADMIN_IMPORT_MAX_ROWS, message: `저장할 수 있는 행이 ${numberWithCommas(cleaned.length)}행${parsed.analysis_complete === false ? " 넘게 있어" : "이라"} 아무것도 저장하지 않았습니다. 한 번에 ${numberWithCommas(ADMIN_IMPORT_MAX_ROWS)}행까지 가져올 수 있으니 파일을 나눠 올려 주세요.` }, 413);
     }
     const idSeed = `admin:${await sha256Hex(`${householdId}|${defaultUserId}|${rawText}`)}`;
     const rows = [];
-    for (const [index, row] of cleaned.entries()) rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
+    const heldRows = [];
+    for (const [index, candidate] of candidates.entries()) {
+      if (candidate.held) { heldRows.push(adminImportHeldRowV229159(candidate.held)); continue; }
+      const row = candidate.row;
+      rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
+    }
+    const heldWarnings = heldRows.map((item) => item.message);
+    if (!rows.length && heldRows.length) return jsonResponse({ ok: false, error: "import_rows_need_review", held: heldRows.length, held_rows: heldRows.slice(0, 20), skipped: parsed.skipped + heldRows.length, warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), message: `구분 칸과 금액 칸의 수입·지출 방향이 다른 ${numberWithCommas(heldRows.length)}행뿐이라 아무것도 저장하지 않았습니다. ${heldWarnings.slice(0, 3).join(" ")}` }, 400);
     if (!rows.length) return jsonResponse({ ok: false, error: "no_valid_rows", message: "저장 가능한 행을 찾지 못했습니다.", skipped: parsed.skipped }, 400);
     if (rows.some((row) => !activeSpenderExists(members, row.user_id))) return jsonResponse({ ok: false, error: "spender_not_member", message: "가져오기 행의 지출자가 현재 가계부의 활성 참여자가 아닙니다." }, 400);
     let inserted = 0, duplicates = 0, committedRows = 0;
@@ -20102,7 +20132,7 @@ async function handleAdminImportJson(request, env) {
     }
     const found = await reconcileImportedTransactionIds(env, householdId, rows.map(row => ({ ...row, source: "my_import" })));
     if (found.size !== rows.length) return jsonResponse({ ok: false, error: "import_write_unknown", inserted, message: "저장된 내용을 파일과 맞춰 보지 못했습니다. 거래 목록에서 결과를 확인해 주세요. 같은 파일을 그대로 다시 제출해도 이미 저장된 행은 다시 넣지 않습니다." }, 503);
-    return jsonResponse({ ok: true, inserted, skipped: parsed.skipped + duplicates, duplicates, rows: rows.length, date_samples: rows.slice(0, 5).map(r => r.transaction_date), warnings: parsed.warnings.slice(0, 20) });
+    return jsonResponse({ ok: true, inserted, skipped: parsed.skipped + duplicates + heldRows.length, duplicates, rows: rows.length, date_samples: rows.slice(0, 5).map(r => r.transaction_date), warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), ...(heldRows.length ? { held: heldRows.length, held_rows: heldRows.slice(0, 20) } : {}) });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_import_failed", severity: "error", path: "/admin/import/json", method: "POST", detail: safeError(err) });
     return jsonResponse({ ok: false, error: "import_failed", message: "가져오기를 완료하지 못했습니다. 거래 목록에서 저장 결과를 확인한 뒤 같은 파일을 다시 제출해 주세요." }, 500);
@@ -20625,6 +20655,24 @@ function importDateFromFreeText(text = "", options = {}) {
 }
 
 // 날짜 열(제목 표의 date 필드, 키:값 행의 날짜 항목, 객체의 날짜 키)이 있는 행인지.
+// V22.9.159 (Codex 처음 검토 16·17): 금액 칸이 수입·지출 방향을 정하는 규칙(D1)은 수입(입금)·지출(출금) 금액 칸이 둘 다 있는 표 — 통장 꼴 — 에서만 쓴다.
+// ‘승인금액’·‘결제금액’ 처럼 지출 칸 별칭인 금액 칸 하나만 있는 카드 명세서는 승인과 취소를 한 칸에 적으므로 구분 글·취소 문맥이 먼저다(예전 그대로).
+// 외화 금액 칸은 세지 않는다(해석이 원화 금액 칸만 쓰는 것과 같다).
+const IMPORT_FOREIGN_HEADER_V229159 = /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i;
+function importBankbookColumnsV229159(columns = [], headers = []) {
+  const has = (field) => safeArray(columns).some((column, index) => column?.field === field && !column.foreign && !IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? "")));
+  return has("income") && has("expense");
+}
+// 한 행(가져오기 객체)이 통장 꼴 표에서 왔는가. 제목 행으로 만든 객체는 표의 칸 구성(__bankbook)을, 그 밖의 객체는 칸 이름(키)을 본다.
+function importBankbookRowV229159(obj = {}) {
+  if (obj.__mapped === true) return obj.__bankbook === true;
+  const fields = new Set();
+  for (const header of safeArray(obj.__headers)) if (!IMPORT_FOREIGN_HEADER_V229159.test(String(header))) fields.add(canonicalImportField(header));
+  for (const key of Object.keys(safeObject(obj.__canonical))) fields.add(key);
+  for (const key of Object.keys(obj || {})) if (!key.startsWith("__") && !IMPORT_FOREIGN_HEADER_V229159.test(key)) fields.add(canonicalImportField(key));
+  return fields.has("income") && fields.has("expense");
+}
+
 function importHasDateField(obj = {}) {
   if (obj.__mapped === true) return obj.__has_date === true;
   if (safeArray(obj.__headers).some((header) => canonicalImportField(header) === "date")) return true;
@@ -20672,6 +20720,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
   let sectionId = 1;
   let columns = effectiveImportColumns(headers, sectionId, options);
   let fields = columns.map((column) => column.field);
+  let bankbook = importBankbookColumnsV229159(columns, headers);
   let positiveExpense = 0;
   let negativeIncome = 0;
   let refundNegative = 0;
@@ -20680,9 +20729,10 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     if (!cells.some((cell) => String(cell ?? "").trim())) continue;
     if (cells.csv_error) continue;
     if (isImportSheetMarker(cells)) continue;
-    if (options.mappingPlan?.headerIndexes.has(i)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map(column => column.field); continue; }
+    if (options.mappingPlan?.headerIndexes.has(i)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map(column => column.field); bankbook = importBankbookColumnsV229159(columns, headers); continue; }
     const aligned = alignImportCells(headers, cells, columns);
     let money = null;
+    let moneyField = "";
     let typed = "";
     if (aligned.matched) {
       fields.forEach((field, index) => {
@@ -20691,12 +20741,16 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
         if (field === "type") typed = normalizeImportTypeValue(value) || typed;
         if (!["amount", "income", "expense"].includes(field) || money || /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(String(headers[index]))) return;
         const info = parseImportAmountCell(value);
-        if (info.amount > 0) { money = info; if (field !== "amount") typed = field; }
+        if (info.amount > 0) { money = info; moneyField = field; if (field !== "amount") typed = field; }
       });
     }
+    // V22.9.159 (Codex 처음 검토 17): 통장 꼴 표는 행 해석(D1)처럼 금액이 든 수입·지출 칸이 구분 글보다 먼저다 — 열을 다 본 뒤 정하므로 칸 순서와 상관없다.
+    // 예전에는 구분 칸이 금액 칸 뒤에 있으면 구분 글이, 앞에 있으면 금액 칸이 이겨, 같은 행을 칸 순서만 바꿔도 파일의 부호 규칙(음수 = 지출인가)과
+    // 행의 구분이 달라졌다(입금액 −10,000 + 구분 ‘출금’ 두 행 = 수입 둘 / 지출 둘). 금액 칸이 하나뿐인 표는 예전 그대로다.
+    if (bankbook && (moneyField === "income" || moneyField === "expense")) typed = moneyField;
     // 금액이 없는 행만 제목 행인지 본다(제목 판정은 비싸고, 금액이 있는 행은 제목이 아니다).
     if (!money) {
-      if (!options.mappingPlan && looksLikeImportHeader(cells, options)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map((column) => column.field); }
+      if (!options.mappingPlan && looksLikeImportHeader(cells, options)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map((column) => column.field); bankbook = importBankbookColumnsV229159(columns, headers); }
       continue;
     }
     const inferenceCells = aligned.cells.filter((_, index) => ["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(columns[index]?.field));
@@ -20878,6 +20932,8 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     }
   });
   obj.__local_money = localMoney.size > 0;
+  // V22.9.159 (Codex 처음 검토 16): 행 칸이 비어도 표가 통장 꼴인지 알 수 있게 칸 구성으로 적어 둔다(__canonical 에는 값이 든 칸만 있다).
+  obj.__bankbook = importBankbookColumnsV229159(columns, headers);
   return obj;
 }
 
@@ -21098,7 +21154,9 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // ‘급여이체 출금’·‘Credit Card Purchase’, 입금 칸 + ‘출금’) 금액 칸을 따르고 구분 글은 없던 것처럼 본다(음수의 환불·수입 정정 규칙도 금액 칸으로).
   // 예전에는 구분 글이 이겨 출금 칸의 돈이 수입으로 저장됐다. 그 행은 까닭 글과 함께 확인 필요로 두어 미리보기에서 기본 선택하지 않는다.
   // 구분 글이 금액 칸과 같은 쪽이거나, 금액 칸이 하나뿐인 표(부호·구분 글로 정하는 표)는 예전 그대로다. 금액·날짜 읽기는 넓히지 않는다.
-  const typeConflictV229159 = !!(normalizedType && forcedType && normalizedType !== forcedType);
+  // (Codex 처음 검토 16) 이 규칙은 수입·지출 금액 칸이 둘 다 있는 표(통장 꼴)에만 쓴다. ‘승인금액’·‘결제금액’ 은 지출 칸 별칭이지만 그 칸 하나뿐인 카드
+  // 명세서는 승인과 취소를 같은 칸에 적는다 — 예전처럼 구분 글(‘수입’)·취소 문맥이 먼저다(이 판 처음 고침은 ‘수입·카드취소 10,000’ 을 지출로 저장했다).
+  const typeConflictV229159 = !!(importBankbookRowV229159(obj) && normalizedType && forcedType && normalizedType !== forcedType);
   const directionTypeV229159 = typeConflictV229159 ? "" : normalizedType;
   if (typeConflictV229159) warnings.push(`구분 칸(‘${String(typeVal).slice(0, 30)}’)은 ${normalizedType === "income" ? "수입으로" : "지출로"} 읽히지만 금액이 ${forcedType === "income" ? "수입(입금)" : "지출(출금)"} 금액 칸에 있어 금액 칸을 따랐습니다. 확인 후 저장하세요.`);
   // V22.9.37 감사 T9: 문맥으로 구분을 정할 때는 칸을 구분자 대신 공백으로 이어 본다. "…,급여,월급,…" 처럼 쉼표에
@@ -21130,7 +21188,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   if ((!signedFile || signedRefund) && chosen.negative && (directionTypeV229159 === "expense" || forcedType === "expense" || genericNegative)) {
     type = "income";
     refundFlipped = true;
-    warnings.push("음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.");
+    warnings.push(IMPORT_REFUND_WARNING_V229159);
     if (signedRefund) warnings.push("환불·취소 내용이 있는 음수 금액이라 파일의 부호 규칙(음수 = 지출)을 적용하지 않았습니다.");
   }
   // V22.9.76 감사 P1-3: 구분 열이 수입인데 금액이 음수면 수입 취소·정정이다. 예전에는 부호를 떼어 양수 수입으로 저장해
@@ -21139,7 +21197,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   if (!signedFile && chosen.negative && !refundFlipped && (directionTypeV229159 === "income" || (!directionTypeV229159 && forcedType === "income"))) {
     type = "expense";
     incomeReversed = true;
-    warnings.push("음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.");
+    warnings.push(IMPORT_INCOME_REVERSED_WARNING_V229159);
   }
 
   let paymentVal = canonicalImportValue(obj, "payment");
@@ -21179,7 +21237,12 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     _import_warnings: warnings.slice(),
     _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159,
   };
-  return { row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal) };
+  // V22.9.159 (Codex 처음 검토 18): D1 방향 어긋남은 행 밖에 함께 돌려준다(저장할 행의 값에는 넣지 않는다 — 관리자 가져오기가 그 행을 저장하지 않는다).
+  // 어긋난 행에만 붙여 다른 행의 결과는 예전과 같다.
+  return {
+    row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal),
+    ...(typeConflictV229159 ? { typeConflict: { text: String(typeVal).slice(0, 30), amount: forcedType } } : {}),
+  };
 }
 
 // V22.9.77 감사 E-1: 해석 한 번 동안 KST 현재 시각 형식기를 하나만 쓴다(자연어 행마다 새로 만들던 것). 결과는 그대로다.
@@ -21353,7 +21416,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
     // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
     const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}) });
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -31777,6 +31840,7 @@ function renderImportTab({ month, households = [], household, defaultHouseholdId
   if (!households.length) {
     return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">업로드하려면 먼저 가계부가 필요합니다.</p><div class="onboardActions"><a href="/households">가계부 만들기</a></div></section>`;
   }
+  // V22.9.159 (Codex 처음 검토 18): 업로드 스크립트의 완료 글에 확인이 필요해 저장하지 않은 행(held·held_rows — 구분 칸과 금액 칸의 방향이 다른 행)을 함께 보인다.
   return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">위 ‘가계부’ 칸의 가계부에 올립니다. 다른 가계부에 올리려면 그 칸의 ‘다른 가계부’ 를 누르세요.</p><div class="templateLinks"><a class="btn ghost" href="/admin/import/template.csv">CSV 양식 다운로드</a><a class="btn ghost" href="/admin/import/template.xls">엑셀 양식 다운로드</a></div></section><section class="card"><h3>1. 업로드 대상 가계부</h3><p class="muted" style="margin:0">현재 업로드 대상: <b id="importTargetName">${escapeHtml(selectedHousehold?.name || "선택 안 됨")}</b> — 위 ‘가계부’ 칸의 가계부예요.</p></section><section class="importGrid"><div class="card"><h3>2. 파일 업로드</h3><div class="formField"><label>업로드 기본 지출자</label><select id="importUserId">${importSpenderOptions}</select></div><div class="importDrop"><input id="importFile" type="file" accept=".csv,.txt,.tsv,.xls,.xlsx"/><div class="fileHint">CSV, TXT, TSV는 바로 분석합니다. XLS/XLSX는 브라우저에서 변환을 시도하며, 안 되면 엑셀에서 CSV로 저장 후 업로드하세요.</div></div><h3 style="margin-top:18px">또는 내용 붙여넣기</h3><textarea id="importText" class="importPaste" placeholder="엑셀에서 복사해 붙여넣거나, 자유 형식으로 입력하세요.&#10;예:&#10;2026-06-18,지출,12000,식비,점심,카드&#10;어제 병원 만오천원&#10;수입 300만원 급여"></textarea><div class="onboardActions"><button type="button" onclick="previewImportRows()">미리보기</button><button type="button" onclick="uploadImportRows()">업로드</button><button class="soft" type="button" onclick="clearImportRows()">비우기</button></div><div id="importStatus" class="importStatus" style="margin-top:12px">파일을 선택하거나 내용을 붙여넣은 뒤 미리보기를 누르세요.</div></div><div class="card"><h3>자동 분석 기준</h3><div class="mappingList"><div><b>날짜</b><br/>날짜, 일자, 거래일, 사용일, 승인일, date, 1/1/26</div><div><b>금액</b><br/>금액, 결제금액, 실지출, 지출, 수입, 출금, 입금</div><div><b>분류/내용</b><br/>분류, 카테고리, 내용, 메모, 적요, 사용처, 가맹점</div><div><b>결제수단</b><br/>카드, 현금, 계좌, 결제수단, payment</div></div><p class="muted">분류가 비어 있으면 기존 카카오 입력 분석 규칙으로 자동 분류합니다.</p></div></section><section class="card"><h3>업로드 미리보기</h3><div id="importPreview" class="importPreview"><div class="empty">아직 미리보기 데이터가 없습니다.</div></div></section><script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script><script>
 window.__IMPORT_HOUSEHOLD_ID__=${JSON.stringify(effectiveHouseholdId)};
 function setImportStatus(msg, cls){var el=document.getElementById('importStatus');if(!el)return;el.className='importStatus '+(cls||'');el.textContent=msg;}
@@ -31787,7 +31851,7 @@ function localPreviewRows(text){var lines=guessLines(text);var rows=[];for(var i
 function renderImportPreview(text){var rows=localPreviewRows(text);if(!rows.length){document.getElementById('importPreview').innerHTML='<div class="empty">읽을 데이터가 없습니다.</div>';return;}var html='<table><tbody>';for(var i=0;i<Math.min(rows.length,30);i++){html+='<tr>'+rows[i].slice(0,8).map(function(c){return '<td>'+String(c||'').replace(/[&<>]/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[m];})+'</td>';}).join('')+'</tr>';}html+='</tbody></table>';document.getElementById('importPreview').innerHTML=html;setImportStatus('미리보기 '+rows.length+'행을 읽었습니다. 업로드 전 날짜/금액 열이 잘 보이는지 확인하세요.','ok');}
 function previewImportRows(){renderImportPreview(document.getElementById('importText').value);}
 function getImportHouseholdId(){var sel=document.getElementById('importHouseholdSelect');return (sel&&sel.value)||window.__IMPORT_HOUSEHOLD_ID__||'';}
-async function uploadImportRows(){var raw=document.getElementById('importText').value;var householdId=getImportHouseholdId();if(!householdId){setImportStatus('업로드할 가계부를 먼저 선택하세요. 상단의 가계부 선택 후 다시 시도하세요.','err');return;}if(!raw.trim()){setImportStatus('업로드할 내용이 없습니다.','err');return;}setImportStatus('업로드 중입니다...','');try{var res=await fetch('/admin/import/json',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({household_id:householdId,user_id:(document.getElementById('importUserId')?document.getElementById('importUserId').value:''),raw_text:raw})});var text=await res.text();var data=null;try{data=JSON.parse(text);}catch(parseErr){var head=String(text||'').slice(0,80).replace(/\s+/g,' ');throw new Error(res.status===401?'로그인 세션이 만료되었습니다. 새로고침 후 다시 로그인하세요.':'서버가 JSON이 아닌 응답을 보냈습니다: '+head);}if(!res.ok||!data.ok)throw new Error((data&&(data.message||data.error))||('서버 오류 HTTP '+res.status));setImportStatus('업로드 완료: '+data.inserted+'건 저장, '+data.skipped+'건 제외'+(data.date_samples&&data.date_samples.length?' · 날짜 예시: '+data.date_samples.join(', '):''),'ok');}catch(e){setImportStatus('업로드 실패: '+(e.message||e),'err');}}
+async function uploadImportRows(){var raw=document.getElementById('importText').value;var householdId=getImportHouseholdId();if(!householdId){setImportStatus('업로드할 가계부를 먼저 선택하세요. 상단의 가계부 선택 후 다시 시도하세요.','err');return;}if(!raw.trim()){setImportStatus('업로드할 내용이 없습니다.','err');return;}setImportStatus('업로드 중입니다...','');try{var res=await fetch('/admin/import/json',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({household_id:householdId,user_id:(document.getElementById('importUserId')?document.getElementById('importUserId').value:''),raw_text:raw})});var text=await res.text();var data=null;try{data=JSON.parse(text);}catch(parseErr){var head=String(text||'').slice(0,80).replace(/\s+/g,' ');throw new Error(res.status===401?'로그인 세션이 만료되었습니다. 새로고침 후 다시 로그인하세요.':'서버가 JSON이 아닌 응답을 보냈습니다: '+head);}if(!res.ok||!data.ok)throw new Error((data&&(data.message||data.error))||('서버 오류 HTTP '+res.status));setImportStatus('업로드 완료: '+data.inserted+'건 저장, '+data.skipped+'건 제외'+(data.held?' · 확인이 필요해 저장하지 않은 행 '+data.held+'건: '+(data.held_rows||[]).slice(0,3).map(function(h){return h&&h.message||'';}).join(' '):'')+(data.date_samples&&data.date_samples.length?' · 날짜 예시: '+data.date_samples.join(', '):''),'ok');}catch(e){setImportStatus('업로드 실패: '+(e.message||e),'err');}}
 function decodeImportBytes(bytes){if(bytes[0]===0xff&&bytes[1]===0xfe)return {text:new TextDecoder('utf-16le').decode(bytes),label:'UTF-16'};if(bytes[0]===0xfe&&bytes[1]===0xff)return {text:new TextDecoder('utf-16be').decode(bytes),label:'UTF-16'};try{return {text:new TextDecoder('utf-8',{fatal:true}).decode(bytes),label:''};}catch(_){}try{return {text:new TextDecoder('euc-kr').decode(bytes),label:'CP949(한글 윈도우)'};}catch(_){}return {text:new TextDecoder('utf-8').decode(bytes),label:''};}
 document.getElementById('importFile').addEventListener('change',function(ev){var file=ev.target.files&&ev.target.files[0];if(!file)return;var name=(file.name||'').toLowerCase();if(/\\.xlsx?$/.test(name)){var reader=new FileReader();reader.onload=function(e){try{if(!window.XLSX)throw new Error('엑셀 변환 라이브러리를 불러오지 못했습니다. CSV로 저장 후 다시 업로드하세요.');var wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellDates:false});var ws=wb.Sheets[wb.SheetNames[0]];var csv=XLSX.utils.sheet_to_csv(ws,{rawNumbers:false});document.getElementById('importText').value=csv;renderImportPreview(csv);}catch(err){setImportStatus(err.message||String(err),'err');}};reader.readAsArrayBuffer(file);}else{var r=new FileReader();r.onload=function(e){var decoded=decodeImportBytes(new Uint8Array(e.target.result));document.getElementById('importText').value=decoded.text;renderImportPreview(decoded.text);if(decoded.label){var st=document.getElementById('importStatus');setImportStatus(decoded.label+' 형식으로 저장된 파일을 읽었습니다. '+(st?st.textContent:''),'ok');}};r.readAsArrayBuffer(file);}});
 </script>`;
@@ -35940,9 +36004,20 @@ function renderMyImportPreviewHtml({ env, selected, month, payload = {}, token =
   const mappings = safeArray(payload.parsed?.mappings).map((item) => `<span>${escapeHtml(item.source || "-")} → <b>${escapeHtml(item.label || item.field || "-")}</b></span>`).join("") || "제목 행 없이 자연어·행 위치를 기준으로 분석했습니다.";
   // V22.9.37 감사 T10·D6: 추론한 부호 규칙과 두 자리 연도 해석을 미리보기에 밝힌다. 구분은 아래 표에서 행마다 바꿀 수 있다.
   const sign = safeObject(payload.parsed?.sign_convention);
+  // V22.9.159 (Codex 처음 검토 21): 음수 행은 쪽에 따라 다르게 읽는다 — 지출 쪽(출금 칸·구분 없는 금액·구분 ‘지출’)은 취소·환불(수입), 수입 쪽(입금 칸·구분
+  // ‘수입’)은 수입 취소·정정(지출). 예전 설명은 늘 ‘모두 취소·환불(수입)’ 이라 입금 −10,000원을 지출 정정으로 읽은 행과 어긋났다. 아래 표의 행을 그 행의
+  // 안내 글(해석기가 행마다 남기는 예전 글)로 세어, 수입 정정 행이 있으면 행 판정대로 쓰고 없으면 예전 글 그대로다. 해석 결과는 바꾸지 않는다.
+  const negativeRowsReadAsV229159 = (warningText) => ready.filter((entry) => safeArray(entry.warnings).includes(warningText)).length;
+  const reversedRowsV229159 = negativeRowsReadAsV229159(IMPORT_INCOME_REVERSED_WARNING_V229159);
+  const refundRowsV229159 = negativeRowsReadAsV229159(IMPORT_REFUND_WARNING_V229159);
+  const negativeReadingV229159 = reversedRowsV229159 > 0
+    ? (refundRowsV229159 > 0
+      ? `음수 금액 가운데 지출 쪽 ${numberWithCommas(refundRowsV229159)}행은 취소·환불(수입)로, 수입 쪽 ${numberWithCommas(reversedRowsV229159)}행은 수입 취소·정정(지출)으로`
+      : `음수 금액 ${numberWithCommas(reversedRowsV229159)}행은 수입 쪽이라 수입 취소·정정(지출)으로`)
+    : `음수 금액 ${numberWithCommas(sign.negative_rows || 0)}행은 취소·환불(수입)로`;
   const signNotice = sign.mode === "signed"
     ? `<p class="notice" id="importSignConvention">부호 규칙: 금액이 있는 ${numberWithCommas(sign.amount_rows || 0)}행 중 ${numberWithCommas(sign.negative_rows || 0)}행이 음수라 <b>음수 = 지출, 양수 = 수입</b>으로 읽었습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>`
-    : Number(sign.negative_rows || 0) > 0 ? `<p class="notice" id="importSignConvention">부호 규칙: 음수 금액 ${numberWithCommas(sign.negative_rows)}행은 취소·환불(수입)로 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>` : "";
+    : Number(sign.negative_rows || 0) > 0 ? `<p class="notice" id="importSignConvention">부호 규칙: ${negativeReadingV229159} 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>` : "";
   const twoDigitNotice = Number(payload.parsed?.two_digit_year_rows || 0) > 0 ? `<p class="notice" id="importTwoDigitYear">두 자리 연도 날짜(예: 10/12/25) ${numberWithCommas(payload.parsed.two_digit_year_rows)}행은 월/일/연도 순서로 읽었습니다. 날짜 열을 확인해 주세요.</p>` : "";
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 가져오기 미리보기</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:26px;padding:21px;margin:13px 0;box-shadow:0 12px 32px rgba(15,23,42,.06)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:19px;padding:14px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.notice,.error{border-radius:16px;padding:12px;line-height:1.6}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.mapping{display:flex;flex-wrap:wrap;gap:7px}.mapping span{background:#f8fafc;border:1px solid #e5e7eb;border-radius:999px;padding:7px 10px;font-size:12px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:14px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 14px;cursor:pointer}.soft{background:#eef2f7;color:#111827}.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:17px}table{width:100%;border-collapse:collapse;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;vertical-align:top;font-size:13px}td small{display:block;color:#64748b;line-height:1.45;margin-top:4px}.importPick{width:22px;height:22px}.importTypePick{min-height:36px;border:1px solid #cbd5e1;border-radius:10px;padding:4px 8px;font:inherit;background:#fff;color:#111827}button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:760px){.wrap{padding:12px}.hero{border-radius:22px}.metrics{grid-template-columns:1fr 1fr}.card{padding:16px}.btn,button{width:100%}}</style></head><body class="abImportPreview"><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "backup")}<div class="pageMain"><section class="hero"><h1>저장 전 미리보기</h1><p>${escapeHtml(selected.name || "가계부")}에 저장될 후보를 확인하고 필요한 행만 선택하세요. 아직 거래는 저장되지 않았습니다.</p></section>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderMyImportSourceReselect(selected, month, payload)}<div id="myImportWorkspace">${renderMyImportMappingEditor(payload)}<section class="metrics"><div class="metric"><span>원본 행</span><b>${numberWithCommas(payload.parsed?.total_rows || 0)}</b></div><div class="metric"><span>인식 행</span><b>${numberWithCommas(payload.parsed?.accepted_count || 0)}</b></div><div class="metric"><span>저장 후보</span><b>${numberWithCommas(ready.length)}</b></div><div class="metric"><span>중복 제외</span><b>${numberWithCommas(duplicate)}</b></div><div class="metric"><span>저장 후보 전체 수입</span><b>${numberWithCommas(income)}원</b></div><div class="metric"><span>저장 후보 전체 지출</span><b>${numberWithCommas(expense)}원</b></div></section><section class="card"><h2>인식 기준</h2><div class="mapping">${mappings}</div>${signNotice}${twoDigitNotice}${myImportBasisNotice(payload.parsed, payload.limited)}<p class="notice"><b>안전 확인 단계</b><br/>체크한 행만 저장합니다. 이 미리보기는 30분 뒤 만료되며, 저장 직전에 중복과 권한을 다시 확인합니다.</p></section><form id="myImportCommitForm" method="post" action="/my/import"><input type="hidden" name="import_action" value="commit"/><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="import_token" value="${escapeHtml(token)}"/><section class="card"><h2>저장할 행 선택</h2><div class="toolbar"><button id="selectAllImport" type="button" class="soft">전체 선택</button><button id="clearImport" type="button" class="soft">전체 해제</button><button id="reviewImportRows" type="button" class="soft" aria-pressed="false">확인 필요한 행 보기</button><b id="selectedImportCount" aria-live="polite">${numberWithCommas(selectedReadyV229159.length)}건 선택</b></div><div class="tableWrap"><table><thead><tr><th>선택</th><th>행</th><th>날짜</th><th>구분</th><th>금액</th><th>지출자</th><th>분류·내용</th><th>결제수단·보정</th></tr></thead><tbody>${rows}</tbody></table></div><section class="importSelectionSummary" aria-label="선택한 항목의 저장 예정 금액"><div><span>선택한 수입</span><b id="selectedImportIncome">${numberWithCommas(selectedIncomeV229159)}원</b></div><div><span>선택한 지출</span><b id="selectedImportExpense">${numberWithCommas(selectedExpenseV229159)}원</b></div><p id="selectedImportReview" role="status"></p><small>선택한 행 기준입니다. 저장 직전 중복 검사를 거치면 실제 저장 건수와 금액이 줄어들 수 있습니다. 확인 필요 필터를 바꿔도 선택은 유지됩니다.</small></section><div class="toolbar"><button id="commitImport" type="submit"${ready.length ? "" : " disabled"}>선택한 항목 저장</button><a class="btn soft" href="${escapeHtml(back)}">취소하고 돌아가기</a></div></section></form><section class="card"><h2>제외된 행과 이유</h2><div class="tableWrap"><table><thead><tr><th>행</th><th>이유 / 해결 방법</th><th>원본 미리보기</th></tr></thead><tbody>${rejectedRows}</tbody></table></div>${outcomes.length > 40 ? `<p class="notice">처음 40행만 표시했습니다. 전체 사유 건수는 분석 결과에 반영되어 있습니다.</p>` : ""}</section></div></div></div></main><script>(${myBackupImportClientMain.toString()})();(${importMappingClientMain.toString()})(${importPreviewClientMain.toString()});</script></body></html>`;
 }
@@ -37610,10 +37685,14 @@ async function buildReportChallengeForHousehold(env, { householdId = "", month =
   const monthEnd = nextMonthStart(safeMonth);
   const today = formatDate(nowKstDate());
   const evaluationEnd = shiftChallengeDate(today, -1) < settings.targetDate ? shiftChallengeDate(today, -1) : settings.targetDate;
+  // V22.9.159 (Codex 처음 검토 22): 직접 적은 기록이 있는가는 오늘과 끝날 가운데 이른 날까지 본다(buildReportChallenge 의 recordingEnd — D5). 달을
+  // 걸치는지 볼 때도 그 끝을 쓴다. 예전에는 어제까지만 봐, 11/30~12/2 챌린지를 12/1 에 보면 11월 보기는 12/1 기록을 읽지 않아 ‘기록 없음 0일’,
+  // 12월 보기는 1일이었다. 성공한 날을 세는 어제 경계(evaluationEnd)는 그대로다.
+  const recordingRangeEnd = today < settings.targetDate ? today : settings.targetDate;
   let challengeRows = safeArray(rows);
   // 아직 끝나지 않은 오늘과 미래 날짜에는 기록이 없으므로 조회할 필요가 없다.
   // 완료 판정 범위가 현재 월을 실제로 벗어날 때만 추가 범위 조회를 수행한다.
-  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || evaluationEnd >= monthEnd)) {
+  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || recordingRangeEnd >= monthEnd)) {
     try {
       challengeRows = await fetchAdminRowsRange(env, {
         householdId,
@@ -41297,6 +41376,12 @@ async function handleMyRecurringSave(request, env) {
   const amount = Math.max(0, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0")));
   if (!memo || !amount || amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_missing" }));
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.159 D2: 고치기가 실어 보낸 그 항목의 판(rev) — 잠금 안에서 기존 행과 견준다(아래).
+  // (Codex 처음 검토 19) 이 옛 길로 오는 고치기는 대부분 이 판 전에 열어 둔 화면이라 판이 없다. 판 없는 고치기는 그 뒤 다른 창이 고친 값을 모르고 보낸
+  // 값이라 받으면 앞 고침을 되돌린다(새 칸이 65,000원으로 고친 뒤 이 길로 날짜만 바꿔도 50,000원으로 돌아갔다). 새 길과 같이 쓰지 않고(잠금·읽기 없이)
+  // 화면을 새로 열라는 안내로 돌려보낸다. 새 항목 추가(id 없음)는 판을 보지 않는다.
+  const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
+  if (ruleId && !sentRevV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_reload_required" }));
   const type = normalizeTransactionType(String(form.get("type") || "expense"));
   const row = {
     household_id: selected.id,
@@ -41324,14 +41409,18 @@ async function handleMyRecurringSave(request, env) {
     // V22.9.159 D2: 이 옛 길(화면에서 빠진 길 — 지금 화면은 /admin/recurring/save 로 보낸다)도 같은 판(rev) 확인을 한다. 판을 실은 고치기가 기존 행과
     // 다르면 쓰지 않는다 — 저장해서 바뀌는 칸이 있으면 돌려보내고, 없으면(두 번 누름·같은 값) 보통 저장 성공으로 돌아간다. 이 길은 지출자를 보내지 않은
     // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
-    // 판을 싣지 않은 요청은 새 길과 같이 예전처럼 받는다.
-    const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
+    // 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
     let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
       assertFresh();
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
+      // (Codex 처음 검토 20) 바뀌는 칸이 없어 쓰지 않는 고치기도, 말일에 앞 요청이 이번 달 몫을 넣지 못했으면 저장 뒤와 같은 장치로 그 몫을 넣는다(두 번 넣지 않음).
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) {
+        if (!recurringRuleSaveUnchangedV229159(existing, row)) { changedElsewhereV229159 = true; return; }
+        await settleRecurringMonthEndAfterSave(env, selected.id, { ...existing, ...row }, { path: "/my/recurring/save" });
+        return;
+      }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
@@ -43542,7 +43631,9 @@ function recurringRuleRevV229159(row = {}) {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. rev 를 싣지 않은 요청(이 판 전에 열어 둔 화면·화면 밖 요청)은 예전처럼 받는다(true).
+// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. 처리기 두 곳(/admin/recurring/save·/my/recurring/save)은 rev 를 싣지 않은 고치기를
+// 이 확인 전에(잠금 밖, 쓰기 없이) recurring_reload_required 로 돌려보낸다(Codex 처음 검토 19) — 여기 오는 고치기는 rev 가 있다. 빈 rev 의 true 는
+// 처리기 밖에서 부를 때의 예전 뜻 그대로다.
 function recurringRuleRevMatchesV229159(existing, sentRev = "") {
   const rev = String(sentRev || "").trim();
   return !rev || !existing || recurringRuleRevV229159(existing) === rev;
@@ -43985,6 +44076,7 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
     case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
+    case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
     case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");
@@ -54894,6 +54986,10 @@ async function handleRecurringSave(request, env) {
   if (!row.memo) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_missing" }));
   if (!row.amount || !Number.isFinite(row.amount)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_amount_invalid" }));
   if (row.amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(addQueryToUrl(returnTo, { err: "amount_too_large" }));
+  // V22.9.159 (Codex 처음 검토 19): 있는 항목 고치기는 그 칸을 열 때의 판(rev)이 있어야 한다. 판 없는 고치기(이 판 전에 열어 둔 화면·화면 밖 요청)는 그 뒤
+  // 다른 창이 고친 값을 모르고 보낸 값이라, 받으면 앞 고침을 되돌린다(새 칸이 50,000원을 65,000원으로 고친 뒤 옛 화면이 날짜만 바꿔도 금액이 50,000원으로
+  // 돌아갔다). 쓰지 않고(잠금·읽기 없이) 화면을 새로 열라는 안내로 돌려보낸다. 새 항목 추가(id 없음)는 판을 보지 않는다.
+  if (ruleId && !sentRevV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_reload_required" }));
   // V22.9.37 감사 SIM-5·T7: 자동 반영과 같은 자격(소유자·관리자·구성원)만 받는다. 조회 전용·대기·차단·나간 지출자의 규칙은
   // 어디서도 반영되지 않으므로 저장 단계에서 막는다.
   if (!spenderId || !spenderEligibleAsJob(members, spenderId)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_spender_ineligible" }));
@@ -54917,8 +55013,15 @@ async function handleRecurringSave(request, env) {
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
       // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
       // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
-      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
+      // (Codex 처음 검토 20) 바뀌는 칸이 없어 규칙은 쓰지 않아도, 말일에 앞 요청이 규칙만 저장하고 이번 달 몫을 넣지 못했으면(기록 넣기 실패) 그 몫은
+      // 여기서 넣는다 — 저장 뒤와 같은 장치(settleRecurringMonthEndAfterSave: 말일·반영한 달 표식·예약 실행 확인, 같은 기록이 있으면 넣지 않음)라 두 번
+      // 넣지 않는다. 말일이 아니거나 이미 넣은 달이면 저장소를 부르지 않고 돌아간다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) {
+        if (!recurringRuleSaveUnchangedV229159(existing, row)) { changedElsewhereV229159 = true; return; }
+        await settleRecurringMonthEndAfterSave(env, householdId, { ...existing, ...row }, { path: "/admin/recurring/save" });
+        return;
+      }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.

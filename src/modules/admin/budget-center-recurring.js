@@ -254,6 +254,10 @@ async function handleRecurringSave(request, env) {
   if (!row.memo) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_missing" }));
   if (!row.amount || !Number.isFinite(row.amount)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_amount_invalid" }));
   if (row.amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(addQueryToUrl(returnTo, { err: "amount_too_large" }));
+  // V22.9.159 (Codex 처음 검토 19): 있는 항목 고치기는 그 칸을 열 때의 판(rev)이 있어야 한다. 판 없는 고치기(이 판 전에 열어 둔 화면·화면 밖 요청)는 그 뒤
+  // 다른 창이 고친 값을 모르고 보낸 값이라, 받으면 앞 고침을 되돌린다(새 칸이 50,000원을 65,000원으로 고친 뒤 옛 화면이 날짜만 바꿔도 금액이 50,000원으로
+  // 돌아갔다). 쓰지 않고(잠금·읽기 없이) 화면을 새로 열라는 안내로 돌려보낸다. 새 항목 추가(id 없음)는 판을 보지 않는다.
+  if (ruleId && !sentRevV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_reload_required" }));
   // V22.9.37 감사 SIM-5·T7: 자동 반영과 같은 자격(소유자·관리자·구성원)만 받는다. 조회 전용·대기·차단·나간 지출자의 규칙은
   // 어디서도 반영되지 않으므로 저장 단계에서 막는다.
   if (!spenderId || !spenderEligibleAsJob(members, spenderId)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_spender_ineligible" }));
@@ -277,8 +281,15 @@ async function handleRecurringSave(request, env) {
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
       // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
       // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
-      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 요청(이 판 전에 열어 둔 화면)은 예전처럼 받는다.
-      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) { if (!recurringRuleSaveUnchangedV229159(existing, row)) changedElsewhereV229159 = true; return; }
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
+      // (Codex 처음 검토 20) 바뀌는 칸이 없어 규칙은 쓰지 않아도, 말일에 앞 요청이 규칙만 저장하고 이번 달 몫을 넣지 못했으면(기록 넣기 실패) 그 몫은
+      // 여기서 넣는다 — 저장 뒤와 같은 장치(settleRecurringMonthEndAfterSave: 말일·반영한 달 표식·예약 실행 확인, 같은 기록이 있으면 넣지 않음)라 두 번
+      // 넣지 않는다. 말일이 아니거나 이미 넣은 달이면 저장소를 부르지 않고 돌아간다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) {
+        if (!recurringRuleSaveUnchangedV229159(existing, row)) { changedElsewhereV229159 = true; return; }
+        await settleRecurringMonthEndAfterSave(env, householdId, { ...existing, ...row }, { path: "/admin/recurring/save" });
+        return;
+      }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.

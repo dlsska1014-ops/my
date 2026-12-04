@@ -202,10 +202,14 @@ async function buildReportChallengeForHousehold(env, { householdId = "", month =
   const monthEnd = nextMonthStart(safeMonth);
   const today = formatDate(nowKstDate());
   const evaluationEnd = shiftChallengeDate(today, -1) < settings.targetDate ? shiftChallengeDate(today, -1) : settings.targetDate;
+  // V22.9.159 (Codex 처음 검토 22): 직접 적은 기록이 있는가는 오늘과 끝날 가운데 이른 날까지 본다(buildReportChallenge 의 recordingEnd — D5). 달을
+  // 걸치는지 볼 때도 그 끝을 쓴다. 예전에는 어제까지만 봐, 11/30~12/2 챌린지를 12/1 에 보면 11월 보기는 12/1 기록을 읽지 않아 ‘기록 없음 0일’,
+  // 12월 보기는 1일이었다. 성공한 날을 세는 어제 경계(evaluationEnd)는 그대로다.
+  const recordingRangeEnd = today < settings.targetDate ? today : settings.targetDate;
   let challengeRows = safeArray(rows);
   // 아직 끝나지 않은 오늘과 미래 날짜에는 기록이 없으므로 조회할 필요가 없다.
   // 완료 판정 범위가 현재 월을 실제로 벗어날 때만 추가 범위 조회를 수행한다.
-  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || evaluationEnd >= monthEnd)) {
+  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || recordingRangeEnd >= monthEnd)) {
     try {
       challengeRows = await fetchAdminRowsRange(env, {
         householdId,

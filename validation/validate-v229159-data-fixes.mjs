@@ -6,25 +6,31 @@
 //   A D1 가져오기  금액이 지출(출금)·수입(입금) 금액 칸 한쪽에만 있고 구분 글이 반대로 읽히면(출금 칸 + ‘입금’·‘급여이체 출금’·‘Credit Card Purchase’,
 //                  입금 칸 + ‘출금’) 금액 칸 방향을 두고 확인 필요 + 까닭 글 · 음수는 구분 글이 없던 것과 같은 규칙 · 정상 꼴(출금 칸 + ‘출금’, 입금 칸 +
 //                  ‘입금’, 한 금액 칸 + 부호·구분, 백업 CSV)은 그대로 · 웹 미리보기의 체크·‘N건 선택’·‘선택한 수입·지출’ 처음 값 = 기본 선택 그대로 저장한
-//                  결과 · 모두 고르면 ‘저장 후보 전체’ 와 같은 저장 · 관리자 가져오기(/admin/import/json)도 같은 방향 · JSON 백업 복구 길은 해석기를 쓰지 않음.
+//                  결과 · 모두 고르면 ‘저장 후보 전체’ 와 같은 저장 · 관리자 가져오기(/admin/import/json)는 어긋난 행을 저장하지 않고 행 번호·까닭을
+//                  돌려줌(다른 확인 필요 까닭은 예전처럼 저장, 업로드 화면 글에도 보임) · JSON 백업 복구 길은 해석기를 쓰지 않음.
+//                  (Codex 처음 검토) 금액 칸 우선은 수입·지출 금액 칸이 둘 다 있는 통장 꼴 표만(‘승인금액’·‘결제금액’ 하나뿐인 표는 예전 그대로 — 16),
+//                  여러 음수 행의 부호 규칙이 칸 순서와 상관없음(17), 관리자 길 저장 0(18), 미리보기 위 설명 = 행 판정(21).
 //   B D2 정기 항목  고치기 칸의 숨김 판(rev) = 고칠 수 있는 칸 여덟의 해시(last_applied_month 는 빼고) · 두 창에서 고치면 나중 저장은 쓰지 않고
-//                  recurring_changed_elsewhere 로 돌려보냄(쓰기 0) · 안내 글 · 새 판으로 다시 저장하면 됨 · 판 없는 요청은 예전처럼 받음 · 새 항목
-//                  추가는 판을 보지 않음 · 옛 길 /my/recurring/save 도 같은 확인 · 판이 달라도 저장해서 바뀌는 칸이 없으면(같은 칸을 두 번 누름, 다른
-//                  창이 같은 값으로 먼저 저장) 쓰지 않고 그 길의 보통 저장 성공(설정·행 쓰기 0, 잠금 잡기·풀기만) — 켜짐은 저장 규칙대로(꺼 둔 채·다시
-//                  켜기), 옛 길의 보내지 않은 지출자는 기존 값으로 견줌.
+//                  recurring_changed_elsewhere 로 돌려보냄(쓰기 0) · 안내 글 · 새 판으로 다시 저장하면 됨 · 판 없는(빈) 고치기는 두 길 다 쓰지 않고
+//                  recurring_reload_required(잠금·읽기 없음 — Codex 처음 검토 19) · 새 항목 추가는 판을 보지 않음 · 옛 길 /my/recurring/save 도 같은
+//                  확인 · 판이 달라도 저장해서 바뀌는 칸이 없으면(같은 칸을 두 번 누름, 다른 창이 같은 값으로 먼저 저장) 쓰지 않고 그 길의 보통 저장
+//                  성공(설정·행 쓰기 0, 잠금 잡기·풀기만) — 켜짐은 저장 규칙대로(꺼 둔 채·다시 켜기), 옛 길의 보내지 않은 지출자는 기존 값으로 견줌 ·
+//                  기존 행은 잠금을 잡은 뒤 읽음(순서) · 말일에 앞 요청이 이번 달 몫만 못 넣었으면 같은 칸을 다시 보낼 때 넣음(두 번 넣지 않음 — 20).
 //   C D3 스마트 도구  반복 후보의 지정일 상한 31(31 = ‘말일’), 1~30 은 그 날 그대로.
 //   D D3+ 반복 후보  본 날이 모두 그달 말일이면 31, 하나라도 아니면 평균 · 생활비 리포트의 후보 글도 ‘말일’.
-//   E D5 무지출 챌린지  기록 여부는 오늘과 챌린지 끝날 가운데 이른 날까지 본다(끝난 뒤 기록 하나로 지난 기간을 성공으로 세지 않음).
+//   E D5 무지출 챌린지  기록 여부는 오늘과 챌린지 끝날 가운데 이른 날까지 본다(끝난 뒤 기록 하나로 지난 기간을 성공으로 세지 않음) · 달을 걸친
+//         챌린지는 두 달 보기가 같은 수(달을 걸치는지도 그 끝으로 본다 — Codex 처음 검토 22).
 //   F W5  홈 ‘분류·키워드’ 바로가기와 시작 가이드 5단계가 보던 달을 싣는다.
 //   G W8  예산 머리 카드 셋째 칸 = ‘계획 차액(예상 수입 − 지출 예산)’(넘긴 달·예상 수입 없는 달 포함).
 //   H W9  가계부 전체 기록 0건 + 쓸 수 있음 + 이번 달 = 머리 카드 말이 ‘첫 기록 남기기’(data-ab-quick-open), 예산 권유는 그 아래 · 데스크톱 CSS 가
 //         숨기지 않음 · 기록이 있거나 모르거나 쓸 수 없거나 다른 달이면 그대로 · 존재 확인 읽기는 한 번.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
-// 변이 시험(고친 줄을 하나씩 되돌리거나 비틀면 이 검사가 떨어지는지 — 22개)은 판 폴더의 work/mutation-data/ 에 있다.
+// 변이 시험(고친 줄을 하나씩 되돌리거나 비틀면 이 검사가 떨어지는지 — 36개)은 판 폴더의 work/mutation-data/ 에 있다.
 // 실행: node validation/validate-v229159-data-fixes.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { readFileSync } from "node:fs";
-import app, { buildReportChallenge, parseFlexibleImportRecords, renderReportChallenge, reportChallengeSettingsKey } from "../src/index.js";
-import { BASE, ctx, fixture, formFields, intercept, page, post, putSetting, withClock } from "./lib-audit-v22934.mjs";
+import vm from "node:vm";
+import app, { buildReportChallenge, normalizeImportedRecordDetailed, parseFlexibleImportRecords, renderReportChallenge, reportChallengeSettingsKey } from "../src/index.js";
+import { BASE, ctx, failure, fixture, formFields, intercept, page, post, putSetting, withClock } from "./lib-audit-v22934.mjs";
 import { seedRich } from "./lib-home-seed-v229150.mjs";
 import { budgetPlanMessage, recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
 import { detectRecurringCandidates } from "../src/modules/admin/pc-analysis-calendar.js";
@@ -41,10 +47,10 @@ const HH = "house-home";
 const text = (html) => String(html || "").replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ")
   .replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 const kst = (ymd) => Date.parse(`${ymd}T12:00:00+09:00`);
-// 저장소(/rest/v1/) 요청을 적는다 — 쓰기(GET·HEAD 가 아닌 것)와 그 표 이름.
+// 저장소(/rest/v1/) 요청을 부른 차례대로 적는다 — 쓰기(GET·HEAD 가 아닌 것)와 그 표 이름, 쓰기 본문.
 async function recorded(task) {
   const calls = [];
-  const restore = intercept(({ url, method }) => { if (url.pathname.startsWith("/rest/v1/")) calls.push({ method, table: url.pathname.replace("/rest/v1/", ""), search: decodeURIComponent(url.search) }); return null; });
+  const restore = intercept(({ url, method, init }) => { if (url.pathname.startsWith("/rest/v1/")) calls.push({ method, table: url.pathname.replace("/rest/v1/", ""), search: decodeURIComponent(url.search), body: typeof init?.body === "string" ? init.body : "" }); return null; });
   try { const result = await task(); return { result, calls, writes: calls.filter((c) => c.method !== "GET" && c.method !== "HEAD") }; } finally { restore(); }
 }
 async function adminCookieOf(fx) {
@@ -175,20 +181,161 @@ await section("A5 웹 미리보기·기본 선택 저장", async () => {
   });
 });
 
+// 관리자 가져오기(/admin/import/json) 한 번 — 응답 본문과 새로 저장된 기록.
+async function adminImport(fx, admin, raw) {
+  const before = fx.db.transactions.length;
+  const res = await app.fetch(new Request(`${BASE}/admin/import/json`, { method: "POST", headers: { cookie: admin, "content-type": "application/json", accept: "application/json", origin: BASE, "sec-fetch-site": "same-origin" }, body: JSON.stringify({ household_id: HH, user_id: "user-bin", raw_text: raw }) }), fx.env, ctx);
+  return { status: res.status, body: await res.json(), added: fx.db.transactions.slice(before) };
+}
+const heldWord = (row, typeText, read, column) => `${row}행: 구분 칸(‘${typeText}’)은 ${read} 읽히지만 금액이 ${column} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.`;
+
 await section("A6 관리자 가져오기", async () => {
   await withClock("2026-11-20", () => fixture(async (fx) => {
     const admin = await adminCookieOf(fx);
     ok(admin, "A6 관리자 로그인");
-    const before = fx.db.transactions.length;
-    const res = await app.fetch(new Request(`${BASE}/admin/import/json`, { method: "POST", headers: { cookie: admin, "content-type": "application/json", accept: "application/json", origin: BASE, "sec-fetch-site": "same-origin" }, body: JSON.stringify({ household_id: HH, user_id: "user-bin", raw_text: BANK }) }), fx.env, ctx);
-    const body = await res.json();
-    const added = fx.db.transactions.slice(before);
-    ok(res.status === 200 && body.ok === true && body.inserted === 3, `A6 관리자 가져오기 저장 (${res.status} ${JSON.stringify(body).slice(0, 160)})`);
-    eq(added.map((r) => `${r.type}:${r.amount}`).sort().join(" "), "expense:15000 expense:18000 expense:250000", "A6 관리자 길도 금액 칸 방향(출금 칸 = 지출)으로 저장한다");
+    const start = fx.db.transactions.length;
+    // (Codex 처음 검토 18) 관리자 길은 확인 없이 바로 저장하므로, 구분 글과 금액 칸의 방향이 어긋난 두 행(미리보기에서는 확인 필요로 기본 선택하지 않는 행)은
+    // 저장하지 않고 행 번호·까닭을 돌려준다. 맞는 행만 저장한다.
+    const res = await adminImport(fx, admin, BANK);
+    ok(res.status === 200 && res.body.ok === true && res.body.inserted === 1 && res.body.held === 2 && res.body.skipped === 2 && res.body.rows === 1, `A6 관리자 가져오기: 맞는 행 1건 저장·어긋난 행 2건 보류 (${res.status} ${JSON.stringify(res.body).slice(0, 200)})`);
+    eq(res.added.map((r) => `${r.type}:${r.amount}`).join(" "), "expense:15000", "A6 저장한 기록 = 맞는 행 하나(어긋난 행 저장 0)");
+    eq((res.body.held_rows || []).map((h) => h.row_number).join(","), "2,3", "A6 저장하지 않은 행 번호(파일의 줄)");
+    eq(res.body.held_rows?.[0]?.message, heldWord(2, "Credit Card Purchase", "수입으로", "지출(출금)"), "A6 저장하지 않은 까닭 글");
+    eq(res.body.held_rows?.[1]?.message, heldWord(3, "급여이체 출금", "수입으로", "지출(출금)"), "A6 둘째 행의 까닭 글");
+    ok(res.body.warnings?.[0] === res.body.held_rows?.[0]?.message && res.body.warnings?.[1] === res.body.held_rows?.[1]?.message, "A6 warnings 의 앞에도 같은 글");
+    // 같은 파일을 다시 내면 저장한 행은 다시 넣지 않고(행 id 는 예전처럼 저장 후보 전체의 순서로 정한다), 어긋난 행은 다시 돌려준다.
+    const again = await adminImport(fx, admin, BANK);
+    ok(again.status === 200 && again.body.inserted === 0 && again.body.duplicates === 1 && again.body.held === 2 && again.added.length === 0, `A6 같은 파일을 다시 내도 두 번 넣지 않는다 (${JSON.stringify(again.body).slice(0, 160)})`);
+    // 어긋난 행뿐이면 아무것도 저장하지 않고 까닭을 알린다(입금 칸 + ‘출금’ 쪽도).
+    const only = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", "2026-11-07,입금,카드 결제,9000,", "2026-11-08,출금,이자,,1200"].join(NL));
+    ok(only.status === 400 && only.body.ok === false && only.body.error === "import_rows_need_review" && only.body.held === 2 && only.added.length === 0, `A6 어긋난 행뿐이면 저장 0 (${only.status} ${JSON.stringify(only.body).slice(0, 160)})`);
+    ok(String(only.body.message || "").startsWith("구분 칸과 금액 칸의 수입·지출 방향이 다른 2행뿐이라 아무것도 저장하지 않았습니다. ") && only.body.message.includes(heldWord(2, "입금", "수입으로", "지출(출금)")) && only.body.message.includes(heldWord(3, "출금", "지출로", "수입(입금)")), `A6 어긋난 행뿐일 때의 안내 (${only.body.message})`);
+    // 다른 확인 필요 까닭(출금 칸 음수 = 환불 수입)은 이 판이 바꾸지 않는다 — 예전처럼 저장한다(바탕 동작, 기록에 적음).
+    const other = await adminImport(fx, admin, ["거래일자,거래구분,적요,출금액,입금액", "2026-11-09,,카드 환불,-7000,"].join(NL));
+    ok(other.status === 200 && other.body.inserted === 1 && !("held" in other.body) && !("held_rows" in other.body), `A6 다른 확인 필요 까닭의 행은 예전처럼 저장 (${JSON.stringify(other.body).slice(0, 160)})`);
+    eq(other.added.map((r) => `${r.type}:${r.amount}:${r.category}`).join(" "), "income:7000:환급", "A6 출금 칸 음수 = 환급(수입)으로 저장(예전 그대로)");
+    eq(fx.db.transactions.length, start + 2, "A6 네 번 보낸 동안 새 기록은 둘뿐");
+    // 업로드 화면 글: 보류한 행 수와 까닭을 함께 보인다(관리 화면의 파일 탭 스크립트를 돌려 본다).
+    const tab = await page(fx, `/?legacy=1&tab=import&household_id=${HH}`, { cookie: admin });
+    const script = [...tab.html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("function uploadImportRows")) || "";
+    ok(tab.status === 200 && script, `A6 관리 화면 파일 탭에 업로드 스크립트 (${tab.status})`);
+    const statusAfter = async (reply, httpStatus = 200) => {
+      const elements = new Map();
+      const element = (id) => ({ id, value: id === "importText" ? BANK : id === "importUserId" ? "user-bin" : "", innerHTML: "", textContent: "", className: "", style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {} });
+      const context = { console: { log() {}, error() {}, warn() {} }, TextDecoder, setTimeout, clearTimeout, JSON,
+        document: { getElementById: (id) => (tab.html.includes(`id="${id}"`) ? (elements.get(id) || elements.set(id, element(id)).get(id)) : null), querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
+        fetch: async () => ({ ok: httpStatus < 400, status: httpStatus, text: async () => JSON.stringify(reply) }) };
+      context.window = context;
+      vm.createContext(context);
+      vm.runInContext(script, context);
+      await vm.runInContext("uploadImportRows()", context);
+      return elements.get("importStatus")?.textContent || "";
+    };
+    const shown = await statusAfter(res.body);
+    ok(shown.startsWith("업로드 완료: 1건 저장, 2건 제외 · 확인이 필요해 저장하지 않은 행 2건: ") && shown.includes(res.body.held_rows[0].message) && shown.includes(res.body.held_rows[1].message), `A6 업로드 화면 글에 보류한 행과 까닭 (${shown.slice(0, 160)})`);
+    const plain = await statusAfter({ ok: true, inserted: 1, skipped: 0, date_samples: ["2026-11-04"] });
+    eq(plain, "업로드 완료: 1건 저장, 0건 제외 · 날짜 예시: 2026-11-04", "A6 보류한 행이 없으면 예전 글 그대로");
+    const refused = await statusAfter(only.body, 400);
+    ok(refused === `업로드 실패: ${only.body.message}`, `A6 어긋난 행뿐이면 실패 글에 까닭 (${refused.slice(0, 120)})`);
   }));
   // JSON 백업 복구(admin/backup-apply.js)는 구분이 파일에 적힌 행을 그대로 쓰고 CSV 해석기를 부르지 않는다 — 이 고침의 범위 밖이다.
   const applySource = readFileSync(new URL("../src/modules/admin/backup-apply.js", import.meta.url), "utf8");
   ok(!/parseFlexibleImportRecords|parseImportedRecords|normalizeImportedRecordDetailed/.test(applySource), "A6 JSON 백업 복구 길은 CSV 해석기를 쓰지 않는다(미리보기 구분 = 백업의 구분)");
+});
+
+// (Codex 처음 검토 16) 금액 칸 우선(D1)은 수입·지출 금액 칸이 둘 다 있는 통장 꼴 표만이다. 지출 칸 별칭(‘승인금액’·‘결제금액’)이나 수입·지출 칸 하나만
+// 있는 표는 예전처럼 구분 글·취소 문맥이 먼저다. 기대값은 바탕(4e6132c4) 해석과 같다(work/codex1-data/compare-import-shapes.txt).
+const rowBrief = (r) => (r ? `${r.type}:${r.amount}:${r.category}:${r._import_needs_confirmation}` : "없음");
+const conflictOf = (r) => (r?._import_warnings || []).some((w) => w.startsWith("구분 칸(‘"));
+await section("A7 금액 칸이 하나뿐인 표", async () => {
+  for (const col of ["승인금액", "결제금액"]) {
+    const row = parse(`거래일자,거래구분,적요,${col}${NL}2026-11-05,수입,카드취소,10000`).rows[0];
+    eq(rowBrief(row), "income:10000:기타수입:true", `A7 ${col} 하나 + 구분 ‘수입’·적요 ‘카드취소’ = 수입·확인 필요(취소 말 — 이 판 처음 고침은 지출)`);
+    ok(!conflictOf(row) && row?._import_warnings.includes("취소 거래입니다. 원거래·취소 금액과 구분을 확인한 뒤 직접 선택하세요."), `A7 ${col} 하나: 방향 어긋남 글 없이 취소 안내만 (${JSON.stringify(row?._import_warnings)})`);
+  }
+  for (const [name, csv, expected] of [
+    ["승인금액 하나 + 수입(취소 말 없음)", `거래일자,거래구분,적요,승인금액${NL}2026-11-05,수입,캐시백,10000`, "income:10000:환급:false"],
+    ["출금액 칸 하나 + 입금", `거래일자,거래구분,적요,출금액${NL}2026-11-05,입금,메모,10000`, "income:10000:기타수입:false"],
+    ["입금액 칸 하나 + 출금", `거래일자,거래구분,적요,입금액${NL}2026-11-05,출금,메모,10000`, "expense:10000:기타지출:false"],
+    ["카드 명세서 승인·취소", `이용일,구분,가맹점,승인금액${NL}2026-11-03,승인,커피,4500${NL}2026-11-04,취소,커피,-4500`, "expense:4500:카페/간식:false income:4500:환급:true"],
+    ["카드 명세서 일시불·할부", `이용일,구분,가맹점,승인금액${NL}2026-11-03,일시불,커피,4500${NL}2026-11-05,할부,가전,300000`, "expense:4500:카페/간식:false expense:300000:생활용품:false"],
+  ]) {
+    const rows = parse(csv).rows;
+    eq(rows.map(rowBrief).join(" "), expected, `A7 ${name} = 예전 그대로`);
+    ok(!rows.some(conflictOf), `A7 ${name}: 방향 어긋남 글이 없다`);
+  }
+  // 제목 행 없이 칸 이름을 키로 든 행(파일 밖에서 부르는 길)도 칸 이름으로 통장 꼴을 가린다.
+  const keyed = (obj) => normalizeImportedRecordDetailed(obj, HH, "", [], "user-x", { rowNumber: 1, source: "my_import" });
+  const bank = keyed({ 날짜: "2026-11-05", 구분: "입금", 출금액: "10000", 입금액: "" });
+  ok(bank.row?.type === "expense" && bank.row?._import_needs_confirmation === true && bank.typeConflict?.amount === "expense" && bank.typeConflict?.text === "입금", `A7 키 꼴 통장 행(출금액·입금액 키)은 금액 칸 방향 (${JSON.stringify({ type: bank.row?.type, conflict: bank.typeConflict })})`);
+  const card = keyed({ 날짜: "2026-11-05", 구분: "수입", 승인금액: "10000" });
+  ok(card.row?.type === "income" && !("typeConflict" in card), `A7 키 꼴 승인금액 하나는 예전처럼 구분 글 (${card.row?.type})`);
+  await withClock("2026-11-20", () => fixture(async (fx) => {
+    const admin = await adminCookieOf(fx);
+    const res = await adminImport(fx, admin, `거래일자,거래구분,적요,승인금액${NL}2026-11-05,수입,카드취소,10000`);
+    ok(res.status === 200 && res.body.inserted === 1 && !("held" in res.body), `A7 관리자 길: 승인금액 하나 + 수입·카드취소는 보류하지 않는다 (${JSON.stringify(res.body).slice(0, 160)})`);
+    eq(res.added.map((r) => `${r.type}:${r.amount}`).join(" "), "income:10000", "A7 관리자 길도 예전처럼 수입으로 저장(이 판 처음 고침은 지출 10,000원)");
+  }));
+});
+
+// (Codex 처음 검토 17) 여러 음수 행의 부호 규칙: 통장 꼴 표는 열을 다 본 뒤 금액이 든 수입·지출 칸으로 정한다 — 같은 셀을 칸 순서만 바꾼 두 표의 해석이 같다.
+await section("A8 여러 음수 행·칸 순서", async () => {
+  const shape = (csv) => { const p = parse(csv); return `${p.sign_convention.mode}|${p.rows.map(rowBrief).join(" ")}`; };
+  const swapped = (typeText, inn, out) => [
+    `거래일자,입금액,출금액,거래구분${NL}2026-11-05,${inn},${out},${typeText}${NL}2026-11-06,${inn},${out},${typeText}`,
+    `거래일자,거래구분,입금액,출금액${NL}2026-11-05,${typeText},${inn},${out}${NL}2026-11-06,${typeText},${inn},${out}`,
+  ];
+  for (const [name, typeText, inn, out, expected] of [
+    ["입금 칸 음수 + ‘출금’(Codex 재현 — 예전 수입 둘 / 지출 둘)", "출금", "-10000", "", "default|expense:10000:기타지출:true expense:10000:기타지출:true"],
+    ["입금 칸 음수 + ‘입금’", "입금", "-10000", "", "default|expense:10000:기타지출:true expense:10000:기타지출:true"],
+    ["입금 칸 음수 + 구분 없음", "", "-10000", "", "default|expense:10000:기타지출:true expense:10000:기타지출:true"],
+    ["출금 칸 음수 + ‘입금’", "입금", "", "-10000", "signed|expense:10000:기타지출:true expense:10000:기타지출:true"],
+    ["출금 칸 음수 + ‘출금’", "출금", "", "-10000", "signed|expense:10000:기타지출:false expense:10000:기타지출:false"],
+    ["출금 칸 음수 + 구분 없음", "", "", "-10000", "signed|expense:10000:기타지출:false expense:10000:기타지출:false"],
+  ]) {
+    const [typeAfter, typeBefore] = swapped(typeText, inn, out);
+    eq(shape(typeAfter), shape(typeBefore), `A8 ${name}: 구분 칸이 뒤에 있든 앞에 있든 같다`);
+    eq(shape(typeAfter), expected, `A8 ${name}`);
+  }
+  // 구분 글이 어긋난 여러 행도 행마다 까닭 글을 남기고, 한 행만 볼 때(A3)와 같은 쪽(입금 칸 음수 = 수입 정정 = 지출)이다.
+  ok(parse(swapped("출금", "-10000", "")[0]).rows.every((r) => r._import_warnings.includes(conflictWord("출금", "지출로", "수입(입금)"))), "A8 여러 행에도 어긋남 까닭 글");
+  eq(rowBrief(oneRow("출금", "", "-10000")), "expense:10000:기타지출:true", "A8 한 행(A3)도 같은 쪽");
+  // 양수 어긋남 행도 칸 순서와 상관없다.
+  eq(shape(`거래일자,적요,출금액,입금액,거래구분${NL}2026-11-02,카드 결제,18000,,Credit Card Purchase${NL}2026-11-03,급여이체,250000,,급여이체 출금`), "default|expense:18000:기타지출:true expense:250000:기타지출:true", "A8 구분 칸이 뒤에 있는 통장 꼴 양수 어긋남 = A1 과 같은 쪽");
+  // 금액 칸이 하나뿐인 표(정상 꼴)는 예전 그대로다.
+  eq(shape(`날짜,구분,금액,내용${NL}2026-07-01,지출,-4500,커피${NL}2026-07-02,지출,-12000,점심`), "signed|expense:4500:카페/간식:false expense:12000:외식:false", "A8 한 금액 칸 + 지출 음수(구분 앞) = 예전 그대로");
+  eq(shape(`날짜,금액,구분,내용${NL}2026-07-01,-4500,지출,커피${NL}2026-07-02,-12000,지출,점심`), "signed|expense:4500:카페/간식:false expense:12000:외식:false", "A8 한 금액 칸 + 지출 음수(구분 뒤) = 예전 그대로");
+});
+
+// (Codex 처음 검토 21) 미리보기 위 부호 설명은 행 판정과 맞는다 — 지출 쪽 음수 = 취소·환불(수입), 수입 쪽 음수 = 수입 취소·정정(지출).
+await section("A9 미리보기 위 설명", async () => {
+  const notice = (html) => text((html.match(/<p class="notice" id="importSignConvention">[\s\S]*?<\/p>/) || [""])[0]);
+  const TAIL = " 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.";
+  await importFixture(async (fx) => {
+    for (const [name, csv, rows, sentence] of [
+      ["입금 칸 음수", `거래일자,적요,출금액,입금액${NL}2026-11-05,급여 정정,,-10000`, "expense", `부호 규칙: 음수 금액 1행은 수입 쪽이라 수입 취소·정정(지출)으로${TAIL}`],
+      ["입금 칸 음수 + ‘출금’", `거래일자,거래구분,적요,출금액,입금액${NL}2026-11-05,출금,정정,,-10000`, "expense", `부호 규칙: 음수 금액 1행은 수입 쪽이라 수입 취소·정정(지출)으로${TAIL}`],
+      ["한 금액 칸 + ‘수입’ 음수", `날짜,구분,금액,내용${NL}2026-11-05,수입,-4500,정정`, "expense", `부호 규칙: 음수 금액 1행은 수입 쪽이라 수입 취소·정정(지출)으로${TAIL}`],
+      ["둘 섞임", `거래일자,적요,출금액,입금액${NL}2026-11-05,급여 정정,,-10000${NL}2026-11-06,카드 환불,-8000,`, "expense income", `부호 규칙: 음수 금액 가운데 지출 쪽 1행은 취소·환불(수입)로, 수입 쪽 1행은 수입 취소·정정(지출)으로${TAIL}`],
+      ["출금 칸 음수(예전 글 그대로)", `거래일자,적요,출금액,입금액${NL}2026-11-05,카드 환불,-10000,`, "income", `부호 규칙: 음수 금액 1행은 취소·환불(수입)로${TAIL}`],
+      ["한 금액 칸 음수 하나(예전 글 그대로)", `날짜,금액,내용${NL}2026-11-05,-4500,환불`, "income", `부호 규칙: 음수 금액 1행은 취소·환불(수입)로${TAIL}`],
+    ]) {
+      const pv = await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-11", csv_text: csv, skip_duplicates: "1", date_basis_mode: "default" });
+      eq(previewPicks(pv.text).map((p) => p.type).join(" "), rows, `A9 ${name}: 행 판정`);
+      eq(notice(pv.text), sentence, `A9 ${name}: 위 설명 = 행 판정`);
+    }
+  });
+  // 위 설명은 아래 표의 행을 그 행의 안내 글로 센다 — 해석 결과는 바꾸지 않는다(부호 요약은 수입 정정 행이 있어도 예전 세 칸 그대로, 행 안내 글도 예전 글).
+  for (const [name, csv] of [
+    ["둘 섞임", `거래일자,적요,출금액,입금액${NL}2026-11-05,급여 정정,,-10000${NL}2026-11-06,카드 환불,-8000,`],
+    ["한 금액 칸 + ‘수입’ 음수", `날짜,구분,금액,내용${NL}2026-11-05,수입,-4500,정정`],
+  ]) {
+    const parsed = parse(csv);
+    eq(Object.keys(parsed.sign_convention).join(","), "mode,amount_rows,negative_rows", `A9 ${name}: 해석기의 부호 요약은 예전 칸 그대로`);
+    ok(parsed.accepted.every((entry) => !("refundFlipped" in entry) && !("incomeReversed" in entry)) && parsed.rows.every((r) => !Object.keys(r).some((k) => /refund_rows|income_reversed/.test(k))), `A9 ${name}: 해석 결과에 새 칸이 없다`);
+  }
+  const mixedRows = parse(`거래일자,적요,출금액,입금액${NL}2026-11-05,급여 정정,,-10000${NL}2026-11-06,카드 환불,-8000,`).rows;
+  eq(mixedRows.map((r) => r._import_warnings.join("/")).join(" | "), "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요. | 음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.", "A9 행 안내 글은 예전 글 그대로(설명이 이 글로 센다)");
 });
 
 // ─────────────────────────── B. D2 정기 항목 두 창 고치기 ───────────────────────────
@@ -202,6 +349,16 @@ function ruleForm(html, action = "/admin/recurring/save", id = "recurring-mgmt")
 const ruleNow = (fx) => fx.db.accountbook_recurring.find((r) => r.id === "recurring-mgmt");
 const recurringWrites = (writes) => writes.filter((w) => /^(accountbook_recurring|transactions)/.test(w.table));
 const CHANGED_TEXT = "다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.";
+const RELOAD_TEXT = "예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.";
+// 쓰기 셈: 설정 표(accountbook_settings)·정기 항목·기록 쓰기와 잠금 잡기·풀기 RPC.
+const settingsWrites = (writes) => writes.filter((w) => /^accountbook_settings/.test(w.table));
+const LEASE_PAIR = "POST rpc/accountbook_claim_operation | POST rpc/accountbook_release_operation";
+const writeList = (writes) => writes.map((w) => `${w.method} ${w.table}`).join(" | ");
+function noWrites(label, writes) {
+  eq(settingsWrites(writes).length, 0, `${label} 설정 쓰기 0`);
+  eq(recurringWrites(writes).length, 0, `${label} 정기 항목·기록 쓰기 0`);
+  eq(writeList(writes), LEASE_PAIR, `${label} 쓰기는 잠금 잡기·풀기뿐`);
+}
 
 async function recurringFixture(task) {
   await withClock("2026-11-03", () => fixture(async (fx) => {
@@ -256,22 +413,35 @@ await section("B3 판이 맞거나 없는 요청", async () => {
     f.fields.set("memo", "관리비(고침)");
     const r = await post(fx, "/admin/recurring/save", f.fields);
     ok(r.status === 303 && r.decoded.includes("msg=recurring_saved") && ruleNow(fx).memo === "관리비(고침)", `B3 반영한 달만 바뀐 항목은 그대로 저장 (${r.decoded})`);
-    // 판을 싣지 않은 고치기(이 판 전에 열어 둔 화면)는 예전처럼 받는다.
+    // (Codex 처음 검토 19) 판을 싣지 않은 고치기(이 판 전에 열어 둔 화면·화면 밖 요청)는 그 뒤 다른 창이 고친 값을 모르고 보낸 값이다 — 쓰지 않고
+    // ‘화면을 새로 열어’ 안내로 돌려보낸다. 잠금도 잡지 않고 정기 항목을 읽지도 않는다.
     const legacy = ruleForm((await page(fx, RP)).html);
     legacy.fields.delete("rev");
     legacy.fields.set("amount", "70000");
-    const rl = await post(fx, "/admin/recurring/save", legacy.fields);
-    ok(rl.status === 303 && rl.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 70000, `B3 판 없는 고치기는 예전처럼 저장 (${rl.decoded})`);
+    const { result: rl, calls: legacyCalls, writes: legacyWrites } = await recorded(() => post(fx, "/admin/recurring/save", legacy.fields));
+    ok(rl.status === 303 && rl.decoded.includes("err=recurring_reload_required") && !rl.decoded.includes("msg=") && rl.decoded.startsWith(RP), `B3 판 없는 고치기는 돌려보낸다 (${rl.decoded})`);
+    eq(ruleNow(fx).amount, 50000, "B3 판 없는 고치기는 쓰지 않았다(예전에는 70,000원으로 덮음)");
+    eq(writeList(legacyWrites), "", "B3 판 없는 고치기는 쓰기 0(잠금도 잡지 않음)");
+    eq(legacyCalls.filter((c) => c.table.startsWith("accountbook_recurring")).length, 0, "B3 판 없는 고치기는 정기 항목을 읽지도 않는다");
+    const back = await page(fx, rl.location);
+    ok(text(back.html).includes(RELOAD_TEXT) && /<div class="rp2Feedback"><div class="error" role="status">예전에 연 화면에서 보낸 고치기라/.test(back.html), "B3 돌아간 정기 화면에 ‘새로 열어’ 안내");
     // 빈 판도 판 없음과 같다.
-    const blank = ruleForm((await page(fx, RP)).html);
+    const blank = ruleForm(back.html);
     blank.fields.set("rev", "");
     blank.fields.set("amount", "71000");
     const rbk = await post(fx, "/admin/recurring/save", blank.fields);
-    ok(rbk.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 71000, "B3 빈 판도 예전처럼 저장");
-    // 새 항목 추가는 판을 보지 않는다(엉뚱한 판을 실어도 추가).
+    ok(rbk.decoded.includes("err=recurring_reload_required") && ruleNow(fx).amount === 50000, `B3 빈 판도 돌려보낸다 (${rbk.decoded})`);
+    // 새로 연 화면의 칸(판 있음)으로 다시 저장하면 된다.
+    const fresh = ruleForm(back.html);
+    fresh.fields.set("amount", "72000");
+    const rf = await post(fx, "/admin/recurring/save", fresh.fields);
+    ok(rf.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 72000, `B3 새로 연 화면의 판으로는 저장 (${rf.decoded})`);
+    // 새 항목 추가는 판을 보지 않는다(엉뚱한 판을 실어도, 판이 없어도 추가).
     const count = fx.db.accountbook_recurring.length;
     const add = await post(fx, "/admin/recurring/save", { household_id: HH, month: "2026-11", type: "expense", memo: "인터넷", amount: "33000", day_of_month: "20", user_id: "user-bin", rev: "zzzzzz" });
     ok(add.status === 303 && add.decoded.includes("msg=recurring_saved") && fx.db.accountbook_recurring.length === count + 1, `B3 새 항목 추가는 판과 상관없다 (${add.decoded})`);
+    const addNoRev = await post(fx, "/admin/recurring/save", { household_id: HH, month: "2026-11", type: "expense", memo: "보험", amount: "41000", day_of_month: "25", user_id: "user-bin" });
+    ok(addNoRev.decoded.includes("msg=recurring_saved") && fx.db.accountbook_recurring.length === count + 2, `B3 판 없는 새 항목 추가도 예전처럼 (${addNoRev.decoded})`);
   });
 });
 
@@ -311,22 +481,29 @@ await section("B5 옛 길 /my/recurring/save", async () => {
     ok(text(landing.html).includes(CHANGED_TEXT), `B5 옛 길이 돌아가는 화면에도 안내 글 (${landing.status} ${r.location})`);
     const fresh = await post(fx, "/my/recurring/save", { ...sent, amount: "65000", day_of_month: "10", rev: recurringRuleRevV229159(ruleNow(fx)) });
     ok(fresh.decoded.includes("msg=recurring_saved") && ruleNow(fx).day_of_month === 10, `B5 옛 길도 맞는 판이면 저장 (${fresh.decoded})`);
-    const legacy = await post(fx, "/my/recurring/save", { ...sent, amount: "66000", day_of_month: "10" });
-    ok(legacy.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 66000, "B5 옛 길의 판 없는 요청은 예전처럼 저장");
+    // (Codex 처음 검토 19 재현) 새 칸이 65,000원으로 고친 뒤 판 없는 옛 화면(이 길)이 날짜만 바꿔 보내면 예전에는 금액이 50,000원으로 되돌아갔다.
+    // 이제 쓰지 않고 ‘화면을 새로 열어’ 안내로 돌려보낸다(잠금·읽기 없음).
+    const { result: legacy, calls: legacyCalls, writes: legacyWrites } = await recorded(() => post(fx, "/my/recurring/save", { ...sent, amount: "50000", day_of_month: "12" }));
+    ok(legacy.status === 303 && legacy.decoded.includes("err=recurring_reload_required") && !legacy.decoded.includes("msg="), `B5 옛 길의 판 없는 고치기는 돌려보낸다 (${legacy.decoded})`);
+    eq(`${ruleNow(fx).amount}:${ruleNow(fx).day_of_month}`, "65000:10", "B5 옛 화면의 고치기가 앞 고침(65,000원)을 되돌리지 않는다");
+    eq(writeList(legacyWrites), "", "B5 옛 길의 판 없는 고치기는 쓰기 0(잠금도 잡지 않음)");
+    eq(legacyCalls.filter((c) => c.table.startsWith("accountbook_recurring")).length, 0, "B5 옛 길의 판 없는 고치기는 정기 항목을 읽지도 않는다");
+    const reloadLanding = await page(fx, legacy.location);
+    ok(text(reloadLanding.html).includes(RELOAD_TEXT), `B5 옛 길이 돌아가는 화면에도 ‘새로 열어’ 안내 (${reloadLanding.status} ${legacy.location})`);
+    const blank = await post(fx, "/my/recurring/save", { ...sent, amount: "50000", rev: "   " });
+    ok(blank.decoded.includes("err=recurring_reload_required") && ruleNow(fx).amount === 65000, `B5 옛 길의 빈 판도 돌려보낸다 (${blank.decoded})`);
+    // 옛 길의 새 항목 추가(id 없음)는 판 없이 예전처럼 받는다.
+    const count = fx.db.accountbook_recurring.length;
+    const { id: _ignored, ...newRule } = sent;
+    const add = await post(fx, "/my/recurring/save", { ...newRule, memo: "구독", amount: "9900", category: "구독", day_of_month: "3" });
+    ok(add.decoded.includes("msg=recurring_saved") && fx.db.accountbook_recurring.length === count + 1, `B5 옛 길의 새 항목 추가는 판 없이 예전처럼 (${add.decoded})`);
   });
   eq(budgetPlanMessage("recurring_changed_elsewhere"), CHANGED_TEXT, "B5 안내 코드는 메시지 표에 있다");
+  eq(budgetPlanMessage("recurring_reload_required"), RELOAD_TEXT, "B5 ‘새로 열어’ 안내 코드도 메시지 표에 있다");
 });
 
 // B6 판이 달라도 저장해서 바뀌는 칸이 없으면(같은 칸을 두 번 누름, 다른 창이 우연히 같은 값으로 먼저 저장) 쓰지 않고 그 길의 보통 저장 성공으로 돌아간다.
 // 장면마다 쓰기를 셈한다: 설정 표(accountbook_settings)·정기 항목·기록 쓰기 0, 남는 쓰기는 잠금 잡기·풀기 RPC 둘뿐(견주기는 잠금 안에서 한다).
-const settingsWrites = (writes) => writes.filter((w) => /^accountbook_settings/.test(w.table));
-const LEASE_PAIR = "POST rpc/accountbook_claim_operation | POST rpc/accountbook_release_operation";
-const writeList = (writes) => writes.map((w) => `${w.method} ${w.table}`).join(" | ");
-function noWrites(label, writes) {
-  eq(settingsWrites(writes).length, 0, `${label} 설정 쓰기 0`);
-  eq(recurringWrites(writes).length, 0, `${label} 정기 항목·기록 쓰기 0`);
-  eq(writeList(writes), LEASE_PAIR, `${label} 쓰기는 잠금 잡기·풀기뿐`);
-}
 await section("B6 판이 달라도 바뀌는 칸이 없으면", async () => {
   // ① 같은 고치기 칸을 두 번 보냄 → 첫 요청이 저장, 둘째도 보통 저장 성공(같은 주소) · 쓰기 0.
   await recurringFixture(async (fx) => {
@@ -417,6 +594,93 @@ await section("B6 판이 달라도 바뀌는 칸이 없으면", async () => {
   });
 });
 
+// B7 (Codex 처음 검토 검사 지적) 판 견주기는 잠금 안에서 한다 — 부른 차례가 잠금 잡기 → 기존 행 읽기 → 잠금 풀기이고, 잠금 전에는 정기 항목을 읽지 않는다.
+// (두 창 장면은 요청을 차례로 보내므로, 이 순서를 보지 않으면 읽기·견주기를 잠금 밖으로 옮겨도 통과한다.)
+await section("B7 잠금 안에서 기존 행 읽기", async () => {
+  const inLease = (label, calls) => {
+    const claim = calls.findIndex((c) => c.method === "POST" && c.table === "rpc/accountbook_claim_operation");
+    const read = calls.findIndex((c) => c.method === "GET" && c.table === "accountbook_recurring" && c.search.includes("id=eq.recurring-mgmt"));
+    const release = calls.findIndex((c) => c.method === "POST" && c.table === "rpc/accountbook_release_operation");
+    const readsBefore = calls.slice(0, Math.max(0, claim)).filter((c) => c.table.startsWith("accountbook_recurring")).length;
+    ok(claim >= 0 && read > claim && release > read && readsBefore === 0, `${label}: 잠금 잡기 → 기존 행 읽기 → 잠금 풀기 (잡기 ${claim} · 읽기 ${read} · 풀기 ${release} · 잠금 전 정기 항목 읽기 ${readsBefore} · ${calls.map((c) => `${c.method} ${c.table}`).join(" > ").slice(0, 300)})`);
+  };
+  await recurringFixture(async (fx) => {
+    const a = ruleForm((await page(fx, RP)).html);
+    const b = ruleForm((await page(fx, RP)).html);
+    const c = ruleForm((await page(fx, RP)).html);
+    a.fields.set("amount", "65000");
+    b.fields.set("amount", "70000");
+    c.fields.set("amount", "65000");
+    const ra = await recorded(() => post(fx, "/admin/recurring/save", a.fields));
+    ok(ra.result.decoded.includes("msg=recurring_saved"), `B7 새 길 보통 저장 (${ra.result.decoded})`);
+    inLease("B7 새 길 보통 저장", ra.calls);
+    const rb = await recorded(() => post(fx, "/admin/recurring/save", b.fields));
+    ok(rb.result.decoded.includes("err=recurring_changed_elsewhere"), `B7 새 길 다른 값 늦은 저장 (${rb.result.decoded})`);
+    inLease("B7 새 길 다른 값 늦은 저장", rb.calls);
+    const rc = await recorded(() => post(fx, "/admin/recurring/save", c.fields));
+    ok(rc.result.decoded.includes("msg=recurring_saved") && !rc.result.decoded.includes("err="), `B7 새 길 같은 값 늦은 저장 (${rc.result.decoded})`);
+    inLease("B7 새 길 같은 값 늦은 저장", rc.calls);
+    const sent = { id: "recurring-mgmt", household_id: HH, month: "2026-11", memo: "관리비", amount: "65000", type: "expense", category: "주거/관리", payment_method: "", day_of_month: "8", rev: recurringRuleRevV229159(ruleNow(fx)) };
+    const rd = await recorded(() => post(fx, "/my/recurring/save", sent));
+    ok(rd.result.decoded.includes("msg=recurring_saved") && ruleNow(fx).day_of_month === 8, `B7 옛 길 저장 (${rd.result.decoded})`);
+    inLease("B7 옛 길 저장", rd.calls);
+    const re = await recorded(() => post(fx, "/my/recurring/save", { ...sent, day_of_month: "9" }));
+    ok(re.result.decoded.includes("err=recurring_changed_elsewhere") && ruleNow(fx).day_of_month === 8, `B7 옛 길 늦은 저장 (${re.result.decoded})`);
+    inLease("B7 옛 길 늦은 저장", re.calls);
+  });
+});
+
+// B8 (Codex 처음 검토 20) 말일 정오에 꺼 둔 항목을 다시 켰는데 규칙 저장은 되고 이번 달 몫(기록 넣기)만 실패했다 → 같은 칸을 다시 보낸다.
+// 둘째 요청은 바뀌는 칸이 없어 규칙 값을 다시 쓰지 않지만, 빠진 이번 달 몫은 저장 뒤와 같은 장치로 넣는다. 셋째로 보내도 두 번 넣지 않는다.
+const monthShare = (fx) => fx.db.transactions.filter((t) => String(t.raw_text || "") === "recurring:recurring-mgmt:2026-11").map((t) => `${t.transaction_date}:${t.type}:${t.amount}`).join(" ");
+async function failingInsert(task) {
+  const restore = intercept(({ url, method }) => (url.pathname === "/rest/v1/transactions" && method === "POST" ? failure(500, "simulated insert failure") : null));
+  try { return await task(); } finally { restore(); }
+}
+await section("B8 말일 기록 넣기만 실패한 뒤 같은 칸", async () => {
+  await withClock("2026-11-30", () => fixture(async (fx) => {
+    fx.db.accountbook_recurring.push({ ...RULE(), is_active: false });
+    const f = ruleForm((await page(fx, RP)).html);
+    f.fields.set("reactivate", "1");
+    const first = await failingInsert(() => post(fx, "/admin/recurring/save", f.fields));
+    ok(first.decoded.includes("msg=recurring_saved") && ruleNow(fx).is_active === true && ruleNow(fx).last_applied_month === "2026-10" && monthShare(fx) === "", `B8 첫 요청: 규칙은 켜지고 11월 몫은 못 넣음 (${first.decoded} · ${ruleNow(fx).is_active} · ${ruleNow(fx).last_applied_month} · ${monthShare(fx)})`);
+    const { result: second, writes } = await recorded(() => post(fx, "/admin/recurring/save", f.fields));
+    ok(second.status === 303 && second.decoded.includes("msg=recurring_saved") && !second.decoded.includes("err="), `B8 둘째 요청(같은 칸) = 보통 저장 성공 (${second.decoded})`);
+    eq(monthShare(fx), "2026-11-05:expense:50000", "B8 둘째 요청이 빠진 11월 몫을 넣는다(예전에는 계속 0건)");
+    eq(ruleNow(fx).last_applied_month, "2026-11", "B8 반영한 달 표식 = 11월");
+    const ruleWrites = writes.filter((w) => w.table.startsWith("accountbook_recurring"));
+    ok(ruleWrites.length === 1 && ruleWrites[0].method === "PATCH" && Object.keys(JSON.parse(ruleWrites[0].body || "{}")).join(",") === "last_applied_month", `B8 둘째 요청은 규칙 값을 다시 쓰지 않는다 — 정기 항목 쓰기는 반영한 달 표식뿐 (${ruleWrites.map((w) => `${w.method} ${w.body}`).join(" | ")})`);
+    eq(writes.filter((w) => w.table.startsWith("transactions")).length, 1, "B8 둘째 요청의 기록 쓰기 하나");
+    const third = await post(fx, "/admin/recurring/save", f.fields);
+    ok(third.decoded.includes("msg=recurring_saved") && monthShare(fx) === "2026-11-05:expense:50000", `B8 셋째로 보내도 두 번 넣지 않는다 (${monthShare(fx)})`);
+  }));
+  // 옛 길도 같다(꺼 둔 항목을 이 길로 고치면 다시 켜진다 — 판을 실은 고치기).
+  await withClock("2026-11-30", () => fixture(async (fx) => {
+    fx.db.accountbook_recurring.push({ ...RULE(), is_active: false });
+    const sent = { id: "recurring-mgmt", household_id: HH, month: "2026-11", memo: "관리비", amount: "50000", type: "expense", category: "주거/관리", payment_method: "", day_of_month: "5", rev: recurringRuleRevV229159(ruleNow(fx)) };
+    const first = await failingInsert(() => post(fx, "/my/recurring/save", sent));
+    ok(first.decoded.includes("msg=recurring_saved") && ruleNow(fx).is_active === true && monthShare(fx) === "", `B8 옛 길 첫 요청: 켜지고 11월 몫 못 넣음 (${first.decoded} · ${monthShare(fx)})`);
+    const second = await post(fx, "/my/recurring/save", sent);
+    ok(second.decoded.includes("msg=recurring_saved") && monthShare(fx) === "2026-11-05:expense:50000" && ruleNow(fx).last_applied_month === "2026-11", `B8 옛 길 둘째 요청이 빠진 몫을 넣는다 (${second.decoded} · ${monthShare(fx)})`);
+    await post(fx, "/my/recurring/save", sent);
+    eq(monthShare(fx), "2026-11-05:expense:50000", "B8 옛 길 셋째도 두 번 넣지 않는다");
+  }));
+  // 말일이라도 이번 달 몫을 이미 넣은 항목(반영한 달 표식 = 11월)의 같은 값 늦은 저장은 저장소를 더 부르지 않는다 — 쓰기는 잠금 잡기·풀기뿐(말일 아닌
+  // 날은 B6 과 같다).
+  await withClock("2026-11-30", () => fixture(async (fx) => {
+    fx.db.accountbook_recurring.push({ ...RULE(), last_applied_month: "2026-11" });
+    fx.db.transactions.push({ id: "v159-share-2026-11", household_id: HH, user_id: "user-bin", type: "expense", amount: 50000, category: "주거/관리", memo: "관리비", payment_method: "", transaction_date: "2026-11-05", source: "recurring_auto", raw_text: "recurring:recurring-mgmt:2026-11", created_at: "2026-11-05T00:10:00.000Z" });
+    const f = ruleForm((await page(fx, RP)).html);
+    f.fields.set("amount", "65000");
+    const saved = await post(fx, "/admin/recurring/save", f.fields);
+    ok(saved.decoded.includes("msg=recurring_saved") && ruleNow(fx).amount === 65000, `B8 말일 보통 저장 (${saved.decoded})`);
+    const { result, writes } = await recorded(() => post(fx, "/admin/recurring/save", f.fields));
+    ok(result.decoded.includes("msg=recurring_saved") && !result.decoded.includes("err="), `B8 이미 넣은 달의 같은 값 늦은 저장 = 성공 (${result.decoded})`);
+    noWrites("B8 이미 넣은 달의 같은 값 늦은 저장", writes);
+    eq(monthShare(fx), "2026-11-05:expense:50000", "B8 이미 넣은 11월 몫은 그대로 하나");
+  }));
+});
+
 // ─────────────────────────── C. D3 스마트 도구 반복 후보의 말일 ───────────────────────────
 const telRows = (days, memo = "통신요금") => days.map((d, i) => ({ id: `v159-tel-${memo}-${i}`, household_id: HH, user_id: "user-bin", transaction_date: d, type: "expense", amount: 33000, category: "통신", memo, payment_method: "국민카드", source: "my_web", raw_text: `${memo} 33000`, created_at: `${d}T03:00:00.000Z` }));
 function candidateCard(html, memo) {
@@ -500,6 +764,33 @@ await section("E 챌린지", async () => {
     ok(t.includes("2026-11-03에 끝난 챌린지입니다. 직접 적은 기록이 없어 성공한 날을 세지 않았어요.") && !t.includes("목표를 달성했습니다") && t.includes("무지출 0/3일"), "E 종합 리포트 화면도 끝난 뒤 기록을 세지 않는다");
     const card = text(renderReportChallenge(challengeAt("2026-11-09", [txOn("2026-11-08")]), { householdId: HH }));
     ok(card.includes("직접 적은 기록이 없어 성공한 날을 세지 않았어요") && card.includes("0/3일"), "E 챌린지 카드 글");
+  }));
+  // (Codex 처음 검토 22) 달을 걸친 챌린지(11/30~12/2)의 유일한 기록이 12/1 수입일 때, 12/1 정오에 11월 보기와 12월 보기가 같은 수다(예전 11월 0일·12월 1일).
+  // 달을 걸치는지도 기록을 보는 끝(오늘과 끝날 가운데 이른 날)으로 본다. 성공한 날을 세는 끝(어제)은 그대로라 11/30 하루다.
+  const spanning = { type: "no_spend_days", target_days: 3, start_date: "2026-11-30", target_date: "2026-12-02", title: "무지출 데이", schema_version: 1, revision: 1, enabled: true };
+  const views = async (fx) => {
+    const out = [];
+    for (const month of ["2026-11", "2026-12"]) {
+      const t = text((await page(fx, `/my/analysis?month=${month}&household_id=${HH}&view=report`)).html);
+      out.push(`${month}=${(t.match(/무지출 \d+\/\d+일/) || ["챌린지 없음"])[0]}${t.includes("직접 적은 기록이 없어 성공한 날을 세지 않았어요") ? "·기록 없음" : ""}`);
+    }
+    return out.join(" ");
+  };
+  await withClock("2026-12-01", () => fixture(async (fx) => {
+    putSetting(fx, reportChallengeSettingsKey(HH), JSON.stringify(spanning));
+    fx.db.transactions.push(txOn("2026-12-01", { type: "income", amount: 10000, category: "부수입", memo: "중고 판매" }));
+    eq(await views(fx), "2026-11=무지출 1/3일 2026-12=무지출 1/3일", "E 달을 걸친 챌린지: 12/1 기록을 11월 보기도 센다(두 보기가 같다)");
+  }));
+  await withClock("2026-12-01", () => fixture(async (fx) => {
+    putSetting(fx, reportChallengeSettingsKey(HH), JSON.stringify(spanning));
+    fx.db.transactions.push(txOn("2026-12-01", { amount: 4000, memo: "커피" }));
+    eq(await views(fx), "2026-11=무지출 1/3일 2026-12=무지출 1/3일", "E 달을 걸친 챌린지: 오늘(12/1) 지출은 아직 실패로 세지 않고, 기록은 두 보기 모두 본다");
+  }));
+  // 끝난 뒤 기록(12/3)만 있으면 두 보기 모두 세지 않는다(D5 와 같은 끝).
+  await withClock("2026-12-04", () => fixture(async (fx) => {
+    putSetting(fx, reportChallengeSettingsKey(HH), JSON.stringify(spanning));
+    fx.db.transactions.push(txOn("2026-12-03", { type: "income", amount: 10000, category: "부수입", memo: "중고 판매" }));
+    eq(await views(fx), "2026-11=무지출 0/3일·기록 없음 2026-12=무지출 0/3일·기록 없음", "E 달을 걸친 챌린지가 끝난 뒤 기록만 있으면 두 보기 모두 0일");
   }));
 });
 

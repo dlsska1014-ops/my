@@ -205,7 +205,9 @@ function recurringRuleRevV229159(row = {}) {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. rev 를 싣지 않은 요청(이 판 전에 열어 둔 화면·화면 밖 요청)은 예전처럼 받는다(true).
+// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. 처리기 두 곳(/admin/recurring/save·/my/recurring/save)은 rev 를 싣지 않은 고치기를
+// 이 확인 전에(잠금 밖, 쓰기 없이) recurring_reload_required 로 돌려보낸다(Codex 처음 검토 19) — 여기 오는 고치기는 rev 가 있다. 빈 rev 의 true 는
+// 처리기 밖에서 부를 때의 예전 뜻 그대로다.
 function recurringRuleRevMatchesV229159(existing, sentRev = "") {
   const rev = String(sentRev || "").trim();
   return !rev || !existing || recurringRuleRevV229159(existing) === rev;
@@ -648,6 +650,7 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
     case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
+    case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
     case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");

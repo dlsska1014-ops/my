@@ -13,6 +13,7 @@ const previousFixedNow = globalThis.__AB_QA_FIXED_NOW_MS;
 // 번들이 Date 를 읽기 전에 바꾼다(픽스처가 만든 시각 created_at 도 같은 가짜 시각이 되게). 끝에서 되돌린다.
 globalThis.Date = FakeDate;
 const { app, fixture, post, page, counter, intercept, failure, putSetting } = await import("./lib-audit-v22934.mjs");
+const { recurringRuleRevV229159 } = await import("../src/modules/domain/budgets.js");
 
 const check = counter("prelaunch cron fixes");
 const KST = (ymd, hm = "12:00") => `${ymd}T${hm}:00+09:00`;
@@ -133,7 +134,7 @@ try {
     await runCron(fx, "2026-12-31");
     check.deepEq(shares(fx, early.rule.id), ["2026-12@2026-12-20"], "T-1-F 그날 09:10 실행은 같은 몫을 다시 넣지 않는다");
     check.deepEq(shares(fx, "rule-paused"), [], "T-1-E 꺼 둔 규칙은 말일 실행이 넣지 않는다");
-    const edit = await saveWeb(fx, "2026-12-31", "16:00", { id: "rule-paused", memo: "헬스장", amount: "40000", category: "구독", day_of_month: "10" });
+    const edit = await saveWeb(fx, "2026-12-31", "16:00", { id: "rule-paused", rev: recurringRuleRevV229159(fx.db.accountbook_recurring.find((rule) => rule.id === "rule-paused")), memo: "헬스장", amount: "40000", category: "구독", day_of_month: "10" });
     check.ok(savedOk(edit.res), "T-1-E 꺼 둔 규칙 고치기(다시 켜기) 저장 성공");
     check.eq(fx.db.accountbook_recurring.find((rule) => rule.id === "rule-paused")?.is_active, true, "T-1-E 저장 뒤 규칙은 켜져 있다");
     check.deepEq(shares(fx, "rule-paused"), ["2026-12@2026-12-10"], "T-1-E 말일 실행 뒤에 다시 켠 규칙은 저장 직후 12월 몫(12-10)을 받는다");

@@ -9,6 +9,9 @@
 //   D-26 예약 실행 주소의 잘못된 today·month 는 오늘로 바꿔 실행하지 않고 거절한다.
 import app, { parseFlexibleImportRecords, runRecurringAutoApply } from "../src/index.js";
 import { fixture, withClock, post, page, api, formFields, counter, intercept, BASE, ctx, putSetting, skill, failure } from "./lib-audit-v22934.mjs";
+import { recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
+// V22.9.159 (Codex 처음 검토 19): 있는 정기 항목 고치기는 그 칸을 열 때의 판(rev)을 싣는다(판 없는 고치기는 쓰지 않고 돌려보낸다) — 지금 행의 판.
+const revOf = (fx, id) => recurringRuleRevV229159(fx.db.accountbook_recurring.find((row) => row.id === id));
 
 const { ok, eq, done } = counter("V22.9.76 돈 계산·정기 반영 수정 검사");
 const KST = (ymd, hm = "09:10") => Date.parse(`${ymd}T${hm}:00+09:00`);
@@ -112,7 +115,7 @@ for (const path of ["/admin/recurring/save", "/my/recurring/save"]) {
     for (let day = "2026-10-01"; day <= "2026-11-01"; day = nextDay(day)) await runCron(fx, day, { failRecurringRead: day >= "2026-10-31" }); // 10/31·11/1 실행 실패
     eq(recurringTx(fx, "d10-rent", "2026-10").length, 0, `D-10 ${path} 10월 31일 몫이 아직 없다`);
     globalThis.__AB_QA_FIXED_NOW_MS = KST("2026-11-01", "20:00");
-    const edit = (id, amount, memo, day, category) => post(fx, path, { id, household_id: "house-home", month: "2026-11", type: "expense", memo, amount, day_of_month: day, category, payment_method: "계좌이체", user_id: "user-bin", return_to: "/reserve-plans?household_id=house-home&month=2026-11#fixed" });
+    const edit = (id, amount, memo, day, category) => post(fx, path, { id, rev: revOf(fx, id), household_id: "house-home", month: "2026-11", type: "expense", memo, amount, day_of_month: day, category, payment_method: "계좌이체", user_id: "user-bin", return_to: "/reserve-plans?household_id=house-home&month=2026-11#fixed" });
     const saved = await edit("d10-rent", "700000", "월세", "31", "주거/관리");
     ok(saved.status === 303 && /recurring_saved/.test(saved.decoded), `D-10 ${path} 월세를 70만 원으로 고친다`);
     eq(recurringTx(fx, "d10-rent", "2026-10").map((t) => `${t.transaction_date}:${t.amount}`).join(","), "2026-10-31:650000", `D-10 ${path} 놓친 10월 몫은 고치기 전 금액(650,000원)으로 먼저 들어간다`);
