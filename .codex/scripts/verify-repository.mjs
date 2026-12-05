@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_159.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_160.sha256",
 );
 const validationScripts = [
   ["V22.9.160 웹 화면 스크립트 고침(즐겨찾기 표식 = 기록 번호·옛 표식은 꼭 하나일 때만 그 기록·여럿이면 별 없이 알림 · 지운 기록의 검색 링크는 다른 행을 강조하지 않고 ‘지워졌거나 볼 수 없는 기록이에요’ · 즐겨찾기 불러오는 중·불러오지 못했어요·다시 시도, 저장 실패 서버 문구(role=status)·결과 모름은 다시 읽기·마지막 별을 끄면 다시 그림 · 빠른 입력 #quick·qf 지우기·연 화면으로 돌아가 연 단추에 초점·Esc 는 맨 위 창 하나 · 금액 가리기의 제목(금액 낱말이 든 제목만 분류명 — 홈·거래내역·검색·즐겨찾기 API 같은 규칙, 가리기 정규식은 그대로) · 검색 결과 목록 항목 역할은 행에·리포트 기간 탭 대비 4.5:1 · 즐겨찾기 표식 행이 없으면 조회 없음 · 결제수단 낱말 메모 정리(금액·날짜 읽기 그대로) · 구독 계산표 월 구독 30일 청구 모두·월 환산 한 번 · 예산 편집기 저장 띠 ‘계획 차액’ · 바뀐 1년 캐시 자산 여덟·계산표 아홉 새 주소, 옛 주소는 옛 바이트)", "validation/validate-v229160-web-fixes.mjs"],
