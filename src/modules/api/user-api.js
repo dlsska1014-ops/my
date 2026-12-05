@@ -28,6 +28,7 @@ import { memberCanBeSpender } from "../my/transactions.js";
 import {
   fetchBudgets, fetchObservationMonthRows, fetchRecurringStrict,
 } from "../domain/budgets.js";
+import { transactionTitlePrivacyV229160 } from "../my/home-v2-render-v229150.js";
 import { detectRecurringCandidates } from "../admin/pc-analysis-calendar.js";
 import { roomViewLinkOpensV229136 } from "../auth/kakao-room-open.js";
 import { addMonthsYm } from "../domain/analytics.js";
@@ -121,6 +122,8 @@ async function handleUserTxSearch(request, env, url) {
       transaction_date: t.transaction_date || "",
       month: String(t.transaction_date || "").slice(0, 7),
       member: t.spender_name || "",
+      // V22.9.160 W6: 제목(메모·원문)에 금액 낱말이 있으면 금액 가리기를 켰을 때 보일 제목(분류명)을 함께 보낸다. 없으면 빈 글이다(홈·거래내역 행과 같은 규칙).
+      privacy_title: transactionTitlePrivacyV229160(t.memo || t.raw_text || "", t),
     });
   }
   return jsonResponse({ ok: true, q, household_id: household.id, count: matched.length, count_is_total: !hasMore, has_more: hasMore, result_limit: 50, results: matched });
@@ -440,12 +443,19 @@ function favoriteCutPrefixV229131(storedId = "", id = "") {
 function favoriteLegacyTwinV229131(stored = {}, id = "") {
   return favoriteCutPrefixV229131(String(stored.id || ""), id) && favoriteScreenKeyV229131(stored) !== stored.id;
 }
+// V22.9.160 W1: 즐겨찾기 표식이 ‘날짜|구분|금액|메모’ 뿐이라 같은 날·같은 금액·같은 메모 두 건이 함께 별이 켜지고, 즐겨찾기에서 다시 열면 엉뚱한
+// 행이 강조됐다. 이제 화면은 기록 번호(record_id)를 함께 보내고, 그 항목의 표식은 기록 번호다. 기록 번호가 없는 옛 항목(옛 화면이 보낸 것)은 예전 그대로
+// 읽고, 응답에서만 같은 가계부의 기록과 맞춰 본다(favoriteDescribeV229160 — 꼭 하나면 그 번호를 붙이고, 여럿·없음이면 그 수만 알린다).
+const FAVORITE_RECORD_ID_V229160 = /^[A-Za-z0-9_-]{1,120}$/;
 function normalizeFavoriteSnapshot(x) {
   const o = safeObject(x);
-  const id = String(o.id || "").trim();
+  const recordId = String(o.record_id || "").trim();
+  const record = FAVORITE_RECORD_ID_V229160.test(recordId) ? recordId : "";
+  const id = record || String(o.id || "").trim();
   if (!id) return null;
   const snapshot = {
     id: id.slice(0, FAVORITE_ID_MAX_V229131),
+    ...(record ? { record_id: record } : {}),
     type: o.type === "income" ? "income" : "expense",
     amount: Math.max(0, Math.round(Number(o.amount || 0))),
     category: String(o.category || "").slice(0, 80),
@@ -456,8 +466,47 @@ function normalizeFavoriteSnapshot(x) {
     month: String(o.month || String(o.transaction_date || "").slice(0, 7)).slice(0, 7),
   };
   const screenKey = favoriteScreenKeyV229131(snapshot);
-  if (snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && favoriteCutPrefixV229131(snapshot.id, screenKey)) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
+  if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && favoriteCutPrefixV229131(snapshot.id, screenKey)) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
   return snapshot;
+}
+// 옛 항목(기록 번호 없음)의 표식과 기록 한 줄이 같은가 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다. 64자에서 잘린 옛 표식은 앞머리로 본다.
+function favoriteLegacyMatchesRowV229160(entry = {}, row = {}) {
+  const key = `${row.transaction_date || ""}|${row.type || "expense"}|${Number(row.amount || 0) || 0}|${String(row.memo || row.raw_text || row.category || "").trim()}`;
+  const id = String(entry.id || "");
+  return key === id || favoriteCutPrefixV229131(id, key);
+}
+// 응답에 싣는 즐겨찾기: 저장한 그대로에 금액 가리기용 제목(privacy_title)을 붙이고, 옛 항목은 같은 가계부의 그날 기록과 맞춰 본다
+// (legacy: true, candidates = 맞는 기록 수 — 꼭 하나면 record_id 를 붙인다. 읽지 못하면 candidates 는 null). 저장하는 값은 바꾸지 않는다.
+async function favoriteDescribeV229160(env, householdId, list = []) {
+  const legacy = list.filter((f) => !f.record_id);
+  let rows = null;
+  if (legacy.length) {
+    const dates = [...new Set(legacy.map((f) => String(f.transaction_date || "")).filter((d) => isValidTransactionDateString(d)))].sort();
+    if (!dates.length) rows = [];
+    else {
+      try {
+        const params = new URLSearchParams();
+        params.set("select", "id,type,amount,category,memo,raw_text,transaction_date");
+        params.set("household_id", `eq.${householdId}`);
+        params.set("transaction_date", `in.(${dates.join(",")})`);
+        params.set("order", "id.asc");
+        rows = await fetchPostgrestRows(env, `/rest/v1/transactions?${params.toString()}`, { maxRows: 5000 });
+      } catch (err) {
+        rememberOpsEvent({ kind: "favorite_legacy_match_failed", severity: "warn", path: "/u/api/favorites", detail: safeError(err) });
+        rows = null;
+      }
+    }
+  }
+  return list.map((f) => {
+    const out = { ...f, privacy_title: transactionTitlePrivacyV229160(f.memo || f.category || "", f) };
+    if (f.record_id) return out;
+    out.legacy = true;
+    if (!Array.isArray(rows)) { out.candidates = null; return out; }
+    const matches = rows.filter((row) => row && favoriteLegacyMatchesRowV229160(f, row));
+    out.candidates = matches.length;
+    if (matches.length === 1 && FAVORITE_RECORD_ID_V229160.test(String(matches[0].id || ""))) out.record_id = String(matches[0].id);
+    return out;
+  });
 }
 function normalizeFavoriteList(value) {
   let raw = value;
@@ -490,17 +539,19 @@ async function handleUserFavorites(request, env, url) {
     return jsonResponse({ ok: false, error: "no_household", reason: "no_household", message: "가계부를 찾지 못했습니다." }, 404);
   }
   const key = favoritesKey(household.id, scope.userId || "shared");
-  const payload = (list) => jsonResponse({ ok: true, household_id: household.id, count: list.length, ids: list.map((f) => f.id), favorites: list });
+  const payload = async (list) => jsonResponse({ ok: true, household_id: household.id, count: list.length, ids: list.map((f) => f.id), favorites: await favoriteDescribeV229160(env, household.id, list) });
   // 읽기 실패나 깨진 JSON 을 빈 목록으로 보고 새 항목만 저장하면 기존 즐겨찾기가 통째로 사라진다(QA B02).
   // 그래서 엄격하게 읽고, 바꾸는 요청은 가계부 설정 잠금 안에서 읽기·병합·쓰기를 한다.
   const readFavorites = async () => normalizeFavoriteList(parseJsonArraySettingStrict(await getSettingValueStrict(env, key), "favorite_settings_json_invalid"));
   if (method !== "POST") {
+    let current;
     try {
-      return payload(await readFavorites());
+      current = await readFavorites();
     } catch (err) {
       rememberOpsEvent({ kind: "favorite_settings_read_failed", severity: "warn", path: "/u/api/favorites", method: "GET", detail: `${household.id}:${safeError(err)}` });
       return jsonResponse({ ok: false, error: "read_failed", reason: "favorite_read_failed", message: "즐겨찾기를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
     }
+    return payload(current);
   }
   const id = String(body.id || (body.tx && body.tx.id) || "").trim().slice(0, FAVORITE_ID_MAX_V229131);
   if (!id) return jsonResponse({ ok: false, error: "id_required", reason: "id_required", message: "거래를 찾지 못했습니다." }, 400);
@@ -508,22 +559,30 @@ async function handleUserFavorites(request, env, url) {
   if (dateProblem) return jsonResponse({ ok: false, error: dateProblem, reason: dateProblem, message: "즐겨찾기할 거래의 날짜가 올바르지 않습니다." }, 400);
   const snap = body.remove ? null : normalizeFavoriteSnapshot(body.tx || body);
   if (!body.remove && !snap) return jsonResponse({ ok: false, error: "invalid_tx", reason: "invalid_tx", message: "즐겨찾기할 거래 정보가 부족합니다." }, 400);
+  // V22.9.160: 응답을 만들다 생긴 문제(옛 항목 맞춰 보기)는 저장 실패로 알리지 않는다 — 저장은 잠금 안에서 끝났다.
+  let saved = null;
   try {
     const list = await withHouseholdSettingsRmw(env, household.id, async ({ assertFresh }) => {
       const current = await readFavorites();
       // V22.9.131: 다시 만들지 못한 옛 표식(64자에서 잘린 것)도 같은 기록이면 함께 지우고, 새로 켤 때는 그 자리를 새 표식으로 바꾼다.
-      const next = body.remove ? current.filter((f) => f.id !== id && !favoriteLegacyTwinV229131(f, id)) : [snap, ...current.filter((f) => f.id !== snap.id && !favoriteLegacyTwinV229131(f, snap.id))].slice(0, 100);
+      // V22.9.160 W1: 기록 번호로 켜면 같은 표식(날짜|구분|금액|메모)의 옛 항목을 그 기록의 항목으로 바꾼다(옛 항목이 어느 기록인지 모를 때도 — 사용자가 고른 기록이 정답이다).
+      const screenKey = snap && snap.record_id ? favoriteScreenKeyV229131(snap) : "";
+      const replaced = (f) => f.id === snap.id || (screenKey
+        ? !f.record_id && (f.id === screenKey || favoriteLegacyTwinV229131(f, screenKey))
+        : favoriteLegacyTwinV229131(f, snap.id));
+      const next = body.remove ? current.filter((f) => f.id !== id && !favoriteLegacyTwinV229131(f, id)) : [snap, ...current.filter((f) => !replaced(f))].slice(0, 100);
       assertFresh();
       await saveSettingValue(env, key, JSON.stringify(next));
       return next;
     });
-    return payload(list);
+    saved = list;
   } catch (err) {
     rememberOpsEvent({ kind: "favorite_settings_write_failed", severity: "warn", path: "/u/api/favorites", method: "POST", detail: `${household.id}:${safeError(err)}` });
     if (String(err?.message || "") === "settings_rmw_busy") return jsonResponse({ ok: false, error: "busy", reason: "favorite_write_in_progress", message: "다른 변경을 처리 중입니다. 잠시 후 다시 시도해 주세요." }, 409);
     if (isUncertainStorageWrite(err)) return jsonResponse({ ok: false, error: "db_write_unknown", reason: "db_write_unknown", uncertain: true, message: formatMessage("db_write_unknown") }, 503);
     return jsonResponse({ ok: false, error: "save_failed", reason: "favorite_save_failed", message: "즐겨찾기를 바꾸지 못했습니다. 기존 즐겨찾기는 그대로입니다. 잠시 후 다시 시도해 주세요." }, 503);
   }
+  return payload(saved);
 }
 
 // V22.8.31 V5 저축·목표(§3.7) — 스키마 없이 accountbook_settings 키-값 저장소에 가계부별 목표 보관.

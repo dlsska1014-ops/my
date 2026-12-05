@@ -218,11 +218,15 @@ function accountbookGoalsJsAsset() {
 
 // V22.8.33 거래목록 행 즐겨찾기(★, §3.2): 피드 렌더러와 분리된 에셋으로 [data-fav-key] 행을 강화.
 // 콘텐츠 기반 키(date|type|amount|memo)로 검색 오버레이와 일관.
+// V22.9.160 N2: 즐겨찾기 표식을 달 행([data-fav-key])이 있는 화면에서만 즐겨찾기를 읽는다. 지금은 그런 행을 그리는 화면이 없어 로그인한 모든 화면이
+// 쓰지 않는 조회를 한 번씩 불렀다. 행이 나중에 생기면(관찰자) 그때 한 번 읽는다. 기록 번호로 저장된 항목(record_id)도 표식으로 함께 받는다.
 function accountbookFavRowsClientMain() {
   // V22.9.37 감사 U3: 서버가 실제로 그린 가계부(내비 범위 표식)를 먼저 쓴다.
   function hh() { try { var scope = document.querySelector(".abNavScope[data-ab-hh]"); var marked = scope ? scope.getAttribute("data-ab-hh") : ""; if (marked) return marked; var p = new URLSearchParams(location.search); return p.get("household") || p.get("household_id") || ""; } catch (e) { return ""; } }
   var favSet = Object.create(null);
   var loaded = false;
+  var requested = false;
+  function remember(list) { favSet = {}; (list || []).forEach(function (f) { if (!f) return; favSet[f.id] = true; if (f.record_id) favSet[f.record_id] = true; }); }
   function apiUrl() { var u = "/u/api/favorites"; var h = hh(); if (h) u += "?household=" + encodeURIComponent(h); return u; }
   function markAll() {
     var rows = document.querySelectorAll("[data-fav-key]");
@@ -241,7 +245,7 @@ function accountbookFavRowsClientMain() {
     var body = on ? { household: hh(), id: key, tx: tx } : { household: hh(), id: key, remove: true };
     fetch("/u/api/favorites", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, credentials: "same-origin", body: JSON.stringify(body) })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
-      .then(function (json) { favSet = {}; ((json && json.favorites) || []).forEach(function (f) { favSet[f.id] = true; }); markAll(); })
+      .then(function (json) { remember(json && json.favorites); markAll(); })
       .catch(function () { favSet[key] = !on; star.classList.toggle("isFav", !on); star.setAttribute("aria-pressed", !on ? "true" : "false"); });
   }
   function enhance() {
@@ -268,16 +272,21 @@ function accountbookFavRowsClientMain() {
     if (!document.querySelector('.abNavScope[data-nav-scope="user"]')) { loaded = true; enhance(); return; }
     fetch(apiUrl(), { headers: { accept: "application/json" }, credentials: "same-origin" })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
-      .then(function (json) { favSet = {}; ((json && json.favorites) || []).forEach(function (f) { favSet[f.id] = true; }); loaded = true; enhance(); markAll(); })
+      .then(function (json) { remember(json && json.favorites); loaded = true; enhance(); markAll(); })
       .catch(function () { loaded = true; enhance(); });
+  }
+  function maybeLoad() {
+    if (requested || !document.querySelector("[data-fav-key]")) return;
+    requested = true;
+    load();
   }
   var target = document.getElementById("txList") || document.body;
   if (window.MutationObserver && target) {
-    var obs = new MutationObserver(function () { enhance(); markAll(); });
+    var obs = new MutationObserver(function () { maybeLoad(); enhance(); markAll(); });
     obs.observe(target, { childList: true, subtree: true });
   }
-  load();
-  setTimeout(function () { enhance(); markAll(); }, 500);
+  maybeLoad();
+  setTimeout(function () { maybeLoad(); enhance(); markAll(); }, 500);
 }
 function accountbookFavRowsJsAsset() {
   if (!AB_ACCOUNTBOOK_FAVROWS_JS_CACHE) {
@@ -368,6 +377,12 @@ function accountbookSidebarDashboardClientMain() {
   document.querySelectorAll("[data-ab-challenge-slots]").forEach(renderChallengeDays);
 }
 
+// V22.9.160 W4 빠른 입력 시트: 예산·소비 분석·리포트처럼 입력 칸이 없는 화면에서 ‘입력’ 을 누르면 홈(/app)으로 넘어가 시트를 연다. 예전에는 Esc 로 닫으면
+// 홈에 남고 초점이 본문으로 갔고, 주소에 #quick 이 남아 새로고침하면 시트가 다시 열렸다. 이제 넘어가기 전에 연 화면·연 단추를 이 탭의 sessionStorage
+// (abQuickFrom)에 적고 주소에는 짝을 맞출 임의 글자 qf 만 싣는다(돌아갈 주소를 주소창에서 받지 않는다). 홈은 시트를 연 뒤 quick·qf·#quick·#add 를 주소에서
+// 지운다. 저장하지 않고 닫으면 연 화면으로 돌아가고(방문 기록 한 칸 뒤로 — 그 사이 방문 기록이 달라졌으면 그 주소로 바꿔 열기) 그 화면이 pageshow 뒤에
+// 연 단추에 초점을 돌려준다(abQuickReturn — 하단 탭은 pageshow 에 다시 그려지므로 그 뒤에 찾는다). 겹친 창(빠른 입력·검색·알림)은 window.__abLayers 에
+// 연 차례로 쌓고 Esc·Tab 은 맨 위 창 하나만 받는다(빠른 입력 위에 연 검색을 Esc 로 닫으면 시트는 남는다).
 function accountbookQuickInputClientMain() {
   var overlay = null;
   var panel = null;
@@ -376,6 +391,54 @@ function accountbookQuickInputClientMain() {
   var returnFocus = null;
   var lockedScrollY = 0;
   var scrollLocked = false;
+  var TRIGGERS = '[data-ab-quick-open],a[href^="/app?"][href$="#add"],a[href^="/app?"][href$="#quick"]';
+  var FROM_KEY = "abQuickFrom", RETURN_KEY = "abQuickReturn";
+  var quickFrom = null;
+  var LAYER = "quick";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: function () { return !!overlay && !overlay.hasAttribute("hidden"); } }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function quickTriggers() { return Array.prototype.slice.call(document.querySelectorAll(TRIGGERS)); }
+  function sessionStore() { try { return window.sessionStorage; } catch (_error) { return null; } }
+  function rememberOpener(trigger) {
+    var store = sessionStore();
+    if (!store) return "";
+    var nonce = Math.random().toString(36).slice(2, 10);
+    try { store.setItem(FROM_KEY, JSON.stringify({ nonce: nonce, from: location.pathname + location.search, idx: trigger ? quickTriggers().indexOf(trigger) : -1, at: Date.now() })); } catch (_error) { return ""; }
+    return nonce;
+  }
+  function takeOpener(nonce) {
+    var store = sessionStore(), saved = null;
+    if (!store || !nonce) return null;
+    try { saved = JSON.parse(store.getItem(FROM_KEY) || "null"); store.removeItem(FROM_KEY); } catch (_error) { return null; }
+    if (!saved || saved.nonce !== nonce || typeof saved.from !== "string" || saved.from.charAt(0) !== "/" || saved.from.charAt(1) === "/") return null;
+    if (!(Date.now() - Number(saved.at || 0) < 600000)) return null;
+    return { from: saved.from, idx: Number(saved.idx), hist: 0 };
+  }
+  function returnToOpener(back) {
+    var store = sessionStore();
+    if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: back.from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
+    if (window.history && typeof window.history.back === "function" && back.hist > 1 && window.history.length === back.hist) window.history.back();
+    else location.replace(back.from);
+  }
+  function restoreOpenerFocus() {
+    var store = sessionStore(), saved = null;
+    if (!store) return;
+    try { saved = JSON.parse(store.getItem(RETURN_KEY) || "null"); } catch (_error) { return; }
+    if (!saved || saved.from !== location.pathname + location.search) return;
+    try { store.removeItem(RETURN_KEY); } catch (_error) {}
+    if (!(Date.now() - Number(saved.at || 0) < 600000)) return;
+    var tries = 0;
+    (function attempt() {
+      var all = quickTriggers();
+      var visible = all.filter(function (el) { return el.offsetParent !== null; });
+      var target = all[saved.idx] && all[saved.idx].offsetParent !== null ? all[saved.idx] : visible[0];
+      if (target && target.focus) { try { target.focus(); } catch (_error) {} return; }
+      tries += 1;
+      if (tries < 5) setTimeout(attempt, 120);
+    })();
+  }
   function validDate(value) {
     var text = String(value || "");
     if (!/^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(text)) return false;
@@ -426,13 +489,14 @@ function accountbookQuickInputClientMain() {
     var household = (scope && scope.getAttribute("data-ab-hh")) || params.get("household_id") || "";
     return { month: month, household: household };
   }
-  function fallbackUrl(date) {
+  function fallbackUrl(date, nonce) {
     var context = currentContext();
     var month = validDate(date) ? String(date).slice(0, 7) : context.month;
     var out = "/app?month=" + encodeURIComponent(month);
     if (context.household) out += "&household_id=" + encodeURIComponent(context.household);
     out += "&quick=1";
     if (validDate(date)) out += "&date=" + encodeURIComponent(date);
+    if (nonce) out += "&qf=" + encodeURIComponent(nonce);
     return out + "#quick";
   }
   function returnUrlForDate(date) {
@@ -599,7 +663,7 @@ function accountbookQuickInputClientMain() {
   }
   function open(date, trigger) {
     var node = ensure();
-    if (!node) { location.href = fallbackUrl(date); return; }
+    if (!node) { location.href = fallbackUrl(date, rememberOpener(trigger)); return; }
     returnFocus = trigger || document.activeElement;
     var params = new URLSearchParams(location.search);
     if (params.get("err") === "request_conflict" && !section.querySelector(".abQuickConflict")) {
@@ -623,6 +687,7 @@ function accountbookQuickInputClientMain() {
     node.removeAttribute("hidden");
     node.setAttribute("aria-hidden", "false");
     document.body.classList.add("abQuickInputOpen");
+    pushLayer();
     lockScroll();
     // V22.9.138 V136:S-10: 입력칸이 없는 시트(방 전용 보기·조회 전용 — 기록할 수 없다는 안내만 있다)에서는 초점이 시트 뒤 화면에 남아 있었다.
     // 그때는 시트의 [닫기]로(없으면 대화상자 자체로) 옮겨, 초점 가둠·Esc 가 시트 안에서 시작하게 한다.
@@ -635,6 +700,10 @@ function accountbookQuickInputClientMain() {
     overlay.setAttribute("aria-hidden", "true");
     document.body.classList.remove("abQuickInputOpen");
     unlockScroll();
+    dropLayer();
+    var back = quickFrom;
+    quickFrom = null;
+    if (back) { returnFocus = null; returnToOpener(back); return; }
     if (returnFocus && returnFocus.focus) { try { returnFocus.focus(); } catch (_error) {} }
     returnFocus = null;
   }
@@ -652,14 +721,14 @@ function accountbookQuickInputClientMain() {
   if (location.pathname === "/app" && document.querySelector(".abEntryBar") && findSection()) document.body.classList.add("abQuickSheetOnly");
   window.closeAbQuickInput = close;
   document.addEventListener("click", function(event) {
-    var trigger = event.target && event.target.closest && event.target.closest('[data-ab-quick-open],a[href^="/app?"][href$="#add"],a[href^="/app?"][href$="#quick"]');
+    var trigger = event.target && event.target.closest && event.target.closest(TRIGGERS);
     if (!trigger || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     open(requestedDate(trigger), trigger);
   });
   document.addEventListener("keydown", function(event) {
-    if (!overlay || overlay.hasAttribute("hidden")) return;
-    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (!overlay || overlay.hasAttribute("hidden") || !isTop()) return;
+    if (event.key === "Escape") { if (event.defaultPrevented) return; event.preventDefault(); close(); return; }
     if (event.key !== "Tab" || !panel) return;
     var focusable = Array.prototype.slice.call(panel.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el) { return !el.hasAttribute("hidden") && el.offsetParent !== null; });
     if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
@@ -677,15 +746,19 @@ function accountbookQuickInputClientMain() {
       if (draft?.request_id === params.get("saved_rid") && draft?.submission === params.get("saved_qd")) forgetDraft();
     }
     if (location.pathname !== "/app" || !(params.get("quick") === "1" || hash === "#add" || hash === "#quick")) return;
+    var opener = takeOpener(params.get("qf") || "");
     open(requestedDate(null), null);
-    if (params.get("quick") === "1" && window.history && window.history.replaceState) {
+    if (window.history && window.history.replaceState) {
       params.delete("quick");
+      params.delete("qf");
       var query = params.toString();
-      window.history.replaceState({}, "", location.pathname + (query ? "?" + query : "") + location.hash);
+      window.history.replaceState({}, "", location.pathname + (query ? "?" + query : "") + (hash === "#quick" || hash === "#add" ? "" : hash));
     }
+    if (opener && overlay && !overlay.hasAttribute("hidden")) { opener.hist = window.history ? window.history.length : 0; quickFrom = opener; }
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", autoOpen, { once: true });
   else autoOpen();
+  window.addEventListener("pageshow", function () { setTimeout(restoreOpenerFocus, 60); });
 }
 
 function accountbookActivityRailClientMain() {
@@ -1302,7 +1375,23 @@ function accountbookChallengeClientMain() {
 
 // V22.8.34: V5 오버레이 3종(검색·알림·행즐겨찾기)을 1개 immutable 에셋으로 번들링하고
 // 오버레이 마크업도 여기서 생성 → 페이지 HTML(홈 35KB 예산)에서 스크립트·마크업 제거.
+// V22.9.160 W6: 기록 제목에 금액 낱말이 있으면 서버가 제목을 두 벌(원래 제목 .abTitleFull·가렸을 때의 분류명 .abTitleSafe) 그린다. 아래 rowTitle 은
+// 상세 시트 제목(visible = true)에는 지금 화면에 보이는 쪽을, 행의 읽기 이름(false)에는 원래 제목을 준다 — 금액 가리기는 ‘화면에서만 가립니다. 보조기기는
+// 금액을 읽을 수 있습니다.’ 이고, 홈의 읽기 이름은 홈 스크립트가 따로 가린다. 두 벌을 이어 붙여 읽던 것(‘버스 7300교통’)을 막는다.
 function accountbookDetailExperienceClientMain() {
+  function rowTitle(b, visible) {
+    if (!b) return "";
+    if (!b.childNodes) return String(b.textContent || "");
+    var root = document.documentElement;
+    var hide = visible && !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts"));
+    var skip = hide ? "abTitleFull" : "abTitleSafe";
+    var out = "";
+    Array.prototype.forEach.call(b.childNodes, function(node) {
+      if (node.nodeType === 1 && node.classList && node.classList.contains(skip)) return;
+      out += node.textContent;
+    });
+    return out;
+  }
   "use strict";
   var dialog = null, owner = null, slot = null, opener = null;
   function dismissHelp() {
@@ -1386,7 +1475,7 @@ function accountbookDetailExperienceClientMain() {
     overview.replaceChildren();
     overview.hidden = false;
     var title = document.createElement("h3");
-    title.textContent = main.querySelector("b")?.textContent || "거래 기록";
+    title.textContent = rowTitle(main.querySelector("b"), true) || "거래 기록";
     var amount = main.querySelector("strong");
     overview.appendChild(title);
     if (amount) { var value = amount.cloneNode(true); value.classList.add("abTxDetailAmount"); overview.appendChild(value); }
@@ -1419,7 +1508,7 @@ function accountbookDetailExperienceClientMain() {
     var parts = [];
     ["b", "span:not(.v8-spender)", "span.v8-spender", "strong"].forEach(function(selector) {
       var node = main.querySelector(selector);
-      var text = node ? node.textContent.trim().replace(/\s+/g, " ") : "";
+      var text = node ? (selector === "b" ? rowTitle(node, false) : node.textContent).trim().replace(/\s+/g, " ") : "";
       if (text) parts.push(text);
     });
     // V22.9.93 Q-10: 고칠 수 없는 행(남의 기록 등)은 summary 가 아니고 조회 상세만 열린다. ‘수정·삭제’ 라고 읽어 주지 않는다.
@@ -1486,6 +1575,7 @@ function accountbookDetailExperienceClientMain() {
 // window.abCategoryKey(서버 categoryKey 와 같은 본문)를 불러 키를 얻는다. 동그라미는 장식이라 aria-hidden 이고 읽기 이름에 들지 않는다.
 // 지시서는 칩을 CSS 속성 선택자로 그리라 했지만, 속성 부분 일치로는 ‘분류 이름 먼저’ 순서와 제외 낱말(예약·계약 …)을 그대로 옮길 수 없어
 // 행과 같은 함수를 쓴다(quickChipIconCss 주석의 ‘감기약 예약’ 참고). JS 가 없으면 지금처럼 동그라미 없이 보인다.
+// V22.9.160 W6: 제목이 두 벌이면(금액 낱말이 든 제목) 원래 제목(.abTitleFull)으로 분류 동그라미를 맞춘다.
 function accountbookCategoryCircleClientMain() {
   "use strict";
   var keyOf = window.abCategoryKey;
@@ -1502,8 +1592,9 @@ function accountbookCategoryCircleClientMain() {
     if (main.querySelector(".abCat")) return;
     var line = main.querySelector("span:not(.v8-spender)");
     var title = main.querySelector("b");
+    var fullTitle = title && title.querySelector ? title.querySelector(".abTitleFull") : null;
     var category = line ? line.textContent.split(" · ")[1] || "" : "";
-    main.insertBefore(circle(keyOf(category, main.closest("article.v8-tx").getAttribute("data-type") || "", title ? title.textContent : "")), main.firstChild);
+    main.insertBefore(circle(keyOf(category, main.closest("article.v8-tx").getAttribute("data-type") || "", fullTitle ? fullTitle.textContent : title ? title.textContent : "")), main.firstChild);
   });
   document.querySelectorAll(".chipRow button[data-memo]").forEach(function(chip) {
     if (chip.querySelector(".abCat")) return;

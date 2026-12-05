@@ -6,7 +6,7 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 
 // V22.9.151: 저장 띠가 전체 예산 한 줄(__total)을 세도록 스크립트가 바뀌어 주소를 올렸다(앞 주소 …-v22993.js 의 보관은 적용 판의 일 — 지금은 시안).
-const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229151.js";
+const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229160.js";
 
 function budgetPlanInput(incomeRows = [], expenseRows = []) {
   return {
@@ -50,6 +50,8 @@ function budgetPlanPreviewCss() {
   return `.abBudgetPreview{margin:18px 0;padding:16px;border:1px solid var(--line,#cbd5e1);border-radius:var(--ab12-r-lg,16px);background:var(--card-2,#f8fafc);color:var(--text,#101828);overflow-wrap:anywhere;min-width:0}.abBudgetPreview h3{margin:0 0 8px}.abBudgetPreview p{font-size:13px;line-height:1.65}.abBudgetPreview dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.abBudgetPreview dl>div{min-width:0}.abBudgetPreview dt{font-size:13px;color:var(--sub,#475467)}.abBudgetPreview dd{margin:6px 0;font-weight:700;font-size:clamp(18px,3vw,24px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.abBudgetPreview [data-budget-errors],.abBudgetRowNote.isError{color:var(--ab12-gauge-over,#b91c1c)}.abBudgetPreview[data-state=invalid]{border-style:dashed}.abBudgetPreview [data-budget-preview-state]{font-weight:400}.abBudgetRowNote{grid-column:1/-1;margin:4px 0 8px;font-size:13px;line-height:1.6;overflow-wrap:anywhere;color:var(--sub,#475467)}.abBudgetRemove{grid-column:1/-1;justify-self:start;min-height:44px;padding:8px 12px;font:inherit;border:1px solid var(--line,#cbd5e1);border-radius:10px;background:var(--card,#fff);color:var(--text,#101828)!important}.abBudgetPreview a{color:var(--accent,#1d4ed8)}.abBudgetPreview :focus-visible,.abBudgetRemove:focus-visible{outline:3px solid var(--accent,#1d4ed8);outline-offset:3px}.abBudgetLive{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.abBudgetLegacy,.abBudgetFailure{padding:10px;border:1px solid currentColor;border-radius:10px}html[data-ab-resolved-theme=dark] .abBudgetRowNote.isError,html[data-ab-theme=dark] .abBudgetRowNote.isError{color:#fca5a5}@media(max-width:600px){.abBudgetPreview dl{grid-template-columns:1fr}.abBudgetPreview dd{font-size:20px}}@media(prefers-reduced-motion:reduce){.abBudgetPreview *{animation:none!important;transition:none!important}}`;
 }
 
+// V22.9.160(V159:F-37): 저장 띠의 셋째 칸 이름과 읽어 주는 글을 예산 머리 카드(admin/budget-plan-render-v229151.js)의 ‘계획 차액(예상 수입 − 지출 예산)’ 과
+// 같게 했다(예전 ‘계획상 남는 돈’ — 예산을 넘긴 달에도 ‘남는 돈’ 으로 읽혔다). 바이트가 바뀌어 자산 주소를 accountbook-budget-preview-v229160.js 로 올렸다.
 function budgetPlanPreviewClientMain(contract) {
   const form = document.querySelector("#budgetBulkForm,#budgetPlanForm");
   if (!form || form.dataset.budgetPreviewReady) return;
@@ -122,7 +124,7 @@ function budgetPlanPreviewClientMain(contract) {
       if (kind === "totals") {
         if (!latestResult?.valid) return;
         const result = latestResult;
-        message = document.documentElement.hasAttribute("data-ab-hide-amounts") ? hiddenAmountMessage : result.income === 0 ? `예상 수입 0원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원. 계획상 남는 돈은 예상 수입을 적으면 보여요. ${state.textContent}` : `예상 수입 ${result.income.toLocaleString("ko-KR")}원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원, 계획상 차액 ${result.net.toLocaleString("ko-KR")}원. ${state.textContent}`;
+        message = document.documentElement.hasAttribute("data-ab-hide-amounts") ? hiddenAmountMessage : result.income === 0 ? `예상 수입 0원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원. 계획 차액은 예상 수입을 적으면 보여요. ${state.textContent}` : `예상 수입 ${result.income.toLocaleString("ko-KR")}원, 계획한 지출 ${result.expense.toLocaleString("ko-KR")}원, 계획 차액 ${result.net.toLocaleString("ko-KR")}원. ${state.textContent}`;
       }
       writeAnnouncement(message, kind);
     }, immediate ? 0 : 650);
@@ -172,7 +174,7 @@ function budgetPlanPreviewClientMain(contract) {
     const keptNote = preview.querySelector("[data-budget-kept-note]");
     if (keptNote) keptNote.hidden = !useKept;
     preview.querySelectorAll("[data-budget-total]").forEach(output => {
-      // 예상 수입을 하나도 적지 않았으면 ‘계획상 남는 돈’ 은 셈하지 않는다(머리 카드와 같은 기준 — 예전에는 지출 예산만큼 음수였다).
+      // 예상 수입을 하나도 적지 않았으면 ‘계획 차액’ 은 셈하지 않는다(머리 카드와 같은 기준 — 예전에는 지출 예산만큼 음수였다).
       const text = !result.valid ? "계산 보류" : output.dataset.budgetTotal === "net" && result.income === 0 ? "예상 수입을 적으면 보여요" : shown[output.dataset.budgetTotal].toLocaleString("ko-KR") + "원";
       if (output.textContent !== text) output.textContent = text;
     });
@@ -293,7 +295,7 @@ function renderBudgetPlanDockV229151(incomeRows = [], expenseRows = [], failure 
   const shownExpense = useKept ? keptTotal : result.expense;
   const shownNet = useKept ? result.income - keptTotal : result.net;
   const initialState = result.valid ? "지금 입력한 계획의 합계예요. 저장해야 바뀌어요." : "오류가 있어 합계를 계산하지 않았어요. 아래 안내에 따라 입력을 고쳐 주세요.";
-  return `<section class="abBudgetPreview" aria-label="저장 전 미리보기" data-budget-preview data-state="initial"${keptTotal ? ` data-kept-total="${Math.round(keptTotal)}"` : ""}><h3 class="k2Sr">저장 전 미리보기</h3><dl><div><dt>예상 수입 합계</dt><dd><output data-budget-total="income" aria-live="off">${amount(result.income)}</output></dd></div><div><dt>지출 예산</dt><dd><output data-budget-total="expense" aria-live="off">${amount(shownExpense)}</output>${keptTotal ? `<small data-budget-kept-note${useKept ? "" : " hidden"}>전체 예산 한 줄</small>` : ""}</dd></div><div><dt>계획상 남는 돈</dt><dd><output data-budget-total="net" aria-live="off">${result.valid && result.income === 0 ? "예상 수입을 적으면 보여요" : amount(shownNet)}</output></dd></div></dl><p data-budget-preview-state>${escapeHtml(initialState)}</p><div data-budget-errors>${result.errors.map(item => `<p>${escapeHtml(item.kind === "plan" ? "계획" : `${item.kind === "income" ? "수입" : "지출"} ${item.index + 1}행`)}: ${escapeHtml(item.message)}</p>`).join("")}</div>${keptTotal ? `<p class="pl2Kept">분류별 한도를 적지 않으면 전체 예산 ${numberWithCommas(keptTotal)}원을 그대로 써요. 분류별 한도를 적어 저장하면 그 합계가 전체 예산이 돼요.</p>` : ""}${failure ? `<p class="abBudgetFailure" role="alert">${escapeHtml(budgetDraftFailureMessage(failure))} 입력값과 처음 열린 계획의 확인값을 보존했습니다. <a href="${escapeHtml(reloadUrl)}" data-budget-reload>최신 저장 계획 다시 열기</a></p>` : ""}<p class="abBudgetLive" data-budget-live role="status" aria-live="polite" aria-atomic="true"></p><noscript><p>입력 중 자동 계산은 JavaScript가 필요합니다. 현재 합계는 처음 표시한 값이며 저장할 때 서버가 모든 입력을 다시 검사합니다.</p></noscript></section>`;
+  return `<section class="abBudgetPreview" aria-label="저장 전 미리보기" data-budget-preview data-state="initial"${keptTotal ? ` data-kept-total="${Math.round(keptTotal)}"` : ""}><h3 class="k2Sr">저장 전 미리보기</h3><dl><div><dt>예상 수입 합계</dt><dd><output data-budget-total="income" aria-live="off">${amount(result.income)}</output></dd></div><div><dt>지출 예산</dt><dd><output data-budget-total="expense" aria-live="off">${amount(shownExpense)}</output>${keptTotal ? `<small data-budget-kept-note${useKept ? "" : " hidden"}>전체 예산 한 줄</small>` : ""}</dd></div><div><dt>계획 차액(예상 수입 − 지출 예산)</dt><dd><output data-budget-total="net" aria-live="off">${result.valid && result.income === 0 ? "예상 수입을 적으면 보여요" : amount(shownNet)}</output></dd></div></dl><p data-budget-preview-state>${escapeHtml(initialState)}</p><div data-budget-errors>${result.errors.map(item => `<p>${escapeHtml(item.kind === "plan" ? "계획" : `${item.kind === "income" ? "수입" : "지출"} ${item.index + 1}행`)}: ${escapeHtml(item.message)}</p>`).join("")}</div>${keptTotal ? `<p class="pl2Kept">분류별 한도를 적지 않으면 전체 예산 ${numberWithCommas(keptTotal)}원을 그대로 써요. 분류별 한도를 적어 저장하면 그 합계가 전체 예산이 돼요.</p>` : ""}${failure ? `<p class="abBudgetFailure" role="alert">${escapeHtml(budgetDraftFailureMessage(failure))} 입력값과 처음 열린 계획의 확인값을 보존했습니다. <a href="${escapeHtml(reloadUrl)}" data-budget-reload>최신 저장 계획 다시 열기</a></p>` : ""}<p class="abBudgetLive" data-budget-live role="status" aria-live="polite" aria-atomic="true"></p><noscript><p>입력 중 자동 계산은 JavaScript가 필요합니다. 현재 합계는 처음 표시한 값이며 저장할 때 서버가 모든 입력을 다시 검사합니다.</p></noscript></section>`;
 }
 
 function renderBudgetPlanRulesV229151(budgets = []) {

@@ -48,8 +48,11 @@ const homeHtml = async (fx) => (await app.fetch(new Request(`${BASE}${HOME}`, { 
 // 200행 40,330 → 38,610 B 로 줄었다. 상한을 새 실측으로 낮춘다.
 // V22.9.138(빠른 입력 시트 3층, 지시서 7단계 U-16): 홈 HTML 에 더한 글은 없다. 1년 캐시 자산 주소 두 개가 한 자리씩 길어져(홈 스크립트 v22995 → v229138,
 // V5 번들 v22993 → v229138, 홈 스타일시트 v229137 → v229138 은 길이 그대로) 기준 33,949 → 33,951 B, 200행 38,610 → 38,612 B 가 됐다. 상한을 새 실측으로 옮긴다.
+// V22.9.160(W6 금액 가리기의 제목): 금액 낱말(앱의 금액 읽기 moneyTokenSpans 가 금액으로 읽는 말)이 든 제목은 두 벌(원래 제목·가렸을 때의 분류명)로 그리고
+// 제목 가리기 style(174 B)을 더한다. 기준 픽스처는 그런 제목이 없어 그대로다. 200행 픽스처는 메모 ‘실사용 기록 N 항목’ 의 N 을 금액 낱말로 읽어 보이는 열 줄이
+// 모두 두 벌이 되어 37,748 → 38,747 B(+999 B, 바탕 88157236 실측)가 됐다. 200행 상한을 새 실측으로 옮긴다.
 const HOME_BASE_MAX = 33951;
-const HOME_200_MAX = 38612;
+const HOME_200_MAX = 38747;
 // V22.9.85: 2단계(T-09 카테고리 토큰·마스크 15개, T-10 화면 아이콘 마스크 3개)와 R-1·R-3·R-6·R-7·의료 제외 낱말로 셸이 239,647 B(gzip 49,917)가 됐다.
 // V22.9.86: 3단계(T-11 머리말·가계부 고르기 시트, T-13 동그라미, T-14 입력 바·시트, T-15 알림·새 행 강조, T-17 탭 바, T-18 빈 상태)가
 // design-uplift-3-css.js 로 붙고, V85 검토 후속 R-8(다크 탭 글자)·R-12(날짜 칩)·R-13(빠른 입력 초점)·R-16(챌린지 카드 초점)과 메뉴 아이콘 선(V86:V-6)·탭 아이콘 크기가 더해져
@@ -95,9 +98,9 @@ const HOME_CSS_IMPORTANT_MAX = 384;
 
 const SHELL = "/assets/accountbook-shell-v229136.css";
 const HOME_CSS = "/assets/mobile-home-v229138.css";
-const V5 = "/assets/accountbook-v5-v229138.js";
-const HOME_JS = "/assets/mobile-home-v229138.js";
-const HOME_SHELL_JS = "/assets/mobile-home-shell-v229138.js";
+const V5 = "/assets/accountbook-v5-v229160.js";
+const HOME_JS = "/assets/mobile-home-v229160.js";
+const HOME_SHELL_JS = "/assets/mobile-home-shell-v229160.js";
 
 await withClock("2026-07-15", () => fixture(async (fx) => {
   const home = await homeHtml(fx);

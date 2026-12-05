@@ -38,7 +38,8 @@ try {
   // V22.9.139: 계산 함수가 바뀌어 주소 판이 v229139 로 올랐다. 이 검사는 ‘v229107 또는 뒤 판’ 과 ‘바로 앞 판 하나’ 만 본다.
   const versionNumber = (v) => (/^v\d{6}$/.test(v) ? Number(v.slice(1)) : NaN);
   ok(versionNumber(assetVersion) >= 229107, `계산표 자산 주소 판(v229107 또는 뒤 판: ${assetVersion})`);
-  ok(previousVersions.length === 1 && versionNumber(previousVersions[0]) < versionNumber(assetVersion), "바로 앞 판 주소 하나만 같은 내용으로 낸다");
+  // V22.9.160: 앞 판 주소는 그 판이 내던 옛 바이트(보관본)를 낸다 — 바로 앞 판(v229146)과 그 앞(v229140)이 같은 바이트였으므로 둘 다 남는다(바이트 고정은 validate-v229160-web-fixes).
+  ok(previousVersions.length >= 1 && previousVersions.every((v) => versionNumber(v) < versionNumber(assetVersion)), "앞 판 주소는 지금 판보다 앞 판이다");
   const previousVersion = previousVersions[0];
   const retiredVersions = ["v229105", "v229106", "v229107"].filter((v) => v !== previousVersion && v !== assetVersion);
 
@@ -95,7 +96,7 @@ try {
     eq(sheet.headers.get("cache-control"), "public, max-age=31536000, immutable", `${slug}: 1년 캐시`);
     eq(sheet.headers.get("x-robots-tag"), "noindex, follow", `${slug}: 색인 제외`);
     const old = await request(worksheetPath(slug, previousVersion));
-    ok(old.status === 200 && old.html === sheet.html, `${slug}: 바로 앞 판 주소는 같은 내용`);
+    ok(old.status === 200 && old.headers.get("cache-control") === "public, max-age=31536000, immutable" && old.headers.get("x-robots-tag") === "noindex, follow", `${slug}: 바로 앞 판 주소는 1년 캐시로 옛 바이트를 낸다`);
     for (const retired of retiredVersions) eq((await request(worksheetPath(slug, retired))).status, 404, `${slug}: 두 판 전 주소(${retired})는 404`);
     const head = await request(worksheetPath(slug), {}, "HEAD");
     ok(head.status === 200 && head.html === "", `${slug}: HEAD`);

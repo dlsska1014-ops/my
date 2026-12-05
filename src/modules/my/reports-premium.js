@@ -931,7 +931,7 @@ function renderReportTopRows(report = {}) {
   return rows.map((item) => `<tr><td><b>${escapeHtml(item.name || "미분류")}</b></td><td>${numberWithCommas(item.amount)}원</td><td>${numberWithCommas(item.count)}건</td></tr>`).join("");
 }
 
-// V22.9.151: 화면 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229151.css)으로 옮겼다. 여기에는 스타일시트가 오기 전의
+// V22.9.151: 화면 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229160.css)으로 옮겼다. 여기에는 스타일시트가 오기 전의
 // 바탕(머리 카드의 톤 그라데이션 포함)과 인쇄 규칙만 남긴다 — 인쇄 줄은 글자 그대로다(검사가 선택자 목록의 끝을 본다). `.lrBars b` 한 줄은 두 자리 날짜
 // 축이 세로로 갈라지지 않게 하는 자리다(V22.9.93 Q-19). 화면 폭에 맞춘 분류 표(.tableFit)의 ‘좌우로 밀어서’ 안내를 끄는 한 줄도 예전 글자 그대로 둔다(V22.9.18).
 function livingReportCss() {

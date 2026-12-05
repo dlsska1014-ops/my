@@ -1,5 +1,10 @@
 // Pure calculations shared by the public examples, offline worksheets and validation.
 // Keep this function self-contained: the downloadable HTML serializes it.
+// V22.9.160 D4(구독 계산표 subscription-cleanup — 설명은 함수 밖에 둔다: 이 함수는 내려받는 계산표 HTML 과 글 안 계산기에 그대로 실린다):
+// - 월 구독은 다음 결제일부터 매달 같은 날(그 달에 없는 날이면 말일)에 청구된다고 보고 30일 구간 안의 청구를 모두 더한다. 예전에는 다음 결제
+//   한 건만 셌다 — 기준일 2/1·다음 결제 2/1 이면 3/1 청구가 빠졌고, 안내대로 두 행(2/1·3/1)에 나눠 적으면 월 환산 비용이 두 번 더해졌다(9,900원 → 19,800원).
+//   같은 구독은 한 행이고 월 환산 비용은 행마다 한 번이다. 다음 결제일이 기준일 앞인 행(해지 완료만 들어온다)은 예전처럼 구간 안 청구가 없다. 연 구독은 그대로다.
+// - 예전 안내(구간 안 두 번 청구는 별도 행)대로 같은 구독을 두 행에 적었으면 알린다 — 이제 한 행이 구간 안의 청구를 모두 센다.
 function worksheetComputeV229106(slug, input) {
   const fail = (message) => { throw new Error(message); };
   const number = (value, signed = false) => {
@@ -200,7 +205,20 @@ function worksheetComputeV229106(slug, input) {
       const confirmed = row.confirmed ? date(row.confirmed) : null;
       const until = row.until ? date(row.until) : null;
       if (row.cancel === "confirmed" && (confirmed === null || until === null || confirmed > start || until < confirmed)) fail("해지 완료일과 이용 종료일을 확인해 주세요. 기준일 뒤의 완료를 미리 반영할 수 없습니다.");
-      const planned = next >= start && next < end ? amount : 0;
+      let charges = 0;
+      if (next >= start && next < end) {
+        charges = 1;
+        if (row.cycle === "monthly") {
+          const anchor = new Date(next * 86400000);
+          const y = anchor.getUTCFullYear(), m = anchor.getUTCMonth(), d = anchor.getUTCDate();
+          for (let k = 1; k < 3; k++) {
+            const day = Date.UTC(y, m + k, Math.min(d, new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate())) / 86400000;
+            if (day >= end) break;
+            charges += 1;
+          }
+        }
+      }
+      const planned = sum(Array.from({ length: charges }, () => amount));
       const yearCost = row.cycle === "monthly" ? amount * 12 : amount;
       annualCost = sum([annualCost, yearCost]);
       if (row.cancel !== "confirmed") renewingAnnualCost = sum([renewingAnnualCost, yearCost]);
@@ -208,7 +226,10 @@ function worksheetComputeV229106(slug, input) {
       before = sum([before, planned]); after = sum([after, cancelled ? 0 : planned]);
       return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, cancelled ? 0 : planned, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
     });
-    return { before, after, reduction: before - after, tables: [table("구독별 비교 (원)", ["구독", "월 환산 비용", "해지 반영 전 30일", "확인 반영 후 30일", "상태", "이용 종료일", "실제 환불 입금"], rows), table("30일 구간 합계 (원)", ["항목", "금액"], [["해지 반영 전 예정액", before], ["확인 반영 후 예정액", after], ["예정 결제 감소액", before - after]]), table("갱신 여부에 따른 월 환산 비용 (원)", ["비교 기준", "월 환산 금액"], [["입력한 구독을 모두 유지할 때", monthlyEquivalent(annualCost)], ["갱신 해지를 확인한 구독의 이용 기간이 끝난 뒤", monthlyEquivalent(renewingAnnualCost)]])], notes: ["기준일부터 30일간 계산합니다. 11월 5일이 기준일이면 12월 4일 결제까지 포함합니다. 각 구독의 입력한 다음 결제 한 건만 비교하므로, 구간 안에 두 번 청구되는 상품은 각각 별도 행으로 확인하세요.", "해지 요청만으로 예정액을 지우지 않습니다. 해지 완료와 다음 갱신 차단이 확인된 조건을 입력하세요. 결제일 당일 해지는 이미 청구됐을 수 있어 자동 제외하지 않습니다. 연 구독의 월 환산액은 1회 결제액을 12로 나누고 소수 둘째 자리까지 반올림합니다. 월 환산 합계는 구독 전체의 연간 비용을 더한 뒤 12로 나눕니다. 30일 예정액은 실제 결제일과 1회 결제액으로 계산합니다."] };
+    const names = rows.map((row) => row[0]);
+    const twice = names.filter((name, index) => names.indexOf(name) !== index).filter((name, index, all) => all.indexOf(name) === index);
+    const duplicateNote = twice.length ? [`같은 이름의 구독이 두 행 이상 있습니다(${twice.join(", ")}). 같은 구독이면 한 행으로 합쳐 주세요 — 월 구독은 한 행에서 구간 안의 청구를 모두 셉니다.`] : [];
+    return { before, after, reduction: before - after, tables: [table("구독별 비교 (원)", ["구독", "월 환산 비용", "해지 반영 전 30일", "확인 반영 후 30일", "상태", "이용 종료일", "실제 환불 입금"], rows), table("30일 구간 합계 (원)", ["항목", "금액"], [["해지 반영 전 예정액", before], ["확인 반영 후 예정액", after], ["예정 결제 감소액", before - after]]), table("갱신 여부에 따른 월 환산 비용 (원)", ["비교 기준", "월 환산 금액"], [["입력한 구독을 모두 유지할 때", monthlyEquivalent(annualCost)], ["갱신 해지를 확인한 구독의 이용 기간이 끝난 뒤", monthlyEquivalent(renewingAnnualCost)]])], notes: ["기준일부터 30일간 계산합니다. 11월 5일이 기준일이면 12월 4일 결제까지 포함합니다. 같은 구독은 한 행으로 적으세요. 월 구독은 다음 결제일부터 매달 같은 날(그 달에 없는 날이면 말일)에 청구된다고 보고 구간 안의 청구를 모두 더하며, 월 환산 비용은 한 행에 한 번만 셉니다.", "해지 요청만으로 예정액을 지우지 않습니다. 해지 완료와 다음 갱신 차단이 확인된 조건을 입력하세요. 결제일 당일 해지는 이미 청구됐을 수 있어 자동 제외하지 않습니다. 연 구독의 월 환산액은 1회 결제액을 12로 나누고 소수 둘째 자리까지 반올림합니다. 월 환산 합계는 구독 전체의 연간 비용을 더한 뒤 12로 나눕니다. 30일 예정액은 실제 결제일과 1회 결제액으로 계산합니다.", ...duplicateNote] };
   }
   if (slug === "budget-ratio-guide") {
     const income = number(setting.income), fixedNeed = number(setting.fixedNeed);

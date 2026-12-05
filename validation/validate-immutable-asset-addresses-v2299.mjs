@@ -27,6 +27,17 @@ const ORIGIN = "https://malhaebook.com";
 // 주소 → 그 주소가 지금 돌려주는 바이트의 SHA-256.
 // 내용을 고쳤으면 주소의 판 번호를 올리고 여기 해시를 새로 적는다.
 const PINNED = {
+  // V22.9.160(웹 화면 스크립트 고침 — W1~W4·W6·W7·N2·K2d·V159:F-37): V5 번들·검색·알림·즐겨찾기 행 자산·홈 스크립트 두 주소(공용 입력 해석 K2d)·리포트 CSS(주간 탭 대비)·
+  // 예산 미리보기 스크립트(‘계획 차액’)의 바이트가 바뀌어 주소를 v229160 으로 올렸다. 옛 주소 여덟(v229138 넷·v22979·v22937·v229151 둘 — 운영 V22.9.159 가 쓰는 주소)의 바이트는
+  // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 여덟은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
+  "/assets/accountbook-v5-v229160.js": "edf90ac2ac1b9d6ac3a2557f6b7682530012c1f024fc02db19bb9b6a86c2b1e7",
+  "/assets/accountbook-search-v229160.js": "08b5c5278ee17fb8437b8d746c2b4c009ed016593c56c68604d85e62b9b09b7b",
+  "/assets/accountbook-notif-v229160.js": "c99fb6d2f858e66d7dd34c9ce250f015e1e10bfa7b8d1f24a90222820d67a1c0",
+  "/assets/accountbook-favrows-v229160.js": "f6b802365cfb9880de27b6c0c54008ce1b83a50333009815481f57e807d266b2",
+  "/assets/mobile-home-v229160.js": "e734b84eb940092bfe648567370034d7acc71568d811468cb311abbe2a94c774",
+  "/assets/mobile-home-shell-v229160.js": "f561193c11c2c6509aaea3f54423d6f3b76bc1cca43ba797fdff16674f42aca4",
+  "/assets/report-v229160.css": "16e85c6f16d036a9a608f63e9fff7e72cee5037a704b6fd15bb032770a12d75c",
+  "/assets/accountbook-budget-preview-v229160.js": "105765f9c2065968af5b67a3e9188c3f9433a787918a2789de7b537d06953282",
   // V22.9.151(계획·리포트 개편 — 예산·정기 수입·지출·생활비 리포트·연간 리포트를 홈 문법으로): 세 화면이 함께 쓰는 공용 CSS(assets/ledger-kit-css-v229151.js),
   // 리포트·연간 CSS(assets/report-css-v229151.js)를 1년 캐시 자산으로 처음 내고, 예산 미리보기 스크립트(client/lucian-d-budget.js)의 주소를 v22993 → v229151 로 올렸다.
   // 옛 미리보기 주소 v22993 의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 해시 그대로 계속 내려간다(V22.9.150 까지의 예산 화면이 부르던 주소).

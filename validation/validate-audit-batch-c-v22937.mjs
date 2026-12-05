@@ -25,7 +25,7 @@ const source = readFileSync(new URL("../src/index.js", import.meta.url), "utf8")
 // 이번 릴리스의 자산 주소. 바뀐 자산은 주소를 올렸고(불변 캐시), 옛 JS 주소는 AB_HISTORICAL_RUNTIME_ASSETS 로 그대로 내려간다.
 const SHELL_CSS = "/assets/accountbook-shell-v229136.css";
 const NAV_JS = "/assets/accountbook-nav-v22987.js";
-const V5_JS = "/assets/accountbook-v5-v229138.js";
+const V5_JS = "/assets/accountbook-v5-v229160.js";
 const GOALS_JS = "/assets/accountbook-goals-v22993.js";
 // V22.9.150 홈 개편: 새 홈의 화면 CSS 와 홈 스크립트(1년 캐시 자산 둘).
 const HOME_CSS = "/assets/home-v229150.css";
@@ -64,7 +64,8 @@ const navOf = (html) => { const start = html.indexOf('class="abLayoutNav'); retu
   // V22.9.136: 셸 CSS 주소를 v229136 으로 올렸다(간격·색 정리 — 어두운 테마의 선택 구분, 홀수 간격·회색 글자색을 눈금으로).
   // V22.9.138: V5 번들·알림 주소를 v229138 로 올렸다(빠른 입력 시트 3층 — 시트 머리 날짜 글·입력칸 없는 시트의 초점·방 전용 보기의 알림 링크 표시·첫 안내의 캘린더 단계).
   // V22.9.150 홈 개편: 홈 화면 CSS·홈 스크립트가 새 주소(v229150)로 생겼다 — 홈(거래내역 탭 제외)이 이 둘을 더 싣는다.
-  for (const [path, version] of [[SHELL_CSS, "v229136"], [NAV_JS, "v22987"], [V5_JS, "v229138"],[GOALS_JS, "v22993"], ["/assets/accountbook-favrows-v22937.js", "v22937"], ["/assets/accountbook-search-v22979.js", "v22979"], ["/assets/accountbook-notif-v229138.js", "v229138"], [HOME_CSS, "v229150"], [HOME_JS, "v229150"]]) {
+  // V22.9.160: V5 번들·검색·알림·즐겨찾기 행 주소를 v229160 으로 올렸다(웹 화면 스크립트 고침 — 즐겨찾기 기록 번호·겹친 창 Esc·금액 가리기의 제목 등). 옛 주소는 옛 바이트를 낸다.
+  for (const [path, version] of [[SHELL_CSS, "v229136"], [NAV_JS, "v22987"], [V5_JS, "v229160"],[GOALS_JS, "v22993"], ["/assets/accountbook-favrows-v229160.js", "v229160"], ["/assets/accountbook-search-v229160.js", "v229160"], ["/assets/accountbook-notif-v229160.js", "v229160"], [HOME_CSS, "v229150"], [HOME_JS, "v229150"]]) {
     const served = await asset(path);
     ok(served.status === 200 && served.etag.includes(version), `${path} 가 ${version} ETag 로 내려온다 (${served.etag || served.status})`);
   }

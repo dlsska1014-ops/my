@@ -407,6 +407,11 @@ function inferInputCategory(raw, type, rules) {
 // 지워 ‘아모레’·‘모레아’·‘지금껏’·‘방금전’은 그대로이고, 때 말은 ‘어제저녁’처럼 남긴다(‘모레아침 커피’ → ‘아침 커피’). 8자리 수는 달·날이
 // 맞을 때만 날짜다(‘주문번호 20123456’은 그대로). ‘2026-08-01’처럼 다른 날짜 말이 있어도 날짜 꼴이면 지운다(예전 규칙과 같다).
 // V22.9.93 Q-46: 소수 단위(‘1.5L’)는 날짜가 아니라 지우지 않는다(메모가 ‘L 콜라’ 였다). Q-47: 금액·날짜를 뺀 뒤 앞뒤에 홀로 남은 부호를 지운다(‘점심 ,’·‘커피 .’·‘. 커피’).
+// V22.9.160 K2d: 결제수단을 ‘계좌이체’ 로 읽은 문장의 ‘계좌’(‘피자 17000 계좌’ → 메모 ‘피자 계좌’)와 ‘카드’ 로 읽은 문장의 ‘스벅카드’ 같은 이름 붙은
+// 카드(‘스벅 5300 스벅카드’ → ‘스벅 스벅’ — 예전에는 ‘카드’ 두 글자만 지웠다)가 메모에 남았다. 감지가 결제수단으로 읽은 그 낱말을 메모에서도 통째로 지운다.
+// 지우는 자리는 문장 끝이나 결제 말(로·으로·에서·결제·송금 …) 바로 앞뿐이다 — 물건 이름(‘그래픽카드 50만원 쿠팡’·‘계좌 개설 수수료’)은 예전 그대로 둔다.
+// 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장만 이렇게 지운다 — ‘국민카드’ 처럼 이름까지 읽은 문장은 예전 길(‘KB 국민카드’ 를 함께 지움)을 그대로 쓴다.
+// 통째로 지워 메모가 비면(‘교통카드 5000’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
 function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const patterns = cleanInputMemo.cache || (cleanInputMemo.cache = (() => {
     const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -420,6 +425,7 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     ];
     const cardNames = "(?:KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)\\s+|[A-Za-z]{1,6}[가-힣]{0,4}|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크";
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
+    const tailFollow = "(?=\\s*$|(?:으로|로|에서|결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣]))";
     return {
       escape, commandWords, cardNames, withNames,
       fixed: fixedWords.map((item) => new RegExp(commandWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$)" : dayWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$|아침|점심|저녁|밤|새벽|오전|오후)" : escape(item), "g")),
@@ -427,6 +433,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       paymentWord: new RegExp("(?:현금|삼성페이|삼페|카카오페이|카페이|네이버페이|네페|애플페이|페이코|제로페이|토스페이|토스뱅크|토스|계좌이체|자동이체|무통장|체크|신용)" + pay.end, "g"),
       weekday: new RegExp("(?:(^|[^가-힣])(?:(?:지지난|저저번|지난|저번|이번|다음|오는|돌아오는|다가오는)\\s*주|전주|금주|내주|지지난번|지지난|저저번|지난번|지난|저번|이번|다음|오는|돌아오는|다가오는)\\s*[월화수목금토일]요일|[월화수목금토일]요일)", "g"),
       anywhere: /^(?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)카드|삼성페이|카카오페이|네이버페이|애플페이|페이코|제로페이)$/i,
+      cardTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{1,6}카드" + tailFollow, "g"),
+      accountTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{0,6}계좌(?!이체)" + tailFollow, "g"),
     };
   })());
   const keep = (all, before) => (before || "") + " ";
@@ -447,44 +455,53 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   }
   if (amountRaw) memo = memo.replace(new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g"), " ");
   for (const pattern of patterns.fixed) memo = memo.replace(pattern, " ");
-  if (paymentMethod) {
-    const pay = inputPaymentPatterns();
-    const token = patterns.escape(paymentMethod);
-    if (patterns.commandWords.includes(paymentMethod)) memo = memo.replace(new RegExp("(^|\\s)" + token + "(?=\\s|\\d|$)", "g"), " ");
-    else if (patterns.anywhere.test(paymentMethod)) {
-      const core = token.replace(/(카드|페이)$/, "\\s*$1");
-      memo = /카드$/.test(paymentMethod) ? memo.replace(patterns.withNames(core, "gi"), keep) : memo.replace(new RegExp(core, "gi"), " ");
-    } else {
-      const core = token + pay.end;
-      memo = /카드$/.test(paymentMethod) ? memo.replace(patterns.withNames(core, "gi"), keep) : memo.replace(new RegExp(core, "gi"), " ");
+  const tidy = (text) => {
+    let memo = text;
+    if (paymentMethod) {
+      const pay = inputPaymentPatterns();
+      const token = patterns.escape(paymentMethod);
+      if (patterns.commandWords.includes(paymentMethod)) memo = memo.replace(new RegExp("(^|\\s)" + token + "(?=\\s|\\d|$)", "g"), " ");
+      else if (patterns.anywhere.test(paymentMethod)) {
+        const core = token.replace(/(카드|페이)$/, "\\s*$1");
+        memo = /카드$/.test(paymentMethod) ? memo.replace(patterns.withNames(core, "gi"), keep) : memo.replace(new RegExp(core, "gi"), " ");
+      } else {
+        const core = token + pay.end;
+        memo = /카드$/.test(paymentMethod) ? memo.replace(patterns.withNames(core, "gi"), keep) : memo.replace(new RegExp(core, "gi"), " ");
+      }
     }
-  }
 
-  memo = memo
-    .replace(/20\d{2}[.\-/년\s]+\d{1,2}[.\-/월\s]+\d{1,2}일?/g, " ")
-    .replace(/(^|\s)20(\d{2})(\d{2})(\d{2})(?=\s|$)/g, (all, before, y, m, d) => { const dt = new Date(Date.UTC(2000 + Number(y), Number(m) - 1, Number(d))); return dt.getUTCMonth() === Number(m) - 1 && dt.getUTCDate() === Number(d) ? keep(all, before) : all; })
-    .replace(/(^|\s)(?:지금|방금|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))/g, keep)
-    .replace(patterns.weekday, keep)
-    .replace(/(?:지지난|저저번|지난|저번)\s*달\s*\d{1,2}일?/g, " ")
-    .replace(/(?:이번\s*달|이달)\s*\d{1,2}일?/g, " ")
-    .replace(/(?:다음\s*달|담달)\s*\d{1,2}일?/g, " ")
-    .replace(/(?:^|\s)(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)\s*[전후](?=\s|$)/g, " ")
-    .replace(/(?:^|\s)(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후](?=\s|$)/g, " ")
-    .replace(/(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)?\s*말일/g, " ")
-    .replace(/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(?=\d{1,2}\s*(?:월|[./]))/g, " ")
-    .replace(/\d{1,2}\s*월\s*\d{1,2}일?/g, " ")
-    .replace(/\d{1,2}[.\/]\d{1,2}(?!\d|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))/g, " ")
-    .replace(/(?:^|\s)\d{1,2}일(?:\s|$)/g, " ")
-    .replace(patterns.cardName, keep)
-    .replace(patterns.paymentWord, " ")
-    .replace(/([가-힣A-Za-z0-9]{2,})(에서|으로|에게|한테)(?=\s|$)/g, "$1 ")
-    .replace(/([가-힣]{2,})(썼어|썼다|썻어|썼음|냈어|냈음|샀어|샀음|했어|했다)(?=\s|$)/g, "$1 ")
-    .replace(/(?:^|\s)(에서|으로|에게|한테|로|에|을|를|은|는|이|가|썼어|썼다|썻어|썼음|냄|냈어|냈음|샀어|샀음|삼|했어|함|했다|사용|결제|구매|납부|송금|이체)(?=\s|$)/g, " ")
-    .replace(/(?:^|\s)(?:원|정도|어치|짜리)(?=\s|$)/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^(?:[.,;:·~+\-–—ㅡ]+(?:\s+|$))+|(?:\s+[.,;:·~…]+)+$/g, "")
-    .split(mark).join("");
+    memo = memo
+      .replace(/20\d{2}[.\-/년\s]+\d{1,2}[.\-/월\s]+\d{1,2}일?/g, " ")
+      .replace(/(^|\s)20(\d{2})(\d{2})(\d{2})(?=\s|$)/g, (all, before, y, m, d) => { const dt = new Date(Date.UTC(2000 + Number(y), Number(m) - 1, Number(d))); return dt.getUTCMonth() === Number(m) - 1 && dt.getUTCDate() === Number(d) ? keep(all, before) : all; })
+      .replace(/(^|\s)(?:지금|방금|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))/g, keep)
+      .replace(patterns.weekday, keep)
+      .replace(/(?:지지난|저저번|지난|저번)\s*달\s*\d{1,2}일?/g, " ")
+      .replace(/(?:이번\s*달|이달)\s*\d{1,2}일?/g, " ")
+      .replace(/(?:다음\s*달|담달)\s*\d{1,2}일?/g, " ")
+      .replace(/(?:^|\s)(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)\s*[전후](?=\s|$)/g, " ")
+      .replace(/(?:^|\s)(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후](?=\s|$)/g, " ")
+      .replace(/(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)?\s*말일/g, " ")
+      .replace(/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(?=\d{1,2}\s*(?:월|[./]))/g, " ")
+      .replace(/\d{1,2}\s*월\s*\d{1,2}일?/g, " ")
+      .replace(/\d{1,2}[.\/]\d{1,2}(?!\d|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))/g, " ")
+      .replace(/(?:^|\s)\d{1,2}일(?:\s|$)/g, " ")
+      .replace(patterns.cardName, keep)
+      .replace(patterns.paymentWord, " ")
+      .replace(/([가-힣A-Za-z0-9]{2,})(에서|으로|에게|한테)(?=\s|$)/g, "$1 ")
+      .replace(/([가-힣]{2,})(썼어|썼다|썻어|썼음|냈어|냈음|샀어|샀음|했어|했다)(?=\s|$)/g, "$1 ")
+      .replace(/(?:^|\s)(에서|으로|에게|한테|로|에|을|를|은|는|이|가|썼어|썼다|썻어|썼음|냄|냈어|냈음|샀어|샀음|삼|했어|함|했다|사용|결제|구매|납부|송금|이체)(?=\s|$)/g, " ")
+      .replace(/(?:^|\s)(?:원|정도|어치|짜리)(?=\s|$)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^(?:[.,;:·~+\-–—ㅡ]+(?:\s+|$))+|(?:\s+[.,;:·~…]+)+$/g, "")
+      .split(mark).join("");
+    return memo;
+  };
+  const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
+  const before = memo;
+  const whole = tail ? before.replace(tail, keep) : before;
+  memo = tidy(whole);
+  if (!memo && tail && whole !== before) memo = tidy(before);
 
   if (!memo) memo = category || (type === "income" ? "기타수입" : "기타지출");
   return memo.slice(0, 160);

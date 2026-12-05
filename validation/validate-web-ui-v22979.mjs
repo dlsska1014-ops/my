@@ -375,7 +375,7 @@ if (run("member")) await scenario("member", () => withClock("2026-07-15", () => 
 // F-7 검색 결과 → 홈 기록 이동·강조
 // ─────────────────────────────────────────────────────────────────────────────
 if (run("search")) await scenario("search", () => withClock("2026-07-15", () => fixture(async (fx) => {
-  const asset = await (await app.fetch(new Request(`${BASE}/assets/accountbook-search-v22979.js`), fx.env, ctx)).text();
+  const asset = await (await app.fetch(new Request(`${BASE}/assets/accountbook-search-v229160.js`), fx.env, ctx)).text();
   const bundlePath = ((await page(fx, `/app?month=2026-07&${hh}`)).html.match(/\/assets\/accountbook-v5-v\d+\.js/) || [""])[0];
   const bundle = await (await app.fetch(new Request(`${BASE}${bundlePath}`), fx.env, ctx)).text();
   ok(asset.includes(".v8-tx") && bundle.includes(".txRow,.txItem,.timelineItem,.v8-tx"), "검색 스크립트(단독 자산·묶음 자산) 모두 홈 기록 카드(.v8-tx)를 찾는다");
@@ -402,9 +402,22 @@ if (run("search")) await scenario("search", () => withClock("2026-07-15", () => 
     vm.runInContext(asset, context);
     return { overlay, input, results, timers, context, windowListeners };
   };
+  // V22.9.160 W2: 번호 없는 옛 링크는 제목(b)·금액(strong)·날짜 줄(.v8-tx-meta)이 똑같은 카드가 꼭 하나일 때만 찾는다(예전 부분 일치는 지운 기록의
+  // 링크가 메모가 겹치는 다른 기록을 가리켰다). 가짜 카드에 그 세 칸을 붙인다.
   const cardsOf = (html) => [...html.matchAll(/<article class="v8-tx" id="(tx-[^"]+)"[^>]*>([\s\S]*?)<\/article>/g)].map((m) => {
     const node = stubElement("article");
     node.id = m[1]; node.classes = new Set(["v8-tx"]); node.textContent = decode(m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+    const part = (re) => {
+      const hit = re.exec(m[2]);
+      if (!hit) return null;
+      const el = stubElement("span");
+      el.textContent = decode(hit[1].replace(/<[^>]+>/g, ""));
+      el.childNodes = [{ nodeType: 3, textContent: el.textContent }];
+      el.querySelector = () => null;
+      return el;
+    };
+    const parts = { b: part(/<b>([\s\S]*?)<\/b>/), strong: part(/<strong[^>]*>([\s\S]*?)<\/strong>/), meta: part(/<span class="v8-tx-meta">([\s\S]*?)<\/span><\/div>/) };
+    node.querySelector = (selector) => (selector === "b" || selector === ".v8-tx-main b" ? parts.b : selector === "strong" ? parts.strong : selector === ".v8-tx-meta" ? parts.meta : null);
     return node;
   });
 

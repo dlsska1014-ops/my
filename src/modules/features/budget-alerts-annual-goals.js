@@ -266,7 +266,7 @@ async function handleAnnualReportPage(request, env, url) {
 const ANNUAL_REPORT_ROW_LIMIT = 20000;
 // V22.9.151 리포트 개편(‘한 해 한 장’): 머리(제목 · 해 이동 · 가계부) → 표지(남긴 돈 큰 숫자 → 수입 가운데 얼마를 썼나 → 열두 달 수입·지출 막대 → 밑줄 값) →
 // 분류 TOP6 → (광고 자리) → 연말정산 참고(문구 그대로) → 내보내기. 절은 my/report-sections-v229151.js 가 그리고, 숫자는 모두 buildAnnualReportModel 의 값 그대로다.
-// 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229151.css)이고, 인라인에는 스타일시트가 오기 전의 바탕(머리 카드의 톤
+// 꾸밈은 1년 캐시 자산(/assets/ledger-v229151.css 의 공용 조각 + /assets/report-v229160.css)이고, 인라인에는 스타일시트가 오기 전의 바탕(머리 카드의 톤
 // 그라데이션 포함)과 인쇄 규칙만 남긴다. 밑줄 값의 그릇은 예전처럼 <section class="grid"> 다(한도 초과 안내 화면에는 없다 — 검사가 이 글자를 본다).
 function renderAnnualReportHtml({ env, households, selected, model, nowYear, nowMonthIdx, limitExceeded = false, adKey = "", navMonth = "" }) {
   const title = escapeHtml(appName(env));

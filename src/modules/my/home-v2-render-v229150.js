@@ -1,4 +1,6 @@
 // @build:imports-start
+import { moneyTokenSpans } from "../client/shared-input-parsers.js";
+import { normalizeInputText } from "../client/shared-input-nlu.js";
 import {
   homeInsightClipV229150, homeUpcomingItemsV229150, homeUpcomingWhenV229150,
   homeWeekAmountHtmlV229150,
@@ -102,6 +104,7 @@ function renderHomeV2MsgV229150(model = null, { todayStr = "" } = {}) {
   if (!model) return "";
   let lead = "";
   let sub = "";
+  let subHtml = "";
   let at = "";
   if (model.kind === "kakao") {
     const row = model.row || {};
@@ -109,7 +112,8 @@ function renderHomeV2MsgV229150(model = null, { todayStr = "" } = {}) {
     const date = String(row.transaction_date || "");
     const money = row.type === "income" ? `들어온 돈 ${numberWithCommas(amount)}원` : amount < 0 ? `돌아온 돈 ${numberWithCommas(-amount)}원` : `${numberWithCommas(amount)}원`;
     lead = model.count > 1 ? `카톡에서 ${numberWithCommas(model.count)}건 받아 적었어요.` : "카톡에서 받아 적었어요.";
-    sub = `${date && date !== todayStr ? `${homeV2DayWordV229150(date)} · ` : ""}${homeV2RowTitleV229150(row)} ${money}`;
+    // V22.9.160 W6: 기록 제목에 금액 낱말이 있으면 금액 가리기를 켰을 때 분류명으로 바뀐다(최근 내역 행과 같은 규칙).
+    subHtml = `${escapeHtml(date && date !== todayStr ? `${homeV2DayWordV229150(date)} · ` : "")}${transactionTitleHtmlV229160(homeV2RowTitleV229150(row), row)} ${escapeHtml(money)}`;
     at = homeV2ClockV229150(model.at);
   } else if (model.kind === "soon" && model.items.length) {
     const total = model.items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
@@ -120,7 +124,7 @@ function renderHomeV2MsgV229150(model = null, { todayStr = "" } = {}) {
     lead = `어제는 ${numberWithCommas(model.amount)}원 썼어요.`;
     sub = "오늘은 아직 기록 전이에요.";
   } else return "";
-  return `<div class="hv2Msg"><i class="hv2MsgIco" aria-hidden="true"></i><p><b>${escapeHtml(lead)}</b><span>${escapeHtml(sub)}</span></p>${at ? `<small><i class="hv2Sr"> · </i>${at}</small>` : ""}</div>`;
+  return `<div class="hv2Msg"><i class="hv2MsgIco" aria-hidden="true"></i><p><b>${escapeHtml(lead)}</b><span>${subHtml || escapeHtml(sub)}</span></p>${at ? `<small><i class="hv2Sr"> · </i>${at}</small>` : ""}</div>`;
 }
 
 // 지난주 한 장(월·화요일에만 — 모델이 그 밖에는 null). 어두운 카드 하나, 큰 숫자 하나(지난주 지출 — 숫자 마디에 금액 표식을 달아
@@ -250,6 +254,35 @@ function homeV2RowTitleV229150(row = {}) {
   return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
 }
 
+// V22.9.160 W6: 금액 가리기를 켜도 기록 제목의 금액 낱말(‘버스 7300’·‘후식 오천원’)은 보였다 — 가리기 관찰자는 단위가 붙은 금액(‘7,300원’)만 싸고,
+// 그 정규식을 넓히면 ‘2호선’·‘7층’ 까지 가려진다. 그래서 정규식은 그대로 두고 서버가 제목을 기록 해석과 같은 금액 낱말 읽기(moneyTokenSpans)로 본다.
+// 금액 낱말이 있거나 그 기록의 금액이 숫자 그대로(‘-7300’ 처럼 해석이 읽지 않는 꼴) 들어 있으면 가렸을 때 보일 제목 — 분류명(없으면 ‘수입’·‘지출’) — 을
+// 돌려주고, 아니면 빈 글이다. ‘7300번 버스’(금액 1,500)는 금액 낱말이 아니라 그대로 보인다(뒤가 ‘번·호·층’ 인 숫자는 금액 그대로여도 세지 않는다).
+// 저장한 메모는 바꾸지 않는다. 홈·거래내역 행(home-sections.js)과 거래 검색·즐겨찾기 API(api/user-api.js)가 이 한 함수를 쓴다.
+function transactionTitlePrivacyV229160(title = "", row = {}) {
+  const text = String(title || "").trim();
+  if (!text || !/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(text)) return "";
+  let amountWord = false;
+  try { amountWord = moneyTokenSpans(normalizeInputText(text)).length > 0; } catch (_error) { amountWord = false; }
+  if (!amountWord) {
+    const amount = Math.abs(Math.round(Number(row?.amount || 0)));
+    const digits = text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    if (Number.isSafeInteger(amount) && amount >= 100) {
+      const shape = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",?");
+      amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*(?:번|호|층))`).test(digits);
+    }
+  }
+  if (!amountWord) return "";
+  return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
+}
+
+// 제목 HTML: 금액 낱말이 든 제목은 원래 제목과 가렸을 때의 제목을 함께 그린다. 가렸을 때의 제목은 hidden 이라 규칙이 없는 화면에서도 원래 제목만 보이고,
+// 금액 가리기를 켠 화면(html[data-ab-hide-amounts])에서는 web/html-postprocess.js 가 붙이는 인라인 규칙이 둘을 맞바꾼다(테마 스크립트가 head 에서 표식을 달아 첫 그림부터).
+function transactionTitleHtmlV229160(title = "", row = {}) {
+  const privacy = transactionTitlePrivacyV229160(title, row);
+  return privacy ? `<span class="abTitleFull">${escapeHtml(title)}</span><span class="abTitleSafe" hidden>${escapeHtml(privacy)}</span>` : escapeHtml(title);
+}
+
 // 행 끝에 붙는 출처 표: 정기 규칙이 적은 기록만 ‘자동’(손으로 적지 않은 줄이 왜 있는지). 카톡 기록은 거의 모든 줄이라 표를 달지 않는다 —
 // 운영 홈도 출처 표가 없었고, 방금 들어온 기록은 ‘새로’ 가 말한다.
 function homeV2RowSourceV229150(row = {}) {
@@ -262,5 +295,6 @@ function homeV2RowSourceV229150(row = {}) {
 export {
   homeV2RowSourceV229150, homeV2RowTitleV229150, renderHomeV2CatsV229150, renderHomeV2MsgV229150,
   renderHomeV2RecapV229150, renderHomeV2UpcomingV229150, renderHomeV2WeekV229150,
+  transactionTitleHtmlV229160, transactionTitlePrivacyV229160,
 };
 // @build:exports-end
