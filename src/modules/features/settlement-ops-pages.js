@@ -12,7 +12,6 @@ import {
   attachSpenderNames, fetchAdminRows, fetchFormerSpenderMembers, fetchHouseholdMembers,
   householdPersonLabels, memberNameMap,
 } from "../data/households-members-rows.js";
-import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { maskKey, userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
@@ -32,14 +31,13 @@ import {
   settlementRefundDigest, settlementRefundPageParts,
 } from "./settlement-refund-links.js";
 import {
-  treasurerEntryCardV229157, treasurerSettlementSettingsV229157,
+  treasurerEntryCardV229157, treasurerHistoryItemV229158, treasurerSettlementHistoryRowV229158,
+  treasurerSettlementSettingsV229157,
 } from "./treasurer-settlement-v229157.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById, fetchUserHouseholds } from "../data/users-household-create.js";
 import { auditRetentionDaysV22995, readScheduledRunLog } from "../cron/recurring-auto-apply.js";
-import {
-  parseJsonArraySettingStrict, parseJsonSetting, saveSettingValue,
-} from "../my/reports-premium.js";
+import { parseJsonArraySettingStrict, parseJsonSetting } from "../my/reports-premium.js";
 import {
   canManageMyHousehold, canReadMyHousehold, getMySelectedHousehold, householdChoiceLabelV229118,
   myAccessStatusResponse,
@@ -49,6 +47,8 @@ import {
 } from "../domain/budgets.js";
 import { spendingOutlookBreakdown } from "../domain/spending-outlook.js";
 import { ACCOUNTBOOK_THEME_JS_ASSET_PATH } from "../assets/asset-registry.js";
+import { isUncertainStorageWrite } from "../kakao/response-builders.js";
+import { supabase } from "../data/supabase-client.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, nextMonthStart, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -350,6 +350,84 @@ function settlementHistoryForSave(history = []) {
   return [...[...markers.values()].sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0)), ...kept];
 }
 
+// V22.9.158 (Codex 처음 검토 P1-1·P1-2): 정산 이력 줄(settlement_history:<가계부>)을 읽고-고치고-쓰는 네 길(지금 달 정산 완료·환불 연결을 켠 완료·총무 완료·
+// 총무 취소/지우기)의 버전 확인 읽기·쓰기. 설정 표의 수정 시각(updated_at — 넣을 때 now(), 고칠 때마다 BEFORE UPDATE 트리거가 now())을 버전으로 쓴다.
+//  읽기: 값과 수정 시각을 함께 읽는다. 응답이 배열이 아니거나(HTTP 200 의 깨진 본문 포함) 줄의 꼴이 틀리면 던진다 — 예전 읽기는 깨진 본문을 빈 이력으로 보아
+//        기존 이력을 덮어쓸 수 있었다. 0줄 = 줄 없음.
+//  쓰기: 줄이 있었으면 읽은 수정 시각 그대로일 때만 고친다(돌아온 줄 = 그 키 하나면 저장, 0줄 = 겹침, 그 밖 = 결과 모름). 줄이 없었으면 넣기만 한다
+//        (on_conflict 없이 — 그사이 생긴 줄이면 409·23505 = 겹침, 돌아온 줄 = 그 키 하나면 저장, 그 밖의 2xx = 결과 모름 — Codex 재검토 P2-b). 예전 쓰기는 키만
+//        보고 덮어써, 결과를 모른 채 늦게 반영된 쓰기가 뒤에 저장된 달 정산을 지울 수 있었다.
+//  시한·연결 끊김·5xx 처럼 보낸 뒤 결과를 모르는 쓰기는 저장소 호출이 던진 ‘결과 불확실’ 오류 그대로 올린다(isUncertainStorageWrite 가 알아본다).
+//  호출 수는 예전과 같다(읽기 1 + 쓰기 1).
+function settingsReadMalformedV229158() {
+  return Object.assign(new Error("settings_read_malformed"), { code: "settings_read_malformed" });
+}
+
+function settingsVersionConflictV229158() {
+  return Object.assign(new Error("settings_version_conflict"), { code: "settings_version_conflict" });
+}
+
+function isSettingsVersionConflictV229158(err) {
+  return err?.code === "settings_version_conflict";
+}
+
+async function readSettlementHistoryV229158(env, key) {
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(key)}&select=value,updated_at&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows) || rows.length > 1) throw settingsReadMalformedV229158();
+  if (!rows.length) return { exists: false, value: "", version: "" };
+  const row = rows[0];
+  if (!row || typeof row !== "object" || Array.isArray(row) || typeof row.updated_at !== "string" || !row.updated_at || !(typeof row.value === "string" || row.value === null)) {
+    throw settingsReadMalformedV229158();
+  }
+  return { exists: true, value: row.value ?? "", version: row.updated_at };
+}
+
+// V22.9.158 (Codex 재검토 P2-b): 쓰기 응답이 요청한 줄 하나(돌아온 key = 요청한 키)인가. 고치기·넣기 모두 select=key + return=representation 으로 받는다
+// (운영 PostgREST 의 꼴은 [{"key":"…"}]). 2xx 인데 이 꼴이 아니면([null]·다른 key·줄 둘·HTML 글·빈 본문) 저장했다고 보지 않고 결과 모름이다 — 예전에는 배열
+// 길이만 보았고(고치기) 넣기는 본문을 보지 않아, 저장하지 않은 200 응답도 ‘완료’ 로 안내했다.
+function settingsWriteResultUnknownV229158() {
+  return Object.assign(new Error("settings_write_result_unknown"), { code: "settings_write_result_unknown", uncertain_write: true });
+}
+
+function settingsWroteKeyV229158(rows, key) {
+  return Array.isArray(rows) && rows.length === 1 && Boolean(rows[0]) && typeof rows[0] === "object" && !Array.isArray(rows[0]) && rows[0].key === key;
+}
+
+// V22.9.158 (Codex 재검토 P1·P2-c): 이력 쓰기를 보낸 뒤 결과를 모르는가 — 저장소 호출의 ‘결과 불확실’(supabase_write_result_unknown — 시한·연결 끊김·5xx·
+// 본문 유실)과 위의 예상 밖 응답(settings_write_result_unknown) 모두 uncertain_write 표시를 단다(isUncertainStorageWrite 가 원인 사슬까지 본다). 네 길은 쓰기를
+// 보낸 뒤(writing)에만 이 판정을 쓴다 — 결과 모름이면 ‘이력을 먼저 확인’ 안내와 함께 가계부 잠금을 풀지 않는다(runtime/leases.js keepLeaseOnError).
+function settlementHistoryWriteUncertainV229158(err) {
+  return isUncertainStorageWrite(err) || err?.uncertain_write === true;
+}
+
+async function writeSettlementHistoryV229158(env, key, read, value) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const wanted = String(key).slice(0, 180);
+  if (read?.exists) {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(wanted)}&updated_at=eq.${encodeURIComponent(read.version)}&select=key`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ value: text }),
+    });
+    if (settingsWroteKeyV229158(rows, wanted)) return;
+    if (Array.isArray(rows) && rows.length === 0) throw settingsVersionConflictV229158();
+    throw settingsWriteResultUnknownV229158();
+  }
+  let rows;
+  try {
+    rows = await supabase(env, "/rest/v1/accountbook_settings?select=key", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ key: wanted, value: text }),
+    });
+  } catch (err) {
+    const message = String(err?.message || "");
+    if (/^Supabase 409:/.test(message) && /"code"\s*:\s*"23505"/.test(message)) throw settingsVersionConflictV229158();
+    throw err;
+  }
+  if (!settingsWroteKeyV229158(rows, wanted)) throw settingsWriteResultUnknownV229158();
+}
+
 async function handleSettlementHistorySave(request, env) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
@@ -365,6 +443,8 @@ async function handleSettlementHistorySave(request, env) {
   if (String(form.get("confirmed") || "") !== "yes") return redirectResponse(`${returnTo}&err=confirmation_required`);
   if (rawMode !== mode) return redirectResponse(`${returnTo}&err=invalid_mode`);
   let backTo = returnTo;
+  // V22.9.158 (Codex 재검토 P1·P2-c): 이력 쓰기를 보낸 뒤인지 — 그 쓰기의 결과를 모를 때만 ‘결과 모름’ 이고 잠금을 시한에 맡긴다.
+  let writing = false;
   try {
     const rows = await fetchAdminRows(env, { month, householdId: selected.id, type: "expense" });
     const members = await fetchHouseholdMembers(env, selected.id);
@@ -383,7 +463,9 @@ async function handleSettlementHistorySave(request, env) {
     // 정산 이력은 JSON 한 행을 읽고 다시 쓴다. 가계부 설정 잠금(가계부 삭제와 같은 잠금, 감사 S9)으로
     // 서로 다른 완료 요청까지 직렬화해 이력 유실과 중복을 함께 막고, 지운 가계부에 이력을 되살리지 않는다.
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
-      const history = parseJsonArraySettingStrict(await getSettingValueStrict(env, settlementHistoryKey(selected.id)), "settlement_history_json_invalid");
+      // V22.9.158: 버전 확인 읽기(깨진 응답은 던진다) — 아래 쓰기가 읽은 버전 그대로일 때만 고친다.
+      const read = await readSettlementHistoryV229158(env, settlementHistoryKey(selected.id));
+      const history = parseJsonArraySettingStrict(read.value, "settlement_history_json_invalid");
       const duplicate = await settlementDuplicateCompletionV229148(history, { month, mode, note, userId, model, digest, legacyDigest });
       if (duplicate) return "duplicate";
       history.push({
@@ -403,13 +485,18 @@ async function handleSettlementHistorySave(request, env) {
         status: "completed",
       });
       assertFresh();
-      await saveSettingValue(env, settlementHistoryKey(selected.id), settlementHistoryForSave(history));
+      writing = true;
+      await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), read, settlementHistoryForSave(history));
       return "saved";
-    });
+    }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
     return redirectResponse(`${backTo}&msg=${outcome === "duplicate" ? "settlement_already_completed" : "settlement_completed"}`);
   } catch (err) {
     rememberOpsEvent({ kind: "settlement_history_save_failed", severity: "warn", path: "/my/settlement/save", method: "POST", detail: safeError(err) });
     if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(`${backTo}&err=settlement_busy`);
+    // V22.9.158: 읽은 뒤 다른 저장이 이력을 바꿨다(버전이 다름·그사이 줄이 생김) — 쓰지 않았다.
+    if (isSettingsVersionConflictV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_conflict`);
+    // V22.9.158 (Codex 재검토 P2-c): 이력 쓰기를 보낸 뒤 결과를 모른다 — 반영됐을 수 있어 ‘저장하지 못함’ 으로 단정하지 않는다(잠금은 시한에 맡겼다).
+    if (writing && settlementHistoryWriteUncertainV229158(err)) return redirectResponse(`${backTo}&err=settlement_history_uncertain`);
     return redirectResponse(`${backTo}&err=settlement_save_failed`);
   }
 }
@@ -550,9 +637,11 @@ function settlementCompletedDayKst(value) {
 function renderSettlementHistory(history = []) {
   // V22.9.81 U-27: 완료 달 표식(잘려 나간 달의 잠금용)은 정산 표에 보이지 않는다.
   // V22.9.93 X-17: 손으로 고친 이력의 null·객체 아닌 항목은 건너뛴다.
+  // V22.9.158: 총무 정산 항목(kind treasurer_v229157 — month 칸 없음)은 총무 모듈이 그린다(대상 월 칸 = 기간·행사면 ‘이름 · 기간’, 방식 칸 = ‘총무 정산’·
+  // ‘총무 정산(취소)’, 단추 없음 — 취소·지우기는 총무 화면에서만). 다른 항목의 줄은 예전 글 그대로라 총무 항목이 없으면 표는 바이트까지 같다.
   const rows = safeArray(history).filter((item) => item && typeof item === "object" && !isSettlementMonthMarker(item)).reverse().slice(0, 8);
   if (!rows.length) return `<p class="muted">완료 처리한 정산이 아직 없습니다.</p>`;
-  return `<div class="tableWrap"><table><thead><tr><th>완료일</th><th>대상 월</th><th>방식</th><th>총 지출</th><th>부담액</th><th>메모</th></tr></thead><tbody>${rows.map((item) => `<tr><td>${escapeHtml(settlementCompletedDayKst(item.completed_at))}</td><td>${escapeHtml(item.month || "")}</td><td>${escapeHtml({ equal: "동일", ratio: "비율", headcount: "인원수", item: "품목별" }[item.mode] || item.mode || "동일")}</td><td>${numberWithCommas(item.total_expense)}원${Number(item.refund_total) > 0 ? ` (환불 ${numberWithCommas(item.refund_total)}원 뺌)` : ""}</td><td>${Array.isArray(item.shares) && item.shares.length ? item.shares.map((share) => `${escapeHtml(share.name || "구성원")} ${numberWithCommas(share.share)}원`).join(" · ") : "-"}</td><td>${escapeHtml(item.note || "-")}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="tableWrap"><table><thead><tr><th>완료일</th><th>대상 월</th><th>방식</th><th>총 지출</th><th>부담액</th><th>메모</th></tr></thead><tbody>${rows.map((item) => treasurerHistoryItemV229158(item) ? treasurerSettlementHistoryRowV229158(item, settlementCompletedDayKst(item.completed_at)) : `<tr><td>${escapeHtml(settlementCompletedDayKst(item.completed_at))}</td><td>${escapeHtml(item.month || "")}</td><td>${escapeHtml({ equal: "동일", ratio: "비율", headcount: "인원수", item: "품목별" }[item.mode] || item.mode || "동일")}</td><td>${numberWithCommas(item.total_expense)}원${Number(item.refund_total) > 0 ? ` (환불 ${numberWithCommas(item.refund_total)}원 뺌)` : ""}</td><td>${Array.isArray(item.shares) && item.shares.length ? item.shares.map((share) => `${escapeHtml(share.name || "구성원")} ${numberWithCommas(share.share)}원`).join(" · ") : "-"}</td><td>${escapeHtml(item.note || "-")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 async function handleSettlementSummaryPage(request, env, url) {
@@ -604,6 +693,10 @@ async function handleSettlementSummaryPage(request, env, url) {
     ? `<div class="error">다른 정산 저장이 진행 중입니다. 같은 버튼을 반복해서 누르지 말고 잠시 후 이력을 확인해 주세요.</div>`
     : settlementError === "settlement_changed"
       ? `<div class="error">화면을 연 뒤 이 달 지출 기록이나 참여자가 바뀌어 저장하지 않았습니다. 바뀐 내용으로 다시 계산된 금액을 확인한 뒤 완료해 주세요.</div>`
+    : settlementError === "settlement_history_conflict"
+      ? `<div class="error">정산 이력이 방금 바뀌어 저장하지 않았어요. 이력을 확인한 뒤 다시 완료해 주세요.</div>`
+    : settlementError === "settlement_history_uncertain"
+      ? `<div class="error">처리 결과를 확인하지 못했어요. 정산 이력을 먼저 확인해 주세요.</div>`
     : settlementError === "settlement_save_failed"
       ? `<div class="error">정산 완료 이력을 저장하지 못했습니다. 기존 이력은 유지됩니다. 같은 버튼을 반복하지 말고 잠시 후 다시 시도해 주세요.</div>`
     : settlementError
@@ -705,9 +798,11 @@ export {
   handleDuplicateSafetyPage, handleHouseholdCreateJoinGuidePage, handleMeetingArchiveGuidePage,
   handleMeetingHouseholdTemplatePage, handleOpsDashboardPage, handleReleaseCandidateCheckPage,
   handleSettlementHistorySave, handleSettlementSummaryPage, handleTrafficOpsPage,
-  parseSettlementConditions, renderSettlementRows, renderTransferRows,
-  settlementAllocationFormulaV229148, settlementBaseParticipant, settlementConditionPairs,
+  isSettingsVersionConflictV229158, parseSettlementConditions, readSettlementHistoryV229158,
+  renderSettlementRows, renderTransferRows, settlementAllocationFormulaV229148,
+  settlementBaseParticipant, settlementCompletedDayKst, settlementConditionPairs,
   settlementConditionQuery, settlementDuplicateCompletionV229148, settlementHistoryForSave,
-  settlementHistoryKey, settlementPreviewDigest, settlementRoleAllowed,
+  settlementHistoryKey, settlementHistoryWriteUncertainV229158, settlementPreviewDigest,
+  settlementRoleAllowed, writeSettlementHistoryV229158,
 };
 // @build:exports-end

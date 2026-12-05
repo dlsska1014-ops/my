@@ -80,7 +80,19 @@ async function adminExactCountV229154(env, path) {
   }
 }
 
-async function fetchRowsByPlainIds(env, table = "", ids = [], select = "*") {
+// V22.9.158 (Codex 재검토 P2-a): 함께 보낸 조회가 모두 끝난 뒤(성공·실패 모두) 결과를 돌려주거나, 실패가 있으면 차례상 첫 실패를 던진다(Promise.allSettled
+// 꼴). Promise.all 은 먼저 실패한 것을 바로 던져 나머지 조회(연결 오류 뒤 다시 보내기 포함)가 부른 쪽이 끝난 뒤에도 날아간다 — 잠금 안 작업이면 그 조회가
+// 잠금 풀기 몫을 써 버릴 수 있었다. 보내는 차례·호출 수는 Promise.all 과 같다(모두 이미 보낸 promise 를 받는다).
+async function settleAllInOrderV229158(promises = []) {
+  const settled = await Promise.allSettled(promises);
+  const failed = settled.find((item) => item.status === "rejected");
+  if (failed) throw failed.reason;
+  return settled.map((item) => item.value);
+}
+
+// options.settleAll(V22.9.158 Codex 재검토 P2-a — 총무 정산의 잠금 안 이름 조회): 한 사람씩 묻는 조회가 하나 실패해도 나머지가 모두 끝난 뒤 던진다. 없으면 예전과
+// 같다(먼저 실패한 것을 바로 던진다).
+async function fetchRowsByPlainIds(env, table = "", ids = [], select = "*", options = {}) {
   const cleanTable = String(table || "").trim();
   if (!/^[a-z][a-z0-9_]*$/.test(cleanTable)) throw new Error("invalid PostgREST table");
   const cleanIds = [...new Set(safeArray(ids).map((id) => String(id || "").trim()).filter(Boolean))];
@@ -97,10 +109,11 @@ async function fetchRowsByPlainIds(env, table = "", ids = [], select = "*") {
   }
   const exceptionalIds = cleanIds.filter((id) => !bulkIds.includes(id));
   if (exceptionalIds.length) {
-    const exceptionalRows = await Promise.all(exceptionalIds.map(async (id) => {
+    const lookups = exceptionalIds.map(async (id) => {
       const found = await supabase(env, `/rest/v1/${cleanTable}?id=eq.${encodeURIComponent(id)}&select=${encodeURIComponent(select || "*")}&limit=1`, { method: "GET" });
       return found?.[0] || null;
-    }));
+    });
+    const exceptionalRows = options?.settleAll === true ? await settleAllInOrderV229158(lookups) : await Promise.all(lookups);
     rows.push(...exceptionalRows.filter(Boolean));
   }
   return rows;
@@ -1007,6 +1020,7 @@ export {
   isRowLimitExceededError, isRowsChangedDuringReadError, legacyMemberLabelCandidatesV229152,
   memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap, renderSpenderOptions, roleRank,
   roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold,
-  supabaseExactCount, usableMemberAliasV229152, withRequestedAdminHouseholdsV229154,
+  settleAllInOrderV229158, supabaseExactCount, usableMemberAliasV229152,
+  withRequestedAdminHouseholdsV229154,
 };
 // @build:exports-end

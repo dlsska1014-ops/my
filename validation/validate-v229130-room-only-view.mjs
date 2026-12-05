@@ -420,7 +420,7 @@ await roomFixture(async (fx, { hh }) => {
     ["/my/household/update", { household_id: hh, name: "바뀐 이름" }], ["/my/household/delete", { household_id: hh }], ["/my/household/leave", { household_id: hh }], ["/my/household/transfer-owner", { household_id: hh, user_id: WEB_USER }], ["/my/member-policy/save", { household_id: hh, mode: "record_only" }],
     ["/my/setup/name", { household_id: hh, name: "바뀐 이름" }], ["/my/setup/me", { household_id: hh, nickname: "바뀐 사람" }], ["/my/create", { name: "새 가계부" }], ["/my/join", { invite_code: "HOME2265" }],
     ["/my/profile", { nickname: "바뀐 사람" }], ["/my/consent", { return_to: "/app" }], ["/my/account-link", {}], ["/my/account-reauth", { password: "x" }], ["/my/backup-login", { login_name: "roomviewer", password: "Abcdef12!@" }], ["/my/local-signup", { login_name: "roomviewer2", password: "Abcdef12!@" }],
-    ["/my/report-preference/save", { household_id: hh }], ["/my/card-target/save", { household_id: hh }], ["/my/report-challenge/save", { household_id: hh }], ["/my/settlement/save", { household_id: hh }], ["/my/settlement/treasurer-defaults", { household_id: hh, defaults: "save", basis: "equal" }], ["/my/settlement/refund-link", { household_id: hh }], ["/my/settlement/refund-unlink", { household_id: hh }], ["/my/settlement/refund-keep", { household_id: hh }], ["/my/settlement/refund-preview", { household_id: hh }], ["/my/member-code/seen", {}],
+    ["/my/report-preference/save", { household_id: hh }], ["/my/card-target/save", { household_id: hh }], ["/my/report-challenge/save", { household_id: hh }], ["/my/settlement/save", { household_id: hh }], ["/my/settlement/treasurer-defaults", { household_id: hh, defaults: "save", basis: "equal" }], ["/my/settlement/treasurer-complete", { household_id: hh, set: "1", basis: "equal", preview_digest: "0".repeat(32), confirmed: "yes", note: "" }], ["/my/settlement/treasurer-history", { household_id: hh, entry: "x", action: "cancel", confirmed: "yes" }], ["/my/settlement/refund-link", { household_id: hh }], ["/my/settlement/refund-unlink", { household_id: hh }], ["/my/settlement/refund-keep", { household_id: hh }], ["/my/settlement/refund-preview", { household_id: hh }], ["/my/member-code/seen", {}],
     ["/admin/transactions", { household_id: hh, text: "방전용시험 1300원" }], ["/admin/update", { household_id: hh, id: "x" }], ["/admin/delete", { household_id: hh, id: "x" }], ["/admin/budget/save", { household_id: hh }], ["/admin/budget/delete", { household_id: hh }], ["/admin/recurring/save", { household_id: hh }], ["/admin/recurring/delete", { household_id: hh }], ["/admin/recurring/apply", { household_id: hh }],
     ["/admin/member/update", { household_id: hh, user_id: WEB_USER, role: "owner" }], ["/admin/member/remove", { household_id: hh, user_id: WEB_USER }], ["/admin/member/nickname", { household_id: hh, user_id: WEB_USER, nickname: "x" }], ["/admin/reserve-plan/create", { household_id: hh }], ["/admin/reserve-plan/update", { household_id: hh }], ["/admin/reserve-plan/delete", { household_id: hh }], ["/admin/payment-asset/create", { household_id: hh }], ["/admin/payment-asset/update", { household_id: hh }], ["/admin/payment-asset/delete", { household_id: hh }], ["/admin/meme/react", { household_id: hh }], ["/admin/meme/save", { household_id: hh }], ["/admin/meme/delete", { household_id: hh }],
     ["/home-layout/save", { household_id: hh }], ["/cursor-preference/save", { household_id: hh, mode: "default" }], ["/u/api/favorites", { household: hh, text: "점심 1300원" }], ["/u/api/goals", { household: hh, name: "목표", target: "1000" }], ["/u/api/input-classification", { household_id: hh, text: "점심 1300원" }],
@@ -448,6 +448,70 @@ await roomFixture(async (fx, { hh }) => {
   const out = await send(fx, "POST", "/my/logout", { jar: outJar });
   check(() => ok(out.status === 303 && !outJar.token(), `R-4 로그아웃하면 방 전용 세션이 지워진다(${out.status})`), "logout clears");
 });
+// 총무 정산의 새 저장 요청 둘(완료·이력 바꾸기)은 위 목록의 본문으로는 소유자도 쓸 수 없다 — 실제로 성공하는 폼을 대조군으로 둔다(독립 검토 P3).
+// 웹 계정(user-wifi)을 그 방 가계부의 관리자로 두고 총무 기능을 켠 뒤, 같은 사람의 온전한 세션이 화면에서 받은 폼을 그대로 보낸다: 방 전용 세션·로그인하지
+// 않은 사람 = 서로 같은 응답·이력 그대로, 온전한 세션 = 저장(완료 → 그 항목 취소).
+await roomFixture(async (fx, { hh }) => {
+  fx.db.accountbook_settings.push({ key: `treasurer_v229157:${hh}`, value: JSON.stringify({ v: 1, on: true, source: "admin", by: "admin", at: `${DAY}T00:00:00.000Z` }) });
+  const historyKey = `settlement_history:${hh}`;
+  const historyNow = () => fx.db.accountbook_settings.find((row) => row.key === historyKey)?.value ?? null;
+  const unescape = (text) => String(text).replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const formFields = (formHtml) => {
+    const fields = new URLSearchParams();
+    for (const m of String(formHtml).matchAll(/<input\b([^>]*)>/g)) {
+      const name = (m[1].match(/\bname="([^"]+)"/) || [])[1];
+      if (!name) continue;
+      const type = ((m[1].match(/\btype="([^"]+)"/) || [])[1] || "text").toLowerCase();
+      if ((type === "radio" || type === "checkbox") && !/\schecked\b/.test(m[1])) continue;
+      fields.append(unescape(name), unescape((m[1].match(/\bvalue="([^"]*)"/) || [, ""])[1]));
+    }
+    return fields;
+  };
+  // 폼의 method·action 그대로 보낸다(브라우저처럼 — Codex 재검토 검사 코드 3: 예전에는 값만 폼에서 읽고 방식·주소는 검사가 정해, 단추가 다른 곳으로 가도
+  // 대조군이 통과했다). GET 폼이면 값을 주소에 붙인다.
+  const formRequest = (formHtml, body) => {
+    const head = (String(formHtml).match(/^<form\b([^>]*)>/) || [, ""])[1];
+    const method = ((head.match(/\bmethod="([^"]*)"/) || [])[1] || "get").toUpperCase();
+    const action = unescape((head.match(/\baction="([^"]*)"/) || [])[1] || "");
+    return method === "POST" ? { method, path: action, body } : { method: "GET", path: `${action}${action.includes("?") ? "&" : "?"}${body}`, body: null };
+  };
+  const jar = await roomViewJar(fx);
+  const full = new Jar();
+  full.items.set("ab_user", encodeURIComponent(await sessionModule.makeUserSession(fx.env, WEB_USER)));
+  const pagePath = `/settlement-summary/treasurer?household_id=${hh}&month=${DAY.slice(0, 7)}`;
+  const page = await go(fx, pagePath, { jar: new Jar(full) });
+  const completeForm = (page.html.match(/<form class="tsCompleteForm"[\s\S]*?<\/form>/) || [""])[0];
+  const completeBody = formFields(completeForm);
+  completeBody.set("note", "");
+  completeBody.append("confirmed", "yes");
+  check(() => ok(page.status === 200 && completeForm.includes(`name="household_id" value="${hh}"`) && /^[0-9a-f]{32}$/.test(completeBody.get("preview_digest") || ""), `R-4 대조군: 관리자의 온전한 세션 화면에 실제 완료 폼(${page.status})`), "treasurer real complete form");
+  // 같은 폼을 방 전용 세션·로그인하지 않은 사람이 보낸다(먼저) → 서로 같은 응답, 세션을 새로 주지 않음, 이력 그대로.
+  const blocked = async ({ method, path, body }) => {
+    const scoped = await send(fx, method, path, { jar: new Jar(jar), body });
+    const anonymous = await send(fx, method, path, { body });
+    return { scoped, anonymous, same: scoped.status === anonymous.status && norm(scoped.location) === norm(anonymous.location) && !issuesSession(scoped.cookies) && !issuesSession(anonymous.cookies) };
+  };
+  const completeRequest = formRequest(completeForm, completeBody);
+  check(() => ok(completeRequest.method === "POST" && completeRequest.path === "/my/settlement/treasurer-complete", `R-4 대조군: 실제 완료 폼 = POST /my/settlement/treasurer-complete(${completeRequest.method} ${completeRequest.path})`), "treasurer complete form target");
+  const c = await blocked(completeRequest);
+  check(() => ok(c.same && !/treasurer_complete_saved/.test(c.scoped.location) && historyNow() === null, `R-4 실제 완료 폼: 방 전용 세션 = 로그인하지 않은 사람과 같고 이력에 쓰지 않는다(${c.scoped.status} ${c.scoped.location.slice(0, 60)})`), "treasurer complete blocked for scoped");
+  const saved = await send(fx, completeRequest.method, completeRequest.path, { jar: new Jar(full), body: completeRequest.body });
+  const entries = JSON.parse(historyNow() || "[]");
+  check(() => ok(/[?&]msg=treasurer_complete_saved(?:&|$)/.test(saved.location) && entries.length === 1 && entries[0].kind === "treasurer_v229157" && entries[0].status === "completed", `R-4 대조군: 같은 폼을 온전한 세션이 보내면 저장된다(${saved.location.slice(0, 80)}, ${entries.length}건)`), "treasurer complete saved for full");
+  // 이력 바꾸기(취소): 저장된 항목의 실제 단추 폼.
+  const after = await go(fx, pagePath, { jar: new Jar(full) });
+  const actForm = [...after.html.matchAll(/<form class="tsHistoryAct"[\s\S]*?<\/form>/g)].map((m) => m[0]).find((form) => form.includes(`name="entry" value="${entries[0]?.id}"`)) || "";
+  const actBody = formFields(actForm);
+  actBody.append("confirmed", "yes");
+  check(() => ok(actBody.get("action") === "cancel" && actBody.get("entry") === entries[0]?.id, `R-4 대조군: 저장된 항목의 실제 [취소] 폼(${actBody.get("action")})`), "treasurer real cancel form");
+  const actRequest = formRequest(actForm, actBody);
+  check(() => ok(actRequest.method === "POST" && actRequest.path === "/my/settlement/treasurer-history", `R-4 대조군: 실제 [취소] 폼 = POST /my/settlement/treasurer-history(${actRequest.method} ${actRequest.path})`), "treasurer cancel form target");
+  const beforeCancel = historyNow();
+  const h = await blocked(actRequest);
+  check(() => ok(h.same && !/treasurer_history_cancelled/.test(h.scoped.location) && historyNow() === beforeCancel, `R-4 실제 취소 폼: 방 전용 세션 = 로그인하지 않은 사람과 같고 이력을 바꾸지 않는다(${h.scoped.status} ${h.scoped.location.slice(0, 60)})`), "treasurer history blocked for scoped");
+  const cancelled = await send(fx, actRequest.method, actRequest.path, { jar: new Jar(full), body: actRequest.body });
+  check(() => ok(/[?&]msg=treasurer_history_cancelled(?:&|$)/.test(cancelled.location) && JSON.parse(historyNow() || "[]")[0]?.status === "cancelled", `R-4 대조군: 같은 취소 폼을 온전한 세션이 보내면 취소된다(${cancelled.location.slice(0, 80)})`), "treasurer history cancelled for full");
+}, { role: "admin" });
 
 // ── R-5. 다른 방의 단추 ─────────────────────────────────────────────────────
 await roomFixture(async (fx, { u1, hh, hhB }) => {

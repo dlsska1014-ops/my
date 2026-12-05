@@ -445,13 +445,25 @@ try {
     method: "POST",
     body: form({ household_id: "house-home", month: "2026-07", mode: "ratio", confirmed: "yes", note: "쓰기 실패 보호" }),
   });
-  ok(String(failedWrite.headers.get("location") || "").includes("err=settlement_save_failed"), "settlement settings write failure provides an explicit retry result");
-  eq(settlementFailureFixture.db.accountbook_settings.find((row) => row.key === settlementKey)?.value, beforeWriteFailure, "failed settlement write keeps all prior history unchanged");
+  // V22.9.158(Codex 재검토 P1·P2-c): 이력 쓰기의 503 은 결과 모름이다(운영에서는 반영됐을 수도 있다). ‘저장하지 못함’ 으로 단정하지 않고 결과 모름으로
+  // 알리며, 가계부 설정 잠금을 풀지 않고 시한(잡을 때 90초)에 맡긴다 — 시한 안의 다시 하기는 바쁨, 시한이 지나면 다시 할 수 있다.
+  ok(String(failedWrite.headers.get("location") || "").includes("err=settlement_history_uncertain"), "a settlement settings write with an unknown result (503) is reported as unknown, not as a failed save");
+  eq(settlementFailureFixture.db.accountbook_settings.find((row) => row.key === settlementKey)?.value, beforeWriteFailure, "the unacknowledged settlement write (not applied by this fixture) keeps all prior history unchanged");
+  const settlementLeaseKey = "household-settings-rmw:house-home";
+  const keptLeases = settlementFailureFixture.db.accountbook_operation_locks.filter((row) => row.operation_key === settlementLeaseKey);
+  ok(keptLeases.length === 1 && Date.parse(keptLeases[0].locked_until) - Date.now() > 60000, "an unknown settlement write keeps the household settings lease until its timeout");
+  const busyRetry = await request(settlementFailureFixture, "/my/settlement/save", {
+    method: "POST",
+    body: form({ household_id: "house-home", month: "2026-07", mode: "ratio", confirmed: "yes", note: "쓰기 실패 보호" }),
+  });
+  ok(String(busyRetry.headers.get("location") || "").includes("err=settlement_busy"), "a retry inside the kept lease is told the household is busy");
+  eq(settlementFailureFixture.db.accountbook_settings.find((row) => row.key === settlementKey)?.value, beforeWriteFailure, "the busy retry writes nothing");
+  for (const row of keptLeases) row.locked_until = new Date(Date.now() - 1000).toISOString();
   const retriedWrite = await request(settlementFailureFixture, "/my/settlement/save", {
     method: "POST",
     body: form({ household_id: "house-home", month: "2026-07", mode: "ratio", confirmed: "yes", note: "쓰기 실패 보호" }),
   });
-  ok(String(retriedWrite.headers.get("location") || "").includes("msg=settlement_completed"), "settlement settings write can be retried after the lease is released");
+  ok(String(retriedWrite.headers.get("location") || "").includes("msg=settlement_completed"), "settlement settings write can be retried after the kept lease times out");
   settlementFailureFixture.db.accountbook_settings.find((row) => row.key === settlementKey).value = "{invalid-settlement-json";
   const corruptedHistory = await request(settlementFailureFixture, "/my/settlement/save", {
     method: "POST",
