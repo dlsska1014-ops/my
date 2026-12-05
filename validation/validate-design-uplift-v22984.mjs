@@ -187,13 +187,16 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(/<div class="seg"><label><input type="radio" name="type" value="expense" checked><span>지출<\/span><\/label><label><input type="radio" name="type" value="income"><span>수입<\/span><\/label><\/div>/.test(home), "T-02 세그먼트 마크업(라디오 + span)은 그대로다");
 
   // ── T-03 거래 행 읽기 이름 ──
-  t.ok(v5.includes('["b", "span:not(.v8-spender)", "span.v8-spender", "strong"]'), "T-03 V5 번들이 제목·날짜 줄·지출자·금액을 따로 읽는다");
+  // V22.9.160 (Codex 1차 C14): 날짜 줄은 .v8-tx-meta 로 찾는다(예전 ‘div > span:not(.v8-spender)’ 는 금액 가리기용 두 벌 제목의 첫 span 을 날짜 줄로 읽었다).
+  // 제목은 지금 보이는 한 벌만 읽고, 금액 가리기를 바꾸면 다시 단다. 조각을 따로 읽어 쉼표로 잇는 것은 그대로다.
+  t.ok(v5.includes('var meta = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");') && v5.includes('var spender = main.querySelector("span.v8-spender");') && v5.includes('var amount = main.querySelector("strong");') && v5.includes('[title ? rowTitle(title, true) : "", meta ? meta.textContent : "", spender ? spender.textContent : "", amount ? amount.textContent : ""]'), "T-03 V5 번들이 제목(보이는 한 벌)·날짜 줄(.v8-tx-meta)·지출자·금액을 따로 읽는다");
   // V22.9.93 Q-10: 고칠 수 없는 행은 ‘상세 보기’ 만 붙인다.
   t.ok(v5.includes('parts.join(", ") + ", " + action') && v5.includes('"수정·삭제 상세 보기" : "상세 보기"'), "T-03 쉼표로 나누고 끝에 상세 보기 이름을 한 번만 붙인다");
   const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim().replace(/\s+/g, " ");
   const label = (inner) => {
-    const pick = (re) => { const m = inner.match(re); return m ? text(m[1]) : ""; };
-    const parts = [pick(/<b\b[^>]*>([\s\S]*?)<\/b>/), pick(/<span(?![^>]*class="v8-spender")[^>]*>([\s\S]*?)<\/span>/), pick(/<span class="v8-spender">([\s\S]*?)<\/span>/), pick(/<strong\b[^>]*>([\s\S]*?)<\/strong>/)].filter(Boolean);
+    // V22.9.160: 제목은 가리기 전 한 벌(숨은 abTitleSafe 는 빼고), 날짜 줄은 .v8-tx-meta(없는 옛 행만 지출자가 아닌 첫 span).
+    const pick = (re, title = false) => { const m = inner.match(re); return m ? text(title ? m[1].replace(/<span class="abTitleSafe" hidden>[\s\S]*?<\/span>/g, "") : m[1]) : ""; };
+    const parts = [pick(/<b\b[^>]*>([\s\S]*?)<\/b>/, true), pick(/<span class="v8-tx-meta">([\s\S]*?)<\/span>/) || pick(/<span(?![^>]*class="v8-spender")[^>]*>([\s\S]*?)<\/span>/), pick(/<span class="v8-spender">([\s\S]*?)<\/span>/), pick(/<strong\b[^>]*>([\s\S]*?)<\/strong>/)].filter(Boolean);
     return { parts, label: `${parts.join(", ")}, 수정·삭제 상세 보기` };
   };
   const rows = [...home.matchAll(/<summary class="v8-tx-main">([\s\S]*?)<\/summary>/g)].map(([, inner]) => label(inner));

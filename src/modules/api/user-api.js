@@ -177,6 +177,8 @@ async function handleUserRecentTransactions(request, env, url) {
     type: row.type === "income" ? "income" : "expense",
     amount: Number(row.amount || 0),
     memo: String(row.memo || row.raw_text || row.category || "기록").slice(0, 100),
+    // V22.9.160 (Codex 1차 C15): 홈 행처럼 활동 목록도 금액 가리기를 켜면 금액 낱말이 든 제목을 분류명으로 보인다(home-v2-render transactionTitlePrivacyV229160).
+    privacy_title: transactionTitlePrivacyV229160(String(row.memo || row.raw_text || "").slice(0, 100), row),
     category: String(row.category || (row.type === "income" ? "수입" : "미분류")).slice(0, 60),
     payment_method: String(row.payment_method || "").slice(0, 60),
     member: String(row.spender_name || "").slice(0, 60),
@@ -245,6 +247,8 @@ async function handleUserDayTransactions(request, env, url) {
       amount: Math.max(0, Number(row.amount || 0)),
       category: String(row.category || ""),
       memo: String(row.memo || row.raw_text || ""),
+      // V22.9.160 (Codex 1차 C15): 날짜 상세도 금액 가리기를 켜면 금액 낱말이 든 제목을 분류명으로 보인다.
+      privacy_title: transactionTitlePrivacyV229160(String(row.memo || row.raw_text || ""), row),
       // V22.9.34 2차 점검 B14: 날짜 시트의 수정 폼은 저장된 메모 그대로를 칸 값과 원래 값(orig_memo)으로 쓴다.
       // 보여 주기용 memo 는 비어 있으면 원문이라, 그대로 저장하면 금액만 고쳐도 원문이 메모가 됐다.
       memo_raw: String(row.memo || ""),
@@ -469,11 +473,36 @@ function normalizeFavoriteSnapshot(x) {
   if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && favoriteCutPrefixV229131(snapshot.id, screenKey)) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
   return snapshot;
 }
-// 옛 항목(기록 번호 없음)의 표식과 기록 한 줄이 같은가 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다. 64자에서 잘린 옛 표식은 앞머리로 본다.
-function favoriteLegacyMatchesRowV229160(entry = {}, row = {}) {
-  const key = `${row.transaction_date || ""}|${row.type || "expense"}|${Number(row.amount || 0) || 0}|${String(row.memo || row.raw_text || row.category || "").trim()}`;
+// 옛 항목(기록 번호 없음)과 견줄 기록 한 줄의 표식 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다.
+function favoriteLegacyRowKeyV229160(row = {}) {
+  return `${row.transaction_date || ""}|${row.type || "expense"}|${Number(row.amount || 0) || 0}|${String(row.memo || row.raw_text || row.category || "").trim()}`;
+}
+// V22.9.160 (Codex 1차 C9): 기록을 한 번만 돌아 표식별 후보 수와 꼭 하나일 때의 번호를 모은다. 옛 항목마다 기록 전체를 다시 돌며 표식을 만들면
+// 항목 100 × 기록 5,000 = 50만 번이었다. cut 은 64자보다 긴 표식의 앞 64자다(64자에서 잘려 저장된 옛 표식의 후보).
+function favoriteLegacyIndexV229160(rows = []) {
+  const exact = new Map(), cut = new Map();
+  const bump = (map, key, id) => { const hit = map.get(key); if (hit) hit.count += 1; else map.set(key, { count: 1, id }); };
+  for (const row of rows) {
+    if (!row) continue;
+    const key = favoriteLegacyRowKeyV229160(row);
+    const id = String(row.id || "");
+    bump(exact, key, id);
+    if (key.length > FAVORITE_ID_LEGACY_MAX_V229131) bump(cut, key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131), id);
+  }
+  return { exact, cut };
+}
+// V22.9.160 (Codex 1차 C2): 정확히 64자인 표식은 온전한 표식일 수도, 64자에서 잘린 표식일 수도 있다. 항목의 스냅숏으로 화면의 표식을 다시 만들어
+// 그 표식과 같으면 온전한 표식이라 전체 일치만 본다 — 그 기록을 지운 뒤 메모 끝에 ‘ 추가’ 가 붙은 다른 기록 하나만 남아도 그 기록을 가리키지 않는다.
+// 다시 만들 수 없으면(잘렸을 수 있음 — maybeCut) 앞머리가 같은 기록까지 후보로 세되 기록 번호는 붙이지 않는다. 틀린 기록을 가리키는 것보다
+// ‘어느 기록인지 확인할 수 없어요’ 가 낫다. 지우거나 덮을 때 쓰는 favoriteLegacyTwinV229131 과 같은 기준이다.
+function favoriteLegacyLookupV229160(index, entry = {}) {
   const id = String(entry.id || "");
-  return key === id || favoriteCutPrefixV229131(id, key);
+  const maybeCut = id.length === FAVORITE_ID_LEGACY_MAX_V229131 && favoriteScreenKeyV229131(entry) !== id;
+  const exact = index.exact.get(id);
+  const cut = maybeCut ? index.cut.get(id) : null;
+  const candidates = (exact ? exact.count : 0) + (cut ? cut.count : 0);
+  const recordId = !maybeCut && exact && exact.count === 1 && FAVORITE_RECORD_ID_V229160.test(exact.id) ? exact.id : "";
+  return { candidates, recordId, maybeCut };
 }
 // 응답에 싣는 즐겨찾기: 저장한 그대로에 금액 가리기용 제목(privacy_title)을 붙이고, 옛 항목은 같은 가계부의 그날 기록과 맞춰 본다
 // (legacy: true, candidates = 맞는 기록 수 — 꼭 하나면 record_id 를 붙인다. 읽지 못하면 candidates 는 null). 저장하는 값은 바꾸지 않는다.
@@ -497,14 +526,20 @@ async function favoriteDescribeV229160(env, householdId, list = []) {
       }
     }
   }
+  return favoriteDescribeRowsV229160(list, rows);
+}
+// 읽은 기록(rows — 읽지 못했으면 null)으로 항목마다 화면에 줄 값을 붙인다. 기록은 한 번만 돈다(Codex 1차 C9 — 검사가 기록을 읽는 횟수를 센다).
+function favoriteDescribeRowsV229160(list = [], rows = null) {
+  const index = Array.isArray(rows) ? favoriteLegacyIndexV229160(rows) : null;
   return list.map((f) => {
     const out = { ...f, privacy_title: transactionTitlePrivacyV229160(f.memo || f.category || "", f) };
     if (f.record_id) return out;
     out.legacy = true;
-    if (!Array.isArray(rows)) { out.candidates = null; return out; }
-    const matches = rows.filter((row) => row && favoriteLegacyMatchesRowV229160(f, row));
-    out.candidates = matches.length;
-    if (matches.length === 1 && FAVORITE_RECORD_ID_V229160.test(String(matches[0].id || ""))) out.record_id = String(matches[0].id);
+    if (!index) { out.candidates = null; return out; }
+    const found = favoriteLegacyLookupV229160(index, f);
+    out.candidates = found.candidates;
+    if (found.maybeCut) out.cut = true;
+    if (found.recordId) out.record_id = found.recordId;
     return out;
   });
 }

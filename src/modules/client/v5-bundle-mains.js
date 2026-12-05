@@ -401,6 +401,13 @@ function accountbookQuickInputClientMain() {
   function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
   function quickTriggers() { return Array.prototype.slice.call(document.querySelectorAll(TRIGGERS)); }
   function sessionStore() { try { return window.sessionStorage; } catch (_error) { return null; } }
+  // V22.9.160 (Codex 1차 C12): 돌아갈 주소는 쓰기 직전에 URL 로 풀어 같은 출처인지 본다(역슬래시 ‘/\…’ 처럼 첫 두 글자 검사를 지나도 브라우저가 바깥 주소로 읽는 꼴을 막는다).
+  // 적은 시각은 지금보다 앞서고(0 이상) 10분 안일 때만 쓴다(미래 시각을 받지 않는다).
+  function sameOriginPath(value) {
+    if (typeof value !== "string" || value.charAt(0) !== "/") return "";
+    try { var url = new URL(value, location.origin); return url.origin === location.origin ? url.pathname + url.search : ""; } catch (_error) { return ""; }
+  }
+  function fresh(at) { var age = Date.now() - Number(at); return age >= 0 && age < 600000; }
   function rememberOpener(trigger) {
     var store = sessionStore();
     if (!store) return "";
@@ -412,15 +419,18 @@ function accountbookQuickInputClientMain() {
     var store = sessionStore(), saved = null;
     if (!store || !nonce) return null;
     try { saved = JSON.parse(store.getItem(FROM_KEY) || "null"); store.removeItem(FROM_KEY); } catch (_error) { return null; }
-    if (!saved || saved.nonce !== nonce || typeof saved.from !== "string" || saved.from.charAt(0) !== "/" || saved.from.charAt(1) === "/") return null;
-    if (!(Date.now() - Number(saved.at || 0) < 600000)) return null;
-    return { from: saved.from, idx: Number(saved.idx), hist: 0 };
+    if (!saved || saved.nonce !== nonce) return null;
+    var from = sameOriginPath(saved.from);
+    if (!from || !fresh(saved.at)) return null;
+    return { from: from, idx: Number(saved.idx), hist: 0 };
   }
   function returnToOpener(back) {
+    var from = sameOriginPath(back.from);
+    if (!from) return;
     var store = sessionStore();
-    if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: back.from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
+    if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
     if (window.history && typeof window.history.back === "function" && back.hist > 1 && window.history.length === back.hist) window.history.back();
-    else location.replace(back.from);
+    else location.replace(from);
   }
   function restoreOpenerFocus() {
     var store = sessionStore(), saved = null;
@@ -428,7 +438,7 @@ function accountbookQuickInputClientMain() {
     try { saved = JSON.parse(store.getItem(RETURN_KEY) || "null"); } catch (_error) { return; }
     if (!saved || saved.from !== location.pathname + location.search) return;
     try { store.removeItem(RETURN_KEY); } catch (_error) {}
-    if (!(Date.now() - Number(saved.at || 0) < 600000)) return;
+    if (!fresh(saved.at)) return;
     var tries = 0;
     (function attempt() {
       var all = quickTriggers();
@@ -777,6 +787,17 @@ function accountbookActivityRailClientMain() {
     });
   }
   function fmt(value) { return Number(value || 0).toLocaleString("ko-KR"); }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
+  if (typeof MutationObserver === "function") new MutationObserver(function () {
+    if (!rail) return;
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(rail.querySelectorAll("a.abActivityItem[data-ab-title-safe]"), function (item) {
+      var title = hidden ? item.getAttribute("data-ab-title-safe") : item.getAttribute("data-ab-title-full");
+      var b = item.querySelector("span > b");
+      if (b) b.textContent = title;
+      item.setAttribute("aria-label", title + (item.getAttribute("data-ab-label-rest") || ""));
+    });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function context() {
     var params = new URLSearchParams(location.search);
     // V22.9.37 감사 H1: 활동 레일도 서버가 실제로 그린 가계부(내비 범위 표식)를 먼저 쓴다.
@@ -925,7 +946,12 @@ function accountbookActivityRailClientMain() {
         var category = row.category || (income ? "수입" : "미분류");
         var meta = [row.payment_method || "", row.member || ""].filter(Boolean).join(" · ");
         var spokenAmount = (income ? "수입 " : "지출 ") + fmt(row.amount) + "원";
-        return '<a class="abActivityItem ' + (income ? "isIncome" : "isExpense") + '" href="' + href + '" aria-label="' + esc((row.memo || category || "기록") + ", " + category + ", " + spokenAmount) + '"><i class="abActivityTypeIcon kind-' + kind + '" aria-hidden="true">' + iconSvg(kind) + '</i><span><b>' + esc(row.memo || category || "기록") + '</b><small><em>' + esc(category) + '</em>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</small></span><strong><b>' + (income ? "+" : "−") + fmt(row.amount) + '</b><small>원</small></strong></a>';
+        // V22.9.160 (Codex 1차 C15): 금액 낱말이 든 제목은 서버가 준 대체 제목(privacy_title)을 함께 실어 금액 가리기를 켜면 화면 제목·읽기 이름 모두 그쪽을 쓴다.
+        var full = row.memo || category || "기록";
+        var safe = row.privacy_title ? String(row.privacy_title) : "";
+        var shown = safe && amountsHidden() ? safe : full;
+        var rest = ", " + category + ", " + spokenAmount;
+        return '<a class="abActivityItem ' + (income ? "isIncome" : "isExpense") + '" href="' + href + '" aria-label="' + esc(shown + rest) + '"' + (safe ? ' data-ab-title-full="' + esc(full) + '" data-ab-title-safe="' + esc(safe) + '" data-ab-label-rest="' + esc(rest) + '"' : "") + '><i class="abActivityTypeIcon kind-' + kind + '" aria-hidden="true">' + iconSvg(kind) + '</i><span><b>' + esc(shown) + '</b><small><em>' + esc(category) + '</em>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</small></span><strong><b>' + (income ? "+" : "−") + fmt(row.amount) + '</b><small>원</small></strong></a>';
       }).join("");
       return '<section class="abActivityGroup"><header><b>' + esc(dateLabel(date)) + '</b><span><em>' + fmt(dayRows.length) + '건</em>' + (dayTotal ? '<b>−' + fmt(dayTotal) + '원</b>' : '') + '</span></header>' + items + '</section>';
     }).join("") + (payload.has_more && filter === "all" ? '<p class="abActivityLimitNote">최근 80건을 표시합니다. 전체 기록은 전체 보기에서 확인하세요.</p>' : "");
@@ -1061,6 +1087,13 @@ function accountbookDayDetailClientMain() {
   var activeRequest = null;
   var activeDate = "";
   var activeHouseholdId = "";
+  // V22.9.160 (Codex 1차 C10): 날짜 상세도 겹친 창 순서(window.__abLayers — 빠른 입력·검색·알림과 같은 목록)에 들어간다. Esc·Tab 은 맨 위 창일 때만 받는다.
+  var LAYER = "day";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: function () { return !!overlay && !overlay.hasAttribute("hidden"); } }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
@@ -1202,7 +1235,10 @@ function accountbookDayDetailClientMain() {
       var category = item.category || (income ? "수입" : "미분류");
       var memo = item.memo || "내용 없음";
       var meta = [item.payment_method, item.member].filter(Boolean).map(esc).join(" · ");
-      return '<article class="abDayDetailItem ' + (income ? "isIncome" : "isExpense") + '"><span class="abDayDetailType">' + (income ? "수입" : "지출") + '</span><div class="abDayDetailCopy"><b>' + esc(memo) + '</b><span>' + esc(category) + (meta ? " · " + meta : "") + '</span></div><strong>' + (income ? "+" : "−") + fmt(item.amount) + '원</strong>' + renderItemActions(item, data) + '</article>';
+      // V22.9.160 (Codex 1차 C15): 금액 낱말이 든 제목은 서버가 준 대체 제목(privacy_title)을 함께 실어 금액 가리기를 켜면 그쪽을 보인다.
+      var safe = item.privacy_title ? String(item.privacy_title) : "";
+      var titleAttrs = safe ? ' data-ab-title-full="' + esc(memo) + '" data-ab-title-safe="' + esc(safe) + '"' : "";
+      return '<article class="abDayDetailItem ' + (income ? "isIncome" : "isExpense") + '"><span class="abDayDetailType">' + (income ? "수입" : "지출") + '</span><div class="abDayDetailCopy"><b' + titleAttrs + '>' + esc(safe && amountsHidden() ? safe : memo) + '</b><span>' + esc(category) + (meta ? " · " + meta : "") + '</span></div><strong>' + (income ? "+" : "−") + fmt(item.amount) + '원</strong>' + renderItemActions(item, data) + '</article>';
     }).join("") + (data && data.has_more ? '<div class="abDayDetailMore">거래가 많아 최근 ' + Number(data.displayed_count || 0) + '건만 표시했습니다. 전체 기록에서 나머지를 확인하세요.</div>' : "") + suggestLists(data);
   }
   function load(date, householdId, href) {
@@ -1226,6 +1262,7 @@ function accountbookDayDetailClientMain() {
     node.removeAttribute("hidden");
     node.setAttribute("aria-hidden", "false");
     document.body.classList.add("abDayDetailOpen");
+    pushLayer();
     load(date, trigger.getAttribute("data-ab-household-id") || "", trigger.getAttribute("href") || "#");
     var closeButton = node.querySelector(".abDayDetailClose");
     if (closeButton && closeButton.focus) { try { closeButton.focus(); } catch (_error) {} }
@@ -1236,8 +1273,14 @@ function accountbookDayDetailClientMain() {
     overlay.setAttribute("hidden", "");
     overlay.setAttribute("aria-hidden", "true");
     document.body.classList.remove("abDayDetailOpen");
+    dropLayer();
     if (lastTrigger && lastTrigger.focus) { try { lastTrigger.focus(); } catch (_error) {} }
   }
+  if (typeof MutationObserver === "function") new MutationObserver(function () {
+    if (!overlay) return;
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(overlay.querySelectorAll("b[data-ab-title-safe]"), function (b) { b.textContent = hidden ? b.getAttribute("data-ab-title-safe") : b.getAttribute("data-ab-title-full"); });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   document.addEventListener("click", function (event) {
     var trigger = event.target && event.target.closest && event.target.closest("a.abNavCalDay[data-ab-day],a.calDay.hasRec[data-ab-day]");
     if (!trigger || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1245,8 +1288,8 @@ function accountbookDayDetailClientMain() {
     open(trigger);
   });
   document.addEventListener("keydown", function (event) {
-    if (!overlay || overlay.hasAttribute("hidden")) return;
-    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (!overlay || overlay.hasAttribute("hidden") || !isTop()) return;
+    if (event.key === "Escape") { if (event.defaultPrevented) return; event.preventDefault(); close(); return; }
     if (event.key !== "Tab" || !panel) return;
     var focusable = Array.prototype.slice.call(panel.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function (el) { return !el.hasAttribute("hidden"); });
     if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
@@ -1376,8 +1419,9 @@ function accountbookChallengeClientMain() {
 // V22.8.34: V5 오버레이 3종(검색·알림·행즐겨찾기)을 1개 immutable 에셋으로 번들링하고
 // 오버레이 마크업도 여기서 생성 → 페이지 HTML(홈 35KB 예산)에서 스크립트·마크업 제거.
 // V22.9.160 W6: 기록 제목에 금액 낱말이 있으면 서버가 제목을 두 벌(원래 제목 .abTitleFull·가렸을 때의 분류명 .abTitleSafe) 그린다. 아래 rowTitle 은
-// 상세 시트 제목(visible = true)에는 지금 화면에 보이는 쪽을, 행의 읽기 이름(false)에는 원래 제목을 준다 — 금액 가리기는 ‘화면에서만 가립니다. 보조기기는
-// 금액을 읽을 수 있습니다.’ 이고, 홈의 읽기 이름은 홈 스크립트가 따로 가린다. 두 벌을 이어 붙여 읽던 것(‘버스 7300교통’)을 막는다.
+// visible = true 면 지금 화면에 보이는 쪽을, false 면 원래 제목을 준다. 두 벌을 이어 붙여 읽던 것(‘버스 7300교통’)을 막는다.
+// V22.9.160 (Codex 1차 C14·C15): 행의 읽기 이름(labelRow)도 지금 가리기 상태에 맞는 제목을 쓰고(가리기를 바꾸면 다시 단다), 날짜 줄은 .v8-tx-meta 로 고른다
+// (예전 ‘span:not(.v8-spender)’ 은 두 벌 제목의 첫 span 을 날짜 줄로 읽어 제목이 두 번 읽혔다). 열린 상세 시트의 제목도 가리기를 바꾸면 따라 바꾼다.
 function accountbookDetailExperienceClientMain() {
   function rowTitle(b, visible) {
     if (!b) return "";
@@ -1392,8 +1436,27 @@ function accountbookDetailExperienceClientMain() {
     });
     return out;
   }
+  // 행의 읽기 이름: 제목·날짜 줄·지출자·금액을 쉼표로 나눠 읽고 끝에 ‘수정·삭제 상세 보기’ 를 한 번만 붙인다(V22.9.84 T-03). 고칠 수 없는 행은 ‘상세 보기’(V22.9.93 Q-10).
+  function labelRow(main) {
+    var parts = [];
+    var title = main.querySelector("b");
+    var meta = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");
+    var spender = main.querySelector("span.v8-spender");
+    var amount = main.querySelector("strong");
+    [title ? rowTitle(title, true) : "", meta ? meta.textContent : "", spender ? spender.textContent : "", amount ? amount.textContent : ""].forEach(function(text) {
+      text = String(text || "").trim().replace(/\s+/g, " ");
+      if (text) parts.push(text);
+    });
+    var action = main.tagName === "SUMMARY" ? "수정·삭제 상세 보기" : "상세 보기";
+    main.setAttribute("aria-label", parts.length ? parts.join(", ") + ", " + action : main.textContent.trim().replace(/\s+/g, " ") + " 상세 보기");
+  }
   "use strict";
   var dialog = null, owner = null, slot = null, opener = null;
+  if (typeof MutationObserver === "function") new MutationObserver(function() {
+    document.querySelectorAll(".v8-tx .v8-tx-main[aria-label]").forEach(function(main) { if (main.querySelector(".abTitleSafe")) labelRow(main); });
+    var heading = dialog && dialog.open && opener ? dialog.querySelector("[data-ab-tx-overview] h3") : null;
+    if (heading) heading.textContent = rowTitle(opener.querySelector("b"), true) || "거래 기록";
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function dismissHelp() {
     if (typeof HTMLElement.prototype.hidePopover !== "function") return;
     document.querySelectorAll(".abHelpPopover:popover-open").forEach(function(help) { help.hidePopover(); });
@@ -1503,17 +1566,7 @@ function accountbookDetailExperienceClientMain() {
     if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function") return;
     main.tabIndex = 0;
     main.setAttribute("role", "button");
-    // V22.9.84 T-03: 행 글자를 그대로 이으면 "가족 카페2026-07-09 · 카페/간식 · 카카오페이지출자 Bin-28,600원수정·삭제"처럼
-    // 붙어 읽혔다. 제목·날짜 줄·지출자·금액을 쉼표로 나눠 읽고 끝에 "수정·삭제 상세 보기"를 한 번만 붙인다.
-    var parts = [];
-    ["b", "span:not(.v8-spender)", "span.v8-spender", "strong"].forEach(function(selector) {
-      var node = main.querySelector(selector);
-      var text = node ? (selector === "b" ? rowTitle(node, false) : node.textContent).trim().replace(/\s+/g, " ") : "";
-      if (text) parts.push(text);
-    });
-    // V22.9.93 Q-10: 고칠 수 없는 행(남의 기록 등)은 summary 가 아니고 조회 상세만 열린다. ‘수정·삭제’ 라고 읽어 주지 않는다.
-    var action = main.tagName === "SUMMARY" ? "수정·삭제 상세 보기" : "상세 보기";
-    main.setAttribute("aria-label", parts.length ? parts.join(", ") + ", " + action : main.textContent.trim().replace(/\s+/g, " ") + " 상세 보기");
+    labelRow(main);
     main.addEventListener("keydown", function(event) { if (event.key === "Enter" || event.key === " ") { if (showRow(main)) event.preventDefault(); } });
   });
 
@@ -1576,6 +1629,7 @@ function accountbookDetailExperienceClientMain() {
 // 지시서는 칩을 CSS 속성 선택자로 그리라 했지만, 속성 부분 일치로는 ‘분류 이름 먼저’ 순서와 제외 낱말(예약·계약 …)을 그대로 옮길 수 없어
 // 행과 같은 함수를 쓴다(quickChipIconCss 주석의 ‘감기약 예약’ 참고). JS 가 없으면 지금처럼 동그라미 없이 보인다.
 // V22.9.160 W6: 제목이 두 벌이면(금액 낱말이 든 제목) 원래 제목(.abTitleFull)으로 분류 동그라미를 맞춘다.
+// V22.9.160 (Codex 1차 C14): 분류는 날짜 줄(.v8-tx-meta)에서 읽는다 — ‘span:not(.v8-spender)’ 은 두 벌 제목의 첫 span 을 날짜 줄로 읽었다.
 function accountbookCategoryCircleClientMain() {
   "use strict";
   var keyOf = window.abCategoryKey;
@@ -1590,7 +1644,7 @@ function accountbookCategoryCircleClientMain() {
   }
   document.querySelectorAll("article.v8-tx .v8-tx-main").forEach(function(main) {
     if (main.querySelector(".abCat")) return;
-    var line = main.querySelector("span:not(.v8-spender)");
+    var line = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");
     var title = main.querySelector("b");
     var fullTitle = title && title.querySelector ? title.querySelector(".abTitleFull") : null;
     var category = line ? line.textContent.split(" · ")[1] || "" : "";

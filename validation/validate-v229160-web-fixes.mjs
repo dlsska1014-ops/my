@@ -18,7 +18,13 @@
 //   D4 구독 계산표: 월 구독 한 행이 30일 구간 안의 청구를 모두 셈(2/1 기준 2/1·3/1), 월 환산은 한 번, ‘같은 구독은 한 행’ 안내·같은 이름 두 행 알림.
 //   F-37 예산 편집기 저장 띠의 칸 이름 = ‘계획 차액(예상 수입 − 지출 예산)’(스크립트 문장 포함).
 //   자산: 바뀐 1년 캐시 자산 여덟과 계산표 아홉은 새 주소(v229160), 옛 주소는 옛 바이트 그대로(sha256 고정).
+//   Codex 1차 검토 고침(12-05): C1 결제일 당일 해지 확인(2월·윤년·말일), C2 정확히 64자인 옛 표식(온전함 = 전체 일치만, 잘렸을 수 있음 = 후보 수만),
+//      C3 번호 없는 링크(구분·금액 부호·빠진 칸), C4·C5 금액 앞 물건 이름·띄어 쓴 결제 말, C6·C7 겹친 저장·늦은 응답·200 의 읽지 못한 본문,
+//      C8 읽지 못한 뒤 검색 결과의 알림·별 막기, C9 옛 표식 맞춰 보기의 기록 읽기 횟수, C10 날짜 상세 위 검색의 Esc, C12 돌아갈 주소의 출처·시각,
+//      C13 정규화한 제목·수량 단위, C14 행 읽기 이름·분류 동그라미, C15 활동 목록·날짜 상세·열린 상세 시트의 대체 제목. 검사 T1~T6: 번호 없는 링크 장면,
+//      결과 모름 장면(서버에 없음·본문 못 읽음·응답 순서 바뀜), Esc 장면의 날짜 상세·방문 기록 따라가기, 원문만 있는 행 따로, K2d·D4 입력, 계산표 sha256 고정.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { BASE, app, ctx, fixture, intercept, failure, page, api, skill, withClock } from "./lib-audit-v22934.mjs";
 import { createWindow, bodyOf } from "./lib-fake-dom-v229160.mjs";
 import { cleanInputMemo, detectInputPayment, normalizeInputText } from "../src/modules/client/shared-input-nlu.js";
@@ -31,6 +37,10 @@ const failures = [];
 let checks = 0;
 const ok = (cond, label) => { checks += 1; if (!cond) failures.push(label); return !!cond; };
 const eq = (actual, expected, label) => { checks += 1; const a = JSON.stringify(actual), e = JSON.stringify(expected); if (a !== e) failures.push(`${label} (실제 ${a} · 기대 ${e})`); return a === e; };
+// 화면 스크립트(가짜 DOM 안)의 처리되지 않은 promise 거부는 실제 브라우저처럼 프로세스를 멈추지 않고 모았다가 끝에서 실패로 센다
+// (고침이 되돌아가 스크립트가 비동기로 던져도 뒤 장면까지 센다 — 변이 C7a 는 예전에 여기서 TypeError 로 멈췄다). 검사 자신의 거부도 같은 줄에 남는다.
+const unhandled = [];
+process.on("unhandledRejection", (reason) => { unhandled.push(String((reason && reason.stack) || reason).split("\n")[0].slice(0, 200)); });
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const strip = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const HH = "house-home";
@@ -58,6 +68,11 @@ async function loadMains(fx) {
   M.NOTIF = sliceMain(v5.text, "accountbookNotifClientMain", "accountbookFavRowsClientMain");
   M.FAVROWS = sliceMain(v5.text, "accountbookFavRowsClientMain", "accountbookSidebarDashboardClientMain");
   M.QUICK = sliceMain(v5.text, "accountbookQuickInputClientMain", "accountbookDayDetailClientMain");
+  // Codex 1차 T3·C14·C15: 날짜 상세·활동 목록·거래 상세·분류 동그라미(묶음 안 차례: … 빠른 입력 > 날짜 상세 > 활동 목록 > 저장 알림 > 챌린지 > 거래 상세 > 둘러보기 > 분류 동그라미).
+  M.DAY = sliceMain(v5.text, "accountbookDayDetailClientMain", "accountbookActivityRailClientMain");
+  M.RAIL = sliceMain(v5.text, "accountbookActivityRailClientMain", "accountbookSaveFeedbackClientMain");
+  M.DETAIL = sliceMain(v5.text, "accountbookDetailExperienceClientMain", "accountbookTourClientMain");
+  M.CIRCLE = sliceMain(v5.text, "accountbookCategoryCircleClientMain", null);
   const a = v5.text.indexOf('(function(){try{if(!document.getElementById("abV5Search"))');
   M.OVERLAYS = v5.text.slice(a, v5.text.indexOf("(function accountbookCelebrationClientMain(", a));
   return M;
@@ -80,10 +95,10 @@ function clientFetchFor(fx, requests, override = null) {
   };
 }
 const fakeResponse = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
-async function openPage(fx, path, { mobile = true, override = null, session = null, before = null, mains = [] } = {}) {
+async function openPage(fx, path, { mobile = true, override = null, session = null, before = null, mains = [], mutations = false } = {}) {
   const requests = [];
   const shown = await page(fx, path);
-  const w = createWindow({ url: `${BASE}${path}`, bodyHtml: bodyOf(shown.html), fetch: clientFetchFor(fx, requests, override), mobile, session });
+  const w = createWindow({ url: `${BASE}${path}`, bodyHtml: bodyOf(shown.html), fetch: clientFetchFor(fx, requests, override), mobile, session, mutations });
   if (before) before(w);
   for (const src of mains) w.run(src);
   await w.flush(100);
@@ -174,6 +189,67 @@ await scene(async (fx) => {
   stop();
   eq([unknown.status, unknown.data?.favorites?.[0]?.legacy, unknown.data?.favorites?.[0]?.candidates], [200, true, null], "W1 맞춰 보기 읽기 실패 = 후보 null(목록은 200)");
 });
+// Codex 1차 C2·T1: 정확히 64자인 온전한 옛 표식(스냅숏으로 같은 표식을 다시 만들 수 있음) — 그 기록을 지운 뒤 메모 끝에 ‘ 추가’ 가 붙은 다른 기록
+// 하나만 남아도(그 기록 표식의 앞 64자 = 옛 표식) 그 기록을 가리키지 않는다. 목록 링크에도 번호·찾기 값이 없고, 그 링크로 와도 아무 행도 강조하지 않는다.
+await scene(async (fx) => {
+  const memo64 = ("장보기 메모 " + "가나다라마바사아자차카타파하".repeat(3)).slice(0, 38);
+  const key64 = `2026-07-04|expense|148000|${memo64}`;
+  ok(key64.length === 64, "C2 (옛 표식이 정확히 64자)");
+  fx.db.transactions.push(tx({ id: "probe-long-plus", transaction_date: "2026-07-04", amount: 148000, memo: `${memo64} 추가`, raw_text: `${memo64} 추가 148000`, payment_method: "현금", created_at: "2026-07-04T02:00:00.000Z" }));
+  await api(fx, "/u/api/favorites", "POST", { household: HH, id: key64, tx: { id: key64, type: "expense", amount: 148000, memo: memo64, category: "식비", payment_method: "현금", transaction_date: "2026-07-04", month: "2026-07" } });
+  const got = (await api(fx, `/u/api/favorites?household=${HH}`)).data?.favorites?.find((f) => f.id === key64) || {};
+  eq([got.legacy, got.candidates, got.record_id, got.cut], [true, 0, undefined, undefined], "C2 온전한 64자 옛 표식 = 전체 일치만(후보 0·기록 번호 없음 — ‘ 추가’ 기록을 가리키지 않음)");
+  const { w } = await openPage(fx, HOME, { mains: searchMains() });
+  await openSearch(w);
+  const row = resultRows(w).find((r) => r.memo === memo64);
+  const href = row?.href || "";
+  const params = new URL(href || "/", BASE).searchParams;
+  eq([!!row, params.get("abid"), params.has("abfm"), params.has("abfa"), params.has("abft")], [true, null, false, false, false], "C2·T1 즐겨찾기 목록 링크에 기록 번호·찾기 값 없음");
+  ok(/이 기록을 찾지 못했어요/.test(row?.note || ""), "C2 그 항목 아래 ‘찾지 못했어요’");
+  const shown = await landing(fx, href ? href.replace(/#.*$/, "") : HOME);
+  eq([shown.focused, !!shown.w.doc.getElementById("tx-probe-long-plus")], ["", true], "C2·T1 그 링크로 와도 ‘ 추가’ 기록 행을 강조하지 않음(행은 화면에 있다)");
+});
+// Codex 1차 C2: 64자에서 잘려 저장됐을 수 있는 옛 표식(스냅숏 메모도 200자에서 잘려 화면의 표식을 다시 만들 수 없음) — 앞머리가 같은 기록이 하나여도
+// 후보 수만 알리고 기록 번호는 붙이지 않는다(‘어느 기록인지 확인할 수 없어요’).
+await scene(async (fx) => {
+  const long = "아주 긴 메모 " + "가나다라마바사아자차카타파하".repeat(16);
+  const cutKey = `2026-07-05|expense|5000|${long}`.slice(0, 64);
+  fx.db.transactions.push(tx({ id: "probe-long-cut", transaction_date: "2026-07-05", amount: 5000, memo: long, raw_text: long, payment_method: "현금", created_at: "2026-07-05T02:00:00.000Z" }));
+  await api(fx, "/u/api/favorites", "POST", { household: HH, id: cutKey, tx: { id: cutKey, type: "expense", amount: 5000, memo: long.slice(0, 200), category: "식비", payment_method: "현금", transaction_date: "2026-07-05", month: "2026-07" } });
+  const got = (await api(fx, `/u/api/favorites?household=${HH}`)).data?.favorites?.[0] || {};
+  eq([got.id?.length, got.legacy, got.candidates, got.cut, got.record_id], [64, true, 1, true, undefined], "C2 잘렸을 수 있는 64자 옛 표식 = 후보 수만(cut·기록 번호 없음)");
+  const { w } = await openPage(fx, HOME, { mains: searchMains() });
+  await openSearch(w);
+  const row = resultRows(w)[0];
+  const params = new URL(row?.href || "/", BASE).searchParams;
+  eq([params.get("abid"), params.has("abfm")], [null, false], "C2 그 항목의 링크에 기록 번호·찾기 값 없음");
+  ok(/예전 즐겨찾기라 어느 기록인지 확인할 수 없어요/.test(row?.note || ""), "C2 그 항목 아래 ‘어느 기록인지 확인할 수 없어요’");
+});
+// Codex 1차 C9: 옛 표식 맞춰 보기는 기록을 한 번만 돈다 — 옛 항목 100개 × 기록 5,000건에서 기록의 날짜를 읽는 횟수를 센다(항목마다 기록 전체를 다시 돌면 50만 번).
+// 이 함수는 다른 모듈이 부르지 않아 모듈 내보내기 목록(빌드가 만든다)에 없다 — 모듈 글에서 그 함수와 돕는 함수를 잘라 따로 만든다(예전 검사들과 같은 방법).
+{
+  const userApiText = readFileSync(new URL("../src/modules/api/user-api.js", import.meta.url), "utf8");
+  const topFunction = (name) => { const at = userApiText.indexOf(`\nfunction ${name}(`); if (at < 0) return ""; const end = userApiText.indexOf("\n}\n", at); return end < 0 ? "" : userApiText.slice(at + 1, end + 2); };
+  const topConst = (name) => (userApiText.match(new RegExp(`^const ${name} = [^\\n]*;$`, "m")) || [""])[0];
+  const parts = [topConst("FAVORITE_ID_LEGACY_MAX_V229131"), topConst("FAVORITE_RECORD_ID_V229160"), ...["favoriteScreenKeyV229131", "favoriteLegacyRowKeyV229160", "favoriteLegacyIndexV229160", "favoriteLegacyLookupV229160", "favoriteDescribeRowsV229160"].map(topFunction)];
+  const describe = parts.every(Boolean) ? new Function("transactionTitlePrivacyV229160", `${parts.join("\n")}\nreturn favoriteDescribeRowsV229160;`)(transactionTitlePrivacyV229160) : null;
+  if (ok(typeof describe === "function", "C9 맞춰 보기 함수(favoriteDescribeRowsV229160)와 돕는 함수를 모듈 글에서 찾음")) {
+    const dateOf = (i) => `2026-07-${String(1 + (i % 28)).padStart(2, "0")}`;
+    const plain = Array.from({ length: 5000 }, (_, i) => ({ id: `r${i}`, type: "expense", amount: 1000 + (i % 100), category: "식비", memo: `기록 ${i % 100}`, raw_text: "", transaction_date: dateOf(i) }));
+    plain.push({ id: "r-unique", type: "expense", amount: 777, category: "식비", memo: "하나뿐", raw_text: "", transaction_date: "2026-07-30" });
+    let reads = 0;
+    const counted = plain.map((row) => { const copy = { ...row }; delete copy.transaction_date; Object.defineProperty(copy, "transaction_date", { enumerable: true, get() { reads += 1; return row.transaction_date; } }); return copy; });
+    const list = Array.from({ length: 100 }, (_, i) => ({ id: `${dateOf(i)}|expense|${1000 + i}|기록 ${i}`, type: "expense", amount: 1000 + i, memo: `기록 ${i}`, category: "식비", transaction_date: dateOf(i) }));
+    list.push({ id: "2026-07-30|expense|777|하나뿐", type: "expense", amount: 777, memo: "하나뿐", category: "식비", transaction_date: "2026-07-30" });
+    const out = describe(list, counted);
+    ok(reads <= plain.length * 2, `C9 기록 날짜를 읽은 횟수 ${reads} ≤ 기록 수 × 2(${plain.length * 2})`);
+    const keyOf = (r) => `${r.transaction_date}|${r.type}|${r.amount}|${r.memo || r.raw_text || r.category}`;
+    const expected = list.map((f) => plain.filter((r) => keyOf(r) === f.id).length);
+    eq(out.map((f) => f.candidates), expected, "C9 항목마다 후보 수 = 표식이 같은 기록 수(따로 센 값)");
+    eq([out.at(-1).record_id, out.slice(0, -1).some((f) => f.record_id)], ["r-unique", false], "C9 꼭 하나인 항목에만 기록 번호");
+    eq(describe(list.slice(0, 2), null).map((f) => f.candidates), [null, null], "C9 기록을 읽지 못했으면(null) 후보 수 모름");
+  }
+}
 
 // ── W2 검색·즐겨찾기 링크로 온 기록 찾기 ─────────────────────────────────────────────
 const bookRows = () => [
@@ -183,7 +259,8 @@ const bookRows = () => [
   // 제목이 ‘도서’ 로 시작하고 금액·날짜가 같은 다른 기록 — 부분 일치로 찾으면 ‘도서’ 링크의 후보가 둘이 된다.
   tx({ id: "probe-book-fee", transaction_date: "2026-07-09", amount: 3000, memo: "도서 반납 연체료", payment_method: "현금", raw_text: "도서 반납 연체료 3000", created_at: "2026-07-09T00:40:00.000Z" }),
 ];
-const linkTo = (o) => `${HOME}&date=2026-07-09&abfm=${encodeURIComponent(o.memo)}&abfa=${o.amount}${o.id ? `&abid=${o.id}` : ""}&feed=all`;
+// 번호 없는 옛 링크(V22.9.160 화면은 구분 abft 를 함께 싣는다 — Codex 1차 C3). 칸을 빼려면 그 값을 null 로.
+const linkTo = (o) => `${HOME}${o.date === null ? "" : `&date=${o.date || "2026-07-09"}`}&abfm=${encodeURIComponent(o.memo)}${o.amount === null ? "" : `&abfa=${o.amount}`}${o.type === null ? "" : `&abft=${o.type || "expense"}`}${o.id ? `&abid=${o.id}` : ""}&feed=all`;
 async function landing(fx, path) {
   const p = await openPage(fx, path, { mains: searchMains() });
   await p.w.flush(5000);
@@ -213,6 +290,32 @@ await scene(async (fx) => {
   eq([two.focused, two.note], ["", "같은 날·같은 금액·같은 메모 기록이 여럿이라 어느 기록인지 알 수 없어요."], "W2 번호 없는 옛 링크: 같은 행이 여럿이면 강조하지 않고 알림");
   const none = await landing(fx, linkTo({ memo: "도서", amount: 2999 }));
   eq([none.focused, none.note], ["", "지워졌거나 볼 수 없는 기록이에요."], "W2 번호 없는 옛 링크: 맞는 행이 없으면 알림");
+  // Codex 1차 C3·T1: 빠진 칸이 있는 링크는 강조하지 않는다(구분이 없는 V22.9.160 전 링크 포함 — 기록 번호가 있는 링크는 번호로 찾는다).
+  for (const [label, link] of [["금액 없음", linkTo({ memo: "도서", amount: null })], ["날짜 없음", linkTo({ memo: "도서", amount: 3000, date: null })], ["구분 없음", linkTo({ memo: "도서", amount: 3000, type: null })]]) {
+    const shown = await landing(fx, link);
+    eq([shown.focused, shown.note], ["", "지워졌거나 볼 수 없는 기록이에요."], `C3·T1 빠진 칸이 있는 번호 없는 링크(${label})는 ‘도서’ 행도 강조하지 않고 알림`);
+  }
+});
+// Codex 1차 C3·T1: 번호 없는 링크는 구분(지출·수입)과 금액 부호까지 같아야 한다 — 지운 지출의 링크가 같은 날·같은 금액·같은 제목의 수입이나 돌려받은 지출을 강조하지 않는다.
+await scene(async (fx) => {
+  fx.db.transactions.push(tx({ id: "probe-refund-in", type: "income", category: "기타수입", transaction_date: "2026-07-09", amount: 5000, memo: "환불", raw_text: "환불 5000", payment_method: "현금", created_at: "2026-07-09T03:00:00.000Z" }));
+  const opposite = await landing(fx, linkTo({ memo: "환불", amount: 5000 }));
+  eq([opposite.focused, opposite.note], ["", "지워졌거나 볼 수 없는 기록이에요."], "C3·T1 지출 링크(환불 5,000)는 같은 날·같은 금액·같은 제목의 수입 행을 강조하지 않음");
+  const income = await landing(fx, linkTo({ memo: "환불", amount: 5000, type: "income" }));
+  eq([income.focused, income.note], ["tx-probe-refund-in", ""], "C3 수입 링크는 그 수입 행");
+});
+await scene(async (fx) => {
+  // 지출 -5,000(돌려받은 돈 — 화면은 +5,000원)은 지출 5,000 링크(화면 -5,000원)의 행이 아니다.
+  fx.db.transactions.push(tx({ id: "probe-refund-neg", transaction_date: "2026-07-09", amount: -5000, memo: "환불", raw_text: "환불 -5000", payment_method: "현금", created_at: "2026-07-09T03:00:00.000Z" }));
+  const minusRow = (await page(fx, `${HOME}&date=2026-07-09&feed=all`)).html.match(/<article class="v8-tx" id="tx-probe-refund-neg"[\s\S]*?<strong[^>]*>([^<]*)<\/strong>/);
+  eq(minusRow?.[1], "+5,000원", "C3 (지출 -5,000 행의 화면 금액은 +5,000원)");
+  const plus = await landing(fx, linkTo({ memo: "환불", amount: 5000 }));
+  eq([plus.focused, plus.note], ["", "지워졌거나 볼 수 없는 기록이에요."], "C3·T1 지출 5,000 링크는 부호가 다른 지출 -5,000 행을 강조하지 않음");
+  const minus = await landing(fx, linkTo({ memo: "환불", amount: -5000 }));
+  eq([minus.focused, minus.note], ["tx-probe-refund-neg", ""], "C3 지출 -5,000 링크는 그 행");
+  // 화면 부호가 같아도 구분이 다르면 그 행이 아니다: 수입 5,000 링크(화면 +5,000원)는 지출 -5,000 행(화면 +5,000원)을 강조하지 않는다(구분 확인만 이 행을 거른다).
+  const sameSign = await landing(fx, linkTo({ memo: "환불", amount: 5000, type: "income" }));
+  eq([sameSign.focused, sameSign.note], ["", "지워졌거나 볼 수 없는 기록이에요."], "C3·T1 수입 5,000 링크는 화면 부호가 같은 지출 -5,000 행(+5,000원)도 강조하지 않음(구분까지 견줌)");
 });
 
 // ── W3 즐겨찾기 읽기·저장 실패 ───────────────────────────────────────────────────────
@@ -287,6 +390,110 @@ await scene(async (fx) => {
   ok(/★로 자주 보는 거래를 즐겨찾기하세요/.test(resultsText(w)), "W3 끈 뒤 빈 목록 안내로 다시 그림");
   ok(w.doc.activeElement === w.doc.getElementById("abV5SearchInput"), "W3 다시 그린 뒤 초점은 검색 칸(사라진 별에 남지 않음)");
 });
+const favCount = async (fx) => (await api(fx, `/u/api/favorites?household=${HH}`)).data?.count;
+// Codex 1차 C6·C8: 즐겨찾기를 읽는 동안 누른 별은 저장하지 않고(읽기를 확인할 때까지 막힘), 늦게 온 읽기 응답 뒤 화면의 별 = 서버 상태.
+await scene(async (fx) => {
+  let release = null, held = 0;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const override = async ({ url, method, real }) => {
+    if (method !== "GET" || !url.pathname.startsWith("/u/api/favorites") || held) return null;
+    held += 1;
+    const res = await real();
+    await gate;
+    return res;
+  };
+  const { w, requests } = await openPage(fx, HOME, { mains: searchMains(), override });
+  await openSearch(w, "주말 장보기");
+  const star = resultRows(w)[0]?.star;
+  eq(star?.getAttribute("aria-disabled"), "true", "C8 즐겨찾기를 읽는 동안 별은 aria-disabled");
+  star?.click();
+  await w.flush(800);
+  eq([posts(requests).length, strip(w.doc.querySelector("#abV5SearchResults .abV5SearchFavStatus")?.textContent)], [0, "즐겨찾기를 확인한 뒤에 바꿀 수 있어요."], "C6·C8 읽는 동안 누른 별 = 저장 요청 없음·그 까닭(role=status)");
+  release();
+  await w.flush(1200);
+  const row = resultRows(w)[0];
+  eq([row?.fav, await favCount(fx), row?.star.hasAttribute("aria-disabled"), !!w.doc.querySelector("#abV5SearchResults .abV5SearchFavStatus")], [false, 0, false, false], "C6 늦게 온 읽기 뒤 화면의 별 = 서버 상태(둘 다 꺼짐)·별이 다시 눌리고 기다리라는 안내는 사라짐");
+  row?.star.click();
+  await w.flush(800);
+  eq([resultRows(w)[0]?.fav, await favCount(fx)], [true, 1], "C6 읽은 뒤 누른 별은 저장");
+});
+// Codex 1차 C8: 검색어가 있을 때 즐겨찾기를 읽지 못하면 검색 결과 위에도 알리고 [다시 시도] — 그동안 별은 막힌다.
+await scene(async (fx) => {
+  await api(fx, "/u/api/favorites", "POST", legacyBody);
+  const stop = intercept((r) => (favRead(r) ? failure(503) : null));
+  const { w, requests } = await openPage(fx, HOME, { mains: searchMains() });
+  await openSearch(w, "주말 장보기");
+  const problem = w.doc.querySelector("#abV5SearchResults .abV5SearchFavProblem");
+  ok(/즐겨찾기를 불러오지 못해 별 표시가 맞지 않을 수 있어요/.test(strip(problem?.textContent)) && !!problem?.querySelector("[role=status]") && !!problem?.querySelector("button.abV5SearchRetry"), "C8 검색 결과 위에 ‘불러오지 못해 별 표시가 맞지 않을 수 있어요’(role=status)·[다시 시도]");
+  const star = resultRows(w)[0]?.star;
+  eq(star?.getAttribute("aria-disabled"), "true", "C8 읽지 못한 동안 별은 aria-disabled");
+  star?.click();
+  await w.flush(800);
+  eq(posts(requests).length, 0, "C8 그때 누른 별은 저장 요청을 보내지 않음");
+  stop();
+  problem?.querySelector("button.abV5SearchRetry")?.click();
+  await w.flush(1200);
+  eq([!!w.doc.querySelector("#abV5SearchResults .abV5SearchFavProblem"), resultRows(w)[0]?.star.hasAttribute("aria-disabled"), resultRows(w)[0]?.fav], [false, false, true], "C8 다시 시도 → 알림이 사라지고 별이 눌림(저장된 기록의 별은 켜짐)");
+  ok(w.doc.activeElement === w.doc.getElementById("abV5SearchInput"), "C8 다시 시도 뒤 초점은 검색 칸");
+});
+// Codex 1차 T2: 결과 모름인데 서버에 저장되지 않았다(쓰기 응답 5xx·쓰이지 않음) — 다시 읽어 별을 끄고 목록도 비운다.
+await scene(async (fx) => {
+  const stopWrite = intercept((r) => (favWrite(r) ? failure(503) : null));
+  const { w } = await openPage(fx, HOME, { mains: searchMains() });
+  await openSearch(w, "주말 장보기");
+  resultRows(w)[0]?.star.click();
+  await w.flush(400);
+  stopWrite();
+  await w.flush(1200);
+  eq([await favCount(fx), resultRows(w)[0]?.fav, resultRows(w)[0]?.star.getAttribute("aria-pressed")], [0, false, "false"], "T2 결과 모름·서버에 없음 = 다시 읽어 별 꺼짐");
+  w.input(w.doc.getElementById("abV5SearchInput"), ""); await w.flush(1200);
+  eq([resultRows(w).length, /★로 자주 보는 거래를 즐겨찾기하세요/.test(resultsText(w))], [0, true], "T2 즐겨찾기 목록도 비어 있음");
+});
+// Codex 1차 C7·T2: 서버가 저장하고 200 을 보냈지만 본문을 읽지 못함 — 실패가 아니라 결과 모름(다시 읽어 실제 상태로).
+await scene(async (fx) => {
+  const override = async ({ url, method, real }) => {
+    if (method !== "POST" || !url.pathname.startsWith("/u/api/favorites")) return null;
+    await real();
+    return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); }, text: async () => "" };
+  };
+  const { w, requests } = await openPage(fx, HOME, { mains: searchMains(), override });
+  await openSearch(w, "주말 장보기");
+  const before = favGets(requests).length;
+  resultRows(w)[0]?.star.click();
+  await w.flush(1500);
+  eq([await favCount(fx), resultRows(w)[0]?.fav, favGets(requests).length > before], [1, true, true], "C7·T2 200 인데 본문을 못 읽음 = 다시 읽은 실제 상태(저장됨 → 별 켜짐)");
+  eq(strip(w.doc.querySelector("#abV5SearchResults .abV5SearchFavStatus")?.textContent), "응답을 확인하지 못해 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.", "C7 그 안내(role=status)");
+  w.input(w.doc.getElementById("abV5SearchInput"), ""); await w.flush(1200);
+  eq(resultRows(w).length, 1, "T2 즐겨찾기 목록 1건");
+});
+// Codex 1차 C6·T2: 먼저 보낸 저장의 응답이 나중 저장의 응답보다 늦게 온다 — 늦은 응답이 나중 별을 되돌리지 않고, 겹친 저장이 끝나면 서버 목록으로 한 번 확정한다.
+await scene(async (fx) => {
+  fx.db.transactions.push(...bookRows());
+  let release = null, n = 0;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const override = async ({ url, method, real }) => {
+    if (method !== "POST" || !url.pathname.startsWith("/u/api/favorites")) return null;
+    n += 1;
+    if (n !== 1) return null;
+    const res = await real();
+    await gate;
+    return res;
+  };
+  const { w, requests } = await openPage(fx, HOME, { mains: searchMains(), override });
+  await openSearch(w, "도서 구입");
+  const [first, second] = resultRows(w);
+  first?.star.click();
+  await w.flush(200);
+  second?.star.click();
+  await w.flush(800);
+  release();
+  await w.flush(1500);
+  eq([await favCount(fx), first?.star.classList.contains("isFav"), second?.star.classList.contains("isFav")], [2, true, true], "C6·T2 먼저 보낸 저장의 응답이 늦게 와도 두 별 모두 켜짐(서버 2건)");
+  const lastPost = requests.indexOf(posts(requests).at(-1));
+  eq(requests.slice(lastPost + 1).filter((r) => r.method === "GET" && r.url.startsWith("/u/api/favorites")).length, 1, "C6 겹친 저장이 끝난 뒤 서버 목록으로 한 번 확정");
+  w.input(w.doc.getElementById("abV5SearchInput"), ""); await w.flush(1200);
+  eq(resultRows(w).length, 2, "T2 즐겨찾기 목록 2건");
+});
 
 // ── W7 검색 결과 역할 ─────────────────────────────────────────────────────────────
 await scene(async (fx) => {
@@ -321,10 +528,17 @@ const quickTriggers = (w) => w.doc.querySelectorAll('[data-ab-quick-open],a[href
 for (const [label, from] of [["예산", `/budgets?month=2026-07&household_id=${HH}`], ["소비 분석", `/my/analysis?month=2026-07&household_id=${HH}`], ["리포트", `/reports?month=2026-07&household_id=${HH}`]]) {
   await scene(async (fx) => {
     const session = new Map();
-    const a = await openPage(fx, from, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK], session });
+    // Codex 1차 T3: 화면에 실리는 날짜 상세 스크립트도 함께 돌리고, 이 탭의 방문 기록을 따라간다 — 창이 남긴 이동(주소 대입 = 새 칸, "back" = 한 칸 뒤,
+    // "replace:<주소>" = 지금 칸 바꾸기)을 그대로 밟아 실제로 돌아간 화면을 연다(원하는 화면을 따로 만들어 열지 않는다).
+    const mains = [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY];
+    const tab = [`${BASE}${from}`];
+    const follow = (w) => { for (const nav of w.navigations) { if (nav === "back") tab.pop(); else if (nav.startsWith("replace:")) tab[tab.length - 1] = nav.slice(8); else tab.push(new URL(nav, BASE).href); } return tab.at(-1) || ""; };
+    const a = await openPage(fx, from, { mains, session });
     const triggers = quickTriggers(a.w);
     const trigger = triggers.at(-1);
-    ok(!!trigger && !a.w.doc.querySelector("section#add"), `W4 ${label}: 입력 칸 없는 화면의 ‘입력’ 단추`);
+    // 단추가 없으면 실패를 적고 이 장면을 끝낸다(예외로 멈추지 않는다).
+    if (!ok(!!trigger && !a.w.doc.querySelector("section#add"), `W4 ${label}: 입력 칸 없는 화면의 ‘입력’ 단추`)) return;
+    const opener = { idx: triggers.indexOf(trigger), text: strip(trigger.textContent), href: trigger.getAttribute("href") || "" };
     trigger.focus();
     trigger.click();
     await a.w.flush(100);
@@ -333,48 +547,54 @@ for (const [label, from] of [["예산", `/budgets?month=2026-07&household_id=${H
     const saved = JSON.parse(session.get("abQuickFrom") || "null");
     ok(navUrl.pathname === "/app" && navUrl.searchParams.get("quick") === "1" && navUrl.hash === "#quick" && /^[a-z0-9]{4,}$/.test(navUrl.searchParams.get("qf") || ""), `W4 ${label}: 홈으로 넘어가며 짝 글자 qf 만 실음`);
     ok(!navUrl.searchParams.has("from") && !nav.includes(encodeURIComponent(from)), `W4 ${label}: 돌아갈 주소는 주소창에 싣지 않음`);
-    eq([saved?.nonce === navUrl.searchParams.get("qf"), saved?.from, saved?.idx], [true, from, triggers.indexOf(trigger)], `W4 ${label}: 연 화면·연 단추를 이 탭의 sessionStorage 에`);
-    // 넘어간 홈 — 방문 기록이 한 칸 늘어난 상태(history.length 2).
-    const b = await openPage(fx, nav.replace(BASE, ""), { mains: [M.OVERLAYS, M.SEARCH, M.QUICK], session, before: (w) => { w.win.history.length = 2; } });
-    eq([sheetOpen(b.w), b.w.url.replace(BASE, "")], [true, HOME], `W4 ${label}: 홈에서 시트가 열리고 주소의 quick·qf·#quick 을 지움`);
+    eq([saved?.nonce === navUrl.searchParams.get("qf"), saved?.from, saved?.idx], [true, from, opener.idx], `W4 ${label}: 연 화면·연 단추를 이 탭의 sessionStorage 에`);
+    // 넘어간 홈 — 방문 기록을 따라 연다(이 탭의 방문 기록 칸 수 = history.length).
+    const next = follow(a.w);
+    const b = await openPage(fx, next.replace(BASE, ""), { mains, session, before: (w) => { w.win.history.length = tab.length; } });
+    tab[tab.length - 1] = b.w.url;
+    eq([tab.length, sheetOpen(b.w), b.w.url.replace(BASE, "")], [2, true, HOME], `W4 ${label}: 홈에서 시트가 열리고 주소의 quick·qf·#quick 을 지움`);
     eq(session.has("abQuickFrom"), false, `W4 ${label}: 쓴 기록(abQuickFrom)은 지움`);
     b.w.key("Escape");
     await b.w.flush(100);
     eq([sheetOpen(b.w), b.w.navigations.at(-1)], [false, "back"], `W4 ${label}: Esc = 시트를 닫고 연 화면으로(방문 기록 한 칸 뒤로)`);
     const ret = JSON.parse(session.get("abQuickReturn") || "null");
-    eq([ret?.from, ret?.idx], [from, triggers.indexOf(trigger)], `W4 ${label}: 돌아갈 화면의 초점 기록(abQuickReturn)`);
-    // 돌아온 화면: pageshow 뒤 연 단추로 초점.
-    const c = await openPage(fx, from, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK], session });
+    eq([ret?.from, ret?.idx], [from, opener.idx], `W4 ${label}: 돌아갈 화면의 초점 기록(abQuickReturn)`);
+    // 돌아간 화면 = 방문 기록을 따라간 칸. pageshow 뒤 실제로 초점을 받은 단추가 연 단추(같은 자리·같은 글·같은 주소)인지 본다.
+    const back = follow(b.w);
+    eq(back, `${BASE}${from}`, `W4 ${label}: 방문 기록을 따라 돌아간 화면 = 연 화면`);
+    const c = await openPage(fx, back.replace(BASE, "") || from, { mains, session });
     c.w.win.dispatchEvent(new c.w.win.Event("pageshow"));
     await c.w.flush(400);
-    const back = quickTriggers(c.w)[triggers.indexOf(trigger)];
-    ok(!!back && c.w.doc.activeElement === back, `W4 ${label}: 돌아온 화면에서 초점은 연 ‘입력’ 단추`);
+    const focused = c.w.doc.activeElement;
+    eq([quickTriggers(c.w).indexOf(focused), strip(focused?.textContent), focused?.getAttribute?.("href") || ""], [opener.idx, opener.text, opener.href], `W4 ${label}: 돌아온 화면에서 초점은 연 ‘입력’ 단추(같은 자리·같은 글·같은 주소)`);
     eq(session.has("abQuickReturn"), false, `W4 ${label}: 초점 기록은 한 번 쓰고 지움`);
     // 새로고침(지운 주소)으로는 시트가 다시 열리지 않는다.
-    const again = await openPage(fx, b.w.url.replace(BASE, ""), { mains: [M.OVERLAYS, M.SEARCH, M.QUICK] });
+    const again = await openPage(fx, b.w.url.replace(BASE, ""), { mains });
     eq(sheetOpen(again.w), false, `W4 ${label}: 지운 주소를 새로고침해도 시트가 다시 열리지 않음`);
   });
 }
 await scene(async (fx) => {
   // 방문 기록이 달라졌으면(이 탭의 첫 화면 등) 그 주소로 바꿔 연다.
   const session = new Map([["abQuickFrom", JSON.stringify({ nonce: "abc12345", from: `/budgets?month=2026-07&household_id=${HH}`, idx: 1, at: Date.parse("2026-07-16T03:00:00Z") })]]);
-  const b = await openPage(fx, `${HOME}&quick=1&qf=abc12345#quick`, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK], session });
+  const b = await openPage(fx, `${HOME}&quick=1&qf=abc12345#quick`, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY], session });
   b.w.key("Escape"); await b.w.flush(100);
   eq(b.w.navigations.at(-1), `replace:${BASE}/budgets?month=2026-07&household_id=${HH}`, "W4 방문 기록이 한 칸이면 연 화면 주소로 바꿔 열기");
-  // 바꾼 짝 글자·바깥 주소·오래된 기록은 따르지 않는다.
+  // 바꾼 짝 글자·바깥 주소·오래된 기록은 따르지 않는다. Codex 1차 C12: 역슬래시로 시작해 브라우저가 바깥 주소로 읽는 꼴·미래 시각도.
   for (const [label, saved, qf] of [
     ["짝 글자가 다름", { nonce: "abc12345", from: "/budgets", idx: 0, at: Date.parse("2026-07-16T03:00:00Z") }, "zzz99999"],
     ["바깥 주소", { nonce: "abc12345", from: "//evil.example/x", idx: 0, at: Date.parse("2026-07-16T03:00:00Z") }, "abc12345"],
     ["10분 넘은 기록", { nonce: "abc12345", from: "/budgets", idx: 0, at: Date.parse("2026-07-16T02:40:00Z") }, "abc12345"],
+    ["C12 역슬래시 바깥 주소(/\\…)", { nonce: "abc12345", from: "/\\evil.example/x", idx: 0, at: Date.parse("2026-07-16T03:00:00Z") }, "abc12345"],
+    ["C12 미래 시각(30분 뒤)", { nonce: "abc12345", from: "/budgets", idx: 0, at: Date.parse("2026-07-16T03:30:00Z") }, "abc12345"],
   ]) {
     const s = new Map([["abQuickFrom", JSON.stringify(saved)]]);
-    const p = await openPage(fx, `${HOME}&quick=1&qf=${qf}#quick`, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK], session: s });
+    const p = await openPage(fx, `${HOME}&quick=1&qf=${qf}#quick`, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY], session: s });
     ok(sheetOpen(p.w), `W4 ${label}: 시트는 열림`);
     p.w.key("Escape"); await p.w.flush(100);
     eq([sheetOpen(p.w), p.w.navigations.length, p.w.url.replace(BASE, "")], [false, 0, HOME], `W4 ${label}: 닫아도 넘어가지 않음(홈에 남고 주소는 지움)`);
   }
   // 홈에서 바로 연 시트: 닫으면 연 단추로 초점, 넘어가지 않음.
-  const h = await openPage(fx, HOME, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK] });
+  const h = await openPage(fx, HOME, { mains: [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY] });
   const t = quickTriggers(h.w)[0];
   t.focus(); t.click(); await h.w.flush(100);
   ok(sheetOpen(h.w) && h.w.navigations.length === 0, "W4 홈에서 연 시트는 넘어가지 않음");
@@ -383,7 +603,7 @@ await scene(async (fx) => {
 });
 await scene(async (fx) => {
   // 겹친 창: 빠른 입력 위 검색 → Esc 한 번 = 검색만, 한 번 더 = 시트.
-  const { w } = await openPage(fx, HOME, { mobile: false, mains: [M.OVERLAYS, M.SEARCH, M.QUICK] });
+  const { w } = await openPage(fx, HOME, { mobile: false, mains: [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY] });
   quickTriggers(w)[0].click(); await w.flush(100);
   w.key("k", { ctrlKey: true }); await w.flush(200);
   eq([sheetOpen(w), searchOpen(w)], [true, true], "W4 빠른 입력 위에 검색(Ctrl+K)");
@@ -399,7 +619,7 @@ await scene(async (fx) => {
 });
 await scene(async (fx) => {
   // 알림 센터 위 검색 → Esc 한 번 = 검색만. 몸통 표식은 둘 다 닫혀야 뗀다.
-  const { w } = await openPage(fx, HOME, { mobile: false, mains: [M.OVERLAYS, M.SEARCH, M.NOTIF, M.QUICK] });
+  const { w } = await openPage(fx, HOME, { mobile: false, mains: [M.OVERLAYS, M.SEARCH, M.NOTIF, M.QUICK, M.DAY] });
   const bell = w.doc.createElement("button"); bell.setAttribute("data-abv5-notif-open", ""); w.doc.body.appendChild(bell);
   bell.focus(); bell.click(); await w.flush(300);
   ok(notifOpen(w), "W4 알림 센터 열림");
@@ -409,6 +629,46 @@ await scene(async (fx) => {
   eq([searchOpen(w), notifOpen(w), w.doc.body.classList.contains("abV5SearchOpen")], [false, true, true], "W4 Esc 한 번 = 검색만 닫고 몸통 표식은 알림이 열려 있어 그대로");
   w.key("Escape"); await w.flush(100);
   eq([notifOpen(w), w.doc.body.classList.contains("abV5SearchOpen")], [false, false], "W4 Esc 한 번 더 = 알림 닫고 몸통 표식 뗌");
+});
+// Codex 1차 C10·T3: 달력에서 연 날짜 상세 위에 검색(Ctrl+K) — Esc 한 번에 맨 위(검색)만, 한 번 더 = 날짜 상세(연 날짜로 초점).
+const dayOpen = (w) => { const o = w.doc.querySelector(".abDayDetailOverlay"); return !!o && !o.hasAttribute("hidden"); };
+await scene(async (fx) => {
+  const { w } = await openPage(fx, `${HOME}&view=calendar`, { mobile: false, mains: [M.OVERLAYS, M.SEARCH, M.NOTIF, M.QUICK, M.DAY] });
+  const day = w.doc.querySelector("a.calDay.hasRec[data-ab-day]");
+  if (!ok(!!day, "C10 (달력의 기록 있는 날 링크)")) return;
+  day.focus(); day.click();
+  await w.flush(800);
+  ok(dayOpen(w), "C10 날짜 상세 열림");
+  w.key("k", { ctrlKey: true }); await w.flush(200);
+  eq([searchOpen(w), dayOpen(w)], [true, true], "C10 날짜 상세 위에 검색(Ctrl+K)");
+  w.key("Escape"); await w.flush(100);
+  eq([searchOpen(w), dayOpen(w)], [false, true], "C10 Esc 한 번 = 맨 위(검색)만 닫고 날짜 상세는 그대로");
+  w.key("Escape"); await w.flush(100);
+  eq([dayOpen(w), w.doc.activeElement === day], [false, true], "C10 Esc 한 번 더 = 날짜 상세 닫고 연 날짜로 초점");
+  eq(w.log, [], "C10 스크립트 오류 없음");
+});
+// Codex 1차 C11 — 재현 안 됨의 근거(고치지 않음): ‘이 날 기록 추가’ 가 있는 날짜 상세는 홈(/app)의 달력 보기에서만 열리고, 그 화면에는 입력 칸
+// (section#add)이 있어 빠른 입력이 그 자리에서 열린다 — 넘어가지 않으니 돌아갈 단추 번호(idx)를 적지 않고, 닫으면 연 날짜로 초점이 돌아온다.
+// 입력 칸이 없는 화면(예산·소비 분석·리포트)에는 달력 날짜 링크가 없다. 이 장면이 떨어지면(달력이 입력 칸 없는 화면에 생기면) C11 을 다시 본다.
+await scene(async (fx) => {
+  const session = new Map();
+  const { w } = await openPage(fx, `${HOME}&view=calendar`, { mobile: false, session, mains: [M.OVERLAYS, M.SEARCH, M.NOTIF, M.QUICK, M.DAY] });
+  ok(!!w.doc.querySelector("section#add"), "C11 근거: 달력 화면에는 입력 칸(section#add)이 있다");
+  const day = w.doc.querySelector("a.calDay.hasRec[data-ab-day]");
+  if (!ok(!!day, "C11 근거 (달력의 기록 있는 날 링크)")) return;
+  day.focus(); day.click();
+  await w.flush(800);
+  const add = w.doc.querySelector(".abDayDetailOverlay [data-ab-day-add]");
+  if (!ok(!!add && !add.hasAttribute("hidden"), "C11 근거: 날짜 상세의 ‘이 날 기록 추가’")) return;
+  add.click();
+  await w.flush(300);
+  eq([sheetOpen(w), w.navigations.length, session.has("abQuickFrom")], [true, 0, false], "C11 근거: ‘이 날 기록 추가’ = 그 자리에서 빠른 입력(넘어가지 않고 돌아갈 단추 번호를 적지 않음)");
+  w.key("Escape"); await w.flush(200);
+  eq([sheetOpen(w), w.doc.activeElement === day], [false, true], "C11 근거: 빠른 입력을 닫으면 연 날짜로 초점");
+  for (const path of [`/budgets?month=2026-07&household_id=${HH}`, `/my/analysis?month=2026-07&household_id=${HH}`, `/reports?month=2026-07&household_id=${HH}`]) {
+    const shown = await page(fx, path);
+    ok(!/data-ab-day="/.test(shown.html) && !/<section[^>]*\bid="add"/.test(shown.html), `C11 근거: 입력 칸이 없는 화면(${path.split("?")[0]})에는 달력 날짜 링크도 없다`);
+  }
 });
 
 // ── W6 금액 가리기의 제목 ─────────────────────────────────────────────────────────
@@ -428,7 +688,8 @@ await scene(async (fx) => {
     const shown = await page(fx, path);
     for (const [id, safe] of Object.entries(W6_EXPECT)) {
       const cell = titleCell(shown.html, id);
-      if (cell === null) { if (id !== "p-raw-only" || label !== "홈") ok(false, `W6 ${label}: ${id} 행이 있어야 함`); continue; }
+      // Codex 1차 T4: 행이 없으면 늘 실패로 센다(예전에는 홈의 원문만 있는 행이 빠져도 말없이 넘어갔다 — 그 행은 아래 따로 본다).
+      if (!ok(cell !== null, `W6 ${label}: ${id} 행이 있어야 함`)) continue;
       const full = fx.db.transactions.find((t) => t.id === id);
       // 홈 행의 제목은 원문에서 금액을 뺀 글이다(home-v2-render homeV2RowTitleV229150 — 원문만 있는 카카오 기록 ‘커피 4500’ → ‘커피’). 거래내역은 원문 그대로.
       if (label === "홈" && !full.memo) { eq(cell, "커피", `W6 ${label}: 원문만 있는 기록은 금액을 뺀 제목(‘커피’) 그대로`); continue; }
@@ -460,12 +721,91 @@ await scene(async (fx) => {
 });
 {
   // 판정 함수(세 화면이 같은 함수): 넓히지 않은 금액 읽기 그대로.
-  const cases = [["버스 7300", 7300, "교통"], ["7300번 버스", 1500, ""], ["7300번 버스", 7300, ""], ["2호선", 1400, ""], ["7층 식당", 9000, ""], ["후식 오천원", 5000, "카페/간식"], ["점심 12,000", 12000, "식비"], ["교통비 -7300", -7300, "교통"], ["아이폰 15 케이스", 30000, ""], ["주말 장보기", 148000, ""]];
+  const cases = [["버스 7300", 7300, "교통"], ["7300번 버스", 1500, ""], ["7300번 버스", 7300, ""], ["2호선", 1400, ""], ["7층 식당", 9000, ""], ["후식 오천원", 5000, "카페/간식"], ["점심 12,000", 12000, "식비"], ["교통비 -7300", -7300, "교통"], ["아이폰 15 케이스", 30000, ""], ["주말 장보기", 148000, ""],
+    // Codex 1차 C13: 정규화한 제목으로 판정(‘처넌’ → ‘천원’), 숫자 바로 뒤의 수량·규격 단위는 금액이 아니다 — 단위 앞 숫자가 금액과 같아도 그대로 보인다.
+    ["커피 처넌", 1000, "카페/간식"], ["생수 500ml", 500, ""], ["이벤트 1500명", 1500, ""], ["원두 1000g", 1000, ""], ["회원 2000명 이벤트", 2000, ""],
+    // 금액 읽기가 금액으로 읽는 단위 앞 맨숫자(띄어 쓴 단위·㎖ 같은 단위 글자 — 금액과 다른 수)도 단위로 보고 그대로 둔다.
+    ["생수 2000㎖", 1500, ""], ["우유 1,000 ml", 2500, ""], ["회의실 1203 호", 5000, ""],
+    // 수량과 금액이 함께 있으면 금액 낱말로 가린다.
+    ["사과 3개 3000", 3000, "식비"], ["택시 2km 4800", 4800, "교통"], ["커피 2잔 9000원", 9000, "카페/간식"]];
   for (const [title, amount, expected] of cases) eq(transactionTitlePrivacyV229160(title, { amount, category: expected || "교통" }) ? (expected || "교통") : "", expected, `W6 판정: ‘${title}’(금액 ${amount})`);
   eq(transactionTitlePrivacyV229160("택시 9000", { amount: 9000, category: "", type: "income" }), "수입", "W6 판정: 분류가 없으면 ‘수입’·‘지출’");
   const msg = renderHomeV2MsgV229150({ kind: "kakao", count: 1, at: "2026-07-16T02:00:00Z", row: { transaction_date: "2026-07-16", type: "expense", amount: 7300, memo: "버스 7300", category: "교통" } }, { todayStr: "2026-07-16" });
   ok(msg.includes('<span class="abTitleFull">버스 7300</span><span class="abTitleSafe" hidden>교통</span>'), "W6 홈 ‘카톡에서 받아 적었어요’ 줄의 제목도 두 벌");
 }
+// Codex 1차 T4: 원문만 있는 카카오 기록(메모 없음·원문 ‘커피 4500’)을 따로 — 홈 행이 꼭 있고 제목은 금액을 뺀 ‘커피’, 거래내역은 원문의 두 벌 제목.
+await scene(async (fx) => {
+  fx.db.transactions.push(tx({ id: "p-raw-only", transaction_date: "2026-07-12", amount: 4500, category: "카페/간식", memo: "", raw_text: "커피 4500", source: "kakao", payment_method: "현금", created_at: "2026-07-12T05:00:00Z" }));
+  const home = await page(fx, `${HOME}&feed=all`);
+  eq(titleCell(home.html, "p-raw-only"), "커피", "T4 홈: 원문만 있는 기록 행이 있고 제목은 금액을 뺀 ‘커피’");
+  const list = await page(fx, `${HOME}&tab=transactions`);
+  eq(titleCell(list.html, "p-raw-only"), '<span class="abTitleFull">커피 4500</span><span class="abTitleSafe" hidden>카페/간식</span>', "T4 거래내역: 원문 그대로의 두 벌 제목");
+});
+// Codex 1차 C14: 홈 행의 읽기 이름 = 지금 보이는 제목 한 번·날짜 줄(.v8-tx-meta)·금액 — 두 벌 제목의 첫 span 을 날짜 줄로 읽지 않고, 가리기를 바꾸면 다시 단다.
+// 분류 동그라미도 날짜 줄의 분류로 키를 얻는다. C15: 열린 거래 상세 시트의 제목도 가리기를 따라 바뀐다.
+const withDialog = (win) => { win.win.HTMLDialogElement = function HTMLDialogElement() {}; win.win.HTMLDialogElement.prototype.showModal = function () {}; };
+await scene(async (fx) => {
+  fx.db.transactions.push(...w6Rows());
+  const { w } = await openPage(fx, `${HOME}&feed=all`, { mains: [M.DETAIL], mutations: true, before: withDialog });
+  const labelOf = (id) => w.doc.querySelector(`#tx-${id} .v8-tx-main`)?.getAttribute("aria-label") || "";
+  const metaOf = (id) => strip(w.doc.querySelector(`#tx-${id} .v8-tx-meta`)?.textContent);
+  ok(metaOf("p-memo-bus").startsWith("7월 14일 · 교통 · 현금"), "C14 (날짜 줄 = .v8-tx-meta)");
+  eq(labelOf("p-memo-bus"), `버스 7300, ${metaOf("p-memo-bus")}, -7,300원, 수정·삭제 상세 보기`, "C14 읽기 이름 = 제목 한 번·날짜 줄·금액(두 벌 제목을 날짜 줄로 읽지 않음)");
+  eq(labelOf("p-bus-line"), `7300번 버스, ${metaOf("p-bus-line")}, -1,500원, 수정·삭제 상세 보기`, "C14 금액 낱말 없는 제목의 행도 같은 꼴");
+  w.doc.documentElement.setAttribute("data-ab-hide-amounts", "");
+  await w.flush(50);
+  eq(labelOf("p-memo-bus"), `교통, ${metaOf("p-memo-bus")}, -7,300원, 수정·삭제 상세 보기`, "C14 금액 가리기를 켜면 읽기 이름의 제목도 가린 제목(분류명)");
+  w.doc.documentElement.removeAttribute("data-ab-hide-amounts");
+  await w.flush(50);
+  eq(labelOf("p-memo-bus").split(", ")[0], "버스 7300", "C14 끄면 읽기 이름도 원래 제목");
+  // 열린 상세 시트.
+  w.doc.querySelector("#tx-p-memo-bus .v8-tx-main")?.click();
+  await w.flush(50);
+  const sheetTitle = () => strip(w.doc.querySelector("dialog [data-ab-tx-overview] h3")?.textContent);
+  eq(sheetTitle(), "버스 7300", "C15 거래 상세 시트 제목(가리기 끔)");
+  w.doc.documentElement.setAttribute("data-ab-hide-amounts", "");
+  await w.flush(50);
+  eq(sheetTitle(), "교통", "C15 열린 상세 시트의 제목도 가리기를 켜면 가린 제목으로");
+  w.doc.documentElement.removeAttribute("data-ab-hide-amounts");
+  await w.flush(50);
+  eq(sheetTitle(), "버스 7300", "C15 끄면 원래 제목으로");
+  eq(w.log, [], "C14 스크립트 오류 없음");
+  // 분류 동그라미: 분류 키 함수에 넘긴 분류 = 날짜 줄의 분류.
+  const calls = [];
+  await openPage(fx, `${HOME}&feed=all`, { mains: [M.CIRCLE], before: (win) => { win.win.abCategoryKey = (category, type, memo) => { calls.push([category, type, memo]); return "transport"; }; } });
+  eq(calls.find((call) => call[2] === "버스 7300"), ["교통", "expense", "버스 7300"], "C14 분류 동그라미는 날짜 줄(.v8-tx-meta)의 분류로(두 벌 제목의 첫 span 이 아님)");
+});
+// Codex 1차 C15: 활동 목록(넓은 화면)과 달력 날짜 상세도 서버가 판정한 대체 제목(privacy_title)을 받아, 금액 가리기를 켜면 그 제목을 보이고 읽는다.
+await scene(async (fx) => {
+  fx.db.transactions.push(...w6Rows());
+  const recent = await api(fx, `/u/api/recent-transactions?month=2026-07&household_id=${HH}`);
+  const dayApi = await api(fx, `/u/api/day-transactions?date=2026-07-14&household_id=${HH}`);
+  const pick = (list, id) => (list || []).find((r) => r.id === id) || {};
+  eq([pick(recent.data?.rows, "p-memo-bus").privacy_title, pick(recent.data?.rows, "p-bus-line").privacy_title, pick(dayApi.data?.items, "p-memo-bus").privacy_title, pick(dayApi.data?.items, "p-bus-line").privacy_title], ["교통", "", "교통", ""], "C15 최근·날짜 기록 API 의 privacy_title(‘버스 7300’ = 교통, ‘7300번 버스’ = 빈 글)");
+  const hide = (win) => win.doc.documentElement.setAttribute("data-ab-hide-amounts", "");
+  // 활동 목록.
+  const rail = await openPage(fx, HOME, { mobile: false, mains: [M.RAIL], mutations: true, before: hide });
+  await rail.w.flush(800);
+  const item = () => rail.w.doc.querySelectorAll("a.abActivityItem").find((a) => /p-memo-bus|2026-07-14/.test(a.getAttribute("href") || "") && (a.getAttribute("data-ab-title-full") === "버스 7300" || strip(a.querySelector("span > b")?.textContent) === "버스 7300"));
+  eq([strip(item()?.querySelector("span > b")?.textContent), (item()?.getAttribute("aria-label") || "").split(", ")[0]], ["교통", "교통"], "C15 활동 목록: 가리기를 켜면 ‘버스 7300’ 은 화면 제목·읽기 이름 모두 ‘교통’");
+  rail.w.doc.documentElement.removeAttribute("data-ab-hide-amounts");
+  await rail.w.flush(50);
+  eq([strip(item()?.querySelector("span > b")?.textContent), (item()?.getAttribute("aria-label") || "").split(", ")[0]], ["버스 7300", "버스 7300"], "C15 활동 목록: 끄면 원래 제목");
+  const line = rail.w.doc.querySelectorAll("a.abActivityItem").find((a) => strip(a.querySelector("span > b")?.textContent) === "7300번 버스");
+  eq([!!line, line?.hasAttribute("data-ab-title-safe")], [true, false], "C15 활동 목록: 금액 낱말 없는 제목은 한 벌");
+  // 달력 날짜 상세.
+  const cal = await openPage(fx, `${HOME}&view=calendar`, { mains: [M.DAY], mutations: true, before: hide });
+  const day = cal.w.doc.querySelector('a.calDay.hasRec[data-ab-day="2026-07-14"]');
+  if (!ok(!!day, "C15 (달력의 7월 14일 링크)")) return;
+  day.click();
+  await cal.w.flush(800);
+  const titles = () => cal.w.doc.querySelectorAll(".abDayDetailItem .abDayDetailCopy b").map((b) => strip(b.textContent));
+  ok(titles().includes("교통") && !titles().includes("버스 7300") && titles().includes("7300번 버스"), `C15 날짜 상세: 가리기를 켜면 ‘버스 7300’ → ‘교통’, ‘7300번 버스’ 는 그대로(${titles().join(" / ")})`);
+  cal.w.doc.documentElement.removeAttribute("data-ab-hide-amounts");
+  await cal.w.flush(50);
+  ok(titles().includes("버스 7300") && titles().includes("7300번 버스"), `C15 날짜 상세: 끄면 원래 제목(${titles().join(" / ")})`);
+  eq([rail.w.log, cal.w.log], [[], []], "C15 스크립트 오류 없음");
+});
 
 // ── W7 생활비 리포트 기간 탭 대비 ─────────────────────────────────────────────────────
 {
@@ -510,12 +850,25 @@ await scene(async (fx) => {
     ["월세 500000 국민계좌로 이체", "월세", 500000, "계좌이체"],
     ["점심 12000 신세계카드로 결제", "점심", 12000, "카드"],
   ];
+  // Codex 1차 C4·T5: 통째로 지우는 결제 낱말은 원문에서 첫 금액 뒤에 오는 것뿐 — 금액 앞의 이름 붙은 카드(물건·카드 이름)는 그대로 둔다
+  // (고치기 전 9d89be34 는 ‘컴퓨터 그래픽카드 50000원’ → ‘컴퓨터’, 운영은 ‘컴퓨터 그래픽’). 이름 없는 ‘카드’·금액 뒤 ‘교통카드’ 는 예전대로 지운다.
   const KEEP = [
-    ["교통카드 5000", "교통"],
-    ["그래픽카드 50만원 쿠팡", "그래픽 쿠팡"],
+    ["교통카드 5000", "교통카드"],
+    ["그래픽카드 50만원 쿠팡", "그래픽카드 쿠팡"],
     ["계좌 개설 수수료 5000", "계좌 개설 수수료"],
     ["우유 2500 KB 국민카드", "우유"],
     ["커피 4500 카드", "커피"],
+    ["컴퓨터 그래픽카드 50000원", "컴퓨터 그래픽카드"],
+    ["생일 선물카드 50000원", "생일 선물카드"],
+    ["5000 교통카드", "교통"],
+    ["카드로 커피 4500", "커피"],
+  ];
+  // Codex 1차 C5·T5: 띄어 쓴 결제 말(‘계좌 송금’·‘계좌 이체’)도 금액 뒤면 지운다. 결제수단 감지는 바꾸지 않았다(둘 다 계좌이체).
+  // 카카오는 이체·송금 말을 따로 다루는 길(V22.9.159 이체 막기)이 있어 웹 빠른 입력 꼴로만 본다.
+  const WEB_ONLY = [
+    ["피자 17000 계좌 송금", "피자", "계좌이체"],
+    ["피자 17000 계좌 이체", "피자", "계좌이체"],
+    ["계좌 개설 수수료 5000", "계좌 개설 수수료", "계좌이체"],
   ];
   // 웹 빠른 입력이 부르는 꼴 그대로(legacy-ui-runtime.js cleanMemo: 첫 금액 낱말 · 결제수단 · 구분 · 분류).
   const webMemo = (text) => {
@@ -524,11 +877,13 @@ await scene(async (fx) => {
   };
   for (const [text, memo, , payment] of K2D) eq([webMemo(text), detectInputPayment(text)], [memo, payment], `K2d 웹 빠른 입력: ‘${text}’ → 메모 ‘${memo}’`);
   for (const [text, memo] of KEEP) eq(webMemo(text), memo, `K2d 그대로인 꼴: ‘${text}’ → 메모 ‘${memo}’`);
+  for (const [text, memo, payment] of WEB_ONLY) eq([webMemo(text), detectInputPayment(text)], [memo, payment], `C5 웹 빠른 입력: ‘${text}’ → 메모 ‘${memo}’·결제수단 ${payment}`);
   await scene(async (fx) => {
     fx.db.accountbook_settings.push({ id: "sel-v229160-k2d", key: "kakao_selected_household_v2251:user-bin", value: HH, created_at: "2026-07-01T00:00:00Z" });
     const mobile = (await served(fx, "/assets/mobile-home-v229160.js")).text;
     ok(mobile.includes(cleanInputMemo.toString()), "K2d 웹 빠른 입력 자산(mobile-home-v229160.js)에 실린 메모 정리 = 이 함수 그대로");
-    for (const [text, memo, amount, payment] of K2D) {
+    // 카카오 저장: K2d 꼴 + 금액 앞 이름 붙은 카드(C4).
+    for (const [text, memo, amount, payment] of [...K2D, ["컴퓨터 그래픽카드 50000원", "컴퓨터 그래픽카드", 50000, "카드"], ["생일 선물카드 50000원", "생일 선물카드", 50000, "카드"]]) {
       const before = fx.db.transactions.length;
       const reply = await skill(fx, text);
       const added = fx.db.transactions.slice(before).at(-1) || {};
@@ -552,6 +907,15 @@ await scene(async (fx) => {
   eq([annual.before, annual.tables[0].rows[0][1]], [120000, 10000], "D4 연 구독은 그대로");
   const cancelled = run("2026-02-01", [row({ cancel: "confirmed", confirmed: "2026-01-20", until: "2026-01-31" })]);
   eq([cancelled.after, cancelled.tables[2].rows[1][1]], [0, 0], "D4 해지 완료 = 해지 뒤 0");
+  // Codex 1차 C1·T5: 결제일 당일에 해지를 확인 — 그날 청구(이미 청구됐을 수 있음)는 남기고 그 뒤 청구만 뺀다. 표의 행·합계 표가 같은 값(인쇄·CSV 는 이 표를 그대로 쓴다).
+  for (const [day, until] of [["2026-02-01", "2026-02-28"], ["2024-02-01", "2024-02-29"], ["2026-01-31", "2026-02-27"]]) {
+    const same = run(day, [row({ next: day, cancel: "confirmed", confirmed: day, until })]);
+    const first = same.tables[0].rows[0];
+    eq([same.before, same.after, same.reduction, first[2], first[3], first[4], same.tables[1].rows.map((r) => r[1])], [19800, 9900, 9900, 19800, 9900, "갱신 해지 확인", [19800, 9900, 9900]], `C1 결제일 당일 해지(${day} 결제·${day} 해지 확인) = 그날 청구는 남기고 다음 청구만 뺌`);
+  }
+  // 이 정책은 계산표 안내 글(계산 설명 둘째 문단)에 이미 적힌 것이다 — 글과 계산이 함께 간다.
+  const sameDayNote = (run("2026-02-01", [row({ next: "2026-02-01", cancel: "confirmed", confirmed: "2026-02-01", until: "2026-02-28" })]).notes || [])[1] || "";
+  ok(sameDayNote.includes("결제일 당일 해지는 이미 청구됐을 수 있어 자동 제외하지 않습니다."), "C1 안내 글 = 계산 정책(계산 설명의 ‘결제일 당일 해지는 이미 청구됐을 수 있어 자동 제외하지 않습니다.’)");
   const twice = run("2026-02-01", [row({ name: "넷플릭스" }), row({ name: "넷플릭스", next: "2026-03-01" })]);
   ok((twice.notes || []).some((n) => /같은 이름의 구독이 두 행 이상 있습니다\(넷플릭스\)\. 같은 구독이면 한 행으로 합쳐 주세요/.test(n)), "D4 같은 이름 두 행 = 한 행으로 합치라는 알림");
   ok(!(one.notes || []).some((n) => /같은 이름의 구독/.test(n)), "D4 한 행이면 그 알림 없음");
@@ -562,6 +926,7 @@ await scene(async (fx) => {
   await scene(async (fx) => {
     const shown = await served(fx, "/assets/living-worksheet-v229160-subscription-cleanup.html");
     ok(shown.status === 200 && shown.text.includes("같은 구독은 한 행으로 적으세요 — 월 구독은 30일 구간 안의 청구를 모두 셉니다."), "D4 계산표 안내 = ‘같은 구독은 한 행’(안내 문단)");
+    ok(shown.text.includes(worksheetComputeV229106.toString()), "C1 내려받는 계산표(화면·인쇄·CSV)가 쓰는 계산 = 이 함수 그대로");
     const article = await page(fx, "/subscription-cleanup", { cookie: "" });
     ok(article.status === 200 && article.html.includes("living-worksheet-v229160-subscription-cleanup.html") && !/living-worksheet-v2291(4[06]|39)-subscription-cleanup/.test(article.html), "D4 글 화면(/subscription-cleanup)은 새 계산표 주소만 가리킴");
     ok(article.html.includes("같은 구독은 한 행으로 적으세요 — 월 구독은 30일 구간 안의 청구를 모두 셉니다."), "D4 글 화면의 본문 계산표 안내도 ‘같은 구독은 한 행’");
@@ -602,6 +967,19 @@ const OLD_WORKSHEETS = {
   "emergency-fund-basics": "4fd9ce4382a078628bc94cd780aa42d3cb3142f6c4abf1c49ec50c1df73a3440",
   "card-spending-threshold": "80db3994e4e14b3e28ada5566dcddf8feb343271b469c56ace730fd685b90163",
 };
+// Codex 1차 T6: 새 계산표 주소 아홉의 바이트도 고정한다(예전에는 ‘옛 바이트와 다름’ 만 봤다 — 같은 판 안에서 또 바뀌어도 몰랐다). 계산 함수(C1)를 고친 마지막 바이트.
+// 아직 운영에 나간 적이 없는 주소라 같은 판 안의 고침은 이 값만 다시 적는다.
+const NEW_WORKSHEETS = {
+  "shared-living-cost-rules": "fdeebe9d2567efe6c16882e24a337de7f30db4ff1733f29cd314737b4e710be4",
+  "roommate-shared-ledger": "279d10afba0e60b6ae527a02c29c8f4143267bd7cd83797bb9cc94e2f55bfae2",
+  "cash-flow-table": "83c35514b960f8c07e585b1d3e1a6df2355677c07ade036daff6ec906de1ba3b",
+  "sinking-fund-annual-expenses": "2aaa47f88341a9d0d66059b5561e01e6d6a87eb49f65af607d314998f6c121db",
+  "monthly-closing-routine": "3c1b19677f3d7f246f2d2c84b03f76245ff36fd35b72067cd4fc4f785075b7da",
+  "subscription-cleanup": "114942090cd8ae2bb9b296c445d6ebbbca2e8f3ead3f33793560bce4cf22e959",
+  "budget-ratio-guide": "c30b85944ad96c3a59af3427457aefbe02d61621bc6405b3a5d7eb3de9ff7c10",
+  "emergency-fund-basics": "4e64c2088d29345e756dfb8da19178ecaef36ff94e19285249b359cd5378cfee",
+  "card-spending-threshold": "adb1f3bd9aed0d747dd89a3e4206ea9f1f8bbaa2419b4a2780f43627dd46e6f8",
+};
 await scene(async (fx) => {
   for (const [oldPath, [oldSha, newPath]] of Object.entries(OLD_ASSETS)) {
     const before = await served(fx, oldPath), after = await served(fx, newPath);
@@ -620,13 +998,14 @@ await scene(async (fx) => {
       eq([old.status, sha(old.bytes), /immutable/.test(old.cache)], [200, oldSha, true], `계산표 옛 주소 ${version}-${slug} = 옛 바이트`);
     }
     const now = await served(fx, `/assets/living-worksheet-v229160-${slug}.html`);
-    eq([now.status, /immutable/.test(now.cache), sha(now.bytes) !== oldSha], [200, true, true], `계산표 새 주소 v229160-${slug}`);
+    eq([now.status, /immutable/.test(now.cache), sha(now.bytes) !== oldSha, sha(now.bytes)], [200, true, true, NEW_WORKSHEETS[slug]], `계산표 새 주소 v229160-${slug} = 고정한 바이트(T6)`);
   }
   const download = await served(fx, "/assets/living-worksheet-v229146-subscription-cleanup.html?download=1");
   eq([download.status, /attachment/.test(download.disposition), /no-store/.test(download.cache), sha(download.bytes)], [200, true, true, OLD_WORKSHEETS["subscription-cleanup"]], "계산표 옛 주소 내려받기 = 옛 바이트·첨부·no-store");
   eq((await served(fx, "/assets/living-worksheet-v229139-subscription-cleanup.html")).status, 404, "계산표 v229139 주소는 그대로 404");
 });
 
+eq(unhandled, [], "화면 스크립트의 처리되지 않은 promise 거부 없음");
 if (failures.length) {
   console.log(`FAIL: V22.9.160 웹 화면 스크립트 고침 — ${failures.length} of ${checks} checks`);
   for (const message of failures) console.log(` - ${message}`);

@@ -259,17 +259,25 @@ function homeV2RowTitleV229150(row = {}) {
 // 금액 낱말이 있거나 그 기록의 금액이 숫자 그대로(‘-7300’ 처럼 해석이 읽지 않는 꼴) 들어 있으면 가렸을 때 보일 제목 — 분류명(없으면 ‘수입’·‘지출’) — 을
 // 돌려주고, 아니면 빈 글이다. ‘7300번 버스’(금액 1,500)는 금액 낱말이 아니라 그대로 보인다(뒤가 ‘번·호·층’ 인 숫자는 금액 그대로여도 세지 않는다).
 // 저장한 메모는 바꾸지 않는다. 홈·거래내역 행(home-sections.js)과 거래 검색·즐겨찾기 API(api/user-api.js)가 이 한 함수를 쓴다.
+// V22.9.160 (Codex 1차 C13): 숫자 바로 뒤에 오면 금액이 아니라 수량·규격으로 보는 단위 — 이 가리기 판정에만 쓴다(기록 해석의 금액 읽기는 넓히지 않는다).
+// ‘생수 500ml’(500원)·‘이벤트 1500명’(1,500원)은 제목 그대로, ‘버스 7300’(7,300원)은 가린다. 단위 뒤에 한글·영문이 이어지면(‘7300일산’) 단위로 보지 않는다.
+const TITLE_PRIVACY_UNIT_V229160 = "(?:번|호|층|ml|㎖|l|ℓ|mg|g|kg|㎏|개월|개|명|장|매|병|캔|인분|회|분|시간|일|주|년|%|cm|mm|km|㎞|m|gb|mb)(?![가-힣A-Za-z])";
 function transactionTitlePrivacyV229160(title = "", row = {}) {
   const text = String(title || "").trim();
-  if (!text || !/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(text)) return "";
+  if (!text) return "";
+  // 정규화한 제목으로 판정한다(‘커피 처넌’ → ‘커피 천원’ — 정규화 전 글자만 보면 숫자도 수 낱말도 없어 그냥 보였다).
+  let normalized = text;
+  try { normalized = normalizeInputText(text); } catch (_error) { normalized = text; }
+  if (!/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(`${normalized} ${text}`)) return "";
+  const unitAfter = new RegExp(`^\\s*${TITLE_PRIVACY_UNIT_V229160}`, "i");
   let amountWord = false;
-  try { amountWord = moneyTokenSpans(normalizeInputText(text)).length > 0; } catch (_error) { amountWord = false; }
+  try { amountWord = moneyTokenSpans(normalized).some((span) => !(/^[\d,]+$/.test(String(span.raw || "")) && unitAfter.test(normalized.slice(span.end)))); } catch (_error) { amountWord = false; }
   if (!amountWord) {
     const amount = Math.abs(Math.round(Number(row?.amount || 0)));
     const digits = text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     if (Number.isSafeInteger(amount) && amount >= 100) {
       const shape = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",?");
-      amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*(?:번|호|층))`).test(digits);
+      amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*${TITLE_PRIVACY_UNIT_V229160})`, "i").test(digits);
     }
   }
   if (!amountWord) return "";

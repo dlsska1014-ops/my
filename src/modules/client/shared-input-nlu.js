@@ -411,7 +411,12 @@ function inferInputCategory(raw, type, rules) {
 // 카드(‘스벅 5300 스벅카드’ → ‘스벅 스벅’ — 예전에는 ‘카드’ 두 글자만 지웠다)가 메모에 남았다. 감지가 결제수단으로 읽은 그 낱말을 메모에서도 통째로 지운다.
 // 지우는 자리는 문장 끝이나 결제 말(로·으로·에서·결제·송금 …) 바로 앞뿐이다 — 물건 이름(‘그래픽카드 50만원 쿠팡’·‘계좌 개설 수수료’)은 예전 그대로 둔다.
 // 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장만 이렇게 지운다 — ‘국민카드’ 처럼 이름까지 읽은 문장은 예전 길(‘KB 국민카드’ 를 함께 지움)을 그대로 쓴다.
-// 통째로 지워 메모가 비면(‘교통카드 5000’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
+// 통째로 지워 메모가 비면(‘5000 교통카드’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
+// V22.9.160 (Codex 1차 C4·C5): 통째로 지우는 자리를 금액을 지운 뒤의 문장에서 정해, 금액 앞의 물건 이름이 문장 끝처럼 보여 지워졌다(‘컴퓨터 그래픽카드
+// 50000원’ → ‘컴퓨터’ — 운영은 ‘컴퓨터 그래픽’). 이제 자리는 금액을 지우기 전 문장(원문)에서 정한다: 통째로 지우는 것은 첫 금액 뒤에 오는 결제 낱말뿐이다.
+// 금액 앞의 이름 붙은 카드(‘그래픽카드’·‘선물카드’·‘내일배움카드’)는 뒤에 결제 말(로·결제·송금 …)이 붙지 않으면 물건·카드 이름 그대로 둔다(예전에는
+// ‘카드’ 두 글자만 지워 ‘그래픽’·‘선물’ 이 남았다). 카드사 이름이 붙은 카드(‘씨티카드’)와 이름 없는 ‘카드’ 는 예전 그대로 지운다. 결제 말은 띄어 써도
+// 본다(‘피자 17000 계좌 송금’ → ‘피자’, ‘… 계좌 이체’). ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 뒤에 오면 그대로다. 결제수단 감지는 바꾸지 않는다.
 function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const patterns = cleanInputMemo.cache || (cleanInputMemo.cache = (() => {
     const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -425,7 +430,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     ];
     const cardNames = "(?:KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)\\s+|[A-Za-z]{1,6}[가-힣]{0,4}|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크";
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
-    const tailFollow = "(?=\\s*$|(?:으로|로|에서|결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣]))";
+    const payVerb = "(?:결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣])";
+    const tailFollow = "(?=\\s*$|(?:으로|로|에서)(?=$|[^가-힣])|\\s*" + payVerb + ")";
     return {
       escape, commandWords, cardNames, withNames,
       fixed: fixedWords.map((item) => new RegExp(commandWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$)" : dayWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$|아침|점심|저녁|밤|새벽|오전|오후)" : escape(item), "g")),
@@ -435,6 +441,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       anywhere: /^(?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)카드|삼성페이|카카오페이|네이버페이|애플페이|페이코|제로페이)$/i,
       cardTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{1,6}카드" + tailFollow, "g"),
       accountTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{0,6}계좌(?!이체)" + tailFollow, "g"),
+      cardNoun: new RegExp("(^|[^가-힣A-Za-z0-9])([가-힣]{1,6})카드(?![가-힣]|\\s*" + payVerb + ")", "g"),
+      issuer: /^(?:신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크|신용|체크)$/,
     };
   })());
   const keep = (all, before) => (before || "") + " ";
@@ -453,8 +461,23 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       });
     }
   }
-  if (amountRaw) memo = memo.replace(new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g"), " ");
-  for (const pattern of patterns.fixed) memo = memo.replace(pattern, " ");
+  const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
+  const amountAt = tail && amountRaw ? memo.indexOf(amountRaw) : -1;
+  let tailMemo = memo;
+  if (amountAt >= 0) {
+    const cut = amountAt + amountRaw.length;
+    let head = memo.slice(0, cut);
+    if (paymentMethod === "카드") head = head.replace(patterns.cardNoun, (all, before, name) => (patterns.issuer.test(name) ? all : (before || "") + name + "카" + mark + "드"));
+    tailMemo = head + memo.slice(cut).replace(tail, keep);
+    memo = head + memo.slice(cut);
+  }
+  const amountPattern = amountRaw ? new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g") : null;
+  const cleanBase = (text) => {
+    let out = text;
+    if (amountPattern) out = out.replace(amountPattern, " ");
+    for (const pattern of patterns.fixed) out = out.replace(pattern, " ");
+    return out;
+  };
   const tidy = (text) => {
     let memo = text;
     if (paymentMethod) {
@@ -497,11 +520,10 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       .split(mark).join("");
     return memo;
   };
-  const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
-  const before = memo;
-  const whole = tail ? before.replace(tail, keep) : before;
+  const before = cleanBase(memo);
+  const whole = amountAt >= 0 ? cleanBase(tailMemo) : before;
   memo = tidy(whole);
-  if (!memo && tail && whole !== before) memo = tidy(before);
+  if (!memo && whole !== before) memo = tidy(before);
 
   if (!memo) memo = category || (type === "income" ? "기타수입" : "기타지출");
   return memo.slice(0, 160);

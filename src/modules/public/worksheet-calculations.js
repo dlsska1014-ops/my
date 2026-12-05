@@ -205,26 +205,29 @@ function worksheetComputeV229106(slug, input) {
       const confirmed = row.confirmed ? date(row.confirmed) : null;
       const until = row.until ? date(row.until) : null;
       if (row.cancel === "confirmed" && (confirmed === null || until === null || confirmed > start || until < confirmed)) fail("해지 완료일과 이용 종료일을 확인해 주세요. 기준일 뒤의 완료를 미리 반영할 수 없습니다.");
-      let charges = 0;
+      const days = [];
       if (next >= start && next < end) {
-        charges = 1;
+        days.push(next);
         if (row.cycle === "monthly") {
           const anchor = new Date(next * 86400000);
           const y = anchor.getUTCFullYear(), m = anchor.getUTCMonth(), d = anchor.getUTCDate();
           for (let k = 1; k < 3; k++) {
             const day = Date.UTC(y, m + k, Math.min(d, new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate())) / 86400000;
             if (day >= end) break;
-            charges += 1;
+            days.push(day);
           }
         }
       }
-      const planned = sum(Array.from({ length: charges }, () => amount));
+      // 해지 완료를 확인한 구독은 청구일마다 해지 완료일과 견준다: 그날까지의 청구(결제일 당일 해지 — 이미 청구됐을 수 있다)는 남기고 그 뒤 청구는 뺀다.
+      const kept = row.cancel === "confirmed" ? days.filter((day) => day <= confirmed) : days;
+      const planned = sum(days.map(() => amount));
+      const remaining = sum(kept.map(() => amount));
       const yearCost = row.cycle === "monthly" ? amount * 12 : amount;
       annualCost = sum([annualCost, yearCost]);
       if (row.cancel !== "confirmed") renewingAnnualCost = sum([renewingAnnualCost, yearCost]);
-      const cancelled = row.cancel === "confirmed" && confirmed < next;
-      before = sum([before, planned]); after = sum([after, cancelled ? 0 : planned]);
-      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, cancelled ? 0 : planned, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
+      const cancelled = row.cancel === "confirmed" && (confirmed < next || kept.length < days.length);
+      before = sum([before, planned]); after = sum([after, remaining]);
+      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, remaining, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
     });
     const names = rows.map((row) => row[0]);
     const twice = names.filter((name, index) => names.indexOf(name) !== index).filter((name, index, all) => all.indexOf(name) === index);

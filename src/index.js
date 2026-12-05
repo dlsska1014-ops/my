@@ -11619,26 +11619,29 @@ function worksheetComputeV229106(slug, input) {
       const confirmed = row.confirmed ? date(row.confirmed) : null;
       const until = row.until ? date(row.until) : null;
       if (row.cancel === "confirmed" && (confirmed === null || until === null || confirmed > start || until < confirmed)) fail("해지 완료일과 이용 종료일을 확인해 주세요. 기준일 뒤의 완료를 미리 반영할 수 없습니다.");
-      let charges = 0;
+      const days = [];
       if (next >= start && next < end) {
-        charges = 1;
+        days.push(next);
         if (row.cycle === "monthly") {
           const anchor = new Date(next * 86400000);
           const y = anchor.getUTCFullYear(), m = anchor.getUTCMonth(), d = anchor.getUTCDate();
           for (let k = 1; k < 3; k++) {
             const day = Date.UTC(y, m + k, Math.min(d, new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate())) / 86400000;
             if (day >= end) break;
-            charges += 1;
+            days.push(day);
           }
         }
       }
-      const planned = sum(Array.from({ length: charges }, () => amount));
+      // 해지 완료를 확인한 구독은 청구일마다 해지 완료일과 견준다: 그날까지의 청구(결제일 당일 해지 — 이미 청구됐을 수 있다)는 남기고 그 뒤 청구는 뺀다.
+      const kept = row.cancel === "confirmed" ? days.filter((day) => day <= confirmed) : days;
+      const planned = sum(days.map(() => amount));
+      const remaining = sum(kept.map(() => amount));
       const yearCost = row.cycle === "monthly" ? amount * 12 : amount;
       annualCost = sum([annualCost, yearCost]);
       if (row.cancel !== "confirmed") renewingAnnualCost = sum([renewingAnnualCost, yearCost]);
-      const cancelled = row.cancel === "confirmed" && confirmed < next;
-      before = sum([before, planned]); after = sum([after, cancelled ? 0 : planned]);
-      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, cancelled ? 0 : planned, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
+      const cancelled = row.cancel === "confirmed" && (confirmed < next || kept.length < days.length);
+      before = sum([before, planned]); after = sum([after, remaining]);
+      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, remaining, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
     });
     const names = rows.map((row) => row[0]);
     const twice = names.filter((name, index) => names.indexOf(name) !== index).filter((name, index, all) => all.indexOf(name) === index);
@@ -13847,7 +13850,12 @@ function inferInputCategory(raw, type, rules) {
 // 카드(‘스벅 5300 스벅카드’ → ‘스벅 스벅’ — 예전에는 ‘카드’ 두 글자만 지웠다)가 메모에 남았다. 감지가 결제수단으로 읽은 그 낱말을 메모에서도 통째로 지운다.
 // 지우는 자리는 문장 끝이나 결제 말(로·으로·에서·결제·송금 …) 바로 앞뿐이다 — 물건 이름(‘그래픽카드 50만원 쿠팡’·‘계좌 개설 수수료’)은 예전 그대로 둔다.
 // 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장만 이렇게 지운다 — ‘국민카드’ 처럼 이름까지 읽은 문장은 예전 길(‘KB 국민카드’ 를 함께 지움)을 그대로 쓴다.
-// 통째로 지워 메모가 비면(‘교통카드 5000’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
+// 통째로 지워 메모가 비면(‘5000 교통카드’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
+// V22.9.160 (Codex 1차 C4·C5): 통째로 지우는 자리를 금액을 지운 뒤의 문장에서 정해, 금액 앞의 물건 이름이 문장 끝처럼 보여 지워졌다(‘컴퓨터 그래픽카드
+// 50000원’ → ‘컴퓨터’ — 운영은 ‘컴퓨터 그래픽’). 이제 자리는 금액을 지우기 전 문장(원문)에서 정한다: 통째로 지우는 것은 첫 금액 뒤에 오는 결제 낱말뿐이다.
+// 금액 앞의 이름 붙은 카드(‘그래픽카드’·‘선물카드’·‘내일배움카드’)는 뒤에 결제 말(로·결제·송금 …)이 붙지 않으면 물건·카드 이름 그대로 둔다(예전에는
+// ‘카드’ 두 글자만 지워 ‘그래픽’·‘선물’ 이 남았다). 카드사 이름이 붙은 카드(‘씨티카드’)와 이름 없는 ‘카드’ 는 예전 그대로 지운다. 결제 말은 띄어 써도
+// 본다(‘피자 17000 계좌 송금’ → ‘피자’, ‘… 계좌 이체’). ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 뒤에 오면 그대로다. 결제수단 감지는 바꾸지 않는다.
 function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const patterns = cleanInputMemo.cache || (cleanInputMemo.cache = (() => {
     const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -13861,7 +13869,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     ];
     const cardNames = "(?:KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)\\s+|[A-Za-z]{1,6}[가-힣]{0,4}|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크";
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
-    const tailFollow = "(?=\\s*$|(?:으로|로|에서|결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣]))";
+    const payVerb = "(?:결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣])";
+    const tailFollow = "(?=\\s*$|(?:으로|로|에서)(?=$|[^가-힣])|\\s*" + payVerb + ")";
     return {
       escape, commandWords, cardNames, withNames,
       fixed: fixedWords.map((item) => new RegExp(commandWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$)" : dayWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$|아침|점심|저녁|밤|새벽|오전|오후)" : escape(item), "g")),
@@ -13871,6 +13880,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       anywhere: /^(?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)카드|삼성페이|카카오페이|네이버페이|애플페이|페이코|제로페이)$/i,
       cardTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{1,6}카드" + tailFollow, "g"),
       accountTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{0,6}계좌(?!이체)" + tailFollow, "g"),
+      cardNoun: new RegExp("(^|[^가-힣A-Za-z0-9])([가-힣]{1,6})카드(?![가-힣]|\\s*" + payVerb + ")", "g"),
+      issuer: /^(?:신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크|신용|체크)$/,
     };
   })());
   const keep = (all, before) => (before || "") + " ";
@@ -13889,8 +13900,23 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       });
     }
   }
-  if (amountRaw) memo = memo.replace(new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g"), " ");
-  for (const pattern of patterns.fixed) memo = memo.replace(pattern, " ");
+  const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
+  const amountAt = tail && amountRaw ? memo.indexOf(amountRaw) : -1;
+  let tailMemo = memo;
+  if (amountAt >= 0) {
+    const cut = amountAt + amountRaw.length;
+    let head = memo.slice(0, cut);
+    if (paymentMethod === "카드") head = head.replace(patterns.cardNoun, (all, before, name) => (patterns.issuer.test(name) ? all : (before || "") + name + "카" + mark + "드"));
+    tailMemo = head + memo.slice(cut).replace(tail, keep);
+    memo = head + memo.slice(cut);
+  }
+  const amountPattern = amountRaw ? new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g") : null;
+  const cleanBase = (text) => {
+    let out = text;
+    if (amountPattern) out = out.replace(amountPattern, " ");
+    for (const pattern of patterns.fixed) out = out.replace(pattern, " ");
+    return out;
+  };
   const tidy = (text) => {
     let memo = text;
     if (paymentMethod) {
@@ -13933,11 +13959,10 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       .split(mark).join("");
     return memo;
   };
-  const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
-  const before = memo;
-  const whole = tail ? before.replace(tail, keep) : before;
+  const before = cleanBase(memo);
+  const whole = amountAt >= 0 ? cleanBase(tailMemo) : before;
   memo = tidy(whole);
-  if (!memo && tail && whole !== before) memo = tidy(before);
+  if (!memo && whole !== before) memo = tidy(before);
 
   if (!memo) memo = category || (type === "income" ? "기타수입" : "기타지출");
   return memo.slice(0, 160);
@@ -27402,6 +27427,13 @@ function accountbookQuickInputClientMain() {
   function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
   function quickTriggers() { return Array.prototype.slice.call(document.querySelectorAll(TRIGGERS)); }
   function sessionStore() { try { return window.sessionStorage; } catch (_error) { return null; } }
+  // V22.9.160 (Codex 1차 C12): 돌아갈 주소는 쓰기 직전에 URL 로 풀어 같은 출처인지 본다(역슬래시 ‘/\…’ 처럼 첫 두 글자 검사를 지나도 브라우저가 바깥 주소로 읽는 꼴을 막는다).
+  // 적은 시각은 지금보다 앞서고(0 이상) 10분 안일 때만 쓴다(미래 시각을 받지 않는다).
+  function sameOriginPath(value) {
+    if (typeof value !== "string" || value.charAt(0) !== "/") return "";
+    try { var url = new URL(value, location.origin); return url.origin === location.origin ? url.pathname + url.search : ""; } catch (_error) { return ""; }
+  }
+  function fresh(at) { var age = Date.now() - Number(at); return age >= 0 && age < 600000; }
   function rememberOpener(trigger) {
     var store = sessionStore();
     if (!store) return "";
@@ -27413,15 +27445,18 @@ function accountbookQuickInputClientMain() {
     var store = sessionStore(), saved = null;
     if (!store || !nonce) return null;
     try { saved = JSON.parse(store.getItem(FROM_KEY) || "null"); store.removeItem(FROM_KEY); } catch (_error) { return null; }
-    if (!saved || saved.nonce !== nonce || typeof saved.from !== "string" || saved.from.charAt(0) !== "/" || saved.from.charAt(1) === "/") return null;
-    if (!(Date.now() - Number(saved.at || 0) < 600000)) return null;
-    return { from: saved.from, idx: Number(saved.idx), hist: 0 };
+    if (!saved || saved.nonce !== nonce) return null;
+    var from = sameOriginPath(saved.from);
+    if (!from || !fresh(saved.at)) return null;
+    return { from: from, idx: Number(saved.idx), hist: 0 };
   }
   function returnToOpener(back) {
+    var from = sameOriginPath(back.from);
+    if (!from) return;
     var store = sessionStore();
-    if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: back.from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
+    if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
     if (window.history && typeof window.history.back === "function" && back.hist > 1 && window.history.length === back.hist) window.history.back();
-    else location.replace(back.from);
+    else location.replace(from);
   }
   function restoreOpenerFocus() {
     var store = sessionStore(), saved = null;
@@ -27429,7 +27464,7 @@ function accountbookQuickInputClientMain() {
     try { saved = JSON.parse(store.getItem(RETURN_KEY) || "null"); } catch (_error) { return; }
     if (!saved || saved.from !== location.pathname + location.search) return;
     try { store.removeItem(RETURN_KEY); } catch (_error) {}
-    if (!(Date.now() - Number(saved.at || 0) < 600000)) return;
+    if (!fresh(saved.at)) return;
     var tries = 0;
     (function attempt() {
       var all = quickTriggers();
@@ -27778,6 +27813,17 @@ function accountbookActivityRailClientMain() {
     });
   }
   function fmt(value) { return Number(value || 0).toLocaleString("ko-KR"); }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
+  if (typeof MutationObserver === "function") new MutationObserver(function () {
+    if (!rail) return;
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(rail.querySelectorAll("a.abActivityItem[data-ab-title-safe]"), function (item) {
+      var title = hidden ? item.getAttribute("data-ab-title-safe") : item.getAttribute("data-ab-title-full");
+      var b = item.querySelector("span > b");
+      if (b) b.textContent = title;
+      item.setAttribute("aria-label", title + (item.getAttribute("data-ab-label-rest") || ""));
+    });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function context() {
     var params = new URLSearchParams(location.search);
     // V22.9.37 감사 H1: 활동 레일도 서버가 실제로 그린 가계부(내비 범위 표식)를 먼저 쓴다.
@@ -27926,7 +27972,12 @@ function accountbookActivityRailClientMain() {
         var category = row.category || (income ? "수입" : "미분류");
         var meta = [row.payment_method || "", row.member || ""].filter(Boolean).join(" · ");
         var spokenAmount = (income ? "수입 " : "지출 ") + fmt(row.amount) + "원";
-        return '<a class="abActivityItem ' + (income ? "isIncome" : "isExpense") + '" href="' + href + '" aria-label="' + esc((row.memo || category || "기록") + ", " + category + ", " + spokenAmount) + '"><i class="abActivityTypeIcon kind-' + kind + '" aria-hidden="true">' + iconSvg(kind) + '</i><span><b>' + esc(row.memo || category || "기록") + '</b><small><em>' + esc(category) + '</em>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</small></span><strong><b>' + (income ? "+" : "−") + fmt(row.amount) + '</b><small>원</small></strong></a>';
+        // V22.9.160 (Codex 1차 C15): 금액 낱말이 든 제목은 서버가 준 대체 제목(privacy_title)을 함께 실어 금액 가리기를 켜면 화면 제목·읽기 이름 모두 그쪽을 쓴다.
+        var full = row.memo || category || "기록";
+        var safe = row.privacy_title ? String(row.privacy_title) : "";
+        var shown = safe && amountsHidden() ? safe : full;
+        var rest = ", " + category + ", " + spokenAmount;
+        return '<a class="abActivityItem ' + (income ? "isIncome" : "isExpense") + '" href="' + href + '" aria-label="' + esc(shown + rest) + '"' + (safe ? ' data-ab-title-full="' + esc(full) + '" data-ab-title-safe="' + esc(safe) + '" data-ab-label-rest="' + esc(rest) + '"' : "") + '><i class="abActivityTypeIcon kind-' + kind + '" aria-hidden="true">' + iconSvg(kind) + '</i><span><b>' + esc(shown) + '</b><small><em>' + esc(category) + '</em>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</small></span><strong><b>' + (income ? "+" : "−") + fmt(row.amount) + '</b><small>원</small></strong></a>';
       }).join("");
       return '<section class="abActivityGroup"><header><b>' + esc(dateLabel(date)) + '</b><span><em>' + fmt(dayRows.length) + '건</em>' + (dayTotal ? '<b>−' + fmt(dayTotal) + '원</b>' : '') + '</span></header>' + items + '</section>';
     }).join("") + (payload.has_more && filter === "all" ? '<p class="abActivityLimitNote">최근 80건을 표시합니다. 전체 기록은 전체 보기에서 확인하세요.</p>' : "");
@@ -28062,6 +28113,13 @@ function accountbookDayDetailClientMain() {
   var activeRequest = null;
   var activeDate = "";
   var activeHouseholdId = "";
+  // V22.9.160 (Codex 1차 C10): 날짜 상세도 겹친 창 순서(window.__abLayers — 빠른 입력·검색·알림과 같은 목록)에 들어간다. Esc·Tab 은 맨 위 창일 때만 받는다.
+  var LAYER = "day";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: function () { return !!overlay && !overlay.hasAttribute("hidden"); } }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
@@ -28203,7 +28261,10 @@ function accountbookDayDetailClientMain() {
       var category = item.category || (income ? "수입" : "미분류");
       var memo = item.memo || "내용 없음";
       var meta = [item.payment_method, item.member].filter(Boolean).map(esc).join(" · ");
-      return '<article class="abDayDetailItem ' + (income ? "isIncome" : "isExpense") + '"><span class="abDayDetailType">' + (income ? "수입" : "지출") + '</span><div class="abDayDetailCopy"><b>' + esc(memo) + '</b><span>' + esc(category) + (meta ? " · " + meta : "") + '</span></div><strong>' + (income ? "+" : "−") + fmt(item.amount) + '원</strong>' + renderItemActions(item, data) + '</article>';
+      // V22.9.160 (Codex 1차 C15): 금액 낱말이 든 제목은 서버가 준 대체 제목(privacy_title)을 함께 실어 금액 가리기를 켜면 그쪽을 보인다.
+      var safe = item.privacy_title ? String(item.privacy_title) : "";
+      var titleAttrs = safe ? ' data-ab-title-full="' + esc(memo) + '" data-ab-title-safe="' + esc(safe) + '"' : "";
+      return '<article class="abDayDetailItem ' + (income ? "isIncome" : "isExpense") + '"><span class="abDayDetailType">' + (income ? "수입" : "지출") + '</span><div class="abDayDetailCopy"><b' + titleAttrs + '>' + esc(safe && amountsHidden() ? safe : memo) + '</b><span>' + esc(category) + (meta ? " · " + meta : "") + '</span></div><strong>' + (income ? "+" : "−") + fmt(item.amount) + '원</strong>' + renderItemActions(item, data) + '</article>';
     }).join("") + (data && data.has_more ? '<div class="abDayDetailMore">거래가 많아 최근 ' + Number(data.displayed_count || 0) + '건만 표시했습니다. 전체 기록에서 나머지를 확인하세요.</div>' : "") + suggestLists(data);
   }
   function load(date, householdId, href) {
@@ -28227,6 +28288,7 @@ function accountbookDayDetailClientMain() {
     node.removeAttribute("hidden");
     node.setAttribute("aria-hidden", "false");
     document.body.classList.add("abDayDetailOpen");
+    pushLayer();
     load(date, trigger.getAttribute("data-ab-household-id") || "", trigger.getAttribute("href") || "#");
     var closeButton = node.querySelector(".abDayDetailClose");
     if (closeButton && closeButton.focus) { try { closeButton.focus(); } catch (_error) {} }
@@ -28237,8 +28299,14 @@ function accountbookDayDetailClientMain() {
     overlay.setAttribute("hidden", "");
     overlay.setAttribute("aria-hidden", "true");
     document.body.classList.remove("abDayDetailOpen");
+    dropLayer();
     if (lastTrigger && lastTrigger.focus) { try { lastTrigger.focus(); } catch (_error) {} }
   }
+  if (typeof MutationObserver === "function") new MutationObserver(function () {
+    if (!overlay) return;
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(overlay.querySelectorAll("b[data-ab-title-safe]"), function (b) { b.textContent = hidden ? b.getAttribute("data-ab-title-safe") : b.getAttribute("data-ab-title-full"); });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   document.addEventListener("click", function (event) {
     var trigger = event.target && event.target.closest && event.target.closest("a.abNavCalDay[data-ab-day],a.calDay.hasRec[data-ab-day]");
     if (!trigger || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -28246,8 +28314,8 @@ function accountbookDayDetailClientMain() {
     open(trigger);
   });
   document.addEventListener("keydown", function (event) {
-    if (!overlay || overlay.hasAttribute("hidden")) return;
-    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (!overlay || overlay.hasAttribute("hidden") || !isTop()) return;
+    if (event.key === "Escape") { if (event.defaultPrevented) return; event.preventDefault(); close(); return; }
     if (event.key !== "Tab" || !panel) return;
     var focusable = Array.prototype.slice.call(panel.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function (el) { return !el.hasAttribute("hidden"); });
     if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
@@ -28377,8 +28445,9 @@ function accountbookChallengeClientMain() {
 // V22.8.34: V5 오버레이 3종(검색·알림·행즐겨찾기)을 1개 immutable 에셋으로 번들링하고
 // 오버레이 마크업도 여기서 생성 → 페이지 HTML(홈 35KB 예산)에서 스크립트·마크업 제거.
 // V22.9.160 W6: 기록 제목에 금액 낱말이 있으면 서버가 제목을 두 벌(원래 제목 .abTitleFull·가렸을 때의 분류명 .abTitleSafe) 그린다. 아래 rowTitle 은
-// 상세 시트 제목(visible = true)에는 지금 화면에 보이는 쪽을, 행의 읽기 이름(false)에는 원래 제목을 준다 — 금액 가리기는 ‘화면에서만 가립니다. 보조기기는
-// 금액을 읽을 수 있습니다.’ 이고, 홈의 읽기 이름은 홈 스크립트가 따로 가린다. 두 벌을 이어 붙여 읽던 것(‘버스 7300교통’)을 막는다.
+// visible = true 면 지금 화면에 보이는 쪽을, false 면 원래 제목을 준다. 두 벌을 이어 붙여 읽던 것(‘버스 7300교통’)을 막는다.
+// V22.9.160 (Codex 1차 C14·C15): 행의 읽기 이름(labelRow)도 지금 가리기 상태에 맞는 제목을 쓰고(가리기를 바꾸면 다시 단다), 날짜 줄은 .v8-tx-meta 로 고른다
+// (예전 ‘span:not(.v8-spender)’ 은 두 벌 제목의 첫 span 을 날짜 줄로 읽어 제목이 두 번 읽혔다). 열린 상세 시트의 제목도 가리기를 바꾸면 따라 바꾼다.
 function accountbookDetailExperienceClientMain() {
   function rowTitle(b, visible) {
     if (!b) return "";
@@ -28393,8 +28462,27 @@ function accountbookDetailExperienceClientMain() {
     });
     return out;
   }
+  // 행의 읽기 이름: 제목·날짜 줄·지출자·금액을 쉼표로 나눠 읽고 끝에 ‘수정·삭제 상세 보기’ 를 한 번만 붙인다(V22.9.84 T-03). 고칠 수 없는 행은 ‘상세 보기’(V22.9.93 Q-10).
+  function labelRow(main) {
+    var parts = [];
+    var title = main.querySelector("b");
+    var meta = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");
+    var spender = main.querySelector("span.v8-spender");
+    var amount = main.querySelector("strong");
+    [title ? rowTitle(title, true) : "", meta ? meta.textContent : "", spender ? spender.textContent : "", amount ? amount.textContent : ""].forEach(function(text) {
+      text = String(text || "").trim().replace(/\s+/g, " ");
+      if (text) parts.push(text);
+    });
+    var action = main.tagName === "SUMMARY" ? "수정·삭제 상세 보기" : "상세 보기";
+    main.setAttribute("aria-label", parts.length ? parts.join(", ") + ", " + action : main.textContent.trim().replace(/\s+/g, " ") + " 상세 보기");
+  }
   "use strict";
   var dialog = null, owner = null, slot = null, opener = null;
+  if (typeof MutationObserver === "function") new MutationObserver(function() {
+    document.querySelectorAll(".v8-tx .v8-tx-main[aria-label]").forEach(function(main) { if (main.querySelector(".abTitleSafe")) labelRow(main); });
+    var heading = dialog && dialog.open && opener ? dialog.querySelector("[data-ab-tx-overview] h3") : null;
+    if (heading) heading.textContent = rowTitle(opener.querySelector("b"), true) || "거래 기록";
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function dismissHelp() {
     if (typeof HTMLElement.prototype.hidePopover !== "function") return;
     document.querySelectorAll(".abHelpPopover:popover-open").forEach(function(help) { help.hidePopover(); });
@@ -28504,17 +28592,7 @@ function accountbookDetailExperienceClientMain() {
     if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function") return;
     main.tabIndex = 0;
     main.setAttribute("role", "button");
-    // V22.9.84 T-03: 행 글자를 그대로 이으면 "가족 카페2026-07-09 · 카페/간식 · 카카오페이지출자 Bin-28,600원수정·삭제"처럼
-    // 붙어 읽혔다. 제목·날짜 줄·지출자·금액을 쉼표로 나눠 읽고 끝에 "수정·삭제 상세 보기"를 한 번만 붙인다.
-    var parts = [];
-    ["b", "span:not(.v8-spender)", "span.v8-spender", "strong"].forEach(function(selector) {
-      var node = main.querySelector(selector);
-      var text = node ? (selector === "b" ? rowTitle(node, false) : node.textContent).trim().replace(/\s+/g, " ") : "";
-      if (text) parts.push(text);
-    });
-    // V22.9.93 Q-10: 고칠 수 없는 행(남의 기록 등)은 summary 가 아니고 조회 상세만 열린다. ‘수정·삭제’ 라고 읽어 주지 않는다.
-    var action = main.tagName === "SUMMARY" ? "수정·삭제 상세 보기" : "상세 보기";
-    main.setAttribute("aria-label", parts.length ? parts.join(", ") + ", " + action : main.textContent.trim().replace(/\s+/g, " ") + " 상세 보기");
+    labelRow(main);
     main.addEventListener("keydown", function(event) { if (event.key === "Enter" || event.key === " ") { if (showRow(main)) event.preventDefault(); } });
   });
 
@@ -28577,6 +28655,7 @@ function accountbookDetailExperienceClientMain() {
 // 지시서는 칩을 CSS 속성 선택자로 그리라 했지만, 속성 부분 일치로는 ‘분류 이름 먼저’ 순서와 제외 낱말(예약·계약 …)을 그대로 옮길 수 없어
 // 행과 같은 함수를 쓴다(quickChipIconCss 주석의 ‘감기약 예약’ 참고). JS 가 없으면 지금처럼 동그라미 없이 보인다.
 // V22.9.160 W6: 제목이 두 벌이면(금액 낱말이 든 제목) 원래 제목(.abTitleFull)으로 분류 동그라미를 맞춘다.
+// V22.9.160 (Codex 1차 C14): 분류는 날짜 줄(.v8-tx-meta)에서 읽는다 — ‘span:not(.v8-spender)’ 은 두 벌 제목의 첫 span 을 날짜 줄로 읽었다.
 function accountbookCategoryCircleClientMain() {
   "use strict";
   var keyOf = window.abCategoryKey;
@@ -28591,7 +28670,7 @@ function accountbookCategoryCircleClientMain() {
   }
   document.querySelectorAll("article.v8-tx .v8-tx-main").forEach(function(main) {
     if (main.querySelector(".abCat")) return;
-    var line = main.querySelector("span:not(.v8-spender)");
+    var line = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");
     var title = main.querySelector("b");
     var fullTitle = title && title.querySelector ? title.querySelector(".abTitleFull") : null;
     var category = line ? line.textContent.split(" · ")[1] || "" : "";
@@ -46613,17 +46692,25 @@ function homeV2RowTitleV229150(row = {}) {
 // 금액 낱말이 있거나 그 기록의 금액이 숫자 그대로(‘-7300’ 처럼 해석이 읽지 않는 꼴) 들어 있으면 가렸을 때 보일 제목 — 분류명(없으면 ‘수입’·‘지출’) — 을
 // 돌려주고, 아니면 빈 글이다. ‘7300번 버스’(금액 1,500)는 금액 낱말이 아니라 그대로 보인다(뒤가 ‘번·호·층’ 인 숫자는 금액 그대로여도 세지 않는다).
 // 저장한 메모는 바꾸지 않는다. 홈·거래내역 행(home-sections.js)과 거래 검색·즐겨찾기 API(api/user-api.js)가 이 한 함수를 쓴다.
+// V22.9.160 (Codex 1차 C13): 숫자 바로 뒤에 오면 금액이 아니라 수량·규격으로 보는 단위 — 이 가리기 판정에만 쓴다(기록 해석의 금액 읽기는 넓히지 않는다).
+// ‘생수 500ml’(500원)·‘이벤트 1500명’(1,500원)은 제목 그대로, ‘버스 7300’(7,300원)은 가린다. 단위 뒤에 한글·영문이 이어지면(‘7300일산’) 단위로 보지 않는다.
+const TITLE_PRIVACY_UNIT_V229160 = "(?:번|호|층|ml|㎖|l|ℓ|mg|g|kg|㎏|개월|개|명|장|매|병|캔|인분|회|분|시간|일|주|년|%|cm|mm|km|㎞|m|gb|mb)(?![가-힣A-Za-z])";
 function transactionTitlePrivacyV229160(title = "", row = {}) {
   const text = String(title || "").trim();
-  if (!text || !/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(text)) return "";
+  if (!text) return "";
+  // 정규화한 제목으로 판정한다(‘커피 처넌’ → ‘커피 천원’ — 정규화 전 글자만 보면 숫자도 수 낱말도 없어 그냥 보였다).
+  let normalized = text;
+  try { normalized = normalizeInputText(text); } catch (_error) { normalized = text; }
+  if (!/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(`${normalized} ${text}`)) return "";
+  const unitAfter = new RegExp(`^\\s*${TITLE_PRIVACY_UNIT_V229160}`, "i");
   let amountWord = false;
-  try { amountWord = moneyTokenSpans(normalizeInputText(text)).length > 0; } catch (_error) { amountWord = false; }
+  try { amountWord = moneyTokenSpans(normalized).some((span) => !(/^[\d,]+$/.test(String(span.raw || "")) && unitAfter.test(normalized.slice(span.end)))); } catch (_error) { amountWord = false; }
   if (!amountWord) {
     const amount = Math.abs(Math.round(Number(row?.amount || 0)));
     const digits = text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     if (Number.isSafeInteger(amount) && amount >= 100) {
       const shape = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",?");
-      amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*(?:번|호|층))`).test(digits);
+      amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*${TITLE_PRIVACY_UNIT_V229160})`, "i").test(digits);
     }
   }
   if (!amountWord) return "";
@@ -52461,6 +52548,11 @@ function accountbookStage4NavJsAsset() {
 // - W2 검색·즐겨찾기 링크로 온 기록 찾기(tryFocusFromUrl): 기록 번호(abid)가 있으면 그 번호의 행만 찾는다 — 예전에는 번호로 못 찾으면 메모·금액 부분
 //   일치로 다른 행을 강조했다(지운 기록의 링크가 같은 메모의 다른 기록을 가리켰다). 끝내 없으면 ‘지워졌거나 볼 수 없는 기록이에요.’ 라고 알린다. 번호가
 //   없는 옛 즐겨찾기 링크만 제목·금액·날짜가 모두 같은 행을 찾고, 그런 행이 꼭 하나일 때만 강조한다(여럿이면 알린다).
+// - V22.9.160 Codex 1차: C3 서버가 한 기록으로 맞추지 못한 옛 항목(후보 0·여럿·읽기 실패·잘렸을 수 있는 표식)의 링크에는 찾기 값을 싣지 않는다. 번호 없는
+//   링크는 날짜·정수 금액·구분(abft)·제목이 모두 있을 때만, 구분과 금액 부호(화면 행의 +·− 규칙)까지 같은 행을 찾는다 — 빠진 칸이 있으면 강조하지 않고 알린다.
+//   C6 목록 읽기와 별 저장이 같은 순번(favSeq)을 쓰고, 저장이 진행 중일 때 온 목록은 버리며, 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다.
+//   C7 성공 본문도 분명한 거절(ok:false, 결과 모름 아님)도 확인하지 못하면 결과 모름 — 다시 읽는다. C8 읽는 중이거나 읽지 못했으면 검색 결과에도 알리고
+//   (읽지 못했으면 [다시 시도]) 별은 읽기를 확인할 때까지 막는다(aria-disabled).
 function accountbookSearchClientMain() {
   var overlay = document.getElementById("abV5Search");
   if (!overlay) return;
@@ -52472,7 +52564,9 @@ function accountbookSearchClientMain() {
   var favList = [];
   var favState = "idle";
   var favSeq = 0;
+  var favPending = 0;
   var favNotice = "";
+  var WAIT_NOTICE = "즐겨찾기를 확인한 뒤에 바꿀 수 있어요.";
   var returnFocus = null;
   var panel = overlay.querySelector(".abV5SearchPanel");
   var LAYER = "search";
@@ -52548,14 +52642,18 @@ function accountbookSearchClientMain() {
     returnFocus = null;
   }
   function legacyNote(entry) {
-    if (!entry || !entry.legacy) return "";
+    if (!entry || !entry.legacy || entry.record_id) return "";
+    if (entry.candidates === null || entry.candidates === undefined) return "지금은 이 기록을 확인하지 못했어요. 잠시 후 다시 열어 주세요.";
     if (entry.candidates > 1) return "같은 날·금액·메모 기록이 여럿이라 어느 기록인지 알 수 없어요. 별을 끄고 그 기록에서 다시 눌러 주세요.";
     if (entry.candidates === 0) return "이 기록을 찾지 못했어요. 지워졌거나 바뀐 기록일 수 있어요.";
+    if (entry.cut) return "예전 즐겨찾기라 어느 기록인지 확인할 수 없어요. 별을 끄고 그 기록에서 다시 눌러 주세요.";
     return "";
   }
   function buildRow(r, entry) {
     var rid = entry ? String(entry.record_id || "") : String(r.id || "");
     var fav = entry || (rid ? favByRecord[rid] : null) || null;
+    // V22.9.160 (Codex 1차 C3): 서버가 한 기록으로 맞추지 못한 옛 항목(후보 0·여럿·읽기 실패·잘린 표식)은 찾기 값 없이 그날로만 보낸다.
+    var findable = !(entry && entry.legacy && !rid);
     var row = document.createElement("div");
     row.className = "abV5SearchRow";
     row.setAttribute("role", "listitem");
@@ -52564,8 +52662,7 @@ function accountbookSearchClientMain() {
     a.href = "/app?month=" + encodeURIComponent(r.month || "")
       + (currentHousehold() ? "&household_id=" + encodeURIComponent(currentHousehold()) : "")
       + (r.transaction_date ? "&date=" + encodeURIComponent(r.transaction_date) : "")
-      + "&abfm=" + encodeURIComponent(r.memo || r.category || "")
-      + "&abfa=" + encodeURIComponent(String(r.amount || ""))
+      + (findable ? "&abfm=" + encodeURIComponent(r.memo || r.category || "") + "&abfa=" + encodeURIComponent(String(r.amount || "")) + "&abft=" + (r.type === "income" ? "income" : "expense") : "")
       // V22.9.79 V44 F-7: 기록 번호를 함께 보내 같은 메모·금액이 여럿이어도 그 기록으로 간다. 그날 기록이 열 건을 넘어도 잘리지 않게 전체로 연다.
       + (rid ? "&abid=" + encodeURIComponent(rid) : "")
       + "&feed=all"
@@ -52603,6 +52700,7 @@ function accountbookSearchClientMain() {
     star.className = "abV5SearchFav" + (fav ? " isFav" : "");
     star.setAttribute("aria-label", "즐겨찾기");
     star.setAttribute("aria-pressed", fav ? "true" : "false");
+    if (favState !== "ok") star.setAttribute("aria-disabled", "true");
     if (rid) star.setAttribute("data-ab-rid", rid);
     if (entry) star.setAttribute("data-ab-fav-entry", String(entry.id || ""));
     star.textContent = "★";
@@ -52624,7 +52722,26 @@ function accountbookSearchClientMain() {
     if (data && data.has_more) resultsBox.appendChild(statusLine("더 많은 결과가 있어 처음 50건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요."));
     if (ambiguousLegacyIn(list)) resultsBox.appendChild(statusLine("예전에 즐겨찾기한 기록 중 같은 날·금액·메모 기록이 여럿인 것은 별을 켜지 않았어요. 즐겨찾기 목록에서 확인해 주세요."));
     list.forEach(function (r) { resultsBox.appendChild(buildRow(r, null)); });
+    showProblem();
     showNotice();
+  }
+  // V22.9.160 (Codex 1차 C8): 즐겨찾기를 읽지 못했으면 검색 결과에도 그 사실과 [다시 시도]를 보인다(별은 읽기 전까지 막힌다).
+  function showProblem() {
+    var old = resultsBox.querySelector(".abV5SearchFavProblem");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!lastQ || (favState !== "error" && favState !== "auth")) return;
+    var box = document.createElement("div");
+    box.className = "abV5SearchFavProblem";
+    box.appendChild(statusLine(favState === "auth" ? "로그인이 필요해 즐겨찾기 별을 바꿀 수 없어요." : "즐겨찾기를 불러오지 못해 별 표시가 맞지 않을 수 있어요."));
+    if (favState === "error") {
+      var retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "abV5SearchRetry";
+      retry.textContent = "다시 시도";
+      retry.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); loadFavorites(); if (input) input.focus(); });
+      box.appendChild(retry);
+    }
+    resultsBox.insertBefore(box, resultsBox.firstChild);
   }
   function renderFavorites() {
     resultsBox.textContent = "";
@@ -52655,6 +52772,7 @@ function accountbookSearchClientMain() {
   }
   function syncStars() {
     Array.prototype.forEach.call(resultsBox.querySelectorAll(".abV5SearchFav"), function (star) {
+      if (favState === "ok") star.removeAttribute("aria-disabled"); else star.setAttribute("aria-disabled", "true");
       if (star.hasAttribute("data-ab-fav-entry")) return;
       var rid = star.getAttribute("data-ab-rid") || "";
       var on = !!(rid && favByRecord[rid]);
@@ -52665,25 +52783,28 @@ function accountbookSearchClientMain() {
   function refreshView() {
     if (!isOpen()) return;
     if (!lastQ) { renderFavorites(); if (panel && document.activeElement && !panel.contains(document.activeElement) && input) input.focus(); }
-    else { syncStars(); showNotice(); }
+    else { syncStars(); showProblem(); showNotice(); }
   }
-  function loadFavorites() {
+  // V22.9.160 (Codex 1차 C6): 목록 읽기(GET)와 별 저장(POST)이 같은 순번(favSeq)을 쓴다. 순번이 지난 응답과 저장이 진행 중일 때 온 목록은 버리고,
+  // 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다(quiet = 지금 목록을 그대로 둔 채 다시 읽기).
+  function loadFavorites(quiet) {
     var seq = ++favSeq;
-    favState = "loading";
-    if (isOpen() && !lastQ) renderFavorites();
+    if (!quiet) { favState = "loading"; refreshView(); }
     var url = "/u/api/favorites";
     var hh = currentHousehold();
     if (hh) url += "?household=" + encodeURIComponent(hh);
     return fetch(url, { headers: { accept: "application/json" }, credentials: "same-origin" })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
       .then(function (json) {
-        if (seq !== favSeq) return;
-        applyFavorites((json && json.favorites) || []);
+        if (seq !== favSeq || favPending) return;
+        if (!json || json.ok === false || !Array.isArray(json.favorites)) return Promise.reject(0);
+        applyFavorites(json.favorites);
         favState = "ok";
+        if (favNotice === WAIT_NOTICE) favNotice = "";
         refreshView();
       })
       .catch(function (err) {
-        if (seq !== favSeq) return;
+        if (seq !== favSeq || favPending) return;
         favState = err === 401 ? "auth" : "error";
         refreshView();
       });
@@ -52694,6 +52815,11 @@ function accountbookSearchClientMain() {
   }
   function toggleFav(r, entry, btn) {
     if (!btn || btn.getAttribute("aria-busy") === "true") return;
+    if (favState !== "ok") {
+      favNotice = favState === "auth" ? "로그인이 필요해요." : WAIT_NOTICE;
+      showNotice();
+      return;
+    }
     var rid = entry ? String(entry.record_id || "") : String(r.id || "");
     var current = entry || (rid ? favByRecord[rid] : null) || null;
     var body;
@@ -52703,6 +52829,8 @@ function accountbookSearchClientMain() {
       body = { household: currentHousehold(), id: rid, record_id: rid, tx: { id: rid, record_id: rid, type: r.type, amount: r.amount, memo: r.memo, category: r.category, payment_method: r.payment_method, transaction_date: r.transaction_date, month: r.month } };
     }
     var on = !current;
+    var seq = ++favSeq;
+    favPending += 1;
     favNotice = "";
     showNotice();
     setStar(btn, on);
@@ -52710,27 +52838,33 @@ function accountbookSearchClientMain() {
     fetch("/u/api/favorites", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, credentials: "same-origin", body: JSON.stringify(body) })
       .then(function (res) {
         return res.json().catch(function () { return null; }).then(function (json) {
-          if (res.ok && json && json.ok !== false) return json;
+          if (res.ok && json && json.ok === true && Array.isArray(json.favorites)) return json;
           return Promise.reject({ status: res.status, json: json });
         });
       })
       .then(function (json) {
         btn.removeAttribute("aria-busy");
-        applyFavorites((json && json.favorites) || []);
+        favPending = Math.max(0, favPending - 1);
+        if (favPending) return;
+        if (seq !== favSeq) { loadFavorites(true); return; }
+        applyFavorites(json.favorites);
         favState = "ok";
         refreshView();
       })
       .catch(function (err) {
         btn.removeAttribute("aria-busy");
+        favPending = Math.max(0, favPending - 1);
         var json = (err && err.json) || null;
-        if (!err || !err.status || (json && (json.uncertain || json.error === "db_write_unknown"))) {
-          favNotice = (json && json.message) || "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.";
+        // V22.9.160 (Codex 1차 C7): 서버가 분명히 거절한 답(ok:false, 결과 모름이 아님)만 실패로 본다. 성공 본문도 거절도 확인하지 못했으면(200 의 본문을 못 읽음 등) 결과 모름 — 다시 읽는다.
+        if (!(json && json.ok === false && !json.uncertain && json.error !== "db_write_unknown")) {
+          favNotice = (json && json.message) || (err && err.status ? "응답을 확인하지 못해 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요." : "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.");
           loadFavorites();
           return;
         }
         setStar(btn, !on);
-        favNotice = (json && json.message) || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
+        favNotice = json.message || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
         showNotice();
+        if (!favPending && seq !== favSeq) loadFavorites(true);
       });
   }
   function retitle() {
@@ -52797,9 +52931,16 @@ function accountbookSearchClientMain() {
     var p; try { p = new URLSearchParams(location.search); } catch (e) { return; }
     var wanted = (p.get("abid") || "").trim();
     var memo = (p.get("abfm") || "").trim();
-    var amtDigits = (p.get("abfa") || "").replace(/[^0-9]/g, "");
+    var amtRaw = (p.get("abfa") || "").trim();
+    var wantedType = (p.get("abft") || "").trim();
     var date = (p.get("date") || "").trim();
-    if (!wanted && !memo && !amtDigits) return;
+    if (!wanted && !memo && !amtRaw) return;
+    // V22.9.160 (Codex 1차 C3): 기록 번호 없는 링크는 날짜·정수 금액·구분(지출·수입)·제목이 모두 있을 때만 찾는다. 하나라도 빠지면 어느 행도 강조하지 않고 알린다.
+    // 찾을 때는 구분과 금액 부호(돈이 드나든 방향 — 화면 행의 부호 규칙 그대로)까지 견준다.
+    var complete = /^\d{4}-\d{2}-\d{2}$/.test(date) && /^-?\d{1,13}$/.test(amtRaw) && (wantedType === "expense" || wantedType === "income") && !!memo;
+    var amount = complete ? Number(amtRaw) : 0;
+    var wantSign = (wantedType === "income") === (amount >= 0) ? "+" : "-";
+    var amtDigits = String(Math.abs(amount));
     var tries = 0;
     function note(text) {
       var old = document.querySelector(".abV5FocusNote");
@@ -52831,13 +52972,12 @@ function accountbookSearchClientMain() {
       var label = dayLabel(date), out = [];
       Array.prototype.forEach.call(document.querySelectorAll(".txRow,.txItem,.timelineItem,.v8-tx"), function (node) {
         if (node.closest && node.closest("#abV5Search")) return;
-        if (memo && titleText(node) !== memo) return;
+        if (node.getAttribute("data-type") !== wantedType || titleText(node) !== memo) return;
         var strong = node.querySelector("strong");
-        if (amtDigits && (!strong || String(strong.textContent || "").replace(/[^0-9]/g, "") !== amtDigits)) return;
-        if (label) {
-          var meta = node.querySelector(".v8-tx-meta");
-          if (!meta || String(meta.textContent || "").indexOf(label + " · ") !== 0) return;
-        }
+        var shown = strong ? String(strong.textContent || "").trim() : "";
+        if (shown.charAt(0) !== wantSign || shown.replace(/[^0-9]/g, "") !== amtDigits) return;
+        var meta = node.querySelector(".v8-tx-meta");
+        if (!meta || String(meta.textContent || "").indexOf(label + " · ") !== 0) return;
         out.push(node);
       });
       return out;
@@ -52846,6 +52986,7 @@ function accountbookSearchClientMain() {
       tries += 1;
       var found = null;
       if (wanted) found = document.getElementById("tx-" + wanted);
+      else if (!complete) { note("지워졌거나 볼 수 없는 기록이에요."); return; }
       else {
         var matches = exactMatches();
         if (matches.length > 1) { note("같은 날·같은 금액·같은 메모 기록이 여럿이라 어느 기록인지 알 수 없어요."); return; }
@@ -71751,6 +71892,8 @@ async function handleUserRecentTransactions(request, env, url) {
     type: row.type === "income" ? "income" : "expense",
     amount: Number(row.amount || 0),
     memo: String(row.memo || row.raw_text || row.category || "기록").slice(0, 100),
+    // V22.9.160 (Codex 1차 C15): 홈 행처럼 활동 목록도 금액 가리기를 켜면 금액 낱말이 든 제목을 분류명으로 보인다(home-v2-render transactionTitlePrivacyV229160).
+    privacy_title: transactionTitlePrivacyV229160(String(row.memo || row.raw_text || "").slice(0, 100), row),
     category: String(row.category || (row.type === "income" ? "수입" : "미분류")).slice(0, 60),
     payment_method: String(row.payment_method || "").slice(0, 60),
     member: String(row.spender_name || "").slice(0, 60),
@@ -71819,6 +71962,8 @@ async function handleUserDayTransactions(request, env, url) {
       amount: Math.max(0, Number(row.amount || 0)),
       category: String(row.category || ""),
       memo: String(row.memo || row.raw_text || ""),
+      // V22.9.160 (Codex 1차 C15): 날짜 상세도 금액 가리기를 켜면 금액 낱말이 든 제목을 분류명으로 보인다.
+      privacy_title: transactionTitlePrivacyV229160(String(row.memo || row.raw_text || ""), row),
       // V22.9.34 2차 점검 B14: 날짜 시트의 수정 폼은 저장된 메모 그대로를 칸 값과 원래 값(orig_memo)으로 쓴다.
       // 보여 주기용 memo 는 비어 있으면 원문이라, 그대로 저장하면 금액만 고쳐도 원문이 메모가 됐다.
       memo_raw: String(row.memo || ""),
@@ -72043,11 +72188,36 @@ function normalizeFavoriteSnapshot(x) {
   if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && favoriteCutPrefixV229131(snapshot.id, screenKey)) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
   return snapshot;
 }
-// 옛 항목(기록 번호 없음)의 표식과 기록 한 줄이 같은가 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다. 64자에서 잘린 옛 표식은 앞머리로 본다.
-function favoriteLegacyMatchesRowV229160(entry = {}, row = {}) {
-  const key = `${row.transaction_date || ""}|${row.type || "expense"}|${Number(row.amount || 0) || 0}|${String(row.memo || row.raw_text || row.category || "").trim()}`;
+// 옛 항목(기록 번호 없음)과 견줄 기록 한 줄의 표식 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다.
+function favoriteLegacyRowKeyV229160(row = {}) {
+  return `${row.transaction_date || ""}|${row.type || "expense"}|${Number(row.amount || 0) || 0}|${String(row.memo || row.raw_text || row.category || "").trim()}`;
+}
+// V22.9.160 (Codex 1차 C9): 기록을 한 번만 돌아 표식별 후보 수와 꼭 하나일 때의 번호를 모은다. 옛 항목마다 기록 전체를 다시 돌며 표식을 만들면
+// 항목 100 × 기록 5,000 = 50만 번이었다. cut 은 64자보다 긴 표식의 앞 64자다(64자에서 잘려 저장된 옛 표식의 후보).
+function favoriteLegacyIndexV229160(rows = []) {
+  const exact = new Map(), cut = new Map();
+  const bump = (map, key, id) => { const hit = map.get(key); if (hit) hit.count += 1; else map.set(key, { count: 1, id }); };
+  for (const row of rows) {
+    if (!row) continue;
+    const key = favoriteLegacyRowKeyV229160(row);
+    const id = String(row.id || "");
+    bump(exact, key, id);
+    if (key.length > FAVORITE_ID_LEGACY_MAX_V229131) bump(cut, key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131), id);
+  }
+  return { exact, cut };
+}
+// V22.9.160 (Codex 1차 C2): 정확히 64자인 표식은 온전한 표식일 수도, 64자에서 잘린 표식일 수도 있다. 항목의 스냅숏으로 화면의 표식을 다시 만들어
+// 그 표식과 같으면 온전한 표식이라 전체 일치만 본다 — 그 기록을 지운 뒤 메모 끝에 ‘ 추가’ 가 붙은 다른 기록 하나만 남아도 그 기록을 가리키지 않는다.
+// 다시 만들 수 없으면(잘렸을 수 있음 — maybeCut) 앞머리가 같은 기록까지 후보로 세되 기록 번호는 붙이지 않는다. 틀린 기록을 가리키는 것보다
+// ‘어느 기록인지 확인할 수 없어요’ 가 낫다. 지우거나 덮을 때 쓰는 favoriteLegacyTwinV229131 과 같은 기준이다.
+function favoriteLegacyLookupV229160(index, entry = {}) {
   const id = String(entry.id || "");
-  return key === id || favoriteCutPrefixV229131(id, key);
+  const maybeCut = id.length === FAVORITE_ID_LEGACY_MAX_V229131 && favoriteScreenKeyV229131(entry) !== id;
+  const exact = index.exact.get(id);
+  const cut = maybeCut ? index.cut.get(id) : null;
+  const candidates = (exact ? exact.count : 0) + (cut ? cut.count : 0);
+  const recordId = !maybeCut && exact && exact.count === 1 && FAVORITE_RECORD_ID_V229160.test(exact.id) ? exact.id : "";
+  return { candidates, recordId, maybeCut };
 }
 // 응답에 싣는 즐겨찾기: 저장한 그대로에 금액 가리기용 제목(privacy_title)을 붙이고, 옛 항목은 같은 가계부의 그날 기록과 맞춰 본다
 // (legacy: true, candidates = 맞는 기록 수 — 꼭 하나면 record_id 를 붙인다. 읽지 못하면 candidates 는 null). 저장하는 값은 바꾸지 않는다.
@@ -72071,14 +72241,20 @@ async function favoriteDescribeV229160(env, householdId, list = []) {
       }
     }
   }
+  return favoriteDescribeRowsV229160(list, rows);
+}
+// 읽은 기록(rows — 읽지 못했으면 null)으로 항목마다 화면에 줄 값을 붙인다. 기록은 한 번만 돈다(Codex 1차 C9 — 검사가 기록을 읽는 횟수를 센다).
+function favoriteDescribeRowsV229160(list = [], rows = null) {
+  const index = Array.isArray(rows) ? favoriteLegacyIndexV229160(rows) : null;
   return list.map((f) => {
     const out = { ...f, privacy_title: transactionTitlePrivacyV229160(f.memo || f.category || "", f) };
     if (f.record_id) return out;
     out.legacy = true;
-    if (!Array.isArray(rows)) { out.candidates = null; return out; }
-    const matches = rows.filter((row) => row && favoriteLegacyMatchesRowV229160(f, row));
-    out.candidates = matches.length;
-    if (matches.length === 1 && FAVORITE_RECORD_ID_V229160.test(String(matches[0].id || ""))) out.record_id = String(matches[0].id);
+    if (!index) { out.candidates = null; return out; }
+    const found = favoriteLegacyLookupV229160(index, f);
+    out.candidates = found.candidates;
+    if (found.maybeCut) out.cut = true;
+    if (found.recordId) out.record_id = found.recordId;
     return out;
   });
 }

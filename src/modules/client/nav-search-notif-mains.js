@@ -648,6 +648,11 @@ function accountbookStage4NavJsAsset() {
 // - W2 검색·즐겨찾기 링크로 온 기록 찾기(tryFocusFromUrl): 기록 번호(abid)가 있으면 그 번호의 행만 찾는다 — 예전에는 번호로 못 찾으면 메모·금액 부분
 //   일치로 다른 행을 강조했다(지운 기록의 링크가 같은 메모의 다른 기록을 가리켰다). 끝내 없으면 ‘지워졌거나 볼 수 없는 기록이에요.’ 라고 알린다. 번호가
 //   없는 옛 즐겨찾기 링크만 제목·금액·날짜가 모두 같은 행을 찾고, 그런 행이 꼭 하나일 때만 강조한다(여럿이면 알린다).
+// - V22.9.160 Codex 1차: C3 서버가 한 기록으로 맞추지 못한 옛 항목(후보 0·여럿·읽기 실패·잘렸을 수 있는 표식)의 링크에는 찾기 값을 싣지 않는다. 번호 없는
+//   링크는 날짜·정수 금액·구분(abft)·제목이 모두 있을 때만, 구분과 금액 부호(화면 행의 +·− 규칙)까지 같은 행을 찾는다 — 빠진 칸이 있으면 강조하지 않고 알린다.
+//   C6 목록 읽기와 별 저장이 같은 순번(favSeq)을 쓰고, 저장이 진행 중일 때 온 목록은 버리며, 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다.
+//   C7 성공 본문도 분명한 거절(ok:false, 결과 모름 아님)도 확인하지 못하면 결과 모름 — 다시 읽는다. C8 읽는 중이거나 읽지 못했으면 검색 결과에도 알리고
+//   (읽지 못했으면 [다시 시도]) 별은 읽기를 확인할 때까지 막는다(aria-disabled).
 function accountbookSearchClientMain() {
   var overlay = document.getElementById("abV5Search");
   if (!overlay) return;
@@ -659,7 +664,9 @@ function accountbookSearchClientMain() {
   var favList = [];
   var favState = "idle";
   var favSeq = 0;
+  var favPending = 0;
   var favNotice = "";
+  var WAIT_NOTICE = "즐겨찾기를 확인한 뒤에 바꿀 수 있어요.";
   var returnFocus = null;
   var panel = overlay.querySelector(".abV5SearchPanel");
   var LAYER = "search";
@@ -735,14 +742,18 @@ function accountbookSearchClientMain() {
     returnFocus = null;
   }
   function legacyNote(entry) {
-    if (!entry || !entry.legacy) return "";
+    if (!entry || !entry.legacy || entry.record_id) return "";
+    if (entry.candidates === null || entry.candidates === undefined) return "지금은 이 기록을 확인하지 못했어요. 잠시 후 다시 열어 주세요.";
     if (entry.candidates > 1) return "같은 날·금액·메모 기록이 여럿이라 어느 기록인지 알 수 없어요. 별을 끄고 그 기록에서 다시 눌러 주세요.";
     if (entry.candidates === 0) return "이 기록을 찾지 못했어요. 지워졌거나 바뀐 기록일 수 있어요.";
+    if (entry.cut) return "예전 즐겨찾기라 어느 기록인지 확인할 수 없어요. 별을 끄고 그 기록에서 다시 눌러 주세요.";
     return "";
   }
   function buildRow(r, entry) {
     var rid = entry ? String(entry.record_id || "") : String(r.id || "");
     var fav = entry || (rid ? favByRecord[rid] : null) || null;
+    // V22.9.160 (Codex 1차 C3): 서버가 한 기록으로 맞추지 못한 옛 항목(후보 0·여럿·읽기 실패·잘린 표식)은 찾기 값 없이 그날로만 보낸다.
+    var findable = !(entry && entry.legacy && !rid);
     var row = document.createElement("div");
     row.className = "abV5SearchRow";
     row.setAttribute("role", "listitem");
@@ -751,8 +762,7 @@ function accountbookSearchClientMain() {
     a.href = "/app?month=" + encodeURIComponent(r.month || "")
       + (currentHousehold() ? "&household_id=" + encodeURIComponent(currentHousehold()) : "")
       + (r.transaction_date ? "&date=" + encodeURIComponent(r.transaction_date) : "")
-      + "&abfm=" + encodeURIComponent(r.memo || r.category || "")
-      + "&abfa=" + encodeURIComponent(String(r.amount || ""))
+      + (findable ? "&abfm=" + encodeURIComponent(r.memo || r.category || "") + "&abfa=" + encodeURIComponent(String(r.amount || "")) + "&abft=" + (r.type === "income" ? "income" : "expense") : "")
       // V22.9.79 V44 F-7: 기록 번호를 함께 보내 같은 메모·금액이 여럿이어도 그 기록으로 간다. 그날 기록이 열 건을 넘어도 잘리지 않게 전체로 연다.
       + (rid ? "&abid=" + encodeURIComponent(rid) : "")
       + "&feed=all"
@@ -790,6 +800,7 @@ function accountbookSearchClientMain() {
     star.className = "abV5SearchFav" + (fav ? " isFav" : "");
     star.setAttribute("aria-label", "즐겨찾기");
     star.setAttribute("aria-pressed", fav ? "true" : "false");
+    if (favState !== "ok") star.setAttribute("aria-disabled", "true");
     if (rid) star.setAttribute("data-ab-rid", rid);
     if (entry) star.setAttribute("data-ab-fav-entry", String(entry.id || ""));
     star.textContent = "★";
@@ -811,7 +822,26 @@ function accountbookSearchClientMain() {
     if (data && data.has_more) resultsBox.appendChild(statusLine("더 많은 결과가 있어 처음 50건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요."));
     if (ambiguousLegacyIn(list)) resultsBox.appendChild(statusLine("예전에 즐겨찾기한 기록 중 같은 날·금액·메모 기록이 여럿인 것은 별을 켜지 않았어요. 즐겨찾기 목록에서 확인해 주세요."));
     list.forEach(function (r) { resultsBox.appendChild(buildRow(r, null)); });
+    showProblem();
     showNotice();
+  }
+  // V22.9.160 (Codex 1차 C8): 즐겨찾기를 읽지 못했으면 검색 결과에도 그 사실과 [다시 시도]를 보인다(별은 읽기 전까지 막힌다).
+  function showProblem() {
+    var old = resultsBox.querySelector(".abV5SearchFavProblem");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!lastQ || (favState !== "error" && favState !== "auth")) return;
+    var box = document.createElement("div");
+    box.className = "abV5SearchFavProblem";
+    box.appendChild(statusLine(favState === "auth" ? "로그인이 필요해 즐겨찾기 별을 바꿀 수 없어요." : "즐겨찾기를 불러오지 못해 별 표시가 맞지 않을 수 있어요."));
+    if (favState === "error") {
+      var retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "abV5SearchRetry";
+      retry.textContent = "다시 시도";
+      retry.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); loadFavorites(); if (input) input.focus(); });
+      box.appendChild(retry);
+    }
+    resultsBox.insertBefore(box, resultsBox.firstChild);
   }
   function renderFavorites() {
     resultsBox.textContent = "";
@@ -842,6 +872,7 @@ function accountbookSearchClientMain() {
   }
   function syncStars() {
     Array.prototype.forEach.call(resultsBox.querySelectorAll(".abV5SearchFav"), function (star) {
+      if (favState === "ok") star.removeAttribute("aria-disabled"); else star.setAttribute("aria-disabled", "true");
       if (star.hasAttribute("data-ab-fav-entry")) return;
       var rid = star.getAttribute("data-ab-rid") || "";
       var on = !!(rid && favByRecord[rid]);
@@ -852,25 +883,28 @@ function accountbookSearchClientMain() {
   function refreshView() {
     if (!isOpen()) return;
     if (!lastQ) { renderFavorites(); if (panel && document.activeElement && !panel.contains(document.activeElement) && input) input.focus(); }
-    else { syncStars(); showNotice(); }
+    else { syncStars(); showProblem(); showNotice(); }
   }
-  function loadFavorites() {
+  // V22.9.160 (Codex 1차 C6): 목록 읽기(GET)와 별 저장(POST)이 같은 순번(favSeq)을 쓴다. 순번이 지난 응답과 저장이 진행 중일 때 온 목록은 버리고,
+  // 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다(quiet = 지금 목록을 그대로 둔 채 다시 읽기).
+  function loadFavorites(quiet) {
     var seq = ++favSeq;
-    favState = "loading";
-    if (isOpen() && !lastQ) renderFavorites();
+    if (!quiet) { favState = "loading"; refreshView(); }
     var url = "/u/api/favorites";
     var hh = currentHousehold();
     if (hh) url += "?household=" + encodeURIComponent(hh);
     return fetch(url, { headers: { accept: "application/json" }, credentials: "same-origin" })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
       .then(function (json) {
-        if (seq !== favSeq) return;
-        applyFavorites((json && json.favorites) || []);
+        if (seq !== favSeq || favPending) return;
+        if (!json || json.ok === false || !Array.isArray(json.favorites)) return Promise.reject(0);
+        applyFavorites(json.favorites);
         favState = "ok";
+        if (favNotice === WAIT_NOTICE) favNotice = "";
         refreshView();
       })
       .catch(function (err) {
-        if (seq !== favSeq) return;
+        if (seq !== favSeq || favPending) return;
         favState = err === 401 ? "auth" : "error";
         refreshView();
       });
@@ -881,6 +915,11 @@ function accountbookSearchClientMain() {
   }
   function toggleFav(r, entry, btn) {
     if (!btn || btn.getAttribute("aria-busy") === "true") return;
+    if (favState !== "ok") {
+      favNotice = favState === "auth" ? "로그인이 필요해요." : WAIT_NOTICE;
+      showNotice();
+      return;
+    }
     var rid = entry ? String(entry.record_id || "") : String(r.id || "");
     var current = entry || (rid ? favByRecord[rid] : null) || null;
     var body;
@@ -890,6 +929,8 @@ function accountbookSearchClientMain() {
       body = { household: currentHousehold(), id: rid, record_id: rid, tx: { id: rid, record_id: rid, type: r.type, amount: r.amount, memo: r.memo, category: r.category, payment_method: r.payment_method, transaction_date: r.transaction_date, month: r.month } };
     }
     var on = !current;
+    var seq = ++favSeq;
+    favPending += 1;
     favNotice = "";
     showNotice();
     setStar(btn, on);
@@ -897,27 +938,33 @@ function accountbookSearchClientMain() {
     fetch("/u/api/favorites", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, credentials: "same-origin", body: JSON.stringify(body) })
       .then(function (res) {
         return res.json().catch(function () { return null; }).then(function (json) {
-          if (res.ok && json && json.ok !== false) return json;
+          if (res.ok && json && json.ok === true && Array.isArray(json.favorites)) return json;
           return Promise.reject({ status: res.status, json: json });
         });
       })
       .then(function (json) {
         btn.removeAttribute("aria-busy");
-        applyFavorites((json && json.favorites) || []);
+        favPending = Math.max(0, favPending - 1);
+        if (favPending) return;
+        if (seq !== favSeq) { loadFavorites(true); return; }
+        applyFavorites(json.favorites);
         favState = "ok";
         refreshView();
       })
       .catch(function (err) {
         btn.removeAttribute("aria-busy");
+        favPending = Math.max(0, favPending - 1);
         var json = (err && err.json) || null;
-        if (!err || !err.status || (json && (json.uncertain || json.error === "db_write_unknown"))) {
-          favNotice = (json && json.message) || "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.";
+        // V22.9.160 (Codex 1차 C7): 서버가 분명히 거절한 답(ok:false, 결과 모름이 아님)만 실패로 본다. 성공 본문도 거절도 확인하지 못했으면(200 의 본문을 못 읽음 등) 결과 모름 — 다시 읽는다.
+        if (!(json && json.ok === false && !json.uncertain && json.error !== "db_write_unknown")) {
+          favNotice = (json && json.message) || (err && err.status ? "응답을 확인하지 못해 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요." : "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.");
           loadFavorites();
           return;
         }
         setStar(btn, !on);
-        favNotice = (json && json.message) || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
+        favNotice = json.message || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
         showNotice();
+        if (!favPending && seq !== favSeq) loadFavorites(true);
       });
   }
   function retitle() {
@@ -984,9 +1031,16 @@ function accountbookSearchClientMain() {
     var p; try { p = new URLSearchParams(location.search); } catch (e) { return; }
     var wanted = (p.get("abid") || "").trim();
     var memo = (p.get("abfm") || "").trim();
-    var amtDigits = (p.get("abfa") || "").replace(/[^0-9]/g, "");
+    var amtRaw = (p.get("abfa") || "").trim();
+    var wantedType = (p.get("abft") || "").trim();
     var date = (p.get("date") || "").trim();
-    if (!wanted && !memo && !amtDigits) return;
+    if (!wanted && !memo && !amtRaw) return;
+    // V22.9.160 (Codex 1차 C3): 기록 번호 없는 링크는 날짜·정수 금액·구분(지출·수입)·제목이 모두 있을 때만 찾는다. 하나라도 빠지면 어느 행도 강조하지 않고 알린다.
+    // 찾을 때는 구분과 금액 부호(돈이 드나든 방향 — 화면 행의 부호 규칙 그대로)까지 견준다.
+    var complete = /^\d{4}-\d{2}-\d{2}$/.test(date) && /^-?\d{1,13}$/.test(amtRaw) && (wantedType === "expense" || wantedType === "income") && !!memo;
+    var amount = complete ? Number(amtRaw) : 0;
+    var wantSign = (wantedType === "income") === (amount >= 0) ? "+" : "-";
+    var amtDigits = String(Math.abs(amount));
     var tries = 0;
     function note(text) {
       var old = document.querySelector(".abV5FocusNote");
@@ -1018,13 +1072,12 @@ function accountbookSearchClientMain() {
       var label = dayLabel(date), out = [];
       Array.prototype.forEach.call(document.querySelectorAll(".txRow,.txItem,.timelineItem,.v8-tx"), function (node) {
         if (node.closest && node.closest("#abV5Search")) return;
-        if (memo && titleText(node) !== memo) return;
+        if (node.getAttribute("data-type") !== wantedType || titleText(node) !== memo) return;
         var strong = node.querySelector("strong");
-        if (amtDigits && (!strong || String(strong.textContent || "").replace(/[^0-9]/g, "") !== amtDigits)) return;
-        if (label) {
-          var meta = node.querySelector(".v8-tx-meta");
-          if (!meta || String(meta.textContent || "").indexOf(label + " · ") !== 0) return;
-        }
+        var shown = strong ? String(strong.textContent || "").trim() : "";
+        if (shown.charAt(0) !== wantSign || shown.replace(/[^0-9]/g, "") !== amtDigits) return;
+        var meta = node.querySelector(".v8-tx-meta");
+        if (!meta || String(meta.textContent || "").indexOf(label + " · ") !== 0) return;
         out.push(node);
       });
       return out;
@@ -1033,6 +1086,7 @@ function accountbookSearchClientMain() {
       tries += 1;
       var found = null;
       if (wanted) found = document.getElementById("tx-" + wanted);
+      else if (!complete) { note("지워졌거나 볼 수 없는 기록이에요."); return; }
       else {
         var matches = exactMatches();
         if (matches.length > 1) { note("같은 날·같은 금액·같은 메모 기록이 여럿이라 어느 기록인지 알 수 없어요."); return; }
