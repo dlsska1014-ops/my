@@ -228,7 +228,7 @@ await scene(async (fx) => {
   const retry = w.doc.querySelector("#abV5SearchResults button.abV5SearchRetry");
   eq(strip(retry?.textContent), "다시 시도", "W3 [다시 시도] 단추");
   stop();
-  retry.click();
+  retry?.click(); // 단추가 없으면 위 검사가 이미 떨어진다 — 예외로 멈추지 않고 뒤 검사까지 센다.
   await w.flush(800);
   eq([resultRows(w).length, resultRows(w)[0]?.memo], [1, "주말 장보기"], "W3 다시 시도 → 즐겨찾기 목록");
   ok(w.doc.activeElement === w.doc.getElementById("abV5SearchInput"), "W3 다시 시도 뒤 초점은 검색 칸");
@@ -281,7 +281,7 @@ await scene(async (fx) => {
   const { w } = await openPage(fx, HOME, { mains: searchMains() });
   await openSearch(w);
   eq(resultRows(w).length, 1, "W3 (즐겨찾기 하나)");
-  resultRows(w)[0].star.click();
+  resultRows(w)[0]?.star.click(); // 행이 없으면 위 검사가 이미 떨어진다 — 예외로 멈추지 않고 뒤 검사까지 센다.
   await w.flush(800);
   eq([(await api(fx, `/u/api/favorites?household=${HH}`)).data?.count, resultRows(w).length], [0, 0], "W3 마지막 별을 끄면 저장도 화면 행도 0");
   ok(/★로 자주 보는 거래를 즐겨찾기하세요/.test(resultsText(w)), "W3 끈 뒤 빈 목록 안내로 다시 그림");
