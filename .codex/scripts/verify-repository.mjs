@@ -508,7 +508,8 @@ function run(command, args, label) {
 // V22.9.156: 관리 화면 남은 것 검사(validate-v229156-admin-scope)와 추적표 V156 항목이 더해지고, 예전 동작을 고정해 둔 검사 17개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 120,037 / 120,030 중 작은 값.
 // V22.9.157: 총무 정산 검사(validate-v229157-treasurer-settle)와 추적표 V157 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 121,050 / 121,043 중 작은 값.
 // V22.9.158: 총무 정산 완료 검사(validate-v229158-treasurer-complete)와 추적표 V158 항목이 더해지고, 예전 동작을 고정해 둔 검사 3개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 121,755 / 121,748 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 121748;
+// V22.9.159: 카카오·서버 화면 결함 고침 검사 둘(validate-v229159-kakao-fixes·validate-v229159-data-fixes)과 추적표 V159 항목이 더해지고, 예전 동작을 고정해 둔 검사 15개를 새 동작에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 123,966 / 123,959 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 123959;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

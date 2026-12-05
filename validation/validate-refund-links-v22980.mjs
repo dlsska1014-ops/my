@@ -229,24 +229,27 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
 // V22.9.158(총무 정산 완료, 2026-12-05): 사용자 화면 HTML 은 그대로다(총무 정산의 완료·이력 칸은 스위치를 켠 가계부의 총무 화면에만, 지금 정산 이력 표의 총무 줄은 총무 항목이 있을 때만 — 이 검사의 화면은 모두 꺼진 가계부이고 총무 항목이 없다).
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
+// V22.9.159(카카오·서버 화면 고침, 2026-12-05): 홈 ‘분류·키워드’ 바로가기가 보던 달을 싣고(home·homeTrend·homePrev) 예산 머리 카드의 셋째 칸 이름이 ‘계획 차액(예상 수입 − 지출 예산)’ 으로 바뀌어(budgets) 그 넷이 달라졌다(의도).
+// 판 이름이 들어가는 analysis·backupFull·backupMonth 도 달라졌다. 플래그 없음 장면의 해시 입력 19개를 바탕 커밋과 견줘 이 셋(바로가기의 달·칸 이름·판 이름)을 되돌리면
+// 바이트까지 같음을 먼저 확인했고(같음 12·의도한 차이만 7·그 밖의 차이 0), 그 뒤 --print-golden 으로 그 7개 값을 다시 얻었다. 나머지 18개는 그대로다.
 const FLAG_OFF_GOLDEN = {
-  "home": "200 2760cab6f6985179911d92dd",
-  "homeTrend": "200 92fbcad14d80f67b50e1791c",
-  "homePrev": "200 71bf6b65319b6ce57e3b403f",
-  "budgets": "200 ea1c764c75bf88ee05f23e02",
+  "home": "200 349219bb0427da87df046042",
+  "homeTrend": "200 e2cf6bb973297d89afc2625b",
+  "homePrev": "200 1d1494e610fc6afd863953c2",
+  "budgets": "200 4c8bde1f83ff9c5b1cd8fb0d",
   "budgetAlerts": "200 dceecaa07e2454b88c250bb6",
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
   "reportsWeek": "200 08f5018766c72bb40ab70e6c",
-  "analysis": "200 3eb5df1c7bc5c8db381753e9",
+  "analysis": "200 7e8ecf537443917717fda0db",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 886b9dfd6ca2958a60a5fda0",
-  "backupMonth": "200 66d482caa143fcafe298a850",
+  "backupFull": "200 b41c41df7afb710ed4dd87fa",
+  "backupMonth": "200 4b7485062410e138eb6a66a4",
   "candidate": "200 48422e08636a4474d2369f95",
   "legacyErr": "200 6bf48206a5c0bb2bfdd06a26",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
