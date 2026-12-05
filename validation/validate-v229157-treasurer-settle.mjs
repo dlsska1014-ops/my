@@ -205,7 +205,7 @@ const amountsOf = (html) => ({ total: kpiOf(html, "나눌 지출"), people: pers
 // V22.9.160 웹 화면 스크립트 고침이 1년 캐시 자산 주소(accountbook-v5·mobile-home-shell·report CSS 를 …-v229160 으로)를 올려 화면 17장면의 본문이 바뀌었다.
 // 먼저 운영 V22.9.159 커밋(88157236)을 바탕으로 견줘 두 모드 모두 다른 17장면이 자산 주소만 되돌리면 바이트까지 같음을 확인했고(판 폴더 work/treasurer-pin-diff.mjs —
 // DB 호출 수·바이트 그대로), 그 17장면의 기대값을 이 판 번들 값으로 옮겼다(바탕 = 그 고침 커밋). 나머지 18장면·분류 표 없는 모드의 값 하나는 그대로다.
-const BASE_PIN_COMMIT = "82ceb865";
+const BASE_PIN_COMMIT = "827a56d6";
 const BASE_PINS = {
   "화면 소유자·동일": "200||6|41649|c7389fe91217f7f3",
   "화면 소유자·비율": "200||6|42239|8d82665ee0b66ad9",
