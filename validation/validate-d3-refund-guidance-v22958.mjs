@@ -49,6 +49,14 @@ for(const [rel,names] of Object.entries(protection)){
 // V22.9.152(Codex 재검토 P1-2): 지금 구성원의 원래 닉네임이 나간 사람의 ‘이름(나간 구성원)’ 과 같으면 송금 제안의 양쪽이 같은 이름으로 보였다 —
 // buildSettlementModel 의 사람 이름을 지금·나간 사람을 한 번에 겹치지 않게 정하는 householdPersonLabels 로 바꿔 그 지문을 새로 적었다. 금액·송금 계산과
 // 겹치지 않는 이름은 예전과 같다(아래 값 검사 그대로 통과, validate-v229152-names-reauth 1부가 겹치는 경우를 본다).
+// V22.9.158(Codex 처음 검토 P1-1·P1-2): handleSettlementHistorySave 의 이력 읽기·쓰기를 버전 확인으로 바꿔(readSettlementHistoryV229158 — 값과 수정 시각을
+// 함께 읽고 깨진 응답은 던진다, writeSettlementHistoryV229158 — 읽은 수정 시각 그대로일 때만 고치고 줄이 없었으면 덮어쓰지 않고 넣는다) 겹침을 새 오류
+// settlement_history_conflict 로 돌려보내게 그 지문을 새로 적었다. 계산·지문·5분 중복·30건 자르기·저장 값·호출 수는 그대로다(validate-v229158-treasurer-complete
+// Q 장면이 넣기·고치기·겹침·늦게 반영된 쓰기·깨진 본문을 본다).
+// V22.9.158(Codex 재검토 P1·P2-c): handleSettlementHistorySave 가 이력 쓰기를 보낸 뒤(writing) 결과를 모르면(저장소의 ‘결과 불확실’ 또는 예상 밖 응답 —
+// settlementHistoryWriteUncertainV229158) ‘저장하지 못함’ 대신 새 오류 settlement_history_uncertain 으로 돌려보내고, 가계부 설정 잠금을 풀지 않고 시한에
+// 맡기게(keepLeaseOnError) 그 지문을 새로 적었다. 계산·지문·5분 중복·30건 자르기·저장 값·성공 길의 호출 수와 순서·바쁨·겹침·보통 실패는 그대로다
+// (validate-v229158-treasurer-complete R 장면이 네 길의 결과 모름·성공·겹침·거절·읽기 실패를, validate-core-write-smoke 가 503 쓰기 뒤의 바쁨·시한 뒤 다시 하기를 본다).
  for(const [name,hash]of Object.entries(names)){const node=ast.body.find(n=>n.id?.name===name);ok(!!node,"protected function exists "+name);eq(sha(source.slice(node.start,node.end)),hash,"V57 unchanged contract "+name);}
 }
 const renderer=readFileSync(new URL("../src/modules/my/analysis-page.js",import.meta.url),"utf8");

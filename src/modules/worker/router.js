@@ -109,7 +109,8 @@ import {
   handleSettlementHistorySaveV22979, refundLinksReadiness,
 } from "../features/settlement-refund-links.js";
 import {
-  handleTreasurerDefaultsPostV229157, handleTreasurerSettlementPageV229157,
+  handleTreasurerCompletePostV229158, handleTreasurerDefaultsPostV229157,
+  handleTreasurerHistoryPostV229158, handleTreasurerSettlementPageV229157,
 } from "../features/treasurer-settlement-v229157.js";
 import {
   handleKakaoStabilityGuidePage, handleNluFailuresCsv, handleNluOpsJson, handleNluOpsPage,
@@ -1493,6 +1494,13 @@ const ACCOUNTBOOK_WORKER = {
       }
       if (url.pathname === "/my/settlement/treasurer-defaults" && request.method === "POST") {
         return await handleTreasurerDefaultsPostV229157(request, env);
+      }
+      // V22.9.158 총무 정산 완료·취소·지우기: 소유자·관리자만, 잠금 안에서 스위치를 다시 읽는다(꺼짐 = 쓰지 않고 지금 정산 화면으로).
+      if (url.pathname === "/my/settlement/treasurer-complete" && request.method === "POST") {
+        return await handleTreasurerCompletePostV229158(request, env);
+      }
+      if (url.pathname === "/my/settlement/treasurer-history" && request.method === "POST") {
+        return await handleTreasurerHistoryPostV229158(request, env);
       }
 
       if (url.pathname === "/my/settlement/save" && request.method === "POST") {

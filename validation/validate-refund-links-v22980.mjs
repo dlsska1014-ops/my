@@ -227,6 +227,8 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 와 관리 화면 legacyErr 만 달라졌다. --print-golden 으로 그 4개 값을 다시 얻었고 나머지 21개는 그대로다(바탕 커밋의 지문과 견줬다).
 // V22.9.157(총무 정산, 2026-12-04): 사용자 화면 HTML 은 그대로다(총무 정산 카드·화면은 스위치를 켠 가계부에만 — 이 검사의 화면은 모두 꺼진 가계부다).
 // 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
+// V22.9.158(총무 정산 완료, 2026-12-05): 사용자 화면 HTML 은 그대로다(총무 정산의 완료·이력 칸은 스위치를 켠 가계부의 총무 화면에만, 지금 정산 이력 표의 총무 줄은 총무 항목이 있을 때만 — 이 검사의 화면은 모두 꺼진 가계부이고 총무 항목이 없다).
+// 판 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다. --print-golden 으로 그 3개 값을 다시 얻었고 나머지 22개는 그대로다(바탕 커밋의 지문과 견줬다).
 const FLAG_OFF_GOLDEN = {
   "home": "200 2760cab6f6985179911d92dd",
   "homeTrend": "200 92fbcad14d80f67b50e1791c",
@@ -236,15 +238,15 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 ace3784e92ff8ea221de48ce",
   "reportsWeek": "200 08f5018766c72bb40ab70e6c",
-  "analysis": "200 f33aa7a5e29bbe0376ffd931",
+  "analysis": "200 3eb5df1c7bc5c8db381753e9",
   "backupPage": "200 6ad7c9d9b16eae3a75ab5f41",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 9114aea13e7ad3aab1928c94",
-  "backupMonth": "200 5b6f393c8d1de8df0f5cedfe",
+  "backupFull": "200 886b9dfd6ca2958a60a5fda0",
+  "backupMonth": "200 66d482caa143fcafe298a850",
   "candidate": "200 48422e08636a4474d2369f95",
   "legacyErr": "200 6bf48206a5c0bb2bfdd06a26",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",

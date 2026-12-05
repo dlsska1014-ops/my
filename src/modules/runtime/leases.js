@@ -197,6 +197,10 @@ async function withSettingsRmwLease(env, lockKey = "", task, options = {}) {
     const reserveRelease = Number(budget?.afterReplyDepth || 0) > 0 && options.releaseMode !== "defer";
     if (reserveRelease) budget.reserved = Number(budget.reserved || 0) + 1;
     let lease;
+    // V22.9.158 (Codex 재검토 P1): 부르는 쪽이 켠 길(정산 이력 줄에 쓰는 네 길 — keepLeaseOnError 를 넘긴 곳)만. 작업이 던진 오류를 그 함수가 참으로 보면(이력
+    // 쓰기를 보낸 뒤 결과를 모름) 이 잠금을 풀지 않고 시한(locked_until — 잡을 때 90초)에 맡긴다. 같은 잠금을 쓰는 가계부 지우기가 그동안 ‘바쁨’ 이 되어, 늦게
+    // 도착한 이력 넣기가 지우기보다 먼저 반영된다(지운 가계부에 이력 줄이 다시 생기지 않는다). 선택지가 없는 다른 모든 사용처는 예전과 같다(풀기·호출 수·오류).
+    let keepLease = false;
     try {
       lease = await claimOperationLease(env, { key, owner: operationLeaseOwner("settings-rmw"), leaseSeconds: 90 });
       if (!lease.acquired) throw new Error("settings_rmw_busy");
@@ -207,11 +211,18 @@ async function withSettingsRmwLease(env, lockKey = "", task, options = {}) {
         throw new Error("settings_rmw_household_missing");
       }
       return await task({ lease, assertFresh: () => assertSettingsLeaseFresh(lease) });
+    } catch (err) {
+      if (lease?.acquired && typeof options.keepLeaseOnError === "function") {
+        try { keepLease = options.keepLeaseOnError(err) === true; } catch (_) { keepLease = false; }
+      }
+      throw err;
     } finally {
       // Return only this scope's slot before dispatching its release. Generic
       // release RPCs have no exemption from other scopes' reservations.
       if (reserveRelease) budget.reserved -= 1;
-      if (lease?.acquired) {
+      if (lease?.acquired && keepLease) {
+        rememberOpsEvent({ kind: "settings_rmw_lease_kept", severity: "warn", path: "/rest/v1/rpc/accountbook_release_operation", method: "POST", detail: `${key}:until ${lease.locked_until || "?"}` });
+      } else if (lease?.acquired) {
         if (options.releaseMode === "defer") await deferKakaoAfterReply(env, () => releaseOperationLease(env, lease), { cost: 1, critical: true });
         else if (!(await releaseOperationLease(env, lease)) && reserveRelease) throw new Error("settings_rmw_release_failed");
       }
