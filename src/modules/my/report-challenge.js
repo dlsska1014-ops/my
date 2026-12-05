@@ -158,7 +158,10 @@ function buildReportChallenge(rows = [], month = currentMonthKst(), value = {}, 
   }
   // V22.9.89 Astra 4: 챌린지 시작일부터 오늘까지 직접 적은 기록(정기 자동 기록 제외)이 하나도 없으면 지난 날을 성공으로 세지 않는다.
   // 기록이 없는 가계부가 "무지출 4/4일 · 목표를 달성했습니다"였다. 그런 동안은 날짜 칸 대신 달성률(0/N일)로 보인다(아래 displayMode).
-  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= today; });
+  // V22.9.159 D5: 기록을 본 끝은 오늘과 챌린지 끝날 가운데 이른 날이다. 예전에는 끝난 뒤에 적은 기록(11/1~3 챌린지에 11/8 점심) 하나로 기록이 없던
+  // 챌린지 기간을 ‘무지출 3/3일 · 목표를 달성했습니다’ 로 셌다.
+  const recordingEnd = today < settings.targetDate ? today : settings.targetDate;
+  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= recordingEnd; });
   let completed = 0;
   if (recording) for (let offset = 0; offset < evaluatedDays; offset++) {
     const date = shiftChallengeDate(settings.startDate, offset);
@@ -199,10 +202,14 @@ async function buildReportChallengeForHousehold(env, { householdId = "", month =
   const monthEnd = nextMonthStart(safeMonth);
   const today = formatDate(nowKstDate());
   const evaluationEnd = shiftChallengeDate(today, -1) < settings.targetDate ? shiftChallengeDate(today, -1) : settings.targetDate;
+  // V22.9.159 (Codex 처음 검토 22): 직접 적은 기록이 있는가는 오늘과 끝날 가운데 이른 날까지 본다(buildReportChallenge 의 recordingEnd — D5). 달을
+  // 걸치는지 볼 때도 그 끝을 쓴다. 예전에는 어제까지만 봐, 11/30~12/2 챌린지를 12/1 에 보면 11월 보기는 12/1 기록을 읽지 않아 ‘기록 없음 0일’,
+  // 12월 보기는 1일이었다. 성공한 날을 세는 어제 경계(evaluationEnd)는 그대로다.
+  const recordingRangeEnd = today < settings.targetDate ? today : settings.targetDate;
   let challengeRows = safeArray(rows);
   // 아직 끝나지 않은 오늘과 미래 날짜에는 기록이 없으므로 조회할 필요가 없다.
   // 완료 판정 범위가 현재 월을 실제로 벗어날 때만 추가 범위 조회를 수행한다.
-  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || evaluationEnd >= monthEnd)) {
+  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || recordingRangeEnd >= monthEnd)) {
     try {
       challengeRows = await fetchAdminRowsRange(env, {
         householdId,

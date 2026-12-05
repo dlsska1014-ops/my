@@ -199,20 +199,27 @@ function detectRecurringCandidates(historyRows = [], month = currentMonthKst(), 
     if (!windowMonths.includes(ym)) continue;
     const key = normalizeRecurringKey(r);
     if (!key || registeredKeys.has(key)) continue;
-    if (!byKey[key]) byKey[key] = { memo: String(r.memo || r.raw_text || "").trim(), amount: Math.round(Number(r.amount || 0)), categories: Object.create(null), payments: Object.create(null), days: [], months: new Set() };
+    if (!byKey[key]) byKey[key] = { memo: String(r.memo || r.raw_text || "").trim(), amount: Math.round(Number(r.amount || 0)), categories: Object.create(null), payments: Object.create(null), days: [], months: new Set(), monthEnds: 0 };
     // V22.9.37 감사 SIM-4: 분류·결제수단은 처음 만난 기록이 아니라 가장 많이 쓴 값이다. 첫 기록만 비어 있어도 분류를 잃었다.
     const category = String(r.category || "").trim();
     if (category) byKey[key].categories[category] = (byKey[key].categories[category] || 0) + 1;
     const payment = String(r.payment_method || "").trim();
     if (payment) byKey[key].payments[payment] = (byKey[key].payments[payment] || 0) + 1;
     const day = Number(String(r.transaction_date || "").slice(8, 10));
-    if (Number.isFinite(day) && day >= 1 && day <= 31) byKey[key].days.push(day);
+    if (Number.isFinite(day) && day >= 1 && day <= 31) {
+      byKey[key].days.push(day);
+      // V22.9.159 D3+: 그달의 마지막 날인가(30일 달의 30일·2월 28일 등). 날짜만 보며 DB 를 더 읽지 않는다.
+      const [y, m] = ym.split("-").map(Number);
+      if (day === new Date(Date.UTC(y, m, 0)).getUTCDate()) byKey[key].monthEnds += 1;
+    }
     byKey[key].months.add(ym);
   }
   const mostCounted = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
   return Object.values(byKey)
     .filter((v) => v.months.size >= 2 && v.amount >= 1000)
-    .map((v) => ({ memo: v.memo, amount: v.amount, category: mostCounted(v.categories), paymentMethod: mostCounted(v.payments), dayOfMonth: v.days.length ? Math.round(v.days.reduce((s, x) => s + x, 0) / v.days.length) : 1, hitMonths: v.months.size }))
+    // V22.9.159 D3+: 본 날이 모두 그달의 말일이면(9/30·10/31·11/30) 지정일은 31(= 말일)이다. 평균(30)으로 두면 31일까지 있는 달에 하루 일찍 넣었다.
+    // 하나라도 말일이 아니면 예전처럼 평균이다(30일마다 나가는 지출은 30일 그대로).
+    .map((v) => ({ memo: v.memo, amount: v.amount, category: mostCounted(v.categories), paymentMethod: mostCounted(v.payments), dayOfMonth: v.days.length ? (v.monthEnds === v.days.length ? 31 : Math.round(v.days.reduce((s, x) => s + x, 0) / v.days.length)) : 1, hitMonths: v.months.size }))
     .sort((a, b) => b.hitMonths - a.hitMonths || b.amount - a.amount)
     .slice(0, 8);
 }

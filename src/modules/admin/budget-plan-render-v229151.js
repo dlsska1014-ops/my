@@ -8,7 +8,7 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 // V22.9.151 예산 화면(/budgets) 개편 — ‘이번 달 계획’ 의 그리기 조각. 숫자는 모두 budgetCenterSummary(domain/budgets.js)가 만든 값을 옮겨 놓기만 한다
 // (새로 셈하는 것은 막대의 길이 비율과 ‘예상 수입 − 지출 예산’ 뺄셈 하나뿐이다).
 // 홈(V22.9.150)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 색만으로 말하지 않는다(상태는 글로도).
-// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획상 남는 돈).
+// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획 차액 — V22.9.159 W8 전 이름 ‘계획상 남는 돈’).
 // - 분류별 한도: 목록(쓴 돈 / 한도 · 막대 · 남음). 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 …’ 으로도 정한다)만 있는 가계부에는 그 사실과 한 칸짜리 고치기.
 // - 들어오는 돈: 예상 수입 종류마다 실제 들어온 돈(이름이 같은 수입 분류)을 한 줄에. 예상에 없던 수입 분류는 따로 줄.
 // 금액 가리기: 숫자와 ‘원’ 이 한 글 조각이면 공용 스크립트가 싸고(‘N원’), 큰 숫자만 단위 표식(data-ab-num-unit)을 단다. 첫 그림 흐림은 화면 CSS 의 목록.
@@ -72,7 +72,9 @@ function renderBudgetPlanHeroV229151({ center = null, monthLabel = "이번 달",
   ].filter(Boolean).map((text) => `<p class="pl2Aside${plWonClsV229151(text)}">${escapeHtml(text)}</p>`).join("");
   const foot = `<dl class="k2Foot"><div><dt>예상 수입</dt><dd${m.incomePlan ? "" : ' class="is-muted"'}>${m.incomePlan ? plWonV229151(m.incomePlan) : "없음"}</dd></div>`
     + `<div><dt>지출 예산</dt><dd>${plWonV229151(m.total)}</dd></div>`
-    + `<div><dt>계획상 남는 돈</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
+    // V22.9.159 W8: 셋째 칸은 계획끼리의 차이다(예상 수입 − 지출 예산 — 쓴 돈과 상관없다). ‘계획상 남는 돈’ 이라 하면 예산을 넘긴 달에도 ‘남는 돈 1,900,000원’ 으로
+    // 읽혀 큰 숫자(남은 예산)와 헷갈렸다. 이름에 식을 함께 적는다.
+    + `<div><dt>계획 차액(예상 수입 − 지출 예산)</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
   return `<section class="k2Card pl2Hero${cls}" aria-labelledby="pl2HeroT">${head}`
     + `<p class="k2Big${numberWithCommas(m.remaining).length >= 11 ? " is-long" : ""}"><b data-ab-num="${m.remaining}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(monthLabel)} 남은 예산">${numberWithCommas(m.remaining)}</b><small>원</small></p>`
     + `<p class="pl2Say${plWonClsV229151(say)}">${say}</p>${asides}${renderBudgetPlanLanesV229151(m, monthLabel)}${foot}</section>`;

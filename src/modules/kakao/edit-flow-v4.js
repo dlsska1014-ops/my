@@ -933,7 +933,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
   if (isKakaoDailyListCommand(raw)) {
     // V22.9.76 카카오 감사 6: "어제기록"·"그제기록"·"7월7일기록"처럼 붙여 쓰면 날짜를 못 읽어 오늘 목록을 보였다.
     // 날짜 부분과 뒤의 ‘기록·내역·목록’을 띄어 읽는다.
-    const date = extractDate(raw.replace(/\s*(기록|내역|목록)(\s*보기)?$/, " $1"));
+    const date = extractDate(raw.replace(/\s*(기록|내역|목록)(\s*(?:보기|보여줘|알려줘))?$/, " $1"));
     if (!date) return kakaoText("달력에 없는 날짜라서 기록을 찾지 않았어요.\n예: 어제 기록 보기 · 7월 10일 기록 보기");
     const rows = await getDailyKakaoRows(env, household.id, user.id, kakaoUserKey, date);
     // V22.9.72: 빈 날은 짧게 알리고 맨 아래 ‘기록하기’ 버튼으로 잇는다(2026-10-20 디자이너 피드백).

@@ -11,8 +11,9 @@ import {
 } from "./edit-session-v4.js";
 import {
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
-  isKakaoReservedCreateFlowReply, parseBareInviteCode, parseKakaoCreateKind, parseKakaoSummaryRange,
-  plausibleHouseholdNameAtKindStep, sanitizeHouseholdNameInput,
+  isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, parseBareInviteCode,
+  parseKakaoCreateKind, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
+  sanitizeHouseholdNameInput,
 } from "./household-budget-commands.js";
 import { parseKakaoSeparatePurchaseCommand } from "./separate-purchase.js";
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
@@ -20,8 +21,8 @@ import { stableShortHash } from "./identity-chat-first.js";
 import { supabase } from "../data/supabase-client.js";
 import {
   isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
-  isLinkCommand, isRecentCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
-  parseGroupBindCommand, parseJoinCode,
+  isKakaoBudgetLeftAskV229159, isLinkCommand, isRecentCommand, isSettlementCommand,
+  isSummaryCommand, isUndoCommand, parseGroupBindCommand, parseJoinCode,
 } from "./simple-commands.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 // @build:imports-end
@@ -291,7 +292,9 @@ function isKakaoReadQuestionV22979(text = "") {
   return /(?:뭐|뭘|얼마나?)\s*(?:썼|샀|나갔|벌었|들어왔)/.test(t) ||
     /(?:쓴|산|나간)\s*(?:거|것|내역)(?:은|는|이|가|을|를|도|만|좀|요|야)?(?=\s|$)/.test(t) ||
     /기록\s*(?:보여|보기|봐|확인|알려)/.test(t) ||
-    /^(?:최근|오늘|어제|그제|이번\s*주|이번\s*달|지난\s*주|저번\s*주|지난\s*달|저번\s*달|\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)\s*(?:기록|내역|지출|수입|요약|정산)/.test(t) || /[?？]\s*$/.test(raw);
+    /^(?:최근|오늘|어제|그제|이번\s*주|이번\s*달|지난\s*주|저번\s*주|지난\s*달|저번\s*달|\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)\s*(?:기록|내역|지출|수입|요약|정산)/.test(t) || /[?？]\s*$/.test(raw) ||
+    // V22.9.159(Codex 처음 검토 #8): 이 판에 더한 고정 조회 말(‘주간 기록’·‘지난달 목록’·‘잔액’·‘이번 달 얼마 남았어’)도 이름이 아니라 조회다 — 그 명령의 판정을 같이 쓴다.
+    isKakaoPeriodRecordAskV229159(raw) || isKakaoBudgetLeftAskV229159(raw);
 }
 
 // rawText 는 앞 ‘기록 ’·‘/’를 떼기 전(멘션만 뗀) 원문이다. ‘기록 보여줘’는 떼고 나면 ‘보여줘’만 남아 조회 질문으로 못 본다.
@@ -360,6 +363,9 @@ async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = u
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
       return null;
     }
+    // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
+    // (clearKakaoFlowStateIfUnchangedV229159). 열거되지 않아 상태 값·비교에는 나타나지 않는다.
+    if (typeof raw === "string") Object.defineProperty(valid, "rawV229159", { value: raw, enumerable: false });
     return valid;
   } catch (err) {
     await clearKakaoFlowState(env, userId, payload);
@@ -395,6 +401,30 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
   });
 }
 
+// V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
+// 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null) {
+  const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
+  if (!raw) return false;
+  const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "{}" }) });
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+// V22.9.159(Codex 재검토 — 예산 단추): 읽었던 흐름 상태가 그대로일 때만 다음 단계로 바꾼다(위와 같은 한 번의 조건부 쓰기). 그사이 다른 요청이 새 흐름
+// (‘이름설정’ 등)을 열었으면 덮지 않는다. 읽은 값을 모르면 쓰지 않는다. 바꿨으면 true.
+async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, next = {}) {
+  const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
+  if (!raw) return false;
+  const flow = String(next?.flow || "").trim();
+  const step = String(next?.step || "").trim();
+  if (!KAKAO_FLOW_STEPS_V2254[flow]?.includes(step)) throw new Error(`invalid_kakao_flow_state:${flow}:${step}`);
+  const value = { flow, step, data: safeObject(next?.data), attempts: Math.max(0, Math.min(5, Number(next?.attempts || 0))), state_version: "v2254", expires_at: Date.now() + 30 * 60 * 1000 };
+  const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(value) }) });
+  return Array.isArray(rows) && rows.length > 0;
+}
+
 async function completeKakaoFlowState(env, userId = "", payload = {}) {
   try {
     await clearKakaoFlowState(env, userId, payload);
@@ -405,14 +435,14 @@ async function completeKakaoFlowState(env, userId = "", payload = {}) {
 }
 // @build:exports-start
 export {
-  clearKakaoFlowState, completeKakaoFlowState, getKakaoFlowState,
-  isExplicitKakaoFlowCancelCommandV2254, isExplicitKakaoTopLevelCommandV2254,
+  clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
+  getKakaoFlowState, isExplicitKakaoFlowCancelCommandV2254, isExplicitKakaoTopLevelCommandV2254,
   isKakaoBudgetSetupCommand, isKakaoCreateFlowCommand, isKakaoFlowCancelCommand,
   isKakaoGuidedCommand, isKakaoJoinFlowCommand, isKakaoMemberAliasCommand, isKakaoStartCommand,
   isMemberAliasCommandFragmentV229152, isUnsafeKakaoMemberAliasInputV229152,
   isUnsafeKakaoNameInputV2254, kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies,
   kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoFlowStateKey,
   kakaoStartQuickReplies, parseDirectMemberAliasCommand, parseMemberAliasAnswerV229152,
-  saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
+  saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
 };
 // @build:exports-end

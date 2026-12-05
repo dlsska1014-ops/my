@@ -171,8 +171,17 @@ function isSummaryCommand(text) {
   return detectKakaoNaturalIntent(text).intent === "SUMMARY" || /^(요약|이번달|이번 달|월요약|월 요약|합계|현황|통계|분류별지출|분류별 지출|이번달요약|이번 달 요약)$/i.test(normalizeText(text)) || isKakaoSpentQuestion(text);
 }
 
+// V22.9.159(제보 점검 2026-12-05 — K2e): 남은 예산을 묻는 금액 없는 고정 꼴 몇 개를 더한다(‘이번달 얼마 남았어’·‘얼마 남았나’·‘남은 돈 알려줘’·‘잔액’ 이
+// 못 알아들음으로 떨어졌다). 띄어쓰기 차이와 끝 물음표만 받고 오타 꼴(‘얼마남앗나’)은 넓게 잡지 않는다.
+const KAKAO_BUDGET_LEFT_ASK_V229159 = /^(?:이번\s?달\s?얼마\s?남았(?:어|나)|얼마\s?남았나|남은\s?(?:돈|예산)\s?알려\s?줘|잔액(?:\s?알려\s?줘)?)\s?[?？]?$/;
+
+// 이름 입력 단계의 조회 판정(guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8)도 이 꼴을 쓴다.
+function isKakaoBudgetLeftAskV229159(text = "") {
+  return KAKAO_BUDGET_LEFT_ASK_V229159.test(normalizeText(text));
+}
+
 function isBudgetCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
+  return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || isKakaoBudgetLeftAskV229159(text) || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
 }
 
 function isRecentCommand(text) {
@@ -230,8 +239,9 @@ function parseGroupBindCommand(text = "") {
 export {
   isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand, isEditGuideSimpleCommand,
   isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
-  isJoinCancelCommand, isKeywordGuideCommand, isLinkCommand, isOpenBuilderGuideCommand,
-  isRecentCommand, isReserveGuideCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
-  kakaoSettlementParts, parseGroupBindCommand, parseJoinCode, parseKakaoMemberPolicyCommand,
+  isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand,
+  isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand, isSettlementCommand,
+  isSummaryCommand, isUndoCommand, kakaoSettlementParts, parseGroupBindCommand, parseJoinCode,
+  parseKakaoMemberPolicyCommand,
 };
 // @build:exports-end

@@ -362,10 +362,16 @@ for (const merged of ["marked-row", "redirect-only", "missing-security"]) {
 }
 
 // A stale initial "no history" read must not win after explicit use commits.
-for (const manual of ["create", "join"]) {
+// V22.9.159(K3 — Codex 재검토): "create-web" 는 같은 경합에서 웹 로그인과 이어진 계정이다. 1:1 자동 선택은 이 판에서 뺐으므로 직접 만든 가계부가
+// 하나뿐이어도 묻지 않고 고르지 않는다 — 챗봇에서만 쓰는 계정("create")·참여("join")와 같이 저장하지 않고, 고르는 물음에 ‘아직 저장하지 않았어요’ 를 붙인다.
+for (const manual of ["create", "join", "create-web"]) {
   await withFixture(async (f) => {
     await skill(f, "시작");
     const userId = JSON.parse(marker(f).value).user_id;
+    if (manual === "create-web") {
+      f.db.accountbook_user_identities ||= [];
+      f.db.accountbook_user_identities.push({ user_id: userId, provider: "kakao", provider_subject: `synthetic-web-${f.key}` });
+    }
     const historyKey = `kakao_first_record_history_v22928:${userId}`;
     const lifecycleKey = `kakao_first_record_lifecycle_v22928:${userId}`;
     const before = f.db.households.length;
@@ -378,7 +384,7 @@ for (const manual of ["create", "join"]) {
       const response = await original(url, init);
       if (!interleaved && u.pathname === "/rest/v1/accountbook_settings" && (u.searchParams.get("key") === `eq.${historyKey}` || String(u.searchParams.get("key") || "").startsWith("in.(") && String(u.searchParams.get("key")).includes(historyKey)) && (!init.method || init.method === "GET")) {
         interleaved = true;
-        if (manual === "create") await runtime.createUserHousehold(f.env, userId, "Synthetic concurrent manual ledger", "Synthetic actor");
+        if (manual !== "join") await runtime.createUserHousehold(f.env, userId, "Synthetic concurrent manual ledger", "Synthetic actor");
         else await runtime.joinHouseholdByCode(f.env, userId, f.db.households[0].invite_code);
       }
       return response;
@@ -388,8 +394,13 @@ for (const manual of ["create", "join"]) {
     eq(result.response.status, 200, `${manual}: interleaved skill request completes safely`);
     ok(interleaved, `${manual}: explicit use commits after stale initial auto-history read`);
     ok(lifecycleClaims >= 2, `${manual}: explicit and auto paths use the same user database lifecycle lease`);
-    eq(f.db.households.length, before + (manual === "create" ? 1 : 0), `${manual}: no automatic fallback ledger after explicit commit`);
+    eq(f.db.households.length, before + (manual === "join" ? 0 : 1), `${manual}: no automatic fallback ledger after explicit commit`);
     eq(f.db.transactions.filter((row) => row.source_user_key === f.key).length, 0, `${manual}: no transaction through stale automatic context`);
+    if (manual === "create-web") {
+      ok(!setting(f, `kakao_selected_household_v2251:${userId}`)?.value, `${manual}: the sole explicit ledger is not selected without the user's choice`);
+      ok(!f.db.accountbook_settings.some((row) => /auto_selected/.test(String(row.key))), `${manual}: no automatic-selection mark is written`);
+      ok(textOf(result.body).startsWith("아직 저장하지 않았어요") && /번호|이름/.test(textOf(result.body)), `${manual}: the reply says nothing was saved and asks which ledger to use`);
+    }
     ok(setting(f, historyKey), `${manual}: durable explicit history remains`);
   });
 }

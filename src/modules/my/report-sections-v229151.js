@@ -1,4 +1,5 @@
 // @build:imports-start
+import { recurringDayLabelV229149 } from "../settings/reserve-plans.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { refundDeductionNote } from "../domain/refund-links.js";
 import {
@@ -206,10 +207,11 @@ function renderLivingReportPartsV229151({ report, selected, month, range = "mont
       + (!report.recurringAvailable ? `<p class="rp3Empty">정기 항목을 불러오지 못했습니다. 새로고침하면 다시 시도합니다.</p>`
         : report.ruleItems.length ? `<ul class="rp3List">${report.ruleItems.map((r) => `<li class="has-day">${rp3DayBadgeV229151(r.day)}<div><b>${escapeHtml(r.memo)}</b><small>매월 ${r.day}일${r.category ? ` · ${escapeHtml(r.category)}` : ""}</small></div><div class="amt">${won(r.amount)}<span class="lrTag ${r.applied ? "isOk" : r.spenderCheck && report.historyAvailable ? "isWarn" : ""}">${!report.historyAvailable ? "반영 확인 불가" : r.applied ? month === currentMonthKst() ? "이번 달 반영" : "선택한 달 반영" : r.spenderCheck ? "지출자 확인 필요" : "반영 전"}</span></div></li>`).join("")}</ul>`
           : `<p class="rp3Empty">등록한 정기 지출이 없어요. <a href="${escapeHtml(reserveHref(month))}">정기 수입·지출</a>에서 월세·통신비 같은 고정비를 등록하면 여기에 모입니다.</p>`);
+  // V22.9.159 D3+: 본 날이 모두 말일인 후보는 지정일이 31 이다 — ‘매월 31일 무렵’ 이 아니라 정기 화면과 같은 ‘매월 말일 무렵’ 이다(1~30 은 예전 글 그대로).
   const candidateBlock = !report.historyAvailable || !report.recurringAvailable
     ? `<p class="rp3Hint">조회하지 못한 기록이나 정기 항목이 있어 반복 지출 후보를 확인할 수 없어요.</p>`
     : report.candidates.length
-      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${c.dayOfMonth}일 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
+      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${recurringDayLabelV229149(c.dayOfMonth)} 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
       : `<p class="rp3Hint">반복 지출 후보가 아직 없어요. 석 달 넘게 기록이 쌓이면 찾아 드립니다.</p>`;
   const upcomingBlock = report.upcoming.length
     ? `<h3 class="rp3Sub">30일 안에 나갈 적립 계획</h3><ul class="rp3List">${report.upcoming.map((u) => `<li class="has-day">${rp3DayBadgeV229151(Number(String(u.due_date).slice(8, 10)) || "", `${Number(String(u.due_date).slice(5, 7)) || ""}월`)}<div><b>${escapeHtml(u.name)}</b><small>${escapeHtml(rp3DueTextV229151(u.due_date, u.days_left))}</small></div><div class="amt">${won(u.amount)}</div></li>`).join("")}</ul>`

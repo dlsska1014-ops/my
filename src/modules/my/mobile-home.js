@@ -567,7 +567,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
     budgets: `<a href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>예산</b><span>남은 돈</span></a>`,
     "reserve-plans": `<a href="/reserve-plans?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>정기 수입·지출</b><span>세금·보험</span></a>`,
     "smart-tools": `<a href="/smart-tools?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>스마트</b><span>스마트 도구</span></a>`,
-    categories: `<a href="/categories?household_id=${encodeURIComponent(householdId)}"><b>분류</b><span>키워드</span></a>`,
+    // V22.9.159 W5: 분류·키워드도 다른 바로가기처럼 보던 달을 싣는다(예전에는 지난달 홈에서 눌러도 이번 달 키워드 화면이 열렸다).
+    categories: `<a href="/categories?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>분류</b><span>키워드</span></a>`,
     menu: `<a href="/menu?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>전체</b><span>메뉴</span></a>`,
   };
   const homeShortcutsInner = applyHomeLayoutSection(homeLayout.shortcuts, homeShortcutParts);
@@ -804,12 +805,18 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // (roomOnly. roomView 는 로그인하면 쓸 수 있는 사람의 방 전용 보기만이다 — V150 Codex 13·재검토 13).
   // 문장·덧말 가운데 금액이 든 것에만 hv2Money — 금액 가리기의 첫 그림 흐림은 그것만 덮는다(금액 없는 문장은 늘 보인다 — 재검토 18).
   const homeMoneyClsV2 = (text) => (/\d[\d,]*(?:\.\d+)?\s*(?:억|천|만|원)/.test(String(text || "").replace(/<[^>]*>/g, "")) ? ' class="hv2Money"' : "");
+  // V22.9.159 W9: 가계부 전체에 기록이 0건(아래 onboardingHtml 이 쓰는 같은 존재 확인 ledgerHasRecords — 더 읽지 않는다)이고 쓸 수 있으면, 이번 달
+  // 머리 카드의 말은 ‘첫 기록 남기기’ 다(빠른 입력 시트를 여는 같은 장치 data-ab-quick-open — 스크립트가 없으면 #add 로 간다). 예산 설정 권유는 그 아래로
+  // 내린다. 입력 바(.abEntryBar)는 900px 이상에서 화면 CSS 가 숨기지만 이 링크는 머리 카드의 말(.hv2Say a)이라 데스크톱에서도 보인다.
+  // 기록이 하나라도 있거나, 0건인지 모르거나(읽기 실패·기록 탭), 쓸 수 없거나, 이번 달이 아니면 예전 그대로다.
+  const homeFirstRecordV229159 = isCurrentMonth && ledgerHasRecords === false && appCanWrite ? `<a href="#add" data-ab-quick-open>첫 기록 남기기</a>` : "";
   const homeSayV2 = !budgetTotal
-    ? (budgetReadFailed ? `<div class="hv2Say"><p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+    ? (budgetReadFailed ? `<div class="hv2Say">${homeFirstRecordV229159}<p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+      : homeFirstRecordV229159 ? `<div class="hv2Say">${homeFirstRecordV229159}${roomOnly ? "" : `<small><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></small>`}</div>`
       : !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
     : homeOverUnsureV2 ? `<div class="hv2Say"><p>환불 차감을 확인하지 못했어요. 쓸 수 있는 돈과 사용률은 차감 전 금액으로 셈한 값이에요. 예산이 남았는지는 잠시 뒤 새로고침해 확인해 주세요.</p></div>`
     : !isCurrentMonth ? (homeEndedMonthV2 && budgetOverAmt > 0 ? `<div class="hv2Say is-over"><p class="hv2Money">예산을 ${numberWithCommas(budgetOverAmt)}원 넘었어요.</p></div>` : "")
-      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
+      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}">${homeFirstRecordV229159}<p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
   // 오늘 뒤 날짜의 기록(V150 Codex 1·재검토 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록이고 그래프의 오늘 점은 오늘까지다. 그 차이를 이루는
   // 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 밝힌다(home-v2-model 의 aheadExpense·aheadRefund). 그래프가 없는 달에도 큰 숫자의 범위를 말한다.
   const homeAheadExpenseV2 = isCurrentMonth && homePaceV2 ? homePaceV2.aheadExpense : 0;

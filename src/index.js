@@ -4080,7 +4080,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.158-TREASURER-COMPLETE";
+const APP_VERSION = "V22.9.159-REPORT-FIXES";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5738,6 +5738,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-05", versions: ["V22.9.159"], title: "카톡 기록 되묻기와 가져오기·정기 항목 고침", items: [
+    "예산을 정하는 중 ‘식비로 90만원’처럼 보내면 지출로 저장하지 않고 다시 묻고, 기록을 저장하면 예산 설정을 멈추도록 했습니다.",
+    "‘친구가 나한테 5만원 보냈어’, 내 계좌 사이 이체, ‘만삼천 이백원’처럼 둘로 갈린 금액은 저장하지 않고 다시 묻도록 했습니다.",
+    "‘이번 주 기록’·‘잔액’에도 답하고, 여러 건 저장 답에서 빠진 건수와 가계부를 고르는 중 저장하지 않은 기록을 알리도록 했습니다.",
+    "파일 가져오기에서 구분 칸과 금액 칸의 수입·지출이 엇갈린 행은 금액 칸을 따르고 확인한 뒤 저장하도록 했습니다.",
+    "정기 항목을 두 창에서 고쳐도 앞의 고침을 덮지 않게 하고, 예산 화면 맨 위 카드의 남는 돈 칸을 ‘계획 차액’으로 바꿨습니다.",
+  ] },
   { date: "2026-12-05", versions: ["V22.9.158"], title: "정산 완료 이력 저장 보호", items: [
     "정산 완료를 누르는 사이 다른 곳에서 이력이 바뀌면 덮어쓰지 않고 다시 확인하도록 했습니다.",
     "정산 완료의 처리 결과를 확인하지 못하면 이력을 먼저 확인하라고 알리도록 했습니다.",
@@ -19125,7 +19132,8 @@ function renderRecurringItemFormV229149({ row = null, householdId = "", month = 
   const preview = editing && memo && rawAmount > 0 ? recurringPreviewTextV229149({ memo, amount: rawAmount, day, type }) : "이름과 금액을 넣으면 어떻게 기록되는지 여기에 보여 드려요.";
   const off = editing && (row.is_active === false || String(row.is_active) === "false");
   const chips = editing ? "" : `<div class="rp2Chips" data-rp2-chips hidden><p class="rp2Label" id="rp2ChipsLabel">자주 쓰는 항목</p><div class="rp2ChipRow" role="group" aria-labelledby="rp2ChipsLabel">${RECURRING_PRESETS_V229149.map((preset) => `<button type="button" class="rp2Chip${preset.type === "income" ? " is-in" : ""}" data-rp2-preset data-memo="${escapeHtml(preset.memo)}" data-type="${preset.type}" data-category="${escapeHtml(preset.category)}" aria-pressed="false">${escapeHtml(preset.memo)}</button>`).join("")}</div></div>`;
-  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(row.id)}"/><input type="hidden" name="return_to" value="/reserve-plans?month=${escapeHtml(month)}&amp;household_id=${escapeHtml(householdId)}#rp-${escapeHtml(row.id)}"/>` : ""}`;
+  // V22.9.159 D2: 고치기 칸에는 이 항목의 판(rev — 고칠 수 있는 칸의 해시)을 싣는다. 두 창에서 같은 항목을 고치면 나중 저장은 처리기가 쓰지 않고 돌려보낸다.
+  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(row.id)}"/><input type="hidden" name="rev" value="${escapeHtml(recurringRuleRevV229159(row))}"/><input type="hidden" name="return_to" value="/reserve-plans?month=${escapeHtml(month)}&amp;household_id=${escapeHtml(householdId)}#rp-${escapeHtml(row.id)}"/>` : ""}`;
   // 꺼 둔 항목은 고쳐도 꺼 둔 채다(처리기가 지킨다). 다시 켜기는 따로 고른다.
   const offNote = off ? `<p class="rp2Fine is-warn">꺼 둔 항목이에요. 고친 내용만 저장하고, 아래 ‘다시 켜기’를 고르지 않으면 계속 꺼 둡니다.</p>` : "";
   const reactivate = off ? `<label class="rp2Check"><input type="checkbox" name="reactivate" value="1"/><span>저장하면서 다시 켜기<small>켜면 매달 자동 기록이 다시 시작돼요</small></span></label>` : "";
@@ -20078,6 +20086,39 @@ async function handleImportTemplateXls(request, env) {
 const ADMIN_IMPORT_MAX_ROWS = 3000;
 const ADMIN_IMPORT_BATCH_ROWS = 1000;
 
+// V22.9.159 (Codex 처음 검토 21): 음수 금액 행을 어느 쪽으로 읽었는지 행마다 남기는 안내 글(예전 글 그대로). 미리보기 위 부호 설명(my/backup-import.js)이
+// 표의 행을 이 글로 세어 행 판정과 맞춘다 — 해석 결과(rows·accepted·sign_convention)는 바꾸지 않는다.
+const IMPORT_REFUND_WARNING_V229159 = "음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.";
+const IMPORT_INCOME_REVERSED_WARNING_V229159 = "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.";
+// V22.9.159 (Codex 처음 검토 18): 관리자 가져오기가 저장하지 않은 방향 어긋남 행(D1)의 안내 — 행 번호(파일의 줄)와 까닭. 다시 올릴 때 이미 저장한 행이
+// 겹치지 않게 그 행만 고쳐 따로 올리라고 한다(행 id 는 원문 전체로 정하므로 고친 파일 전체를 다시 올리면 저장한 행을 같은 행으로 알아보지 못한다).
+function adminImportHeldRowV229159(entry = {}) {
+  const conflict = safeObject(entry.type_conflict);
+  const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0);
+  const amountSide = conflict.amount === "income" ? "수입(입금)" : "지출(출금)";
+  const typeRead = conflict.amount === "income" ? "지출로" : "수입으로";
+  return { row_number: rowNumber, message: `${rowNumber}행: 구분 칸(‘${String(conflict.text || "")}’)은 ${typeRead} 읽히지만 금액이 ${amountSide} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.` };
+}
+// V22.9.159 (Codex 재검토 — 관리자 보류 행): 저장할 행이 없을 때(400 import_rows_need_review) 까닭별로 행 번호(파일의 줄)를 묶는다 — 방향이 다른 행만이
+// 아니라 해석기가 뺀 행(날짜·금액 오류, 제목·합계 행 등)도 까닭마다 보인다. 예전 글은 ‘방향이 다른 1행뿐’ 이라 함께 빠진 날짜 오류 행을 가렸다.
+const ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159 = "구분 칸과 금액 칸의 수입·지출 방향이 다름";
+function adminImportReasonGroupsV229159(heldRows = [], rejected = []) {
+  const groups = new Map();
+  const add = (code, reason, rowNumber) => {
+    if (!groups.has(code)) groups.set(code, { reason_code: code, reason, rows: [] });
+    groups.get(code).rows.push(rowNumber);
+  };
+  for (const held of safeArray(heldRows)) add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
+  for (const item of safeArray(rejected)) add(String(item?.reason_code || "unsupported_row"), String(item?.reason || "제외"), Number(item?.source_location?.start_line || item?.row_number || 0));
+  return [...groups.values()];
+}
+// 까닭마다 ‘까닭 N행(2행, 3행 … 외 M행)’ — 행 번호는 앞 10개까지 적고 나머지는 수로 적는다(전체 번호는 held_rows·reasons 에 있다).
+function adminImportReasonMessageV229159(groups = []) {
+  const list = (rows) => `${rows.slice(0, 10).map((row) => `${row}행`).join(", ")}${rows.length > 10 ? ` 외 ${numberWithCommas(rows.length - 10)}행` : ""}`;
+  const parts = safeArray(groups).map((group) => `${group.reason} ${numberWithCommas(group.rows.length)}행(${list(group.rows)})`);
+  return `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${parts.join(" · ")}. 행을 고친 뒤 다시 올려 주세요.`;
+}
+
 async function handleAdminImportJson(request, env) {
   if (!MY_IMPORT_WRITES_ENABLED_V22959) return jsonResponse({ ok: false, error: "import_recovery_read_only", message: "복구 모드에서는 가져오기를 저장하지 않습니다. 원본과 기존 미리보기를 보관해 주세요." }, 503);
   try {
@@ -20096,13 +20137,35 @@ async function handleAdminImportJson(request, env) {
     // 같은 파일을 다시 내면 두 번 저장됐다. 이제 id 를 (가계부·기본 지출자·원문, 행 순서)로 정해 같은 파일을 다시 제출해도 이미
     // 저장된 행은 건너뛴다. 저장은 1,000행씩 나눠 최대 ADMIN_IMPORT_MAX_ROWS 행까지 하고(저장소 호출: 묶음당 1번 + 확인 80행당 1번),
     // 그보다 많거나 파일을 끝까지 읽지 못했으면 아무것도 저장하지 않고 나눠 올리라고 답한다.
-    const cleaned = cleanImportedRowsForInsert(parsed.rows);
+    // V22.9.159 (Codex 처음 검토 18): 통장 꼴 표에서 구분 글과 금액 칸의 수입·지출 방향이 어긋난 행(D1 — 미리보기에서는 확인 필요로 기본 선택하지 않는
+    // 행)은 이 길이 확인 없이 바로 저장하므로 저장하지 않고 행 번호·까닭을 돌려준다(held_rows·warnings). 행 id 는 예전처럼 저장 후보 전체의 순서로 정해
+    // 같은 파일을 다시 내도 저장한 행은 다시 넣지 않는다. 다른 확인 필요 까닭(음수 환불·수입 정정·취소 말·연도 기준·외화 표시)은 예전처럼 저장한다.
+    // (Codex 재검토) 보류한 행은 응답에 전부 싣는다(예전 20개까지). 저장할 행이 없으면 400 에 까닭별 행(reasons — 방향 다름·날짜 오류 등)을 싣는다.
+    // 행 id 를 정하는 방식(원문 전체 + 저장 후보 전체의 순서)은 바탕 동작이라 바꾸지 않는다 — 고친 파일 전체를 다시 올리면 저장한 행이 다시 들어갈 수
+    // 있어, 업로드 화면 글은 보류한 행만 고쳐 따로 올리라고 안내한다(web/menu-and-guides.js).
+    const heldEntriesV229159 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.type_conflict && entry.row).map((entry) => [entry.row, entry]));
+    const candidates = [];
+    for (const parsedRow of safeArray(parsed.rows)) {
+      const [clean] = cleanImportedRowsForInsert([parsedRow]);
+      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null });
+    }
+    const cleaned = candidates.map((candidate) => candidate.row);
     if (parsed.analysis_complete === false || cleaned.length > ADMIN_IMPORT_MAX_ROWS) {
       return jsonResponse({ ok: false, error: "import_too_many_rows", rows: cleaned.length, max_rows: ADMIN_IMPORT_MAX_ROWS, message: `저장할 수 있는 행이 ${numberWithCommas(cleaned.length)}행${parsed.analysis_complete === false ? " 넘게 있어" : "이라"} 아무것도 저장하지 않았습니다. 한 번에 ${numberWithCommas(ADMIN_IMPORT_MAX_ROWS)}행까지 가져올 수 있으니 파일을 나눠 올려 주세요.` }, 413);
     }
     const idSeed = `admin:${await sha256Hex(`${householdId}|${defaultUserId}|${rawText}`)}`;
     const rows = [];
-    for (const [index, row] of cleaned.entries()) rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
+    const heldRows = [];
+    for (const [index, candidate] of candidates.entries()) {
+      if (candidate.held) { heldRows.push(adminImportHeldRowV229159(candidate.held)); continue; }
+      const row = candidate.row;
+      rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
+    }
+    const heldWarnings = heldRows.map((item) => item.message);
+    if (!rows.length && heldRows.length) {
+      const reasons = adminImportReasonGroupsV229159(heldRows, parsed.rejected);
+      return jsonResponse({ ok: false, error: "import_rows_need_review", held: heldRows.length, held_rows: heldRows, reasons, skipped: parsed.skipped + heldRows.length, warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), message: adminImportReasonMessageV229159(reasons) }, 400);
+    }
     if (!rows.length) return jsonResponse({ ok: false, error: "no_valid_rows", message: "저장 가능한 행을 찾지 못했습니다.", skipped: parsed.skipped }, 400);
     if (rows.some((row) => !activeSpenderExists(members, row.user_id))) return jsonResponse({ ok: false, error: "spender_not_member", message: "가져오기 행의 지출자가 현재 가계부의 활성 참여자가 아닙니다." }, 400);
     let inserted = 0, duplicates = 0, committedRows = 0;
@@ -20123,7 +20186,7 @@ async function handleAdminImportJson(request, env) {
     }
     const found = await reconcileImportedTransactionIds(env, householdId, rows.map(row => ({ ...row, source: "my_import" })));
     if (found.size !== rows.length) return jsonResponse({ ok: false, error: "import_write_unknown", inserted, message: "저장된 내용을 파일과 맞춰 보지 못했습니다. 거래 목록에서 결과를 확인해 주세요. 같은 파일을 그대로 다시 제출해도 이미 저장된 행은 다시 넣지 않습니다." }, 503);
-    return jsonResponse({ ok: true, inserted, skipped: parsed.skipped + duplicates, duplicates, rows: rows.length, date_samples: rows.slice(0, 5).map(r => r.transaction_date), warnings: parsed.warnings.slice(0, 20) });
+    return jsonResponse({ ok: true, inserted, skipped: parsed.skipped + duplicates + heldRows.length, duplicates, rows: rows.length, date_samples: rows.slice(0, 5).map(r => r.transaction_date), warnings: [...heldWarnings, ...parsed.warnings].slice(0, 20), ...(heldRows.length ? { held: heldRows.length, held_rows: heldRows } : {}) });
   } catch (err) {
     rememberOpsEvent({ kind: "admin_import_failed", severity: "error", path: "/admin/import/json", method: "POST", detail: safeError(err) });
     return jsonResponse({ ok: false, error: "import_failed", message: "가져오기를 완료하지 못했습니다. 거래 목록에서 저장 결과를 확인한 뒤 같은 파일을 다시 제출해 주세요." }, 500);
@@ -20645,6 +20708,50 @@ function importDateFromFreeText(text = "", options = {}) {
   return importDateYearAllowed(quickInputDate(raw, context.reference_date), options);
 }
 
+// V22.9.159 (Codex 처음 검토 16·17): 금액 칸이 수입·지출 방향을 정하는 규칙(D1)은 수입(입금)·지출(출금) 금액 칸이 둘 다 있는 표 — 통장 꼴 — 에서만 쓴다.
+// ‘승인금액’·‘결제금액’ 처럼 지출 칸 별칭인 금액 칸 하나만 있는 카드 명세서는 승인과 취소를 한 칸에 적으므로 구분 글·취소 문맥이 먼저다(예전 그대로).
+// 외화 금액 칸은 세지 않는다(해석이 원화 금액 칸만 쓰는 것과 같다).
+// V22.9.159 (Codex 재검토 16): 통장 꼴로 세는 칸은 제목이 수입·지출 금액 칸 별칭과 꼭 같은 칸(‘입금액’·‘출금액(원)’·‘맡기신금액’·‘찾으신금액’ 등 —
+// canonicalImportHeaderField)이나 열 연결에서 수입·지출 금액으로 지정한 칸뿐이다(두 경우 모두 칸의 exact 가 field 와 같다). ‘입금상태’·‘입금계좌’·
+// ‘입금은행’ 처럼 ‘입금’ 이 든 금액 아닌 칸은 열 연결이 예전처럼 수입 칸으로 어림해 읽어도 통장 꼴을 만들지 않는다 — 처음 고침은 빈 ‘입금상태’ 칸 하나로
+// ‘승인금액’ 하나뿐인 카드 명세서를 통장 꼴로 보아 ‘수입·카드취소 10,000’ 을 지출 후보로 바꿨다(관리자 길은 저장하지 않았다).
+const IMPORT_FOREIGN_HEADER_V229159 = /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i;
+function importBankbookColumnsV229159(columns = [], headers = []) {
+  const has = (field) => safeArray(columns).some((column, index) => column?.field === field && column.exact === field && !column.foreign && !IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? "")));
+  return has("income") && has("expense");
+}
+// 한 행(가져오기 객체)이 통장 꼴 표에서 왔는가. 제목 행으로 만든 객체는 표의 칸 구성(__bankbook)을, 그 밖의 객체는 칸 이름(키)이 수입·지출 금액 칸
+// 별칭과 꼭 같은지를 본다(Codex 재검토 16 — 어림해 읽은 칸 이름과 그 이름으로 채운 __canonical 의 칸은 세지 않는다).
+function importBankbookRowV229159(obj = {}) {
+  if (obj.__mapped === true) return obj.__bankbook === true;
+  const fields = new Set();
+  for (const header of safeArray(obj.__headers)) if (!IMPORT_FOREIGN_HEADER_V229159.test(String(header))) fields.add(canonicalImportHeaderField(header));
+  for (const key of Object.keys(obj || {})) if (!key.startsWith("__") && !IMPORT_FOREIGN_HEADER_V229159.test(key)) fields.add(canonicalImportHeaderField(key));
+  return fields.has("income") && fields.has("expense");
+}
+
+// V22.9.159 (Codex 재검토 17): 한 행에서 금액을 읽을 칸의 차례 — 행 해석(normalizeImportedRecordDetailed)과 파일 부호 추론(detectImportSignConvention)이
+// 이 함수 하나를 같이 쓴다. 수입(입금) 금액 칸 > 지출(출금) 금액 칸 > 금액 칸 차례로 금액이 0 보다 큰 칸을 고른다(행 해석의 예전 차례 그대로).
+// 예전에는 부호 추론만 표의 왼쪽부터 처음 금액이 든 칸을 골라, ‘거래금액,입금액,출금액’ 에 ‘-10000,-10000,(빈칸)’ 인 두 행이 거래금액이 앞이면
+// 음수 = 지출 파일(행은 수입 둘, 기본 선택), 입금액이 앞이면 보통 파일(행은 지출 둘, 확인 필요)이 됐다.
+function importPickMoneyV229159(incomeInfo = {}, expenseInfo = {}, amountInfo = {}) {
+  if (incomeInfo.amount > 0) return { info: incomeInfo, field: "income" };
+  if (expenseInfo.amount > 0) return { info: expenseInfo, field: "expense" };
+  return { info: amountInfo, field: "amount" };
+}
+// 부호 추론에서 한 행의 수입·지출·금액 칸마다 값을 읽을 칸 번호(없으면 -1). 가져오기 객체(importObjectFromHeaders)가 행 해석에 넘기는 값과 같은 칸을
+// 고른다 — 외화 칸은 빼고, 값이 든 첫 칸, 원화 표시 칸(local)이 있으면 그 칸.
+function importMoneyColumnIndexesV229159(columns = [], headers = [], cells = []) {
+  const indexes = { income: -1, expense: -1, amount: -1 };
+  safeArray(columns).forEach((column, index) => {
+    const field = column?.field;
+    if (!["income", "expense", "amount"].includes(field) || column.foreign || IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? ""))) return;
+    if (!String(cells[index] ?? "").trim()) return;
+    if (column.local || indexes[field] < 0) indexes[field] = index;
+  });
+  return indexes;
+}
+
 // 날짜 열(제목 표의 date 필드, 키:값 행의 날짜 항목, 객체의 날짜 키)이 있는 행인지.
 function importHasDateField(obj = {}) {
   if (obj.__mapped === true) return obj.__has_date === true;
@@ -20693,6 +20800,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
   let sectionId = 1;
   let columns = effectiveImportColumns(headers, sectionId, options);
   let fields = columns.map((column) => column.field);
+  let bankbook = importBankbookColumnsV229159(columns, headers);
   let positiveExpense = 0;
   let negativeIncome = 0;
   let refundNegative = 0;
@@ -20701,23 +20809,34 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     if (!cells.some((cell) => String(cell ?? "").trim())) continue;
     if (cells.csv_error) continue;
     if (isImportSheetMarker(cells)) continue;
-    if (options.mappingPlan?.headerIndexes.has(i)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map(column => column.field); continue; }
+    if (options.mappingPlan?.headerIndexes.has(i)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map(column => column.field); bankbook = importBankbookColumnsV229159(columns, headers); continue; }
     const aligned = alignImportCells(headers, cells, columns);
     let money = null;
+    let moneyField = "";
     let typed = "";
     if (aligned.matched) {
+      // V22.9.159 (Codex 재검토 17): 금액 칸은 행 해석과 같은 차례(importPickMoneyV229159)로 고른 칸 하나만 본다 — 칸마다 행 해석이 읽는 값(외화 칸은
+      // 빼고, 값이 든 첫 칸, 원화 표시 칸이 있으면 그 칸)을 놓고 수입 > 지출 > 금액. 예전에는 왼쪽부터 처음 금액이 든 칸이라 칸 순서에 따라 행 해석과
+      // 다른 칸을 봤다. 구분 칸의 글과 고른 금액 칸 가운데 뒤에 있는 쪽이 구분(typed)이 되는 것은 예전 그대로다(통장 꼴은 아래에서 금액 칸으로 정한다).
+      const moneyIndexes = importMoneyColumnIndexesV229159(columns, headers, aligned.cells);
+      const infoAt = (index) => parseImportAmountCell(index >= 0 ? String(aligned.cells[index] ?? "").trim() : "");
+      const picked = importPickMoneyV229159(infoAt(moneyIndexes.income), infoAt(moneyIndexes.expense), infoAt(moneyIndexes.amount));
+      const pickedIndex = picked.info.amount > 0 ? moneyIndexes[picked.field] : -1;
       fields.forEach((field, index) => {
         const value = String(aligned.cells[index] ?? "").trim();
         if (!value) return;
         if (field === "type") typed = normalizeImportTypeValue(value) || typed;
-        if (!["amount", "income", "expense"].includes(field) || money || /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(String(headers[index]))) return;
-        const info = parseImportAmountCell(value);
-        if (info.amount > 0) { money = info; if (field !== "amount") typed = field; }
+        if (index !== pickedIndex) return;
+        money = picked.info; moneyField = field; if (field !== "amount") typed = field;
       });
     }
+    // V22.9.159 (Codex 처음 검토 17): 통장 꼴 표는 행 해석(D1)처럼 금액이 든 수입·지출 칸이 구분 글보다 먼저다 — 열을 다 본 뒤 정하므로 칸 순서와 상관없다.
+    // 예전에는 구분 칸이 금액 칸 뒤에 있으면 구분 글이, 앞에 있으면 금액 칸이 이겨, 같은 행을 칸 순서만 바꿔도 파일의 부호 규칙(음수 = 지출인가)과
+    // 행의 구분이 달라졌다(입금액 −10,000 + 구분 ‘출금’ 두 행 = 수입 둘 / 지출 둘). 금액 칸이 하나뿐인 표는 예전 그대로다.
+    if (bankbook && (moneyField === "income" || moneyField === "expense")) typed = moneyField;
     // 금액이 없는 행만 제목 행인지 본다(제목 판정은 비싸고, 금액이 있는 행은 제목이 아니다).
     if (!money) {
-      if (!options.mappingPlan && looksLikeImportHeader(cells, options)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map((column) => column.field); }
+      if (!options.mappingPlan && looksLikeImportHeader(cells, options)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map((column) => column.field); bankbook = importBankbookColumnsV229159(columns, headers); }
       continue;
     }
     const inferenceCells = aligned.cells.filter((_, index) => ["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(columns[index]?.field));
@@ -20899,6 +21018,8 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     }
   });
   obj.__local_money = localMoney.size > 0;
+  // V22.9.159 (Codex 처음 검토 16): 행 칸이 비어도 표가 통장 꼴인지 알 수 있게 칸 구성으로 적어 둔다(__canonical 에는 값이 든 칸만 있다).
+  obj.__bankbook = importBankbookColumnsV229159(columns, headers);
   return obj;
 }
 
@@ -21059,9 +21180,11 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   if ([incomeInfo, expenseInfo, amountInfo].some((info) => info.present && !info.valid)) return { row: null, rejection: importRejection("invalid_amount", options.rowNumber, rawText), warnings };
   if (incomeInfo.amount > 0 && expenseInfo.amount > 0) return { row: null, rejection: importRejection("both_income_expense", options.rowNumber, rawText), warnings };
 
-  let chosen = incomeInfo.amount > 0 ? incomeInfo : expenseInfo.amount > 0 ? expenseInfo : amountInfo;
+  // V22.9.159 (Codex 재검토 17): 금액 칸의 차례는 파일 부호 추론과 같은 함수로 정한다(수입 > 지출 > 금액 — 예전 차례 그대로).
+  const pickedMoneyV229159 = importPickMoneyV229159(incomeInfo, expenseInfo, amountInfo);
+  let chosen = pickedMoneyV229159.info;
   if (IMPORT_FOREIGN_MARK_V22994.test(chosen.raw || "")) return importForeignAmountRejectionV22994(options.rowNumber, rawText);
-  let forcedType = incomeInfo.amount > 0 ? "income" : expenseInfo.amount > 0 ? "expense" : "";
+  let forcedType = pickedMoneyV229159.field === "amount" ? "" : pickedMoneyV229159.field;
   const anyAmountPresent = amountInfo.present || incomeInfo.present || expenseInfo.present;
   let inferredAmount = false, inferredLocal = false;
   if (!chosen.amount && !canonicalImportValue(obj, "amount") && !canonicalImportValue(obj, "income") && !canonicalImportValue(obj, "expense")) {
@@ -21115,12 +21238,21 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
 
   const typeVal = canonicalImportValue(obj, "type");
   const normalizedType = normalizeImportTypeValue(typeVal);
+  // V22.9.159 D1: 금액이 수입(입금)·지출(출금) 금액 칸 가운데 한쪽에만 있으면 그 칸이 방향을 정한다. 구분 글이 반대로 읽히면(출금 칸 + ‘입금’·
+  // ‘급여이체 출금’·‘Credit Card Purchase’, 입금 칸 + ‘출금’) 금액 칸을 따르고 구분 글은 없던 것처럼 본다(음수의 환불·수입 정정 규칙도 금액 칸으로).
+  // 예전에는 구분 글이 이겨 출금 칸의 돈이 수입으로 저장됐다. 그 행은 까닭 글과 함께 확인 필요로 두어 미리보기에서 기본 선택하지 않는다.
+  // 구분 글이 금액 칸과 같은 쪽이거나, 금액 칸이 하나뿐인 표(부호·구분 글로 정하는 표)는 예전 그대로다. 금액·날짜 읽기는 넓히지 않는다.
+  // (Codex 처음 검토 16) 이 규칙은 수입·지출 금액 칸이 둘 다 있는 표(통장 꼴)에만 쓴다. ‘승인금액’·‘결제금액’ 은 지출 칸 별칭이지만 그 칸 하나뿐인 카드
+  // 명세서는 승인과 취소를 같은 칸에 적는다 — 예전처럼 구분 글(‘수입’)·취소 문맥이 먼저다(이 판 처음 고침은 ‘수입·카드취소 10,000’ 을 지출로 저장했다).
+  const typeConflictV229159 = !!(importBankbookRowV229159(obj) && normalizedType && forcedType && normalizedType !== forcedType);
+  const directionTypeV229159 = typeConflictV229159 ? "" : normalizedType;
+  if (typeConflictV229159) warnings.push(`구분 칸(‘${String(typeVal).slice(0, 30)}’)은 ${normalizedType === "income" ? "수입으로" : "지출로"} 읽히지만 금액이 ${forcedType === "income" ? "수입(입금)" : "지출(출금)"} 금액 칸에 있어 금액 칸을 따랐습니다. 확인 후 저장하세요.`);
   // V22.9.37 감사 T9: 문맥으로 구분을 정할 때는 칸을 구분자 대신 공백으로 이어 본다. "…,급여,월급,…" 처럼 쉼표에
   // 붙은 수입 말은 단어 경계(공백) 규칙에 걸리지 않아 월급·판매가 지출이 됐다. 규칙 자체는 공용 detectType(D2)이다.
   const cellsText = safeArray(contextCells).length > 1 ? contextCells.map((cell) => String(cell ?? "")).join(" ") : contextText;
   // V22.9.37 감사 T10: 파일 전체가 부호로 수입·지출을 적은 내보내기(음수 = 지출, 양수 = 수입)면 음수를 환불로 뒤집지 않는다.
   const signedFile = options.signConvention === "signed";
-  let type = normalizedType || forcedType || (chosen.negative ? "expense" : "");
+  let type = directionTypeV229159 || forcedType || (chosen.negative ? "expense" : "");
   if (!type && signedFile) {
     type = "income";
     if (detectType(cellsText) === "expense") warnings.push("파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.");
@@ -21141,19 +21273,19 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // V22.9.94 C-8: 부호 파일(음수 = 지출)이라도 환불 말이 든 음수 행은 부호 규칙과 맞지 않는다(그런 파일의 환불은 양수다). 행 수로 뜻이 바뀌지
   // 않게 한 행만 가져올 때와 같이 환급(수입)·확인 필요로 둔다. 예전에는 같은 행이 둘 이상이면 양수 지출로 기본 선택됐다.
   const signedRefund = signedFile && chosen.negative && !backup && importRefundContextV22994(contextText);
-  if ((!signedFile || signedRefund) && chosen.negative && (normalizedType === "expense" || forcedType === "expense" || genericNegative)) {
+  if ((!signedFile || signedRefund) && chosen.negative && (directionTypeV229159 === "expense" || forcedType === "expense" || genericNegative)) {
     type = "income";
     refundFlipped = true;
-    warnings.push("음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.");
+    warnings.push(IMPORT_REFUND_WARNING_V229159);
     if (signedRefund) warnings.push("환불·취소 내용이 있는 음수 금액이라 파일의 부호 규칙(음수 = 지출)을 적용하지 않았습니다.");
   }
   // V22.9.76 감사 P1-3: 구분 열이 수입인데 금액이 음수면 수입 취소·정정이다. 예전에는 부호를 떼어 양수 수입으로 저장해
   // 수입이 오히려 늘었다. 음수 지출과 같은 규칙으로 반대 구분(지출)으로 돌리고, 확인 표시를 남겨 미리보기에서 기본 선택하지 않는다.
   let incomeReversed = false;
-  if (!signedFile && chosen.negative && !refundFlipped && (normalizedType === "income" || (!normalizedType && forcedType === "income"))) {
+  if (!signedFile && chosen.negative && !refundFlipped && (directionTypeV229159 === "income" || (!directionTypeV229159 && forcedType === "income"))) {
     type = "expense";
     incomeReversed = true;
-    warnings.push("음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.");
+    warnings.push(IMPORT_INCOME_REVERSED_WARNING_V229159);
   }
 
   let paymentVal = canonicalImportValue(obj, "payment");
@@ -21191,9 +21323,14 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159,
   };
-  return { row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal) };
+  // V22.9.159 (Codex 처음 검토 18): D1 방향 어긋남은 행 밖에 함께 돌려준다(저장할 행의 값에는 넣지 않는다 — 관리자 가져오기가 그 행을 저장하지 않는다).
+  // 어긋난 행에만 붙여 다른 행의 결과는 예전과 같다.
+  return {
+    row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal),
+    ...(typeConflictV229159 ? { typeConflict: { text: String(typeVal).slice(0, 30), amount: forcedType } } : {}),
+  };
 }
 
 // V22.9.77 감사 E-1: 해석 한 번 동안 KST 현재 시각 형식기를 하나만 쓴다(자연어 행마다 새로 만들던 것). 결과는 그대로다.
@@ -21367,7 +21504,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
     // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
     const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}) });
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -32370,12 +32507,13 @@ async function handleBeginnerGuidePage(request, env, url) {
   const hasPayment = payments.length > 0;
   const hasReserve = reserves.length > 0;
   const hasTx = rows.length > 0;
+  // V22.9.159 W5: 5단계(분류·키워드)도 다른 단계처럼 보던 달(month)을 싣는다.
   const steps = [
     { no: 1, title: "우리집 가계부 선택", done: hasHousehold, body: "가족/부부/모임 단위로 장부를 나눕니다.", href: "/households", action: "가계부 관리" },
     { no: 2, title: "월 수입 기준 입력", done: hasIncomeBudget, body: "월급이나 평균 수입을 기준으로 예산 비율을 계산합니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "수입 기준 입력" },
     { no: 3, title: "월 전체 예산 정하기", done: hasTotalBudget, body: "이번 달 쓸 수 있는 총 금액을 정합니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "전체 예산 입력" },
     { no: 4, title: "분류별 예산 나누기", done: hasCategoryBudget, body: "식비, 교통, 보험처럼 자주 쓰는 분류별로 예산을 나눕니다.", href: `/budgets?month=${encodeURIComponent(month)}${hh}`, action: "분류 예산 설정" },
-    { no: 5, title: "분류·키워드 설정", done: hasKeywords, body: "커피를 식비로 볼지 용돈으로 볼지 우리집 기준을 정합니다.", href: householdId ? `/categories?household_id=${encodeURIComponent(householdId)}` : "/categories", action: "키워드 설정" },
+    { no: 5, title: "분류·키워드 설정", done: hasKeywords, body: "커피를 식비로 볼지 용돈으로 볼지 우리집 기준을 정합니다.", href: `/categories?month=${encodeURIComponent(month)}${hh}`, action: "키워드 설정" },
     { no: 6, title: "카드·현금·통장 등록", done: hasPayment, body: "신용카드, 체크카드, 현금, 통장, 간편결제를 나눠 등록합니다.", href: `/payment-methods?month=${encodeURIComponent(month)}${hh}`, action: "결제수단 등록" },
     { no: 7, title: "정기지출 준비", done: hasReserve, body: "재산세, 자동차세, 자동차보험처럼 큰돈을 미리 준비합니다.", href: `/reserve-plans?month=${encodeURIComponent(month)}${hh}`, action: "정기지출 등록" },
     { no: 8, title: "첫 기록 입력", done: hasTx, body: "카톡이나 모바일에서 '점심 12000원 국민카드'처럼 입력합니다.", href: `/app?month=${encodeURIComponent(month)}${hh}#add`, action: "첫 기록 입력" },
@@ -32571,6 +32709,9 @@ function renderImportTab({ month, households = [], household, defaultHouseholdId
   if (!households.length) {
     return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">업로드하려면 먼저 가계부가 필요합니다.</p><div class="onboardActions"><a href="/households">가계부 만들기</a></div></section>`;
   }
+  // V22.9.159 (Codex 처음 검토 18): 업로드 스크립트의 완료 글에 확인이 필요해 저장하지 않은 행(held·held_rows — 구분 칸과 금액 칸의 방향이 다른 행)을 함께 보인다.
+  // (Codex 재검토) 보류 행은 행 번호로 보인다(앞 10개 + 나머지 수 — 예전에는 까닭 글 세 개뿐이었다). 보류한 행만 고쳐 따로 올리라고 안내한다 — 행 id 가
+  // 원문 전체로 정해져 고친 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있다. 저장할 행이 없을 때(400)는 서버 글이 까닭별 행을 싣는다.
   return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">위 ‘가계부’ 칸의 가계부에 올립니다. 다른 가계부에 올리려면 그 칸의 ‘다른 가계부’ 를 누르세요.</p><div class="templateLinks"><a class="btn ghost" href="/admin/import/template.csv">CSV 양식 다운로드</a><a class="btn ghost" href="/admin/import/template.xls">엑셀 양식 다운로드</a></div></section><section class="card"><h3>1. 업로드 대상 가계부</h3><p class="muted" style="margin:0">현재 업로드 대상: <b id="importTargetName">${escapeHtml(selectedHousehold?.name || "선택 안 됨")}</b> — 위 ‘가계부’ 칸의 가계부예요.</p></section><section class="importGrid"><div class="card"><h3>2. 파일 업로드</h3><div class="formField"><label>업로드 기본 지출자</label><select id="importUserId">${importSpenderOptions}</select></div><div class="importDrop"><input id="importFile" type="file" accept=".csv,.txt,.tsv,.xls,.xlsx"/><div class="fileHint">CSV, TXT, TSV는 바로 분석합니다. XLS/XLSX는 브라우저에서 변환을 시도하며, 안 되면 엑셀에서 CSV로 저장 후 업로드하세요.</div></div><h3 style="margin-top:18px">또는 내용 붙여넣기</h3><textarea id="importText" class="importPaste" placeholder="엑셀에서 복사해 붙여넣거나, 자유 형식으로 입력하세요.&#10;예:&#10;2026-06-18,지출,12000,식비,점심,카드&#10;어제 병원 만오천원&#10;수입 300만원 급여"></textarea><div class="onboardActions"><button type="button" onclick="previewImportRows()">미리보기</button><button type="button" onclick="uploadImportRows()">업로드</button><button class="soft" type="button" onclick="clearImportRows()">비우기</button></div><div id="importStatus" class="importStatus" style="margin-top:12px">파일을 선택하거나 내용을 붙여넣은 뒤 미리보기를 누르세요.</div></div><div class="card"><h3>자동 분석 기준</h3><div class="mappingList"><div><b>날짜</b><br/>날짜, 일자, 거래일, 사용일, 승인일, date, 1/1/26</div><div><b>금액</b><br/>금액, 결제금액, 실지출, 지출, 수입, 출금, 입금</div><div><b>분류/내용</b><br/>분류, 카테고리, 내용, 메모, 적요, 사용처, 가맹점</div><div><b>결제수단</b><br/>카드, 현금, 계좌, 결제수단, payment</div></div><p class="muted">분류가 비어 있으면 기존 카카오 입력 분석 규칙으로 자동 분류합니다.</p></div></section><section class="card"><h3>업로드 미리보기</h3><div id="importPreview" class="importPreview"><div class="empty">아직 미리보기 데이터가 없습니다.</div></div></section><script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script><script>
 window.__IMPORT_HOUSEHOLD_ID__=${JSON.stringify(effectiveHouseholdId)};
 function setImportStatus(msg, cls){var el=document.getElementById('importStatus');if(!el)return;el.className='importStatus '+(cls||'');el.textContent=msg;}
@@ -32581,7 +32722,8 @@ function localPreviewRows(text){var lines=guessLines(text);var rows=[];for(var i
 function renderImportPreview(text){var rows=localPreviewRows(text);if(!rows.length){document.getElementById('importPreview').innerHTML='<div class="empty">읽을 데이터가 없습니다.</div>';return;}var html='<table><tbody>';for(var i=0;i<Math.min(rows.length,30);i++){html+='<tr>'+rows[i].slice(0,8).map(function(c){return '<td>'+String(c||'').replace(/[&<>]/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[m];})+'</td>';}).join('')+'</tr>';}html+='</tbody></table>';document.getElementById('importPreview').innerHTML=html;setImportStatus('미리보기 '+rows.length+'행을 읽었습니다. 업로드 전 날짜/금액 열이 잘 보이는지 확인하세요.','ok');}
 function previewImportRows(){renderImportPreview(document.getElementById('importText').value);}
 function getImportHouseholdId(){var sel=document.getElementById('importHouseholdSelect');return (sel&&sel.value)||window.__IMPORT_HOUSEHOLD_ID__||'';}
-async function uploadImportRows(){var raw=document.getElementById('importText').value;var householdId=getImportHouseholdId();if(!householdId){setImportStatus('업로드할 가계부를 먼저 선택하세요. 상단의 가계부 선택 후 다시 시도하세요.','err');return;}if(!raw.trim()){setImportStatus('업로드할 내용이 없습니다.','err');return;}setImportStatus('업로드 중입니다...','');try{var res=await fetch('/admin/import/json',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({household_id:householdId,user_id:(document.getElementById('importUserId')?document.getElementById('importUserId').value:''),raw_text:raw})});var text=await res.text();var data=null;try{data=JSON.parse(text);}catch(parseErr){var head=String(text||'').slice(0,80).replace(/\s+/g,' ');throw new Error(res.status===401?'로그인 세션이 만료되었습니다. 새로고침 후 다시 로그인하세요.':'서버가 JSON이 아닌 응답을 보냈습니다: '+head);}if(!res.ok||!data.ok)throw new Error((data&&(data.message||data.error))||('서버 오류 HTTP '+res.status));setImportStatus('업로드 완료: '+data.inserted+'건 저장, '+data.skipped+'건 제외'+(data.date_samples&&data.date_samples.length?' · 날짜 예시: '+data.date_samples.join(', '):''),'ok');}catch(e){setImportStatus('업로드 실패: '+(e.message||e),'err');}}
+function importHeldRowList(rows,total){var nums=(rows||[]).map(function(h){return Number(h&&h.row_number)||0;}).filter(function(n){return n>0;});var shown=nums.slice(0,10);var count=Math.max(Number(total)||0,nums.length);return shown.map(function(n){return n+'행';}).join(', ')+(count>shown.length?' 외 '+(count-shown.length)+'건':'');}
+async function uploadImportRows(){var raw=document.getElementById('importText').value;var householdId=getImportHouseholdId();if(!householdId){setImportStatus('업로드할 가계부를 먼저 선택하세요. 상단의 가계부 선택 후 다시 시도하세요.','err');return;}if(!raw.trim()){setImportStatus('업로드할 내용이 없습니다.','err');return;}setImportStatus('업로드 중입니다...','');try{var res=await fetch('/admin/import/json',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({household_id:householdId,user_id:(document.getElementById('importUserId')?document.getElementById('importUserId').value:''),raw_text:raw})});var text=await res.text();var data=null;try{data=JSON.parse(text);}catch(parseErr){var head=String(text||'').slice(0,80).replace(/\s+/g,' ');throw new Error(res.status===401?'로그인 세션이 만료되었습니다. 새로고침 후 다시 로그인하세요.':'서버가 JSON이 아닌 응답을 보냈습니다: '+head);}if(!res.ok||!data.ok)throw new Error((data&&(data.message||data.error))||('서버 오류 HTTP '+res.status));setImportStatus('업로드 완료: '+data.inserted+'건 저장, '+data.skipped+'건 제외'+(data.held?' · 확인이 필요해 저장하지 않은 행 '+data.held+'건('+importHeldRowList(data.held_rows,data.held)+') — 구분 칸과 금액 칸의 수입·지출 방향이 달라요. 보류된 행만 고쳐서 따로 올려 주세요. 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있어요.':'')+(data.date_samples&&data.date_samples.length?' · 날짜 예시: '+data.date_samples.join(', '):''),'ok');}catch(e){setImportStatus('업로드 실패: '+(e.message||e),'err');}}
 function decodeImportBytes(bytes){if(bytes[0]===0xff&&bytes[1]===0xfe)return {text:new TextDecoder('utf-16le').decode(bytes),label:'UTF-16'};if(bytes[0]===0xfe&&bytes[1]===0xff)return {text:new TextDecoder('utf-16be').decode(bytes),label:'UTF-16'};try{return {text:new TextDecoder('utf-8',{fatal:true}).decode(bytes),label:''};}catch(_){}try{return {text:new TextDecoder('euc-kr').decode(bytes),label:'CP949(한글 윈도우)'};}catch(_){}return {text:new TextDecoder('utf-8').decode(bytes),label:''};}
 document.getElementById('importFile').addEventListener('change',function(ev){var file=ev.target.files&&ev.target.files[0];if(!file)return;var name=(file.name||'').toLowerCase();if(/\\.xlsx?$/.test(name)){var reader=new FileReader();reader.onload=function(e){try{if(!window.XLSX)throw new Error('엑셀 변환 라이브러리를 불러오지 못했습니다. CSV로 저장 후 다시 업로드하세요.');var wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellDates:false});var ws=wb.Sheets[wb.SheetNames[0]];var csv=XLSX.utils.sheet_to_csv(ws,{rawNumbers:false});document.getElementById('importText').value=csv;renderImportPreview(csv);}catch(err){setImportStatus(err.message||String(err),'err');}};reader.readAsArrayBuffer(file);}else{var r=new FileReader();r.onload=function(e){var decoded=decodeImportBytes(new Uint8Array(e.target.result));document.getElementById('importText').value=decoded.text;renderImportPreview(decoded.text);if(decoded.label){var st=document.getElementById('importStatus');setImportStatus(decoded.label+' 형식으로 저장된 파일을 읽었습니다. '+(st?st.textContent:''),'ok');}};r.readAsArrayBuffer(file);}});
 </script>`;
@@ -36718,6 +36860,11 @@ function renderMyImportPreviewHtml({ env, selected, month, payload = {}, token =
   const duplicate = Number(reasonCounts.duplicate || 0);
   const income = ready.filter((entry) => entry.row?.type === "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
   const expense = ready.filter((entry) => entry.row?.type !== "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
+  // V22.9.159 D1: ‘N건 선택’·‘선택한 수입·지출’ 의 처음 값은 처음에 체크된 행(확인 필요가 아닌 행)만 더한다 — 화면 스크립트가 그리는 값·기본 선택 그대로 저장한 결과와
+  // 같다. 예전에는 저장 후보 전체를 적어, 확인 필요로 체크를 푼 행(구분 충돌·음수 환불 등)이 스크립트 전·스크립트 없는 화면에서 ‘선택한’ 합계에 들어 있었다.
+  const selectedReadyV229159 = ready.filter((entry) => !entry.needs_confirmation);
+  const selectedIncomeV229159 = selectedReadyV229159.filter((entry) => entry.row?.type === "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
+  const selectedExpenseV229159 = selectedReadyV229159.filter((entry) => entry.row?.type !== "income").reduce((sum, entry) => sum + Number(entry.row?.amount || 0), 0);
   const back = `/my/backup?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}`;
   const rows = ready.map((entry) => {
     const row = safeObject(entry.row);
@@ -36729,11 +36876,24 @@ function renderMyImportPreviewHtml({ env, selected, month, payload = {}, token =
   const mappings = safeArray(payload.parsed?.mappings).map((item) => `<span>${escapeHtml(item.source || "-")} → <b>${escapeHtml(item.label || item.field || "-")}</b></span>`).join("") || "제목 행 없이 자연어·행 위치를 기준으로 분석했습니다.";
   // V22.9.37 감사 T10·D6: 추론한 부호 규칙과 두 자리 연도 해석을 미리보기에 밝힌다. 구분은 아래 표에서 행마다 바꿀 수 있다.
   const sign = safeObject(payload.parsed?.sign_convention);
+  // V22.9.159 (Codex 처음 검토 21): 음수 행은 쪽에 따라 다르게 읽는다 — 지출 쪽(출금 칸·구분 없는 금액·구분 ‘지출’)은 취소·환불(수입), 수입 쪽(입금 칸·구분
+  // ‘수입’)은 수입 취소·정정(지출). 예전 설명은 늘 ‘모두 취소·환불(수입)’ 이라 입금 −10,000원을 지출 정정으로 읽은 행과 어긋났다. 아래 표의 행을 그 행의
+  // 안내 글(해석기가 행마다 남기는 예전 글)로 세어, 수입 정정 행이 있으면 행 판정대로 쓰고 없으면 예전 글 그대로다. 해석 결과는 바꾸지 않는다.
+  // (Codex 재검토 21) 행 수도 아래 표의 고를 수 있는 행(ready — 중복·날짜 오류 등으로 빠진 행은 빼고)에서만 센다. 그런 행이 없으면 이 설명을 싣지 않는다.
+  // 예전에는 해석기의 음수 행 수(sign.negative_rows)로 ‘취소·환불(수입)’ 을 적어, 빠진 수입 정정 행 하나와 정상 지출 8,000원만 남은 표에도 그 글이 떴다.
+  const negativeRowsReadAsV229159 = (warningText) => ready.filter((entry) => safeArray(entry.warnings).includes(warningText)).length;
+  const reversedRowsV229159 = negativeRowsReadAsV229159(IMPORT_INCOME_REVERSED_WARNING_V229159);
+  const refundRowsV229159 = negativeRowsReadAsV229159(IMPORT_REFUND_WARNING_V229159);
+  const negativeReadingV229159 = reversedRowsV229159 > 0
+    ? (refundRowsV229159 > 0
+      ? `음수 금액 가운데 지출 쪽 ${numberWithCommas(refundRowsV229159)}행은 취소·환불(수입)로, 수입 쪽 ${numberWithCommas(reversedRowsV229159)}행은 수입 취소·정정(지출)으로`
+      : `음수 금액 ${numberWithCommas(reversedRowsV229159)}행은 수입 쪽이라 수입 취소·정정(지출)으로`)
+    : `음수 금액 ${numberWithCommas(refundRowsV229159)}행은 취소·환불(수입)로`;
   const signNotice = sign.mode === "signed"
     ? `<p class="notice" id="importSignConvention">부호 규칙: 금액이 있는 ${numberWithCommas(sign.amount_rows || 0)}행 중 ${numberWithCommas(sign.negative_rows || 0)}행이 음수라 <b>음수 = 지출, 양수 = 수입</b>으로 읽었습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>`
-    : Number(sign.negative_rows || 0) > 0 ? `<p class="notice" id="importSignConvention">부호 규칙: 음수 금액 ${numberWithCommas(sign.negative_rows)}행은 취소·환불(수입)로 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>` : "";
+    : refundRowsV229159 + reversedRowsV229159 > 0 ? `<p class="notice" id="importSignConvention">부호 규칙: ${negativeReadingV229159} 읽고 확인 필요로 표시했습니다. 아래 표의 구분을 행마다 바꿀 수 있습니다.</p>` : "";
   const twoDigitNotice = Number(payload.parsed?.two_digit_year_rows || 0) > 0 ? `<p class="notice" id="importTwoDigitYear">두 자리 연도 날짜(예: 10/12/25) ${numberWithCommas(payload.parsed.two_digit_year_rows)}행은 월/일/연도 순서로 읽었습니다. 날짜 열을 확인해 주세요.</p>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 가져오기 미리보기</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:26px;padding:21px;margin:13px 0;box-shadow:0 12px 32px rgba(15,23,42,.06)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:19px;padding:14px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.notice,.error{border-radius:16px;padding:12px;line-height:1.6}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.mapping{display:flex;flex-wrap:wrap;gap:7px}.mapping span{background:#f8fafc;border:1px solid #e5e7eb;border-radius:999px;padding:7px 10px;font-size:12px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:14px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 14px;cursor:pointer}.soft{background:#eef2f7;color:#111827}.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:17px}table{width:100%;border-collapse:collapse;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;vertical-align:top;font-size:13px}td small{display:block;color:#64748b;line-height:1.45;margin-top:4px}.importPick{width:22px;height:22px}.importTypePick{min-height:36px;border:1px solid #cbd5e1;border-radius:10px;padding:4px 8px;font:inherit;background:#fff;color:#111827}button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:760px){.wrap{padding:12px}.hero{border-radius:22px}.metrics{grid-template-columns:1fr 1fr}.card{padding:16px}.btn,button{width:100%}}</style></head><body class="abImportPreview"><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "backup")}<div class="pageMain"><section class="hero"><h1>저장 전 미리보기</h1><p>${escapeHtml(selected.name || "가계부")}에 저장될 후보를 확인하고 필요한 행만 선택하세요. 아직 거래는 저장되지 않았습니다.</p></section>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderMyImportSourceReselect(selected, month, payload)}<div id="myImportWorkspace">${renderMyImportMappingEditor(payload)}<section class="metrics"><div class="metric"><span>원본 행</span><b>${numberWithCommas(payload.parsed?.total_rows || 0)}</b></div><div class="metric"><span>인식 행</span><b>${numberWithCommas(payload.parsed?.accepted_count || 0)}</b></div><div class="metric"><span>저장 후보</span><b>${numberWithCommas(ready.length)}</b></div><div class="metric"><span>중복 제외</span><b>${numberWithCommas(duplicate)}</b></div><div class="metric"><span>저장 후보 전체 수입</span><b>${numberWithCommas(income)}원</b></div><div class="metric"><span>저장 후보 전체 지출</span><b>${numberWithCommas(expense)}원</b></div></section><section class="card"><h2>인식 기준</h2><div class="mapping">${mappings}</div>${signNotice}${twoDigitNotice}${myImportBasisNotice(payload.parsed, payload.limited)}<p class="notice"><b>안전 확인 단계</b><br/>체크한 행만 저장합니다. 이 미리보기는 30분 뒤 만료되며, 저장 직전에 중복과 권한을 다시 확인합니다.</p></section><form id="myImportCommitForm" method="post" action="/my/import"><input type="hidden" name="import_action" value="commit"/><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="import_token" value="${escapeHtml(token)}"/><section class="card"><h2>저장할 행 선택</h2><div class="toolbar"><button id="selectAllImport" type="button" class="soft">전체 선택</button><button id="clearImport" type="button" class="soft">전체 해제</button><button id="reviewImportRows" type="button" class="soft" aria-pressed="false">확인 필요한 행 보기</button><b id="selectedImportCount" aria-live="polite">${numberWithCommas(ready.length)}건 선택</b></div><div class="tableWrap"><table><thead><tr><th>선택</th><th>행</th><th>날짜</th><th>구분</th><th>금액</th><th>지출자</th><th>분류·내용</th><th>결제수단·보정</th></tr></thead><tbody>${rows}</tbody></table></div><section class="importSelectionSummary" aria-label="선택한 항목의 저장 예정 금액"><div><span>선택한 수입</span><b id="selectedImportIncome">${numberWithCommas(income)}원</b></div><div><span>선택한 지출</span><b id="selectedImportExpense">${numberWithCommas(expense)}원</b></div><p id="selectedImportReview" role="status"></p><small>선택한 행 기준입니다. 저장 직전 중복 검사를 거치면 실제 저장 건수와 금액이 줄어들 수 있습니다. 확인 필요 필터를 바꿔도 선택은 유지됩니다.</small></section><div class="toolbar"><button id="commitImport" type="submit"${ready.length ? "" : " disabled"}>선택한 항목 저장</button><a class="btn soft" href="${escapeHtml(back)}">취소하고 돌아가기</a></div></section></form><section class="card"><h2>제외된 행과 이유</h2><div class="tableWrap"><table><thead><tr><th>행</th><th>이유 / 해결 방법</th><th>원본 미리보기</th></tr></thead><tbody>${rejectedRows}</tbody></table></div>${outcomes.length > 40 ? `<p class="notice">처음 40행만 표시했습니다. 전체 사유 건수는 분석 결과에 반영되어 있습니다.</p>` : ""}</section></div></div></div></main><script>(${myBackupImportClientMain.toString()})();(${importMappingClientMain.toString()})(${importPreviewClientMain.toString()});</script></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 가져오기 미리보기</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:26px;padding:21px;margin:13px 0;box-shadow:0 12px 32px rgba(15,23,42,.06)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#1d4ed8));color:#fff}.hero p{color:#dbeafe;line-height:1.6}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}.metric{background:#fff;border:1px solid #e5e7eb;border-radius:19px;padding:14px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.notice,.error{border-radius:16px;padding:12px;line-height:1.6}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.mapping{display:flex;flex-wrap:wrap;gap:7px}.mapping span{background:#f8fafc;border:1px solid #e5e7eb;border-radius:999px;padding:7px 10px;font-size:12px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:14px;background:#111827;color:#fff;text-decoration:none;font-weight:1000;padding:0 14px;cursor:pointer}.soft{background:#eef2f7;color:#111827}.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:17px}table{width:100%;border-collapse:collapse;min-width:860px}th,td{border-bottom:1px solid #e5e7eb;padding:10px;text-align:left;vertical-align:top;font-size:13px}td small{display:block;color:#64748b;line-height:1.45;margin-top:4px}.importPick{width:22px;height:22px}.importTypePick{min-height:36px;border:1px solid #cbd5e1;border-radius:10px;padding:4px 8px;font:inherit;background:#fff;color:#111827}button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:760px){.wrap{padding:12px}.hero{border-radius:22px}.metrics{grid-template-columns:1fr 1fr}.card{padding:16px}.btn,button{width:100%}}</style></head><body class="abImportPreview"><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "backup")}<div class="pageMain"><section class="hero"><h1>저장 전 미리보기</h1><p>${escapeHtml(selected.name || "가계부")}에 저장될 후보를 확인하고 필요한 행만 선택하세요. 아직 거래는 저장되지 않았습니다.</p></section>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}${renderMyImportSourceReselect(selected, month, payload)}<div id="myImportWorkspace">${renderMyImportMappingEditor(payload)}<section class="metrics"><div class="metric"><span>원본 행</span><b>${numberWithCommas(payload.parsed?.total_rows || 0)}</b></div><div class="metric"><span>인식 행</span><b>${numberWithCommas(payload.parsed?.accepted_count || 0)}</b></div><div class="metric"><span>저장 후보</span><b>${numberWithCommas(ready.length)}</b></div><div class="metric"><span>중복 제외</span><b>${numberWithCommas(duplicate)}</b></div><div class="metric"><span>저장 후보 전체 수입</span><b>${numberWithCommas(income)}원</b></div><div class="metric"><span>저장 후보 전체 지출</span><b>${numberWithCommas(expense)}원</b></div></section><section class="card"><h2>인식 기준</h2><div class="mapping">${mappings}</div>${signNotice}${twoDigitNotice}${myImportBasisNotice(payload.parsed, payload.limited)}<p class="notice"><b>안전 확인 단계</b><br/>체크한 행만 저장합니다. 이 미리보기는 30분 뒤 만료되며, 저장 직전에 중복과 권한을 다시 확인합니다.</p></section><form id="myImportCommitForm" method="post" action="/my/import"><input type="hidden" name="import_action" value="commit"/><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="import_token" value="${escapeHtml(token)}"/><section class="card"><h2>저장할 행 선택</h2><div class="toolbar"><button id="selectAllImport" type="button" class="soft">전체 선택</button><button id="clearImport" type="button" class="soft">전체 해제</button><button id="reviewImportRows" type="button" class="soft" aria-pressed="false">확인 필요한 행 보기</button><b id="selectedImportCount" aria-live="polite">${numberWithCommas(selectedReadyV229159.length)}건 선택</b></div><div class="tableWrap"><table><thead><tr><th>선택</th><th>행</th><th>날짜</th><th>구분</th><th>금액</th><th>지출자</th><th>분류·내용</th><th>결제수단·보정</th></tr></thead><tbody>${rows}</tbody></table></div><section class="importSelectionSummary" aria-label="선택한 항목의 저장 예정 금액"><div><span>선택한 수입</span><b id="selectedImportIncome">${numberWithCommas(selectedIncomeV229159)}원</b></div><div><span>선택한 지출</span><b id="selectedImportExpense">${numberWithCommas(selectedExpenseV229159)}원</b></div><p id="selectedImportReview" role="status"></p><small>선택한 행 기준입니다. 저장 직전 중복 검사를 거치면 실제 저장 건수와 금액이 줄어들 수 있습니다. 확인 필요 필터를 바꿔도 선택은 유지됩니다.</small></section><div class="toolbar"><button id="commitImport" type="submit"${ready.length ? "" : " disabled"}>선택한 항목 저장</button><a class="btn soft" href="${escapeHtml(back)}">취소하고 돌아가기</a></div></section></form><section class="card"><h2>제외된 행과 이유</h2><div class="tableWrap"><table><thead><tr><th>행</th><th>이유 / 해결 방법</th><th>원본 미리보기</th></tr></thead><tbody>${rejectedRows}</tbody></table></div>${outcomes.length > 40 ? `<p class="notice">처음 40행만 표시했습니다. 전체 사유 건수는 분석 결과에 반영되어 있습니다.</p>` : ""}</section></div></div></div></main><script>(${myBackupImportClientMain.toString()})();(${importMappingClientMain.toString()})(${importPreviewClientMain.toString()});</script></body></html>`;
 }
 
 function renderMyImportResultHtml({ env, selected, month, parsed, outcomes = [], acceptedWarnings = [], imported = 0, duplicate = 0, failed = 0, unknown = 0, limited = 0, importLimit = 120, selectedCount = 0 }) {
@@ -38355,7 +38515,10 @@ function buildReportChallenge(rows = [], month = currentMonthKst(), value = {}, 
   }
   // V22.9.89 Astra 4: 챌린지 시작일부터 오늘까지 직접 적은 기록(정기 자동 기록 제외)이 하나도 없으면 지난 날을 성공으로 세지 않는다.
   // 기록이 없는 가계부가 "무지출 4/4일 · 목표를 달성했습니다"였다. 그런 동안은 날짜 칸 대신 달성률(0/N일)로 보인다(아래 displayMode).
-  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= today; });
+  // V22.9.159 D5: 기록을 본 끝은 오늘과 챌린지 끝날 가운데 이른 날이다. 예전에는 끝난 뒤에 적은 기록(11/1~3 챌린지에 11/8 점심) 하나로 기록이 없던
+  // 챌린지 기간을 ‘무지출 3/3일 · 목표를 달성했습니다’ 로 셌다.
+  const recordingEnd = today < settings.targetDate ? today : settings.targetDate;
+  const recording = safeArray(rows).some((row) => { const date = String(row.transaction_date || "").slice(0, 10); return !isRecurringSourceRow(row) && date >= settings.startDate && date <= recordingEnd; });
   let completed = 0;
   if (recording) for (let offset = 0; offset < evaluatedDays; offset++) {
     const date = shiftChallengeDate(settings.startDate, offset);
@@ -38396,10 +38559,14 @@ async function buildReportChallengeForHousehold(env, { householdId = "", month =
   const monthEnd = nextMonthStart(safeMonth);
   const today = formatDate(nowKstDate());
   const evaluationEnd = shiftChallengeDate(today, -1) < settings.targetDate ? shiftChallengeDate(today, -1) : settings.targetDate;
+  // V22.9.159 (Codex 처음 검토 22): 직접 적은 기록이 있는가는 오늘과 끝날 가운데 이른 날까지 본다(buildReportChallenge 의 recordingEnd — D5). 달을
+  // 걸치는지 볼 때도 그 끝을 쓴다. 예전에는 어제까지만 봐, 11/30~12/2 챌린지를 12/1 에 보면 11월 보기는 12/1 기록을 읽지 않아 ‘기록 없음 0일’,
+  // 12월 보기는 1일이었다. 성공한 날을 세는 어제 경계(evaluationEnd)는 그대로다.
+  const recordingRangeEnd = today < settings.targetDate ? today : settings.targetDate;
   let challengeRows = safeArray(rows);
   // 아직 끝나지 않은 오늘과 미래 날짜에는 기록이 없으므로 조회할 필요가 없다.
   // 완료 판정 범위가 현재 월을 실제로 벗어날 때만 추가 범위 조회를 수행한다.
-  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || evaluationEnd >= monthEnd)) {
+  if (householdId && evaluationEnd >= settings.startDate && (settings.startDate < monthStart || recordingRangeEnd >= monthEnd)) {
     try {
       challengeRows = await fetchAdminRowsRange(env, {
         householdId,
@@ -39651,9 +39818,11 @@ function renderRecurringCandidateCards(candidates = [], selected = {}, month = c
   if (!candidates.length) return `<p class="muted">최근 3개월에서 같은 이름·금액으로 반복된 새 후보가 없습니다. 메모를 같은 이름으로 기록하면 더 정확하게 찾아드립니다.</p>`;
   const canManage = canManageMyHousehold(selected?.role || "");
   return `<div class="candidateGrid">${candidates.map((c) => {
-    const day = Math.min(28, Math.max(1, Number(c.dayOfMonth || 1)));
+    // V22.9.159 D3: 지정일은 정기 화면의 ‘지난 기록에서 찾기’ 와 같이 1~31 그대로 보낸다(31 = 말일). 예전 28 상한은 말일·30일·31일에 나가던 지출을
+    // 28일로 넣었다(자동 반영이 그달에 없는 날은 말일로 맞춘다). 글도 정기 화면과 같이 31이면 ‘말일’ 이다.
+    const day = Math.min(31, Math.max(1, Math.round(Number(c.dayOfMonth || 1))));
     const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(selected?.id || "")}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="memo" value="${escapeHtml(c.memo || "정기지출")}"/><input type="hidden" name="amount" value="${escapeHtml(c.amount || 0)}"/><input type="hidden" name="category" value="${escapeHtml(c.category || "정기지출")}"/><input type="hidden" name="payment_method" value="${escapeHtml(c.paymentMethod || "")}"/><input type="hidden" name="day_of_month" value="${escapeHtml(day)}"/>`;
-    return `<article class="candidate"><div><b>${escapeHtml(c.memo || "이름 없음")}</b><span>${escapeHtml(c.category || "미분류")} · ${c.hitMonths}개월 반복 · 매월 ${day}일 제안</span></div><strong>${numberWithCommas(c.amount)}원</strong>${canManage ? `<form method="post" action="/my/recurring/from-candidate">${hidden}<label><input type="checkbox" name="confirmed" value="yes" required/> 매월 자동 기록에 동의</label><button type="submit">확정하고 자동 등록</button></form>` : `<small>소유자·관리자가 확정할 수 있습니다.</small>`}</article>`;
+    return `<article class="candidate"><div><b>${escapeHtml(c.memo || "이름 없음")}</b><span>${escapeHtml(c.category || "미분류")} · ${c.hitMonths}개월 반복 · 매월 ${recurringDayLabelV229149(day)} 제안</span></div><strong>${numberWithCommas(c.amount)}원</strong>${canManage ? `<form method="post" action="/my/recurring/from-candidate">${hidden}<label><input type="checkbox" name="confirmed" value="yes" required/> 매월 자동 기록에 동의</label><button type="submit">확정하고 자동 등록</button></form>` : `<small>소유자·관리자가 확정할 수 있습니다.</small>`}</article>`;
   }).join("")}</div>`;
 }
 
@@ -39874,10 +40043,11 @@ function renderLivingReportPartsV229151({ report, selected, month, range = "mont
       + (!report.recurringAvailable ? `<p class="rp3Empty">정기 항목을 불러오지 못했습니다. 새로고침하면 다시 시도합니다.</p>`
         : report.ruleItems.length ? `<ul class="rp3List">${report.ruleItems.map((r) => `<li class="has-day">${rp3DayBadgeV229151(r.day)}<div><b>${escapeHtml(r.memo)}</b><small>매월 ${r.day}일${r.category ? ` · ${escapeHtml(r.category)}` : ""}</small></div><div class="amt">${won(r.amount)}<span class="lrTag ${r.applied ? "isOk" : r.spenderCheck && report.historyAvailable ? "isWarn" : ""}">${!report.historyAvailable ? "반영 확인 불가" : r.applied ? month === currentMonthKst() ? "이번 달 반영" : "선택한 달 반영" : r.spenderCheck ? "지출자 확인 필요" : "반영 전"}</span></div></li>`).join("")}</ul>`
           : `<p class="rp3Empty">등록한 정기 지출이 없어요. <a href="${escapeHtml(reserveHref(month))}">정기 수입·지출</a>에서 월세·통신비 같은 고정비를 등록하면 여기에 모입니다.</p>`);
+  // V22.9.159 D3+: 본 날이 모두 말일인 후보는 지정일이 31 이다 — ‘매월 31일 무렵’ 이 아니라 정기 화면과 같은 ‘매월 말일 무렵’ 이다(1~30 은 예전 글 그대로).
   const candidateBlock = !report.historyAvailable || !report.recurringAvailable
     ? `<p class="rp3Hint">조회하지 못한 기록이나 정기 항목이 있어 반복 지출 후보를 확인할 수 없어요.</p>`
     : report.candidates.length
-      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${c.dayOfMonth}일 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
+      ? `<details class="rp3Fold"><summary>반복으로 보이는 지출 ${numberWithCommas(report.candidates.length)}건</summary><p class="rp3Line">최근 석 달에 두 번 이상 보인 지출(후보)</p><ul class="rp3List">${report.candidates.map((c) => `<li><div><b>${escapeHtml(c.memo || c.category || "반복 지출")}</b><small>${c.hitMonths}개월 반복 · 매월 ${recurringDayLabelV229149(c.dayOfMonth)} 무렵</small></div><div class="amt">${won(c.amount)}</div></li>`).join("")}</ul><p class="rp3Hint">후보는 기록상 패턴일 뿐이에요. 정기 지출이 맞으면 <a href="${escapeHtml(reserveHref(month))}">정기 항목으로 등록</a>하세요.</p></details>`
       : `<p class="rp3Hint">반복 지출 후보가 아직 없어요. 석 달 넘게 기록이 쌓이면 찾아 드립니다.</p>`;
   const upcomingBlock = report.upcoming.length
     ? `<h3 class="rp3Sub">30일 안에 나갈 적립 계획</h3><ul class="rp3List">${report.upcoming.map((u) => `<li class="has-day">${rp3DayBadgeV229151(Number(String(u.due_date).slice(8, 10)) || "", `${Number(String(u.due_date).slice(5, 7)) || ""}월`)}<div><b>${escapeHtml(u.name)}</b><small>${escapeHtml(rp3DueTextV229151(u.due_date, u.days_left))}</small></div><div class="amt">${won(u.amount)}</div></li>`).join("")}</ul>`
@@ -42080,6 +42250,12 @@ async function handleMyRecurringSave(request, env) {
   const amount = Math.max(0, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0")));
   if (!memo || !amount || amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_missing" }));
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.159 D2: 고치기가 실어 보낸 그 항목의 판(rev) — 잠금 안에서 기존 행과 견준다(아래).
+  // (Codex 처음 검토 19) 이 옛 길로 오는 고치기는 대부분 이 판 전에 열어 둔 화면이라 판이 없다. 판 없는 고치기는 그 뒤 다른 창이 고친 값을 모르고 보낸
+  // 값이라 받으면 앞 고침을 되돌린다(새 칸이 65,000원으로 고친 뒤 이 길로 날짜만 바꿔도 50,000원으로 돌아갔다). 새 길과 같이 쓰지 않고(잠금·읽기 없이)
+  // 화면을 새로 열라는 안내로 돌려보낸다. 새 항목 추가(id 없음)는 판을 보지 않는다.
+  const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
+  if (ruleId && !sentRevV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_reload_required" }));
   const type = normalizeTransactionType(String(form.get("type") || "expense"));
   const row = {
     household_id: selected.id,
@@ -42104,10 +42280,21 @@ async function handleMyRecurringSave(request, env) {
     }
     const applied = {};
     if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, selected.id, row, null, applied);
+    // V22.9.159 D2: 이 옛 길(화면에서 빠진 길 — 지금 화면은 /admin/recurring/save 로 보낸다)도 같은 판(rev) 확인을 한다. 판을 실은 고치기가 기존 행과
+    // 다르면 쓰지 않는다 — 저장해서 바뀌는 칸이 있으면 돌려보내고, 없으면(두 번 누름·같은 값) 보통 저장 성공으로 돌아간다. 이 길은 지출자를 보내지 않은
+    // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
+    // 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
+    let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
       assertFresh();
+      // (Codex 처음 검토 20) 바뀌는 칸이 없어 쓰지 않는 고치기도, 말일에 앞 요청이 이번 달 몫을 넣지 못했으면 저장 뒤와 같은 장치로 그 몫을 넣는다(두 번 넣지 않음).
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) {
+        if (!recurringRuleSaveUnchangedV229159(existing, row)) { changedElsewhereV229159 = true; return; }
+        await settleRecurringMonthEndAfterSave(env, selected.id, { ...existing, ...row }, { path: "/my/recurring/save" });
+        return;
+      }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
@@ -42120,6 +42307,7 @@ async function handleMyRecurringSave(request, env) {
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 말일 예약 실행 뒤에 만들거나 다시 켠 규칙은 이번 달 몫을 넣을 실행이 없어 빠졌다. 말일에만 저장 직후 넣는다.
       await settleRecurringMonthEndAfterSave(env, selected.id, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/my/recurring/save" });
     });
+    if (changedElsewhereV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_changed_elsewhere" }));
     return redirectResponse(mySettingsLocation(month, selected.id, { msg: applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved" }));
   } catch (err) {
     // V22.9.76 감사 D-25: 두 번 누른 저장의 두 번째 요청은 첫 요청이 쓰는 동안 잠금을 못 얻는다. 저장 공간 장애로 안내하지 않는다.
@@ -44288,6 +44476,52 @@ async function fetchRecurringMarkerRows(env, householdId = "", month = "") {
   return rows;
 }
 
+// V22.9.159 D2: 정기 항목 고치기 칸의 판(rev). 고칠 수 있는 칸(구분·금액·분류·이름·결제수단·날짜·지출자·켜짐)만으로 만든다 — 예약 실행이 바꾸는
+// last_applied_month·만든 시각은 넣지 않는다(자동 반영이 돌았다고 고치기가 막히지 않게). 정기 화면이 고치기 칸을 그릴 때 숨김 칸 rev 로 싣고, 저장 처리기가
+// 잠금 안에서 이미 읽는 기존 행으로 다시 만들어 견준다. 다르면 다른 창·다른 사람이 먼저 바꾼 것이라 쓰지 않는다(예전에는 나중 저장이 앞 저장을 덮었다).
+// 같은 내용인지만 보는 값이라 동기 해시(53비트 cyrb53)다 — 비밀 값이 아니고, DB 를 더 읽지 않는다.
+function recurringRuleRevV229159(row = {}) {
+  const r = row && typeof row === "object" ? row : {};
+  const text = JSON.stringify([
+    r.type === "income" ? "income" : "expense",
+    Math.round(Number(r.amount) || 0),
+    String(r.category ?? ""),
+    String(r.memo ?? ""),
+    String(r.payment_method ?? ""),
+    Math.round(Number(r.day_of_month) || 0),
+    String(r.user_id ?? ""),
+    r.is_active === false || String(r.is_active) === "false" ? 0 : 1,
+  ]);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+// V22.9.159 D2: 고치기 요청의 rev 가 기존 행과 맞는가. 처리기 두 곳(/admin/recurring/save·/my/recurring/save)은 rev 를 싣지 않은 고치기를
+// 이 확인 전에(잠금 밖, 쓰기 없이) recurring_reload_required 로 돌려보낸다(Codex 처음 검토 19) — 여기 오는 고치기는 rev 가 있다. 빈 rev 의 true 는
+// 처리기 밖에서 부를 때의 예전 뜻 그대로다.
+function recurringRuleRevMatchesV229159(existing, sentRev = "") {
+  const rev = String(sentRev || "").trim();
+  return !rev || !existing || recurringRuleRevV229159(existing) === rev;
+}
+
+// V22.9.159 D2: 판이 다른 고치기라도 저장해서 바뀌는 칸이 없는가(같은 고치기 칸을 두 번 눌러 간 둘째 요청, 다른 창이 우연히 같은 값으로 먼저 저장한 때).
+// 그러면 덮을 다른 고침이 없으니 처리기는 쓰지 않고 그 길의 보통 저장 성공으로 돌려보낸다. row = 처리기가 쓸 값(저장할 때와 같은 규칙으로 정규화한 값)이다.
+// 기존 행 위에 row 를 얹은 행 — PATCH 뒤에 남을 행 — 의 판을 기존 행의 판과 견준다: PATCH 는 row 에 있는 칸만 쓰므로 row 에 없는 칸은 기존 값 그대로 남는다
+// (옛 길 /my/recurring/save 는 지출자를 보내지 않은 고치기에서 user_id 를 row 에 넣지 않는다).
+function recurringRuleSaveUnchangedV229159(existing, row = {}) {
+  if (!existing || typeof existing !== "object") return false;
+  return recurringRuleRevV229159({ ...existing, ...(row && typeof row === "object" ? row : {}) }) === recurringRuleRevV229159(existing);
+}
+
 async function fetchRecurringRuleByIdStrict(env, id = "") {
   const rid = String(id || "").trim();
   if (!rid) return null;
@@ -44715,6 +44949,8 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_invalid": return escapeHtml("납부·입금월은 1~12월 중에서 골라 주세요. 저장하지 않았습니다.");
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
+    case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
+    case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
     case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");
@@ -53811,7 +54047,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
     budgets: `<a href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>예산</b><span>남은 돈</span></a>`,
     "reserve-plans": `<a href="/reserve-plans?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>정기 수입·지출</b><span>세금·보험</span></a>`,
     "smart-tools": `<a href="/smart-tools?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>스마트</b><span>스마트 도구</span></a>`,
-    categories: `<a href="/categories?household_id=${encodeURIComponent(householdId)}"><b>분류</b><span>키워드</span></a>`,
+    // V22.9.159 W5: 분류·키워드도 다른 바로가기처럼 보던 달을 싣는다(예전에는 지난달 홈에서 눌러도 이번 달 키워드 화면이 열렸다).
+    categories: `<a href="/categories?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>분류</b><span>키워드</span></a>`,
     menu: `<a href="/menu?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>전체</b><span>메뉴</span></a>`,
   };
   const homeShortcutsInner = applyHomeLayoutSection(homeLayout.shortcuts, homeShortcutParts);
@@ -54048,12 +54285,18 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // (roomOnly. roomView 는 로그인하면 쓸 수 있는 사람의 방 전용 보기만이다 — V150 Codex 13·재검토 13).
   // 문장·덧말 가운데 금액이 든 것에만 hv2Money — 금액 가리기의 첫 그림 흐림은 그것만 덮는다(금액 없는 문장은 늘 보인다 — 재검토 18).
   const homeMoneyClsV2 = (text) => (/\d[\d,]*(?:\.\d+)?\s*(?:억|천|만|원)/.test(String(text || "").replace(/<[^>]*>/g, "")) ? ' class="hv2Money"' : "");
+  // V22.9.159 W9: 가계부 전체에 기록이 0건(아래 onboardingHtml 이 쓰는 같은 존재 확인 ledgerHasRecords — 더 읽지 않는다)이고 쓸 수 있으면, 이번 달
+  // 머리 카드의 말은 ‘첫 기록 남기기’ 다(빠른 입력 시트를 여는 같은 장치 data-ab-quick-open — 스크립트가 없으면 #add 로 간다). 예산 설정 권유는 그 아래로
+  // 내린다. 입력 바(.abEntryBar)는 900px 이상에서 화면 CSS 가 숨기지만 이 링크는 머리 카드의 말(.hv2Say a)이라 데스크톱에서도 보인다.
+  // 기록이 하나라도 있거나, 0건인지 모르거나(읽기 실패·기록 탭), 쓸 수 없거나, 이번 달이 아니면 예전 그대로다.
+  const homeFirstRecordV229159 = isCurrentMonth && ledgerHasRecords === false && appCanWrite ? `<a href="#add" data-ab-quick-open>첫 기록 남기기</a>` : "";
   const homeSayV2 = !budgetTotal
-    ? (budgetReadFailed ? `<div class="hv2Say"><p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+    ? (budgetReadFailed ? `<div class="hv2Say">${homeFirstRecordV229159}<p>예산을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>`
+      : homeFirstRecordV229159 ? `<div class="hv2Say">${homeFirstRecordV229159}${roomOnly ? "" : `<small><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></small>`}</div>`
       : !isCurrentMonth || roomOnly ? "" : `<div class="hv2Say"><a href="${escapeHtml(homeBudgetsHrefV2)}">예산을 설정하면 하루 기준이 생겨요</a></div>`)
     : homeOverUnsureV2 ? `<div class="hv2Say"><p>환불 차감을 확인하지 못했어요. 쓸 수 있는 돈과 사용률은 차감 전 금액으로 셈한 값이에요. 예산이 남았는지는 잠시 뒤 새로고침해 확인해 주세요.</p></div>`
     : !isCurrentMonth ? (homeEndedMonthV2 && budgetOverAmt > 0 ? `<div class="hv2Say is-over"><p class="hv2Money">예산을 ${numberWithCommas(budgetOverAmt)}원 넘었어요.</p></div>` : "")
-      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}"><p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
+      : `<div class="hv2Say${budgetOverAmt > 0 ? " is-over" : ""}">${homeFirstRecordV229159}<p${homeMoneyClsV2(paceSentenceHtml)}>${paceSentenceHtml}</p>${!budgetSpentAll && dailyPlanNote ? `<small${homeMoneyClsV2(dailyPlanNote)}>${escapeHtml(dailyPlanNote)}</small>${homeOutsideNote ? `<small${homeMoneyClsV2(homeOutsideNote)}>${escapeHtml(homeOutsideNote)}</small>` : ""}` : ""}</div>`;
   // 오늘 뒤 날짜의 기록(V150 Codex 1·재검토 1): 큰 숫자·‘예산 쓴 돈’ 은 예전처럼 그 달 전체 기록이고 그래프의 오늘 점은 오늘까지다. 그 차이를 이루는
   // 미리 적은 지출과 오늘 뒤 날짜의 환불을 따로 밝힌다(home-v2-model 의 aheadExpense·aheadRefund). 그래프가 없는 달에도 큰 숫자의 범위를 말한다.
   const homeAheadExpenseV2 = isCurrentMonth && homePaceV2 ? homePaceV2.aheadExpense : 0;
@@ -54548,20 +54791,27 @@ function detectRecurringCandidates(historyRows = [], month = currentMonthKst(), 
     if (!windowMonths.includes(ym)) continue;
     const key = normalizeRecurringKey(r);
     if (!key || registeredKeys.has(key)) continue;
-    if (!byKey[key]) byKey[key] = { memo: String(r.memo || r.raw_text || "").trim(), amount: Math.round(Number(r.amount || 0)), categories: Object.create(null), payments: Object.create(null), days: [], months: new Set() };
+    if (!byKey[key]) byKey[key] = { memo: String(r.memo || r.raw_text || "").trim(), amount: Math.round(Number(r.amount || 0)), categories: Object.create(null), payments: Object.create(null), days: [], months: new Set(), monthEnds: 0 };
     // V22.9.37 감사 SIM-4: 분류·결제수단은 처음 만난 기록이 아니라 가장 많이 쓴 값이다. 첫 기록만 비어 있어도 분류를 잃었다.
     const category = String(r.category || "").trim();
     if (category) byKey[key].categories[category] = (byKey[key].categories[category] || 0) + 1;
     const payment = String(r.payment_method || "").trim();
     if (payment) byKey[key].payments[payment] = (byKey[key].payments[payment] || 0) + 1;
     const day = Number(String(r.transaction_date || "").slice(8, 10));
-    if (Number.isFinite(day) && day >= 1 && day <= 31) byKey[key].days.push(day);
+    if (Number.isFinite(day) && day >= 1 && day <= 31) {
+      byKey[key].days.push(day);
+      // V22.9.159 D3+: 그달의 마지막 날인가(30일 달의 30일·2월 28일 등). 날짜만 보며 DB 를 더 읽지 않는다.
+      const [y, m] = ym.split("-").map(Number);
+      if (day === new Date(Date.UTC(y, m, 0)).getUTCDate()) byKey[key].monthEnds += 1;
+    }
     byKey[key].months.add(ym);
   }
   const mostCounted = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
   return Object.values(byKey)
     .filter((v) => v.months.size >= 2 && v.amount >= 1000)
-    .map((v) => ({ memo: v.memo, amount: v.amount, category: mostCounted(v.categories), paymentMethod: mostCounted(v.payments), dayOfMonth: v.days.length ? Math.round(v.days.reduce((s, x) => s + x, 0) / v.days.length) : 1, hitMonths: v.months.size }))
+    // V22.9.159 D3+: 본 날이 모두 그달의 말일이면(9/30·10/31·11/30) 지정일은 31(= 말일)이다. 평균(30)으로 두면 31일까지 있는 달에 하루 일찍 넣었다.
+    // 하나라도 말일이 아니면 예전처럼 평균이다(30일마다 나가는 지출은 30일 그대로).
+    .map((v) => ({ memo: v.memo, amount: v.amount, category: mostCounted(v.categories), paymentMethod: mostCounted(v.payments), dayOfMonth: v.days.length ? (v.monthEnds === v.days.length ? 31 : Math.round(v.days.reduce((s, x) => s + x, 0) / v.days.length)) : 1, hitMonths: v.months.size }))
     .sort((a, b) => b.hitMonths - a.hitMonths || b.amount - a.amount)
     .slice(0, 8);
 }
@@ -55225,7 +55475,7 @@ async function carryUserSettingsAfterMergeV229121(env, primaryId, secondaryId, o
 // V22.9.151 예산 화면(/budgets) 개편 — ‘이번 달 계획’ 의 그리기 조각. 숫자는 모두 budgetCenterSummary(domain/budgets.js)가 만든 값을 옮겨 놓기만 한다
 // (새로 셈하는 것은 막대의 길이 비율과 ‘예상 수입 − 지출 예산’ 뺄셈 하나뿐이다).
 // 홈(V22.9.150)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 예산을 넘었을 때만, 색만으로 말하지 않는다(상태는 글로도).
-// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획상 남는 돈).
+// - 머리 카드: 남은 예산(큰 숫자) → ‘예산 N원 가운데 M원(P%)을 썼어요’ → 두 줄 눈금 막대(들어온 돈 / 지출 예산 — 같은 눈금) → 밑줄(예상 수입·지출 예산·계획 차액 — V22.9.159 W8 전 이름 ‘계획상 남는 돈’).
 // - 분류별 한도: 목록(쓴 돈 / 한도 · 막대 · 남음). 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 …’ 으로도 정한다)만 있는 가계부에는 그 사실과 한 칸짜리 고치기.
 // - 들어오는 돈: 예상 수입 종류마다 실제 들어온 돈(이름이 같은 수입 분류)을 한 줄에. 예상에 없던 수입 분류는 따로 줄.
 // 금액 가리기: 숫자와 ‘원’ 이 한 글 조각이면 공용 스크립트가 싸고(‘N원’), 큰 숫자만 단위 표식(data-ab-num-unit)을 단다. 첫 그림 흐림은 화면 CSS 의 목록.
@@ -55289,7 +55539,9 @@ function renderBudgetPlanHeroV229151({ center = null, monthLabel = "이번 달",
   ].filter(Boolean).map((text) => `<p class="pl2Aside${plWonClsV229151(text)}">${escapeHtml(text)}</p>`).join("");
   const foot = `<dl class="k2Foot"><div><dt>예상 수입</dt><dd${m.incomePlan ? "" : ' class="is-muted"'}>${m.incomePlan ? plWonV229151(m.incomePlan) : "없음"}</dd></div>`
     + `<div><dt>지출 예산</dt><dd>${plWonV229151(m.total)}</dd></div>`
-    + `<div><dt>계획상 남는 돈</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
+    // V22.9.159 W8: 셋째 칸은 계획끼리의 차이다(예상 수입 − 지출 예산 — 쓴 돈과 상관없다). ‘계획상 남는 돈’ 이라 하면 예산을 넘긴 달에도 ‘남는 돈 1,900,000원’ 으로
+    // 읽혀 큰 숫자(남은 예산)와 헷갈렸다. 이름에 식을 함께 적는다.
+    + `<div><dt>계획 차액(예상 수입 − 지출 예산)</dt><dd${m.net == null ? ' class="is-muted"' : ""}>${m.net == null ? "예상 수입을 정하면 보여요" : plWonV229151(m.net)}</dd></div></dl>`;
   return `<section class="k2Card pl2Hero${cls}" aria-labelledby="pl2HeroT">${head}`
     + `<p class="k2Big${numberWithCommas(m.remaining).length >= 11 ? " is-long" : ""}"><b data-ab-num="${m.remaining}" data-ab-num-unit="원" data-ab-num-label="${escapeHtml(monthLabel)} 남은 예산">${numberWithCommas(m.remaining)}</b><small>원</small></p>`
     + `<p class="pl2Say${plWonClsV229151(say)}">${say}</p>${asides}${renderBudgetPlanLanesV229151(m, monthLabel)}${foot}</section>`;
@@ -55578,6 +55830,8 @@ async function handleRecurringSave(request, env) {
   const returnTo = safeAdminReturnPath(form.get("return_to") || "", `/reserve-plans?month=${encodeURIComponent(_month)}&household_id=${encodeURIComponent(String(form.get("household_id") || "").trim())}#fixed`);
   const members = await fetchHouseholdMembers(env, householdId);
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.159 D2: 고치기 칸이 실어 보낸 그 항목의 판(rev). 잠금 안에서 기존 행으로 다시 만들어 견준다(아래). 새 항목 추가(id 없음)는 보지 않는다.
+  const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
   // V22.9.149: 새 정기 항목에 지출자를 비워 보내면 넣는 사람이다(활성 참여자일 때 — /my/recurring/save 의 새 규칙과 같은 규칙). 정기 화면의 새 추가 칸은
   // 지출자를 접힌 ‘더 정하기’ 안에 두고 넣는 사람을 미리 골라 둔다. 고치기(id 있음)는 예전처럼 보낸 지출자만 받는다.
   // 자격은 예약 실행과 같은 판정(spenderEligibleAsJob — 저장된 역할이 비면 화면에 ‘구성원’ 이라 보여도 예약 실행은 건너뛴다)이다. 예전 판정은 그런 사람을
@@ -55606,6 +55860,10 @@ async function handleRecurringSave(request, env) {
   if (!row.memo) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_missing" }));
   if (!row.amount || !Number.isFinite(row.amount)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_amount_invalid" }));
   if (row.amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(addQueryToUrl(returnTo, { err: "amount_too_large" }));
+  // V22.9.159 (Codex 처음 검토 19): 있는 항목 고치기는 그 칸을 열 때의 판(rev)이 있어야 한다. 판 없는 고치기(이 판 전에 열어 둔 화면·화면 밖 요청)는 그 뒤
+  // 다른 창이 고친 값을 모르고 보낸 값이라, 받으면 앞 고침을 되돌린다(새 칸이 50,000원을 65,000원으로 고친 뒤 옛 화면이 날짜만 바꿔도 금액이 50,000원으로
+  // 돌아갔다). 쓰지 않고(잠금·읽기 없이) 화면을 새로 열라는 안내로 돌려보낸다. 새 항목 추가(id 없음)는 판을 보지 않는다.
+  if (ruleId && !sentRevV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_reload_required" }));
   // V22.9.37 감사 SIM-5·T7: 자동 반영과 같은 자격(소유자·관리자·구성원)만 받는다. 조회 전용·대기·차단·나간 지출자의 규칙은
   // 어디서도 반영되지 않으므로 저장 단계에서 막는다.
   if (!spenderId || !spenderEligibleAsJob(members, spenderId)) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_spender_ineligible" }));
@@ -55619,12 +55877,25 @@ async function handleRecurringSave(request, env) {
     // 새 행을 실제로 넣었는가 — 두 번 보낸 같은 새 항목(D-25)은 넣지 않고 돌아가므로, 그때는 ‘다른 참여자 기록’ 안내를 붙이지 않는다. 그 안내의 ‘이번 달은
     // 반영된 것으로 둔다’ 는 이번 요청이 넣은 행의 이야기라, 먼저 만든 같은 항목에는 맞지 않을 수 있다(V149 Codex 재검토).
     let inserted = false;
+    let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, householdId, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
       assertFresh();
       // V22.9.149: 꺼 둔 항목은 고쳐도 꺼 둔 채다. 다시 켜기는 고치기 칸의 ‘다시 켜기’ 를 고른 때만이다(예전에는 고치기만 해도 조용히 켜져 다음 날 기록이 들어갔다).
+      // (V22.9.159: 아래 판 확인이 ‘저장하면 바뀌는 칸이 있는가’ 를 이 켜짐 값까지 넣어 보므로, 판 확인보다 먼저 정한다.)
       if (existing && (existing.is_active === false || String(existing.is_active) === "false")) row.is_active = String(form.get("reactivate") || "") === "1";
+      // V22.9.159 D2: 고치기 칸을 연 뒤 다른 창·다른 사람이 이 항목을 먼저 고쳤으면(판이 다르면) 쓰지 않는다 — 지난달 몫 넣기·다시 켜기·저장 모두 하지 않는다.
+      // 저장해서 바뀌는 칸이 있으면 돌려보낸다(예전에는 나중 저장이 앞 저장을 말없이 덮었다). 바뀌는 칸이 없으면(같은 칸을 두 번 눌러 간 둘째 요청, 다른 창이
+      // 같은 값으로 먼저 저장한 때) 덮을 것이 없으니 보통 저장 성공으로 돌아간다. 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
+      // (Codex 처음 검토 20) 바뀌는 칸이 없어 규칙은 쓰지 않아도, 말일에 앞 요청이 규칙만 저장하고 이번 달 몫을 넣지 못했으면(기록 넣기 실패) 그 몫은
+      // 여기서 넣는다 — 저장 뒤와 같은 장치(settleRecurringMonthEndAfterSave: 말일·반영한 달 표식·예약 실행 확인, 같은 기록이 있으면 넣지 않음)라 두 번
+      // 넣지 않는다. 말일이 아니거나 이미 넣은 달이면 저장소를 부르지 않고 돌아간다.
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) {
+        if (!recurringRuleSaveUnchangedV229159(existing, row)) { changedElsewhereV229159 = true; return; }
+        await settleRecurringMonthEndAfterSave(env, householdId, { ...existing, ...row }, { path: "/admin/recurring/save" });
+        return;
+      }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
@@ -55636,6 +55907,7 @@ async function handleRecurringSave(request, env) {
       if (!ruleId && Array.isArray(written) && written[0]?.id) addedId = String(written[0].id);
       await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
     });
+    if (changedElsewhereV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_changed_elsewhere" }));
     // V22.9.149: 정기 화면에서 새로 만든 항목은 그 줄로 돌아간다(id 를 added 로 함께 보내 ‘방금 추가’ 를 표시한다). 안내 코드는 예전 그대로 recurring_saved 다.
     const toRecurringScreen = Boolean(addedId) && returnTo.startsWith("/reserve-plans?");
     const savedCode = inserted && applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";
@@ -62403,9 +62675,10 @@ async function getLatestKakaoEditByRequesterV229135(env, householdId = "", userI
   return latest ? { row: byId.get(String(latest.transaction_id)), at: String(latest.created_at || "") } : null;
 }
 
+// V22.9.159(제보 점검 2026-12-05 — K1): 하루 목록 말 끝의 ‘보여줘·알려줘’(‘어제 기록 보여줘’)도 받는다(예전에는 ‘보기’ 만 — 못 알아들음).
 function isKakaoDailyListCommand(text = "") {
   const raw = normalizeText(text);
-  return /^(오늘|어제|그제|그저께|이번\s*달\s*\d{1,2}일|이달\s*\d{1,2}일|\d{1,2}\s*월\s*\d{1,2}\s*일?|20\d{2}[.\-/년\s]+\d{1,2}[.\-/월\s]+\d{1,2}일?)\s*(기록|내역|목록)(?:\s*보기)?$/.test(raw) || /^(오늘기록보기|오늘기록|오늘내역|어제기록보기|어제기록|어제내역)$/.test(raw.replace(/\s+/g, ""));
+  return /^(오늘|어제|그제|그저께|이번\s*달\s*\d{1,2}일|이달\s*\d{1,2}일|\d{1,2}\s*월\s*\d{1,2}\s*일?|20\d{2}[.\-/년\s]+\d{1,2}[.\-/월\s]+\d{1,2}일?)\s*(기록|내역|목록)(?:\s*(?:보기|보여줘|알려줘))?$/.test(raw) || /^(오늘기록보기|오늘기록|오늘내역|어제기록보기|어제기록|어제내역)$/.test(raw.replace(/\s+/g, ""));
 }
 
 function isKakaoEditGuideCommand(text = "") {
@@ -64408,7 +64681,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
   if (isKakaoDailyListCommand(raw)) {
     // V22.9.76 카카오 감사 6: "어제기록"·"그제기록"·"7월7일기록"처럼 붙여 쓰면 날짜를 못 읽어 오늘 목록을 보였다.
     // 날짜 부분과 뒤의 ‘기록·내역·목록’을 띄어 읽는다.
-    const date = extractDate(raw.replace(/\s*(기록|내역|목록)(\s*보기)?$/, " $1"));
+    const date = extractDate(raw.replace(/\s*(기록|내역|목록)(\s*(?:보기|보여줘|알려줘))?$/, " $1"));
     if (!date) return kakaoText("달력에 없는 날짜라서 기록을 찾지 않았어요.\n예: 어제 기록 보기 · 7월 10일 기록 보기");
     const rows = await getDailyKakaoRows(env, household.id, user.id, kakaoUserKey, date);
     // V22.9.72: 빈 날은 짧게 알리고 맨 아래 ‘기록하기’ 버튼으로 잇는다(2026-10-20 디자이너 피드백).
@@ -66457,7 +66730,299 @@ function kakaoGuardNewV229153(text, rows, today) {
   return kakaoGuardMoreV229153(text, rows, spansOf);
 }
 
-function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate())) {
+// V22.9.159(제보 점검 2026-12-05 — K4·K5·K6): 아래 세 꼴은 예전 안전망이 모두 받지 않은 말에만 본다(kakaoRecordGuardV229120 의 끝). 읽는 규칙은 그대로 두고
+// 저장하지 않고 되묻는다. 앞에 ‘지출’·‘수입’ 을 붙인 말(되묻기 단추가 보내는 글)은 K4·K5 를 보지 않는다 — 그 구분 그대로 저장한다.
+//  K5 내 계좌 사이 이체: ‘내 통장에서 … 내 다른 통장으로’·‘통장 간 이체’·‘계좌 간 이체’·‘내 계좌로 … 옮김’ 은 쓴 돈이 아니다(예전에는 계좌이체 지출로 저장).
+//     분명한 이 꼴만 본다(‘적금 통장으로 50만원 이체’·‘월세 50만원 이체’ 는 예전 그대로). 정산에서 저축·투자를 빼는 일은 하지 않는다(결정 대기).
+//  K4 받은 돈 방향: 준 사람(이·가·께서) + ‘나한테·나에게·내게·저한테·제게’ + 보냈·입금했·송금했·이체했 은 들어온 돈일 수 있다(예전에는 지출로 저장).
+//     맺는 꼴 ‘보냄·송금함·이체함’(띄어 쓴 ‘송금 함’·‘이체 함’ 포함)도 같다 — 낱말 끝일 때만 본다(뒤에 글자가 붙으면 보지 않는다).
+//     (처음에는 ‘입금함’ 을 4차 E(KAKAO_GUARD_GIVE_V229126)에 맡겨 넣지 않았다 — Codex 처음 검토 #12 에서 넣었다, 아래.)
+//     V22.9.126 4차 E(‘보내줬’ 꼴)와 같은 되묻기 답(kakaoGuardTypeConflictReplyV229126)이다. 지출로 읽힌 한 건만 본다.
+//  K6 한글 금액 띄어쓰기: ‘택시 만삼천 이백원’ 이 13,000원·200원 두 건으로 갈렸다(공용 해석 함수 client/shared-input-nlu.js 는 웹 자산에도 실려 이 판에서 고치지 않는다).
+//     한 줄의 한글 수 금액 둘이 빈칸만 사이에 두고 이어지고(사이에 메모 글이 없음), 뒤 금액이 앞 금액의 끝자리 단위보다 작고(13,000 뒤 200), 실제로 두 건으로 읽혔을 때만 되묻는다
+//     (‘커피 사천 오백원’·‘회비 삼만 오천원’·‘택시 만 삼천 이백원’ 처럼 한 건으로 읽힌 말은 그대로 저장한다).
+// Codex 처음 검토(2026-12-05) 고침:
+//  #11 K4·K5 는 원문 줄마다 본다. 앞에 ‘지출’·‘수입’ 을 붙인 줄은 그 줄만 건너뛰고(예전에는 첫 줄의 구분이 묶음 전체에 닿았다), 그 줄의 기록은 한 줄 글이면
+//      받은 기록, 여러 줄이면 그 줄만 다시 읽은 기록이다(해석기도 줄을 먼저 나누고 줄마다 같은 규칙으로 읽는다). 한 줄이라도 걸리면 묶음 전체를 저장하지 않는다.
+//  #12 K4 는 준 사람(이·가·께서 로 끝나는 낱말 — 호칭 목록만이 아님) 뒤에서 ‘나한테’ 류·금액·맺는 송금 말이 한 마디(사이에 이음꼴 없음)에 있을 때만 본다.
+//      맺는 꼴만 본다(‘보냈던·보낸·보낼’ 처럼 이름씨를 꾸미는 꼴은 아니다 — ‘친구가 나한테 보냈던 택배 반송비 3500원’ 에서 보낸 것은 택배). ‘입금함’ 도 맺는 꼴이다
+//      (4차 E 가 받지 않은 ‘친구가 급하다고 해서 나한테 5만원 입금함’ — 준 사람과 맺는 말 사이의 이음꼴은 그 판정의 조건 — 도 되묻는다).
+//  #13 K5 는 수수료 줄·수입으로 읽힌 줄을 보지 않는다(‘계좌 간 이체 수수료 500원’·‘계좌 간 이체로 급여 300만원 받았어’).
+//  #14 K6 의 합계는 같은 줄의 기록과만 맞대 본다. 긴 줄(120자 넘음)은 한글 수 쌍 둘레만 잘라 본다(예전에는 긴 줄을 건너뛰어 갈린 금액이 그대로 저장됐다).
+//  #15 K6 의 앞 금액 끝자리 단위는 끝 글자로 정한다 — 끝이 수사(일~구)면 일의 자리(‘백오원 십원’ 은 105원·10원 두 건이다).
+// Codex 재검토(2026-12-05) 고침:
+//  · 확인하지 못한 후보가 남으면 묶음 전체를 저장하지 않는다 — 다시 읽기 25줄 상한을 넘은 받은 돈·내 계좌 줄(direction_unchecked), 창 여덟 개를 넘은
+//    한글 수 쌍(korean_split — 숫자로 다시), 받은 돈 마디 걸음 상한, 한 줄에 기록이 둘 이상이라 마디와 기록을 맞대지 못한 줄(type_conflict).
+//  · K4 맺는 꼴을 59e98568 이 되묻던 만큼 되돌린다(…더라·…었어 …). 송금 말 바로 뒤의 금액(‘보냈어 5만원’)도 그 마디의 금액이다.
+//    꾸미는 꼴 뒤 받는 쪽 낱말에서 마디가 끊긴다(‘민수가 나한테 추천한 기부처에 5만원 보냈어’ 는 저장).
+//  · K4 는 줄 하나를 한 번씩만 훑는다(낱말 표·자리 표·앞으로만 가는 손가락 — 예전에는 ‘나한테’ 마다 송금 말·낱말을 모두 다시 훑어 975자에서 47 ms).
+//  · #13 의 수수료·수입 예외는 그 금액에만 쓴다(‘수수료 없이 내 계좌로 50만원 옮김’·‘급여 300만원 받았어, 내 계좌로 5만원 옮김’ 은 다시 저장하지 않는다).
+//  · K6 의 뒤 한글 수는 해석기가 금액으로 읽는 꼴일 때만 쌍으로 센다(‘할 일 일정’ 은 창을 쓰지 않는다).
+const KAKAO_GUARD_OWN_TRANSFER_V229159 = [
+  /(?<![가-힣])내\s?(?:통장|계좌)[^\n]{0,20}?에서[^\n]{0,40}?(?<![가-힣])내\s?(?:다른\s?)?(?:통장|계좌)/,
+  /(?:통장|계좌)\s?간\s?이체/,
+  /(?<![가-힣])내\s?(?:통장|계좌)(?:으로|로)[^\n]{0,20}?옮/,
+];
+const KAKAO_GUARD_TO_ME_V229159 = /(?<![가-힣])(?:나한테|나에게|내게|저한테|저에게|제게)(?![가-힣])/;
+const KAKAO_GUARD_TO_ME_ALL_V229159 = new RegExp(KAKAO_GUARD_TO_ME_V229159.source, "g");
+// 맺는 송금 말(낱말 끝): 보냈·보냈어/다/음/네/지/당/습니다/대/래(+요)·보냄·입금/송금/이체 했…·입금/송금/이체 함. 줄은 정규화돼 빈칸이 하나다.
+// Codex 재검토: 59e98568 이 되묻던 맺는 꼴을 다시 본다 — …더라(고·구)·…었어/었다/었음/었네/었지/었습니다·…구나·…군·…잖아·…거든(+요, 했 꼴도 같다).
+// 이름씨를 꾸미거나 뒤로 잇는 꼴(보냈던·보냈더니·보냈는데·보냈고·보냈다고)은 그대로 보지 않는다.
+const KAKAO_GUARD_SENT_END_V229159 = "(?:어|다|음|네|지|당|습니다|대|래|더라(?:고|구)?|었(?:어|다|음|네|지|습니다)|구나|군|잖아|거든)";
+const KAKAO_GUARD_SENT_V229159 = new RegExp(`(?:보냈${KAKAO_GUARD_SENT_END_V229159}?|보냄|(?:입금|송금|이체) ?(?:했${KAKAO_GUARD_SENT_END_V229159}?|함))요?(?![가-힣])`, "g");
+// 준 사람: ‘나한테’ 류 앞의 이·가·께서 로 끝나는 낱말. 이 로 끝나는 어찌씨는 사람이 아니다.
+const KAKAO_GUARD_SUBJECT_V229159 = /^[가-힣A-Za-z0-9]{1,12}(?:이|가|께서)$/;
+const KAKAO_GUARD_SUBJECT_NOT_V229159 = /^(?:같이|많이|깊이|높이|굳이|일찍이|깨끗이|똑같이|가까이|없이|틈틈이|곰곰이|낱낱이|일일이|번번이|겹겹이|간간이|고이|길이|기꺼이|새로이|헛되이|가벼이|너그러이|반가이|즐거이|쉬이|버젓이|느긋이|따뜻이|뚜렷이|넉넉이)$/;
+// Codex 재검토(거짓 되묻기): ‘민수가 나한테 추천한 기부처에 5만원 보냈어’ 에서 ‘나한테’ 는 꾸미는 말(추천한)에 걸리고, 돈을 받는 쪽은 그 뒤의 ‘기부처에’ 다.
+// ‘나한테’ 뒤에 꾸미는 꼴 낱말(…한·…된·…던·…준, 두 글자 이상)이 있고 그 뒤에 받는 쪽 토씨 낱말(…에·…에게·…한테·…께)이 오면 그 자리에서 마디가 끊긴다.
+// 때를 나타내는 ‘…날에·…때에·…김에’ 같은 낱말은 받는 쪽으로 세지 않는다(‘민수가 나한테 약속한 날에 5만원 보냈어’ 는 예전처럼 되묻는다).
+const KAKAO_GUARD_ADNOMINAL_V229159 = /^[가-힣]{1,10}(?:한|된|던|준)$/;
+const KAKAO_GUARD_DATIVE_V229159 = /^(?![가-힣]*(?:날|때|후|뒤|전|김|중|참|끝|다음|사이|동안|아침|점심|저녁|밤|낮|오전|오후|주말|번)에$)[가-힣A-Za-z0-9]{1,12}(?:에|에게|한테|께)$/;
+// 받은 돈 마디를 찾는 걸음(‘나한테’ 류 하나·송금 말 손가락 한 칸이 한 걸음) 상한 — 넘으면 확인하지 못한 것으로 보고 저장하지 않는다(보통 글은 닿지 않는다).
+const KAKAO_GUARD_SENT_STEPS_MAX_V229159 = 256;
+const KAKAO_GUARD_HAN_AMOUNT_V229159 = /^[일이삼사오육칠팔구십백천만억]+$/;
+const KAKAO_GUARD_HAN_UNIT_VALUE_V229159 = Object.freeze({ 십: 10, 백: 100, 천: 1000, 만: 10000, 억: 100000000 });
+// 금액 자리 찾기(findAmountTokenSpans)는 긴 숫자 줄에서 길이보다 빨리 느려지므로, 한글 수 둘이 빈칸 하나를 두고 붙은 줄(정규화한 줄은 빈칸이 하나)에서만 부른다.
+// 120자까지는 줄 전체, 그보다 긴 줄은 쌍마다 앞뒤 24자 창(쌍 여덟 개까지 — 넘으면 확인하지 못한 것으로 본다)에서만 부른다.
+// Codex 재검토: 뒤 한글 수는 해석기가 금액으로 읽는 꼴일 때만 쌍으로 센다 — 한글 수 줄 뒤가 ‘원’·한글 아닌 글자·줄 끝일 때(해석기는 ‘이백에’·‘이백씩’·‘일정’ 의
+// ‘일’ 을 금액으로 읽지 않는다). 예전에는 ‘할 일 일정’ 같은 글도 창을 써서 긴 메모 끝의 ‘택시 만삼천 이백원’ 까지 창이 닿지 않았다.
+// 뒤 수는 앞보기로만 보아(먹지 않아) ‘만 삼천 이백원’ 처럼 이어진 쌍도 하나씩 센다.
+const KAKAO_GUARD_HAN_PAIR_V229159 = /[일이삼사오육칠팔구십백천만억](?: ?원)? (?=[일이삼사오육칠팔구십백천만억]+(?:원|[^가-힣]|$))/;
+const KAKAO_GUARD_HAN_PAIRS_V229159 = new RegExp(KAKAO_GUARD_HAN_PAIR_V229159.source, "g");
+const KAKAO_GUARD_SPLIT_LINE_MAX_V229159 = 120;
+const KAKAO_GUARD_SPLIT_WINDOW_V229159 = 24;
+const KAKAO_GUARD_SPLIT_WINDOWS_MAX_V229159 = 8;
+function kakaoGuardCommasV229159(value) {
+  return String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+// 예시·단추에 쓰는 금액 글(‘90만원’·‘4500원’ — 해석기가 같은 금액으로 읽는 꼴).
+function kakaoGuardWonTextV229159(amount) {
+  const value = Math.trunc(Number(amount) || 0);
+  return value > 0 && value % 10000 === 0 ? `${value / 10000}만원` : `${value}원`;
+}
+// K4 마디 찾기(Codex 재검토 — 줄 하나를 한 번씩만 훑는다. 예전에는 ‘나한테’ 마다 송금 말을 모두 다시 훑고 그때마다 낱말 전체를 다시 봐서 975자에서 47 ms 였다):
+// 낱말(이음꼴·꾸미는 꼴·받는 쪽 토씨 표시)·‘나한테’ 류 자리·맺는 송금 말 자리를 한 번씩 구한다. ‘나한테’ 마다 그 뒤에서 마디를 끊는 첫 자리(이음꼴 낱말의 끝,
+// 꾸미는 꼴 뒤 받는 쪽 낱말의 끝)를 미리 구한 표로 바로 찾고, 그 앞의 송금 말만 그 마디의 것이다(끊는 자리는 뒤로 갈수록 늘 끊겨 있다). 송금 말 찾기는 앞으로만
+// 가는 손가락 하나와 두 갈래 찾기로 한다. 마디 = 준 사람(이·가·께서 — 어찌씨 빼고) 뒤의 ‘나한테’ 류 … 끊기기 전의 맺는 송금 말(앞이 ‘안·못’ 이면 뺀다).
+// 걸음(‘나한테’ 하나·손가락 한 칸이 한 걸음)이 상한을 넘으면 확인하지 못한 것으로 돌려준다(부르는 쪽이 저장하지 않는다).
+function kakaoGuardSentToMeClausesV229159(t, probe = null) {
+  const out = { clauses: [], unchecked: false, subjectEnd: Infinity, linkBetween: () => true };
+  const words = kakaoGuardWordsV229120(t);
+  const n = words.length;
+  const linkPrefix = new Array(n + 1).fill(0);
+  const nextLink = new Array(n + 1).fill(n);
+  const nextAdn = new Array(n + 1).fill(n);
+  const nextDat = new Array(n + 1).fill(n);
+  let subjectEnd = Infinity;
+  for (let i = 0; i < n; i += 1) {
+    const core = words[i].core;
+    if (subjectEnd === Infinity && KAKAO_GUARD_SUBJECT_V229159.test(core) && !KAKAO_GUARD_SUBJECT_NOT_V229159.test(core)) subjectEnd = words[i].end;
+    linkPrefix[i + 1] = linkPrefix[i] + (core && KAKAO_GUARD_LINK_V229126.test(core) ? 1 : 0);
+  }
+  for (let i = n - 1; i >= 0; i -= 1) {
+    const core = words[i].core;
+    nextLink[i] = core && KAKAO_GUARD_LINK_V229126.test(core) ? i : nextLink[i + 1];
+    nextAdn[i] = KAKAO_GUARD_ADNOMINAL_V229159.test(core) ? i : nextAdn[i + 1];
+    nextDat[i] = KAKAO_GUARD_DATIVE_V229159.test(core) ? i : nextDat[i + 1];
+  }
+  out.subjectEnd = subjectEnd;
+  if (subjectEnd === Infinity) return out;
+  // 자리 pos 에서 시작하는 첫 낱말 / 자리 pos 앞에서 끝나는 마지막 낱말(두 갈래 찾기).
+  const firstFrom = (pos) => { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (words[mid].start >= pos) hi = mid; else lo = mid + 1; } return lo; };
+  const lastTo = (pos) => { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (words[mid].end <= pos) lo = mid + 1; else hi = mid; } return lo - 1; };
+  out.linkBetween = (from, to) => { const i = firstFrom(from), j = lastTo(to); return j >= i && linkPrefix[j + 1] - linkPrefix[i] > 0; };
+  const endOf = (i) => (i < n ? words[i].end : Infinity);
+  const sents = [];
+  for (const m of t.matchAll(KAKAO_GUARD_SENT_V229159)) {
+    // 바로 앞이 ‘안·못’(홀로 쓴 낱말이거나 붙여 쓴 첫 글자)이면 보낸 말이 아니다(‘안 보냈어’).
+    let p = m.index;
+    if (p > 0 && t[p - 1] === " ") p -= 1;
+    const negated = p > 0 && (t[p - 1] === "안" || t[p - 1] === "못") && (p - 2 < 0 || !/[가-힣]/.test(t[p - 2]));
+    if (!negated) sents.push({ start: m.index, end: m.index + m[0].length });
+  }
+  let s = 0, steps = 0;
+  for (const to of t.matchAll(KAKAO_GUARD_TO_ME_ALL_V229159)) {
+    if ((steps += 1) > KAKAO_GUARD_SENT_STEPS_MAX_V229159) { out.unchecked = true; break; }
+    if (subjectEnd > to.index) continue;
+    const toEnd = to.index + to[0].length;
+    while (s < sents.length && sents[s].start < toEnd) { s += 1; steps += 1; }
+    if (s >= sents.length) break;
+    const adn = nextAdn[firstFrom(toEnd)];
+    const cut = Math.min(endOf(nextLink[firstFrom(to.index)]), adn < n ? endOf(nextDat[adn + 1]) : Infinity);
+    if (sents[s].start >= cut) continue;
+    let lo = s, hi = sents.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sents[mid].start < cut) lo = mid + 1; else hi = mid; }
+    out.clauses.push({ toStart: to.index, sentStart: sents[lo - 1].start, sentEnd: sents[lo - 1].end });
+  }
+  if (probe) probe.sentSteps = (probe.sentSteps || 0) + steps;
+  return out;
+}
+// 기록 금액 묶음 g 가 마디 c 의 금액인지: ‘나한테’ 와 (끊기기 전 마지막) 송금 말 사이, 준 사람 뒤 ‘나한테’ 앞(그 사이에 이음꼴 없음), 또는 그 송금 말 바로 뒤
+// (‘보냈어 5만원’ — 빈칸 하나만 사이, 줄은 정규화돼 빈칸이 하나다).
+function kakaoGuardInClauseV229159(t, scan, c, g) {
+  if (g.start >= c.sentEnd) return g.start === c.sentEnd || (g.start === c.sentEnd + 1 && t[c.sentEnd] === " ");
+  if (g.end > c.sentStart) return false;
+  if (g.start >= c.toStart) return true;
+  return scan.subjectEnd <= g.start && !scan.linkBetween(g.start, c.toStart);
+}
+// #13 고침(Codex 재검토): 수수료 예외는 수수료 금액에만 쓴다 — 금액 묶음 바로 앞(토씨 가·는·로 하나까지)이나 바로 뒤가 ‘수수료’ 인 금액.
+function kakaoGuardFeeAmountV229159(t, g) {
+  return /수수료(?:가|는|로)? ?$/.test(t.slice(Math.max(0, g.start - 8), g.start)) || /^ ?수수료/.test(t.slice(g.end, g.end + 4));
+}
+// 한 줄의 판정. own = 내 계좌 사이 이체 꼴, scan = K4 마디. 지출로 읽힌 기록만 본다(수입 기록은 그대로).
+//  K5: 수수료 금액이 아닌 지출이 하나라도 있으면(그 금액의 자리를 찾지 못해도) 옮긴 돈으로 본다 — 같은 줄의 수입(급여)·수수료 금액은 예외가 그 금액에만 닿는다.
+//  K4: 기록이 하나면 그 금액이 마디의 금액일 때(자리를 찾지 못하면 저장하지 않는 쪽), 한 줄에 기록이 둘 이상이면 마디와 기록을 맞대지 않고 저장하지 않는다.
+function kakaoGuardLineDirectionV229159(t, lineRows, own, scan) {
+  if (!lineRows.some((row) => row.type === "expense")) return null;
+  const groups = kakaoGuardAmountGroupsV229126(t, kakaoGuardMoneySpansV229126(t));
+  if (own && lineRows.some((row) => { if (row.type !== "expense") return false; const g = groups.only(row.amount); return !g || !kakaoGuardFeeAmountV229159(t, g); })) return "own_transfer";
+  if (!scan) return null;
+  if (scan.unchecked || lineRows.length !== 1) return "type_conflict";
+  const g = groups.only(lineRows[0].amount);
+  if (!g) return "type_conflict";
+  return scan.clauses.some((c) => kakaoGuardInClauseV229159(t, scan, c, g)) ? "type_conflict" : null;
+}
+// #11: 원문 줄마다 K5·K4 를 본다. 앞에 ‘지출’·‘수입’ 을 붙인 줄은 그 줄만 건너뛴다. 기록은 한 줄 글이면 받은 기록, 여러 줄이면 그 줄만 다시 읽은 기록이다.
+// 걸린 첫 줄(원문 줄 번호 — 빈 줄도 센다, 분수 날짜 되묻기와 같다)을 돌려준다. 줄을 다시 읽는 일은 해석기를 그 줄마다 한 번 부르므로(한 번에 0.1 ms 안팎)
+// 내 계좌 말·받은 돈 마디가 든 줄은 한 번에 저장하는 기본 상한(25건)만큼만 다시 읽는다. Codex 재검토: 그보다 많은 줄이 남으면 확인하지 못한 것으로 보고
+// 묶음 전체를 저장하지 않는다(예전에는 26번째 줄부터 보지 않고 저장했다).
+const KAKAO_GUARD_DIRECTION_REREAD_MAX_V229159 = 25;
+function kakaoGuardDirectionLineV229159(text, rows, probe = null) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const filled = lines.filter((line) => line.trim()).length;
+  let reread = 0;
+  for (let li = 0; li < lines.length; li += 1) {
+    const t = kakaoGuardNormV229120(lines[li]);
+    if (!t || KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t)) continue;
+    const own = KAKAO_GUARD_OWN_TRANSFER_V229159.some((re) => re.test(t));
+    const scan = KAKAO_GUARD_TO_ME_V229159.test(t) && !KAKAO_GUARD_SELF_V229126.test(t) ? kakaoGuardSentToMeClausesV229159(t, probe) : null;
+    const toMe = !!scan && (scan.clauses.length > 0 || scan.unchecked);
+    if (!own && !toMe) continue;
+    if (filled > 1 && (reread += 1) > KAKAO_GUARD_DIRECTION_REREAD_MAX_V229159) return { kind: "direction_unchecked", lineNo: li + 1, line: t, filled, lineRows: 0 };
+    if (probe) probe.rereads = reread;
+    const lineRows = filled === 1 ? rows : parseMultipleTransactions(lines[li], {});
+    if (!Array.isArray(lineRows) || !lineRows.length) continue;
+    const kind = kakaoGuardLineDirectionV229159(t, lineRows, own, toMe ? scan : null);
+    if (kind) return { kind, lineNo: li + 1, line: t, filled, lineRows: lineRows.length };
+  }
+  return null;
+}
+// 여러 건 묶음의 되묻기: 걸린 줄(한 줄 글이면 그 말)을 보이고 묶음 전체를 저장하지 않았다고 알린다.
+function kakaoGuardDirectionManyReplyV229159(hit, rows) {
+  const chars = Array.from(hit.line);
+  const shown = chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : hit.line;
+  const unit = hit.filled > 1 ? "줄" : "말";
+  const where = hit.filled > 1 ? `${hit.lineNo}번째 줄 ‘${shown}’` : `‘${shown}’`;
+  const count = rows.length > 1 ? `${rows.length}건 모두 저장하지 않았어요` : "저장하지 않았어요";
+  if (hit.kind === "direction_unchecked") {
+    return { kind: hit.kind, text: `받은 돈인지·내 계좌 사이에서 옮긴 돈인지 확인할 줄이 너무 많아서 ${count}.\n${where}부터는 확인하지 못했어요. 몇 번에 나눠 다시 보내 주세요.`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  const text = hit.kind === "own_transfer"
+    ? `내 계좌 사이에서 옮긴 돈으로 보이는 ${unit}이 있어서 ${count}.\n${where}\n옮긴 돈은 빼고 다시 보내 주세요. 쓴 돈이면 그 ${unit} 앞에 ‘지출’을 붙여 주세요.`
+    : hit.lineRows > 1
+      ? `받은 돈인지 보낸 돈인지 헷갈리는 ${unit}이 있어서 ${count}.\n${where}\n기록마다 줄을 나눠, 받은 돈 줄 앞에는 ‘수입’, 쓴 돈 줄 앞에는 ‘지출’을 붙여 다시 보내 주세요.`
+      : `받은 돈인지 보낸 돈인지 헷갈리는 ${unit}이 있어서 ${count}.\n${where}\n그 ${unit} 앞에 ‘수입’이나 ‘지출’을 붙여 전체를 다시 보내 주세요.`;
+  return { kind: hit.kind, text, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+}
+// #14: 한 줄에서 이어진 금액 자리 쌍. 120자까지는 줄 전체, 긴 줄은 한글 수 쌍 둘레 창에서만 찾는다(창 끝에 닿아 잘렸을 수 있는 자리는 뺀다).
+// Codex 재검토: 창은 여덟 개까지 — 그보다 많은 한글 수 쌍이 남으면 확인하지 못한 것으로 돌려준다(부르는 쪽이 저장하지 않고 숫자로 다시 받는다).
+function kakaoGuardHanPairSpansV229159(line, probe = null) {
+  if (line.length <= KAKAO_GUARD_SPLIT_LINE_MAX_V229159) {
+    const spans = findAmountTokenSpans(line);
+    return { pairs: spans.slice(1).map((b, k) => [spans[k], b]), unchecked: false };
+  }
+  const pairs = [];
+  let windows = 0, unchecked = false;
+  for (const m of line.matchAll(KAKAO_GUARD_HAN_PAIRS_V229159)) {
+    if (windows >= KAKAO_GUARD_SPLIT_WINDOWS_MAX_V229159) { unchecked = true; break; }
+    windows += 1;
+    // 창 양 끝의 빈칸은 떼고 본다(금액 자리 찾기가 글을 다시 정리하며 앞 빈칸을 지우면 자리가 한 칸 밀린다). 자리는 줄의 그 글자와 같을 때만 쓴다.
+    // 쌍 꼴은 뒤 한글 수를 앞보기로만 보므로(이어진 쌍을 놓치지 않게) 창 끝은 뒤 수의 첫 글자에서 잰다(예전 창과 같은 자리).
+    let from = Math.max(0, m.index - KAKAO_GUARD_SPLIT_WINDOW_V229159);
+    let to = Math.min(line.length, m.index + m[0].length + 1 + KAKAO_GUARD_SPLIT_WINDOW_V229159);
+    if (line[from] === " ") from += 1;
+    if (to > from && line[to - 1] === " ") to -= 1;
+    const cutHead = from > 0 && line[from - 1] !== " ";
+    const cutTail = to < line.length && line[to] !== " ";
+    const spans = findAmountTokenSpans(line.slice(from, to)).map((span) => ({ ...span, start: span.start + from, end: span.end + from }))
+      .filter((span) => line.slice(span.start, span.end) === String(span.raw));
+    for (let k = 0; k + 1 < spans.length; k += 1) {
+      if ((cutHead && spans[k].start <= from) || (cutTail && spans[k + 1].end >= to)) continue;
+      pairs.push([spans[k], spans[k + 1]]);
+    }
+  }
+  if (probe) probe.windows = (probe.windows || 0) + windows;
+  return { pairs, unchecked };
+}
+function kakaoGuardKoreanSplitV229159(text, rows, probe = null) {
+  if (rows.length < 2) return null;
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const filled = lines.filter((item) => item.trim()).length;
+  const amounts = rows.map((row) => Number(row.amount));
+  for (let li = 0; li < lines.length; li += 1) {
+    const line = normalizeText(lines[li]);
+    if (!line || !KAKAO_GUARD_HAN_PAIR_V229159.test(line)) continue;
+    let lineAmounts = null; // 이 줄의 기록 금액(한 줄 글이면 받은 기록, 여러 줄이면 이 줄만 다시 읽는다 — 필요할 때 한 번)
+    const lineAmountsOf = () => lineAmounts || (lineAmounts = (filled === 1 ? rows : parseMultipleTransactions(lines[li], {})).map((row) => Number(row.amount)));
+    const { pairs, unchecked } = kakaoGuardHanPairSpansV229159(line, probe);
+    for (const [a, b] of pairs) {
+      const head = String(a.raw).replace(/ ?원$/, "");
+      if (!KAKAO_GUARD_HAN_AMOUNT_V229159.test(head) || !KAKAO_GUARD_HAN_AMOUNT_V229159.test(String(b.raw).replace(/ ?원$/, ""))) continue;
+      if (!/^ +$/.test(line.slice(a.end, b.start))) continue;
+      // #15: 앞 금액의 끝자리 단위 — 끝 글자가 단위(십·백·천·만·억)면 그 단위, 수사(일~구)면 일의 자리.
+      const tail = head[head.length - 1];
+      const place = Object.hasOwn(KAKAO_GUARD_HAN_UNIT_VALUE_V229159, tail) ? KAKAO_GUARD_HAN_UNIT_VALUE_V229159[tail] : 1;
+      if (!(Number(b.amount) < place)) continue;
+      const sum = Number(a.amount) + Number(b.amount);
+      if (!amounts.includes(Number(a.amount)) || !amounts.includes(Number(b.amount))) continue;
+      const here = lineAmountsOf();
+      if (!here.includes(Number(a.amount)) || !here.includes(Number(b.amount)) || here.includes(sum)) continue;
+      return { line, a, b, sum, multi: filled > 1 };
+    }
+    // 창을 다 쓰고도 한글 수 쌍이 남은 줄: 그 줄의 기록이 둘 이상이면(나뉘어 읽혔을 수 있다) 저장하지 않는다.
+    if (unchecked && lineAmountsOf().length >= 2) return { unchecked: true, lineNo: li + 1, multi: filled > 1 };
+  }
+  return null;
+}
+function kakaoGuardKoreanUncheckedReplyV229159(split, rows) {
+  const where = split.multi ? `${split.lineNo}번째 줄은 ` : "";
+  return {
+    kind: "korean_split",
+    text: `${where}한글로 적은 수가 많아서, 띄어 쓴 한글 금액이 두 금액으로 나뉘어 읽혔는지 다 확인하지 못해 ${rows.length}건 모두 저장하지 않았어요.\n금액은 숫자로 적어 다시 보내 주세요.\n예: 만삼천 이백원 → 13200원`,
+    quickReplies: KAKAO_GUARD_ONE_REPLY_V229126,
+  };
+}
+function kakaoGuardKoreanSplitReplyV229159(split, rows) {
+  const { line, a, b, sum, multi } = split;
+  // 정규화한 줄(빈칸 하나)을 잘라 붙이므로 빈칸이 겹치지 않는다.
+  const corrected = `${line.slice(0, a.start)}${sum}원${line.slice(b.end).replace(/^ ?원/, "")}`.trim();
+  const koreanSplitExample = corrected.length <= 60 ? corrected : `${sum}원`;
+  const reply = [`‘${line.slice(a.start, b.end).trim()}’ 부분이 두 금액(${kakaoGuardCommasV229159(a.amount)}원·${kakaoGuardCommasV229159(b.amount)}원)으로 나뉘어 읽혀서 저장하지 않았어요.`];
+  reply.push(multi ? "한 금액이면 그 줄의 금액을 숫자로 고쳐 전체를 다시 보내 주세요." : "한 금액이면 숫자로 다시 보내 주세요.");
+  reply.push(`예: ${koreanSplitExample}`);
+  // 숫자 꼴 단추 하나: 한 줄 글이고 고친 글이 같은 금액 한 건으로 읽힐 때만, 단톡방에서도 단추 이름이 곧 보낼 글이 되는 길이(14자)까지만(kakaoGroupChoiceButtons).
+  let quickReplies = KAKAO_GUARD_ONE_REPLY_V229126;
+  if (!multi && corrected.length <= 14) {
+    const got = parseMultipleTransactions(corrected, {});
+    if (got.length === rows.length - 1 && got.some((row) => Number(row.amount) === sum)) quickReplies = [[`${kakaoGuardCommasV229159(sum)}원으로 기록`, corrected]];
+  }
+  return { kind: "korean_split", text: reply.join("\n"), quickReplies };
+}
+// probe(시험용 — 보통은 넘기지 않는다): 받은 돈 마디를 찾은 걸음(sentSteps)·다시 읽은 줄(rereads)·한글 수 쌍 창(windows)을 센다(검사가 반복 횟수를 단언한다).
+function kakaoGuardNewV229159(text, rows, probe = null) {
+  const hit = kakaoGuardDirectionLineV229159(text, rows, probe);
+  if (hit && rows.length === 1 && hit.kind !== "direction_unchecked") {
+    if (hit.kind === "type_conflict") return kakaoGuardTypeConflictReplyV229126(text, rows);
+    const ownTransferExample = Number(rows[0].amount) > 0 ? `관리비 ${kakaoGuardWonTextV229159(rows[0].amount)} 이체` : "관리비 50만원 이체";
+    return { kind: "own_transfer", text: `내 계좌 사이에서 옮긴 돈으로 보여서 지출로 넣지 않았어요.\n지출이면 쓴 곳을 적어 다시 보내 주세요.\n예: ${ownTransferExample}`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  if (hit) return kakaoGuardDirectionManyReplyV229159(hit, rows);
+  const split = kakaoGuardKoreanSplitV229159(text, rows, probe);
+  if (split?.unchecked) return kakaoGuardKoreanUncheckedReplyV229159(split, rows);
+  return split ? kakaoGuardKoreanSplitReplyV229159(split, rows) : null;
+}
+
+function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
   const text = String(utterance || "");
@@ -66516,7 +67081,8 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
     return { kind: notRecord, text: `${why} 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`, quickReplies: browse };
   }
   // V22.9.153: 새 판정(카드 끝 번호·하지 않은 말·날짜 말 둘·하려던 금액·횟수·할인 전 가격)은 예전 판정이 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로).
-  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today);
+  // V22.9.159: 내 계좌 사이 이체·받은 돈 방향·한글 금액 띄어쓰기(kakaoGuardNewV229159)는 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
@@ -66874,7 +67440,9 @@ function isKakaoReadQuestionV22979(text = "") {
   return /(?:뭐|뭘|얼마나?)\s*(?:썼|샀|나갔|벌었|들어왔)/.test(t) ||
     /(?:쓴|산|나간)\s*(?:거|것|내역)(?:은|는|이|가|을|를|도|만|좀|요|야)?(?=\s|$)/.test(t) ||
     /기록\s*(?:보여|보기|봐|확인|알려)/.test(t) ||
-    /^(?:최근|오늘|어제|그제|이번\s*주|이번\s*달|지난\s*주|저번\s*주|지난\s*달|저번\s*달|\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)\s*(?:기록|내역|지출|수입|요약|정산)/.test(t) || /[?？]\s*$/.test(raw);
+    /^(?:최근|오늘|어제|그제|이번\s*주|이번\s*달|지난\s*주|저번\s*주|지난\s*달|저번\s*달|\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)\s*(?:기록|내역|지출|수입|요약|정산)/.test(t) || /[?？]\s*$/.test(raw) ||
+    // V22.9.159(Codex 처음 검토 #8): 이 판에 더한 고정 조회 말(‘주간 기록’·‘지난달 목록’·‘잔액’·‘이번 달 얼마 남았어’)도 이름이 아니라 조회다 — 그 명령의 판정을 같이 쓴다.
+    isKakaoPeriodRecordAskV229159(raw) || isKakaoBudgetLeftAskV229159(raw);
 }
 
 // rawText 는 앞 ‘기록 ’·‘/’를 떼기 전(멘션만 뗀) 원문이다. ‘기록 보여줘’는 떼고 나면 ‘보여줘’만 남아 조회 질문으로 못 본다.
@@ -66943,6 +67511,9 @@ async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = u
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
       return null;
     }
+    // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
+    // (clearKakaoFlowStateIfUnchangedV229159). 열거되지 않아 상태 값·비교에는 나타나지 않는다.
+    if (typeof raw === "string") Object.defineProperty(valid, "rawV229159", { value: raw, enumerable: false });
     return valid;
   } catch (err) {
     await clearKakaoFlowState(env, userId, payload);
@@ -66976,6 +67547,30 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ key: kakaoFlowStateKey(userId, payload), value: "{}" }),
   });
+}
+
+// V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
+// 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null) {
+  const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
+  if (!raw) return false;
+  const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "{}" }) });
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+// V22.9.159(Codex 재검토 — 예산 단추): 읽었던 흐름 상태가 그대로일 때만 다음 단계로 바꾼다(위와 같은 한 번의 조건부 쓰기). 그사이 다른 요청이 새 흐름
+// (‘이름설정’ 등)을 열었으면 덮지 않는다. 읽은 값을 모르면 쓰지 않는다. 바꿨으면 true.
+async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, next = {}) {
+  const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
+  if (!raw) return false;
+  const flow = String(next?.flow || "").trim();
+  const step = String(next?.step || "").trim();
+  if (!KAKAO_FLOW_STEPS_V2254[flow]?.includes(step)) throw new Error(`invalid_kakao_flow_state:${flow}:${step}`);
+  const value = { flow, step, data: safeObject(next?.data), attempts: Math.max(0, Math.min(5, Number(next?.attempts || 0))), state_version: "v2254", expires_at: Date.now() + 30 * 60 * 1000 };
+  const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(value) }) });
+  return Array.isArray(rows) && rows.length > 0;
 }
 
 async function completeKakaoFlowState(env, userId = "", payload = {}) {
@@ -67113,6 +67708,23 @@ function parseKakaoHouseholdChoice(text = "", rows = []) {
   const matches = rows.filter((h) => normalizeText(h?.name || "") === stripped);
   if (matches.length > 1) return { ambiguous: true, name: matches[0].name, count: matches.length };
   return matches[0] || null;
+}
+
+// V22.9.159(Codex 처음 검토 — K3 #4): 그 가계부가 단톡방과 이어진 흔적이 있는지. 1:1 의 ‘가계부 바꾸기’·‘가계부전환’ 이 후보 하나를 확인 없이 고르지 않고
+// 목록으로 묻게 하는 데만 쓴다(skill-handler.js forceChoice). 흔적은 값에 가계부 번호가 든 설정 줄 한 번의 읽기로 찾는다: 새 연결 줄(kakao_group_link_v2254:*)·
+// 옛 연결표(kakao_group_links)·방 첫 기록 표식(kakao_group_first*)·방 참여 시도(kakao_group_member_attempt_v22931:*)를 ‘kakao_group’ 으로, 방 새로 시작 표식
+// (kakao_room_restart_v229133:*)을 따로. 1:1 첫 기록 표식(kakao_first_record_v22928:*)은 방이 아니라서 보지 않는다. 읽기가 실패하면 있다고 본다(묻는 쪽).
+// 1:1 자동 선택(K3 ①)은 Codex 재검토(2026-12-05)의 경합 지적으로 이 판에서 뺐다(다음 카카오 판 후보) — 가계부를 고르지 않은 1:1 사용자는 예전처럼 고르는 물음을 받는다.
+async function kakaoHouseholdRoomTraceV229159(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return true;
+  const keyLike = (pattern) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(pattern))}`;
+  try {
+    const rows = await supabase(env, `/rest/v1/accountbook_settings?select=key&value=like.${encodeURIComponent(`*${hid}*`)}&or=(${keyLike("kakao_group%")},${keyLike("kakao_room_restart_v229133:%")})&limit=1`, { method: "GET" });
+    return !Array.isArray(rows) || rows.length > 0;
+  } catch (_) {
+    return true;
+  }
 }
 
 async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false } = {}) {
@@ -67524,10 +68136,25 @@ async function getHouseholdById(env, householdId = "") {
   return rows[0] || null;
 }
 
+// V22.9.159(K1): 주·달을 가리킨 기록 목록 말·‘주간 기록·요약’. 요약 기간 읽기(parseKakaoSummaryRange)와 이름 입력 단계의 조회 판정
+// (guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8: 예전에는 ‘이름설정’ 직후의 이 말이 이름으로 저장됐다)이 함께 쓴다.
+const KAKAO_PERIOD_RECORD_ASK_V229159 = /^(이번|지난|지지난)\s?(주|달)\s?(?:기록|내역|목록)(?:\s?(?:보기|보여줘|알려줘))?$/;
+const KAKAO_WEEKLY_ASK_V229159 = /^주간\s?(?:기록|요약)$/;
+function isKakaoPeriodRecordAskV229159(text = "") {
+  const t = normalizeText(text).replace(/^(?:저번\s*달|전달|전월)(?=\s|$|요약|수입|얼마)/, "지난달").replace(/^저번\s*주(?=\s|$|요약|수입|얼마)/, "지난주");
+  return KAKAO_PERIOD_RECORD_ASK_V229159.test(t) || KAKAO_WEEKLY_ASK_V229159.test(t);
+}
+
 function parseKakaoSummaryRange(text = "") {
   let t = normalizeText(text);
   // V22.9.76 감사 A-13: ‘저번달’·‘전달’·‘저번주’는 지난달·지난주와 같은 말이다. 예전에는 기간을 못 읽어 이번 달로 답했다.
   t = t.replace(/^(?:저번\s*달|전달|전월)(?=\s|$|요약|수입|얼마)/, "지난달").replace(/^저번\s*주(?=\s|$|요약|수입|얼마)/, "지난주");
+  // V22.9.159(제보 점검 2026-12-05 — K1): 주·달을 가리킨 기록 목록 말(‘이번 주 기록’·‘지난달 내역 보여줘’)과 ‘주간 기록’·‘주간 요약’ 은 그 기간의 요약으로
+  // 답한다(예전에는 못 알아들음, ‘주간 요약’ 은 ‘기간을 읽지 못했어요’). ‘월간’ 이 이번 달이듯 ‘주간’ 은 이번 주다. 하루를 가리킨 ‘오늘·어제 기록’ 은
+  // 그날 목록(isKakaoDailyListCommand)이다. 꼴이 끝까지 맞아야 하므로 금액이 든 말은 여기 오지 않는다.
+  const recordAskV229159 = t.match(KAKAO_PERIOD_RECORD_ASK_V229159);
+  if (recordAskV229159) t = `${recordAskV229159[1]} ${recordAskV229159[2]} 요약`;
+  else if (KAKAO_WEEKLY_ASK_V229159.test(t)) t = "이번 주 요약";
   // V22.9.76 카카오 감사 9: "이번달 수입"·"지난달 수입 얼마"·"수입 내역"·"월급 얼마 들어왔어"도 요약으로 답하고 수입 줄을
   // 함께 보인다. 예전에는 요약으로 알아듣지 못해 다른 안내가 나갔다. 금액이 있는 말은 기록이므로 여기 오지 않는다.
   let focus = "";
@@ -67919,7 +68546,11 @@ function kakaoRoomJoinScopeNoteV229122(joined = {}, code = "", linkedHousehold =
   ].join("\n");
 }
 
-async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise = null }) {
+// V22.9.159(K3 ②): 가계부를 고르기 전에 온 기록 말에 붙이는 첫 줄(skill-handler 의 첫 선택 물음과 고르는 단계가 같이 쓴다).
+const KAKAO_CHOICE_NOT_SAVED_V229159 = "아직 저장하지 않았어요. 아래에서 가계부를 고른 뒤 다시 보내 주세요.";
+
+// recordLike(V22.9.159): 이 말이 기록으로 읽히는지(skill-handler 의 firstRecordInput). 고르는 단계에서만 쓴다.
+async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise = null, recordLike = false }) {
   let state = await getKakaoFlowState(env, user.id, payload);
   if (!state || !["create_household", "join_household", "household_choice"].includes(state.flow)) return null;
   if (isExplicitKakaoFlowCancelCommandV2254(utterance)) {
@@ -68020,10 +68651,20 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       };
     }
     if (!chosen) {
-      return kakaoFlowRetryOrExit(env, user, payload, state, {
+      // V22.9.159(제보 점검 2026-12-05 — K3 ②): 고르는 중 온 기록 말은 어느 가계부에도 쓰지 않는다. 저장하지 않았다고 알리고 같은 목록을 다시 보인다
+      // (예전에는 ‘가계부를 찾지 못했어요’ 만 나가 기록이 버려진 줄 몰랐다). 고르기 실패로 세지 않는다 — 두 번째 기록에 선택이 멈추지 않는다.
+      if (recordLike) {
+        const text = [KAKAO_CHOICE_NOT_SAVED_V229159, "", ...kakaoHouseholdListLines(candidates)].join("\n");
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
+      }
+      // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다(예전에는 글에 고르는 말이 없어 ok 로 셌다).
+      const retry = {
         text: "가계부를 찾지 못했어요. 아래에서 눌러 골라 주세요.",
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
-      }, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
+      };
+      markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
+      return kakaoFlowRetryOrExit(env, user, payload, state, retry, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
     }
     const storedAction = String(state.data?.action || "select");
     // 단톡방 안에서는 어떤 경로로 왔든 1:1 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
@@ -68190,10 +68831,67 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
 // V22.9.148(Codex 4차 검토 — V148:C-40): 분류 예산의 금액 물음은 분류 이름(사용자가 정한 값)으로 줄이 시작한다. 이름이 ‘예: 점심’·‘가계부: 점심’ 이면
 // 관제가 그 줄을 예시·이름 줄로 빼 되묻기를 ok 로 셌다(이름이 ‘점심 / 5,000원 / 카드’ 면 기록 줄로). 만든 곳이 되묻기로 적는다(이름은 그대로 — 빈 이름 표시).
 // 답 글은 예전과 같다.
+// V22.9.159(K2b): 예산 금액 단계에서 ‘수가 없는 말’ — 아라비아 숫자도 한글 수 금액(공용 금액 찾기 moneyTokenSpans)도 없는 말. 이 단계의 단추 말은 뺀다.
+function kakaoBudgetAmountNumberlessV229159(utterance = "") {
+  const t = normalizeText(utterance);
+  if (!t || /^(?:다시 입력|설정하기)$/.test(t)) return false;
+  return !/[0-9０-９]/.test(t) && !moneyTokenSpans(t).length;
+}
+
 function kakaoBudgetAmountQuestionV229148(env, category = "") {
   const text = `${category} 예산을 얼마로 설정할까요?`;
   markKakaoNluOutcomeV229148(env, "flow_question", text);
   return { text, quickReplies: kakaoBudgetAmountQuickReplies() };
+}
+
+// V22.9.159(Codex 처음 검토 #5): 예산 금액 되묻기(K2a, skill-handler.js kakaoBudgetFlowRecordAskV229159) 단추가 보내는 흐름 전용 말. 흐름 밖에서는 뜻이 없다.
+// 단톡방 단추는 이름을 보내므로 이름 = 보낼 글이고 14자 안이다. 기록 해석·다른 명령에 걸리지 않는 말이다(금액 없음, 고정 명령 아님).
+const KAKAO_BUDGET_ASK_SET_V229159 = "예산으로 정하기";
+const KAKAO_BUDGET_ASK_RECORD_V229159 = "기록으로 하기";
+function isKakaoBudgetAskTokenV229159(utterance = "") {
+  const t = normalizeText(utterance);
+  return t === KAKAO_BUDGET_ASK_SET_V229159 || t === KAKAO_BUDGET_ASK_RECORD_V229159;
+}
+// 단추 말을 받는다. 그 되묻기를 남긴 예산 흐름이 살아 있고(금액 단계·되묻기 때 금액이 남아 있음) 지금 가계부(1:1 고른 가계부·방 연결 가계부)와 흐름의
+// 가계부가 같고 흐름의 달·되묻기 때의 달이 지금 달과 같을 때만 뜻대로 한다 — [예산으로 정하기] 는 그 금액으로 확인 단계(‘설정하기’ 를 눌러야 저장),
+// [기록으로 하기] 는 예산 설정을 멈추고(읽은 상태 그대로일 때만) 다시 보내 달라고 한다. 아니면 아무것도 쓰지 않고 다시 시작하라고 한다.
+async function answerKakaoBudgetAskTokenV229159(env, { utterance, state, user, payload, currentHouseholdId = "" } = {}) {
+  const t = normalizeText(utterance);
+  const ask = state?.flow === "budget_setup" && state.step === "amount" ? safeObject(state.data?.ask_v229159) : null;
+  const amount = Math.trunc(Number(ask?.amount || 0));
+  const flowHouseholdId = String(state?.data?.household_id || "");
+  const nowMonth = currentMonthKst();
+  const valid = !!ask && amount > 0 && amount <= MAX_TRANSACTION_AMOUNT && !!flowHouseholdId && flowHouseholdId === String(currentHouseholdId || "")
+    && String(ask.month || "") === nowMonth && validMonth(state.data?.month) === nowMonth;
+  const restart = () => {
+    const text = "예산 설정이 끝났거나 가계부·달이 바뀌어서 아무것도 바꾸지 않았어요.\n예산을 정하려면 ‘예산설정’을 다시 보내 주세요.";
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
+  };
+  if (!valid) return restart();
+  // 두 단추 모두 그 가계부의 지금 역할을 먼저 본다(실패하면 아무것도 바꾸지 않고 알린다). Codex 재검토: 흐름을 닫거나 바꾸는 쓰기는 읽은 상태 그대로일
+  // 때만 한다 — 그사이 다른 요청이 연 흐름(‘이름설정’ 등)을 덮지 않는다(바뀌었으면 아무것도 바꾸지 않았다고 답한다).
+  const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, flowHouseholdId, { path: "/skill" });
+  if (failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
+  if (t === KAKAO_BUDGET_ASK_RECORD_V229159) {
+    if (!(await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state))) return restart();
+    // Codex 재검토: 되묻기 뒤 조회 전용 등으로 바뀐 사람에게 ‘다시 보내면 저장돼요’ 라고 하지 않는다(다시 보내도 권한 거절이다).
+    const writable = ["owner", "admin", "member"].includes(String(role || ""));
+    const text = writable
+      ? "예산 설정은 멈췄어요. 아직 아무것도 저장하지 않았어요.\n같은 내용을 다시 보내면 기록으로 저장돼요."
+      : "예산 설정은 멈췄어요. 아직 아무것도 저장하지 않았어요.\n지금 권한으로는 이 가계부에 기록을 남길 수 없어요. 가계부 소유자나 관리자에게 권한을 확인해 주세요.";
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return { text, quickReplies: [["오늘기록", "오늘기록"]] };
+  }
+  // 예산: 흐름의 다른 단계와 같은 역할 확인 뒤 그 금액으로 확인 단계.
+  if (!["owner", "admin"].includes(role)) {
+    await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+    return { text: "예산은 가계부 주인·관리자만 정할 수 있어요.", quickReplies: [["남은예산", "남은예산"]] };
+  }
+  const category = String(state.data?.category || "__total");
+  const next = { flow: "budget_setup", step: "confirm", data: { household_id: flowHouseholdId, month: nowMonth, category, amount } };
+  if (!(await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next))) return restart();
+  return { text: `${nowMonth} ${category === "__total" ? "전체 월" : category} 예산을\n${numberWithCommas(amount)}원으로 설정할까요?`, quickReplies: [["설정하기", "설정하기"], ["다시 입력", "다시 입력"], ["취소", "취소"]] };
 }
 
 async function handleHouseholdGuidedFlow(env, { utterance, user, payload, household, nickname, origin }) {
@@ -68271,7 +68969,8 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category: "__total" } });
         return { text: "전체 월 예산을 얼마로 설정할까요?", quickReplies: kakaoBudgetAmountQuickReplies() };
       }
-      if (t === "카테고리별 예산") {
+      // V22.9.159(제보 점검 2026-12-05 — N3): ‘분류별 예산’ 은 ‘카테고리별 예산’ 과 같다(정확한 말만 — 예전에는 ‘아래 버튼 중 하나를 눌러 주세요’).
+      if (t === "카테고리별 예산" || t === "분류별 예산") {
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "category", data: { household_id: household.id, month } });
         return { text: "예산을 설정할 카테고리를 선택해 주세요.", quickReplies: kakaoBudgetCategoryQuickReplies() };
       }
@@ -68315,7 +69014,18 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     if (state.step === "amount") {
       if (normalizeText(utterance) === "직접 입력") return { text: "금액을 직접 입력해 주세요.\n예: 80만원", quickReplies: [["취소", "취소"]] };
       const amount = parseAmountValue(utterance);
-      if (!amount) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "금액을 확인하지 못했어요.\n예: 50만원", quickReplies: kakaoBudgetAmountQuickReplies() }, KAKAO_BUDGET_FLOW_EXIT);
+      if (!amount) {
+        // V22.9.159(제보 점검 2026-12-05 — K2b): 수가 하나도 없는 말(‘얼마 남았어’ 같은 물음·다른 명령)은 금액 답이 아니다. 실패로 세지 않고 흐름을 닫은 뒤
+        // 원래 처리로 보낸다(예전에는 ‘금액을 확인하지 못했어요’ 로 물음을 삼켰다). 이 단계의 단추 말(‘다시 입력’·‘설정하기’)은 예전처럼 다시 묻는다.
+        if (kakaoBudgetAmountNumberlessV229159(utterance)) {
+          await clearKakaoFlowState(env, user.id, payload);
+          return null;
+        }
+        // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다.
+        const retry = { text: "금액을 확인하지 못했어요.\n예: 50만원", quickReplies: kakaoBudgetAmountQuickReplies() };
+        markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
+        return kakaoFlowRetryOrExit(env, user, payload, state, retry, KAKAO_BUDGET_FLOW_EXIT);
+      }
       // V22.9.37 감사 NEW-8: "50억"은 예산으로 저장하지 않고 상한을 알리고 다시 묻는다(웹 예산 저장과 같은 20억 상한).
       if (amount > MAX_TRANSACTION_AMOUNT) return { text: kakaoBudgetAmountTooLargeText(amount), quickReplies: kakaoBudgetAmountQuickReplies() };
       const category = state.data?.category || "__total";
@@ -68701,6 +69411,10 @@ function normalizeKakaoButtonLabel(text = "") {
 // (‘금액 13000’, 번호, ‘취소’, ‘도움말’, ‘어제’ 같은 날짜 값)은 여기에 들지 않는다.
 function isKakaoEditSessionBypassCommand(text = "") {
   const t = normalizeText(text);
+  // V22.9.159(Codex 재검토 — 예산 단추): 예산 금액 되묻기 단추의 흐름 전용 말(‘예산으로 정하기’·‘기록으로 하기’)은 열린 수정 세션의 값이 아니다 — 세션을
+  // 비켜 가 예산 단추 처리(answerKakaoBudgetAskTokenV229159)로 간다. 그 되묻기가 살아 있지 않으면 거기서 아무것도 쓰지 않고 답한다(세션은 그대로 남는다).
+  // 예전에는 지난 단추를 수정 세션의 ‘내용’ 단계에서 누르면 기록의 메모가 단추 말로 바뀌었다.
+  if (isKakaoBudgetAskTokenV229159(t)) return true;
   // V22.9.144 독립 검토 F3: 해 말·연도로 시작하는 금액 있는 예산 설정 명령(‘내년 1월 식비 예산 22만원’)은 아래 칸 이름 판정보다 먼저 비켜 간다.
   // ‘내년’·‘금년’ 은 칸 이름 ‘내용’·‘금액’ 과 한 글자 차이라 오타 판정이 그 칸의 값으로 잡았다(‘혹시 내용을 … 바꾸는 건가요?’ 에 ‘네’ 하면 메모가
   // 바뀜). 칸 이름을 먼저 적은 말(‘내용 내년 1월 …’)은 해 말로 시작하지 않으므로 예전처럼 세션 값이다.
@@ -68759,6 +69473,45 @@ function kakaoMixedTypeConfirmationReply(utterance = "") {
   const replies = text.length + 3 <= KAKAO_QR_MESSAGE_MAX_V229127 && !/\n/.test(String(utterance || "")) ? [["지출로 기록", `지출 ${text}`], ["수입으로 기록", `수입 ${text}`]] : [];
   // 글은 response-builders.js kakaoTypeChoiceAskTextV229127 — 40자를 넘는 문장은 잘린 예시를 보여 주지 않는다.
   return kakaoText(kakaoTypeChoiceAskTextV229127(text), replies);
+}
+
+// V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장해 그 흐름을 닫았을 때 저장한 답 끝에 붙이는 한 줄.
+const KAKAO_BUDGET_FLOW_STOPPED_V229159 = "예산 설정은 멈췄어요. 다시 하려면 ‘예산설정’을 보내 주세요.";
+
+// V22.9.159(제보 점검 2026-12-05 — K2a): 예산 금액·확인 단계에서 온 강한 기록의 되묻기. 어느 쪽으로도 저장하지 않는다.
+//  한 건(한 줄): 흐름은 금액 단계로 둔다(확인 단계였으면 금액 단계로 되돌린다).
+//  여러 건·여러 줄: 예산 여럿을 한 번에 적은 것일 수도 있어 저장하지 않고, 흐름을 닫은 뒤 다시 보내 달라고 한다(다시 보내면 기록으로 저장된다).
+// Codex 처음 검토(2026-12-05) #5: 단추는 흐름 안에서만 뜻이 있는 말을 보낸다 — [예산으로 정하기](그 흐름의 확인 단계로)·[기록으로 하기](예산 설정을 멈추고
+//  다시 보내 달라고)·[취소]. 예전 단추(‘전체 예산 90만원’·‘지출 <원문>’)는 흐름 밖에서도 바로 저장되는 말이라 만료 뒤·다른 가계부·다음 달에 눌러도 그대로
+//  쓰였다. 되묻기 때의 금액·달을 흐름 상태(data.ask_v229159)에 남기고, 단추를 받는 곳(guided-flows.js answerKakaoBudgetAskTokenV229159)이 흐름·가계부·달을 본다.
+//  앞에 ‘지출’·‘수입’ 을 붙여 직접 보낸 한 줄은 예전처럼 그 구분대로 저장되고 흐름을 닫는다(K2b — 사람이 지금 보낸 말이다).
+//  흐름을 닫을 때는 읽었던 상태가 그대로일 때만 닫는다(#9 — clearKakaoFlowStateIfUnchangedV229159).
+async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload } = {}) {
+  const rows = Array.isArray(parsedList) ? parsedList : [];
+  const text = String(utterance || "").trim();
+  if (rows.length !== 1 || /\n/.test(text)) {
+    const closed = await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+    const reply = [closed ? "예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요." : "예산 금액을 묻는 중이라 아직 저장하지 않았어요.", "예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.", "기록이면 같은 내용을 다시 보내 주세요."].join("\n");
+    markKakaoNluOutcomeV229148(env, "flow_question", reply);
+    return { text: reply, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
+  }
+  const row = rows[0];
+  const amount = Math.trunc(Number(row.amount || 0));
+  const category = String(state?.data?.category || "__total");
+  const won = amount % 10000 === 0 ? `${amount / 10000}만원` : `${amount}원`;
+  await saveKakaoFlowState(env, user.id, payload, {
+    flow: "budget_setup",
+    step: "amount",
+    data: { household_id: state?.data?.household_id, month: state?.data?.month, category, ask_v229159: { amount, month: currentMonthKst() } },
+    attempts: Number(state?.attempts || 0),
+  });
+  const reply = [
+    "예산 금액을 묻는 중이라 아직 저장하지 않았어요.",
+    `${category === "__total" ? "전체" : category} 예산을 ${won}으로 정하려면 ‘${KAKAO_BUDGET_ASK_SET_V229159}’를 눌러 주세요.`,
+    `${row.type === "income" ? "들어온" : "쓴"} 돈 기록이면 ‘${KAKAO_BUDGET_ASK_RECORD_V229159}’를 누른 뒤 같은 내용을 다시 보내 주세요.`,
+  ].join("\n");
+  markKakaoNluOutcomeV229148(env, "flow_question", reply);
+  return { text: reply, quickReplies: [[KAKAO_BUDGET_ASK_SET_V229159, KAKAO_BUDGET_ASK_SET_V229159], [KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_RECORD_V229159], ["취소", "취소"]] };
 }
 
 async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
@@ -69128,16 +69881,53 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   const flowSnapshot = roomContext ? (await roomContext.settingsPromise).get(roomContext.flowKey) ?? null : routingSnapshot?.flow;
   const activeFlowBeforeRouting = await getKakaoFlowState(env, user.id, payload, flowSnapshot);
+  // V22.9.159(Codex 처음 검토 #5): 예산 금액 되묻기(K2a) 단추가 보내는 흐름 전용 말(‘예산으로 정하기’·‘기록으로 하기’). 그 되묻기를 남긴 흐름이 살아 있고 가계부·달이 같을 때만 뜻이 있다
+  // (예전 단추는 흐름 밖에서도 바로 저장되는 예산 명령이라, 만료 뒤·다른 가계부·다음 달에 눌러도 확인 없이 예산이 바뀌었다).
+  if (isKakaoBudgetAskTokenV229159(utterance)) {
+    let currentHouseholdId = "";
+    try {
+      currentHouseholdId = botGroupKey ? String((await settle(linkedGroupPromise))?.id || "") : String(await settle(selectedHouseholdIdPromise) || "");
+    } catch (_) {
+      currentHouseholdId = "";
+    }
+    const answer = await answerKakaoBudgetAskTokenV229159(env, { utterance, state: activeFlowBeforeRouting, user, payload, currentHouseholdId });
+    return kakaoText(answer.text, answer.quickReplies || []);
+  }
   if (activeFlowBeforeRouting && ["create_household", "join_household", "household_choice"].includes(activeFlowBeforeRouting.flow)) {
     // V22.9.144 독립 검토 F3: 해 말·연도 + N월을 적은 금액 있는 예산 설정 명령은 새 가계부 이름·가계부 고르기 단계의 입력값이 아니다(예전에는
     // 달력 답이 먼저 받았다). 흐름을 끊고 아래 길로 보낸다.
     if (shouldInterruptKakaoFlowV2254(activeFlowBeforeRouting, utterance) || isKakaoBudgetYearMonthCommand(utterance)) {
       await clearKakaoFlowState(env, user.id, payload);
     } else {
-      const activePreFlow = await handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise: linkedGroupPromise });
+      const activePreFlow = await handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise: linkedGroupPromise, recordLike: firstRecordInput });
       if (activePreFlow) return kakaoText(activePreFlow.text, activePreFlow.quickReplies || []);
     }
   }
+  // V22.9.159(제보 점검 2026-12-05 — K2a): 예산 설정의 금액·확인 단계에서 온 ‘강한 기록’(‘식비로 90만원’·‘식비 90만원’·‘전체 90만원’)은 저장하지 않고 되묻는다.
+  // 예전에는 강한 기록이라 흐름을 건너뛰어 900,000원 지출로 저장됐다. 앞에 ‘지출’·‘수입’ 을 붙인 말(되묻기 단추가 보내는 글)은 묻지 않고 그 구분대로 저장한다
+  // (저장한 답 끝에서 흐름을 닫는다 — K2b). 1:1·단톡방 같은 길이고, 흐름이 없거나 다른 단계면 예전 그대로다.
+  // 단톡방은 강한 기록이 아니어도 기록으로 읽힌 말(groupFirstRecord — ‘월 90만원’)을 흐름보다 먼저 저장하므로 그 말도 같이 되묻는다(1:1 은 그런 말을 흐름이 받는다).
+  // Codex 처음 검토(2026-12-05) 고침:
+  //  #7 금액·확인 단계에서는 여러 줄인지 먼저 본다. 금액이 든 여러 줄은 앞말(‘지출’·‘수입’)이 있어도 어느 쪽으로도 쓰지 않고 흐름을 닫은 뒤 다시 받는다(예전에는
+  //     첫 줄의 ‘지출’ 이 묶음 전체를 되묻기에서 빼 예산 줄까지 지출로 저장됐고, 반대로 기록 한 줄을 예산 금액으로 묻기도 했다). 앞말 예외는 한 줄일 때만이다.
+  //  #6 받은 돈·내 계좌 이체처럼 저장 직전 안전망(recordGuard)에 걸리는 한 줄은 이 되묻기 대신 그 안전망 답을 받는다(아래 저장 지점) — 방향이 불확실한 말로
+  //     예산·기록을 고르는 단추를 만들지 않는다.
+  const budgetAmountStepV229159 = activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""));
+  const multiLineV229159 = String(utterance || "").split(/\r?\n/).filter((line) => line.trim()).length > 1;
+  if (budgetAmountStepV229159 && multiLineV229159 && (preParsedList.length || parseAmountValue(utterance) > 0)) {
+    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
+    return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
+  }
+  if (budgetAmountStepV229159 && !recordGuard
+    && (strongTransactionInput || groupFirstRecord) && preParsedList.length && !/^(?:지출|수입)(?=\s|[:：]|$)/.test(normalizeText(utterance))) {
+    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
+    return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
+  }
+  // V22.9.159(K2b): 예산 설정이 열린 채 기록을 저장하면 저장한 답 끝에서 그 흐름을 닫는다(transaction-save.js — 저장 세 곳에 같은 함수를 넘긴다).
+  // Codex 처음 검토 #9: 읽었던 흐름 상태가 그대로일 때만 닫는다(그사이 다른 요청이 연 새 흐름을 지우지 않게). 실제 새 저장이 있을 때만 부른다(transaction-save.js).
+  const stopFlowV229159 = activeFlowBeforeRouting?.flow === "budget_setup"
+    ? async () => ((await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting)) ? KAKAO_BUDGET_FLOW_STOPPED_V229159 : "")
+    : null;
 
   if (!strongTransactionInput && isKakaoCreateFlowCommand(utterance)) {
     const directName = sanitizeHouseholdNameInput(parseCreateHouseholdCommand(utterance));
@@ -69165,7 +69955,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   if (!strongTransactionInput && isHouseholdSwitchCommand(utterance)) {
     const households = await settle(householdsPromise);
-    const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice: !!botGroupKey });
+    // V22.9.159(Codex 처음 검토 — K3 #4, 바탕 동작이지만 함께 고침): 1:1 에서 후보가 하나여도 그 가계부에 단톡방 흔적이 있으면(읽기 실패 포함) 바로 고르지 않고
+    // 목록을 보여 번호·이름으로 고르게 한다(예전에는 방 가계부를 바로 골라 다음 1:1 기록이 방 가계부에 들어갔다). 흔적이 없는 하나는 예전처럼 바로 고른다.
+    const switchCandidates = botGroupKey ? [] : kakaoActiveHouseholds(households);
+    const forceChoice = !!botGroupKey || (switchCandidates.length === 1 && await kakaoHouseholdRoomTraceV229159(env, switchCandidates[0].id));
+    const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice });
     return kakaoText(choice.text, choice.quickReplies || []);
   }
 
@@ -69241,7 +70035,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (!recordGuard && tooLarge) return tooLargeReply();
     // V22.9.79 감사 N-5: 방 기록의 저장 답장도 같은 이름 가계부를 구별한다 — 이미 던져 둔 내 가계부 목록을 답장 만들 때 쓰도록 넘긴다(조회는 늘지 않는다).
     const room = roomContext ? await roomContext.ready : null;
-    const common = { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, groupKey: botGroupKey, editSessionNotice, householdRowsPromise: householdsPromise.then((result) => result.value || null), ...(room || {}) };
+    const common = { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, groupKey: botGroupKey, editSessionNotice, householdRowsPromise: householdsPromise.then((result) => result.value || null), ...(room || {}), stopFlowV229159 };
     if (room?.observed.link && (room.observed.done || !room.observed.marker) && room.membership.household && !room.redirectValue && !String(user.kakao_user_key || "").startsWith("merged:") && !/\(통합됨\)\s*$/.test(String(user.nickname || ""))) {
       const role = bestRoleFromRows(room.membership.roomRows.filter(row => String(row.user_id) === String(user.id)));
       if (["owner", "admin", "member"].includes(role)) {
@@ -69361,6 +70155,12 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
         action: inviteCommandV229126 ? "invite" : "select",
         origin, forceChoice: true,
       });
+      // V22.9.159(K3 ②): 기록으로 읽히는 말이 이 물음을 불렀으면 저장하지 않았다고 먼저 알린다(예전에는 선택 물음만 나가 기록이 버려진 줄 몰랐다).
+      if (firstRecordInput && !inviteCommandV229126) {
+        const text = `${KAKAO_CHOICE_NOT_SAVED_V229159}\n\n${choice.text}`;
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return kakaoText(text, choice.quickReplies || []);
+      }
       return kakaoText(choice.text, choice.quickReplies || []);
     }
     accessRole = household?.role || "";
@@ -69502,7 +70302,12 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // V22.9.81 U-25: 달력에 없는 날은 다른 날로 넘겨 요약하지 않는다(제목·분석 링크도 만들지 않는다). 날짜 기록 목록의 안내와 같은 말을 쓴다.
   if (summaryRange?.invalidDate) return kakaoText(`‘${summaryRange.text}’은 달력에 없는 날짜라서 요약하지 않았어요.\n이렇게 보내 주세요: 어제 요약 · 7월 10일 요약 · 9월 요약`);
   // V22.9.76 감사 A-13: 읽지 못한 기간을 이번 달로 바꿔 답하지 않는다.
-  if (summaryRange?.unreadable) return kakaoText(`요약할 기간을 읽지 못했어요${summaryRange.text ? `: ‘${summaryRange.text}’` : ""}.\n이렇게 보내 주세요: 이번 달 요약 · 지난달 요약 · 9월 요약 · 어제 요약 · 이번 주 요약`);
+  // V22.9.159(N1): 기간을 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다(예전에는 글에 고르는 말이 없어 ok 로 셌다).
+  if (summaryRange?.unreadable) {
+    const text = `요약할 기간을 읽지 못했어요${summaryRange.text ? `: ‘${summaryRange.text}’` : ""}.\n이렇게 보내 주세요: 이번 달 요약 · 지난달 요약 · 9월 요약 · 어제 요약 · 이번 주 요약`;
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return kakaoText(text);
+  }
   if (summaryRange) {
     const dateSummary = await kakaoDateSummaryParts(env, household, user, summaryRange, origin);
     return dateSummary.empty ? kakaoNextStepReply(dateSummary.text, payload) : kakaoText(dateSummary.text);
@@ -69550,7 +70355,7 @@ ${formatRecentTransactions(rows)}`);
   // V22.9.77 감사 D-6: 같은 이름의 가계부가 내 목록에 또 있으면 답장의 ‘가계부:’ 줄에 역할·만든 날을 붙인다(이미 읽은 목록이라 조회는 늘지 않는다).
   const savedHousehold = household.role ? household : { ...household, role: accessRole };
   const roomSave = roomContext?.householdId === savedHousehold.id ? await roomContext.ready : null;
-  return await saveKakaoParsedTransactionsReply(env, { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey });
+  return await saveKakaoParsedTransactionsReply(env, { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey, stopFlowV229159 });
 }
 
 // V22.9.79 감사 N-4: 이름 없이 만들어진 사람의 기본 이름(채팅 사용자 ‘카카오사용자’, 이름 칸이 빈 구성원·관리자). 이 이름은 여러 사람이 같이 쓴다.
@@ -69571,6 +70376,35 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
 }
 
 const KAKAO_PIN_TIP_V229123 = "💡 이 채팅방을 상단에 고정해 두면 다음에도 바로 기록할 수 있어요.";
+
+// V22.9.159(K2c — Codex 처음 검토 #10): 여러 건 저장 답에서 여섯 줄 밖으로 빠진 결과 줄의 안내. 셈은 빠진 결과 줄 수(중복으로 건너뛴 줄 포함 — 그 기록은 이미
+// 그날 목록에 있다)이고, 볼 곳은 그 줄들의 실제 날짜로 정한다: 모두 오늘이면 ‘오늘기록’, 한 날이면 그날 목록 명령(‘M월 D일 기록’ — 올해가 아니면 연도를 붙인다),
+// 여러 날이면 날짜별 목록 명령을 예로 든다. 예전에는 늘 ‘오늘기록’ 이라 어제 날짜로 넣은 기록을 찾지 못했다.
+// Codex 재검토: 그날 목록(‘M월 D일 기록’·‘오늘기록’)은 그날의 최근 20건만 보인다(edit-flow-v4 의 KAKAO_DAILY_LIST_MAX_ROWS_V22977). 이 묶음에서 새로 저장한
+// 기록은 그날의 가장 최근 기록이라, 빠진 줄(일곱째부터) 뒤에 저장된 기록이 20건 아래면 목록에 보인다. 중복으로 건너뛴 줄은 전에 저장한 기록이라 그날 기록이
+// 20건을 넘으면 목록에 없을 수 있다(예전 안내는 그래도 ‘그날 기록에서 볼 수 있어요’ 라 했다). 빠진 줄에 중복이 있거나 빠진 줄이 20건을 넘으면 웹 가계부 기록을
+// 함께 안내한다. 그날 기록 수는 더 읽지 않는다(저장 답의 DB 호출을 늘리지 않는다 — 안내 글이 ‘20건을 넘으면’ 으로 조건을 말한다).
+const KAKAO_DAILY_LIST_ROWS_V229159 = 20;
+const KAKAO_BULK_OMITTED_WEB_V229159 = "그날 기록이 20건을 넘으면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.";
+function kakaoBulkOmittedLineV229159(omitted = []) {
+  const line = kakaoBulkOmittedPlaceV229159(omitted);
+  const mayHide = omitted.some((row) => row?.__duplicate_skipped) || omitted.length > KAKAO_DAILY_LIST_ROWS_V229159;
+  return mayHide ? `${line}\n${KAKAO_BULK_OMITTED_WEB_V229159}` : line;
+}
+function kakaoBulkOmittedPlaceV229159(omitted = []) {
+  const today = formatDate(nowKstDate());
+  const count = omitted.length;
+  const dates = [...new Set(omitted.map((row) => String(row?.transaction_date || "")))];
+  const dayCommand = (ymd) => {
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(ymd)) return "";
+    const [y, m, d] = ymd.split("-").map(Number);
+    return `${ymd.slice(0, 4) === today.slice(0, 4) ? "" : `${y}년 `}${m}월 ${d}일 기록`;
+  };
+  if (dates.length === 1 && dates[0] === today) return `외 ${count}건은 ‘오늘기록’에서 볼 수 있어요.`;
+  const first = dayCommand(dates[0]) || dayCommand(dates.find((ymd) => dayCommand(ymd)) || "");
+  if (dates.length === 1 && first) return `외 ${count}건은 ‘${first}’에서 볼 수 있어요.`;
+  return first ? `외 ${count}건은 날짜별로 ‘${first}’처럼 보내면 볼 수 있어요.` : `외 ${count}건은 날짜별 기록 목록에서 볼 수 있어요.`;
+}
 
 // V22.9.148(독립 검토): 저장한 답(새로 저장·중복 저장 안 함)은 관제에 저장 성공(TRANSACTION/ok)으로 표시한다. 답에 사용자의 메모·원래 문장이
 // 되풀이되어(‘서버 오류 수리비’·‘잠시 후 다시 갈 커피’) 글로 짐작하면 오류·되묻기로 세어졌다 — 단톡방 카드 답(월요일·월초 요약 단추)까지.
@@ -69731,13 +70565,27 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
       finalizeNotice = "\n\n기록 저장은 완료되었지만 선택 상태 준비가 지연됐어요. ‘가계부전환’에서 내 개인 가계부를 선택할 수 있어요.";
     }
   }
+  // V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장했으면(호출부가 stopFlowV229159 를 넘긴 때만) 그 흐름을 닫고 답 끝에 한 줄을 붙인다.
+  // 예전에는 흐름이 30분 남아 다음 물음(‘얼마 남았어’)을 금액 답으로 삼켰다. 닫지 못하면 줄도 붙이지 않는다(기록 저장은 이미 끝났다).
+  let flowStopNotice = "";
+  // Codex 처음 검토 #9: 실제 새 저장이 있을 때만 닫는다(같은 기록을 다시 보내 새 저장이 0건이면 흐름을 그대로 둔다).
+  if (typeof context.stopFlowV229159 === "function" && newCount > 0) {
+    try {
+      const line = await context.stopFlowV229159();
+      if (line) flowStopNotice = `\n\n${line}`;
+    } catch (err) {
+      rememberOpsEvent({ kind: "kakao_flow_stop_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    }
+  }
 
   if (limitedParsedList.length > 1) {
     // 대량 입력에서 번호 조회를 건별 순차 실행하면 카카오 제한 시간을 넘길 수 있어 저장 결과만 즉시 반환합니다.
     const lines = savedRows.slice(0, 6).map((row) => kakaoSavedBulkRowLineV229148(row));
+    // V22.9.159(제보 점검 2026-12-05 — K2c): 6건이 넘으면 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
+    if (savedRows.length > 6) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(6)));
     const bulkGuide = String(household.role || "").toLowerCase() === "member" && memberPolicy === MEMBER_POLICY_RECORD_ONLY
       ? "구성원 권한: 기록만 · 수정·삭제는 소유자나 관리자에게 요청해 주세요." : "수정할 번호는 ‘오늘기록’에서 확인해 주세요.";
-    return kakaoSavedReplyV229148(env, `${firstNotice}✅ ${resultLine}\n가계부: ${householdLine}\n${lines.join("\n")}\n\n${bulkGuide}${finalizeNotice}${pinTip}`);
+    return kakaoSavedReplyV229148(env, `${firstNotice}✅ ${resultLine}\n가계부: ${householdLine}\n${lines.join("\n")}\n\n${bulkGuide}${finalizeNotice}${pinTip}${flowStopNotice}`);
   }
 
   const parsed = limitedParsedList[0];
@@ -69791,9 +70639,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const summary = [firstNotice + kakaoRowLabel(saved, seq) + " · " + icon + " " + typeText + " 저장했어요. (" + saved.transaction_date + ")", "가계부: " + householdLine, (parsed.type === "income" ? "수입자: " : "지출자: ") + payerName];
     if (feedbackLine) summary.push(feedbackLine);
     const guide = inRoom || recordOnlyMember || onSaved || !seq || ownSeq === 1 || dayPrefix ? editGuide : "";
-    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip, summaryReplies);
+    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice, summaryReplies);
   }
-  return kakaoSavedReplyV229148(env, `${firstNotice}${icon} ${typeText} ${newCount ? "저장했어요" : "중복 저장 안 함"} 😊\n${resultLine}\n날짜: ${saved.transaction_date}\n가계부: ${householdLine}\n${numberedLine}${parsed.type === "income" ? `\n수입자: ${payerName}` : `\n지출자: ${payerName}`}${feedbackLine ? `\n${feedbackLine}` : ""}${editGuide}${finalizeNotice}${pinTip}`, summaryReplies);
+  return kakaoSavedReplyV229148(env, `${firstNotice}${icon} ${typeText} ${newCount ? "저장했어요" : "중복 저장 안 함"} 😊\n${resultLine}\n날짜: ${saved.transaction_date}\n가계부: ${householdLine}\n${numberedLine}${parsed.type === "income" ? `\n수입자: ${payerName}` : `\n지출자: ${payerName}`}${feedbackLine ? `\n${feedbackLine}` : ""}${editGuide}${finalizeNotice}${pinTip}${flowStopNotice}`, summaryReplies);
   } finally { if (messageLease?.acquired && !context.messageLeasePromise) await deferKakaoAfterReply(env, () => releaseOperationLease(env, messageLease), { cost: 1, critical: true }); }
 }
 
@@ -74189,8 +75037,17 @@ function isSummaryCommand(text) {
   return detectKakaoNaturalIntent(text).intent === "SUMMARY" || /^(요약|이번달|이번 달|월요약|월 요약|합계|현황|통계|분류별지출|분류별 지출|이번달요약|이번 달 요약)$/i.test(normalizeText(text)) || isKakaoSpentQuestion(text);
 }
 
+// V22.9.159(제보 점검 2026-12-05 — K2e): 남은 예산을 묻는 금액 없는 고정 꼴 몇 개를 더한다(‘이번달 얼마 남았어’·‘얼마 남았나’·‘남은 돈 알려줘’·‘잔액’ 이
+// 못 알아들음으로 떨어졌다). 띄어쓰기 차이와 끝 물음표만 받고 오타 꼴(‘얼마남앗나’)은 넓게 잡지 않는다.
+const KAKAO_BUDGET_LEFT_ASK_V229159 = /^(?:이번\s?달\s?얼마\s?남았(?:어|나)|얼마\s?남았나|남은\s?(?:돈|예산)\s?알려\s?줘|잔액(?:\s?알려\s?줘)?)\s?[?？]?$/;
+
+// 이름 입력 단계의 조회 판정(guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8)도 이 꼴을 쓴다.
+function isKakaoBudgetLeftAskV229159(text = "") {
+  return KAKAO_BUDGET_LEFT_ASK_V229159.test(normalizeText(text));
+}
+
 function isBudgetCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
+  return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || isKakaoBudgetLeftAskV229159(text) || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
 }
 
 function isRecentCommand(text) {

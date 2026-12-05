@@ -24,7 +24,7 @@ import {
   myAccessStatusResponse, selectMyHouseholdFromMemberships,
 } from "../my/access-control.js";
 import {
-  budgetPlanMessage, fetchRecurringMarkerRows, fetchRecurringStrict,
+  budgetPlanMessage, fetchRecurringMarkerRows, fetchRecurringStrict, recurringRuleRevV229159,
 } from "../domain/budgets.js";
 import {
   recurringMarkerSet, recurringRuleAppliedInMonth, spenderEligibleAsJob,
@@ -585,7 +585,8 @@ function renderRecurringItemFormV229149({ row = null, householdId = "", month = 
   const preview = editing && memo && rawAmount > 0 ? recurringPreviewTextV229149({ memo, amount: rawAmount, day, type }) : "이름과 금액을 넣으면 어떻게 기록되는지 여기에 보여 드려요.";
   const off = editing && (row.is_active === false || String(row.is_active) === "false");
   const chips = editing ? "" : `<div class="rp2Chips" data-rp2-chips hidden><p class="rp2Label" id="rp2ChipsLabel">자주 쓰는 항목</p><div class="rp2ChipRow" role="group" aria-labelledby="rp2ChipsLabel">${RECURRING_PRESETS_V229149.map((preset) => `<button type="button" class="rp2Chip${preset.type === "income" ? " is-in" : ""}" data-rp2-preset data-memo="${escapeHtml(preset.memo)}" data-type="${preset.type}" data-category="${escapeHtml(preset.category)}" aria-pressed="false">${escapeHtml(preset.memo)}</button>`).join("")}</div></div>`;
-  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(row.id)}"/><input type="hidden" name="return_to" value="/reserve-plans?month=${escapeHtml(month)}&amp;household_id=${escapeHtml(householdId)}#rp-${escapeHtml(row.id)}"/>` : ""}`;
+  // V22.9.159 D2: 고치기 칸에는 이 항목의 판(rev — 고칠 수 있는 칸의 해시)을 싣는다. 두 창에서 같은 항목을 고치면 나중 저장은 처리기가 쓰지 않고 돌려보낸다.
+  const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${editing ? `<input type="hidden" name="id" value="${escapeHtml(row.id)}"/><input type="hidden" name="rev" value="${escapeHtml(recurringRuleRevV229159(row))}"/><input type="hidden" name="return_to" value="/reserve-plans?month=${escapeHtml(month)}&amp;household_id=${escapeHtml(householdId)}#rp-${escapeHtml(row.id)}"/>` : ""}`;
   // 꺼 둔 항목은 고쳐도 꺼 둔 채다(처리기가 지킨다). 다시 켜기는 따로 고른다.
   const offNote = off ? `<p class="rp2Fine is-warn">꺼 둔 항목이에요. 고친 내용만 저장하고, 아래 ‘다시 켜기’를 고르지 않으면 계속 꺼 둡니다.</p>` : "";
   const reactivate = off ? `<label class="rp2Check"><input type="checkbox" name="reactivate" value="1"/><span>저장하면서 다시 켜기<small>켜면 매달 자동 기록이 다시 시작돼요</small></span></label>` : "";
@@ -1118,7 +1119,7 @@ async function handleReservePlanDelete(request, env) {
 export {
   addReservePlan, deleteReservePlan, fetchReservePlans, handleReservePlanCreate,
   handleReservePlanDelete, handleReservePlanUpdate, handleReservePlansPage, isIncomeReservePlan,
-  kakaoReserveAlert, normalizeReservePlanList, reserveDashboard, reserveDueDateInMonth,
-  reservePlanStatus, reservePlansKey, updateReservePlan,
+  kakaoReserveAlert, normalizeReservePlanList, recurringDayLabelV229149, reserveDashboard,
+  reserveDueDateInMonth, reservePlanStatus, reservePlansKey, updateReservePlan,
 };
 // @build:exports-end

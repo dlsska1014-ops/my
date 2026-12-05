@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import app, { normalizeRecurringDay, householdJoinFeedback, supabase, supabaseExactCount, isUncertainStorageWrite, isDefiniteStorageFailure, createUserHousehold, ensureUser, ensureKakaoLoginUser, formatMessage, purgeHouseholdData, joinHouseholdByCode } from "../src/index.js";
 import { createV2265QaFixture } from "./qa-fixture.mjs";
+import { recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
 
 let checks = 0;
 const eq = (a, b, label) => { assert.equal(a, b, label); checks++; };
@@ -264,7 +265,7 @@ for (const path of ["/my/recurring/save", "/admin/recurring/save", "/my/recurrin
       }
       return baseFetch(input, init);
     };
-    const response = await call(fixture, "POST", path, { household_id: "house-home", month: "2026-07", id: rule.id, user_id: "user-bin", memo: "QA_UNKNOWN_RECURRING", amount: "31000", day_of_month: "31", return_to: "/reserve-plans?household_id=house-home" });
+    const response = await call(fixture, "POST", path, { household_id: "house-home", month: "2026-07", id: rule.id, rev: recurringRuleRevV229159(rule), user_id: "user-bin", memo: "QA_UNKNOWN_RECURRING", amount: "31000", day_of_month: "31", return_to: "/reserve-plans?household_id=house-home" });
     ok((response.headers.get("location") || "").includes("err=db_write_unknown"), path + " discloses unknown commit");
     eq(writes, 1, path + " sends only one mutation");
   } finally { fixture.restore(); }

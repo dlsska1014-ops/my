@@ -387,7 +387,10 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   const MARKED = new Map([["kakaoBudgetAmountQuestionV229148", "flow_question"]]);
   const UNUSED_BRANCH = new Map([["kakaoStartText", 0]]); // 함수 이름 → 늘 false 여야 하는 인자의 자리(hasHousehold)
   // V22.9.148(Codex 4차 검토 — V148:C-44): 예시 줄의 보간식도 확인한 식 전체와 글자 그대로 같아야 한다(/^exampleFor\(/ 는 식의 앞만 보았다).
-  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion"];
+  // V22.9.159: 저장 직전 안전망의 예시 둘 — 한글 금액 갈림(koreanSplitExample: 보낸 줄의 금액만 숫자로 고친 사용자 글, 60자 넘으면 ‘N원’)과
+  // 내 계좌 사이 이체(ownTransferExample: ‘관리비 N만원 이체’ 고정 꼴). 사용자 글은 봇의 말이 아니라 예시 줄로 빼도 봇 안내를 놓치지 않고,
+  // 두 답 모두 record_guard 표시(되묻기 — kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다.
+  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;

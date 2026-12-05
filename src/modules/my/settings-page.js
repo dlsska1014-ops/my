@@ -25,7 +25,10 @@ import {
   canManageMyHousehold, getMySelectedHousehold, householdIdWasRemembered, householdNotFoundResponse,
   myAccessStatusResponse,
 } from "./access-control.js";
-import { fetchRecurringRuleByIdStrict, fetchRecurringStrict } from "../domain/budgets.js";
+import {
+  fetchRecurringRuleByIdStrict, fetchRecurringStrict, recurringRuleRevMatchesV229159,
+  recurringRuleSaveUnchangedV229159,
+} from "../domain/budgets.js";
 import { normalizeRecurringKey } from "../admin/pc-analysis-calendar.js";
 import { normalizeRecurringDay } from "../admin/budget-center-recurring.js";
 import { addMonthsYm } from "../domain/analytics.js";
@@ -200,6 +203,12 @@ async function handleMyRecurringSave(request, env) {
   const amount = Math.max(0, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0")));
   if (!memo || !amount || amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_missing" }));
   const ruleId = String(form.get("id") || "").trim();
+  // V22.9.159 D2: 고치기가 실어 보낸 그 항목의 판(rev) — 잠금 안에서 기존 행과 견준다(아래).
+  // (Codex 처음 검토 19) 이 옛 길로 오는 고치기는 대부분 이 판 전에 열어 둔 화면이라 판이 없다. 판 없는 고치기는 그 뒤 다른 창이 고친 값을 모르고 보낸
+  // 값이라 받으면 앞 고침을 되돌린다(새 칸이 65,000원으로 고친 뒤 이 길로 날짜만 바꿔도 50,000원으로 돌아갔다). 새 길과 같이 쓰지 않고(잠금·읽기 없이)
+  // 화면을 새로 열라는 안내로 돌려보낸다. 새 항목 추가(id 없음)는 판을 보지 않는다.
+  const sentRevV229159 = ruleId ? String(form.get("rev") || "").trim() : "";
+  if (ruleId && !sentRevV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_reload_required" }));
   const type = normalizeTransactionType(String(form.get("type") || "expense"));
   const row = {
     household_id: selected.id,
@@ -224,10 +233,21 @@ async function handleMyRecurringSave(request, env) {
     }
     const applied = {};
     if (!ruleId) await markRecurringAppliedIfRecordedThisMonth(env, selected.id, row, null, applied);
+    // V22.9.159 D2: 이 옛 길(화면에서 빠진 길 — 지금 화면은 /admin/recurring/save 로 보낸다)도 같은 판(rev) 확인을 한다. 판을 실은 고치기가 기존 행과
+    // 다르면 쓰지 않는다 — 저장해서 바뀌는 칸이 있으면 돌려보내고, 없으면(두 번 누름·같은 값) 보통 저장 성공으로 돌아간다. 이 길은 지출자를 보내지 않은
+    // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
+    // 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
+    let changedElsewhereV229159 = false;
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
       assertFresh();
+      // (Codex 처음 검토 20) 바뀌는 칸이 없어 쓰지 않는 고치기도, 말일에 앞 요청이 이번 달 몫을 넣지 못했으면 저장 뒤와 같은 장치로 그 몫을 넣는다(두 번 넣지 않음).
+      if (existing && !recurringRuleRevMatchesV229159(existing, sentRevV229159)) {
+        if (!recurringRuleSaveUnchangedV229159(existing, row)) { changedElsewhereV229159 = true; return; }
+        await settleRecurringMonthEndAfterSave(env, selected.id, { ...existing, ...row }, { path: "/my/recurring/save" });
+        return;
+      }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
@@ -240,6 +260,7 @@ async function handleMyRecurringSave(request, env) {
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 말일 예약 실행 뒤에 만들거나 다시 켠 규칙은 이번 달 몫을 넣을 실행이 없어 빠졌다. 말일에만 저장 직후 넣는다.
       await settleRecurringMonthEndAfterSave(env, selected.id, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/my/recurring/save" });
     });
+    if (changedElsewhereV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_changed_elsewhere" }));
     return redirectResponse(mySettingsLocation(month, selected.id, { msg: applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved" }));
   } catch (err) {
     // V22.9.76 감사 D-25: 두 번 누른 저장의 두 번째 요청은 첫 요청이 쓰는 동안 잠금을 못 얻는다. 저장 공간 장애로 안내하지 않는다.
