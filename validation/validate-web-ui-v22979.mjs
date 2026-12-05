@@ -61,6 +61,9 @@ function stubElement(tag = "div") {
     removeAttribute(key) { this.attrs.delete(key); }, hasAttribute(key) { return this.attrs.has(key); },
     addEventListener(type, handler) { this.listeners[type] = handler; },
     appendChild(child) { child.parentElement = this; this.children.push(child); return child; },
+    // V22.9.160 (Codex 1차 C3): 검색 링크로 온 기록을 찾지 못하면 스크립트가 알림 줄을 몸통 맨 앞에 끼운다.
+    insertBefore(child, ref) { child.parentElement = this; const at = ref ? this.children.indexOf(ref) : -1; if (at < 0) this.children.push(child); else this.children.splice(at, 0, child); return child; },
+    get firstChild() { return this.children[0] || null; },
     classList: { added: [], add(name) { this.added.push(name); }, remove() {} },
     closest() { return null; }, focus(options) { this.calls.push(["focus", options]); }, select() {}, scrollIntoView(options) { this.calls.push(["scrollIntoView", options]); },
     querySelectorAll() { return []; },
@@ -375,7 +378,7 @@ if (run("member")) await scenario("member", () => withClock("2026-07-15", () => 
 // F-7 검색 결과 → 홈 기록 이동·강조
 // ─────────────────────────────────────────────────────────────────────────────
 if (run("search")) await scenario("search", () => withClock("2026-07-15", () => fixture(async (fx) => {
-  const asset = await (await app.fetch(new Request(`${BASE}/assets/accountbook-search-v22979.js`), fx.env, ctx)).text();
+  const asset = await (await app.fetch(new Request(`${BASE}/assets/accountbook-search-v229160.js`), fx.env, ctx)).text();
   const bundlePath = ((await page(fx, `/app?month=2026-07&${hh}`)).html.match(/\/assets\/accountbook-v5-v\d+\.js/) || [""])[0];
   const bundle = await (await app.fetch(new Request(`${BASE}${bundlePath}`), fx.env, ctx)).text();
   ok(asset.includes(".v8-tx") && bundle.includes(".txRow,.txItem,.timelineItem,.v8-tx"), "검색 스크립트(단독 자산·묶음 자산) 모두 홈 기록 카드(.v8-tx)를 찾는다");
@@ -402,9 +405,26 @@ if (run("search")) await scenario("search", () => withClock("2026-07-15", () => 
     vm.runInContext(asset, context);
     return { overlay, input, results, timers, context, windowListeners };
   };
-  const cardsOf = (html) => [...html.matchAll(/<article class="v8-tx" id="(tx-[^"]+)"[^>]*>([\s\S]*?)<\/article>/g)].map((m) => {
+  // V22.9.160 W2: 번호 없는 옛 링크는 제목(b)·금액(strong)·날짜 줄(.v8-tx-meta)이 똑같은 카드가 꼭 하나일 때만 찾는다(예전 부분 일치는 지운 기록의
+  // 링크가 메모가 겹치는 다른 기록을 가리켰다). 가짜 카드에 그 세 칸을 붙인다.
+  // V22.9.160 (Codex 1차 C3): 번호 없는 링크는 구분(지출·수입)과 금액 부호까지 견준다 — 카드 머리의 data-type 도 옮긴다.
+  const cardsOf = (html) => [...html.matchAll(/<article class="v8-tx" id="(tx-[^"]+)"([^>]*)>([\s\S]*?)<\/article>/g)].map((full) => {
+    const m = [full[0], full[1], full[3]];
     const node = stubElement("article");
     node.id = m[1]; node.classes = new Set(["v8-tx"]); node.textContent = decode(m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+    const type = /data-type="([^"]+)"/.exec(full[2]);
+    if (type) node.setAttribute("data-type", type[1]);
+    const part = (re) => {
+      const hit = re.exec(m[2]);
+      if (!hit) return null;
+      const el = stubElement("span");
+      el.textContent = decode(hit[1].replace(/<[^>]+>/g, ""));
+      el.childNodes = [{ nodeType: 3, textContent: el.textContent }];
+      el.querySelector = () => null;
+      return el;
+    };
+    const parts = { b: part(/<b>([\s\S]*?)<\/b>/), strong: part(/<strong[^>]*>([\s\S]*?)<\/strong>/), meta: part(/<span class="v8-tx-meta">([\s\S]*?)<\/span><\/div>/) };
+    node.querySelector = (selector) => (selector === "b" || selector === ".v8-tx-main b" ? parts.b : selector === "strong" ? parts.strong : selector === ".v8-tx-meta" ? parts.meta : null);
     return node;
   });
 
@@ -435,14 +455,19 @@ if (run("search")) await scenario("search", () => withClock("2026-07-15", () => 
   const twin = stubElement("article"); twin.id = "tx-twin"; twin.classes = new Set(["v8-tx"]); twin.textContent = target.textContent;
   const legacyCards = cardsOf(landing.html);
   const legacyTarget = legacyCards.find((card) => card.id === "tx-tx-expense-1");
-  browser("?month=2026-07&abfm=" + encodeURIComponent("주말 장보기") + "&abfa=148000", legacyCards);
-  ok(legacyTarget.classList.added.includes("abV5Focus"), "번호 없는 옛 링크(메모·금액)로도 기록 카드를 찾는다");
+  browser("?month=2026-07&date=2026-07-04&abfm=" + encodeURIComponent("주말 장보기") + "&abfa=148000&abft=expense", legacyCards);
+  ok(legacyTarget.classList.added.includes("abV5Focus"), "번호 없는 옛 링크(날짜·메모·금액·구분)로도 기록 카드를 찾는다");
+  // V22.9.160 (Codex 1차 C3): 날짜·구분이 빠진 링크(예전 메모·금액만)는 어느 카드도 강조하지 않고 ‘지워졌거나 볼 수 없는 기록이에요.’ 라고 알린다.
+  const partialCards = cardsOf(landing.html);
+  const partial = browser("?month=2026-07&abfm=" + encodeURIComponent("주말 장보기") + "&abfa=148000", partialCards);
+  const partialNote = partial.context.document.body.children.find((child) => /abV5FocusNote/.test(child.className));
+  ok(partialCards.every((card) => !card.classList.added.length) && partialNote?.textContent === "지워졌거나 볼 수 없는 기록이에요." && partialNote.getAttribute("role") === "status", "날짜·구분이 빠진 번호 없는 링크는 강조하지 않고 알린다(role=status)");
   const exactFirst = [twin, ...cardsOf(landing.html)];
   const exactTarget = exactFirst.find((card) => card.id === "tx-tx-expense-1");
   browser("?abid=tx-expense-1&abfm=" + encodeURIComponent("주말 장보기") + "&abfa=148000", exactFirst);
   ok(exactTarget.classList.added.includes("abV5Focus") && !twin.classList.added.length, "같은 메모·금액이 먼저 있어도 기록 번호가 맞는 카드로 간다");
   const none = cardsOf(landing.html);
-  browser("?abfm=" + encodeURIComponent("없는 메모") + "&abfa=1", none);
+  browser("?date=2026-07-04&abfm=" + encodeURIComponent("없는 메모") + "&abfa=1&abft=expense", none);
   ok(none.every((card) => !card.classList.added.length), "맞는 기록이 없으면 아무것도 강조하지 않는다");
   // 화면 구성이 끝나기 전에 돌면(readyState 가 complete 가 아니면) 줄이 밀리므로 load 뒤 한 번 더 가운데로 맞춘다.
   const early = cardsOf(landing.html);

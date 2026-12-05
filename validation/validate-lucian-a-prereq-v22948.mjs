@@ -57,7 +57,8 @@ await withClock("2026-10-14",async()=>{
 function draftFixture(root, runtime, afterAttrs, storage=new Map()) {
  const source=readFileSync(root+'/src/modules/client/v5-bundle-mains.js','utf8');
  const quick=parse(source,{ecmaVersion:'latest',sourceType:'module'}).body.find(n=>n.type==='FunctionDeclaration'&&n.id.name==='accountbookQuickInputClientMain');
- const names=['DRAFT_KEY','DRAFT_FIELDS','DRAFT_MAX_AGE_MS','validDate','draftStore','draftScope','draftOpened','syncDateDescription','rememberDraft','forgetDraft','restoreDraft','setDate','autoOpen'];
+ // V22.9.160 W4: autoOpen 이 연 화면 기록(takeOpener — 이 탭 sessionStorage 의 abQuickFrom)을 읽으므로 그 셋도 함께 꺼낸다.
+ const names=['DRAFT_KEY','DRAFT_FIELDS','DRAFT_MAX_AGE_MS','validDate','draftStore','draftScope','draftOpened','syncDateDescription','rememberDraft','forgetDraft','restoreDraft','setDate','autoOpen','FROM_KEY','sessionStore','takeOpener'];
  const extracted=quick.body.body.filter(n=>names.includes(n.id?.name)||n.declarations?.some(d=>names.includes(d.id?.name))).map(n=>source.slice(n.start,n.end)).join('\n');
  const byName=new Map(); let section;
  const form={dispatchEvent(e){for(const fn of this.handlers[e.type]||[])fn(e);},handlers:{},hidden:[],appendChild(n){this.hidden.push(n);byName.set(n.name,n);},querySelector(s){if(s==='input[name="month"]')return {value:'2026-07'};if(s==='input[name="household_id"]')return null;return select(s);},addEventListener(t,f){(this.handlers[t]||=[]).push(f);}};

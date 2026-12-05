@@ -634,6 +634,27 @@ function accountbookStage4NavJsAsset() {
   return AB_ACCOUNTBOOK_STAGE4_NAV_JS_CACHE;
 }
 
+// V22.9.160 검색 창(이 함수는 v5 묶음·단독 검색 자산에 그대로 실린다 — 설명은 함수 밖에 둔다):
+// - W1 즐겨찾기는 기록 번호로 맞춘다. 예전 표식(날짜|구분|금액|메모)은 같은 날·같은 금액·같은 메모 두 건의 별을 함께 켰다. favByRecord = 기록 번호 →
+//   즐겨찾기 항목(새 항목은 번호를 저장하고, 옛 항목은 서버가 같은 기록을 꼭 하나 찾았을 때만 번호를 붙여 준다 — 여럿·없음이면 그 항목 아래에 알린다).
+// - W3 favState = 즐겨찾기 목록을 읽은 상태(loading·ok·error·auth — 불러오는 중·불러오지 못했어요 + 다시 시도·로그인), favSeq = 늦게 온 옛 응답을 버리는 번호.
+//   저장에 실패하면 서버 문구를 결과 상자 맨 위 한 줄(role=status, favNotice)로 알린다(예전에는 말없이 별만 되돌렸다). 저장됐는지 모를 때(db_write_unknown·
+//   연결 끊김)는 별을 되돌리지 않고 즐겨찾기를 다시 읽어 실제 상태로 맞춘다. 성공하면 목록을 다시 그린다(즐겨찾기 화면에서 끈 항목은 사라진다 — 검색 결과의
+//   별은 누른 별의 초점이 사라지지 않게 제자리에서 맞춘다).
+// - W4 겹친 창(빠른 입력·검색·알림)은 window.__abLayers 에 연 차례로 쌓는다. Esc·Tab 은 맨 위 창 하나만 받는다. 검색·알림 창이 함께 쓰는 몸통 표식은
+//   둘 다 닫혔을 때만 뗀다(예전에는 하나를 닫으면 다른 창이 열려 있어도 뗐다).
+// - W6 금액 가리기를 켜면 금액 낱말이 든 제목(서버가 privacy_title 을 붙인 것)은 분류명으로 보인다. 저장한 메모는 그대로다.
+// - W7 목록 항목 역할(role=listitem)은 행에 둔다. 링크에 두면 링크 역할을 덮어 읽기 프로그램이 링크로 알리지 않았다.
+// - W2 검색·즐겨찾기 링크로 온 기록 찾기(tryFocusFromUrl): 기록 번호(abid)가 있으면 그 번호의 행만 찾는다 — 예전에는 번호로 못 찾으면 메모·금액 부분
+//   일치로 다른 행을 강조했다(지운 기록의 링크가 같은 메모의 다른 기록을 가리켰다). 끝내 없으면 ‘지워졌거나 볼 수 없는 기록이에요.’ 라고 알린다. 번호가
+//   없는 옛 즐겨찾기 링크만 제목·금액·날짜가 모두 같은 행을 찾고, 그런 행이 꼭 하나일 때만 강조한다(여럿이면 알린다).
+// - V22.9.160 Codex 1차: C3 서버가 한 기록으로 맞추지 못한 옛 항목(후보 0·여럿·읽기 실패·잘렸을 수 있는 표식)의 링크에는 찾기 값을 싣지 않는다. 번호 없는
+//   링크는 날짜·정수 금액·구분(abft)·제목이 모두 있을 때만, 구분과 금액 부호(화면 행의 +·− 규칙)까지 같은 행을 찾는다 — 빠진 칸이 있으면 강조하지 않고 알린다.
+//   C6 목록 읽기와 별 저장이 같은 순번(favSeq)을 쓰고, 저장이 진행 중일 때 온 목록은 버리며, 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다.
+//   C7 성공 본문도 분명한 거절(ok:false, 결과 모름 아님)도 확인하지 못하면 결과 모름 — 다시 읽는다. C8 읽는 중이거나 읽지 못했으면 검색 결과에도 알리고
+//   (읽지 못했으면 [다시 시도]) 별은 읽기를 확인할 때까지 막는다(aria-disabled).
+// - V22.9.160 Codex 재검토: R3 저장이 한 번이라도 겹쳤으면(favOverlap) 마지막 저장이 끝날 때 성공·거절 조합과 상관없이 서버 목록을 한 번 다시 읽어
+//   확정한다(예전에는 첫 저장 성공·둘째 저장 거절이면 다시 읽지 않아 화면 0건·서버 1건이었다). R4 검색 결과가 0건이어도 읽기 실패 안내와 [다시 시도]를 보인다.
 function accountbookSearchClientMain() {
   var overlay = document.getElementById("abV5Search");
   if (!overlay) return;
@@ -641,10 +662,26 @@ function accountbookSearchClientMain() {
   var resultsBox = document.getElementById("abV5SearchResults");
   var timer = null;
   var lastQ = null;
-  var favIds = Object.create(null);
+  var favByRecord = Object.create(null);
   var favList = [];
+  var favState = "idle";
+  var favSeq = 0;
+  var favPending = 0;
+  var favOverlap = false;
+  var favNotice = "";
+  var WAIT_NOTICE = "즐겨찾기를 확인한 뒤에 바꿀 수 있어요.";
   var returnFocus = null;
   var panel = overlay.querySelector(".abV5SearchPanel");
+  var LAYER = "search";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: isOpen }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function syncBodyClass() {
+    var list = layers(), any = false;
+    for (var i = 0; i < list.length; i++) if ((list[i].name === "search" || list[i].name === "notif") && list[i].open()) any = true;
+    if (any) document.body.classList.add("abV5SearchOpen"); else document.body.classList.remove("abV5SearchOpen");
+  }
   function favKeyOf(r) {
     return (r.transaction_date || "") + "|" + (r.type || "expense") + "|" + (r.amount || 0) + "|" + String(r.memo || r.category || "").trim();
   }
@@ -660,12 +697,29 @@ function accountbookSearchClientMain() {
   }
   function isOpen() { return !overlay.hidden; }
   function fmt(n) { try { return Number(n || 0).toLocaleString("ko-KR"); } catch (e) { return String(n || 0); } }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
   function setMessage(text) {
     resultsBox.textContent = "";
     var d = document.createElement("div");
     d.className = "abV5SearchEmpty";
     d.textContent = text;
     resultsBox.appendChild(d);
+    return d;
+  }
+  function statusLine(text) {
+    var p = document.createElement("p");
+    p.className = "abV5SearchFavHead";
+    p.setAttribute("role", "status");
+    p.textContent = text;
+    return p;
+  }
+  function showNotice() {
+    var old = resultsBox.querySelector(".abV5SearchFavStatus");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!favNotice) return;
+    var p = statusLine(favNotice);
+    p.classList.add("abV5SearchFavStatus");
+    resultsBox.insertBefore(p, resultsBox.firstChild);
   }
   function focusable(container) {
     return Array.prototype.slice.call(container.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function (node) { return node.offsetParent !== null; });
@@ -674,38 +728,55 @@ function accountbookSearchClientMain() {
     if (!isOpen()) returnFocus = trigger || document.activeElement;
     overlay.hidden = false;
     overlay.setAttribute("aria-hidden", "false");
-    document.body.classList.add("abV5SearchOpen");
+    pushLayer();
+    syncBodyClass();
     lastQ = null;
+    favNotice = "";
     setTimeout(function () { if (input) { input.focus(); input.select(); } }, 30);
-    run(input ? input.value : "");
     loadFavorites();
+    run(input ? input.value : "");
   }
   function close() {
     overlay.hidden = true;
     overlay.setAttribute("aria-hidden", "true");
-    document.body.classList.remove("abV5SearchOpen");
+    dropLayer();
+    syncBodyClass();
     if (returnFocus && returnFocus.focus) returnFocus.focus();
     returnFocus = null;
   }
-  function buildRow(r) {
+  function legacyNote(entry) {
+    if (!entry || !entry.legacy || entry.record_id) return "";
+    if (entry.candidates === null || entry.candidates === undefined) return "지금은 이 기록을 확인하지 못했어요. 잠시 후 다시 열어 주세요.";
+    if (entry.candidates > 1) return "같은 날·금액·메모 기록이 여럿이라 어느 기록인지 알 수 없어요. 별을 끄고 그 기록에서 다시 눌러 주세요.";
+    if (entry.candidates === 0) return "이 기록을 찾지 못했어요. 지워졌거나 바뀐 기록일 수 있어요.";
+    if (entry.cut) return "예전 즐겨찾기라 어느 기록인지 확인할 수 없어요. 별을 끄고 그 기록에서 다시 눌러 주세요.";
+    return "";
+  }
+  function buildRow(r, entry) {
+    var rid = entry ? String(entry.record_id || "") : String(r.id || "");
+    var fav = entry || (rid ? favByRecord[rid] : null) || null;
+    // V22.9.160 (Codex 1차 C3): 서버가 한 기록으로 맞추지 못한 옛 항목(후보 0·여럿·읽기 실패·잘린 표식)은 찾기 값 없이 그날로만 보낸다.
+    var findable = !(entry && entry.legacy && !rid);
     var row = document.createElement("div");
     row.className = "abV5SearchRow";
+    row.setAttribute("role", "listitem");
     var a = document.createElement("a");
     a.className = "abV5SearchRowLink";
     a.href = "/app?month=" + encodeURIComponent(r.month || "")
       + (currentHousehold() ? "&household_id=" + encodeURIComponent(currentHousehold()) : "")
       + (r.transaction_date ? "&date=" + encodeURIComponent(r.transaction_date) : "")
-      + "&abfm=" + encodeURIComponent(r.memo || r.category || "")
-      + "&abfa=" + encodeURIComponent(String(r.amount || ""))
+      + (findable ? "&abfm=" + encodeURIComponent(r.memo || r.category || "") + "&abfa=" + encodeURIComponent(String(r.amount || "")) + "&abft=" + (r.type === "income" ? "income" : "expense") : "")
       // V22.9.79 V44 F-7: 기록 번호를 함께 보내 같은 메모·금액이 여럿이어도 그 기록으로 간다. 그날 기록이 열 건을 넘어도 잘리지 않게 전체로 연다.
-      + (r.id ? "&abid=" + encodeURIComponent(r.id) : "")
+      + (rid ? "&abid=" + encodeURIComponent(rid) : "")
       + "&feed=all"
       + "#feed";
-    a.setAttribute("role", "listitem");
     var main = document.createElement("div");
     main.className = "abV5SearchRowMain";
     var memo = document.createElement("b");
-    memo.textContent = r.memo || r.category || "(메모 없음)";
+    var full = r.memo || r.category || "(메모 없음)";
+    memo.setAttribute("data-ab-title-full", full);
+    if (r.privacy_title) memo.setAttribute("data-ab-title-safe", r.privacy_title);
+    memo.textContent = amountsHidden() && r.privacy_title ? r.privacy_title : full;
     var meta = document.createElement("small");
     var parts = [];
     if (r.transaction_date) parts.push(r.transaction_date);
@@ -715,6 +786,13 @@ function accountbookSearchClientMain() {
     meta.textContent = parts.join(" · ");
     main.appendChild(memo);
     main.appendChild(meta);
+    var note = legacyNote(entry);
+    if (note) {
+      var noteLine = document.createElement("small");
+      noteLine.className = "abV5SearchFavNote";
+      noteLine.textContent = note;
+      main.appendChild(noteLine);
+    }
     var amt = document.createElement("span");
     amt.className = "abV5SearchAmt " + (r.type === "income" ? "isIncome" : "isExpense");
     amt.textContent = (r.type === "income" ? "+" : "-") + fmt(r.amount) + "원";
@@ -722,66 +800,189 @@ function accountbookSearchClientMain() {
     a.appendChild(amt);
     var star = document.createElement("button");
     star.type = "button";
-    var fk = favKeyOf(r);
-    star.className = "abV5SearchFav" + (favIds[fk] ? " isFav" : "");
+    star.className = "abV5SearchFav" + (fav ? " isFav" : "");
     star.setAttribute("aria-label", "즐겨찾기");
-    star.setAttribute("aria-pressed", favIds[fk] ? "true" : "false");
+    star.setAttribute("aria-pressed", fav ? "true" : "false");
+    if (favState !== "ok") star.setAttribute("aria-disabled", "true");
+    if (rid) star.setAttribute("data-ab-rid", rid);
+    if (entry) star.setAttribute("data-ab-fav-entry", String(entry.id || ""));
     star.textContent = "★";
-    star.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); toggleFav(r, star); });
+    star.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); toggleFav(r, entry, star); });
     row.appendChild(a);
     row.appendChild(star);
     return row;
   }
+  function ambiguousLegacyIn(list) {
+    var keys = Object.create(null), any = false;
+    favList.forEach(function (f) { if (f && f.legacy && f.candidates > 1) keys[String(f.id || "")] = true; });
+    list.forEach(function (r) { if (keys[favKeyOf(r)]) any = true; });
+    return any;
+  }
   function render(data) {
     resultsBox.textContent = "";
     var list = (data && data.results) || [];
-    if (!list.length) { setMessage("검색 결과가 없어요."); return; }
-    if (data && data.has_more) {
-      var notice = document.createElement("p");
-      notice.className = "abV5SearchFavHead";
-      notice.setAttribute("role", "status");
-      notice.textContent = "더 많은 결과가 있어 처음 50건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요.";
-      resultsBox.appendChild(notice);
+    if (!list.length) { setMessage("검색 결과가 없어요."); showProblem(); showNotice(); return; }
+    if (data && data.has_more) resultsBox.appendChild(statusLine("더 많은 결과가 있어 처음 50건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요."));
+    if (ambiguousLegacyIn(list)) resultsBox.appendChild(statusLine("예전에 즐겨찾기한 기록 중 같은 날·금액·메모 기록이 여럿인 것은 별을 켜지 않았어요. 즐겨찾기 목록에서 확인해 주세요."));
+    list.forEach(function (r) { resultsBox.appendChild(buildRow(r, null)); });
+    showProblem();
+    showNotice();
+  }
+  // V22.9.160 (Codex 1차 C8): 즐겨찾기를 읽지 못했으면 검색 결과에도 그 사실과 [다시 시도]를 보인다(별은 읽기 전까지 막힌다).
+  function showProblem() {
+    var old = resultsBox.querySelector(".abV5SearchFavProblem");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!lastQ || (favState !== "error" && favState !== "auth")) return;
+    var box = document.createElement("div");
+    box.className = "abV5SearchFavProblem";
+    box.appendChild(statusLine(favState === "auth" ? "로그인이 필요해 즐겨찾기 별을 바꿀 수 없어요." : "즐겨찾기를 불러오지 못해 별 표시가 맞지 않을 수 있어요."));
+    if (favState === "error") {
+      var retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "abV5SearchRetry";
+      retry.textContent = "다시 시도";
+      retry.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); loadFavorites(); if (input) input.focus(); });
+      box.appendChild(retry);
     }
-    list.forEach(function (r) { resultsBox.appendChild(buildRow(r)); });
+    resultsBox.insertBefore(box, resultsBox.firstChild);
   }
   function renderFavorites() {
     resultsBox.textContent = "";
-    if (!favList.length) { setMessage("메모·분류·결제수단·금액으로 검색하거나 ★로 자주 보는 거래를 즐겨찾기하세요."); return; }
+    if (favState === "idle" || favState === "loading") { setMessage("즐겨찾기를 불러오는 중이에요…"); return; }
+    if (favState === "auth") { setMessage("로그인이 필요해요."); return; }
+    if (favState === "error") {
+      var box = setMessage("즐겨찾기를 불러오지 못했어요. ");
+      var retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "abV5SearchRetry";
+      retry.textContent = "다시 시도";
+      retry.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); loadFavorites(); if (input) input.focus(); });
+      box.appendChild(retry);
+      return;
+    }
+    if (!favList.length) { setMessage("메모·분류·결제수단·금액으로 검색하거나 ★로 자주 보는 거래를 즐겨찾기하세요."); showNotice(); return; }
     var head = document.createElement("div");
     head.className = "abV5SearchFavHead";
     head.textContent = "즐겨찾기";
     resultsBox.appendChild(head);
-    favList.forEach(function (r) { resultsBox.appendChild(buildRow(r)); });
+    favList.forEach(function (f) { resultsBox.appendChild(buildRow(f, f)); });
+    showNotice();
   }
-  function loadFavorites() {
+  function applyFavorites(list) {
+    favList = Array.isArray(list) ? list : [];
+    favByRecord = Object.create(null);
+    favList.forEach(function (f) { var rid = f && f.record_id ? String(f.record_id) : ""; if (rid && !favByRecord[rid]) favByRecord[rid] = f; });
+  }
+  function syncStars() {
+    Array.prototype.forEach.call(resultsBox.querySelectorAll(".abV5SearchFav"), function (star) {
+      if (favState === "ok") star.removeAttribute("aria-disabled"); else star.setAttribute("aria-disabled", "true");
+      if (star.hasAttribute("data-ab-fav-entry")) return;
+      var rid = star.getAttribute("data-ab-rid") || "";
+      var on = !!(rid && favByRecord[rid]);
+      if (on) star.classList.add("isFav"); else star.classList.remove("isFav");
+      star.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  function refreshView() {
+    if (!isOpen()) return;
+    if (!lastQ) { renderFavorites(); if (panel && document.activeElement && !panel.contains(document.activeElement) && input) input.focus(); }
+    else { syncStars(); showProblem(); showNotice(); }
+  }
+  // V22.9.160 (Codex 1차 C6): 목록 읽기(GET)와 별 저장(POST)이 같은 순번(favSeq)을 쓴다. 순번이 지난 응답과 저장이 진행 중일 때 온 목록은 버리고,
+  // 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다(quiet = 지금 목록을 그대로 둔 채 다시 읽기).
+  function loadFavorites(quiet) {
+    var seq = ++favSeq;
+    if (!quiet) { favState = "loading"; refreshView(); }
     var url = "/u/api/favorites";
     var hh = currentHousehold();
     if (hh) url += "?household=" + encodeURIComponent(hh);
-    fetch(url, { headers: { accept: "application/json" }, credentials: "same-origin" })
+    return fetch(url, { headers: { accept: "application/json" }, credentials: "same-origin" })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
       .then(function (json) {
-        favList = (json && json.favorites) || [];
-        favIds = {};
-        favList.forEach(function (f) { favIds[f.id] = true; });
-        if (isOpen() && !String((input && input.value) || "").trim()) renderFavorites();
+        if (seq !== favSeq || favPending) return;
+        if (!json || json.ok === false || !Array.isArray(json.favorites)) return Promise.reject(0);
+        applyFavorites(json.favorites);
+        favState = "ok";
+        if (favNotice === WAIT_NOTICE) favNotice = "";
+        refreshView();
       })
-      .catch(function () {});
+      .catch(function (err) {
+        if (seq !== favSeq || favPending) return;
+        favState = err === 401 ? "auth" : "error";
+        refreshView();
+      });
   }
-  function toggleFav(r, btn) {
-    var fk = favKeyOf(r);
-    var on = !favIds[fk];
-    favIds[fk] = on;
-    if (btn) { btn.classList.toggle("isFav", on); btn.setAttribute("aria-pressed", on ? "true" : "false"); }
-    var body = on ? { household: currentHousehold(), id: fk, tx: { id: fk, type: r.type, amount: r.amount, memo: r.memo, category: r.category, payment_method: r.payment_method, transaction_date: r.transaction_date, month: r.month } } : { household: currentHousehold(), id: fk, remove: true };
+  function setStar(btn, on) {
+    if (on) btn.classList.add("isFav"); else btn.classList.remove("isFav");
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  function toggleFav(r, entry, btn) {
+    if (!btn || btn.getAttribute("aria-busy") === "true") return;
+    if (favState !== "ok") {
+      favNotice = favState === "auth" ? "로그인이 필요해요." : WAIT_NOTICE;
+      showNotice();
+      return;
+    }
+    var rid = entry ? String(entry.record_id || "") : String(r.id || "");
+    var current = entry || (rid ? favByRecord[rid] : null) || null;
+    var body;
+    if (current) body = { household: currentHousehold(), id: String(current.id || ""), remove: true };
+    else {
+      if (!rid) return;
+      body = { household: currentHousehold(), id: rid, record_id: rid, tx: { id: rid, record_id: rid, type: r.type, amount: r.amount, memo: r.memo, category: r.category, payment_method: r.payment_method, transaction_date: r.transaction_date, month: r.month } };
+    }
+    var on = !current;
+    var seq = ++favSeq;
+    if (favPending > 0) favOverlap = true;
+    favPending += 1;
+    favNotice = "";
+    showNotice();
+    setStar(btn, on);
+    btn.setAttribute("aria-busy", "true");
     fetch("/u/api/favorites", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, credentials: "same-origin", body: JSON.stringify(body) })
-      .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
-      .then(function (json) { favList = (json && json.favorites) || favList; favIds = {}; favList.forEach(function (f) { favIds[f.id] = true; }); })
-      .catch(function () { favIds[fk] = !on; if (btn) { btn.classList.toggle("isFav", !on); btn.setAttribute("aria-pressed", !on ? "true" : "false"); } });
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (json) {
+          if (res.ok && json && json.ok === true && Array.isArray(json.favorites)) return json;
+          return Promise.reject({ status: res.status, json: json });
+        });
+      })
+      .then(function (json) {
+        btn.removeAttribute("aria-busy");
+        favPending = Math.max(0, favPending - 1);
+        if (favPending) return;
+        if (favOverlap || seq !== favSeq) { favOverlap = false; loadFavorites(true); return; }
+        applyFavorites(json.favorites);
+        favState = "ok";
+        refreshView();
+      })
+      .catch(function (err) {
+        btn.removeAttribute("aria-busy");
+        favPending = Math.max(0, favPending - 1);
+        var json = (err && err.json) || null;
+        // V22.9.160 (Codex 1차 C7): 서버가 분명히 거절한 답(ok:false, 결과 모름이 아님)만 실패로 본다. 성공 본문도 거절도 확인하지 못했으면(200 의 본문을 못 읽음 등) 결과 모름 — 다시 읽는다.
+        if (!(json && json.ok === false && !json.uncertain && json.error !== "db_write_unknown")) {
+          favNotice = (json && json.message) || (err && err.status ? "응답을 확인하지 못해 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요." : "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.");
+          if (!favPending) favOverlap = false;
+          loadFavorites();
+          return;
+        }
+        setStar(btn, !on);
+        favNotice = json.message || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
+        showNotice();
+        if (!favPending && (favOverlap || seq !== favSeq)) { favOverlap = false; loadFavorites(true); }
+      });
   }
+  function retitle() {
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(resultsBox.querySelectorAll("b[data-ab-title-safe]"), function (b) {
+      b.textContent = hidden ? b.getAttribute("data-ab-title-safe") : b.getAttribute("data-ab-title-full");
+    });
+  }
+  if (typeof MutationObserver === "function") new MutationObserver(retitle).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function run(q) {
     var query = String(q || "").trim();
     if (query === lastQ) return;
+    if (lastQ !== null && query !== lastQ) favNotice = "";
     lastQ = query;
     if (!query) { renderFavorites(); return; }
     setMessage("검색 중…");
@@ -808,11 +1009,12 @@ function accountbookSearchClientMain() {
     var k = ev.key;
     if ((ev.metaKey || ev.ctrlKey) && (k === "k" || k === "K")) {
       ev.preventDefault();
-      if (isOpen()) { close(); } else { open(document.activeElement); }
-    } else if (k === "Escape" && isOpen()) {
+      if (!isOpen()) open(document.activeElement);
+      else if (isTop()) close();
+    } else if (k === "Escape" && isOpen() && isTop() && !ev.defaultPrevented) {
       ev.preventDefault();
       close();
-    } else if (k === "Tab" && isOpen() && panel) {
+    } else if (k === "Tab" && isOpen() && isTop() && panel) {
       var nodes = focusable(panel);
       if (!nodes.length) { ev.preventDefault(); panel.focus(); return; }
       var first = nodes[0], last = nodes[nodes.length - 1];
@@ -834,22 +1036,66 @@ function accountbookSearchClientMain() {
     var p; try { p = new URLSearchParams(location.search); } catch (e) { return; }
     var wanted = (p.get("abid") || "").trim();
     var memo = (p.get("abfm") || "").trim();
-    var amtDigits = (p.get("abfa") || "").replace(/[^0-9]/g, "");
-    if (!wanted && !memo && !amtDigits) return;
+    var amtRaw = (p.get("abfa") || "").trim();
+    var wantedType = (p.get("abft") || "").trim();
+    var date = (p.get("date") || "").trim();
+    if (!wanted && !memo && !amtRaw) return;
+    // V22.9.160 (Codex 1차 C3): 기록 번호 없는 링크는 날짜·정수 금액·구분(지출·수입)·제목이 모두 있을 때만 찾는다. 하나라도 빠지면 어느 행도 강조하지 않고 알린다.
+    // 찾을 때는 구분과 금액 부호(돈이 드나든 방향 — 화면 행의 부호 규칙 그대로)까지 견준다.
+    var complete = /^\d{4}-\d{2}-\d{2}$/.test(date) && /^-?\d{1,13}$/.test(amtRaw) && (wantedType === "expense" || wantedType === "income") && !!memo;
+    var amount = complete ? Number(amtRaw) : 0;
+    var wantSign = (wantedType === "income") === (amount >= 0) ? "+" : "-";
+    var amtDigits = String(Math.abs(amount));
     var tries = 0;
+    function note(text) {
+      var old = document.querySelector(".abV5FocusNote");
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      var box = document.getElementById("feed") || document.querySelector("main") || document.body;
+      var line = document.createElement("p");
+      line.className = "muted abV5FocusNote";
+      line.setAttribute("role", "status");
+      line.textContent = text;
+      var head = box.querySelector("h2");
+      if (head && head.parentNode === box) box.insertBefore(line, head.nextSibling);
+      else box.insertBefore(line, box.firstChild);
+    }
+    function titleText(node) {
+      var b = node.querySelector(".v8-tx-main b") || node.querySelector("b");
+      if (!b) return "";
+      var full = b.querySelector ? b.querySelector(".abTitleFull") : null;
+      if (full) return String(full.textContent || "").trim();
+      if (!b.childNodes) return String(b.textContent || "").trim();
+      var out = "";
+      Array.prototype.forEach.call(b.childNodes, function (child) {
+        if (child.nodeType === 1 && child.classList && (child.classList.contains("hv2New") || child.classList.contains("abTitleSafe"))) return;
+        out += child.textContent;
+      });
+      return out.trim();
+    }
+    function dayLabel(key) { return /^\d{4}-\d{2}-\d{2}$/.test(key) ? Number(key.slice(5, 7)) + "월 " + Number(key.slice(8, 10)) + "일" : ""; }
+    function exactMatches() {
+      var label = dayLabel(date), out = [];
+      Array.prototype.forEach.call(document.querySelectorAll(".txRow,.txItem,.timelineItem,.v8-tx"), function (node) {
+        if (node.closest && node.closest("#abV5Search")) return;
+        if (node.getAttribute("data-type") !== wantedType || titleText(node) !== memo) return;
+        var strong = node.querySelector("strong");
+        var shown = strong ? String(strong.textContent || "").trim() : "";
+        if (shown.charAt(0) !== wantSign || shown.replace(/[^0-9]/g, "") !== amtDigits) return;
+        var meta = node.querySelector(".v8-tx-meta");
+        if (!meta || String(meta.textContent || "").indexOf(label + " · ") !== 0) return;
+        out.push(node);
+      });
+      return out;
+    }
     function attempt() {
       tries += 1;
-      // V22.9.79 V44 F-7: 홈 최근 내역의 기록 카드는 .v8-tx(id="tx-<기록 번호>")라서 예전 선택자(.txRow,.txItem,.timelineItem)에 없었다.
-      // 번호로 먼저 찾고, 없으면 메모·금액으로 찾는다.
-      var candidates = document.querySelectorAll(".txRow,.txItem,.timelineItem,.v8-tx");
-      var found = wanted ? document.getElementById("tx-" + wanted) : null;
-      for (var i = 0; !found && i < candidates.length; i++) {
-        var node = candidates[i];
-        if (node.closest && node.closest("#abV5Search")) continue;
-        var text = node.textContent || "";
-        var okMemo = !memo || text.indexOf(memo) >= 0;
-        var okAmt = !amtDigits || text.replace(/[^0-9]/g, "").indexOf(amtDigits) >= 0;
-        if (okMemo && okAmt) { found = node; break; }
+      var found = null;
+      if (wanted) found = document.getElementById("tx-" + wanted);
+      else if (!complete) { note("지워졌거나 볼 수 없는 기록이에요."); return; }
+      else {
+        var matches = exactMatches();
+        if (matches.length > 1) { note("같은 날·같은 금액·같은 메모 기록이 여럿이라 어느 기록인지 알 수 없어요."); return; }
+        found = matches[0] || null;
       }
       if (found) {
         // V22.9.79 V44 F-7: 이 스크립트는 화면 구성(내비 등)이 끝나기 전에 돌아 그 뒤에 줄이 밀린다(실측: 기록이 하단 내비 뒤로 가려졌다).
@@ -861,7 +1107,8 @@ function accountbookSearchClientMain() {
         setTimeout(function () { found.classList.remove("abV5Focus"); }, 2600);
         return;
       }
-      if (tries < 12) setTimeout(attempt, 300);
+      if (tries < 12) { setTimeout(attempt, 300); return; }
+      note("지워졌거나 볼 수 없는 기록이에요.");
     }
     attempt();
   }
@@ -875,6 +1122,8 @@ function accountbookSearchJsAsset() {
   return AB_ACCOUNTBOOK_SEARCH_JS_CACHE;
 }
 
+// V22.9.160 W4 알림 창: 겹친 창(빠른 입력·검색·알림)은 window.__abLayers 에 연 차례로 쌓고 Esc·Tab 은 맨 위 창 하나만 받는다(예전에는 검색 창 위에서
+// Esc 한 번에 둘 다 닫혔다). 검색 창과 함께 쓰는 몸통 표식(abV5SearchOpen)은 둘 다 닫혔을 때만 뗀다.
 function accountbookNotifClientMain() {
   var overlay = document.getElementById("abV5Notif");
   var listBox = document.getElementById("abV5NotifList");
@@ -883,6 +1132,16 @@ function accountbookNotifClientMain() {
   var dismissed = Object.create(null);
   var returnFocus = null;
   var panel = overlay.querySelector(".abV5NotifPanel");
+  var LAYER = "notif";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: isOpen }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function syncBodyClass() {
+    var list = layers(), any = false;
+    for (var i = 0; i < list.length; i++) if ((list[i].name === "search" || list[i].name === "notif") && list[i].open()) any = true;
+    if (any) document.body.classList.add("abV5SearchOpen"); else document.body.classList.remove("abV5SearchOpen");
+  }
   // V22.9.37 감사 U3: 서버가 실제로 그린 가계부(내비 범위 표식)를 먼저 쓴다.
   function currentHousehold() {
     try {
@@ -928,7 +1187,8 @@ function accountbookNotifClientMain() {
     if (!isOpen()) returnFocus = trigger || document.activeElement;
     overlay.hidden = false;
     overlay.setAttribute("aria-hidden", "false");
-    document.body.classList.add("abV5SearchOpen");
+    pushLayer();
+    syncBodyClass();
     renderList();
     setTimeout(function () {
       var nodes = panel ? focusable(panel) : [];
@@ -939,7 +1199,8 @@ function accountbookNotifClientMain() {
   function close() {
     overlay.hidden = true;
     overlay.setAttribute("aria-hidden", "true");
-    document.body.classList.remove("abV5SearchOpen");
+    dropLayer();
+    syncBodyClass();
     if (returnFocus && returnFocus.focus) returnFocus.focus();
     returnFocus = null;
   }
@@ -1030,8 +1291,8 @@ function accountbookNotifClientMain() {
     if (t && t.closest && t.closest("[data-abv5-notif-close]")) close();
   });
   document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape" && isOpen()) { ev.preventDefault(); close(); }
-    else if (ev.key === "Tab" && isOpen() && panel) {
+    if (ev.key === "Escape" && isOpen() && isTop() && !ev.defaultPrevented) { ev.preventDefault(); close(); }
+    else if (ev.key === "Tab" && isOpen() && isTop() && panel) {
       var nodes = focusable(panel);
       if (!nodes.length) { ev.preventDefault(); panel.focus(); return; }
       var first = nodes[0], last = nodes[nodes.length - 1];

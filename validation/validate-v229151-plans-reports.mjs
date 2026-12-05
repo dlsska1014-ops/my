@@ -181,8 +181,8 @@ await audit.withClock("2026-08-20", async () => {
   });
   // 23·24·26. 자산 ETag, ‘전체 요약’ 주소, 달 이동의 끝
   await audit.fixture(async (fx) => {
-    const res = await audit.app.fetch(new Request(`${audit.BASE}/assets/accountbook-budget-preview-v229151.js`), fx.env, audit.ctx);
-    ok(res.status === 200 && res.headers.get("etag") === '"accountbook-budget-preview-v229151-js"', `23 미리보기 스크립트의 ETag = 주소의 판 번호(${res.headers.get("etag")})`);
+    const res = await audit.app.fetch(new Request(`${audit.BASE}/assets/accountbook-budget-preview-v229160.js`), fx.env, audit.ctx);
+    ok(res.status === 200 && res.headers.get("etag") === '"accountbook-budget-preview-v229160-js"', `23 미리보기 스크립트의 ETag = 주소의 판 번호(${res.headers.get("etag")})`);
     const mine = await audit.page(fx, `/my/settings?month=${M}&household_id=${HH}&msg=budget_saved`);
     ok(mine.status === 302 || mine.status === 303 ? /\/budgets\?/.test(mine.location) && /month=2026-08/.test(mine.location) && /msg=budget_saved/.test(mine.location) : false, `24 ‘전체 요약’ 주소는 값과 함께 예산 화면으로(${mine.status} ${mine.location})`);
     const other = await audit.page(fx, `/my/settings?household_id=00000000-0000-4000-8000-000000000999`);
@@ -261,8 +261,9 @@ await audit.withClock("2026-08-20", async () => {
     // I. 펼친 전체 예산 폼을 다시 접을 수 있다
     ok(!css.includes(".pl2TotalEdit[open]>summary{display:none}"), "I 전체 예산 폼의 접는 머리는 펼친 뒤에도 남는다");
     // G. 읽어 주는 합계도 예상 수입이 0 이면 차액을 말하지 않는다
-    const js = await (await audit.app.fetch(new Request(`${audit.BASE}/assets/accountbook-budget-preview-v229151.js`), fx.env, audit.ctx)).text();
-    ok(js.includes("계획상 남는 돈은 예상 수입을 적으면 보여요"), "G 읽어 주는 합계의 미산정 문장");
+    const js = await (await audit.app.fetch(new Request(`${audit.BASE}/assets/accountbook-budget-preview-v229160.js`), fx.env, audit.ctx)).text();
+    // V22.9.160(V159:F-37): 저장 띠의 칸 이름·읽어 주는 글을 머리 카드와 같은 ‘계획 차액’ 으로 바꿨다(옛 ‘계획상 남는 돈’).
+    ok(js.includes("계획 차액은 예상 수입을 적으면 보여요") && !js.includes("계획상 남는 돈"), "G 읽어 주는 합계의 미산정 문장");
   });
   // D. 납부·입금 일정: 주기와 저장할 달 수
   await audit.fixture(async (fx) => {
@@ -340,7 +341,7 @@ function refundDb(fx, links = [], { embed = "ok" } = {}) {
 }
 const scene = (clock, task) => withClock(clock, () => fixture(task));
 const reports = (fx, query = "") => page(fx, `/reports?${Q}&month=2026-07${query}`);
-const css = async (fx) => (await page(fx, "/assets/report-v229151.css")).html;
+const css = async (fx) => (await page(fx, "/assets/report-v229160.css")).html;
 
 // ── 1. mix: 분류 몫 띠·대체 글·표가 같은 분모(전체 분류 합)를 쓴다 ─────────────────────────────────────
 // 여섯 분류에 1만원씩 + 지난달 다른 분류(가전) 지출 5만원의 환불(이번 달 환급) → 모델의 몫은 분류마다 17%(1만/6만).
@@ -862,8 +863,8 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
   const reportsWeek = (await audit.page(fx, `/reports?household_id=${HH}&range=week`)).html;
   const annual = (await audit.page(fx, `/annual?household_id=${HH}&year=2026`)).html;
   const LEDGER = '<link rel="stylesheet" href="/assets/ledger-v229151.css"/>';
-  const REPORT = '<link rel="stylesheet" href="/assets/report-v229151.css"/>';
-  ok(budgets.includes(LEDGER) && budgets.includes('<script src="/assets/accountbook-budget-preview-v229151.js" defer>') && !budgets.includes("accountbook-budget-preview-v22993"), "(마) 예산 화면 = 공용 CSS + 미리보기 스크립트 v229151");
+  const REPORT = '<link rel="stylesheet" href="/assets/report-v229160.css"/>';
+  ok(budgets.includes(LEDGER) && budgets.includes('<script src="/assets/accountbook-budget-preview-v229160.js" defer>') && !budgets.includes("accountbook-budget-preview-v22993"), "(마) 예산 화면 = 공용 CSS + 미리보기 스크립트 v229151");
   ok(reserve.includes('href="/assets/recurring-v229149.css"') && reserve.includes(LEDGER), "(마) 정기 화면 = 정기 CSS(그대로) + 공용 CSS");
   ok([reportsMonth, reportsWeek, annual].every((html) => html.includes(LEDGER) && html.includes(REPORT)), "(마) 리포트(월간·주간)·연간 = 공용 CSS + 리포트 CSS");
   // (사) 화면 글에 ISO 날짜(2026-07-16 꼴)를 쓰지 않는다 — 보이는 글과 사람에게 읽히는 속성(적용분 Codex 처음 검토: 예전에는 속성을 모두 버려 말풍선·읽는 이름의 ISO 날짜를 놓쳤다)
@@ -885,12 +886,12 @@ await audit.withClock("2026-07-16", () => audit.fixture(async (fx) => {
     return { status: response.status, type: response.headers.get("content-type") || "", cache: response.headers.get("cache-control") || "", bytes, sha: createHash("sha256").update(bytes).digest("hex") };
   };
   const IMMUTABLE = "public, max-age=31536000, immutable";
-  for (const [path, type] of [["/assets/ledger-v229151.css", /^text\/css/], ["/assets/report-v229151.css", /^text\/css/], ["/assets/accountbook-budget-preview-v229151.js", /^text\/javascript/]]) {
+  for (const [path, type] of [["/assets/ledger-v229151.css", /^text\/css/], ["/assets/report-v229160.css", /^text\/css/], ["/assets/accountbook-budget-preview-v229160.js", /^text\/javascript/]]) {
     const got = await asset(path);
     ok(got.status === 200 && type.test(got.type) && got.cache === IMMUTABLE && got.bytes.length > 1000, `(바) ${path} 200 · ${got.type} · ${got.cache} · ${got.bytes.length} B`);
   }
   const old = await asset("/assets/accountbook-budget-preview-v22993.js");
-  const fresh = await asset("/assets/accountbook-budget-preview-v229151.js");
+  const fresh = await asset("/assets/accountbook-budget-preview-v229160.js");
   ok(old.status === 200 && old.cache === IMMUTABLE && old.sha === "29dbce164610d39d58fc416dd13dec35ca63abca14775ca83d7651d24a0c4b15" && old.bytes.length === 34936 && old.sha !== fresh.sha, `(바) 옛 미리보기 주소 v22993 = 옛 바이트 34,936 B · 29dbce16… (${old.status} ${old.bytes.length} B ${old.sha.slice(0, 8)})`);
 }
 }

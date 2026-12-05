@@ -12,6 +12,7 @@ import {
   PUBLIC_WORKSHEET_ASSET_PREVIOUS_VERSIONS_V229107, PUBLIC_WORKSHEET_ASSET_VERSION_V229107,
   publicWorksheetPathV229106,
 } from "./worksheet-pages.js";
+import { AB_HISTORICAL_WORKSHEETS_V229160 } from "../assets/historical-runtime-assets.js";
 import { escapeHtml } from "../domain/transactions-core.js";
 // @build:imports-end
 
@@ -210,11 +211,19 @@ function renderInlineWorksheetV229139(slug) {
 function publicWorksheetResponseV229106(request, url) {
   if (!["GET", "HEAD"].includes(request.method)) return null;
   // V22.9.107: 현재 판 주소와 바로 앞 판 주소(옛 글 캐시의 링크)를 같은 내용으로 낸다. 두 판 전 주소는 맞지 않아 404 다.
-  const versions = [PUBLIC_WORKSHEET_ASSET_VERSION_V229107, ...PUBLIC_WORKSHEET_ASSET_PREVIOUS_VERSIONS_V229107];
-  const slug = Object.keys(PUBLIC_ALL_CALCULATORS_V229139).find((key) => versions.some((version) => publicWorksheetPathV229106(key, version) === url.pathname));
-  if (!slug) return null;
+  // V22.9.160: 지금 판 주소만 지금 내용을 그린다. 앞 판 주소(v229146·v229140)는 운영 V22.9.159 가 내던 옛 바이트(보관본)를 같은 머리글로 낸다 — 1년 캐시로 받아 간
+  // 브라우저와 새로 받는 브라우저가 같은 주소에서 같은 바이트를 본다. 보관본이 없는 앞 판 주소는 내지 않는다(404).
+  const slugs = Object.keys(PUBLIC_ALL_CALCULATORS_V229139);
+  let slug = slugs.find((key) => publicWorksheetPathV229106(key, PUBLIC_WORKSHEET_ASSET_VERSION_V229107) === url.pathname);
+  let archived = null;
+  if (!slug) {
+    const version = PUBLIC_WORKSHEET_ASSET_PREVIOUS_VERSIONS_V229107.find((v) => AB_HISTORICAL_WORKSHEETS_V229160.versions.includes(v) && slugs.some((key) => publicWorksheetPathV229106(key, v) === url.pathname));
+    slug = version ? slugs.find((key) => publicWorksheetPathV229106(key, version) === url.pathname) : undefined;
+    archived = slug ? AB_HISTORICAL_WORKSHEETS_V229160.bodies[slug] : null;
+    if (typeof archived !== "string") return null;
+  }
   const download = url.searchParams.get("download") === "1";
-  return new Response(request.method === "HEAD" ? null : renderPublicWorksheetV229106(slug, PUBLIC_ALL_CALCULATORS_V229139[slug]), { headers: {
+  return new Response(request.method === "HEAD" ? null : archived ?? renderPublicWorksheetV229106(slug, PUBLIC_ALL_CALCULATORS_V229139[slug]), { headers: {
     "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, follow", "referrer-policy": "no-referrer",
     "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "cache-control": download ? "no-store" : "public, max-age=31536000, immutable",

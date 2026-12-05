@@ -218,11 +218,15 @@ function accountbookGoalsJsAsset() {
 
 // V22.8.33 거래목록 행 즐겨찾기(★, §3.2): 피드 렌더러와 분리된 에셋으로 [data-fav-key] 행을 강화.
 // 콘텐츠 기반 키(date|type|amount|memo)로 검색 오버레이와 일관.
+// V22.9.160 N2: 즐겨찾기 표식을 달 행([data-fav-key])이 있는 화면에서만 즐겨찾기를 읽는다. 지금은 그런 행을 그리는 화면이 없어 로그인한 모든 화면이
+// 쓰지 않는 조회를 한 번씩 불렀다. 행이 나중에 생기면(관찰자) 그때 한 번 읽는다. 기록 번호로 저장된 항목(record_id)도 표식으로 함께 받는다.
 function accountbookFavRowsClientMain() {
   // V22.9.37 감사 U3: 서버가 실제로 그린 가계부(내비 범위 표식)를 먼저 쓴다.
   function hh() { try { var scope = document.querySelector(".abNavScope[data-ab-hh]"); var marked = scope ? scope.getAttribute("data-ab-hh") : ""; if (marked) return marked; var p = new URLSearchParams(location.search); return p.get("household") || p.get("household_id") || ""; } catch (e) { return ""; } }
   var favSet = Object.create(null);
   var loaded = false;
+  var requested = false;
+  function remember(list) { favSet = {}; (list || []).forEach(function (f) { if (!f) return; favSet[f.id] = true; if (f.record_id) favSet[f.record_id] = true; }); }
   function apiUrl() { var u = "/u/api/favorites"; var h = hh(); if (h) u += "?household=" + encodeURIComponent(h); return u; }
   function markAll() {
     var rows = document.querySelectorAll("[data-fav-key]");
@@ -241,7 +245,7 @@ function accountbookFavRowsClientMain() {
     var body = on ? { household: hh(), id: key, tx: tx } : { household: hh(), id: key, remove: true };
     fetch("/u/api/favorites", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, credentials: "same-origin", body: JSON.stringify(body) })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
-      .then(function (json) { favSet = {}; ((json && json.favorites) || []).forEach(function (f) { favSet[f.id] = true; }); markAll(); })
+      .then(function (json) { remember(json && json.favorites); markAll(); })
       .catch(function () { favSet[key] = !on; star.classList.toggle("isFav", !on); star.setAttribute("aria-pressed", !on ? "true" : "false"); });
   }
   function enhance() {
@@ -268,16 +272,21 @@ function accountbookFavRowsClientMain() {
     if (!document.querySelector('.abNavScope[data-nav-scope="user"]')) { loaded = true; enhance(); return; }
     fetch(apiUrl(), { headers: { accept: "application/json" }, credentials: "same-origin" })
       .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
-      .then(function (json) { favSet = {}; ((json && json.favorites) || []).forEach(function (f) { favSet[f.id] = true; }); loaded = true; enhance(); markAll(); })
+      .then(function (json) { remember(json && json.favorites); loaded = true; enhance(); markAll(); })
       .catch(function () { loaded = true; enhance(); });
+  }
+  function maybeLoad() {
+    if (requested || !document.querySelector("[data-fav-key]")) return;
+    requested = true;
+    load();
   }
   var target = document.getElementById("txList") || document.body;
   if (window.MutationObserver && target) {
-    var obs = new MutationObserver(function () { enhance(); markAll(); });
+    var obs = new MutationObserver(function () { maybeLoad(); enhance(); markAll(); });
     obs.observe(target, { childList: true, subtree: true });
   }
-  load();
-  setTimeout(function () { enhance(); markAll(); }, 500);
+  maybeLoad();
+  setTimeout(function () { maybeLoad(); enhance(); markAll(); }, 500);
 }
 function accountbookFavRowsJsAsset() {
   if (!AB_ACCOUNTBOOK_FAVROWS_JS_CACHE) {
@@ -368,6 +377,12 @@ function accountbookSidebarDashboardClientMain() {
   document.querySelectorAll("[data-ab-challenge-slots]").forEach(renderChallengeDays);
 }
 
+// V22.9.160 W4 빠른 입력 시트: 예산·소비 분석·리포트처럼 입력 칸이 없는 화면에서 ‘입력’ 을 누르면 홈(/app)으로 넘어가 시트를 연다. 예전에는 Esc 로 닫으면
+// 홈에 남고 초점이 본문으로 갔고, 주소에 #quick 이 남아 새로고침하면 시트가 다시 열렸다. 이제 넘어가기 전에 연 화면·연 단추를 이 탭의 sessionStorage
+// (abQuickFrom)에 적고 주소에는 짝을 맞출 임의 글자 qf 만 싣는다(돌아갈 주소를 주소창에서 받지 않는다). 홈은 시트를 연 뒤 quick·qf·#quick·#add 를 주소에서
+// 지운다. 저장하지 않고 닫으면 연 화면으로 돌아가고(방문 기록 한 칸 뒤로 — 그 사이 방문 기록이 달라졌으면 그 주소로 바꿔 열기) 그 화면이 pageshow 뒤에
+// 연 단추에 초점을 돌려준다(abQuickReturn — 하단 탭은 pageshow 에 다시 그려지므로 그 뒤에 찾는다). 겹친 창(빠른 입력·검색·알림)은 window.__abLayers 에
+// 연 차례로 쌓고 Esc·Tab 은 맨 위 창 하나만 받는다(빠른 입력 위에 연 검색을 Esc 로 닫으면 시트는 남는다).
 function accountbookQuickInputClientMain() {
   var overlay = null;
   var panel = null;
@@ -376,6 +391,66 @@ function accountbookQuickInputClientMain() {
   var returnFocus = null;
   var lockedScrollY = 0;
   var scrollLocked = false;
+  var TRIGGERS = '[data-ab-quick-open],a[href^="/app?"][href$="#add"],a[href^="/app?"][href$="#quick"]';
+  var FROM_KEY = "abQuickFrom", RETURN_KEY = "abQuickReturn";
+  var quickFrom = null;
+  var LAYER = "quick";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: function () { return !!overlay && !overlay.hasAttribute("hidden"); } }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function quickTriggers() { return Array.prototype.slice.call(document.querySelectorAll(TRIGGERS)); }
+  function sessionStore() { try { return window.sessionStorage; } catch (_error) { return null; } }
+  // V22.9.160 (Codex 1차 C12): 돌아갈 주소는 쓰기 직전에 URL 로 풀어 같은 출처인지 본다(역슬래시 ‘/\…’ 처럼 첫 두 글자 검사를 지나도 브라우저가 바깥 주소로 읽는 꼴을 막는다).
+  // 적은 시각은 지금보다 앞서고(0 이상) 10분 안일 때만 쓴다(미래 시각을 받지 않는다).
+  function sameOriginPath(value) {
+    if (typeof value !== "string" || value.charAt(0) !== "/") return "";
+    try { var url = new URL(value, location.origin); return url.origin === location.origin ? url.pathname + url.search : ""; } catch (_error) { return ""; }
+  }
+  function fresh(at) { var age = Date.now() - Number(at); return age >= 0 && age < 600000; }
+  function rememberOpener(trigger) {
+    var store = sessionStore();
+    if (!store) return "";
+    var nonce = Math.random().toString(36).slice(2, 10);
+    try { store.setItem(FROM_KEY, JSON.stringify({ nonce: nonce, from: location.pathname + location.search, idx: trigger ? quickTriggers().indexOf(trigger) : -1, at: Date.now() })); } catch (_error) { return ""; }
+    return nonce;
+  }
+  function takeOpener(nonce) {
+    var store = sessionStore(), saved = null;
+    if (!store || !nonce) return null;
+    try { saved = JSON.parse(store.getItem(FROM_KEY) || "null"); store.removeItem(FROM_KEY); } catch (_error) { return null; }
+    if (!saved || saved.nonce !== nonce) return null;
+    var from = sameOriginPath(saved.from);
+    if (!from || !fresh(saved.at)) return null;
+    return { from: from, idx: Number(saved.idx), hist: 0, at: Number(saved.at) };
+  }
+  // V22.9.160 (Codex 재검토 R5): 처음 적은 시각(at)을 지니고 있다가 넘어가기 직전에 다시 본다 — 10분이 지났으면 넘어가지 않고 false(그 자리에서 닫는다).
+  function returnToOpener(back) {
+    var from = sameOriginPath(back.from);
+    if (!from || !fresh(back.at)) return false;
+    var store = sessionStore();
+    if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
+    if (window.history && typeof window.history.back === "function" && back.hist > 1 && window.history.length === back.hist) window.history.back();
+    else location.replace(from);
+    return true;
+  }
+  function restoreOpenerFocus() {
+    var store = sessionStore(), saved = null;
+    if (!store) return;
+    try { saved = JSON.parse(store.getItem(RETURN_KEY) || "null"); } catch (_error) { return; }
+    if (!saved || saved.from !== location.pathname + location.search) return;
+    try { store.removeItem(RETURN_KEY); } catch (_error) {}
+    if (!fresh(saved.at)) return;
+    var tries = 0;
+    (function attempt() {
+      var all = quickTriggers();
+      var visible = all.filter(function (el) { return el.offsetParent !== null; });
+      var target = all[saved.idx] && all[saved.idx].offsetParent !== null ? all[saved.idx] : visible[0];
+      if (target && target.focus) { try { target.focus(); } catch (_error) {} return; }
+      tries += 1;
+      if (tries < 5) setTimeout(attempt, 120);
+    })();
+  }
   function validDate(value) {
     var text = String(value || "");
     if (!/^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(text)) return false;
@@ -426,13 +501,14 @@ function accountbookQuickInputClientMain() {
     var household = (scope && scope.getAttribute("data-ab-hh")) || params.get("household_id") || "";
     return { month: month, household: household };
   }
-  function fallbackUrl(date) {
+  function fallbackUrl(date, nonce) {
     var context = currentContext();
     var month = validDate(date) ? String(date).slice(0, 7) : context.month;
     var out = "/app?month=" + encodeURIComponent(month);
     if (context.household) out += "&household_id=" + encodeURIComponent(context.household);
     out += "&quick=1";
     if (validDate(date)) out += "&date=" + encodeURIComponent(date);
+    if (nonce) out += "&qf=" + encodeURIComponent(nonce);
     return out + "#quick";
   }
   function returnUrlForDate(date) {
@@ -599,7 +675,7 @@ function accountbookQuickInputClientMain() {
   }
   function open(date, trigger) {
     var node = ensure();
-    if (!node) { location.href = fallbackUrl(date); return; }
+    if (!node) { location.href = fallbackUrl(date, rememberOpener(trigger)); return; }
     returnFocus = trigger || document.activeElement;
     var params = new URLSearchParams(location.search);
     if (params.get("err") === "request_conflict" && !section.querySelector(".abQuickConflict")) {
@@ -623,6 +699,7 @@ function accountbookQuickInputClientMain() {
     node.removeAttribute("hidden");
     node.setAttribute("aria-hidden", "false");
     document.body.classList.add("abQuickInputOpen");
+    pushLayer();
     lockScroll();
     // V22.9.138 V136:S-10: 입력칸이 없는 시트(방 전용 보기·조회 전용 — 기록할 수 없다는 안내만 있다)에서는 초점이 시트 뒤 화면에 남아 있었다.
     // 그때는 시트의 [닫기]로(없으면 대화상자 자체로) 옮겨, 초점 가둠·Esc 가 시트 안에서 시작하게 한다.
@@ -635,6 +712,10 @@ function accountbookQuickInputClientMain() {
     overlay.setAttribute("aria-hidden", "true");
     document.body.classList.remove("abQuickInputOpen");
     unlockScroll();
+    dropLayer();
+    var back = quickFrom;
+    quickFrom = null;
+    if (back && returnToOpener(back)) { returnFocus = null; return; }
     if (returnFocus && returnFocus.focus) { try { returnFocus.focus(); } catch (_error) {} }
     returnFocus = null;
   }
@@ -652,14 +733,14 @@ function accountbookQuickInputClientMain() {
   if (location.pathname === "/app" && document.querySelector(".abEntryBar") && findSection()) document.body.classList.add("abQuickSheetOnly");
   window.closeAbQuickInput = close;
   document.addEventListener("click", function(event) {
-    var trigger = event.target && event.target.closest && event.target.closest('[data-ab-quick-open],a[href^="/app?"][href$="#add"],a[href^="/app?"][href$="#quick"]');
+    var trigger = event.target && event.target.closest && event.target.closest(TRIGGERS);
     if (!trigger || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     open(requestedDate(trigger), trigger);
   });
   document.addEventListener("keydown", function(event) {
-    if (!overlay || overlay.hasAttribute("hidden")) return;
-    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (!overlay || overlay.hasAttribute("hidden") || !isTop()) return;
+    if (event.key === "Escape") { if (event.defaultPrevented) return; event.preventDefault(); close(); return; }
     if (event.key !== "Tab" || !panel) return;
     var focusable = Array.prototype.slice.call(panel.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el) { return !el.hasAttribute("hidden") && el.offsetParent !== null; });
     if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
@@ -677,15 +758,19 @@ function accountbookQuickInputClientMain() {
       if (draft?.request_id === params.get("saved_rid") && draft?.submission === params.get("saved_qd")) forgetDraft();
     }
     if (location.pathname !== "/app" || !(params.get("quick") === "1" || hash === "#add" || hash === "#quick")) return;
+    var opener = takeOpener(params.get("qf") || "");
     open(requestedDate(null), null);
-    if (params.get("quick") === "1" && window.history && window.history.replaceState) {
+    if (window.history && window.history.replaceState) {
       params.delete("quick");
+      params.delete("qf");
       var query = params.toString();
-      window.history.replaceState({}, "", location.pathname + (query ? "?" + query : "") + location.hash);
+      window.history.replaceState({}, "", location.pathname + (query ? "?" + query : "") + (hash === "#quick" || hash === "#add" ? "" : hash));
     }
+    if (opener && overlay && !overlay.hasAttribute("hidden")) { opener.hist = window.history ? window.history.length : 0; quickFrom = opener; }
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", autoOpen, { once: true });
   else autoOpen();
+  window.addEventListener("pageshow", function () { setTimeout(restoreOpenerFocus, 60); });
 }
 
 function accountbookActivityRailClientMain() {
@@ -704,6 +789,17 @@ function accountbookActivityRailClientMain() {
     });
   }
   function fmt(value) { return Number(value || 0).toLocaleString("ko-KR"); }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
+  if (typeof MutationObserver === "function") new MutationObserver(function () {
+    if (!rail) return;
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(rail.querySelectorAll("a.abActivityItem[data-ab-title-safe]"), function (item) {
+      var title = hidden ? item.getAttribute("data-ab-title-safe") : item.getAttribute("data-ab-title-full");
+      var b = item.querySelector("span > b");
+      if (b) b.textContent = title;
+      item.setAttribute("aria-label", title + (item.getAttribute("data-ab-label-rest") || ""));
+    });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function context() {
     var params = new URLSearchParams(location.search);
     // V22.9.37 감사 H1: 활동 레일도 서버가 실제로 그린 가계부(내비 범위 표식)를 먼저 쓴다.
@@ -852,7 +948,12 @@ function accountbookActivityRailClientMain() {
         var category = row.category || (income ? "수입" : "미분류");
         var meta = [row.payment_method || "", row.member || ""].filter(Boolean).join(" · ");
         var spokenAmount = (income ? "수입 " : "지출 ") + fmt(row.amount) + "원";
-        return '<a class="abActivityItem ' + (income ? "isIncome" : "isExpense") + '" href="' + href + '" aria-label="' + esc((row.memo || category || "기록") + ", " + category + ", " + spokenAmount) + '"><i class="abActivityTypeIcon kind-' + kind + '" aria-hidden="true">' + iconSvg(kind) + '</i><span><b>' + esc(row.memo || category || "기록") + '</b><small><em>' + esc(category) + '</em>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</small></span><strong><b>' + (income ? "+" : "−") + fmt(row.amount) + '</b><small>원</small></strong></a>';
+        // V22.9.160 (Codex 1차 C15): 금액 낱말이 든 제목은 서버가 준 대체 제목(privacy_title)을 함께 실어 금액 가리기를 켜면 화면 제목·읽기 이름 모두 그쪽을 쓴다.
+        var full = row.memo || category || "기록";
+        var safe = row.privacy_title ? String(row.privacy_title) : "";
+        var shown = safe && amountsHidden() ? safe : full;
+        var rest = ", " + category + ", " + spokenAmount;
+        return '<a class="abActivityItem ' + (income ? "isIncome" : "isExpense") + '" href="' + href + '" aria-label="' + esc(shown + rest) + '"' + (safe ? ' data-ab-title-full="' + esc(full) + '" data-ab-title-safe="' + esc(safe) + '" data-ab-label-rest="' + esc(rest) + '"' : "") + '><i class="abActivityTypeIcon kind-' + kind + '" aria-hidden="true">' + iconSvg(kind) + '</i><span><b>' + esc(shown) + '</b><small><em>' + esc(category) + '</em>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</small></span><strong><b>' + (income ? "+" : "−") + fmt(row.amount) + '</b><small>원</small></strong></a>';
       }).join("");
       return '<section class="abActivityGroup"><header><b>' + esc(dateLabel(date)) + '</b><span><em>' + fmt(dayRows.length) + '건</em>' + (dayTotal ? '<b>−' + fmt(dayTotal) + '원</b>' : '') + '</span></header>' + items + '</section>';
     }).join("") + (payload.has_more && filter === "all" ? '<p class="abActivityLimitNote">최근 80건을 표시합니다. 전체 기록은 전체 보기에서 확인하세요.</p>' : "");
@@ -988,6 +1089,13 @@ function accountbookDayDetailClientMain() {
   var activeRequest = null;
   var activeDate = "";
   var activeHouseholdId = "";
+  // V22.9.160 (Codex 1차 C10): 날짜 상세도 겹친 창 순서(window.__abLayers — 빠른 입력·검색·알림과 같은 목록)에 들어간다. Esc·Tab 은 맨 위 창일 때만 받는다.
+  var LAYER = "day";
+  function layers() { return window.__abLayers || (window.__abLayers = []); }
+  function dropLayer() { var list = layers(); for (var i = list.length - 1; i >= 0; i--) if (list[i].name === LAYER) list.splice(i, 1); }
+  function pushLayer() { dropLayer(); layers().push({ name: LAYER, open: function () { return !!overlay && !overlay.hasAttribute("hidden"); } }); }
+  function isTop() { var list = layers(); while (list.length && !list[list.length - 1].open()) list.pop(); return !list.length || list[list.length - 1].name === LAYER; }
+  function amountsHidden() { var root = document.documentElement; return !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts")); }
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
@@ -1129,7 +1237,10 @@ function accountbookDayDetailClientMain() {
       var category = item.category || (income ? "수입" : "미분류");
       var memo = item.memo || "내용 없음";
       var meta = [item.payment_method, item.member].filter(Boolean).map(esc).join(" · ");
-      return '<article class="abDayDetailItem ' + (income ? "isIncome" : "isExpense") + '"><span class="abDayDetailType">' + (income ? "수입" : "지출") + '</span><div class="abDayDetailCopy"><b>' + esc(memo) + '</b><span>' + esc(category) + (meta ? " · " + meta : "") + '</span></div><strong>' + (income ? "+" : "−") + fmt(item.amount) + '원</strong>' + renderItemActions(item, data) + '</article>';
+      // V22.9.160 (Codex 1차 C15): 금액 낱말이 든 제목은 서버가 준 대체 제목(privacy_title)을 함께 실어 금액 가리기를 켜면 그쪽을 보인다.
+      var safe = item.privacy_title ? String(item.privacy_title) : "";
+      var titleAttrs = safe ? ' data-ab-title-full="' + esc(memo) + '" data-ab-title-safe="' + esc(safe) + '"' : "";
+      return '<article class="abDayDetailItem ' + (income ? "isIncome" : "isExpense") + '"><span class="abDayDetailType">' + (income ? "수입" : "지출") + '</span><div class="abDayDetailCopy"><b' + titleAttrs + '>' + esc(safe && amountsHidden() ? safe : memo) + '</b><span>' + esc(category) + (meta ? " · " + meta : "") + '</span></div><strong>' + (income ? "+" : "−") + fmt(item.amount) + '원</strong>' + renderItemActions(item, data) + '</article>';
     }).join("") + (data && data.has_more ? '<div class="abDayDetailMore">거래가 많아 최근 ' + Number(data.displayed_count || 0) + '건만 표시했습니다. 전체 기록에서 나머지를 확인하세요.</div>' : "") + suggestLists(data);
   }
   function load(date, householdId, href) {
@@ -1153,6 +1264,7 @@ function accountbookDayDetailClientMain() {
     node.removeAttribute("hidden");
     node.setAttribute("aria-hidden", "false");
     document.body.classList.add("abDayDetailOpen");
+    pushLayer();
     load(date, trigger.getAttribute("data-ab-household-id") || "", trigger.getAttribute("href") || "#");
     var closeButton = node.querySelector(".abDayDetailClose");
     if (closeButton && closeButton.focus) { try { closeButton.focus(); } catch (_error) {} }
@@ -1163,8 +1275,14 @@ function accountbookDayDetailClientMain() {
     overlay.setAttribute("hidden", "");
     overlay.setAttribute("aria-hidden", "true");
     document.body.classList.remove("abDayDetailOpen");
+    dropLayer();
     if (lastTrigger && lastTrigger.focus) { try { lastTrigger.focus(); } catch (_error) {} }
   }
+  if (typeof MutationObserver === "function") new MutationObserver(function () {
+    if (!overlay) return;
+    var hidden = amountsHidden();
+    Array.prototype.forEach.call(overlay.querySelectorAll("b[data-ab-title-safe]"), function (b) { b.textContent = hidden ? b.getAttribute("data-ab-title-safe") : b.getAttribute("data-ab-title-full"); });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   document.addEventListener("click", function (event) {
     var trigger = event.target && event.target.closest && event.target.closest("a.abNavCalDay[data-ab-day],a.calDay.hasRec[data-ab-day]");
     if (!trigger || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1172,8 +1290,8 @@ function accountbookDayDetailClientMain() {
     open(trigger);
   });
   document.addEventListener("keydown", function (event) {
-    if (!overlay || overlay.hasAttribute("hidden")) return;
-    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (!overlay || overlay.hasAttribute("hidden") || !isTop()) return;
+    if (event.key === "Escape") { if (event.defaultPrevented) return; event.preventDefault(); close(); return; }
     if (event.key !== "Tab" || !panel) return;
     var focusable = Array.prototype.slice.call(panel.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function (el) { return !el.hasAttribute("hidden"); });
     if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
@@ -1302,9 +1420,45 @@ function accountbookChallengeClientMain() {
 
 // V22.8.34: V5 오버레이 3종(검색·알림·행즐겨찾기)을 1개 immutable 에셋으로 번들링하고
 // 오버레이 마크업도 여기서 생성 → 페이지 HTML(홈 35KB 예산)에서 스크립트·마크업 제거.
+// V22.9.160 W6: 기록 제목에 금액 낱말이 있으면 서버가 제목을 두 벌(원래 제목 .abTitleFull·가렸을 때의 분류명 .abTitleSafe) 그린다. 아래 rowTitle 은
+// visible = true 면 지금 화면에 보이는 쪽을, false 면 원래 제목을 준다. 두 벌을 이어 붙여 읽던 것(‘버스 7300교통’)을 막는다.
+// V22.9.160 (Codex 1차 C14·C15): 행의 읽기 이름(labelRow)도 지금 가리기 상태에 맞는 제목을 쓰고(가리기를 바꾸면 다시 단다), 날짜 줄은 .v8-tx-meta 로 고른다
+// (예전 ‘span:not(.v8-spender)’ 은 두 벌 제목의 첫 span 을 날짜 줄로 읽어 제목이 두 번 읽혔다). 열린 상세 시트의 제목도 가리기를 바꾸면 따라 바꾼다.
 function accountbookDetailExperienceClientMain() {
+  function rowTitle(b, visible) {
+    if (!b) return "";
+    if (!b.childNodes) return String(b.textContent || "");
+    var root = document.documentElement;
+    var hide = visible && !!(root && root.hasAttribute && root.hasAttribute("data-ab-hide-amounts"));
+    var skip = hide ? "abTitleFull" : "abTitleSafe";
+    var out = "";
+    Array.prototype.forEach.call(b.childNodes, function(node) {
+      if (node.nodeType === 1 && node.classList && node.classList.contains(skip)) return;
+      out += node.textContent;
+    });
+    return out;
+  }
+  // 행의 읽기 이름: 제목·날짜 줄·지출자·금액을 쉼표로 나눠 읽고 끝에 ‘수정·삭제 상세 보기’ 를 한 번만 붙인다(V22.9.84 T-03). 고칠 수 없는 행은 ‘상세 보기’(V22.9.93 Q-10).
+  function labelRow(main) {
+    var parts = [];
+    var title = main.querySelector("b");
+    var meta = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");
+    var spender = main.querySelector("span.v8-spender");
+    var amount = main.querySelector("strong");
+    [title ? rowTitle(title, true) : "", meta ? meta.textContent : "", spender ? spender.textContent : "", amount ? amount.textContent : ""].forEach(function(text) {
+      text = String(text || "").trim().replace(/\s+/g, " ");
+      if (text) parts.push(text);
+    });
+    var action = main.tagName === "SUMMARY" ? "수정·삭제 상세 보기" : "상세 보기";
+    main.setAttribute("aria-label", parts.length ? parts.join(", ") + ", " + action : main.textContent.trim().replace(/\s+/g, " ") + " 상세 보기");
+  }
   "use strict";
   var dialog = null, owner = null, slot = null, opener = null;
+  if (typeof MutationObserver === "function") new MutationObserver(function() {
+    document.querySelectorAll(".v8-tx .v8-tx-main[aria-label]").forEach(function(main) { if (main.querySelector(".abTitleSafe")) labelRow(main); });
+    var heading = dialog && dialog.open && opener ? dialog.querySelector("[data-ab-tx-overview] h3") : null;
+    if (heading) heading.textContent = rowTitle(opener.querySelector("b"), true) || "거래 기록";
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ab-hide-amounts"] });
   function dismissHelp() {
     if (typeof HTMLElement.prototype.hidePopover !== "function") return;
     document.querySelectorAll(".abHelpPopover:popover-open").forEach(function(help) { help.hidePopover(); });
@@ -1386,7 +1540,7 @@ function accountbookDetailExperienceClientMain() {
     overview.replaceChildren();
     overview.hidden = false;
     var title = document.createElement("h3");
-    title.textContent = main.querySelector("b")?.textContent || "거래 기록";
+    title.textContent = rowTitle(main.querySelector("b"), true) || "거래 기록";
     var amount = main.querySelector("strong");
     overview.appendChild(title);
     if (amount) { var value = amount.cloneNode(true); value.classList.add("abTxDetailAmount"); overview.appendChild(value); }
@@ -1414,17 +1568,7 @@ function accountbookDetailExperienceClientMain() {
     if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function") return;
     main.tabIndex = 0;
     main.setAttribute("role", "button");
-    // V22.9.84 T-03: 행 글자를 그대로 이으면 "가족 카페2026-07-09 · 카페/간식 · 카카오페이지출자 Bin-28,600원수정·삭제"처럼
-    // 붙어 읽혔다. 제목·날짜 줄·지출자·금액을 쉼표로 나눠 읽고 끝에 "수정·삭제 상세 보기"를 한 번만 붙인다.
-    var parts = [];
-    ["b", "span:not(.v8-spender)", "span.v8-spender", "strong"].forEach(function(selector) {
-      var node = main.querySelector(selector);
-      var text = node ? node.textContent.trim().replace(/\s+/g, " ") : "";
-      if (text) parts.push(text);
-    });
-    // V22.9.93 Q-10: 고칠 수 없는 행(남의 기록 등)은 summary 가 아니고 조회 상세만 열린다. ‘수정·삭제’ 라고 읽어 주지 않는다.
-    var action = main.tagName === "SUMMARY" ? "수정·삭제 상세 보기" : "상세 보기";
-    main.setAttribute("aria-label", parts.length ? parts.join(", ") + ", " + action : main.textContent.trim().replace(/\s+/g, " ") + " 상세 보기");
+    labelRow(main);
     main.addEventListener("keydown", function(event) { if (event.key === "Enter" || event.key === " ") { if (showRow(main)) event.preventDefault(); } });
   });
 
@@ -1486,6 +1630,8 @@ function accountbookDetailExperienceClientMain() {
 // window.abCategoryKey(서버 categoryKey 와 같은 본문)를 불러 키를 얻는다. 동그라미는 장식이라 aria-hidden 이고 읽기 이름에 들지 않는다.
 // 지시서는 칩을 CSS 속성 선택자로 그리라 했지만, 속성 부분 일치로는 ‘분류 이름 먼저’ 순서와 제외 낱말(예약·계약 …)을 그대로 옮길 수 없어
 // 행과 같은 함수를 쓴다(quickChipIconCss 주석의 ‘감기약 예약’ 참고). JS 가 없으면 지금처럼 동그라미 없이 보인다.
+// V22.9.160 W6: 제목이 두 벌이면(금액 낱말이 든 제목) 원래 제목(.abTitleFull)으로 분류 동그라미를 맞춘다.
+// V22.9.160 (Codex 1차 C14): 분류는 날짜 줄(.v8-tx-meta)에서 읽는다 — ‘span:not(.v8-spender)’ 은 두 벌 제목의 첫 span 을 날짜 줄로 읽었다.
 function accountbookCategoryCircleClientMain() {
   "use strict";
   var keyOf = window.abCategoryKey;
@@ -1500,10 +1646,11 @@ function accountbookCategoryCircleClientMain() {
   }
   document.querySelectorAll("article.v8-tx .v8-tx-main").forEach(function(main) {
     if (main.querySelector(".abCat")) return;
-    var line = main.querySelector("span:not(.v8-spender)");
+    var line = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");
     var title = main.querySelector("b");
+    var fullTitle = title && title.querySelector ? title.querySelector(".abTitleFull") : null;
     var category = line ? line.textContent.split(" · ")[1] || "" : "";
-    main.insertBefore(circle(keyOf(category, main.closest("article.v8-tx").getAttribute("data-type") || "", title ? title.textContent : "")), main.firstChild);
+    main.insertBefore(circle(keyOf(category, main.closest("article.v8-tx").getAttribute("data-type") || "", fullTitle ? fullTitle.textContent : title ? title.textContent : "")), main.firstChild);
   });
   document.querySelectorAll(".chipRow button[data-memo]").forEach(function(chip) {
     if (chip.querySelector(".abCat")) return;

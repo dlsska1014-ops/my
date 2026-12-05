@@ -87,7 +87,7 @@ const PUBLIC_WORKSHEETS_V229106 = {
   "subscription-cleanup": {
     title: "다음 결제와 해지 확인을 나누는 구독표",
     outcome: "월 환산 비용, 향후 30일의 다음 결제, 이용 종료, 실제 환불을 구별합니다.",
-    instruction: "아래 상품과 약관은 모두 예시입니다. 해지 완료는 다음 갱신이 취소됐다는 확인을 받은 경우에만 선택하세요. 다음 결제일이 기준일 이전이면 실제 다음 청구가 없는지 확인해야 합니다.",
+    instruction: "아래 상품과 약관은 모두 예시입니다. 같은 구독은 한 행으로 적으세요 — 월 구독은 30일 구간 안의 청구를 모두 셉니다. 해지 완료는 다음 갱신이 취소됐다는 확인을 받은 경우에만 선택하세요. 다음 결제일이 기준일 이전이면 실제 다음 청구가 없는지 확인해야 합니다.",
     fields: [["basis", "기준일(30일 구간의 첫날)", "date"]],
     groups: [{ key: "subscriptions", label: "구독과 확인 결과", columns: [["name", "구독 이름", "text"], ["amount", "1회 결제액(원)", "number"], ["cycle", "주기", "select", [["monthly", "월 구독"], ["annual", "연 구독"]]], ["next", "다음 결제일/마지막 예정일", "date"], ["cancel", "해지 상태", "select", [["active", "유지"], ["requested", "해지 요청"], ["confirmed", "갱신 해지 확인"]]], ["confirmed", "해지 완료일(선택)", "date"], ["until", "이용 종료일(선택)", "date"], ["refund", "실제 환불 입금액(원)", "number"]] }],
     example: { settings: { basis: "2026-11-05" }, subscriptions: SUBSCRIPTION_ROWS },
@@ -227,8 +227,11 @@ function renderArticleDataChartV229139(slug) {
 // V22.9.139: 계산 함수(worksheet-calculations.js)에 미니 계산기 셋이 더해져 계산표 쪽 바이트가 바뀌었으므로 v229139 로 올린다.
 // 바로 앞 판 주소는 다음 판까지 같은 내용을 낸다(글을 5분 캐시로 받은 브라우저가 옛 주소를 누를 수 있다). 두 판 전 주소는 404 다.
 // V22.9.146: 계산표 글의 ‘가상’ 을 ‘예시’ 로 바꿔(애드센스 FINAL-PLAN 75줄) 계산표 쪽 바이트가 바뀌었으므로 v229146 으로 올린다(v229139 주소는 404).
-const PUBLIC_WORKSHEET_ASSET_VERSION_V229107 = "v229146";
-const PUBLIC_WORKSHEET_ASSET_PREVIOUS_VERSIONS_V229107 = Object.freeze(["v229140"]);
+// V22.9.160: 구독 계산표(D4 — 월 구독은 30일 구간 안의 청구를 모두 센다, 같은 구독은 한 행)가 바뀌어 계산 함수가 실리는 계산표 아홉의 바이트가 바뀌었으므로
+// v229160 으로 올린다. 이 판부터 앞 판 주소(v229146·v229140)는 지금 판 내용이 아니라 운영 V22.9.159 가 내던 옛 바이트(assets/historical-runtime-assets.js 의
+// AB_HISTORICAL_WORKSHEETS_V229160 — 두 주소가 같은 바이트를 냈다)를 같은 머리글로 낸다. 1년 캐시 자산은 옛 주소가 옛 바이트를 낸다는 규칙에 맞춘다. v229139 이하는 그대로 404 다.
+const PUBLIC_WORKSHEET_ASSET_VERSION_V229107 = "v229160";
+const PUBLIC_WORKSHEET_ASSET_PREVIOUS_VERSIONS_V229107 = Object.freeze(["v229146", "v229140"]);
 function publicWorksheetPathV229106(slug, version = PUBLIC_WORKSHEET_ASSET_VERSION_V229107) { return `/assets/living-worksheet-${version}-${slug}.html`; }
 
 // V22.9.140: 수정일은 본문이나 기본 예제·계산 결과가 실제로 바뀐 글에만 올린다. 계산표 여섯 글 중 넷(룸메이트·현금흐름·연간 목돈·월 마감)과

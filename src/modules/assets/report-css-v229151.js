@@ -4,7 +4,7 @@ import { categoryKeyRules } from "../web/quick-chip-icons.js";
 import { AB_ICON_MASK, iconMaskUrl } from "./icon-mask-css.js";
 // @build:imports-end
 
-// V22.9.151 리포트 개편(/reports 생활비 리포트 월간·주간, /annual 연간 리포트)의 화면 CSS. 1년 캐시 자산 /assets/report-v229151.css 로 내려간다 —
+// V22.9.151 리포트 개편(/reports 생활비 리포트 월간·주간, /annual 연간 리포트)의 화면 CSS. 1년 캐시 자산 /assets/report-v229160.css 로 내려간다 —
 // 바이트를 바꾸면 주소의 판 번호를 올리고 validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다.
 // - 홈(V22.9.150 hv2)·예산(V22.9.151 pl2)과 같은 문법: 큰 숫자 하나 → 문장 → 그림 → 밑줄 값. 카드마다 강조 하나, 빨강은 쓰지 않는다(예산을 넘었을 때만의 색),
 //   늘고 준 것은 모양(▲▼)과 글(+·−)로 말하고 색은 보조다. 초록은 수입 막대에만. 웹에 이모지 없음.
@@ -21,6 +21,8 @@ import { AB_ICON_MASK, iconMaskUrl } from "./icon-mask-css.js";
 //   화면 스크립트(reportPageMainV229151)가 인쇄 직전에 펴고, 스크립트가 없으면 ::details-content 규칙이 같은 일을 한다(아는 브라우저만).
 // - 첫 그림 흐림 목록(끝줄)에는 금액이 늘 드는 자리만 둔다 — 공용 스크립트는 금액을 싼 자리에만 ‘준비됨’ 을 달아서, ‘확인 불가’ 같은 글이 든 자리를
 //   넣으면 금액 가리기 중에 그 글이 계속 흐리다(금액일 때만 has-won 을 다는 자리: .rp3Sub b, 글자 큰 숫자 .k2Big.is-text 는 뺀다).
+// - V22.9.160 W7: 기간 고르기(.lrSeg)의 고르지 않은 탭 글자(--k-mut #5f6b7a)가 밝은 테마의 탭 바탕(잉크 7%)에서 4.30:1 이었다 — 밝은 테마는 #4b5563
+//   (5.99:1), 어두운 테마는 지금처럼 --k-mut(#b3bdc9, 7.46:1)이다. 고른 탭(잉크 바탕·흰 글자)은 그대로. 주소는 report-v229160.css 로 올렸다.
 function reportCssV229151() {
   const ico = (name) => `--ab-ico:${iconMaskUrl(AB_UI_ICON_PATHS[name])};${AB_ICON_MASK}`;
   const catVars = categoryKeyRules().map((rule) => `.rp3 [data-ck="${rule.key}"]{--rp-ck:var(--ab12-cat-${rule.key}-ink)}`).join("\n");
@@ -41,9 +43,10 @@ ${S} h2{margin:0!important;font-size:17px!important;font-weight:700!important;li
 
 .rp3Bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px}
 ${S} .lrSeg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(60px,1fr);gap:4px;margin:0;padding:4px;border-radius:16px;background:color-mix(in srgb,var(--k-ink) 7%,transparent)}
-${S} .lrSeg a{display:flex;align-items:center;justify-content:center;min-width:0;padding:0 12px;border:0;border-radius:12px;background:none;box-shadow:none;font-size:15px;font-weight:600;line-height:1.2;color:var(--k-mut)!important;text-decoration:none;white-space:nowrap}
+${S} .lrSeg a{display:flex;align-items:center;justify-content:center;min-width:0;padding:0 12px;border:0;border-radius:12px;background:none;box-shadow:none;font-size:15px;font-weight:600;line-height:1.2;color:#4b5563!important;text-decoration:none;white-space:nowrap}
 ${S} .lrSeg a[aria-current="true"]{background:var(--k-ink);font-weight:700;color:var(--k-surf)!important}
 html[data-ab-resolved-theme="dark"] ${S} .lrSeg{background:color-mix(in srgb,var(--k-ink) 10%,transparent)}
+html[data-ab-resolved-theme="dark"] ${S} .lrSeg a:not([aria-current="true"]){color:var(--k-mut)!important}
 ${S} .reportMonthNav{position:static;display:inline-flex;align-items:center;gap:2px;max-width:100%;margin:0;padding:3px;border:1px solid var(--k-line);border-radius:16px;background:var(--k-surf);box-shadow:none;color:var(--k-ink)}
 ${S} .reportMonthNav :is(a,button){display:inline-flex;align-items:center;justify-content:center;margin:0;border:0;border-radius:12px!important;background:none!important;box-shadow:none;font:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
 ${S} .reportMonthArrow{flex:none;width:44px;padding:0;font-size:0!important;color:var(--k-ink)!important}

@@ -48,8 +48,11 @@ const homeHtml = async (fx) => (await app.fetch(new Request(`${BASE}${HOME}`, { 
 // 200행 40,330 → 38,610 B 로 줄었다. 상한을 새 실측으로 낮춘다.
 // V22.9.138(빠른 입력 시트 3층, 지시서 7단계 U-16): 홈 HTML 에 더한 글은 없다. 1년 캐시 자산 주소 두 개가 한 자리씩 길어져(홈 스크립트 v22995 → v229138,
 // V5 번들 v22993 → v229138, 홈 스타일시트 v229137 → v229138 은 길이 그대로) 기준 33,949 → 33,951 B, 200행 38,610 → 38,612 B 가 됐다. 상한을 새 실측으로 옮긴다.
+// V22.9.160(W6 금액 가리기의 제목): 금액 낱말(앱의 금액 읽기 moneyTokenSpans 가 금액으로 읽는 말)이 든 제목은 두 벌(원래 제목·가렸을 때의 분류명)로 그리고
+// 제목 가리기 style(174 B)을 더한다. 기준 픽스처는 그런 제목이 없어 그대로다. 200행 픽스처는 메모 ‘실사용 기록 N 항목’ 의 N 을 금액 낱말로 읽어 보이는 열 줄이
+// 모두 두 벌이 되어 37,748 → 38,747 B(+999 B, 바탕 88157236 실측)가 됐다. 200행 상한을 새 실측으로 옮긴다.
 const HOME_BASE_MAX = 33951;
-const HOME_200_MAX = 38612;
+const HOME_200_MAX = 38747;
 // V22.9.85: 2단계(T-09 카테고리 토큰·마스크 15개, T-10 화면 아이콘 마스크 3개)와 R-1·R-3·R-6·R-7·의료 제외 낱말로 셸이 239,647 B(gzip 49,917)가 됐다.
 // V22.9.86: 3단계(T-11 머리말·가계부 고르기 시트, T-13 동그라미, T-14 입력 바·시트, T-15 알림·새 행 강조, T-17 탭 바, T-18 빈 상태)가
 // design-uplift-3-css.js 로 붙고, V85 검토 후속 R-8(다크 탭 글자)·R-12(날짜 칩)·R-13(빠른 입력 초점)·R-16(챌린지 카드 초점)과 메뉴 아이콘 선(V86:V-6)·탭 아이콘 크기가 더해져
@@ -95,9 +98,9 @@ const HOME_CSS_IMPORTANT_MAX = 384;
 
 const SHELL = "/assets/accountbook-shell-v229136.css";
 const HOME_CSS = "/assets/mobile-home-v229138.css";
-const V5 = "/assets/accountbook-v5-v229138.js";
-const HOME_JS = "/assets/mobile-home-v229138.js";
-const HOME_SHELL_JS = "/assets/mobile-home-shell-v229138.js";
+const V5 = "/assets/accountbook-v5-v229160.js";
+const HOME_JS = "/assets/mobile-home-v229160.js";
+const HOME_SHELL_JS = "/assets/mobile-home-shell-v229160.js";
 
 await withClock("2026-07-15", () => fixture(async (fx) => {
   const home = await homeHtml(fx);
@@ -184,13 +187,16 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(/<div class="seg"><label><input type="radio" name="type" value="expense" checked><span>지출<\/span><\/label><label><input type="radio" name="type" value="income"><span>수입<\/span><\/label><\/div>/.test(home), "T-02 세그먼트 마크업(라디오 + span)은 그대로다");
 
   // ── T-03 거래 행 읽기 이름 ──
-  t.ok(v5.includes('["b", "span:not(.v8-spender)", "span.v8-spender", "strong"]'), "T-03 V5 번들이 제목·날짜 줄·지출자·금액을 따로 읽는다");
+  // V22.9.160 (Codex 1차 C14): 날짜 줄은 .v8-tx-meta 로 찾는다(예전 ‘div > span:not(.v8-spender)’ 는 금액 가리기용 두 벌 제목의 첫 span 을 날짜 줄로 읽었다).
+  // 제목은 지금 보이는 한 벌만 읽고, 금액 가리기를 바꾸면 다시 단다. 조각을 따로 읽어 쉼표로 잇는 것은 그대로다.
+  t.ok(v5.includes('var meta = main.querySelector(".v8-tx-meta") || main.querySelector("div > span:not(.v8-spender)");') && v5.includes('var spender = main.querySelector("span.v8-spender");') && v5.includes('var amount = main.querySelector("strong");') && v5.includes('[title ? rowTitle(title, true) : "", meta ? meta.textContent : "", spender ? spender.textContent : "", amount ? amount.textContent : ""]'), "T-03 V5 번들이 제목(보이는 한 벌)·날짜 줄(.v8-tx-meta)·지출자·금액을 따로 읽는다");
   // V22.9.93 Q-10: 고칠 수 없는 행은 ‘상세 보기’ 만 붙인다.
   t.ok(v5.includes('parts.join(", ") + ", " + action') && v5.includes('"수정·삭제 상세 보기" : "상세 보기"'), "T-03 쉼표로 나누고 끝에 상세 보기 이름을 한 번만 붙인다");
   const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim().replace(/\s+/g, " ");
   const label = (inner) => {
-    const pick = (re) => { const m = inner.match(re); return m ? text(m[1]) : ""; };
-    const parts = [pick(/<b\b[^>]*>([\s\S]*?)<\/b>/), pick(/<span(?![^>]*class="v8-spender")[^>]*>([\s\S]*?)<\/span>/), pick(/<span class="v8-spender">([\s\S]*?)<\/span>/), pick(/<strong\b[^>]*>([\s\S]*?)<\/strong>/)].filter(Boolean);
+    // V22.9.160: 제목은 가리기 전 한 벌(숨은 abTitleSafe 는 빼고), 날짜 줄은 .v8-tx-meta(없는 옛 행만 지출자가 아닌 첫 span).
+    const pick = (re, title = false) => { const m = inner.match(re); return m ? text(title ? m[1].replace(/<span class="abTitleSafe" hidden>[\s\S]*?<\/span>/g, "") : m[1]) : ""; };
+    const parts = [pick(/<b\b[^>]*>([\s\S]*?)<\/b>/, true), pick(/<span class="v8-tx-meta">([\s\S]*?)<\/span>/) || pick(/<span(?![^>]*class="v8-spender")[^>]*>([\s\S]*?)<\/span>/), pick(/<span class="v8-spender">([\s\S]*?)<\/span>/), pick(/<strong\b[^>]*>([\s\S]*?)<\/strong>/)].filter(Boolean);
     return { parts, label: `${parts.join(", ")}, 수정·삭제 상세 보기` };
   };
   const rows = [...home.matchAll(/<summary class="v8-tx-main">([\s\S]*?)<\/summary>/g)].map(([, inner]) => label(inner));

@@ -258,6 +258,11 @@ function normalizeUserFacingUi(html = "") {
     if (!skipInputZoomStyle && !source.includes('id="abInputZoomStyle"')) {
       source = source.replace("</head>", `${AB_INPUT_ZOOM_STYLE_V229118}</head>`);
     }
+    // V22.9.160 W6: 금액 낱말이 든 기록 제목(abTitleFull)이 있는 화면에만, 금액 가리기를 켜면 그 제목 대신 분류명(abTitleSafe)을 보이는 규칙을 붙인다.
+    // 1년 캐시 셸 CSS 를 올리지 않으려고 인라인 한 줄이다(테마 스크립트가 head 에서 표식을 달아 첫 그림부터 맞다). 소비 분석(R3)에는 기록 행이 없어 붙지 않는다.
+    if (source.includes('class="abTitleFull"') && !source.includes('id="abTitlePrivacyStyle"')) {
+      source = source.replace("</head>", `${AB_TITLE_PRIVACY_STYLE_V229160}</head>`);
+    }
   }
   if (useV22812Shell && source.includes("</body>") && !source.includes(ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH)) {
     // V22.8.34: 검색·알림·행즐겨찾기를 단일 immutable 번들로 주입(오버레이 마크업은 번들 JS가 생성).
@@ -562,6 +567,7 @@ function renameLegacyDocumentTitleV22983(source = "") {
 }
 
 // V22.9.118 U-6: 버튼 꼴(button·submit·reset·image)·체크박스·라디오·파일·range·색은 크기를 바꾸지 않는다. 데스크톱 폭은 그대로.
+const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 const AB_INPUT_ZOOM_STYLE_V229118 = '<style id="abInputZoomStyle">@media (max-width:700px){input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=color]),select,textarea{font-size:16px!important}}</style>';
 // V22.9.95 공지 띠: 운영 변수 NOTICE_TEXT 가 있으면 /my·/app 셸과 공개 문서 화면(pubHeader) 맨 위(본문 바로가기 다음)에 한 줄 띠를 붙인다.
 // 변수가 없으면 아무것도 붙이지 않는다(빈 요소도 없다). role="status"를 유지하고 V22.9.99부터 POST 폼으로 하루 동안 숨길 수 있다.
