@@ -225,9 +225,9 @@ function worksheetComputeV229106(slug, input) {
       const yearCost = row.cycle === "monthly" ? amount * 12 : amount;
       annualCost = sum([annualCost, yearCost]);
       if (row.cancel !== "confirmed") renewingAnnualCost = sum([renewingAnnualCost, yearCost]);
-      const cancelled = row.cancel === "confirmed" && (confirmed < next || kept.length < days.length);
+      // 상태 칸은 입력한 해지 확인 여부로 정한다 — 청구일 비교는 전후 금액에만 쓴다(같은 해지 입력이면 날짜와 상관없이 같은 상태).
       before = sum([before, planned]); after = sum([after, remaining]);
-      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, remaining, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
+      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, remaining, row.cancel === "requested" ? "요청만 함: 청구 유지" : row.cancel === "confirmed" ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
     });
     const names = rows.map((row) => row[0]);
     const twice = names.filter((name, index) => names.indexOf(name) !== index).filter((name, index, all) => all.indexOf(name) === index);

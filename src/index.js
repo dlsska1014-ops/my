@@ -11639,9 +11639,9 @@ function worksheetComputeV229106(slug, input) {
       const yearCost = row.cycle === "monthly" ? amount * 12 : amount;
       annualCost = sum([annualCost, yearCost]);
       if (row.cancel !== "confirmed") renewingAnnualCost = sum([renewingAnnualCost, yearCost]);
-      const cancelled = row.cancel === "confirmed" && (confirmed < next || kept.length < days.length);
+      // 상태 칸은 입력한 해지 확인 여부로 정한다 — 청구일 비교는 전후 금액에만 쓴다(같은 해지 입력이면 날짜와 상관없이 같은 상태).
       before = sum([before, planned]); after = sum([after, remaining]);
-      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, remaining, row.cancel === "requested" ? "요청만 함: 청구 유지" : cancelled ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
+      return [name, row.cycle === "annual" ? monthlyEquivalent(amount) : amount, planned, remaining, row.cancel === "requested" ? "요청만 함: 청구 유지" : row.cancel === "confirmed" ? "갱신 해지 확인" : "다음 결제 확인", row.until || "미확인", number(row.refund)];
     });
     const names = rows.map((row) => row[0]);
     const twice = names.filter((name, index) => names.indexOf(name) !== index).filter((name, index, all) => all.indexOf(name) === index);
@@ -13846,16 +13846,13 @@ function inferInputCategory(raw, type, rules) {
 // 지워 ‘아모레’·‘모레아’·‘지금껏’·‘방금전’은 그대로이고, 때 말은 ‘어제저녁’처럼 남긴다(‘모레아침 커피’ → ‘아침 커피’). 8자리 수는 달·날이
 // 맞을 때만 날짜다(‘주문번호 20123456’은 그대로). ‘2026-08-01’처럼 다른 날짜 말이 있어도 날짜 꼴이면 지운다(예전 규칙과 같다).
 // V22.9.93 Q-46: 소수 단위(‘1.5L’)는 날짜가 아니라 지우지 않는다(메모가 ‘L 콜라’ 였다). Q-47: 금액·날짜를 뺀 뒤 앞뒤에 홀로 남은 부호를 지운다(‘점심 ,’·‘커피 .’·‘. 커피’).
-// V22.9.160 K2d: 결제수단을 ‘계좌이체’ 로 읽은 문장의 ‘계좌’(‘피자 17000 계좌’ → 메모 ‘피자 계좌’)와 ‘카드’ 로 읽은 문장의 ‘스벅카드’ 같은 이름 붙은
-// 카드(‘스벅 5300 스벅카드’ → ‘스벅 스벅’ — 예전에는 ‘카드’ 두 글자만 지웠다)가 메모에 남았다. 감지가 결제수단으로 읽은 그 낱말을 메모에서도 통째로 지운다.
-// 지우는 자리는 문장 끝이나 결제 말(로·으로·에서·결제·송금 …) 바로 앞뿐이다 — 물건 이름(‘그래픽카드 50만원 쿠팡’·‘계좌 개설 수수료’)은 예전 그대로 둔다.
-// 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장만 이렇게 지운다 — ‘국민카드’ 처럼 이름까지 읽은 문장은 예전 길(‘KB 국민카드’ 를 함께 지움)을 그대로 쓴다.
-// 통째로 지워 메모가 비면(‘5000 교통카드’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
-// V22.9.160 (Codex 1차 C4·C5): 통째로 지우는 자리를 금액을 지운 뒤의 문장에서 정해, 금액 앞의 물건 이름이 문장 끝처럼 보여 지워졌다(‘컴퓨터 그래픽카드
-// 50000원’ → ‘컴퓨터’ — 운영은 ‘컴퓨터 그래픽’). 이제 자리는 금액을 지우기 전 문장(원문)에서 정한다: 통째로 지우는 것은 첫 금액 뒤에 오는 결제 낱말뿐이다.
-// 금액 앞의 이름 붙은 카드(‘그래픽카드’·‘선물카드’·‘내일배움카드’)는 뒤에 결제 말(로·결제·송금 …)이 붙지 않으면 물건·카드 이름 그대로 둔다(예전에는
-// ‘카드’ 두 글자만 지워 ‘그래픽’·‘선물’ 이 남았다). 카드사 이름이 붙은 카드(‘씨티카드’)와 이름 없는 ‘카드’ 는 예전 그대로 지운다. 결제 말은 띄어 써도
-// 본다(‘피자 17000 계좌 송금’ → ‘피자’, ‘… 계좌 이체’). ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 뒤에 오면 그대로다. 결제수단 감지는 바꾸지 않는다.
+// V22.9.160 K2d: 결제수단을 ‘계좌이체’ 로 읽은 문장의 ‘계좌’(‘피자 17000 계좌’ → 메모 ‘피자 계좌’)·‘카드’ 로 읽은 문장의 ‘교통카드’(‘버스 1500 교통카드’
+// → ‘버스 교통’)가 메모에 남았다. 결제 표현으로 확인된 낱말만 통째로 지운다(Codex 재검토 R2 — 운영보다 나빠지는 메모가 없게):
+// - 지우는 것: 맨 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’, 카드·은행 이름 + 카드/계좌(‘국민계좌’·‘씨티카드’), 그 뒤의 조사(로·으로·에서)와
+//   결제 말(결제·송금·이체·승인 — 띄어 써도). 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장에서, 첫 금액 뒤에 오고 문장 끝·조사·결제 말이 이어질 때만.
+// - 그 밖의 ‘○○카드’(‘그래픽카드’·‘선물카드’·‘스벅카드’·‘법인카드’)와 금액 앞의 낱말, ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 이어지는 것은
+//   운영 메모 그대로다(‘50000원 컴퓨터 그래픽카드’ → ‘컴퓨터 그래픽’). 통째로 지워 메모가 비면(‘5000 교통카드’) 운영 메모(‘교통’)를 쓴다.
+// 금액·날짜 읽기와 결제수단 감지는 바꾸지 않는다(메모 정리만).
 function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const patterns = cleanInputMemo.cache || (cleanInputMemo.cache = (() => {
     const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -13869,8 +13866,12 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     ];
     const cardNames = "(?:KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)\\s+|[A-Za-z]{1,6}[가-힣]{0,4}|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크";
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
-    const payVerb = "(?:결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣])";
-    const tailFollow = "(?=\\s*$|(?:으로|로|에서)(?=$|[^가-힣])|\\s*" + payVerb + ")";
+    // V22.9.160 (Codex 재검토 R2): 통째로 지우는 것은 결제 표현으로 확인된 낱말뿐이다 — 맨 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’,
+    // 카드·은행 이름(bank — 결제수단 판정과 이 함수의 카드사 목록에 있는 이름) + 카드/계좌, 그 뒤의 결제 말(결제·송금·이체·승인).
+    const bank = "(?:카카오뱅크|토스뱅크|케이뱅크|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)";
+    const payVerb = "(?:결제|송금|이체|승인)(?=$|[^가-힣])";
+    const particle = "(?:으로|로|에서)(?=$|[^가-힣])";
+    const confirmed = (token) => new RegExp("(^|[^가-힣A-Za-z0-9])" + token + "(?=\\s*$|" + particle + "|\\s*" + payVerb + ")(?:" + particle + ")?(?:\\s*" + payVerb + ")*", "gi");
     return {
       escape, commandWords, cardNames, withNames,
       fixed: fixedWords.map((item) => new RegExp(commandWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$)" : dayWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$|아침|점심|저녁|밤|새벽|오전|오후)" : escape(item), "g")),
@@ -13878,10 +13879,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       paymentWord: new RegExp("(?:현금|삼성페이|삼페|카카오페이|카페이|네이버페이|네페|애플페이|페이코|제로페이|토스페이|토스뱅크|토스|계좌이체|자동이체|무통장|체크|신용)" + pay.end, "g"),
       weekday: new RegExp("(?:(^|[^가-힣])(?:(?:지지난|저저번|지난|저번|이번|다음|오는|돌아오는|다가오는)\\s*주|전주|금주|내주|지지난번|지지난|저저번|지난번|지난|저번|이번|다음|오는|돌아오는|다가오는)\\s*[월화수목금토일]요일|[월화수목금토일]요일)", "g"),
       anywhere: /^(?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)카드|삼성페이|카카오페이|네이버페이|애플페이|페이코|제로페이)$/i,
-      cardTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{1,6}카드" + tailFollow, "g"),
-      accountTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{0,6}계좌(?!이체)" + tailFollow, "g"),
-      cardNoun: new RegExp("(^|[^가-힣A-Za-z0-9])([가-힣]{1,6})카드(?![가-힣]|\\s*" + payVerb + ")", "g"),
-      issuer: /^(?:신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크|신용|체크)$/,
+      cardTail: confirmed("(?:" + bank + "\\s*)?(?:신용|체크|교통)?카드"),
+      accountTail: confirmed("(?:" + bank + "\\s*)?계좌(?:\\s*이체)?"),
     };
   })());
   const keep = (all, before) => (before || "") + " ";
@@ -13900,16 +13899,11 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       });
     }
   }
+  // 확인된 결제 표현은 첫 금액 뒤에 올 때만 통째로 지운다(금액 앞의 낱말은 운영 그대로). 그 밖의 문장은 아래 운영 길(tidy)이 그대로 다룬다.
   const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
   const amountAt = tail && amountRaw ? memo.indexOf(amountRaw) : -1;
-  let tailMemo = memo;
-  if (amountAt >= 0) {
-    const cut = amountAt + amountRaw.length;
-    let head = memo.slice(0, cut);
-    if (paymentMethod === "카드") head = head.replace(patterns.cardNoun, (all, before, name) => (patterns.issuer.test(name) ? all : (before || "") + name + "카" + mark + "드"));
-    tailMemo = head + memo.slice(cut).replace(tail, keep);
-    memo = head + memo.slice(cut);
-  }
+  const cut = amountAt + (amountRaw ? amountRaw.length : 0);
+  const tailMemo = amountAt >= 0 ? memo.slice(0, cut) + memo.slice(cut).replace(tail, keep) : memo;
   const amountPattern = amountRaw ? new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g") : null;
   const cleanBase = (text) => {
     let out = text;
@@ -13959,8 +13953,9 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       .split(mark).join("");
     return memo;
   };
+  // 운영 길의 메모(before)와 확인된 결제 표현을 지운 메모(whole)가 다른 것은 그 표현 자리뿐이다. 지워서 메모가 비면 운영 메모를 쓴다.
   const before = cleanBase(memo);
-  const whole = amountAt >= 0 ? cleanBase(tailMemo) : before;
+  const whole = tailMemo !== memo ? cleanBase(tailMemo) : before;
   memo = tidy(whole);
   if (!memo && whole !== before) memo = tidy(before);
 
@@ -27448,15 +27443,17 @@ function accountbookQuickInputClientMain() {
     if (!saved || saved.nonce !== nonce) return null;
     var from = sameOriginPath(saved.from);
     if (!from || !fresh(saved.at)) return null;
-    return { from: from, idx: Number(saved.idx), hist: 0 };
+    return { from: from, idx: Number(saved.idx), hist: 0, at: Number(saved.at) };
   }
+  // V22.9.160 (Codex 재검토 R5): 처음 적은 시각(at)을 지니고 있다가 넘어가기 직전에 다시 본다 — 10분이 지났으면 넘어가지 않고 false(그 자리에서 닫는다).
   function returnToOpener(back) {
     var from = sameOriginPath(back.from);
-    if (!from) return;
+    if (!from || !fresh(back.at)) return false;
     var store = sessionStore();
     if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
     if (window.history && typeof window.history.back === "function" && back.hist > 1 && window.history.length === back.hist) window.history.back();
     else location.replace(from);
+    return true;
   }
   function restoreOpenerFocus() {
     var store = sessionStore(), saved = null;
@@ -27739,7 +27736,7 @@ function accountbookQuickInputClientMain() {
     dropLayer();
     var back = quickFrom;
     quickFrom = null;
-    if (back) { returnFocus = null; returnToOpener(back); return; }
+    if (back && returnToOpener(back)) { returnFocus = null; return; }
     if (returnFocus && returnFocus.focus) { try { returnFocus.focus(); } catch (_error) {} }
     returnFocus = null;
   }
@@ -46695,19 +46692,23 @@ function homeV2RowTitleV229150(row = {}) {
 // V22.9.160 (Codex 1차 C13): 숫자 바로 뒤에 오면 금액이 아니라 수량·규격으로 보는 단위 — 이 가리기 판정에만 쓴다(기록 해석의 금액 읽기는 넓히지 않는다).
 // ‘생수 500ml’(500원)·‘이벤트 1500명’(1,500원)은 제목 그대로, ‘버스 7300’(7,300원)은 가린다. 단위 뒤에 한글·영문이 이어지면(‘7300일산’) 단위로 보지 않는다.
 const TITLE_PRIVACY_UNIT_V229160 = "(?:번|호|층|ml|㎖|l|ℓ|mg|g|kg|㎏|개월|개|명|장|매|병|캔|인분|회|분|시간|일|주|년|%|cm|mm|km|㎞|m|gb|mb)(?![가-힣A-Za-z])";
+// V22.9.160 (Codex 재검토 R6): 두 판정 모두 제목을 NFKC 로 정규화한 뒤 본다 — 전각 단위(‘500ｍｌ’·‘５００％’)·묶음 글자(‘㎖’)가 단위로 읽힌다. 원·₩ 없이 쓴 수는
+// 숫자만이 아니어도(‘1만’·‘1천’·‘오천’) 뒤에 단위가 오면 수량이다(‘유산균 1만 개’·‘인원 1천 명’ — 예전에는 숫자만 된 것만 봐서 가렸다). ‘1만원’·‘택시 1만’ 은 가린다.
 function transactionTitlePrivacyV229160(title = "", row = {}) {
   const text = String(title || "").trim();
   if (!text) return "";
+  let folded = text;
+  try { folded = text.normalize("NFKC"); } catch (_error) { folded = text; }
   // 정규화한 제목으로 판정한다(‘커피 처넌’ → ‘커피 천원’ — 정규화 전 글자만 보면 숫자도 수 낱말도 없어 그냥 보였다).
-  let normalized = text;
-  try { normalized = normalizeInputText(text); } catch (_error) { normalized = text; }
-  if (!/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(`${normalized} ${text}`)) return "";
+  let normalized = folded;
+  try { normalized = normalizeInputText(folded); } catch (_error) { normalized = folded; }
+  if (!/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(`${normalized} ${folded}`)) return "";
   const unitAfter = new RegExp(`^\\s*${TITLE_PRIVACY_UNIT_V229160}`, "i");
   let amountWord = false;
-  try { amountWord = moneyTokenSpans(normalized).some((span) => !(/^[\d,]+$/.test(String(span.raw || "")) && unitAfter.test(normalized.slice(span.end)))); } catch (_error) { amountWord = false; }
+  try { amountWord = moneyTokenSpans(normalized).some((span) => !(!/[원₩￦]/.test(String(span.raw || "")) && unitAfter.test(normalized.slice(span.end)))); } catch (_error) { amountWord = false; }
   if (!amountWord) {
     const amount = Math.abs(Math.round(Number(row?.amount || 0)));
-    const digits = text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    const digits = folded.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     if (Number.isSafeInteger(amount) && amount >= 100) {
       const shape = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",?");
       amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*${TITLE_PRIVACY_UNIT_V229160})`, "i").test(digits);
@@ -52553,6 +52554,8 @@ function accountbookStage4NavJsAsset() {
 //   C6 목록 읽기와 별 저장이 같은 순번(favSeq)을 쓰고, 저장이 진행 중일 때 온 목록은 버리며, 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다.
 //   C7 성공 본문도 분명한 거절(ok:false, 결과 모름 아님)도 확인하지 못하면 결과 모름 — 다시 읽는다. C8 읽는 중이거나 읽지 못했으면 검색 결과에도 알리고
 //   (읽지 못했으면 [다시 시도]) 별은 읽기를 확인할 때까지 막는다(aria-disabled).
+// - V22.9.160 Codex 재검토: R3 저장이 한 번이라도 겹쳤으면(favOverlap) 마지막 저장이 끝날 때 성공·거절 조합과 상관없이 서버 목록을 한 번 다시 읽어
+//   확정한다(예전에는 첫 저장 성공·둘째 저장 거절이면 다시 읽지 않아 화면 0건·서버 1건이었다). R4 검색 결과가 0건이어도 읽기 실패 안내와 [다시 시도]를 보인다.
 function accountbookSearchClientMain() {
   var overlay = document.getElementById("abV5Search");
   if (!overlay) return;
@@ -52565,6 +52568,7 @@ function accountbookSearchClientMain() {
   var favState = "idle";
   var favSeq = 0;
   var favPending = 0;
+  var favOverlap = false;
   var favNotice = "";
   var WAIT_NOTICE = "즐겨찾기를 확인한 뒤에 바꿀 수 있어요.";
   var returnFocus = null;
@@ -52718,7 +52722,7 @@ function accountbookSearchClientMain() {
   function render(data) {
     resultsBox.textContent = "";
     var list = (data && data.results) || [];
-    if (!list.length) { setMessage("검색 결과가 없어요."); showNotice(); return; }
+    if (!list.length) { setMessage("검색 결과가 없어요."); showProblem(); showNotice(); return; }
     if (data && data.has_more) resultsBox.appendChild(statusLine("더 많은 결과가 있어 처음 50건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요."));
     if (ambiguousLegacyIn(list)) resultsBox.appendChild(statusLine("예전에 즐겨찾기한 기록 중 같은 날·금액·메모 기록이 여럿인 것은 별을 켜지 않았어요. 즐겨찾기 목록에서 확인해 주세요."));
     list.forEach(function (r) { resultsBox.appendChild(buildRow(r, null)); });
@@ -52830,6 +52834,7 @@ function accountbookSearchClientMain() {
     }
     var on = !current;
     var seq = ++favSeq;
+    if (favPending > 0) favOverlap = true;
     favPending += 1;
     favNotice = "";
     showNotice();
@@ -52846,7 +52851,7 @@ function accountbookSearchClientMain() {
         btn.removeAttribute("aria-busy");
         favPending = Math.max(0, favPending - 1);
         if (favPending) return;
-        if (seq !== favSeq) { loadFavorites(true); return; }
+        if (favOverlap || seq !== favSeq) { favOverlap = false; loadFavorites(true); return; }
         applyFavorites(json.favorites);
         favState = "ok";
         refreshView();
@@ -52858,13 +52863,14 @@ function accountbookSearchClientMain() {
         // V22.9.160 (Codex 1차 C7): 서버가 분명히 거절한 답(ok:false, 결과 모름이 아님)만 실패로 본다. 성공 본문도 거절도 확인하지 못했으면(200 의 본문을 못 읽음 등) 결과 모름 — 다시 읽는다.
         if (!(json && json.ok === false && !json.uncertain && json.error !== "db_write_unknown")) {
           favNotice = (json && json.message) || (err && err.status ? "응답을 확인하지 못해 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요." : "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.");
+          if (!favPending) favOverlap = false;
           loadFavorites();
           return;
         }
         setStar(btn, !on);
         favNotice = json.message || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
         showNotice();
-        if (!favPending && seq !== favSeq) loadFavorites(true);
+        if (!favPending && (favOverlap || seq !== favSeq)) { favOverlap = false; loadFavorites(true); }
       });
   }
   function retitle() {
@@ -72157,6 +72163,19 @@ function favoriteScreenKeyV229131(s = {}) {
 function favoriteCutPrefixV229131(storedId = "", id = "") {
   return storedId.length === FAVORITE_ID_LEGACY_MAX_V229131 && id.length > FAVORITE_ID_LEGACY_MAX_V229131 && id.startsWith(storedId);
 }
+// V22.9.160 (Codex 재검토 R1): 옛 서버(V22.9.131 전)는 표식을 다듬은(trim) 뒤 64자에서 잘라 저장했다 — 64번째 글자가 공백이면 저장된 표식이 공백으로 끝난다.
+// 화면의 표식은 다듬은 메모로 만들어 공백으로 끝나지 않으므로, 공백으로 끝나는 64자 표식은 잘린 표식이다. 그 끝 공백을 지우면 63자가 되어 메모가 짧은
+// 다른 기록의 온전한 표식처럼 보였다(‘…|A ’ → ‘…|A’ — 메모 ‘A’ 기록의 번호를 붙였다). 그런 표식은 끝 공백을 그대로 둔다(앞 공백만 지운다).
+function favoriteStoredIdV229160(value = "") {
+  const id = String(value || "").trimStart();
+  return id.length === FAVORITE_ID_LEGACY_MAX_V229131 && id.trimEnd() !== id ? id : id.trim();
+}
+// V22.9.131~159 는 목록을 다시 쓸 때 그 끝 공백을 이미 지웠다(63자로 저장됨). 스냅숏으로 만든 화면의 표식(key)이 64자보다 길고, 그 앞 64자가 공백으로 끝나며
+// 끝 공백을 지운 것이 저장된 표식과 같으면 64자에서 잘린 뒤 끝 공백이 지워진 표식이다.
+function favoriteTrimmedCutV229160(storedId = "", key = "") {
+  const head = key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131);
+  return storedId.length < FAVORITE_ID_LEGACY_MAX_V229131 && key.length > FAVORITE_ID_LEGACY_MAX_V229131 && head !== storedId && head.trimEnd() === storedId;
+}
 // 다시 만들지 못한 옛 항목인가 — 지우거나 덮을 때만 쓴다. 표식이 정확히 64자여도 스냅숏으로 만든 화면의 표식이 그 표식과 같으면 온전한 표식이다
 // (메모가 꼭 그 길이인 기록 — 독립 검토 1: 이런 기록의 별이 더 긴 메모의 다른 기록을 켜고 끌 때 함께 지워졌다).
 function favoriteLegacyTwinV229131(stored = {}, id = "") {
@@ -72170,7 +72189,7 @@ function normalizeFavoriteSnapshot(x) {
   const o = safeObject(x);
   const recordId = String(o.record_id || "").trim();
   const record = FAVORITE_RECORD_ID_V229160.test(recordId) ? recordId : "";
-  const id = record || String(o.id || "").trim();
+  const id = record || favoriteStoredIdV229160(o.id);
   if (!id) return null;
   const snapshot = {
     id: id.slice(0, FAVORITE_ID_MAX_V229131),
@@ -72185,7 +72204,9 @@ function normalizeFavoriteSnapshot(x) {
     month: String(o.month || String(o.transaction_date || "").slice(0, 7)).slice(0, 7),
   };
   const screenKey = favoriteScreenKeyV229131(snapshot);
-  if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && favoriteCutPrefixV229131(snapshot.id, screenKey)) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
+  // 잘린 옛 표식은 온전한 스냅숏(메모 200자 미만)으로 화면의 표식을 다시 만들어 바꾼다 — 끝 공백을 지킨 64자(favoriteCutPrefixV229131)와 끝 공백이 이미 지워진
+  // 63자(favoriteTrimmedCutV229160, Codex 재검토 R1) 모두.
+  if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && (favoriteCutPrefixV229131(snapshot.id, screenKey) || favoriteTrimmedCutV229160(snapshot.id, screenKey))) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
   return snapshot;
 }
 // 옛 항목(기록 번호 없음)과 견줄 기록 한 줄의 표식 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다.
@@ -72194,30 +72215,40 @@ function favoriteLegacyRowKeyV229160(row = {}) {
 }
 // V22.9.160 (Codex 1차 C9): 기록을 한 번만 돌아 표식별 후보 수와 꼭 하나일 때의 번호를 모은다. 옛 항목마다 기록 전체를 다시 돌며 표식을 만들면
 // 항목 100 × 기록 5,000 = 50만 번이었다. cut 은 64자보다 긴 표식의 앞 64자다(64자에서 잘려 저장된 옛 표식의 후보).
+// V22.9.160 (Codex 재검토 R1): cutTrim 은 그 앞 64자가 공백으로 끝날 때 끝 공백을 지운 것이다(끝 공백이 지워진 옛 표식의 후보).
 function favoriteLegacyIndexV229160(rows = []) {
-  const exact = new Map(), cut = new Map();
+  const exact = new Map(), cut = new Map(), cutTrim = new Map();
   const bump = (map, key, id) => { const hit = map.get(key); if (hit) hit.count += 1; else map.set(key, { count: 1, id }); };
   for (const row of rows) {
     if (!row) continue;
     const key = favoriteLegacyRowKeyV229160(row);
     const id = String(row.id || "");
     bump(exact, key, id);
-    if (key.length > FAVORITE_ID_LEGACY_MAX_V229131) bump(cut, key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131), id);
+    if (key.length > FAVORITE_ID_LEGACY_MAX_V229131) {
+      const head = key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131);
+      bump(cut, head, id);
+      if (head.trimEnd() !== head) bump(cutTrim, head.trimEnd(), id);
+    }
   }
-  return { exact, cut };
+  return { exact, cut, cutTrim };
 }
 // V22.9.160 (Codex 1차 C2): 정확히 64자인 표식은 온전한 표식일 수도, 64자에서 잘린 표식일 수도 있다. 항목의 스냅숏으로 화면의 표식을 다시 만들어
 // 그 표식과 같으면 온전한 표식이라 전체 일치만 본다 — 그 기록을 지운 뒤 메모 끝에 ‘ 추가’ 가 붙은 다른 기록 하나만 남아도 그 기록을 가리키지 않는다.
 // 다시 만들 수 없으면(잘렸을 수 있음 — maybeCut) 앞머리가 같은 기록까지 후보로 세되 기록 번호는 붙이지 않는다. 틀린 기록을 가리키는 것보다
 // ‘어느 기록인지 확인할 수 없어요’ 가 낫다. 지우거나 덮을 때 쓰는 favoriteLegacyTwinV229131 과 같은 기준이다.
+// V22.9.160 (Codex 재검토 R1): 기록 번호는 스냅숏으로 다시 만든 화면의 표식이 저장된 표식과 꼭 같을 때만 붙인다 — 다르면(잘렸을 수 있음·끝 공백이 지워짐·
+// 스냅숏으로 다시 만들 수 없음) 짧은 표식만으로 번호를 붙이지 않는다(의심스러우면 붙이지 않는다 — ‘어느 기록인지 확인할 수 없어요’). 끝 공백이 지워진 표식은
+// 그 표식과 꼭 같은 기록(메모가 더 짧은 다른 기록)을 후보로 세지 않고, 앞 64자의 끝 공백을 지운 것이 같은 기록만 센다.
 function favoriteLegacyLookupV229160(index, entry = {}) {
   const id = String(entry.id || "");
-  const maybeCut = id.length === FAVORITE_ID_LEGACY_MAX_V229131 && favoriteScreenKeyV229131(entry) !== id;
-  const exact = index.exact.get(id);
-  const cut = maybeCut ? index.cut.get(id) : null;
+  const key = favoriteScreenKeyV229131(entry);
+  const whole = key === id;
+  const trimmed = !whole && favoriteTrimmedCutV229160(id, key);
+  const exact = trimmed ? null : index.exact.get(id);
+  const cut = whole ? null : id.length === FAVORITE_ID_LEGACY_MAX_V229131 ? index.cut.get(id) : trimmed ? index.cutTrim.get(id) : null;
   const candidates = (exact ? exact.count : 0) + (cut ? cut.count : 0);
-  const recordId = !maybeCut && exact && exact.count === 1 && FAVORITE_RECORD_ID_V229160.test(exact.id) ? exact.id : "";
-  return { candidates, recordId, maybeCut };
+  const recordId = whole && exact && exact.count === 1 && FAVORITE_RECORD_ID_V229160.test(exact.id) ? exact.id : "";
+  return { candidates, recordId, maybeCut: !whole };
 }
 // 응답에 싣는 즐겨찾기: 저장한 그대로에 금액 가리기용 제목(privacy_title)을 붙이고, 옛 항목은 같은 가계부의 그날 기록과 맞춰 본다
 // (legacy: true, candidates = 맞는 기록 수 — 꼭 하나면 record_id 를 붙인다. 읽지 못하면 candidates 는 null). 저장하는 값은 바꾸지 않는다.
@@ -72303,7 +72334,8 @@ async function handleUserFavorites(request, env, url) {
     }
     return payload(current);
   }
-  const id = String(body.id || (body.tx && body.tx.id) || "").trim().slice(0, FAVORITE_ID_MAX_V229131);
+  // 끝 공백을 지킨 64자 옛 표식(favoriteStoredIdV229160)은 보낸 그대로 견준다 — 즐겨찾기 목록에서 별을 끄면 그 표식이 온다.
+  const id = favoriteStoredIdV229160(body.id || (body.tx && body.tx.id) || "").slice(0, FAVORITE_ID_MAX_V229131);
   if (!id) return jsonResponse({ ok: false, error: "id_required", reason: "id_required", message: "거래를 찾지 못했습니다." }, 400);
   const dateProblem = body.remove ? "" : invalidFavoriteDateReason(body.tx || body);
   if (dateProblem) return jsonResponse({ ok: false, error: dateProblem, reason: dateProblem, message: "즐겨찾기할 거래의 날짜가 올바르지 않습니다." }, 400);

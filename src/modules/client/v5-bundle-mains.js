@@ -422,15 +422,17 @@ function accountbookQuickInputClientMain() {
     if (!saved || saved.nonce !== nonce) return null;
     var from = sameOriginPath(saved.from);
     if (!from || !fresh(saved.at)) return null;
-    return { from: from, idx: Number(saved.idx), hist: 0 };
+    return { from: from, idx: Number(saved.idx), hist: 0, at: Number(saved.at) };
   }
+  // V22.9.160 (Codex 재검토 R5): 처음 적은 시각(at)을 지니고 있다가 넘어가기 직전에 다시 본다 — 10분이 지났으면 넘어가지 않고 false(그 자리에서 닫는다).
   function returnToOpener(back) {
     var from = sameOriginPath(back.from);
-    if (!from) return;
+    if (!from || !fresh(back.at)) return false;
     var store = sessionStore();
     if (store) { try { store.setItem(RETURN_KEY, JSON.stringify({ from: from, idx: back.idx, at: Date.now() })); } catch (_error) {} }
     if (window.history && typeof window.history.back === "function" && back.hist > 1 && window.history.length === back.hist) window.history.back();
     else location.replace(from);
+    return true;
   }
   function restoreOpenerFocus() {
     var store = sessionStore(), saved = null;
@@ -713,7 +715,7 @@ function accountbookQuickInputClientMain() {
     dropLayer();
     var back = quickFrom;
     quickFrom = null;
-    if (back) { returnFocus = null; returnToOpener(back); return; }
+    if (back && returnToOpener(back)) { returnFocus = null; return; }
     if (returnFocus && returnFocus.focus) { try { returnFocus.focus(); } catch (_error) {} }
     returnFocus = null;
   }

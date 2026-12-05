@@ -407,16 +407,13 @@ function inferInputCategory(raw, type, rules) {
 // 지워 ‘아모레’·‘모레아’·‘지금껏’·‘방금전’은 그대로이고, 때 말은 ‘어제저녁’처럼 남긴다(‘모레아침 커피’ → ‘아침 커피’). 8자리 수는 달·날이
 // 맞을 때만 날짜다(‘주문번호 20123456’은 그대로). ‘2026-08-01’처럼 다른 날짜 말이 있어도 날짜 꼴이면 지운다(예전 규칙과 같다).
 // V22.9.93 Q-46: 소수 단위(‘1.5L’)는 날짜가 아니라 지우지 않는다(메모가 ‘L 콜라’ 였다). Q-47: 금액·날짜를 뺀 뒤 앞뒤에 홀로 남은 부호를 지운다(‘점심 ,’·‘커피 .’·‘. 커피’).
-// V22.9.160 K2d: 결제수단을 ‘계좌이체’ 로 읽은 문장의 ‘계좌’(‘피자 17000 계좌’ → 메모 ‘피자 계좌’)와 ‘카드’ 로 읽은 문장의 ‘스벅카드’ 같은 이름 붙은
-// 카드(‘스벅 5300 스벅카드’ → ‘스벅 스벅’ — 예전에는 ‘카드’ 두 글자만 지웠다)가 메모에 남았다. 감지가 결제수단으로 읽은 그 낱말을 메모에서도 통째로 지운다.
-// 지우는 자리는 문장 끝이나 결제 말(로·으로·에서·결제·송금 …) 바로 앞뿐이다 — 물건 이름(‘그래픽카드 50만원 쿠팡’·‘계좌 개설 수수료’)은 예전 그대로 둔다.
-// 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장만 이렇게 지운다 — ‘국민카드’ 처럼 이름까지 읽은 문장은 예전 길(‘KB 국민카드’ 를 함께 지움)을 그대로 쓴다.
-// 통째로 지워 메모가 비면(‘5000 교통카드’) 예전처럼 ‘카드’ 만 지운 메모(‘교통’)를 쓴다. 금액·날짜 읽기는 바꾸지 않는다(메모 정리만).
-// V22.9.160 (Codex 1차 C4·C5): 통째로 지우는 자리를 금액을 지운 뒤의 문장에서 정해, 금액 앞의 물건 이름이 문장 끝처럼 보여 지워졌다(‘컴퓨터 그래픽카드
-// 50000원’ → ‘컴퓨터’ — 운영은 ‘컴퓨터 그래픽’). 이제 자리는 금액을 지우기 전 문장(원문)에서 정한다: 통째로 지우는 것은 첫 금액 뒤에 오는 결제 낱말뿐이다.
-// 금액 앞의 이름 붙은 카드(‘그래픽카드’·‘선물카드’·‘내일배움카드’)는 뒤에 결제 말(로·결제·송금 …)이 붙지 않으면 물건·카드 이름 그대로 둔다(예전에는
-// ‘카드’ 두 글자만 지워 ‘그래픽’·‘선물’ 이 남았다). 카드사 이름이 붙은 카드(‘씨티카드’)와 이름 없는 ‘카드’ 는 예전 그대로 지운다. 결제 말은 띄어 써도
-// 본다(‘피자 17000 계좌 송금’ → ‘피자’, ‘… 계좌 이체’). ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 뒤에 오면 그대로다. 결제수단 감지는 바꾸지 않는다.
+// V22.9.160 K2d: 결제수단을 ‘계좌이체’ 로 읽은 문장의 ‘계좌’(‘피자 17000 계좌’ → 메모 ‘피자 계좌’)·‘카드’ 로 읽은 문장의 ‘교통카드’(‘버스 1500 교통카드’
+// → ‘버스 교통’)가 메모에 남았다. 결제 표현으로 확인된 낱말만 통째로 지운다(Codex 재검토 R2 — 운영보다 나빠지는 메모가 없게):
+// - 지우는 것: 맨 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’, 카드·은행 이름 + 카드/계좌(‘국민계좌’·‘씨티카드’), 그 뒤의 조사(로·으로·에서)와
+//   결제 말(결제·송금·이체·승인 — 띄어 써도). 결제수단을 이름 없는 ‘카드’·‘계좌이체’ 로 읽은 문장에서, 첫 금액 뒤에 오고 문장 끝·조사·결제 말이 이어질 때만.
+// - 그 밖의 ‘○○카드’(‘그래픽카드’·‘선물카드’·‘스벅카드’·‘법인카드’)와 금액 앞의 낱말, ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 이어지는 것은
+//   운영 메모 그대로다(‘50000원 컴퓨터 그래픽카드’ → ‘컴퓨터 그래픽’). 통째로 지워 메모가 비면(‘5000 교통카드’) 운영 메모(‘교통’)를 쓴다.
+// 금액·날짜 읽기와 결제수단 감지는 바꾸지 않는다(메모 정리만).
 function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const patterns = cleanInputMemo.cache || (cleanInputMemo.cache = (() => {
     const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -430,8 +427,12 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     ];
     const cardNames = "(?:KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)\\s+|[A-Za-z]{1,6}[가-힣]{0,4}|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크";
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
-    const payVerb = "(?:결제|결재|계산|지불|승인|할부|일시불|송금|이체)(?=$|[^가-힣])";
-    const tailFollow = "(?=\\s*$|(?:으로|로|에서)(?=$|[^가-힣])|\\s*" + payVerb + ")";
+    // V22.9.160 (Codex 재검토 R2): 통째로 지우는 것은 결제 표현으로 확인된 낱말뿐이다 — 맨 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’,
+    // 카드·은행 이름(bank — 결제수단 판정과 이 함수의 카드사 목록에 있는 이름) + 카드/계좌, 그 뒤의 결제 말(결제·송금·이체·승인).
+    const bank = "(?:카카오뱅크|토스뱅크|케이뱅크|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)";
+    const payVerb = "(?:결제|송금|이체|승인)(?=$|[^가-힣])";
+    const particle = "(?:으로|로|에서)(?=$|[^가-힣])";
+    const confirmed = (token) => new RegExp("(^|[^가-힣A-Za-z0-9])" + token + "(?=\\s*$|" + particle + "|\\s*" + payVerb + ")(?:" + particle + ")?(?:\\s*" + payVerb + ")*", "gi");
     return {
       escape, commandWords, cardNames, withNames,
       fixed: fixedWords.map((item) => new RegExp(commandWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$)" : dayWords.includes(item) ? "(^|\\s)" + escape(item) + "(?=\\s|\\d|$|아침|점심|저녁|밤|새벽|오전|오후)" : escape(item), "g")),
@@ -439,10 +440,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       paymentWord: new RegExp("(?:현금|삼성페이|삼페|카카오페이|카페이|네이버페이|네페|애플페이|페이코|제로페이|토스페이|토스뱅크|토스|계좌이체|자동이체|무통장|체크|신용)" + pay.end, "g"),
       weekday: new RegExp("(?:(^|[^가-힣])(?:(?:지지난|저저번|지난|저번|이번|다음|오는|돌아오는|다가오는)\\s*주|전주|금주|내주|지지난번|지지난|저저번|지난번|지난|저번|이번|다음|오는|돌아오는|다가오는)\\s*[월화수목금토일]요일|[월화수목금토일]요일)", "g"),
       anywhere: /^(?:(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)카드|삼성페이|카카오페이|네이버페이|애플페이|페이코|제로페이)$/i,
-      cardTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{1,6}카드" + tailFollow, "g"),
-      accountTail: new RegExp("(^|[^가-힣A-Za-z0-9])[가-힣]{0,6}계좌(?!이체)" + tailFollow, "g"),
-      cardNoun: new RegExp("(^|[^가-힣A-Za-z0-9])([가-힣]{1,6})카드(?![가-힣]|\\s*" + payVerb + ")", "g"),
-      issuer: /^(?:신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|케이뱅크|카카오뱅크|토스뱅크|신용|체크)$/,
+      cardTail: confirmed("(?:" + bank + "\\s*)?(?:신용|체크|교통)?카드"),
+      accountTail: confirmed("(?:" + bank + "\\s*)?계좌(?:\\s*이체)?"),
     };
   })());
   const keep = (all, before) => (before || "") + " ";
@@ -461,16 +460,11 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       });
     }
   }
+  // 확인된 결제 표현은 첫 금액 뒤에 올 때만 통째로 지운다(금액 앞의 낱말은 운영 그대로). 그 밖의 문장은 아래 운영 길(tidy)이 그대로 다룬다.
   const tail = paymentMethod === "계좌이체" ? patterns.accountTail : paymentMethod === "카드" ? patterns.cardTail : null;
   const amountAt = tail && amountRaw ? memo.indexOf(amountRaw) : -1;
-  let tailMemo = memo;
-  if (amountAt >= 0) {
-    const cut = amountAt + amountRaw.length;
-    let head = memo.slice(0, cut);
-    if (paymentMethod === "카드") head = head.replace(patterns.cardNoun, (all, before, name) => (patterns.issuer.test(name) ? all : (before || "") + name + "카" + mark + "드"));
-    tailMemo = head + memo.slice(cut).replace(tail, keep);
-    memo = head + memo.slice(cut);
-  }
+  const cut = amountAt + (amountRaw ? amountRaw.length : 0);
+  const tailMemo = amountAt >= 0 ? memo.slice(0, cut) + memo.slice(cut).replace(tail, keep) : memo;
   const amountPattern = amountRaw ? new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g") : null;
   const cleanBase = (text) => {
     let out = text;
@@ -520,8 +514,9 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       .split(mark).join("");
     return memo;
   };
+  // 운영 길의 메모(before)와 확인된 결제 표현을 지운 메모(whole)가 다른 것은 그 표현 자리뿐이다. 지워서 메모가 비면 운영 메모를 쓴다.
   const before = cleanBase(memo);
-  const whole = amountAt >= 0 ? cleanBase(tailMemo) : before;
+  const whole = tailMemo !== memo ? cleanBase(tailMemo) : before;
   memo = tidy(whole);
   if (!memo && whole !== before) memo = tidy(before);
 

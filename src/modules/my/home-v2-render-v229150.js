@@ -262,19 +262,23 @@ function homeV2RowTitleV229150(row = {}) {
 // V22.9.160 (Codex 1차 C13): 숫자 바로 뒤에 오면 금액이 아니라 수량·규격으로 보는 단위 — 이 가리기 판정에만 쓴다(기록 해석의 금액 읽기는 넓히지 않는다).
 // ‘생수 500ml’(500원)·‘이벤트 1500명’(1,500원)은 제목 그대로, ‘버스 7300’(7,300원)은 가린다. 단위 뒤에 한글·영문이 이어지면(‘7300일산’) 단위로 보지 않는다.
 const TITLE_PRIVACY_UNIT_V229160 = "(?:번|호|층|ml|㎖|l|ℓ|mg|g|kg|㎏|개월|개|명|장|매|병|캔|인분|회|분|시간|일|주|년|%|cm|mm|km|㎞|m|gb|mb)(?![가-힣A-Za-z])";
+// V22.9.160 (Codex 재검토 R6): 두 판정 모두 제목을 NFKC 로 정규화한 뒤 본다 — 전각 단위(‘500ｍｌ’·‘５００％’)·묶음 글자(‘㎖’)가 단위로 읽힌다. 원·₩ 없이 쓴 수는
+// 숫자만이 아니어도(‘1만’·‘1천’·‘오천’) 뒤에 단위가 오면 수량이다(‘유산균 1만 개’·‘인원 1천 명’ — 예전에는 숫자만 된 것만 봐서 가렸다). ‘1만원’·‘택시 1만’ 은 가린다.
 function transactionTitlePrivacyV229160(title = "", row = {}) {
   const text = String(title || "").trim();
   if (!text) return "";
+  let folded = text;
+  try { folded = text.normalize("NFKC"); } catch (_error) { folded = text; }
   // 정규화한 제목으로 판정한다(‘커피 처넌’ → ‘커피 천원’ — 정규화 전 글자만 보면 숫자도 수 낱말도 없어 그냥 보였다).
-  let normalized = text;
-  try { normalized = normalizeInputText(text); } catch (_error) { normalized = text; }
-  if (!/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(`${normalized} ${text}`)) return "";
+  let normalized = folded;
+  try { normalized = normalizeInputText(folded); } catch (_error) { normalized = folded; }
+  if (!/[0-9０-９일이삼사오육칠팔구십백천만억]/.test(`${normalized} ${folded}`)) return "";
   const unitAfter = new RegExp(`^\\s*${TITLE_PRIVACY_UNIT_V229160}`, "i");
   let amountWord = false;
-  try { amountWord = moneyTokenSpans(normalized).some((span) => !(/^[\d,]+$/.test(String(span.raw || "")) && unitAfter.test(normalized.slice(span.end)))); } catch (_error) { amountWord = false; }
+  try { amountWord = moneyTokenSpans(normalized).some((span) => !(!/[원₩￦]/.test(String(span.raw || "")) && unitAfter.test(normalized.slice(span.end)))); } catch (_error) { amountWord = false; }
   if (!amountWord) {
     const amount = Math.abs(Math.round(Number(row?.amount || 0)));
-    const digits = text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    const digits = folded.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     if (Number.isSafeInteger(amount) && amount >= 100) {
       const shape = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",?");
       amountWord = new RegExp(`(?:^|[^0-9,])${shape}(?![0-9,]|\\s*${TITLE_PRIVACY_UNIT_V229160})`, "i").test(digits);

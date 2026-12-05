@@ -3,6 +3,10 @@
 // Codex 1차 고침(12-05): removeChild 를 더했고, 같은 탭(같은 session Map)의 창은 가상 시계를 이어 쓴다(빠른 입력 되돌아가기의 ‘적은 지 0 이상 10분 미만’ 을 보려고).
 // replaceChildren·cloneNode·before·after·폼 elements(이름으로 찾기)·getClientRects·닫을 때 close 사건·빈 HTMLElement 를 더했다(거래 상세 시트 — HTMLDialogElement 는 장면이 정한다). createWindow({ mutations: true }) 인 창은 속성 바뀜을 MutationObserver 에 알린다(금액 가리기를 바꿀 때 제목·읽기 이름을 다시 다는지 보려고 — 그 밖의 창은 예전처럼 빈 관찰자).
 // flush 는 창의 fetch 가 답을 받을 때까지 실제 시간으로도 기다린다(flush 한 번에 최대 0.5초 — 부하에서 서버 응답이 늦어 장면이 흔들리지 않게).
+// Codex 재검토 고침(12-05): R8 — 창의 fetch 는 장면이 준 fetch 의 promise 를 이 파일 안에서만 보고 화면 스크립트에는 따로 만든 promise 를 준다(예전에는 추적용
+// 처리기를 붙인 같은 promise 를 돌려줘, 화면 스크립트가 거부를 처리하지 않아도 처리된 것으로 보였다). R9 — flush 는 시간 상한이 아니라 끝났다는 신호로 요청을
+// 기다린다. 장면이 일부러 붙잡은 요청(장면 fetch 의 셋째 인자 hold(promise) 로 감싼 동안)만 기다리지 않는다. 기다림이 30초를 넘으면(장면이 붙잡지 않았는데
+// 끝나지 않는 요청 — 검사 오류) 창의 log 와 FETCH_WAIT_TIMEOUTS 에 적고 돌아온다.
 // 읽기 전용 검증용 작은 가짜 DOM — 화면에 실리는 클라이언트 함수(.toString())를 node:vm 안에서 그대로 돌린다.
 // 레이아웃·CSS 는 없다(offsetParent 는 hidden 조상만 본다). 타이머는 가상 시계(flush 로 진행).
 import vm from "node:vm";
@@ -252,8 +256,9 @@ export function parseHtmlInto(doc, root, html) {
 
 // ── 창 ─────────────────────────────────────────────────
 const TAB_CLOCKS = new WeakMap();
-// flush 한 번이 아직 답을 받지 못한 fetch 를 실제 시간으로 기다리는 상한(ms).
-const FETCH_WAIT_MS = 500;
+// flush 가 붙잡지 않은 요청을 기다리는 안전 상한(ms) — 넘으면 검사 오류로 적는다(FETCH_WAIT_TIMEOUTS). 보통은 요청이 끝나는 대로 돌아온다.
+const FETCH_WAIT_LIMIT_MS = 30000;
+export const FETCH_WAIT_TIMEOUTS = [];
 export function createWindow({ url, bodyHtml = "", fetch, mobile = true, storage = null, session = null, log = [], mutations = false }) {
   const ctx = {};
   vm.createContext(ctx);
@@ -261,8 +266,11 @@ export function createWindow({ url, bodyHtml = "", fetch, mobile = true, storage
   // 같은 탭(같은 sessionStorage)의 창은 시계를 이어 쓴다 — 실제 브라우저처럼 다음 화면의 시각이 앞 화면보다 앞서지 않는다.
   let now = session && TAB_CLOCKS.has(session) ? TAB_CLOCKS.get(session) : Date.parse("2026-07-16T03:00:00Z");
   const timers = [];
-  // 창의 fetch 가운데 아직 답을 받지 못한 것(flush 가 기다린다 — 아래 FETCH_WAIT_MS).
+  // 창의 fetch 가운데 아직 끝나지 않은 것({ held: 장면이 붙잡은 겹 수 }). flush 는 held 가 0 인 것이 끝날 때까지 기다린다.
   const pending = new Set();
+  let wake = null;
+  const changed = () => { if (wake) { const w = wake; wake = null; w(); } };
+  const awaitedCount = () => { let n = 0; for (const e of pending) if (!e.held) n += 1; return n; };
   let seq = 0;
   const loc = new URL(url);
   const navigations = [];
@@ -354,11 +362,17 @@ export function createWindow({ url, bodyHtml = "", fetch, mobile = true, storage
     crypto: { randomUUID: () => `uuid-${++seq}` },
     scrollTo() {}, scrollY: 0, pageYOffset: 0, innerWidth: mobile ? 390 : 1440,
     fetch: (input, init = {}) => {
-      const result = fetch(typeof input === "string" ? input : input.url, init, { location: loc });
-      const tracked = Promise.resolve(result).then(() => {}, () => {});
-      pending.add(tracked);
-      tracked.then(() => pending.delete(tracked));
-      return result;
+      const entry = { held: 0 };
+      // 장면이 일부러 붙잡는 동안(hold 로 감싼 promise 가 끝날 때까지)은 flush 가 이 요청을 기다리지 않는다.
+      const hold = (p) => { entry.held += 1; changed(); return Promise.resolve(p).finally(() => { entry.held -= 1; changed(); }); };
+      pending.add(entry);
+      changed();
+      let inner;
+      try { inner = Promise.resolve(fetch(typeof input === "string" ? input : input.url, init, { location: loc, hold })); } catch (error) { inner = Promise.reject(error); }
+      // 화면 스크립트에 주는 promise 는 따로 만든다 — 화면이 거부를 처리하지 않으면 처리되지 않은 거부로 남는다(R8).
+      return new Promise((resolve, reject) => {
+        inner.then((value) => { pending.delete(entry); changed(); resolve(value); }, (error) => { pending.delete(entry); changed(); reject(error); });
+      });
     },
     Date: class extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } },
   });
@@ -366,6 +380,8 @@ export function createWindow({ url, bodyHtml = "", fetch, mobile = true, storage
   const api = {
     win, doc, log, navigations, timers,
     get url() { return loc.href; },
+    // 아직 끝나지 않은 창의 fetch 수(awaited = flush 가 기다리는 것, held = 장면이 붙잡은 것).
+    pendingFetches() { const awaited = awaitedCount(); return { awaited, held: pending.size - awaited }; },
     run(src) { return vm.runInContext(src, ctx, { filename: "client.js" }); },
     async flush(ms = 5000) {
       // 마이크로태스크와 가상 시간을 번갈아 진행한다.
@@ -376,14 +392,20 @@ export function createWindow({ url, bodyHtml = "", fetch, mobile = true, storage
         timers.sort((a, b) => a.at - b.at || a.id - b.id);
         const next = timers[0];
         if (!next || next.at > end) {
-          // 돌릴 타이머가 없어도 창의 fetch 가 아직 답을 받지 못했으면(서버 처리 안의 실제 비동기 일 — 세션 확인의 암호 연산 같은 것은 부하가 크면 늦다)
-          // 실제 시간을 주며 기다린 뒤 다시 돈다. 장면이 일부러 붙잡아 둔 응답 때문에 끝없이 기다리지 않게 flush 한 번에 FETCH_WAIT_MS 까지만.
-          // (예전에는 setImmediate 마흔 바퀴 안에 답이 와야 했다 — 변이 시험 중 한 번, 빌드 직후 부하에서 활동 목록이 비어 보였다.)
-          const left = FETCH_WAIT_MS - (performance.now() - started);
-          if (pending.size && left > 0) {
+          // 돌릴 타이머가 없어도 장면이 붙잡지 않은 창의 fetch 가 아직 끝나지 않았으면(서버 처리 안의 실제 비동기 일 — 세션 확인의 암호 연산 같은 것은
+          // 부하가 크면 늦다) 끝나거나 붙잡힐 때까지 기다린 뒤 다시 돈다(Codex 재검토 R9 — 예전에는 flush 한 번에 0.5초까지만 기다려, 650 ms 걸린 요청은
+          // 끝나기 전에 단언으로 넘어갔고 붙잡은 요청은 매번 0.5초를 다 기다렸다).
+          if (awaitedCount() > 0) {
+            if (performance.now() - started > FETCH_WAIT_LIMIT_MS) {
+              const message = `flush: 장면이 붙잡지 않은 요청이 ${FETCH_WAIT_LIMIT_MS}ms 안에 끝나지 않음(${loc.pathname})`;
+              log.push(message);
+              FETCH_WAIT_TIMEOUTS.push(message);
+              break;
+            }
             let timer = null;
-            await Promise.race([Promise.allSettled([...pending]), new Promise((r) => { timer = setTimeout(r, left); })]);
+            await Promise.race([new Promise((r) => { wake = r; }), new Promise((r) => { timer = setTimeout(r, 250); })]);
             clearTimeout(timer);
+            wake = null;
             guard -= 1;
             continue;
           }

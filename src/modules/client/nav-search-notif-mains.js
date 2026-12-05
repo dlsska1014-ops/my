@@ -653,6 +653,8 @@ function accountbookStage4NavJsAsset() {
 //   C6 목록 읽기와 별 저장이 같은 순번(favSeq)을 쓰고, 저장이 진행 중일 때 온 목록은 버리며, 겹친 저장이 모두 끝나면 서버 목록으로 한 번 확정한다.
 //   C7 성공 본문도 분명한 거절(ok:false, 결과 모름 아님)도 확인하지 못하면 결과 모름 — 다시 읽는다. C8 읽는 중이거나 읽지 못했으면 검색 결과에도 알리고
 //   (읽지 못했으면 [다시 시도]) 별은 읽기를 확인할 때까지 막는다(aria-disabled).
+// - V22.9.160 Codex 재검토: R3 저장이 한 번이라도 겹쳤으면(favOverlap) 마지막 저장이 끝날 때 성공·거절 조합과 상관없이 서버 목록을 한 번 다시 읽어
+//   확정한다(예전에는 첫 저장 성공·둘째 저장 거절이면 다시 읽지 않아 화면 0건·서버 1건이었다). R4 검색 결과가 0건이어도 읽기 실패 안내와 [다시 시도]를 보인다.
 function accountbookSearchClientMain() {
   var overlay = document.getElementById("abV5Search");
   if (!overlay) return;
@@ -665,6 +667,7 @@ function accountbookSearchClientMain() {
   var favState = "idle";
   var favSeq = 0;
   var favPending = 0;
+  var favOverlap = false;
   var favNotice = "";
   var WAIT_NOTICE = "즐겨찾기를 확인한 뒤에 바꿀 수 있어요.";
   var returnFocus = null;
@@ -818,7 +821,7 @@ function accountbookSearchClientMain() {
   function render(data) {
     resultsBox.textContent = "";
     var list = (data && data.results) || [];
-    if (!list.length) { setMessage("검색 결과가 없어요."); showNotice(); return; }
+    if (!list.length) { setMessage("검색 결과가 없어요."); showProblem(); showNotice(); return; }
     if (data && data.has_more) resultsBox.appendChild(statusLine("더 많은 결과가 있어 처음 50건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요."));
     if (ambiguousLegacyIn(list)) resultsBox.appendChild(statusLine("예전에 즐겨찾기한 기록 중 같은 날·금액·메모 기록이 여럿인 것은 별을 켜지 않았어요. 즐겨찾기 목록에서 확인해 주세요."));
     list.forEach(function (r) { resultsBox.appendChild(buildRow(r, null)); });
@@ -930,6 +933,7 @@ function accountbookSearchClientMain() {
     }
     var on = !current;
     var seq = ++favSeq;
+    if (favPending > 0) favOverlap = true;
     favPending += 1;
     favNotice = "";
     showNotice();
@@ -946,7 +950,7 @@ function accountbookSearchClientMain() {
         btn.removeAttribute("aria-busy");
         favPending = Math.max(0, favPending - 1);
         if (favPending) return;
-        if (seq !== favSeq) { loadFavorites(true); return; }
+        if (favOverlap || seq !== favSeq) { favOverlap = false; loadFavorites(true); return; }
         applyFavorites(json.favorites);
         favState = "ok";
         refreshView();
@@ -958,13 +962,14 @@ function accountbookSearchClientMain() {
         // V22.9.160 (Codex 1차 C7): 서버가 분명히 거절한 답(ok:false, 결과 모름이 아님)만 실패로 본다. 성공 본문도 거절도 확인하지 못했으면(200 의 본문을 못 읽음 등) 결과 모름 — 다시 읽는다.
         if (!(json && json.ok === false && !json.uncertain && json.error !== "db_write_unknown")) {
           favNotice = (json && json.message) || (err && err.status ? "응답을 확인하지 못해 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요." : "연결이 끊겨 즐겨찾기가 바뀌었는지 알 수 없어요. 즐겨찾기를 다시 확인할게요.");
+          if (!favPending) favOverlap = false;
           loadFavorites();
           return;
         }
         setStar(btn, !on);
         favNotice = json.message || "즐겨찾기를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.";
         showNotice();
-        if (!favPending && seq !== favSeq) loadFavorites(true);
+        if (!favPending && (favOverlap || seq !== favSeq)) { favOverlap = false; loadFavorites(true); }
       });
   }
   function retitle() {

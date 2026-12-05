@@ -442,6 +442,19 @@ function favoriteScreenKeyV229131(s = {}) {
 function favoriteCutPrefixV229131(storedId = "", id = "") {
   return storedId.length === FAVORITE_ID_LEGACY_MAX_V229131 && id.length > FAVORITE_ID_LEGACY_MAX_V229131 && id.startsWith(storedId);
 }
+// V22.9.160 (Codex 재검토 R1): 옛 서버(V22.9.131 전)는 표식을 다듬은(trim) 뒤 64자에서 잘라 저장했다 — 64번째 글자가 공백이면 저장된 표식이 공백으로 끝난다.
+// 화면의 표식은 다듬은 메모로 만들어 공백으로 끝나지 않으므로, 공백으로 끝나는 64자 표식은 잘린 표식이다. 그 끝 공백을 지우면 63자가 되어 메모가 짧은
+// 다른 기록의 온전한 표식처럼 보였다(‘…|A ’ → ‘…|A’ — 메모 ‘A’ 기록의 번호를 붙였다). 그런 표식은 끝 공백을 그대로 둔다(앞 공백만 지운다).
+function favoriteStoredIdV229160(value = "") {
+  const id = String(value || "").trimStart();
+  return id.length === FAVORITE_ID_LEGACY_MAX_V229131 && id.trimEnd() !== id ? id : id.trim();
+}
+// V22.9.131~159 는 목록을 다시 쓸 때 그 끝 공백을 이미 지웠다(63자로 저장됨). 스냅숏으로 만든 화면의 표식(key)이 64자보다 길고, 그 앞 64자가 공백으로 끝나며
+// 끝 공백을 지운 것이 저장된 표식과 같으면 64자에서 잘린 뒤 끝 공백이 지워진 표식이다.
+function favoriteTrimmedCutV229160(storedId = "", key = "") {
+  const head = key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131);
+  return storedId.length < FAVORITE_ID_LEGACY_MAX_V229131 && key.length > FAVORITE_ID_LEGACY_MAX_V229131 && head !== storedId && head.trimEnd() === storedId;
+}
 // 다시 만들지 못한 옛 항목인가 — 지우거나 덮을 때만 쓴다. 표식이 정확히 64자여도 스냅숏으로 만든 화면의 표식이 그 표식과 같으면 온전한 표식이다
 // (메모가 꼭 그 길이인 기록 — 독립 검토 1: 이런 기록의 별이 더 긴 메모의 다른 기록을 켜고 끌 때 함께 지워졌다).
 function favoriteLegacyTwinV229131(stored = {}, id = "") {
@@ -455,7 +468,7 @@ function normalizeFavoriteSnapshot(x) {
   const o = safeObject(x);
   const recordId = String(o.record_id || "").trim();
   const record = FAVORITE_RECORD_ID_V229160.test(recordId) ? recordId : "";
-  const id = record || String(o.id || "").trim();
+  const id = record || favoriteStoredIdV229160(o.id);
   if (!id) return null;
   const snapshot = {
     id: id.slice(0, FAVORITE_ID_MAX_V229131),
@@ -470,7 +483,9 @@ function normalizeFavoriteSnapshot(x) {
     month: String(o.month || String(o.transaction_date || "").slice(0, 7)).slice(0, 7),
   };
   const screenKey = favoriteScreenKeyV229131(snapshot);
-  if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && favoriteCutPrefixV229131(snapshot.id, screenKey)) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
+  // 잘린 옛 표식은 온전한 스냅숏(메모 200자 미만)으로 화면의 표식을 다시 만들어 바꾼다 — 끝 공백을 지킨 64자(favoriteCutPrefixV229131)와 끝 공백이 이미 지워진
+  // 63자(favoriteTrimmedCutV229160, Codex 재검토 R1) 모두.
+  if (!record && snapshot.memo.length < FAVORITE_MEMO_LEGACY_MAX_V229131 && (favoriteCutPrefixV229131(snapshot.id, screenKey) || favoriteTrimmedCutV229160(snapshot.id, screenKey))) snapshot.id = screenKey.slice(0, FAVORITE_ID_MAX_V229131);
   return snapshot;
 }
 // 옛 항목(기록 번호 없음)과 견줄 기록 한 줄의 표식 — 화면(검색 결과 r: memo = 메모 || 원문)이 만들던 표식 그대로 기록에서 다시 만든다.
@@ -479,30 +494,40 @@ function favoriteLegacyRowKeyV229160(row = {}) {
 }
 // V22.9.160 (Codex 1차 C9): 기록을 한 번만 돌아 표식별 후보 수와 꼭 하나일 때의 번호를 모은다. 옛 항목마다 기록 전체를 다시 돌며 표식을 만들면
 // 항목 100 × 기록 5,000 = 50만 번이었다. cut 은 64자보다 긴 표식의 앞 64자다(64자에서 잘려 저장된 옛 표식의 후보).
+// V22.9.160 (Codex 재검토 R1): cutTrim 은 그 앞 64자가 공백으로 끝날 때 끝 공백을 지운 것이다(끝 공백이 지워진 옛 표식의 후보).
 function favoriteLegacyIndexV229160(rows = []) {
-  const exact = new Map(), cut = new Map();
+  const exact = new Map(), cut = new Map(), cutTrim = new Map();
   const bump = (map, key, id) => { const hit = map.get(key); if (hit) hit.count += 1; else map.set(key, { count: 1, id }); };
   for (const row of rows) {
     if (!row) continue;
     const key = favoriteLegacyRowKeyV229160(row);
     const id = String(row.id || "");
     bump(exact, key, id);
-    if (key.length > FAVORITE_ID_LEGACY_MAX_V229131) bump(cut, key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131), id);
+    if (key.length > FAVORITE_ID_LEGACY_MAX_V229131) {
+      const head = key.slice(0, FAVORITE_ID_LEGACY_MAX_V229131);
+      bump(cut, head, id);
+      if (head.trimEnd() !== head) bump(cutTrim, head.trimEnd(), id);
+    }
   }
-  return { exact, cut };
+  return { exact, cut, cutTrim };
 }
 // V22.9.160 (Codex 1차 C2): 정확히 64자인 표식은 온전한 표식일 수도, 64자에서 잘린 표식일 수도 있다. 항목의 스냅숏으로 화면의 표식을 다시 만들어
 // 그 표식과 같으면 온전한 표식이라 전체 일치만 본다 — 그 기록을 지운 뒤 메모 끝에 ‘ 추가’ 가 붙은 다른 기록 하나만 남아도 그 기록을 가리키지 않는다.
 // 다시 만들 수 없으면(잘렸을 수 있음 — maybeCut) 앞머리가 같은 기록까지 후보로 세되 기록 번호는 붙이지 않는다. 틀린 기록을 가리키는 것보다
 // ‘어느 기록인지 확인할 수 없어요’ 가 낫다. 지우거나 덮을 때 쓰는 favoriteLegacyTwinV229131 과 같은 기준이다.
+// V22.9.160 (Codex 재검토 R1): 기록 번호는 스냅숏으로 다시 만든 화면의 표식이 저장된 표식과 꼭 같을 때만 붙인다 — 다르면(잘렸을 수 있음·끝 공백이 지워짐·
+// 스냅숏으로 다시 만들 수 없음) 짧은 표식만으로 번호를 붙이지 않는다(의심스러우면 붙이지 않는다 — ‘어느 기록인지 확인할 수 없어요’). 끝 공백이 지워진 표식은
+// 그 표식과 꼭 같은 기록(메모가 더 짧은 다른 기록)을 후보로 세지 않고, 앞 64자의 끝 공백을 지운 것이 같은 기록만 센다.
 function favoriteLegacyLookupV229160(index, entry = {}) {
   const id = String(entry.id || "");
-  const maybeCut = id.length === FAVORITE_ID_LEGACY_MAX_V229131 && favoriteScreenKeyV229131(entry) !== id;
-  const exact = index.exact.get(id);
-  const cut = maybeCut ? index.cut.get(id) : null;
+  const key = favoriteScreenKeyV229131(entry);
+  const whole = key === id;
+  const trimmed = !whole && favoriteTrimmedCutV229160(id, key);
+  const exact = trimmed ? null : index.exact.get(id);
+  const cut = whole ? null : id.length === FAVORITE_ID_LEGACY_MAX_V229131 ? index.cut.get(id) : trimmed ? index.cutTrim.get(id) : null;
   const candidates = (exact ? exact.count : 0) + (cut ? cut.count : 0);
-  const recordId = !maybeCut && exact && exact.count === 1 && FAVORITE_RECORD_ID_V229160.test(exact.id) ? exact.id : "";
-  return { candidates, recordId, maybeCut };
+  const recordId = whole && exact && exact.count === 1 && FAVORITE_RECORD_ID_V229160.test(exact.id) ? exact.id : "";
+  return { candidates, recordId, maybeCut: !whole };
 }
 // 응답에 싣는 즐겨찾기: 저장한 그대로에 금액 가리기용 제목(privacy_title)을 붙이고, 옛 항목은 같은 가계부의 그날 기록과 맞춰 본다
 // (legacy: true, candidates = 맞는 기록 수 — 꼭 하나면 record_id 를 붙인다. 읽지 못하면 candidates 는 null). 저장하는 값은 바꾸지 않는다.
@@ -588,7 +613,8 @@ async function handleUserFavorites(request, env, url) {
     }
     return payload(current);
   }
-  const id = String(body.id || (body.tx && body.tx.id) || "").trim().slice(0, FAVORITE_ID_MAX_V229131);
+  // 끝 공백을 지킨 64자 옛 표식(favoriteStoredIdV229160)은 보낸 그대로 견준다 — 즐겨찾기 목록에서 별을 끄면 그 표식이 온다.
+  const id = favoriteStoredIdV229160(body.id || (body.tx && body.tx.id) || "").slice(0, FAVORITE_ID_MAX_V229131);
   if (!id) return jsonResponse({ ok: false, error: "id_required", reason: "id_required", message: "거래를 찾지 못했습니다." }, 400);
   const dateProblem = body.remove ? "" : invalidFavoriteDateReason(body.tx || body);
   if (dateProblem) return jsonResponse({ ok: false, error: dateProblem, reason: dateProblem, message: "즐겨찾기할 거래의 날짜가 올바르지 않습니다." }, 400);

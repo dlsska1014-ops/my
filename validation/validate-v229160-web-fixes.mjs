@@ -23,10 +23,14 @@
 //      C8 읽지 못한 뒤 검색 결과의 알림·별 막기, C9 옛 표식 맞춰 보기의 기록 읽기 횟수, C10 날짜 상세 위 검색의 Esc, C12 돌아갈 주소의 출처·시각,
 //      C13 정규화한 제목·수량 단위, C14 행 읽기 이름·분류 동그라미, C15 활동 목록·날짜 상세·열린 상세 시트의 대체 제목. 검사 T1~T6: 번호 없는 링크 장면,
 //      결과 모름 장면(서버에 없음·본문 못 읽음·응답 순서 바뀜), Esc 장면의 날짜 상세·방문 기록 따라가기, 원문만 있는 행 따로, K2d·D4 입력, 계산표 sha256 고정.
+//   Codex 재검토 고침(12-05): R1 64번째 글자가 공백인 옛 표식(저장 그대로·끝 공백이 지워진 63자·잘린 스냅숏·POST — 다른 기록 번호·강조 없음), R2 확인된 결제 표현만
+//      통째로 지우고 그 밖은 운영 메모(금액이 앞에 온 물건 이름 — 웹·카카오 1:1·단톡방 저장 행), R3 겹친 저장의 성공·거절 뒤 서버 목록 확정, R4 0건 검색 결과의
+//      즐겨찾기 읽기 실패 안내, R5 오래 열어 둔 시트는 그 자리에서 닫기, R6 전각·한글 자릿수 수량, R7 계산표 상태 칸 = 해지 입력. 검사 R8 처리기 없는 거부 자기 검사,
+//      R9 붙잡은 요청과 기다릴 요청 나누기(650 ms 요청), R10 위 장면들, R11(validate-v229138-quick-sheet D-4 범위).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BASE, app, ctx, fixture, intercept, failure, page, api, skill, withClock } from "./lib-audit-v22934.mjs";
-import { createWindow, bodyOf } from "./lib-fake-dom-v229160.mjs";
+import { createWindow, bodyOf, FETCH_WAIT_TIMEOUTS } from "./lib-fake-dom-v229160.mjs";
 import { cleanInputMemo, detectInputPayment, normalizeInputText } from "../src/modules/client/shared-input-nlu.js";
 import { moneyTokenSpans } from "../src/modules/client/shared-input-parsers.js";
 import { worksheetComputeV229106 } from "../src/modules/public/worksheet-calculations.js";
@@ -78,8 +82,9 @@ async function loadMains(fx) {
   return M;
 }
 // 클라이언트 fetch → 같은 Worker·같은 픽스처 DB. 요청을 적어 둔다. override 가 응답(또는 throw)을 주면 그것을 쓴다.
+// Codex 재검토 R9: 응답을 일부러 붙잡는 override 는 붙잡는 promise 를 hold(…) 로 감싼다 — 그동안만 flush 가 이 요청을 기다리지 않는다(나머지 요청은 끝날 때까지 기다린다).
 function clientFetchFor(fx, requests, override = null) {
-  return async (url, init = {}, { location }) => {
+  return async (url, init = {}, { location, hold }) => {
     const full = new URL(url, location.href).href;
     const method = String(init.method || "GET").toUpperCase();
     requests.push({ method, url: full.replace(BASE, ""), body: init.body ? String(init.body) : "" });
@@ -90,7 +95,7 @@ function clientFetchFor(fx, requests, override = null) {
       const text = await res.text();
       return { ok: res.ok, status: res.status, json: async () => JSON.parse(text), text: async () => text };
     };
-    if (override) { const o = await override({ url: new URL(full), method, init, real }); if (o) return o; }
+    if (override) { const o = await override({ url: new URL(full), method, init, real, hold: hold || ((p) => p) }); if (o) return o; }
     return real();
   };
 }
@@ -122,6 +127,46 @@ const legacyKey = "2026-07-04|expense|148000|주말 장보기";
 const legacyBody = { household: HH, id: legacyKey, tx: { id: legacyKey, type: "expense", amount: 148000, memo: "주말 장보기", category: "식비", payment_method: "국민카드", transaction_date: "2026-07-04", month: "2026-07" } };
 const cashTwin = () => tx({ id: "probe-cash-148", transaction_date: "2026-07-04", amount: 148000, memo: "주말 장보기", payment_method: "현금", raw_text: "주말 장보기 148000 현금", created_at: "2026-07-04T01:00:00.000Z" });
 const scene = (task) => withClock("2026-07-16", () => fixture(async (fx) => { await loadMains(fx); return task(fx); }));
+
+// ── 가짜 DOM 자기 검사(Codex 재검토 R8·R9) ───────────────────────────────────────────
+// R8: 창의 fetch 가 돌려준 promise 를 화면 스크립트가 처리하지 않으면 처리되지 않은 거부로 세져야 끝의 ‘거부 없음’ 검사가 뜻이 있다
+// (예전 가짜 DOM 은 추적용 처리기를 붙인 같은 promise 를 돌려줘 0건이었다). 일부러 낸 거부는 센 뒤 목록에서 뺀다.
+{
+  const settle = async () => { for (let k = 0; k < 3; k += 1) await new Promise((r) => setImmediate(r)); };
+  const failing = async () => { throw new TypeError("가짜 연결 끊김(자기 검사)"); };
+  const before = unhandled.length;
+  const bare = createWindow({ url: `${BASE}/app`, fetch: failing });
+  bare.run('void fetch("/fixture");');
+  await bare.flush(100);
+  await settle();
+  const seen = unhandled.slice(before);
+  unhandled.splice(before);
+  eq([seen.length, /가짜 연결 끊김/.test(seen[0] || "")], [1, true], "R8 자기 검사: 화면 스크립트가 처리하지 않은 실패 요청 한 건 = 처리되지 않은 거부 한 건");
+  const handled = createWindow({ url: `${BASE}/app`, fetch: failing });
+  handled.run('fetch("/fixture").catch(function () { window.__caught = true; });');
+  await handled.flush(100);
+  await settle();
+  const extra = unhandled.slice(before);
+  unhandled.splice(before);
+  eq([extra.length, handled.win.__caught], [0, true], "R8 자기 검사: 처리한 실패 요청은 세지 않음");
+}
+// R9: flush 는 붙잡지 않은 요청이 끝날 때까지(시간 상한이 아니라 끝났다는 신호로) 기다리고, 장면이 hold 로 붙잡은 요청은 기다리지 않는다.
+{
+  const slowFetch = () => new Promise((resolve) => setTimeout(() => resolve(fakeResponse(200, { ok: true })), 650));
+  const slow = createWindow({ url: `${BASE}/app`, fetch: slowFetch });
+  slow.run('fetch("/slow").then(function (r) { return r.json(); }).then(function () { window.__slowDone = true; });');
+  await slow.flush(100);
+  eq([slow.win.__slowDone, slow.pendingFetches?.()], [true, { awaited: 0, held: 0 }], "R9 자기 검사: 650 ms 걸리는 요청도 flush 가 끝날 때까지 기다림(단언 전에 끝남)");
+  let release = null;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const heldWin = createWindow({ url: `${BASE}/app`, fetch: async (_url, _init, { hold } = {}) => { await (hold ? hold(gate) : gate); return fakeResponse(200, { ok: true }); } });
+  heldWin.run('fetch("/held").then(function () { window.__heldDone = true; });');
+  await heldWin.flush(100);
+  eq([heldWin.win.__heldDone, heldWin.pendingFetches?.()], [undefined, { awaited: 0, held: 1 }], "R9 자기 검사: 장면이 붙잡은 요청은 기다리지 않고 돌아옴(끝나지 않은 채 held 1)");
+  release();
+  await heldWin.flush(100);
+  eq([heldWin.win.__heldDone, heldWin.pendingFetches?.()], [true, { awaited: 0, held: 0 }], "R9 자기 검사: 풀어 준 요청은 다음 flush 가 끝날 때까지 기다림");
+}
 
 // ── W1 즐겨찾기 = 기록 번호 ───────────────────────────────────────────────────────
 await scene(async (fx) => {
@@ -225,13 +270,72 @@ await scene(async (fx) => {
   eq([params.get("abid"), params.has("abfm")], [null, false], "C2 그 항목의 링크에 기록 번호·찾기 값 없음");
   ok(/예전 즐겨찾기라 어느 기록인지 확인할 수 없어요/.test(row?.note || ""), "C2 그 항목 아래 ‘어느 기록인지 확인할 수 없어요’");
 });
+// Codex 재검토 R1: 64번째 글자가 공백인 옛 표식. 옛 서버(V22.9.131 전)는 표식을 다듬은 뒤 64자에서 잘라, 메모가 ‘A 추가’ 인 기록의 표식이 ‘…|A ’(공백으로 끝남)로
+// 남았다. 끝 공백을 지우면 63자 ‘…|A’ 가 되어 메모가 ‘A’ 인 다른 기록의 온전한 표식처럼 보였다(그 기록 번호를 붙였다 — 목적지 화면은 그 번호를 믿는다).
+// 원본을 지우고 메모 ‘A’ 기록만 남겨도 그 기록을 가리키지 않는다: 저장된 그대로(64자·끝 공백), V22.9.131~159 가 목록을 다시 쓰며 끝 공백을 지운 63자,
+// 스냅숏 메모가 200자에서 잘린 두 꼴, 지금 POST 로 넣은 꼴, 스냅숏에 메모가 없어 화면의 표식을 다시 만들 수 없는 두 꼴. 원본이 남아 있으면 온전한 스냅숏은
+// 원본의 번호를, 나머지는 후보 수만 알린다(번호 없음).
+{
+  const memoA = ("공백 경계 메모 " + "가나다라마바사아자차카타파하".repeat(3)).slice(0, 37);
+  const key63 = `2026-07-04|expense|148000|${memoA}`;
+  const fullMemo = `${memoA} 추가`;
+  const longMemo = `${memoA} 추가 ` + "아주 긴 설명 ".repeat(40);
+  const favKey = `favorites:v5:${HH}:user-bin`;
+  const snapshot = (id, memo) => ({ id, type: "expense", amount: 148000, memo, category: "식비", payment_method: "현금", transaction_date: "2026-07-04", month: "2026-07" });
+  const memoARow = () => tx({ id: "probe-space-a", transaction_date: "2026-07-04", amount: 148000, memo: memoA, raw_text: `${memoA} 148000`, payment_method: "현금", created_at: "2026-07-04T03:00:00.000Z" });
+  const origRow = (memo) => tx({ id: "probe-space-orig", transaction_date: "2026-07-04", amount: 148000, memo, raw_text: memo, payment_method: "현금", created_at: "2026-07-04T02:00:00.000Z" });
+  const put = async (fx, id, memo, how) => {
+    if (how === "db") fx.db.accountbook_settings.push({ id: "fav-r1", key: favKey, value: JSON.stringify([snapshot(id, memo)]), created_at: "2026-07-01T00:00:00Z" });
+    else await api(fx, "/u/api/favorites", "POST", { household: HH, id, tx: snapshot(id, memo) });
+  };
+  ok(key63.length === 63 && `2026-07-04|expense|148000|${fullMemo}`.slice(0, 64) === `${key63} ` && `2026-07-04|expense|148000|${longMemo}`.slice(0, 64) === `${key63} `, "R1 (표식 꼴: 원본 표식의 앞 64자 = 63자 키 + 공백)");
+  // [이름, 저장된 표식, 스냅숏 메모, 넣는 길, 메모 ‘A’ 기록만 있을 때의 후보 수, 원본도 남았을 때의 [기록 번호, 후보 수]]
+  for (const [label, id, memo, how, alone, withOrig] of [
+    ["저장된 그대로(64자·끝 공백)", `${key63} `, fullMemo, "db", 0, ["probe-space-orig", 1]],
+    ["끝 공백이 지워진 63자", key63, fullMemo, "db", 0, ["probe-space-orig", 1]],
+    ["스냅숏 메모가 잘린 64자·끝 공백", `${key63} `, longMemo.slice(0, 200), "db", 0, [undefined, 1]],
+    ["스냅숏 메모가 잘린 63자", key63, longMemo.slice(0, 200), "db", 0, [undefined, 1]],
+    ["지금 POST 로 넣은 64자·끝 공백", `${key63} `, fullMemo, "post", 0, ["probe-space-orig", 1]],
+    // 스냅숏에 메모가 없으면 화면의 표식을 다시 만들 수 없다. 끝 공백을 지킨 64자는 잘린 표식으로만 견준다(메모 ‘A’ 기록은 후보가 아니다 — 지킨 끝 공백이
+    // 그 차이를 안다). 끝 공백이 이미 지워진 63자는 메모 ‘A’ 기록의 표식과 글자가 같아 후보에서 뺄 수 없지만 번호는 붙이지 않는다.
+    ["스냅숏에 메모가 없는 64자·끝 공백", `${key63} `, "", "db", 0, [undefined, 1]],
+    ["스냅숏에 메모가 없는 63자", key63, "", "db", 1, [undefined, 1]],
+  ]) {
+    const rebuilt = withOrig[0] !== undefined;
+    await scene(async (fx) => {
+      fx.db.transactions.push(memoARow());
+      await put(fx, id, memo, how);
+      const got = (await api(fx, `/u/api/favorites?household=${HH}`)).data?.favorites?.[0] || {};
+      eq([got.legacy, got.record_id, got.candidates, got.cut === true], [true, undefined, alone, !rebuilt], `R1 ${label}: 메모 ‘A’ 기록의 번호를 붙이지 않음(후보 ${alone}${rebuilt ? "" : "·어느 기록인지 확인할 수 없음"})`);
+      const { w } = await openPage(fx, HOME, { mains: searchMains() });
+      await openSearch(w);
+      const row = resultRows(w)[0];
+      const params = new URL(row?.href || "/", BASE).searchParams;
+      eq([!!row, params.get("abid"), params.has("abfm")], [true, null, false], `R1 ${label}: 즐겨찾기 목록 링크에 기록 번호·찾기 값 없음`);
+      const shown = await landing(fx, (row?.href || HOME).replace(/#.*$/, ""));
+      eq([shown.focused, !!shown.w.doc.getElementById("tx-probe-space-a")], ["", true], `R1 ${label}: 그 링크로 와도 메모 ‘A’ 기록 행을 강조하지 않음(행은 화면에 있다)`);
+      if (how === "db" && !rebuilt && id.endsWith(" ")) {
+        // 끝 공백을 지킨 표식도 즐겨찾기 목록에서 별을 끄면 지워진다(보낸 표식 = 저장된 표식).
+        row?.star.click();
+        await w.flush(800);
+        eq((await api(fx, `/u/api/favorites?household=${HH}`)).data?.count, 0, `R1 ${label}: 즐겨찾기 목록에서 별을 끄면 그 항목이 지워짐`);
+      }
+    });
+    await scene(async (fx) => {
+      fx.db.transactions.push(memoARow(), origRow(memo.length >= 200 ? longMemo : fullMemo));
+      await put(fx, id, memo, how);
+      const got = (await api(fx, `/u/api/favorites?household=${HH}`)).data?.favorites?.[0] || {};
+      eq([got.record_id, got.candidates], withOrig, `R1 ${label}(원본이 남음): ${rebuilt ? "스냅숏으로 다시 만든 온전한 표식 = 원본의 기록 번호" : "기록 번호 없음(어느 기록인지 확인할 수 없음)"}`);
+    });
+  }
+}
 // Codex 1차 C9: 옛 표식 맞춰 보기는 기록을 한 번만 돈다 — 옛 항목 100개 × 기록 5,000건에서 기록의 날짜를 읽는 횟수를 센다(항목마다 기록 전체를 다시 돌면 50만 번).
 // 이 함수는 다른 모듈이 부르지 않아 모듈 내보내기 목록(빌드가 만든다)에 없다 — 모듈 글에서 그 함수와 돕는 함수를 잘라 따로 만든다(예전 검사들과 같은 방법).
 {
   const userApiText = readFileSync(new URL("../src/modules/api/user-api.js", import.meta.url), "utf8");
   const topFunction = (name) => { const at = userApiText.indexOf(`\nfunction ${name}(`); if (at < 0) return ""; const end = userApiText.indexOf("\n}\n", at); return end < 0 ? "" : userApiText.slice(at + 1, end + 2); };
   const topConst = (name) => (userApiText.match(new RegExp(`^const ${name} = [^\\n]*;$`, "m")) || [""])[0];
-  const parts = [topConst("FAVORITE_ID_LEGACY_MAX_V229131"), topConst("FAVORITE_RECORD_ID_V229160"), ...["favoriteScreenKeyV229131", "favoriteLegacyRowKeyV229160", "favoriteLegacyIndexV229160", "favoriteLegacyLookupV229160", "favoriteDescribeRowsV229160"].map(topFunction)];
+  const parts = [topConst("FAVORITE_ID_LEGACY_MAX_V229131"), topConst("FAVORITE_RECORD_ID_V229160"), ...["favoriteScreenKeyV229131", "favoriteTrimmedCutV229160", "favoriteLegacyRowKeyV229160", "favoriteLegacyIndexV229160", "favoriteLegacyLookupV229160", "favoriteDescribeRowsV229160"].map(topFunction)];
   const describe = parts.every(Boolean) ? new Function("transactionTitlePrivacyV229160", `${parts.join("\n")}\nreturn favoriteDescribeRowsV229160;`)(transactionTitlePrivacyV229160) : null;
   if (ok(typeof describe === "function", "C9 맞춰 보기 함수(favoriteDescribeRowsV229160)와 돕는 함수를 모듈 글에서 찾음")) {
     const dateOf = (i) => `2026-07-${String(1 + (i % 28)).padStart(2, "0")}`;
@@ -395,11 +499,11 @@ const favCount = async (fx) => (await api(fx, `/u/api/favorites?household=${HH}`
 await scene(async (fx) => {
   let release = null, held = 0;
   const gate = new Promise((resolve) => { release = resolve; });
-  const override = async ({ url, method, real }) => {
+  const override = async ({ url, method, real, hold }) => {
     if (method !== "GET" || !url.pathname.startsWith("/u/api/favorites") || held) return null;
     held += 1;
     const res = await real();
-    await gate;
+    await hold(gate);
     return res;
   };
   const { w, requests } = await openPage(fx, HOME, { mains: searchMains(), override });
@@ -436,6 +540,21 @@ await scene(async (fx) => {
   eq([!!w.doc.querySelector("#abV5SearchResults .abV5SearchFavProblem"), resultRows(w)[0]?.star.hasAttribute("aria-disabled"), resultRows(w)[0]?.fav], [false, false, true], "C8 다시 시도 → 알림이 사라지고 별이 눌림(저장된 기록의 별은 켜짐)");
   ok(w.doc.activeElement === w.doc.getElementById("abV5SearchInput"), "C8 다시 시도 뒤 초점은 검색 칸");
 });
+// Codex 재검토 R4: 즐겨찾기를 읽지 못한 뒤 검색어를 결과 0건인 것으로 바꿔도 읽기 실패 안내와 [다시 시도]가 남는다(예전에는 ‘검색 결과가 없어요.’ 만 남았다).
+await scene(async (fx) => {
+  const stop = intercept((r) => (favRead(r) ? failure(503) : null));
+  const { w } = await openPage(fx, HOME, { mains: searchMains() });
+  await openSearch(w, "주말 장보기");
+  ok(!!w.doc.querySelector("#abV5SearchResults .abV5SearchFavProblem button.abV5SearchRetry"), "R4 (결과가 있는 검색어 = 읽기 실패 안내·다시 시도)");
+  w.input(w.doc.getElementById("abV5SearchInput"), "결과없는검색어"); await w.flush(1200);
+  const problem = w.doc.querySelector("#abV5SearchResults .abV5SearchFavProblem");
+  eq([/검색 결과가 없어요/.test(resultsText(w)), /즐겨찾기를 불러오지 못해 별 표시가 맞지 않을 수 있어요/.test(strip(problem?.textContent)), !!problem?.querySelector("[role=status]"), !!problem?.querySelector("button.abV5SearchRetry")], [true, true, true, true], "R4 검색 결과가 0건이어도 즐겨찾기 읽기 실패 안내(role=status)와 [다시 시도]");
+  stop();
+  problem?.querySelector("button.abV5SearchRetry")?.click();
+  await w.flush(1200);
+  eq([!!w.doc.querySelector("#abV5SearchResults .abV5SearchFavProblem"), /검색 결과가 없어요/.test(resultsText(w))], [false, true], "R4 다시 시도로 읽으면 안내가 사라지고 0건 안내는 그대로");
+  ok(w.doc.activeElement === w.doc.getElementById("abV5SearchInput"), "R4 다시 시도 뒤 초점은 검색 칸");
+});
 // Codex 1차 T2: 결과 모름인데 서버에 저장되지 않았다(쓰기 응답 5xx·쓰이지 않음) — 다시 읽어 별을 끄고 목록도 비운다.
 await scene(async (fx) => {
   const stopWrite = intercept((r) => (favWrite(r) ? failure(503) : null));
@@ -471,12 +590,12 @@ await scene(async (fx) => {
   fx.db.transactions.push(...bookRows());
   let release = null, n = 0;
   const gate = new Promise((resolve) => { release = resolve; });
-  const override = async ({ url, method, real }) => {
+  const override = async ({ url, method, real, hold }) => {
     if (method !== "POST" || !url.pathname.startsWith("/u/api/favorites")) return null;
     n += 1;
     if (n !== 1) return null;
     const res = await real();
-    await gate;
+    await hold(gate);
     return res;
   };
   const { w, requests } = await openPage(fx, HOME, { mains: searchMains(), override });
@@ -493,6 +612,33 @@ await scene(async (fx) => {
   eq(requests.slice(lastPost + 1).filter((r) => r.method === "GET" && r.url.startsWith("/u/api/favorites")).length, 1, "C6 겹친 저장이 끝난 뒤 서버 목록으로 한 번 확정");
   w.input(w.doc.getElementById("abV5SearchInput"), ""); await w.flush(1200);
   eq(resultRows(w).length, 2, "T2 즐겨찾기 목록 2건");
+});
+// Codex 재검토 R3: 서로 다른 별을 연달아 눌러 저장이 겹치고, 응답은 보낸 차례대로 오는데 첫 저장은 성공·둘째 저장은 서버가 분명히 거절 — 첫 성공의 목록은
+// 진행 중인 저장 때문에 버리고, 마지막(거절) 뒤에 서버 목록을 다시 읽지 않아 화면 0건·서버 1건이었다. 겹친 적이 있으면 마지막 저장이 끝날 때 한 번 다시 읽어 확정한다.
+await scene(async (fx) => {
+  fx.db.transactions.push(...bookRows());
+  let firstDone = null, n = 0;
+  const first = new Promise((resolve) => { firstDone = resolve; });
+  const rejected = { ok: false, error: "save_failed", reason: "favorite_save_failed", message: "즐겨찾기를 바꾸지 못했습니다. 기존 즐겨찾기는 그대로입니다. 잠시 후 다시 시도해 주세요." };
+  const override = async ({ url, method, real }) => {
+    if (method !== "POST" || !url.pathname.startsWith("/u/api/favorites")) return null;
+    n += 1;
+    if (n === 1) { const res = await real(); firstDone(); return res; }
+    if (n === 2) { await first; await new Promise((resolve) => setImmediate(resolve)); return fakeResponse(503, rejected); }
+    return null;
+  };
+  const { w, requests } = await openPage(fx, HOME, { mains: searchMains(), override });
+  await openSearch(w, "도서 구입");
+  const [a, b] = resultRows(w);
+  a?.star.click();
+  b?.star.click();
+  await w.flush(1500);
+  const lastPost = requests.indexOf(posts(requests).at(-1));
+  eq([posts(requests).length, requests.slice(lastPost + 1).filter((r) => r.method === "GET" && r.url.startsWith("/u/api/favorites")).length], [2, 1], "R3 겹친 저장의 성공·거절: 마지막 저장(거절)이 끝난 뒤 서버 목록을 한 번 다시 읽음");
+  eq([await favCount(fx), a?.star.classList.contains("isFav"), b?.star.classList.contains("isFav")], [1, true, false], "R3 서버 1건 = 성공한 별만 켜짐(거절한 별은 꺼짐)");
+  eq(strip(w.doc.querySelector("#abV5SearchResults .abV5SearchFavStatus")?.textContent), rejected.message, "R3 거절 안내(role=status — 서버 문구)는 남음");
+  w.input(w.doc.getElementById("abV5SearchInput"), ""); await w.flush(1200);
+  eq([resultRows(w).length, resultRows(w)[0]?.fav], [1, true], "R3 즐겨찾기 목록 = 서버(1건)");
 });
 
 // ── W7 검색 결과 역할 ─────────────────────────────────────────────────────────────
@@ -601,6 +747,33 @@ await scene(async (fx) => {
   h.w.key("Escape"); await h.w.flush(100);
   eq([sheetOpen(h.w), h.w.doc.activeElement === t, h.w.navigations.length], [false, true, 0], "W4 홈에서 닫으면 연 단추로 초점");
 });
+// Codex 재검토 R5: 입력 칸 없는 화면(예산)에서 연 시트를 오래 열어 두었다 닫는다 — 처음 적은 시각에서 10분이 지났으면 연 화면으로 넘어가지 않고 그 자리(홈)에서 닫는다
+// (예전에는 읽을 때만 시각을 보고 그 시각을 버려, 600,001 ms 뒤에 닫아도 연 화면으로 넘어갔다). 10분 안이면 예전처럼 연 화면으로 돌아간다.
+for (const [label, wait, expected] of [["9분 59초", 599000, "back"], ["10분 넘김(600,001 ms)", 600001, null]]) {
+  await scene(async (fx) => {
+    const from = `/budgets?month=2026-07&household_id=${HH}`;
+    const session = new Map();
+    const mains = [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY];
+    const a = await openPage(fx, from, { mains, session });
+    const trigger = quickTriggers(a.w).at(-1);
+    if (!ok(!!trigger, `R5 ${label}: (예산 화면의 ‘입력’ 단추)`)) return;
+    trigger.focus();
+    trigger.click();
+    await a.w.flush(100);
+    const nav = new URL(a.w.navigations.at(-1) || "/", BASE);
+    const b = await openPage(fx, `${nav.pathname}${nav.search}${nav.hash}`, { mains, session, before: (w) => { w.win.history.length = 2; } });
+    ok(sheetOpen(b.w) && b.w.url.replace(BASE, "") === HOME, `R5 ${label}: (홈에서 시트가 열리고 주소를 지움)`);
+    const overlay = b.w.doc.querySelector(".abQuickInputOverlay");
+    ok(!!overlay && overlay.contains(b.w.doc.activeElement), `R5 ${label}: (열린 시트 안에 초점)`);
+    await b.w.flush(wait);
+    b.w.key("Escape");
+    await b.w.flush(100);
+    eq([sheetOpen(b.w), b.w.navigations.at(-1) ?? null, b.w.url.replace(BASE, "")], [false, expected, HOME], `R5 ${label}: ${expected ? "연 화면으로 돌아감(방문 기록 한 칸 뒤로)" : "넘어가지 않고 그 자리(홈)에서 닫음"}`);
+    eq(session.has("abQuickReturn"), !!expected, `R5 ${label}: 돌아갈 화면의 초점 기록(abQuickReturn)은 ${expected ? "남김" : "남기지 않음"}`);
+    // 그 자리에서 닫을 때는 시트를 연 때의 초점 자리(다른 화면에서 넘어와 열렸으면 본문)로 돌려준다 — 숨긴 시트 안의 입력 칸에 초점이 남지 않는다.
+    if (!expected) eq([overlay.contains(b.w.doc.activeElement), b.w.doc.activeElement === b.w.doc.body], [false, true], `R5 ${label}: 닫은 뒤 초점이 숨긴 시트 안에 남지 않음(시트를 연 때의 자리 = 본문)`);
+  });
+}
 await scene(async (fx) => {
   // 겹친 창: 빠른 입력 위 검색 → Esc 한 번 = 검색만, 한 번 더 = 시트.
   const { w } = await openPage(fx, HOME, { mobile: false, mains: [M.OVERLAYS, M.SEARCH, M.QUICK, M.DAY] });
@@ -727,7 +900,11 @@ await scene(async (fx) => {
     // 금액 읽기가 금액으로 읽는 단위 앞 맨숫자(띄어 쓴 단위·㎖ 같은 단위 글자 — 금액과 다른 수)도 단위로 보고 그대로 둔다.
     ["생수 2000㎖", 1500, ""], ["우유 1,000 ml", 2500, ""], ["회의실 1203 호", 5000, ""],
     // 수량과 금액이 함께 있으면 금액 낱말로 가린다.
-    ["사과 3개 3000", 3000, "식비"], ["택시 2km 4800", 4800, "교통"], ["커피 2잔 9000원", 9000, "카페/간식"]];
+    ["사과 3개 3000", 3000, "식비"], ["택시 2km 4800", 4800, "교통"], ["커피 2잔 9000원", 9000, "카페/간식"],
+    // Codex 재검토 R6: 전각 단위·한글 자릿수가 붙은 수량도 두 판정 모두 정규화(NFKC)한 뒤 수량+단위로 본다(금액 읽기는 넓히지 않는다).
+    ["우유 500ｍｌ", 500, ""], ["음료 ５００％", 500, ""], ["유산균 1만 개", 10000, ""], ["유산균 1만 개", 500, ""], ["인원 1천 명", 1000, ""], ["사과 오천 개", 5000, ""], ["생수 ２０００㎖", 1500, ""],
+    // 금액은 그대로 가린다(전각 숫자 금액·‘만원’·단위가 뒤에 없는 한글 자릿수·수량과 금액이 함께).
+    ["버스 ７３００", 7300, "교통"], ["회식 1만원", 10000, "식비"], ["택시 1만", 10000, "교통"], ["우유 500ｍｌ 2500", 2500, "식비"], ["간식 2천원 3개", 2000, "카페/간식"]];
   for (const [title, amount, expected] of cases) eq(transactionTitlePrivacyV229160(title, { amount, category: expected || "교통" }) ? (expected || "교통") : "", expected, `W6 판정: ‘${title}’(금액 ${amount})`);
   eq(transactionTitlePrivacyV229160("택시 9000", { amount: 9000, category: "", type: "income" }), "수입", "W6 판정: 분류가 없으면 ‘수입’·‘지출’");
   const msg = renderHomeV2MsgV229150({ kind: "kakao", count: 1, at: "2026-07-16T02:00:00Z", row: { transaction_date: "2026-07-16", type: "expense", amount: 7300, memo: "버스 7300", category: "교통" } }, { todayStr: "2026-07-16" });
@@ -843,52 +1020,79 @@ await scene(async (fx) => {
 
 // ── K2d 결제수단 낱말 메모 정리 ───────────────────────────────────────────────────────
 {
+  // Codex 재검토 R2: 통째로 지우는 것은 결제 표현으로 확인된 낱말뿐이다 — 첫 금액 뒤의 이름 없는 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’,
+  // 카드·은행 이름(메모 정리가 이미 아는 이름 — 국민·신한·씨티·기업 …)이 붙은 카드·계좌, 그 뒤의 결제 말(결제·송금·이체·승인). 자리는 예전처럼 문장 끝이나
+  // 로·으로·에서·결제 말 바로 앞뿐이다. 그 밖의 메모는 운영(88157236)이 남기던 그대로다(아래 PROD_SAME — 값은 운영 모듈로 따로 돌려 맞춘 것,
+  // 기록 폴더 fix2/probe-r2-out.txt). 결제수단 감지·금액·날짜 읽기는 바꾸지 않는다.
   const K2D = [
     ["피자 17000 계좌", "피자", 17000, "계좌이체"],
-    ["스벅 5300 스벅카드", "스벅", 5300, "카드"],
     ["버스 1500 교통카드", "버스", 1500, "카드"],
     ["월세 500000 국민계좌로 이체", "월세", 500000, "계좌이체"],
-    ["점심 12000 신세계카드로 결제", "점심", 12000, "카드"],
+    ["피자 17000 계좌 송금", "피자", 17000, "계좌이체"],
+    ["피자 17000 계좌 이체", "피자", 17000, "계좌이체"],
+    ["피자 17000 계좌송금", "피자", 17000, "계좌이체"],
+    ["월세 500000 계좌 이체", "월세", 500000, "계좌이체"],
+    ["커피 4500 카드 승인", "커피", 4500, "카드"],
   ];
-  // Codex 1차 C4·T5: 통째로 지우는 결제 낱말은 원문에서 첫 금액 뒤에 오는 것뿐 — 금액 앞의 이름 붙은 카드(물건·카드 이름)는 그대로 둔다
-  // (고치기 전 9d89be34 는 ‘컴퓨터 그래픽카드 50000원’ → ‘컴퓨터’, 운영은 ‘컴퓨터 그래픽’). 이름 없는 ‘카드’·금액 뒤 ‘교통카드’ 는 예전대로 지운다.
-  const KEEP = [
-    ["교통카드 5000", "교통카드"],
-    ["그래픽카드 50만원 쿠팡", "그래픽카드 쿠팡"],
-    ["계좌 개설 수수료 5000", "계좌 개설 수수료"],
-    ["우유 2500 KB 국민카드", "우유"],
-    ["커피 4500 카드", "커피"],
-    ["컴퓨터 그래픽카드 50000원", "컴퓨터 그래픽카드"],
-    ["생일 선물카드 50000원", "생일 선물카드"],
-    ["5000 교통카드", "교통"],
-    ["카드로 커피 4500", "커피"],
-  ];
-  // Codex 1차 C5·T5: 띄어 쓴 결제 말(‘계좌 송금’·‘계좌 이체’)도 금액 뒤면 지운다. 결제수단 감지는 바꾸지 않았다(둘 다 계좌이체).
-  // 카카오는 이체·송금 말을 따로 다루는 길(V22.9.159 이체 막기)이 있어 웹 빠른 입력 꼴로만 본다.
-  const WEB_ONLY = [
-    ["피자 17000 계좌 송금", "피자", "계좌이체"],
-    ["피자 17000 계좌 이체", "피자", "계좌이체"],
-    ["계좌 개설 수수료 5000", "계좌 개설 수수료", "계좌이체"],
+  // 운영 메모 그대로인 꼴: 확인된 결제 표현이 아닌 ‘○○카드’(이 판의 앞선 고침 예 ‘스벅 5300 스벅카드’·‘점심 12000 신세계카드로 결제’ 포함), 금액이 앞에 온
+  // 물건 이름(Codex 재검토 P1 — 고치기 전 95de9b08 은 ‘컴퓨터’·‘생일’), 금액 앞 낱말, 결제 말이 아닌 뒤 낱말.
+  const PROD_SAME = [
+    ["스벅 5300 스벅카드", "스벅 스벅", 5300, "카드"],
+    ["점심 12000 신세계카드로 결제", "점심 신세계", 12000, "카드"],
+    ["50000원 컴퓨터 그래픽카드", "컴퓨터 그래픽", 50000, "카드"],
+    ["50000원 생일 선물카드", "생일 선물", 50000, "카드"],
+    ["컴퓨터 그래픽카드 50000원", "컴퓨터 그래픽", 50000, "카드"],
+    ["생일 선물카드 50000원", "생일 선물", 50000, "카드"],
+    ["택시 8000 법인카드 승인", "택시 법인 승인", 8000, "카드"],
+    ["선물 30000 기프트카드", "선물 기프트", 30000, "카드"],
+    ["교통카드 5000", "교통", 5000, "카드"],
+    ["그래픽카드 50만원 쿠팡", "그래픽 쿠팡", 500000, "카드"],
+    ["내일배움카드 50000", "내일배움", 50000, "카드"],
+    ["계좌 개설 수수료 5000", "계좌 개설 수수료", 5000, "계좌이체"],
+    ["수수료 5000 계좌 개설", "수수료 계좌 개설", 5000, "계좌이체"],
+    ["우유 2500 KB 국민카드", "우유", 2500, "국민카드"],
+    ["커피 4500 카드", "커피", 4500, "카드"],
+    ["5000 교통카드", "교통", 5000, "카드"],
+    ["카드로 커피 4500", "커피", 4500, "카드"],
+    ["관리비 50000 생활비계좌", "관리비 생활비계좌", 50000, "계좌이체"],
   ];
   // 웹 빠른 입력이 부르는 꼴 그대로(legacy-ui-runtime.js cleanMemo: 첫 금액 낱말 · 결제수단 · 구분 · 분류).
   const webMemo = (text) => {
     const payment = detectInputPayment(text);
     return cleanInputMemo(text, (moneyTokenSpans(normalizeInputText(text))[0] || {}).raw || "", "expense", payment, "");
   };
-  for (const [text, memo, , payment] of K2D) eq([webMemo(text), detectInputPayment(text)], [memo, payment], `K2d 웹 빠른 입력: ‘${text}’ → 메모 ‘${memo}’`);
-  for (const [text, memo] of KEEP) eq(webMemo(text), memo, `K2d 그대로인 꼴: ‘${text}’ → 메모 ‘${memo}’`);
-  for (const [text, memo, payment] of WEB_ONLY) eq([webMemo(text), detectInputPayment(text)], [memo, payment], `C5 웹 빠른 입력: ‘${text}’ → 메모 ‘${memo}’·결제수단 ${payment}`);
+  for (const [text, memo, , payment] of K2D) eq([webMemo(text), detectInputPayment(text)], [memo, payment], `K2d·R2 웹 빠른 입력(확인된 결제 표현): ‘${text}’ → 메모 ‘${memo}’·결제수단 ${payment}`);
+  for (const [text, memo, , payment] of PROD_SAME) eq([webMemo(text), detectInputPayment(text)], [memo, payment], `R2 운영 메모 그대로: ‘${text}’ → 메모 ‘${memo}’·결제수단 ${payment}`);
+  // 카카오 저장(1:1·단톡방): 같은 함수가 메모를 다듬는다 — 저장한 행의 메모·금액·결제수단·날짜.
+  const clearGuards = () => { for (const name of ["__AB_SKILL_RATE_BUCKETS", "__AB_TRAFFIC_BUCKETS", "__AB_KAKAO_REPEAT_GUARD", "__AB_KAKAO_INFLIGHT"]) globalThis[name]?.clear?.(); };
+  const ROOM = "v229160-r2-room";
+  // 같은 날·같은 금액·같은 메모의 다음 저장은 중복으로 막히므로(‘중복 저장 안 함’) 저장한 행은 본 뒤 지운다.
+  const kakaoSave = async (fx, text, room = "") => {
+    clearGuards();
+    const before = new Set(fx.db.transactions.map((r) => r.id));
+    const reply = await skill(fx, room ? `@말해가계부 ${text}` : text, room ? { groupKey: room } : {});
+    const added = fx.db.transactions.filter((r) => !before.has(r.id));
+    fx.db.transactions = fx.db.transactions.filter((r) => before.has(r.id));
+    return { reply: String(reply), added: added.length === 1 ? added[0] : { count: added.length } };
+  };
+  const AMOUNT_FIRST = PROD_SAME.filter(([text]) => /^\d/.test(text) && /카드$/.test(text) && !/교통카드$/.test(text));
+  const C5 = K2D.filter(([text]) => /계좌 (?:송금|이체)$/.test(text) && text.startsWith("피자"));
   await scene(async (fx) => {
     fx.db.accountbook_settings.push({ id: "sel-v229160-k2d", key: "kakao_selected_household_v2251:user-bin", value: HH, created_at: "2026-07-01T00:00:00Z" });
     const mobile = (await served(fx, "/assets/mobile-home-v229160.js")).text;
     ok(mobile.includes(cleanInputMemo.toString()), "K2d 웹 빠른 입력 자산(mobile-home-v229160.js)에 실린 메모 정리 = 이 함수 그대로");
-    // 카카오 저장: K2d 꼴 + 금액 앞 이름 붙은 카드(C4).
-    for (const [text, memo, amount, payment] of [...K2D, ["컴퓨터 그래픽카드 50000원", "컴퓨터 그래픽카드", 50000, "카드"], ["생일 선물카드 50000원", "생일 선물카드", 50000, "카드"]]) {
-      const before = fx.db.transactions.length;
-      const reply = await skill(fx, text);
-      const added = fx.db.transactions.slice(before).at(-1) || {};
-      eq([added.memo, Number(added.amount), added.payment_method, added.transaction_date], [memo, amount, payment, "2026-07-16"], `K2d 카카오 저장: ‘${text}’ → 메모 ‘${memo}’·금액·결제수단·날짜 그대로`);
-      ok(String(reply).includes(amount.toLocaleString("ko-KR")), `K2d 카카오 답에 금액(${text})`);
+    eq([AMOUNT_FIRST.length, C5.length], [2, 2], "R10 (금액이 앞에 온 물건 이름 둘·C5 띄어 쓴 결제 말 둘)");
+    for (const [text, memo, amount, payment] of [...K2D, ...AMOUNT_FIRST, PROD_SAME[0], PROD_SAME[1]]) {
+      const { reply, added } = await kakaoSave(fx, text);
+      eq([added.memo, Number(added.amount), added.payment_method, added.transaction_date, added.household_id], [memo, amount, payment, "2026-07-16", HH], `K2d·R2 카카오 1:1 저장: ‘${text}’ → 메모 ‘${memo}’·금액·결제수단·날짜 그대로`);
+      ok(reply.includes(amount.toLocaleString("ko-KR")), `K2d 카카오 1:1 답에 금액(${text})`);
+    }
+    clearGuards();
+    ok(/연결 완료/.test(await skill(fx, "@말해가계부 방 연결 HOME2265", { groupKey: ROOM })), "R10 (시험 단톡방을 이 가계부에 연결)");
+    for (const [text, memo, amount, payment] of [...C5, ...AMOUNT_FIRST]) {
+      const { reply, added } = await kakaoSave(fx, text, ROOM);
+      eq([added.memo, Number(added.amount), added.payment_method, added.transaction_date, added.household_id], [memo, amount, payment, "2026-07-16", HH], `R10 카카오 단톡방 저장: ‘${text}’ → 메모 ‘${memo}’·금액·결제수단·날짜 그대로`);
+      ok(reply.includes(amount.toLocaleString("ko-KR")), `R10 카카오 단톡방 답에 금액(${text})`);
     }
   });
 }
@@ -913,6 +1117,12 @@ await scene(async (fx) => {
     const first = same.tables[0].rows[0];
     eq([same.before, same.after, same.reduction, first[2], first[3], first[4], same.tables[1].rows.map((r) => r[1])], [19800, 9900, 9900, 19800, 9900, "갱신 해지 확인", [19800, 9900, 9900]], `C1 결제일 당일 해지(${day} 결제·${day} 해지 확인) = 그날 청구는 남기고 다음 청구만 뺌`);
   }
+  // Codex 재검토 R7: 상태 칸은 입력한 해지 확인 여부로 정한다 — 청구일 비교는 전후 금액에만 쓴다(같은 해지 입력이면 날짜와 상관없이 같은 상태).
+  for (const [day, amounts] of [["2026-03-01", [9900, 9900]], ["2026-02-01", [19800, 9900]]]) {
+    const same = run(day, [row({ next: day, cancel: "confirmed", confirmed: day, until: day })]);
+    eq([same.tables[0].rows[0][4], same.before, same.after], ["갱신 해지 확인", ...amounts], `R7 기준일·결제일·해지 확인일·이용 종료일이 모두 ${day} = 상태 ‘갱신 해지 확인’(전후 금액은 청구일로)`);
+  }
+  eq([run("2026-03-01", [row({ next: "2026-03-01" })]).tables[0].rows[0][4], run("2026-03-01", [row({ next: "2026-03-01", cancel: "requested" })]).tables[0].rows[0][4]], ["다음 결제 확인", "요청만 함: 청구 유지"], "R7 유지 = ‘다음 결제 확인’·해지 요청 = ‘요청만 함: 청구 유지’(그대로)");
   // 이 정책은 계산표 안내 글(계산 설명 둘째 문단)에 이미 적힌 것이다 — 글과 계산이 함께 간다.
   const sameDayNote = (run("2026-02-01", [row({ next: "2026-02-01", cancel: "confirmed", confirmed: "2026-02-01", until: "2026-02-28" })]).notes || [])[1] || "";
   ok(sameDayNote.includes("결제일 당일 해지는 이미 청구됐을 수 있어 자동 제외하지 않습니다."), "C1 안내 글 = 계산 정책(계산 설명의 ‘결제일 당일 해지는 이미 청구됐을 수 있어 자동 제외하지 않습니다.’)");
@@ -968,17 +1178,17 @@ const OLD_WORKSHEETS = {
   "card-spending-threshold": "80db3994e4e14b3e28ada5566dcddf8feb343271b469c56ace730fd685b90163",
 };
 // Codex 1차 T6: 새 계산표 주소 아홉의 바이트도 고정한다(예전에는 ‘옛 바이트와 다름’ 만 봤다 — 같은 판 안에서 또 바뀌어도 몰랐다). 계산 함수(C1)를 고친 마지막 바이트.
-// 아직 운영에 나간 적이 없는 주소라 같은 판 안의 고침은 이 값만 다시 적는다.
+// 아직 운영에 나간 적이 없는 주소라 같은 판 안의 고침은 이 값만 다시 적는다(Codex 재검토 R7 — 상태 칸을 해지 입력으로 정한 마지막 바이트).
 const NEW_WORKSHEETS = {
-  "shared-living-cost-rules": "fdeebe9d2567efe6c16882e24a337de7f30db4ff1733f29cd314737b4e710be4",
-  "roommate-shared-ledger": "279d10afba0e60b6ae527a02c29c8f4143267bd7cd83797bb9cc94e2f55bfae2",
-  "cash-flow-table": "83c35514b960f8c07e585b1d3e1a6df2355677c07ade036daff6ec906de1ba3b",
-  "sinking-fund-annual-expenses": "2aaa47f88341a9d0d66059b5561e01e6d6a87eb49f65af607d314998f6c121db",
-  "monthly-closing-routine": "3c1b19677f3d7f246f2d2c84b03f76245ff36fd35b72067cd4fc4f785075b7da",
-  "subscription-cleanup": "114942090cd8ae2bb9b296c445d6ebbbca2e8f3ead3f33793560bce4cf22e959",
-  "budget-ratio-guide": "c30b85944ad96c3a59af3427457aefbe02d61621bc6405b3a5d7eb3de9ff7c10",
-  "emergency-fund-basics": "4e64c2088d29345e756dfb8da19178ecaef36ff94e19285249b359cd5378cfee",
-  "card-spending-threshold": "adb1f3bd9aed0d747dd89a3e4206ea9f1f8bbaa2419b4a2780f43627dd46e6f8",
+  "shared-living-cost-rules": "c669f31f83b68927f775c49cdcfaccda54b2e981f5a344a4e29ee1caeb65991b",
+  "roommate-shared-ledger": "5c9fe898e93bad1f16051267c258d28a8349846da97fec08c8a2d5acab01ed83",
+  "cash-flow-table": "b062b11413f50875d61fb630376950a4bf0b2d8d2b7af7a726f02bfe447eeea0",
+  "sinking-fund-annual-expenses": "f027ac001e29b82e355f0d6ba734681819817ec4be7812f3fb29113ba1a763a6",
+  "monthly-closing-routine": "21e51fcca0197b054abb6b07476a95988a83a115c6fb1f8a49692aa656420571",
+  "subscription-cleanup": "6b8d8f2b314ae5e5db59ce63fb9ae050073ee351eacc554c8134aa34afbd0101",
+  "budget-ratio-guide": "a6e0553fc3cbf38125263cfa84f68799ad5d506c4187406d52ba4a6668fe76ec",
+  "emergency-fund-basics": "8c212a1404e5747af1ccabe8b7fe05f8c8825177f513696e9f2d0eb221a4a11c",
+  "card-spending-threshold": "516836f1323bfce6c29085d47573306dc8a78724b24b4a0e8046f686408571bc",
 };
 await scene(async (fx) => {
   for (const [oldPath, [oldSha, newPath]] of Object.entries(OLD_ASSETS)) {
@@ -1006,6 +1216,7 @@ await scene(async (fx) => {
 });
 
 eq(unhandled, [], "화면 스크립트의 처리되지 않은 promise 거부 없음");
+eq(FETCH_WAIT_TIMEOUTS, [], "가짜 창의 flush 가 장면이 붙잡지 않은 요청을 기다리다 안전 상한(30초)에 닿은 일 없음(Codex 재검토 R9)");
 if (failures.length) {
   console.log(`FAIL: V22.9.160 웹 화면 스크립트 고침 — ${failures.length} of ${checks} checks`);
   for (const message of failures) console.log(` - ${message}`);
