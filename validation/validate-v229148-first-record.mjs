@@ -1650,9 +1650,12 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       ["kakao/edit-flow-v4.js:handleKakaoEditSessionMessageV4:send:handled:-", 1], // 선택한 기록 보기의 수정 창
       ["kakao/edit-flow-v4.js:startKakaoEditFlowV4:row:handled:-", 1], // 번호를 정하지 못한 기록
       ["kakao/edit-flow-v4.js:startKakaoEditFlowV4:send:handled:-", 1], // 수정 창
-      // V22.9.162 ③: 기타지출 저장 답의 분류 단추 글(‘수정 01번 포케 분류 외식’)이 같은 해석기로 번호의 기록을 찾는다 — 고르는 답 하나와, 그 번호 기록의 메모에
-      // 단추의 낱말이 없을 때의 안내(그 번호의 기록 줄 + ‘번호가 바뀌었어요 …’ — 저장 0, 글 판정과 같은 handled) 하나가 더해졌다.
-      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:handled:-", 11], // 오늘기록·복구(같은 기록·성공)·삭제(고르기·성공)·수정(고르기·그대로·다른 기록)·지출자(고르기)·분류 단추(고르기·번호가 바뀜)
+      // V22.9.162 ③: 기타지출 저장 답의 분류 단추 글(1:1 ‘12월 5일 수정 01번 포케 분류 외식’·단톡방 ‘01번 포케 분류 외식’)이 같은 해석기로 번호의 기록을 찾는다 — 고르는
+      // 답 하나와, 이미 단추의 분류일 때의 답(그 번호의 기록 줄 + ‘이미 ‘외식’ 분류예요 …’ — 저장 0, 처리함) 하나가 더해졌다. Codex 처음 검토(P2): 그 번호 기록이 단추가
+      // 가리키던 기록이 아닐 때의 두 답(낱말이 다름 = ‘번호가 바뀌었어요 …’ · 낱말은 같지만 이미 다른 분류 = ‘지금 ‘…’ 분류라 바꾸지 않았어요 …’)은 다시 확인해 달라는
+      // 되묻기(edit_target_changed = clarify) — 글 판정은 처리함(아래 TEXT_BEFORE)이라 표시가 결과를 바로잡는다.
+      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:handled:-", 11], // 오늘기록·복구(같은 기록·성공)·삭제(고르기·성공)·수정(고르기·그대로·다른 기록)·지출자(고르기)·분류 단추(고르기·이미 그 분류)
+      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 2], // 분류 단추 — 번호가 바뀜·이미 다른 분류
       // 복구하지 못한 답(V148:C-77 — 결과를 돌려주는 함수 kakaoRestoreFailedNluV229148 의 두 갈래: 저장소 거절·잠금 겹침 = 저장 실패, 넣었는지 모름 = 결과 모름).
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:restore_failed|restore_uncertain:-", 1],
       // 지우지 못한 답(V148:C-73 — 수정 창·삭제 명령 두 곳이 받아 nlu 를 그대로 넘긴다): 다른 사람이 먼저 바꿈 = 처리함, 결과 모름, 저장소 거절(되돌릴 준비 실패는 기록 줄 없음).
@@ -2190,7 +2193,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
     { const look = (child) => { if (!repeatNote && child.type === "TemplateLiteral" && !child.expressions.length && (child.quasis[0].value.cooked || "").includes("같은 안내가 반복됐어요")) repeatNote = child.quasis[0].value.cooked; children(child).forEach(look); }; if (flowRec.functions.get("sendKakaoEditReplyV4")) look(flowRec.functions.get("sendKakaoEditReplyV4")); }
     // 표시로 결과를 바로잡은 갈래(V148:C-77 — 복구하지 못한 답): 표시 없이 글로 읽으면 앞 판들처럼 ok 다(답 글에 판정 낱말이 없다 — 글은 그대로 둔다). 중립 기록
     // 답의 글 판정은 그 앞 판의 결과(ok)인지, 표시를 적은 답은 표의 결과(오류)인지 본다. 갈래가 둘인 결과(‘a|b’)는 갈래마다 본다.
-    const TEXT_BEFORE = new Map([["restore_failed", "ok/handled"], ["restore_uncertain", "ok/handled"]]);
+    // V22.9.162(Codex 처음 검토 P2): 분류 단추의 ‘번호가 바뀌었어요’·‘지금 ‘…’ 분류라 바꾸지 않았어요’ 도 답 글에 되묻기 낱말·바로답이 없어 글로 읽으면 처리함이다.
+    const TEXT_BEFORE = new Map([["restore_failed", "ok/handled"], ["restore_uncertain", "ok/handled"], ["edit_target_changed", "ok/handled"]]);
     const wrong = [], perSink = [], unknownFilters = [], uncovered = [];
     // 견줄 답 글 고르기(V148:C-93 — Codex 8차 검토): 기록 줄 표시마다 그 표시가 든 첫 변형을 먼저 넣고 나머지를 차례로 채운다. 7차 대조는 앞 24개만 보아 번호를 모르는 한 건
     // 저장 줄(kakaoSavedRowLineV229148)이 든 변형을 한 번도 견주지 않았다(그 줄의 꼴이 바뀌어도 지났다).

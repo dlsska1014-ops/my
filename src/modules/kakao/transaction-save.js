@@ -41,8 +41,8 @@ import {
 import {
   KAKAO_DAILY_ROW_LIMIT_V22980, getDailyKakaoRawRows, kakaoCategoryButtonTextV229162,
   kakaoCategoryGuardWordV229162, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
-  kakaoEditDayPrefixV4, kakaoRowLabel, kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148,
-  twoDigitSeq,
+  kakaoEditDayPrefixV4, kakaoKeywordMethodNamesV229162, kakaoRowLabel, kakaoSavedBulkRowLineV229148,
+  kakaoSavedRowLineV229148, twoDigitSeq,
 } from "./edit-session-v4.js";
 import { kakaoEditCategoryConflictV4 } from "./edit-flow-v4.js";
 import { kakaoRecordCheckReply, optionalWithin } from "./request-guards.js";
@@ -76,14 +76,15 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
 
 // V22.9.162 ③(2026-12-05 사용자 결정): 지출 한 건이 ‘기타지출’ 로 저장된 답의 분류 단추 셋. 이번 달 그 가계부에서 쓴 돈이 큰 분류(① 의 자료 — 새 읽기 없음,
 // 기타지출·기타 뺌)를 쓰고, 모자라면 기본 [외식]·[카페/간식]·[장보기] 가운데 그 가계부 분류 목록(기본 분류 + 사용자 분류 — 웹 고르기 목록과 같다)에 있는 것으로 채운다.
-// 단추 글에는 그 기록을 가릴 메모 낱말이 든다(kakaoCategoryButtonTextV229162 — 번호가 바뀌어 낱말이 그 번호 기록의 메모에 없으면 고치지 않는다).
-// 단톡방 단추는 보이는 글을 보내므로 14자 안의 오늘 기록 단추만 낸다. 붙이지 않는 때: 첫 기록 답(onSaved)·고칠 수 없는 ‘기록만’ 구성원·번호를 모르는 답·
-// 수입·기타지출이 아닌 분류·기록을 가릴 낱말이 메모에 없음(‘13000원’ 처럼 메모가 비어 기타지출이 된 기록).
+// 단추 글에는 그 기록을 가릴 메모 낱말과(kakaoCategoryButtonTextV229162) 1:1 이면 기록의 날짜가 든다 — 받는 쪽은 그 날짜·번호 기록이 같은 낱말을 내고 아직
+// 기타지출일 때만 고친다(Codex 처음 검토 P1). 단톡방 단추는 보이는 글을 보내므로 14자 안의 오늘 기록 단추만 낸다. 붙이지 않는 때: 첫 기록 답(onSaved)·고칠 수 없는
+// ‘기록만’ 구성원·번호를 모르는 답·100번 이상·수입·기타지출이 아닌 분류·기록을 가릴 낱말이 메모에 없음(‘13000원’ 처럼 메모가 비어 기타지출이 된 기록).
 const KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162 = Object.freeze(["외식", "카페/간식", "장보기"]);
-function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, dayPrefix = "", inRoom = false, recordOnlyMember = false, onSaved = false, top = [], customCategoryRows = [], paymentAssetRows = [] } = {}) {
+function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, recordOnlyMember = false, onSaved = false, top = [], customCategoryRows = [], paymentAssetRows = [] } = {}) {
   if (onSaved || recordOnlyMember || saved?.type === "income" || String(saved?.category || "") !== "기타지출" || !(Number(seq) >= 1)) return [];
-  if (inRoom && dayPrefix) return [];
-  const methods = safeArray(paymentAssetRows).map((asset) => String(asset?.name || "").trim()).filter(Boolean);
+  const date = String(saved?.transaction_date || "");
+  if (inRoom && date !== formatDate(nowKstDate())) return [];
+  const methods = kakaoKeywordMethodNamesV229162(paymentAssetRows);
   const word = kakaoCategoryGuardWordV229162(saved.memo || "", { methods });
   if (!word) return [];
   const expenseRows = safeArray(customCategoryRows).filter((row) => row?.type !== "income");
@@ -96,7 +97,7 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, dayPrefix = "", 
     const category = String(name || "").trim();
     if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || (!fromData && !listed.has(category))) continue;
     if (kakaoEditCategoryConflictV4(category, "expense", { customCategoryTypes })) continue;
-    const text = kakaoCategoryButtonTextV229162({ seq, word, category, dayPrefix, room: inRoom });
+    const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom });
     if (!text) continue;
     seen.add(category);
     replies.push([category, text]);
@@ -372,7 +373,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     let categoryReplies = [];
     try {
       const top = feedbackData && feedbackMonth === currentMonthKst() ? kakaoSaveCategoryTopV229162(feedbackData, saved) : [];
-      categoryReplies = kakaoSaveCategoryRepliesV229162({ saved, seq, dayPrefix, inRoom, recordOnlyMember, onSaved, top, customCategoryRows, paymentAssetRows });
+      categoryReplies = kakaoSaveCategoryRepliesV229162({ saved, seq, inRoom, recordOnlyMember, onSaved, top, customCategoryRows, paymentAssetRows });
     } catch (err) { rememberOpsEvent({ kind: "kakao_category_buttons_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
     const replies = categoryReplies.length ? [...categoryReplies, ...(summaryReplies || [])] : summaryReplies;
     return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice, replies);

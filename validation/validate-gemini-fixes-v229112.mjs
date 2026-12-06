@@ -38,7 +38,8 @@ ok(!/free_report_generate_failed[^;]*safeError\(err\)\}`\); stop = "error"; brea
 // ── ⑲ 관리자 강제 내보내기 정리 ────────────────────────────────────
 const th = read("src/modules/admin/transactions-households.js");
 ok(/member_removed[\s\S]{0,40}$|removeMemberAlias\(env, householdId, userId\)/.test(th) && th.includes("removeMemberAlias(env, householdId, userId)"), "⑲ 강제 내보내기가 removeMemberAlias 를 부른다");
-ok(th.includes("clearKakaoSelectedHousehold(env, userId)") && th.includes("getKakaoSelectedHouseholdId(env, userId)"), "⑲ 강제 내보내기가 카카오 선택 가계부도 정리한다");
+// V22.9.162 Codex 처음 검토(P2 — 옛 선택 정리의 조건부 쓰기): 비우기는 읽은 값이 그대로일 때만(`{ ifValue: householdId }`) — 그 꼴도 받는다.
+ok(/clearKakaoSelectedHousehold\(env, userId(?:, \{ ifValue: householdId \})?\)/.test(th) && th.includes("getKakaoSelectedHouseholdId(env, userId)"), "⑲ 강제 내보내기가 카카오 선택 가계부도 정리한다");
 
 // ── ⑳b 방 열기 설정 쿠키 ───────────────────────────────────────────
 const ro = read("src/modules/auth/kakao-room-open.js");

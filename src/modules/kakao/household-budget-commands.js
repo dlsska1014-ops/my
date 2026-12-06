@@ -70,8 +70,15 @@ async function setKakaoSelectedHousehold(env, userId = "", householdId = "", { k
   });
 }
 
-async function clearKakaoSelectedHousehold(env, userId = "") {
+// V22.9.162(Codex 처음 검토 P2): ifValue 를 넘기면 선택이 아직 그 값일 때만 비운다(PATCH key=eq.&value=eq. — 쓰기 수는 같다). 나간 가계부의 옛 선택을 읽은 뒤
+// 정리하는 곳은 모두 이것을 쓴다 — 예전 정리는 무조건 빈 값을 써, 읽은 뒤 같은 사람의 다른 요청이 새로 고른 선택을 지웠다.
+async function clearKakaoSelectedHousehold(env, userId = "", { ifValue = null } = {}) {
   if (!userId) return;
+  if (ifValue !== null) {
+    const params = new URLSearchParams({ key: `eq.${kakaoSelectedHouseholdKey(userId)}`, value: `eq.${String(ifValue)}` });
+    await optionalSupabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ value: "" }) }, null);
+    return;
+  }
   await optionalSupabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -281,7 +288,9 @@ async function kakaoAutoSelectRecheckAndWriteV229162(env, { user = {}, payload =
   const current = row.exists && row.value != null ? String(row.value).trim() : "";
   // 그사이 같은 가계부가 이미 골라졌으면(같은 사람의 다른 요청이 자동으로 골랐거나 사람이 직접 골랐다) 쓰지 않고 그 선택대로 간다 — 고른 가계부가 있는
   // 사람의 보통 길과 같다. 방 연결 정리는 자동 선택 값을 비우므로, 이 잠금 안에서 값이 아직 그 가계부면 연결 정리가 그사이 지나가지 않았다.
-  if (current && current === hid && active.some((h) => String(h?.id || "") === hid)) return { ok: true, households: active, already: true };
+  // Codex 처음 검토(P1): 그 갈래도 다시 읽은 목록의 그 가계부 줄(역할·이름)을 돌려준다 — 저장하는 곳(kakaoAutoSelectThenSaveV229162)이 그 역할로 쓰기 권한을 본다.
+  const fresh = active.find((h) => String(h?.id || "") === hid) || null;
+  if (current && current === hid && fresh) return { ok: true, households: active, already: true, household: fresh };
   if (active.length !== 1 || String(active[0]?.id || "") !== hid || String(active[0]?.role || "") !== "owner") return { ok: false, reason: "candidates", households: active };
   if (current || (row.exists && row.value == null)) return { ok: false, reason: "selected", households: active };
   if (flow?.flow === "household_choice") return { ok: false, reason: "choice_open", households: active };
@@ -301,7 +310,7 @@ async function kakaoAutoSelectRecheckAndWriteV229162(env, { user = {}, payload =
     } catch (_) {}
     return { ok: false, reason: "changed", households: active };
   }
-  return { ok: true, households: active };
+  return { ok: true, households: active, household: active[0] };
 }
 const kakaoAutoSelectBusyV229162 = (err) => /settings_rmw_busy/.test(safeError(err));
 // 기록이 아닌 말(시작·요약 등): 잠금 안에서 다시 보고 고른 뒤 잠금을 놓는다(INSERT 가 없다).
@@ -313,17 +322,21 @@ async function kakaoAutoSelectSoleHouseholdV229162(env, { user = {}, payload = {
     return { ok: false, reason: kakaoAutoSelectBusyV229162(err) ? "busy" : "failed", households: [] };
   }
 }
-// 첫 기록(2-1): 잠금 → 다시 보기 → 선택 쓰기 → assertFresh → 거래 INSERT(save — 저장 길에 assertFresh 를 넘긴다) → 잠금 놓기. 확인이 어긋나거나 잠금을 잡지
-// 못하면 저장하지 않고 { ok: false } — 부르는 곳이 ‘아직 저장하지 않았어요’ 로 묻는다. 저장 길 안에서 난 오류는 예전처럼 그대로 올린다.
+// 첫 기록(2-1): 잠금 → 다시 보기 → 선택 쓰기 → assertFresh → 거래 INSERT(save — 저장 길에 assertFresh 와 다시 읽은 그 가계부 줄·목록을 넘긴다) → 잠금 놓기.
+// 확인이 어긋나거나 잠금을 잡지 못하면 저장하지 않고 { ok: false } — 부르는 곳이 ‘아직 저장하지 않았어요’ 로 묻는다. 저장 길 안에서 난 오류는 예전처럼 그대로 올린다.
+// Codex 처음 검토(P1): 쓰기 권한은 잠금 안에서 다시 읽은 역할로 본다 — 그사이 같은 가계부가 이미 골라진 갈래(already)는 역할을 보지 않아, 조회 전용으로
+// 바뀐 사람의 기록도 처음 읽은 소유자 맥락으로 저장했다. 조회 전용·승인 대기·막힘이면 { ok: false, reason: "role", household } — 부르는 곳이 권한 안내로 답한다.
 async function kakaoAutoSelectThenSaveV229162(env, { user = {}, payload = {}, household = {}, save } = {}) {
   let saving = false;
   try {
     return await withHouseholdDatabaseLease(env, household.id, async ({ assertFresh }) => {
       const check = await kakaoAutoSelectRecheckAndWriteV229162(env, { user, payload, household, assertFresh });
       if (!check.ok) return check;
+      const fresh = check.household || null;
+      if (!fresh || ["viewer", "pending", "blocked"].includes(String(fresh.role || ""))) return { ok: false, reason: "role", household: fresh, households: check.households };
       assertFresh();
       saving = true;
-      return { ok: true, reply: await save(assertFresh) };
+      return { ok: true, reply: await save(assertFresh, { household: fresh, households: check.households }) };
     });
   } catch (err) {
     if (saving) throw err;
@@ -349,6 +362,32 @@ async function kakaoPickSoleHouseholdV229162(env, { user = {}, household = {}, s
   } catch (err) {
     if (!kakaoAutoSelectBusyV229162(err)) rememberOpsEvent({ kind: "kakao_household_pick_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
     return false;
+  }
+}
+// Codex 처음 검토(P2): 사람이 목록에서 고르는 길(번호·이름으로 고르기 — guided-flows.js 의 가계부 고르기, 만들기에서 같은 이름의 기존 가계부 고르기)은 그 가계부
+// 잠금(방 연결이 표시를 읽고 선택을 비우는 동안 쥐는 것과 같은 household-settings-rmw:<가계부>) 안에서 표시를 지우고 선택을 쓴다. 예전에는 방 연결이 표시를 읽은
+// 뒤 사람이 같은 가계부를 직접 고르면, 이어지는 연결 정리(value=eq.<가계부> PATCH)가 사람이 고른 선택을 비웠다. 잠금을 잡지 못하면(방 연결·설정 바꾸기 중) 쓰지 않고
+// false — 부르는 곳이 흐름을 열어 둔 채 다시 골라 달라고 한다. 새로 만든 가계부·초대코드로 참여한 가계부를 고르는 길은 그 가계부에 이 사람의 자동 선택 표시가 있을
+// 수 없어(자동 선택은 혼자인 소유자의 기존 가계부만 고른다) 예전 그대로다(setKakaoSelectedHousehold). DB 호출은 잠금·가계부 확인·풀기 셋이 늘어난다.
+async function setKakaoSelectedHouseholdLockedV229162(env, userId = "", householdId = "") {
+  const uid = String(userId || "").trim();
+  const hid = String(householdId || "").trim();
+  if (!uid || !hid) return false;
+  try {
+    await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      assertFresh();
+      await deleteKakaoAutoSelectedMarkV229162(env, uid);
+      assertFresh();
+      await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ key: kakaoSelectedHouseholdKey(uid), value: hid }),
+      });
+    });
+    return true;
+  } catch (err) {
+    if (kakaoAutoSelectBusyV229162(err) || /settings_rmw_household_missing/.test(safeError(err))) return false;
+    throw err;
   }
 }
 // 2-5: 방 연결(bindKakaoGroupByInviteCode)이 그 가계부 잠금 안에서 연결 줄을 쓰기 전에 부른다. 그 가계부를 자동으로 고른 사람의 선택을(값이 아직 그
@@ -1089,6 +1128,7 @@ export {
   parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoCreateKind,
   parseKakaoHouseholdChoice, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
   resolveBudgetCategoryName, sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput,
-  saveKakaoBudget, setKakaoSelectedHousehold, suggestedHouseholdName,
+  saveKakaoBudget, setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162,
+  suggestedHouseholdName,
 };
 // @build:exports-end

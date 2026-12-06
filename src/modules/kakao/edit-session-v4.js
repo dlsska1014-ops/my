@@ -759,21 +759,44 @@ function kakaoCategoryGuardWordV229162(memo = "", { methods = [] } = {}) {
   return best;
 }
 
-// 분류 단추가 보내는 글. 1:1 = ‘[날짜 ]수정 01번 포케 분류 외식’, 단톡방 = ‘01번 포케 분류 외식’(오늘 기록만 — 단톡방 단추는 보이는 글을 보내므로 14자 안일 때만, 아니면 "").
-// 분류 이름에 띄어쓰기가 있으면 받는 꼴(아래)이 한 덩어리만 받으므로 단추를 만들지 않는다("").
+// 분류 단추가 보내는 글. 1:1 = ‘<날짜> 수정 01번 포케 분류 외식’(오늘 기록도 날짜를 넣는다 — ‘12월 5일 수정 01번 …’, 해가 다르면 해까지), 단톡방 = ‘01번 포케 분류 외식’
+// (오늘 기록만 — 단톡방 단추는 보이는 글을 보내므로 14자 안일 때만, 날짜를 넣을 자리가 없다). 그 밖은 "".
+// V22.9.162(Codex 처음 검토 P1·P2): 날짜를 묶는다 — 예전 1:1 단추는 오늘 기록에 날짜가 없어 자정이 지나면 다음 날의 같은 번호를 고쳤다. 번호는 받는 꼴과 같은
+// 범위(01~99 — 그날 목록 명령과 같다)만 낸다(예전에는 100번 이상 단추를 내고 받는 꼴은 두 자리까지만 받았다). 분류 이름에 띄어쓰기가 있으면 받는 꼴이 한 덩어리만
+// 받으므로 단추를 만들지 않는다.
 const KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 = 14;
-function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", dayPrefix = "", room = false } = {}) {
+const KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 = 99;
+function kakaoEditDatedPrefixV229162(date = "") {
+  const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const today = formatDate(nowKstDate());
+  return m[1] === today.slice(0, 4) ? `${Number(m[2])}월 ${Number(m[3])}일 ` : `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 `;
+}
+function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", date = "", room = false } = {}) {
   const name = String(category || "").trim();
-  if (!(Number(seq) >= 1) || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || !name || /\s/.test(name) || name.length > 20) return "";
+  const n = Number(seq);
+  if (!Number.isInteger(n) || n < 1 || n > KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || !name || /\s/.test(name) || name.length > 20) return "";
   if (room) {
-    const text = dayPrefix ? "" : `${twoDigitSeq(seq)}번 ${word} 분류 ${name}`;
+    if (String(date || "") !== formatDate(nowKstDate())) return "";
+    const text = `${twoDigitSeq(n)}번 ${word} 분류 ${name}`;
     return text.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 ? text : "";
   }
-  return `${dayPrefix}수정 ${twoDigitSeq(seq)}번 ${word} 분류 ${name}`;
+  const head = kakaoEditDatedPrefixV229162(date);
+  return head ? `${head}수정 ${twoDigitSeq(n)}번 ${word} 분류 ${name}` : "";
+}
+// 단추 낱말을 고를 때 빼는 결제수단 이름(등록 결제수단 — 앞뒤 공백 뺀 이름, 같은 이름은 한 번). 단추를 만드는 저장 답과 단추를 받는 고치기가 같은 목록을 쓴다.
+function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
+  const names = [];
+  for (const asset of safeArray(paymentAssets)) {
+    const name = String(asset?.name || "").trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
 }
 
 // 분류 단추 글(과 같은 꼴로 직접 쓴 말)을 받는다. 정확한 꼴만: ‘[날짜 ][수정 ]NN번 <낱말> 분류 <분류>’ — 낱말은 숫자로 시작하지 않는 한 덩어리,
-// 분류는 띄어쓰기 없는 한 덩어리(낱말이 칸 이름 그대로면 — ‘수정 01번 메모 분류 외식’ — 예전 길이다. 오타 맞춤(‘모모’ ≈ 메모)은 보지 않는다). 고치는 곳(edit-flow-v4 handleKakaoEditCommandV4)은 그 번호 기록의 메모에 낱말이 있을 때만 분류를 바꾼다.
+// 분류는 띄어쓰기 없는 한 덩어리(낱말이 칸 이름 그대로면 — ‘수정 01번 메모 분류 외식’ — 예전 길이다. 오타 맞춤(‘모모’ ≈ 메모)은 보지 않는다). 날짜가 없으면 오늘이다.
+// 고치는 곳(edit-flow-v4 handleKakaoEditCommandV4)은 그 날짜·번호 기록이 단추를 만들 때와 같은 낱말을 내고 아직 기타지출일 때만 분류를 바꾼다(아래 상태).
 const KAKAO_GUARDED_CATEGORY_EDIT_V229162 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류\s+(\S{1,20})$/;
 function parseKakaoGuardedCategoryEditV229162(text = "") {
   const raw = normalizeText(text);
@@ -783,9 +806,13 @@ function parseKakaoGuardedCategoryEditV229162(text = "") {
   if (!m || isExactKakaoEditFieldStart(m[2])) return null;
   return { seq: Number(m[1]), word: m[2], category: m[3], latest: false, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: `분류 ${m[3]}`, multi: false, namedWord: "", directed: false };
 }
-function kakaoGuardedCategoryRowMatchesV229162(row = {}, word = "") {
-  const said = compact(word), memo = compact(row?.memo || "");
-  return !!said && !!memo && memo.includes(said);
+// 그 번호 기록이 단추가 가리키던 기록인지: "match"(그 기록의 메모에서 단추를 만들 때와 같은 함수·같은 결제수단 이름으로 뽑은 낱말이 단추 낱말과 정확히 같고 아직
+// 기타지출인 지출) · "category"(낱말은 같지만 이미 다른 분류 — 이미 고친 기록이거나 다른 기록) · "word"(낱말이 다름 — 번호가 바뀜). 예전에는 메모에 낱말이 ‘들어
+// 있기만’ 하면 고쳐, 당겨진 번호의 ‘모모상점’ 을 단추 ‘모모’ 가 고치고 ‘모모상점’ 을 기억했다(Codex 처음 검토 P1).
+function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [] } = {}) {
+  const said = String(word || "");
+  if (!said || !row || row.type === "income" || kakaoCategoryGuardWordV229162(row.memo || "", { methods }) !== said) return "word";
+  return String(row.category || "") === "기타지출" ? "match" : "category";
 }
 // @build:exports-start
 export {
@@ -801,12 +828,13 @@ export {
   kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
   kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
   kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
-  kakaoGuardedCategoryRowMatchesV229162, kakaoKeywordCandidateV229162, kakaoRefundLinkUndoNoteV4,
-  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
-  kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148, parseKakaoDeleteCommandV4,
-  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
-  parseKakaoSpenderChoiceValue, postgrestQuotedValueV22979, readKakaoEditUndoItemsV4,
-  resolveKakaoEditDateV4, saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq,
-  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
+  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoSavedBulkRowLineV229148,
+  kakaoSavedRowLineV229148, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
+  postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
+  saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
+  writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end

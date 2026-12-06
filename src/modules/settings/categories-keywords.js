@@ -125,33 +125,77 @@ async function setCategoryKeywords(env, householdId = "", type = "expense", name
 }
 
 // V22.9.162 ③(카카오에서 고친 분류를 키워드로 기억): 지출 분류 하나에 낱말 하나를 더한다 — 웹 ‘분류·키워드’ 와 같은 저장(같은 가계부 잠금 안에서 strict 로 읽고
-// 고쳐 통째로 쓰기, 쓰기 직전 assertFresh). 그 낱말이 다른 지출 분류의 키워드에 있으면 그쪽에서 뺀다(마지막 고침이 이긴다 — 남은 목록이 비면 ‘직접 비움’ 처럼
-// 빈 목록으로 남긴다. 키를 지우면 편집기가 안내 예시를 다시 그리고 다음 저장에 그 예시가 들어간다 — saveCategoryKeywordMap 의 V22.9.34 S4).
-// 새 분류의 목록이 이미 가득(30개)이면 아무것도 쓰지 않고 "full". 이미 그 분류에 있으면 다른 분류에서만 빼고 "remembered".
-// 잠금을 못 잡았거나 읽기·쓰기가 실패하면 "failed" — 부르는 쪽은 분류 바꾸기만 하고 기억했다는 줄을 붙이지 않는다.
+// 고쳐 통째로 쓰기, 쓰기 직전 assertFresh).
+// Codex 처음 검토(P1): 분류기가 실제로 쓰는 목록은 키워드 표(category_keywords)와 사용자 분류 자체 키워드(분류 표가 없는 운영 모드의 custom_categories 목록 —
+// attachCategoryKeywords 가 둘을 합친다)의 합이다. 예전에는 키워드 표만 보아, 취미 분류 자체 키워드 ‘모모네’ 를 외식으로 고친 뒤에도 웹 입력은 취미가 이겼고(같은
+// 길이면 앞 카드), 자체 키워드 30개가 찬 분류에 더한 낱말은 합친 목록의 30개 상한에 잘려 쓰이지 않았다. 이제
+//   · 그 낱말을 다른 지출 분류의 키워드 표 목록과 사용자 분류 자체 키워드에서 모두 뺀다(마지막 고침이 이긴다 — 남은 목록이 비면 ‘직접 비움’ 처럼 빈 목록으로
+//     남긴다. 키를 지우면 편집기가 안내 예시를 다시 그리고 다음 저장에 그 예시가 들어간다 — saveCategoryKeywordMap 의 V22.9.34 S4),
+//   · 30개 상한은 목표 분류의 합친 목록(자체 + 키워드 표)으로 본다 — 가득이면 아무것도 쓰지 않고 "full",
+//   · 쓸 상태(같은 읽기·같은 잠금)로 분류기(classify — 부르는 쪽이 넘기는 저장 길의 분류기)를 그 낱말에 돌려 카카오 저장·웹 입력 두 목록 모두 목표 분류가 나올
+//     때만 쓴다. 아니면(다른 분류 이름이 그 낱말과 같아 겨룸에서 지는 등) 아무것도 쓰지 않고 "shadowed" — 부르는 쪽은 ‘다음부터 …’ 줄을 붙이지 않는다.
+// 이미 그 분류에 있고 다른 곳에 없으면 쓰지 않고 "remembered". 잠금을 못 잡았거나 읽기·쓰기가 실패하면 "failed" — 부르는 쪽은 분류 바꾸기만 하고 줄을 붙이지 않는다.
+// DB 호출: 잠금 1·가계부 확인 1·분류 표 0~1(없는 표는 10분 기억)·설정 읽기 1·자체 키워드 쓰기 0~1·키워드 표 쓰기 0~1·풀기 1 = 많아야 7.
 const CATEGORY_KEYWORD_LIMIT_V229162 = 30;
-async function rememberCategoryKeywordV229162(env, householdId = "", word = "", category = "") {
+function categoryKeywordClassifierRowsV229162(tableRows = null, settingsList = [], keywordMap = {}, householdId = "") {
+  // 카카오 저장(transaction-save parseKakaoInputSettings)과 웹 입력(fetchCustomCategories includeKeywordCards)이 분류기에 넘기는 두 목록.
+  const kakaoListed = [...attachCategoryKeywords(tableRows || [], keywordMap), ...defaultCategoryKeywordRows(keywordMap, householdId), ...attachCategoryKeywords(settingsList, keywordMap)];
+  const webListed = [...attachCategoryKeywords(tableRows === null ? settingsList : tableRows, keywordMap), ...defaultCategoryKeywordRows(keywordMap, householdId)];
+  return [
+    [...kakaoListed, ...keywordCardClassificationRows(keywordMap, kakaoListed, householdId)],
+    [...webListed, ...keywordCardClassificationRows(keywordMap, webListed, householdId)],
+  ];
+}
+async function rememberCategoryKeywordV229162(env, householdId = "", word = "", category = "", { classify = null } = {}) {
   const hid = String(householdId || "").trim();
   const term = normalizeCategoryKeywords([String(word || "")])[0] || "";
   const name = String(category || "").trim();
   if (!hid || !term || !name) return { status: "skipped" };
   const targetKey = categoryKeywordKey("expense", name);
   const same = (kw) => normalizeText(kw).toLowerCase() === normalizeText(term).toLowerCase();
+  const isExpense = (c) => (c?.type === "income" ? "income" : "expense") === "expense";
+  const isTarget = (c) => isExpense(c) && normalizeText(c?.name || "") === normalizeText(name);
   try {
     return await withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
-      const map = await fetchCategoryKeywordMap(env, hid, { strict: true });
-      const target = normalizeCategoryKeywords(map[targetKey] || []);
-      const already = target.some(same);
-      if (!already && target.length >= CATEGORY_KEYWORD_LIMIT_V229162) return { status: "full", word: term };
+      const keys = [categoryKeywordsSettingsKey(hid), categorySettingsKey(hid)];
+      const [tableRows, settings] = await Promise.all([
+        readOptionalCategoryTable(env, `/rest/v1/accountbook_categories?household_id=eq.${encodeURIComponent(hid)}&select=id,household_id,name,type,sort_order,created_at&order=sort_order.asc,created_at.asc&limit=300`),
+        supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, { method: "GET" }),
+      ]);
+      if (!Array.isArray(settings) || settings.some((row) => !row || !keys.includes(row.key)) || new Set(settings.map((row) => row.key)).size !== settings.length) throw new Error("category_keyword_settings_unreadable");
+      const values = new Map(settings.map((row) => [row.key, row.value]));
+      const map = canonicalCategoryKeywordMap(parseStrictSettingsObject(values.get(keys[0]), "category_keywords"));
+      const list = normalizeStoredCategoryList(parseStrictSettingsArray(values.get(keys[1]), "categories", { allowItemsObject: true }), hid);
       const movedFrom = [];
+      let mapChanged = false;
       for (const key of Object.keys(map)) {
         if (key === targetKey || !key.startsWith("expense::")) continue;
-        const list = normalizeCategoryKeywords(map[key] || []);
-        const kept = list.filter((kw) => !same(kw));
-        if (kept.length !== list.length) { map[key] = kept; movedFrom.push(key.slice("expense::".length)); }
+        const listed = normalizeCategoryKeywords(map[key] || []);
+        const kept = listed.filter((kw) => !same(kw));
+        if (kept.length !== listed.length) { map[key] = kept; mapChanged = true; movedFrom.push(key.slice("expense::".length)); }
       }
-      if (!already) map[targetKey] = [...target, term];
-      if (!already || movedFrom.length) {
+      let listChanged = false;
+      const nextList = list.map((c) => {
+        if (!isExpense(c) || isTarget(c) || !normalizeCategoryKeywords(c.keywords || "").some(same)) return c;
+        listChanged = true;
+        if (!movedFrom.includes(c.name)) movedFrom.push(c.name);
+        return { ...c, keywords: normalizeCategoryKeywords(c.keywords || "").filter((kw) => !same(kw)) };
+      });
+      const mapped = normalizeCategoryKeywords(map[targetKey] || []);
+      const own = nextList.filter(isTarget).flatMap((c) => normalizeCategoryKeywords(c.keywords || ""));
+      const already = [...own, ...mapped].some(same);
+      if (!already) {
+        const merged = new Set([...own, ...mapped].map((kw) => normalizeText(kw).toLowerCase()));
+        if (merged.size >= CATEGORY_KEYWORD_LIMIT_V229162) return { status: "full", word: term };
+        map[targetKey] = [...mapped, term];
+        mapChanged = true;
+      }
+      if (typeof classify === "function" && !categoryKeywordClassifierRowsV229162(tableRows, nextList, map, hid).every((rows) => classify(rows, term) === name)) return { status: "shadowed", word: term };
+      if (listChanged) {
+        assertFresh();
+        await saveSettingsCategories(env, hid, nextList);
+      }
+      if (mapChanged) {
         assertFresh();
         await saveCategoryKeywordMap(env, hid, map);
       }

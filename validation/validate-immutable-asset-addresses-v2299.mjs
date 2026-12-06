@@ -30,8 +30,8 @@ const PINNED = {
   // V22.9.162(음식 낱말 — 외식·카페/간식 낱말과 카페/간식 예외 낱말): 분류 규칙 자산과, 그 규칙을 인라인으로 싣는 홈 셸의 바이트가 바뀌어
   // 두 주소를 v229162 로 올렸다. 옛 주소(ab-category-rules-v22995 — 운영 V22.9.95~161, mobile-home-shell-v229160 — 운영 V22.9.160·161)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 둘은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
-  "/assets/ab-category-rules-v229162.js": "32c35f5af535caf4ec72999c8ce56347d2f30a5a73601f61fac679b0b9d2afaf",
-  "/assets/mobile-home-shell-v229162.js": "63eb2b8da4738c0646c6bae372a37d32ee969e786d20f772e16b2ebccd64056c",
+  "/assets/ab-category-rules-v229162.js": "34a3d2f8a1e61066e1c8019f2357645e0337ae40daaad27de21e3711ce98aec5",
+  "/assets/mobile-home-shell-v229162.js": "95aca9ef182efe8c1c136639a60cc7a56c5e6c803e4ff714e57ecc3fe2d1d8a3",
   // V22.9.160(웹 화면 스크립트 고침 — W1~W4·W6·W7·N2·K2d·V159:F-37): V5 번들·검색·알림·즐겨찾기 행 자산·홈 스크립트 두 주소(공용 입력 해석 K2d)·리포트 CSS(주간 탭 대비)·
   // 예산 미리보기 스크립트(‘계획 차액’)의 바이트가 바뀌어 주소를 v229160 으로 올렸다. 옛 주소 여덟(v229138 넷·v22979·v22937·v229151 둘 — 운영 V22.9.159 가 쓰는 주소)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 여덟은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.

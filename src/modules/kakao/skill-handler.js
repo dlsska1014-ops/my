@@ -899,13 +899,27 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   }
 
   if (!strongTransactionInput && isKakaoStartCommand(utterance)) {
-    await clearKakaoFlowState(env, user.id, payload);
     const [households, linkedGroupHousehold, selectedHouseholdId] = await Promise.all([
       settle(householdsPromise),
       settle(linkedGroupPromise),
       settle(selectedHouseholdIdPromise),
     ]);
     const active = kakaoActiveHouseholds(households);
+    // V22.9.162(Codex 처음 검토 P2): 1:1 에서 고른 가계부가 없으면 흐름을 지우기 전에 좁은 자동 선택(K3)을 본다 — 잠금 안 다시 보기가 요청이 들어올 때의 흐름을
+    // 읽는다. 예전에는 흐름을 먼저 지워, ‘초대코드’ 가 연 가계부 고르기 목록에서 ‘시작’ 을 보내면 다시 보기가 지워진 흐름을 읽고 묻지 않고 골랐다(고르기 목록이 열린
+    // 채 온 요청은 고르지 않는다 — K3 2절). 흐름 지우기는 그 뒤에 한 번(쓰기 수 같음), 고르지 못하면 그다음에 고르기 목록을 연다. 나간 가계부의 옛 선택은 읽은 값일
+    // 때만 비운다(clearKakaoSelectedHousehold ifValue). 그 밖의 시작은 읽기 뒤에 흐름을 지우고 예전과 같다.
+    const startCurrent = !botGroupKey && active.length ? active.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null : null;
+    if (!botGroupKey && active.length && !startCurrent) {
+      if (selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id, { ifValue: selectedHouseholdId });
+      const sole = await kakaoAutoSelectSoleCandidateV229162(env, active);
+      const picked = sole ? await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole }) : null;
+      await clearKakaoFlowState(env, user.id, payload);
+      if (picked?.ok) return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${(picked.household || sole).name}` });
+      const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
+      return kakaoText(choice.text, choice.quickReplies || []);
+    }
+    await clearKakaoFlowState(env, user.id, payload);
     if (botGroupKey) {
       // V22.9.115: 시작을 부른 사람도 이 방 가계부에 들인다(가계부 없는 방은 첫 호출자가 소유자로 준비). 들였으면 그 상태를 한 줄로 말하고, 못 들인 경우(나간 이력·해제된 방·실패)는 예전 안내.
       const startRole = linkedGroupHousehold?.id ? String(households.find((h) => String(h.id) === String(linkedGroupHousehold.id))?.role || "") : "";
@@ -928,18 +942,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       return kakaoManualReply("home", { group: true, statusLine: [`이 방 가계부: ${linkedGroupHousehold.name}`, roleLine].join("\n") });
     }
     if (!active.length) return kakaoManualReply("home", { group: false, statusLine: "첫 기록을 보내면 내 가계부가 바로 만들어져요." });
-    const current = active.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
-    if (!current) {
-      if (selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
-      // V22.9.162 ⑤ K3: 시작도 같은 좁은 자동 선택(잠금 안에서 다시 보고 고른다 — 기록이 없어 INSERT 는 없다). 고르지 못하면 예전처럼 묻는다.
-      const sole = await kakaoAutoSelectSoleCandidateV229162(env, active);
-      if (sole && (await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole })).ok) {
-        return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${sole.name}` });
-      }
-      const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
-      return kakaoText(choice.text, choice.quickReplies || []);
-    }
-    return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${current.name}` });
+    // V22.9.162 ⑤ K3: 고른 가계부가 없는 1:1 시작의 좁은 자동 선택은 위(흐름을 지우기 전)에서 했다.
+    return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${startCurrent.name}` });
   }
 
   if (isHelpCommand(utterance)) {
@@ -1243,7 +1247,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (!accessRole) return await kakaoRoomJoinGuideReply(env, { payload, groupKey: botGroupKey, user, household, role: "" });
   } else {
     household = activeHouseholds.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
-    if (!household && selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
+    // V22.9.162(Codex 처음 검토 P2): 나간 가계부의 옛 선택은 읽은 값일 때만 비운다(그사이 다른 요청이 새로 고른 선택을 덮지 않는다).
+    if (!household && selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id, { ifValue: selectedHouseholdId });
     // V22.9.162 ⑤ K3(사용자 12-05 ‘좁게 자동 선택 + 안내’): 고른 가계부가 없는 1:1 사용자 중 좁은 경우만 묻지 않고 고른다(조건은 household-budget-commands.js
     // kakaoAutoSelectSoleCandidateV229162 위 설명 — 초대·연결·가계부 바꾸기·따로 산 것 나누기 명령은 고르지 않는다, 고르기 목록이 열린 채 온 요청도 고르지 않는다).
     // 기록으로 읽히는 말은 여기서 쓰지 않고 저장 지점에서 가계부 잠금을 잡은 채 다시 보고 쓴 뒤 INSERT 한다(autoSelectAtSaveV229162 — 2-1). 그 밖의 말은
@@ -1263,11 +1268,13 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       const sole = autoAtSave || autoNow
         ? await kakaoAutoSelectSoleCandidateV229162(env, activeHouseholds, { blocked: autoBlocked, flowOpen: activeFlowBeforeRouting?.flow === "household_choice" })
         : null;
+      // Codex 처음 검토(P1): 지금 고른 갈래는 잠금 안에서 다시 읽은 그 가계부 줄(역할 포함)로 잇는다 — 아래 권한 판정(조회 전용이면 예산 명령 등 쓰기 막음)이 그 역할을 본다.
+      const picked = sole && !autoAtSave ? await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole }) : null;
       if (sole && autoAtSave) {
         household = sole;
         autoSelectAtSaveV229162 = sole;
-      } else if (sole && (await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole })).ok) {
-        household = sole;
+      } else if (picked?.ok) {
+        household = picked.household || sole;
       }
     }
     if (!household && activeHouseholds.length) {
@@ -1490,8 +1497,18 @@ ${formatRecentTransactions(rows)}`);
   // 때만) 쓰고, 같은 잠금을 쥔 채 거래를 INSERT 한다(저장 길에 assertFresh 를 넘긴다). 다시 본 조건이 어긋났거나 잠금을 잡지 못하면(방 연결 중) 어디에도 저장하지
   // 않고 V22.9.159 의 ‘아직 저장하지 않았어요 …’ 와 선택 목록으로 묻는다.
   if (autoSelectAtSaveV229162 && String(autoSelectAtSaveV229162.id) === String(savedHousehold.id) && preParsedList.length) {
-    const auto = await kakaoAutoSelectThenSaveV229162(env, { user, payload, household: savedHousehold, save: (assertFresh) => saveKakaoParsedTransactionsReply(env, { ...saveContext, assertFresh }) });
+    // Codex 처음 검토(P1): 저장에는 잠금 안에서 다시 읽은 그 가계부 줄(역할·이름)과 목록으로 만든 맥락을 넘긴다. 다시 읽은 역할이 조회 전용·승인 대기·막힘이면
+    // 저장하지 않고 그 권한 안내로 답한다(예전에는 그사이 같은 가계부가 이미 골라진 갈래가 역할을 보지 않고 처음 읽은 소유자 맥락으로 저장했다).
+    const auto = await kakaoAutoSelectThenSaveV229162(env, {
+      user, payload, household: savedHousehold,
+      save: (assertFresh, fresh = {}) => {
+        const freshHousehold = fresh.household ? { ...fresh.household, role: String(fresh.household.role || "") } : savedHousehold;
+        const freshList = Array.isArray(fresh.households) && fresh.households.length ? fresh.households : activeHouseholds;
+        return saveKakaoParsedTransactionsReply(env, { ...saveContext, household: freshHousehold, householdLabel: kakaoHouseholdReplyName(freshHousehold, freshList), assertFresh });
+      },
+    });
     if (auto.ok) return auto.reply;
+    if (auto.reason === "role" && auto.household) return kakaoText(roleBlockedMessage(auto.household.role, auto.household.name));
     const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: auto.households?.length ? auto.households : activeHouseholds, action: "select", origin, forceChoice: true });
     const text = `${KAKAO_CHOICE_NOT_SAVED_V229159}\n\n${choice.text}`;
     markKakaoNluOutcomeV229148(env, "flow_question", text);

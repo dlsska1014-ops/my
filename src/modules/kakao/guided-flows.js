@@ -32,7 +32,8 @@ import {
   kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoTotalBudgetNote, maybeKakaoCta,
   parseBareInviteCode, parseKakaoCreateKind, parseKakaoHouseholdChoice,
   plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName, sanitizeHouseholdNameInput,
-  saveKakaoBudget, setKakaoSelectedHousehold, suggestedHouseholdName,
+  saveKakaoBudget, setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162,
+  suggestedHouseholdName,
 } from "./household-budget-commands.js";
 import {
   bindKakaoGroupByInviteCode, getKakaoBotGroupKey, getLinkedKakaoGroupHousehold,
@@ -171,6 +172,9 @@ function kakaoRoomJoinScopeNoteV229122(joined = {}, code = "", linkedHousehold =
 
 // V22.9.159(K3 ②): 가계부를 고르기 전에 온 기록 말에 붙이는 첫 줄(skill-handler 의 첫 선택 물음과 고르는 단계가 같이 쓴다).
 const KAKAO_CHOICE_NOT_SAVED_V229159 = "아직 저장하지 않았어요. 아래에서 가계부를 고른 뒤 다시 보내 주세요.";
+// V22.9.162(Codex 처음 검토 P2): 고른 가계부의 잠금을 잡지 못했을 때(그 가계부를 단톡방에 연결하거나 설정을 바꾸는 중 — 몇 초 안에 풀린다).
+const KAKAO_HOUSEHOLD_PICK_BUSY_V229162 = "그 가계부의 설정을 바꾸는 중이라 지금은 고르지 못했어요. 잠시 후 아래에서 다시 선택해 주세요.";
+const KAKAO_HOUSEHOLD_PICK_BUSY_SHORT_V229162 = "그 가계부의 설정을 바꾸는 중이라 지금 가계부로 고르지 못했어요. 잠시 후 ‘가계부전환’ 으로 골라 주세요.";
 
 // recordLike(V22.9.159): 이 말이 기록으로 읽히는지(skill-handler 의 firstRecordInput). 고르는 단계에서만 쓴다.
 async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise = null, recordLike = false }) {
@@ -293,7 +297,13 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     // 단톡방 안에서는 어떤 경로로 왔든 1:1 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
     const action = storedAction === "select" && (state.data?.group_key || getKakaoBotGroupKey(payload)) ? "bind" : storedAction;
     if (action === "select") {
-      await setKakaoSelectedHousehold(env, user.id, chosen.id);
+      // V22.9.162(Codex 처음 검토 P2): 그 가계부 잠금 안에서 고른다(setKakaoSelectedHouseholdLockedV229162 — 방 연결 정리와 겹치지 않게). 잠금을 잡지 못하면 흐름을
+      // 열어 둔 채 같은 목록으로 다시 고르게 한다(되물음 — 고르기 실패로 세지 않는다).
+      if (!(await setKakaoSelectedHouseholdLockedV229162(env, user.id, chosen.id))) {
+        const text = [KAKAO_HOUSEHOLD_PICK_BUSY_V229162, "", ...kakaoHouseholdListLines(candidates)].join("\n");
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
+      }
       const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
       // V22.9.79 감사 N-5: 이름이 같은 가계부 중 역할도 같으면 역할만으로는 어느 쪽인지 몰라 만든 날·시각까지 적는다(역할만 다르면 예전처럼 역할).
       const twinParts = kakaoHouseholdLabelParts(chosen, candidates, { roleOnlyWhenUnique: true });
@@ -325,7 +335,12 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       const existing = result.existed ? result.household : null;
       const groupKey = getKakaoBotGroupKey(payload);
       if (existing) {
-        if (!groupKey) await setKakaoSelectedHousehold(env, user.id, existing.id);
+        // V22.9.162(Codex 처음 검토 P2): 같은 이름의 기존 가계부를 고르는 것도 그 가계부 잠금 안에서(위 가계부 고르기와 같다). 잠금을 잡지 못하면 흐름을 닫고
+        // 고르지 않았다고 알린다(만들지 않았다 — ‘가계부전환’ 으로 다시 고른다).
+        if (!groupKey && !(await setKakaoSelectedHouseholdLockedV229162(env, user.id, existing.id))) {
+          const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
+          return { text: [`같은 이름의 가계부가 이미 있어 새로 만들지 않았어요.`, `가계부: ${existing.name}`, KAKAO_HOUSEHOLD_PICK_BUSY_SHORT_V229162].join("\n") + cleanupNotice, quickReplies: [["가계부전환", "가계부전환"]] };
+        }
         const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
         return {
           text: [`같은 이름의 가계부가 이미 있어 새로 만들지 않았어요.`, `가계부: ${existing.name}`, groupKey ? "현재 단톡방 연결은 자동으로 바뀌지 않습니다." : "기존 가계부를 현재 가계부로 선택했어요."].join("\n") + cleanupNotice,

@@ -7,8 +7,12 @@
 //  ④ 음식 낱말 사전 보강(분류 규칙 1년 캐시 자산 주소만 새 번호).
 //  ⑤ 1:1 좁은 자동 선택(검증 증거 폴더 K3-AUTOSELECT-NEXT.md 2절 여섯 가지 + 4절 #4): 활성 가계부 하나·소유자·방 흔적 없음·구성원 나 하나·지금 웹 로그인
 //     식별 줄·고르기 흐름 없음·초대·연결 명령 아님 — 모두일 때만. 첫 기록은 방 연결과 같은 가계부 잠금을 INSERT 까지 쥔다. 그 밖은 앞 판의 ‘아직 저장하지 않았어요’.
+// Codex 처음 검토(검사 P2 다섯): 외식·배달 누적(식비 예산 합계 / 외식만), 옛 단추(부분 일치·같은 메모·가계부 전환·자정 — 기록마다 바뀐 칸·키워드 쓰기 수), DB 호출을
+// 뒤의 일(waitUntil)까지 센 뒤 푼다, 공용 분류기의 ‘라떼’·분류 표 없는 모드의 자체 키워드 ‘모모네’ 와 다음 기록, 열린 고르기 흐름의 ‘시작’·역할 강등·같은 가계부 다시
+// 고르기(중첩 요청이 실제로 돌았는지 먼저 본다)를 더했다.
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-05(토) 12:00 KST. 판 이름 글자는 적지 않는다.
 import crypto from "node:crypto";
+import fs from "node:fs";
 import * as runtime from "../src/index.js";
 import { app, BASE, counter, fixture, intercept, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
 
@@ -16,6 +20,8 @@ const SIMPLE = await import(new URL("../src/modules/kakao/simple-commands.js", i
 const EDIT = await import(new URL("../src/modules/kakao/edit-session-v4.js", import.meta.url).href);
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
 const PAY = await import(new URL("../src/modules/settings/payment-assets.js", import.meta.url).href);
+const HBC = await import(new URL("../src/modules/kakao/household-budget-commands.js", import.meta.url).href);
+const MODULE_SOURCES = new URL("../src/modules/", import.meta.url);
 
 const TODAY = "2026-12-05";
 const MONTH = "2026-12";
@@ -50,8 +56,10 @@ async function say(fx, utterance, { user = BIN, room = "", appUserId = "" } = {}
   clearGuards();
   globalThis.__AB_QA_FIXED_NOW_MS += 60_000;
   const jobs = [];
-  let calls = 0;
-  const restore = intercept(async ({ url }) => { if (isSupabase(url)) calls += 1; return null; });
+  // Codex 처음 검토(검사 P2): DB 호출은 답을 낸 뒤의 일(waitUntil — 관제·안내 쓰기 등)까지 센다. 그 일을 모두 기다린 뒤 finally 에서 계측을 푼다(예전에는 계측을 먼저
+  // 풀고 기다려, 뒤의 호출이 한 요청의 바깥 요청 상한 50을 넘겨도 지났다). inlineCalls = 답을 낼 때까지, calls = 뒤의 일까지.
+  let calls = 0, inlineCalls = 0, replied = false;
+  const restore = intercept(async ({ url }) => { if (isSupabase(url)) { calls += 1; if (!replied) inlineCalls += 1; } return null; });
   let response, raw;
   try {
     response = await app.fetch(new Request(`${BASE}/skill`, {
@@ -59,8 +67,9 @@ async function say(fx, utterance, { user = BIN, room = "", appUserId = "" } = {}
       body: JSON.stringify(payloadFor(room ? `@말해가계부 ${utterance}` : utterance, { user, room, appUserId })),
     }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
     raw = await response.text();
+    replied = true;
+    for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
   } finally { restore(); }
-  for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch (_) {}
   // 1:1 은 바로가기(quickReplies), 단톡방은 같은 단추가 textCard 세로 버튼으로 나간다(보낼 글이 14자 안이면 이름 = 보낼 글). 단톡방 답의 봇 부르기·끝 한 줄은 뗀다.
@@ -71,6 +80,7 @@ async function say(fx, utterance, { user = BIN, room = "", appUserId = "" } = {}
     buttons: replies.map((q) => `${q.label}→${q.action === "mention" ? "(봇 부르기)" : q.messageText ?? q.webLinkUrl ?? ""}`),
     result: response.headers.get("x-accountbook-nlu-result") || "",
     calls,
+    inlineCalls,
   };
 }
 const head = (text = "") => String(text).replace(/\n/g, "⏎").slice(0, 160);
@@ -85,9 +95,9 @@ const anyMark = (fx) => fx.db.accountbook_settings.some((r) => String(r.key).sta
 const keywordsOf = (fx, hid = "house-home") => { try { return JSON.parse(settingOf(fx, `category_keywords:${hid}`) || "{}"); } catch (_) { return {}; } };
 const usageLine = (text = "") => String(text).split("\n").find((line) => /^(?:📊|⚠️|🚨) (?:이번 달|지난달) /.test(line)) || "";
 let txSeq = 0;
-const addTx = (fx, { hid = "house-home", user = "user-bin", date, amount, category, memo = "", type = "expense" }) => {
+const addTx = (fx, { hid = "house-home", user = "user-bin", date, amount, category, memo = "", type = "expense", createdAt = `${date}T01:00:00.000Z` }) => {
   txSeq += 1;
-  fx.db.transactions.push({ id: `tx-v162-${String(txSeq).padStart(5, "0")}`, household_id: hid, user_id: user, transaction_date: date, type, amount, category, memo, payment_method: "", source: "web", raw_text: memo, created_at: `${date}T01:00:00.000Z` });
+  fx.db.transactions.push({ id: `tx-v162-${String(txSeq).padStart(5, "0")}`, household_id: hid, user_id: user, transaction_date: date, type, amount, category, memo, payment_method: "", source: "web", raw_text: memo, created_at: createdAt });
 };
 const addBudget = (fx, category, amount, { hid = "house-home", month = MONTH } = {}) => {
   fx.db.accountbook_budgets.push({ id: `budget-v162-${hid}-${month}-${category}`, household_id: hid, month, category, amount, created_at: "2026-12-01T00:00:00.000Z" });
@@ -166,6 +176,39 @@ for (const [label, setup, utterance, expected] of [
       if (room) await linkRoom(fx);
       const reply = await say(fx, utterance, room ? { room: ROOM } : {});
       check(() => eq(usageLine(reply.text), expected, `① ${label} ${room ? "방" : "1:1"} (${head(reply.text)})`), `① ${label}`);
+    });
+  }
+}
+// Codex 처음 검토(P1·검사 P2): 같은 외식·배달 기록을 두고 — 식비 예산이 있으면 그 예산의 합계(‘남은예산’ 의 식비 줄과 같은 값), 예산이 외식을 덮지 않으면(전체 예산만·
+// 예산 없음) 외식 기록만 더한다(옛 ‘외식’ 예산 행을 배달·편의점으로 펼치는 규칙을 거래 누적에 쓰지 않는다 — 예전에는 예산 없는 달의 외식 한 줄에 배달이 섞였다).
+// ‘외식 얼마 썼어’ 도 같다. 묶음 분류(식비)를 물으면 그 아래 분류(외식·배달·편의점)까지 더하고, ‘배달 얼마 썼어’ 는 배달만이다.
+const eatOutDelivery = (fx) => {
+  addTx(fx, { date: "2026-12-01", amount: 12000, category: "외식", memo: "점심" });
+  addTx(fx, { date: "2026-12-02", amount: 23000, category: "배달", memo: "배민" });
+};
+for (const [label, setup, line, eatOutAsk, foodAsk] of [
+  ["식비 예산", (fx) => addBudget(fx, "식비", 300000), "📊 이번 달 식비 41,000원 / 300,000원 · 259,000원 남음 (14%)",
+    "📊 이번 달 외식 18,000원 · 2건\n식비 예산 300,000원 · 259,000원 남음 (14%)", "📊 이번 달 식비 41,000원 · 3건\n예산 300,000원 · 259,000원 남음 (14%)\n배달 23,000원 · 외식 18,000원"],
+  ["전체 예산만", (fx) => addBudget(fx, "__total", 300000), "📊 이번 달 외식 18,000원 · 전체 예산 259,000원 남음 (14%)",
+    "📊 이번 달 외식 18,000원 · 2건\n전체 예산 300,000원 · 259,000원 남음 (14%)", "📊 이번 달 식비 41,000원 · 3건\n전체 예산 300,000원 · 259,000원 남음 (14%)\n배달 23,000원 · 외식 18,000원"],
+  ["예산 없음", () => {}, "📊 이번 달 외식 18,000원 · 2건",
+    "📊 이번 달 외식 18,000원 · 2건\n예산 없음", "📊 이번 달 식비 41,000원 · 3건\n예산 없음\n배달 23,000원 · 외식 18,000원"],
+]) {
+  for (const room of [false, true]) {
+    await scene(async (fx) => {
+      setup(fx);
+      eatOutDelivery(fx);
+      if (room) await linkRoom(fx);
+      const opts = room ? { room: ROOM } : {};
+      const where = room ? "방" : "1:1";
+      const saved = await say(fx, "떡볶이 6000원", opts);
+      check(() => eq(usageLine(saved.text), line, `① 외식·배달 ${label} ${where} 저장 답 한 줄 (${head(saved.text)})`), `① eat-out ${label}`);
+      const eatOut = await say(fx, "외식 얼마 썼어", opts);
+      check(() => eq(eatOut.text, eatOutAsk, `② 외식·배달 ${label} ${where} ‘외식 얼마 썼어’ — 외식만 (${head(eatOut.text)})`), `② eat-out ${label}`);
+      const food = await say(fx, "식비 얼마 썼어", opts);
+      check(() => eq(food.text, foodAsk, `② 외식·배달 ${label} ${where} ‘식비 얼마 썼어’ — 묶음 분류는 아래 분류까지 (${head(food.text)})`), `② eat-out ${label}`);
+      const delivery = await say(fx, "배달 얼마 썼어", opts);
+      check(() => ok(delivery.text.startsWith("📊 이번 달 배달 23,000원 · 1건\n"), `② 외식·배달 ${label} ${where} ‘배달 얼마 썼어’ — 배달만 (${head(delivery.text)})`), `② eat-out ${label}`);
     });
   }
 }
@@ -289,9 +332,9 @@ await scene(async (fx) => {
     check(() => ok(!reply.text.startsWith("📊 이번 달 요약\n") || ref.text.startsWith("📊 이번 달 요약\n"), `② ${label} — 기준 답 꼴 (${head(ref.text)})`), `② keep ${utterance}`);
     check(() => eq(reply.text, ref.text, `② ${label} (${head(reply.text)} ≠ 기준 ${head(ref.text)})`), `② keep ${utterance}`);
   }
-  for (const utterance of ["부업 얼마 썼어", "급여 얼마 썼어", "식 얼마 썼어", "식비들 얼마 썼어", "식비랑 외식 얼마 썼어", "반려 얼마 썼어", "식비 5000원 얼마 썼어"]) {
+  for (const utterance of ["부업 얼마 썼어", "급여 얼마 썼어", "식 얼마 썼어", "식비들 얼마 썼어", "식비랑 외식 얼마 썼어", "반려 얼마 썼어", "식비 5000원 얼마 썼어", "식비 외식 얼마 썼어", "반려동물 사료 얼마 썼어", "다음달 식비 얼마 썼어"]) {
     const reply = await say(fx, utterance);
-    check(() => ok(!/^(?:📊|⚠️|🚨) 이번 달 \S+ [\d,]+원 · \d+건\n/.test(reply.text), `② 분류 물음 아님 ‘${utterance}’ (${head(reply.text)})`), `② not ${utterance}`);
+    check(() => ok(!/^(?:📊|⚠️|🚨) (?:이번 달|지난달) .+ [\d,]+원 · \d+건\n/.test(reply.text), `② 분류 물음 아님 ‘${utterance}’ (${head(reply.text)})`), `② not ${utterance}`);
   }
   for (const utterance of ["남은예산", "잔액"]) {
     const reply = await say(fx, utterance);
@@ -299,6 +342,23 @@ await scene(async (fx) => {
   }
   const budgetSet = await say(fx, "식비 예산 50만원");
   check(() => ok(budgetSet.text.startsWith("✅ 2026-12 식비 예산을 설정했어요."), `② ‘식비 예산 50만원’ 은 예산 설정(그대로) (${head(budgetSet.text)})`), "② keep budget");
+});
+// Codex 처음 검토(P2): 분류 이름에 띄어쓰기가 있어도(웹에서 80자까지) 고정 물음 부분을 뗀 나머지 전체가 그 가계부 분류 이름과 정확히 같으면 그 분류 한 장이다.
+// 이름이 아닌 여러 낱말(‘반려동물 사료’)·기간·명령 낱말이 든 말은 예전 길(요약).
+await scene(async (fx) => {
+  addCustomCategories(fx, [["반려동물 병원비", "expense"], ["아이 학원비 지원", "expense"]]);
+  addTx(fx, { date: "2026-12-02", amount: 30000, category: "반려동물 병원비", memo: "예방접종" });
+  addTx(fx, { date: "2026-11-12", amount: 45000, category: "반려동물 병원비", memo: "검진" });
+  const PET = "📊 이번 달 반려동물 병원비 30,000원 · 1건\n예산 없음";
+  for (const form of ["반려동물 병원비 얼마 썼어", "반려동물  병원비 얼마 썼어?", "이번 달 반려동물 병원비", "이번 달 반려동물 병원비 얼마 썼어", "반려동물 병원비 남은 예산", "반려동물 병원비 얼마 남았어"]) {
+    const reply = await say(fx, form);
+    check(() => eq(reply.text, PET, `② 띄어 쓴 분류 이름 ‘${form}’ (${head(reply.text)})`), "② spaced");
+    check(() => eq(reply.result, "ok", `② 띄어 쓴 분류 이름 ‘${form}’ 결과 머리 ok`), "② spaced");
+  }
+  const last = await say(fx, "지난달 반려동물 병원비 얼마 썼어");
+  check(() => eq(last.text, "📊 지난달 반려동물 병원비 45,000원 · 1건\n예산 없음", `② 띄어 쓴 분류 이름 지난달 (${head(last.text)})`), "② spaced");
+  const three = await say(fx, "아이 학원비 지원 얼마 썼어");
+  check(() => eq(three.text, "📊 이번 달 아이 학원비 지원 0원 · 0건\n예산 없음", `② 세 낱말 분류 이름 (${head(three.text)})`), "② spaced");
 });
 // 1,000행이면 숫자 대신 웹 안내, 읽기 실패는 다시 물어 달라는 답(결과 머리 error).
 await scene(async (fx) => {
@@ -333,23 +393,44 @@ await scene(async (fx) => {
     ["식비 얼마 썼어", "식비|this"], ["지난달 식비 얼마 썼어", "식비|last"], ["지난 달 식비 얼마 나갔어", "식비|last"], ["이번 달 식비", "식비|this"],
     ["식비 남은 예산", "식비|this"], ["식비 예산 얼마 남았어", "식비|this"], ["식비 얼마 남았나", "식비|this"], ["카페/간식 얼마 썼어요?", "카페/간식|this"],
     ["식비 얼마 썼어 5000원", null], ["식비 3만원 얼마 썼어", null], ["얼마 썼어", null], ["이번 달 얼마 썼어", null], ["식비 얼마", null], ["식비 썼어", null],
-    ["식비 외식 얼마 썼어", null], ["지난달 식비", null], ["다음달 식비 얼마 썼어", null], ["식비 남았어", null], ["식비 예산", null], ["5월 식비 얼마 썼어", null],
+    // 여러 낱말 후보(Codex 처음 검토 P2): 이름인지는 부르는 곳이 그 가계부 분류와 정확히 대조한다(없으면 예전 길 — 위 ‘분류 물음 아님’ 장면).
+    ["식비 외식 얼마 썼어", "식비 외식|this"], ["반려동물 병원비 얼마 썼어", "반려동물 병원비|this"], ["반려동물   병원비 얼마 썼어", "반려동물 병원비|this"],
+    ["이번 달 반려동물 병원비", "반려동물 병원비|this"], ["반려동물 병원비 남은 예산", "반려동물 병원비|this"], ["지난달 반려동물 병원비 얼마 썼어", "반려동물 병원비|last"],
+    ["갑 을 병 정 무 기 경 신 얼마 썼어", "갑 을 병 정 무 기 경 신|this"], ["갑 을 병 정 무 기 경 신 임 얼마 썼어", null], [`${"가".repeat(81)} 얼마 썼어`, null],
+    ["이번 달 요약 보여줘", null], ["지난달 기록 보여줘", null], ["이번 달 얼마나 썼어", null], ["오늘 식비 얼마 썼어", null], ["식비 예산 얼마 썼어", null],
+    ["지난달 식비", null], ["다음달 식비 얼마 썼어", null], ["다음 달 식비 얼마 썼어", null], ["내달 식비 얼마 썼어", null], ["식비 남았어", null], ["식비 예산", null], ["5월 식비 얼마 썼어", null],
     ["만원 얼마 썼어", null], ["삼천원 얼마 썼어", null], ["이번 달 오천원", null],
   ]) check(() => eq(parse(text), expected, `② 물음 꼴 ‘${text}’`), "② forms");
 }
 
 // ── ③ 기타지출 답의 분류 단추와 키워드 기억 ─────────────────────────────────────────────────────────────────────────────
 const catButtons = (reply) => reply.buttons.filter((b) => /분류 \S+$/.test(b));
+// Codex 처음 검토(P1·검사 P2): 옛 단추를 누른 요청이 바꾼 기록(칸 하나라도)과 키워드 쓰기(키워드 표·사용자 분류 목록) 수를 센다.
+const rowsById = (fx) => new Map(fx.db.transactions.map((r) => [String(r.id), JSON.stringify(r)]));
+const changedIds = (fx, before) => [...rowsById(fx)].filter(([id, json]) => before.get(id) !== json).map(([id]) => id);
+const sendOf = (reply, label) => (reply.buttons.find((b) => b.startsWith(`${label}→`)) || "").slice(label.length + 1);
+const pressOld = async (fx, text, opts = {}) => {
+  const before = rowsById(fx);
+  const keywordsBefore = JSON.stringify(keywordsOf(fx));
+  let writes = 0;
+  const stop = intercept(async ({ url, method, init }) => {
+    if (method !== "GET" && url.pathname.endsWith("/accountbook_settings") && /category_keywords|custom_categories/.test(String(init?.body || "") + decodeURIComponent(url.search))) writes += 1;
+    return null;
+  });
+  let reply;
+  try { reply = await say(fx, text, opts); } finally { stop(); }
+  return { reply, changed: changedIds(fx, before), writes, keywordsSame: JSON.stringify(keywordsOf(fx)) === keywordsBefore };
+};
 await scene(async (fx) => {
   addTx(fx, { date: "2026-12-01", amount: 30000, category: "외식", memo: "회식" });
   addTx(fx, { date: "2026-12-02", amount: 9000, category: "카페/간식", memo: "카페" });
   addTx(fx, { date: "2026-12-03", amount: 5000, category: "교통", memo: "버스" });
   const first = await say(fx, "모모네 13000원");
   check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 기타지출"), `③ 기타지출 저장(준비) (${head(first.text)})`), "③ top");
-  check(() => eq(JSON.stringify(first.buttons.slice(0, 3)), JSON.stringify(["외식→수정 01번 모모네 분류 외식", "카페/간식→수정 01번 모모네 분류 카페/간식", "교통→수정 01번 모모네 분류 교통"]),
-    `③ 이번 달 많이 쓴 분류 셋이 맨 앞 (${first.buttons.join(" / ")})`), "③ top");
+  check(() => eq(JSON.stringify(first.buttons.slice(0, 3)), JSON.stringify(["외식→12월 5일 수정 01번 모모네 분류 외식", "카페/간식→12월 5일 수정 01번 모모네 분류 카페/간식", "교통→12월 5일 수정 01번 모모네 분류 교통"]),
+    `③ 이번 달 많이 쓴 분류 셋이 맨 앞(1:1 단추는 오늘 기록도 날짜를 넣는다 — Codex 처음 검토 P1) (${first.buttons.join(" / ")})`), "③ top");
   check(() => ok(first.buttons.length > 3 && first.buttons.slice(3).every((b) => !/분류 \S+$/.test(b)), `③ 분류 단추 뒤에 요약 단추 (${first.buttons.join(" / ")})`), "③ top");
-  const edited = await say(fx, "수정 01번 모모네 분류 외식");
+  const edited = await say(fx, sendOf(first, "외식"));
   check(() => ok(edited.text.includes("01번 분류를 '외식'으로 변경했어요"), `③ 단추 → 분류 바꿈 (${head(edited.text)})`), "③ edit");
   check(() => ok(edited.text.endsWith(TEXT.remember("모모네", "는", "외식", "으로")), `③ 기억 한 줄 (${head(edited.text)})`), "③ edit");
   check(() => eq(fx.db.transactions.find((r) => r.memo === "모모네")?.category, "외식", "③ 기록 분류 = 외식"), "③ edit");
@@ -357,8 +438,14 @@ await scene(async (fx) => {
   const next = await say(fx, "모모네 14000원");
   check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 외식"), `③ 다음 같은 말은 외식 (${head(next.text)})`), "③ next");
   check(() => eq(catButtons(next).length, 0, `③ 기타지출이 아니면 분류 단추 없음 (${next.buttons.join(" / ")})`), "③ next");
+  // 이미 다른 분류(외식)인 기록에 단추 꼴 글을 보내면 고치지 않고 보통 명령을 알려 준다(Codex 처음 검토 P1 — 단추는 아직 기타지출인 그 기록만 고친다).
+  const guardedOther = await pressOld(fx, "수정 02번 모모네 분류 카페/간식");
+  check(() => eq(guardedOther.reply.text, "02번 - 모모네 / 14,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘수정 02번 분류 카페/간식’ 라고 보내 주세요.",
+    `③ 이미 다른 분류면 단추 꼴 글로 고치지 않음 (${head(guardedOther.reply.text)})`), "③ overlap");
+  check(() => ok(guardedOther.reply.result === "clarify" && !guardedOther.changed.length && !guardedOther.writes && guardedOther.keywordsSame,
+    `③ 이미 다른 분류 → 되묻기(${guardedOther.reply.result})·바뀐 기록 ${guardedOther.changed.length}·키워드 쓰기 ${guardedOther.writes}`), "③ overlap");
   // 겹침: 같은 낱말을 다른 분류로 고치면 앞 분류에서 빼고 새 분류에 넣는다(마지막 고침이 이긴다).
-  const moved = await say(fx, "수정 02번 모모네 분류 카페/간식");
+  const moved = await say(fx, "수정 02번 분류 카페/간식");
   check(() => ok(moved.text.endsWith(TEXT.remember("모모네", "는", "카페/간식", "으로")), `③ 겹침 — 다시 기억 (${head(moved.text)})`), "③ overlap");
   const map = keywordsOf(fx);
   check(() => ok(!(map["expense::외식"] || []).includes("모모네") && (map["expense::카페/간식"] || []).includes("모모네"), `③ 겹침 — 외식에서 빼고 카페/간식에 (${JSON.stringify(map)})`), "③ overlap");
@@ -404,7 +491,7 @@ await scene(async (fx) => {
 // 기본값(이번 달 기록 없음) · 어제 날짜(1:1 은 날짜 붙은 단추 · 단톡방은 단추 없음) · 낱말 둘(가장 긴 뒤 낱말로 단추, 기억 없음) · 막는 말만(단추 없음).
 await scene(async (fx) => {
   const reply = await say(fx, "모모네 13000원");
-  check(() => eq(JSON.stringify(catButtons(reply)), JSON.stringify(["외식→수정 01번 모모네 분류 외식", "카페/간식→수정 01번 모모네 분류 카페/간식", "장보기→수정 01번 모모네 분류 장보기"]),
+  check(() => eq(JSON.stringify(catButtons(reply)), JSON.stringify(["외식→12월 5일 수정 01번 모모네 분류 외식", "카페/간식→12월 5일 수정 01번 모모네 분류 카페/간식", "장보기→12월 5일 수정 01번 모모네 분류 장보기"]),
     `③ 기록 없는 달은 외식·카페/간식·장보기 (${reply.buttons.join(" / ")})`), "③ defaults");
   const past = await say(fx, "어제 하늘정원 7000원");
   check(() => eq(catButtons(past)[0], "외식→12월 4일 수정 01번 하늘정원 분류 외식", `③ 어제 기록은 날짜 붙은 단추 (${past.buttons.join(" / ")})`), "③ past");
@@ -412,7 +499,7 @@ await scene(async (fx) => {
   check(() => ok(pastEdit.text.endsWith(TEXT.remember("하늘정원", "은", "외식", "으로")), `③ 날짜 붙은 단추 → 고침 + 기억 (${head(pastEdit.text)})`), "③ past");
   check(() => eq(fx.db.transactions.find((r) => r.memo === "하늘정원")?.category, "외식", "③ 어제 기록 분류 = 외식"), "③ past");
   const two = await say(fx, "모모네 하하네 9000원");
-  check(() => eq(catButtons(two)[0], "외식→수정 02번 하하네 분류 외식", `③ 낱말 둘 → 가장 긴 뒤 낱말로 단추 (${two.buttons.join(" / ")})`), "③ two");
+  check(() => eq(catButtons(two)[0], "외식→12월 5일 수정 02번 하하네 분류 외식", `③ 낱말 둘 → 가장 긴 뒤 낱말로 단추 (${two.buttons.join(" / ")})`), "③ two");
   const twoEdit = await say(fx, "수정 02번 하하네 분류 외식");
   check(() => ok(twoEdit.text.includes("02번 분류를 '외식'으로 변경했어요") && !twoEdit.text.includes("다음부터"), `③ 낱말 둘 → 고치지만 기억 안 함 (${head(twoEdit.text)})`), "③ two");
   const blocked = await say(fx, "결제 8000원");
@@ -432,14 +519,110 @@ await scene(async (fx) => {
   const snapshot = JSON.stringify(fx.db.transactions.map((r) => `${r.memo}|${r.category}`));
   const shifted = await say(fx, "수정 02번 모모 분류 외식");
   check(() => ok(shifted.text.endsWith(TEXT.shifted), `③ 번호가 바뀌면 안내 (${head(shifted.text)})`), "③ shifted");
+  check(() => eq(shifted.result, "clarify", "③ 번호가 바뀜 → 다시 확인해 달라는 되묻기(clarify — Codex 처음 검토 P2, V148 6-k 표와 같다)"), "③ shifted");
   check(() => ok(shifted.text.startsWith("02번 - 호호"), `③ 지금 그 번호의 기록을 보여 준다 (${head(shifted.text)})`), "③ shifted");
   check(() => eq(JSON.stringify(fx.db.transactions.map((r) => `${r.memo}|${r.category}`)), snapshot, "③ 번호가 바뀌면 아무 기록도 고치지 않는다"), "③ shifted");
   check(() => eq(JSON.stringify(keywordsOf(fx)), "{}", "③ 번호가 바뀌면 키워드도 쓰지 않는다"), "③ shifted");
   const missing = await say(fx, "수정 09번 모모 분류 외식");
   check(() => eq(missing.text, TEXT.shifted, `③ 없는 번호도 같은 안내 (${head(missing.text)})`), "③ shifted");
-  check(() => eq(missing.result, "ok", "③ 번호 안내 결과 머리 ok(안내 — 글 판정과 같다)"), "③ shifted");
+  check(() => eq(missing.result, "clarify", "③ 없는 번호 → 되묻기(clarify)"), "③ shifted");
   const right = await say(fx, "수정 01번 모모 분류 외식");
   check(() => ok(right.text.includes("01번 분류를 '외식'으로 변경했어요"), `③ 당겨진 번호로 다시 누르면 고친다 (${head(right.text)})`), "③ shifted");
+});
+// Codex 처음 검토(P1·검사 P2): 옛 단추가 다른 기록을 고치지 않는다 — 그 날짜·번호 기록에서 단추를 만들 때와 같은 함수로 뽑은 낱말이 단추 낱말과 정확히 같고 그 기록이
+// 아직 기타지출일 때만 고친다. 어긋나면 기록도 키워드도 그대로(기록마다 바뀐 칸 수 0·키워드 쓰기 0). 같은 날·같은 메모·둘 다 기타지출인 두 건은 가리지 못한다(남는
+// 위험 — 같은 가게라 해가 작다. 서버에 단추 세션을 두면 저장 답마다 DB 호출이 는다).
+await scene(async (fx) => {
+  await say(fx, "하하 5000원");
+  const second = await say(fx, "모모 6000원");
+  const old = sendOf(second, "외식");
+  check(() => eq(old, "12월 5일 수정 02번 모모 분류 외식", `③ 옛 단추(준비) (${second.buttons.join(" / ")})`), "③ old partial");
+  await say(fx, "모모상점 7000원");
+  await say(fx, "삭제 01번");
+  const pressed = await pressOld(fx, old);
+  check(() => eq(pressed.reply.text, "02번 - 모모상점 / 7,000원 / - / 기타지출\n번호가 바뀌었어요. ‘12월 5일 기록 보기’ 에서 번호를 확인해 주세요.",
+    `③ 부분 일치(‘모모’ ⊂ ‘모모상점’) → 고치지 않음 (${head(pressed.reply.text)})`), "③ old partial");
+  check(() => eq(pressed.reply.result, "clarify", "③ 부분 일치 → 되묻기"), "③ old partial");
+  check(() => ok(!pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 부분 일치 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old partial");
+});
+// 두 번 누름(이미 그 분류) · 같은 기록의 다른 분류 단추(이미 다른 분류) · 같은 메모인데 이미 고친 기록이 당겨진 번호.
+await scene(async (fx) => {
+  const first = await say(fx, "모모 6000원");
+  const done1 = await say(fx, sendOf(first, "외식"));
+  check(() => ok(done1.text.includes("01번 분류를 '외식'으로 변경했어요"), `③ 첫 누름(준비) (${head(done1.text)})`), "③ old twice");
+  const twice = await pressOld(fx, sendOf(first, "외식"));
+  check(() => eq(twice.reply.text, "01번 - 모모 / 6,000원 / - / 외식\n이미 ‘외식’ 분류예요. 아무것도 바꾸지 않았어요.", `③ 두 번 누름 → 이미 그 분류 (${head(twice.reply.text)})`), "③ old twice");
+  check(() => ok(twice.reply.result === "ok" && !twice.changed.length && !twice.writes && twice.keywordsSame, `③ 두 번 누름 → 처리함(${twice.reply.result})·바뀐 기록 ${twice.changed.length}·키워드 쓰기 ${twice.writes}`), "③ old twice");
+  const other = await pressOld(fx, sendOf(first, "카페/간식"));
+  check(() => eq(other.reply.text, "01번 - 모모 / 6,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.",
+    `③ 같은 기록의 다른 분류 단추 → 고치지 않고 보통 명령 안내 (${head(other.reply.text)})`), "③ old twice");
+  check(() => ok(other.reply.result === "clarify" && !other.changed.length && !other.writes && other.keywordsSame, `③ 다른 분류 단추 → 되묻기·바뀐 기록 ${other.changed.length}·키워드 쓰기 ${other.writes}`), "③ old twice");
+  // 같은 메모의 둘째 기록(기억한 키워드로 외식) 뒤 첫 기록을 지우면 둘째가 01번 — 옛 01번 단추는 이미 외식이라 고치지 않는다.
+  const sameMemo = await say(fx, "모모 6500원");
+  check(() => ok(sameMemo.text.startsWith("02번 - 모모 / 6,500원 / - / 외식"), `③ 같은 메모 둘째 기록(준비) (${head(sameMemo.text)})`), "③ old same memo");
+  await say(fx, "삭제 01번");
+  const shiftedSame = await pressOld(fx, sendOf(first, "카페/간식"));
+  check(() => ok(shiftedSame.reply.text.endsWith("지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.") && shiftedSame.reply.text.startsWith("01번 - 모모 / 6,500원"),
+    `③ 같은 메모가 당겨진 번호 → 고치지 않음 (${head(shiftedSame.reply.text)})`), "③ old same memo");
+  check(() => ok(!shiftedSame.changed.length && !shiftedSame.writes && shiftedSame.keywordsSame, `③ 같은 메모가 당겨진 번호 → 바뀐 기록 ${shiftedSame.changed.length}·키워드 쓰기 ${shiftedSame.writes}`), "③ old same memo");
+});
+// 1:1 가계부를 바꾼 뒤 앞 가계부에서 받은 단추: 지금 가계부의 같은 날짜·번호 기록이 다른 메모면 고치지 않는다.
+await scene(async (fx) => {
+  const first = await say(fx, "모모 6000원");
+  const old = sendOf(first, "외식");
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
+  const there = await say(fx, "하하 5000원");
+  check(() => ok(there.text.includes("하하 / 5,000원") && fx.db.transactions.some((r) => r.household_id === "house-trip" && r.memo === "하하"), `③ 가계부 바꿈(준비) (${head(there.text)})`), "③ old switch");
+  const pressed = await pressOld(fx, old);
+  check(() => ok(pressed.reply.text.endsWith("번호가 바뀌었어요. ‘12월 5일 기록 보기’ 에서 번호를 확인해 주세요."), `③ 가계부를 바꾼 뒤 옛 단추 → 고치지 않음 (${head(pressed.reply.text)})`), "③ old switch");
+  check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 가계부 바꾼 뒤 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old switch");
+  check(() => eq(fx.db.transactions.find((r) => r.memo === "모모")?.category, "기타지출", "③ 앞 가계부의 기록도 그대로"), "③ old switch");
+});
+// 자정이 지난 뒤: 1:1 단추는 날짜를 품어 그 날짜의 기록을 고친다(다음 날 같은 번호는 그대로). 단톡방 단추는 오늘 기록만 찾아, 다음 날 같은 번호가 다른 메모면 고치지 않는다.
+await scene(async (fx) => {
+  const first = await say(fx, "모모 6000원");
+  const old = sendOf(first, "외식");
+  globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
+  const next = await say(fx, "하하 5000원");
+  check(() => ok(next.text.startsWith("01번 - 하하 / 5,000원"), `③ 다음 날 01번(준비) (${head(next.text)})`), "③ old midnight");
+  const pressed = await pressOld(fx, old);
+  check(() => ok(pressed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && pressed.reply.text.includes("2026-12-05"), `③ 자정 뒤 어제의 1:1 단추 → 그 날짜의 기록 (${head(pressed.reply.text)})`), "③ old midnight");
+  check(() => eq(JSON.stringify(fx.db.transactions.filter((r) => ["모모", "하하"].includes(r.memo)).map((r) => `${String(r.transaction_date).slice(0, 10)}|${r.memo}|${r.category}`).sort()),
+    JSON.stringify(["2026-12-05|모모|외식", "2026-12-06|하하|기타지출"]), "③ 자정 뒤 — 다음 날 01번(하하)은 그대로"), "③ old midnight");
+  check(() => eq(pressed.changed.length, 1, "③ 자정 뒤 — 바뀐 기록 하나"), "③ old midnight");
+});
+await scene(async (fx) => {
+  await linkRoom(fx);
+  const first = await say(fx, "모모 6000원", { room: ROOM });
+  const old = sendOf(first, "01번 모모 분류 외식");
+  check(() => eq(old, "01번 모모 분류 외식", `③ 방 단추(준비) (${first.buttons.join(" / ")})`), "③ old midnight room");
+  globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
+  await say(fx, "하하 5000원", { room: ROOM });
+  const pressed = await pressOld(fx, old, { room: ROOM });
+  check(() => ok(pressed.reply.text.endsWith(TEXT.shifted), `③ 자정 뒤 어제의 방 단추 → 오늘 01번(다른 메모)은 고치지 않음 (${head(pressed.reply.text)})`), "③ old midnight room");
+  check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 자정 뒤 방 단추 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old midnight room");
+});
+// 번호 범위(Codex 처음 검토 P2): 단추는 받는 꼴과 같은 01~99번만 낸다 — 그날 100번째 기록에는 분류 단추가 없다.
+// 번호는 그날 기록의 created_at 순서다. 픽스처는 새 기록의 created_at 을 기계 시계로 적으므로(장면 시계 withClock 은 보지 않음)
+// 깔아 둔 99건은 어느 기계 시계보다도 먼저 만든 기록으로 둔다(날짜 바꿔 돌리기에서 기계 시계가 12-05 앞이면 새 기록이 01번이 됐다).
+await scene(async (fx) => {
+  for (let i = 0; i < 99; i += 1) addTx(fx, { date: TODAY, amount: 1000, category: "외식", memo: `점심${i}`, createdAt: "2026-01-01T00:00:00.000Z" });
+  const reply = await say(fx, "모모 6000원");
+  check(() => ok(reply.text.startsWith("100번 - 모모 / 6,000원 / - / 기타지출"), `③ 100번째 기록(준비) (${head(reply.text)})`), "③ seq 100");
+  check(() => eq(catButtons(reply).length, 0, `③ 100번 이상은 분류 단추 없음 (${reply.buttons.join(" / ")})`), "③ seq 100");
+});
+// 결제수단 이름(더 찾음 — Codex 처음 검토 P1 을 고치다): 단추를 만드는 저장 답과 단추를 받는 고치기·기억이 같은 목록(등록 결제수단 이름 모두)으로 낱말을 뽑는다.
+// 예전에는 기억 쪽이 앞 10개·20자까지만 보아, 11번째 결제수단 이름이 든 메모는 단추를 눌러도 기억하지 않았다.
+await scene(async (fx) => {
+  const assets = Array.from({ length: 10 }, (_, i) => ({ id: `pa-v162-${i}`, name: `모의통장${String.fromCharCode(0xAC00 + i)}`, kind: "bank_account" }));
+  putSetting(fx, "payment_assets:house-home", JSON.stringify([...assets, { id: "pa-v162-pocket", name: "하늘주머니", kind: "cash" }]));
+  const saved = await say(fx, "하하네 하늘주머니 9000원");
+  const send = sendOf(saved, "외식");
+  check(() => eq(send, "12월 5일 수정 01번 하하네 분류 외식", `③ 결제수단 이름을 뺀 낱말로 단추 (${head(saved.text)} / ${saved.buttons.join(" / ")})`), "③ methods");
+  const pressed = await pressOld(fx, send);
+  check(() => ok(pressed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && pressed.reply.text.endsWith(TEXT.remember("하하네", "는", "외식", "으로")),
+    `③ 11번째 결제수단 이름이 든 메모 → 고치고 기억 (${head(pressed.reply.text)})`), "③ methods");
+  check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["하하네"] }), "③ 결제수단 이름이 아닌 낱말만 기억"), "③ methods");
 });
 // 단톡방: 오늘 기록만, 보낼 글이 14자 안인 단추만(‘01번 모모 분류 카페/간식’ 15자는 뺌). 칸 이름과 비슷한 낱말(‘모모’ ≈ 메모)도 단추 글대로 고친다.
 await scene(async (fx) => {
@@ -486,6 +669,46 @@ await scene(async (fx) => {
   check(() => ok(failed.text.includes("03번 분류를 '장보기'로 변경했어요") && !failed.text.includes("다음부터"), `③ 쓰기 실패 → 줄 없음 (${head(failed.text)})`), "③ write");
   check(() => ok(!(keywordsOf(fx)["expense::장보기"] || []).includes("호호네"), "③ 쓰기 실패 → 키워드 없음"), "③ write");
 });
+// Codex 처음 검토(P1·검사 P2): 사용자 분류 자체 키워드(분류 표가 없는 운영 모드에서는 custom_categories 목록 — 웹 편집기·분류기가 키워드 표와 합친 목록을 쓴다)도
+// 같이 본다. 취미 자체 키워드 ‘모모네’ 를 외식으로 고치면 취미에서 빼고 외식 키워드 표에 넣어, 다음 카카오 기록과 웹 직접 입력이 모두 외식이다(예전에는 외식 키워드
+// 표에만 더해 같은 길이의 앞 카드인 취미가 다시 이겼다).
+await scene(async (fx) => {
+  putSetting(fx, "custom_categories:house-home", JSON.stringify([{ id: "cat-v162-hobby", household_id: "house-home", name: "취미", type: "expense", sort_order: 100, keywords: ["모모네", "보드게임"] }]));
+  const first = await say(fx, "모모네 13000원");
+  check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 취미"), `③ 자체 키워드로 취미(준비) (${head(first.text)})`), "③ own keyword");
+  const edit = await say(fx, "수정 01번 분류 외식");
+  check(() => ok(edit.text.includes("01번 분류를 '외식'으로 변경했어요") && edit.text.endsWith(TEXT.remember("모모네", "는", "외식", "으로")), `③ 자체 키워드 낱말도 옮겨 기억 (${head(edit.text)})`), "③ own keyword");
+  const own = (() => { try { return JSON.parse(settingOf(fx, "custom_categories:house-home") || "[]"); } catch (_) { return []; } })().find((c) => c.name === "취미");
+  check(() => eq(JSON.stringify(own?.keywords), JSON.stringify(["보드게임"]), "③ 취미 자체 키워드에서 ‘모모네’ 만 뺌"), "③ own keyword");
+  check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["모모네"] }), "③ 외식 키워드 표에 ‘모모네’"), "③ own keyword");
+  const next = await say(fx, "모모네 14000원");
+  check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 외식"), `③ 다음 카카오 기록은 외식 (${head(next.text)})`), "③ own keyword");
+  const web = await PAY.resolveManualInputClassification(fx.env, "house-home", "expense", { raw_text: "모모네 15000원" });
+  check(() => eq(web?.category, "외식", `③ 웹 직접 입력도 외식 (${JSON.stringify(web).slice(0, 120)})`), "③ own keyword");
+  const board = await say(fx, "보드게임 20000원");
+  check(() => ok(board.text.startsWith("03번 - 보드게임 / 20,000원 / - / 취미"), `③ 남은 자체 키워드는 그대로 취미 (${head(board.text)})`), "③ own keyword");
+});
+// 30개 상한은 목표 분류의 합친 목록(자체 + 키워드 표)으로 본다 — 자체 키워드 30개인 분류에는 기억하지 않는다(합친 목록에서 새 낱말이 잘려 쓰이지 않으므로).
+await scene(async (fx) => {
+  const own = Array.from({ length: 30 }, (_, i) => `취미낱말${String.fromCharCode(0xAC00 + i)}`);
+  putSetting(fx, "custom_categories:house-home", JSON.stringify([{ id: "cat-v162-hobby", household_id: "house-home", name: "취미", type: "expense", sort_order: 100, keywords: own }]));
+  await say(fx, "모모네 13000원");
+  const full = await pressOld(fx, "수정 01번 분류 취미");
+  check(() => ok(full.reply.text.includes("01번 분류를 '취미'로 변경했어요") && full.reply.text.endsWith(TEXT.full), `③ 자체 키워드 30개인 분류 → 가득 안내 (${head(full.reply.text)})`), "③ own full");
+  check(() => ok(!full.writes && full.keywordsSame, `③ 자체 키워드 30개 → 키워드 쓰기 ${full.writes}`), "③ own full");
+  const next = await say(fx, "모모네 14000원");
+  check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 기타지출"), `③ 가득이면 다음 기록은 그대로 (${head(next.text)})`), "③ own full");
+});
+// 써도 분류기가 그 분류를 내지 않으면(다른 분류 이름이 그 낱말과 같아 같은 길이 겨룸에서 짐) 쓰지 않고 ‘다음부터 …’ 줄도 붙이지 않는다.
+await scene(async (fx) => {
+  addCustomCategories(fx, [["모모네", "expense"]]);
+  const first = await say(fx, "모모네 13000원");
+  check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 모모네"), `③ 같은 이름의 사용자 분류(준비) (${head(first.text)})`), "③ shadowed");
+  const shadowed = await pressOld(fx, "수정 01번 분류 외식");
+  check(() => ok(shadowed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && !shadowed.reply.text.includes("다음부터") && !shadowed.reply.text.includes(TEXT.full),
+    `③ 이름과 같은 낱말 → 분류만 바꾸고 기억 줄 없음 (${head(shadowed.reply.text)})`), "③ shadowed");
+  check(() => ok(!shadowed.writes && shadowed.keywordsSame, `③ 겨룸에서 지는 낱말 → 키워드 쓰기 ${shadowed.writes}`), "③ shadowed");
+});
 // 낱말 고르기(모듈): 끼니·결제수단·금액·날짜 말과 조사를 떼고 정확히 한 낱말이 남을 때만 기억한다(표는 검증 증거 폴더 work/words-negative.md).
 {
   const cand = (memo, category = "") => EDIT.kakaoKeywordCandidateV229162(memo, { methods: ["국민카드", "급여통장"], category });
@@ -497,22 +720,47 @@ await scene(async (fx) => {
   check(() => eq(EDIT.kakaoCategoryGuardWordV229162("모모네 하하네"), "하하네", "③ 단추 낱말 — 같은 길이면 뒤 낱말"), "③ words");
   check(() => eq(EDIT.kakaoCategoryGuardWordV229162("모모 하하네"), "하하네", "③ 단추 낱말 — 가장 긴 낱말"), "③ words");
   check(() => eq(EDIT.kakaoCategoryGuardWordV229162("메모 결제"), "", "③ 단추 낱말 — 칸 이름·막는 말만이면 없음"), "③ words");
-  for (const [args, expected] of [
-    [{ seq: 1, word: "포케", category: "외식" }, "수정 01번 포케 분류 외식"],
-    [{ seq: 12, word: "포케", category: "외식", dayPrefix: "12월 4일 " }, "12월 4일 수정 12번 포케 분류 외식"],
-    [{ seq: 1, word: "포케", category: "외식", room: true }, "01번 포케 분류 외식"],
-    [{ seq: 1, word: "포케", category: "카페/간식", room: true }, ""],
-    [{ seq: 1, word: "포케", category: "외식", room: true, dayPrefix: "12월 4일 " }, ""],
-    [{ seq: 1, word: "포케", category: "생활 용품" }, ""],
-    [{ seq: 0, word: "포케", category: "외식" }, ""],
-  ]) check(() => eq(EDIT.kakaoCategoryButtonTextV229162(args), expected, `③ 단추 글 ${JSON.stringify(args)}`), "③ button text");
-  for (const [text, expected] of [
-    ["수정 01번 포케 분류 외식", "1|포케|외식"], ["01번 포케 분류 외식", "1|포케|외식"], ["12월 4일 수정 01번 포케 분류 외식", "1|포케|외식"],
-    ["수정 01번 분류 외식", null], ["수정 01번 메모 분류 외식", null], ["수정 01번 포케 분류 생활 용품", null], ["수정 01번 7번가 분류 외식", null], ["수정 01번 포케 분류", null],
-  ]) {
-    const got = EDIT.parseKakaoGuardedCategoryEditV229162(text);
-    check(() => eq(got ? `${got.seq}|${got.word}|${got.category}` : null, expected, `③ 단추 글 받기 ‘${text}’`), "③ guarded");
-  }
+  // 단추 글(Codex 처음 검토 P1·P2): 1:1 은 늘 날짜(그날 기록도 — 해가 다르면 해까지), 단톡방은 오늘 기록만(날짜 자리가 없다), 번호는 받는 꼴과 같은 01~99.
+  await withClock(TODAY, async () => {
+    for (const [args, expected] of [
+      [{ seq: 1, word: "포케", category: "외식", date: TODAY }, "12월 5일 수정 01번 포케 분류 외식"],
+      [{ seq: 12, word: "포케", category: "외식", date: "2026-12-04" }, "12월 4일 수정 12번 포케 분류 외식"],
+      [{ seq: 3, word: "포케", category: "외식", date: "2025-12-31" }, "2025년 12월 31일 수정 03번 포케 분류 외식"],
+      [{ seq: 99, word: "포케", category: "외식", date: TODAY }, "12월 5일 수정 99번 포케 분류 외식"],
+      [{ seq: 100, word: "포케", category: "외식", date: TODAY }, ""],
+      [{ seq: 1, word: "포케", category: "외식" }, ""],
+      [{ seq: 1, word: "포케", category: "외식", room: true, date: TODAY }, "01번 포케 분류 외식"],
+      [{ seq: 1, word: "포케", category: "카페/간식", room: true, date: TODAY }, ""],
+      [{ seq: 1, word: "포케", category: "외식", room: true, date: "2026-12-04" }, ""],
+      [{ seq: 1, word: "포케", category: "외식", room: true }, ""],
+      [{ seq: 1, word: "포케", category: "생활 용품", date: TODAY }, ""],
+      [{ seq: 0, word: "포케", category: "외식", date: TODAY }, ""],
+    ]) check(() => eq(EDIT.kakaoCategoryButtonTextV229162(args), expected, `③ 단추 글 ${JSON.stringify(args)}`), "③ button text");
+    for (const [text, expected] of [
+      ["수정 01번 포케 분류 외식", `1|포케|외식|${TODAY}`], ["01번 포케 분류 외식", `1|포케|외식|${TODAY}`], ["12월 4일 수정 01번 포케 분류 외식", "1|포케|외식|2026-12-04"],
+      ["수정 99번 포케 분류 외식", `99|포케|외식|${TODAY}`], ["수정 100번 포케 분류 외식", null],
+      ["수정 01번 분류 외식", null], ["수정 01번 메모 분류 외식", null], ["수정 01번 포케 분류 생활 용품", null], ["수정 01번 7번가 분류 외식", null], ["수정 01번 포케 분류", null],
+    ]) {
+      const got = EDIT.parseKakaoGuardedCategoryEditV229162(text);
+      check(() => eq(got ? `${got.seq}|${got.word}|${got.category}|${got.date}` : null, expected, `③ 단추 글 받기 ‘${text}’`), "③ guarded");
+    }
+  });
+  // 그 번호 기록이 단추가 가리키던 기록인지(Codex 처음 검토 P1): 단추를 만들 때와 같은 낱말 함수·결제수단 목록으로 정확히 같고 아직 기타지출인 지출일 때만 match.
+  for (const [row, word, methods, expected] of [
+    [{ memo: "모모", category: "기타지출", type: "expense" }, "모모", [], "match"],
+    [{ memo: "모모상점", category: "기타지출", type: "expense" }, "모모", [], "word"],
+    [{ memo: "모모 상점", category: "기타지출", type: "expense" }, "모모", [], "word"],
+    [{ memo: "모모", category: "외식", type: "expense" }, "모모", [], "category"],
+    [{ memo: "모모", category: "기타지출", type: "income" }, "모모", [], "word"],
+    [{ memo: "점심 모모 국민카드", category: "기타지출", type: "expense" }, "모모", ["국민카드"], "match"],
+    [{ memo: "모모 국민카드", category: "기타지출", type: "expense" }, "국민카드", [], "word"],
+    [{ memo: "모모 하하네", category: "기타지출", type: "expense" }, "하하네", [], "match"],
+    [{ memo: "모모 하하네", category: "기타지출", type: "expense" }, "모모", [], "word"],
+    [{ memo: "", category: "기타지출", type: "expense" }, "모모", [], "word"],
+  ]) check(() => eq(EDIT.kakaoGuardedCategoryRowStatusV229162(row, word, { methods }), expected, `③ 그 번호 기록 상태 ${JSON.stringify(row)} · ‘${word}’`), "③ row status");
+  check(() => eq(JSON.stringify(EDIT.kakaoKeywordMethodNamesV229162([{ name: " 국민카드 " }, { name: "국민카드" }, { name: "" }, { name: "급여통장" }])), JSON.stringify(["국민카드", "급여통장"]), "③ 결제수단 이름 목록(단추·받기 같은 목록)"), "③ row status");
+  const manyMethods = [...Array.from({ length: 12 }, (_, i) => ({ name: `결제수단${i}` })), { name: "아주긴결제수단이름입니다아주긴결제수단이름" }];
+  check(() => eq(JSON.stringify(EDIT.kakaoKeywordMethodNamesV229162(manyMethods)), JSON.stringify(manyMethods.map((m) => m.name)), "③ 결제수단 이름 목록은 모두(앞 10개·20자로 자르지 않음)"), "③ row status");
   // 사용자 키워드 적용(모듈 — 카카오 저장·웹 직접 입력이 함께 씀): 기본 판정 분류와 이름이 같은 카드는 뒤에 붙인 기본 분류 이름만으로는 겨루지 않는다.
   // 원문에 그 분류 이름을 직접 쓴 때와, 기본 분류 이름을 키워드로 둔 다른 분류(‘먹는돈’ ← 외식)는 예전과 같다.
   const card = (name, keywords) => ({ name, type: "expense", keywords });
@@ -524,6 +772,27 @@ await scene(async (fx) => {
     [[card("먹는돈", ["외식"]), card("외식", ["하늘정원"])], "점심 9000원", "점심", "외식", "먹는돈", "기본 분류 이름을 키워드로 둔 분류는 그대로"],
     [[card("외식", ["하늘정원"])], "버스 1500원", "버스", "교통", "교통", "맞는 카드가 없으면 기본 분류"],
     [[card("외식", ["하늘정원"]), card("교통", ["버스"])], "하늘정원 버스 9000원", "하늘정원 버스", "교통", "외식", "더 긴 키워드가 이김(예전과 같음)"],
+    // Codex 처음 검토(P1): 1단계 = 원문·메모에서 맞은 키워드·카드 이름(가장 긴 것), 비었을 때만 2단계 = 뒤에 붙인 기본 분류 이름에서 맞는 것(앞 판 규칙 그대로).
+    [[card("카페/간식", ["별다방"]), card("생활", ["간식"])], "라떼 5000원", "라떼", "카페/간식", "카페/간식", "‘간식’ 은 뒤에 붙인 ‘카페/간식’ 에만 — 2단계에서 앞 판처럼 카페/간식 카드(더 긴 이름)"],
+    [[card("생활", ["간식"]), card("카페/간식", ["별다방"])], "라떼 5000원", "라떼", "카페/간식", "카페/간식", "카드 순서를 바꿔도 같다"],
+    [[card("생활", ["간식"])], "라떼 5000원", "라떼", "카페/간식", "생활", "카페/간식 카드가 없으면 앞 판처럼 ‘간식’ 키워드(2단계)"],
+    [[card("외식", ["모모네"])], "모모네 라떼 5000원", "모모네 라떼", "카페/간식", "외식", "의도한 바뀜 — 원문의 사용자 키워드가 뒤에 붙인 기본 분류 이름보다 먼저"],
+    [[card("카페/간식", ["별다방"]), card("생활", ["간식"])], "간식 라떼 5000원", "간식 라떼", "카페/간식", "생활", "원문에 쓴 ‘간식’ 은 1단계(예전과 같음)"],
+    // 1단계는 가장 긴 말이 낱말로 있을 때만(바탕과 견준 표 — 더 긴 낱말 속에만 있는 말은 2단계 = 앞 판).
+    [[card("의료/병원", ["약"]), card("문화/여가", ["여행"])], "숙소 예약 24만원", "숙소 예약", "여행", "문화/여가", "‘예약’ 속 ‘약’ 은 1단계로 이기지 않음 — 앞 판처럼 문화/여가"],
+    [[card("용돈", ["커피"]), card("카페/간식", ["별다방"])], "커피머신 89000원", "커피머신", "카페/간식", "카페/간식", "‘커피머신’ 속 ‘커피’ 는 1단계로 이기지 않음 — 앞 판처럼 카페/간식"],
+    [[card("용돈", ["커피"]), card("카페/간식", ["별다방"])], "커피 4500원", "커피", "카페/간식", "용돈", "의도한 바뀜 — 낱말 ‘커피’ 를 둔 사용자 분류가 먼저"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "모모네에서 13000원", "모모네에서", "기타지출", "외식", "조사가 붙은 낱말도 1단계"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "모모네13000원", "모모네", "기타지출", "외식", "금액과 붙여 쓴 낱말도 1단계(숫자는 낱말 경계)"],
+    // 웹 직접 입력·관리자 기록 추가는 메모 없이 원문과 기본 분류만 넘긴다 — 메모의 홀로 쓴 낱말이 경계를 대신하지 않는 꼴로 경계 문자마다 본다.
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "모모네13000원", "", "기타지출", "외식", "메모 없는 입력에서도 금액과 붙여 쓴 낱말은 1단계(숫자는 낱말 경계)"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "모모네·김밥 9000원", "", "기타지출", "외식", "가운뎃점도 낱말 경계"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "모모네,김밥 9000원", "", "기타지출", "외식", "쉼표도 낱말 경계"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "“모모네” 13000원", "", "기타지출", "외식", "따옴표도 낱말 경계"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "(모모네) 13000원", "(모모네)", "기타지출", "외식", "괄호로 감싼 낱말도 1단계(괄호는 글 정규화가 먼저 지운다)"],
+    [[card("외식", ["모모네"]), card("기타지출", ["커피머신"])], "모모네점 13000원", "모모네점", "기타지출", "기타지출", "더 긴 낱말 속(‘모모네점’)이면 2단계 — 앞 판처럼 더 긴 기타지출 카드 이름"],
+    [[card("의료/병원", ["약"]), card("기타지출", ["커피머신"])], "약도 출력 3000원", "약도 출력", "기타지출", "기타지출", "한 글자 말 뒤의 조사 꼴(‘약도’)은 낱말로 보지 않음 — 앞 판처럼"],
+    [[card("의료/병원", ["약"]), card("기타지출", ["커피머신"])], "약 3000원", "약", "기타지출", "의료/병원", "한 글자 말도 홀로 쓰면 낱말"],
   ]) check(() => eq(apply(rows, raw, memo, base), expected, `③ 사용자 키워드 적용 — ${label}`), "③ keyword apply");
 }
 
@@ -537,7 +806,13 @@ await scene(async (fx) => {
     ["젤라또 6000원", "카페/간식"], ["버블티 5500원", "카페/간식"], ["스무디 6000원", "카페/간식"], ["베이글 4000원", "카페/간식"],
     // 넓히지 않음: 끝말·속 말로 다른 물건이 음식이 되지 않는다(사전 앞 판과 같은 답 — 검증 증거 폴더 work/words-negative.md).
     ["빙수기 30000원", "기타지출"], ["와플기계 40000원", "기타지출"], ["와플메이커 35000원", "기타지출"], ["순대볶음 15000원", "기타지출"], ["목욕탕 9000원", "기타지출"],
-    ["면도기 25000원", "기타지출"], ["전기밥솥 120000원", "기타지출"], ["포켓몬 카드 5000원", "기타지출"], ["타코야끼 6000원", "외식"],
+    ["면도기 25000원", "기타지출"], ["전기밥솥 120000원", "기타지출"], ["포켓몬 카드 5000원", "기타지출"],
+    // Codex 처음 검토(P1): 새 낱말이 기구·옷감·다른 말 속에서 맞지 않는다 — 타코는 정확히 ‘타코’ 일 때만(타코야끼·타코벨도 앞 판처럼 기타지출), 와플·빙수는 기구·옷감 예외,
+    // 훠궈·샤브샤브는 냄비 예외(띄어 쓴 꼴은 한 칸).
+    ["타코미터 25000원", "기타지출"], ["타코야끼 6000원", "기타지출"], ["타코벨 15000원", "기타지출"], ["타코 두 개 9000원", "외식"],
+    ["와플팬 30000원", "기타지출"], ["와플 팬 30000원", "기타지출"], ["와플 기계 40000원", "기타지출"], ["와플 메이커 35000원", "기타지출"], ["와플머신 50000원", "기타지출"], ["와플틀 12000원", "기타지출"],
+    ["빙수 기계 30000원", "기타지출"], ["빙수머신 60000원", "기타지출"], ["빙수 그릇 8000원", "기타지출"], ["와플 니트 39000원", "기타지출"], ["와플셔츠 29000원", "기타지출"], ["와플 담요 25000원", "기타지출"],
+    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"], ["크로플 와플 6000원", "카페/간식"],
     ["마라샹궈 소스 장보기 12000원", "장보기"], ["감자탕 재료 장보기 25000원", "장보기"], ["호떡믹스 장보기 6000원", "장보기"], ["배민 마라탕 23000원", "배달"],
     ["커피 4500원", "카페/간식"], ["점심 12000원 국민카드", "외식"], ["월세 50만원 이체", "주거/월세"],
   ]) check(() => eq(cat(text), expected, `④ ‘${text}’ → ${expected}`), "④ words");
@@ -549,7 +824,7 @@ await scene(async (fx) => {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
     check(() => eq(response.status, status, `④ 새 분류 규칙 주소 ${path}`), "④ asset");
-    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes("빙수기"), `④ 새 주소에 새 낱말·막는 말`), "④ asset");
+    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes("빙수기") && body.includes("와플팬") && body.includes('"exact":["순대","타코"]') && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·막는 말(타코는 exact)`), "④ asset");
     check(() => ok(/immutable/.test(response.headers.get("cache-control") || ""), "④ 1년 캐시 머리"), "④ asset");
   }
 });
@@ -695,6 +970,17 @@ await scene(async (fx) => {
   check(() => ok(!selectionOf(fx, web.id), "⑤ 열린 고르기 흐름을 끊는 명령 → 선택 없음"), "⑤ choice open");
   check(() => ok(reply.text.startsWith(TEXT.choiceTitle), `⑤ 열린 고르기 흐름을 끊는 명령 → 목록으로 묻는다 (${head(reply.text)})`), "⑤ choice open");
 }, { selectBin: false });
+// Codex 처음 검토(P2): 고르기 목록이 열린 채 ‘시작’ 을 보내도 그 요청에서는 고르지 않는다(요청이 들어올 때의 흐름을 읽는다 — 예전에는 시작이 흐름을 먼저 지워 골랐다).
+await scene(async (fx) => {
+  const web = addWebUser(fx, 9505);
+  const invite = await say(fx, "초대코드", web.who);
+  check(() => ok(invite.text.startsWith("초대코드를 확인할 가계부를 선택해 주세요."), `⑤ 초대 명령은 묻는다(준비) (${head(invite.text)})`), "⑤ start choice open");
+  const start = await say(fx, "시작", web.who);
+  check(() => ok(!selectionOf(fx, web.id) && !markOf(fx, web.id), `⑤ 열린 고르기 흐름에서 시작 → 고르지 않음 (${head(start.text)})`), "⑤ start choice open");
+  check(() => ok(start.text.startsWith(TEXT.choiceTitle) && start.text.includes("1. 내 가계부 · 소유자"), `⑤ 열린 고르기 흐름에서 시작 → 목록으로 묻는다 (${head(start.text)})`), "⑤ start choice open");
+  const picked = await say(fx, "1", web.who);
+  check(() => ok(picked.text.startsWith("✅ ‘내 가계부’ 가계부를 선택했어요.") && selectionOf(fx, web.id) === web.householdId && !markOf(fx, web.id), `⑤ 시작 뒤 목록에서 직접 고름 → 선택·표시 없음 (${head(picked.text)})`), "⑤ start choice open");
+}, { selectBin: false });
 // 한 글자 내용(강한 기록 아님)인데 다른 단계 흐름이 열려 있으면 고르지 않는다(그 흐름이 받을 수 있다).
 await scene(async (fx) => {
   const web = addWebUser(fx, 9503);
@@ -752,8 +1038,29 @@ await scene(async (fx) => {
   let bound;
   const before = ids(fx);
   try { bound = await runtime.bindKakaoGroupByInviteCode(fx.env, { id: web.id }, room, web.invite); } finally { restore(); }
-  check(() => ok(fired && bound?.ok === true, "⑤ 2-1 방 연결 도중 1:1 첫 기록(준비)"), "⑤ race bind");
-  if (reply) notAuto(fx, web.id, before, "2-1 방 연결이 잠금을 쥔 동안", reply);
+  // Codex 처음 검토(검사 P2): 중첩 요청이 실제로 돌고 답이 있었는지 먼저 본다(예전에는 `if (reply)` 안에서만 보아, 중첩 요청이 돌지 않으면 아래 검사가 사라졌다).
+  check(() => ok(fired && bound?.ok === true && !!reply, `⑤ 2-1 방 연결 도중 1:1 첫 기록(준비 — 중첩 요청 ${fired ? "돎" : "안 돎"}·답 ${reply ? "있음" : "없음"})`), "⑤ race bind");
+  notAuto(fx, web.id, before, "2-1 방 연결이 잠금을 쥔 동안", reply || { text: "", buttons: [] });
+}, { selectBin: false });
+// Codex 처음 검토(P1): 잠금 안에서 다시 읽은 최신 역할로 쓰기 권한을 본다 — 처음 읽은 뒤 같은 가계부가 골라지고 역할이 조회 전용이 되면 저장하지 않는다(저장에는 다시
+// 읽은 맥락을 넘긴다).
+await scene(async (fx) => {
+  const web = addWebUser(fx, 9606);
+  let flipped = false;
+  const restore = intercept(async ({ url, method, init }) => {
+    if (!flipped && method === "POST" && url.pathname.endsWith("/rpc/accountbook_claim_operation") && String(init?.body || "").includes(`household-settings-rmw:${web.householdId}`)) {
+      flipped = true;
+      fx.db.household_members.find((m) => m.user_id === web.id).role = "viewer";
+      putSetting(fx, `kakao_selected_household_v2251:${web.id}`, web.householdId);
+    }
+    return null;
+  });
+  const before = ids(fx);
+  let reply;
+  try { reply = await say(fx, "커피 4500원", web.who); } finally { restore(); }
+  check(() => ok(flipped && !!reply, "⑤ 잠금 직전 역할 강등·같은 가계부 고름(준비)"), "⑤ role");
+  check(() => eq(JSON.stringify(added(fx, before)), "[]", `⑤ 최신 역할이 조회 전용이면 저장하지 않음 (${head(reply?.text)})`), "⑤ role");
+  check(() => ok(String(reply?.text || "").startsWith("👀 조회 전용 권한입니다.\n가계부: 내 가계부"), `⑤ 조회 전용 안내 (${head(reply?.text)})`), "⑤ role");
 }, { selectBin: false });
 // 2-2 새 선택 덮지 않음: 앞 요청이 후보를 읽은 뒤 새 가계부를 만들고 고르면, 앞 요청은 옛 가계부에 저장하지 않고 새 선택을 그대로 둔다.
 await scene(async (fx) => {
@@ -859,6 +1166,60 @@ await scene(async (fx) => {
   check(() => eq(selectionOf(fx, web.id), web.householdId, "⑤ 2-4 표시 지우기 실패 → 선택을 바꾸지 않음"), "⑤ manual fail");
   check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 표시 지우기 실패 → 표시와 선택이 함께 그대로"), "⑤ manual fail");
 }, { selectBin: false });
+// 2-4 (Codex 처음 검토 뒤): 목록 고르기는 이제 그 가계부 잠금 안의 고르기(setKakaoSelectedHouseholdLockedV229162)라, 표시를 지우는 예전 함수(setKakaoSelectedHousehold)는
+// 이미 참여한 가계부를 ‘참여 CODE’ 로 고르는 길·새 가계부를 만든 뒤 고르는 길에 남았다 — 그 길도 표시를 지우고, 지우기가 실패하면 선택을 쓰지 않는다.
+await scene(async (fx) => {
+  const web = addWebUser(fx, 9707);
+  await say(fx, "이번달요약", web.who);
+  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 참여 코드 — 자동 선택(준비)"), "⑤ manual join");
+  fx.db.households.push({ id: "house-web9707-b", name: "둘째 가계부", invite_code: "W9707Y", created_at: "2026-12-05T00:00:00.000Z" });
+  fx.db.household_members.push({ household_id: "house-web9707-b", user_id: web.id, role: "owner", created_at: "2026-12-05T00:00:00.000Z" });
+  const joined = await say(fx, "참여 W9707Y", web.who);
+  check(() => eq(selectionOf(fx, web.id), "house-web9707-b", `⑤ 2-4 이미 참여한 가계부를 참여 코드로 고름 (${head(joined.text)})`), "⑤ manual join");
+  check(() => ok(!markOf(fx, web.id), "⑤ 2-4 참여 코드로 고르면 표시를 지운다"), "⑤ manual join");
+}, { selectBin: false });
+await scene(async (fx) => {
+  const web = addWebUser(fx, 9708);
+  await say(fx, "이번달요약", web.who);
+  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 참여 코드 실패 — 자동 선택(준비)"), "⑤ manual join fail");
+  fx.db.households.push({ id: "house-web9708-b", name: "둘째 가계부", invite_code: "W9708Y", created_at: "2026-12-05T00:00:00.000Z" });
+  fx.db.household_members.push({ household_id: "house-web9708-b", user_id: web.id, role: "owner", created_at: "2026-12-05T00:00:00.000Z" });
+  const restore = intercept(async ({ url, method }) => method === "DELETE" && url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(url.search).includes(`kakao_auto_selected_v229162:${web.id}`)
+    ? new Response(JSON.stringify({ message: "qa delete failure" }), { status: 503, headers: { "content-type": "application/json" } }) : null);
+  try { await say(fx, "참여 W9708Y", web.who); } finally { restore(); }
+  check(() => eq(selectionOf(fx, web.id), web.householdId, "⑤ 2-4 참여 코드 — 표시 지우기 실패 → 선택을 바꾸지 않음"), "⑤ manual join fail");
+  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 참여 코드 — 표시와 선택이 함께 그대로"), "⑤ manual join fail");
+}, { selectBin: false });
+// Codex 처음 검토(P2): 방 연결 정리(표시 읽기 → 선택 비우기)와 사람이 직접 고르기는 같은 가계부 잠금으로 줄을 선다 — 방 연결이 잠금을 쥔 동안 목록에서 같은 가계부를
+// 고르면 지금은 고르지 못했다고 하고 같은 목록을 다시 보여 준다(흐름은 열린 채). 방 연결이 끝난 뒤 다시 고르면 그 선택이 남는다(예전에는 방 연결의 비우기가 방금 사람이
+// 고른 선택까지 지웠다).
+await scene(async (fx) => {
+  const web = addWebUser(fx, 9704);
+  await say(fx, "이번달요약", web.who);
+  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 같은 가계부 다시 고르기 — 자동 선택(준비)"), "⑤ manual race");
+  fx.db.households.push({ id: "house-web9704-b", name: "둘째 가계부", invite_code: "W9704Y", created_at: "2026-12-05T00:00:00.000Z" });
+  fx.db.household_members.push({ household_id: "house-web9704-b", user_id: web.id, role: "owner", created_at: "2026-12-05T00:00:00.000Z" });
+  const list = await say(fx, "가계부 바꾸기", web.who);
+  const mine = (list.text.match(/(\d+)\. 내 가계부/) || [])[1] || "";
+  check(() => ok(mine, `⑤ 같은 가계부 다시 고르기 — 목록(준비) (${head(list.text)})`), "⑤ manual race");
+  let manual = null, fired = false;
+  const restore = intercept(async ({ url, method }) => {
+    if (!fired && method === "PATCH" && url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(url.search).includes("kakao_selected_household_v2251")) {
+      fired = true;
+      manual = await say(fx, mine, web.who);
+    }
+    return null;
+  });
+  let bound;
+  try { bound = await runtime.bindKakaoGroupByInviteCode(fx.env, { id: web.id }, hex("race-manual-same"), web.invite); } finally { restore(); }
+  check(() => ok(fired && !!manual && bound?.ok === true, `⑤ 방 연결 정리 도중 같은 가계부 직접 고르기(준비 — 중첩 요청 ${fired ? "돎" : "안 돎"}·답 ${manual ? "있음" : "없음"}·연결 ${bound?.ok})`), "⑤ manual race");
+  check(() => ok(String(manual?.text || "").startsWith("그 가계부의 설정을 바꾸는 중이라 지금은 고르지 못했어요. 잠시 후 아래에서 다시 선택해 주세요.\n\n") && String(manual?.text || "").includes(`${mine}. 내 가계부`),
+    `⑤ 잠금을 쥔 동안 직접 고르기 → 다시 고르게 (${head(manual?.text)})`), "⑤ manual race");
+  check(() => ok(!selectionOf(fx, web.id) && !markOf(fx, web.id), "⑤ 방 연결이 자동 선택을 비우고 표시를 지움(사람의 고르기는 아직 없음)"), "⑤ manual race");
+  const again = await say(fx, mine, web.who);
+  check(() => ok(again.text.startsWith("✅ ‘내 가계부’ 가계부를 선택했어요."), `⑤ 방 연결 뒤 같은 목록에서 다시 고름 (${head(again.text)})`), "⑤ manual race");
+  check(() => ok(selectionOf(fx, web.id) === web.householdId && !markOf(fx, web.id), "⑤ 다시 고른 선택이 남고 표시는 없다"), "⑤ manual race");
+}, { selectBin: false });
 // #4: ‘가계부 바꾸기’ 의 바로 고르기도 잠금 안에서 흔적을 다시 본다(흔적을 읽은 뒤 연결이 끝나면 목록). 처음 읽은 선택 값이 그사이 바뀌면 덮지 않는다.
 await scene(async (fx) => {
   const web = addWebUser(fx, 9801, { identity: "none" });
@@ -929,6 +1290,57 @@ for (const count of [0, 15, 51]) {
     check(() => ok(selectionOf(fx, "user-other-house") === "house-trip" && markOf(fx, "user-other-house") === "house-trip", "⑤ 2-5 다른 가계부의 표시는 그대로"), "⑤ marks");
     check(() => eq(selectionOf(fx, "user-moved"), "house-trip", "⑤ 2-5 선택 값이 이미 다른 사람의 선택은 비우지 않음"), "⑤ marks");
   });
+}
+// Codex 처음 검토(검사 P2): K3 첫 기록 한 건·세 건과 고른 가계부가 있는 사람의 세 건 저장 DB 호출(답까지/뒤의 일까지)을 적어 둔다 — 한 요청의 바깥 요청 상한 50 안.
+for (const [label, utterance, rows, expected, web] of [
+  ["K3 첫 기록 한 건", "커피 4500원", 1, "34/36", 9901],
+  ["K3 첫 기록 세 건", "커피 4500원\n라떼 5000원\n빵 3000원", 3, "32/34", 9902],
+  ["고른 가계부 세 건", "커피 4500원\n라떼 5000원\n빵 3000원", 3, "9/11", 0],
+]) {
+  await scene(async (fx) => {
+    const who = web ? addWebUser(fx, web).who : { user: BIN };
+    const before = ids(fx);
+    const reply = await say(fx, utterance, who);
+    check(() => eq(added(fx, before).length, rows, `⑤ ${label} 저장(준비) (${head(reply.text)})`), "⑤ calls record");
+    check(() => ok(reply.calls <= 50, `⑤ ${label} DB 호출(뒤의 일까지) ${reply.calls} ≤ 50`), "⑤ calls record");
+    check(() => eq(`${reply.inlineCalls}/${reply.calls}`, expected, `⑤ ${label} DB 호출 기록 — 답까지/뒤의 일까지`), "⑤ calls record");
+  }, { selectBin: !web });
+}
+// Codex 처음 검토(P2): 나간 가계부의 옛 선택을 비우는 쓰기도 조건부다 — 처음 읽은 옛 값일 때만 비운다(그사이 다른 요청이 새 가계부를 고르면 그 선택을 지우지 않는다).
+// 관리 화면·가계부 나가기의 같은 쓰기도 같은 꼴(더 찾음 — 아래 소스 대조).
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-gone");
+  let raced = false;
+  const restore = intercept(async ({ url, method, init }) => {
+    if (!raced && method !== "GET" && url.pathname.endsWith("/accountbook_settings") && (String(init?.body || "") + decodeURIComponent(url.search)).includes("kakao_selected_household_v2251:user-bin") && String(init?.body || "").includes('"value":""')) {
+      raced = true;
+      putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
+    }
+    return null;
+  });
+  let reply;
+  try { reply = await say(fx, "이번달요약"); } finally { restore(); }
+  check(() => ok(raced && !!reply, `⑤ 옛 선택 정리 직전 다른 요청이 고름(준비 — ${raced ? "돎" : "안 돎"})`), "⑤ stale clear");
+  check(() => eq(selectionOf(fx, "user-bin"), "house-trip", "⑤ 옛 선택 정리가 그사이 고른 선택을 지우지 않는다"), "⑤ stale clear");
+}, { selectBin: false });
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-gone");
+  const reply = await say(fx, "이번달요약");
+  check(() => eq(selectionOf(fx, "user-bin"), "", `⑤ 겹침이 없으면 옛 선택을 예전처럼 비움 (${head(reply.text)})`), "⑤ stale clear");
+  putSetting(fx, "kakao_selected_household_v2251:user-wifi", "house-trip");
+  await HBC.clearKakaoSelectedHousehold(fx.env, "user-wifi", { ifValue: "house-home" });
+  check(() => eq(selectionOf(fx, "user-wifi"), "house-trip", "⑤ 조건부 비우기 — 읽은 값이 아니면 그대로"), "⑤ stale clear");
+  await HBC.clearKakaoSelectedHousehold(fx.env, "user-wifi", { ifValue: "house-trip" });
+  check(() => eq(selectionOf(fx, "user-wifi"), "", "⑤ 조건부 비우기 — 읽은 값이면 비움"), "⑤ stale clear");
+}, { selectBin: false });
+{
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(new URL(`${entry.name}/`, dir)) : entry.name.endsWith(".js") ? [new URL(entry.name, dir)] : []);
+  const calls = [];
+  for (const file of walk(MODULE_SOURCES)) {
+    const text = fs.readFileSync(file, "utf8");
+    for (const m of text.matchAll(/await clearKakaoSelectedHousehold\(([^)]*)\)/g)) calls.push(`${file.pathname.split("/modules/")[1]}: ${m[1]}`);
+  }
+  check(() => ok(calls.length >= 4 && calls.every((c) => /ifValue:/.test(c)), `⑤ 선택 비우기 부르는 곳 ${calls.length}곳이 모두 조건부(ifValue) (${calls.filter((c) => !/ifValue:/.test(c)).join(" / ") || "모두"})`), "⑤ stale clear source");
 }
 // 고른 가계부가 있는 사람은 예전 그대로(표시를 쓰지 않는다).
 await scene(async (fx) => {

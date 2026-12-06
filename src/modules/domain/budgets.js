@@ -596,8 +596,9 @@ function kakaoSaveFeedbackTextV229123(rows = [], budgets = [], saved = {}, { ref
 
 // V22.9.162 ①·②·③: ‘그 분류의 이번 달’ 한 묶음. 저장 답 한 줄(①)·분류 물음(②)·기타지출 답의 분류 단추(③)가 같은 자료로 이것을 쓴다. 새 계산식이 없다 —
 //   예산 줄(own)은 budgetSummary 의 categoryAlerts 그대로(‘남은예산’ 의 분류별 줄과 같은 값·같은 찾는 순서), 전체 예산은 budgetSummary 의 budgetedExpense·totalBudget,
-//   분류의 쓴 돈(spent)·건수(count)는 같은 소속 규칙(budgetCategoryNames — 그 달 분류별 예산 이름표로 펼친 상위·하위 이름)과 같은 환불 차감(정규화한 분류마다 빼고
-//   0 아래로 내리지 않음 — budgetSummary 의 byCategory 와 같은 줄)이다. 그 분류에 예산 줄이 있으면 spent 는 그 줄의 사용액과 같다(검사가 본다).
+//   분류의 쓴 돈(spent)·건수(count)는 같은 이름의 예산 줄이 있으면 그 줄의 소속 이름(budgetSummary 의 categories — spent 는 그 줄의 사용액과 같다, 검사가 본다),
+//   없으면 거래의 실제 분류(묶음 분류면 그 아래 분류까지 — kakaoTransactionCategoryNamesV229162)이고, 환불 차감은 같은 규칙(정규화한 분류마다 빼고 0 아래로 내리지
+//   않음 — budgetSummary 의 byCategory 와 같은 줄)이다.
 //   parts = 그 분류에 드는 이름별 쓴 돈(큰 순서), top = 이번 달 쓴 돈이 큰 지출 분류(③ 단추 — 기타지출·기타는 뺀다).
 function kakaoCategoryUsageV229162(rows = [], budgets = [], category = "", { refundDeductions = [] } = {}) {
   const list = safeArray(rows);
@@ -608,8 +609,12 @@ function kakaoCategoryUsageV229162(rows = [], budgets = [], category = "", { ref
   const own = summary.categoryAlerts.find((b) => b.category === name)
     || summary.categoryAlerts.find((b) => normalizeText(b.category) === key)
     || summary.categoryAlerts.find((b) => b.categories.includes(key)) || null;
-  const explicit = new Set(budgetCategoryScope(budgets).groups.map((group) => normalizeText(group.budget.category)));
-  const names = budgetCategoryNames(name, explicit);
+  // V22.9.162(Codex 처음 검토 P1): 쓴 돈·건수에 드는 이름. 같은 이름의 분류별 예산 줄이 이 분류를 덮으면 그 줄의 이름들(‘남은예산’ 과 같은 값 — 옛 ‘외식’ 예산 줄은
+  // 배달·편의점까지 센다, V22.9.79 D-4)이고, 그 밖(예산 없음·전체 예산만·상위 분류 예산·이 분류를 덮지 않는 예산)은 거래의 실제 분류 — 그 분류가 묶음 분류(식비·
+  // 교통/차량 등 — LEGACY_CATEGORY_SPLITS)면 그 아래 분류까지 — 만 더한다. 예전에는 예산 줄을 펼치는 규칙(budgetCategoryNames)을 거래 누적에도 써, 예산이 없는
+  // 달의 ‘외식’ 이 배달까지 더해 ‘외식 35,000원 · 2건’(외식 12,000원 1건)이 됐다.
+  const ownRow = own && normalizeText(own.category) === key;
+  const names = ownRow ? [...own.categories] : kakaoTransactionCategoryNamesV229162(name);
   const byCategory = Object.create(null), counts = Object.create(null), labels = Object.create(null);
   for (const row of list) {
     if (row.type === "income") continue;
@@ -633,6 +638,13 @@ function kakaoCategoryUsageV229162(rows = [], budgets = [], category = "", { ref
     ownInfo: own ? budgetStageInfo(own.spent, own.budget) : null,
     totalInfo: !own && summary.basis === "total" && Number(summary.totalBudget) > 0 ? budgetStageInfo(summary.budgetedExpense, summary.totalBudget) : null,
   };
+}
+
+// 거래 분류 누적의 이름: 그 분류 + 묶음 분류이면 그 아래 분류(정규화한 이름). 예산 줄의 별칭 펼침(교통 → 교통/차량 갈래, 외식 → 식비 갈래)은 쓰지 않는다.
+function kakaoTransactionCategoryNamesV229162(category = "") {
+  const key = normalizeText(category);
+  const group = Object.keys(LEGACY_CATEGORY_SPLITS).find((name) => normalizeText(name) === key);
+  return [...new Set([key, ...(group ? LEGACY_CATEGORY_SPLITS[group].map(normalizeText) : [])])];
 }
 
 function kakaoUsageStageHeadV229162(info = null) {
