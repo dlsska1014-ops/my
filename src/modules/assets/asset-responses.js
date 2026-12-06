@@ -115,7 +115,7 @@ function mobileHomePerformanceAssetResponse(request, url) {
       : path === ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH
       ? '"accountbook-quick-input-v229138-js"'
       : path === AB_CATEGORY_RULES_ASSET_PATH
-      ? '"ab-category-rules-v22995-js"'
+      ? '"ab-category-rules-v229162-js"'
       : path === AB_CURSOR_ASSET_PATH
       ? '"ab-cursor-v22895-mjs"'
       : path === NUMBER_FLOW_ASSET_PATH
@@ -131,7 +131,7 @@ function mobileHomePerformanceAssetResponse(request, url) {
         : path === ACCOUNTBOOK_THEME_JS_ASSET_PATH
           ? '"accountbook-theme-v22946-js"'
         : path === MOBILE_HOME_SHELL_JS_ASSET_PATH
-          ? '"mobile-home-shell-v229160-js"'
+          ? '"mobile-home-shell-v229162-js"'
         : path === ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH
           ? '"accountbook-nav-v22987-js"'
         : path === ACCOUNTBOOK_SEARCH_JS_ASSET_PATH

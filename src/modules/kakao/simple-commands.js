@@ -175,6 +175,26 @@ function isSummaryCommand(text) {
 // 못 알아들음으로 떨어졌다). 띄어쓰기 차이와 끝 물음표만 받고 오타 꼴(‘얼마남앗나’)은 넓게 잡지 않는다.
 const KAKAO_BUDGET_LEFT_ASK_V229159 = /^(?:이번\s?달\s?얼마\s?남았(?:어|나)|얼마\s?남았나|남은\s?(?:돈|예산)\s?알려\s?줘|잔액(?:\s?알려\s?줘)?)\s?[?？]?$/;
 
+// V22.9.162 ②(2026-12-05 사용자 결정 — 분류 물음에 그 분류 한 장으로 답하기): 금액 없는 정확한 꼴만 받는다. 앞 낱말(분류 후보)은 띄어쓰기 없는 한 덩어리이고,
+// 그 가계부의 분류 이름과 정확히 같은지는 부르는 곳(skill-handler.js — resolveKakaoAskCategoryV229162)이 본다. 아니면 예전 길(‘커피 얼마 나갔어’ = 이번 달 요약).
+//   ‘<분류> 얼마 썼어|썼지|썼나|나갔어’(‘얼마나’·‘돈 얼마’·끝말은 isKakaoSpentQuestion 과 같다) · ‘이번 달 <분류>’ · ‘이번 달 <분류> 얼마 썼어’
+//   ‘<분류> 얼마 남았어|남았나’ · ‘<분류> 남은 예산’ · ‘<분류> 예산 얼마 남았어’ · ‘지난달 <분류> 얼마 썼어’(지난달). 그 밖의 기간 말은 예전 길이다.
+const KAKAO_CATEGORY_SPENT_TAIL_V229162 = "(?:돈\\s*)?얼마(?:나)?\\s*(?:썼|나갔)(?:어|지|죠|나|니|냐|는지|더라)?요?(?:\\s*(?:알려줘|보여줘))?";
+const KAKAO_CATEGORY_SPENT_ASK_V229162 = new RegExp(`^(?:(이번|지난)\\s?달\\s+)?([^\\s\\d]\\S{0,19})\\s+${KAKAO_CATEGORY_SPENT_TAIL_V229162}$`);
+const KAKAO_CATEGORY_MONTH_ASK_V229162 = /^이번\s?달\s+([^\s\d]\S{0,19})$/;
+const KAKAO_CATEGORY_LEFT_ASK_V229162 = /^([^\s\d]\S{0,19})\s+(?:(?:예산\s+)?얼마(?:나)?\s*남았(?:어|나|지|니|냐|는지|더라)?요?(?:\s*(?:알려줘|보여줘))?|남은\s?예산)$/;
+function parseKakaoCategoryAskV229162(text = "") {
+  const t = normalizeText(text).replace(/\s*[?？!.~]+$/, "");
+  if (!t || extractAmount(t)) return null;
+  const spent = t.match(KAKAO_CATEGORY_SPENT_ASK_V229162);
+  if (spent) return { category: spent[2], month: spent[1] === "지난" ? "last" : "this" };
+  const month = t.match(KAKAO_CATEGORY_MONTH_ASK_V229162);
+  if (month) return { category: month[1], month: "this" };
+  const left = t.match(KAKAO_CATEGORY_LEFT_ASK_V229162);
+  if (left) return { category: left[1], month: "this" };
+  return null;
+}
+
 // 이름 입력 단계의 조회 판정(guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8)도 이 꼴을 쓴다.
 function isKakaoBudgetLeftAskV229159(text = "") {
   return KAKAO_BUDGET_LEFT_ASK_V229159.test(normalizeText(text));
@@ -242,6 +262,6 @@ export {
   isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand,
   isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand, isSettlementCommand,
   isSummaryCommand, isUndoCommand, kakaoSettlementParts, parseGroupBindCommand, parseJoinCode,
-  parseKakaoMemberPolicyCommand,
+  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
 };
 // @build:exports-end

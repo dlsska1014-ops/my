@@ -31,7 +31,7 @@ import { kakaoEditSessionKeyV4 } from "./edit-session-v4.js";
 import { kakaoFlowStateKey } from "./guided-flow-state.js";
 import {
   KAKAO_RETIRED_ROOM_RESTART_LINES_V229132, KAKAO_RETIRED_ROOM_RESTART_REPLIES_V229132,
-  getHouseholdById, kakaoUnlinkedRoomStateLine,
+  clearKakaoAutoSelectionsForHouseholdV229162, getHouseholdById, kakaoUnlinkedRoomStateLine,
 } from "./household-budget-commands.js";
 import {
   fetchKakaoCategoryRows, kakaoInputSettingKeys, kakaoWriteLeaseKey, parseKakaoInputSettings,
@@ -832,6 +832,11 @@ async function bindKakaoGroupByInviteCode(env, user = {}, groupKey = "", code = 
     if (freshRoles.some(rows => !Array.isArray(rows) || !["owner", "admin"].includes(bestRoleFromRows(rows)))) return { ok: false, error: "not_allowed", household };
     const snapshot = await readKakaoGroupFirstSnapshot(env, groupKey);
     if (String(snapshot.link?.household_id || "") !== String(current?.id || "")) throw new Error("kakao_group_bind_scope_changed");
+    // V22.9.162 ⑤ K3 2-5: 이 가계부를 1:1 에서 자동으로 고른 사람의 선택을(값이 아직 이 가계부일 때만) 비우고 표시를 지운다 — 표시 읽기 1번, 표시가 있으면
+    // 선택 PATCH 1번·표시 DELETE 1번(50개 상한 — 넘으면 정리한 만큼만 하고 연결하지 않는다). 이 가계부 잠금 안이고, 자동 선택(kakaoAutoSelectRecheckAndWriteV229162)도
+    // 같은 잠금 안에서 흔적을 다시 보고 쓴다 — 둘이 엇갈려 방 가계부가 자동 선택으로 남지 않는다. 사람이 직접 고른 선택은 건드리지 않는다.
+    await clearKakaoAutoSelectionsForHouseholdV229162(env, household.id, assertFresh);
+    assertFresh();
     await markKakaoGroupRetired(env, groupKey, assertFresh);
     assertFresh();
     const linked = await saveKakaoGroupLink(env, groupKey, household, user.id);

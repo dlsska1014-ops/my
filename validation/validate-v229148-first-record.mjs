@@ -1650,7 +1650,9 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       ["kakao/edit-flow-v4.js:handleKakaoEditSessionMessageV4:send:handled:-", 1], // 선택한 기록 보기의 수정 창
       ["kakao/edit-flow-v4.js:startKakaoEditFlowV4:row:handled:-", 1], // 번호를 정하지 못한 기록
       ["kakao/edit-flow-v4.js:startKakaoEditFlowV4:send:handled:-", 1], // 수정 창
-      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:handled:-", 9], // 오늘기록·복구(같은 기록·성공)·삭제(고르기·성공)·수정(고르기·그대로·다른 기록)·지출자(고르기)
+      // V22.9.162 ③: 기타지출 저장 답의 분류 단추 글(‘수정 01번 포케 분류 외식’)이 같은 해석기로 번호의 기록을 찾는다 — 고르는 답 하나와, 그 번호 기록의 메모에
+      // 단추의 낱말이 없을 때의 안내(그 번호의 기록 줄 + ‘번호가 바뀌었어요 …’ — 저장 0, 글 판정과 같은 handled) 하나가 더해졌다.
+      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:handled:-", 11], // 오늘기록·복구(같은 기록·성공)·삭제(고르기·성공)·수정(고르기·그대로·다른 기록)·지출자(고르기)·분류 단추(고르기·번호가 바뀜)
       // 복구하지 못한 답(V148:C-77 — 결과를 돌려주는 함수 kakaoRestoreFailedNluV229148 의 두 갈래: 저장소 거절·잠금 겹침 = 저장 실패, 넣었는지 모름 = 결과 모름).
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:restore_failed|restore_uncertain:-", 1],
       // 지우지 못한 답(V148:C-73 — 수정 창·삭제 명령 두 곳이 받아 nlu 를 그대로 넘긴다): 다른 사람이 먼저 바꿈 = 처리함, 결과 모름, 저장소 거절(되돌릴 준비 실패는 기록 줄 없음).

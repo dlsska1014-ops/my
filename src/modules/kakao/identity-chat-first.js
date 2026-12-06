@@ -564,7 +564,8 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
             assertFresh();
             await saveSettingValue(env, key, JSON.stringify({ version: 1, state: "complete", user_id: String(user.id), created_at: marker.created_at, completed_at: new Date().toISOString() }));
             assertFresh();
-            await setKakaoSelectedHousehold(env, user.id, household.id);
+            // V22.9.162 ⑤ K3: 방금 만든 가계부를 처음 고르는 것이라 자동 선택 표시가 있을 수 없다 — 표시 지우기 없이 예전 호출 수 그대로.
+            await setKakaoSelectedHousehold(env, user.id, household.id, { keepAutoMark: true });
           },
         });
       });

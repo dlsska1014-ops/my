@@ -16,21 +16,28 @@ import {
   kakaoSkillCallerAuthorized, randomEntityId, rememberSkillLatency, sha256Hex,
 } from "../auth/crypto-admin-session.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
+import { fetchCustomCategories } from "../settings/categories-keywords.js";
 import { kakaoReserveAlert } from "../settings/reserve-plans.js";
 import { bestRoleFromRows, saveMemberAlias } from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
+import { safeArray } from "../admin/backup-compare.js";
 import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { refundAdjustedStats } from "../domain/refund-links.js";
 import { loadRefundDeductions } from "../features/settlement-refund-links.js";
 import { fetchUserHouseholds } from "../data/users-household-create.js";
+import { shiftMonthString } from "../my/analysis-page.js";
 import { canManageMyHousehold } from "../my/access-control.js";
-import { kakaoBudgetStatusParts } from "../domain/budgets.js";
+import {
+  kakaoBudgetStatusParts, kakaoCategoryAskTextV229162, kakaoCategoryMonthDataV229162,
+  kakaoCategoryUsageV229162,
+} from "../domain/budgets.js";
 import { kakaoPrivateWebLinkReply } from "../auth/kakao-web-claim.js";
-import { afterKakaoSkillIdentityWork } from "../auth/kakao-account-link.js";
+import { afterKakaoSkillIdentityWork, hasDatabaseRoom } from "../auth/kakao-account-link.js";
 import {
   kakaoRoomReauthReplyV229154, parseRoomReauthUtteranceV229154, roomReauthGuardTextV229154,
   roomReauthMonitorTextV229154,
 } from "../auth/room-reauth.js";
+import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import {
   kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText, kakaoSkillSafeFallbackText,
 } from "./reply-texts.js";
@@ -70,9 +77,10 @@ import {
 import {
   KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, clearKakaoSelectedHousehold,
   getKakaoSelectedHouseholdId, inferKakaoCreateKind, isKakaoBudgetYearMonthCommand,
-  isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoBudgetAmountTooLargeText,
-  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdReplyName,
-  kakaoHouseholdRoomTraceV229159, kakaoInviteManagementText, kakaoInviteNotAllowedText,
+  isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162,
+  kakaoAutoSelectSoleHouseholdV229162, kakaoAutoSelectThenSaveV229162,
+  kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText, kakaoDateSummaryParts,
+  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
   kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
   kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, parseBudgetMonthHint,
   parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoSummaryRange,
@@ -112,7 +120,7 @@ import {
   isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
   isJoinCancelCommand, isLinkCommand, isRecentCommand, isSettlementCommand, isSummaryCommand,
   isUndoCommand, kakaoSettlementParts, parseGroupBindCommand, parseJoinCode,
-  parseKakaoMemberPolicyCommand,
+  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
 } from "./simple-commands.js";
 import { parseMultipleTransactions, parseTransaction } from "../nlu/transaction-parser.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
@@ -547,6 +555,48 @@ async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedLi
   return { text: reply, quickReplies: [[KAKAO_BUDGET_ASK_SET_V229159, KAKAO_BUDGET_ASK_SET_V229159], [KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_RECORD_V229159], ["취소", "취소"]] };
 }
 
+// V22.9.162 ②: 분류 물음의 앞 낱말이 그 가계부의 지출 분류 이름과 정확히 같은지(정규화한 글자 같음). 기본 분류(수입 이름 뺌)와 카카오 기본 ‘기타지출’ 은 읽지 않고 보고,
+// 아니면 사용자 분류(분류 표·저장 목록·키워드 카드 — 저장 길이 분류로 쓰는 이름)를 한 번 읽는다. 기간·예산 같은 흔한 앞 낱말과 명령 낱말(이번 달 요약·정산·기록 등 — 같은 이름의 사용자 분류가 있어도 그 명령이 이긴다)은 읽지 않고 예전 길로 보낸다.
+const KAKAO_CATEGORY_ASK_SKIP_WORDS_V229162 = new Set(["이번달", "이번", "이달", "요번달", "지난달", "저번달", "지지난달", "저저번달", "오늘", "어제", "그제", "그저께", "내일", "이번주", "지난주", "저번주", "주말", "올해", "작년", "요즘", "최근", "방금", "아까", "총", "전체", "모두", "다", "돈", "나", "내가", "우리", "합계", "예산", "남은", "잔액", "지출", "수입", "요약", "정산", "기록", "내역", "목록", "리포트", "보고서", "분석", "현황", "통계", "분류", "카테고리", "결산", "예산현황", "잔고", "남은돈", "가계부", "도움말", "설명서", "메뉴", "수입내역", "지출내역", "전체요약", "월간", "주간"]);
+const KAKAO_INCOME_DEFAULT_CATEGORIES_V229162 = new Set(["급여", "상여/보너스", "용돈수입", "환급", "이자배당", "부업/매출"]);
+async function resolveKakaoAskCategoryV229162(env, householdId = "", input = "") {
+  const key = normalizeText(input);
+  if (!key || KAKAO_CATEGORY_ASK_SKIP_WORDS_V229162.has(key)) return "";
+  const hit = [...DEFAULT_CATEGORIES.filter((name) => !KAKAO_INCOME_DEFAULT_CATEGORIES_V229162.has(name)), "기타지출"].find((name) => normalizeText(name) === key);
+  if (hit) return hit;
+  if (!householdId || !hasDatabaseRoom(env, 2)) return "";
+  try {
+    const rows = await fetchCustomCategories(env, householdId, { includeKeywordCards: true });
+    return safeArray(rows).filter((row) => row?.type !== "income").map((row) => String(row?.name || "").trim()).find((name) => name && normalizeText(name) === key) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+// V22.9.162 ②: 그 분류 한 장(domain/budgets.js kakaoCategoryAskTextV229162). 읽기는 저장 답 한 줄(①)과 같은 함수다(예산 1·그 달 기록 1, 환불은 플래그가 켜진 곳만).
+// 기록이 1,000행에 닿으면 숫자 대신 안내 한 줄. 단추는 이미 있는 명령이다.
+async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
+  const last = ask.month === "last";
+  const month = last ? shiftMonthString(currentMonthKst(), -1) : currentMonthKst();
+  const label = last ? "지난달" : "이번 달";
+  const buttons = last ? [["지난달 요약", "지난달 요약"], ["이번달요약", "이번달요약"]] : [["남은예산", "남은예산"], ["이번달요약", "이번달요약"]];
+  let result;
+  try { result = await kakaoCategoryMonthDataV229162(env, household.id, month); } catch (_) { result = { status: "failed" }; }
+  let text;
+  if (result?.status === "capped") text = `${label} 기록이 많아 웹 가계부에서 확인해 주세요.`;
+  else if (result?.status !== "ok") {
+    // 실패 문장에는 분류 이름을 넣지 않는다 — 관제 판정은 표시(read_failed)로 하지만, 판정 낱말이 든 답 글 줄에 사용자가 지은 이름을 끼우지 않는다(validate-v229148-first-record 6-b″).
+    text = "지금은 지출을 불러오지 못했어요. 잠시 후 다시 물어봐 주세요.";
+    markKakaoNluOutcomeV229148(env, "read_failed", text);
+    return kakaoText(text, buttons);
+  } else {
+    const usage = kakaoCategoryUsageV229162(result.data.rows, result.data.budgets, ask.category, { refundDeductions: result.data.refundDeductions });
+    text = kakaoCategoryAskTextV229162(usage, label);
+  }
+  markKakaoNluOutcomeV229148(env, "handled", text);
+  return kakaoText(text, buttons);
+}
+
 async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
   const handlerStartedAt = Date.now();
   const payload = await readJson(request);
@@ -881,6 +931,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     const current = active.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
     if (!current) {
       if (selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
+      // V22.9.162 ⑤ K3: 시작도 같은 좁은 자동 선택(잠금 안에서 다시 보고 고른다 — 기록이 없어 INSERT 는 없다). 고르지 못하면 예전처럼 묻는다.
+      const sole = await kakaoAutoSelectSoleCandidateV229162(env, active);
+      if (sole && (await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole })).ok) {
+        return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${sole.name}` });
+      }
       const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
       return kakaoText(choice.text, choice.quickReplies || []);
     }
@@ -990,9 +1045,15 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     const households = await settle(householdsPromise);
     // V22.9.159(Codex 처음 검토 — K3 #4, 바탕 동작이지만 함께 고침): 1:1 에서 후보가 하나여도 그 가계부에 단톡방 흔적이 있으면(읽기 실패 포함) 바로 고르지 않고
     // 목록을 보여 번호·이름으로 고르게 한다(예전에는 방 가계부를 바로 골라 다음 1:1 기록이 방 가계부에 들어갔다). 흔적이 없는 하나는 예전처럼 바로 고른다.
-    const switchCandidates = botGroupKey ? [] : kakaoActiveHouseholds(households);
-    const forceChoice = !!botGroupKey || (switchCandidates.length === 1 && await kakaoHouseholdRoomTraceV229159(env, switchCandidates[0].id));
-    const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice });
+    // V22.9.162 ⑤ K3 #4: 흔적 확인과 선택 쓰기를 한 가계부 잠금 안으로 옮겼다(beginKakaoHouseholdChoice → kakaoPickSoleHouseholdV229162 — 처음 읽은 선택 값
+    // 그대로일 때만 쓴다). 흔적을 읽은 뒤 쓰기 전에 방 연결이 끝나 묻지 않고 방 가계부를 고르던 틈(재검토 P1 #4)을 막는다.
+    // 처음 읽은 선택 값을 모르면(읽기 실패) 바로 고르지 않고 목록으로 묻는다.
+    let switchSelected = "";
+    if (!botGroupKey) { try { switchSelected = await settle(selectedHouseholdIdPromise); } catch (_) { switchSelected = null; } }
+    const choice = await beginKakaoHouseholdChoice(env, {
+      user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice: !!botGroupKey || switchSelected === null,
+      selectedHouseholdId: switchSelected || "",
+    });
     return kakaoText(choice.text, choice.quickReplies || []);
   }
 
@@ -1160,6 +1221,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   let household = null;
   let accessRole = "";
+  let autoSelectAtSaveV229162 = null; // V22.9.162 ⑤ K3: 저장 지점에서 잠금 안에 고를 가계부(아래 일반 길)
   if (botGroupKey) {
     if (!linkedGroupHousehold?.id) {
       if (!strongTransactionInput && isInviteCommand(utterance)) {
@@ -1182,6 +1244,32 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   } else {
     household = activeHouseholds.find((h) => String(h.id) === String(selectedHouseholdId || "")) || null;
     if (!household && selectedHouseholdId) await clearKakaoSelectedHousehold(env, user.id);
+    // V22.9.162 ⑤ K3(사용자 12-05 ‘좁게 자동 선택 + 안내’): 고른 가계부가 없는 1:1 사용자 중 좁은 경우만 묻지 않고 고른다(조건은 household-budget-commands.js
+    // kakaoAutoSelectSoleCandidateV229162 위 설명 — 초대·연결·가계부 바꾸기·따로 산 것 나누기 명령은 고르지 않는다, 고르기 목록이 열린 채 온 요청도 고르지 않는다).
+    // 기록으로 읽히는 말은 여기서 쓰지 않고 저장 지점에서 가계부 잠금을 잡은 채 다시 보고 쓴 뒤 INSERT 한다(autoSelectAtSaveV229162 — 2-1). 그 밖의 말은
+    // 잠금 안에서 다시 보고 지금 고른다. 고르지 못하면 아래 예전 물음(‘아직 저장하지 않았어요 …’)이다.
+    // 어느 말을 어느 길로 고르는지(거래 INSERT 가 잠금 밖에서 나지 않게):
+    //  · 저장 지점에서 고름(autoSelectAtSaveV229162) = 첫 기록으로 읽히는 말(firstRecordInput). 예산 명령 꼴(‘식비예산 4500원’ — 아래 예산 처리기가 받는다)은
+    //    빼고, 강한 기록이 아니면(한 글자 내용 ‘밥 4500원’) 열린 단계 흐름이 없을 때만 — 그래야 저장 지점 말고 다른 길이 이 가계부에 쓰지 않는다
+    //    (강한 기록은 위아래의 다른 명령 길을 모두 비켜 간다).
+    //  · 지금 고름 = 기록으로 읽히지 않는 말(해석 결과 없음 — 저장 지점에 와도 INSERT 가 없다)과 예산 명령 꼴(예산 처리기가 받아 저장 지점에 오지 않는다).
+    //  · 그 밖의 말(해석은 됐지만 첫 기록 꼴이 아닌 말 등)은 고르지 않고 예전처럼 묻는다.
+    if (!household && activeHouseholds.length) {
+      const autoBlocked = inviteCommandV229126 || isInviteCommand(utterance) || isLinkCommand(utterance) || isGroupLinkInfoCommand(utterance)
+        || !!parseGroupBindCommand(utterance) || isHouseholdSwitchCommand(utterance) || !!separatePurchaseCommand;
+      const budgetCommandV229162 = !!parseDirectBudgetSetCommand(utterance);
+      const autoAtSave = firstRecordInput && !budgetCommandV229162 && (strongTransactionInput || !activeFlowBeforeRouting);
+      const autoNow = !preParsedList.length || budgetCommandV229162;
+      const sole = autoAtSave || autoNow
+        ? await kakaoAutoSelectSoleCandidateV229162(env, activeHouseholds, { blocked: autoBlocked, flowOpen: activeFlowBeforeRouting?.flow === "household_choice" })
+        : null;
+      if (sole && autoAtSave) {
+        household = sole;
+        autoSelectAtSaveV229162 = sole;
+      } else if (sole && (await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole })).ok) {
+        household = sole;
+      }
+    }
     if (!household && activeHouseholds.length) {
       const choice = await beginKakaoHouseholdChoice(env, {
         user, payload, households: activeHouseholds,
@@ -1217,6 +1305,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       || isBudgetCommand(utterance)
       || isSettlementCommand(utterance)
       || !!parseKakaoSummaryRange(utterance)
+      || !!parseKakaoCategoryAskV229162(utterance)
       || isHouseholdSwitchCommand(utterance);
     // V22.9.79 통합 검토(T-44): 아래 길은 쓰는 말(새 기록·별도 구매·내 이름)을 조회 말보다 먼저 본다. 그래서 ‘요약 커피 4500’·‘정산 커피 4500’·
     // ‘8월 요약 커피 4500’·‘내 이름 설정 요약’이 위 조회 판정을 지나 저장됐다(V22.9.78 운영에도 있음). 쓰는 말로 읽히면 조회 낱말이 있어도 막는다.
@@ -1314,6 +1403,14 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     return kakaoText(kakaoInviteManagementText(household, origin), [["단톡방연결", "단톡방연결"], ["도움말 보기", "도움말 보기"]]);
   }
 
+  // V22.9.162 ②: ‘식비 얼마 썼어’·‘이번 달 식비’·‘식비 남은 예산’·‘지난달 식비 얼마 썼어’ — 앞 낱말이 그 가계부의 분류 이름과 정확히 같을 때만 그 분류 한 장으로 답한다.
+  // 분류 이름이 아니면(‘커피 얼마 나갔어’) 아래 예전 길(이번 달 요약·예산 현황·못 알아들음) 그대로다.
+  const categoryAskV229162 = strongTransactionInput ? null : parseKakaoCategoryAskV229162(utterance);
+  if (categoryAskV229162) {
+    const askCategory = await resolveKakaoAskCategoryV229162(env, household.id, categoryAskV229162.category);
+    if (askCategory) return kakaoCategoryAskReplyV229162(env, household, { ...categoryAskV229162, category: askCategory });
+  }
+
   // V22.9.72: 빈 결과(예산 없음·정산할 지출 없음·기록 없음)는 짧게 알리고 다음 행동 버튼(예산설정·기록하기)으로 잇는다.
   if (!strongTransactionInput && isBudgetCommand(utterance)) {
     const canManageBudget = ["owner","admin"].includes(accessRole);
@@ -1388,7 +1485,19 @@ ${formatRecentTransactions(rows)}`);
   // V22.9.77 감사 D-6: 같은 이름의 가계부가 내 목록에 또 있으면 답장의 ‘가계부:’ 줄에 역할·만든 날을 붙인다(이미 읽은 목록이라 조회는 늘지 않는다).
   const savedHousehold = household.role ? household : { ...household, role: accessRole };
   const roomSave = roomContext?.householdId === savedHousehold.id ? await roomContext.ready : null;
-  return await saveKakaoParsedTransactionsReply(env, { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey, stopFlowV229159 });
+  const saveContext = { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey, stopFlowV229159 };
+  // V22.9.162 ⑤ K3 2-1: 이 요청이 자동 선택에 기대는 첫 기록이면 그 가계부 잠금(방 연결과 같은 잠금)을 잡고 조건을 모두 다시 본 뒤 선택을 (처음 읽은 값 그대로일
+  // 때만) 쓰고, 같은 잠금을 쥔 채 거래를 INSERT 한다(저장 길에 assertFresh 를 넘긴다). 다시 본 조건이 어긋났거나 잠금을 잡지 못하면(방 연결 중) 어디에도 저장하지
+  // 않고 V22.9.159 의 ‘아직 저장하지 않았어요 …’ 와 선택 목록으로 묻는다.
+  if (autoSelectAtSaveV229162 && String(autoSelectAtSaveV229162.id) === String(savedHousehold.id) && preParsedList.length) {
+    const auto = await kakaoAutoSelectThenSaveV229162(env, { user, payload, household: savedHousehold, save: (assertFresh) => saveKakaoParsedTransactionsReply(env, { ...saveContext, assertFresh }) });
+    if (auto.ok) return auto.reply;
+    const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: auto.households?.length ? auto.households : activeHouseholds, action: "select", origin, forceChoice: true });
+    const text = `${KAKAO_CHOICE_NOT_SAVED_V229159}\n\n${choice.text}`;
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return kakaoText(text, choice.quickReplies || []);
+  }
+  return await saveKakaoParsedTransactionsReply(env, saveContext);
 }
 // @build:exports-start
 export { handleKakaoSkillStable, normalizeKakaoButtonLabel };

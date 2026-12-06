@@ -911,7 +911,7 @@ function loopFuzzTest(config = {}, rounds = 200) {
 }
 // @build:exports-start
 export {
-  FIELD_BY_NUMBER, FIELD_LABEL, FIELD_SYNONYMS, KAKAO_EDIT_DEFAULT_CATEGORIES,
+  FIELD_BY_NUMBER, FIELD_LABEL, FIELD_SYNONYMS, KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_RO_WORD,
   KAKAO_EDIT_TWO_AMOUNTS, MAX_FAILS, MAX_TOTAL_TURNS, SESSION_TTL_MS, buildValuePrompt, compact,
   handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer, isKakaoClearAmount,
   isKakaoEditNotValue, isSessionExpired, josa, kakaoEditComplaintField, kakaoEditTypeValue,

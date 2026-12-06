@@ -424,15 +424,22 @@ function inferPaymentAssetFromText(text = "", assets = []) {
 // 걸리면 가장 긴 키워드(가장 구체적인 말)가 이긴다. 길이가 같으면 목록 앞쪽(직접 만든 분류 → 기본 분류 카드 → 그 밖의
 // 카드)이 이긴다. 예전에는 분류를 "가장 긴 키워드를 가진 분류" 순으로 세운 뒤 그 분류의 아무 키워드나 걸리면 끝냈다.
 // 그래서 '주간용돈봉투'가 든 용돈 카드가 '커피' 한 마디로 '냠냠상회 커피'(식비 카드의 '냠냠상회')를 가져갔다.
-function inferCustomCategoryFromText(text = "", type = "expense", categories = []) {
+// V22.9.162 ③: 기본 판정 분류(fallback)와 이름이 같은 카드는, 그 이름이 원문·메모(ownText)에 없고 뒤에 붙여 둔 기본 분류 이름에서만 맞을 때 겨루지 않는다.
+// 이겨도 기본 분류 그대로라 아무것도 바꾸지 않으면서, 더 짧은 다른 분류의 사용자 키워드만 막았다 — 기타지출 카드(‘기타지출’ 4자)가 생기면 ‘모모네’(외식)가
+// 다시 기타지출로, 카페/간식 카드가 있으면 기타지출로 고친 ‘커피머신’ 이 다시 카페/간식으로 저장됐다(사용자 키워드가 기본 분류보다 먼저다).
+function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { fallback = "", ownText = null } = {}) {
   const raw = normalizeText(text).toLowerCase();
   if (!raw) return "";
+  const fallbackKey = normalizeText(fallback).toLowerCase();
+  const own = ownText === null ? raw : normalizeText(ownText).toLowerCase();
   let best = null;
   for (const c of safeArray(categories)) {
     if (!c?.name || (c.type || "expense") !== type) continue;
+    const nameKey = normalizeText(c.name).toLowerCase();
     for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
       const key = normalizeText(term).toLowerCase();
-      if (key && raw.includes(key) && (!best || key.length > best.length)) best = { name: c.name, length: key.length };
+      const haystack = fallbackKey && nameKey === fallbackKey && key === nameKey ? own : raw;
+      if (key && haystack.includes(key) && (!best || key.length > best.length)) best = { name: c.name, length: key.length };
     }
   }
   return best ? best.name : "";
@@ -442,7 +449,7 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
-    const customCategory = inferCustomCategoryFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.category || ""}`, p.type, categories);
+    const customCategory = inferCustomCategoryFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.category || ""}`, p.type, categories, { fallback: p.category || "", ownText: `${p.raw_text || ""} ${p.memo || ""}` });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,

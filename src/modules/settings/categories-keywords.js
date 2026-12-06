@@ -124,6 +124,44 @@ async function setCategoryKeywords(env, householdId = "", type = "expense", name
   });
 }
 
+// V22.9.162 ③(카카오에서 고친 분류를 키워드로 기억): 지출 분류 하나에 낱말 하나를 더한다 — 웹 ‘분류·키워드’ 와 같은 저장(같은 가계부 잠금 안에서 strict 로 읽고
+// 고쳐 통째로 쓰기, 쓰기 직전 assertFresh). 그 낱말이 다른 지출 분류의 키워드에 있으면 그쪽에서 뺀다(마지막 고침이 이긴다 — 남은 목록이 비면 ‘직접 비움’ 처럼
+// 빈 목록으로 남긴다. 키를 지우면 편집기가 안내 예시를 다시 그리고 다음 저장에 그 예시가 들어간다 — saveCategoryKeywordMap 의 V22.9.34 S4).
+// 새 분류의 목록이 이미 가득(30개)이면 아무것도 쓰지 않고 "full". 이미 그 분류에 있으면 다른 분류에서만 빼고 "remembered".
+// 잠금을 못 잡았거나 읽기·쓰기가 실패하면 "failed" — 부르는 쪽은 분류 바꾸기만 하고 기억했다는 줄을 붙이지 않는다.
+const CATEGORY_KEYWORD_LIMIT_V229162 = 30;
+async function rememberCategoryKeywordV229162(env, householdId = "", word = "", category = "") {
+  const hid = String(householdId || "").trim();
+  const term = normalizeCategoryKeywords([String(word || "")])[0] || "";
+  const name = String(category || "").trim();
+  if (!hid || !term || !name) return { status: "skipped" };
+  const targetKey = categoryKeywordKey("expense", name);
+  const same = (kw) => normalizeText(kw).toLowerCase() === normalizeText(term).toLowerCase();
+  try {
+    return await withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
+      const map = await fetchCategoryKeywordMap(env, hid, { strict: true });
+      const target = normalizeCategoryKeywords(map[targetKey] || []);
+      const already = target.some(same);
+      if (!already && target.length >= CATEGORY_KEYWORD_LIMIT_V229162) return { status: "full", word: term };
+      const movedFrom = [];
+      for (const key of Object.keys(map)) {
+        if (key === targetKey || !key.startsWith("expense::")) continue;
+        const list = normalizeCategoryKeywords(map[key] || []);
+        const kept = list.filter((kw) => !same(kw));
+        if (kept.length !== list.length) { map[key] = kept; movedFrom.push(key.slice("expense::".length)); }
+      }
+      if (!already) map[targetKey] = [...target, term];
+      if (!already || movedFrom.length) {
+        assertFresh();
+        await saveCategoryKeywordMap(env, hid, map);
+      }
+      return { status: "remembered", word: term, movedFrom };
+    });
+  } catch (err) {
+    return { status: "failed", error: String(err?.message || err || "keyword_remember_failed").slice(0, 120) };
+  }
+}
+
 function attachCategoryKeywords(categories = [], keywordMap = {}) {
   const map = canonicalCategoryKeywordMap(keywordMap);
   return safeArray(categories).map((c) => {
@@ -496,6 +534,7 @@ export {
   deleteSettingsCategory, fetchCategoryKeywordMap, fetchCustomCategories,
   keywordCardClassificationRows, keywordEditorCardKeywords, keywordEditorCss,
   normalizeCategoryKeywords, normalizeStoredCategoryList, readOptionalCategoryTable,
-  renderKeywordBulkEditor, sameKeywordList, saveCategoryKeywordMap, setCategoryKeywords,
+  rememberCategoryKeywordV229162, renderKeywordBulkEditor, sameKeywordList, saveCategoryKeywordMap,
+  setCategoryKeywords,
 };
 // @build:exports-end

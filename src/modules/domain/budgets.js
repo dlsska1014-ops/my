@@ -575,30 +575,104 @@ async function kakaoBudgetFeedback(env, householdId, month, category) {
 // 숫자는 ‘예산 현황’(kakaoBudgetStatusParts)·‘이번 달 요약’(kakaoDateSummaryParts)과 같은 계산이다(budgetSummary·budgetStageInfo·환불 차감). 새 계산식을 만들지 않는다.
 //   지출: 저장한 분류에 예산이 있으면 그 예산의 사용률 → 분류별 예산 없이 전체 예산만 있으면 전체 예산 사용률 → 그 밖(예산 없음, 예산을 잡지 않은 분류)은 이번 달 지출 합계와 건수.
 //   수입: 이번 달 수입 합계.
+// V22.9.162 ①(2026-12-05 사용자 결정 — 저장 답 한 줄 = 쓴 돈 / 예산 · 남은 돈): 지출 줄은 이제 그 분류 기준이다(아래 kakaoCategoryUsageLineV229162).
+//   (a) 저장한 분류를 덮는 분류별 예산(자기 분류 → 같은 이름 → 상위 분류 — 예전과 같은 순서) = ‘📊 이번 달 식비 62,000원 / 300,000원 · 238,000원 남음 (21%)’
+//       (85% 이상 ⚠️, 넘기면 ‘🚨 … · 23,000원 넘었어요 (108%)’ — 이름·쓴 돈은 그 예산 줄의 것이다)
+//   (b) 분류별 예산 없이 전체 예산만 = ‘📊 이번 달 카페/간식 4,500원 · 전체 예산 238,000원 남음 (21%)’
+//   (c) 분류별 예산은 있지만 이 분류를 덮지 않음 = ‘📊 이번 달 카페/간식 4,500원 · 1건 (예산 없음)’
+//   (d) 그 달 예산이 하나도 없음 = ‘📊 이번 달 카페/간식 4,500원 · 1건’ (모든 분류가 예산 없음이라 꼬리를 붙이지 않는다)
+//   수입은 예전 그대로다.
 function kakaoSaveFeedbackTextV229123(rows = [], budgets = [], saved = {}, { refundDeductions = [] } = {}) {
   const list = safeArray(rows);
-  const deductions = safeArray(refundDeductions).filter((entry) => entry && Number(entry.amount) > 0);
-  const expenseRows = list.filter((row) => row.type !== "income");
-  const grossExpense = expenseRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  const applied = deductions.length ? Number(refundDeductionApplied(grossExpense, deductions).applied || 0) : 0;
   if (saved?.type === "income") {
+    const deductions = safeArray(refundDeductions).filter((entry) => entry && Number(entry.amount) > 0);
+    const grossExpense = list.filter((row) => row.type !== "income").reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    const applied = deductions.length ? Number(refundDeductionApplied(grossExpense, deductions).applied || 0) : 0;
     const income = list.filter((row) => row.type === "income").reduce((sum, row) => sum + Number(row.amount || 0), 0) - applied;
     return `📊 이번 달 수입 ${numberWithCommas(income)}원`;
   }
+  return kakaoCategoryUsageLineV229162(kakaoCategoryUsageV229162(list, budgets, saved?.category, { refundDeductions }));
+}
+
+// V22.9.162 ①·②·③: ‘그 분류의 이번 달’ 한 묶음. 저장 답 한 줄(①)·분류 물음(②)·기타지출 답의 분류 단추(③)가 같은 자료로 이것을 쓴다. 새 계산식이 없다 —
+//   예산 줄(own)은 budgetSummary 의 categoryAlerts 그대로(‘남은예산’ 의 분류별 줄과 같은 값·같은 찾는 순서), 전체 예산은 budgetSummary 의 budgetedExpense·totalBudget,
+//   분류의 쓴 돈(spent)·건수(count)는 같은 소속 규칙(budgetCategoryNames — 그 달 분류별 예산 이름표로 펼친 상위·하위 이름)과 같은 환불 차감(정규화한 분류마다 빼고
+//   0 아래로 내리지 않음 — budgetSummary 의 byCategory 와 같은 줄)이다. 그 분류에 예산 줄이 있으면 spent 는 그 줄의 사용액과 같다(검사가 본다).
+//   parts = 그 분류에 드는 이름별 쓴 돈(큰 순서), top = 이번 달 쓴 돈이 큰 지출 분류(③ 단추 — 기타지출·기타는 뺀다).
+function kakaoCategoryUsageV229162(rows = [], budgets = [], category = "", { refundDeductions = [] } = {}) {
+  const list = safeArray(rows);
+  const deductions = safeArray(refundDeductions).filter((entry) => entry && Number(entry.amount) > 0);
   const summary = budgetSummary(list, budgets, { refundDeductions: deductions });
-  const category = String(saved?.category || "");
-  const key = normalizeText(category || "기타");
-  const own = summary.categoryAlerts.find((b) => b.category === category)
+  const name = String(category || "").trim() || "기타";
+  const key = normalizeText(name);
+  const own = summary.categoryAlerts.find((b) => b.category === name)
     || summary.categoryAlerts.find((b) => normalizeText(b.category) === key)
-    || summary.categoryAlerts.find((b) => b.categories.includes(key));
-  const usage = own && Number(own.budget) > 0 ? { name: `${own.category} 예산`, info: budgetStageInfo(own.spent, own.budget) }
-    : summary.basis === "total" && Number(summary.totalBudget) > 0 ? { name: "예산", info: budgetStageInfo(summary.budgetedExpense, summary.totalBudget) }
-    : null;
-  if (usage) {
-    if (usage.info.stage === "over") return `🚨 이번 달 ${usage.name} ${numberWithCommas(usage.info.over)}원 초과 (${usage.info.rate}%)`;
-    return `${usage.info.stage === "warn" ? "⚠️" : "📊"} 이번 달 ${usage.name} ${usage.info.rate}% 사용 · ${numberWithCommas(usage.info.remain)}원 남음`;
+    || summary.categoryAlerts.find((b) => b.categories.includes(key)) || null;
+  const explicit = new Set(budgetCategoryScope(budgets).groups.map((group) => normalizeText(group.budget.category)));
+  const names = budgetCategoryNames(name, explicit);
+  const byCategory = Object.create(null), counts = Object.create(null), labels = Object.create(null);
+  for (const row of list) {
+    if (row.type === "income") continue;
+    const c = normalizeText(row.category || "기타");
+    byCategory[c] = (byCategory[c] || 0) + Number(row.amount || 0);
+    counts[c] = (counts[c] || 0) + 1;
+    if (!labels[c]) labels[c] = String(row.category || "기타");
   }
-  return `📊 이번 달 지출 ${numberWithCommas(grossExpense - applied)}원 · ${expenseRows.length}건`;
+  for (const entry of deductions) {
+    const c = normalizeText(entry.category || "기타");
+    if (byCategory[c]) byCategory[c] = Math.max(0, byCategory[c] - Number(entry.amount));
+  }
+  const byAmount = (a, b) => b.spent - a.spent || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0);
+  const parts = names.filter((c) => counts[c]).map((c) => ({ category: labels[c], key: c, spent: Number(byCategory[c] || 0) })).sort(byAmount);
+  const top = Object.keys(counts).filter((c) => !["기타지출", "기타"].includes(c)).map((c) => ({ category: labels[c], key: c, spent: Number(byCategory[c] || 0) }))
+    .filter((entry) => entry.spent > 0).sort(byAmount);
+  return {
+    category: name, key, own, names, parts, top, summary,
+    spent: names.reduce((sum, c) => sum + Number(byCategory[c] || 0), 0),
+    count: names.reduce((sum, c) => sum + Number(counts[c] || 0), 0),
+    ownInfo: own ? budgetStageInfo(own.spent, own.budget) : null,
+    totalInfo: !own && summary.basis === "total" && Number(summary.totalBudget) > 0 ? budgetStageInfo(summary.budgetedExpense, summary.totalBudget) : null,
+  };
+}
+
+function kakaoUsageStageHeadV229162(info = null) {
+  return info?.stage === "over" ? "🚨" : info?.stage === "warn" ? "⚠️" : "📊";
+}
+function kakaoUsageLeftTextV229162(info = {}) {
+  return info.stage === "over" ? `${numberWithCommas(info.over)}원 넘었어요` : `${numberWithCommas(info.remain)}원 남음`;
+}
+
+// ① 의 한 줄. 꼴은 위 kakaoSaveFeedbackTextV229123 의 설명 (a)~(d).
+function kakaoCategoryUsageLineV229162(usage = {}, monthLabel = "이번 달") {
+  const won = (n) => `${numberWithCommas(n)}원`;
+  if (usage.own && usage.ownInfo) {
+    const info = usage.ownInfo;
+    return `${kakaoUsageStageHeadV229162(info)} ${monthLabel} ${usage.own.category} ${won(info.spent)} / ${won(info.budget)} · ${kakaoUsageLeftTextV229162(info)} (${info.rate}%)`;
+  }
+  if (usage.totalInfo) {
+    const info = usage.totalInfo;
+    return `${kakaoUsageStageHeadV229162(info)} ${monthLabel} ${usage.category} ${won(usage.spent)} · 전체 예산 ${kakaoUsageLeftTextV229162(info)} (${info.rate}%)`;
+  }
+  return `📊 ${monthLabel} ${usage.category} ${won(usage.spent)} · ${usage.count}건${usage.summary?.basis === "category" ? " (예산 없음)" : ""}`;
+}
+
+// V22.9.162 ②: ‘식비 얼마 썼어’·‘이번 달 식비’·‘식비 남은 예산’ 의 답(그 분류 한 장).
+//   📊 이번 달 식비 62,000원 · 5건
+//   예산 300,000원 · 238,000원 남음 (21%)       ← 상위 분류 예산이면 ‘식비 예산 …’, 전체 예산만이면 ‘전체 예산 …’, 없으면 ‘예산 없음’
+//   외식 39,000원 · 배달 23,000원                ← 그 분류에 드는 다른 이름의 지출이 있을 때만, 쓴 돈이 큰 순서로 셋까지
+//   첫 줄의 머리는 둘째 줄 예산의 단계(85% 이상 ⚠️·넘김 🚨)다 — ① 과 같다.
+function kakaoCategoryAskTextV229162(usage = {}, monthLabel = "이번 달") {
+  const won = (n) => `${numberWithCommas(n)}원`;
+  const info = usage.ownInfo || usage.totalInfo || null;
+  const lines = [`${kakaoUsageStageHeadV229162(info)} ${monthLabel} ${usage.category} ${won(usage.spent)} · ${usage.count}건`];
+  if (usage.own && usage.ownInfo) {
+    const label = normalizeText(usage.own.category) === usage.key ? "예산" : `${usage.own.category} 예산`;
+    lines.push(`${label} ${won(info.budget)} · ${kakaoUsageLeftTextV229162(info)} (${info.rate}%)`);
+  } else if (usage.totalInfo) lines.push(`전체 예산 ${won(info.budget)} · ${kakaoUsageLeftTextV229162(info)} (${info.rate}%)`);
+  else lines.push("예산 없음");
+  const parts = safeArray(usage.parts).filter((part) => part.spent > 0);
+  if (parts.some((part) => part.key !== usage.key)) lines.push(parts.slice(0, 3).map((part) => `${part.category} ${won(part.spent)}`).join(" · "));
+  return lines.join("\n");
 }
 
 // 읽기는 둘이다: 그 달 예산(1회)과 그 달 기록(1회, 1,000행까지). 환불 연결은 플래그가 켜진 곳에서만 더 읽는다(예산 현황과 같다).
@@ -607,8 +681,8 @@ function kakaoSaveFeedbackTextV229123(rows = [], budgets = [], saved = {}, { ref
 // 아래 가운데 하나라도 해당하면 null(줄을 붙이지 않는다): 기록이 1,000행에 닿음(잘렸을 수 있다) · 환불 연결을 못 읽음 ·
 // 예산이나 기록을 못 읽음(던진다 → 호출부의 시간 상자가 빈 값으로 받는다).
 const KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123 = 1000;
-async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "") {
-  if (!householdId || !/^\d{4}-\d{2}$/.test(String(month))) return null;
+// V22.9.162: 읽기 자체는 ② 의 분류 물음(kakaoCategoryMonthDataV229162)과 함께 쓴다 — 같은 세 읽기(예산 1·기록 1·환불은 플래그가 켜진 곳만)다.
+async function kakaoMonthUsageReadV229162(env, householdId = "", month = "") {
   const end = nextMonthStart(month);
   const params = new URLSearchParams();
   params.set("select", "id,type,amount,category,user_id,transaction_date");
@@ -622,16 +696,40 @@ async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "") {
     supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" }),
     loadRefundDeductions(env, { householdId, start: `${month}-01`, end }),
   ]);
+  return { budgets, rows, refund };
+}
+async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "") {
+  if (!householdId || !/^\d{4}-\d{2}$/.test(String(month))) return null;
+  const { budgets, rows, refund } = await kakaoMonthUsageReadV229162(env, householdId, month);
   if (!Array.isArray(rows) || rows.length >= KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123 || refund?.failed) return null;
   return { month: String(month), budgets, rows, refundDeductions: safeArray(refund?.entries) };
+}
+// V22.9.162 ②: 분류 물음의 자료. 1,000행에 닿으면 숫자 대신 안내를 쓰게 ‘capped’ 로 따로 알린다. 기록·환불을 못 읽으면 ‘failed’(예산 읽기 실패는 던진다).
+async function kakaoCategoryMonthDataV229162(env, householdId = "", month = "") {
+  if (!householdId || !/^\d{4}-\d{2}$/.test(String(month))) return { status: "failed" };
+  const { budgets, rows, refund } = await kakaoMonthUsageReadV229162(env, householdId, month);
+  if (!Array.isArray(rows) || refund?.failed) return { status: "failed" };
+  if (rows.length >= KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123) return { status: "capped" };
+  return { status: "ok", data: { month: String(month), budgets, rows, refundDeductions: safeArray(refund?.entries) } };
 }
 
 // 읽어 둔 자료와 방금 저장한 기록으로 한 줄을 만든다. 저장한 날짜가 읽은 달이 아니거나 자료가 없으면 빈 문자열.
 function kakaoSaveFeedbackFromDataV229123(data = null, saved = {}) {
-  if (!data || !saved?.id || String(saved.transaction_date || "").slice(0, 7) !== data.month) return "";
-  const seen = data.rows.some((row) => String(row.id) === String(saved.id));
-  const rows = seen ? data.rows : [...data.rows, { id: saved.id, type: saved.type, amount: saved.amount, category: saved.category, user_id: saved.user_id, transaction_date: saved.transaction_date }];
+  const rows = kakaoSaveFeedbackRowsV229162(data, saved);
+  if (!rows) return "";
   return kakaoSaveFeedbackTextV229123(rows, data.budgets, saved, { refundDeductions: data.refundDeductions });
+}
+// V22.9.162: 읽은 줄 + 방금 저장한 기록(읽은 줄에 없을 때만 — 한 번만 센다). 위 한 줄과 ③ 의 분류 단추(kakaoSaveCategoryTopV229162)가 같은 줄을 쓴다.
+function kakaoSaveFeedbackRowsV229162(data = null, saved = {}) {
+  if (!data || !saved?.id || String(saved.transaction_date || "").slice(0, 7) !== data.month) return null;
+  const seen = data.rows.some((row) => String(row.id) === String(saved.id));
+  return seen ? data.rows : [...data.rows, { id: saved.id, type: saved.type, amount: saved.amount, category: saved.category, user_id: saved.user_id, transaction_date: saved.transaction_date }];
+}
+// V22.9.162 ③: 기타지출로 저장한 답의 분류 단추 후보 — 이번 달 쓴 돈이 큰 지출 분류(기타지출·기타 뺌, 환불 차감 뒤 0원인 분류 뺌). 자료가 없으면 [].
+function kakaoSaveCategoryTopV229162(data = null, saved = {}) {
+  const rows = kakaoSaveFeedbackRowsV229162(data, saved);
+  if (!rows) return [];
+  return kakaoCategoryUsageV229162(rows, data.budgets, saved?.category, { refundDeductions: data.refundDeductions }).top.map((entry) => entry.category);
 }
 
 // V22.9.37: 이 묶음에서 새로 생긴 안내 코드. formatMessage 는 모르는 코드를 일반 안내로 닫으므로 예산·정기·설정 화면이
@@ -664,8 +762,9 @@ export {
   budgetFeedbackLine, budgetPlanFingerprint, budgetPlanMessage, budgetStageInfo, budgetStatusLabel,
   budgetSummary, fetchBudgets, fetchMobileHomeSettings, fetchObservationMonthRows,
   fetchRecurringMarkerRows, fetchRecurringRuleByIdStrict, fetchRecurringStrict,
-  kakaoBudgetStatusParts, kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123,
-  kakaoSaveFeedbackTextV229123, optionalSupabase, recurringRuleRevMatchesV229159,
-  recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
+  kakaoBudgetStatusParts, kakaoCategoryAskTextV229162, kakaoCategoryMonthDataV229162,
+  kakaoCategoryUsageV229162, kakaoSaveCategoryTopV229162, kakaoSaveFeedbackDataV229123,
+  kakaoSaveFeedbackFromDataV229123, kakaoSaveFeedbackTextV229123, optionalSupabase,
+  recurringRuleRevMatchesV229159, recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
 };
 // @build:exports-end

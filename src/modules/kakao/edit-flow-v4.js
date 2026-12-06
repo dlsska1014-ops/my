@@ -4,7 +4,9 @@ import {
 } from "../runtime/ops-telemetry.js";
 import { deferKakaoAfterReply, isUniqueConstraintError, safeError } from "../runtime/leases.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
-import { fetchCustomCategories } from "../settings/categories-keywords.js";
+import {
+  fetchCustomCategories, rememberCategoryKeywordV229162,
+} from "../settings/categories-keywords.js";
 import {
   fetchPaymentAssets, resolveManualInputClassification,
 } from "../settings/payment-assets.js";
@@ -19,6 +21,7 @@ import {
   canChangeMyHouseholdRecords, canManageMyHousehold, canWriteMyHousehold,
   memberRecordOnlyRefusalText, myReturnLocation,
 } from "../my/access-control.js";
+import { hasDatabaseRoom } from "../auth/kakao-account-link.js";
 import {
   isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite, kakaoEditSameTextTextV229119,
   kakaoNextStepReply, kakaoText,
@@ -33,8 +36,9 @@ import {
   isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoEditDayPrefixV4,
   kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
   kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditTargetRejectTextV4,
-  kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel,
-  kakaoRowOwnerSuffixV229135, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  kakaoGuardedCategoryRowMatchesV229162, kakaoKeywordCandidateV229162, kakaoRefundLinkUndoNoteV4,
+  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
+  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162,
   parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4,
   resolveKakaoEditDateV4, saveKakaoEditSessionV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
   writeKakaoEditUndoItemsV4,
@@ -141,16 +145,25 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
   }
   const categoriesByType = { expense: [], income: [] };
   const customCategoryTypes = { expense: [], income: [] };
+  // V22.9.162 ③: 기본 분류에 키워드만 단 줄(defaultCategoryKeywordRows — id ‘default_keyword_…’)은 사용자 분류 목록이 아니다. 예전에는 그런 줄만 있는 가계부
+  // (웹에서 기본 분류의 키워드를 고친 가계부)의 분류 목록이 그 줄 몇 개와 ‘기타’ 로 줄어, 기본 분류를 값만으로 고르는 말(‘01번 카페/간식으로’)과 분류 고르기 목록이
+  // 기본 분류를 잃었다. 이 판부터 카카오 분류 고치기가 키워드를 기억하므로(③) 그런 가계부가 흔해진다. 그런 줄만 있는 구분은 기본 목록 뒤에 그 이름을 잇고(12개까지),
+  // 사용자 분류가 있는 구분은 예전 그대로 사용자 분류 뒤에 잇는다(목록 순서·개수가 예전과 같다).
+  const keywordDefaults = { expense: [], income: [] };
   for (const categoryRow of safeArray(categoryRows)) {
     const name = String(categoryRow?.name || "").trim();
     const type = categoryRow?.type === "income" ? "income" : "expense";
     if (!name) continue;
     if (!customCategoryTypes[type].includes(name)) customCategoryTypes[type].push(name);
+    if (String(categoryRow?.id || "").startsWith("default_keyword_")) { if (!keywordDefaults[type].includes(name)) keywordDefaults[type].push(name); continue; }
     if (!categoriesByType[type].includes(name) && categoriesByType[type].length < 12) categoriesByType[type].push(name);
   }
   for (const type of ["expense", "income"]) {
     const categories = categoriesByType[type];
-    if (!categories.length) { categories.push(...KAKAO_EDIT_DEFAULT_CATEGORIES[type]); continue; }
+    const custom = categories.length > 0;
+    if (!custom) categories.push(...KAKAO_EDIT_DEFAULT_CATEGORIES[type]);
+    for (const name of keywordDefaults[type]) if (!categories.includes(name) && categories.length < 12) categories.push(name);
+    if (!custom) continue;
     if (!categories.includes("기타")) {
       if (categories.length >= 12) categories.pop();
       categories.push("기타");
@@ -428,7 +441,27 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   // V22.9.135 N-2: 다른 사람의 기록을 고쳤으면 기록 줄 끝에 그 기록의 지출자(수입자) 이름을 붙인다(지출자를 바꾼 답은 이미 그 이름을 말한다).
   const changed = { ...row, ...patch };
   const ownerSuffix = field !== "payer" && String(changed.user_id || "") !== String(session.userId || "") ? kakaoRowOwnerSuffixV229135(changed, config?.personNames) : "";
-  return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}`, nextSession: null, nlu: "handled" };
+  // V22.9.162 ③: 지출 기록의 분류를 실제로 바꿨으면(같은 분류로 다시 고른 것은 아님) 메모의 낱말 하나를 그 분류의 키워드로 기억한다 — 다음 같은 말이 그 분류로 저장된다.
+  // 여기까지 온 사람은 이 기록을 고칠 수 있는 사람이다(‘기록만’ 구성원·조회 전용은 processKakaoEditResultV4 가 앞에서 막는다). 기억하지 못하면 분류 바꾸기만 하고 줄이 없다.
+  const rememberLine = field === "category" && changed.type !== "income" && String(row.category || "") !== String(patch.category || "")
+    ? await rememberKakaoCategoryWordV229162(env, { householdId: session.householdId, row: changed, category: patch.category, config }) : "";
+  return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}${rememberLine ? `\n${rememberLine}` : ""}`, nextSession: null, nlu: "handled" };
+}
+
+// V22.9.162 ③: 고친 분류 기억하기. 메모에서 정확히 한 낱말이 남을 때만(kakaoKeywordCandidateV229162) 그 가계부의 지출 키워드에 더한다(rememberCategoryKeywordV229162 —
+// 잠금 1·가계부 확인 1·읽기 1·쓰기 1·풀기 1). 남은 요청 DB 호출이 그만큼 없으면 하지 않는다.
+const KAKAO_KEYWORD_FULL_LINE_V229162 = "키워드가 가득 차 기억하지 못했어요. 웹 ‘분류·키워드’ 에서 정리해 주세요.";
+async function rememberKakaoCategoryWordV229162(env, { householdId = "", row = {}, category = "", config = {} } = {}) {
+  const word = kakaoKeywordCandidateV229162(row?.memo || "", { methods: config?.methods || [], category });
+  if (!word || !householdId || !hasDatabaseRoom(env, 5)) return "";
+  const outcome = await rememberCategoryKeywordV229162(env, householdId, word, category);
+  if (outcome?.status === "remembered") {
+    const topic = josa(outcome.word, "을를") === "을" ? "은" : "는";
+    return `다음부터 ‘${outcome.word}’${topic} ${category}${josa(category, "으로로")} 넣을게요. 웹 ‘분류·키워드’ 에서 바꿀 수 있어요.`;
+  }
+  if (outcome?.status === "full") return KAKAO_KEYWORD_FULL_LINE_V229162;
+  if (outcome?.status === "failed") rememberOpsEvent({ kind: "kakao_keyword_remember_failed", severity: "warn", path: "/skill", method: "POST", detail: String(outcome.error || "").slice(0, 120) });
+  return "";
 }
 
 // V22.9.126 FC-12: 새 기록의 ‘future’ 안내(request-guards.js kakaoRecordGuardV229120)와 같은 두 문장. 예시는 고치는 값(날짜)만 적는다 —
@@ -1091,6 +1124,24 @@ async function handleKakaoEditCommandV4(env, ctx) {
     return kakaoEditRowReplyV229148(env, "handled", line ? `${deletedText}\n${line}` : deletedText);
   }
 
+  // V22.9.162 ③: 기타지출 저장 답의 분류 단추 글(‘수정 01번 포케 분류 외식’·단톡방 ‘01번 포케 분류 외식’). 번호는 그날 가계부 전체 순서라 앞 기록을 지우면
+  // 당겨진다 — 그 번호 기록의 메모에 단추의 낱말이 있을 때만 분류를 바꾼다(아니면 저장 0 으로 되묻는다). 그 밖은 ‘수정 01번 분류 외식’ 과 같은 길이다.
+  const guarded = parseKakaoGuardedCategoryEditV229162(raw);
+  if (guarded) {
+    const rejected = kakaoEditTargetRejectTextV4(guarded);
+    if (rejected) return kakaoText(rejected);
+    { const refused = await refuseRecordChange(); if (refused) return refused; }
+    const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, guarded);
+    if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
+    if (ambiguousText) return kakaoEditRowReplyV229148(env, "handled", ambiguousText);
+    if (!row || !kakaoGuardedCategoryRowMatchesV229162(row, guarded.word)) {
+      const look = guarded.prefix ? `‘${guarded.prefix} 기록 보기’` : "‘오늘기록’";
+      // 관제 결과는 글 판정과 같은 handled(안내 — 되묻는 물음이 아니다. validate-v229148-first-record 6-k 의 표).
+      return kakaoEditRowReplyV229148(env, "handled", [row ? kakaoRowLabel(row, seq) : "", `번호가 바뀌었어요. ${look} 에서 번호를 확인해 주세요.`].filter(Boolean).join("\n"));
+    }
+    return startKakaoEditFlowV4(env, ctx, { row, seq, rest: guarded.rest, dailyLimit });
+  }
+
   const editTarget = parseKakaoEditCommandV4(raw);
   if (editTarget) {
     // V22.9.63 감사(1:1 1): "수정 01번 02번 금액 5000"처럼 번호가 둘 이상이면 어느 기록인지 정하지 않고 한 건씩 적어 달라고 한다.
@@ -1136,5 +1187,5 @@ async function handleKakaoEditCommandV4(env, ctx) {
   return null;
 }
 // @build:exports-start
-export { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 };
+export { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4, kakaoEditCategoryConflictV4 };
 // @build:exports-end

@@ -336,7 +336,7 @@ t.ok(oldV5.includes("5초 후 삭제합니다."), "5 옛 주소(v22987, 운영 V
 
 // ── 6. 한 줄 입력: 한글 조합 중에도 읽기 ──
 const homeJs = await (await app.fetch(new Request(`${BASE}/assets/mobile-home-v229160.js`), {}, ctx)).text();
-const shellJs = await (await app.fetch(new Request(`${BASE}/assets/mobile-home-shell-v229160.js`), {}, ctx)).text();
+const shellJs = await (await app.fetch(new Request(`${BASE}/assets/mobile-home-shell-v229162.js`), {}, ctx)).text();
 const START = "var abImeComposing=false;if(smart){";
 for (const [label, source] of [["홈 스크립트", homeJs], ["홈 셸", shellJs]]) {
   t.eq(source.split(START).length - 1, 1, `6 ${label}에 한 줄 입력 연결이 한 번 있다`);

@@ -41,7 +41,7 @@ const MOVED = [
   ["/assets/accountbook-v5-v22993.js", "/assets/accountbook-v5-v229160.js", "789af0f9b7e58fc29dfa55e3962eed7ab6f1f4ff04f99ccf712ee23483777d28"],
   ["/assets/accountbook-quick-input-v22951.js", "/assets/accountbook-quick-input-v229138.js", "59dd629ed042aa52e2c3e6be5f143d327d4a8e5e65bac7ebf3da8821fd722e82"],
   ["/assets/mobile-home-v22995.js", "/assets/mobile-home-v229160.js", "df0d2cdfdcd8015b870f308787ad396241108f5218ebf8a56883464c32b515b7"],
-  ["/assets/mobile-home-shell-v22995.js", "/assets/mobile-home-shell-v229160.js", "b3c5d96634f6d5fe406c45879dd3ff09ca1b7d00765019721ec17bf5f0984b70"],
+  ["/assets/mobile-home-shell-v22995.js", "/assets/mobile-home-shell-v229162.js", "b3c5d96634f6d5fe406c45879dd3ff09ca1b7d00765019721ec17bf5f0984b70"],
   ["/assets/accountbook-notif-v22937.js", "/assets/accountbook-notif-v229160.js", "84a5d43252c9ff9986e552fa0352dcf67036a9332ba117f8848151b87040687d"],
   ["/assets/mobile-home-v229137.css", "/assets/mobile-home-v229138.css", "714a77f120d5ba9da6f4a57b59bf1ee7c2c2ead0484d61921b89af23fea3322c"],
 ];
@@ -58,7 +58,7 @@ for (const [oldPath, newPath, oldSha] of MOVED) {
 const v5 = served["/assets/accountbook-v5-v229160.js"] || "";
 const quick = served["/assets/accountbook-quick-input-v229138.js"] || "";
 const homeCss = served["/assets/mobile-home-v229138.css"] || "";
-const shellJs = served["/assets/mobile-home-shell-v229160.js"] || "";
+const shellJs = served["/assets/mobile-home-shell-v229162.js"] || "";
 const homeJs = served["/assets/mobile-home-v229160.js"] || "";
 const notif = served["/assets/accountbook-notif-v229160.js"] || "";
 check(() => ok(v5.includes('script.src = "/assets/accountbook-quick-input-v229138.js";') && !v5.includes("accountbook-quick-input-v22951"), "B-3 시트를 열 때 v5 가 빠른 입력 자산을 새 주소로 부른다"), "v5 loads quick input");
@@ -172,7 +172,7 @@ await checkAsync(() => fixture(async (fx) => {
     if (!query) {
       const chips = [...((add.match(/<div class="chipRow" id="freqChips">[\s\S]*?<\/div>/) || [""])[0]).matchAll(/<button type="button" data-memo="([^"]*)"/g)].map((m) => m[1]);
       check(() => eq(chips.join(","), "버스,택시,편의점,빵집,약국", "A-1 자주 쓰는 칩은 자주 쓴 순 다섯까지(꽃집·서점은 빠진다)"), "freq chips");
-      check(() => ok(home.html.includes('href="/assets/mobile-home-v229138.css"') && home.html.includes('src="/assets/mobile-home-shell-v229160.js"') && home.html.includes("/assets/accountbook-v5-v229160.js") && !/mobile-home-v229137\.css|mobile-home-shell-v22995\.js|accountbook-v5-v22993\.js/.test(home.html), "A-4 홈이 새 자산 주소를 부른다"), "home asset links");
+      check(() => ok(home.html.includes('href="/assets/mobile-home-v229138.css"') && home.html.includes('src="/assets/mobile-home-shell-v229162.js"') && home.html.includes("/assets/accountbook-v5-v229160.js") && !/mobile-home-v229137\.css|mobile-home-shell-v22995\.js|accountbook-v5-v22993\.js/.test(home.html), "A-4 홈이 새 자산 주소를 부른다"), "home asset links");
       // F. 첫 사용 안내의 캘린더 단계가 찾는 링크가 홈에 꼭 하나 있다.
       check(() => eq((home.html.match(/<a class="homeFeedCalendar" href="/g) || []).length, 1, "F-1 홈에 ‘최근 내역’ 머리의 캘린더 링크(a.homeFeedCalendar)가 하나"), "calendar link");
     }

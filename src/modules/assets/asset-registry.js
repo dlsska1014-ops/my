@@ -138,7 +138,10 @@ const ACCOUNTBOOK_THEME_JS_ASSET_PATH = "/assets/accountbook-theme-v22946.js";
 // 쓰지 않는 즐겨찾기 조회, 결제수단 낱말 메모 정리): V5 번들·검색·알림·즐겨찾기 행 자산·홈 스크립트 두 주소(공용 입력 해석이 실린다)를 v229160 으로,
 // 리포트 CSS(report-v229151 → v229160 — 주간 탭 대비)·예산 미리보기 스크립트(accountbook-budget-preview-v229151 → v229160 — ‘계획 차액’)도 함께 올렸다.
 // 옛 주소 여덟의 바이트(운영 V22.9.159 의 것)는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
-const MOBILE_HOME_SHELL_JS_ASSET_PATH = "/assets/mobile-home-shell-v229160.js";
+// V22.9.162: 홈 셸은 분류 규칙(nlu/category-rules.js abCategoryRulesJsAsset)을 인라인으로 싣는다. 음식 낱말을 더해 분류 규칙 주소(v22995 → v229162)와
+// 함께 이 주소도 v229160 → v229162 로 올렸다(웹 홈 빠른 입력이 카카오와 같은 낱말로 분류한다). 옛 주소의 바이트(운영 V22.9.160·161 의 것)는
+// AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
+const MOBILE_HOME_SHELL_JS_ASSET_PATH = "/assets/mobile-home-shell-v229162.js";
 const ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH = "/assets/accountbook-nav-v22987.js";
 const ACCOUNTBOOK_SEARCH_JS_ASSET_PATH = "/assets/accountbook-search-v229160.js";
 const ACCOUNTBOOK_NOTIF_JS_ASSET_PATH = "/assets/accountbook-notif-v229160.js";

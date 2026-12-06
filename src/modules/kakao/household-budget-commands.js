@@ -1,7 +1,10 @@
 // @build:imports-start
-import { markKakaoNluOutcomeV229148 } from "../runtime/ops-telemetry.js";
+import { markKakaoNluOutcomeV229148, rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { explicitDateIntent, moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
+import {
+  isUniqueConstraintError, safeError, withHouseholdDatabaseLease,
+} from "../runtime/leases.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import { fetchCustomCategories } from "../settings/categories-keywords.js";
 import { kakaoReserveAlert } from "../settings/reserve-plans.js";
@@ -14,6 +17,7 @@ import { safeArray } from "../admin/backup-compare.js";
 import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { refundDeductionApplied, refundDeductionNote } from "../domain/refund-links.js";
 import { loadRefundDeductions } from "../features/settlement-refund-links.js";
+import { fetchStrongIdentityForUser } from "../auth/identity-reauth.js";
 import { fetchUserHouseholds } from "../data/users-household-create.js";
 import { upsertMyBudgetRow, withBudgetPlanLease } from "../my/groups-budget-bulk.js";
 import { shiftMonthString } from "../my/analysis-page.js";
@@ -27,8 +31,8 @@ import { dedupeQuickReplies, kakaoQr } from "./response-builders.js";
 import { postgrestQuotedValueV22979 } from "./edit-session-v4.js";
 import { normalizeKakaoEditAmountValue } from "./edit-state-machine.js";
 import {
-  isExplicitKakaoTopLevelCommandV2254, isKakaoFlowCancelCommand, isUnsafeKakaoNameInputV2254,
-  kakaoStartQuickReplies, saveKakaoFlowState,
+  getKakaoFlowState, isExplicitKakaoTopLevelCommandV2254, isKakaoFlowCancelCommand,
+  isUnsafeKakaoNameInputV2254, kakaoStartQuickReplies, saveKakaoFlowState,
 } from "./guided-flow-state.js";
 import { bindKakaoGroupByInviteCode, kakaoRoomBindDoneText } from "./group-links-first-record.js";
 import { supabase } from "../data/supabase-client.js";
@@ -52,8 +56,13 @@ async function getKakaoSelectedHouseholdId(env, userId = "") {
   return String(await getSettingValueStrict(env, kakaoSelectedHouseholdKey(userId)) || "").trim();
 }
 
-async function setKakaoSelectedHousehold(env, userId = "", householdId = "") {
+// V22.9.162 ⑤ K3(2-4): 사람이 고르는 길(번호·이름으로 고르기·‘가계부 바꾸기’·새 가계부를 만든 뒤·초대코드 참여)은 자동 선택 표시
+// (kakao_auto_selected_v229162:<사용자>)를 먼저 지우고 선택을 쓴다 — 지우기가 실패하면 선택을 쓰지 않는다(던진다). 그래야 표시가 사람이 고른 선택 옆에
+// 남지 않아, 그 가계부가 나중에 방에 이어질 때 방 연결 정리가 사람이 고른 선택을 비우지 않는다. 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든
+// 가계부를 처음 고르는 것이라 표시가 있을 수 없어 keepAutoMark 로 예전 호출 수 그대로 쓴다.
+async function setKakaoSelectedHousehold(env, userId = "", householdId = "", { keepAutoMark = false } = {}) {
   if (!userId || !householdId) return;
+  if (!keepAutoMark) await deleteKakaoAutoSelectedMarkV229162(env, userId);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -172,6 +181,7 @@ function parseKakaoHouseholdChoice(text = "", rows = []) {
 // 옛 연결표(kakao_group_links)·방 첫 기록 표식(kakao_group_first*)·방 참여 시도(kakao_group_member_attempt_v22931:*)를 ‘kakao_group’ 으로, 방 새로 시작 표식
 // (kakao_room_restart_v229133:*)을 따로. 1:1 첫 기록 표식(kakao_first_record_v22928:*)은 방이 아니라서 보지 않는다. 읽기가 실패하면 있다고 본다(묻는 쪽).
 // 1:1 자동 선택(K3 ①)은 Codex 재검토(2026-12-05)의 경합 지적으로 이 판에서 뺐다(다음 카카오 판 후보) — 가계부를 고르지 않은 1:1 사용자는 예전처럼 고르는 물음을 받는다.
+// V22.9.162 ⑤ K3: 좁은 자동 선택을 아래 설계로 다시 넣었다 — 이 흔적 읽기는 #4 의 바로 고르기·자동 선택이 가계부 잠금 안에서 다시 부른다(잠그기 전 거르기에도 쓴다).
 async function kakaoHouseholdRoomTraceV229159(env, householdId = "") {
   const hid = String(householdId || "").trim();
   if (!hid) return true;
@@ -184,7 +194,186 @@ async function kakaoHouseholdRoomTraceV229159(env, householdId = "") {
   }
 }
 
-async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false } = {}) {
+// -----------------------------------------------------------------------------
+// V22.9.162 ⑤ K3 1:1 좁은 자동 선택(사용자 12-05 ‘좁게 자동 선택 + 안내’ — 설계는 검증 증거 폴더의 K3-AUTOSELECT-NEXT.md 2절 여섯 가지, 출발점 74dd2854).
+// 1:1 에서 고른 가계부가 없을 때 다음을 모두 만족하면 묻지 않고 그 가계부를 고른다: 활성 가계부가 정확히 하나 · 내 역할이 소유자 · 그 가계부가 단톡방에
+// 이어진 흔적이 없음(kakaoHouseholdRoomTraceV229159 — 읽기 실패는 흔적 있음) · 그 가계부의 구성원 줄이 나 하나(승인 대기·막힘 줄도 센다) · 지금 웹 로그인
+// 식별 줄이 있음(아래 kakaoUserHasCurrentWebLoginV229162 — 계정 키 머리말은 보지 않는다) · 가계부 고르기 흐름이 열려 있지 않음 · 초대·연결 명령이 아님(부르는 곳).
+// 그 밖에는 V22.9.159 의 ‘아직 저장하지 않았어요 …’ 와 선택 목록 그대로다.
+//  2-1 확인과 선택 쓰기는 방 연결(bindKakaoGroupByInviteCode)이 연결 줄을 쓰는 동안 잡는 것과 같은 가계부 잠금(household-settings-rmw:<가계부>) 안에서 한다.
+//      첫 기록이면 그 잠금을 거래 INSERT 까지 쥔다(skill-handler.js 의 저장 지점 — kakaoAutoSelectThenSaveV229162). 잠금을 잡지 못하면(방 연결 중) 묻는다.
+//  2-2 선택 줄은 처음 읽은 값과 같을 때만 쓴다 — 줄이 없으면 충돌을 허용하지 않는 INSERT(on_conflict 없음), 빈 값이면 PATCH key=eq.&value=eq.(빈 값일 때만).
+//      그사이 사람이 고른 선택을 덮지 않는다. 후보 목록·흐름 상태도 잠금 안에서 다시 읽는다.
+//  2-3 웹 로그인은 로그인 길과 같은 줄로 본다: provider local 줄에 credential_hash·credential_salt 가 둘 다 있거나(findUserByLocalLoginIdentity 와 같다),
+//      provider kakao 줄에 provider_subject 가 있다. 옛 local_web: 계정 키·큰 식별 링크 표(user_identity_links)는 보지 않는다. 읽기 실패는 묻는다.
+//  2-4 표시(kakao_auto_selected_v229162:<사용자> = 가계부 번호)는 선택보다 먼저 쓰고, 선택을 쓰지 못하면 지운다. 사람이 직접 고르면 지운다(setKakaoSelectedHousehold).
+//  2-5 방 연결은 그 가계부 잠금 안에서 표시를 묶음으로 정리한다(clearKakaoAutoSelectionsForHouseholdV229162 — 읽기 1 · 선택 PATCH 1 · 표시 DELETE 1, 50개 상한).
+//  2-6 둘째 기록부터는 선택 줄이 있는 보통 길이라 잠그지 않는다(남는 위험 — IMPLEMENTATION.md).
+const KAKAO_AUTO_SELECTED_PREFIX_V229162 = "kakao_auto_selected_v229162:";
+const KAKAO_AUTO_SELECT_MARK_LIMIT_V229162 = 50;
+function kakaoAutoSelectedKeyV229162(userId = "") {
+  return `${KAKAO_AUTO_SELECTED_PREFIX_V229162}${String(userId || "anonymous").slice(0, 80)}`;
+}
+async function deleteKakaoAutoSelectedMarkV229162(env, userId = "") {
+  await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(kakaoAutoSelectedKeyV229162(userId))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+}
+// 선택 줄을 그대로 읽는다(줄 없음과 빈 값을 가린다 — getKakaoSelectedHouseholdId 는 둘을 같게 본다). 읽기 실패는 던진다.
+async function readKakaoSelectionRowV229162(env, userId = "") {
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(kakaoSelectedHouseholdKey(userId))}&select=key,value&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("kakao_selection_read_invalid");
+  return rows.length ? { exists: true, value: rows[0]?.value == null ? null : String(rows[0].value) } : { exists: false, value: "" };
+}
+// 2-2: 읽은 줄 그대로일 때만 쓴다. 썼으면 true, 그사이 바뀌었으면 false(다른 오류는 던진다).
+async function writeKakaoSelectionIfUnchangedV229162(env, userId = "", row = {}, householdId = "") {
+  const key = kakaoSelectedHouseholdKey(userId);
+  if (!row?.exists) {
+    try {
+      await supabase(env, "/rest/v1/accountbook_settings", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ key, value: String(householdId) }) });
+      return true;
+    } catch (err) {
+      if (isUniqueConstraintError(err)) return false;
+      throw err;
+    }
+  }
+  if (row.value == null) return false;
+  const params = new URLSearchParams({ key: `eq.${key}`, value: `eq.${row.value}` });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: String(householdId) }) });
+  return Array.isArray(rows) && rows.length > 0;
+}
+// 그 가계부의 구성원 줄이 나 하나뿐인지(승인 대기·막힘 줄도 센다). 읽기 실패는 던진다.
+async function kakaoHouseholdOnlyMeV229162(env, householdId = "", userId = "") {
+  const rows = await supabase(env, `/rest/v1/household_members?household_id=eq.${encodeURIComponent(householdId)}&select=user_id&limit=2`, { method: "GET" });
+  if (!Array.isArray(rows)) throw new Error("kakao_household_members_lookup_invalid");
+  return rows.length === 1 && String(rows[0]?.user_id || "") === String(userId || "");
+}
+// 2-3: 지금 로그인할 수 있는 웹 식별 줄이 있는지. 읽기 실패는 던진다(부르는 곳이 묻는 쪽으로 처리).
+async function kakaoUserHasCurrentWebLoginV229162(env, userId = "") {
+  const uid = String(userId || "").trim();
+  if (!uid) return false;
+  const [local, kakao] = await Promise.all([fetchStrongIdentityForUser(env, "local", uid), fetchStrongIdentityForUser(env, "kakao", uid)]);
+  if (String(local?.credential_hash || "").trim() && String(local?.credential_salt || "").trim()) return true;
+  return !!String(kakao?.provider_subject || "").trim();
+}
+// 저장소를 읽지 않는 조건(활성 가계부 하나·소유자·초대·연결 명령 아님·고르기 흐름 없음) + 방 흔적 한 번 읽기(잠그기 전 거르기 — 방 가계부만 있는 사람이
+// 잠금을 잡지 않게). 잠금 안에서 모두 다시 본다.
+async function kakaoAutoSelectSoleCandidateV229162(env, activeHouseholds = [], { blocked = false, flowOpen = false } = {}) {
+  if (blocked || flowOpen || !Array.isArray(activeHouseholds) || activeHouseholds.length !== 1) return null;
+  const only = activeHouseholds[0];
+  if (!String(only?.id || "").trim() || String(only?.role || "") !== "owner") return null;
+  if (await kakaoHouseholdRoomTraceV229159(env, only.id)) return null;
+  return only;
+}
+// 잠금 안에서 부른다: 조건을 모두 다시 읽고(후보 목록·선택 줄·흐름·흔적·구성원·웹 로그인 — 나란히), 표시 → 선택(조건부) 순서로 쓴다.
+// { ok: true } 또는 { ok: false, reason, households(다시 읽은 활성 가계부) }. 읽기 실패는 던진다.
+async function kakaoAutoSelectRecheckAndWriteV229162(env, { user = {}, payload = {}, household = {}, assertFresh = () => {} } = {}) {
+  const uid = String(user?.id || "").trim();
+  const hid = String(household?.id || "").trim();
+  if (!uid || !hid) return { ok: false, reason: "missing", households: [] };
+  const [rows, row, flow, trace, onlyMe, login] = await Promise.all([
+    fetchUserHouseholds(env, uid),
+    readKakaoSelectionRowV229162(env, uid),
+    getKakaoFlowState(env, uid, payload),
+    kakaoHouseholdRoomTraceV229159(env, hid),
+    kakaoHouseholdOnlyMeV229162(env, hid, uid),
+    kakaoUserHasCurrentWebLoginV229162(env, uid),
+  ]);
+  const active = kakaoActiveHouseholds(rows);
+  const current = row.exists && row.value != null ? String(row.value).trim() : "";
+  // 그사이 같은 가계부가 이미 골라졌으면(같은 사람의 다른 요청이 자동으로 골랐거나 사람이 직접 골랐다) 쓰지 않고 그 선택대로 간다 — 고른 가계부가 있는
+  // 사람의 보통 길과 같다. 방 연결 정리는 자동 선택 값을 비우므로, 이 잠금 안에서 값이 아직 그 가계부면 연결 정리가 그사이 지나가지 않았다.
+  if (current && current === hid && active.some((h) => String(h?.id || "") === hid)) return { ok: true, households: active, already: true };
+  if (active.length !== 1 || String(active[0]?.id || "") !== hid || String(active[0]?.role || "") !== "owner") return { ok: false, reason: "candidates", households: active };
+  if (current || (row.exists && row.value == null)) return { ok: false, reason: "selected", households: active };
+  if (flow?.flow === "household_choice") return { ok: false, reason: "choice_open", households: active };
+  if (trace) return { ok: false, reason: "room", households: active };
+  if (!onlyMe) return { ok: false, reason: "members", households: active };
+  if (!login) return { ok: false, reason: "login", households: active };
+  assertFresh();
+  await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({ key: kakaoAutoSelectedKeyV229162(uid), value: hid }),
+  });
+  assertFresh();
+  if (!(await writeKakaoSelectionIfUnchangedV229162(env, uid, row, hid))) {
+    try {
+      await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(kakaoAutoSelectedKeyV229162(uid))}&value=eq.${encodeURIComponent(hid)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    } catch (_) {}
+    return { ok: false, reason: "changed", households: active };
+  }
+  return { ok: true, households: active };
+}
+const kakaoAutoSelectBusyV229162 = (err) => /settings_rmw_busy/.test(safeError(err));
+// 기록이 아닌 말(시작·요약 등): 잠금 안에서 다시 보고 고른 뒤 잠금을 놓는다(INSERT 가 없다).
+async function kakaoAutoSelectSoleHouseholdV229162(env, { user = {}, payload = {}, household = {} } = {}) {
+  try {
+    return await withHouseholdDatabaseLease(env, household.id, ({ assertFresh }) => kakaoAutoSelectRecheckAndWriteV229162(env, { user, payload, household, assertFresh }));
+  } catch (err) {
+    if (!kakaoAutoSelectBusyV229162(err)) rememberOpsEvent({ kind: "kakao_auto_select_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    return { ok: false, reason: kakaoAutoSelectBusyV229162(err) ? "busy" : "failed", households: [] };
+  }
+}
+// 첫 기록(2-1): 잠금 → 다시 보기 → 선택 쓰기 → assertFresh → 거래 INSERT(save — 저장 길에 assertFresh 를 넘긴다) → 잠금 놓기. 확인이 어긋나거나 잠금을 잡지
+// 못하면 저장하지 않고 { ok: false } — 부르는 곳이 ‘아직 저장하지 않았어요’ 로 묻는다. 저장 길 안에서 난 오류는 예전처럼 그대로 올린다.
+async function kakaoAutoSelectThenSaveV229162(env, { user = {}, payload = {}, household = {}, save } = {}) {
+  let saving = false;
+  try {
+    return await withHouseholdDatabaseLease(env, household.id, async ({ assertFresh }) => {
+      const check = await kakaoAutoSelectRecheckAndWriteV229162(env, { user, payload, household, assertFresh });
+      if (!check.ok) return check;
+      assertFresh();
+      saving = true;
+      return { ok: true, reply: await save(assertFresh) };
+    });
+  } catch (err) {
+    if (saving) throw err;
+    if (!kakaoAutoSelectBusyV229162(err)) rememberOpsEvent({ kind: "kakao_auto_select_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    return { ok: false, reason: kakaoAutoSelectBusyV229162(err) ? "busy" : "failed", households: [] };
+  }
+}
+// #4(K3 문서 4절): 1:1 ‘가계부 바꾸기’·‘가계부전환’ 의 후보가 하나일 때 바로 고르는 길도 같은 잠금 안에서 흔적을 보고, 처음 읽은 선택 값 그대로일 때만 쓴다
+// (사람이 고르는 길이라 표시를 지운다). 흔적이 있거나·그사이 선택이 바뀌었거나·잠금을 잡지 못하면 false — 부르는 곳이 목록으로 묻는다.
+async function kakaoPickSoleHouseholdV229162(env, { user = {}, household = {}, startSelected = "" } = {}) {
+  const uid = String(user?.id || "").trim();
+  const hid = String(household?.id || "").trim();
+  if (!uid || !hid) return false;
+  try {
+    return await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
+      const [trace, row] = await Promise.all([kakaoHouseholdRoomTraceV229159(env, hid), readKakaoSelectionRowV229162(env, uid)]);
+      if (trace || row.value == null || String(row.value || "").trim() !== String(startSelected || "").trim()) return false;
+      assertFresh();
+      await deleteKakaoAutoSelectedMarkV229162(env, uid);
+      assertFresh();
+      return await writeKakaoSelectionIfUnchangedV229162(env, uid, row, hid);
+    });
+  } catch (err) {
+    if (!kakaoAutoSelectBusyV229162(err)) rememberOpsEvent({ kind: "kakao_household_pick_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+    return false;
+  }
+}
+// 2-5: 방 연결(bindKakaoGroupByInviteCode)이 그 가계부 잠금 안에서 연결 줄을 쓰기 전에 부른다. 그 가계부를 자동으로 고른 사람의 선택을(값이 아직 그
+// 가계부일 때만) 비우고 표시를 지운다 — 표시 읽기 1번(51개까지), 표시가 있으면 선택 PATCH 1번·표시 DELETE 1번(한 번에 50개). 50개를 넘으면 50개를
+// 정리한 뒤 던진다(연결하지 않는다 — 다시 시도하면 나머지를 이어서 지운다). 사람이 직접 고른 선택(표시 없음)은 건드리지 않는다. 읽기·쓰기 실패는 던진다.
+async function clearKakaoAutoSelectionsForHouseholdV229162(env, householdId = "", assertFresh = () => {}) {
+  const hid = String(householdId || "").trim();
+  if (!hid) return 0;
+  const pattern = `${KAKAO_AUTO_SELECTED_PREFIX_V229162.replace(/_/g, "\\_")}*`;
+  const marks = await supabase(env, `/rest/v1/accountbook_settings?select=key&key=like.${encodeURIComponent(pattern)}&value=eq.${encodeURIComponent(hid)}&order=key.asc&limit=${KAKAO_AUTO_SELECT_MARK_LIMIT_V229162 + 1}`, { method: "GET" });
+  if (!Array.isArray(marks)) throw new Error("kakao_auto_select_marks_invalid");
+  const keys = marks.map((mark) => String(mark?.key || "")).filter((key) => key.startsWith(KAKAO_AUTO_SELECTED_PREFIX_V229162) && key.length > KAKAO_AUTO_SELECTED_PREFIX_V229162.length).slice(0, KAKAO_AUTO_SELECT_MARK_LIMIT_V229162);
+  if (keys.length) {
+    const list = (items) => items.map((key) => encodeURIComponent(postgrestQuotedValueV22979(key))).join(",");
+    const selections = keys.map((key) => kakaoSelectedHouseholdKey(key.slice(KAKAO_AUTO_SELECTED_PREFIX_V229162.length)));
+    assertFresh();
+    await supabase(env, `/rest/v1/accountbook_settings?key=in.(${list(selections)})&value=eq.${encodeURIComponent(hid)}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ value: "" }) });
+    assertFresh();
+    await supabase(env, `/rest/v1/accountbook_settings?key=in.(${list(keys)})&value=eq.${encodeURIComponent(hid)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  }
+  if (marks.length > KAKAO_AUTO_SELECT_MARK_LIMIT_V229162) throw new Error("kakao_auto_select_marks_overflow");
+  return keys.length;
+}
+
+async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false, selectedHouseholdId = "" } = {}) {
   // V22.9.37 감사 H10: 초대코드는 웹 참여자 화면처럼 소유자·관리자만 본다. 참여만 한 가계부는 초대 후보에서 뺀다.
   const candidates = ["bind", "invite"].includes(action) ? kakaoManageableHouseholds(households) : kakaoActiveHouseholds(households);
   if (!candidates.length) {
@@ -204,8 +393,9 @@ async function beginKakaoHouseholdChoice(env, { user, payload, households = [], 
   }
   if (candidates.length === 1 && !forceChoice) {
     const chosen = candidates[0];
-    if (action === "select") {
-      await setKakaoSelectedHousehold(env, user.id, chosen.id);
+    // V22.9.162 ⑤ K3 #4: 바로 고르기는 그 가계부 잠금 안에서 방 흔적을 다시 보고, 처음 읽은 선택 값(selectedHouseholdId) 그대로일 때만 쓴다
+    // (kakaoPickSoleHouseholdV229162). 흔적이 있거나·그사이 바뀌었거나·잠금을 잡지 못하면 아래 목록으로 묻는다(예전 forceChoice 와 같은 답).
+    if (action === "select" && await kakaoPickSoleHouseholdV229162(env, { user, household: chosen, startSelected: selectedHouseholdId })) {
       return { text: `✅ ‘${chosen.name}’ 가계부를 선택했어요.\n\n이후 기록·예산·요약은 이 가계부 기준으로 처리합니다.`, quickReplies: kakaoStartQuickReplies(true) };
     }
     if (action === "invite") return { text: kakaoInviteManagementText(chosen, origin), quickReplies: [["단톡방연결", "단톡방연결"], ["도움말 보기", "도움말 보기"]] };
@@ -883,20 +1073,22 @@ async function kakaoMemberPolicyReply(env, { household = {}, user = {}, role = "
 // @build:exports-start
 export {
   KAKAO_RETIRED_ROOM_RESTART_LINES_V229132, KAKAO_RETIRED_ROOM_RESTART_REPLIES_V229132,
-  KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, clearKakaoSelectedHousehold,
+  KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice,
+  clearKakaoAutoSelectionsForHouseholdV229162, clearKakaoSelectedHousehold,
   copyKakaoBudgetsFromPreviousMonth, findExistingKakaoHouseholdByNameV2254, getHouseholdById,
   getKakaoSelectedHouseholdId, inferKakaoCreateKind, isKakaoBudgetYearMonthCommand,
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
   isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133,
-  kakaoActiveHouseholds, kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText,
+  kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
+  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText,
   kakaoDateSummaryParts, kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts,
-  kakaoHouseholdListLines, kakaoHouseholdReplyName, kakaoHouseholdRoomTraceV229159,
-  kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
-  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
-  kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode,
-  parseBudgetMonthHint, parseDirectBudgetSetCommand, parseInviteCodeJoinCommand,
-  parseKakaoCreateKind, parseKakaoHouseholdChoice, parseKakaoSummaryRange,
-  plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName, sanitizeHouseholdNameInput,
-  sanitizeWebHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold, suggestedHouseholdName,
+  kakaoHouseholdListLines, kakaoHouseholdReplyName, kakaoInviteManagementText,
+  kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoMemberPolicyReply,
+  kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
+  kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode, parseBudgetMonthHint,
+  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoCreateKind,
+  parseKakaoHouseholdChoice, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
+  resolveBudgetCategoryName, sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput,
+  saveKakaoBudget, setKakaoSelectedHousehold, suggestedHouseholdName,
 };
 // @build:exports-end
