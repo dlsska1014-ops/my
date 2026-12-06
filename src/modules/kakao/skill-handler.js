@@ -55,7 +55,7 @@ import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
 import {
   getRecentKakaoOwnedTransactionsV2254, isKakaoDailyListCommand, isKakaoSessionSeqReplyV4,
   kakaoEditInputTextV4, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, parseKakaoDeleteCommandV4,
-  parseKakaoEditCommandV4, parseKakaoRestoreCommandV4,
+  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
 } from "./edit-session-v4.js";
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
@@ -75,16 +75,17 @@ import {
   parseDirectMemberAliasCommand, saveKakaoFlowState, shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
-  KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, clearKakaoSelectedHousehold,
-  getKakaoSelectedHouseholdId, inferKakaoCreateKind, isKakaoBudgetYearMonthCommand,
-  isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162,
-  kakaoAutoSelectSoleHouseholdV229162, kakaoAutoSelectThenSaveV229162,
-  kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText, kakaoDateSummaryParts,
-  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
-  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
-  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, parseBudgetMonthHint,
-  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoSummaryRange,
-  resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
+  KAKAO_JOIN_PICK_BUSY_V229162, KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice,
+  clearKakaoSelectedHousehold, getKakaoSelectedHouseholdId, inferKakaoCreateKind,
+  isKakaoBudgetYearMonthCommand, isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds,
+  kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
+  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText,
+  kakaoDateSummaryParts, kakaoHouseholdReplyName, kakaoInviteManagementText,
+  kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoMemberPolicyReply,
+  kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
+  parseBudgetMonthHint, parseDirectBudgetSetCommand, parseInviteCodeJoinCommand,
+  parseKakaoSummaryRange, resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget,
+  setKakaoSelectedHouseholdLockedV229162,
 } from "./household-budget-commands.js";
 import {
   KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_SET_V229159, KAKAO_CHOICE_NOT_SAVED_V229159,
@@ -751,7 +752,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.76 감사 B-2: 수정 세션의 메뉴·선택지에 "1번"·"6번 WIFI♥"로 답하면 옛 문법(‘N번 …’ = 오늘의 N번 기록 수정)이
   // 먼저 잡아 다른 기록을 바꿨다. 수정·삭제·복구 말이 없는 "N번…"은 열린 세션에 먼저 넘긴다(세션이 없으면 예전 경로).
   // 감사 B-4: 목록·요약·정산·예산·가계부 전환·메뉴 명령은 세션을 비켜 간다(세션은 남아 있어 이어서 고칠 수 있다).
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) &&
+  // V22.9.162(Codex 재검토 N1): 분류 단추 글(단톡방 ‘10번 모모 분류 외식’·1:1 ‘12월 5일 수정 10번 모모 분류 외식’ — parseKakaoGuardedCategoryEditV229162 의 정확한 꼴)은
+  // 열린 창에 넘기지 않고 아래 단추 길(handleKakaoEditCommandV4 — 그 날짜·번호 기록이 같은 낱말을 내고 아직 기타지출일 때만)로 보낸다. 예전에는 단톡방 단추 글이
+  // ‘N번 …’ 이라 세션 답(isKakaoSessionSeqReplyV4)으로 읽혀, ‘수정 02번 내용’ 으로 연 창이 단추 글 전체를 02번 메모로 저장했다. 열린 창은 단추 길이 답을 낼 때 닫는다.
+  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText) &&
       (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });
@@ -1109,7 +1113,14 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       const joined = await joinHouseholdByCode(env, user.id, joinCode);
       if (!joined) return kakaoText(`초대코드 ${joinCode}를 찾지 못했어요. 코드를 다시 확인해 주세요.`);
       // V22.9.37 감사 H2: 단톡방에서 보낸 참여 명령은 1:1 개인 가계부 선택을 바꾸지 않는다.
-      if (!botGroupKey && !["pending","blocked"].includes(joined.join_role)) await setKakaoSelectedHousehold(env, user.id, joined.id);
+      // V22.9.162(Codex 재검토 N6): 고르기는 목록에서 고르는 길과 같은 함수(그 가계부 잠금 안에서 선택 쓰기 → 표시 지우기)다. 잠금을 잡지 못하면 참여는 그대로이고
+      // 고르지 못했다고 알린다(같은 말을 다시 보내면 이미 참여한 가계부를 다시 고른다).
+      if (!botGroupKey && !["pending","blocked"].includes(joined.join_role) && !(await setKakaoSelectedHouseholdLockedV229162(env, user.id, joined.id))) {
+        const text = `✅ ‘${joined.name}’ 가계부에 참여했어요.
+${KAKAO_JOIN_PICK_BUSY_V229162}`;
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return kakaoText(text, [["가계부전환", "가계부전환"]]);
+      }
       // V22.9.122 AZ-2(출시 전 점검 2026-11-14): 단톡방에서 참여해도 이 방은 그 가계부에 연결되지 않는데 ‘이제 … 바로 기록할 수 있어요’라고 했다(다음 방 기록은 ‘이 방의 공동 가계부’로 감).
       // 이 방이 그 가계부에 연결돼 있지 않으면 참여 범위(개인 대화·웹)와 ‘단톡방 연결 CODE’를 적는다. 방 연결은 위에서 이미 던져 둔 읽기를 받는다(조회 추가 없음).
       const roomNote = botGroupKey ? kakaoRoomJoinScopeNoteV229122(joined, joinCode, (await linkedGroupPromise)?.value) : "";

@@ -24,16 +24,16 @@ import {
   saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
-  copyKakaoBudgetsFromPreviousMonth, findExistingKakaoHouseholdByNameV2254, getHouseholdById,
-  inferKakaoCreateKind, isKakaoBudgetYearMonthCommand, isKakaoCreateConfirmNo,
-  isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest, kakaoBudgetAmountTooLargeText,
-  kakaoCreateKindPromptText, kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts,
-  kakaoHouseholdListLines, kakaoHouseholdReplyName, kakaoInviteManagementText,
-  kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoTotalBudgetNote, maybeKakaoCta,
-  parseBareInviteCode, parseKakaoCreateKind, parseKakaoHouseholdChoice,
-  plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName, sanitizeHouseholdNameInput,
-  saveKakaoBudget, setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162,
-  suggestedHouseholdName,
+  KAKAO_JOIN_PICK_BUSY_V229162, copyKakaoBudgetsFromPreviousMonth,
+  findExistingKakaoHouseholdByNameV2254, getHouseholdById, inferKakaoCreateKind,
+  isKakaoBudgetYearMonthCommand, isKakaoCreateConfirmNo, isKakaoCreateConfirmYes,
+  isKakaoCreateKindOptionsRequest, kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText,
+  kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
+  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
+  kakaoManageableHouseholds, kakaoTotalBudgetNote, maybeKakaoCta, parseBareInviteCode,
+  parseKakaoCreateKind, parseKakaoHouseholdChoice, plausibleHouseholdNameAtKindStep,
+  resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
+  setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
 } from "./household-budget-commands.js";
 import {
   bindKakaoGroupByInviteCode, getKakaoBotGroupKey, getLinkedKakaoGroupHousehold,
@@ -457,7 +457,13 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     if (!joined) return kakaoFlowRetryOrExit(env, user, payload, state, { text: `초대코드 ${code}를 찾지 못했어요. 다시 확인해 주세요.`, quickReplies: [["취소", "취소"]] }, { text: "초대코드를 찾지 못해 참여를 멈췄어요. 코드를 확인한 뒤 ‘초대코드참여’를 다시 눌러 주세요.", quickReplies: [["초대코드참여", "초대코드참여"]] });
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
     // V22.9.37 감사 H2: 단톡방에서 보낸 참여는 1:1 개인 가계부 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
-    if (!getKakaoBotGroupKey(payload) && !["pending","blocked"].includes(joined.join_role)) await setKakaoSelectedHousehold(env, user.id, joined.id);
+    // V22.9.162(Codex 재검토 N6): 고르기는 목록에서 고르는 길과 같은 함수(그 가계부 잠금 안)다. 잠금을 잡지 못하면 참여는 그대로이고 고르지 못했다고 알린다.
+    if (!getKakaoBotGroupKey(payload) && !["pending","blocked"].includes(joined.join_role) && !(await setKakaoSelectedHouseholdLockedV229162(env, user.id, joined.id))) {
+      const text = `✅ ‘${joined.name}’ 가계부에 참여했어요.
+${KAKAO_JOIN_PICK_BUSY_V229162}` + cleanupNotice;
+      markKakaoNluOutcomeV229148(env, "flow_question", text);
+      return { text, quickReplies: [["가계부전환", "가계부전환"]] };
+    }
     // V22.9.122 AZ-2: 단톡방 참여 답은 이 방이 그 가계부에 연결돼 있지 않으면 범위 안내로 바꾼다(위 kakaoRoomJoinScopeNoteV229122; 방 연결은 이미 던져 둔 읽기를 받는다).
     const roomNote = getKakaoBotGroupKey(payload) ? kakaoRoomJoinScopeNoteV229122(joined, code, roomLinkPromise ? (await roomLinkPromise)?.value : null) : "";
     if (["pending","blocked","viewer"].includes(joined.join_role)) return { text: (roleBlockedMessage(joined.join_role, joined.name) || `🕒 ‘${joined.name}’ 참여 요청을 보냈어요.`) + (joined.join_role === "pending" && roomNote ? `\n\n${roomNote}` : "") + cleanupNotice, quickReplies: [["도움말 보기", "도움말 보기"]] };

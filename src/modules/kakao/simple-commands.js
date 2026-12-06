@@ -181,11 +181,13 @@ const KAKAO_BUDGET_LEFT_ASK_V229159 = /^(?:이번\s?달\s?얼마\s?남았(?:어|
 //   ‘<분류> 얼마 썼어|썼지|썼나|나갔어’(‘얼마나’·‘돈 얼마’·끝말은 isKakaoSpentQuestion 과 같다) · ‘이번 달 <분류>’ · ‘이번 달 <분류> 얼마 썼어’
 //   ‘<분류> 얼마 남았어|남았나’ · ‘<분류> 남은 예산’ · ‘<분류> 예산 얼마 남았어’ · ‘지난달 <분류> 얼마 썼어’(지난달). 그 밖의 기간 말은 예전 길이다.
 // Codex 처음 검토(P2): 분류 이름에는 띄어쓰기가 있을 수 있다(웹에서 80자까지 — ‘반려동물 병원비’). 예전 꼴은 띄어쓰기 없는 20자 한 덩어리만 받아 그런 분류를 물으면
-// 이번 달 요약이 나갔다. 이제 후보는 숫자로 시작하지 않는 한 덩어리부터 여덟 덩어리까지·80자까지다. 여러 덩어리 후보에 기간·물음·명령 낱말(아래 — 조사 하나를
-// 뗀 꼴도)이 하나라도 있으면 분류로 보지 않는다(‘이번 달 얼마 썼어’·‘이번 달 요약 보여줘’ 같은 흔한 물음이 분류 목록을 읽지 않게 — 그런 낱말이 든 분류 이름은
-// 예전처럼 요약 길이다).
+// 이번 달 요약이 나갔다. 이제 후보는 숫자로 시작하지 않는 덩어리들·80자까지다.
+// Codex 재검토(N9 P2): 고정 물음 부분을 뗀 나머지 전체가 후보다(덩어리 수 상한 없음 — 예전 여덟 덩어리 상한 뺌). 예전에는 여러 덩어리 후보에 기간·물음·명령
+// 낱말이 하나라도 있으면 분류로 보지 않아, 등록된 ‘주말 외식’ 을 물은 ‘주말 외식 얼마 썼어’ 가 ‘요약할 기간을 읽지 못했어요: 주말’ 이 됐다. 이제는 덩어리가 모두
+// 그런 낱말(아래 — 조사 하나를 뗀 꼴도)일 때만 분류로 보지 않는다(‘이번 달 얼마 썼어’·‘이번 달 요약 보여줘’ 같은 흔한 물음은 분류 목록을 읽지 않고 예전 길).
+// 그 밖의 후보는 부르는 곳이 등록된 분류 이름과 정확히 같은지 본다 — 아니면 예전 길 그대로(그런 말은 분류 목록 읽기 한 번이 는다). 금액이 든 말은 예전처럼 받지 않는다.
 const KAKAO_CATEGORY_SPENT_TAIL_V229162 = "(?:돈\\s*)?얼마(?:나)?\\s*(?:썼|나갔)(?:어|지|죠|나|니|냐|는지|더라)?요?(?:\\s*(?:알려줘|보여줘))?";
-const KAKAO_CATEGORY_NAME_V229162 = "([^\\s\\d]\\S*(?:\\s+\\S+){0,7}?)";
+const KAKAO_CATEGORY_NAME_V229162 = "([^\\s\\d]\\S*(?:\\s+\\S+)*?)";
 const KAKAO_CATEGORY_SPENT_ASK_V229162 = new RegExp(`^(?:(이번|지난)\\s?달\\s+)?${KAKAO_CATEGORY_NAME_V229162}\\s+${KAKAO_CATEGORY_SPENT_TAIL_V229162}$`);
 const KAKAO_CATEGORY_MONTH_ASK_V229162 = new RegExp(`^이번\\s?달\\s+${KAKAO_CATEGORY_NAME_V229162}$`);
 const KAKAO_CATEGORY_LEFT_ASK_V229162 = new RegExp(`^${KAKAO_CATEGORY_NAME_V229162}\\s+(?:(?:예산\\s+)?얼마(?:나)?\\s*남았(?:어|나|지|니|냐|는지|더라)?요?(?:\\s*(?:알려줘|보여줘))?|남은\\s?예산)$`);
@@ -194,7 +196,7 @@ function kakaoCategoryAskNameV229162(name = "") {
   const value = String(name || "").trim();
   if (!value || value.length > 80) return "";
   const tokens = value.split(/\s+/);
-  if (tokens.length > 1 && tokens.some((token) => KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token) || KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token.replace(/(?:에는|에서|에|은|는|도|엔)$/, "")))) return "";
+  if (tokens.length > 1 && tokens.every((token) => KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token) || KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token.replace(/(?:에는|에서|에|은|는|도|엔)$/, "")))) return "";
   return value;
 }
 function parseKakaoCategoryAskV229162(text = "") {

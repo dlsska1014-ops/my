@@ -14,7 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import * as runtime from "../src/index.js";
-import { app, BASE, counter, fixture, intercept, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
+import { app, BASE, counter, failure, fixture, intercept, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
 
 const SIMPLE = await import(new URL("../src/modules/kakao/simple-commands.js", import.meta.url).href);
 const EDIT = await import(new URL("../src/modules/kakao/edit-session-v4.js", import.meta.url).href);
@@ -97,7 +97,9 @@ const usageLine = (text = "") => String(text).split("\n").find((line) => /^(?:�
 let txSeq = 0;
 const addTx = (fx, { hid = "house-home", user = "user-bin", date, amount, category, memo = "", type = "expense", createdAt = `${date}T01:00:00.000Z` }) => {
   txSeq += 1;
-  fx.db.transactions.push({ id: `tx-v162-${String(txSeq).padStart(5, "0")}`, household_id: hid, user_id: user, transaction_date: date, type, amount, category, memo, payment_method: "", source: "web", raw_text: memo, created_at: createdAt });
+  const id = `tx-v162-${String(txSeq).padStart(5, "0")}`;
+  fx.db.transactions.push({ id, household_id: hid, user_id: user, transaction_date: date, type, amount, category, memo, payment_method: "", source: "web", raw_text: memo, created_at: createdAt });
+  return id;
 };
 const addBudget = (fx, category, amount, { hid = "house-home", month = MONTH } = {}) => {
   fx.db.accountbook_budgets.push({ id: `budget-v162-${hid}-${month}-${category}`, household_id: hid, month, category, amount, created_at: "2026-12-01T00:00:00.000Z" });
@@ -123,7 +125,10 @@ const TEXT = {
   choiceTitle: "카카오 챗봇 계정에서 사용할 가계부를 선택해 주세요.",
   shifted: "번호가 바뀌었어요. ‘오늘기록’ 에서 번호를 확인해 주세요.",
   full: "키워드가 가득 차 기억하지 못했어요. 웹 ‘분류·키워드’ 에서 정리해 주세요.",
-  remember: (word, topic, category, ro) => `다음부터 ‘${word}’${topic} ${category}${ro} 넣을게요. 웹 ‘분류·키워드’ 에서 바꿀 수 있어요.`,
+  busy: "같은 가계부의 다른 변경을 처리하는 중이라 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.",
+  // Codex 재검토(N10 P3): 다음 기록을 약속하지 않고 이미 확인한 상태(키워드로 기억함)를 알린다. 인자는 예전 꼴 그대로(topic 은/는 → 을/를).
+  remember: (word, topic, category) => `‘${word}’${topic === "은" ? "을" : "를"} ${category} 키워드로 기억했어요. 웹 ‘분류·키워드’ 에서 바꿀 수 있어요.`,
+  rememberMark: "키워드로 기억했어요",
   capped: "이번 달 기록이 많아 웹 가계부에서 확인해 주세요.",
   readFailed: "지금은 지출을 불러오지 못했어요. 잠시 후 다시 물어봐 주세요.",
   recordOnly: "구성원 권한을 ‘기록만’으로 정해 기록을 고치거나 지울 수 없어요.",
@@ -396,9 +401,16 @@ await scene(async (fx) => {
     // 여러 낱말 후보(Codex 처음 검토 P2): 이름인지는 부르는 곳이 그 가계부 분류와 정확히 대조한다(없으면 예전 길 — 위 ‘분류 물음 아님’ 장면).
     ["식비 외식 얼마 썼어", "식비 외식|this"], ["반려동물 병원비 얼마 썼어", "반려동물 병원비|this"], ["반려동물   병원비 얼마 썼어", "반려동물 병원비|this"],
     ["이번 달 반려동물 병원비", "반려동물 병원비|this"], ["반려동물 병원비 남은 예산", "반려동물 병원비|this"], ["지난달 반려동물 병원비 얼마 썼어", "반려동물 병원비|last"],
-    ["갑 을 병 정 무 기 경 신 얼마 썼어", "갑 을 병 정 무 기 경 신|this"], ["갑 을 병 정 무 기 경 신 임 얼마 썼어", null], [`${"가".repeat(81)} 얼마 썼어`, null],
-    ["이번 달 요약 보여줘", null], ["지난달 기록 보여줘", null], ["이번 달 얼마나 썼어", null], ["오늘 식비 얼마 썼어", null], ["식비 예산 얼마 썼어", null],
-    ["지난달 식비", null], ["다음달 식비 얼마 썼어", null], ["다음 달 식비 얼마 썼어", null], ["내달 식비 얼마 썼어", null], ["식비 남았어", null], ["식비 예산", null], ["5월 식비 얼마 썼어", null],
+    ["갑 을 병 정 무 기 경 신 얼마 썼어", "갑 을 병 정 무 기 경 신|this"], ["갑 을 병 정 무 기 경 신 임 얼마 썼어", "갑 을 병 정 무 기 경 신 임|this"], [`${"가".repeat(81)} 얼마 썼어`, null],
+        // 덩어리가 모두 기간·물음·명령 낱말이면 후보가 아니다(분류 목록을 읽지 않는 흔한 물음).
+    ["이번 달 요약 보여줘", null], ["지난달 기록 보여줘", null], ["이번 달 얼마나 썼어", null],
+    // 변이 R33(다음 달·내달 낱말 빼기)이 보이게: 덩어리가 모두 다음 달·내년 쪽 낱말인 후보(이번 고침의 ‘모두’ 규칙에서는 이런 줄만 그 낱말에 기댄다).
+    ["다음 달 얼마 썼어", null], ["담 달 얼마 썼어", null], ["다다음 달 얼마 썼어", null], ["다음달 총 얼마 썼어", null], ["내달 전체 얼마 썼어", null], ["내년 총 얼마 썼어", null], ["전달 합계 얼마 썼어", null],
+    // Codex 재검토(N9 P2): 그 밖의 여러 덩어리는 후보다(덩어리 수 상한 없음 — 아홉 덩어리도). 등록된 이름과 정확히 같을 때만 분류 한 장이고, 아니면 부르는 곳이
+    // 예전 길로 보낸다(아래 ‘N9’ 장면 — ‘오늘 점심 얼마 썼어’ 는 예전처럼 오늘 요약).
+    ["오늘 식비 얼마 썼어", "오늘 식비|this"], ["식비 예산 얼마 썼어", "식비 예산|this"], ["주말 외식 얼마 썼어", "주말 외식|this"], ["이번 달 우리 가족 외식", "우리 가족 외식|this"],
+    ["다음달 식비 얼마 썼어", "다음달 식비|this"], ["다음 달 식비 얼마 썼어", "다음 달 식비|this"], ["내달 식비 얼마 썼어", "내달 식비|this"],
+    ["지난달 식비", null], ["식비 남았어", null], ["식비 예산", null], ["5월 식비 얼마 썼어", null], ["주말 외식 30000원 얼마 썼어", null],
     ["만원 얼마 썼어", null], ["삼천원 얼마 썼어", null], ["이번 달 오천원", null],
   ]) check(() => eq(parse(text), expected, `② 물음 꼴 ‘${text}’`), "② forms");
 }
@@ -456,7 +468,7 @@ await scene(async (fx) => {
   const typed = await say(fx, "수정 04번 분류 외식");
   check(() => ok(typed.text.endsWith(TEXT.remember("하늘정원", "은", "외식", "으로")), `③ 직접 쓴 분류 고침도 기억 (${head(typed.text)})`), "③ typed");
   const same = await say(fx, "수정 04번 분류 외식");
-  check(() => ok(!same.text.includes("다음부터"), `③ 같은 분류로 다시 고르면 기억 줄 없음 (${head(same.text)})`), "③ typed");
+  check(() => ok(!same.text.includes(TEXT.rememberMark), `③ 같은 분류로 다시 고르면 기억 줄 없음 (${head(same.text)})`), "③ typed");
   // 바꾼 분류가 기타지출이어도 기억한다(사전 낱말로 잘못 들어간 말 바로잡기). ‘커피머신’ 은 사전 낱말 ‘커피’ 로 카페/간식이 된다.
   const machine = await say(fx, "커피머신 89000원");
   check(() => ok(machine.text.startsWith("05번 - 커피머신 / 89,000원 / - / 카페/간식"), `③ 사전 낱말로 카페/간식(준비) (${head(machine.text)})`), "③ to other");
@@ -501,7 +513,7 @@ await scene(async (fx) => {
   const two = await say(fx, "모모네 하하네 9000원");
   check(() => eq(catButtons(two)[0], "외식→12월 5일 수정 02번 하하네 분류 외식", `③ 낱말 둘 → 가장 긴 뒤 낱말로 단추 (${two.buttons.join(" / ")})`), "③ two");
   const twoEdit = await say(fx, "수정 02번 하하네 분류 외식");
-  check(() => ok(twoEdit.text.includes("02번 분류를 '외식'으로 변경했어요") && !twoEdit.text.includes("다음부터"), `③ 낱말 둘 → 고치지만 기억 안 함 (${head(twoEdit.text)})`), "③ two");
+  check(() => ok(twoEdit.text.includes("02번 분류를 '외식'으로 변경했어요") && !twoEdit.text.includes(TEXT.rememberMark), `③ 낱말 둘 → 고치지만 기억 안 함 (${head(twoEdit.text)})`), "③ two");
   const blocked = await say(fx, "결제 8000원");
   check(() => ok(blocked.text.includes("기타지출") && catButtons(blocked).length === 0, `③ 막는 말만 → 단추 없음 (${head(blocked.text)} / ${blocked.buttons.join(" / ")})`), "③ blocked");
   const multi = await say(fx, "모모 3000원\n하하 4000원");
@@ -603,11 +615,23 @@ await scene(async (fx) => {
   check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 자정 뒤 방 단추 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old midnight room");
 });
 // 번호 범위(Codex 처음 검토 P2): 단추는 받는 꼴과 같은 01~99번만 낸다 — 그날 100번째 기록에는 분류 단추가 없다.
-// 번호는 그날 기록의 created_at 순서다. 픽스처는 새 기록의 created_at 을 기계 시계로 적으므로(장면 시계 withClock 은 보지 않음)
-// 깔아 둔 99건은 어느 기계 시계보다도 먼저 만든 기록으로 둔다(날짜 바꿔 돌리기에서 기계 시계가 12-05 앞이면 새 기록이 01번이 됐다).
+// 번호는 그날 기록의 created_at 순서다. 픽스처는 새 기록의 created_at 을 기계 시계로 적으므로(장면 시계 withClock 은 보지 않음), Codex 재검토 뒤 이 장면은 새 기록의
+// 넣기 요청에 장면 시계의 created_at 을 넣어 보낸다(기계 시계와 상관없이 깔아 둔 99건 = 그날 00:00~01:38 KST, 새 기록 = 12:0x KST).
 await scene(async (fx) => {
-  for (let i = 0; i < 99; i += 1) addTx(fx, { date: TODAY, amount: 1000, category: "외식", memo: `점심${i}`, createdAt: "2026-01-01T00:00:00.000Z" });
-  const reply = await say(fx, "모모 6000원");
+  for (let i = 0; i < 99; i += 1) addTx(fx, { date: TODAY, amount: 1000, category: "외식", memo: `점심${i}`, createdAt: new Date(Date.parse("2026-12-04T15:00:00.000Z") + i * 60_000).toISOString() });
+  let stamped = 0;
+  const atSceneClock = intercept(async ({ url, method, init }) => {
+    if (method === "POST" && url.pathname === "/rest/v1/transactions" && init?.body) {
+      const body = JSON.parse(String(init.body));
+      const at = new Date(globalThis.__AB_QA_FIXED_NOW_MS).toISOString();
+      init.body = JSON.stringify(Array.isArray(body) ? body.map((item) => ({ ...item, created_at: item.created_at || at })) : { ...body, created_at: body.created_at || at });
+      stamped += 1;
+    }
+    return null;
+  });
+  let reply;
+  try { reply = await say(fx, "모모 6000원"); } finally { atSceneClock(); }
+  check(() => ok(stamped >= 1 && String(fx.db.transactions.find((r) => r.memo === "모모")?.created_at || "").startsWith("2026-12-05T03:"), `③ 100번째 기록의 created_at = 장면 시계 (${stamped}·${fx.db.transactions.find((r) => r.memo === "모모")?.created_at})`), "③ seq 100");
   check(() => ok(reply.text.startsWith("100번 - 모모 / 6,000원 / - / 기타지출"), `③ 100번째 기록(준비) (${head(reply.text)})`), "③ seq 100");
   check(() => eq(catButtons(reply).length, 0, `③ 100번 이상은 분류 단추 없음 (${reply.buttons.join(" / ")})`), "③ seq 100");
 });
@@ -641,7 +665,7 @@ await scene(async (fx) => {
   check(() => ok(refused.text.includes(TEXT.recordOnly), `③ ‘기록만’ 구성원은 고치지 못함 (${head(refused.text)})`), "③ record only");
   check(() => eq(fx.db.transactions.find((r) => r.memo === "호호")?.category, "기타지출", "③ ‘기록만’ 구성원 기록 분류 그대로"), "③ record only");
 });
-// 30개 상한 · 잠금 실패 · 쓰기 실패: 분류는 바꾸고 기억 줄만 없다(가득이면 가득 안내).
+// 30개 상한 · 쓰기 실패: 분류는 바꾸고 기억 줄만 없다(가득이면 가득 안내). 잠금 실패: 단추 꼴은 아무것도 바꾸지 않고(N4), 직접 쓴 고침은 기억 줄만 없다.
 await scene(async (fx) => {
   const thirty = Array.from({ length: 30 }, (_, i) => `낱말${String.fromCharCode(0xAC00 + i)}`);
   putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": thirty }));
@@ -656,18 +680,32 @@ await scene(async (fx) => {
   const held = { operation_key: "household-settings-rmw:house-home", owner: "qa-other", locked_until: "2099-01-01T00:00:00.000Z", updated_at: "2026-12-05T00:00:00.000Z" };
   const lockRow = fx.db.accountbook_operation_locks.find((row) => row.operation_key === held.operation_key);
   if (lockRow) Object.assign(lockRow, held); else fx.db.accountbook_operation_locks.push(held);
+  // Codex 재검토(N4 P1): 분류 단추는 다시 읽기·확인·분류 쓰기·키워드 기억을 모두 가계부 잠금 안에서 한다 — 잠금을 못 잡으면 아무것도 바꾸지 않고(분류·키워드
+  // 그대로) 잠시 뒤 다시 눌러 달라고 한다(결과 머리 clarify). 예전에는 분류는 바꾸고 기억 줄만 뺐다.
+  const lockedBefore = JSON.stringify(fx.db.transactions);
   const locked = await say(fx, "수정 02번 하하네 분류 장보기");
   Object.assign(fx.db.accountbook_operation_locks.find((row) => row.operation_key === held.operation_key), { locked_until: "2000-01-01T00:00:00.000Z" });
-  check(() => ok(locked.text.includes("02번 분류를 '장보기'로 변경했어요") && !locked.text.includes("다음부터") && !locked.text.includes(TEXT.full), `③ 잠금 실패 → 줄 없음 (${head(locked.text)})`), "③ lock");
+  check(() => eq(locked.text, TEXT.busy, `③ 잠금 실패 → 아무것도 바꾸지 않고 다시 눌러 달라고 함 (${head(locked.text)})`), "③ lock");
+  check(() => eq(locked.result, "clarify", "③ 잠금 실패 결과 머리 clarify"), "③ lock");
+  check(() => eq(JSON.stringify(fx.db.transactions), lockedBefore, "③ 잠금 실패 → 기록 그대로(하하네 기타지출)"), "③ lock");
   check(() => ok(!(keywordsOf(fx)["expense::장보기"] || []).includes("하하네"), "③ 잠금 실패 → 키워드 쓰지 않음"), "③ lock");
+  const lockedAgain = await say(fx, "수정 02번 하하네 분류 장보기");
+  check(() => ok(lockedAgain.text.includes("02번 분류를 '장보기'로 변경했어요") && lockedAgain.text.endsWith(TEXT.remember("하하네", "는", "장보기")), `③ 잠금이 풀린 뒤 다시 누르면 고치고 기억 (${head(lockedAgain.text)})`), "③ lock");
   // 쓰기 실패
   await say(fx, "호호네 9000원");
   const restore = intercept(async ({ url, method, init }) => method !== "GET" && url.pathname.endsWith("/accountbook_settings") && String(init?.body || "").includes("category_keywords")
     ? new Response(JSON.stringify({ message: "qa write failure" }), { status: 503, headers: { "content-type": "application/json" } }) : null);
   let failed;
   try { failed = await say(fx, "수정 03번 호호네 분류 장보기"); } finally { restore(); }
-  check(() => ok(failed.text.includes("03번 분류를 '장보기'로 변경했어요") && !failed.text.includes("다음부터"), `③ 쓰기 실패 → 줄 없음 (${head(failed.text)})`), "③ write");
+  check(() => ok(failed.text.includes("03번 분류를 '장보기'로 변경했어요") && !failed.text.includes(TEXT.rememberMark), `③ 쓰기 실패 → 줄 없음 (${head(failed.text)})`), "③ write");
   check(() => ok(!(keywordsOf(fx)["expense::장보기"] || []).includes("호호네"), "③ 쓰기 실패 → 키워드 없음"), "③ write");
+  // 직접 쓴 분류 고침(단추 꼴이 아닌 ‘수정 04번 분류 장보기’)은 잠금 없이 고치고, 기억만 잠금을 잡지 못해 줄이 없다(예전 그대로).
+  await say(fx, "후후네 9000원");
+  Object.assign(fx.db.accountbook_operation_locks.find((row) => row.operation_key === held.operation_key), { owner: "qa-other", locked_until: "2099-01-01T00:00:00.000Z" });
+  const typedLocked = await say(fx, "수정 04번 분류 장보기");
+  Object.assign(fx.db.accountbook_operation_locks.find((row) => row.operation_key === held.operation_key), { locked_until: "2000-01-01T00:00:00.000Z" });
+  check(() => ok(typedLocked.text.includes("04번 분류를 '장보기'로 변경했어요") && !typedLocked.text.includes(TEXT.rememberMark) && !typedLocked.text.includes(TEXT.full), `③ 직접 쓴 고침 — 잠금 실패 → 분류는 바꾸고 줄 없음 (${head(typedLocked.text)})`), "③ lock typed");
+  check(() => ok(!(keywordsOf(fx)["expense::장보기"] || []).includes("후후네"), "③ 직접 쓴 고침 — 잠금 실패 → 키워드 쓰지 않음"), "③ lock typed");
 });
 // Codex 처음 검토(P1·검사 P2): 사용자 분류 자체 키워드(분류 표가 없는 운영 모드에서는 custom_categories 목록 — 웹 편집기·분류기가 키워드 표와 합친 목록을 쓴다)도
 // 같이 본다. 취미 자체 키워드 ‘모모네’ 를 외식으로 고치면 취미에서 빼고 외식 키워드 표에 넣어, 다음 카카오 기록과 웹 직접 입력이 모두 외식이다(예전에는 외식 키워드
@@ -699,13 +737,13 @@ await scene(async (fx) => {
   const next = await say(fx, "모모네 14000원");
   check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 기타지출"), `③ 가득이면 다음 기록은 그대로 (${head(next.text)})`), "③ own full");
 });
-// 써도 분류기가 그 분류를 내지 않으면(다른 분류 이름이 그 낱말과 같아 같은 길이 겨룸에서 짐) 쓰지 않고 ‘다음부터 …’ 줄도 붙이지 않는다.
+// 써도 분류기가 그 분류를 내지 않으면(다른 분류 이름이 그 낱말과 같아 같은 길이 겨룸에서 짐) 쓰지 않고 ‘… 키워드로 기억했어요’ 줄도 붙이지 않는다.
 await scene(async (fx) => {
   addCustomCategories(fx, [["모모네", "expense"]]);
   const first = await say(fx, "모모네 13000원");
   check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 모모네"), `③ 같은 이름의 사용자 분류(준비) (${head(first.text)})`), "③ shadowed");
   const shadowed = await pressOld(fx, "수정 01번 분류 외식");
-  check(() => ok(shadowed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && !shadowed.reply.text.includes("다음부터") && !shadowed.reply.text.includes(TEXT.full),
+  check(() => ok(shadowed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && !shadowed.reply.text.includes(TEXT.rememberMark) && !shadowed.reply.text.includes(TEXT.full),
     `③ 이름과 같은 낱말 → 분류만 바꾸고 기억 줄 없음 (${head(shadowed.reply.text)})`), "③ shadowed");
   check(() => ok(!shadowed.writes && shadowed.keywordsSame, `③ 겨룸에서 지는 낱말 → 키워드 쓰기 ${shadowed.writes}`), "③ shadowed");
 });
@@ -807,12 +845,20 @@ await scene(async (fx) => {
     // 넓히지 않음: 끝말·속 말로 다른 물건이 음식이 되지 않는다(사전 앞 판과 같은 답 — 검증 증거 폴더 work/words-negative.md).
     ["빙수기 30000원", "기타지출"], ["와플기계 40000원", "기타지출"], ["와플메이커 35000원", "기타지출"], ["순대볶음 15000원", "기타지출"], ["목욕탕 9000원", "기타지출"],
     ["면도기 25000원", "기타지출"], ["전기밥솥 120000원", "기타지출"], ["포켓몬 카드 5000원", "기타지출"],
-    // Codex 처음 검토(P1): 새 낱말이 기구·옷감·다른 말 속에서 맞지 않는다 — 타코는 정확히 ‘타코’ 일 때만(타코야끼·타코벨도 앞 판처럼 기타지출), 와플·빙수는 기구·옷감 예외,
-    // 훠궈·샤브샤브는 냄비 예외(띄어 쓴 꼴은 한 칸).
+    // Codex 처음 검토(P1): 새 낱말이 기구·옷감·다른 말 속에서 맞지 않는다 — 타코는 정확히 ‘타코’ 일 때만(타코야끼·타코벨도 앞 판처럼 기타지출).
+    // Codex 재검토(P1-6): 와플·빙수·훠궈·샤브샤브는 예외 낱말 대신 끝말 규칙(tail) — 메모(금액·날짜·결제수단 말을 뺀 것)가 띄어쓰기 없는 한 낱말이고 그 말로 끝날
+    // 때만 그 분류다. 그 밖(물건이 붙은 한 낱말·두 낱말 이상)은 기타지출 + 분류 단추. 다른 규칙 낱말이 이미 맞으면 그 분류(‘와플 팬케이크’ = 팬케이크).
     ["타코미터 25000원", "기타지출"], ["타코야끼 6000원", "기타지출"], ["타코벨 15000원", "기타지출"], ["타코 두 개 9000원", "외식"],
     ["와플팬 30000원", "기타지출"], ["와플 팬 30000원", "기타지출"], ["와플 기계 40000원", "기타지출"], ["와플 메이커 35000원", "기타지출"], ["와플머신 50000원", "기타지출"], ["와플틀 12000원", "기타지출"],
     ["빙수 기계 30000원", "기타지출"], ["빙수머신 60000원", "기타지출"], ["빙수 그릇 8000원", "기타지출"], ["와플 니트 39000원", "기타지출"], ["와플셔츠 29000원", "기타지출"], ["와플 담요 25000원", "기타지출"],
-    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"], ["크로플 와플 6000원", "카페/간식"],
+    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"], ["크로플 와플 6000원", "기타지출"],
+    // Codex 재검토 표 1(P1-6·추가 4)의 문장과 지시서의 문장: 맞음 = 그 말로 끝나는 한 낱말, 아님 = 물건 낱말이 붙거나 뒤따름.
+    ["팥빙수 12000원", "카페/간식"], ["망고빙수 15000원", "카페/간식"], ["벨기에와플 6000원", "카페/간식"], ["마라훠궈 30000원", "외식"], ["소고기샤브샤브 25000원", "외식"],
+    ["팥빙수 12000원 국민카드", "카페/간식"], ["어제 망고빙수 15000원", "카페/간식"], ["와플 4000원 현금", "카페/간식"],
+    ["와플 제조기 45000원", "기타지출"], ["빙수 접시 8000원", "기타지출"], ["와플 가디건 39000원", "기타지출"], ["와플 후라이팬 30000원", "기타지출"], ["빙수 기계 30000원", "기타지출"],
+    ["훠궈 냄비 25000원", "기타지출"], ["샤브샤브 냄비 30000원", "기타지출"], ["빙수기계 30000원", "기타지출"], ["와플기 30000원", "기타지출"],
+    // 남긴 동작: 수량 말이 뒤따르면(‘망고빙수 2개’) 두 낱말이라 기타지출 + 분류 단추 — 단추 한 번으로 고치고 그 낱말을 기억한다.
+    ["망고빙수 2개 15000원", "기타지출"],
     ["마라샹궈 소스 장보기 12000원", "장보기"], ["감자탕 재료 장보기 25000원", "장보기"], ["호떡믹스 장보기 6000원", "장보기"], ["배민 마라탕 23000원", "배달"],
     ["커피 4500원", "카페/간식"], ["점심 12000원 국민카드", "외식"], ["월세 50만원 이체", "주거/월세"],
   ]) check(() => eq(cat(text), expected, `④ ‘${text}’ → ${expected}`), "④ words");
@@ -824,7 +870,7 @@ await scene(async (fx) => {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
     check(() => eq(response.status, status, `④ 새 분류 규칙 주소 ${path}`), "④ asset");
-    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes("빙수기") && body.includes("와플팬") && body.includes('"exact":["순대","타코"]') && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·막는 말(타코는 exact)`), "④ asset");
+    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"]') && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"]') && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
     check(() => ok(/immutable/.test(response.headers.get("cache-control") || ""), "④ 1년 캐시 머리"), "④ asset");
   }
 });
@@ -1151,7 +1197,9 @@ await scene(async (fx) => {
   const bound = await runtime.bindKakaoGroupByInviteCode(fx.env, { id: web.id }, hex("manual-number-room"), web.invite);
   check(() => ok(bound?.ok === true && selectionOf(fx, web.id) === web.householdId, "⑤ 2-4 번호로 고른 선택은 방 연결 뒤에도 그대로"), "⑤ manual number");
 }, { selectBin: false });
-// 2-4 표시 지우기가 실패하면 선택을 쓰지 않는다(던진다 — 표시가 사람이 고른 선택 옆에 남지 않게).
+// 2-4 (Codex 재검토 N3): 새 선택을 먼저 쓰고 성공을 확인한 뒤에야 표시를 지운다 — 표시 지우기가 실패하면 표시만 남는다(사람이 고른 선택 B 는 그대로). 남은 표시는 해가
+// 없다: 방 연결은 선택 값이 그 가계부일 때만 비우므로, 표시의 가계부 A 를 방에 이어도 B 는 그대로이고 다음 1:1 기록은 B 다. 예전(처음 검토 뒤)에는 표시를 먼저 지우고
+// 지우기가 실패하면 선택을 쓰지 않았는데, 그 순서는 선택 쓰기가 실패할 때 표시 없는 자동 선택을 남겼다(N3 — 위 ‘Codex 재검토 고침’ 장면).
 await scene(async (fx) => {
   const web = addWebUser(fx, 9703);
   await say(fx, "이번달요약", web.who);
@@ -1162,12 +1210,20 @@ await scene(async (fx) => {
   check(() => ok(other, `⑤ 2-4 목록에 ‘둘째 가계부’ 번호 (${head(listed.text)})`), "⑤ manual fail");
   const restore = intercept(async ({ url, method }) => method === "DELETE" && url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(url.search).includes(`kakao_auto_selected_v229162:${web.id}`)
     ? new Response(JSON.stringify({ message: "qa delete failure" }), { status: 503, headers: { "content-type": "application/json" } }) : null);
-  try { await say(fx, other, web.who); } finally { restore(); }
-  check(() => eq(selectionOf(fx, web.id), web.householdId, "⑤ 2-4 표시 지우기 실패 → 선택을 바꾸지 않음"), "⑤ manual fail");
-  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 표시 지우기 실패 → 표시와 선택이 함께 그대로"), "⑤ manual fail");
+  let chosen;
+  try { chosen = await say(fx, other, web.who); } finally { restore(); }
+  check(() => ok(chosen.text.startsWith("✅ ‘둘째 가계부’ 가계부를 선택했어요."), `⑤ 2-4 표시 지우기 실패 → 고른 답 (${head(chosen.text)})`), "⑤ manual fail");
+  check(() => eq(selectionOf(fx, web.id), "house-web9703-b", "⑤ 2-4 표시 지우기 실패 → 사람이 고른 선택 B"), "⑤ manual fail");
+  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 표시 지우기 실패 → 표시 A 만 남음"), "⑤ manual fail");
+  const bound = await runtime.bindKakaoGroupByInviteCode(fx.env, { id: web.id }, hex("manual-fail-room"), web.invite);
+  const before = ids(fx);
+  await say(fx, "커피 4500원", web.who);
+  check(() => ok(bound?.ok === true && selectionOf(fx, web.id) === "house-web9703-b" && !markOf(fx, web.id), "⑤ 2-4 남은 표시의 가계부 A 를 방에 이어도 선택 B 그대로(표시는 정리)"), "⑤ manual fail");
+  check(() => eq(JSON.stringify(added(fx, before)), JSON.stringify([`house-web9703-b|${TODAY}|4500|e|카페/간식`]), "⑤ 2-4 다음 1:1 기록은 B(방 가계부 A 아님)"), "⑤ manual fail");
 }, { selectBin: false });
 // 2-4 (Codex 처음 검토 뒤): 목록 고르기는 이제 그 가계부 잠금 안의 고르기(setKakaoSelectedHouseholdLockedV229162)라, 표시를 지우는 예전 함수(setKakaoSelectedHousehold)는
-// 이미 참여한 가계부를 ‘참여 CODE’ 로 고르는 길·새 가계부를 만든 뒤 고르는 길에 남았다 — 그 길도 표시를 지우고, 지우기가 실패하면 선택을 쓰지 않는다.
+// 새 가계부를 만든 뒤 고르는 길에 남았다(이미 참여한 가계부를 ‘참여 CODE’ 로 고르는 길은 Codex 재검토 N6 부터 잠금 안의 고르기). 두 길 다 표시를 지우고, 표시 지우기가
+// 실패하면 표시만 남는다(Codex 재검토 N3 — 선택을 먼저 쓴다).
 await scene(async (fx) => {
   const web = addWebUser(fx, 9707);
   await say(fx, "이번달요약", web.who);
@@ -1186,9 +1242,14 @@ await scene(async (fx) => {
   fx.db.household_members.push({ household_id: "house-web9708-b", user_id: web.id, role: "owner", created_at: "2026-12-05T00:00:00.000Z" });
   const restore = intercept(async ({ url, method }) => method === "DELETE" && url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(url.search).includes(`kakao_auto_selected_v229162:${web.id}`)
     ? new Response(JSON.stringify({ message: "qa delete failure" }), { status: 503, headers: { "content-type": "application/json" } }) : null);
-  try { await say(fx, "참여 W9708Y", web.who); } finally { restore(); }
-  check(() => eq(selectionOf(fx, web.id), web.householdId, "⑤ 2-4 참여 코드 — 표시 지우기 실패 → 선택을 바꾸지 않음"), "⑤ manual join fail");
-  check(() => eq(markOf(fx, web.id), web.householdId, "⑤ 2-4 참여 코드 — 표시와 선택이 함께 그대로"), "⑤ manual join fail");
+  let joined;
+  try { joined = await say(fx, "참여 W9708Y", web.who); } finally { restore(); }
+  check(() => ok(joined.text.startsWith("✅ ‘둘째 가계부’ 가계부에 참여했어요."), `⑤ 2-4 참여 코드 — 표시 지우기 실패 → 참여 답 (${head(joined.text)})`), "⑤ manual join fail");
+  check(() => eq(`${selectionOf(fx, web.id)}|${markOf(fx, web.id)}`, `house-web9708-b|${web.householdId}`, "⑤ 2-4 참여 코드 — 표시 지우기 실패 → 고른 선택 B·표시 A 만 남음"), "⑤ manual join fail");
+  const bound = await runtime.bindKakaoGroupByInviteCode(fx.env, { id: web.id }, hex("manual-join-fail-room"), web.invite);
+  const before = ids(fx);
+  await say(fx, "커피 4500원", web.who);
+  check(() => ok(bound?.ok === true && JSON.stringify(added(fx, before)) === JSON.stringify([`house-web9708-b|${TODAY}|4500|e|카페/간식`]), "⑤ 2-4 참여 코드 — A 를 방에 이어도 다음 1:1 기록은 B"), "⑤ manual join fail");
 }, { selectBin: false });
 // Codex 처음 검토(P2): 방 연결 정리(표시 읽기 → 선택 비우기)와 사람이 직접 고르기는 같은 가계부 잠금으로 줄을 선다 — 방 연결이 잠금을 쥔 동안 목록에서 같은 가계부를
 // 고르면 지금은 고르지 못했다고 하고 같은 목록을 다시 보여 준다(흐름은 열린 채). 방 연결이 끝난 뒤 다시 고르면 그 선택이 남는다(예전에는 방 연결의 비우기가 방금 사람이
@@ -1348,6 +1409,553 @@ await scene(async (fx) => {
   const reply = await say(fx, "커피 4500원");
   check(() => eq(JSON.stringify(added(fx, before)), JSON.stringify([`house-home|${TODAY}|4500|e|카페/간식`]), `⑤ 고른 가계부가 있으면 그 가계부에 (${head(reply.text)})`), "⑤ selected");
   check(() => ok(!anyMark(fx), "⑤ 고른 가계부가 있으면 표시 없음"), "⑤ selected");
+});
+
+// ── Codex 재검토 고침(검증 증거 폴더 codex/review-2.md — N1~N10·P1-6) + 남긴 동작 ───────────────────────────────────────────────
+// 고친 길마다 장면을 둔다(변이 = 검증 증거 폴더 work/mutation/mutate-v162-kakao.mjs 의 R2-*). 이 판 뒤 Codex 검토는 더 하지 않는다.
+const rowById = (fx, id) => fx.db.transactions.find((r) => r.id === id) || {};
+const ownKeywordsOf = (fx, name, hid = "house-home") => { try { return (JSON.parse(settingOf(fx, `custom_categories:${hid}`) || "[]").find((c) => c.name === name) || {}).keywords; } catch (_) { return undefined; } };
+const tenRows = (fx) => Array.from({ length: 10 }, (_, i) => addTx(fx, { date: TODAY, amount: 1000 * (i + 1), category: i === 9 ? "기타지출" : "외식", memo: i === 1 ? "점심" : i === 9 ? "모모" : `밥${i + 1}`, createdAt: `2026-12-04T23:${String(i + 1).padStart(2, "0")}:00.000Z` }));
+const holdLock = (fx, hid, owner = "qa-other") => {
+  const key = `household-settings-rmw:${hid}`;
+  const held = { operation_key: key, owner, locked_until: "2099-01-01T00:00:00.000Z", updated_at: "2026-12-05T00:00:00.000Z" };
+  const row = fx.db.accountbook_operation_locks.find((r) => r.operation_key === key);
+  if (row) Object.assign(row, held); else fx.db.accountbook_operation_locks.push(held);
+  return () => Object.assign(fx.db.accountbook_operation_locks.find((r) => r.operation_key === key), { locked_until: "2000-01-01T00:00:00.000Z" });
+};
+const JOIN_PICK_BUSY = "그 가계부의 설정을 바꾸는 중이라 지금 가계부로 고르지 못했어요. 잠시 후 ‘가계부전환’ 으로 골라 주세요.";
+const GENERIC_ERROR = "일시적인 오류로 이번 요청을 끝내지 못했어요. 기록은 저장하지 않았어요. 잠시 뒤 같은 내용을 다시 보내 주세요.";
+const JOIN_DELAYED = "초대코드 확인이 잠시 지연되고 있어요. 잠시 후 다시 시도해 주세요.";
+const reqOf = ({ url, method, init }) => ({ method, path: url.pathname, search: decodeURIComponent(url.search), body: String(init?.body || "") });
+
+// N1(P1): 열린 수정 창(02번 내용)에 분류 단추 글이 와도 단추로 처리한다 — 단추 꼴(단톡방 ‘NN번 낱말 분류 이름’·1:1 ‘M월 D일 수정 NN번 낱말 분류 이름’)은 열린 창이
+// 자유 입력으로 받기 전에 알아본다(skill-handler.js 수정 창 넘김 조건). 02번 메모는 그대로, 10번만 고친다. 예전에는 단톡방에서 02번 메모가 ‘10번 모모 분류 외식’ 이
+// 되고(‘✅ 02번 내용을 … 변경했어요’) 10번은 기타지출 그대로였다. 남긴 동작: 단추가 새 수정 흐름으로 02번 창을 닫는다 — 다음 말(‘저녁’)은 02번 내용이 아니다.
+for (const [label, room, pressText] of [["단톡방", true, "10번 모모 분류 외식"], ["1:1", false, "12월 5일 수정 10번 모모 분류 외식"]]) {
+  await scene(async (fx) => {
+    if (room) await linkRoom(fx);
+    const opt = room ? { room: ROOM } : {};
+    const rows = tenRows(fx);
+    const open = await say(fx, "수정 02번 내용", opt);
+    check(() => ok(open.text.startsWith("✏️ 내용을 무엇으로 바꿀까요?"), `N1 ${label} 02번 내용 수정 창(준비) (${head(open.text)})`), "R2 N1");
+    const press = await say(fx, pressText, opt);
+    check(() => eq(press.text, `✅ 10번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 10,000원 / ${TODAY}\n${TEXT.remember("모모", "는", "외식")}`, `N1 ${label} 열린 창에서도 단추로 처리 (${head(press.text)})`), "R2 N1");
+    check(() => eq(rowById(fx, rows[1]).memo, "점심", `N1 ${label} 02번 메모 그대로`), "R2 N1");
+    check(() => eq(rowById(fx, rows[9]).category, "외식", `N1 ${label} 10번 분류 = 외식`), "R2 N1");
+    const next = await say(fx, "저녁", opt);
+    check(() => ok(rowById(fx, rows[1]).memo === "점심" && !next.text.includes("02번 내용을"), `N1 ${label} 남긴 동작 — 단추 뒤 ‘저녁’ 은 02번 내용이 아님 (${head(next.text)})`), "R2 N1");
+  });
+}
+// 비교(예전 그대로): 열린 창에 직접 쓴 다른 번호의 수정(단추 꼴 아님)은 창이 받지 않고 ‘지금은 02번 기록을 고치고 있어요’ 라고 한다.
+await scene(async (fx) => {
+  const rows = tenRows(fx);
+  await say(fx, "수정 02번 내용");
+  const typed = await say(fx, "수정 10번 분류 외식");
+  check(() => ok(typed.text.startsWith("⚠️ 지금은 02번 기록을 고치고 있어요.") && rowById(fx, rows[9]).category === "기타지출" && rowById(fx, rows[1]).memo === "점심", `N1 비교 — 직접 쓴 다른 번호 수정은 창이 막음 (${head(typed.text)})`), "R2 N1");
+});
+
+// N2(P1): 사용자 분류 자체 키워드에서 빼기와 목표 분류 키워드 표에 넣기를 한 요청(같은 설정 표 두 줄 upsert)으로 쓴다 — 그 요청이 실패하면 두 줄 다 그대로다(낱말이
+// 취미에 남아 다음 기록도 취미). 기록 분류는 그 전에 바뀌었다. 예전에는 두 요청이라 첫 쓰기(취미에서 빼기) 뒤 둘째(외식 표에 넣기)가 실패하면 낱말이 어디에도 없었다.
+for (const [label, button] of [["직접 쓴 고침", false], ["분류 단추(잠금 안)", true]]) {
+  await scene(async (fx) => {
+    const hobby = (keywords) => putSetting(fx, "custom_categories:house-home", JSON.stringify([{ id: "cat-v162-hobby", household_id: "house-home", name: "취미", type: "expense", sort_order: 100, keywords }]));
+    if (button) { await say(fx, "모모네 13000원"); hobby(["모모네", "보드게임"]); } else { hobby(["모모네", "보드게임"]); await say(fx, "모모네 13000원"); }
+    check(() => eq(fx.db.transactions.find((r) => r.memo === "모모네")?.category, button ? "기타지출" : "취미", `N2 ${label} 준비 분류`), "R2 N2");
+    let writes = 0, combined = 0;
+    const restore = intercept(async (req) => {
+      const r = reqOf(req);
+      if (r.method === "POST" && r.path.endsWith("/accountbook_settings") && /category_keywords:|custom_categories:/.test(r.body)) {
+        writes += 1;
+        if (r.body.includes("category_keywords:") && r.body.includes("custom_categories:")) combined += 1;
+        return failure(503);
+      }
+      return null;
+    });
+    let failed;
+    try { failed = await say(fx, button ? "12월 5일 수정 01번 모모네 분류 외식" : "수정 01번 분류 외식"); } finally { restore(); }
+    check(() => ok(failed.text.includes("01번 분류를 '외식'으로 변경했어요") && !failed.text.includes(TEXT.rememberMark), `N2 ${label} 쓰기 실패 → 기록은 고치고 기억 줄 없음 (${head(failed.text)})`), "R2 N2");
+    check(() => eq(`${writes}/${combined}`, "1/1", `N2 ${label} 키워드 쓰기 = 두 줄을 담은 한 요청`), "R2 N2");
+    check(() => eq(JSON.stringify(ownKeywordsOf(fx, "취미")), JSON.stringify(["모모네", "보드게임"]), `N2 ${label} 실패 → 취미 자체 키워드 그대로`), "R2 N2");
+    check(() => eq(JSON.stringify(keywordsOf(fx)), "{}", `N2 ${label} 실패 → 외식 키워드 표 그대로(없음)`), "R2 N2");
+    const next = await say(fx, "모모네 14000원");
+    check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 취미"), `N2 ${label} 실패 → 다음 기록도 예전처럼 취미 (${head(next.text)})`), "R2 N2");
+    // 성공하는 쓰기도 한 요청이다.
+    if (button) addTx(fx, { date: TODAY, amount: 15000, category: "기타지출", memo: "모모네", createdAt: "2099-01-01T00:00:00.000Z" }); // 카카오로 저장한 기록(기계 시계) 뒤 = 03번
+    let okWrites = 0;
+    const count = intercept(async (req) => { const r = reqOf(req); if (r.method === "POST" && r.path.endsWith("/accountbook_settings") && /category_keywords:|custom_categories:/.test(r.body)) okWrites += 1; return null; });
+    let done1;
+    try { done1 = await say(fx, button ? "12월 5일 수정 03번 모모네 분류 외식" : "수정 02번 분류 외식"); } finally { count(); }
+    check(() => ok(done1.text.endsWith(TEXT.remember("모모네", "는", "외식")), `N2 ${label} 성공 → 기억 줄 (${head(done1.text)})`), "R2 N2");
+    check(() => eq(okWrites, 1, `N2 ${label} 성공 → 키워드 쓰기 요청 1`), "R2 N2");
+    check(() => ok(JSON.stringify(ownKeywordsOf(fx, "취미")) === JSON.stringify(["보드게임"]) && JSON.stringify(keywordsOf(fx)) === JSON.stringify({ "expense::외식": ["모모네"] }), `N2 ${label} 성공 → 취미에서 빼고 외식 표에`), "R2 N2");
+  });
+}
+
+// N3(P1): 자동 선택 A(표시 있음)에서 목록으로 B 를 고를 때 — 새 선택을 먼저 쓰고, 쓰기가 성공했다고 확인된 뒤에야 표시를 지운다. 결과를 모르면(503) 선택 줄을 다시
+// 읽어 B 면 성공으로 본다. 걸음마다 503 을 넣은 뒤 A 를 방에 이어도 다음 1:1 기록은 A(방 가계부)로 가지 않는다(V22.5.1 섞임 막기). 예전(처음 검토 뒤)에는 표시를 먼저
+// 지워, 선택 쓰기가 실패하면 자동 선택 A 가 표시 없이 남고 A 방 연결이 그 선택을 비우지 않아 다음 1:1 기록이 방 가계부 A 로 갔다.
+for (const [label, match, after, picked] of [
+  ["잠금 잡기", (r) => r.path.endsWith("/rpc/accountbook_claim_operation") && r.body.includes("household-settings-rmw:house-trip"), false, false],
+  ["가계부 확인", (r) => r.method === "GET" && r.path.endsWith("/households") && r.search.includes("id=eq.house-trip") && r.search.includes("limit=1"), false, false],
+  ["선택 쓰기(안 감)", (r) => r.method === "POST" && r.path.endsWith("/accountbook_settings") && r.body.includes("kakao_selected_household_v2251:user-bin"), false, false],
+  ["선택 쓰기(결과 모름 — 실제로는 씀)", (r) => r.method === "POST" && r.path.endsWith("/accountbook_settings") && r.body.includes("kakao_selected_household_v2251:user-bin"), true, true],
+  ["표시 지우기", (r) => r.method === "DELETE" && r.path.endsWith("/accountbook_settings") && r.search.includes("kakao_auto_selected_v229162:user-bin"), false, true],
+  ["잠금 풀기", (r) => r.path.endsWith("/rpc/accountbook_release_operation") && r.body.includes("household-settings-rmw:house-trip"), false, true],
+]) {
+  await scene(async (fx) => {
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+    const list = await say(fx, "가계부 바꾸기");
+    check(() => ok(list.text.startsWith(TEXT.choiceTitle) && list.text.includes("1. 7월 제주여행"), `N3 ${label} 목록(준비) (${head(list.text)})`), "R2 N3");
+    let fired = 0;
+    const restore = intercept(async (req) => {
+      if (!fired && match(reqOf(req))) { fired += 1; if (after) await req.forward(); return failure(503); }
+      return null;
+    });
+    let pick;
+    try { pick = await say(fx, "1"); } finally { restore(); }
+    check(() => eq(fired, 1, `N3 ${label} 503 을 한 번 넣음`), "R2 N3");
+    if (picked) {
+      check(() => ok(pick.text.startsWith("✅ ‘7월 제주여행’ 가계부를 선택했어요."), `N3 ${label} → 고름 (${head(pick.text)})`), "R2 N3");
+      check(() => eq(`${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin") || "-"}`, label === "표시 지우기" ? "house-trip|house-home" : "house-trip|-", `N3 ${label} → 선택 B${label === "표시 지우기" ? "·남은 표시 A(해 없음)" : "·표시 지움"}`), "R2 N3");
+    } else {
+      check(() => eq(pick.text, GENERIC_ERROR, `N3 ${label} → 끝내지 못했다는 답 (${head(pick.text)})`), "R2 N3");
+      check(() => eq(`${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin") || "-"}`, "house-home|house-home", `N3 ${label} → 선택 A·표시 A 그대로`), "R2 N3");
+    }
+    const linked = await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
+    check(() => ok(linked.text.includes("단톡방 연결 완료"), `N3 ${label} A 방 연결 (${head(linked.text)})`), "R2 N3");
+    if (!picked) await say(fx, "취소");
+    const before = ids(fx);
+    const next = await say(fx, "커피 4500원");
+    check(() => ok(!added(fx, before).some((v) => v.startsWith("house-home|")), `N3 ${label} 다음 1:1 기록은 방 가계부 A 로 가지 않음 (${JSON.stringify(added(fx, before))})`), "R2 N3");
+    if (picked) check(() => eq(JSON.stringify(added(fx, before)), JSON.stringify([`house-trip|${TODAY}|4500|e|카페/간식`]), `N3 ${label} 다음 1:1 기록은 고른 B (${head(next.text)})`), "R2 N3");
+    else check(() => ok(next.text.startsWith(NOT_SAVED_HEAD) && !added(fx, before).length, `N3 ${label} 다음 1:1 기록은 저장하지 않고 고르기를 물음 (${head(next.text)})`), "R2 N3");
+  }, { selectBin: false });
+}
+// N3 다시 읽어 맞춤: 선택 쓰기가 오류로 끝나면 선택 줄을 다시 읽는다 — 이미 고른 가계부(자동으로 고른 A 를 사람이 다시 고름)면 고른 것으로 보고 표시를 지운다(상태가
+// 쓰기가 성공했을 때와 같다 — 사람이 고른 A). 다시 읽지도 못하면 끝내지 못했다고 하고 선택·표시를 그대로 둔다.
+for (const [label, rereadFails] of [["이미 그 가계부", false], ["다시 읽기도 실패", true]]) {
+  await scene(async (fx) => {
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+    const list = await say(fx, "가계부 바꾸기");
+    check(() => ok(list.text.includes("2. 우리집 생활비"), `N3 ${label} 목록(준비) (${head(list.text)})`), "R2 N3 reread");
+    let writes = 0, rereads = 0;
+    const restore = intercept(async (req) => {
+      const r = reqOf(req);
+      if (r.method === "POST" && r.path.endsWith("/accountbook_settings") && r.body.includes("kakao_selected_household_v2251:user-bin")) { writes += 1; return failure(503); }
+      if (writes && r.method === "GET" && r.path.endsWith("/accountbook_settings") && r.search.includes("key=eq.kakao_selected_household_v2251:user-bin") && r.search.includes("select=key,value")) { rereads += 1; if (rereadFails) return failure(503); }
+      return null;
+    });
+    let pick;
+    try { pick = await say(fx, "2"); } finally { restore(); }
+    check(() => eq(`${writes}/${rereads}`, "1/1", `N3 ${label} 쓰기 실패 1·다시 읽기 1`), "R2 N3 reread");
+    if (rereadFails) {
+      check(() => ok(pick.text === GENERIC_ERROR && `${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin")}` === "house-home|house-home", `N3 ${label} → 끝내지 못함·선택 A·표시 A 그대로 (${head(pick.text)})`), "R2 N3 reread");
+    } else {
+      check(() => ok(pick.text.startsWith("✅ ‘우리집 생활비’ 가계부를 선택했어요.") && selectionOf(fx, "user-bin") === "house-home" && !markOf(fx, "user-bin"), `N3 ${label} → 고름(사람이 고른 A — 표시 지움) (${head(pick.text)})`), "R2 N3 reread");
+    }
+  }, { selectBin: false });
+}
+// 참여 코드로 고르는 길(N6 과 같은 함수)도 같다: 선택 쓰기가 실패하면 선택·표시 그대로(→ A 방 연결이 자동 선택을 비움 → 다음 기록은 묻는다), 표시 지우기가 실패하면
+// 고른 B 가 남고 남은 표시는 해가 없다.
+for (const [label, deleteFails] of [["선택 쓰기 실패", false], ["표시 지우기 실패", true]]) {
+  await scene(async (fx) => {
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+    let fired = 0;
+    const restore = intercept(async (req) => {
+      const r = reqOf(req);
+      const hit = deleteFails ? r.method === "DELETE" && r.path.endsWith("/accountbook_settings") && r.search.includes("kakao_auto_selected_v229162:user-bin")
+        : r.method === "POST" && r.path.endsWith("/accountbook_settings") && r.body.includes("kakao_selected_household_v2251:user-bin");
+      if (!fired && hit) { fired += 1; return failure(503); }
+      return null;
+    });
+    let joined;
+    try { joined = await say(fx, "참여 TRIP2265"); } finally { restore(); }
+    if (deleteFails) {
+      check(() => ok(joined.text.startsWith("✅ ‘7월 제주여행’ 가계부에 참여했어요.") && `${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin")}` === "house-trip|house-home", `N3 참여 코드 ${label} → 고른 B·남은 표시 A (${head(joined.text)})`), "R2 N3 join");
+    } else {
+      check(() => ok(joined.text === JOIN_DELAYED && `${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin")}` === "house-home|house-home", `N3 참여 코드 ${label} → 지연 안내·선택 A·표시 A 그대로 (${head(joined.text)})`), "R2 N3 join");
+    }
+    await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
+    const before = ids(fx);
+    const next = await say(fx, "커피 4500원");
+    check(() => ok(!added(fx, before).some((v) => v.startsWith("house-home|")) && (deleteFails ? added(fx, before)[0]?.startsWith("house-trip|") : next.text.startsWith(NOT_SAVED_HEAD)),
+      `N3 참여 코드 ${label} → 다음 1:1 기록 ${JSON.stringify(added(fx, before))} (${head(next.text)})`), "R2 N3 join");
+  }, { selectBin: false });
+}
+// 새 가계부를 만든 뒤 고르는 길(setKakaoSelectedHousehold — 만들기 흐름의 ‘응’)도 같은 차례다: 성공하면 고른 새 가계부·표시 지움, 선택 쓰기가 실패하면 자동 선택 A·
+// 표시 A 그대로(→ A 방 연결이 비움 → 다음 1:1 기록은 묻는다), 표시 지우기가 실패하면 고른 새 가계부·남은 표시 A(해 없음 — A 방 연결 뒤에도 새 가계부).
+for (const [label, fail] of [["성공", ""], ["선택 쓰기 실패", "write"], ["표시 지우기 실패", "delete"]]) {
+  await scene(async (fx) => {
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+    putSetting(fx, "kakao_flow_v215:user-bin:qlxxgc", JSON.stringify({ flow: "create_household", step: "confirm_name", data: { name: "재검토 새 가계부", kind: "직접 입력" }, attempts: 0, state_version: "v2254", expires_at: Date.now() + 30 * 60000 }));
+    let fired = 0;
+    const restore = intercept(async (req) => {
+      const r = reqOf(req);
+      const hit = fail === "write" ? r.method === "POST" && r.path.endsWith("/accountbook_settings") && r.body.includes("kakao_selected_household_v2251:user-bin") && !r.body.includes("house-home")
+        : fail === "delete" ? r.method === "DELETE" && r.path.endsWith("/accountbook_settings") && r.search.includes("kakao_auto_selected_v229162:user-bin") : false;
+      if (!fired && hit) { fired += 1; return failure(503); }
+      return null;
+    });
+    let made;
+    try { made = await say(fx, "응"); } finally { restore(); }
+    const created = fx.db.households.find((h) => h.name === "재검토 새 가계부");
+    check(() => ok(created && fired === (fail ? 1 : 0), `N3 만들기 ${label}(준비) — 새 가계부 ${created?.id || "-"}·503 ${fired} (${head(made.text)})`), "R2 N3 create");
+    const state = `${selectionOf(fx, "user-bin") === created?.id ? "새" : selectionOf(fx, "user-bin") || "-"}|${markOf(fx, "user-bin") || "-"}`;
+    check(() => eq(state, fail === "write" ? "house-home|house-home" : fail === "delete" ? "새|house-home" : "새|-", `N3 만들기 ${label} → 선택|표시`), "R2 N3 create");
+    if (fail !== "write") check(() => ok(made.text.startsWith("✅ ‘재검토 새 가계부’ 가계부를 만들었어요."), `N3 만들기 ${label} → 만든 답 (${head(made.text)})`), "R2 N3 create");
+    await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
+    if (fail === "write") await say(fx, "취소"); // 선택 쓰기에서 멈춘 만들기 흐름은 열려 있다(다시 ‘응’ 이면 같은 이름의 가계부를 잠금 안에서 고른다)
+    const before = ids(fx);
+    const next = await say(fx, "커피 4500원");
+    check(() => ok(!added(fx, before).some((v) => v.startsWith("house-home|")) && (fail === "write" ? next.text.startsWith(NOT_SAVED_HEAD) : added(fx, before)[0]?.startsWith(`${created?.id}|`)),
+      `N3 만들기 ${label} → A 방 연결 뒤 다음 1:1 기록 ${JSON.stringify(added(fx, before))} (${head(next.text)})`), "R2 N3 create");
+  }, { selectBin: false });
+}
+// 남긴 동작: 가계부가 하나뿐인 사람의 ‘가계부 바꾸기’(바로 고르기)에서 표시 지우기가 실패하면 표시가 남는다 — 그 가계부를 방에 이으면 선택이 비워져 다음 1:1 기록에서
+// 한 번 더 묻는다(섞이지 않는다).
+await scene(async (fx) => {
+  const web = addWebUser(fx, 9721);
+  await say(fx, "이번달요약", web.who);
+  let fired = 0;
+  const restore = intercept(async (req) => { const r = reqOf(req); if (!fired && r.method === "DELETE" && r.path.endsWith("/accountbook_settings") && r.search.includes(`kakao_auto_selected_v229162:${web.id}`)) { fired += 1; return failure(503); } return null; });
+  let picked;
+  try { picked = await say(fx, "가계부 바꾸기", web.who); } finally { restore(); }
+  check(() => ok(picked.text.startsWith("✅ ‘내 가계부’ 가계부를 선택했어요.") && markOf(fx, web.id) === web.householdId, `남긴 동작 — 바로 고르기 표시 지우기 실패 → 표시가 남음 (${head(picked.text)})`), "R2 N3 sole");
+  const bound = await runtime.bindKakaoGroupByInviteCode(fx.env, { id: web.id }, hex("r2-sole-room"), web.invite);
+  const before = ids(fx);
+  const next = await say(fx, "커피 4500원", web.who);
+  check(() => ok(bound?.ok === true && next.text.startsWith(NOT_SAVED_HEAD) && !added(fx, before).length, `남긴 동작 — 그 가계부를 방에 이은 뒤 다음 1:1 기록은 한 번 더 묻는다 (${head(next.text)})`), "R2 N3 sole");
+}, { selectBin: false });
+
+// N4(P1): 분류 단추는 가계부 잠금 하나 안에서 다시 읽기 → 아직 기타지출·같은 낱말인지 → 조건부 분류 쓰기 → 키워드 기억을 한다. 같은 기타지출에 다른 분류 단추를 거의
+// 함께 누르면(첫 요청이 잠금을 쥔 채 기록을 쓰기 직전에 둘째 요청이 끝까지 돈다) 둘째는 잠금을 잡지 못해 아무것도 바꾸지 않는다. 첫 요청만 고치고 기억한다. 나중에
+// 둘째 단추를 다시 누르면 다시 읽은 기록으로 ‘지금 ‘외식’ 분류라 바꾸지 않았어요’ 다. 예전에는 둘 다 성공으로 답하고 키워드 표가 엇갈렸다.
+await scene(async (fx) => {
+  const id = addTx(fx, { date: TODAY, amount: 6000, category: "기타지출", memo: "모모" });
+  let second = null, fired = false;
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    if (!fired && r.method !== "GET" && (r.path.endsWith("/rpc/accountbook_update_transaction_v227") || (r.path.endsWith("/transactions") && r.method === "PATCH")) && r.body.includes("외식")) {
+      fired = true;
+      second = await say(fx, "12월 5일 수정 01번 모모 분류 카페/간식");
+    }
+    return null;
+  });
+  let first;
+  try { first = await say(fx, "12월 5일 수정 01번 모모 분류 외식"); } finally { restore(); }
+  check(() => ok(fired && second, "N4 둘째 요청이 첫 요청의 기록 쓰기 직전에 돌았다"), "R2 N4");
+  check(() => eq(first.text, `✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 6,000원 / ${TODAY}\n${TEXT.remember("모모", "는", "외식")}`, `N4 첫 요청 고침 + 기억 (${head(first.text)})`), "R2 N4");
+  check(() => eq(second?.text, TEXT.busy, `N4 둘째 요청 → 잠금을 못 잡아 바꾸지 않음 (${head(second?.text)})`), "R2 N4");
+  check(() => eq(second?.result, "clarify", "N4 둘째 요청 결과 머리 clarify"), "R2 N4");
+  check(() => eq(rowById(fx, id).category, "외식", "N4 기록 = 외식(첫 요청)"), "R2 N4");
+  check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["모모"] }), "N4 키워드는 바꾼 요청(외식)만"), "R2 N4");
+  const again = await say(fx, "12월 5일 수정 01번 모모 분류 카페/간식");
+  check(() => eq(again.text, "01번 - 모모 / 6,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.", `N4 나중에 다시 누름 → 지금 분류 안내 (${head(again.text)})`), "R2 N4");
+  check(() => ok(again.result === "clarify" && rowById(fx, id).category === "외식" && JSON.stringify(keywordsOf(fx)) === JSON.stringify({ "expense::외식": ["모모"] }), "N4 다시 눌러도 외식·키워드 그대로"), "R2 N4");
+});
+// 웹 수정은 이 잠금을 쓰지 않는다 — 잠금 안에서 읽은 뒤 웹에서 분류가 바뀌면 조건부 쓰기(읽은 분류·수정 시각)가 0행이라 바꾸지 않고, 다시 읽은 기록으로 알리며 기억하지 않는다.
+await scene(async (fx) => {
+  const id = addTx(fx, { date: TODAY, amount: 6000, category: "기타지출", memo: "모모" });
+  let fired = false;
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    if (!fired && r.method === "PATCH" && r.path.endsWith("/transactions") && r.body.includes("외식")) {
+      fired = true;
+      Object.assign(fx.db.transactions.find((row) => row.id === id), { category: "장보기", updated_at: "2026-12-05T03:30:00.000Z" });
+    }
+    return null;
+  });
+  let press;
+  try { press = await say(fx, "12월 5일 수정 01번 모모 분류 외식"); } finally { restore(); }
+  check(() => ok(fired, "N4 웹 겹침 — 분류 쓰기를 가로챔"), "R2 N4 web");
+  check(() => eq(press.text, "01번 - 모모 / 6,000원 / - / 장보기\n지금 ‘장보기’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 외식’ 라고 보내 주세요.", `N4 웹 겹침 → 바꾸지 않음 (${head(press.text)})`), "R2 N4 web");
+  check(() => ok(press.result === "clarify" && rowById(fx, id).category === "장보기" && JSON.stringify(keywordsOf(fx)) === "{}", "N4 웹 겹침 → 기록(장보기)·키워드 그대로"), "R2 N4 web");
+});
+
+// N5(P1): 사용자 키워드 1단계는 후보마다 온전한 낱말인지 본 뒤 통과한 후보 가운데 가장 긴 것을 고른다. 외식[점심]·생활[모모상] 에서 ‘모모상점 점심 5000원’ → 외식
+// (‘모모상’ 은 ‘모모상점’ 속이라 탈락, ‘점심’ 은 온전한 낱말). 예전에는 가장 긴 부분 일치(모모상) 하나만 보고 탈락시켜 온전한 ‘점심’ 을 놓쳤다. 카카오 저장·웹 분류 같은 답.
+await scene(async (fx) => {
+  addCustomCategories(fx, [["생활", "expense"]]);
+  putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["점심"], "expense::생활": ["모모상"] }));
+  for (const [text, expected] of [["모모상점 점심 5000원", "외식"], ["모모상 점심 5000원", "생활"], ["모모상 5000원", "생활"], ["점심 6000원", "외식"]]) {
+    const before = ids(fx);
+    const reply = await say(fx, text);
+    check(() => eq(added(fx, before)[0]?.split("|").pop(), expected, `N5 카카오 ‘${text}’ → ${expected} (${head(reply.text)})`), "R2 N5");
+    const web = await PAY.resolveManualInputClassification(fx.env, "house-home", "expense", { raw_text: text });
+    check(() => eq(web?.category, expected, `N5 웹 ‘${text}’ → ${expected}`), "R2 N5");
+  }
+});
+
+// N6(P2): 이미 참여한 가계부를 초대코드(‘참여 CODE’)로 다시 고르는 길도 목록 고르기와 같은 함수(그 가계부 잠금 안에서 선택 쓰기 → 성공한 뒤 표시 지우기)를 쓴다.
+// 순서대로: 참여 → 표시 지움·선택 = A → A 방 연결 뒤에도 선택 그대로 → 다음 1:1 기록은 A.
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+  putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+  const joined = await say(fx, "참여 HOME2265");
+  check(() => ok(joined.text.startsWith("✅ ‘우리집 생활비’ 가계부에 참여했어요.") && selectionOf(fx, "user-bin") === "house-home" && !markOf(fx, "user-bin"), `N6 순서대로 — 참여 → 선택 A·표시 지움 (${head(joined.text)})`), "R2 N6");
+  const linked = await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
+  const before = ids(fx);
+  await say(fx, "커피 4500원");
+  check(() => ok(linked.text.includes("단톡방 연결 완료") && selectionOf(fx, "user-bin") === "house-home" && added(fx, before)[0]?.startsWith("house-home|"), "N6 순서대로 — 방 연결 뒤에도 사람이 고른 선택 그대로"), "R2 N6");
+}, { selectBin: false });
+// 겹침(Codex 순서): 참여의 가입 확인 잠금이 풀린 직후 A 방 연결이 잠금을 잡고 표시를 읽은 채 멈춘 사이에 참여가 선택을 쓰려 하면 — 잠금을 잡지 못해 쓰지 않고 ‘참여했어요 +
+// 지금은 고르지 못했어요’ 라고 알린다. 방 연결은 자동 선택을 비우고 끝난다. 예전에는 참여가 잠금 밖에서 표시를 지우고 선택을 쓴 뒤 방 연결이 그 선택을 비워, ‘참여했어요’
+// 라는 답과 달리 선택이 사라졌다. 같은 말을 다시 보내면 고른다.
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+  putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+  let releases = 0, roomRun = null, paused = false, openGate, reachedNow;
+  const gate = new Promise((resolve) => { openGate = resolve; });
+  const reached = new Promise((resolve) => { reachedNow = resolve; });
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    // 방 연결이 그 가계부 잠금 안에서 표시 목록을 읽는 요청(key=like.kakao\_auto\_selected\_v229162:* — 밑줄이 \ 로 막혀 있다)의 답을 받은 뒤 멈춘다.
+    if (roomRun && !paused && r.method === "GET" && r.path.endsWith("/accountbook_settings") && r.search.includes("key=like.") && r.search.replace(/\\/g, "").includes("kakao_auto_selected_v229162")) {
+      paused = true;
+      const response = await req.forward();
+      reachedNow();
+      await gate;
+      return response;
+    }
+    // 참여의 가입 확인은 사용자 잠금(kakao_first_record_lifecycle_v22928)과 가계부 잠금 안에서 돈다 — 둘 다 풀린 뒤의 첫 요청(고치기 전 = 표시 지우기, 고친 뒤 = 고르기 잠금
+    // 잡기)에서 방 연결을 시작한다.
+    if (!roomRun && r.path.endsWith("/rpc/accountbook_release_operation") && r.body.includes("kakao_first_record_lifecycle_v22928:user-bin")) { releases += 1; return null; }
+    if (!roomRun && releases >= 1 && r.path.startsWith("/rest/v1/")) {
+      roomRun = runtime.bindKakaoGroupByInviteCode(fx.env, { id: "user-bin" }, ROOM, "HOME2265");
+      await Promise.race([reached, roomRun.then(() => {}, () => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
+    }
+    return null;
+  });
+  let joined, bound;
+  try {
+    joined = await say(fx, "참여 HOME2265");
+    openGate();
+    bound = await roomRun;
+  } finally { openGate(); restore(); }
+  check(() => ok(paused, "N6 겹침 — 방 연결이 표시를 읽은 채 멈춘 사이에 참여가 돌았다"), "R2 N6 race");
+  check(() => eq(joined?.text, `✅ ‘우리집 생활비’ 가계부에 참여했어요.\n${JOIN_PICK_BUSY}`, `N6 겹침 — 참여는 되었고 지금은 고르지 못했다고 알림 (${head(joined?.text)})`), "R2 N6 race");
+  check(() => eq(joined?.result, "clarify", "N6 겹침 — 결과 머리 clarify"), "R2 N6 race");
+  check(() => ok(bound?.ok === true && !selectionOf(fx, "user-bin") && !markOf(fx, "user-bin"), `N6 겹침 — 방 연결은 자동 선택을 비움(답과 같다: 고르지 못함) (${selectionOf(fx, "user-bin") || "-"})`), "R2 N6 race");
+  const again = await say(fx, "참여 HOME2265");
+  const before = ids(fx);
+  await say(fx, "커피 4500원");
+  check(() => ok(again.text.startsWith("✅ ‘우리집 생활비’ 가계부에 참여했어요.") && selectionOf(fx, "user-bin") === "house-home" && added(fx, before)[0]?.startsWith("house-home|"), `N6 겹침 — 다시 보내면 고르고 다음 기록은 A (${head(again.text)})`), "R2 N6 race");
+}, { selectBin: false });
+// 반대 겹침(남긴 동작): 참여가 잠금 안에서 선택을 쓰는 동안 온 방 연결은 잠금을 잡지 못해 끝나지 않는다(방 연결 바쁨은 예전부터 ‘잠시 처리 흐름을 정리하고 있어요’ 안내).
+// 참여는 끝나고, 다시 이으면 사람이 고른 선택이 남는다.
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+  putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-home");
+  let bound = null, fired = false;
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    if (!fired && r.method !== "GET" && r.path.endsWith("/accountbook_settings") && r.body.includes("kakao_selected_household_v2251:user-bin")) {
+      fired = true;
+      bound = await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
+    }
+    return null;
+  });
+  let joined;
+  try { joined = await say(fx, "참여 HOME2265"); } finally { restore(); }
+  check(() => ok(fired && bound && bound.text.startsWith("잠시 처리 흐름을 정리하고 있어요") && !bound.text.includes("단톡방 연결 완료"), `남긴 동작 — 참여의 선택 쓰기 중 방 연결은 끝나지 않음 (${head(bound?.text)})`), "R2 N6 reverse");
+  check(() => ok(joined.text.startsWith("✅ ‘우리집 생활비’ 가계부에 참여했어요.") && selectionOf(fx, "user-bin") === "house-home" && !markOf(fx, "user-bin"), `N6 반대 겹침 — 참여는 고름 (${head(joined.text)})`), "R2 N6 reverse");
+  const linked = await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
+  check(() => ok(linked.text.includes("단톡방 연결 완료") && selectionOf(fx, "user-bin") === "house-home", `N6 반대 겹침 — 다시 이으면 선택 그대로 (${head(linked.text)})`), "R2 N6 reverse");
+}, { selectBin: false });
+// 참여가 잠금을 잡지 못하면(가입 확인 잠금이 풀린 직후 다른 일이 그 가계부 잠금을 쥠): 참여는 되었고 지금은 고르지 못했다고 알린다(선택·표시 그대로). 다시 보내면 고른다.
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
+  putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-trip");
+  let releases = 0, unlock = null;
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    if (!unlock && r.path.endsWith("/rpc/accountbook_release_operation") && r.body.includes("household-settings-rmw:house-home")) {
+      releases += 1;
+      const response = await req.forward();
+      unlock = holdLock(fx, "house-home");
+      return response;
+    }
+    return null;
+  });
+  let joined;
+  try { joined = await say(fx, "참여 HOME2265"); } finally { restore(); unlock?.(); }
+  check(() => eq(joined.text, `✅ ‘우리집 생활비’ 가계부에 참여했어요.\n${JOIN_PICK_BUSY}`, `N6 잠금 실패 → 참여했고 지금은 고르지 못함 (${head(joined.text)})`), "R2 N6 busy");
+  check(() => ok(joined.result === "clarify" && joined.buttons.includes("가계부전환→가계부전환") && `${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin")}` === "house-trip|house-trip", `N6 잠금 실패 → 선택·표시 그대로 + [가계부전환] (${joined.buttons.join(" / ")})`), "R2 N6 busy");
+  const again = await say(fx, "참여 HOME2265");
+  check(() => ok(again.text.startsWith("✅ ‘우리집 생활비’ 가계부에 참여했어요.") && selectionOf(fx, "user-bin") === "house-home" && !markOf(fx, "user-bin"), `N6 잠금이 풀린 뒤 다시 보내면 고름 (${head(again.text)})`), "R2 N6 busy");
+}, { selectBin: false });
+// 참여 흐름(‘초대코드참여’ → 코드만 보냄)도 같은 함수다: 잠금을 잡지 못하면 참여는 되었고 고르지 못했다고 알린다(흐름은 닫힘 — 안내는 늘 되는 ‘가계부전환’). 그 단추로 고른다.
+await scene(async (fx) => {
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
+  putSetting(fx, "kakao_auto_selected_v229162:user-bin", "house-trip");
+  const ask = await say(fx, "초대코드참여");
+  check(() => ok(ask.text.startsWith("초대코드를 입력해 주세요."), `N6 참여 흐름(준비) (${head(ask.text)})`), "R2 N6 flow");
+  let unlock = null;
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    if (!unlock && r.path.endsWith("/rpc/accountbook_release_operation") && r.body.includes("household-settings-rmw:house-home")) {
+      const response = await req.forward();
+      unlock = holdLock(fx, "house-home");
+      return response;
+    }
+    return null;
+  });
+  let joined;
+  try { joined = await say(fx, "HOME2265"); } finally { restore(); unlock?.(); }
+  check(() => ok(joined.text.startsWith(`✅ ‘우리집 생활비’ 가계부에 참여했어요.\n${JOIN_PICK_BUSY}`) && joined.result === "clarify" && `${selectionOf(fx, "user-bin")}|${markOf(fx, "user-bin")}` === "house-trip|house-trip",
+    `N6 참여 흐름 잠금 실패 → 참여했고 고르지 못함·선택·표시 그대로 (${head(joined.text)})`), "R2 N6 flow");
+  const list = await say(fx, sendOf(joined, "가계부전환") || "가계부전환");
+  const pick = await say(fx, list.text.includes("2. 우리집 생활비") ? "2" : "1");
+  check(() => ok(pick.text.startsWith("✅ ‘우리집 생활비’ 가계부를 선택했어요.") && selectionOf(fx, "user-bin") === "house-home" && !markOf(fx, "user-bin"), `N6 참여 흐름 — [가계부전환] 으로 고름 (${head(pick.text)})`), "R2 N6 flow");
+}, { selectBin: false });
+
+// N8(P2): 옛 단추의 분류가 지금 가계부 분류 목록에 없으면(지운 사용자 분류) 바꾸지도 기억하지도 않고 지금 분류에서 고르라고 한다(clarify). 사용자 분류를 읽지 못하면 기본
+// 분류가 아닌 단추는 바꾸지 않는다(error). 기본 분류 단추는 그대로 된다. 예전에는 지운 분류로 바꾸고 그 이름을 키워드 카드로 기억했다.
+await scene(async (fx) => {
+  addCustomCategories(fx, [["취미", "expense"]]);
+  const id = addTx(fx, { date: TODAY, amount: 5000, category: "기타지출", memo: "모모네" });
+  fx.db.accountbook_categories = fx.db.accountbook_categories.filter((r) => r.name !== "취미");
+  putSetting(fx, "custom_categories:house-home", "[]");
+  const press = await pressOld(fx, "12월 5일 수정 01번 모모네 분류 취미");
+  check(() => eq(press.reply.text, "01번 - 모모네 / 5,000원 / - / 기타지출\n‘취미’ 분류가 지금 가계부 분류 목록에 없어 바꾸지 않았어요. ‘12월 5일 수정 01번 분류’ 로 지금 분류에서 골라 주세요.", `N8 지운 분류의 단추 → 바꾸지 않음 (${head(press.reply.text)})`), "R2 N8");
+  check(() => ok(press.reply.result === "clarify" && !press.changed.length && !press.writes && press.keywordsSame && rowById(fx, id).category === "기타지출", `N8 지운 분류 → 바뀐 기록 ${press.changed.length}·키워드 쓰기 ${press.writes}`), "R2 N8");
+  const base = await say(fx, "12월 5일 수정 01번 모모네 분류 외식");
+  check(() => ok(base.text.includes("01번 분류를 '외식'으로 변경했어요") && rowById(fx, id).category === "외식", `N8 기본 분류 단추는 그대로 됨 (${head(base.text)})`), "R2 N8");
+});
+await scene(async (fx) => {
+  addCustomCategories(fx, [["취미", "expense"]]);
+  const id = addTx(fx, { date: TODAY, amount: 5000, category: "기타지출", memo: "모모네" });
+  const restore = intercept(async (req) => {
+    const r = reqOf(req);
+    return r.method === "GET" && (r.path.endsWith("/accountbook_categories") || (r.path.endsWith("/accountbook_settings") && r.search.includes("custom_categories:"))) ? failure(503) : null;
+  });
+  let press, base;
+  try { press = await say(fx, "12월 5일 수정 01번 모모네 분류 취미"); base = await say(fx, "12월 5일 수정 01번 모모네 분류 외식"); } finally { restore(); }
+  check(() => eq(press.text, "01번 - 모모네 / 5,000원 / - / 기타지출\n가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.", `N8 분류 목록 읽기 실패 → 사용자 분류 단추는 바꾸지 않음 (${head(press.text)})`), "R2 N8 read");
+  check(() => eq(press.result, "error", "N8 읽기 실패 결과 머리 error"), "R2 N8 read");
+  check(() => ok(base.text.includes("01번 분류를 '외식'으로 변경했어요") && rowById(fx, id).category === "외식", `N8 읽기 실패여도 기본 분류 단추는 됨 (${head(base.text)})`), "R2 N8 read");
+});
+// 단추를 내는 쪽도 같은 목록으로만 낸다: 이번 달 많이 쓴 분류라도 지금 목록에 없으면(키워드 카드 이름·지운 분류) 빼고 기본 분류로 채운다.
+await scene(async (fx) => {
+  addCustomCategories(fx, [["취미", "expense"]]);
+  putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::통신": ["휴대폰요금"] }));
+  addTx(fx, { date: "2026-12-01", amount: 90000, category: "취미", memo: "보드게임" });
+  addTx(fx, { date: "2026-12-01", amount: 80000, category: "통신", memo: "휴대폰요금" });
+  const listed = await say(fx, "모모네 5000원");
+  check(() => eq(catButtons(listed).map((b) => b.split("→")[0]).join(","), "취미,외식,카페/간식", `N8 단추 내기 — 목록에 없는 ‘통신’(키워드 카드) 뺌 (${listed.buttons.join(" / ")})`), "R2 N8 issue");
+  fx.db.accountbook_categories = fx.db.accountbook_categories.filter((r) => r.name !== "취미");
+  putSetting(fx, "custom_categories:house-home", "[]");
+  const removed = await say(fx, "하하네 5000원");
+  check(() => eq(catButtons(removed).map((b) => b.split("→")[0]).join(","), "외식,카페/간식,장보기", `N8 단추 내기 — 지운 ‘취미’ 뺌 (${removed.buttons.join(" / ")})`), "R2 N8 issue");
+});
+
+// N9(P2): 고정 물음 부분을 뗀 나머지 전체가 등록된 분류 이름과 정확히 같으면 그 분류 한 장이다(이름에 기간·물음 낱말이 있어도 — ‘주말 외식’, 덩어리 수 상한 없음).
+// 금액이 든 말·독립 명령은 예전 길이 먼저다. 등록되지 않은 이름은 예전 길(분류 목록 읽기 한 번만 는다).
+await scene(async (fx) => {
+  addCustomCategories(fx, [["주말 외식", "expense"], ["우리 가족 외식", "expense"], ["하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉", "expense"]]);
+  addTx(fx, { date: "2026-12-02", amount: 30000, category: "주말 외식", memo: "가족" });
+  for (const [ask, expected] of [
+    ["주말 외식 얼마 썼어", "📊 이번 달 주말 외식 30,000원 · 1건\n예산 없음"], ["이번 달 주말 외식", "📊 이번 달 주말 외식 30,000원 · 1건\n예산 없음"],
+    ["이번 달 우리 가족 외식", "📊 이번 달 우리 가족 외식 0원 · 0건\n예산 없음"], ["하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉 얼마 썼어", "📊 이번 달 하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉 0원 · 0건\n예산 없음"],
+  ]) {
+    const reply = await say(fx, ask);
+    check(() => eq(reply.text, expected, `N9 등록된 띄어 쓴 이름 ‘${ask}’ (${head(reply.text)})`), "R2 N9");
+    check(() => eq(reply.result, "ok", `N9 ‘${ask}’ 결과 머리 ok`), "R2 N9");
+  }
+  // 등록되지 않은 여러 덩어리 → 예전 길(같은 답). 분류 목록 읽기만 는다(분류 표 + 설정 줄 — 2번 이하).
+  const asked = await say(fx, "오늘 점심 얼마 썼어");
+  const direct = await say(fx, "오늘 요약");
+  check(() => ok(asked.text.startsWith("📊 오늘 요약") && asked.text === direct.text, `N9 등록되지 않은 ‘오늘 점심 얼마 썼어’ → 예전처럼 오늘 요약 (${head(asked.text)})`), "R2 N9");
+  check(() => ok(asked.calls - direct.calls <= 2 && asked.calls - direct.calls >= 0, `N9 등록되지 않은 이름의 DB 호출 늘어남 ${asked.calls - direct.calls}(≤2)`), "R2 N9");
+  const amount = await say(fx, "주말 외식 30000원");
+  check(() => ok(amount.text.includes("30,000원") && amount.text.includes("저장"), `N9 금액이 든 말은 기록(예전 길 먼저) (${head(amount.text)})`), "R2 N9");
+  const summary = await say(fx, "이번 달 얼마 썼어");
+  check(() => ok(summary.text.startsWith("📊 이번 달 요약"), `N9 ‘이번 달 얼마 썼어’ 는 예전처럼 요약 (${head(summary.text)})`), "R2 N9");
+});
+
+// P1-6(P1): 위험한 음식 낱말(빙수·와플·훠궈·샤브샤브)은 메모가 그 말로 끝나는 한 낱말일 때만 그 분류 — 카카오 저장(분류·단추)과 웹 분류가 같은 답. 물건이 붙거나 뒤따르면
+// 기타지출 + 분류 단추.
+await scene(async (fx) => {
+  for (const [text, expected] of [
+    ["팥빙수 12000원", "카페/간식"], ["망고빙수 15000원", "카페/간식"], ["벨기에와플 6000원", "카페/간식"], ["마라훠궈 30000원", "외식"], ["와플 4000원", "카페/간식"],
+    ["와플팬 30000원", "기타지출"], ["빙수기 50000원", "기타지출"], ["와플 제조기 45000원", "기타지출"], ["빙수 접시 8000원", "기타지출"], ["와플 가디건 39000원", "기타지출"], ["훠궈 냄비 25000원", "기타지출"],
+  ]) {
+    const before = ids(fx);
+    const reply = await say(fx, text);
+    const saved = added(fx, before)[0]?.split("|").pop();
+    check(() => eq(saved, expected, `P1-6 카카오 ‘${text}’ → ${expected} (${head(reply.text)})`), "R2 P1-6");
+    check(() => eq(catButtons(reply).length > 0, expected === "기타지출", `P1-6 카카오 ‘${text}’ 분류 단추 ${expected === "기타지출" ? "있음" : "없음"} (${reply.buttons.join(" / ")})`), "R2 P1-6");
+    const web = await PAY.resolveManualInputClassification(fx.env, "house-home", "expense", { raw_text: text });
+    check(() => eq(web?.category, expected, `P1-6 웹 ‘${text}’ → ${expected}`), "R2 P1-6");
+  }
+  // 웹에서 직접 고친 메모가 있으면 그 메모로 본다(원문 ‘와플 팬’ 이어도 메모 ‘벨기에와플’ 이면 카페/간식).
+  const manual = await PAY.resolveManualInputClassification(fx.env, "house-home", "expense", { raw_text: "와플 팬 30000원", memo: "벨기에와플" });
+  check(() => eq(manual?.category, "카페/간식", `P1-6 웹 직접 고친 메모 ‘벨기에와플’ → 카페/간식 (${JSON.stringify(manual).slice(0, 120)})`), "R2 P1-6");
+});
+
+// 저장 정리(sanitizeTransactionBody — 분류가 비었거나 기타일 때 저장 직전에 정하는 분류: 직접 적은 메모, 메모가 비면 원문)와 가져오기(표의 내용 칸)도 같은 끝말 규칙이다.
+{
+  const TC = await import(new URL("../src/modules/domain/transactions-core.js", import.meta.url).href);
+  const FI = await import(new URL("../src/modules/import/flexible-import-parser.js", import.meta.url).href);
+  for (const [memo, raw, expected] of [["팥빙수", "팥빙수 12000원", "카페/간식"], ["", "팥빙수 12000원", "카페/간식"], ["와플팬", "와플팬 30000원", "기타지출"], ["마라훠궈", "", "외식"], ["훠궈 냄비", "훠궈 냄비 25000원", "기타지출"], ["", "와플 제조기 45000원", "기타지출"]]) {
+    const row = TC.sanitizeTransactionBody({ household_id: "house-home", user_id: "user-bin", type: "expense", amount: 12000, memo, category: "", raw_text: raw }, false, {});
+    check(() => eq(row.category, expected, `P1-6 저장 정리 메모 ‘${memo}’·원문 ‘${raw}’ → ${expected}`), "R2 P1-6 save");
+  }
+  const imported = FI.parseFlexibleImportRecords("날짜,금액,내용\n2026-12-05,12000,팥빙수\n2026-12-05,30000,와플팬\n2026-12-05,25000,훠궈 냄비\n2026-12-05,30000,마라훠궈", "house-home");
+  check(() => eq((Array.isArray(imported?.rows) ? imported.rows : []).map((r) => `${r.memo}|${r.category}`).join(","), "팥빙수|카페/간식,와플팬|기타지출,훠궈 냄비|기타지출,마라훠궈|외식", "P1-6 가져오기(표) 같은 끝말 규칙"), "R2 P1-6 import");
+  // 더 찾음(끝말 규칙의 길이 상한): 메모 다듬기는 긴 글에서 길이의 제곱으로 느려진다(같은 글자 10만 자 = 6초 남짓). 가져오기 메모 칸은 5 MiB 까지 들어와(그 줄은
+  // 메모 160자 상한으로 거절) 끝말을 보려고 메모를 다듬기만 해도 몇 시간이 걸렸다 — 가져오기 앞 검사 validate-import-prerequisites-v22955 의 5 MiB 칸이 끝나지
+  // 않았다. 상한(200자)을 넘는 글은 다듬지 않는다(한 낱말이 아니므로 기본 규칙 답 그대로). 웹 분류(원문·메모 1,000자 상한 — api/user-api.js)와 저장 정리(같은
+  // 글이 먼저 기본 분류 판정을 지난다)는 상한 없이 예전 비용 안이다.
+  const CR = await import(new URL("../src/modules/nlu/category-rules.js", import.meta.url).href);
+  check(() => eq([CR.CATEGORY_TAIL_SOURCE_MAX_V229162, CR.inferCategoryFromMemoV229162("x", "expense", "x".repeat(198) + "빙수"), CR.inferCategoryFromMemoV229162("x", "expense", "x".repeat(199) + "빙수"), CR.inferCategoryFromMemoV229162("x", "expense", () => "x".repeat(199) + "빙수")].join("|"), "200|카페/간식|기타지출|기타지출", "P1-6 상한 — 200자까지 한 낱말 메모는 끝말, 201자는 다듬지 않고 기본 규칙 답(문자열·함수 둘 다)"), "R2 P1-6 cap");
+  const LONG = "x".repeat(150000);
+  const t0 = Date.now();
+  const longImport = FI.parseFlexibleImportRecords(`날짜,금액,내용\n2026-07-01,5000,${LONG}`, "house-home");
+  const longMs = Date.now() - t0;
+  check(() => ok(longMs < 3000, `P1-6 상한 — 가져오기 메모 칸 15만 자 ${longMs}ms (< 3000ms — 상한이 없으면 메모 다듬기만 15초 넘게 걸린다)`), "R2 P1-6 cap");
+  check(() => eq(`${longImport.rows.length}|${longImport.rejected?.[0]?.reason_code}`, "0|memo_too_long", "P1-6 상한 — 긴 메모 칸은 예전처럼 메모 160자 상한으로 거절"), "R2 P1-6 cap");
+  const edge = FI.parseFlexibleImportRecords(`날짜,금액,내용\n2026-07-01,5000,${"망".repeat(156)}고빙수`, "house-home");
+  check(() => eq(`${edge.rows.length}|${edge.rows[0]?.category}`, "1|카페/간식", "P1-6 상한 — 160자 메모(한 낱말, 끝말 빙수)는 가져오기에서도 끝말 규칙"), "R2 P1-6 cap");
+}
+
+// N10(P3): 기억 줄은 다음 기록을 약속하지 않고 확인한 상태를 알린다(‘‘모모네’를 외식 키워드로 기억했어요. …’). 예전 문장(‘다음부터 … 넣을게요’)은 소스에 없다.
+{
+  const source = fs.readFileSync(new URL("kakao/edit-flow-v4.js", MODULE_SOURCES), "utf8");
+  check(() => ok(!source.includes("넣을게요") && source.includes("키워드로 기억했어요. 웹 ‘분류·키워드’ 에서 바꿀 수 있어요."), "N10 기억 줄 문장(소스)"), "R2 N10");
+}
+
+// 남긴 동작(P1-2 일부·V-2): 같은 날·같은 메모·둘 다 기타지출인 두 건은 단추가 가리지 못한다 — 앞 기록을 지운 뒤 옛 01번 단추를 누르면 당겨진 01번(같은 낱말·기타지출)이
+// 바뀐다. 답의 기록 줄(금액·날짜)로 어느 기록이 바뀌었는지 보인다. 1:1 가계부를 바꾼 뒤(그 가계부의 같은 날짜·번호·낱말)와 단톡방 자정 뒤(그날 같은 번호·낱말)도 같다.
+// (단추 글에 금액을 넣지 않았다 — 단톡방 단추는 보내는 글 전체가 14자 안이어야 해 금액을 넣으면 대부분 단추가 사라지고, 되돌린 앞 판은 금액을 넣은 꼴도 지금 꼴처럼
+// 내용 고치기로 되묻는다(되돌림 안전에는 차이 없음). 받는 꼴을 넓히지 않고 답의 기록 줄로 알린다 — triage-2.md.)
+await scene(async (fx) => {
+  await say(fx, "모모 6000원");
+  const first = await say(fx, "모모 6500원");
+  check(() => ok(first.text.startsWith("02번 - 모모 / 6,500원 / - / 기타지출"), `남긴 동작 같은 메모 둘(준비) (${head(first.text)})`), "R2 V-2 left");
+  await say(fx, "삭제 01번");
+  const pressed = await say(fx, "12월 5일 수정 01번 모모 분류 외식");
+  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 6,500원 / 2026-12-05"), `남긴 동작 — 지운 기록의 옛 단추가 당겨진 같은 메모 기록을 고치고 답에 그 기록(6,500원)이 보임 (${head(pressed.text)})`), "R2 V-2 left");
+});
+await scene(async (fx) => {
+  await say(fx, "모모 6000원");
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
+  await say(fx, "모모 7000원");
+  const pressed = await say(fx, "12월 5일 수정 01번 모모 분류 외식");
+  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 7,000원 / 2026-12-05") && fx.db.transactions.find((r) => r.household_id === "house-trip" && r.memo === "모모")?.category === "외식",
+    `남긴 동작 — 가계부를 바꾼 뒤 같은 날짜·번호·낱말이면 지금 가계부 기록을 고침(답에 7,000원) (${head(pressed.text)})`), "R2 V-2 left");
+});
+await scene(async (fx) => {
+  await linkRoom(fx);
+  await say(fx, "모모 6000원", { room: ROOM });
+  globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
+  await say(fx, "모모 7000원", { room: ROOM });
+  const pressed = await say(fx, "01번 모모 분류 외식", { room: ROOM });
+  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 7,000원 / 2026-12-06"), `남긴 동작 — 단톡방 자정 뒤 같은 번호·낱말이면 오늘 기록을 고침(답에 날짜) (${head(pressed.text)})`), "R2 V-2 left");
 });
 
 if (failures.length) {

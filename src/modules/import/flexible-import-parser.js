@@ -24,7 +24,9 @@ import {
   currentMonthKst, detectPaymentMethod, formatDate, nowKstDate, parseDateStrict, safeYmd,
   validMonth, withKstNowScope,
 } from "../nlu/date-payment.js";
-import { cleanMemo, inferCategory } from "../nlu/category-rules.js";
+import {
+  CATEGORY_TAIL_SOURCE_MAX_V229162, cleanMemo, inferCategoryFromMemoV229162,
+} from "../nlu/category-rules.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
 import { parseStrictAmount, parseStrictDate } from "../domain/strict-input.js";
 import {
@@ -1279,10 +1281,14 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 분류 근거 글(T-28)은 분류와 메모(U-11)가 함께 쓰므로 한 번만 만든다.
   let evidenceText = null;
   const evidence = () => (evidenceText ??= importCategoryEvidence(obj, contextText, cells, payment, options));
-  const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategory(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type)));
   // V22.9.81 U-11: 제목 없는 줄(‘키: 값’ 줄·칸이 여럿인 머리글 없는 표)의 메모는 읽는 키의 값과 남은 글(분류 근거와 같은 글)로만 만든다. 예전에는
   // 줄 전체를 다듬어 키 이름(‘날짜 금액 지점 인터넷’)과 구분자(‘, ,스타벅스,인터넷’)가 메모가 됐다. 제목 있는 표·칸이 하나인 자연어 줄은 예전 그대로다.
   const memoSource = obj.__mapped !== true && (Array.isArray(obj.__evidence) || safeArray(cells).length > 1) ? evidence() : contextText;
+  // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(메모 칸이 있으면 그 칸, 아니면 아래 메모를 만드는 글 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는
+  // 한 낱말일 때만 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 다듬는다).
+  // 메모 칸은 5 MiB 까지 들어온다 — 상한(CATEGORY_TAIL_SOURCE_MAX_V229162)을 넘는 글은 다듬지 않고 그대로 넘겨 기본 규칙 답 그대로다(그 줄은 메모 160자 상한으로 거절).
+  const tailMemo = () => { const source = String(memoVal || memoSource || ""); return source.length > CATEGORY_TAIL_SOURCE_MAX_V229162 ? source : cleanMemo(source, memoVal ? "" : (chosen.raw || String(chosen.amount)), type, memoVal ? "" : payment, ""); };
+  const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategoryFromMemoV229162(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type, tailMemo)));
   const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category) || category);
   const textIssue = importStorageTextIssue({ memo, payment_method: payment });
   if (textIssue) return { row: null, rejection: importRejection(textIssue, options.rowNumber, rawText), warnings };

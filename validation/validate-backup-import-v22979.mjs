@@ -14,7 +14,8 @@
 import assert from "node:assert/strict";
 import app, { parseFlexibleImportRecords } from "../src/index.js";
 import { READABLE_CSV_COLUMNS, buildReadableTransactionsCsv, csvSafeText } from "../src/modules/import/csv-duplicates.js";
-import { CATEGORY_RULES, inferCategory } from "../src/modules/nlu/category-rules.js";
+// V22.9.162(Codex 재검토 P1-6): 모듈 밖에서 inferCategory 를 직접 부르는 곳이 없어져(저장·분류 길은 모두 inferCategoryFromMemoV229162) 내보내기 블록(tools/annotate-modules.mjs — 다른 모듈이 부르는 이름만)에서 빠졌다. 메모 없이 부른 inferCategoryFromMemoV229162 는 inferCategory 를 그대로 돌려준다.
+import { CATEGORY_RULES, inferCategoryFromMemoV229162 as inferCategory } from "../src/modules/nlu/category-rules.js";
 import * as amountParser from "../src/modules/nlu/amount-parser.js";
 import { BASE, ctx, counter, fixture, intercept, page, post, putSetting } from "./lib-audit-v22934.mjs";
 

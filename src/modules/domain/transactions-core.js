@@ -22,9 +22,11 @@ import { isMissingCategory } from "../kakao/reply-texts.js";
 import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { kakaoRestoreRowV4 } from "../kakao/edit-session-v4.js";
 import { supabase } from "../data/supabase-client.js";
-import { normalizeText } from "../nlu/amount-parser.js";
-import { currentMonthKst, formatDate, nowKstDate, validMonth } from "../nlu/date-payment.js";
-import { inferCategory } from "../nlu/category-rules.js";
+import { extractAmount, normalizeText } from "../nlu/amount-parser.js";
+import {
+  currentMonthKst, detectPaymentMethod, formatDate, nowKstDate, validMonth,
+} from "../nlu/date-payment.js";
+import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
 // @build:imports-end
 
 function numberWithCommas(n) {
@@ -501,8 +503,13 @@ async function bulkTransactionsAtomic(env, ids = [], householdId = "", patch = {
 // 저장하면 그 이름이 그대로 DB 에 들어가서, 화면은 "식비"라고 제안하는데 저장은 "외식"이
 // 되는 일이 벌어졌다. 사용자가 30개(잘게) 쪽을 정본으로 정했으므로 CATEGORY_RULES 를
 // 그 체계로 다시 쓰고, 이 함수는 정본에 위임만 한다 — 표가 하나가 되었다.
-function recommendCategory(text = "", type = "expense") {
-  return inferCategory(text, type === "income" ? "income" : "expense");
+// V22.9.162(Codex 재검토 P1-6): memo = 저장할 메모 — 위험한 음식 낱말은 그 메모(금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만 그 분류다.
+// 부르는 곳(저장 정리)은 웹 분류 요청(resolveManualInputClassification)과 같은 글을 넘긴다: 직접 적은 메모가 있으면 그 메모, 메모가 비었거나 빠른 입력이 문장에서
+// 저절로 채운 메모면 원문(raw_text).
+function recommendCategory(text = "", type = "expense", memo = "") {
+  const cleanType = type === "income" ? "income" : "expense";
+  const source = normalizeText(memo);
+  return inferCategoryFromMemoV229162(text, cleanType, () => (source ? cleanMemo(source, extractAmount(source)?.raw || "", cleanType, detectPaymentMethod(source), "") : ""));
 }
 
 // V22.9.34 감사 SIM-10: 분류·결제수단 이름은 집계 맵의 키가 된다. "__proto__" 같은 이름은 받지 않는다.
@@ -533,7 +540,7 @@ function sanitizeTransactionBody(body, partial = false, options = {}) {
   // V22.9.80 T-18: 비었거나 ‘기타’인 분류를 다시 정할 때 결제수단 칸은 넣지 않는다(고른 결제수단 ‘농협’이 장보기를 정했다 — 카카오는 문장만
   // 본다). 빠른 입력이 문장에서 저절로 채운 메모(options.autoMemo)도 넣지 않는다 — ‘모임 9000 농협체크’의 메모 ‘모임 농협’에 남은 ‘농협’이
   // 막아 둔 낱말을 되살렸다(웹 빠른 입력 A-10 고침과 같은 기준). 직접 적은 메모와 원문은 예전처럼 본다.
-  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type);
+  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type, options.autoMemo === true || !out.memo ? String(own("raw_text") || "") : out.memo);
   if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = out.type === "income" ? "기타수입" : "기타지출";
   if (!partial || own("payment_method") !== undefined) out.payment_method = String(own("payment_method") || "").slice(0, 40);
   if (!partial || own("transaction_date") !== undefined) {

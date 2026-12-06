@@ -67,7 +67,15 @@ for (const word of ["스타벅스", "하이패스", "홈플러스", "넷플릭�
 const recStart = source.indexOf("function recommendCategory(");
 const recBody = source.slice(recStart, source.indexOf("\n}\n", recStart));
 eq((recBody.match(/\["([^"]+)", \//g) || []).length, 0, "저장 경로가 제 분류 표를 들고 있지 않다");
-ok(recBody.includes("return inferCategory("), "저장 경로가 정본에 위임한다");
+// V22.9.162(Codex 재검토 P1-6): 저장 경로는 정본 모듈(nlu/category-rules.js)의 inferCategoryFromMemoV229162 에 위임한다 — 그 함수는 inferCategory 를
+// 먼저 부르고, 답이 기타일 때만 같은 정본 표(CATEGORY_RULES 의 tail 칸 — 위험한 음식 낱말)로 메모 한 낱말의 끝말을 본다. 표가 하나인 것은 그대로다.
+ok(recBody.includes("return inferCategory(") || recBody.includes("return inferCategoryFromMemoV229162("), "저장 경로가 정본에 위임한다");
+{
+  const memoStart = source.indexOf("function inferCategoryFromMemoV229162(");
+  const memoBody = source.slice(memoStart, source.indexOf("\n}\n", memoStart));
+  ok(memoStart > 0 && memoBody.includes("const found = inferCategory(text, type);") && memoBody.includes("CATEGORY_RULES.find(") && !/\["[^"]+", \//.test(memoBody),
+    "정본 모듈의 메모 끝말 판정도 inferCategory 를 먼저 부르고 정본 표(CATEGORY_RULES)만 쓴다");
+}
 ok(source.includes("out.category = recommendCategory("), "저장 경로에서 그 함수가 여전히 쓰인다");
 // 두 갈래로 나뉜 옛 이름들은 지우지 않고 기록해 둔다 — 이미 저장된 기록에 남아 있다.
 ok(source.includes("const LEGACY_CATEGORY_SPLITS = Object.freeze({"), "옛 이름이 어느 갈래로 나뉘었는지 적어 두었다");

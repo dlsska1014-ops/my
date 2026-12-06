@@ -8,7 +8,9 @@ import {
   detectPaymentMethod, extractDate, formatDate, normalizeDateValue, normalizePaymentMethod,
   nowKstDate,
 } from "./date-payment.js";
-import { cleanMemo, inferCategory, normalizeCategoryName } from "./category-rules.js";
+import {
+  cleanMemo, inferCategoryFromMemoV229162, normalizeCategoryName,
+} from "./category-rules.js";
 // @build:imports-end
 
 // V22.9.63: 줄머리 목록 표식. 한 줄짜리("1. 점심 12000원")와 여러 줄 모두에서 뗀다.
@@ -447,9 +449,13 @@ function parseTransaction(text, payload, folded = false) {
   if (!transactionDate) return {ok:false, message:"invalid_transaction_date"};
   const paymentMethod = normalizePaymentMethod(params.payment_method || params.payment || params.결제수단 || params.수단) || detectPaymentMethod(raw);
   const explicitCategory = normalizeCategoryName(params.category || params.카테고리 || params.분류, type);
-  const category = explicitCategory || inferCategory(raw, type);
   const entityMemo = params.memo || params.description || params.메모 || params.내용;
-  const memo = entityMemo ? cleanMemo(String(entityMemo), amountInfo.raw, type, paymentMethod, category) : cleanMemo(raw, amountInfo.raw, type, paymentMethod, category);
+  // V22.9.162(Codex 재검토 P1-6): 분류보다 메모를 먼저 다듬는다 — 위험한 음식 낱말(빙수·와플·훠궈·샤브샤브)은 메모가 그 말로 끝나는 한 낱말일 때만 그 분류다
+  // (category-rules.js inferCategoryFromMemoV229162). 분류는 메모가 비었을 때의 대신 글로만 쓰이므로(‘기타지출’ 이 나오면) 그때만 분류를 넣어 다시 다듬는다 — 메모는 예전과 같다.
+  const memoSource = entityMemo ? String(entityMemo) : raw;
+  const bareMemo = cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, "");
+  const category = explicitCategory || inferCategoryFromMemoV229162(raw, type, bareMemo);
+  const memo = /^기타(?:지출|수입)$/.test(bareMemo) ? cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, category) : bareMemo;
 
   return {
     ok: true,

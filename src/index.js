@@ -17718,7 +17718,8 @@ async function fetchCategoryKeywordMap(env, householdId = "", options = {}) {
   }
 }
 
-async function saveCategoryKeywordMap(env, householdId = "", keywordMap = {}) {
+// V22.9.162(Codex 재검토 N2): 저장할 줄({ key, value })만 만드는 곳을 나눈다 — 키워드 기억이 두 줄을 한 요청으로 쓴다(아래). 저장 값은 예전과 같다.
+function categoryKeywordMapRowV229162(householdId = "", keywordMap = {}) {
   const obj = Object.create(null);
   for (const [k, v] of Object.entries(safeObject(keywordMap))) {
     if (v === undefined || v === null) continue;
@@ -17726,10 +17727,14 @@ async function saveCategoryKeywordMap(env, householdId = "", keywordMap = {}) {
     // 다시 그리고, 다음 저장 때 그 예시가 되살아났다.
     obj[k] = normalizeCategoryKeywords(v);
   }
+  return { obj, row: { key: categoryKeywordsSettingsKey(householdId), value: JSON.stringify(obj) } };
+}
+async function saveCategoryKeywordMap(env, householdId = "", keywordMap = {}) {
+  const { obj, row } = categoryKeywordMapRowV229162(householdId, keywordMap);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ key: categoryKeywordsSettingsKey(householdId), value: JSON.stringify(obj) }),
+    body: JSON.stringify(row),
   });
   return obj;
 }
@@ -17757,9 +17762,12 @@ async function setCategoryKeywords(env, householdId = "", type = "expense", name
 //     남긴다. 키를 지우면 편집기가 안내 예시를 다시 그리고 다음 저장에 그 예시가 들어간다 — saveCategoryKeywordMap 의 V22.9.34 S4),
 //   · 30개 상한은 목표 분류의 합친 목록(자체 + 키워드 표)으로 본다 — 가득이면 아무것도 쓰지 않고 "full",
 //   · 쓸 상태(같은 읽기·같은 잠금)로 분류기(classify — 부르는 쪽이 넘기는 저장 길의 분류기)를 그 낱말에 돌려 카카오 저장·웹 입력 두 목록 모두 목표 분류가 나올
-//     때만 쓴다. 아니면(다른 분류 이름이 그 낱말과 같아 겨룸에서 지는 등) 아무것도 쓰지 않고 "shadowed" — 부르는 쪽은 ‘다음부터 …’ 줄을 붙이지 않는다.
+//     때만 쓴다. 아니면(다른 분류 이름이 그 낱말과 같아 겨룸에서 지는 등) 아무것도 쓰지 않고 "shadowed" — 부르는 쪽은 ‘… 키워드로 기억했어요’ 줄을 붙이지 않는다.
 // 이미 그 분류에 있고 다른 곳에 없으면 쓰지 않고 "remembered". 잠금을 못 잡았거나 읽기·쓰기가 실패하면 "failed" — 부르는 쪽은 분류 바꾸기만 하고 줄을 붙이지 않는다.
-// DB 호출: 잠금 1·가계부 확인 1·분류 표 0~1(없는 표는 10분 기억)·설정 읽기 1·자체 키워드 쓰기 0~1·키워드 표 쓰기 0~1·풀기 1 = 많아야 7.
+// DB 호출: 잠금 1·가계부 확인 1·분류 표 0~1(없는 표는 10분 기억)·설정 읽기 1·쓰기 0~1·풀기 1 = 많아야 6.
+// Codex 재검토(N2 P1): 자체 키워드(분류 목록)와 키워드 표 두 줄을 한 요청(여러 줄 upsert — 한 문장이라 둘 다 쓰이거나 둘 다 안 쓰인다)으로 쓴다. 예전에는 두 요청이라
+// 둘째(키워드 표)가 실패하면 원래 분류의 자체 키워드에서는 빠지고 목표 분류에는 들어가지 않아 그 낱말이 어디에도 없게 됐다. 바뀐 줄이 하나면 예전처럼 한 줄이다.
+// held(Codex 재검토 N4): 부르는 쪽이 이미 쥔 그 가계부 잠금({ assertFresh }) — 넘기면 다시 잡지 않는다(잡기·가계부 확인·풀기가 빠져 많아야 3).
 const CATEGORY_KEYWORD_LIMIT_V229162 = 30;
 function categoryKeywordClassifierRowsV229162(tableRows = null, settingsList = [], keywordMap = {}, householdId = "") {
   // 카카오 저장(transaction-save parseKakaoInputSettings)과 웹 입력(fetchCustomCategories includeKeywordCards)이 분류기에 넘기는 두 목록.
@@ -17770,7 +17778,7 @@ function categoryKeywordClassifierRowsV229162(tableRows = null, settingsList = [
     [...webListed, ...keywordCardClassificationRows(keywordMap, webListed, householdId)],
   ];
 }
-async function rememberCategoryKeywordV229162(env, householdId = "", word = "", category = "", { classify = null } = {}) {
+async function rememberCategoryKeywordV229162(env, householdId = "", word = "", category = "", { classify = null, held = null } = {}) {
   const hid = String(householdId || "").trim();
   const term = normalizeCategoryKeywords([String(word || "")])[0] || "";
   const name = String(category || "").trim();
@@ -17779,8 +17787,7 @@ async function rememberCategoryKeywordV229162(env, householdId = "", word = "", 
   const same = (kw) => normalizeText(kw).toLowerCase() === normalizeText(term).toLowerCase();
   const isExpense = (c) => (c?.type === "income" ? "income" : "expense") === "expense";
   const isTarget = (c) => isExpense(c) && normalizeText(c?.name || "") === normalizeText(name);
-  try {
-    return await withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
+  const remember = async ({ assertFresh }) => {
       const keys = [categoryKeywordsSettingsKey(hid), categorySettingsKey(hid)];
       const [tableRows, settings] = await Promise.all([
         readOptionalCategoryTable(env, `/rest/v1/accountbook_categories?household_id=eq.${encodeURIComponent(hid)}&select=id,household_id,name,type,sort_order,created_at&order=sort_order.asc,created_at.asc&limit=300`),
@@ -17815,16 +17822,19 @@ async function rememberCategoryKeywordV229162(env, householdId = "", word = "", 
         mapChanged = true;
       }
       if (typeof classify === "function" && !categoryKeywordClassifierRowsV229162(tableRows, nextList, map, hid).every((rows) => classify(rows, term) === name)) return { status: "shadowed", word: term };
-      if (listChanged) {
+      const rows = [...(listChanged ? [settingsCategoriesRowV229162(hid, nextList).row] : []), ...(mapChanged ? [categoryKeywordMapRowV229162(hid, map).row] : [])];
+      if (rows.length) {
         assertFresh();
-        await saveSettingsCategories(env, hid, nextList);
-      }
-      if (mapChanged) {
-        assertFresh();
-        await saveCategoryKeywordMap(env, hid, map);
+        await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(rows.length === 1 ? rows[0] : rows),
+        });
       }
       return { status: "remembered", word: term, movedFrom };
-    });
+  };
+  try {
+    return held ? await remember(held) : await withHouseholdSettingsRmw(env, hid, remember);
   } catch (err) {
     return { status: "failed", error: String(err?.message || err || "keyword_remember_failed").slice(0, 120) };
   }
@@ -18089,7 +18099,7 @@ async function fetchSettingsCategories(env, householdId = "", options = {}) {
   }
 }
 
-async function saveSettingsCategories(env, householdId = "", categories = []) {
+function settingsCategoriesRowV229162(householdId = "", categories = []) {
   const cleaned = normalizeStoredCategoryList(categories, householdId).map((c, i) => ({
     id: c.id || `${randomEntityId("settings")}_${i}`,
     household_id: householdId || c.household_id || "",
@@ -18099,10 +18109,14 @@ async function saveSettingsCategories(env, householdId = "", categories = []) {
     keywords: normalizeCategoryKeywords(c.keywords || ""),
     created_at: c.created_at || new Date().toISOString(),
   }));
+  return { cleaned, row: { key: categorySettingsKey(householdId), value: JSON.stringify(cleaned) } };
+}
+async function saveSettingsCategories(env, householdId = "", categories = []) {
+  const { cleaned, row } = settingsCategoriesRowV229162(householdId, categories);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ key: categorySettingsKey(householdId), value: JSON.stringify(cleaned) }),
+    body: JSON.stringify(row),
   });
   return cleaned;
 }
@@ -18608,6 +18622,8 @@ function inferPaymentAssetFromText(text = "", assets = []) {
 // 1단계는 그 가장 긴 말이 낱말로 있을 때만 이긴다(customCategoryWholeWordV229162 — 앞뒤가 처음·끝·띄어쓰기·숫자·문장 부호, 두 글자 이상 말은 뒤에 조사가 붙어도).
 // 더 긴 낱말 속에만 있는 말(‘예약’ 속 ‘약’, ‘커피머신’ 속 ‘커피’)은 1단계로 이기지 않고 2단계(앞 판 규칙)로 간다 — 바탕과 견준 표에서 그런 부분 일치가 기본 분류
 // 이름의 더 긴 일치에 가려지지 않게 되어 ‘숙소 예약’ 이 의료/병원이 되던 것을 막는다(작업 증거 work/classifier-diff).
+// Codex 재검토(N5 P1): 낱말 조건은 후보마다 먼저 보고, 지난 후보 가운데 가장 긴 것을 고른다. 예전에는 모든 부분 일치 가운데 가장 긴 하나를 먼저 뽑고 그 하나만
+// 낱말인지 보아, 외식[점심]·생활[모모상] 에서 ‘모모상점 점심 5000원’ 이 ‘모모상’(낱말 속)에 막혀 온전한 ‘점심’ 을 놓치고 2단계(카페/간식)로 갔다.
 const CUSTOM_CATEGORY_WORD_EDGE_V229162 = /[\s\d/,.!?~()[\]{}"'“”‘’:;·]/;
 const CUSTOM_CATEGORY_WORD_TAILS_V229162 = ["에서", "하고", "이랑", "으로", "을", "를", "은", "는", "랑", "로", "에", "도", "이", "가", "과", "와", "의", "만"];
 function customCategoryWholeWordV229162(raw = "", key = "") {
@@ -18629,11 +18645,12 @@ function inferCustomCategoryLongestV229162(text = "", type = "expense", categori
     if (!c?.name || (c.type || "expense") !== type) continue;
     for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
       const key = normalizeText(term).toLowerCase();
-      if (key && raw.includes(key) && (!best || key.length > best.key.length)) best = { name: c.name, key };
+      if (!key || !raw.includes(key) || (best && key.length <= best.key.length)) continue;
+      if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
+      best = { name: c.name, key };
     }
   }
-  if (!best || (wholeWord && !customCategoryWholeWordV229162(raw, best.key))) return "";
-  return best.name;
+  return best ? best.name : "";
 }
 function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null } = {}) {
   if (ownText !== null) {
@@ -18669,7 +18686,11 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   const explicitPayment = String(fields.payment_method || "").trim();
   const clearedCategory = fields.manual_category === true && !explicitCategory;
   const clearedPayment = fields.manual_payment === true && !explicitPayment;
-  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategory(rawText, cleanType) || "";
+  // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
+  // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
+  const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
+  const tailMemo = () => cleanMemo(tailSource, extractAmount(normalizeText(tailSource))?.raw || "", cleanType, detectPaymentMethod(normalizeText(tailSource)), "");
+  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
   const basePayment = clearedPayment ? "" : explicitPayment || detectPaymentMethod(rawText) || "";
   try {
     const [customCategoryRows, paymentAssetRows] = await Promise.all([
@@ -21502,10 +21523,14 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 분류 근거 글(T-28)은 분류와 메모(U-11)가 함께 쓰므로 한 번만 만든다.
   let evidenceText = null;
   const evidence = () => (evidenceText ??= importCategoryEvidence(obj, contextText, cells, payment, options));
-  const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategory(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type)));
   // V22.9.81 U-11: 제목 없는 줄(‘키: 값’ 줄·칸이 여럿인 머리글 없는 표)의 메모는 읽는 키의 값과 남은 글(분류 근거와 같은 글)로만 만든다. 예전에는
   // 줄 전체를 다듬어 키 이름(‘날짜 금액 지점 인터넷’)과 구분자(‘, ,스타벅스,인터넷’)가 메모가 됐다. 제목 있는 표·칸이 하나인 자연어 줄은 예전 그대로다.
   const memoSource = obj.__mapped !== true && (Array.isArray(obj.__evidence) || safeArray(cells).length > 1) ? evidence() : contextText;
+  // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(메모 칸이 있으면 그 칸, 아니면 아래 메모를 만드는 글 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는
+  // 한 낱말일 때만 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 다듬는다).
+  // 메모 칸은 5 MiB 까지 들어온다 — 상한(CATEGORY_TAIL_SOURCE_MAX_V229162)을 넘는 글은 다듬지 않고 그대로 넘겨 기본 규칙 답 그대로다(그 줄은 메모 160자 상한으로 거절).
+  const tailMemo = () => { const source = String(memoVal || memoSource || ""); return source.length > CATEGORY_TAIL_SOURCE_MAX_V229162 ? source : cleanMemo(source, memoVal ? "" : (chosen.raw || String(chosen.amount)), type, memoVal ? "" : payment, ""); };
+  const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategoryFromMemoV229162(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type, tailMemo)));
   const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category) || category);
   const textIssue = importStorageTextIssue({ memo, payment_method: payment });
   if (textIssue) return { row: null, rejection: importRejection(textIssue, options.rowNumber, rawText), warnings };
@@ -64801,11 +64826,15 @@ async function kakaoEditTypeChangeCategoryV4(env, householdId = "", row = {}, to
 // 4장: config 주입 — 이 가계부의 실데이터가 값 옵션이자 검증 규칙이다.
 // V22.9.76: 분류 목록은 기록의 구분(rowType)에 맞는 사용자 분류만, 없으면 그 구분의 표준 분류다.
 // V22.9.162(Codex 처음 검토 P1): 분류 단추 글을 받는 길은 기록을 맞춰 보느라 결제수단 목록을 먼저 읽는다 — 그 목록(paymentAssets)을 넘기면 다시 읽지 않는다.
-async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense", { paymentAssets: presetPaymentAssets = null } = {}) {
+// V22.9.162(Codex 재검토 N8): 사용자 분류를 읽지 못했는지(categoriesReadFailed)도 돌려준다 — 분류 단추를 받는 길이 ‘지금 고를 수 있는 분류인지’ 를 읽기 실패로 잘못 말하지 않게.
+// strictCategories(Codex 재검토 N8 — 분류 단추만): 사용자 분류 읽기가 실패하면 빈 목록으로 바꾸지 않고 categoriesReadFailed 로 알린다(분류 표가 없는 모드는 실패가
+// 아니다 — 설정 줄을 읽는다). 다른 길은 예전 그대로(읽지 못하면 빈 목록 → 기본 분류).
+async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense", { paymentAssets: presetPaymentAssets = null, strictCategories = false } = {}) {
+  let categoriesReadFailed = false;
   const [members, paymentAssets, categoryRows] = await Promise.all([
     fetchHouseholdMembers(env, householdId).catch(() => []),
     Array.isArray(presetPaymentAssets) ? presetPaymentAssets : fetchPaymentAssets(env, householdId).catch(() => []),
-    fetchCustomCategories(env, householdId).catch(() => []),
+    fetchCustomCategories(env, householdId, strictCategories ? { strict: true } : {}).catch(() => { categoriesReadFailed = true; return []; }),
   ]);
   // V22.9.79 감사 N-4: 지출자 고르기의 이름도 저장 답장·웹 지출자 목록·요약·정산과 같은 규칙(memberNameMap — 같은 이름이면 참여 순서
   // 번호 ‘이름 1’·‘이름 2’)이다. 예전에는 같은 이름의 둘째부터 ‘이름·2’를 붙여, 저장 답장의 ‘카카오사용자 2’와 다른 이름으로 보였다.
@@ -64860,7 +64889,19 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
     categories: categoriesByType[type],
     categoriesByType,
     customCategoryTypes,
+    categoriesReadFailed,
   };
+}
+
+// V22.9.162(Codex 재검토 N8): 분류 단추가 가리키는 분류를 지금 그 가계부에서 고를 수 있는지 — 웹 분류 고르기 목록과 같은 목록(기본 분류 + 지금 있는 사용자
+// 지출 분류 — 저장 답이 단추를 만들 때의 목록, 키워드만 남은 카드 줄은 뺌)에 있고 수입 분류가 아닌지. true · false · "unknown"(사용자 분류를 읽지 못했고 기본 분류도
+// 아님). 예전에는 단추를 만든 뒤 그 분류를 지워도 옛 단추가 지운 분류로 바꾸고 그 이름을 키워드로 기억해, 목록에 없는 분류(키워드 카드)로 다음 기록이 저장됐다.
+function kakaoGuardedCategorySelectableV229162(category = "", config = {}) {
+  const name = String(category || "").trim();
+  if (!name || ["기타", "기타지출"].includes(name) || kakaoEditCategoryConflictV4(name, "expense", config)) return false;
+  const listed = new Set(mergedOptions(DEFAULT_CATEGORIES, safeArray(config.customCategoryTypes?.expense)));
+  if (listed.has(name)) return true;
+  return config.categoriesReadFailed ? "unknown" : false;
 }
 
 // 6장: 미인식 입력 텔레메트리 — 실패해도 응답 흐름을 막지 않는다.
@@ -64942,7 +64983,9 @@ async function sendKakaoEditReplyV4(env, ctx, session, reply, nextSession, { gon
 }
 
 // 필드 → transactions 컬럼 반영. DB 검증(구성원 존재 등)은 여기서 최종 수행한다.
-async function applyKakaoEditFieldV4(env, { session, field, value, config, kakaoUserKey, moduleReply, role = "", sessionStored = false, holdWrite = false }) {
+// guardedLease(V22.9.162 Codex 재검토 N4): 분류 단추 길이 쥔 가계부 잠금({ assertFresh }) — 있으면 쓰기는 읽은 분류·수정 시각 그대로일 때만 바꾸는 조건부 쓰기이고,
+// 키워드 기억은 그 잠금을 넘겨받는다. guarded = 단추 글(낱말·분류·날짜 머리) — 조건부 쓰기가 0행이면 다시 읽은 기록으로 답한다.
+async function applyKakaoEditFieldV4(env, { session, field, value, config, kakaoUserKey, moduleReply, role = "", sessionStored = false, holdWrite = false, guardedLease = null, guarded = null }) {
   const row = await getKakaoRowById(env, session.householdId, session.userId, kakaoUserKey, session.entryId);
   if (!row) {
     return { reply: `수정하려던 ${session.entryNo}번 기록을 찾지 못했어요.\n‘오늘기록’로 번호를 다시 확인해 주세요.`, nextSession: null, gone: true };
@@ -65087,14 +65130,17 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
     // 카카오로 쓴 기록(source_user_key 있음)은 지출자가 바뀌어도 쓴 사람의 기록이라(isKakaoRowOwnedByRequesterV2254) 예전 그대로다. 소유자·관리자도 그대로다.
     // V22.9.135 N-2: 구성원도 다른 사람의 기록을 고친다. 조건은 ‘지출자 = 나’ 가 아니라 ‘지출자 = 방금 읽은 사람’(그사이 지출자가 바뀌지 않았다)이다 —
     // 남의 기록이 늘 충돌로 거절되지 않게 하고, 읽은 뒤 바뀐 기록에 덮어쓰지 않는 것은 그대로 둔다.
-    if (sessionStored || (!canManageMyHousehold(role) && !String(row.source_user_key || "").trim())) {
+    // V22.9.162(Codex 재검토 N4): 분류 단추 길(guardedLease)도 조건부 쓰기다 — 읽은 분류(기타지출)·수정 시각·지출자 그대로일 때만 바꾼다.
+    if (sessionStored || guardedLease || (!canManageMyHousehold(role) && !String(row.source_user_key || "").trim())) {
+      if (guardedLease) guardedLease.assertFresh();
       const outcome = await updateTransactionIfUnchangedV22994(env, session.entryId, patch, row, {
-        householdId: session.householdId, actorUserId: session.userId, actorKind: KAKAO_AUDIT_ACTOR_KIND, path: "/skill", requireUserId: String(row.user_id || ""), strictExpected: sessionStored,
+        householdId: session.householdId, actorUserId: session.userId, actorKind: KAKAO_AUDIT_ACTOR_KIND, path: "/skill", requireUserId: String(row.user_id || ""), strictExpected: sessionStored || !!guardedLease,
         auditRunner: (job) => deferKakaoAfterReply(env, job, { cost: 1, critical: true }),
       });
       if (outcome.status === "missing") return { reply: `수정하려던 ${session.entryNo}번 기록을 찾지 못했어요.\n‘오늘기록’로 번호를 다시 확인해 주세요.`, nextSession: null, gone: true };
       if (outcome.status !== "updated") {
         rememberOpsEvent({ kind: "record_edit_conflict", severity: "info", path: "/skill", method: "POST", detail: outcome.status === "spender_changed" ? "kakao_edit_spender_changed" : "kakao_edit_changed" });
+        if (guardedLease && outcome.row) return kakaoGuardedCategoryChangedResultV229162(outcome.row, session.entryNo, guarded);
         if (sessionStored && outcome.row) return { reply: "그사이 기록이 바뀌었어요. " + kakaoRowLabel(outcome.row, session.entryNo) + "\n최신 내용을 보려면 ‘선택한 기록 보기’를 눌러 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
         return { reply: kakaoEditConflictTextV229104(session.entryNo, row, outcome.status), nextSession: null };
       }
@@ -65125,26 +65171,27 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   // V22.9.162 ③: 지출 기록의 분류를 실제로 바꿨으면(같은 분류로 다시 고른 것은 아님) 메모의 낱말 하나를 그 분류의 키워드로 기억한다 — 다음 같은 말이 그 분류로 저장된다.
   // 여기까지 온 사람은 이 기록을 고칠 수 있는 사람이다(‘기록만’ 구성원·조회 전용은 processKakaoEditResultV4 가 앞에서 막는다). 기억하지 못하면 분류 바꾸기만 하고 줄이 없다.
   const rememberLine = field === "category" && changed.type !== "income" && String(row.category || "") !== String(patch.category || "")
-    ? await rememberKakaoCategoryWordV229162(env, { householdId: session.householdId, row: changed, category: patch.category, config }) : "";
+    ? await rememberKakaoCategoryWordV229162(env, { householdId: session.householdId, row: changed, category: patch.category, config, held: guardedLease }) : "";
   return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}${rememberLine ? `\n${rememberLine}` : ""}`, nextSession: null, nlu: "handled" };
 }
 
 // V22.9.162 ③: 고친 분류 기억하기. 메모에서 정확히 한 낱말이 남을 때만(kakaoKeywordCandidateV229162) 그 가계부의 지출 키워드에 더한다(rememberCategoryKeywordV229162 —
-// 잠금 1·가계부 확인 1·분류 표 0~1·설정 읽기 1·쓰기 0~2·풀기 1). 남은 요청 DB 호출이 그만큼 없으면 하지 않는다.
+// 잠금 1·가계부 확인 1·분류 표 0~1·설정 읽기 1·쓰기 0~1·풀기 1 — 분류 단추는 이미 쥔 잠금 안이라 분류 표 0~1·설정 읽기 1·쓰기 0~1). 남은 요청 DB 호출이 그만큼 없으면 하지 않는다.
 // Codex 처음 검토(P1): 쓸 상태로 저장 길의 분류기(applyUserSettingsToParsedTransactions — 카카오 저장·웹 입력이 쓰는 것)를 그 낱말에 돌려 바꾼 분류가 나올 때만
-// 쓰고 ‘다음부터 …’ 줄을 붙인다(아니면 쓰지도 줄을 붙이지도 않는다 — "shadowed").
+// 쓰고 ‘… 키워드로 기억했어요’ 줄을 붙인다(아니면 쓰지도 줄을 붙이지도 않는다 — "shadowed").
 const KAKAO_KEYWORD_FULL_LINE_V229162 = "키워드가 가득 차 기억하지 못했어요. 웹 ‘분류·키워드’ 에서 정리해 주세요.";
 function kakaoKeywordClassifyV229162(rows = [], word = "") {
-  const parsed = { type: "expense", raw_text: word, memo: word, category: inferCategory(word, "expense") || "기타지출", payment_method: "" };
+  const parsed = { type: "expense", raw_text: word, memo: word, category: inferCategoryFromMemoV229162(word, "expense", word) || "기타지출", payment_method: "" };
   return String(applyUserSettingsToParsedTransactions([parsed], rows, [])[0]?.category || "");
 }
-async function rememberKakaoCategoryWordV229162(env, { householdId = "", row = {}, category = "", config = {} } = {}) {
+// held(V22.9.162 Codex 재검토 N4): 부르는 쪽이 이미 쥔 그 가계부 잠금({ assertFresh }) — 넘기면 기억은 잠금을 다시 잡지 않는다(잡기·가계부 확인·풀기 셋이 빠져
+// 남은 호출이 4개면 된다). Codex 재검토(N10 P3): 기억한 줄은 앞날을 말하지 않고 한 일만 적는다(‘…를 외식 키워드로 기억했어요’).
+async function rememberKakaoCategoryWordV229162(env, { householdId = "", row = {}, category = "", config = {}, held = null } = {}) {
   const word = kakaoKeywordCandidateV229162(row?.memo || "", { methods: config?.keywordMethods || config?.methods || [], category });
-  if (!word || !householdId || !hasDatabaseRoom(env, 7)) return "";
-  const outcome = await rememberCategoryKeywordV229162(env, householdId, word, category, { classify: kakaoKeywordClassifyV229162 });
+  if (!word || !householdId || !hasDatabaseRoom(env, held ? 4 : 7)) return "";
+  const outcome = await rememberCategoryKeywordV229162(env, householdId, word, category, { classify: kakaoKeywordClassifyV229162, held });
   if (outcome?.status === "remembered") {
-    const topic = josa(outcome.word, "을를") === "을" ? "은" : "는";
-    return `다음부터 ‘${outcome.word}’${topic} ${category}${josa(category, "으로로")} 넣을게요. 웹 ‘분류·키워드’ 에서 바꿀 수 있어요.`;
+    return `‘${outcome.word}’${josa(outcome.word, "을를")} ${category} 키워드로 기억했어요. 웹 ‘분류·키워드’ 에서 바꿀 수 있어요.`;
   }
   if (outcome?.status === "full") return KAKAO_KEYWORD_FULL_LINE_V229162;
   if (outcome?.status === "failed") rememberOpsEvent({ kind: "kakao_keyword_remember_failed", severity: "warn", path: "/skill", method: "POST", detail: String(outcome.error || "").slice(0, 120) });
@@ -65158,6 +65205,22 @@ function kakaoEditFutureBareDayAskV229126(future = {}) {
   const prevDay = Math.min(future.day, new Date(Date.UTC(future.year, future.month - 1, 0)).getUTCDate());
   const text = `‘${future.day}일’이 이번 달 ${future.day}일(${future.month}월 ${future.day}일, 아직 오지 않은 날)로 읽혀서 저장하지 않았어요.\n지난달이면 달을 붙여 다시 보내 주세요.\n${prevMonth}월 ${prevDay}일\n앞으로 낼 돈을 미리 적는 거면 ‘${future.month}월 ${future.day}일’처럼 보내 주세요.`;
   return { prevMonth, prevDay, text };
+}
+
+// V22.9.162(Codex 재검토 N4·N8): 분류 단추 길의 잠금을 잡지 못했을 때(같은 가계부의 다른 단추·키워드 기억·방 연결이 쥔 동안 — 몇 초 안에 풀린다)와 사용자 분류를
+// 읽지 못했을 때의 답. 둘 다 아무것도 바꾸지 않았다.
+const KAKAO_GUARDED_CATEGORY_BUSY_V229162 = "같은 가계부의 다른 변경을 처리하는 중이라 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
+const KAKAO_GUARDED_CATEGORY_UNKNOWN_V229162 = "가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
+// 잠금 안의 조건부 쓰기가 0행이었다(그사이 웹에서 분류·메모·지출자가 바뀜). 다시 읽은 기록으로 답한다 — 이미 다른 분류면 단추 길의 같은 답, 아니면 번호를 다시 보게 한다.
+function kakaoGuardedCategoryChangedResultV229162(fresh = {}, entryNo = "", guarded = {}) {
+  const prefix = String(guarded?.prefix || "");
+  if (String(fresh?.category || "") === String(guarded?.category || "")) {
+    return { reply: [kakaoRowLabel(fresh, entryNo), `이미 ‘${guarded.category}’ 분류예요. 아무것도 바꾸지 않았어요.`].join("\n"), nextSession: null, nlu: "handled" };
+  }
+  if (String(fresh?.category || "") !== "기타지출") {
+    return { reply: [kakaoRowLabel(fresh, entryNo), `지금 ‘${fresh.category}’ 분류라 바꾸지 않았어요. 바꾸려면 ‘${prefix ? `${prefix} ` : ""}수정 ${entryNo}번 분류 ${guarded.category}’ 라고 보내 주세요.`].join("\n"), nextSession: null, nlu: "edit_target_changed" };
+  }
+  return { reply: [kakaoRowLabel(fresh, entryNo), `그사이 기록이 바뀌어 분류를 바꾸지 않았어요. ${prefix ? `‘${prefix} 기록 보기’` : "‘오늘기록’"} 에서 확인해 주세요.`].join("\n"), nextSession: null, nlu: "edit_target_changed" };
 }
 
 // V22.9.104 J-9: 고치려던 사이 다른 사람이 이 기록을 먼저 바꿨다(지출자 바뀜은 spender_changed). 아무것도 바꾸지 않았다. 답 글에 주소는 넣지 않는다.
@@ -65201,7 +65264,7 @@ async function processKakaoEditResultV4(env, ctx, session, result, config) {
     if (refusal) return sendKakaoEditReplyV4(env, ctx, session, refusal, null, { blocked: refusal !== KAKAO_RECORD_CHANGE_POLICY_UNKNOWN_TEXT_V229126 });
   }
   if (result?.action === "apply") {
-    const applied = await applyKakaoEditFieldV4(env, { session, field: result.field, value: result.value, config, kakaoUserKey, moduleReply: result.reply, role: currentRole, sessionStored: !!ctx.sessionStored, holdWrite: !!ctx.ambiguousRecord });
+    const applied = await applyKakaoEditFieldV4(env, { session, field: result.field, value: result.value, config, kakaoUserKey, moduleReply: result.reply, role: currentRole, sessionStored: !!ctx.sessionStored, holdWrite: !!ctx.ambiguousRecord, guardedLease: ctx.guardedLeaseV229162 || null, guarded: ctx.guardedV229162 || null });
     // V22.9.131: 열린 창에 온 새 기록 꼴의 말이 값 확인까지 지나 이 기록을 바꾸게 됐다 — 바꾸지 않고 두 길 안내(ctx.ambiguousRecord)로 끝낸다.
     if (applied.held) return processKakaoEditResultV4(env, { ...ctx, ambiguousRecord: null }, session, ctx.ambiguousRecord(), config);
     if (applied.log) {
@@ -65613,7 +65676,8 @@ async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, 
   }
   const config = presetConfig || await buildKakaoEditConfigV4(env, household.id, session.rowType);
   const result = handleEditMessage(session, rest, { ...config, now: Date.now(), directed });
-  return processKakaoEditResultV4(env, { kakaoUserKey, payload, origin, stored: prior }, session, result, config);
+  // V22.9.162(Codex 재검토 N4): 분류 단추 길이 쥔 잠금과 단추 글을 고치는 곳까지 넘긴다(다른 길은 둘 다 없다 — 예전 그대로).
+  return processKakaoEditResultV4(env, { kakaoUserKey, payload, origin, stored: prior, guardedLeaseV229162: ctx.guardedLeaseV229162 || null, guardedV229162: ctx.guardedV229162 || null }, session, result, config);
 }
 
 // V22.9.43: 소유자가 구성원 권한을 ‘기록만’으로 정한 가계부에서 구성원은 기록을 고치거나 지우거나 되살리지 못한다.
@@ -65816,29 +65880,47 @@ async function handleKakaoEditCommandV4(env, ctx) {
   // 목록 — kakaoGuardedCategoryRowStatusV229162)을 내고 아직 기타지출인 지출일 때만 분류를 바꾸고 키워드를 기억한다. 어긋나면 기록도 키워드도 그대로 두고 다시
   // 확인해 달라고 한다(관제 = 되묻기 edit_target_changed — 예전에는 메모에 낱말이 들어 있기만 하면 고쳤고, 어긋난 답은 처리함으로 셌다). 이미 단추의 분류면(두 번
   // 누름) 그렇다고만 한다. 읽은 결제수단 목록은 고치는 창의 설정 읽기에 넘겨 다시 읽지 않는다(맞을 때의 DB 호출 수 = 예전). 그 밖은 ‘수정 01번 분류 외식’ 과 같은 길이다.
+  // Codex 재검토(N4 P1): 기록 다시 읽기 → 아직 기타지출이고 낱말이 같은지 → 분류 쓰기 → 키워드 기억을 모두 그 가계부 잠금(household-settings-rmw:<가계부> — 키워드
+  // 기억·방 연결 정리와 같은 잠금) 하나 안에서 한다. 예전에는 서로 다른 단추 둘을 거의 함께 누르면 둘 다 ‘기타지출’ 을 읽고 둘 다 성공으로 답해, 기록은 나중 쓰기의
+  // 분류인데 키워드는 앞 쓰기의 분류에 남거나 두 답이 서로 다른 분류를 말했다. 이제 뒤 요청은 잠금을 못 잡으면 아무것도 바꾸지 않고 다시 눌러 달라고 하고, 잠금이
+  // 풀린 뒤 다시 누르면 다시 읽은 기록으로 ‘지금 ‘외식’ 분류라 바꾸지 않았어요’ 가 된다. 쓰기는 읽은 분류·수정 시각이 그대로일 때만 바꾸는 조건부 쓰기다(웹 수정은
+  // 이 잠금을 쓰지 않는다 — 그사이 웹에서 바뀌었으면 바꾸지 않고, 바꾼 요청만 기억한다). 잠금 안의 키워드 기억은 이 잠금을 넘겨받아 다시 잡지 않는다(잡기·가계부
+  // 확인·풀기 셋이 잠금 밖 길보다 늘고, 기억할 때는 그만큼 기억 쪽에서 줄어든다). 잠금은 같은 isolate 의 다른 요청을 기다리지 않는다(localMutex 없음 — 안에서
+  // 같은 잠금을 다시 찾는 길이 있어도 멈추지 않는다).
   const guarded = parseKakaoGuardedCategoryEditV229162(raw);
   if (guarded) {
     const rejected = kakaoEditTargetRejectTextV4(guarded);
     if (rejected) return kakaoText(rejected);
     { const refused = await refuseRecordChange(); if (refused) return refused; }
-    const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, guarded);
-    if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
-    if (ambiguousText) return kakaoEditRowReplyV229148(env, "handled", ambiguousText);
-    const paymentAssets = row ? await fetchPaymentAssets(env, household.id).catch(() => []) : [];
-    const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets) }) : "word";
-    if (status === "category" && String(row.category || "") === guarded.category) {
-      return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `이미 ‘${guarded.category}’ 분류예요. 아무것도 바꾸지 않았어요.`].join("\n"));
+    try {
+      return await withHouseholdDatabaseLease(env, household.id, async ({ assertFresh }) => {
+        const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, guarded);
+        if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
+        if (ambiguousText) return kakaoEditRowReplyV229148(env, "handled", ambiguousText);
+        const paymentAssets = row ? await fetchPaymentAssets(env, household.id).catch(() => []) : [];
+        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets) }) : "word";
+        if (status === "category" && String(row.category || "") === guarded.category) {
+          return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `이미 ‘${guarded.category}’ 분류예요. 아무것도 바꾸지 않았어요.`].join("\n"));
+        }
+        if (status === "category") {
+          const command = `${guarded.prefix ? `${guarded.prefix} ` : ""}수정 ${twoDigitSeq(seq)}번 분류 ${guarded.category}`;
+          return kakaoEditRowReplyV229148(env, "edit_target_changed", [kakaoRowLabel(row, seq), `지금 ‘${row.category}’ 분류라 바꾸지 않았어요. 바꾸려면 ‘${command}’ 라고 보내 주세요.`].join("\n"));
+        }
+        if (status !== "match") {
+          const look = guarded.prefix ? `‘${guarded.prefix} 기록 보기’` : "‘오늘기록’";
+          return kakaoEditRowReplyV229148(env, "edit_target_changed", [row ? kakaoRowLabel(row, seq) : "", `번호가 바뀌었어요. ${look} 에서 번호를 확인해 주세요.`].filter(Boolean).join("\n"));
+        }
+        const config = await buildKakaoEditConfigV4(env, household.id, "expense", { paymentAssets, strictCategories: true });
+        // Codex 재검토(N8 P2): 단추를 만든 뒤 그 분류를 지웠으면(지금 고를 수 있는 분류가 아니면) 바꾸지도 기억하지도 않는다. 사용자 분류를 읽지 못했으면 그렇다고 한다.
+        const selectable = kakaoGuardedCategorySelectableV229162(guarded.category, config);
+        if (selectable === "unknown") return kakaoEditRowReplyV229148(env, "read_failed", [kakaoRowLabel(row, seq), KAKAO_GUARDED_CATEGORY_UNKNOWN_V229162].join("\n"));
+        if (!selectable) return kakaoEditRowReplyV229148(env, "edit_target_changed", [kakaoRowLabel(row, seq), `‘${guarded.category}’ 분류가 지금 가계부 분류 목록에 없어 바꾸지 않았어요. ‘${guarded.prefix ? `${guarded.prefix} ` : ""}수정 ${twoDigitSeq(seq)}번 분류’ 로 지금 분류에서 골라 주세요.`].join("\n"));
+        return startKakaoEditFlowV4(env, { ...ctx, guardedLeaseV229162: { assertFresh }, guardedV229162: guarded }, { row, seq, rest: guarded.rest, dailyLimit, config });
+      });
+    } catch (err) {
+      if (/settings_rmw_busy/.test(safeError(err))) return kakaoEditRowReplyV229148(env, "flow_question", KAKAO_GUARDED_CATEGORY_BUSY_V229162);
+      throw err;
     }
-    if (status === "category") {
-      const command = `${guarded.prefix ? `${guarded.prefix} ` : ""}수정 ${twoDigitSeq(seq)}번 분류 ${guarded.category}`;
-      return kakaoEditRowReplyV229148(env, "edit_target_changed", [kakaoRowLabel(row, seq), `지금 ‘${row.category}’ 분류라 바꾸지 않았어요. 바꾸려면 ‘${command}’ 라고 보내 주세요.`].join("\n"));
-    }
-    if (status !== "match") {
-      const look = guarded.prefix ? `‘${guarded.prefix} 기록 보기’` : "‘오늘기록’";
-      return kakaoEditRowReplyV229148(env, "edit_target_changed", [row ? kakaoRowLabel(row, seq) : "", `번호가 바뀌었어요. ${look} 에서 번호를 확인해 주세요.`].filter(Boolean).join("\n"));
-    }
-    const config = await buildKakaoEditConfigV4(env, household.id, "expense", { paymentAssets });
-    return startKakaoEditFlowV4(env, ctx, { row, seq, rest: guarded.rest, dailyLimit, config });
   }
 
   const editTarget = parseKakaoEditCommandV4(raw);
@@ -68598,17 +68680,21 @@ async function getKakaoSelectedHouseholdId(env, userId = "") {
 }
 
 // V22.9.162 ⑤ K3(2-4): 사람이 고르는 길(번호·이름으로 고르기·‘가계부 바꾸기’·새 가계부를 만든 뒤·초대코드 참여)은 자동 선택 표시
-// (kakao_auto_selected_v229162:<사용자>)를 먼저 지우고 선택을 쓴다 — 지우기가 실패하면 선택을 쓰지 않는다(던진다). 그래야 표시가 사람이 고른 선택 옆에
-// 남지 않아, 그 가계부가 나중에 방에 이어질 때 방 연결 정리가 사람이 고른 선택을 비우지 않는다. 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든
-// 가계부를 처음 고르는 것이라 표시가 있을 수 없어 keepAutoMark 로 예전 호출 수 그대로 쓴다.
+// (kakao_auto_selected_v229162:<사용자>)를 지운다 — 표시가 사람이 고른 선택 옆에 남으면, 그 가계부가 나중에 방에 이어질 때 방 연결 정리가 사람이 고른 선택을
+// 비운다(다음 1:1 기록 때 한 번 더 묻는다). 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든 가계부를 처음 고르는 것이라 표시가 있을 수 없어 keepAutoMark 로
+// 예전 호출 수 그대로 쓴다.
+// Codex 재검토(N3 P1): 순서는 새 선택 쓰기 → (쓴 것이 확인된 뒤에만) 표시 지우기다. 예전에는 표시를 먼저 지우고 선택을 써, 선택 쓰기가 실패하면 자동으로 고른 옛
+// 선택(A)이 표시 없이 남아 사람이 고른 선택처럼 보였다 — 그 뒤 A 를 방에 이으면 방 연결 정리가 그 선택을 비우지 않아 다음 1:1 기록이 방 가계부 A 로 들어갔다
+// (V22.5.1 섞임 막기가 깨짐). 표시가 남는 쪽(선택은 썼는데 표시 지우기가 실패)은 안전하다: 표시는 값이 그 표시와 같은 선택만 비우고, 비워지면 다음 1:1 기록이 한 번
+// 더 묻는다. 선택 쓰기가 실패하면 표시는 그대로 두고 오류를 올린다(예전과 같은 답).
 async function setKakaoSelectedHousehold(env, userId = "", householdId = "", { keepAutoMark = false } = {}) {
   if (!userId || !householdId) return;
-  if (!keepAutoMark) await deleteKakaoAutoSelectedMarkV229162(env, userId);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ key: kakaoSelectedHouseholdKey(userId), value: String(householdId) }),
   });
+  if (!keepAutoMark) await deleteKakaoAutoSelectedMarkAfterPickV229162(env, userId);
 }
 
 // V22.9.162(Codex 처음 검토 P2): ifValue 를 넘기면 선택이 아직 그 값일 때만 비운다(PATCH key=eq.&value=eq. — 쓰기 수는 같다). 나간 가계부의 옛 선택을 읽은 뒤
@@ -68765,6 +68851,26 @@ function kakaoAutoSelectedKeyV229162(userId = "") {
 async function deleteKakaoAutoSelectedMarkV229162(env, userId = "") {
   await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(kakaoAutoSelectedKeyV229162(userId))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
 }
+// Codex 재검토(N3): 사람이 고른 선택을 쓴 것이 확인된 뒤에만 부른다. 지우기가 실패해도(결과 모름 포함) 고르기는 끝난 것으로 본다 — 남은 표시는 안전한 쪽이다(위).
+async function deleteKakaoAutoSelectedMarkAfterPickV229162(env, userId = "") {
+  try {
+    await deleteKakaoAutoSelectedMarkV229162(env, userId);
+  } catch (err) {
+    rememberOpsEvent({ kind: "kakao_auto_mark_left", severity: "info", path: "/skill", method: "POST", detail: safeError(err) });
+  }
+}
+// Codex 재검토(N3): 사람이 고른 선택 쓰기가 오류로 끝나면(실패·결과 모름) 선택 줄을 다시 읽어, 이미 그 가계부면 쓴 것으로 본다(true). 아니거나 다시 읽지도 못하면
+// 처음 오류를 그대로 올린다 — 부르는 곳은 표시를 지우지 않는다. write = 실제 쓰기(조건 없는 upsert 또는 조건부 쓰기 — 결과를 돌려준다).
+async function confirmKakaoSelectionWriteV229162(env, userId = "", householdId = "", write) {
+  try {
+    return await write();
+  } catch (err) {
+    let again = null;
+    try { again = await readKakaoSelectionRowV229162(env, userId); } catch (_) { again = null; }
+    if (again && String(again.value ?? "").trim() === String(householdId || "").trim()) return true;
+    throw err;
+  }
+}
 // 선택 줄을 그대로 읽는다(줄 없음과 빈 값을 가린다 — getKakaoSelectedHouseholdId 는 둘을 같게 본다). 읽기 실패는 던진다.
 async function readKakaoSelectionRowV229162(env, userId = "") {
   const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(kakaoSelectedHouseholdKey(userId))}&select=key,value&limit=1`, { method: "GET" });
@@ -68896,20 +69002,26 @@ async function kakaoPickSoleHouseholdV229162(env, { user = {}, household = {}, s
       const [trace, row] = await Promise.all([kakaoHouseholdRoomTraceV229159(env, hid), readKakaoSelectionRowV229162(env, uid)]);
       if (trace || row.value == null || String(row.value || "").trim() !== String(startSelected || "").trim()) return false;
       assertFresh();
-      await deleteKakaoAutoSelectedMarkV229162(env, uid);
-      assertFresh();
-      return await writeKakaoSelectionIfUnchangedV229162(env, uid, row, hid);
+      // Codex 재검토(N3): 선택을 먼저 쓰고(조건부), 쓴 것이 확인된 뒤에만 표시를 지운다(setKakaoSelectedHousehold 와 같은 까닭).
+      if (!(await confirmKakaoSelectionWriteV229162(env, uid, hid, () => writeKakaoSelectionIfUnchangedV229162(env, uid, row, hid)))) return false;
+      await deleteKakaoAutoSelectedMarkAfterPickV229162(env, uid);
+      return true;
     });
   } catch (err) {
     if (!kakaoAutoSelectBusyV229162(err)) rememberOpsEvent({ kind: "kakao_household_pick_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
     return false;
   }
 }
+// Codex 재검토(N6): 초대코드로 참여한 가계부를 고르다 잠금을 잡지 못했을 때의 답(참여는 그대로다 — 고르기만 못 했다). ‘참여 CODE’ 와 참여 흐름(코드만 보낸 답 —
+// 흐름이 닫힌 뒤에는 코드만 다시 보내도 참여 길이 아니다) 두 길에 같은 글이라 늘 되는 ‘가계부전환’ 만 적는다.
+const KAKAO_JOIN_PICK_BUSY_V229162 = "그 가계부의 설정을 바꾸는 중이라 지금 가계부로 고르지 못했어요. 잠시 후 ‘가계부전환’ 으로 골라 주세요.";
 // Codex 처음 검토(P2): 사람이 목록에서 고르는 길(번호·이름으로 고르기 — guided-flows.js 의 가계부 고르기, 만들기에서 같은 이름의 기존 가계부 고르기)은 그 가계부
 // 잠금(방 연결이 표시를 읽고 선택을 비우는 동안 쥐는 것과 같은 household-settings-rmw:<가계부>) 안에서 표시를 지우고 선택을 쓴다. 예전에는 방 연결이 표시를 읽은
 // 뒤 사람이 같은 가계부를 직접 고르면, 이어지는 연결 정리(value=eq.<가계부> PATCH)가 사람이 고른 선택을 비웠다. 잠금을 잡지 못하면(방 연결·설정 바꾸기 중) 쓰지 않고
-// false — 부르는 곳이 흐름을 열어 둔 채 다시 골라 달라고 한다. 새로 만든 가계부·초대코드로 참여한 가계부를 고르는 길은 그 가계부에 이 사람의 자동 선택 표시가 있을
-// 수 없어(자동 선택은 혼자인 소유자의 기존 가계부만 고른다) 예전 그대로다(setKakaoSelectedHousehold). DB 호출은 잠금·가계부 확인·풀기 셋이 늘어난다.
+// false — 부르는 곳이 흐름을 열어 둔 채 다시 골라 달라고 한다. 새로 만든 가계부를 고르는 길은 그 가계부에 이 사람의 자동 선택 표시가 있을 수 없어(자동 선택은
+// 혼자인 소유자의 기존 가계부만 고른다) 잠그지 않는다(setKakaoSelectedHousehold). Codex 재검토(N6 P2): 초대코드로 이미 참여한 가계부를 다시 고르는 길(‘참여 CODE’ —
+// 이미 구성원이면 그 가계부를 고른다)은 자동으로 고른 그 가계부일 수 있어 이 함수를 쓴다(예전에는 잠그지 않아 방 연결 정리와 겹칠 수 있었다). DB 호출은 잠금·가계부
+// 확인·풀기 셋이 늘어난다.
 async function setKakaoSelectedHouseholdLockedV229162(env, userId = "", householdId = "") {
   const uid = String(userId || "").trim();
   const hid = String(householdId || "").trim();
@@ -68917,13 +69029,16 @@ async function setKakaoSelectedHouseholdLockedV229162(env, userId = "", househol
   try {
     await withHouseholdDatabaseLease(env, hid, async ({ assertFresh }) => {
       assertFresh();
-      await deleteKakaoAutoSelectedMarkV229162(env, uid);
-      assertFresh();
-      await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify({ key: kakaoSelectedHouseholdKey(uid), value: hid }),
+      // Codex 재검토(N3): 선택을 먼저 쓰고, 쓴 것이 확인된 뒤에만 표시를 지운다. 쓰기가 오류면 다시 읽어 확인하고, 아니면 표시를 그대로 둔 채 오류를 올린다.
+      await confirmKakaoSelectionWriteV229162(env, uid, hid, async () => {
+        await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify({ key: kakaoSelectedHouseholdKey(uid), value: hid }),
+        });
+        return true;
       });
+      await deleteKakaoAutoSelectedMarkAfterPickV229162(env, uid);
     });
     return true;
   } catch (err) {
@@ -70060,7 +70175,13 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     if (!joined) return kakaoFlowRetryOrExit(env, user, payload, state, { text: `초대코드 ${code}를 찾지 못했어요. 다시 확인해 주세요.`, quickReplies: [["취소", "취소"]] }, { text: "초대코드를 찾지 못해 참여를 멈췄어요. 코드를 확인한 뒤 ‘초대코드참여’를 다시 눌러 주세요.", quickReplies: [["초대코드참여", "초대코드참여"]] });
     const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
     // V22.9.37 감사 H2: 단톡방에서 보낸 참여는 1:1 개인 가계부 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
-    if (!getKakaoBotGroupKey(payload) && !["pending","blocked"].includes(joined.join_role)) await setKakaoSelectedHousehold(env, user.id, joined.id);
+    // V22.9.162(Codex 재검토 N6): 고르기는 목록에서 고르는 길과 같은 함수(그 가계부 잠금 안)다. 잠금을 잡지 못하면 참여는 그대로이고 고르지 못했다고 알린다.
+    if (!getKakaoBotGroupKey(payload) && !["pending","blocked"].includes(joined.join_role) && !(await setKakaoSelectedHouseholdLockedV229162(env, user.id, joined.id))) {
+      const text = `✅ ‘${joined.name}’ 가계부에 참여했어요.
+${KAKAO_JOIN_PICK_BUSY_V229162}` + cleanupNotice;
+      markKakaoNluOutcomeV229148(env, "flow_question", text);
+      return { text, quickReplies: [["가계부전환", "가계부전환"]] };
+    }
     // V22.9.122 AZ-2: 단톡방 참여 답은 이 방이 그 가계부에 연결돼 있지 않으면 범위 안내로 바꾼다(위 kakaoRoomJoinScopeNoteV229122; 방 연결은 이미 던져 둔 읽기를 받는다).
     const roomNote = getKakaoBotGroupKey(payload) ? kakaoRoomJoinScopeNoteV229122(joined, code, roomLinkPromise ? (await roomLinkPromise)?.value : null) : "";
     if (["pending","blocked","viewer"].includes(joined.join_role)) return { text: (roleBlockedMessage(joined.join_role, joined.name) || `🕒 ‘${joined.name}’ 참여 요청을 보냈어요.`) + (joined.join_role === "pending" && roomNote ? `\n\n${roomNote}` : "") + cleanupNotice, quickReplies: [["도움말 보기", "도움말 보기"]] };
@@ -70951,7 +71072,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.76 감사 B-2: 수정 세션의 메뉴·선택지에 "1번"·"6번 WIFI♥"로 답하면 옛 문법(‘N번 …’ = 오늘의 N번 기록 수정)이
   // 먼저 잡아 다른 기록을 바꿨다. 수정·삭제·복구 말이 없는 "N번…"은 열린 세션에 먼저 넘긴다(세션이 없으면 예전 경로).
   // 감사 B-4: 목록·요약·정산·예산·가계부 전환·메뉴 명령은 세션을 비켜 간다(세션은 남아 있어 이어서 고칠 수 있다).
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) &&
+  // V22.9.162(Codex 재검토 N1): 분류 단추 글(단톡방 ‘10번 모모 분류 외식’·1:1 ‘12월 5일 수정 10번 모모 분류 외식’ — parseKakaoGuardedCategoryEditV229162 의 정확한 꼴)은
+  // 열린 창에 넘기지 않고 아래 단추 길(handleKakaoEditCommandV4 — 그 날짜·번호 기록이 같은 낱말을 내고 아직 기타지출일 때만)로 보낸다. 예전에는 단톡방 단추 글이
+  // ‘N번 …’ 이라 세션 답(isKakaoSessionSeqReplyV4)으로 읽혀, ‘수정 02번 내용’ 으로 연 창이 단추 글 전체를 02번 메모로 저장했다. 열린 창은 단추 길이 답을 낼 때 닫는다.
+  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText) &&
       (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });
@@ -71309,7 +71433,14 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       const joined = await joinHouseholdByCode(env, user.id, joinCode);
       if (!joined) return kakaoText(`초대코드 ${joinCode}를 찾지 못했어요. 코드를 다시 확인해 주세요.`);
       // V22.9.37 감사 H2: 단톡방에서 보낸 참여 명령은 1:1 개인 가계부 선택을 바꾸지 않는다.
-      if (!botGroupKey && !["pending","blocked"].includes(joined.join_role)) await setKakaoSelectedHousehold(env, user.id, joined.id);
+      // V22.9.162(Codex 재검토 N6): 고르기는 목록에서 고르는 길과 같은 함수(그 가계부 잠금 안에서 선택 쓰기 → 표시 지우기)다. 잠금을 잡지 못하면 참여는 그대로이고
+      // 고르지 못했다고 알린다(같은 말을 다시 보내면 이미 참여한 가계부를 다시 고른다).
+      if (!botGroupKey && !["pending","blocked"].includes(joined.join_role) && !(await setKakaoSelectedHouseholdLockedV229162(env, user.id, joined.id))) {
+        const text = `✅ ‘${joined.name}’ 가계부에 참여했어요.
+${KAKAO_JOIN_PICK_BUSY_V229162}`;
+        markKakaoNluOutcomeV229148(env, "flow_question", text);
+        return kakaoText(text, [["가계부전환", "가계부전환"]]);
+      }
       // V22.9.122 AZ-2(출시 전 점검 2026-11-14): 단톡방에서 참여해도 이 방은 그 가계부에 연결되지 않는데 ‘이제 … 바로 기록할 수 있어요’라고 했다(다음 방 기록은 ‘이 방의 공동 가계부’로 감).
       // 이 방이 그 가계부에 연결돼 있지 않으면 참여 범위(개인 대화·웹)와 ‘단톡방 연결 CODE’를 적는다. 방 연결은 위에서 이미 던져 둔 읽기를 받는다(조회 추가 없음).
       const roomNote = botGroupKey ? kakaoRoomJoinScopeNoteV229122(joined, joinCode, (await linkedGroupPromise)?.value) : "";
@@ -71739,6 +71870,9 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
 // 단추 글에는 그 기록을 가릴 메모 낱말과(kakaoCategoryButtonTextV229162) 1:1 이면 기록의 날짜가 든다 — 받는 쪽은 그 날짜·번호 기록이 같은 낱말을 내고 아직
 // 기타지출일 때만 고친다(Codex 처음 검토 P1). 단톡방 단추는 보이는 글을 보내므로 14자 안의 오늘 기록 단추만 낸다. 붙이지 않는 때: 첫 기록 답(onSaved)·고칠 수 없는
 // ‘기록만’ 구성원·번호를 모르는 답·100번 이상·수입·기타지출이 아닌 분류·기록을 가릴 낱말이 메모에 없음(‘13000원’ 처럼 메모가 비어 기타지출이 된 기록).
+// Codex 재검토(N8): 받는 쪽은 단추의 분류가 지금 고를 수 있는 분류(기본 분류 + 사용자 분류 — 키워드만 단 카드 줄은 뺌, edit-flow-v4.js
+// kakaoGuardedCategorySelectableV229162)일 때만 고친다. 그래서 단추도 같은 목록에 있는 분류로만 낸다 — 예전에는 이번 달 많이 쓴 분류(자료)는 목록을 보지 않아,
+// 지운 분류나 키워드 카드 이름(통신 등)의 단추가 나가고 받는 쪽이 그 단추를 거절했을 것이다.
 const KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162 = Object.freeze(["외식", "카페/간식", "장보기"]);
 function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, recordOnlyMember = false, onSaved = false, top = [], customCategoryRows = [], paymentAssetRows = [] } = {}) {
   if (onSaved || recordOnlyMember || saved?.type === "income" || String(saved?.category || "") !== "기타지출" || !(Number(seq) >= 1)) return [];
@@ -71747,15 +71881,16 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
   const methods = kakaoKeywordMethodNamesV229162(paymentAssetRows);
   const word = kakaoCategoryGuardWordV229162(saved.memo || "", { methods });
   if (!word) return [];
-  const expenseRows = safeArray(customCategoryRows).filter((row) => row?.type !== "income");
+  const pickerRows = safeArray(customCategoryRows).filter((row) => row?.storage !== "keyword_card" && !String(row?.id || "").startsWith("keyword_card_"));
+  const expenseRows = pickerRows.filter((row) => row?.type !== "income");
   const listed = new Set(mergedOptions(DEFAULT_CATEGORIES, expenseRows.map((row) => String(row?.name || "").trim()).filter(Boolean)));
-  const customCategoryTypes = { expense: expenseRows.map((row) => String(row?.name || "").trim()), income: safeArray(customCategoryRows).filter((row) => row?.type === "income").map((row) => String(row?.name || "").trim()) };
+  const customCategoryTypes = { expense: expenseRows.map((row) => String(row?.name || "").trim()), income: pickerRows.filter((row) => row?.type === "income").map((row) => String(row?.name || "").trim()) };
   const replies = [];
   const seen = new Set();
-  for (const [name, fromData] of [...safeArray(top).map((name) => [name, true]), ...KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162.map((name) => [name, false])]) {
+  for (const name of [...safeArray(top), ...KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162]) {
     if (replies.length >= 3) break;
     const category = String(name || "").trim();
-    if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || (!fromData && !listed.has(category))) continue;
+    if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || !listed.has(category)) continue;
     if (kakaoEditCategoryConflictV4(category, "expense", { customCategoryTypes })) continue;
     const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom });
     if (!text) continue;
@@ -76569,11 +76704,13 @@ const KAKAO_BUDGET_LEFT_ASK_V229159 = /^(?:이번\s?달\s?얼마\s?남았(?:어|
 //   ‘<분류> 얼마 썼어|썼지|썼나|나갔어’(‘얼마나’·‘돈 얼마’·끝말은 isKakaoSpentQuestion 과 같다) · ‘이번 달 <분류>’ · ‘이번 달 <분류> 얼마 썼어’
 //   ‘<분류> 얼마 남았어|남았나’ · ‘<분류> 남은 예산’ · ‘<분류> 예산 얼마 남았어’ · ‘지난달 <분류> 얼마 썼어’(지난달). 그 밖의 기간 말은 예전 길이다.
 // Codex 처음 검토(P2): 분류 이름에는 띄어쓰기가 있을 수 있다(웹에서 80자까지 — ‘반려동물 병원비’). 예전 꼴은 띄어쓰기 없는 20자 한 덩어리만 받아 그런 분류를 물으면
-// 이번 달 요약이 나갔다. 이제 후보는 숫자로 시작하지 않는 한 덩어리부터 여덟 덩어리까지·80자까지다. 여러 덩어리 후보에 기간·물음·명령 낱말(아래 — 조사 하나를
-// 뗀 꼴도)이 하나라도 있으면 분류로 보지 않는다(‘이번 달 얼마 썼어’·‘이번 달 요약 보여줘’ 같은 흔한 물음이 분류 목록을 읽지 않게 — 그런 낱말이 든 분류 이름은
-// 예전처럼 요약 길이다).
+// 이번 달 요약이 나갔다. 이제 후보는 숫자로 시작하지 않는 덩어리들·80자까지다.
+// Codex 재검토(N9 P2): 고정 물음 부분을 뗀 나머지 전체가 후보다(덩어리 수 상한 없음 — 예전 여덟 덩어리 상한 뺌). 예전에는 여러 덩어리 후보에 기간·물음·명령
+// 낱말이 하나라도 있으면 분류로 보지 않아, 등록된 ‘주말 외식’ 을 물은 ‘주말 외식 얼마 썼어’ 가 ‘요약할 기간을 읽지 못했어요: 주말’ 이 됐다. 이제는 덩어리가 모두
+// 그런 낱말(아래 — 조사 하나를 뗀 꼴도)일 때만 분류로 보지 않는다(‘이번 달 얼마 썼어’·‘이번 달 요약 보여줘’ 같은 흔한 물음은 분류 목록을 읽지 않고 예전 길).
+// 그 밖의 후보는 부르는 곳이 등록된 분류 이름과 정확히 같은지 본다 — 아니면 예전 길 그대로(그런 말은 분류 목록 읽기 한 번이 는다). 금액이 든 말은 예전처럼 받지 않는다.
 const KAKAO_CATEGORY_SPENT_TAIL_V229162 = "(?:돈\\s*)?얼마(?:나)?\\s*(?:썼|나갔)(?:어|지|죠|나|니|냐|는지|더라)?요?(?:\\s*(?:알려줘|보여줘))?";
-const KAKAO_CATEGORY_NAME_V229162 = "([^\\s\\d]\\S*(?:\\s+\\S+){0,7}?)";
+const KAKAO_CATEGORY_NAME_V229162 = "([^\\s\\d]\\S*(?:\\s+\\S+)*?)";
 const KAKAO_CATEGORY_SPENT_ASK_V229162 = new RegExp(`^(?:(이번|지난)\\s?달\\s+)?${KAKAO_CATEGORY_NAME_V229162}\\s+${KAKAO_CATEGORY_SPENT_TAIL_V229162}$`);
 const KAKAO_CATEGORY_MONTH_ASK_V229162 = new RegExp(`^이번\\s?달\\s+${KAKAO_CATEGORY_NAME_V229162}$`);
 const KAKAO_CATEGORY_LEFT_ASK_V229162 = new RegExp(`^${KAKAO_CATEGORY_NAME_V229162}\\s+(?:(?:예산\\s+)?얼마(?:나)?\\s*남았(?:어|나|지|니|냐|는지|더라)?요?(?:\\s*(?:알려줘|보여줘))?|남은\\s?예산)$`);
@@ -76582,7 +76719,7 @@ function kakaoCategoryAskNameV229162(name = "") {
   const value = String(name || "").trim();
   if (!value || value.length > 80) return "";
   const tokens = value.split(/\s+/);
-  if (tokens.length > 1 && tokens.some((token) => KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token) || KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token.replace(/(?:에는|에서|에|은|는|도|엔)$/, "")))) return "";
+  if (tokens.length > 1 && tokens.every((token) => KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token) || KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token.replace(/(?:에는|에서|에|은|는|도|엔)$/, "")))) return "";
   return value;
 }
 function parseKakaoCategoryAskV229162(text = "") {
@@ -77098,9 +77235,13 @@ function parseTransaction(text, payload, folded = false) {
   if (!transactionDate) return {ok:false, message:"invalid_transaction_date"};
   const paymentMethod = normalizePaymentMethod(params.payment_method || params.payment || params.결제수단 || params.수단) || detectPaymentMethod(raw);
   const explicitCategory = normalizeCategoryName(params.category || params.카테고리 || params.분류, type);
-  const category = explicitCategory || inferCategory(raw, type);
   const entityMemo = params.memo || params.description || params.메모 || params.내용;
-  const memo = entityMemo ? cleanMemo(String(entityMemo), amountInfo.raw, type, paymentMethod, category) : cleanMemo(raw, amountInfo.raw, type, paymentMethod, category);
+  // V22.9.162(Codex 재검토 P1-6): 분류보다 메모를 먼저 다듬는다 — 위험한 음식 낱말(빙수·와플·훠궈·샤브샤브)은 메모가 그 말로 끝나는 한 낱말일 때만 그 분류다
+  // (category-rules.js inferCategoryFromMemoV229162). 분류는 메모가 비었을 때의 대신 글로만 쓰이므로(‘기타지출’ 이 나오면) 그때만 분류를 넣어 다시 다듬는다 — 메모는 예전과 같다.
+  const memoSource = entityMemo ? String(entityMemo) : raw;
+  const bareMemo = cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, "");
+  const category = explicitCategory || inferCategoryFromMemoV229162(raw, type, bareMemo);
+  const memo = /^기타(?:지출|수입)$/.test(bareMemo) ? cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, category) : bareMemo;
 
   return {
     ok: true,
@@ -77559,8 +77700,8 @@ const CATEGORY_RULES = [
   { name: "배달", type: "expense", weight: 84, words: ["배달","배민","요기요","쿠팡이츠"] },
   { name: "편의점", type: "expense", weight: 83, words: ["편의점","gs25","세븐일레븐","이마트24"], exact: ["cu"] },
   { name: "장보기", type: "expense", weight: 82, words: ["마트","이마트","홈플러스","롯데마트","코스트코","트레이더스","시장","농협","장보기","슈퍼","마켓","식료품","식자재","식재료","쌀","시리얼","반찬","김자반","계란값","우유값","과일값","야채값","과일가게","야채가게","컬리","쓱배송","ssg닷컴"], exact: ["계란","달걀","우유","과일","채소","야채","ssg"], except: ["우유 라떼","스마트","농협카드","농협체크","농협은행","농협계좌","농협통장","농협페이","시장조사"] },
-  { name: "카페/간식", type: "expense", weight: 80, words: ["커피","카페","스타벅스","스벅","이디야","투썸","메가커피","컴포즈","빽다방","간식","빵","디저트","베이커리","과자","아이스크림","마시멜로우","초콜릿","젤리","아메리카노","라떼","공차","배스킨라빈스","베스킨라빈스","파리바게뜨","파리바게트","뚜레쥬르","던킨","도넛","도너츠","케이크","케익","마카롱","음료","탕후루","두쫀쿠","빙수","와플","호떡","젤라또","버블티","스무디","베이글"], except: ["카페인","카페트","카페이","공차기","빙수기","와플기","와플메이커","와플팬","와플 팬","와플 기계","와플 메이커","와플머신","와플 머신","와플틀","와플 틀","빙수 기계","빙수머신","빙수 머신","빙수그릇","빙수 그릇","와플니트","와플 니트","와플셔츠","와플 셔츠","와플이불","와플 이불","와플담요","와플 담요","와플수건","와플 수건","와플원단","와플 원단"] },
-  { name: "외식", type: "expense", weight: 78, words: ["외식","식당","점심","저녁","아침","밥","식사","김밥","라면","치킨","피자","햄버거","버거","맥도날드","국밥","분식","고기","회식","음식","술","맥주","소주","와인","쌀국수","삼겹살","갈비","곱창","막창","족발","보쌈","롯데리아","kfc","파스타","스테이크","돈까스","돈가스","라멘","우동","설렁탕","순대국","순댓국","찌개","냉면","칼국수","짜장","짬뽕","탕수육","마라탕","떡볶이","샐러드","샌드위치","서브웨이","도시락","브런치","뷔페","호프","야식","고깃집","마라샹궈","훠궈","포케","분짜","오마카세","찜닭","감자탕","해장국","곰탕","샤브샤브"], exact: ["순대","타코"], except: ["기술","예술","마술","무술","학술","술래","밥솥","호프만","라멘트","훠궈냄비","훠궈 냄비","샤브샤브냄비","샤브샤브 냄비"] },
+  { name: "카페/간식", type: "expense", weight: 80, words: ["커피","카페","스타벅스","스벅","이디야","투썸","메가커피","컴포즈","빽다방","간식","빵","디저트","베이커리","과자","아이스크림","마시멜로우","초콜릿","젤리","아메리카노","라떼","공차","배스킨라빈스","베스킨라빈스","파리바게뜨","파리바게트","뚜레쥬르","던킨","도넛","도너츠","케이크","케익","마카롱","음료","탕후루","두쫀쿠","호떡","젤라또","버블티","스무디","베이글"], except: ["카페인","카페트","카페이","공차기"], tail: ["빙수","와플"] },
+  { name: "외식", type: "expense", weight: 78, words: ["외식","식당","점심","저녁","아침","밥","식사","김밥","라면","치킨","피자","햄버거","버거","맥도날드","국밥","분식","고기","회식","음식","술","맥주","소주","와인","쌀국수","삼겹살","갈비","곱창","막창","족발","보쌈","롯데리아","kfc","파스타","스테이크","돈까스","돈가스","라멘","우동","설렁탕","순대국","순댓국","찌개","냉면","칼국수","짜장","짬뽕","탕수육","마라탕","떡볶이","샐러드","샌드위치","서브웨이","도시락","브런치","뷔페","호프","야식","고깃집","마라샹궈","포케","분짜","오마카세","찜닭","감자탕","해장국","곰탕"], exact: ["순대","타코"], except: ["기술","예술","마술","무술","학술","술래","밥솥","호프만","라멘트"], tail: ["훠궈","샤브샤브"] },
   { name: "육아/자녀", type: "expense", weight: 76, words: ["육아","어린이집","유치원","기저귀","분유","장난감","아이","키즈","학습지","어린이","아동","유아","아기","이유식"], except: ["아이패드","아이폰","아이맥","아이템","아이디","아이돌","아이스","아이섀도","아이라이너","아이크림","아이브로우","아이코스","아이허브","아이유","아이언","아이마스크","아이라인"] },
   { name: "교육/학습", type: "expense", weight: 75, words: ["교육","학원","수업","수강","강의","교재","학교","인강","문제집","자격증","등록금","공부","과외","학비","시험","토익","응시료"], except: ["시험관"] },
   { name: "도서", type: "expense", weight: 74, words: ["책","도서","서점","교보","알라딘","예스24","서적"], except: ["책상"] },
@@ -77614,6 +77755,12 @@ const AB_TYPE_HINTS = Object.freeze({
 // Codex 처음 검토(P1): 새 낱말이 기구·옷감 낱말 속에서 맞았다(타코미터 = 외식, 와플팬·빙수 기계 = 카페/간식). 타코는 정확히 ‘타코’ 일 때만(exact — 타코야끼·
 // 타코벨도 앞 판처럼 기타지출, 고친 분류는 키워드로 기억된다 ③), 와플·빙수는 기구(팬·기계·메이커·머신·틀·그릇)와 옷감(니트·셔츠·이불·담요·수건·원단) 예외,
 // 훠궈·샤브샤브는 냄비 예외를 더했다(띄어 쓴 꼴은 한 칸 — 분류기가 띄어쓰기를 한 칸으로 줄인다). 이 주소는 아직 운영에 나간 적이 없어 그대로 둔다.
+// Codex 재검토(P1-6): 예외 낱말을 더하는 길은 끝이 없다(와플 가디건·빙수 접시·와플 제조기가 또 나왔다). 1차 고침의 기구·옷감·냄비 예외를 모두 빼고, 위험한 네
+// 낱말(빙수·와플·훠궈·샤브샤브)은 words 가 아니라 tail 에 둔다 — 메모(금액·날짜·결제수단 말을 뺀 것)가 띄어쓰기 없는 한 낱말이고 그 말로 끝날 때만 그 분류다
+// (팥빙수·망고빙수·벨기에와플·마라훠궈·샤브샤브 = 그 분류, 와플팬·빙수기·와플 제조기·빙수 접시·와플 가디건·훠궈 냄비 = 기타지출 + 분류 단추). 판정은 서버
+// 분류기(inferCategoryFromMemoV229162 — 카카오 저장·웹 분류 요청·웹 저장·가져오기·키워드 기억의 판정)만 한다. 화면의 공유 분류기(inferInputCategory — 이미
+// 운영에 나간 1년 캐시 홈 스크립트에도 들어 있다)는 바꾸지 않아 tail 을 읽지 않는다: 그 화면의 임시 분류가 잠깐 기타지출이고, 빠른 입력은 서버 분류 요청 답으로,
+// 다른 화면은 저장 때 서버 분류로 바뀐다. 타코는 그대로 exact(정확히 ‘타코’ 일 때만). 이 주소는 아직 운영에 나간 적이 없어 그대로 둔다(바이트만 바뀐다).
 // 이미 있는 낱말이 받는 말(초밥=밥·닭갈비=갈비·부대찌개=찌개·붕어빵=빵)은 더하지 않았다. 한 글자 말은 넣지 않는다.
 const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v229162.js";
 const AB_CATEGORY_RULES_SCRIPT_TAG = `<script src="${AB_CATEGORY_RULES_ASSET_PATH}"></script>`;
@@ -77633,6 +77780,23 @@ function normalizeCategoryName(value, type) {
 // 영문 키워드(cu·gs25·ktx·srt·ev·kt·skt)는 사람이 대문자로도 쓰므로 들어온 글도 소문자로 낮춰 비교한다 — 한글은 영향이 없다.
 function inferCategory(text, type) {
   return inferInputCategory(normalizeText(text).toLowerCase(), type, CATEGORY_RULES);
+}
+
+// V22.9.162(Codex 재검토 P1-6): 기본 규칙이 기타지출(기타수입)을 낼 때만, 메모(부르는 쪽이 금액·날짜·결제수단 말을 뺀 것 — 문자열 또는 그것을 돌려주는 함수,
+// 필요할 때만 부른다)가 띄어쓰기 없는 한 낱말이고 그 구분 규칙의 tail 낱말로 끝나면 그 규칙의 분류다. 다른 규칙이 이미 맞았으면 그대로다(‘카페 와플’ = 카페).
+// 길이 상한(CATEGORY_TAIL_SOURCE_MAX_V229162): 메모 다듬기·글 다듬기는 긴 글에서 길이의 제곱으로 느려진다(같은 글자 10만 자 = 6초 남짓). 가져오기는 메모 칸이
+// 5 MiB 까지 들어와 메모를 다듬기만 해도 몇 시간이 걸렸다(그 줄은 메모 160자 상한으로 어차피 거절된다). 한 낱말 메모는 이보다 훨씬 짧으므로, 상한을 넘는 글은
+// 다듬지 않고 기본 규칙 답 그대로다 — 함수로 메모를 넘기는 곳(가져오기·웹 분류)은 다듬기 전에 원본 길이를 같은 상한으로 본다.
+const CATEGORY_TAIL_SOURCE_MAX_V229162 = 200;
+function inferCategoryFromMemoV229162(text, type, memo = "") {
+  const found = inferCategory(text, type);
+  if (!/^기타/.test(found)) return found;
+  const value = typeof memo === "function" ? memo() : memo;
+  if (String(value || "").length > CATEGORY_TAIL_SOURCE_MAX_V229162) return found;
+  const word = normalizeText(value).toLowerCase();
+  if (!word || /\s/.test(word)) return found;
+  const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => word.endsWith(tail)));
+  return rule ? rule.name : found;
 }
 
 // V22.9.79: 메모 다듬기의 본문은 화면 빠른 입력과 함께 쓰는 공유 함수(client/shared-input-nlu.js cleanInputMemo)로 옮겼다(V77 N-11·N-13).
@@ -78114,8 +78278,13 @@ async function bulkTransactionsAtomic(env, ids = [], householdId = "", patch = {
 // 저장하면 그 이름이 그대로 DB 에 들어가서, 화면은 "식비"라고 제안하는데 저장은 "외식"이
 // 되는 일이 벌어졌다. 사용자가 30개(잘게) 쪽을 정본으로 정했으므로 CATEGORY_RULES 를
 // 그 체계로 다시 쓰고, 이 함수는 정본에 위임만 한다 — 표가 하나가 되었다.
-function recommendCategory(text = "", type = "expense") {
-  return inferCategory(text, type === "income" ? "income" : "expense");
+// V22.9.162(Codex 재검토 P1-6): memo = 저장할 메모 — 위험한 음식 낱말은 그 메모(금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만 그 분류다.
+// 부르는 곳(저장 정리)은 웹 분류 요청(resolveManualInputClassification)과 같은 글을 넘긴다: 직접 적은 메모가 있으면 그 메모, 메모가 비었거나 빠른 입력이 문장에서
+// 저절로 채운 메모면 원문(raw_text).
+function recommendCategory(text = "", type = "expense", memo = "") {
+  const cleanType = type === "income" ? "income" : "expense";
+  const source = normalizeText(memo);
+  return inferCategoryFromMemoV229162(text, cleanType, () => (source ? cleanMemo(source, extractAmount(source)?.raw || "", cleanType, detectPaymentMethod(source), "") : ""));
 }
 
 // V22.9.34 감사 SIM-10: 분류·결제수단 이름은 집계 맵의 키가 된다. "__proto__" 같은 이름은 받지 않는다.
@@ -78146,7 +78315,7 @@ function sanitizeTransactionBody(body, partial = false, options = {}) {
   // V22.9.80 T-18: 비었거나 ‘기타’인 분류를 다시 정할 때 결제수단 칸은 넣지 않는다(고른 결제수단 ‘농협’이 장보기를 정했다 — 카카오는 문장만
   // 본다). 빠른 입력이 문장에서 저절로 채운 메모(options.autoMemo)도 넣지 않는다 — ‘모임 9000 농협체크’의 메모 ‘모임 농협’에 남은 ‘농협’이
   // 막아 둔 낱말을 되살렸다(웹 빠른 입력 A-10 고침과 같은 기준). 직접 적은 메모와 원문은 예전처럼 본다.
-  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type);
+  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type, options.autoMemo === true || !out.memo ? String(own("raw_text") || "") : out.memo);
   if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = out.type === "income" ? "기타수입" : "기타지출";
   if (!partial || own("payment_method") !== undefined) out.payment_method = String(own("payment_method") || "").slice(0, 40);
   if (!partial || own("transaction_date") !== undefined) {

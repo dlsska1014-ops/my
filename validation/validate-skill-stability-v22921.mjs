@@ -195,7 +195,10 @@ for (const failedState of ["flow", "selected"]) {
       }
       return baseFetch(input, init);
     };
-    const reply = await say(fixture, "2");
+    // V22.9.162(Codex 재검토 N3): 목록은 이름 순(1 = 7월 제주여행, 2 = 우리집 생활비)이라 예전의 "2" 는 이미 고른 가계부를 다시 고르는 말이었다. 이제 선택 쓰기가
+    // 오류로 끝나면 선택 줄을 다시 읽어 이미 그 가계부면 고른 것으로 본다(상태가 사람이 고른 그대로 — validate-v229162-kakao.mjs ‘N3 다시 읽어 맞춤’). 이 장면의 뜻(다른
+    // 가계부로 바꾸는 쓰기가 실패하면 고른 것으로 알리지 않는다)대로 다른 가계부("1")를 고른다.
+    const reply = await say(fixture, "1");
     eq(failures, 1, "selected-household write failure is exercised");
     ok(!reply.includes("선택했어요"), "failed selection is never acknowledged as successful");
     eq(fixture.db.accountbook_settings.find((row) => row.key === selectedKey).value, "house-home", "previous selection survives failed write");

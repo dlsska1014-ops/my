@@ -13,9 +13,9 @@ import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
-import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
+import { extractAmount, normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import { currentMonthKst, detectPaymentMethod, validMonth } from "../nlu/date-payment.js";
-import { inferCategory } from "../nlu/category-rules.js";
+import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
 import { parseStrictAmount } from "../domain/strict-input.js";
 // @build:imports-end
 
@@ -431,6 +431,8 @@ function inferPaymentAssetFromText(text = "", assets = []) {
 // 1단계는 그 가장 긴 말이 낱말로 있을 때만 이긴다(customCategoryWholeWordV229162 — 앞뒤가 처음·끝·띄어쓰기·숫자·문장 부호, 두 글자 이상 말은 뒤에 조사가 붙어도).
 // 더 긴 낱말 속에만 있는 말(‘예약’ 속 ‘약’, ‘커피머신’ 속 ‘커피’)은 1단계로 이기지 않고 2단계(앞 판 규칙)로 간다 — 바탕과 견준 표에서 그런 부분 일치가 기본 분류
 // 이름의 더 긴 일치에 가려지지 않게 되어 ‘숙소 예약’ 이 의료/병원이 되던 것을 막는다(작업 증거 work/classifier-diff).
+// Codex 재검토(N5 P1): 낱말 조건은 후보마다 먼저 보고, 지난 후보 가운데 가장 긴 것을 고른다. 예전에는 모든 부분 일치 가운데 가장 긴 하나를 먼저 뽑고 그 하나만
+// 낱말인지 보아, 외식[점심]·생활[모모상] 에서 ‘모모상점 점심 5000원’ 이 ‘모모상’(낱말 속)에 막혀 온전한 ‘점심’ 을 놓치고 2단계(카페/간식)로 갔다.
 const CUSTOM_CATEGORY_WORD_EDGE_V229162 = /[\s\d/,.!?~()[\]{}"'“”‘’:;·]/;
 const CUSTOM_CATEGORY_WORD_TAILS_V229162 = ["에서", "하고", "이랑", "으로", "을", "를", "은", "는", "랑", "로", "에", "도", "이", "가", "과", "와", "의", "만"];
 function customCategoryWholeWordV229162(raw = "", key = "") {
@@ -452,11 +454,12 @@ function inferCustomCategoryLongestV229162(text = "", type = "expense", categori
     if (!c?.name || (c.type || "expense") !== type) continue;
     for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
       const key = normalizeText(term).toLowerCase();
-      if (key && raw.includes(key) && (!best || key.length > best.key.length)) best = { name: c.name, key };
+      if (!key || !raw.includes(key) || (best && key.length <= best.key.length)) continue;
+      if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
+      best = { name: c.name, key };
     }
   }
-  if (!best || (wholeWord && !customCategoryWholeWordV229162(raw, best.key))) return "";
-  return best.name;
+  return best ? best.name : "";
 }
 function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null } = {}) {
   if (ownText !== null) {
@@ -492,7 +495,11 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   const explicitPayment = String(fields.payment_method || "").trim();
   const clearedCategory = fields.manual_category === true && !explicitCategory;
   const clearedPayment = fields.manual_payment === true && !explicitPayment;
-  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategory(rawText, cleanType) || "";
+  // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
+  // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
+  const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
+  const tailMemo = () => cleanMemo(tailSource, extractAmount(normalizeText(tailSource))?.raw || "", cleanType, detectPaymentMethod(normalizeText(tailSource)), "");
+  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
   const basePayment = clearedPayment ? "" : explicitPayment || detectPaymentMethod(rawText) || "";
   try {
     const [customCategoryRows, paymentAssetRows] = await Promise.all([

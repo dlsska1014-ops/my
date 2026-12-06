@@ -1655,7 +1655,13 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       // 가리키던 기록이 아닐 때의 두 답(낱말이 다름 = ‘번호가 바뀌었어요 …’ · 낱말은 같지만 이미 다른 분류 = ‘지금 ‘…’ 분류라 바꾸지 않았어요 …’)은 다시 확인해 달라는
       // 되묻기(edit_target_changed = clarify) — 글 판정은 처리함(아래 TEXT_BEFORE)이라 표시가 결과를 바로잡는다.
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:handled:-", 11], // 오늘기록·복구(같은 기록·성공)·삭제(고르기·성공)·수정(고르기·그대로·다른 기록)·지출자(고르기)·분류 단추(고르기·이미 그 분류)
-      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 2], // 분류 단추 — 번호가 바뀜·이미 다른 분류
+      // Codex 재검토(N8 P2): 단추의 분류가 지금 가계부 분류 목록에 없으면(지운 사용자 분류) 되묻기 하나가, 목록을 읽지 못하면 오류(read_failed — 바꾸지 않음) 하나가
+      // 더해졌다. (N4 P1): 잠금 안의 조건부 분류 쓰기가 0행이면 다시 읽은 기록으로 알리는 결과 객체(kakaoGuardedCategoryChangedResultV229162 — 이미 그 분류 = 처리함,
+      // 지금 다른 분류·그사이 다른 칸이 바뀜 = 되묻기)를 돌려준다.
+      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 3], // 분류 단추 — 번호가 바뀜·이미 다른 분류·지운 분류(N8)
+      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:read_failed:-", 1], // 분류 단추 — 분류 목록을 읽지 못함(N8)
+      ["kakao/edit-flow-v4.js:kakaoGuardedCategoryChangedResultV229162:result:handled:-", 1], // 분류 단추 조건부 쓰기 0행 — 이미 그 분류(N4)
+      ["kakao/edit-flow-v4.js:kakaoGuardedCategoryChangedResultV229162:result:edit_target_changed:-", 2], // 분류 단추 조건부 쓰기 0행 — 지금 다른 분류·그사이 바뀜(N4)
       // 복구하지 못한 답(V148:C-77 — 결과를 돌려주는 함수 kakaoRestoreFailedNluV229148 의 두 갈래: 저장소 거절·잠금 겹침 = 저장 실패, 넣었는지 모름 = 결과 모름).
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:restore_failed|restore_uncertain:-", 1],
       // 지우지 못한 답(V148:C-73 — 수정 창·삭제 명령 두 곳이 받아 nlu 를 그대로 넘긴다): 다른 사람이 먼저 바꿈 = 처리함, 결과 모름, 저장소 거절(되돌릴 준비 실패는 기록 줄 없음).
@@ -2194,7 +2200,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
     // 표시로 결과를 바로잡은 갈래(V148:C-77 — 복구하지 못한 답): 표시 없이 글로 읽으면 앞 판들처럼 ok 다(답 글에 판정 낱말이 없다 — 글은 그대로 둔다). 중립 기록
     // 답의 글 판정은 그 앞 판의 결과(ok)인지, 표시를 적은 답은 표의 결과(오류)인지 본다. 갈래가 둘인 결과(‘a|b’)는 갈래마다 본다.
     // V22.9.162(Codex 처음 검토 P2): 분류 단추의 ‘번호가 바뀌었어요’·‘지금 ‘…’ 분류라 바꾸지 않았어요’ 도 답 글에 되묻기 낱말·바로답이 없어 글로 읽으면 처리함이다.
-    const TEXT_BEFORE = new Map([["restore_failed", "ok/handled"], ["restore_uncertain", "ok/handled"], ["edit_target_changed", "ok/handled"]]);
+    // Codex 재검토(N8): 분류 단추의 ‘가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요 …’ 도 답 글에 판정 낱말이 없어 글로 읽으면 처리함 — 표시(read_failed = 오류)가 결과를 바로잡는다.
+    const TEXT_BEFORE = new Map([["restore_failed", "ok/handled"], ["restore_uncertain", "ok/handled"], ["edit_target_changed", "ok/handled"], ["read_failed", "ok/handled"]]);
     const wrong = [], perSink = [], unknownFilters = [], uncovered = [];
     // 견줄 답 글 고르기(V148:C-93 — Codex 8차 검토): 기록 줄 표시마다 그 표시가 든 첫 변형을 먼저 넣고 나머지를 차례로 채운다. 7차 대조는 앞 24개만 보아 번호를 모르는 한 건
     // 저장 줄(kakaoSavedRowLineV229148)이 든 변형을 한 번도 견주지 않았다(그 줄의 꼴이 바뀌어도 지났다).

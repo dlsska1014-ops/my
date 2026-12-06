@@ -79,6 +79,9 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
 // 단추 글에는 그 기록을 가릴 메모 낱말과(kakaoCategoryButtonTextV229162) 1:1 이면 기록의 날짜가 든다 — 받는 쪽은 그 날짜·번호 기록이 같은 낱말을 내고 아직
 // 기타지출일 때만 고친다(Codex 처음 검토 P1). 단톡방 단추는 보이는 글을 보내므로 14자 안의 오늘 기록 단추만 낸다. 붙이지 않는 때: 첫 기록 답(onSaved)·고칠 수 없는
 // ‘기록만’ 구성원·번호를 모르는 답·100번 이상·수입·기타지출이 아닌 분류·기록을 가릴 낱말이 메모에 없음(‘13000원’ 처럼 메모가 비어 기타지출이 된 기록).
+// Codex 재검토(N8): 받는 쪽은 단추의 분류가 지금 고를 수 있는 분류(기본 분류 + 사용자 분류 — 키워드만 단 카드 줄은 뺌, edit-flow-v4.js
+// kakaoGuardedCategorySelectableV229162)일 때만 고친다. 그래서 단추도 같은 목록에 있는 분류로만 낸다 — 예전에는 이번 달 많이 쓴 분류(자료)는 목록을 보지 않아,
+// 지운 분류나 키워드 카드 이름(통신 등)의 단추가 나가고 받는 쪽이 그 단추를 거절했을 것이다.
 const KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162 = Object.freeze(["외식", "카페/간식", "장보기"]);
 function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, recordOnlyMember = false, onSaved = false, top = [], customCategoryRows = [], paymentAssetRows = [] } = {}) {
   if (onSaved || recordOnlyMember || saved?.type === "income" || String(saved?.category || "") !== "기타지출" || !(Number(seq) >= 1)) return [];
@@ -87,15 +90,16 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
   const methods = kakaoKeywordMethodNamesV229162(paymentAssetRows);
   const word = kakaoCategoryGuardWordV229162(saved.memo || "", { methods });
   if (!word) return [];
-  const expenseRows = safeArray(customCategoryRows).filter((row) => row?.type !== "income");
+  const pickerRows = safeArray(customCategoryRows).filter((row) => row?.storage !== "keyword_card" && !String(row?.id || "").startsWith("keyword_card_"));
+  const expenseRows = pickerRows.filter((row) => row?.type !== "income");
   const listed = new Set(mergedOptions(DEFAULT_CATEGORIES, expenseRows.map((row) => String(row?.name || "").trim()).filter(Boolean)));
-  const customCategoryTypes = { expense: expenseRows.map((row) => String(row?.name || "").trim()), income: safeArray(customCategoryRows).filter((row) => row?.type === "income").map((row) => String(row?.name || "").trim()) };
+  const customCategoryTypes = { expense: expenseRows.map((row) => String(row?.name || "").trim()), income: pickerRows.filter((row) => row?.type === "income").map((row) => String(row?.name || "").trim()) };
   const replies = [];
   const seen = new Set();
-  for (const [name, fromData] of [...safeArray(top).map((name) => [name, true]), ...KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162.map((name) => [name, false])]) {
+  for (const name of [...safeArray(top), ...KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162]) {
     if (replies.length >= 3) break;
     const category = String(name || "").trim();
-    if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || (!fromData && !listed.has(category))) continue;
+    if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || !listed.has(category)) continue;
     if (kakaoEditCategoryConflictV4(category, "expense", { customCategoryTypes })) continue;
     const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom });
     if (!text) continue;

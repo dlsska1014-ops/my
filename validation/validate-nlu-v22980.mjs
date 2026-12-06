@@ -19,7 +19,8 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { app, BASE, ctx, counter, fixture, page, post, putSetting, withClock } from "./lib-audit-v22934.mjs";
 import { parseMultipleTransactions, parseTransaction } from "../src/index.js";
-import { inferCategory } from "../src/modules/nlu/category-rules.js";
+// V22.9.162(Codex 재검토 P1-6): 모듈 밖에서 inferCategory 를 직접 부르는 곳이 없어져(저장·분류 길은 모두 inferCategoryFromMemoV229162) 내보내기 블록(tools/annotate-modules.mjs — 다른 모듈이 부르는 이름만)에서 빠졌다. 메모 없이 부른 inferCategoryFromMemoV229162 는 inferCategory 를 그대로 돌려준다.
+import { inferCategoryFromMemoV229162 as inferCategory } from "../src/modules/nlu/category-rules.js";
 import { currentMonthKst, nowKstDate, withKstNowScope } from "../src/modules/nlu/date-payment.js";
 import { applyUserSettingsToParsedTransactions, resolveManualInputClassification } from "../src/modules/settings/payment-assets.js";
 import { attachUiUxRuntime } from "../src/modules/web/html-postprocess.js";
