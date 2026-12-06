@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_160.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_161.sha256",
 );
 const validationScripts = [
   ["V22.9.161 금액 낱말 제목의 홈 줄 표시 고침(두 벌 제목 = bdi·제목 가리기 style 의 안전장치 .abTitleSafe[hidden]{display:none!important}·화면이 부르는 스타일 전부에 두 벌 제목을 고르는 다른 규칙 없음(대조군 span = 잡힘)·부르는 스크립트에 bdi 없음)", "validation/validate-v229161-title-fix.mjs"],
