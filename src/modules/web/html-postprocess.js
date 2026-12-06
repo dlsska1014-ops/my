@@ -566,8 +566,10 @@ function renameLegacyDocumentTitleV22983(source = "") {
   return source;
 }
 
+// V22.9.161: 맨 앞 규칙은 가리기를 끈 상태의 안전장치다 — 어떤 자산 규칙이 두 벌 제목에 display 를 주더라도 가렸을 때의 제목(hidden)은 숨는다.
+// 가리기를 켠 규칙(html[data-ab-hide-amounts] .abTitleSafe[hidden], 특이도 0,3,1)이 이 규칙(0,2,0)보다 높아 그대로 이긴다.
+const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">.abTitleSafe[hidden]{display:none!important}html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 // V22.9.118 U-6: 버튼 꼴(button·submit·reset·image)·체크박스·라디오·파일·range·색은 크기를 바꾸지 않는다. 데스크톱 폭은 그대로.
-const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 const AB_INPUT_ZOOM_STYLE_V229118 = '<style id="abInputZoomStyle">@media (max-width:700px){input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=color]),select,textarea{font-size:16px!important}}</style>';
 // V22.9.95 공지 띠: 운영 변수 NOTICE_TEXT 가 있으면 /my·/app 셸과 공개 문서 화면(pubHeader) 맨 위(본문 바로가기 다음)에 한 줄 띠를 붙인다.
 // 변수가 없으면 아무것도 붙이지 않는다(빈 요소도 없다). role="status"를 유지하고 V22.9.99부터 POST 폼으로 하루 동안 숨길 수 있다.

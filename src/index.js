@@ -4080,7 +4080,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.160-WEB-FIXES";
+const APP_VERSION = "V22.9.161-TITLE-FIX";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5738,6 +5738,10 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-06", versions: ["V22.9.161"], title: "웹 가계부 최근 내역 제목 표시 고침", items: [
+    "홈의 최근 내역과 거래내역에서 ‘후식 오천원’처럼 금액 낱말이 든 제목 밑에 분류 이름이 한 줄 더 보이고 글자가 작아지던 것을 고쳤습니다.",
+    "금액 가리기를 켰을 때 제목 대신 보이는 분류 이름도 다른 제목과 같은 글자 크기로 보이도록 했습니다.",
+  ] },
   { date: "2026-12-05", versions: ["V22.9.160"], title: "즐겨찾기·빠른 입력·금액 가리기와 구독 계산표 고침", items: [
     "같은 날·같은 금액·같은 메모의 기록이 둘이어도 별을 누른 기록만 즐겨찾기에 들고, 즐겨찾기를 불러오거나 저장하지 못하면 알리도록 했습니다.",
     "검색이나 즐겨찾기에서 지운 기록을 열면 비슷한 다른 기록을 가리키지 않고 지워졌거나 볼 수 없는 기록이라고 알리도록 했습니다.",
@@ -15668,8 +15672,10 @@ function renameLegacyDocumentTitleV22983(source = "") {
   return source;
 }
 
+// V22.9.161: 맨 앞 규칙은 가리기를 끈 상태의 안전장치다 — 어떤 자산 규칙이 두 벌 제목에 display 를 주더라도 가렸을 때의 제목(hidden)은 숨는다.
+// 가리기를 켠 규칙(html[data-ab-hide-amounts] .abTitleSafe[hidden], 특이도 0,3,1)이 이 규칙(0,2,0)보다 높아 그대로 이긴다.
+const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">.abTitleSafe[hidden]{display:none!important}html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 // V22.9.118 U-6: 버튼 꼴(button·submit·reset·image)·체크박스·라디오·파일·range·색은 크기를 바꾸지 않는다. 데스크톱 폭은 그대로.
-const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 const AB_INPUT_ZOOM_STYLE_V229118 = '<style id="abInputZoomStyle">@media (max-width:700px){input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=color]),select,textarea{font-size:16px!important}}</style>';
 // V22.9.95 공지 띠: 운영 변수 NOTICE_TEXT 가 있으면 /my·/app 셸과 공개 문서 화면(pubHeader) 맨 위(본문 바로가기 다음)에 한 줄 띠를 붙인다.
 // 변수가 없으면 아무것도 붙이지 않는다(빈 요소도 없다). role="status"를 유지하고 V22.9.99부터 POST 폼으로 하루 동안 숨길 수 있다.
@@ -46725,11 +46731,14 @@ function transactionTitlePrivacyV229160(title = "", row = {}) {
   return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
 }
 
-// 제목 HTML: 금액 낱말이 든 제목은 원래 제목과 가렸을 때의 제목을 함께 그린다. 가렸을 때의 제목은 hidden 이라 규칙이 없는 화면에서도 원래 제목만 보이고,
+// 제목 HTML: 금액 낱말이 든 제목은 원래 제목과 가렸을 때의 제목을 함께 그린다. 가렸을 때의 제목은 hidden 이라 원래 제목만 보이고,
 // 금액 가리기를 켠 화면(html[data-ab-hide-amounts])에서는 web/html-postprocess.js 가 붙이는 인라인 규칙이 둘을 맞바꾼다(테마 스크립트가 head 에서 표식을 달아 첫 그림부터).
+// V22.9.161: 두 벌 제목은 span 이 아니라 bdi 다. 1년 캐시 스타일(mobile-home-v229138.css)의 `.v8-tx-main span{display:block;font-size:12px}` 가
+// span 이던 두 제목에 걸려 hidden 을 이기고(가렸을 때의 분류명이 둘째 줄로 보임) 제목을 12px 로 줄였다(12-06 운영 확인). bdi 는 어느 자산의 규칙도
+// 고르지 않는 꾸밈 없는 글 요소이고, 사용자가 쓴 글을 감싸는 요소라 뜻도 맞다. 화면 스크립트는 요소 이름이 아니라 class 로 두 제목을 찾는다.
 function transactionTitleHtmlV229160(title = "", row = {}) {
   const privacy = transactionTitlePrivacyV229160(title, row);
-  return privacy ? `<span class="abTitleFull">${escapeHtml(title)}</span><span class="abTitleSafe" hidden>${escapeHtml(privacy)}</span>` : escapeHtml(title);
+  return privacy ? `<bdi class="abTitleFull">${escapeHtml(title)}</bdi><bdi class="abTitleSafe" hidden>${escapeHtml(privacy)}</bdi>` : escapeHtml(title);
 }
 
 // 행 끝에 붙는 출처 표: 정기 규칙이 적은 기록만 ‘자동’(손으로 적지 않은 줄이 왜 있는지). 카톡 기록은 거의 모든 줄이라 표를 달지 않는다 —
