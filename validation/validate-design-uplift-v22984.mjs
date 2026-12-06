@@ -51,8 +51,11 @@ const homeHtml = async (fx) => (await app.fetch(new Request(`${BASE}${HOME}`, { 
 // V22.9.160(W6 금액 가리기의 제목): 금액 낱말(앱의 금액 읽기 moneyTokenSpans 가 금액으로 읽는 말)이 든 제목은 두 벌(원래 제목·가렸을 때의 분류명)로 그리고
 // 제목 가리기 style(174 B)을 더한다. 기준 픽스처는 그런 제목이 없어 그대로다. 200행 픽스처는 메모 ‘실사용 기록 N 항목’ 의 N 을 금액 낱말로 읽어 보이는 열 줄이
 // 모두 두 벌이 되어 37,748 → 38,747 B(+999 B, 바탕 88157236 실측)가 됐다. 200행 상한을 새 실측으로 옮긴다.
+// V22.9.161(금액 낱말 제목의 홈 줄 표시 고침): 두 벌 제목을 span 에서 bdi 로 바꿔(1년 캐시 스타일의 `.v8-tx-main span` 규칙이 닿지 않게) 한 줄에 −4 B,
+// 제목 가리기 style 맨 앞에 안전장치 `.abTitleSafe[hidden]{display:none!important}`(+44 B)를 더했다. 기준 픽스처는 두 벌 제목이 없어 그대로고,
+// 200행 픽스처는 두 벌 제목 열 줄(−40 B)과 style(+44 B)로 38,747 → 38,751 B(+4 B, 바탕 60be3a0a 실측)가 됐다. 200행 상한을 새 실측으로 옮긴다.
 const HOME_BASE_MAX = 33951;
-const HOME_200_MAX = 38747;
+const HOME_200_MAX = 38751;
 // V22.9.85: 2단계(T-09 카테고리 토큰·마스크 15개, T-10 화면 아이콘 마스크 3개)와 R-1·R-3·R-6·R-7·의료 제외 낱말로 셸이 239,647 B(gzip 49,917)가 됐다.
 // V22.9.86: 3단계(T-11 머리말·가계부 고르기 시트, T-13 동그라미, T-14 입력 바·시트, T-15 알림·새 행 강조, T-17 탭 바, T-18 빈 상태)가
 // design-uplift-3-css.js 로 붙고, V85 검토 후속 R-8(다크 탭 글자)·R-12(날짜 칩)·R-13(빠른 입력 초점)·R-16(챌린지 카드 초점)과 메뉴 아이콘 선(V86:V-6)·탭 아이콘 크기가 더해져
@@ -195,7 +198,7 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim().replace(/\s+/g, " ");
   const label = (inner) => {
     // V22.9.160: 제목은 가리기 전 한 벌(숨은 abTitleSafe 는 빼고), 날짜 줄은 .v8-tx-meta(없는 옛 행만 지출자가 아닌 첫 span).
-    const pick = (re, title = false) => { const m = inner.match(re); return m ? text(title ? m[1].replace(/<span class="abTitleSafe" hidden>[\s\S]*?<\/span>/g, "") : m[1]) : ""; };
+    const pick = (re, title = false) => { const m = inner.match(re); return m ? text(title ? m[1].replace(/<(span|bdi) class="abTitleSafe" hidden>[\s\S]*?<\/\1>/g, "") : m[1]) : ""; };
     const parts = [pick(/<b\b[^>]*>([\s\S]*?)<\/b>/, true), pick(/<span class="v8-tx-meta">([\s\S]*?)<\/span>/) || pick(/<span(?![^>]*class="v8-spender")[^>]*>([\s\S]*?)<\/span>/), pick(/<span class="v8-spender">([\s\S]*?)<\/span>/), pick(/<strong\b[^>]*>([\s\S]*?)<\/strong>/)].filter(Boolean);
     return { parts, label: `${parts.join(", ")}, 수정·삭제 상세 보기` };
   };

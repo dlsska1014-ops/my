@@ -15668,8 +15668,10 @@ function renameLegacyDocumentTitleV22983(source = "") {
   return source;
 }
 
+// V22.9.161: 맨 앞 규칙은 가리기를 끈 상태의 안전장치다 — 어떤 자산 규칙이 두 벌 제목에 display 를 주더라도 가렸을 때의 제목(hidden)은 숨는다.
+// 가리기를 켠 규칙(html[data-ab-hide-amounts] .abTitleSafe[hidden], 특이도 0,3,1)이 이 규칙(0,2,0)보다 높아 그대로 이긴다.
+const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">.abTitleSafe[hidden]{display:none!important}html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 // V22.9.118 U-6: 버튼 꼴(button·submit·reset·image)·체크박스·라디오·파일·range·색은 크기를 바꾸지 않는다. 데스크톱 폭은 그대로.
-const AB_TITLE_PRIVACY_STYLE_V229160 = '<style id="abTitlePrivacyStyle">html[data-ab-hide-amounts] .abTitleFull{display:none!important}html[data-ab-hide-amounts] .abTitleSafe[hidden]{display:inline!important}</style>';
 const AB_INPUT_ZOOM_STYLE_V229118 = '<style id="abInputZoomStyle">@media (max-width:700px){input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=color]),select,textarea{font-size:16px!important}}</style>';
 // V22.9.95 공지 띠: 운영 변수 NOTICE_TEXT 가 있으면 /my·/app 셸과 공개 문서 화면(pubHeader) 맨 위(본문 바로가기 다음)에 한 줄 띠를 붙인다.
 // 변수가 없으면 아무것도 붙이지 않는다(빈 요소도 없다). role="status"를 유지하고 V22.9.99부터 POST 폼으로 하루 동안 숨길 수 있다.
@@ -46725,11 +46727,14 @@ function transactionTitlePrivacyV229160(title = "", row = {}) {
   return String(row?.category || "").trim() || (row?.type === "income" ? "수입" : "지출");
 }
 
-// 제목 HTML: 금액 낱말이 든 제목은 원래 제목과 가렸을 때의 제목을 함께 그린다. 가렸을 때의 제목은 hidden 이라 규칙이 없는 화면에서도 원래 제목만 보이고,
+// 제목 HTML: 금액 낱말이 든 제목은 원래 제목과 가렸을 때의 제목을 함께 그린다. 가렸을 때의 제목은 hidden 이라 원래 제목만 보이고,
 // 금액 가리기를 켠 화면(html[data-ab-hide-amounts])에서는 web/html-postprocess.js 가 붙이는 인라인 규칙이 둘을 맞바꾼다(테마 스크립트가 head 에서 표식을 달아 첫 그림부터).
+// V22.9.161: 두 벌 제목은 span 이 아니라 bdi 다. 1년 캐시 스타일(mobile-home-v229138.css)의 `.v8-tx-main span{display:block;font-size:12px}` 가
+// span 이던 두 제목에 걸려 hidden 을 이기고(가렸을 때의 분류명이 둘째 줄로 보임) 제목을 12px 로 줄였다(12-06 운영 확인). bdi 는 어느 자산의 규칙도
+// 고르지 않는 꾸밈 없는 글 요소이고, 사용자가 쓴 글을 감싸는 요소라 뜻도 맞다. 화면 스크립트는 요소 이름이 아니라 class 로 두 제목을 찾는다.
 function transactionTitleHtmlV229160(title = "", row = {}) {
   const privacy = transactionTitlePrivacyV229160(title, row);
-  return privacy ? `<span class="abTitleFull">${escapeHtml(title)}</span><span class="abTitleSafe" hidden>${escapeHtml(privacy)}</span>` : escapeHtml(title);
+  return privacy ? `<bdi class="abTitleFull">${escapeHtml(title)}</bdi><bdi class="abTitleSafe" hidden>${escapeHtml(privacy)}</bdi>` : escapeHtml(title);
 }
 
 // 행 끝에 붙는 출처 표: 정기 규칙이 적은 기록만 ‘자동’(손으로 적지 않은 줄이 왜 있는지). 카톡 기록은 거의 모든 줄이라 표를 달지 않는다 —

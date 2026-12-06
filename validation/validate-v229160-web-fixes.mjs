@@ -867,7 +867,8 @@ await scene(async (fx) => {
       // 홈 행의 제목은 원문에서 금액을 뺀 글이다(home-v2-render homeV2RowTitleV229150 — 원문만 있는 카카오 기록 ‘커피 4500’ → ‘커피’). 거래내역은 원문 그대로.
       if (label === "홈" && !full.memo) { eq(cell, "커피", `W6 ${label}: 원문만 있는 기록은 금액을 뺀 제목(‘커피’) 그대로`); continue; }
       const title = full.memo || full.raw_text || full.category;
-      if (safe) eq(cell, `<span class="abTitleFull">${title}</span><span class="abTitleSafe" hidden>${safe}</span>`, `W6 ${label}: ‘${title}’ = 두 벌 제목(가리면 ‘${safe}’)`);
+      // V22.9.161: 두 벌 제목은 bdi(1년 캐시 스타일의 `.v8-tx-main span` 규칙이 닿지 않게 — validate-v229161-title-fix).
+      if (safe) eq(cell, `<bdi class="abTitleFull">${title}</bdi><bdi class="abTitleSafe" hidden>${safe}</bdi>`, `W6 ${label}: ‘${title}’ = 두 벌 제목(가리면 ‘${safe}’)`);
       else eq(cell, title, `W6 ${label}: ‘${title}’ 은 금액 낱말이 아니라 그대로`);
     }
     eq((shown.html.match(/<style id="abTitlePrivacyStyle">/g) || []).length, 1, `W6 ${label}: 제목 가리기 규칙 한 번(head)`);
@@ -908,7 +909,7 @@ await scene(async (fx) => {
   for (const [title, amount, expected] of cases) eq(transactionTitlePrivacyV229160(title, { amount, category: expected || "교통" }) ? (expected || "교통") : "", expected, `W6 판정: ‘${title}’(금액 ${amount})`);
   eq(transactionTitlePrivacyV229160("택시 9000", { amount: 9000, category: "", type: "income" }), "수입", "W6 판정: 분류가 없으면 ‘수입’·‘지출’");
   const msg = renderHomeV2MsgV229150({ kind: "kakao", count: 1, at: "2026-07-16T02:00:00Z", row: { transaction_date: "2026-07-16", type: "expense", amount: 7300, memo: "버스 7300", category: "교통" } }, { todayStr: "2026-07-16" });
-  ok(msg.includes('<span class="abTitleFull">버스 7300</span><span class="abTitleSafe" hidden>교통</span>'), "W6 홈 ‘카톡에서 받아 적었어요’ 줄의 제목도 두 벌");
+  ok(msg.includes('<bdi class="abTitleFull">버스 7300</bdi><bdi class="abTitleSafe" hidden>교통</bdi>'), "W6 홈 ‘카톡에서 받아 적었어요’ 줄의 제목도 두 벌");
 }
 // Codex 1차 T4: 원문만 있는 카카오 기록(메모 없음·원문 ‘커피 4500’)을 따로 — 홈 행이 꼭 있고 제목은 금액을 뺀 ‘커피’, 거래내역은 원문의 두 벌 제목.
 await scene(async (fx) => {
@@ -916,7 +917,7 @@ await scene(async (fx) => {
   const home = await page(fx, `${HOME}&feed=all`);
   eq(titleCell(home.html, "p-raw-only"), "커피", "T4 홈: 원문만 있는 기록 행이 있고 제목은 금액을 뺀 ‘커피’");
   const list = await page(fx, `${HOME}&tab=transactions`);
-  eq(titleCell(list.html, "p-raw-only"), '<span class="abTitleFull">커피 4500</span><span class="abTitleSafe" hidden>카페/간식</span>', "T4 거래내역: 원문 그대로의 두 벌 제목");
+  eq(titleCell(list.html, "p-raw-only"), '<bdi class="abTitleFull">커피 4500</bdi><bdi class="abTitleSafe" hidden>카페/간식</bdi>', "T4 거래내역: 원문 그대로의 두 벌 제목");
 });
 // Codex 1차 C14: 홈 행의 읽기 이름 = 지금 보이는 제목 한 번·날짜 줄(.v8-tx-meta)·금액 — 두 벌 제목의 첫 span 을 날짜 줄로 읽지 않고, 가리기를 바꾸면 다시 단다.
 // 분류 동그라미도 날짜 줄의 분류로 키를 얻는다. C15: 열린 거래 상세 시트의 제목도 가리기를 따라 바뀐다.
