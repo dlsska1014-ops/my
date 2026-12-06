@@ -103,7 +103,7 @@ function mobileHomePerformanceAssetResponse(request, url) {
     "x-content-type-options": "nosniff",
     "cross-origin-resource-policy": "same-origin",
     etag: path === REPORT_CSS_ASSET_PATH
-      ? '"report-v229151-css"'
+      ? '"report-v229160-css"'
       : path === LEDGER_KIT_CSS_ASSET_PATH
       ? '"ledger-v229151-css"'
       : path === HOME_V2_CSS_ASSET_PATH
@@ -131,20 +131,20 @@ function mobileHomePerformanceAssetResponse(request, url) {
         : path === ACCOUNTBOOK_THEME_JS_ASSET_PATH
           ? '"accountbook-theme-v22946-js"'
         : path === MOBILE_HOME_SHELL_JS_ASSET_PATH
-          ? '"mobile-home-shell-v229138-js"'
+          ? '"mobile-home-shell-v229160-js"'
         : path === ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH
           ? '"accountbook-nav-v22987-js"'
         : path === ACCOUNTBOOK_SEARCH_JS_ASSET_PATH
-          ? '"accountbook-search-v22979-js"'
+          ? '"accountbook-search-v229160-js"'
         : path === ACCOUNTBOOK_NOTIF_JS_ASSET_PATH
-          ? '"accountbook-notif-v229138-js"'
+          ? '"accountbook-notif-v229160-js"'
         : path === ACCOUNTBOOK_GOALS_JS_ASSET_PATH
           ? '"accountbook-goals-v22993-js"'
         : path === ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH
-          ? '"accountbook-favrows-v22937-js"'
+          ? '"accountbook-favrows-v229160-js"'
         : path === ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH
-          ? '"accountbook-v5-v229138-js"'
-          : '"mobile-home-v229138-js"',
+          ? '"accountbook-v5-v229160-js"'
+          : '"mobile-home-v229160-js"',
   };
   return new Response(request.method === "HEAD" ? null : content, { status: 200, headers });
 }

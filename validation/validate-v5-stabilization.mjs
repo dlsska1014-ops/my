@@ -15,7 +15,8 @@ ok(source.includes("favIds[fk] = !on"), "favorite optimistic rollback restores t
 ok(source.includes('window.addEventListener("pagehide"'), "goal undo persistence uses pagehide");
 ok(source.includes("keepalive: !!(options && options.keepalive)"), "goal pagehide request enables keepalive");
 ok(source.includes("if (returnFocus && returnFocus.focus) returnFocus.focus()") && source.includes('closest("[data-abv5-search-open]")') && source.includes('closest("[data-abv5-notif-open]")') && source.includes('querySelector(\'[data-ab-global-open="actions"]\')') && source.includes("if (!overlay || !listBox) return;"), "V5 overlays restore focus and initialize dynamically-created search and notification triggers");
-ok(source.includes('k === "Tab" && isOpen() && panel'), "V5 overlays trap keyboard focus");
+// V22.9.160 W4: 겹친 창(빠른 입력·검색·알림)은 맨 위 창만 Tab 을 가둔다(isTop).
+ok(/k === "Tab" && isOpen\(\) && (?:isTop\(\) && )?panel/.test(source), "V5 overlays trap keyboard focus");
 
 async function request(fixture, path, { cookie = fixture.cookie, method = "GET", body } = {}) {
   const headers = { accept: "application/json" };
@@ -52,7 +53,7 @@ try {
   for (const [path, mime] of [
     ["/assets/accountbook-shell-v229136.css", "text/css"],
     ["/assets/accountbook-nav-v22987.js", "javascript"],
-    ["/assets/accountbook-v5-v229138.js", "javascript"],
+    ["/assets/accountbook-v5-v229160.js", "javascript"],
     ["/assets/accountbook-goals-v22993.js", "javascript"],
   ]) {
     const asset = await request(fixture, path);
@@ -63,7 +64,7 @@ try {
   const home = await request(fixture, "/app?month=2026-07&household_id=house-home");
   eq(home.response.status, 200, "V5 home renders");
   ok(Buffer.byteLength(home.text) < 35 * 1024, "V5 home keeps the HTML shell below 35 KiB");
-  ok(home.text.includes("accountbook-v5-v229138.js"), "V5 home loads the shared bundle");
+  ok(home.text.includes("accountbook-v5-v229160.js"), "V5 home loads the shared bundle");
   ok(home.text.includes("accountbook-nav-v22987.js"), "V5 home loads the shared navigation runtime");
 
   const annual = await request(fixture, "/annual?month=2026-07&household_id=house-home");

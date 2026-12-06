@@ -35,7 +35,7 @@ import { AB_REAL_SCREENS_IMAGES_V229146 as IMAGES_PREVIOUS } from "../src/module
 import { AB_REAL_SCREENS_IMAGES_V229150 as IMAGES_NOW } from "../src/modules/assets/real-screens-images-v229150.js";
 import * as scenario from "../src/modules/public/real-screens-scenario-v229146.js";
 import { POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146, REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
-import { PUBLIC_WORKSHEETS_V229106 } from "../src/modules/public/worksheet-pages.js";
+import { PUBLIC_WORKSHEETS_V229106, PUBLIC_WORKSHEET_ASSET_VERSION_V229107 } from "../src/modules/public/worksheet-pages.js";
 import { ASSET_VERSION as SHOT_VERSION, SHOTS, SHOT_HEIGHT, SHOT_SCALE, SHOT_WIDTH, realScreensScenarioHash, seedRealScreensScenario, webpSize } from "../tools/build-real-screens.mjs";
 
 const { app, BASE, fixture, withClock } = audit;
@@ -271,7 +271,9 @@ await fixture(async (fx) => {
   ok(loginPage.html.includes("카카오톡 대화 예시") && loginPage.html.includes("예시 예산 카드") && loginPage.html.includes('aria-label="대화 기록 예시"'), "6 로그인 화면 옆 예시 카드는 ‘예시’ 라고 밝힌다");
   const versions = new Set([...worksheetLinks].map((row) => row.split(" ")[0]));
   const slugs = [...new Set([...worksheetLinks].map((row) => row.split(" ")[1]))];
-  eq([...versions].join(","), "v229146", "6 글이 가리키는 계산표 자산은 모두 지금 판(v229146) 주소다");
+  // V22.9.160: 계산표 자산 주소가 v229160 으로 올랐다(구독 계산표 D4). 글은 지금 판 주소만 가리키고, 아래 v229146·v229140 주소는 운영 V22.9.159 의 옛 바이트를 낸다.
+  ok(Number(PUBLIC_WORKSHEET_ASSET_VERSION_V229107.slice(1)) >= 229146, `6 계산표 자산 주소 판은 v229146 또는 뒤 판(${PUBLIC_WORKSHEET_ASSET_VERSION_V229107})`);
+  eq([...versions].join(","), PUBLIC_WORKSHEET_ASSET_VERSION_V229107, `6 글이 가리키는 계산표 자산은 모두 지금 판(${PUBLIC_WORKSHEET_ASSET_VERSION_V229107}) 주소다`);
   eq(slugs.slice().sort().join(" "), Object.keys(PUBLIC_WORKSHEETS_V229106).sort().join(" "), `6 글이 가리키는 계산표 ${slugs.length}개 = 계산표 목록 전부`);
   for (const slug of slugs) {
     const now = await get(fx, `/assets/living-worksheet-v229146-${slug}.html`);

@@ -1,12 +1,13 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.159",
+  "version": "22.9.160",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229160-web-fixes": "node validation/validate-v229160-web-fixes.mjs",
     "validate:v229159-kakao-fixes": "node validation/validate-v229159-kakao-fixes.mjs",
     "validate:v229159-data-fixes": "node validation/validate-v229159-data-fixes.mjs",
     "validate:v229158-treasurer-complete": "node validation/validate-v229158-treasurer-complete.mjs",

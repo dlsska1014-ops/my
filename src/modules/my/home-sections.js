@@ -3,7 +3,9 @@ import { abEditOriginalFields } from "../admin/transactions-households.js";
 import { memberNameMap, renderSpenderOptions } from "../data/households-members-rows.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { homeUpcomingOut } from "../domain/spending-outlook.js";
-import { homeV2RowSourceV229150, homeV2RowTitleV229150 } from "./home-v2-render-v229150.js";
+import {
+  homeV2RowSourceV229150, homeV2RowTitleV229150, transactionTitleHtmlV229160,
+} from "./home-v2-render-v229150.js";
 import { memeCollectionFor } from "../features/meme-cards.js";
 import { DEFAULT_CATEGORIES, DEFAULT_PAYMENTS } from "../admin/dashboard-fragments.js";
 import { mergedOptions } from "../kakao/reply-texts.js";
@@ -355,7 +357,7 @@ function renderHomeSummaryCard(options = {}) {
 
 // V22.9.137 U-12(작업 지시서 7단계): 행 = 아이콘 | 제목 / ‘분류 · 결제수단 · 지출자’ 한 줄 | 금액. 날짜는 행 위의 날짜 머리가 말하고, 행 안에서는
 // 읽기 프로그램에만 ‘7월 9일’ 로 읽힌다(화면에 ISO 날짜를 쓰지 않는다, §5-2). 숨긴 날짜 조각을 줄 글자 맨 앞에 두는 까닭: 1년 캐시 v5 묶음
-// (accountbook-v5-v229138.js 의 accountbookCategoryCircleClientMain)이 이 줄 글자를 ‘ · ’ 로 나눈 둘째 조각을 분류로 읽어 동그라미 아이콘을 고른다 —
+// (accountbook-v5-v229160.js 의 accountbookCategoryCircleClientMain)이 이 줄 글자를 ‘ · ’ 로 나눈 둘째 조각을 분류로 읽어 동그라미 아이콘을 고른다 —
 // 날짜 조각을 빼면 결제수단을 분류로 읽는다. 같은 묶음이 행의 읽기 이름도 ‘제목, 줄 글자, 금액’ 으로 짓는다.
 // 지출자는 줄 끝 조각이다(옛 셋째 줄 .v8-spender). 구성원이 둘 이상일 때만, 또는 그 행의 지출자가 지금 구성원이 아닐 때(나간 사람) 쓴다 —
 // 부르는 쪽이 showSpender(행) 로 정한다. 넘기지 않으면 예전처럼 늘 쓴다. ‘지출자’·‘수입자’ 낱말은 읽기 프로그램에만 읽힌다.
@@ -389,7 +391,8 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
     // (정리 필터도 수입을 빼고 센다). 수입에 결제수단이 있으면 그대로 보여 준다.
     const paymentText = t.payment_method ? ` · ${escapeHtml(t.payment_method)}` : t.type === "income" ? "" : " · 미입력";
     const spenderText = typeof showSpender !== "function" || showSpender(t) ? ` · <i class="srOnly">${spenderLabel} </i>${escapeHtml(spenderName)}` : "";
-    const body = `<div><b>${escapeHtml(memo)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
+    // V22.9.160 W6: 제목에 금액 낱말이 있으면 금액 가리기를 켰을 때 분류명으로 바뀌는 둘째 제목을 함께 그린다(home-v2-render-v229150.js transactionTitleHtmlV229160).
+    const body = `<div><b>${transactionTitleHtmlV229160(memo, t)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
     const editable = !canEditRow || canEditRow(t);
     return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${Number.isFinite(savedMs) && savedMs > 0 ? ` data-c="${savedMs}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
   }).join("");

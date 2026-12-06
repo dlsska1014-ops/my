@@ -29,11 +29,11 @@ const HOME_V2_JS_ASSET_PATH = "/assets/home-v229150.js";
 // V22.9.151: 계획(예산)·리포트 개편의 화면 CSS(ledger-kit-css-v229151.js). 바이트를 바꾸면 주소를 올린다.
 const LEDGER_KIT_CSS_ASSET_PATH = "/assets/ledger-v229151.css";
 // V22.9.151: 리포트 개편(/reports·/annual)의 화면 CSS(report-css-v229151.js — 공용 조각은 위 ledger 파일 것을 함께 싣는다). 바이트를 바꾸면 주소를 올린다.
-const REPORT_CSS_ASSET_PATH = "/assets/report-v229151.css";
+const REPORT_CSS_ASSET_PATH = "/assets/report-v229160.css";
 const AB_UIUX_CSS_ASSET_PATH = "/assets/ab-uiux-v229136.css";
 // V22.9.78(V77 N-12): 홈 스크립트·홈 셸에 실리는 quickInputDate 가 주 없이 쓴 ‘지난·저번 요일’을 오늘을 뺀 앞 요일로 읽게 바뀌어
 // 두 주소를 v22976 → v22978 로 올렸다. 옛 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
-const MOBILE_HOME_JS_ASSET_PATH = "/assets/mobile-home-v229138.js";
+const MOBILE_HOME_JS_ASSET_PATH = "/assets/mobile-home-v229160.js";
 const LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH = "/assets/accountbook-shell-v22811.css";
 // V22.9.37 감사 묶음 C: 셸 CSS(U4·U9·U14), 내비·검색·알림·목표·행 즐겨찾기·V5 번들 JS(H1·U2·U3·U5·U10·U12)가 바뀌어 주소를 올렸다.
 // 옛 JS 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 그대로 남아 이미 받아 간 화면이 계속 동작한다.
@@ -134,14 +134,18 @@ body.abV22812Shell.abImportPreview #myImportCommitForm td:nth-child(5){font-size
 @media(prefers-reduced-motion:no-preference){body.abV22812Shell .abTxDetail[open]{animation:abTxAppear 140ms ease-out}@keyframes abTxAppear{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}}
 `;
 const ACCOUNTBOOK_THEME_JS_ASSET_PATH = "/assets/accountbook-theme-v22946.js";
-const MOBILE_HOME_SHELL_JS_ASSET_PATH = "/assets/mobile-home-shell-v229138.js";
+// V22.9.160(웹 화면 스크립트 고침 — 즐겨찾기 기록 번호·지운 기록 링크·즐겨찾기 상태 안내·빠른 입력 되돌아가기·겹친 창 Esc·금액 가리기의 제목·검색 행 역할·
+// 쓰지 않는 즐겨찾기 조회, 결제수단 낱말 메모 정리): V5 번들·검색·알림·즐겨찾기 행 자산·홈 스크립트 두 주소(공용 입력 해석이 실린다)를 v229160 으로,
+// 리포트 CSS(report-v229151 → v229160 — 주간 탭 대비)·예산 미리보기 스크립트(accountbook-budget-preview-v229151 → v229160 — ‘계획 차액’)도 함께 올렸다.
+// 옛 주소 여덟의 바이트(운영 V22.9.159 의 것)는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
+const MOBILE_HOME_SHELL_JS_ASSET_PATH = "/assets/mobile-home-shell-v229160.js";
 const ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH = "/assets/accountbook-nav-v22987.js";
-const ACCOUNTBOOK_SEARCH_JS_ASSET_PATH = "/assets/accountbook-search-v22979.js";
-const ACCOUNTBOOK_NOTIF_JS_ASSET_PATH = "/assets/accountbook-notif-v229138.js";
+const ACCOUNTBOOK_SEARCH_JS_ASSET_PATH = "/assets/accountbook-search-v229160.js";
+const ACCOUNTBOOK_NOTIF_JS_ASSET_PATH = "/assets/accountbook-notif-v229160.js";
 const ACCOUNTBOOK_GOALS_JS_ASSET_PATH = "/assets/accountbook-goals-v22993.js";
-const ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH = "/assets/accountbook-favrows-v22937.js";
+const ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH = "/assets/accountbook-favrows-v229160.js";
 const ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH = "/assets/accountbook-quick-input-v229138.js";
-const ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH = "/assets/accountbook-v5-v229138.js";
+const ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH = "/assets/accountbook-v5-v229160.js";
 let AB_MOBILE_HOME_CSS_CACHE = "";
 let AB_MOBILE_HOME_JS_CACHE = "";
 let AB_MOBILE_HOME_SHELL_JS_CACHE = "";

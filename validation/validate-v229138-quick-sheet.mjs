@@ -38,11 +38,11 @@ const summaryOf = (html) => ((addSection(html).match(/data-ab-quick-summary[^>]*
 
 // ── B. 자산 주소 ────────────────────────────────────────────────────────────
 const MOVED = [
-  ["/assets/accountbook-v5-v22993.js", "/assets/accountbook-v5-v229138.js", "789af0f9b7e58fc29dfa55e3962eed7ab6f1f4ff04f99ccf712ee23483777d28"],
+  ["/assets/accountbook-v5-v22993.js", "/assets/accountbook-v5-v229160.js", "789af0f9b7e58fc29dfa55e3962eed7ab6f1f4ff04f99ccf712ee23483777d28"],
   ["/assets/accountbook-quick-input-v22951.js", "/assets/accountbook-quick-input-v229138.js", "59dd629ed042aa52e2c3e6be5f143d327d4a8e5e65bac7ebf3da8821fd722e82"],
-  ["/assets/mobile-home-v22995.js", "/assets/mobile-home-v229138.js", "df0d2cdfdcd8015b870f308787ad396241108f5218ebf8a56883464c32b515b7"],
-  ["/assets/mobile-home-shell-v22995.js", "/assets/mobile-home-shell-v229138.js", "b3c5d96634f6d5fe406c45879dd3ff09ca1b7d00765019721ec17bf5f0984b70"],
-  ["/assets/accountbook-notif-v22937.js", "/assets/accountbook-notif-v229138.js", "84a5d43252c9ff9986e552fa0352dcf67036a9332ba117f8848151b87040687d"],
+  ["/assets/mobile-home-v22995.js", "/assets/mobile-home-v229160.js", "df0d2cdfdcd8015b870f308787ad396241108f5218ebf8a56883464c32b515b7"],
+  ["/assets/mobile-home-shell-v22995.js", "/assets/mobile-home-shell-v229160.js", "b3c5d96634f6d5fe406c45879dd3ff09ca1b7d00765019721ec17bf5f0984b70"],
+  ["/assets/accountbook-notif-v22937.js", "/assets/accountbook-notif-v229160.js", "84a5d43252c9ff9986e552fa0352dcf67036a9332ba117f8848151b87040687d"],
   ["/assets/mobile-home-v229137.css", "/assets/mobile-home-v229138.css", "714a77f120d5ba9da6f4a57b59bf1ee7c2c2ead0484d61921b89af23fea3322c"],
 ];
 const served = {};
@@ -55,12 +55,12 @@ for (const [oldPath, newPath, oldSha] of MOVED) {
   check(() => ok(old.status === 200 && old.sha === oldSha, `B-2 옛 주소 ${oldPath} 는 옛 바이트 그대로다(운영 V22.9.137 이하 화면이 쓴다 — ${old.status} ${old.sha.slice(0, 12)})`), `old ${oldPath}`);
   check(() => ok(fresh.sha !== oldSha, `B-2 ${newPath} 는 옛 바이트와 다르다(주소를 올린 까닭)`), `changed ${newPath}`);
 }
-const v5 = served["/assets/accountbook-v5-v229138.js"] || "";
+const v5 = served["/assets/accountbook-v5-v229160.js"] || "";
 const quick = served["/assets/accountbook-quick-input-v229138.js"] || "";
 const homeCss = served["/assets/mobile-home-v229138.css"] || "";
-const shellJs = served["/assets/mobile-home-shell-v229138.js"] || "";
-const homeJs = served["/assets/mobile-home-v229138.js"] || "";
-const notif = served["/assets/accountbook-notif-v229138.js"] || "";
+const shellJs = served["/assets/mobile-home-shell-v229160.js"] || "";
+const homeJs = served["/assets/mobile-home-v229160.js"] || "";
+const notif = served["/assets/accountbook-notif-v229160.js"] || "";
 check(() => ok(v5.includes('script.src = "/assets/accountbook-quick-input-v229138.js";') && !v5.includes("accountbook-quick-input-v22951"), "B-3 시트를 열 때 v5 가 빠른 입력 자산을 새 주소로 부른다"), "v5 loads quick input");
 for (const rule of [
   "html body #add .amountInput{min-height:56px!important;font-variant-numeric:tabular-nums!important}",
@@ -172,7 +172,7 @@ await checkAsync(() => fixture(async (fx) => {
     if (!query) {
       const chips = [...((add.match(/<div class="chipRow" id="freqChips">[\s\S]*?<\/div>/) || [""])[0]).matchAll(/<button type="button" data-memo="([^"]*)"/g)].map((m) => m[1]);
       check(() => eq(chips.join(","), "버스,택시,편의점,빵집,약국", "A-1 자주 쓰는 칩은 자주 쓴 순 다섯까지(꽃집·서점은 빠진다)"), "freq chips");
-      check(() => ok(home.html.includes('href="/assets/mobile-home-v229138.css"') && home.html.includes('src="/assets/mobile-home-shell-v229138.js"') && home.html.includes("/assets/accountbook-v5-v229138.js") && !/mobile-home-v229137\.css|mobile-home-shell-v22995\.js|accountbook-v5-v22993\.js/.test(home.html), "A-4 홈이 새 자산 주소를 부른다"), "home asset links");
+      check(() => ok(home.html.includes('href="/assets/mobile-home-v229138.css"') && home.html.includes('src="/assets/mobile-home-shell-v229160.js"') && home.html.includes("/assets/accountbook-v5-v229160.js") && !/mobile-home-v229137\.css|mobile-home-shell-v22995\.js|accountbook-v5-v22993\.js/.test(home.html), "A-4 홈이 새 자산 주소를 부른다"), "home asset links");
       // F. 첫 사용 안내의 캘린더 단계가 찾는 링크가 홈에 꼭 하나 있다.
       check(() => eq((home.html.match(/<a class="homeFeedCalendar" href="/g) || []).length, 1, "F-1 홈에 ‘최근 내역’ 머리의 캘린더 링크(a.homeFeedCalendar)가 하나"), "calendar link");
     }
@@ -194,7 +194,11 @@ check(() => ok(v5.includes('dateConflict = "달력에서 선택한 날짜는 " +
 check(() => ok(!/input\.value \+ " 기록을 현재 가계부에 추가합니다\."/.test(v5), "D-1 옛 ISO 날짜 설명 글이 남지 않았다"), "old description gone");
 check(() => ok(v5.includes('var target = section.querySelector("#smartInput") || section.querySelector("#amountInput") || section.querySelector("input:not([type=hidden]),select,button") || (panel && (panel.querySelector(".abQuickInputClose") || panel));'), "D-3 입력칸이 없는 시트는 [닫기]로(없으면 대화상자로) 초점을 옮긴다(S-10)"), "focus fallback");
 check(() => ok(v5.includes('<button type="button" class="abQuickInputClose" data-ab-quick-close aria-label="닫기"></button>') && v5.includes('role="dialog" aria-modal="true" aria-labelledby="abQuickInputTitle" aria-describedby="abQuickInputDescription" tabindex="-1"'), "D-3 초점이 갈 [닫기]와 대화상자(tabindex=-1)가 시트 머리에 있다"), "close button");
-check(() => ok(v5.includes('if (event.key === "Escape") { event.preventDefault(); close(); return; }') && v5.includes("var DRAFT_KEY = \"abQuickInputDraft\";"), "D-4 Esc 닫기와 초안 키는 그대로다"), "escape and draft");
+// V22.9.160 (Codex 1차 C10): 빠른 입력 시트·날짜 상세 모두 맨 위 겹이 이미 처리한 Esc(defaultPrevented)는 넘기고 닫는다 — 예전 꼴은 남지 않는다.
+// V22.9.160 (Codex 재검토 R11): 같은 Esc 글이 날짜 상세에도 있어 묶음 전체에서 찾으면 빠른 입력 쪽을 지워도 통과했다 — 빠른 입력 함수(accountbookQuickInputClientMain)
+// 안에서만 찾는다(묶음 안의 다음 함수 앞까지).
+const quickMainText = (() => { const start = v5.indexOf("(function accountbookQuickInputClientMain("); if (start < 0) return ""; const next = v5.indexOf("(function accountbook", start + 1); return v5.slice(start, next > start ? next : v5.length); })();
+check(() => ok(quickMainText.includes('if (event.key === "Escape") { if (event.defaultPrevented) return; event.preventDefault(); close(); return; }') && !v5.includes('if (event.key === "Escape") { event.preventDefault(); close(); return; }') && quickMainText.includes("var DRAFT_KEY = \"abQuickInputDraft\";"), "D-4 빠른 입력 시트의 Esc 닫기(맨 위 겹이 처리한 Esc 는 넘김)와 초안 키는 그대로다(빠른 입력 함수 안)"), "escape and draft");
 
 // ── D'. 독립 검토 반영(빠른 입력 자산·공용 입력 컨트롤러) — 동작은 validate-lucian-a-v22949·validate-lucian-a-native-contract-v22950 이 본다 ──
 check(() => ok(homeJs.includes('after.setAttribute("data-ab-quick-block", foreignNeeded() ? "foreign" : splitNeeded() ? "split" : confirmType && !manual.type ? "type" : invalidAmount ? "amount" : invalidDate ? "date" : !(cleanNumber() && validAmount()) ? "amount" : !String(memoField?.value || "").trim() ? "memo" : "");'), "D-5 공용 입력 컨트롤러가 저장을 막는 까닭을 안내 글과 같은 차례로 적는다"), "controller block");
