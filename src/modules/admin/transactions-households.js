@@ -983,7 +983,8 @@ async function handleAdminMemberRemove(request, env, hooks = {}) {
     // V22.9.112 ⑲: 강제 내보내기도 자진 탈퇴(handleMyHouseholdLeave)와 같이 별칭·카카오 선택 가계부를 정리한다. 예전에는 둘 다 빠져 추방된 사용자의 별칭·선택 키가 고아로 남았다.
     try {
       const selectedId = await getKakaoSelectedHouseholdId(env, userId);
-      if (String(selectedId) === householdId) await clearKakaoSelectedHousehold(env, userId);
+      // V22.9.162(Codex 처음 검토 P2 — 같은 꼴을 더 찾음): 읽은 값일 때만 비운다(그사이 카카오에서 새로 고른 선택을 덮지 않는다).
+      if (String(selectedId) === householdId) await clearKakaoSelectedHousehold(env, userId, { ifValue: householdId });
       await removeMemberAlias(env, householdId, userId);
     } catch (cleanupErr) {
       rememberOpsEvent({ kind: "member_remove_cleanup_pending", severity: "warn", path: "/admin/member/remove", method: "POST", detail: "selection or alias cleanup pending" });

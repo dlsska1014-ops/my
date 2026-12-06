@@ -7,7 +7,8 @@ const root = process.env.AB_IMPORT_PREREQ_ROOT || fileURLToPath(new URL("../", i
 const worker = await import(pathToFileURL(resolve(root, "src/index.js")));
 const { createV2265QaFixture } = await import(pathToFileURL(resolve(root, "validation/qa-fixture.mjs")));
 const { normalizeText } = await import(pathToFileURL(resolve(root, "src/modules/nlu/amount-parser.js")));
-const { inferCategory } = await import(pathToFileURL(resolve(root, "src/modules/nlu/category-rules.js")));
+// V22.9.162(Codex 재검토 P1-6): 모듈 밖에서 inferCategory 를 직접 부르는 곳이 없어져(저장·분류 길은 모두 inferCategoryFromMemoV229162) 내보내기 블록(tools/annotate-modules.mjs — 다른 모듈이 부르는 이름만)에서 빠졌다. 메모 없이 부른 inferCategoryFromMemoV229162 는 inferCategory 를 그대로 돌려준다.
+const { inferCategoryFromMemoV229162: inferCategory } = await import(pathToFileURL(resolve(root, "src/modules/nlu/category-rules.js")));
 const USER = "11111111-1111-4111-8111-111111111111", MEMBER = "22222222-2222-4222-8222-222222222222", BASE = "https://malhaebook.com";
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks++; };

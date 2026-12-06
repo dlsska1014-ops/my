@@ -140,7 +140,8 @@ for (const path of ["직접", "방"]) {
 {
   const flow = read("src/modules/kakao/edit-flow-v4.js");
   const session = read("src/modules/kakao/edit-session-v4.js");
-  eq(flow.split("resolveKakaoEditTargetRowV4(env, ctx,").length - 1, 3, "1-9 ‘방금’ 해석기를 부르는 곳은 삭제·고치기·지출자 변경 셋이다");
+  // V22.9.162 ③: 기타지출 저장 답의 분류 단추 글(‘수정 01번 포케 분류 외식’)도 같은 해석기로 번호의 기록을 찾는다(번호만 — ‘방금’ 길은 타지 않는다). 그래서 넷이다.
+  eq(flow.split("resolveKakaoEditTargetRowV4(env, ctx,").length - 1, 4, "1-9 ‘방금’ 해석기를 부르는 곳은 삭제·고치기·지출자 변경 셋 + 분류 단추 글 하나다");
   // V22.9.135: 같은 단계에 셋째 조회(내가 마지막으로 고친 기록 — 감사 기록)가 더해졌다. 구성원도 남의 기록을 고치게 되어, 남의 기록을 고친 직후의 ‘방금’ 도
   // 이 해석기가 묻는다(동작은 validate-v229135-shared-edit). 직렬 깊이는 그대로다.
   ok(/Promise\.all\(\[\s*getRecentKakaoOwnedTransactionsV2254\(env, household\.id, user\.id, kakaoUserKey, 1\),\s*getRecentKakaoOwnedTransactionsV2254\(env, household\.id, user\.id, kakaoUserKey, 1, \{ touched: true \}\),\s*optionalWithin\(getLatestKakaoEditByRequesterV229135\(env, household\.id, user\.id\)\.catch\(\(\) => auditUnavailable\), KAKAO_LATEST_EDIT_WAIT_MS_V229135, auditUnavailable\),\s*\]\)/.test(flow), "1-9 저장 순서·바뀐 순서·내가 고친 기록(V22.9.135) 세 조회를 같은 단계(Promise.all)에서 읽는다");

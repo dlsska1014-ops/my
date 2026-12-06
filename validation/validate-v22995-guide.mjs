@@ -331,7 +331,7 @@ await section("문의 메뉴", async () => {
 // ── R-16 분류 예외·보이지 않는 글자 ─────────────────────────────────────────
 await section("R-16 분류 예외", async () => {
   const oldRules = rulesFrom(await assetText("/assets/ab-category-rules-v22993.js"));
-  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v22995.js"));
+  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229162.js"));
   ok(Array.isArray(oldRules) && Array.isArray(newRules) && oldRules.length === newRules.length, "R-16 옛(v22993)·새(v22995) 분류 규칙 자산을 읽는다");
   const cat = (rules, text) => inferInputCategory(normalizeInputText(text).toLowerCase(), "expense", rules) || "";
   for (const [word, pair] of [["운동화 89000", "운동 50000"], ["충전기 25000", "전기요금 30000"], ["참기름 12000", "기름 50000"], ["들기름 15000", "기름 50000"], ["버스킹 5000", "버스 1500"]]) {

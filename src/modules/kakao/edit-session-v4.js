@@ -13,14 +13,14 @@ import {
   KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
 import {
-  KAKAO_EDIT_TWO_AMOUNTS, SESSION_TTL_MS, isKakaoClearAmount, isSessionExpired,
-  startsWithKakaoEditField,
+  KAKAO_EDIT_RO_WORD, KAKAO_EDIT_TWO_AMOUNTS, SESSION_TTL_MS, compact, isExactKakaoEditFieldStart,
+  isKakaoClearAmount, isSessionExpired, startsWithKakaoEditField,
 } from "./edit-state-machine.js";
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { stableShortHash } from "./identity-chat-first.js";
 import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
-import { formatDate, nowKstDate } from "../nlu/date-payment.js";
+import { detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
   deleteTransactionIfUnchanged, deleteTransactionWithAudit, numberWithCommas,
 } from "../domain/transactions-core.js";
@@ -686,6 +686,134 @@ function kakaoEditGuideText(origin = "") {
     origin ? `자세한 가이드\n${origin}/chatbot-edit-guide` : "",
   ].filter(Boolean).join("\n");
 }
+
+// V22.9.162 ③(2026-12-05 사용자 결정 — 고친 분류를 가계부 키워드로 기억 + 기타지출 답에 분류 단추)
+// 메모의 낱말 고르기. 메모를 띄어쓰기로 나눈 뒤 끼니 말(아침·점심·저녁·야식·간식·브런치)·결제수단 말(결제수단 판정이 받는 말·등록 결제수단 이름·‘…카드’·‘…페이’)·
+// 금액 말·날짜 말을 빼고, 세 글자 이상 낱말 끝의 조사(받침에 맞는 을/를·은/는·이랑/랑·으로/로, 그리고 에·에서·하고)를 뗀다. 기호는 띄어쓰기로 본다.
+//   kakaoKeywordWordsV229162 = 남은 낱말들
+//   kakaoKeywordCandidateV229162 = 정확히 한 낱말이 남고, 그 낱말이 두 글자 이상·숫자 없음·막을 말 아님·바꾼 분류 이름과 다를 때만 그 낱말(아니면 "")
+//   kakaoCategoryGuardWordV229162 = 분류 단추 글에 넣어 그 기록을 가릴 낱말 — 기억할 낱말이 있으면 그것, 없으면 남은 낱말 가운데 가장 긴 것(같으면 뒤의 것)
+const KAKAO_KEYWORD_MEAL_WORDS_V229162 = new Set(["아침", "점심", "저녁", "야식", "간식", "브런치"]);
+const KAKAO_KEYWORD_DATE_WORDS_V229162 = new Set(["오늘", "어제", "그제", "그저께", "엊그제", "내일", "모레", "아까", "방금", "지난주", "이번주", "저번주", "주말", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"]);
+const KAKAO_KEYWORD_PAY_WORDS_V229162 = new Set(["현금", "카드", "체크", "이체", "계좌", "송금", "신용", "할부", "일시불", "자동이체", "계좌이체"]);
+const KAKAO_KEYWORD_BLOCK_WORDS_V229162 = new Set(["결제", "구매", "구입", "지출", "기타", "기타지출", "돈", "사용", "주문", "계산", "비용", "요금", "금액", "값", "물건", "이것", "그것", "저것", "거", "것", "뭐", "등", "외", "및", "그리고", "또"]);
+const KAKAO_KEYWORD_AMOUNT_WORD_V229162 = /^(?:[\d,.]*\d[\d,.]*(?:원|만원|천원|만|천|백)?|[일이삼사오육칠팔구십백천만억]+원)$/;
+const KAKAO_KEYWORD_DATE_WORD_V229162 = /^(?:\d{1,2}월\d{1,2}일|\d{1,2}월|\d{1,2}일|\d{1,2}[/.]\d{1,2})$/;
+const KAKAO_KEYWORD_WORD_V229162 = /^[A-Za-z가-힣][0-9A-Za-z가-힣]{0,19}$/;
+function kakaoKeywordFinalV229162(syllable = "") {
+  const code = String(syllable || "").charCodeAt(0) - 0xAC00;
+  return code >= 0 && code < 11172 ? code % 28 : -1;
+}
+function stripKakaoKeywordParticleV229162(word = "") {
+  if (word.length < 3) return word;
+  for (const [tail, rule] of [["에서", "any"], ["하고", "any"], ["이랑", "final"], ["으로", "final_not_l"], ["을", "final"], ["를", "open"], ["은", "final"], ["는", "open"], ["랑", "open"], ["로", "open_or_l"], ["에", "any"]]) {
+    if (!word.endsWith(tail) || word.length - tail.length < 2) continue;
+    const stem = word.slice(0, word.length - tail.length);
+    const final = kakaoKeywordFinalV229162(stem.slice(-1));
+    const ok = rule === "any" || (final >= 0 && (rule === "final" ? final > 0 : rule === "open" ? final === 0 : rule === "final_not_l" ? final > 0 && final !== 8 : final === 0 || final === 8));
+    if (!ok) continue;
+    if (tail === "로" && KAKAO_EDIT_RO_WORD.test(word)) continue;
+    return stem;
+  }
+  return word;
+}
+function kakaoKeywordPayWordV229162(word = "", methods = []) {
+  const c = compact(word);
+  if (!c) return false;
+  if (KAKAO_KEYWORD_PAY_WORDS_V229162.has(c) || /(?:카드|페이)$/.test(c)) return true;
+  if (safeArray(methods).some((name) => compact(name) === c)) return true;
+  return !!detectPaymentMethod(word);
+}
+function kakaoKeywordWordsV229162(memo = "", { methods = [] } = {}) {
+  const tokens = String(memo || "").normalize("NFC").replace(/[^0-9A-Za-z가-힣/.,\s]/g, " ").split(/\s+/).filter(Boolean);
+  const left = [];
+  for (const token of tokens) {
+    if (KAKAO_KEYWORD_AMOUNT_WORD_V229162.test(token) || KAKAO_KEYWORD_DATE_WORD_V229162.test(token)) continue;
+    // 금액·날짜 꼴이 아닌 덩어리의 ‘/’·‘.’·‘,’ 는 낱말 사이로 본다(‘편의점/약국’ = 두 낱말).
+    for (const piece of token.split(/[/.,]+/).filter(Boolean)) {
+      const word = stripKakaoKeywordParticleV229162(piece);
+      if (!word || KAKAO_KEYWORD_MEAL_WORDS_V229162.has(word) || KAKAO_KEYWORD_DATE_WORDS_V229162.has(word) || KAKAO_KEYWORD_AMOUNT_WORD_V229162.test(word)) continue;
+      if (kakaoKeywordPayWordV229162(word, methods)) continue;
+      left.push(word);
+    }
+  }
+  return left;
+}
+function kakaoKeywordCandidateV229162(memo = "", { methods = [], category = "" } = {}) {
+  const left = kakaoKeywordWordsV229162(memo, { methods });
+  if (left.length !== 1) return "";
+  const word = left[0];
+  // 칸 이름 그대로인 낱말(‘메모’·‘가격’·‘이름’ 등)은 기억하지도, 단추 글에 넣지도 않는다 — 단추 글을 받는 꼴(parseKakaoGuardedCategoryEditV229162)이 그런 낱말은 예전 길로 보낸다.
+  if (word.length < 2 || /\d/.test(word) || !KAKAO_KEYWORD_WORD_V229162.test(word) || KAKAO_KEYWORD_BLOCK_WORDS_V229162.has(word) || isExactKakaoEditFieldStart(word)) return "";
+  if (category && compact(word) === compact(category)) return "";
+  return word;
+}
+function kakaoCategoryGuardWordV229162(memo = "", { methods = [] } = {}) {
+  const remembered = kakaoKeywordCandidateV229162(memo, { methods });
+  if (remembered) return remembered;
+  let best = "";
+  for (const word of kakaoKeywordWordsV229162(memo, { methods })) {
+    if (word.length < 2 || !KAKAO_KEYWORD_WORD_V229162.test(word) || KAKAO_KEYWORD_BLOCK_WORDS_V229162.has(word) || isExactKakaoEditFieldStart(word)) continue;
+    if (word.length >= best.length) best = word;
+  }
+  return best;
+}
+
+// 분류 단추가 보내는 글. 1:1 = ‘<날짜> 수정 01번 포케 분류 외식’(오늘 기록도 날짜를 넣는다 — ‘12월 5일 수정 01번 …’, 해가 다르면 해까지), 단톡방 = ‘01번 포케 분류 외식’
+// (오늘 기록만 — 단톡방 단추는 보이는 글을 보내므로 14자 안일 때만, 날짜를 넣을 자리가 없다). 그 밖은 "".
+// V22.9.162(Codex 처음 검토 P1·P2): 날짜를 묶는다 — 예전 1:1 단추는 오늘 기록에 날짜가 없어 자정이 지나면 다음 날의 같은 번호를 고쳤다. 번호는 받는 꼴과 같은
+// 범위(01~99 — 그날 목록 명령과 같다)만 낸다(예전에는 100번 이상 단추를 내고 받는 꼴은 두 자리까지만 받았다). 분류 이름에 띄어쓰기가 있으면 받는 꼴이 한 덩어리만
+// 받으므로 단추를 만들지 않는다.
+const KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 = 14;
+const KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 = 99;
+function kakaoEditDatedPrefixV229162(date = "") {
+  const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const today = formatDate(nowKstDate());
+  return m[1] === today.slice(0, 4) ? `${Number(m[2])}월 ${Number(m[3])}일 ` : `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 `;
+}
+function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", date = "", room = false } = {}) {
+  const name = String(category || "").trim();
+  const n = Number(seq);
+  if (!Number.isInteger(n) || n < 1 || n > KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || !name || /\s/.test(name) || name.length > 20) return "";
+  if (room) {
+    if (String(date || "") !== formatDate(nowKstDate())) return "";
+    const text = `${twoDigitSeq(n)}번 ${word} 분류 ${name}`;
+    return text.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 ? text : "";
+  }
+  const head = kakaoEditDatedPrefixV229162(date);
+  return head ? `${head}수정 ${twoDigitSeq(n)}번 ${word} 분류 ${name}` : "";
+}
+// 단추 낱말을 고를 때 빼는 결제수단 이름(등록 결제수단 — 앞뒤 공백 뺀 이름, 같은 이름은 한 번). 단추를 만드는 저장 답과 단추를 받는 고치기가 같은 목록을 쓴다.
+function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
+  const names = [];
+  for (const asset of safeArray(paymentAssets)) {
+    const name = String(asset?.name || "").trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+// 분류 단추 글(과 같은 꼴로 직접 쓴 말)을 받는다. 정확한 꼴만: ‘[날짜 ][수정 ]NN번 <낱말> 분류 <분류>’ — 낱말은 숫자로 시작하지 않는 한 덩어리,
+// 분류는 띄어쓰기 없는 한 덩어리(낱말이 칸 이름 그대로면 — ‘수정 01번 메모 분류 외식’ — 예전 길이다. 오타 맞춤(‘모모’ ≈ 메모)은 보지 않는다). 날짜가 없으면 오늘이다.
+// 고치는 곳(edit-flow-v4 handleKakaoEditCommandV4)은 그 날짜·번호 기록이 단추를 만들 때와 같은 낱말을 내고 아직 기타지출일 때만 분류를 바꾼다(아래 상태).
+const KAKAO_GUARDED_CATEGORY_EDIT_V229162 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류\s+(\S{1,20})$/;
+function parseKakaoGuardedCategoryEditV229162(text = "") {
+  const raw = normalizeText(text);
+  if (!raw) return null;
+  const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
+  const m = String(body || "").match(KAKAO_GUARDED_CATEGORY_EDIT_V229162);
+  if (!m || isExactKakaoEditFieldStart(m[2])) return null;
+  return { seq: Number(m[1]), word: m[2], category: m[3], latest: false, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: `분류 ${m[3]}`, multi: false, namedWord: "", directed: false };
+}
+// 그 번호 기록이 단추가 가리키던 기록인지: "match"(그 기록의 메모에서 단추를 만들 때와 같은 함수·같은 결제수단 이름으로 뽑은 낱말이 단추 낱말과 정확히 같고 아직
+// 기타지출인 지출) · "category"(낱말은 같지만 이미 다른 분류 — 이미 고친 기록이거나 다른 기록) · "word"(낱말이 다름 — 번호가 바뀜). 예전에는 메모에 낱말이 ‘들어
+// 있기만’ 하면 고쳐, 당겨진 번호의 ‘모모상점’ 을 단추 ‘모모’ 가 고치고 ‘모모상점’ 을 기억했다(Codex 처음 검토 P1).
+function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [] } = {}) {
+  const said = String(word || "");
+  if (!said || !row || row.type === "income" || kakaoCategoryGuardWordV229162(row.memo || "", { methods }) !== said) return "word";
+  return String(row.category || "") === "기타지출" ? "match" : "category";
+}
 // @build:exports-start
 export {
   KAKAO_AMOUNT_CHANGE_TAIL_V4, KAKAO_AUDIT_ACTOR_KIND, KAKAO_DAILY_ROW_LIMIT_V22980,
@@ -695,14 +823,16 @@ export {
   getKakaoRowById, getLatestKakaoEditByRequesterV229135, getRecentKakaoOwnedTransactionsV2254,
   hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
   isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
-  isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers,
-  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoEditDayPrefixV4,
-  kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
-  kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditSessionKeyV4,
-  kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4, kakaoRefundLinkUndoNoteV4,
-  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
-  kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148, parseKakaoDeleteCommandV4,
-  parseKakaoEditCommandV4, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
+  isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonTextV229162,
+  kakaoCategoryGuardWordV229162, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
+  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
+  kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
+  kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
+  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
+  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoSavedBulkRowLineV229148,
+  kakaoSavedRowLineV229148, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
   postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
   saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
   writeKakaoEditUndoItemsV4,

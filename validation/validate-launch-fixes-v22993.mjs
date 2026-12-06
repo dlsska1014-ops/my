@@ -158,7 +158,7 @@ const fromAsset = (source, name) => {
 };
 const { foldInputWidth } = await import("../src/modules/client/shared-input-nlu.js");
 const sentences = [...dayCases.map((item) => item[0]), "회비 12.000원", "월세 1.200.000원", "7.3 커피 4000", "오늘의집 30000", "금일봉 100000", "어제의커피 4500", "어제자 신문 2000", "내일배움카드 50000", "１２,０００원 점심"];
-for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229160.js"]) {
+for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229162.js"]) {
   const code = fromAsset(await assetText(path), "foldInputWidth");
   const browser = vm.runInNewContext(`(${code})`);
   for (const text of sentences) eq(browser(text), foldInputWidth(text), `${path} ‘${text}’ 이 서버와 같다`);
@@ -189,7 +189,7 @@ for (const [category, words] of Object.entries(categoryWords)) {
 for (const [word, wrong] of [["시험관 시술", "교육/학습"], ["알리바바", "쇼핑"], ["꽃게", "경조사/선물"], ["꽃게탕", "경조사/선물"]]) {
   ok(parseTransaction(`${word} 10000`, {})?.category !== wrong, `Q-3 ‘${word}’ 는 ${wrong} 이 아니다`);
 }
-const rulesAsset = await assetText("/assets/ab-category-rules-v22995.js");
+const rulesAsset = await assetText("/assets/ab-category-rules-v229162.js");
 for (const word of ["오늘의집", "삼겹살", "파리바게뜨", "시험관"]) ok(rulesAsset.includes(word), `Q-3 브라우저 분류 규칙에 ‘${word}’ 가 있다`);
 
 // ── X-13 안내 문장 이스케이프 ──────────────────────────────────────────────────
@@ -499,7 +499,7 @@ await withClock("2026-07-15", async () => {
   }
   for (const text of notDates) eq(rowsOf(text).length, 0, `Q-1 ‘${text}’ 는 날짜를 짐작해 저장하지 않는다`);
 });
-for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229160.js"]) {
+for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229162.js"]) {
   const code = fromAsset(await assetText(path), "foldInputWidth");
   const browser = vm.runInNewContext(`(${code})`);
   for (const text of [...digitCases.map((item) => item[0]), ...notAmounts, ...dayWordCases.map((item) => item[0]), ...notDates]) {
@@ -1274,13 +1274,13 @@ const { BUDGET_PREVIEW_JS_PATH } = await import("../src/modules/client/lucian-d-
 ok(BUDGET_PREVIEW_JS_PATH !== "/assets/accountbook-budget-preview-v22993.js" && /^\/assets\/accountbook-budget-preview-v\d+\.js$/.test(BUDGET_PREVIEW_JS_PATH), `예산 미리보기 스크립트의 지금 주소(${BUDGET_PREVIEW_JS_PATH})도 대조한다`);
 const BUDGET_PREVIEW_ASSETS = ["/assets/accountbook-budget-preview-v22993.js", BUDGET_PREVIEW_JS_PATH];
 const amountSentences = [...wordAmountCases.map((item) => item[0]), ...wordPayCases.map((item) => item[0]), ...wordRefused, ...clauseCases.map((item) => item[0]), ...dateClauseCases.map((item) => item[0])];
-for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229160.js", ...BUDGET_PREVIEW_ASSETS]) {
+for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229162.js", ...BUDGET_PREVIEW_ASSETS]) {
   const code = fromAsset(await assetText(path), "moneyTokenSpans");
   const browser = vm.runInNewContext(`(${code})`);
   ok(!/\(\?<[=!]/.test(code), `${path} moneyTokenSpans 에 lookbehind 가 없다`);
   for (const text of amountSentences) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }
-for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229160.js"]) {
+for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229162.js"]) {
   const dateFn = vm.runInNewContext(`(${fromAsset(await assetText(path), "quickInputDate")})`);
   for (const text of amountSentences) eq(dateFn(foldInputWidth(text), "2026-07-15"), quickInputDate(foldInputWidth(text), "2026-07-15"), `${path} ‘${text}’ 의 날짜가 서버와 같다`);
 }
@@ -2565,11 +2565,11 @@ await withClock("2026-07-15", () => {
     ok(want.split("|").includes(got), `독립 검토 7~9회차 ‘${text}’: ${got} ≠ ${want}`);
   }
 });
-for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229160.js", ...BUDGET_PREVIEW_ASSETS]) {
+for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229162.js", ...BUDGET_PREVIEW_ASSETS]) {
   const browser = vm.runInNewContext(`(${fromAsset(await assetText(path), "moneyTokenSpans")})`);
   for (const [text] of [...parseCases, ...round7Cases, ...round8Cases, ...round9Cases]) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }
-for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229160.js"]) {
+for (const path of ["/assets/mobile-home-v229160.js", "/assets/mobile-home-shell-v229162.js"]) {
   const fold = vm.runInNewContext(`(${fromAsset(await assetText(path), "foldInputWidth")})`);
   const dateFn = vm.runInNewContext(`(${fromAsset(await assetText(path), "quickInputDate")})`);
   for (const [text] of parseCases) {

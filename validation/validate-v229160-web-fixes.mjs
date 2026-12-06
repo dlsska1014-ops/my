@@ -1163,7 +1163,7 @@ const OLD_ASSETS = {
   "/assets/accountbook-notif-v229138.js": ["9fe0f62b0323f1b016873320e31b043a808d00f71d2c4cf175f53abac0c30b7a", "/assets/accountbook-notif-v229160.js"],
   "/assets/accountbook-favrows-v22937.js": ["d74d3a6086ee62c5341e111f6766ec787ecb9670ffd54e0623ed963f0125696c", "/assets/accountbook-favrows-v229160.js"],
   "/assets/mobile-home-v229138.js": ["59b89011a2960ce38d8797999ba7e72cdaf44ec4b565e89dfb59fbe5e91eece7", "/assets/mobile-home-v229160.js"],
-  "/assets/mobile-home-shell-v229138.js": ["3a8af399b4a53e2bfe351493c4e6ffcede3f324dfe367022009655bc32efdd49", "/assets/mobile-home-shell-v229160.js"],
+  "/assets/mobile-home-shell-v229138.js": ["3a8af399b4a53e2bfe351493c4e6ffcede3f324dfe367022009655bc32efdd49", "/assets/mobile-home-shell-v229162.js"],
   "/assets/report-v229151.css": ["932ed2bd196e77ce656cdb216650f9cb17bc8834602ab368d4135a79b1714c4a", "/assets/report-v229160.css"],
   "/assets/accountbook-budget-preview-v229151.js": ["2f0ec781934a4b12e6c3a53d072064ae238c3f7bcd1dd7fe11f7d5d1b4817f25", "/assets/accountbook-budget-preview-v229160.js"],
 };
@@ -1195,7 +1195,8 @@ await scene(async (fx) => {
   for (const [oldPath, [oldSha, newPath]] of Object.entries(OLD_ASSETS)) {
     const before = await served(fx, oldPath), after = await served(fx, newPath);
     eq([before.status, sha(before.bytes), /immutable/.test(before.cache)], [200, oldSha, true], `자산 옛 주소 ${oldPath} = 옛 바이트(1년 캐시)`);
-    eq([after.status, /immutable/.test(after.cache), after.etag.includes("v229160"), sha(after.bytes) !== oldSha], [200, true, true, true], `자산 새 주소 ${newPath} = 새 바이트·판 번호 든 ETag`);
+    // 뒤 판이 같은 자산의 주소를 또 올리면(홈 셸 v229162 — 분류 규칙을 인라인으로 싣는다) ETag 의 판 번호는 그 주소의 번호다.
+    eq([after.status, /immutable/.test(after.cache), after.etag.includes((newPath.match(/-(v\d{5,6})\.(?:js|css)$/) || [])[1] || "v229160"), sha(after.bytes) !== oldSha], [200, true, true, true], `자산 새 주소 ${newPath} = 새 바이트·판 번호 든 ETag`);
   }
   // 단독 자산(검색·알림·행 즐겨찾기)은 v5 묶음과 같은 함수.
   for (const [path, name] of [["/assets/accountbook-search-v229160.js", "accountbookSearchClientMain"], ["/assets/accountbook-notif-v229160.js", "accountbookNotifClientMain"], ["/assets/accountbook-favrows-v229160.js", "accountbookFavRowsClientMain"]]) {

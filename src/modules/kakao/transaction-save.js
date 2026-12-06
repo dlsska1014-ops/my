@@ -22,25 +22,29 @@ import {
   fetchHouseholdMembers, isDefaultMemberNameShapeV229152, memberAliasSettingsKey, memberNameMap,
   normalizeMemberAliasMap, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
+import { safeArray } from "../admin/backup-compare.js";
 import { maskKey } from "../admin/ops-diagnostics-pages.js";
 import {
   MEMBER_POLICY_RECORD_ONLY, memberPolicySettingsKey, parseMemberPolicyValue,
 } from "../my/access-control.js";
 import {
-  kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123,
+  kakaoSaveCategoryTopV229162, kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123,
 } from "../domain/budgets.js";
 import { hasDatabaseRoom } from "../auth/kakao-account-link.js";
-import { kakaoNoMatchGuide } from "./reply-texts.js";
+import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
+import { kakaoNoMatchGuide, mergedOptions } from "./reply-texts.js";
 import { kakaoSaveDelayText } from "./intent-nlu.js";
 import {
   isDefiniteStorageFailure, isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite,
   kakaoSameTextExistsTextV229119, kakaoSameTextLongV229119, kakaoSaveFailedText, kakaoText,
 } from "./response-builders.js";
 import {
-  KAKAO_DAILY_ROW_LIMIT_V22980, getDailyKakaoRawRows, kakaoDailySeqPairFromRowsV229135,
-  kakaoDailySeqPairV229135, kakaoEditDayPrefixV4, kakaoRowLabel, kakaoSavedBulkRowLineV229148,
+  KAKAO_DAILY_ROW_LIMIT_V22980, getDailyKakaoRawRows, kakaoCategoryButtonTextV229162,
+  kakaoCategoryGuardWordV229162, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
+  kakaoEditDayPrefixV4, kakaoKeywordMethodNamesV229162, kakaoRowLabel, kakaoSavedBulkRowLineV229148,
   kakaoSavedRowLineV229148, twoDigitSeq,
 } from "./edit-session-v4.js";
+import { kakaoEditCategoryConflictV4 } from "./edit-flow-v4.js";
 import { kakaoRecordCheckReply, optionalWithin } from "./request-guards.js";
 import { kakaoHouseholdReplyName } from "./household-budget-commands.js";
 import { supabase } from "../data/supabase-client.js";
@@ -67,6 +71,41 @@ function kakaoReturnSummaryRepliesV229123(now = nowKstDate()) {
   const replies = [];
   if (now.getDay() === 1) replies.push(["지난주 요약", "지난주 요약"]);
   if (now.getDate() <= 5) replies.push(["지난달 요약", "지난달 요약"]);
+  return replies;
+}
+
+// V22.9.162 ③(2026-12-05 사용자 결정): 지출 한 건이 ‘기타지출’ 로 저장된 답의 분류 단추 셋. 이번 달 그 가계부에서 쓴 돈이 큰 분류(① 의 자료 — 새 읽기 없음,
+// 기타지출·기타 뺌)를 쓰고, 모자라면 기본 [외식]·[카페/간식]·[장보기] 가운데 그 가계부 분류 목록(기본 분류 + 사용자 분류 — 웹 고르기 목록과 같다)에 있는 것으로 채운다.
+// 단추 글에는 그 기록을 가릴 메모 낱말과(kakaoCategoryButtonTextV229162) 1:1 이면 기록의 날짜가 든다 — 받는 쪽은 그 날짜·번호 기록이 같은 낱말을 내고 아직
+// 기타지출일 때만 고친다(Codex 처음 검토 P1). 단톡방 단추는 보이는 글을 보내므로 14자 안의 오늘 기록 단추만 낸다. 붙이지 않는 때: 첫 기록 답(onSaved)·고칠 수 없는
+// ‘기록만’ 구성원·번호를 모르는 답·100번 이상·수입·기타지출이 아닌 분류·기록을 가릴 낱말이 메모에 없음(‘13000원’ 처럼 메모가 비어 기타지출이 된 기록).
+// Codex 재검토(N8): 받는 쪽은 단추의 분류가 지금 고를 수 있는 분류(기본 분류 + 사용자 분류 — 키워드만 단 카드 줄은 뺌, edit-flow-v4.js
+// kakaoGuardedCategorySelectableV229162)일 때만 고친다. 그래서 단추도 같은 목록에 있는 분류로만 낸다 — 예전에는 이번 달 많이 쓴 분류(자료)는 목록을 보지 않아,
+// 지운 분류나 키워드 카드 이름(통신 등)의 단추가 나가고 받는 쪽이 그 단추를 거절했을 것이다.
+const KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162 = Object.freeze(["외식", "카페/간식", "장보기"]);
+function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, recordOnlyMember = false, onSaved = false, top = [], customCategoryRows = [], paymentAssetRows = [] } = {}) {
+  if (onSaved || recordOnlyMember || saved?.type === "income" || String(saved?.category || "") !== "기타지출" || !(Number(seq) >= 1)) return [];
+  const date = String(saved?.transaction_date || "");
+  if (inRoom && date !== formatDate(nowKstDate())) return [];
+  const methods = kakaoKeywordMethodNamesV229162(paymentAssetRows);
+  const word = kakaoCategoryGuardWordV229162(saved.memo || "", { methods });
+  if (!word) return [];
+  const pickerRows = safeArray(customCategoryRows).filter((row) => row?.storage !== "keyword_card" && !String(row?.id || "").startsWith("keyword_card_"));
+  const expenseRows = pickerRows.filter((row) => row?.type !== "income");
+  const listed = new Set(mergedOptions(DEFAULT_CATEGORIES, expenseRows.map((row) => String(row?.name || "").trim()).filter(Boolean)));
+  const customCategoryTypes = { expense: expenseRows.map((row) => String(row?.name || "").trim()), income: pickerRows.filter((row) => row?.type === "income").map((row) => String(row?.name || "").trim()) };
+  const replies = [];
+  const seen = new Set();
+  for (const name of [...safeArray(top), ...KAKAO_CATEGORY_BUTTON_DEFAULTS_V229162]) {
+    if (replies.length >= 3) break;
+    const category = String(name || "").trim();
+    if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || !listed.has(category)) continue;
+    if (kakaoEditCategoryConflictV4(category, "expense", { customCategoryTypes })) continue;
+    const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom });
+    if (!text) continue;
+    seen.add(category);
+    replies.push([category, text]);
+  }
   return replies;
 }
 
@@ -334,7 +373,14 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const summary = [firstNotice + kakaoRowLabel(saved, seq) + " · " + icon + " " + typeText + " 저장했어요. (" + saved.transaction_date + ")", "가계부: " + householdLine, (parsed.type === "income" ? "수입자: " : "지출자: ") + payerName];
     if (feedbackLine) summary.push(feedbackLine);
     const guide = inRoom || recordOnlyMember || onSaved || !seq || ownSeq === 1 || dayPrefix ? editGuide : "";
-    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice, summaryReplies);
+    // V22.9.162 ③: 기타지출로 저장한 한 건이면 분류 단추를 그날 첫 기록의 요약 단추보다 앞에 둔다(위 kakaoSaveCategoryRepliesV229162).
+    let categoryReplies = [];
+    try {
+      const top = feedbackData && feedbackMonth === currentMonthKst() ? kakaoSaveCategoryTopV229162(feedbackData, saved) : [];
+      categoryReplies = kakaoSaveCategoryRepliesV229162({ saved, seq, inRoom, recordOnlyMember, onSaved, top, customCategoryRows, paymentAssetRows });
+    } catch (err) { rememberOpsEvent({ kind: "kakao_category_buttons_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
+    const replies = categoryReplies.length ? [...categoryReplies, ...(summaryReplies || [])] : summaryReplies;
+    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice, replies);
   }
   return kakaoSavedReplyV229148(env, `${firstNotice}${icon} ${typeText} ${newCount ? "저장했어요" : "중복 저장 안 함"} 😊\n${resultLine}\n날짜: ${saved.transaction_date}\n가계부: ${householdLine}\n${numberedLine}${parsed.type === "income" ? `\n수입자: ${payerName}` : `\n지출자: ${payerName}`}${feedbackLine ? `\n${feedbackLine}` : ""}${editGuide}${finalizeNotice}${pinTip}${flowStopNotice}`, summaryReplies);
   } finally { if (messageLease?.acquired && !context.messageLeasePromise) await deferKakaoAfterReply(env, () => releaseOperationLease(env, messageLease), { cost: 1, critical: true }); }

@@ -13,9 +13,9 @@ import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
-import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
+import { extractAmount, normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import { currentMonthKst, detectPaymentMethod, validMonth } from "../nlu/date-payment.js";
-import { inferCategory } from "../nlu/category-rules.js";
+import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
 import { parseStrictAmount } from "../domain/strict-input.js";
 // @build:imports-end
 
@@ -424,7 +424,29 @@ function inferPaymentAssetFromText(text = "", assets = []) {
 // 걸리면 가장 긴 키워드(가장 구체적인 말)가 이긴다. 길이가 같으면 목록 앞쪽(직접 만든 분류 → 기본 분류 카드 → 그 밖의
 // 카드)이 이긴다. 예전에는 분류를 "가장 긴 키워드를 가진 분류" 순으로 세운 뒤 그 분류의 아무 키워드나 걸리면 끝냈다.
 // 그래서 '주간용돈봉투'가 든 용돈 카드가 '커피' 한 마디로 '냠냠상회 커피'(식비 카드의 '냠냠상회')를 가져갔다.
-function inferCustomCategoryFromText(text = "", type = "expense", categories = []) {
+// V22.9.162 ③(Codex 처음 검토 P1 — 두 단계): 1단계 = 원문·메모(ownText)에서 맞은 키워드·카드 이름 가운데 가장 긴 것. 1단계가 비었을 때만 2단계 = 뒤에 붙인 기본
+// 판정 분류 이름까지 넣은 글(text)에서 앞 판 규칙 그대로(가장 긴 것). 사용자가 쓴 말에 사용자 키워드가 있으면 기본 분류 이름보다 먼저다 — 예전에는 기타지출 카드
+// (‘기타지출’ 4자)가 생기면 ‘모모네’(외식)가 다시 기타지출로, 카페/간식 카드가 있으면 기타지출로 고친 ‘커피머신’ 이 다시 카페/간식으로 저장됐다. 기본 분류 이름에서만
+// 맞는 매핑은 2단계라 앞 판과 같다(‘라떼’ = 카페/간식 카드가 ‘간식’ 키워드를 둔 다른 카드보다 길어 이긴다 — 한 단계로 겨루며 카드 이름만 빼던 고침은 이것을 깼다).
+// 1단계는 그 가장 긴 말이 낱말로 있을 때만 이긴다(customCategoryWholeWordV229162 — 앞뒤가 처음·끝·띄어쓰기·숫자·문장 부호, 두 글자 이상 말은 뒤에 조사가 붙어도).
+// 더 긴 낱말 속에만 있는 말(‘예약’ 속 ‘약’, ‘커피머신’ 속 ‘커피’)은 1단계로 이기지 않고 2단계(앞 판 규칙)로 간다 — 바탕과 견준 표에서 그런 부분 일치가 기본 분류
+// 이름의 더 긴 일치에 가려지지 않게 되어 ‘숙소 예약’ 이 의료/병원이 되던 것을 막는다(작업 증거 work/classifier-diff).
+// Codex 재검토(N5 P1): 낱말 조건은 후보마다 먼저 보고, 지난 후보 가운데 가장 긴 것을 고른다. 예전에는 모든 부분 일치 가운데 가장 긴 하나를 먼저 뽑고 그 하나만
+// 낱말인지 보아, 외식[점심]·생활[모모상] 에서 ‘모모상점 점심 5000원’ 이 ‘모모상’(낱말 속)에 막혀 온전한 ‘점심’ 을 놓치고 2단계(카페/간식)로 갔다.
+const CUSTOM_CATEGORY_WORD_EDGE_V229162 = /[\s\d/,.!?~()[\]{}"'“”‘’:;·]/;
+const CUSTOM_CATEGORY_WORD_TAILS_V229162 = ["에서", "하고", "이랑", "으로", "을", "를", "은", "는", "랑", "로", "에", "도", "이", "가", "과", "와", "의", "만"];
+function customCategoryWholeWordV229162(raw = "", key = "") {
+  if (!raw || !key) return false;
+  const edge = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
+  for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
+    if (!edge(raw[at - 1])) continue;
+    const rest = raw.slice(at + key.length);
+    if (edge(rest[0])) return true;
+    if (key.length >= 2 && CUSTOM_CATEGORY_WORD_TAILS_V229162.some((tail) => rest.startsWith(tail) && edge(rest[tail.length]))) return true;
+  }
+  return false;
+}
+function inferCustomCategoryLongestV229162(text = "", type = "expense", categories = [], { wholeWord = false } = {}) {
   const raw = normalizeText(text).toLowerCase();
   if (!raw) return "";
   let best = null;
@@ -432,17 +454,26 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
     if (!c?.name || (c.type || "expense") !== type) continue;
     for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
       const key = normalizeText(term).toLowerCase();
-      if (key && raw.includes(key) && (!best || key.length > best.length)) best = { name: c.name, length: key.length };
+      if (!key || !raw.includes(key) || (best && key.length <= best.key.length)) continue;
+      if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
+      best = { name: c.name, key };
     }
   }
   return best ? best.name : "";
+}
+function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null } = {}) {
+  if (ownText !== null) {
+    const own = inferCustomCategoryLongestV229162(ownText, type, categories, { wholeWord: true });
+    if (own) return own;
+  }
+  return inferCustomCategoryLongestV229162(text, type, categories);
 }
 
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
-    const customCategory = inferCustomCategoryFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.category || ""}`, p.type, categories);
+    const customCategory = inferCustomCategoryFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.category || ""}`, p.type, categories, { ownText: `${p.raw_text || ""} ${p.memo || ""}` });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,
@@ -464,7 +495,11 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   const explicitPayment = String(fields.payment_method || "").trim();
   const clearedCategory = fields.manual_category === true && !explicitCategory;
   const clearedPayment = fields.manual_payment === true && !explicitPayment;
-  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategory(rawText, cleanType) || "";
+  // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
+  // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
+  const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
+  const tailMemo = () => cleanMemo(tailSource, extractAmount(normalizeText(tailSource))?.raw || "", cleanType, detectPaymentMethod(normalizeText(tailSource)), "");
+  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
   const basePayment = clearedPayment ? "" : explicitPayment || detectPaymentMethod(rawText) || "";
   try {
     const [customCategoryRows, paymentAssetRows] = await Promise.all([

@@ -46,8 +46,8 @@ const CATEGORY_RULES = [
   { name: "배달", type: "expense", weight: 84, words: ["배달","배민","요기요","쿠팡이츠"] },
   { name: "편의점", type: "expense", weight: 83, words: ["편의점","gs25","세븐일레븐","이마트24"], exact: ["cu"] },
   { name: "장보기", type: "expense", weight: 82, words: ["마트","이마트","홈플러스","롯데마트","코스트코","트레이더스","시장","농협","장보기","슈퍼","마켓","식료품","식자재","식재료","쌀","시리얼","반찬","김자반","계란값","우유값","과일값","야채값","과일가게","야채가게","컬리","쓱배송","ssg닷컴"], exact: ["계란","달걀","우유","과일","채소","야채","ssg"], except: ["우유 라떼","스마트","농협카드","농협체크","농협은행","농협계좌","농협통장","농협페이","시장조사"] },
-  { name: "카페/간식", type: "expense", weight: 80, words: ["커피","카페","스타벅스","스벅","이디야","투썸","메가커피","컴포즈","빽다방","간식","빵","디저트","베이커리","과자","아이스크림","마시멜로우","초콜릿","젤리","아메리카노","라떼","공차","배스킨라빈스","베스킨라빈스","파리바게뜨","파리바게트","뚜레쥬르","던킨","도넛","도너츠","케이크","케익","마카롱","음료"], except: ["카페인","카페트","카페이","공차기"] },
-  { name: "외식", type: "expense", weight: 78, words: ["외식","식당","점심","저녁","아침","밥","식사","김밥","라면","치킨","피자","햄버거","버거","맥도날드","국밥","분식","고기","회식","음식","술","맥주","소주","와인","쌀국수","삼겹살","갈비","곱창","막창","족발","보쌈","롯데리아","kfc","파스타","스테이크","돈까스","돈가스","라멘","우동","설렁탕","순대국","순댓국","찌개","냉면","칼국수","짜장","짬뽕","탕수육","마라탕","떡볶이","샐러드","샌드위치","서브웨이","도시락","브런치","뷔페","호프","야식","고깃집"], except: ["기술","예술","마술","무술","학술","술래","밥솥","호프만","라멘트"] },
+  { name: "카페/간식", type: "expense", weight: 80, words: ["커피","카페","스타벅스","스벅","이디야","투썸","메가커피","컴포즈","빽다방","간식","빵","디저트","베이커리","과자","아이스크림","마시멜로우","초콜릿","젤리","아메리카노","라떼","공차","배스킨라빈스","베스킨라빈스","파리바게뜨","파리바게트","뚜레쥬르","던킨","도넛","도너츠","케이크","케익","마카롱","음료","탕후루","두쫀쿠","호떡","젤라또","버블티","스무디","베이글"], except: ["카페인","카페트","카페이","공차기"], tail: ["빙수","와플"] },
+  { name: "외식", type: "expense", weight: 78, words: ["외식","식당","점심","저녁","아침","밥","식사","김밥","라면","치킨","피자","햄버거","버거","맥도날드","국밥","분식","고기","회식","음식","술","맥주","소주","와인","쌀국수","삼겹살","갈비","곱창","막창","족발","보쌈","롯데리아","kfc","파스타","스테이크","돈까스","돈가스","라멘","우동","설렁탕","순대국","순댓국","찌개","냉면","칼국수","짜장","짬뽕","탕수육","마라탕","떡볶이","샐러드","샌드위치","서브웨이","도시락","브런치","뷔페","호프","야식","고깃집","마라샹궈","포케","분짜","오마카세","찜닭","감자탕","해장국","곰탕"], exact: ["순대","타코"], except: ["기술","예술","마술","무술","학술","술래","밥솥","호프만","라멘트"], tail: ["훠궈","샤브샤브"] },
   { name: "육아/자녀", type: "expense", weight: 76, words: ["육아","어린이집","유치원","기저귀","분유","장난감","아이","키즈","학습지","어린이","아동","유아","아기","이유식"], except: ["아이패드","아이폰","아이맥","아이템","아이디","아이돌","아이스","아이섀도","아이라이너","아이크림","아이브로우","아이코스","아이허브","아이유","아이언","아이마스크","아이라인"] },
   { name: "교육/학습", type: "expense", weight: 75, words: ["교육","학원","수업","수강","강의","교재","학교","인강","문제집","자격증","등록금","공부","과외","학비","시험","토익","응시료"], except: ["시험관"] },
   { name: "도서", type: "expense", weight: 74, words: ["책","도서","서점","교보","알라딘","예스24","서적"], except: ["책상"] },
@@ -97,7 +97,18 @@ const AB_TYPE_HINTS = Object.freeze({
 // 1년 캐시되는 불변 자산. 홈 HTML 안에 규칙을 인라인으로 싣던 2,248 B 가 여기로
 // 옮겨오고, 규칙이 자라도 홈 HTML 은 더 이상 무거워지지 않는다. 규칙을 바꾸면 주소를 올린다(V22.9.80 T-16: v22976 → v22980,
 // 옛 주소는 AB_HISTORICAL_RUNTIME_ASSETS 의 옛 바이트). V22.9.95 R-16: 예외 낱말을 더해 v22993 → v22995.
-const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v22995.js";
+// V22.9.162: 음식 낱말(외식 10·순대·타코(exact — 순대국 속 순대·타코미터 속 타코는 세지 않는다)·카페/간식 9)과 카페/간식 예외(빙수기·와플기·와플메이커)를 더해 v22995 → v229162.
+// Codex 처음 검토(P1): 새 낱말이 기구·옷감 낱말 속에서 맞았다(타코미터 = 외식, 와플팬·빙수 기계 = 카페/간식). 타코는 정확히 ‘타코’ 일 때만(exact — 타코야끼·
+// 타코벨도 앞 판처럼 기타지출, 고친 분류는 키워드로 기억된다 ③), 와플·빙수는 기구(팬·기계·메이커·머신·틀·그릇)와 옷감(니트·셔츠·이불·담요·수건·원단) 예외,
+// 훠궈·샤브샤브는 냄비 예외를 더했다(띄어 쓴 꼴은 한 칸 — 분류기가 띄어쓰기를 한 칸으로 줄인다). 이 주소는 아직 운영에 나간 적이 없어 그대로 둔다.
+// Codex 재검토(P1-6): 예외 낱말을 더하는 길은 끝이 없다(와플 가디건·빙수 접시·와플 제조기가 또 나왔다). 1차 고침의 기구·옷감·냄비 예외를 모두 빼고, 위험한 네
+// 낱말(빙수·와플·훠궈·샤브샤브)은 words 가 아니라 tail 에 둔다 — 메모(금액·날짜·결제수단 말을 뺀 것)가 띄어쓰기 없는 한 낱말이고 그 말로 끝날 때만 그 분류다
+// (팥빙수·망고빙수·벨기에와플·마라훠궈·샤브샤브 = 그 분류, 와플팬·빙수기·와플 제조기·빙수 접시·와플 가디건·훠궈 냄비 = 기타지출 + 분류 단추). 판정은 서버
+// 분류기(inferCategoryFromMemoV229162 — 카카오 저장·웹 분류 요청·웹 저장·가져오기·키워드 기억의 판정)만 한다. 화면의 공유 분류기(inferInputCategory — 이미
+// 운영에 나간 1년 캐시 홈 스크립트에도 들어 있다)는 바꾸지 않아 tail 을 읽지 않는다: 그 화면의 임시 분류가 잠깐 기타지출이고, 빠른 입력은 서버 분류 요청 답으로,
+// 다른 화면은 저장 때 서버 분류로 바뀐다. 타코는 그대로 exact(정확히 ‘타코’ 일 때만). 이 주소는 아직 운영에 나간 적이 없어 그대로 둔다(바이트만 바뀐다).
+// 이미 있는 낱말이 받는 말(초밥=밥·닭갈비=갈비·부대찌개=찌개·붕어빵=빵)은 더하지 않았다. 한 글자 말은 넣지 않는다.
+const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v229162.js";
 const AB_CATEGORY_RULES_SCRIPT_TAG = `<script src="${AB_CATEGORY_RULES_ASSET_PATH}"></script>`;
 function abCategoryRulesJsAsset() {
   return `window.AB_CATEGORY_RULES=${JSON.stringify(CATEGORY_RULES)};window.AB_TYPE_HINTS=${JSON.stringify(AB_TYPE_HINTS)};`;
@@ -117,6 +128,23 @@ function inferCategory(text, type) {
   return inferInputCategory(normalizeText(text).toLowerCase(), type, CATEGORY_RULES);
 }
 
+// V22.9.162(Codex 재검토 P1-6): 기본 규칙이 기타지출(기타수입)을 낼 때만, 메모(부르는 쪽이 금액·날짜·결제수단 말을 뺀 것 — 문자열 또는 그것을 돌려주는 함수,
+// 필요할 때만 부른다)가 띄어쓰기 없는 한 낱말이고 그 구분 규칙의 tail 낱말로 끝나면 그 규칙의 분류다. 다른 규칙이 이미 맞았으면 그대로다(‘카페 와플’ = 카페).
+// 길이 상한(CATEGORY_TAIL_SOURCE_MAX_V229162): 메모 다듬기·글 다듬기는 긴 글에서 길이의 제곱으로 느려진다(같은 글자 10만 자 = 6초 남짓). 가져오기는 메모 칸이
+// 5 MiB 까지 들어와 메모를 다듬기만 해도 몇 시간이 걸렸다(그 줄은 메모 160자 상한으로 어차피 거절된다). 한 낱말 메모는 이보다 훨씬 짧으므로, 상한을 넘는 글은
+// 다듬지 않고 기본 규칙 답 그대로다 — 함수로 메모를 넘기는 곳(가져오기·웹 분류)은 다듬기 전에 원본 길이를 같은 상한으로 본다.
+const CATEGORY_TAIL_SOURCE_MAX_V229162 = 200;
+function inferCategoryFromMemoV229162(text, type, memo = "") {
+  const found = inferCategory(text, type);
+  if (!/^기타/.test(found)) return found;
+  const value = typeof memo === "function" ? memo() : memo;
+  if (String(value || "").length > CATEGORY_TAIL_SOURCE_MAX_V229162) return found;
+  const word = normalizeText(value).toLowerCase();
+  if (!word || /\s/.test(word)) return found;
+  const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => word.endsWith(tail)));
+  return rule ? rule.name : found;
+}
+
 // V22.9.79: 메모 다듬기의 본문은 화면 빠른 입력과 함께 쓰는 공유 함수(client/shared-input-nlu.js cleanInputMemo)로 옮겼다(V77 N-11·N-13).
 function cleanMemo(raw, amountRaw, type, paymentMethod, category) {
   return cleanInputMemo(raw, amountRaw, type, paymentMethod, category);
@@ -124,6 +152,7 @@ function cleanMemo(raw, amountRaw, type, paymentMethod, category) {
 // @build:exports-start
 export {
   AB_CATEGORY_RULES_ASSET_PATH, AB_CATEGORY_RULES_SCRIPT_TAG, CATEGORY_RULES,
-  LEGACY_CATEGORY_SPLITS, abCategoryRulesJsAsset, cleanMemo, inferCategory, normalizeCategoryName,
+  CATEGORY_TAIL_SOURCE_MAX_V229162, LEGACY_CATEGORY_SPLITS, abCategoryRulesJsAsset, cleanMemo,
+  inferCategoryFromMemoV229162, normalizeCategoryName,
 };
 // @build:exports-end

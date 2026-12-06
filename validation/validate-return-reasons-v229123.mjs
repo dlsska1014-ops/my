@@ -6,6 +6,11 @@
 // 읽기 둘(예산·이번 달 기록)은 저장과 나란히 던지고 시간 상자로 받는다: 읽기가 실패하거나 늦으면 그 줄만 빠지고 기록은 저장된다.
 // 네트워크를 쓰지 않는다(메모리 픽스처). 시계는 장면마다 고정한다(2026-11-10 화, 11-09 월, 11-02 월·월초, 11-05 목·월초).
 // 실행: node validation/validate-return-reasons-v229123.mjs  (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
+// V22.9.162 ①(2026-12-05 사용자 결정 — 저장 답 한 줄 = 그 분류의 쓴 돈 / 예산 · 남은 돈): 지출 줄의 꼴이 바뀌어 기대값을 고쳐 썼다. 붙이는 조건(한 건·이번 달 날짜·
+// 첫 기록 답 아님·350 ms 안의 읽기 둘·1,000행 미만·끄는 변수)과 수입 줄은 그대로다. 새 꼴: (a) 그 분류를 덮는 분류 예산 = ‘📊 이번 달 식비 16,500원 / 100,000원 ·
+// 83,500원 남음 (17%)’(85% 이상 ⚠️, 넘기면 ‘🚨 … · 6,500원 넘었어요 (165%)’) (b) 전체 예산만 = ‘📊 이번 달 식비 16,500원 · 전체 예산 75,500원 남음 (25%)’
+// (c) 분류 예산이 이 분류를 덮지 않음 = ‘… · 1건 (예산 없음)’ (d) 그 달 예산 없음 = ‘📊 이번 달 식비 16,500원 · 2건’. 합계를 보던 장면은 같은 분류의 기록으로 바꿔
+// 같은 뜻(웹 기록·방금 기록을 한 번씩 더한다)을 본다. 자세한 장면은 validate-v229162-kakao.
 import { app, BASE, counter, fixture, intercept, failure } from "./lib-audit-v22934.mjs";
 import { kakaoSaveFeedbackTextV229123, budgetSummary } from "../src/index.js";
 
@@ -69,44 +74,44 @@ const BUDGETS_GET = (url, method) => method === "GET" && url.pathname === "/rest
     { id: "c", type: "expense", amount: 8000, category: "택시" }, { id: "d", type: "income", amount: 3000000, category: "급여" },
   ];
   const food = { id: "b", type: "expense", category: "식비" };
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [], food), "📊 이번 달 지출 24,500원 · 3건", "예산 없음: 이번 달 지출 합계와 건수(수입은 세지 않는다)");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], food), "📊 이번 달 식비 예산 17% 사용 · 83,500원 남음", "분류 예산: 사용률(반올림)과 남은 금액");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 19000 }], food), "⚠️ 이번 달 식비 예산 87% 사용 · 2,500원 남음", "분류 예산 85% 이상: 주의 표시");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 16500 }], food), "⚠️ 이번 달 식비 예산 100% 사용 · 0원 남음", "분류 예산을 꼭 맞게 씀: 초과가 아니다");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 10000 }], food), "🚨 이번 달 식비 예산 6,500원 초과 (165%)", "분류 예산 초과: 넘은 금액과 사용률");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "__total", amount: 100000 }], food), "📊 이번 달 예산 25% 사용 · 75,500원 남음", "전체 예산만: 전체 사용률(지출 전부)");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "__total", amount: 20000 }], food), "🚨 이번 달 예산 4,500원 초과 (123%)", "전체 예산 초과");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], { id: "c", type: "expense", category: "택시" }), "📊 이번 달 지출 24,500원 · 3건", "분류별 예산이 있지만 저장한 분류에는 예산이 없음: 이번 달 지출 합계");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }, { category: "__total", amount: 999 }], { id: "c", type: "expense", category: "택시" }), "📊 이번 달 지출 24,500원 · 3건", "분류별 예산이 있으면 직접 정한 전체 예산은 쓰지 않는다(예산 현황과 같은 규칙)");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 0 }], food), "📊 이번 달 지출 24,500원 · 3건", "0원 예산은 예산 없음");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "__income", amount: 5000000 }], food), "📊 이번 달 지출 24,500원 · 3건", "예상 수입만 저장된 달: 예산 없음");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [], food), "📊 이번 달 식비 16,500원 · 2건", "예산 없음: 그 분류의 이번 달 쓴 돈과 건수(수입·다른 분류는 세지 않는다)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], food), "📊 이번 달 식비 16,500원 / 100,000원 · 83,500원 남음 (17%)", "분류 예산: 쓴 돈 / 예산 · 남은 금액(사용률 반올림)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 19000 }], food), "⚠️ 이번 달 식비 16,500원 / 19,000원 · 2,500원 남음 (87%)", "분류 예산 85% 이상: 주의 표시");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 16500 }], food), "⚠️ 이번 달 식비 16,500원 / 16,500원 · 0원 남음 (100%)", "분류 예산을 꼭 맞게 씀: 초과가 아니다");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 10000 }], food), "🚨 이번 달 식비 16,500원 / 10,000원 · 6,500원 넘었어요 (165%)", "분류 예산 초과: 넘은 금액과 사용률");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "__total", amount: 100000 }], food), "📊 이번 달 식비 16,500원 · 전체 예산 75,500원 남음 (25%)", "전체 예산만: 그 분류의 쓴 돈 + 전체 예산의 남은 금액·사용률(지출 전부)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "__total", amount: 20000 }], food), "🚨 이번 달 식비 16,500원 · 전체 예산 4,500원 넘었어요 (123%)", "전체 예산 초과");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], { id: "c", type: "expense", category: "택시" }), "📊 이번 달 택시 8,000원 · 1건 (예산 없음)", "분류별 예산이 있지만 저장한 분류에는 예산이 없음: 그 분류 누적 (예산 없음)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }, { category: "__total", amount: 999 }], { id: "c", type: "expense", category: "택시" }), "📊 이번 달 택시 8,000원 · 1건 (예산 없음)", "분류별 예산이 있으면 직접 정한 전체 예산은 쓰지 않는다(예산 현황과 같은 규칙)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 0 }], food), "📊 이번 달 식비 16,500원 · 2건", "0원 예산은 예산 없음");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "__income", amount: 5000000 }], food), "📊 이번 달 식비 16,500원 · 2건", "예상 수입만 저장된 달: 예산 없음");
   t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], { id: "d", type: "income", category: "급여" }), "📊 이번 달 수입 3,000,000원", "수입을 저장하면 이번 달 수입 합계");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [], food, { refundDeductions: [{ amount: 4000, category: "식비" }] }), "📊 이번 달 지출 20,500원 · 3건", "연결한 환불은 지출 합계에서 뺀다(요약과 같은 규칙)");
-  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], food, { refundDeductions: [{ amount: 4000, category: "식비" }] }), "📊 이번 달 식비 예산 13% 사용 · 87,500원 남음", "연결한 환불은 그 분류 사용액에서 뺀다(예산 현황과 같은 규칙)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [], food, { refundDeductions: [{ amount: 4000, category: "식비" }] }), "📊 이번 달 식비 12,500원 · 2건", "연결한 환불은 그 분류의 쓴 돈에서 뺀다(요약과 같은 규칙)");
+  t.eq(kakaoSaveFeedbackTextV229123(rows, [{ category: "식비", amount: 100000 }], food, { refundDeductions: [{ amount: 4000, category: "식비" }] }), "📊 이번 달 식비 12,500원 / 100,000원 · 87,500원 남음 (13%)", "연결한 환불은 그 분류 사용액에서 뺀다(예산 현황과 같은 규칙)");
   // 예산 계산 함수(budgetSummary)와 같은 숫자다 — 상위·하위 분류를 펼친 사용액 포함.
   const nested = [{ id: "n1", type: "expense", amount: 30000, category: "외식" }, { id: "n2", type: "expense", amount: 9000, category: "식비" }];
   const summary = budgetSummary(nested, [{ category: "식비", amount: 200000 }]);
   const own = summary.categoryAlerts.find((b) => b.category === "식비");
   const line = kakaoSaveFeedbackTextV229123(nested, [{ category: "식비", amount: 200000 }], { id: "n1", type: "expense", category: "외식" });
-  t.ok(line === `📊 이번 달 식비 예산 ${own.rate}% 사용 · ${won(own.budget - own.spent)}원 남음`, `하위 분류(외식)를 저장하면 그 분류를 품은 예산 줄의 숫자를 쓴다 (${line})`);
+  t.ok(line === `📊 이번 달 식비 ${won(own.spent)}원 / ${won(own.budget)}원 · ${won(own.budget - own.spent)}원 남음 (${own.rate}%)`, `하위 분류(외식)를 저장하면 그 분류를 품은 예산 줄의 이름·숫자를 쓴다 (${line})`);
   t.ok(!/https?:|undefined|NaN/.test(line), "문구에 주소·undefined·NaN 없음");
 }
 
 // ── 2. 저장 답의 한 줄(개인 대화) — 숫자가 ‘이번 달 요약’·‘예산 현황’ 과 같다 ─────────────────
 await at("2026-11-10", () => fixture(async (fx) => {
   clean(fx);
-  tx(fx, "2026-11-03", 30000); tx(fx, "2026-11-04", 2000000, { type: "income", category: "급여" }); tx(fx, "2026-10-30", 77000);
+  tx(fx, "2026-11-03", 30000, { category: "외식" }); tx(fx, "2026-11-04", 2000000, { type: "income", category: "급여" }); tx(fx, "2026-10-30", 77000, { category: "외식" }); tx(fx, "2026-11-05", 9000, { category: "택시" });
   const first = await say(fx, "점심 12100원");
   t.ok(first.text.includes("저장했어요"), "예산 없는 가계부: 저장됨");
-  t.eq(lineOf(first.text), "📊 이번 달 지출 42,100원 · 2건", "예산 없는 가계부: 웹에서 넣은 이번 달 기록까지 더한 지출 합계와 건수(지난달 기록·수입은 빼고)");
+  t.eq(lineOf(first.text), "📊 이번 달 외식 42,100원 · 2건", "예산 없는 가계부: 웹에서 넣은 이번 달 같은 분류 기록까지 더한 쓴 돈과 건수(지난달 기록·수입·다른 분류는 빼고)");
   const lines = first.text.split("\n");
   t.ok(lines.indexOf(lineOf(first.text)) === lines.findIndex((l) => l.startsWith("지출자:")) + 1, "한 줄은 ‘지출자:’ 바로 아래에 있다");
   t.ok(first.text.includes("수정:") && first.text.includes("삭제:"), "고치는 법 안내는 그대로 있다");
   t.ok(noUrl(first.text) && first.quick.length === 0, "화요일·10일: 단추 없음, 글에 주소 없음");
-  const second = await say(fx, "커피 4600원");
-  t.eq(lineOf(second.text), "📊 이번 달 지출 46,700원 · 3건", "둘째 기록: 합계와 건수가 늘어난다");
+  const second = await say(fx, "저녁 4600원");
+  t.eq(lineOf(second.text), "📊 이번 달 외식 46,700원 · 3건", "둘째 기록: 합계와 건수가 늘어난다");
   const summary = await say(fx, "이번 달 요약");
-  t.ok(summary.text.includes("46,700원"), `‘이번 달 요약’ 의 지출과 같은 숫자다 (${summary.text.split("\n").filter((l) => l.includes("지출")).join(" / ").slice(0, 120)})`);
+  t.ok(summary.text.includes("외식: 46,700원"), `‘이번 달 요약’ 의 지출과 같은 숫자다 (${summary.text.split("\n").filter((l) => l.includes("지출")).join(" / ").slice(0, 120)})`);
   const income = await say(fx, "용돈 50000원 받음");
   t.eq(lineOf(income.text), "📊 이번 달 수입 2,050,000원", "수입 기록: 이번 달 수입 합계");
   t.eq(homeRows(fx).filter((row) => row.source !== "web").length, 3, "세 건 모두 저장됨");
@@ -118,13 +123,13 @@ await at("2026-11-10", () => fixture(async (fx) => {
   tx(fx, "2026-11-02", 150000);
   const saved = await say(fx, "점심 36000원");
   const line = lineOf(saved.text);
-  t.eq(line, "📊 이번 달 식비 예산 62% 사용 · 114,000원 남음", "분류 예산: 사용률과 남은 금액");
+  t.eq(line, "📊 이번 달 식비 186,000원 / 300,000원 · 114,000원 남음 (62%)", "분류 예산: 쓴 돈 / 예산 · 남은 금액(하위 분류 외식을 저장해도 식비 예산 줄)");
   const status = await say(fx, "예산 현황");
   t.ok(status.text.includes("식비: 186,000원 사용 / 114,000원 남음 · 62%"), `‘예산 현황’ 의 그 분류 줄과 같은 숫자다 (${status.text.split("\n").find((l) => l.includes("식비:")) || ""})`);
   const taxi = await say(fx, "택시 8100원");
-  t.eq(lineOf(taxi.text), "📊 이번 달 지출 194,100원 · 3건", "예산을 잡지 않은 분류를 저장하면 이번 달 지출 합계");
+  t.eq(lineOf(taxi.text), "📊 이번 달 택시 8,100원 · 1건 (예산 없음)", "예산을 잡지 않은 분류를 저장하면 그 분류 누적 (예산 없음)");
   const over = await say(fx, "점심 120000원");
-  t.eq(lineOf(over.text), "🚨 이번 달 식비 예산 6,000원 초과 (102%)", "예산을 넘기면 초과 금액");
+  t.eq(lineOf(over.text), "🚨 이번 달 식비 306,000원 / 300,000원 · 6,000원 넘었어요 (102%)", "예산을 넘기면 넘은 금액");
 }));
 
 await at("2026-11-10", () => fixture(async (fx) => {
@@ -132,7 +137,7 @@ await at("2026-11-10", () => fixture(async (fx) => {
   budget(fx, "2026-11", "__total", 1000000);
   tx(fx, "2026-11-02", 841900);
   const saved = await say(fx, "택시 8100원");
-  t.eq(lineOf(saved.text), "⚠️ 이번 달 예산 85% 사용 · 150,000원 남음", "전체 예산만 있는 가계부: 전체 사용률(85% 이상이면 주의 표시)");
+  t.eq(lineOf(saved.text), "⚠️ 이번 달 택시 8,100원 · 전체 예산 150,000원 남음 (85%)", "전체 예산만 있는 가계부: 그 분류의 쓴 돈 + 전체 예산 사용률(85% 이상이면 주의 표시)");
   const status = await say(fx, "예산 현황");
   t.ok(status.text.includes("남은 예산: 150,000원") && status.text.includes("사용률: 85%"), "‘예산 현황’ 의 남은 예산·사용률과 같은 숫자다");
 }));
@@ -247,16 +252,16 @@ for (const value of ["", "0", "false", "off", "no"]) {
   for (const [count, expected] of [[1000, false], [998, true]]) {
     await at("2026-11-10", () => fixture(async (fx) => {
       clean(fx);
-      for (let i = 0; i < count; i += 1) tx(fx, "2026-11-0" + (1 + (i % 9)), 100);
+      for (let i = 0; i < count; i += 1) tx(fx, "2026-11-0" + (1 + (i % 9)), 100, { category: "외식" });
       const saved = await say(fx, "점심 14100원");
       t.ok(saved.text.includes("저장했어요") && !!lineOf(saved.text) === expected, `이번 달 기록 ${count}건 + 한 건: 한 줄 ${expected ? "있음" : "없음"}`);
-      if (expected) t.eq(lineOf(saved.text), `📊 이번 달 지출 ${won(count * 100 + 14100)}원 · ${count + 1}건`, "999건째: 합계가 맞다");
+      if (expected) t.eq(lineOf(saved.text), `📊 이번 달 외식 ${won(count * 100 + 14100)}원 · ${count + 1}건`, "999건째: 합계가 맞다");
     }));
   }
   // 읽기가 저장보다 먼저 끝나 방금 기록을 못 본 경우: 그 기록을 더해 센다(한 번만).
   await at("2026-11-10", () => fixture(async (fx) => {
     clean(fx);
-    tx(fx, "2026-11-03", 30000);
+    tx(fx, "2026-11-03", 30000, { category: "외식" });
     const stop = intercept(async ({ url, method, forward }) => {
       if (!FEEDBACK_ROWS_GET(url, method)) return undefined;
       const response = await forward();
@@ -265,16 +270,16 @@ for (const value of ["", "0", "false", "off", "no"]) {
     });
     let saved;
     try { saved = await say(fx, "점심 14200원"); } finally { stop(); }
-    t.eq(lineOf(saved.text), "📊 이번 달 지출 44,200원 · 2건", "읽은 줄에 방금 기록이 없어도 합계에 한 번 들어간다");
+    t.eq(lineOf(saved.text), "📊 이번 달 외식 44,200원 · 2건", "읽은 줄에 방금 기록이 없어도 합계에 한 번 들어간다");
   }));
   // 읽은 줄에 방금 기록이 있으면 두 번 세지 않는다(읽기가 저장 뒤에 끝난 경우 — 읽기를 늦춘다).
   await at("2026-11-10", () => fixture(async (fx) => {
     clean(fx);
-    tx(fx, "2026-11-03", 30000);
+    tx(fx, "2026-11-03", 30000, { category: "외식" });
     const stop = intercept(async ({ url, method, forward }) => { if (FEEDBACK_ROWS_GET(url, method)) { await new Promise((resolve) => setTimeout(resolve, 120)); return forward(); } });
     let saved;
     try { saved = await say(fx, "점심 14300원"); } finally { stop(); }
-    t.ok(["📊 이번 달 지출 44,300원 · 2건", ""].includes(lineOf(saved.text)), `읽기가 저장 뒤에 끝나도 두 번 세지 않는다 (${lineOf(saved.text) || "줄 없음"})`);
+    t.ok(["📊 이번 달 외식 44,300원 · 2건", ""].includes(lineOf(saved.text)), `읽기가 저장 뒤에 끝나도 두 번 세지 않는다 (${lineOf(saved.text) || "줄 없음"})`);
   }));
 }
 
@@ -282,12 +287,12 @@ for (const value of ["", "0", "false", "off", "no"]) {
 {
   const run = (shift) => at("2026-11-30", () => fixture(async (fx) => {
     clean(fx);
-    tx(fx, "2026-11-03", 30000);
+    tx(fx, "2026-11-03", 30000, { category: "외식" });
     const stop = intercept(({ url, method }) => { if (shift && method === "POST" && url.pathname === "/rest/v1/transactions") globalThis.__AB_QA_FIXED_NOW_MS = Date.parse("2026-12-01T00:00:01+09:00"); });
     try { return await say(fx, "야식 18100원"); } finally { stop(); }
   }), "23:59");
   const before = await run(false), after = await run(true);
-  t.ok(before.text.includes("저장했어요") && before.text.includes("2026-11-30") && lineOf(before.text) === "📊 이번 달 지출 48,100원 · 2건", `말일 23:59 기록(자정 전에 끝남): 한 줄 있음 (${lineOf(before.text) || "줄 없음"})`);
+  t.ok(before.text.includes("저장했어요") && before.text.includes("2026-11-30") && lineOf(before.text) === "📊 이번 달 외식 48,100원 · 2건", `말일 23:59 기록(자정 전에 끝남): 한 줄 있음 (${lineOf(before.text) || "줄 없음"})`);
   t.ok(after.text.includes("저장했어요") && after.text.includes("2026-11-30") && !lineOf(after.text), `말일 23:59 기록(저장 중에 달이 넘어감): 한 줄 없음 (${lineOf(after.text) || "줄 없음"})`);
 }
 
@@ -299,7 +304,7 @@ await at("2026-11-10", () => fixture(async (fx) => {
   const linked = await say(fx, "단톡방 연결 HOME2265", { room: ROOM });
   t.ok(/연결/.test(linked.text), `단톡방 연결 준비: ${linked.text.slice(0, 60)}`);
   const saved = await say(fx, "점심 36100원", { room: ROOM });
-  t.eq(lineOf(saved.text), "📊 이번 달 식비 예산 12% 사용 · 263,900원 남음", "단톡방 기록 답에도 한 줄이 붙는다");
+  t.eq(lineOf(saved.text), "📊 이번 달 식비 36,100원 / 300,000원 · 263,900원 남음 (12%)", "단톡방 기록 답에도 한 줄이 붙는다");
   t.ok(noUrl(saved.text) && saved.buttons.length === 0, "단톡방·화요일: 단추 없음, 글에 주소 없음");
   t.ok((saved.body.template.outputs || []).length === 1 && !!saved.body.template.outputs[0].simpleText, "단톡방·화요일: 말풍선 하나(글)");
 }));
@@ -380,10 +385,10 @@ await at("2026-11-10", () => fixture(async (fx) => {
   t.eq(first.text.split(PIN_TIP).length - 1, 1, "첫 기록 답에 채팅방 고정 안내가 한 번 있다");
   t.ok(!lineOf(first.text), "첫 기록 답에는 ‘이번 달 …’ 한 줄을 붙이지 않는다(저장소 호출이 가장 많은 요청)");
   t.ok(noUrl(first.text), "첫 기록 답 글에 주소 없음");
-  const second = await say(fx, "커피 5100원", { user: newbie });
+  const second = await say(fx, "저녁 5100원", { user: newbie });
   t.ok(second.text.includes("저장했어요") && !second.text.includes(PIN_TIP), "둘째 기록 답에는 고정 안내가 없다");
   t.ok(!!lineOf(second.text), "둘째 기록부터 ‘이번 달 …’ 한 줄이 붙는다");
-  t.eq(lineOf(second.text), "📊 이번 달 지출 21,200원 · 2건", "둘째 기록의 합계는 첫 기록까지 더한 값");
+  t.eq(lineOf(second.text), "📊 이번 달 외식 21,200원 · 2건", "둘째 기록의 합계는 첫 기록(같은 분류)까지 더한 값");
 }));
 await at("2026-11-10", () => fixture(async (fx) => {
   const room = "9".repeat(64), opener = "d".repeat(64), joiner = "e".repeat(64);

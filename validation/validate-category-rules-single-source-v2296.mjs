@@ -31,10 +31,10 @@ const ORIGIN = "https://malhaebook.com";
 // ---------------------------------------------------------------------------
 // 1) 정본이 하나 있고, 캐시되는 자산으로 전달된다
 // ---------------------------------------------------------------------------
-const RULES_ASSET = "/assets/ab-category-rules-v22995.js";
+const RULES_ASSET = "/assets/ab-category-rules-v229162.js";
 const rulesResponse = await app.fetch(new Request(`${ORIGIN}${RULES_ASSET}`), {}, {});
 eq(rulesResponse.status, 200, "분류 규칙 자산이 서빙된다");
-eq(rulesResponse.headers.get("etag"), '"ab-category-rules-v22995-js"', "ETag 가 주소와 맞는다");
+eq(rulesResponse.headers.get("etag"), '"ab-category-rules-v229162-js"', "ETag 가 주소와 맞는다");
 ok(String(rulesResponse.headers.get("cache-control") || "").includes("immutable"), "1년 캐시 불변 자산이다");
 const rulesJs = await rulesResponse.text();
 
@@ -67,7 +67,15 @@ for (const word of ["스타벅스", "하이패스", "홈플러스", "넷플릭�
 const recStart = source.indexOf("function recommendCategory(");
 const recBody = source.slice(recStart, source.indexOf("\n}\n", recStart));
 eq((recBody.match(/\["([^"]+)", \//g) || []).length, 0, "저장 경로가 제 분류 표를 들고 있지 않다");
-ok(recBody.includes("return inferCategory("), "저장 경로가 정본에 위임한다");
+// V22.9.162(Codex 재검토 P1-6): 저장 경로는 정본 모듈(nlu/category-rules.js)의 inferCategoryFromMemoV229162 에 위임한다 — 그 함수는 inferCategory 를
+// 먼저 부르고, 답이 기타일 때만 같은 정본 표(CATEGORY_RULES 의 tail 칸 — 위험한 음식 낱말)로 메모 한 낱말의 끝말을 본다. 표가 하나인 것은 그대로다.
+ok(recBody.includes("return inferCategory(") || recBody.includes("return inferCategoryFromMemoV229162("), "저장 경로가 정본에 위임한다");
+{
+  const memoStart = source.indexOf("function inferCategoryFromMemoV229162(");
+  const memoBody = source.slice(memoStart, source.indexOf("\n}\n", memoStart));
+  ok(memoStart > 0 && memoBody.includes("const found = inferCategory(text, type);") && memoBody.includes("CATEGORY_RULES.find(") && !/\["[^"]+", \//.test(memoBody),
+    "정본 모듈의 메모 끝말 판정도 inferCategory 를 먼저 부르고 정본 표(CATEGORY_RULES)만 쓴다");
+}
 ok(source.includes("out.category = recommendCategory("), "저장 경로에서 그 함수가 여전히 쓰인다");
 // 두 갈래로 나뉜 옛 이름들은 지우지 않고 기록해 둔다 — 이미 저장된 기록에 남아 있다.
 ok(source.includes("const LEGACY_CATEGORY_SPLITS = Object.freeze({"), "옛 이름이 어느 갈래로 나뉘었는지 적어 두었다");
@@ -91,7 +99,7 @@ function slice(text, from, to) {
 
 // ① 홈 빠른입력 — 홈이 실제로 받는 캐시 자산에서 떼어낸다. 소스 문자열을 자르면
 //    템플릿 리터럴 이스케이프가 한 겹 더 껴서 브라우저가 받는 것과 다른 코드를 재게 된다.
-const shellJs = await (await app.fetch(new Request(`${ORIGIN}/assets/mobile-home-shell-v229160.js`), {}, {})).text();
+const shellJs = await (await app.fetch(new Request(`${ORIGIN}/assets/mobile-home-shell-v229162.js`), {}, {})).text();
 ok(shellJs.includes("window.AB_CATEGORY_RULES=["), "홈 셸 자산이 규칙을 함께 싣는다(요청이 늘지 않는다)");
 const noDom = { querySelectorAll: () => [] };
 const sharedType = slice(source,"function transactionTypeFromText(","\nfunction quickInputDate(");

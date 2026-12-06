@@ -357,6 +357,9 @@ const KAKAO_NLU_MARKS_V229148 = Object.freeze({
   // V22.9.153(Codex 검토 P2): 저장 직전 안전망이 저장하지 않고 되묻는 답(kakao/request-guards.js kakaoRecordGuardReplyV229120 — 예전 종류와 V22.9.153 의 새 종류 모두).
   // 앞 판들은 글로 읽어 ‘?’·고르는 말이 없는 안전망 답을 ok 로 셌다. 이름은 바꾸지 않는다(기록으로 읽힌 글이면 TRANSACTION 그대로).
   record_guard: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
+  // V22.9.162(Codex 처음 검토 P2): 기타지출 답의 분류 단추가 가리키던 기록이 아니어서(번호가 바뀜·없는 번호·이미 분류를 바꿈) 아무것도 고치지 않고 번호를 다시
+  // 확인해 달라는 답(kakao/edit-flow-v4.js handleKakaoEditCommandV4). 글에는 판정 낱말이 없어 표시 없이 읽으면 ok 다 — 만든 곳이 되묻기로 적는다(이름은 바꾸지 않는다).
+  edit_target_changed: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
   handled: Object.freeze({ intent: "", result: "ok", reason: "handled" }),
   // V22.9.148(6차 고침 중 찾은 것 — V148:C-73): 기록을 지우지 못한 답(저장소 거절·되돌릴 준비 실패)과 지웠는지 모르는 답은 저장 실패·결과 모름과 같이 센다
   // (kakao/edit-session-v4.js kakaoEditDeleteFailedReplyV229148). 앞 판들은 글에 ‘저장하지 못했어요’·‘저장 확인이 지연’ 이 없어 ok 로 셌다.

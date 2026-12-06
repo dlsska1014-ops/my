@@ -836,7 +836,8 @@ async function handleMyHouseholdLeave(request, env) {
     if (!summary?.left) throw new Error("household_leave_not_confirmed");
     try {
       const selectedId = await getKakaoSelectedHouseholdId(env, userId);
-      if (String(selectedId) === householdId) await clearKakaoSelectedHousehold(env, userId);
+      // V22.9.162(Codex 처음 검토 P2 — 같은 꼴을 더 찾음): 읽은 값일 때만 비운다(그사이 카카오에서 새로 고른 선택을 덮지 않는다).
+      if (String(selectedId) === householdId) await clearKakaoSelectedHousehold(env, userId, { ifValue: householdId });
       await removeMemberAlias(env, householdId, userId);
     } catch (cleanupErr) {
       rememberOpsEvent({ kind: "household_leave_cleanup_pending", severity: "warn", path: "/my/household/leave", method: "POST", detail: "selection or alias cleanup pending" });
