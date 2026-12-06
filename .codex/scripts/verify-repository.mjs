@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_161.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_162.sha256",
 );
 const validationScripts = [
   ["V22.9.162 카카오 판(저장 답 한 줄 = 그 분류의 이번 달 쓴 돈/예산·남은 돈 — ‘남은예산’ 분류 줄과 같은 숫자·예산 없는 분류는 그 분류 누적·여러 건/다른 달/첫 기록 답은 그대로 · ‘식비 얼마 썼어’ 같은 정확한 물음 꼴 + 그 가계부의 분류 이름 → 그 분류 한 장(요약·남은예산·잔액·예산 설정은 그대로) · 기타지출 한 건 답의 분류 단추(메모 낱말이 든 단추 글 — 번호가 바뀌면 고치지 않음)와 고친 분류의 가계부 키워드 기억(한 낱말만·다른 분류에서 빼기·30개 상한·잠금/쓰기 실패면 줄 없음) · 음식 낱말 사전 보강(분류 규칙 자산 새 주소, 끝말 규칙 그대로) · 1:1 좁은 자동 선택(활성 가계부 하나·소유자·방 흔적 없음·구성원 나 하나·지금 웹 로그인 식별 줄·고르기 흐름 없음·초대·연결 명령 아님 — 첫 기록은 방 연결과 같은 가계부 잠금을 INSERT 까지, 사람이 고르면 표시 지움, 방 연결이 자동 선택을 비움(요청당 50개)))", "validation/validate-v229162-kakao.mjs"],
