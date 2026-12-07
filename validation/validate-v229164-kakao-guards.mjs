@@ -10,7 +10,13 @@
 //  K8  열린 수정 창이 분류 물음(‘이번 달 외식’)을 삼키지 않는다.  K9  수정 창의 칸 고르기 전 ‘밥 5000원’ 은 두 길 안내(아무것도 바꾸지 않음).
 //  K10 반띵·더치페이·엔빵 + 금액 하나 + 내 몫 표시 없음 → 나눠 낸 돈 되묻기(‘반반치킨’ 은 그대로).
 //  K11 여러 줄 글에서 머리와 다른 날짜의 줄 뒤 날짜 없는 줄 → 날짜 둘 되묻기(‘11/3 … ⏎ 11/5 …’·날짜만 쓴 줄은 그대로).
-//  K12 반복 방지가 textCard 답과 ‘새로 저장 N건’ 답에도 켜지고, 여러 건 말의 예시는 첫 건 글.
+//  K12 반복 방지가 textCard 답과 ‘새로 저장 N건’ 답에도 켜지고, 여러 건 말의 예시는 ‘별도 구매 추가’ 후보가 되는 첫 건 글(없으면 예시 줄을 뺀다).
+// Codex 처음 검토 고침(같은 판): K1 기간 말이 낀 대출 이자(‘마통 이번달 이자’·맨 ‘대출’ — 대출 낱말은 수입으로 읽힌 그 기록의 글에서만), K2 띄어 쓴 ‘동’ 의 건물 번호 예외를
+// 주소 꼴로 좁힘·‘불짜리였어’, K3 결제수단 말 뒤 보조사·문장 앞 ‘카드로 결제 안 했어’, K4 사 준 말의 가장 가까운 주어, K5 ‘할인금액·할인액·할인받은 금액·쿠폰 사용 …’,
+// K6 적립 구절 안의 모으는 돈 말만, K7 수로 센 기간·달 머리·끝 말은 안내, K10 나눈 말 + 낸 사람이 남, K11 첫 줄 날짜와 관계없이 줄마다(놓침·지나침 — 되풀이 말 줄은
+// 말한 날짜가 아님, 줄 앞 날짜만 쓴 조각 ‘어제, …’ 의 날짜는 조각만 읽음), K12 예시 고르기.
+// 검사 보강: 저장 행의 가계부·사용자(T-R1 — 개인·방 가계부를 함께 가진 사람 장면 포함), 길마다 바탕(cca51ccb) 절대 DB 호출 수 + 상한 50(T-R2), K8 은 수정 창이 정말
+// 열렸는지·고른 기록·분류 답 글과 창 상태(T-R3).
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 시계는 장면마다 고정한다(KST — 월요일 12/07·월초 12/01·해 넘김 2027-01-02). 판 이름 글자는 적지 않는다.
 import crypto from "node:crypto";
 import { app, BASE, counter, fixture, intercept, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
@@ -41,7 +47,7 @@ const payloadFor = (utterance, { user, room = "" }) => {
   return { bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] };
 };
 const outputText = (o) => o?.simpleText?.text ?? [o?.textCard?.title, o?.textCard?.description].filter(Boolean).join("\n");
-const rowView = (row) => ({ id: row.id, date: String(row.transaction_date || ""), type: row.type, amount: Number(row.amount), category: String(row.category || ""), memo: String(row.memo || ""), pay: String(row.payment_method || ""), deleted: String(row.deleted_at || "") });
+const rowView = (row) => ({ id: row.id, date: String(row.transaction_date || ""), type: row.type, amount: Number(row.amount), category: String(row.category || ""), memo: String(row.memo || ""), pay: String(row.payment_method || ""), deleted: String(row.deleted_at || ""), house: String(row.household_id || ""), user: String(row.user_id || "") });
 // 스킬 요청 한 번(단톡방이면 앞에 봇 부르기). keep = 반복 방지·처리 중 표시를 지우지 않는다. DB 호출은 답을 낸 뒤의 일(waitUntil)까지 센다(inlineCalls = 답까지).
 async function say(fx, utterance, { user, room = "", keep = false, gap = 20 } = {}) {
   if (!keep) clearGuards();
@@ -92,24 +98,31 @@ const scene = (task, { today = "2026-12-07" } = {}) => withClock(today, () => fi
 const ymd = (base, deltaDays) => { const d = new Date(`${base}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + deltaDays); return d.toISOString().slice(0, 10); };
 let seq = 0;
 // 말마다 새 사람(1:1 = 개인 가계부, 방 = 새 방). 데움 기록 한 건(첫 기록 길이 아닌 보통 길) 뒤 10분 지나 시험 말을 보낸다. 방은 다른 사람의 기록도 하나 둔다.
+// 데움 기록의 가계부·사용자(house·userId)를 적어 두고 저장하는 말은 같은 가계부·사용자에 저장됐는지 본다(Codex 처음 검토 T-R1).
 async function fresh(fx, where, today) {
   seq += 1;
   const user = hex(`${where}-${today}-${seq}`), room = where === "방" ? hex(`room-${today}-${seq}`) : "";
   at(today, "09:00");
   if (room) await say(fx, "물 1000원", { user: hex(`${where}-${today}-${seq}-other`), room });
-  await say(fx, "물 1000원", { user, room });
+  const warm = await say(fx, "물 1000원", { user, room });
   globalThis.__AB_QA_FIXED_NOW_MS += 600_000;
-  return { user, room };
+  return { user, room, house: warm.added[0]?.house || "", userId: warm.added[0]?.user || "" };
 }
+// 저장한 기록이 모두 그 사람의 그 가계부(1:1 = 개인, 방 = 방 가계부)·그 사용자인가.
+const sameTarget = (reply, who) => reply.added.length > 0 && !!who.house && !!who.userId && reply.added.every((r) => r.house === who.house && r.user === who.userId);
 async function once(fx, where, today, utterance) {
   const who = await fresh(fx, where, today);
   return { ...(await say(fx, utterance, who)), who };
 }
 // 방 답은 봇 부르기(‘@말해가계부 ’)와 끝 한 줄을 뗀 글로 1:1 글과 견주고, 봇 부르기가 실제로 붙었는지 따로 본다(어디에 붙는지는 validate-v229134-room-hints 가 본다).
 const plain = (where, text) => (where === "방" ? withoutRoomMention(text) : String(text));
-const CALLS = { "1:1": { ask: [], save: [] }, "방": { ask: [], save: [] } };
+// 길마다 DB 호출 수(답을 낸 뒤의 일까지). ask = 되묻기, save = 한 건 저장, multi = 여러 건 저장.
+const CALLS = { "1:1": { ask: [], save: [], multi: [] }, "방": { ask: [], save: [], multi: [] } };
+const PATH_CALLS = {};
+const notePath = (name, calls) => { (PATH_CALLS[name] ||= []).push(calls); };
 
 // ── 되묻기 글(이미 있는 글 + 새 글) ───────────────────────────────────────────────────────────────────────────────
+const TYPE_ASK_MANY = "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.\n예: 수입 중고 자전거 15만원";
 const typeAsk = (utterance) => `수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n쓴 돈이면 ‘지출 ${utterance}’, 들어온 돈이면 ‘수입 ${utterance}’처럼 앞에 구분을 붙여 다시 보내 주세요.`;
 const CURRENCY = "원화가 아닌 금액으로 보여서 저장하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 기념품 43500원";
 const notDone = (said) => `‘${said}’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`;
@@ -134,7 +147,8 @@ async function expectSave(fx, where, today, utterance, wanted, label) {
   const withCategory = wanted.some((w) => w.split("|").length > 3);
   const got = reply.added.map((r) => `${r.date}|${r.type}|${r.amount}${withCategory ? `|${r.category}` : ""}`).join(" / ");
   check(() => eq(got, wanted.join(" / "), `${label} [${where} ${today}] ‘${head(utterance)}’ 저장 (${head(reply.first)})`), label);
-  if (wanted.length === 1) CALLS[where].save.push([reply.calls, `${today} ${head(utterance)}`]);
+  check(() => ok(sameTarget(reply, reply.who), `${label} [${where} ${today}] ‘${head(utterance)}’ 저장한 가계부·사용자 = 그 사람의 ${where === "방" ? "방" : "개인"} 가계부 (${reply.added.map((r) => `${r.house.slice(0, 8)}/${r.user}`).join(",")} · 기대 ${reply.who.house.slice(0, 8)}/${reply.who.userId})`), `${label} 가계부`);
+  CALLS[where][wanted.length === 1 ? "save" : "multi"].push([reply.calls, `${today} ${head(utterance)}`]);
   return reply;
 }
 
@@ -155,6 +169,18 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
       await expectSave(fx, where, today, "전세대출 이자 400000원", [`${today}|expense|400000`], "K1 대조");
       await expectSave(fx, where, today, "수입 리볼빙 이자 30000원", [`${today}|income|30000`], "K1 단추 글");
       await expectSave(fx, where, today, "지출 리볼빙 이자 30000원", [`${today}|expense|30000`], "K1 단추 글");
+      // Codex 처음 검토 K1: 대출 낱말과 ‘이자’ 사이의 기간 말, 맨 ‘대출’ + 기간 말.
+      for (const u of ["마통 이번달 이자 30000원", "마통 이번 달 이자 30000원", "마통 지난달 이자 30000원", "리볼빙 월 이자 30000원", "카드론 한 달 치 이자 30000원", "카드론 3개월 치 이자 90000원",
+        "마통 이번달의 이자 30000원", "대출 이번달 이자 300000원", "은행 대출 이번달 이자 300000원"]) await expectAsk(fx, where, today, u, typeAsk(u), "K1 대출 이자(기간 말)");
+      await expectSave(fx, where, today, "예금 이번달 이자 30000원", [`${today}|income|30000|이자배당`], "K1 대조(기간 말)");
+      await expectSave(fx, where, today, "이번달 이자 30000원", [`${today}|income|30000|이자배당`], "K1 대조(기간 말)");
+      await expectSave(fx, where, today, "전세 보증금 이자 30000원", [`${today}|income|30000|이자배당`], "K1 대조(목록 밖 말)");
+      await expectSave(fx, where, today, "대출 이번 달 이자 납부 300000원", [`${today}|expense|300000|대출/이자`], "K1 대조(지출로 읽힌 맨 대출)");
+      // 대출 낱말은 수입으로 읽힌 그 기록의 글에서만 본다 — 다른 수입 기록이 함께 있어도 지출로 맞게 읽힌 대출 이자는 묻지 않는다.
+      await expectSave(fx, where, today, "월급 3000000원 대출 이자 300000원", [`${today}|income|3000000|급여`, `${today}|expense|300000|대출/이자`], "K1 대조(다른 수입 기록)");
+      await expectSave(fx, where, today, "예금 이자 30000원 대출 이자 300000원", [`${today}|income|30000|이자배당`, `${today}|expense|300000|대출/이자`], "K1 대조(다른 수입 기록)");
+      await expectSave(fx, where, today, "월급 3000000원 마통 이자 납부 30000원", [`${today}|income|3000000`, `${today}|expense|30000`], "K1 대조(다른 수입 기록)");
+      await expectAsk(fx, where, today, "월급 3000000원 대출 이번달 이자 300000원", TYPE_ASK_MANY, "K1 대출 이자(여러 건 중 하나)");
       // K2 띄어 쓴 외화
       for (const u of ["쌀국수 50000 동", "100 페소", "기념품 100 페소", "호텔 100 불", "호텔 100 링깃", "인형 5000 루피", "50000 동 사용"]) await expectAsk(fx, where, today, u, CURRENCY, "K2 외화");
       for (const [u, amount] of [["101동 관리비 50000원", 50000], ["101동 관리비 50000", 50000], ["100엔샵 3000원", 3000], ["3동 2호 택배 3000원", 3000], ["불고기 15000원", 15000], ["15000 불고기", 15000], ["택시 8000 동대문", 8000], ["커피 3000 동안 마심", 3000], ["1000 불량품", 1000], ["루피 인형 5000원", 5000]]) {
@@ -162,10 +188,16 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
       }
       // 띄어 쓴 건물 번호 ‘동’ 도 외화로 묻지 않고 관리비 금액을 저장한다. ‘101 동 1203호 …’ 는 ‘N호’ 예외만으로, ‘101 동 관리비 50000원’ 은 다른 금액의 원·천·만 예외만으로
       // 갈리는 말이다(붙여 쓴 ‘101동’ 은 수에 붙은 ‘동’ 규칙이 먼저 받는다). 띄어 쓴 ‘101’ 이 따로 101원 기록이 되는 것은 해석기의 예전 동작이라 여기서 고정하지 않는다.
-      for (const [u, amount] of [["101 동 1203호 관리비 187000", 187000], ["101 동 관리비 50000원", 50000]]) {
+      for (const [u, amount, word] of [["101 동 1203호 관리비 187000", 187000, "관리비"], ["101 동 관리비 50000원", 50000, "관리비"], ["102 동 택배비 3000원", 3000, "택배"]]) {
         const reply = await once(fx, where, today, u);
-        check(() => ok(plain(where, reply.first) !== CURRENCY && reply.added.some((r) => r.date === today && r.type === "expense" && r.amount === amount && r.memo.includes("관리비")), `K2 대조 [${where} ${today}] ‘${u}’ 외화로 묻지 않고 ${amount}원 저장 (${head(reply.first)} · ${rows(reply)})`), "K2 대조");
+        check(() => ok(plain(where, reply.first) !== CURRENCY && reply.added.some((r) => r.date === today && r.type === "expense" && r.amount === amount && r.memo.includes(word)), `K2 대조 [${where} ${today}] ‘${u}’ 외화로 묻지 않고 ${amount}원 저장 (${head(reply.first)} · ${rows(reply)})`), "K2 대조");
       }
+      // Codex 처음 검토 K2: 5자리·쉼표 수나 붙여 쓴 큰 수의 ‘동’, 다른 금액에 원이 붙은 말의 띄어 쓴 ‘동’, 통화 낱말 뒤 ‘짜리’ 활용.
+      // ‘팁 5000 동 커피 4500원’ = 단위 없는 네 자리 수의 띄어 쓴 ‘동’(주소 말 없음) + 다른 원 금액 — 띄어 쓴 것만으로 묻는다(변이 시험에서 빠졌던 꼴).
+      for (const u of ["쌀국수 50000 동 커피 3000원", "쌀국수 50,000 동 커피 3000원", "쌀국수 50000동 커피 3000원", "반미 3000 동 커피 3000원", "커피 3000원 50만 동", "영화 100 불짜리였어", "영화 100 불짜리야", "호텔 100 불짜리", "팁 5000 동 커피 4500원"]) {
+        await expectAsk(fx, where, today, u, CURRENCY, "K2 외화(동·짜리)");
+      }
+      for (const [u, amount] of [["101동 앞 편의점 3000원", 3000], ["역삼1동 주민센터 1000원", 1000]]) await expectSave(fx, where, today, u, [`${today}|expense|${amount}`], "K2 대조(주소 꼴)");
       // K3 결제수단 말·서술어가 앞에 온 맺는 꼴
       for (const [u, said] of [["점심 9000원 카드로 결제 안 했어", "결제 안 했어"], ["점심 9000원 현금으로 결제 안 했어", "결제 안 했어"], ["점심 9000원 카드 결제 안 함", "결제 안 함"], ["점심 9000원 국민카드로 아직 결제 안 했어", "결제 안 했어"], ["점심 9000원 아직 카카오페이로 결제 안 했어", "결제 안 했어"],
         ["안 샀어 커피 4500원", "안 샀어"], ["결제 안 했어 점심 9000원", "결제 안 했어"], ["아직 안 샀어 커피 4500원", "안 샀어"], ["안 샀어 4500원", "안 샀어"], ["안 샀어 커피 4500원 대신 차 3000원 삼", "안 샀어"]]) {
@@ -175,6 +207,12 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
       await expectSave(fx, where, today, "결제 안 하고 현금으로 4500원 냄", [`${today}|expense|4500`], "K3 대조(이음 꼴 새 거래)");
       await expectSave(fx, where, today, "점심 9000원 결제 안 하고 현금으로 냄", [`${today}|expense|9000`], "K3 대조(같은 돈을 이어 말함)");
       await expectSave(fx, where, today, "점심 9000원 카드로 결제했어", [`${today}|expense|9000`], "K3 대조(결제함)");
+      // Codex 처음 검토 K3: 결제수단 말 뒤 보조사(는·도·만), 문장 앞의 ‘(결제수단 말) 결제 안 했어’ + 품목·금액.
+      for (const u of ["점심 9000원 카드로는 결제 안 했어", "카드로 결제 안 했어 점심 9000원", "점심 9000원 현금으로도 결제 안 했어", "점심 9000원 카드로만 결제 안 했어", "카드로 결제 안 했어 대신 현금으로 9000원 냄",
+        "카드는 결제 안 했어 점심 9000원", "현금으로 결제 안 했어 커피 4500원"]) await expectAsk(fx, where, today, u, notDone("결제 안 했어"), "K3 하지 않은 돈(보조사·문장 앞)");
+      await expectSave(fx, where, today, "점심 9000원 카드로는 결제했어", [`${today}|expense|9000`], "K3 대조(보조사 + 결제함)");
+      await expectSave(fx, where, today, "카드로 결제했어 점심 9000원", [`${today}|expense|9000`], "K3 대조(문장 앞 결제함)");
+      await expectSave(fx, where, today, "카드로 결제 안 하고 현금으로 4500원 냄", [`${today}|expense|4500`], "K3 대조(문장 앞 이음 꼴)");
       // K4 남이 사 준 것
       for (const u of ["친구가 밥 12000원 사줌", "친구가 밥 사줌 12000원", "엄마가 옷 50000원 사주심", "선배가 커피 4500원 쏨", "선배가 커피 4500원 쐈어요", "친구한테 밥 12000원 얻어먹음", "친구한테 밥 12000원 얻어먹었어", "팀장님께 점심 15000원 대접받음"]) {
         await expectAsk(fx, where, today, u, PAID_BY_OTHER, "K4 남이 낸 돈");
@@ -184,6 +222,13 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
         await expectSave(fx, where, today, u, [`${today}|expense|${amount}`], "K4 대조");
       }
       await expectSave(fx, where, today, "수입 팀장님께 점심 15000원 대접받음", [`${today}|income|15000`], "K4 대조(구분을 붙인 말)");
+      // Codex 처음 검토 K4: 사 준 말 앞의 가장 가까운 사람 주어가 남이면 묻는다(글 어디의 ‘내가’ 로 빠지지 않음). 얻어먹은 말은 내가 주어여도 남이 낸 돈.
+      for (const u of ["내가 좋아하는 커피 4500원 친구가 사줌", "내가 고른 옷 50000원 엄마가 사주심", "나는 친구가 사줌 12000원", "내가 친구한테 밥 12000원 얻어먹음", "제가 팀장님께 점심 15000원 대접받음"]) {
+        await expectAsk(fx, where, today, u, PAID_BY_OTHER, "K4 남이 낸 돈(가장 가까운 주어)");
+      }
+      for (const [u, amount] of [["친구가 좋아하는 커피 4500원 내가 사줌", 4500], ["내가 커피 4500원 친구 사줌", 4500], ["친구한테 얻어먹었으니 내가 밥 12000원 삼", 12000], ["친구가 추천한 커피 4500원 내가 사줌", 4500]]) {
+        await expectSave(fx, where, today, u, [`${today}|expense|${amount}`], "K4 대조(가장 가까운 주어가 나)");
+      }
       // K5 결제금액·K6 적립
       for (const u of ["교촌치킨 30000원 할인 3000원 결제금액 27000원", "할인 3000원 결제금액 27000원", "올리브영 25000원 적립 300원", "올리브영 25000원 300원 적립"]) {
         await expectAsk(fx, where, today, u, DISCOUNT, u.includes("적립") ? "K6 적립" : "K5 결제금액");
@@ -194,9 +239,22 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
       await expectSave(fx, where, today, "적금 적립 300000원", [`${today}|expense|300000`], "K6 대조");
       await expectSave(fx, where, today, "펀드 적립 100000원", [`${today}|expense|100000`], "K6 대조");
       await expectSave(fx, where, today, "적립식 펀드 100000원", [`${today}|expense|100000`], "K6 대조");
+      // Codex 처음 검토 K5: 할인 낱말 뒤 ‘금액·액’ 과 받은·된·사용·적용·차감(금액 둘 이상일 때만).
+      for (const u of ["할인금액 3000원 결제금액 27000원", "할인액 3000원 결제금액 27000원", "할인 금액 3000원 결제금액 27000원", "쿠폰 금액 3000원 결제금액 27000원", "적립액 300원 결제금액 27000원",
+        "할인받은 금액 3000원 결제금액 27000원", "할인 받은 금액 3000원 결제금액 27000원", "쿠폰 사용 3000원 결제금액 27000원", "포인트 사용액 3000원 결제금액 27000원"]) await expectAsk(fx, where, today, u, DISCOUNT, "K5 결제금액(할인금액·사용)");
+      await expectSave(fx, where, today, "할인된 금액 27000원", [`${today}|expense|27000`], "K5 대조(금액 하나)");
+      await expectSave(fx, where, today, "할인 금액으로 27000원 결제", [`${today}|expense|27000`], "K5 대조(금액 하나)");
+      await expectSave(fx, where, today, "쿠폰 사용해서 커피 4500원 택시 8000원", [`${today}|expense|4500`, `${today}|expense|8000`], "K5 대조(낱말 뒤 금액 없음)");
+      // Codex 처음 검토 K6: 모으는 돈의 ‘적립’ 예외는 그 적립 구절 안에서만(은행 이름의 ‘저축’ 은 빼지 않는다).
+      for (const u of ["저축은행 카드 승인 30000원 적립 300원", "새마을금고 저축 카드 30000원 적립 300원"]) await expectAsk(fx, where, today, u, DISCOUNT, "K6 적립(구절 밖 저축)");
+      await expectSave(fx, where, today, "적금 30만원 적립 펀드 10만원 적립", [`${today}|expense|300000`, `${today}|expense|100000`], "K6 대조(구절 안)");
+      for (const [u, amount] of [["청약에 10만원씩 적립", 100000], ["연금저축 적립 300000원", 300000], ["적금 300000원을 적립", 300000]]) await expectSave(fx, where, today, u, [`${today}|expense|${amount}`], "K6 대조(구절 안)");
       // K10 나눠 낸 돈
       for (const u of ["치킨 24000원 반띵", "치킨 24000원 더치페이", "택시 12000원 엔빵", "회식 n빵 23000"]) await expectAsk(fx, where, today, u, SPLIT, "K10 나눠 낸 돈");
       for (const [u, amount] of [["반반치킨 24000원", 24000], ["치킨 반반 24000원", 24000], ["치킨 24000원 반반", 24000], ["택시 엔빵 내 몫 6000원", 6000], ["친구랑 반띵해서 15000 냈어", 15000]]) await expectSave(fx, where, today, u, [`${today}|expense|${amount}`], "K10 대조");
+      // Codex 처음 검토 K10: 나눈 말 + 금액 바로 앞의 낸 사람이 남이면 ‘냈어’ 를 내 몫 표시로 보지 않는다.
+      for (const u of ["친구랑 반띵 친구가 24000원 냈어", "친구랑 반띵 친구가 24000원 결제함", "반띵 엄마가 24000원 냈어", "더치페이 엄마가 30000원 결제함", "반띵 친구가 먼저 24000원 냈어"]) await expectAsk(fx, where, today, u, SPLIT, "K10 나눠 낸 돈(낸 사람이 남)");
+      await expectSave(fx, where, today, "엄마가 준 돈으로 친구랑 반띵해서 15000 냈어", [`${today}|expense|15000`], "K10 대조(남이 금액 바로 앞이 아님)");
       // K11 여러 줄 날짜(날짜 말이 어제·오늘인 꼴은 날마다)
       for (const u of ["어제 커피 4500\n오늘 점심 9000\n택시 8000", "어제 커피 4500원\n오늘 점심 9000원\n택시 8000원", "오늘 점심 9000\n어제 택시 8000\n커피 4500", "어제 커피 4500\n오늘 점심 9000 택시 8000"]) {
         await expectAsk(fx, where, today, u, MULTI_DATE, "K11 여러 줄 날짜");
@@ -205,6 +263,24 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
       await expectSave(fx, where, today, "어제 커피 4500\n택시 8000", [`${yesterday}|expense|4500`, `${yesterday}|expense|8000`], "K11 대조(머리 날짜 하나)");
       await expectSave(fx, where, today, "오늘 점심 9000\n커피 4500", [`${today}|expense|9000`, `${today}|expense|4500`], "K11 대조(머리 날짜 하나)");
       await expectSave(fx, where, today, "커피 4500\n택시 8000", [`${today}|expense|4500`, `${today}|expense|8000`], "K11 대조(날짜 없음)");
+      // Codex 처음 검토 K11: 첫 줄에 날짜가 없어도 줄마다 본다(놓침), 바로 위에서 마지막으로 말한 날짜 = 해석기가 붙일 날짜면 그대로(지나침).
+      for (const u of ["커피 4500\n어제 점심 9000\n택시 8000", "커피 4500원\n어제 점심 9000원\n택시 8000원"]) await expectAsk(fx, where, today, u, MULTI_DATE, "K11 여러 줄 날짜(첫 줄 날짜 없음)");
+      await expectSave(fx, where, today, "어제 커피 4500\n오늘 점심 9000\n어제 물 3000\n택시 8000", [`${yesterday}|expense|4500`, `${today}|expense|9000`, `${yesterday}|expense|3000`, `${yesterday}|expense|8000`], "K11 대조(다시 머리 날짜)");
+      await expectSave(fx, where, today, "커피 4500\n어제\n택시 8000", [`${today}|expense|4500`, `${yesterday}|expense|8000`], "K11 대조(날짜만 쓴 줄)");
+      await expectSave(fx, where, today, "커피 4500\n어제, 점심 9000\n택시 8000", [`${today}|expense|4500`, `${yesterday}|expense|9000`, `${yesterday}|expense|8000`], "K11 대조(줄 앞 날짜만 쓴 조각)");
+      // 줄 앞 날짜만 쓴 조각의 날짜는 조각만 읽는다 — 줄 전체로 읽으면 ‘어제,’ 가 오늘이 되어 아래 두 말을 놓쳤다(해석기는 간식에 어제를 붙인다).
+      for (const u of ["어제, 커피 4500\n오늘 택시 8000\n간식 3000", "어제,커피 4500\n오늘 택시 8000\n간식 3000", "어제, 커피 4500, 오늘 택시 8000\n간식 3000"]) {
+        await expectAsk(fx, where, today, u, MULTI_DATE, "K11 여러 줄 날짜(줄 앞 날짜만 쓴 조각)");
+      }
+      await expectSave(fx, where, today, "커피 4500\n어제, 점심 9000 택시 8000", [`${today}|expense|4500`, `${yesterday}|expense|9000`, `${yesterday}|expense|8000`], "K11 대조(줄 앞 날짜만 쓴 조각 — 금액 둘)");
+      await expectSave(fx, where, today, "오늘 점심 9000\n어제 커피 4500", [`${today}|expense|9000`, `${yesterday}|expense|4500`], "K11 대조(줄마다 날짜)");
+      await expectSave(fx, where, today, "커피 4500\n택시 8000\n어제 점심 9000", [`${today}|expense|4500`, `${today}|expense|8000`, `${yesterday}|expense|9000`], "K11 대조(마지막 줄 날짜)");
+      await expectSave(fx, where, today, "커피 4500\n어제 점심 9000", [`${today}|expense|4500`, `${yesterday}|expense|9000`], "K11 대조(마지막 줄 날짜)");
+      // 되풀이 말(‘매주 금요일’)의 요일은 그날 하루가 아니다 — 말한 날짜로 치지 않는다(V22.9.141 K-2 와 같은 규칙, 예전처럼 오늘로 저장).
+      await expectSave(fx, where, today, "매주 금요일 모임\n회비 30000\n간식 5000", [`${today}|expense|30000`, `${today}|expense|5000`], "K11 대조(되풀이 말)");
+      await expectSave(fx, where, today, "커피 4500\n매주 금요일 모임\n회비 30000", [`${today}|expense|4500`, `${today}|expense|30000`], "K11 대조(되풀이 말)");
+      // 금액 없는 줄의 날(해석기의 날짜 말이 아닌 ‘매달 5일’)도 되풀이 말이면 말한 날짜가 아니다.
+      await expectSave(fx, where, today, "커피 4500\n매달 5일 모임\n회비 30000", [`${today}|expense|4500`, `${today}|expense|30000`], "K11 대조(되풀이 말 — 금액 없는 줄)");
     }
   }, { today });
 }
@@ -222,8 +298,19 @@ await scene(async (fx) => {
     await expectSave(fx, where, T, "7일 커피 4500\n7일 택시 8000", ["2026-12-07|expense|4500", "2026-12-07|expense|8000"], "K11 대조(같은 날)");
     await expectSave(fx, where, T, "12월 5일 커피 4500\n택시 8000", ["2026-12-05|expense|4500", "2026-12-05|expense|8000"], "K11 대조(머리 날짜 하나)");
     await expectSave(fx, where, T, "어제 커피 4000\n3일 치 약 8000", ["2026-12-06|expense|4000", "2026-12-06|expense|8000"], "K11 대조(기간의 N일)");
+    // 되풀이 말이 없는 요일 줄(12/07 = 월요일 — ‘금요일 모임’ 은 12/04)은 말한 날짜다 — 아래 줄은 해석기가 오늘을 붙이므로 묻는다(되풀이 말 대조는 위 세 날짜 묶음).
+    await expectAsk(fx, where, T, "커피 4500\n금요일 모임\n회비 30000", MULTI_DATE, "K11 여러 줄 날짜(요일 줄)");
+    // 금액 없는 줄의 맨 ‘N일’(해석기의 날짜 말이 아니라 날짜 말 갈래를 지나 금액 없는 줄 갈래로 온다)도 말한 날짜다 — 아래 줄은 해석기가 오늘을 붙이므로 묻는다.
+    for (const u of ["커피 4500\n3일\n택시 8000", "커피 4500\n3일 모임\n회비 30000"]) await expectAsk(fx, where, T, u, MULTI_DATE, "K11 여러 줄 날짜(금액 없는 줄의 날)");
+    // 줄 앞 날짜만 쓴 조각(지난주 금요일 = 12/04)은 그 줄의 뒤 조각과 다음 줄에 붙는다 — 금액이 둘이어도, 다음 줄이어도 그 날짜로 저장한다.
+    await expectSave(fx, where, T, "커피 4500\n지난주 금요일, 점심 9000\n택시 8000", ["2026-12-07|expense|4500", "2026-12-04|expense|9000", "2026-12-04|expense|8000"], "K11 대조(줄 앞 날짜만 쓴 조각)");
+    await expectSave(fx, where, T, "커피 4500\n지난주 금요일, 점심 9000 택시 8000", ["2026-12-07|expense|4500", "2026-12-04|expense|9000", "2026-12-04|expense|8000"], "K11 대조(줄 앞 날짜만 쓴 조각 — 금액 둘)");
     await expectSave(fx, where, T, "[Web발신]\n신한카드(1234)승인 김*수 32,000원 일시불 12/07 12:30 동네치킨\n[Web발신]\n신한카드(1234)승인 김*수 8,000원 일시불 12/06 09:10 GS25",
       ["2026-12-07|expense|32000", "2026-12-06|expense|8000"], "K11 대조(카드 문자 둘)");
+    // Codex 처음 검토 K1(달 이름이 든 기간 말 — 날짜로 읽히지 않는 것은 12/07 에서 본다)·K11(첫 줄 날짜 없음 + 맨 ‘N일’ 줄).
+    for (const u of ["마통 11월 이자 30000원", "주담대 12월분 이자 800000원", "대출 11월 이자 300000원"]) await expectAsk(fx, where, T, u, typeAsk(u), "K1 대출 이자(기간 말)");
+    await expectSave(fx, where, T, "적금 11월 이자 12000원", [`${T}|income|12000|이자배당`], "K1 대조(기간 말)");
+    await expectAsk(fx, where, T, "커피 4500\n3일 택시 8000\n물 1000", MULTI_DATE, "K11 여러 줄 날짜(첫 줄 날짜 없음)");
   }
 });
 
@@ -250,14 +337,17 @@ await scene(async (fx) => {
 });
 
 // ── K7 정산 달: 방 두 사람(11월 42,000원·12월 5,000원), 월초·월요일·해 넘김 ─────────────────────────────────────────────
+// 달을 바꾸지 않는 말(‘이번 정산’·‘아까 정산’·‘정산 해줘’)은 이번 달, 수로 센 기간·달 머리·끝 말은 달마다 안내(Codex 처음 검토 K7).
+const SETTLE_THIS = ["정산", "이번 달 정산", "정산 현황", "이번 정산", "아까 정산", "정산 해줘", "이번 달 정산 해줘"];
+const SETTLE_GUIDE = ["지난주 정산", "작년 정산", "3개월 전 정산", "두 달 전 정산", "2달 전 정산", "한 달 전 정산", "석 달 전 정산", "1년 전 정산", "몇 달 전 정산", "월말 정산", "월별 정산", "저번 정산", "지난 정산"];
 const SETTLE_DEC = [
-  ...["정산", "이번 달 정산", "12월 정산", "정산 현황"].map((u) => [u, "📊 2026-12 정산", "이번 달 함께 쓴 돈 5,000원을 2명이 똑같이 나눴어요."]),
+  ...[...SETTLE_THIS, "12월 정산"].map((u) => [u, "📊 2026-12 정산", "이번 달 함께 쓴 돈 5,000원을 2명이 똑같이 나눴어요."]),
   ...["지난달 정산", "지난 달 정산 알려줘", "저번 달 정산", "전월 정산", "11월 정산", "11월달 정산", "2026년 11월 정산"].map((u) => [u, "📊 2026-11 정산", "11월에 함께 쓴 돈 42,000원을 2명이 똑같이 나눴어요."]),
   ["10월 정산", "📊 2026-10 정산", "10월에는 정산할 지출이 없어요."],
   ["2025년 11월 정산", "📊 2025-11 정산", "2025년 11월에는 정산할 지출이 없어요."],
 ];
 const SETTLE_JAN = [
-  ...["정산", "이번 달 정산", "1월 정산"].map((u) => [u, "📊 2027-01 정산", "아직 정산할 지출이 없어요."]),
+  ...[...SETTLE_THIS, "1월 정산"].map((u) => [u, "📊 2027-01 정산", "아직 정산할 지출이 없어요."]),
   ...["지난달 정산", "12월 정산", "2026년 12월 정산"].map((u) => [u, "📊 2026-12 정산", "2026년 12월에 함께 쓴 돈 5,000원을 2명이 똑같이 나눴어요."]),
   ["11월 정산", "📊 2026-11 정산", "2026년 11월에 함께 쓴 돈 42,000원을 2명이 똑같이 나눴어요."],
 ];
@@ -280,12 +370,16 @@ for (const today of ["2026-12-01", "2026-12-07", "2027-01-02"]) {
       check(() => ok(reply.added.length === 0 && reply.changed.length === 0, `K7 [방 ${today}] ‘${u}’ 기록 그대로`), "K7");
     }
     const prev = today === "2027-01-02" ? 12 : 11;
-    for (const u of ["지난주 정산", "작년 정산"]) {
+    for (const u of SETTLE_GUIDE) {
       const reply = await say(fx, u, { user: A, room, gap: 30 });
       calls[u] = reply.calls;
       check(() => eq(plain("방", reply.first), settleGuide(prev), `K7 [방 ${today}] ‘${u}’ 달마다 안내`), "K7");
       check(() => ok(reply.first.includes("@말해가계부"), `K7 [방 ${today}] ‘${u}’ 안내의 예시에 봇 부르기 (${head(reply.first)})`), "K7");
+      check(() => ok(reply.added.length === 0 && reply.changed.length === 0, `K7 [방 ${today}] ‘${u}’ 기록 그대로`), "K7");
+      check(() => eq(calls[u], calls["지난주 정산"], `K7 [방 ${today}] DB 호출 ‘${u}’ = ‘지난주 정산’`), "K7 호출");
     }
+    notePath("방 정산", calls[today === "2027-01-02" ? "12월 정산" : "정산"]);
+    notePath("방 정산 안내", calls["지난주 정산"]);
     // 읽기 수: 다른 달 정산 = 이번 달 정산(같은 읽기), 달마다 안내 < 정산(정산 읽기 없음).
     const base = today === "2027-01-02" ? "12월 정산" : "정산";
     for (const u of today === "2027-01-02" ? ["지난달 정산", "11월 정산"] : ["지난달 정산", "11월 정산", "2026년 11월 정산"]) {
@@ -312,6 +406,13 @@ await scene(async (fx) => {
   check(() => eq(guide.first, settleGuide(11), "K7 [1:1] ‘지난주 정산’ 달마다 안내"), "K7");
   check(() => eq(last.calls, now.calls, "K7 [1:1] DB 호출 ‘지난달 정산’ = ‘정산’"), "K7 호출");
   check(() => ok(guide.calls < now.calls, `K7 [1:1] DB 호출 ‘지난주 정산’(${guide.calls}) < ‘정산’(${now.calls})`), "K7 호출");
+  for (const u of ["3개월 전 정산", "두 달 전 정산", "월말 정산", "지난 정산"]) {
+    const more = await say(fx, u, { user: U, gap: 30 });
+    check(() => eq(more.first, settleGuide(11), `K7 [1:1] ‘${u}’ 달마다 안내`), "K7");
+    check(() => eq(more.calls, guide.calls, `K7 [1:1] DB 호출 ‘${u}’ = ‘지난주 정산’`), "K7 호출");
+  }
+  notePath("1:1 정산", now.calls);
+  notePath("1:1 정산 안내", guide.calls);
 });
 // 달 읽기 단위(벽시계 고정): 이번 달·지난달·N월·YYYY년 N월·안내·이번 달 말뿐인 말.
 {
@@ -322,6 +423,18 @@ await scene(async (fx) => {
     ["2026-12-01", "지난달 정산", { month: "2026-11" }], ["2026-12-01", "12월 정산", { month: "2026-12" }], ["2026-12-07", "2026년 3월 정산", { month: "2026-03" }],
     ["2026-12-07", "13월 정산", { unsupported: true }], ["2026-12-07", "지난주 정산", { unsupported: true }], ["2026-12-07", "정산", null], ["2026-12-07", "이번 달 정산했어?", null],
   ]) check(() => eq(read(day, text), JSON.stringify(want), `K7 달 읽기 [${day}] ‘${text}’`), "K7 달 읽기");
+  // Codex 처음 검토 K7: 받는 정확한 꼴 밖의 때·기간 말은 날짜(월초·월요일·해 넘김)와 관계없이 안내, 달을 바꾸지 않는 말은 이번 달.
+  for (const day of ["2026-12-01", "2026-12-07", "2027-01-02"]) {
+    for (const text of ["3개월 전 정산", "두 달 전 정산", "2달 전 정산", "한 달 전 정산", "석 달 전 정산", "세달 전 정산", "1년 전 정산", "몇 달 전 정산", "몇 주 전 정산", "두 주 전 정산", "삼개월 전 정산",
+      "월말 정산", "월초 정산", "연말 정산", "중순 정산", "월별 정산", "매달 정산", "달마다 정산", "저번 정산", "지난 정산", "다음 정산", "예전 정산", "다음 달 정산", "지난 분기 정산", "상반기 정산",
+      "올해 정산", "새해 정산", "이틀 전 정산", "보름 전 정산", "한 달 동안 정산", "주간 정산", "익월 정산", "2026.11 정산", "한 해 전 정산", "몇 년 전 정산", "여러 주 동안 정산"]) {
+      check(() => eq(read(day, text), JSON.stringify({ unsupported: true }), `K7 달 읽기 [${day}] ‘${text}’ 안내`), "K7 달 읽기");
+    }
+    for (const text of ["이번 정산", "아까 정산", "방금 정산", "지금 정산", "최근 정산", "정산 해줘", "정산 현황", "배달비 정산", "정산 다음에 해줘"]) {
+      check(() => eq(read(day, text), JSON.stringify(null), `K7 달 읽기 [${day}] ‘${text}’ 이번 달`), "K7 달 읽기");
+    }
+    for (const text of ["이번 달 정산 해줘", "이달 정산"]) check(() => eq(read(day, text), JSON.stringify({ month: day.slice(0, 7) }), `K7 달 읽기 [${day}] ‘${text}’ 이번 달(정확한 꼴)`), "K7 달 읽기");
+  }
 }
 
 // ── K8·K9 열린 수정 창(12/07, 1:1·방 — 방은 그 사람 혼자 쓰는 방이라 번호가 그 사람 기록 차례다) ───────────────────────────────
@@ -337,16 +450,32 @@ await scene(async (fx) => {
     };
     const mine = (who) => fx.db.transactions.filter((row) => row.source_user_key === who.user && !row.deleted_at).map((row) => `${row.memo}|${Number(row.amount)}`).sort().join(",");
     // K8: 창을 열기 전과 같은 분류 답을 받고, 기록은 그대로이며 ‘네’ 도 메모를 바꾸지 않는다.
+    // Codex 처음 검토 T-R3: 수정 창이 정말 열렸는지(답 글·accountbook_settings 의 창 줄 — 고른 기록·가계부·단계), 분류 답 글(분류 이름·금액·건수)과
+    // 답 뒤에도 창 줄이 그대로인지 본다(분류 물음이 창을 닫거나 바꾸지 않는다).
     {
       const who = await start("k8", ["커피 4500원", "김밥 4000원"]);
+      const coffee = fx.db.transactions.find((row) => row.source_user_key === who.user && row.memo === "커피");
+      const windowRow = () => (fx.db.accountbook_settings || []).filter((row) => String(row.key).startsWith("kakao_edit_v4:") && String(row.key).endsWith(`:${who.user}`)).map((row) => String(row.value || ""));
       const bare = await say(fx, "이번 달 외식", who);
-      await say(fx, "수정 01번", who);
+      notePath(`${where} 분류 물음`, bare.calls);
+      check(() => eq(plain(where, bare.first), "📊 이번 달 외식 4,000원 · 1건\n예산 없음", `K8 [${where}] 창 없이 물은 ‘이번 달 외식’ 답`), "K8");
+      check(() => eq(windowRow().filter(Boolean).length, 0, `K8 [${where}] 창을 열기 전에는 창 줄이 없다`), "K8");
+      const open = await say(fx, "수정 01번", who);
+      check(() => ok(firstLine(plain(where, open.first)) === "01번 - 커피 / 4,500원 / - / 카페/간식" && plain(where, open.first).split("\n")[1]?.startsWith("무엇을 바꿀까요? 번호를 보내주세요."), `K8 [${where}] ‘수정 01번’ 이 01번 커피 4,500원 창을 연다 (${head(open.first)})`), "K8");
+      const opened = windowRow();
+      let session = null;
+      try { session = JSON.parse(opened[0] || "null"); } catch (_) {}
+      check(() => ok(opened.length === 1 && session?.entryNo === "01" && session?.entryId === coffee?.id && session?.householdId === coffee?.household_id && session?.step === "awaiting_field" && session?.originalAmount === 4500,
+        `K8 [${where}] 창 줄 = 01번 커피(기록 id·가계부·금액)·칸 고르기 단계 (${head(opened[0] || "(없음)")})`), "K8");
       const before = mine(who);
       const inWindow = await say(fx, "이번 달 외식", who);
       check(() => eq(plain(where, inWindow.first), plain(where, bare.first), `K8 [${where}] 열린 수정 창의 ‘이번 달 외식’ = 창 없이 물은 답`), "K8");
+      check(() => eq(plain(where, inWindow.first), "📊 이번 달 외식 4,000원 · 1건\n예산 없음", `K8 [${where}] 열린 수정 창의 ‘이번 달 외식’ 답 글(분류·금액·건수)`), "K8");
       check(() => ok(!inWindow.text.includes("바꾸는 건가요") && inWindow.added.length === 0 && inWindow.changed.length === 0, `K8 [${where}] ‘이번 달 외식’ 이 수정 값이 되지 않는다 (${head(inWindow.first)})`), "K8");
+      check(() => eq(windowRow().join("|"), opened.join("|"), `K8 [${where}] 분류 답 뒤에도 창 줄 그대로(닫거나 바꾸지 않음)`), "K8");
       const yes = await say(fx, "네", who);
       check(() => eq(mine(who), before, `K8 [${where}] 뒤의 ‘네’ 도 기록을 바꾸지 않는다 (${head(yes.first)})`), "K8");
+      notePath(`${where} 분류 물음(창 안)`, inWindow.calls);
     }
     // K9: 칸을 고르기 전의 ‘밥 5000원’ → 두 길 안내, 이어 보낸 금액·번호 답은 잡아 두고, 같은 말을 한 번 더 보내면 새 기록.
     {
@@ -363,6 +492,8 @@ await scene(async (fx) => {
       check(() => ok(g.includes("아무것도 바꾸거나 저장하지 않았어요.") && g.includes("새 기록이면 같은 말을 한 번 더 보내 주세요.") && g.includes("고치려면 ‘선택한 기록 보기’를 보내 주세요."), `K9 [${where}] 두 길 안내 글 (${head(g)})`), "K9");
       check(() => ok(guide.added.length === 0 && guide.changed.length === 0 && guide.txWrites === 0, `K9 [${where}] 두 길 안내: 기록 그대로`), "K9");
       check(() => ok(guide.calls <= confirm.calls, `K9 [${where}] DB 호출 두 길 안내(${guide.calls}) ≤ 예전 확인(${confirm.calls})`), "K9 호출");
+      notePath(`${where} 수정 창 두 길 안내`, guide.calls);
+      notePath(`${where} 수정 창 금액 확인`, confirm.calls);
       for (const next of ["13000", "1번 13000원으로"]) {
         const held = await say(fx, next, who);
         check(() => eq(firstLine(plain(where, held.first)), "⚠️ 아무것도 바꾸거나 저장하지 않았어요.", `K9 [${where}] 안내 뒤 ‘${next}’ 는 잡아 둔다`), "K9");
@@ -402,6 +533,20 @@ await scene(async (fx) => {
     [[{ textCard: { title: "아직 저장하지 않았어요", description: "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요." } }], false, "저장하지 않은 카드"],
   ]) check(() => eq(armed(outputs), want, `K12 반복 방지 켜짐 — ${label}`), "K12 단위");
   globalThis.__AB_KAKAO_REPEAT_GUARD?.clear?.();
+  // Codex 처음 검토 K12: 예시는 ‘별도 구매 추가 …’ 가 후보로 받는 건(한 건으로 읽히고 내용 두 글자 이상)만. 없으면 예시 줄을 뺀다. 60자 넘는 한 건은 예전처럼 원래 문장 앞에.
+  const SEP = (example) => `서로 다른 구매라면 ‘별도 구매 추가 ${example}’처럼 원래 내용을 보내 후보를 확인해 주세요.`;
+  const HEAD3 = "방금 같은 내용을 처리했어요 😊\n중복 저장을 막기 위해 같은 요청은 잠시 멈췄습니다.\n‘오늘기록’로 저장 결과를 확인해 주세요.";
+  const longText = "회사근처이탈리안레스토랑에서팀원다섯명이함께먹은파스타피자샐러드세트메뉴와음료디저트까지모두포함한점심식사비용전체합계 48000원"; // validate-v229126 FC-19 와 같은 문장(60자 넘음)
+  for (const [utterance, want, label] of [
+    ["택시 9000원\n김밥 4000원", `${HEAD3}\n${SEP("택시 9000원")}`, "첫 건이 후보"],
+    ["빵 3000원\n우유 2000원", `${HEAD3}\n${SEP("우유 2000원")}`, "한 글자 첫 건을 건너뜀"],
+    ["빵 3000원\n우유 2000원\n김밥 4000원", `${HEAD3}\n${SEP("우유 2000원")}`, "후보가 되는 첫 건"],
+    ["빵 3000원\n떡 2000원", HEAD3, "후보가 되는 건 없음 — 예시 줄 없음"],
+    ["빵 3000원", HEAD3, "한 글자 한 건 — 예시 줄 없음"],
+    ["택시 9000원", `${HEAD3}\n${SEP("택시 9000원")}`, "한 건"],
+    ["월급 3000000원", `${HEAD3}\n따로 들어온 돈이라면 ‘별도 기록 추가 월급 3000000원’라고 보내 후보를 확인해 주세요.`, "수입 한 건"],
+    [longText, `${HEAD3}\n서로 다른 구매라면 원래 문장 앞에 ‘별도 구매 추가’를 붙여 보내 주세요.`, "60자 넘는 한 건"],
+  ]) check(() => eq(GUARDS.kakaoRepeatGuardText("", utterance), want, `K12 반복 방지 글 — ${label}`), "K12 단위");
 }
 await scene(async (fx) => {
   for (const where of ["1:1", "방"]) {
@@ -419,17 +564,85 @@ await scene(async (fx) => {
     const resend = plain(where, multiAgain.text);
     check(() => ok(firstLine(multiAgain.first) === "방금 같은 내용을 처리했어요 😊" && multiAgain.added.length === 0, `K12 [${where}] ‘새로 저장 2건’ 뒤 같은 말: 반복 방지 (${head(multiAgain.first)})`), "K12");
     check(() => eq(multiAgain.calls, 0, `K12 [${where}] 반복 방지 답의 DB 호출`), "K12 호출");
-    check(() => ok(resend.includes("서로 다른 구매라면 ‘별도 구매 추가 택시 9000원’처럼 원래 내용을 보내 후보를 확인해 주세요.") && !resend.includes("김밥 4000원’처럼"), `K12 [${where}] 여러 건 말의 예시는 첫 건 (${head(resend)})`), "K12");
+    check(() => ok(resend.includes("서로 다른 구매라면 ‘별도 구매 추가 택시 9000원’처럼 원래 내용을 보내 후보를 확인해 주세요.") && !resend.includes("김밥 4000원’처럼"), `K12 [${where}] 여러 건 말의 예시는 후보가 되는 첫 건 (${head(resend)})`), "K12");
     const sep = await say(fx, "별도 구매 추가 택시 9000원", { ...who, keep: true, gap: 20 });
     check(() => ok(firstLine(sep.first) === "같은 내용의 별도 구매 후보입니다. 아직 추가하지 않았어요." && sep.added.length === 0, `K12 [${where}] 예시대로 보낸 ‘별도 구매 추가 택시 9000원’ 은 후보 (${head(sep.first)})`), "K12");
+    // Codex 처음 검토 K12: 첫 건이 한 글자 품목(‘빵’)이면 후보가 되는 다음 건을 예시로 들고, 그 예시를 그대로 보내면 후보가 된다. 후보가 되는 건이 없으면 예시 줄이 없다.
+    const bread = await say(fx, "빵 3000원\n우유 2000원", { ...who, keep: true, gap: 60 });
+    check(() => ok(bread.added.length === 2, `K12 [${where}] ‘빵 3000원 ⏎ 우유 2000원’ 저장 (${head(bread.first)})`), "K12");
+    const breadAgain = await say(fx, "빵 3000원\n우유 2000원", { ...who, keep: true, gap: 5 });
+    const breadText = plain(where, breadAgain.text);
+    check(() => ok(firstLine(breadAgain.first) === "방금 같은 내용을 처리했어요 😊" && breadText.includes("‘별도 구매 추가 우유 2000원’처럼") && !breadText.includes("별도 구매 추가 빵") && breadAgain.calls === 0, `K12 [${where}] 한 글자 첫 건을 건너뛴 예시 (${head(breadText)})`), "K12");
+    const milk = await say(fx, "별도 구매 추가 우유 2000원", { ...who, keep: true, gap: 20 });
+    check(() => ok(firstLine(milk.first) === "같은 내용의 별도 구매 후보입니다. 아직 추가하지 않았어요." && milk.added.length === 0, `K12 [${where}] 예시대로 보낸 ‘별도 구매 추가 우유 2000원’ 은 후보 (${head(milk.first)})`), "K12");
+    const cake = await say(fx, "빵 5000원\n떡 2000원", { ...who, keep: true, gap: 60 });
+    check(() => ok(cake.added.length === 2, `K12 [${where}] ‘빵 5000원 ⏎ 떡 2000원’ 저장 (${head(cake.first)})`), "K12");
+    const cakeAgain = await say(fx, "빵 5000원\n떡 2000원", { ...who, keep: true, gap: 5 });
+    check(() => ok(firstLine(cakeAgain.first) === "방금 같은 내용을 처리했어요 😊" && !cakeAgain.text.includes("별도 구매 추가") && cakeAgain.added.length === 0 && cakeAgain.calls === 0, `K12 [${where}] 후보가 되는 건이 없으면 예시 줄 없음 (${head(cakeAgain.text)})`), "K12");
   }
 });
 
-// ── 되묻기 길의 DB 호출: 모든 되묻기 < 가장 적은 한 건 저장(쓰기 0 은 위에서 봤다) ───────────────────────────────────────
+// ── Codex 처음 검토 T-R1: 개인·방 가계부를 함께 가진 사람 — 되묻기는 어디에도 쓰지 않고, 구분을 붙여 다시 보낸 말은 그 대화의 가계부·그 사람으로만 ──────────
+await scene(async (fx) => {
+  const T = "2026-12-07";
+  const U = hex("tr1-user"), ROOM = hex("tr1-room"), OTHER = hex("tr1-other");
+  at(T, "09:00");
+  const solo = await say(fx, "물 1000원", { user: U });
+  await say(fx, "물 1000원", { user: OTHER, room: ROOM });
+  const joined = await say(fx, "물 2000원", { user: U, room: ROOM });
+  globalThis.__AB_QA_FIXED_NOW_MS += 600_000;
+  const P = { house: solo.added[0]?.house || "", userId: solo.added[0]?.user || "" }, R = { house: joined.added[0]?.house || "", userId: joined.added[0]?.user || "" };
+  check(() => ok(P.house && R.house && P.house !== R.house && P.userId && R.userId, `T-R1 같은 사람의 개인(${P.house.slice(0, 8)})·방(${R.house.slice(0, 8)}) 가계부가 따로 있다`), "T-R1");
+  for (const [where, ctx, mine, other] of [["1:1", { user: U }, P, R], ["방", { user: U, room: ROOM }, R, P]]) {
+    // 되묻기 답이 보내라는 말로 다시 보낸다(구분 되묻기·남이 낸 돈 = 앞에 ‘지출’, 나눠 낸 돈 = 내가 낸 금액만).
+    for (const [ask, resend, want] of [["마통 이번달 이자 30000원", "지출 마통 이번달 이자 30000원", "expense|30000"], ["친구가 밥 12000원 사줌", "지출 친구가 밥 12000원 사줌", "expense|12000"],
+      ["대출 11월 이자 300000원", "지출 대출 11월 이자 300000원", "expense|300000"], ["친구랑 반띵 친구가 24000원 냈어", "치킨 11000원", "expense|11000"]]) {
+      const asked = await say(fx, ask, ctx);
+      check(() => ok(asked.added.length === 0 && asked.changed.length === 0 && asked.txWrites === 0, `T-R1 [${where}] ‘${ask}’ 되묻기: 어느 가계부에도 쓰지 않음 (${head(asked.first)})`), "T-R1");
+      const saved = await say(fx, resend, ctx);
+      const where2 = (r) => (r.house === mine.house ? "이 대화 가계부" : r.house === other.house ? "다른 가계부" : r.house);
+      check(() => eq(saved.added.map((r) => `${r.date}|${r.type}|${r.amount}|${where2(r)}|${r.user === mine.userId ? "그 사람" : r.user}`).join(","), `${T}|${want}|이 대화 가계부|그 사람`, `T-R1 [${where}] ‘${resend}’ 는 이 대화의 가계부·그 사람으로 한 건`), "T-R1");
+    }
+  }
+});
+
+// ── 길마다 DB 호출(Codex 처음 검토 T-R2): 바탕(cca51ccb — 이 갈래를 고치기 전) 절대 수 이하, 상한 50, 되묻기 < 바탕의 가장 적은 한 건 저장(쓰기 0 은 위에서 봤다) ──────
+// 바탕 수는 이 검사를 cca51ccb 트리에 놓고 AB_V229164_DUMP_CALLS=<파일> 로 돌려 잰 값이다(그 트리에서는 되묻는 말이 저장되므로 되묻기 줄은 그 트리의 저장 수다).
+const SUMMARY = {};
+for (const where of ["1:1", "방"]) for (const kind of ["ask", "save", "multi"]) {
+  const list = CALLS[where][kind].map((x) => x[0]);
+  SUMMARY[`${where} ${kind}`] = list.length ? { min: Math.min(...list), max: Math.max(...list), n: list.length } : null;
+}
+for (const [name, list] of Object.entries(PATH_CALLS)) SUMMARY[name] = { min: Math.min(...list), max: Math.max(...list), n: list.length };
+if (process.env.AB_V229164_DUMP_CALLS) (await import("node:fs")).writeFileSync(process.env.AB_V229164_DUMP_CALLS, JSON.stringify({ SUMMARY, CALLS, PATH_CALLS }, null, 1));
 for (const where of ["1:1", "방"]) {
   const ask = CALLS[where].ask.reduce((top, item) => (item[0] > top[0] ? item : top), [-1, ""]);
   const save = CALLS[where].save.reduce((low, item) => (item[0] < low[0] ? item : low), [Infinity, ""]);
   check(() => ok(CALLS[where].ask.length > 50 && CALLS[where].save.length > 50 && ask[0] < save[0], `되묻기 DB 호출 [${where}] 가장 많은 되묻기 ${ask[0]}(‘${ask[1]}’) < 가장 적은 저장 ${save[0]}(‘${save[1]}’)`), "호출");
+}
+// 바탕(cca51ccb) 절대 수 — 같은 장면·같은 데움으로 잰 값(2026-12-07, 위 설명). 바탕에서 ‘지난주 정산’ 같은 말은 이번 달 정산이었고(9·8), 수정 창 안의 ‘밥 5000원’ 은 8 이었다.
+const BASE_CALLS = {
+  "1:1": { save: 15, multi: 12, "정산": 8, "분류 물음": 8, "분류 물음(창 안)": 8, "수정 창 두 길 안내": 8, "수정 창 금액 확인": 9 },
+  "방": { save: 13, multi: 11, "정산": 9, "분류 물음": 9, "분류 물음(창 안)": 8, "수정 창 두 길 안내": 8, "수정 창 금액 확인": 8 },
+};
+const CALL_CAP = 50;
+for (const where of ["1:1", "방"]) {
+  const b = BASE_CALLS[where];
+  const top = (list) => list.reduce((best, item) => (item[0] > best[0] ? item : best), [-1, ""]);
+  const askTop = top(CALLS[where].ask), saveTop = top(CALLS[where].save), multiTop = top(CALLS[where].multi);
+  check(() => ok(askTop[0] >= 0 && askTop[0] < b.save, `T-R2 [${where}] 되묻기 DB 호출 최대 ${askTop[0]}(‘${askTop[1]}’) < 바탕 한 건 저장 ${b.save}`), "T-R2 호출");
+  check(() => ok(saveTop[0] >= 0 && saveTop[0] <= b.save, `T-R2 [${where}] 한 건 저장 DB 호출 최대 ${saveTop[0]}(‘${saveTop[1]}’) ≤ 바탕 ${b.save}`), "T-R2 호출");
+  check(() => ok(multiTop[0] >= 0 && multiTop[0] <= b.multi, `T-R2 [${where}] 여러 건 저장 DB 호출 최대 ${multiTop[0]}(‘${multiTop[1]}’) ≤ 바탕 ${b.multi}`), "T-R2 호출");
+  for (const name of ["정산", "분류 물음", "분류 물음(창 안)", "수정 창 금액 확인"]) {
+    const list = PATH_CALLS[`${where} ${name}`] || [];
+    check(() => ok(list.length > 0 && Math.max(...list) <= b[name], `T-R2 [${where}] ${name} DB 호출 ${JSON.stringify(list)} ≤ 바탕 ${b[name]}`), "T-R2 호출");
+  }
+  const guide = PATH_CALLS[`${where} 정산 안내`] || [];
+  check(() => ok(guide.length > 0 && Math.max(...guide) < b["정산"], `T-R2 [${where}] 정산 달 안내 DB 호출 ${JSON.stringify(guide)} < 바탕 정산 ${b["정산"]}(정산 읽기 없음)`), "T-R2 호출");
+  const twoWay = PATH_CALLS[`${where} 수정 창 두 길 안내`] || [];
+  check(() => ok(twoWay.length > 0 && Math.max(...twoWay) <= Math.min(b["수정 창 두 길 안내"], b["수정 창 금액 확인"]), `T-R2 [${where}] 수정 창 두 길 안내 DB 호출 ${JSON.stringify(twoWay)} ≤ 바탕(같은 말 ${b["수정 창 두 길 안내"]}·금액 확인 ${b["수정 창 금액 확인"]})`), "T-R2 호출");
+  const all = [...CALLS[where].ask, ...CALLS[where].save, ...CALLS[where].multi].map((x) => x[0]).concat(...Object.entries(PATH_CALLS).filter(([k]) => k.startsWith(`${where} `)).map(([, v]) => v));
+  check(() => ok(all.length > 0 && Math.max(...all) <= CALL_CAP, `T-R2 [${where}] 모든 길 DB 호출 ≤ ${CALL_CAP} (최대 ${Math.max(...all)})`), "T-R2 호출");
 }
 
 if (failures.length) {
