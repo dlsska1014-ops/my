@@ -170,16 +170,19 @@ await withClock(TODAY, () => fixture(async (fx) => {
       "2-i 후원자 방 경유는 지금 켜진 후원자 세션에만 302(로그인 전·후원자 아님·끝난 후원은 다른 ‘없음’ 과 같은 404)");
     ok([anon, plain, ended].every((page) => !page.html.includes(VARS.SUPPORTER_OPENCHAT_URL) && !page.location), "2-j 404 안내에 후원자 방 주소가 없다");
     const support = await open(fx, "/support", { ua: "" });
-    ok(support.status === 200 && ["/support/go/kakaopay", "/support/go/toss", "/support/go/openchat"].every((path) => support.html.includes(`href="${path}"`))
+    // V22.9.163: 송금 창구가 있으면 ‘후원하는 방법’ 은 송금 링크만이고(1:1 후원방 경유 주소 없음), 이야기하는 곳 절은 소통방 고정 주소다.
+    ok(support.status === 200 && ["/support/go/kakaopay", "/support/go/toss"].every((path) => support.html.includes(`href="${path}"`))
+      && !support.html.includes('href="/support/go/openchat"') && support.html.includes('href="https://open.kakao.com/o/gIXVPuYi"')
       && Object.entries(VARS).filter(([name]) => name !== "SUPPORT_BANK_ACCOUNT").every(([, value]) => !support.html.includes(value)) && support.html.includes("QA은행"),
-      "2-k /support 의 송금·오픈채팅 링크는 경유 주소이고 원래 주소는 싣지 않는다(계좌 줄은 그대로)");
+      "2-k /support 의 송금 링크는 경유 주소이고 원래 주소는 싣지 않는다(계좌 줄은 그대로). V22.9.163: 1:1 후원방 경유 주소 없음 · 소통방은 고정 주소");
     // 사용자(2026-11-03) "후원은 카톡방 전용 링크로 접속한 사람한테 내가 안내할께": 송금 창구 변수 없이 소통 오픈채팅만 두는 운영.
     setVars(fx, { COMMUNITY_OPENCHAT_URL: VARS.COMMUNITY_OPENCHAT_URL });
     const chatOnly = await open(fx, "/support", { ua: "" });
     const chatLinks = (chatOnly.html.match(/href="\/support\/go\/openchat"/g) || []).length;
-    ok(chatOnly.status === 200 && chatOnly.html.includes("오픈채팅방에서 운영자가 직접 안내해 드려요") && !chatOnly.html.includes("준비하고 있어요(출시 뒤 안내)")
-      && chatLinks === 2 && !chatOnly.html.includes("/support/go/kakaopay") && !chatOnly.html.includes("/support/go/toss") && !chatOnly.html.includes(VARS.COMMUNITY_OPENCHAT_URL),
-      `2-l 송금 창구 변수가 없고 소통 오픈채팅만 있으면 ‘후원하는 방법’ 은 ‘준비 중’ 대신 오픈채팅 안내 + 경유 링크(방법 절·이야기하는 곳 절 각 하나 = 2), 송금 경유 주소·원래 주소 없음: ${chatOnly.status} · 링크 ${chatLinks}`);
+    // V22.9.163(사용자 2026-12-07 "후원방만 1:1후원방으로"): 변수(지금 1:1 후원방)의 경유 링크는 ‘후원하는 방법’ 절 하나뿐이고, 이야기하는 곳 절은 소통방 고정 주소다.
+    ok(chatOnly.status === 200 && chatOnly.html.includes("1:1 오픈채팅에서 운영자가 직접 안내해 드려요") && chatOnly.html.includes("후원 1:1 오픈채팅 들어가기") && !chatOnly.html.includes("준비하고 있어요(출시 뒤 안내)")
+      && chatLinks === 1 && chatOnly.html.includes('href="https://open.kakao.com/o/gIXVPuYi"') && !chatOnly.html.includes("/support/go/kakaopay") && !chatOnly.html.includes("/support/go/toss") && !chatOnly.html.includes(VARS.COMMUNITY_OPENCHAT_URL),
+      `2-l 송금 창구 변수가 없고 1:1 후원방 변수만 있으면 ‘후원하는 방법’ 은 ‘준비 중’ 대신 1:1 오픈채팅 안내 + 경유 링크 하나(이야기하는 곳 절은 소통방 고정 주소), 송금 경유 주소·변수 주소 없음: ${chatOnly.status} · 링크 ${chatLinks}`);
     setVars(fx, {});
     const noneAtAll = await open(fx, "/support", { ua: "" });
     // V22.9.118 P-2: 없는 창구를 ‘준비 중’ 으로 약속하지 않는다 — 지금 사실 한 줄로 기대값 갱신.

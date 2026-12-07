@@ -233,14 +233,15 @@ async function supportPage(vars, path = "/support") {
   eq(live.status, 200, "2 C3 /support(운영 변수) 200");
   ok(!promise.test(liveText), `2 C3 운영 변수로 그린 /support 에 ‘준비’·‘열리면’·‘출시 뒤’ 가 없다 (${(liveText.match(new RegExp(`.{0,30}(?:${promise.source}).{0,30}`)) || [""])[0]})`);
   ok(!liveText.includes("후원자 오픈채팅방 초대") && !liveText.includes("이야기 나누는 곳이에요") && liveText.includes("보상은 화면에 보이는 표시예요."), "2 C3 후원자 오픈채팅방이 없으면 그 보상 줄과 문장을 뺀다");
-  ok(liveText.includes("누구나 들어올 수 있는 말해가계부 오픈채팅방이 있어요.") && live.html.includes('href="/support/go/openchat"'), "2 C3 공개 오픈채팅 안내·경유 링크는 그대로");
+  // V22.9.163: 이야기하는 곳 절은 소통방 고정 주소, 변수(지금 1:1 후원방)의 경유 링크는 ‘후원하는 방법’ 절에 남는다.
+  ok(liveText.includes("누구나 들어올 수 있는 ‘[말해가계부] 가계부＆짠테크 소통방’ 오픈채팅방이 있어요.") && live.html.includes('href="https://open.kakao.com/o/gIXVPuYi"') && live.html.includes('href="/support/go/openchat"'), "2 C3 소통방 안내·고정 주소 링크(V22.9.163)와 후원 절의 1:1 경유 링크");
   // 후원자 오픈채팅방이 생기면 예전처럼 보인다.
   const both = visible((await supportPage({ COMMUNITY_OPENCHAT_URL: "https://open.kakao.com/o/sQaCommunity1", SUPPORTER_OPENCHAT_URL: "https://open.kakao.com/o/sQaSupporter1" })).html);
   ok(both.includes("후원자 오픈채팅방 초대(운영 소식을 먼저 듣고 의견을 나누는 곳)") && both.includes("후원자 오픈채팅방은 후원을 확인한 분께"), "2 C3 SUPPORTER_OPENCHAT_URL 이 있으면 보상 줄·안내 문장이 보인다");
   ok(!promise.test(both), "2 C3 변수가 다 있어도 미래 약속 말이 없다");
   // 변수가 하나도 없을 때도 약속하지 않는다.
   const none = visible((await supportPage({})).html);
-  ok(none.includes("지금은 열려 있는 후원 창구가 없어요.") && none.includes("지금은 열려 있는 오픈채팅방이 없어요.") && !promise.test(none), "2 C3 변수가 없으면 ‘지금은 열려 있는 … 없어요’ 사실 문장만");
+  ok(none.includes("지금은 열려 있는 후원 창구가 없어요.") && none.includes("누구나 들어올 수 있는 ‘[말해가계부] 가계부＆짠테크 소통방’ 오픈채팅방이 있어요.") && !promise.test(none), "2 C3 변수가 없으면 후원 창구는 ‘지금은 열려 있는 … 없어요’ 사실 문장, 소통방은 고정 주소라 그대로(V22.9.163)");
   // 없는 경유 주소의 404 화면
   const missing = await supportPage({ COMMUNITY_OPENCHAT_URL: "https://open.kakao.com/o/sQaCommunity1" }, "/support/go/kakaopay");
   eq(missing.status, 404, "2 C3 없는 후원 창구 경유 주소는 404");
@@ -335,7 +336,7 @@ await kakaoFixture(async (fx) => {
   // 방: 가계부 없는 방의 첫 기록 → 소유자 + 약관 안내
   const roomFirst = await say(fx, "점심 12000원", { user: B, room: ROOM });
   shapeOk("방 첫 기록", roomFirst);
-  ok(roomFirst.text.includes("첫 호출자인 내가 소유자예요") && termsButtonsOk(termsCard(roomFirst)), "3 방 첫 기록(소유자) 답에 약관 안내 + 단추 둘");
+  ok(roomFirst.text.includes("방금 부른 분이 소유자예요") && termsButtonsOk(termsCard(roomFirst)), "3 방 첫 기록(소유자) 답에 약관 안내 + 단추 둘");
   ok(!(await say(fx, "커피 4500원", { user: B, room: ROOM })).text.includes(LINE), "3 방 두 번째 기록에는 약관 안내가 없다");
   // 같은 방의 다른 사람 첫 기록 → 참여 + 약관 안내
   const joinRecord = await say(fx, "택시 8000원", { user: C, room: ROOM });
@@ -352,6 +353,7 @@ await kakaoFixture(async (fx) => {
   const webJoin = await say(fx, "웹가계부", { user: E, room: ROOM });
   shapeOk("방 웹가계부(참여)", webJoin);
   eq(webJoin.outputs.length, 2, "3 방 ‘웹가계부’ 참여 답 말풍선 수는 그대로(2)");
+  // V22.9.163(Codex 처음 검토 P2-5): 묻기만 한 참여(‘웹가계부’)는 그 가계부 별명을 읽지 않는 길이라 이름 정하는 줄을 붙이지 않는다(예전 그대로).
   eq(webJoin.outputs[0]?.textCard?.description, `이 방 가계부 ‘이 방의 공동 가계부’에 참여했어요.\n${LINE}`, "3 참여 한 줄과 약관 안내가 한 말풍선");
   ok(termsButtonsOk(webJoin.outputs[0]?.textCard), "3 그 말풍선에 이용약관·개인정보처리방침 단추");
   const ledgerButton = webJoin.outputs[1]?.textCard?.buttons || [];
@@ -369,7 +371,7 @@ await kakaoFixture(async (fx) => {
   ok(!(await say(fx, "오늘기록", { user: F, room: ROOM })).text.includes(LINE), "3 구성원의 두 번째 조회에는 약관 안내가 없다");
   // 가계부 없는 방의 첫 호출(조회) → 소유자 + 약관 안내
   const ownerQuery = await say(fx, "이번달 요약", { user: A, room: ROOM2 });
-  ok(ownerQuery.outputs[0]?.textCard?.description === `이 방의 공동 가계부를 준비했어요. 첫 호출자인 내가 소유자예요.\n${LINE}` && termsButtonsOk(ownerQuery.outputs[0]?.textCard), "3 가계부 없는 방의 첫 조회(소유자) 답에 약관 안내");
+  ok(ownerQuery.outputs[0]?.textCard?.description === `이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 방금 부른 분이 소유자예요.\n${LINE}` && termsButtonsOk(ownerQuery.outputs[0]?.textCard), "3 가계부 없는 방의 첫 조회(소유자) 답에 약관 안내");
   // 독립 검토 P2: 설명서 첫 화면으로 처음 부른 사람(답 뒤 참여)도 그 답에서 약관 안내를 본다. 답 전 저장소 호출은 그대로 0회.
   const manual = await say(fx, "사용설명서", { user: H, room: ROOM });
   shapeOk("방 설명서 첫 화면(첫 호출)", manual);
@@ -486,7 +488,10 @@ await kakaoFixture(async (fx) => {
   await say(fx, "개인정보", { user: FIRST, room: ROOM });
   const households = roomHouseholds(fx);
   const later = await say(fx, "오늘기록", { user: LATER, room: ROOM });
-  ok(roomHouseholds(fx) === households + 1 && JSON.stringify(rolesOf(fx, LATER)) === JSON.stringify(["owner"]) && rolesOf(fx, FIRST).length === 0 && later.text.includes("첫 호출자인 내가 소유자예요"), "3 약관 3절: 방 가계부가 준비되는 호출(조회)을 처음 한 사람이 소유자 — 먼저 ‘가계부만들기’·‘개인정보’ 만 보낸 사람은 소유자도 구성원도 아니다");
+  ok(roomHouseholds(fx) === households + 1 && JSON.stringify(rolesOf(fx, LATER)) === JSON.stringify(["owner"]) && rolesOf(fx, FIRST).length === 0, "3 약관 3절: 방 가계부가 준비되는 호출(조회)을 처음 한 사람이 소유자 — 먼저 ‘가계부만들기’·‘개인정보’ 만 보낸 사람은 소유자도 구성원도 아니다");
+  // Codex 처음 검토(검사 P2-6): 역할(위)과 문장(아래)을 따로 본다. 그 답은 가계부를 준비한 사람(LATER)이 받는다 — ‘방금 부른 분이 소유자예요’ 는 맞고, 먼저 부른 FIRST 가
+  // 따로 있는 이 장면에서 ‘처음 부른 분’ 은 틀린 말이다.
+  ok(later.text.includes("방금 부른 분이 소유자예요") && !later.text.includes("처음 부른 분"), "3 약관 3절: 가계부를 준비한 사람이 받는 답은 ‘방금 부른 분이 소유자예요’(‘처음 부른 분’ 아님)");
   for (const [index, text] of [...NO_PREPARE_SETTINGS, ...NO_PREPARE_INFO].entries()) {
     const user = hex66(`v118-copy-nojoin-user-${index}`);
     const members = fx.db.household_members.length;

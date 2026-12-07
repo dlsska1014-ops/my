@@ -37,6 +37,8 @@ const SUPPORT_VARS = Object.freeze({
   SUPPORTER_OPENCHAT_URL: "https://open.kakao.com/o/qaV22995Supporters",
 });
 const VAR_NAMES = Object.keys(SUPPORT_VARS);
+// V22.9.163: 누구나 들어오는 소통 오픈채팅방은 운영 변수가 아니라 고정 주소다(public/support-page.js COMMUNITY_ROOM_URL_V229163).
+const COMMUNITY_ROOM_URL_V229163 = "https://open.kakao.com/o/gIXVPuYi";
 const ADMIN_PASSWORD = "qa-v22995-support-admin";
 const MENU = "/menu?household_id=house-home&month=2026-07";
 const HOME = "/app?month=2026-07&household_id=house-home";
@@ -114,7 +116,10 @@ await withClock(TODAY, () => fixture(async (fx) => {
     const ways = secs[2]?.body || "";
     // V22.9.118 P-2: 없는 창구를 ‘준비 중(출시 뒤 안내)’ 으로 약속하지 않는다 — 지금 사실 한 줄로 기대값 갱신.
     ok(ways.includes("지금은 열려 있는 후원 창구가 없어요.") && hrefs(ways).length === 0 && !/<ul>/.test(ways), "1-g 변수가 없으면 ‘열려 있는 창구 없음’ 한 줄만, 링크 0");
-    ok(!/kakaopay|toss\.me|open\.kakao\.com/.test(support.html), "1-h 변수가 없으면 송금·오픈채팅 주소가 페이지 어디에도 없다");
+    // V22.9.163: 소통 오픈채팅방(그룹방)은 운영 변수와 상관없이 고정 주소로 싣는다 — 변수가 없으면 송금 주소·1:1 후원방 경유 주소는 없고 소통방 주소 하나만 있다.
+    const openchatAddressesV229163 = support.html.match(/https:\/\/open\.kakao\.com\/o\/[A-Za-z0-9]+/g) || [];
+    ok(!/kakaopay|toss\.me|\/support\/go\/openchat/.test(support.html) && openchatAddressesV229163.length === 1 && openchatAddressesV229163[0] === COMMUNITY_ROOM_URL_V229163,
+      `1-h 변수가 없으면 송금 주소·1:1 후원방 경유 주소가 없고 오픈채팅 주소는 소통방 하나뿐(V22.9.163): ${openchatAddressesV229163.join(",")}`);
     // V22.9.118 P-2: 후원자 오픈채팅방(SUPPORTER_OPENCHAT_URL)이 없으면 그 보상 줄을 뺀다(있으면 보인다 — validate-copy-fixes-v229118).
     ok(secs[3]?.body.includes("‘후원자’ 배지") && secs[3]?.body.includes("코랄·민트·라벤더") && !secs[3]?.body.includes("후원자 오픈채팅방 초대") && secs[3]?.body.includes("원하는 분만"), "1-i 후원자에게 드리는 것: 배지·포인트 색·명단(원하는 분만), 후원자 방 변수가 없으면 그 줄 없음");
     ok(hrefs(secs[5]?.body).includes("mailto:admin@malhaebook.com") && hrefs(secs[5]?.body).includes("/contact"), "1-j 문의: admin@malhaebook.com 메일과 문의 안내 링크");
@@ -139,9 +144,11 @@ await withClock(TODAY, () => fixture(async (fx) => {
     ok(ways.includes(`계좌이체: ${SUPPORT_VARS.SUPPORT_BANK_ACCOUNT}`) && ways.indexOf("카카오페이 송금") < ways.indexOf("계좌이체") && ways.indexOf("계좌이체") < ways.indexOf("토스 송금"), "2-b 계좌 줄은 글로, 카카오페이 → 계좌이체 → 토스 순서");
     ok(!ways.includes("준비하고 있어요") && ways.includes("영수증을 발행하지 않아요"), "2-c 창구가 있으면 ‘준비 중’ 줄이 없고 영수증 안내가 있다");
     const talk = secs.find((s) => s.title === "함께 이야기하는 곳")?.body || "";
-    eq(hrefs(talk), ["/support/go/openchat"], "2-d 누구나 들어오는 오픈채팅 링크 하나(경유 주소, V22.9.97)");
+    // V22.9.163(사용자 2026-12-07 "후원방 제외하고는 이 링크로 오게 … 후원방만 1:1후원방으로"): 이야기하는 곳 절은 소통방 고정 주소로 바로 간다(바깥 링크 — 새 창 + noopener).
+    eq(hrefs(talk), [COMMUNITY_ROOM_URL_V229163], "2-d 누구나 들어오는 소통 오픈채팅방 링크 하나(V22.9.163 — 고정 주소, 1:1 후원방 경유 주소가 아님)");
+    ok(talk.includes("[말해가계부] 가계부＆짠테크 소통방") && talk.includes(`<a href="${COMMUNITY_ROOM_URL_V229163}" target="_blank" rel="noopener noreferrer">`), "2-d′ 소통방 이름과 새 창 + noopener 링크(V22.9.163)");
     const configured = hrefs(full.html).filter((href) => href.startsWith("/support/go/") || Object.values(SUPPORT_VARS).includes(href));
-    eq(configured, ["/support/go/kakaopay", "/support/go/toss", "/support/go/openchat"], "2-e 변수 링크는 페이지 전체에서 3개(카카오페이·토스·소통방, 경유 주소 — 변수 주소는 페이지에 없다, V22.9.97)");
+    eq(configured, ["/support/go/kakaopay", "/support/go/toss"], "2-e 변수 링크는 페이지 전체에서 2개(카카오페이·토스, 경유 주소 — 변수 주소는 페이지에 없다, V22.9.97). V22.9.163: 송금 창구가 있으면 1:1 후원방 경유 주소는 없고 소통방은 고정 주소");
     ok(!full.html.includes(SUPPORT_VARS.SUPPORTER_OPENCHAT_URL) && talk.includes("후원을 확인한 분께"), "2-f 후원자 오픈채팅 주소는 공개 페이지에 싣지 않는다(안내 문장만)");
     ok(/<a href="\/support\/go\/kakaopay" target="_blank" rel="noopener noreferrer">/.test(ways), "2-g 바깥 송금 링크는 새 창 + noopener(경유 주소도 바깥 링크로 표시, V22.9.97)");
     const bad = await withEnv(fx, { SUPPORT_KAKAOPAY_URL: "javascript:alert(1)", SUPPORT_TOSS_URL: "ftp://toss.me/x", COMMUNITY_OPENCHAT_URL: "open.kakao.com/o/noScheme", SUPPORTER_OPENCHAT_URL: "https://open.kakao.com/o/x\"onmouseover=\"1", SUPPORT_BANK_ACCOUNT: "   " }, () => page(fx, "/support", { cookie: "" }));

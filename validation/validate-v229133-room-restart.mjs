@@ -133,7 +133,7 @@ function expectRestarted(fx, reply, { room, presser, before, oldIds = [], label 
   const user = userByKey(fx, presser);
   const newId = linkedHouseholdOf(fx, room);
   const household = fx.db.households.find((row) => row.id === newId);
-  check(() => ok(reply.text.startsWith(DONE_TEXT) && reply.text.includes(`가계부: ${ROOM_NAME} · 소유자는 방금 누른 나예요.`), `R-1 ${label}: 새로 시작했다고 답한다(${reply.text.slice(0, 60)})`), `${label} reply`);
+  check(() => ok(reply.text.startsWith(DONE_TEXT) && reply.text.includes(`가계부: ${ROOM_NAME} · 방금 ‘이 방에서 새로 시작’ 을 누른 분이 소유자예요.`), `R-1 ${label}: 새로 시작했다고 답한다(${reply.text.slice(0, 60)})`), `${label} reply`);
   check(() => ok(reply.text.includes("이제 이 방의 기록은 새 가계부에 저장되고") && reply.text.includes("예전 가계부의 기록은 새 가계부로 옮겨지지 않아요. 저장하지 못한 기록은 다시 보내 주세요."), `R-1 ${label}: 어디에 저장되는지와 예전 기록은 옮겨지지 않는다는 것을 말한다`), `${label} reply lines`);
   check(() => eq(reply.buttons.join(" · "), "기록방법 · 이번달요약 · 이용약관 · 개인정보처리방침", `R-1 ${label}: 다음에 할 일 단추와 약관 안내의 단추`), `${label} reply buttons`);
   check(() => ok(reply.bubbles.length === 2 && reply.bubbles[1].includes("이용약관에 동의한 것으로 봐요"), `R-1 ${label}: 새 가계부에 처음 들어온 사람에게 보이는 약관 안내가 붙는다(${reply.bubbles.length}장)`), `${label} terms notice`);
@@ -293,7 +293,7 @@ await scene("연결된 방·새 방·만드는 중인 방·1:1·확인되지 않
   const startLike = await say(fx, "@말해가계부 시작", { user: U3, room: hex66("room-fresh-start") });
   const onFresh = await say(fx, RESTART, { user: U3, room: fresh });
   check(() => eq(onFresh.text.replace(/\s+/g, " "), startLike.text.replace(/\s+/g, " "), "R-5 한 번도 연결된 적 없는 방에서는 ‘시작’ 과 같은 답이다"), "fresh like start");
-  check(() => ok(onFresh.text.includes("첫 호출자인 내가 소유자예요") && ownersOf(fx, linkedHouseholdOf(fx, fresh)).includes(userByKey(fx, U3)?.id) && !onFresh.text.startsWith(DONE_TEXT), "R-5 그 방은 예전처럼 첫 호출로 준비된다(새로 시작 답이 아니다)"), "fresh prepared the old way");
+  check(() => ok(onFresh.text.includes("방금 부른 분이 소유자예요") && ownersOf(fx, linkedHouseholdOf(fx, fresh)).includes(userByKey(fx, U3)?.id) && !onFresh.text.startsWith(DONE_TEXT), "R-5 그 방은 예전처럼 첫 호출로 준비된다(새로 시작 답이 아니다)"), "fresh prepared the old way");
   // 만드는 중인 방: 새로 만들지 않고 ‘시작’ 과 같은 답이다.
   const preparing = hex66("room-preparing"), preparingStart = hex66("room-preparing-start");
   for (const room of [preparing, preparingStart]) putSetting(fx, `kakao_group_first_v22931:${sha(room)}`, JSON.stringify({ version: 1, group_key: room, owner_id: "u-nobody", candidate_id: "11111111-1111-4111-8111-111111111111", phase: "create_sent", created_at: new Date().toISOString() }));
@@ -455,7 +455,7 @@ await scene("다른 사람이 시작하다 만 방", async (fx) => {
   for (const who of [U2, U3, U2]) {
     const other = await say(fx, RESTART, { user: who, room });
     check(() => ok(other.text.startsWith("다른 분이 이 방의 새 가계부를 만드는 중이에요(연결이 아직 끝나지 않았어요).") && other.text.includes(`그분이 ‘${RESTART}’ 을 다시 누르면 이어서 연결돼요.`) && other.buttons.join(" · ") === RESTART, `R-7 다른 사람이 시작하다 만 방에서는 만들지 않고 그렇게 알린다(${other.text.slice(0, 40)})`), `pending other reply ${who.slice(0, 4)}`);
-    check(() => ok(core(fx) === afterFirst && !linkedHouseholdOf(fx, room) && !other.text.includes("소유자는 방금 누른 나예요"), "R-7 그 사람은 가계부를 만들지도, 남의 가계부를 이 방에 붙이지도 않는다"), `pending other nothing ${who.slice(0, 4)}`);
+    check(() => ok(core(fx) === afterFirst && !linkedHouseholdOf(fx, room) && !other.text.includes("을 누른 분이 소유자예요"), "R-7 그 사람은 가계부를 만들지도, 남의 가계부를 이 방에 붙이지도 않는다"), `pending other nothing ${who.slice(0, 4)}`);
   }
   const resumed = await say(fx, RESTART, { user: U1, room });
   check(() => ok(resumed.text.startsWith(DONE_TEXT) && linkedHouseholdOf(fx, room) === pendingId && fx.db.households.length === before.households + 1, "R-7 시작한 사람이 다시 누르면 그 가계부로 이어서 연결된다(가계부는 하나)"), "pending other resumed by starter");

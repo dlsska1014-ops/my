@@ -54,8 +54,9 @@ import {
 import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
 import {
   getRecentKakaoOwnedTransactionsV2254, isKakaoDailyListCommand, isKakaoSessionSeqReplyV4,
-  kakaoEditInputTextV4, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, parseKakaoDeleteCommandV4,
-  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  kakaoCategoryButtonLikeV229163, kakaoEditInputTextV4, kakaoEditSessionKeyV4,
+  kakaoEditSessionTextV4, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
 } from "./edit-session-v4.js";
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
@@ -683,10 +684,14 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       return joined;
     }, { cost: 26 });
   };
+  // V22.9.163 ①: 방 사람 모두가 읽는 답이라 ‘첫 호출자인 내가’ 를 ‘방금 부른 분이’ 로 쓴다(누구나 함께 기록할 수 있다는 것도). 이 줄은 이 요청이 방 가계부를
+  // 막 준비했을 때(roomCreatedNow — 부른 사람이 소유자일 때만 참)만 나간다. Codex 처음 검토 P2-2: ‘처음 부른 분’ 은 틀릴 수 있다 — 가계부를 준비하지 않는 말
+  // (‘개인정보’·‘가계부만들기’ 등)로 먼저 부른 사람은 소유자가 아니다. 묻기만 하고 참여한 답은 예전 그대로다(Codex P2-5 — 이 길은 그 가계부 별명을 읽지 않아
+  // 이미 이름을 정한 사람에게도 이름 줄을 붙였다. 사람 수도 말하지 않는다 — 명단을 읽지 않는다).
   const roomJoinNoticeLine = (joined) => !joined?.ok || joined.skipped ? ""
-    : joined.roomCreatedNow ? "이 방의 공동 가계부를 준비했어요. 첫 호출자인 내가 소유자예요."
+    : joined.roomCreatedNow ? "이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 방금 부른 분이 소유자예요."
     : joined.joinedNow ? `이 방 가계부 ‘${joined.household?.name || "가계부"}’에 참여했어요.` : "";
-  const roomJoinStatusLine = (joined) => joined.roomCreatedNow ? "첫 호출자인 내가 소유자예요. 이 방에서 봇을 부르는 참여자는 자동으로 구성원이 돼요."
+  const roomJoinStatusLine = (joined) => joined.roomCreatedNow ? "방금 부른 분이 소유자예요. 이 방에서 봇을 부르거나 기록하는 사람은 자동으로 구성원이 돼요."
     : joined.joinedNow ? `내 권한: ${userHouseholdRoleLabel(joined.role)} · 방금 이 방 가계부에 참여했어요.`
     : `내 권한: ${userHouseholdRoleLabel(joined.role)}`;
   const roomJoinedResult = (joined) => !!(joined?.ok && !joined.skipped && joined.household?.id);
@@ -755,7 +760,13 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.162(Codex 재검토 N1): 분류 단추 글(단톡방 ‘10번 모모 분류 외식’·1:1 ‘12월 5일 수정 10번 모모 분류 외식’ — parseKakaoGuardedCategoryEditV229162 의 정확한 꼴)은
   // 열린 창에 넘기지 않고 아래 단추 길(handleKakaoEditCommandV4 — 그 날짜·번호 기록이 같은 낱말을 내고 아직 기타지출일 때만)로 보낸다. 예전에는 단톡방 단추 글이
   // ‘N번 …’ 이라 세션 답(isKakaoSessionSeqReplyV4)으로 읽혀, ‘수정 02번 내용’ 으로 연 창이 단추 글 전체를 02번 메모로 저장했다. 열린 창은 단추 길이 답을 낼 때 닫는다.
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText) &&
+  // V22.9.163(Codex 처음 검토 P1-3): 분류 단추를 닮았지만 받는 꼴이 아닌 말(kakaoCategoryButtonLikeV229163)도 열린 창에 넘기지 않는다 — 아래 고치기 길이
+  // 아무것도 바꾸지 않고 다시 하는 법을 답한다(열린 창이 ‘01번 메모장 99999999999원 분류 외식’ 을 번호 답으로 읽지 않게).
+  // 기록으로 읽히는 말(strongTransactionInput — ‘수정’ 없는 ‘2번 모모네 13000원 분류 외식’)은 예전처럼 창이 받는다(‘새로 기록할까요?’ 를 묻고 쓰지 않음).
+  // 아래 고치기 길은 기록으로 읽힌 말을 받지 않아(안전한 답 없음) 비켜 가면 묻지 않고 새 기록으로 저장됐다.
+  // Codex 재검토(R2-3): 두 판정에 다듬기 전 원문(utterance)을 넘긴다 — 1:1 단추의 새 꼴은 원문이 단추 글과 같을 때만 받는다. R2-2: 여기서는 단추를 닮은 말의 좁은
+  // 꼴(wide 없음)만 본다 — 고치는 곳의 안전한 답만 띄어 쓴 금액·한글 단위 금액까지 넓힌다(비켜 가기는 넓히지 않는다 — 추가-8).
+  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
       (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });
@@ -865,7 +876,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.termsNoticeV229118 = true;
       return kakaoText([
         "✅ 이 방의 가계부를 새로 시작했어요.",
-        `가계부: ${restarted.household?.name || "이 방의 공동 가계부"} · 소유자는 방금 누른 나예요.`,
+        // V22.9.163(Codex 처음 검토 P2-2): 방 사람 모두가 읽는 답이라 ‘나’ 대신 누른 분을 말한다(예전 ‘소유자는 방금 누른 나예요.’).
+        `가계부: ${restarted.household?.name || "이 방의 공동 가계부"} · 방금 ‘${KAKAO_ROOM_RESTART_COMMAND_V229133}’ 을 누른 분이 소유자예요.`,
         "",
         "이제 이 방의 기록은 새 가계부에 저장되고, 이 방에서 봇을 부르거나 거래를 보내는 참여자는 승인 없이 구성원이 돼요.",
         "예전 가계부의 기록은 새 가계부로 옮겨지지 않아요. 저장하지 못한 기록은 다시 보내 주세요.",
@@ -1410,7 +1422,7 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // ‘식비 예산 매달 30만원’ 같은 예산 말이 30만원 지출로 저장되는 회귀가 있어 넣지 않았다(픽스처 대조).
   if (!directBudget && moneyTokenSpans(utterance).length && /(?:^|\s)예산(?=\s|$)/.test(utterance)) return kakaoText(kakaoBudgetGuideText(origin));
   // V22.9.79 감사 A-18: 하루를 가리킨 ‘뭐 썼어’류 조회는 그날의 번호 있는 기록 목록으로 답한다(아래 최근 5건 답은 날짜 없는 ‘최근’용).
-  const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, household, user, kakaoUserKey, payload, origin, role: accessRole });
+  const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, originalUtteranceV229163: utterance, household, user, kakaoUserKey, payload, origin, role: accessRole });
   if (kakaoEditCommandReply) return kakaoEditCommandReply;
 
   if (!strongTransactionInput && isLinkCommand(utterance)) return kakaoText(linkText(origin, household.invite_code));

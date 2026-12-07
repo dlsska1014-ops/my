@@ -1009,18 +1009,52 @@ async function fetchAdminRowsRange(env, { householdId = "", start = "", end = ""
     ? fetchPostgrestRows(env, path, { maxRows: rowLimit })
     : fetchPostgrestRows(env, path, { limit: rowLimit, maxRows: rowLimit, analysisReceipt });
 }
+// V22.9.163(Codex 처음 검토 P2-1): 카카오 ‘지난주 요약’ 한 장의 기록 읽기. 예전 읽기(위 fetchAdminRowsRange — 지난주 [split, end), 1,000행 쪽, 거래 날짜 내림차순,
+// 6,000행 상한)와 같은 칸·같은 차례로 시작만 지지난주 첫날(start)로 앞당겨 읽되, 지난주를 다 읽은 쪽에서 멈춘다 — 지지난주를 읽으려고 쪽을 더 넘기지 않는다.
+// 차례가 거래 날짜 내림차순이라 다 찬 쪽의 마지막 줄이 split 앞이면 지난주는 모두 읽혔다. 그래서 GET 수는 예전 읽기와 같다(지난주 N행이면 floor(N/1000)+1,
+// 6,000행이면 상한 확인 하나 더). 지난주가 6,000행을 넘으면 예전처럼 row_limit_exceeded 를 던진다. priorComplete = 지지난주까지 끝까지 읽었는가(마지막 쪽이
+// 다 차지 않았거나 상한 확인이 빈 답) — 아니면 부르는 곳은 지지난주 대비 줄을 빼야 한다(일부 기록으로 견주지 않는다).
+async function fetchLastWeekPairRowsV229163(env, { householdId = "", start = "", split = "", end = "" } = {}) {
+  const params = new URLSearchParams();
+  params.set("select", "id,household_id,user_id,type,amount,category,memo,payment_method,transaction_date,source,raw_text,created_at");
+  if (start) params.set("transaction_date", `gte.${start}`);
+  if (end) params.append("transaction_date", `lt.${end}`);
+  if (householdId) params.set("household_id", `eq.${householdId}`);
+  params.set("order", "transaction_date.desc,created_at.desc,id.desc");
+  const size = 1000, hardMax = 6000;
+  const rows = [];
+  let offset = 0;
+  while (true) {
+    params.set("limit", String(size));
+    params.set("offset", String(offset));
+    const page = await supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" });
+    if (!Array.isArray(page)) throw new Error("PostgREST 목록 응답 형식이 올바르지 않습니다.");
+    rows.push(...page);
+    offset += page.length;
+    if (page.length < size) return { rows, priorComplete: true };
+    if (String(page[page.length - 1]?.transaction_date || "") < String(split)) return { rows, priorComplete: false };
+    if (rows.length >= hardMax) {
+      params.set("limit", "1");
+      params.set("offset", String(offset));
+      const probe = await supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" });
+      const next = Array.isArray(probe) ? probe[0] : null;
+      if (next && String(next.transaction_date || "") >= String(split)) throw rowLimitExceededError(hardMax);
+      return { rows, priorComplete: !next };
+    }
+  }
+}
 // @build:exports-start
 export {
   adminExactCountV229154, attachSpenderNames, attachSpenderNamesWithHistory, bestRoleFromRows,
   completeSpenderMembersV229154, countHouseholdTransactions, dedupeMemberRowsByKey,
   distinctPersonLabels, fetchAdminHouseholds, fetchAdminRows, fetchAdminRowsRange,
   fetchAnalysisRowsRange, fetchFormerSpenderMembers, fetchHouseholdMemberCounts,
-  fetchHouseholdMembers, fetchMemberAliasMap, fetchPostgrestRows, fetchRowsByPlainIds,
-  getScopedHouseholdsForPage, householdPersonLabels, isDefaultMemberNameShapeV229152,
-  isRowLimitExceededError, isRowsChangedDuringReadError, legacyMemberLabelCandidatesV229152,
-  memberAliasSettingsKey, memberNameMap, normalizeMemberAliasMap, renderSpenderOptions, roleRank,
-  roomViewRoleV229130, roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold,
-  settleAllInOrderV229158, supabaseExactCount, usableMemberAliasV229152,
-  withRequestedAdminHouseholdsV229154,
+  fetchHouseholdMembers, fetchLastWeekPairRowsV229163, fetchMemberAliasMap, fetchPostgrestRows,
+  fetchRowsByPlainIds, getScopedHouseholdsForPage, householdPersonLabels,
+  isDefaultMemberNameShapeV229152, isRowLimitExceededError, isRowsChangedDuringReadError,
+  legacyMemberLabelCandidatesV229152, memberAliasSettingsKey, memberNameMap,
+  normalizeMemberAliasMap, renderSpenderOptions, roleRank, roomViewRoleV229130,
+  roomViewScopeForV229130, saveMemberAlias, selectRequestedScopedHousehold, settleAllInOrderV229158,
+  supabaseExactCount, usableMemberAliasV229152, withRequestedAdminHouseholdsV229154,
 };
 // @build:exports-end
