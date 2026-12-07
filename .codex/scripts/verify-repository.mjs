@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_162.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_163.sha256",
 );
 const validationScripts = [
   ["V22.9.163 단톡방 둘째 사람 기록 길(방 가계부를 만든 답 다섯 줄 = 누구나 함께 기록·처음 부른 분이 소유자·이름 정하는 법·권한 줄 그대로, 준비 안내·도움말 상태 줄 · 혼자 쓰는 방 한 줄 = 단톡방 그날 01번·오늘 날짜·이번 달 다른 사람의 기록(지출자·입력자) 없음·기록한 날 2·3번째만 · 참여 답 ‘이제 N명이 함께 써요.’(방 명단)·기본 이름이면 이름 줄·연결 가계부 꼴·묻기만 한 참여는 이름 줄만 · ‘지난주 요약’ 한 장 = 날짜 범위·지지난주 대비 세 꼴·분류 셋 + 그 밖·지출자 두 명부터·기본 이름 안내 · 월요일 그 가계부 그날 첫 기록(01번) 답 다음 말풍선의 짧은 한 장 + [지난주 요약](저장 답의 같은 단추는 카드로, 숫자는 요약과 같음, 환불 연결을 켜면 없음) · 1:1 분류 단추 = 해 + 금액, 금액이 다르면 고치지 않음·금액 없는 옛 꼴도 받음, 단톡방 단추 그대로 — 새 읽기 없음·DB 호출 그대로)", "validation/validate-v229163-second-member.mjs"],
