@@ -283,10 +283,12 @@ await section("guide", () => withClock("2026-07-15", () => fixture(async (fx) =>
   t.ok(!/href="\/my\/settings\?household_id=/.test(member.html), "U-1 첫 가계부의 소유자 역할로 관리자 전용 링크(/my/settings)를 보이지 않는다");
   const owner = await page(fx, "/start-guide?household_id=house-wifi&month=2026-07", { cookie: wifi });
   t.ok(owner.html.includes('data-start-household="house-wifi"') && owner.html.includes("WIFI 개인 선택됨"), "U-1 소유자인 다른 가계부를 고르면 그 가계부가 선택된다");
-  t.ok(owner.html.includes(amp('href="/my/settings?household_id=house-wifi&month=2026-07"')) && owner.html.includes(amp('href="/my/members?household_id=house-wifi&month=2026-07"')), "U-1 고른 가계부의 소유자에게는 관리 링크를 그 가계부로 보인다");
+  // V22.9.164 W7(AGY 검토 D C5): 소유자의 예산·키워드 링크는 넘김만 하는 /my/settings 대신 예산 화면(/budgets)·키워드 화면(/keyword-guide)을 그 가계부로 바로 연다.
+  t.ok(owner.html.includes(amp('href="/budgets?household_id=house-wifi&month=2026-07"')) && owner.html.includes(amp('href="/keyword-guide?household_id=house-wifi&month=2026-07"')) && owner.html.includes(amp('href="/my/members?household_id=house-wifi&month=2026-07"')) && !/href="\/my\/settings\?/.test(owner.html), "U-1 고른 가계부의 소유자에게는 관리 링크를 그 가계부로 보인다");
   t.ok(!owner.html.includes("household_id=house-trip") && !owner.html.includes("household_id=house-home"), "U-1 다른 가계부로 가는 링크가 섞이지 않는다");
   const plain = await page(fx, "/start-guide?month=2026-07", { cookie: wifi });
-  t.ok(plain.html.includes('data-start-household="house-trip"') && plain.html.includes(amp('href="/my/settings?household_id=house-trip&month=2026-07"')), "U-1 가계부를 고르지 않으면 예전처럼 첫 가계부 기준이다");
+  // V22.9.164 W7: 첫 가계부(소유자)의 예산 링크도 /budgets 로 바로 간다(위와 같은 까닭).
+  t.ok(plain.html.includes('data-start-household="house-trip"') && plain.html.includes(amp('href="/budgets?household_id=house-trip&month=2026-07"')), "U-1 가계부를 고르지 않으면 예전처럼 첫 가계부 기준이다");
 })));
 
 // ── U-2 자산·결제수단 화면: err 는 formatMessage 표의 코드만 안내로 보인다 ─────────────────────────────────────

@@ -337,6 +337,7 @@ function renderHomeSummaryCard(options = {}) {
   } = options;
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   // 방 전용 보기(V22.9.130)의 세션은 /reports 를 열 수 없다(허용 주소 밖 — 흐린 링크가 된다). 그 세션이 여는 소비 분석의 종합 리포트로 보낸다.
+  // V22.9.164 W12: 홈은 이 값에 roomOnly(역할과 상관없는 방 전용 보기)를 넘긴다 — 조회 전용 방 보기도 같은 길이다.
   const reportHref = roomView ? `/my/analysis?view=report&month=${encodeURIComponent(month)}${hh}` : `/reports?month=${encodeURIComponent(month)}${hh}`;
   const money = (value) => `<b data-ab-num-unit="원">${numberWithCommas(Math.max(0, Number(value || 0)))}</b><small>원</small>`;
   const up = upcoming;

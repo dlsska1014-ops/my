@@ -404,6 +404,9 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
           await saveUserIdentityLinks(env, links);
         }
         if (env.__AB_IDENTITY_CONFIRMED) for (const alias of aliases) env.__AB_IDENTITY_CONFIRMED.set(alias, canonicalUid);
+        // V22.9.164 W2: 답 뒤 일(queueKakaoSkillIdentityAliases)이 잠금 안에서 확인한 주인을 알 수 있게 남긴다 — 그 주인이 이 요청의 사용자와 같을 때만
+        // 확인한 별칭을 isolate 에 기억한다(충돌로 건너뛴 별칭은 conflictedAliases 로 뺀다). 사용자를 고르거나 쓰기를 허락하는 데는 쓰지 않는다.
+        if (options.afterReplyStrict) options.confirmedUid = canonicalUid;
         return changed;
       });
     } catch (err) {

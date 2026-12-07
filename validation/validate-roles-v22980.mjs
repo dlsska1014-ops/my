@@ -157,7 +157,10 @@ await section("guides", () => withClock("2026-07-15", () => fixture(async (fx) =
   for (const route of ["/start-guide", "/beta-start"]) {
     const owner = await page(fx, `${route}?${q}`);
     t.eq(owner.status, 200, `소유자 ${route} 가 열린다`);
-    t.ok(adminHrefs(owner.html).length >= 3, `소유자 ${route}: 예산·단톡방·참여자 링크가 그대로 있다(${adminHrefs(owner.html).length}개)`);
+    // V22.9.164 W7(AGY 검토 D C5): 소유자의 예산 링크는 넘김만 하는 /my/settings 대신 예산 화면(/budgets)·키워드 화면(/keyword-guide)을 바로 연다 —
+    // 예산·단톡방·참여자 링크가 있는지는 그 주소까지 함께 센다(구성원·조회 전용의 ‘관리 전용 주소 없음’ 확인은 아래 그대로).
+    const ownerLinks = [...withoutNav(owner.html).matchAll(/href="(\/(?:my\/(?:settings|groups|members)|budgets|keyword-guide)[^"]*)"/g)].map((m) => decode(m[1]));
+    t.ok(adminHrefs(owner.html).length >= 2 && ownerLinks.some((href) => /^\/(?:budgets|keyword-guide|my\/settings)\?/.test(href)) && ownerLinks.length >= 3, `소유자 ${route}: 예산·단톡방·참여자 링크가 그대로 있다(${ownerLinks.length}개)`);
     for (const role of ["member", "viewer"]) {
       wifiMembership.role = role;
       const response = await page(fx, `${route}?${q}`, { cookie: wifi });
@@ -171,10 +174,12 @@ await section("guides", () => withClock("2026-07-15", () => fixture(async (fx) =
   t.eq(panelHref(guide.html, "group"), "/kakao-commands", "구성원 시작가이드: 단톡방 탭은 챗봇 명령어 안내로 간다(연결은 관리자가 한다)");
   t.eq(panelHref(guide.html, "members"), "/my/profile", "구성원 시작가이드: 참여자 탭은 내 표시 이름(/my/profile)으로 간다");
   const ownerGuide = await page(fx, `/start-guide?${q}`);
-  t.ok(/^\/my\/settings\?/.test(panelHref(ownerGuide.html, "settings")) && /^\/my\/groups\?/.test(panelHref(ownerGuide.html, "group")) && /^\/my\/members\?/.test(panelHref(ownerGuide.html, "members")), "소유자 시작가이드의 탭 링크는 그대로다");
+  // V22.9.164 W7: 소유자의 ‘예산’ 탭은 예산 화면(/budgets)을, 새 ‘분류·키워드’ 탭은 키워드 화면(/keyword-guide)을 바로 연다(예전 ‘예산·키워드’ 탭의 /my/settings 는
+  // /budgets 로 넘기기만 해 키워드가 없었다).
+  t.ok(/^\/budgets\?/.test(panelHref(ownerGuide.html, "settings")) && /^\/keyword-guide\?/.test(panelHref(ownerGuide.html, "keywords")) && /^\/my\/groups\?/.test(panelHref(ownerGuide.html, "group")) && /^\/my\/members\?/.test(panelHref(ownerGuide.html, "members")), "소유자 시작가이드의 탭 링크는 예산·키워드·단톡방·참여자 화면으로 간다");
   const optional = (html) => [...(html.match(/<details class="card"><summary><b>함께 쓰기[\s\S]*?<\/details>/) || [""])[0].matchAll(/<a class="goBtn" href="[^"]*">([^<]*)<\/a>/g)].map((m) => m[1].replace(/^✓ /, ""));
   t.ok(!optional(guide.html).includes("참여자 초대") && !optional(guide.html).includes("단톡방 연결") && optional(guide.html).includes("예산 보기"), `구성원 시작가이드의 ‘추가 설정’에는 참여자 초대·단톡방 연결이 없고 ‘예산 보기’가 있다(${optional(guide.html).join(",")})`);
-  t.ok(optional(ownerGuide.html).includes("참여자 초대") && optional(ownerGuide.html).includes("단톡방 연결") && optional(ownerGuide.html).includes("예산·분류"), "소유자의 ‘추가 설정’은 그대로다");
+  t.ok(optional(ownerGuide.html).includes("참여자 초대") && optional(ownerGuide.html).includes("단톡방 연결") && optional(ownerGuide.html).includes("예산") && optional(ownerGuide.html).includes("분류·키워드"), "소유자의 ‘추가 설정’에는 참여자 초대·단톡방 연결·예산·분류·키워드가 있다(V22.9.164 W7 — 예전 ‘예산·분류’ 를 두 화면으로 나눔)");
   const beta = await page(fx, `/beta-start?${q}`, { cookie: wifi });
   t.ok(/href="\/budgets\?[^"]*">예산 보기<\/a>/.test(decode(beta.html)), "구성원 베타 시작의 6단계는 ‘예산 보기’(/budgets)다");
   for (const target of ["/budgets", "/my/profile", "/kakao-commands"]) {

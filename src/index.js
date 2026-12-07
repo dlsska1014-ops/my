@@ -12331,7 +12331,7 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
           ["후원(원하는 분만)", "후원자 표시 기간, 확인 메모(보낸 분 이름·보낸 날짜처럼 후원 확인에 쓴 내용), 공개 명단에 올릴 이름(원하는 분만)", "후원 사실을 메일이나 오픈채팅으로 알려 주실 때(보낸 분 이름·보낸 날짜·회원 번호로 확인하고, 후원자 표시와 공개 명단에만 씁니다)", "후원자 표시를 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다."],
           ["접속·보안 기록", "IP 주소, 브라우저 정보(User-Agent), 요청 경로와 시각", "서비스에 접속할 때 자동으로 생성", "요청 횟수 제한에 쓰는 값은 서버 인스턴스 메모리에만 잠시 두고 저장하지 않습니다. 로그인·가입 시도 제한에는 IP 주소 등을 복원할 수 없게 변환한 값과 시도 횟수만 데이터베이스에 저장하고, 로그인에 성공하면 그 기록을 지웁니다."],
           ["쿠키", "아래 쿠키 목록", "로그인·본인 확인·가계부 선택 때", "아래 쿠키 목록"],
-        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일","kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
+        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일","kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
         { title: "7. 개인정보 보호책임자", paragraphs: [`개인정보 처리 업무를 총괄하고 이용자의 불만 처리와 피해 구제를 맡는 개인정보 보호책임자는 다음과 같습니다. 성명 ${BUSINESS_FOOTER_INFO.representative}(대표), 이메일 ${supportEmail}.`, "개인정보의 열람·정정·삭제·처리정지 요구와 개인정보 관련 문의는 위 이메일로 보내 주세요. 본인임을 확인한 뒤 처리하며, 요구를 받은 날부터 10일 안에 결과를 알립니다. 그 안에 처리하기 어려우면 이유와 처리할 날짜를 알립니다. 이메일에 계정 비밀번호나 연결 코드는 적지 마세요."], links: [["개인정보 보호책임자에게 이메일 보내기", `mailto:${supportEmail}`]] },
         { title: "8. 개인정보 처리 위탁과 국외 이전", paragraphs: ["말해가계부는 서비스를 제공하려고 아래 사업자에게 개인정보 처리 업무를 맡깁니다. 미국 법인에 맡기는 처리는 개인정보의 국외 이전에 해당하며, 서비스 제공 계약을 이행하는 데 필요한 처리 위탁과 보관이므로 이 방침에 알리고 이전합니다. 맡긴 업무 밖으로 개인정보를 쓰지 않도록 관리합니다."], table: { caption: "개인정보 처리 위탁과 국외 이전", headers: ["받는 자(국가)", "맡기는 업무", "이전되는 항목", "이전 시점과 방법", "보유·이용 기간"], rows: [
           ["Cloudflare, Inc.(미국)", "서비스 실행(Workers), 네트워크 전송과 보안, 문의 메일(admin@malhaebook.com) 전달(Email Routing)", "서비스를 이용하며 주고받는 정보(접속 기록 포함), 문의 메일의 내용과 보낸 주소", "이용할 때마다 암호화 통신(HTTPS)으로 전송. 문의 메일은 보낼 때 전달", "위탁 계약이 끝날 때까지(Cloudflare 개인정보처리방침에 따름)"],
@@ -19821,10 +19821,16 @@ async function handleReservePlanCreate(request, env) {
   // V22.9.37 감사 N10: 선택값을 숫자로 바꾸지 않고 그대로 넘겨 저장 함수가 1~12 를 검증한다(틀린 값을 조용히 버리지 않는다).
   let dueMonths = [form.get("due_month_1"), form.get("due_month_2"), form.get("due_month_3"), form.get("due_month_4")].map((v) => String(v ?? "").trim()).filter(Boolean);
   if (recurrence === "monthly") dueMonths = Array.from({length:12},(_,i)=>i+1);
+  // V22.9.164 W5(AGY 검토 B A4-2a): 일정 금액은 정기 항목 저장(/admin/recurring/save)과 같은 엄격한 읽기(parseBudgetFormAmount — 앞뒤 빈칸만 떼고 정수·쉼표·₩·원,
+  // 그다음 한국어 단위)로 읽는다. 예전 읽기(parseSingleAmountFieldV229122 — 거래 문장의 금액 입구)는 ‘$100’·‘USD 100’·‘100 USD’·‘100 유로’·‘EUR 125’ 를
+  // 100원·125원으로 저장했다. 읽지 못한 금액은 저장 함수를 부르지 않고 ‘원 단위 숫자만’ 안내(reserve_amount_invalid)로 돌려보낸다. 빈 금액·0원은 예전처럼
+  // 저장 함수의 ‘이름과 금액’ 안내다.
+  const amountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(amountV229164)) return redirectResponse(`/reserve-plans?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}&err=reserve_amount_invalid`);
   try {
     await addReservePlan(env, householdId, {
       name: form.get("name"),
-      amount: parseSingleAmountFieldV229122(form.get("amount") || "0"),
+      amount: amountV229164,
       type: String(form.get("type") || "expense"),
       is_recurring: form.get("is_recurring") === "1",
       recurrence,
@@ -19863,10 +19869,13 @@ async function handleReservePlanUpdate(request, env) {
   // V22.9.37 감사 N10: 선택값을 그대로 넘겨 저장 함수가 1~12 를 검증한다.
   let dueMonths = [form.get("due_month_1"), form.get("due_month_2"), form.get("due_month_3"), form.get("due_month_4")].map((v) => String(v ?? "").trim()).filter(Boolean);
   if (recurrence === "monthly") dueMonths = Array.from({ length: 12 }, (_, i) => i + 1);
+  // V22.9.164 W5: 추가와 같은 엄격한 금액 읽기. 예전에는 ‘$100’ 고치기가 1,200,000원 일정을 100원으로 덮었다 — 읽지 못한 금액은 저장하지 않고(항목 그대로) 돌려보낸다.
+  const amountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(amountV229164)) return redirectResponse(`${back}&err=reserve_amount_invalid`);
   try {
     await updateReservePlan(env, householdId, id, {
       name: form.get("name"),
-      amount: parseSingleAmountFieldV229122(form.get("amount") || "0"),
+      amount: amountV229164,
       type: String(form.get("type") || "expense"),
       is_recurring: form.get("is_recurring") === "1",
       recurrence,
@@ -20895,6 +20904,16 @@ function importDateYearAllowed(ymd = "", options = {}) {
   return Number.isFinite(year) && year >= 2000 && year <= importDateContext(options).max_year ? String(ymd) : "";
 }
 
+// V22.9.164 W11(AGY 검토 C B3-4·N-3): 이 앱이 내보낸 백업 표(머리줄 9칸 — isBackupExportColumns, obj.__backup)의 날짜 칸이 YYYY-MM-DD 꼴 그대로이면
+// 웹 저장과 같은 2000~2099년의 달력 날짜로 받는다. 위 ‘내년까지’ 는 은행·카드사 파일에서 금액·번호를 날짜로 잘못 읽지 않으려는 것인데, 앱이 웹에서 저장한
+// 2028·2029년 기록(미리 산 숙소 등)을 내보낸 백업은 같은 앱에 다시 넣으면 ‘날짜 형식을 해석하지 못함’ 으로 빠졌다. 꼴이 정확히 YYYY-MM-DD 일 때만이고
+// (다른 꼴·다른 파일은 예전 그대로), 달력에 없는 날(2028-02-30)과 2100년 이후는 여전히 날짜가 아니다(parseStrictDate).
+function importBackupExactDateV229164(obj = {}) {
+  if (obj?.__backup !== true) return "";
+  const text = String(canonicalImportValue(obj, "date") ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? (parseStrictDate(text) || "") : "";
+}
+
 function isTwoDigitYearImportDate(value = "") {
   return /^\d{1,2}\s*[.\/-]\s*\d{1,2}\s*[.\/-]\s*\d{2}(?:\s|$)/.test(String(value ?? "").trim());
 }
@@ -21400,7 +21419,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     if (!value && !importHasDateField(obj)) value = findImportDateInValues(contextCells, opts) || importDateFromFreeText(foldInputWidth(contextText), opts);
     return value;
   };
-  let transactionDate = resolveImportRowDate(options);
+  let transactionDate = resolveImportRowDate(options) || importBackupExactDateV229164(obj);
   // V22.9.76 감사 E-4: ‘선택한 연도’ 기준이면 연도 없는 날짜를 그 해로 둔다. 그 결과가 오늘 뒤 날짜이고 기본 기준(183일 넘게
   // 뒤면 전년, 웹·카카오와 같음)과 다르면(1월에 가져온 12/28 → 올해 12월) 미래 날짜로 조용히 저장하지 않게 경고와 확인 필요를 남긴다.
   let yearBasisReview = false;
@@ -21736,7 +21755,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.80 T-25: 이 앱이 내보낸 백업 표(열 9개)의 날짜가 읽히는 행은 기록이다. 합계 행 거르기는 은행·카드사 파일에 끼는 합계 줄을 위한 것이라,
     // 메모가 ‘카드값 합계’·‘7월 소계’로 끝나는 기록까지 합계 행으로 빼고 있었다(되살리기에서 조용히 빠졌다). 날짜가 읽히지 않는 행(엑셀에서 손으로
     // 더한 ‘합계’ 줄)은 예전처럼 합계 행 안내와 함께 제외한다.
-    const backupRecord = obj.__backup === true && !!parseImportDateCell(canonicalImportValue(obj, "date"), { ...options, allowSerial: true });
+    const backupRecord = obj.__backup === true && !!(parseImportDateCell(canonicalImportValue(obj, "date"), { ...options, allowSerial: true }) || importBackupExactDateV229164(obj));
     if (!backupRecord && isImportSummaryRow(summaryCells, summaryCells.join(" "), options)) { addRejected(importRejection("summary_row", rowNumber, raw)); continue; }
     if (obj && Object.keys(safeObject(obj.__canonical)).length) natural = false;
     if (!currentHeaders.length && delimiter === "," && /\d{1,3},\d{3}(?:,\d{3})*(?:원)?(?:\s|$)/.test(raw) && !findImportDateInValues(cells, options)) effectiveCells = [raw];
@@ -26494,7 +26513,8 @@ async function handleBetaStartPage(request, env, url) {
     ["4. 기록 방법 확인", "‘점심 12000원 국민카드’처럼 저장될 값이 분명한 예시부터 확인합니다.", "/kakao-commands", "기록 예시"],
     ["5. 첫 기록과 결과 확인", "첫 기록을 남긴 뒤 오늘 기록에서 가계부·금액·내용이 맞는지 확인합니다.", userId ? `/app?month=${encodeURIComponent(month)}${hh}#add` : "/my", "첫 기록"],
     // V22.9.80 T-22: /my/settings 는 소유자·관리자 전용이다(구성원·조회 전용은 403). 2·3단계처럼 역할에 맞춰, 구성원은 볼 수 있는 예산 화면으로 잇는다.
-    ["6. 필요할 때 설정", "예산·분류·결제수단·정기지출은 첫 기록 이후 필요한 항목만 추가합니다.", userId && canManageMyHousehold(selected?.role) ? `/my/settings?month=${encodeURIComponent(month)}${hh}` : userId ? `/budgets?month=${encodeURIComponent(month)}${hh}` : "/start-guide", userId && !canManageMyHousehold(selected?.role) ? "예산 보기" : "선택 설정"],
+    // V22.9.164 W7(AGY 검토 D C5-b): /my/settings 는 이제 예산 화면(/budgets)으로 넘기기만 한다 — 로그인한 사람은 역할과 상관없이 예산 화면으로 바로 보낸다(이름은 역할대로).
+    ["6. 필요할 때 설정", "예산·분류·결제수단·정기지출은 첫 기록 이후 필요한 항목만 추가합니다.", userId ? `/budgets?month=${encodeURIComponent(month)}${hh}` : "/start-guide", userId && !canManageMyHousehold(selected?.role) ? "예산 보기" : "선택 설정"],
   ];
   const cards = steps.map(([a,b,c,d]) => betaInfoCard(a,b,c,d)).join("");
   const pct = publicMode ? 0 : Math.round((progress / 5) * 100);
@@ -29545,7 +29565,7 @@ async function handleSettlementSummaryPage(request, env, url) {
     : settlementError
       ? `<div class="error">정산 상태를 저장하지 못했습니다. 확인 체크와 관리 권한을 확인해 주세요.</div>`
       : "";
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 고급 정산</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.filters{display:grid;grid-template-columns:1fr 150px 160px 100px;gap:8px}.filters select,.filters input,.filters button,.weight input{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.filters button,button{background:#111827;color:#fff;border:0;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.weightGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}.weight{display:grid;gap:5px;border:1px solid #e5e7eb;border-radius:16px;padding:11px}.weight span{font-weight:1000}.weight small{color:#64748b}.itemGrid{display:grid;gap:9px;margin:10px 0}.itemSplit{border:1px solid #e5e7eb;border-radius:17px;padding:13px}.itemSplit span{display:block;color:#64748b;font-size:12px;margin-top:4px}.checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.checks label{background:#f8fafc;border-radius:999px;padding:7px 10px;font-size:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 12px;text-decoration:none;color:#fff!important;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.muted{color:#64748b;line-height:1.6}.complete{display:grid;gap:8px}.complete input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit}@media(max-width:760px){.wrap{padding:12px}.filters{grid-template-columns:1fr}.btn,button{width:100%;margin:4px 0}.checks{display:grid}.hero h1{font-size:25px}}</style></head><body>${renderUnifiedNav("settlement", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, access.households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${message}${error}${refundParts?.flashHtml || ""}<section class="hero"><h1>고급 정산</h1><p>${escapeHtml(selected.name || "가계부")} · 동일, 비율, 인원수, 품목별 참여자 중 실제 모임 규칙에 맞는 방식을 선택하세요.</p><form class="filters" method="get" action="/settlement-summary"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="mode" aria-label="정산 방식">${modeOptions}</select><button type="submit">조회</button></form></section>${treasurerCard}<section class="card"><h2>${escapeHtml(modeLabel)} 설정</h2><p class="abLinkRow">${refundLink}</p><p class="note">${refundNotice}</p>${renderSettlementConfig({ mode, members, rows, weights, itemParticipants, month, householdId: selected.id, people: model.people })}</section>${refundParts?.sectionHtml || ""}<section class="grid"><div class="metric"><span>정산 대상 지출</span><b>${numberWithCommas(model.totalExpense)}원</b></div><div class="metric"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric"><span>평균 부담</span><b>${numberWithCommas(model.share)}원</b></div><div class="metric"><span>지출 건수</span><b>${numberWithCommas(model.itemCount)}건</b></div><div class="metric"><span>최소 송금 제안</span><b>${numberWithCommas(model.transfers.length)}건</b></div>${refundParts?.metricHtml || ""}</section>${model.unknownPaid ? `<section class="card"><div class="error">지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했습니다. 기록 화면에서 지출자를 지정한 뒤 다시 계산하세요.</div></section>` : ""}<section class="card"><h2>참여자별 정산</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th></tr></thead><tbody>${renderSettlementRows(model)}</tbody></table></div></section><section class="card"><h2>송금 횟수를 줄인 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(model.transfers)}</tbody></table></div><p class="muted">받을 금액과 보낼 금액을 큰 순서로 맞춰 불필요한 교차 송금을 줄였습니다. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section><section class="card"><h2>공유 문구</h2><div class="copy" id="settlementCopy">${escapeHtml(selected.name || "가계부")} ${escapeHtml(month)} 정산<br/>${refundNotice}<br/>방식: ${escapeHtml(modeLabel)}<br/>총 지출: ${numberWithCommas(model.totalExpense)}원<br/>참여자: ${numberWithCommas(model.participantCount)}명<br/><br/>${escapeHtml(transferText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copySettlement">문구 복사</button><a class="btn light" href="/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}#quick">기록 추가</a></p></section><section class="card"><h2>정산 완료·이력</h2><p class="note">${refundNotice} 완료 이력은 저장 당시 일반 정산 결과입니다. 과거 이력은 다시 계산하거나 변경하지 않습니다.</p>${canComplete ? `<form class="complete" method="post" action="/my/settlement/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>${completionHidden}<input type="text" name="note" placeholder="예: 7월 여행 정산 완료" maxlength="160"/><label><input type="checkbox" name="confirmed" value="yes" required/> ${refundParts?.confirmText || "참여자와 환급 미리보기 계산이 포함되지 않은 금액을 확인했고 완료 이력으로 저장합니다."}</label><button type="submit">정산 완료로 저장</button></form>` : `<p class="note">소유자·관리자가 완료 상태를 저장할 수 있습니다.</p>`}${renderSettlementHistory(history)}</section><section class="card"><h2>공동 생활비·정산 참고 계산표</h2><p class="note">소득·이용량·합의 비율 비교나 중도 입퇴거 일할 계산이 필요할 때 공개 계산표에서 바로 비교할 수 있습니다.</p><p><a class="btn light" href="/shared-living-cost-rules">공동 생활비 4가지 분담 계산표</a><a class="btn light" href="/roommate-shared-ledger">중도 입퇴거 일할 계산표</a><a class="btn light" href="/group-accountbook">공동 가계부·모임 정산 가이드</a></p></section></main><script>(function(){var b=document.getElementById('copySettlement'),box=document.getElementById('settlementCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 고급 정산</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.filters{display:grid;grid-template-columns:1fr 150px 160px 100px;gap:8px}.filters select,.filters input,.filters button,.weight input{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.filters button,button{background:#111827;color:#fff;border:0;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.weightGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}.weight{display:grid;gap:5px;border:1px solid #e5e7eb;border-radius:16px;padding:11px}.weight span{font-weight:1000}.weight small{color:#64748b}.itemGrid{display:grid;gap:9px;margin:10px 0}.itemSplit{border:1px solid #e5e7eb;border-radius:17px;padding:13px}.itemSplit span{display:block;color:#64748b;font-size:12px;margin-top:4px}.checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.checks label{background:#f8fafc;border-radius:999px;padding:7px 10px;font-size:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 12px;text-decoration:none;color:#fff!important;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.muted{color:#64748b;line-height:1.6}.complete{display:grid;gap:8px}.complete input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit}@media(max-width:760px){.wrap{padding:12px}.filters{grid-template-columns:1fr}.btn,button{width:100%;margin:4px 0}.checks{display:grid}.hero h1{font-size:25px}}</style></head><body>${renderUnifiedNav("settlement", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, access.households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${message}${error}${refundParts?.flashHtml || ""}<section class="hero"><h1>고급 정산</h1><p>${escapeHtml(selected.name || "가계부")} · 동일, 비율, 인원수, 품목별 참여자 중 실제 모임 규칙에 맞는 방식을 선택하세요.</p><form class="filters" method="get" action="/settlement-summary"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="mode" aria-label="정산 방식">${modeOptions}</select><button type="submit">조회</button></form></section>${treasurerCard}<section class="card"><h2>${escapeHtml(modeLabel)} 설정</h2><p class="abLinkRow">${refundLink}</p><p class="note">${refundNotice}</p>${renderSettlementConfig({ mode, members, rows, weights, itemParticipants, month, householdId: selected.id, people: model.people })}</section>${refundParts?.sectionHtml || ""}<section class="grid"><div class="metric"><span>정산 대상 지출</span><b>${numberWithCommas(model.totalExpense)}원</b></div><div class="metric"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric"><span>평균 부담</span><b>${numberWithCommas(model.share)}원</b></div><div class="metric"><span>지출 건수</span><b>${numberWithCommas(model.itemCount)}건</b></div><div class="metric"><span>송금 제안</span><b>${numberWithCommas(model.transfers.length)}건</b></div>${refundParts?.metricHtml || ""}</section>${model.unknownPaid ? `<section class="card"><div class="error">지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했습니다. 기록 화면에서 지출자를 지정한 뒤 다시 계산하세요.</div></section>` : ""}<section class="card"><h2>참여자별 정산</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th></tr></thead><tbody>${renderSettlementRows(model)}</tbody></table></div></section><section class="card"><h2>송금 횟수를 줄인 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(model.transfers)}</tbody></table></div><p class="muted">받을 금액과 보낼 금액을 큰 순서로 맞춰 불필요한 교차 송금을 줄였습니다. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section><section class="card"><h2>공유 문구</h2><div class="copy" id="settlementCopy">${escapeHtml(selected.name || "가계부")} ${escapeHtml(month)} 정산<br/>${refundNotice}<br/>방식: ${escapeHtml(modeLabel)}<br/>총 지출: ${numberWithCommas(model.totalExpense)}원<br/>참여자: ${numberWithCommas(model.participantCount)}명<br/><br/>${escapeHtml(transferText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copySettlement">문구 복사</button><a class="btn light" href="/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}#quick">기록 추가</a></p></section><section class="card"><h2>정산 완료·이력</h2><p class="note">${refundNotice} 완료 이력은 저장 당시 일반 정산 결과입니다. 과거 이력은 다시 계산하거나 변경하지 않습니다.</p>${canComplete ? `<form class="complete" method="post" action="/my/settlement/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>${completionHidden}<input type="text" name="note" placeholder="예: 7월 여행 정산 완료" maxlength="160"/><label><input type="checkbox" name="confirmed" value="yes" required/> ${refundParts?.confirmText || "참여자와 환급 미리보기 계산이 포함되지 않은 금액을 확인했고 완료 이력으로 저장합니다."}</label><button type="submit">정산 완료로 저장</button></form>` : `<p class="note">소유자·관리자가 완료 상태를 저장할 수 있습니다.</p>`}${renderSettlementHistory(history)}</section><section class="card"><h2>공동 생활비·정산 참고 계산표</h2><p class="note">소득·이용량·합의 비율 비교나 중도 입퇴거 일할 계산이 필요할 때 공개 계산표에서 바로 비교할 수 있습니다.</p><p><a class="btn light" href="/shared-living-cost-rules">공동 생활비 4가지 분담 계산표</a><a class="btn light" href="/roommate-shared-ledger">중도 입퇴거 일할 계산표</a><a class="btn light" href="/group-accountbook">공동 가계부·모임 정산 가이드</a></p></section></main><script>(function(){var b=document.getElementById('copySettlement'),box=document.getElementById('settlementCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script></body></html>`);
 }
 
 async function handleMeetingArchiveGuidePage(request, env, url) {
@@ -32817,9 +32837,12 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
   const canManage = canManageMyHousehold(role);
   const tabs = [
     ["home","홈·입력","/my?"+qs,"빠른 입력, 최근 기록, 지출자, 수정 이력을 확인합니다.","점심 12000원 국민카드처럼 간단히 입력하고, 최근 기록에서 수정/삭제합니다."],
-    canManage
-      ? ["settings","예산·키워드","/my/settings?"+qs,"수입 계획, 분류별 예산, 정기지출, 키워드를 설정합니다.","분류별 예산 합계가 월 예산이 됩니다. 키워드는 ×/+로 관리합니다."]
-      : ["settings","예산 보기","/budgets?"+qs,"이번 달 수입 계획, 분류별 예산과 사용 현황을 봅니다.","예산·정기지출·키워드를 바꾸는 일은 소유자 또는 관리자가 합니다. 바꾸고 싶다면 요청해 주세요."],
+    // V22.9.164 W7(AGY 검토 D C5-b): 관리자의 ‘예산·키워드’ 탭은 /my/settings(→ 예산 화면, 키워드 칸 없음)로 가서 이름·설명과 닿는 곳이 달랐다. 예산(/budgets)과
+    // 분류·키워드(/keyword-guide) 두 탭으로 나눠 각각 그 화면으로 바로 보낸다. 구성원·조회 전용의 ‘예산 보기’ 는 그대로다.
+    ...(canManage
+      ? [["settings","예산","/budgets?"+qs,"수입 계획과 분류별 예산을 정하고 이번 달 사용 현황을 봅니다.","분류별 예산 합계가 월 예산이 됩니다."],
+        ["keywords","분류·키워드","/keyword-guide?"+qs,"기록의 자동 분류에 쓰는 키워드와 분류를 관리합니다.","키워드는 ×/+로 관리합니다."]]
+      : [["settings","예산 보기","/budgets?"+qs,"이번 달 수입 계획, 분류별 예산과 사용 현황을 봅니다.","예산·정기지출·키워드를 바꾸는 일은 소유자 또는 관리자가 합니다. 바꾸고 싶다면 요청해 주세요."]]),
     ["calendar","캘린더","/app?"+qs+"&view=calendar#calendar","날짜별 지출금액/건수와 그날 기록을 봅니다.","날짜를 눌러 하단 기록을 확인하고 바로 수정합니다."],
     ["analysis","분석","/my/analysis?"+qs,"예산 사용률, 소비 추이, 반복지출, 고정비를 분석합니다.","잔여 예산과 월말 예상 지출을 보며 조정합니다."],
     canManage
@@ -32852,7 +32875,8 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
   // V22.9.80 T-22: 구성원·조회 전용에게는 참여자 초대·단톡방 연결(관리자 일)을 빼고, 예산·분류는 볼 수 있는 예산 화면으로 잇는다.
   const optionalSteps = [
     ...(canManage ? [["참여자 초대", ckMembers.length >= 2, "/my/members?" + qs], ["단톡방 연결", hasGroupLink, "/my/groups?" + qs]] : []),
-    canManage ? ["예산·분류", ckBudgets.length > 0, "/my/settings?" + qs] : ["예산 보기", ckBudgets.length > 0, "/budgets?" + qs],
+    // V22.9.164 W7: ‘예산·분류’ 단추도 예산 화면(분류 칸 없음)으로 갔다 — 관리자는 예산과 분류·키워드 두 단추로 나눠 각 화면으로 바로 보낸다.
+    ...(canManage ? [["예산", ckBudgets.length > 0, "/budgets?" + qs], ["분류·키워드", false, "/keyword-guide?" + qs]] : [["예산 보기", ckBudgets.length > 0, "/budgets?" + qs]]),
     ["결제수단", ckAssets.length > 0, "/payment-methods?" + qs],
     ["정기지출", ckReserves.length > 0, "/reserve-plans?" + qs],
     ["분석", ckRows.length >= 5, "/my/analysis?" + qs],
@@ -32896,7 +32920,7 @@ async function handleBeginnerGuidePage(request, env, url) {
           fetchPaymentAssets(env, sel.id),
           fetchReservePlans(env, sel.id),
           fetchAdminRows(env, { month, householdId: sel.id, type: "all" }),
-          fetchKakaoGroupLinkMap(env),
+          fetchKakaoGroupLinkMapForHouseholdV229164(env, sel.id), // V22.9.164 W1: 이 가계부의 방만(1,000줄에서 잘리지 않게)
           countHouseholdTransactions(env, sel.id),
         ]);
         checklist = {
@@ -34499,6 +34523,10 @@ function handleMyLogout({ explicit = false } = {}) {
   // V22.9.104 L-3: 동의 팝업 쿠키(ab_cs)도 지운다.
   // V22.9.121: 후원자 포인트 색 쿠키(ab_sp, my/supporter-accent.js)도 지운다(다음 사람의 화면에 색이 남지 않게).
   const cookies = ["ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", ...clearSetupCookies(), clearConsentStateCookie(), supporterAccentCookieV229121(false)];
+  // V22.9.164 W10(AGY 검토 C B4-1): 본인 확인·계정 잇기의 짧은 표(5~10분)도 지운다 — 방 본인 확인(ab_room_reauth, /my/room-reauth)·계정·보안(ab_credential_reauth)·
+  // 삭제·양도(ab_household_delete_reauth)·계정 잇기(ab_account_link, /my/account-link). 표를 낸 곳과 같은 Path 로 지운다(Path 가 다르면 브라우저가 지우지 않는다).
+  // 넷 다 그 사용자에 묶여 다른 사람이 쓸 수는 없지만, 로그아웃한 브라우저에 남겨 둘 까닭이 없다(예전에는 남았다).
+  cookies.push(roomReauthClearCookieV229154(), "ab_credential_reauth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", clearHouseholdDeleteReauthCookie(), kakaoAccountLinkProofCookie(""));
   if (explicit) cookies.push(kakaoAutoLoginCookie("off"));
   return redirectResponseWithCookies("/my", cookies);
 }
@@ -36380,6 +36408,14 @@ const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 �
 const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
 const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// V22.9.164 W11(AGY 검토 C B3-3·N-3): 백업 행의 지출자 자격은 웹 저장과 같은 규칙이다. 소유자·관리자는 웹에서 대기·차단이 아닌 참여자 누구든(조회 전용 포함 —
+// memberCanBeSpender) 지출자로 기록할 수 있는데, 가져오기만 기록 권한(canWriteMyHousehold)을 따져 조회 전용 참여자의 지출이 든 백업을 소유자가 되살려도
+// ‘지출자 권한 확인 필요’ 로 거절했다(같은 앱이 내보낸 파일을 같은 가계부에 다시 넣지 못함). 소유자·관리자가 아니면 예전처럼 자기 기록만이다
+// (가져오는 분은 위에서 기록 권한을 확인했다).
+function myImportSpenderAllowedV229164(member = {}, selected = {}, userId = "") {
+  return canManageMyHousehold(selected.role) ? memberCanBeSpender(member) : canWriteMyHousehold(member?.role) && String(member?.user_id || "") === String(userId || "");
+}
+
 function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLookup = new Map(), jti = "") {
   const internal = safeObject(entry.row);
   let spender = String(internal._import_spender || "").trim();
@@ -36434,7 +36470,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     if (errorCode) {
       // 위에서 한 사람으로 정하지 못했다.
     } else if (picked) {
-      if (!canWriteMyHousehold(picked.role) || (!canManageMyHousehold(selected.role) && picked.user_id !== userId)) {
+      if (!myImportSpenderAllowedV229164(picked, selected, userId)) {
         errorCode = "invalid_spender";
         warnings.push("명시한 지출자를 현재 권한으로 저장할 수 없습니다. 지출자와 참여 권한을 확인한 뒤 다시 분석해 주세요.");
       } else {
@@ -36458,7 +36494,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
       needsConfirmation = true;
       placeholderRow = true;
       spender = "";
-    } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
+    } else if (matches.length !== 1 || !myImportSpenderAllowedV229164(matches[0], selected, userId)) {
       errorCode = "invalid_spender";
       warnings.push("명시한 지출자를 현재 권한으로 저장할 수 없습니다. 지출자와 참여 권한을 확인한 뒤 다시 분석해 주세요.");
     } else {
@@ -36815,7 +36851,8 @@ async function handleMyImport(request, env) {
     const skipDuplicates = tokenPayload.skip_duplicates !== false;
     const members = await fetchHouseholdMembers(env, selected.id);
     const actor = members.find(member => String(member.user_id) === userId);
-    const memberIds = new Set(members.filter(member => canWriteMyHousehold(member.role)).map(member => String(member.user_id)));
+    // V22.9.164 W11: 저장 때 다시 보는 지출자 자격도 미리보기와 같은 규칙이다(소유자·관리자 = memberCanBeSpender, 그 밖 = 자기 기록만 — 아래 조건).
+    const memberIds = new Set(members.filter(member => canManageMyHousehold(actor?.role) ? memberCanBeSpender(member) : canWriteMyHousehold(member.role)).map(member => String(member.user_id)));
     if (!actor || !canWriteMyHousehold(actor.role) || entries.some(entry => String(entry.row?.household_id) !== selected.id || !memberIds.has(String(entry.row?.user_id)) || String(entry.row?.user_id) !== userId && !canManageMyHousehold(actor.role))) {
       return myImportHtmlResponse(form, renderMyImportPreviewHtml({ env, selected, month, payload: tokenPayload, token: previewToken, error: "미리보기 이후 참여 권한이나 지출자 자격이 바뀌었습니다. 현재 권한과 지출자를 확인한 뒤 새로 분석해 주세요. 거래는 저장하지 않았습니다." }), 409);
     }
@@ -38570,7 +38607,8 @@ async function handleMyGroupsPage(request, env, url) {
   if (invalidRequested && households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: invalidRequested });
   if (!selected) return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
   if (!canManageMyHousehold(selected.role)) return myAccessStatusResponse({ env, user, household: selected, role: selected.role, month, manageOnly: true, screen: "groups" });
-  const map = await fetchKakaoGroupLinkMap(env);
+  // V22.9.164 W1: 이 가계부의 방만 읽는다(모든 방을 한 번에 읽던 것은 1,000줄에서 잘려 1,000줄 밖의 방을 ‘연결 없음’ 으로 보였다). DB 호출 수는 같다.
+  const map = await fetchKakaoGroupLinkMapForHouseholdV229164(env, selected.id);
   const linked = Object.entries(map).filter(([k, v]) => String(v.household_id || "") === String(selected.id));
   // V22.9.102(사용자 2026-11-05 “그룹키·연결자가 무엇인지 모르겠어”): 연결한 사람은 가린 사용자 번호 대신 이 가계부의 참여자 이름으로 적고(나간 사람은
   // ‘이전 참여자’), 방 구분 번호는 ‘카카오가 방마다 붙인 번호를 가린 것(방 이름은 받지 않음)’이라고 설명한다. 표 대신 휴대폰에서도 읽히는 카드 목록이다.
@@ -38585,7 +38623,7 @@ async function handleMyGroupsPage(request, env, url) {
   const code = selected.invite_code || "";
   // V22.9.118 U-1b: 다크에서 셸이 글씨만 밝게 바꿔 연결 명령어의 초대코드 칸(흰 바탕 흰 글씨 1.00:1)과 연결 목록 줄(밝은 바탕 1.10:1)이 안 보였다 — 다크 선택자에서만 바탕을 다크 토큰으로.
   const title = escapeHtml(appName(env));
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 단톡방 연결</title><style>${myNavCss()}body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#2563eb));color:#fff}.hero p{color:#dbeafe}.cmd{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#111827;color:#fff;border-radius:18px;padding:14px 16px;font-size:18px;font-weight:400;word-break:keep-all}.cmd b{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;letter-spacing:.16em;background:#fff;color:#191f28;border-radius:10px;padding:4px 10px 4px 12px;overflow-wrap:anywhere}.linkList{list-style:none;margin:0;padding:0;display:grid;gap:10px}.linkList li{display:grid;gap:4px;border:1px solid #e8edf4;border-radius:16px;padding:12px 14px;background:#f8fafc}.linkList li b{font-size:16px}.linkList li span{color:#475467;font-size:14px}.linkList li span em{font-style:normal;color:#101828;font-weight:800}.linkList li.isEmpty{color:#5f6b7a}.muted{color:#667085;line-height:1.65}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left}.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;background:#111827;color:#fff!important;padding:12px 14px;text-decoration:none;font-weight:1000}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}html[data-ab-resolved-theme="dark"] .cmd b{background:var(--ab12-surface-raised,#282b33);box-shadow:inset 0 0 0 1px var(--ab12-line,#3b475a)}html[data-ab-resolved-theme="dark"] .linkList li{background:var(--ab12-surface-raised,#282b33);border-color:var(--ab12-line,#3b475a)}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "groups")}<div class="pageMain"><section class="hero"><h1>단톡방-가계부 연결</h1><p>카카오 챗봇이 초대되어 있는 그룹 채팅방에서만 연결할 수 있습니다.</p></section><section class="card"><h2>연결 조건</h2><div class="warn"><b>중요</b><br/>이 기능은 카카오 챗봇이 해당 단톡방에 들어가 있고, 그 방에서 봇에게 메시지를 보낼 수 있을 때만 동작합니다. 일반 웹 화면에서 버튼만 눌러 연결하는 방식이 아닙니다. 웹 접속 사용자와 카카오 챗봇 사용자의 고유키가 다를 수 있으므로, 초대코드를 알고 있는 것을 연결 승인 기준으로 사용합니다.</div></section><section class="card"><h2>연결 명령어</h2><p class="muted">연결하려는 카카오 그룹 채팅방에서 아래 문장을 그대로 보내세요.</p><div class="cmd"><span>단톡방 연결</span><b>${escapeHtml(code)}</b></div><p class="muted">초대코드는 외부에 공개하지 마세요. 연결 후에는 이 방에서 “점심 12000원 국민카드”, “요약”, “남은예산”을 사용할 수 있습니다.</p><p><a class="btn secondary" href="/my?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">내 가계부</a> <a class="btn secondary" href="/my/settings?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">설정</a></p></section><section class="card"><h2>현재 연결 목록</h2><p class="muted">이 가계부와 이어진 카카오 단톡방입니다. 방 하나가 한 줄이고, 그 방의 기록은 모두 이 가계부에 쌓여요.</p><ul class="linkList">${rows}</ul></section></div></div></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 단톡방 연결</title><style>${myNavCss()}body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#2563eb));color:#fff}.hero p{color:#dbeafe}.cmd{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#111827;color:#fff;border-radius:18px;padding:14px 16px;font-size:18px;font-weight:400;word-break:keep-all}.cmd b{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;letter-spacing:.16em;background:#fff;color:#191f28;border-radius:10px;padding:4px 10px 4px 12px;overflow-wrap:anywhere}.linkList{list-style:none;margin:0;padding:0;display:grid;gap:10px}.linkList li{display:grid;gap:4px;border:1px solid #e8edf4;border-radius:16px;padding:12px 14px;background:#f8fafc}.linkList li b{font-size:16px}.linkList li span{color:#475467;font-size:14px}.linkList li span em{font-style:normal;color:#101828;font-weight:800}.linkList li.isEmpty{color:#5f6b7a}.muted{color:#667085;line-height:1.65}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left}.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;background:#111827;color:#fff!important;padding:12px 14px;text-decoration:none;font-weight:1000}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}html[data-ab-resolved-theme="dark"] .cmd b{background:var(--ab12-surface-raised,#282b33);box-shadow:inset 0 0 0 1px var(--ab12-line,#3b475a)}html[data-ab-resolved-theme="dark"] .linkList li{background:var(--ab12-surface-raised,#282b33);border-color:var(--ab12-line,#3b475a)}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "groups")}<div class="pageMain"><section class="hero"><h1>단톡방-가계부 연결</h1><p>카카오 챗봇이 초대되어 있는 그룹 채팅방에서만 연결할 수 있습니다.</p></section><section class="card"><h2>연결 조건</h2><div class="warn"><b>중요</b><br/>이 기능은 카카오 챗봇이 해당 단톡방에 들어가 있고, 그 방에서 봇에게 메시지를 보낼 수 있을 때만 동작합니다. 일반 웹 화면에서 버튼만 눌러 연결하는 방식이 아닙니다. 웹 접속 사용자와 카카오 챗봇 사용자의 고유키가 다를 수 있으므로, 초대코드를 알고 있는 것을 연결 승인 기준으로 사용합니다.</div></section><section class="card"><h2>연결 명령어</h2><p class="muted">연결하려는 카카오 그룹 채팅방에서 아래 문장을 그대로 보내세요.</p><div class="cmd"><span>단톡방 연결</span><b>${escapeHtml(code)}</b></div><p class="muted">초대코드는 외부에 공개하지 마세요. 연결 후에는 이 방에서 “점심 12000원 국민카드”, “요약”, “남은예산”을 사용할 수 있습니다.</p><p><a class="btn secondary" href="/my?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">내 가계부</a> <a class="btn secondary" href="/budgets?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">설정</a></p></section><section class="card"><h2>현재 연결 목록</h2><p class="muted">이 가계부와 이어진 카카오 단톡방입니다. 방 하나가 한 줄이고, 그 방의 기록은 모두 이 가계부에 쌓여요.</p><ul class="linkList">${rows}</ul></section></div></div></main></body></html>`);
 }
 
 function incomeBudgetCategory(name = "") {
@@ -39926,15 +39964,21 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
   // 날짜별 막대·주말·생활 패턴·카드·구독은 기록 그대로다. 차감이 없으면 아래 값은 모두 예전과 같다.
   const curRefund = period.basisEnd ? refundDeductionsInRange(refundDeductions, period.start, curEnd) : [];
   const prevRefund = refundDeductionsInRange(refundDeductions, period.prevStart, period.prevEnd);
-  const refundCur = refundDeductionApplied(cur.reduce((s, r) => s + Number(r.amount || 0), 0), curRefund);
+  // V22.9.164 W9(AGY 검토 D C2): 지출 합은 홈·연간 리포트(/annual)와 같은 순지출 규칙이다 — 환불을 음수 지출로 적은 옛 기록(V22.9.76 D-15 의 ‘돌아온 돈’)은
+  // 그 기간의 지출 합에서 뺀다. 예전에는 이 화면만 0 보다 큰 지출만 더해, 50,000원 지출과 -12,000원 옛 기록이 있는 달이 홈·연간은 38,000원인데 여기만 50,000원이었다.
+  // 날짜별 막대·분류·주말·카드·구독 같은 세부는 연결한 환불 차감(M-7)처럼 기록 그대로다(0 보다 큰 지출). 합은 차감처럼 0 아래로 내리지 않는다.
+  const legacyNegativeIn = (start, end) => rowsAll.filter((r) => r.type !== "income" && Number(r.amount || 0) < 0 && inWindow(r, start, end)).reduce((s, r) => s + Number(r.amount || 0), 0);
+  const legacyCur = period.basisEnd ? legacyNegativeIn(period.start, curEnd) : 0;
+  const legacyPrev = legacyNegativeIn(period.prevStart, period.prevEnd);
+  const refundCur = refundDeductionApplied(Math.max(0, cur.reduce((s, r) => s + Number(r.amount || 0), 0) + legacyCur), curRefund);
   const income = currentRows.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount || 0), 0) - refundCur.applied;
   const comparisonAvailable = historyAvailable && !!period.basisEnd;
   const currentAvailable = historyAvailable || (period.start >= `${month}-01` && period.end <= monthLastYmd(month));
   const prev = expenseRows.filter((r) => inWindow(r, period.prevStart, period.prevEnd));
   const sum = (rows) => rows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  const expense = sum(cur) - refundCur.applied;
-  const prevRefundApplied = refundDeductionApplied(sum(prev), prevRefund).applied;
-  const prevExpense = sum(prev) - prevRefundApplied;
+  const expense = Math.max(0, sum(cur) + legacyCur) - refundCur.applied;
+  const prevRefundApplied = refundDeductionApplied(Math.max(0, sum(prev) + legacyPrev), prevRefund).applied;
+  const prevExpense = Math.max(0, sum(prev) + legacyPrev) - prevRefundApplied;
   const delta = expense - prevExpense;
   const deltaPct = prevExpense > 0 ? Math.round(delta / prevExpense * 100) : null;
   const spendDays = new Set(cur.map((r) => String(r.transaction_date || "").slice(0, 10))).size;
@@ -39945,7 +39989,8 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
   for (let d = period.start; d <= period.end && days.length < 40; d = ymdShift(d, 1)) days.push({ date: d, amount: byDay[d] || 0, future: !period.basisEnd || d > period.basisEnd });
   const topDays = days.filter((d) => d.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 3);
   const stats = refundAdjustedStats(calculateStats(cur), curRefund);
-  const shareBase = stats.refund ? safeArray(stats.categories).reduce((s, c) => s + Math.max(0, Number(c.expense || 0)), 0) : expense;
+  // V22.9.164 W9: 옛 음수 지출을 뺀 합(expense)은 분류 몫(0 보다 큰 지출의 분류)의 합보다 작다 — 그때도 환불 차감 때처럼 분류 합을 분모로 쓴다(몫의 합이 100% 를 넘지 않게).
+  const shareBase = stats.refund || legacyCur < 0 ? safeArray(stats.categories).reduce((s, c) => s + Math.max(0, Number(c.expense || 0)), 0) : expense;
   const topCategories = safeArray(stats.categories).filter((c) => Number(c.expense || 0) > 0).slice(0, 5).map((c) => ({ name: c.category || "미분류", amount: Number(c.expense || 0), count: Number(c.count || 0), share: shareBase ? Math.round(Number(c.expense || 0) / shareBase * 100) : 0 }));
   let weekendSum = 0, weekendDays = 0, weekdaySum = 0, weekdayDays = 0;
   for (const d of days) {
@@ -40273,7 +40318,7 @@ function renderMyPremiumHtml({ env, month, selected, households = [], rows = [],
   const title = escapeHtml(appName(env));
   const message = msg === "recurring_registered" ? `<div class="ok">반복지출 후보를 확정했습니다. 지정일이 되면 같은 달 중복 없이 자동 기록됩니다.</div>` : msg === "recurring_exists" ? `<div class="ok">이미 같은 이름·금액의 반복지출이 등록되어 있습니다.</div>` : "";
   const error = err ? `<div class="error">처리하지 못했습니다. 입력값과 가계부 관리 권한을 확인해 주세요.</div>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${title} · 스마트 도구</title><style>*{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;letter-spacing:-.025em}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;box-shadow:0 10px 28px rgba(15,23,42,.055);margin:12px 0}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero h1{margin:10px 0 6px;font-size:30px}.hero p{line-height:1.65;color:#ccfbf1}.badge{display:inline-flex;border-radius:999px;background:#dcfce7;color:#166534;padding:8px 12px;font-size:12px;font-weight:500}.grid,.features,.candidateGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:25px;margin-top:7px}.feature,.candidate{border:1px solid #e5e7eb;border-radius:18px;padding:16px;background:#f8fafc}.feature b,.candidate b{display:block;font-size:16px;color:#166534}.feature span,.candidate span,.candidate small{display:block;color:#64748b;line-height:1.55;margin-top:4px}.candidate{display:grid;gap:9px}.candidate strong{font-size:20px}.candidate form{display:grid;gap:8px}.candidate label{font-size:12px;color:#475569}.candidate button{border:0;border-radius:13px;min-height:42px;background:#111827;color:#fff;font-weight:1000}.muted{color:#64748b;line-height:1.6}.insightList{list-style:none;margin:0;padding:0;display:grid;gap:8px}.insightList li{display:grid;grid-template-columns:minmax(120px,1fr) minmax(180px,2fr) auto;gap:10px;align-items:center;padding:12px;border:1px solid #e5e7eb;border-radius:16px;background:#f8fafc}.insightList span{color:#5f6b7a;font-size:13px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px;margin:4px}.btn.light{background:#ecfdf5;color:#065f46!important}.ok,.error{border-radius:16px;padding:13px;line-height:1.6;margin:12px 0}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:16px;padding:13px;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.metricGrid{grid-template-columns:1fr 1fr}.metricGrid .metric{padding:14px}.metricGrid .metric b{font-size:20px}.insightList li{grid-template-columns:1fr}.btn{width:100%;margin:4px 0}}</style>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("smart-tools",{ month, householdId: selected?.id || "", householdName: householdChoiceLabelV229118(selected, households) || selected?.name || "", role: String(selected?.role || "") })}<main class="wrap">${message}${error}<section class="hero"><span class="badge">스마트 도구</span><h1>스마트 생활 도구</h1><p>${escapeHtml(selected?.name || "가계부")} · ${escapeHtml(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월 기준. 예측·자동화·정산·리포트를 한 곳에서 사용합니다.</p><p><a class="btn" href="/reports?${qs}">생활비 리포트</a><a class="btn light" href="/settlement-summary?${qs}">고급 정산</a></p></section><section class="grid metricGrid"><div class="card metric"><span>월말 예상 지출</span><b>${renderObservedMoney(analysis, analysis.burnForecast)}</b>${spenderCheckNote}</div><div class="card metric"><span>예산 잔여</span>${budgetRemainMetric}</div><div class="card metric"><span>반복지출 후보</span>${recurringMetric}</div><div class="card metric"><span>이상지출 후보</span><b>${anomalies.length}건</b><small>${numberWithCommas(anomalyTotal)}원</small></div><div class="card metric"><span>이번 주 지출</span><b>${weeklyText}</b></div><div class="card metric"><span>절약 후보</span><b>${premium.hasObservation === false ? "관측 전" : `${numberWithCommas(premium.savingPotential)}원`}</b></div></section><section class="card"><h2>사용할 수 있는 기능</h2><div class="features"><div class="feature"><b>반복 거래 자동화</b><span>후보를 가계부 소유자·관리자가 명시적으로 확정하면 지정일에 월 1회만 자동 반영합니다.</span></div><div class="feature"><b>고급 정산</b><span>동일·비율·인원수·품목별 분배와 최소 송금 제안을 제공합니다.</span></div><div class="feature"><b>주간·월간 리포트</b><span>자동 생성 설정, 복사·공유, 인쇄/PDF 저장을 제공합니다.</span></div><div class="feature"><b>스마트 예산·미션</b><span>현재 지출에서 추천 예산과 현실적인 절약 후보를 계산합니다.</span></div><div class="feature"><b>가족별 비교 분석</b><span>참여자와 분류별 기록을 기존 분석 화면에서 비교합니다.</span></div></div><p><a class="btn light" href="/my/analysis?${qs}">상세 분석</a><a class="btn light" href="/payment-methods?${qs}">자산·결제수단</a></p></section><section class="card"><h2>반복지출 후보 확정</h2><p class="muted">자동 등록 전 반드시 동의해야 하며, 같은 이름·금액은 중복 등록하지 않습니다. 금액이 바뀌면 새 후보로 다시 확인합니다.</p>${renderRecurringCandidateCards(recurringCandidates, selected, month)}</section><section class="card"><h2>큰 지출 점검</h2>${renderAnomalyList(anomalies)}</section>${adSlotMarkup(env, adKey)}<p class="notice"><b>기능 이용 안내</b><br/>가계부 역할 권한(소유자·관리자·구성원·조회전용)과 데이터 격리는 그대로 유지합니다. 준비가 끝나지 않은 기능은 메뉴와 직접 경로에서 숨깁니다.</p></main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${title} · 스마트 도구</title><style>*{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;letter-spacing:-.025em}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;box-shadow:0 10px 28px rgba(15,23,42,.055);margin:12px 0}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero h1{margin:10px 0 6px;font-size:30px}.hero p{line-height:1.65;color:#ccfbf1}.badge{display:inline-flex;border-radius:999px;background:#dcfce7;color:#166534;padding:8px 12px;font-size:12px;font-weight:500}.grid,.features,.candidateGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:25px;margin-top:7px}.feature,.candidate{border:1px solid #e5e7eb;border-radius:18px;padding:16px;background:#f8fafc}.feature b,.candidate b{display:block;font-size:16px;color:#166534}.feature span,.candidate span,.candidate small{display:block;color:#64748b;line-height:1.55;margin-top:4px}.candidate{display:grid;gap:9px}.candidate strong{font-size:20px}.candidate form{display:grid;gap:8px}.candidate label{font-size:12px;color:#475569}.candidate button{border:0;border-radius:13px;min-height:42px;background:#111827;color:#fff;font-weight:1000}.muted{color:#64748b;line-height:1.6}.insightList{list-style:none;margin:0;padding:0;display:grid;gap:8px}.insightList li{display:grid;grid-template-columns:minmax(120px,1fr) minmax(180px,2fr) auto;gap:10px;align-items:center;padding:12px;border:1px solid #e5e7eb;border-radius:16px;background:#f8fafc}.insightList span{color:#5f6b7a;font-size:13px}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px;margin:4px}.btn.light{background:#ecfdf5;color:#065f46!important}.ok,.error{border-radius:16px;padding:13px;line-height:1.6;margin:12px 0}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.notice{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:16px;padding:13px;line-height:1.6}@media(max-width:760px){.wrap{padding:12px}.hero h1{font-size:24px}.metricGrid{grid-template-columns:1fr 1fr}.metricGrid .metric{padding:14px}.metricGrid .metric b{font-size:20px}.insightList li{grid-template-columns:1fr}.btn{width:100%;margin:4px 0}}</style>${adsHeadMarkup(env, adKey)}</head><body>${renderUnifiedNav("smart-tools",{ month, householdId: selected?.id || "", householdName: householdChoiceLabelV229118(selected, households) || selected?.name || "", role: String(selected?.role || "") })}<main class="wrap">${message}${error}<section class="hero"><span class="badge">스마트 도구</span><h1>스마트 생활 도구</h1><p>${escapeHtml(selected?.name || "가계부")} · ${escapeHtml(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월 기준. 예측·자동화·정산·리포트를 한 곳에서 사용합니다.</p><p><a class="btn" href="/reports?${qs}">생활비 리포트</a><a class="btn light" href="/settlement-summary?${qs}">고급 정산</a></p></section><section class="grid metricGrid"><div class="card metric"><span>월말 예상 지출</span><b>${renderObservedMoney(analysis, analysis.burnForecast)}</b>${spenderCheckNote}</div><div class="card metric"><span>예산 잔여</span>${budgetRemainMetric}</div><div class="card metric"><span>반복지출 후보</span>${recurringMetric}</div><div class="card metric"><span>이상지출 후보</span><b>${anomalies.length}건</b><small>${numberWithCommas(anomalyTotal)}원</small></div><div class="card metric"><span>이번 주 지출</span><b>${weeklyText}</b></div><div class="card metric"><span>절약 후보</span><b>${premium.hasObservation === false ? "관측 전" : `${numberWithCommas(premium.savingPotential)}원`}</b></div></section><section class="card"><h2>사용할 수 있는 기능</h2><div class="features"><div class="feature"><b>반복 거래 자동화</b><span>후보를 가계부 소유자·관리자가 명시적으로 확정하면 지정일에 월 1회만 자동 반영합니다.</span></div><div class="feature"><b>고급 정산</b><span>동일·비율·인원수·품목별 분배와 송금 제안을 제공합니다.</span></div><div class="feature"><b>주간·월간 리포트</b><span>자동 생성 설정, 복사·공유, 인쇄/PDF 저장을 제공합니다.</span></div><div class="feature"><b>스마트 예산·미션</b><span>현재 지출에서 추천 예산과 현실적인 절약 후보를 계산합니다.</span></div><div class="feature"><b>가족별 비교 분석</b><span>참여자와 분류별 기록을 기존 분석 화면에서 비교합니다.</span></div></div><p><a class="btn light" href="/my/analysis?${qs}">상세 분석</a><a class="btn light" href="/payment-methods?${qs}">자산·결제수단</a></p></section><section class="card"><h2>반복지출 후보 확정</h2><p class="muted">자동 등록 전 반드시 동의해야 하며, 같은 이름·금액은 중복 등록하지 않습니다. 금액이 바뀌면 새 후보로 다시 확인합니다.</p>${renderRecurringCandidateCards(recurringCandidates, selected, month)}</section><section class="card"><h2>큰 지출 점검</h2>${renderAnomalyList(anomalies)}</section>${adSlotMarkup(env, adKey)}<p class="notice"><b>기능 이용 안내</b><br/>가계부 역할 권한(소유자·관리자·구성원·조회전용)과 데이터 격리는 그대로 유지합니다. 준비가 끝나지 않은 기능은 메뉴와 직접 경로에서 숨깁니다.</p></main></body></html>`;
 }
 
 // V22.9.151 리포트 개편 — /reports(생활비 리포트 월간·주간)와 /annual(연간 리포트)의 그리기 조각.
@@ -42540,7 +42585,11 @@ async function handleMySettingsPage(request, env, url) {
   const qs = new URLSearchParams();
   for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }
   const query = qs.toString();
-  return redirectResponse(`/budgets${query ? `?${query}` : ""}`);
+  // V22.9.164 W7(AGY 검토 D C5-b): 카카오톡 ‘키워드 안내’ 답의 단추는 이 주소에 view=keywords 를 붙여 온다 — 키워드 화면(/keyword-guide)으로 넘긴다(예산 화면에는
+  // 키워드 칸이 없다 — 예전에는 키워드를 고치러 온 사람도 예산 화면에 닿았다). 카카오 단추는 /my 아래 주소여야 방 열기(단톡방 구성원에게 그 방 가계부)와 카카오톡 안
+  // 자동 로그인(가려던 주소로 돌아옴)이 이어진다 — /keyword-guide 로 바로 보내면 세션이 없는 사람은 홈에서 끝난다. 그 밖의 값과 검사는 예산 화면으로 넘길 때와 같다.
+  const target = url.searchParams.get("view") === "keywords" ? "/keyword-guide" : "/budgets";
+  return redirectResponse(`${target}${query ? `?${query}` : ""}`);
 }
 
 async function handleMyBudgetSave(request, env) {
@@ -42676,7 +42725,12 @@ async function handleMyRecurringSave(request, env) {
   const formProblem = recurringFormProblem(form);
   if (formProblem) return redirectResponse(mySettingsLocation(month, selected.id, { err: formProblem }));
   const memo = String(form.get("memo") || "").trim().slice(0, 120);
-  const amount = Math.max(0, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0")));
+  // V22.9.164 W5(AGY 검토 B A4-2a): 금액은 /admin/recurring/save 와 같은 엄격한 읽기(parseBudgetFormAmount)다. 예전 읽기(parseSingleAmountFieldV229122)는
+  // ‘$100’·‘USD 100’·‘100 유로’ 를 100원으로 저장했다. 읽지 못한 금액(다른 돈 단위·소수점·숫자 사이 빈칸·‘월 30만원’ 처럼 금액 밖 글)은 저장하지 않고
+  // ‘원 단위 숫자’ 안내(recurring_amount_invalid — /admin/recurring/save 와 같은 코드)로 돌려보낸다. 빈 금액·0원은 예전처럼 recurring_missing 이다.
+  const parsedAmountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(parsedAmountV229164)) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_amount_invalid" }));
+  const amount = Math.max(0, parsedAmountV229164);
   if (!memo || !amount || amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_missing" }));
   const ruleId = String(form.get("id") || "").trim();
   // V22.9.159 D2: 고치기가 실어 보낸 그 항목의 판(rev) — 잠금 안에서 기존 행과 견준다(아래).
@@ -42800,15 +42854,18 @@ function recurringFormProblem(form) {
 }
 
 // V22.9.76 감사 D-25: 같은 정기 항목을 두 번 보내면(두 번 누름·다시 보내기) 규칙이 둘 생겨 다달이 두 번 기록됐다.
-// 가계부 쓰기 잠금 안에서 부른다. 같은 구분·금액·지정일·메모·분류·지출자의 켜진 규칙이 10분 안에 만들어졌으면(만든 시각을
+// 가계부 쓰기 잠금 안에서 부른다. 같은 구분·금액·지정일·메모·분류·결제수단·지출자의 켜진 규칙이 10분 안에 만들어졌으면(만든 시각을
 // 모르면 있는 것만으로) 같은 요청으로 보고 새로 만들지 않는다.
+// V22.9.164 W3(AGY 검토 C B3-1): 결제수단도 견준다. 예전에는 결제수단만 다른 새 항목(같은 월세를 신한카드·현금으로 나눠 둔 것)을 ‘두 번 보낸 같은 요청’ 으로
+// 보고 저장 성공이라 답한 뒤 넣지 않았다. 화면의 저장 성공 안내만 보고 둘째 항목이 생긴 줄 알았다.
 const RECURRING_DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
 async function findRecentDuplicateRecurringRule(env, householdId, row = {}) {
   const same = (a, b) => normalizeText(String(a ?? "")) === normalizeText(String(b ?? ""));
   return safeArray(await fetchRecurringStrict(env, householdId)).find((rule) => rule.is_active !== false
     && (rule.type === "income" ? "income" : "expense") === (row.type === "income" ? "income" : "expense")
     && Number(rule.amount) === Number(row.amount) && Number(rule.day_of_month) === Number(row.day_of_month)
-    && same(rule.memo, row.memo) && same(rule.category, row.category) && String(rule.user_id || "") === String(row.user_id || "")
+    && same(rule.memo, row.memo) && same(rule.category, row.category) && same(rule.payment_method, row.payment_method)
+    && String(rule.user_id || "") === String(row.user_id || "")
     && (!Number.isFinite(Date.parse(String(rule.created_at || ""))) || Date.now() - Date.parse(String(rule.created_at)) < RECURRING_DUPLICATE_WINDOW_MS)) || null;
 }
 
@@ -42828,7 +42885,10 @@ async function handleRecurringCandidateConfirm(request, env) {
   if (!canManageMyHousehold(selected.role)) return redirectResponse(`${returnTo}&err=manage_required`);
   if (String(form.get("confirmed") || "") !== "yes") return redirectResponse(`${returnTo}&err=confirmation_required`);
   const memo = String(form.get("memo") || "").trim().slice(0, 120);
-  const amount = Math.max(0, Math.min(2_000_000_000, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0"))));
+  // V22.9.164 W5: 정기 규칙 저장과 같은 엄격한 금액 읽기(후보 폼은 서버가 찾은 금액을 숫자로 싣는다 — 다른 글은 고친 요청뿐이다).
+  const parsedAmountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(parsedAmountV229164)) return redirectResponse(`${returnTo}&err=recurring_amount_invalid`);
+  const amount = Math.max(0, Math.min(2_000_000_000, parsedAmountV229164));
   if (!memo || !amount) return redirectResponse(`${returnTo}&err=recurring_missing`);
   const row = {
     household_id: selected.id,
@@ -43731,7 +43791,7 @@ async function handleMyHouseholdsPage(request, env, url) {
   const selectedManage = selected && canReadMyHousehold(selected.role) ? `
     <section class="card manageCard" id="manage">
       <div class="sectionHead"><div><span class="eyebrow">가계부별 옵션</span><h2>${escapeHtml(selected.name)}</h2><p>${escapeHtml(userHouseholdRoleLabel(selected.role || "member"))} · 참여자 ${numberWithCommas(selectedMembers.filter((m) => m.role !== "blocked").length)}명</p></div><a class="closeLink" href="/my/households?month=${encodeURIComponent(month)}">목록만 보기</a></div>
-      <div class="optionGrid">${canManageMyHousehold(selected.role) ? `<a href="/my/members?${qsFor(selected)}"><b>참여자·초대</b><span>초대코드와 멤버 확인</span></a><a href="/my/settings?${qsFor(selected)}"><b>수입·예산</b><span>분류별 합계 설정</span></a>` : `<a href="/budgets?${qsFor(selected)}"><b>예산 현황</b><span>이번 달 예산 보기</span></a>`}<a href="/my/backup?${qsFor(selected)}"><b>백업·가져오기</b><span>삭제 전 CSV 보관</span></a>${canManageMyHousehold(selected.role) ? `<a href="/my/groups?${qsFor(selected)}"><b>단톡방 연결</b><span>가계부별 연결 확인</span></a>` : ""}<a href="/app?${qsFor(selected)}"><b>가계부 열기</b><span>홈과 기록으로 이동</span></a></div>
+      <div class="optionGrid">${canManageMyHousehold(selected.role) ? `<a href="/my/members?${qsFor(selected)}"><b>참여자·초대</b><span>초대코드와 멤버 확인</span></a><a href="/budgets?${qsFor(selected)}"><b>수입·예산</b><span>분류별 합계 설정</span></a>` : `<a href="/budgets?${qsFor(selected)}"><b>예산 현황</b><span>이번 달 예산 보기</span></a>`}<a href="/my/backup?${qsFor(selected)}"><b>백업·가져오기</b><span>삭제 전 CSV 보관</span></a>${canManageMyHousehold(selected.role) ? `<a href="/my/groups?${qsFor(selected)}"><b>단톡방 연결</b><span>가계부별 연결 확인</span></a>` : ""}<a href="/app?${qsFor(selected)}"><b>가계부 열기</b><span>홈과 기록으로 이동</span></a></div>
       ${canManageMyHousehold(selected.role) ? `<div class="manageGrid"><form method="post" action="/my/household/update" class="settingsForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><h3>가계부 이름 변경</h3><label>새 이름<input name="household_name" value="${escapeHtml(selected.name || "")}" minlength="2" maxlength="40" required/></label><button type="submit">이름 저장</button></form>${ownerDeletePanel}</div>` : `<div class="readOnlyNote">이름·멤버·삭제 관리는 가계부 소유자 또는 관리자만 할 수 있습니다.</div>`}
       ${leaveForm}
     </section>` : "";
@@ -45553,11 +45613,14 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_invalid": return escapeHtml("납부·입금월은 1~12월 중에서 골라 주세요. 저장하지 않았습니다.");
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
+    // V22.9.164 W5: 일정 금액을 엄격하게 읽어(정기 항목 저장과 같은 읽기) 다른 돈 단위·소수점·숫자 사이 빈칸을 원으로 바꿔 저장하지 않는다.
+    case "reserve_amount_invalid": return escapeHtml("일정 금액은 원 단위 숫자로만 넣어 주세요(예: 850000 · 850,000원 · 85만원). 달러·유로 같은 다른 돈 단위와 소수점은 받지 않아요. 저장하지 않았습니다.");
     case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
     case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
-    case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");
+    // V22.9.164 W5: 엄격한 금액 읽기가 거절한 금액(다른 돈 단위·소수점 등)도 이 코드다 — ‘원 단위 숫자’ 를 함께 말한다(예전 글: ‘0보다 큰 숫자로 … 음수는 받지 않으며’).
+    case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 원 단위 숫자로 입력해 주세요(예: 50000 · 5만원). 음수와 달러·유로 같은 다른 돈 단위는 받지 않으며 저장하지 않았습니다.");
     case "recurring_spender_ineligible": return escapeHtml("고정항목의 지출자는 이 가계부의 소유자·관리자·구성원 중에서 골라야 합니다. 조회 전용·승인 대기·차단·나간 참여자의 규칙은 반영되지 않아 저장하지 않았습니다.");
     default: return "";
   }
@@ -46216,6 +46279,7 @@ function renderHomeSummaryCard(options = {}) {
   } = options;
   const hh = householdId ? `&household_id=${encodeURIComponent(householdId)}` : "";
   // 방 전용 보기(V22.9.130)의 세션은 /reports 를 열 수 없다(허용 주소 밖 — 흐린 링크가 된다). 그 세션이 여는 소비 분석의 종합 리포트로 보낸다.
+  // V22.9.164 W12: 홈은 이 값에 roomOnly(역할과 상관없는 방 전용 보기)를 넘긴다 — 조회 전용 방 보기도 같은 길이다.
   const reportHref = roomView ? `/my/analysis?view=report&month=${encodeURIComponent(month)}${hh}` : `/reports?month=${encodeURIComponent(month)}${hh}`;
   const money = (value) => `<b data-ab-num-unit="원">${numberWithCommas(Math.max(0, Number(value || 0)))}</b><small>원</small>`;
   const up = upcoming;
@@ -47564,8 +47628,10 @@ function publicMemeCookieName(prefix, id) {
   return `sobimon_${prefix}_${clean}`;
 }
 
+// V22.9.164 W6(AGY 검토 C B4-2): 좋아요·조회를 한 번만 세는 표시는 서버만 읽는다(좋아요·공유 화면 처리기의 getCookie) — 화면 스크립트가 읽지 못하게 HttpOnly 를 붙인다
+// (개인정보처리방침 쿠키 안내의 ‘모든 쿠키는 … HttpOnly’ 와 맞춘다. 예전에는 이 둘만 빠져 있었다).
 function publicMemeSetCookie(name, maxAge = 2592000) {
-  return `${name}=1; Path=/; Max-Age=${maxAge}; Secure; SameSite=Lax`;
+  return `${name}=1; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 async function handlePublicMemeLike(request, env) {
@@ -54805,10 +54871,14 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
       : homeRecurringOn.length
         ? `매달 나감 ${numberWithCommas(homeRecurringOutTotal)}원 · 들어옴 ${numberWithCommas(homeRecurringInTotal)}원`
         : homeReserveCount ? "매달 자동 기록은 아직 없어요" : "아직 등록한 항목이 없어요";
+  // V22.9.164 W8(AGY 검토 D C5-a = V150:F-43): 지출자가 기록할 수 없는 사람(나간 구성원 등)인 정기 지출만 남으면 대기 목록(pendingFixed)은 비지만 그 규칙은
+  // 반영되지 않은 채다 — 예전에는 ‘모두 기록됐어요’ 라 하고 같은 화면의 요약 카드는 ‘지출자 확인 필요 1건’ 이라 했다. 그때는 요약 카드와 같은 말을 적는다
+  // (같은 homeUpcomingOut 의 spenderCheckCount — 참여자 목록을 읽었을 때만 있다).
+  const homeSpenderCheckCount = Math.max(0, Number(homeUpcoming.spenderCheckCount || 0));
   const homePendingText = homeRecurringOutCount
     ? (homePendingFixed.length
       ? `이번 달 아직 안 나감 ${numberWithCommas(homePendingFixed.length)}건(${homePendingFixed[0].memo || homePendingFixed[0].category || "정기 항목"} · ${Number(homePendingFixed[0].day_of_month || 1)}일)`
-      : "이번 달 나갈 항목은 모두 기록됐어요")
+      : homeSpenderCheckCount ? `지출자 확인 필요 ${numberWithCommas(homeSpenderCheckCount)}건` : "이번 달 나갈 항목은 모두 기록됐어요")
     : "";
   // V22.9.87 V86:V-9(사용자 결정 2026-10-29): T-12 로 SMART NOTICE 띠가 빠지며 홈에서 사라진 ‘가장 가까운 정기 항목’ 한 건을 적는다.
   // 알림 기간이면 말은 알림센터 제목과 같다(‘통신비 납부 4일 전’·‘직무수당 입금 오늘’). 같은 날이면 옛 띠처럼 지출을 먼저 말한다.
@@ -55057,7 +55127,10 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const createdAtMs = Date.parse(selectedHousehold?.created_at || "");
   const freshHousehold = createdAtMs <= qaFixedNowMs() && createdAtMs >= qaFixedNowMs() - 86400000;
   const onboardingDone = 1 + (firstRecordDone ? 1 : 0);
-  const onboardingHtml = ledgerHasRecords === true ? renderRecordEmptyState({ currentMonth: isCurrentMonth, canWrite: appCanWrite }) : ledgerHasRecords === false && appCanWrite ? renderAccountbookEmptyState({ householdId, named: !!selectedHousehold?.name, autoTour: freshHousehold }) : `<section class="homeOnboarding" data-household-id="${escapeHtml(householdId || "default")}" data-first-record="${firstRecordDone ? "1" : "0"}" aria-labelledby="homeOnboardingTitle"><div class="homeOnboardingHead"><div><h2 id="homeOnboardingTitle">첫 사용 3단계</h2><p class="muted">필수 흐름만 끝낸 뒤 예산·자산 설정은 필요할 때 추가하세요.</p></div><span>${onboardingDone}/3 완료</span></div><div class="homeOnboardingSteps"><div class="homeOnboardingStep done"><b>1. 가계부 준비</b><small>${escapeHtml(selectedHousehold?.name || "가계부")} 선택 완료</small></div><div class="homeOnboardingStep ${firstRecordDone ? "done" : "current"}"><b>2. 첫 기록</b><small>${firstRecordDone ? "첫 기록 완료" : "한 줄로 지출을 남겨보세요"}</small>${firstRecordDone ? "" : `<a href="#add">기록하러 가기 →</a>`}</div><div class="homeOnboardingStep ${firstRecordDone ? "current" : ""}"><b>3. 저장 결과 확인</b><small>${firstRecordDone ? "최근 기록에서 금액·내용을 확인하세요" : "첫 기록을 저장하면 확인할 수 있어요"}</small>${firstRecordDone ? `<a href="#feed" data-onboarding-result-check>최근 기록 확인 →</a>` : ""}</div></div></section>`;
+  // V22.9.164 W12(AGY 검토 D C4-e): 쓸 수 없는 세션(방 전용 보기·조회 전용·승인 대기)의 첫 사용 안내는 ‘기록하러 가기 →’(#add — 그 칸은 ‘기록할 수 없어요’ 만 적힘) 대신
+  // 단톡방에서 말로 남긴 기록이 여기에 보인다고 적는다. 아래 ‘이번 달 요약’ 카드의 ‘리포트 보기’ 는 방 전용 보기면 역할과 상관없이(roomOnly — D C4-d,
+  // 예전에는 쓸 수 있는 역할의 roomView 만이라 조회 전용 방 보기는 열 수 없는 /reports 로 갔다) 소비 분석의 종합 리포트로 보낸다.
+  const onboardingHtml = ledgerHasRecords === true ? renderRecordEmptyState({ currentMonth: isCurrentMonth, canWrite: appCanWrite }) : ledgerHasRecords === false && appCanWrite ? renderAccountbookEmptyState({ householdId, named: !!selectedHousehold?.name, autoTour: freshHousehold }) : `<section class="homeOnboarding" data-household-id="${escapeHtml(householdId || "default")}" data-first-record="${firstRecordDone ? "1" : "0"}" aria-labelledby="homeOnboardingTitle"><div class="homeOnboardingHead"><div><h2 id="homeOnboardingTitle">첫 사용 3단계</h2><p class="muted">필수 흐름만 끝낸 뒤 예산·자산 설정은 필요할 때 추가하세요.</p></div><span>${onboardingDone}/3 완료</span></div><div class="homeOnboardingSteps"><div class="homeOnboardingStep done"><b>1. 가계부 준비</b><small>${escapeHtml(selectedHousehold?.name || "가계부")} 선택 완료</small></div><div class="homeOnboardingStep ${firstRecordDone ? "done" : "current"}"><b>2. 첫 기록</b><small>${firstRecordDone ? "첫 기록 완료" : appCanWrite ? "한 줄로 지출을 남겨보세요" : "단톡방에서 말로 남긴 기록이 여기에 보여요"}</small>${firstRecordDone || !appCanWrite ? "" : `<a href="#add">기록하러 가기 →</a>`}</div><div class="homeOnboardingStep ${firstRecordDone ? "current" : ""}"><b>3. 저장 결과 확인</b><small>${firstRecordDone ? "최근 기록에서 금액·내용을 확인하세요" : "첫 기록을 저장하면 확인할 수 있어요"}</small>${firstRecordDone ? `<a href="#feed" data-onboarding-result-check>최근 기록 확인 →</a>` : ""}</div></div></section>`;
   const topCatsForHome = stats.categories.filter((c) => c.expense > 0).slice(0, 4);
   // V22.9.80 V76 M-7: 환불 차감을 반영한 달은 분류가 0 에서 멈추므로 비율의 분모를 분류 합계로 둔다(막대 합이 100% 를 넘지 않게).
   const topCatTotal = (stats.refund ? safeArray(stats.categories).reduce((sum, c) => sum + Math.max(0, Number(c.expense || 0)), 0) : Number(stats.totals.expense || 0)) || 1;
@@ -55325,7 +55398,7 @@ ${homeRecapV2}
 ${homePairV2(homeWeekV2, homeUpV2 || homeReserveCard)}
 ${homeChallengeHtml}
 <section id="feed" class="panel"><h2>최근 내역</h2>${homeCalendarLink}${firstRecordDone ? `<details class="homeFeedFilter"${hasMobileFilter ? " open" : ""}><summary><b>필터</b><span>${hasMobileFilter ? `적용 중 · ${numberWithCommas(feedSource.length)}건` : "전체"}</span></summary>${mobileFilterForm}${feedLinks}</details>` : ""}<div id="v8Feed">${firstRecordDone ? (feedRows.length ? renderV8TxDayGroups(feedRows, currentPath, appCanEditRow, [], false, feedSource, { showSpender: homeShowSpender, homeV2: true }) : renderV8TxCards([], currentPath, appCanEditRow, [], false, { filtered: hasMobileFilter })) : onboardingHtml}</div>${feedSource.length > feedRows.length ? `<a class="btn" style="margin-top:10px" href="${escapeHtml(`${baseAppPath}&feed=all`)}#feed">전체 ${numberWithCommas(feedSource.length)}건 조회</a>` : ""}</section>
-${homePairV2(homeCatsV2, renderHomeSummaryCard({ month, householdId, stats, upcoming: homeUpV2 ? null : homeUpcoming, reserveLoaded, isCurrentMonth, layoutHref: homeReportCardsHtml ? "" : homeLayoutHref, deltaText: appMomRate === null ? "" : expenseDeltaText, deltaClass: expenseDeltaClass, refundNote: homeRefundNote, roomView }))}
+${homePairV2(homeCatsV2, renderHomeSummaryCard({ month, householdId, stats, upcoming: homeUpV2 ? null : homeUpcoming, reserveLoaded, isCurrentMonth, layoutHref: homeReportCardsHtml ? "" : homeLayoutHref, deltaText: appMomRate === null ? "" : expenseDeltaText, deltaClass: expenseDeltaClass, refundNote: homeRefundNote, roomView: roomOnly }))}
 ${homeReportCardsHtml}
 ${homeCalendarHtml}
 ${homeShortcutsHtml}<details class="homeInsights hv2Trend"${trendView ? " open" : ""}><summary>소비 흐름</summary><section class="homeGrid"><div class="homeCard"><h2>소비 흐름</h2>${homeTrendHtml}</div></section></details>
@@ -57864,6 +57937,26 @@ async function withKakaoSkillIdentityResolution(env, rawKey, task) {
     }
   }
 }
+// V22.9.164 W2(AGY 검토 C N-1): 1:1 채팅의 plusfriendUserKey 별칭처럼 앱 별칭이 아닌 별칭도 확인을 마치면 isolate 에 24시간 기억한다(앱 별칭의 위 기억과
+// 같은 뜻 — 일을 줄이는 데만 쓰고 사용자를 고르거나 쓰기를 허락하지 않는다, B-0). 예전에는 그런 별칭이 실린 1:1 말마다 답 뒤에 전역 식별 잠금을 잡고
+// (잡기·풀기) 식별 표 전체를 읽어 이미 연결된 별칭을 다시 확인했다(말 한 번에 DB 호출 4회 더 — 18 대 14). 기억은 같은 표(위 Map)에 따로 이름 붙인
+// 칸으로 두어 표를 비우는 곳에서 함께 비워진다. 기억한 사용자와 이 요청의 사용자가 다르면(계정 통합 등) 기억을 쓰지 않는다.
+const KAKAO_IDENTITY_ALIAS_DONE_MS_V229164 = 24 * 60 * 60 * 1000;
+function kakaoIdentityAliasDoneKeyV229164(alias = "") { return `identity-alias\n${alias}`; }
+function kakaoIdentityAliasVerifiedV229164(alias = "", userId = "") {
+  const done = AB_KAKAO_IDENTITY_WORK_DONE.get(kakaoIdentityAliasDoneKeyV229164(alias));
+  return !!done && done.kind === "verified" && done.userId === String(userId) && Date.now() - done.at < KAKAO_IDENTITY_ALIAS_DONE_MS_V229164;
+}
+function rememberKakaoIdentityAliasesV229164(aliases = [], userId = "") {
+  const now = Date.now();
+  for (const alias of aliases) {
+    const key = kakaoIdentityAliasDoneKeyV229164(alias);
+    AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
+    AB_KAKAO_IDENTITY_WORK_DONE.set(key, { userId: String(userId), at: now, kind: "verified" });
+  }
+  while (AB_KAKAO_IDENTITY_WORK_DONE.size > 2000) AB_KAKAO_IDENTITY_WORK_DONE.delete(AB_KAKAO_IDENTITY_WORK_DONE.keys().next().value);
+}
+
 async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [], appAlias = "", newIdentity = false }) {
   const enabled = kakaoAccountLinkEnabled(env);
   const cacheKey = `${rawKey}\n${appAlias}`;
@@ -57872,7 +57965,9 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
     (done.kind === "verified" || done.enabled === enabled) && Date.now() - done.at < (done.kind === "verified" ? 24 * 60 * 60 * 1000 : 10 * 60 * 1000);
   if (enabled && hit) env.__AB_KAKAO_IDENTITY_SKIP_PROBE = true;
   const appWork = !!appAlias && !hit && (newIdentity || inspectKakaoLoginConfig(env).ready);
-  const wanted = [...new Set([...aliases, ...(appWork ? [appAlias] : [])])];
+  // V22.9.164 W2: 이 isolate 에서 이 사용자에게 연결됐다고 확인한 별칭은 다시 보지 않는다(새로 만든 식별이면 기억이 있을 수 없다).
+  const pendingAliases = newIdentity ? aliases : safeArray(aliases).filter((alias) => !kakaoIdentityAliasVerifiedV229164(alias, user.id));
+  const wanted = [...new Set([...pendingAliases, ...(appWork ? [appAlias] : [])])];
   if (!wanted.length) return;
   let release;
   const pending = { scope: env.__AB_KAKAO_REQUEST, promise: new Promise(resolve => { release = resolve; }) };
@@ -57880,7 +57975,9 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
   await deferKakaoAfterReply(env, async () => {
     const options = { trustedKakaoCaller: true, afterReplyStrict: true, conflictedAliases: new Set() };
     let verified = false;
-    if (appWork && !newIdentity) {
+    // V22.9.164 W2: 앱 별칭이 없는 일(1:1 의 plusfriendUserKey 별칭 등)도 먼저 잠금 없이 확인한다(V44:B-6 의 뜻을 답 뒤 길에도). 바꿀 것이 있을 때만
+    // 아래 잠금 길로 간다 — 그 길은 잠금 안에서 표를 새로 읽고 판단한다(B-0: 답 전에 읽은 값·기억으로 쓰기를 정하지 않는다).
+    if (!newIdentity) {
       const links = await fetchUserIdentityLinks(env);
       // This read only avoids redundant work; it does not select a user or
       // authorize a write. Mutations always re-read ownership under the lease.
@@ -57896,7 +57993,11 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
       for (const [key, value] of AB_KAKAO_IDENTITY_WORK_DONE) if (Date.now() - value.at >= (value.kind === "verified" ? 24 * 60 * 60 * 1000 : 10 * 60 * 1000)) AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
       while (AB_KAKAO_IDENTITY_WORK_DONE.size > 2000) AB_KAKAO_IDENTITY_WORK_DONE.delete(AB_KAKAO_IDENTITY_WORK_DONE.keys().next().value);
     }
-  }, { cost: appWork && !newIdentity ? 1 : 5 });
+    // V22.9.164 W2: 일을 끝까지 마쳤고(실패·건너뜀은 기억하지 않는다) 별칭이 이 요청의 사용자에게 연결됐다고 확인한 때만 앱 별칭이 아닌 별칭을 기억한다.
+    if (verified || options.confirmedUid === String(user.id)) {
+      rememberKakaoIdentityAliasesV229164(wanted.filter((alias) => alias !== appAlias && !options.conflictedAliases.has(alias)), user.id);
+    }
+  }, { cost: !newIdentity ? 1 : 5 });
   // This zero-cost gate must run even when budget pressure skips the optional
   // persistence job, otherwise the isolate would block this bot indefinitely.
   await deferKakaoAfterReply(env, () => {
@@ -58431,7 +58532,7 @@ function renderMySideNav(selectedHousehold, role = "", month = currentMonthKst()
   const isManager = ["owner", "admin"].includes(String(role || ""));
   const returnByMenu = {
     home: `/app?${qs}`,
-    settings: `/my/settings?${qs}`,
+    settings: `/budgets?${qs}`,
     members: `/my/members?${qs}`,
     groups: `/my/groups?${qs}`,
     backup: `/my/backup?${qs}`,
@@ -58440,7 +58541,7 @@ function renderMySideNav(selectedHousehold, role = "", month = currentMonthKst()
   };
   const securityHref = `/my/backup-login?return_to=${encodeURIComponent(returnByMenu[current] || `/my/households?${qs}`)}`;
   const item = (key, href, label, hint = "") => `<a class="${current === key ? "active" : ""}" href="${href}"><span>${label}</span>${hint ? `<small>${hint}</small>` : ""}</a>`;
-  return `<details class="appMenu" open><summary>☰ 메뉴</summary><div class="appMenuBody"><div class="navGroup"><div class="navGroupTitle">가계부</div>${item("home", `/app?${qs}`, "홈", "요약·입력")}${item("analysis", `/my/analysis?${qs}`, "분석", "필터·차트")}${item("smart-tools", `/smart-tools?${qs}`, "스마트 도구", "예측·자동화")}${item("reports", `/reports?${qs}`, "생활비 리포트", "주간·월간")}${item("calendar", `/app?${qs}&view=calendar#calendar`, "캘린더", "일별/수정")}${item("settings", `/my/settings?${qs}`, "수입·예산", "분류 합계")}</div><div class="navGroup"><div class="navGroupTitle">가계부 관리</div>${item("households", `/my/households?${qs}`, "가계부 전환·옵션", "이름·삭제")}${item("groups", `/my/groups?${qs}`, "단톡방 연결", "챗봇")}${item("backup", `/my/backup?${qs}`, "백업·가져오기", "CSV")}${isManager ? item("members", `/my/members?${qs}`, "참여자·초대", "권한") : item("profile", "/my/profile", "내 프로필", "표시명")}</div><div class="navGroup"><div class="navGroupTitle">계정·도움말</div>${item("backup-login", securityHref, "내 계정·보안", "로그인·복구")}${item("guide", `/start-guide?${qs}`, "시작가이드", "순서")}${item("keyword", `/keyword-guide?${qs}`, "키워드 안내", "분류")}${item("privacy", "/privacy", "개인정보 안내", "정책")}</div></div></details><script>(function(){try{if(Math.min(window.innerWidth||9999,(document.documentElement||{}).clientWidth||9999)<1024){var m=document.querySelector(".appMenu");if(m)m.removeAttribute("open");}}catch(e){}})();</script>`;
+  return `<details class="appMenu" open><summary>☰ 메뉴</summary><div class="appMenuBody"><div class="navGroup"><div class="navGroupTitle">가계부</div>${item("home", `/app?${qs}`, "홈", "요약·입력")}${item("analysis", `/my/analysis?${qs}`, "분석", "필터·차트")}${item("smart-tools", `/smart-tools?${qs}`, "스마트 도구", "예측·자동화")}${item("reports", `/reports?${qs}`, "생활비 리포트", "주간·월간")}${item("calendar", `/app?${qs}&view=calendar#calendar`, "캘린더", "일별/수정")}${item("settings", `/budgets?${qs}`, "수입·예산", "분류 합계")}</div><div class="navGroup"><div class="navGroupTitle">가계부 관리</div>${item("households", `/my/households?${qs}`, "가계부 전환·옵션", "이름·삭제")}${item("groups", `/my/groups?${qs}`, "단톡방 연결", "챗봇")}${item("backup", `/my/backup?${qs}`, "백업·가져오기", "CSV")}${isManager ? item("members", `/my/members?${qs}`, "참여자·초대", "권한") : item("profile", "/my/profile", "내 프로필", "표시명")}</div><div class="navGroup"><div class="navGroupTitle">계정·도움말</div>${item("backup-login", securityHref, "내 계정·보안", "로그인·복구")}${item("guide", `/start-guide?${qs}`, "시작가이드", "순서")}${item("keyword", `/keyword-guide?${qs}`, "키워드 안내", "분류")}${item("privacy", "/privacy", "개인정보 안내", "정책")}</div></div></details><script>(function(){try{if(Math.min(window.innerWidth||9999,(document.documentElement||{}).clientWidth||9999)<1024){var m=document.querySelector(".appMenu");if(m)m.removeAttribute("open");}}catch(e){}})();</script>`;
 }
 
 function renderMemberOptions(members = [], selected = "") {
@@ -61516,8 +61617,11 @@ function kakaoKeywordGuideText(origin = "") {
     "• 병원, 치과 → 의료/병원 · 약국 → 약국",
     "",
     // V22.9.76 카카오 감사 16: 이 답장이 ‘키워드 안내’ 요청의 답인데 "요청했을 때만 연결해 드려요"라고 해 앞뒤가 맞지 않았다.
-    "키워드 등록·수정은 웹 가계부 설정 화면에서 할 수 있어요.",
-    ...(origin ? [`${origin}/my/settings`] : []),
+    // V22.9.164 W7(AGY 검토 D C5-b): 예전 글·단추(‘설정 화면’·[설정 열기] → /my/settings)는 키워드 칸이 없는 예산 화면으로 갔다. 키워드 화면으로 보낸다 —
+    // 주소는 /my 아래(/my/settings?view=keywords → /keyword-guide)라 단톡방 단추의 방 열기와 카카오톡 안 자동 로그인이 그대로 이어진다. 단추 이름은 주소 바로 앞
+    // 줄이다(response-builders.js kakaoTextLinks — 14자 이하·문장부호 없음).
+    "키워드 등록·수정은 웹 가계부 키워드 화면에서 할 수 있어요.",
+    ...(origin ? ["키워드 화면 열기", `${origin}/my/settings?view=keywords`] : []),
   ].join("\n");
 }
 
@@ -74873,22 +74977,65 @@ async function fetchLegacyKakaoGroupLinkMap(env, strict = false) {
   }
 }
 
-async function fetchKakaoGroupLinkItemRows(env, options = {}) {
-  const prefix = "kakao_group_link_v2254:";
-  const path = `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}%`)}&select=key,value&limit=5000`;
-  // V22.9.34 감사 S2: 연결을 고쳐 쓰는 경로는 읽기 실패를 "연결 없음"으로 보지 않는다.
-  const rows = options.strict ? await supabase(env, path, { method: "GET" }) : (await optionalSupabase(env, path, { method: "GET" }, []) || []);
+// V22.9.164 W1(AGY 검토 C B1-1): 방별 연결 줄은 방마다 한 줄이라 운영 PostgREST 가 한 번에 돌려주는 상한(max-rows 1000)을 넘을 수 있다. 예전 읽기
+// (limit=5000 한 번)는 1,000줄에서 말없이 잘려, 1,000줄 밖의 방은 /my/groups·/start-guide 에서 ‘연결 없음’ 으로 보이고 계정 통합에서 옮겨지지 않았다.
+// 호출처마다 필요한 줄만 읽는다 — 가계부 화면은 값에 그 가계부 번호가 든 줄(+ 옛 통합 맵에 그 가계부로 적힌 방의 줄, 아래
+// fetchKakaoGroupLinkMapForHouseholdV229164), 계정 통합은 linked_by 가 든 줄, 관리 목록은 쪽마다 끝까지(fetchPostgrestRows, key 순서).
+// 값 조건은 느슨한 포함(*번호*)이고 읽은 뒤 칸 값으로 다시 거른다(가계부 이름에 같은 글자가 든 다른 방은 빠진다).
+const KAKAO_GROUP_LINK_ITEM_PREFIX_V229164 = "kakao_group_link_v2254:";
+const KAKAO_GROUP_LINK_SAFE_ID_V229164 = /^[A-Za-z0-9_-]{1,80}$/;
+
+function kakaoGroupLinkItemsFromRowsV229164(rows = [], strict = false) {
   if (!Array.isArray(rows)) {
-    if (options.strict) throw settingsDataError("kakao_group_links", "invalid_shape");
-    return {};
+    if (strict) throw settingsDataError("kakao_group_links", "invalid_shape");
+    return Object.create(null);
   }
   const out = Object.create(null);
   for (const row of rows) {
-    if (!String(row?.key || "").startsWith(prefix)) continue;
+    if (!String(row?.key || "").startsWith(KAKAO_GROUP_LINK_ITEM_PREFIX_V229164)) continue;
     const item = normalizeKakaoGroupLinkItem(row?.value);
     if (item) out[item.group_key] = item;
   }
   return out;
+}
+
+// filter = 방별 줄 조건 뒤에 붙일 PostgREST 조건(비면 모든 방). 쪽마다 1,000줄씩 key 순서로 끝까지 읽는다.
+async function fetchKakaoGroupLinkItemRows(env, options = {}) {
+  const filter = options.filter ? `&${options.filter}` : "";
+  const path = `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${KAKAO_GROUP_LINK_ITEM_PREFIX_V229164}*`)}${filter}&select=key,value&order=key.asc`;
+  // V22.9.34 감사 S2: 연결을 고쳐 쓰는 경로는 읽기 실패를 "연결 없음"으로 보지 않는다.
+  let rows;
+  try { rows = await fetchPostgrestRows(env, path, options.maxRows ? { maxRows: options.maxRows } : {}); }
+  catch (err) {
+    if (options.strict) throw err;
+    return Object.create(null);
+  }
+  return kakaoGroupLinkItemsFromRowsV229164(rows, !!options.strict);
+}
+
+function kakaoGroupLinksOfHouseholdV229164(map = {}, householdId = "") {
+  const out = Object.create(null);
+  for (const [groupKey, item] of Object.entries(safeObject(map))) {
+    if (String(item?.household_id || "") === String(householdId)) out[groupKey] = item;
+  }
+  return out;
+}
+
+// 한 가계부의 방 연결(예전 fetchKakaoGroupLinkMap 을 그 가계부로 거른 것과 같은 결과). 방별 줄이 그 방의 기준이고 옛 통합 맵은 호환용 거울이라,
+// 옛 맵에 이 가계부로 적힌 방은 값 조건과 상관없이 그 방의 줄도 함께 읽는다 — 다른 가계부로 다시 연결된 방(거울 쓰기가 실패한 경우)이 이 가계부에
+// 남아 보이지 않게. DB 호출은 예전과 같은 2회(옛 맵 1 + 방별 줄 1 — 결과가 1,000줄을 넘을 때만 쪽이 늘어난다)다.
+async function fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return Object.create(null);
+  if (!KAKAO_GROUP_LINK_SAFE_ID_V229164.test(hid)) return kakaoGroupLinksOfHouseholdV229164(await fetchKakaoGroupLinkMap(env), hid);
+  const legacy = await fetchLegacyKakaoGroupLinkMap(env);
+  const legacyHere = kakaoGroupLinksOfHouseholdV229164(legacy, hid);
+  const itemKeys = Object.keys(legacyHere).map((groupKey) => `"${kakaoGroupLinkItemSettingsKey(groupKey)}"`);
+  const filter = itemKeys.length
+    ? `or=${encodeURIComponent(`(value.like.*${hid}*,key.in.(${itemKeys.join(",")}))`)}`
+    : `value=like.${encodeURIComponent(`*${hid}*`)}`;
+  const items = await fetchKakaoGroupLinkItemRows(env, { filter });
+  return kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
 }
 
 // V22.9.34 감사 S2: 계정 통합은 방 연결의 linked_by 만 옮긴다. 방마다 잠금 안에서 그 방 행을 다시 읽고,
@@ -74902,7 +75049,9 @@ async function reassignKakaoGroupLinkOwner(env, fromUserId = "", toUserId = "", 
   if (!from || !to || from === to) return { changed: 0, pending: 0, legacyPending: false };
   let changed = 0;
   let pending = 0;
-  const items = await fetchKakaoGroupLinkItemRows(env, { strict: true });
+  // V22.9.164 W1: 옮길 방만 읽는다(값에 옮기는 사람 번호가 든 줄 — 아래에서 linked_by 로 다시 거른다). 예전에는 모든 방 줄을 한 번에 읽어 1,000줄 밖의 방을
+  // 옮기지 않았다. 번호가 PostgREST 조건에 그대로 넣을 수 없는 꼴이면 모든 방 줄을 쪽마다 끝까지 읽는다.
+  const items = await fetchKakaoGroupLinkItemRows(env, { strict: true, ...(KAKAO_GROUP_LINK_SAFE_ID_V229164.test(from) ? { filter: `value=like.${encodeURIComponent(`*${from}*`)}` } : {}) });
   for (const [groupKey, item] of Object.entries(items)) {
     if (String(item.linked_by || "") !== from) continue;
     if (pending || !hasRoom(8)) {
@@ -74957,7 +75106,8 @@ async function saveKakaoGroupLinkItem(env, groupKey = "", item = {}) {
 
 async function removeKakaoGroupLinksForHousehold(env, householdId = "") {
   if (!householdId) return 0;
-  const map = await fetchKakaoGroupLinkMap(env);
+  // V22.9.164 W1: 그 가계부의 방만 읽는다(모든 방을 한 번에 읽던 것은 1,000줄에서 잘렸다).
+  const map = await fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId);
   const targets = Object.entries(map).filter(([, item]) => String(item?.household_id || "") === String(householdId));
   for (const [groupKey] of targets) await removeKakaoGroupLink(env, groupKey, { expectedHouseholdId: String(householdId) });
   return targets.length;
@@ -76284,6 +76434,9 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
           await saveUserIdentityLinks(env, links);
         }
         if (env.__AB_IDENTITY_CONFIRMED) for (const alias of aliases) env.__AB_IDENTITY_CONFIRMED.set(alias, canonicalUid);
+        // V22.9.164 W2: 답 뒤 일(queueKakaoSkillIdentityAliases)이 잠금 안에서 확인한 주인을 알 수 있게 남긴다 — 그 주인이 이 요청의 사용자와 같을 때만
+        // 확인한 별칭을 isolate 에 기억한다(충돌로 건너뛴 별칭은 conflictedAliases 로 뺀다). 사용자를 고르거나 쓰기를 허락하는 데는 쓰지 않는다.
+        if (options.afterReplyStrict) options.confirmedUid = canonicalUid;
         return changed;
       });
     } catch (err) {
@@ -77831,7 +77984,9 @@ function parseDateStrict(value) {
   if (m) return safeYmd(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
 
   // ISO / datetime / Korean / dotted / dashed
-  m = t.match(/(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/);
+  // V22.9.164 W4(AGY 검토 C B3-2): 날짜 칸 끝에 숫자가 더 붙으면(‘2026-12-100’·‘2026-12-021’) 앞 두 자리만 날짜로 읽던 것을 읽지 않는다(좁히는 쪽).
+  // 가져오기·카카오 문장 모두 이 함수를 쓴다 — 날 뒤가 숫자가 아닐 때만(‘2026-12-10’·‘2026-12-10 09:00’·‘2026년 12월 10일’·‘2026.12.10(수)’) 그대로다.
+  m = t.match(/(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})(?!\d)/);
   if (m) return safeYmd(Number(m[1]), Number(m[2]), Number(m[3]));
 
   // YY-MM-DD, YY.MM.DD, YY/MM/DD

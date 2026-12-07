@@ -328,7 +328,8 @@ if (run("member")) await scenario("member", () => withClock("2026-07-15", () => 
   const grid = (html) => (html.match(/<div class="optionGrid">([\s\S]*?)<\/div>/) || [, ""])[1];
   const ownerHouseholds = await get(`/my/households?${hh}&month=2026-07`, fx.cookie);
   const memberHouseholds = await get(`/my/households?${hh}&month=2026-07`, member);
-  ok(grid(ownerHouseholds.html).includes("/my/members?") && grid(ownerHouseholds.html).includes("/my/settings?") && grid(ownerHouseholds.html).includes("/my/groups?"), "소유자의 가계부 옵션에는 참여자·수입예산·단톡방이 있다");
+  // V22.9.164 W7(AGY 검토 D C5): ‘수입·예산’ 은 넘김만 하는 /my/settings 대신 예산 화면(/budgets)을 바로 연다(V22.9.151 부터 /my/settings 는 /budgets 로 넘긴다).
+  ok(grid(ownerHouseholds.html).includes("/my/members?") && grid(ownerHouseholds.html).includes("/budgets?") && grid(ownerHouseholds.html).includes("/my/groups?"), "소유자의 가계부 옵션에는 참여자·수입예산·단톡방이 있다");
   const memberGrid = grid(memberHouseholds.html);
   ok(memberGrid.length > 0, "구성원의 가계부 옵션 칸이 그려진다");
   ok(!memberGrid.includes("/my/members?") && !memberGrid.includes("/my/settings?") && !memberGrid.includes("/my/groups?"), "구성원의 가계부 옵션에는 403 이 나는 링크가 없다");

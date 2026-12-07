@@ -440,7 +440,9 @@ await section("5 개인정보처리방침·이용약관", () => scene(async (fx)
   const sixth = html.slice(html.indexOf('id="section-6"'), html.indexOf('id="section-7"'));
   const names = [...new Set(text(sixth).match(/\b(?:ab|kakao)_[a-z_]+/g) || [])].sort();
   // V22.9.121: 후원자 포인트 색 쿠키 ab_sp 를 목록에 더했다(쓰는 코드는 같은 판의 후원자 표시 작업 — 아래 ‘코드가 실제로 쓰는 이름’ 검사가 함께 본다).
-  eq(names, ["ab_account_link", "ab_account_link_later", "ab_account_link_pause", "ab_admin", "ab_bk", "ab_credential_reauth", "ab_cs", "ab_hh", "ab_household_delete_reauth", "ab_kakao_auto", "ab_notice_hide", "ab_setup", "ab_sp", "ab_user", "kakao_oauth_link_user", "kakao_oauth_reauth_household", "kakao_oauth_return_to", "kakao_oauth_state"], "5 6절 쿠키 목록");
+  // V22.9.164 W6(AGY 검토 C B4-2): 목록에 빠져 있던 ab_room_reauth(V22.9.154 카카오톡 채팅방 본인 확인, 10분)를 더했다(코드가 쓰는 이름 — 아래 검사가 함께 본다).
+  // 같은 판에 더한 소비몬 카드 표시 sobimon_liked_*·sobimon_viewed_* 는 ab_/kakao_ 로 시작하지 않아 이 목록 셈에 들지 않는다(validate-v229164-server-fixes 가 본다).
+  eq(names, ["ab_account_link", "ab_account_link_later", "ab_account_link_pause", "ab_admin", "ab_bk", "ab_credential_reauth", "ab_cs", "ab_hh", "ab_household_delete_reauth", "ab_kakao_auto", "ab_notice_hide", "ab_room_reauth", "ab_setup", "ab_sp", "ab_user", "kakao_oauth_link_user", "kakao_oauth_reauth_household", "kakao_oauth_return_to", "kakao_oauth_state"], "5 6절 쿠키 목록");
   const sources = moduleSources();
   const code = sources.filter((item) => item.name !== "content-pages.js").map((item) => item.source);
   eq(names.filter((name) => !code.some((source) => source.includes(`"${name}"`) || source.includes(`${name}=`))), [], "5 방침에 적은 쿠키 이름은 모두 코드가 실제로 쓰는 이름이다(방침 글 밖의 코드)");

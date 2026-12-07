@@ -7,7 +7,7 @@ import {
 } from "../runtime/leases.js";
 import { sha256Hex } from "../auth/crypto-admin-session.js";
 import {
-  bestRoleFromRows, isDefaultMemberNameShapeV229152, memberAliasSettingsKey,
+  bestRoleFromRows, fetchPostgrestRows, isDefaultMemberNameShapeV229152, memberAliasSettingsKey,
   normalizeMemberAliasMap, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
@@ -23,7 +23,6 @@ import {
   canReadMyHousehold, fetchHouseholdMemberPolicy, memberPolicyJoinLine, memberPolicyLabel,
   memberPolicySettingsKey, parseMemberPolicyValue,
 } from "../my/access-control.js";
-import { optionalSupabase } from "../domain/budgets.js";
 import { kakaoClaimUserUnmerged } from "../auth/kakao-web-claim.js";
 import {
   isDefiniteStorageFailure, isUncertainStorageWrite, kakaoText, noteKakaoTermsNoticeDroppedV229118,
@@ -652,22 +651,65 @@ async function fetchLegacyKakaoGroupLinkMap(env, strict = false) {
   }
 }
 
-async function fetchKakaoGroupLinkItemRows(env, options = {}) {
-  const prefix = "kakao_group_link_v2254:";
-  const path = `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${prefix}%`)}&select=key,value&limit=5000`;
-  // V22.9.34 감사 S2: 연결을 고쳐 쓰는 경로는 읽기 실패를 "연결 없음"으로 보지 않는다.
-  const rows = options.strict ? await supabase(env, path, { method: "GET" }) : (await optionalSupabase(env, path, { method: "GET" }, []) || []);
+// V22.9.164 W1(AGY 검토 C B1-1): 방별 연결 줄은 방마다 한 줄이라 운영 PostgREST 가 한 번에 돌려주는 상한(max-rows 1000)을 넘을 수 있다. 예전 읽기
+// (limit=5000 한 번)는 1,000줄에서 말없이 잘려, 1,000줄 밖의 방은 /my/groups·/start-guide 에서 ‘연결 없음’ 으로 보이고 계정 통합에서 옮겨지지 않았다.
+// 호출처마다 필요한 줄만 읽는다 — 가계부 화면은 값에 그 가계부 번호가 든 줄(+ 옛 통합 맵에 그 가계부로 적힌 방의 줄, 아래
+// fetchKakaoGroupLinkMapForHouseholdV229164), 계정 통합은 linked_by 가 든 줄, 관리 목록은 쪽마다 끝까지(fetchPostgrestRows, key 순서).
+// 값 조건은 느슨한 포함(*번호*)이고 읽은 뒤 칸 값으로 다시 거른다(가계부 이름에 같은 글자가 든 다른 방은 빠진다).
+const KAKAO_GROUP_LINK_ITEM_PREFIX_V229164 = "kakao_group_link_v2254:";
+const KAKAO_GROUP_LINK_SAFE_ID_V229164 = /^[A-Za-z0-9_-]{1,80}$/;
+
+function kakaoGroupLinkItemsFromRowsV229164(rows = [], strict = false) {
   if (!Array.isArray(rows)) {
-    if (options.strict) throw settingsDataError("kakao_group_links", "invalid_shape");
-    return {};
+    if (strict) throw settingsDataError("kakao_group_links", "invalid_shape");
+    return Object.create(null);
   }
   const out = Object.create(null);
   for (const row of rows) {
-    if (!String(row?.key || "").startsWith(prefix)) continue;
+    if (!String(row?.key || "").startsWith(KAKAO_GROUP_LINK_ITEM_PREFIX_V229164)) continue;
     const item = normalizeKakaoGroupLinkItem(row?.value);
     if (item) out[item.group_key] = item;
   }
   return out;
+}
+
+// filter = 방별 줄 조건 뒤에 붙일 PostgREST 조건(비면 모든 방). 쪽마다 1,000줄씩 key 순서로 끝까지 읽는다.
+async function fetchKakaoGroupLinkItemRows(env, options = {}) {
+  const filter = options.filter ? `&${options.filter}` : "";
+  const path = `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${KAKAO_GROUP_LINK_ITEM_PREFIX_V229164}*`)}${filter}&select=key,value&order=key.asc`;
+  // V22.9.34 감사 S2: 연결을 고쳐 쓰는 경로는 읽기 실패를 "연결 없음"으로 보지 않는다.
+  let rows;
+  try { rows = await fetchPostgrestRows(env, path, options.maxRows ? { maxRows: options.maxRows } : {}); }
+  catch (err) {
+    if (options.strict) throw err;
+    return Object.create(null);
+  }
+  return kakaoGroupLinkItemsFromRowsV229164(rows, !!options.strict);
+}
+
+function kakaoGroupLinksOfHouseholdV229164(map = {}, householdId = "") {
+  const out = Object.create(null);
+  for (const [groupKey, item] of Object.entries(safeObject(map))) {
+    if (String(item?.household_id || "") === String(householdId)) out[groupKey] = item;
+  }
+  return out;
+}
+
+// 한 가계부의 방 연결(예전 fetchKakaoGroupLinkMap 을 그 가계부로 거른 것과 같은 결과). 방별 줄이 그 방의 기준이고 옛 통합 맵은 호환용 거울이라,
+// 옛 맵에 이 가계부로 적힌 방은 값 조건과 상관없이 그 방의 줄도 함께 읽는다 — 다른 가계부로 다시 연결된 방(거울 쓰기가 실패한 경우)이 이 가계부에
+// 남아 보이지 않게. DB 호출은 예전과 같은 2회(옛 맵 1 + 방별 줄 1 — 결과가 1,000줄을 넘을 때만 쪽이 늘어난다)다.
+async function fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId = "") {
+  const hid = String(householdId || "").trim();
+  if (!hid) return Object.create(null);
+  if (!KAKAO_GROUP_LINK_SAFE_ID_V229164.test(hid)) return kakaoGroupLinksOfHouseholdV229164(await fetchKakaoGroupLinkMap(env), hid);
+  const legacy = await fetchLegacyKakaoGroupLinkMap(env);
+  const legacyHere = kakaoGroupLinksOfHouseholdV229164(legacy, hid);
+  const itemKeys = Object.keys(legacyHere).map((groupKey) => `"${kakaoGroupLinkItemSettingsKey(groupKey)}"`);
+  const filter = itemKeys.length
+    ? `or=${encodeURIComponent(`(value.like.*${hid}*,key.in.(${itemKeys.join(",")}))`)}`
+    : `value=like.${encodeURIComponent(`*${hid}*`)}`;
+  const items = await fetchKakaoGroupLinkItemRows(env, { filter });
+  return kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
 }
 
 // V22.9.34 감사 S2: 계정 통합은 방 연결의 linked_by 만 옮긴다. 방마다 잠금 안에서 그 방 행을 다시 읽고,
@@ -681,7 +723,9 @@ async function reassignKakaoGroupLinkOwner(env, fromUserId = "", toUserId = "", 
   if (!from || !to || from === to) return { changed: 0, pending: 0, legacyPending: false };
   let changed = 0;
   let pending = 0;
-  const items = await fetchKakaoGroupLinkItemRows(env, { strict: true });
+  // V22.9.164 W1: 옮길 방만 읽는다(값에 옮기는 사람 번호가 든 줄 — 아래에서 linked_by 로 다시 거른다). 예전에는 모든 방 줄을 한 번에 읽어 1,000줄 밖의 방을
+  // 옮기지 않았다. 번호가 PostgREST 조건에 그대로 넣을 수 없는 꼴이면 모든 방 줄을 쪽마다 끝까지 읽는다.
+  const items = await fetchKakaoGroupLinkItemRows(env, { strict: true, ...(KAKAO_GROUP_LINK_SAFE_ID_V229164.test(from) ? { filter: `value=like.${encodeURIComponent(`*${from}*`)}` } : {}) });
   for (const [groupKey, item] of Object.entries(items)) {
     if (String(item.linked_by || "") !== from) continue;
     if (pending || !hasRoom(8)) {
@@ -736,7 +780,8 @@ async function saveKakaoGroupLinkItem(env, groupKey = "", item = {}) {
 
 async function removeKakaoGroupLinksForHousehold(env, householdId = "") {
   if (!householdId) return 0;
-  const map = await fetchKakaoGroupLinkMap(env);
+  // V22.9.164 W1: 그 가계부의 방만 읽는다(모든 방을 한 번에 읽던 것은 1,000줄에서 잘렸다).
+  const map = await fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId);
   const targets = Object.entries(map).filter(([, item]) => String(item?.household_id || "") === String(householdId));
   for (const [groupKey] of targets) await removeKakaoGroupLink(env, groupKey, { expectedHouseholdId: String(householdId) });
   return targets.length;
@@ -1047,9 +1092,9 @@ async function kakaoRoomBindDoneText(env, household = {}) {
 }
 // @build:exports-start
 export {
-  bindKakaoGroupByInviteCode, fetchKakaoGroupLinkMap, fetchLegacyKakaoGroupLinkMap,
-  getExplicitKakaoBotGroupKey, getKakaoBotGroupKey, getLinkedKakaoGroupHousehold,
-  joinKakaoRoomOnCallV229115, kakaoGroupFirstKeys, kakaoGroupInfoText,
+  bindKakaoGroupByInviteCode, fetchKakaoGroupLinkMap, fetchKakaoGroupLinkMapForHouseholdV229164,
+  fetchLegacyKakaoGroupLinkMap, getExplicitKakaoBotGroupKey, getKakaoBotGroupKey,
+  getLinkedKakaoGroupHousehold, joinKakaoRoomOnCallV229115, kakaoGroupFirstKeys, kakaoGroupInfoText,
   kakaoGroupLinkItemSettingsKey, kakaoGroupLinksSettingsKey, kakaoRoomBindConfirmLine,
   kakaoRoomBindDoneText, kakaoRoomDepartedFromHousehold, kakaoRoomPhaseOf, markKakaoGroupDeparture,
   normalizeKakaoGroupLinkItem, parseKakaoGroupFirstMarker, preserveKakaoGroupDeparturesForMerge,

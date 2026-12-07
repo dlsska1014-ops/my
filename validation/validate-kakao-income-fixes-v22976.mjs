@@ -291,7 +291,9 @@ await scenario(async (fx) => {
   const keyword = await say(fx, "키워드 안내");
   // V22.9.88 Y-7: 주소는 글이 아니라 링크 버튼으로 준다(카카오 심사 의견).
   const keywordLinks = (keyword.card?.buttons || []).filter((b) => b.action === "webLink").map((b) => b.webLinkUrl);
-  t.ok(keyword.text.includes("키워드 등록·수정은 웹 가계부 설정 화면에서 할 수 있어요.") && keywordLinks.includes("https://malhaebook.com/my/settings") && !keyword.text.includes("https://"), "16 키워드 안내는 할 곳과 주소(링크 버튼)를 준다");
+  // V22.9.164 W7(AGY 검토 D C5): /my/settings 는 V22.9.151 부터 예산 화면으로 넘기기만 해 ‘설정 화면’ 에 키워드가 없었다 — 이 판부터 글은 ‘키워드 화면’,
+  // 단추는 같은 /my 길의 /my/settings?view=keywords(방 열기·카카오 안 자동 로그인이 붙는 길 — 서버가 /keyword-guide 로 넘긴다)이다.
+  t.ok(keyword.text.includes("키워드 등록·수정은 웹 가계부 키워드 화면에서 할 수 있어요.") && keywordLinks.includes("https://malhaebook.com/my/settings?view=keywords") && !keyword.text.includes("https://"), "16 키워드 안내는 할 곳과 주소(링크 버튼)를 준다");
   t.ok(!keyword.text.includes("요청했을 때만"), "16 ‘키워드 안내를 요청했을 때만 연결’이라는 앞뒤 안 맞는 문장이 없다");
 });
 

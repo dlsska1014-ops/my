@@ -149,7 +149,8 @@ async function handleBetaStartPage(request, env, url) {
     ["4. 기록 방법 확인", "‘점심 12000원 국민카드’처럼 저장될 값이 분명한 예시부터 확인합니다.", "/kakao-commands", "기록 예시"],
     ["5. 첫 기록과 결과 확인", "첫 기록을 남긴 뒤 오늘 기록에서 가계부·금액·내용이 맞는지 확인합니다.", userId ? `/app?month=${encodeURIComponent(month)}${hh}#add` : "/my", "첫 기록"],
     // V22.9.80 T-22: /my/settings 는 소유자·관리자 전용이다(구성원·조회 전용은 403). 2·3단계처럼 역할에 맞춰, 구성원은 볼 수 있는 예산 화면으로 잇는다.
-    ["6. 필요할 때 설정", "예산·분류·결제수단·정기지출은 첫 기록 이후 필요한 항목만 추가합니다.", userId && canManageMyHousehold(selected?.role) ? `/my/settings?month=${encodeURIComponent(month)}${hh}` : userId ? `/budgets?month=${encodeURIComponent(month)}${hh}` : "/start-guide", userId && !canManageMyHousehold(selected?.role) ? "예산 보기" : "선택 설정"],
+    // V22.9.164 W7(AGY 검토 D C5-b): /my/settings 는 이제 예산 화면(/budgets)으로 넘기기만 한다 — 로그인한 사람은 역할과 상관없이 예산 화면으로 바로 보낸다(이름은 역할대로).
+    ["6. 필요할 때 설정", "예산·분류·결제수단·정기지출은 첫 기록 이후 필요한 항목만 추가합니다.", userId ? `/budgets?month=${encodeURIComponent(month)}${hh}` : "/start-guide", userId && !canManageMyHousehold(selected?.role) ? "예산 보기" : "선택 설정"],
   ];
   const cards = steps.map(([a,b,c,d]) => betaInfoCard(a,b,c,d)).join("");
   const pct = publicMode ? 0 : Math.round((progress / 5) * 100);

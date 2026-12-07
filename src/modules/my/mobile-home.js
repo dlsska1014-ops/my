@@ -377,10 +377,14 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
       : homeRecurringOn.length
         ? `매달 나감 ${numberWithCommas(homeRecurringOutTotal)}원 · 들어옴 ${numberWithCommas(homeRecurringInTotal)}원`
         : homeReserveCount ? "매달 자동 기록은 아직 없어요" : "아직 등록한 항목이 없어요";
+  // V22.9.164 W8(AGY 검토 D C5-a = V150:F-43): 지출자가 기록할 수 없는 사람(나간 구성원 등)인 정기 지출만 남으면 대기 목록(pendingFixed)은 비지만 그 규칙은
+  // 반영되지 않은 채다 — 예전에는 ‘모두 기록됐어요’ 라 하고 같은 화면의 요약 카드는 ‘지출자 확인 필요 1건’ 이라 했다. 그때는 요약 카드와 같은 말을 적는다
+  // (같은 homeUpcomingOut 의 spenderCheckCount — 참여자 목록을 읽었을 때만 있다).
+  const homeSpenderCheckCount = Math.max(0, Number(homeUpcoming.spenderCheckCount || 0));
   const homePendingText = homeRecurringOutCount
     ? (homePendingFixed.length
       ? `이번 달 아직 안 나감 ${numberWithCommas(homePendingFixed.length)}건(${homePendingFixed[0].memo || homePendingFixed[0].category || "정기 항목"} · ${Number(homePendingFixed[0].day_of_month || 1)}일)`
-      : "이번 달 나갈 항목은 모두 기록됐어요")
+      : homeSpenderCheckCount ? `지출자 확인 필요 ${numberWithCommas(homeSpenderCheckCount)}건` : "이번 달 나갈 항목은 모두 기록됐어요")
     : "";
   // V22.9.87 V86:V-9(사용자 결정 2026-10-29): T-12 로 SMART NOTICE 띠가 빠지며 홈에서 사라진 ‘가장 가까운 정기 항목’ 한 건을 적는다.
   // 알림 기간이면 말은 알림센터 제목과 같다(‘통신비 납부 4일 전’·‘직무수당 입금 오늘’). 같은 날이면 옛 띠처럼 지출을 먼저 말한다.
@@ -629,7 +633,10 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const createdAtMs = Date.parse(selectedHousehold?.created_at || "");
   const freshHousehold = createdAtMs <= qaFixedNowMs() && createdAtMs >= qaFixedNowMs() - 86400000;
   const onboardingDone = 1 + (firstRecordDone ? 1 : 0);
-  const onboardingHtml = ledgerHasRecords === true ? renderRecordEmptyState({ currentMonth: isCurrentMonth, canWrite: appCanWrite }) : ledgerHasRecords === false && appCanWrite ? renderAccountbookEmptyState({ householdId, named: !!selectedHousehold?.name, autoTour: freshHousehold }) : `<section class="homeOnboarding" data-household-id="${escapeHtml(householdId || "default")}" data-first-record="${firstRecordDone ? "1" : "0"}" aria-labelledby="homeOnboardingTitle"><div class="homeOnboardingHead"><div><h2 id="homeOnboardingTitle">첫 사용 3단계</h2><p class="muted">필수 흐름만 끝낸 뒤 예산·자산 설정은 필요할 때 추가하세요.</p></div><span>${onboardingDone}/3 완료</span></div><div class="homeOnboardingSteps"><div class="homeOnboardingStep done"><b>1. 가계부 준비</b><small>${escapeHtml(selectedHousehold?.name || "가계부")} 선택 완료</small></div><div class="homeOnboardingStep ${firstRecordDone ? "done" : "current"}"><b>2. 첫 기록</b><small>${firstRecordDone ? "첫 기록 완료" : "한 줄로 지출을 남겨보세요"}</small>${firstRecordDone ? "" : `<a href="#add">기록하러 가기 →</a>`}</div><div class="homeOnboardingStep ${firstRecordDone ? "current" : ""}"><b>3. 저장 결과 확인</b><small>${firstRecordDone ? "최근 기록에서 금액·내용을 확인하세요" : "첫 기록을 저장하면 확인할 수 있어요"}</small>${firstRecordDone ? `<a href="#feed" data-onboarding-result-check>최근 기록 확인 →</a>` : ""}</div></div></section>`;
+  // V22.9.164 W12(AGY 검토 D C4-e): 쓸 수 없는 세션(방 전용 보기·조회 전용·승인 대기)의 첫 사용 안내는 ‘기록하러 가기 →’(#add — 그 칸은 ‘기록할 수 없어요’ 만 적힘) 대신
+  // 단톡방에서 말로 남긴 기록이 여기에 보인다고 적는다. 아래 ‘이번 달 요약’ 카드의 ‘리포트 보기’ 는 방 전용 보기면 역할과 상관없이(roomOnly — D C4-d,
+  // 예전에는 쓸 수 있는 역할의 roomView 만이라 조회 전용 방 보기는 열 수 없는 /reports 로 갔다) 소비 분석의 종합 리포트로 보낸다.
+  const onboardingHtml = ledgerHasRecords === true ? renderRecordEmptyState({ currentMonth: isCurrentMonth, canWrite: appCanWrite }) : ledgerHasRecords === false && appCanWrite ? renderAccountbookEmptyState({ householdId, named: !!selectedHousehold?.name, autoTour: freshHousehold }) : `<section class="homeOnboarding" data-household-id="${escapeHtml(householdId || "default")}" data-first-record="${firstRecordDone ? "1" : "0"}" aria-labelledby="homeOnboardingTitle"><div class="homeOnboardingHead"><div><h2 id="homeOnboardingTitle">첫 사용 3단계</h2><p class="muted">필수 흐름만 끝낸 뒤 예산·자산 설정은 필요할 때 추가하세요.</p></div><span>${onboardingDone}/3 완료</span></div><div class="homeOnboardingSteps"><div class="homeOnboardingStep done"><b>1. 가계부 준비</b><small>${escapeHtml(selectedHousehold?.name || "가계부")} 선택 완료</small></div><div class="homeOnboardingStep ${firstRecordDone ? "done" : "current"}"><b>2. 첫 기록</b><small>${firstRecordDone ? "첫 기록 완료" : appCanWrite ? "한 줄로 지출을 남겨보세요" : "단톡방에서 말로 남긴 기록이 여기에 보여요"}</small>${firstRecordDone || !appCanWrite ? "" : `<a href="#add">기록하러 가기 →</a>`}</div><div class="homeOnboardingStep ${firstRecordDone ? "current" : ""}"><b>3. 저장 결과 확인</b><small>${firstRecordDone ? "최근 기록에서 금액·내용을 확인하세요" : "첫 기록을 저장하면 확인할 수 있어요"}</small>${firstRecordDone ? `<a href="#feed" data-onboarding-result-check>최근 기록 확인 →</a>` : ""}</div></div></section>`;
   const topCatsForHome = stats.categories.filter((c) => c.expense > 0).slice(0, 4);
   // V22.9.80 V76 M-7: 환불 차감을 반영한 달은 분류가 0 에서 멈추므로 비율의 분모를 분류 합계로 둔다(막대 합이 100% 를 넘지 않게).
   const topCatTotal = (stats.refund ? safeArray(stats.categories).reduce((sum, c) => sum + Math.max(0, Number(c.expense || 0)), 0) : Number(stats.totals.expense || 0)) || 1;
@@ -897,7 +904,7 @@ ${homeRecapV2}
 ${homePairV2(homeWeekV2, homeUpV2 || homeReserveCard)}
 ${homeChallengeHtml}
 <section id="feed" class="panel"><h2>최근 내역</h2>${homeCalendarLink}${firstRecordDone ? `<details class="homeFeedFilter"${hasMobileFilter ? " open" : ""}><summary><b>필터</b><span>${hasMobileFilter ? `적용 중 · ${numberWithCommas(feedSource.length)}건` : "전체"}</span></summary>${mobileFilterForm}${feedLinks}</details>` : ""}<div id="v8Feed">${firstRecordDone ? (feedRows.length ? renderV8TxDayGroups(feedRows, currentPath, appCanEditRow, [], false, feedSource, { showSpender: homeShowSpender, homeV2: true }) : renderV8TxCards([], currentPath, appCanEditRow, [], false, { filtered: hasMobileFilter })) : onboardingHtml}</div>${feedSource.length > feedRows.length ? `<a class="btn" style="margin-top:10px" href="${escapeHtml(`${baseAppPath}&feed=all`)}#feed">전체 ${numberWithCommas(feedSource.length)}건 조회</a>` : ""}</section>
-${homePairV2(homeCatsV2, renderHomeSummaryCard({ month, householdId, stats, upcoming: homeUpV2 ? null : homeUpcoming, reserveLoaded, isCurrentMonth, layoutHref: homeReportCardsHtml ? "" : homeLayoutHref, deltaText: appMomRate === null ? "" : expenseDeltaText, deltaClass: expenseDeltaClass, refundNote: homeRefundNote, roomView }))}
+${homePairV2(homeCatsV2, renderHomeSummaryCard({ month, householdId, stats, upcoming: homeUpV2 ? null : homeUpcoming, reserveLoaded, isCurrentMonth, layoutHref: homeReportCardsHtml ? "" : homeLayoutHref, deltaText: appMomRate === null ? "" : expenseDeltaText, deltaClass: expenseDeltaClass, refundNote: homeRefundNote, roomView: roomOnly }))}
 ${homeReportCardsHtml}
 ${homeCalendarHtml}
 ${homeShortcutsHtml}<details class="homeInsights hv2Trend"${trendView ? " open" : ""}><summary>소비 흐름</summary><section class="homeGrid"><div class="homeCard"><h2>소비 흐름</h2>${homeTrendHtml}</div></section></details>

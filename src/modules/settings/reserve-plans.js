@@ -18,6 +18,7 @@ import { renderUnifiedNav } from "../web/unified-nav.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { fetchUserById } from "../data/users-household-create.js";
 import { recurringSpenderEligible } from "../cron/recurring-auto-apply.js";
+import { parseBudgetFormAmount } from "../my/groups-budget-bulk.js";
 import { RECURRING_INCOME_CATEGORIES } from "../my/settings-page.js";
 import {
   householdChoiceLabelV229118, householdIdWasRemembered, householdNotFoundResponse,
@@ -39,7 +40,7 @@ import { DEFAULT_CATEGORIES, DEFAULT_PAYMENTS } from "../admin/dashboard-fragmen
 import { formatMessage, mergedOptions } from "../kakao/reply-texts.js";
 import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
-import { normalizeText, parseSingleAmountFieldV229122 } from "../nlu/amount-parser.js";
+import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, nextMonthStart, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -1030,10 +1031,16 @@ async function handleReservePlanCreate(request, env) {
   // V22.9.37 감사 N10: 선택값을 숫자로 바꾸지 않고 그대로 넘겨 저장 함수가 1~12 를 검증한다(틀린 값을 조용히 버리지 않는다).
   let dueMonths = [form.get("due_month_1"), form.get("due_month_2"), form.get("due_month_3"), form.get("due_month_4")].map((v) => String(v ?? "").trim()).filter(Boolean);
   if (recurrence === "monthly") dueMonths = Array.from({length:12},(_,i)=>i+1);
+  // V22.9.164 W5(AGY 검토 B A4-2a): 일정 금액은 정기 항목 저장(/admin/recurring/save)과 같은 엄격한 읽기(parseBudgetFormAmount — 앞뒤 빈칸만 떼고 정수·쉼표·₩·원,
+  // 그다음 한국어 단위)로 읽는다. 예전 읽기(parseSingleAmountFieldV229122 — 거래 문장의 금액 입구)는 ‘$100’·‘USD 100’·‘100 USD’·‘100 유로’·‘EUR 125’ 를
+  // 100원·125원으로 저장했다. 읽지 못한 금액은 저장 함수를 부르지 않고 ‘원 단위 숫자만’ 안내(reserve_amount_invalid)로 돌려보낸다. 빈 금액·0원은 예전처럼
+  // 저장 함수의 ‘이름과 금액’ 안내다.
+  const amountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(amountV229164)) return redirectResponse(`/reserve-plans?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}&err=reserve_amount_invalid`);
   try {
     await addReservePlan(env, householdId, {
       name: form.get("name"),
-      amount: parseSingleAmountFieldV229122(form.get("amount") || "0"),
+      amount: amountV229164,
       type: String(form.get("type") || "expense"),
       is_recurring: form.get("is_recurring") === "1",
       recurrence,
@@ -1072,10 +1079,13 @@ async function handleReservePlanUpdate(request, env) {
   // V22.9.37 감사 N10: 선택값을 그대로 넘겨 저장 함수가 1~12 를 검증한다.
   let dueMonths = [form.get("due_month_1"), form.get("due_month_2"), form.get("due_month_3"), form.get("due_month_4")].map((v) => String(v ?? "").trim()).filter(Boolean);
   if (recurrence === "monthly") dueMonths = Array.from({ length: 12 }, (_, i) => i + 1);
+  // V22.9.164 W5: 추가와 같은 엄격한 금액 읽기. 예전에는 ‘$100’ 고치기가 1,200,000원 일정을 100원으로 덮었다 — 읽지 못한 금액은 저장하지 않고(항목 그대로) 돌려보낸다.
+  const amountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(amountV229164)) return redirectResponse(`${back}&err=reserve_amount_invalid`);
   try {
     await updateReservePlan(env, householdId, id, {
       name: form.get("name"),
-      amount: parseSingleAmountFieldV229122(form.get("amount") || "0"),
+      amount: amountV229164,
       type: String(form.get("type") || "expense"),
       is_recurring: form.get("is_recurring") === "1",
       recurrence,

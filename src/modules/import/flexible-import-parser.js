@@ -632,6 +632,16 @@ function importDateYearAllowed(ymd = "", options = {}) {
   return Number.isFinite(year) && year >= 2000 && year <= importDateContext(options).max_year ? String(ymd) : "";
 }
 
+// V22.9.164 W11(AGY 검토 C B3-4·N-3): 이 앱이 내보낸 백업 표(머리줄 9칸 — isBackupExportColumns, obj.__backup)의 날짜 칸이 YYYY-MM-DD 꼴 그대로이면
+// 웹 저장과 같은 2000~2099년의 달력 날짜로 받는다. 위 ‘내년까지’ 는 은행·카드사 파일에서 금액·번호를 날짜로 잘못 읽지 않으려는 것인데, 앱이 웹에서 저장한
+// 2028·2029년 기록(미리 산 숙소 등)을 내보낸 백업은 같은 앱에 다시 넣으면 ‘날짜 형식을 해석하지 못함’ 으로 빠졌다. 꼴이 정확히 YYYY-MM-DD 일 때만이고
+// (다른 꼴·다른 파일은 예전 그대로), 달력에 없는 날(2028-02-30)과 2100년 이후는 여전히 날짜가 아니다(parseStrictDate).
+function importBackupExactDateV229164(obj = {}) {
+  if (obj?.__backup !== true) return "";
+  const text = String(canonicalImportValue(obj, "date") ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? (parseStrictDate(text) || "") : "";
+}
+
 function isTwoDigitYearImportDate(value = "") {
   return /^\d{1,2}\s*[.\/-]\s*\d{1,2}\s*[.\/-]\s*\d{2}(?:\s|$)/.test(String(value ?? "").trim());
 }
@@ -1137,7 +1147,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     if (!value && !importHasDateField(obj)) value = findImportDateInValues(contextCells, opts) || importDateFromFreeText(foldInputWidth(contextText), opts);
     return value;
   };
-  let transactionDate = resolveImportRowDate(options);
+  let transactionDate = resolveImportRowDate(options) || importBackupExactDateV229164(obj);
   // V22.9.76 감사 E-4: ‘선택한 연도’ 기준이면 연도 없는 날짜를 그 해로 둔다. 그 결과가 오늘 뒤 날짜이고 기본 기준(183일 넘게
   // 뒤면 전년, 웹·카카오와 같음)과 다르면(1월에 가져온 12/28 → 올해 12월) 미래 날짜로 조용히 저장하지 않게 경고와 확인 필요를 남긴다.
   let yearBasisReview = false;
@@ -1473,7 +1483,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.80 T-25: 이 앱이 내보낸 백업 표(열 9개)의 날짜가 읽히는 행은 기록이다. 합계 행 거르기는 은행·카드사 파일에 끼는 합계 줄을 위한 것이라,
     // 메모가 ‘카드값 합계’·‘7월 소계’로 끝나는 기록까지 합계 행으로 빼고 있었다(되살리기에서 조용히 빠졌다). 날짜가 읽히지 않는 행(엑셀에서 손으로
     // 더한 ‘합계’ 줄)은 예전처럼 합계 행 안내와 함께 제외한다.
-    const backupRecord = obj.__backup === true && !!parseImportDateCell(canonicalImportValue(obj, "date"), { ...options, allowSerial: true });
+    const backupRecord = obj.__backup === true && !!(parseImportDateCell(canonicalImportValue(obj, "date"), { ...options, allowSerial: true }) || importBackupExactDateV229164(obj));
     if (!backupRecord && isImportSummaryRow(summaryCells, summaryCells.join(" "), options)) { addRejected(importRejection("summary_row", rowNumber, raw)); continue; }
     if (obj && Object.keys(safeObject(obj.__canonical)).length) natural = false;
     if (!currentHeaders.length && delimiter === "," && /\d{1,3},\d{3}(?:,\d{3})*(?:원)?(?:\s|$)/.test(raw) && !findImportDateInValues(cells, options)) effectiveCells = [raw];

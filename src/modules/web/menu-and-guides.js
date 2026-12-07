@@ -33,7 +33,7 @@ import { cursorPrefKey } from "../my/money-plan-home-layout.js";
 import { withSupporterAccentCookieV229121 } from "../my/supporter-accent.js";
 import { renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { myNavCss, renderMySideNav } from "./login-page-side-nav.js";
-import { fetchKakaoGroupLinkMap } from "../kakao/group-links-first-record.js";
+import { fetchKakaoGroupLinkMapForHouseholdV229164 } from "../kakao/group-links-first-record.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, jsonForInlineScript } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -58,9 +58,12 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
   const canManage = canManageMyHousehold(role);
   const tabs = [
     ["home","홈·입력","/my?"+qs,"빠른 입력, 최근 기록, 지출자, 수정 이력을 확인합니다.","점심 12000원 국민카드처럼 간단히 입력하고, 최근 기록에서 수정/삭제합니다."],
-    canManage
-      ? ["settings","예산·키워드","/my/settings?"+qs,"수입 계획, 분류별 예산, 정기지출, 키워드를 설정합니다.","분류별 예산 합계가 월 예산이 됩니다. 키워드는 ×/+로 관리합니다."]
-      : ["settings","예산 보기","/budgets?"+qs,"이번 달 수입 계획, 분류별 예산과 사용 현황을 봅니다.","예산·정기지출·키워드를 바꾸는 일은 소유자 또는 관리자가 합니다. 바꾸고 싶다면 요청해 주세요."],
+    // V22.9.164 W7(AGY 검토 D C5-b): 관리자의 ‘예산·키워드’ 탭은 /my/settings(→ 예산 화면, 키워드 칸 없음)로 가서 이름·설명과 닿는 곳이 달랐다. 예산(/budgets)과
+    // 분류·키워드(/keyword-guide) 두 탭으로 나눠 각각 그 화면으로 바로 보낸다. 구성원·조회 전용의 ‘예산 보기’ 는 그대로다.
+    ...(canManage
+      ? [["settings","예산","/budgets?"+qs,"수입 계획과 분류별 예산을 정하고 이번 달 사용 현황을 봅니다.","분류별 예산 합계가 월 예산이 됩니다."],
+        ["keywords","분류·키워드","/keyword-guide?"+qs,"기록의 자동 분류에 쓰는 키워드와 분류를 관리합니다.","키워드는 ×/+로 관리합니다."]]
+      : [["settings","예산 보기","/budgets?"+qs,"이번 달 수입 계획, 분류별 예산과 사용 현황을 봅니다.","예산·정기지출·키워드를 바꾸는 일은 소유자 또는 관리자가 합니다. 바꾸고 싶다면 요청해 주세요."]]),
     ["calendar","캘린더","/app?"+qs+"&view=calendar#calendar","날짜별 지출금액/건수와 그날 기록을 봅니다.","날짜를 눌러 하단 기록을 확인하고 바로 수정합니다."],
     ["analysis","분석","/my/analysis?"+qs,"예산 사용률, 소비 추이, 반복지출, 고정비를 분석합니다.","잔여 예산과 월말 예상 지출을 보며 조정합니다."],
     canManage
@@ -93,7 +96,8 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
   // V22.9.80 T-22: 구성원·조회 전용에게는 참여자 초대·단톡방 연결(관리자 일)을 빼고, 예산·분류는 볼 수 있는 예산 화면으로 잇는다.
   const optionalSteps = [
     ...(canManage ? [["참여자 초대", ckMembers.length >= 2, "/my/members?" + qs], ["단톡방 연결", hasGroupLink, "/my/groups?" + qs]] : []),
-    canManage ? ["예산·분류", ckBudgets.length > 0, "/my/settings?" + qs] : ["예산 보기", ckBudgets.length > 0, "/budgets?" + qs],
+    // V22.9.164 W7: ‘예산·분류’ 단추도 예산 화면(분류 칸 없음)으로 갔다 — 관리자는 예산과 분류·키워드 두 단추로 나눠 각 화면으로 바로 보낸다.
+    ...(canManage ? [["예산", ckBudgets.length > 0, "/budgets?" + qs], ["분류·키워드", false, "/keyword-guide?" + qs]] : [["예산 보기", ckBudgets.length > 0, "/budgets?" + qs]]),
     ["결제수단", ckAssets.length > 0, "/payment-methods?" + qs],
     ["정기지출", ckReserves.length > 0, "/reserve-plans?" + qs],
     ["분석", ckRows.length >= 5, "/my/analysis?" + qs],
@@ -137,7 +141,7 @@ async function handleBeginnerGuidePage(request, env, url) {
           fetchPaymentAssets(env, sel.id),
           fetchReservePlans(env, sel.id),
           fetchAdminRows(env, { month, householdId: sel.id, type: "all" }),
-          fetchKakaoGroupLinkMap(env),
+          fetchKakaoGroupLinkMapForHouseholdV229164(env, sel.id), // V22.9.164 W1: 이 가계부의 방만(1,000줄에서 잘리지 않게)
           countHouseholdTransactions(env, sel.id),
         ]);
         checklist = {

@@ -146,7 +146,11 @@ try {
     const p = await preview(fx, csv(8765, "지출자 검사", fx.db.users.find(u => u.id === MEMBER).nickname));
     if (role === "left") fx.db.household_members = fx.db.household_members.filter(m => m.user_id !== MEMBER);
     else fx.db.household_members.find(m => m.user_id === MEMBER && m.household_id === "house-home").role = role;
-    const before = fx.db.transactions.length; await commit(fx, p); eq(fx.db.transactions.length, before, "spender no longer eligible " + role); eq(writes(fx), 0, "ineligible spender RPC zero");
+    // V22.9.164 W11(AGY 검토 C B3-3·N-3): 소유자·관리자가 가져올 때의 지출자 자격은 웹 저장과 같다(memberCanBeSpender — 대기·차단·나간 분만 아님).
+    // 조회 전용으로 바뀐 분은 웹에서도 소유자가 그분을 지출자로 기록할 수 있으므로 이 판부터 저장된다(예전에는 저장 직전 다시 보기에서 거절했다).
+    const eligible = role === "viewer";
+    const before = fx.db.transactions.length; await commit(fx, p); eq(fx.db.transactions.length, before + (eligible ? 1 : 0), (eligible ? "viewer spender stays eligible for owner import " : "spender no longer eligible ") + role); eq(writes(fx), eligible ? 1 : 0, eligible ? "viewer spender RPC one" : "ineligible spender RPC zero");
+    if (eligible) eq(fx.db.transactions.at(-1).user_id, MEMBER, "viewer spender stored as the explicit spender");
   });
   for (const recordOnly of [false, true]) await fixture(async fx => {
     fx.db.household_members.find(m => m.user_id === USER && m.household_id === "house-home").role = "member";

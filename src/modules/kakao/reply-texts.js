@@ -378,8 +378,11 @@ function kakaoKeywordGuideText(origin = "") {
     "• 병원, 치과 → 의료/병원 · 약국 → 약국",
     "",
     // V22.9.76 카카오 감사 16: 이 답장이 ‘키워드 안내’ 요청의 답인데 "요청했을 때만 연결해 드려요"라고 해 앞뒤가 맞지 않았다.
-    "키워드 등록·수정은 웹 가계부 설정 화면에서 할 수 있어요.",
-    ...(origin ? [`${origin}/my/settings`] : []),
+    // V22.9.164 W7(AGY 검토 D C5-b): 예전 글·단추(‘설정 화면’·[설정 열기] → /my/settings)는 키워드 칸이 없는 예산 화면으로 갔다. 키워드 화면으로 보낸다 —
+    // 주소는 /my 아래(/my/settings?view=keywords → /keyword-guide)라 단톡방 단추의 방 열기와 카카오톡 안 자동 로그인이 그대로 이어진다. 단추 이름은 주소 바로 앞
+    // 줄이다(response-builders.js kakaoTextLinks — 14자 이하·문장부호 없음).
+    "키워드 등록·수정은 웹 가계부 키워드 화면에서 할 수 있어요.",
+    ...(origin ? ["키워드 화면 열기", `${origin}/my/settings?view=keywords`] : []),
   ].join("\n");
 }
 

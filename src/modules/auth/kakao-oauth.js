@@ -13,10 +13,11 @@ import {
   verifyUserSession,
 } from "./user-session.js";
 import {
-  ensureKakaoLoginUser, findUserByKakaoLoginId, hasBackupLoginIdentity, hasKakaoLoginIdentity,
-  householdDeleteReauthCookieName, isPlaceholderUserNickname, kakaoLoginIdentityMatchesUser,
-  linkKakaoLoginToUser, makeCredentialProof, makeHouseholdDeleteReauthToken, readPurposeToken,
-  signedPurposeToken, verifyCredentialProof,
+  clearHouseholdDeleteReauthCookie, ensureKakaoLoginUser, findUserByKakaoLoginId,
+  hasBackupLoginIdentity, hasKakaoLoginIdentity, householdDeleteReauthCookieName,
+  isPlaceholderUserNickname, kakaoLoginIdentityMatchesUser, linkKakaoLoginToUser,
+  makeCredentialProof, makeHouseholdDeleteReauthToken, readPurposeToken, signedPurposeToken,
+  verifyCredentialProof,
 } from "./identity-reauth.js";
 import { fetchUserById, fetchUserHouseholds } from "../data/users-household-create.js";
 import { backupLoginKnownCookie, clearSetupCookies } from "../my/setup-page.js";
@@ -25,8 +26,8 @@ import { createHouseholdForUserV229104 } from "../my/households-lifecycle.js";
 import { supporterAccentCookieV229121 } from "../my/supporter-accent.js";
 import { addQueryToUrl, recordSignupConsent } from "./local-login-pages.js";
 import {
-  isKakaoTalkInAppBrowser, kakaoAccountLinkProofAfterKakao, kakaoAutoLoginCookie,
-  kakaoAutoLoginFallbackLocation,
+  isKakaoTalkInAppBrowser, kakaoAccountLinkProofAfterKakao, kakaoAccountLinkProofCookie,
+  kakaoAutoLoginCookie, kakaoAutoLoginFallbackLocation,
 } from "./kakao-account-link.js";
 import { renderUserLoginHtml } from "../web/login-page-side-nav.js";
 import {
@@ -36,6 +37,7 @@ import {
   kakaoRoomEntryHouseholdIdV229129, kakaoRoomEntryReturnPathV229129,
   kakaoRoomQuietLoginEnabledV229129,
 } from "./kakao-room-open.js";
+import { roomReauthClearCookieV229154 } from "./room-reauth.js";
 import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
 // @build:imports-end
@@ -522,6 +524,10 @@ function handleMyLogout({ explicit = false } = {}) {
   // V22.9.104 L-3: 동의 팝업 쿠키(ab_cs)도 지운다.
   // V22.9.121: 후원자 포인트 색 쿠키(ab_sp, my/supporter-accent.js)도 지운다(다음 사람의 화면에 색이 남지 않게).
   const cookies = ["ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", ...clearSetupCookies(), clearConsentStateCookie(), supporterAccentCookieV229121(false)];
+  // V22.9.164 W10(AGY 검토 C B4-1): 본인 확인·계정 잇기의 짧은 표(5~10분)도 지운다 — 방 본인 확인(ab_room_reauth, /my/room-reauth)·계정·보안(ab_credential_reauth)·
+  // 삭제·양도(ab_household_delete_reauth)·계정 잇기(ab_account_link, /my/account-link). 표를 낸 곳과 같은 Path 로 지운다(Path 가 다르면 브라우저가 지우지 않는다).
+  // 넷 다 그 사용자에 묶여 다른 사람이 쓸 수는 없지만, 로그아웃한 브라우저에 남겨 둘 까닭이 없다(예전에는 남았다).
+  cookies.push(roomReauthClearCookieV229154(), "ab_credential_reauth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", clearHouseholdDeleteReauthCookie(), kakaoAccountLinkProofCookie(""));
   if (explicit) cookies.push(kakaoAutoLoginCookie("off"));
   return redirectResponseWithCookies("/my", cookies);
 }

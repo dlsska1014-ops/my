@@ -11,7 +11,7 @@ import { sha256Hex } from "./crypto-admin-session.js";
 import { safeUserReturnPath } from "../admin/bulk-and-return-paths.js";
 import { supabaseExactCount } from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
-import { safeObject } from "../admin/backup-compare.js";
+import { safeArray, safeObject } from "../admin/backup-compare.js";
 import {
   inspectKakaoLoginConfig, kakaoLoginUserKey, makeUserSession, resolveEffectiveUserId,
   verifyUserSession,
@@ -248,6 +248,26 @@ async function withKakaoSkillIdentityResolution(env, rawKey, task) {
     }
   }
 }
+// V22.9.164 W2(AGY 검토 C N-1): 1:1 채팅의 plusfriendUserKey 별칭처럼 앱 별칭이 아닌 별칭도 확인을 마치면 isolate 에 24시간 기억한다(앱 별칭의 위 기억과
+// 같은 뜻 — 일을 줄이는 데만 쓰고 사용자를 고르거나 쓰기를 허락하지 않는다, B-0). 예전에는 그런 별칭이 실린 1:1 말마다 답 뒤에 전역 식별 잠금을 잡고
+// (잡기·풀기) 식별 표 전체를 읽어 이미 연결된 별칭을 다시 확인했다(말 한 번에 DB 호출 4회 더 — 18 대 14). 기억은 같은 표(위 Map)에 따로 이름 붙인
+// 칸으로 두어 표를 비우는 곳에서 함께 비워진다. 기억한 사용자와 이 요청의 사용자가 다르면(계정 통합 등) 기억을 쓰지 않는다.
+const KAKAO_IDENTITY_ALIAS_DONE_MS_V229164 = 24 * 60 * 60 * 1000;
+function kakaoIdentityAliasDoneKeyV229164(alias = "") { return `identity-alias\n${alias}`; }
+function kakaoIdentityAliasVerifiedV229164(alias = "", userId = "") {
+  const done = AB_KAKAO_IDENTITY_WORK_DONE.get(kakaoIdentityAliasDoneKeyV229164(alias));
+  return !!done && done.kind === "verified" && done.userId === String(userId) && Date.now() - done.at < KAKAO_IDENTITY_ALIAS_DONE_MS_V229164;
+}
+function rememberKakaoIdentityAliasesV229164(aliases = [], userId = "") {
+  const now = Date.now();
+  for (const alias of aliases) {
+    const key = kakaoIdentityAliasDoneKeyV229164(alias);
+    AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
+    AB_KAKAO_IDENTITY_WORK_DONE.set(key, { userId: String(userId), at: now, kind: "verified" });
+  }
+  while (AB_KAKAO_IDENTITY_WORK_DONE.size > 2000) AB_KAKAO_IDENTITY_WORK_DONE.delete(AB_KAKAO_IDENTITY_WORK_DONE.keys().next().value);
+}
+
 async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [], appAlias = "", newIdentity = false }) {
   const enabled = kakaoAccountLinkEnabled(env);
   const cacheKey = `${rawKey}\n${appAlias}`;
@@ -256,7 +276,9 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
     (done.kind === "verified" || done.enabled === enabled) && Date.now() - done.at < (done.kind === "verified" ? 24 * 60 * 60 * 1000 : 10 * 60 * 1000);
   if (enabled && hit) env.__AB_KAKAO_IDENTITY_SKIP_PROBE = true;
   const appWork = !!appAlias && !hit && (newIdentity || inspectKakaoLoginConfig(env).ready);
-  const wanted = [...new Set([...aliases, ...(appWork ? [appAlias] : [])])];
+  // V22.9.164 W2: 이 isolate 에서 이 사용자에게 연결됐다고 확인한 별칭은 다시 보지 않는다(새로 만든 식별이면 기억이 있을 수 없다).
+  const pendingAliases = newIdentity ? aliases : safeArray(aliases).filter((alias) => !kakaoIdentityAliasVerifiedV229164(alias, user.id));
+  const wanted = [...new Set([...pendingAliases, ...(appWork ? [appAlias] : [])])];
   if (!wanted.length) return;
   let release;
   const pending = { scope: env.__AB_KAKAO_REQUEST, promise: new Promise(resolve => { release = resolve; }) };
@@ -264,7 +286,9 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
   await deferKakaoAfterReply(env, async () => {
     const options = { trustedKakaoCaller: true, afterReplyStrict: true, conflictedAliases: new Set() };
     let verified = false;
-    if (appWork && !newIdentity) {
+    // V22.9.164 W2: 앱 별칭이 없는 일(1:1 의 plusfriendUserKey 별칭 등)도 먼저 잠금 없이 확인한다(V44:B-6 의 뜻을 답 뒤 길에도). 바꿀 것이 있을 때만
+    // 아래 잠금 길로 간다 — 그 길은 잠금 안에서 표를 새로 읽고 판단한다(B-0: 답 전에 읽은 값·기억으로 쓰기를 정하지 않는다).
+    if (!newIdentity) {
       const links = await fetchUserIdentityLinks(env);
       // This read only avoids redundant work; it does not select a user or
       // authorize a write. Mutations always re-read ownership under the lease.
@@ -280,7 +304,11 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
       for (const [key, value] of AB_KAKAO_IDENTITY_WORK_DONE) if (Date.now() - value.at >= (value.kind === "verified" ? 24 * 60 * 60 * 1000 : 10 * 60 * 1000)) AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
       while (AB_KAKAO_IDENTITY_WORK_DONE.size > 2000) AB_KAKAO_IDENTITY_WORK_DONE.delete(AB_KAKAO_IDENTITY_WORK_DONE.keys().next().value);
     }
-  }, { cost: appWork && !newIdentity ? 1 : 5 });
+    // V22.9.164 W2: 일을 끝까지 마쳤고(실패·건너뜀은 기억하지 않는다) 별칭이 이 요청의 사용자에게 연결됐다고 확인한 때만 앱 별칭이 아닌 별칭을 기억한다.
+    if (verified || options.confirmedUid === String(user.id)) {
+      rememberKakaoIdentityAliasesV229164(wanted.filter((alias) => alias !== appAlias && !options.conflictedAliases.has(alias)), user.id);
+    }
+  }, { cost: !newIdentity ? 1 : 5 });
   // This zero-cost gate must run even when budget pressure skips the optional
   // persistence job, otherwise the isolate would block this bot indefinitely.
   await deferKakaoAfterReply(env, () => {
@@ -732,9 +760,10 @@ async function renderKakaoAccountLinkDiagnostics(env) {
 export {
   afterKakaoSkillIdentityWork, handleMyAccountLinkPage, handleMyAccountLinkRun,
   handleMyAccountLinkStart, hasDatabaseRoom, isKakaoTalkInAppBrowser, kakaoAccountLinkEnabled,
-  kakaoAccountLinkPrompt, kakaoAccountLinkProofAfterKakao, kakaoAutoLoginCookie,
-  kakaoAutoLoginFallbackLocation, kakaoAutoLoginPath, kakaoInAppAutoLoginResponse,
-  queueKakaoAccountLinkOffer, queueKakaoSkillIdentityAliases, renderKakaoAccountLinkDiagnostics,
-  waitKakaoSkillIdentityAliases, withKakaoSkillIdentityResolution,
+  kakaoAccountLinkPrompt, kakaoAccountLinkProofAfterKakao, kakaoAccountLinkProofCookie,
+  kakaoAutoLoginCookie, kakaoAutoLoginFallbackLocation, kakaoAutoLoginPath,
+  kakaoInAppAutoLoginResponse, queueKakaoAccountLinkOffer, queueKakaoSkillIdentityAliases,
+  renderKakaoAccountLinkDiagnostics, waitKakaoSkillIdentityAliases,
+  withKakaoSkillIdentityResolution,
 };
 // @build:exports-end

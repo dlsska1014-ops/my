@@ -821,11 +821,14 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_invalid": return escapeHtml("납부·입금월은 1~12월 중에서 골라 주세요. 저장하지 않았습니다.");
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
+    // V22.9.164 W5: 일정 금액을 엄격하게 읽어(정기 항목 저장과 같은 읽기) 다른 돈 단위·소수점·숫자 사이 빈칸을 원으로 바꿔 저장하지 않는다.
+    case "reserve_amount_invalid": return escapeHtml("일정 금액은 원 단위 숫자로만 넣어 주세요(예: 850000 · 850,000원 · 85만원). 달러·유로 같은 다른 돈 단위와 소수점은 받지 않아요. 저장하지 않았습니다.");
     case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
     case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
     case "recurring_day_invalid": return escapeHtml("정기 항목의 날짜는 1~31일 중에서 골라 주세요. 그 달에 없는 날(예: 2월 30일)은 말일에 기록됩니다. 저장하지 않았습니다.");
-    case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 숫자로 입력해 주세요. 음수는 받지 않으며 저장하지 않았습니다.");
+    // V22.9.164 W5: 엄격한 금액 읽기가 거절한 금액(다른 돈 단위·소수점 등)도 이 코드다 — ‘원 단위 숫자’ 를 함께 말한다(예전 글: ‘0보다 큰 숫자로 … 음수는 받지 않으며’).
+    case "recurring_amount_invalid": return escapeHtml("정기 항목 금액은 0보다 큰 원 단위 숫자로 입력해 주세요(예: 50000 · 5만원). 음수와 달러·유로 같은 다른 돈 단위는 받지 않으며 저장하지 않았습니다.");
     case "recurring_spender_ineligible": return escapeHtml("고정항목의 지출자는 이 가계부의 소유자·관리자·구성원 중에서 골라야 합니다. 조회 전용·승인 대기·차단·나간 참여자의 규칙은 반영되지 않아 저장하지 않았습니다.");
     default: return "";
   }

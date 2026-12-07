@@ -39,6 +39,7 @@ import {
   canManageMyHousehold, canWriteMyHousehold, getMySelectedHousehold, householdChoiceLabelV229118,
   householdIdWasRemembered, householdNotFoundResponse, myAccessStatusResponse,
 } from "./access-control.js";
+import { memberCanBeSpender } from "./transactions.js";
 import { renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { myNavCss, renderMySideNav } from "../web/login-page-side-nav.js";
 import { formatMessage } from "../kakao/reply-texts.js";
@@ -256,6 +257,14 @@ const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 �
 const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
 const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// V22.9.164 W11(AGY 검토 C B3-3·N-3): 백업 행의 지출자 자격은 웹 저장과 같은 규칙이다. 소유자·관리자는 웹에서 대기·차단이 아닌 참여자 누구든(조회 전용 포함 —
+// memberCanBeSpender) 지출자로 기록할 수 있는데, 가져오기만 기록 권한(canWriteMyHousehold)을 따져 조회 전용 참여자의 지출이 든 백업을 소유자가 되살려도
+// ‘지출자 권한 확인 필요’ 로 거절했다(같은 앱이 내보낸 파일을 같은 가계부에 다시 넣지 못함). 소유자·관리자가 아니면 예전처럼 자기 기록만이다
+// (가져오는 분은 위에서 기록 권한을 확인했다).
+function myImportSpenderAllowedV229164(member = {}, selected = {}, userId = "") {
+  return canManageMyHousehold(selected.role) ? memberCanBeSpender(member) : canWriteMyHousehold(member?.role) && String(member?.user_id || "") === String(userId || "");
+}
+
 function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLookup = new Map(), jti = "") {
   const internal = safeObject(entry.row);
   let spender = String(internal._import_spender || "").trim();
@@ -310,7 +319,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     if (errorCode) {
       // 위에서 한 사람으로 정하지 못했다.
     } else if (picked) {
-      if (!canWriteMyHousehold(picked.role) || (!canManageMyHousehold(selected.role) && picked.user_id !== userId)) {
+      if (!myImportSpenderAllowedV229164(picked, selected, userId)) {
         errorCode = "invalid_spender";
         warnings.push("명시한 지출자를 현재 권한으로 저장할 수 없습니다. 지출자와 참여 권한을 확인한 뒤 다시 분석해 주세요.");
       } else {
@@ -334,7 +343,7 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
       needsConfirmation = true;
       placeholderRow = true;
       spender = "";
-    } else if (matches.length !== 1 || !canWriteMyHousehold(matches[0].role) || (!canManageMyHousehold(selected.role) && matches[0].user_id !== userId)) {
+    } else if (matches.length !== 1 || !myImportSpenderAllowedV229164(matches[0], selected, userId)) {
       errorCode = "invalid_spender";
       warnings.push("명시한 지출자를 현재 권한으로 저장할 수 없습니다. 지출자와 참여 권한을 확인한 뒤 다시 분석해 주세요.");
     } else {
@@ -691,7 +700,8 @@ async function handleMyImport(request, env) {
     const skipDuplicates = tokenPayload.skip_duplicates !== false;
     const members = await fetchHouseholdMembers(env, selected.id);
     const actor = members.find(member => String(member.user_id) === userId);
-    const memberIds = new Set(members.filter(member => canWriteMyHousehold(member.role)).map(member => String(member.user_id)));
+    // V22.9.164 W11: 저장 때 다시 보는 지출자 자격도 미리보기와 같은 규칙이다(소유자·관리자 = memberCanBeSpender, 그 밖 = 자기 기록만 — 아래 조건).
+    const memberIds = new Set(members.filter(member => canManageMyHousehold(actor?.role) ? memberCanBeSpender(member) : canWriteMyHousehold(member.role)).map(member => String(member.user_id)));
     if (!actor || !canWriteMyHousehold(actor.role) || entries.some(entry => String(entry.row?.household_id) !== selected.id || !memberIds.has(String(entry.row?.user_id)) || String(entry.row?.user_id) !== userId && !canManageMyHousehold(actor.role))) {
       return myImportHtmlResponse(form, renderMyImportPreviewHtml({ env, selected, month, payload: tokenPayload, token: previewToken, error: "미리보기 이후 참여 권한이나 지출자 자격이 바뀌었습니다. 현재 권한과 지출자를 확인한 뒤 새로 분석해 주세요. 거래는 저장하지 않았습니다." }), 409);
     }
