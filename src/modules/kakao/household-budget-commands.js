@@ -9,8 +9,8 @@ import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import { fetchCustomCategories } from "../settings/categories-keywords.js";
 import { kakaoReserveAlert } from "../settings/reserve-plans.js";
 import {
-  fetchAdminRowsRange, fetchFormerSpenderMembers, fetchHouseholdMembers, householdPersonLabels,
-  isRowLimitExceededError,
+  fetchAdminRowsRange, fetchFormerSpenderMembers, fetchHouseholdMembers,
+  fetchLastWeekPairRowsV229163, householdPersonLabels, isRowLimitExceededError,
 } from "../data/households-members-rows.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -1016,14 +1016,17 @@ async function kakaoDateSummaryText(env, household = {}, user = {}, range = null
 
 // V22.9.72: 기간에 기록이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
 // V22.9.163 ④(a): ‘지난 주’ 요약(수입을 물은 꼴은 빼고 — 그 꼴은 수입 건수·분류가 중심이라 예전 그대로)은 날짜 범위·지지난주 대비·많이 쓴 분류 셋(넷째부터는
-//   ‘그 밖’ 한 줄)·지출자(두 명부터)·기본 이름 안내가 든 한 장이다. 지지난주는 같은 읽기의 시작을 7일 앞당겨 센다(기록·환불 차감 읽기 모두 — 호출 수 그대로,
-//   6,000행 상한도 그대로라 두 주가 그보다 많으면 예전 안내). 빈 기간 답·[상세 분석 보기]·다른 기간은 예전 그대로다.
+//   ‘그 밖’ 한 줄)·지출자(두 명부터)·기본 이름 안내가 든 한 장이다. 지지난주는 같은 기록 읽기의 시작을 7일 앞당겨 센다. 빈 기간 답·[상세 분석 보기]·다른 기간은
+//   예전 그대로다. Codex 처음 검토 P2-1: 앞당긴 읽기는 지난주를 다 읽은 쪽에서 멈춘다(data/households-members-rows.js fetchLastWeekPairRowsV229163 — GET 수 =
+//   예전 지난주 읽기, 6,000행 상한도 지난주에만). 지지난주를 끝까지 읽지 못했으면 대비 줄을 뺀다. 환불 차감은 예전과 같은 범위(지난주)만 읽는다 — 연결한 환불
+//   읽기는 거래 날짜 차례가 아니라 날짜로 멈출 수 없으므로 범위를 넓히면 GET 이 늘 수 있다. 그래서 환불 연결을 켠 곳(지지난주 차감을 모름)은 대비 줄을 뺀다.
 async function kakaoDateSummaryParts(env, household = {}, user = {}, range = null, origin = "") {
   const weekCard = range?.label === "지난 주" && range.focus !== "income";
-  const readStart = weekCard ? kakaoShiftYmdV229163(range.start, -7) || range.start : range.start;
-  let rows;
+  const priorStart = weekCard ? kakaoShiftYmdV229163(range.start, -7) : "";
+  let rows, priorComplete = false;
   try {
-    rows = await fetchAdminRowsRange(env, { householdId: household.id, start: readStart, end: range.end, type: "all", limit: 6000 });
+    if (priorStart) ({ rows, priorComplete } = await fetchLastWeekPairRowsV229163(env, { householdId: household.id, start: priorStart, split: range.start, end: range.end }));
+    else rows = await fetchAdminRowsRange(env, { householdId: household.id, start: range.start, end: range.end, type: "all", limit: 6000 });
   } catch (err) {
     if (!isRowLimitExceededError(err)) throw err;
     // 일부 기록만으로 합계를 말하지 않는다(QA B05).
@@ -1041,8 +1044,8 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
   const cutLine = weekToDate && (aheadExpense || aheadIncome) ? `오늘 뒤 날짜 ${[aheadExpense ? `지출 ${numberWithCommas(aheadExpense)}원` : "", aheadIncome ? `수입 ${numberWithCommas(aheadIncome)}원` : ""].filter(Boolean).join("·")}은 뺐어요.` : "";
   if (weekToDate) rows = rows.filter((r) => String(r.transaction_date || "") <= todayYmd);
   // V22.9.163 ④(a): 앞당겨 읽은 지지난주 기록은 따로 둔다(아래 빈 기간 판단·지난주 숫자는 지난주 기록만으로 — 예전과 같다).
-  const priorRows = weekCard ? rows.filter((r) => String(r.transaction_date || "") < range.start) : [];
-  if (weekCard) rows = rows.filter((r) => String(r.transaction_date || "") >= range.start);
+  const priorRows = priorStart ? rows.filter((r) => String(r.transaction_date || "") < range.start) : [];
+  if (priorStart) rows = rows.filter((r) => String(r.transaction_date || "") >= range.start);
   if (!rows.length) {
     return { empty: true, text: [`📊 ${range.label} 요약`, `가계부: ${household.name || "가계부"}`, "", `아직 ${range.label} 기록이 없어요.`, ...(cutLine ? [cutLine] : []), "지금 내역을 기록해 보세요.", "예) @말해가계부 커피 4500원"].join("\n") };
   }
@@ -1053,15 +1056,12 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
   const [members, reserveLine, refund] = await Promise.all([
     fetchHouseholdMembers(env, household.id),
     range.label === "이번 달" ? kakaoReserveAlert(env, household.id) : "",
-    loadRefundDeductions(env, { householdId: household.id, start: readStart, end: range.end }),
+    loadRefundDeductions(env, { householdId: household.id, start: range.start, end: range.end }),
   ]);
   // V22.9.119 N-5: 오늘까지로 자른 ‘이번 주’ 는 차감도 환급 날짜가 오늘까지인 것만 둔다(오늘 뒤 날짜로 미리 적은 환급의 차감은 뺀다). 차감은 원지출이 아니라
   //   환급 날짜 기준이고(생활비 리포트 주간과 같은 규칙), 원지출은 환급 날짜보다 늦을 수 없다(refund_link_date_order·DB 트리거). 종합 리포트 ‘주간 리포트’
   //   (buildWeeklyReport)는 환불을 빼지 않으므로 연결한 환불이 있는 주에는 이 금액과 다르다.
-  const refundEntries = safeArray(refund.entries).filter((entry) => (!weekToDate || !entry?.transaction_date || String(entry.transaction_date) <= todayYmd)
-    && (!weekCard || String(entry?.transaction_date || "") >= range.start));
-  // V22.9.163 ④(a): 환급 날짜가 지지난주인 차감은 지지난주 숫자에만 쓴다.
-  const priorRefundEntries = weekCard ? safeArray(refund.entries).filter((entry) => String(entry?.transaction_date || "") < range.start) : [];
+  const refundEntries = safeArray(refund.entries).filter((entry) => !weekToDate || !entry?.transaction_date || String(entry.transaction_date) <= todayYmd);
   const incomes = rows.filter((r) => r.type === "income");
   const grossIncome = incomes.reduce((a, r) => a + Number(r.amount || 0), 0);
   const expenses = rows.filter((r) => r.type !== "income");
@@ -1101,7 +1101,7 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
     : refundApplied.surplus > 0 ? [`연결한 환불 ${numberWithCommas(refundApplied.surplus)}원은 이 기간 지출보다 많아 수입으로 남겼어요.`] : [];
   const expenseNotes = [wholeThisMonth && aheadExpense ? `오늘 뒤 날짜 ${numberWithCommas(aheadExpense)}원 포함` : "", refundNote && !refund.failed ? refundNote : ""].filter(Boolean);
   const cta = await maybeKakaoCta(env, user.id, household.id, origin, "analysis", `${origin}/my/analysis?household_id=${encodeURIComponent(household.id)}&month=${encodeURIComponent(range.month)}`);
-  if (weekCard) return { empty: false, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, refundEntries, priorRefundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
+  if (weekCard) return { empty: false, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, priorComplete: priorComplete && !(refund.enabled && refund.available), refundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
   return { empty: false, text: [
     `📊 ${range.label} 요약`,
     `가계부: ${household.name || "가계부"}`,
@@ -1121,15 +1121,17 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
 // V22.9.163 ④(a): ‘지난주 요약’ 한 장의 글. 숫자는 kakaoWeekSpendV229163(월요일 그날 첫 기록의 짧은 한 장과 같은 셈)으로 세고, 지출자 금액·이름표는 요약의
 // 예전 셈(byUser — 사람 id 로 모으고 환불 차감을 뺀 값, spenderLabels — 정산과 같은 이름 규칙)을 그대로 쓴다. 수입이 0원이면 수입 줄을 뺀다(수입을 물은 꼴은
 // 이 한 장을 쓰지 않는다). 이름 안내는 보이는 지출자 이름이 기본 이름 꼴(‘카카오사용자 1’ — 정산 답과 같은 규칙)일 때만, 단톡방은 봇 부르기를 넣어 쓴다
-// (1:1 예시에는 ‘@말해가계부’ 를 쓰지 않는다 — V22.9.148).
-function kakaoLastWeekCardTextV229163({ household = {}, range = {}, rows = [], priorRows = [], refundEntries = [], priorRefundEntries = [], income = 0, expenseNotes = [], refundLines = [], byUser = new Map(), spenderLabels = new Map() } = {}) {
+// (1:1 예시에는 ‘@말해가계부’ 를 쓰지 않는다 — V22.9.148). Codex 처음 검토 P2-1: priorComplete(지지난주를 끝까지 읽었고 환불 연결이 꺼짐)일 때만 대비 줄을
+// 둔다(지지난주에는 차감을 쓰지 않는다 — 꺼진 곳은 차감이 없다). P1-5: 차감 가운데 분류에서 빼지 못한 몫(원지출의 분류가 지난주에 없거나 분류 금액보다 큰
+// 차감)은 분류 줄 끝에 따로 한 줄 둔다 — 분류 줄 합 + 그 줄 = 지출 줄.
+function kakaoLastWeekCardTextV229163({ household = {}, range = {}, rows = [], priorRows = [], priorComplete = false, refundEntries = [], income = 0, expenseNotes = [], refundLines = [], byUser = new Map(), spenderLabels = new Map() } = {}) {
   const week = kakaoWeekSpendV229163(rows, refundEntries);
-  const prior = kakaoWeekSpendV229163(priorRows, priorRefundEntries);
-  const compare = kakaoWeekCompareLineV229163(week, prior, { long: true });
+  const compare = priorComplete ? kakaoWeekCompareLineV229163(week, kakaoWeekSpendV229163(priorRows, []), { long: true }) : "";
   const rangeText = kakaoWeekRangeTextV229163(range.start, range.end);
   const categoryLines = week.categories.slice(0, 3).map(([name, value]) => `• ${name}: ${numberWithCommas(value)}원`);
   const others = week.categories.slice(3);
   if (others.length) categoryLines.push(`• 그 밖 ${others.length}개 분류: ${numberWithCommas(others.reduce((sum, [, value]) => sum + value, 0))}원`);
+  if (categoryLines.length && week.unassigned > 0) categoryLines.push(`• 분류에서 빼지 못한 환불 차감: -${numberWithCommas(week.unassigned)}원`);
   const spenders = [...byUser].filter(([, value]) => !refundEntries.length || value > 0).sort((a, b) => b[1] - a[1]);
   const shown = spenders.slice(0, 5).map(([uid, value]) => [uid ? spenderLabels.get(uid) || "이전 구성원" : "미지정", value]);
   const defaultName = spenders.length >= 2 ? String(shown.find(([label]) => KAKAO_SETTLEMENT_DEFAULT_NAME_V229134.test(String(label || "")))?.[0] || "") : "";

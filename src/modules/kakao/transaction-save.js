@@ -106,7 +106,8 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
     const category = String(name || "").trim();
     if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || !listed.has(category)) continue;
     if (kakaoEditCategoryConflictV4(category, "expense", { customCategoryTypes })) continue;
-    const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom, amount: saved?.amount });
+    // V22.9.163(Codex 처음 검토 P1-2): 1:1 단추 글 끝에 이 기록 id 의 표식을 단다(저장 전에 정한 id — 새 읽기 없음). 받는 쪽은 지금 그 번호 기록의 id 표식과 견준다.
+    const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom, amount: saved?.amount, id: saved?.id });
     if (!text) continue;
     seen.add(category);
     replies.push([category, text]);
@@ -122,13 +123,14 @@ const KAKAO_PIN_TIP_V229123 = "💡 이 채팅방을 상단에 고정해 두면 
 const KAKAO_SOLO_ROOM_LINE_V229163 = "👥 이 방 다른 분도 ‘@말해가계부 커피 4500원’ 처럼 보내면 같은 가계부에 함께 기록돼요.";
 // rows = 이번 달 기록(지운 기록은 읽기에서 이미 빠짐) + 방금 저장한 기록. 지출자(user_id)가 모두 이 사람이고, 입력자(카카오 기록의 채팅 키 — 웹 기록은 비어 있다)도
 // 모두 이 사람이며, 오늘까지 기록이 있는 날이 오늘을 넣어 2일 또는 3일일 때만 참이다. 웹에서 다른 사람이 지출자를 이 사람으로 넣은 기록은 가릴 수 없다(입력자를
-// 남기지 않는다) — 그때는 이 사람 기록으로 센다.
+// 남기지 않는다) — 그때는 이 사람 기록으로 센다. Codex 처음 검토 P2-3: 입력자 키는 카카오가 쓴 줄(source ‘kakao_skill’)에서만 견준다 — 웹 가져오기 줄의
+// source_user_key 는 가져오기 표식(‘import_…’)이라 이 사람이 가져온 기록도 남의 기록으로 셌다(그 방에는 이 줄이 나가지 않았다).
 function kakaoSoloRoomLineDueV229163(rows = [], { userId = "", kakaoUserKey = "", today = "" } = {}) {
   if (!Array.isArray(rows) || !rows.length || !userId || !today) return false;
   const days = new Set();
   for (const row of rows) {
     if (!row || String(row.user_id || "") !== String(userId)) return false;
-    const inputKey = String(row.source_user_key || "").trim();
+    const inputKey = String(row.source || "") === "kakao_skill" ? String(row.source_user_key || "").trim() : "";
     if (inputKey && inputKey !== String(kakaoUserKey || "")) return false;
     const date = String(row.transaction_date || "");
     if (date && date <= today) days.add(date);

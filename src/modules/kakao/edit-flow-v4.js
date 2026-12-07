@@ -37,9 +37,9 @@ import {
   getKakaoRowById, getLatestKakaoEditByRequesterV229135, getRecentKakaoOwnedTransactionsV2254,
   hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
   isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
-  isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoEditDayPrefixV4,
-  kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
-  kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditTargetRejectTextV4,
+  isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
+  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
+  kakaoEditGuideText, kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditTargetRejectTextV4,
   kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
   kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, parseKakaoDeleteCommandV4,
@@ -514,6 +514,8 @@ function kakaoEditFutureBareDayAskV229126(future = {}) {
 // 읽지 못했을 때의 답. 둘 다 아무것도 바꾸지 않았다.
 const KAKAO_GUARDED_CATEGORY_BUSY_V229162 = "같은 가계부의 다른 변경을 처리하는 중이라 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
 const KAKAO_GUARDED_CATEGORY_UNKNOWN_V229162 = "가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
+// V22.9.163(Codex 처음 검토 P1-3): 분류 단추를 닮았지만 받는 꼴이 아닌 말의 답 첫 줄(아무것도 바꾸지 않았다).
+const KAKAO_CATEGORY_BUTTON_LIKE_TEXT_V229163 = "분류를 바꾸는 단추의 글과 달라 아무것도 바꾸지 않았어요.";
 // 잠금 안의 조건부 쓰기가 0행이었다(그사이 웹에서 분류·메모·지출자가 바뀜). 다시 읽은 기록으로 답한다 — 이미 다른 분류면 단추 길의 같은 답, 아니면 번호를 다시 보게 한다.
 function kakaoGuardedCategoryChangedResultV229162(fresh = {}, entryNo = "", guarded = {}) {
   const prefix = String(guarded?.prefix || "");
@@ -1201,8 +1203,9 @@ async function handleKakaoEditCommandV4(env, ctx) {
         if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
         if (ambiguousText) return kakaoEditRowReplyV229148(env, "handled", ambiguousText);
         const paymentAssets = row ? await fetchPaymentAssets(env, household.id).catch(() => []) : [];
-        // V22.9.163 ⑤: 금액이 든 단추 글이면 그 기록의 금액도 같아야 한다(메모가 같은 두 기록 — V162 남김 F-1).
-        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets), amount: guarded.amount }) : "word";
+        // V22.9.163 ⑤: 금액이 든 단추 글이면 그 기록의 금액도 같아야 한다(메모가 같은 두 기록 — V162 남김 F-1). Codex 처음 검토 P1-2: 표식이 든 단추 글이면 그 기록 id 의
+        // 표식도 같아야 한다(단추를 받은 뒤 고른 다른 가계부의 같은 날짜·번호 기록, 앞 기록을 지워 당겨진 메모·금액이 같은 기록 — 바꾸지 않는다).
+        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets), amount: guarded.amount, mark: guarded.mark }) : "word";
         if (status === "category" && String(row.category || "") === guarded.category) {
           return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `이미 ‘${guarded.category}’ 분류예요. 아무것도 바꾸지 않았어요.`].join("\n"));
         }
@@ -1225,6 +1228,17 @@ async function handleKakaoEditCommandV4(env, ctx) {
       if (/settings_rmw_busy/.test(safeError(err))) return kakaoEditRowReplyV229148(env, "flow_question", KAKAO_GUARDED_CATEGORY_BUSY_V229162);
       throw err;
     }
+  }
+
+  // V22.9.163(Codex 처음 검토 P1-3): 분류 단추를 닮았지만 받는 꼴이 아닌 말(범위 밖 금액·해나 ‘수정’·표식이 빠진 꼴·칸 이름으로 읽히는 낱말 —
+  // edit-session-v4.js kakaoCategoryButtonLikeV229163)은 예전 고치기 길로 넘기지 않는다. 아무것도 바꾸지 않고(저장소 호출 없음) 다시 하는 법만 답한다.
+  const buttonLike = kakaoCategoryButtonLikeV229163(raw);
+  if (buttonLike) {
+    const rejected = kakaoEditTargetRejectTextV4(buttonLike);
+    if (rejected) return kakaoText(rejected);
+    const look = buttonLike.prefix ? `‘${buttonLike.prefix} 기록 보기’` : "‘오늘기록’";
+    const command = `${buttonLike.prefix ? `${buttonLike.prefix} ` : ""}수정 ${buttonLike.seq <= 99 ? twoDigitSeq(buttonLike.seq) : "01"}번 분류 ${buttonLike.category || "외식"}`;
+    return kakaoEditRowReplyV229148(env, "edit_target_changed", [KAKAO_CATEGORY_BUTTON_LIKE_TEXT_V229163, `분류를 바꾸려면 ${look} 에서 번호를 확인하고 ‘${command}’ 처럼 보내 주세요.`].join("\n"));
   }
 
   const editTarget = parseKakaoEditCommandV4(raw);
