@@ -1111,6 +1111,13 @@ const KAKAO_GUARD_SAVING_V229164 = /(?:적금|펀드|연금|청약|저축|투자
 // V22.9.164 K5(AGY A4-5b): ‘결제’ 는 ‘결제금액·결제액’ 이 아닐 때만 산 말이다. 승인 문자의 ‘할인 3,000원 결제금액 27,000원’ 을 할인권을 산 말로 읽어
 // 30,000원·3,000원·27,000원 세 건이 저장됐다(이제 할인 되묻기).
 const KAKAO_GUARD_DISCOUNT_BUY_V229126 = /^\s?(?:[\d,]{1,9}\s?(?:원|[만천]\s?원?)?|[일이삼사오육칠팔구십백천만]{1,6}\s?원?)?\s?(?:권|짜리)?\s?(?:을|를)?\s?(?:충전|선물|구매|구입|샀|삼(?![가-힣])|사서|사고|결제(?!\s?(?:금액|액)))/;
+// V22.9.164 카카오 — 할인된 금액과 결제금액이 함께 든 말(재검토 고침 뒤 판정): K-R5 는 ‘할인된 금액·할인된 가격·할인가’ 를 낸 값으로 본다. 그런데 같은 말의 다른 금액에
+// 낸 돈 표지(결제금액·결제액·실결제·최종 결제 …)가 붙어 있으면 두 금액을 모두 기록한 저장은 틀린 합이다 — ‘할인된 금액 3000원 결제금액 27000원’ 이 30,000원,
+// ‘할인가 27000원 결제금액 27000원’(같은 금액)이 54,000원으로 저장됐다. 두 표지가 서로 다른 돈다운 금액 바로 앞(빈칸 하나까지)에 있고 두 금액이 모두 기록으로
+// 읽혔을 때만(같은 금액이면 두 건) 할인 되묻기로 보낸다 — 해석기가 총액으로 뺀 꼴(‘할인가 27000원 총 결제 27000원’ 한 건)과 낸 돈 표지가 없는 꼴(‘할인된 금액 27000원
+// 배송비 3000원’ 두 건)은 그대로다. 두 표지 모두 닫힌 목록이고, 낸 돈 표지 앞에 글자가 붙은 꼴(‘미결제금액’·‘선결제금액’·‘카드결제금액’)은 보지 않는다.
+const KAKAO_GUARD_PAID_MARK_V229164 = /(?<![가-힣])(?:결제\s?금액|결제액|결제[한된]\s?금액|(?:실|실제|최종|총)\s?결제(?:\s?금액|액)?)\s?$/;
+const KAKAO_GUARD_DISCOUNTED_MARK_V229164 = /(?:할인된\s?(?:금액|가격)|할인\s?가격|할인가)\s?$/;
 // unit: 금액짜리·단가 말·금액 뒤 ‘씩’ 과 2 이상의 물건 수량이 함께 있을 때(‘4500원짜리 커피 2잔’·‘빵 3개 각 3500’). ‘각티슈’·‘각자’ 는 단가 말이 아니다.
 // 사람 수와 1인당 값은 내 몫일 때가 많아(‘6명이랑 1인당 3만원 냄’) 내가 다 낸 말이나 금액 둘 이상이 함께 있을 때만 본다.
 // ‘짜리’ 뒤 수량에는 ‘시간’ 을 넣지 않는다(‘6만원짜리 2시간 코스’ 는 한 건이다 — 시간 값은 ‘시간당’ 일 때만 본다).
@@ -1523,10 +1530,22 @@ function kakaoGuardMoreV229126(text, rows) {
   const readSpans = readT === t ? spans : kakaoGuardMoneySpansV229126(readT);
   if (kakaoGuardCurrencyV229126(readT, readSpans, readT === t ? startAt : new Map(readSpans.map((span) => [span.start, span])))) return ask("currency", "원화가 아닌 금액으로 보여서 저장하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 기념품 43500원");
   if (KAKAO_GUARD_CHANGE_V229126.test(t) && !KAKAO_GUARD_CHANGE_NOT_V229126.test(t) && amounts() >= 2) return ask("change", "낸 돈과 거스름돈이 함께 적혀 있어서 저장하지 않았어요.\n실제로 쓴 금액만 다시 보내 주세요.\n예: 편의점 6800원");
+  const discountAsk = () => ask("discount", "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원");
   for (const m of t.matchAll(KAKAO_GUARD_DISCOUNT_WORD_V229126)) {
     if (m[1] === "적립" && KAKAO_GUARD_SAVING_V229164.test(t.slice(Math.max(0, m.index - 24), m.index))) continue;
     const bought = KAKAO_GUARD_DISCOUNT_BUY_V229126.test(t.slice(m.index + m[0].length, m.index + m[0].length + 16));
-    if ((likeAt(m.index + m[0].length) || likeBefore(m.index)) && !bought && amounts() >= 2) return ask("discount", "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원");
+    if ((likeAt(m.index + m[0].length) || likeBefore(m.index)) && !bought && amounts() >= 2) return discountAsk();
+  }
+  // 할인된 값 표지 금액 + 낸 돈 표지가 붙은 다른 금액이 둘 다 기록으로 읽혔으면 할인 되묻기(KAKAO_GUARD_PAID_MARK_V229164 의 주석).
+  const paidAt = spans.map((span, k) => (span.like && KAKAO_GUARD_PAID_MARK_V229164.test(t.slice(Math.max(0, span.start - 16), span.start)) ? k : -1)).filter((k) => k >= 0);
+  if (paidAt.length) {
+    const cutAt = spans.map((span, k) => (span.like && KAKAO_GUARD_DISCOUNTED_MARK_V229164.test(t.slice(Math.max(0, span.start - 12), span.start)) ? k : -1)).filter((k) => k >= 0);
+    const readTimes = (value) => rows.filter((row) => Number(row.amount) === value).length;
+    const bothRead = (p, d) => {
+      const paid = kakaoGuardSpanValueV229126(t, spans, p), cut = kakaoGuardSpanValueV229126(t, spans, d);
+      return paid === cut ? readTimes(paid) >= 2 : readTimes(paid) >= 1 && readTimes(cut) >= 1;
+    };
+    if (paidAt.some((p) => cutAt.some((d) => bothRead(p, d)))) return discountAsk(); // 두 표지는 같은 금액 앞에 함께 올 수 없다(끝말이 다르다)
   }
   const unitAsk = () => ask("unit", "개당 가격과 개수가 함께 적혀 있어서 저장하지 않았어요.\n합계 금액으로 다시 보내 주세요.\n예: 치킨 2마리 36000원");
   for (const m of t.matchAll(/짜리/g)) if (likeBefore(m.index) && KAKAO_GUARD_JJARI_QTY_V229126.test(t.slice(m.index + 2, m.index + 26))) return unitAsk();
