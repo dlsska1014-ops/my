@@ -12321,6 +12321,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
         { title: "3. 보유기간과 삭제", paragraphs: [`가계부 거래와 설정은 사용자가 서비스를 이용하는 동안 보관하며 웹에서 직접 수정·삭제할 수 있습니다. 가계부 소유자가 영구 삭제를 완료하면 해당 가계부의 거래와 관련 설정을 삭제합니다. 가계부 나가기는 참여 권한을 종료하며 공동 거래 이력은 보존합니다. 현재 계정 자체를 탈퇴·삭제하는 온라인 기능은 제공하지 않으며 개인정보 삭제 요청은 서비스 문의 경로로 확인합니다. 문의 경로는 7절의 개인정보 보호책임자 이메일(${supportEmail})입니다.`, "세션과 운영 로그는 목적에 필요한 기간만 보관합니다. 법령상 보존 의무가 있는 경우 해당 기간 동안 분리 보관할 수 있습니다."] },
         adfit ? { title: "4. 제3자 광고와 쿠키", paragraphs: [adsPolicyText(env, "privacy"), adsPolicyText(env, "privacy-control")], links: adsPolicyLinks(env) } : { title: "4. 제3자 광고와 쿠키", paragraphs: [adsPolicyText(env, "privacy") || "현재 공개 페이지에서는 Google 광고를 실행하지 않습니다. 향후 광고 기능이 활성화되면 Google을 포함한 제3자 광고 사업자가 쿠키를 사용해 사용자의 이전 방문 정보 등을 바탕으로 광고를 제공하고 성과를 측정할 수 있습니다.", "제3자는 광고 제공 과정에서 브라우저의 쿠키를 저장·조회하거나 웹 비콘과 IP 주소 같은 기술을 사용할 수 있습니다. 말해가계부는 거래 내용, 예산, 가계부 구성원 정보와 사용자 발화 원문을 광고주에게 판매하지 않습니다. 사용자는 Google 광고 설정과 브라우저 설정을 통해 광고 개인화와 쿠키를 관리할 수 있습니다."], links: [...adsPolicyLinks(env), ["Google 광고 및 데이터 이용 안내", "https://policies.google.com/technologies/ads?hl=ko"], ["Google 파트너 사이트 정보 이용 안내", "https://policies.google.com/technologies/partner-sites?hl=ko"], ["Google 개인정보처리방침", "https://policies.google.com/privacy?hl=ko"]] },
         { title: "5. 이용자의 권리", paragraphs: ["사용자는 자신의 기록과 설정을 열람·수정·삭제하고 백업할 수 있습니다. 개인정보 처리에 관한 문의와 권리 행사는 문의 안내에 표시된 경로로 요청할 수 있으며 본인과 권한 확인 후 처리합니다.", "개인정보의 열람·정정·삭제·처리정지 요구는 7절의 개인정보 보호책임자에게 이메일로 할 수 있습니다."] },
+        // V22.9.164 W6·Codex 처음 검토 W-R9: 아래 쿠키 목록은 실제로 쓰는 쿠키의 사실만 바로잡는다(목적·항목 본문은 그대로). ab_user 는 보통 로그인이 14일,
+        // 카카오톡 단톡방 단추로 연 방 전용 보기(auth/kakao-room-open.js ROOM_VIEW_SESSION_SECONDS_V229130)가 12시간이다.
         { title: "6. 처리하는 개인정보 항목과 보유기간", paragraphs: ["말해가계부는 아래 항목만 처리합니다. 카카오 로그인으로는 카카오 회원번호와 닉네임만 저장하며 프로필 사진·이메일·전화번호는 저장하지 않습니다."], table: { caption: "처리하는 개인정보 항목, 수집 시점과 보유기간", headers: ["구분", "처리 항목", "수집 시점", "보유기간"], rows: [
           ["카카오 로그인", "카카오 회원번호, 카카오 닉네임", "카카오 로그인으로 가입하거나 로그인할 때", "회원 이용 기간(삭제 요청 시까지)"],
           ["로그인 이름 계정", "로그인 이름, 표시 이름, 비밀번호(복원할 수 없게 변환한 값만 저장)", "새 계정을 만들거나 로그인 정보를 바꿀 때", "회원 이용 기간(삭제 요청 시까지)"],
@@ -12331,7 +12333,7 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
           ["후원(원하는 분만)", "후원자 표시 기간, 확인 메모(보낸 분 이름·보낸 날짜처럼 후원 확인에 쓴 내용), 공개 명단에 올릴 이름(원하는 분만)", "후원 사실을 메일이나 오픈채팅으로 알려 주실 때(보낸 분 이름·보낸 날짜·회원 번호로 확인하고, 후원자 표시와 공개 명단에만 씁니다)", "후원자 표시를 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다."],
           ["접속·보안 기록", "IP 주소, 브라우저 정보(User-Agent), 요청 경로와 시각", "서비스에 접속할 때 자동으로 생성", "요청 횟수 제한에 쓰는 값은 서버 인스턴스 메모리에만 잠시 두고 저장하지 않습니다. 로그인·가입 시도 제한에는 IP 주소 등을 복원할 수 없게 변환한 값과 시도 횟수만 데이터베이스에 저장하고, 로그인에 성공하면 그 기록을 지웁니다."],
           ["쿠키", "아래 쿠키 목록", "로그인·본인 확인·가계부 선택 때", "아래 쿠키 목록"],
-        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일","kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
+        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일(카카오톡 단톡방 단추로 연 방 전용 보기는 12시간)", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일","kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
         { title: "7. 개인정보 보호책임자", paragraphs: [`개인정보 처리 업무를 총괄하고 이용자의 불만 처리와 피해 구제를 맡는 개인정보 보호책임자는 다음과 같습니다. 성명 ${BUSINESS_FOOTER_INFO.representative}(대표), 이메일 ${supportEmail}.`, "개인정보의 열람·정정·삭제·처리정지 요구와 개인정보 관련 문의는 위 이메일로 보내 주세요. 본인임을 확인한 뒤 처리하며, 요구를 받은 날부터 10일 안에 결과를 알립니다. 그 안에 처리하기 어려우면 이유와 처리할 날짜를 알립니다. 이메일에 계정 비밀번호나 연결 코드는 적지 마세요."], links: [["개인정보 보호책임자에게 이메일 보내기", `mailto:${supportEmail}`]] },
         { title: "8. 개인정보 처리 위탁과 국외 이전", paragraphs: ["말해가계부는 서비스를 제공하려고 아래 사업자에게 개인정보 처리 업무를 맡깁니다. 미국 법인에 맡기는 처리는 개인정보의 국외 이전에 해당하며, 서비스 제공 계약을 이행하는 데 필요한 처리 위탁과 보관이므로 이 방침에 알리고 이전합니다. 맡긴 업무 밖으로 개인정보를 쓰지 않도록 관리합니다."], table: { caption: "개인정보 처리 위탁과 국외 이전", headers: ["받는 자(국가)", "맡기는 업무", "이전되는 항목", "이전 시점과 방법", "보유·이용 기간"], rows: [
           ["Cloudflare, Inc.(미국)", "서비스 실행(Workers), 네트워크 전송과 보안, 문의 메일(admin@malhaebook.com) 전달(Email Routing)", "서비스를 이용하며 주고받는 정보(접속 기록 포함), 문의 메일의 내용과 보낸 주소", "이용할 때마다 암호화 통신(HTTPS)으로 전송. 문의 메일은 보낼 때 전달", "위탁 계약이 끝날 때까지(Cloudflare 개인정보처리방침에 따름)"],
@@ -20908,10 +20910,31 @@ function importDateYearAllowed(ymd = "", options = {}) {
 // 웹 저장과 같은 2000~2099년의 달력 날짜로 받는다. 위 ‘내년까지’ 는 은행·카드사 파일에서 금액·번호를 날짜로 잘못 읽지 않으려는 것인데, 앱이 웹에서 저장한
 // 2028·2029년 기록(미리 산 숙소 등)을 내보낸 백업은 같은 앱에 다시 넣으면 ‘날짜 형식을 해석하지 못함’ 으로 빠졌다. 꼴이 정확히 YYYY-MM-DD 일 때만이고
 // (다른 꼴·다른 파일은 예전 그대로), 달력에 없는 날(2028-02-30)과 2100년 이후는 여전히 날짜가 아니다(parseStrictDate).
+// V22.9.164 Codex 처음 검토 W-R11: 칸의 실제 값만 본다 — 맨 앞 BOM 하나와 짝이 맞는 바깥 따옴표만 벗긴다. 예전에는 한쪽에만 붙은 작은따옴표(‘'2099-12-30’)와
+// 날짜 가운데의 U+FEFF 까지 지운 뒤 먼 해 예외로 받았다(앱이 내보낸 백업 칸은 늘 따옴표 없는 YYYY-MM-DD 다).
 function importBackupExactDateV229164(obj = {}) {
   if (obj?.__backup !== true) return "";
-  const text = String(canonicalImportValue(obj, "date") ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
+  let text = String(canonicalImportValue(obj, "date") ?? "").replace(/^\ufeff/, "").trim();
+  const paired = text.match(/^(["'])(.*)\1$/);
+  if (paired) text = paired[2].trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? (parseStrictDate(text) || "") : "";
+}
+
+// V22.9.164 Codex 처음 검토 W-R3: 날짜 열(머리줄의 날짜 칸)의 값은 칸 전체가 날짜(+ 시각·요일)일 때만 날짜로 읽는다. 아래 해석(parseDateStrict — 카카오
+// 문장 속 날짜 찾기와 같은 함수)은 칸 안 어디서든 연-월-일을 찾아, ‘12026-12-10’·‘2026-12-10원’·‘2026-12-10~2026-12-12’ 가 모두 2026-12-10 으로 저장할
+// 줄이 됐다. 세 토막(연·월·일) 날짜가 든 칸만 본다: 앞에 다른 글자가 없고, 날 뒤에는 빈칸/T + 시각(오전·오후·초·소수 초·시간대)과 요일(‘(목)’·‘목요일’)만 온다.
+// 은행·카드사 내보내기 꼴(2026.12.10 14:23:05 · 2026/12/10 · 2026년 12월 10일 · 2026. 12. 10. 오후 2:23:05 · 2026.12.10(목) · 26.12.10 · 12/10/2026)은
+// 그대로 받는다. 세 토막 날짜가 없는 칸(‘12/10’·‘12월 10일’·‘20261210’·엑셀 일련번호·‘어제’)과 날짜 열이 없는 줄·카카오 문장은 이 확인을 거치지 않는다(예전 그대로).
+// 앞뒤 BOM·따옴표는 아래 readImportDateCell 과 같게 벗긴 뒤 본다(바탕에서 받던 ‘'2026-12-10’ 은 그대로). 칸이 64자를 넘으면 날짜 칸이 아니다.
+const IMPORT_DATE_THREE_PART_V229164 = /\d{1,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,4}/;
+const IMPORT_DATE_WEEKDAY_V229164 = String.raw`(?:\(\s*(?:[월화수목금토일](?:요일)?|mon|tue|wed|thu|fri|sat|sun)\s*\)|[월화수목금토일]요일|[월화수목금토일](?![가-힣]))`;
+const IMPORT_DATE_TIME_V229164 = String.raw`(?:(?:오전|오후|am|pm)\s*)?\d{1,2}(?::\d{2}(?::\d{2}(?:\.\d{1,6})?)?|\s*시(?:\s*\d{1,2}\s*분(?:\s*\d{1,2}\s*초)?)?)(?:\s*(?:am|pm))?(?:\s*(?:z|(?:utc|gmt)?\s*[+-]\d{2}(?::?\d{2})?|kst|utc|gmt))?`;
+const IMPORT_DATE_CELL_SHAPE_V229164 = new RegExp(String.raw`^(?:20\d{2}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*(?:일|\.)?|\d{1,2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*(?:20\d{2}|\d{1,2})\.?)`
+  + String.raw`(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?(?:(?:\s+|t)${IMPORT_DATE_TIME_V229164})?(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?\s*$`, "i");
+function importDateCellShapeOkV229164(value) {
+  const text = String(value ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
+  if (!IMPORT_DATE_THREE_PART_V229164.test(text)) return true;
+  return text.length <= 64 && IMPORT_DATE_CELL_SHAPE_V229164.test(text);
 }
 
 function isTwoDigitYearImportDate(value = "") {
@@ -21413,6 +21436,8 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 2004년)에서 날짜를 찍어 내지 않고 missing_date·invalid_date 로 확인 필요에 보낸다. 날짜 열이 없는 행만 예전처럼
   // 행 안의 다른 값과 자연어에서 날짜를 찾는다(엑셀 일련번호 제외).
   const resolveImportRowDate = (opts) => {
+    // V22.9.164 Codex 처음 검토 W-R3: 날짜 칸 전체가 날짜 꼴이 아니면(앞에 숫자·뒤에 다른 글자) 날짜를 읽지 않고 확인 필요(invalid_date)로 보낸다.
+    if (dateVal && !importDateCellShapeOkV229164(dateVal)) return "";
     let value = dateVal ? parseImportDateCell(dateVal, { ...opts, allowSerial: true }) : "";
     if (!value && dateVal && /[가-힣]/.test(dateVal)) value = importDateFromFreeText(dateVal, opts);
     // V22.9.93 Q-71: 문장 칸의 날짜도 거래 해석기와 같은 입구로 읽는다. ‘10월 3일에 커피 4000’ 의 금액은 읽으면서 날짜는 못 읽어 오늘로 저장될 뻔했다(확인 필요 표시만 남았다).
@@ -26591,9 +26616,12 @@ async function handleKakaoGroupFlowPage(request, env, url) {
 async function handleKakaoGroupLinksPage(request, env, url) {
   if (!(await verifyAdminSession(request, env))) return redirectResponse("/my");
   const map = await fetchKakaoGroupLinkMap(env);
+  // V22.9.164 Codex 처음 검토 W-R6: 방별 연결 줄을 다 읽지 못했으면(요청 하나의 DB 호출 상한·읽기 실패) 읽은 데까지 보이고 그 사실을 따로 알린다 — ‘아직 없습니다’ 와 가른다.
+  const incomplete = map?.incomplete === true;
   const entries = Object.entries(map || {}).sort((a, b) => String(b[1]?.linked_at || "").localeCompare(String(a[1]?.linked_at || "")));
-  const rows = entries.map(([key, item]) => `<tr><td><code>${escapeHtml(maskKakaoGroupKey(key))}</code></td><td><b>${escapeHtml(item.household_name || item.household_id || "가계부")}</b><br/><span class="muted">${escapeHtml(item.household_id || "")}</span></td><td>${escapeHtml(item.invite_code || "")}</td><td>${escapeHtml(item.linked_by || "")}</td><td>${escapeHtml(item.linked_at || "")}</td></tr>`).join("") || `<tr><td colspan="5">저장된 그룹방 연결이 아직 없습니다.</td></tr>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>단톡방 연결 점검</title><style>${kakaoGroupFlowBaseStyle()}</style></head><body>${renderUnifiedNav("group-household-links", { role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>단톡방-가계부 연결 점검</h1><p>관리자 전용 화면입니다. 그룹방 식별키는 일부 마스킹해서 표시합니다.</p><p><a class="btn" href="/kakao-group-flow">단톡방 연결 흐름</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="card"><h2>연결 목록</h2><div class="tableWrap"><table><thead><tr><th>그룹키</th><th>가계부</th><th>초대코드</th><th>연결자</th><th>연결시각</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">이 정보는 Supabase의 방별 연결 설정을 기준으로 조회하며, 기존 kakao_group_links 값은 호환용 미러로만 유지합니다.</p></section></main></body></html>`);
+  const rows = entries.map(([key, item]) => `<tr><td><code>${escapeHtml(maskKakaoGroupKey(key))}</code></td><td><b>${escapeHtml(item.household_name || item.household_id || "가계부")}</b><br/><span class="muted">${escapeHtml(item.household_id || "")}</span></td><td>${escapeHtml(item.invite_code || "")}</td><td>${escapeHtml(item.linked_by || "")}</td><td>${escapeHtml(item.linked_at || "")}</td></tr>`).join("") || `<tr><td colspan="5">${incomplete ? "그룹방 연결을 읽지 못했습니다. 잠시 뒤 이 화면을 다시 열어 주세요." : "저장된 그룹방 연결이 아직 없습니다."}</td></tr>`;
+  const incompleteNote = incomplete ? `<p class="muted"><b>연결 목록을 다 읽지 못했습니다.</b> 요청 하나에서 읽을 수 있는 양을 넘었거나 읽기에 실패해, 읽은 데까지 ${numberWithCommas(entries.length)}곳만 보입니다(옛 연결 표로 빈 곳을 채우지 않았습니다).</p>` : "";
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>단톡방 연결 점검</title><style>${kakaoGroupFlowBaseStyle()}</style></head><body>${renderUnifiedNav("group-household-links", { role: "admin", scope: "admin" })}<main class="wrap"><section class="hero"><h1>단톡방-가계부 연결 점검</h1><p>관리자 전용 화면입니다. 그룹방 식별키는 일부 마스킹해서 표시합니다.</p><p><a class="btn" href="/kakao-group-flow">단톡방 연결 흐름</a><a class="btn light" href="/operation-center">운영센터</a></p></section><section class="card"><h2>연결 목록</h2>${incompleteNote}<div class="tableWrap"><table><thead><tr><th>그룹키</th><th>가계부</th><th>초대코드</th><th>연결자</th><th>연결시각</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">이 정보는 Supabase의 방별 연결 설정을 기준으로 조회하며, 기존 kakao_group_links 값은 호환용 미러로만 유지합니다.</p></section></main></body></html>`);
 }
 
 async function handleKakaoLoginRecoveryGuidePage(request, env, url) {
@@ -38609,6 +38637,8 @@ async function handleMyGroupsPage(request, env, url) {
   if (!canManageMyHousehold(selected.role)) return myAccessStatusResponse({ env, user, household: selected, role: selected.role, month, manageOnly: true, screen: "groups" });
   // V22.9.164 W1: 이 가계부의 방만 읽는다(모든 방을 한 번에 읽던 것은 1,000줄에서 잘려 1,000줄 밖의 방을 ‘연결 없음’ 으로 보였다). DB 호출 수는 같다.
   const map = await fetchKakaoGroupLinkMapForHouseholdV229164(env, selected.id);
+  // V22.9.164 Codex 처음 검토 W-R4: 방별 연결 줄을 다 읽지 못했으면 읽은 줄로 확인한 방만 보이고, ‘아직 연결된 단톡방이 없어요’ 대신 다 읽지 못했다고 알린다.
+  const linksIncomplete = map?.incomplete === true;
   const linked = Object.entries(map).filter(([k, v]) => String(v.household_id || "") === String(selected.id));
   // V22.9.102(사용자 2026-11-05 “그룹키·연결자가 무엇인지 모르겠어”): 연결한 사람은 가린 사용자 번호 대신 이 가계부의 참여자 이름으로 적고(나간 사람은
   // ‘이전 참여자’), 방 구분 번호는 ‘카카오가 방마다 붙인 번호를 가린 것(방 이름은 받지 않음)’이라고 설명한다. 표 대신 휴대폰에서도 읽히는 카드 목록이다.
@@ -38619,11 +38649,12 @@ async function handleMyGroupsPage(request, env, url) {
     const member = linkMembers.find((row) => String(row.user_id || "") === uid);
     return member ? String(member.nickname || "구성원") : "이전 참여자";
   };
-  const rows = linked.length ? linked.map(([groupKey, item]) => `<li><b>${escapeHtml(item.household_name || selected.name)}</b><span>방 구분 번호 <em>${escapeHtml(maskKey(groupKey))}</em> · 카카오가 방마다 붙인 번호를 가린 것(방 이름은 받지 않아요)</span><span>연결한 날 <em>${escapeHtml(String(item.linked_at || "").slice(0, 10) || "-")}</em> · 연결한 사람 <em>${escapeHtml(linkerName(item.linked_by))}</em>(그 방에서 ‘단톡방 연결’ 문장을 보낸 참여자)</span></li>`).join("") : `<li class="isEmpty">아직 연결된 단톡방이 없어요. 위 문장을 단톡방에 보내면 여기에 나타나요.</li>`;
+  const rows = linked.length ? linked.map(([groupKey, item]) => `<li><b>${escapeHtml(item.household_name || selected.name)}</b><span>방 구분 번호 <em>${escapeHtml(maskKey(groupKey))}</em> · 카카오가 방마다 붙인 번호를 가린 것(방 이름은 받지 않아요)</span><span>연결한 날 <em>${escapeHtml(String(item.linked_at || "").slice(0, 10) || "-")}</em> · 연결한 사람 <em>${escapeHtml(linkerName(item.linked_by))}</em>(그 방에서 ‘단톡방 연결’ 문장을 보낸 참여자)</span></li>`).join("") : (linksIncomplete ? `<li class="isEmpty">단톡방 연결을 읽지 못했어요. 잠시 뒤 이 화면을 다시 열어 주세요.</li>` : `<li class="isEmpty">아직 연결된 단톡방이 없어요. 위 문장을 단톡방에 보내면 여기에 나타나요.</li>`);
+  const linksNote = linksIncomplete && linked.length ? `<li class="isEmpty">단톡방 연결을 다 읽지 못해 확인한 방만 보여요. 잠시 뒤 이 화면을 다시 열어 주세요.</li>` : "";
   const code = selected.invite_code || "";
   // V22.9.118 U-1b: 다크에서 셸이 글씨만 밝게 바꿔 연결 명령어의 초대코드 칸(흰 바탕 흰 글씨 1.00:1)과 연결 목록 줄(밝은 바탕 1.10:1)이 안 보였다 — 다크 선택자에서만 바탕을 다크 토큰으로.
   const title = escapeHtml(appName(env));
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 단톡방 연결</title><style>${myNavCss()}body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#2563eb));color:#fff}.hero p{color:#dbeafe}.cmd{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#111827;color:#fff;border-radius:18px;padding:14px 16px;font-size:18px;font-weight:400;word-break:keep-all}.cmd b{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;letter-spacing:.16em;background:#fff;color:#191f28;border-radius:10px;padding:4px 10px 4px 12px;overflow-wrap:anywhere}.linkList{list-style:none;margin:0;padding:0;display:grid;gap:10px}.linkList li{display:grid;gap:4px;border:1px solid #e8edf4;border-radius:16px;padding:12px 14px;background:#f8fafc}.linkList li b{font-size:16px}.linkList li span{color:#475467;font-size:14px}.linkList li span em{font-style:normal;color:#101828;font-weight:800}.linkList li.isEmpty{color:#5f6b7a}.muted{color:#667085;line-height:1.65}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left}.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;background:#111827;color:#fff!important;padding:12px 14px;text-decoration:none;font-weight:1000}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}html[data-ab-resolved-theme="dark"] .cmd b{background:var(--ab12-surface-raised,#282b33);box-shadow:inset 0 0 0 1px var(--ab12-line,#3b475a)}html[data-ab-resolved-theme="dark"] .linkList li{background:var(--ab12-surface-raised,#282b33);border-color:var(--ab12-line,#3b475a)}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "groups")}<div class="pageMain"><section class="hero"><h1>단톡방-가계부 연결</h1><p>카카오 챗봇이 초대되어 있는 그룹 채팅방에서만 연결할 수 있습니다.</p></section><section class="card"><h2>연결 조건</h2><div class="warn"><b>중요</b><br/>이 기능은 카카오 챗봇이 해당 단톡방에 들어가 있고, 그 방에서 봇에게 메시지를 보낼 수 있을 때만 동작합니다. 일반 웹 화면에서 버튼만 눌러 연결하는 방식이 아닙니다. 웹 접속 사용자와 카카오 챗봇 사용자의 고유키가 다를 수 있으므로, 초대코드를 알고 있는 것을 연결 승인 기준으로 사용합니다.</div></section><section class="card"><h2>연결 명령어</h2><p class="muted">연결하려는 카카오 그룹 채팅방에서 아래 문장을 그대로 보내세요.</p><div class="cmd"><span>단톡방 연결</span><b>${escapeHtml(code)}</b></div><p class="muted">초대코드는 외부에 공개하지 마세요. 연결 후에는 이 방에서 “점심 12000원 국민카드”, “요약”, “남은예산”을 사용할 수 있습니다.</p><p><a class="btn secondary" href="/my?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">내 가계부</a> <a class="btn secondary" href="/budgets?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">설정</a></p></section><section class="card"><h2>현재 연결 목록</h2><p class="muted">이 가계부와 이어진 카카오 단톡방입니다. 방 하나가 한 줄이고, 그 방의 기록은 모두 이 가계부에 쌓여요.</p><ul class="linkList">${rows}</ul></section></div></div></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 단톡방 연결</title><style>${myNavCss()}body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#2563eb));color:#fff}.hero p{color:#dbeafe}.cmd{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#111827;color:#fff;border-radius:18px;padding:14px 16px;font-size:18px;font-weight:400;word-break:keep-all}.cmd b{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;letter-spacing:.16em;background:#fff;color:#191f28;border-radius:10px;padding:4px 10px 4px 12px;overflow-wrap:anywhere}.linkList{list-style:none;margin:0;padding:0;display:grid;gap:10px}.linkList li{display:grid;gap:4px;border:1px solid #e8edf4;border-radius:16px;padding:12px 14px;background:#f8fafc}.linkList li b{font-size:16px}.linkList li span{color:#475467;font-size:14px}.linkList li span em{font-style:normal;color:#101828;font-weight:800}.linkList li.isEmpty{color:#5f6b7a}.muted{color:#667085;line-height:1.65}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left}.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;background:#111827;color:#fff!important;padding:12px 14px;text-decoration:none;font-weight:1000}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}html[data-ab-resolved-theme="dark"] .cmd b{background:var(--ab12-surface-raised,#282b33);box-shadow:inset 0 0 0 1px var(--ab12-line,#3b475a)}html[data-ab-resolved-theme="dark"] .linkList li{background:var(--ab12-surface-raised,#282b33);border-color:var(--ab12-line,#3b475a)}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "groups")}<div class="pageMain"><section class="hero"><h1>단톡방-가계부 연결</h1><p>카카오 챗봇이 초대되어 있는 그룹 채팅방에서만 연결할 수 있습니다.</p></section><section class="card"><h2>연결 조건</h2><div class="warn"><b>중요</b><br/>이 기능은 카카오 챗봇이 해당 단톡방에 들어가 있고, 그 방에서 봇에게 메시지를 보낼 수 있을 때만 동작합니다. 일반 웹 화면에서 버튼만 눌러 연결하는 방식이 아닙니다. 웹 접속 사용자와 카카오 챗봇 사용자의 고유키가 다를 수 있으므로, 초대코드를 알고 있는 것을 연결 승인 기준으로 사용합니다.</div></section><section class="card"><h2>연결 명령어</h2><p class="muted">연결하려는 카카오 그룹 채팅방에서 아래 문장을 그대로 보내세요.</p><div class="cmd"><span>단톡방 연결</span><b>${escapeHtml(code)}</b></div><p class="muted">초대코드는 외부에 공개하지 마세요. 연결 후에는 이 방에서 “점심 12000원 국민카드”, “요약”, “남은예산”을 사용할 수 있습니다.</p><p><a class="btn secondary" href="/my?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">내 가계부</a> <a class="btn secondary" href="/budgets?household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}">설정</a></p></section><section class="card"><h2>현재 연결 목록</h2><p class="muted">이 가계부와 이어진 카카오 단톡방입니다. 방 하나가 한 줄이고, 그 방의 기록은 모두 이 가계부에 쌓여요.</p><ul class="linkList">${rows}${linksNote}</ul></section></div></div></main></body></html>`);
 }
 
 function incomeBudgetCategory(name = "") {
@@ -39966,19 +39997,22 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
   const prevRefund = refundDeductionsInRange(refundDeductions, period.prevStart, period.prevEnd);
   // V22.9.164 W9(AGY 검토 D C2): 지출 합은 홈·연간 리포트(/annual)와 같은 순지출 규칙이다 — 환불을 음수 지출로 적은 옛 기록(V22.9.76 D-15 의 ‘돌아온 돈’)은
   // 그 기간의 지출 합에서 뺀다. 예전에는 이 화면만 0 보다 큰 지출만 더해, 50,000원 지출과 -12,000원 옛 기록이 있는 달이 홈·연간은 38,000원인데 여기만 50,000원이었다.
-  // 날짜별 막대·분류·주말·카드·구독 같은 세부는 연결한 환불 차감(M-7)처럼 기록 그대로다(0 보다 큰 지출). 합은 차감처럼 0 아래로 내리지 않는다.
+  // 날짜별 막대·분류·주말·카드·구독 같은 세부는 연결한 환불 차감(M-7)처럼 기록 그대로다(0 보다 큰 지출).
+  // V22.9.164 Codex 처음 검토 W-R2: 옛 음수 지출은 /annual 처럼 부호 그대로 더한다 — 앞 고침은 합을 0 아래로 내리지 않아, 지출 5,000원과 옛 기록 -12,000원인
+  // 달이 /annual 은 -7,000원인데 여기는 0원이었고 다음 달 증감도 달랐다. 0 바닥은 연결한 환불 차감(M-7)에만 있다 — 차감은 바탕처럼 0 보다 큰 지출 합까지만
+  // 빼고(refundDeductionApplied), 옛 음수 지출은 그 뒤에 그대로 더한다. 연결 환불은 운영에서 꺼져 있어(REFUND_LINKS_ENABLED 없음) 운영 값은 /annual 과 같다.
   const legacyNegativeIn = (start, end) => rowsAll.filter((r) => r.type !== "income" && Number(r.amount || 0) < 0 && inWindow(r, start, end)).reduce((s, r) => s + Number(r.amount || 0), 0);
   const legacyCur = period.basisEnd ? legacyNegativeIn(period.start, curEnd) : 0;
   const legacyPrev = legacyNegativeIn(period.prevStart, period.prevEnd);
-  const refundCur = refundDeductionApplied(Math.max(0, cur.reduce((s, r) => s + Number(r.amount || 0), 0) + legacyCur), curRefund);
+  const refundCur = refundDeductionApplied(cur.reduce((s, r) => s + Number(r.amount || 0), 0), curRefund);
   const income = currentRows.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount || 0), 0) - refundCur.applied;
   const comparisonAvailable = historyAvailable && !!period.basisEnd;
   const currentAvailable = historyAvailable || (period.start >= `${month}-01` && period.end <= monthLastYmd(month));
   const prev = expenseRows.filter((r) => inWindow(r, period.prevStart, period.prevEnd));
   const sum = (rows) => rows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  const expense = Math.max(0, sum(cur) + legacyCur) - refundCur.applied;
-  const prevRefundApplied = refundDeductionApplied(Math.max(0, sum(prev) + legacyPrev), prevRefund).applied;
-  const prevExpense = Math.max(0, sum(prev) + legacyPrev) - prevRefundApplied;
+  const expense = sum(cur) - refundCur.applied + legacyCur;
+  const prevRefundApplied = refundDeductionApplied(sum(prev), prevRefund).applied;
+  const prevExpense = sum(prev) - prevRefundApplied + legacyPrev;
   const delta = expense - prevExpense;
   const deltaPct = prevExpense > 0 ? Math.round(delta / prevExpense * 100) : null;
   const spendDays = new Set(cur.map((r) => String(r.transaction_date || "").slice(0, 10))).size;
@@ -45614,7 +45648,9 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
     // V22.9.164 W5: 일정 금액을 엄격하게 읽어(정기 항목 저장과 같은 읽기) 다른 돈 단위·소수점·숫자 사이 빈칸을 원으로 바꿔 저장하지 않는다.
-    case "reserve_amount_invalid": return escapeHtml("일정 금액은 원 단위 숫자로만 넣어 주세요(예: 850000 · 850,000원 · 85만원). 달러·유로 같은 다른 돈 단위와 소수점은 받지 않아요. 저장하지 않았습니다.");
+    // V22.9.164 Codex 처음 검토 W-R8: ‘소수점은 받지 않아요’ 는 사실과 달랐다 — 1.5만원(15,000원)처럼 원으로 딱 떨어지는 단위 금액은 받고(V22.9.149 정기 화면 미리 보기와
+    // 같은 서버 판독기 parseBudgetFormAmount), 100.5원처럼 원으로 딱 떨어지지 않는 금액만 받지 않는다. 읽기는 그대로, 글만 고친다.
+    case "reserve_amount_invalid": return escapeHtml("일정 금액은 원 단위 숫자로 넣어 주세요(예: 850000 · 850,000원 · 85만원 · 1.5만원). 원으로 딱 떨어지지 않는 금액(100.5원)과 달러·유로 같은 다른 돈 단위는 받지 않아요. 저장하지 않았습니다.");
     case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
     case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");
@@ -57941,18 +57977,25 @@ async function withKakaoSkillIdentityResolution(env, rawKey, task) {
 // 같은 뜻 — 일을 줄이는 데만 쓰고 사용자를 고르거나 쓰기를 허락하지 않는다, B-0). 예전에는 그런 별칭이 실린 1:1 말마다 답 뒤에 전역 식별 잠금을 잡고
 // (잡기·풀기) 식별 표 전체를 읽어 이미 연결된 별칭을 다시 확인했다(말 한 번에 DB 호출 4회 더 — 18 대 14). 기억은 같은 표(위 Map)에 따로 이름 붙인
 // 칸으로 두어 표를 비우는 곳에서 함께 비워진다. 기억한 사용자와 이 요청의 사용자가 다르면(계정 통합 등) 기억을 쓰지 않는다.
-const KAKAO_IDENTITY_ALIAS_DONE_MS_V229164 = 24 * 60 * 60 * 1000;
+// V22.9.164 Codex 처음 검토 W-R1: 이 기억은 10분이다(앱 별칭의 위 기억 24시간은 그대로). 기억하는 동안은 식별 표를 다시 보지 않으므로, 표에서 별칭이
+// 빠지면 그동안 다시 잇지 않는다 — 그 사이 같은 plusfriendUserKey 를 다른 봇 키로만 보내면 새 사용자가 생길 수 있었다(24시간). 운영 코드에는 표에서
+// 별칭을 지우는 길이 없다: 표를 쓰는 곳은 식별 저장(kakao/identity-chat-first.js — 비었거나 같은 사람일 때만 더하고, 다른 사람이면 충돌 오류)과
+// 계정 통합(admin/identity-merge.js — 보조 계정의 별칭을 주 계정으로 옮김)뿐이고, 둘 다 잠금 안에서 표 전체를 다시 읽어 더하거나 옮겨 쓴다. 통합 뒤에는
+// 요청의 사용자가 주 계정으로 바뀌어 기억(별칭 + 보조 계정)이 맞지 않으므로 다시 확인한다. 그래서 이 창은 표를 손으로 고친(지운) 때만 생기고 최대 10분이다.
+// 칸 이름(kind)은 "alias" — 아래 정리 고리가 24시간 칸("verified")과 따로 10분 지난 칸을 비운다.
+const KAKAO_IDENTITY_ALIAS_DONE_MS_V229164 = 10 * 60 * 1000;
 function kakaoIdentityAliasDoneKeyV229164(alias = "") { return `identity-alias\n${alias}`; }
 function kakaoIdentityAliasVerifiedV229164(alias = "", userId = "") {
   const done = AB_KAKAO_IDENTITY_WORK_DONE.get(kakaoIdentityAliasDoneKeyV229164(alias));
-  return !!done && done.kind === "verified" && done.userId === String(userId) && Date.now() - done.at < KAKAO_IDENTITY_ALIAS_DONE_MS_V229164;
+  return !!done && done.kind === "alias" && done.userId === String(userId) && Date.now() - done.at < KAKAO_IDENTITY_ALIAS_DONE_MS_V229164;
 }
 function rememberKakaoIdentityAliasesV229164(aliases = [], userId = "") {
   const now = Date.now();
+  for (const [key, value] of AB_KAKAO_IDENTITY_WORK_DONE) if (value?.kind === "alias" && now - value.at >= KAKAO_IDENTITY_ALIAS_DONE_MS_V229164) AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
   for (const alias of aliases) {
     const key = kakaoIdentityAliasDoneKeyV229164(alias);
     AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
-    AB_KAKAO_IDENTITY_WORK_DONE.set(key, { userId: String(userId), at: now, kind: "verified" });
+    AB_KAKAO_IDENTITY_WORK_DONE.set(key, { userId: String(userId), at: now, kind: "alias" });
   }
   while (AB_KAKAO_IDENTITY_WORK_DONE.size > 2000) AB_KAKAO_IDENTITY_WORK_DONE.delete(AB_KAKAO_IDENTITY_WORK_DONE.keys().next().value);
 }
@@ -59166,7 +59209,11 @@ function roomViewBounceResponseV229130(request, env, response) {
     if (url.pathname === "/my" || url.pathname.startsWith("/auth/")) return response;
     const location = String(response.headers.get("location") || "");
     if (!(response.status >= 300 && response.status < 400 && /^(?:https?:\/\/[^/]+)?\/my(?:[?#]|$)/.test(location))) return response;
-    return redirectResponse(`/app?household_id=${encodeURIComponent(stripped.householdId)}&rv=login`, KAKAO_ROOM_OPEN_HEADERS);
+    // V22.9.164 Codex 처음 검토 W-R10: 누른 화면의 주소를 rv_back 으로 함께 넘긴다 — 띠의 [로그인] 이 로그인 뒤 그 화면으로 돌아가게(예: 단톡방 답의
+    // [키워드 화면 열기] → /my/settings?view=keywords → 로그인 뒤 키워드 화면). 예전에는 늘 이 방 가계부 홈(/my?room=)으로 돌아와 단추가 약속한 화면이 열리지 않았다.
+    // 로그인의 돌아갈 주소와 같은 검사(safeUserReturnPath — 이 사이트의 가계부 화면 주소만)를 통과하고 512자 이하일 때만 넘긴다. 로그아웃 주소는 넘기지 않는다.
+    const back = roomViewLoginBackPathV229164(`${url.pathname}${url.search}`);
+    return redirectResponse(`/app?household_id=${encodeURIComponent(stripped.householdId)}&rv=login${back ? `&rv_back=${encodeURIComponent(back)}` : ""}`, KAKAO_ROOM_OPEN_HEADERS);
   } catch (_) {
     return response;
   }
@@ -59183,12 +59230,24 @@ function roomViewBounceResponseV229130(request, env, response) {
 // 글자 대비가 1.93:1(어두운 테마 2.77:1)로 떨어졌다. 그 카드는 그대로 두고 카드 안의 ‘관리 →’ 만 흐린다(표시 속성은 그대로 단다). 정보를 담은 카드 링크가 더 생기면 여기에 더한다.
 // V22.9.151: 예산 화면의 정기 요약 카드(a.k2Card.pl2Rec — 매달 나감·들어옴과 일정 요약)도 같은 까닭으로 통째로 흐리지 않고 오른쪽 화살표(::after)만 흐린다(통째로 흐리면 설명 글이 약 2.9:1·1.9:1).
 const ROOM_VIEW_BAND_STYLE_V229136 = '<style id="abRoomViewBandStyle">#abRoomViewBand{display:flex;align-items:center;justify-content:center;gap:8px 12px;flex-wrap:wrap;margin:0;padding:8px 16px;background:#fff7e6;color:#7a4b00;border-bottom:1px solid #f3d9a4;font-size:13px;line-height:1.5;text-align:center;word-break:keep-all;overflow-wrap:anywhere}#abRoomViewBand p{margin:0;text-wrap:pretty}#abRoomViewBand b{font-weight:700}#abRoomViewBand .abRoomViewBandActions{display:flex;flex:none;flex-wrap:nowrap;align-items:center;justify-content:center;gap:8px}#abRoomViewBand form{display:inline-flex;margin:0;padding:0;border:0;background:none;box-shadow:none}#abRoomViewBand a,#abRoomViewBand button.secondary{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px!important;margin:0!important;padding:4px 14px!important;border:1px solid #d9a441!important;border-radius:999px!important;background:#fff!important;color:#7a4b00!important;font:inherit;font-size:13px!important;font-weight:700!important;line-height:1.3!important;text-decoration:none!important;white-space:nowrap;box-shadow:none!important;transform:none!important;cursor:pointer}#abRoomViewBand button.secondary{font-weight:400!important}#abRoomViewBand a:focus-visible,#abRoomViewBand button:focus-visible{outline:2px solid currentColor;outline-offset:2px}@media (max-width:900px){#abRoomViewBand a,#abRoomViewBand button.secondary{min-height:44px!important}}@media (max-width:480px){#abRoomViewBand{padding:8px 12px;gap:8px}}html[data-ab-resolved-theme="dark"] #abRoomViewBand{background:#3a2a05;color:#ffe2a8;border-bottom-color:#6b4e12}html[data-ab-resolved-theme="dark"] #abRoomViewBand a,html[data-ab-resolved-theme="dark"] #abRoomViewBand button.secondary{background:#5a4108!important;color:#ffe2a8!important;border-color:#8a6a1f!important}a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec){opacity:.45!important}a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):hover,a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):focus-visible{opacity:.7!important}a.homeReserveCard[data-ab-rv-off] .homeReserveGo{opacity:.45!important}a.pl2Rec[data-ab-rv-off]::after{opacity:.45!important}</style>';
-function roomViewBandHtmlV229130(householdId = "", bounced = false, inApp = false) {
+// V22.9.164 Codex 처음 검토 W-R10: 방 전용 보기에서 열 수 없던 화면의 주소(로그인 뒤 돌아갈 곳). 이 사이트의 가계부 화면 주소(safeUserReturnPath)만,
+// 512자 이하만, 로그아웃·방 홈(/my) 주소는 빼고 받는다 — 아니면 빈 값(그때 띠의 [로그인] 은 예전처럼 이 방 가계부 홈으로 돌아온다).
+function roomViewLoginBackPathV229164(raw = "") {
+  const back = safeUserReturnPath(String(raw || ""), "");
+  if (!back || back.length > 512) return "";
+  const path = back.split(/[?#]/)[0];
+  if (path === "/my" || path === "/my/logout") return "";
+  return back;
+}
+function roomViewBandHtmlV229130(householdId = "", bounced = false, inApp = false, backPath = "") {
   // 독립 검토 3(P3): 카카오톡 안의 브라우저에서 방 전용 세션을 받는 것은 로그인 이름 계정뿐이다 — 거기서는 [로그인] 이 로그인 이름 칸을 연 화면으로 간다
   // (보통 주소는 인앱에서 ‘카카오 계정으로 가계부 열기’ 팝업을 먼저 띄우는데, 카카오 로그인은 이 계정에 닿지 않는다). 로그인하면 이 방 가계부로 돌아온다.
+  // V22.9.164 Codex 처음 검토 W-R10: 열 수 없는 화면에서 돌아온 띠(bounced)는 그 화면(rv_back)으로 돌아가게 한다 — 검사를 다시 거친 값만.
+  const back = bounced ? roomViewLoginBackPathV229164(backPath) : "";
+  const target = back || kakaoRoomEntryLocationV229129(householdId);
   const login = inApp
-    ? kakaoRoomOpenLoginNameLocation(kakaoRoomEntryLocationV229129(householdId))
-    : kakaoAutoLoginFallbackLocation(kakaoRoomEntryLocationV229129(householdId));
+    ? kakaoRoomOpenLoginNameLocation(target)
+    : kakaoAutoLoginFallbackLocation(target);
   // 돌려보낸 까닭은 조건으로만 적는다 — 로그인해도 권한이 없으면 열리지 않는 화면(참여자·설정 등)이 있어 ‘로그인하면 볼 수 있어요’ 는 틀린 약속이 된다.
   const lead = bounced ? "<b>방금 누른 화면은 로그인해야 열 수 있어요.</b> " : "";
   return `${ROOM_VIEW_BAND_STYLE_V229136}<div class="abRoomViewBand" id="abRoomViewBand" role="region" aria-label="방 전용 보기 안내"><p>${lead}<b>방 전용 보기</b> · 이 단톡방의 가계부만 볼 수 있어요. 다른 화면을 열거나 내 권한대로 쓰려면 로그인해 주세요.</p><div class="abRoomViewBandActions"><a href="${login.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">로그인</a><form method="post" action="/my/logout"><button class="secondary" type="submit" aria-label="방 전용 보기 끝내기">보기 끝내기</button></form></div></div>`;
@@ -59245,7 +59304,8 @@ async function roomViewBandResponseV229130(request, env, response) {
   let out = source;
   try {
     if (source && !source.includes('class="abRoomViewBand"') && /<body\b[^>]*>/i.test(source)) {
-      const band = roomViewBandHtmlV229130(scope.householdId, new URL(request.url).searchParams.get("rv") === "login", isKakaoTalkInAppBrowser(request));
+      const bandUrl = new URL(request.url);
+      const band = roomViewBandHtmlV229130(scope.householdId, bandUrl.searchParams.get("rv") === "login", isKakaoTalkInAppBrowser(request), bandUrl.searchParams.get("rv_back") || "");
       const skip = /<a class="abSkipLink" href="[^"]*">본문 바로가기<\/a>/;
       out = skip.test(source) ? source.replace(skip, (full) => full + band) : source.replace(/<body\b[^>]*>/i, (full) => full + band);
     }
@@ -75170,7 +75230,8 @@ async function fetchLegacyKakaoGroupLinkMap(env, strict = false) {
 // V22.9.164 W1(AGY 검토 C B1-1): 방별 연결 줄은 방마다 한 줄이라 운영 PostgREST 가 한 번에 돌려주는 상한(max-rows 1000)을 넘을 수 있다. 예전 읽기
 // (limit=5000 한 번)는 1,000줄에서 말없이 잘려, 1,000줄 밖의 방은 /my/groups·/start-guide 에서 ‘연결 없음’ 으로 보이고 계정 통합에서 옮겨지지 않았다.
 // 호출처마다 필요한 줄만 읽는다 — 가계부 화면은 값에 그 가계부 번호가 든 줄(+ 옛 통합 맵에 그 가계부로 적힌 방의 줄, 아래
-// fetchKakaoGroupLinkMapForHouseholdV229164), 계정 통합은 linked_by 가 든 줄, 관리 목록은 쪽마다 끝까지(fetchPostgrestRows, key 순서).
+// fetchKakaoGroupLinkMapForHouseholdV229164), 계정 통합은 linked_by 가 든 줄, 관리 목록은 쪽마다 끝까지(key 순서 — Codex 처음 검토 W-R6 부터 요청 하나의
+// DB 호출 몫을 보며 읽는 readAllKakaoGroupLinkItemsV229164).
 // 값 조건은 느슨한 포함(*번호*)이고 읽은 뒤 칸 값으로 다시 거른다(가계부 이름에 같은 글자가 든 다른 방은 빠진다).
 const KAKAO_GROUP_LINK_ITEM_PREFIX_V229164 = "kakao_group_link_v2254:";
 const KAKAO_GROUP_LINK_SAFE_ID_V229164 = /^[A-Za-z0-9_-]{1,80}$/;
@@ -75189,13 +75250,14 @@ function kakaoGroupLinkItemsFromRowsV229164(rows = [], strict = false) {
   return out;
 }
 
-// filter = 방별 줄 조건 뒤에 붙일 PostgREST 조건(비면 모든 방). 쪽마다 1,000줄씩 key 순서로 끝까지 읽는다.
+// filter = 방별 줄 조건 뒤에 붙일 PostgREST 조건(비면 모든 방). 쪽마다 1,000줄씩 key 순서로 끝까지 읽는다(fetchPostgrestRows 기본 상한).
+// Codex 처음 검토 W-R6: 관리 목록이 readAllKakaoGroupLinkItemsV229164 로 옮겨 maxRows 인자를 넘기는 곳이 없어져 인자를 뺐다(동작 같음).
 async function fetchKakaoGroupLinkItemRows(env, options = {}) {
   const filter = options.filter ? `&${options.filter}` : "";
   const path = `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${KAKAO_GROUP_LINK_ITEM_PREFIX_V229164}*`)}${filter}&select=key,value&order=key.asc`;
   // V22.9.34 감사 S2: 연결을 고쳐 쓰는 경로는 읽기 실패를 "연결 없음"으로 보지 않는다.
   let rows;
-  try { rows = await fetchPostgrestRows(env, path, options.maxRows ? { maxRows: options.maxRows } : {}); }
+  try { rows = await fetchPostgrestRows(env, path); }
   catch (err) {
     if (options.strict) throw err;
     return Object.create(null);
@@ -75211,20 +75273,47 @@ function kakaoGroupLinksOfHouseholdV229164(map = {}, householdId = "") {
   return out;
 }
 
+// V22.9.164 Codex 처음 검토 W-R4·W-R6: 방별 줄을 끝까지 읽지 못했으면(읽기 실패·요청 하나의 DB 호출 상한) 돌려주는 연결 표에 incomplete(열거되지 않는 칸)를
+// 단다 — 화면이 ‘연결 없음’ 과 ‘다 읽지 못함’ 을 가른다. 표의 열거 칸(방 연결)은 그대로다.
+function markKakaoGroupLinksIncompleteV229164(map) {
+  Object.defineProperty(map, "incomplete", { value: true, enumerable: false, configurable: true });
+  return map;
+}
+// 옛 맵에 이 가계부로 적힌 방의 줄 열쇠는 100개씩 나눠 읽는다(관리 화면 adminConsoleRoomLinkTallyV229156 과 같은 100개 — 주소 약 5,300자). 한 번에 넣으면
+// 방 400곳에서 주소가 20,000자를 넘어 414 로 떨어졌다(Codex 처음 검토 W-R4).
+const KAKAO_GROUP_LINK_KEY_CHUNK_V229164 = 100;
+
 // 한 가계부의 방 연결(예전 fetchKakaoGroupLinkMap 을 그 가계부로 거른 것과 같은 결과). 방별 줄이 그 방의 기준이고 옛 통합 맵은 호환용 거울이라,
 // 옛 맵에 이 가계부로 적힌 방은 값 조건과 상관없이 그 방의 줄도 함께 읽는다 — 다른 가계부로 다시 연결된 방(거울 쓰기가 실패한 경우)이 이 가계부에
-// 남아 보이지 않게. DB 호출은 예전과 같은 2회(옛 맵 1 + 방별 줄 1 — 결과가 1,000줄을 넘을 때만 쪽이 늘어난다)다.
+// 남아 보이지 않게. DB 호출은 예전과 같은 2회(옛 맵 1 + 방별 줄 1 — 결과가 1,000줄을 넘거나 옛 맵의 이 가계부 방이 100곳을 넘을 때만 늘어난다)다.
+// 값 조건은 직렬화된 원문(JSON.stringify — 아래 ‘방 연결 값을 쓰는 곳’)에서 번호를 찾는다. 이 값을 쓰는 곳은 모두 JSON.stringify 라(saveKakaoGroupLinkItem·
+// insertKakaoGroupFirstSetting·옛 맵 saveSettingValue·households-lifecycle 의 옛 맵 쓰기) 번호의 ‘-’ 를 JSON 유니코드 이스케이프(역빗금 + u002d)로 적은
+// 줄은 생기지 않는다(JSON.stringify 는 ‘-’ 를 그대로 쓴다 — Codex W-R5 = 틀림, 손으로 그렇게 고친 줄만 이 조건에 걸리지 않는다).
+// V22.9.164 Codex 처음 검토 W-R4: 최신 방별 줄을 확인하지 못하면 옛 맵만으로 연결을 정하지 않는다 — 읽은 방별 줄로 이 가계부에 이어진 방만 돌려주고
+// incomplete 를 단다(예전에는 읽기가 실패하면 옛 맵만 돌려줘, 다른 가계부로 다시 연결된 방까지 이 가계부에 보였다).
 async function fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId = "") {
   const hid = String(householdId || "").trim();
   if (!hid) return Object.create(null);
-  if (!KAKAO_GROUP_LINK_SAFE_ID_V229164.test(hid)) return kakaoGroupLinksOfHouseholdV229164(await fetchKakaoGroupLinkMap(env), hid);
+  if (!KAKAO_GROUP_LINK_SAFE_ID_V229164.test(hid)) {
+    const all = await fetchKakaoGroupLinkMap(env);
+    const out = kakaoGroupLinksOfHouseholdV229164(all, hid);
+    return all.incomplete === true ? markKakaoGroupLinksIncompleteV229164(out) : out;
+  }
   const legacy = await fetchLegacyKakaoGroupLinkMap(env);
   const legacyHere = kakaoGroupLinksOfHouseholdV229164(legacy, hid);
   const itemKeys = Object.keys(legacyHere).map((groupKey) => `"${kakaoGroupLinkItemSettingsKey(groupKey)}"`);
-  const filter = itemKeys.length
-    ? `or=${encodeURIComponent(`(value.like.*${hid}*,key.in.(${itemKeys.join(",")}))`)}`
-    : `value=like.${encodeURIComponent(`*${hid}*`)}`;
-  const items = await fetchKakaoGroupLinkItemRows(env, { filter });
+  const chunks = [];
+  for (let start = 0; start < itemKeys.length; start += KAKAO_GROUP_LINK_KEY_CHUNK_V229164) chunks.push(itemKeys.slice(start, start + KAKAO_GROUP_LINK_KEY_CHUNK_V229164));
+  const filters = [
+    chunks.length ? `or=${encodeURIComponent(`(value.like.*${hid}*,key.in.(${chunks[0].join(",")}))`)}` : `value=like.${encodeURIComponent(`*${hid}*`)}`,
+    ...chunks.slice(1).map((chunk) => `key=in.(${chunk.map((key) => encodeURIComponent(key)).join(",")})`),
+  ];
+  const items = Object.create(null);
+  try {
+    for (const filter of filters) Object.assign(items, await fetchKakaoGroupLinkItemRows(env, { filter, strict: true }));
+  } catch (_) {
+    return markKakaoGroupLinksIncompleteV229164(kakaoGroupLinksOfHouseholdV229164(items, hid));
+  }
   return kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
 }
 
@@ -75273,12 +75362,35 @@ async function reassignKakaoGroupLinkOwner(env, fromUserId = "", toUserId = "", 
   return { changed, pending, legacyPending: false };
 }
 
+// V22.9.164 Codex 처음 검토 W-R6: 모든 방(관리 목록 /kakao-group-links)은 쪽마다(1,000줄) key 순서로 읽되, 요청 하나의 DB 호출 상한에 닿기 전(한 번 남김)에
+// 멈추거나 쪽 읽기가 실패하면 읽은 데까지 돌려주고 incomplete 를 단다. 예전에는 상한에 걸린 예외가 읽은 쪽까지 버려 관리 목록이 200 으로 ‘저장된 그룹방
+// 연결이 아직 없습니다’ 를 보였다(방 50,000곳 — 48쪽). 끝까지 읽지 못했으면 옛 맵으로 빈 곳을 채우지 않는다(읽은 방별 줄만 — W-R4 와 같은 원칙).
+// 끝까지 읽은 때의 결과·호출 수는 예전과 같다(맞는 방이 정확히 1,000곳이면 빈 쪽을 한 번 더 읽는 것도 예전과 같다 — W-R7, 관리 목록만). 다음 쪽을 여는 쪽 나눔은 다음 판.
+async function readAllKakaoGroupLinkItemsV229164(env) {
+  const path = `/rest/v1/accountbook_settings?key=like.${encodeURIComponent(`${KAKAO_GROUP_LINK_ITEM_PREFIX_V229164}*`)}&select=key,value&order=key.asc`;
+  const rows = [];
+  const pageSize = 1000;
+  const partial = () => ({ items: kakaoGroupLinkItemsFromRowsV229164(rows), incomplete: true });
+  for (let offset = 0; offset < 100000; offset += pageSize) {
+    const budget = env?.__AB_DB_BUDGET;
+    if (budget && Number(budget.used || 0) >= Number(budget.limit || 50) - Math.max(0, Number(budget.reserved || 0)) - 1) return partial();
+    let page;
+    try { page = await supabase(env, `${path}&limit=${pageSize}&offset=${offset}`, { method: "GET" }); }
+    catch (_) { return partial(); }
+    if (!Array.isArray(page)) return partial();
+    rows.push(...page);
+    if (page.length < pageSize) return { items: kakaoGroupLinkItemsFromRowsV229164(rows), incomplete: false };
+  }
+  return partial();
+}
+
 async function fetchKakaoGroupLinkMap(env) {
-  const [legacy, items] = await Promise.all([
+  const [legacy, read] = await Promise.all([
     fetchLegacyKakaoGroupLinkMap(env),
-    fetchKakaoGroupLinkItemRows(env),
+    readAllKakaoGroupLinkItemsV229164(env),
   ]);
-  return { ...legacy, ...items };
+  if (read.incomplete) return markKakaoGroupLinksIncompleteV229164(Object.assign(Object.create(null), read.items));
+  return { ...legacy, ...read.items };
 }
 
 async function saveKakaoGroupLinkItem(env, groupKey = "", item = {}) {

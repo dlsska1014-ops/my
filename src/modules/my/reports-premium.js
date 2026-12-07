@@ -689,19 +689,22 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
   const prevRefund = refundDeductionsInRange(refundDeductions, period.prevStart, period.prevEnd);
   // V22.9.164 W9(AGY 검토 D C2): 지출 합은 홈·연간 리포트(/annual)와 같은 순지출 규칙이다 — 환불을 음수 지출로 적은 옛 기록(V22.9.76 D-15 의 ‘돌아온 돈’)은
   // 그 기간의 지출 합에서 뺀다. 예전에는 이 화면만 0 보다 큰 지출만 더해, 50,000원 지출과 -12,000원 옛 기록이 있는 달이 홈·연간은 38,000원인데 여기만 50,000원이었다.
-  // 날짜별 막대·분류·주말·카드·구독 같은 세부는 연결한 환불 차감(M-7)처럼 기록 그대로다(0 보다 큰 지출). 합은 차감처럼 0 아래로 내리지 않는다.
+  // 날짜별 막대·분류·주말·카드·구독 같은 세부는 연결한 환불 차감(M-7)처럼 기록 그대로다(0 보다 큰 지출).
+  // V22.9.164 Codex 처음 검토 W-R2: 옛 음수 지출은 /annual 처럼 부호 그대로 더한다 — 앞 고침은 합을 0 아래로 내리지 않아, 지출 5,000원과 옛 기록 -12,000원인
+  // 달이 /annual 은 -7,000원인데 여기는 0원이었고 다음 달 증감도 달랐다. 0 바닥은 연결한 환불 차감(M-7)에만 있다 — 차감은 바탕처럼 0 보다 큰 지출 합까지만
+  // 빼고(refundDeductionApplied), 옛 음수 지출은 그 뒤에 그대로 더한다. 연결 환불은 운영에서 꺼져 있어(REFUND_LINKS_ENABLED 없음) 운영 값은 /annual 과 같다.
   const legacyNegativeIn = (start, end) => rowsAll.filter((r) => r.type !== "income" && Number(r.amount || 0) < 0 && inWindow(r, start, end)).reduce((s, r) => s + Number(r.amount || 0), 0);
   const legacyCur = period.basisEnd ? legacyNegativeIn(period.start, curEnd) : 0;
   const legacyPrev = legacyNegativeIn(period.prevStart, period.prevEnd);
-  const refundCur = refundDeductionApplied(Math.max(0, cur.reduce((s, r) => s + Number(r.amount || 0), 0) + legacyCur), curRefund);
+  const refundCur = refundDeductionApplied(cur.reduce((s, r) => s + Number(r.amount || 0), 0), curRefund);
   const income = currentRows.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount || 0), 0) - refundCur.applied;
   const comparisonAvailable = historyAvailable && !!period.basisEnd;
   const currentAvailable = historyAvailable || (period.start >= `${month}-01` && period.end <= monthLastYmd(month));
   const prev = expenseRows.filter((r) => inWindow(r, period.prevStart, period.prevEnd));
   const sum = (rows) => rows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  const expense = Math.max(0, sum(cur) + legacyCur) - refundCur.applied;
-  const prevRefundApplied = refundDeductionApplied(Math.max(0, sum(prev) + legacyPrev), prevRefund).applied;
-  const prevExpense = Math.max(0, sum(prev) + legacyPrev) - prevRefundApplied;
+  const expense = sum(cur) - refundCur.applied + legacyCur;
+  const prevRefundApplied = refundDeductionApplied(sum(prev), prevRefund).applied;
+  const prevExpense = sum(prev) - prevRefundApplied + legacyPrev;
   const delta = expense - prevExpense;
   const deltaPct = prevExpense > 0 ? Math.round(delta / prevExpense * 100) : null;
   const spendDays = new Set(cur.map((r) => String(r.transaction_date || "").slice(0, 10))).size;

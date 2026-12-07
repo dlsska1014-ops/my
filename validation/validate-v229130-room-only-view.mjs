@@ -29,6 +29,18 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { app, BASE, counter, failure, fixture, intercept, withClock } from "./lib-audit-v22934.mjs";
+import { safeUserReturnPath } from "../src/modules/admin/bulk-and-return-paths.js";
+// V22.9.164 Codex 처음 검토 W-R10: 방 전용 세션으로 열 수 없는 화면을 열면 그 방 홈으로 돌려보내되, 누른 화면의 주소를 rv_back 으로 함께 넘긴다
+// (띠의 [로그인] 이 로그인 뒤 그 화면으로 돌아가게 — 예: 단톡방 답의 [키워드 화면 열기]). 넘기는 값은 로그인의 돌아갈 주소와 같은 검사(safeUserReturnPath)를
+// 통과한 512자 이하 주소만이고 /my·/my/logout 은 넘기지 않는다 — 그 밖이면 예전 주소 그대로다. 예전 기대값(rv_back 없는 주소)을 서버와 같은 규칙의
+// 정확한 주소로 바꿨다(같음 비교는 그대로).
+function bounceLocation(hh, requested) {
+  const u = new URL(requested, "https://room-view.invalid");
+  const back = safeUserReturnPath(`${u.pathname}${u.search}`, "");
+  const path = back.split(/[?#]/)[0];
+  const keep = back && back.length <= 512 && path !== "/my" && path !== "/my/logout";
+  return `/app?household_id=${hh}&rv=login${keep ? `&rv_back=${encodeURIComponent(back)}` : ""}`;
+}
 
 const sessionModule = await import("../src/modules/auth/user-session.js");
 const rowsModule = await import("../src/modules/data/households-members-rows.js");
@@ -392,7 +404,7 @@ await roomFixture(async (fx, { hh }) => {
       const scoped = await go(fx, path, { jar: new Jar(jar), accept });
       const anonymous = await go(fx, path, { accept });
       const bounce = anonymous.status >= 300 && anonymous.status < 400 && /^\/my(?:[?#]|$)/.test(anonymous.location) && accept === "text/html" && path.split("?")[0] !== "/my" && !path.startsWith("/auth/");
-      if (bounce && scoped.status === 303 && scoped.location === `/app?household_id=${hh}&rv=login`) bounced += 1;
+      if (bounce && scoped.status === 303 && scoped.location === bounceLocation(hh, path)) bounced += 1;
       else if (scoped.status === anonymous.status && norm(scoped.location) === norm(anonymous.location) && norm(scoped.html) === norm(anonymous.html)) same += 1;
       else different.push(`${path} → ${scoped.status} ${scoped.location.slice(0, 60)} (로그인 안 함 ${anonymous.status} ${anonymous.location.slice(0, 60)})`);
       const words = hasAny(scoped.html, [HOME_HOUSEHOLD_NAME, ROOM_HOUSEHOLD_NAME, ...HOME_ONLY_WORDS, "user-wifi", "WIFI♥"]);
@@ -685,7 +697,7 @@ await roomFixture(async (fx, { u1, hh }) => {
   check(() => ok(jar.user() === u1.id && jar.scope() === hh, "R-9 준비: 인앱의 로그인 이름 계정이 방 전용 세션을 받았다"), "inapp local ready");
   for (const target of ["/my/households", "/my/settings", "/my/members", "/menu"]) {
     const moved = await go(fx, target, { ua: INAPP, jar: new Jar(jar) });
-    check(() => ok(moved.status === 303 && moved.location === `/app?household_id=${hh}&rv=login` && !/auth\/kakao\/start/.test(moved.location) && !issuesSession(moved.cookies), `R-9 인앱 ${target}: 화면 없는 카카오 로그인이 아니라 그 방 홈으로(${moved.status} ${moved.location})`), `inapp stripped ${target}`);
+    check(() => ok(moved.status === 303 && moved.location === bounceLocation(hh, target) && !/auth\/kakao\/start/.test(moved.location) && !issuesSession(moved.cookies), `R-9 인앱 ${target}: 화면 없는 카카오 로그인이 아니라 그 방 홈으로(${moved.status} ${moved.location})`), `inapp stripped ${target}`);
   }
   const inappHome = await go(fx, "/app", { ua: INAPP, jar: new Jar(jar) });
   check(() => ok(inappHome.status === 200 && inappHome.html.includes('id="abRoomViewBand"') && !inappHome.html.includes('id="abKakaoStart"'), `R-9 인앱에서도 방 전용 홈이 열린다(시작 팝업 없음)(${inappHome.status})`), "inapp home");
@@ -718,7 +730,7 @@ await roomFixture(async (fx, { hh }) => {
     const scoped = await go(fx, route, { jar: new Jar(scopedJar) });
     const anonymous = await go(fx, route, { jar: new Jar(plainJar) });
     const bounce = anonymous.status >= 300 && anonymous.status < 400 && /^\/my(?:[?#]|$)/.test(anonymous.location) && route.split("?")[0] !== "/my" && !route.startsWith("/auth/");
-    if (bounce && scoped.status === 303 && scoped.location === `/app?household_id=${hh}&rv=login`) continue;
+    if (bounce && scoped.status === 303 && scoped.location === bounceLocation(hh, route)) continue;
     if (!(scoped.status === anonymous.status && norm(scoped.location) === norm(anonymous.location) && norm(scoped.html) === norm(anonymous.html))) differs.push(`${route} → ${scoped.status} (로그인 안 함 ${anonymous.status})`);
   }
   check(() => ok(sample.length >= 80 && differs.length === 0, `R-9 다른 쿠키가 있는 브라우저에서도 허용 밖의 GET ${sample.length}개가 로그인하지 않은 사람과 같다(다른 것: ${differs.slice(0, 6).join(" / ")})`), "equal with other cookies");

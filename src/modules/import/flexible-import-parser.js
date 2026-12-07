@@ -636,10 +636,31 @@ function importDateYearAllowed(ymd = "", options = {}) {
 // 웹 저장과 같은 2000~2099년의 달력 날짜로 받는다. 위 ‘내년까지’ 는 은행·카드사 파일에서 금액·번호를 날짜로 잘못 읽지 않으려는 것인데, 앱이 웹에서 저장한
 // 2028·2029년 기록(미리 산 숙소 등)을 내보낸 백업은 같은 앱에 다시 넣으면 ‘날짜 형식을 해석하지 못함’ 으로 빠졌다. 꼴이 정확히 YYYY-MM-DD 일 때만이고
 // (다른 꼴·다른 파일은 예전 그대로), 달력에 없는 날(2028-02-30)과 2100년 이후는 여전히 날짜가 아니다(parseStrictDate).
+// V22.9.164 Codex 처음 검토 W-R11: 칸의 실제 값만 본다 — 맨 앞 BOM 하나와 짝이 맞는 바깥 따옴표만 벗긴다. 예전에는 한쪽에만 붙은 작은따옴표(‘'2099-12-30’)와
+// 날짜 가운데의 U+FEFF 까지 지운 뒤 먼 해 예외로 받았다(앱이 내보낸 백업 칸은 늘 따옴표 없는 YYYY-MM-DD 다).
 function importBackupExactDateV229164(obj = {}) {
   if (obj?.__backup !== true) return "";
-  const text = String(canonicalImportValue(obj, "date") ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
+  let text = String(canonicalImportValue(obj, "date") ?? "").replace(/^\ufeff/, "").trim();
+  const paired = text.match(/^(["'])(.*)\1$/);
+  if (paired) text = paired[2].trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? (parseStrictDate(text) || "") : "";
+}
+
+// V22.9.164 Codex 처음 검토 W-R3: 날짜 열(머리줄의 날짜 칸)의 값은 칸 전체가 날짜(+ 시각·요일)일 때만 날짜로 읽는다. 아래 해석(parseDateStrict — 카카오
+// 문장 속 날짜 찾기와 같은 함수)은 칸 안 어디서든 연-월-일을 찾아, ‘12026-12-10’·‘2026-12-10원’·‘2026-12-10~2026-12-12’ 가 모두 2026-12-10 으로 저장할
+// 줄이 됐다. 세 토막(연·월·일) 날짜가 든 칸만 본다: 앞에 다른 글자가 없고, 날 뒤에는 빈칸/T + 시각(오전·오후·초·소수 초·시간대)과 요일(‘(목)’·‘목요일’)만 온다.
+// 은행·카드사 내보내기 꼴(2026.12.10 14:23:05 · 2026/12/10 · 2026년 12월 10일 · 2026. 12. 10. 오후 2:23:05 · 2026.12.10(목) · 26.12.10 · 12/10/2026)은
+// 그대로 받는다. 세 토막 날짜가 없는 칸(‘12/10’·‘12월 10일’·‘20261210’·엑셀 일련번호·‘어제’)과 날짜 열이 없는 줄·카카오 문장은 이 확인을 거치지 않는다(예전 그대로).
+// 앞뒤 BOM·따옴표는 아래 readImportDateCell 과 같게 벗긴 뒤 본다(바탕에서 받던 ‘'2026-12-10’ 은 그대로). 칸이 64자를 넘으면 날짜 칸이 아니다.
+const IMPORT_DATE_THREE_PART_V229164 = /\d{1,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,4}/;
+const IMPORT_DATE_WEEKDAY_V229164 = String.raw`(?:\(\s*(?:[월화수목금토일](?:요일)?|mon|tue|wed|thu|fri|sat|sun)\s*\)|[월화수목금토일]요일|[월화수목금토일](?![가-힣]))`;
+const IMPORT_DATE_TIME_V229164 = String.raw`(?:(?:오전|오후|am|pm)\s*)?\d{1,2}(?::\d{2}(?::\d{2}(?:\.\d{1,6})?)?|\s*시(?:\s*\d{1,2}\s*분(?:\s*\d{1,2}\s*초)?)?)(?:\s*(?:am|pm))?(?:\s*(?:z|(?:utc|gmt)?\s*[+-]\d{2}(?::?\d{2})?|kst|utc|gmt))?`;
+const IMPORT_DATE_CELL_SHAPE_V229164 = new RegExp(String.raw`^(?:20\d{2}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*(?:일|\.)?|\d{1,2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*(?:20\d{2}|\d{1,2})\.?)`
+  + String.raw`(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?(?:(?:\s+|t)${IMPORT_DATE_TIME_V229164})?(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?\s*$`, "i");
+function importDateCellShapeOkV229164(value) {
+  const text = String(value ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
+  if (!IMPORT_DATE_THREE_PART_V229164.test(text)) return true;
+  return text.length <= 64 && IMPORT_DATE_CELL_SHAPE_V229164.test(text);
 }
 
 function isTwoDigitYearImportDate(value = "") {
@@ -1141,6 +1162,8 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 2004년)에서 날짜를 찍어 내지 않고 missing_date·invalid_date 로 확인 필요에 보낸다. 날짜 열이 없는 행만 예전처럼
   // 행 안의 다른 값과 자연어에서 날짜를 찾는다(엑셀 일련번호 제외).
   const resolveImportRowDate = (opts) => {
+    // V22.9.164 Codex 처음 검토 W-R3: 날짜 칸 전체가 날짜 꼴이 아니면(앞에 숫자·뒤에 다른 글자) 날짜를 읽지 않고 확인 필요(invalid_date)로 보낸다.
+    if (dateVal && !importDateCellShapeOkV229164(dateVal)) return "";
     let value = dateVal ? parseImportDateCell(dateVal, { ...opts, allowSerial: true }) : "";
     if (!value && dateVal && /[가-힣]/.test(dateVal)) value = importDateFromFreeText(dateVal, opts);
     // V22.9.93 Q-71: 문장 칸의 날짜도 거래 해석기와 같은 입구로 읽는다. ‘10월 3일에 커피 4000’ 의 금액은 읽으면서 날짜는 못 읽어 오늘로 저장될 뻔했다(확인 필요 표시만 남았다).

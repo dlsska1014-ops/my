@@ -2,6 +2,9 @@
 // 앱 요청 단위로 응답·저장 행·쿠키·DB 호출을 본다(W1 방 연결 1,000줄 상한, W2 1:1 별칭 확인의 전역 잠금, W3 결제수단만 다른 정기 규칙,
 // W4 날짜 칸 끝 경계, W5 일정·정기 금액의 다른 돈 단위, W6 쿠키 안내·소비몬 쿠키, W7 키워드·예산 링크, W8 정기 카드 문구, W9 /reports 순지출,
 // W10 로그아웃 쿠키, W11 백업 왕복(조회 전용 지출자·2029년 날짜), W12 방 보기·빈 가계부·송금 제안 낱말).
+// Codex 처음 검토 고침(W-R1~W-R11·T-R4~T-R7)도 여기서 본다: W-R1 별칭 기억 10분·호환 키 기록의 사람·가계부, W-R2 /reports 부호 그대로(= /annual),
+// W-R3 가져오기 날짜 칸 전체 꼴, W-R4 방별 줄 열쇠 100개씩·읽지 못함 알림, W-R6 관리 목록의 다 읽지 못함, W-R8 일정 금액 안내, W-R9 쿠키 안내 12시간,
+// W-R10 방 전용 보기의 로그인 뒤 돌아갈 화면(rv_back), W-R11 백업 먼 해 날짜의 정확한 칸, T-R5 열쇠 순서 맨 끝 방, T-R7 리포트 링크를 끝까지 따라감.
 // 실행: node validation/validate-v229164-server-fixes.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import fs from "node:fs";
 import { createHash } from "node:crypto";
@@ -18,12 +21,17 @@ const text = (html = "") => String(html).replace(/<script\b[\s\S]*?<\/script>/gi
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 const hex = (label) => createHash("sha256").update(`v229164-server-${label}`).digest("hex");
 
-async function traced(task) {
+// maxUrl: 주소가 이보다 길면 414(운영 앞단의 주소 길이 상한 흉내), fail(url): 참이면 그 저장소 요청을 500 으로 돌려준다(읽기 실패 흉내).
+async function traced(task, { maxUrl = 0, fail = null } = {}) {
   const calls = [];
   const previous = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const url = String(typeof input === "string" ? input : input.url);
-    if (url.startsWith(SUPA)) calls.push({ method: String(init.method || "GET").toUpperCase(), path: decodeURIComponent(url.slice(SUPA.length)), body: typeof init.body === "string" ? init.body : "" });
+    if (url.startsWith(SUPA)) {
+      calls.push({ method: String(init.method || "GET").toUpperCase(), path: decodeURIComponent(url.slice(SUPA.length)), body: typeof init.body === "string" ? init.body : "", length: url.length });
+      if (maxUrl && url.length > maxUrl) return new Response("URI Too Long", { status: 414 });
+      if (fail && fail(url)) return new Response(JSON.stringify({ message: "qa read failure" }), { status: 500, headers: { "content-type": "application/json" } });
+    }
     return previous(input, init);
   };
   try { return { value: await task(), calls }; } finally { globalThis.fetch = previous; }
@@ -95,6 +103,38 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   t.ok(!groups.value.html.includes("옛맵낡은방") && !groups.value.html.includes("다른집으로옮김"), "W1 다른 가계부로 다시 연결된 방(낡은 옛 맵)은 이 가계부에 보이지 않는다");
   t.eq(itemCalls(groups.calls).length, 1, "W1 옛 맵이 있어도 방별 줄 읽기는 한 번이다(그 방의 줄을 같은 읽기에 함께)");
   t.ok(itemCalls(groups.calls)[0]?.path.includes("or=("), "W1 옛 맵에 이 가계부로 적힌 방의 줄은 같은 읽기의 or 조건으로 함께 읽는다");
+  // Codex 처음 검토 W-R4: 방별 줄을 읽지 못하면 옛 맵만으로 연결을 정하지 않는다 — ‘없어요’ 대신 읽지 못했다고 알리고, 옛 맵의 방(낡은 것·옛 맵만의 것)을 보이지 않는다.
+  const failed = await traced(() => page(fx, `/my/groups?household_id=${HH}`), { fail: (url) => url.includes("kakao_group_link_v2254") });
+  t.eq(failed.value.status, 200, "W-R4 방별 줄 읽기가 실패해도 /my/groups 는 열린다");
+  t.ok(failed.value.html.includes("단톡방 연결을 읽지 못했어요") && !failed.value.html.includes("아직 연결된 단톡방이 없어요"), "W-R4 방별 줄을 읽지 못하면 ‘아직 없어요’ 대신 읽지 못했다고 알린다");
+  t.ok(!failed.value.html.includes("옛맵낡은방") && !failed.value.html.includes("옛맵만방") && !failed.value.html.includes("다른집으로옮김"), "W-R4 방별 줄을 확인하지 못하면 옛 맵만으로 방 연결을 보이지 않는다");
+}));
+
+// Codex 처음 검토 W-R4: 옛 맵에 이 가계부로 적힌 방이 많아도(400곳) 그 방들의 줄 열쇠를 100개씩 나눠 읽는다 — 한 주소에 다 넣으면 20,000자를 넘어
+// 주소 길이 상한(414)에 걸렸고, 그때 옛 맵만으로 연결을 정해 다른 가계부로 옮긴 방까지 이 가계부에 보였다.
+const LEGACY_ROOMS = 400;
+function seedLegacyHere(fx) {
+  const legacy = {};
+  for (let i = 0; i < LEGACY_ROOMS; i += 1) legacy[`room-v229164-${String(i).padStart(5, "0")}`] = { household_id: HH, household_name: `방${i}`, invite_code: `C${i}`, linked_by: "user-bin", linked_at: "2026-10-01T00:00:00.000Z" };
+  fx.db.accountbook_settings.push({ id: "gl-v229164-legacy-400", key: "kakao_group_links", value: JSON.stringify(legacy), created_at: "2026-10-01T00:00:00.000Z" });
+}
+const hereTargets = () => ({ ...Object.fromEntries(Array.from({ length: LEGACY_ROOMS }, (_, i) => [i, { household_id: HH, household_name: `방${i}`, linked_by: "user-bin" }])), 5: { household_id: "hh-other", household_name: "다른집으로옮김", linked_by: "user-bin" } });
+const shownRooms = (html) => (html.match(/방 구분 번호 <em>/g) || []).length;
+await withClock("2026-12-07", () => fixture(async (fx) => {
+  fx.db.__max_rows = 1000;
+  seedRooms(fx, hereTargets());
+  seedLegacyHere(fx);
+  const groups = await traced(() => page(fx, `/my/groups?household_id=${HH}`), { maxUrl: 16384 });
+  const reads = itemCalls(groups.calls);
+  t.eq(groups.value.status, 200, "W-R4 옛 맵에 방 400곳이 있어도 /my/groups 가 열린다");
+  t.ok(reads.length === 4 && reads.every((c) => c.length <= 8000), `W-R4 옛 맵의 이 가계부 방 400곳의 줄은 100개씩 네 번에 나눠 읽는다(주소 ${reads.map((c) => c.length).join("·")}자)`);
+  t.ok(!groups.value.html.includes("다른집으로옮김") && !groups.value.html.includes("다 읽지 못") && !groups.value.html.includes("읽지 못했어요"), "W-R4 다른 가계부로 옮긴 방은 보이지 않고, 끝까지 읽었으니 알림도 없다");
+  t.eq(shownRooms(groups.value.html), LEGACY_ROOMS - 1, "W-R4 이 가계부의 방 399곳이 모두 보인다");
+  // 둘째 나눔부터 읽지 못하면: 첫 읽기(값에 이 가계부 번호가 든 줄)로 확인한 방만 보이고, 다 읽지 못했다고 함께 알린다.
+  // (쪽 읽기는 주소의 질의를 다시 적어(URLSearchParams) 괄호·따옴표가 %28·%22 로 나간다 — 풀어 본다.)
+  const partial = await traced(() => page(fx, `/my/groups?household_id=${HH}`), { fail: (url) => { const plain = decodeURIComponent(url); return plain.includes("kakao_group_link_v2254") && plain.includes("&key=in.("); } });
+  t.ok(partial.value.status === 200 && partial.value.html.includes("단톡방 연결을 다 읽지 못해 확인한 방만 보여요"), "W-R4 나눠 읽기 중간에 실패하면 확인한 방만 보인다고 알린다");
+  t.ok(shownRooms(partial.value.html) === LEGACY_ROOMS - 1 && !partial.value.html.includes("다른집으로옮김"), `W-R4 그때도 확인한 방만 보인다(${shownRooms(partial.value.html)}곳, 옮긴 방 없음)`);
 }));
 
 // 계정 통합: 1,000줄 밖의 방도 연결한 사람을 옮긴다(옮길 방만 읽는다).
@@ -109,9 +149,14 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
 }));
 
 // 관리 목록: 쪽마다 끝까지 읽는다.
+// Codex 처음 검토 T-R5: 읽는 순서는 방 번호가 아니라 줄 열쇠(해시) 순서라, ‘2,400번째로 만든 방’ 이 첫 쪽에 들 수 있었다 — 열쇠 순서로 맨 끝인 방을 고르고,
+// 방 2,400곳이 모두 한 줄씩 있는지도 센다.
+const lastByKey = Array.from({ length: ROOMS }, (_, i) => [i, GL.kakaoGroupLinkItemSettingsKey(`room-v229164-${String(i).padStart(5, "0")}`)])
+  .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).at(-1)[0];
+const adminRows = (html) => (html.match(/<tr><td><code>/g) || []).length;
 await withClock("2026-12-07", () => fixture(async (fx) => {
   fx.db.__max_rows = 1000;
-  seedRooms(fx, { 2399: { household_id: HH, household_name: "마지막방", linked_by: "user-bin" } });
+  seedRooms(fx, { [lastByKey]: { household_id: HH, household_name: "마지막방", linked_by: "user-bin" } });
   fx.env.ADMIN_PASSWORD = "v229164-admin-password";
   fx.env.ADMIN_SESSION_SECRET = "v229164-admin-session-secret";
   const login = await post(fx, "/login", { password: fx.env.ADMIN_PASSWORD }, { cookie: "" });
@@ -119,8 +164,22 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   t.ok(!!adminCookie, "W1 관리자 세션을 얻었다");
   const list = await traced(() => page(fx, "/kakao-group-links", { cookie: adminCookie }));
   t.eq(list.value.status, 200, "W1 관리 목록이 열린다");
-  t.ok(list.value.html.includes("마지막방"), "W1 관리 목록이 2,400번째 방까지 보인다");
+  t.ok(list.value.html.includes("마지막방"), `W1 관리 목록이 줄 열쇠 순서로 맨 끝인 방(${lastByKey}번)까지 보인다`);
+  t.eq(adminRows(list.value.html), ROOMS, "W1 관리 목록에 방 2,400곳이 모두 한 줄씩 있다");
   t.ok(itemCalls(list.calls).length >= 3 && itemCalls(list.calls).every((c) => c.path.includes("order=key.asc")), `W1 관리 목록은 key 순서로 쪽마다 읽는다(${itemCalls(list.calls).length}쪽)`);
+  t.ok(!list.value.html.includes("다 읽지 못했습니다"), "W-R6 끝까지 읽은 관리 목록에는 ‘다 읽지 못함’ 알림이 없다");
+  // Codex 처음 검토 W-R6: 쪽 읽기가 실패하면 읽은 데까지 보이고 ‘다 읽지 못함’ 을 알린다(예전에는 예외가 읽은 쪽까지 버려 ‘아직 없습니다’ 였다).
+  const cut = await traced(() => page(fx, "/kakao-group-links", { cookie: adminCookie }), { fail: (url) => url.includes("kakao_group_link_v2254") && url.includes("offset=2000") });
+  t.eq(cut.value.status, 200, "W-R6 쪽 읽기가 실패해도 관리 목록이 열린다");
+  t.ok(cut.value.html.includes("연결 목록을 다 읽지 못했습니다") && !cut.value.html.includes("저장된 그룹방 연결이 아직 없습니다"), "W-R6 다 읽지 못하면 ‘아직 없습니다’ 대신 다 읽지 못했다고 알린다");
+  t.eq(adminRows(cut.value.html), 2000, "W-R6 읽은 데까지(2,000곳)는 보인다");
+  // 요청 하나의 DB 호출 상한: 닿기 전(한 번 남김)에 멈추고 읽은 데까지 돌려준다 — 방 50,000곳(48쪽)에서 예외로 모두 버리던 길.
+  const budget = { used: 47, limit: 50 };
+  const limited = await GL.fetchKakaoGroupLinkMap({ ...fx.env, __AB_DB_BUDGET: budget });
+  t.ok(limited.incomplete === true && Object.keys(limited).length === 1000 && budget.used === 49, `W-R6 DB 호출 상한 앞에서 멈추고 읽은 데까지 돌려준다(${Object.keys(limited).length}곳, 호출 ${budget.used}/50)`);
+  const roomy = { used: 0, limit: 50 };
+  const whole = await GL.fetchKakaoGroupLinkMap({ ...fx.env, __AB_DB_BUDGET: roomy });
+  t.ok(whole.incomplete !== true && Object.keys(whole).length === ROOMS, `W-R6 호출 몫이 넉넉하면 끝까지 읽고 incomplete 를 달지 않는다(${Object.keys(whole).length}곳)`);
 }));
 
 // ── W2 1:1 plusfriendUserKey 별칭 확인 ─────────────────────────────────────────────
@@ -158,8 +217,26 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   t.eq(lockClaims(third.calls), 0, "W2 이미 연결된 별칭이면 잠금을 잡지 않는다");
   const fourth = await traced(() => say(fx, "택시 8000원", { user: me, plusfriend }));
   t.eq(idReads(fourth.calls) + lockClaims(fourth.calls), 0, "W2 그다음 말은 다시 읽지도 잠그지도 않는다");
+  // Codex 처음 검토 W-R1·T-R4: 이 기억은 10분이다(앱 별칭의 24시간 칸과 따로). 표에서 별칭이 빠지면(운영 코드에는 그런 길이 없다 — 표를 손으로 고친 때만)
+  // 기억하는 10분 동안은 다시 잇지 않고, 10분이 지나거나 새 isolate 면 다시 잇는다. 다시 이은 뒤에는 다른 봇 키(호환 키)로 같은 plusfriendUserKey 만
+  // 보내도 같은 사람·같은 가계부에 저장된다. 기억의 나이는 실제 시계(Date.now)로 재므로 기억 칸의 at 을 당겨 만든다(고정 시계는 날짜 해석에만 쓰인다).
+  const memory = () => globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.get(`identity-alias\n${pfAlias}`);
+  t.ok(memory()?.kind === "alias" && memory()?.userId === String(uid), "W-R1 확인한 별칭의 기억 칸은 kind ‘alias’ 이고 이 사용자다");
+  const ageMemory = (ms) => { for (const value of globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.values()) value.at -= ms; };
+  const dropAlias = () => { const r = fx.db.accountbook_settings.find((x) => x.key === "user_identity_links"); const v = JSON.parse(r.value); delete v[pfAlias]; r.value = JSON.stringify(v); };
+  const myHousehold = fx.db.transactions.find((r) => r.user_id === uid)?.household_id;
+  const sayAdded = async (utterance, opts) => { const before = new Set(fx.db.transactions.map((r) => String(r.id))); const reply = await say(fx, utterance, opts); return { reply, added: fx.db.transactions.filter((r) => !before.has(String(r.id))) }; };
+  dropAlias();
+  ageMemory(9 * 60_000);
+  const within = await traced(() => say(fx, "과자 1000원", { user: me, plusfriend }));
+  t.ok(lockClaims(within.calls) === 0 && !identityLinks(fx)[pfAlias], "W-R1 기억이 10분 안이면 빠진 별칭을 다시 잇지 않는다(문서화한 한계 — 최대 10분)");
+  ageMemory(60_000 + 1_000);
+  const after = await traced(() => say(fx, "우유 2000원", { user: me, plusfriend }));
+  t.ok(lockClaims(after.calls) >= 1 && identityLinks(fx)[pfAlias]?.user_id === uid, "W-R1 기억이 10분을 넘기면 빠진 별칭을 다시 잇는다(예전에는 24시간)");
+  const compatAfter = await sayAdded("사과 3000원", { user: hex("w2-pf-compat-1"), plusfriend });
+  t.ok(compatAfter.added.length === 1 && compatAfter.added[0].user_id === uid && compatAfter.added[0].household_id === myHousehold, `W-R1 10분 뒤 다시 이은 다음 호환 키 기록은 같은 사람·같은 가계부에 저장된다(${compatAfter.added[0]?.user_id === uid ? "같은 사람" : "다른 사람"})`);
   // 다른 사용자로 기억된 별칭은 쓰지 않는다.
-  globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.set(`identity-alias\n${pfAlias}`, { userId: "someone-else", at: Date.now(), kind: "verified" });
+  globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.set(`identity-alias\n${pfAlias}`, { userId: "someone-else", at: Date.now(), kind: "alias" });
   const fifth = await traced(() => say(fx, "간식 2000원", { user: me, plusfriend }));
   t.eq(idReads(fifth.calls), 1, "W2 다른 사용자로 기억된 별칭은 다시 확인한다");
   // 별칭이 빠졌으면(바꿀 것이 있으면) 예전처럼 잠금 길이 다시 잇는다.
@@ -169,6 +246,8 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   const sixth = await traced(() => say(fx, "빵 3000원", { user: me, plusfriend }));
   t.ok(lockClaims(sixth.calls) >= 1, "W2 연결이 빠진 별칭은 잠금 안에서 다시 잇는다");
   t.eq(identityLinks(fx)[pfAlias]?.user_id, uid, "W2 다시 이은 별칭의 주인이 같은 사용자다");
+  const compatIsolate = await sayAdded("배 2500원", { user: hex("w2-pf-compat-2"), plusfriend });
+  t.ok(compatIsolate.added.length === 1 && compatIsolate.added[0].user_id === uid && compatIsolate.added[0].household_id === myHousehold, "T-R4 새 isolate 에서 다시 이은 다음 호환 키 기록도 같은 사람·같은 가계부에 저장된다");
   resetKakao();
 }));
 
@@ -201,6 +280,24 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   t.deepEq(mine.map((r) => `${r.transaction_date}|${r.amount}`).sort(), ["2026-12-03|4500", "2026-12-04|9000"], "W4 카카오 문장의 보통 날짜는 그대로 읽는다");
   resetKakao();
 }));
+// Codex 처음 검토 W-R3: 날짜 열의 값은 칸 전체가 날짜(+ 시각·요일)일 때만 날짜다 — 앞에 숫자가 더 있거나, 뒤에 다른 글자·두 번째 날짜가 붙은 칸은
+// 날짜로 읽지 않고 확인 필요(invalid_date)로 보낸다. 은행·카드사 내보내기 날짜 꼴은 그대로 받는다(대조). 카카오 문장 속 날짜는 이 확인을 거치지 않는다(위).
+const W4_BAD = ["12026-12-10", "2026-12-10원", "2026-12-10~2026-12-12", "2026-12-10 ~ 2026-12-12", "02026-12-10", "2026-12-10-2", "2026-12-10 결제", "26.12.10 ~ 26.12.12"];
+const W4_GOOD = [
+  ["2026.12.10 14:23:05", "2026-12-10"], ["2026/12/10", "2026-12-10"], ["2026년 12월 10일 (목)", "2026-12-10"], ["2026. 12. 10. 오후 2:23:05", "2026-12-10"],
+  ["2026-12-10T05:23:05Z", "2026-12-10"], ["2026.12.10(목)", "2026-12-10"], ["26.12.10 14:23", "2026-12-10"], ["12/10/2026", "2026-12-10"],
+  ["2026-12-10 14:23:05 KST", "2026-12-10"], ["2026-12-10 2:23 PM", "2026-12-10"], ["2026-12-10 14:23:05 +0900", "2026-12-10"], ["12월 10일", "2026-12-10"], ["46000", "2025-12-09"],
+];
+await withClock("2026-12-12", () => fixture(async (fx) => {
+  const cells = [...W4_BAD, ...W4_GOOD.map(([cell]) => cell)];
+  const label = (i) => `칸${String(i).padStart(2, "0")}`;
+  const csv = `날짜,구분,금액,내용\n${cells.map((cell, i) => `"${cell}",지출,${1000 + i},${label(i)}`).join("\n")}\n`;
+  const { payload } = tokenPayload((await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-12", csv_text: csv, skip_duplicates: "1" })).text);
+  const ready = new Map((payload?.ready || []).map((e) => [e.row.memo, e.row.transaction_date]));
+  const invalid = (payload?.outcomes || []).filter((o) => o.reason_code === "invalid_date").map((o) => String(o.raw || ""));
+  W4_BAD.forEach((cell, i) => t.ok(!ready.has(label(i)) && invalid.some((raw) => raw.endsWith(`,${label(i)}`)), `W-R3 날짜 칸 ‘${cell}’ 은 날짜로 읽지 않고 확인 필요(invalid_date)로 보낸다`));
+  t.deepEq(W4_GOOD.map((_, j) => ready.get(label(W4_BAD.length + j)) || ""), W4_GOOD.map(([, date]) => date), "W-R3 은행·카드사 내보내기 날짜 꼴(시각·요일·시간대·두 자리 해·엑셀 일련번호)은 그대로 받는다");
+}));
 
 // ── W5 일정·정기 금액의 다른 돈 단위 ───────────────────────────────────────────────
 await withClock("2026-12-07", () => fixture(async (fx) => {
@@ -218,7 +315,14 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   const upd = await post(fx, "/admin/reserve-plan/update", { household_id: HH, month: "2026-12", id: target.id, name: target.name, amount: "$100", type: "expense", recurrence: "annual", due_month_1: "8", due_day: "10" });
   t.ok(upd.decoded.includes("err=reserve_amount_invalid") && plans().find((p) => p.id === target.id)?.amount === target.amount, "W5 있던 일정을 ‘$100’ 으로 고치면 거절하고 금액은 그대로다");
   const shown = await page(fx, `/reserve-plans?month=2026-12&household_id=${HH}&err=reserve_amount_invalid`);
-  t.ok(text(shown.html).includes("일정 금액은 원 단위 숫자로만 넣어 주세요"), "W5 /reserve-plans 가 원 금액만 받는다는 안내를 보인다");
+  // Codex 처음 검토 W-R8: 안내의 ‘소수점은 받지 않아요’ 는 사실과 달랐다(1.5만원 = 15,000원은 받는다). 받는 꼴과 받지 않는 꼴을 사실대로 적는다 — 읽기는 그대로.
+  const notice = text(shown.html);
+  t.ok(notice.includes("일정 금액은 원 단위 숫자로 넣어 주세요(예: 850000 · 850,000원 · 85만원 · 1.5만원)") && notice.includes("원으로 딱 떨어지지 않는 금액(100.5원)과 달러·유로 같은 다른 돈 단위는 받지 않아요") && !notice.includes("소수점은 받지 않아요"), "W-R8 /reserve-plans 안내가 받는 꼴(1.5만원)과 받지 않는 꼴(100.5원·다른 돈 단위)을 사실대로 적는다");
+  const decimalOk = await post(fx, "/admin/reserve-plan/create", { household_id: HH, month: "2026-12", name: "모임 회비", amount: "1.5만원", type: "expense", recurrence: "annual", due_month_1: "3", due_day: "10" });
+  t.ok(!decimalOk.decoded.includes("err=") && plans().find((p) => p.name === "모임 회비")?.amount === 15000, `W-R8 안내대로 ‘1.5만원’ 일정은 15,000원으로 저장된다 (${decimalOk.decoded})`);
+  const before100 = JSON.stringify(plans());
+  const decimalBad = await post(fx, "/admin/reserve-plan/create", { household_id: HH, month: "2026-12", name: "잔돈", amount: "100.5원", type: "expense", recurrence: "annual", due_month_1: "4", due_day: "10" });
+  t.ok(decimalBad.decoded.includes("err=reserve_amount_invalid") && JSON.stringify(plans()) === before100, "W-R8 안내대로 ‘100.5원’ 은 받지 않고 저장하지 않는다");
   const recurringBefore = (fx.db.accountbook_recurring || []).length;
   const bad = await post(fx, "/my/recurring/save", { household_id: HH, month: "2026-12", memo: "해외 구독", amount: "$100", type: "expense", category: "구독", day_of_month: "5", payment_method: "국민카드" });
   t.ok(bad.decoded.includes("err=recurring_amount_invalid") && (fx.db.accountbook_recurring || []).length === recurringBefore, "W5 정기 저장 ‘$100’ 은 금액 꼴 오류로 돌아가고 저장하지 않는다");
@@ -231,6 +335,8 @@ await fixture(async (fx) => {
   const privacy = await page(fx, "/privacy", { cookie: "" });
   const sixth = text(privacy.html.slice(privacy.html.indexOf('id="section-6"'), privacy.html.indexOf('id="section-7"')));
   t.ok(sixth.includes("ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인") && sixth.includes("sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)"), "W6 쿠키 안내에 ab_room_reauth·소비몬 표시 쿠키가 적혀 있다");
+  // Codex 처음 검토 W-R9: ab_user 는 방 전용 보기로 열면 12시간이다(쿠키 수명 자체는 아래 W-R10 장면에서 43200초로 본다).
+  t.ok(sixth.includes("ab_user: 로그인 유지(세션), 14일(카카오톡 단톡방 단추로 연 방 전용 보기는 12시간)"), "W-R9 쿠키 안내의 ab_user 줄에 방 전용 보기의 12시간이 적혀 있다");
   // 소비몬 공유 화면은 운영 기본값에서 닫혀 있다(INCOMPLETE_FEATURE_QA_ENABLED·MEME_CARDS_ENABLED 둘 다 켜야 열림) — 닫힌 동안은 이 쿠키를 쓰지 않는다.
   const closed = await app.fetch(new Request(`${BASE}/share/meme/like`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: BASE, "sec-fetch-site": "same-origin" }, body: "id=card164" }), fx.env, ctx);
   t.ok(closed.status === 404 && !setCookies(closed).some((c) => c.startsWith("sobimon_")), "W6 기능이 닫혀 있으면(운영 기본값) 소비몬 쿠키를 쓰지 않는다");
@@ -284,12 +390,23 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   add("w9-e3", "2025-04-02", "expense", 30000, "주유");
   add("w9-e4", "2025-05-02", "expense", 5000, "간식");
   add("w9-e5", "2025-05-09", "expense", -12000, "옛 환불 음수 큼");
-  const spent = async (ym) => Number((text((await page(fx, `/reports?month=${ym}&household_id=${HH}`)).html).match(/기간 요약 지출 \d{4}년 \d+월 · [^0-9]*?([\d,]+) 원/) || [, "-1"])[1].replace(/,/g, ""));
+  add("w9-e6", "2025-06-04", "expense", 8000, "점심");
+  // Codex 처음 검토 W-R2·T-R6: /reports 의 지출 합은 /annual 처럼 부호 그대로다 — 앞 고침의 0 바닥을 뺐다(0 바닥은 연결한 환불 차감에만). 음수 달(5월)과
+  // 그다음 달(6월)의 증감까지 같은 행으로 /annual 과 견준다. 숫자 앞 빼기표(- 또는 −)까지 읽는다(예전 읽기는 부호를 버렸다).
+  const reportText = async (ym) => text((await page(fx, `/reports?month=${ym}&household_id=${HH}`)).html);
+  const spentOf = (body) => Number(((body.match(/기간 요약 지출 \d{4}년 \d+월 · [^0-9−-]*?([−-]?[\d,]+) 원/) || [, "NaN"])[1]).replace(/,/g, "").replace("−", "-"));
+  const spent = async (ym) => spentOf(await reportText(ym));
   t.eq(await spent("2025-03"), 38000, "W9 /reports 3월 지출은 옛 음수 지출을 뺀 순지출(50,000 − 12,000)이다");
   t.eq(await spent("2025-04"), 30000, "W9 /reports 4월 지출은 그대로다");
-  t.eq(await spent("2025-05"), 0, "W9 순지출이 0 아래면 0 으로 적는다(환불 차감과 같은 바닥)");
   const annual = text((await page(fx, `/annual?year=2025&household_id=${HH}`)).html);
+  const annualMonth = (m) => Number(((annual.match(new RegExp(`${m}월 (-?[\\d,]+)원 (-?[\\d,]+)원`)) || [, "", "NaN"])[2]).replace(/,/g, ""));
   t.eq((annual.match(/3월 [\d,]+원 ([\d,]+)원/) || [, ""])[1], "38,000", "W9 /annual 3월 지출과 같다");
+  const may = await reportText("2025-05");
+  t.eq(spentOf(may), -7000, "W-R2 /reports 5월 지출은 부호 그대로 5,000 − 12,000 = −7,000원이다(예전 0 바닥 없음)");
+  t.eq(spentOf(may), annualMonth(5), `T-R6 같은 행으로 /reports 5월(음수) = /annual 5월 (${annualMonth(5)})`);
+  const june = await reportText("2025-06");
+  t.eq(spentOf(june), annualMonth(6), "T-R6 /reports 6월 = /annual 6월");
+  t.ok(/지난달 (?:전체|같은 기간)\S{0,3}보다 15,000원 더 썼어요/.test(june), `W-R2 6월 증감은 앞달 −7,000원에서 15,000원 더다(예전 0 바닥이면 8,000원) (${(june.match(/지난달[^.]{0,40}썼어요/) || [""])[0]})`);
 }));
 
 // ── W10 로그아웃이 본인 확인·계정 잇기 쿠키를 지운다 ─────────────────────────────────
@@ -325,7 +442,7 @@ await withClock("2026-10-14", () => fixture(async (fx) => {
   const keyOf = (r) => [r.transaction_date, r.type, Number(r.amount), r.category, r.memo, r.payment_method || "", r.user_id].join("|");
   const originals = fx.db.transactions.filter((r) => r.household_id === HH).map(keyOf).sort();
   const exported = await app.fetch(new Request(`${BASE}/my/backup.csv?household_id=${HH}&month=2026-10&range=all`, { headers: { cookie: fx.cookie } }), fx.env, ctx);
-  const csv = (await exported.text()).replace(/^﻿/, "");
+  const csv = (await exported.text()).replace(/^\ufeff/, "");
   t.eq(csv.split(/\r?\n/)[0], "날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID", "W11 백업 CSV 머리줄(앱이 알아보는 9칸)");
   fx.db.transactions = fx.db.transactions.filter((r) => r.household_id !== HH);
   const preview = await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-10", csv_text: csv, skip_duplicates: "1" });
@@ -343,6 +460,15 @@ await withClock("2026-12-07", () => fixture(async (fx) => {
   const plainCsv = "날짜,구분,금액,내용\n2029-01-10,지출,1000,먼 날\n2027-01-10,지출,2000,내년\n";
   const { payload } = tokenPayload((await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-12", csv_text: plainCsv, skip_duplicates: "1" })).text);
   t.deepEq((payload?.ready || []).map((e) => e.row.transaction_date), ["2027-01-10"], "W11 앱 백업이 아닌 표의 2029년 날짜는 예전처럼 받지 않는다");
+}));
+// Codex 처음 검토 W-R11: 앱 백업의 먼 해 예외는 칸의 실제 값이 정확한 YYYY-MM-DD 일 때만이다 — 맨 앞 BOM 하나와 짝이 맞는 바깥 따옴표만 벗긴다.
+// 예전에는 한쪽에만 붙은 따옴표와 날짜 가운데의 U+FEFF 까지 지운 뒤 받았다.
+await withClock("2026-12-07", () => fixture(async (fx) => {
+  const cells = [["정확", "2099-12-30"], ["짝 따옴표", "'2099-12-29'"], ["앞 BOM", "\ufeff2099-12-28"], ["한쪽 따옴표", "'2099-12-27"], ["뒤쪽 따옴표", "2099-12-26'"], ["가운데 BOM", "2099-12-\ufeff25"]];
+  const csv = `날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n${cells.map(([memo, date], i) => `${date},지출,${1000 + i},식비,${memo},,,web,`).join("\n")}\n`;
+  const { payload } = tokenPayload((await post(fx, "/my/import", { import_action: "preview", household_id: HH, month: "2026-12", csv_text: csv, skip_duplicates: "1" })).text);
+  const ready = new Map((payload?.ready || []).map((e) => [e.row.memo, e.row.transaction_date]));
+  t.deepEq(cells.map(([memo]) => ready.get(memo) || ""), ["2099-12-30", "2099-12-29", "2099-12-28", "", "", ""], "W-R11 앱 백업의 먼 해 날짜는 정확한 칸(짝 따옴표·맨 앞 BOM 만 벗김)만 받고, 한쪽 따옴표·가운데 BOM 은 받지 않는다");
 }));
 
 // ── W12 방 보기 리포트 링크·빈 가계부 안내·송금 제안 낱말 ──────────────────────────
@@ -367,10 +493,29 @@ async function go(fx, path, jar) {
   const line = jar.header();
   const response = await app.fetch(new Request(new URL(path, BASE).href, { headers: { "user-agent": PC, accept: "text/html", "sec-fetch-mode": "navigate", "sec-fetch-site": "none", ...(line ? { cookie: line } : {}) } }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
   await Promise.allSettled(jobs);
-  jar.take(setCookies(response));
-  return { status: response.status, location: response.headers.get("location") || "", html: await response.text() };
+  const cookies = setCookies(response);
+  jar.take(cookies);
+  return { status: response.status, location: response.headers.get("location") || "", html: await response.text(), cookies };
 }
-async function roomViewScene(role, emptyLedger, task) {
+// 넘김을 끝까지 따라간다(마지막 주소·응답·지나며 받은 쿠키).
+async function follow(fx, path, jar, hops = 6) {
+  let at = path;
+  let step = await go(fx, at, jar);
+  const cookies = [...step.cookies];
+  for (let hop = 0; hop < hops && step.status >= 300 && step.status < 400 && step.location; hop += 1) {
+    at = step.location;
+    step = await go(fx, at, jar);
+    cookies.push(...step.cookies);
+  }
+  return { ...step, at, cookies };
+}
+const bandOf = (html) => (html.match(/<div class="abRoomViewBand"[\s\S]*?<\/div>/) || [""])[0];
+const bandLoginReturn = (html) => {
+  const href = ((bandOf(html).match(/<a[^>]*href="([^"]+)"[^>]*>[^<]*로그인/) || [, ""])[1]).replace(/&amp;/g, "&");
+  return href ? new URL(href, BASE).searchParams.get("return_to") || "" : "";
+};
+// start: 단톡방에서 누른 웹 링크의 주소(카카오톡이 방 열기 값 botUserKey·appUserId·botGroupKey 를 붙인다). task 는 (홈 HTML, 가계부 번호, { fx, jar, at, cookies }).
+async function roomViewScene(role, emptyLedger, task, { start = "/my" } = {}) {
   return withClock(DAY, () => fixture(async (fx) => {
     resetKakao(); fx.env.KAKAO_SKILL_SECRET = SECRET;
     Object.assign(fx.env, { KAKAO_LOGIN_ENABLED: "1", KAKAO_REST_API_KEY: "qa-rest-api-key", PUBLIC_BASE_URL: BASE, KAKAO_REDIRECT_URI: `${BASE}/auth/kakao/callback`, KAKAO_ACCOUNT_LINK_ENABLED: "1" });
@@ -386,20 +531,50 @@ async function roomViewScene(role, emptyLedger, task) {
     fx.db.household_members.push({ household_id: household.id, user_id: "user-wifi", role, created_at: `${DAY}T01:00:00Z` });
     resetKakao();
     const jar = new Jar();
-    const tapped = new URL("/my", BASE);
+    const tapped = new URL(start, BASE);
     tapped.searchParams.set("botUserKey", U_ALIAS); tapped.searchParams.set("appUserId", "1801267359"); tapped.searchParams.set("botGroupKey", ROOM);
-    let step = await go(fx, `${tapped.pathname}${tapped.search}`, jar);
-    for (let hop = 0; hop < 4 && step.status >= 300 && step.status < 400 && step.location; hop += 1) step = await go(fx, step.location, jar);
+    const step = await follow(fx, `${tapped.pathname}${tapped.search}`, jar, 4);
     const home = step.html.includes("homeSummary") || step.html.includes("homeOnboarding") ? step : await go(fx, `/app?household_id=${encodeURIComponent(household.id)}`, jar);
-    await task(home.html, String(household.id));
+    await task(home.html, String(household.id), { fx, jar, at: step.at, cookies: step.cookies });
     resetKakao();
   }));
 }
-await roomViewScene("viewer", false, async (html) => {
+await roomViewScene("viewer", false, async (html, hid, { fx, jar }) => {
   t.ok(html.includes("방 전용 보기") || html.includes("data-ab-rv"), "W12 조회 전용 구성원의 방 전용 보기 홈이 열린다");
   const report = (html.match(/<a[^>]*href="([^"]*)"[^>]*>리포트 보기/) || [, ""])[1].replace(/&amp;/g, "&");
   t.ok(report.startsWith("/my/analysis?view=report"), `W12 조회 전용 방 보기의 ‘리포트 보기’ 는 열 수 있는 종합 리포트로 간다 (${report})`);
+  // Codex 처음 검토 T-R7: 링크 머리만 보지 않고, 같은 방 전용 쿠키로 그 링크를 끝까지 따라가 마지막 화면과 가계부를 본다.
+  const opened = await follow(fx, report, jar);
+  const finalUrl = new URL(opened.at, BASE);
+  const title = (opened.html.match(/<title>([^<]*)<\/title>/) || [, ""])[1];
+  t.ok(opened.status === 200 && !finalUrl.searchParams.has("rv") && finalUrl.searchParams.get("household_id") === hid && opened.html.includes('id="abRoomViewBand"') && !opened.html.includes("방금 누른 화면은 로그인해야 열 수 있어요"),
+    `T-R7 조회 전용 방 보기에서 ‘리포트 보기’ 를 같은 쿠키로 열면 그 방 가계부의 화면이 열린다(돌려보내지 않음 — ${opened.status} ${opened.at} ‘${title}’)`);
+  t.ok(/분석/.test(title) && /<h1[^>]*>종합 리포트<\/h1>/.test(opened.html) && finalUrl.pathname === "/my/analysis" && finalUrl.searchParams.get("view") === "report", `T-R7 그 화면은 종합 리포트다(${finalUrl.pathname}?view=${finalUrl.searchParams.get("view")} · 제목 ‘${title}’)`);
 });
+// Codex 처음 검토 W-R10·W-R9: 방 전용 보기로 들어간 구성원이 단톡방 답의 [키워드 화면 열기](/my/settings?view=keywords)를 누르면 그 방 홈으로 돌아와 띠가
+// 알리고, 띠의 [로그인] 은 로그인 뒤 누른 화면으로 돌아간다 — 같은 사람의 정식 로그인으로 그 주소를 따라가면 그 방 가계부의 키워드 화면이 열린다.
+await roomViewScene("member", false, async (html, hid, { fx, jar, at, cookies }) => {
+  const back = `/my/settings?view=keywords&household_id=${hid}`;
+  t.eq(at, `/app?household_id=${hid}&rv=login&rv_back=${encodeURIComponent(back)}`, "W-R10 열 수 없는 화면은 그 방 홈으로 돌려보내며 누른 화면을 rv_back 으로 넘긴다");
+  t.ok(bandOf(html).includes("방금 누른 화면은 로그인해야 열 수 있어요."), "W-R10 돌려보낸 홈의 띠가 까닭을 말한다");
+  t.eq(bandLoginReturn(html), back, "W-R10 띠의 [로그인] 은 로그인 뒤 누른 화면으로 돌아간다(예전에는 이 방 홈 /my?room=)");
+  for (const [who, uid] of [["구성원 본인", "user-wifi"], ["가계부 주인", fx.db.household_members.find((m) => m.household_id === hid && m.role === "owner")?.user_id]]) {
+    const loggedIn = new Jar();
+    loggedIn.take([`${String(await fx.cookieFor(uid)).split(";")[0]}; Path=/`]);
+    const landed = await follow(fx, back, loggedIn);
+    t.ok(landed.status === 200 && landed.at === `/keyword-guide?household_id=${hid}` && /<title>[^<]*키워드/.test(landed.html), `W-R10 정식 로그인 뒤(${who}) 그 방 가계부의 키워드 화면이 열린다 (${landed.status} ${landed.at})`);
+  }
+  // 꾸민 rv_back(다른 사이트·허용 밖 주소·로그아웃)은 쓰지 않고 예전처럼 이 방 홈으로 돌아온다. 돌려보내지 않은 띠(rv=login 없음)는 rv_back 을 보지 않는다.
+  for (const crafted of ["//evil.example/x", "https://evil.example/x", "/admin/households", "/my/logout", "/my"]) {
+    const shown = await go(fx, `/app?household_id=${hid}&rv=login&rv_back=${encodeURIComponent(crafted)}`, jar);
+    t.eq(bandLoginReturn(shown.html), `/my?room=${hid}`, `W-R10 꾸민 rv_back ‘${crafted}’ 은 쓰지 않는다(이 방 홈으로)`);
+  }
+  const unbounced = await go(fx, `/app?household_id=${hid}&rv_back=${encodeURIComponent(back)}`, jar);
+  t.eq(bandLoginReturn(unbounced.html), `/my?room=${hid}`, "W-R10 돌려보내지 않은 띠는 rv_back 을 보지 않는다");
+  // W-R9: 방 전용 보기의 ab_user 수명 = 쿠키 안내의 12시간.
+  const abUser = cookies.find((c) => c.startsWith("ab_user=") && !c.startsWith("ab_user=;")) || "";
+  t.ok(/Max-Age=43200(?:;|$)/i.test(abUser), `W-R9 방 전용 보기로 받은 ab_user 는 12시간(43200초)이다 — 쿠키 안내와 같다 (${abUser.replace(/=[^;]+/, "=…").slice(0, 80)})`);
+}, { start: "/my/settings?view=keywords" });
 for (const role of ["member", "viewer"]) {
   await roomViewScene(role, true, async (html) => {
     t.ok(!html.includes('href="#add">기록하러 가기') && html.includes("단톡방에서 말로 남긴 기록이 여기에 보여요"), `W12 방 보기(${role})의 빈 가계부는 ‘기록하러 가기’ 대신 단톡방 안내다`);

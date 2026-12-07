@@ -822,7 +822,9 @@ function budgetPlanMessage(code = "") {
     case "reserve_due_month_count": return escapeHtml("납부·입금월은 주기에 맞는 수만큼 서로 다른 달을 골라 주세요(연 1회 1개 · 반기 2개 · 분기 4개). 저장하지 않았습니다.");
     case "reserve_recurrence_invalid": return escapeHtml("반복주기는 매월·연 1회·반기·분기 중 하나여야 합니다. 저장하지 않았습니다.");
     // V22.9.164 W5: 일정 금액을 엄격하게 읽어(정기 항목 저장과 같은 읽기) 다른 돈 단위·소수점·숫자 사이 빈칸을 원으로 바꿔 저장하지 않는다.
-    case "reserve_amount_invalid": return escapeHtml("일정 금액은 원 단위 숫자로만 넣어 주세요(예: 850000 · 850,000원 · 85만원). 달러·유로 같은 다른 돈 단위와 소수점은 받지 않아요. 저장하지 않았습니다.");
+    // V22.9.164 Codex 처음 검토 W-R8: ‘소수점은 받지 않아요’ 는 사실과 달랐다 — 1.5만원(15,000원)처럼 원으로 딱 떨어지는 단위 금액은 받고(V22.9.149 정기 화면 미리 보기와
+    // 같은 서버 판독기 parseBudgetFormAmount), 100.5원처럼 원으로 딱 떨어지지 않는 금액만 받지 않는다. 읽기는 그대로, 글만 고친다.
+    case "reserve_amount_invalid": return escapeHtml("일정 금액은 원 단위 숫자로 넣어 주세요(예: 850000 · 850,000원 · 85만원 · 1.5만원). 원으로 딱 떨어지지 않는 금액(100.5원)과 달러·유로 같은 다른 돈 단위는 받지 않아요. 저장하지 않았습니다.");
     case "recurring_changed_elsewhere": return escapeHtml("다른 곳에서 먼저 바뀌어 저장하지 않았어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.");
     case "recurring_reload_required": return escapeHtml("예전에 연 화면에서 보낸 고치기라 저장하지 않았어요. ‘정기 수입·지출’ 화면을 새로 열어 다시 고쳐 주세요.");
     case "recurring_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았습니다. 두 번 누른 경우 첫 요청이 저장했을 수 있으니 목록을 먼저 확인해 주세요.");

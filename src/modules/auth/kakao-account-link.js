@@ -252,18 +252,25 @@ async function withKakaoSkillIdentityResolution(env, rawKey, task) {
 // 같은 뜻 — 일을 줄이는 데만 쓰고 사용자를 고르거나 쓰기를 허락하지 않는다, B-0). 예전에는 그런 별칭이 실린 1:1 말마다 답 뒤에 전역 식별 잠금을 잡고
 // (잡기·풀기) 식별 표 전체를 읽어 이미 연결된 별칭을 다시 확인했다(말 한 번에 DB 호출 4회 더 — 18 대 14). 기억은 같은 표(위 Map)에 따로 이름 붙인
 // 칸으로 두어 표를 비우는 곳에서 함께 비워진다. 기억한 사용자와 이 요청의 사용자가 다르면(계정 통합 등) 기억을 쓰지 않는다.
-const KAKAO_IDENTITY_ALIAS_DONE_MS_V229164 = 24 * 60 * 60 * 1000;
+// V22.9.164 Codex 처음 검토 W-R1: 이 기억은 10분이다(앱 별칭의 위 기억 24시간은 그대로). 기억하는 동안은 식별 표를 다시 보지 않으므로, 표에서 별칭이
+// 빠지면 그동안 다시 잇지 않는다 — 그 사이 같은 plusfriendUserKey 를 다른 봇 키로만 보내면 새 사용자가 생길 수 있었다(24시간). 운영 코드에는 표에서
+// 별칭을 지우는 길이 없다: 표를 쓰는 곳은 식별 저장(kakao/identity-chat-first.js — 비었거나 같은 사람일 때만 더하고, 다른 사람이면 충돌 오류)과
+// 계정 통합(admin/identity-merge.js — 보조 계정의 별칭을 주 계정으로 옮김)뿐이고, 둘 다 잠금 안에서 표 전체를 다시 읽어 더하거나 옮겨 쓴다. 통합 뒤에는
+// 요청의 사용자가 주 계정으로 바뀌어 기억(별칭 + 보조 계정)이 맞지 않으므로 다시 확인한다. 그래서 이 창은 표를 손으로 고친(지운) 때만 생기고 최대 10분이다.
+// 칸 이름(kind)은 "alias" — 아래 정리 고리가 24시간 칸("verified")과 따로 10분 지난 칸을 비운다.
+const KAKAO_IDENTITY_ALIAS_DONE_MS_V229164 = 10 * 60 * 1000;
 function kakaoIdentityAliasDoneKeyV229164(alias = "") { return `identity-alias\n${alias}`; }
 function kakaoIdentityAliasVerifiedV229164(alias = "", userId = "") {
   const done = AB_KAKAO_IDENTITY_WORK_DONE.get(kakaoIdentityAliasDoneKeyV229164(alias));
-  return !!done && done.kind === "verified" && done.userId === String(userId) && Date.now() - done.at < KAKAO_IDENTITY_ALIAS_DONE_MS_V229164;
+  return !!done && done.kind === "alias" && done.userId === String(userId) && Date.now() - done.at < KAKAO_IDENTITY_ALIAS_DONE_MS_V229164;
 }
 function rememberKakaoIdentityAliasesV229164(aliases = [], userId = "") {
   const now = Date.now();
+  for (const [key, value] of AB_KAKAO_IDENTITY_WORK_DONE) if (value?.kind === "alias" && now - value.at >= KAKAO_IDENTITY_ALIAS_DONE_MS_V229164) AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
   for (const alias of aliases) {
     const key = kakaoIdentityAliasDoneKeyV229164(alias);
     AB_KAKAO_IDENTITY_WORK_DONE.delete(key);
-    AB_KAKAO_IDENTITY_WORK_DONE.set(key, { userId: String(userId), at: now, kind: "verified" });
+    AB_KAKAO_IDENTITY_WORK_DONE.set(key, { userId: String(userId), at: now, kind: "alias" });
   }
   while (AB_KAKAO_IDENTITY_WORK_DONE.size > 2000) AB_KAKAO_IDENTITY_WORK_DONE.delete(AB_KAKAO_IDENTITY_WORK_DONE.keys().next().value);
 }

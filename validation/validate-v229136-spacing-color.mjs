@@ -304,9 +304,10 @@ await checkAsync(() => withClock(DAY, () => fixture(async (fx) => {
     // B-2. 스크립트 안의 글은 그대로(표시가 들어가지 않는다).
     check(() => { const scripts = scriptsOf(home); ok(scripts.length > 0 && scripts.every((block) => !block.includes("data-ab-rv-off")), `B-2 홈의 스크립트 ${scripts.length}개에 표시가 들어가지 않는다`); }, "scripts untouched");
     // B-3. 표시한 링크도 그대로 눌린다 — 누르면 그 방 홈으로 돌아와 띠가 알린다(예전과 같은 길).
+    // V22.9.164 Codex 처음 검토 W-R10: 돌려보내는 주소에 누른 화면(rv_back — 로그인 뒤 돌아갈 곳)이 함께 붙는다. 기대값을 그 정확한 주소로 바꿨다.
     for (const path of ["/menu", "/my/settings"]) {
       const opened = await go(fx, `${path}?household_id=${hh}`, { jar });
-      check(() => ok(opened.status === 303 && opened.location.endsWith(`/app?household_id=${encodeURIComponent(hh)}&rv=login`), `B-3 표시한 ${path} 을 누르면 그 방 홈(rv=login)으로 돌아온다(${opened.status} ${opened.location})`), `bounce ${path}`);
+      check(() => ok(opened.status === 303 && opened.location.endsWith(`/app?household_id=${encodeURIComponent(hh)}&rv=login&rv_back=${encodeURIComponent(`${path}?household_id=${hh}`)}`), `B-3 표시한 ${path} 을 누르면 그 방 홈(rv=login)으로 돌아온다(${opened.status} ${opened.location})`), `bounce ${path}`);
     }
     // B-4. 띠를 붙이지 않는 화면에는 표시가 없다: 같은 가계부를 보통 세션으로, 로그인 전 공개 화면.
     const normal = await go(fx, `/app?household_id=${hh}`, { cookie: await fx.cookieFor(WEB_USER) });
