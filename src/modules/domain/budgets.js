@@ -694,12 +694,16 @@ function kakaoCategoryAskTextV229162(usage = {}, monthLabel = "이번 달") {
 // 예산이나 기록을 못 읽음(던진다 → 호출부의 시간 상자가 빈 값으로 받는다).
 const KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123 = 1000;
 // V22.9.162: 읽기 자체는 ② 의 분류 물음(kakaoCategoryMonthDataV229162)과 함께 쓴다 — 같은 세 읽기(예산 1·기록 1·환불은 플래그가 켜진 곳만)다.
-async function kakaoMonthUsageReadV229162(env, householdId = "", month = "") {
+// V22.9.163 ②·④(b): 저장 답의 읽기만 두 가지를 더 받는다(호출 수 그대로 — 같은 한 번의 읽기). since = 읽기 시작을 그 달 1일보다 앞당길 날(월요일 그날 첫
+// 기록의 지난주 한 장 — 그 달 1일보다 늦으면 1일 그대로), withSourceKey = 기록의 입력자 칸(카카오 기록의 채팅 키 — 단톡방의 혼자 쓰는 방 한 줄). 환불 차감은
+// 그 달만 읽는다(그 달 한 줄의 숫자 그대로 — 지난주 한 장은 환불 연결을 켠 곳에서는 붙이지 않는다). 분류 물음(아래 kakaoCategoryMonthDataV229162)은 그대로다.
+async function kakaoMonthUsageReadV229162(env, householdId = "", month = "", { since = "", withSourceKey = false } = {}) {
   const end = nextMonthStart(month);
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(String(since)) && since < `${month}-01` ? String(since) : `${month}-01`;
   const params = new URLSearchParams();
-  params.set("select", "id,type,amount,category,user_id,transaction_date");
+  params.set("select", withSourceKey ? "id,type,amount,category,user_id,transaction_date,source_user_key" : "id,type,amount,category,user_id,transaction_date");
   params.set("household_id", `eq.${householdId}`);
-  params.set("transaction_date", `gte.${month}-01`);
+  params.set("transaction_date", `gte.${start}`);
   params.append("transaction_date", `lt.${end}`);
   params.set("order", "transaction_date.desc,id.desc");
   params.set("limit", String(KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123));
@@ -708,13 +712,17 @@ async function kakaoMonthUsageReadV229162(env, householdId = "", month = "") {
     supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" }),
     loadRefundDeductions(env, { householdId, start: `${month}-01`, end }),
   ]);
-  return { budgets, rows, refund };
+  return { budgets, rows, refund, start };
 }
-async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "") {
+// V22.9.163: rows = 그 달 기록만(그 달 한 줄·분류 단추·혼자 쓰는 방 한 줄은 예전처럼 그 달 기록만 센다), allRows = 읽은 기록 전부(앞당긴 날부터 — 지난주 한 장),
+// start = 읽은 첫날. 1,000행 상한은 읽은 기록 전부에 건다(닿으면 줄과 한 장 모두 빠진다 — 잘렸을 수 있다).
+async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "", options = {}) {
   if (!householdId || !/^\d{4}-\d{2}$/.test(String(month))) return null;
-  const { budgets, rows, refund } = await kakaoMonthUsageReadV229162(env, householdId, month);
+  const { budgets, rows, refund, start } = await kakaoMonthUsageReadV229162(env, householdId, month, options);
   if (!Array.isArray(rows) || rows.length >= KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123 || refund?.failed) return null;
-  return { month: String(month), budgets, rows, refundDeductions: safeArray(refund?.entries) };
+  const monthStart = `${month}-01`;
+  const monthRows = start < monthStart ? rows.filter((row) => String(row?.transaction_date || "") >= monthStart) : rows;
+  return { month: String(month), budgets, rows: monthRows, refundDeductions: safeArray(refund?.entries), allRows: rows, start };
 }
 // V22.9.162 ②: 분류 물음의 자료. 1,000행에 닿으면 숫자 대신 안내를 쓰게 ‘capped’ 로 따로 알린다. 기록·환불을 못 읽으면 ‘failed’(예산 읽기 실패는 던진다).
 async function kakaoCategoryMonthDataV229162(env, householdId = "", month = "") {
@@ -742,6 +750,42 @@ function kakaoSaveCategoryTopV229162(data = null, saved = {}) {
   const rows = kakaoSaveFeedbackRowsV229162(data, saved);
   if (!rows) return [];
   return kakaoCategoryUsageV229162(rows, data.budgets, saved?.category, { refundDeductions: data.refundDeductions }).top.map((entry) => entry.category);
+}
+
+// V22.9.163 ④: 지난주 숫자. ‘지난주 요약’ 한 장(kakao/household-budget-commands.js kakaoDateSummaryParts)과 월요일 그날 첫 기록의 짧은 한 장
+// (kakao/transaction-save.js)이 이 함수로 센다 — 두 곳의 숫자가 같다. rows = 그 주의 기록(지운 기록은 읽기에서 이미 빠짐), refundEntries = 환급 날짜가 그 주인
+// 연결 환불 차감(요약과 같은 규칙 — 지출에서 빼되 0 아래로 내리지 않고, 분류에서도 뺀다). 분류는 금액이 큰 차례(같으면 이름 차례 — 두 읽기의 정렬이 달라도 같은 차례).
+function kakaoWeekSpendV229163(rows = [], refundEntries = []) {
+  const expenses = safeArray(rows).filter((row) => row && row.type !== "income");
+  const gross = expenses.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const entries = safeArray(refundEntries).filter(Boolean);
+  const applied = refundDeductionApplied(gross, entries);
+  const byCategory = Object.create(null);
+  for (const row of expenses) { const name = row.category || "기타"; byCategory[name] = (byCategory[name] || 0) + Number(row.amount || 0); }
+  for (const entry of entries) { const name = entry.category || "기타"; if (byCategory[name]) byCategory[name] = Math.max(0, byCategory[name] - Number(entry.amount)); }
+  const categories = Object.entries(byCategory).filter(([, value]) => !entries.length || value > 0)
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { expense: gross - applied.applied, count: expenses.length, categories, applied };
+}
+// 지지난주 대비 한 줄. 지지난주 지출이 0건이면 줄이 없다. long = ‘지난주 요약’ 한 장(지지난주 금액을 괄호로 함께).
+function kakaoWeekCompareLineV229163(current = {}, previous = {}, { long = false } = {}) {
+  if (!Number(previous?.count)) return "";
+  const diff = Number(current?.expense || 0) - Number(previous?.expense || 0);
+  if (!diff) return "지지난주와 같아요";
+  const line = `지지난주보다 ${numberWithCommas(Math.abs(diff))}원 ${diff > 0 ? "더" : "덜"} 썼어요`;
+  return long ? `${line} (${numberWithCommas(previous.expense)}원)` : line;
+}
+// 날짜 글(YYYY-MM-DD)을 days 만큼 옮긴다(UTC 로 셈 — 실행 환경의 시간대와 상관없다). 날짜 꼴이 아니면 "".
+function kakaoShiftYmdV229163(ymd = "", days = 0) {
+  const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(days || 0))).toISOString().slice(0, 10);
+}
+// ‘M/D’ 꼴(앞 0 없음). [start, endExclusive) 기간은 ‘M/D~M/D’(끝날 = endExclusive 전날).
+function kakaoWeekRangeTextV229163(start = "", endExclusive = "") {
+  const md = (ymd) => { const m = String(ymd || "").match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? `${Number(m[1])}/${Number(m[2])}` : ""; };
+  const first = md(start), last = md(kakaoShiftYmdV229163(endExclusive, -1));
+  return first && last ? `${first}~${last}` : "";
 }
 
 // V22.9.37: 이 묶음에서 새로 생긴 안내 코드. formatMessage 는 모르는 코드를 일반 안내로 닫으므로 예산·정기·설정 화면이
@@ -776,7 +820,9 @@ export {
   fetchRecurringMarkerRows, fetchRecurringRuleByIdStrict, fetchRecurringStrict,
   kakaoBudgetStatusParts, kakaoCategoryAskTextV229162, kakaoCategoryMonthDataV229162,
   kakaoCategoryUsageV229162, kakaoSaveCategoryTopV229162, kakaoSaveFeedbackDataV229123,
-  kakaoSaveFeedbackFromDataV229123, kakaoSaveFeedbackTextV229123, optionalSupabase,
-  recurringRuleRevMatchesV229159, recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
+  kakaoSaveFeedbackFromDataV229123, kakaoSaveFeedbackRowsV229162, kakaoSaveFeedbackTextV229123,
+  kakaoShiftYmdV229163, kakaoWeekCompareLineV229163, kakaoWeekRangeTextV229163,
+  kakaoWeekSpendV229163, optionalSupabase, recurringRuleRevMatchesV229159, recurringRuleRevV229159,
+  recurringRuleSaveUnchangedV229159,
 };
 // @build:exports-end

@@ -110,7 +110,7 @@ await withFixture("g1", async (f) => {
 await withFixture("g2", async (f) => {
   const fresh = await say(f, "안녕");
   // V22.9.115: 가계부 없는 방에서 봇을 부르기만 해도(기록이 아니어도) 첫 호출자를 소유자로 공동 가계부가 준비된다.
-  ok(fresh.text.startsWith("이 방의 공동 가계부를 준비했어요. 첫 호출자인 내가 소유자예요."), `g2: a non-record in a new room provisions the room for the first caller (${fresh.text.slice(0, 80)})`);
+  ok(fresh.text.startsWith("이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 처음 부른 분이 소유자예요."), `g2: a non-record in a new room provisions the room for the first caller (${fresh.text.slice(0, 80)})`);
   ok(!/방금 (?:입력한 )?기록은 어디에도 저장하지 않았어요/.test(fresh.text), "g2: a non-record is not described as a rejected record");
   ok(!/다시 만들지 않/.test(fresh.text), "g2: a new room is not described as retired");
   const start = await say(f, "시작");

@@ -144,7 +144,7 @@ async function roomFixture(task) {
   ok(members.includes('action="/my/household/transfer-owner"') && members.includes(">소유자 양도</button>") && members.includes('const transfer = owner || !viewerIsOwner || !["admin", "member"].includes(role) ? ""'), "0 참여자 화면: 소유자가 보는 관리자·구성원 카드에만 ‘소유자 양도’ 단추");
   ok(members.includes("봇을 부르거나 거래를 보낸 사람이 승인 없이 구성원이 됩니다") && guide.includes("봇을 한 번도 부르지 않은 사람은 참여 전이라 빠집니다") && links.includes("봇을 부르거나 거래를 보내는 참여자는 승인 없이"), "0 안내 문구가 ‘봇을 부르거나 거래를 보낸 사람’ 으로 바뀌었다(참여자 화면·공개 안내·연결 안내)");
   ok(!/무료/.test(members) && !/무료/.test(guide.slice(guide.indexOf("모임 총무로 쓰기"), guide.indexOf("모임 총무로 쓰기") + 3000)), "0 바뀐 문구에 ‘무료’ 말이 없다");
-  for (const needle of ["joinKakaoRoomOnCallV229115", "prependKakaoRoomJoinNoticeV229115", "handleMyOwnerTransfer", "/my/household/transfer-owner", "owner_transfer_partial", "첫 호출자인 내가 소유자예요"]) ok(bundle.includes(needle), `0 번들에 ${needle} 가 있다`);
+  for (const needle of ["joinKakaoRoomOnCallV229115", "prependKakaoRoomJoinNoticeV229115", "handleMyOwnerTransfer", "/my/household/transfer-owner", "owner_transfer_partial", "처음 부른 분이 소유자예요"]) ok(bundle.includes(needle), `0 번들에 ${needle} 가 있다`);
   const pkg = JSON.parse(read("package.json"));
   ok(pkg.scripts?.["validate:room-join-v229115"] === "node validation/validate-room-join-v229115.mjs", "0 package.json 에 검사가 등록돼 있다");
   ok(read(".codex/scripts/verify-repository.mjs").includes("validation/validate-room-join-v229115.mjs"), "0 하네스에 검사가 등록돼 있다");
@@ -164,8 +164,8 @@ await roomFixture(async (fx) => {
   eq(fx.db.households.length, householdsBefore + 1, "1 가계부는 하나만 늘었다");
   eq(roleOf(fx, u1?.id, household?.id), "owner", "1 첫 호출자가 소유자다");
   eq(linkRows(fx).length, 1, "1 방 ↔ 가계부 연결 항목이 하나 생겼다");
-  ok(start.text.includes(`이 방 가계부: ${ROOM_HOUSEHOLD_NAME}`) && start.text.includes("첫 호출자인 내가 소유자예요"), `1 ‘시작’ 답이 방 가계부와 소유자를 말한다 (${start.text.split("\n").slice(0, 3).join(" / ")})`);
-  ok(start.text.includes("봇을 부르는 참여자는 자동으로 구성원이 돼요"), "1 ‘시작’ 답이 호출만으로 참여함을 말한다");
+  ok(start.text.includes(`이 방 가계부: ${ROOM_HOUSEHOLD_NAME}`) && start.text.includes("처음 부른 분이 소유자예요"), `1 ‘시작’ 답이 방 가계부와 소유자를 말한다 (${start.text.split("\n").slice(0, 3).join(" / ")})`);
+  ok(start.text.includes("봇을 부르거나 기록하는 사람은 자동으로 구성원이 돼요"), "1 ‘시작’ 답이 호출만으로 참여함을 말한다");
   eq(fx.db.transactions.filter((row) => row.household_id === household?.id).length, 0, "1 기록은 저장되지 않았다(호출만)");
   ok(start.before <= 34 && start.total <= 44, `1 방 가계부를 만드는 ‘시작’ 의 저장소 호출: 답 전 ${start.before} ≤ 34 · 전체 ${start.total} ≤ 44`);
   fx.measure = { createStart: { before: start.before, total: start.total } };
@@ -190,8 +190,10 @@ await roomFixture(async (fx) => {
   const u3 = userByKey(fx, U.u3);
   eq(roleOf(fx, u3?.id, household?.id), "member", "3 ‘웹가계부’ 를 부른 사람은 구성원이 된다");
   // V22.9.118 P-3: 처음 들어간 답의 참여 한 줄 말풍선은 약관 안내 한 줄 + 이용약관·개인정보처리방침 단추를 단 카드가 된다(말풍선 수는 그대로).
+  // V22.9.163 ③: 이름이 기본 이름(카카오사용자)이면 참여 한 줄 아래에 이름 정하는 법 한 줄이 붙는다(묻기만 한 참여는 사람 수 없이).
   eq(card.outputs[0]?.textCard?.description, `이 방 가계부 ‘${ROOM_HOUSEHOLD_NAME}’에 참여했어요.
-말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.`, "3 카드 앞에 참여 한 줄");
+이름은 ‘@말해가계부 내 이름 민지’ 처럼 정할 수 있어요.
+말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.`, "3 카드 앞에 참여 한 줄(기본 이름이면 이름 정하는 줄)");
   const button = card.outputs[1]?.textCard?.buttons?.[0] || {};
   ok(button.action === "webLink" && household?.id && button.webLinkUrl === `${BASE}/my?room=${household.id}` && card.outputs[1]?.textCard?.description?.includes("아래 버튼을 누르면 이 방 가계부가 열려요"), "3 카드 글은 예전 그대로이고 단추는 /my 에 이 방 가계부 표식만 붙는다(V22.9.129)");
   const opened = await go(fx, tapped("/my", { user: U.u3 }));
@@ -226,8 +228,10 @@ await roomFixture(async (fx) => {
   const summary = await say(fx, "이번 달 요약", { user: U.u7, room: ROOM });
   eq(roleOf(fx, userByKey(fx, U.u7)?.id, household?.id), "member", "6 ‘이번 달 요약’ 을 부른 사람은 구성원이 된다");
   // V22.9.118 P-3: 참여 한 줄 말풍선에 약관 안내 한 줄 + 링크 단추가 붙는다(말풍선 수는 그대로 2).
+  // V22.9.163 ③: 기본 이름이면 이름 정하는 줄이 더 붙는다(아래 9 의 ‘대기자’ 처럼 이름을 정해 둔 사람에게는 붙지 않는다).
   eq(summary.outputs[0]?.textCard?.description, `이 방 가계부 ‘${ROOM_HOUSEHOLD_NAME}’에 참여했어요.
-말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.`, "6 답 맨 앞에 참여 한 줄");
+이름은 ‘@말해가계부 내 이름 민지’ 처럼 정할 수 있어요.
+말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.`, "6 답 맨 앞에 참여 한 줄(기본 이름이면 이름 정하는 줄)");
   ok(summary.outputs.length === 2 && !summary.text.includes("참여 전") && !summary.text.includes("기록을 한 번 보내면"), `6 그 뒤에 요약 답이 이어진다(‘참여 전’ 안내가 아님) (${summary.text.split("\n")[1] || ""})`);
   const summaryAgain = await say(fx, "이번 달 요약", { user: U.u7, room: ROOM });
   ok(summaryAgain.outputs.length === 1 && !summaryAgain.text.includes("참여했어요"), "6-b 구성원의 같은 명령에는 한 줄이 없다");
@@ -243,7 +247,7 @@ await roomFixture(async (fx) => {
   const inferred = await say(fx, "시작", { user: U.u8, inferredRoom: ROOM_INFERRED });
   eq(roomHouseholds(fx).length, 1, "7-b 명시되지 않은(추정) 방 키로는 가계부를 만들지 않는다");
   ok(!fx.db.household_members.some((row) => String(row.user_id) === String(userByKey(fx, U.u8)?.id || "none")), "7-b 추정 방 키로는 들이지 않는다");
-  ok(!inferred.text.includes("첫 호출자인 내가 소유자예요"), "7-b 추정 방 키 답은 소유자를 말하지 않는다");
+  ok(!inferred.text.includes("처음 부른 분이 소유자예요"), "7-b 추정 방 키 답은 소유자를 말하지 않는다");
 
   // 8. 나간 이력: 웹에서 나간 뒤 다시 부르면 자동으로 들이지 않는다
   const leftU2 = await post(fx, "/my/household/leave", { household_id: household.id, month: "2026-11", understand_history: "1" }, { cookie: await fx.cookieFor(u2.id) });
@@ -359,7 +363,7 @@ await roomFixture(async (fx) => {
   const household = roomHouseholds(fx)[0];
   ok(household?.id && roleOf(fx, u13?.id, household.id) === "owner", "18 첫 기록은 예전처럼 가계부를 만들고 소유자가 된다");
   eq(fx.db.transactions.length, before + 1, "18 기록이 저장된다");
-  ok(saved.text.includes("공동 가계부를 준비했어요") && saved.text.includes("첫 호출자인 내가 소유자예요") && saved.text.includes("양도할 수 있어요"), `18 첫 기록 안내가 소유자와 양도를 말한다 (${saved.text.split("\n").slice(0, 3).join(" / ")})`);
+  ok(saved.text.includes("공동 가계부를 준비했어요") && saved.text.includes("처음 부른 분이 소유자예요") && saved.text.includes("양도할 수 있어요"), `18 첫 기록 안내가 소유자와 양도를 말한다 (${saved.text.split("\n").slice(0, 3).join(" / ")})`);
   const second = await say(fx, "커피 4500원", { user: U.u15, room: ROOM_RECORD });
   eq(roleOf(fx, userByKey(fx, U.u15)?.id, household.id), "member", "18-b 두 번째 사람의 기록도 예전처럼 구성원 + 저장");
   eq(fx.db.transactions.length, before + 2, "18-b 두 번째 기록도 저장된다");

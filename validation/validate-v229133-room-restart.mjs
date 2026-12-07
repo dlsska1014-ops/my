@@ -293,7 +293,7 @@ await scene("연결된 방·새 방·만드는 중인 방·1:1·확인되지 않
   const startLike = await say(fx, "@말해가계부 시작", { user: U3, room: hex66("room-fresh-start") });
   const onFresh = await say(fx, RESTART, { user: U3, room: fresh });
   check(() => eq(onFresh.text.replace(/\s+/g, " "), startLike.text.replace(/\s+/g, " "), "R-5 한 번도 연결된 적 없는 방에서는 ‘시작’ 과 같은 답이다"), "fresh like start");
-  check(() => ok(onFresh.text.includes("첫 호출자인 내가 소유자예요") && ownersOf(fx, linkedHouseholdOf(fx, fresh)).includes(userByKey(fx, U3)?.id) && !onFresh.text.startsWith(DONE_TEXT), "R-5 그 방은 예전처럼 첫 호출로 준비된다(새로 시작 답이 아니다)"), "fresh prepared the old way");
+  check(() => ok(onFresh.text.includes("처음 부른 분이 소유자예요") && ownersOf(fx, linkedHouseholdOf(fx, fresh)).includes(userByKey(fx, U3)?.id) && !onFresh.text.startsWith(DONE_TEXT), "R-5 그 방은 예전처럼 첫 호출로 준비된다(새로 시작 답이 아니다)"), "fresh prepared the old way");
   // 만드는 중인 방: 새로 만들지 않고 ‘시작’ 과 같은 답이다.
   const preparing = hex66("room-preparing"), preparingStart = hex66("room-preparing-start");
   for (const room of [preparing, preparingStart]) putSetting(fx, `kakao_group_first_v22931:${sha(room)}`, JSON.stringify({ version: 1, group_key: room, owner_id: "u-nobody", candidate_id: "11111111-1111-4111-8111-111111111111", phase: "create_sent", created_at: new Date().toISOString() }));

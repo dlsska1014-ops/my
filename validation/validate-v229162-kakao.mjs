@@ -439,7 +439,7 @@ await scene(async (fx) => {
   addTx(fx, { date: "2026-12-03", amount: 5000, category: "교통", memo: "버스" });
   const first = await say(fx, "모모네 13000원");
   check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 기타지출"), `③ 기타지출 저장(준비) (${head(first.text)})`), "③ top");
-  check(() => eq(JSON.stringify(first.buttons.slice(0, 3)), JSON.stringify(["외식→12월 5일 수정 01번 모모네 분류 외식", "카페/간식→12월 5일 수정 01번 모모네 분류 카페/간식", "교통→12월 5일 수정 01번 모모네 분류 교통"]),
+  check(() => eq(JSON.stringify(first.buttons.slice(0, 3)), JSON.stringify(["외식→2026년 12월 5일 수정 01번 모모네 13000원 분류 외식", "카페/간식→2026년 12월 5일 수정 01번 모모네 13000원 분류 카페/간식", "교통→2026년 12월 5일 수정 01번 모모네 13000원 분류 교통"]),
     `③ 이번 달 많이 쓴 분류 셋이 맨 앞(1:1 단추는 오늘 기록도 날짜를 넣는다 — Codex 처음 검토 P1) (${first.buttons.join(" / ")})`), "③ top");
   check(() => ok(first.buttons.length > 3 && first.buttons.slice(3).every((b) => !/분류 \S+$/.test(b)), `③ 분류 단추 뒤에 요약 단추 (${first.buttons.join(" / ")})`), "③ top");
   const edited = await say(fx, sendOf(first, "외식"));
@@ -503,15 +503,15 @@ await scene(async (fx) => {
 // 기본값(이번 달 기록 없음) · 어제 날짜(1:1 은 날짜 붙은 단추 · 단톡방은 단추 없음) · 낱말 둘(가장 긴 뒤 낱말로 단추, 기억 없음) · 막는 말만(단추 없음).
 await scene(async (fx) => {
   const reply = await say(fx, "모모네 13000원");
-  check(() => eq(JSON.stringify(catButtons(reply)), JSON.stringify(["외식→12월 5일 수정 01번 모모네 분류 외식", "카페/간식→12월 5일 수정 01번 모모네 분류 카페/간식", "장보기→12월 5일 수정 01번 모모네 분류 장보기"]),
+  check(() => eq(JSON.stringify(catButtons(reply)), JSON.stringify(["외식→2026년 12월 5일 수정 01번 모모네 13000원 분류 외식", "카페/간식→2026년 12월 5일 수정 01번 모모네 13000원 분류 카페/간식", "장보기→2026년 12월 5일 수정 01번 모모네 13000원 분류 장보기"]),
     `③ 기록 없는 달은 외식·카페/간식·장보기 (${reply.buttons.join(" / ")})`), "③ defaults");
   const past = await say(fx, "어제 하늘정원 7000원");
-  check(() => eq(catButtons(past)[0], "외식→12월 4일 수정 01번 하늘정원 분류 외식", `③ 어제 기록은 날짜 붙은 단추 (${past.buttons.join(" / ")})`), "③ past");
+  check(() => eq(catButtons(past)[0], "외식→2026년 12월 4일 수정 01번 하늘정원 7000원 분류 외식", `③ 어제 기록은 날짜 붙은 단추 (${past.buttons.join(" / ")})`), "③ past");
   const pastEdit = await say(fx, "12월 4일 수정 01번 하늘정원 분류 외식");
   check(() => ok(pastEdit.text.endsWith(TEXT.remember("하늘정원", "은", "외식", "으로")), `③ 날짜 붙은 단추 → 고침 + 기억 (${head(pastEdit.text)})`), "③ past");
   check(() => eq(fx.db.transactions.find((r) => r.memo === "하늘정원")?.category, "외식", "③ 어제 기록 분류 = 외식"), "③ past");
   const two = await say(fx, "모모네 하하네 9000원");
-  check(() => eq(catButtons(two)[0], "외식→12월 5일 수정 02번 하하네 분류 외식", `③ 낱말 둘 → 가장 긴 뒤 낱말로 단추 (${two.buttons.join(" / ")})`), "③ two");
+  check(() => eq(catButtons(two)[0], "외식→2026년 12월 5일 수정 02번 하하네 9000원 분류 외식", `③ 낱말 둘 → 가장 긴 뒤 낱말로 단추 (${two.buttons.join(" / ")})`), "③ two");
   const twoEdit = await say(fx, "수정 02번 하하네 분류 외식");
   check(() => ok(twoEdit.text.includes("02번 분류를 '외식'으로 변경했어요") && !twoEdit.text.includes(TEXT.rememberMark), `③ 낱말 둘 → 고치지만 기억 안 함 (${head(twoEdit.text)})`), "③ two");
   const blocked = await say(fx, "결제 8000원");
@@ -548,11 +548,11 @@ await scene(async (fx) => {
   await say(fx, "하하 5000원");
   const second = await say(fx, "모모 6000원");
   const old = sendOf(second, "외식");
-  check(() => eq(old, "12월 5일 수정 02번 모모 분류 외식", `③ 옛 단추(준비) (${second.buttons.join(" / ")})`), "③ old partial");
+  check(() => eq(old, "2026년 12월 5일 수정 02번 모모 6000원 분류 외식", `③ 옛 단추(준비) (${second.buttons.join(" / ")})`), "③ old partial");
   await say(fx, "모모상점 7000원");
   await say(fx, "삭제 01번");
   const pressed = await pressOld(fx, old);
-  check(() => eq(pressed.reply.text, "02번 - 모모상점 / 7,000원 / - / 기타지출\n번호가 바뀌었어요. ‘12월 5일 기록 보기’ 에서 번호를 확인해 주세요.",
+  check(() => eq(pressed.reply.text, "02번 - 모모상점 / 7,000원 / - / 기타지출\n번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요.",
     `③ 부분 일치(‘모모’ ⊂ ‘모모상점’) → 고치지 않음 (${head(pressed.reply.text)})`), "③ old partial");
   check(() => eq(pressed.reply.result, "clarify", "③ 부분 일치 → 되묻기"), "③ old partial");
   check(() => ok(!pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 부분 일치 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old partial");
@@ -566,15 +566,16 @@ await scene(async (fx) => {
   check(() => eq(twice.reply.text, "01번 - 모모 / 6,000원 / - / 외식\n이미 ‘외식’ 분류예요. 아무것도 바꾸지 않았어요.", `③ 두 번 누름 → 이미 그 분류 (${head(twice.reply.text)})`), "③ old twice");
   check(() => ok(twice.reply.result === "ok" && !twice.changed.length && !twice.writes && twice.keywordsSame, `③ 두 번 누름 → 처리함(${twice.reply.result})·바뀐 기록 ${twice.changed.length}·키워드 쓰기 ${twice.writes}`), "③ old twice");
   const other = await pressOld(fx, sendOf(first, "카페/간식"));
-  check(() => eq(other.reply.text, "01번 - 모모 / 6,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.",
+  check(() => eq(other.reply.text, "01번 - 모모 / 6,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘2026년 12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.",
     `③ 같은 기록의 다른 분류 단추 → 고치지 않고 보통 명령 안내 (${head(other.reply.text)})`), "③ old twice");
   check(() => ok(other.reply.result === "clarify" && !other.changed.length && !other.writes && other.keywordsSame, `③ 다른 분류 단추 → 되묻기·바뀐 기록 ${other.changed.length}·키워드 쓰기 ${other.writes}`), "③ old twice");
-  // 같은 메모의 둘째 기록(기억한 키워드로 외식) 뒤 첫 기록을 지우면 둘째가 01번 — 옛 01번 단추는 이미 외식이라 고치지 않는다.
+  // 같은 메모의 둘째 기록(기억한 키워드로 외식) 뒤 첫 기록을 지우면 둘째가 01번 — 옛 01번 단추는 고치지 않는다. V22.9.163 ⑤: 단추 글에 금액(6000원)이 들어
+  // 당겨진 기록(6,500원)은 단추가 가리키던 기록이 아니다 — ‘번호가 바뀌었어요’ 로 답한다(예전: 이미 외식이라 ‘지금 ‘외식’ 분류라 …’).
   const sameMemo = await say(fx, "모모 6500원");
   check(() => ok(sameMemo.text.startsWith("02번 - 모모 / 6,500원 / - / 외식"), `③ 같은 메모 둘째 기록(준비) (${head(sameMemo.text)})`), "③ old same memo");
   await say(fx, "삭제 01번");
   const shiftedSame = await pressOld(fx, sendOf(first, "카페/간식"));
-  check(() => ok(shiftedSame.reply.text.endsWith("지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.") && shiftedSame.reply.text.startsWith("01번 - 모모 / 6,500원"),
+  check(() => ok(shiftedSame.reply.text.endsWith("번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요.") && shiftedSame.reply.text.startsWith("01번 - 모모 / 6,500원"),
     `③ 같은 메모가 당겨진 번호 → 고치지 않음 (${head(shiftedSame.reply.text)})`), "③ old same memo");
   check(() => ok(!shiftedSame.changed.length && !shiftedSame.writes && shiftedSame.keywordsSame, `③ 같은 메모가 당겨진 번호 → 바뀐 기록 ${shiftedSame.changed.length}·키워드 쓰기 ${shiftedSame.writes}`), "③ old same memo");
 });
@@ -586,7 +587,7 @@ await scene(async (fx) => {
   const there = await say(fx, "하하 5000원");
   check(() => ok(there.text.includes("하하 / 5,000원") && fx.db.transactions.some((r) => r.household_id === "house-trip" && r.memo === "하하"), `③ 가계부 바꿈(준비) (${head(there.text)})`), "③ old switch");
   const pressed = await pressOld(fx, old);
-  check(() => ok(pressed.reply.text.endsWith("번호가 바뀌었어요. ‘12월 5일 기록 보기’ 에서 번호를 확인해 주세요."), `③ 가계부를 바꾼 뒤 옛 단추 → 고치지 않음 (${head(pressed.reply.text)})`), "③ old switch");
+  check(() => ok(pressed.reply.text.endsWith("번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요."), `③ 가계부를 바꾼 뒤 옛 단추 → 고치지 않음 (${head(pressed.reply.text)})`), "③ old switch");
   check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 가계부 바꾼 뒤 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old switch");
   check(() => eq(fx.db.transactions.find((r) => r.memo === "모모")?.category, "기타지출", "③ 앞 가계부의 기록도 그대로"), "③ old switch");
 });
@@ -642,7 +643,7 @@ await scene(async (fx) => {
   putSetting(fx, "payment_assets:house-home", JSON.stringify([...assets, { id: "pa-v162-pocket", name: "하늘주머니", kind: "cash" }]));
   const saved = await say(fx, "하하네 하늘주머니 9000원");
   const send = sendOf(saved, "외식");
-  check(() => eq(send, "12월 5일 수정 01번 하하네 분류 외식", `③ 결제수단 이름을 뺀 낱말로 단추 (${head(saved.text)} / ${saved.buttons.join(" / ")})`), "③ methods");
+  check(() => eq(send, "2026년 12월 5일 수정 01번 하하네 9000원 분류 외식", `③ 결제수단 이름을 뺀 낱말로 단추 (${head(saved.text)} / ${saved.buttons.join(" / ")})`), "③ methods");
   const pressed = await pressOld(fx, send);
   check(() => ok(pressed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && pressed.reply.text.endsWith(TEXT.remember("하하네", "는", "외식", "으로")),
     `③ 11번째 결제수단 이름이 든 메모 → 고치고 기억 (${head(pressed.reply.text)})`), "③ methods");
@@ -759,20 +760,23 @@ await scene(async (fx) => {
   check(() => eq(EDIT.kakaoCategoryGuardWordV229162("모모 하하네"), "하하네", "③ 단추 낱말 — 가장 긴 낱말"), "③ words");
   check(() => eq(EDIT.kakaoCategoryGuardWordV229162("메모 결제"), "", "③ 단추 낱말 — 칸 이름·막는 말만이면 없음"), "③ words");
   // 단추 글(Codex 처음 검토 P1·P2): 1:1 은 늘 날짜(그날 기록도 — 해가 다르면 해까지), 단톡방은 오늘 기록만(날짜 자리가 없다), 번호는 받는 꼴과 같은 01~99.
+  // V22.9.163 ⑤: 1:1 단추는 늘 해와 금액(쉼표 없는 숫자 + 원)까지 넣는다 — 금액을 모르면 1:1 단추를 내지 않는다. 단톡방 단추는 그대로(금액을 보지 않는다).
   await withClock(TODAY, async () => {
     for (const [args, expected] of [
-      [{ seq: 1, word: "포케", category: "외식", date: TODAY }, "12월 5일 수정 01번 포케 분류 외식"],
-      [{ seq: 12, word: "포케", category: "외식", date: "2026-12-04" }, "12월 4일 수정 12번 포케 분류 외식"],
-      [{ seq: 3, word: "포케", category: "외식", date: "2025-12-31" }, "2025년 12월 31일 수정 03번 포케 분류 외식"],
-      [{ seq: 99, word: "포케", category: "외식", date: TODAY }, "12월 5일 수정 99번 포케 분류 외식"],
-      [{ seq: 100, word: "포케", category: "외식", date: TODAY }, ""],
-      [{ seq: 1, word: "포케", category: "외식" }, ""],
+      [{ seq: 1, word: "포케", category: "외식", date: TODAY, amount: 12000 }, "2026년 12월 5일 수정 01번 포케 12000원 분류 외식"],
+      [{ seq: 12, word: "포케", category: "외식", date: "2026-12-04", amount: 12000 }, "2026년 12월 4일 수정 12번 포케 12000원 분류 외식"],
+      [{ seq: 3, word: "포케", category: "외식", date: "2025-12-31", amount: 12000 }, "2025년 12월 31일 수정 03번 포케 12000원 분류 외식"],
+      [{ seq: 99, word: "포케", category: "외식", date: TODAY, amount: 12000 }, "2026년 12월 5일 수정 99번 포케 12000원 분류 외식"],
+      [{ seq: 1, word: "포케", category: "외식", date: TODAY }, ""],
+      [{ seq: 100, word: "포케", category: "외식", date: TODAY, amount: 12000 }, ""],
+      [{ seq: 1, word: "포케", category: "외식", amount: 12000 }, ""],
       [{ seq: 1, word: "포케", category: "외식", room: true, date: TODAY }, "01번 포케 분류 외식"],
+      [{ seq: 1, word: "포케", category: "외식", room: true, date: TODAY, amount: 12000 }, "01번 포케 분류 외식"],
       [{ seq: 1, word: "포케", category: "카페/간식", room: true, date: TODAY }, ""],
       [{ seq: 1, word: "포케", category: "외식", room: true, date: "2026-12-04" }, ""],
       [{ seq: 1, word: "포케", category: "외식", room: true }, ""],
-      [{ seq: 1, word: "포케", category: "생활 용품", date: TODAY }, ""],
-      [{ seq: 0, word: "포케", category: "외식", date: TODAY }, ""],
+      [{ seq: 1, word: "포케", category: "생활 용품", date: TODAY, amount: 12000 }, ""],
+      [{ seq: 0, word: "포케", category: "외식", date: TODAY, amount: 12000 }, ""],
     ]) check(() => eq(EDIT.kakaoCategoryButtonTextV229162(args), expected, `③ 단추 글 ${JSON.stringify(args)}`), "③ button text");
     for (const [text, expected] of [
       ["수정 01번 포케 분류 외식", `1|포케|외식|${TODAY}`], ["01번 포케 분류 외식", `1|포케|외식|${TODAY}`], ["12월 4일 수정 01번 포케 분류 외식", "1|포케|외식|2026-12-04"],
@@ -1933,6 +1937,8 @@ await scene(async (fx) => {
 // 바뀐다. 답의 기록 줄(금액·날짜)로 어느 기록이 바뀌었는지 보인다. 1:1 가계부를 바꾼 뒤(그 가계부의 같은 날짜·번호·낱말)와 단톡방 자정 뒤(그날 같은 번호·낱말)도 같다.
 // (단추 글에 금액을 넣지 않았다 — 단톡방 단추는 보내는 글 전체가 14자 안이어야 해 금액을 넣으면 대부분 단추가 사라지고, 되돌린 앞 판은 금액을 넣은 꼴도 지금 꼴처럼
 // 내용 고치기로 되묻는다(되돌림 안전에는 차이 없음). 받는 꼴을 넓히지 않고 답의 기록 줄로 알린다 — triage-2.md.)
+// V22.9.163 ⑤: 1:1 단추 글에는 이제 해와 금액이 들어 금액이 다르면 고치지 않는다(validate-v229163-second-member 의 F-1 장면). 아래 장면들은 금액 없는 옛 꼴
+// (앞 판 답에 남은 단추·직접 쓴 말)이라 예전처럼 받는다 — 옛 꼴로는 여전히 가리지 못한다. 단톡방 단추는 그대로다(14자 안).
 await scene(async (fx) => {
   await say(fx, "모모 6000원");
   const first = await say(fx, "모모 6500원");

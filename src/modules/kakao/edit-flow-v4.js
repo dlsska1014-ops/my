@@ -1201,7 +1201,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
         if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
         if (ambiguousText) return kakaoEditRowReplyV229148(env, "handled", ambiguousText);
         const paymentAssets = row ? await fetchPaymentAssets(env, household.id).catch(() => []) : [];
-        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets) }) : "word";
+        // V22.9.163 ⑤: 금액이 든 단추 글이면 그 기록의 금액도 같아야 한다(메모가 같은 두 기록 — V162 남김 F-1).
+        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets), amount: guarded.amount }) : "word";
         if (status === "category" && String(row.category || "") === guarded.category) {
           return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `이미 ‘${guarded.category}’ 분류예요. 아무것도 바꾸지 않았어요.`].join("\n"));
         }

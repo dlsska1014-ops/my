@@ -1170,6 +1170,8 @@ const KAKAO_NLU_RECENT_ROW_V229148 = /^• \d{4}-\d{2}-\d{2} (?:지출|수입) -
 const KAKAO_NLU_NAME_LABELS_V229148 = Object.freeze([
   "가계부", "이 방 가계부", "지금 가계부", "가계부 이름", "연결 가계부", "현재 선택 가계부", "현재 연결", "현재", "변경",
   "지출자", "수입자", "분류", "기록", "복구하려던 기록", "마지막에 바뀐 기록", "마지막에 저장한 기록",
+  // V22.9.163 ④(b): 월요일 첫 기록 답의 지난주 짧은 한 장(‘많이 쓴 분류: 외식 42,000원 · …’ — transaction-save.js kakaoMondayWeekCardTextV229163)도 분류 이름을 한 줄에 적는다.
+  "많이 쓴 분류",
   // V22.9.148(Codex 3차 검토): 예시 줄(‘예: …’)은 보낼 말의 본보기다 — 가계부 만들기의 이름 제안(‘예: (카카오 별명) 가계부’ — guided-flows.js)에 별명이
   // 들어, 별명이 ‘서버 오류 대응팀’ 이면 정상 안내가 오류로 셌다. 답 글의 ‘예: ’ 줄에는 봇의 실패·되묻기 낱말이 없다(검사가 답 글을 모두 훑어 본다).
   "예",
@@ -45378,12 +45380,16 @@ function kakaoCategoryAskTextV229162(usage = {}, monthLabel = "이번 달") {
 // 예산이나 기록을 못 읽음(던진다 → 호출부의 시간 상자가 빈 값으로 받는다).
 const KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123 = 1000;
 // V22.9.162: 읽기 자체는 ② 의 분류 물음(kakaoCategoryMonthDataV229162)과 함께 쓴다 — 같은 세 읽기(예산 1·기록 1·환불은 플래그가 켜진 곳만)다.
-async function kakaoMonthUsageReadV229162(env, householdId = "", month = "") {
+// V22.9.163 ②·④(b): 저장 답의 읽기만 두 가지를 더 받는다(호출 수 그대로 — 같은 한 번의 읽기). since = 읽기 시작을 그 달 1일보다 앞당길 날(월요일 그날 첫
+// 기록의 지난주 한 장 — 그 달 1일보다 늦으면 1일 그대로), withSourceKey = 기록의 입력자 칸(카카오 기록의 채팅 키 — 단톡방의 혼자 쓰는 방 한 줄). 환불 차감은
+// 그 달만 읽는다(그 달 한 줄의 숫자 그대로 — 지난주 한 장은 환불 연결을 켠 곳에서는 붙이지 않는다). 분류 물음(아래 kakaoCategoryMonthDataV229162)은 그대로다.
+async function kakaoMonthUsageReadV229162(env, householdId = "", month = "", { since = "", withSourceKey = false } = {}) {
   const end = nextMonthStart(month);
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(String(since)) && since < `${month}-01` ? String(since) : `${month}-01`;
   const params = new URLSearchParams();
-  params.set("select", "id,type,amount,category,user_id,transaction_date");
+  params.set("select", withSourceKey ? "id,type,amount,category,user_id,transaction_date,source_user_key" : "id,type,amount,category,user_id,transaction_date");
   params.set("household_id", `eq.${householdId}`);
-  params.set("transaction_date", `gte.${month}-01`);
+  params.set("transaction_date", `gte.${start}`);
   params.append("transaction_date", `lt.${end}`);
   params.set("order", "transaction_date.desc,id.desc");
   params.set("limit", String(KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123));
@@ -45392,13 +45398,17 @@ async function kakaoMonthUsageReadV229162(env, householdId = "", month = "") {
     supabase(env, `/rest/v1/transactions?${params.toString()}`, { method: "GET" }),
     loadRefundDeductions(env, { householdId, start: `${month}-01`, end }),
   ]);
-  return { budgets, rows, refund };
+  return { budgets, rows, refund, start };
 }
-async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "") {
+// V22.9.163: rows = 그 달 기록만(그 달 한 줄·분류 단추·혼자 쓰는 방 한 줄은 예전처럼 그 달 기록만 센다), allRows = 읽은 기록 전부(앞당긴 날부터 — 지난주 한 장),
+// start = 읽은 첫날. 1,000행 상한은 읽은 기록 전부에 건다(닿으면 줄과 한 장 모두 빠진다 — 잘렸을 수 있다).
+async function kakaoSaveFeedbackDataV229123(env, householdId = "", month = "", options = {}) {
   if (!householdId || !/^\d{4}-\d{2}$/.test(String(month))) return null;
-  const { budgets, rows, refund } = await kakaoMonthUsageReadV229162(env, householdId, month);
+  const { budgets, rows, refund, start } = await kakaoMonthUsageReadV229162(env, householdId, month, options);
   if (!Array.isArray(rows) || rows.length >= KAKAO_SAVE_FEEDBACK_ROW_CAP_V229123 || refund?.failed) return null;
-  return { month: String(month), budgets, rows, refundDeductions: safeArray(refund?.entries) };
+  const monthStart = `${month}-01`;
+  const monthRows = start < monthStart ? rows.filter((row) => String(row?.transaction_date || "") >= monthStart) : rows;
+  return { month: String(month), budgets, rows: monthRows, refundDeductions: safeArray(refund?.entries), allRows: rows, start };
 }
 // V22.9.162 ②: 분류 물음의 자료. 1,000행에 닿으면 숫자 대신 안내를 쓰게 ‘capped’ 로 따로 알린다. 기록·환불을 못 읽으면 ‘failed’(예산 읽기 실패는 던진다).
 async function kakaoCategoryMonthDataV229162(env, householdId = "", month = "") {
@@ -45426,6 +45436,42 @@ function kakaoSaveCategoryTopV229162(data = null, saved = {}) {
   const rows = kakaoSaveFeedbackRowsV229162(data, saved);
   if (!rows) return [];
   return kakaoCategoryUsageV229162(rows, data.budgets, saved?.category, { refundDeductions: data.refundDeductions }).top.map((entry) => entry.category);
+}
+
+// V22.9.163 ④: 지난주 숫자. ‘지난주 요약’ 한 장(kakao/household-budget-commands.js kakaoDateSummaryParts)과 월요일 그날 첫 기록의 짧은 한 장
+// (kakao/transaction-save.js)이 이 함수로 센다 — 두 곳의 숫자가 같다. rows = 그 주의 기록(지운 기록은 읽기에서 이미 빠짐), refundEntries = 환급 날짜가 그 주인
+// 연결 환불 차감(요약과 같은 규칙 — 지출에서 빼되 0 아래로 내리지 않고, 분류에서도 뺀다). 분류는 금액이 큰 차례(같으면 이름 차례 — 두 읽기의 정렬이 달라도 같은 차례).
+function kakaoWeekSpendV229163(rows = [], refundEntries = []) {
+  const expenses = safeArray(rows).filter((row) => row && row.type !== "income");
+  const gross = expenses.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const entries = safeArray(refundEntries).filter(Boolean);
+  const applied = refundDeductionApplied(gross, entries);
+  const byCategory = Object.create(null);
+  for (const row of expenses) { const name = row.category || "기타"; byCategory[name] = (byCategory[name] || 0) + Number(row.amount || 0); }
+  for (const entry of entries) { const name = entry.category || "기타"; if (byCategory[name]) byCategory[name] = Math.max(0, byCategory[name] - Number(entry.amount)); }
+  const categories = Object.entries(byCategory).filter(([, value]) => !entries.length || value > 0)
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { expense: gross - applied.applied, count: expenses.length, categories, applied };
+}
+// 지지난주 대비 한 줄. 지지난주 지출이 0건이면 줄이 없다. long = ‘지난주 요약’ 한 장(지지난주 금액을 괄호로 함께).
+function kakaoWeekCompareLineV229163(current = {}, previous = {}, { long = false } = {}) {
+  if (!Number(previous?.count)) return "";
+  const diff = Number(current?.expense || 0) - Number(previous?.expense || 0);
+  if (!diff) return "지지난주와 같아요";
+  const line = `지지난주보다 ${numberWithCommas(Math.abs(diff))}원 ${diff > 0 ? "더" : "덜"} 썼어요`;
+  return long ? `${line} (${numberWithCommas(previous.expense)}원)` : line;
+}
+// 날짜 글(YYYY-MM-DD)을 days 만큼 옮긴다(UTC 로 셈 — 실행 환경의 시간대와 상관없다). 날짜 꼴이 아니면 "".
+function kakaoShiftYmdV229163(ymd = "", days = 0) {
+  const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(days || 0))).toISOString().slice(0, 10);
+}
+// ‘M/D’ 꼴(앞 0 없음). [start, endExclusive) 기간은 ‘M/D~M/D’(끝날 = endExclusive 전날).
+function kakaoWeekRangeTextV229163(start = "", endExclusive = "") {
+  const md = (ymd) => { const m = String(ymd || "").match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? `${Number(m[1])}/${Number(m[2])}` : ""; };
+  const first = md(start), last = md(kakaoShiftYmdV229163(endExclusive, -1));
+  return first && last ? `${first}~${last}` : "";
 }
 
 // V22.9.37: 이 묶음에서 새로 생긴 안내 코드. formatMessage 는 모르는 코드를 일반 안내로 닫으므로 예산·정기·설정 화면이
@@ -63821,15 +63867,17 @@ function kakaoCategoryGuardWordV229162(memo = "", { methods = [] } = {}) {
 // V22.9.162(Codex 처음 검토 P1·P2): 날짜를 묶는다 — 예전 1:1 단추는 오늘 기록에 날짜가 없어 자정이 지나면 다음 날의 같은 번호를 고쳤다. 번호는 받는 꼴과 같은
 // 범위(01~99 — 그날 목록 명령과 같다)만 낸다(예전에는 100번 이상 단추를 내고 받는 꼴은 두 자리까지만 받았다). 분류 이름에 띄어쓰기가 있으면 받는 꼴이 한 덩어리만
 // 받으므로 단추를 만들지 않는다.
+// V22.9.163 ⑤(V162 남김 F-2·F-1): 1:1 단추 글은 늘 해를 넣고(‘2026년 12월 7일 …’ — 예전에는 올해 기록이면 해를 뺐다, F-2) 그 기록의 금액을 쉼표 없는 숫자 +
+// ‘원’ 으로 넣는다(‘2026년 12월 7일 수정 01번 포케 12000원 분류 외식’). 받는 쪽은 금액이 든 꼴이면 그 기록의 금액이 같을 때만 고친다 — 메모가 같은 두 기록에서 앞
+// 기록을 지워 번호가 당겨지면 옛 단추가 다른 기록을 고쳤다(F-1). 금액이 양의 정수(열 자리 안 — 받는 꼴과 같은 범위)가 아니면 단추를 만들지 않는다. 단톡방 단추는
+// 그대로다(보이는 글을 보내므로 14자 안 — 금액을 넣을 자리가 없다).
 const KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 = 14;
 const KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 = 99;
-function kakaoEditDatedPrefixV229162(date = "") {
+function kakaoEditYearDatedPrefixV229163(date = "") {
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
-  if (!m) return "";
-  const today = formatDate(nowKstDate());
-  return m[1] === today.slice(0, 4) ? `${Number(m[2])}월 ${Number(m[3])}일 ` : `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 `;
+  return m ? `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 ` : "";
 }
-function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", date = "", room = false } = {}) {
+function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", date = "", room = false, amount = 0 } = {}) {
   const name = String(category || "").trim();
   const n = Number(seq);
   if (!Number.isInteger(n) || n < 1 || n > KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || !name || /\s/.test(name) || name.length > 20) return "";
@@ -63838,8 +63886,10 @@ function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", dat
     const text = `${twoDigitSeq(n)}번 ${word} 분류 ${name}`;
     return text.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 ? text : "";
   }
-  const head = kakaoEditDatedPrefixV229162(date);
-  return head ? `${head}수정 ${twoDigitSeq(n)}번 ${word} 분류 ${name}` : "";
+  const head = kakaoEditYearDatedPrefixV229163(date);
+  const won = Number(amount);
+  if (!head || !Number.isSafeInteger(won) || won < 1 || String(won).length > 10) return "";
+  return `${head}수정 ${twoDigitSeq(n)}번 ${word} ${won}원 분류 ${name}`;
 }
 // 단추 낱말을 고를 때 빼는 결제수단 이름(등록 결제수단 — 앞뒤 공백 뺀 이름, 같은 이름은 한 번). 단추를 만드는 저장 답과 단추를 받는 고치기가 같은 목록을 쓴다.
 function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
@@ -63854,21 +63904,25 @@ function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
 // 분류 단추 글(과 같은 꼴로 직접 쓴 말)을 받는다. 정확한 꼴만: ‘[날짜 ][수정 ]NN번 <낱말> 분류 <분류>’ — 낱말은 숫자로 시작하지 않는 한 덩어리,
 // 분류는 띄어쓰기 없는 한 덩어리(낱말이 칸 이름 그대로면 — ‘수정 01번 메모 분류 외식’ — 예전 길이다. 오타 맞춤(‘모모’ ≈ 메모)은 보지 않는다). 날짜가 없으면 오늘이다.
 // 고치는 곳(edit-flow-v4 handleKakaoEditCommandV4)은 그 날짜·번호 기록이 단추를 만들 때와 같은 낱말을 내고 아직 기타지출일 때만 분류를 바꾼다(아래 상태).
-const KAKAO_GUARDED_CATEGORY_EDIT_V229162 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류\s+(\S{1,20})$/;
+// V22.9.163 ⑤: 낱말과 ‘분류’ 사이에 단추가 넣는 금액 꼴 하나(‘12000원’ — 0 으로 시작하지 않는 열 자리 안의 숫자 + ‘원’, 쉼표·단위 말 없음)만 더 받는다. 금액은
+// 고칠 값이 아니라 그 기록을 가리는 표지다(amount — 없으면 null, 예전 꼴).
+const KAKAO_GUARDED_CATEGORY_EDIT_V229162 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})(?:\s+([1-9]\d{0,9})원)?\s+분류\s+(\S{1,20})$/;
 function parseKakaoGuardedCategoryEditV229162(text = "") {
   const raw = normalizeText(text);
   if (!raw) return null;
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
   const m = String(body || "").match(KAKAO_GUARDED_CATEGORY_EDIT_V229162);
   if (!m || isExactKakaoEditFieldStart(m[2])) return null;
-  return { seq: Number(m[1]), word: m[2], category: m[3], latest: false, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: `분류 ${m[3]}`, multi: false, namedWord: "", directed: false };
+  return { seq: Number(m[1]), word: m[2], category: m[4], amount: m[3] ? Number(m[3]) : null, latest: false, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: `분류 ${m[4]}`, multi: false, namedWord: "", directed: false };
 }
 // 그 번호 기록이 단추가 가리키던 기록인지: "match"(그 기록의 메모에서 단추를 만들 때와 같은 함수·같은 결제수단 이름으로 뽑은 낱말이 단추 낱말과 정확히 같고 아직
 // 기타지출인 지출) · "category"(낱말은 같지만 이미 다른 분류 — 이미 고친 기록이거나 다른 기록) · "word"(낱말이 다름 — 번호가 바뀜). 예전에는 메모에 낱말이 ‘들어
 // 있기만’ 하면 고쳐, 당겨진 번호의 ‘모모상점’ 을 단추 ‘모모’ 가 고치고 ‘모모상점’ 을 기억했다(Codex 처음 검토 P1).
-function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [] } = {}) {
+// V22.9.163 ⑤(F-1): 단추 글에 금액이 있으면(amount) 그 기록의 금액도 같아야 한다 — 다르면 번호가 바뀐 것과 같이 "word" 다(아무것도 바꾸지 않는다).
+function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [], amount = null } = {}) {
   const said = String(word || "");
   if (!said || !row || row.type === "income" || kakaoCategoryGuardWordV229162(row.memo || "", { methods }) !== said) return "word";
+  if (amount !== null && amount !== undefined && Number(row.amount) !== Number(amount)) return "word";
   return String(row.category || "") === "기타지출" ? "match" : "category";
 }
 
@@ -65905,7 +65959,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
         if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
         if (ambiguousText) return kakaoEditRowReplyV229148(env, "handled", ambiguousText);
         const paymentAssets = row ? await fetchPaymentAssets(env, household.id).catch(() => []) : [];
-        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets) }) : "word";
+        // V22.9.163 ⑤: 금액이 든 단추 글이면 그 기록의 금액도 같아야 한다(메모가 같은 두 기록 — V162 남김 F-1).
+        const status = row ? kakaoGuardedCategoryRowStatusV229162(row, guarded.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets), amount: guarded.amount }) : "word";
         if (status === "category" && String(row.category || "") === guarded.category) {
           return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `이미 ‘${guarded.category}’ 분류예요. 아무것도 바꾸지 않았어요.`].join("\n"));
         }
@@ -69641,10 +69696,15 @@ async function kakaoDateSummaryText(env, household = {}, user = {}, range = null
 }
 
 // V22.9.72: 기간에 기록이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
+// V22.9.163 ④(a): ‘지난 주’ 요약(수입을 물은 꼴은 빼고 — 그 꼴은 수입 건수·분류가 중심이라 예전 그대로)은 날짜 범위·지지난주 대비·많이 쓴 분류 셋(넷째부터는
+//   ‘그 밖’ 한 줄)·지출자(두 명부터)·기본 이름 안내가 든 한 장이다. 지지난주는 같은 읽기의 시작을 7일 앞당겨 센다(기록·환불 차감 읽기 모두 — 호출 수 그대로,
+//   6,000행 상한도 그대로라 두 주가 그보다 많으면 예전 안내). 빈 기간 답·[상세 분석 보기]·다른 기간은 예전 그대로다.
 async function kakaoDateSummaryParts(env, household = {}, user = {}, range = null, origin = "") {
+  const weekCard = range?.label === "지난 주" && range.focus !== "income";
+  const readStart = weekCard ? kakaoShiftYmdV229163(range.start, -7) || range.start : range.start;
   let rows;
   try {
-    rows = await fetchAdminRowsRange(env, { householdId: household.id, start: range.start, end: range.end, type: "all", limit: 6000 });
+    rows = await fetchAdminRowsRange(env, { householdId: household.id, start: readStart, end: range.end, type: "all", limit: 6000 });
   } catch (err) {
     if (!isRowLimitExceededError(err)) throw err;
     // 일부 기록만으로 합계를 말하지 않는다(QA B05).
@@ -69661,6 +69721,9 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
   const aheadIncome = aheadRows.filter((r) => r.type === "income").reduce((a, r) => a + Number(r.amount || 0), 0);
   const cutLine = weekToDate && (aheadExpense || aheadIncome) ? `오늘 뒤 날짜 ${[aheadExpense ? `지출 ${numberWithCommas(aheadExpense)}원` : "", aheadIncome ? `수입 ${numberWithCommas(aheadIncome)}원` : ""].filter(Boolean).join("·")}은 뺐어요.` : "";
   if (weekToDate) rows = rows.filter((r) => String(r.transaction_date || "") <= todayYmd);
+  // V22.9.163 ④(a): 앞당겨 읽은 지지난주 기록은 따로 둔다(아래 빈 기간 판단·지난주 숫자는 지난주 기록만으로 — 예전과 같다).
+  const priorRows = weekCard ? rows.filter((r) => String(r.transaction_date || "") < range.start) : [];
+  if (weekCard) rows = rows.filter((r) => String(r.transaction_date || "") >= range.start);
   if (!rows.length) {
     return { empty: true, text: [`📊 ${range.label} 요약`, `가계부: ${household.name || "가계부"}`, "", `아직 ${range.label} 기록이 없어요.`, ...(cutLine ? [cutLine] : []), "지금 내역을 기록해 보세요.", "예) @말해가계부 커피 4500원"].join("\n") };
   }
@@ -69671,12 +69734,15 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
   const [members, reserveLine, refund] = await Promise.all([
     fetchHouseholdMembers(env, household.id),
     range.label === "이번 달" ? kakaoReserveAlert(env, household.id) : "",
-    loadRefundDeductions(env, { householdId: household.id, start: range.start, end: range.end }),
+    loadRefundDeductions(env, { householdId: household.id, start: readStart, end: range.end }),
   ]);
   // V22.9.119 N-5: 오늘까지로 자른 ‘이번 주’ 는 차감도 환급 날짜가 오늘까지인 것만 둔다(오늘 뒤 날짜로 미리 적은 환급의 차감은 뺀다). 차감은 원지출이 아니라
   //   환급 날짜 기준이고(생활비 리포트 주간과 같은 규칙), 원지출은 환급 날짜보다 늦을 수 없다(refund_link_date_order·DB 트리거). 종합 리포트 ‘주간 리포트’
   //   (buildWeeklyReport)는 환불을 빼지 않으므로 연결한 환불이 있는 주에는 이 금액과 다르다.
-  const refundEntries = safeArray(refund.entries).filter((entry) => !weekToDate || !entry?.transaction_date || String(entry.transaction_date) <= todayYmd);
+  const refundEntries = safeArray(refund.entries).filter((entry) => (!weekToDate || !entry?.transaction_date || String(entry.transaction_date) <= todayYmd)
+    && (!weekCard || String(entry?.transaction_date || "") >= range.start));
+  // V22.9.163 ④(a): 환급 날짜가 지지난주인 차감은 지지난주 숫자에만 쓴다.
+  const priorRefundEntries = weekCard ? safeArray(refund.entries).filter((entry) => String(entry?.transaction_date || "") < range.start) : [];
   const incomes = rows.filter((r) => r.type === "income");
   const grossIncome = incomes.reduce((a, r) => a + Number(r.amount || 0), 0);
   const expenses = rows.filter((r) => r.type !== "income");
@@ -69716,6 +69782,7 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
     : refundApplied.surplus > 0 ? [`연결한 환불 ${numberWithCommas(refundApplied.surplus)}원은 이 기간 지출보다 많아 수입으로 남겼어요.`] : [];
   const expenseNotes = [wholeThisMonth && aheadExpense ? `오늘 뒤 날짜 ${numberWithCommas(aheadExpense)}원 포함` : "", refundNote && !refund.failed ? refundNote : ""].filter(Boolean);
   const cta = await maybeKakaoCta(env, user.id, household.id, origin, "analysis", `${origin}/my/analysis?household_id=${encodeURIComponent(household.id)}&month=${encodeURIComponent(range.month)}`);
+  if (weekCard) return { empty: false, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, refundEntries, priorRefundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
   return { empty: false, text: [
     `📊 ${range.label} 요약`,
     `가계부: ${household.name || "가계부"}`,
@@ -69730,6 +69797,35 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
     categories.length ? "카테고리" : "", ...categories,
     users.length ? "" : "", users.length ? "지출자" : "", ...users,
   ].filter(Boolean).join("\n") + reserveLine + cta };
+}
+
+// V22.9.163 ④(a): ‘지난주 요약’ 한 장의 글. 숫자는 kakaoWeekSpendV229163(월요일 그날 첫 기록의 짧은 한 장과 같은 셈)으로 세고, 지출자 금액·이름표는 요약의
+// 예전 셈(byUser — 사람 id 로 모으고 환불 차감을 뺀 값, spenderLabels — 정산과 같은 이름 규칙)을 그대로 쓴다. 수입이 0원이면 수입 줄을 뺀다(수입을 물은 꼴은
+// 이 한 장을 쓰지 않는다). 이름 안내는 보이는 지출자 이름이 기본 이름 꼴(‘카카오사용자 1’ — 정산 답과 같은 규칙)일 때만, 단톡방은 봇 부르기를 넣어 쓴다
+// (1:1 예시에는 ‘@말해가계부’ 를 쓰지 않는다 — V22.9.148).
+function kakaoLastWeekCardTextV229163({ household = {}, range = {}, rows = [], priorRows = [], refundEntries = [], priorRefundEntries = [], income = 0, expenseNotes = [], refundLines = [], byUser = new Map(), spenderLabels = new Map() } = {}) {
+  const week = kakaoWeekSpendV229163(rows, refundEntries);
+  const prior = kakaoWeekSpendV229163(priorRows, priorRefundEntries);
+  const compare = kakaoWeekCompareLineV229163(week, prior, { long: true });
+  const rangeText = kakaoWeekRangeTextV229163(range.start, range.end);
+  const categoryLines = week.categories.slice(0, 3).map(([name, value]) => `• ${name}: ${numberWithCommas(value)}원`);
+  const others = week.categories.slice(3);
+  if (others.length) categoryLines.push(`• 그 밖 ${others.length}개 분류: ${numberWithCommas(others.reduce((sum, [, value]) => sum + value, 0))}원`);
+  const spenders = [...byUser].filter(([, value]) => !refundEntries.length || value > 0).sort((a, b) => b[1] - a[1]);
+  const shown = spenders.slice(0, 5).map(([uid, value]) => [uid ? spenderLabels.get(uid) || "이전 구성원" : "미지정", value]);
+  const defaultName = spenders.length >= 2 ? String(shown.find(([label]) => KAKAO_SETTLEMENT_DEFAULT_NAME_V229134.test(String(label || "")))?.[0] || "") : "";
+  const nameHint = defaultName ? `이름이 ‘${defaultName}’처럼 보이는 분은 ‘${household.bot_group_key ? "@말해가계부 " : ""}내 이름 민지’ 로 이름을 정해 두면 알아보기 쉬워요.` : "";
+  return [
+    `📊 지난주 요약${rangeText ? ` (${rangeText})` : ""}`,
+    `가계부: ${household.name || "가계부"}`,
+    "",
+    `지출: ${numberWithCommas(week.expense)}원 · ${week.count}건${expenseNotes.length ? ` (${expenseNotes.join(" · ")})` : ""}`,
+    ...(compare ? [compare] : []),
+    ...(Number(income) !== 0 ? [`수입: ${numberWithCommas(income)}원`] : []),
+    ...refundLines,
+    ...(categoryLines.length ? ["", "많이 쓴 분류", ...categoryLines] : []),
+    ...(spenders.length >= 2 ? ["", "지출자", ...shown.map(([label, value]) => `• ${label}: ${numberWithCommas(value)}원`), ...(nameHint ? [nameHint] : [])] : []),
+  ].join("\n");
 }
 
 // V22.9.37 감사 H7·H13: "같은 이름의 가계부"는 내가 소유한 가계부와만 비교한다. 참여만 한(조회 전용 포함) 가계부와
@@ -71010,10 +71106,13 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       return joined;
     }, { cost: 26 });
   };
+  // V22.9.163 ①·③: 방 사람 모두가 읽는 답이라 ‘첫 호출자인 내가’ 를 ‘처음 부른 분이’ 로 쓰고(누구나 함께 기록할 수 있다는 것도), 묻기만 하고 참여한 사람의 이름이
+  // 기본 이름이면 이름 정하는 법을 한 줄 더한다(이 길은 명단을 읽지 않으므로 함께 쓰는 사람 수는 말하지 않는다 — group-links-first-record.js nameHintV229163).
+  // 그 말이 바로 이름을 정하는 말(‘내 이름 민지’·‘이름설정’)이면 이름 줄은 붙이지 않는다(방금 정하는 중이다 — 이름 줄을 붙일 사람에게만 따져 본다).
   const roomJoinNoticeLine = (joined) => !joined?.ok || joined.skipped ? ""
-    : joined.roomCreatedNow ? "이 방의 공동 가계부를 준비했어요. 첫 호출자인 내가 소유자예요."
-    : joined.joinedNow ? `이 방 가계부 ‘${joined.household?.name || "가계부"}’에 참여했어요.` : "";
-  const roomJoinStatusLine = (joined) => joined.roomCreatedNow ? "첫 호출자인 내가 소유자예요. 이 방에서 봇을 부르는 참여자는 자동으로 구성원이 돼요."
+    : joined.roomCreatedNow ? "이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 처음 부른 분이 소유자예요."
+    : joined.joinedNow ? `이 방 가계부 ‘${joined.household?.name || "가계부"}’에 참여했어요.${joined.nameHintV229163 && !parseDirectMemberAliasCommand(utterance) && !isKakaoMemberAliasCommand(utterance) ? `\n${KAKAO_ROOM_NAME_HINT_V229163}` : ""}` : "";
+  const roomJoinStatusLine = (joined) => joined.roomCreatedNow ? "처음 부른 분이 소유자예요. 이 방에서 봇을 부르거나 기록하는 사람은 자동으로 구성원이 돼요."
     : joined.joinedNow ? `내 권한: ${userHouseholdRoleLabel(joined.role)} · 방금 이 방 가계부에 참여했어요.`
     : `내 권한: ${userHouseholdRoleLabel(joined.role)}`;
   const roomJoinedResult = (joined) => !!(joined?.ok && !joined.skipped && joined.household?.id);
@@ -71899,7 +71998,7 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
     const category = String(name || "").trim();
     if (!category || seen.has(category) || ["기타지출", "기타"].includes(category) || !listed.has(category)) continue;
     if (kakaoEditCategoryConflictV4(category, "expense", { customCategoryTypes })) continue;
-    const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom });
+    const text = kakaoCategoryButtonTextV229162({ seq, word, category, date, room: inRoom, amount: saved?.amount });
     if (!text) continue;
     seen.add(category);
     replies.push([category, text]);
@@ -71908,6 +72007,65 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
 }
 
 const KAKAO_PIN_TIP_V229123 = "💡 이 채팅방을 상단에 고정해 두면 다음에도 바로 기록할 수 있어요.";
+
+// V22.9.163 ②(2026-12-07 — 단톡방 둘째 사람 기록 길): 혼자 쓰는 방 한 줄. 방 사람은 남의 말에 대한 봇 답만 본다 — 단톡방 가계부에 이번 달 다른 사람의 기록이
+// 없는 동안, 그 달 기록한 날 가운데 2·3번째 날의 그 가계부 그날 첫 기록(번호 01번) 답 끝에 붙인다(달마다 두 번까지). 판단은 저장 답이 이미 하는 이번 달 기록
+// 읽기로 한다(그 읽기에 입력자 칸만 더함 — 새 읽기 없음). 1:1 은 붙이지 않는다. 재방문 장치 스위치(KAKAO_RETURN_HINTS_DISABLED)로 함께 꺼진다.
+const KAKAO_SOLO_ROOM_LINE_V229163 = "👥 이 방 다른 분도 ‘@말해가계부 커피 4500원’ 처럼 보내면 같은 가계부에 함께 기록돼요.";
+// rows = 이번 달 기록(지운 기록은 읽기에서 이미 빠짐) + 방금 저장한 기록. 지출자(user_id)가 모두 이 사람이고, 입력자(카카오 기록의 채팅 키 — 웹 기록은 비어 있다)도
+// 모두 이 사람이며, 오늘까지 기록이 있는 날이 오늘을 넣어 2일 또는 3일일 때만 참이다. 웹에서 다른 사람이 지출자를 이 사람으로 넣은 기록은 가릴 수 없다(입력자를
+// 남기지 않는다) — 그때는 이 사람 기록으로 센다.
+function kakaoSoloRoomLineDueV229163(rows = [], { userId = "", kakaoUserKey = "", today = "" } = {}) {
+  if (!Array.isArray(rows) || !rows.length || !userId || !today) return false;
+  const days = new Set();
+  for (const row of rows) {
+    if (!row || String(row.user_id || "") !== String(userId)) return false;
+    const inputKey = String(row.source_user_key || "").trim();
+    if (inputKey && inputKey !== String(kakaoUserKey || "")) return false;
+    const date = String(row.transaction_date || "");
+    if (date && date <= today) days.add(date);
+  }
+  return days.has(today) && (days.size === 2 || days.size === 3);
+}
+
+// V22.9.163 ④(b): 월요일 그 가계부의 그날 첫 기록(번호 01번 — 방·1:1 같다) 답 다음 말풍선의 짧은 지난주 한 장. 숫자는 ‘지난주 요약’ 한 장과 같은 셈이다
+// (domain/budgets.js kakaoWeekSpendV229163 — 이 한 장은 환불 연결을 켠 곳에서는 붙이지 않으므로 차감 없음). 읽은 기록이 지지난주 첫날까지 닿지 않았거나 지난주
+// 지출이 없으면 ""(붙이지 않는다). 카드 글 한도(400자)를 넘으면 붙이지 않는다.
+const KAKAO_WEEK_SUMMARY_COMMAND_V229163 = "지난주 요약";
+function kakaoMondayWeekCardTextV229163(data = null, today = "") {
+  if (!data || !Array.isArray(data.allRows) || !today) return "";
+  const lastStart = kakaoShiftYmdV229163(today, -7), priorStart = kakaoShiftYmdV229163(today, -14);
+  if (!lastStart || !priorStart || !(String(data.start || "") <= priorStart)) return "";
+  const within = (from, to) => data.allRows.filter((row) => { const date = String(row?.transaction_date || ""); return date >= from && date < to; });
+  const week = kakaoWeekSpendV229163(within(lastStart, today), []);
+  if (!week.count) return "";
+  const compare = kakaoWeekCompareLineV229163(week, kakaoWeekSpendV229163(within(priorStart, lastStart), []));
+  const top = week.categories.slice(0, 3).map(([name, value]) => `${name} ${numberWithCommas(value)}원`);
+  const text = [
+    `📅 지난주(${kakaoWeekRangeTextV229163(lastStart, today)}) ${numberWithCommas(week.expense)}원 · ${week.count}건`,
+    ...(compare ? [compare] : []),
+    ...(top.length ? [`많이 쓴 분류: ${top.join(" · ")}`] : []),
+  ].join("\n");
+  return text.length <= KAKAO_GROUP_CARD_TEXT_MAX ? text : "";
+}
+// ④(b) 답: 저장 답 말풍선(글 그대로) + 다음 말풍선의 한 장(단추 [지난주 요약] — 저장 답의 [지난주 요약] 바로가기는 이 카드로 옮긴다, 두 번 나오지 않게). 남은 단추
+// (V22.9.162 분류 단추·월초 [지난달 요약])는 차례 그대로 저장 답에 남긴다 — 1:1 은 바로가기, 단톡방은 저장 말풍선의 세로 단추(kakaoGroupChoiceCards 가 바로가기를
+// 받았을 때 하던 것과 같은 단추 — 저장 글이 카드 한도 안일 때. 넘으면 바로가기로 두어 응답 정리가 ‘골라 주세요’ 카드로 단다). 관제 결과(저장)는 부르는 곳
+// kakaoSavedReplyV229148 이 저장 답 글로 적는다(한 건 저장 답이 나가는 곳은 그대로 하나).
+function kakaoSavedWeekCardResponseV229163(text, cardText, replies = [], { inRoom = false } = {}) {
+  const weekReply = (reply) => (Array.isArray(reply) ? reply[1] || reply[0] : reply?.messageText) === KAKAO_WEEK_SUMMARY_COMMAND_V229163;
+  const rest = dedupeQuickReplies(safeArray(replies).filter((reply) => !weekReply(reply)));
+  const savedText = kakaoSafeText(text);
+  const card = { textCard: { description: cardText, buttons: [{ label: KAKAO_WEEK_SUMMARY_COMMAND_V229163, action: "message", messageText: KAKAO_WEEK_SUMMARY_COMMAND_V229163 }], buttonLayout: "vertical" } };
+  const template = { outputs: [{ simpleText: { text: savedText } }, card] };
+  const roomButtons = inRoom && rest.length && savedText.length <= KAKAO_GROUP_CARD_TEXT_MAX ? kakaoGroupChoiceButtons(rest) : [];
+  if (roomButtons.length && roomButtons.length <= 5 && roomButtons.every((button) => button.action === "message")) {
+    template.outputs[0] = { textCard: { description: savedText, buttons: roomButtons, buttonLayout: "vertical" } };
+  } else if (rest.length) {
+    template.quickReplies = rest;
+  }
+  return jsonResponse({ version: "2.0", template });
+}
 
 // V22.9.159(K2c — Codex 처음 검토 #10): 여러 건 저장 답에서 여섯 줄 밖으로 빠진 결과 줄의 안내. 셈은 빠진 결과 줄 수(중복으로 건너뛴 줄 포함 — 그 기록은 이미
 // 그날 목록에 있다)이고, 볼 곳은 그 줄들의 실제 날짜로 정한다: 모두 오늘이면 ‘오늘기록’, 한 날이면 그날 목록 명령(‘M월 D일 기록’ — 올해가 아니면 연도를 붙인다),
@@ -71940,8 +72098,10 @@ function kakaoBulkOmittedPlaceV229159(omitted = []) {
 
 // V22.9.148(독립 검토): 저장한 답(새로 저장·중복 저장 안 함)은 관제에 저장 성공(TRANSACTION/ok)으로 표시한다. 답에 사용자의 메모·원래 문장이
 // 되풀이되어(‘서버 오류 수리비’·‘잠시 후 다시 갈 커피’) 글로 짐작하면 오류·되묻기로 세어졌다 — 단톡방 카드 답(월요일·월초 요약 단추)까지.
-function kakaoSavedReplyV229148(env, text, quickReplies = null) {
+// V22.9.163 ④(b): 월요일 짧은 한 장(weekCard = { text, inRoom })이 있으면 저장 답 다음 말풍선으로 단다(위 kakaoSavedWeekCardResponseV229163).
+function kakaoSavedReplyV229148(env, text, quickReplies = null, weekCard = null) {
   markKakaoNluOutcomeV229148(env, "saved", text);
+  if (weekCard?.text) return kakaoSavedWeekCardResponseV229163(text, weekCard.text, quickReplies, weekCard);
   return kakaoText(text, quickReplies);
 }
 
@@ -72028,8 +72188,15 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   const returnHints = !kakaoReturnHintsDisabledV229123(env);
   const feedbackMonth = returnHints && !onSaved && rowsToInsert.length === 1 ? String(rowsToInsert[0].transaction_date || "").slice(0, 7) : "";
   const afterReplyCost = (env?.__AB_KAKAO_REQUEST?.afterReply || []).reduce((sum, item) => sum + Number(item?.cost || 0), 0);
+  // V22.9.163 ②·④(b): 단톡방 저장이면 이 읽기에 입력자 칸을 더하고(② 혼자 쓰는 방 한 줄), 월요일에 오늘 날짜로 남기는 기록이면 읽기 시작을
+  //   min(이번 달 1일, 오늘−14일)로 앞당긴다(④(b) 지난주 한 장 — 환불 연결을 켠 곳은 앞당기지 않는다). 둘 다 같은 한 번의 읽기다(호출 수·순차 단계 그대로).
+  //   이번 달 한 줄·분류 단추·② 는 그 읽기의 이번 달 기록만 센다(domain/budgets.js kakaoSaveFeedbackDataV229123 의 rows).
+  const saveInRoomV229163 = !!(context.groupKey || household.bot_group_key);
+  const weekNowV229163 = nowKstDate();
+  const weekTodayV229163 = formatDate(weekNowV229163);
+  const weekCardReadV229163 = !!feedbackMonth && weekNowV229163.getDay() === 1 && String(rowsToInsert[0]?.transaction_date || "") === weekTodayV229163 && !refundLinksEnabled(env);
   const feedbackPromise = feedbackMonth && feedbackMonth === currentMonthKst() && Date.now() - handlerStartedAt < 2800 && hasDatabaseRoom(env, 3 + 16 + afterReplyCost)
-    ? kakaoSaveFeedbackDataV229123(env, household.id, feedbackMonth) : null;
+    ? kakaoSaveFeedbackDataV229123(env, household.id, feedbackMonth, { since: weekCardReadV229163 ? kakaoShiftYmdV229163(weekTodayV229163, -14) : "", withSourceKey: saveInRoomV229163 }) : null;
   feedbackPromise?.catch(() => {});
 
   let savedRows = [];
@@ -72157,8 +72324,11 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // 내가 오늘 웹에서 먼저 넣은 기록은 내 줄로 센다(그때는 카카오 첫 기록이 2 라 붙지 않는다). V22.9.135: 답의 번호(seq)는 이제 가계부 전체 순서라
   // 그 값으로 보지 않는다(같은 방에서 다른 사람이 먼저 기록한 날에도 사람마다 그날 첫 기록에 붙는다 — V22.9.134 까지와 같다).
   // 번호를 읽지 못했으면(0) 붙이지 않는다. 첫 기록 답(onSaved — 가계부 준비·참여 안내가 든 긴 답)에도 붙이지 않는다.
-  const firstOfToday = returnHints && !onSaved && newCount === 1 && ownSeq === 1 && String(saved.transaction_date || "") === formatDate(nowKstDate());
-  const summaryReplies = firstOfToday ? kakaoReturnSummaryRepliesV229123() : null;
+  // V22.9.163: 아래 ②·④(b) 와 같은 ‘지금’ 을 쓴다(한 번 읽음 — 예전과 같은 값).
+  const replyNowV229163 = nowKstDate();
+  const replyTodayV229163 = formatDate(replyNowV229163);
+  const firstOfToday = returnHints && !onSaved && newCount === 1 && ownSeq === 1 && String(saved.transaction_date || "") === replyTodayV229163;
+  const summaryReplies = firstOfToday ? kakaoReturnSummaryRepliesV229123(replyNowV229163) : null;
   const editGuide = recordOnlyMember ? `\n\n구성원 권한: 기록만 · 수정·삭제는 소유자나 관리자에게 요청해 주세요.`
     : seq ? `\n\n수정: "${dayPrefix}수정 ${twoDigitSeq(seq)}번" 또는 "${dayPrefix}수정 ${twoDigitSeq(seq)}번 금액 13000"\n삭제: "${dayPrefix}삭제 ${twoDigitSeq(seq)}번"` : `\n\n수정할 번호는 ‘${dayPrefix || "오늘 "}기록 보기’에서 확인해 주세요.`;
   // V22.9.141(운영자 2026-11-22 ‘추천대로’): 새 기록 한 건만 저장한 답은 첫 줄 하나로 줄인다 — ‘번호 - 이름 / 금액 / 결제수단 / 분류 · 💸 지출 저장했어요. (날짜)’.
@@ -72178,7 +72348,17 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
       categoryReplies = kakaoSaveCategoryRepliesV229162({ saved, seq, inRoom, recordOnlyMember, onSaved, top, customCategoryRows, paymentAssetRows });
     } catch (err) { rememberOpsEvent({ kind: "kakao_category_buttons_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
     const replies = categoryReplies.length ? [...categoryReplies, ...(summaryReplies || [])] : summaryReplies;
-    return kakaoSavedReplyV229148(env, summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice, replies);
+    // V22.9.163 ②·④(b): 둘 다 그 가계부 그날 첫 기록(번호 01번)·오늘 날짜·보통 한 건 저장(첫 기록 답 아님)·재방문 장치 켜짐·이번 달 기록 읽기가 시간 안에 옴
+    //   (1,000행 아래)일 때만. 만들다 던지면 그 줄·한 장만 빠진다(저장 답은 그대로).
+    let soloLine = "", weekCardText = "";
+    try {
+      const monthData = feedbackData && feedbackMonth === currentMonthKst() ? feedbackData : null;
+      const dueToday = returnHints && !onSaved && seq === 1 && !!monthData && String(saved.transaction_date || "") === replyTodayV229163;
+      if (dueToday && inRoom && kakaoSoloRoomLineDueV229163(kakaoSaveFeedbackRowsV229162(monthData, saved), { userId: user.id, kakaoUserKey, today: replyTodayV229163 })) soloLine = `\n\n${KAKAO_SOLO_ROOM_LINE_V229163}`;
+      if (dueToday && weekCardReadV229163 && replyTodayV229163 === weekTodayV229163 && (summaryReplies || []).some((reply) => reply[1] === KAKAO_WEEK_SUMMARY_COMMAND_V229163)) weekCardText = kakaoMondayWeekCardTextV229163(monthData, replyTodayV229163);
+    } catch (err) { rememberOpsEvent({ kind: "kakao_return_card_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
+    const savedText = summary.join("\n") + guide + finalizeNotice + pinTip + flowStopNotice + soloLine;
+    return kakaoSavedReplyV229148(env, savedText, replies, weekCardText ? { text: weekCardText, inRoom } : null);
   }
   return kakaoSavedReplyV229148(env, `${firstNotice}${icon} ${typeText} ${newCount ? "저장했어요" : "중복 저장 안 함"} 😊\n${resultLine}\n날짜: ${saved.transaction_date}\n가계부: ${householdLine}\n${numberedLine}${parsed.type === "income" ? `\n수입자: ${payerName}` : `\n지출자: ${payerName}`}${feedbackLine ? `\n${feedbackLine}` : ""}${editGuide}${finalizeNotice}${pinTip}${flowStopNotice}`, summaryReplies);
   } finally { if (messageLease?.acquired && !context.messageLeasePromise) await deferKakaoAfterReply(env, () => releaseOperationLease(env, messageLease), { cost: 1, critical: true }); }
@@ -73934,6 +74114,25 @@ async function readJson(request) {
   }
 }
 
+// V22.9.163 ①·③(2026-12-07 — 단톡방 둘째 사람 기록 길): 방 사람은 남의 말에 대한 봇 답만 본다. 방 가계부를 만든 답과 참여 답에 함께 기록하는 법과 이름 정하는 법을
+// 적는다. 단톡방 답에만 쓰는 글이라 봇 부르기를 따옴표 안에 적는다(V22.9.134 멘션 규칙은 ‘@’ 로 시작하는 따옴표를 건드리지 않고, 시키는 말이 없어 끝 한 줄도 붙지 않는다).
+const KAKAO_ROOM_TOGETHER_LINE_V229163 = "👥 이 방 누구나 ‘@말해가계부 커피 4500원’ 처럼 보내면 같은 가계부에 함께 기록돼요.";
+const KAKAO_ROOM_NAME_HINT_V229163 = "이름은 ‘@말해가계부 내 이름 민지’ 처럼 정할 수 있어요.";
+// ③ 참여 뒤 이 가계부를 함께 쓰는 사람 수 — 이미 읽은 방 명단(방 스냅숏 — 새 읽기 없음)에서 가계부를 볼 수 있는 역할(소유자·관리자·구성원·조회 전용)만 사람마다 한 번
+// 센다(승인 대기·이용 제한은 뺀다). 명단을 모르거나 둘이 안 되면 0(그때는 수를 말하지 않는다).
+function kakaoRoomTogetherCountV229163(members) {
+  if (!Array.isArray(members)) return 0;
+  const ids = new Set(members.filter((row) => row?.user_id && canReadMyHousehold(row.role)).map((row) => String(row.user_id)));
+  return ids.size >= 2 ? ids.size : 0;
+}
+// ③ 이 사람 이름이 기본 이름인가 — 그 가계부에서 쓸 수 있는 별명이 없고(alias = 그 가계부 별명, 모르면 undefined) 이름이 ‘카카오사용자’ 같은 기본 이름이거나 그 꼴
+// (‘카카오사용자 2’ 등 — 저장 답의 지출자 이름 규칙과 같다).
+function kakaoRoomDefaultNameV229163(alias, nickname = "") {
+  if (usableMemberAliasV229152(alias)) return false;
+  const name = String(nickname || "").trim();
+  return KAKAO_DEFAULT_PERSON_NAMES_V22979.has(name) || isDefaultMemberNameShapeV229152(name);
+}
+
 function getKakaoBotGroupKey(payload) {
   const props = payload?.userRequest?.user?.properties || {};
   const userReq = payload?.userRequest || {};
@@ -74331,7 +74530,9 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             await deferKakaoAfterReply(env, () => phase("complete"));
             if (marker.owner_id === String(user.id)) roomCreatedNow = true;
             // V22.9.115: 기록이든 호출이든 이 방에서 봇을 처음 부른 사람이 소유자다. 소유자는 웹 ‘참여자·초대’에서 다른 참여자에게 양도할 수 있다.
-            if (marker.owner_id === String(user.id)) firstNotice = "웹 로그인 없이 이 방의 공동 가계부를 준비했어요.\n이 방에서 봇을 부르거나 기록하는 참여자들이 함께 사용하며, 첫 호출자인 내가 소유자예요(웹 ‘참여자·초대’에서 양도할 수 있어요).\n이름·예산은 나중에 같은 가계부에서 설정할 수 있어요.\n참여자 권한: 기록·수정 (기록만 허용하려면 ‘구성원 권한 기록만’)\n\n";
+            // V22.9.163 ①: 이 답은 방 사람 모두가 읽는다(봇은 먼저 말하지 않는다). 다른 사람이 어떻게 하면 같은 가계부에 기록되는지와 이름 정하는 법을 알리고,
+            // ‘첫 호출자인 내가’(읽는 사람마다 ‘내가’ 가 달라 보였다) 를 ‘처음 부른 분이’ 로 쓴다. 권한 줄은 그대로다.
+            if (marker.owner_id === String(user.id)) firstNotice = `웹 로그인 없이 이 방의 공동 가계부를 준비했어요.\n${KAKAO_ROOM_TOGETHER_LINE_V229163}\n처음 부른 분이 소유자예요(웹 ‘참여자·초대’에서 양도할 수 있어요).\n${KAKAO_ROOM_NAME_HINT_V229163}\n참여자 권한: 기록·수정 (기록만 허용하려면 ‘구성원 권한 기록만’)\n\n`;
           }
           // V22.9.44: 준비 중이 아니었으면 잠금 첫머리에서 가계부와 함께 읽은 역할을 쓰고, 준비 중이었으면 소유자 행을 만든 뒤 다시 읽는다.
           let roleRows = initialRoleRows || await supabase(env, roleRowsPath, { method: "GET" });
@@ -74393,6 +74594,17 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
           // 답 뒤에 들인 경우(설명서·빈 멘션)는 답이 이미 나갔으므로 아무것도 바꾸지 않는다.
           termsFirstUse = !!firstNotice || joinedNow;
           const markTermsNotice = () => { if (termsFirstUse && env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.termsNoticeV229118 = true; };
+          // V22.9.163 ③: 참여 답의 사람 수는 참여 뒤 명단으로 센다 — 명단 고치기(저장 답의 지출자 이름에도 쓴다)를 참여 안내보다 먼저 한다(메모리 안의 일, 저장소 호출 없음).
+          if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) {
+            // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+            const alias = usableMemberAliasV229152(saveContext.inputSettings?.aliases?.[user.id]);
+            const current = { user_id: user.id, role, nickname: alias || user.nickname || context.nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() };
+            const prior = saveContext.members.find(row => String(row.user_id) === String(user.id));
+            saveContext.members = prior ? saveContext.members.map(row => row === prior ? { ...row, role } : row) : [...saveContext.members, current];
+          }
+          // V22.9.163 ③: 참여한 사람의 이름이 기본 이름이면(쓸 수 있는 별명 없음) 이름 정하는 법을 한 줄 적는다. 별명은 이미 읽은 입력 설정에서만 본다 — 묻기만 하고
+          // 참여하는 길(joinOnly)은 입력 설정을 읽지 않으므로 이름만 본다(처음 참여하는 사람에게 그 가계부 별명이 이미 있는 일은 드물다).
+          const nameHintV229163 = joinedNow && kakaoRoomDefaultNameV229163(saveContext.inputSettings?.aliases?.[user.id], user.nickname || context.nickname || "");
           if (firstNotice || joinedNow) {
             assertFresh();
             // V22.9.44: 참여 안내에 쓸 구성원 권한 조회와 첫 사용 표시 저장을 함께 돌린다.
@@ -74402,19 +74614,16 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             ]);
             if (joinedNow) {
               const automaticRoom = !snapshot.retired && snapshot.done?.candidate_id === householdId && snapshot.link.household_id === snapshot.done.candidate_id;
-              firstNotice = `${automaticRoom ? "이 방의 공동 가계부에 참여했어요." : `이 방에 연결된 ‘${household.name}’ 가계부에 참여했어요.`}\n같은 방의 참여자들이 함께 기록을 사용해요.\n${policy ? `${memberPolicyJoinLine(policy)}\n` : ""}\n`;
+              // V22.9.163 ③: 첫 줄 끝에 참여 뒤 함께 쓰는 사람 수를 붙인다(‘이제 N명이 함께 써요.’ — 명단을 모르면 예전 둘째 줄 그대로). 기본 이름이면 이름 줄을 더한다.
+              const together = kakaoRoomTogetherCountV229163(saveContext.members);
+              const head = automaticRoom ? "이 방의 공동 가계부에 참여했어요." : `이 방에 연결된 ‘${household.name}’ 가계부에 참여했어요.`;
+              firstNotice = `${head}${together ? ` 이제 ${together}명이 함께 써요.` : "\n같은 방의 참여자들이 함께 기록을 사용해요."}\n${nameHintV229163 ? `${KAKAO_ROOM_NAME_HINT_V229163}\n` : ""}${policy ? `${memberPolicyJoinLine(policy)}\n` : ""}\n`;
             }
           }
-          if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) {
-            // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
-            const alias = usableMemberAliasV229152(saveContext.inputSettings?.aliases?.[user.id]);
-            const current = { user_id: user.id, role, nickname: alias || user.nickname || context.nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() };
-            const prior = saveContext.members.find(row => String(row.user_id) === String(user.id));
-            saveContext.members = prior ? saveContext.members.map(row => row === prior ? { ...row, role } : row) : [...saveContext.members, current];
-          }
+          // V22.9.163 ③: 묻기만 하고 참여한 답(skill-handler.js roomJoinNoticeLine)에 이름 줄을 붙일지 함께 알린다(nameHintV229163).
           if (joinOnly) {
             markTermsNotice();
-            return { ok: true, skipped: false, reason: roomCreatedNow ? "created" : joinedNow ? "joined" : "already_member", role, household: { ...household, role, from_group_link: true, bot_group_key: groupKey }, joinedNow, roomCreatedNow, firstNotice };
+            return { ok: true, skipped: false, reason: roomCreatedNow ? "created" : joinedNow ? "joined" : "already_member", role, household: { ...household, role, from_group_link: true, bot_group_key: groupKey }, joinedNow, roomCreatedNow, firstNotice, nameHintV229163 };
           }
           const saved = await saveKakaoParsedTransactionsReply(env, { ...saveContext, household: { ...household, role, from_group_link: true, bot_group_key: groupKey }, firstNotice: `${context.editSessionNotice || ""}${firstNotice}`, soleMember: roomCreatedNow, assertFresh, onSaved: async () => { recordSaved = true; markTermsNotice(); } });
           // 방에 들어간(준비한) 뒤 기록 저장이 안 되면 이 답에도 안내가 없고, 다음 답은 첫 사용이 아니다 — 운영 이벤트 한 건만 남긴다.

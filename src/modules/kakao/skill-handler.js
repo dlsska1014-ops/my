@@ -102,8 +102,8 @@ import {
 } from "./separate-purchase.js";
 import { readJson } from "../api/admin-api.js";
 import {
-  bindKakaoGroupByInviteCode, getExplicitKakaoBotGroupKey, getKakaoBotGroupKey,
-  getLinkedKakaoGroupHousehold, joinKakaoRoomOnCallV229115, kakaoGroupInfoText,
+  KAKAO_ROOM_NAME_HINT_V229163, bindKakaoGroupByInviteCode, getExplicitKakaoBotGroupKey,
+  getKakaoBotGroupKey, getLinkedKakaoGroupHousehold, joinKakaoRoomOnCallV229115, kakaoGroupInfoText,
   kakaoGroupLinkItemSettingsKey, kakaoRoomBindConfirmLine, kakaoRoomBindDoneText,
   kakaoRoomDepartedFromHousehold, kakaoRoomPhaseOf, normalizeKakaoGroupLinkItem,
   readKakaoGroupFirstSnapshot, readKakaoRoomRoutingSnapshot, restartKakaoRoomV229133,
@@ -683,10 +683,13 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       return joined;
     }, { cost: 26 });
   };
+  // V22.9.163 ①·③: 방 사람 모두가 읽는 답이라 ‘첫 호출자인 내가’ 를 ‘처음 부른 분이’ 로 쓰고(누구나 함께 기록할 수 있다는 것도), 묻기만 하고 참여한 사람의 이름이
+  // 기본 이름이면 이름 정하는 법을 한 줄 더한다(이 길은 명단을 읽지 않으므로 함께 쓰는 사람 수는 말하지 않는다 — group-links-first-record.js nameHintV229163).
+  // 그 말이 바로 이름을 정하는 말(‘내 이름 민지’·‘이름설정’)이면 이름 줄은 붙이지 않는다(방금 정하는 중이다 — 이름 줄을 붙일 사람에게만 따져 본다).
   const roomJoinNoticeLine = (joined) => !joined?.ok || joined.skipped ? ""
-    : joined.roomCreatedNow ? "이 방의 공동 가계부를 준비했어요. 첫 호출자인 내가 소유자예요."
-    : joined.joinedNow ? `이 방 가계부 ‘${joined.household?.name || "가계부"}’에 참여했어요.` : "";
-  const roomJoinStatusLine = (joined) => joined.roomCreatedNow ? "첫 호출자인 내가 소유자예요. 이 방에서 봇을 부르는 참여자는 자동으로 구성원이 돼요."
+    : joined.roomCreatedNow ? "이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 처음 부른 분이 소유자예요."
+    : joined.joinedNow ? `이 방 가계부 ‘${joined.household?.name || "가계부"}’에 참여했어요.${joined.nameHintV229163 && !parseDirectMemberAliasCommand(utterance) && !isKakaoMemberAliasCommand(utterance) ? `\n${KAKAO_ROOM_NAME_HINT_V229163}` : ""}` : "";
+  const roomJoinStatusLine = (joined) => joined.roomCreatedNow ? "처음 부른 분이 소유자예요. 이 방에서 봇을 부르거나 기록하는 사람은 자동으로 구성원이 돼요."
     : joined.joinedNow ? `내 권한: ${userHouseholdRoleLabel(joined.role)} · 방금 이 방 가계부에 참여했어요.`
     : `내 권한: ${userHouseholdRoleLabel(joined.role)}`;
   const roomJoinedResult = (joined) => !!(joined?.ok && !joined.skipped && joined.household?.id);

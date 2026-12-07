@@ -277,11 +277,11 @@ function parseGroupBindCommand(text = "") {
 }
 // @build:exports-start
 export {
-  isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand, isEditGuideSimpleCommand,
-  isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
-  isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand,
-  isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand, isSettlementCommand,
-  isSummaryCommand, isUndoCommand, kakaoSettlementParts, parseGroupBindCommand, parseJoinCode,
-  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand,
+  isEditGuideSimpleCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand,
+  isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
+  isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
+  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementParts, parseGroupBindCommand,
+  parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
 };
 // @build:exports-end

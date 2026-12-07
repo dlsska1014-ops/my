@@ -314,7 +314,7 @@ await scenario("B-10 연결 없는 방의 상태", async (fx) => {
   const never = await asks("room-b10-never");
   for (const [command, text] of Object.entries(never)) ok(!text.includes("어디에도 저장하지 않았어요") && !text.includes("삭제됐거나") && !text.includes("만드는 중"), `B-10 한 번도 연결된 적 없는 방: ‘${command}’ 답이 기록을 저장하지 않았다거나 삭제·해제·만드는 중이라고 하지 않는다`);
   // V22.9.115: 한 번도 연결된 적 없는 방은 첫 호출(조회여도)로 만들어지고 첫 호출자가 소유자다. 그 뒤 ‘단톡방 정보’·‘시작’은 연결된 방의 상태를 말한다.
-  ok(never["오늘 기록 보기"].startsWith("이 방의 공동 가계부를 준비했어요. 첫 호출자인 내가 소유자예요.") && never["시작"].includes("내 권한: 소유자") && !never["시작"].includes("바로 만들어져요"), `B-10 한 번도 연결된 적 없는 방은 첫 호출로 만들어지고 첫 호출자가 소유자다 (${never["단톡방 정보"].slice(0, 120)})`);
+  ok(never["오늘 기록 보기"].startsWith("이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 처음 부른 분이 소유자예요.") && never["시작"].includes("내 권한: 소유자") && !never["시작"].includes("바로 만들어져요"), `B-10 한 번도 연결된 적 없는 방은 첫 호출로 만들어지고 첫 호출자가 소유자다 (${never["단톡방 정보"].slice(0, 120)})`);
   const preparing = await asks("room-b10-preparing");
   for (const [command, text] of Object.entries(preparing)) ok(text.includes("만드는 중") && !text.includes("바로 만들어져요") && !text.includes("삭제됐거나"), `B-10 가계부를 만드는 중인 방: ‘${command}’ 답이 만드는 중이라고 말한다 (${text.slice(0, 120)})`);
   const retired = await asks("room-b10-retired");
@@ -722,8 +722,8 @@ await scenario("기간 질문", async (fx) => {
     ["이번 달 뭐 썼어?", "이번 달 요약", "📊 이번 달 요약", "지출: 51,500원 · 4건"],
     ["이번 달 뭐 썼는지 알려줘", "이번 달 요약", "📊 이번 달 요약", "지출: 51,500원 · 4건"],
     ["이번 달 쓴 거", "이번 달 요약", "📊 이번 달 요약", "지출: 51,500원 · 4건"],
-    ["지난주 뭐 썼어", "지난주 요약", "📊 지난 주 요약", "지출: 15,000원 · 1건"],
-    ["저번 주 뭐 썼어", "지난주 요약", "📊 지난 주 요약", "지출: 15,000원 · 1건"],
+    ["지난주 뭐 썼어", "지난주 요약", "📊 지난주 요약 (7/27~8/2)", "지출: 15,000원 · 1건"], // V22.9.163 ④(a): 지난주 요약의 새 제목(날짜 범위)
+    ["저번 주 뭐 썼어", "지난주 요약", "📊 지난주 요약 (7/27~8/2)", "지출: 15,000원 · 1건"],
     ["지난달 쓴 거", "지난달 요약", "📊 7월 요약", "지출: 263,600원 · 4건"],
   ]) {
     const expected = strip((await say(fx, summary)).text);
