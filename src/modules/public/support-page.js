@@ -13,6 +13,11 @@ import { supabase } from "../data/supabase-client.js";
 // 오픈채팅 주소는 운영 변수로만 받고, 값이 없거나 http(s) 주소가 아니면 그 줄을 숨긴다. 이 변수들은 /ready·/health 에 내보내지 않는다.
 // 후원자 오픈채팅 주소는 공개 페이지에 싣지 않는다 — 후원을 확인한 분의 전체 메뉴(화면 설정)에만 보인다(누구나 들어오면 후원자 방이 아니다).
 const SUPPORT_CONTACT_EMAIL_V22995 = "admin@malhaebook.com";
+// V22.9.163 (사용자 2026-12-07 "후원방 제외하고는 이 링크로 오게 만들어주고 후원방만 1:1후원방으로 이동되게 해줘"): 누구나 들어오는 소통 오픈채팅방
+// (그룹방)은 공개 주소라 코드에 둔다 — 채널 소식에도 같은 주소를 싣는다. 운영 변수 COMMUNITY_OPENCHAT_URL(지금 값 = 1:1 후원 안내방)은 ‘후원하는 방법’
+// 절과 그 경유 주소(/support/go/openchat)에만 쓴다. 방을 새로 만들어 주소가 바뀌면 이 두 줄을 고쳐 다음 판에 낸다.
+const COMMUNITY_ROOM_URL_V229163 = "https://open.kakao.com/o/gIXVPuYi";
+const COMMUNITY_ROOM_NAME_V229163 = "[말해가계부] 가계부＆짠테크 소통방";
 
 function supportUrlV22995(value) {
   const text = String(value ?? "").trim();
@@ -37,6 +42,7 @@ function supportConfigV22995(env = {}) {
     kakaopay: supportUrlV22995(env.SUPPORT_KAKAOPAY_URL),
     bank: supportBankLineV22995(env.SUPPORT_BANK_ACCOUNT),
     toss: supportUrlV22995(env.SUPPORT_TOSS_URL),
+    // V22.9.163: 이 칸은 1:1 후원 안내방이다(‘후원하는 방법’ 절·/support/go/openchat). 소통방은 COMMUNITY_ROOM_URL_V229163.
     community: supportUrlV22995(env.COMMUNITY_OPENCHAT_URL),
     supporterChat: supportUrlV22995(env.SUPPORTER_OPENCHAT_URL),
   };
@@ -57,12 +63,12 @@ function publicSupportWaysSectionV22995(config, email) {
       return {
         title: "후원하는 방법",
         paragraphs: [
-          "후원 방법은 말해가계부 오픈채팅방에서 운영자가 직접 안내해 드려요. 아래 ‘말해가계부 오픈채팅 들어가기’ 로 들어와 ‘후원하고 싶어요’ 라고 말씀해 주세요.",
+          "후원 방법은 1:1 오픈채팅에서 운영자가 직접 안내해 드려요. 아래 ‘후원 1:1 오픈채팅 들어가기’ 로 들어와 ‘후원하고 싶어요’ 라고 말씀해 주세요.",
           "후원자 표시를 켜 드리려면 어느 계정인지 알아야 해요. 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 있는 회원 번호(MB- 로 시작)를 함께 알려 주세요.",
           `오픈채팅이 어려우면 ${email} 로 알려 주셔도 돼요.`,
         ],
         note: "말해가계부 후원은 연말정산 공제 대상이 아니고 영수증을 발행하지 않아요.",
-        links: [["말해가계부 오픈채팅 들어가기", "/support/go/openchat"]],
+        links: [["후원 1:1 오픈채팅 들어가기", "/support/go/openchat"]],
       };
     }
     // V22.9.118 P-2: 아직 없는 것을 약속하지 않는다(사용자 원칙 — ‘준비’·‘출시 뒤’ 같은 미래 약속 금지). 지금 사실만 적는다.
@@ -105,15 +111,14 @@ function publicSupportPageV22995(env = {}, supporters = []) {
     },
     {
       title: "함께 이야기하는 곳",
+      // V22.9.163: 소통방은 운영 변수와 상관없이 늘 싣는다(공개 주소로 바로 — 바깥 링크라 새 창 + noopener, publicContentLinks).
       paragraphs: [
-        config.community
-          ? "누구나 들어올 수 있는 말해가계부 오픈채팅방이 있어요. 쓰는 방법을 묻거나 고쳐 줬으면 하는 점을 나눠 주세요."
-          : `지금은 열려 있는 오픈채팅방이 없어요. 의견은 ${email} 로 보내 주세요.`,
+        `누구나 들어올 수 있는 ‘${COMMUNITY_ROOM_NAME_V229163}’ 오픈채팅방이 있어요. 쓰는 방법을 묻거나 이상한 동작·불편한 점을 알려 주시고, 절약·생활 팁도 함께 나눠요. 눈팅만 해도 괜찮아요.`,
         config.supporterChat
           ? "후원자 오픈채팅방은 후원을 확인한 분께 웹 가계부 ‘전체 메뉴’ 의 화면 설정에서 들어가는 단추로 안내해요."
           : "",
       ].filter(Boolean),
-      ...(config.community ? { links: [["말해가계부 오픈채팅 들어가기", "/support/go/openchat"]] } : {}),
+      links: [["소통방 들어가기", COMMUNITY_ROOM_URL_V229163]],
     },
     ...(names.length ? [{
       title: "고마운 후원자",
