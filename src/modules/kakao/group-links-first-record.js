@@ -10,7 +10,7 @@ import {
   bestRoleFromRows, fetchPostgrestRows, isDefaultMemberNameShapeV229152, memberAliasSettingsKey,
   normalizeMemberAliasMap, usableMemberAliasV229152,
 } from "../data/households-members-rows.js";
-import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
+import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeObject } from "../admin/backup-compare.js";
 import { userHouseholdRoleLabel } from "../admin/ops-diagnostics-pages.js";
 import { identityMergeRedirectSettingsKey } from "../auth/user-session.js";
@@ -630,10 +630,16 @@ function normalizeKakaoGroupLinkItem(value = null, expectedGroupKey = "") {
   }
 }
 
+// V22.9.164 Codex 재검토 W-R4: 느슨한 읽기(화면용)도 옛 통합 맵의 읽기 실패를 ‘정상 빈 값’ 과 가른다 — 읽지 못하면 빈 표에 readFailed(열거되지 않는 칸)를
+// 단다. 예전에는 읽기 실패가 빈 표와 같아, 옛 맵에만 있는 방이 /my/groups·관리 목록에서 말없이 빠지고 ‘아직 연결된 단톡방이 없어요’ 가 떴다. 읽은 값이
+// 깨졌거나(JSON 아님) 한 칸의 꼴이 틀린 것은 예전처럼 빈 표·그 칸 건너뜀이다. 요청은 예전과 같은 한 번이다(같은 주소 — 실패를 삼키는 곳만 여기로 옮김).
 async function fetchLegacyKakaoGroupLinkMap(env, strict = false) {
-  const value = strict
-    ? await getSettingValueStrict(env, kakaoGroupLinksSettingsKey())
-    : await getSettingValue(env, kakaoGroupLinksSettingsKey());
+  let value;
+  if (strict) value = await getSettingValueStrict(env, kakaoGroupLinksSettingsKey());
+  else {
+    try { value = await getSettingValueStrict(env, kakaoGroupLinksSettingsKey()); }
+    catch (_) { return Object.defineProperty(Object.create(null), "readFailed", { value: true }); }
+  }
   try {
     if (!value) return {};
     const parsed = strict ? parseStrictSettingsObject(value, "kakao_group_links") : typeof value === "string" ? JSON.parse(value || "{}") : value;
@@ -738,7 +744,9 @@ async function fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId = "") 
   } catch (_) {
     return markKakaoGroupLinksIncompleteV229164(kakaoGroupLinksOfHouseholdV229164(items, hid));
   }
-  return kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
+  // V22.9.164 Codex 재검토 W-R4: 옛 맵을 읽지 못했으면(readFailed) 확인한 방별 줄의 방은 보이되 incomplete 를 단다(옛 맵에만 있는 방이 빠졌을 수 있다).
+  const out = kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
+  return legacy.readFailed === true ? markKakaoGroupLinksIncompleteV229164(out) : out;
 }
 
 // V22.9.34 감사 S2: 계정 통합은 방 연결의 linked_by 만 옮긴다. 방마다 잠금 안에서 그 방 행을 다시 읽고,
@@ -814,7 +822,9 @@ async function fetchKakaoGroupLinkMap(env) {
     readAllKakaoGroupLinkItemsV229164(env),
   ]);
   if (read.incomplete) return markKakaoGroupLinksIncompleteV229164(Object.assign(Object.create(null), read.items));
-  return { ...legacy, ...read.items };
+  // V22.9.164 Codex 재검토 W-R4: 방별 줄은 끝까지 읽었어도 옛 맵을 읽지 못했으면(readFailed) incomplete 를 단다(옛 맵에만 있는 방이 빠졌을 수 있다).
+  const out = { ...legacy, ...read.items };
+  return legacy.readFailed === true ? markKakaoGroupLinksIncompleteV229164(out) : out;
 }
 
 async function saveKakaoGroupLinkItem(env, groupKey = "", item = {}) {

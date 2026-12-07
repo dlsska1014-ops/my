@@ -84,6 +84,9 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
   const firstRecordCount = Math.max(0, Number(ck.firstRecordCount || 0));
   const hasKakaoRow = ckRows.some((r) => String(r.source || "").includes("kakao"));
   const hasGroupLink = ckGroupLinks.some((item) => String(item?.household_id || "") === String(selected.id));
+  // V22.9.164 Codex 재검토 W-R4: 방 연결을 다 읽지 못했고(incomplete) 이 가계부에 이어진 방을 하나도 확인하지 못했으면 ‘단톡방 연결’ 을 안 한 것으로 단정하지
+  // 않는다 — 단추에 ✓ 를 달지 않되 /my/groups 와 같은 글로 읽지 못했다고 알린다(확인한 방이 하나라도 있으면 ✓ 그대로).
+  const groupLinkUnknown = !hasGroupLink && ck.groupLinks?.incomplete === true;
   const hasFirstRecord = firstRecordCount > 0;
   const hasCheckedResult = hasFirstRecord && ck.resultChecked === true;
   const steps = [
@@ -103,7 +106,7 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
     ["분석", ckRows.length >= 5, "/my/analysis?" + qs],
     ["백업", false, "/my/backup?" + qs],
   ];
-  const optionalHtml = `<details class="card"><summary><b>함께 쓰기·예산 등 추가 설정</b></summary><p class="muted" style="color:#667085">처음부터 모두 설정하지 않아도 됩니다. 필요한 항목만 선택하세요.</p><div class="tabBtns">${optionalSteps.map(([name, done, href]) => `<a class="goBtn" href="${escapeHtml(href)}">${done ? "✓ " : ""}${escapeHtml(name)}</a>`).join("")}</div></details>`;
+  const optionalHtml = `<details class="card"><summary><b>함께 쓰기·예산 등 추가 설정</b></summary><p class="muted" style="color:#667085">처음부터 모두 설정하지 않아도 됩니다. 필요한 항목만 선택하세요.</p><div class="tabBtns">${optionalSteps.map(([name, done, href]) => `<a class="goBtn" href="${escapeHtml(href)}">${done ? "✓ " : ""}${escapeHtml(name)}</a>`).join("")}</div>${canManage && groupLinkUnknown ? `<p class="muted" style="color:#667085" data-start-group-unknown>단톡방 연결을 읽지 못했어요. 잠시 뒤 이 화면을 다시 열어 주세요.</p>` : ""}</details>`;
   const checklistHtml = checklist ? `<section class="card" data-start-household="${escapeHtml(selected.id)}"><h2>처음 3단계</h2><p class="muted" style="color:#667085">완료 <span data-start-count>${doneCount}/${steps.length}</span> · 지금 필요한 한 단계만 진행하세요.</p><div class="ckBar"><i style="width:${stepPercent}%"></i></div><ol class="ckList">${steps.map((st, i) => `<li class="${st.done ? "done" : ""}" ${i === 2 ? "data-start-result-step" : ""}><span class="ckNum">${st.done ? "✓" : i + 1}</span><div class="ckBody"><b>${escapeHtml(st.name)}</b><small>${escapeHtml(st.hint)}</small></div><a href="${escapeHtml(st.href)}">${st.done ? "보기" : "하러가기"}</a></li>`).join("")}</ol></section>${optionalHtml}` : "";
   const buttons = tabs.map(([id,label],i)=>`<button type="button" class="tabBtn ${i===0?'active':''}" data-tab="${id}">${escapeHtml(label)}</button>`).join("");
   const panels = tabs.map(([id,label,href,desc,detail],i)=>`<section class="tabPanel ${i===0?'active':''}" data-panel="${id}"><h3>${escapeHtml(label)}</h3><p>${escapeHtml(desc)}</p><div class="tip">${escapeHtml(detail)}</div><p><a class="goBtn" href="${escapeHtml(href)}">바로가기</a></p></section>`).join("");

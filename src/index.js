@@ -20792,11 +20792,19 @@ function parseDelimitedText(text, delimiter = "", options = {}) {
     parts.push(part);
     if (parts.length >= 1024) { chunks.push(parts.join("")); parts = []; }
   };
+  // V22.9.164 Codex 재검토 W-R11: 칸은 끝 공백을 벗겨 돌려주는데 trim() 은 U+FEFF 도 벗긴다. U+FEFF 가 든 칸만 벗기기 전 글(큰따옴표를 푼 뒤)을 줄의
+  // raw_cells(열거되지 않는 칸, 칸 번호 → 글)에 남긴다 — 백업 먼 해 날짜 예외(importBackupExactDateV229164)가 ‘맨 앞 BOM 하나’ 를 원래 칸에서 본다.
+  let rawCells = null;
   const value = end => {
-    if (!parts) return src.slice(cellStart, end).trim();
-    if (segmentStart >= 0) addPart(src.slice(segmentStart, end));
-    chunks.push(parts.join(""));
-    return chunks.join("").trim();
+    let raw;
+    if (!parts) raw = src.slice(cellStart, end);
+    else {
+      if (segmentStart >= 0) addPart(src.slice(segmentStart, end));
+      chunks.push(parts.join(""));
+      raw = chunks.join("");
+    }
+    if (raw.includes("\ufeff")) (rawCells ||= [])[row.length] = raw;
+    return raw.trim();
   };
   const resetCell = start => { cellStart = start; segmentStart = start; parts = null; chunks = null; state = "start"; };
   const finish = end => {
@@ -20804,11 +20812,11 @@ function parseDelimitedText(text, delimiter = "", options = {}) {
     if (row.some(item => String(item).trim()) || error) {
       total++;
       if (rows.length < retainRows) {
-        Object.defineProperties(row, { source_location: { value: { start_line: startLine, end_line: line, record: total } }, csv_error: { value: error } });
+        Object.defineProperties(row, { source_location: { value: { start_line: startLine, end_line: line, record: total } }, csv_error: { value: error }, ...(rawCells ? { raw_cells: { value: rawCells } } : {}) });
         rows.push(row);
       }
     }
-    row = []; resetCell(end + 1); error = ""; firstBreak = -1;
+    row = []; rawCells = null; resetCell(end + 1); error = ""; firstBreak = -1;
   };
   for (let i = 0; i <= src.length; i++) {
     if (i === src.length) {
@@ -20819,7 +20827,7 @@ function parseDelimitedText(text, delimiter = "", options = {}) {
         if (firstBreak >= 0 && !recovered && !options.sample) {
           recovered = true;
           const resume = firstBreak;
-          row = []; parts = null; cellStart = recordStart; state = "plain";
+          row = []; rawCells = null; parts = null; cellStart = recordStart; state = "plain";
           line = startLine; finish(resume);
           i = resume; line++; startLine = line; recordStart = resume + 1;
           continue;
@@ -20912,9 +20920,14 @@ function importDateYearAllowed(ymd = "", options = {}) {
 // (다른 꼴·다른 파일은 예전 그대로), 달력에 없는 날(2028-02-30)과 2100년 이후는 여전히 날짜가 아니다(parseStrictDate).
 // V22.9.164 Codex 처음 검토 W-R11: 칸의 실제 값만 본다 — 맨 앞 BOM 하나와 짝이 맞는 바깥 따옴표만 벗긴다. 예전에는 한쪽에만 붙은 작은따옴표(‘'2099-12-30’)와
 // 날짜 가운데의 U+FEFF 까지 지운 뒤 먼 해 예외로 받았다(앱이 내보낸 백업 칸은 늘 따옴표 없는 YYYY-MM-DD 다).
+// V22.9.164 Codex \uc7ac\uac80\ud1a0 W-R11: \uce78 \ub05d\uc744 \ubc97\uae30\uae30 \uc804 \uae00(obj.__date_raw \u2014 importObjectFromHeaders \uac00 \ub454\ub2e4, CSV \ub294 \ud070\ub530\uc634\ud45c\ub97c \ud47c \ub4a4)\uc5d0\uc11c \ubcf8\ub2e4. \ub9e8 \uc55e BOM \ud558\ub098\ub9cc
+// \ubc97\uae30\uace0 \ub2e4\ub978 \uc790\ub9ac(\ub4a4\u00b7\uacb9\uce5c BOM)\uc5d0 U+FEFF \uac00 \ub0a8\uc73c\uba74 \uc608\uc678\ub85c \ubc1b\uc9c0 \uc54a\ub294\ub2e4 \u2014 \uce78 \uc77d\uae30\uc758 trim() \uc774 U+FEFF \ub3c4 \ubc97\uaca8, \uc608\uc804\uc5d0\ub294 \ub4a4 BOM\u00b7\uacb9\uce5c BOM \ub3c4 \ubc1b\uc558\ub2e4.
+// \uc6d0\ub798 \uae00\uc744 \ubaa8\ub974\uba74(\uce78\uc744 \ud569\uce5c \uc904) \uc608\uc678\ub85c \ubc1b\uc9c0 \uc54a\ub294\ub2e4(\ubc14\ud0d5\ucc98\ub7fc \ub0b4\ub144\uae4c\uc9c0\uc758 \ub0a0\uc9dc\ub9cc).
 function importBackupExactDateV229164(obj = {}) {
-  if (obj?.__backup !== true) return "";
-  let text = String(canonicalImportValue(obj, "date") ?? "").replace(/^\ufeff/, "").trim();
+  if (obj?.__backup !== true || typeof obj.__date_raw !== "string") return "";
+  let text = obj.__date_raw.replace(/^\ufeff/, "");
+  if (text.includes("\ufeff")) return "";
+  text = text.trim();
   const paired = text.match(/^(["'])(.*)\1$/);
   if (paired) text = paired[2].trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? (parseStrictDate(text) || "") : "";
@@ -20926,11 +20939,14 @@ function importBackupExactDateV229164(obj = {}) {
 // 은행·카드사 내보내기 꼴(2026.12.10 14:23:05 · 2026/12/10 · 2026년 12월 10일 · 2026. 12. 10. 오후 2:23:05 · 2026.12.10(목) · 26.12.10 · 12/10/2026)은
 // 그대로 받는다. 세 토막 날짜가 없는 칸(‘12/10’·‘12월 10일’·‘20261210’·엑셀 일련번호·‘어제’)과 날짜 열이 없는 줄·카카오 문장은 이 확인을 거치지 않는다(예전 그대로).
 // 앞뒤 BOM·따옴표는 아래 readImportDateCell 과 같게 벗긴 뒤 본다(바탕에서 받던 ‘'2026-12-10’ 은 그대로). 칸이 64자를 넘으면 날짜 칸이 아니다.
+// V22.9.164 Codex 재검토 W-R3: 바탕이 읽던 정확한 시각 꼴 셋을 다시 받는다 — 소수 초 1~9자리(‘10:00:00.1234567+09:00’·‘.123456789Z’), 괄호 요일 바로 뒤
+// 시각(‘2026-12-10(목)14:30’ — 빈칸 없음), 괄호에 든 시간대(‘14:23:05 (KST)’·‘(UTC+09:00)’). 칸 전체 꼴 확인은 그대로라 위의 나쁜 꼴은 여전히 날짜가 아니다.
 const IMPORT_DATE_THREE_PART_V229164 = /\d{1,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,4}/;
 const IMPORT_DATE_WEEKDAY_V229164 = String.raw`(?:\(\s*(?:[월화수목금토일](?:요일)?|mon|tue|wed|thu|fri|sat|sun)\s*\)|[월화수목금토일]요일|[월화수목금토일](?![가-힣]))`;
-const IMPORT_DATE_TIME_V229164 = String.raw`(?:(?:오전|오후|am|pm)\s*)?\d{1,2}(?::\d{2}(?::\d{2}(?:\.\d{1,6})?)?|\s*시(?:\s*\d{1,2}\s*분(?:\s*\d{1,2}\s*초)?)?)(?:\s*(?:am|pm))?(?:\s*(?:z|(?:utc|gmt)?\s*[+-]\d{2}(?::?\d{2})?|kst|utc|gmt))?`;
+const IMPORT_DATE_ZONE_V229164 = String.raw`(?:kst|utc|gmt|(?:utc|gmt)?\s*[+-]\d{2}(?::?\d{2})?)`;
+const IMPORT_DATE_TIME_V229164 = String.raw`(?:(?:오전|오후|am|pm)\s*)?\d{1,2}(?::\d{2}(?::\d{2}(?:\.\d{1,9})?)?|\s*시(?:\s*\d{1,2}\s*분(?:\s*\d{1,2}\s*초)?)?)(?:\s*(?:am|pm))?(?:\s*(?:z|${IMPORT_DATE_ZONE_V229164}|\(\s*${IMPORT_DATE_ZONE_V229164}\s*\)))?`;
 const IMPORT_DATE_CELL_SHAPE_V229164 = new RegExp(String.raw`^(?:20\d{2}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*(?:일|\.)?|\d{1,2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*(?:20\d{2}|\d{1,2})\.?)`
-  + String.raw`(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?(?:(?:\s+|t)${IMPORT_DATE_TIME_V229164})?(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?\s*$`, "i");
+  + String.raw`(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?(?:(?:\s+|t|(?<=\)))${IMPORT_DATE_TIME_V229164})?(?:\s*${IMPORT_DATE_WEEKDAY_V229164})?\s*$`, "i");
 function importDateCellShapeOkV229164(value) {
   const text = String(value ?? "").replace(/\ufeff/g, "").trim().replace(/^["']|["']$/g, "").trim();
   if (!IMPORT_DATE_THREE_PART_V229164.test(text)) return true;
@@ -20982,8 +20998,20 @@ function readImportDateCell(value, options = {}) {
   return importDateYearAllowed(parseDateStrict(text), options);
 }
 
+// V22.9.164 Codex 재검토(날짜 열 없는 줄): 글 속 첫 연-월-일 토막(quickInputDate 가 읽는 ‘2026-12-02’ 꼴 — 그 읽기는 일 뒤 경계를 보지 않는다)의 일 자리에
+// 숫자가 세 자리 넘게 이어지면(‘2026-12-021 가게’·‘2026-12-100 가게’) 그 토막으로 읽은 날짜는 날짜가 아니다 — 예전에는 2026-12-02·2026-12-10 으로 저장할 줄이
+// 됐다. 읽은 날짜가 그 토막의 앞 두 자리로 만든 날짜와 같을 때만이다(‘어제’ 처럼 다른 말로 읽은 날짜는 그대로). quickInputDate 는 1년 캐시 자산과 같은 코드라
+// 바꾸지 않고 여기서 거른다(카카오 날짜 읽기도 그대로).
+const IMPORT_FREE_DATE_TOKEN_V229164 = /(?:^|\s)(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d+)/;
+function importFreeTextDateOverrunV229164(raw = "", read = "") {
+  const m = String(raw).match(IMPORT_FREE_DATE_TOKEN_V229164);
+  if (!m || m[3].length <= 2 || !read) return false;
+  return read === `${m[1]}-${m[2].padStart(2, "0")}-${m[3].slice(0, 2).padStart(2, "0")}`;
+}
+
 // 자연어·행 전체 텍스트에서 날짜를 찾을 때도 다섯 자리 숫자 하나뿐인 텍스트는 엑셀 일련번호로 읽지 않는다.
-function importDateFromFreeText(text = "", options = {}) {
+// state 를 넘기면 위 넘친 토막으로 날짜를 버렸을 때 state.overrun = true 로 알린다(부르는 쪽이 ‘날짜 없음 → 오늘’ 대신 invalid_date 로 보낸다).
+function importDateFromFreeText(text = "", options = {}, state = null) {
   const raw = String(text ?? "").trim();
   if (!raw || /^\d{5}(?:\.\d+)?$/.test(raw)) return "";
   const strict = parseImportDateCell(raw, options);
@@ -20991,7 +21019,12 @@ function importDateFromFreeText(text = "", options = {}) {
   const context = importDateContext(options);
   const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?])/);
   if (monthDay && context.mode !== "default" && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) return parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
-  return importDateYearAllowed(quickInputDate(raw, context.reference_date), options);
+  const quick = quickInputDate(raw, context.reference_date);
+  if (importFreeTextDateOverrunV229164(raw, quick)) {
+    if (state) state.overrun = true;
+    return "";
+  }
+  return importDateYearAllowed(quick, options);
 }
 
 // V22.9.159 (Codex 처음 검토 16·17): 금액 칸이 수입·지출 방향을 정하는 규칙(D1)은 수입(입금)·지출(출금) 금액 칸이 둘 다 있는 표 — 통장 꼴 — 에서만 쓴다.
@@ -21282,9 +21315,10 @@ function importRejection(code = "unsupported_row", rowNumber = 0, raw = "") {
   return { row_number: rowNumber, reason_code: code, reason, suggestion, raw: String(raw || "").replace(/\s+/g, " ").trim().slice(0, 240) };
 }
 
-function importObjectFromHeaders(headers = [], cells = [], columns = importColumnMetadata(headers), backup = false) {
+function importObjectFromHeaders(headers = [], cells = [], columns = importColumnMetadata(headers), backup = false, sourceRow = null) {
   const obj = Object.assign(Object.create(null), { __canonical: Object.create(null), __mapped: true, __backup: backup === true, __has_date: columns.some((column) => column.field === "date"), __context: [], __headers: headers, __cells: cells });
   const localMoney = new Set();
+  let dateIndex = -1;
   headers.forEach((header, index) => {
     const column = columns[index];
     const key = column.key || `col${index + 1}`;
@@ -21298,12 +21332,22 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     const local = moneyField && column.local;
     if (["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(field)) obj.__context.push(value);
     if (field && !["ignore", "time"].includes(field) && String(value).trim() && !(field === "payment" && isInstallmentLabel(value))) {
-      if (local || !obj.__canonical[field]) obj.__canonical[field] = String(value).trim();
-      else if (field === "memo" || field === "category") obj.__canonical[field] = `${obj.__canonical[field]} / ${String(value).trim()}`;
+      if (local || !obj.__canonical[field]) {
+        obj.__canonical[field] = String(value).trim();
+        if (field === "date") dateIndex = index;
+      } else if (field === "memo" || field === "category") obj.__canonical[field] = `${obj.__canonical[field]} / ${String(value).trim()}`;
       if (local) localMoney.add(field);
     }
   });
   obj.__local_money = localMoney.size > 0;
+  // V22.9.164 Codex 재검토 W-R11: 백업 표는 날짜로 읽은 칸의 벗기기 전 글을 __date_raw(열거되지 않는 칸)에 둔다 — CSV 는 U+FEFF 가 든 칸만 표 읽기가
+  // 남긴 글(sourceRow.raw_cells)이고 나머지 칸은 벗겨도 같은 글이다(JSON 표 칸은 벗기지 않은 글). 칸 수를 맞추느라 칸을 합친 줄(alignImportCells)은 원래 칸
+  // 자리를 알 수 없어, 원래 글이 남은 줄이면 모르는 것(null)으로 둔다.
+  if (backup === true && dateIndex >= 0) {
+    const rawCells = sourceRow?.raw_cells;
+    const raw = !rawCells ? cells[dateIndex] : sourceRow.length === cells.length ? (rawCells[dateIndex] ?? cells[dateIndex]) : null;
+    Object.defineProperty(obj, "__date_raw", { value: raw == null ? null : String(raw) });
+  }
   // V22.9.159 (Codex 처음 검토 16): 행 칸이 비어도 표가 통장 꼴인지 알 수 있게 칸 구성으로 적어 둔다(__canonical 에는 값이 든 칸만 있다).
   obj.__bankbook = importBankbookColumnsV229159(columns, headers);
   return obj;
@@ -21441,9 +21485,12 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     let value = dateVal ? parseImportDateCell(dateVal, { ...opts, allowSerial: true }) : "";
     if (!value && dateVal && /[가-힣]/.test(dateVal)) value = importDateFromFreeText(dateVal, opts);
     // V22.9.93 Q-71: 문장 칸의 날짜도 거래 해석기와 같은 입구로 읽는다. ‘10월 3일에 커피 4000’ 의 금액은 읽으면서 날짜는 못 읽어 오늘로 저장될 뻔했다(확인 필요 표시만 남았다).
-    if (!value && !importHasDateField(obj)) value = findImportDateInValues(contextCells, opts) || importDateFromFreeText(foldInputWidth(contextText), opts);
+    if (!value && !importHasDateField(obj)) value = findImportDateInValues(contextCells, opts) || importDateFromFreeText(foldInputWidth(contextText), opts, freeDateState);
     return value;
   };
+  // V22.9.164 Codex 재검토(날짜 열 없는 줄): 글 속 날짜 토막의 일 자리가 넘쳐(‘2026-12-021 가게’) 날짜를 버린 줄은 날짜 없는 자연어 줄처럼 오늘로 채우지 않고
+  // 날짜를 해석하지 못한 줄(invalid_date — 확인 필요)로 보낸다.
+  const freeDateState = { overrun: false };
   let transactionDate = resolveImportRowDate(options) || importBackupExactDateV229164(obj);
   // V22.9.76 감사 E-4: ‘선택한 연도’ 기준이면 연도 없는 날짜를 그 해로 둔다. 그 결과가 오늘 뒤 날짜이고 기본 기준(183일 넘게
   // 뒤면 전년, 웹·카카오와 같음)과 다르면(1월에 가져온 12/28 → 올해 12월) 미래 날짜로 조용히 저장하지 않게 경고와 확인 필요를 남긴다.
@@ -21456,11 +21503,11 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
       warnings.push(`연도 없는 날짜를 선택한 ${options.dateContext.year}년으로 읽어 오늘 뒤 날짜(${transactionDate})가 됐습니다. 지난 거래라면 ${basisDate}입니다. 확인 후 저장하세요.`);
     }
   }
-  if (!transactionDate && natural) {
+  if (!transactionDate && natural && !freeDateState.overrun) {
     transactionDate = options.dateContext.reference_date;
     warnings.push("날짜가 없어 오늘 날짜로 보정했습니다.");
   }
-  if (!transactionDate) return { row: null, rejection: importRejection(dateVal ? "invalid_date" : "missing_date", options.rowNumber, rawText), warnings };
+  if (!transactionDate) return { row: null, rejection: importRejection(dateVal || freeDateState.overrun ? "invalid_date" : "missing_date", options.rowNumber, rawText), warnings };
 
   const incomeInfo = parseImportAmountCell(canonicalImportValue(obj, "income"));
   const expenseInfo = parseImportAmountCell(canonicalImportValue(obj, "expense"));
@@ -21774,7 +21821,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
       if (!aligned.matched) { addRejected(importRejection("column_mismatch", rowNumber, raw)); continue; }
       effectiveCells = aligned.cells;
       alignmentWarnings = aligned.warnings;
-      obj = importObjectFromHeaders(currentHeaders, effectiveCells, columns, backupExport);
+      obj = importObjectFromHeaders(currentHeaders, effectiveCells, columns, backupExport, cells);
     } else obj = importKeyValueObject(raw) || { __canonical: {}, __cells: cells.slice() };
     const summaryCells = obj.__mapped === true ? obj.__context : cells;
     // V22.9.80 T-25: 이 앱이 내보낸 백업 표(열 9개)의 날짜가 읽히는 행은 기록이다. 합계 행 거르기는 은행·카드사 파일에 끼는 합계 줄을 위한 것이라,
@@ -32891,6 +32938,9 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
   const firstRecordCount = Math.max(0, Number(ck.firstRecordCount || 0));
   const hasKakaoRow = ckRows.some((r) => String(r.source || "").includes("kakao"));
   const hasGroupLink = ckGroupLinks.some((item) => String(item?.household_id || "") === String(selected.id));
+  // V22.9.164 Codex 재검토 W-R4: 방 연결을 다 읽지 못했고(incomplete) 이 가계부에 이어진 방을 하나도 확인하지 못했으면 ‘단톡방 연결’ 을 안 한 것으로 단정하지
+  // 않는다 — 단추에 ✓ 를 달지 않되 /my/groups 와 같은 글로 읽지 못했다고 알린다(확인한 방이 하나라도 있으면 ✓ 그대로).
+  const groupLinkUnknown = !hasGroupLink && ck.groupLinks?.incomplete === true;
   const hasFirstRecord = firstRecordCount > 0;
   const hasCheckedResult = hasFirstRecord && ck.resultChecked === true;
   const steps = [
@@ -32910,7 +32960,7 @@ function renderUserStartGuideHtml({ env, user, households = [], selectedHousehol
     ["분석", ckRows.length >= 5, "/my/analysis?" + qs],
     ["백업", false, "/my/backup?" + qs],
   ];
-  const optionalHtml = `<details class="card"><summary><b>함께 쓰기·예산 등 추가 설정</b></summary><p class="muted" style="color:#667085">처음부터 모두 설정하지 않아도 됩니다. 필요한 항목만 선택하세요.</p><div class="tabBtns">${optionalSteps.map(([name, done, href]) => `<a class="goBtn" href="${escapeHtml(href)}">${done ? "✓ " : ""}${escapeHtml(name)}</a>`).join("")}</div></details>`;
+  const optionalHtml = `<details class="card"><summary><b>함께 쓰기·예산 등 추가 설정</b></summary><p class="muted" style="color:#667085">처음부터 모두 설정하지 않아도 됩니다. 필요한 항목만 선택하세요.</p><div class="tabBtns">${optionalSteps.map(([name, done, href]) => `<a class="goBtn" href="${escapeHtml(href)}">${done ? "✓ " : ""}${escapeHtml(name)}</a>`).join("")}</div>${canManage && groupLinkUnknown ? `<p class="muted" style="color:#667085" data-start-group-unknown>단톡방 연결을 읽지 못했어요. 잠시 뒤 이 화면을 다시 열어 주세요.</p>` : ""}</details>`;
   const checklistHtml = checklist ? `<section class="card" data-start-household="${escapeHtml(selected.id)}"><h2>처음 3단계</h2><p class="muted" style="color:#667085">완료 <span data-start-count>${doneCount}/${steps.length}</span> · 지금 필요한 한 단계만 진행하세요.</p><div class="ckBar"><i style="width:${stepPercent}%"></i></div><ol class="ckList">${steps.map((st, i) => `<li class="${st.done ? "done" : ""}" ${i === 2 ? "data-start-result-step" : ""}><span class="ckNum">${st.done ? "✓" : i + 1}</span><div class="ckBody"><b>${escapeHtml(st.name)}</b><small>${escapeHtml(st.hint)}</small></div><a href="${escapeHtml(st.href)}">${st.done ? "보기" : "하러가기"}</a></li>`).join("")}</ol></section>${optionalHtml}` : "";
   const buttons = tabs.map(([id,label],i)=>`<button type="button" class="tabBtn ${i===0?'active':''}" data-tab="${id}">${escapeHtml(label)}</button>`).join("");
   const panels = tabs.map(([id,label,href,desc,detail],i)=>`<section class="tabPanel ${i===0?'active':''}" data-panel="${id}"><h3>${escapeHtml(label)}</h3><p>${escapeHtml(desc)}</p><div class="tip">${escapeHtml(detail)}</div><p><a class="goBtn" href="${escapeHtml(href)}">바로가기</a></p></section>`).join("");
@@ -39999,20 +40049,25 @@ function buildLivingReport({ month = currentMonthKst(), range = "month", week = 
   // 그 기간의 지출 합에서 뺀다. 예전에는 이 화면만 0 보다 큰 지출만 더해, 50,000원 지출과 -12,000원 옛 기록이 있는 달이 홈·연간은 38,000원인데 여기만 50,000원이었다.
   // 날짜별 막대·분류·주말·카드·구독 같은 세부는 연결한 환불 차감(M-7)처럼 기록 그대로다(0 보다 큰 지출).
   // V22.9.164 Codex 처음 검토 W-R2: 옛 음수 지출은 /annual 처럼 부호 그대로 더한다 — 앞 고침은 합을 0 아래로 내리지 않아, 지출 5,000원과 옛 기록 -12,000원인
-  // 달이 /annual 은 -7,000원인데 여기는 0원이었고 다음 달 증감도 달랐다. 0 바닥은 연결한 환불 차감(M-7)에만 있다 — 차감은 바탕처럼 0 보다 큰 지출 합까지만
-  // 빼고(refundDeductionApplied), 옛 음수 지출은 그 뒤에 그대로 더한다. 연결 환불은 운영에서 꺼져 있어(REFUND_LINKS_ENABLED 없음) 운영 값은 /annual 과 같다.
+  // 달이 /annual 은 -7,000원인데 여기는 0원이었고 다음 달 증감도 달랐다. 연결 환불은 운영에서 꺼져 있어(REFUND_LINKS_ENABLED 없음) 운영 값은 /annual 과 같다.
+  // V22.9.164 Codex 재검토 W-R2: 연결한 환불 차감(M-7)의 한도도 옛 음수 지출을 더한 부호 포함 지출 합이다(이번·앞 기간 모두) — 홈(refundAdjustedStats(calculateStats))과
+  // 같은 규칙. 바로 앞 고침은 0 보다 큰 지출 합까지 빼고 옛 음수 지출을 그 뒤에 더해, 지출 10,000원·옛 기록 -8,000원·연결 환불 5,000원인 달이 홈은 지출 0원·
+  // 수입 3,000원·환불 반영 2,000원인데 여기는 -3,000원·0원·5,000원이었다. 차감은 그 합이 0 보다 클 때 그 합까지만이고(refundDeductionApplied), 지출 칸에는
+  // 0 바닥을 씌우지 않는다(환불 없는 달의 -7,000원 = /annual 그대로).
   const legacyNegativeIn = (start, end) => rowsAll.filter((r) => r.type !== "income" && Number(r.amount || 0) < 0 && inWindow(r, start, end)).reduce((s, r) => s + Number(r.amount || 0), 0);
   const legacyCur = period.basisEnd ? legacyNegativeIn(period.start, curEnd) : 0;
   const legacyPrev = legacyNegativeIn(period.prevStart, period.prevEnd);
-  const refundCur = refundDeductionApplied(cur.reduce((s, r) => s + Number(r.amount || 0), 0), curRefund);
+  const curGross = cur.reduce((s, r) => s + Number(r.amount || 0), 0) + legacyCur;
+  const refundCur = refundDeductionApplied(curGross, curRefund);
   const income = currentRows.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount || 0), 0) - refundCur.applied;
   const comparisonAvailable = historyAvailable && !!period.basisEnd;
   const currentAvailable = historyAvailable || (period.start >= `${month}-01` && period.end <= monthLastYmd(month));
   const prev = expenseRows.filter((r) => inWindow(r, period.prevStart, period.prevEnd));
   const sum = (rows) => rows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  const expense = sum(cur) - refundCur.applied + legacyCur;
-  const prevRefundApplied = refundDeductionApplied(sum(prev), prevRefund).applied;
-  const prevExpense = sum(prev) - prevRefundApplied + legacyPrev;
+  const expense = curGross - refundCur.applied;
+  const prevGross = sum(prev) + legacyPrev;
+  const prevRefundApplied = refundDeductionApplied(prevGross, prevRefund).applied;
+  const prevExpense = prevGross - prevRefundApplied;
   const delta = expense - prevExpense;
   const deltaPct = prevExpense > 0 ? Math.round(delta / prevExpense * 100) : null;
   const spendDays = new Set(cur.map((r) => String(r.transaction_date || "").slice(0, 10))).size;
@@ -75272,10 +75327,16 @@ function normalizeKakaoGroupLinkItem(value = null, expectedGroupKey = "") {
   }
 }
 
+// V22.9.164 Codex 재검토 W-R4: 느슨한 읽기(화면용)도 옛 통합 맵의 읽기 실패를 ‘정상 빈 값’ 과 가른다 — 읽지 못하면 빈 표에 readFailed(열거되지 않는 칸)를
+// 단다. 예전에는 읽기 실패가 빈 표와 같아, 옛 맵에만 있는 방이 /my/groups·관리 목록에서 말없이 빠지고 ‘아직 연결된 단톡방이 없어요’ 가 떴다. 읽은 값이
+// 깨졌거나(JSON 아님) 한 칸의 꼴이 틀린 것은 예전처럼 빈 표·그 칸 건너뜀이다. 요청은 예전과 같은 한 번이다(같은 주소 — 실패를 삼키는 곳만 여기로 옮김).
 async function fetchLegacyKakaoGroupLinkMap(env, strict = false) {
-  const value = strict
-    ? await getSettingValueStrict(env, kakaoGroupLinksSettingsKey())
-    : await getSettingValue(env, kakaoGroupLinksSettingsKey());
+  let value;
+  if (strict) value = await getSettingValueStrict(env, kakaoGroupLinksSettingsKey());
+  else {
+    try { value = await getSettingValueStrict(env, kakaoGroupLinksSettingsKey()); }
+    catch (_) { return Object.defineProperty(Object.create(null), "readFailed", { value: true }); }
+  }
   try {
     if (!value) return {};
     const parsed = strict ? parseStrictSettingsObject(value, "kakao_group_links") : typeof value === "string" ? JSON.parse(value || "{}") : value;
@@ -75380,7 +75441,9 @@ async function fetchKakaoGroupLinkMapForHouseholdV229164(env, householdId = "") 
   } catch (_) {
     return markKakaoGroupLinksIncompleteV229164(kakaoGroupLinksOfHouseholdV229164(items, hid));
   }
-  return kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
+  // V22.9.164 Codex 재검토 W-R4: 옛 맵을 읽지 못했으면(readFailed) 확인한 방별 줄의 방은 보이되 incomplete 를 단다(옛 맵에만 있는 방이 빠졌을 수 있다).
+  const out = kakaoGroupLinksOfHouseholdV229164({ ...legacyHere, ...items }, hid);
+  return legacy.readFailed === true ? markKakaoGroupLinksIncompleteV229164(out) : out;
 }
 
 // V22.9.34 감사 S2: 계정 통합은 방 연결의 linked_by 만 옮긴다. 방마다 잠금 안에서 그 방 행을 다시 읽고,
@@ -75456,7 +75519,9 @@ async function fetchKakaoGroupLinkMap(env) {
     readAllKakaoGroupLinkItemsV229164(env),
   ]);
   if (read.incomplete) return markKakaoGroupLinksIncompleteV229164(Object.assign(Object.create(null), read.items));
-  return { ...legacy, ...read.items };
+  // V22.9.164 Codex 재검토 W-R4: 방별 줄은 끝까지 읽었어도 옛 맵을 읽지 못했으면(readFailed) incomplete 를 단다(옛 맵에만 있는 방이 빠졌을 수 있다).
+  const out = { ...legacy, ...read.items };
+  return legacy.readFailed === true ? markKakaoGroupLinksIncompleteV229164(out) : out;
 }
 
 async function saveKakaoGroupLinkItem(env, groupKey = "", item = {}) {
