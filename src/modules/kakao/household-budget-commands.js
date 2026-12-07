@@ -1019,7 +1019,8 @@ async function kakaoDateSummaryText(env, household = {}, user = {}, range = null
 //   ‘그 밖’ 한 줄)·지출자(두 명부터)·기본 이름 안내가 든 한 장이다. 지지난주는 같은 기록 읽기의 시작을 7일 앞당겨 센다. 빈 기간 답·[상세 분석 보기]·다른 기간은
 //   예전 그대로다. Codex 처음 검토 P2-1: 앞당긴 읽기는 지난주를 다 읽은 쪽에서 멈춘다(data/households-members-rows.js fetchLastWeekPairRowsV229163 — GET 수 =
 //   예전 지난주 읽기, 6,000행 상한도 지난주에만). 지지난주를 끝까지 읽지 못했으면 대비 줄을 뺀다. 환불 차감은 예전과 같은 범위(지난주)만 읽는다 — 연결한 환불
-//   읽기는 거래 날짜 차례가 아니라 날짜로 멈출 수 없으므로 범위를 넓히면 GET 이 늘 수 있다. 그래서 환불 연결을 켠 곳(지지난주 차감을 모름)은 대비 줄을 뺀다.
+//   읽기는 거래 날짜 차례가 아니라 날짜로 멈출 수 없으므로 범위를 넓히면 GET 이 늘 수 있다. 그래서 환불 연결을 켜고 환불 표를 읽은 곳(지지난주 차감을 모름)은 대비
+//   줄을 뺀다. Codex 재검토 R2-5: 켰어도 환불 표가 없으면(404 — 읽기 결과 ‘쓸 수 없음’) 두 주 모두 차감이 없으므로 대비 줄을 둔다(아래 refund.available 조건).
 async function kakaoDateSummaryParts(env, household = {}, user = {}, range = null, origin = "") {
   const weekCard = range?.label === "지난 주" && range.focus !== "income";
   const priorStart = weekCard ? kakaoShiftYmdV229163(range.start, -7) : "";
@@ -1121,8 +1122,8 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
 // V22.9.163 ④(a): ‘지난주 요약’ 한 장의 글. 숫자는 kakaoWeekSpendV229163(월요일 그날 첫 기록의 짧은 한 장과 같은 셈)으로 세고, 지출자 금액·이름표는 요약의
 // 예전 셈(byUser — 사람 id 로 모으고 환불 차감을 뺀 값, spenderLabels — 정산과 같은 이름 규칙)을 그대로 쓴다. 수입이 0원이면 수입 줄을 뺀다(수입을 물은 꼴은
 // 이 한 장을 쓰지 않는다). 이름 안내는 보이는 지출자 이름이 기본 이름 꼴(‘카카오사용자 1’ — 정산 답과 같은 규칙)일 때만, 단톡방은 봇 부르기를 넣어 쓴다
-// (1:1 예시에는 ‘@말해가계부’ 를 쓰지 않는다 — V22.9.148). Codex 처음 검토 P2-1: priorComplete(지지난주를 끝까지 읽었고 환불 연결이 꺼짐)일 때만 대비 줄을
-// 둔다(지지난주에는 차감을 쓰지 않는다 — 꺼진 곳은 차감이 없다). P1-5: 차감 가운데 분류에서 빼지 못한 몫(원지출의 분류가 지난주에 없거나 분류 금액보다 큰
+// (1:1 예시에는 ‘@말해가계부’ 를 쓰지 않는다 — V22.9.148). Codex 처음 검토 P2-1: priorComplete(지지난주를 끝까지 읽었고 환불 차감을 지난주에만 쓰지 않음 — 환불
+// 연결이 꺼졌거나 켰어도 환불 표가 없는 곳(Codex 재검토 R2-5))일 때만 대비 줄을 둔다(지지난주에는 차감을 쓰지 않는다 — 그런 곳은 두 주 모두 차감이 없다). P1-5: 차감 가운데 분류에서 빼지 못한 몫(원지출의 분류가 지난주에 없거나 분류 금액보다 큰
 // 차감)은 분류 줄 끝에 따로 한 줄 둔다 — 분류 줄 합 + 그 줄 = 지출 줄.
 function kakaoLastWeekCardTextV229163({ household = {}, range = {}, rows = [], priorRows = [], priorComplete = false, refundEntries = [], income = 0, expenseNotes = [], refundLines = [], byUser = new Map(), spenderLabels = new Map() } = {}) {
   const week = kakaoWeekSpendV229163(rows, refundEntries);

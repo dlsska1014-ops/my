@@ -764,7 +764,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 아무것도 바꾸지 않고 다시 하는 법을 답한다(열린 창이 ‘01번 메모장 99999999999원 분류 외식’ 을 번호 답으로 읽지 않게).
   // 기록으로 읽히는 말(strongTransactionInput — ‘수정’ 없는 ‘2번 모모네 13000원 분류 외식’)은 예전처럼 창이 받는다(‘새로 기록할까요?’ 를 묻고 쓰지 않음).
   // 아래 고치기 길은 기록으로 읽힌 말을 받지 않아(안전한 답 없음) 비켜 가면 묻지 않고 새 기록으로 저장됐다.
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText)) &&
+  // Codex 재검토(R2-3): 두 판정에 다듬기 전 원문(utterance)을 넘긴다 — 1:1 단추의 새 꼴은 원문이 단추 글과 같을 때만 받는다. R2-2: 여기서는 단추를 닮은 말의 좁은
+  // 꼴(wide 없음)만 본다 — 고치는 곳의 안전한 답만 띄어 쓴 금액·한글 단위 금액까지 넓힌다(비켜 가기는 넓히지 않는다 — 추가-8).
+  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
       (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });
@@ -1420,7 +1422,7 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // ‘식비 예산 매달 30만원’ 같은 예산 말이 30만원 지출로 저장되는 회귀가 있어 넣지 않았다(픽스처 대조).
   if (!directBudget && moneyTokenSpans(utterance).length && /(?:^|\s)예산(?=\s|$)/.test(utterance)) return kakaoText(kakaoBudgetGuideText(origin));
   // V22.9.79 감사 A-18: 하루를 가리킨 ‘뭐 썼어’류 조회는 그날의 번호 있는 기록 목록으로 답한다(아래 최근 5건 답은 날짜 없는 ‘최근’용).
-  const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, household, user, kakaoUserKey, payload, origin, role: accessRole });
+  const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, originalUtteranceV229163: utterance, household, user, kakaoUserKey, payload, origin, role: accessRole });
   if (kakaoEditCommandReply) return kakaoEditCommandReply;
 
   if (!strongTransactionInput && isLinkCommand(utterance)) return kakaoText(linkText(origin, household.invite_code));

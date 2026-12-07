@@ -18,9 +18,9 @@ import { app, BASE, counter, failure, fixture, intercept, putSetting, withClock,
 
 const SIMPLE = await import(new URL("../src/modules/kakao/simple-commands.js", import.meta.url).href);
 const EDIT = await import(new URL("../src/modules/kakao/edit-session-v4.js", import.meta.url).href);
-// V22.9.163(Codex 처음 검토 P1-2): 1:1 분류 단추 끝의 기록 표식 = 기록 id 의 짧은 해시 네 글자(edit-session-v4.js kakaoCategoryButtonMarkV229163 과 같은 셈).
+// V22.9.163(Codex 처음 검토 P1-2·재검토 R2-1): 1:1 분류 단추 끝의 기록 표식 = 기록 id 의 짧은 해시 여섯 글자(edit-session-v4.js kakaoCategoryButtonMarkV229163 과 같은 셈).
 const IDENTITY_CHAT = await import(new URL("../src/modules/kakao/identity-chat-first.js", import.meta.url).href);
-const buttonMark = (id) => IDENTITY_CHAT.stableShortHash(`kakao-category-button:v229163:${id}`).padStart(4, "0").slice(-4);
+const buttonMark = (id) => IDENTITY_CHAT.stableShortHash(`kakao-category-button:v229163:${id}`).padStart(6, "0").slice(-6);
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
 const PAY = await import(new URL("../src/modules/settings/payment-assets.js", import.meta.url).href);
 const HBC = await import(new URL("../src/modules/kakao/household-budget-commands.js", import.meta.url).href);
@@ -419,8 +419,8 @@ await scene(async (fx) => {
 }
 
 // ── ③ 기타지출 답의 분류 단추와 키워드 기억 ─────────────────────────────────────────────────────────────────────────────
-// V22.9.163(Codex 처음 검토 P1-2): 1:1 단추 글 끝에는 기록 표식(‘ #xxxx’ — 기록 id 의 짧은 해시)이 붙는다. 픽스처의 새 기록 id 는 실행마다 달라 표식은 기록에서 센다.
-const catButtons = (reply) => reply.buttons.filter((b) => /분류 \S+(?: #[0-9a-z]{4})?$/.test(b));
+// V22.9.163(Codex 처음 검토 P1-2·재검토 R2-1): 1:1 단추 글 끝에는 기록 표식(‘ #xxxxxx’ — 기록 id 의 짧은 해시 여섯 글자)이 붙는다. 픽스처의 새 기록 id 는 실행마다 달라 표식은 기록에서 센다.
+const catButtons = (reply) => reply.buttons.filter((b) => /분류 \S+(?: #[0-9a-z]{6})?$/.test(b));
 const buttonMarkOf = (fx, memo, amount = null) => { const row = fx.db.transactions.find((r) => r.memo === memo && (amount === null || Number(r.amount) === Number(amount))); return row ? buttonMark(row.id) : "?"; };
 // Codex 처음 검토(P1·검사 P2): 옛 단추를 누른 요청이 바꾼 기록(칸 하나라도)과 키워드 쓰기(키워드 표·사용자 분류 목록) 수를 센다.
 const rowsById = (fx) => new Map(fx.db.transactions.map((r) => [String(r.id), JSON.stringify(r)]));

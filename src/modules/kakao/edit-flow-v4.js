@@ -1192,7 +1192,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
   // 이 잠금을 쓰지 않는다 — 그사이 웹에서 바뀌었으면 바꾸지 않고, 바꾼 요청만 기억한다). 잠금 안의 키워드 기억은 이 잠금을 넘겨받아 다시 잡지 않는다(잡기·가계부
   // 확인·풀기 셋이 잠금 밖 길보다 늘고, 기억할 때는 그만큼 기억 쪽에서 줄어든다). 잠금은 같은 isolate 의 다른 요청을 기다리지 않는다(localMutex 없음 — 안에서
   // 같은 잠금을 다시 찾는 길이 있어도 멈추지 않는다).
-  const guarded = parseKakaoGuardedCategoryEditV229162(raw);
+  // Codex 재검토(R2-3): 1:1 단추의 새 꼴은 다듬기 전 원문(ctx.originalUtteranceV229163 — skill-handler 의 utterance)이 단추 글과 같을 때만 받는다.
+  const guarded = parseKakaoGuardedCategoryEditV229162(raw, { original: ctx.originalUtteranceV229163 });
   if (guarded) {
     const rejected = kakaoEditTargetRejectTextV4(guarded);
     if (rejected) return kakaoText(rejected);
@@ -1232,12 +1233,15 @@ async function handleKakaoEditCommandV4(env, ctx) {
 
   // V22.9.163(Codex 처음 검토 P1-3): 분류 단추를 닮았지만 받는 꼴이 아닌 말(범위 밖 금액·해나 ‘수정’·표식이 빠진 꼴·칸 이름으로 읽히는 낱말 —
   // edit-session-v4.js kakaoCategoryButtonLikeV229163)은 예전 고치기 길로 넘기지 않는다. 아무것도 바꾸지 않고(저장소 호출 없음) 다시 하는 법만 답한다.
-  const buttonLike = kakaoCategoryButtonLikeV229163(raw);
+  // Codex 재검토(R2-2): 여기서는 띄어 쓴 금액·한글 단위 금액도 단추를 닮은 말로 본다(wide — 열린 수정 창 비켜 가기는 좁은 꼴 그대로). R2-6: 번호가 1~99 밖이면
+  // 다시 하는 법에 번호를 넣지 않는다(‘수정 (번호)번 분류 외식’ — 예전에는 100번에 ‘수정 01번 …’ 을 적어, 그 글을 그대로 보내면 01번이 바뀌었다).
+  const buttonLike = kakaoCategoryButtonLikeV229163(raw, { original: ctx.originalUtteranceV229163, wide: true });
   if (buttonLike) {
     const rejected = kakaoEditTargetRejectTextV4(buttonLike);
     if (rejected) return kakaoText(rejected);
     const look = buttonLike.prefix ? `‘${buttonLike.prefix} 기록 보기’` : "‘오늘기록’";
-    const command = `${buttonLike.prefix ? `${buttonLike.prefix} ` : ""}수정 ${buttonLike.seq <= 99 ? twoDigitSeq(buttonLike.seq) : "01"}번 분류 ${buttonLike.category || "외식"}`;
+    const seqText = buttonLike.seq >= 1 && buttonLike.seq <= 99 ? twoDigitSeq(buttonLike.seq) : "(번호)";
+    const command = `${buttonLike.prefix ? `${buttonLike.prefix} ` : ""}수정 ${seqText}번 분류 ${buttonLike.category || "외식"}`;
     return kakaoEditRowReplyV229148(env, "edit_target_changed", [KAKAO_CATEGORY_BUTTON_LIKE_TEXT_V229163, `분류를 바꾸려면 ${look} 에서 번호를 확인하고 ‘${command}’ 처럼 보내 주세요.`].join("\n"));
   }
 

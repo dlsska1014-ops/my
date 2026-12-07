@@ -770,8 +770,8 @@ function kakaoCategoryGuardWordV229162(memo = "", { methods = [] } = {}) {
 // ‘원’ 으로 넣는다(‘2026년 12월 7일 수정 01번 포케 12000원 분류 외식’). 받는 쪽은 금액이 든 꼴이면 그 기록의 금액이 같을 때만 고친다 — 메모가 같은 두 기록에서 앞
 // 기록을 지워 번호가 당겨지면 옛 단추가 다른 기록을 고쳤다(F-1). 금액이 양의 정수(열 자리 안 — 받는 꼴과 같은 범위)가 아니면 단추를 만들지 않는다. 단톡방 단추는
 // 그대로다(보이는 글을 보내므로 14자 안 — 금액을 넣을 자리가 없다).
-// V22.9.163(Codex 처음 검토 P1-1·P1-2): 1:1 단추 글 끝에 그 기록의 표식(‘#’ + 네 글자 — kakaoCategoryButtonMarkV229163)을 붙인다
-// (‘2026년 12월 7일 수정 01번 포케 12000원 분류 외식 #k3x9’). 받는 쪽은 지금 그 날짜·번호 기록의 표식이 같을 때만 고친다 — 단추를 받은 뒤 다른 가계부를 고르고
+// V22.9.163(Codex 처음 검토 P1-1·P1-2): 1:1 단추 글 끝에 그 기록의 표식(‘#’ + 여섯 글자 — kakaoCategoryButtonMarkV229163)을 붙인다
+// (‘2026년 12월 7일 수정 01번 포케 12000원 분류 외식 #k3x9q0’). 받는 쪽은 지금 그 날짜·번호 기록의 표식이 같을 때만 고친다 — 단추를 받은 뒤 다른 가계부를 고르고
 // 누르거나(그 가계부에 같은 날짜·번호·낱말·금액의 기타지출이 있었다), 앞 기록을 지워 메모·금액이 같은 뒤 기록이 그 번호로 당겨지면 옛 단추가 그 기록을 고쳤다.
 // 칸 이름으로 읽힐 수 있는 낱말(같거나 그것으로 시작 — ‘메모장’, 한 글자 다른 오타 — ‘모모’≈메모 — startsWithKakaoEditField)은 1:1 단추를 만들지 않는다: 앞 판
 // (V22.9.162)은 금액이 든 꼴을 단추 글로 읽지 못해 예전 고치기 길로 보내고, 그 길은 그런 낱말을 칸 이름으로 읽어 메모를 바꾼다(되돌린 뒤 정상 단추가 메모를 덮어썼다).
@@ -783,10 +783,21 @@ function kakaoEditYearDatedPrefixV229163(date = "") {
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
   return m ? `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 ` : "";
 }
-// 기록 표식: 기록 id 의 짧은 해시(base36 끝 네 글자 — 운영 id 는 uuid, 시험 픽스처 id 는 앞이 같은 ‘transactions-N’ 이라 앞 글자를 떼지 않고 해시한다). id 가 없으면 "".
+// 기록 표식: 기록 id 의 짧은 해시(base36 끝 여섯 글자 — 운영 id 는 uuid, 시험 픽스처 id 는 앞이 같은 ‘transactions-N’ 이라 앞 글자를 떼지 않고 해시한다). id 가 없으면 "".
+// Codex 재검토(R2-1): 예전 네 글자(36^4 ≈ 168만 칸)는 서로 다른 두 uuid 가 같은 표식이 되는 일이 실제로 있었다(…-00000000001d·…-000000000928 = ‘p6p8’).
+// 여섯 글자(36^6 ≈ 21.8억 칸 — 32비트 해시 값 거의 그대로)로 늘린다. 기록 id 를 그대로(36자) 싣지 않는 것은 바로답 글 한도(80자) 때문이다. 표식이 같아도
+// 날짜·번호·낱말·금액이 모두 같아야 고친다(kakaoGuardedCategoryRowStatusV229162).
 function kakaoCategoryButtonMarkV229163(id = "") {
   const text = String(id ?? "").trim();
-  return text ? stableShortHash(`kakao-category-button:v229163:${text}`).padStart(4, "0").slice(-4) : "";
+  return text ? stableShortHash(`kakao-category-button:v229163:${text}`).padStart(6, "0").slice(-6) : "";
+}
+// Codex 재검토(R2-3): 새 꼴은 다듬기 전 원문 전체가 단추가 내는 글과 같을 때만 받는다. 들어오는 말을 다듬으면(normalizeText) ‘#’·‘!’ 같은 문장부호가 띄어쓰기가
+// 되어, 끝의 ‘ #k3x9q0’ 을 ‘ k3x9q0’·‘ !!k3x9q0’ 으로 바꾼 글도 같은 글로 읽혔다. 원문 = skill-handler 의 utterance(카카오가 보낸 말에서 봇 부르기·앞 ‘/’·
+// ‘기록’ 같은 머리말·앞 그림 글자만 뗀 것 — stripLeadingCommand·normalizeKakaoButtonLabel. 문장부호·띄어쓰기는 그대로다). 원문을 넘기지 않으면 받는 글 자체를
+// 원문으로 본다(다듬은 글을 넘기면 ‘#’ 이 없어 새 꼴은 받지 않는다 — 안전한 쪽).
+function kakaoCategoryButtonOriginalMatchesV229163(original = "", button = [], explicitDate = "") {
+  const expected = `${kakaoEditYearDatedPrefixV229163(explicitDate)}수정 ${button[1]}번 ${button[2]} ${button[3]}원 분류 ${button[4]} #${button[5]}`;
+  return String(original ?? "").trim() === expected;
 }
 function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", date = "", room = false, amount = 0, id = "" } = {}) {
   const name = String(category || "").trim();
@@ -817,20 +828,23 @@ function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
 // 분류 단추 글(과 같은 꼴로 직접 쓴 말)을 받는다. 정확한 꼴만: ‘[날짜 ][수정 ]NN번 <낱말> 분류 <분류>’ — 낱말은 숫자로 시작하지 않는 한 덩어리,
 // 분류는 띄어쓰기 없는 한 덩어리(낱말이 칸 이름 그대로면 — ‘수정 01번 메모 분류 외식’ — 예전 길이다. 오타 맞춤(‘모모’ ≈ 메모)은 보지 않는다). 날짜가 없으면 오늘이다.
 // 고치는 곳(edit-flow-v4 handleKakaoEditCommandV4)은 그 날짜·번호 기록이 단추를 만들 때와 같은 낱말을 내고 아직 기타지출일 때만 분류를 바꾼다(아래 상태).
-// V22.9.163 ⑤: 1:1 단추의 새 꼴 ‘2026년 12월 7일 수정 01번 포케 12000원 분류 외식 #k3x9’ 를 더 받는다. 금액과 표식은 고칠 값이 아니라 그 기록을 가리는 표지다
+// V22.9.163 ⑤: 1:1 단추의 새 꼴 ‘2026년 12월 7일 수정 01번 포케 12000원 분류 외식 #k3x9q0’ 을 더 받는다. 금액과 표식은 고칠 값이 아니라 그 기록을 가리는 표지다
 // (amount·mark — 예전 꼴은 null·""). Codex 처음 검토 P1-4: 이 꼴은 단추가 내는 그대로만 받는다 — 해까지 든 날짜(단추와 같은 쓰기 — kakaoEditYearDatedPrefixV229163),
-// ‘수정’, 두 자리 번호, 금액(0 으로 시작하지 않는 열 자리 안의 숫자 + ‘원’, 쉼표·단위 말 없음), 표식(네 글자 — 들어오는 말을 다듬을 때 ‘#’ 은 띄어쓰기가 된다).
+// ‘수정’, 두 자리 번호, 금액(0 으로 시작하지 않는 열 자리 안의 숫자 + ‘원’, 쉼표·단위 말 없음), 표식(여섯 글자 — 들어오는 말을 다듬을 때 ‘#’ 은 띄어쓰기가 된다).
+// Codex 재검토(R2-3): 다듬기 전 원문(original — 넘기지 않으면 text) 전체가 단추 글과 글자까지 같아야 한다(kakaoCategoryButtonOriginalMatchesV229163 — ‘#’ 을 지우거나
+// ‘!!’ 로 바꾼 글, 띄어쓰기·문장부호를 더한 글은 받지 않는다 → 고치는 곳의 안전한 답).
 // 예전(f4cc0501 까지 — 배포 전)에는 해·날짜·‘수정’ 이 모두 없어도 받아 ‘01번 모모네 13000원 분류 외식’ 이 오늘 01번을 고치고 키워드를 기억했다. 칸 이름으로 읽힐
 // 수 있는 낱말은 단추가 내지 않으므로 받지 않는다. 금액 없는 꼴은 V22.9.162 그대로다(채팅에 남은 앞 판 단추·단톡방 단추).
 const KAKAO_GUARDED_CATEGORY_EDIT_V229162 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류\s+(\S{1,20})$/;
-const KAKAO_CATEGORY_BUTTON_EDIT_V229163 = /^수정 (\d{2})번 ([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19}) ([1-9]\d{0,9})원 분류 (\S{1,20}) ([0-9a-z]{4})$/;
-function parseKakaoGuardedCategoryEditV229162(text = "") {
+const KAKAO_CATEGORY_BUTTON_EDIT_V229163 = /^수정 (\d{2})번 ([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19}) ([1-9]\d{0,9})원 분류 (\S{1,20}) ([0-9a-z]{6})$/;
+function parseKakaoGuardedCategoryEditV229162(text = "", { original } = {}) {
   const raw = normalizeText(text);
   if (!raw) return null;
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
   const button = String(body || "").match(KAKAO_CATEGORY_BUTTON_EDIT_V229163);
   if (button) {
-    if (dateError || !explicitDate || kakaoEditYearDatedPrefixV229163(explicitDate) !== `${prefix} ` || startsWithKakaoEditField(button[2])) return null;
+    if (dateError || !explicitDate || kakaoEditYearDatedPrefixV229163(explicitDate) !== `${prefix} ` || startsWithKakaoEditField(button[2])
+      || !kakaoCategoryButtonOriginalMatchesV229163(original ?? text, button, explicitDate)) return null;
     return { seq: Number(button[1]), word: button[2], category: button[4], amount: Number(button[3]), mark: button[5], latest: false, date: explicitDate, prefix, dateError: false, rest: `분류 ${button[4]}`, multi: false, namedWord: "", directed: false };
   }
   const m = String(body || "").match(KAKAO_GUARDED_CATEGORY_EDIT_V229162);
@@ -841,13 +855,18 @@ function parseKakaoGuardedCategoryEditV229162(text = "") {
 // ‘수정’·표식이 빠지거나 다른 꼴, 칸 이름으로 읽히는 낱말). 예전 고치기 길로 넘기면 그 길이 낱말을 칸 이름으로 읽어(‘메모장’ → 내용) 메모를 바꿨다(‘2026년 12월
 // 9일 수정 01번 메모장 99999999999원 분류 외식’ → 메모 ‘99999999999원 분류 외식’). 고치는 곳(edit-flow-v4)은 이 말에 아무것도 바꾸지 않고 다시 하는 법만 답하고,
 // 열린 수정 창도 이 말을 받지 않는다(skill-handler). 낱말이 칸 이름 그대로인 말(‘수정 01번 금액 13000원 분류 외식’)은 단추가 내지 않는 꼴이라 예전 길 그대로다.
-// 돌려주는 값 = null 또는 { seq, category, prefix, dateError }.
-const KAKAO_CATEGORY_BUTTON_LIKE_V229163 = /^(?:수정\s*)?(\d+)\s*번\s+(\S+)\s+\S*\d\S*원\s+분류(?:\s+(\S+))?/;
-function kakaoCategoryButtonLikeV229163(text = "") {
+// Codex 재검토(R2-4): ‘분류’ 는 한 낱말일 때만 본다(뒤가 띄어쓰기·끝) — ‘수정 01번 메모장 13000원 분류표 구입’·‘… 분류함 구매’ 는 단추를 닮은 말이 아니다(예전 길 그대로).
+// Codex 재검토(R2-2): 고치는 곳의 안전한 답(wide)은 금액과 ‘원’ 사이를 띄운 말(‘99999999999 원’·‘13000 원’)과 한글 단위 금액(‘1만 3천원’ — 숫자·쉼표·점·한글 수 낱말이
+// 띄어쓰기로 이어진 덩어리 + ‘원’)도 단추를 닮은 말로 본다 — 예전에는 이 말이 예전 고치기 길로 가 메모를 덮어썼다. 이 판정은 저장하지 않는 쪽(되묻기·거절)이라 금액
+// 읽기를 넓히는 일이 아니다. 열린 수정 창 비켜 가기(skill-handler — wide 없음)는 예전 좁은 꼴 그대로다(Codex 처음 검토 추가-8: 비켜 가기를 넓히지 않는다).
+// original = 다듬기 전 원문(받는 꼴 거르기에 넘긴다 — 넘기지 않으면 text). 돌려주는 값 = null 또는 { seq, category, prefix, dateError }.
+const KAKAO_CATEGORY_BUTTON_LIKE_V229163 = /^(?:수정\s*)?(\d+)\s*번\s+(\S+)\s+\S*\d\S*원\s+분류(?=\s|$)(?:\s+(\S+))?/;
+const KAKAO_CATEGORY_BUTTON_LIKE_WIDE_V229163 = /^(?:수정\s*)?(\d+)\s*번\s+(\S+)\s+(?:\S*\d\S*원|[0-9,.일이삼사오육칠팔구십백천만억]+(?:\s+[0-9,.일이삼사오육칠팔구십백천만억]+)*\s*원)\s+분류(?=\s|$)(?:\s+(\S+))?/;
+function kakaoCategoryButtonLikeV229163(text = "", { original, wide = false } = {}) {
   const raw = normalizeText(text);
-  if (!raw || parseKakaoGuardedCategoryEditV229162(raw)) return null;
+  if (!raw || parseKakaoGuardedCategoryEditV229162(raw, { original: original ?? text })) return null;
   const { body, prefix, dateError } = splitKakaoEditDatePrefixV4(raw);
-  const m = String(body || "").match(KAKAO_CATEGORY_BUTTON_LIKE_V229163);
+  const m = String(body || "").match(wide ? KAKAO_CATEGORY_BUTTON_LIKE_WIDE_V229163 : KAKAO_CATEGORY_BUTTON_LIKE_V229163);
   if (!m || isExactKakaoEditFieldStart(m[2])) return null;
   return { seq: Number(m[1]), category: m[3] || "", prefix, dateError };
 }
