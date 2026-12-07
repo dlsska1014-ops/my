@@ -121,8 +121,9 @@ import { supabase } from "../data/supabase-client.js";
 import {
   isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
   isJoinCancelCommand, isLinkCommand, isRecentCommand, isSettlementCommand, isSummaryCommand,
-  isUndoCommand, kakaoSettlementParts, parseGroupBindCommand, parseJoinCode,
-  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  isUndoCommand, kakaoSettlementMonthGuideTextV229164, kakaoSettlementParts, parseGroupBindCommand,
+  parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  parseKakaoSettlementMonthV229164,
 } from "./simple-commands.js";
 import { parseMultipleTransactions, parseTransaction } from "../nlu/transaction-parser.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
@@ -463,6 +464,10 @@ function isKakaoEditSessionBypassCommand(text = "") {
   // 바뀜). 칸 이름을 먼저 적은 말(‘내용 내년 1월 …’)은 해 말로 시작하지 않으므로 예전처럼 세션 값이다.
   if (isKakaoBudgetYearMonthCommand(t, { leading: true })) return true;
   if (!t || startsWithKakaoEditField(t) || /^\d+\s*번?$/.test(t)) return false;
+  // V22.9.164 K8(AGY A5-3a): V22.9.162 분류 물음의 정확한 꼴(‘이번 달 외식’·‘외식 얼마 썼어’·‘식비 얼마 남았어’ — parseKakaoCategoryAskV229162)은 세션 값이
+  // 아니다. 예전에는 열린 수정 창이 ‘혹시 내용을 '이번 달 외식'으로 바꾸는 건가요?’ 로 받아 ‘네’ 하면 메모가 바뀌었다. 칸 이름으로 시작한 말(‘내용 이번 달 외식’)은
+  // 위에서 세션 값으로 남는다. 날짜 낱말 규칙(아래)보다 먼저 본다 — 그 규칙의 말(‘이번 달’ 한 낱말)은 분류 물음 꼴이 아니라 겹치지 않는다.
+  if (parseKakaoCategoryAskV229162(t)) return true;
   // ‘오늘’·‘어제’ 한 낱말은 요약 명령이기도 하지만, 세션 안에서는 날짜 값(1. 오늘 2. 어제 3. 그제)이다.
   if (/^(?:오늘|어제|그제|그저께|엊그제|이번\s*주|지난\s*주|이번\s*달|지난\s*달)$/.test(t)) return false;
   // V22.9.144 독립 검토 F3: 해 말·연도 + N월을 적은 금액 있는 예산 설정 명령(‘내년 1월 식비 예산 22만원’)도 예산 명령으로 비켜 간다. 예전에는
@@ -1454,7 +1459,15 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   }
 
   if (!strongTransactionInput && isSettlementCommand(utterance)) {
-    const settlement = await kakaoSettlementParts(env, household);
+    // V22.9.164 K7(AGY A3-1): 물은 달로 계산한다(‘지난달 정산’·‘11월 정산’·‘2026년 11월 정산’ — 읽는 일은 이번 달과 같다). 달을 정하지 못하는 때 말
+    // (‘지난주 정산’·‘작년 정산’)이 든 정산 말은 이번 달로 답하지 않고 달마다 볼 수 있다고 알린다(DB 를 읽지 않는다 — 되묻기 표시).
+    const settlementMonth = parseKakaoSettlementMonthV229164(utterance);
+    if (settlementMonth?.unsupported) {
+      const guide = kakaoSettlementMonthGuideTextV229164();
+      markKakaoNluOutcomeV229148(env, "flow_question", guide);
+      return kakaoText(guide);
+    }
+    const settlement = await kakaoSettlementParts(env, household, { month: settlementMonth?.month || "" });
     return settlement.empty ? kakaoNextStepReply(settlement.text, payload) : kakaoText(settlement.text);
   }
 

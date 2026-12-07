@@ -8,6 +8,7 @@
   },
   "scripts": {
     "validate:v229164-server-fixes": "node validation/validate-v229164-server-fixes.mjs",
+    "validate:v229164-kakao-guards": "node validation/validate-v229164-kakao-guards.mjs",
     "validate:v229163-second-member": "node validation/validate-v229163-second-member.mjs",
     "validate:v229162-kakao": "node validation/validate-v229162-kakao.mjs",
     "validate:v229161-title-fix": "node validation/validate-v229161-title-fix.mjs",

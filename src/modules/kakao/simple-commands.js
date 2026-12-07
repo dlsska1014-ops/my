@@ -90,9 +90,55 @@ async function kakaoSettlementText(env, household = {}) {
   return (await kakaoSettlementParts(env, household)).text;
 }
 
+// V22.9.164 K7(AGY A3-1): 정산 명령의 달. 예전에는 ‘지난달 정산’·‘11월 정산’ 도 늘 이번 달로 답했다(머리 ‘📊 2026-12 정산’ — 물은 달이 아니다).
+// 정확한 꼴만 그 달로 본다: ‘지난달·지난 달·저번 달·전월·전달 정산’ = 지난달, ‘N월 정산’ = N월(N 이 이번 달보다 크면 작년 N월), ‘YYYY년 N월 정산’ = 그 달,
+// ‘이번 달·이달 정산’ = 이번 달. 뒤에는 ‘은·는’, ‘현황·요약·내역’, ‘알려줘·보여줘·해줘’(‘좀’ 과 ‘…주세요’ 꼴 포함) 정도만 붙는다(‘11월달 정산’ 도 그 달).
+// 그 밖의 때 말(‘지난주 정산’·‘작년 정산’·‘어제 정산’, 꼴이 다른 ‘지난달 정산 다 했어?’)이 든 정산 말은 이번 달로 조용히 답하지 않고 달마다 볼 수 있다고
+// 알린다(unsupported). 때 말이 없거나 이번 달 말뿐인 정산 말(‘정산’·‘정산 현황’·‘이번 달 정산했어?’)은 예전처럼 이번 달이다(null).
+// 완료한 정산 읽기(V159:F-30 — 결정 대기)는 하지 않는다.
+const KAKAO_SETTLEMENT_TAIL_V229164 = String.raw`(?:은|는)?(?:\s?(?:현황|요약|내역))?(?:\s?(?:좀\s?)?(?:알려|보여|해)\s?(?:줘|주세요|줄래|줄래요|주라))?(?:요)?`;
+const KAKAO_SETTLEMENT_THIS_V229164 = new RegExp(String.raw`^(?:이번\s?달|이달|금월)\s?정산${KAKAO_SETTLEMENT_TAIL_V229164}$`);
+const KAKAO_SETTLEMENT_LAST_V229164 = new RegExp(String.raw`^(?:지난\s?달|저번\s?달|전월|전달)\s?정산${KAKAO_SETTLEMENT_TAIL_V229164}$`);
+const KAKAO_SETTLEMENT_MONTH_V229164 = new RegExp(String.raw`^(?:(\d{4})\s?년\s?)?(\d{1,2})\s?월\s?(?:달\s?)?정산${KAKAO_SETTLEMENT_TAIL_V229164}$`);
+const KAKAO_SETTLEMENT_THIS_WORD_V229164 = /이번\s?달|이달|금월/g;
+// 달을 정하지 못하는 때 말: 다른 달·해·주·날·요일·분기 말과 날짜 꼴 수(‘2026.11’). 이번 달 말은 지운 뒤 본다.
+const KAKAO_SETTLEMENT_TIME_WORD_V229164 = /(?:지난|저번|지지난|저저번|다음|담|이번|요번)\s?(?:주|달|해|년)|전월|전달|작년|재작년|올해|금년|내년|어제|그제|그저께|엊그제|오늘|내일|모레|주말|평일|[월화수목금토일]요일|\d{1,2}\s?(?:월|일|주)|\d{2,4}\s?년|\d{2,4}\s?[.\-/]\s?\d{1,2}|분기|반기|하루|일주일/;
+function parseKakaoSettlementMonthV229164(text = "") {
+  const t = normalizeText(text).replace(/\s*[?？!.~]+$/, "");
+  if (!t) return null;
+  const now = currentMonthKst();
+  const year = Number(now.slice(0, 4));
+  const month = Number(now.slice(5, 7));
+  const key = (y, m) => `${y}-${String(m).padStart(2, "0")}`;
+  if (KAKAO_SETTLEMENT_THIS_V229164.test(t)) return { month: now };
+  if (KAKAO_SETTLEMENT_LAST_V229164.test(t)) return { month: month === 1 ? key(year - 1, 12) : key(year, month - 1) };
+  const found = t.match(KAKAO_SETTLEMENT_MONTH_V229164);
+  if (found) {
+    const m = Number(found[2]);
+    const y = found[1] ? Number(found[1]) : m > month ? year - 1 : year;
+    return m >= 1 && m <= 12 && y >= 2000 && y <= 2100 ? { month: key(y, m) } : { unsupported: true };
+  }
+  return KAKAO_SETTLEMENT_TIME_WORD_V229164.test(t.replace(KAKAO_SETTLEMENT_THIS_WORD_V229164, " ")) ? { unsupported: true } : null;
+}
+// 달을 정하지 못한 정산 말의 답(예시는 지난달 — 1월이면 12월 — 과 이번 달).
+function kakaoSettlementMonthGuideTextV229164() {
+  const month = Number(currentMonthKst().slice(5, 7));
+  return `카톡 정산은 달마다 볼 수 있어요.\n예) ${month === 1 ? 12 : month - 1}월 정산 · 이번 달 정산`;
+}
+// 답 글의 달 이름: 이번 달이면 ‘이번 달’, 올해의 다른 달이면 ‘N월’, 다른 해면 ‘YYYY년 N월’.
+function kakaoSettlementMonthLabelV229164(month = "") {
+  const now = currentMonthKst();
+  if (!month || month === now) return "이번 달";
+  const m = Number(month.slice(5, 7));
+  return month.slice(0, 4) === now.slice(0, 4) ? `${m}월` : `${month.slice(0, 4)}년 ${m}월`;
+}
+
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
-async function kakaoSettlementParts(env, household = {}) {
-  const month = currentMonthKst();
+// V22.9.164 K7: month(‘YYYY-MM’)를 받으면 그 달로 계산한다(읽는 일은 이번 달과 같다 — 구성원·그 달 기록·나간 사람 이름). 없으면 이번 달.
+async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "" } = {}) {
+  const month = /^\d{4}-\d{2}$/.test(String(askedMonth || "")) ? String(askedMonth) : currentMonthKst();
+  const label = kakaoSettlementMonthLabelV229164(month);
+  const thisMonth = label === "이번 달";
   const members = await fetchHouseholdMembers(env, household.id);
   // V22.9.79 D-5: 환불 연결 플래그가 켜지면 같은 달 환급 행까지 한 번에 읽고 연결한 환불을 정산에서 뺀다(꺼지면 예전 그대로).
   // 표가 없으면(DDL 적용 전) 연결 없이 예전 답장과 같다. 원래 지출 고르기는 웹 정산 화면에서만 한다.
@@ -111,15 +157,20 @@ async function kakaoSettlementParts(env, household = {}) {
   const unknownPaidLines = Number(model.unknownPaid || 0) > 0 ? [`지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했어요.`] : [];
   if (!model.people.length || (!model.totalExpense && !model.refundTotal)) {
     // D3(V22.9.58): 환급 미리보기 한계 문장은 빈 정산에도 남긴다(validate-d3-refund-guidance).
-    return { empty: true, text: [`📊 ${month} 정산`, `가계부: ${household.name || "가계부"}`, "", "아직 정산할 지출이 없어요.", ...unknownPaidLines, "기록이 쌓이면 한 사람 몫과 누가 누구에게 얼마를 보내면 되는지 바로 계산해 드려요.", "", ...refundLines].join("\n") };
+    // V22.9.164 K7: 다른 달은 ‘N월에는 정산할 지출이 없어요.’ — 지난 달에는 ‘기록이 쌓이면’ 이 맞지 않아 그 줄을 빼고, 이번 달은 예전 글 그대로다.
+    const emptyLines = thisMonth ? ["아직 정산할 지출이 없어요.", ...unknownPaidLines, "기록이 쌓이면 한 사람 몫과 누가 누구에게 얼마를 보내면 되는지 바로 계산해 드려요."]
+      : [`${label}에는 정산할 지출이 없어요.`, ...unknownPaidLines];
+    return { empty: true, text: [`📊 ${month} 정산`, `가계부: ${household.name || "가계부"}`, "", ...emptyLines, "", ...refundLines].join("\n") };
   }
   // V22.9.134 S-1: 읽는 차례를 바꾼다 — 무엇을 어떻게 나눴는지 → 누가 누구에게 얼마(할 일) → 사람마다 낸 돈과 결과 → 이름 안내 → 환급 안내.
   const count = Math.max(1, Math.round(Number(model.participantCount || 1)));
   const totalText = `${numberWithCommas(model.totalExpense)}원${model.refundTotal ? `(환불 ${numberWithCommas(model.refundTotal)}원 뺌)` : ""}`;
   // 연결한 환불이 지출보다 많은 달(환불 연결이 켜져 있을 때만)은 ‘함께 쓴 돈 -5,000원’ 이라고 하지 않고 남는 지출이 없다고 적는다. 얼마가 많은지는 그다음
   // 줄(kakaoRefundSurplusLine)이 말한다(독립 검토 — ‘-5,000원이에요’ 는 어색하고 다음 줄과 겹쳤다).
-  const headLine = model.totalExpense < 0 ? `이번 달 함께 쓴 돈에서 연결한 환불 ${numberWithCommas(model.refundTotal || 0)}원을 빼면 남는 지출이 없어요(${numberWithCommas(count)}명).`
-    : count > 1 ? `이번 달 함께 쓴 돈 ${totalText}을 ${numberWithCommas(count)}명이 똑같이 나눴어요.` : `이번 달 쓴 돈은 ${totalText}이에요. 나눌 사람이 한 명뿐이에요.`;
+  // V22.9.164 K7: 다른 달은 ‘이번 달’ 자리에 ‘N월에’ 를 쓴다(이번 달 글은 그대로).
+  const when = thisMonth ? "이번 달" : `${label}에`;
+  const headLine = model.totalExpense < 0 ? `${when} 함께 쓴 돈에서 연결한 환불 ${numberWithCommas(model.refundTotal || 0)}원을 빼면 남는 지출이 없어요(${numberWithCommas(count)}명).`
+    : count > 1 ? `${when} 함께 쓴 돈 ${totalText}을 ${numberWithCommas(count)}명이 똑같이 나눴어요.` : `${when} 쓴 돈은 ${totalText}이에요. 나눌 사람이 한 명뿐이에요.`;
   // 연결한 환불이 지출보다 많은 달의 둘째 줄: 주고받을 돈이 있을 때만 ‘아래대로 보내면 돼요’ 까지 적는다(독립 검토 — 한 사람뿐이면 바로 아래가 ‘주고받을 돈이 없어요’ 다).
   const surplusLine = () => (model.transfers.length ? kakaoRefundSurplusLine(model) : kakaoRefundSurplusLine(model).replace(/ 아래대로 보내면 돼요\.$/, ""));
   const shareLines = model.totalExpense < 0 ? [surplusLine()] : count > 1 ? [kakaoSettlementShareLine(model)] : [];
@@ -281,7 +332,8 @@ export {
   isEditGuideSimpleCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand,
   isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
   isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
-  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementParts, parseGroupBindCommand,
-  parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementMonthGuideTextV229164,
+  kakaoSettlementParts, parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162,
+  parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164,
 };
 // @build:exports-end
