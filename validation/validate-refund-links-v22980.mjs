@@ -248,6 +248,10 @@ const SOFT = process.env.V22980_SOFT === "1";
 // V22.9.162 판 의식(판 이름, 2026-12-07): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 도 달라졌다(의도). 플래그 없음 장면의 해시 입력 19개를
 // 바탕(f637fd55)과 견줘 판 이름과 이 판이 올린 자산 주소 둘(홈 셸·분류 규칙)을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 13·의도한 차이만 6·그 밖의 차이 0),
 // 그 뒤 --print-golden 으로 그 6개 값을 다시 얻었다. 나머지 19개는 바탕 그대로다.
+// V22.9.163(단톡방 둘째 사람 기록 길·후원 안내 화면의 소통방 링크, 2026-12-07): 구현은 이 검사의 화면 지문을 바꾸지 않았다(바탕 커밋과 지문 표가 같다).
+// V22.9.163 판 의식(판 이름, 2026-12-07): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 19개를
+// 바탕(576eafd3)과 견줘 판 이름을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 16·의도한 차이만 3·그 밖의 차이 0), 그 뒤 --print-golden 으로
+// 그 3개 값을 다시 얻었다. 나머지 22개는 바탕 그대로다.
 const FLAG_OFF_GOLDEN = {
   "home": "200 d209fb73c01590dc4ae8ca54",
   "homeTrend": "200 0fbf5528dae6522246e4cac3",
@@ -257,15 +261,15 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 65226b69fe4e3b729179fb0c",
   "reportsWeek": "200 aaecd9cfebe49d3151315ec1",
-  "analysis": "200 c2907a32ccb35b8c0f23826c",
+  "analysis": "200 4e56c7800c6ff825793e32b7",
   "backupPage": "200 05ce21cb9456263cc60f7d2c",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 b0dcb5b166a93752b1278175",
-  "backupMonth": "200 50dc910b2dbb2c1eace2d2f2",
+  "backupFull": "200 65d9d3b633741ed41311770b",
+  "backupMonth": "200 2f9adf6b63ac6f2b12595c84",
   "candidate": "200 48422e08636a4474d2369f95",
   "legacyErr": "200 6bf48206a5c0bb2bfdd06a26",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
