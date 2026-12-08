@@ -4,10 +4,14 @@
 //  W2 기본 규칙이 기타일 때 다듬은 메모로 한 번 더 본다 — 그 분류의 exact 낱말이 원문에서는 붙은 말 때문에 맞지 않고 메모에서는 맞을 때만(‘CU에서’·‘우유2800원’).
 //     막아 둔 낱말(농협체크·우유니·kt위즈·알리오올리오)은 그대로다. 카카오 저장·웹 분류 요청·웹 저장이 같은 분류기다.
 //  W3 기억한 키워드의 부분 일치는 기본 분류가 기타일 때만(‘하늘공원 주차’ = 차량관리, ‘하늘 5000원’·‘하늘정원 5000원’ = 기억한 분류). 예외: 키워드 바로 뒤에
-//     비·값·료·세 한 글자만 붙은 낱말(‘알바비’·‘커피값’)은 바탕처럼 키워드가 먼저다.
+//     비·값·료·세 한 글자만 붙은 낱말(‘알바비’·‘커피값’)은 바탕처럼 키워드가 먼저다 — 그 꼴에 맞은 키워드끼리만 견준다(Codex 처음 검토 ⑬), 조사 목록은 온전한 낱말
+//     판정과 같다(⑮ ‘과·와’). 웹 분류는 카카오와 같은 다듬은 메모로 본다(⑭), 결제수단 말의 카드사·은행 이름으로만 나온 키워드(‘농협체크’ 의 ‘농협’)는 보지 않는다.
+//     같은 표를 카카오 저장·웹 분류 요청·웹 저장 세 길로 본다(㉔ — 카드는 키워드 기억으로 만들어 두 모드에서 같은 카드 목록).
 //  W4 거래내역 빠른 검색은 행에 지금 보이는 글만 찾는다(보이는 제목 한 벌·분류·결제수단·지출자 이름 줄·금액 — 금액은 가리기를 끈 때만. 화면 읽기 전용 글·숨긴 제목·
-//     ‘새로’ 표는 빼고, 가리기를 바꾸면 다시 거른다).
-//  W5 웹 빠른 입력·웹 저장의 띄어 쓴 외화 낱말(카카오 V22.9.164 와 같은 판정)과 대출 꼴 이자(수입으로 읽힌 것 — 구분 고르기). 카카오 답은 앞 판 그대로다.
+//     ‘새로’ 표는 빼고, 가리기를 바꾸면 다시 거른다). 칸(제목·분류 줄·금액)을 넘어 이어 맞지 않는다(⑳ ‘주유교통’).
+//  W5 웹 빠른 입력·웹 저장의 외화 금액(기호·코드·띄어 쓴 통화 낱말·한 글자 한글 수 + 통화 낱말·통화 낱말 + 서술 어미, 따옴표·괄호 제목 속 통화 낱말은 빼고)과
+//     대출 꼴 이자(수입으로 읽힌 것 — 구분 고르기, 받는 방향이 분명할 때만 묻지 않음). 기대값은 문장마다 따로 정한 동작이다(㉕ — 판정 함수·카카오 판정이 아니다):
+//     외화·물을 이자면 빠른 입력이 저장을 막고 서버도 손 값 없이는 거절해 행이 늘지 않는다. 카카오 답은 이 검사가 보는 몇 줄만 앞 판 그대로다.
 //  자산: 바뀐 세 주소만 v229165(분류 규칙·홈 셸·홈 스크립트), 옛 주소는 운영 바이트 그대로.
 // 판 이름 글자는 적지 않는다.
 import crypto from "node:crypto";
@@ -18,9 +22,8 @@ import { app, BASE, ctx, fixture, page, post, api, putSetting } from "./lib-audi
 import { createInputBrowser } from "./lib-lucian-a-browser.mjs";
 import { bodyOf, createWindow } from "./lib-fake-dom-v229160.mjs";
 import { DEFAULT_CATEGORIES } from "../src/modules/admin/dashboard-fragments.js";
-import { foreignCurrencyAmountIn, normalizeInputText } from "../src/modules/client/shared-input-nlu.js";
-import { quickLoanInterestIncome, transactionTypeFromText } from "../src/modules/client/shared-input-parsers.js";
-import { kakaoForeignAmountWordV229164 } from "../src/modules/kakao/request-guards.js";
+import { foreignCurrencyAmountIn } from "../src/modules/client/shared-input-nlu.js";
+import { quickLoanInterestIncome } from "../src/modules/client/shared-input-parsers.js";
 import { formatMessage } from "../src/modules/kakao/reply-texts.js";
 
 let checks = 0;
@@ -57,9 +60,11 @@ async function say(fx, utterance, { user = BIN, room = "", gap = 180 } = {}) {
 const classify = async (fx, raw, type = "expense") => (await api(fx, "/u/api/input-classification", "POST", { household_id: "house-home", type, raw_text: raw, memo: "" })).data?.category ?? "(실패)";
 let webDay = 0;
 async function webSave(fx, fields) {
+  // 저장마다 다른 날(2026-01-02 부터 하루씩 — 달이 넘어가도 맞는 날짜)에 넣어 같은 날 같은 기록 막기에 걸리지 않게 한다.
   webDay += 1;
+  const day = new Date(Date.UTC(2026, 0, 1) + webDay * 86400000).toISOString().slice(0, 10);
   const before = new Set(fx.db.transactions.map((row) => row.id));
-  const response = await post(fx, "/admin/transactions", { household_id: "house-home", month: "2026-11", transaction_date: `2026-11-${String(webDay).padStart(2, "0")}`, type: "expense", category: "",
+  const response = await post(fx, "/admin/transactions", { household_id: "house-home", month: day.slice(0, 7), transaction_date: day, type: "expense", category: "",
     payment_method: "", return_to: "/app?household_id=house-home&month=2026-11", quick_manual_amount: "0", quick_manual_date: "0", quick_manual_category: "0", quick_manual_payment: "0",
     quick_manual_memo: "0", quick_manual_type: "0", ...fields });
   const added = fx.db.transactions.filter((row) => !before.has(row.id));
@@ -140,6 +145,45 @@ const W3_COST = [
   ["커피값이벤트 6138원", "expense/카페/간식"], ["아이스커피값 6140원", "expense/카페/간식"], ["커피잔 6150원", "expense/카페/간식"],
   ["알바생 간식 6160원", "expense/카페/간식"], ["하늘공원 주차 3100원", "expense/차량관리"],
 ];
+// W1(Codex 처음 검토 ⑫): 다른 낱말 속에 흔히 드는 짧은 새 낱말(파스·외과·전구·탁구·생수)은 exact(그 낱말·붙여 쓴 합성어)로 옮기고, 합성어 속 꼴은 except 로 막았다.
+// [문장, 기대 분류]. 맞는 쪽 — 그 낱말·붙여 쓴 합성어·금액이 붙은 꼴.
+const W1_EXACT = [
+  ["파스5500", "약국"], ["파스 2개 6000원", "약국"], ["쿨파스 7000원", "약국"], ["생수2000원", "장보기"], ["생수 2L 6개 5000원", "장보기"], ["생수병 3000원", "장보기"],
+  ["탁구 30000원", "운동"], ["탁구장 10000원", "운동"], ["외과 15000원", "의료/병원"], ["성형외과 50000원", "의료/병원"], ["전구 3000원", "생활용품"], ["LED 전구 5000원", "생활용품"],
+  ["전구 교체 5000원", "생활용품"], ["연고 3000원", "약국"], ["후시딘 연고 5000원", "약국"], ["포차 30000원", "외식"], ["실내포차 30000원", "외식"], ["노브랜드 20000원", "장보기"],
+  ["정육점 30000원", "장보기"], ["교촌 20000원", "외식"], ["대파 2000원", "장보기"], ["백반 8000원", "외식"], ["구두 50000원", "의류/잡화"], ["바지 30000원", "의류/잡화"],
+];
+// 막는 쪽 — 다른 낱말 속에 든 꼴. 기대 분류는 앞 판(V22.9.164)이 저장한 분류다(같은 문장을 앞 판 코드에 보내 본 값 — 작업 증거).
+const W1_EXACT_GUARDS = [
+  ["파스퇴르 우유 2500원", "장보기"], ["파스쿠찌 아메리카노 5000원", "카페/간식"], ["파스쿠찌 5000원", "기타지출"], ["파스텔 물감 9000원", "기타지출"], ["파스칼 책 15000원", "도서"],
+  ["학생수 30명 회비 10000원", "기타지출"], ["발생수수료 3000원", "세금/수수료"], ["식탁구입 200000원", "기타지출"], ["해외과자 5000원", "카페/간식"], ["충전구 수리 5000원", "기타지출"],
+  ["연고전 응원 10000원", "기타지출"], ["포차코 인형 15000원", "기타지출"], ["노브랜드버거 8000원", "외식"], ["정육점식당 40000원", "외식"], ["교촌동 20000원", "기타지출"],
+  ["대파티 30000원", "기타지출"], ["백반증 약 30000원", "기타지출"], ["구두쇠 10000원", "기타지출"], ["바지선 10000원", "기타지출"],
+];
+// W3 세 길(Codex 처음 검토 ㉔): 같은 문장을 카카오 1:1 저장·웹 분류 요청·웹 저장(빠른 입력이 보내는 꼴 — 분류 칸 비움, 자동 메모)으로 보내 같은 분류인지 본다.
+// 카드는 키워드 기억(category_keywords)으로 만든다 — 분류 표가 있을 때·없을 때(운영) 모두 카카오와 웹이 같은 카드 목록을 읽는다. [문장, 구분, 기대 분류].
+const W3_THREE = [
+  { label: "⑬ 음료비[커피]·산책[하늘공]", map: { "expense::음료비": ["커피"], "expense::산책": ["하늘공"] }, rows: [
+    // 비·값·료·세 꼴에 맞은 키워드(커피)끼리만 견준다 — 다른 키워드의 부분 일치(‘하늘공원’ 속 ‘하늘공’)가 이기지 않는다.
+    ["하늘공원 커피값 5000원", "expense", "음료비"], ["커피값 5010원", "expense", "음료비"], ["하늘공원 5020원", "expense", "산책"], ["하늘공원 커피 5030원", "expense", "음료비"]] },
+  { label: "⑬·⑭ 개인음료[커피]·카페/간식[초코빵]", map: { "expense::개인음료": ["커피"], "expense::카페/간식": ["초코빵"] }, rows: [
+    // ⑬ 뒤에 붙인 기본 분류 이름(카페/간식 카드)이 그 꼴의 키워드를 이기지 않는다(앞 판 V22.9.164 는 카페/간식 — 판단: 예외의 뜻대로 키워드 분류).
+    ["커피값 5000원", "expense", "개인음료"], ["커피값이 5020원", "expense", "개인음료"], ["커피 5010원", "expense", "개인음료"], ["초코빵 5030원", "expense", "카페/간식"],
+    ["아이스커피 5040원", "expense", "카페/간식"],
+    // ⑭ 웹도 카카오와 같은 다듬은 메모의 온전한 낱말(‘커피샀어’ → ‘커피’)로 본다.
+    ["커피샀어 4500원", "expense", "개인음료"], ["커피 샀어 4510원", "expense", "개인음료"], ["커피를 4520원", "expense", "개인음료"], ["아이스커피샀어 4530원", "expense", "카페/간식"]] },
+  { label: "⑭ 장보기[농협]", map: { "expense::장보기": ["농협"] }, rows: [
+    // 결제수단 말의 은행 이름(농협체크)으로만 나온 키워드는 보지 않는다. 결제수단 밖에 그 낱말이 있으면 예전처럼 본다.
+    ["농협체크로 9500", "expense", "기타지출"], ["9000 농협체크", "expense", "기타지출"], ["점심 9000 농협체크", "expense", "외식"], ["농협 9600원", "expense", "장보기"],
+    ["농협에서 9700원", "expense", "장보기"], ["농협하나로 9800원", "expense", "장보기"]] },
+  { label: "⑮ 음료[커피]", map: { "expense::음료": ["커피"] }, rows: [
+    // 예외의 조사 목록 = 온전한 낱말 판정의 목록(‘과·와’ 포함). 조사 뒤에 낱말 글자가 이어지면(‘커피값과일’) 예외가 아니다.
+    ["커피값과 쿠키 4500원", "expense", "음료"], ["커피값와 쿠키 4510원", "expense", "음료"], ["커피값이랑 쿠키 4520원", "expense", "음료"], ["커피값 4530원", "expense", "음료"],
+    ["커피값과일 4540원", "expense", "카페/간식"]] },
+  { label: "예외 카드 부수입·가게[알바]·음료[커피]·물값[수도·전기]", map: { "income::부수입": ["알바"], "expense::음료": ["커피"], "expense::가게": ["알바"], "expense::물값": ["수도", "전기"] },
+    rows: W3_COST.map(([text, want]) => [text, want.slice(0, want.indexOf("/")), want.slice(want.indexOf("/") + 1)]) },
+];
+const amountOf = (text) => text.match(/(\d+)(?=원|\s|$)/)?.[1] || "";
 
 await section("W1·W2·W3 카카오 1:1 저장", async () => {
   await fixture(async (fx) => {
@@ -198,6 +242,41 @@ await section("W1·W2·W3 웹 분류 요청·웹 저장", async () => {
     for (const [text, want] of W3_TOBACCO) eq(await classify(fx, text), want, `W3 웹 분류 요청(생활용품 키워드 ‘담배’) ‘${text}’ → ${want}`);
     resetIsolate();
   });
+});
+
+// 세 길: 카카오 1:1 저장(추가된 행 하나의 구분·분류·금액) · 웹 분류 요청(분류 칸 비움) · 웹 저장(빠른 입력이 보내는 꼴 — 추가된 행 하나·오류 없음).
+const rowText = (rows) => rows.map((row) => `${row.type}/${row.category}/${row.amount}`);
+async function threeWays(fx, label, text, type, want) {
+  const amount = amountOf(text);
+  const kakao = await say(fx, text);
+  eq(rowText(kakao.added), [`${type}/${want}/${amount}`], `${label} 카카오 저장 ‘${text}’`);
+  eq(await classify(fx, text, type), want, `${label} 웹 분류 요청 ‘${text}’`);
+  const web = await webSave(fx, { raw_text: text, amount, memo: text.replace(`${amount}원`, "").replace(amount, "").replace(/ +/g, " ").trim(), type });
+  eq([web.err, rowText(web.added)], ["", [`${type}/${want}/${amount}`]], `${label} 웹 저장 ‘${text}’ — [오류, 추가된 행]`);
+}
+await section("W1 ⑫ exact 로 옮긴 낱말 세 길", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    fx.env.KAKAO_SKILL_SECRET = SECRET;
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    setNow("2026-12-08", "06:00");
+    for (const [text, want] of W1_EXACT) await threeWays(fx, "W1 ⑫ 맞는 쪽", text, "expense", want);
+    for (const [text, want] of W1_EXACT_GUARDS) await threeWays(fx, "W1 ⑫ 막는 쪽(앞 판 분류)", text, "expense", want);
+    resetIsolate();
+  });
+});
+await section("W3 세 길(카카오 저장·웹 분류 요청·웹 저장)", async () => {
+  for (const table of W3_THREE) {
+    await fixture(async (fx) => {
+      resetIsolate();
+      fx.env.KAKAO_SKILL_SECRET = SECRET;
+      putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+      putSetting(fx, "category_keywords:house-home", JSON.stringify(table.map));
+      setNow("2026-12-08", "06:00");
+      for (const [text, type, want] of table.rows) await threeWays(fx, `W3 ${table.label}`, text, type, want);
+      resetIsolate();
+    });
+  }
 });
 
 // /quick-input-qa 의 기대 분류 칸 = 그 문장을 카카오로 보낸 실제 저장 분류. 로그인 화면의 예시 카드도 실제 분류(외식)다.
@@ -289,6 +368,16 @@ await section("W4 빠른 검색", async () => {
     eq(search("오천원"), ["tx-w4-dessert"], "W4 가리기를 끄면 원래 제목(후식 오천원)으로 찾는다");
     eq(search("7300"), ["tx-w4-bus"], "W4 가리기를 끄면 원래 제목의 ‘7300’ 으로 찾는다");
     eq(search("카페/간식"), ["tx-w4-dessert", "tx-expense-3"], "W4 가리기를 끄면 ‘카페/간식’ 은 보이는 분류 줄로만 찾는다(숨긴 제목 한 벌 아님)");
+    // ⑳(Codex 처음 검토): 칸(제목·분류 줄·금액)을 넘어 이어 맞지 않는다 — 칸 안의 글은 그대로 찾는다.
+    eq(search("주유교통"), [], "W4 제목(주유)과 분류 줄(교통)을 이어 붙인 ‘주유교통’ 은 어느 행에도 맞지 않는다");
+    eq(search("월급급여"), [], "W4 제목(7월 월급)과 분류 줄(급여)을 이어 붙인 ‘월급급여’ 는 어느 행에도 맞지 않는다");
+    eq(search("국수집외식"), [], "W4 제목(동네 국수집)과 분류 줄(외식)을 이어 붙인 말은 맞지 않는다");
+    eq(search("7300교통"), [], "W4 보이는 제목(버스 7300)과 분류 줄(교통)을 이어 붙인 말은 맞지 않는다");
+    eq(search("bin-12,000"), [], "W4 분류 줄 끝(Bin)과 금액(-12,000원)을 이어 붙인 말은 맞지 않는다");
+    eq(search("주유"), ["tx-expense-2"], "W4 ‘주유’ 는 제목 칸으로 찾는다");
+    eq(search("급여"), ["tx-income-1"], "W4 ‘급여’ 는 분류 줄 칸으로 찾는다");
+    eq(search("교통 · 국민카드"), ["tx-w4-bus"], "W4 분류 줄 칸 안의 글(교통 · 국민카드)은 그대로 찾는다");
+    eq(search("-12,000원"), ["tx-w4-plain"], "W4 금액 칸 안의 글(-12,000원)로 찾는다(가리기 끔)");
     eq(search(""), ORDER, "W4 빈 검색어는 모든 행을 보인다");
     // 찾는 중에 가리기를 켜고 끄면 같은 검색어로 다시 거른다.
     search("7300");
@@ -320,36 +409,60 @@ await section("W4 빠른 검색", async () => {
 // ── W5 ───────────────────────────────────────────────────────────────────────
 const FOREIGN_TEXT = "외화 금액은 원화로 바꿔 적어 주세요";
 const LOAN_TEXT = "대출 이자는 수입인지 지출인지 헷갈려요";
-const FX_WORDS = ["호텔 100 유로", "호텔 100유로", "호텔 100 불", "쌀국수 50000 동", "쌀국수 50만 동", "기념품 100 페소", "100달러", "향수 89 달러", "라멘 1200 엔", "택시 300 바트", "호텔 100 링깃",
-  "커피 3 파운드", "위안 300 결제", "호텔 100 불짜리였어", "환전 100달러 13만원", "100불", "50000동", "쌀국수 50000동 커피 3000원"];
-const FX_NOT = ["101동 관리비 50000원", "101 동 관리비 187000", "3동 2호 택배 3000원", "100 불만족 커피 4500원", "300 동전 교환", "엔화 5만원 환전", "1파운드 스테이크 32000원", "점심 12000원",
-  "커피 4500", "택시 300 15000원", "동 대표 회의 간식 30000원", "불고기 15000원", "달러 환전 수수료 5000원"];
-function fxCorpus() {
-  const out = [...FX_WORDS, ...FX_NOT];
-  const memos = ["커피", "호텔", "택시", "기념품", "점심", "관리비", "101동 관리비", "쌀국수", "환전"];
-  const amounts = ["100", "50000", "1200", "3", "89", "50만", "1,200", "12000원"];
-  const words = ["", " 유로", "유로", " 불", "불", " 동", "동", " 엔", "엔", " 달러", "달러", " 페소", " 바트", " 위안", " 파운드", " 링깃", " 불만족", " 동전", "원", " 원"];
-  for (const memo of memos) for (const amount of amounts) for (const word of words) { out.push(`${memo} ${amount}${word}`); out.push(`${amount}${word} ${memo}`); }
-  return out;
-}
-const INTEREST = ["리볼빙 이자 30000원", "마통 이자 52000원", "전세 이자 400000원", "주담대 이자 800000원", "마통 이번달 이자 30000원", "카드론 두 달 치 이자 50000원", "대출 이번달 이자 300000원",
-  "대출 이자 300000원", "예금 이자 30000원", "전세 이자 받음 400000원", "수입 마통 이자 30000원", "지출 마통 이자 30000원", "이자 30000원", "마통 이자 30000원 들어옴", "월급 받아서 마통 이자 30000원",
-  "전세대출 이자 400000원", "카드 이자 5000원", "전세 보증금 이자 30000원"];
+// 문장마다 정한 기대(Codex 처음 검토 ㉕ — 판정 함수·카카오 판정·해석기 결과에서 끌어오지 않는다). 아래 세 표를 판정 함수·빠른 입력(가짜 브라우저)·서버 저장에 그대로 쓴다.
+// FX_ASK = 외화 금액: 빠른 입력은 금액 칸을 채우지 않고 원화로 적으라며 저장을 막고, 서버는 손 금액 표시 없이는 foreign_amount_required 로 거절해 행이 늘지 않는다.
+const FX_ASK = [
+  // 기호·코드, 수 + 통화 낱말(붙여 씀·띄어 씀), 통화 낱말 + 수
+  "$100 호텔", "호텔 100 유로", "호텔 100유로", "호텔 100 불", "쌀국수 50000 동", "쌀국수 50만 동", "기념품 100 페소", "100달러", "향수 89 달러", "라멘 1200 엔", "택시 300 바트", "호텔 100 링깃",
+  "커피 3 파운드", "위안 300 결제", "호텔 100 불짜리였어", "환전 100달러 13만원", "100불", "50000동", "쌀국수 50000동 커피 3000원",
+  // ⑯ 한글 수 + 통화 낱말(띄어 씀), 통화 낱말 + 서술 어미
+  "호텔 백 유로", "라멘 만 엔", "호텔 천 유로", "택시 백 불", "호텔 십 유로", "쌀국수 만 동", "호텔 100 유로였어요", "호텔 100 불입니다", "호텔 100유로였음", "호텔 100 달러였는데",
+  "라멘 1200엔이었어", "쌀국수 50000 동이었어",
+  // ⑲ 금액 꼴(띄어 쓴 수 + 통화 낱말)이 든 괄호는 제목으로 빼지 않는다
+  "책 (100 달러) 15000원",
+];
+// FX_WON = [문장, 원화 금액]: 외화가 아니다 — 빠른 입력은 그 금액을 채우고 저장할 수 있고, 서버는 그 금액의 행 하나를 더한다.
+const FX_WON = [
+  ["100엔샵 12000원", 12000], ["불고기 15000원", 15000], ["엔젤리너스 5000원", 5000], ["만두 5000원", 5000], ["백화점 30000원", 30000], ["동생 용돈 10000원", 10000],
+  ["101동 관리비 50000원", 50000], ["엔화 5만원 환전", 50000], ["점심 12000원", 12000], ["달러 환전 수수료 5000원", 5000], ["동 대표 회의 간식 30000원", 30000], ["커피 4500", 4500],
+  ["만 원짜리 불고기 10000원", 10000], ["천 원짜리 볼펜 1000원", 1000],
+  // ⑲ 따옴표·괄호 제목 속 통화 낱말은 밖의 원화 금액으로 저장한다
+  ["도서 「100엔으로 사는 법」 12000원", 12000], ['도서 "100엔으로 사는 법" 12000원', 12000], ["책 『100달러 창업』 15000원", 15000], ["책 「100엔」 이라는 책 15000원", 15000],
+  ["호텔 (100유로) 150000원", 150000],
+];
+// FX_NOT_ASK = [문장, 저장할 원화 금액]: 외화가 아니다 — 금액이 여럿이라 빠른 입력이 고르게 할 수는 있어도 외화 안내·외화 막기는 없고, 서버는 받은 금액으로 저장한다.
+// ‘101 동인데’(1~4자리 맨 수 + 띄어 쓴 ‘동’ + 서술 어미)는 주소일 수 있어 예전 판정 그대로다.
+const FX_NOT_ASK = [
+  ["백 엔드 강의 30000원", 30000], ["101 동인데 택배비 3000원", 3000], ["책 『만 엔의 행복』 15000원", 15000], ["100 불만족 커피 4500원", 4500], ["택시 300 15000원", 15000],
+  ["101 동 관리비 187000", 187000], ["3동 2호 택배 3000원", 3000], ["300 동전 교환", 300], ["1파운드 스테이크 32000원", 32000],
+];
+// LOAN = [문장, 빠른 입력이 고르는 구분, 구분을 묻는가]: 묻는 문장은 빠른 입력이 저장을 막고(data-ab-quick-block="type"), 서버도 손 구분 표시 없이 수입으로 오면
+// loan_interest_type_required 로 거절해 행이 늘지 않는다. 대출 상품의 이자는 받는 방향이 분명할 때(받음·들어옴)와 구분 말을 앞에 적었을 때만 묻지 않는다.
+const LOAN = [
+  ["마통 이자 30000원", "income", true], ["리볼빙 이자 30000원", "income", true], ["주담대 이자 800000원", "income", true], ["카드론 두 달 치 이자 50000원", "income", true],
+  ["마통 이번달 이자 30000원", "income", true], ["전세 이자 400000원", "income", true],
+  // ⑰ 괄호·목록 표시 — 세 길이 같은 정규화로 본다
+  ["마통 (이자) 30000원", "income", true], ["1. 마통 이자 30000원", "income", true], ["- 마통 이자 30000원", "income", true],
+  // ⑱ 받는 방향이 분명하지 않은 말(은행에 입금·입금·입금됨)과 원리금·원금
+  ["마통 이자 30000원 은행에 입금", "income", true], ["마통 이자 30000원 입금", "income", true], ["마통 이자 입금됨 30000원", "income", true], ["주담대 원리금 이자 80000원", "income", true],
+  ["대출 원금과 이자 80000원", "income", true],
+  // 묻지 않음: 구분 말을 앞에 적음(빗금 포함)·받는 방향이 분명함·대출이 아닌 이자·지출로 읽힘
+  ["/수입 마통 이자 30000원", "income", false], ["수입 마통 이자 30000원", "income", false], ["수입: 마통 이자 30000원", "income", false], ["마통 이자 30000원 들어옴", "income", false],
+  ["마통 이자 입금 받음 30000원", "income", false], ["전세 이자 받음 400000원", "income", false], ["예금 이자 30000원", "income", false], ["전세 보증금 이자 30000원", "income", false],
+  ["지출 마통 이자 30000원", "expense", false], ["대출 이자 300000원", "expense", false],
+];
+const wonOf = (text) => Number(text.match(/(\d+)원/)?.[1] || 0);
 
-await section("W5 공용 판정 = 카카오 판정", async () => {
-  const corpus = fxCorpus();
-  const wrong = corpus.filter((text) => foreignCurrencyAmountIn(text, { words: true }) !== (foreignCurrencyAmountIn(text) || kakaoForeignAmountWordV229164(text)));
-  eq(wrong.slice(0, 8), [], `W5 외화 판정(웹 words) = 기호·코드 판정 || 카카오 V22.9.164 낱말 판정 — ${corpus.length}문장`);
-  for (const text of FX_WORDS) ok(foreignCurrencyAmountIn(text, { words: true }), `W5 웹 ‘${text}’ 은 외화 금액이다`);
-  for (const text of FX_NOT) ok(!foreignCurrencyAmountIn(text, { words: true }), `W5 웹 ‘${text}’ 은 외화 금액이 아니다`);
-  ok(!foreignCurrencyAmountIn("호텔 100 유로") && foreignCurrencyAmountIn("$100 호텔"), "W5 words 없이 부르면 예전처럼 기호·코드만 본다(카카오 입구 R-20 그대로)");
-  for (const text of INTEREST) {
-    const scan = normalizeInputText(text);
-    const type = transactionTypeFromText(scan, []);
-    const loan = quickLoanInterestIncome(scan, type);
-    const want = type === "income" && /리볼빙|마통|전세 이자 4|주담대|카드론|대출 이번달/.test(text) && !/받음|들어옴|^수입/.test(text);
-    eq(loan, want, `W5 웹 구분 고르기 ‘${text}’(해석 구분 ${type})`);
+await section("W5 판정 함수(웹 — 문장마다 정한 값)", async () => {
+  for (const text of FX_ASK) ok(foreignCurrencyAmountIn(text, { words: true }) === true, `W5 판정 ‘${text}’ 은 외화 금액이다`);
+  for (const [text] of [...FX_WON, ...FX_NOT_ASK]) ok(foreignCurrencyAmountIn(text, { words: true }) === false, `W5 판정 ‘${text}’ 은 외화 금액이 아니다`);
+  ok(!foreignCurrencyAmountIn("호텔 100 유로") && !foreignCurrencyAmountIn("호텔 백 유로") && foreignCurrencyAmountIn("$100 호텔"), "W5 words 없이 부르면 예전처럼 기호·코드만 본다(카카오 입구 R-20 그대로)");
+  // ⑰ 판정 함수가 스스로 정규화한다 — 빠른 입력(정규화한 글)·임시저장 복원(원문)·서버(원문)가 같은 값을 받는다.
+  for (const [text, type, ask] of LOAN) {
+    if (type !== "income") continue;
+    eq(quickLoanInterestIncome(text, "income"), ask, `W5 판정 ‘${text}’(수입) 은 구분을 ${ask ? "묻는다" : "묻지 않는다"}`);
   }
+  ok(LOAN.every(([text]) => quickLoanInterestIncome(text, "expense") === false), "W5 판정 지출로 읽힌 글은 묻지 않는다");
 });
 
 await section("W5 카카오 답 그대로(외화·이자)", async () => {
@@ -379,6 +492,36 @@ await section("W5 카카오 답 그대로(외화·이자)", async () => {
     }
     const deposit = await fresh("예금 이자 30000원");
     eq(deposit.saved, "income/이자배당", "W5 카카오 ‘예금 이자 30000원’ 은 수입 그대로");
+    resetIsolate();
+  });
+});
+
+await section("W5 웹 저장(서버) — 문장 표", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    setNow("2026-12-08", "06:00");
+    for (const text of FX_ASK) {
+      const asked = await webSave(fx, { raw_text: text, amount: "100", memo: text });
+      eq([asked.err, asked.added.length], ["foreign_amount_required", 0], `W5 서버 ‘${text}’ 은 손 금액 표시 없이는 외화로 거절하고 행을 더하지 않는다`);
+      const manual = await webSave(fx, { raw_text: text, amount: "130000", memo: text, quick_manual_amount: "1" });
+      eq([manual.err, manual.added.map((row) => `${row.type}/${row.amount}`)], ["", ["expense/130000"]], `W5 서버 ‘${text}’ 은 원화를 직접 적으면(손 금액) 그 금액으로 저장한다`);
+    }
+    for (const [text, won] of [...FX_WON, ...FX_NOT_ASK]) {
+      const saved = await webSave(fx, { raw_text: text, amount: String(won), memo: text });
+      eq([saved.err, saved.added.map((row) => `${row.type}/${row.amount}`)], ["", [`expense/${won}`]], `W5 서버 ‘${text}’ 은 외화가 아니라 ${won}원 행 하나를 더한다`);
+    }
+    for (const [text, type, ask] of LOAN) {
+      const won = wonOf(text);
+      const first = await webSave(fx, { raw_text: text, amount: String(won), memo: text, type });
+      if (ask) {
+        eq([first.err, first.added.length], ["loan_interest_type_required", 0], `W5 서버 ‘${text}’(수입) 은 손 구분 표시 없이는 구분을 고르게 하고 행을 더하지 않는다`);
+        const manual = await webSave(fx, { raw_text: text, amount: String(won), memo: text, type, quick_manual_type: "1" });
+        eq([manual.err, rowText(manual.added)], ["", [`income/이자배당/${won}`]], `W5 서버 ‘${text}’ 은 구분을 직접 고르면(손 구분) 수입으로 저장한다`);
+      } else {
+        eq([first.err, first.added.map((row) => `${row.type}/${row.amount}`)], ["", [`${type}/${won}`]], `W5 서버 ‘${text}’(${type === "income" ? "수입" : "지출"}) 은 묻지 않고 행 하나를 더한다`);
+        if (type === "income") eq(first.added[0]?.category, "이자배당", `W5 서버 ‘${text}’ 의 분류 = 이자배당`);
+      }
+    }
     resetIsolate();
   });
 });
@@ -425,10 +568,55 @@ await section("W5 웹 빠른 입력(가짜 브라우저 — 홈 스크립트 자
     const type = (text) => { browser.smart.value = text; browser.run("state.apply(false)"); };
     return { browser, submit, type, after: () => String(browser.fields.after.textContent || ""), block: () => browser.fields.after.getAttribute?.("data-ab-quick-block") ?? browser.fields.after.attributes?.["data-ab-quick-block"] ?? "" };
   };
-  for (const text of ["호텔 100 유로", "쌀국수 50000 동", "호텔 100 불"]) {
-    const { browser, submit, type, after } = quickPage();
-    type(text);
-    ok(after().includes(FOREIGN_TEXT) && browser.fields.amountInput.value === "" && submit.disabled === true && browser.fire(browser.form, "submit") === false, `W5 웹 ‘${text}’ 은 금액을 채우지 않고 원화로 적으라고 한다: ${after().slice(0, 60)}`);
+  // 화면 상태 = [외화 안내, 금액 칸, 막는 까닭(data-ab-quick-block), 저장 단추 꺼짐, 저장(submit) 됨]
+  const screen = (page) => [page.after().includes(FOREIGN_TEXT), page.browser.fields.amountInput.value, page.block(), page.submit.disabled, page.browser.fire(page.browser.form, "submit")];
+  for (const text of FX_ASK) {
+    const page = quickPage();
+    page.type(text);
+    eq(screen(page), [true, "", "foreign", true, false], `W5 빠른 입력 ‘${text}’ 은 금액을 채우지 않고 원화로 적으라며 저장을 막는다`);
+  }
+  for (const [text, won] of FX_WON) {
+    const page = quickPage();
+    page.type(text);
+    eq(screen(page), [false, won.toLocaleString("en-US"), "", false, true], `W5 빠른 입력 ‘${text}’ 은 ${won}원을 채우고 저장할 수 있다`);
+  }
+  for (const [text] of FX_NOT_ASK) {
+    const page = quickPage();
+    page.type(text);
+    ok(!page.after().includes(FOREIGN_TEXT) && page.block() !== "foreign", `W5 빠른 입력 ‘${text}’ 은 외화로 막지 않는다(막는 까닭 ‘${page.block()}’)`);
+  }
+  for (const [text, kind, ask] of LOAN) {
+    const page = quickPage();
+    page.type(text);
+    const shownType = page.browser.fields.income.checked ? "income" : "expense";
+    if (ask) {
+      eq([shownType, page.after().includes(LOAN_TEXT), page.block(), page.browser.fire(page.browser.form, "submit")], [kind, true, "type", false], `W5 빠른 입력 ‘${text}’ 은 수입으로 읽고 구분을 고르게 하며 저장을 막는다`);
+      page.browser.fields.income.checked = false; page.browser.fields.expense.checked = true; page.browser.fire(page.browser.fields.expense, "change");
+      eq([page.after().includes(LOAN_TEXT), page.block(), page.submit.disabled, page.browser.fire(page.browser.form, "submit")], [false, "", false, true], `W5 빠른 입력 ‘${text}’ 은 구분을 직접 고르면 저장할 수 있다`);
+    } else {
+      eq([shownType, page.after().includes(LOAN_TEXT), page.block(), page.browser.fire(page.browser.form, "submit")], [kind, false, "", true], `W5 빠른 입력 ‘${text}’ 은 ${kind === "income" ? "수입" : "지출"}으로 읽고 구분을 묻지 않는다`);
+    }
+  }
+  // 임시저장 되살리기(⑰): 숨은 원문 칸의 글 그대로(정규화 전) 판정한다 — 손 구분 표시가 없으면 묻고, 있으면 묻지 않는다.
+  for (const [text, kind, ask] of LOAN) {
+    for (const manual of ask ? [{}, { type: "1" }] : [{}]) {
+      const page = quickPage();
+      page.browser.element("input", { id: "rawTextInput", type: "hidden", name: "raw_text" }, page.browser.form).value = text;
+      page.browser.fields.amountInput.value = wonOf(text).toLocaleString("en-US");
+      page.browser.fields.memoInput.value = "메모";
+      if (kind === "income") { page.browser.fields.expense.checked = false; page.browser.fields.income.checked = true; }
+      page.browser.fire(page.browser.form, "ab:quick-restore", { detail: { manual } });
+      const asks = ask && !manual.type;
+      eq([page.after().includes(LOAN_TEXT), page.block()], [asks, asks ? "type" : ""], `W5 임시저장에서 되살린 ‘${text}’(${kind}, 손 표시 ${JSON.stringify(manual)}) — [구분 안내, 막는 까닭]`);
+    }
+  }
+  for (const [text, manual, wantBlock] of [["호텔 백 유로", {}, "foreign"], ["호텔 100 유로였어요", {}, "foreign"], ["호텔 백 유로", { amount: "1" }, ""], ["도서 「100엔으로 사는 법」 12000원", {}, ""]]) {
+    const page = quickPage();
+    page.browser.element("input", { id: "rawTextInput", type: "hidden", name: "raw_text" }, page.browser.form).value = text;
+    page.browser.fields.amountInput.value = "130,000";
+    page.browser.fields.memoInput.value = "메모";
+    page.browser.fire(page.browser.form, "ab:quick-restore", { detail: { manual } });
+    eq([page.after().includes(FOREIGN_TEXT), page.block(), page.submit.disabled], [wantBlock === "foreign", wantBlock, wantBlock === "foreign"], `W5 임시저장에서 되살린 ‘${text}’(손 표시 ${JSON.stringify(manual)}) — [외화 안내, 막는 까닭, 단추 꺼짐]`);
   }
   {
     const { browser, submit, type, after } = quickPage();

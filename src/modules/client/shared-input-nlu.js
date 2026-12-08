@@ -229,23 +229,38 @@ function normalizeInputText(text) {
 // (달러·유로·위안·엔화·파운드·바트·엔 — 끝말 목록, 글에 원·천·만 금액이 있으면 ‘파운드’ 는 무게) ③ 짧은 낱말(불·동·페소·링깃·루피(아) — 좁은 끝말, ‘동’ 은 주소 꼴
 // ‘101동 관리비 50000원’·‘3동 2호’ 와 다른 돈다운 금액이 있는 붙여 쓴 ‘101동’ 은 보지 않음) ④ 낱말 바로 뒤의 수(‘위안 300’ — 원이 붙으면 원화 ‘엔화 5만원 환전’).
 // 카카오 입구(skill-handler)는 둘째 값 없이 불러 예전처럼 기호·코드만 보고, 카카오의 낱말 판정은 request-guards 가 따로 한다(카카오 결과 그대로).
-// validate-v229165-category-web 이 같은 글에서 두 판정이 같은지 대조한다. 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다.
+// Codex 처음 검토 W5(12-08): 웹 판정을 카카오 낱말 판정과 같게만 두어 둘이 함께 놓친 꼴이 남았다(검사는 이제 따로 정한 기대값으로 본다). ⑤ 한 글자 한글 수(십·백·천·만·억)
+// 앞이 낱말 경계이고 바로 뒤(빈칸 하나까지)에 통화 낱말이 오면 금액 자리다(single — 금액 해석기는 ‘호텔 백 유로’ 의 ‘백’ 을 100, ‘라멘 만 엔’ 의 ‘만’ 을 10,000 으로
+// 읽는다. 두 글자 이상 한글 수는 예전부터 봤다). ⑥ 통화 낱말 뒤의 서술 어미(said — 였·이었·예요·이에요·입니(다·까)·인데·(이)라서·(이)라고·이야·야)를 긴 낱말·짧은
+// 낱말이 같은 목록으로 받는다(‘호텔 100 유로였어요’·‘호텔 100 불입니다’ — 짧은 낱말은 saidShort. 1~4자리 맨 수 + ‘동’ + 서술 어미(‘101 동인데’)는 주소일 수 있어
+// 예전 판정 그대로). ⑦ 따옴표·괄호로 묶은 제목 속 통화 낱말(‘도서 「100엔으로 사는 법」 12000원’)은 묶음 밖에
+// 원화 금액(수 또는 한글 단위 바로 뒤(빈칸 하나까지)의 ‘원’ — wonAmount)이 있을 때, 금액 꼴이 없는 묶음(titleMoney — 수 + 한글 단위·원, 한글 단위 + 원·통화 낱말, 띄어 쓴
+// 수 + 통화 낱말이 없는 묶음)만 빼고 본다(title). 금액 꼴이 있는 묶음(‘(100 달러)’·『만 엔의 행복』)은 그대로 본다. 기호·코드 판정(맨 위 rule)은 묶음 안도 그대로 본다.
+// 뺀 묶음의 수를 금액 해석기가 금액으로 읽지 않는지(밖의 원화 금액을 읽는지)는 검사가 서버·화면 해석기로 함께 본다.
+// validate-v229165-category-web 이 따로 정한 기대값(외화인지·저장 단추·서버 거절·더한 행)으로 본다. 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다.
 function foreignCurrencyAmountIn(text, options) {
   const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡]) ?\d|\d ?(?:US\$|[$€£¥￥￡])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP)(?![A-Za-z])/i);
   const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, " ");
   if (rule.test(folded)) return true;
   if (!options || options.words !== true) return false;
+  const said = "였|이었|예요|이에요|입니|인데|이라서|이라고|라서|라고|이야|야(?![가-힣])";
   const re = foreignCurrencyAmountIn.words || (foreignCurrencyAmountIn.words = {
     counter: /^(?:%|퍼센트|프로|퍼|개월|명당|인분|인당|인(?![가-힣])|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)|^\s(?:%|퍼센트|프로|개월|인분|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|(?:개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)(?:이서|이|에|씩|째|짜리|당|도|만|은|는|을|를|간|전|후|치)?(?![가-힣]))/,
-    after: /^\s?(?:달러|유로|위안|엔화|파운드|바트|엔)(?:$|[^가-힣]|짜리|어치|씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|썼|씀|결제|사용|나왔|나옴|냈|냄)/,
+    after: new RegExp(/^\s?(?:달러|유로|위안|엔화|파운드|바트|엔)(?:$|[^가-힣]|짜리|어치|씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|썼|씀|결제|사용|나왔|나옴|냈|냄|SAID)/.source.replace("SAID", said)),
     before: /(?:^|[^가-힣])(?:달러|유로|위안|엔화|파운드|바트)\s?(?=[\d일이삼사오육칠팔구십백천만억])/g,
     sign: /[$€£¥￥￡]\s?\d|\d\s?[$€£¥￥￡]/,
     short: /^\s?(불|동|페소|링깃|루피아|루피)(?:$|[^가-힣]|(?:짜리|어치)(?:야|요|임|이야|에요|예요|이에요|였어요?|였음|였다|였네|였는데|인데|라서|라|를|로|가|는|도|만)?(?![가-힣])|(?:씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|이야|이에요|이요)(?![가-힣])|썼|씀|결제|사용|나왔|나옴|냈|냄)/,
+    saidShort: new RegExp(/^\s?(불|동|페소|링깃|루피아|루피)(?:SAID)/.source.replace("SAID", said)),
+    single: /^\s?(?:달러|유로|위안|엔화|파운드|바트|엔|불|동|페소|링깃|루피)/,
+    title: /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'|《[^》]*》|〈[^〉]*〉|\([^()]*\)|\[[^[\]]*\]/g,
+    titleMoney: /\d\s?[십백천만억원]|[십백천만억]\s?(?:원|달러|유로|위안|엔화|파운드|바트|엔|불|동|페소|링깃|루피)|\d\s(?:달러|유로|위안|엔화|파운드|바트|엔|불|동|페소|링깃|루피)/,
+    wonAmount: /\d\s?원|[십백천만억]\s?원/,
     dong: /^\s?동\s?(?:\d{1,4}\s?호|관리비|관리\s?사무소|경비|택배|주차|현관|엘리베이터|승강기|공용|라인|입구|상가|세대|동대표|반상회|주민\s?센터|행정\s?복지\s?센터|동사무소|놀이터|분리수거|(?:앞|뒤|옆)(?:에서|에|의)?(?![가-힣]))/,
     jjari: /^\s?(?:불|페소|링깃|루피아|루피)(?:짜리|어치)/,
     pound: /^\s?파운드/, like: /^\s?[억백]/, small: /^\d{1,2}\.\d{1,2}$/, digits: /^\d{1,4}$/, gap: /\s/,
   });
-  const t = folded.replace(/\s+/g, " ").trim();
+  let t = folded.replace(/\s+/g, " ").trim();
+  if (/[「『“‘"'《〈(\[]/.test(t) && re.wonAmount.test(t.replace(re.title, " "))) t = t.replace(re.title, (seg) => re.titleMoney.test(seg) ? seg : " ").replace(/ +/g, " ").trim();
   const han = "일이삼사오육칠팔구십백천만억", hanUnit = "십백천만억";
   const digit = (i) => i >= 0 && i < t.length && t.charCodeAt(i) >= 48 && t.charCodeAt(i) <= 57;
   const spans = [];
@@ -266,7 +281,7 @@ function foreignCurrencyAmountIn(text, options) {
     } else if (han.includes(t[i])) {
       let r = i, u = -1;
       while (r < t.length && han.includes(t[r])) { if (hanUnit.includes(t[r])) u = r; r += 1; }
-      if (u > i) {
+      if (u > i || (u === i && r === i + 1 && !/[가-힣A-Za-z0-9]/.test(t[i - 1] || "") && re.single.test(t.slice(r, r + 4)))) {
         let e = u + 1;
         const num = e;
         while (e < t.length && re.gap.test(t[e])) e += 1;
@@ -285,10 +300,11 @@ function foreignCurrencyAmountIn(text, options) {
     if (span.unit === "원" || span.dateBit || !span.money) return false;
     const after = t.slice(span.end, span.end + 16);
     if (re.jjari.test(after)) return true;
-    const word = after.match(re.short);
+    const plain = after.match(re.short), word = plain || after.match(re.saidShort);
     if (!word) return false;
     if (word[1] !== "동") return true;
     if (span.unit || !re.digits.test(t.slice(span.start, span.num))) return true;
+    if (!plain) return false;
     if (re.dong.test(after)) return false;
     if (re.gap.test(t.slice(span.num, span.end))) return true;
     return !spans.some((other) => other !== span && other.like);
@@ -304,6 +320,11 @@ function foreignCurrencyAmountIn(text, options) {
 }
 
 // 결제수단 말에 쓰는 정규식 한 벌(찾기·메모에서 지우기가 같은 기준을 쓰게 한 곳에서 만든다).
+// V22.9.165 W3(Codex 처음 검토 — 웹·카카오 키워드 판정): bank 는 메모 다듬기(cleanInputMemo)가 결제 표현으로 지우는 카드사·은행 이름 목록이고(그 함수가 이 값을 쓴다),
+// instrument 는 그 이름 바로 뒤(빈칸 하나까지)에 붙어 결제수단을 가리키는 말이다(체크·신용·카드·통장·계좌·페이·뱅크·은행). 사용자 분류 키워드가 글에서 결제수단 말의
+// 이름에만 맞았는지(‘농협체크로 9500’ 의 ‘농협’ — 메모에는 ‘체크’ 를 지운 ‘농협’ 이 남는다) 볼 때 쓴다(settings/payment-assets.js).
+// joined 는 같은 목록(instrumentWords)에서 신용·은행을 뺀, 이름 바로 뒤(빈칸 없이)에 붙은 결제수단 말이다 — 등록 결제수단 이름 찾기(inputPaymentNameIn, V22.9.80 T-15)가
+// 예전부터 따로 적어 두던 줄을 이 목록으로 옮겼다(뜻 그대로). 두 판정이 한 목록을 쓴다.
 // V22.9.77: 짧거나 다른 낱말 속에 흔한 결제수단 말(토스·현금·체크·신용·카드·삼페·카페이·네페)은 그 낱말에서 끝날 때만
 // 결제수단이다. 예전에는 낱말 속에서도 읽어 "토스트 3000"이 결제수단 ‘토스’·메모 ‘트’로 저장됐다(현금영수증→현금,
 // 체크인→체크카드, 신용점수→신용카드, 카드지갑→카드, 카페이용→카카오페이도 같은 결함). 뒤에 조사(로·으로·에 …)나
@@ -327,6 +348,7 @@ function inputPaymentPatterns() {
   const cashBody = "\\s+영수증";
   const pick = (anywhere, short) => new RegExp([anywhere, short].filter(Boolean).join("|"));
   const cardBrands = ["신한", "현대", "삼성", "국민", "KB", "우리", "롯데", "하나", "농협", "NH", "BC", "비씨", "카카오", "토스"];
+  const instrumentWords = "카드|체크|통장|계좌|페이|뱅크";
   inputPaymentPatterns.cache = {
     end,
     methods: [
@@ -351,6 +373,9 @@ function inputPaymentPatterns() {
       new RegExp("현금" + end + "(?=" + cashBody + ")", "g"),
     ],
     brand: /(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)\s*$/i,
+    bank: "카카오뱅크|토스뱅크|케이뱅크|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB",
+    joined: new RegExp("^(?:" + instrumentWords + ")"),
+    instrument: new RegExp(/^\s?/.source + "(?:" + instrumentWords + "|신용|은행)"),
     after: new RegExp("^" + end),
   };
   return inputPaymentPatterns.cache;
@@ -377,7 +402,7 @@ function inputPaymentNameIn(raw, name, issuer) {
   const pay = inputPaymentPatterns(), latin = /[A-Za-z0-9]$/.test(word);
   let guarded = null;
   for (let at = text.indexOf(word), seen = 0; at >= 0 && seen < 16; at = text.indexOf(word, at + 1), seen += 1) {
-    const tail = at + word.length, rest = text.slice(tail), joined = /^(?:카드|체크|통장|계좌|페이|뱅크)/.test(rest);
+    const tail = at + word.length, rest = text.slice(tail), joined = pay.joined.test(rest);
     if (latin ? /^[A-Za-z0-9]/.test(rest) : !(joined || pay.after.test(rest))) continue;
     if (/(?:카드|신용|체크|현금)$/.test(word) || /^(?:카드|체크)/.test(rest)) {
       if (!guarded) {
@@ -503,7 +528,7 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
     // V22.9.160 (Codex 재검토 R2): 통째로 지우는 것은 결제 표현으로 확인된 낱말뿐이다 — 맨 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’,
     // 카드·은행 이름(bank — 결제수단 판정과 이 함수의 카드사 목록에 있는 이름) + 카드/계좌, 그 뒤의 결제 말(결제·송금·이체·승인).
-    const bank = "(?:카카오뱅크|토스뱅크|케이뱅크|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)";
+    const bank = "(?:" + pay.bank + ")";
     const payVerb = "(?:결제|송금|이체|승인)(?=$|[^가-힣])";
     const particle = "(?:으로|로|에서)(?=$|[^가-힣])";
     const confirmed = (token) => new RegExp("(^|[^가-힣A-Za-z0-9])" + token + "(?=\\s*$|" + particle + "|\\s*" + payVerb + ")(?:" + particle + ")?(?:\\s*" + payVerb + ")*", "gi");

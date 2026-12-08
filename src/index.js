@@ -13158,17 +13158,22 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
 // V22.9.165 W5(F-27 = AGY A4-1): 웹 빠른 입력이 ‘리볼빙 이자 30000원’·‘마통 이자 52000원’·‘전세 이자 400000원’·‘주담대 이자 800000원’ 을 수입 [이자배당] 으로 골랐다
 // (위 transactionTypeFromText 의 수입 낱말 ‘이자’ — 카카오도 같은 함수라 구분 판정은 바꾸지 않는다). 카카오는 V22.9.164 부터 이런 말을 저장하지 않고 수입·지출을 묻는다
 // (kakao/request-guards.js kakaoGuardLoanIncomeV229164·KAKAO_GUARD_EXPLICIT_TYPE_V229126). 이 함수는 그 판정을 웹에 옮긴 것이다 — 수입으로 읽힌 글(type = "income")에
-// 대출 낱말 + (기간 말) + ‘이자’ 가 있고, 그 뒤에 받은 말(받음·받았·받은·받아·받고·들어옴·입금 …)이 없고, 글 맨 앞에 ‘수입’·‘지출’ 을 밝히지 않았으면 true 다.
+// 대출 낱말 + (기간 말) + ‘이자’ 가 있고, 그 뒤에 받은 말(받음·받았·받은·받아·받고·들어옴 … — 아래 ⑱)이 없고, 글 맨 앞에 ‘수입’·‘지출’ 을 밝히지 않았으면 true 다.
 // 빠른 입력은 이때 결제·승인 취소와 같은 길로 구분을 직접 고르게 하고(quickSmartInputController), 서버의 웹 거래 추가도 손으로 고른 구분이 아니면 저장하지 않는다.
 // ‘대출 이자’·‘전세대출 이자’ 는 위 판정이 이미 지출이라 묻지 않고, ‘예금 이자’·‘이자 30000원’ 은 대출 낱말이 없어 그대로 수입이다(카카오와 같다).
+// Codex 처음 검토 W5(12-08): ⑰ 빠른 입력(정규화한 글)·임시저장 복원(원문)·서버(원문에서 목록 표식만 뗀 글)가 서로 다른 글을 넘겨 ‘마통 (이자) 30000원’ 은 빠른 입력만 묻고
+// 서버는 수입으로 저장했고, ‘/수입 마통 이자 30000원’ 은 빠른 입력이 보내고 서버가 거절했다 — 이제 이 함수가 받은 글을 화면 미리 보기(readLine)와 같은 식으로 정규화한 뒤
+// 판정한다(세 길이 같은 결과). ⑱ 받은 말은 받는 방향이 분명한 말(받음·받았·받은·받아·받고·들어옴·들어왔·들어온·들어와)만이다 — ‘입금’ 은 은행에 넣은 돈일 수 있어 묻는다
+// (‘마통 이자 30000원 은행에 입금’ 이 수입으로 저장됐다 — ‘입금 받음’ 은 ‘받음’ 으로 그대로). 대출 낱말과 ‘이자’ 사이의 ‘원리금’·‘원금’(뒤에 과·와·및·랑·이랑·쉼표·
+// 더하기표·가운뎃점이 붙어도)도 같은 대출 이자다(‘주담대 원리금 이자 80000원’ 이 수입으로 저장됐다).
 function quickLoanInterestIncome(text, type) {
   if (type !== "income") return false;
   const re = quickLoanInterestIncome.re || (quickLoanInterestIncome.re = {
     explicit: /^(?:지출|수입)(?=\s|[:：]|$)/,
-    loan: /(?:리볼빙|마통|마이너스\s?통장|주담대|주택\s?담보\s?대출|담보\s?대출|신용\s?대출|전세\s?대출|전세|카드론|현금\s?서비스|학자금|캐피탈|대출)\s?(?:대출\s?)?(?:의\s?)?(?:(?:이번\s?달|이달|지난\s?달|저번\s?달|전월|전달|다음\s?달|매달|매월|당월|금월|(?:[1-9]|1[0-2])\s?월(?:\s?분)?|월|(?:한|두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열한|열두|열|몇|1[0-2]|[1-9])\s?(?:달|개월)(?:\s?(?:치|분))?)\s?(?:의\s?)?)?이자/,
-    received: /받(?:음|았|은|아|고)|들어\s?(?:옴|왔|온|와)|입금/,
+    loan: /(?:리볼빙|마통|마이너스\s?통장|주담대|주택\s?담보\s?대출|담보\s?대출|신용\s?대출|전세\s?대출|전세|카드론|현금\s?서비스|학자금|캐피탈|대출)\s?(?:대출\s?)?(?:의\s?)?(?:(?:이번\s?달|이달|지난\s?달|저번\s?달|전월|전달|다음\s?달|매달|매월|당월|금월|(?:[1-9]|1[0-2])\s?월(?:\s?분)?|월|(?:한|두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열한|열두|열|몇|1[0-2]|[1-9])\s?(?:달|개월)(?:\s?(?:치|분))?)\s?(?:의\s?)?)?(?:(?:원리금|원금)\s?(?:(?:과|와|및|랑|이랑|\+|,|·)\s?)?)?이자/,
+    received: /받(?:음|았|은|아|고)|들어\s?(?:옴|왔|온|와)/,
   });
-  const t = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\s+/g, " ").trim();
+  const t = normalizeInputText(foldInputWidth(String(text || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, ""));
   if (re.explicit.test(t)) return false;
   const m = t.match(re.loan);
   return !!m && !re.received.test(t.slice(m.index + m[0].length));
@@ -13736,23 +13741,38 @@ function normalizeInputText(text) {
 // (달러·유로·위안·엔화·파운드·바트·엔 — 끝말 목록, 글에 원·천·만 금액이 있으면 ‘파운드’ 는 무게) ③ 짧은 낱말(불·동·페소·링깃·루피(아) — 좁은 끝말, ‘동’ 은 주소 꼴
 // ‘101동 관리비 50000원’·‘3동 2호’ 와 다른 돈다운 금액이 있는 붙여 쓴 ‘101동’ 은 보지 않음) ④ 낱말 바로 뒤의 수(‘위안 300’ — 원이 붙으면 원화 ‘엔화 5만원 환전’).
 // 카카오 입구(skill-handler)는 둘째 값 없이 불러 예전처럼 기호·코드만 보고, 카카오의 낱말 판정은 request-guards 가 따로 한다(카카오 결과 그대로).
-// validate-v229165-category-web 이 같은 글에서 두 판정이 같은지 대조한다. 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다.
+// Codex 처음 검토 W5(12-08): 웹 판정을 카카오 낱말 판정과 같게만 두어 둘이 함께 놓친 꼴이 남았다(검사는 이제 따로 정한 기대값으로 본다). ⑤ 한 글자 한글 수(십·백·천·만·억)
+// 앞이 낱말 경계이고 바로 뒤(빈칸 하나까지)에 통화 낱말이 오면 금액 자리다(single — 금액 해석기는 ‘호텔 백 유로’ 의 ‘백’ 을 100, ‘라멘 만 엔’ 의 ‘만’ 을 10,000 으로
+// 읽는다. 두 글자 이상 한글 수는 예전부터 봤다). ⑥ 통화 낱말 뒤의 서술 어미(said — 였·이었·예요·이에요·입니(다·까)·인데·(이)라서·(이)라고·이야·야)를 긴 낱말·짧은
+// 낱말이 같은 목록으로 받는다(‘호텔 100 유로였어요’·‘호텔 100 불입니다’ — 짧은 낱말은 saidShort. 1~4자리 맨 수 + ‘동’ + 서술 어미(‘101 동인데’)는 주소일 수 있어
+// 예전 판정 그대로). ⑦ 따옴표·괄호로 묶은 제목 속 통화 낱말(‘도서 「100엔으로 사는 법」 12000원’)은 묶음 밖에
+// 원화 금액(수 또는 한글 단위 바로 뒤(빈칸 하나까지)의 ‘원’ — wonAmount)이 있을 때, 금액 꼴이 없는 묶음(titleMoney — 수 + 한글 단위·원, 한글 단위 + 원·통화 낱말, 띄어 쓴
+// 수 + 통화 낱말이 없는 묶음)만 빼고 본다(title). 금액 꼴이 있는 묶음(‘(100 달러)’·『만 엔의 행복』)은 그대로 본다. 기호·코드 판정(맨 위 rule)은 묶음 안도 그대로 본다.
+// 뺀 묶음의 수를 금액 해석기가 금액으로 읽지 않는지(밖의 원화 금액을 읽는지)는 검사가 서버·화면 해석기로 함께 본다.
+// validate-v229165-category-web 이 따로 정한 기대값(외화인지·저장 단추·서버 거절·더한 행)으로 본다. 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다.
 function foreignCurrencyAmountIn(text, options) {
   const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡]) ?\d|\d ?(?:US\$|[$€£¥￥￡])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP)(?![A-Za-z])/i);
   const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, " ");
   if (rule.test(folded)) return true;
   if (!options || options.words !== true) return false;
+  const said = "였|이었|예요|이에요|입니|인데|이라서|이라고|라서|라고|이야|야(?![가-힣])";
   const re = foreignCurrencyAmountIn.words || (foreignCurrencyAmountIn.words = {
     counter: /^(?:%|퍼센트|프로|퍼|개월|명당|인분|인당|인(?![가-힣])|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)|^\s(?:%|퍼센트|프로|개월|인분|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|(?:개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)(?:이서|이|에|씩|째|짜리|당|도|만|은|는|을|를|간|전|후|치)?(?![가-힣]))/,
-    after: /^\s?(?:달러|유로|위안|엔화|파운드|바트|엔)(?:$|[^가-힣]|짜리|어치|씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|썼|씀|결제|사용|나왔|나옴|냈|냄)/,
+    after: new RegExp(/^\s?(?:달러|유로|위안|엔화|파운드|바트|엔)(?:$|[^가-힣]|짜리|어치|씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|썼|씀|결제|사용|나왔|나옴|냈|냄|SAID)/.source.replace("SAID", said)),
     before: /(?:^|[^가-힣])(?:달러|유로|위안|엔화|파운드|바트)\s?(?=[\d일이삼사오육칠팔구십백천만억])/g,
     sign: /[$€£¥￥￡]\s?\d|\d\s?[$€£¥￥￡]/,
     short: /^\s?(불|동|페소|링깃|루피아|루피)(?:$|[^가-힣]|(?:짜리|어치)(?:야|요|임|이야|에요|예요|이에요|였어요?|였음|였다|였네|였는데|인데|라서|라|를|로|가|는|도|만)?(?![가-힣])|(?:씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|이야|이에요|이요)(?![가-힣])|썼|씀|결제|사용|나왔|나옴|냈|냄)/,
+    saidShort: new RegExp(/^\s?(불|동|페소|링깃|루피아|루피)(?:SAID)/.source.replace("SAID", said)),
+    single: /^\s?(?:달러|유로|위안|엔화|파운드|바트|엔|불|동|페소|링깃|루피)/,
+    title: /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'|《[^》]*》|〈[^〉]*〉|\([^()]*\)|\[[^[\]]*\]/g,
+    titleMoney: /\d\s?[십백천만억원]|[십백천만억]\s?(?:원|달러|유로|위안|엔화|파운드|바트|엔|불|동|페소|링깃|루피)|\d\s(?:달러|유로|위안|엔화|파운드|바트|엔|불|동|페소|링깃|루피)/,
+    wonAmount: /\d\s?원|[십백천만억]\s?원/,
     dong: /^\s?동\s?(?:\d{1,4}\s?호|관리비|관리\s?사무소|경비|택배|주차|현관|엘리베이터|승강기|공용|라인|입구|상가|세대|동대표|반상회|주민\s?센터|행정\s?복지\s?센터|동사무소|놀이터|분리수거|(?:앞|뒤|옆)(?:에서|에|의)?(?![가-힣]))/,
     jjari: /^\s?(?:불|페소|링깃|루피아|루피)(?:짜리|어치)/,
     pound: /^\s?파운드/, like: /^\s?[억백]/, small: /^\d{1,2}\.\d{1,2}$/, digits: /^\d{1,4}$/, gap: /\s/,
   });
-  const t = folded.replace(/\s+/g, " ").trim();
+  let t = folded.replace(/\s+/g, " ").trim();
+  if (/[「『“‘"'《〈(\[]/.test(t) && re.wonAmount.test(t.replace(re.title, " "))) t = t.replace(re.title, (seg) => re.titleMoney.test(seg) ? seg : " ").replace(/ +/g, " ").trim();
   const han = "일이삼사오육칠팔구십백천만억", hanUnit = "십백천만억";
   const digit = (i) => i >= 0 && i < t.length && t.charCodeAt(i) >= 48 && t.charCodeAt(i) <= 57;
   const spans = [];
@@ -13773,7 +13793,7 @@ function foreignCurrencyAmountIn(text, options) {
     } else if (han.includes(t[i])) {
       let r = i, u = -1;
       while (r < t.length && han.includes(t[r])) { if (hanUnit.includes(t[r])) u = r; r += 1; }
-      if (u > i) {
+      if (u > i || (u === i && r === i + 1 && !/[가-힣A-Za-z0-9]/.test(t[i - 1] || "") && re.single.test(t.slice(r, r + 4)))) {
         let e = u + 1;
         const num = e;
         while (e < t.length && re.gap.test(t[e])) e += 1;
@@ -13792,10 +13812,11 @@ function foreignCurrencyAmountIn(text, options) {
     if (span.unit === "원" || span.dateBit || !span.money) return false;
     const after = t.slice(span.end, span.end + 16);
     if (re.jjari.test(after)) return true;
-    const word = after.match(re.short);
+    const plain = after.match(re.short), word = plain || after.match(re.saidShort);
     if (!word) return false;
     if (word[1] !== "동") return true;
     if (span.unit || !re.digits.test(t.slice(span.start, span.num))) return true;
+    if (!plain) return false;
     if (re.dong.test(after)) return false;
     if (re.gap.test(t.slice(span.num, span.end))) return true;
     return !spans.some((other) => other !== span && other.like);
@@ -13811,6 +13832,11 @@ function foreignCurrencyAmountIn(text, options) {
 }
 
 // 결제수단 말에 쓰는 정규식 한 벌(찾기·메모에서 지우기가 같은 기준을 쓰게 한 곳에서 만든다).
+// V22.9.165 W3(Codex 처음 검토 — 웹·카카오 키워드 판정): bank 는 메모 다듬기(cleanInputMemo)가 결제 표현으로 지우는 카드사·은행 이름 목록이고(그 함수가 이 값을 쓴다),
+// instrument 는 그 이름 바로 뒤(빈칸 하나까지)에 붙어 결제수단을 가리키는 말이다(체크·신용·카드·통장·계좌·페이·뱅크·은행). 사용자 분류 키워드가 글에서 결제수단 말의
+// 이름에만 맞았는지(‘농협체크로 9500’ 의 ‘농협’ — 메모에는 ‘체크’ 를 지운 ‘농협’ 이 남는다) 볼 때 쓴다(settings/payment-assets.js).
+// joined 는 같은 목록(instrumentWords)에서 신용·은행을 뺀, 이름 바로 뒤(빈칸 없이)에 붙은 결제수단 말이다 — 등록 결제수단 이름 찾기(inputPaymentNameIn, V22.9.80 T-15)가
+// 예전부터 따로 적어 두던 줄을 이 목록으로 옮겼다(뜻 그대로). 두 판정이 한 목록을 쓴다.
 // V22.9.77: 짧거나 다른 낱말 속에 흔한 결제수단 말(토스·현금·체크·신용·카드·삼페·카페이·네페)은 그 낱말에서 끝날 때만
 // 결제수단이다. 예전에는 낱말 속에서도 읽어 "토스트 3000"이 결제수단 ‘토스’·메모 ‘트’로 저장됐다(현금영수증→현금,
 // 체크인→체크카드, 신용점수→신용카드, 카드지갑→카드, 카페이용→카카오페이도 같은 결함). 뒤에 조사(로·으로·에 …)나
@@ -13834,6 +13860,7 @@ function inputPaymentPatterns() {
   const cashBody = "\\s+영수증";
   const pick = (anywhere, short) => new RegExp([anywhere, short].filter(Boolean).join("|"));
   const cardBrands = ["신한", "현대", "삼성", "국민", "KB", "우리", "롯데", "하나", "농협", "NH", "BC", "비씨", "카카오", "토스"];
+  const instrumentWords = "카드|체크|통장|계좌|페이|뱅크";
   inputPaymentPatterns.cache = {
     end,
     methods: [
@@ -13858,6 +13885,9 @@ function inputPaymentPatterns() {
       new RegExp("현금" + end + "(?=" + cashBody + ")", "g"),
     ],
     brand: /(?:신한|현대|삼성|국민|KB|우리|롯데|하나|농협|NH|BC|비씨|카카오|토스)\s*$/i,
+    bank: "카카오뱅크|토스뱅크|케이뱅크|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB",
+    joined: new RegExp("^(?:" + instrumentWords + ")"),
+    instrument: new RegExp(/^\s?/.source + "(?:" + instrumentWords + "|신용|은행)"),
     after: new RegExp("^" + end),
   };
   return inputPaymentPatterns.cache;
@@ -13884,7 +13914,7 @@ function inputPaymentNameIn(raw, name, issuer) {
   const pay = inputPaymentPatterns(), latin = /[A-Za-z0-9]$/.test(word);
   let guarded = null;
   for (let at = text.indexOf(word), seen = 0; at >= 0 && seen < 16; at = text.indexOf(word, at + 1), seen += 1) {
-    const tail = at + word.length, rest = text.slice(tail), joined = /^(?:카드|체크|통장|계좌|페이|뱅크)/.test(rest);
+    const tail = at + word.length, rest = text.slice(tail), joined = pay.joined.test(rest);
     if (latin ? /^[A-Za-z0-9]/.test(rest) : !(joined || pay.after.test(rest))) continue;
     if (/(?:카드|신용|체크|현금)$/.test(word) || /^(?:카드|체크)/.test(rest)) {
       if (!guarded) {
@@ -14010,7 +14040,7 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     const withNames = (core, flags) => new RegExp("(?:(^|[^A-Za-z가-힣])(?:" + cardNames + ")(?:" + core + ")|(?:" + core + "))", flags);
     // V22.9.160 (Codex 재검토 R2): 통째로 지우는 것은 결제 표현으로 확인된 낱말뿐이다 — 맨 ‘카드’·‘계좌’·‘계좌이체’·‘체크카드’·‘신용카드’·‘교통카드’,
     // 카드·은행 이름(bank — 결제수단 판정과 이 함수의 카드사 목록에 있는 이름) + 카드/계좌, 그 뒤의 결제 말(결제·송금·이체·승인).
-    const bank = "(?:카카오뱅크|토스뱅크|케이뱅크|신한|현대|삼성|국민|우리|롯데|하나|농협|비씨|카카오|토스|기업|씨티|수협|신협|우체국|새마을|KB|NH|IBK|SC|BC|BNK|DGB|KDB|KEB)";
+    const bank = "(?:" + pay.bank + ")";
     const payVerb = "(?:결제|송금|이체|승인)(?=$|[^가-힣])";
     const particle = "(?:으로|로|에서)(?=$|[^가-힣])";
     const confirmed = (token) => new RegExp("(^|[^가-힣A-Za-z0-9])" + token + "(?=\\s*$|" + particle + "|\\s*" + payVerb + ")(?:" + particle + ")?(?:\\s*" + payVerb + ")*", "gi");
@@ -18759,18 +18789,46 @@ function inferPaymentAssetFromText(text = "", assets = []) {
 // 낱말인지 보아, 외식[점심]·생활[모모상] 에서 ‘모모상점 점심 5000원’ 이 ‘모모상’(낱말 속)에 막혀 온전한 ‘점심’ 을 놓치고 2단계(카페/간식)로 갔다.
 const CUSTOM_CATEGORY_WORD_EDGE_V229162 = /[\s\d/,.!?~()[\]{}"'“”‘’:;·]/;
 const CUSTOM_CATEGORY_WORD_TAILS_V229162 = ["에서", "하고", "이랑", "으로", "을", "를", "은", "는", "랑", "로", "에", "도", "이", "가", "과", "와", "의", "만"];
+const customCategoryWordEdgeV229162 = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
+// V22.9.165 W3(Codex 처음 검토 ⑮): 낱말 끝 = 글 끝·낱말 경계, 또는(particle) 조사 하나(위 목록) 뒤 글 끝·낱말 경계. 온전한 낱말 판정과 비·값·료·세 예외가 이 한 판정을 쓴다
+// (예외의 조사 목록이 따로 있어 ‘과·와’ 가 빠졌다 — ‘커피값과 쿠키’ 가 예외가 아니었다).
+function customCategoryWordEndV229165(rest = "", particle = true) {
+  if (customCategoryWordEdgeV229162(rest[0])) return true;
+  return particle && CUSTOM_CATEGORY_WORD_TAILS_V229162.some((tail) => rest.startsWith(tail) && customCategoryWordEdgeV229162(rest[tail.length]));
+}
 function customCategoryWholeWordV229162(raw = "", key = "") {
   if (!raw || !key) return false;
-  const edge = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
   for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
-    if (!edge(raw[at - 1])) continue;
-    const rest = raw.slice(at + key.length);
-    if (edge(rest[0])) return true;
-    if (key.length >= 2 && CUSTOM_CATEGORY_WORD_TAILS_V229162.some((tail) => rest.startsWith(tail) && edge(rest[tail.length]))) return true;
+    if (!customCategoryWordEdgeV229162(raw[at - 1])) continue;
+    if (customCategoryWordEndV229165(raw.slice(at + key.length), key.length >= 2)) return true;
   }
   return false;
 }
-function inferCustomCategoryLongestV229162(text = "", type = "expense", categories = [], { wholeWord = false } = {}) {
+// V22.9.165 W3 예외: 키워드(또는 카드 이름) 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말(앞은 글 처음 또는 낱말 경계, 그 글자 뒤는 낱말 끝 — 위 판정).
+const CUSTOM_CATEGORY_COST_SUFFIXES_V229165 = "비값료세";
+function customCategoryCostWordAtV229165(raw = "", key = "") {
+  if (!raw || !key) return false;
+  for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
+    const tail = raw[at + key.length];
+    if (!(customCategoryWordEdgeV229162(raw[at - 1]) && tail && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(tail))) continue;
+    if (customCategoryWordEndV229165(raw.slice(at + key.length + 1))) return true;
+  }
+  return false;
+}
+// V22.9.165 W3(Codex 처음 검토 ⑭): 키워드가 원문에서 결제수단 말의 카드사·은행 이름으로만 나오면(‘농협체크로 9500’·‘점심 9000 농협체크’ 의 ‘농협’) 그 키워드는
+// 보지 않는다 — 메모는 결제수단 말을 지운 글이라 ‘체크’ 를 지운 ‘농협’ 이 온전한 낱말로 남아, 장보기 키워드 ‘농협’ 이 카카오에서 ‘점심 9000 농협체크’ 를 장보기로
+// 정했다(웹이 카카오와 같은 메모를 보면 웹도 그렇게 된다). 이름 목록·결제수단 말은 메모 다듬기와 같은 한 벌(client/shared-input-nlu.js inputPaymentPatterns bank·instrument).
+// 원문에 그 낱말이 결제수단 말 밖에서 한 번이라도 있으면(‘농협 9600원’·‘농협에서’·‘농협하나로’) 예전처럼 본다. 원문에 없는 말(직접 고친 메모에만 있는 말)도 그대로다.
+function customCategoryPaymentWordOnlyV229165(rawText = "", key = "") {
+  const raw = normalizeText(rawText).toLowerCase();
+  if (!raw || !key || !raw.includes(key)) return false;
+  const pay = inputPaymentPatterns();
+  const issuer = customCategoryPaymentWordOnlyV229165.issuer || (customCategoryPaymentWordOnlyV229165.issuer = new RegExp("(?:" + pay.bank + ")$", "i"));
+  if (!issuer.test(key)) return false;
+  for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) if (!pay.instrument.test(raw.slice(at + key.length))) return false;
+  return true;
+}
+function inferCustomCategoryLongestV229162(text = "", type = "expense", categories = [], { wholeWord = false, costWord = false, skip = null } = {}) {
   const raw = normalizeText(text).toLowerCase();
   if (!raw) return "";
   let best = null;
@@ -18780,17 +18838,24 @@ function inferCustomCategoryLongestV229162(text = "", type = "expense", categori
       const key = normalizeText(term).toLowerCase();
       if (!key || !raw.includes(key) || (best && key.length <= best.key.length)) continue;
       if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
+      if (costWord && !customCategoryCostWordAtV229165(raw, key)) continue;
+      if (skip && skip(key)) continue;
       best = { name: c.name, key };
     }
   }
   return best ? best.name : "";
 }
-function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null } = {}) {
+// V22.9.165 W3(Codex 처음 검토 ⑬): 1단계(온전한 낱말)가 비면 비·값·료·세 꼴에 실제로 맞은 키워드끼리만 견준다(그 가운데 가장 긴 것, 같으면 목록 앞). 예전(조정자 예외)에는
+// 그 꼴 하나가 맞으면 2단계 글을 원문·메모 전체로 넓혀, 다른 키워드의 부분 일치(‘하늘공원’ 속 ‘하늘공’)나 뒤에 붙인 기본 분류 이름(‘카페/간식’ 카드)이 그 키워드를 이겼다
+// (‘하늘공원 커피값’ = 산책, 개인음료[커피]·카페/간식[초코빵] 의 ‘커피값 5000원’ = 카페/간식 — 둘 다 앞 판 V22.9.164 와 같은 결과였지만 예외의 뜻과 다르다).
+function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null, skip = null } = {}) {
   if (ownText !== null) {
-    const own = inferCustomCategoryLongestV229162(ownText, type, categories, { wholeWord: true });
+    const own = inferCustomCategoryLongestV229162(ownText, type, categories, { wholeWord: true, skip });
     if (own) return own;
+    const cost = inferCustomCategoryLongestV229162(ownText, type, categories, { costWord: true, skip });
+    if (cost) return cost;
   }
-  return inferCustomCategoryLongestV229162(text, type, categories);
+  return inferCustomCategoryLongestV229162(text, type, categories, { skip });
 }
 
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
@@ -18799,38 +18864,18 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 판정이 없을 때)만 원문·메모에서 찾는다. 기본 규칙이 분류를 정했으면 2단계는 그 기본 분류 이름만 본다 — 기본 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드)는 그대로
 // 이어지고, ‘하늘공원 주차’ 는 차량관리(기본 규칙)다. ‘하늘 5000원’(1단계 — 온전한 낱말)·‘하늘정원 5000원’(기본이 기타 — 2단계)은 기억한 분류다. 1단계는 그대로다.
 // 예외(조정자 12-08 — ‘알바’ → ‘알바비’ 부작용 되돌림): 원문·메모에 키워드(또는 카드 이름) 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말이 있으면
-// (customCategoryCostWordV229165 — 앞은 글 처음 또는 낱말 경계, 그 한 글자 바로 뒤도 글 끝 또는 낱말 경계) 기본 규칙이 분류를 정했어도 2단계를 바탕처럼
-// 원문·메모까지 넣어 찾는다 — ‘알바’(부수입) 키워드의 ‘알바비 50000원 받음’ = 부수입, ‘커피’ 키워드의 ‘커피값 4500’ = 그 키워드 분류. 그 밖의 부분 일치
-// (‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사 하나가 이어지고 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ —
-// 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면(‘커피값이벤트’) 예외가 아니다.
-const CUSTOM_CATEGORY_COST_SUFFIXES_V229165 = "비값료세";
-const CUSTOM_CATEGORY_COST_PARTICLE_V229165 = /^(?:이랑|하고|으로|에서|가|이|는|은|를|을|로|도|만|에|의|랑)/;
-function customCategoryCostWordV229165(text = "", type = "expense", categories = []) {
-  const raw = normalizeText(text).toLowerCase();
-  if (!raw) return false;
-  const edge = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
-  for (const c of safeArray(categories)) {
-    if (!c?.name || (c.type || "expense") !== type) continue;
-    for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
-      const key = normalizeText(term).toLowerCase();
-      if (!key) continue;
-      for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
-        const tail = raw[at + key.length];
-        if (!(edge(raw[at - 1]) && tail && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(tail))) continue;
-        const rest = raw.slice(at + key.length + 1);
-        const particle = rest.match(CUSTOM_CATEGORY_COST_PARTICLE_V229165)?.[0] || "";
-        if (edge(rest[0]) || (particle && edge(rest[particle.length]))) return true;
-      }
-    }
-  }
-  return false;
-}
+// (customCategoryCostWordAtV229165 — 앞은 글 처음 또는 낱말 경계, 그 한 글자 뒤는 낱말 끝) 기본 규칙이 분류를 정했어도 그 키워드의 분류다 — ‘알바’(부수입) 키워드의
+// ‘알바비 50000원 받음’ = 부수입, ‘커피’ 키워드의 ‘커피값 4500’ = 그 키워드 분류. 그 꼴에 맞은 키워드끼리만 견준다(Codex 처음 검토 ⑬ — inferCustomCategoryFromText).
+// 그 밖의 부분 일치(‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사 하나(온전한 낱말 판정과 같은 목록 — ‘커피값과 쿠키’)가 이어지고
+// 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ — 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면
+// (‘커피값이벤트’·‘커피값과일’) 예외가 아니다. 결제수단 말의 카드사·은행 이름으로만 나온 키워드는 세 단계 모두 보지 않는다(customCategoryPaymentWordOnlyV229165).
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
     const baseCategory = String(p.category || "");
     const ownText = `${p.raw_text || ""} ${p.memo || ""}`;
-    const partialText = !baseCategory || /^기타/.test(baseCategory) || customCategoryCostWordV229165(ownText, p.type, categories) ? `${ownText} ${baseCategory}` : baseCategory;
-    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText });
+    const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
+    const skip = (key) => customCategoryPaymentWordOnlyV229165(p.raw_text || "", key);
+    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,
@@ -18855,15 +18900,21 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
   // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
   const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
-  const tailMemo = () => cleanMemo(tailSource, extractAmount(normalizeText(tailSource))?.raw || "", cleanType, detectPaymentMethod(normalizeText(tailSource)), "");
+  const tailAmount = extractAmount(normalizeText(tailSource))?.raw || "", tailPayment = detectPaymentMethod(normalizeText(tailSource));
+  let tailMemoValue = null;
+  const tailMemo = () => tailMemoValue ?? (tailMemoValue = cleanMemo(tailSource, tailAmount, cleanType, tailPayment, ""));
   const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
+  // V22.9.165 W3(Codex 처음 검토 ⑭): 사용자 키워드는 카카오 저장(nlu/transaction-parser.js parseTransaction)과 같은 메모로 본다 — 다듬은 메모, 그 메모가 비어
+  // ‘기타지출·기타수입’ 이면 정한 분류를 넣어 다시 다듬은 메모. 예전에는 빈 메모를 넘겨, 카카오가 다듬은 메모의 온전한 낱말(‘커피샀어 4500원’ 의 ‘커피’)로 맞히는
+  // 키워드를 웹은 1단계에서 놓쳤다(개인음료[커피] — 카카오 개인음료, 웹 분류 요청·웹 저장 카페/간식).
+  const keywordMemo = clearedCategory || explicitCategory ? "" : /^기타(?:지출|수입)$/.test(tailMemo()) ? cleanMemo(tailSource, tailAmount, cleanType, tailPayment, baseCategory) : tailMemo();
   const basePayment = clearedPayment ? "" : explicitPayment || detectPaymentMethod(rawText) || "";
   try {
     const [customCategoryRows, paymentAssetRows] = await Promise.all([
       fetchCustomCategories(env, householdId, { includeKeywordCards: true }),
       fetchPaymentAssets(env, householdId),
     ]);
-    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
+    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
     return {
       category: clearedCategory ? "" : String(explicitCategory || refined.category || baseCategory || "").trim(),
       payment_method: clearedPayment ? "" : String(explicitPayment || refined.payment_method || basePayment || "").trim(),
@@ -55639,6 +55690,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 보이는 제목 한 벌(가리기를 켰으면 금액 낱말 없는 .abTitleSafe, 껐으면 원래 제목 .abTitleFull), 분류·결제수단·지출자 이름 줄(.v8-tx-meta 의 보이는 글), 금액(가리기를 끈
   // 때만 — 켜면 금액 strong 과 가린 금액 .abPrivateAmount 는 빼고). 빼는 것은 화면 읽기 전용 글(.srOnly — 날짜·‘지출자’·‘수정·삭제’), 숨긴 제목 한 벌, ‘새로’ 표(hv2New)다.
   // 글은 바탕처럼 보이는 글 그대로 이어 붙여 부분 일치로 찾는다(쉼표 무시 같은 새 규칙 없음). 편집 칸의 메모 값은 읽지 않는다(가린 금액이 다시 찾힌다).
+  // Codex 처음 검토 W4(12-08): 칸을 그대로 이어 붙여 ‘주유교통’(제목 ‘주유’ + 분류 줄 ‘교통’)·‘월급급여’ 가 어느 줄에도 없는데 찾혔다 — 칸(제목 b·분류 줄 .v8-tx-meta·
+  // 금액 strong·묶음 div) 앞뒤에 줄바꿈 글자(String.fromCharCode(10) — 검색 칸에 칠 수 없는 글자)를 두어 한 칸 안에서만 맞게 한다. 칸 안의 글(‘교통 · 국민카드’)은 그대로다.
   // 찾는 중에 가리기를 바꾸면(html 의 data-ab-hide-amounts) 같은 검색어로 다시 거른다. 분류·결제수단·날짜로 좁히기는 위 필터 양식도 한다.
   // V22.9.97 홈 HTML 예산(35 KiB, validate-ui-perf-v22940): 후원 줄·사이드바 후원 링크를 더하기 전 여유가 32 B 뿐이었다. 맨 끝의 바이트 줄이기(빈 요소의
   // ‘/>’ 빼기)에 빈 option 의 끝 태그 빼기를 더한다 — HTML 규칙상 생략할 수 있는 태그라 브라우저가 만드는 DOM 은 같다(분류·결제수단 목록 75개 = 675 B).
@@ -55653,7 +55706,7 @@ ${homeReportCardsHtml}
 ${homeCalendarHtml}
 ${homeShortcutsHtml}<details class="homeInsights hv2Trend"${trendView ? " open" : ""}><summary>소비 흐름</summary><section class="homeGrid"><div class="homeCard"><h2>소비 흐름</h2>${homeTrendHtml}</div></section></details>
 <section id="add" class="panel" data-ab-draft-user="${escapeHtml(sessionUserId || "")}" data-ab-draft-household="${escapeHtml(householdId)}"><h2>빠른 입력</h2>${!appCanWrite ? `<div class="empty">${roomView ? "방 전용 보기에서는 기록할 수 없어요. 단톡방에서 말로 남기거나, 로그인하면 여기서 기록할 수 있어요." : "현재 권한(조회 전용/승인 대기)은 입력이 제한됩니다. 가계부 관리자에게 권한을 요청하세요."}</div>` : `<div class="smartLine"><input id="smartInput" type="text" autocomplete="off" enterkeyhint="done" placeholder="한 줄 입력: 점심 12000 국민카드"${sharePrefill ? ` value="${escapeHtml(sharePrefill)}" data-ab-shared="1"` : ""}/></div><p class="smartHint">내용·금액·결제수단을 적으면 아래 항목에 반영됩니다. 예: 커피 5천 현금</p><form class="form" method="post" action="/admin/transactions">${hidden}<input type="hidden" name="raw_text" id="rawTextInput"/><div class="seg"><label><input type="radio" name="type" value="expense" checked/><span>지출</span></label><label><input type="radio" name="type" value="income"/><span>수입</span></label></div><input id="amountInput" class="amountInput" type="text" name="amount" inputmode="numeric" autocomplete="off" placeholder="예: 12,000" required/><input id="memoInput" name="memo" placeholder="내용 예: 점심, 쿠팡, 병원"/><div class="chipRow" id="freqChips">${inputChips}</div><details class="quickMore" id="quickMore"><summary><span>자세히</span><em id="quickMoreSummary" data-ab-quick-summary>${escapeHtml(quickMoreSummaryText)}</em></summary><div class="quickMoreBody"><div class="dateRow"><input id="txDate" type="date" name="transaction_date" value="${escapeHtml(quickInputDate)}"/><button type="button" class="dateChip" data-day="0">오늘</button><button type="button" class="dateChip" data-day="-1">어제</button></div>${appIsManager ? `<div class="grid2"><select name="user_id">${spenderOptions}</select>` : "<div>"}<input name="payment_method" list="paymentList" id="payInput" placeholder="결제수단"/></div>${payChips ? `<div class="chipRow payChips"><span class="chipRowLabel">결제수단</span>${payChips}</div>` : ""}<input id="catInput" name="category" list="categoryList" placeholder="분류 자동추천"/></div></details><div class="quickSubmit"><button type="submit">기록 저장</button><p class="quickAfter" id="quickAfter" data-ab-quick-after data-bsc="${escapeHtml(quickBudgetScope)}" data-remaining="${refundFailed ? 0 : Math.max(0, Number(budgetRemaining) || 0)}" data-has-budget="${budgetTotal && !refundFailed ? "1" : "0"}" data-income="${Math.max(0, Number(stats.totals?.income || 0))}">${escapeHtml(quickAfterBaseText)}</p></div></form>`}</section>
-${HOME_SUPPORT_LINE_V22997}</div>`}<datalist id="categoryList">${categoryList}</datalist><datalist id="paymentList">${paymentList}</datalist></main>${saveFeedbackHtml}<nav class="bottom"><a class="tab${focusTab === "transactions" ? "" : " active"}" href="${escapeHtml(resetAppPath)}#top"><i>🏠</i><span>홈</span></a><a class="tab${focusTab === "transactions" ? " active" : ""}" href="${escapeHtml(`${resetAppPath}&tab=transactions`)}"><i>📄</i><span>기록</span></a><a class="tab tabAdd" href="#add"><i>＋</i><span>입력</span></a><a class="tab" href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><i>📊</i><span>예산</span></a><a class="tab" href="/menu?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><i>☰</i><span>전체</span></a></nav><script>(function(){var q=document.getElementById('v8Search');if(q){var f=function(){var s=q.value.toLowerCase(),hide=document.documentElement.hasAttribute('data-ab-hide-amounts'),h=hide?'abTitleFull':'abTitleSafe',see=function(n){if(n.nodeType===3)return n.nodeValue||'';if(n.nodeType!==1)return '';var c=n.classList;if(c.contains('srOnly')||c.contains(h)||c.contains('hv2New')||hide&&(n.tagName==='STRONG'||c.contains('abPrivateAmount')))return '';var t='';for(var i=0;i<n.childNodes.length;i++)t+=see(n.childNodes[i]);return t;};document.querySelectorAll('.v8-tx').forEach(function(x){x.style.display=see(x.querySelector('.v8-tx-main')||x).toLowerCase().indexOf(s)>=0?'block':'none';});};q.addEventListener('input',f);if(window.MutationObserver)new MutationObserver(function(){if(q.value)f();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-ab-hide-amounts']});}var amount=document.getElementById('amountInput');document.querySelectorAll('.chipRow button').forEach(function(btn){btn.addEventListener('click',function(){var payOnly=this.getAttribute('data-pay-only');var pay=document.getElementById('payInput');if(payOnly){if(pay){pay.value=payOnly;pay.dispatchEvent(new Event('change',{bubbles:true}));}return;}var memo=document.getElementById('memoInput');var cat=document.getElementById('catInput');if(memo)memo.value=this.getAttribute('data-memo')||'';if(cat)cat.value=this.getAttribute('data-cat')||'';var chipPay=this.getAttribute('data-pay');if(pay&&chipPay&&!pay.value){pay.value=chipPay;pay.dispatchEvent(new Event('change',{bubbles:true}));}if(cat)cat.dispatchEvent(new Event('change',{bubbles:true}));if(memo)memo.dispatchEvent(new Event('change',{bubbles:true}));if(amount&&!amount.value){amount.focus();}});});document.querySelectorAll('.dateChip').forEach(function(btn){btn.addEventListener('click',function(){var d=new Date(Date.now()+32400000+Number(this.getAttribute('data-day')||0)*86400000);var v=d.toISOString().slice(0,10);var inp=document.getElementById('txDate');if(inp){inp.value=v;inp.dispatchEvent(new Event('change',{bubbles:true}));}});});var _tabs=document.querySelectorAll('.bottom a.tab');function _setActive(hash){_tabs.forEach(function(t){var h=t.getAttribute('href')||'';t.classList.toggle('active',h===hash);});}_tabs.forEach(function(t){var h=t.getAttribute('href')||'';if(h.charAt(0)==='#'){t.addEventListener('click',function(){_setActive(h);});}});var _secs=[['#add','add'],['#feed','feed']];window.addEventListener('scroll',function(){var y=window.scrollY+120;var on='#top';_secs.forEach(function(p){var el=document.getElementById(p[1]);if(el&&el.offsetTop<=y)on=p[0];});_setActive(on);},{passive:true});var smart=document.getElementById('smartInput');function parseKoreanAmount(text){return parseMobileAmountText(text);}function abNorm(v){return String(v||'').replace(/[~!@#$%^&*_=+\`|\\\\{}\\[\\]:;"'<>?]/g,' ').replace(/[()]/g,' ').replace(/\\s+/g,' ').trim();}function detectQuickType(text){return transactionTypeFromText(text,window.AB_CATEGORY_RULES||[]);}function parseQuickDate(text){return quickInputDate(text);}function detectQuickPayment(text){var payOpts=[];document.querySelectorAll('#paymentList option').forEach(function(o){if(o.value&&!(o.getAttribute&&o.getAttribute('data-ab-pick')))payOpts.push(o.value);});payOpts.sort(function(a,b){return b.length-a.length;});for(var i=0;i<payOpts.length;i++){if(inputPaymentNameIn(text,payOpts[i]))return payOpts[i];}return detectInputPayment(normalizeInputText(text));}var quickRules=(window.AB_CATEGORY_RULES||[]);function inferQuickCategory(text,type){var raw=abNorm(text).toLowerCase(),after=inputPaymentPatterns().after;var optionHit='';document.querySelectorAll('#categoryList option').forEach(function(o){var v=abNorm(o.value).toLowerCase();if(!v||optionHit)return;for(var at=raw.indexOf(v),seen=0;at>=0&&seen<16;at=raw.indexOf(v,at+1),seen++){var rest=raw.slice(at+v.length);if(/[a-z0-9]$/.test(v)?!/^[a-z0-9]/.test(rest):after.test(rest)){optionHit=o.value;return;}}});if(optionHit)return optionHit;return inferInputCategory(normalizeInputText(text).toLowerCase(),type,quickRules);}function stripQuickMemo(text,amountText,payment,category,type){return cleanInputMemo(text,amountText,type,payment,category);}var abSmartState = (${quickSmartInputController.toString()})({amount:parseKoreanAmount,date:quickInputDate,type:detectQuickType,payment:detectQuickPayment,category:inferQuickCategory,memo:stripQuickMemo,sync:abQuickSyncMore});function applySmart(clearInput,composing){abSmartState.apply(clearInput,composing);}
+${HOME_SUPPORT_LINE_V22997}</div>`}<datalist id="categoryList">${categoryList}</datalist><datalist id="paymentList">${paymentList}</datalist></main>${saveFeedbackHtml}<nav class="bottom"><a class="tab${focusTab === "transactions" ? "" : " active"}" href="${escapeHtml(resetAppPath)}#top"><i>🏠</i><span>홈</span></a><a class="tab${focusTab === "transactions" ? " active" : ""}" href="${escapeHtml(`${resetAppPath}&tab=transactions`)}"><i>📄</i><span>기록</span></a><a class="tab tabAdd" href="#add"><i>＋</i><span>입력</span></a><a class="tab" href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><i>📊</i><span>예산</span></a><a class="tab" href="/menu?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><i>☰</i><span>전체</span></a></nav><script>(function(){var q=document.getElementById('v8Search');if(q){var f=function(){var s=q.value.toLowerCase(),hide=document.documentElement.hasAttribute('data-ab-hide-amounts'),h=hide?'abTitleFull':'abTitleSafe',see=function(n){if(n.nodeType===3)return n.nodeValue||'';if(n.nodeType!==1)return '';var c=n.classList;if(c.contains('srOnly')||c.contains(h)||c.contains('hv2New')||hide&&(n.tagName==='STRONG'||c.contains('abPrivateAmount')))return '';var t='',k=n.tagName==='B'||n.tagName==='STRONG'||n.tagName==='DIV'||c.contains('v8-tx-meta')?String.fromCharCode(10):'';for(var i=0;i<n.childNodes.length;i++)t+=see(n.childNodes[i]);return k+t+k;};document.querySelectorAll('.v8-tx').forEach(function(x){x.style.display=see(x.querySelector('.v8-tx-main')||x).toLowerCase().indexOf(s)>=0?'block':'none';});};q.addEventListener('input',f);if(window.MutationObserver)new MutationObserver(function(){if(q.value)f();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-ab-hide-amounts']});}var amount=document.getElementById('amountInput');document.querySelectorAll('.chipRow button').forEach(function(btn){btn.addEventListener('click',function(){var payOnly=this.getAttribute('data-pay-only');var pay=document.getElementById('payInput');if(payOnly){if(pay){pay.value=payOnly;pay.dispatchEvent(new Event('change',{bubbles:true}));}return;}var memo=document.getElementById('memoInput');var cat=document.getElementById('catInput');if(memo)memo.value=this.getAttribute('data-memo')||'';if(cat)cat.value=this.getAttribute('data-cat')||'';var chipPay=this.getAttribute('data-pay');if(pay&&chipPay&&!pay.value){pay.value=chipPay;pay.dispatchEvent(new Event('change',{bubbles:true}));}if(cat)cat.dispatchEvent(new Event('change',{bubbles:true}));if(memo)memo.dispatchEvent(new Event('change',{bubbles:true}));if(amount&&!amount.value){amount.focus();}});});document.querySelectorAll('.dateChip').forEach(function(btn){btn.addEventListener('click',function(){var d=new Date(Date.now()+32400000+Number(this.getAttribute('data-day')||0)*86400000);var v=d.toISOString().slice(0,10);var inp=document.getElementById('txDate');if(inp){inp.value=v;inp.dispatchEvent(new Event('change',{bubbles:true}));}});});var _tabs=document.querySelectorAll('.bottom a.tab');function _setActive(hash){_tabs.forEach(function(t){var h=t.getAttribute('href')||'';t.classList.toggle('active',h===hash);});}_tabs.forEach(function(t){var h=t.getAttribute('href')||'';if(h.charAt(0)==='#'){t.addEventListener('click',function(){_setActive(h);});}});var _secs=[['#add','add'],['#feed','feed']];window.addEventListener('scroll',function(){var y=window.scrollY+120;var on='#top';_secs.forEach(function(p){var el=document.getElementById(p[1]);if(el&&el.offsetTop<=y)on=p[0];});_setActive(on);},{passive:true});var smart=document.getElementById('smartInput');function parseKoreanAmount(text){return parseMobileAmountText(text);}function abNorm(v){return String(v||'').replace(/[~!@#$%^&*_=+\`|\\\\{}\\[\\]:;"'<>?]/g,' ').replace(/[()]/g,' ').replace(/\\s+/g,' ').trim();}function detectQuickType(text){return transactionTypeFromText(text,window.AB_CATEGORY_RULES||[]);}function parseQuickDate(text){return quickInputDate(text);}function detectQuickPayment(text){var payOpts=[];document.querySelectorAll('#paymentList option').forEach(function(o){if(o.value&&!(o.getAttribute&&o.getAttribute('data-ab-pick')))payOpts.push(o.value);});payOpts.sort(function(a,b){return b.length-a.length;});for(var i=0;i<payOpts.length;i++){if(inputPaymentNameIn(text,payOpts[i]))return payOpts[i];}return detectInputPayment(normalizeInputText(text));}var quickRules=(window.AB_CATEGORY_RULES||[]);function inferQuickCategory(text,type){var raw=abNorm(text).toLowerCase(),after=inputPaymentPatterns().after;var optionHit='';document.querySelectorAll('#categoryList option').forEach(function(o){var v=abNorm(o.value).toLowerCase();if(!v||optionHit)return;for(var at=raw.indexOf(v),seen=0;at>=0&&seen<16;at=raw.indexOf(v,at+1),seen++){var rest=raw.slice(at+v.length);if(/[a-z0-9]$/.test(v)?!/^[a-z0-9]/.test(rest):after.test(rest)){optionHit=o.value;return;}}});if(optionHit)return optionHit;return inferInputCategory(normalizeInputText(text).toLowerCase(),type,quickRules);}function stripQuickMemo(text,amountText,payment,category,type){return cleanInputMemo(text,amountText,type,payment,category);}var abSmartState = (${quickSmartInputController.toString()})({amount:parseKoreanAmount,date:quickInputDate,type:detectQuickType,payment:detectQuickPayment,category:inferQuickCategory,memo:stripQuickMemo,sync:abQuickSyncMore});function applySmart(clearInput,composing){abSmartState.apply(clearInput,composing);}
 
 function abQuickTypeLabels(){var inc=!!document.querySelector('#add input[name=type][value=income]:checked');var who=document.querySelector('#add select[name=user_id]');var o=who&&who.options[0];if(o&&!o.value)o.text=inc?'수입자 선택':'지출자 선택';var pay=document.getElementById('payInput');if(pay)pay.placeholder=inc?'입금 계좌·수단':'결제수단';}function abQuickSyncMore(){abQuickTypeLabels();var d=document.getElementById('txDate');var dv=d&&d.value?d.value:'';var kstDay=function(n){return new Date(Date.now()+32400000+n*86400000).toISOString().slice(0,10);};document.querySelectorAll('.dateChip').forEach(function(x){var on=!!dv&&dv===kstDay(Number(x.getAttribute('data-day')||0));x.setAttribute('aria-pressed',on?'true':'false');x.classList.toggle('on',on);});var out=document.querySelector('[data-ab-quick-summary]');if(!out)return;var pay=document.getElementById('payInput');var cat=document.getElementById('catInput');var who=document.querySelector('#add select[name=user_id]');var parts=[];parts.push(dv===kstDay(0)?'오늘':dv===kstDay(-1)?'어제':dv.length===10&&dv.charAt(4)==='-'&&dv.charAt(7)==='-'?(dv.slice(0,4)===kstDay(0).slice(0,4)?'':Number(dv.slice(0,4))+'년 ')+Number(dv.slice(5,7))+'월 '+Number(dv.slice(8,10))+'일':(dv||'날짜'));if(pay&&pay.value)parts.push(pay.value);if(who&&who.selectedIndex>=0&&who.options[who.selectedIndex]&&who.value)parts.push(who.options[who.selectedIndex].text);if(cat&&cat.value)parts.push(cat.value);out.textContent=parts.join(' · ');}function abQuickSyncAfter(){abSmartState.preview();}var abImeComposing=false;if(smart){smart.addEventListener('compositionstart',function(){abImeComposing=true;});smart.addEventListener('compositionend',function(){abImeComposing=false;applySmart(false);});smart.addEventListener('input',function(e){applySmart(false,abImeComposing||!!(e&&e.isComposing));});smart.addEventListener('keydown',function(e){if(e.key==='Enter'&&!abImeComposing&&!e.isComposing){e.preventDefault();applySmart(true);}});if(smart.value&&smart.getAttribute('data-ab-shared')){applySmart(false);}}['txDate','payInput','catInput','amountInput'].forEach(function(id){var el=document.getElementById(id);if(el){el.addEventListener('input',function(){abQuickSyncMore();abQuickSyncAfter();});el.addEventListener('change',function(){abQuickSyncMore();abQuickSyncAfter();});}});var whoSel=document.querySelector('#add select[name=user_id]');if(whoSel)whoSel.addEventListener('change',abQuickSyncMore);document.addEventListener('change',function(e){if(e.target&&e.target.name==='type'){abQuickTypeLabels();abQuickSyncAfter();}});abQuickSyncMore();abSmartState.preview(true);var addForm=document.querySelector('#add form.form');if(addForm)addForm.addEventListener('submit',function(){var rawEl=document.getElementById('rawTextInput');if(rawEl&&!rawEl.value){var memo=document.getElementById('memoInput')?.value||'';var amt=document.getElementById('amountInput')?.value||'';var pay=document.getElementById('payInput')?.value||'';var cat=document.getElementById('catInput')?.value||'';rawEl.value=[memo,amt,pay,cat].filter(Boolean).join(' ');}});window.copyMemeText=function(btn){var text=btn.getAttribute('data-share')||'';if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){btn.textContent='복사됨';});}else{btn.textContent=text;}};})();</script>${focusTab === "transactions" ? "" : `<script src="${HOME_V2_JS_ASSET_PATH}" defer></script>`}</body></html>`.replace(/(<(?:input|meta|link|br|hr)\b[^>]*?)\/>/g,"$1>").replace(/(<option\b[^>]*>)<\/option>/g,"$1");
 }
@@ -79217,6 +79270,12 @@ const CATEGORY_RULES = [
 // 한 글자 말과 다른 뜻이 흔한 말(된장·간장·두부·양파·감자·당근·요금·케이블·클로드)도 words 에 넣지 않는다. 짧은 말은 exact 로만 넣는다(아아·핫바·베라·한솥·육회·
 // 죽·사과·반지·피방 — ‘아아악’·‘핫바디’·‘베라크루즈’·‘체육회비’·‘죽전역’·‘사과문’·‘반지하’ 는 그 분류가 아니다). 저금은 ‘저금리’·‘저금통’(산 물건일 수도 있다) 을 막는다(except).
 // 두 뜻이 흔한 말(물·충전·사진·오토바이·차)과 장난말은 넣지 않는다.
+// Codex 처음 검토 W1(12-08): 부분 일치 낱말이 다른 낱말 속에서 맞았다(‘파스퇴르 우유’·‘파스쿠찌’ = 약국). 더한 부분 일치 낱말 전부를 규칙 낱말·공개 문장·검사 문장·
+// AGY 말뭉치·흔한 상호 목록의 토막에 넣어 훑었다(앞 판과 분류가 달라지는 토막을 하나씩 봄). 낱말 속에 흔한 짧은 말은 exact 로 옮기고 쓰는 합성어만 words 에 둔다
+// (파스 — 쿨파스·핫파스·동전파스·신신파스, 외과 — 성형외과·흉부외과·항문외과·일반외과(정형외과·신경외과는 위 표), 전구 — LED전구·엘이디전구, 탁구 — 탁구장·탁구공·탁구채·
+// 탁구라켓·탁구레슨·탁구교실, 생수 — 생수병·생수통·생수값: ‘해외과자’·‘야외과제’·‘전구간’·‘사전구매’·‘식탁구입’·‘세탁구독’·‘발생수수료’·‘학생수’ 는 그 분류가 아니다).
+// 낱말 속 뜻이 다른 말이 몇 개뿐인 것은 except 로 막는다(연고전·연고대·연고지·연고자·무연고, 포차코, 교촌동·교촌마을·교촌리, 백반증, 노브랜드버거·정육점식당(장보기가 아니라 외식),
+// 대파티·대파손·대파업, 구두쇠·구두계약·구두시험·구두약속, 바지사장·바지선).
 // 막혀 있던 물건 이름이 제 분류로 간다: 운동화(운동 except) = 의류/잡화, 참기름·들기름(주유/충전 except) = 장보기, 충전기(공과금 except) = 생활용품(‘휴대폰 충전기’ 는 통신비 그대로).
 // 낱말 속 낱말은 더 긴 낱말이 덮는다: 키즈카페 = 육아/자녀, 애견카페·애견미용 = 반려동물, 스터디카페 = 교육/학습, 당근마켓 = 쇼핑, 하이마트 = 생활용품, 연금복권 = 문화/여가
 // (연금복권은 저축/투자 except 로도 막는다). 바지락은 의류/잡화의 ‘바지’ 가 아니다(except).
@@ -79224,17 +79283,17 @@ const CATEGORY_WORDS_V229165 = [
   ["편의점", { words: ["씨유", "미니스톱", "담배", "담뱃값", "담뱃갑"] }],
   ["배달", { words: ["땡겨요"] }],
   ["카페/간식", { words: ["할리스", "폴바셋", "블루보틀", "엔제리너스", "탐앤탐스", "더벤티", "설빙", "크로플", "카스테라", "빼빼로"], exact: ["아아", "핫바", "베라"] }],
-  ["외식", { words: ["교촌", "굽네", "푸라닭", "맘스터치", "써브웨이", "본죽", "스시", "닭발", "포장마차", "포차", "횟집", "백반", "닭강정", "국수", "엽떡", "바베큐", "바비큐"], exact: ["bhc", "bbq", "한솥", "육회", "죽"] }],
-  ["장보기", { words: ["노브랜드", "정육점", "식용유", "참기름", "들기름", "올리브유", "계란한판", "달걀한판", "대파", "생수", "밀가루", "바나나"], exact: ["사과"] }],
+  ["외식", { words: ["교촌", "굽네", "푸라닭", "맘스터치", "써브웨이", "본죽", "스시", "닭발", "포장마차", "포차", "횟집", "백반", "닭강정", "국수", "엽떡", "바베큐", "바비큐"], exact: ["bhc", "bbq", "한솥", "육회", "죽"], except: ["포차코", "교촌동", "교촌마을", "교촌리", "백반증"] }],
+  ["장보기", { words: ["노브랜드", "정육점", "식용유", "참기름", "들기름", "올리브유", "계란한판", "달걀한판", "대파", "생수병", "생수통", "생수값", "밀가루", "바나나"], exact: ["사과", "생수"], except: ["노브랜드버거", "정육점식당", "대파티", "대파손", "대파업"] }],
   ["통신비", { words: ["kt요금", "요금제", "sk텔레콤"] }],
   ["구독", { words: ["챗지피티", "챗gpt", "chatgpt", "쿠팡플레이", "네이버플러스", "밀리의서재"], exact: ["gpt"] }],
-  ["의료/병원", { words: ["물리치료", "도수치료", "응급실", "외과", "의학과"] }],
-  ["약국", { words: ["감기약", "두통약", "진통제", "소화제", "해열제", "파스", "연고", "안약", "관장약", "피임약"] }],
+  ["의료/병원", { words: ["물리치료", "도수치료", "응급실", "성형외과", "흉부외과", "항문외과", "일반외과", "의학과"], exact: ["외과"] }],
+  ["약국", { words: ["감기약", "두통약", "진통제", "소화제", "해열제", "쿨파스", "핫파스", "동전파스", "신신파스", "연고", "안약", "관장약", "피임약"], exact: ["파스"], except: ["연고전", "연고대", "연고지", "연고자", "무연고"] }],
   ["차량관리", { words: ["요소수", "워셔액", "자동차검사", "차량검사", "차량관리"] }],
-  ["생활용품", { words: ["충전기", "멀티탭", "전구", "형광등", "하이마트", "전자랜드", "콘돔", "핫팩"] }],
-  ["의류/잡화", { words: ["운동화", "구두", "슬리퍼", "티셔츠", "청바지", "바지", "패딩", "양말", "속옷", "유니클로"], exact: ["반지"], except: ["바지락"] }],
+  ["생활용품", { words: ["충전기", "멀티탭", "led전구", "엘이디전구", "형광등", "하이마트", "전자랜드", "콘돔", "핫팩"], exact: ["전구"] }],
+  ["의류/잡화", { words: ["운동화", "구두", "슬리퍼", "티셔츠", "청바지", "바지", "패딩", "양말", "속옷", "유니클로"], exact: ["반지"], except: ["바지락", "바지사장", "바지선", "구두쇠", "구두계약", "구두시험", "구두약속"] }],
   ["미용", { words: ["바버샵", "이발", "속눈썹"] }],
-  ["운동", { words: ["크로스핏", "클라이밍", "테니스", "배드민턴", "탁구", "스쿼시", "주짓수", "복싱", "피트니스"] }],
+  ["운동", { words: ["크로스핏", "클라이밍", "테니스", "배드민턴", "탁구장", "탁구공", "탁구채", "탁구라켓", "탁구레슨", "탁구교실", "스쿼시", "주짓수", "복싱", "피트니스"], exact: ["탁구"] }],
   ["문화/여가", { words: ["방탈출", "보드게임카페", "만화카페", "복권", "로또", "연금복권", "찜질방", "사우나", "피씨방", "인형뽑기", "로벅스", "로블록스", "문화생활"], exact: ["피방"] }],
   ["교육/학습", { words: ["스터디카페", "독서실"] }],
   ["육아/자녀", { words: ["키즈카페"] }],
