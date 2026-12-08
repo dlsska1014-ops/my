@@ -3,8 +3,10 @@
 //     결정 대기 칸(PT·회비·용돈·카드값·할부·계약금·삼김)과 두 뜻 낱말(물·충전·사진·오토바이·차)은 앞 판 그대로다. 담배는 편의점이다(사용자 결정 — 부분 일치, 담뱃값·담뱃갑 따로).
 //  W2 기본 규칙이 기타일 때 다듬은 메모로 한 번 더 본다 — 그 분류의 exact 낱말이 원문에서는 붙은 말 때문에 맞지 않고 메모에서는 맞을 때만(‘CU에서’·‘우유2800원’).
 //     막아 둔 낱말(농협체크·우유니·kt위즈·알리오올리오)은 그대로다. 카카오 저장·웹 분류 요청·웹 저장이 같은 분류기다.
-//  W3 기억한 키워드의 부분 일치는 기본 분류가 기타일 때만(‘하늘공원 주차’ = 차량관리, ‘하늘 5000원’·‘하늘정원 5000원’ = 기억한 분류).
-//  W4 거래내역 빠른 검색은 지금 보이는 제목 한 벌만 찾는다(화면 읽기용 글·숨긴 제목·‘새로’ 표는 빼고, 가리기를 바꾸면 다시 거른다).
+//  W3 기억한 키워드의 부분 일치는 기본 분류가 기타일 때만(‘하늘공원 주차’ = 차량관리, ‘하늘 5000원’·‘하늘정원 5000원’ = 기억한 분류). 예외: 키워드 바로 뒤에
+//     비·값·료·세 한 글자만 붙은 낱말(‘알바비’·‘커피값’)은 바탕처럼 키워드가 먼저다.
+//  W4 거래내역 빠른 검색은 행에 지금 보이는 글만 찾는다(보이는 제목 한 벌·분류·결제수단·지출자 이름 줄·금액 — 금액은 가리기를 끈 때만. 화면 읽기 전용 글·숨긴 제목·
+//     ‘새로’ 표는 빼고, 가리기를 바꾸면 다시 거른다).
 //  W5 웹 빠른 입력·웹 저장의 띄어 쓴 외화 낱말(카카오 V22.9.164 와 같은 판정)과 대출 꼴 이자(수입으로 읽힌 것 — 구분 고르기). 카카오 답은 앞 판 그대로다.
 //  자산: 바뀐 세 주소만 v229165(분류 규칙·홈 셸·홈 스크립트), 옛 주소는 운영 바이트 그대로.
 // 판 이름 글자는 적지 않는다.
@@ -14,6 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parseExpressionAt } from "../tools/vendor/acorn.mjs";
 import { app, BASE, ctx, fixture, page, post, api, putSetting } from "./lib-audit-v22934.mjs";
 import { createInputBrowser } from "./lib-lucian-a-browser.mjs";
+import { bodyOf, createWindow } from "./lib-fake-dom-v229160.mjs";
 import { DEFAULT_CATEGORIES } from "../src/modules/admin/dashboard-fragments.js";
 import { foreignCurrencyAmountIn, normalizeInputText } from "../src/modules/client/shared-input-nlu.js";
 import { quickLoanInterestIncome, transactionTypeFromText } from "../src/modules/client/shared-input-parsers.js";
@@ -119,8 +122,22 @@ const W2_CASES = [
   ["9000 농협체크", "기타지출"], ["농협체크로 9500", "기타지출"], ["알리오올리오 12000원", "기타지출"],
 ];
 const W3_CASES = [["하늘공원 주차 3000원", "차량관리"], ["하늘 5000원", "외식"], ["하늘정원 5200원", "외식"], ["하늘공원 5300원", "외식"]];
-// 담배가 기본 규칙(편의점)이 된 뒤의 키워드 기억: 온전한 낱말(1단계)은 기억한 분류, 낱말 속 부분 일치(담배값)는 기본 분류(W3).
-const W3_TOBACCO = [["담배 4800원", "생활용품"], ["담배값 4900원", "편의점"], ["전자담배 30000원", "편의점"]];
+// 담배가 기본 규칙(편의점)이 된 뒤의 키워드 기억: 온전한 낱말(1단계)과 키워드 + 비·값·료·세 한 글자(담배값 — W3 예외)는 기억한 분류,
+// 그 밖의 낱말 속 부분 일치(전자담배 — 앞이 낱말 글자)는 기본 분류(W3).
+const W3_TOBACCO = [["담배 4800원", "생활용품"], ["담배값 4900원", "생활용품"], ["전자담배 30000원", "편의점"]];
+// W3 예외(조정자 12-08): 키워드 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말(앞은 글 처음 또는 낱말 경계, 그 글자 뒤도 글 끝 또는 낱말 경계)이면
+// 바탕처럼 키워드가 기본 규칙보다 먼저다. 사용자 분류 카드: 부수입(수입) ‘알바’, 음료 ‘커피’, 가게 ‘알바’, 물값 ‘수도’·‘전기’.
+const W3_CARDS = [
+  { name: "부수입", type: "income", keywords: ["알바"] }, { name: "음료", type: "expense", keywords: ["커피"] },
+  { name: "가게", type: "expense", keywords: ["알바"] }, { name: "물값", type: "expense", keywords: ["수도", "전기"] },
+];
+const W3_COST = [
+  ["알바비 52100원 받음", "income/부수입"], ["알바비52200원 받음", "income/부수입"], ["커피값 6110원", "expense/음료"], ["커피 6120원", "expense/음료"],
+  ["수도료 21100원", "expense/물값"], ["전기세 31100원", "expense/물값"],
+  // 예외가 아닌 것(기본 규칙이 분류를 정했으니 그대로): 붙은 글자 뒤 조사·앞이 낱말 글자·비·값·료·세 밖의 글자·그 밖의 부분 일치.
+  ["알바비가 52300원 들어옴", "income/급여"], ["커피값이 6130원", "expense/카페/간식"], ["아이스커피값 6140원", "expense/카페/간식"], ["커피잔 6150원", "expense/카페/간식"],
+  ["알바생 간식 6160원", "expense/카페/간식"], ["하늘공원 주차 3100원", "expense/차량관리"],
+];
 
 await section("W1·W2·W3 카카오 1:1 저장", async () => {
   await fixture(async (fx) => {
@@ -153,6 +170,8 @@ await section("W1·W2·W3 카카오 1:1 저장", async () => {
     for (const [text, want] of W3_CASES) eq((await say(fx, text)).saved, `expense/${want}`, `W3 카카오(외식 키워드 ‘하늘’) ‘${text}’ → ${want}`);
     putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["하늘"], "expense::생활용품": ["담배"] }));
     for (const [text, want] of W3_TOBACCO) eq((await say(fx, text)).saved, `expense/${want}`, `W1·W3 카카오(생활용품 키워드 ‘담배’) ‘${text}’ → ${want}`);
+    putSetting(fx, "custom_categories:house-home", JSON.stringify(W3_CARDS));
+    for (const [text, want] of W3_COST) eq((await say(fx, text)).saved, want, `W3 예외 카카오(사용자 분류 카드 부수입 ‘알바’·음료 ‘커피’·가게 ‘알바’·물값 ‘수도’·‘전기’) ‘${text}’ → ${want}`);
     resetIsolate();
   });
 });
@@ -173,6 +192,8 @@ await section("W1·W2·W3 웹 분류 요청·웹 저장", async () => {
     ]) eq((await webSave(fx, fields)).saved, want, `W1·W2 웹 저장(분류 칸 비움) ‘${fields.raw_text}’ → ${want}`);
     putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["하늘"] }));
     for (const [text, want] of W3_CASES) eq(await classify(fx, text), want, `W3 웹 분류 요청(외식 키워드 ‘하늘’) ‘${text}’ → ${want}`);
+    putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["하늘"], "expense::생활용품": ["담배"] }));
+    for (const [text, want] of W3_TOBACCO) eq(await classify(fx, text), want, `W3 웹 분류 요청(생활용품 키워드 ‘담배’) ‘${text}’ → ${want}`);
     resetIsolate();
   });
 });
@@ -199,35 +220,15 @@ await section("예시 화면의 분류", async () => {
   });
 });
 
-// ── W4 빠른 검색: 홈 셸 자산(홈 스크립트가 실린다)의 검색 스크립트를 가짜 문서에서 돌린다 ─────────────────
-function fakeSearchDom(rows) {
-  const listeners = {};
-  let observer = null;
-  const attrs = new Set();
-  const node = (cls, text, hidden = false) => ({ nodeType: 1, classList: { contains: (c) => cls.split(" ").includes(c) }, textContent: text, hidden });
-  const textNode = (text) => ({ nodeType: 3, textContent: text });
-  const built = rows.map(({ full, safe, fresh }) => {
-    const kids = [];
-    if (safe) { kids.push(node("abTitleFull", full)); kids.push(node("abTitleSafe", safe, true)); } else kids.push(textNode(full));
-    if (fresh) kids.push(node("hv2New", "새로"));
-    const b = { childNodes: kids, get textContent() { return kids.map((k) => k.textContent).join(""); } };
-    const meta = "7월 3일 · 지출자 Bin · 수정 · 삭제";
-    const main = { textContent: `${b.textContent}${meta}`, querySelector: (sel) => (sel === "b" ? b : null) };
-    return { full, style: { display: "" }, querySelector: (sel) => (sel === ".v8-tx-main b" ? b : sel === ".v8-tx-main" ? main : null), get textContent() { return main.textContent; } };
-  });
-  const q = { value: "", addEventListener: (type, fn) => { listeners[type] = fn; } };
-  const document = {
-    documentElement: { hasAttribute: (name) => attrs.has(name) },
-    getElementById: (id) => (id === "v8Search" ? q : null),
-    querySelectorAll: (sel) => (sel === ".v8-tx" ? built : []),
-  };
-  class MutationObserver { constructor(fn) { observer = fn; } observe() {} }
-  return {
-    context: vm.createContext({ document, window: { MutationObserver }, MutationObserver }),
-    search(value) { q.value = value; listeners.input?.call(q); return built.filter((row) => row.style.display !== "none").map((row) => row.full); },
-    hide(on) { if (on) attrs.add("data-ab-hide-amounts"); else attrs.delete("data-ab-hide-amounts"); observer?.([]); return built.filter((row) => row.style.display !== "none").map((row) => row.full); },
-  };
-}
+// ── W4 빠른 검색: 거래내역 화면(픽스처를 앱으로 그린 HTML)을 가짜 문서(lib-fake-dom)에 올리고, 홈 셸 자산의 검색 스크립트를 그대로 돌린다 ──────────
+// 찾는 글 = 행에 지금 보이는 글(보이는 제목 한 벌·분류·결제수단·지출자 이름 줄·금액 — 금액은 가리기를 끈 때만). 빼는 것 = 화면 읽기 전용 글(.srOnly — 날짜·‘지출자’·
+// ‘수정·삭제’), 숨긴 제목 한 벌, ‘새로’ 표. 행(화면 차례): 동네 국수집(외식·국민카드·Bin −12,000) / 버스 7300(제목 두 벌 — 가리면 ‘교통’, 교통·국민카드·Bin −7,300) /
+// 후식 오천원(두 벌 — 가리면 ‘카페/간식’, 카페/간식·현대카드·WIFI♥ −5,000) / 가족 카페 / 주유(교통) / 중고판매(수입) / 주말 장보기(WIFI♥ −148,000) / 7월 월급(수입 +3,200,000).
+const W4_ROWS = [
+  { id: "tx-w4-dessert", household_id: "house-home", user_id: "user-wifi", transaction_date: "2026-07-15", type: "expense", amount: 5000, category: "카페/간식", memo: "후식 오천원", payment_method: "현대카드", source: "kakao", raw_text: "후식 오천원", created_at: "2026-07-15T03:00:00Z" },
+  { id: "tx-w4-bus", household_id: "house-home", user_id: "user-bin", transaction_date: "2026-07-16", type: "expense", amount: 7300, category: "교통", memo: "버스 7300", payment_method: "국민카드", source: "kakao", raw_text: "버스 7300", created_at: "2026-07-16T03:00:00Z" },
+  { id: "tx-w4-plain", household_id: "house-home", user_id: "user-bin", transaction_date: "2026-07-17", type: "expense", amount: 12000, category: "외식", memo: "동네 국수집", payment_method: "국민카드", source: "kakao", raw_text: "동네 국수집 12000원", created_at: "2026-07-17T03:00:00Z" },
+];
 const SEARCH_MARK = "(function(){var q=document.getElementById('v8Search');";
 await section("W4 빠른 검색", async () => {
   const shell = await assetText("/assets/mobile-home-shell-v229165.js");
@@ -239,25 +240,79 @@ await section("W4 빠른 검색", async () => {
   ok(tailAt > start, "W4 검색 조각 뒤에 빠른 입력 조각이 이어진다");
   const script = `${shell.text.slice(start, tailAt)}})();`;
   parseExpressionAt(script, 0, { ecmaVersion: "latest" });
-  ok(!script.includes("(main||x).textContent"), "W4 행 제목 칸의 글 전체(textContent)를 찾지 않는다");
-  const rows = [{ full: "점심 김밥" }, { full: "후식 오천원", safe: "카페/간식" }, { full: "버스 7300", safe: "교통", fresh: true }, { full: "주말 장보기" }];
-  const dom = fakeSearchDom(rows);
-  vm.runInContext(script, dom.context);
-  eq(dom.search("수정"), [], "W4 ‘수정’(화면 읽기용 글)은 어느 행에도 맞지 않는다");
-  eq(dom.search("지출자"), [], "W4 ‘지출자’ 는 어느 행에도 맞지 않는다");
-  eq(dom.search("7월"), [], "W4 날짜 글 ‘7월’ 은 어느 행에도 맞지 않는다");
-  eq(dom.search("새로"), [], "W4 ‘새로’ 표는 찾지 않는다");
-  eq(dom.search("후식"), ["후식 오천원"], "W4 가리기를 끄면 원래 제목으로 찾는다");
-  eq(dom.search("오천원"), ["후식 오천원"], "W4 가리기를 끄면 금액 낱말 제목도 찾는다");
-  eq(dom.search("카페"), [], "W4 가리기를 끄면 숨긴 분류 제목(카페/간식)은 찾지 않는다");
-  eq(dom.hide(true), ["후식 오천원"], "W4 ‘카페’ 로 찾는 중에 가리기를 켜면 다시 걸러 지금 보이는 분류 제목(카페/간식) 행이 나온다");
-  dom.hide(false);
-  eq(dom.search("오천원"), ["후식 오천원"], "W4 가리기를 끈 ‘오천원’");
-  eq(dom.hide(true), [], "W4 ‘오천원’ 으로 찾는 중에 가리기를 켜면 숨은 원래 제목의 금액 낱말로는 찾지 않는다");
-  eq(dom.search("7300"), [], "W4 가리기를 켜면 ‘7300’ 으로 찾지 않는다");
-  eq(dom.search("카페"), ["후식 오천원"], "W4 가리기를 켜면 보이는 분류 제목으로 찾는다");
-  eq(dom.search("점심"), ["점심 김밥"], "W4 금액 낱말 없는 제목은 가리기와 상관없이 찾는다");
-  eq(dom.search(""), rows.map((row) => row.full), "W4 빈 검색어는 모든 행을 보인다");
+  ok(!script.includes("(main||x).textContent"), "W4 행 본문의 글 전체(textContent — 화면 읽기 전용 글까지)를 찾지 않는다");
+  const homeJs = await assetText("/assets/mobile-home-v229165.js");
+  ok(homeJs.status === 200 && homeJs.text.includes(shell.text.slice(start, tailAt)), "W4 홈 스크립트 자산(mobile-home-v229165)에도 같은 검색 조각이 실린다");
+  await fixture(async (fx) => {
+    resetIsolate();
+    setNow("2026-12-08", "06:00");
+    fx.db.transactions.push(...W4_ROWS.map((row) => ({ ...row })));
+    const path = "/app?household_id=house-home&month=2026-07&tab=transactions";
+    const shown = await page(fx, path);
+    const log = [];
+    const w = createWindow({ url: `${BASE}${path}`, bodyHtml: bodyOf(String(shown.html)), fetch: async () => new Response("", { status: 404 }), mutations: true, log });
+    const doc = w.doc;
+    const all = () => doc.querySelectorAll(".v8-tx");
+    const ORDER = ["tx-w4-plain", "tx-w4-bus", "tx-w4-dessert", "tx-expense-3", "tx-expense-2", "tx-income-2", "tx-expense-1", "tx-income-1"];
+    eq(all().map((row) => row.id.replace(/^tx-/, "")), ORDER, "W4 거래내역 화면(2026-07)의 행 차례");
+    const q = doc.getElementById("v8Search");
+    ok(!!q, "W4 거래내역 화면에 빠른 검색 칸이 있다");
+    if (!q || all().length !== ORDER.length) return;
+    // ‘새로’ 표: 홈 스크립트(home-v2-main)가 새 기록 제목 끝에 붙이는 것과 같은 모양을 붙인다.
+    const fresh = doc.createElement("em");
+    fresh.className = "hv2New";
+    fresh.innerHTML = '<i class="srOnly"> · </i>새로';
+    doc.querySelector("#tx-tx-w4-plain .v8-tx-main b").appendChild(fresh);
+    w.run(script);
+    const shownIds = () => all().filter((row) => row.style.display !== "none").map((row) => row.id.replace(/^tx-/, ""));
+    const search = (value) => { w.input(q, value); return shownIds(); };
+    const setHide = async (on) => {
+      if (on) doc.documentElement.setAttribute("data-ab-hide-amounts", ""); else doc.documentElement.removeAttribute("data-ab-hide-amounts");
+      await w.flush(10);
+      return shownIds();
+    };
+    const BIN_ROWS = ["tx-w4-plain", "tx-w4-bus", "tx-expense-3", "tx-expense-2", "tx-income-2", "tx-income-1"];
+    // 가리기 끔
+    eq(search("수정"), [], "W4 ‘수정’(화면 읽기 전용 ‘수정·삭제’)은 어느 행에도 맞지 않는다");
+    eq(search("삭제"), [], "W4 ‘삭제’ 는 어느 행에도 맞지 않는다");
+    eq(search("지출자"), [], "W4 ‘지출자’(화면 읽기 전용 안내)는 어느 행에도 맞지 않는다");
+    eq(search("수입자"), [], "W4 ‘수입자’ 는 어느 행에도 맞지 않는다");
+    eq(search("7월"), ["tx-income-1"], "W4 ‘7월’ 은 화면 읽기 전용 날짜가 아니라 보이는 제목(7월 월급)에만 맞는다");
+    eq(search("새로"), [], "W4 ‘새로’ 표는 찾지 않는다");
+    eq(search("148,000"), ["tx-expense-1"], "W4 가리기를 끄면 보이는 금액(−148,000원)으로 그 행을 찾는다");
+    eq(search("교통"), ["tx-w4-bus", "tx-expense-2"], "W4 가리기를 끄면 보이는 분류(교통)로 그 행들을 찾는다");
+    eq(search("bin"), BIN_ROWS, "W4 보이는 지출자·수입자 이름(Bin)으로 찾는다");
+    eq(search("wifi"), ["tx-w4-dessert", "tx-expense-1"], "W4 보이는 지출자 이름(WIFI♥)으로 찾는다");
+    eq(search("국민카드"), ["tx-w4-plain", "tx-w4-bus", "tx-expense-1"], "W4 보이는 결제수단으로 찾는다");
+    eq(search("오천원"), ["tx-w4-dessert"], "W4 가리기를 끄면 원래 제목(후식 오천원)으로 찾는다");
+    eq(search("7300"), ["tx-w4-bus"], "W4 가리기를 끄면 원래 제목의 ‘7300’ 으로 찾는다");
+    eq(search("카페/간식"), ["tx-w4-dessert", "tx-expense-3"], "W4 가리기를 끄면 ‘카페/간식’ 은 보이는 분류 줄로만 찾는다(숨긴 제목 한 벌 아님)");
+    eq(search(""), ORDER, "W4 빈 검색어는 모든 행을 보인다");
+    // 찾는 중에 가리기를 켜고 끄면 같은 검색어로 다시 거른다.
+    search("7300");
+    eq(await setHide(true), [], "W4 ‘7300’ 으로 찾는 중에 가리기를 켜면 숨은 원래 제목·가린 금액으로는 찾지 않는다");
+    eq(await setHide(false), ["tx-w4-bus"], "W4 다시 가리기를 끄면 ‘7300’ 이 그 행을 찾는다");
+    search("148,000");
+    eq(await setHide(true), [], "W4 ‘148,000’ 으로 찾는 중에 가리기를 켜면 금액으로 찾지 않는다");
+    // 가리기 켬
+    eq(search("3,200,000"), [], "W4 가리기를 켜면 수입 금액(+3,200,000원)으로 찾지 않는다");
+    eq(search("오천원"), [], "W4 가리기를 켜면 숨긴 원래 제목의 금액 낱말로 찾지 않는다");
+    eq(search("후식"), [], "W4 가리기를 켜면 숨긴 원래 제목(후식 오천원)으로 찾지 않는다");
+    eq(search("버스"), [], "W4 가리기를 켜면 숨긴 원래 제목(버스 7300)으로 찾지 않는다");
+    eq(search("교통"), ["tx-w4-bus", "tx-expense-2"], "W4 가리기를 켜면 보이는 분류 제목·분류 줄(교통)로 찾는다");
+    eq(search("bin"), BIN_ROWS, "W4 가리기를 켜도 보이는 지출자 이름으로 찾는다");
+    eq(search("국수"), ["tx-w4-plain"], "W4 금액 낱말 없는 제목은 가리기와 상관없이 찾는다");
+    eq(search("7월"), ["tx-income-1"], "W4 가리기를 켜도 ‘7월’ 은 보이는 제목에만 맞는다");
+    // 가린 금액 표(.abPrivateAmount — 가리기를 켜면 금액 가리개 스크립트가 보이는 글의 금액을 감싼다)는 가리기를 켠 동안 찾지 않는다.
+    const masked = doc.createElement("span");
+    masked.className = "abPrivateAmount";
+    masked.textContent = "3,000원";
+    doc.querySelector("#tx-tx-w4-plain .v8-tx-meta").appendChild(masked);
+    eq(search("3,000원"), [], "W4 가리기를 켜면 가린 금액 표(.abPrivateAmount)의 글로 찾지 않는다");
+    eq(await setHide(false), ["tx-w4-plain"], "W4 가리기를 끄면 같은 글이 보이는 글로 찾힌다");
+    ok(!log.some((line) => /error/i.test(String(line))), `W4 검색 스크립트 오류 없음(${log.filter((line) => /error/i.test(String(line))).join(" / ").slice(0, 200)})`);
+    resetIsolate();
+  });
 });
 
 // ── W5 ───────────────────────────────────────────────────────────────────────

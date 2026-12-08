@@ -474,11 +474,33 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // V22.9.165 W3(V164:F-26 — AGY N2, Claude 결정): 2단계의 부분 일치(낱말 속에 든 짧은 키워드 — ‘하늘’ 을 기억한 뒤 ‘하늘공원 주차’)는 기본 규칙이 기타일 때(또는 기본
 // 판정이 없을 때)만 원문·메모에서 찾는다. 기본 규칙이 분류를 정했으면 2단계는 그 기본 분류 이름만 본다 — 기본 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드)는 그대로
 // 이어지고, ‘하늘공원 주차’ 는 차량관리(기본 규칙)다. ‘하늘 5000원’(1단계 — 온전한 낱말)·‘하늘정원 5000원’(기본이 기타 — 2단계)은 기억한 분류다. 1단계는 그대로다.
+// 예외(조정자 12-08 — ‘알바’ → ‘알바비’ 부작용 되돌림): 원문·메모에 키워드(또는 카드 이름) 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말이 있으면
+// (customCategoryCostWordV229165 — 앞은 글 처음 또는 낱말 경계, 그 한 글자 바로 뒤도 글 끝 또는 낱말 경계) 기본 규칙이 분류를 정했어도 2단계를 바탕처럼
+// 원문·메모까지 넣어 찾는다 — ‘알바’(부수입) 키워드의 ‘알바비 50000원 받음’ = 부수입, ‘커피’ 키워드의 ‘커피값 4500’ = 그 키워드 분류. 그 밖의 부분 일치
+// (‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사가 이어지면(‘알바비가’·‘커피값이’) 예외가 아니다.
+const CUSTOM_CATEGORY_COST_SUFFIXES_V229165 = "비값료세";
+function customCategoryCostWordV229165(text = "", type = "expense", categories = []) {
+  const raw = normalizeText(text).toLowerCase();
+  if (!raw) return false;
+  const edge = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
+  for (const c of safeArray(categories)) {
+    if (!c?.name || (c.type || "expense") !== type) continue;
+    for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
+      const key = normalizeText(term).toLowerCase();
+      if (!key) continue;
+      for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
+        const tail = raw[at + key.length];
+        if (edge(raw[at - 1]) && tail && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(tail) && edge(raw[at + key.length + 1])) return true;
+      }
+    }
+  }
+  return false;
+}
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
     const baseCategory = String(p.category || "");
     const ownText = `${p.raw_text || ""} ${p.memo || ""}`;
-    const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
+    const partialText = !baseCategory || /^기타/.test(baseCategory) || customCategoryCostWordV229165(ownText, p.type, categories) ? `${ownText} ${baseCategory}` : baseCategory;
     const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
