@@ -293,6 +293,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     transaction_date: parsed.transaction_date, source: "kakao_skill", source_user_key: kakaoUserKey,
     raw_text: parsed.raw_text || utterance,
   }));
+  // V22.9.165 Codex 처음 검토 K2-⑥: ‘랑’ 으로 합친 한 건이 V22.9.164 라면 저장했을 원문(나눈 조각 — nlu/transaction-parser.js kakaoJoinedPieceRecordV229165)을 아래 120초 중복
+  // 판정에만 넘긴다(보이지 않는 칸 — 저장 칸·표식·답에는 실리지 않는다).
+  limitedParsedList.forEach((parsed, index) => { if (parsed.legacyRawV229165) Object.defineProperty(rowsToInsert[index], "legacyRawV229165", { value: String(parsed.legacyRawV229165), enumerable: false }); });
   // V22.9.45: waitUntil keeps the same save alive after the 4s response. Bound
   // preparation at 20s, leaving time for the write and lease cleanup; synchronous
   // callers retain the 3.5s gate. Group first-record forwards this via ...context.
@@ -558,6 +561,12 @@ function kakaoPendingWriteStale(pending, now = Date.now()) {
   return !!pending && Number.isSafeInteger(pending.at) && now - pending.at >= KAKAO_PENDING_WRITE_STALE_MS;
 }
 
+// V22.9.165 Codex 처음 검토 K2-⑥: 저장 칸만 남긴 행(clean)에 앞 판 원문(보이지 않는 칸 legacyRawV229165)을 따로 적어 둔다.
+function kakaoKeepLegacyRawV229165(legacyRawOf, source = {}, clean = {}) {
+  if (source.legacyRawV229165) legacyRawOf.set(clean, String(source.legacyRawV229165).slice(0, 300));
+  return clean;
+}
+
 async function dedupeKakaoRowsBeforeInsert(env, cleanRows = [], options = {}) {
   const existing = [];
   const fresh = [];
@@ -571,7 +580,10 @@ async function dedupeKakaoRowsBeforeInsert(env, cleanRows = [], options = {}) {
   if (!Array.isArray(candidates) || candidates.length >= 1000) throw new Error("kakao_duplicate_scan_incomplete");
   const norm = value => normalizeText(value || "");
   for (const row of cleanRows) {
-    const duplicate = candidates.find(r => r.transaction_date === row.transaction_date && r.type === row.type && Number(r.amount) === Number(row.amount) && ((norm(row.raw_text) && norm(r.raw_text) === norm(row.raw_text)) || (norm(r.category) === norm(row.category) && norm(r.memo) === norm(row.memo) && norm(r.payment_method) === norm(row.payment_method))));
+    // V22.9.165 Codex 처음 검토 K2-⑥: 합친 한 건은 V22.9.164 가 저장했을 원문(나눈 조각)과 같은 원문의 행도 같은 말로 본다 — 배포 직전에 앞 판으로 저장된 ‘gs25 삼김이랑
+    // 쫀디기 1500’(원문 ‘쫀디기 1500’)을 새 판에 다시 보내면 1,500원이 한 번 더 저장됐다. 앞 판도 그 둘을 같은 원문으로 보았다(같은 판정, 새 읽기 없음).
+    const legacy = norm(options.legacyRawOfV229165?.get(row) || "");
+    const duplicate = candidates.find(r => r.transaction_date === row.transaction_date && r.type === row.type && Number(r.amount) === Number(row.amount) && ((norm(row.raw_text) && norm(r.raw_text) === norm(row.raw_text)) || (legacy && norm(r.raw_text) === legacy) || (norm(r.category) === norm(row.category) && norm(r.memo) === norm(row.memo) && norm(r.payment_method) === norm(row.payment_method))));
     if (duplicate) {const found={...duplicate,__duplicate_skipped:true};existing.push(found);resolved.push(found);} else {fresh.push(row);resolved.push(row);}
   }
   return { existing, fresh, resolved };
@@ -587,7 +599,8 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   const originalCount = rows.length;
   if (originalCount > bulkLimit) rememberDuplicateEvent({ kind: "bulk_limited", source: "kakao_skill", detail: `${originalCount} requested, ${bulkLimit} processed`, path: "/skill", method: "POST" });
   rows = rows.slice(0, bulkLimit);
-  const cleanRows = rows.map((r) => ({
+  const legacyRawOfV229165 = new Map();
+  const cleanRows = rows.map((r) => kakaoKeepLegacyRawV229165(legacyRawOfV229165, r, {
     household_id: r.household_id,
     user_id: r.user_id,
     type: r.type === "income" ? "income" : "expense",
@@ -636,7 +649,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   };
   // 둘 다 끝난 뒤에 판단한다. 중복 조회가 먼저 실패했을 때 표식 저장이 끝나기 전에 지우면 늦게 들어온 표식이 남는다.
   const [dedupeResult, markerResult] = await Promise.allSettled([
-    dedupeKakaoRowsBeforeInsert(env, cleanRows, options),
+    dedupeKakaoRowsBeforeInsert(env, cleanRows, legacyRawOfV229165.size ? { ...options, legacyRawOfV229165 } : options),
     writeKakaoPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, initialMarker, {exists:!!options.pendingWriteExists,marker:pending,emptyValue:options.pendingWriteEmptyValue}),
   ]);
   if (markerResult.status === "rejected") throw await unsent(markerResult.reason);

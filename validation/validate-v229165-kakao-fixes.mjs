@@ -1,33 +1,49 @@
-// 카카오 흐름·해석 결함 고침 검사(2026-12-08 — 12-07 외부 검토 분류 보고와 앞 판 후속 F-3·F-6 — K 갈래). 금액·날짜 읽기는 넓히지 않았다: 새 판정은 해석기가 낸 기록과
-// 받은 글의 낱말만 보고, 애매하면 저장하지 않고 되묻는다. DB 구조·SQL·운영 변수·새 설정 줄·1년 캐시 자산은 바꾸지 않았다(수정 창 세션 줄·키워드 줄은 예전 그대로).
+// 카카오 흐름·해석 결함 고침 검사(2026-12-08 — 12-07 외부 검토 분류 보고와 앞 판 후속 F-3·F-6 — K 갈래, 그 뒤 Codex 처음 검토 고침). 금액·날짜 읽기는 넓히지 않았다: 새 판정은
+// 해석기가 낸 기록과 받은 글의 낱말만 보고, 애매하면 저장하지 않고 되묻는다. DB 구조·SQL·운영 변수·새 설정 줄·1년 캐시 자산은 바꾸지 않았다(수정 창 세션 줄·키워드 줄은 예전 그대로).
 //  K1  단톡방 분류 단추 두 걸음: 저장 답의 단추는 ‘NN번 낱말 분류’ 하나(14자 안, 단추 이름 = 보내는 글, 오늘 기록만) → 그 글을 보내면 그 기록의 분류 단계가 열려
 //      분류 이름 단추(기본 분류 + 가계부 분류 가운데 고를 수 있는 것, 10개까지)와 ‘목록에 없는 분류는 이름을 보내 주세요’ → 이름·번호로 바꾸고 키워드를 기억한다.
 //      첫 걸음에서 번호의 기록이 다르면(이미 다른 분류·낱말 다름·없는 번호) 바꾸지 않고 알리고, 둘째 걸음 전에 기록이 바뀌면(다른 사람의 금액 고침) 바꾸지 않는다.
 //      분류 단계에서 금액·내용이 든 기록 꼴(‘밥 5000원’·‘모모 9000원’)은 두 길 안내(아무것도 바꾸지 않음), 강한 기록 말(‘커피 4500원’)은 예전처럼 새 기록.
 //      1:1 단추는 그대로(1:1 에서 쓴 첫 걸음 글은 받는다). 기록만 구성원은 단추 없음·글은 거절. 직접 쓴 ‘NN번 낱말 분류 X’ 는 그대로 받는다. 열린 다른 창 위에서도 연다.
-//  K2  ‘X랑/하고 Y 금액’ 한 줄에서 한 건만 나오면 원문·메모를 줄 전체로, 나눈 한 건이 기본 분류(기타지출)면 분류도 줄 전체로 — 줄 전체로 읽은 금액·날짜·구분·결제수단이
+//      (Codex 처음 검토) ① 라우터가 다른 명령으로 읽는 이름(‘복구’·‘오늘기록’)은 단추로 내지 않는다(라우터와 같은 판정 — 단추 글이 실제로 그 창의 고르기로 닿는지).
+//      ② 분류 단계 단추 글은 ‘이름(NN번)’ — 그 번호의 분류 단계 창에서만 고르기다. 다른 카드의 창·다른 단계의 창(창 그대로)·창 없음·만료면 아무것도 바꾸지 않고 알린다.
+//      1:1 은 단추 이름이 분류 이름이고 보내는 글이 같은 꼴이다. ③ 단계 카드에 기록 줄(날짜, 남의 기록이면 지출자 이름)을 보인다. ④ 고를 때 그 말 때 읽은 지금 분류
+//      목록으로 다시 본다(창을 연 뒤 지운 분류 = 바꾸지 않고 알림, 사용자 분류를 읽지 못함 = 읽기 실패 답 — 둘 다 쓰기 0). ⑤ 번호 답 = 보인 단추 차례, 단추가 없는 이름
+//      (14자를 넘는 단추 글)은 이름을 보내면 받는다. 1:1 저장 답의 한 번에 바꾸는 단추는 표식이 카드 번호 가리기에 지워지는 꼴(‘#88xx1r’)이어도 받는다(다듬기 전 원문으로 읽음).
+//  K2  ‘X랑/이랑 Y 금액’ 한 줄에서 한 건만 나오면 원문·메모를 줄 전체로, 나눈 한 건이 기본 분류(기타지출)면 분류도 줄 전체로 — 줄 전체로 읽은 금액·날짜·구분·결제수단이
 //      나눈 한 건과 같을 때만. 이미 정해진 분류·여러 줄 글·‘그리고’·수입으로 읽히는 줄 전체는 그대로. 앞 조각이 다른 두 말은 더는 같은 문장(중복)이 아니다.
 //      원문이 줄 전체라 저장 전 안전망도 앞 조각을 본다(앞 조각의 읽지 못한 날짜 말 ‘어제는’ 은 날짜 되묻기).
-//  K3  띄어 쓴 건물 번호(‘101 동 관리비 50000원’·‘101 호 관리비 50000원’·‘101 동 관리비 187000’) 되묻기 — 붙여 쓴 꼴·띄어 쓴 외화 ‘N 동’(외화 되묻기)·‘4500 동생’·‘3000 호떡’ 은 그대로.
-//  K4  남이 낸 돈(‘치킨 24000원 친구가 냈어’·‘친구가 24000원 냈어’·‘엄마가 카드로 결제했어 …’·‘회사에서 사준 점심 12000원’) 되묻기 — ‘회사에서 냈어’·‘내가 냈어’·
-//      ‘친구 거 내가 냈어’·앞 절의 주어(‘부장님이 … 내라 해서 냈다’·‘선생님이 … 잡아주셔서 … 냈어요’)·사람 주어의 관형 꼴·‘지출’ 을 붙인 말은 그대로.
-// DB 호출: 되묻기는 앞 판 되묻기 길 실측(1:1 3·방 7) 이하이고 쓰기 0, 저장 길은 바탕 실측 이하, 첫 걸음은 바탕의 같은 말 이하, 둘째 걸음은 바탕의 ‘수정 NN번 분류’ + 이름 이하.
-// 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 시계는 장면마다 고정한다(KST 2026-12-07 월요일). 판 이름 글자는 적지 않는다.
+//      (Codex 처음 검토) ‘하고’ 는 동사일 수 있어(‘운동하고 물 1500’) 합치지 않는다(앞 판 그대로). 버린 조각은 줄의 실제 자리 바로 뒤가 ‘랑 ’ 일 때만 앞 조각이다
+//      (‘택시랑 커피 4500, 택시’ = 앞 판 그대로). 앞 판 꼴(원문 = 나눈 조각)으로 저장된 같은 말을 120초 안에 다시 보내면 중복이다(배포 직후 — 거래 수·합계 그대로).
+//  K3  띄어 쓴 건물 번호(‘101 동 관리비 50000원’·‘101 호 관리비 50000원’·‘101 동 관리비 187000’, 조사가 붙은 ‘101 동의 …’·‘101 호에 …’) 되묻기 — 붙여 쓴 꼴·
+//      띄어 쓴 외화 ‘N 동’·‘N 동에’(외화 되묻기)·‘4500 동생’·‘3000 호떡’·‘4500 동안’ 은 그대로.
+//  K4  남이 낸 돈(‘치킨 24000원 친구가 냈어’·‘친구가 24000원 냈어’·‘엄마가 카드로 결제했어 …’·‘회사에서 사준 점심 12000원’, 남 주어의 전언형 ‘냈대·냈다고·샀대·사줬대·
+//      쐈대·계산했대’) 되묻기 — ‘회사에서 냈어’·‘내가 냈어’·‘친구 거 내가 냈어’·앞 절의 주어(‘부장님이 … 내라 해서 냈다’·‘선생님이 … 잡아주셔서 … 냈어요’)·사람 주어의
+//      관형 꼴·주어 없는 ‘치킨 24000원 냈대’·‘친구가 … 샀어’·‘지출’ 을 붙인 말은 그대로.
+//  W5  (웹 지적의 카카오 쪽) 한글 수만 쓴 금액 + 통화(‘호텔 백 유로’·‘라멘 만 엔’)·통화 뒤 서술 끝말(‘100 유로였어요’·‘100 불입니다’) = 외화 되묻기, 대출 ‘원리금 이자’·
+//      받은 쪽이 분명하지 않은 ‘이자 … 은행에 입금’ = 수입/지출 되묻기. ‘백엔드’·‘엔화 환전 수수료’·‘대출 이자 … 받음’·‘… 입금됨’·‘적금 이자 … 입금’ 은 그대로.
+// DB 호출: 되묻기는 앞 판 되묻기 길 실측(1:1 3·방 7) 이하이고 쓰기 0, 저장 길은 바탕 실측 이하, 첫 걸음은 바탕의 같은 말 이하, 둘째 걸음은 바탕의 ‘수정 NN번 분류’ + 이름 이하,
+// 지난 단추·지운 분류·읽기 실패는 바탕(같은 단추를 눌렀을 때 — 바탕은 틀린 기록을 바꿨다) 이하.
+// 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 시계는 장면마다 고정한다(KST 2026-12-07 월요일). 기록의 생성 시각은 저장한 차례대로 다시 적는다(아래 say — 픽스처의 벽시계
+// 밀리초에 기대지 않는다). 판 이름 글자는 적지 않는다.
 import crypto from "node:crypto";
-import { app, BASE, counter, fixture, intercept, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
+import { app, BASE, counter, failure, fixture, intercept, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
 
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
 const GUARDS = await import(new URL("../src/modules/kakao/request-guards.js", import.meta.url).href);
+const EDIT = await import(new URL("../src/modules/kakao/edit-session-v4.js", import.meta.url).href);
+const SKILL = await import(new URL("../src/modules/kakao/skill-handler.js", import.meta.url).href);
+const AMOUNT = await import(new URL("../src/modules/nlu/amount-parser.js", import.meta.url).href);
 
 const SECRET = "validate-v229165-kakao-fixes-secret";
 const hex = (label) => crypto.createHash("sha256").update(`v229165-kakao-fixes-${label}`).digest("hex") + "ab";
-const { ok, eq: eqRaw, done } = counter("카카오 흐름·해석 결함 고침(단톡방 분류 단추 두 걸음·‘랑·하고’ 앞 조각·띄어 쓴 건물 번호·남이 낸 돈 — 바뀌지 않는 말·DB 호출)");
+const { ok, eq: eqRaw, done } = counter("카카오 흐름·해석 결함 고침(단톡방 분류 단추 두 걸음·‘랑’ 앞 조각·띄어 쓴 건물 번호·남이 낸 돈·외화와 대출 이자 — 바뀌지 않는 말·DB 호출)");
 const eq = (actual, expected, message) => eqRaw(actual, expected, `${message} (실제 ${JSON.stringify(actual)?.slice(0, 400)})`);
 const failures = [];
 const check = (fn, label) => { try { fn(); } catch (error) { failures.push(`${label}: ${String(error.message || error).split("\n")[0].slice(0, 600)}`); } };
 
 const BIN = "kakao_login:2265"; // 픽스처 user-bin(house-home 소유자)
-const WIFI = "kakao_login:2266"; // 픽스처 user-wifi(house-home 구성원)
+const WIFI = "kakao_login:2266"; // 픽스처 user-wifi(house-home 구성원, 이름 WIFI♥)
 const TODAY = "2026-12-07";
 const KEEP_GLOBALS = new Set(["__AB_QA_FIXED_NOW_MS", "__AB_CATEGORY_TABLE_ABSENT_UNTIL"]);
 function resetIsolateState() {
@@ -48,6 +64,22 @@ const payloadFor = (utterance, { user, room = "" }) => {
 const outputText = (o) => o?.simpleText?.text ?? [o?.textCard?.title, o?.textCard?.description].filter(Boolean).join("\n");
 const rowView = (row) => ({ id: String(row.id), date: String(row.transaction_date || ""), type: row.type, amount: Number(row.amount), category: String(row.category || ""), memo: String(row.memo || ""),
   raw: String(row.raw_text || ""), pay: String(row.payment_method || ""), deleted: String(row.deleted_at || ""), house: String(row.household_id || ""), user: String(row.user_id || "") });
+// Codex 처음 검토(시계): 픽스처는 기록의 생성 시각을 넣은 때의 벽시계(ms)로 적어, 같은 ms 에 들어간 두 기록의 오늘 번호(01·02)가 무작위 id 순으로 갈릴 수 있었다.
+// 장면마다 저장한 차례를 적어 두고, 저장이 있을 때마다 그 차례대로 이번 저장 시각보다 앞선 값(1 ms 씩)으로 다시 적는다 — 다음 요청의 저장은 늘 그 뒤라 번호가 저장 차례
+// 그대로다(픽스처 시각이 모두 같아도). 값은 실제 시각 근처라 120초 중복 창은 그대로다.
+const SAVED_ORDER = new WeakMap();
+function restampCreated(fx, addedIds) {
+  const order = SAVED_ORDER.get(fx) || [];
+  order.push(...addedIds);
+  SAVED_ORDER.set(fx, order);
+  if (!addedIds.length) return;
+  const stamps = addedIds.map((id) => Date.parse(fx.db.transactions.find((row) => String(row.id) === id)?.created_at || "")).filter(Number.isFinite);
+  const anchor = Math.min(Date.now(), ...stamps);
+  order.forEach((id, index) => {
+    const row = fx.db.transactions.find((r) => String(r.id) === id);
+    if (row) row.created_at = new Date(anchor - (order.length - index)).toISOString();
+  });
+}
 // 스킬 요청 한 번(단톡방이면 앞에 봇 부르기). DB 호출은 답을 낸 뒤의 일(waitUntil)까지 센다(inlineCalls = 답까지). 단추 = 바로답 + 카드 단추(방은 카드 단추로 바뀐다).
 async function say(fx, utterance, { user = BIN, room = "", keep = false, gap = 20 } = {}) {
   if (!keep) clearGuards();
@@ -80,6 +112,7 @@ async function say(fx, utterance, { user = BIN, room = "", keep = false, gap = 2
     if (!before.has(id)) added.push(rowView(row));
     else if (before.get(id) !== JSON.stringify(rowView(row))) changed.push(rowView(row));
   }
+  restampCreated(fx, added.map((row) => row.id));
   const cards = outputs.flatMap((o) => o?.textCard?.buttons || []).filter((b) => b?.action !== "mention");
   const buttons = [...(body?.template?.quickReplies || []), ...cards].map((q) => ({ label: String(q.label || ""), text: String(q.messageText ?? "") }));
   const text = texts.join("\n");
@@ -101,11 +134,30 @@ async function newRoom(fx) {
   return room;
 }
 const dayRows = (fx) => fx.db.transactions.filter((r) => String(r.transaction_date) === TODAY && r.household_id === "house-home" && !r.deleted_at).map(rowView);
-const rowById = (fx, id) => rowView(fx.db.transactions.find((r) => String(r.id) === String(id)));
+const rowById = (fx, id) => rowView(fx.db.transactions.find((r) => String(r.id) === String(id)) || {});
+const storedRow = (fx, id) => fx.db.transactions.find((r) => String(r.id) === String(id));
 const keywordsOf = (fx) => { try { return JSON.parse(fx.db.accountbook_settings.find((r) => r.key === "category_keywords:house-home")?.value || "{}"); } catch (_) { return {}; } };
 const editSessions = (fx) => (fx.db.accountbook_settings || []).filter((r) => String(r.key).startsWith("kakao_edit_v4:")).map((r) => { try { return JSON.parse(r.value); } catch (_) { return {}; } });
 const labels = (reply) => reply.buttons.map((b) => `${b.label}→${b.text}`);
 const head = (text = "") => String(text).replace(/\n/g, "⏎").slice(0, 200);
+const ids = (rows) => rows.map((row) => row.id).join(",");
+const writes = (reply) => `${reply.added.length}/${reply.changed.length}/${reply.txWrites}`;
+// 분류 단계 단추: 보내는 글 ‘이름(NN번)’ 을 읽은 이름·번호(방은 단추 이름 = 보내는 글, 1:1 은 단추 이름 = 분류 이름).
+const pickOf = (text) => EDIT.parseKakaoCategoryStepPickV229165(text);
+const pickNames = (reply) => reply.buttons.map((b) => pickOf(b.text)?.name || `?${b.text}`);
+const pressText = (reply, name) => reply.buttons.find((b) => pickOf(b.text)?.name === name)?.text || "";
+// 사용자 분류: 분류 표(있는 모드)와 설정 줄(표가 없는 모드 — 운영) 둘 다에 같은 목록을 둔다(웹에서 지우는 것도 둘 다에서 뺀다).
+function cats(fx, list) {
+  const items = list.map((name) => ({ name, type: "expense" }));
+  putSetting(fx, "custom_categories:house-home", JSON.stringify(items));
+  fx.db.accountbook_categories = (fx.db.accountbook_categories || []).filter((row) => row.household_id !== "house-home");
+  items.forEach((item, index) => fx.db.accountbook_categories.push({ id: `cat-v229165-${index}`, household_id: "house-home", name: item.name, type: item.type, sort_order: index + 1, created_at: "2026-11-01T00:00:00.000Z" }));
+}
+// 사용자 분류 읽기(표·설정 줄)만 실패시킨다.
+const failCategoryReads = () => intercept(async ({ url, method }) => (method === "GET" && (url.pathname === "/rest/v1/accountbook_categories"
+  || (url.pathname === "/rest/v1/accountbook_settings" && decodeURIComponent(url.search).includes("custom_categories"))) ? failure(500) : null));
+// 수정 창의 마지막 손댄 때를 앞으로 당긴다(창 5분은 실제 Date.now() 로 잰다).
+const ageSessions = (fx, ms) => { for (const row of fx.db.accountbook_settings) { if (!String(row.key).startsWith("kakao_edit_v4:") || !row.value) continue; const value = JSON.parse(row.value); value.updatedAt -= ms; row.value = JSON.stringify(value); } };
 // 길마다 DB 호출 수(답을 낸 뒤의 일까지).
 const PATH_CALLS = {};
 const notePath = (name, calls) => { (PATH_CALLS[name] ||= []).push(calls); };
@@ -114,8 +166,14 @@ const notePath = (name, calls) => { (PATH_CALLS[name] ||= []).push(calls); };
 const STEP_HEAD = (seq) => `✏️ ${seq}번 기록의 분류를 골라 주세요.`;
 const STEP_HINT = "목록에 없는 분류는 이름을 보내 주세요. 예: 교육/학습";
 const TWO_WAY = (said) => `‘${said}’을 새로 기록할까요?`;
+const STALE_NONE = (name, no) => `‘${name}’ 단추는 ${no}번 기록의 분류 고르기예요. 지금 열린 분류 고르기가 없어 아무것도 바꾸지 않았어요.\n다시 고르려면 저장 답의 ‘${no}번 … 분류’ 단추를 눌러 주세요.`;
+const STALE_OPEN = (name, no, open) => `‘${name}’ 단추는 ${no}번 기록의 지난 분류 고르기예요. 아무것도 바꾸지 않았어요.\n지금은 ${open}번 기록의 분류를 고르고 있어요. 마지막 카드의 단추를 누르거나 분류 이름을 보내 주세요.\n(그만하려면: 취소)`;
+const STALE_STEP = (name, no, open) => `‘${name}’ 단추는 ${no}번 기록의 지난 분류 고르기예요. 아무것도 바꾸지 않았어요.\n지금 열린 ${open}번 수정은 그대로예요.\n(그만하려면: 취소)`;
+const GONE = (name, no) => `‘${name}’ 분류는 지금 가계부 분류 목록에 없어 ${no}번 기록의 분류를 바꾸지 않았어요.\n다른 분류를 고르거나 분류 이름을 보내 주세요.\n(그만하려면: 취소)`;
+const UNKNOWN = "가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
+const lines = (reply) => reply.plain.split("\n");
 
-// A. 방: 저장 답의 첫 걸음 단추 → 분류 이름 단추 → 이름으로 바꾸고 기억.
+// A. 방: 저장 답의 첫 걸음 단추 → 분류 이름 단추 → 그 단추로 바꾸고 기억.
 await scene(async (fx) => {
   const room = await newRoom(fx);
   const saved = await say(fx, "모모 6000원", { room });
@@ -129,19 +187,25 @@ await scene(async (fx) => {
   notePath("방 첫 걸음", step.calls);
   const rowId = saved.added[0]?.id;
   check(() => ok(step.plain.includes(STEP_HEAD("01")) && step.plain.includes("01번 - 모모 / 6,000원") && step.plain.includes(STEP_HINT), `K1 방 첫 걸음 답(기록 줄·이름 안내): ${head(step.plain)}`), "K1 A");
-  const names = step.buttons.map((b) => b.label);
-  check(() => ok(names.length === 10 && step.buttons.every((b) => b.label === b.text && b.label.length <= 14 && !/^기타/.test(b.label)), `K1 방 분류 이름 단추 10개(이름 = 보내는 글, 14자 이하, 기타 없음): ${names.join(",")}`), "K1 A");
+  // ③ 바꾸기 전에 어느 기록인지: 바꾼 뒤 답과 같은 기록 줄(날짜). 내 기록이면 지출자 이름은 붙이지 않는다.
+  check(() => ok(lines(step).includes("기록: 모모 / 6,000원 / 2026-12-07"), `K1-③ 방 첫 걸음 답에 기록 줄(날짜): ${head(step.plain)}`), "K1 A");
+  const names = pickNames(step);
+  check(() => ok(names.length === 10 && step.buttons.every((b) => b.label === b.text && b.text.length <= 14 && pickOf(b.text)?.entryNo === "01" && !/^기타/.test(pickOf(b.text)?.name || "기타")),
+    `K1-② 방 분류 이름 단추 10개(이름 = 보내는 글 ‘이름(01번)’, 14자 이하, 기타 없음): ${labels(step).join(" | ")}`), "K1 A");
   check(() => ok(["외식", "카페/간식", "장보기", "의료/병원", "문화/여가"].every((n) => names.includes(n)), `K1 방 분류 단추에 이번 달 상위 셋 밖의 분류도(의료/병원·문화/여가): ${names.join(",")}`), "K1 A");
   check(() => ok(step.raw.includes("예: @말해가계부 교육/학습") && step.raw.includes("(그만하려면: @말해가계부 취소)"), "K1 방 첫 걸음 답의 예시·그만하기에 봇 부르기"), "K1 A");
-  check(() => eq(`${step.txWrites}/${step.changed.length}/${step.added.length}`, "0/0/0", "K1 방 첫 걸음은 기록을 쓰지 않음"), "K1 A");
+  check(() => eq(writes(step), "0/0/0", "K1 방 첫 걸음은 기록을 쓰지 않음"), "K1 A");
   const session = editSessions(fx).find((s) => String(s.entryId) === String(rowId));
-  check(() => eq(`${session?.step}/${session?.field}/${session?.entryNo}`, "awaiting_value/category/01", "K1 방 첫 걸음이 그 기록의 분류 단계를 엶"), "K1 A");
+  check(() => eq(`${session?.step}/${session?.field}/${session?.entryNo}/${session?.categoryStepV229165}`, "awaiting_value/category/01/true", "K1 방 첫 걸음이 그 기록의 분류 단계를 엶(분류 단계 표시)"), "K1 A");
+  check(() => eq((session?.valueOptions || []).join(","), names.join(","), "K1-⑤ 창의 번호 목록 = 보인 단추 이름 차례"), "K1 A");
 
-  const pick = await say(fx, "카페/간식", { room });
+  const button = pressText(step, "카페/간식");
+  check(() => eq(button, "카페/간식(01번)", "K1-② 방 ‘카페/간식’ 단추가 보내는 글"), "K1 A");
+  const pick = await say(fx, button, { room });
   notePath("방 둘째 걸음", pick.calls);
   check(() => ok(pick.plain.startsWith("✅ 01번 분류를 '카페/간식'으로 변경했어요."), `K1 방 둘째 걸음 답: ${head(pick.plain)}`), "K1 A");
-  check(() => eq(rowById(fx, rowId).category, "카페/간식", "K1 방 둘째 걸음이 그 기록 분류를 바꿈(저장된 행)"), "K1 A");
-  check(() => ok((keywordsOf(fx)["expense::카페/간식"] || []).includes("모모"), `K1 방 ‘모모’ 를 카페/간식 키워드로 기억: ${JSON.stringify(keywordsOf(fx))}`), "K1 A");
+  check(() => eq(`${ids(pick.changed)}|${rowById(fx, rowId).category}|${pick.txWrites}`, `${rowId}|카페/간식|1`, "K1 방 둘째 걸음이 그 기록 하나만 바꿈(바뀐 거래 id·저장된 행·쓰기 1)"), "K1 A");
+  check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::카페/간식": ["모모"] }), "K1 방 ‘모모’ 를 카페/간식 키워드로 기억(키워드 줄 쓰기)"), "K1 A");
   const past = await say(fx, "어제 하늘 7000원", { room });
   check(() => ok(past.added.length === 1 && past.added[0].date === "2026-12-06" && !past.buttons.some((b) => /분류/.test(b.text)), `K1 방 어제 기록의 저장 답에는 분류 단추 없음(오늘 기록만): ${labels(past).join(" | ")}`), "K1 A");
 });
@@ -160,7 +224,7 @@ await scene(async (fx) => {
   const lowA = await say(fx, "밥 5000원", { room });
   notePath("방 분류 단계 두 길 안내", lowA.calls);
   check(() => ok(lowA.plain.startsWith(TWO_WAY("밥 5000원")) && labels(lowA).join("|") === "선택한 기록 보기→선택한 기록 보기|취소→취소", `K1 방 분류 단계의 ‘밥 5000원’ 은 두 길 안내: ${head(lowA.plain)} ${labels(lowA).join("|")}`), "K1 B");
-  check(() => eq(`${lowA.added.length}/${lowA.changed.length}/${lowA.txWrites}`, "0/0/0", "K1 방 두 길 안내는 아무것도 바꾸지 않음"), "K1 B");
+  check(() => eq(writes(lowA), "0/0/0", "K1 방 두 길 안내는 아무것도 바꾸지 않음"), "K1 B");
   const lowB = await say(fx, "02번 가나 분류", { room });
   const typo = await say(fx, "모모 9000원", { room });
   check(() => ok(lowB.plain.includes(STEP_HEAD("02")) && typo.plain.startsWith(TWO_WAY("모모 9000원")) && typo.added.length === 0, `K1 방 분류 단계의 ‘모모 9000원’(칸 이름 ‘메모’ 와 닮은 말)도 두 길 안내: ${head(typo.plain)}`), "K1 B");
@@ -169,8 +233,8 @@ await scene(async (fx) => {
   check(() => ok(strong.plain.startsWith("✏️ 02번 수정은 끝내고, 보낸 내용을 새 기록으로 처리했어요.") && strong.added.length === 1 && strong.added[0].amount === 4500, `K1 방 분류 단계의 강한 기록 말은 예전처럼 새 기록: ${head(strong.plain)}`), "K1 B");
   const again = await say(fx, "02번 가나 분류", { room });
   const third = await say(fx, "3", { room });
-  const third3 = again.buttons[2]?.label;
-  check(() => ok(!!third3 && rowById(fx, second.added[0]?.id).category === third3, `K1 방 분류 단계의 번호 ‘3’ = 셋째 단추(${third3}): ${head(third.plain)}`), "K1 B");
+  const third3 = pickOf(again.buttons[2]?.text || "")?.name;
+  check(() => ok(!!third3 && ids(third.changed) === second.added[0]?.id && rowById(fx, second.added[0]?.id).category === third3, `K1 방 분류 단계의 번호 ‘3’ = 셋째 단추(${third3}) — 그 기록만 바뀜: ${head(third.plain)}`), "K1 B");
 });
 
 // C. 방: 지운 기록 뒤 옛 첫 걸음 단추·어긋난 번호(이미 다른 분류·낱말 다름·없는 번호)·직접 쓴 한 번에 바꾸기.
@@ -206,9 +270,9 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   const room = await newRoom(fx);
   const momo = await say(fx, "모모 6000원", { room });
-  await say(fx, "01번 모모 분류", { room });
+  const step = await say(fx, "01번 모모 분류", { room });
   await say(fx, "수정 01번 금액 6500", { user: WIFI, room });
-  const late = await say(fx, "외식", { room });
+  const late = await say(fx, pressText(step, "외식"), { room });
   check(() => ok(late.plain.startsWith("그사이 기록이 바뀌었어요."), `K1 방 그사이 바뀐 기록 알림: ${head(late.plain)}`), "K1 D");
   check(() => eq(`${rowById(fx, momo.added[0]?.id).category}/${rowById(fx, momo.added[0]?.id).amount}/${late.txWrites}`, "기타지출/6500/0", "K1 방 그사이 바뀐 기록은 분류를 바꾸지 않음(저장된 행)"), "K1 D");
   check(() => eq(JSON.stringify(keywordsOf(fx)), "{}", "K1 방 그사이 바뀐 기록은 키워드를 기억하지 않음"), "K1 D");
@@ -221,12 +285,12 @@ await scene(async (fx) => {
   const sky = await say(fx, "하늘 7000원", { room });
   await say(fx, "수정 02번", { room });
   const step = await say(fx, "01번 모모 분류", { room });
-  const pick = await say(fx, "장보기", { room });
+  const pick = await say(fx, pressText(step, "장보기"), { room });
   check(() => ok(step.plain.includes(STEP_HEAD("01")), `K1 방 열린 창 위의 첫 걸음도 엶: ${head(step.plain)}`), "K1 E");
-  check(() => eq(`${rowById(fx, momo.added[0]?.id).category}/${rowById(fx, sky.added[0]?.id).category}/${pick.changed.length}`, "장보기/기타지출/1", "K1 방 열린 창 위의 첫 걸음 뒤 이름은 그 기록만 바꿈"), "K1 E");
+  check(() => eq(`${rowById(fx, momo.added[0]?.id).category}/${rowById(fx, sky.added[0]?.id).category}/${ids(pick.changed)}`, `장보기/기타지출/${momo.added[0]?.id}`, "K1 방 열린 창 위의 첫 걸음 뒤 단추는 그 기록만 바꿈"), "K1 E");
 });
 
-// F. 1:1: 단추는 예전 꼴 그대로, 쓴 첫 걸음 글은 받음.
+// F. 1:1: 저장 답의 단추는 예전 꼴 그대로, 쓴 첫 걸음 글은 받음(분류 단계 단추 = 이름, 보내는 글 = ‘이름(NN번)’).
 await scene(async (fx) => {
   const momo = await say(fx, "모모 6000원");
   const sky = await say(fx, "하늘 7000원");
@@ -234,10 +298,10 @@ await scene(async (fx) => {
   check(() => ok(sky.buttons.length === 3 && sky.buttons.every((b) => /^2026년 12월 7일 수정 02번 하늘 7000원 분류 \S+ #[0-9a-z]{6}$/.test(b.text)), `K1 1:1 저장 답의 분류 단추는 예전 꼴(해·날짜·금액·표식): ${labels(sky).join(" | ")}`), "K1 F");
   const step = await say(fx, "01번 모모 분류");
   notePath("1:1 첫 걸음", step.calls);
-  check(() => ok(step.text.includes(STEP_HEAD("01")) && step.buttons.length === 10, `K1 1:1 에서 쓴 첫 걸음 글도 분류 단계를 엶: ${head(step.text)}`), "K1 F");
+  check(() => ok(step.text.includes(STEP_HEAD("01")) && step.buttons.length === 10 && step.buttons.every((b) => b.text === `${b.label}(01번)`), `K1 1:1 에서 쓴 첫 걸음 글도 분류 단계를 엶(단추 이름 = 분류 이름, 보내는 글 ‘이름(01번)’): ${labels(step).slice(0, 3).join(" | ")}`), "K1 F");
   const pick = await say(fx, "의료/병원");
   notePath("1:1 둘째 걸음", pick.calls);
-  check(() => eq(rowById(fx, momo.added[0]?.id).category, "의료/병원", "K1 1:1 둘째 걸음이 그 기록 분류를 바꿈"), "K1 F");
+  check(() => eq(`${ids(pick.changed)}|${rowById(fx, momo.added[0]?.id).category}`, `${momo.added[0]?.id}|의료/병원`, "K1 1:1 둘째 걸음(이름을 씀)이 그 기록 분류를 바꿈"), "K1 F");
 });
 
 // G. 방: 기록만 구성원 — 저장 답에 분류 단추 없음, 쓴 첫 걸음 글은 거절.
@@ -250,16 +314,195 @@ await scene(async (fx) => {
   check(() => ok(step.plain.includes("‘기록만’으로 정해") && step.changed.length === 0 && editSessions(fx).length === 0, `K1 기록만 구성원의 첫 걸음 글은 거절: ${head(step.plain)}`), "K1 G");
 });
 
-// 바탕 실측(같은 말·같은 장면, 답 뒤의 일까지): 첫 걸음 글 ‘01번 모모 분류’ 는 바탕에서 내용 짐작 길(방 15·1:1 14),
-// 둘째 걸음은 바탕의 ‘수정 01번 분류’ + 이름(방 20·1:1 19 — 같은 분류 단계 길), 어긋난 첫 걸음은 바탕 내용 짐작 길(방 15) 이하.
-const BASE_CALLS = { "방 첫 걸음": 15, "1:1 첫 걸음": 14, "방 둘째 걸음": 20, "1:1 둘째 걸음": 19, "방 첫 걸음 어긋남": 15, "방 한 건 저장": 13, "1:1 한 건 저장": 13, "방 분류 단계 두 길 안내": 8 };
+// H. K1-① 방: 라우터가 다른 명령으로 읽는 분류 이름(‘복구’·‘오늘기록’)은 단추로 내지 않는다(바탕: 분류 이름 ‘복구’ 단추가 지운 02번을 되살렸다).
+//    단추로 낸 이름(‘예산’·‘취소’·‘기록’)은 창에서 그 분류가 되고, 창이 없는 사람이 보내면 명령이 아니라 지난 단추 알림이다.
+await scene(async (fx) => {
+  cats(fx, ["복구", "예산", "취소", "기록", "오늘기록", "외식"]);
+  const room = await newRoom(fx);
+  const momo = await say(fx, "모모 6000원", { room });
+  const sky = await say(fx, "하늘 5000원", { room });
+  await say(fx, "삭제 02번", { room });
+  const step = await say(fx, "01번 모모 분류", { room });
+  check(() => eq(pickNames(step).join(","), "예산,취소,기록,외식", `K1-① 방 명령과 겹치는 이름(복구·오늘기록)은 단추 없음: ${labels(step).join(" | ")}`), "K1 ①");
+  check(() => ok(step.buttons.length > 0 && step.buttons.every((b) => SKILL.kakaoCategoryStepButtonReachesV229165(b.text)), "K1-① 낸 단추 글은 모두 라우터를 지나 분류 고르기로 닿는다(같은 판정)"), "K1 ①");
+  for (const name of ["예산", "기록"]) {
+    const other = await say(fx, `${name}(01번)`, { user: WIFI, room });
+    notePath("방 지난 단추(창 없음)", other.calls);
+    check(() => eq(other.plain, STALE_NONE(name, "01"), `K1-① 창이 없는 사람의 ‘${name}(01번)’ 은 명령이 아니라 지난 단추 알림`), "K1 ①");
+    check(() => eq(writes(other), "0/0/0", `K1-① ‘${name}(01번)’ 쓰기 없음`), "K1 ①");
+  }
+  const pick = await say(fx, pressText(step, "취소"), { room });
+  check(() => eq(`${ids(pick.changed)}|${rowById(fx, momo.added[0]?.id).category}`, `${momo.added[0]?.id}|취소`, `K1-① 창의 ‘취소(01번)’ 단추는 그 기록 분류를 ‘취소’ 로(창 닫기 명령이 아님): ${head(pick.plain)}`), "K1 ①");
+  check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::취소": ["모모"] }), "K1-① 고른 분류로 키워드 기억"), "K1 ①");
+  check(() => eq(`${storedRow(fx, sky.added[0]?.id) ? "있음" : "지움"}|${ids(dayRows(fx))}`, `지움|${momo.added[0]?.id}`, "K1-① 지운 02번은 지운 그대로(되살아나지 않음 — 오늘 기록 = 01번 하나)"), "K1 ①");
+});
+// 창이 다르게 읽는 이름(전각 글자)은 단추 없음 — 같은 판정.
+await scene(async (fx) => {
+  cats(fx, ["２차", "（주）회식", "외식"]);
+  const room = await newRoom(fx);
+  await say(fx, "모모 6000원", { room });
+  const step = await say(fx, "01번 모모 분류", { room });
+  check(() => eq(pickNames(step).join(","), "외식", `K1-① 방 창이 다르게 읽는 이름(２차·（주）회식)은 단추 없음: ${labels(step).join(" | ")}`), "K1 ①");
+});
 
-// ── K2 ‘X랑/하고 Y 금액’ 앞 조각 ───────────────────────────────────────────────────────────────────────────────
+// I. K1-② 두 카드(방·1:1): 앞 카드의 단추를 뒤에 연 창에서 누르면 아무것도 바꾸지 않고 알린다(창 그대로). 바탕: 앞 카드의 ‘외식’ 이 02번을 바꾸고 ‘하늘’ 을 기억했다.
+for (const where of ["방", "1:1"]) {
+  await scene(async (fx) => {
+    const room = where === "방" ? await newRoom(fx) : "";
+    const momo = await say(fx, "모모 6000원", { room });
+    const sky = await say(fx, "하늘 7000원", { room });
+    const c1 = await say(fx, "01번 모모 분류", { room });
+    const c2 = await say(fx, "02번 하늘 분류", { room });
+    check(() => eq(`${pressText(c1, "외식")}|${pressText(c2, "외식")}`, "외식(01번)|외식(02번)", `K1-② [${where}] 두 카드의 같은 이름 단추는 보내는 글이 다르다`), "K1 ②");
+    const stale = await say(fx, pressText(c1, "외식"), { room });
+    notePath(`${where} 지난 카드 단추`, stale.calls);
+    check(() => ok(stale.plain.startsWith(STALE_OPEN("외식", "01", "02")), `K1-② [${where}] 앞 카드 단추는 알림만: ${head(stale.plain)}`), "K1 ②");
+    check(() => eq(`${writes(stale)}|${JSON.stringify(keywordsOf(fx))}`, "0/0/0|{}", `K1-② [${where}] 앞 카드 단추는 기록·키워드를 쓰지 않음`), "K1 ②");
+    check(() => eq(stale.buttons.map((b) => b.text).join(","), c2.buttons.map((b) => b.text).join(","), `K1-② [${where}] 알림에 지금 창(02번)의 단추를 다시 냄`), "K1 ②");
+    const open = editSessions(fx).find((s) => String(s.entryId) === String(sky.added[0]?.id));
+    check(() => eq(`${open?.step}/${open?.field}/${open?.entryNo}`, "awaiting_value/category/02", `K1-② [${where}] 02번 창은 그대로`), "K1 ②");
+    const pick = await say(fx, pressText(c2, "외식"), { room });
+    check(() => eq(`${ids(pick.changed)}|${rowById(fx, sky.added[0]?.id).category}|${rowById(fx, momo.added[0]?.id).category}`, `${sky.added[0]?.id}|외식|기타지출`, `K1-② [${where}] 지금 카드의 단추는 02번만 바꿈`), "K1 ②");
+    check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["하늘"] }), `K1-② [${where}] 키워드는 02번 낱말만 기억`), "K1 ②");
+  });
+}
+
+// J. K1-③ 방: 두 사람이 같은 ‘모모 6000원’ — 앞 기록을 지운 뒤 옛 첫 걸음 단추는 지금 01번(남의 기록)을 연다. 카드가 지출자 이름을 보이고, 바뀌는 것은 카드에 보인 그 기록이다.
+await scene(async (fx) => {
+  const room = await newRoom(fx);
+  const mine = await say(fx, "모모 6000원", { room });
+  const theirs = await say(fx, "모모 6000원", { user: WIFI, room });
+  await say(fx, "삭제 01번", { room });
+  const oldButton = mine.buttons.find((b) => /^\d{2}번 모모 분류$/.test(b.text))?.text || "";
+  const step = await say(fx, oldButton, { room });
+  check(() => ok(oldButton === "01번 모모 분류" && lines(step).includes("기록: 모모 / 6,000원 / 2026-12-07 (WIFI♥)"), `K1-③ 남의 기록을 연 카드에 지출자 이름: ${head(step.plain)}`), "K1 ③");
+  const pick = await say(fx, pressText(step, "외식"), { room });
+  check(() => eq(`${ids(pick.changed)}|${rowById(fx, theirs.added[0]?.id).category}|${storedRow(fx, mine.added[0]?.id) ? "있음" : "지움"}|${ids(dayRows(fx))}`, `${theirs.added[0]?.id}|외식|지움|${theirs.added[0]?.id}`, "K1-③ 바뀌는 기록 = 카드에 보인 기록(내 지운 기록은 지운 그대로)"), "K1 ③");
+  check(() => ok(pick.plain.includes("기록: 모모 / 6,000원 / 2026-12-07 (WIFI♥)"), `K1-③ 바꾼 뒤 답도 같은 기록 줄: ${head(pick.plain)}`), "K1 ③");
+});
+
+// K. K1-④ (방·1:1): 고를 때 그 말 때 읽은 지금 분류 목록으로 다시 본다 — 사용자 분류를 읽지 못하면 읽기 실패 답, 창을 연 뒤 웹에서 지운 분류는 바꾸지 않고 알림.
+//    바탕: 읽지 못해도·지운 뒤에도 ‘나의분류’ 로 바꾸고 키워드를 기억했다. 둘 다 창은 그대로, 쓰기 0.
+for (const where of ["방", "1:1"]) {
+  await scene(async (fx) => {
+    cats(fx, ["나의분류", "외식"]);
+    const room = where === "방" ? await newRoom(fx) : "";
+    const momo = await say(fx, "모모 6000원", { room });
+    const step = await say(fx, "01번 모모 분류", { room });
+    check(() => eq(pickNames(step).join(","), "나의분류,외식", `K1-④ [${where}] 사용자 분류 단추`), "K1 ④");
+    const restore = failCategoryReads();
+    let unknown;
+    try { unknown = await say(fx, pressText(step, "나의분류"), { room }); } finally { restore(); }
+    notePath(`${where} 분류 읽기 실패`, unknown.calls);
+    check(() => ok(unknown.plain.startsWith(UNKNOWN) && unknown.buttons.map((b) => b.text).join(",") === step.buttons.map((b) => b.text).join(","), `K1-④ [${where}] 사용자 분류를 읽지 못하면 읽기 실패 답(단추 그대로): ${head(unknown.plain)}`), "K1 ④");
+    check(() => eq(`${writes(unknown)}|${JSON.stringify(keywordsOf(fx))}`, "0/0/0|{}", `K1-④ [${where}] 읽기 실패는 기록·키워드를 쓰지 않음`), "K1 ④");
+    cats(fx, ["외식"]);
+    const gone = await say(fx, where === "방" ? pressText(step, "나의분류") : "나의분류", { room });
+    notePath(`${where} 지운 분류`, gone.calls);
+    check(() => ok(gone.plain.startsWith(GONE("나의분류", "01")) && gone.buttons.map((b) => b.text).join(",") === "외식(01번)", `K1-④ [${where}] 지운 분류(${where === "방" ? "단추" : "이름을 씀"})는 알리고 남은 단추만: ${head(gone.plain)} ${labels(gone).join("|")}`), "K1 ④");
+    check(() => eq(`${writes(gone)}|${rowById(fx, momo.added[0]?.id).category}|${JSON.stringify(keywordsOf(fx))}`, "0/0/0|기타지출|{}", `K1-④ [${where}] 지운 분류는 기록·키워드를 쓰지 않음`), "K1 ④");
+    const pick = await say(fx, pressText(step, "외식"), { room });
+    check(() => eq(`${ids(pick.changed)}|${rowById(fx, momo.added[0]?.id).category}|${JSON.stringify(keywordsOf(fx))}`, `${momo.added[0]?.id}|외식|${JSON.stringify({ "expense::외식": ["모모"] })}`, `K1-④ [${where}] 창은 그대로 — 남은 단추로 고름`), "K1 ④");
+  });
+}
+
+// L. K1-⑤ (방·1:1): 띄어쓰기가 든 이름도 단추, 14자를 넘는 단추 글의 이름은 단추가 없고 이름을 보내면 받는다. 번호 답 = 보인 단추 차례(바탕: 보인 단추와 다른 전체 목록 차례).
+for (const where of ["방", "1:1"]) {
+  await scene(async (fx) => {
+    cats(fx, ["아주아주긴사용자분류명", "긴 이름", "목록둘"]);
+    const room = where === "방" ? await newRoom(fx) : "";
+    const momo = await say(fx, "모모 6000원", { room });
+    const sky = await say(fx, "하늘 7000원", { room });
+    const step = await say(fx, "01번 모모 분류", { room });
+    check(() => eq(pickNames(step).join(","), "긴 이름,목록둘", `K1-⑤ [${where}] 단추 = 띄어 쓴 이름 포함, 14자를 넘는 단추 글의 이름 없음: ${labels(step).join(" | ")}`), "K1 ⑤");
+    const first = await say(fx, "1", { room });
+    check(() => eq(`${ids(first.changed)}|${rowById(fx, momo.added[0]?.id).category}`, `${momo.added[0]?.id}|긴 이름`, `K1-⑤ [${where}] 번호 ‘1’ = 첫 단추 ‘긴 이름’: ${head(first.plain)}`), "K1 ⑤");
+    await say(fx, "02번 하늘 분류", { room });
+    const typed = await say(fx, "아주아주긴사용자분류명", { room });
+    check(() => eq(`${ids(typed.changed)}|${rowById(fx, sky.added[0]?.id).category}`, `${sky.added[0]?.id}|아주아주긴사용자분류명`, `K1-⑤ [${where}] 단추가 없는 긴 이름은 이름을 보내면 받음: ${head(typed.plain)}`), "K1 ⑤");
+    check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::긴 이름": ["모모"], "expense::아주아주긴사용자분류명": ["하늘"] }), `K1-⑤ [${where}] 키워드 둘 기억`), "K1 ⑤");
+  });
+}
+
+// M. K1-② 창 밖의 단추 글(방·1:1): 창 없음·창 만료·다른 단계(내용)의 창 — 아무것도 바꾸지 않고 알림(바탕: 못 알아들음·내용을 ‘외식’ 으로 바꿈). 내용 단계 창은 그대로 이어진다.
+for (const where of ["방", "1:1"]) {
+  await scene(async (fx) => {
+    const room = where === "방" ? await newRoom(fx) : "";
+    const momo = await say(fx, "모모 6000원", { room });
+    for (const text of ["외식(01번)", "긴 이름(01번)"]) {
+      const none = await say(fx, text, { room });
+      notePath(`${where} 지난 단추(창 없음)`, none.calls);
+      check(() => eq(`${none.plain}|${writes(none)}`, `${STALE_NONE(pickOf(text).name, "01")}|0/0/0`, `K1-② [${where}] 창 없는 ‘${text}’ 는 알림만`), "K1 창 밖");
+    }
+    const step = await say(fx, "01번 모모 분류", { room });
+    ageSessions(fx, 6 * 60 * 1000);
+    const expired = await say(fx, pressText(step, "외식"), { room });
+    notePath(`${where} 지난 단추(창 만료)`, expired.calls);
+    check(() => eq(`${expired.plain}|${writes(expired)}`, `${STALE_NONE("외식", "01")}|0/0/0`, `K1-② [${where}] 만료된 창의 단추는 알림만`), "K1 창 밖");
+    await say(fx, "수정 01번", { room });
+    await say(fx, "4", { room });
+    const memoStep = await say(fx, pressText(step, "외식"), { room });
+    notePath(`${where} 지난 단추(다른 단계)`, memoStep.calls);
+    check(() => eq(`${memoStep.plain}|${writes(memoStep)}|${rowById(fx, momo.added[0]?.id).memo}`, `${STALE_STEP("외식", "01", "01")}|0/0/0|모모`, `K1-② [${where}] 내용 단계 창의 분류 단추 글은 메모가 되지 않음`), "K1 창 밖");
+    const memo = await say(fx, "점심", { room });
+    check(() => eq(`${ids(memo.changed)}|${rowById(fx, momo.added[0]?.id).memo}|${rowById(fx, momo.added[0]?.id).category}`, `${momo.added[0]?.id}|점심|기타지출`, `K1-② [${where}] 알림 뒤 내용 단계 창은 그대로 이어짐: ${head(memo.plain)}`), "K1 창 밖");
+  });
+}
+
+// N. 판정 단위: 단추로 내는 글 = 라우터를 지나 분류 고르기로 닿는 글(skill-handler 의 한 판정을 단추·라우터가 같이 쓴다).
+check(() => {
+  const reach = (t) => SKILL.kakaoCategoryStepButtonReachesV229165(t);
+  eq(["외식(01번)", "취소(01번)", "예산(01번)", "기록(01번)", "도움말(01번)", "긴 이름(01번)", "외식 (01번)", "@말해가계부 외식(01번)"].map(reach).join(","), "true,true,true,true,true,true,true,true", "K1-① 판정: 분류 고르기로 닿는 글");
+  eq(["복구(01번)", "삭제(01번)", "수정(01번)", "오늘기록(01번)", "요약(01번)", "정산(01번)", "어제(01번)", "기록방법(01번)", "외식(1번)", "외식(001번)", "외식"].map(reach).join(","),
+    "false,false,false,false,false,false,false,false,false,false,false", "K1-① 판정: 다른 명령·꼴이 다른 글은 아님");
+  // 열린 창까지 가는 동안 글이 바뀌는 이름(전각 숫자·괄호·빗금 — 창은 ‘2차’·‘카페/간식’ 으로 읽거나 고르기로 못 읽는다)은 단추로 내지 않는다(눌러도 고를 수 없는 단추).
+  eq(["２차(01번)", "（주）회식(01번)", "카페／간식(01번)"].map(reach).join(","), "false,false,false", "K1-① 판정: 창이 다르게 읽는 글은 아님");
+  eq([EDIT.kakaoCategoryStepPickTextV229165("긴 이름", "01"), EDIT.kakaoCategoryStepPickTextV229165("아주아주긴사용자분류명", "01"), EDIT.kakaoCategoryStepPickTextV229165("외식", "1")].join("|"),
+    "긴 이름(01번)||", "K1-② 단추 글: 14자 안만·번호 두 자리만");
+  eq(JSON.stringify(pickOf("긴 이름(12번)")), JSON.stringify({ name: "긴 이름", seq: 12, entryNo: "12" }), "K1-② 단추 글 읽기");
+}, "K1 판정 단위");
+
+// O. 1:1 저장 답의 한 번에 바꾸는 단추: 표식(기록 id 해시 여섯 글자)에 ‘xx’ 와 숫자 둘 이상이 붙으면 다듬기의 카드 번호 가리기가 표식을 지웠다 — 바탕은 ‘단추의 글과 달라’ 로
+//    거절(무작위 id 의 0.03% 안팎). 표식이 그렇게 지워지는 id 를 정해 두고 저장한 뒤 실제 단추를 누른다(창 없음·열린 수정 창 위).
+const uuidOf = (label) => { const h = crypto.createHash("sha256").update(label).digest("hex"); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
+const markButton = (id) => EDIT.kakaoCategoryButtonTextV229162({ seq: 1, word: "하늘", category: "외식", date: TODAY, amount: 7000, id });
+const markEaten = (text) => !AMOUNT.normalizeText(text).endsWith(text.slice(-6));
+const MASKED_IDS = [];
+for (let i = 0; MASKED_IDS.length < 40 && i < 400000; i += 1) { const id = uuidOf(`v229165-kakao-fixes-mark-${i}`); if (markEaten(markButton(id))) MASKED_IDS.push(id); }
+async function sayWithIds(fx, utterance, list, options = {}) {
+  const queue = [...list];
+  let spare = 0;
+  Object.defineProperty(globalThis.crypto, "randomUUID", { configurable: true, value: () => queue.shift() || uuidOf(`v229165-kakao-fixes-spare-${spare++}`) });
+  try { return await say(fx, utterance, options); } finally { delete globalThis.crypto.randomUUID; }
+}
+check(() => ok(MASKED_IDS.length === 40, `O 표식이 지워지는 id 40개를 정해진 글에서 찾음(${MASKED_IDS.length})`), "O 표식");
+for (const opened of [false, true]) {
+  await scene(async (fx) => {
+    const saved = await sayWithIds(fx, "하늘 7000원", MASKED_IDS);
+    const rowId = saved.added[0]?.id;
+    const button = saved.buttons.find((b) => b.label === "외식")?.text || "";
+    check(() => ok(MASKED_IDS.includes(rowId) && button === markButton(rowId) && markEaten(button), `O 1:1 저장 답 단추의 표식이 다듬기에 지워짐(${button.slice(-8)} → ${AMOUNT.normalizeText(button).slice(-8)})`), "O 표식");
+    if (opened) await say(fx, "수정 01번");
+    const pressed = await say(fx, button);
+    notePath(opened ? "1:1 가린 표식 단추(열린 창)" : "1:1 가린 표식 단추", pressed.calls);
+    check(() => ok(pressed.plain.startsWith("✅ 01번 분류를 '외식'으로 변경했어요."), `O 1:1 표식이 지워지는 단추도 받음${opened ? "(열린 수정 창 위)" : ""}: ${head(pressed.plain)}`), "O 표식");
+    check(() => eq(`${ids(pressed.changed)}|${rowById(fx, rowId).category}|${pressed.txWrites}|${JSON.stringify(keywordsOf(fx))}`, `${rowId}|외식|1|${JSON.stringify({ "expense::외식": ["하늘"] })}`, `O 1:1 그 기록만 바뀌고 키워드 기억${opened ? "(열린 수정 창 위)" : ""}`), "O 표식");
+  });
+}
+// 받는 쪽 단위: 다듬기 전 원문에서 정확한 꼴만 읽는다(받는 범위는 넓히지 않음 — 표식 꼴이 다르거나 금액 0·날짜 다름이면 예전처럼 다듬은 글로 판정).
+check(() => {
+  const button = markButton(MASKED_IDS[0]);
+  const parsed = EDIT.parseKakaoGuardedCategoryEditV229162(AMOUNT.normalizeText(button), { original: button });
+  eq(`${parsed?.seq}|${parsed?.word}|${parsed?.category}|${parsed?.amount}|${parsed?.mark}|${parsed?.date}`, `1|하늘|외식|7000|${button.slice(-6)}|${TODAY}`, "O 다듬기 전 원문의 단추 꼴을 그대로 읽음");
+  eq(EDIT.parseKakaoGuardedCategoryEditV229162(AMOUNT.normalizeText(button), { original: `${button}x` })?.mark ?? "", "", "O 표식 뒤에 글자가 붙은 원문은 정확한 꼴이 아님");
+}, "O 표식");
+
+// ── K2 ‘X랑/이랑 Y 금액’ 앞 조각 ───────────────────────────────────────────────────────────────────────────────
 const K2_JOIN = [
   ["gs25 삼김이랑 쫀디기 1500", { amount: 1500, category: "편의점", memo: "gs25 삼김이랑 쫀디기", date: TODAY }],
   ["떡볶이랑 튀김 합쳐서 11000", { amount: 11000, category: "외식", memo: "떡볶이랑 튀김 합쳐서", date: TODAY }],
   ["어제 다이소 수정액이랑 형광펜 3200", { amount: 3200, category: "생활용품", memo: "다이소 수정액이랑 형광펜", date: "2026-12-06" }],
-  ["떡볶이하고 튀김 11000 카드", { amount: 11000, category: "외식", memo: "떡볶이하고 튀김", date: TODAY, pay: "카드" }],
+  ["떡볶이랑 튀김 11000 카드", { amount: 11000, category: "외식", memo: "떡볶이랑 튀김", date: TODAY, pay: "카드" }],
   // 나눈 한 건의 분류가 이미 정해졌으면 그대로(원문·메모만 줄 전체).
   ["김밥이랑 커피 9000", { amount: 9000, category: "카페/간식", memo: "김밥이랑 커피", date: TODAY }],
   ["친구랑 술 5만원", { amount: 50000, category: "외식", memo: "친구랑 술", date: TODAY }],
@@ -275,6 +518,12 @@ const K2_SAME = [
   // 앞 조각에 ‘원’ 없는 한글 금액(‘만오천’)이 있으면 줄 전체 메모가 저장 금액과 어긋나 보이므로 나눈 그대로(바탕처럼 커피 몫만 — 택시 몫이 빠지는 것은 바탕 그대로다).
   ["택시 만오천이랑 커피 4500", [{ amount: 4500, category: "카페/간식", memo: "커피", raw: "커피 4500" }]],
   ["김밥 3000 라면 4000", [{ amount: 3000, category: "외식", memo: "김밥", raw: "김밥 3000" }, { amount: 4000, category: "외식", memo: "라면", raw: "라면 4000" }]],
+  // Codex 처음 검토 K2-⑦: ‘하고’ 는 동사일 수 있다(‘운동하고’·‘청소하고’) — 합치지 않고 앞 판 그대로(바탕: [운동]·[생활용품]·‘떡볶이하고 튀김’ [외식]).
+  ["운동하고 물 1500", [{ amount: 1500, category: "기타지출", memo: "물", raw: "물 1500" }]],
+  ["청소하고 물 1500", [{ amount: 1500, category: "기타지출", memo: "물", raw: "물 1500" }]],
+  ["떡볶이하고 튀김 11000 카드", [{ amount: 11000, category: "기타지출", memo: "튀김", raw: "튀김 11000 카드" }]],
+  // Codex 처음 검토 K2-⑪: 버린 조각은 줄의 실제 자리로 찾는다 — 쉼표 뒤 ‘택시’ 는 ‘랑’ 앞 조각이 아니다(바탕: 메모 ‘택시랑 커피 , 택시’).
+  ["택시랑 커피 4500, 택시", [{ amount: 4500, category: "카페/간식", memo: "커피", raw: "커피 4500" }]],
 ];
 for (const where of ["1:1", "방"]) {
   for (const [utterance, want] of K2_JOIN) {
@@ -287,6 +536,7 @@ for (const where of ["1:1", "방"]) {
       check(() => eq(`${row?.amount}|${row?.date}|${row?.type}|${row?.category}|${row?.memo}|${row?.raw}|${row?.pay}`,
         `${want.amount}|${want.date}|expense|${want.category}|${want.memo}|${utterance}|${want.pay || ""}`, `K2 [${where}] ‘${utterance}’ 저장 행(원문 = 받은 글, 메모 = 줄 전체, 금액·날짜 그대로)`), "K2");
       check(() => ok(!reply.plain.includes("금액을 읽지 못해 저장하지 않은 말"), `K2 [${where}] ‘${utterance}’ 앞 조각을 못 읽은 말로 알리지 않음: ${head(reply.plain)}`), "K2");
+      check(() => ok(!!storedRow(fx, row?.id) && !Object.keys(storedRow(fx, row?.id)).some((key) => /legacy/i.test(key)), `K2 [${where}] ‘${utterance}’ 앞 판 원문(중복 판정용)은 DB 칸으로 보내지 않음`), "K2");
     });
   }
   for (const [utterance, want] of K2_SAME) {
@@ -303,6 +553,20 @@ for (const where of ["1:1", "방"]) {
     const b = await say(fx, "편의점 김밥이랑 바나나우유 3800", { room, gap: 200 });
     const c = await say(fx, "편의점 김밥이랑 바나나우유 3800", { room, gap: 200 });
     check(() => eq(`${a.added.length}/${b.added.length}/${c.added.length}`, "1/1/0", `K2 [${where}] 앞 조각이 다른 두 말은 둘 다 저장, 같은 말 다시 보내기는 중복: ${head(c.plain)}`), "K2");
+  });
+  // Codex 처음 검토 K2-⑥(㉒): 배포 직전에 앞 판이 원문 = 나눈 조각으로 저장한 같은 말을 120초 안에 다시 보내면 중복이다(바탕: 원문이 달라 한 번 더 저장 — 거래 2건·합계 3,000원).
+  await scene(async (fx) => {
+    fx.db.__kakao_request_unique = true;
+    const room = where === "방" ? await newRoom(fx) : "";
+    const line = "gs25 삼김이랑 쫀디기 1500";
+    const first = await say(fx, line, { room });
+    const legacy = storedRow(fx, first.added[0]?.id);
+    // 앞 판(V22.9.164)이 이 말을 저장한 꼴: 원문·메모 = 나눈 조각, 분류 = 기본, 20초 전(실제 시각 — 중복 창은 실제 Date.now() 로 잰다).
+    Object.assign(legacy || {}, { raw_text: "쫀디기 1500", memo: "쫀디기", category: "기타지출", created_at: new Date(Date.now() - 20000).toISOString() });
+    const again = await say(fx, line, { room });
+    notePath(`${where} 앞 판 꼴 다시 보내기`, again.calls);
+    check(() => ok(again.plain.includes("중복 저장 안 함 1건"), `K2-⑥ [${where}] 앞 판 꼴 행 뒤 같은 말은 중복: ${head(again.plain)}`), "K2 ⑥");
+    check(() => eq(`${again.added.length}/${again.txWrites}/${dayRows(fx).length}/${dayRows(fx).reduce((sum, r) => sum + r.amount, 0)}`, "0/0/1/1500", `K2-⑥ [${where}] 거래 수 1·합계 1,500원 그대로`), "K2 ⑥");
   });
   // 원문이 줄 전체라 저장 전 안전망이 앞 조각의 날짜 말도 본다(바탕은 ‘어제는’ 을 못 보고 오늘로 저장했다).
   await scene(async (fx) => {
@@ -328,6 +592,8 @@ check(() => {
 check(() => {
   const rows = PARSER.parseMultipleTransactions("gs25 삼김이랑 바나나우유 3800", {});
   eq(`${rows.length}|${JSON.stringify(rows.unread || null)}`, "1|null", "K2 해석기: 줄 전체로 쓴 앞 조각은 읽지 못한 말 목록에서 뺀다");
+  eq(PARSER.parseMultipleTransactions("gs25 삼김이랑 쫀디기 1500", {}).map((r) => `${r.raw_text}|${r.legacyRawV229165}`).join(" / "), "gs25 삼김이랑 쫀디기 1500|쫀디기 1500", "K2-⑥ 해석기: 합친 한 건에 앞 판 원문(나눈 조각)을 남김");
+  eq(PARSER.parseMultipleTransactions("운동하고 물 1500", {}).map((r) => `${r.raw_text}|${r.legacyRawV229165 ?? "-"}`).join(" / "), "물 1500|-", "K2-⑦ 해석기: ‘하고’ 는 합치지 않음");
 }, "K2 해석기");
 
 // ── K3 띄어 쓴 건물 번호 ───────────────────────────────────────────────────────────────────────────────────────
@@ -340,6 +606,9 @@ const K3_ASK = [
   ["101 동 1203 호 관리비 50000원", building("101", "동")],
   ["101 동 관리비 5만원", building("101", "동")],
   ["101 동 관리비 187000", building("101", "동")],
+  // Codex 처음 검토 K3-⑧: ‘동·호’ 바로 뒤에 조사가 붙은 꼴(바탕: 101원·금액 두 건 저장).
+  ["101 동의 관리비 50000원", building("101", "동")],
+  ["101 호에 택배비 3000원", building("101", "호")],
 ];
 const K3_SAME = [
   ["101동 관리비 50000원", "50000|관리비|101동 관리비"],
@@ -347,16 +616,21 @@ const K3_SAME = [
   ["커피 4500 동생 빵 3000원", "4500|카페/간식|커피 / 3000|카페/간식|동생 빵"],
   ["어묵 3000 호떡 2000원", "3000|기타지출|어묵 / 2000|카페/간식|호떡"],
   ["커피 2 잔 9000원", "9000|카페/간식|커피 2 잔"],
+  ["커피 4500 동안 기다림", "4500|카페/간식|커피 동안 기다림"],
 ];
 const K3_OTHER_ASK = [
-  // 띄어 쓴 외화 ‘N 동’ 은 앞 판 외화 되묻기가 먼저 받는다.
+  // 띄어 쓴 외화 ‘N 동’ 은 앞 판 외화 되묻기가 먼저 받는다(조사가 붙은 ‘N 동에’ 도).
   ["쌀국수 50000 동", CURRENCY],
   ["쌀국수 5000 동 커피 3000원", CURRENCY],
+  ["101 동에 관리비 50000원", CURRENCY],
 ];
 // ── K4 남이 낸 돈 ─────────────────────────────────────────────────────────────────────────────────────────────
 const PAID_BY_OTHER = "다른 사람이 낸 돈으로 보여서 저장하지 않았어요.\n내가 낸 돈이면 앞에 ‘지출’ 을 붙여 다시 보내 주세요.\n예: 지출 밥 12000원";
 const K4_ASK = ["치킨 24000원 친구가 냈어", "친구가 24000원 냈어", "회사에서 사준 점심 12000원", "회사에서 사 준 점심 12000원", "엄마가 카드로 결제했어 옷 50000원",
-  "동생이 계산함 치킨 24000원", "팀장님이 내주셨어 점심 15000원", "나는 친구가 냈어 24000원"];
+  "동생이 계산함 치킨 24000원", "팀장님이 내주셨어 점심 15000원", "나는 친구가 냈어 24000원",
+  // Codex 처음 검토 K4-⑨: 남 주어 뒤의 전언형(바탕: 말한 사람의 지출로 저장).
+  "친구가 치킨 24000원 냈대", "친구가 치킨 24000원 냈대요", "엄마가 옷 50000원 내줬대", "친구가 치킨 24000원 냈다고", "친구가 치킨 24000원 샀대", "선배가 밥 12000원 사줬대",
+  "선배가 커피 4500원 쐈대", "친구가 밥 12000원 계산했대"];
 const K4_SAME = [
   ["회사에서 냈어 24000원", "24000|기타지출|회사"],
   ["내가 냈어 치킨 24000원", "24000|외식|내가 치킨"],
@@ -370,10 +644,28 @@ const K4_SAME = [
   ["부장님이 2차는 니가 내라 해서 냈다ㅠㅠ 호프집 64000", "64000|외식|부장님이 2차는 니가 내라 해서 냈다ㅠㅠ 호프집"],
   ["선생님이 보충수업 따로 잡아주셔서 교재비 18000원 냈어요", "18000|교육/학습|선생님이 보충수업 따로 잡아주셔서 교재비 냈어요"],
   ["친구가 같이 보자해서 넷플 결제함 13500", "13500|기타지출|친구가 같이 보자해서 넷플 결제함"],
+  // 전언형은 남 주어가 있을 때만(주어 없는 ‘냈대’ 는 그대로), ‘샀어’ 는 들은 말이 아니라 그대로(앞 판과 같음).
+  ["치킨 24000원 냈대", "24000|외식|치킨 냈대"],
+  ["친구가 치킨 24000원 샀어", "24000|외식|친구가 치킨"],
+];
+// ── W5 외화·대출 이자(카카오 쪽) ────────────────────────────────────────────────────────────────────────────────
+const TYPE_ASK = (said) => `수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n쓴 돈이면 ‘지출 ${said}’, 들어온 돈이면 ‘수입 ${said}’처럼 앞에 구분을 붙여 다시 보내 주세요.`;
+const W5_ASK = [
+  // 바탕·앞 판: 100원·10,000원(여행·외식), 100원, 100원으로 저장.
+  ["호텔 백 유로", CURRENCY], ["라멘 만 엔", CURRENCY], ["호텔 100 유로였어요", CURRENCY], ["호텔 100 불입니다", CURRENCY],
+  // 바탕·앞 판: 수입 [이자배당] 으로 저장.
+  ["마통 이자 30000원 은행에 입금", TYPE_ASK("마통 이자 30000원 은행에 입금")], ["주담대 원리금 이자 80000원", TYPE_ASK("주담대 원리금 이자 80000원")],
+];
+const W5_SAME = [
+  ["백엔드 강의 30000원", "expense|30000|교육/학습|백엔드 강의"],
+  ["엔화 환전 수수료 3000원", "expense|3000|세금/수수료|엔화 환전 수수료"],
+  ["대출 이자 30000원 받음", "income|30000|이자배당|대출 이자"],
+  ["마통 이자 30000원 입금됨", "income|30000|이자배당|마통 이자"],
+  ["적금 이자 30000원 입금", "income|30000|이자배당|적금 이자"],
 ];
 const ASK_CALLS = { "1:1": 3, "방": 7 };
 for (const where of ["1:1", "방"]) {
-  const askCases = [...K3_ASK.map(([u, t]) => [u, t, "K3"]), ...K3_OTHER_ASK.map(([u, t]) => [u, t, "K3 외화"]), ...K4_ASK.map((u) => [u, PAID_BY_OTHER, "K4"])];
+  const askCases = [...K3_ASK.map(([u, t]) => [u, t, "K3"]), ...K3_OTHER_ASK.map(([u, t]) => [u, t, "K3 외화"]), ...K4_ASK.map((u) => [u, PAID_BY_OTHER, "K4"]), ...W5_ASK.map(([u, t]) => [u, t, "W5"])];
   for (const [utterance, want, tag] of askCases) {
     await scene(async (fx) => {
       const room = where === "방" ? await newRoom(fx) : "";
@@ -383,6 +675,7 @@ for (const where of ["1:1", "방"]) {
       check(() => eq(`${reply.added.length}/${reply.txWrites}/${dayRows(fx).length}`, "0/0/0", `${tag} [${where}] ‘${utterance}’ 저장하지 않음(저장된 행 0)`), tag);
       check(() => ok(reply.calls <= ASK_CALLS[where], `${tag} [${where}] ‘${utterance}’ 되묻기 DB 호출 ${reply.calls} ≤ ${ASK_CALLS[where]}`), tag);
       if (where === "방" && tag === "K3") check(() => ok(reply.raw.includes("예: @말해가계부 "), "K3 [방] 예시 줄에 봇 부르기"), tag);
+      if (where === "1:1" && want.startsWith("수입인지 지출인지")) check(() => eq(labels(reply).join(" | "), `지출로 기록→지출 ${utterance} | 수입으로 기록→수입 ${utterance}`, `W5 [1:1] ‘${utterance}’ 구분 단추`), tag);
     });
   }
   for (const [utterance, want, tag] of [...K3_SAME.map(([u, w]) => [u, w, "K3"]), ...K4_SAME.map(([u, w]) => [u, w, "K4"])]) {
@@ -390,6 +683,13 @@ for (const where of ["1:1", "방"]) {
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, utterance, { room });
       check(() => eq(reply.added.map((r) => `${r.amount}|${r.category}|${r.memo}`).join(" / "), want, `${tag} [${where}] ‘${utterance}’ 은 예전처럼 저장`), tag);
+    });
+  }
+  for (const [utterance, want] of W5_SAME) {
+    await scene(async (fx) => {
+      const room = where === "방" ? await newRoom(fx) : "";
+      const reply = await say(fx, utterance, { room });
+      check(() => eq(reply.added.map((r) => `${r.type}|${r.amount}|${r.category}|${r.memo}`).join(" / "), want, `W5 [${where}] ‘${utterance}’ 은 예전처럼 저장`), "W5");
     });
   }
 }
@@ -400,16 +700,32 @@ check(() => {
   eq(rows.map((r) => r.amount).join(","), "101,50000", "K3 해석기: 띄어 쓴 ‘101 동’ 의 101 이 따로 한 건이 된다(되묻기가 막는 저장)");
   eq(GUARDS.kakaoRecordGuardV229120(text, rows, TODAY)?.kind, "building_number", "K3 안전망: 그 수가 기록이 됐으면 건물 번호 되묻기");
   eq(GUARDS.kakaoRecordGuardV229120(text, rows.filter((r) => r.amount !== 101), TODAY)?.kind ?? "save", "save", "K3 안전망: 그 수가 기록이 아니면 묻지 않는다");
+  const josa = "101 동의 관리비 50000원";
+  eq(GUARDS.kakaoRecordGuardV229120(josa, PARSER.parseMultipleTransactions(josa, {}), TODAY)?.kind, "building_number", "K3-⑧ 안전망: 조사가 붙은 ‘101 동의’ 도 건물 번호");
 }, "K3 안전망");
 
 // ── DB 호출 ───────────────────────────────────────────────────────────────────────────────────────────────────
+// 바탕 실측(같은 말·같은 장면, 답 뒤의 일까지 — 있는 모드): 첫 걸음 글 ‘01번 모모 분류’ 는 바탕에서 내용 짐작 길(방 15·1:1 14), 둘째 걸음은 바탕의 ‘수정 01번 분류’ + 이름
+// (방 20·1:1 19 — 같은 분류 단계 길), 어긋난 첫 걸음은 바탕 내용 짐작 길(방 15) 이하. 지난 단추·지운 분류·읽기 실패는 바탕에서 같은 단추(바탕 단추 글 = 이름)를 눌렀을 때 —
+// 바탕은 앞 카드 단추로 뒤 기록을 바꾸고(방 20·1:1 19), 읽지 못해도·지운 뒤에도 바꿨다(방 19·20, 1:1 18·19). 창 없음·만료·다른 단계는 바탕의 못 알아들음(방 7·8, 1:1 6·7)·
+// 내용 바꾸기(방 14·1:1 13). 1:1 표식 단추는 바탕에서 표식이 지워지지 않는 같은 단추(22·열린 창 23), 앞 판 꼴 다시 보내기는 바탕 저장 길(13).
+const BASE_CALLS = { "방 첫 걸음": 15, "1:1 첫 걸음": 14, "방 둘째 걸음": 20, "1:1 둘째 걸음": 19, "방 첫 걸음 어긋남": 15, "방 한 건 저장": 13, "1:1 한 건 저장": 13, "방 분류 단계 두 길 안내": 8,
+  "방 지난 카드 단추": 20, "1:1 지난 카드 단추": 19, "방 분류 읽기 실패": 19, "1:1 분류 읽기 실패": 18, "방 지운 분류": 20, "1:1 지운 분류": 19,
+  "방 지난 단추(창 없음)": 7, "1:1 지난 단추(창 없음)": 6, "방 지난 단추(창 만료)": 8, "1:1 지난 단추(창 만료)": 7, "방 지난 단추(다른 단계)": 14, "1:1 지난 단추(다른 단계)": 13,
+  "1:1 가린 표식 단추": 22, "1:1 가린 표식 단추(열린 창)": 23, "1:1 앞 판 꼴 다시 보내기": 13, "방 앞 판 꼴 다시 보내기": 13 };
+// 알림만 하는 지난 단추는 DB 를 거의 부르지 않는다(창 읽기 — 고친 뒤 실측 2~3).
+const NOTICE_CALLS = ["방 지난 카드 단추", "1:1 지난 카드 단추", "방 지난 단추(창 없음)", "1:1 지난 단추(창 없음)", "방 지난 단추(창 만료)", "1:1 지난 단추(창 만료)", "방 지난 단추(다른 단계)", "1:1 지난 단추(다른 단계)"];
 for (const [name, cap] of Object.entries(BASE_CALLS)) {
   const list = PATH_CALLS[name] || [];
   check(() => ok(list.length > 0 && Math.max(...list) <= cap, `DB 호출 ${name} ${JSON.stringify(list)} ≤ 바탕 ${cap}`), "DB 호출");
 }
+for (const name of NOTICE_CALLS) {
+  const list = PATH_CALLS[name] || [];
+  check(() => ok(list.length > 0 && Math.max(...list) <= 3, `DB 호출 ${name} ${JSON.stringify(list)} ≤ 3(알림만)`), "DB 호출");
+}
 for (const where of ["1:1", "방"]) {
   const list = PATH_CALLS[`${where} 되묻기`] || [];
-  check(() => ok(list.length === K3_ASK.length + K3_OTHER_ASK.length + K4_ASK.length && list.every((n) => n <= ASK_CALLS[where]), `DB 호출 [${where}] 되묻기 ${list.length}건 모두 ≤ ${ASK_CALLS[where]}`), "DB 호출");
+  check(() => ok(list.length === K3_ASK.length + K3_OTHER_ASK.length + K4_ASK.length + W5_ASK.length && list.every((n) => n <= ASK_CALLS[where]), `DB 호출 [${where}] 되묻기 ${list.length}건 모두 ≤ ${ASK_CALLS[where]}`), "DB 호출");
 }
 
 if (failures.length) {

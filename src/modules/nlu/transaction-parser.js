@@ -249,10 +249,20 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
 // 잡담·안내(‘이거 넣어줘’·‘받는분 …’)가 붙었고, 1문장(‘중고차 계약금 500 냄 ⏎ 나머지는 담주에’)은 원문의 날짜 말 때문에 저장하던 것이 되묻기가 됐다. 그래서 같은 줄만 본다.
 // 원문이 줄 전체가 되므로 운영 DB 의 같은 문장 유니크 인덱스(같은 날·같은 금액·같은 원문)는 앞 조각이 다른 두 말(‘gs25 삼김이랑 바나나우유 3800’·‘편의점 김밥이랑
 // 바나나우유 3800’)을 더는 같은 문장으로 막지 않는다(예전에는 원문이 둘 다 ‘바나나우유 3800’ 이라 둘째가 거절됐다). 같은 말을 다시 보내면 예전처럼 같은 문장이다.
+// V22.9.165 Codex 처음 검토 K2: ⑦ ‘하고’ 는 동사일 수 있어(‘운동하고 물 1500’ 이 [운동], ‘청소하고 물 1500’ 이 [생활용품]) 합치지 않는다 — ‘X하고 Y 금액’ 은 V22.9.164
+// 그대로 나눈 조각이다. 합치는 것은 ‘랑·이랑’ 으로 이어진 앞 조각뿐이다. ⑪ 버린 조각은 줄에서 차례로 찾은 실제 자리 바로 뒤가 ‘랑’ + 빈칸일 때만 앞 조각이다 — ‘택시랑
+// 커피 4500, 택시’ 의 쉼표 뒤 ‘택시’ 가 앞의 ‘택시랑’ 글자 때문에 함께 합쳐져 메모가 ‘택시랑 커피 , 택시’ 가 됐다(이제 예전 그대로). ⑥ 합친 한 건에는 V22.9.164 가
+// 저장했을 원문(나눈 조각 — ‘쫀디기 1500’)을 legacyRawV229165 로 남긴다 — 저장 직전 120초 중복 판정(kakao/transaction-save.js)이 배포 직전에 앞 판 꼴로 저장된 같은 말도
+// 같은 말로 본다(이 값은 저장하지 않는다).
 function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "") {
   if (out.length !== 1 || !dropped.length || /[\r\n]/.test(String(original || "").trim())) return null;
   const line = normalizeText(text);
-  if (!dropped.every((piece) => line.includes(`${piece}랑 `) || line.includes(`${piece}하고 `))) return null;
+  let from = 0;
+  for (const piece of dropped) {
+    const at = line.indexOf(piece, from);
+    if (at < 0 || !/^랑\s/.test(line.slice(at + piece.length))) return null;
+    from = at + piece.length + 1;
+  }
   // 수가 따로 선 조각(‘11월 11일 …’·‘밤 11시에 …’·‘3층 …’·‘치킨 2마리’)과 한글 금액이 든 조각(‘삼천원’·‘택시 만오천이’)은 예전 그대로 둔다 — 수가 든 조각은
   // 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알린다(Q-57). 날짜·수량·못 읽은 금액이 든 조각을 줄 전체 읽기로 덮지 않는다(줄 전체 메모에 다른 금액 말이
   // 남아 저장 금액과 어긋나 보이지 않게). 이름 끝에 붙은 수(‘gs25’·‘이마트24’)만 낱말로 본다. 한글 수 말은 십·백·천·만·억이 든 두 글자 이상의 수 글자 줄만 본다(‘구이’·‘사이다’·‘만두’ 는 낱말).
@@ -263,7 +273,7 @@ function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", origin
   if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
     || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
   const fallback = row.type === "income" ? "기타수입" : "기타지출";
-  const result = [{ ...row, memo: whole.memo, category: row.category === fallback ? whole.category : row.category, raw_text: original }];
+  const result = [{ ...row, memo: whole.memo, category: row.category === fallback ? whole.category : row.category, raw_text: original, legacyRawV229165: row.raw_text }];
   const unread = (Array.isArray(out.unread) ? out.unread : []).filter((piece) => !dropped.includes(piece));
   if (unread.length) result.unread = unread;
   return result;

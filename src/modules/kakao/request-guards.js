@@ -2521,21 +2521,28 @@ function kakaoGuardNewV229164(text, rows, today) {
 //    저장된다(더 묻지 않는 쪽). 이음 꼴(‘친구가 냈고 …’·‘결제했는데 …’)과 관형 꼴(‘친구가 낸 돈’)은 보지 않는다. ② 곳·모임 주어(같은 낱말 목록 + 에서) 뒤의 관형 꼴
 //    ‘사준·사 준·사주신’ + 품목(‘회사에서 사준 점심 12000원’). 사람 주어의 관형 꼴(‘엄마가 사준 옷 수선비 10000원’ — 그 물건에 내가 쓴 돈일 수 있다)은 보지 않는다.
 //    둘 다 지출로 읽힌 기록이 있을 때만, 앞에 ‘지출’·‘수입’ 을 붙인 말이면 보지 않는다. 답은 V22.9.164 의 남이 사 준 것 되묻기와 같다.
-const KAKAO_GUARD_BUILDING_WORD_V229165 = /^(동|호)(?![가-힣])/;
+// V22.9.165 Codex 처음 검토 K3-⑧: ‘동·호’ 바로 뒤에 조사가 붙은 꼴(‘101 동의 관리비 50000원’·‘101 호에 택배비 3000원’)도 같은 꼴이다 — 101원·50,000원 두 건으로 저장됐다.
+// 붙는 조사는 정해 둔 것만(의·에서·에·은·는·이·가·을·를·도·만·으로·로)이고 그 뒤에 글자가 이어지면 아니다(‘동생’·‘호떡’·‘호선’·‘동안’·‘동은이’ 는 그대로).
+const KAKAO_GUARD_BUILDING_WORD_V229165 = /^(동|호)(?:의|에서|에|은|는|이|가|을|를|도|만|으로|로)?(?![가-힣])/;
 function kakaoGuardBuildingNumberV229165(t, rows) {
   const spans = kakaoGuardMoneySpansV229126(t);
   for (const span of spans) {
     if (span.unit || span.dateBit) continue;
     const digits = t.slice(span.start, span.num);
     if (!/^\d{1,4}$/.test(digits) || !/\s/.test(t.slice(span.num, span.end))) continue;
-    const word = t.slice(span.end, span.end + 2).match(KAKAO_GUARD_BUILDING_WORD_V229165);
+    const word = t.slice(span.end, span.end + 5).match(KAKAO_GUARD_BUILDING_WORD_V229165);
     if (!word || !rows.some((row) => Number(row.amount) === Number(digits))) continue;
     if (spans.some((other) => other !== span && other.like)) return { number: digits, word: word[1] };
   }
   return null;
 }
 const KAKAO_GUARD_PAYER_SUBJECT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "(?:이|가|께서)"), "g");
-const KAKAO_GUARD_PAID_VERB_V229165 = /(?<![가-힣])(?:냈|냄|내셨|내\s?(?:줬|줌|주셨|주심)|(?:계산|결제)\s?(?:했|함|하셨|하심|해\s?(?:줬|줌|주셨|주심)))(?:다|어|음|습니다|네)?요?(?![가-힣])/g;
+// V22.9.165 Codex 처음 검토 K4-⑨: 남 주어 뒤의 전언형(‘친구가 치킨 24000원 냈대’·‘냈대요’·‘내줬대’·‘냈다고’·‘계산했대’)도 맺는 꼴로 본다 — 말한 사람의 지출로 저장됐다.
+// 사 준 말·산 말의 전언형(‘선배가 밥 12000원 사줬대’·‘친구가 치킨 24000원 샀대’·‘선배가 커피 4500원 쐈대’)도 같은 주어 판정으로 묻는다. 맺는 꼴 ‘사줬어’·‘쐈어’ 는
+// V22.9.164 판정이 받고, ‘샀어’ 는 그대로다(전언형만 — 들은 말은 말한 사람이 낸 돈이 아니다). 주어 없는 ‘치킨 24000원 냈대’ 는 예전 그대로 저장된다(확인된 남 주어가 없다).
+const KAKAO_GUARD_HEARSAY_END_V229165 = "대|다고|다더라|더라|다네|다는데";
+const KAKAO_GUARD_PAID_VERB_V229165 = new RegExp(String.raw`(?<![가-힣])(?:냈|냄|내셨|내\s?(?:줬|줌|주셨|주심)|(?:계산|결제)\s?(?:했|함|하셨|하심|해\s?(?:줬|줌|주셨|주심)))(?:다|어|음|습니다|네|${KAKAO_GUARD_HEARSAY_END_V229165})?요?(?![가-힣])`, "g");
+const KAKAO_GUARD_BOUGHT_HEARSAY_V229165 = new RegExp(String.raw`(?<![가-힣])(?:샀|사\s?(?:줬|주셨)|쐈)(?:${KAKAO_GUARD_HEARSAY_END_V229165})요?(?![가-힣])`, "g");
 const KAKAO_GUARD_ORG_TREAT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "에서") + String.raw`\s?사\s?(?:준|주신)\s(?=[가-힣A-Za-z])`);
 // 낸 말(t 의 at 자리) 앞의 주어 가운데 그 말의 주어로 남는 것에 남이 있는가(위 ① 설명).
 function kakaoGuardPayerIsOtherV229165(t, at) {
@@ -2549,10 +2556,34 @@ function kakaoGuardPayerIsOtherV229165(t, at) {
 function kakaoGuardPaidByOtherMoreV229165(t, rows) {
   if (!rows.some((row) => row.type === "expense")) return false;
   if (KAKAO_GUARD_ORG_TREAT_V229165.test(t)) return true;
-  return [...t.matchAll(KAKAO_GUARD_PAID_VERB_V229165)].some((m) => kakaoGuardPayerIsOtherV229165(t, m.index));
+  return [...t.matchAll(KAKAO_GUARD_PAID_VERB_V229165), ...t.matchAll(KAKAO_GUARD_BOUGHT_HEARSAY_V229165)].some((m) => kakaoGuardPayerIsOtherV229165(t, m.index));
+}
+// V22.9.165 W5(웹 지적 ⑯ 의 카카오 쪽 — Codex 처음 검토): ① 한글 수만 쓴 금액 + 통화(‘호텔 백 유로’ → 100원·‘라멘 만 엔’ → 10,000원)와 ② 수 + 통화 뒤의 서술 끝말(‘호텔
+// 100 유로였어요’·‘호텔 100 불입니다’ → 100원)이 원화로 저장됐다(V22.9.126·164 판정은 한 글자 한글 단위(‘백’·‘만’)를 금액 자리로 세지 않고, 통화 뒤 끝말은 정해 둔 목록만
+// 본다). ① 홀로 선 한글 수 낱말(십·백·천·만·억이 든 것 — 앞에 글자·수가 붙지 않음) 바로 뒤(빈칸 하나까지)에 통화 낱말이 오고 그 뒤에 글자가 바로 이어지지 않거나 정해 둔
+// 조사·끝말이 올 때(‘백엔드’·‘천 불만족’ 은 아니다), ② 수 바로 뒤의 통화 낱말에 ‘였·이었’·‘입니다·이에요·예요·에요·이야·야·이다·인데·이고’ 가 붙을 때 묻는다. ‘동’ 은
+// 건물 번호일 수 있어 보지 않는다. 금액을 새로 읽지 않는다(묻기만 넓힌다). 수 낱말 자리는 첫 ‘십·백·천·만·억’ 앞에 그 다섯을 뺀 수 글자만 둬 한 갈래로 읽는다(되풀이 글
+// ‘만만만…’ 에서 길이의 제곱으로 되돌아가지 않게 — validate-v229126-guards 판정 시간).
+const KAKAO_GUARD_FX_WORDS_V229165 = "달러|유로|위안|엔화|파운드|바트|엔|불|페소|링깃|루피아|루피";
+const KAKAO_GUARD_FX_COPULA_V229165 = "(?:이)?었|였|(?:입니다|이에요|이예요|예요|에요|이야|야|이다|인데요|인데|이고)(?![가-힣])";
+const KAKAO_GUARD_FX_MORE_V229165 = new RegExp(String.raw`(?:^|[^가-힣0-9])[일이삼사오육칠팔구]*[십백천만억][일이삼사오육칠팔구십백천만억]*\s?(?:${KAKAO_GUARD_FX_WORDS_V229165})(?:$|[^가-힣]|${KAKAO_GUARD_FX_COPULA_V229165}|(?:짜리|어치|씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|요|임)(?![가-힣]))|\d\s?(?:${KAKAO_GUARD_FX_WORDS_V229165})(?:${KAKAO_GUARD_FX_COPULA_V229165})`);
+// V22.9.165 W5(웹 지적 ⑱ 의 카카오 쪽): 대출 이자가 수입으로 읽힌 말 가운데 V22.9.164 판정(kakaoGuardLoanIncomeV229164)이 넘기던 두 꼴도 묻는다 — ① 대출 낱말과 ‘이자’ 사이의
+// ‘원리금’(‘주담대 원리금 이자 80000원’ 이 [이자배당] 수입), ② 받은 쪽이 분명하지 않은 ‘입금’(‘마통 이자 30000원 은행에 입금’ — 은행에 넣은 돈일 수 있다). 받은 말은
+// 받음·받았·받은·받아·받고·들어옴·들어왔·입금됨·입금됐·입금되었·입금받 처럼 받은 쪽이 분명한 꼴만 본다(‘대출 이자 30000원 받음’ 은 예전처럼 수입).
+const KAKAO_GUARD_LOAN_INTEREST_V229165 = new RegExp(KAKAO_GUARD_LOAN_INTEREST_V229164.source.replace(/이자$/, String.raw`(?:원리금\s?(?:및\s?|과\s?|와\s?)?)?이자`));
+const KAKAO_GUARD_LOAN_RECEIVED_V229165 = /받(?:음|았|은|아|고)|들어\s?(?:옴|왔|온|와)|입금\s?(?:됨|됐|되었|되어|돼|받)/;
+function kakaoGuardLoanIncomeMoreV229165(text, rows) {
+  return rows.some((row) => {
+    if (row.type !== "income") return false;
+    const t = kakaoGuardNormV229120(String(typeof row?.raw_text === "string" ? row.raw_text : rows.length === 1 ? text : ""));
+    const m = t.match(KAKAO_GUARD_LOAN_INTEREST_V229165);
+    return !!m && !KAKAO_GUARD_LOAN_RECEIVED_V229165.test(t.slice(m.index + m[0].length));
+  });
 }
 function kakaoGuardNewV229165(text, rows) {
   const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  if (KAKAO_GUARD_FX_MORE_V229165.test(t)) return { kind: "currency", text: "원화가 아닌 금액으로 보여서 저장하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 기념품 43500원", quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  if (!KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t) && kakaoGuardLoanIncomeMoreV229165(text, rows)) return { ...kakaoGuardTypeConflictReplyV229126(text, rows), kind: "loan_interest" };
   const building = kakaoGuardBuildingNumberV229165(t, rows);
   if (building) {
     const label = `${building.number} ${building.word}`;

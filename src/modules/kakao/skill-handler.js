@@ -55,8 +55,9 @@ import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
 import {
   getRecentKakaoOwnedTransactionsV2254, isKakaoDailyListCommand, isKakaoSessionSeqReplyV4,
   kakaoCategoryButtonLikeV229163, kakaoEditInputTextV4, kakaoEditSessionKeyV4,
-  kakaoEditSessionTextV4, parseKakaoCategoryStepOpenV229165, parseKakaoDeleteCommandV4,
-  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  kakaoEditSessionTextV4, parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165,
+  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162,
+  parseKakaoRestoreCommandV4,
 } from "./edit-session-v4.js";
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
@@ -604,19 +605,20 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
   return kakaoText(text, buttons);
 }
 
-async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
-  const handlerStartedAt = Date.now();
-  const payload = await readJson(request);
-  const origin = publicBaseUrl(env, new URL(request.url));
-  const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));
+// V22.9.165 Codex 처음 검토 K1-①: 라우터(handleKakaoSkill) 앞머리의 판정을 한 함수로 모은다 — 라우터와 분류 단계 단추(edit-flow-v4.js openKakaoCategoryStepV229165 — 단추 글이
+// 열린 창의 분류 고르기로 그대로 닿는 이름만 단추로 낸다, kakaoCategoryStepButtonReachesV229165)가 같은 판정을 쓴다. DB 를 부르지 않는다. 판정·순서는 예전 라우터 그대로다
+// (본인 확인 번호·되묻기 앞 거절 셋(early)이면 그 뒤 판정은 하지 않는다 — 라우터가 바로 답한다).
+function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0) {
+  const raw = String(rawText || "");
+  const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim()));
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
-  const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(String(payload?.userRequest?.utterance || payload?.utterance || ""));
-  if (roomReauthCommandV229154) return kakaoRoomReauthReplyV229154(request, env, payload, roomReauthCommandV229154);
+  const roomReauth = parseRoomReauthUtteranceV229154(raw);
+  if (roomReauth) return { raw, utterance, roomReauth, early: "room_reauth", commandText: "", preParsedList: [] };
   // V22.9.141 (독립 검토 1): 사람이 ‘수정 NN번 …’ 으로 보낸 한 줄 명령인지 — stripLeadingCommand 가 ‘수정’ 을 떼어 ‘NN번 …’ 이 되므로 원문에서 본다.
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.
-  const explicitEditCommandV229141 = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(String(payload?.userRequest?.utterance || payload?.utterance || "").trim()));
+  const explicitEdit = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(raw.trim()));
   // V22.9.93 Q-35: 고치고 지우는 말은 전각 숫자와 끝 문장부호를 다듬어 읽는다(저장 원문은 utterance 그대로다).
   const commandText = kakaoEditInputTextV4(utterance);
   const separatePurchaseCommand = parseKakaoSeparatePurchaseCommand(utterance);
@@ -628,33 +630,83 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !separatePurchaseCommand && looksLikeKakaoEditCommandV4(commandText);
-  // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
-  if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
-  if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && atReceivedV229153(() => parseTransaction(utterance,payload)).message === "transaction_type_confirmation_required"))) {
-    if (preParsedList.blocked?.reason === "mixed_cues") return kakaoMixedTypeConfirmationReply(utterance);
-    return kakaoText("결제·승인 취소 내역으로 보여 새 기록을 저장하지 않았어요. 환불받은 돈을 기록하려면 ‘수입 결제 취소 36000원’처럼 구분을 명시해 주세요.");
+  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance, early: "" };
+  // 한 건 해석(parseTransaction)은 아래 두 거절 판정이 같은 결과를 본다 — 한 번만 읽는다.
+  let alone = null;
+  const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
+  if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && parsedAlone().message === "transaction_type_confirmation_required"))) {
+    facts.early = preParsedList.blocked?.reason === "mixed_cues" ? "type_mixed" : "type_cancel";
+    return facts;
   }
   // V22.9.144 V122:K-5: ‘내년 1월 식비 예산 22만원’·‘2027년 1월 식비 예산 22만원’ 은 기록 파서가 해 말·연도 + 달(날 없음)을 ‘달력에 없는 날짜’ 로
   // 보아 아래 예산 처리기(parseDirectBudgetSetCommand)까지 가지 못했다. 그 달 말 하나 때문에 이 답이 되는 금액 있는 예산 설정 명령이면 건너뛴다
   // (isKakaoBudgetYearMonthCommand — 그 꼴을 떼고 남은 말을 기록 파서의 날짜 말 판정으로 다시 본다). 그 말은 열린 수정 창·단계 흐름도 비켜 가
   // 아래 예산 처리기가 받고, 기록으로 저장하지 않는다. 날을 적은 말(‘2월 30일 …’·‘2월 30 예산’·‘내년 2월 30 …’·‘2/30 …’·‘2.30 …’)과
   // 1~12 밖의 달(‘2027년 13월 …’)은 예전처럼 이 답이다(독립 검토 F1·F2). 예산 명령 판정은 그 말을 받는 아래 예산 처리기와 같은 때(지금)로 본다(V22.9.153 적용 3).
-  if (!separatePurchaseCommand && !editLikeUtterance && !preParsedList.length && atReceivedV229153(() => parseTransaction(utterance,payload)).message === "invalid_transaction_date"
-    && !isKakaoBudgetYearMonthCommand(utterance)) return kakaoText("달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.");
+  if (!separatePurchaseCommand && !editLikeUtterance && !preParsedList.length && parsedAlone().message === "invalid_transaction_date" && !isKakaoBudgetYearMonthCommand(utterance)) {
+    facts.early = "invalid_date";
+    return facts;
+  }
   // V22.9.95 R-20: 외화 금액(‘커피 $100’·‘USD 100 커피’)이 하나라도 있는 말은 금액을 읽지 않고 되묻는다(직접·방 같은 입구). 예전에는 $ 를 지운
   // 숫자가 원화로 저장됐다(100원). 고치는 말·예산 말도 같다. 열린 수정 세션·단계 흐름은 그대로 두므로 원화로 다시 보내면 이어진다.
-  if (foreignCurrencyAmountIn(utterance)) return kakaoText(kakaoForeignAmountText(origin));
+  if (foreignCurrencyAmountIn(utterance)) { facts.early = "foreign"; return facts; }
   const strongTransactionInput = isStrongKakaoTransactionInput(commandText, preParsedList);
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
   const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));
-  if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
   const recordGuard = !separatePurchaseCommand ? atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
-  // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
-  const firstRecordInput = strongTransactionInput || isKakaoFirstRecordInput(commandText, preParsedList);
   // V22.9.133(사용자 2026-11-20 "한 번 눌러 새로 시작"): 가계부가 삭제·해제된 방의 ‘이 방에서 새로 시작’ — 정확히 그 말일 때만이다. ‘시작’ 이 든 말이라
   // 설명서·시작·공개 안내·열린 수정 창 판별보다 먼저 가려 두고, 처리는 사용자 행을 얻은 뒤(아래 시작 명령 앞)에서 한다.
   const roomRestartCommand = !strongTransactionInput && !separatePurchaseCommand && !editLikeUtterance && isKakaoRoomRestartCommandV229133(utterance);
+  // 설명서 낱말(아래 라우터의 manualTopic — 빈 말이 아닐 때만 쓰인다)도 같은 판정이다.
+  const manualTopic = strongTransactionInput || roomRestartCommand ? ""
+    : kakaoManualTopic(raw) || kakaoManualTopic(utterance) || (isInputExampleCommand(utterance) ? "record" : "");
+  return Object.assign(facts, { strongTransactionInput, guardToday: guardTodayV229120, recordGuard, roomRestartCommand, manualTopic: utterance ? manualTopic : "" });
+}
+
+// V22.9.165 Codex 처음 검토 K1-①: 열린 수정 창이 이 말을 받는가(예전 라우터의 조건 그대로 — 설명은 라우터의 그 자리). 라우터와 분류 단계 단추가 같은 판정을 쓴다.
+function kakaoEditSessionTakesV229165(facts = {}) {
+  const utterance = String(facts.utterance || ""), commandText = String(facts.commandText || "");
+  return !facts.separatePurchaseCommand && !facts.roomRestartCommand && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && !parseKakaoCategoryStepOpenV229165(commandText) && (!!facts.strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
+    (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)));
+}
+
+// V22.9.165 Codex 처음 검토 K1-①: 분류 단계 단추 글(‘외식(01번)’ — edit-session-v4.js kakaoCategoryStepPickTextV229165)이 라우터를 지나 열린 창의 분류 고르기로 그대로
+// 닿는가. 본인 확인 번호·되묻기 앞 거절·설명서·창을 비켜 가는 말(목록·요약 명령, 수정·삭제·복구 명령, 분류 단추 꼴 …)이 되거나, 기록으로 읽히거나(창이 닫힌 뒤 누르면
+// 저장될 수 있다), 창에 닿는 글이 단추 꼴 그대로가 아니면 그 이름은 단추로 내지 않는다 — 예전에는 분류 이름 ‘복구’ 단추가 다른 기록을 되살렸다. 사람이 그 이름을 치면
+// 예전처럼 그 말의 길이다(추적표). 라우터와 같은 함수로 보므로 어긋날 수 없다. DB 를 부르지 않는다.
+// 라우터는 같은 판정(kakaoCategoryStepPickFactsV229165)으로, 창이 받지 않은(창이 없거나 끝난) 단추 글에 아무것도 하지 않고 답한다 — 단추로 낸 글은 그 밖의 길에 가지 않는다.
+function kakaoCategoryStepPickFactsV229165(facts = {}) {
+  if (!facts.utterance || facts.early || facts.manualTopic || facts.preParsedList?.length || facts.preParsedList?.blocked || !kakaoEditSessionTakesV229165(facts)) return null;
+  // 단톡방은 봇 부르기를 앞에 붙여 보낼 수 있다 — 봇 부르기만 떼고 본다(explicitEdit 와 같은 다듬기). 그 밖의 글자가 더 있으면 단추 글이 아니다.
+  const own = parseKakaoCategoryStepPickV229165(stripKakaoBotMention(String(facts.raw || "").trim()));
+  const sent = parseKakaoCategoryStepPickV229165(kakaoEditSessionTextV4(facts.utterance) || facts.utterance);
+  return own && sent && own.name === sent.name && own.seq === sent.seq ? own : null;
+}
+function kakaoCategoryStepButtonReachesV229165(text = "") {
+  return !!kakaoCategoryStepPickFactsV229165(kakaoRouteFactsV229165(text));
+}
+
+async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
+  const handlerStartedAt = Date.now();
+  const payload = await readJson(request);
+  const origin = publicBaseUrl(env, new URL(request.url));
+  // V22.9.165 Codex 처음 검토 K1-①: 앞머리 판정(본인 확인 번호·기록 해석·되묻기 앞 거절 셋·저장 직전 안전망·방 새로 시작·설명서)은 kakaoRouteFactsV229165 한 곳에서
+  // 한다 — 분류 단계 단추(edit-flow-v4.js)가 같은 판정으로 단추 글이 열린 창에 닿는지 본다. 판정·답·순서는 예전 그대로다(설명은 그 함수에 옮겼다).
+  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs);
+  const { utterance, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance } = routeFacts;
+  if (routeFacts.roomReauth) return kakaoRoomReauthReplyV229154(request, env, payload, routeFacts.roomReauth);
+  const explicitEditCommandV229141 = routeFacts.explicitEdit;
+  // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
+  if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
+  if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance);
+  if (routeFacts.early === "type_cancel") return kakaoText("결제·승인 취소 내역으로 보여 새 기록을 저장하지 않았어요. 환불받은 돈을 기록하려면 ‘수입 결제 취소 36000원’처럼 구분을 명시해 주세요.");
+  if (routeFacts.early === "invalid_date") return kakaoText("달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.");
+  if (routeFacts.early === "foreign") return kakaoText(kakaoForeignAmountText(origin));
+  const { strongTransactionInput, recordGuard, roomRestartCommand, guardToday: guardTodayV229120 } = routeFacts;
+  if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
+  // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
+  const firstRecordInput = strongTransactionInput || isKakaoFirstRecordInput(commandText, preParsedList);
   const kakaoUserKey = getKakaoUserKey(payload);
   const nickname = getKakaoNickname(payload);
   const skillConfigured = !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -712,9 +764,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.65: 버튼형 사용 설명서. 읽기 전용이라 사용자·가계부 행을 만들지 않고 바로 답한다.
   // 진행 중인 단계형 흐름·수정 세션은 그대로 두므로 설명서를 본 뒤 이어서 입력할 수 있다.
   // "입력 예시"는 앞의 "입력"이 명령 접두어로 벗겨져 "예시"가 되므로, 멘션만 뺀 원문으로 먼저 판별한다.
-  const rawManualUtterance = String(payload?.userRequest?.utterance || payload?.utterance || "");
-  const manualTopic = strongTransactionInput || roomRestartCommand ? ""
-    : kakaoManualTopic(rawManualUtterance) || kakaoManualTopic(utterance) || (isInputExampleCommand(utterance) ? "record" : "");
+  const manualTopic = routeFacts.manualTopic;
   // V22.9.115: 설명서를 부른 사람도 답 뒤에 이 방 가계부에 들인다(답은 예전처럼 바로).
   if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey }); }
 
@@ -773,8 +823,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 꼴(wide 없음)만 본다 — 고치는 곳의 안전한 답만 띄어 쓴 금액·한글 단위 금액까지 넓힌다(비켜 가기는 넓히지 않는다 — 추가-8).
   // V22.9.165 K1: 단톡방 분류 첫 걸음 단추 글(‘01번 모모 분류’ — parseKakaoCategoryStepOpenV229165 의 정확한 꼴)도 열린 창에 넘기지 않고 아래 고치기 길이 받는다
   // (그 기록의 분류 단계를 새로 연다 — 앞 창은 새 창이 덮는다). 넘기면 열린 창이 ‘01번 …’ 을 다른 기록의 번호 답으로 읽어 실패로 셌다.
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && !parseKakaoCategoryStepOpenV229165(commandText) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
-      (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
+  // V22.9.165 Codex 처음 검토 K1-①: 조건은 kakaoEditSessionTakesV229165(분류 단계 단추가 같은 판정을 쓴다).
+  if (skillConfigured && kakaoUserKey && kakaoEditSessionTakesV229165(routeFacts)) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });
     if (editSessionReply?.passThrough) editSessionNotice = String(editSessionReply.notice || "");
@@ -783,6 +833,13 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       if (usage) usage.intent = "EDIT";
       return editSessionReply;
     }
+  }
+  // V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번)’ 을 받을 창이 없으면(끝났거나 5분이 지남 — 단톡방의 다른 사람이 누른 것도) 아무것도 바꾸지 않고
+  // 알린다(다시 고르는 법은 그 기록의 첫 걸음 단추 — 날짜가 다른 같은 번호를 가리킬 수 있는 한 줄 명령은 권하지 않는다). 단추는 이 판정을 지나는 글만 내므로(kakaoCategoryStepButtonReachesV229165) 단추 글이 다른 명령(‘예산’·‘취소’ 같은 분류 이름)으로 가지 않는다. DB 를 부르지 않는다.
+  const staleCategoryPick = kakaoCategoryStepPickFactsV229165(routeFacts);
+  if (staleCategoryPick) {
+    if (usage) usage.intent = "EDIT";
+    return kakaoText(`‘${staleCategoryPick.name}’ 단추는 ${staleCategoryPick.entryNo}번 기록의 분류 고르기예요. 지금 열린 분류 고르기가 없어 아무것도 바꾸지 않았어요.\n다시 고르려면 저장 답의 ‘${staleCategoryPick.entryNo}번 … 분류’ 단추를 눌러 주세요.`);
   }
 
   if (earlyReply) {
@@ -1555,5 +1612,5 @@ ${formatRecentTransactions(rows)}`);
   return await saveKakaoParsedTransactionsReply(env, saveContext);
 }
 // @build:exports-start
-export { handleKakaoSkillStable, normalizeKakaoButtonLabel };
+export { handleKakaoSkillStable, kakaoCategoryStepButtonReachesV229165, normalizeKakaoButtonLabel };
 // @build:exports-end

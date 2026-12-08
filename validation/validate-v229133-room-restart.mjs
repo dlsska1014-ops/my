@@ -526,7 +526,10 @@ await scene("다른 요청이 이 방의 잠금을 쥐고 있다", async (fx) =>
   const flag = handler.indexOf("const roomRestartCommand = !strongTransactionInput && !separatePurchaseCommand && !editLikeUtterance && isKakaoRoomRestartCommandV229133(utterance);");
   const manual = handler.indexOf("const manualTopic = strongTransactionInput || roomRestartCommand ? \"\"");
   const bypass = handler.indexOf("const bypassPublic = roomRestartCommand ||");
-  const session = handler.indexOf("if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) &&");
+  // 이 판 또는 뒤 판: 열린 수정 창 조건은 kakaoEditSessionTakesV229165(라우터와 분류 단계 단추가 같이 쓰는 판정) — 그 안에서 이 말을 먼저 비켜 보낸다.
+  const takes = handler.slice(handler.indexOf("function kakaoEditSessionTakesV229165("), handler.indexOf("function kakaoEditSessionTakesV229165(") + 600);
+  check(() => ok(takes.includes("return !facts.separatePurchaseCommand && !facts.roomRestartCommand && !isKakaoEditSessionBypassCommand(utterance) &&"), "원본: 열린 수정 창 판정이 이 말을 먼저 비켜 보낸다"), "handler order");
+  const session = handler.indexOf("if (skillConfigured && kakaoUserKey && kakaoEditSessionTakesV229165(routeFacts)) {");
   const branch = handler.indexOf("  if (roomRestartCommand) {");
   const menu = handler.indexOf("  if (!strongTransactionInput && isCommandMenuCommand(utterance)) {\n    return kakaoManualReply(\"home\", { group: !!botGroupKey });\n  }\n\n  if (!strongTransactionInput && isKakaoStartCommand(utterance)) {");
   check(() => ok(flag > 0 && flag < manual && manual < bypass && bypass < session && session < branch && branch < menu, "원본: 그 말은 설명서·공개 안내·열린 수정 창·시작 명령 판별보다 먼저 가려지고, 처리 자리는 시작 명령 앞이다"), "handler order");
