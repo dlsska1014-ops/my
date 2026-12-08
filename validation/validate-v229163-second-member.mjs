@@ -960,8 +960,10 @@ await scene(async (fx) => {
   const room = hex("room-cat");
   await say(fx, "단톡방 연결 HOME2265", { room });
   const saved = await say(fx, "모모네 13000원", { room });
-  const buttons = saved.cards.flat().filter((b) => / 분류 /.test(b));
-  check(() => ok(buttons.length >= 1 && buttons.every((b) => { const [label, text] = b.split("→"); return label === text && /^01번 모모네 분류 [^\s원#]+$/.test(text) && text.length <= 14; }), `⑤ 단톡방 단추 글은 그대로(이름 = 보내는 글, 14자 안, 금액·표식 없음) (${buttons.join(",")})`), "⑤ room");
+  // 이 판 또는 뒤 판: 방 저장 답의 분류 단추는 한 번에 바꾸는 단추(‘01번 모모네 분류 외식’) 대신 첫 걸음 하나(‘01번 모모네 분류’ — 누르면 그 기록의
+  // 분류 이름 단추가 뜬다, validate-v229165-kakao-fixes). 이름 = 보내는 글, 14자 안, 금액·표식 없음은 그대로다.
+  const buttons = saved.cards.flat().filter((b) => / 분류(?: |→)/.test(b));
+  check(() => ok(buttons.length === 1 && buttons.every((b) => { const [label, text] = b.split("→"); return label === text && /^01번 모모네 분류$/.test(text) && text.length <= 14; }), `⑤ 단톡방 단추 글은 그대로(이름 = 보내는 글, 14자 안, 금액·표식 없음 — 첫 걸음 하나) (${buttons.join(",")})`), "⑤ room");
 }, { today: "2026-12-09" });
 // 받는 꼴: 단추 꼴 하나만 정확히(쉼표·0 시작·단위 말·띄어 쓴 원·열한 자리 금액은 받지 않는다 — 금액 읽기를 넓히지 않음).
 await withClock("2026-12-09", async () => {

@@ -220,6 +220,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
+  const dropped = [];
   for (const clause of clauses) {
     const parsed = parseTransaction(clause, {}, true);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
@@ -227,14 +228,45 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
-    else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) (out.unread ||= []).push(clause);
+    else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
+    else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
   const totalWord = /^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
-  return out;
+  return kakaoJoinedPieceRecordV229165(out, dropped, text, original) || out;
+}
+
+// V22.9.165 K2(AGY 검토 12-07 N1 = V159:F-25 — 2026-12-08): ‘X랑 Y 금액’·‘X하고 Y 금액’ 은 ‘랑·하고’ 에서 나뉘어 금액 없는 앞 조각(X)이 버려지고 뒤 조각만 한 건으로
+// 저장됐다 — ‘gs25 삼김이랑 바나나우유 3800’ 이 원문 ‘바나나우유 3800’·메모 ‘바나나우유’·기타지출(편의점 낱말 gs25 를 보지 못함), ‘떡볶이랑 튀김 합쳐서 11000’ 이 기타지출.
+// 한 줄에서 나뉜 조각 가운데 한 건만 기록이 되고 버린 조각이 모두 ‘랑·하고’ 앞 조각이면, 그 줄을 나누지 않고 한 건으로 읽은 결과(다른 한 건짜리 말과 같은 읽기)가 나눈
+// 한 건과 구분·금액·날짜·결제수단이 모두 같을 때만 그 한 건의 원문·메모를 줄 전체의 것으로 한다(다른 한 건짜리 말처럼 원문 = 받은 글, 메모 = 줄 전체에서 금액·날짜·결제
+// 수단 말을 뺀 것). 분류는 나눈 한 건이 기본값(기타지출·기타수입)일 때만 줄 전체로 읽은 분류로 채운다 — 이미 정해진 분류(‘김밥이랑 커피 9000’ 의 카페/간식)는 그대로다.
+// 금액·날짜 읽기는 바뀌지 않는다(나눈 한 건과 같을 때만 쓴다). 여러 줄 글(줄바꿈)·쉼표·‘그리고’ 로 나뉜 조각(따로 산 것일 수 있다 — ‘택시 그리고 커피 4500’)은 예전 그대로다.
+// 여러 줄 알림(‘결제금액 14,900원 ⏎ 승인 ⏎ 넷플릭스’)까지 넓히면 가상 말뭉치 704문장에서 18문장이 바뀌었다 — 분류가 나아진 것은 1문장(보험), 16문장은 메모에 다른 줄의
+// 잡담·안내(‘이거 넣어줘’·‘받는분 …’)가 붙었고, 1문장(‘중고차 계약금 500 냄 ⏎ 나머지는 담주에’)은 원문의 날짜 말 때문에 저장하던 것이 되묻기가 됐다. 그래서 같은 줄만 본다.
+// 원문이 줄 전체가 되므로 운영 DB 의 같은 문장 유니크 인덱스(같은 날·같은 금액·같은 원문)는 앞 조각이 다른 두 말(‘gs25 삼김이랑 바나나우유 3800’·‘편의점 김밥이랑
+// 바나나우유 3800’)을 더는 같은 문장으로 막지 않는다(예전에는 원문이 둘 다 ‘바나나우유 3800’ 이라 둘째가 거절됐다). 같은 말을 다시 보내면 예전처럼 같은 문장이다.
+function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "") {
+  if (out.length !== 1 || !dropped.length || /[\r\n]/.test(String(original || "").trim())) return null;
+  const line = normalizeText(text);
+  if (!dropped.every((piece) => line.includes(`${piece}랑 `) || line.includes(`${piece}하고 `))) return null;
+  // 수가 따로 선 조각(‘11월 11일 …’·‘밤 11시에 …’·‘3층 …’·‘치킨 2마리’)과 한글 금액이 든 조각(‘삼천원’·‘택시 만오천이’)은 예전 그대로 둔다 — 수가 든 조각은
+  // 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알린다(Q-57). 날짜·수량·못 읽은 금액이 든 조각을 줄 전체 읽기로 덮지 않는다(줄 전체 메모에 다른 금액 말이
+  // 남아 저장 금액과 어긋나 보이지 않게). 이름 끝에 붙은 수(‘gs25’·‘이마트24’)만 낱말로 본다. 한글 수 말은 십·백·천·만·억이 든 두 글자 이상의 수 글자 줄만 본다(‘구이’·‘사이다’·‘만두’ 는 낱말).
+  if (dropped.some((piece) => /(?<![0-9A-Za-z가-힣])\d|[십백천만억]\s*원/.test(piece)
+    || (piece.match(/[일이삼사오육칠팔구십백천만억]{2,}/g) || []).some((run) => /[십백천만억]/.test(run)))) return null;
+  const row = out[0];
+  const whole = parseTransaction(text, {}, true);
+  if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
+    || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
+  const fallback = row.type === "income" ? "기타수입" : "기타지출";
+  const result = [{ ...row, memo: whole.memo, category: row.category === fallback ? whole.category : row.category, raw_text: original }];
+  const unread = (Array.isArray(out.unread) ? out.unread : []).filter((piece) => !dropped.includes(piece));
+  if (unread.length) result.unread = unread;
+  return result;
 }
 
 // V22.9.76 카카오 감사 1: 수입 낱말과 쓰는 말이 함께 있는 줄("월급 받아서 카드값 냈어 50만원")은 어느 쪽으로도

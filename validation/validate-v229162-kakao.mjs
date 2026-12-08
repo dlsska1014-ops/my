@@ -620,13 +620,17 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   await linkRoom(fx);
   const first = await say(fx, "모모 6000원", { room: ROOM });
-  const old = sendOf(first, "01번 모모 분류 외식");
-  check(() => eq(old, "01번 모모 분류 외식", `③ 방 단추(준비) (${first.buttons.join(" / ")})`), "③ old midnight room");
+  // 이 판 또는 뒤 판: 방 저장 답의 분류 단추는 첫 걸음(‘01번 모모 분류’) 하나다(validate-v229165-kakao-fixes). 채팅에 남은 앞 판의 한 번에 바꾸는 단추
+  // (‘01번 모모 분류 외식’)도 같은 자정 장면으로 본다 — 둘 다 오늘 01번(다른 메모)을 고치지 않는다.
+  const step = sendOf(first, "01번 모모 분류");
+  check(() => eq(step, "01번 모모 분류", `③ 방 단추(준비) (${first.buttons.join(" / ")})`), "③ old midnight room");
   globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
   await say(fx, "하하 5000원", { room: ROOM });
-  const pressed = await pressOld(fx, old, { room: ROOM });
-  check(() => ok(pressed.reply.text.endsWith(TEXT.shifted), `③ 자정 뒤 어제의 방 단추 → 오늘 01번(다른 메모)은 고치지 않음 (${head(pressed.reply.text)})`), "③ old midnight room");
-  check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 자정 뒤 방 단추 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old midnight room");
+  for (const old of [step, "01번 모모 분류 외식"]) {
+    const pressed = await pressOld(fx, old, { room: ROOM });
+    check(() => ok(pressed.reply.text.endsWith(TEXT.shifted), `③ 자정 뒤 어제의 방 단추 ‘${old}’ → 오늘 01번(다른 메모)은 고치지 않음 (${head(pressed.reply.text)})`), "③ old midnight room");
+    check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 자정 뒤 방 단추 ‘${old}’ → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old midnight room");
+  }
 });
 // 번호 범위(Codex 처음 검토 P2): 단추는 받는 꼴과 같은 01~99번만 낸다 — 그날 100번째 기록에는 분류 단추가 없다.
 // 번호는 그날 기록의 created_at 순서다. 픽스처는 새 기록의 created_at 을 기계 시계로 적으므로(장면 시계 withClock 은 보지 않음), Codex 재검토 뒤 이 장면은 새 기록의
@@ -666,7 +670,8 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   await linkRoom(fx);
   const reply = await say(fx, "모모 13000원", { room: ROOM });
-  check(() => eq(JSON.stringify(catButtons(reply)), JSON.stringify(["01번 모모 분류 외식→01번 모모 분류 외식", "01번 모모 분류 장보기→01번 모모 분류 장보기"]), `③ 방 단추 14자 안만 (${reply.buttons.join(" / ")})`), "③ room");
+  // 이 판 또는 뒤 판: 방은 한 번에 바꾸는 단추 대신 첫 걸음 단추 하나(‘01번 모모 분류’, validate-v229165-kakao-fixes). 같은 글을 직접 쓴 한 번에 바꾸기는 아래처럼 그대로 받는다.
+  check(() => eq(JSON.stringify([...catButtons(reply), ...reply.buttons.filter((b) => /분류$/.test(b))]), JSON.stringify(["01번 모모 분류→01번 모모 분류"]), `③ 방 단추 14자 안만 (${reply.buttons.join(" / ")})`), "③ room");
   const edited = await say(fx, "01번 모모 분류 외식", { room: ROOM });
   check(() => ok(edited.text.includes("01번 분류를 '외식'으로 변경했어요") && edited.text.endsWith(TEXT.remember("모모", "는", "외식", "으로")), `③ 방 단추 → 고침 + 기억 (${head(edited.text)})`), "③ room");
   const past = await say(fx, "어제 하늘 7000원", { room: ROOM });

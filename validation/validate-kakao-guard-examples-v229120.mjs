@@ -135,7 +135,10 @@ await withClock(DAY, async () => {
     const word = row?.type === "income" ? "수입" : "지출";
     const v119 = [`11월 11일 ${row?.memo} ${Number(row?.amount)}원 두 번째`, ...(row?.type === "income" ? [`11월 11일 ${row?.memo} ${Number(row?.amount)}원 받음 두 번째`] : [])]
       .find((example) => example.length <= 60 && parsesAs(example, { transaction_date: "2026-11-11", amount: row?.amount, type: row?.type })) || "";
-    c.ok(!!v119 && guardOf(v119, DAY)?.kind === guardKind, `3 ${name} 저장된 기록 칸(메모 ‘${String(row?.memo).slice(0, 12)}…’)으로 만든 V22.9.119 예시 ‘${v119.slice(0, 24)}…’ 는 파서 확인을 통과하고 안전망(${guardKind})에 걸린다`);
+    // 이 판 또는 뒤 판: ‘깜빡하고’ 처럼 ‘…하고’ 에서 나뉜 앞 조각(금액·수 없음)이 기록 메모에 남는다(한 건짜리 다른 말처럼 줄 전체 — validate-v229165-kakao-fixes).
+    // 그래서 둘째 문장의 메모로 만든 예시는 60자를 넘어 만들어지지 않는다 — 답에 예시가 없는 것(아래 EDIT_DATE)은 같다. 첫째 문장은 예전처럼 안전망에 걸리는 예시까지 본다.
+    const longMemo = !v119 && guardKind === "date" && String(row?.memo).startsWith("작년에 깜빡하고 ") && `11월 11일 ${row?.memo} ${Number(row?.amount)}원 두 번째`.length > 60;
+    c.ok((!!v119 && guardOf(v119, DAY)?.kind === guardKind) || longMemo, `3 ${name} 저장된 기록 칸(메모 ‘${String(row?.memo).slice(0, 12)}…’)으로 만든 V22.9.119 예시 ‘${v119.slice(0, 24)}…’ 는 파서 확인을 통과하고 안전망(${guardKind})에 걸린다(이 판 또는 뒤 판의 둘째 문장은 60자를 넘어 예시 없음)`);
     const refused = await say(fx, "수정 01번 날짜 어제", { key, room });
     c.eq(refused, EDIT_DATE("11월 11일", word), `3 ${name} 날짜 수정이 같은 문장에 걸리면 예시 없이 사실 두 줄만(V22.9.119: 안전망에 걸리는 예시를 보내라고 했다)`);
     c.eq(dates(fx, key), "2026-11-11,2026-11-12", `3 ${name} 기록은 그대로`);

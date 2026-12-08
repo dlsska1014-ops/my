@@ -64273,6 +64273,25 @@ function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [
   if (mark && kakaoCategoryButtonMarkV229163(row.id) !== String(mark)) return "word";
   return String(row.category || "") === "기타지출" ? "match" : "category";
 }
+// V22.9.165 K1(AGY 검토 12-07 A1-1 = V162:F-14·V163:F-1, N4·N6 — 2026-12-08): 단톡방 분류 단추의 두 걸음 가운데 첫 걸음. 단톡방 단추는 보이는 글을 보내므로 14자 안이라
+// ‘01번 모모 분류 카페/간식’ 처럼 다섯 글자 넘는 분류(카페/간식·의료/병원 등 13개)는 단추가 될 수 없었고, 표식·금액이 없어 같은 메모 두 기록에서 앞 기록을 지우면 옛 단추가
+// 당겨진 기록을 묻지 않고 고쳤다. 이제 단톡방 기타지출 저장 카드는 분류를 고르지 않은 단추 ‘01번 모모 분류’(7 + 낱말, 14자 안 — 넘으면 단추 없음)를 내고, 받는 쪽은 그날
+// 그 번호 기록이 같은 낱말을 내고 아직 기타지출일 때만 수정 창의 분류 단계를 그 기록(금액·메모를 보여 줌)으로 연다 — 분류는 둘째 걸음에서 이름으로 고른다(edit-flow-v4).
+// 받는 꼴 = ‘[수정 ]NN번 <낱말> 분류’ 정확히(낱말은 단추 낱말과 같은 꼴, 칸 이름 그대로인 낱말은 예전 길). 날짜 머리는 받지 않는다(단톡방 단추는 오늘 기록만 — 날짜가
+// 없으면 오늘). 1:1 단추는 그대로다(해·금액·표식이 든 한 번 단추).
+const KAKAO_CATEGORY_STEP_OPEN_V229165 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류$/;
+function parseKakaoCategoryStepOpenV229165(text = "") {
+  const m = normalizeText(text).match(KAKAO_CATEGORY_STEP_OPEN_V229165);
+  if (!m || isExactKakaoEditFieldStart(m[2])) return null;
+  return { seq: Number(m[1]), word: m[2], latest: false, date: formatDate(nowKstDate()), prefix: "", dateError: false };
+}
+function kakaoCategoryStepButtonTextV229165({ seq = 0, word = "", date = "" } = {}) {
+  const n = Number(seq);
+  if (!Number.isInteger(n) || n < 1 || n > KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || isExactKakaoEditFieldStart(String(word || ""))) return "";
+  if (String(date || "") !== formatDate(nowKstDate())) return "";
+  const text = `${twoDigitSeq(n)}번 ${word} 분류`;
+  return text.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 ? text : "";
+}
 
 // =====================================================================
 // 말해가계부 — 수정(edit) 파서 V4 (동봉 모듈 edit-parser-v4.js 이식본)
@@ -64932,6 +64951,10 @@ function handleEditMessage(session, textRaw, config = {}) {
       const polite = value.replace(/(?:이요|요|입니다|이에요|예요)$/, "");
       const hit = opts.find((o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite));
       if (hit) return applyResult(session, session.field, hit);
+      // V22.9.165 K1(N6): 분류 칸은 목록 밖이어도 그 가계부에서 고를 수 있는 지출 분류 이름(config.extraCategoriesV229165 — edit-flow-v4 buildKakaoEditConfigV4)이면 받는다.
+      const named = session.field === "category" && Array.isArray(config.extraCategoriesV229165)
+        ? config.extraCategoriesV229165.find((o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite)) : "";
+      if (named) return applyResult(session, "category", named);
       // 선택형인데 목록 밖 텍스트 → 날짜처럼 자유 입력 허용 필드만 통과
       if (session.field !== "date") {
         return fail(session, now, text, `목록의 번호로 골라주세요.\n${opts.map((v, i) => `${i + 1}. ${v}`).join("  ")}`);
@@ -65287,7 +65310,7 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
     }
   }
   const type = rowType === "income" ? "income" : "expense";
-  return {
+  const config = {
     members: memberOptions.map((m) => m.label),
     memberOptions,
     personNames,
@@ -65300,6 +65323,11 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
     customCategoryTypes,
     categoriesReadFailed,
   };
+  // V22.9.165 K1(N6 — AGY 검토 12-07): 지출 기록의 분류 단계는 보여 주는 목록(기본 11개 또는 사용자 분류 12개까지) 밖이어도 그 가계부에서 고를 수 있는 지출 분류
+  // 이름(분류 단추 길과 같은 목록 — 기본 분류 + 사용자 지출 분류, 기타·기타지출·수입 분류 뺌, kakaoGuardedCategorySelectableV229162)이면 받는다. 예전에는 ‘교육/학습’ 을
+  // ‘목록의 번호로 골라주세요’ 로 되물었다. 사용자 분류를 읽지 못했으면 기본 분류만 받는다("unknown" 은 받지 않음). 새 읽기 없음.
+  config.extraCategoriesV229165 = type === "expense" ? mergedOptions(DEFAULT_CATEGORIES, safeArray(customCategoryTypes.expense)).filter((name) => kakaoGuardedCategorySelectableV229162(name, config) === true) : [];
+  return config;
 }
 
 // V22.9.162(Codex 재검토 N8): 분류 단추가 가리키는 분류를 지금 그 가계부에서 고를 수 있는지 — 웹 분류 고르기 목록과 같은 목록(기본 분류 + 지금 있는 사용자
@@ -65355,7 +65383,8 @@ function kakaoEditRowReplyV229148(env, kind, text, quickReplies = null) {
 // 5-2장: 최후 방어선 — 수정 플로우의 모든 응답은 예외 없이 이 함수로만 전송한다.
 // 직전 봇 메시지와 동일하면 루프를 끊고 흔적(duplicate_reply_guard)을 남긴다.
 // nlu: 기록 줄이 든 답의 관제 결과(위 kakaoEditRowReplyV229148). 같은 답이 거듭돼 다른 답으로 바뀌면 그 표시는 쓰이지 않는다(첫 줄이 없어진다).
-async function sendKakaoEditReplyV4(env, ctx, session, reply, nextSession, { gone = false, blocked = false, userCancel = false, nlu = "" } = {}) {
+// V22.9.165 K1: replies — 창을 이어 가는 답에 붙일 바로가기(분류 첫 걸음의 분류 이름 단추). 없으면 예전 그대로(고르기 단계만 두 단추).
+async function sendKakaoEditReplyV4(env, ctx, session, reply, nextSession, { gone = false, blocked = false, userCancel = false, nlu = "", replies = null } = {}) {
   const { kakaoUserKey, payload } = ctx;
   if (nlu) markKakaoNluOutcomeV229148(env, nlu, reply);
   let finalReply = String(reply || "");
@@ -65388,7 +65417,7 @@ async function sendKakaoEditReplyV4(env, ctx, session, reply, nextSession, { gon
     return kakaoText(line ? `${finalReply}\n${line}` : finalReply);
   }
   await saveKakaoEditSessionV4(env, kakaoUserKey, payload, finalNext); // I6: 전송과 원자적 쌍
-  return kakaoText(finalReply, finalNext.step === "choose_record_or_edit" ? [["선택한 기록 보기"], ["취소"]] : null);
+  return kakaoText(finalReply, finalNext.step === "choose_record_or_edit" ? [["선택한 기록 보기"], ["취소"]] : (Array.isArray(replies) && replies.length ? replies : null));
 }
 
 // 필드 → transactions 컬럼 반영. DB 검증(구성원 존재 등)은 여기서 최종 수행한다.
@@ -65806,6 +65835,15 @@ function kakaoEditRecordLikeGuessV229164(session = {}, result = null, utterance 
   return rows.length === 1 && Number(rows[0]?.amount) > 0;
 }
 
+// V22.9.165 K1(N6 — AGY 검토 12-07 A5-3 줄기): 분류 단계(awaiting_value·분류 칸)가 분류로 받지 않은 말이 금액과 내용이 든 한 건 기록 꼴인지. 그런 말(‘밥 5000원’ — 내용이
+// 한 글자라 위 T6 길이 새 기록으로 넘기지 않는 말, ‘모모 9000원’ — ‘모모’ 가 칸 이름 ‘메모’ 의 오타로 읽혀 넘기지 않는 말)은 ‘목록의 번호로 골라주세요’ 로 삼키거나
+// 세 번째에 창을 닫았다. 분류 이름·번호로 고른 답(apply)·사용자 취소·턴 상한 종료는 그대로다. 해석기 읽기는 DB 를 부르지 않는다.
+function kakaoEditCategoryStepRecordLikeV229165(session = {}, result = null, utterance = "") {
+  if (session.step !== "awaiting_value" || session.field !== "category" || !result || result.action === "apply" || result.userCancel || result.log?.type === "turn_limit_cancel") return false;
+  const rows = parseMultipleTransactions(utterance, {});
+  return rows.length === 1 && Number(rows[0]?.amount) > 0 && /[가-힣A-Za-z]/.test(String(rows[0]?.memo || ""));
+}
+
 // 3장 3단계: 유효 세션 보유 사용자의 메시지는 전부 이 경로가 소비한다.
 async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, payload, origin, newTransaction = false, recordGuardKind = "", sessionRaw = undefined, explicitEdit = false }) {
   const session = await getKakaoEditSessionV4(env, kakaoUserKey, payload, sessionRaw);
@@ -65874,6 +65912,9 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   // 해석기가 보낸 말을 금액 있는 한 건 기록으로 읽으면 그 확인 대신 V22.9.131 두 길 안내를 낸다(아무것도 바꾸지 않음 — 같은 말을 한 번 더 보내면 새 기록,
   // 고치려면 ‘선택한 기록 보기’). 칸을 고른 뒤의 값 단계(금액 칸의 ‘5000원’, 내용 칸의 ‘밥 5000원’)와 칸 이름으로 시작한 말은 그대로다.
   if (!negatedAmount && kakaoEditRecordLikeGuessV229164(session, result, utterance)) result = kakaoEditAmbiguousRecordResultV229131(session, utterance);
+  // V22.9.165 K1(N6): 분류 단계에서 분류로 받지 않은 기록 꼴의 말도 K9 와 같은 두 길 안내다(아무것도 바꾸거나 저장하지 않음 — 같은 말을 한 번 더 보내면 새 기록, 고치려면
+  // ‘선택한 기록 보기’). 새 기록으로 읽히는 말(‘커피 4500원’)은 위 T6 길이 예전처럼 창을 닫고 새 기록으로 저장한다(바탕 규칙 그대로 — 두 길 안내는 그 길이 넘기지 않는 말만).
+  if (!negatedAmount && kakaoEditCategoryStepRecordLikeV229165(session, result, utterance)) result = kakaoEditAmbiguousRecordResultV229131(session, utterance);
   const ambiguousRecord = recordShaped && kakaoEditRecordWouldChangeV229131(result, utterance) ? () => kakaoEditAmbiguousRecordResultV229131(session, utterance, { memoValue: memoWithPrice ? String(result.value) : "" }) : null;
   // V22.9.81 U-4: sessionStored — 저장된 세션에 온 답이다(역할 조회가 실패하면 이 세션을 그대로 둔다).
   // V22.9.126 FC-19(3차 검토): stored — 끝내는 답이 닫을 저장 세션(정리가 실패하면 남는 것)이다.
@@ -66107,6 +66148,46 @@ async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, 
   const result = handleEditMessage(session, rest, { ...config, now: Date.now(), directed });
   // V22.9.162(Codex 재검토 N4): 분류 단추 길이 쥔 잠금과 단추 글을 고치는 곳까지 넘긴다(다른 길은 둘 다 없다 — 예전 그대로).
   return processKakaoEditResultV4(env, { kakaoUserKey, payload, origin, stored: prior, guardedLeaseV229162: ctx.guardedLeaseV229162 || null, guardedV229162: ctx.guardedV229162 || null }, session, result, config);
+}
+
+// V22.9.165 K1: 분류 첫 걸음 — 그 기록의 수정 창을 분류 단계(awaiting_value·분류 칸)로 바로 연다. 답 = 그 기록 줄과 고르는 법, 바로가기 = 보이는 분류 목록에서
+// 기타·기타지출을 뺀 이름(14자 안·띄어쓰기 없음, 10개까지 — 단톡방은 이름 = 보내는 글). 목록 밖 지출 분류는 이름으로 보내면 창이 받는다(buildKakaoEditConfigV4
+// extraCategoriesV229165). 창의 번호 답·취소·5분 만료·반복 막기는 다른 창과 같다.
+const KAKAO_CATEGORY_STEP_BUTTON_MAX_V229165 = 10;
+async function openKakaoCategoryStepV229165(env, ctx, { row, seq, config }) {
+  const { kakaoUserKey, payload, household, user } = ctx;
+  const prior = await getKakaoEditSessionV4(env, kakaoUserKey, payload);
+  const vp = buildValuePrompt("category", { ...config, rowType: "expense" });
+  const session = {
+    entryNo: twoDigitSeq(seq),
+    entryId: row.id,
+    originalLabel: kakaoRowLabel(row, seq),
+    originalAmount: row.amount,
+    originalRevision: row.updated_at || "",
+    entryDate: row.transaction_date || "",
+    rowType: "expense",
+    householdId: household.id,
+    householdName: String(household.name || "").slice(0, 60),
+    userId: user.id,
+    step: "awaiting_value",
+    field: "category",
+    valueOptions: vp.options,
+    pendingField: null,
+    pendingValue: null,
+    repeatCount: 0,
+    totalTurns: 0,
+    guardCount: Number(prior?.guardCount) || 0,
+    lastBotMsg: String(prior?.lastBotMsg || ""),
+    updatedAt: Date.now(),
+  };
+  const names = safeArray(vp.options).filter((name) => !["기타", "기타지출"].includes(name) && !/\s/.test(name) && name.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162).slice(0, KAKAO_CATEGORY_STEP_BUTTON_MAX_V229165);
+  const reply = [
+    `✏️ ${session.entryNo}번 기록의 분류를 골라 주세요.`,
+    kakaoRowLabel(row, seq),
+    "목록에 없는 분류는 이름을 보내 주세요. 예: 교육/학습",
+    "(그만하려면: 취소)",
+  ].join("\n");
+  return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: prior }, session, reply, session, { nlu: "handled", replies: names.map((name) => [name, name]) });
 }
 
 // V22.9.43: 소유자가 구성원 권한을 ‘기록만’으로 정한 가계부에서 구성원은 기록을 고치거나 지우거나 되살리지 못한다.
@@ -66367,6 +66448,27 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const seqText = buttonLike.seq >= 1 && buttonLike.seq <= 99 ? twoDigitSeq(buttonLike.seq) : "(번호)";
     const command = `${buttonLike.prefix ? `${buttonLike.prefix} ` : ""}수정 ${seqText}번 분류 ${buttonLike.category || "외식"}`;
     return kakaoEditRowReplyV229148(env, "edit_target_changed", [KAKAO_CATEGORY_BUTTON_LIKE_TEXT_V229163, `분류를 바꾸려면 ${look} 에서 번호를 확인하고 ‘${command}’ 처럼 보내 주세요.`].join("\n"));
+  }
+
+  // V22.9.165 K1(AGY 검토 12-07 A1-1 = V162:F-14·V163:F-1, N4·N6): 단톡방 기타지출 저장 카드의 첫 걸음 단추 ‘01번 모모 분류’(같은 꼴로 쓴 ‘수정 01번 모모 분류’ 도 — 오늘 기록).
+  // 그날 그 번호 기록이 단추와 같은 낱말을 내고(단추를 만들 때와 같은 함수·결제수단 이름 목록) 아직 기타지출인 지출일 때만 수정 창의 분류 단계를 그 기록으로 연다 —
+  // 답에 그 기록(메모·금액)과 분류 이름 단추(이름 = 보내는 글)를 보이고, 분류는 둘째 걸음(창이 받는 분류 이름·번호)에서 바뀐다. 둘째 걸음은 창이 쥔 기록 id·금액·수정
+  // 시각이 그대로일 때만 조건부로 쓴다(applyKakaoEditFieldV4 — 그사이 지워지거나 바뀌면 바꾸지 않음). 어긋나면(지워짐·이미 다른 분류·낱말 다름) 아무것도 바꾸지 않고
+  // 짧게 알린다(분류 단추 길과 같은 글). 예전에는 이 말이 ‘01번’ 고치기의 내용 짐작(‘혹시 내용을 '분류'로 바꾸는 건가요?’)이 되어 ‘네’ 하면 메모가 바뀌었다.
+  // DB 호출: 결제수단 읽기를 창 설정 읽기에 넘겨 다시 읽지 않는다 — 예전 이 말(내용 짐작 창 열기)과 같은 수.
+  const stepOpen = parseKakaoCategoryStepOpenV229165(raw);
+  if (stepOpen) {
+    { const refused = await refuseRecordChange(); if (refused) return refused; }
+    const { row, seq, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, stepOpen);
+    if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText);
+    const paymentAssets = row ? await fetchPaymentAssets(env, household.id).catch(() => []) : [];
+    const status = row ? kakaoGuardedCategoryRowStatusV229162(row, stepOpen.word, { methods: kakaoKeywordMethodNamesV229162(paymentAssets) }) : "word";
+    if (status === "category") {
+      return kakaoEditRowReplyV229148(env, "edit_target_changed", [kakaoRowLabel(row, seq), `지금 ‘${row.category}’ 분류라 바꾸지 않았어요. 바꾸려면 ‘수정 ${twoDigitSeq(seq)}번 분류’ 라고 보내 주세요.`].join("\n"));
+    }
+    if (status !== "match") return kakaoEditRowReplyV229148(env, "edit_target_changed", [row ? kakaoRowLabel(row, seq) : "", "번호가 바뀌었어요. ‘오늘기록’ 에서 번호를 확인해 주세요."].filter(Boolean).join("\n"));
+    const config = await buildKakaoEditConfigV4(env, household.id, "expense", { paymentAssets });
+    return openKakaoCategoryStepV229165(env, ctx, { row, seq, config });
   }
 
   const editTarget = parseKakaoEditCommandV4(raw);
@@ -68868,6 +68970,64 @@ function kakaoGuardNewV229164(text, rows, today) {
   return null;
 }
 
+// V22.9.165: 새 판정 둘(띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴)은 V22.9.164 판정까지 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로 — 띄어 쓴 외화 ‘N 동’ 은
+// V22.9.164 의 외화 되묻기가 먼저 받는다). 금액·날짜를 새로 읽지 않는다 — 해석기가 낸 기록과 받은 글의 낱말만 본다. DB 를 부르지 않는다.
+//  building_number — K3(V22.9.164 후속 F-3): 띄어 쓴 건물 번호(‘101 동 관리비 50000원’·‘102 동 택배비 3000원’·‘101 호 관리비 50000원’)의 수가 따로 101원
+//    [기타지출] 기록이 되어 본 기록과 두 건으로 저장됐다(‘101 동 1203 호 관리비 50000원’ 은 세 건). 단위 없는 1~4자리 맨 수(쉼표·소수·날짜 조각 아님) 바로 뒤에 띄어 쓴
+//    ‘동’·‘호’ 가 홀로 오고(‘동안’·‘호선’·‘호떡’ 은 아니다), 해석기가 그 수를 금액으로 한 기록을 냈고, 같은 말에 다른 돈다운 금액(원·천·만이 붙었거나 100 이상인 맨 수 —
+//    V22.9.164 가 붙여 쓴 ‘101동’ 을 건물 번호로 보는 기준과 같다)이 있으면 묻는다. 붙여 쓴 ‘101동 …’·‘101동 1203호 …’ 는 해석기가 이미 한 건으로 읽어 그대로다.
+//  paid_by_other(더) — K4(V22.9.164 후속 F-6): 남이 낸 돈의 남은 꼴 ① 사람 주어(KAKAO_GUARD_GIVER_V229126 의 낱말 + 이·가·께서 — 곳을 말할 수 있는 ‘에서’ 는 뺀다:
+//    ‘회사에서 냈어’ 는 내가 회사에서 낸 것일 수 있다) 뒤에 낸 말(냈·냄·내셨·내줬·내줌·내주셨·내주심·계산했·계산함·계산하셨·결제했·결제함·결제하셨 …)이 맺는 꼴로
+//    오는 글(‘치킨 24000원 친구가 냈어’·‘친구가 24000원 냈어’·‘엄마가 카드로 결제했어 옷 50000원’). 주어는 V22.9.164 사 준 말처럼 보되(꾸미는 말 안의 주어·다음 주어
+//    앞에서 절을 맺는 주어는 뺀다 — ‘내가 냈어’·‘친구 거 내가 냈어’·‘친구가 늦어서 내가 냈어’ 는 그대로), 마지막 주어와 낸 말 사이에 절을 맺는 말이 있는 주어도
+//    앞 절의 주어로 빼고, 남은 주어에 남이 있을 때만 묻는다. 가상 말뭉치의 ‘부장님이 2차는 니가 내라 해서 냈다’·‘선생님이 보충수업 잡아주셔서 교재비 18000원 냈어요’·
+//    ‘친구가 같이 보자해서 넷플 결제함 13500’ 은 낸 사람이 말한 사람인데 첫 작업본이 물었다(6문장). 그래서 ‘친구가 와서 냈어’ 처럼 앞 절과 주어가 같은 말은 예전처럼
+//    저장된다(더 묻지 않는 쪽). 이음 꼴(‘친구가 냈고 …’·‘결제했는데 …’)과 관형 꼴(‘친구가 낸 돈’)은 보지 않는다. ② 곳·모임 주어(같은 낱말 목록 + 에서) 뒤의 관형 꼴
+//    ‘사준·사 준·사주신’ + 품목(‘회사에서 사준 점심 12000원’). 사람 주어의 관형 꼴(‘엄마가 사준 옷 수선비 10000원’ — 그 물건에 내가 쓴 돈일 수 있다)은 보지 않는다.
+//    둘 다 지출로 읽힌 기록이 있을 때만, 앞에 ‘지출’·‘수입’ 을 붙인 말이면 보지 않는다. 답은 V22.9.164 의 남이 사 준 것 되묻기와 같다.
+const KAKAO_GUARD_BUILDING_WORD_V229165 = /^(동|호)(?![가-힣])/;
+function kakaoGuardBuildingNumberV229165(t, rows) {
+  const spans = kakaoGuardMoneySpansV229126(t);
+  for (const span of spans) {
+    if (span.unit || span.dateBit) continue;
+    const digits = t.slice(span.start, span.num);
+    if (!/^\d{1,4}$/.test(digits) || !/\s/.test(t.slice(span.num, span.end))) continue;
+    const word = t.slice(span.end, span.end + 2).match(KAKAO_GUARD_BUILDING_WORD_V229165);
+    if (!word || !rows.some((row) => Number(row.amount) === Number(digits))) continue;
+    if (spans.some((other) => other !== span && other.like)) return { number: digits, word: word[1] };
+  }
+  return null;
+}
+const KAKAO_GUARD_PAYER_SUBJECT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "(?:이|가|께서)"), "g");
+const KAKAO_GUARD_PAID_VERB_V229165 = /(?<![가-힣])(?:냈|냄|내셨|내\s?(?:줬|줌|주셨|주심)|(?:계산|결제)\s?(?:했|함|하셨|하심|해\s?(?:줬|줌|주셨|주심)))(?:다|어|음|습니다|네)?요?(?![가-힣])/g;
+const KAKAO_GUARD_ORG_TREAT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "에서") + String.raw`\s?사\s?(?:준|주신)\s(?=[가-힣A-Za-z])`);
+// 낸 말(t 의 at 자리) 앞의 주어 가운데 그 말의 주어로 남는 것에 남이 있는가(위 ① 설명).
+function kakaoGuardPayerIsOtherV229165(t, at) {
+  const subjects = [];
+  for (const m of t.matchAll(KAKAO_GUARD_PAYER_SUBJECT_V229165)) { if (m.index >= at) break; subjects.push({ at: m.index, end: m.index + m[0].length, other: true }); }
+  for (const m of t.matchAll(KAKAO_GUARD_SELF_ALL_V229164)) { if (m.index >= at) break; subjects.push({ at: m.index, end: m.index + m[0].length, other: false }); }
+  subjects.sort((a, b) => a.at - b.at);
+  return subjects.some((s, k) => s.other && !KAKAO_GUARD_REL_VERB_V229164.test(t.slice(s.end, s.end + 24))
+    && !kakaoGuardSubClauseV229164(t.slice(s.end, k + 1 < subjects.length ? subjects[k + 1].at : at)));
+}
+function kakaoGuardPaidByOtherMoreV229165(t, rows) {
+  if (!rows.some((row) => row.type === "expense")) return false;
+  if (KAKAO_GUARD_ORG_TREAT_V229165.test(t)) return true;
+  return [...t.matchAll(KAKAO_GUARD_PAID_VERB_V229165)].some((m) => kakaoGuardPayerIsOtherV229165(t, m.index));
+}
+function kakaoGuardNewV229165(text, rows) {
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  const building = kakaoGuardBuildingNumberV229165(t, rows);
+  if (building) {
+    const label = `${building.number} ${building.word}`;
+    return { kind: "building_number", text: `건물 번호로 보이는 ‘${label}’${building.word === "동" ? "을" : "를"} 금액으로 읽어서 저장하지 않았어요.\n번호에 붙여 ‘${building.number}${building.word}’ 처럼 다시 보내 주세요.\n예: ${building.number}${building.word} 관리비 50000원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  if (!KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t) && kakaoGuardPaidByOtherMoreV229165(t, rows)) {
+    return { kind: "paid_by_other", text: "다른 사람이 낸 돈으로 보여서 저장하지 않았어요.\n내가 낸 돈이면 앞에 ‘지출’ 을 붙여 다시 보내 주세요.\n예: 지출 밥 12000원", quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  return null;
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -68929,8 +69089,9 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.153: 새 판정(카드 끝 번호·하지 않은 말·날짜 말 둘·하려던 금액·횟수·할인 전 가격)은 예전 판정이 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로).
   // V22.9.159: 내 계좌 사이 이체·받은 돈 방향·한글 금액 띄어쓰기(kakaoGuardNewV229159)는 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.164: 대출 이자 수입·남이 사 준 것·여러 줄 날짜(kakaoGuardNewV229164)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.165: 띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴(kakaoGuardNewV229165)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
-    || kakaoGuardNewV229164(text, rows, today);
+    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
@@ -71904,7 +72065,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 아래 고치기 길은 기록으로 읽힌 말을 받지 않아(안전한 답 없음) 비켜 가면 묻지 않고 새 기록으로 저장됐다.
   // Codex 재검토(R2-3): 두 판정에 다듬기 전 원문(utterance)을 넘긴다 — 1:1 단추의 새 꼴은 원문이 단추 글과 같을 때만 받는다. R2-2: 여기서는 단추를 닮은 말의 좁은
   // 꼴(wide 없음)만 본다 — 고치는 곳의 안전한 답만 띄어 쓴 금액·한글 단위 금액까지 넓힌다(비켜 가기는 넓히지 않는다 — 추가-8).
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
+  // V22.9.165 K1: 단톡방 분류 첫 걸음 단추 글(‘01번 모모 분류’ — parseKakaoCategoryStepOpenV229165 의 정확한 꼴)도 열린 창에 넘기지 않고 아래 고치기 길이 받는다
+  // (그 기록의 분류 단계를 새로 연다 — 앞 창은 새 창이 덮는다). 넘기면 열린 창이 ‘01번 …’ 을 다른 기록의 번호 답으로 읽어 실패로 셌다.
+  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && !parseKakaoCategoryStepOpenV229165(commandText) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
       (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });
@@ -72719,6 +72882,13 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
   const methods = kakaoKeywordMethodNamesV229162(paymentAssetRows);
   const word = kakaoCategoryGuardWordV229162(saved.memo || "", { methods });
   if (!word) return [];
+  // V22.9.165 K1(A1-1·N4): 단톡방은 분류를 고르지 않은 첫 걸음 단추 하나(‘01번 모모 분류’ — 14자 안, 넘으면 없음)만 낸다. 누르면 그 기록의 분류 단계가 열리고 분류 이름
+  // 단추에서 고른다(edit-flow-v4 openKakaoCategoryStepV229165). 예전 단톡방 단추(‘01번 모모 분류 외식’)는 14자에 들어가는 분류만 되어 이번 달 많이 쓴 다섯 글자 분류를
+  // 건너뛰고 기본 분류로 채웠고(N4), 표식·금액이 없어 번호가 당겨지면 다른 기록을 묻지 않고 고쳤다(V163:F-1). 1:1 단추는 아래 그대로다.
+  if (inRoom) {
+    const text = kakaoCategoryStepButtonTextV229165({ seq, word, date });
+    return text ? [[text, text]] : [];
+  }
   const pickerRows = safeArray(customCategoryRows).filter((row) => row?.storage !== "keyword_card" && !String(row?.id || "").startsWith("keyword_card_"));
   const expenseRows = pickerRows.filter((row) => row?.type !== "income");
   const listed = new Set(mergedOptions(DEFAULT_CATEGORIES, expenseRows.map((row) => String(row?.name || "").trim()).filter(Boolean)));
@@ -78136,6 +78306,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
+  const dropped = [];
   for (const clause of clauses) {
     const parsed = parseTransaction(clause, {}, true);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
@@ -78143,14 +78314,45 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
-    else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) (out.unread ||= []).push(clause);
+    else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
+    else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
   const totalWord = /^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
-  return out;
+  return kakaoJoinedPieceRecordV229165(out, dropped, text, original) || out;
+}
+
+// V22.9.165 K2(AGY 검토 12-07 N1 = V159:F-25 — 2026-12-08): ‘X랑 Y 금액’·‘X하고 Y 금액’ 은 ‘랑·하고’ 에서 나뉘어 금액 없는 앞 조각(X)이 버려지고 뒤 조각만 한 건으로
+// 저장됐다 — ‘gs25 삼김이랑 바나나우유 3800’ 이 원문 ‘바나나우유 3800’·메모 ‘바나나우유’·기타지출(편의점 낱말 gs25 를 보지 못함), ‘떡볶이랑 튀김 합쳐서 11000’ 이 기타지출.
+// 한 줄에서 나뉜 조각 가운데 한 건만 기록이 되고 버린 조각이 모두 ‘랑·하고’ 앞 조각이면, 그 줄을 나누지 않고 한 건으로 읽은 결과(다른 한 건짜리 말과 같은 읽기)가 나눈
+// 한 건과 구분·금액·날짜·결제수단이 모두 같을 때만 그 한 건의 원문·메모를 줄 전체의 것으로 한다(다른 한 건짜리 말처럼 원문 = 받은 글, 메모 = 줄 전체에서 금액·날짜·결제
+// 수단 말을 뺀 것). 분류는 나눈 한 건이 기본값(기타지출·기타수입)일 때만 줄 전체로 읽은 분류로 채운다 — 이미 정해진 분류(‘김밥이랑 커피 9000’ 의 카페/간식)는 그대로다.
+// 금액·날짜 읽기는 바뀌지 않는다(나눈 한 건과 같을 때만 쓴다). 여러 줄 글(줄바꿈)·쉼표·‘그리고’ 로 나뉜 조각(따로 산 것일 수 있다 — ‘택시 그리고 커피 4500’)은 예전 그대로다.
+// 여러 줄 알림(‘결제금액 14,900원 ⏎ 승인 ⏎ 넷플릭스’)까지 넓히면 가상 말뭉치 704문장에서 18문장이 바뀌었다 — 분류가 나아진 것은 1문장(보험), 16문장은 메모에 다른 줄의
+// 잡담·안내(‘이거 넣어줘’·‘받는분 …’)가 붙었고, 1문장(‘중고차 계약금 500 냄 ⏎ 나머지는 담주에’)은 원문의 날짜 말 때문에 저장하던 것이 되묻기가 됐다. 그래서 같은 줄만 본다.
+// 원문이 줄 전체가 되므로 운영 DB 의 같은 문장 유니크 인덱스(같은 날·같은 금액·같은 원문)는 앞 조각이 다른 두 말(‘gs25 삼김이랑 바나나우유 3800’·‘편의점 김밥이랑
+// 바나나우유 3800’)을 더는 같은 문장으로 막지 않는다(예전에는 원문이 둘 다 ‘바나나우유 3800’ 이라 둘째가 거절됐다). 같은 말을 다시 보내면 예전처럼 같은 문장이다.
+function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "") {
+  if (out.length !== 1 || !dropped.length || /[\r\n]/.test(String(original || "").trim())) return null;
+  const line = normalizeText(text);
+  if (!dropped.every((piece) => line.includes(`${piece}랑 `) || line.includes(`${piece}하고 `))) return null;
+  // 수가 따로 선 조각(‘11월 11일 …’·‘밤 11시에 …’·‘3층 …’·‘치킨 2마리’)과 한글 금액이 든 조각(‘삼천원’·‘택시 만오천이’)은 예전 그대로 둔다 — 수가 든 조각은
+  // 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알린다(Q-57). 날짜·수량·못 읽은 금액이 든 조각을 줄 전체 읽기로 덮지 않는다(줄 전체 메모에 다른 금액 말이
+  // 남아 저장 금액과 어긋나 보이지 않게). 이름 끝에 붙은 수(‘gs25’·‘이마트24’)만 낱말로 본다. 한글 수 말은 십·백·천·만·억이 든 두 글자 이상의 수 글자 줄만 본다(‘구이’·‘사이다’·‘만두’ 는 낱말).
+  if (dropped.some((piece) => /(?<![0-9A-Za-z가-힣])\d|[십백천만억]\s*원/.test(piece)
+    || (piece.match(/[일이삼사오육칠팔구십백천만억]{2,}/g) || []).some((run) => /[십백천만억]/.test(run)))) return null;
+  const row = out[0];
+  const whole = parseTransaction(text, {}, true);
+  if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
+    || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
+  const fallback = row.type === "income" ? "기타수입" : "기타지출";
+  const result = [{ ...row, memo: whole.memo, category: row.category === fallback ? whole.category : row.category, raw_text: original }];
+  const unread = (Array.isArray(out.unread) ? out.unread : []).filter((piece) => !dropped.includes(piece));
+  if (unread.length) result.unread = unread;
+  return result;
 }
 
 // V22.9.76 카카오 감사 1: 수입 낱말과 쓰는 말이 함께 있는 줄("월급 받아서 카드값 냈어 50만원")은 어느 쪽으로도

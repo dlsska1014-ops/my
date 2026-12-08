@@ -55,8 +55,8 @@ import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
 import {
   getRecentKakaoOwnedTransactionsV2254, isKakaoDailyListCommand, isKakaoSessionSeqReplyV4,
   kakaoCategoryButtonLikeV229163, kakaoEditInputTextV4, kakaoEditSessionKeyV4,
-  kakaoEditSessionTextV4, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
-  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  kakaoEditSessionTextV4, parseKakaoCategoryStepOpenV229165, parseKakaoDeleteCommandV4,
+  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
 } from "./edit-session-v4.js";
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
@@ -771,7 +771,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 아래 고치기 길은 기록으로 읽힌 말을 받지 않아(안전한 답 없음) 비켜 가면 묻지 않고 새 기록으로 저장됐다.
   // Codex 재검토(R2-3): 두 판정에 다듬기 전 원문(utterance)을 넘긴다 — 1:1 단추의 새 꼴은 원문이 단추 글과 같을 때만 받는다. R2-2: 여기서는 단추를 닮은 말의 좁은
   // 꼴(wide 없음)만 본다 — 고치는 곳의 안전한 답만 띄어 쓴 금액·한글 단위 금액까지 넓힌다(비켜 가기는 넓히지 않는다 — 추가-8).
-  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
+  // V22.9.165 K1: 단톡방 분류 첫 걸음 단추 글(‘01번 모모 분류’ — parseKakaoCategoryStepOpenV229165 의 정확한 꼴)도 열린 창에 넘기지 않고 아래 고치기 길이 받는다
+  // (그 기록의 분류 단계를 새로 연다 — 앞 창은 새 창이 덮는다). 넘기면 열린 창이 ‘01번 …’ 을 다른 기록의 번호 답으로 읽어 실패로 셌다.
+  if (!separatePurchaseCommand && !roomRestartCommand && skillConfigured && kakaoUserKey && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && !parseKakaoCategoryStepOpenV229165(commandText) && (strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
       (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)))) {
     // T6: 분명한 새 기록이면 세션만 끝나고(passThrough) 아래 기록 경로로 이어진다.
     const editSessionReply = await handleKakaoEditSessionMessageV4(env, { utterance: kakaoEditSessionTextV4(utterance) || utterance, kakaoUserKey, payload, origin, newTransaction: strongTransactionInput, recordGuardKind: String(recordGuard?.kind || ""), sessionRaw: routingSnapshot?.edit, explicitEdit: explicitEditCommandV229141 });

@@ -45,8 +45,9 @@ import {
 } from "./response-builders.js";
 import {
   KAKAO_DAILY_ROW_LIMIT_V22980, getDailyKakaoRawRows, kakaoCategoryButtonTextV229162,
-  kakaoCategoryGuardWordV229162, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
-  kakaoEditDayPrefixV4, kakaoKeywordMethodNamesV229162, kakaoRowLabel, kakaoSavedBulkRowLineV229148,
+  kakaoCategoryGuardWordV229162, kakaoCategoryStepButtonTextV229165,
+  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoEditDayPrefixV4,
+  kakaoKeywordMethodNamesV229162, kakaoRowLabel, kakaoSavedBulkRowLineV229148,
   kakaoSavedRowLineV229148, twoDigitSeq,
 } from "./edit-session-v4.js";
 import { kakaoEditCategoryConflictV4 } from "./edit-flow-v4.js";
@@ -95,6 +96,13 @@ function kakaoSaveCategoryRepliesV229162({ saved = {}, seq = 0, inRoom = false, 
   const methods = kakaoKeywordMethodNamesV229162(paymentAssetRows);
   const word = kakaoCategoryGuardWordV229162(saved.memo || "", { methods });
   if (!word) return [];
+  // V22.9.165 K1(A1-1·N4): 단톡방은 분류를 고르지 않은 첫 걸음 단추 하나(‘01번 모모 분류’ — 14자 안, 넘으면 없음)만 낸다. 누르면 그 기록의 분류 단계가 열리고 분류 이름
+  // 단추에서 고른다(edit-flow-v4 openKakaoCategoryStepV229165). 예전 단톡방 단추(‘01번 모모 분류 외식’)는 14자에 들어가는 분류만 되어 이번 달 많이 쓴 다섯 글자 분류를
+  // 건너뛰고 기본 분류로 채웠고(N4), 표식·금액이 없어 번호가 당겨지면 다른 기록을 묻지 않고 고쳤다(V163:F-1). 1:1 단추는 아래 그대로다.
+  if (inRoom) {
+    const text = kakaoCategoryStepButtonTextV229165({ seq, word, date });
+    return text ? [[text, text]] : [];
+  }
   const pickerRows = safeArray(customCategoryRows).filter((row) => row?.storage !== "keyword_card" && !String(row?.id || "").startsWith("keyword_card_"));
   const expenseRows = pickerRows.filter((row) => row?.type !== "income");
   const listed = new Set(mergedOptions(DEFAULT_CATEGORIES, expenseRows.map((row) => String(row?.name || "").trim()).filter(Boolean)));

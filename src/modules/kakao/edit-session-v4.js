@@ -883,27 +883,47 @@ function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [
   if (mark && kakaoCategoryButtonMarkV229163(row.id) !== String(mark)) return "word";
   return String(row.category || "") === "기타지출" ? "match" : "category";
 }
+// V22.9.165 K1(AGY 검토 12-07 A1-1 = V162:F-14·V163:F-1, N4·N6 — 2026-12-08): 단톡방 분류 단추의 두 걸음 가운데 첫 걸음. 단톡방 단추는 보이는 글을 보내므로 14자 안이라
+// ‘01번 모모 분류 카페/간식’ 처럼 다섯 글자 넘는 분류(카페/간식·의료/병원 등 13개)는 단추가 될 수 없었고, 표식·금액이 없어 같은 메모 두 기록에서 앞 기록을 지우면 옛 단추가
+// 당겨진 기록을 묻지 않고 고쳤다. 이제 단톡방 기타지출 저장 카드는 분류를 고르지 않은 단추 ‘01번 모모 분류’(7 + 낱말, 14자 안 — 넘으면 단추 없음)를 내고, 받는 쪽은 그날
+// 그 번호 기록이 같은 낱말을 내고 아직 기타지출일 때만 수정 창의 분류 단계를 그 기록(금액·메모를 보여 줌)으로 연다 — 분류는 둘째 걸음에서 이름으로 고른다(edit-flow-v4).
+// 받는 꼴 = ‘[수정 ]NN번 <낱말> 분류’ 정확히(낱말은 단추 낱말과 같은 꼴, 칸 이름 그대로인 낱말은 예전 길). 날짜 머리는 받지 않는다(단톡방 단추는 오늘 기록만 — 날짜가
+// 없으면 오늘). 1:1 단추는 그대로다(해·금액·표식이 든 한 번 단추).
+const KAKAO_CATEGORY_STEP_OPEN_V229165 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류$/;
+function parseKakaoCategoryStepOpenV229165(text = "") {
+  const m = normalizeText(text).match(KAKAO_CATEGORY_STEP_OPEN_V229165);
+  if (!m || isExactKakaoEditFieldStart(m[2])) return null;
+  return { seq: Number(m[1]), word: m[2], latest: false, date: formatDate(nowKstDate()), prefix: "", dateError: false };
+}
+function kakaoCategoryStepButtonTextV229165({ seq = 0, word = "", date = "" } = {}) {
+  const n = Number(seq);
+  if (!Number.isInteger(n) || n < 1 || n > KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || isExactKakaoEditFieldStart(String(word || ""))) return "";
+  if (String(date || "") !== formatDate(nowKstDate())) return "";
+  const text = `${twoDigitSeq(n)}번 ${word} 분류`;
+  return text.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 ? text : "";
+}
 // @build:exports-start
 export {
   KAKAO_AMOUNT_CHANGE_TAIL_V4, KAKAO_AUDIT_ACTOR_KIND, KAKAO_DAILY_ROW_LIMIT_V22980,
-  KAKAO_LATEST_AMOUNT_EDIT_V4, KAKAO_SEQ_AMOUNT_EDIT_V4, KAKAO_TX_SELECT_V4,
-  clearKakaoEditSessionHintV229126, dailySeqForKakaoRow, deleteKakaoRowWithUndoV4,
-  findDailyKakaoRowBySeq, getDailyKakaoRawRows, getDailyKakaoRows, getKakaoEditSessionV4,
-  getKakaoRowById, getLatestKakaoEditByRequesterV229135, getRecentKakaoOwnedTransactionsV2254,
-  hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
-  isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
-  isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
-  kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162, kakaoDailySeqPairFromRowsV229135,
-  kakaoDailySeqPairV229135, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
-  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4,
-  kakaoEditRecordLineV4, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
+  KAKAO_LATEST_AMOUNT_EDIT_V4, KAKAO_ROOM_BUTTON_TEXT_MAX_V229162, KAKAO_SEQ_AMOUNT_EDIT_V4,
+  KAKAO_TX_SELECT_V4, clearKakaoEditSessionHintV229126, dailySeqForKakaoRow,
+  deleteKakaoRowWithUndoV4, findDailyKakaoRowBySeq, getDailyKakaoRawRows, getDailyKakaoRows,
+  getKakaoEditSessionV4, getKakaoRowById, getLatestKakaoEditByRequesterV229135,
+  getRecentKakaoOwnedTransactionsV2254, hasKakaoEditSessionHint, isKakaoDailyListCommand,
+  isKakaoEditCancelCommand, isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254,
+  isKakaoSessionSeqReplyV4, isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers,
+  kakaoCategoryButtonLikeV229163, kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162,
+  kakaoCategoryStepButtonTextV229165, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
+  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
+  kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
+  kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
   kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
   kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoSavedBulkRowLineV229148,
-  kakaoSavedRowLineV229148, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
-  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
-  postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
-  saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
-  writeKakaoEditUndoItemsV4,
+  kakaoSavedRowLineV229148, parseKakaoCategoryStepOpenV229165, parseKakaoDeleteCommandV4,
+  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  parseKakaoSpenderChoiceValue, postgrestQuotedValueV22979, readKakaoEditUndoItemsV4,
+  resolveKakaoEditDateV4, saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq,
+  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end

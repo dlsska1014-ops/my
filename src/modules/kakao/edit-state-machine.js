@@ -666,6 +666,10 @@ function handleEditMessage(session, textRaw, config = {}) {
       const polite = value.replace(/(?:이요|요|입니다|이에요|예요)$/, "");
       const hit = opts.find((o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite));
       if (hit) return applyResult(session, session.field, hit);
+      // V22.9.165 K1(N6): 분류 칸은 목록 밖이어도 그 가계부에서 고를 수 있는 지출 분류 이름(config.extraCategoriesV229165 — edit-flow-v4 buildKakaoEditConfigV4)이면 받는다.
+      const named = session.field === "category" && Array.isArray(config.extraCategoriesV229165)
+        ? config.extraCategoriesV229165.find((o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite)) : "";
+      if (named) return applyResult(session, "category", named);
       // 선택형인데 목록 밖 텍스트 → 날짜처럼 자유 입력 허용 필드만 통과
       if (session.field !== "date") {
         return fail(session, now, text, `목록의 번호로 골라주세요.\n${opts.map((v, i) => `${i + 1}. ${v}`).join("  ")}`);

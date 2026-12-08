@@ -2506,6 +2506,64 @@ function kakaoGuardNewV229164(text, rows, today) {
   return null;
 }
 
+// V22.9.165: 새 판정 둘(띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴)은 V22.9.164 판정까지 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로 — 띄어 쓴 외화 ‘N 동’ 은
+// V22.9.164 의 외화 되묻기가 먼저 받는다). 금액·날짜를 새로 읽지 않는다 — 해석기가 낸 기록과 받은 글의 낱말만 본다. DB 를 부르지 않는다.
+//  building_number — K3(V22.9.164 후속 F-3): 띄어 쓴 건물 번호(‘101 동 관리비 50000원’·‘102 동 택배비 3000원’·‘101 호 관리비 50000원’)의 수가 따로 101원
+//    [기타지출] 기록이 되어 본 기록과 두 건으로 저장됐다(‘101 동 1203 호 관리비 50000원’ 은 세 건). 단위 없는 1~4자리 맨 수(쉼표·소수·날짜 조각 아님) 바로 뒤에 띄어 쓴
+//    ‘동’·‘호’ 가 홀로 오고(‘동안’·‘호선’·‘호떡’ 은 아니다), 해석기가 그 수를 금액으로 한 기록을 냈고, 같은 말에 다른 돈다운 금액(원·천·만이 붙었거나 100 이상인 맨 수 —
+//    V22.9.164 가 붙여 쓴 ‘101동’ 을 건물 번호로 보는 기준과 같다)이 있으면 묻는다. 붙여 쓴 ‘101동 …’·‘101동 1203호 …’ 는 해석기가 이미 한 건으로 읽어 그대로다.
+//  paid_by_other(더) — K4(V22.9.164 후속 F-6): 남이 낸 돈의 남은 꼴 ① 사람 주어(KAKAO_GUARD_GIVER_V229126 의 낱말 + 이·가·께서 — 곳을 말할 수 있는 ‘에서’ 는 뺀다:
+//    ‘회사에서 냈어’ 는 내가 회사에서 낸 것일 수 있다) 뒤에 낸 말(냈·냄·내셨·내줬·내줌·내주셨·내주심·계산했·계산함·계산하셨·결제했·결제함·결제하셨 …)이 맺는 꼴로
+//    오는 글(‘치킨 24000원 친구가 냈어’·‘친구가 24000원 냈어’·‘엄마가 카드로 결제했어 옷 50000원’). 주어는 V22.9.164 사 준 말처럼 보되(꾸미는 말 안의 주어·다음 주어
+//    앞에서 절을 맺는 주어는 뺀다 — ‘내가 냈어’·‘친구 거 내가 냈어’·‘친구가 늦어서 내가 냈어’ 는 그대로), 마지막 주어와 낸 말 사이에 절을 맺는 말이 있는 주어도
+//    앞 절의 주어로 빼고, 남은 주어에 남이 있을 때만 묻는다. 가상 말뭉치의 ‘부장님이 2차는 니가 내라 해서 냈다’·‘선생님이 보충수업 잡아주셔서 교재비 18000원 냈어요’·
+//    ‘친구가 같이 보자해서 넷플 결제함 13500’ 은 낸 사람이 말한 사람인데 첫 작업본이 물었다(6문장). 그래서 ‘친구가 와서 냈어’ 처럼 앞 절과 주어가 같은 말은 예전처럼
+//    저장된다(더 묻지 않는 쪽). 이음 꼴(‘친구가 냈고 …’·‘결제했는데 …’)과 관형 꼴(‘친구가 낸 돈’)은 보지 않는다. ② 곳·모임 주어(같은 낱말 목록 + 에서) 뒤의 관형 꼴
+//    ‘사준·사 준·사주신’ + 품목(‘회사에서 사준 점심 12000원’). 사람 주어의 관형 꼴(‘엄마가 사준 옷 수선비 10000원’ — 그 물건에 내가 쓴 돈일 수 있다)은 보지 않는다.
+//    둘 다 지출로 읽힌 기록이 있을 때만, 앞에 ‘지출’·‘수입’ 을 붙인 말이면 보지 않는다. 답은 V22.9.164 의 남이 사 준 것 되묻기와 같다.
+const KAKAO_GUARD_BUILDING_WORD_V229165 = /^(동|호)(?![가-힣])/;
+function kakaoGuardBuildingNumberV229165(t, rows) {
+  const spans = kakaoGuardMoneySpansV229126(t);
+  for (const span of spans) {
+    if (span.unit || span.dateBit) continue;
+    const digits = t.slice(span.start, span.num);
+    if (!/^\d{1,4}$/.test(digits) || !/\s/.test(t.slice(span.num, span.end))) continue;
+    const word = t.slice(span.end, span.end + 2).match(KAKAO_GUARD_BUILDING_WORD_V229165);
+    if (!word || !rows.some((row) => Number(row.amount) === Number(digits))) continue;
+    if (spans.some((other) => other !== span && other.like)) return { number: digits, word: word[1] };
+  }
+  return null;
+}
+const KAKAO_GUARD_PAYER_SUBJECT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "(?:이|가|께서)"), "g");
+const KAKAO_GUARD_PAID_VERB_V229165 = /(?<![가-힣])(?:냈|냄|내셨|내\s?(?:줬|줌|주셨|주심)|(?:계산|결제)\s?(?:했|함|하셨|하심|해\s?(?:줬|줌|주셨|주심)))(?:다|어|음|습니다|네)?요?(?![가-힣])/g;
+const KAKAO_GUARD_ORG_TREAT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "에서") + String.raw`\s?사\s?(?:준|주신)\s(?=[가-힣A-Za-z])`);
+// 낸 말(t 의 at 자리) 앞의 주어 가운데 그 말의 주어로 남는 것에 남이 있는가(위 ① 설명).
+function kakaoGuardPayerIsOtherV229165(t, at) {
+  const subjects = [];
+  for (const m of t.matchAll(KAKAO_GUARD_PAYER_SUBJECT_V229165)) { if (m.index >= at) break; subjects.push({ at: m.index, end: m.index + m[0].length, other: true }); }
+  for (const m of t.matchAll(KAKAO_GUARD_SELF_ALL_V229164)) { if (m.index >= at) break; subjects.push({ at: m.index, end: m.index + m[0].length, other: false }); }
+  subjects.sort((a, b) => a.at - b.at);
+  return subjects.some((s, k) => s.other && !KAKAO_GUARD_REL_VERB_V229164.test(t.slice(s.end, s.end + 24))
+    && !kakaoGuardSubClauseV229164(t.slice(s.end, k + 1 < subjects.length ? subjects[k + 1].at : at)));
+}
+function kakaoGuardPaidByOtherMoreV229165(t, rows) {
+  if (!rows.some((row) => row.type === "expense")) return false;
+  if (KAKAO_GUARD_ORG_TREAT_V229165.test(t)) return true;
+  return [...t.matchAll(KAKAO_GUARD_PAID_VERB_V229165)].some((m) => kakaoGuardPayerIsOtherV229165(t, m.index));
+}
+function kakaoGuardNewV229165(text, rows) {
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  const building = kakaoGuardBuildingNumberV229165(t, rows);
+  if (building) {
+    const label = `${building.number} ${building.word}`;
+    return { kind: "building_number", text: `건물 번호로 보이는 ‘${label}’${building.word === "동" ? "을" : "를"} 금액으로 읽어서 저장하지 않았어요.\n번호에 붙여 ‘${building.number}${building.word}’ 처럼 다시 보내 주세요.\n예: ${building.number}${building.word} 관리비 50000원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  if (!KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t) && kakaoGuardPaidByOtherMoreV229165(t, rows)) {
+    return { kind: "paid_by_other", text: "다른 사람이 낸 돈으로 보여서 저장하지 않았어요.\n내가 낸 돈이면 앞에 ‘지출’ 을 붙여 다시 보내 주세요.\n예: 지출 밥 12000원", quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  return null;
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -2567,8 +2625,9 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.153: 새 판정(카드 끝 번호·하지 않은 말·날짜 말 둘·하려던 금액·횟수·할인 전 가격)은 예전 판정이 모두 받지 않은 말에만 쓴다(예전 되묻기 답은 그대로).
   // V22.9.159: 내 계좌 사이 이체·받은 돈 방향·한글 금액 띄어쓰기(kakaoGuardNewV229159)는 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.164: 대출 이자 수입·남이 사 준 것·여러 줄 날짜(kakaoGuardNewV229164)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.165: 띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴(kakaoGuardNewV229165)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
-    || kakaoGuardNewV229164(text, rows, today);
+    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
