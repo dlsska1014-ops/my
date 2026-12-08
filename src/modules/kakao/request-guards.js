@@ -539,20 +539,27 @@ const KAKAO_DATE_BEFORE_V229120 = /(?:(?:^|[\s,])(?:\d{1,2}|한|두|세|네|일|
 // ‘오늘’ 이 날짜 말로 쓰였을 때만 본다(V22.9.120 후속 3): 홀로 쓰거나 조사 하나(오늘은·오늘도·오늘까지·오늘꺼, ‘오늘의 ’ 다음 빈칸)가 붙은 꼴.
 // ‘오늘의집’·‘오늘날’·‘오늘자’ 처럼 다른 글자와 붙은 이름은 오늘 말이 아니다(‘지난주 토욜 오늘의집 의자 59000’ 은 날짜 말 안내).
 const KAKAO_GUARD_SAYS_TODAY_V229120 = /오늘(?:은|는|도|만|이|에|까지|부터|거|꺼|것)?(?![가-힣])|오늘의\s/;
+// V22.9.165 Codex 재검토 R2-K6: 해석기가 한 줄 글에서 버린 조각(nlu/transaction-parser.js droppedV229165 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’, ‘어제는 커피랑 빵
+// 4500, 커피’ 의 ‘어제는 커피’·‘커피’)도 메모처럼 본다 — 오늘로 저장될 기록이 있으면 버린 조각의 날짜 말을 묻고, 버린 조각의 ‘N일 전에’ 는 그 말이 어느 기록의 원문에도
+// 옮겨지지 않았을 때 묻는다(‘3일 전에 운동하고 물 1500’ 은 머리 날짜 ‘3일’ 만 옮겨져 12월 3일로 저장됐다). 예전(V22.9.164 도)에는 버린 조각을 보지 못해 그대로 저장됐다.
+// 날짜 말 둘(kakaoGuardTwoDatesV229153)에는 넣지 않는다 — 버린 조각과 기록이 각기 날짜 말을 가진 글(‘어제 회식하고 오늘 해장국 9000’)은 기록의 날짜 말이 그 기록의 날이다.
 function kakaoGuardDateLeftV229120(text, rows, today) {
   const t = kakaoGuardNormV229120(text);
   const saysToday = KAKAO_GUARD_SAYS_TODAY_V229120.test(t);
+  const dropped = Array.isArray(rows?.droppedV229165) ? rows.droppedV229165.map((piece) => kakaoGuardNormV229120(piece)) : [];
   // ‘3일 전에’·‘사흘 전에’ 는 해석기가 읽으면 메모에서 빠진다(‘3일 전에 와인 6만원’ → 11-07 ‘와인’, 그대로 저장). 메모에 ‘전에’ 가 남았을 때만 못 읽은 것이다.
   const before = t.match(KAKAO_DATE_BEFORE_V229120);
-  if (before && rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.memo))) &&
+  const droppedBefore = dropped.some((piece) => KAKAO_DATE_BEFORE_V229120.test(piece)) && !rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.raw_text)));
+  if (before && (rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.memo))) || droppedBefore) &&
       !(saysToday && rows.every((row) => String(row.transaction_date || "") === today))) return before[0].replace(/^[\s,]+/, "");
   if (saysToday) return "";
   for (const row of rows) {
     if (String(row.transaction_date || "") !== today) continue;
-    const memo = kakaoGuardNormV229120(row.memo);
-    for (const re of KAKAO_DATE_IN_MEMO_V229120) {
-      const m = memo.match(re);
-      if (m) return m[0].replace(/^[^0-9가-힣]+/, "").trim();
+    for (const memo of [kakaoGuardNormV229120(row.memo), ...dropped]) {
+      for (const re of KAKAO_DATE_IN_MEMO_V229120) {
+        const m = memo.match(re);
+        if (m) return m[0].replace(/^[^0-9가-힣]+/, "").trim();
+      }
     }
   }
   return "";
@@ -2529,14 +2536,21 @@ function kakaoGuardNewV229164(text, rows, today) {
 //    둘 다 지출로 읽힌 기록이 있을 때만, 앞에 ‘지출’·‘수입’ 을 붙인 말이면 보지 않는다. 답은 V22.9.164 의 남이 사 준 것 되묻기와 같다.
 // V22.9.165 Codex 처음 검토 K3-⑧: ‘동·호’ 바로 뒤에 조사가 붙은 꼴(‘101 동의 관리비 50000원’·‘101 호에 택배비 3000원’)도 같은 꼴이다 — 101원·50,000원 두 건으로 저장됐다.
 // 붙는 조사는 정해 둔 것만(의·에서·에·은·는·이·가·을·를·도·만·으로·로)이고 그 뒤에 글자가 이어지면 아니다(‘동생’·‘호떡’·‘호선’·‘동안’·‘동은이’ 는 그대로).
-const KAKAO_GUARD_BUILDING_WORD_V229165 = /^(동|호)(?:의|에서|에|은|는|이|가|을|를|도|만|으로|로)?(?![가-힣])/;
+// Codex 재검토 R2-K8: 겹조사·보조사가 붙은 꼴(‘105 동에서도 관리비 50000원’·‘101 호까지 배달비 59000원’·‘101 동에는 …’·‘101 동부터 …’·‘101 동까지는 …’·‘101 호로는 …’)도
+// 같은 꼴이다 — 105원·50,000원 두 건으로 저장됐다(V22.9.164 도). 붙는 말은 에서·에·까지·부터·으로·로 뒤의 는·도·만(에서 뒤는 부터·부터는·부터도)과 위 홑조사뿐이고, 그 뒤에
+// 글자가 이어지면 아니다(‘동생’·‘호떡’·‘호선’·‘동안’·‘동네’ 는 그대로). 글자 수를 잘라 보지 않고 번호 뒤 글 전체에 맞춘다(맨 앞에 묶인 꼴 — 가장 긴 ‘동에서부터는’ 뒤 글자까지 본다).
+// 재검토 R2-K8 덧(W 갈래가 찾음): 서술 끝말이 붙은 꼴(‘101 동이었어 택배비 3000원’·‘102 호였어 …’·‘101 동인데 …’·‘101 동입니다 …’·‘101 호예요 …’)도 같은 꼴이다 — 101원·
+// 3,000원 두 건으로 저장됐다(V22.9.164 도). 붙는 끝말은 이다의 꼴(이었 + 어·고·는데·음·다·지·네·습니다, 이 + 야·요·고·며·면·라·라서·라고·지·죠·네·다·에요·니까, 입니다·
+// 인데·임 — 끝에 ‘요’ 가 더 붙어도)뿐이고, ‘이’ 가 줄어든 꼴(였…·야·요·고·며·면·라·지·죠·네·다·예요·니까)은 받침 없는 ‘호’ 뒤에서만 본다(‘동네’·‘동지’ 는 그대로). 그 뒤에
+// 글자가 이어지면 아니다(‘호지차’). 수는 아래 판정대로 네 자리까지라, 다섯 자리부터의 수 + 동 + 끝말(‘쌀국수 50000 동이었어’)은 외화 판정 몫이다.
+const KAKAO_GUARD_BUILDING_WORD_V229165 = /^(동|호)(?:에서(?:부터(?:는|도)?|는|도|만)?|에(?:는|도|만)?|까지(?:는|도|만)?|부터(?:는|도)?|으로(?:는|도|만)?|로(?:는|도|만)?|의|은|는|이|가|을|를|도|만|(?:이었(?:어|고|는데|음|다|지|네|습니다)|이(?:야|요|고|며|면|라(?:서|고)?|지|죠|네|다|에요|니까)|입니다|인데|임)요?|(?<=호)(?:였(?:어|고|는데|음|다|지|네|습니다)|야|요|고|며|면|라(?:서|고)?|지|죠|네|다|예요|니까)요?)?(?![가-힣])/;
 function kakaoGuardBuildingNumberV229165(t, rows) {
   const spans = kakaoGuardMoneySpansV229126(t);
   for (const span of spans) {
     if (span.unit || span.dateBit) continue;
     const digits = t.slice(span.start, span.num);
     if (!/^\d{1,4}$/.test(digits) || !/\s/.test(t.slice(span.num, span.end))) continue;
-    const word = t.slice(span.end, span.end + 5).match(KAKAO_GUARD_BUILDING_WORD_V229165);
+    const word = t.slice(span.end).match(KAKAO_GUARD_BUILDING_WORD_V229165);
     if (!word || !rows.some((row) => Number(row.amount) === Number(digits))) continue;
     if (spans.some((other) => other !== span && other.like)) return { number: digits, word: word[1] };
   }
@@ -2546,7 +2560,9 @@ const KAKAO_GUARD_PAYER_SUBJECT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.s
 // V22.9.165 Codex 처음 검토 K4-⑨: 남 주어 뒤의 전언형(‘친구가 치킨 24000원 냈대’·‘냈대요’·‘내줬대’·‘냈다고’·‘계산했대’)도 맺는 꼴로 본다 — 말한 사람의 지출로 저장됐다.
 // 사 준 말·산 말의 전언형(‘선배가 밥 12000원 사줬대’·‘친구가 치킨 24000원 샀대’·‘선배가 커피 4500원 쐈대’)도 같은 주어 판정으로 묻는다. 맺는 꼴 ‘사줬어’·‘쐈어’ 는
 // V22.9.164 판정이 받고, ‘샀어’ 는 그대로다(전언형만 — 들은 말은 말한 사람이 낸 돈이 아니다). 주어 없는 ‘치킨 24000원 냈대’ 는 예전 그대로 저장된다(확인된 남 주어가 없다).
-const KAKAO_GUARD_HEARSAY_END_V229165 = "대|다고|다더라|더라|다네|다는데";
+// Codex 재검토 R2-K9: 들은 말의 다른 끝말(‘냈답니다’·‘냈다더라고’·‘냈다던데’·‘냈단다’·‘냈다며’·‘계산했답니다’·‘샀답니다’·‘샀더라고’)도 같다 — 확인된 남 주어 뒤에서만
+// 묻는다(‘내가 … 냈답니다’·주어 없는 ‘치킨 24000원 냈답니다’ 는 예전처럼 저장).
+const KAKAO_GUARD_HEARSAY_END_V229165 = "대|다고|다더라(?:고|구)?|더라(?:고|구)?|다네|다는데|답니다|단다|다던데|다던가|다며|다면서";
 const KAKAO_GUARD_PAID_VERB_V229165 = new RegExp(String.raw`(?<![가-힣])(?:냈|냄|내셨|내\s?(?:줬|줌|주셨|주심)|(?:계산|결제)\s?(?:했|함|하셨|하심|해\s?(?:줬|줌|주셨|주심)))(?:다|어|음|습니다|네|${KAKAO_GUARD_HEARSAY_END_V229165})?요?(?![가-힣])`, "g");
 const KAKAO_GUARD_BOUGHT_HEARSAY_V229165 = new RegExp(String.raw`(?<![가-힣])(?:샀|사\s?(?:줬|주셨)|쐈)(?:${KAKAO_GUARD_HEARSAY_END_V229165})요?(?![가-힣])`, "g");
 const KAKAO_GUARD_ORG_TREAT_V229165 = new RegExp(KAKAO_GUARD_GIVER_V229126.source.replace("(?:이|가|께서|에서)", "에서") + String.raw`\s?사\s?(?:준|주신)\s(?=[가-힣A-Za-z])`);

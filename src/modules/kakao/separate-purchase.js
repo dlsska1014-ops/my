@@ -24,8 +24,8 @@ import { isStrongKakaoTransactionInput, stripLeadingCommand } from "./request-gu
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
 import {
   clearKakaoConfirmedPendingWrite, fetchKakaoInputSettings, kakaoPendingWriteKey,
-  kakaoPendingWriteStale, kakaoRowsByIds, kakaoUnknownWriteError, kakaoWriteLeaseKey,
-  parseKakaoPendingWrite,
+  kakaoPendingWriteStale, kakaoRowsByIds, kakaoSameRecordRowV229165, kakaoUnknownWriteError,
+  kakaoWriteLeaseKey, parseKakaoPendingWrite,
 } from "./transaction-save.js";
 import {
   getKakaoBotGroupKey, getLinkedKakaoGroupHousehold, withKakaoGroupLifecycleLease,
@@ -170,7 +170,10 @@ async function handleKakaoSeparatePurchase(env, context) {
         const params=new URLSearchParams({select:"*",household_id:`eq.${household.id}`,user_id:`eq.${user.id}`,type:`eq.${row.type}`,amount:`eq.${row.amount}`,transaction_date:`eq.${row.transaction_date}`,source:"eq.kakao_skill",order:"created_at.desc",limit:"1000"});
         const originals=await supabase(env,`/rest/v1/transactions?${params}`,{method:"GET"});
         if (!Array.isArray(originals) || originals.length >= 1000) throw new Error("separate_original_read_incomplete");
-        const original=originals.find(actual => ["category","memo","payment_method","transaction_date","type"].every(field => String(actual[field]||"")===String(row[field]||"")));
+        // V22.9.165 Codex 재검토 R2-K7: 다섯 칸이 같은 기록이 없으면 저장 직전 120초 중복 판정이 같은 말로 보는 기록(같은 원문·앞 판 원문 — transaction-save.js
+        // kakaoSameRecordRowV229165)을 원래 기록으로 본다. 그 판정이 ‘중복 저장 안 함’ 으로 막고 이 명령을 권한 기록이다(‘gs25 삼김이랑 쫀디기 1500’ ↔ 앞 판 꼴 ‘쫀디기 1500’).
+        const original=originals.find(actual => ["category","memo","payment_method","transaction_date","type"].every(field => String(actual[field]||"")===String(row[field]||"")))
+          || originals.find(actual => kakaoSameRecordRowV229165(actual,row,candidate.legacyRawV229165||""));
         if (!original) return kakaoText("같은 내용으로 저장된 원래 기록을 확인하지 못했어요. 먼저 기록 목록에서 원래 기록을 확인해 주세요. 이 요청으로 새 기록은 저장하지 않았어요.");
         if (state?.state === "candidate" && state.expires_at > Date.now() && sameTransactionCore(state.row,row)) return kakaoSeparateCandidateReply(state,current,payload,env);
         row.id=crypto.randomUUID();

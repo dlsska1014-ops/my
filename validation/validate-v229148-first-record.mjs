@@ -1664,6 +1664,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       // 맞으면 분류 단계를 여는 수정 창 답(openKakaoCategoryStepV229165 — 기록 줄 + 분류 이름 단추, 처리함) 하나가 더해졌다(validate-v229165-kakao-fixes).
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 5], // 분류 단추 — 번호가 바뀜·이미 다른 분류·지운 분류(N8) + 첫 걸음 — 이미 다른 분류·번호가 바뀜
       ["kakao/edit-flow-v4.js:openKakaoCategoryStepV229165:send:handled:-", 1], // 분류 단추 첫 걸음 — 그 기록의 분류 단계(수정 창)
+      // 이 판 또는 뒤 판(V22.9.165 재검토 R2-K1): 분류 단계 단추가 번호는 같지만 다른 카드의 것이면 지금 고르는 기록 줄을 보여 주는 알림(바꾸지 않음, 처리함) 하나.
+      ["kakao/edit-flow-v4.js:handleKakaoEditSessionMessageV4:row:handled:?", 1],
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:read_failed:-", 1], // 분류 단추 — 분류 목록을 읽지 못함(N8)
       ["kakao/edit-flow-v4.js:kakaoGuardedCategoryChangedResultV229162:result:handled:-", 1], // 분류 단추 조건부 쓰기 0행 — 이미 그 분류(N4)
       ["kakao/edit-flow-v4.js:kakaoGuardedCategoryChangedResultV229162:result:edit_target_changed:-", 2], // 분류 단추 조건부 쓰기 0행 — 지금 다른 분류·그사이 바뀜(N4)

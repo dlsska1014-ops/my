@@ -736,10 +736,16 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   // V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번)’ 은 그 기록(NN번)의 분류 단계 창에서만 분류 고르기다. 다른 기록의 창·다른 단계의 창이면 아무것도
   // 바꾸지 않고 알린다(창은 그대로 — 고르던 것을 이어 한다). 예전에는 단추가 이름만 보내, 앞 카드의 단추가 뒤에 연 창의 기록을 바꾸고 키워드까지 기억했고, 내용 단계
   // 창은 단추 글을 메모로 저장했다. 여기까지 DB 를 부르지 않는다(창이 없으면 라우터가 같은 꼴을 알린다 — skill-handler.js).
+  // Codex 재검토 R2-K1: 번호가 같아도 다른 기록의 단추일 수 있다(어제 카드의 01번·같은 날 앞 기록을 지워 당겨진 01번·다른 사람이나 다른 가계부의 01번 카드). 이 창이 낼 글
+  // (이 창의 기록 id 표식 — kakaoCategoryStepPickTextV229165)과 글자까지 같을 때만 고른다. 표식이 없거나 다른 글은 다른 카드의 단추로 알린다(쓰기 없음 — 창은 그대로).
   const stepPick = parseKakaoCategoryStepPickV229165(utterance);
   const categoryStep = session.step === "awaiting_value" && session.field === "category" && !!session.categoryStepV229165;
-  if (stepPick && (!categoryStep || stepPick.entryNo !== String(session.entryNo || ""))) {
-    return kakaoText(kakaoCategoryStepStaleTextV229165(session, stepPick, categoryStep), categoryStep ? kakaoCategoryStepRepliesV229165(session) : null);
+  const stepRoom = !!getKakaoBotGroupKey(payload);
+  const ownStepPick = !!stepPick && categoryStep && stepPick.entryNo === String(session.entryNo || "")
+    && String(utterance || "").trim() === kakaoCategoryStepPickTextV229165(stepPick.name, session.entryNo, { id: session.entryId, room: stepRoom });
+  if (stepPick && !ownStepPick) {
+    // 재검토 R2-K1: 번호가 같은 다른 카드의 알림에는 기록 줄(메모)이 들어 만든 곳이 관제 결과를 적는다(처리함 — 글 판정과 같다).
+    return kakaoEditRowReplyV229148(env, "handled", kakaoCategoryStepStaleTextV229165(session, stepPick, categoryStep), categoryStep ? kakaoCategoryStepRepliesV229165(session, null, "", { room: stepRoom }) : null);
   }
   if (session.step === "choose_record_or_edit") {
     if (normalizeText(utterance) !== "선택한 기록 보기") {
@@ -802,11 +808,25 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   if (!negatedAmount && kakaoEditCategoryStepRecordLikeV229165(session, result, utterance)) result = kakaoEditAmbiguousRecordResultV229131(session, utterance);
   // V22.9.165 Codex 처음 검토 K1-④: 분류 단계 창이 고른 분류(단추·번호·이름)를 이 말 때 읽은 지금 분류 목록으로 다시 본다 — 창을 연 뒤 지운 분류(창의 목록은 열 때
   // 저장한 것)는 기록·키워드를 쓰지 않고 알리고, 사용자 분류를 읽지 못했으면 읽기 실패 답이다(분류 단추 길과 같은 판정·같은 답, 새 읽기 없음). 창은 그대로 둔다.
-  if (categoryStep && result?.action === "apply" && result.field === "category") {
-    const selectable = kakaoGuardedCategorySelectableV229162(result.value, config);
+  // 재검토 R2-K2 곁: 이 창이 낸 단추 글인데 이름이 창의 목록에 없으면(아래에서 목록을 다시 적은 뒤 같은 옛 단추를 또 누름) 번호 답이 아니라 그 이름으로 같은 판정을 한다 —
+  // 지운 분류면 같은 알림(쓰기 없음). 예전 목록이었다면 번호로 골라 같은 알림이 났다(이름으로 넘기면 ‘목록의 번호로 골라주세요’ 와 반복 셈 쓰기가 났다).
+  const stepPickName = categoryStep && stepPick && pickIndex < 0 ? stepPick.name : "";
+  if (categoryStep && ((result?.action === "apply" && result.field === "category") || stepPickName)) {
+    const value = stepPickName || String(result.value || "");
+    const selectable = kakaoGuardedCategorySelectableV229162(value, config);
+    if (selectable === "unknown") return kakaoText(KAKAO_GUARDED_CATEGORY_UNKNOWN_V229162, kakaoCategoryStepRepliesV229165(session, null, "", { room: stepRoom }));
     if (selectable !== true) {
-      const gone = `‘${String(result.value || "")}’ 분류는 지금 가계부 분류 목록에 없어 ${session.entryNo}번 기록의 분류를 바꾸지 않았어요.\n다른 분류를 고르거나 분류 이름을 보내 주세요.\n(그만하려면: 취소)`;
-      return kakaoText(selectable === "unknown" ? KAKAO_GUARDED_CATEGORY_UNKNOWN_V229162 : gone, selectable === "unknown" ? kakaoCategoryStepRepliesV229165(session) : kakaoCategoryStepRepliesV229165(session, config, String(result.value || "")));
+      const gone = `‘${value}’ 분류는 지금 가계부 분류 목록에 없어 ${session.entryNo}번 기록의 분류를 바꾸지 않았어요.\n다른 분류를 고르거나 분류 이름을 보내 주세요.\n(그만하려면: 취소)`;
+      // Codex 재검토 R2-K2: 지운 분류를 빼고 다시 보인 단추가 창의 목록(번호 답이 고르는 차례 — 위 K1-⑤)과 다르면 창의 목록도 다시 보인 이름으로 바꿔 둔다(설정 한 줄 쓰기 —
+      // 목록이 바뀔 때만). 예전에는 단추만 다시 보여, 다시 보인 둘째 단추가 ‘셋분류’ 인데 ‘2’ 가 창의 옛 목록 둘째 ‘둘분류’ 를 골랐다. 쓰기가 실패하면 단추 없이 답한다
+      // (번호 답은 앞 카드의 차례 그대로 — 그 카드의 단추 글은 이름으로 고르므로 그대로 맞다). 창의 다른 값(시각·반복 막기)은 그대로다.
+      let replies = kakaoCategoryStepRepliesV229165(session, config, value, { room: stepRoom });
+      const shown = replies.map(([name]) => name);
+      const listed = safeArray(session.valueOptions);
+      if (shown.length !== listed.length || shown.some((name, k) => name !== listed[k])) {
+        try { await saveKakaoEditSessionV4(env, kakaoUserKey, payload, { ...session, valueOptions: shown }); } catch (_) { replies = null; }
+      }
+      return kakaoText(gone, replies);
     }
   }
   const ambiguousRecord = recordShaped && kakaoEditRecordWouldChangeV229131(result, utterance) ? () => kakaoEditAmbiguousRecordResultV229131(session, utterance, { memoValue: memoWithPrice ? String(result.value) : "" }) : null;
@@ -1081,11 +1101,16 @@ async function openKakaoCategoryStepV229165(env, ctx, { row, seq, config }) {
   // 앞 카드의 단추가 뒤에 연 창의 기록을 바꾸고 키워드까지 기억했다). 띄어쓰기가 든 이름도 글이 14자 안이면 단추다. ⑤ 창의 번호 답은 보인 단추 이름 목록으로 고른다
   // (예전에는 보인 단추와 다른 전체 목록 순서라 첫 단추 ‘목록둘’ 대신 ‘1’ 이 빠진 이름 ‘긴 이름’ 을 골랐다). 단추가 없는 분류는 이름을 보내면 받는다(지금 목록에 있을 때만).
   // ③ 답에 바꾼 뒤 답과 같은 기록 줄(날짜, 다른 사람 기록이면 지출자 이름)을 보여, 바꾸기 전에 어느 기록인지 보이게 한다. DB 호출은 예전 그대로다.
-  const picks = safeArray(vp.options)
-    .filter((name) => !["기타", "기타지출"].includes(name))
-    .map((name) => [name, kakaoCategoryStepPickTextV229165(name, session.entryNo)])
-    .filter(([, text]) => text && kakaoCategoryStepButtonReachesV229165(text))
-    .slice(0, KAKAO_CATEGORY_STEP_BUTTON_MAX_V229165);
+  // Codex 재검토 R2-K1: 단추 글은 ‘이름(NN번·표식)’ — 표식은 이 기록 id 에서 만든다(단톡방은 14자 안에 들도록 짧게). 단추를 열 개 찾으면 그만 본다(판정 한 번이 해석기를
+  // 한 번 부른다 — 예전에는 목록 전체를 본 뒤 열 개를 잘랐다. 고르는 이름과 차례는 같다).
+  const room = !!getKakaoBotGroupKey(payload);
+  const picks = [];
+  for (const name of safeArray(vp.options)) {
+    if (picks.length >= KAKAO_CATEGORY_STEP_BUTTON_MAX_V229165) break;
+    if (["기타", "기타지출"].includes(name)) continue;
+    const text = kakaoCategoryStepPickTextV229165(name, session.entryNo, { id: row.id, room });
+    if (text && kakaoCategoryStepButtonReachesV229165(text)) picks.push([name, text]);
+  }
   session.valueOptions = picks.map(([name]) => name);
   const ownerSuffix = String(row.user_id || "") !== String(user.id || "") ? kakaoRowOwnerSuffixV229135(row, config?.personNames) : "";
   const reply = [
@@ -1099,14 +1124,22 @@ async function openKakaoCategoryStepV229165(env, ctx, { row, seq, config }) {
 }
 
 // V22.9.165 Codex 처음 검토 K1: 분류 단계 창의 단추를 다시 낸다(열 때 저장한 목록 — config 를 넘기면 지금 고를 수 있는 이름만, skip 은 뺄 이름). DB 를 부르지 않는다.
-function kakaoCategoryStepRepliesV229165(session = {}, config = null, skip = "") {
+// room — 단톡방 창이면 참(표식을 14자 안에 맞춘 글 — 창을 연 대화와 같은 대화에서만 다시 낸다).
+function kakaoCategoryStepRepliesV229165(session = {}, config = null, skip = "", { room = false } = {}) {
   return safeArray(session.valueOptions)
     .filter((name) => name !== skip && (!config || kakaoGuardedCategorySelectableV229162(name, config) === true))
-    .map((name) => [name, kakaoCategoryStepPickTextV229165(name, session.entryNo)])
+    .map((name) => [name, kakaoCategoryStepPickTextV229165(name, session.entryNo, { id: session.entryId, room })])
     .filter(([, text]) => !!text);
 }
-// V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번)’ 이 이 창의 분류 고르기가 아닐 때의 답(아무것도 바꾸지 않고 창도 그대로 둔다 — 쓰기 없음).
+// V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번·표식)’ 이 이 창의 분류 고르기가 아닐 때의 답(아무것도 바꾸지 않고 창도 그대로 둔다 — 쓰기 없음).
+// 재검토 R2-K1: 번호가 같은 다른 기록의 단추(표식이 다름)는 지금 고르는 기록 줄을 보여 준다(어느 기록의 창인지). 기록 줄(kakaoRowLabel — 메모가 든다)은
+// 관제가 빼는 이름표 ‘기록: ’ 줄로 둔다(ops-telemetry.js KAKAO_NLU_NAME_LABELS_V229148 — 메모의 ‘서버 오류’ 같은 낱말을 봇 말로 읽지 않게).
 function kakaoCategoryStepStaleTextV229165(session = {}, pick = {}, open = false) {
+  if (open && String(pick.entryNo || "") === String(session.entryNo || "")) {
+    return [`‘${pick.name}’ 단추는 다른 카드의 ${pick.entryNo}번 기록(다른 날이거나 번호가 바뀌기 전 기록) 분류 고르기예요. 아무것도 바꾸지 않았어요.`,
+      "지금은 이 기록의 분류를 고르고 있어요.", `기록: ${session.originalLabel || `${session.entryNo}번`}`,
+      "마지막 카드의 단추를 누르거나 분류 이름을 보내 주세요.", "(그만하려면: 취소)"].join("\n");
+  }
   const head = `‘${pick.name}’ 단추는 ${pick.entryNo}번 기록의 지난 분류 고르기예요. 아무것도 바꾸지 않았어요.`;
   return open
     ? `${head}\n지금은 ${session.entryNo}번 기록의 분류를 고르고 있어요. 마지막 카드의 단추를 누르거나 분류 이름을 보내 주세요.\n(그만하려면: 취소)`

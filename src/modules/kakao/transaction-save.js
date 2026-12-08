@@ -567,6 +567,17 @@ function kakaoKeepLegacyRawV229165(legacyRawOf, source = {}, clean = {}) {
   return clean;
 }
 
+// V22.9.165 Codex 재검토 R2-K7: 저장 직전 120초 중복 판정이 ‘같은 말’ 로 보는 행인가 — 같은 날·구분·금액에 같은 원문, 앞 판 원문(legacyRaw — 합친 한 건의 나눈 조각
+// 원문, 아래 K2-⑥), 또는 분류·메모·결제수단이 모두 같음. 별도 구매 추가(separate-purchase.js)의 원래 기록 찾기도 이 판정을 쓴다 — 중복 답이 권하는 ‘별도 구매 추가 …’ 가
+// 그 답이 중복으로 본 원래 기록을 찾게(예전에는 분류·메모가 다른 앞 판 꼴 기록 ‘쫀디기 1500’ 을 찾지 못해 ‘원래 기록을 확인하지 못했어요’ 로 끝났다). DB 를 부르지 않는다.
+function kakaoSameRecordRowV229165(existing = {}, row = {}, legacyRaw = "") {
+  const norm = (value) => normalizeText(value || "");
+  const legacy = norm(legacyRaw);
+  return existing.transaction_date === row.transaction_date && existing.type === row.type && Number(existing.amount) === Number(row.amount)
+    && ((norm(row.raw_text) && norm(existing.raw_text) === norm(row.raw_text)) || (legacy && norm(existing.raw_text) === legacy)
+      || (norm(existing.category) === norm(row.category) && norm(existing.memo) === norm(row.memo) && norm(existing.payment_method) === norm(row.payment_method)));
+}
+
 async function dedupeKakaoRowsBeforeInsert(env, cleanRows = [], options = {}) {
   const existing = [];
   const fresh = [];
@@ -578,12 +589,10 @@ async function dedupeKakaoRowsBeforeInsert(env, cleanRows = [], options = {}) {
   const provided = options.readCandidates ? await options.readCandidates() : undefined;
   const candidates = provided === undefined ? await supabase(env, `/rest/v1/transactions?${params}`, {method:"GET"}) : provided;
   if (!Array.isArray(candidates) || candidates.length >= 1000) throw new Error("kakao_duplicate_scan_incomplete");
-  const norm = value => normalizeText(value || "");
   for (const row of cleanRows) {
     // V22.9.165 Codex 처음 검토 K2-⑥: 합친 한 건은 V22.9.164 가 저장했을 원문(나눈 조각)과 같은 원문의 행도 같은 말로 본다 — 배포 직전에 앞 판으로 저장된 ‘gs25 삼김이랑
     // 쫀디기 1500’(원문 ‘쫀디기 1500’)을 새 판에 다시 보내면 1,500원이 한 번 더 저장됐다. 앞 판도 그 둘을 같은 원문으로 보았다(같은 판정, 새 읽기 없음).
-    const legacy = norm(options.legacyRawOfV229165?.get(row) || "");
-    const duplicate = candidates.find(r => r.transaction_date === row.transaction_date && r.type === row.type && Number(r.amount) === Number(row.amount) && ((norm(row.raw_text) && norm(r.raw_text) === norm(row.raw_text)) || (legacy && norm(r.raw_text) === legacy) || (norm(r.category) === norm(row.category) && norm(r.memo) === norm(row.memo) && norm(r.payment_method) === norm(row.payment_method))));
+    const duplicate = candidates.find(r => kakaoSameRecordRowV229165(r, row, options.legacyRawOfV229165?.get(row) || ""));
     if (duplicate) {const found={...duplicate,__duplicate_skipped:true};existing.push(found);resolved.push(found);} else {fresh.push(row);resolved.push(row);}
   }
   return { existing, fresh, resolved };
@@ -874,8 +883,8 @@ async function handleKakaoRecentDebug(request, env, url) {
 export {
   KAKAO_DEFAULT_PERSON_NAMES_V22979, KAKAO_RETRY_DEDUP_SECONDS, clearKakaoConfirmedPendingWrite,
   fetchKakaoCategoryRows, fetchKakaoInputSettings, handleKakaoRecentDebug, kakaoInputSettingKeys,
-  kakaoPendingWriteKey, kakaoPendingWriteStale, kakaoRowsByIds, kakaoUnknownWriteError,
-  kakaoWriteLeaseKey, parseKakaoInputSettings, parseKakaoPendingWrite, readKakaoSettingsSnapshot,
-  saveKakaoParsedTransactionsReply,
+  kakaoPendingWriteKey, kakaoPendingWriteStale, kakaoRowsByIds, kakaoSameRecordRowV229165,
+  kakaoUnknownWriteError, kakaoWriteLeaseKey, parseKakaoInputSettings, parseKakaoPendingWrite,
+  readKakaoSettingsSnapshot, saveKakaoParsedTransactionsReply,
 };
 // @build:exports-end

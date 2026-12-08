@@ -681,10 +681,15 @@ function kakaoCategoryStepPickFactsV229165(facts = {}) {
   // 단톡방은 봇 부르기를 앞에 붙여 보낼 수 있다 — 봇 부르기만 떼고 본다(explicitEdit 와 같은 다듬기). 그 밖의 글자가 더 있으면 단추 글이 아니다.
   const own = parseKakaoCategoryStepPickV229165(stripKakaoBotMention(String(facts.raw || "").trim()));
   const sent = parseKakaoCategoryStepPickV229165(kakaoEditSessionTextV4(facts.utterance) || facts.utterance);
-  return own && sent && own.name === sent.name && own.seq === sent.seq ? own : null;
+  return own && sent && own.name === sent.name && own.seq === sent.seq && own.mark === sent.mark ? own : null;
 }
+// Codex 재검토 R2-K3: 단추로 낼 글은 라우터가 창에 넘길 글(kakaoEditSessionTextV4(utterance) || utterance)이 그 글 그대로일 때만이다. 예전에는 두 쪽에서 봇 부르기를
+// 떼고 이름·번호만 견줘, 분류 ‘말해가계부 외식’ 의 단추 글이 1:1 에서는 ‘외식(01번)’ 으로 창에 닿아 다른 분류 ‘외식’ 이 되었다(단톡방에서는 ‘말해가계부 외식’ — 같은
+// 단추가 대화마다 다른 분류). 이제 그런 이름은 단추가 없다(이름을 치면 예전 길). 봇 부르기를 붙여 오는 꼴(‘@말해가계부 ’ + 글)은 따로 보지 않아도 같다 — 창에 넘길 글이
+// 보낸 글 그대로라면 그 글에는 뗄 봇 부르기가 없고(stripKakaoBotMention 이 바꾸지 않는다), 봇 부르기를 붙인 글은 한 번 떼면 이 글이 되어 같은 판정을 지난다(검사가 두 꼴을 함께 본다).
 function kakaoCategoryStepButtonReachesV229165(text = "") {
-  return !!kakaoCategoryStepPickFactsV229165(kakaoRouteFactsV229165(text));
+  const facts = kakaoRouteFactsV229165(text);
+  return !!kakaoCategoryStepPickFactsV229165(facts) && (kakaoEditSessionTextV4(facts.utterance) || facts.utterance) === String(text);
 }
 
 async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
@@ -782,7 +787,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
 
   // V22.9.16: 사용자 행 조회는 수정 세션 확인과 서로 필요 없다. 먼저 던져 두고 아래에서 받는다.
   // 공개 응답으로 끝나는 발화는 예전처럼 사용자 행을 만들지 않도록 여기서는 던지지 않는다.
-  const earlyUserPromise = skillConfigured && kakaoUserKey && !earlyReply
+  // V22.9.165 Codex 재검토 R2-K5: 분류 단계 단추 글(‘외식(01번·ab)’ — 아래 staleCategoryPick 과 같은 판정)도 던지지 않는다. 그 글은 열린 창이 받거나(창은 저장된 창의
+  // 사용자로 쓴다 — 사용자 행을 읽지 않는다) 아무것도 바꾸지 않고 알리는 글이라 사용자 행이 쓰이지 않는다. 예전에는 처음 온 사람이 지난 단추를 누르면 답은 ‘아무것도 바꾸지
+  // 않았어요’ 인데 사용자 행·설정 줄이 만들어졌다(쓰기 넷). 이제 이 글의 길은 창 읽기뿐이다(창이 끝났으면 예전처럼 그 창 줄을 비운다).
+  const categoryStepPick = kakaoCategoryStepPickFactsV229165(routeFacts);
+  const earlyUserPromise = skillConfigured && kakaoUserKey && !earlyReply && !categoryStepPick
     ? ensureUser(env, kakaoUserKey, nickname, getKakaoIdentityAliases(payload, kakaoUserKey), { seedChatFirst, create: trustedKakaoCaller, trustedKakaoCaller }).then((user) => ({ user }), (error) => ({ error }))
     : null;
 
@@ -836,7 +845,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   }
   // V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번)’ 을 받을 창이 없으면(끝났거나 5분이 지남 — 단톡방의 다른 사람이 누른 것도) 아무것도 바꾸지 않고
   // 알린다(다시 고르는 법은 그 기록의 첫 걸음 단추 — 날짜가 다른 같은 번호를 가리킬 수 있는 한 줄 명령은 권하지 않는다). 단추는 이 판정을 지나는 글만 내므로(kakaoCategoryStepButtonReachesV229165) 단추 글이 다른 명령(‘예산’·‘취소’ 같은 분류 이름)으로 가지 않는다. DB 를 부르지 않는다.
-  const staleCategoryPick = kakaoCategoryStepPickFactsV229165(routeFacts);
+  const staleCategoryPick = categoryStepPick;
   if (staleCategoryPick) {
     if (usage) usage.intent = "EDIT";
     return kakaoText(`‘${staleCategoryPick.name}’ 단추는 ${staleCategoryPick.entryNo}번 기록의 분류 고르기예요. 지금 열린 분류 고르기가 없어 아무것도 바꾸지 않았어요.\n다시 고르려면 저장 답의 ‘${staleCategoryPick.entryNo}번 … 분류’ 단추를 눌러 주세요.`);
