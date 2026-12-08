@@ -2,8 +2,10 @@
 import { boundedRuntimeNumber, rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { HTML_HEADERS } from "../runtime/config-readiness.js";
 import { appName } from "../public/site-config.js";
-import { explicitDateIntent, moneyTokenSpans } from "../client/shared-input-parsers.js";
-import { foldInputWidth } from "../client/shared-input-nlu.js";
+import {
+  explicitDateIntent, moneyTokenSpans, quickLoanInterestIncome,
+} from "../client/shared-input-parsers.js";
+import { foldInputWidth, foreignCurrencyAmountIn } from "../client/shared-input-nlu.js";
 import {
   claimOperationLease, operationLeaseOwner, releaseOperationLease, safeError,
   withHouseholdDatabaseLease,
@@ -312,6 +314,11 @@ async function handleAdminAddTransaction(request, env) {
     const err="취소 내역은 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
     return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err}),transactionAddRedirectExtras(form,{err},"error")));
   }
+  // V22.9.165 W5(F-27 — AGY b-kakao-nlu 10번): 화면 빠른 입력과 같은 판정으로 서버도 막는다. 외화 금액(기호·코드·띄어 쓴 통화 낱말 — foreignCurrencyAmountIn 의 { words: true },
+  // 카카오 기록 되묻기와 같은 판정)은 금액 칸을 손으로 채우지 않았으면, 수입으로 고른 대출 꼴 이자(quickLoanInterestIncome)는 구분을 손으로 고르지 않았으면 저장하지 않는다.
+  // 예전 화면(배포 전에 열어 둔 1년 캐시 스크립트)은 이 판정을 몰라 ‘호텔 100 유로’ 를 100원으로, ‘마통 이자 30000원’ 을 수입으로 보냈다. 돌아간 화면은 새 스크립트가 같은 안내를 보인다.
+  if (foreignCurrencyAmountIn(smartText, { words: true }) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"foreign_amount_required"}),transactionAddRedirectExtras(form,{err:"foreign_amount_required"},"error")));
+  if (quickLoanInterestIncome(smartText, txType) && form.get("quick_manual_type")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"loan_interest_type_required"}),transactionAddRedirectExtras(form,{err:"loan_interest_type_required"},"error")));
   if (/\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
   if (explicitDateIntent(smartText) && !extractDate(smartText) && form.get("quick_manual_date")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"invalid_date"}),transactionAddRedirectExtras(form,{err:"invalid_date"},"error")));
   // 문장 속 날짜를 서버에서도 다시 풀어, 날짜를 직접 고치지 않았는데 폼 날짜와 다르면 저장하지 않는다(QA B04).

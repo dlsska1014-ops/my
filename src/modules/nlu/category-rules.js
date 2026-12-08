@@ -63,8 +63,54 @@ const CATEGORY_RULES = [
   { name: "세금/수수료", type: "expense", weight: 58, words: ["세금","자동차세","재산세","종부세","부가세","수수료","과태료","벌금"] },
 ];
 
+// V22.9.165 W1(AGY A2-3·A2-4·A2-5 = V164:F-24): 흔한 지출 낱말의 빈 곳을 채운다(review-artifacts agy-review-2026-12-07 a-category 보고서 5절 초안).
+// 한 줄 = 지출 분류 하나에 더하는 낱말. words = 글 속 어디서든, exact = 앞뒤가 글자·숫자가 아닐 때만, except = 그 분류의 낱말을 덮으면 막는 말.
+// 낱말을 더하려면 그 분류 줄에 넣거나 줄을 하나 더한다(없는 분류 이름이면 아래에서 멈춘다). 아래 돌림이 위 표에 이어 붙이므로 화면 자산(ab-category-rules)도 같은 표를 받는다.
+// 넣지 않은 것(결정 대기 — 지금 동작 그대로): exact ‘pt’(‘PT 자료 출력’ 이 운동), 회비·모임비·동호회비, 가족·부모님 용돈, 차·집 계약금·잔금·카드값·이체, ‘삼김’.
+// 담배는 편의점이다(사용자 결정 12-08 — 결정 대기에서 뺐다). 부분 일치라 담배값·전자담배도 편의점이고, 사이시옷 꼴(담뱃값·담뱃갑)은 따로 적는다.
+// 다른 분류 낱말이 함께 있으면 따로 차례를 두지 않고 아래 점수 규칙 그대로다.
+// 한 글자 말과 다른 뜻이 흔한 말(된장·간장·두부·양파·감자·당근·요금·케이블·클로드)도 words 에 넣지 않는다. 짧은 말은 exact 로만 넣는다(아아·핫바·베라·한솥·육회·
+// 죽·사과·반지·피방 — ‘아아악’·‘핫바디’·‘베라크루즈’·‘체육회비’·‘죽전역’·‘사과문’·‘반지하’ 는 그 분류가 아니다). 저금은 ‘저금리’·‘저금통’(산 물건일 수도 있다) 을 막는다(except).
+// 두 뜻이 흔한 말(물·충전·사진·오토바이·차)과 장난말은 넣지 않는다.
+// 막혀 있던 물건 이름이 제 분류로 간다: 운동화(운동 except) = 의류/잡화, 참기름·들기름(주유/충전 except) = 장보기, 충전기(공과금 except) = 생활용품(‘휴대폰 충전기’ 는 통신비 그대로).
+// 낱말 속 낱말은 더 긴 낱말이 덮는다: 키즈카페 = 육아/자녀, 애견카페·애견미용 = 반려동물, 스터디카페 = 교육/학습, 당근마켓 = 쇼핑, 하이마트 = 생활용품, 연금복권 = 문화/여가
+// (연금복권은 저축/투자 except 로도 막는다). 바지락은 의류/잡화의 ‘바지’ 가 아니다(except).
+const CATEGORY_WORDS_V229165 = [
+  ["편의점", { words: ["씨유", "미니스톱", "담배", "담뱃값", "담뱃갑"] }],
+  ["배달", { words: ["땡겨요"] }],
+  ["카페/간식", { words: ["할리스", "폴바셋", "블루보틀", "엔제리너스", "탐앤탐스", "더벤티", "설빙", "크로플", "카스테라", "빼빼로"], exact: ["아아", "핫바", "베라"] }],
+  ["외식", { words: ["교촌", "굽네", "푸라닭", "맘스터치", "써브웨이", "본죽", "스시", "닭발", "포장마차", "포차", "횟집", "백반", "닭강정", "국수", "엽떡", "바베큐", "바비큐"], exact: ["bhc", "bbq", "한솥", "육회", "죽"] }],
+  ["장보기", { words: ["노브랜드", "정육점", "식용유", "참기름", "들기름", "올리브유", "계란한판", "달걀한판", "대파", "생수", "밀가루", "바나나"], exact: ["사과"] }],
+  ["통신비", { words: ["kt요금", "요금제", "sk텔레콤"] }],
+  ["구독", { words: ["챗지피티", "챗gpt", "chatgpt", "쿠팡플레이", "네이버플러스", "밀리의서재"], exact: ["gpt"] }],
+  ["의료/병원", { words: ["물리치료", "도수치료", "응급실", "외과", "의학과"] }],
+  ["약국", { words: ["감기약", "두통약", "진통제", "소화제", "해열제", "파스", "연고", "안약", "관장약", "피임약"] }],
+  ["차량관리", { words: ["요소수", "워셔액", "자동차검사", "차량검사", "차량관리"] }],
+  ["생활용품", { words: ["충전기", "멀티탭", "전구", "형광등", "하이마트", "전자랜드", "콘돔", "핫팩"] }],
+  ["의류/잡화", { words: ["운동화", "구두", "슬리퍼", "티셔츠", "청바지", "바지", "패딩", "양말", "속옷", "유니클로"], exact: ["반지"], except: ["바지락"] }],
+  ["미용", { words: ["바버샵", "이발", "속눈썹"] }],
+  ["운동", { words: ["크로스핏", "클라이밍", "테니스", "배드민턴", "탁구", "스쿼시", "주짓수", "복싱", "피트니스"] }],
+  ["문화/여가", { words: ["방탈출", "보드게임카페", "만화카페", "복권", "로또", "연금복권", "찜질방", "사우나", "피씨방", "인형뽑기", "로벅스", "로블록스", "문화생활"], exact: ["피방"] }],
+  ["교육/학습", { words: ["스터디카페", "독서실"] }],
+  ["육아/자녀", { words: ["키즈카페"] }],
+  ["반려동물", { words: ["애견카페", "애견미용", "애견호텔", "펫카페", "펫샵"] }],
+  ["쇼핑", { words: ["당근마켓", "번개장터", "중고나라", "키보드"] }],
+  ["경조사/선물", { words: ["돌잔치", "답례품", "부조금"] }],
+  ["저축/투자", { words: ["저금"], except: ["연금복권", "저금리", "저금통"] }],
+  ["주거/월세", { words: ["주거비"] }],
+];
+for (const [name, add] of CATEGORY_WORDS_V229165) {
+  const rule = CATEGORY_RULES.find((item) => item.type === "expense" && item.name === name);
+  if (!rule) throw new Error(`category word table: unknown expense rule ${name}`);
+  for (const field of ["words", "exact", "except"]) {
+    const extra = (add[field] || []).filter((word) => !(rule[field] || []).includes(word));
+    if (extra.length) rule[field] = [...(rule[field] || []), ...extra];
+  }
+}
+
 // 개편 전 규칙이 만들던 넓은 이름들. 이미 저장된 기록에 남아 있으므로 화면에서
 // 사라지면 안 되고, 새로 만들어지지도 않아야 한다. 어느 갈래로 나뉘었는지 적어 둔다.
+// (V22.9.165: 규칙 표는 여전히 이 이름들을 만들지 않는다. 화면 기본 분류에 있는 ‘식비’ 는 사람이 메모로 그 이름만 보냈을 때만 그 분류다 — categoryNameFromMemoV229165.)
 const LEGACY_CATEGORY_SPLITS = Object.freeze({
   "식비": ["외식", "배달", "편의점"],
   "교통/차량": ["교통", "택시", "주유/충전", "차량관리"],
@@ -108,7 +154,8 @@ const AB_TYPE_HINTS = Object.freeze({
 // 운영에 나간 1년 캐시 홈 스크립트에도 들어 있다)는 바꾸지 않아 tail 을 읽지 않는다: 그 화면의 임시 분류가 잠깐 기타지출이고, 빠른 입력은 서버 분류 요청 답으로,
 // 다른 화면은 저장 때 서버 분류로 바뀐다. 타코는 그대로 exact(정확히 ‘타코’ 일 때만). 이 주소는 아직 운영에 나간 적이 없어 그대로 둔다(바이트만 바뀐다).
 // 이미 있는 낱말이 받는 말(초밥=밥·닭갈비=갈비·부대찌개=찌개·붕어빵=빵)은 더하지 않았다. 한 글자 말은 넣지 않는다.
-const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v229162.js";
+// V22.9.165 W1: 낱말 표(CATEGORY_WORDS_V229165)를 더해 v229162 → v229165. 옛 주소(운영 V22.9.162~164)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
+const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v229165.js";
 const AB_CATEGORY_RULES_SCRIPT_TAG = `<script src="${AB_CATEGORY_RULES_ASSET_PATH}"></script>`;
 function abCategoryRulesJsAsset() {
   return `window.AB_CATEGORY_RULES=${JSON.stringify(CATEGORY_RULES)};window.AB_TYPE_HINTS=${JSON.stringify(AB_TYPE_HINTS)};`;
@@ -133,14 +180,60 @@ function inferCategory(text, type) {
 // 길이 상한(CATEGORY_TAIL_SOURCE_MAX_V229162): 메모 다듬기·글 다듬기는 긴 글에서 길이의 제곱으로 느려진다(같은 글자 10만 자 = 6초 남짓). 가져오기는 메모 칸이
 // 5 MiB 까지 들어와 메모를 다듬기만 해도 몇 시간이 걸렸다(그 줄은 메모 160자 상한으로 어차피 거절된다). 한 낱말 메모는 이보다 훨씬 짧으므로, 상한을 넘는 글은
 // 다듬지 않고 기본 규칙 답 그대로다 — 함수로 메모를 넘기는 곳(가져오기·웹 분류)은 다듬기 전에 원본 길이를 같은 상한으로 본다.
+// V22.9.165 W2(AGY A2-1, 보고서 3절 안 B): 기본 규칙이 기타일 때 다듬은 메모로 한 번 더 본다(끝말 tail 보다 먼저). ‘CU에서 4500’·‘알리에서 12000’·‘우유2800원’ 은
+// exact 낱말(cu·알리·우유)에 조사·숫자가 붙어 원문에서 맞지 않았다 — 메모 ‘CU’·‘알리’·‘우유’ 에서는 낱말로 맞는다. 메모로 다시 본 분류는 그 분류의 exact 낱말이
+// 원문에 있는데 붙은 말 때문에 맞지 않았고 메모에서는 낱말로 맞을 때만 받는다(inferCategoryFromCleanMemoV229165). 메모는 결제수단 말을 떼고 남은 글이라 막아 둔(except)
+// 낱말을 되살릴 수 있기 때문이다 — ‘9000 농협체크’ 의 메모 ‘농협’ 이 장보기가 된다(V22.9.80 T-18 이 막은 결함). 공용 분류기(inferInputCategory — 화면 1년 캐시 자산과
+// 카카오 해석이 함께 쓴다)의 exact 뒤 조사 허용(안 B′)은 하지 않는다. 이 길은 서버 분류기라 카카오 저장·웹 분류 요청·웹 저장·가져오기·키워드 기억에 함께 걸린다.
+const CATEGORY_EXACT_EDGE_V229165 = /[a-z0-9가-힣]/;
+function categoryExactWordAtEdgeV229165(text, word) {
+  for (let at = text.indexOf(word), seen = 0; at >= 0 && seen < 64; at = text.indexOf(word, at + 1), seen += 1) {
+    const end = at + word.length;
+    if ((at === 0 || !CATEGORY_EXACT_EDGE_V229165.test(text[at - 1])) && (end === text.length || !CATEGORY_EXACT_EDGE_V229165.test(text[end]))) return true;
+  }
+  return false;
+}
+function inferCategoryFromCleanMemoV229165(raw, type, memoWord) {
+  const again = inferInputCategory(memoWord, type, CATEGORY_RULES);
+  if (/^기타/.test(again)) return "";
+  const rule = CATEGORY_RULES.find((item) => item.type === type && item.name === again);
+  const rescued = (rule?.exact || []).some((word) => word && raw.includes(word) && !categoryExactWordAtEdgeV229165(raw, word) && categoryExactWordAtEdgeV229165(memoWord, word));
+  return rescued ? again : "";
+}
 const CATEGORY_TAIL_SOURCE_MAX_V229162 = 200;
+// V22.9.165 W1(분류 이름을 그대로 보낸 기록 — ‘식비 12000’·‘건강 10000’·‘차량관리 10000’·‘문화 10000’): 기본 규칙이 기타이고 다듬은 메모가 지출 분류 이름 하나
+// (또는 빗금 앞뒤 낱말 하나)와 똑같을 때만 그 분류다. 이름은 규칙 표의 지출 분류 이름 + 규칙이 없는 기본 분류(CATEGORY_NAME_ONLY_V229165 — 화면 기본 분류 목록의
+// 식비·건강)다. 메모가 그 이름 한 낱말일 때만 보므로 긴 문장의 분류는 바뀌지 않는다(‘식비 모임 12000’ = 기타지출 그대로 — 메모 다듬기가 빼는 말(결제수단·날짜·정산 따위)만 남은 ‘식비 카드 12000’ 은 식비). 식비는 규칙 표가 만들지 않는 묶음 이름
+// 그대로다(LEGACY_CATEGORY_SPLITS — ‘점심’ 은 외식) — 사람이 분류 이름을 말했을 때만 그 이름이다. 넣지 않는 낱말(CATEGORY_NAME_SKIP_V229165): 충전(교통카드·휴대폰·
+// 전기차 — 두 뜻), 이자(받은 이자·낸 이자 — 구분이 갈린다). 가족/용돈은 결정 대기라 이름 목록에 없다(가족·용돈 = 지금 동작 그대로).
+const CATEGORY_NAME_ONLY_V229165 = Object.freeze(["식비", "건강"]);
+const CATEGORY_NAME_SKIP_V229165 = new Set(["충전", "이자"]);
+let categoryNameWordsCacheV229165 = null;
+function categoryNameFromMemoV229165(word, type) {
+  if (type !== "expense") return "";
+  if (!categoryNameWordsCacheV229165) {
+    const names = new Map();
+    for (const name of [...CATEGORY_RULES.filter((rule) => rule.type === "expense").map((rule) => rule.name), ...CATEGORY_NAME_ONLY_V229165]) {
+      for (const part of [name, ...(name.includes("/") ? name.split("/") : [])]) {
+        if (part && !CATEGORY_NAME_SKIP_V229165.has(part) && !names.has(part.toLowerCase())) names.set(part.toLowerCase(), name);
+      }
+    }
+    categoryNameWordsCacheV229165 = names;
+  }
+  return categoryNameWordsCacheV229165.get(word) || "";
+}
 function inferCategoryFromMemoV229162(text, type, memo = "") {
   const found = inferCategory(text, type);
   if (!/^기타/.test(found)) return found;
   const value = typeof memo === "function" ? memo() : memo;
   if (String(value || "").length > CATEGORY_TAIL_SOURCE_MAX_V229162) return found;
   const word = normalizeText(value).toLowerCase();
-  if (!word || /\s/.test(word)) return found;
+  if (!word) return found;
+  const named = categoryNameFromMemoV229165(word, type);
+  if (named) return named;
+  const again = inferCategoryFromCleanMemoV229165(normalizeText(text).toLowerCase(), type, word);
+  if (again) return again;
+  if (/\s/.test(word)) return found;
   const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => word.endsWith(tail)));
   return rule ? rule.name : found;
 }

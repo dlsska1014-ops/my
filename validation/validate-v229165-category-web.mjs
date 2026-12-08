@@ -1,0 +1,433 @@
+// 분류 낱말·웹 자산 검사(AGY 검토 확인 12-07 의 분류·웹 지적 — V164:F-24~F-27). 앱 요청 단위: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-08(월) 12:00 KST.
+//  W1 흔한 지출 낱말(분류 규칙 표 CATEGORY_WORDS_V229165 — 짧은 말은 exact)과 분류 이름을 그대로 보낸 기록(‘식비 12000’ = 식비 — 메모가 그 이름 한 낱말일 때만).
+//     결정 대기 칸(PT·회비·용돈·카드값·할부·계약금·삼김)과 두 뜻 낱말(물·충전·사진·오토바이·차)은 앞 판 그대로다. 담배는 편의점이다(사용자 결정 — 부분 일치, 담뱃값·담뱃갑 따로).
+//  W2 기본 규칙이 기타일 때 다듬은 메모로 한 번 더 본다 — 그 분류의 exact 낱말이 원문에서는 붙은 말 때문에 맞지 않고 메모에서는 맞을 때만(‘CU에서’·‘우유2800원’).
+//     막아 둔 낱말(농협체크·우유니·kt위즈·알리오올리오)은 그대로다. 카카오 저장·웹 분류 요청·웹 저장이 같은 분류기다.
+//  W3 기억한 키워드의 부분 일치는 기본 분류가 기타일 때만(‘하늘공원 주차’ = 차량관리, ‘하늘 5000원’·‘하늘정원 5000원’ = 기억한 분류).
+//  W4 거래내역 빠른 검색은 지금 보이는 제목 한 벌만 찾는다(화면 읽기용 글·숨긴 제목·‘새로’ 표는 빼고, 가리기를 바꾸면 다시 거른다).
+//  W5 웹 빠른 입력·웹 저장의 띄어 쓴 외화 낱말(카카오 V22.9.164 와 같은 판정)과 대출 꼴 이자(수입으로 읽힌 것 — 구분 고르기). 카카오 답은 앞 판 그대로다.
+//  자산: 바뀐 세 주소만 v229165(분류 규칙·홈 셸·홈 스크립트), 옛 주소는 운영 바이트 그대로.
+// 판 이름 글자는 적지 않는다.
+import crypto from "node:crypto";
+import vm from "node:vm";
+import { isDeepStrictEqual } from "node:util";
+import { parseExpressionAt } from "../tools/vendor/acorn.mjs";
+import { app, BASE, ctx, fixture, page, post, api, putSetting } from "./lib-audit-v22934.mjs";
+import { createInputBrowser } from "./lib-lucian-a-browser.mjs";
+import { DEFAULT_CATEGORIES } from "../src/modules/admin/dashboard-fragments.js";
+import { foreignCurrencyAmountIn, normalizeInputText } from "../src/modules/client/shared-input-nlu.js";
+import { quickLoanInterestIncome, transactionTypeFromText } from "../src/modules/client/shared-input-parsers.js";
+import { kakaoForeignAmountWordV229164 } from "../src/modules/kakao/request-guards.js";
+import { formatMessage } from "../src/modules/kakao/reply-texts.js";
+
+let checks = 0;
+const failures = [];
+const show = (value) => { try { return String(JSON.stringify(value)).slice(0, 300); } catch (_) { return String(value).slice(0, 300); } };
+function ok(cond, msg) { checks += 1; if (!cond) failures.push(msg); }
+function eq(actual, expected, msg) { checks += 1; if (!isDeepStrictEqual(actual, expected)) failures.push(`${msg} — 실제 ${show(actual)} · 기대 ${show(expected)}`); }
+const section = async (name, task) => { try { await task(); } catch (error) { failures.push(`${name}: 예외 ${String(error?.stack || error).split("\n").slice(0, 3).join(" / ")}`); } };
+
+const SECRET = "validate-v229165-category-web-secret";
+const BIN = "kakao_login:2265"; // 픽스처 user-bin(house-home 소유자) — 1:1 은 house-home 을 고른 상태로 둔다
+const hex = (label) => crypto.createHash("sha256").update(`v229165-category-web-${label}`).digest("hex");
+const GUARDS = ["__AB_KAKAO_INFLIGHT", "__AB_KAKAO_REPEAT_GUARD", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS"];
+const KEEP_GLOBALS = new Set(["__AB_QA_FIXED_NOW_MS", "__AB_CATEGORY_TABLE_ABSENT_UNTIL"]);
+const resetIsolate = () => { for (const name of Object.keys(globalThis)) { if (!name.startsWith("__AB_") || KEEP_GLOBALS.has(name)) continue; const v = globalThis[name]; if (v instanceof Map || v instanceof Set) v.clear(); else if (Array.isArray(v)) v.length = 0; } };
+const setNow = (ymd, hm) => { globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${ymd}T${hm}:00+09:00`); };
+
+async function say(fx, utterance, { user = BIN, room = "", gap = 180 } = {}) {
+  for (const name of GUARDS) globalThis[name]?.clear?.();
+  globalThis.__AB_QA_FIXED_NOW_MS += gap * 1000;
+  const before = new Set(fx.db.transactions.map((row) => row.id));
+  const jobs = [];
+  const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance, lang: "ko", user: { id: user, type: "botUserKey", properties: { botUserKey: user } } };
+  if (room) userRequest.chat = { id: room, type: "botGroupKey", properties: { botGroupKey: room } };
+  const response = await app.fetch(new Request(`${BASE}/skill`, { method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET },
+    body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] }) }),
+    fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
+  const data = await response.json().catch(() => ({}));
+  for (let round = 0; round < 8 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
+  const added = fx.db.transactions.filter((row) => !before.has(row.id));
+  const text = (data?.template?.outputs || []).map((o) => o.simpleText?.text || o.textCard?.description || o.basicCard?.description || "").join("\n");
+  return { added, text, saved: added.map((row) => `${row.type}/${row.category}`).join(",") };
+}
+const classify = async (fx, raw, type = "expense") => (await api(fx, "/u/api/input-classification", "POST", { household_id: "house-home", type, raw_text: raw, memo: "" })).data?.category ?? "(실패)";
+let webDay = 0;
+async function webSave(fx, fields) {
+  webDay += 1;
+  const before = new Set(fx.db.transactions.map((row) => row.id));
+  const response = await post(fx, "/admin/transactions", { household_id: "house-home", month: "2026-11", transaction_date: `2026-11-${String(webDay).padStart(2, "0")}`, type: "expense", category: "",
+    payment_method: "", return_to: "/app?household_id=house-home&month=2026-11", quick_manual_amount: "0", quick_manual_date: "0", quick_manual_category: "0", quick_manual_payment: "0",
+    quick_manual_memo: "0", quick_manual_type: "0", ...fields });
+  const added = fx.db.transactions.filter((row) => !before.has(row.id));
+  const err = (/[?&]err=([^&#]*)/.exec(response.location) || [])[1] || "";
+  return { status: response.status, location: response.location, added, err: decodeURIComponent(err), saved: added.map((row) => `${row.type}/${row.category}/${row.amount}`).join(",") };
+}
+const assetText = async (path) => {
+  const response = await app.fetch(new Request(`${BASE}${path}`), {}, ctx);
+  return { status: response.status, etag: response.headers.get("etag") || "", cache: response.headers.get("cache-control") || "", text: await response.text() };
+};
+const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
+const fromAsset = (source, name) => {
+  const start = source.indexOf(`function ${name}(`);
+  if (start < 0) throw new Error(`자산에 ${name} 이 없다`);
+  const node = parseExpressionAt(source, start, { ecmaVersion: "latest" });
+  return source.slice(node.start, node.end);
+};
+
+// ── W1 낱말 표: 1:1 카카오 저장 ───────────────────────────────────────────────
+// [문장, 기대 분류]. 앞쪽은 막혀 있던 물건 이름·낱말 속 낱말, 뒤쪽은 흔한 지출 낱말(짧은 말은 exact)이다.
+const W1_WORDS = [
+  ["운동화 89000원", "의류/잡화"], ["참기름 9000원", "장보기"], ["들기름 12000원", "장보기"], ["충전기 15000원", "생활용품"], ["휴대폰 충전기 15000원", "통신비"],
+  ["키즈카페 15000원", "육아/자녀"], ["애견카페 8000원", "반려동물"], ["애견미용 40000원", "반려동물"], ["스터디카페 6000원", "교육/학습"], ["당근마켓 20000원", "쇼핑"],
+  ["하이마트 300000원", "생활용품"], ["연금복권 5000원", "문화/여가"], ["bhc 20000원", "외식"], ["BBQ 23000원", "외식"], ["청바지 39000원", "의류/잡화"], ["씨유 3000원", "편의점"],
+  ["땡겨요 15000원", "배달"], ["챗gpt 29000원", "구독"], ["GPT 구독 29000원", "구독"], ["독서실 120000원", "교육/학습"], ["펫샵 30000원", "반려동물"], ["번개장터 25000원", "쇼핑"],
+  ["아아 4500원", "카페/간식"], ["아아 두잔 9000원", "카페/간식"], ["카스테라 6000원", "카페/간식"], ["핫바 2000원", "카페/간식"], ["베라 8000원", "카페/간식"], ["빼빼로 1500원", "카페/간식"],
+  ["엽떡 16000원", "외식"], ["한솥 5500원", "외식"], ["육회 25000원", "외식"], ["죽 9000원", "외식"], ["바베큐 30000원", "외식"], ["바비큐 31000원", "외식"],
+  ["바나나 3000원", "장보기"], ["사과 10000원", "장보기"], ["유니클로 39000원", "의류/잡화"], ["반지 120000원", "의류/잡화"], ["키보드 89000원", "쇼핑"],
+  ["피씨방 5000원", "문화/여가"], ["피방 3000원", "문화/여가"], ["인형뽑기 2000원", "문화/여가"], ["로벅스 10000원", "문화/여가"], ["로블록스 15000원", "문화/여가"], ["문화생활 20000원", "문화/여가"],
+  ["부조금 50000원", "경조사/선물"], ["관장약 5000원", "약국"], ["피임약 12000원", "약국"], ["콘돔 9000원", "생활용품"], ["핫팩 3100원", "생활용품"], ["저금 100000원", "저축/투자"],
+  ["저금했음 200000원", "저축/투자"], ["차량관리 비용 50000원", "차량관리"], ["주거비 500000원", "주거/월세"], ["파스타 12000원", "외식"], ["육회비빔밥 12000원", "외식"],
+  ["담배 4500원", "편의점"], ["담배값 4510원", "편의점"], ["담뱃값 4520원", "편의점"], ["담뱃갑 4530원", "편의점"], ["전자담배 액상 25000원", "편의점"], ["편의점 담배 4540원", "편의점"],
+];
+// 새 낱말이 들어 있지만 그 분류가 아닌 말(짧은 말은 exact·except): 기대 분류는 앞 판과 같다.
+const W1_GUARDS = [
+  ["반지하 월세 500000원", "주거/월세"], ["사과문 출력 2000원", "기타지출"], ["죽전역 택시 15000원", "택시"], ["체육회비 30000원", "기타지출"], ["교육회 교재 20000원", "교육/학습"],
+  ["베라크루즈 주유 50000원", "주유/충전"], ["피방수 공사 300000원", "기타지출"], ["저금리 대출 수수료 10000원", "대출/이자"], ["아아악 택시 20000원", "택시"], ["죽겠다 택시 21000원", "택시"],
+  ["핫바디 필라테스 80000원", "운동"], ["사과즙 기계 수리 30000원", "기타지출"], ["저금통 5000원", "기타지출"], ["바지락 12000원", "기타지출"], ["주거래 통장 수수료 500원", "세금/수수료"],
+  ["문화상품권 50000원", "기타지출"], ["금반지 300000원", "기타지출"],
+];
+// 결정 대기 칸·두 뜻 낱말 — 앞 판 그대로(기타지출, 용돈은 수입).
+const W1_KEEP = [
+  ["PT 50000원", "expense/기타지출"], ["PT 자료 출력 3000원", "expense/기타지출"], ["회비 30000원", "expense/기타지출"],
+  ["동호회 회비 31000원", "expense/기타지출"], ["카드값 300000원", "expense/기타지출"], ["할부 50000원", "expense/기타지출"], ["계약금 1000000원", "expense/기타지출"], ["삼김 1500원", "expense/기타지출"],
+  ["물 1000원", "expense/기타지출"], ["충전 10500원", "expense/기타지출"], ["사진 20000원", "expense/기타지출"], ["오토바이 50000원", "expense/기타지출"], ["차 10000원", "expense/기타지출"],
+  ["부모님 용돈 100000원", "expense/기타지출"], ["자녀 용돈 줌 10000원", "expense/기타지출"], ["가족 10700원", "expense/기타지출"], ["이자 냄 10000원", "expense/기타지출"],
+];
+// 분류 이름 그대로(메모가 그 이름 한 낱말일 때만). 넣지 않는 것: 가족/용돈(결정 대기)·충전(두 뜻)·이자(받은·낸 이자)·수입 분류·기타.
+const INCOME_DEFAULTS = new Set(["급여", "상여/보너스", "용돈수입", "환급", "이자배당", "부업/매출", "기타"]);
+const NAME_SKIP = new Set(["가족/용돈", "가족", "용돈", "충전", "이자"]);
+const NAME_CASES = [];
+for (const name of DEFAULT_CATEGORIES) {
+  if (INCOME_DEFAULTS.has(name)) continue;
+  for (const word of [name, ...(name.includes("/") ? name.split("/") : [])]) if (!NAME_SKIP.has(word) && !NAME_CASES.some(([w]) => w === word)) NAME_CASES.push([word, name]);
+}
+
+// ── W2·W3 ────────────────────────────────────────────────────────────────────
+const W2_CASES = [
+  ["CU에서 4500", "편의점"], ["알리에서 12000", "쇼핑"], ["KT요금 55000", "통신비"], ["계란한판 7000", "장보기"], ["우유2800원", "장보기"], ["cu에서 2000원 국민카드", "편의점"],
+  ["9000 농협체크", "기타지출"], ["농협체크로 9500", "기타지출"], ["알리오올리오 12000원", "기타지출"],
+];
+const W3_CASES = [["하늘공원 주차 3000원", "차량관리"], ["하늘 5000원", "외식"], ["하늘정원 5200원", "외식"], ["하늘공원 5300원", "외식"]];
+// 담배가 기본 규칙(편의점)이 된 뒤의 키워드 기억: 온전한 낱말(1단계)은 기억한 분류, 낱말 속 부분 일치(담배값)는 기본 분류(W3).
+const W3_TOBACCO = [["담배 4800원", "생활용품"], ["담배값 4900원", "편의점"], ["전자담배 30000원", "편의점"]];
+
+await section("W1·W2·W3 카카오 1:1 저장", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    fx.env.KAKAO_SKILL_SECRET = SECRET;
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    setNow("2026-12-08", "06:00");
+    for (const [text, want] of [...W1_WORDS, ...W1_GUARDS]) {
+      const r = await say(fx, text);
+      eq(r.saved, `expense/${want}`, `W1 카카오 ‘${text}’ → ${want}`);
+    }
+    for (const [text, want] of W1_KEEP) {
+      const r = await say(fx, text);
+      eq(r.saved, want, `W1 결정 대기·두 뜻 낱말 ‘${text}’ 은 앞 판 그대로`);
+    }
+    let n = 0;
+    for (const [word, name] of NAME_CASES) {
+      n += 1;
+      const r = await say(fx, `${word} ${10000 + n}`);
+      eq(r.saved, `expense/${name}`, `W1 분류 이름 ‘${word} ${10000 + n}’ → ${name}`);
+    }
+    const food = await say(fx, "식비 12000원");
+    ok(food.saved === "expense/식비" && /식비 · 💸 지출 저장했어요/.test(food.text) && !/분류 단추|\[외식\]/.test(food.text), `W1 ‘식비 12000원’ 은 식비로 저장하고 답도 식비다: ${food.text.slice(0, 120)}`);
+    eq((await say(fx, "식비 카드 12100")).saved, "expense/식비", "W1 결제수단 말만 남은 ‘식비 카드 12100’ = 식비(메모 ‘식비’)");
+    eq((await say(fx, "식비 모임 12200")).saved, "expense/기타지출", "W1 메모가 두 낱말인 ‘식비 모임 12200’ 은 기타지출 그대로");
+    eq((await say(fx, "용돈 10000")).saved, "income/용돈", "W1 ‘용돈 10000’ 은 수입 그대로(결정 대기)");
+    eq((await say(fx, "이자 10000")).saved, "income/이자배당", "W1 ‘이자 10000’ 은 수입 그대로");
+    for (const [text, want] of W2_CASES) eq((await say(fx, text)).saved, `expense/${want}`, `W2 카카오 ‘${text}’ → ${want}`);
+    putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["하늘"] }));
+    for (const [text, want] of W3_CASES) eq((await say(fx, text)).saved, `expense/${want}`, `W3 카카오(외식 키워드 ‘하늘’) ‘${text}’ → ${want}`);
+    putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["하늘"], "expense::생활용품": ["담배"] }));
+    for (const [text, want] of W3_TOBACCO) eq((await say(fx, text)).saved, `expense/${want}`, `W1·W3 카카오(생활용품 키워드 ‘담배’) ‘${text}’ → ${want}`);
+    resetIsolate();
+  });
+});
+
+await section("W1·W2·W3 웹 분류 요청·웹 저장", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    setNow("2026-12-08", "06:00");
+    for (const [text, want] of [["운동화 89000원", "의류/잡화"], ["로블록스 15000원", "문화/여가"], ["반지하 월세 500000원", "주거/월세"], ["식비 12000원", "식비"], ["건강 10000", "건강"], ["학습 10000", "교육/학습"], ["식비 모임 12000", "기타지출"], ...W2_CASES]) {
+      eq(await classify(fx, text), want, `W1·W2 웹 분류 요청 ‘${text}’ → ${want}`);
+    }
+    for (const [fields, want] of [
+      [{ raw_text: "CU에서 4500", amount: "4500", memo: "CU" }, "expense/편의점/4500"],
+      [{ raw_text: "우유2800원", amount: "2800", memo: "우유" }, "expense/장보기/2800"],
+      [{ raw_text: "9000 농협체크", amount: "9000", memo: "농협" }, "expense/기타지출/9000"],
+      [{ raw_text: "식비 12000원", amount: "12000", memo: "식비" }, "expense/식비/12000"],
+      [{ raw_text: "키즈카페 15000원", amount: "15000", memo: "키즈카페" }, "expense/육아/자녀/15000"],
+    ]) eq((await webSave(fx, fields)).saved, want, `W1·W2 웹 저장(분류 칸 비움) ‘${fields.raw_text}’ → ${want}`);
+    putSetting(fx, "category_keywords:house-home", JSON.stringify({ "expense::외식": ["하늘"] }));
+    for (const [text, want] of W3_CASES) eq(await classify(fx, text), want, `W3 웹 분류 요청(외식 키워드 ‘하늘’) ‘${text}’ → ${want}`);
+    resetIsolate();
+  });
+});
+
+// /quick-input-qa 의 기대 분류 칸 = 그 문장을 카카오로 보낸 실제 저장 분류. 로그인 화면의 예시 카드도 실제 분류(외식)다.
+await section("예시 화면의 분류", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    fx.env.KAKAO_SKILL_SECRET = SECRET;
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    setNow("2026-12-08", "06:00");
+    const qa = await page(fx, "/quick-input-qa", { cookie: "" });
+    const rows = [...String(qa.html).matchAll(/<tr><td>\d+<\/td><td><code>([^<]+)<\/code><\/td><td>([^<]+)<\/td>/g)].map((m) => [m[1], m[2]]);
+    eq(rows.length, 15, "/quick-input-qa 표본 15줄");
+    for (const [text, want] of rows) {
+      const r = await say(fx, text);
+      ok(r.added.length === 1 && r.added[0].category === want, `/quick-input-qa ‘${text}’ 의 기대 분류 ‘${want}’ = 실제 저장 ${r.saved}`);
+    }
+    const login = await page(fx, "/my", { cookie: "" });
+    ok(String(login.html).includes("<div><b>점심</b><small>외식 · 국민카드 · 오늘</small></div>") && !String(login.html).includes("<small>식비 · 국민카드 · 오늘</small>"), "로그인 화면 예시 카드의 분류 = 봇이 저장하는 외식");
+    setNow("2026-12-09", "06:00"); // 표본에 같은 문장이 있어 같은 날 같은 기록 막기에 걸리지 않게 다음 날 보낸다
+    eq((await say(fx, "점심 12000 국민카드")).saved, "expense/외식", "‘점심 12000 국민카드’ 의 실제 저장 분류 = 외식");
+    resetIsolate();
+  });
+});
+
+// ── W4 빠른 검색: 홈 셸 자산(홈 스크립트가 실린다)의 검색 스크립트를 가짜 문서에서 돌린다 ─────────────────
+function fakeSearchDom(rows) {
+  const listeners = {};
+  let observer = null;
+  const attrs = new Set();
+  const node = (cls, text, hidden = false) => ({ nodeType: 1, classList: { contains: (c) => cls.split(" ").includes(c) }, textContent: text, hidden });
+  const textNode = (text) => ({ nodeType: 3, textContent: text });
+  const built = rows.map(({ full, safe, fresh }) => {
+    const kids = [];
+    if (safe) { kids.push(node("abTitleFull", full)); kids.push(node("abTitleSafe", safe, true)); } else kids.push(textNode(full));
+    if (fresh) kids.push(node("hv2New", "새로"));
+    const b = { childNodes: kids, get textContent() { return kids.map((k) => k.textContent).join(""); } };
+    const meta = "7월 3일 · 지출자 Bin · 수정 · 삭제";
+    const main = { textContent: `${b.textContent}${meta}`, querySelector: (sel) => (sel === "b" ? b : null) };
+    return { full, style: { display: "" }, querySelector: (sel) => (sel === ".v8-tx-main b" ? b : sel === ".v8-tx-main" ? main : null), get textContent() { return main.textContent; } };
+  });
+  const q = { value: "", addEventListener: (type, fn) => { listeners[type] = fn; } };
+  const document = {
+    documentElement: { hasAttribute: (name) => attrs.has(name) },
+    getElementById: (id) => (id === "v8Search" ? q : null),
+    querySelectorAll: (sel) => (sel === ".v8-tx" ? built : []),
+  };
+  class MutationObserver { constructor(fn) { observer = fn; } observe() {} }
+  return {
+    context: vm.createContext({ document, window: { MutationObserver }, MutationObserver }),
+    search(value) { q.value = value; listeners.input?.call(q); return built.filter((row) => row.style.display !== "none").map((row) => row.full); },
+    hide(on) { if (on) attrs.add("data-ab-hide-amounts"); else attrs.delete("data-ab-hide-amounts"); observer?.([]); return built.filter((row) => row.style.display !== "none").map((row) => row.full); },
+  };
+}
+const SEARCH_MARK = "(function(){var q=document.getElementById('v8Search');";
+await section("W4 빠른 검색", async () => {
+  const shell = await assetText("/assets/mobile-home-shell-v229165.js");
+  const start = shell.text.indexOf(SEARCH_MARK);
+  ok(start > 0, "W4 홈 셸 자산에 빠른 검색 스크립트가 있다");
+  if (start < 0) return;
+  // 검색 스크립트는 홈 스크립트 묶음의 맨 앞 조각(if(q){…})이다 — 그 조각만 떼어 돌린다(뒤의 빠른 입력 조각은 W5 가 따로 본다).
+  const tailAt = shell.text.indexOf("var amount=document.getElementById('amountInput');", start);
+  ok(tailAt > start, "W4 검색 조각 뒤에 빠른 입력 조각이 이어진다");
+  const script = `${shell.text.slice(start, tailAt)}})();`;
+  parseExpressionAt(script, 0, { ecmaVersion: "latest" });
+  ok(!script.includes("(main||x).textContent"), "W4 행 제목 칸의 글 전체(textContent)를 찾지 않는다");
+  const rows = [{ full: "점심 김밥" }, { full: "후식 오천원", safe: "카페/간식" }, { full: "버스 7300", safe: "교통", fresh: true }, { full: "주말 장보기" }];
+  const dom = fakeSearchDom(rows);
+  vm.runInContext(script, dom.context);
+  eq(dom.search("수정"), [], "W4 ‘수정’(화면 읽기용 글)은 어느 행에도 맞지 않는다");
+  eq(dom.search("지출자"), [], "W4 ‘지출자’ 는 어느 행에도 맞지 않는다");
+  eq(dom.search("7월"), [], "W4 날짜 글 ‘7월’ 은 어느 행에도 맞지 않는다");
+  eq(dom.search("새로"), [], "W4 ‘새로’ 표는 찾지 않는다");
+  eq(dom.search("후식"), ["후식 오천원"], "W4 가리기를 끄면 원래 제목으로 찾는다");
+  eq(dom.search("오천원"), ["후식 오천원"], "W4 가리기를 끄면 금액 낱말 제목도 찾는다");
+  eq(dom.search("카페"), [], "W4 가리기를 끄면 숨긴 분류 제목(카페/간식)은 찾지 않는다");
+  eq(dom.hide(true), ["후식 오천원"], "W4 ‘카페’ 로 찾는 중에 가리기를 켜면 다시 걸러 지금 보이는 분류 제목(카페/간식) 행이 나온다");
+  dom.hide(false);
+  eq(dom.search("오천원"), ["후식 오천원"], "W4 가리기를 끈 ‘오천원’");
+  eq(dom.hide(true), [], "W4 ‘오천원’ 으로 찾는 중에 가리기를 켜면 숨은 원래 제목의 금액 낱말로는 찾지 않는다");
+  eq(dom.search("7300"), [], "W4 가리기를 켜면 ‘7300’ 으로 찾지 않는다");
+  eq(dom.search("카페"), ["후식 오천원"], "W4 가리기를 켜면 보이는 분류 제목으로 찾는다");
+  eq(dom.search("점심"), ["점심 김밥"], "W4 금액 낱말 없는 제목은 가리기와 상관없이 찾는다");
+  eq(dom.search(""), rows.map((row) => row.full), "W4 빈 검색어는 모든 행을 보인다");
+});
+
+// ── W5 ───────────────────────────────────────────────────────────────────────
+const FOREIGN_TEXT = "외화 금액은 원화로 바꿔 적어 주세요";
+const LOAN_TEXT = "대출 이자는 수입인지 지출인지 헷갈려요";
+const FX_WORDS = ["호텔 100 유로", "호텔 100유로", "호텔 100 불", "쌀국수 50000 동", "쌀국수 50만 동", "기념품 100 페소", "100달러", "향수 89 달러", "라멘 1200 엔", "택시 300 바트", "호텔 100 링깃",
+  "커피 3 파운드", "위안 300 결제", "호텔 100 불짜리였어", "환전 100달러 13만원", "100불", "50000동", "쌀국수 50000동 커피 3000원"];
+const FX_NOT = ["101동 관리비 50000원", "101 동 관리비 187000", "3동 2호 택배 3000원", "100 불만족 커피 4500원", "300 동전 교환", "엔화 5만원 환전", "1파운드 스테이크 32000원", "점심 12000원",
+  "커피 4500", "택시 300 15000원", "동 대표 회의 간식 30000원", "불고기 15000원", "달러 환전 수수료 5000원"];
+function fxCorpus() {
+  const out = [...FX_WORDS, ...FX_NOT];
+  const memos = ["커피", "호텔", "택시", "기념품", "점심", "관리비", "101동 관리비", "쌀국수", "환전"];
+  const amounts = ["100", "50000", "1200", "3", "89", "50만", "1,200", "12000원"];
+  const words = ["", " 유로", "유로", " 불", "불", " 동", "동", " 엔", "엔", " 달러", "달러", " 페소", " 바트", " 위안", " 파운드", " 링깃", " 불만족", " 동전", "원", " 원"];
+  for (const memo of memos) for (const amount of amounts) for (const word of words) { out.push(`${memo} ${amount}${word}`); out.push(`${amount}${word} ${memo}`); }
+  return out;
+}
+const INTEREST = ["리볼빙 이자 30000원", "마통 이자 52000원", "전세 이자 400000원", "주담대 이자 800000원", "마통 이번달 이자 30000원", "카드론 두 달 치 이자 50000원", "대출 이번달 이자 300000원",
+  "대출 이자 300000원", "예금 이자 30000원", "전세 이자 받음 400000원", "수입 마통 이자 30000원", "지출 마통 이자 30000원", "이자 30000원", "마통 이자 30000원 들어옴", "월급 받아서 마통 이자 30000원",
+  "전세대출 이자 400000원", "카드 이자 5000원", "전세 보증금 이자 30000원"];
+
+await section("W5 공용 판정 = 카카오 판정", async () => {
+  const corpus = fxCorpus();
+  const wrong = corpus.filter((text) => foreignCurrencyAmountIn(text, { words: true }) !== (foreignCurrencyAmountIn(text) || kakaoForeignAmountWordV229164(text)));
+  eq(wrong.slice(0, 8), [], `W5 외화 판정(웹 words) = 기호·코드 판정 || 카카오 V22.9.164 낱말 판정 — ${corpus.length}문장`);
+  for (const text of FX_WORDS) ok(foreignCurrencyAmountIn(text, { words: true }), `W5 웹 ‘${text}’ 은 외화 금액이다`);
+  for (const text of FX_NOT) ok(!foreignCurrencyAmountIn(text, { words: true }), `W5 웹 ‘${text}’ 은 외화 금액이 아니다`);
+  ok(!foreignCurrencyAmountIn("호텔 100 유로") && foreignCurrencyAmountIn("$100 호텔"), "W5 words 없이 부르면 예전처럼 기호·코드만 본다(카카오 입구 R-20 그대로)");
+  for (const text of INTEREST) {
+    const scan = normalizeInputText(text);
+    const type = transactionTypeFromText(scan, []);
+    const loan = quickLoanInterestIncome(scan, type);
+    const want = type === "income" && /리볼빙|마통|전세 이자 4|주담대|카드론|대출 이번달/.test(text) && !/받음|들어옴|^수입/.test(text);
+    eq(loan, want, `W5 웹 구분 고르기 ‘${text}’(해석 구분 ${type})`);
+  }
+});
+
+await section("W5 카카오 답 그대로(외화·이자)", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    fx.env.KAKAO_SKILL_SECRET = SECRET;
+    setNow("2026-12-08", "12:00");
+    let n = 0;
+    const fresh = async (text, room = false) => {
+      n += 1;
+      const me = hex(`w5-${n}`);
+      setNow("2026-12-08", "12:00");
+      if (!room) { await say(fx, "물 1000원", { user: me, gap: 40 }); return say(fx, text, { user: me, gap: 600 }); }
+      const other = hex(`w5-${n}-b`), group = hex(`w5-${n}-room`);
+      await say(fx, "물 1000원", { user: me, room: group, gap: 40 });
+      await say(fx, "물 1500원", { user: other, room: group, gap: 60 });
+      return say(fx, text, { user: me, room: group, gap: 600 });
+    };
+    for (const room of [false, true]) {
+      const where = room ? "방" : "1:1";
+      const euro = await fresh("호텔 100 유로", room);
+      ok(euro.added.length === 0 && /외화|원화/.test(euro.text), `W5 카카오 ${where} ‘호텔 100 유로’ 는 저장하지 않고 원화를 묻는다(V22.9.164 그대로): ${euro.text.slice(0, 80)}`);
+      const dong = await fresh("101동 관리비 50000원", room);
+      eq(dong.added.map((row) => `${row.amount}/${row.category}`), ["50000/관리비"], `W5 카카오 ${where} ‘101동 관리비 50000원’ 은 관리비 50000원`);
+      const loan = await fresh("리볼빙 이자 30000원", room);
+      ok(loan.added.length === 0 && /수입|지출/.test(loan.text), `W5 카카오 ${where} ‘리볼빙 이자 30000원’ 은 수입·지출을 묻는다(V22.9.164 그대로): ${loan.text.slice(0, 80)}`);
+    }
+    const deposit = await fresh("예금 이자 30000원");
+    eq(deposit.saved, "income/이자배당", "W5 카카오 ‘예금 이자 30000원’ 은 수입 그대로");
+    resetIsolate();
+  });
+});
+
+await section("W5 웹 저장(서버)", async () => {
+  await fixture(async (fx) => {
+    resetIsolate();
+    setNow("2026-12-08", "06:00");
+    const cases = [
+      [{ raw_text: "호텔 100 유로", amount: "100", memo: "호텔" }, "", "foreign_amount_required"],
+      [{ raw_text: "쌀국수 50000 동", amount: "50000", memo: "쌀국수" }, "", "foreign_amount_required"],
+      [{ raw_text: "$100 호텔", amount: "100", memo: "호텔" }, "", "foreign_amount_required"],
+      [{ raw_text: "호텔 100 유로", amount: "130000", memo: "호텔", quick_manual_amount: "1" }, "expense/여행/130000", ""],
+      [{ raw_text: "101동 관리비 50000원", amount: "50000", memo: "101동 관리비" }, "expense/관리비/50000", ""],
+      [{ raw_text: "마통 이자 30000원", amount: "30000", memo: "마통 이자", type: "income" }, "", "loan_interest_type_required"],
+      [{ raw_text: "마통 이자 30000원", amount: "30000", memo: "마통 이자", type: "income", quick_manual_type: "1" }, "income/이자배당/30000", ""],
+      [{ raw_text: "마통 이자 31000원", amount: "31000", memo: "마통 이자", type: "expense" }, "expense/기타지출/31000", ""],
+      [{ raw_text: "예금 이자 30000원", amount: "30000", memo: "예금 이자", type: "income" }, "income/이자배당/30000", ""],
+      [{ raw_text: "전세 이자 받음 400000원", amount: "400000", memo: "전세 이자 받음", type: "income" }, "income/이자배당/400000", ""],
+    ];
+    for (const [fields, saved, err] of cases) {
+      const r = await webSave(fx, fields);
+      eq([r.saved, r.err], [saved, err], `W5 웹 저장 ‘${fields.raw_text}’(구분 ${fields.type || "expense"}, 손 금액 ${fields.quick_manual_amount || "0"}, 손 구분 ${fields.quick_manual_type || "0"})`);
+      if (err) {
+        const shown = await page(fx, r.location.replace(BASE, ""));
+        ok(String(shown.html).includes(formatMessage(err)), `W5 막은 저장의 화면에 ‘${formatMessage(err).slice(0, 30)}…’ 안내가 보인다`);
+      }
+    }
+    ok(/원화로 바꿔 적어/.test(formatMessage("foreign_amount_required")) && /직접 선택/.test(formatMessage("loan_interest_type_required")), "W5 새 오류 두 가지는 화면 안내 문장이 있다(일반 오류 문장이 아니다)");
+    resetIsolate();
+  });
+});
+
+await section("W5 웹 빠른 입력(가짜 브라우저 — 홈 스크립트 자산)", async () => {
+  const home = await assetText("/assets/mobile-home-v229165.js");
+  ok(home.text.includes(foreignCurrencyAmountIn.toString()) && home.text.includes(quickLoanInterestIncome.toString()), "W5 홈 스크립트 자산에 판정 함수 두 벌이 그대로 실린다");
+  const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth",
+    "joinSpacedKoreanAmount", "inputPaymentPatterns", "foreignCurrencyAmountIn", "quickLoanInterestIncome"];
+  const quickPage = () => {
+    const browser = createInputBrowser();
+    const submit = browser.element("button", { class: "quickSubmit", type: "submit" }, browser.form);
+    browser.run(WEB_FNS.map((name) => fromAsset(home.text, name)).join("\n"));
+    browser.run(`const state=(${fromAsset(home.text, "quickSmartInputController")})({amount:parseMobileAmountText,date:quickInputDate,type:text=>transactionTypeFromText(text,[]),category:()=>"",payment:()=>"",memo:(text,token)=>text.replace(token,"").trim()});`);
+    const type = (text) => { browser.smart.value = text; browser.run("state.apply(false)"); };
+    return { browser, submit, type, after: () => String(browser.fields.after.textContent || ""), block: () => browser.fields.after.getAttribute?.("data-ab-quick-block") ?? browser.fields.after.attributes?.["data-ab-quick-block"] ?? "" };
+  };
+  for (const text of ["호텔 100 유로", "쌀국수 50000 동", "호텔 100 불"]) {
+    const { browser, submit, type, after } = quickPage();
+    type(text);
+    ok(after().includes(FOREIGN_TEXT) && browser.fields.amountInput.value === "" && submit.disabled === true && browser.fire(browser.form, "submit") === false, `W5 웹 ‘${text}’ 은 금액을 채우지 않고 원화로 적으라고 한다: ${after().slice(0, 60)}`);
+  }
+  {
+    const { browser, submit, type, after } = quickPage();
+    type("101동 관리비 50000원");
+    ok(!after().includes(FOREIGN_TEXT) && browser.fields.amountInput.value === "50,000" && submit.disabled === false, `W5 웹 ‘101동 관리비 50000원’ 은 50,000 을 채운다(${browser.fields.amountInput.value})`);
+  }
+  {
+    const { browser, submit, type, after, block } = quickPage();
+    type("마통 이자 30000원");
+    // 결제 취소 되묻기와 같은 꼴: 저장 단추는 켜 둔 채 data-ab-quick-block="type" 을 적고, 저장(submit)을 막는다.
+    ok(after().includes(LOAN_TEXT) && block() === "type" && browser.fire(browser.form, "submit") === false, `W5 웹 ‘마통 이자 30000원’(수입으로 읽힘)은 구분을 고르게 한다(${block()}): ${after().slice(0, 60)}`);
+    browser.fields.income.checked = false; browser.fields.expense.checked = true; browser.fire(browser.fields.expense, "change");
+    ok(!after().includes(LOAN_TEXT) && block() !== "type" && submit.disabled === false, `W5 구분을 직접 고르면 저장할 수 있다(${block()}): ${after().slice(0, 60)}`);
+  }
+  for (const text of ["예금 이자 30000원", "대출 이자 300000원", "마통 이자 30000원 들어옴"]) {
+    const { submit, type, after, block } = quickPage();
+    type(text);
+    ok(!after().includes(LOAN_TEXT) && block() !== "type" && submit.disabled === false, `W5 웹 ‘${text}’ 은 구분을 묻지 않는다: ${after().slice(0, 60)}`);
+  }
+  for (const [raw, manual, word, wantBlock] of [["마통 이자 30000원", {}, LOAN_TEXT, "type"], ["마통 이자 30000원", { type: "1" }, "", ""], ["호텔 100 유로", {}, FOREIGN_TEXT, "foreign"], ["호텔 100 유로", { amount: "1" }, "", ""]]) {
+    const { browser, submit, after, block } = quickPage();
+    browser.element("input", { id: "rawTextInput", type: "hidden", name: "raw_text" }, browser.form).value = raw;
+    browser.fields.amountInput.value = "130,000";
+    browser.fields.memoInput.value = "메모";
+    if (raw.startsWith("마통")) { browser.fields.expense.checked = false; browser.fields.income.checked = true; }
+    browser.fire(browser.form, "ab:quick-restore", { detail: { manual } });
+    eq([word ? after().includes(word) : !after().includes(LOAN_TEXT) && !after().includes(FOREIGN_TEXT), block(), submit.disabled], [true, wantBlock, wantBlock === "foreign"], `W5 임시저장에서 되살린 ‘${raw}’(${JSON.stringify(manual)}) — [안내, 막는 까닭, 단추 꺼짐]`);
+  }
+});
+
+// ── 자산: 새 주소 셋·옛 주소의 운영 바이트 ─────────────────────────────────────
+await section("자산 주소", async () => {
+  const MOVED = [
+    ["/assets/ab-category-rules-v229162.js", "/assets/ab-category-rules-v229165.js", "87b967adacbe8e237a7f9ad6af9b3fad528986067d3b5681a76bebc643ca14ed"],
+    ["/assets/mobile-home-shell-v229162.js", "/assets/mobile-home-shell-v229165.js", "ae4e40fbbf6ebd4f72e5255c4f3e0732828e6588900820e370d65cbf0518316c"],
+    ["/assets/mobile-home-v229160.js", "/assets/mobile-home-v229165.js", "300c8e30cb3cc9e8f5b901ca23da9d86dd2c8123fc6c77cb25ed10c09184e5e5"],
+  ];
+  for (const [oldPath, newPath, oldSha] of MOVED) {
+    const fresh = await assetText(newPath);
+    const etag = `"${newPath.slice(8).replace(/\.(js|css)$/, "-$1")}"`;
+    ok(fresh.status === 200 && fresh.etag === etag && /max-age=31536000/.test(fresh.cache) && /immutable/.test(fresh.cache), `자산 ${newPath} 는 1년 캐시·ETag ${etag}(${fresh.status} ${fresh.etag})`);
+    const old = await assetText(oldPath);
+    ok(old.status === 200 && sha(old.text) === oldSha, `자산 옛 주소 ${oldPath} 는 운영 바이트 그대로(${old.status} ${sha(old.text).slice(0, 12)})`);
+    ok(sha(fresh.text) !== oldSha, `자산 ${newPath} 는 옛 바이트와 다르다`);
+  }
+  const rules = await assetText("/assets/ab-category-rules-v229165.js");
+  const oldRules = await assetText("/assets/ab-category-rules-v229162.js");
+  ok(rules.text.includes("\"로블록스\"") && !oldRules.text.includes("\"로블록스\""), "자산 새 분류 규칙 주소에만 새 낱말이 있다");
+  await fixture(async (fx) => {
+    const home = await page(fx, "/app?household_id=house-home&month=2026-07");
+    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229165.js"') && !String(home.html).includes("mobile-home-shell-v229162.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
+  });
+});
+
+if (failures.length) {
+  console.error(`실패 ${failures.length}건:\n${failures.map((line) => `  - ${line}`).join("\n")}`);
+  process.exit(1);
+}
+console.log(`분류 낱말·웹 자산(흔한 지출 낱말·분류 이름·메모로 한 번 더·키워드 부분 일치·빠른 검색·띄어 쓴 외화와 대출 이자) (${checks} checks)`);

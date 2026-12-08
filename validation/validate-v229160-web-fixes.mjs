@@ -1080,8 +1080,8 @@ await scene(async (fx) => {
   const C5 = K2D.filter(([text]) => /계좌 (?:송금|이체)$/.test(text) && text.startsWith("피자"));
   await scene(async (fx) => {
     fx.db.accountbook_settings.push({ id: "sel-v229160-k2d", key: "kakao_selected_household_v2251:user-bin", value: HH, created_at: "2026-07-01T00:00:00Z" });
-    const mobile = (await served(fx, "/assets/mobile-home-v229160.js")).text;
-    ok(mobile.includes(cleanInputMemo.toString()), "K2d 웹 빠른 입력 자산(mobile-home-v229160.js)에 실린 메모 정리 = 이 함수 그대로");
+    const mobile = (await served(fx, "/assets/mobile-home-v229165.js")).text;
+    ok(mobile.includes(cleanInputMemo.toString()), "K2d 웹 빠른 입력 자산(mobile-home-v229165.js)에 실린 메모 정리 = 이 함수 그대로");
     eq([AMOUNT_FIRST.length, C5.length], [2, 2], "R10 (금액이 앞에 온 물건 이름 둘·C5 띄어 쓴 결제 말 둘)");
     for (const [text, memo, amount, payment] of [...K2D, ...AMOUNT_FIRST, PROD_SAME[0], PROD_SAME[1]]) {
       const { reply, added } = await kakaoSave(fx, text);
@@ -1162,8 +1162,8 @@ const OLD_ASSETS = {
   "/assets/accountbook-search-v22979.js": ["23294f6783eab195046b6e17e49c48ea2fd43e017ad227c45bc1846d60409a48", "/assets/accountbook-search-v229160.js"],
   "/assets/accountbook-notif-v229138.js": ["9fe0f62b0323f1b016873320e31b043a808d00f71d2c4cf175f53abac0c30b7a", "/assets/accountbook-notif-v229160.js"],
   "/assets/accountbook-favrows-v22937.js": ["d74d3a6086ee62c5341e111f6766ec787ecb9670ffd54e0623ed963f0125696c", "/assets/accountbook-favrows-v229160.js"],
-  "/assets/mobile-home-v229138.js": ["59b89011a2960ce38d8797999ba7e72cdaf44ec4b565e89dfb59fbe5e91eece7", "/assets/mobile-home-v229160.js"],
-  "/assets/mobile-home-shell-v229138.js": ["3a8af399b4a53e2bfe351493c4e6ffcede3f324dfe367022009655bc32efdd49", "/assets/mobile-home-shell-v229162.js"],
+  "/assets/mobile-home-v229138.js": ["59b89011a2960ce38d8797999ba7e72cdaf44ec4b565e89dfb59fbe5e91eece7", "/assets/mobile-home-v229165.js"],
+  "/assets/mobile-home-shell-v229138.js": ["3a8af399b4a53e2bfe351493c4e6ffcede3f324dfe367022009655bc32efdd49", "/assets/mobile-home-shell-v229165.js"],
   "/assets/report-v229151.css": ["932ed2bd196e77ce656cdb216650f9cb17bc8834602ab368d4135a79b1714c4a", "/assets/report-v229160.css"],
   "/assets/accountbook-budget-preview-v229151.js": ["2f0ec781934a4b12e6c3a53d072064ae238c3f7bcd1dd7fe11f7d5d1b4817f25", "/assets/accountbook-budget-preview-v229160.js"],
 };

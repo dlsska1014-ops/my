@@ -471,9 +471,15 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
+// V22.9.165 W3(V164:F-26 — AGY N2, Claude 결정): 2단계의 부분 일치(낱말 속에 든 짧은 키워드 — ‘하늘’ 을 기억한 뒤 ‘하늘공원 주차’)는 기본 규칙이 기타일 때(또는 기본
+// 판정이 없을 때)만 원문·메모에서 찾는다. 기본 규칙이 분류를 정했으면 2단계는 그 기본 분류 이름만 본다 — 기본 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드)는 그대로
+// 이어지고, ‘하늘공원 주차’ 는 차량관리(기본 규칙)다. ‘하늘 5000원’(1단계 — 온전한 낱말)·‘하늘정원 5000원’(기본이 기타 — 2단계)은 기억한 분류다. 1단계는 그대로다.
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
-    const customCategory = inferCustomCategoryFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.category || ""}`, p.type, categories, { ownText: `${p.raw_text || ""} ${p.memo || ""}` });
+    const baseCategory = String(p.category || "");
+    const ownText = `${p.raw_text || ""} ${p.memo || ""}`;
+    const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
+    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,

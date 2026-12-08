@@ -27,6 +27,12 @@ const ORIGIN = "https://malhaebook.com";
 // 주소 → 그 주소가 지금 돌려주는 바이트의 SHA-256.
 // 내용을 고쳤으면 주소의 판 번호를 올리고 여기 해시를 새로 적는다.
 const PINNED = {
+  // V22.9.165(W1 분류 낱말·W4 빠른 검색·W5 띄어 쓴 외화 낱말과 대출 이자 구분): 분류 규칙 자산, 그 규칙을 인라인으로 싣는 홈 셸, 홈 스크립트의 바이트가 바뀌어
+  // 세 주소를 v229165 로 올렸다. 옛 주소(ab-category-rules-v229162·mobile-home-shell-v229162 — 운영 V22.9.162~164, mobile-home-v229160 — 운영 V22.9.160~164)의 바이트는
+  // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
+  "/assets/ab-category-rules-v229165.js": "ab10ec2b994b4aa96257f9c59d91bc4da8bb0b57425ad4c268a30f3edce639aa",
+  "/assets/mobile-home-shell-v229165.js": "5a404e8049091c71fdb18a8982b3cda36c3251fec3de55c1ad2671e933397f55",
+  "/assets/mobile-home-v229165.js": "450a2e8bba7289893d586e4bc5ac0c39efccdf186466f4093d4658564454e433",
   // V22.9.162(음식 낱말 — 외식·카페/간식 낱말, Codex 재검토 P1-6 의 끝말 규칙 tail): 분류 규칙 자산과, 그 규칙을 인라인으로 싣는 홈 셸의 바이트가 바뀌어
   // 두 주소를 v229162 로 올렸다. 옛 주소(ab-category-rules-v22995 — 운영 V22.9.95~161, mobile-home-shell-v229160 — 운영 V22.9.160·161)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 둘은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.

@@ -102,8 +102,8 @@ const HOME_CSS_IMPORTANT_MAX = 384;
 const SHELL = "/assets/accountbook-shell-v229136.css";
 const HOME_CSS = "/assets/mobile-home-v229138.css";
 const V5 = "/assets/accountbook-v5-v229160.js";
-const HOME_JS = "/assets/mobile-home-v229160.js";
-const HOME_SHELL_JS = "/assets/mobile-home-shell-v229162.js";
+const HOME_JS = "/assets/mobile-home-v229165.js";
+const HOME_SHELL_JS = "/assets/mobile-home-shell-v229165.js";
 
 await withClock("2026-07-15", () => fixture(async (fx) => {
   const home = await homeHtml(fx);

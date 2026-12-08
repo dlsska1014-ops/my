@@ -248,6 +248,25 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
   return result("expense");
 }
 
+// V22.9.165 W5(F-27 = AGY A4-1): 웹 빠른 입력이 ‘리볼빙 이자 30000원’·‘마통 이자 52000원’·‘전세 이자 400000원’·‘주담대 이자 800000원’ 을 수입 [이자배당] 으로 골랐다
+// (위 transactionTypeFromText 의 수입 낱말 ‘이자’ — 카카오도 같은 함수라 구분 판정은 바꾸지 않는다). 카카오는 V22.9.164 부터 이런 말을 저장하지 않고 수입·지출을 묻는다
+// (kakao/request-guards.js kakaoGuardLoanIncomeV229164·KAKAO_GUARD_EXPLICIT_TYPE_V229126). 이 함수는 그 판정을 웹에 옮긴 것이다 — 수입으로 읽힌 글(type = "income")에
+// 대출 낱말 + (기간 말) + ‘이자’ 가 있고, 그 뒤에 받은 말(받음·받았·받은·받아·받고·들어옴·입금 …)이 없고, 글 맨 앞에 ‘수입’·‘지출’ 을 밝히지 않았으면 true 다.
+// 빠른 입력은 이때 결제·승인 취소와 같은 길로 구분을 직접 고르게 하고(quickSmartInputController), 서버의 웹 거래 추가도 손으로 고른 구분이 아니면 저장하지 않는다.
+// ‘대출 이자’·‘전세대출 이자’ 는 위 판정이 이미 지출이라 묻지 않고, ‘예금 이자’·‘이자 30000원’ 은 대출 낱말이 없어 그대로 수입이다(카카오와 같다).
+function quickLoanInterestIncome(text, type) {
+  if (type !== "income") return false;
+  const re = quickLoanInterestIncome.re || (quickLoanInterestIncome.re = {
+    explicit: /^(?:지출|수입)(?=\s|[:：]|$)/,
+    loan: /(?:리볼빙|마통|마이너스\s?통장|주담대|주택\s?담보\s?대출|담보\s?대출|신용\s?대출|전세\s?대출|전세|카드론|현금\s?서비스|학자금|캐피탈|대출)\s?(?:대출\s?)?(?:의\s?)?(?:(?:이번\s?달|이달|지난\s?달|저번\s?달|전월|전달|다음\s?달|매달|매월|당월|금월|(?:[1-9]|1[0-2])\s?월(?:\s?분)?|월|(?:한|두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열한|열두|열|몇|1[0-2]|[1-9])\s?(?:달|개월)(?:\s?(?:치|분))?)\s?(?:의\s?)?)?이자/,
+    received: /받(?:음|았|은|아|고)|들어\s?(?:옴|왔|온|와)|입금/,
+  });
+  const t = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\s+/g, " ").trim();
+  if (re.explicit.test(t)) return false;
+  const m = t.match(re.loan);
+  return !!m && !re.received.test(t.slice(m.index + m[0].length));
+}
+
 // 함수 본문은 그대로 브라우저 자산에 실리므로 설명은 여기 둔다. 마지막의 요일 표현(QA B04)은 명시 날짜보다
 // 뒤에 본다. 주는 월요일에 시작하고, 주 단위 말이 없으면 오늘을 포함해 가장 가까운 지난 그 요일이다.
 // V22.9.78(V77 N-12, 운영자 결정 2026-10-23): 주 없이 ‘지난·저번 금요일’로 쓰면 오늘을 뺀 바로 앞의 그 요일이다
@@ -420,7 +439,11 @@ function quickSmartInputController(config) {
   let foreignAmount = false;
   const foreignNeeded = () => foreignAmount && !manual.amount;
   // 홈 자산(mobileHomeJsAsset)이 이 함수를 함께 싣는다. 함께 실리지 않은 화면에서도 입력이 멈추지 않게 typeof 로 먼저 본다.
-  const foreignIn = (text) => typeof foreignCurrencyAmountIn === "function" && foreignCurrencyAmountIn(text);
+  // V22.9.165 W5(F-27): 웹은 둘째 값 { words: true } 로 띄어 쓴 통화 낱말(‘호텔 100 유로’·‘쌀국수 50000 동’)까지 본다 — 카카오 기록 되묻기와 같은 판정(옛 자산의 이 함수는 둘째 값을 모른다).
+  const foreignIn = (text) => typeof foreignCurrencyAmountIn === "function" && foreignCurrencyAmountIn(text, { words: true });
+  // V22.9.165 W5(F-27 = AGY A4-1): 구분을 직접 고르게 하는 까닭은 둘이다 — 결제·승인 취소("cancel")와, 수입으로 읽힌 대출 꼴 이자("loan", quickLoanInterestIncome — 카카오가 묻는 말).
+  // 대출 꼴 이자를 지출로 바꿔 채우지 않고 고르게 하는 것은 카카오가 같은 말을 저장하지 않고 수입·지출을 묻기 때문이다(받는 쪽의 이자일 수도 있다). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
+  const typeAsk = (text, type) => /(?:결제|승인)\s*취소/.test(text) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(text) ? "cancel" : typeof quickLoanInterestIncome === "function" && quickLoanInterestIncome(text, type) ? "loan" : "";
   const readLine = typed => normalizeInputText(foldInputWidth(typed).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/,""));
   const markers = Object.create(null);
   for (const key of Object.keys(manual)) {
@@ -442,7 +465,7 @@ function quickSmartInputController(config) {
     after.setAttribute("data-ab-quick-category", classificationPending ? "pending" : classificationFailed ? "failed" : "");
     if (foreignNeeded()) { after.textContent="외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요."; return; }
     if (splitNeeded()) { after.textContent="금액이 둘 이상이에요. 여기서는 한 번에 한 건만 저장돼요. 한 건씩 나눠 적어 주세요."; return; }
-    if (confirmType && !manual.type) { after.textContent="결제·승인 취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요."; return; }
+    if (confirmType && !manual.type) { after.textContent=confirmType==="loan" ? "대출 이자는 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : "결제·승인 취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요."; return; }
     if (invalidAmount || invalidDate) { after.textContent=invalidAmount ? "금액이 분명하지 않습니다. 유효한 금액을 직접 입력하거나 문장을 고쳐 주세요." : "달력에 없는 날짜입니다. 유효한 날짜를 직접 선택하거나 문장을 고쳐 주세요."; return; }
     const value=cleanNumber();
     if (!value || !validAmount()) { after.textContent=after.getAttribute("data-has-budget")==="1" ? "금액을 넣으면 저장 뒤 남는 예산을 미리 보여드려요" : baseMessage; return; }
@@ -478,7 +501,7 @@ function quickSmartInputController(config) {
     const text=readLine(typed), scan=normalizeInputText(text);
     const value=config.amount(scan), parsedDate=config.date(scan,todayNow());
     const type=config.type(scan), payment=config.payment(text), category=config.category(text,type);
-    confirmType=/(?:결제|승인)\s*취소/.test(text) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(text);
+    confirmType=typeAsk(text,type);
     const token=moneyTokenSpans(scan)[0]?.raw || "";
     manyAmounts=quickAmountCount(scan)>1;
     foreignAmount=foreignIn(typed);
@@ -540,8 +563,9 @@ function quickSmartInputController(config) {
       if (markers[key]) markers[key].value = manual[key] ? "1" : "0";
     }
     const text = byId("rawTextInput")?.value || "";
-    confirmType = /(?:결제|승인)\s*취소/.test(text) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(text);
-    manyAmounts = quickAmountCount(normalizeInputText(readLine(text.trim()))) > 1;
+    const restoredScan = normalizeInputText(readLine(text.trim()));
+    confirmType = typeAsk(text, config.type(restoredScan));
+    manyAmounts = quickAmountCount(restoredScan) > 1;
     foreignAmount = foreignIn(text);
     splitSettled = manual.amount || manual.memo; splitText = text.trim();
     invalidAmount = !quickAmountFieldState(amount, true).valid;
@@ -577,6 +601,6 @@ function quickSmartInputController(config) {
 // @build:exports-start
 export {
   explicitDateIntent, moneyTokenSpans, quickAmountCount, quickAmountFieldState, quickInputDate,
-  quickSmartInputController, transactionTypeFromText,
+  quickLoanInterestIncome, quickSmartInputController, transactionTypeFromText,
 };
 // @build:exports-end

@@ -879,7 +879,9 @@ await scene(async (fx) => {
     ["타코미터 25000원", "기타지출"], ["타코야끼 6000원", "기타지출"], ["타코벨 15000원", "기타지출"], ["타코 두 개 9000원", "외식"],
     ["와플팬 30000원", "기타지출"], ["와플 팬 30000원", "기타지출"], ["와플 기계 40000원", "기타지출"], ["와플 메이커 35000원", "기타지출"], ["와플머신 50000원", "기타지출"], ["와플틀 12000원", "기타지출"],
     ["빙수 기계 30000원", "기타지출"], ["빙수머신 60000원", "기타지출"], ["빙수 그릇 8000원", "기타지출"], ["와플 니트 39000원", "기타지출"], ["와플셔츠 29000원", "기타지출"], ["와플 담요 25000원", "기타지출"],
-    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"], ["크로플 와플 6000원", "기타지출"],
+    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"],
+    // V22.9.165 W1: ‘크로플’ 이 카페/간식 낱말이 되어 ‘크로플 와플’ 은 카페/간식이다(다른 규칙 낱말이 이미 맞으면 그 분류 — 와플 끝말 규칙과 상관없음).
+    ["크로플 와플 6000원", "카페/간식"],
     // Codex 재검토 표 1(P1-6·추가 4)의 문장과 지시서의 문장: 맞음 = 그 말로 끝나는 한 낱말, 아님 = 물건 낱말이 붙거나 뒤따름.
     ["팥빙수 12000원", "카페/간식"], ["망고빙수 15000원", "카페/간식"], ["벨기에와플 6000원", "카페/간식"], ["마라훠궈 30000원", "외식"], ["소고기샤브샤브 25000원", "외식"],
     ["팥빙수 12000원 국민카드", "카페/간식"], ["어제 망고빙수 15000원", "카페/간식"], ["와플 4000원 현금", "카페/간식"],
@@ -894,11 +896,11 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   const reply = await say(fx, "마라샹궈 15000원");
   check(() => ok(reply.text.startsWith("01번 - 마라샹궈 / 15,000원 / - / 외식"), `④ 카카오 저장도 외식 (${head(reply.text)})`), "④ kakao");
-  for (const [path, word, status] of [["/assets/ab-category-rules-v229162.js", "마라샹궈", 200]]) {
+  for (const [path, word, status] of [["/assets/ab-category-rules-v229165.js", "마라샹궈", 200]]) {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
     check(() => eq(response.status, status, `④ 새 분류 규칙 주소 ${path}`), "④ asset");
-    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"]') && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"]') && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
+    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"]') && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"') /* V22.9.165 W1: 외식 exact 뒤에 bhc·bbq·한솥·육회·죽이 붙는다 — 타코는 여전히 exact */ && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
     check(() => ok(/immutable/.test(response.headers.get("cache-control") || ""), "④ 1년 캐시 머리"), "④ asset");
   }
 });

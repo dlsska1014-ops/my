@@ -344,6 +344,8 @@ await withClock(DAY, async () => {
 
   // C6(후속 2 확인): 예시 확인(parseMultipleTransactions(예시, {}))과 실제 저장 경로가 같은 구분으로 읽는가 — 사용자 수입 분류 키워드가 있는 가계부.
   // 사용자 분류 설정은 분류·결제수단만 바꾸고 구분(수입·지출)은 바꾸지 않는다(동작 고정).
+  // V22.9.165 W3(V164:F-26): 사용자 키워드의 부분 일치(‘알바’ 가 ‘알바비’ 속에서)는 기본 규칙이 기타일 때만 본다 — ‘알바비’ 는 기본 규칙이 급여라 분류는 급여다
+  // (예전 부수입). 이 장면이 보는 것(예시 확인과 저장 경로가 같은 구분 — 수입)은 그대로다. 키워드를 온전한 낱말(‘알바비’)로 넣으면 1단계가 먼저라 그 분류다.
   await withFx(async (fx) => {
     fx.db.__kakao_request_unique = true;
     const key = "ops-custom-category";
@@ -355,8 +357,8 @@ await withClock(DAY, async () => {
     const example = (again.text.match(/예: ‘([^’]+)’/) || [])[1] || "";
     const sent = await say(fx, example || "(예시 없음)", { key });
     const saved = rowsOf(fx, key).find((t) => t.raw_text === example);
-    c.ok(again.text === SINGLE_OF("수입", "알바비 50000원 받음 두 번째") && /수입 저장했어요/.test(sent.text) && saved?.type === "income" && Number(saved?.amount) === 50000 && saved?.transaction_date === DAY && saved?.category === "부수입",
-      `C6 사용자 수입 분류(‘알바’ → 부수입) 가계부에서도 예시를 보내면 오늘 50,000원 수입·부수입으로 저장(예시 확인과 저장 경로가 같은 구분) (${saved?.type}/${saved?.category})`);
+    c.ok(again.text === SINGLE_OF("수입", "알바비 50000원 받음 두 번째") && /수입 저장했어요/.test(sent.text) && saved?.type === "income" && Number(saved?.amount) === 50000 && saved?.transaction_date === DAY && saved?.category === "급여",
+      `C6 사용자 수입 분류(‘알바’ → 부수입) 가계부에서도 예시를 보내면 오늘 50,000원 수입으로 저장(예시 확인과 저장 경로가 같은 구분 — 분류는 기본 규칙의 급여, V22.9.165 W3) (${saved?.type}/${saved?.category})`);
   });
 
   // B: 별도 구매 추가·복구가 인덱스에 걸릴 때(1:1·단톡방)
