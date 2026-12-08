@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_163.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_164.sha256",
 );
 const validationScripts = [
   ["V22.9.164 서버·웹 결함 고침(외부 검토 12-07 W 갈래 — 방 연결 줄이 1,000줄을 넘어도 /my/groups·/start-guide·계정 통합·관리 목록이 끝까지(사용자 화면은 그 가계부 줄만 읽어 호출 수 그대로) · 1:1 plusfriendUserKey 별칭은 확인한 뒤 isolate 에 기억하고 잠금 없이 먼저 확인(둘째 말 DB 호출 = 별칭 없는 1:1 과 같음·연결이 빠지면 잠금 길) · 결제수단만 다른 정기 규칙도 저장 · 날짜 칸 끝에 숫자가 붙은 ‘2026-12-100’ 은 날짜 아님 · 일정·정기 금액의 다른 돈 단위는 저장하지 않고 원 금액만 안내 · 쿠키 안내 ab_room_reauth·소비몬 표시와 그 쿠키 HttpOnly · 키워드 안내 단추·시작가이드는 키워드 화면, 그 밖 예산 링크는 /budgets · 정기 카드 ‘지출자 확인 필요 N건’ · /reports 순지출(옛 음수 지출을 뺌·0 바닥) · 로그아웃이 본인 확인·계정 잇기 쿠키를 그 Path 로 지움 · 백업 내보내기 → 빈 가계부 가져오기 → 같은 행(조회 전용 지출자·2029년 날짜) · 조회 전용 방 보기의 리포트 링크·쓸 수 없는 빈 가계부의 단톡방 안내·‘송금 제안’)", "validation/validate-v229164-server-fixes.mjs"],
