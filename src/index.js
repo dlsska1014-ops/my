@@ -18801,8 +18801,10 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 예외(조정자 12-08 — ‘알바’ → ‘알바비’ 부작용 되돌림): 원문·메모에 키워드(또는 카드 이름) 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말이 있으면
 // (customCategoryCostWordV229165 — 앞은 글 처음 또는 낱말 경계, 그 한 글자 바로 뒤도 글 끝 또는 낱말 경계) 기본 규칙이 분류를 정했어도 2단계를 바탕처럼
 // 원문·메모까지 넣어 찾는다 — ‘알바’(부수입) 키워드의 ‘알바비 50000원 받음’ = 부수입, ‘커피’ 키워드의 ‘커피값 4500’ = 그 키워드 분류. 그 밖의 부분 일치
-// (‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사가 이어지면(‘알바비가’·‘커피값이’) 예외가 아니다.
+// (‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사 하나가 이어지고 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ —
+// 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면(‘커피값이벤트’) 예외가 아니다.
 const CUSTOM_CATEGORY_COST_SUFFIXES_V229165 = "비값료세";
+const CUSTOM_CATEGORY_COST_PARTICLE_V229165 = /^(?:이랑|하고|으로|에서|가|이|는|은|를|을|로|도|만|에|의|랑)/;
 function customCategoryCostWordV229165(text = "", type = "expense", categories = []) {
   const raw = normalizeText(text).toLowerCase();
   if (!raw) return false;
@@ -18814,7 +18816,10 @@ function customCategoryCostWordV229165(text = "", type = "expense", categories =
       if (!key) continue;
       for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
         const tail = raw[at + key.length];
-        if (edge(raw[at - 1]) && tail && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(tail) && edge(raw[at + key.length + 1])) return true;
+        if (!(edge(raw[at - 1]) && tail && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(tail))) continue;
+        const rest = raw.slice(at + key.length + 1);
+        const particle = rest.match(CUSTOM_CATEGORY_COST_PARTICLE_V229165)?.[0] || "";
+        if (edge(rest[0]) || (particle && edge(rest[particle.length]))) return true;
       }
     }
   }
