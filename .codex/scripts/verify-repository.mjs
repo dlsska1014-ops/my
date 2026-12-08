@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_164.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_165.sha256",
 );
 const validationScripts = [
   ["V22.9.165 카카오 흐름·해석 결함 고침(K 갈래 — 단톡방 분류 단추 두 걸음(저장 카드의 첫 걸음 ‘NN번 낱말 분류’ → 분류 이름 단추·이름·번호, 어긋나면·그사이 바뀌면 바꾸지 않음, 1:1 단추 그대로, 기록만 구성원 거절)·‘X랑/하고 Y 금액’ 앞 조각을 원문·메모·기본 분류에(금액·날짜 읽기 그대로, 수가 든 조각·여러 줄 그대로)·띄어 쓴 건물 번호 ‘101 동’ 되묻기·남이 낸 돈 ‘친구가 냈어’·‘회사에서 사준’ 되묻기, 저장된 행·답 글·단추·DB 호출, 1:1·단톡방)", "validation/validate-v229165-kakao-fixes.mjs"],
