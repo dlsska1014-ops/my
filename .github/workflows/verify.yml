@@ -17,12 +17,16 @@ concurrency:
 jobs:
   verify:
     strategy:
+      # 2026-12-08: 한 작업이 떨어져도 나머지 작업은 끝까지 돈다. 기본값(fail-fast)은 나머지를 취소해 그 결과를 가리고, 흔들린 작업 하나를 다시 돌릴 때 취소된 작업까지 함께 다시 돌게 한다.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         categories: [present, absent]
     runs-on: ${{ matrix.os }}
     # V22.9.128: 검사가 판마다 늘어 윈도우 실행이 9~10분이 됐고 10분 한도에 걸려 한 번 취소됐다(실패가 아님). 한도를 20분으로 올린다.
-    timeout-minutes: 20
+    # 2026-12-08(V22.9.164 뒤): 윈도우 실행이 12.8~17.0분이 되어(main run 47987274445 의 windows present 17.0분) 한도까지 3분뿐이다. 한도를 30분으로 올린다.
+    # 검사는 한 프로세스씩 차례로 돈다. 시간 문턱을 재는 검사가 있어 병렬로 돌리면 흔들림이 커지므로, 작업을 나누지 않고 한도를 올린다(작업 이름 = 필수 검사 이름도 그대로).
+    timeout-minutes: 30
     env:
       AB_QA_CATEGORIES_ABSENT: ${{ matrix.categories == 'absent' && '1' || '0' }}
     steps:

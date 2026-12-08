@@ -5,7 +5,7 @@
 17335927756eaa1385c75c485960a5d5fcfe7aaf03acd94c376ffadc4f9369e7  ./.codex/scripts/verify-repository.mjs
 d70641f8059980d5aa8f367e31f50797da942c839000f4ea00baf2d3ddbb70f5  ./.gitattributes
 97af5a3086d1d42c6cb8adbd3ef41c024bf33b4a5dacd8ceac75fdf195074a86  ./.github/workflows/monitoring.yml
-086424b6e1293fa5fdd74cec886bafe53e1492b72316e3e0aeceb9b5d234a98a  ./.github/workflows/verify.yml
+5183afa1c25c7cde0f21b1ad24c03f787b0936078062a647afe676934d2fcc46  ./.github/workflows/verify.yml
 9e591b7c5aa4bc6fc956c1a2f001d5da0e8b70d415c8e188d4ea044102bc9080  ./.gitignore
 ef23d1270b14425e794fca19f1bb98459b48e9aa61c27f2279c31cc6c1aa2646  ./00_READ_FIRST_V22_8_74.md
 ede0146ee505893034cfb04bfd3cb5e0a8bc6f60bb10a60de589aaa0f5ed0c23  ./00_READ_FIRST_V22_8_75.md
