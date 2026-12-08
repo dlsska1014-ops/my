@@ -118,6 +118,8 @@ await withClock(DAY, async () => {
   const STOPPED = [
     ["몇 월 며칠인지도 모르고 사는 요즘ㅋㅋ 다이소 7000", "question", ""],
     ["작년에 깜빡하고 안 한 실비 청구 며칠 전에 해놨더니 오늘 벌써 들어왔네요 보험금 58000원", "date", "지출"],
+    // 이 판 또는 뒤 판: ‘랑’ 으로 이어진 긴 줄 — 메모가 줄 전체라 예시가 60자를 넘는다(예시 없이 사실 두 줄만인 것은 같다 — 0ea0cf29 의 긴 메모 확인을 이 표본으로 옮김).
+    ["편의점에서 친구 생일 선물로 산 과자랑 음료수 이것저것 골라 담은 거 전부 합쳐서 18000원", "long", ""],
   ];
   for (const [name, room] of PATHS) for (const [original, guardKind, typed] of STOPPED) await withFx(async (fx) => {
     const key = `guard-example-${room ? "room" : "direct"}-${guardKind}`;
@@ -135,7 +137,11 @@ await withClock(DAY, async () => {
     const word = row?.type === "income" ? "수입" : "지출";
     const v119 = [`11월 11일 ${row?.memo} ${Number(row?.amount)}원 두 번째`, ...(row?.type === "income" ? [`11월 11일 ${row?.memo} ${Number(row?.amount)}원 받음 두 번째`] : [])]
       .find((example) => example.length <= 60 && parsesAs(example, { transaction_date: "2026-11-11", amount: row?.amount, type: row?.type })) || "";
-    c.ok(!!v119 && guardOf(v119, DAY)?.kind === guardKind, `3 ${name} 저장된 기록 칸(메모 ‘${String(row?.memo).slice(0, 12)}…’)으로 만든 V22.9.119 예시 ‘${v119.slice(0, 24)}…’ 는 파서 확인을 통과하고 안전망(${guardKind})에 걸린다`);
+    // 이 판 또는 뒤 판: ‘랑·이랑’ 으로 이어진 말은 나눈 앞 조각(금액·수 없음)까지 줄 전체가 기록 메모에 남는다(validate-v229165-kakao-fixes) — 그 메모로 만든 예시가 60자를
+    // 넘으면 예시를 만들지 않는다(셋째 표본 "long" — 답에 예시가 없는 것(아래 EDIT_DATE)은 같다). ‘…하고’ 로 이어진 둘째 문장은 V22.9.164 처럼 나눈 조각이 메모라
+    // 예전처럼 60자 안의 예시가 안전망(date)에 걸리는지까지 본다.
+    if (guardKind === "long") c.ok(!v119 && `11월 11일 ${row?.memo} ${Number(row?.amount)}원 두 번째`.length > 60, `3 ${name} ‘랑’ 으로 이어진 긴 메모(‘${String(row?.memo).slice(0, 12)}…’)는 60자 안의 예시를 만들지 않는다`);
+    else c.ok(!!v119 && guardOf(v119, DAY)?.kind === guardKind, `3 ${name} 저장된 기록 칸(메모 ‘${String(row?.memo).slice(0, 12)}…’)으로 만든 V22.9.119 예시 ‘${v119.slice(0, 24)}…’ 는 파서 확인을 통과하고 안전망(${guardKind})에 걸린다`);
     const refused = await say(fx, "수정 01번 날짜 어제", { key, room });
     c.eq(refused, EDIT_DATE("11월 11일", word), `3 ${name} 날짜 수정이 같은 문장에 걸리면 예시 없이 사실 두 줄만(V22.9.119: 안전망에 걸리는 예시를 보내라고 했다)`);
     c.eq(dates(fx, key), "2026-11-11,2026-11-12", `3 ${name} 기록은 그대로`);

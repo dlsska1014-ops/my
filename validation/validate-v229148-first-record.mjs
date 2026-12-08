@@ -390,7 +390,9 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // V22.9.159: 저장 직전 안전망의 예시 둘 — 한글 금액 갈림(koreanSplitExample: 보낸 줄의 금액만 숫자로 고친 사용자 글, 60자 넘으면 ‘N원’)과
   // 내 계좌 사이 이체(ownTransferExample: ‘관리비 N만원 이체’ 고정 꼴). 사용자 글은 봇의 말이 아니라 예시 줄로 빼도 봇 안내를 놓치지 않고,
   // 두 답 모두 record_guard 표시(되묻기 — kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다.
-  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample"];
+  // 이 판 또는 뒤 판: 띄어 쓴 건물 번호 되묻기의 예시(‘예: 101동 관리비 50000원’ — building.number = 받은 글의 1~4자리 수, building.word = ‘동’·‘호’ 둘 가운데
+  // 하나, request-guards.js kakaoGuardNewV229165). 수와 정해진 낱말뿐이라 판정 낱말이 들 수 없고, 답은 record_guard 표시(되묻기)라 관제가 글을 읽지 않는다.
+  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;
@@ -1658,7 +1660,12 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       // Codex 재검토(N8 P2): 단추의 분류가 지금 가계부 분류 목록에 없으면(지운 사용자 분류) 되묻기 하나가, 목록을 읽지 못하면 오류(read_failed — 바꾸지 않음) 하나가
       // 더해졌다. (N4 P1): 잠금 안의 조건부 분류 쓰기가 0행이면 다시 읽은 기록으로 알리는 결과 객체(kakaoGuardedCategoryChangedResultV229162 — 이미 그 분류 = 처리함,
       // 지금 다른 분류·그사이 다른 칸이 바뀜 = 되묻기)를 돌려준다.
-      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 3], // 분류 단추 — 번호가 바뀜·이미 다른 분류·지운 분류(N8)
+      // 이 판 또는 뒤 판: 단톡방 분류 단추의 첫 걸음 글(‘01번 모모 분류’)이 어긋나면(이미 다른 분류·낱말 다름·없는 번호) 되묻기 둘(edit_target_changed = clarify)이,
+      // 맞으면 분류 단계를 여는 수정 창 답(openKakaoCategoryStepV229165 — 기록 줄 + 분류 이름 단추, 처리함) 하나가 더해졌다(validate-v229165-kakao-fixes).
+      ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 5], // 분류 단추 — 번호가 바뀜·이미 다른 분류·지운 분류(N8) + 첫 걸음 — 이미 다른 분류·번호가 바뀜
+      ["kakao/edit-flow-v4.js:openKakaoCategoryStepV229165:send:handled:-", 1], // 분류 단추 첫 걸음 — 그 기록의 분류 단계(수정 창)
+      // 이 판 또는 뒤 판(V22.9.165 재검토 R2-K1): 분류 단계 단추가 번호는 같지만 다른 카드의 것이면 지금 고르는 기록 줄을 보여 주는 알림(바꾸지 않음, 처리함) 하나.
+      ["kakao/edit-flow-v4.js:handleKakaoEditSessionMessageV4:row:handled:?", 1],
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:read_failed:-", 1], // 분류 단추 — 분류 목록을 읽지 못함(N8)
       ["kakao/edit-flow-v4.js:kakaoGuardedCategoryChangedResultV229162:result:handled:-", 1], // 분류 단추 조건부 쓰기 0행 — 이미 그 분류(N4)
       ["kakao/edit-flow-v4.js:kakaoGuardedCategoryChangedResultV229162:result:edit_target_changed:-", 2], // 분류 단추 조건부 쓰기 0행 — 지금 다른 분류·그사이 바뀜(N4)

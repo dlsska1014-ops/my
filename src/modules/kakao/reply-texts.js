@@ -96,6 +96,9 @@ function formatMessageText(msg) {
     record_edit_conflict: RECORD_EDIT_CONFLICT_MESSAGE_V229104,
     record_not_found: "기록을 찾지 못했습니다. 이미 삭제됐을 수 있으니 목록을 새로고침해 주세요.",
     amount_unit_required: "금액이 단위 없는 한 자리 숫자로만 읽혀 저장하지 않았습니다. 정말 그 금액이면 \"7원\"처럼 원을 붙이거나 금액 칸을 직접 고쳐 주세요.",
+    // V22.9.165 W5(F-27): 웹 거래 추가 서버가 화면 빠른 입력과 같은 판정으로 막은 외화 금액·수입으로 고른 대출 꼴 이자(admin/transactions-households.js).
+    foreign_amount_required: "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요. 입력 내용은 저장되지 않았습니다.",
+    loan_interest_type_required: "대출 이자는 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     backup_too_large: "기록이 많아 이 범위를 한 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
     // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도를 알린다 — 한 달 CSV 에 ‘월별 CSV로 나눠’ 라고 하지 않는다(이 화면은 한 달보다 작게 나눌 수 없다).
     backup_too_large_month: "선택한 달의 기록이 많아 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 한 달보다 작게 나눠 내려받을 수 없습니다.",

@@ -1,6 +1,6 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
-import { inputPaymentNameIn } from "../client/shared-input-nlu.js";
+import { inputPaymentNameIn, inputPaymentPatterns } from "../client/shared-input-nlu.js";
 import {
   claimOperationLease, operationLeaseOwner, parseStrictSettingsArray, parseStrictSettingsObject,
   releaseOperationLease, safeError,
@@ -435,18 +435,46 @@ function inferPaymentAssetFromText(text = "", assets = []) {
 // 낱말인지 보아, 외식[점심]·생활[모모상] 에서 ‘모모상점 점심 5000원’ 이 ‘모모상’(낱말 속)에 막혀 온전한 ‘점심’ 을 놓치고 2단계(카페/간식)로 갔다.
 const CUSTOM_CATEGORY_WORD_EDGE_V229162 = /[\s\d/,.!?~()[\]{}"'“”‘’:;·]/;
 const CUSTOM_CATEGORY_WORD_TAILS_V229162 = ["에서", "하고", "이랑", "으로", "을", "를", "은", "는", "랑", "로", "에", "도", "이", "가", "과", "와", "의", "만"];
+const customCategoryWordEdgeV229162 = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
+// V22.9.165 W3(Codex 처음 검토 ⑮): 낱말 끝 = 글 끝·낱말 경계, 또는(particle) 조사 하나(위 목록) 뒤 글 끝·낱말 경계. 온전한 낱말 판정과 비·값·료·세 예외가 이 한 판정을 쓴다
+// (예외의 조사 목록이 따로 있어 ‘과·와’ 가 빠졌다 — ‘커피값과 쿠키’ 가 예외가 아니었다).
+function customCategoryWordEndV229165(rest = "", particle = true) {
+  if (customCategoryWordEdgeV229162(rest[0])) return true;
+  return particle && CUSTOM_CATEGORY_WORD_TAILS_V229162.some((tail) => rest.startsWith(tail) && customCategoryWordEdgeV229162(rest[tail.length]));
+}
 function customCategoryWholeWordV229162(raw = "", key = "") {
   if (!raw || !key) return false;
-  const edge = (ch) => !ch || CUSTOM_CATEGORY_WORD_EDGE_V229162.test(ch);
   for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
-    if (!edge(raw[at - 1])) continue;
-    const rest = raw.slice(at + key.length);
-    if (edge(rest[0])) return true;
-    if (key.length >= 2 && CUSTOM_CATEGORY_WORD_TAILS_V229162.some((tail) => rest.startsWith(tail) && edge(rest[tail.length]))) return true;
+    if (!customCategoryWordEdgeV229162(raw[at - 1])) continue;
+    if (customCategoryWordEndV229165(raw.slice(at + key.length), key.length >= 2)) return true;
   }
   return false;
 }
-function inferCustomCategoryLongestV229162(text = "", type = "expense", categories = [], { wholeWord = false } = {}) {
+// V22.9.165 W3 예외: 키워드(또는 카드 이름) 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말(앞은 글 처음 또는 낱말 경계, 그 글자 뒤는 낱말 끝 — 위 판정).
+const CUSTOM_CATEGORY_COST_SUFFIXES_V229165 = "비값료세";
+function customCategoryCostWordAtV229165(raw = "", key = "") {
+  if (!raw || !key) return false;
+  for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) {
+    const tail = raw[at + key.length];
+    if (!(customCategoryWordEdgeV229162(raw[at - 1]) && tail && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(tail))) continue;
+    if (customCategoryWordEndV229165(raw.slice(at + key.length + 1))) return true;
+  }
+  return false;
+}
+// V22.9.165 W3(Codex 처음 검토 ⑭): 키워드가 원문에서 결제수단 말의 카드사·은행 이름으로만 나오면(‘농협체크로 9500’·‘점심 9000 농협체크’ 의 ‘농협’) 그 키워드는
+// 보지 않는다 — 메모는 결제수단 말을 지운 글이라 ‘체크’ 를 지운 ‘농협’ 이 온전한 낱말로 남아, 장보기 키워드 ‘농협’ 이 카카오에서 ‘점심 9000 농협체크’ 를 장보기로
+// 정했다(웹이 카카오와 같은 메모를 보면 웹도 그렇게 된다). 이름 목록·결제수단 말은 메모 다듬기와 같은 한 벌(client/shared-input-nlu.js inputPaymentPatterns bank·instrument).
+// 원문에 그 낱말이 결제수단 말 밖에서 한 번이라도 있으면(‘농협 9600원’·‘농협에서’·‘농협하나로’) 예전처럼 본다. 원문에 없는 말(직접 고친 메모에만 있는 말)도 그대로다.
+function customCategoryPaymentWordOnlyV229165(rawText = "", key = "") {
+  const raw = normalizeText(rawText).toLowerCase();
+  if (!raw || !key || !raw.includes(key)) return false;
+  const pay = inputPaymentPatterns();
+  const issuer = customCategoryPaymentWordOnlyV229165.issuer || (customCategoryPaymentWordOnlyV229165.issuer = new RegExp("(?:" + pay.bank + ")$", "i"));
+  if (!issuer.test(key)) return false;
+  for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) if (!pay.instrument.test(raw.slice(at + key.length))) return false;
+  return true;
+}
+function inferCustomCategoryLongestV229162(text = "", type = "expense", categories = [], { wholeWord = false, costWord = false, skip = null } = {}) {
   const raw = normalizeText(text).toLowerCase();
   if (!raw) return "";
   let best = null;
@@ -456,24 +484,45 @@ function inferCustomCategoryLongestV229162(text = "", type = "expense", categori
       const key = normalizeText(term).toLowerCase();
       if (!key || !raw.includes(key) || (best && key.length <= best.key.length)) continue;
       if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
+      if (costWord && !customCategoryCostWordAtV229165(raw, key)) continue;
+      if (skip && skip(key)) continue;
       best = { name: c.name, key };
     }
   }
   return best ? best.name : "";
 }
-function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null } = {}) {
+// V22.9.165 W3(Codex 처음 검토 ⑬): 1단계(온전한 낱말)가 비면 비·값·료·세 꼴에 실제로 맞은 키워드끼리만 견준다(그 가운데 가장 긴 것, 같으면 목록 앞). 예전(조정자 예외)에는
+// 그 꼴 하나가 맞으면 2단계 글을 원문·메모 전체로 넓혀, 다른 키워드의 부분 일치(‘하늘공원’ 속 ‘하늘공’)나 뒤에 붙인 기본 분류 이름(‘카페/간식’ 카드)이 그 키워드를 이겼다
+// (‘하늘공원 커피값’ = 산책, 개인음료[커피]·카페/간식[초코빵] 의 ‘커피값 5000원’ = 카페/간식 — 둘 다 앞 판 V22.9.164 와 같은 결과였지만 예외의 뜻과 다르다).
+function inferCustomCategoryFromText(text = "", type = "expense", categories = [], { ownText = null, skip = null } = {}) {
   if (ownText !== null) {
-    const own = inferCustomCategoryLongestV229162(ownText, type, categories, { wholeWord: true });
+    const own = inferCustomCategoryLongestV229162(ownText, type, categories, { wholeWord: true, skip });
     if (own) return own;
+    const cost = inferCustomCategoryLongestV229162(ownText, type, categories, { costWord: true, skip });
+    if (cost) return cost;
   }
-  return inferCustomCategoryLongestV229162(text, type, categories);
+  return inferCustomCategoryLongestV229162(text, type, categories, { skip });
 }
 
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
+// V22.9.165 W3(V164:F-26 — AGY N2, Claude 결정): 2단계의 부분 일치(낱말 속에 든 짧은 키워드 — ‘하늘’ 을 기억한 뒤 ‘하늘공원 주차’)는 기본 규칙이 기타일 때(또는 기본
+// 판정이 없을 때)만 원문·메모에서 찾는다. 기본 규칙이 분류를 정했으면 2단계는 그 기본 분류 이름만 본다 — 기본 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드)는 그대로
+// 이어지고, ‘하늘공원 주차’ 는 차량관리(기본 규칙)다. ‘하늘 5000원’(1단계 — 온전한 낱말)·‘하늘정원 5000원’(기본이 기타 — 2단계)은 기억한 분류다. 1단계는 그대로다.
+// 예외(조정자 12-08 — ‘알바’ → ‘알바비’ 부작용 되돌림): 원문·메모에 키워드(또는 카드 이름) 바로 뒤에 비·값·료·세 가운데 한 글자만 붙은 낱말이 있으면
+// (customCategoryCostWordAtV229165 — 앞은 글 처음 또는 낱말 경계, 그 한 글자 뒤는 낱말 끝) 기본 규칙이 분류를 정했어도 그 키워드의 분류다 — ‘알바’(부수입) 키워드의
+// ‘알바비 50000원 받음’ = 부수입, ‘커피’ 키워드의 ‘커피값 4500’ = 그 키워드 분류. 그 꼴에 맞은 키워드끼리만 견준다(Codex 처음 검토 ⑬ — inferCustomCategoryFromText).
+// 그 밖의 부분 일치(‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사 하나(온전한 낱말 판정과 같은 목록 — ‘커피값과 쿠키’)가 이어지고
+// 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ — 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면
+// (‘커피값이벤트’·‘커피값과일’) 예외가 아니다. 결제수단 말의 카드사·은행 이름으로만 나온 키워드는 세 단계 모두 보지 않는다(customCategoryPaymentWordOnlyV229165).
+// keyword_memo(웹 분류 — resolveManualInputClassification)가 있으면 키워드 글에만 그 메모를 쓰고, 등록 결제수단 찾기는 memo 를 본다(재검토 R2-W6).
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
-    const customCategory = inferCustomCategoryFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.category || ""}`, p.type, categories, { ownText: `${p.raw_text || ""} ${p.memo || ""}` });
+    const baseCategory = String(p.category || "");
+    const ownText = `${p.raw_text || ""} ${typeof p.keyword_memo === "string" ? p.keyword_memo : p.memo || ""}`;
+    const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
+    const skip = (key) => customCategoryPaymentWordOnlyV229165(p.raw_text || "", key);
+    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,
@@ -498,15 +547,23 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
   // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
   const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
-  const tailMemo = () => cleanMemo(tailSource, extractAmount(normalizeText(tailSource))?.raw || "", cleanType, detectPaymentMethod(normalizeText(tailSource)), "");
+  const tailAmount = extractAmount(normalizeText(tailSource))?.raw || "", tailPayment = detectPaymentMethod(normalizeText(tailSource));
+  let tailMemoValue = null;
+  const tailMemo = () => tailMemoValue ?? (tailMemoValue = cleanMemo(tailSource, tailAmount, cleanType, tailPayment, ""));
   const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
+  // V22.9.165 W3(Codex 처음 검토 ⑭): 사용자 키워드는 카카오 저장(nlu/transaction-parser.js parseTransaction)과 같은 메모로 본다 — 다듬은 메모, 그 메모가 비어
+  // ‘기타지출·기타수입’ 이면 정한 분류를 넣어 다시 다듬은 메모. 예전에는 빈 메모를 넘겨, 카카오가 다듬은 메모의 온전한 낱말(‘커피샀어 4500원’ 의 ‘커피’)로 맞히는
+  // 키워드를 웹은 1단계에서 놓쳤다(개인음료[커피] — 카카오 개인음료, 웹 분류 요청·웹 저장 카페/간식).
+  // 재검토 R2-W6(12-08): 그 메모는 분류 키워드(keyword_memo — applyUserSettingsToParsedTransactions 의 1단계 글)에만 쓴다. 결제수단 찾기에는 예전처럼 빈 메모를 넘긴다 —
+  // 다듬은 메모를 함께 넘겼을 때 등록 결제수단 ‘온누리상품권’ 이 ‘온누리상품권샀어 50000원’ 의 메모에서 맞아, 분류 요청 전 저장(분류 칸 빈칸)만 결제수단이 채워졌다.
+  const keywordMemo = clearedCategory || explicitCategory ? "" : /^기타(?:지출|수입)$/.test(tailMemo()) ? cleanMemo(tailSource, tailAmount, cleanType, tailPayment, baseCategory) : tailMemo();
   const basePayment = clearedPayment ? "" : explicitPayment || detectPaymentMethod(rawText) || "";
   try {
     const [customCategoryRows, paymentAssetRows] = await Promise.all([
       fetchCustomCategories(env, householdId, { includeKeywordCards: true }),
       fetchPaymentAssets(env, householdId),
     ]);
-    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
+    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
     return {
       category: clearedCategory ? "" : String(explicitCategory || refined.category || baseCategory || "").trim(),
       payment_method: clearedPayment ? "" : String(explicitPayment || refined.payment_method || basePayment || "").trim(),

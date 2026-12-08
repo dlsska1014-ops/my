@@ -11,7 +11,7 @@ const asset = async path => {
   eq(response.status, 200, "served asset " + path);
   return response.text();
 };
-const runtime = await asset("/assets/mobile-home-v229160.js"); // V22.9.85: v22951 보관본 정리 뒤 지금 홈 런타임을 본다.
+const runtime = await asset("/assets/mobile-home-v229165.js"); // V22.9.85: v22951 보관본 정리 뒤 지금 홈 런타임을 본다.
 const review = await asset("/assets/accountbook-quick-input-v229138.js");
 const ast = parse(runtime, { ecmaVersion: "latest" });
 const functions = new Map();
@@ -75,7 +75,8 @@ for (const [raw, expected] of [["₩12,000", "12,000"], ["8,900원", "8,900"], [
     ["점심 결제 취소 12000", "type", "결제·승인 취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.", "구분 확인 필요 · 분류 미입력 · 점심 결제 취소 12000 · 12,000원 · 국민카드 · 오늘", "expense", false, true],
     ["커피 4500 점심 9000", "split", "금액이 둘 이상이에요. 여기서는 한 번에 한 건만 저장돼요. 한 건씩 나눠 적어 주세요.", "지출 · 분류 미입력 · 커피 4500 점심 9000 · 금액 둘 이상 · 국민카드 · 오늘", "smartInput", false, false],
     ["커피 $5", "foreign", "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요.", "지출 · 분류 미입력 · 커피 5 · 금액 미입력 · 국민카드 · 오늘", "amountInput", false, false],
-    ["커피 5달러", "amount", "금액이 분명하지 않습니다. 유효한 금액을 직접 입력하거나 문장을 고쳐 주세요.", "지출 · 분류 미입력 · 커피 5달러 · 금액 미입력 · 국민카드 · 오늘", "amountInput", false, false],
+    // V22.9.165 W5(F-27): 숫자에 붙거나 띄어 쓴 외화 낱말(‘5달러’)도 카카오(V22.9.164 — 저장하지 않고 원화를 묻는다)와 같이 외화 금액으로 읽는다 — 예전 ‘금액이 분명하지 않습니다’ 대신 원화 안내.
+    ["커피 5달러", "foreign", "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요.", "지출 · 분류 미입력 · 커피 5달러 · 금액 미입력 · 국민카드 · 오늘", "amountInput", false, false],
     ["2월 30일 점심 12000", "date", "달력에 없는 날짜입니다. 유효한 날짜를 직접 선택하거나 문장을 고쳐 주세요.", "지출 · 분류 미입력 · 2월 30일 점심 12000 · 12,000원 · 국민카드 · 날짜 미입력", "txDate", true, false],
     ["점심 12000", "", null, "지출 · 분류 미입력 · 점심 12000 · 12,000원 · 국민카드 · 오늘", "catInput", true, false],
   ];

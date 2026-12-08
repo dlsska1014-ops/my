@@ -813,7 +813,11 @@ function kakaoCategoryButtonTextV229162({ seq = 0, word = "", category = "", dat
   const mark = kakaoCategoryButtonMarkV229163(id);
   if (!head || !mark || !Number.isSafeInteger(won) || won < 1 || String(won).length > 10 || startsWithKakaoEditField(word)) return "";
   const text = `${head}수정 ${twoDigitSeq(n)}번 ${word} ${won}원 분류 ${name} #${mark}`;
-  return text.length <= KAKAO_QR_MESSAGE_MAX_V229127 ? text : "";
+  if (text.length > KAKAO_QR_MESSAGE_MAX_V229127) return "";
+  // V22.9.165 Codex 재검토 R2-K4: 받는 쪽(parseKakaoGuardedCategoryEditV229162 — 표식만 원문에서 되살리고 나머지 칸은 다듬은 글과 원문이 같아야 받는다)이 이 글을 같은 기록·같은
+  // 분류로 읽을 때만 단추로 낸다. 다듬기가 바꾸는 글자가 든 분류(‘간식!’ — 다듬으면 ‘간식’)는 V22.9.164 도 눌러도 받지 않는 단추였다(같은 판정 — 단추를 내지 않는다).
+  const back = parseKakaoGuardedCategoryEditV229162(text);
+  return back && back.category === name && back.word === String(word) && back.amount === won && back.mark === mark && back.seq === n && back.date === String(date || "") ? text : "";
 }
 // 단추 낱말을 고를 때 빼는 결제수단 이름(등록 결제수단 — 앞뒤 공백 뺀 이름, 같은 이름은 한 번). 단추를 만드는 저장 답과 단추를 받는 고치기가 같은 목록을 쓴다.
 function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
@@ -837,7 +841,25 @@ function kakaoKeywordMethodNamesV229162(paymentAssets = []) {
 // 수 있는 낱말은 단추가 내지 않으므로 받지 않는다. 금액 없는 꼴은 V22.9.162 그대로다(채팅에 남은 앞 판 단추·단톡방 단추).
 const KAKAO_GUARDED_CATEGORY_EDIT_V229162 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류\s+(\S{1,20})$/;
 const KAKAO_CATEGORY_BUTTON_EDIT_V229163 = /^수정 (\d{2})번 ([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19}) ([1-9]\d{0,9})원 분류 (\S{1,20}) ([0-9a-z]{6})$/;
+// V22.9.165(main CI 흔들림 — 1:1 단추 표식): 다듬기(normalizeText — 카드 번호 가리기 ‘xx’ + 숫자 지우기, client/shared-input-nlu.js)가 표식 ‘#xa87xx’·‘#xx51aj’·
+// ‘#r0xx05’ 의 일부를 지워, 그런 표식(무작위 기록 id 의 약 0.035%)의 1:1 단추가 ‘단추의 글과 달라’ 답으로 듣지 않았다(V22.9.163~ 운영도 같다).
+// Codex 재검토 R2-K4: 원문에서는 가려질 수 있는 표식(끝의 ‘ #’ + 여섯 글자)만 되살린다 — 그 자리에 다듬기가 바꾸지 않는 자리표시(‘aaaaaa’)를 넣은 글을 아래 예전 길(다듬은
+// 글로 읽고, 다듬기 전 원문 전체가 단추 글과 같은지 — kakaoCategoryButtonOriginalMatchesV229163)로 읽고, 받으면 표식만 원문의 것으로 돌린다. 날짜·번호·낱말·금액·분류는 예전
+// 일치 검사 그대로다. 첫 고침은 원문을 정확한 꼴로 따로 읽어 분류 칸의 아무 글자나 받았다 — 정상 단추의 분류만 ‘간식!’ 으로 바꾼 글이 거래를 바꾸고 키워드까지 기억했다(V22.9.164
+// 는 다듬은 ‘간식’ 과 원문이 달라 받지 않았다 — 이제 다시 그렇다). 자리표시로 읽지 못하면 원래 글로 예전 길 그대로 읽는다(V22.9.164 와 같은 결과).
+const KAKAO_CATEGORY_BUTTON_MARK_TAIL_V229165 = / #([0-9a-z]{6})$/;
+const KAKAO_CATEGORY_BUTTON_MARK_STAND_IN_V229165 = "aaaaaa";
 function parseKakaoGuardedCategoryEditV229162(text = "", { original } = {}) {
+  const source = String(original ?? text).trim();
+  const tail = source.match(KAKAO_CATEGORY_BUTTON_MARK_TAIL_V229165);
+  if (tail) {
+    const standIn = source.replace(KAKAO_CATEGORY_BUTTON_MARK_TAIL_V229165, ` #${KAKAO_CATEGORY_BUTTON_MARK_STAND_IN_V229165}`);
+    const read = kakaoGuardedCategoryEditReadV229165(standIn, { original: standIn });
+    if (read?.mark === KAKAO_CATEGORY_BUTTON_MARK_STAND_IN_V229165) return { ...read, mark: tail[1] };
+  }
+  return kakaoGuardedCategoryEditReadV229165(text, { original });
+}
+function kakaoGuardedCategoryEditReadV229165(text = "", { original } = {}) {
   const raw = normalizeText(text);
   if (!raw) return null;
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
@@ -883,6 +905,61 @@ function kakaoGuardedCategoryRowStatusV229162(row = {}, word = "", { methods = [
   if (mark && kakaoCategoryButtonMarkV229163(row.id) !== String(mark)) return "word";
   return String(row.category || "") === "기타지출" ? "match" : "category";
 }
+// V22.9.165 K1(AGY 검토 12-07 A1-1 = V162:F-14·V163:F-1, N4·N6 — 2026-12-08): 단톡방 분류 단추의 두 걸음 가운데 첫 걸음. 단톡방 단추는 보이는 글을 보내므로 14자 안이라
+// ‘01번 모모 분류 카페/간식’ 처럼 다섯 글자 넘는 분류(카페/간식·의료/병원 등 13개)는 단추가 될 수 없었고, 표식·금액이 없어 같은 메모 두 기록에서 앞 기록을 지우면 옛 단추가
+// 당겨진 기록을 묻지 않고 고쳤다. 이제 단톡방 기타지출 저장 카드는 분류를 고르지 않은 단추 ‘01번 모모 분류’(7 + 낱말, 14자 안 — 넘으면 단추 없음)를 내고, 받는 쪽은 그날
+// 그 번호 기록이 같은 낱말을 내고 아직 기타지출일 때만 수정 창의 분류 단계를 그 기록(금액·메모를 보여 줌)으로 연다 — 분류는 둘째 걸음에서 이름으로 고른다(edit-flow-v4).
+// 받는 꼴 = ‘[수정 ]NN번 <낱말> 분류’ 정확히(낱말은 단추 낱말과 같은 꼴, 칸 이름 그대로인 낱말은 예전 길). 날짜 머리는 받지 않는다(단톡방 단추는 오늘 기록만 — 날짜가
+// 없으면 오늘). 1:1 단추는 그대로다(해·금액·표식이 든 한 번 단추).
+const KAKAO_CATEGORY_STEP_OPEN_V229165 = /^(?:수정\s*)?(\d{1,2})\s*번\s+([A-Za-z가-힣][0-9A-Za-z가-힣]{0,19})\s+분류$/;
+function parseKakaoCategoryStepOpenV229165(text = "") {
+  const m = normalizeText(text).match(KAKAO_CATEGORY_STEP_OPEN_V229165);
+  if (!m || isExactKakaoEditFieldStart(m[2])) return null;
+  return { seq: Number(m[1]), word: m[2], latest: false, date: formatDate(nowKstDate()), prefix: "", dateError: false };
+}
+function kakaoCategoryStepButtonTextV229165({ seq = 0, word = "", date = "" } = {}) {
+  const n = Number(seq);
+  if (!Number.isInteger(n) || n < 1 || n > KAKAO_CATEGORY_BUTTON_SEQ_MAX_V229162 || !KAKAO_KEYWORD_WORD_V229162.test(String(word || "")) || isExactKakaoEditFieldStart(String(word || ""))) return "";
+  if (String(date || "") !== formatDate(nowKstDate())) return "";
+  const text = `${twoDigitSeq(n)}번 ${word} 분류`;
+  return text.length <= KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 ? text : "";
+}
+// V22.9.165 Codex 처음 검토 K1-②: 분류 단계(둘째 걸음) 단추가 보내는 글 ‘이름(NN번)’ — 그 카드의 기록 번호를 싣는다(예전에는 이름만 보내 두 카드의 같은 이름 단추가 같은
+// 글이었고, 뒤에 연 창의 기록이 바뀌었다). 번호를 앞에 두면(‘01번 외식’) 열린 창이 기록 번호 답으로 읽으므로 뒤 괄호에 둔다. 단톡방 단추는 이름 = 보내는 글이고 14자 안이어야
+// 그 글을 보내므로(response-builders.js kakaoGroupChoiceButtons) 14자를 넘는 글은 만들지 않는다(그 분류는 이름을 치면 창이 받는다). 1:1 도 같은 글이다.
+// Codex 재검토 R2-K1: 번호만으로는 그 카드의 기록을 가리지 못한다 — 어제 연 01번 카드·같은 날 앞 기록을 지워 당겨진 01번·다른 사람의 01번 카드, 다른 가계부(1:1)의 01번 창이
+// 모두 같은 ‘외식(01번)’ 을 보내 지금 열린 01번 창의 기록을 바꾸고 키워드까지 기억했다. 이제 글에 그 기록 id 의 표식을 싣는다 — ‘이름(NN번·표식)’. 창은 받은 글이 자기
+// 기록(번호·표식)으로 자기가 낼 글과 글자까지 같을 때만 고른다(edit-flow-v4 handleKakaoEditSessionMessageV4 — 아니면 쓰기 0 으로 알린다). 표식 글자는 영문 소문자 22자
+// (KAKAO_CATEGORY_STEP_MARK_LETTERS_V229165 — 다듬기의 카드 번호 가리기가 지우는 ‘x’ 와 헷갈리는 i·l·o, 숫자를 뺐다 — 1:1 표식 결함(12-08)과 같은 함정을 피한다).
+// 단톡방 단추는 이름 = 보내는 글이고 14자 안이어야 하므로 표식은 남는 자리만큼(여섯 글자까지, 두 글자 이상) 앞에서 자른다 — 두 글자도 남지 않는 이름(일곱 글자 이상)은 단추가
+// 없다(이름을 치면 창이 받는다). 1:1 은 단추 이름이 분류 이름(14자 안)이고 보내는 글에 여섯 글자를 다 싣는다. 표식 없는 글·다른 표식의 글도 단추 글 꼴로 읽어(mark) 쓰기 없이
+// 알린다. V22.9.165 는 아직 배포 전이라 첫 고침의 ‘이름(NN번)’ 꼴과 맞추지 않는다.
+const KAKAO_CATEGORY_STEP_PICK_V229165 = /^([^\r\n()]{1,14}?)\s?\((\d{2})번(?:·([a-z]{1,6}))?\)$/;
+const KAKAO_CATEGORY_STEP_MARK_LETTERS_V229165 = "abcdefghjkmnpqrstuvwyz";
+const KAKAO_CATEGORY_STEP_MARK_LENGTH_V229165 = 6;
+const KAKAO_CATEGORY_STEP_MARK_MIN_V229165 = 2;
+function kakaoCategoryStepMarkV229165(id = "") {
+  const text = String(id ?? "").trim();
+  if (!text) return "";
+  const letters = KAKAO_CATEGORY_STEP_MARK_LETTERS_V229165;
+  let n = parseInt(stableShortHash(`kakao-category-step:v229165:${text}`), 36);
+  let mark = "";
+  for (let k = 0; k < KAKAO_CATEGORY_STEP_MARK_LENGTH_V229165; k += 1) { mark += letters[n % letters.length]; n = Math.floor(n / letters.length); }
+  return mark;
+}
+function kakaoCategoryStepPickTextV229165(name = "", entryNo = "", { id = "", room = false } = {}) {
+  const label = String(name || "").trim();
+  const no = String(entryNo || "");
+  const mark = kakaoCategoryStepMarkV229165(id);
+  if (!label || label.length > KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 || /[\r\n()]/.test(label) || !/^\d{2}$/.test(no) || !mark) return "";
+  const keep = room ? Math.min(mark.length, KAKAO_ROOM_BUTTON_TEXT_MAX_V229162 - label.length - `(${no}번·)`.length) : mark.length;
+  return keep >= KAKAO_CATEGORY_STEP_MARK_MIN_V229165 ? `${label}(${no}번·${mark.slice(0, keep)})` : "";
+}
+function parseKakaoCategoryStepPickV229165(text = "") {
+  const m = String(text || "").trim().match(KAKAO_CATEGORY_STEP_PICK_V229165);
+  const name = m ? m[1].trim() : "";
+  return name ? { name, seq: Number(m[2]), entryNo: m[2], mark: m[3] || "" } : null;
+}
 // @build:exports-start
 export {
   KAKAO_AMOUNT_CHANGE_TAIL_V4, KAKAO_AUDIT_ACTOR_KIND, KAKAO_DAILY_ROW_LIMIT_V22980,
@@ -893,17 +970,18 @@ export {
   hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
   isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
   isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
-  kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162, kakaoDailySeqPairFromRowsV229135,
-  kakaoDailySeqPairV229135, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
-  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4,
-  kakaoEditRecordLineV4, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
+  kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162, kakaoCategoryStepButtonTextV229165,
+  kakaoCategoryStepPickTextV229165, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
+  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
+  kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
+  kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
   kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
   kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoSavedBulkRowLineV229148,
-  kakaoSavedRowLineV229148, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
-  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
-  postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
-  saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
-  writeKakaoEditUndoItemsV4,
+  kakaoSavedRowLineV229148, parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165,
+  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162,
+  parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue, postgrestQuotedValueV22979,
+  readKakaoEditUndoItemsV4, resolveKakaoEditDateV4, saveKakaoEditSessionV4,
+  stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end

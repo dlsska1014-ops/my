@@ -220,6 +220,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
+  const dropped = [];
   for (const clause of clauses) {
     const parsed = parseTransaction(clause, {}, true);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
@@ -227,14 +228,73 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
-    else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) (out.unread ||= []).push(clause);
+    else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
+    else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
   const totalWord = /^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original);
+  if (joined) return joined;
+  // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
+  // 않는다). 저장 직전 안전망의 날짜 판정(kakao/request-guards.js kakaoGuardDateLeftV229120)이 버린 조각의 날짜 말도 본다 — 기록의 분류·메모는 예전처럼 남은 조각으로 읽는다.
+  // 예전(V22.9.164 도)에는 버린 조각의 ‘어제는’ 을 보지 못해 오늘로 저장됐다. 여러 줄 글은 예전 그대로다(다른 줄의 머리말·잡담).
+  if (dropped.length && !/[\r\n]/.test(String(original || "").trim())) out.droppedV229165 = dropped.slice();
   return out;
+}
+
+// V22.9.165 K2(AGY 검토 12-07 N1 = V159:F-25 — 2026-12-08): ‘X랑 Y 금액’·‘X하고 Y 금액’ 은 ‘랑·하고’ 에서 나뉘어 금액 없는 앞 조각(X)이 버려지고 뒤 조각만 한 건으로
+// 저장됐다 — ‘gs25 삼김이랑 바나나우유 3800’ 이 원문 ‘바나나우유 3800’·메모 ‘바나나우유’·기타지출(편의점 낱말 gs25 를 보지 못함), ‘떡볶이랑 튀김 합쳐서 11000’ 이 기타지출.
+// 한 줄에서 나뉜 조각 가운데 한 건만 기록이 되고 버린 조각이 모두 ‘랑·하고’ 앞 조각이면, 그 줄을 나누지 않고 한 건으로 읽은 결과(다른 한 건짜리 말과 같은 읽기)가 나눈
+// 한 건과 구분·금액·날짜·결제수단이 모두 같을 때만 그 한 건의 원문·메모를 줄 전체의 것으로 한다(다른 한 건짜리 말처럼 원문 = 받은 글, 메모 = 줄 전체에서 금액·날짜·결제
+// 수단 말을 뺀 것). 분류는 나눈 한 건이 기본값(기타지출·기타수입)일 때만 줄 전체로 읽은 분류로 채운다 — 이미 정해진 분류(‘김밥이랑 커피 9000’ 의 카페/간식)는 그대로다.
+// 금액·날짜 읽기는 바뀌지 않는다(나눈 한 건과 같을 때만 쓴다). 여러 줄 글(줄바꿈)·쉼표·‘그리고’ 로 나뉜 조각(따로 산 것일 수 있다 — ‘택시 그리고 커피 4500’)은 예전 그대로다.
+// 여러 줄 알림(‘결제금액 14,900원 ⏎ 승인 ⏎ 넷플릭스’)까지 넓히면 가상 말뭉치 704문장에서 18문장이 바뀌었다 — 분류가 나아진 것은 1문장(보험), 16문장은 메모에 다른 줄의
+// 잡담·안내(‘이거 넣어줘’·‘받는분 …’)가 붙었고, 1문장(‘중고차 계약금 500 냄 ⏎ 나머지는 담주에’)은 원문의 날짜 말 때문에 저장하던 것이 되묻기가 됐다. 그래서 같은 줄만 본다.
+// 원문이 줄 전체가 되므로 운영 DB 의 같은 문장 유니크 인덱스(같은 날·같은 금액·같은 원문)는 앞 조각이 다른 두 말(‘gs25 삼김이랑 바나나우유 3800’·‘편의점 김밥이랑
+// 바나나우유 3800’)을 더는 같은 문장으로 막지 않는다(예전에는 원문이 둘 다 ‘바나나우유 3800’ 이라 둘째가 거절됐다). 같은 말을 다시 보내면 예전처럼 같은 문장이다.
+// V22.9.165 Codex 처음 검토 K2: ⑦ ‘하고’ 는 동사일 수 있어(‘운동하고 물 1500’ 이 [운동], ‘청소하고 물 1500’ 이 [생활용품]) 합치지 않는다 — ‘X하고 Y 금액’ 은 V22.9.164
+// 그대로 나눈 조각이다. 합치는 것은 ‘랑·이랑’ 으로 이어진 앞 조각뿐이다. ⑪ 버린 조각은 줄에서 차례로 찾은 실제 자리 바로 뒤가 ‘랑’ + 빈칸일 때만 앞 조각이다 — ‘택시랑
+// 커피 4500, 택시’ 의 쉼표 뒤 ‘택시’ 가 앞의 ‘택시랑’ 글자 때문에 함께 합쳐져 메모가 ‘택시랑 커피 , 택시’ 가 됐다(이제 예전 그대로). ⑥ 합친 한 건에는 V22.9.164 가
+// 저장했을 원문(나눈 조각 — ‘쫀디기 1500’)을 legacyRawV229165 로 남긴다 — 저장 직전 120초 중복 판정(kakao/transaction-save.js)이 배포 직전에 앞 판 꼴로 저장된 같은 말도
+// 같은 말로 본다(이 값은 저장하지 않는다).
+function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "") {
+  if (out.length !== 1 || !dropped.length || /[\r\n]/.test(String(original || "").trim())) return null;
+  // Codex 재검토 R2-K10: 버린 조각을 줄 글에서 indexOf 로 다시 찾지 않는다 — 같은 글자가 앞에 또 있으면(‘CU랑 커피 4500, CU’ 의 끝 ‘CU’ ↔ 앞 ‘CU랑’) 그 자리를 잡아 끝 조각이
+  // ‘랑’ 앞 조각으로 읽혀 메모가 ‘CU랑 커피 , CU’ 가 됐다(V22.9.164 는 ‘CU랑 커피’). 나눌 때와 같은 구분(KAKAO_CLAUSE_SEPARATOR_V229165)으로 조각과 그 바로 뒤 구분을 차례로 얻어,
+  // 버린 조각마다 앞 조각 다음부터 같은 조각을 찾고 그 뒤 구분이 ‘랑’ + 빈칸인지 본다. 줄 나누기(금액 있는 세미콜론·줄 안 번호 목록)로 줄이 둘 이상이거나, 버린 조각이 나눈 조각
+  // 그대로가 아니면(머리 날짜·뒤 날짜를 붙인 조각) 예전 그대로다.
+  const lines = transactionClauseLinesV229165(text);
+  if (lines.length !== 1) return null;
+  const parts = lines[0].split(KAKAO_CLAUSE_SEPARATOR_KEPT_V229165);
+  const pieces = [];
+  for (let k = 0; k < parts.length; k += 2) {
+    const piece = String(parts[k] || "").trim();
+    if (piece) pieces.push({ piece, after: String(parts[k + 1] || "") });
+  }
+  let from = 0;
+  for (const piece of dropped) {
+    let at = from;
+    while (at < pieces.length && pieces[at].piece !== piece) at += 1;
+    if (at >= pieces.length || !/^랑\s/.test(pieces[at].after)) return null;
+    from = at + 1;
+  }
+  // 수가 따로 선 조각(‘11월 11일 …’·‘밤 11시에 …’·‘3층 …’·‘치킨 2마리’)과 한글 금액이 든 조각(‘삼천원’·‘택시 만오천이’)은 예전 그대로 둔다 — 수가 든 조각은
+  // 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알린다(Q-57). 날짜·수량·못 읽은 금액이 든 조각을 줄 전체 읽기로 덮지 않는다(줄 전체 메모에 다른 금액 말이
+  // 남아 저장 금액과 어긋나 보이지 않게). 이름 끝에 붙은 수(‘gs25’·‘이마트24’)만 낱말로 본다. 한글 수 말은 십·백·천·만·억이 든 두 글자 이상의 수 글자 줄만 본다(‘구이’·‘사이다’·‘만두’ 는 낱말).
+  if (dropped.some((piece) => /(?<![0-9A-Za-z가-힣])\d|[십백천만억]\s*원/.test(piece)
+    || (piece.match(/[일이삼사오육칠팔구십백천만억]{2,}/g) || []).some((run) => /[십백천만억]/.test(run)))) return null;
+  const row = out[0];
+  const whole = parseTransaction(text, {}, true);
+  if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
+    || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
+  const fallback = row.type === "income" ? "기타수입" : "기타지출";
+  const result = [{ ...row, memo: whole.memo, category: row.category === fallback ? whole.category : row.category, raw_text: original, legacyRawV229165: row.raw_text }];
+  const unread = (Array.isArray(out.unread) ? out.unread : []).filter((piece) => !dropped.includes(piece));
+  if (unread.length) result.unread = unread;
+  return result;
 }
 
 // V22.9.76 카카오 감사 1: 수입 낱말과 쓰는 말이 함께 있는 줄("월급 받아서 카드값 냈어 50만원")은 어느 쪽으로도
@@ -301,6 +361,15 @@ function extractLeadingDateHint(text) {
   return m ? m[1].trim() : "";
 }
 
+// 줄 하나를 문장 조각으로 나누는 구분(아래 splitTransactionClauses — V22.9.26: 공백이 붙은 슬래시와 가운뎃점도 구분, ‘10/3’ 의 날짜 슬래시는 나누지 않는다).
+// V22.9.165 Codex 재검토 R2-K10: 합치기(kakaoJoinedPieceRecordV229165)가 같은 구분으로 조각과 그 바로 뒤 구분을 함께 얻는다(KEPT — 구분을 결과에 남기는 같은 꼴).
+const KAKAO_CLAUSE_SEPARATOR_V229165 = /\s*(?:(?<!\d)[,，](?!\d)|[,，](?!\d)|(?<!\d)[,，]|;|；|\n|(?<=\s)\/|\/(?=\s)|·|(?<=^|\s)(?:그리고|또|추가로|다음으로)\s+|(?<=[가-힣]{2})(?:랑|하고)\s+)\s*/;
+const KAKAO_CLAUSE_SEPARATOR_KEPT_V229165 = new RegExp(`(${KAKAO_CLAUSE_SEPARATOR_V229165.source})`);
+// 글을 줄로 나눈다(줄바꿈·금액 있는 세미콜론·줄 안 번호 목록, 줄머리 목록 표식을 떼고 다듬은 글 — 아래 splitTransactionClauses 의 V22.9.63·Q-28 설명).
+function transactionClauseLinesV229165(text) {
+  return String(text || "").split(/\r?\n/).flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+}
+
 // V22.9.93 Q-104: 날짜만 쓴 줄은 다음 줄들의 날짜다(‘어제\n커피 4000\n오늘\n택시 8000’ 이 둘 다 어제였다).
 // Q-107 (독립 검토 7·8회차): ‘N일’ 로 시작하는 조각은 운영처럼 머리 날짜를 따른다. ‘N일’ 은 기간일 수 있고(‘5일 약국 1만원\n3일 치 약값 9000’), 맨 숫자 줄도 머리 날짜가 아니다(‘택시 8000\n1.5\n커피 3000’). ‘랑’·‘하고’ 로 갈린 날 말은 날짜가 아니다(‘어제랑 똑같이 커피 4000’).
 function splitTransactionClauses(text) {
@@ -314,7 +383,7 @@ function splitTransactionClauses(text) {
   // 다음 줄에 붙어 "커피 택시 8100원"이 됐고, "1. 점심 12000원" 같은 번호 목록은 1원으로 읽혔다. 줄을 먼저 나누고 줄머리 목록
   // 표식(1. · 2) · - · •)을 뗀 뒤, 예전 규칙을 줄마다 적용한다.
   // V22.9.93 Q-28: normalizeText 가 괄호를 지우므로 ‘2)’ 는 다듬기 전에 뗀다. 다듬은 뒤에 떼면 ‘2 커피 4000원’ 이 남아 저장되지 않았다.
-  const lines = String(text || "").split(/\r?\n/).flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+  const lines = transactionClauseLinesV229165(text);
   let dateJoined = false;
   const sourceLines = lines.length ? lines : [raw];
   // V22.9.94 C-2: 첫 줄이 맨 ‘N일’ 하나뿐인 머리말 꼴(‘3일⏎커피 4000⏎5일⏎택시 8000’)이면 뒤에 오는 맨 ‘M일’ 한 줄도 다음 줄들의 날짜다.
@@ -329,7 +398,7 @@ function splitTransactionClauses(text) {
     const pieces = line
     // V22.9.26: 공백이 붙은 슬래시("커피 4500 / 점심 9000")와 가운뎃점도 문장 구분이다.
     // "10/3 마트 52000" 의 날짜 슬래시는 양쪽이 붙어 있어 나누지 않는다.
-    .split(/\s*(?:(?<!\d)[,，](?!\d)|[,，](?!\d)|(?<!\d)[,，]|;|；|\n|(?<=\s)\/|\/(?=\s)|·|(?<=^|\s)(?:그리고|또|추가로|다음으로)\s+|(?<=[가-힣]{2})(?:랑|하고)\s+)\s*/)
+    .split(KAKAO_CLAUSE_SEPARATOR_V229165)
     .map((x) => String(x || "").trim())
     .filter(Boolean);
     const joined = attachDateOnlyPieces(pieces);

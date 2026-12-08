@@ -620,13 +620,17 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   await linkRoom(fx);
   const first = await say(fx, "모모 6000원", { room: ROOM });
-  const old = sendOf(first, "01번 모모 분류 외식");
-  check(() => eq(old, "01번 모모 분류 외식", `③ 방 단추(준비) (${first.buttons.join(" / ")})`), "③ old midnight room");
+  // 이 판 또는 뒤 판: 방 저장 답의 분류 단추는 첫 걸음(‘01번 모모 분류’) 하나다(validate-v229165-kakao-fixes). 채팅에 남은 앞 판의 한 번에 바꾸는 단추
+  // (‘01번 모모 분류 외식’)도 같은 자정 장면으로 본다 — 둘 다 오늘 01번(다른 메모)을 고치지 않는다.
+  const step = sendOf(first, "01번 모모 분류");
+  check(() => eq(step, "01번 모모 분류", `③ 방 단추(준비) (${first.buttons.join(" / ")})`), "③ old midnight room");
   globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
   await say(fx, "하하 5000원", { room: ROOM });
-  const pressed = await pressOld(fx, old, { room: ROOM });
-  check(() => ok(pressed.reply.text.endsWith(TEXT.shifted), `③ 자정 뒤 어제의 방 단추 → 오늘 01번(다른 메모)은 고치지 않음 (${head(pressed.reply.text)})`), "③ old midnight room");
-  check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 자정 뒤 방 단추 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old midnight room");
+  for (const old of [step, "01번 모모 분류 외식"]) {
+    const pressed = await pressOld(fx, old, { room: ROOM });
+    check(() => ok(pressed.reply.text.endsWith(TEXT.shifted), `③ 자정 뒤 어제의 방 단추 ‘${old}’ → 오늘 01번(다른 메모)은 고치지 않음 (${head(pressed.reply.text)})`), "③ old midnight room");
+    check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 자정 뒤 방 단추 ‘${old}’ → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old midnight room");
+  }
 });
 // 번호 범위(Codex 처음 검토 P2): 단추는 받는 꼴과 같은 01~99번만 낸다 — 그날 100번째 기록에는 분류 단추가 없다.
 // 번호는 그날 기록의 created_at 순서다. 픽스처는 새 기록의 created_at 을 기계 시계로 적으므로(장면 시계 withClock 은 보지 않음), Codex 재검토 뒤 이 장면은 새 기록의
@@ -666,7 +670,8 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   await linkRoom(fx);
   const reply = await say(fx, "모모 13000원", { room: ROOM });
-  check(() => eq(JSON.stringify(catButtons(reply)), JSON.stringify(["01번 모모 분류 외식→01번 모모 분류 외식", "01번 모모 분류 장보기→01번 모모 분류 장보기"]), `③ 방 단추 14자 안만 (${reply.buttons.join(" / ")})`), "③ room");
+  // 이 판 또는 뒤 판: 방은 한 번에 바꾸는 단추 대신 첫 걸음 단추 하나(‘01번 모모 분류’, validate-v229165-kakao-fixes). 같은 글을 직접 쓴 한 번에 바꾸기는 아래처럼 그대로 받는다.
+  check(() => eq(JSON.stringify([...catButtons(reply), ...reply.buttons.filter((b) => /분류$/.test(b))]), JSON.stringify(["01번 모모 분류→01번 모모 분류"]), `③ 방 단추 14자 안만 (${reply.buttons.join(" / ")})`), "③ room");
   const edited = await say(fx, "01번 모모 분류 외식", { room: ROOM });
   check(() => ok(edited.text.includes("01번 분류를 '외식'으로 변경했어요") && edited.text.endsWith(TEXT.remember("모모", "는", "외식", "으로")), `③ 방 단추 → 고침 + 기억 (${head(edited.text)})`), "③ room");
   const past = await say(fx, "어제 하늘 7000원", { room: ROOM });
@@ -874,7 +879,9 @@ await scene(async (fx) => {
     ["타코미터 25000원", "기타지출"], ["타코야끼 6000원", "기타지출"], ["타코벨 15000원", "기타지출"], ["타코 두 개 9000원", "외식"],
     ["와플팬 30000원", "기타지출"], ["와플 팬 30000원", "기타지출"], ["와플 기계 40000원", "기타지출"], ["와플 메이커 35000원", "기타지출"], ["와플머신 50000원", "기타지출"], ["와플틀 12000원", "기타지출"],
     ["빙수 기계 30000원", "기타지출"], ["빙수머신 60000원", "기타지출"], ["빙수 그릇 8000원", "기타지출"], ["와플 니트 39000원", "기타지출"], ["와플셔츠 29000원", "기타지출"], ["와플 담요 25000원", "기타지출"],
-    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"], ["크로플 와플 6000원", "기타지출"],
+    ["훠궈 냄비 30000원", "기타지출"], ["샤브샤브냄비 45000원", "기타지출"], ["와플 팬케이크 9000원", "카페/간식"],
+    // V22.9.165 W1: ‘크로플’ 이 카페/간식 낱말이 되어 ‘크로플 와플’ 은 카페/간식이다(다른 규칙 낱말이 이미 맞으면 그 분류 — 와플 끝말 규칙과 상관없음).
+    ["크로플 와플 6000원", "카페/간식"],
     // Codex 재검토 표 1(P1-6·추가 4)의 문장과 지시서의 문장: 맞음 = 그 말로 끝나는 한 낱말, 아님 = 물건 낱말이 붙거나 뒤따름.
     ["팥빙수 12000원", "카페/간식"], ["망고빙수 15000원", "카페/간식"], ["벨기에와플 6000원", "카페/간식"], ["마라훠궈 30000원", "외식"], ["소고기샤브샤브 25000원", "외식"],
     ["팥빙수 12000원 국민카드", "카페/간식"], ["어제 망고빙수 15000원", "카페/간식"], ["와플 4000원 현금", "카페/간식"],
@@ -889,11 +896,11 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   const reply = await say(fx, "마라샹궈 15000원");
   check(() => ok(reply.text.startsWith("01번 - 마라샹궈 / 15,000원 / - / 외식"), `④ 카카오 저장도 외식 (${head(reply.text)})`), "④ kakao");
-  for (const [path, word, status] of [["/assets/ab-category-rules-v229162.js", "마라샹궈", 200]]) {
+  for (const [path, word, status] of [["/assets/ab-category-rules-v229165.js", "마라샹궈", 200]]) {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
     check(() => eq(response.status, status, `④ 새 분류 규칙 주소 ${path}`), "④ asset");
-    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"]') && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"]') && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
+    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"]') && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"') /* V22.9.165 W1: 외식 exact 뒤에 bhc·bbq·한솥·육회·죽이 붙는다 — 타코는 여전히 exact */ && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
     check(() => ok(/immutable/.test(response.headers.get("cache-control") || ""), "④ 1년 캐시 머리"), "④ asset");
   }
 });

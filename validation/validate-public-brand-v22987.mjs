@@ -89,7 +89,7 @@ await fixture(async (fx) => {
   // 아래 줄·예시 카드·미리보기
   t.ok(html.includes('<p class="loginNext"><span>처음이신가요? <a href="#signup-start" data-signup-entry>새 계정 만들기</a></span><a class="loginTour" href="/demo">먼저 둘러보기 →</a></p>'), "‘처음이신가요? 새 계정 만들기’(#signup-start)와 ‘먼저 둘러보기 →’(/demo)");
   const example = between(html, '<section class="loginExample"', "</section>");
-  t.ok(example.includes('<p class="exBubble">점심 12000 국민카드</p>') && example.includes('<span class="abCat" data-ck="food" aria-hidden="true"><i class="abCatIcon"></i></span><div><b>점심</b><small>식비 · 국민카드 · 오늘</small></div><strong>-12,000원</strong>'), "예시 카드: 카톡 한 줄 → 앱과 같은 카테고리 동그라미 행");
+  t.ok(example.includes('<p class="exBubble">점심 12000 국민카드</p>') && example.includes('<span class="abCat" data-ck="food" aria-hidden="true"><i class="abCatIcon"></i></span><div><b>점심</b><small>외식 · 국민카드 · 오늘</small></div><strong>-12,000원</strong>'), "예시 카드: 카톡 한 줄 → 앱과 같은 카테고리 동그라미 행(V22.9.165: 분류는 봇이 실제로 저장하는 외식 — 예전 ‘식비’ 는 옛 묶음 이름)");
   t.ok(!/<form|<button|fetch\(|localStorage|document\.cookie/.test(example), "예시 카드는 읽기만 한다(폼·단추·요청·저장 없음)");
   // 결정 D-2: 카카오 노랑은 카카오 로그인 버튼에만 쓴다. 카톡 말풍선(예시 카드·기존 기능 미리보기)도 노랑이 아니라 브랜드 옅은 면이다(통합 때 고침).
   t.ok(html.includes(".exBubble{justify-self:end;max-width:85%;padding:10px 14px;border-radius:16px 16px 4px 16px;background:var(--ab12-accent-soft,#e8f3ff);color:var(--ab12-text,#191f28);"), "예시 말풍선은 브랜드 옅은 면·본문 글자다(D-2)");
