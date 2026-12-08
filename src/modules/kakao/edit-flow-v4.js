@@ -48,9 +48,10 @@ import {
   saveKakaoEditSessionV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 } from "./edit-session-v4.js";
 import {
-  KAKAO_EDIT_DEFAULT_CATEGORIES, MAX_FAILS, MAX_TOTAL_TURNS, buildValuePrompt, compact,
-  handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer, isKakaoEditNotValue,
-  isSessionExpired, josa, kakaoEditComplaintField, kakaoEditTypeValue, startsWithKakaoEditField,
+  KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
+  buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
+  isKakaoEditNotValue, isSessionExpired, josa, kakaoEditComplaintField, kakaoEditTypeValue,
+  startsWithKakaoEditField,
 } from "./edit-state-machine.js";
 import { kakaoGuardFutureBareDayV229120, optionalWithin } from "./request-guards.js";
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
@@ -687,6 +688,19 @@ function kakaoEditAmbiguousRecordResultV229131(session, utterance, { memoValue =
   };
 }
 
+// V22.9.164 K9: 상태 기계의 낮은 확신 내용 확인(awaiting_field → awaiting_confirm, 내용 칸)이 금액 든 한 건 기록 꼴의 말을 받았는지. 값의 금액은 숫자·한글 수
+// 금액 + ‘원’(KAKAO_EDIT_VALUE_MONEY — 칸 값의 금액 판정과 같은 꼴)이거나 세 자리 이상 맨 숫자다. 해석기 읽기는 DB 를 부르지 않는다.
+const KAKAO_EDIT_GUESS_BARE_AMOUNT_V229164 = /(?:^|\s)\d{1,3}(?:,\d{3})+(?=\s|$)|(?:^|\s)\d{3,}(?=\s|$)/;
+function kakaoEditRecordLikeGuessV229164(session = {}, result = null, utterance = "") {
+  if (session.step !== "awaiting_field" || result?.action !== "confirm") return false;
+  const next = result.nextSession || {};
+  if (next.step !== "awaiting_confirm" || next.pendingField !== "content") return false;
+  const value = normalizeText(String(next.pendingValue || ""));
+  if (!KAKAO_EDIT_VALUE_MONEY.test(value) && !KAKAO_EDIT_GUESS_BARE_AMOUNT_V229164.test(value)) return false;
+  const rows = parseMultipleTransactions(utterance, {});
+  return rows.length === 1 && Number(rows[0]?.amount) > 0;
+}
+
 // 3장 3단계: 유효 세션 보유 사용자의 메시지는 전부 이 경로가 소비한다.
 async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, payload, origin, newTransaction = false, recordGuardKind = "", sessionRaw = undefined, explicitEdit = false }) {
   const session = await getKakaoEditSessionV4(env, kakaoUserKey, payload, sessionRaw);
@@ -750,6 +764,11 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   const memoWithPrice = result?.action === "apply" && result.field === "content" && /[가-힣A-Za-z]/.test(String(result.value || "").replace(/[천만억원십백]/g, "")) && /\d\s*(?:천|만|억)?\s*원|(?<![가-힣])[일이삼사오육칠팔구십백]*[천만억][일이삼사오육칠팔구십백천만]*\s*원(?![가-힣])/.test(String(result.value || "")) && /^(?:메모|내용|4번?)\s/.test(normalizeText(utterance));
   const recordShaped = !negatedAmount && ((newTransaction && recordGuardKind !== "edit") || (memoWithPrice && !/(?:바꿔|고쳐|수정해|변경해)/.test(utterance)));
   if (recordShaped && result?.moneyInValue) result = kakaoEditAmbiguousRecordResultV229131(session, utterance, { named: false });
+  // V22.9.164 K9(AGY A5-3b): 칸을 고르기 전(awaiting_field)에 칸 이름 없이 온 ‘밥 5000원’·‘빵 3000원’·‘사과 5000원’ 을 상태 기계가 내용 값으로 짐작해(낮은 확신)
+  // ‘혹시 내용을 '밥 5000원'으로 바꾸는 건가요? (네/아니오)’ 를 물었고, ‘네’ 하면 메모가 ‘밥 5000원’ 이 됐다(금액은 그대로). 짐작한 내용 값에 금액이 들고
+  // 해석기가 보낸 말을 금액 있는 한 건 기록으로 읽으면 그 확인 대신 V22.9.131 두 길 안내를 낸다(아무것도 바꾸지 않음 — 같은 말을 한 번 더 보내면 새 기록,
+  // 고치려면 ‘선택한 기록 보기’). 칸을 고른 뒤의 값 단계(금액 칸의 ‘5000원’, 내용 칸의 ‘밥 5000원’)와 칸 이름으로 시작한 말은 그대로다.
+  if (!negatedAmount && kakaoEditRecordLikeGuessV229164(session, result, utterance)) result = kakaoEditAmbiguousRecordResultV229131(session, utterance);
   const ambiguousRecord = recordShaped && kakaoEditRecordWouldChangeV229131(result, utterance) ? () => kakaoEditAmbiguousRecordResultV229131(session, utterance, { memoValue: memoWithPrice ? String(result.value) : "" }) : null;
   // V22.9.81 U-4: sessionStored — 저장된 세션에 온 답이다(역할 조회가 실패하면 이 세션을 그대로 둔다).
   // V22.9.126 FC-19(3차 검토): stored — 끝내는 답이 닫을 저장 세션(정리가 실패하면 남는 것)이다.

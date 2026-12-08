@@ -19,7 +19,8 @@ import {
   recurringSpenderEligible, settleRecurringBeforeEdit, settleRecurringMonthEndAfterSave,
 } from "../cron/recurring-auto-apply.js";
 import {
-  keywordEditorLocation, mySettingsLocation, saveMyBudgetTotalLockedV229151, withBudgetPlanLease,
+  keywordEditorLocation, mySettingsLocation, parseBudgetFormAmount, saveMyBudgetTotalLockedV229151,
+  withBudgetPlanLease,
 } from "./groups-budget-bulk.js";
 import {
   canManageMyHousehold, getMySelectedHousehold, householdIdWasRemembered, householdNotFoundResponse,
@@ -34,7 +35,7 @@ import { normalizeRecurringDay } from "../admin/budget-center-recurring.js";
 import { addMonthsYm } from "../domain/analytics.js";
 import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { supabase } from "../data/supabase-client.js";
-import { normalizeText, parseSingleAmountFieldV229122 } from "../nlu/amount-parser.js";
+import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { nextMonthStart } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -64,7 +65,11 @@ async function handleMySettingsPage(request, env, url) {
   const qs = new URLSearchParams();
   for (const key of ["month", "household_id", "msg", "err"]) { const value = url.searchParams.get(key); if (value) qs.set(key, value); }
   const query = qs.toString();
-  return redirectResponse(`/budgets${query ? `?${query}` : ""}`);
+  // V22.9.164 W7(AGY 검토 D C5-b): 카카오톡 ‘키워드 안내’ 답의 단추는 이 주소에 view=keywords 를 붙여 온다 — 키워드 화면(/keyword-guide)으로 넘긴다(예산 화면에는
+  // 키워드 칸이 없다 — 예전에는 키워드를 고치러 온 사람도 예산 화면에 닿았다). 카카오 단추는 /my 아래 주소여야 방 열기(단톡방 구성원에게 그 방 가계부)와 카카오톡 안
+  // 자동 로그인(가려던 주소로 돌아옴)이 이어진다 — /keyword-guide 로 바로 보내면 세션이 없는 사람은 홈에서 끝난다. 그 밖의 값과 검사는 예산 화면으로 넘길 때와 같다.
+  const target = url.searchParams.get("view") === "keywords" ? "/keyword-guide" : "/budgets";
+  return redirectResponse(`${target}${query ? `?${query}` : ""}`);
 }
 
 async function handleMyBudgetSave(request, env) {
@@ -200,7 +205,12 @@ async function handleMyRecurringSave(request, env) {
   const formProblem = recurringFormProblem(form);
   if (formProblem) return redirectResponse(mySettingsLocation(month, selected.id, { err: formProblem }));
   const memo = String(form.get("memo") || "").trim().slice(0, 120);
-  const amount = Math.max(0, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0")));
+  // V22.9.164 W5(AGY 검토 B A4-2a): 금액은 /admin/recurring/save 와 같은 엄격한 읽기(parseBudgetFormAmount)다. 예전 읽기(parseSingleAmountFieldV229122)는
+  // ‘$100’·‘USD 100’·‘100 유로’ 를 100원으로 저장했다. 읽지 못한 금액(다른 돈 단위·소수점·숫자 사이 빈칸·‘월 30만원’ 처럼 금액 밖 글)은 저장하지 않고
+  // ‘원 단위 숫자’ 안내(recurring_amount_invalid — /admin/recurring/save 와 같은 코드)로 돌려보낸다. 빈 금액·0원은 예전처럼 recurring_missing 이다.
+  const parsedAmountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(parsedAmountV229164)) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_amount_invalid" }));
+  const amount = Math.max(0, parsedAmountV229164);
   if (!memo || !amount || amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_missing" }));
   const ruleId = String(form.get("id") || "").trim();
   // V22.9.159 D2: 고치기가 실어 보낸 그 항목의 판(rev) — 잠금 안에서 기존 행과 견준다(아래).
@@ -324,15 +334,18 @@ function recurringFormProblem(form) {
 }
 
 // V22.9.76 감사 D-25: 같은 정기 항목을 두 번 보내면(두 번 누름·다시 보내기) 규칙이 둘 생겨 다달이 두 번 기록됐다.
-// 가계부 쓰기 잠금 안에서 부른다. 같은 구분·금액·지정일·메모·분류·지출자의 켜진 규칙이 10분 안에 만들어졌으면(만든 시각을
+// 가계부 쓰기 잠금 안에서 부른다. 같은 구분·금액·지정일·메모·분류·결제수단·지출자의 켜진 규칙이 10분 안에 만들어졌으면(만든 시각을
 // 모르면 있는 것만으로) 같은 요청으로 보고 새로 만들지 않는다.
+// V22.9.164 W3(AGY 검토 C B3-1): 결제수단도 견준다. 예전에는 결제수단만 다른 새 항목(같은 월세를 신한카드·현금으로 나눠 둔 것)을 ‘두 번 보낸 같은 요청’ 으로
+// 보고 저장 성공이라 답한 뒤 넣지 않았다. 화면의 저장 성공 안내만 보고 둘째 항목이 생긴 줄 알았다.
 const RECURRING_DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
 async function findRecentDuplicateRecurringRule(env, householdId, row = {}) {
   const same = (a, b) => normalizeText(String(a ?? "")) === normalizeText(String(b ?? ""));
   return safeArray(await fetchRecurringStrict(env, householdId)).find((rule) => rule.is_active !== false
     && (rule.type === "income" ? "income" : "expense") === (row.type === "income" ? "income" : "expense")
     && Number(rule.amount) === Number(row.amount) && Number(rule.day_of_month) === Number(row.day_of_month)
-    && same(rule.memo, row.memo) && same(rule.category, row.category) && String(rule.user_id || "") === String(row.user_id || "")
+    && same(rule.memo, row.memo) && same(rule.category, row.category) && same(rule.payment_method, row.payment_method)
+    && String(rule.user_id || "") === String(row.user_id || "")
     && (!Number.isFinite(Date.parse(String(rule.created_at || ""))) || Date.now() - Date.parse(String(rule.created_at)) < RECURRING_DUPLICATE_WINDOW_MS)) || null;
 }
 
@@ -352,7 +365,10 @@ async function handleRecurringCandidateConfirm(request, env) {
   if (!canManageMyHousehold(selected.role)) return redirectResponse(`${returnTo}&err=manage_required`);
   if (String(form.get("confirmed") || "") !== "yes") return redirectResponse(`${returnTo}&err=confirmation_required`);
   const memo = String(form.get("memo") || "").trim().slice(0, 120);
-  const amount = Math.max(0, Math.min(2_000_000_000, Math.round(parseSingleAmountFieldV229122(form.get("amount") || "0"))));
+  // V22.9.164 W5: 정기 규칙 저장과 같은 엄격한 금액 읽기(후보 폼은 서버가 찾은 금액을 숫자로 싣는다 — 다른 글은 고친 요청뿐이다).
+  const parsedAmountV229164 = parseBudgetFormAmount(form.get("amount") || "");
+  if (!Number.isSafeInteger(parsedAmountV229164)) return redirectResponse(`${returnTo}&err=recurring_amount_invalid`);
+  const amount = Math.max(0, Math.min(2_000_000_000, parsedAmountV229164));
   if (!memo || !amount) return redirectResponse(`${returnTo}&err=recurring_missing`);
   const row = {
     household_id: selected.id,

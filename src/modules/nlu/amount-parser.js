@@ -145,6 +145,6 @@ function koreanSimpleNumber(s, digit) {
 // @build:exports-start
 export {
   detectType, detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
-  parseSingleAmountFieldV229122, withNormalizeTextScope,
+  withNormalizeTextScope,
 };
 // @build:exports-end

@@ -20,6 +20,9 @@ const clearRepeat = () => { globalThis.__AB_KAKAO_REPEAT_GUARD?.clear(); globalT
 const activeLeases = fx => fx.db.accountbook_operation_locks.filter(row => Date.parse(row.locked_until) > Date.now()).length;
 let sequence = 0;
 
+// V22.9.164 W2: 같은 완료 표(__AB_KAKAO_IDENTITY_WORK_DONE)에 앱 별칭이 아닌 별칭의 확인(이름 ‘identity-alias\n…’ 칸 — 1:1 의 plusfriendUserKey 별칭 등)도
+// 24시간 기억한다. 아래 ‘실패한 앱 별칭 일은 완료로 남지 않는다’ 확인은 앱 별칭 일의 칸만 센다(앞선 성공한 말이 남긴 다른 별칭 칸은 그 확인과 상관없다).
+const appWorkDoneSizeV229164 = () => [...globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.keys()].filter((key) => !String(key).startsWith("identity-alias\n")).length;
 async function fixture(task, options) {
   const fx = await createV2265QaFixture(options);
   fx.env.KAKAO_SKILL_SECRET = "synthetic-b0-secret";
@@ -98,7 +101,7 @@ for (const enabled of [false, true]) for (const mode of ["write-failure", "budge
   const first = await fx.say("점심 12000", { properties, room });
   t.ok(first.text.includes("저장했어요"), "R-1: failed first alias keeps the confirmed record");
   t.ok(!JSON.parse(settingValue(fx, "user_identity_links") || "{}")[`kakao_login:${appId}`], "R-1: first app alias is absent");
-  t.eq(globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.size, 0, "R-1: failure is not completion-cached");
+  t.eq(appWorkDoneSizeV229164(), 0, "R-1: failure is not completion-cached");
   fx.hook = null;
   Object.assign(globalThis.__AB_POSTGREST_EMBED_SUPPORT, { kakao_owner_discovery: true, kakao_owner_locked: true, kakao_identity_users: true });
   globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.clear();
@@ -336,7 +339,7 @@ await fixture(async fx => {
   fx.hook = c => c.url.pathname.endsWith("/accountbook_user_identities") || c.url.search.includes("accountbook_user_identities(") ? failure(503, { message: "owner unavailable" }) : null;
   const failed = await fx.say("커피 3500원", { properties: { appUserId: appId } });
   t.ok(failed.text.includes("저장했어요"), "background ownership failure keeps the confirmed transaction");
-  t.eq(globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.size, 0, "failed owner lookup is not completion-cached");
+  t.eq(appWorkDoneSizeV229164(), 0, "failed owner lookup is not completion-cached");
   t.eq(globalThis.__AB_KAKAO_IDENTITY_PENDING.size, 0, "failed identity task releases local gate");
   fx.hook = null;
   await fx.say("커피 3600원", { properties: { appUserId: appId } });
@@ -347,7 +350,7 @@ await fixture(async fx => {
   Object.assign(fx.env, { __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map(), __AB_DB_BUDGET: { used: 49, limit: 50 }, __AB_KAKAO_REQUEST: { enabled: true, afterReply: [], createdUsers: new Set() } });
   await queueKakaoSkillIdentityAliases(fx.env, { rawKey: fx.owner, user: fx.db.users[0], appAlias: "kakao_login:989000001" });
   await runKakaoAfterReply(fx.env);
-  t.eq(globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.size, 0, "budget-skipped work is not cached");
+  t.eq(appWorkDoneSizeV229164(), 0, "budget-skipped work is not cached");
   t.eq(globalThis.__AB_KAKAO_IDENTITY_PENDING.size, 0, "budget skip always releases the local gate");
 });
 await fixture(async fx => {
@@ -443,7 +446,7 @@ await fixture(async fx => {
   fx.hook = c => c.url.pathname.endsWith("/accountbook_claim_operation") && c.body?.p_key === "settings-rmw:user_identity_links" ? Response.json([{ acquired: false }]) : null;
   const result = await fx.say("커피 6700원", { properties: { appUserId: id } });
   t.ok(result.text.includes("저장했어요") && fx.db.transactions.length === before + 1, "busy alias lock cannot erase a confirmed record");
-  t.eq(globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.size, 0, "busy lock does not become completed work");
+  t.eq(appWorkDoneSizeV229164(), 0, "busy lock does not become completed work");
   t.eq(globalThis.__AB_KAKAO_IDENTITY_PENDING.size, 0, "busy lock eventually opens the local gate");
 });
 await fixture(async fx => {
@@ -469,7 +472,7 @@ await fixture(async fx => {
   measure("direct-embed-fallback", result);
   t.ok(result.total <= 50, "identity embedding rejection remains under the dispatch limit");
   t.eq(activeLeases(fx), 0, "fallback cannot consume the inner identity or outer message release budget");
-  t.eq(globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.size, 0, "budget-aborted fallback work is not completed");
+  t.eq(appWorkDoneSizeV229164(), 0, "budget-aborted fallback work is not completed");
   t.eq(globalThis.__AB_KAKAO_IDENTITY_PENDING.size, 0, "budget-aborted fallback opens the local gate");
 });
 await fixture(async fx => {
@@ -504,7 +507,7 @@ await fixture(async fx => {
   fx.hook = c => c.url.pathname.endsWith("/accountbook_release_operation") && c.body?.p_key === "settings-rmw:user_identity_links" ? failure(503, "identity release failed") : null;
   const result = await fx.say("커피 6800원", { properties: { appUserId: String(999200000 + sequence) } });
   t.ok(result.text.includes("저장했어요"), "background release failure keeps the confirmed record");
-  t.eq(globalThis.__AB_KAKAO_IDENTITY_WORK_DONE.size, 0, "failed inner release is not completion-cached");
+  t.eq(appWorkDoneSizeV229164(), 0, "failed inner release is not completion-cached");
   t.eq(globalThis.__AB_KAKAO_IDENTITY_PENDING.size, 0, "failed inner release opens the local identity gate");
   t.eq(fx.db.accountbook_operation_locks.filter(row => Date.parse(row.locked_until) > Date.now() && row.operation_key?.startsWith("kakao-message:")).length, 0, "background identity release failure does not strand the message lease");
 });

@@ -14,7 +14,7 @@ import { canManageMyHousehold } from "../my/access-control.js";
 import { isHouseholdSwitchCommand } from "./intent-nlu.js";
 import { dedupeQuickReplies, kakaoQr } from "./response-builders.js";
 import { josa } from "./edit-state-machine.js";
-import { stripKakaoBotMention } from "./request-guards.js";
+import { kakaoForeignAmountWordV229164, stripKakaoBotMention } from "./request-guards.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
   getKakaoFlowState, isExplicitKakaoFlowCancelCommandV2254, isKakaoGuidedCommand,
@@ -667,6 +667,13 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         }
         // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다.
         const retry = { text: "금액을 확인하지 못했어요.\n예: 50만원", quickReplies: kakaoBudgetAmountQuickReplies() };
+        markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
+        return kakaoFlowRetryOrExit(env, user, payload, state, retry, KAKAO_BUDGET_FLOW_EXIT);
+      }
+      // V22.9.164 K2(AGY A4-2b): 외화로 보이는 금액(‘100 불’·‘50만 동’·‘100 유로’)은 원으로 읽어 예산을 정하지 않는다 — 기록 안전망과 같은 판정이다
+      // (request-guards.js kakaoForeignAmountWordV229164). 예전에는 ‘100 불’ 이 100원, ‘50만 동’ 이 500,000원 예산이 됐다. 다시 묻는 횟수는 금액을 못 읽은 때와 같이 센다.
+      if (kakaoForeignAmountWordV229164(utterance)) {
+        const retry = { text: "원화가 아닌 금액으로 보여서 예산을 정하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 50만원", quickReplies: kakaoBudgetAmountQuickReplies() };
         markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
         return kakaoFlowRetryOrExit(env, user, payload, state, retry, KAKAO_BUDGET_FLOW_EXIT);
       }

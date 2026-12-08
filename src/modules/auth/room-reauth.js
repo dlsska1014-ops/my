@@ -657,9 +657,9 @@ async function roomRetiredNoticeResponseV229154(request, env, url) {
 export {
   handleRoomReauthFinishV229154, handleRoomReauthPageV229154, handleRoomReauthStartV229154,
   householdReauthViaRoomV229154, kakaoRoomReauthReplyV229154, parseRoomReauthUtteranceV229154,
-  roomReauthGuardTextV229154, roomReauthHouseholdRowsLogicV229154, roomReauthMessageTextV229154,
-  roomReauthMonitorTextV229154, roomReauthOpenChatNoteV229154, roomReauthReachableV229154,
-  roomReauthStartFormV229154, roomRetiredNoticeKindV229154, roomRetiredNoticeLocationV229154,
-  roomRetiredNoticeResponseV229154,
+  roomReauthClearCookieV229154, roomReauthGuardTextV229154, roomReauthHouseholdRowsLogicV229154,
+  roomReauthMessageTextV229154, roomReauthMonitorTextV229154, roomReauthOpenChatNoteV229154,
+  roomReauthReachableV229154, roomReauthStartFormV229154, roomRetiredNoticeKindV229154,
+  roomRetiredNoticeLocationV229154, roomRetiredNoticeResponseV229154,
 };
 // @build:exports-end

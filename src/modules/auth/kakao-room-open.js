@@ -459,7 +459,11 @@ function roomViewBounceResponseV229130(request, env, response) {
     if (url.pathname === "/my" || url.pathname.startsWith("/auth/")) return response;
     const location = String(response.headers.get("location") || "");
     if (!(response.status >= 300 && response.status < 400 && /^(?:https?:\/\/[^/]+)?\/my(?:[?#]|$)/.test(location))) return response;
-    return redirectResponse(`/app?household_id=${encodeURIComponent(stripped.householdId)}&rv=login`, KAKAO_ROOM_OPEN_HEADERS);
+    // V22.9.164 Codex 처음 검토 W-R10: 누른 화면의 주소를 rv_back 으로 함께 넘긴다 — 띠의 [로그인] 이 로그인 뒤 그 화면으로 돌아가게(예: 단톡방 답의
+    // [키워드 화면 열기] → /my/settings?view=keywords → 로그인 뒤 키워드 화면). 예전에는 늘 이 방 가계부 홈(/my?room=)으로 돌아와 단추가 약속한 화면이 열리지 않았다.
+    // 로그인의 돌아갈 주소와 같은 검사(safeUserReturnPath — 이 사이트의 가계부 화면 주소만)를 통과하고 512자 이하일 때만 넘긴다. 로그아웃 주소는 넘기지 않는다.
+    const back = roomViewLoginBackPathV229164(`${url.pathname}${url.search}`);
+    return redirectResponse(`/app?household_id=${encodeURIComponent(stripped.householdId)}&rv=login${back ? `&rv_back=${encodeURIComponent(back)}` : ""}`, KAKAO_ROOM_OPEN_HEADERS);
   } catch (_) {
     return response;
   }
@@ -476,12 +480,24 @@ function roomViewBounceResponseV229130(request, env, response) {
 // 글자 대비가 1.93:1(어두운 테마 2.77:1)로 떨어졌다. 그 카드는 그대로 두고 카드 안의 ‘관리 →’ 만 흐린다(표시 속성은 그대로 단다). 정보를 담은 카드 링크가 더 생기면 여기에 더한다.
 // V22.9.151: 예산 화면의 정기 요약 카드(a.k2Card.pl2Rec — 매달 나감·들어옴과 일정 요약)도 같은 까닭으로 통째로 흐리지 않고 오른쪽 화살표(::after)만 흐린다(통째로 흐리면 설명 글이 약 2.9:1·1.9:1).
 const ROOM_VIEW_BAND_STYLE_V229136 = '<style id="abRoomViewBandStyle">#abRoomViewBand{display:flex;align-items:center;justify-content:center;gap:8px 12px;flex-wrap:wrap;margin:0;padding:8px 16px;background:#fff7e6;color:#7a4b00;border-bottom:1px solid #f3d9a4;font-size:13px;line-height:1.5;text-align:center;word-break:keep-all;overflow-wrap:anywhere}#abRoomViewBand p{margin:0;text-wrap:pretty}#abRoomViewBand b{font-weight:700}#abRoomViewBand .abRoomViewBandActions{display:flex;flex:none;flex-wrap:nowrap;align-items:center;justify-content:center;gap:8px}#abRoomViewBand form{display:inline-flex;margin:0;padding:0;border:0;background:none;box-shadow:none}#abRoomViewBand a,#abRoomViewBand button.secondary{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px!important;margin:0!important;padding:4px 14px!important;border:1px solid #d9a441!important;border-radius:999px!important;background:#fff!important;color:#7a4b00!important;font:inherit;font-size:13px!important;font-weight:700!important;line-height:1.3!important;text-decoration:none!important;white-space:nowrap;box-shadow:none!important;transform:none!important;cursor:pointer}#abRoomViewBand button.secondary{font-weight:400!important}#abRoomViewBand a:focus-visible,#abRoomViewBand button:focus-visible{outline:2px solid currentColor;outline-offset:2px}@media (max-width:900px){#abRoomViewBand a,#abRoomViewBand button.secondary{min-height:44px!important}}@media (max-width:480px){#abRoomViewBand{padding:8px 12px;gap:8px}}html[data-ab-resolved-theme="dark"] #abRoomViewBand{background:#3a2a05;color:#ffe2a8;border-bottom-color:#6b4e12}html[data-ab-resolved-theme="dark"] #abRoomViewBand a,html[data-ab-resolved-theme="dark"] #abRoomViewBand button.secondary{background:#5a4108!important;color:#ffe2a8!important;border-color:#8a6a1f!important}a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec){opacity:.45!important}a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):hover,a[data-ab-rv-off]:not(.homeReserveCard):not(.pl2Rec):focus-visible{opacity:.7!important}a.homeReserveCard[data-ab-rv-off] .homeReserveGo{opacity:.45!important}a.pl2Rec[data-ab-rv-off]::after{opacity:.45!important}</style>';
-function roomViewBandHtmlV229130(householdId = "", bounced = false, inApp = false) {
+// V22.9.164 Codex 처음 검토 W-R10: 방 전용 보기에서 열 수 없던 화면의 주소(로그인 뒤 돌아갈 곳). 이 사이트의 가계부 화면 주소(safeUserReturnPath)만,
+// 512자 이하만, 로그아웃·방 홈(/my) 주소는 빼고 받는다 — 아니면 빈 값(그때 띠의 [로그인] 은 예전처럼 이 방 가계부 홈으로 돌아온다).
+function roomViewLoginBackPathV229164(raw = "") {
+  const back = safeUserReturnPath(String(raw || ""), "");
+  if (!back || back.length > 512) return "";
+  const path = back.split(/[?#]/)[0];
+  if (path === "/my" || path === "/my/logout") return "";
+  return back;
+}
+function roomViewBandHtmlV229130(householdId = "", bounced = false, inApp = false, backPath = "") {
   // 독립 검토 3(P3): 카카오톡 안의 브라우저에서 방 전용 세션을 받는 것은 로그인 이름 계정뿐이다 — 거기서는 [로그인] 이 로그인 이름 칸을 연 화면으로 간다
   // (보통 주소는 인앱에서 ‘카카오 계정으로 가계부 열기’ 팝업을 먼저 띄우는데, 카카오 로그인은 이 계정에 닿지 않는다). 로그인하면 이 방 가계부로 돌아온다.
+  // V22.9.164 Codex 처음 검토 W-R10: 열 수 없는 화면에서 돌아온 띠(bounced)는 그 화면(rv_back)으로 돌아가게 한다 — 검사를 다시 거친 값만.
+  const back = bounced ? roomViewLoginBackPathV229164(backPath) : "";
+  const target = back || kakaoRoomEntryLocationV229129(householdId);
   const login = inApp
-    ? kakaoRoomOpenLoginNameLocation(kakaoRoomEntryLocationV229129(householdId))
-    : kakaoAutoLoginFallbackLocation(kakaoRoomEntryLocationV229129(householdId));
+    ? kakaoRoomOpenLoginNameLocation(target)
+    : kakaoAutoLoginFallbackLocation(target);
   // 돌려보낸 까닭은 조건으로만 적는다 — 로그인해도 권한이 없으면 열리지 않는 화면(참여자·설정 등)이 있어 ‘로그인하면 볼 수 있어요’ 는 틀린 약속이 된다.
   const lead = bounced ? "<b>방금 누른 화면은 로그인해야 열 수 있어요.</b> " : "";
   return `${ROOM_VIEW_BAND_STYLE_V229136}<div class="abRoomViewBand" id="abRoomViewBand" role="region" aria-label="방 전용 보기 안내"><p>${lead}<b>방 전용 보기</b> · 이 단톡방의 가계부만 볼 수 있어요. 다른 화면을 열거나 내 권한대로 쓰려면 로그인해 주세요.</p><div class="abRoomViewBandActions"><a href="${login.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">로그인</a><form method="post" action="/my/logout"><button class="secondary" type="submit" aria-label="방 전용 보기 끝내기">보기 끝내기</button></form></div></div>`;
@@ -538,7 +554,8 @@ async function roomViewBandResponseV229130(request, env, response) {
   let out = source;
   try {
     if (source && !source.includes('class="abRoomViewBand"') && /<body\b[^>]*>/i.test(source)) {
-      const band = roomViewBandHtmlV229130(scope.householdId, new URL(request.url).searchParams.get("rv") === "login", isKakaoTalkInAppBrowser(request));
+      const bandUrl = new URL(request.url);
+      const band = roomViewBandHtmlV229130(scope.householdId, bandUrl.searchParams.get("rv") === "login", isKakaoTalkInAppBrowser(request), bandUrl.searchParams.get("rv_back") || "");
       const skip = /<a class="abSkipLink" href="[^"]*">본문 바로가기<\/a>/;
       out = skip.test(source) ? source.replace(skip, (full) => full + band) : source.replace(/<body\b[^>]*>/i, (full) => full + band);
     }

@@ -471,8 +471,10 @@ function publicMemeCookieName(prefix, id) {
   return `sobimon_${prefix}_${clean}`;
 }
 
+// V22.9.164 W6(AGY 검토 C B4-2): 좋아요·조회를 한 번만 세는 표시는 서버만 읽는다(좋아요·공유 화면 처리기의 getCookie) — 화면 스크립트가 읽지 못하게 HttpOnly 를 붙인다
+// (개인정보처리방침 쿠키 안내의 ‘모든 쿠키는 … HttpOnly’ 와 맞춘다. 예전에는 이 둘만 빠져 있었다).
 function publicMemeSetCookie(name, maxAge = 2592000) {
-  return `${name}=1; Path=/; Max-Age=${maxAge}; Secure; SameSite=Lax`;
+  return `${name}=1; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 async function handlePublicMemeLike(request, env) {

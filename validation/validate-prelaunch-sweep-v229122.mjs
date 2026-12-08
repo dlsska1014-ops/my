@@ -243,12 +243,15 @@ one(await say("법인카드 승인 받아서 점심 9100원 11/9 12:30"), "사�
 
 // ── INJ-1 금액 하나만 받는 웹 폼 칸 ─────────────────────────────────────────────
 const recurringRules = (fx) => fx.db.accountbook_settings.filter((row) => /recurring/i.test(String(row.key || "")) && JSON.stringify(row.value ?? "").includes("월세점검"));
-for (const [amount, stored] of [["1 000", null], ["10 000", null], ["1 500 000", null], ["12 000원", null], ["3,000원~5,000원", null], ["12,000", 12000], ["3만", 30000], ["5,000원", 5000], ["월 30만원", 300000]]) {
+// V22.9.164 W5(AGY 검토 B A4-2a): 정기 규칙·일정의 금액 칸은 예산 폼과 같은 엄격한 금액 읽기(parseBudgetFormAmount)다 — 칸 전체가 원 금액 하나일 때만 받고
+// 다른 돈 단위·덧말은 받지 않는다. 읽지 못한 칸은 ‘금액 꼴 오류’(recurring_amount_invalid — 이 판부터 recurring_missing 대신, 저장하지 않음은 같음)이고,
+// 덧말이 붙은 ‘월 30만원’ 은 예전에는 300000 으로 받았지만 이 판부터 받지 않는다(좁히는 쪽 — ‘30만원’ 은 그대로 받는다).
+for (const [amount, stored] of [["1 000", null], ["10 000", null], ["1 500 000", null], ["12 000원", null], ["3,000원~5,000원", null], ["12,000", 12000], ["3만", 30000], ["5,000원", 5000], ["월 30만원", null], ["30만원", 300000], ["$100", null], ["100달러", null]]) {
   await fixture(async (fx) => {
     const before = JSON.stringify(fx.db);
     const saved = await post(fx, "/my/recurring/save", { household_id: HOME, month: "2026-07", type: "expense", memo: "월세점검", amount, category: "주거", payment_method: "", day_of_month: "5" });
     if (stored === null) {
-      check.ok(saved.decoded.includes("err=recurring_missing"), `정기 규칙 금액 ‘${amount}’: 금액 오류로 돌아감 (${saved.decoded})`);
+      check.ok(saved.decoded.includes("err=recurring_amount_invalid"), `정기 규칙 금액 ‘${amount}’: 금액 꼴 오류로 돌아감 (${saved.decoded})`);
       check.eq(JSON.stringify(fx.db), before, `정기 규칙 금액 ‘${amount}’: 저장하지 않음`);
     } else {
       check.ok(saved.decoded.includes("msg=recurring_saved"), `정기 규칙 금액 ‘${amount}’: 저장 (${saved.decoded})`);
@@ -259,8 +262,9 @@ for (const [amount, stored] of [["1 000", null], ["10 000", null], ["1 500 000",
 {
   const settings = fs.readFileSync(new URL("../src/modules/my/settings-page.js", import.meta.url), "utf8");
   const reserve = fs.readFileSync(new URL("../src/modules/settings/reserve-plans.js", import.meta.url), "utf8");
-  check.eq(settings.split('parseSingleAmountFieldV229122(form.get("amount")').length - 1, 2, "정기 규칙 저장·후보 확정 두 곳이 한 금액 칸 읽기를 쓴다");
-  check.eq(reserve.split('parseSingleAmountFieldV229122(form.get("amount")').length - 1, 2, "정기 수입·지출 추가·수정 두 곳이 한 금액 칸 읽기를 쓴다");
+  check.eq(settings.split('parseBudgetFormAmount(form.get("amount")').length - 1, 2, "정기 규칙 저장·후보 확정 두 곳이 엄격한 금액 칸 읽기를 쓴다(V22.9.164 W5)");
+  check.eq(reserve.split('parseBudgetFormAmount(form.get("amount")').length - 1, 2, "정기 수입·지출 일정 추가·수정 두 곳이 엄격한 금액 칸 읽기를 쓴다(V22.9.164 W5)");
+  check.ok(!/parseSingleAmountFieldV229122\(form\.get\("amount"\)/.test(settings + reserve), "웹 폼 금액 칸에 덧말을 받는 한 칸 읽기를 쓰지 않는다(V22.9.164 W5)");
   check.ok(!/parseAmountValue\(form\.get\("amount"\)/.test(settings + reserve), "웹 폼 금액 칸에 대화용 금액 읽기를 직접 쓰지 않는다");
 }
 

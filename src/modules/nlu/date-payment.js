@@ -31,7 +31,9 @@ function parseDateStrict(value) {
   if (m) return safeYmd(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
 
   // ISO / datetime / Korean / dotted / dashed
-  m = t.match(/(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/);
+  // V22.9.164 W4(AGY 검토 C B3-2): 날짜 칸 끝에 숫자가 더 붙으면(‘2026-12-100’·‘2026-12-021’) 앞 두 자리만 날짜로 읽던 것을 읽지 않는다(좁히는 쪽).
+  // 가져오기·카카오 문장 모두 이 함수를 쓴다 — 날 뒤가 숫자가 아닐 때만(‘2026-12-10’·‘2026-12-10 09:00’·‘2026년 12월 10일’·‘2026.12.10(수)’) 그대로다.
+  m = t.match(/(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})(?!\d)/);
   if (m) return safeYmd(Number(m[1]), Number(m[2]), Number(m[3]));
 
   // YY-MM-DD, YY.MM.DD, YY/MM/DD
