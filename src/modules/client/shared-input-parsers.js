@@ -259,17 +259,31 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
 // 판정한다(세 길이 같은 결과). ⑱ 받은 말은 받는 방향이 분명한 말(받음·받았·받은·받아·받고·들어옴·들어왔·들어온·들어와)만이다 — ‘입금’ 은 은행에 넣은 돈일 수 있어 묻는다
 // (‘마통 이자 30000원 은행에 입금’ 이 수입으로 저장됐다 — ‘입금 받음’ 은 ‘받음’ 으로 그대로). 대출 낱말과 ‘이자’ 사이의 ‘원리금’·‘원금’(뒤에 과·와·및·랑·이랑·쉼표·
 // 더하기표·가운뎃점이 붙어도)도 같은 대출 이자다(‘주담대 원리금 이자 80000원’ 이 수입으로 저장됐다).
+// Codex 고친 부분 재검토 R2-W4·W5(12-08): 카카오 기록 되묻기(kakao/request-guards.js kakaoGuardLoanIncomeMoreV229165)도 이 함수를 부른다(정규화·연결어·받은 말이 한 곳 —
+// 따로 적었을 때 ‘마통 (이자) 30000원’·‘마통 원금과 이자 80000원’ 을 카카오만 수입으로 저장했다). 받은 말이어도 ① 바로 앞에 ‘못’·‘안’ 이 오거나(‘못 받음’·‘안받았어’)
+// ② 바로 뒤가 ‘야’·‘싶’ 이거나(‘받아야 함’·‘받고 싶어’ — 아직 받지 않음) ③ 바로 앞이 돈이 아닌 것(독촉장·고지서·청구서·안내·문자·알림·통지·명세서·연락·메일 …, 뒤에
+// 을·를·로·으로가 붙어도)이면 받은 말로 보지 않는다(‘마통 이자 독촉장 받음 30000원’ 이 양쪽 모두, ‘마통 이자 30000원 입금받지 못함’ 이 카카오에서 수입으로 저장됐다 —
+// ‘받지 못함’·‘받지 않음’ 은 받은 말의 꼴이 아니라 처음부터 묻는다). 다른 받은 말이 하나라도 남으면 예전처럼 받은 것으로 본다.
 function quickLoanInterestIncome(text, type) {
   if (type !== "income") return false;
   const re = quickLoanInterestIncome.re || (quickLoanInterestIncome.re = {
     explicit: /^(?:지출|수입)(?=\s|[:：]|$)/,
     loan: /(?:리볼빙|마통|마이너스\s?통장|주담대|주택\s?담보\s?대출|담보\s?대출|신용\s?대출|전세\s?대출|전세|카드론|현금\s?서비스|학자금|캐피탈|대출)\s?(?:대출\s?)?(?:의\s?)?(?:(?:이번\s?달|이달|지난\s?달|저번\s?달|전월|전달|다음\s?달|매달|매월|당월|금월|(?:[1-9]|1[0-2])\s?월(?:\s?분)?|월|(?:한|두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열한|열두|열|몇|1[0-2]|[1-9])\s?(?:달|개월)(?:\s?(?:치|분))?)\s?(?:의\s?)?)?(?:(?:원리금|원금)\s?(?:(?:과|와|및|랑|이랑|\+|,|·)\s?)?)?이자/,
-    received: /받(?:음|았|은|아|고)|들어\s?(?:옴|왔|온|와)/,
+    received: /받(?:음|았|은|아|고)|들어\s?(?:옴|왔|온|와)/g,
+    not: /(?:^|[^가-힣])(?:못|안)\s?$/,
+    later: /^(?:야|\s?싶)/,
+    paper: /(?:독촉장|독촉|고지서|청구서|납부서|안내문|안내|문자|메시지|메세지|알림톡|알림|통지서|통지|통보|명세서|내역서|내역|연락|전화|이메일|메일|우편물|우편|카톡|영수증|확인서|증명서|서류|문서|공문)\s?(?:을|를|로|으로|도|만|까지)?\s?$/,
   });
   const t = normalizeInputText(foldInputWidth(String(text || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, ""));
   if (re.explicit.test(t)) return false;
   const m = t.match(re.loan);
-  return !!m && !re.received.test(t.slice(m.index + m[0].length));
+  if (!m) return false;
+  const rest = t.slice(m.index + m[0].length);
+  for (const got of rest.matchAll(re.received)) {
+    const before = rest.slice(0, got.index);
+    if (!re.not.test(before) && !re.later.test(rest.slice(got.index + got[0].length)) && !re.paper.test(before)) return false;
+  }
+  return true;
 }
 
 // 함수 본문은 그대로 브라우저 자산에 실리므로 설명은 여기 둔다. 마지막의 요일 표현(QA B04)은 명시 날짜보다

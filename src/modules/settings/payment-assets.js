@@ -515,10 +515,11 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 그 밖의 부분 일치(‘하늘공원 주차’·‘알바생 간식’)는 기본이 기타일 때만이다. 붙은 글자 뒤에 조사 하나(온전한 낱말 판정과 같은 목록 — ‘커피값과 쿠키’)가 이어지고
 // 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ — 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면
 // (‘커피값이벤트’·‘커피값과일’) 예외가 아니다. 결제수단 말의 카드사·은행 이름으로만 나온 키워드는 세 단계 모두 보지 않는다(customCategoryPaymentWordOnlyV229165).
+// keyword_memo(웹 분류 — resolveManualInputClassification)가 있으면 키워드 글에만 그 메모를 쓰고, 등록 결제수단 찾기는 memo 를 본다(재검토 R2-W6).
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((p) => {
     const baseCategory = String(p.category || "");
-    const ownText = `${p.raw_text || ""} ${p.memo || ""}`;
+    const ownText = `${p.raw_text || ""} ${typeof p.keyword_memo === "string" ? p.keyword_memo : p.memo || ""}`;
     const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
     const skip = (key) => customCategoryPaymentWordOnlyV229165(p.raw_text || "", key);
     const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
@@ -553,6 +554,8 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   // V22.9.165 W3(Codex 처음 검토 ⑭): 사용자 키워드는 카카오 저장(nlu/transaction-parser.js parseTransaction)과 같은 메모로 본다 — 다듬은 메모, 그 메모가 비어
   // ‘기타지출·기타수입’ 이면 정한 분류를 넣어 다시 다듬은 메모. 예전에는 빈 메모를 넘겨, 카카오가 다듬은 메모의 온전한 낱말(‘커피샀어 4500원’ 의 ‘커피’)로 맞히는
   // 키워드를 웹은 1단계에서 놓쳤다(개인음료[커피] — 카카오 개인음료, 웹 분류 요청·웹 저장 카페/간식).
+  // 재검토 R2-W6(12-08): 그 메모는 분류 키워드(keyword_memo — applyUserSettingsToParsedTransactions 의 1단계 글)에만 쓴다. 결제수단 찾기에는 예전처럼 빈 메모를 넘긴다 —
+  // 다듬은 메모를 함께 넘겼을 때 등록 결제수단 ‘온누리상품권’ 이 ‘온누리상품권샀어 50000원’ 의 메모에서 맞아, 분류 요청 전 저장(분류 칸 빈칸)만 결제수단이 채워졌다.
   const keywordMemo = clearedCategory || explicitCategory ? "" : /^기타(?:지출|수입)$/.test(tailMemo()) ? cleanMemo(tailSource, tailAmount, cleanType, tailPayment, baseCategory) : tailMemo();
   const basePayment = clearedPayment ? "" : explicitPayment || detectPaymentMethod(rawText) || "";
   try {
@@ -560,7 +563,7 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
       fetchCustomCategories(env, householdId, { includeKeywordCards: true }),
       fetchPaymentAssets(env, householdId),
     ]);
-    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
+    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
     return {
       category: clearedCategory ? "" : String(explicitCategory || refined.category || baseCategory || "").trim(),
       payment_method: clearedPayment ? "" : String(explicitPayment || refined.payment_method || basePayment || "").trim(),

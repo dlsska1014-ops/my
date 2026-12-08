@@ -31,9 +31,10 @@ const PINNED = {
   // 세 주소를 v229165 로 올렸다. 옛 주소(ab-category-rules-v229162·mobile-home-shell-v229162 — 운영 V22.9.162~164, mobile-home-v229160 — 운영 V22.9.160~164)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
   // Codex 처음 검토 고침(W1 파스·W3 결제수단 말·W4 칸 사이·W5 외화와 대출 이자): 같은 판 안이라 세 주소 그대로 해시만 다시 적었다.
-  "/assets/ab-category-rules-v229165.js": "efca3dcc1acc2542fe44a42942e8f0dcfd797a2e9672f7f447f175e4fe63abe2",
-  "/assets/mobile-home-shell-v229165.js": "e2d26386d8d2e7daf3b476c83ffe4ff005c211fb9a49cfbd7b3f309d0affbe83",
-  "/assets/mobile-home-v229165.js": "5a928a493dc7a4214a550f3dc86ad3e0c35123adc35019e016ba4b8230c34e9d",
+  // Codex 고친 부분 재검토 고침(R2-W1~W3 외화·W4·W5 대출 이자·W7 결제수단 말의 낱말 경계·W8 외과·W9 두 글자 낱말의 ends): 같은 판 안이라 세 주소 그대로 해시만 다시 적었다.
+  "/assets/ab-category-rules-v229165.js": "9f24a886ab33127e485da9bdf3835e911cc2017a8376a3e3ee1dbef8369c218b",
+  "/assets/mobile-home-shell-v229165.js": "c0b1200cfe3a95cbe9fc80e1885e1a00ff1df8200a49faddf8c0df057771f22d",
+  "/assets/mobile-home-v229165.js": "9c27315dd57b65b760a4d2fea1bdb47c4e46e850f6f494cd6f549a76e5140602",
   // V22.9.162(음식 낱말 — 외식·카페/간식 낱말, Codex 재검토 P1-6 의 끝말 규칙 tail): 분류 규칙 자산과, 그 규칙을 인라인으로 싣는 홈 셸의 바이트가 바뀌어
   // 두 주소를 v229162 로 올렸다. 옛 주소(ab-category-rules-v22995 — 운영 V22.9.95~161, mobile-home-shell-v229160 — 운영 V22.9.160·161)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 둘은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
