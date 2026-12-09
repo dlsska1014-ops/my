@@ -540,12 +540,19 @@ function categoriesTableAbsent(err) {
   return /^Supabase 404:/.test(message) && /PGRST205/.test(message);
 }
 
+// V22.9.166 K2(전체 점검 2026-12-09): 분류 표가 없다는 답(404 PGRST205)을 기억하는 시간 — 10분 → 1시간.
+// 분류 표가 없는 운영 모드(V22.9.36)에서는 인스턴스마다 이 기억이 끝날 때 분류 표를 한 번 더 물어 404 를 다시 받는다(그 요청의 DB 왕복 한 번 + DB 쪽 4xx 한 건).
+// 표가 없는 동안에는 그 물음에 얻을 것이 없으므로 기억을 길게 둔다. 대신 표를 만든 뒤(마이그레이션) 이미 떠 있던 인스턴스가 알아채는 데 최대 1시간이 걸린다(그 전까지는
+// 예전처럼 설정 줄의 분류를 쓴다 — 새로 뜬 인스턴스는 기억이 없어 바로 읽는다). 기억하는 것은 ‘표 없음’(404 PGRST205)뿐이다 — 다른 실패(장애·시한)는 기억하지 않고
+// 다음 요청이 다시 읽는다. 표가 있는 모드에서는 이 기억이 생기지 않아 동작·DB 호출 수가 그대로다.
+const CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166 = 60 * 60 * 1000;
+
 async function readOptionalCategoryTable(env, path) {
   if (Number(globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL || 0) > Date.now()) return null;
   try { return await supabase(env, path, { method: "GET", optionalTable: "accountbook_categories" }); }
   catch (err) {
     if (!categoriesTableAbsent(err)) throw err;
-    globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + 10 * 60 * 1000;
+    globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166;
     return null;
   }
 }

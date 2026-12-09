@@ -18360,12 +18360,19 @@ function categoriesTableAbsent(err) {
   return /^Supabase 404:/.test(message) && /PGRST205/.test(message);
 }
 
+// V22.9.166 K2(전체 점검 2026-12-09): 분류 표가 없다는 답(404 PGRST205)을 기억하는 시간 — 10분 → 1시간.
+// 분류 표가 없는 운영 모드(V22.9.36)에서는 인스턴스마다 이 기억이 끝날 때 분류 표를 한 번 더 물어 404 를 다시 받는다(그 요청의 DB 왕복 한 번 + DB 쪽 4xx 한 건).
+// 표가 없는 동안에는 그 물음에 얻을 것이 없으므로 기억을 길게 둔다. 대신 표를 만든 뒤(마이그레이션) 이미 떠 있던 인스턴스가 알아채는 데 최대 1시간이 걸린다(그 전까지는
+// 예전처럼 설정 줄의 분류를 쓴다 — 새로 뜬 인스턴스는 기억이 없어 바로 읽는다). 기억하는 것은 ‘표 없음’(404 PGRST205)뿐이다 — 다른 실패(장애·시한)는 기억하지 않고
+// 다음 요청이 다시 읽는다. 표가 있는 모드에서는 이 기억이 생기지 않아 동작·DB 호출 수가 그대로다.
+const CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166 = 60 * 60 * 1000;
+
 async function readOptionalCategoryTable(env, path) {
   if (Number(globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL || 0) > Date.now()) return null;
   try { return await supabase(env, path, { method: "GET", optionalTable: "accountbook_categories" }); }
   catch (err) {
     if (!categoriesTableAbsent(err)) throw err;
-    globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + 10 * 60 * 1000;
+    globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166;
     return null;
   }
 }
@@ -69460,6 +69467,106 @@ function kakaoGuardNewV229165(text, rows) {
   return null;
 }
 
+// V22.9.166 K1(전체 점검 2026-12-09): 낱말 있는 조각과 맨 금액 조각이 섞인 한 줄 — 저장하지 않고 되묻는다(V22.9.165 판정까지 모두 받지 않은 말에만).
+// ‘2080 치약 4500’ 이 2,080원 [기타지출] + 치약 4,500원 두 건으로, ‘이천 쌀 30000’ 이 2,000원 + 쌀 30,000원 두 건으로 저장됐다(‘1865 와인 25000’·‘100 버스 1500’·‘사천 탕수육
+// 25000’·‘5000 커피 4500’·‘커피 4500 5000’ 도 — 답은 ‘새로 저장 2건’). 해석기가 구분 부호 없이 금액 자리에서만 나눈 조각(nlu/transaction-parser.js splitByAmountEnds) 가운데
+// 낱말 없는 맨 금액 조각이 따로 한 건이 되기 때문이다. 금액 읽기·나누기는 그대로 두고, 아래가 모두 맞을 때만 저장하지 않고 묻는다(DB 를 부르지 않는다):
+//   ① 받은 글이 한 줄이고(줄바꿈 없음), ② 사람이 구분 부호·이음말(쉼표·띄운 빗금·가운뎃점·‘그리고/또’·‘랑/하고’·금액 있는 세미콜론·한 줄 번호 목록)로 나누지 않은 한 토막이
+//   금액 자리에서만 둘 이상의 조각으로 나뉘었고, ③ 그 조각 가운데 금액 말고는 아무 글자도 없는 조각(맨 금액 — 날짜 말·결제수단 말·낱말이 하나도 없다)이 그 금액의 기록이
+//   됐고, ④ 그 조각과 이음말·부호 없이 이어진 조각들(같은 묶음) 가운데 제 낱말(해석기가 메모로 남기는 말 — 금액·날짜 말·결제수단 말·구분 낱말·쓴 말을 뺀 것)이 있는
+//   조각의 기록이 함께 있다.
+// 그대로 두는 것: 모든 조각이 맨 금액(‘3000 5000’), 날짜 말·결제수단 말만 붙은 금액 조각(‘어제 5000 오늘 3000’·‘카드 5000 커피 4500’), 사람이 구분 부호·이음말·줄바꿈으로
+// 나눈 글(‘5000, 커피 4500’·여러 줄 — 금액에 붙여 쓴 이음말·부호 ‘커피 4500랑 5000’·‘5000 + 커피 4500’ 도 같다), 금액으로 시작해 낱말로 끝나는 꼴(‘4000 커피 5000 라면’ —
+// V22.9.93 Q-76 이 두 건으로 맞게 읽는다), 합계 끝말(‘커피 4000 택시 8000 총 12000원’), 한 건으로 읽히는 글(‘5000 월세’·‘2080치약 4500’·‘이천쌀 30000’).
+// 토막·조각은 해석기와 같은 함수를 같은 차례로 불러 다시 나눈다(V22.9.164 여러 줄 날짜 판정 kakaoGuardLineDatesInScopeV229164 와 같은 방법 — 줄 나누기·조각 나누기·날짜만 쓴
+// 조각 잇기·금액 끝 나누기 두 번). 다시 나눈 조각은 기록의 원문과 맞을 때만 쓴다(원문 = 그 조각 그대로, 또는 해석기가 머리 날짜를 앞에 붙인 꼴) — 어긋나면 묻지 않는다
+// (예전 그대로 저장). 맨 금액인지는 사람이 쓴 조각으로 본다: ‘어제 커피 4500 5000’ 의 ‘5000’ 은 해석기가 머리 날짜를 붙여 원문이 ‘어제 5000’ 이지만 쓴 글은 맨 금액이라
+// 묻는다. 제 낱말이 있는지는 해석기가 그 기록의 메모를 정할 때와 같은 다듬기(parseTransaction 의 cleanMemo — 분류 이름으로 채우기 전의 메모)로 본다.
+// 답은 맨 금액으로 쓴 글과 읽은 금액을 그대로 보인다. 예문은 받은 글로 만들 수 있을 때만 받은 글로: 맨 금액을 바로 뒤 낱말 조각에 붙여 쓴 꼴(‘2080치약 4500’)이 그 낱말
+// 조각과 같은 구분·금액·날짜의 한 건으로 읽히고 저장 직전 안전망·금액 상한에도 걸리지 않을 때다(40자 안 — 단위까지 쓴 맨 금액 ‘오천원’ 과 날짜 말로 시작하는 낱말 조각으로는
+// 만들지 않는다). 아니면 고정 예문이다.
+// 이 판에서 묻지 않는 이웃 꼴(예전 그대로): 금액 하나뿐인 ‘이천 쌀’·‘2080 치약’(쌀 2,000원·치약 2,080원 한 건), 머리 날짜·구분 낱말이 붙은 ‘어제 2080 치약 4500’·‘지출 2080 치약
+// 4500’, 뒤에 말이 이어져 금액 앞에서 나뉘는 ‘2080 치약 4500 카드’·‘2080 치약 4500 샀어’, 낱말 조각끼리인 ‘RTX 4060 그래픽카드 450000’·‘맥주 500 2잔 9000’, 여러 줄 글의 한 줄,
+// 수 뒤에 마침표를 찍은 ‘2080. 치약 4500’(마침표도 해석기가 떼어 내는 부호라 끊는 자리로 본다). 다듬기가 지우는 부호(‘커피 4500 & 5000’ 의 & 와 | : = ! ?)는 빈칸과 같아 묻는다.
+const KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166 = "2080치약 4500원";
+const KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166 = 40;
+// 단위까지 쓴 맨 금액(‘오천원’·‘만원’·‘5,000원’ — 금액 자리의 글이 ‘원’ 으로 끝난다). 이런 글로는 붙여 쓴 예문을 만들지 않는다.
+const KAKAO_GUARD_BARE_AMOUNT_UNIT_V229166 = /원$/;
+// 맨 금액 조각에서 금액 자리를 뺀 나머지에 남아도 되는 것은 빈칸과 마침표뿐이다(글자·숫자·그 밖의 부호가 하나라도 있으면 맨 금액이 아니다).
+const KAKAO_GUARD_BARE_AMOUNT_LEFT_V229166 = /[^\s.]/;
+// 제 낱말이 없는 조각의 다듬은 메모(분류 이름으로 채우기 전 — nlu/transaction-parser.js parseTransaction 의 bareMemo)와, 그런 기록에 채워지는 기본 분류 이름.
+const KAKAO_GUARD_NO_OWN_MEMO_V229166 = /^기타(?:지출|수입)$/;
+function kakaoGuardBareAmountV229166(text, rows) {
+  // 싼 판정 먼저: 기록이 둘 이상이고, 메모가 기본 분류 이름인 기록(맨 금액 조각의 기록이 그렇다)과 그렇지 않은 기록이 함께 있을 때만 글을 다시 나눈다.
+  const noOwnMemo = (row) => KAKAO_GUARD_NO_OWN_MEMO_V229166.test(String(row?.memo || ""));
+  if (rows.length < 2 || !rows.some(noOwnMemo) || rows.every(noOwnMemo)) return null;
+  const src = stripCardDigitsV22994(foldInputWidth(String(text || ""))).trim();
+  if (!src || /[\r\n]/.test(src)) return null;
+  // 조각이 기록이 된 행: 원문이 그 조각 그대로이거나, 해석기가 머리 날짜를 앞에 붙인 꼴(‘어제 5000’)이다.
+  const rowOf = (piece) => rows.find((row) => {
+    const raw = String(row?.raw_text || "").trim();
+    return raw === piece || (raw.endsWith(` ${piece}`) && extractLeadingDateHint(raw) === raw.slice(0, -piece.length - 1));
+  });
+  const lines = [src].flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+  for (const line of lines) {
+    for (const part of attachDateOnlyPieces(kakaoGuardSplitPiecesV229153(line).map(({ piece }) => piece.trim()).filter(Boolean))) {
+      const pieces = splitByAmountEnds(part).flatMap(splitByAmountEnds);
+      if (pieces.length < 2) continue;
+      // 금액 자리에 사람이 쓴 이음말·부호(‘커피 4500랑 5000’·‘5000 + 커피 4500’ — 해석기가 뒤 조각 머리에서 떼어 낸다, splitByAmountEnds)는 쉼표와 같게 본다: 조각을 그 자리에서
+      // 끊어 묶음으로 나누고, 같은 묶음 안에서만 맨 금액 조각과 낱말 조각을 찾는다. 떼어 낸 자리 = 빈칸을 뺀 토막에서 조각을 차례로 찾을 때 앞 조각 바로 뒤가 아닌 곳이다
+      // (건너뛴 글자가 있다 — 조각을 찾지 못해도 앞 조각과 다른 묶음으로 둔다).
+      const whole = normalizeText(part).replace(/\s/g, ""); // 빈칸은 한 글자씩 뺀다(이 구간의 정규식은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다)
+      let cursor = 0, joins = 0;
+      const groupOf = pieces.map((piece) => {
+        const bit = piece.replace(/\s/g, "");
+        const found = whole.indexOf(bit, cursor);
+        if (found !== cursor) joins += 1;
+        if (found >= 0) cursor = found + bit.length;
+        return joins;
+      });
+      const seen = pieces.map((piece, index) => {
+        const group = groupOf[index];
+        const row = rowOf(piece);
+        if (!row) return { piece, group, row: null, token: "", worded: false };
+        // 금액 자리는 해석기가 조각을 읽을 때처럼 다듬은 글(n)의 자리다(findAmountTokenSpans). 맨 금액 = 금액 자리 하나뿐이고 남는 글이 없으며 그 금액이 기록의 금액이다.
+        const n = normalizeText(piece);
+        const spans = findAmountTokenSpans(piece);
+        if (spans.length === 1 && !KAKAO_GUARD_BARE_AMOUNT_LEFT_V229166.test(n.slice(0, spans[0].start) + n.slice(spans[0].end)) && Number(row.amount) === Number(spans[0].amount)) {
+          return { piece, group, row, token: n.slice(spans[0].start, spans[0].end).trim(), worded: false };
+        }
+        // 제 낱말: 해석기가 이 기록을 읽은 글(원문 — 머리 날짜를 붙인 꼴)을 해석기와 같게 다듬어, 분류 이름으로 채우기 전의 메모가 남는지 본다.
+        const raw = normalizeText(foldInputWidth(String(row.raw_text || ""), true));
+        return { piece, group, row, token: "", worded: !KAKAO_GUARD_NO_OWN_MEMO_V229166.test(cleanMemo(raw, extractAmount(raw)?.raw || "", row.type, row.payment_method, "")) };
+      });
+      const at = seen.findIndex((item) => item.token && seen.some((other) => other.worded && other.group === item.group));
+      if (at < 0) continue;
+      const next = seen[at + 1];
+      return { token: seen[at].token, amount: Number(seen[at].row.amount), next: next?.worded && next.group === seen[at].group ? next : null };
+    }
+  }
+  return null;
+}
+function kakaoGuardNewV229166(text, rows, today) {
+  const hit = kakaoGuardBareAmountV229166(text, rows);
+  if (!hit) return null;
+  let bareAmountExample = KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166;
+  // 붙여 쓴 꼴: 맨 금액 안의 빈칸(‘2 천’·‘4500 원’)도 빼고 바로 뒤 낱말 조각 앞에 붙인다. 그 글을 해석기·안전망에 다시 넣어 확인한 것만 예문으로 쓴다
+  // (‘3000만두 5000’·‘2천김밥 3000’ 은 한 건이라 쓰고, ‘5000원두 12000’·‘1000원조국밥 9000’ 은 두 건으로 읽혀 쓰지 않는다).
+  // 해석기가 그 낱말 조각의 기록에 머리 날짜를 붙였으면(‘어제 커피 4500 5000 김밥 3000’ 의 원문 ‘어제 김밥 3000’) 예문에도 그 날짜 말을 앞에 둔다(‘어제 5000김밥 3000’) —
+  // 예문대로 보냈을 때 날짜가 달라지는 글은 예문으로 쓰지 않는다. 낱말 조각이 날짜 말로 시작하면(‘100 오늘 커피 4500’ 의 ‘오늘 커피 4500’) 붙여 쓴 꼴이 그 날짜 말을
+  // 이름에 붙여 버리므로(‘100오늘 커피’) 만들지 않는다. 맨 금액을 단위까지 쓴 글(‘오천원 택시 8000’·‘만 원 커피 4500’)도 만들지 않는다 — 돈이라고 적은 글을 이름에 붙여
+  // 쓰라고(‘오천원택시 8000’) 권하지 않는다(숫자에 붙인 ‘5000원’ 은 붙여 써도 두 건으로 읽혀 원래 고정 예문이었다 — 한글 수도 같게 맞춘다).
+  const nextRaw = String(hit.next?.row?.raw_text || "").trim();
+  const head = hit.next && nextRaw.endsWith(` ${hit.next.piece}`) ? nextRaw.slice(0, -hit.next.piece.length) : "";
+  const glued = hit.next && !KAKAO_GUARD_BARE_AMOUNT_UNIT_V229166.test(hit.token) && !extractLeadingDateHint(hit.next.piece) ? `${head}${hit.token.replace(/\s/g, "")}${hit.next.piece}` : "";
+  if (glued && glued.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
+    const got = parseMultipleTransactions(glued, {});
+    if (got.length === 1 && got[0].type === hit.next.row.type && Number(got[0].amount) === Number(hit.next.row.amount) && Number(got[0].amount) <= MAX_TRANSACTION_AMOUNT
+      && got[0].transaction_date === hit.next.row.transaction_date && !kakaoRecordGuardV229120(glued, got, today)) bareAmountExample = glued;
+  }
+  return { kind: "bare_amount", text: `‘${hit.token}’ 부분이 따로 쓴 돈 ${kakaoGuardCommasV229159(hit.amount)}원으로 읽혀서 저장하지 않았어요.\n이름의 일부면 이름에 붙여 쓰고, 따로 쓴 돈이면 한 건씩 보내 주세요.\n예: ${bareAmountExample}`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -69522,8 +69629,9 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.159: 내 계좌 사이 이체·받은 돈 방향·한글 금액 띄어쓰기(kakaoGuardNewV229159)는 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.164: 대출 이자 수입·남이 사 준 것·여러 줄 날짜(kakaoGuardNewV229164)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.165: 띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴(kakaoGuardNewV229165)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.166: 낱말 조각과 섞인 맨 금액 조각(kakaoGuardNewV229166)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
-    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows);
+    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
