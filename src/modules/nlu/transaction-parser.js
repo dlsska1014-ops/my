@@ -215,14 +215,14 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   const clauses = splitTransactionClauses(text);
   if (clauses.length <= 1) {
     // V22.9.63: 한 줄짜리 번호 목록("1. 점심 12000원")도 표식을 뗀 본문으로 읽는다. 예전에는 "1"이 금액으로 읽혔다.
-    const one = parseTransaction(clauses.length === 1 && (clauses.dateJoined || KAKAO_LIST_MARKER_PREFIX.test(String(text || "").trim())) ? clauses[0] : text, payload, true);
+    const one = parseTransaction(clauses.length === 1 && (clauses.dateJoined || KAKAO_LIST_MARKER_PREFIX.test(String(text || "").trim())) ? clauses[0] : text, payload, true, original);
     if (one.ok && one.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(one));
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
   const dropped = [];
   for (const clause of clauses) {
-    const parsed = parseTransaction(clause, {}, true);
+    const parsed = parseTransaction(clause, {}, true, original);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
@@ -287,7 +287,7 @@ function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", origin
   if (dropped.some((piece) => /(?<![0-9A-Za-z가-힣])\d|[십백천만억]\s*원/.test(piece)
     || (piece.match(/[일이삼사오육칠팔구십백천만억]{2,}/g) || []).some((run) => /[십백천만억]/.test(run)))) return null;
   const row = out[0];
-  const whole = parseTransaction(text, {}, true);
+  const whole = parseTransaction(text, {}, true, original);
   if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
     || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
   const fallback = row.type === "income" ? "기타수입" : "기타지출";
@@ -495,7 +495,9 @@ function splitByAmountEnds(text) {
 function findAmountTokenSpans(text) { return moneyTokenSpans(normalizeText(text)); }
 
 // V22.9.93: 점 자릿수 판정은 줄 전체를 봐야 한다(foldInputWidth 머리말). 입구에서 이미 접은 절은 folded 로 넘겨 다시 판정하지 않는다.
-function parseTransaction(text, payload, folded = false) {
+// V22.9.166(Codex 처음 검토 W1-③): typed = 받은 그대로의 글(여러 건이면 메시지 전체 — parseMultipleTransactionsPlainV229122 가 넘긴다. 주지 않으면 text).
+// 글 다듬기가 지우는 괄호·부호(‘편의점(알바) 80000’·‘점심:알바 12000’)를 수입 명사 판정이 보게 한다 — 다른 판정은 typed 를 쓰지 않는다.
+function parseTransaction(text, payload, folded = false, typed = text) {
   const raw = normalizeText(foldInputWidth(text, folded));
   const params = extractKakaoParams(payload);
   const entityType = normalizeType(params.type || params.transaction_type || params.거래구분 || params.구분);
@@ -503,9 +505,14 @@ function parseTransaction(text, payload, folded = false) {
   // V22.9.166 W1: 지출로 읽힌 글이 수입 명사로 끝나는 기록 꼴이면 수입이다(client/shared-input-parsers.js incomeNounEndV229166 — ‘알바 80000’·‘편의점 알바 80000’·
   // ‘국민연금 수령 600000’ 이 지출로 저장됐다). 구분을 엔티티로 받았거나 구분 낱말·받은 말·준 말·쓰는 말·카드 결제로 정해진 글은 그대로다(그 함수가 그런 글을 모두 뺀다).
   // 웹 빠른 입력(quickSmartInputController)도 같은 함수에 같은 글을 넘겨 같은 구분을 고른다. 분류·메모는 아래에서 뒤집은 구분으로 읽는다(수입 규칙).
-  // 뒤집은 해석에는 type_reason 을 남긴다 — 가계부가 그 낱말을 지출 쪽에만 가르쳐 두었는지 보는 쪽(settings/payment-assets.js expenseTaughtIncomeNounV229166)이 이 판정으로
-  // 수입이 된 줄만 알아보게(엔티티·구분 낱말·받은 말로 수입인 줄에는 없다). 저장 칸은 아니다(저장 행은 칸을 골라 만든다).
-  const incomeNounEnd = !entityType && typeDetail.type === "expense" && incomeNounEndV229166(raw);
+  // 뒤집은 해석에는 type_reason 을 남긴다 — 가계부가 그 낱말을 지출 쪽에만 가르쳐 두었는지·등록한 결제수단이 읽히는지 보는 쪽(settings/payment-assets.js
+  // expenseTaughtIncomeNounV229166·expensePaidIncomeNounV229166)과 저장 직전 중복 판정(kakao/transaction-save.js)이 이 판정으로 수입이 된 줄만 알아보게(엔티티·구분 낱말·
+  // 받은 말로 수입인 줄에는 없다). 저장 칸은 아니다(저장 행은 칸을 골라 만든다).
+  // Codex 처음 검토 W1-⑤: 요청이 기록 엔티티를 하나라도 실어 오면 뒤집지 않는다 — 구분뿐 아니라 결제수단·분류·메모·금액·날짜도. 엔티티로 받은 칸은 글의 그 칸을
+  // 덮으므로(‘지원금 50000’ + 결제수단 카드 + 분류 장보기 = 카드로 장 본 돈, ‘알바 80000’ + 메모 수리비) 글의 마지막 낱말만으로 구분을 바꾸지 않는다. 엔티티 이름은
+  // 아래에서 읽는 것과 같은 목록이다(KAKAO_RECORD_ENTITY_KEYS_V229166 — 해석이 읽지 않는 다른 값은 보지 않는다).
+  const entityGiven = KAKAO_RECORD_ENTITY_KEYS_V229166.some((key) => params[key] !== undefined);
+  const incomeNounEnd = !entityType && !entityGiven && typeDetail.type === "expense" && incomeNounEndV229166(raw, typed);
   const type = entityType || (incomeNounEnd ? "income" : typeDetail.type);
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
 
@@ -557,6 +564,10 @@ function amountFailText() {
     "월급 250만원",
   ].join("\n");
 }
+
+// V22.9.166: parseTransaction 이 읽는 기록 엔티티 이름 전부(구분·금액·날짜·결제수단·분류·메모 — 그 함수의 params.* 읽기와 같은 목록이다. 검사가 견준다).
+const KAKAO_RECORD_ENTITY_KEYS_V229166 = Object.freeze(["type", "transaction_type", "거래구분", "구분", "amount", "amount_text", "금액", "date", "transaction_date", "날짜", "일자",
+  "payment_method", "payment", "결제수단", "수단", "category", "카테고리", "분류", "memo", "description", "메모", "내용"]);
 
 function extractKakaoParams(payload) {
   const out = Object.create(null);

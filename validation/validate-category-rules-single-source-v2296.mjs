@@ -75,6 +75,15 @@ ok(recBody.includes("return inferCategory(") || recBody.includes("return inferCa
   const memoBody = source.slice(memoStart, source.indexOf("\n}\n", memoStart));
   ok(memoStart > 0 && memoBody.includes("const found = inferCategory(text, type);") && memoBody.includes("CATEGORY_RULES.find(") && !/\["[^"]+", \//.test(memoBody),
     "정본 모듈의 메모 끝말 판정도 inferCategory 를 먼저 부르고 정본 표(CATEGORY_RULES)만 쓴다");
+  // V22.9.166: 그 함수는 정본 표의 답이 기타일 때만(앞 판의 차례 — 분류 이름·다듬은 메모 — 뒤에) 같은 정본 모듈의 보탬 낱말(CATEGORY_FALLBACK_RULES_V229166)을 읽는다. 보탬 낱말은
+  // 서버에만 있다 — 화면 자산의 규칙 표에는 실리지 않으므로(화면 추정은 기타로 두고 분류 요청·저장 때 서버가 정한다) 화면과 서버가 서로 다른 표로 겨루는 일은 없다.
+  const moreAt = memoBody.indexOf("inferInputCategory(raw, type, CATEGORY_FALLBACK_RULES_V229166)");
+  ok(moreAt > memoBody.indexOf("if (!/^기타/.test(found)) return") && memoBody.indexOf("if (!/^기타/.test(found)) return") > 0 && moreAt > memoBody.indexOf("inferCategoryFromCleanMemoV229165(raw, type, word);"),
+    "보탬 낱말은 정본 표의 답이 기타일 때만, 앞 판의 차례 뒤에 읽는다");
+  const moreStart = source.indexOf("const CATEGORY_FALLBACK_WORDS_V229166 = [");
+  const moreWords = [...source.slice(moreStart, source.indexOf("\n];\n", moreStart)).matchAll(/(?:words|ends): \[([^\]]+)\]/g)].flatMap((m) => JSON.parse(`[${m[1]}]`));
+  const assetWords = new Set(win.AB_CATEGORY_RULES.flatMap((rule) => [...(rule.words || []), ...(rule.exact || []), ...(rule.ends || []), ...(rule.tail || [])]));
+  ok(moreStart > 0 && moreWords.length >= 70 && moreWords.every((word) => !assetWords.has(word)), `보탬 낱말 ${moreWords.length}개는 화면 자산 규칙의 낱말 칸(words·exact·ends·tail)에 없다(서버 전용)`);
 }
 ok(source.includes("out.category = recommendCategory("), "저장 경로에서 그 함수가 여전히 쓰인다");
 // 두 갈래로 나뉜 옛 이름들은 지우지 않고 기록해 둔다 — 이미 저장된 기록에 남아 있다.
