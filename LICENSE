@@ -3,15 +3,17 @@
 Copyright (c) 2026 말해가계부(malhaebook.com) 운영자. All rights reserved.
 
 이 저장소는 누구나 볼 수 있도록 공개되어 있지만, 이용 허락(라이선스)을 주는 것은 아닙니다.
-이 저장소에 담긴 코드·문서·그림 등 모든 내용의 권리는 저작권자에게 있습니다.
+이 저장소에 담긴 코드·문서·그림 등의 권리는 저작권자에게 있습니다(4번의 남의 저작물은 빼고).
 
 1. 상업적 이용을 금지합니다. 이 저장소의 내용 전부나 일부를 써서 서비스를 운영하거나,
    판매·광고·유료 제공 등 영리 목적에 쓸 수 없습니다.
 2. 영리 목적이 아니더라도, 저작권자의 서면 허락 없이 이 저장소의 내용을 복제·수정·배포하거나
    이를 바탕으로 2차적 저작물을 만들 수 없습니다.
-3. GitHub 이용약관에 따라 GitHub 안에서 보거나 포크하는 것은 예외입니다.
-   포크한 사본에도 이 조건이 그대로 적용됩니다.
-4. 다른 사람이 권리를 가진 것(예: tools/vendor 의 외부 라이브러리)은 각자의 라이선스를 따릅니다.
+3. 이 조건은 GitHub 이용약관이 허용하는 이용(GitHub 안에서 보기·포크 등)이나 법률이 허용하는
+   이용(정당한 범위의 인용 등)을 막지 않습니다. 포크한 사본에 들어 있는 이 저장소의 내용에도
+   이 조건이 그대로 적용됩니다.
+4. 다른 사람이 권리를 가진 것은 각자의 라이선스를 따릅니다. 목록과 원문은
+   THIRD_PARTY_NOTICES.md 에 있습니다.
 
 이용 허락이 필요하면 카카오톡 채널 ‘말해가계부’(https://pf.kakao.com/_WpNXX)로 문의해 주세요.
 
@@ -22,14 +24,17 @@ Terms of use
 Copyright (c) 2026 the operator of Malhaebook (malhaebook.com). All rights reserved.
 
 This repository is publicly visible, but no license is granted.
-All rights to its code, documents, images and other contents are reserved by the copyright holder.
+All rights to its code, documents, images and other contents are reserved by the copyright
+holder, except for the third-party material in item 4.
 
 1. Commercial use is prohibited. You may not use any part of this repository to operate a
    service, or for sale, advertising, paid offerings or any other commercial purpose.
 2. Even for non-commercial purposes, you may not copy, modify, distribute, or create
    derivative works from this repository without prior written permission.
-3. Viewing and forking on GitHub, as permitted by the GitHub Terms of Service, are the only
-   exceptions. These terms continue to apply to any fork.
-4. Third-party material (for example, the libraries in tools/vendor) remains under its own license.
+3. These terms do not restrict uses permitted by the GitHub Terms of Service (such as viewing
+   and forking on GitHub) or by applicable law (such as quotation within fair limits).
+   These terms continue to apply to this repository's material in any fork.
+4. Third-party material remains under its own license. See THIRD_PARTY_NOTICES.md for the
+   list and the license texts.
 
 For permission, please contact the KakaoTalk channel "말해가계부" (https://pf.kakao.com/_WpNXX).
