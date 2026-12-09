@@ -439,6 +439,15 @@ const K1_SAME = [
   ["김밥 3000 5000 합쳐서 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 모두 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 다 해서 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  // 해석기 합계 말 목록의 나머지 낱말(총계·총금액·총합계·총비용·전체·전부)과 조사 붙은 꼴 — 목록 글 자체는 아래 ‘K1 원본(합계 말 목록)’ 이 해석기 것과 견준다.
+  ["김밥 3000 5000 총계 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 총금액 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 총합계 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 총비용 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 전체 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 전부 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 합계는 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  ["김밥 3000 5000 총합이 8000원", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 총8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 총은 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000, 총 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
@@ -968,6 +977,23 @@ check(() => {
     eq(body.split("\\n예: ${").length - 1, 1, `K1 ${name}: 답 글의 예시 줄은 한 곳`);
   }
 }, "K1 원본");
+// 원본·번들: 합계 끝말 판정의 낱말 목록은 해석기 목록(nlu/transaction-parser.js parseMultipleTransactions 의 totalWord·allWord)의 사본이다 — 글자까지 같아야 한다(다른 곳은
+// ‘다 해서’ 의 빈칸 표기 하나뿐: 해석기 ‘\s*’, 안전망 ‘\s?’ — 안전망 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다). 해석기 목록에 낱말을 더하면 이 단언이 사본도 고치게 한다
+// (사본이 뒤처지면 해석기가 뺀 합계 끝말을 안전망이 알아보지 못해, 합이 맞는 글을 맨 금액으로 되묻는다).
+check(() => {
+  const between = (source, head, tail) => { const from = source.indexOf(head); const to = from < 0 ? -1 : source.indexOf(tail, from + head.length); return to < 0 ? "" : source.slice(from + head.length, to); };
+  for (const [name, guardFile, parserFile] of [["원본", "../src/modules/kakao/request-guards.js", "../src/modules/nlu/transaction-parser.js"], ["번들", "../src/index.js", "../src/index.js"]]) {
+    const guard = readFileSync(new URL(guardFile, import.meta.url), "utf8");
+    const parser = guardFile === parserFile ? guard : readFileSync(new URL(parserFile, import.meta.url), "utf8");
+    const word = between(guard, "const KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 = ", ";");
+    const all = between(guard, "const KAKAO_GUARD_TOTAL_TAIL_ALL_V229166 = ", ";");
+    ok(word.startsWith("/^(?:") && all.startsWith("/^(?:") && all.includes("다\\s?해서"), `K1 ${name}: 안전망의 합계 말 목록 둘을 찾는다`);
+    eq(between(parser, "const totalWord = ", ";"), `${word}, allWord = ${all.replace("다\\s?해서", "다\\s*해서")}`, `K1 ${name}: 안전망의 합계 말 목록 = 해석기의 totalWord·allWord`);
+    for (const head of ["const totalWord = ", "const KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 = ", "const KAKAO_GUARD_TOTAL_TAIL_ALL_V229166 = "]) {
+      eq((head === "const totalWord = " ? parser : guard).split(head).length - 1, 1, `K1 ${name}: ‘${head.trim()}’ 는 한 곳`);
+    }
+  }
+}, "K1 원본(합계 말 목록)");
 
 // ── DB 호출 ───────────────────────────────────────────────────────────────────────────────────────────────────
 // 바탕 실측(같은 말·같은 장면, 답 뒤의 일까지 — 두 모드 같음): 되묻게 된 말은 바탕에서 저장 길(1:1·방 11, 빠른 길을 타지 않는 글 1:1 14·방 12)이었다 → 되묻기 3·7(6·8).
