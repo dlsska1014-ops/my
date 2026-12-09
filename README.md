@@ -1,3 +1,6 @@
+> **저작권·이용 조건**: 이 저장소는 볼 수 있도록 공개되어 있을 뿐, 이용 허락(라이선스)을 주지 않습니다. 상업적 이용을 금지하며, 영리 목적이 아니어도 복제·수정·배포에는 저작권자의 서면 허락이 필요합니다. 예외와 자세한 조건은 [LICENSE](LICENSE)를 봅니다.
+> Public access grants no license, and commercial use is prohibited. See [LICENSE](LICENSE) for the terms and exceptions.
+
 > 이 파일은 V22.9.65 까지의 릴리스 기록입니다. 현재 운영 판과 다음 작업은 `docs/STATUS.md`, 판별 변경은 `CHANGELOG.md`를 봅니다.
 > 아래 ‘V22.9.21 릴리스 적용’ 같은 옛 절의 배포 방법(붙여넣기 교체)은 더 이상 쓰지 않습니다. 배포는 `tools/deploy-worker-version.mjs`(업로드 → 대조 → 승격)로 합니다.
 
