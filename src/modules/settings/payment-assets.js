@@ -1,6 +1,9 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
-import { inputPaymentNameIn, inputPaymentPatterns } from "../client/shared-input-nlu.js";
+import { incomeNounEndV229166 } from "../client/shared-input-parsers.js";
+import {
+  foldInputWidth, inputPaymentNameIn, inputPaymentPatterns,
+} from "../client/shared-input-nlu.js";
 import {
   claimOperationLease, operationLeaseOwner, parseStrictSettingsArray, parseStrictSettingsObject,
   releaseOperationLease, safeError,
@@ -504,6 +507,31 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
   return inferCustomCategoryLongestV229162(text, type, categories, { skip });
 }
 
+// V22.9.166 W1: 수입으로 뒤집힌 글의 마지막 낱말을 이 가계부가 지출 쪽에만 가르쳐 두었는지 본다(applyUserSettingsToParsedTransactions 가 쓴다 — 카카오 저장·별도 구매).
+//  - 뒤집힌 글만 본다: 해석이 그 판정으로 수입이 됐다고 남긴 줄(type_reason — nlu/transaction-parser.js parseTransaction)이다. 구분 낱말·받은 말로 수입인 글
+//    (‘수입 알바 80000’·‘알바비 받음’)·구분을 엔티티로 받은 글·웹에서 구분을 고른 글에는 그 표식이 없어 여기 오지 않는다.
+//  - ‘가르쳤다’ = 지출 분류 카드의 이름·키워드(분류 단추로 기억한 키워드 포함)가 다듬은 메모 안에서 메모 끝의 수입 명사 자리에 걸쳐 있다 — ‘알바’·‘주말알바’ 의 ‘알바’,
+//    ‘재난지원금’ 의 ‘지원금’, 두 낱말 키워드 ‘편의점 알바’. 앞쪽 꾸밈말에만 걸친 키워드(‘편의점 알바’ 의 ‘편의점’·‘교통지원금’ 의 ‘교통’)는 아니다 — 그런 글은 수입 그대로다.
+//  - 같은 자리에 수입 쪽 카드·키워드도 걸치면(부수입 카드의 ‘알바’) 수입 그대로다. ‘…수령’ 꼴(받았다고 적은 글)은 보지 않는다.
+//  - 웹 분류 요청·웹 저장은 화면에서 고른 구분을 그대로 쓴다(해석을 거치지 않아 표식이 없다 — 화면은 가계부의 키워드를 모르고 수입을 미리 고르며, 그 칸은 눈에 보인다).
+// 저장소 요청은 늘지 않는다(이미 읽은 카드 목록만 본다).
+function expenseTaughtIncomeNounV229166(p, categories) {
+  if (p?.type !== "income" || p.type_reason !== "income_noun_end" || !safeArray(categories).length) return false;
+  // 수입 명사 목록은 그 판정 함수의 것 한 벌이다(처음 부를 때 만들어 함수에 붙여 둔다 — 아직 없으면 빈 글로 한 번 불러 만든다).
+  const re = incomeNounEndV229166.re || (incomeNounEndV229166(""), incomeNounEndV229166.re);
+  // 메모 끝의 ‘두 번째’~‘열 번째’ 는 그 판정처럼 떼고 본다(nth — ‘알바 80000 두 번째’ 의 수입 명사 자리는 ‘알바’ 다. 떼지 않으면 가르친 가계부에서 이 글만 수입이 된다).
+  const memo = normalizeText(p.memo || "").toLowerCase().replace(re.nth, "");
+  const noun = re.noun.exec(memo);
+  if (!noun) return false;
+  const taught = (type) => safeArray(categories).some((c) => c?.name && (c.type || "expense") === type && [...normalizeCategoryKeywords(c.keywords || ""), c.name].some((term) => {
+    const key = normalizeText(term).toLowerCase();
+    if (!key) return false;
+    for (let at = memo.indexOf(key); at >= 0; at = memo.indexOf(key, at + 1)) if (at + key.length > noun.index) return true;
+    return false;
+  }));
+  return taught("expense") && !taught("income");
+}
+
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
 // V22.9.165 W3(V164:F-26 — AGY N2, Claude 결정): 2단계의 부분 일치(낱말 속에 든 짧은 키워드 — ‘하늘’ 을 기억한 뒤 ‘하늘공원 주차’)는 기본 규칙이 기타일 때(또는 기본
@@ -516,8 +544,14 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ — 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면
 // (‘커피값이벤트’·‘커피값과일’) 예외가 아니다. 결제수단 말의 카드사·은행 이름으로만 나온 키워드는 세 단계 모두 보지 않는다(customCategoryPaymentWordOnlyV229165).
 // keyword_memo(웹 분류 — resolveManualInputClassification)가 있으면 키워드 글에만 그 메모를 쓰고, 등록 결제수단 찾기는 memo 를 본다(재검토 R2-W6).
+// V22.9.166 W1: 수입 명사로 끝나 수입으로 읽힌 글(nlu/transaction-parser.js parseTransaction — ‘알바 80000’·‘재난지원금 250000’)이라도, 이 가계부가 그 낱말을 지출 쪽에만
+// 가르쳐 두었으면 앞 판처럼 지출이다(expenseTaughtIncomeNounV229166) — 사람을 쓰는 가계부(지출 카드 ‘가게’ 의 키워드 ‘알바’·분류 단추로 기억한 지출 키워드)의 ‘알바 80000’ 이
+// 이 판에서 수입으로 바뀌지 않게. 되돌린 뒤의 분류는 지출로 읽었을 때의 기본 분류에서 아래 세 단계로 정한다(앞 판과 같은 결과).
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
-  return safeArray(parsedList).map((p) => {
+  return safeArray(parsedList).map((item) => {
+    const p = expenseTaughtIncomeNounV229166(item, categories)
+      ? { ...item, type: "expense", category: inferCategoryFromMemoV229162(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || "")) || "기타지출" }
+      : item;
     const baseCategory = String(p.category || "");
     const ownText = `${p.raw_text || ""} ${typeof p.keyword_memo === "string" ? p.keyword_memo : p.memo || ""}`;
     const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;

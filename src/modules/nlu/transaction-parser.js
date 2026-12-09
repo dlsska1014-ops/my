@@ -1,5 +1,5 @@
 // @build:imports-start
-import { moneyTokenSpans } from "../client/shared-input-parsers.js";
+import { incomeNounEndV229166, moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
@@ -500,7 +500,13 @@ function parseTransaction(text, payload, folded = false) {
   const params = extractKakaoParams(payload);
   const entityType = normalizeType(params.type || params.transaction_type || params.거래구분 || params.구분);
   const typeDetail = entityType ? null : detectTypeDetail(raw);
-  const type = entityType || typeDetail.type;
+  // V22.9.166 W1: 지출로 읽힌 글이 수입 명사로 끝나는 기록 꼴이면 수입이다(client/shared-input-parsers.js incomeNounEndV229166 — ‘알바 80000’·‘편의점 알바 80000’·
+  // ‘국민연금 수령 600000’ 이 지출로 저장됐다). 구분을 엔티티로 받았거나 구분 낱말·받은 말·준 말·쓰는 말·카드 결제로 정해진 글은 그대로다(그 함수가 그런 글을 모두 뺀다).
+  // 웹 빠른 입력(quickSmartInputController)도 같은 함수에 같은 글을 넘겨 같은 구분을 고른다. 분류·메모는 아래에서 뒤집은 구분으로 읽는다(수입 규칙).
+  // 뒤집은 해석에는 type_reason 을 남긴다 — 가계부가 그 낱말을 지출 쪽에만 가르쳐 두었는지 보는 쪽(settings/payment-assets.js expenseTaughtIncomeNounV229166)이 이 판정으로
+  // 수입이 된 줄만 알아보게(엔티티·구분 낱말·받은 말로 수입인 줄에는 없다). 저장 칸은 아니다(저장 행은 칸을 골라 만든다).
+  const incomeNounEnd = !entityType && typeDetail.type === "expense" && incomeNounEndV229166(raw);
+  const type = entityType || (incomeNounEnd ? "income" : typeDetail.type);
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
 
   const entityAmountValue = params.amount || params.amount_text || params.금액;
@@ -535,6 +541,7 @@ function parseTransaction(text, payload, folded = false) {
     payment_method: paymentMethod,
     transaction_date: transactionDate,
     ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : {}),
+    ...(incomeNounEnd ? { type_reason: "income_noun_end" } : {}),
   };
 }
 

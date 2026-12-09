@@ -106,7 +106,7 @@ const fromAsset = (source, name) => {
 };
 const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns"];
 const homeOld = await assetText("/assets/mobile-home-v22993.js");
-const homeNew = await assetText("/assets/mobile-home-v229165.js");
+const homeNew = await assetText("/assets/mobile-home-v229166.js");
 function webFunctions(source) {
   const context = vm.createContext({});
   vm.runInContext(WEB_FNS.map((name) => fromAsset(source, name)).join("\n") + "\n;globalThis.__fns={normalizeInputText,quickAmountCount,parseMobileAmountText};", context);
@@ -144,9 +144,10 @@ function corpus() {
     "운동화 89000", "충전기 25000", "참기름 12000", "들기름 15000", "버스킹 5000", "커피 4​500", "ＫＴＸ 59800", "커피　4500");
   return [...out, ...CURRENCY, ...NOT_FOREIGN];
 }
-const INTENDED = /[​-‍⁠﻿　！-～]|운동화|충전기|참기름|들기름|버스킹/;
+const INTENDED = /[​-‍⁠﻿　！-～]|운동화|충전기|참기름|들기름|버스킹|아이폰/;
 // 옛 번들(73d2f48) 의 parseMultipleTransactions 출력 해시(의도한 차이 문장을 뺀 모음, 장면 시계 2026-07-15). 해석기를 일부러 바꾸면 새로 적는다.
-const OLD_PARSER_DIGEST = "33ff7496e7a157067248edd8dd5459fb8007235c0672fc8ea0b25bf5bca17f56";
+// V22.9.166 W3: ‘아이폰 케이스 15000’ 이 기타지출에서 쇼핑이 되어(낱말 표에 아이폰) 의도한 차이 문장에 넣고, 그 한 문장을 뺀 모음의 해시로 다시 적었다(옛 번들 출력도 같은 값).
+const OLD_PARSER_DIGEST = "1b7321825b6c31fb8b220d040e73686e8f3395a2e8ece4d4226c3464e7a3155b";
 const parserLine = (text, value) => `${JSON.stringify(text)}\t${JSON.stringify(value)}`;
 function oldParserLines(sentences) {
   let dir = "";
@@ -313,7 +314,7 @@ await section("공지 띠", async () => {
     ok(!(await pub("/kakao-guide")).includes("abNoticeBand"), "공지 빈칸뿐인 NOTICE_TEXT 는 그리지 않는다");
     fx.env.NOTICE_TEXT = "점검 안내";
     const health = await app.fetch(new Request(`${BASE}/health`), fx.env, ctx);
-    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229165.js`), fx.env, ctx);
+    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229166.js`), fx.env, ctx);
     ok(!String(health.headers.get("content-type")).includes("text/html") && !(await health.text()).includes("abNoticeBand") && !(await asset.text()).includes("abNoticeBand"), "공지 HTML 이 아닌 답(/health·자산)에는 붙이지 않는다");
   });
 });
@@ -331,7 +332,7 @@ await section("문의 메뉴", async () => {
 // ── R-16 분류 예외·보이지 않는 글자 ─────────────────────────────────────────
 await section("R-16 분류 예외", async () => {
   const oldRules = rulesFrom(await assetText("/assets/ab-category-rules-v22993.js"));
-  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229165.js"));
+  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229166.js"));
   ok(Array.isArray(oldRules) && Array.isArray(newRules) && oldRules.length === newRules.length, "R-16 옛(v22993)·새(v22995) 분류 규칙 자산을 읽는다");
   const cat = (rules, text) => inferInputCategory(normalizeInputText(text).toLowerCase(), "expense", rules) || "";
   for (const [word, pair] of [["운동화 89000", "운동 50000"], ["충전기 25000", "전기요금 30000"], ["참기름 12000", "기름 50000"], ["들기름 15000", "기름 50000"], ["버스킹 5000", "버스 1500"]]) {
@@ -380,7 +381,7 @@ await section("옛·새 대조", async () => {
   const others = sentences.filter((text) => !CURRENCY.includes(text));
   ok(others.every((text) => !foreignCurrencyAmountIn(text)), `통화 문장 30개 밖의 ${others.length}문장은 외화 되묻기에 걸리지 않는다(카카오 입구의 새 분기는 이 판정 하나다)`);
   const intended = sentences.filter((text) => INTENDED.test(text));
-  ok(intended.length === 9 && intended.every((text) => /운동화|충전기|참기름|들기름|버스킹|＄|[​　]|ＫＴＸ/.test(text)), `의도한 차이 문장은 R-16 낱말·폭 0·전각 문장뿐이다(${intended.length}개)`);
+  ok(intended.length === 10 && intended.every((text) => /운동화|충전기|참기름|들기름|버스킹|아이폰|＄|[​　]|ＫＴＸ/.test(text)), `의도한 차이 문장은 R-16 낱말·폭 0·전각 문장·V22.9.166 W3 낱말(아이폰 — 쇼핑)뿐이다(${intended.length}개)`);
   const fold = await withClock("2026-07-15", () => [["커피 4​500", "커피 4500"], ["ＫＴＸ 59800", "KTX 59800"], ["커피　4500", "커피 4500"]].every(([wide, plain]) => { const read = (text) => JSON.stringify(parseMultipleTransactions(text, {}).map(({ raw_text, ...row }) => row)); return read(wide) === read(plain); }));
   ok(fold, "의도한 차이(폭 0·전각) 문장은 새 해석에서 반각·폭 0 없는 문장과 똑같이 읽힌다(원문 raw_text 만 그대로 남는다)");
 });

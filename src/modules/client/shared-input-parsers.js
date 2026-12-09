@@ -1,5 +1,7 @@
 // @build:imports-start
-import { foldInputWidth, foreignCurrencyAmountIn, normalizeInputText } from "./shared-input-nlu.js";
+import {
+  cleanInputMemo, detectInputPayment, foldInputWidth, foreignCurrencyAmountIn, normalizeInputText,
+} from "./shared-input-nlu.js";
 // @build:imports-end
 
 export function parseMobileAmountText(text = "") {
@@ -286,6 +288,60 @@ function quickLoanInterestIncome(text, type) {
   return true;
 }
 
+// V22.9.166 W1(전체 점검 12-09 P1-1): 수입 명사로 끝나는 기록이 지출로 저장됐다 — ‘알바 80000’·‘월급날 3200000’·‘퇴직금 15000000’·‘실업급여 1800000’·‘지원금 250000’ 이 기타지출,
+// ‘편의점 알바 80000’ 이 지출 [편의점]. 위 transactionTypeFromText 의 수입 낱말은 ‘홀로 선 낱말’ 목록(월급·급여·보너스·배당 …)에 있는 말만 보기 때문이다(그 함수는 화면
+// 자산에 그대로 실려 바꾸지 않는다). 이 함수는 그 판정이 지출을 낸 글에서 꼴 하나만 수입으로 읽는다 — 부르는 쪽(서버 nlu/transaction-parser.js parseTransaction·화면
+// quickSmartInputController)이 지출로 읽힌 글에만 부르고, 참이면 수입으로 바꾼다. 서버와 화면이 같은 글(정규화한 한 건)을 넘겨 같은 답을 받는다.
+// 참인 꼴: 다듬은 메모(금액·날짜·결제수단·명령 말을 뺀 것 — cleanInputMemo)의 마지막 낱말이 수입 명사로 끝나고(우리말은 뒤 낱말이 중심이다 — ‘편의점 알바’ 는 알바,
+// ‘알바 점심’ 은 점심), 글에 쓰는 말·주는 쪽의 말이 없고, 결제수단이 카드·간편결제·계좌로 읽히지 않을 때다. 막는 쪽은 넓게 잡는다 — 막힌 글은 예전처럼 지출이다.
+//  ① 수입 명사(noun): 알바·아르바이트·월급날·주급·퇴직금·인센티브·성과금·실업급여·지원금·장려금·이자수익·판매수익·수익금·당첨금·배당금. 넣지 않은 말(지금 동작 그대로):
+//     연금·보험금(내는 돈으로도 흔히 쓴다)·장학금·상금(비상금)·용돈(이미 있는 규칙).
+//  ② ‘수령’(receipt): 마지막 낱말이 ‘수령’ 이고 그 앞 낱말이 금·급여·수당·이자·월급·보너스·배당으로 끝날 때(‘국민연금 수령 600000’·‘보험금 수령 300000’·붙여 쓴 ‘보험금수령’).
+//     ‘택배 수령 3000’·‘상품권 수령’ 은 아니다.
+//  ③ 쓰는 말(spend — 하나라도 있으면 지출 그대로): 지출·결제·구매·구입·계산·샀·썼·쓴·긁·냈·낸·납부·납입·출금·송금·이체·보내·줬·드림·지급·나감·빠져·사용·지불·갚·상환과 그 활용 꼴
+//     (‘보냈·보냄·보낸’ 은 ‘냈·냄·낸’ 에 걸려 따로 적지 않는다).
+//     위 판정이 낱말 목록 없이도 지출로 정하는 말(수수료·중개료·배송비, 용돈·세뱃돈(주는 말 갈래), 무이자·대출/카드/할부/연체 이자, 적금·예금·저축·투자 + 입금)도 여기 넣어,
+//     뒤집는 글이 그 판정의 마지막 기본값(지출)에서만 나오게 한다(검사가 견준다 — 그 판정에 지출 갈래를 더하면 여기도 더한다). 받지 못한 말(못 받·안 받·미수령·체불 — ‘미지급’ 은 ‘지급’ 에 걸린다)과
+//     돌려준 말(반납·환수)도 뒤집지 않는다. ‘지급’ 은 받은 쪽의 말이기도 하지만(‘실업급여 지급’) 준 쪽일 수 있어 그대로 둔다.
+//     받은 말(입금됨·입금됐·들어왔·들어옴·받았·받음 — 메모 다듬기가 지우는 말)이 든 글도 지금 길 그대로다: 위 판정이 수입으로 읽는 말(받았어·받음·들어옴)은 이 함수에 오지
+//     않고, 읽지 못하는 말(‘지원금 30만원 입금됨’·‘알바 80000 들어왔어’)은 카카오 안전망이 구분을 되묻는다(그 되묻기를 저장으로 바꾸지 않는다).
+//  ④ 주는 쪽의 말(paid): 사람을 쓰는 쪽(홀로 선 직원·알바생 — ‘직원 퇴직금 15000000’·‘알바생 주급 350000’, 집안일을 맡긴 사람·일 바로 뒤의 알바·주급 — ‘가사도우미 알바’·
+//     ‘베이비시터 주급’·‘청소 알바’·‘아이 돌봄 알바’), 가족·친구 바로 뒤의 지원금(‘부모님 지원금 500000’ — 가족에게 주는 돈의 구분은 결정 대기라 지금 동작 그대로. 시어머니·시아버지·할아버지는 어머니·아버지에 걸린다), 후원·기부·헌금,
+//     계약금·잔금(결정 대기). ‘임직원 인센티브’·‘청소년 지원금’·‘돌봄 지원금’·‘남편 인센티브’ 는 막지 않는다.
+//  ⑤ 결제수단: 카드·체크/신용카드·간편결제(삼성페이·카카오페이·네이버페이·토스 …)·계좌이체로 읽힌 글은 쓴 돈이다(‘지원금 카드 50000’·‘재난지원금 카드로 50000’ 은 지원금 카드로
+//     쓴 돈). 현금은 받은 돈일 수 있어 뒤집는다(‘알바 80000 현금’). 등록 결제수단 이름은 보지 않는다 — 서버 해석과 화면이 같은 판정(detectInputPayment)만 쓴다.
+//  ⑥ 대출 꼴 이자(‘마통 이자수익 3000’ — quickLoanInterestIncome)는 뒤집지 않는다(수입으로 읽으면 카카오·웹이 구분을 되묻는 글이다 — 예전처럼 지출로 저장된다).
+//  ⑦ 그 낱말에 조사가 붙어 있으면 뒤집지 않는다: 메모 다듬기가 떼는 ‘에서·으로·에게·한테’(‘알바한테 80000’ 은 준 돈·‘지원금으로 50000’ 은 그 돈으로 쓴 것)는 원문에서 다시 본다
+//     (tail — 그 낱말의 마지막 자리 뒤가 글자가 아니거나 ‘했어·했다’ 로 끝날 때만. ‘알바했어 80000’ 은 수입이다. 띄어 쓴 조사 ‘지원금 으로 50000’ 도 막는다). 한 글자 조사
+//     (‘지원금이’·‘알바로’)는 메모에 그대로 남아 ①에 맞지 않는다.
+//  ⑧ 메모 끝의 ‘두 번째’~‘열 번째’ 는 떼고 본다(nth): 같은 날 같은 문장을 한 번 더 남길 때 답이 권하는 꼴이다(‘알바 80000 두 번째’ — kakao/response-builders.js
+//     kakaoSameTextExampleV229119). 떼지 않으면 ‘알바 80000’ 은 수입인데 그 예시대로 보낸 글은 지출이 되고, 예시도 구분이 달라 답에서 빠진다. 그 꼴 하나만 뗀다 — 다른
+//     덧붙인 낱말(‘알바 80000 저녁’)·숫자 꼴(‘2번째’)·조사가 붙은 꼴(‘두 번째로’)은 그 낱말이 마지막 낱말이다(지출 그대로).
+// 긴 글(200자 초과)은 보지 않는다(메모 다듬기는 긴 글에서 느리다 — 그런 글은 지금 동작 그대로). 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다(겹친 되풀이 없음).
+// 뒤집은 뒤의 분류는 부르는 쪽이 수입 규칙으로 다시 읽는다(nlu/category-rules.js — 알바·주급·퇴직금·인센티브·성과금은 급여의 ends 칸, 구분 판정은 그 칸을 읽지 않는다).
+// 본문이 화면 자산(홈 스크립트)에 그대로 실린다 — 함께 실리는 foldInputWidth·normalizeInputText·detectInputPayment·moneyTokenSpans·cleanInputMemo·quickLoanInterestIncome 만 부른다.
+function incomeNounEndV229166(text) {
+  const re = incomeNounEndV229166.re || (incomeNounEndV229166.re = {
+    hint: /알바|아르바이트|월급날|주급|퇴직금|인센티브|성과금|실업급여|지원금|장려금|이자수익|판매수익|수익금|당첨금|배당금|수령/,
+    spend: /지출|결제|결재|구매|구입|계산|샀|썼|썻|쓴|쓸|씀|긁|냈|냄|낸|납부|납입|출금|송금|이체|보내|줬|줌|드림|드렸|드린|지급|나감|나갔|나간|빠져|빠짐|빠졌|사용|지불|갚|상환|반납|환수|수수료|중개료|배송비|용돈|세뱃돈|무이자|(?:대출|카드|할부|연체)\s*이자|(?:적금|예금|저축|투자)\s*입금|[못안]\s?받|미수령|체불|입금\s?(?:됨|됐|됬|되)|들어(?:왔|옴|온|오)|받(?:았|음)/,
+    paid: /(?:^|\s)(?:직원|알바생|아르바이트생)들?(?=\s)|(?:도우미|시터|이모님|간병인?|청소|돌봄|가사|이삿짐|심부름)\s?(?:알바|아르바이트|주급)|(?:부모님|엄마|아빠|어머니|아버지|어머님|아버님|장모님|장인어른|할머니|조카|아들|딸|자녀|손주|동생|형|누나|언니|오빠|남편|아내|와이프|친구|가족)\s?지원금|후원|기부|헌금|계약금|잔금/,
+    noun: /(?:알바|아르바이트|월급날|주급|퇴직금|인센티브|성과금|실업급여|지원금|장려금|이자수익|판매수익|수익금|당첨금|배당금)$/,
+    receipt: /(?:금|급여|수당|이자|월급|보너스|배당)\s?수령$/,
+    tail: /^(?:했어|했다)?(?![가-힣A-Za-z])(?!\s(?:에서|으로|에게|한테|로|에)(?:\s|$))/,
+    nth: /\s(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?번째$/,
+  });
+  const raw = String(text || "");
+  if (raw.length > 200 || !re.hint.test(raw) || re.spend.test(raw) || re.paid.test(raw)) return false;
+  const scan = normalizeInputText(foldInputWidth(raw));
+  const pay = detectInputPayment(scan);
+  if ((pay && pay !== "현금") || quickLoanInterestIncome(scan, "income")) return false;
+  const memo = cleanInputMemo(scan, (moneyTokenSpans(scan)[0] || {}).raw || "", "expense", pay, "").replace(re.nth, "");
+  if (!re.noun.test(memo) && !re.receipt.test(memo)) return false;
+  const last = memo.slice(memo.lastIndexOf(" ") + 1);
+  const at = scan.lastIndexOf(last);
+  return at >= 0 && re.tail.test(scan.slice(at + last.length, at + last.length + 6));
+}
+
 // 함수 본문은 그대로 브라우저 자산에 실리므로 설명은 여기 둔다. 마지막의 요일 표현(QA B04)은 명시 날짜보다
 // 뒤에 본다. 주는 월요일에 시작하고, 주 단위 말이 없으면 오늘을 포함해 가장 가까운 지난 그 요일이다.
 // V22.9.78(V77 N-12, 운영자 결정 2026-10-23): 주 없이 ‘지난·저번 금요일’로 쓰면 오늘을 뺀 바로 앞의 그 요일이다
@@ -464,6 +520,9 @@ function quickSmartInputController(config) {
   // 대출 꼴 이자를 지출로 바꿔 채우지 않고 고르게 하는 것은 카카오가 같은 말을 저장하지 않고 수입·지출을 묻기 때문이다(받는 쪽의 이자일 수도 있다). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
   const typeAsk = (text, type) => /(?:결제|승인)\s*취소/.test(text) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(text) ? "cancel" : typeof quickLoanInterestIncome === "function" && quickLoanInterestIncome(text, type) ? "loan" : "";
   const readLine = typed => normalizeInputText(foldInputWidth(typed).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/,""));
+  // V22.9.166 W1: 지출로 읽힌 글이 수입 명사로 끝나는 기록 꼴(incomeNounEndV229166 — ‘알바 80000’·‘편의점 알바 80000’·‘국민연금 수령 600000’)이면 수입으로 고른다.
+  // 서버 해석(parseTransaction — 카카오 기록)과 같은 함수에 같은 글(readLine 으로 다듬은 한 줄)을 넘겨 같은 구분을 낸다. 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
+  const readType = (scan, text) => { const type = config.type(scan); return type === "expense" && typeof incomeNounEndV229166 === "function" && incomeNounEndV229166(text) ? "income" : type; };
   const markers = Object.create(null);
   for (const key of Object.keys(manual)) {
     if (form && document.createElement && form.appendChild) {
@@ -519,7 +578,7 @@ function quickSmartInputController(config) {
     }
     const text=readLine(typed), scan=normalizeInputText(text);
     const value=config.amount(scan), parsedDate=config.date(scan,todayNow());
-    const type=config.type(scan), payment=config.payment(text), category=config.category(text,type);
+    const type=readType(scan,text), payment=config.payment(text), category=config.category(text,type);
     confirmType=typeAsk(text,type);
     const token=moneyTokenSpans(scan)[0]?.raw || "";
     manyAmounts=quickAmountCount(scan)>1;
@@ -619,7 +678,8 @@ function quickSmartInputController(config) {
 }
 // @build:exports-start
 export {
-  explicitDateIntent, moneyTokenSpans, quickAmountCount, quickAmountFieldState, quickInputDate,
-  quickLoanInterestIncome, quickSmartInputController, transactionTypeFromText,
+  explicitDateIntent, incomeNounEndV229166, moneyTokenSpans, quickAmountCount,
+  quickAmountFieldState, quickInputDate, quickLoanInterestIncome, quickSmartInputController,
+  transactionTypeFromText,
 };
 // @build:exports-end

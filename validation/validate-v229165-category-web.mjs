@@ -318,7 +318,7 @@ const W4_ROWS = [
 ];
 const SEARCH_MARK = "(function(){var q=document.getElementById('v8Search');";
 await section("W4 빠른 검색", async () => {
-  const shell = await assetText("/assets/mobile-home-shell-v229165.js");
+  const shell = await assetText("/assets/mobile-home-shell-v229166.js");
   const start = shell.text.indexOf(SEARCH_MARK);
   ok(start > 0, "W4 홈 셸 자산에 빠른 검색 스크립트가 있다");
   if (start < 0) return;
@@ -328,7 +328,7 @@ await section("W4 빠른 검색", async () => {
   const script = `${shell.text.slice(start, tailAt)}})();`;
   parseExpressionAt(script, 0, { ecmaVersion: "latest" });
   ok(!script.includes("(main||x).textContent"), "W4 행 본문의 글 전체(textContent — 화면 읽기 전용 글까지)를 찾지 않는다");
-  const homeJs = await assetText("/assets/mobile-home-v229165.js");
+  const homeJs = await assetText("/assets/mobile-home-v229166.js");
   ok(homeJs.status === 200 && homeJs.text.includes(shell.text.slice(start, tailAt)), "W4 홈 스크립트 자산(mobile-home-v229165)에도 같은 검색 조각이 실린다");
   await fixture(async (fx) => {
     resetIsolate();
@@ -561,7 +561,7 @@ await section("W5 웹 저장(서버)", async () => {
 });
 
 await section("W5 웹 빠른 입력(가짜 브라우저 — 홈 스크립트 자산)", async () => {
-  const home = await assetText("/assets/mobile-home-v229165.js");
+  const home = await assetText("/assets/mobile-home-v229166.js");
   ok(home.text.includes(foreignCurrencyAmountIn.toString()) && home.text.includes(quickLoanInterestIncome.toString()), "W5 홈 스크립트 자산에 판정 함수 두 벌이 그대로 실린다");
   const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth",
     "joinSpacedKoreanAmount", "inputPaymentPatterns", "foreignCurrencyAmountIn", "quickLoanInterestIncome"];
@@ -718,7 +718,7 @@ const r2QuickPage = (homeText) => {
   return { browser, submit, block, after: () => String(browser.fields.after.textContent || ""), type: (text) => { browser.smart.value = text; browser.run("state.apply(false)"); } };
 };
 await section("R2 외화·대출 이자 네 길(카카오 1:1·방·웹 빠른 입력·웹 서버 저장)", async () => {
-  const home = await assetText("/assets/mobile-home-v229165.js");
+  const home = await assetText("/assets/mobile-home-v229166.js");
   await fixture(async (fx) => {
     resetIsolate();
     fx.env.KAKAO_SKILL_SECRET = SECRET;
@@ -855,9 +855,9 @@ await section("R2-W7·W8·W9·두 비용 키워드 세 길(카카오 저장·웹
 // ── 자산: 새 주소 셋·옛 주소의 운영 바이트 ─────────────────────────────────────
 await section("자산 주소", async () => {
   const MOVED = [
-    ["/assets/ab-category-rules-v229162.js", "/assets/ab-category-rules-v229165.js", "87b967adacbe8e237a7f9ad6af9b3fad528986067d3b5681a76bebc643ca14ed"],
-    ["/assets/mobile-home-shell-v229162.js", "/assets/mobile-home-shell-v229165.js", "ae4e40fbbf6ebd4f72e5255c4f3e0732828e6588900820e370d65cbf0518316c"],
-    ["/assets/mobile-home-v229160.js", "/assets/mobile-home-v229165.js", "300c8e30cb3cc9e8f5b901ca23da9d86dd2c8123fc6c77cb25ed10c09184e5e5"],
+    ["/assets/ab-category-rules-v229162.js", "/assets/ab-category-rules-v229166.js", "87b967adacbe8e237a7f9ad6af9b3fad528986067d3b5681a76bebc643ca14ed"],
+    ["/assets/mobile-home-shell-v229162.js", "/assets/mobile-home-shell-v229166.js", "ae4e40fbbf6ebd4f72e5255c4f3e0732828e6588900820e370d65cbf0518316c"],
+    ["/assets/mobile-home-v229160.js", "/assets/mobile-home-v229166.js", "300c8e30cb3cc9e8f5b901ca23da9d86dd2c8123fc6c77cb25ed10c09184e5e5"],
   ];
   for (const [oldPath, newPath, oldSha] of MOVED) {
     const fresh = await assetText(newPath);
@@ -867,12 +867,12 @@ await section("자산 주소", async () => {
     ok(old.status === 200 && sha(old.text) === oldSha, `자산 옛 주소 ${oldPath} 는 운영 바이트 그대로(${old.status} ${sha(old.text).slice(0, 12)})`);
     ok(sha(fresh.text) !== oldSha, `자산 ${newPath} 는 옛 바이트와 다르다`);
   }
-  const rules = await assetText("/assets/ab-category-rules-v229165.js");
+  const rules = await assetText("/assets/ab-category-rules-v229166.js");
   const oldRules = await assetText("/assets/ab-category-rules-v229162.js");
   ok(rules.text.includes("\"로블록스\"") && !oldRules.text.includes("\"로블록스\""), "자산 새 분류 규칙 주소에만 새 낱말이 있다");
   await fixture(async (fx) => {
     const home = await page(fx, "/app?household_id=house-home&month=2026-07");
-    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229165.js"') && !String(home.html).includes("mobile-home-shell-v229162.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
+    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229166.js"') && !String(home.html).includes("mobile-home-shell-v229162.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
   });
 });
 
