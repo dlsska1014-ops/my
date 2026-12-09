@@ -12,8 +12,8 @@ Copyright (c) 2026 말해가계부(malhaebook.com) 운영자. All rights reserve
 3. 이 조건은 GitHub 이용약관이 허용하는 이용(GitHub 안에서 보기·포크 등)이나 법률이 허용하는
    이용(정당한 범위의 인용 등)을 막지 않습니다. 포크한 사본에 들어 있는 이 저장소의 내용에도
    이 조건이 그대로 적용됩니다.
-4. 다른 사람이 권리를 가진 것은 각자의 라이선스를 따릅니다. 목록과 원문은
-   THIRD_PARTY_NOTICES.md 에 있습니다.
+4. 다른 사람이 권리를 가진 것은 각자의 라이선스를 따릅니다. 그 목록과 각 라이선스 원문이
+   있는 곳은 THIRD_PARTY_NOTICES.md 에 적어 두었습니다.
 
 이용 허락이 필요하면 admin@malhaebook.com 또는 카카오톡 채널 ‘말해가계부’(https://pf.kakao.com/_WpNXX)로 문의해 주세요.
 
@@ -35,6 +35,6 @@ holder, except for the third-party material in item 4.
    and forking on GitHub) or by applicable law (such as quotation within fair limits).
    These terms continue to apply to this repository's material in any fork.
 4. Third-party material remains under its own license. See THIRD_PARTY_NOTICES.md for the
-   list and the license texts.
+   list of third-party material and where to find each license text.
 
 For permission, please contact admin@malhaebook.com or the KakaoTalk channel "말해가계부" (https://pf.kakao.com/_WpNXX).
