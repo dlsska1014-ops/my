@@ -392,8 +392,9 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // 두 답 모두 record_guard 표시(되묻기 — kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다.
   // 이 판 또는 뒤 판: 띄어 쓴 건물 번호 되묻기의 예시(‘예: 101동 관리비 50000원’ — building.number = 받은 글의 1~4자리 수, building.word = ‘동’·‘호’ 둘 가운데
   // 하나, request-guards.js kakaoGuardNewV229165). 수와 정해진 낱말뿐이라 판정 낱말이 들 수 없고, 답은 record_guard 표시(되묻기)라 관제가 글을 읽지 않는다.
-  // 그 뒤 판: 낱말 조각과 섞인 맨 금액 되묻기의 예시(‘예: 2080치약 4500’ — bareAmountExample: 받은 글의 맨 금액을 바로 뒤 낱말 조각에 붙여 쓴 사용자 글(40자 안,
-  // 한 건으로 읽히고 안전망·금액 상한에 걸리지 않을 때만) 또는 고정 예문, request-guards.js kakaoGuardNewV229166). 사용자 글은 봇의 말이 아니라 예시 줄로 빼도 봇 안내를
+  // 그 뒤 판: 낱말 조각과 섞인 맨 금액 되묻기의 예시(‘예: 2080치약 4500’ — bareAmountExample: 받은 글의 맨 금액을 바로 뒤 낱말 조각에 붙여 쓴 사용자 글, 또는 이름 뒤에 온
+  // 수를 이름에 붙이고 맨 금액을 뒤에 둔 사용자 글(‘맥주500 4500’) — 둘 다 40자 안, 한 건으로 읽히고 안전망·금액 상한에 걸리지 않을 때만이고 저장했다는 말이 든 글은 쓰지 않는다 —
+  // 또는 고정 예문, request-guards.js kakaoGuardNewV229166. 답 글을 만드는 곳은 한 곳이고 예시 줄의 자리는 이 식 하나다). 사용자 글은 봇의 말이 아니라 예시 줄로 빼도 봇 안내를
   // 놓치지 않고, 답은 record_guard 표시(되묻기 — kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다.
   const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample"];
   const choices = ["네", "아니요"];
