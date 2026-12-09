@@ -517,9 +517,11 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 저장소 요청은 늘지 않는다(이미 읽은 카드 목록만 본다).
 function expenseTaughtIncomeNounV229166(p, categories) {
   if (p?.type !== "income" || p.type_reason !== "income_noun_end" || !safeArray(categories).length) return false;
-  const memo = normalizeText(p.memo || "").toLowerCase();
   // 수입 명사 목록은 그 판정 함수의 것 한 벌이다(처음 부를 때 만들어 함수에 붙여 둔다 — 아직 없으면 빈 글로 한 번 불러 만든다).
-  const noun = (incomeNounEndV229166.re || (incomeNounEndV229166(""), incomeNounEndV229166.re)).noun.exec(memo);
+  const re = incomeNounEndV229166.re || (incomeNounEndV229166(""), incomeNounEndV229166.re);
+  // 메모 끝의 ‘두 번째’~‘열 번째’ 는 그 판정처럼 떼고 본다(nth — ‘알바 80000 두 번째’ 의 수입 명사 자리는 ‘알바’ 다. 떼지 않으면 가르친 가계부에서 이 글만 수입이 된다).
+  const memo = normalizeText(p.memo || "").toLowerCase().replace(re.nth, "");
+  const noun = re.noun.exec(memo);
   if (!noun) return false;
   const taught = (type) => safeArray(categories).some((c) => c?.name && (c.type || "expense") === type && [...normalizeCategoryKeywords(c.keywords || ""), c.name].some((term) => {
     const key = normalizeText(term).toLowerCase();

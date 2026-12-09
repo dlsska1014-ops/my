@@ -8,12 +8,15 @@
 //     가계부가 그 낱말을 지출 쪽에만 가르쳐 두었으면(지출 카드의 키워드 ‘알바’·분류 단추로 기억한 지출 키워드) 카카오 저장은 앞 판처럼 지출이다
 //     (settings/payment-assets.js expenseTaughtIncomeNounV229166 — 꾸밈말에만 걸친 키워드·수입 쪽에도 가르친 낱말·‘…수령’ 꼴은 수입 그대로). 그 판정으로 수입이 된 해석에만
 //     표식(type_reason)이 남아, 구분 낱말·엔티티·웹에서 고른 구분으로 수입인 글은 가르친 낱말이 있어도 그대로다.
+//     메모 끝의 ‘두 번째’~‘열 번째’ 는 떼고 본다 — 같은 날 같은 문장을 한 번 더 남길 때 답이 권하는 꼴(‘알바 80000 두 번째’)이 ‘알바 80000’ 과 같은 구분이어야 그 예시가
+//     답에 나오고, 따라 보낸 글이 같은 구분으로 저장된다(운영에만 있는 유니크 인덱스를 흉내 낸 픽스처로 본다). 다른 덧붙인 낱말·숫자 꼴·조사가 붙은 꼴은 그대로다.
 //  W2 분류 우선순위(낱말 표만): 반려동물 낱말 바로 뒤의 다른 분류 낱말(고양이·강아지 × 간식·병원·미용 … 띄어 쓴 꼴·붙여 쓴 꼴)·생신·‘선물 샀/구매/주문’·‘쿠팡 와우’.
 //  W3 흔한 지출 낱말(CATEGORY_WORDS_V229166 — 긴 말은 부분 일치, 두 글자 말은 ends·tail, 겹치는 말은 except). 금액 읽기는 앞 판과 같다(행의 금액·건수).
 //     이 판이 규칙 표에 더한 낱말은 하나도 빠짐없이, 그 낱말 하나를 빼면 달라지는 문장이 카카오 저장 표에 있다(T_WORDS·T_EACH).
 //  자산: 바뀐 세 주소만 v229166(분류 규칙·홈 셸·홈 스크립트), 옛 v229165 세 주소는 운영 바이트 그대로.
 // 표의 문장은 직접 지은 것이다. 판 이름 글자는 적지 않는다.
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { parse, parseExpressionAt } from "../tools/vendor/acorn.mjs";
 import { app, BASE, ctx, fixture, intercept, page, post, api, putSetting } from "./lib-audit-v22934.mjs";
@@ -57,7 +60,8 @@ async function say(fx, utterance, { user = BIN, room = "", gap = 180, params = {
   for (let round = 0; round < 8 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
   const added = fx.db.transactions.filter((row) => !before.has(row.id));
   const text = (data?.template?.outputs || []).map((o) => o.simpleText?.text || o.textCard?.description || o.textCard?.title || o.basicCard?.description || o.basicCard?.title || "").join("\n");
-  return { added, text, rows: added.map(rowOf), saved: added.map((row) => `${row.type}/${row.category}`).join(",") };
+  const quick = (data?.template?.quickReplies || []).map((item) => String(item?.messageText || ""));
+  return { added, text, quick, rows: added.map(rowOf), saved: added.map((row) => `${row.type}/${row.category}`).join(",") };
 }
 // 문장마다 모든 표와 시계를 처음 상태로 되돌린다 — 앞 문장의 대화 상태(되묻기·수정 창)·저장 기록·같은 기록 막기가 다음 문장에 번지지 않는다.
 const snapshot = (fx) => { const tables = {}; for (const [name, rows] of Object.entries(fx.db)) if (Array.isArray(rows)) tables[name] = structuredClone(rows); return { tables, now: globalThis.__AB_QA_FIXED_NOW_MS }; };
@@ -119,6 +123,9 @@ const W1_BLOCKED = [
   "알바 80000 계좌이체",
   // 대출 꼴 이자
   "마통 이자수익 3000",
+  // ‘N 번째’ 끝말: 답이 권하는 꼴(두~열, 낱말 뒤에 띄어 쓴 꼴)만 뗀다 — 숫자 꼴·조사가 붙은 꼴·목록 밖의 수·수입 명사가 마지막 낱말이 아닌 글·막는 말이 든 글은 그대로
+  "알바 80000 2번째", "알바 80000 두 번째로", "알바 80000 열한 번째", "알바 80000 첫 번째", "알바 80000 스무 번째", "두 번째 80000", "알바 두 번째 날 점심 8000", "알바 점심 8000 두 번째",
+  "알바 80000 카드 두 번째", "직원 알바 80000 두 번째", "알바한테 80000 두 번째", "연금 800000 두 번째", "택배 수령 3000 두 번째", "알바 80000 저녁", "주말알바두 번째 80000",
 ];
 // 뒤집는 글(그 밖 — 수입 명사 15개의 맨 꼴은 W1_NOUNS 로 본다)
 const W1_FLIPPED = [
@@ -129,6 +136,9 @@ const W1_FLIPPED = [
   // ‘수령’ 꼴
   "국민연금 수령 600000", "보험금 수령 300000", "보험금수령 300000", "실업급여 수령 1800000", "야근수당 수령 200000", "적금이자 수령 30000", "월급 수령 3000000", "연말보너스 수령 500000",
   "주식배당 수령 45000", "보험금 수령했어 300000",
+  // ‘N 번째’ 끝말(두~열 — 수마다 한 문장. ‘일곱’ 은 금액 뒤에 오면 금액 읽기가 날 수로 읽어 금액 앞에 둔다 — 앞 판부터)
+  "알바 80000 두 번째", "알바 80000 세 번째", "알바 80000 네 번째", "주급 300000 다섯 번째", "퇴직금 15000000 여섯 번째", "지원금 일곱 번째 250000", "장려금 500000 여덟 번째",
+  "당첨금 50000 아홉 번째", "인센티브 500000 열 번째", "알바 두번째 80000", "알바했어 80000 두 번째", "국민연금 수령 600000 두 번째", "보험금수령 300000 세 번째",
 ];
 const w1ContractFalse = () => [...W1_NOUNS.flatMap(([noun]) => W1_SPEND.map((word) => `${word} ${noun} 50000`)), ...W1_FAMILY.map((who) => `${who} 지원금 300000`), ...W1_BLOCKED];
 const w1ContractTrue = () => [...W1_NOUNS.map(([noun]) => `${noun} 50000`), ...W1_FLIPPED];
@@ -554,6 +564,54 @@ const T_MORE = [
   ["후원 지원금 30000", "지출/경조사/선물/30000/2026-12-09/후원 지원금/"],
   ["헌금 지원금 50000", "지출/기타지출/50000/2026-12-09/헌금 지원금/"],
 ];
+// W1 ‘N 번째’ 끝말: 수입 명사 뒤의 ‘두 번째’~‘열 번째’ 는 떼고 본다(답이 권하는 꼴) — 그 밖의 꼴은 앞 판 그대로
+const T_NTH = [
+  // 수입 명사 뒤 ‘N 번째’ 끝말(같은 날 같은 문장을 한 번 더 남길 때 답이 권하는 꼴 — 수입)
+  ["알바 80000 두 번째", "수입/급여/80000/2026-12-09/알바 두 번째/"],
+  ["알바 80000 세 번째", "수입/급여/80000/2026-12-09/알바 세 번째/"],
+  ["알바 80000 네 번째", "수입/급여/80000/2026-12-09/알바 네 번째/"],
+  ["주급 300000 다섯 번째", "수입/급여/300000/2026-12-09/주급 다섯 번째/"],
+  ["퇴직금 15000000 여섯 번째", "수입/급여/15000000/2026-12-09/퇴직금 여섯 번째/"],
+  ["지원금 일곱 번째 250000", "수입/기타수입/250000/2026-12-09/지원금 일곱 번째/"],
+  ["장려금 500000 여덟 번째", "수입/기타수입/500000/2026-12-09/장려금 여덟 번째/"],
+  ["당첨금 50000 아홉 번째", "수입/기타수입/50000/2026-12-09/당첨금 아홉 번째/"],
+  ["인센티브 500000 열 번째", "수입/급여/500000/2026-12-09/인센티브 열 번째/"],
+  ["알바 두번째 80000", "수입/급여/80000/2026-12-09/알바 두번째/"],
+  ["알바 두 번째 80000", "수입/급여/80000/2026-12-09/알바 두 번째/"],
+  ["알바했어 80000 두 번째", "수입/급여/80000/2026-12-09/알바 두 번째/"],
+  ["편의점 알바 80000 두 번째", "수입/급여/80000/2026-12-09/편의점 알바 두 번째/"],
+  ["어제 알바 80000 두 번째", "수입/급여/80000/2026-12-08/알바 두 번째/"],
+  ["알바 80000 현금 두 번째", "수입/급여/80000/2026-12-09/알바 두 번째/현금"],
+  ["국민연금 수령 600000 두 번째", "수입/기타수입/600000/2026-12-09/국민연금 수령 두 번째/"],
+  ["보험금수령 300000 세 번째", "수입/기타수입/300000/2026-12-09/보험금수령 세 번째/"],
+  ["배당금 45000 두 번째", "수입/이자배당/45000/2026-12-09/배당금 두 번째/"],
+  ["판매수익 120000 두 번째", "수입/부업/매출/120000/2026-12-09/판매수익 두 번째/"],
+  // ‘N 번째’ 가 붙어도 지금 동작 그대로(지출·예전부터 수입·되묻기)
+  ["커피 4500 두 번째", "지출/카페/간식/4500/2026-12-09/커피 두 번째/"],
+  ["점심 8000 세 번째", "지출/외식/8000/2026-12-09/점심 세 번째/"],
+  ["월급 3000000 두 번째", "수입/급여/3000000/2026-12-09/월급 두 번째/"],
+  ["용돈 50000 두 번째", "수입/용돈/50000/2026-12-09/용돈 두 번째/"],
+  ["알바 두 번째 날 점심 8000", "지출/외식/8000/2026-12-09/알바 두 번째 날 점심/"],
+  ["알바 점심 8000 두 번째", "지출/외식/8000/2026-12-09/알바 점심 두 번째/"],
+  ["두 번째 80000", "지출/기타지출/80000/2026-12-09/두 번째/"],
+  ["알바 80000 두 번째 냈어", "지출/기타지출/80000/2026-12-09/알바 두 번째/"],
+  ["지출 알바 80000 두 번째", "지출/기타지출/80000/2026-12-09/알바 두 번째/"],
+  ["지원금 카드 50000 두 번째", "지출/기타지출/50000/2026-12-09/지원금 두 번째/카드"],
+  ["알바 80000 2번째", "지출/기타지출/80000/2026-12-09/알바 2번째/"],
+  ["알바 80000 두 번째로", "지출/기타지출/80000/2026-12-09/알바 두 번째로/"],
+  ["알바 80000 열한 번째", "지출/기타지출/80000/2026-12-09/알바 열한 번째/"],
+  ["알바 80000 첫 번째", "지출/기타지출/80000/2026-12-09/알바 첫 번째/"],
+  ["알바 80000 저녁", "지출/외식/80000/2026-12-09/알바 저녁/"],
+  ["직원 알바 80000 두 번째", "지출/기타지출/80000/2026-12-09/직원 알바 두 번째/"],
+  ["알바한테 80000 두 번째", "지출/기타지출/80000/2026-12-09/알바 두 번째/"],
+  ["청소 알바 50000 두 번째", "지출/생활용품/50000/2026-12-09/청소 알바 두 번째/"],
+  ["부모님 지원금 500000 두 번째", "지출/기타지출/500000/2026-12-09/부모님 지원금 두 번째/"],
+  ["연금 800000 두 번째", "지출/저축/투자/800000/2026-12-09/연금 두 번째/"],
+  ["보험금 300000 두 번째", "지출/보험/300000/2026-12-09/보험금 두 번째/"],
+  ["택배 수령 3000 두 번째", "지출/쇼핑/3000/2026-12-09/택배 수령 두 번째/"],
+  ["마통 이자수익 3000 두 번째", "지출/기타지출/3000/2026-12-09/마통 이자수익 두 번째/"],
+  ["지원금 30만원 입금됨 두 번째", "답:수입인지 지출인지 헷갈려서 아직 저장하지 않았어"],
+];
 // W1 설계 묶음(지시서의 문장)
 const T_DESIGN = [
   // 수입 낱말(맨 꼴)
@@ -921,8 +979,8 @@ const T_EACH = [
   // W3 세금/수수료 — 카드연회비(메모가 한 낱말이 아닌 꼴)
   ["올해 카드연회비 15000", "지출/세금/수수료/15000/2026-12-09/올해 카드연회비/"],
 ];
-const KAKAO_TABLES = [["W1 수입 꼴", T_INCOME], ["W1 지나침", T_KEEP], ["W1 받은 말", T_ARRIVE], ["W1 막는 말", T_MORE], ["W1 설계", T_DESIGN], ["W2 우선순위", T_ORDER], ["W2·W3 낱말", T_WORDS],
-  ["W2·W3 낱말 하나씩", T_EACH]];
+const KAKAO_TABLES = [["W1 수입 꼴", T_INCOME], ["W1 지나침", T_KEEP], ["W1 받은 말", T_ARRIVE], ["W1 막는 말", T_MORE], ["W1 ‘N 번째’", T_NTH], ["W1 설계", T_DESIGN], ["W2 우선순위", T_ORDER],
+  ["W2·W3 낱말", T_WORDS], ["W2·W3 낱말 하나씩", T_EACH]];
 // 긴 글: 200자를 넘으면 이 판의 판정은 보지 않는다(앞 판 그대로 지출).
 const LONG_OVER = `친구 소개로 간 ${"아주 ".repeat(60)}먼 동네 편의점 주말 알바 80000`;
 const LONG_UNDER = `친구 소개로 간 ${"아주 ".repeat(30)}먼 동네 편의점 주말 알바 80000`;
@@ -946,7 +1004,8 @@ const TAUGHT = [
   ["지출 카드 ‘가게’ 의 키워드 알바·주급(사람을 쓰는 가계부 — 앞 판 그대로 지출)", { custom_categories: [{ name: "가게", type: "expense", keywords: ["알바", "주급"] }] }, [
     ["알바 80000", "expense/가게"], ["알바 80010 현금", "expense/가게"], ["알바했어 80020", "expense/가게"], ["어제 알바 80030", "expense/가게"], ["편의점 알바 80100", "expense/가게"],
     ["쿠팡 주급 350000", "expense/가게"], ["주말알바 120000", "expense/가게"], ["알바 80500 커피 4500", "expense/가게,expense/카페/간식"], ["알바 점심 8000", "expense/가게"],
-    ["퇴직금 15000000", "income/급여"], ["교통지원금 100000", "income/기타수입"], ["수입 알바 80400", "income/급여"], ["국민연금 수령 600000", "income/기타수입"]]],
+    ["알바 80600 두 번째", "expense/가게"], ["주급 300600 세 번째", "expense/가게"], ["알바 두 번째 80610", "expense/가게"], // ‘N 번째’ 끝말도 그 판정처럼 떼고 본다
+    ["퇴직금 15000000", "income/급여"], ["퇴직금 15000100 두 번째", "income/급여"], ["교통지원금 100000", "income/기타수입"], ["수입 알바 80400", "income/급여"], ["국민연금 수령 600000", "income/기타수입"]]],
   ["기억한 지출 키워드 외식[알바]", { category_keywords: { "expense::외식": ["알바"] } }, [
     ["알바 80000", "expense/외식"], ["편의점 알바 80100", "expense/외식"], ["주말알바 120000", "expense/외식"], ["주급 300000", "income/급여"], ["지원금 250000", "income/기타수입"]]],
   ["지출 카드 이름이 ‘알바’", { custom_categories: [{ name: "알바", type: "expense", keywords: [] }] }, [
@@ -959,13 +1018,13 @@ const TAUGHT = [
     ["편의점 알바 80100", "expense/가게"], ["gs편의점 알바 70000", "expense/편의점"], ["알바 80000", "income/급여"], ["주말 알바 120000", "income/급여"], ["편의점 주말 알바 90000", "income/급여"]]],
   // 꾸밈말에만 걸친 키워드는 막지 않는다 — 메모 끝의 수입 명사 자리에 걸쳐야 한다
   ["지출 카드 ‘생활’ 의 키워드 편의점·쿠팡(꾸밈말)", { custom_categories: [{ name: "생활", type: "expense", keywords: ["편의점", "쿠팡"] }] }, [
-    ["알바 80000", "income/급여"], ["편의점 알바 80100", "income/급여"], ["쿠팡 주급 350000", "income/급여"], ["편의점 3000", "expense/생활"]]],
+    ["알바 80000", "income/급여"], ["편의점 알바 80100", "income/급여"], ["쿠팡 주급 350000", "income/급여"], ["편의점 알바 80800 두 번째", "income/급여"], ["편의점 3000", "expense/생활"]]],
   ["기억한 지출 키워드 교통[교통]·외식[주말](꾸밈말)", { category_keywords: { "expense::교통": ["교통"], "expense::외식": ["주말"] } }, [
     ["교통지원금 100000", "income/기타수입"], ["주말알바 120000", "income/급여"]]],
   ["지출 카드 ‘가게’ 의 키워드 알바비(다른 낱말)", { custom_categories: [{ name: "가게", type: "expense", keywords: ["알바비"] }] }, [["알바 80000", "income/급여"]]],
   // 수입 쪽에도 가르친 낱말은 수입이다
   ["수입 카드 ‘부수입’ 의 키워드 알바", { custom_categories: [{ name: "부수입", type: "income", keywords: ["알바"] }] }, [
-    ["알바 80000", "income/부수입"], ["편의점 알바 80100", "income/부수입"], ["주급 300000", "income/급여"], ["알바 점심 8000", "expense/외식"]]],
+    ["알바 80000", "income/부수입"], ["편의점 알바 80100", "income/부수입"], ["알바 80700 두 번째", "income/부수입"], ["주급 300000", "income/급여"], ["알바 점심 8000", "expense/외식"]]],
   ["수입 카드 부수입[알바] + 지출 카드 가게[알바]", { custom_categories: [{ name: "부수입", type: "income", keywords: ["알바"] }, { name: "가게", type: "expense", keywords: ["알바"] }] }, [
     ["알바 80000", "income/부수입"], ["알바 점심 8000", "expense/가게"], ["지출 알바 80300", "expense/가게"]]],
   ["기억한 수입 키워드 용돈[지원금]", { category_keywords: { "income::용돈": ["지원금"] } }, [["지원금 250000", "income/용돈"], ["재난지원금 250100", "income/용돈"]]],
@@ -995,7 +1054,16 @@ await section("W1 판정 함수 계약", async () => {
   eq(flipped.filter((text) => incomeNounEndV229166(text) !== true), [], "W1 계약: 뒤집는 글(수입 명사 맨 꼴·붙은 낱말·현금·날짜·‘했어’·수령 꼴)");
   // 뒤집는 글이 공용 판정에서 지출이면 그 지출은 마지막 기본값이다(지출 갈래 — 수수료·무이자·대출 이자·적금 입금·준 말 — 에 걸린 글은 뒤집지 않는다)
   eq(flipped.filter((text) => base(text) === "expense" && base(`${text} 급여`) !== "income"), [], "W1 계약: 뒤집는 글은 공용 판정의 지출 갈래에 걸리지 않은 글이다");
-  ok(blocked.length >= 1190 && flipped.length >= 45, `W1 계약 문장 수 — 막는 글 ${blocked.length} · 뒤집는 글 ${flipped.length}`);
+  ok(blocked.length >= 1205 && flipped.length >= 58, `W1 계약 문장 수 — 막는 글 ${blocked.length} · 뒤집는 글 ${flipped.length}`);
+  // ‘N 번째’: 판정 함수가 떼는 수 목록은 답이 예시를 만들 때 쓰는 목록(kakao/response-builders.js — 두~열) 그대로다. 그 목록의 수는 모두 떼고(금액 앞에 둔 꼴 — ‘일곱’ 은 금액
+  // 뒤에서 금액 읽기에 걸린다), 떼어도 수입 명사가 마지막 낱말이 아니면 그대로다.
+  const ordinals = JSON.parse((/const KAKAO_SAME_TEXT_ORDINALS_V229119 = (\[[^\]]+\]);/.exec(readFileSync(new URL("../src/modules/kakao/response-builders.js", import.meta.url), "utf8")) || [])[1] || "[]");
+  eq([ordinals.length, incomeNounEndV229166.re?.nth?.source], [9, `\\s(?:${ordinals.join("|")})\\s?번째$`], "W1 ‘N 번째’ 목록 = 답이 예시에 쓰는 목록(두~열)");
+  eq(ordinals.filter((n) => incomeNounEndV229166(`알바 ${n} 번째 80000`) !== true || incomeNounEndV229166(`알바 ${n}번째 80000`) !== true), [], "W1 ‘알바 <두~열> 번째 80000’ 은 ‘알바 80000’ 과 같은 판정이다(띄어 쓴 꼴·붙여 쓴 꼴)");
+  eq(ordinals.filter((n) => incomeNounEndV229166(`알바 점심 ${n} 번째 8000`) !== false || incomeNounEndV229166(`${n} 번째 80000`) !== false), [], "W1 ‘N 번째’ 를 떼어도 마지막 낱말이 수입 명사가 아니면 그대로다");
+  eq([parsed("알바 80000 두 번째"), parsed("알바했어 80000 세 번째"), parsed("국민연금 수령 600000 두 번째"), parsed("알바 80000 두 번째 카드"), parsed("커피 4500 두 번째"), parsed("월급 3000000 두 번째")],
+    ["income/급여/80000/알바 두 번째/", "income/급여/80000/알바 세 번째/", "income/기타수입/600000/국민연금 수령 두 번째/", "expense/기타지출/80000/알바 두 번째/카드", "expense/카페/간식/4500/커피 두 번째/", "income/급여/3000000/월급 두 번째/"],
+    "W1 ‘N 번째’ 한 건 해석 — 메모는 그대로 남고(‘알바 두 번째’) 구분·분류만 ‘알바 80000’ 과 같다");
   // 길이: 원문 200자까지만 본다(빈칸으로 길이만 채운 글 — 메모는 ‘알바’ 그대로다)
   const pad = (length) => { const head = "알바", tail = "80000"; return head + " ".repeat(length - head.length - tail.length) + tail; };
   eq([pad(200).length, incomeNounEndV229166(pad(200)), pad(201).length, incomeNounEndV229166(pad(201))], [200, true, 201, false], "W1 계약: 200자까지만 이 판정을 본다");
@@ -1034,7 +1102,7 @@ await section("W1·W2·W3 카카오 1:1 저장 행", async () => {
         else eq(got.rows, want, `${name} ‘${text}’ 저장 행`);
       }
     }
-    ok(sent >= 715, `카카오 표 문장 수 ${sent}`);
+    ok(sent >= 758, `카카오 표 문장 수 ${sent}`);
     // 지나침 묶음(T_KEEP)에서 수입으로 저장된 글은 앞 판부터 수입이던 둘뿐이다(받은 말·준 말로 구분 판정이 정한 글 — 이 판 판정이 뒤집은 글 0)
     const keptIncome = T_KEEP.filter(([text]) => (KAKAO.get(text) || []).some((row) => row.startsWith("수입/"))).map(([text]) => text);
     eq(keptIncome.filter((text) => detectType(text) !== "income"), [], `W1 지나침 묶음에서 이 판 판정이 뒤집은 글 없음 — 수입 저장 ${show(keptIncome)}`);
@@ -1109,7 +1177,7 @@ await section("W1 웹 빠른 입력 = 카카오", async () => {
     return { type: f.income.checked ? "수입" : "지출", category: f.catInput.value, amount: String(f.amountInput.value).replace(/,/g, ""), memo: f.memoInput.value, payment: f.payInput.value };
   };
   // W1 묶음은 구분·분류·금액·메모·결제수단까지, 낱말 묶음은 구분·금액을 카카오 저장 행과 견준다(화면 추정은 tail 칸·쇼핑의 동사 낱말 무게를 모른다 — 앞 판부터).
-  const full = new Set([T_INCOME, T_KEEP, T_ARRIVE, T_MORE, T_DESIGN].flatMap((table) => table.map(([text]) => text)));
+  const full = new Set([T_INCOME, T_KEEP, T_ARRIVE, T_MORE, T_NTH, T_DESIGN].flatMap((table) => table.map(([text]) => text)));
   let compared = 0, flippedOnWeb = 0;
   for (const [text, rows] of KAKAO) {
     if (rows.length !== 1 || text.includes("\n")) continue;
@@ -1119,7 +1187,7 @@ await section("W1 웹 빠른 입력 = 카카오", async () => {
     if (full.has(text)) eq(got, want, `웹 빠른 입력 ‘${text}’ = 카카오 저장(구분·분류·금액·메모·결제수단)`);
     else eq([got.type, got.amount], [want.type, want.amount], `웹 빠른 입력 ‘${text}’ = 카카오 저장(구분·금액)`);
   }
-  ok(compared >= 615 && flippedOnWeb >= 90, `웹·카카오 대조 문장 ${compared} · 웹에서 수입으로 뒤집힌 글 ${flippedOnWeb}`);
+  ok(compared >= 655 && flippedOnWeb >= 105, `웹·카카오 대조 문장 ${compared} · 웹에서 수입으로 뒤집힌 글 ${flippedOnWeb}`);
   for (const text of WEB_TAIL) {
     ok(KAKAO.has(text), `tail 문장 ‘${text}’ 는 1:1 표에 있다`);
     const kakao = cellsOf((KAKAO.get(text) || ["//////"])[0]);
@@ -1210,6 +1278,47 @@ await section("W1 가계부가 지출 쪽에 가르친 낱말", async () => {
     eq([await classify(fx, "알바 80000", "income"), await classify(fx, "알바 80000", "expense")], ["급여", "외식"], "가르친 낱말 — 웹 분류 요청은 고른 구분 안에서 분류한다");
     eq((await webSave(fx, { raw_text: "알바 80000", amount: "80000", memo: "알바", type: "income" })).saved, "income/급여/80000", "가르친 낱말 — 웹 저장은 폼의 구분 그대로");
     eq((await webSave(fx, { raw_text: "알바 80000", amount: "80000", memo: "알바", type: "expense" })).saved, "expense/외식/80000", "가르친 낱말 — 웹 저장(지출)은 그 키워드의 분류");
+    resetIsolate();
+  });
+});
+
+// ── 같은 날 같은 문장 ─────────────────────────────────────────────────────────────────────────────────────────────────
+// 운영 DB 에만 있는 유니크 인덱스(같은 사람·같은 날·같은 구분·같은 금액·같은 문장 — 픽스처의 흉내를 켠다)에 걸린 글에는 ‘문장 끝에 낱말을 하나 덧붙여’ 다시 보내라고 답하고
+// 예시(‘… 두 번째’)를 보인다. 예시는 원래 기록과 같은 구분으로 읽힐 때만 나온다 — 수입 명사로 끝나 수입이 된 글은 그 예시도 수입으로 읽혀야 답에 나오고, 따라 보낸 글이
+// 같은 구분·분류로 저장된다(메모 끝의 ‘N 번째’ 를 떼지 않으면 예시가 빠지고, 낱말을 덧붙여 보낸 글은 지출이 된다).
+await section("W1 같은 날 같은 문장: 답이 권하는 ‘N 번째’ 꼴도 같은 구분", async () => {
+  const age = (fx) => { for (const row of fx.db.transactions) if (row.source === "kakao_skill") row.created_at = new Date(Date.parse(row.created_at) - 121000).toISOString(); };
+  const again = (word, example) => ["이번 내용은 저장하지 않았어요.", "오늘 같은 문장으로 저장한 기록이 이미 있어요.", `같은 ${word}이 한 번 더 있었다면 문장 끝에 낱말을 하나 덧붙여 다시 보내 주세요.${example ? ` 예: ‘${example}’` : ""}`].join("\n");
+  await fixture(async (fx) => {
+    prepare(fx);
+    fx.db.__kakao_request_unique = true;
+    eq((await say(fx, "알바 80000")).rows, ["수입/급여/80000/2026-12-09/알바/"], "같은 문장: 첫 ‘알바 80000’ 은 수입");
+    age(fx);
+    const second = await say(fx, "알바 80000");
+    eq([second.rows, second.text], [[], again("수입", "알바 80000 두 번째")], "같은 문장: 다시 보낸 ‘알바 80000’ 은 저장하지 않고 수입 예시 ‘알바 80000 두 번째’ 를 보인다");
+    eq((await say(fx, "알바 80000 두 번째")).rows, ["수입/급여/80000/2026-12-09/알바 두 번째/"], "같은 문장: 예시대로 보낸 글은 같은 구분·분류로 저장된다");
+    age(fx);
+    const third = await say(fx, "알바 80000 두 번째");
+    eq([third.rows, third.text], [[], again("수입", "알바 80000 세 번째")], "같은 문장: 다음 예시는 ‘세 번째’ 다");
+    eq((await say(fx, "알바 80000 세 번째")).rows, ["수입/급여/80000/2026-12-09/알바 세 번째/"], "같은 문장: ‘세 번째’ 도 같은 구분·분류");
+    // 별도 기록 추가(120초 안 중복 답이 권하는 길)의 확정이 그 인덱스에 걸렸을 때의 답도 같은 예시다
+    const candidate = await say(fx, "별도 기록 추가 알바 80000");
+    const confirm = candidate.quick.find((text) => text.startsWith("별도 기록 확인 ")) || "";
+    ok(/별도 기록 후보/.test(candidate.text) && !!confirm && candidate.rows.length === 0, `같은 문장: 별도 기록 후보(수입) — ${candidate.text.slice(0, 40)}`);
+    const refused = await say(fx, confirm);
+    eq([refused.rows, refused.text.split("\n").slice(-1)[0]], [[], "따로 들어온 돈이라면 ‘별도 기록 추가’ 없이 문장 끝에 낱말을 하나 덧붙여 보내 주세요. 예: ‘알바 80000 두 번째’"], "같은 문장: 별도 기록 확정이 걸린 답의 예시");
+    resetIsolate();
+  });
+  // 그 낱말을 지출 쪽에 가르친 가계부: 앞 판처럼 지출이고, 덧붙여 보낸 글도 지출·그 카드다. 예시는 해석만으로 구분을 견주므로 이 가계부에서는 방법 문장만 나온다.
+  await fixture(async (fx) => {
+    prepare(fx);
+    fx.db.__kakao_request_unique = true;
+    putSetting(fx, "custom_categories:house-home", JSON.stringify([{ name: "가게", type: "expense", keywords: ["알바"] }]));
+    eq((await say(fx, "알바 80000")).saved, "expense/가게", "같은 문장(가르친 가계부): 첫 ‘알바 80000’ 은 지출·그 카드");
+    age(fx);
+    const second = await say(fx, "알바 80000");
+    eq([second.rows, second.text.startsWith(again("지출", ""))], [[], true], `같은 문장(가르친 가계부): 다시 보낸 글은 저장하지 않고 지출로 말한다 — ${second.text.slice(-60)}`);
+    eq([(await say(fx, "알바 80000 두 번째")).saved, (await say(fx, "알바 80000 저녁")).saved], ["expense/가게", "expense/가게"], "같은 문장(가르친 가계부): 낱말을 덧붙여 보낸 글도 지출·그 카드");
     resetIsolate();
   });
 });

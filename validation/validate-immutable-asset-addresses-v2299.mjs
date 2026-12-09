@@ -31,8 +31,8 @@ const PINNED = {
   // 세 주소를 v229166 으로 올렸다. 옛 주소 셋(v229165 — 운영 V22.9.165)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다.
   // 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
   "/assets/ab-category-rules-v229166.js": "7843e69da334971375db10d7f9a15c697e43403eb44e02bdedfa02456cfe7f4a",
-  "/assets/mobile-home-shell-v229166.js": "74e7645b044dd65661bda7df094ea64ab87d3c86643dbee347b84a25fcfbe1de",
-  "/assets/mobile-home-v229166.js": "36ecd8834ece7beeeb104c187135388a1129a0ee568789d43c83754fedf01fa9",
+  "/assets/mobile-home-shell-v229166.js": "67ccaa9c5901631ee41800eed75b3763048756392f31681678a0ff6de62b9526",
+  "/assets/mobile-home-v229166.js": "6c63a3267de6201cf5fff4442ee7fc5e7d053b2d74225104aa29d8a3e8148a96",
   // V22.9.165(W1 분류 낱말·W4 빠른 검색·W5 띄어 쓴 외화 낱말과 대출 이자 구분): 분류 규칙 자산, 그 규칙을 인라인으로 싣는 홈 셸, 홈 스크립트의 바이트가 바뀌어
   // 세 주소를 v229165 로 올렸다. 옛 주소(ab-category-rules-v229162·mobile-home-shell-v229162 — 운영 V22.9.162~164, mobile-home-v229160 — 운영 V22.9.160~164)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.

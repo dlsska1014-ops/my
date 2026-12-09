@@ -314,6 +314,9 @@ function quickLoanInterestIncome(text, type) {
 //  ⑦ 그 낱말에 조사가 붙어 있으면 뒤집지 않는다: 메모 다듬기가 떼는 ‘에서·으로·에게·한테’(‘알바한테 80000’ 은 준 돈·‘지원금으로 50000’ 은 그 돈으로 쓴 것)는 원문에서 다시 본다
 //     (tail — 그 낱말의 마지막 자리 뒤가 글자가 아니거나 ‘했어·했다’ 로 끝날 때만. ‘알바했어 80000’ 은 수입이다. 띄어 쓴 조사 ‘지원금 으로 50000’ 도 막는다). 한 글자 조사
 //     (‘지원금이’·‘알바로’)는 메모에 그대로 남아 ①에 맞지 않는다.
+//  ⑧ 메모 끝의 ‘두 번째’~‘열 번째’ 는 떼고 본다(nth): 같은 날 같은 문장을 한 번 더 남길 때 답이 권하는 꼴이다(‘알바 80000 두 번째’ — kakao/response-builders.js
+//     kakaoSameTextExampleV229119). 떼지 않으면 ‘알바 80000’ 은 수입인데 그 예시대로 보낸 글은 지출이 되고, 예시도 구분이 달라 답에서 빠진다. 그 꼴 하나만 뗀다 — 다른
+//     덧붙인 낱말(‘알바 80000 저녁’)·숫자 꼴(‘2번째’)·조사가 붙은 꼴(‘두 번째로’)은 그 낱말이 마지막 낱말이다(지출 그대로).
 // 긴 글(200자 초과)은 보지 않는다(메모 다듬기는 긴 글에서 느리다 — 그런 글은 지금 동작 그대로). 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다(겹친 되풀이 없음).
 // 뒤집은 뒤의 분류는 부르는 쪽이 수입 규칙으로 다시 읽는다(nlu/category-rules.js — 알바·주급·퇴직금·인센티브·성과금은 급여의 ends 칸, 구분 판정은 그 칸을 읽지 않는다).
 // 본문이 화면 자산(홈 스크립트)에 그대로 실린다 — 함께 실리는 foldInputWidth·normalizeInputText·detectInputPayment·moneyTokenSpans·cleanInputMemo·quickLoanInterestIncome 만 부른다.
@@ -325,13 +328,14 @@ function incomeNounEndV229166(text) {
     noun: /(?:알바|아르바이트|월급날|주급|퇴직금|인센티브|성과금|실업급여|지원금|장려금|이자수익|판매수익|수익금|당첨금|배당금)$/,
     receipt: /(?:금|급여|수당|이자|월급|보너스|배당)\s?수령$/,
     tail: /^(?:했어|했다)?(?![가-힣A-Za-z])(?!\s(?:에서|으로|에게|한테|로|에)(?:\s|$))/,
+    nth: /\s(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?번째$/,
   });
   const raw = String(text || "");
   if (raw.length > 200 || !re.hint.test(raw) || re.spend.test(raw) || re.paid.test(raw)) return false;
   const scan = normalizeInputText(foldInputWidth(raw));
   const pay = detectInputPayment(scan);
   if ((pay && pay !== "현금") || quickLoanInterestIncome(scan, "income")) return false;
-  const memo = cleanInputMemo(scan, (moneyTokenSpans(scan)[0] || {}).raw || "", "expense", pay, "");
+  const memo = cleanInputMemo(scan, (moneyTokenSpans(scan)[0] || {}).raw || "", "expense", pay, "").replace(re.nth, "");
   if (!re.noun.test(memo) && !re.receipt.test(memo)) return false;
   const last = memo.slice(memo.lastIndexOf(" ") + 1);
   const at = scan.lastIndexOf(last);
