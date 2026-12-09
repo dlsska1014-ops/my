@@ -30,9 +30,9 @@ const PINNED = {
   // V22.9.166(W1 수입 명사로 끝나는 기록·W2 분류 우선순위·W3 흔한 낱말): 분류 규칙 자산, 그 규칙과 공용 입력 판정을 인라인으로 싣는 홈 셸, 홈 스크립트의 바이트가 바뀌어
   // 세 주소를 v229166 으로 올렸다. 옛 주소 셋(v229165 — 운영 V22.9.165)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다.
   // 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
-  "/assets/ab-category-rules-v229166.js": "7843e69da334971375db10d7f9a15c697e43403eb44e02bdedfa02456cfe7f4a",
-  "/assets/mobile-home-shell-v229166.js": "67ccaa9c5901631ee41800eed75b3763048756392f31681678a0ff6de62b9526",
-  "/assets/mobile-home-v229166.js": "6c63a3267de6201cf5fff4442ee7fc5e7d053b2d74225104aa29d8a3e8148a96",
+  "/assets/ab-category-rules-v229166.js": "fb6a6b96eb55c2d676097d966e6739616d374444da2908f3c62621c0580c1cec",
+  "/assets/mobile-home-shell-v229166.js": "56f9bee03676ec04e1ac670ee5ccd3f289c69042ec9cf147c4f5b589a1774f6d",
+  "/assets/mobile-home-v229166.js": "30b13e2ad001f03d3b3702e5451df431cd184885a5382819894ca2f741dfb37f",
   // V22.9.165(W1 분류 낱말·W4 빠른 검색·W5 띄어 쓴 외화 낱말과 대출 이자 구분): 분류 규칙 자산, 그 규칙을 인라인으로 싣는 홈 셸, 홈 스크립트의 바이트가 바뀌어
   // 세 주소를 v229165 로 올렸다. 옛 주소(ab-category-rules-v229162·mobile-home-shell-v229162 — 운영 V22.9.162~164, mobile-home-v229160 — 운영 V22.9.160~164)의 바이트는
   // AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록들의 옛 해시 그대로 계속 내려간다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.

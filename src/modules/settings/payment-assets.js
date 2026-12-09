@@ -412,15 +412,19 @@ async function deletePaymentAsset(env, householdId = "", id = "") {
 // V22.9.80 T-15: 등록한 이름과 발급사 말은 낱말 끝(또는 바로 뒤의 카드·통장 같은 말)에서만 맞는다(웹 빠른 입력과 같은 공유 판정
 // inputPaymentNameIn). 예전에는 낱말 속에서도 찾아 결제수단 ‘토스’를 등록하면 "토스트 3000"이 결제수단 토스로, 발급사 ‘토스’인 카드가 있으면
 // "토스트 3000 카드"가 그 카드로 저장됐다. 기본 판정이 그 이름 그대로 읽는 이름(현금·카드·국민카드 …)은 기본 판정에 맡긴다(같은 이름이 나온다).
-function inferPaymentAssetFromText(text = "", assets = []) {
+// V22.9.166: 맞은 결제수단 줄을 돌려주는 본문(paymentAssetInTextV229166 — 갈래(kind)를 보는 쪽이 쓴다)과 이름만 돌려주는 예전 함수로 나눴다. 찾는 차례·판정은 그대로다.
+function paymentAssetInTextV229166(text = "", assets = []) {
   const raw = normalizeText(text);
-  if (!raw) return "";
+  if (!raw) return null;
   const sorted = safeArray(assets).filter((a) => a.name).sort((a, b) => b.name.length - a.name.length);
   for (const asset of sorted) {
-    if (inputPaymentNameIn(raw, asset.name)) return asset.name;
-    if (asset.issuer && inputPaymentNameIn(raw, String(asset.issuer), true) && /(카드|체크|통장|계좌|페이|현금)/.test(raw)) return asset.name;
+    if (inputPaymentNameIn(raw, asset.name)) return asset;
+    if (asset.issuer && inputPaymentNameIn(raw, String(asset.issuer), true) && /(카드|체크|통장|계좌|페이|현금)/.test(raw)) return asset;
   }
-  return "";
+  return null;
+}
+function inferPaymentAssetFromText(text = "", assets = []) {
+  return paymentAssetInTextV229166(text, assets)?.name || "";
 }
 
 // V22.9.76 감사 D-9: 사용자 키워드(직접 만든 분류·키워드 카드)는 기본 규칙보다 먼저 보고, 여러 분류의 키워드가 함께
@@ -532,6 +536,17 @@ function expenseTaughtIncomeNounV229166(p, categories) {
   return taught("expense") && !taught("income");
 }
 
+// V22.9.166(Codex 처음 검토 W1-⑤): 수입으로 뒤집힌 글에서 이 가계부가 등록한 결제수단이 읽히면 앞 판처럼 지출이다. 수입 명사 판정은 기본 판정이 아는 결제수단 말
+// (카드·간편결제·계좌)이 든 글을 뒤집지 않는데(client/shared-input-parsers.js incomeNounEndV229166), 가계부가 등록한 이름(간편결제로 등록한 ‘온누리상품권’)은 그 판정이
+// 모른다 — ‘온누리상품권 지원금 50000’ 이 수입이면서 결제수단 온누리상품권으로 저장됐다. 아래 저장 길이 결제수단으로 고르는 바로 그 줄(같은 글·같은 차례)을 본다.
+// 현금 갈래(kind cash)로 등록한 수단은 기본 판정의 ‘현금’ 처럼 뒤집힌 그대로다. 위 가르친 낱말 판정과 같이 뒤집힌 줄(type_reason)만 보고, 저장소 요청은 늘지 않는다.
+// 웹 빠른 입력은 등록 결제수단을 모른 채 구분을 미리 고른다(그 칸은 눈에 보인다 — 가르친 낱말과 같은 줄).
+function expensePaidIncomeNounV229166(p, paymentAssets) {
+  if (p?.type !== "income" || p.type_reason !== "income_noun_end") return false;
+  const asset = paymentAssetInTextV229166(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
+  return Boolean(asset) && asset.kind !== "cash";
+}
+
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
 // V22.9.165 W3(V164:F-26 — AGY N2, Claude 결정): 2단계의 부분 일치(낱말 속에 든 짧은 키워드 — ‘하늘’ 을 기억한 뒤 ‘하늘공원 주차’)는 기본 규칙이 기타일 때(또는 기본
@@ -546,10 +561,11 @@ function expenseTaughtIncomeNounV229166(p, categories) {
 // keyword_memo(웹 분류 — resolveManualInputClassification)가 있으면 키워드 글에만 그 메모를 쓰고, 등록 결제수단 찾기는 memo 를 본다(재검토 R2-W6).
 // V22.9.166 W1: 수입 명사로 끝나 수입으로 읽힌 글(nlu/transaction-parser.js parseTransaction — ‘알바 80000’·‘재난지원금 250000’)이라도, 이 가계부가 그 낱말을 지출 쪽에만
 // 가르쳐 두었으면 앞 판처럼 지출이다(expenseTaughtIncomeNounV229166) — 사람을 쓰는 가계부(지출 카드 ‘가게’ 의 키워드 ‘알바’·분류 단추로 기억한 지출 키워드)의 ‘알바 80000’ 이
-// 이 판에서 수입으로 바뀌지 않게. 되돌린 뒤의 분류는 지출로 읽었을 때의 기본 분류에서 아래 세 단계로 정한다(앞 판과 같은 결과).
+// 이 판에서 수입으로 바뀌지 않게. 되돌린 뒤의 분류는 지출로 읽었을 때의 기본 분류에서 아래 세 단계로 정한다(앞 판과 같은 결과). 등록한 결제수단(현금 갈래 밖)이 읽힌
+// 글도 같은 되돌림이다(expensePaidIncomeNounV229166).
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((item) => {
-    const p = expenseTaughtIncomeNounV229166(item, categories)
+    const p = expenseTaughtIncomeNounV229166(item, categories) || expensePaidIncomeNounV229166(item, paymentAssets)
       ? { ...item, type: "expense", category: inferCategoryFromMemoV229162(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || "")) || "기타지출" }
       : item;
     const baseCategory = String(p.category || "");
