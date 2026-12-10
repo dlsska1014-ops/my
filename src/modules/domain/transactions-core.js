@@ -2,6 +2,7 @@
 import {
   duplicateGuardSeconds, isDuplicateGuardSource, rememberDuplicateEvent, rememberOpsEvent,
 } from "../runtime/ops-telemetry.js";
+import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   claimOperationLease, isUniqueConstraintError, operationLeaseOwner, releaseOperationLease,
   safeError,
@@ -540,7 +541,9 @@ function sanitizeTransactionBody(body, partial = false, options = {}) {
   // V22.9.80 T-18: 비었거나 ‘기타’인 분류를 다시 정할 때 결제수단 칸은 넣지 않는다(고른 결제수단 ‘농협’이 장보기를 정했다 — 카카오는 문장만
   // 본다). 빠른 입력이 문장에서 저절로 채운 메모(options.autoMemo)도 넣지 않는다 — ‘모임 9000 농협체크’의 메모 ‘모임 농협’에 남은 ‘농협’이
   // 막아 둔 낱말을 되살렸다(웹 빠른 입력 A-10 고침과 같은 기준). 직접 적은 메모와 원문은 예전처럼 본다.
-  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type, options.autoMemo === true || !out.memo ? String(own("raw_text") || "") : out.memo);
+  // V22.9.166 Codex 재검토(12-09) ⑬: 원문에서 메모를 다듬을 때는 웹 분류 요청(settings/payment-assets.js resolveManualInputClassification 의 tailSource)과 같은 글을 쓴다 — 전각 숫자·점 찍은
+  // 금액·띄어 쓴 날짜를 접고 줄머리 표식을 뗀다. 화면이 임시 분류(기타)를 실어 보낸 저장도 분류 요청의 답·카카오 저장과 같은 분류가 된다(‘1) 빙수 9000’ — 예전에는 기타지출).
+  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type, options.autoMemo === true || !out.memo ? foldInputWidth(String(own("raw_text") || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, "") : out.memo);
   if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = out.type === "income" ? "기타수입" : "기타지출";
   if (!partial || own("payment_method") !== undefined) out.payment_method = String(own("payment_method") || "").slice(0, 40);
   if (!partial || own("transaction_date") !== undefined) {

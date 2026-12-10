@@ -150,11 +150,16 @@ const CATEGORY_WORDS_V229166 = [
   ["의료/병원", { tail: ["예방접종", "백신", "백신접종"] }],
   ["세금/수수료", { tail: ["연회비"] }],
 ];
+// Codex 재검토(12-09) ⑪: 이 판이 더한 끝말(규칙 → 낱말들)을 따로 적어 둔다 — 앞 판의 끝말(빙수·와플·훠궈·샤브샤브)은 앞 판 차례 그대로 이 판의 낱말(①)보다 먼저 보고,
+// 이 판의 끝말은 예전처럼 마지막에 본다(categoryTailV229166).
+const CATEGORY_ADDED_TAILS_V229166 = new Map();
 for (const [name, add] of CATEGORY_WORDS_V229166) {
   const rule = CATEGORY_RULES.find((item) => item.type === "expense" && item.name === name);
   if (!rule) throw new Error(`category word table V22.9.166: unknown expense rule ${name}`);
   if (Object.keys(add).some((field) => field !== "tail")) throw new Error(`category word table V22.9.166: only tail is allowed (${name})`);
-  rule.tail = [...(rule.tail || []), ...add.tail.filter((word) => !(rule.tail || []).includes(word))];
+  const fresh = add.tail.filter((word) => !(rule.tail || []).includes(word));
+  CATEGORY_ADDED_TAILS_V229166.set(rule, new Set([...(CATEGORY_ADDED_TAILS_V229166.get(rule) || []), ...fresh]));
+  rule.tail = [...(rule.tail || []), ...fresh];
 }
 const CATEGORY_VACCINE_NAMES_V229166 = ["인플루엔자", "대상포진", "코로나", "코로나19", "폐렴", "폐렴구균", "자궁경부암", "가다실", "hpv", "간염", "a형간염", "b형간염", "일본뇌염", "수두", "홍역", "풍진",
   "파상풍", "백일해", "로타", "로타바이러스", "결핵", "bcg", "장티푸스", "황열", "뇌수막염", "수막구균"];
@@ -168,6 +173,7 @@ const CATEGORY_TAIL_GUARD_V229166 = new Map([
 // ① 흔한 낱말(위 표의 답이 기타일 때만 읽는다). 낱말 꼴은 위 V22.9.165 표와 같은 규칙이다 — words 는 낱말 속 일치가 없는 긴 말만, 두 글자 말은 ends(그 말로 끝나는 꼴 — 조사
 // 하나·값·비·료까지), 한 글자 말·두 뜻이 흔한 말은 넣지 않는다. 그 꼴에 걸리는 다른 말은 except 다: ‘그만두는’(만두)·‘개기일식’·‘부분일식’·‘금환일식’(일식)·‘장식대’·‘배식대’·
 // ‘퇴식대’·‘시식대’·‘방식대로’(식대)·‘롯데월드몰’·‘롯데월드타워’(놀이공원이 아니다 — ‘롯데월드 호텔’ 은 위 표가 여행으로 읽어 이 표에 닿지 않는다)·‘난방비닐’. 새 낱말끼리는 그 분류의 무게(위 표의 값)로 겨룬다.
+// Codex 재검토(12-09) ⑮: 빼는 말은 띄어 쓴 꼴도 적는다(‘개기 일식 3500’·‘부분 일식 3500’ 이 외식, ‘롯데월드 몰 30000’ 이 문화/여가가 됐다 — 앞 판 그대로 기타지출).
 //  · 수입(W1 — 수입 명사로 끝나는 기록을 수입으로 읽게 되면서, client/shared-input-parsers.js incomeNounEndV229166): 알바·아르바이트·주급·퇴직금·인센티브·성과금으로 끝나는
 //    낱말은 급여다(‘편의점 알바’·‘주말알바’·‘알바를’). 위 표의 수입 낱말이 먼저다 — ‘알바 교통비 환급’·‘알바 캐시백’ 은 환급, ‘퇴직금 통장 이자’ 는 이자배당, ‘알바 용돈’ 은 용돈
 //    그대로(Codex 처음 검토 W1-⑦). 월급날·실업급여(급여)·이자수익·배당금(이자배당)·판매수익·수익금(부업/매출)은 위 표의 부분 일치 낱말이 받고, 지원금·장려금·당첨금·‘…금 수령’ 은
@@ -188,13 +194,13 @@ const CATEGORY_FALLBACK_WORDS_V229166 = [
   ["expense", "장보기", { words: ["한라봉", "천혜향"] }],
   ["expense", "카페/간식", { words: ["츄러스", "핫도그"] }],
   ["expense", "외식", { words: ["만둣국", "만두국", "삼계탕", "매운탕", "육개장", "닭개장", "오징어볶음", "제육볶음", "오므라이스", "사골국", "생선구이", "조개구이", "팔보채", "칠리새우", "양꼬치", "일식집", "만두집", "만두가게", "만두전골", "백숙집"],
-    ends: ["만두", "백숙", "일식", "식대"], except: ["식대로", "그만두", "개기일식", "부분일식", "금환일식", "장식대", "배식대", "퇴식대", "시식대"] }],
+    ends: ["만두", "백숙", "일식", "식대"], except: ["식대로", "그만두", "개기일식", "부분일식", "금환일식", "개기 일식", "부분 일식", "금환 일식", "장식대", "배식대", "퇴식대", "시식대"] }],
   ["expense", "교육/학습", { words: ["급식비"] }],
   ["expense", "생활용품", { words: ["a4용지", "a4 용지"] }],
   ["expense", "의류/잡화", { words: ["나이키"] }],
   ["expense", "미용", { words: ["머리 잘랐", "머리잘랐", "머리 자름", "머리자름", "머리 자르", "머리자르", "머리 깎", "머리깎"] }],
   ["expense", "쇼핑", { words: ["아이폰", "갤럭시"] }],
-  ["expense", "문화/여가", { words: ["에버랜드", "롯데월드", "목욕탕", "낚시터", "낚시용품", "낚싯대", "낚시대"], ends: ["낚시"], except: ["롯데월드몰", "롯데월드타워"] }],
+  ["expense", "문화/여가", { words: ["에버랜드", "롯데월드", "목욕탕", "낚시터", "낚시용품", "낚싯대", "낚시대"], ends: ["낚시"], except: ["롯데월드몰", "롯데월드타워", "롯데월드 몰", "롯데월드 타워"] }],
   ["expense", "경조사/선물", { words: ["결혼식"], ends: ["생신"] }],
   ["expense", "반려동물", { ends: ["츄르"] }],
   ["expense", "세금/수수료", { words: ["카드 연회비", "카드연회비", "주민세"] }],
@@ -223,11 +229,17 @@ const CATEGORY_FALLBACK_RULES_V229166 = Object.freeze(CATEGORY_FALLBACK_WORDS_V2
 const CATEGORY_PET_COVER_V229166 = Object.freeze(["간식", "과자", "우유", "밥", "장난감", "유치원", "병원", "진료", "수술", "검진", "건강검진", "치과", "영양제", "약값", "미용", "옷", "가방", "신발", "호텔", "샴푸", "침대"]);
 const CATEGORY_PET_CHAIN_V229166 = new RegExp(`(?:강아지|고양이)((?:\\s?(?:${CATEGORY_PET_COVER_V229166.join("|")}))+)`);
 const CATEGORY_GIFT_BUY_V229166 = /선물을?\s?(?:샀|구매|주문)/;
+// Codex 재검토(12-09) ⑯: 사고파는 선물(先物)은 주는 선물이 아니다 — 글에 이 말들이 있으면 덮지 않는다(‘나스닥 선물 주문 10000’·‘해외선물 주문 15000’·‘코스피 선물 구매
+// 100000’ 이 경조사/선물이 됐다 — 앞 판 그대로 쇼핑). ‘지수’ 는 사람 이름이기도 해서 넣지 않는다(‘지수 선물 구매’ 는 선물이다). ‘주식’ 은 기본 분류가 저축/투자라 이 꼴에 오지 않고,
+// ‘선물옵션 주문’ 은 ‘선물’ 바로 뒤가 산 말이 아니라 덮는 꼴이 아니다(둘 다 목록에 두지 않는다 — 갈래마다 그것 하나가 답을 정하는 문장이 검사에 있다).
+const CATEGORY_GIFT_FUTURES_V229166 = /나스닥|코스피|코스닥|다우(?!니)|해외\s?선물|국내\s?선물|야간\s?선물|증거금|매수|매도|청산|레버리지|원유|코인|증권|etf|금리|국채|채권|환율|wti|항셍|니케이/;
 const CATEGORY_GIFT_CHAIN_V229166 = /선물을?(?:\s?(?:샀|구매|주문))?/;
 const CATEGORY_WOW_MEMO_V229166 = /^(?:\d{1,2}월(?:분|치)?\s)?쿠팡\s와우(?:\s?(?:월회비|회비|정기결제|자동결제|요금))*$/;
 // 이어 주는 말(…며·…고·…다가·…서(…면서)·…는데·…지만으로 끝나는 낱말, 또는 후·뒤·전·때·동안·길(에)·김에·중(에)) 뒤에 다른 낱말이 온다 — 사슬 뒤의 글에서만 본다.
 // 덮는 낱말 목록에는 다른 낱말의 앞머리인 낱말이 없다(사슬 정규식의 갈래 차례가 답을 바꾸지 않는다).
-const CATEGORY_COVER_JOIN_V229166 = /(?:^|\s)[가-힣a-z0-9]*(?:며|고|다가|서|는데|지만)\s+[가-힣a-z]|(?:^|\s)(?:후|뒤|전|때|동안|길에?|김에|중에?)\s+[가-힣a-z]/;
+// Codex 재검토(12-09) ⑫: 뒤 낱말은 숫자로 시작하는 이름일 수 있다(‘강아지 미용 후 3CE 립스틱 18000’·‘고양이 간식 후 3M 테이프 10000’ 이 반려동물이 됐다) — 숫자 바로 뒤에 라틴
+// 글자가 붙은 낱말까지 본다. 숫자 뒤가 한글이거나 숫자뿐이면 차례·수량일 수 있어 보지 않는다(‘강아지 미용 후 2차 방문 30000’·‘고양이 간식 사고 2개 더 12000’ 은 반려동물 그대로 — 보는 글은 다듬은 메모라 금액 자리는 없다).
+const CATEGORY_COVER_JOIN_V229166 = /(?:^|\s)[가-힣a-z0-9]*(?:며|고|다가|서|는데|지만)\s+(?:[가-힣a-z]|[0-9]+[a-z])|(?:^|\s)(?:후|뒤|전|때|동안|길에?|김에|중에?)\s+(?:[가-힣a-z]|[0-9]+[a-z])/;
 
 // 개편 전 규칙이 만들던 넓은 이름들. 이미 저장된 기록에 남아 있으므로 화면에서
 // 사라지면 안 되고, 새로 만들어지지도 않아야 한다. 어느 갈래로 나뉘었는지 적어 둔다.
@@ -361,7 +373,7 @@ function categoryCoverFitsV229166(memo, at, length, type, name) {
 function categoryCoverV229166(raw, type, found, memoWord) {
   if (type !== "expense" || found === "반려동물" || raw.length > CATEGORY_TAIL_SOURCE_MAX_V229162) return "";
   const pet = /강아지|고양이/.test(raw);
-  const gift = found === "쇼핑" && CATEGORY_GIFT_BUY_V229166.test(raw);
+  const gift = found === "쇼핑" && CATEGORY_GIFT_BUY_V229166.test(raw) && !CATEGORY_GIFT_FUTURES_V229166.test(raw);
   const wow = found === "쇼핑" && /쿠팡\s와우/.test(raw);
   if (!pet && !gift && !wow) return "";
   const memo = memoWord();
@@ -377,10 +389,20 @@ function categoryCoverV229166(raw, type, found, memoWord) {
   }
   return "";
 }
-// V22.9.166: 위 표의 답이 기타가 아니면 분류 우선순위 세 꼴(categoryCoverV229166)만 보고 그대로다. 기타면 예전 차례(분류 이름 → 다듬은 메모로 다시 보기) 뒤에 이 판의 낱말
-// (CATEGORY_FALLBACK_RULES_V229166 — 원문에서, 없으면 다듬은 메모로 다시 보기: ‘알바했어 80000’ 의 메모 ‘알바’)을 보고, 끝말(tail)은 마지막이다. 이 판의 낱말은 메모가 비었거나
-// 상한을 넘어도 원문에서 읽는다(표의 낱말처럼 — 글 길이에 비례하는 한 번의 훑기다). 끝말은 CATEGORY_TAIL_GUARD_V229166 의 꼴일 때만이다.
-function inferCategoryFromMemoV229162(text, type, memo = "") {
+// V22.9.166: 위 표의 답이 기타가 아니면 분류 우선순위 세 꼴(categoryCoverV229166)만 보고 그대로다. 기타면 앞 판의 차례(분류 이름 → 다듬은 메모로 다시 보기 → 앞 판의 끝말)를
+// 먼저 보고, 그래도 기타일 때만 이 판의 낱말(CATEGORY_FALLBACK_RULES_V229166 — 원문에서, 없으면 다듬은 메모로 다시 보기: ‘알바했어 80000’ 의 메모 ‘알바’)과 이 판의 끝말을 본다.
+// 이 판의 낱말은 메모가 비었거나 상한을 넘어도 원문에서 읽는다(표의 낱말처럼 — 글 길이에 비례하는 한 번의 훑기다). 이 판의 끝말은 CATEGORY_TAIL_GUARD_V229166 의 꼴일 때만이다.
+// Codex 재검토(12-09) ⑪: 처음에는 이 판의 낱말을 끝말보다 먼저 보아, 앞 판이 끝말로 맞히던 한 낱말 메모가 바뀌었다(‘한라봉빙수 9000’·‘천혜향빙수 9000’ 카페/간식 → 장보기,
+// ‘아이폰모양와플 7500’ 카페/간식 → 쇼핑). 앞 판의 끝말을 앞 판 차례 그대로 먼저 본다 — 앞 판이 분류하던 글은 하나도 바뀌지 않는다(덮는 세 꼴만 예외).
+// 끝말: 다듬은 메모가 그 말로 끝나는 한 낱말일 때(V22.9.162). added = 이 판이 더한 끝말만(true)·앞 판의 끝말만(false).
+function categoryTailV229166(word, type, added) {
+  const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => (CATEGORY_ADDED_TAILS_V229166.get(item)?.has(tail) === true) === added
+    && word.endsWith(tail) && (CATEGORY_TAIL_GUARD_V229166.get(tail)?.test(word) ?? true)));
+  return rule ? rule.name : "";
+}
+// [분류, 앞 판(V22.9.165)의 차례로 읽은 분류]. 둘이 다른 글은 이 판이 채운 글(앞 판 차례로는 기타 — 이 판의 낱말·끝말)이거나 덮은 글(세 꼴)뿐이다. 가계부의 키워드를 보는 쪽
+// (settings/payment-assets.js applyUserSettingsToParsedTransactions)이 ‘앞 판이라면 기타였는가’ 를 이 둘째 값으로 안다(Codex 재검토 ⑭).
+function inferCategoryPairV229166(text, type, memo = "") {
   const found = inferCategory(text, type);
   const raw = normalizeText(text).toLowerCase();
   let cleaned;
@@ -391,22 +413,19 @@ function inferCategoryFromMemoV229162(text, type, memo = "") {
     }
     return cleaned;
   };
-  if (!/^기타/.test(found)) return categoryCoverV229166(raw, type, found, memoWord) || found;
+  if (!/^기타/.test(found)) return [categoryCoverV229166(raw, type, found, memoWord) || found, found];
   const word = memoWord();
-  if (word) {
-    const named = categoryNameFromMemoV229165(word, type);
-    if (named) return named;
-    const again = inferCategoryFromCleanMemoV229165(raw, type, word);
-    if (again) return again;
-  }
+  const before = (word && (categoryNameFromMemoV229165(word, type) || inferCategoryFromCleanMemoV229165(raw, type, word) || (/\s/.test(word) ? "" : categoryTailV229166(word, type, false)))) || found;
+  if (!/^기타/.test(before)) return [before, before];
   const added = inferInputCategory(raw, type, CATEGORY_FALLBACK_RULES_V229166);
-  if (!/^기타/.test(added)) return added;
-  if (!word) return found;
+  if (!/^기타/.test(added)) return [added, before];
+  if (!word) return [found, before];
   const addedAgain = inferCategoryFromCleanMemoV229165(raw, type, word, CATEGORY_FALLBACK_RULES_V229166);
-  if (addedAgain) return addedAgain;
-  if (/\s/.test(word)) return found;
-  const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => word.endsWith(tail) && (CATEGORY_TAIL_GUARD_V229166.get(tail)?.test(word) ?? true)));
-  return rule ? rule.name : found;
+  if (addedAgain) return [addedAgain, before];
+  return [(/\s/.test(word) ? "" : categoryTailV229166(word, type, true)) || found, before];
+}
+function inferCategoryFromMemoV229162(text, type, memo = "") {
+  return inferCategoryPairV229166(text, type, memo)[0];
 }
 
 // V22.9.79: 메모 다듬기의 본문은 화면 빠른 입력과 함께 쓰는 공유 함수(client/shared-input-nlu.js cleanInputMemo)로 옮겼다(V77 N-11·N-13).
@@ -417,6 +436,6 @@ function cleanMemo(raw, amountRaw, type, paymentMethod, category) {
 export {
   AB_CATEGORY_RULES_ASSET_PATH, AB_CATEGORY_RULES_SCRIPT_TAG, CATEGORY_RULES,
   CATEGORY_TAIL_SOURCE_MAX_V229162, LEGACY_CATEGORY_SPLITS, abCategoryRulesJsAsset, cleanMemo,
-  inferCategoryFromMemoV229162, normalizeCategoryName,
+  inferCategoryFromMemoV229162, inferCategoryPairV229166, normalizeCategoryName,
 };
 // @build:exports-end

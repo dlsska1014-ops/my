@@ -17,6 +17,7 @@ import {
 } from "../settings/categories-keywords.js";
 import {
   applyUserSettingsToParsedTransactions, normalizePaymentAssetList, paymentAssetsKey,
+  revertedIncomeNounRowV229166,
 } from "../settings/payment-assets.js";
 import {
   fetchHouseholdMembers, isDefaultMemberNameShapeV229152, memberAliasSettingsKey, memberNameMap,
@@ -51,7 +52,9 @@ import {
   kakaoSavedRowLineV229148, twoDigitSeq,
 } from "./edit-session-v4.js";
 import { kakaoEditCategoryConflictV4 } from "./edit-flow-v4.js";
-import { kakaoRecordCheckReply, optionalWithin } from "./request-guards.js";
+import {
+  kakaoRecordCheckReply, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, optionalWithin,
+} from "./request-guards.js";
 import { kakaoHouseholdReplyName } from "./household-budget-commands.js";
 import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
@@ -278,6 +281,18 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     : null;
   payerMembersPromise?.catch(() => {});
   const finalParsedList = applyUserSettingsToParsedTransactions(parsedList, customCategoryRows, paymentAssetRows);
+  // V22.9.166 Codex 재검토(12-09) ⑩: 수입 명사로 끝나 수입으로 읽힌 줄을 가계부 설정(지출 쪽에만 가르친 낱말·등록한 결제수단) 때문에 지출로 되돌렸으면, 저장 직전 안전망을
+  // 그 구분으로 다시 본다. 안전망은 저장소를 읽기 전(요청 머리)에 해석 그대로의 구분으로 한 번 보는데(skill-handler.js), 되돌린 줄은 그때 수입이었다 — 앞 판은 같은 글을
+  // 지출로 읽어 되물었다(간편결제 ‘온누리상품권’ 을 등록한 가계부의 ‘온누리상품권 배당금 45000’ = 구분 되묻기). 처음에는 되묻지 않고 지출로 저장됐다. 되돌린 줄만 지출로 바꾼
+  // 해석(가계부의 분류·결제수단을 입히기 전 — 요청 머리의 판정과 같은 모양)을 같은 날짜 기준으로 다시 넣는다. 저장소 요청은 늘지 않고, 되돌린 줄이 없으면 아무것도 하지 않는다.
+  const revertedGuardRows = parsedList.map((row, index) => (row?.type === "income" && row.type_reason === "income_noun_end" && finalParsedList[index]?.type === "expense"
+    ? revertedIncomeNounRowV229166(row, customCategoryRows, paymentAssetRows) : null));
+  if (revertedGuardRows.some(Boolean)) {
+    const guardRows = parsedList.map((row, index) => revertedGuardRows[index] || row);
+    for (const name of ["blocked", "unread", "droppedV229165"]) if (parsedList[name] !== undefined) guardRows[name] = parsedList[name];
+    const revertedGuard = kakaoRecordGuardV229120(utterance, guardRows, env?.__AB_KAKAO_REQUEST?.todayV229120 || formatDate(nowKstDate()));
+    if (revertedGuard) return kakaoRecordGuardReplyV229120(revertedGuard, firstNotice, env);
+  }
 
   const kakaoBulkLimit = boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80);
   const limitedParsedList = finalParsedList.slice(0, kakaoBulkLimit);
@@ -582,11 +597,16 @@ function kakaoKeepIncomeNounEndV229166(rows, source = {}, clean = {}) {
 // V22.9.166(Codex 처음 검토 W1-①): incomeNounEnd = 새 행이 수입 명사로 끝나 수입으로 읽힌 줄이다(앞 판은 같은 글을 지출로 저장했다 — nlu/transaction-parser.js parseTransaction 의
 // type_reason). 그런 행은 같은 날·같은 금액·같은 원문의 지출 행도 같은 말로 본다 — 배포 직전에 앞 판이 지출로 저장한 ‘알바 80000’ 을 새 판에 다시 보내면 구분이 달라 한 번 더
 // 저장됐다. 원문이 같을 때만이다(분류·메모가 같다는 것만으로는 아니다). 다른 수입 글(‘월급 80000’)과 별도 구매 추가의 원래 기록 찾기(인자 셋)는 예전 판정 그대로다.
+// Codex 재검토(12-09) ①: 구분이 다른 행은 원문이 글자 그대로 같을 때만 같은 말이다(앞뒤 빈칸만 뗀다). 다듬어 견주면 괄호가 지워져 ‘편의점(알바) 80000’(괄호 때문에 지출)과
+// 뒤에 보낸 ‘편의점 알바 80000, 물 1000’ 의 첫 건(수입)이 같은 말이 됐고, 그 건이 ‘중복’ 으로 빠졌다 — 이 판이 다르게 읽는 두 글이다. 같은 글을 다시 보낸 것은 글자가 같다.
 function kakaoSameRecordRowV229165(existing = {}, row = {}, legacyRaw = "", incomeNounEnd = false) {
   const norm = (value) => normalizeText(value || "");
   const legacy = norm(legacyRaw);
   const sameRaw = norm(row.raw_text) && norm(existing.raw_text) === norm(row.raw_text);
-  if (incomeNounEnd === true && row.type === "income" && existing.type === "expense") return existing.transaction_date === row.transaction_date && Number(existing.amount) === Number(row.amount) && sameRaw === true;
+  if (incomeNounEnd === true && row.type === "income" && existing.type === "expense") {
+    const typed = String(row.raw_text || "").trim();
+    return existing.transaction_date === row.transaction_date && Number(existing.amount) === Number(row.amount) && typed !== "" && String(existing.raw_text || "").trim() === typed;
+  }
   return existing.transaction_date === row.transaction_date && existing.type === row.type && Number(existing.amount) === Number(row.amount)
     && (sameRaw || (legacy && norm(existing.raw_text) === legacy)
       || (norm(existing.category) === norm(row.category) && norm(existing.memo) === norm(row.memo) && norm(existing.payment_method) === norm(row.payment_method)));

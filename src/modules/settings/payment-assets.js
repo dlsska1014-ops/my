@@ -18,7 +18,7 @@ import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
 import { extractAmount, normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import { currentMonthKst, detectPaymentMethod, validMonth } from "../nlu/date-payment.js";
-import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
+import { cleanMemo, inferCategoryPairV229166 } from "../nlu/category-rules.js";
 import { parseStrictAmount } from "../domain/strict-input.js";
 // @build:imports-end
 
@@ -563,16 +563,28 @@ function expensePaidIncomeNounV229166(p, paymentAssets) {
 // 가르쳐 두었으면 앞 판처럼 지출이다(expenseTaughtIncomeNounV229166) — 사람을 쓰는 가계부(지출 카드 ‘가게’ 의 키워드 ‘알바’·분류 단추로 기억한 지출 키워드)의 ‘알바 80000’ 이
 // 이 판에서 수입으로 바뀌지 않게. 되돌린 뒤의 분류는 지출로 읽었을 때의 기본 분류에서 아래 세 단계로 정한다(앞 판과 같은 결과). 등록한 결제수단(현금 갈래 밖)이 읽힌
 // 글도 같은 되돌림이다(expensePaidIncomeNounV229166).
+// Codex 재검토(12-09) ⑭: 이 판의 낱말이 채운 분류(앞 판 차례로는 기타 — category_before, nlu/category-rules.js inferCategoryPairV229166)는 가계부의 키워드 앞에서 앞 판처럼
+// 기타로 본다 — 먼저 앞 판과 같은 글(원문·메모 + 그 기타 이름)에서 부분 일치까지 찾고, 없을 때만 새 분류 이름으로 찾는다. 처음에는 새 분류가 정해진 글의 2단계를 그 분류
+// 이름만으로 보아, 앞 판이 부분 일치로 맞히던 가르친 키워드가 빠졌다(‘하늘’ 을 간식비로 기억한 가계부의 ‘하늘정원 핫도그 3500’ — 앞 판 간식비, 이 판 카페/간식).
+// 새 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드 — ‘삼계탕 15000’)는 그대로 이어진다. 덮은 글(앞 판 차례의 답이 기타가 아니다)은 새 분류 이름으로만 본다.
+// Codex 재검토 ⑩: 지출로 되돌린 줄(revertedIncomeNounRowV229166)은 저장 길이 저장 직전 안전망을 그 구분으로 다시 본다(kakao/transaction-save.js).
+function revertedIncomeNounRowV229166(item, categories = [], paymentAssets = []) {
+  if (!(expenseTaughtIncomeNounV229166(item, categories) || expensePaidIncomeNounV229166(item, paymentAssets))) return null;
+  const [category, before] = inferCategoryPairV229166(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || ""));
+  const row = { ...item, type: "expense", category: category || "기타지출" };
+  if (before && before !== row.category) row.category_before = before; else delete row.category_before;
+  return row;
+}
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((item) => {
-    const p = expenseTaughtIncomeNounV229166(item, categories) || expensePaidIncomeNounV229166(item, paymentAssets)
-      ? { ...item, type: "expense", category: inferCategoryFromMemoV229162(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || "")) || "기타지출" }
-      : item;
+    const p = revertedIncomeNounRowV229166(item, categories, paymentAssets) || item;
     const baseCategory = String(p.category || "");
     const ownText = `${p.raw_text || ""} ${typeof p.keyword_memo === "string" ? p.keyword_memo : p.memo || ""}`;
     const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
     const skip = (key) => customCategoryPaymentWordOnlyV229165(p.raw_text || "", key);
-    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
+    const filledNow = typeof p.category_before === "string" && /^기타/.test(p.category_before) && baseCategory !== "" && !/^기타/.test(baseCategory);
+    const customCategory = (filledNow ? inferCustomCategoryFromText(`${ownText} ${p.category_before}`, p.type, categories, { ownText, skip }) : "")
+      || inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,
@@ -596,11 +608,18 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   const clearedPayment = fields.manual_payment === true && !explicitPayment;
   // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
   // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
-  const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
+  // V22.9.166 Codex 재검토(12-09) ⑬: 원문에서 메모를 다듬을 때는 화면 빠른 입력(client/shared-input-parsers.js readLine)·웹 저장의 문장 판정(admin/transactions-households.js
+  // smartText)·카카오 해석과 같은 글로 본다 — 전각 숫자·점 찍은 금액·띄어 쓴 날짜를 접고(foldInputWidth) 줄머리 표식을 뗀다. 예전에는 받은 원문 그대로 다듬어, 화면이 저장하는
+  // 메모(‘쿠팡 와우’)와 다른 메모(‘쿠팡 와우 7.’·‘1 쿠팡 와우’)로 분류를 정했다 — 메모 꼴을 보는 판정이 카카오와 갈렸다(‘쿠팡 와우 7.890원’·‘1) 쿠팡 와우 7890’: 카카오 구독,
+  // 웹 쇼핑. V22.9.162 의 끝말도 같았다: ‘1) 빙수 9000’ 이 카카오는 카페/간식, 웹은 기타지출). 직접 적은 메모는 그대로 쓴다. 기본 분류를 읽는 글(rawText)은 바꾸지 않는다.
+  const tailFromRaw = autoMemo || !String(fields.memo || "").trim();
+  const tailSource = tailFromRaw ? foldInputWidth(String(fields.raw_text || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, "") : String(fields.memo || "");
   const tailAmount = extractAmount(normalizeText(tailSource))?.raw || "", tailPayment = detectPaymentMethod(normalizeText(tailSource));
   let tailMemoValue = null;
   const tailMemo = () => tailMemoValue ?? (tailMemoValue = cleanMemo(tailSource, tailAmount, cleanType, tailPayment, ""));
-  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
+  // V22.9.166 Codex 재검토 ⑭: 앞 판 차례의 분류도 함께 받아(category_before) 카카오 저장과 같은 키워드 판정을 한다.
+  const [inferredCategory, inferredBefore] = clearedCategory || explicitCategory ? ["", ""] : inferCategoryPairV229166(rawText, cleanType, tailMemo);
+  const baseCategory = clearedCategory ? "" : explicitCategory || inferredCategory || "";
   // V22.9.165 W3(Codex 처음 검토 ⑭): 사용자 키워드는 카카오 저장(nlu/transaction-parser.js parseTransaction)과 같은 메모로 본다 — 다듬은 메모, 그 메모가 비어
   // ‘기타지출·기타수입’ 이면 정한 분류를 넣어 다시 다듬은 메모. 예전에는 빈 메모를 넘겨, 카카오가 다듬은 메모의 온전한 낱말(‘커피샀어 4500원’ 의 ‘커피’)로 맞히는
   // 키워드를 웹은 1단계에서 놓쳤다(개인음료[커피] — 카카오 개인음료, 웹 분류 요청·웹 저장 카페/간식).
@@ -613,7 +632,8 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
       fetchCustomCategories(env, householdId, { includeKeywordCards: true }),
       fetchPaymentAssets(env, householdId),
     ]);
-    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
+    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment,
+      ...(inferredBefore && inferredBefore !== baseCategory ? { category_before: inferredBefore } : {}) }], customCategoryRows, paymentAssetRows)[0] || {};
     return {
       category: clearedCategory ? "" : String(explicitCategory || refined.category || baseCategory || "").trim(),
       payment_method: clearedPayment ? "" : String(explicitPayment || refined.payment_method || basePayment || "").trim(),
@@ -736,6 +756,6 @@ export {
   handlePaymentAssetCreate, handlePaymentAssetDelete, handlePaymentAssetUpdate,
   isValidPaymentAssetKind, normalizePaymentAssetAmount, normalizePaymentAssetList,
   paymentAssetGroupMeta, paymentAssetKindMeta, paymentAssetsKey, paymentMethodsLocation,
-  resolveManualInputClassification,
+  resolveManualInputClassification, revertedIncomeNounRowV229166,
 };
 // @build:exports-end

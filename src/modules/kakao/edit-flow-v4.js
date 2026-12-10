@@ -66,7 +66,7 @@ import { parseMultipleTransactions } from "../nlu/transaction-parser.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { extractDate, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
-  CATEGORY_RULES, LEGACY_CATEGORY_SPLITS, inferCategoryFromMemoV229162,
+  CATEGORY_RULES, LEGACY_CATEGORY_SPLITS, inferCategoryPairV229166,
 } from "../nlu/category-rules.js";
 import {
   numberWithCommas, updateTransaction, updateTransactionIfUnchangedV22994,
@@ -493,7 +493,9 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
 // 쓰고 ‘… 키워드로 기억했어요’ 줄을 붙인다(아니면 쓰지도 줄을 붙이지도 않는다 — "shadowed").
 const KAKAO_KEYWORD_FULL_LINE_V229162 = "키워드가 가득 차 기억하지 못했어요. 웹 ‘분류·키워드’ 에서 정리해 주세요.";
 function kakaoKeywordClassifyV229162(rows = [], word = "") {
-  const parsed = { type: "expense", raw_text: word, memo: word, category: inferCategoryFromMemoV229162(word, "expense", word) || "기타지출", payment_method: "" };
+  // V22.9.166 Codex 재검토(12-09) ⑭: 저장 길과 같게 앞 판 차례의 분류도 함께 넘긴다(category_before).
+  const [category, before] = inferCategoryPairV229166(word, "expense", word);
+  const parsed = { type: "expense", raw_text: word, memo: word, category: category || "기타지출", payment_method: "", ...(before && before !== category ? { category_before: before } : {}) };
   return String(applyUserSettingsToParsedTransactions([parsed], rows, [])[0]?.category || "");
 }
 // held(V22.9.162 Codex 재검토 N4): 부르는 쪽이 이미 쥔 그 가계부 잠금({ assertFresh }) — 넘기면 기억은 잠금을 다시 잡지 않는다(잡기·가계부 확인·풀기 셋이 빠져

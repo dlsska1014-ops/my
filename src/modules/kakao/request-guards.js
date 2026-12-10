@@ -2718,7 +2718,14 @@ function kakaoGuardBareAmountV229166(text, rows) {
     const raw = String(row?.raw_text || "").trim();
     return raw === piece || (raw.endsWith(` ${piece}`) && extractLeadingDateHint(raw) === raw.slice(0, -piece.length - 1));
   });
-  const lines = [kakaoGuardSplitMarksV229166(src)].flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+  // Codex 재검토(12-09) ②: 나눈 표시(‘&’·‘|’)를 쉼표로 바꾼 글은 해석기가 읽은 기록과 건수·금액이 같을 때만 쓴다. 해석기는 그 부호를 지우고 읽으므로 금액 자리 사이의 부호는
+  // 두 수를 한 금액으로 잇는다(‘1만 & 2천 김밥 3000’ = 12,000원 + 김밥 3,000원 — ‘1만 2천 김밥 3000’ 과 같은 읽기). 그런 글을 나눈 글로 보면 맨 금액 조각(‘1만’·‘2천’)이 어느
+  // 기록과도 맞지 않아 묻지 않고 저장됐다. 읽은 기록과 맞지 않으면 부호를 빈칸으로 둔 글 그대로 본다(‘1만 2천 김밥 3000’ 과 같은 되묻기). ‘5000 & 커피 4500’·‘커피 4500 & 5000’ 은
+  // 쉼표로 바꾼 글도 같은 두 건이라 예전처럼 묻지 않는다. 다시 읽는 것은 나눈 표시를 실제로 바꾼 글뿐이다(한 번).
+  const marked = kakaoGuardSplitMarksV229166(src);
+  const sameAmounts = (got) => got.length === rows.length && got.every((row, index) => Number(row.amount) === Number(rows[index].amount));
+  const split = marked === src || sameAmounts(parseMultipleTransactions(marked, {})) ? marked : src;
+  const lines = [split].flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
   const chunks = [];
   for (const line of lines) {
     for (const part of attachDateOnlyPieces(kakaoGuardSplitPiecesV229153(line).map(({ piece }) => piece.trim()).filter(Boolean))) chunks.push({ part, pieces: splitByAmountEnds(part).flatMap(splitByAmountEnds) });
@@ -2771,7 +2778,7 @@ function kakaoGuardBareAmountV229166(text, rows) {
     if (at < 0) continue;
     const next = seen[at + 1], prev = seen[at - 1];
     return { token: seen[at].token, unit: seen[at].unit, amount: Number(seen[at].row.amount), next: next?.worded && next.group === seen[at].group ? next : null, prev: prev?.worded && prev.group === seen[at].group ? prev : null,
-      tails, typed: src.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "") };
+      tails, typed: src.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, ""), normal: normalizeText(src).replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "") };
   }
   return null;
 }
@@ -2782,7 +2789,14 @@ function kakaoGuardNewV229166(text, rows, today) {
   if (kakaoGuardTotalTailV229166(hit.tails, rows)) return null;
   let bareAmountExample = KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166;
   // 받은 글 그대로인 조각인가(빈칸·쉼표를 빼고 견준다 — 다듬기가 바꾼 조각으로는 예문을 만들지 않는다).
-  const typed = (piece) => hit.typed.includes(piece.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, ""));
+  // Codex 재검토(12-09) ⑰: 글의 다른 자리에 같은 글자가 있다는 것만으로는 아니다 — ‘5000 H&M 티셔츠 15000, HM 티셔츠 15000’ 의 다듬은 조각 ‘H M 티셔츠 15000’ 이 뒤 건의
+  // ‘HM 티셔츠 15000’ 글자에 맞아 예문 ‘5000H M 티셔츠 15000’ 이 나왔다. 그 조각의 글자가 받은 글에 나오는 횟수가 다듬은 글에 나오는 횟수보다 적으면 다듬기가 만든 자리가
+  // 있다(받은 글에 없는 꼴) — 예문으로 쓰지 않는다(고정 예문).
+  const countIn = (hay, bit) => { let count = 0; for (let at = hay.indexOf(bit); at >= 0; at = hay.indexOf(bit, at + 1)) count += 1; return count; };
+  const typed = (piece) => {
+    const bit = piece.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "");
+    return bit !== "" && hit.typed.includes(bit) && countIn(hit.typed, bit) >= countIn(hit.normal, bit);
+  };
   // 붙여 쓴 꼴: 맨 금액 안의 빈칸(‘2 천’·‘4500 원’)도 빼고 바로 뒤 낱말 조각 앞에 붙인다. 그 글을 해석기·안전망에 다시 넣어 확인한 것만 예문으로 쓴다
   // (‘3000만두 5000’·‘2천김밥 3000’ 은 한 건이라 쓰고, ‘5000원두 12000’·‘1000원조국밥 9000’ 은 두 건으로 읽혀 쓰지 않는다).
   // 해석기가 그 낱말 조각의 기록에 머리 날짜를 붙였으면(‘어제 커피 4500 5000 김밥 3000’ 의 원문 ‘어제 김밥 3000’) 예문에도 그 날짜 말을 앞에 둔다(‘어제 5000김밥 3000’) —
@@ -2793,7 +2807,9 @@ function kakaoGuardNewV229166(text, rows, today) {
   const head = hit.next && nextRaw.endsWith(` ${hit.next.piece}`) ? nextRaw.slice(0, -hit.next.piece.length) : "";
   // 숫자로 끝나는 맨 금액을 숫자로 시작하는 낱말 조각에 붙이면 다른 수가 된다(‘5000 7up 1500’ → ‘50007up’) — 만들지 않는다. 낱말 조각의 이름이 합계 말이면(합이 맞지 않아
   // 해석기가 빼지 않은 ‘김밥 3000 5000 합 9000’ 의 ‘합 9000’ — 붙이면 ‘5000합 9000’) 이름에 붙일 글이 아니다 — 만들지 않는다(아래 이름 뒤 수 예문도 같다).
-  const glued = hit.next && !hit.unit && !extractLeadingDateHint(hit.next.piece) && typed(hit.next.piece) && !(KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(hit.token) && KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166.test(hit.next.piece))
+  // Codex 재검토(12-09) ②: 맨 금액 글도 받은 글 그대로여야 한다 — 나눈 표시를 사이에 둔 두 수(‘1만 & 2천 김밥 3000’ 의 ‘1만 2천’)는 받은 글에 없는 꼴이라 이름에 붙여 쓰라고
+  // (‘1만2천김밥 3000’) 권하지 않는다(고정 예문). 아래 이름 뒤 수의 예문도 같다.
+  const glued = hit.next && !hit.unit && !extractLeadingDateHint(hit.next.piece) && typed(hit.next.piece) && typed(hit.token) && !(KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(hit.token) && KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166.test(hit.next.piece))
     && !kakaoGuardTotalMemoV229166(hit.next.row.memo)
     ? `${head}${hit.token.replace(/\s/g, "")}${hit.next.piece}` : "";
   if (glued && glued.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
@@ -2812,7 +2828,7 @@ function kakaoGuardNewV229166(text, rows, today) {
     const name = spans.length === 1 ? n.slice(0, spans[0].start).trim() : "";
     const number = spans.length === 1 ? n.slice(spans[0].start) : "";
     if (name === String(before.memo || "") && String(before.raw_text || "").trim() === hit.prev.piece && KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_V229166.test(number)
-      && Number(before.amount) < KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 && typed(hit.prev.piece) && !KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(name) && !kakaoGuardTotalMemoV229166(before.memo)) {
+      && Number(before.amount) < KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 && typed(hit.prev.piece) && typed(hit.token) && !KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(name) && !kakaoGuardTotalMemoV229166(before.memo)) {
       const named = `${name}${number} ${hit.token}`;
       if (named.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
         const got = parseMultipleTransactions(named, {});

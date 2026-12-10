@@ -13258,9 +13258,13 @@ function quickLoanInterestIncome(text, type) {
 //  ⑧ 메모 끝의 ‘두 번째’~‘열 번째’ 는 떼고 본다(nth): 같은 날 같은 문장을 한 번 더 남길 때 답이 권하는 꼴이다(‘알바 80000 두 번째’ — kakao/response-builders.js
 //     kakaoSameTextExampleV229119). 떼지 않으면 ‘알바 80000’ 은 수입인데 그 예시대로 보낸 글은 지출이 되고, 예시도 구분이 달라 답에서 빠진다. 그 꼴 하나만 뗀다 — 다른
 //     덧붙인 낱말(‘알바 80000 저녁’)·숫자 꼴(‘2번째’)·조사가 붙은 꼴(‘두 번째로’)은 그 낱말이 마지막 낱말이다(지출 그대로).
-//  ⑨ 받은 돈이 아닌 끝말(odd): 마지막 낱말이 한 글자 + ‘수당’·‘일당’ 이면 뒤집지 않는다(‘청수당 15000’·‘국수당 8000’ 같은 가게 이름, ‘건수당’·‘횟수당’ 같은 하나마다의 값 — 받는
-//     수당·일당의 앞말은 두 글자 이상이다: 야근수당·아동수당·하루일당). 숫자 바로 뒤의 ‘일당’(‘주차 1일당 10000’·‘렌트 10일당 50000’ — 하루마다의 값)과 ‘인원수당’·‘머릿수당’·
-//     ‘사람수당’(한 사람마다의 값)도 같다.
+//  ⑨ 붙여 쓴 ‘…수당’·‘…일당’(glue·allow·wage — Codex 재검토 12-09 ③): 마지막 낱말이 앞말 + 수당·일당이면 그 앞말이 아는 수당·일당 이름일 때만 뒤집는다. 처음에는 앞말이
+//     두 글자 이상이면 뒤집고 걸리는 말만 뺐는데(한 글자 앞말 ‘청수당’·‘국수당’·‘건수당’, 숫자 뒤의 ‘1일당’, ‘인원수당’), ‘…당’ 은 하나마다의 값을 적는 흔한 끝말이라 빼는
+//     목록이 끝나지 않았다 — ‘주차 이용일당 5000’(이용일 + 당)·‘렌터카 대여일당 50000’·‘옥수수당 3000’(옥수수 + 당)·‘이용횟수당 500’·‘주문건수당 300’·‘조회수당 10’ 이 수입/급여가
+//     됐다. 그래서 받는 수당·일당의 이름만 적는다: 수당 = 야근·야간·연장·초과근무·시간외·특근·주휴·주말·휴일·명절·연차·월차·근속·직무·직책·자격·당직·출장·위험·교통·식대·가족·
+//     돌봄·아동·양육·육아·출산·청년·농민·참전·장애·판매·소개·보건·대리점 …(allow), 일당 = 하루·이틀·평일·휴일·알바·현장·노가다·일용직·쿠팡·택배 …(wage — ‘주말일당’ 은 날짜 읽기가 ‘말일’ 을 떼어 이 판정에 닿지 않는다).
+//     앞에 ‘12월’·‘12월분’ 이 붙은 꼴까지다(‘12월야근수당’). 목록에 없는 앞말은 앞 판 그대로 지출이다(‘회의수당’·‘행사일당’ 처럼 모임이 주는 돈일 수 있는 이름은 넣지 않았다).
+//     홀로 선 ‘수당’·‘일당’(‘야근 수당 120000’)은 위 판정이 이미 수입으로 읽어 이 함수에 오지 않는다. ‘…수당 수령’ 도 같은 목록이다(‘야근수당 수령 200000’).
 //  ⑩ 주는 말(give): 홀로 선 낱말이 주다·드리다의 활용 꼴이면 뒤집지 않는다(‘동생 준 지원금 300000’·‘부모님 드릴 지원금’·‘거래처 주려던 인센티브 100000’·‘본사 드리려던
 //     수익금’). 준·줄·주는과 그 뒤에 게·거·것·건·걸·꺼·까·지·래·데·돈이 이어지는 꼴(줄게·준거·줄까·주는데·줄돈 — ‘줄께’ 는 ④의 ‘께’ 에 걸린다), 준다…·줄려…·줄라…·주던·주었…·
 //     주어야…·주고…·주며·주면…·주니·주니까·주러·주자·주라…·주려…·주기로·주겠…·줘…, 드리…·드려…·드릴… 이다(줬·줌·드림·드렸·드린은 ③). 띄어 쓴 돕는 말도 막힌다(‘가게 봐 준 알바’·
@@ -13280,37 +13284,70 @@ function quickLoanInterestIncome(text, type) {
 //     그대로 없으면 받은 글 전체를 본다(막는 쪽). 금액 뒤의 맨 ‘수령’ 뒤에 붙은 ‘두 번째’ 는 ⑧처럼 떼고 본다.
 //  ⑬ 긴 글(160자 초과)은 보지 않는다(메모는 160자에서 잘려 마지막 낱말을 알 수 없고 — ‘…(157자) 알바 점심 8000’ 의 메모가 ‘… 알바’ 에서 잘린다 —, 메모 다듬기는 긴 글에서
 //     느리다. 그런 글은 지금 동작 그대로다). 글 다듬기는 글자를 늘리지 않으므로 160자 이하인 글의 메모는 잘리지 않는다.
+//  ⑭ Codex 재검토(12-09 — 마지막 검토)로 좁힌 것:
+//     · 받지 못한 말: ‘받지’(‘아직 받지 못한 야근수당 80000’·‘받지 않은 알바 80000’ — ③의 못 받·안 받과 같은 뜻의 긴 꼴)도 쓰는 말 목록에 넣었다.
+//     · ‘께’(to·day): 받는 사람에 붙은 ‘께’ 는 글 어디에 있든 막는다. 처음에는 ‘함께’·‘그저께’ 를 빼려고 ‘께’ 앞 글자가 함·저가 아닐 때만 막아 ‘매니저께 인센티브 50000’ 이
+//       수입이 됐다. 이제 낱말 머리의 함께·그저께·어저께·엊그저께·그끄저께만 조사가 아닌 말로 떼고 본다(‘께서’ 는 주는 쪽이라 예전처럼 막지 않는다).
+//     · 돈이 나온 자리(own): 준·주는·줄·준다 바로 앞 낱말이 돈을 담아 둔 자리나 돈의 이름 + ‘에서’ 면 주는 쪽은 나(우리 모임)다 — 통장·지갑·주머니·저금통·금고, ‘돈’·‘금’·‘비’ 로
+//       끝나는 말(내 돈·비상금·적금·예금·현금·공금·기금, 생활비·회비·운영비), 월급·급여·저축·예산·잔액·잔고·수익·매출(‘내 통장에서 준 지원금 200000’·‘통장에서 준 지원금’·
+//       ‘회비에서 준 지원금’ — ⑩이 ‘…에서’ 를 주는 쪽으로 읽어 수입이 됐다). 막는 쪽이라 넓게 잡는다(‘복지기금에서 준 지원금’ 처럼 받은 돈일 수 있는 글도 앞 판 그대로 지출이다).
+//       계좌·카드(결제수단 판정)·용돈(쓰는 말)은 다른 판정이 이미 막아 여기 두지 않는다. ‘회사에서 준 인센티브’·‘정부에서 주는 지원금’·‘집에서 준 지원금’ 은 그대로 수입이다.
+//     · 부호 앞의 원·천·만·억(mark·unit): 그 글자가 금액 자리의 끝일 때만 건을 나누는 부호다 — ‘원’ 은 바로 앞이 숫자·십·백·천·만·억이거나 빈칸(띄어 쓴 ‘12000 원’)일 때,
+//       ‘천·만·억’ 은 바로 앞이 숫자·한글 수(일~구·십·백·천·만·억)이거나 빈칸일 때다(‘점심 12000원, 알바 80000’·‘점심 만원, 알바 80000’·‘식당 5천, 알바 80000’).
+//       처음에는 글자만 보아 ‘학원, 재난지원금 50000’·‘병원:알바 9000’(‘인천’·‘기억’·‘나만’ 도)이 수입이 됐다. ‘원’ 앞의 일~구는 금액으로 보지 않는다(‘회사원, 알바 50000’ 의
+//       ‘사원’·‘구원, 알바’ 는 4원·9원이 아니다). ‘이천’·‘사천’ 처럼 한글 수로도 읽히는 이름은 금액 자리로 본다(예전 결과 그대로).
+//     · 보이지 않는 글자(zero): 받은 그대로의 글에서 글 다듬기가 지우는 폭 0 글자(U+200B~U+200D·U+2060·U+FEFF)를 먼저 지운다 — ‘점심(알‹폭 0›바) 12000⏎알바 80000’ 의 첫 줄이
+//       ‘알바’ 가 든 줄로 보이지 않아 괄호를 놓쳤다. 여러 줄 글에서 보는 줄은 마지막 낱말과 그 건의 금액 자리가 함께 든 줄이다(줄을 글 다듬기와 같게 다듬어 견준다 — 그런 줄이
+//       없으면 예전처럼 마지막 낱말이 든 줄, 그것도 없으면 글 전체). ‘알바 80000⏎점심(알바) 20000’ 의 첫 줄은 수입, 둘째 줄은 괄호 때문에 지출이다(예전에는 둘 다 지출).
+//       다듬은 줄은 받은 글마다 한 번만 만든다(이 함수에 붙여 둔다 — 조각마다 다시 만들지 않는다).
+//     · ‘…이자 수령’·‘…배당 수령’(money): 이자·배당은 홀로 선 낱말이거나 아는 겹말일 때만이다(예금·적금·저축·통장·은행·채권·국채·예치금·만기·CMA 이자, 주식·현금·분기·
+//       중간·결산·연말·특별·펀드·리츠·ETF 배당). 끝 글자만 보아 ‘화이자 수령 30000’·‘코로나 백신 화이자 수령 30000’ 이 수입/이자배당이 됐다.
 // 정규식은 처음 부를 때 한 번 만들어 이 함수에 붙여 둔다(겹친 되풀이 없음).
 // 뒤집은 뒤의 분류는 부르는 쪽이 수입 규칙으로 다시 읽는다(nlu/category-rules.js — 알바·주급·퇴직금·인센티브·성과금은 다른 수입 분류 낱말이 없을 때만 급여, 구분 판정은 그 표를 읽지 않는다).
 // 본문이 화면 자산(홈 스크립트)에 그대로 실린다 — 함께 실리는 foldInputWidth·normalizeInputText·detectInputPayment·moneyTokenSpans·cleanInputMemo·quickLoanInterestIncome 만 부른다.
 function incomeNounEndV229166(text, typed) {
   const re = incomeNounEndV229166.re || (incomeNounEndV229166.re = {
     hint: /알바|아르바이트|월급|주급|일당|연봉|퇴직금|인센티브|성과[금급]|상여금|보너스|수당|급여|지원금|장려금|수익|당첨금|배당금|수령/,
-    spend: /지출|결제|결재|구매|구입|계산(?!원)|샀|썼|썻|쓴|쓸|씀|긁|냈|냄|낸|(?:^|\s)내(?:는|야)|납부|납입|출금|송금|이체|보내|보낼|줬|줌|드림|드렸|드린|지급|나감|나갔|나간|나갈|나가는|나가야|빠져|빠짐|빠졌|빠질|빠진|빠지는|사용|지불|갚|상환|반납|환수|반환|돌려[주준줄드]|수수료|중개료|배송비|용돈|세뱃돈|무이자|(?:대출|카드|할부|연체)\s*이자|(?:적금|예금|저축|투자)\s*입금|[못안]\s?받|미수령|체불|입금\s?(?:됨|됐|됬|되)|들어(?:왔|옴|온|오)|받(?:았|음)/,
-    paid: /(?:^|\s)(?:직원|알바생|아르바이트생)|인건비|(?:에게|한테|[^함저]께)(?!서)|(?:도우미|시터|이모님|아주머니|여사님|보모|유모|가정부|파출부|간병[인사]|요양보호사|인부|일꾼|잡부|기사님|운전기사|선생님|쌤|강사|코치|트레이너).*(?:알바|아르바이트|주급|월급|일당|수당|보너스|상여금|성과[금급]|인센티브|퇴직금|연봉)|(?:청소|돌봄|가사|간병|이삿짐|심부름|이모)\s?(?:알바|아르바이트|주급|월급|일당)|(?:부모님?|엄마|아빠|어머니|아버지|어머님|아버님|장모님?|장인|장인어른|할머니|조카|아들|딸|자녀|자식|손주|손자|손녀|동생|형|형님|누나|누님|언니|오빠|남편|아내|와이프|친구|가족|친척|친정|시댁|처가|본가|외가|친가|삼촌|이모|고모|숙모|사촌|사위|며느리|애인|여친|남친|후배|선배|제자|지인|동료|이웃|학생|동기|모임|동아리|성당|사찰|[가-힣]회)(?:에?|[에의]?\s.*)지원금|후원|기부|헌금|계약금|잔금/,
+    spend: /지출|결제|결재|구매|구입|계산(?!원)|샀|썼|썻|쓴|쓸|씀|긁|냈|냄|낸|(?:^|\s)내(?:는|야)|납부|납입|출금|송금|이체|보내|보낼|줬|줌|드림|드렸|드린|지급|나감|나갔|나간|나갈|나가는|나가야|빠져|빠짐|빠졌|빠질|빠진|빠지는|사용|지불|갚|상환|반납|환수|반환|돌려[주준줄드]|수수료|중개료|배송비|용돈|세뱃돈|무이자|(?:대출|카드|할부|연체)\s*이자|(?:적금|예금|저축|투자)\s*입금|[못안]\s?받|미수령|체불|입금\s?(?:됨|됐|됬|되)|들어(?:왔|옴|온|오)|받(?:았|음)|받지/,
+    paid: /(?:^|\s)(?:직원|알바생|아르바이트생)|인건비|(?:에게|한테)(?!서)|(?:도우미|시터|이모님|아주머니|여사님|보모|유모|가정부|파출부|간병[인사]|요양보호사|인부|일꾼|잡부|기사님|운전기사|선생님|쌤|강사|코치|트레이너).*(?:알바|아르바이트|주급|월급|일당|수당|보너스|상여금|성과[금급]|인센티브|퇴직금|연봉)|(?:청소|돌봄|가사|간병|이삿짐|심부름|이모)\s?(?:알바|아르바이트|주급|월급|일당)|(?:부모님?|엄마|아빠|어머니|아버지|어머님|아버님|장모님?|장인|장인어른|할머니|조카|아들|딸|자녀|자식|손주|손자|손녀|동생|형|형님|누나|누님|언니|오빠|남편|아내|와이프|친구|가족|친척|친정|시댁|처가|본가|외가|친가|삼촌|이모|고모|숙모|사촌|사위|며느리|애인|여친|남친|후배|선배|제자|지인|동료|이웃|학생|동기|모임|동아리|성당|사찰|[가-힣]회)(?:에?|[에의]?\s.*)지원금|후원|기부|헌금|계약금|잔금/,
+    to: /께(?!서)/,
+    day: /(?:^|\s)(?:함께|그저께|어저께|엊그저께|그끄저께)/g,
     give: /^(?:(?:준|줄|주는)(?:[게거것건걸꺼까지래데돈]\S*)?|준다\S*|줄[려라]\S*|주던|주었\S*|주어야\S*|주고\S*|주며|주면\S*|주니까?|주러|주자|주라\S*|주려\S*|주기로|주겠\S*|줘\S*|드[리려릴]\S*)$/,
     gave: /^(?:준|주는|줄|준다)$/,
     from: /(?:에서|께서)$/,
     mine: /^(?:내가|제가|우리가|저희가|본인이|자신이)$/,
+    own: /(?:통장|지갑|주머니|저금통|금고|돈|금|비|월급|급여|저축|예산|잔액|잔고|수익|매출)에서$/,
     open: /[(\[{<〈《「『【〔]/,
-    mark: /(?![원천만억])[가-힣A-Za-z][^\S\n]*[\/\-:;·ㆍ・+&*#@=_|\\>→~,.]{1,3}[^\S\n]*[가-힣A-Za-z0-9]*(?:알바|아르바이트|월급|주급|일당|연봉|퇴직금|인센티브|성과[금급]|상여금|보너스|수당|급여|지원금|장려금|수익|당첨금|배당금|수령)/,
+    mark: /[가-힣A-Za-z][^\S\n]*[\/\-:;·ㆍ・+&*#@=_|\\>→~,.]{1,3}[^\S\n]*[가-힣A-Za-z0-9]*(?:알바|아르바이트|월급|주급|일당|연봉|퇴직금|인센티브|성과[금급]|상여금|보너스|수당|급여|지원금|장려금|수익|당첨금|배당금|수령)/g,
+    unit: /(?:[\s0-9십백천만억][0-9,.]*원|[\s0-9일이삼사오육칠팔구십백천만억][0-9,.]*[천만억])$/,
     noun: /(?:^월급날|알바비?|아르바이트|월급|주급|일당|연봉|퇴직금|인센티브|성과[금급]|상여금|보너스|수당|(?:실업|부모|육아휴직|출산휴가|구직)급여|지원금|장려금|이자수익|판매수익|수익금?|당첨금|배당금)$/,
-    money: /(?:연금|보험금|지원금|보조금|장려금|퇴직금|당첨금|배당금|수익금|환급금|장학금|성과금|상여금|(?:^|[^비])상금|(?:^|[^비])급여|수당|이자|월급|보너스|배당)$/,
+    money: /(?:연금|보험금|지원금|보조금|장려금|퇴직금|당첨금|배당금|수익금|환급금|장학금|성과금|상여금|(?:^|[^비])상금|(?:^|[^비])급여|수당|(?:^|\s|예금|적금|저축|통장|은행|채권|국채|예치금|만기|CMA|cma)이자|월급|보너스|(?:^|\s|주식|현금|분기|중간|결산|연말|특별|펀드|리츠|ETF|etf)배당)$/,
     got: /\s?수령$/,
-    odd: /(?:^|\s)\S(?:수당|일당)$|[0-9]일당$|(?:인원|머릿|사람)수당$/,
+    glue: /^(.+)(수당|일당)$/,
+    allow: /^(?:\d{1,2}월(?:분|치)?)?(?:야근|야간|심야|연장|연장근로|초과|초과근무|시간외|시간외근무|특근|주휴|주말|휴일|휴일근로|명절|명절휴가|휴가|연차|월차|만근|근속|장기근속|근무|직무|직책|자격|기술|당직|숙직|교대|출장|파견|해외|위험|특수|특별|교통|통근|차량|통신|주택|식대|가족|가족돌봄|돌봄|가사|자녀|아동|양육|가정양육|보육|영아|부모|부양|육아|육아휴직|출산|출산휴가|청년|청소년|구직|실업|퇴직|휴업|농민|농업인|참전|보훈|장애|장애인|효도|장수|한부모|다자녀|판매|영업|성과|실적|소개|보건|생리|대리점)$/,
+    wage: /^(?:\d{1,2}월(?:분|치)?)?(?:하루|이틀|사흘|평일|휴일|야간|알바|현장|공사|공사장|건설|노가다|막노동|일용|일용직|쿠팡|택배|물류|상하차|배달|대리운전|농사|농장|공장|단기|당일)$/,
     tail: /^(?:했어|했다)?(?![가-힣A-Za-z])(?!\s(?:에서|으로|로|에)(?:\s|$))/,
     nth: /\s(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?번째$/,
+    zero: /[\u200B-\u200D\u2060\uFEFF]/g,
   });
   const raw = String(text || "");
-  if (raw.length > 160 || !re.hint.test(raw) || re.spend.test(raw) || re.paid.test(raw)) return false;
-  const line = (typed === undefined ? raw : String(typed || "")).replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 65248));
+  if (raw.length > 160 || !re.hint.test(raw) || re.spend.test(raw) || re.paid.test(raw) || re.to.test(raw.replace(re.day, " "))) return false;
+  const line = (typed === undefined ? raw : String(typed || "")).replace(re.zero, "").replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 65248));
   const lined = line.includes("\n");
-  if (!lined && (re.open.test(line) || re.mark.test(line))) return false;
+  const marked = (one) => {
+    re.mark.lastIndex = 0;
+    for (let m = re.mark.exec(one); m; m = re.mark.exec(one)) {
+      if (!re.unit.test(one.slice(Math.max(0, m.index - 24), m.index + 1))) return true;
+      re.mark.lastIndex = m.index + 1;
+    }
+    return false;
+  };
+  if (!lined && (re.open.test(line) || marked(line))) return false;
   const words = raw.split(/\s+/);
   for (let i = 0; i < words.length; i += 1) {
     if (!re.give.test(words[i])) continue;
     const who = i ? words[i - 1] : "", code = who.charCodeAt(who.length - 2) - 44032;
-    if (!re.gave.test(words[i]) || re.mine.test(who) || !(re.from.test(who) || (code >= 0 && code < 11172 && /[이가]$/.test(who) && (code % 28 > 0) === who.endsWith("이")))) return false;
+    if (!re.gave.test(words[i]) || re.mine.test(who) || re.own.test(who) || !(re.from.test(who) || (code >= 0 && code < 11172 && /[이가]$/.test(who) && (code % 28 > 0) === who.endsWith("이")))) return false;
   }
   const scan = normalizeInputText(foldInputWidth(raw));
   const pay = detectInputPayment(scan);
@@ -13318,13 +13355,18 @@ function incomeNounEndV229166(text, typed) {
   const money = moneyTokenSpans(scan)[0] || {};
   const memo = cleanInputMemo(scan, money.raw || "", "expense", pay, "").replace(re.nth, "");
   const body = memo.replace(re.got, "");
-  if (re.odd.test(body) || !(body === memo ? re.noun : re.money).test(body)) return false;
+  if (!(body === memo ? re.noun : re.money).test(body)) return false;
+  const glue = re.glue.exec(body.slice(body.lastIndexOf(" ") + 1));
+  if (glue && !(glue[2] === "수당" ? re.allow : re.wage).test(glue[1])) return false;
   const last = memo.slice(memo.lastIndexOf(" ") + 1);
   const at = scan.lastIndexOf(last);
   if (at < 0 || /[^가-힣A-Za-z0-9]/.test(last) || !re.tail.test(scan.slice(at + last.length, at + last.length + 6))) return false;
   if (lined) {
-    const own = line.split("\n").filter((one) => one.includes(last)).join("\n") || line;
-    if (re.open.test(own) || re.mark.test(own)) return false;
+    const kept = incomeNounEndV229166.lines && incomeNounEndV229166.lines.line === line ? incomeNounEndV229166.lines : (incomeNounEndV229166.lines = { line, rows: line.split("\n"), norm: null });
+    if (!kept.norm) kept.norm = kept.rows.map((one) => normalizeInputText(foldInputWidth(one)));
+    const near = kept.rows.filter((one, i) => kept.norm[i].includes(last) && kept.norm[i].includes(money.raw || ""));
+    const own = (near.length ? near : kept.rows.filter((one) => one.includes(last))).join("\n") || line;
+    if (re.open.test(own) || marked(own)) return false;
   }
   return !(money.end <= at && cleanInputMemo(scan.slice(0, money.start), "", "expense", pay, "") !== "기타지출"
     && !(last === "수령" && cleanInputMemo(scan.slice(money.end), "", "expense", pay, "").replace(re.nth, "") === "수령"));
@@ -19088,16 +19130,28 @@ function expensePaidIncomeNounV229166(p, paymentAssets) {
 // 가르쳐 두었으면 앞 판처럼 지출이다(expenseTaughtIncomeNounV229166) — 사람을 쓰는 가계부(지출 카드 ‘가게’ 의 키워드 ‘알바’·분류 단추로 기억한 지출 키워드)의 ‘알바 80000’ 이
 // 이 판에서 수입으로 바뀌지 않게. 되돌린 뒤의 분류는 지출로 읽었을 때의 기본 분류에서 아래 세 단계로 정한다(앞 판과 같은 결과). 등록한 결제수단(현금 갈래 밖)이 읽힌
 // 글도 같은 되돌림이다(expensePaidIncomeNounV229166).
+// Codex 재검토(12-09) ⑭: 이 판의 낱말이 채운 분류(앞 판 차례로는 기타 — category_before, nlu/category-rules.js inferCategoryPairV229166)는 가계부의 키워드 앞에서 앞 판처럼
+// 기타로 본다 — 먼저 앞 판과 같은 글(원문·메모 + 그 기타 이름)에서 부분 일치까지 찾고, 없을 때만 새 분류 이름으로 찾는다. 처음에는 새 분류가 정해진 글의 2단계를 그 분류
+// 이름만으로 보아, 앞 판이 부분 일치로 맞히던 가르친 키워드가 빠졌다(‘하늘’ 을 간식비로 기억한 가계부의 ‘하늘정원 핫도그 3500’ — 앞 판 간식비, 이 판 카페/간식).
+// 새 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드 — ‘삼계탕 15000’)는 그대로 이어진다. 덮은 글(앞 판 차례의 답이 기타가 아니다)은 새 분류 이름으로만 본다.
+// Codex 재검토 ⑩: 지출로 되돌린 줄(revertedIncomeNounRowV229166)은 저장 길이 저장 직전 안전망을 그 구분으로 다시 본다(kakao/transaction-save.js).
+function revertedIncomeNounRowV229166(item, categories = [], paymentAssets = []) {
+  if (!(expenseTaughtIncomeNounV229166(item, categories) || expensePaidIncomeNounV229166(item, paymentAssets))) return null;
+  const [category, before] = inferCategoryPairV229166(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || ""));
+  const row = { ...item, type: "expense", category: category || "기타지출" };
+  if (before && before !== row.category) row.category_before = before; else delete row.category_before;
+  return row;
+}
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
   return safeArray(parsedList).map((item) => {
-    const p = expenseTaughtIncomeNounV229166(item, categories) || expensePaidIncomeNounV229166(item, paymentAssets)
-      ? { ...item, type: "expense", category: inferCategoryFromMemoV229162(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || "")) || "기타지출" }
-      : item;
+    const p = revertedIncomeNounRowV229166(item, categories, paymentAssets) || item;
     const baseCategory = String(p.category || "");
     const ownText = `${p.raw_text || ""} ${typeof p.keyword_memo === "string" ? p.keyword_memo : p.memo || ""}`;
     const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
     const skip = (key) => customCategoryPaymentWordOnlyV229165(p.raw_text || "", key);
-    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
+    const filledNow = typeof p.category_before === "string" && /^기타/.test(p.category_before) && baseCategory !== "" && !/^기타/.test(baseCategory);
+    const customCategory = (filledNow ? inferCustomCategoryFromText(`${ownText} ${p.category_before}`, p.type, categories, { ownText, skip }) : "")
+      || inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,
@@ -19121,11 +19175,18 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   const clearedPayment = fields.manual_payment === true && !explicitPayment;
   // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
   // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
-  const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
+  // V22.9.166 Codex 재검토(12-09) ⑬: 원문에서 메모를 다듬을 때는 화면 빠른 입력(client/shared-input-parsers.js readLine)·웹 저장의 문장 판정(admin/transactions-households.js
+  // smartText)·카카오 해석과 같은 글로 본다 — 전각 숫자·점 찍은 금액·띄어 쓴 날짜를 접고(foldInputWidth) 줄머리 표식을 뗀다. 예전에는 받은 원문 그대로 다듬어, 화면이 저장하는
+  // 메모(‘쿠팡 와우’)와 다른 메모(‘쿠팡 와우 7.’·‘1 쿠팡 와우’)로 분류를 정했다 — 메모 꼴을 보는 판정이 카카오와 갈렸다(‘쿠팡 와우 7.890원’·‘1) 쿠팡 와우 7890’: 카카오 구독,
+  // 웹 쇼핑. V22.9.162 의 끝말도 같았다: ‘1) 빙수 9000’ 이 카카오는 카페/간식, 웹은 기타지출). 직접 적은 메모는 그대로 쓴다. 기본 분류를 읽는 글(rawText)은 바꾸지 않는다.
+  const tailFromRaw = autoMemo || !String(fields.memo || "").trim();
+  const tailSource = tailFromRaw ? foldInputWidth(String(fields.raw_text || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, "") : String(fields.memo || "");
   const tailAmount = extractAmount(normalizeText(tailSource))?.raw || "", tailPayment = detectPaymentMethod(normalizeText(tailSource));
   let tailMemoValue = null;
   const tailMemo = () => tailMemoValue ?? (tailMemoValue = cleanMemo(tailSource, tailAmount, cleanType, tailPayment, ""));
-  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
+  // V22.9.166 Codex 재검토 ⑭: 앞 판 차례의 분류도 함께 받아(category_before) 카카오 저장과 같은 키워드 판정을 한다.
+  const [inferredCategory, inferredBefore] = clearedCategory || explicitCategory ? ["", ""] : inferCategoryPairV229166(rawText, cleanType, tailMemo);
+  const baseCategory = clearedCategory ? "" : explicitCategory || inferredCategory || "";
   // V22.9.165 W3(Codex 처음 검토 ⑭): 사용자 키워드는 카카오 저장(nlu/transaction-parser.js parseTransaction)과 같은 메모로 본다 — 다듬은 메모, 그 메모가 비어
   // ‘기타지출·기타수입’ 이면 정한 분류를 넣어 다시 다듬은 메모. 예전에는 빈 메모를 넘겨, 카카오가 다듬은 메모의 온전한 낱말(‘커피샀어 4500원’ 의 ‘커피’)로 맞히는
   // 키워드를 웹은 1단계에서 놓쳤다(개인음료[커피] — 카카오 개인음료, 웹 분류 요청·웹 저장 카페/간식).
@@ -19138,7 +19199,8 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
       fetchCustomCategories(env, householdId, { includeKeywordCards: true }),
       fetchPaymentAssets(env, householdId),
     ]);
-    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
+    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment,
+      ...(inferredBefore && inferredBefore !== baseCategory ? { category_before: inferredBefore } : {}) }], customCategoryRows, paymentAssetRows)[0] || {};
     return {
       category: clearedCategory ? "" : String(explicitCategory || refined.category || baseCategory || "").trim(),
       payment_method: clearedPayment ? "" : String(explicitPayment || refined.payment_method || basePayment || "").trim(),
@@ -66119,7 +66181,9 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
 // 쓰고 ‘… 키워드로 기억했어요’ 줄을 붙인다(아니면 쓰지도 줄을 붙이지도 않는다 — "shadowed").
 const KAKAO_KEYWORD_FULL_LINE_V229162 = "키워드가 가득 차 기억하지 못했어요. 웹 ‘분류·키워드’ 에서 정리해 주세요.";
 function kakaoKeywordClassifyV229162(rows = [], word = "") {
-  const parsed = { type: "expense", raw_text: word, memo: word, category: inferCategoryFromMemoV229162(word, "expense", word) || "기타지출", payment_method: "" };
+  // V22.9.166 Codex 재검토(12-09) ⑭: 저장 길과 같게 앞 판 차례의 분류도 함께 넘긴다(category_before).
+  const [category, before] = inferCategoryPairV229166(word, "expense", word);
+  const parsed = { type: "expense", raw_text: word, memo: word, category: category || "기타지출", payment_method: "", ...(before && before !== category ? { category_before: before } : {}) };
   return String(applyUserSettingsToParsedTransactions([parsed], rows, [])[0]?.category || "");
 }
 // held(V22.9.162 Codex 재검토 N4): 부르는 쪽이 이미 쥔 그 가계부 잠금({ assertFresh }) — 넘기면 기억은 잠금을 다시 잡지 않는다(잡기·가계부 확인·풀기 셋이 빠져
@@ -69762,7 +69826,14 @@ function kakaoGuardBareAmountV229166(text, rows) {
     const raw = String(row?.raw_text || "").trim();
     return raw === piece || (raw.endsWith(` ${piece}`) && extractLeadingDateHint(raw) === raw.slice(0, -piece.length - 1));
   });
-  const lines = [kakaoGuardSplitMarksV229166(src)].flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+  // Codex 재검토(12-09) ②: 나눈 표시(‘&’·‘|’)를 쉼표로 바꾼 글은 해석기가 읽은 기록과 건수·금액이 같을 때만 쓴다. 해석기는 그 부호를 지우고 읽으므로 금액 자리 사이의 부호는
+  // 두 수를 한 금액으로 잇는다(‘1만 & 2천 김밥 3000’ = 12,000원 + 김밥 3,000원 — ‘1만 2천 김밥 3000’ 과 같은 읽기). 그런 글을 나눈 글로 보면 맨 금액 조각(‘1만’·‘2천’)이 어느
+  // 기록과도 맞지 않아 묻지 않고 저장됐다. 읽은 기록과 맞지 않으면 부호를 빈칸으로 둔 글 그대로 본다(‘1만 2천 김밥 3000’ 과 같은 되묻기). ‘5000 & 커피 4500’·‘커피 4500 & 5000’ 은
+  // 쉼표로 바꾼 글도 같은 두 건이라 예전처럼 묻지 않는다. 다시 읽는 것은 나눈 표시를 실제로 바꾼 글뿐이다(한 번).
+  const marked = kakaoGuardSplitMarksV229166(src);
+  const sameAmounts = (got) => got.length === rows.length && got.every((row, index) => Number(row.amount) === Number(rows[index].amount));
+  const split = marked === src || sameAmounts(parseMultipleTransactions(marked, {})) ? marked : src;
+  const lines = [split].flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
   const chunks = [];
   for (const line of lines) {
     for (const part of attachDateOnlyPieces(kakaoGuardSplitPiecesV229153(line).map(({ piece }) => piece.trim()).filter(Boolean))) chunks.push({ part, pieces: splitByAmountEnds(part).flatMap(splitByAmountEnds) });
@@ -69815,7 +69886,7 @@ function kakaoGuardBareAmountV229166(text, rows) {
     if (at < 0) continue;
     const next = seen[at + 1], prev = seen[at - 1];
     return { token: seen[at].token, unit: seen[at].unit, amount: Number(seen[at].row.amount), next: next?.worded && next.group === seen[at].group ? next : null, prev: prev?.worded && prev.group === seen[at].group ? prev : null,
-      tails, typed: src.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "") };
+      tails, typed: src.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, ""), normal: normalizeText(src).replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "") };
   }
   return null;
 }
@@ -69826,7 +69897,14 @@ function kakaoGuardNewV229166(text, rows, today) {
   if (kakaoGuardTotalTailV229166(hit.tails, rows)) return null;
   let bareAmountExample = KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166;
   // 받은 글 그대로인 조각인가(빈칸·쉼표를 빼고 견준다 — 다듬기가 바꾼 조각으로는 예문을 만들지 않는다).
-  const typed = (piece) => hit.typed.includes(piece.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, ""));
+  // Codex 재검토(12-09) ⑰: 글의 다른 자리에 같은 글자가 있다는 것만으로는 아니다 — ‘5000 H&M 티셔츠 15000, HM 티셔츠 15000’ 의 다듬은 조각 ‘H M 티셔츠 15000’ 이 뒤 건의
+  // ‘HM 티셔츠 15000’ 글자에 맞아 예문 ‘5000H M 티셔츠 15000’ 이 나왔다. 그 조각의 글자가 받은 글에 나오는 횟수가 다듬은 글에 나오는 횟수보다 적으면 다듬기가 만든 자리가
+  // 있다(받은 글에 없는 꼴) — 예문으로 쓰지 않는다(고정 예문).
+  const countIn = (hay, bit) => { let count = 0; for (let at = hay.indexOf(bit); at >= 0; at = hay.indexOf(bit, at + 1)) count += 1; return count; };
+  const typed = (piece) => {
+    const bit = piece.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "");
+    return bit !== "" && hit.typed.includes(bit) && countIn(hit.typed, bit) >= countIn(hit.normal, bit);
+  };
   // 붙여 쓴 꼴: 맨 금액 안의 빈칸(‘2 천’·‘4500 원’)도 빼고 바로 뒤 낱말 조각 앞에 붙인다. 그 글을 해석기·안전망에 다시 넣어 확인한 것만 예문으로 쓴다
   // (‘3000만두 5000’·‘2천김밥 3000’ 은 한 건이라 쓰고, ‘5000원두 12000’·‘1000원조국밥 9000’ 은 두 건으로 읽혀 쓰지 않는다).
   // 해석기가 그 낱말 조각의 기록에 머리 날짜를 붙였으면(‘어제 커피 4500 5000 김밥 3000’ 의 원문 ‘어제 김밥 3000’) 예문에도 그 날짜 말을 앞에 둔다(‘어제 5000김밥 3000’) —
@@ -69837,7 +69915,9 @@ function kakaoGuardNewV229166(text, rows, today) {
   const head = hit.next && nextRaw.endsWith(` ${hit.next.piece}`) ? nextRaw.slice(0, -hit.next.piece.length) : "";
   // 숫자로 끝나는 맨 금액을 숫자로 시작하는 낱말 조각에 붙이면 다른 수가 된다(‘5000 7up 1500’ → ‘50007up’) — 만들지 않는다. 낱말 조각의 이름이 합계 말이면(합이 맞지 않아
   // 해석기가 빼지 않은 ‘김밥 3000 5000 합 9000’ 의 ‘합 9000’ — 붙이면 ‘5000합 9000’) 이름에 붙일 글이 아니다 — 만들지 않는다(아래 이름 뒤 수 예문도 같다).
-  const glued = hit.next && !hit.unit && !extractLeadingDateHint(hit.next.piece) && typed(hit.next.piece) && !(KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(hit.token) && KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166.test(hit.next.piece))
+  // Codex 재검토(12-09) ②: 맨 금액 글도 받은 글 그대로여야 한다 — 나눈 표시를 사이에 둔 두 수(‘1만 & 2천 김밥 3000’ 의 ‘1만 2천’)는 받은 글에 없는 꼴이라 이름에 붙여 쓰라고
+  // (‘1만2천김밥 3000’) 권하지 않는다(고정 예문). 아래 이름 뒤 수의 예문도 같다.
+  const glued = hit.next && !hit.unit && !extractLeadingDateHint(hit.next.piece) && typed(hit.next.piece) && typed(hit.token) && !(KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(hit.token) && KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166.test(hit.next.piece))
     && !kakaoGuardTotalMemoV229166(hit.next.row.memo)
     ? `${head}${hit.token.replace(/\s/g, "")}${hit.next.piece}` : "";
   if (glued && glued.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
@@ -69856,7 +69936,7 @@ function kakaoGuardNewV229166(text, rows, today) {
     const name = spans.length === 1 ? n.slice(0, spans[0].start).trim() : "";
     const number = spans.length === 1 ? n.slice(spans[0].start) : "";
     if (name === String(before.memo || "") && String(before.raw_text || "").trim() === hit.prev.piece && KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_V229166.test(number)
-      && Number(before.amount) < KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 && typed(hit.prev.piece) && !KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(name) && !kakaoGuardTotalMemoV229166(before.memo)) {
+      && Number(before.amount) < KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 && typed(hit.prev.piece) && typed(hit.token) && !KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(name) && !kakaoGuardTotalMemoV229166(before.memo)) {
       const named = `${name}${number} ${hit.token}`;
       if (named.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
         const got = parseMultipleTransactions(named, {});
@@ -73976,6 +74056,18 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     : null;
   payerMembersPromise?.catch(() => {});
   const finalParsedList = applyUserSettingsToParsedTransactions(parsedList, customCategoryRows, paymentAssetRows);
+  // V22.9.166 Codex 재검토(12-09) ⑩: 수입 명사로 끝나 수입으로 읽힌 줄을 가계부 설정(지출 쪽에만 가르친 낱말·등록한 결제수단) 때문에 지출로 되돌렸으면, 저장 직전 안전망을
+  // 그 구분으로 다시 본다. 안전망은 저장소를 읽기 전(요청 머리)에 해석 그대로의 구분으로 한 번 보는데(skill-handler.js), 되돌린 줄은 그때 수입이었다 — 앞 판은 같은 글을
+  // 지출로 읽어 되물었다(간편결제 ‘온누리상품권’ 을 등록한 가계부의 ‘온누리상품권 배당금 45000’ = 구분 되묻기). 처음에는 되묻지 않고 지출로 저장됐다. 되돌린 줄만 지출로 바꾼
+  // 해석(가계부의 분류·결제수단을 입히기 전 — 요청 머리의 판정과 같은 모양)을 같은 날짜 기준으로 다시 넣는다. 저장소 요청은 늘지 않고, 되돌린 줄이 없으면 아무것도 하지 않는다.
+  const revertedGuardRows = parsedList.map((row, index) => (row?.type === "income" && row.type_reason === "income_noun_end" && finalParsedList[index]?.type === "expense"
+    ? revertedIncomeNounRowV229166(row, customCategoryRows, paymentAssetRows) : null));
+  if (revertedGuardRows.some(Boolean)) {
+    const guardRows = parsedList.map((row, index) => revertedGuardRows[index] || row);
+    for (const name of ["blocked", "unread", "droppedV229165"]) if (parsedList[name] !== undefined) guardRows[name] = parsedList[name];
+    const revertedGuard = kakaoRecordGuardV229120(utterance, guardRows, env?.__AB_KAKAO_REQUEST?.todayV229120 || formatDate(nowKstDate()));
+    if (revertedGuard) return kakaoRecordGuardReplyV229120(revertedGuard, firstNotice, env);
+  }
 
   const kakaoBulkLimit = boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80);
   const limitedParsedList = finalParsedList.slice(0, kakaoBulkLimit);
@@ -74280,11 +74372,16 @@ function kakaoKeepIncomeNounEndV229166(rows, source = {}, clean = {}) {
 // V22.9.166(Codex 처음 검토 W1-①): incomeNounEnd = 새 행이 수입 명사로 끝나 수입으로 읽힌 줄이다(앞 판은 같은 글을 지출로 저장했다 — nlu/transaction-parser.js parseTransaction 의
 // type_reason). 그런 행은 같은 날·같은 금액·같은 원문의 지출 행도 같은 말로 본다 — 배포 직전에 앞 판이 지출로 저장한 ‘알바 80000’ 을 새 판에 다시 보내면 구분이 달라 한 번 더
 // 저장됐다. 원문이 같을 때만이다(분류·메모가 같다는 것만으로는 아니다). 다른 수입 글(‘월급 80000’)과 별도 구매 추가의 원래 기록 찾기(인자 셋)는 예전 판정 그대로다.
+// Codex 재검토(12-09) ①: 구분이 다른 행은 원문이 글자 그대로 같을 때만 같은 말이다(앞뒤 빈칸만 뗀다). 다듬어 견주면 괄호가 지워져 ‘편의점(알바) 80000’(괄호 때문에 지출)과
+// 뒤에 보낸 ‘편의점 알바 80000, 물 1000’ 의 첫 건(수입)이 같은 말이 됐고, 그 건이 ‘중복’ 으로 빠졌다 — 이 판이 다르게 읽는 두 글이다. 같은 글을 다시 보낸 것은 글자가 같다.
 function kakaoSameRecordRowV229165(existing = {}, row = {}, legacyRaw = "", incomeNounEnd = false) {
   const norm = (value) => normalizeText(value || "");
   const legacy = norm(legacyRaw);
   const sameRaw = norm(row.raw_text) && norm(existing.raw_text) === norm(row.raw_text);
-  if (incomeNounEnd === true && row.type === "income" && existing.type === "expense") return existing.transaction_date === row.transaction_date && Number(existing.amount) === Number(row.amount) && sameRaw === true;
+  if (incomeNounEnd === true && row.type === "income" && existing.type === "expense") {
+    const typed = String(row.raw_text || "").trim();
+    return existing.transaction_date === row.transaction_date && Number(existing.amount) === Number(row.amount) && typed !== "" && String(existing.raw_text || "").trim() === typed;
+  }
   return existing.transaction_date === row.transaction_date && existing.type === row.type && Number(existing.amount) === Number(row.amount)
     && (sameRaw || (legacy && norm(existing.raw_text) === legacy)
       || (norm(existing.category) === norm(row.category) && norm(existing.memo) === norm(row.memo) && norm(existing.payment_method) === norm(row.payment_method)));
@@ -79251,6 +79348,9 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   const original = text;
   text = stripCardDigitsV22994(foldInputWidth(text));
   const clauses = splitTransactionClauses(text);
+  // V22.9.166 Codex 재검토(12-09) ⑨: 요청이 기록 엔티티를 실어 오면 여러 건으로 나뉜 조각도 수입 명사로 뒤집지 않는다(조각은 엔티티 없이 읽으므로 따로 알려 준다 —
+  // ‘커피 4500, 알바 81000’ + 결제수단 카드: 한 건짜리 글은 뒤집지 않는데 여러 건은 조각의 ‘알바’ 가 수입이 됐다. 앞 판처럼 모두 지출).
+  const entityGiven = kakaoRecordEntityGivenV229166(payload);
   if (clauses.length <= 1) {
     // V22.9.63: 한 줄짜리 번호 목록("1. 점심 12000원")도 표식을 뗀 본문으로 읽는다. 예전에는 "1"이 금액으로 읽혔다.
     const one = parseTransaction(clauses.length === 1 && (clauses.dateJoined || KAKAO_LIST_MARKER_PREFIX.test(String(text || "").trim())) ? clauses[0] : text, payload, true, original);
@@ -79260,7 +79360,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   const out = [];
   const dropped = [];
   for (const clause of clauses) {
-    const parsed = parseTransaction(clause, {}, true, original);
+    const parsed = parseTransaction(clause, {}, true, original, entityGiven);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
@@ -79274,7 +79374,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
-  const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original);
+  const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
   // 않는다). 저장 직전 안전망의 날짜 판정(kakao/request-guards.js kakaoGuardDateLeftV229120)이 버린 조각의 날짜 말도 본다 — 기록의 분류·메모는 예전처럼 남은 조각으로 읽는다.
@@ -79298,7 +79398,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
 // 커피 4500, 택시’ 의 쉼표 뒤 ‘택시’ 가 앞의 ‘택시랑’ 글자 때문에 함께 합쳐져 메모가 ‘택시랑 커피 , 택시’ 가 됐다(이제 예전 그대로). ⑥ 합친 한 건에는 V22.9.164 가
 // 저장했을 원문(나눈 조각 — ‘쫀디기 1500’)을 legacyRawV229165 로 남긴다 — 저장 직전 120초 중복 판정(kakao/transaction-save.js)이 배포 직전에 앞 판 꼴로 저장된 같은 말도
 // 같은 말로 본다(이 값은 저장하지 않는다).
-function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "") {
+function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "", entityGiven = false) {
   if (out.length !== 1 || !dropped.length || /[\r\n]/.test(String(original || "").trim())) return null;
   // Codex 재검토 R2-K10: 버린 조각을 줄 글에서 indexOf 로 다시 찾지 않는다 — 같은 글자가 앞에 또 있으면(‘CU랑 커피 4500, CU’ 의 끝 ‘CU’ ↔ 앞 ‘CU랑’) 그 자리를 잡아 끝 조각이
   // ‘랑’ 앞 조각으로 읽혀 메모가 ‘CU랑 커피 , CU’ 가 됐다(V22.9.164 는 ‘CU랑 커피’). 나눌 때와 같은 구분(KAKAO_CLAUSE_SEPARATOR_V229165)으로 조각과 그 바로 뒤 구분을 차례로 얻어,
@@ -79325,7 +79425,7 @@ function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", origin
   if (dropped.some((piece) => /(?<![0-9A-Za-z가-힣])\d|[십백천만억]\s*원/.test(piece)
     || (piece.match(/[일이삼사오육칠팔구십백천만억]{2,}/g) || []).some((run) => /[십백천만억]/.test(run)))) return null;
   const row = out[0];
-  const whole = parseTransaction(text, {}, true, original);
+  const whole = parseTransaction(text, {}, true, original, entityGiven);
   if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
     || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
   const fallback = row.type === "income" ? "기타수입" : "기타지출";
@@ -79535,7 +79635,7 @@ function findAmountTokenSpans(text) { return moneyTokenSpans(normalizeText(text)
 // V22.9.93: 점 자릿수 판정은 줄 전체를 봐야 한다(foldInputWidth 머리말). 입구에서 이미 접은 절은 folded 로 넘겨 다시 판정하지 않는다.
 // V22.9.166(Codex 처음 검토 W1-③): typed = 받은 그대로의 글(여러 건이면 메시지 전체 — parseMultipleTransactionsPlainV229122 가 넘긴다. 주지 않으면 text).
 // 글 다듬기가 지우는 괄호·부호(‘편의점(알바) 80000’·‘점심:알바 12000’)를 수입 명사 판정이 보게 한다 — 다른 판정은 typed 를 쓰지 않는다.
-function parseTransaction(text, payload, folded = false, typed = text) {
+function parseTransaction(text, payload, folded = false, typed = text, entityGivenByRequest = false) {
   const raw = normalizeText(foldInputWidth(text, folded));
   const params = extractKakaoParams(payload);
   const entityType = normalizeType(params.type || params.transaction_type || params.거래구분 || params.구분);
@@ -79549,7 +79649,8 @@ function parseTransaction(text, payload, folded = false, typed = text) {
   // Codex 처음 검토 W1-⑤: 요청이 기록 엔티티를 하나라도 실어 오면 뒤집지 않는다 — 구분뿐 아니라 결제수단·분류·메모·금액·날짜도. 엔티티로 받은 칸은 글의 그 칸을
   // 덮으므로(‘지원금 50000’ + 결제수단 카드 + 분류 장보기 = 카드로 장 본 돈, ‘알바 80000’ + 메모 수리비) 글의 마지막 낱말만으로 구분을 바꾸지 않는다. 엔티티 이름은
   // 아래에서 읽는 것과 같은 목록이다(KAKAO_RECORD_ENTITY_KEYS_V229166 — 해석이 읽지 않는 다른 값은 보지 않는다).
-  const entityGiven = KAKAO_RECORD_ENTITY_KEYS_V229166.some((key) => params[key] !== undefined);
+  // Codex 재검토 ⑨: 여러 건으로 나뉜 조각은 엔티티 없이 읽는다(payload {}) — 요청에 기록 엔티티가 있었다는 것은 부르는 쪽이 알려 준다(entityGivenByRequest).
+  const entityGiven = entityGivenByRequest === true || KAKAO_RECORD_ENTITY_KEYS_V229166.some((key) => params[key] !== undefined);
   const incomeNounEnd = !entityType && !entityGiven && typeDetail.type === "expense" && incomeNounEndV229166(raw, typed);
   const type = entityType || (incomeNounEnd ? "income" : typeDetail.type);
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
@@ -79574,7 +79675,10 @@ function parseTransaction(text, payload, folded = false, typed = text) {
   // (category-rules.js inferCategoryFromMemoV229162). 분류는 메모가 비었을 때의 대신 글로만 쓰이므로(‘기타지출’ 이 나오면) 그때만 분류를 넣어 다시 다듬는다 — 메모는 예전과 같다.
   const memoSource = entityMemo ? String(entityMemo) : raw;
   const bareMemo = cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, "");
-  const category = explicitCategory || inferCategoryFromMemoV229162(raw, type, bareMemo);
+  // V22.9.166 Codex 재검토(12-09) ⑭: 앞 판(V22.9.165)의 차례로 읽은 분류가 다르면 함께 남긴다(category_before — 이 판의 낱말이 채운 글·덮은 글뿐이다. 가계부의 키워드를 보는
+  // 쪽 settings/payment-assets.js applyUserSettingsToParsedTransactions 가 읽는다. 저장 칸은 아니다 — 저장 행은 칸을 골라 만든다).
+  const [inferredCategory, categoryBefore] = explicitCategory ? [explicitCategory, explicitCategory] : inferCategoryPairV229166(raw, type, bareMemo);
+  const category = inferredCategory;
   const memo = /^기타(?:지출|수입)$/.test(bareMemo) ? cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, category) : bareMemo;
 
   return {
@@ -79587,6 +79691,7 @@ function parseTransaction(text, payload, folded = false, typed = text) {
     transaction_date: transactionDate,
     ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : {}),
     ...(incomeNounEnd ? { type_reason: "income_noun_end" } : {}),
+    ...(categoryBefore !== category ? { category_before: categoryBefore } : {}),
   };
 }
 
@@ -79601,6 +79706,12 @@ function amountFailText() {
     "지난달 25일 월세 80만원",
     "월급 250만원",
   ].join("\n");
+}
+
+// V22.9.166 Codex 재검토 ⑨: 요청이 기록 엔티티를 하나라도 실어 왔는가(parseTransaction 과 같은 목록 — 여러 건 해석이 조각에 알려 준다).
+function kakaoRecordEntityGivenV229166(payload) {
+  const params = extractKakaoParams(payload);
+  return KAKAO_RECORD_ENTITY_KEYS_V229166.some((key) => params[key] !== undefined);
 }
 
 // V22.9.166: parseTransaction 이 읽는 기록 엔티티 이름 전부(구분·금액·날짜·결제수단·분류·메모 — 그 함수의 params.* 읽기와 같은 목록이다. 검사가 견준다).
@@ -80145,11 +80256,16 @@ const CATEGORY_WORDS_V229166 = [
   ["의료/병원", { tail: ["예방접종", "백신", "백신접종"] }],
   ["세금/수수료", { tail: ["연회비"] }],
 ];
+// Codex 재검토(12-09) ⑪: 이 판이 더한 끝말(규칙 → 낱말들)을 따로 적어 둔다 — 앞 판의 끝말(빙수·와플·훠궈·샤브샤브)은 앞 판 차례 그대로 이 판의 낱말(①)보다 먼저 보고,
+// 이 판의 끝말은 예전처럼 마지막에 본다(categoryTailV229166).
+const CATEGORY_ADDED_TAILS_V229166 = new Map();
 for (const [name, add] of CATEGORY_WORDS_V229166) {
   const rule = CATEGORY_RULES.find((item) => item.type === "expense" && item.name === name);
   if (!rule) throw new Error(`category word table V22.9.166: unknown expense rule ${name}`);
   if (Object.keys(add).some((field) => field !== "tail")) throw new Error(`category word table V22.9.166: only tail is allowed (${name})`);
-  rule.tail = [...(rule.tail || []), ...add.tail.filter((word) => !(rule.tail || []).includes(word))];
+  const fresh = add.tail.filter((word) => !(rule.tail || []).includes(word));
+  CATEGORY_ADDED_TAILS_V229166.set(rule, new Set([...(CATEGORY_ADDED_TAILS_V229166.get(rule) || []), ...fresh]));
+  rule.tail = [...(rule.tail || []), ...fresh];
 }
 const CATEGORY_VACCINE_NAMES_V229166 = ["인플루엔자", "대상포진", "코로나", "코로나19", "폐렴", "폐렴구균", "자궁경부암", "가다실", "hpv", "간염", "a형간염", "b형간염", "일본뇌염", "수두", "홍역", "풍진",
   "파상풍", "백일해", "로타", "로타바이러스", "결핵", "bcg", "장티푸스", "황열", "뇌수막염", "수막구균"];
@@ -80163,6 +80279,7 @@ const CATEGORY_TAIL_GUARD_V229166 = new Map([
 // ① 흔한 낱말(위 표의 답이 기타일 때만 읽는다). 낱말 꼴은 위 V22.9.165 표와 같은 규칙이다 — words 는 낱말 속 일치가 없는 긴 말만, 두 글자 말은 ends(그 말로 끝나는 꼴 — 조사
 // 하나·값·비·료까지), 한 글자 말·두 뜻이 흔한 말은 넣지 않는다. 그 꼴에 걸리는 다른 말은 except 다: ‘그만두는’(만두)·‘개기일식’·‘부분일식’·‘금환일식’(일식)·‘장식대’·‘배식대’·
 // ‘퇴식대’·‘시식대’·‘방식대로’(식대)·‘롯데월드몰’·‘롯데월드타워’(놀이공원이 아니다 — ‘롯데월드 호텔’ 은 위 표가 여행으로 읽어 이 표에 닿지 않는다)·‘난방비닐’. 새 낱말끼리는 그 분류의 무게(위 표의 값)로 겨룬다.
+// Codex 재검토(12-09) ⑮: 빼는 말은 띄어 쓴 꼴도 적는다(‘개기 일식 3500’·‘부분 일식 3500’ 이 외식, ‘롯데월드 몰 30000’ 이 문화/여가가 됐다 — 앞 판 그대로 기타지출).
 //  · 수입(W1 — 수입 명사로 끝나는 기록을 수입으로 읽게 되면서, client/shared-input-parsers.js incomeNounEndV229166): 알바·아르바이트·주급·퇴직금·인센티브·성과금으로 끝나는
 //    낱말은 급여다(‘편의점 알바’·‘주말알바’·‘알바를’). 위 표의 수입 낱말이 먼저다 — ‘알바 교통비 환급’·‘알바 캐시백’ 은 환급, ‘퇴직금 통장 이자’ 는 이자배당, ‘알바 용돈’ 은 용돈
 //    그대로(Codex 처음 검토 W1-⑦). 월급날·실업급여(급여)·이자수익·배당금(이자배당)·판매수익·수익금(부업/매출)은 위 표의 부분 일치 낱말이 받고, 지원금·장려금·당첨금·‘…금 수령’ 은
@@ -80183,13 +80300,13 @@ const CATEGORY_FALLBACK_WORDS_V229166 = [
   ["expense", "장보기", { words: ["한라봉", "천혜향"] }],
   ["expense", "카페/간식", { words: ["츄러스", "핫도그"] }],
   ["expense", "외식", { words: ["만둣국", "만두국", "삼계탕", "매운탕", "육개장", "닭개장", "오징어볶음", "제육볶음", "오므라이스", "사골국", "생선구이", "조개구이", "팔보채", "칠리새우", "양꼬치", "일식집", "만두집", "만두가게", "만두전골", "백숙집"],
-    ends: ["만두", "백숙", "일식", "식대"], except: ["식대로", "그만두", "개기일식", "부분일식", "금환일식", "장식대", "배식대", "퇴식대", "시식대"] }],
+    ends: ["만두", "백숙", "일식", "식대"], except: ["식대로", "그만두", "개기일식", "부분일식", "금환일식", "개기 일식", "부분 일식", "금환 일식", "장식대", "배식대", "퇴식대", "시식대"] }],
   ["expense", "교육/학습", { words: ["급식비"] }],
   ["expense", "생활용품", { words: ["a4용지", "a4 용지"] }],
   ["expense", "의류/잡화", { words: ["나이키"] }],
   ["expense", "미용", { words: ["머리 잘랐", "머리잘랐", "머리 자름", "머리자름", "머리 자르", "머리자르", "머리 깎", "머리깎"] }],
   ["expense", "쇼핑", { words: ["아이폰", "갤럭시"] }],
-  ["expense", "문화/여가", { words: ["에버랜드", "롯데월드", "목욕탕", "낚시터", "낚시용품", "낚싯대", "낚시대"], ends: ["낚시"], except: ["롯데월드몰", "롯데월드타워"] }],
+  ["expense", "문화/여가", { words: ["에버랜드", "롯데월드", "목욕탕", "낚시터", "낚시용품", "낚싯대", "낚시대"], ends: ["낚시"], except: ["롯데월드몰", "롯데월드타워", "롯데월드 몰", "롯데월드 타워"] }],
   ["expense", "경조사/선물", { words: ["결혼식"], ends: ["생신"] }],
   ["expense", "반려동물", { ends: ["츄르"] }],
   ["expense", "세금/수수료", { words: ["카드 연회비", "카드연회비", "주민세"] }],
@@ -80218,11 +80335,17 @@ const CATEGORY_FALLBACK_RULES_V229166 = Object.freeze(CATEGORY_FALLBACK_WORDS_V2
 const CATEGORY_PET_COVER_V229166 = Object.freeze(["간식", "과자", "우유", "밥", "장난감", "유치원", "병원", "진료", "수술", "검진", "건강검진", "치과", "영양제", "약값", "미용", "옷", "가방", "신발", "호텔", "샴푸", "침대"]);
 const CATEGORY_PET_CHAIN_V229166 = new RegExp(`(?:강아지|고양이)((?:\\s?(?:${CATEGORY_PET_COVER_V229166.join("|")}))+)`);
 const CATEGORY_GIFT_BUY_V229166 = /선물을?\s?(?:샀|구매|주문)/;
+// Codex 재검토(12-09) ⑯: 사고파는 선물(先物)은 주는 선물이 아니다 — 글에 이 말들이 있으면 덮지 않는다(‘나스닥 선물 주문 10000’·‘해외선물 주문 15000’·‘코스피 선물 구매
+// 100000’ 이 경조사/선물이 됐다 — 앞 판 그대로 쇼핑). ‘지수’ 는 사람 이름이기도 해서 넣지 않는다(‘지수 선물 구매’ 는 선물이다). ‘주식’ 은 기본 분류가 저축/투자라 이 꼴에 오지 않고,
+// ‘선물옵션 주문’ 은 ‘선물’ 바로 뒤가 산 말이 아니라 덮는 꼴이 아니다(둘 다 목록에 두지 않는다 — 갈래마다 그것 하나가 답을 정하는 문장이 검사에 있다).
+const CATEGORY_GIFT_FUTURES_V229166 = /나스닥|코스피|코스닥|다우(?!니)|해외\s?선물|국내\s?선물|야간\s?선물|증거금|매수|매도|청산|레버리지|원유|코인|증권|etf|금리|국채|채권|환율|wti|항셍|니케이/;
 const CATEGORY_GIFT_CHAIN_V229166 = /선물을?(?:\s?(?:샀|구매|주문))?/;
 const CATEGORY_WOW_MEMO_V229166 = /^(?:\d{1,2}월(?:분|치)?\s)?쿠팡\s와우(?:\s?(?:월회비|회비|정기결제|자동결제|요금))*$/;
 // 이어 주는 말(…며·…고·…다가·…서(…면서)·…는데·…지만으로 끝나는 낱말, 또는 후·뒤·전·때·동안·길(에)·김에·중(에)) 뒤에 다른 낱말이 온다 — 사슬 뒤의 글에서만 본다.
 // 덮는 낱말 목록에는 다른 낱말의 앞머리인 낱말이 없다(사슬 정규식의 갈래 차례가 답을 바꾸지 않는다).
-const CATEGORY_COVER_JOIN_V229166 = /(?:^|\s)[가-힣a-z0-9]*(?:며|고|다가|서|는데|지만)\s+[가-힣a-z]|(?:^|\s)(?:후|뒤|전|때|동안|길에?|김에|중에?)\s+[가-힣a-z]/;
+// Codex 재검토(12-09) ⑫: 뒤 낱말은 숫자로 시작하는 이름일 수 있다(‘강아지 미용 후 3CE 립스틱 18000’·‘고양이 간식 후 3M 테이프 10000’ 이 반려동물이 됐다) — 숫자 바로 뒤에 라틴
+// 글자가 붙은 낱말까지 본다. 숫자 뒤가 한글이거나 숫자뿐이면 차례·수량일 수 있어 보지 않는다(‘강아지 미용 후 2차 방문 30000’·‘고양이 간식 사고 2개 더 12000’ 은 반려동물 그대로 — 보는 글은 다듬은 메모라 금액 자리는 없다).
+const CATEGORY_COVER_JOIN_V229166 = /(?:^|\s)[가-힣a-z0-9]*(?:며|고|다가|서|는데|지만)\s+(?:[가-힣a-z]|[0-9]+[a-z])|(?:^|\s)(?:후|뒤|전|때|동안|길에?|김에|중에?)\s+(?:[가-힣a-z]|[0-9]+[a-z])/;
 
 // 개편 전 규칙이 만들던 넓은 이름들. 이미 저장된 기록에 남아 있으므로 화면에서
 // 사라지면 안 되고, 새로 만들어지지도 않아야 한다. 어느 갈래로 나뉘었는지 적어 둔다.
@@ -80356,7 +80479,7 @@ function categoryCoverFitsV229166(memo, at, length, type, name) {
 function categoryCoverV229166(raw, type, found, memoWord) {
   if (type !== "expense" || found === "반려동물" || raw.length > CATEGORY_TAIL_SOURCE_MAX_V229162) return "";
   const pet = /강아지|고양이/.test(raw);
-  const gift = found === "쇼핑" && CATEGORY_GIFT_BUY_V229166.test(raw);
+  const gift = found === "쇼핑" && CATEGORY_GIFT_BUY_V229166.test(raw) && !CATEGORY_GIFT_FUTURES_V229166.test(raw);
   const wow = found === "쇼핑" && /쿠팡\s와우/.test(raw);
   if (!pet && !gift && !wow) return "";
   const memo = memoWord();
@@ -80372,10 +80495,20 @@ function categoryCoverV229166(raw, type, found, memoWord) {
   }
   return "";
 }
-// V22.9.166: 위 표의 답이 기타가 아니면 분류 우선순위 세 꼴(categoryCoverV229166)만 보고 그대로다. 기타면 예전 차례(분류 이름 → 다듬은 메모로 다시 보기) 뒤에 이 판의 낱말
-// (CATEGORY_FALLBACK_RULES_V229166 — 원문에서, 없으면 다듬은 메모로 다시 보기: ‘알바했어 80000’ 의 메모 ‘알바’)을 보고, 끝말(tail)은 마지막이다. 이 판의 낱말은 메모가 비었거나
-// 상한을 넘어도 원문에서 읽는다(표의 낱말처럼 — 글 길이에 비례하는 한 번의 훑기다). 끝말은 CATEGORY_TAIL_GUARD_V229166 의 꼴일 때만이다.
-function inferCategoryFromMemoV229162(text, type, memo = "") {
+// V22.9.166: 위 표의 답이 기타가 아니면 분류 우선순위 세 꼴(categoryCoverV229166)만 보고 그대로다. 기타면 앞 판의 차례(분류 이름 → 다듬은 메모로 다시 보기 → 앞 판의 끝말)를
+// 먼저 보고, 그래도 기타일 때만 이 판의 낱말(CATEGORY_FALLBACK_RULES_V229166 — 원문에서, 없으면 다듬은 메모로 다시 보기: ‘알바했어 80000’ 의 메모 ‘알바’)과 이 판의 끝말을 본다.
+// 이 판의 낱말은 메모가 비었거나 상한을 넘어도 원문에서 읽는다(표의 낱말처럼 — 글 길이에 비례하는 한 번의 훑기다). 이 판의 끝말은 CATEGORY_TAIL_GUARD_V229166 의 꼴일 때만이다.
+// Codex 재검토(12-09) ⑪: 처음에는 이 판의 낱말을 끝말보다 먼저 보아, 앞 판이 끝말로 맞히던 한 낱말 메모가 바뀌었다(‘한라봉빙수 9000’·‘천혜향빙수 9000’ 카페/간식 → 장보기,
+// ‘아이폰모양와플 7500’ 카페/간식 → 쇼핑). 앞 판의 끝말을 앞 판 차례 그대로 먼저 본다 — 앞 판이 분류하던 글은 하나도 바뀌지 않는다(덮는 세 꼴만 예외).
+// 끝말: 다듬은 메모가 그 말로 끝나는 한 낱말일 때(V22.9.162). added = 이 판이 더한 끝말만(true)·앞 판의 끝말만(false).
+function categoryTailV229166(word, type, added) {
+  const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => (CATEGORY_ADDED_TAILS_V229166.get(item)?.has(tail) === true) === added
+    && word.endsWith(tail) && (CATEGORY_TAIL_GUARD_V229166.get(tail)?.test(word) ?? true)));
+  return rule ? rule.name : "";
+}
+// [분류, 앞 판(V22.9.165)의 차례로 읽은 분류]. 둘이 다른 글은 이 판이 채운 글(앞 판 차례로는 기타 — 이 판의 낱말·끝말)이거나 덮은 글(세 꼴)뿐이다. 가계부의 키워드를 보는 쪽
+// (settings/payment-assets.js applyUserSettingsToParsedTransactions)이 ‘앞 판이라면 기타였는가’ 를 이 둘째 값으로 안다(Codex 재검토 ⑭).
+function inferCategoryPairV229166(text, type, memo = "") {
   const found = inferCategory(text, type);
   const raw = normalizeText(text).toLowerCase();
   let cleaned;
@@ -80386,22 +80519,19 @@ function inferCategoryFromMemoV229162(text, type, memo = "") {
     }
     return cleaned;
   };
-  if (!/^기타/.test(found)) return categoryCoverV229166(raw, type, found, memoWord) || found;
+  if (!/^기타/.test(found)) return [categoryCoverV229166(raw, type, found, memoWord) || found, found];
   const word = memoWord();
-  if (word) {
-    const named = categoryNameFromMemoV229165(word, type);
-    if (named) return named;
-    const again = inferCategoryFromCleanMemoV229165(raw, type, word);
-    if (again) return again;
-  }
+  const before = (word && (categoryNameFromMemoV229165(word, type) || inferCategoryFromCleanMemoV229165(raw, type, word) || (/\s/.test(word) ? "" : categoryTailV229166(word, type, false)))) || found;
+  if (!/^기타/.test(before)) return [before, before];
   const added = inferInputCategory(raw, type, CATEGORY_FALLBACK_RULES_V229166);
-  if (!/^기타/.test(added)) return added;
-  if (!word) return found;
+  if (!/^기타/.test(added)) return [added, before];
+  if (!word) return [found, before];
   const addedAgain = inferCategoryFromCleanMemoV229165(raw, type, word, CATEGORY_FALLBACK_RULES_V229166);
-  if (addedAgain) return addedAgain;
-  if (/\s/.test(word)) return found;
-  const rule = CATEGORY_RULES.find((item) => item.type === type && Array.isArray(item.tail) && item.tail.some((tail) => word.endsWith(tail) && (CATEGORY_TAIL_GUARD_V229166.get(tail)?.test(word) ?? true)));
-  return rule ? rule.name : found;
+  if (addedAgain) return [addedAgain, before];
+  return [(/\s/.test(word) ? "" : categoryTailV229166(word, type, true)) || found, before];
+}
+function inferCategoryFromMemoV229162(text, type, memo = "") {
+  return inferCategoryPairV229166(text, type, memo)[0];
 }
 
 // V22.9.79: 메모 다듬기의 본문은 화면 빠른 입력과 함께 쓰는 공유 함수(client/shared-input-nlu.js cleanInputMemo)로 옮겼다(V77 N-11·N-13).
@@ -80920,7 +81050,9 @@ function sanitizeTransactionBody(body, partial = false, options = {}) {
   // V22.9.80 T-18: 비었거나 ‘기타’인 분류를 다시 정할 때 결제수단 칸은 넣지 않는다(고른 결제수단 ‘농협’이 장보기를 정했다 — 카카오는 문장만
   // 본다). 빠른 입력이 문장에서 저절로 채운 메모(options.autoMemo)도 넣지 않는다 — ‘모임 9000 농협체크’의 메모 ‘모임 농협’에 남은 ‘농협’이
   // 막아 둔 낱말을 되살렸다(웹 빠른 입력 A-10 고침과 같은 기준). 직접 적은 메모와 원문은 예전처럼 본다.
-  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type, options.autoMemo === true || !out.memo ? String(own("raw_text") || "") : out.memo);
+  // V22.9.166 Codex 재검토(12-09) ⑬: 원문에서 메모를 다듬을 때는 웹 분류 요청(settings/payment-assets.js resolveManualInputClassification 의 tailSource)과 같은 글을 쓴다 — 전각 숫자·점 찍은
+  // 금액·띄어 쓴 날짜를 접고 줄머리 표식을 뗀다. 화면이 임시 분류(기타)를 실어 보낸 저장도 분류 요청의 답·카카오 저장과 같은 분류가 된다(‘1) 빙수 9000’ — 예전에는 기타지출).
+  if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = recommendCategory(`${options.autoMemo === true ? "" : out.memo || ""} ${own("raw_text") || ""}`, out.type, options.autoMemo === true || !out.memo ? foldInputWidth(String(own("raw_text") || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, "") : out.memo);
   if (!partial && !preserveEmptyCategory && (!out.category || isMissingCategory(out.category))) out.category = out.type === "income" ? "기타수입" : "기타지출";
   if (!partial || own("payment_method") !== undefined) out.payment_method = String(own("payment_method") || "").slice(0, 40);
   if (!partial || own("transaction_date") !== undefined) {
