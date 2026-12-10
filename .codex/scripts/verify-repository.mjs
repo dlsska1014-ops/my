@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_165.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_166.sha256",
 );
 const validationScripts = [
   ["V22.9.166 카카오 안전망·분류 표 없음 기억(K 갈래 — 낱말 조각과 맨 금액 조각이 섞인 한 줄(‘2080 치약 4500’·‘이천 쌀 30000’·‘5000 커피 4500’·‘커피 4500 5000’)을 저장하지 않고 되묻기(답 글·받은 글로 만든 예문과 고정 예문·앞 판 안전망과의 차례·수정 창 위·예산 금액 단계·처음 온 사람·늦은 답, 그대로 두는 말(맨 금액뿐·날짜와 결제수단 말이 붙은 금액·사람이 나눈 글·여러 줄·한 건으로 읽히는 글)의 저장 행), 분류 표 없음(404 PGRST205) 기억 10분 → 1시간(기억하는 동안 카카오 저장·웹 화면이 다시 읽지 않음·1시간 뒤 한 번 다시 읽음·표 있는 모드 그대로·장애는 기억하지 않음), DB 호출, 1:1·단톡방)", "validation/validate-v229166-kakao-guards.mjs"],
