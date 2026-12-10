@@ -8,6 +8,7 @@ import { quickInputDate, quickLoanInterestIncome } from "../client/shared-input-
 import { foldInputWidth, foreignCurrencyAmountIn } from "../client/shared-input-nlu.js";
 import { jsonResponse } from "../runtime/http.js";
 import { verifyAdminSession } from "../auth/crypto-admin-session.js";
+import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import { kakaoSkillSafeFallbackText } from "./reply-texts.js";
 import { isCommandMenuCommand, isHouseholdSwitchCommand } from "./intent-nlu.js";
 import {
@@ -50,6 +51,7 @@ import {
 import {
   extractDate, formatDate, kstReplyTodayV229153, nowKstDate, resolveWeekdayPhrase,
 } from "../nlu/date-payment.js";
+import { cleanMemo } from "../nlu/category-rules.js";
 // @build:imports-end
 
 function stripKakaoBotMention(text = "") {
@@ -2610,6 +2612,240 @@ function kakaoGuardNewV229165(text, rows) {
   return null;
 }
 
+// V22.9.166 K1(전체 점검 2026-12-09): 낱말 있는 조각과 맨 금액 조각이 섞인 한 줄 — 저장하지 않고 되묻는다(V22.9.165 판정까지 모두 받지 않은 말에만).
+// ‘2080 치약 4500’ 이 2,080원 [기타지출] + 치약 4,500원 두 건으로, ‘이천 쌀 30000’ 이 2,000원 + 쌀 30,000원 두 건으로 저장됐다(‘1865 와인 25000’·‘100 버스 1500’·‘사천 탕수육
+// 25000’·‘5000 커피 4500’·‘커피 4500 5000’ 도 — 답은 ‘새로 저장 2건’). 해석기가 구분 부호 없이 금액 자리에서만 나눈 조각(nlu/transaction-parser.js splitByAmountEnds) 가운데
+// 낱말 없는 맨 금액 조각이 따로 한 건이 되기 때문이다. 금액 읽기·나누기는 그대로 두고, 아래가 모두 맞을 때만 저장하지 않고 묻는다(DB 를 부르지 않는다):
+//   ① 받은 글이 한 줄이고(줄바꿈 없음), ② 사람이 구분 부호·이음말(쉼표·띄운 빗금·가운뎃점·‘그리고/또’·‘랑/하고’·금액 있는 세미콜론·한 줄 번호 목록)로 나누지 않은 한 토막이
+//   금액 자리에서만 둘 이상의 조각으로 나뉘었고, ③ 그 조각 가운데 금액 말고는 아무 글자도 없는 조각(맨 금액 — 날짜 말·결제수단 말·낱말이 하나도 없다)이 그 금액의 기록이
+//   됐고, ④ 그 조각과 이음말·부호 없이 이어진 조각들(같은 묶음) 가운데 제 낱말(해석기가 메모로 남기는 말 — 금액·날짜 말·결제수단 말·구분 낱말·쓴 말을 뺀 것)이 있는
+//   조각의 기록이 함께 있다.
+// 그대로 두는 것: 모든 조각이 맨 금액(‘3000 5000’), 날짜 말·결제수단 말만 붙은 금액 조각(‘어제 5000 오늘 3000’·‘카드 5000 커피 4500’), 사람이 구분 부호·이음말·줄바꿈으로
+// 나눈 글(‘5000, 커피 4500’·여러 줄 — 금액에 붙여 쓴 이음말·부호 ‘커피 4500랑 5000’·‘5000 + 커피 4500’ 도 같다), 금액으로 시작해 낱말로 끝나는 꼴(‘4000 커피 5000 라면’ —
+// V22.9.93 Q-76 이 두 건으로 맞게 읽는다), 합계 끝말(‘커피 4000 택시 8000 총 12000원’), 한 건으로 읽히는 글(‘5000 월세’·‘2080치약 4500’·‘이천쌀 30000’).
+// 토막·조각은 해석기와 같은 함수를 같은 차례로 불러 다시 나눈다(V22.9.164 여러 줄 날짜 판정 kakaoGuardLineDatesInScopeV229164 와 같은 방법 — 줄 나누기·조각 나누기·날짜만 쓴
+// 조각 잇기·금액 끝 나누기 두 번). 다시 나눈 조각은 기록의 원문과 맞을 때만 쓴다(원문 = 그 조각 그대로, 또는 해석기가 머리 날짜를 앞에 붙인 꼴) — 어긋나면 묻지 않는다
+// (예전 그대로 저장). 맨 금액인지는 사람이 쓴 조각으로 본다: ‘어제 커피 4500 5000’ 의 ‘5000’ 은 해석기가 머리 날짜를 붙여 원문이 ‘어제 5000’ 이지만 쓴 글은 맨 금액이라
+// 묻는다. 제 낱말이 있는지는 해석기가 그 기록의 메모를 정할 때와 같은 다듬기(parseTransaction 의 cleanMemo — 분류 이름으로 채우기 전의 메모)로 본다.
+// 답은 맨 금액으로 쓴 글과 읽은 금액을 그대로 보인다. 예문은 받은 글로 만들 수 있을 때만 받은 글로: 맨 금액을 바로 뒤 낱말 조각에 붙여 쓴 꼴(‘2080치약 4500’)이 그 낱말
+// 조각과 같은 구분·금액·날짜의 한 건으로 읽히고 저장 직전 안전망·금액 상한에도 걸리지 않을 때다(40자 안 — 단위까지 쓴 맨 금액 ‘오천원’ 과 날짜 말로 시작하는 낱말 조각으로는
+// 만들지 않는다). 그 예문을 만들 수 없을 때는 수가 이름 뒤에 온 꼴(‘맥주 500 4500’·‘버스 150 1500’·‘신발 270 89000’ — 답이 가리키는 맨 금액은 실제 값이고, 이름에 붙을 숫자는
+// 바로 앞 조각의 수다)을 본다: 맨 금액 바로 앞 조각(같은 묶음)이 ‘이름 + 숫자만 쓴 금액 자리’ 로 끝나고 그 금액이 1,000원 미만이면, 그 숫자를 이름에 붙이고 맨 금액을 뒤에 둔
+// 글(‘맥주500 4500’)을 다시 읽어 맨 금액의 한 건으로 읽힐 때만 예문으로 쓴다(kakaoGuardNewV229166). 둘 다 아니면 고정 예문이다. 그래서 둘째 줄은 ‘숫자가 이름의 일부면’ 이라고
+// 쓴다 — 이름에 붙일 숫자가 첫 줄이 가리킨 맨 금액이 아닐 수 있다. 받은 글로 만드는 두 예문 모두: 받은 글의 글자 그대로인 조각으로만 만들고(다듬기가 바꾼 ‘커피 ₩4500’·‘H&M’
+// 은 쓰지 않는다), 붙이면 다른 수가 되는 자리(숫자 + 숫자 — ‘5000’ + ‘7up’, ‘A4’ + ‘500’)는 만들지 않으며, 예문이 든 답이 저장한 답으로 읽히면(‘… 등록했어요 …’) 고정 예문을 쓴다.
+// 이 판에서 묻지 않는 이웃 꼴(예전 그대로): 금액 하나뿐인 ‘이천 쌀’·‘2080 치약’(쌀 2,000원·치약 2,080원 한 건), 머리 날짜·구분 낱말이 붙은 ‘어제 2080 치약 4500’·‘지출 2080 치약
+// 4500’, 뒤에 말이 이어져 금액 앞에서 나뉘는 ‘2080 치약 4500 카드’·‘2080 치약 4500 샀어’, 낱말 조각끼리인 ‘RTX 4060 그래픽카드 450000’·‘맥주 500 2잔 9000’, 여러 줄 글의 한 줄,
+// 수 뒤에 마침표를 찍은 ‘2080. 치약 4500’(마침표도 해석기가 떼어 내는 부호라 끊는 자리로 본다). 다듬기가 지우는 부호 가운데 금액 자리 바로 뒤의 ‘&’·‘|’ 는 사람이 나눈
+// 표시로 본다(kakaoGuardSplitMarksV229166 — ‘5000 & 커피 4500’ 은 예전처럼 두 건). 그 밖의 지우는 부호(: = ! ? ~ * 와 이름 속의 &)는 빈칸과 같아 묻는다.
+// 합이 맞는 합계 끝말이 함께 적힌 글(‘김밥 3000 5000 총 8000원’)도 묻지 않는다(kakaoGuardTotalTailV229166). 앞에 원화 기호를 쓴 맨 금액(‘₩5,000 커피 4,500’)은 묻는다.
+const KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166 = "2080치약 4500원";
+const KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166 = 40;
+// 단위까지 쓴 맨 금액(‘오천원’·‘만원’·‘5,000원’ — 금액 자리의 글이 ‘원’ 으로 끝난다 — 과 앞에 원화 기호를 쓴 ‘₩5,000’). 이런 글로는 붙여 쓴 예문을 만들지 않는다.
+const KAKAO_GUARD_BARE_AMOUNT_UNIT_V229166 = /원$/;
+// Codex 처음 검토 K1-①: 앞에 원화 기호를 쓴 맨 금액(‘₩5,000 커피 4,500’·‘￦5000 치약 4500’)은 두 건으로 저장됐다 — 다듬은 글에서 기호가 금액 자리 앞의 ‘원’ 한 글자로 남아
+// (‘원5,000’) 맨 금액으로 보지 않았다. 금액 자리 앞에 그 한 글자만 있으면(띄어 쓴 ‘₩ 5,000’ 도) 맨 금액이다 — 뒤에 ‘원’ 을 쓴 ‘5000원 커피 4500’ 과 같은 되묻기. 금액 읽기는
+// 그대로다(‘₩5000’·‘커피 ₩4500’ 은 한 건, 결제수단 말·날짜 말이 함께 붙은 ‘카드 ₩5000 커피 4500’·‘어제 ₩5000 커피 4500’ 은 앞 판처럼 그대로 저장).
+const KAKAO_GUARD_BARE_AMOUNT_WON_LEAD_V229166 = "원";
+// 맨 금액 조각에서 금액 자리(와 앞의 원화 기호)를 뺀 나머지에 남아도 되는 것은 빈칸과 마침표뿐이다(글자·숫자·그 밖의 부호가 하나라도 있으면 맨 금액이 아니다).
+const KAKAO_GUARD_BARE_AMOUNT_LEFT_V229166 = /[^\s.]/;
+// Codex 처음 검토 K1-③′: 금액 자리 바로 뒤에 쓴 ‘&’·‘|’ 는 사람이 나눈 표시다(‘5000 & 커피 4500’·‘커피 4500 & 5000’ — 예전처럼 두 건). 다듬기가 지우는 부호라 해석기에게는
+// 빈칸과 같고 그래서 처음에는 물었다 — ‘+’·쉼표와 같게, 그 자리를 쉼표로 바꾼 글을 다시 나눈다(받은 글 기준, 이 판정 안에서만). 금액 자리 뒤가 아닌 ‘&’(이름 속의 ‘커피 &
+// 케이크 9000 3000’·‘H&M 티셔츠 15000 3000’)는 빈칸 그대로라 묻는다. 표시 바로 앞 글만 본다(빈칸에서 시작하는 48자 안 — 금액 자리 하나가 들어가는 길이). 표시가 여덟 곳을
+// 넘는 글은 보지 않는다(빈칸처럼 — 글 길이에 비례하는 일만 한다). ‘and’·‘:’·‘=’·‘!’·‘?’·‘~’·‘*’ 는 나눈 표시로 보지 않는다(빈칸과 같다).
+const KAKAO_GUARD_BARE_AMOUNT_SPLIT_MARK_V229166 = /[&|＆｜]+/g; // 전각 ‘＆’·‘｜’ 도(다듬기가 반각으로 접은 뒤 지운다 — 여기서는 접기 전 글을 본다)
+const KAKAO_GUARD_BARE_AMOUNT_SPLIT_MARK_MAX_V229166 = 8;
+const KAKAO_GUARD_BARE_AMOUNT_SPLIT_MARK_WINDOW_V229166 = 48;
+function kakaoGuardSplitMarksV229166(src) {
+  const marks = [...src.matchAll(KAKAO_GUARD_BARE_AMOUNT_SPLIT_MARK_V229166)];
+  if (!marks.length || marks.length > KAKAO_GUARD_BARE_AMOUNT_SPLIT_MARK_MAX_V229166) return src;
+  let out = "", from = 0;
+  for (const mark of marks) {
+    let start = Math.max(0, mark.index - KAKAO_GUARD_BARE_AMOUNT_SPLIT_MARK_WINDOW_V229166);
+    if (start > 0) { const space = src.indexOf(" ", start); if (space >= 0 && space < mark.index) start = space + 1; }
+    const before = src.slice(start, mark.index);
+    const n = normalizeText(before);
+    const spans = findAmountTokenSpans(before);
+    const last = spans[spans.length - 1];
+    const afterAmount = !!last && !KAKAO_GUARD_BARE_AMOUNT_LEFT_V229166.test(n.slice(last.end));
+    out += src.slice(from, mark.index) + (afterAmount ? " , " : mark[0]);
+    from = mark.index + mark[0].length;
+  }
+  return out + src.slice(from);
+}
+// Codex 처음 검토 K1-③: 합이 맞는 합계 끝말이 함께 적힌 글(‘김밥 3000 5000 총 8000원’·‘2080 치약 4500 총 6580’)은 사람이 그 수를 돈으로 셈한 글이다 — 묻지 않는다(예전처럼
+// 내역만 저장). 해석기는 앞 건들의 합을 적은 끝 조각을 빼고 내역만 읽는다(nlu/transaction-parser.js parseMultipleTransactions 의 Q-87: 끝 건의 메모가 합계 말이고 — ‘전체·모두·
+// 전부·합쳐서·다 해서’ 는 앞 건이 둘 이상일 때 — 앞 건에 합계 말이 없고 금액이 앞 건들의 합과 같을 때). 여기서는 그 조건 그대로 본다: 기록이 되지 않은 끝 조각을 홀로 다시
+// 읽어 한 건이고 메모가 그 합계 말이며 금액이 읽힌 기록들의 합과 같은가. 총액 안전망(kakaoGuardMoreV229126 의 ‘합이 맞는 총액은 … 그대로 저장한다’)이 지나 보내는 글과 같은
+// 뜻이고, 그 정규식(총·합계·토탈)에 없는 해석기의 합계 말(합·총합·총액·총계·도합·모두·전부·합쳐서 …)과 원화 기호를 쓴 합계(‘총 ₩9,500’)까지 같게 본다. 합이 맞지 않는
+// 합계는 해석기가 빼지 않아 기록으로 남고, 총액 안전망이 먼저 받는다(‘김밥 3000 5000 총 9000원’ = 총액 되묻기 그대로).
+const KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 = /^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/;
+const KAKAO_GUARD_TOTAL_TAIL_ALL_V229166 = /^(?:전체|모두|전부|합쳐서|다\s?해서)$/;
+// 끝에서부터 보는 조각 수. 해석기는 읽힌 건 가운데 마지막 건을 합계 끝말로 본다 — 그 뒤에 읽히지 않은 조각(‘… 총 9500, 끝’ 의 ‘끝’)이 있어도 같다. 끝에서 세 조각까지 본다(읽히지 않은 조각 둘까지 건넌다).
+const KAKAO_GUARD_TOTAL_TAIL_PIECES_V229166 = 3;
+// 메모가 해석기의 합계 말인가(끝 조각의 판정과, 합계 말 조각에는 예문을 붙이지 않는 데에 쓴다).
+const kakaoGuardTotalMemoV229166 = (memo) => KAKAO_GUARD_TOTAL_TAIL_WORD_V229166.test(String(memo || "")) || KAKAO_GUARD_TOTAL_TAIL_ALL_V229166.test(String(memo || ""));
+function kakaoGuardTotalTailV229166(tails, rows) {
+  for (const tail of tails) {
+    const got = parseMultipleTransactions(tail, {});
+    if (!got.length) continue; // 읽히지 않은 끝 조각은 해석기도 버렸다 — 그 앞 조각을 본다
+    // 해석기의 ‘전체·모두·전부·합쳐서·다 해서’ 는 앞 건이 둘 이상일 때만 합계 말이다 — 이 판정에 오는 글은 기록이 늘 둘 이상이라(kakaoGuardBareAmountV229166 의 싼 판정) 따로 보지 않는다.
+    if (got.length !== 1 || !kakaoGuardTotalMemoV229166(got[0].memo) || rows.some((row) => kakaoGuardTotalMemoV229166(row.memo))) return false;
+    return Number(got[0].amount) === rows.reduce((sum, row) => sum + Number(row.amount), 0);
+  }
+  return false;
+}
+// 받은 글로 만든 예문은 받은 글의 글자로만 만든다(Codex 처음 검토 K1-①·③′ 의 이웃): 다듬기가 바꾼 조각(원화 기호 ‘커피 ₩4500’ → ‘커피 원4500’, 지운 부호 ‘H&M’ → ‘H M’)으로는
+// 만들지 않는다 — 빈칸·쉼표를 뺀 글로 견준다(해석기가 날짜만 쓴 조각을 이어 붙인 ‘택시 8000, 어제’ → ‘택시 8000 어제’ 는 받은 글 그대로다).
+const KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166 = /[\s,]/g;
+// 제 낱말이 없는 조각의 다듬은 메모(분류 이름으로 채우기 전 — nlu/transaction-parser.js parseTransaction 의 bareMemo)와, 그런 기록에 채워지는 기본 분류 이름.
+const KAKAO_GUARD_NO_OWN_MEMO_V229166 = /^기타(?:지출|수입)$/;
+// 이름 뒤에 온 수(‘맥주 500 4500’ 의 500): 단위·쉼표·한글 수 없이 숫자만 쓴 금액 자리가 조각의 끝이고(뒤에 다른 글이 없다) 그 금액이 이 값보다 작을 때만 이름에 붙인 예문을 만든다.
+// 1,000원부터는 두 수가 모두 돈일 수 있어(‘커피 4500 5000’·‘택시 4800 8200’) 만들지 않는다 — ‘커피4500 5000’ 을 권하면 그대로 보낸 사람의 앞 금액이 사라진다.
+const KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_V229166 = /^\d+$/;
+const KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 = 1000;
+// 붙이면 다른 수가 되는 자리: 숫자로 끝나는 글 바로 뒤에 숫자로 시작하는 글(‘5000’ + ‘7up’ = ‘50007up’, ‘A4’ + ‘500’ = ‘A4500’). 이런 글로는 예문을 만들지 않는다.
+const KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166 = /\d$/;
+const KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166 = /^\d/;
+function kakaoGuardBareAmountV229166(text, rows) {
+  // 싼 판정 먼저: 기록이 둘 이상이고, 메모가 기본 분류 이름인 기록(맨 금액 조각의 기록이 그렇다)과 그렇지 않은 기록이 함께 있을 때만 글을 다시 나눈다.
+  const noOwnMemo = (row) => KAKAO_GUARD_NO_OWN_MEMO_V229166.test(String(row?.memo || ""));
+  if (rows.length < 2 || !rows.some(noOwnMemo) || rows.every(noOwnMemo)) return null;
+  const src = stripCardDigitsV22994(foldInputWidth(String(text || ""))).trim();
+  if (!src || /[\r\n]/.test(src)) return null;
+  // 조각이 기록이 된 행: 원문이 그 조각 그대로이거나, 해석기가 머리 날짜를 앞에 붙인 꼴(‘어제 5000’)이다.
+  const rowOf = (piece) => rows.find((row) => {
+    const raw = String(row?.raw_text || "").trim();
+    return raw === piece || (raw.endsWith(` ${piece}`) && extractLeadingDateHint(raw) === raw.slice(0, -piece.length - 1));
+  });
+  // Codex 재검토(12-09) ②: 나눈 표시(‘&’·‘|’)를 쉼표로 바꾼 글은 해석기가 읽은 기록과 건수·금액이 같을 때만 쓴다. 해석기는 그 부호를 지우고 읽으므로 금액 자리 사이의 부호는
+  // 두 수를 한 금액으로 잇는다(‘1만 & 2천 김밥 3000’ = 12,000원 + 김밥 3,000원 — ‘1만 2천 김밥 3000’ 과 같은 읽기). 그런 글을 나눈 글로 보면 맨 금액 조각(‘1만’·‘2천’)이 어느
+  // 기록과도 맞지 않아 묻지 않고 저장됐다. 읽은 기록과 맞지 않으면 부호를 빈칸으로 둔 글 그대로 본다(‘1만 2천 김밥 3000’ 과 같은 되묻기). ‘5000 & 커피 4500’·‘커피 4500 & 5000’ 은
+  // 쉼표로 바꾼 글도 같은 두 건이라 예전처럼 묻지 않는다. 다시 읽는 것은 나눈 표시를 실제로 바꾼 글뿐이다(한 번).
+  const marked = kakaoGuardSplitMarksV229166(src);
+  const sameAmounts = (got) => got.length === rows.length && got.every((row, index) => Number(row.amount) === Number(rows[index].amount));
+  const split = marked === src || sameAmounts(parseMultipleTransactions(marked, {})) ? marked : src;
+  const lines = [split].flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList).map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+  const chunks = [];
+  for (const line of lines) {
+    for (const part of attachDateOnlyPieces(kakaoGuardSplitPiecesV229153(line).map(({ piece }) => piece.trim()).filter(Boolean))) chunks.push({ part, pieces: splitByAmountEnds(part).flatMap(splitByAmountEnds) });
+  }
+  // 기록이 되지 않은 끝 조각들(끝에서부터 — 해석기가 뺀 합계 끝말이 있으면 이 가운데 있다, kakaoGuardTotalTailV229166 이 본다). 끝 조각이 기록이 됐으면 뺀 합계 끝말이 없다.
+  const tails = [];
+  for (let c = chunks.length - 1; c >= 0 && tails.length < KAKAO_GUARD_TOTAL_TAIL_PIECES_V229166; c -= 1) {
+    let rowed = false;
+    for (let p = chunks[c].pieces.length - 1; p >= 0 && tails.length < KAKAO_GUARD_TOTAL_TAIL_PIECES_V229166; p -= 1) {
+      if (rowOf(chunks[c].pieces[p])) { rowed = true; break; }
+      tails.push(chunks[c].pieces[p]);
+    }
+    if (rowed) break;
+  }
+  for (const { part, pieces } of chunks) {
+    if (pieces.length < 2) continue;
+    // 금액 자리에 사람이 쓴 이음말·부호(‘커피 4500랑 5000’·‘5000 + 커피 4500’ — 해석기가 뒤 조각 머리에서 떼어 낸다, splitByAmountEnds)는 쉼표와 같게 본다: 조각을 그 자리에서
+    // 끊어 묶음으로 나누고, 같은 묶음 안에서만 맨 금액 조각과 낱말 조각을 찾는다. 떼어 낸 자리 = 빈칸을 뺀 토막에서 조각을 차례로 찾을 때 앞 조각 바로 뒤가 아닌 곳이다
+    // (건너뛴 글자가 있다 — 조각을 찾지 못해도 앞 조각과 다른 묶음으로 둔다).
+    const whole = normalizeText(part).replace(/\s/g, ""); // 빈칸은 한 글자씩 뺀다(이 구간의 정규식은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다)
+    let cursor = 0, joins = 0;
+    const groupOf = pieces.map((piece) => {
+      const bit = piece.replace(/\s/g, "");
+      const found = whole.indexOf(bit, cursor);
+      if (found !== cursor) joins += 1;
+      if (found >= 0) cursor = found + bit.length;
+      return joins;
+    });
+    const seen = pieces.map((piece, index) => {
+      const group = groupOf[index];
+      const row = rowOf(piece);
+      if (!row) return { piece, group, row: null, token: "", worded: false };
+      // 금액 자리는 해석기가 조각을 읽을 때처럼 다듬은 글(n)의 자리다(findAmountTokenSpans). 맨 금액 = 금액 자리 하나뿐이고 남는 글이 없으며(앞에 쓴 원화 기호 한 글자는
+      // 금액의 단위다) 그 금액이 기록의 금액이다.
+      const n = normalizeText(piece);
+      const spans = findAmountTokenSpans(piece);
+      if (spans.length === 1 && Number(row.amount) === Number(spans[0].amount)) {
+        const lead = n.slice(0, spans[0].start);
+        const won = lead.trim() === KAKAO_GUARD_BARE_AMOUNT_WON_LEAD_V229166;
+        if (!KAKAO_GUARD_BARE_AMOUNT_LEFT_V229166.test((won ? "" : lead) + n.slice(spans[0].end))) {
+          const token = n.slice(spans[0].start, spans[0].end).trim();
+          return { piece, group, row, token, unit: won || KAKAO_GUARD_BARE_AMOUNT_UNIT_V229166.test(token), worded: false };
+        }
+      }
+      // 제 낱말: 해석기가 이 기록을 읽은 글(원문 — 머리 날짜를 붙인 꼴)을 해석기와 같게 다듬어, 분류 이름으로 채우기 전의 메모가 남는지 본다.
+      const raw = normalizeText(foldInputWidth(String(row.raw_text || ""), true));
+      return { piece, group, row, token: "", worded: !KAKAO_GUARD_NO_OWN_MEMO_V229166.test(cleanMemo(raw, extractAmount(raw)?.raw || "", row.type, row.payment_method, "")) };
+    });
+    const at = seen.findIndex((item) => item.token && seen.some((other) => other.worded && other.group === item.group));
+    if (at < 0) continue;
+    const next = seen[at + 1], prev = seen[at - 1];
+    return { token: seen[at].token, unit: seen[at].unit, amount: Number(seen[at].row.amount), next: next?.worded && next.group === seen[at].group ? next : null, prev: prev?.worded && prev.group === seen[at].group ? prev : null,
+      tails, typed: src.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, ""), normal: normalizeText(src).replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "") };
+  }
+  return null;
+}
+function kakaoGuardNewV229166(text, rows, today) {
+  const hit = kakaoGuardBareAmountV229166(text, rows);
+  if (!hit) return null;
+  // 합이 맞는 합계 끝말이 함께 적힌 글은 묻지 않는다(kakaoGuardTotalTailV229166 — 예전처럼 내역만 저장).
+  if (kakaoGuardTotalTailV229166(hit.tails, rows)) return null;
+  let bareAmountExample = KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166;
+  // 받은 글 그대로인 조각인가(빈칸·쉼표를 빼고 견준다 — 다듬기가 바꾼 조각으로는 예문을 만들지 않는다).
+  // Codex 재검토(12-09) ⑰: 글의 다른 자리에 같은 글자가 있다는 것만으로는 아니다 — ‘5000 H&M 티셔츠 15000, HM 티셔츠 15000’ 의 다듬은 조각 ‘H M 티셔츠 15000’ 이 뒤 건의
+  // ‘HM 티셔츠 15000’ 글자에 맞아 예문 ‘5000H M 티셔츠 15000’ 이 나왔다. 그 조각의 글자가 받은 글에 나오는 횟수가 다듬은 글에 나오는 횟수보다 적으면 다듬기가 만든 자리가
+  // 있다(받은 글에 없는 꼴) — 예문으로 쓰지 않는다(고정 예문).
+  const countIn = (hay, bit) => { let count = 0; for (let at = hay.indexOf(bit); at >= 0; at = hay.indexOf(bit, at + 1)) count += 1; return count; };
+  const typed = (piece) => {
+    const bit = piece.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "");
+    return bit !== "" && hit.typed.includes(bit) && countIn(hit.typed, bit) >= countIn(hit.normal, bit);
+  };
+  // 붙여 쓴 꼴: 맨 금액 안의 빈칸(‘2 천’·‘4500 원’)도 빼고 바로 뒤 낱말 조각 앞에 붙인다. 그 글을 해석기·안전망에 다시 넣어 확인한 것만 예문으로 쓴다
+  // (‘3000만두 5000’·‘2천김밥 3000’ 은 한 건이라 쓰고, ‘5000원두 12000’·‘1000원조국밥 9000’ 은 두 건으로 읽혀 쓰지 않는다).
+  // 해석기가 그 낱말 조각의 기록에 머리 날짜를 붙였으면(‘어제 커피 4500 5000 김밥 3000’ 의 원문 ‘어제 김밥 3000’) 예문에도 그 날짜 말을 앞에 둔다(‘어제 5000김밥 3000’) —
+  // 예문대로 보냈을 때 날짜가 달라지는 글은 예문으로 쓰지 않는다. 낱말 조각이 날짜 말로 시작하면(‘100 오늘 커피 4500’ 의 ‘오늘 커피 4500’) 붙여 쓴 꼴이 그 날짜 말을
+  // 이름에 붙여 버리므로(‘100오늘 커피’) 만들지 않는다. 맨 금액을 단위까지 쓴 글(‘오천원 택시 8000’·‘만 원 커피 4500’)도 만들지 않는다 — 돈이라고 적은 글을 이름에 붙여
+  // 쓰라고(‘오천원택시 8000’) 권하지 않는다(숫자에 붙인 ‘5000원’ 은 붙여 써도 두 건으로 읽혀 원래 고정 예문이었다 — 한글 수도 같게 맞춘다).
+  const nextRaw = String(hit.next?.row?.raw_text || "").trim();
+  const head = hit.next && nextRaw.endsWith(` ${hit.next.piece}`) ? nextRaw.slice(0, -hit.next.piece.length) : "";
+  // 숫자로 끝나는 맨 금액을 숫자로 시작하는 낱말 조각에 붙이면 다른 수가 된다(‘5000 7up 1500’ → ‘50007up’) — 만들지 않는다. 낱말 조각의 이름이 합계 말이면(합이 맞지 않아
+  // 해석기가 빼지 않은 ‘김밥 3000 5000 합 9000’ 의 ‘합 9000’ — 붙이면 ‘5000합 9000’) 이름에 붙일 글이 아니다 — 만들지 않는다(아래 이름 뒤 수 예문도 같다).
+  // Codex 재검토(12-09) ②: 맨 금액 글도 받은 글 그대로여야 한다 — 나눈 표시를 사이에 둔 두 수(‘1만 & 2천 김밥 3000’ 의 ‘1만 2천’)는 받은 글에 없는 꼴이라 이름에 붙여 쓰라고
+  // (‘1만2천김밥 3000’) 권하지 않는다(고정 예문). 아래 이름 뒤 수의 예문도 같다.
+  const glued = hit.next && !hit.unit && !extractLeadingDateHint(hit.next.piece) && typed(hit.next.piece) && typed(hit.token) && !(KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(hit.token) && KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166.test(hit.next.piece))
+    && !kakaoGuardTotalMemoV229166(hit.next.row.memo)
+    ? `${head}${hit.token.replace(/\s/g, "")}${hit.next.piece}` : "";
+  if (glued && glued.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
+    const got = parseMultipleTransactions(glued, {});
+    if (got.length === 1 && got[0].type === hit.next.row.type && Number(got[0].amount) === Number(hit.next.row.amount) && Number(got[0].amount) <= MAX_TRANSACTION_AMOUNT
+      && got[0].transaction_date === hit.next.row.transaction_date && !kakaoRecordGuardV229120(glued, got, today)) bareAmountExample = glued;
+  }
+  // 위 예문을 만들 수 없을 때만 — 수가 이름 뒤에 온 꼴(‘맥주 500 4500’): 맨 금액 바로 앞 조각이 ‘이름 + 숫자만 쓴 금액 자리’ 그대로이고 그 금액이 1,000원 미만일 때, 숫자를 이름에
+  // 붙이고 맨 금액을 뒤에 둔 글(‘맥주500 4500’)을 다시 읽는다. ‘그대로’ = 해석기가 그 조각에서 메모로 남긴 말이 금액 자리 앞의 글 전부이고(날짜 말·결제수단 말·구분 낱말·쓴 말이
+  // 섞였으면 메모가 달라진다) 해석기가 머리 날짜를 붙이지 않은 조각이다(원문 = 조각). 숫자만 = 금액 자리부터 조각 끝까지가 숫자뿐(단위 ‘500원’·한글 수 ‘오백’·뒤에 다른 글 없음).
+  // 다시 읽은 글이 한 건이고 금액이 맨 금액과 같고 구분·날짜가 앞 조각의 기록과 같고 금액 상한 안이며 안전망에 걸리지 않을 때만 예문으로 쓴다(40자 안) — 판단이 갈리면 고정 예문.
+  if (bareAmountExample === KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166 && hit.prev) {
+    const before = hit.prev.row;
+    const n = normalizeText(hit.prev.piece);
+    const spans = findAmountTokenSpans(hit.prev.piece);
+    const name = spans.length === 1 ? n.slice(0, spans[0].start).trim() : "";
+    const number = spans.length === 1 ? n.slice(spans[0].start) : "";
+    if (name === String(before.memo || "") && String(before.raw_text || "").trim() === hit.prev.piece && KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_V229166.test(number)
+      && Number(before.amount) < KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 && typed(hit.prev.piece) && typed(hit.token) && !KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166.test(name) && !kakaoGuardTotalMemoV229166(before.memo)) {
+      const named = `${name}${number} ${hit.token}`;
+      if (named.length <= KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_MAX_V229166) {
+        const got = parseMultipleTransactions(named, {});
+        if (got.length === 1 && got[0].type === before.type && Number(got[0].amount) === hit.amount && Number(got[0].amount) <= MAX_TRANSACTION_AMOUNT
+          && got[0].transaction_date === before.transaction_date && !kakaoRecordGuardV229120(named, got, today)) bareAmountExample = named;
+      }
+    }
+  }
+  // 답 글(예시 줄의 자리는 bareAmountExample 하나다 — 지금 고른 예문을 읽는다).
+  const reply = () => `‘${hit.token}’ 부분이 따로 쓴 돈 ${kakaoGuardCommasV229159(hit.amount)}원으로 읽혀서 저장하지 않았어요.\n숫자가 이름의 일부면 이름에 붙여 쓰고, 따로 쓴 돈이면 한 건씩 보내 주세요.\n예: ${bareAmountExample}`;
+  // Codex 처음 검토 K1-⑤: 받은 글로 만든 예문에 저장했다는 말이 들어 있으면(‘5000 헬스장 등록했어요 30000’ 의 예문 ‘5000헬스장 등록했어요 30000’) 반복 방지가 이 되묻기를 저장한
+  // 답으로 읽어(armKakaoRepeatGuard — AB_KAKAO_PERSISTED_RESPONSE) 곧바로 다시 보낸 같은 글에 ‘방금 같은 내용을 처리했어요’ 라고 답했다(저장은 둘 다 0건). 답 글이 그 판정에
+  // 걸리면 고정 예문을 쓴다 — 고정 예문의 답은 걸리지 않는다(첫 줄이 보이는 맨 금액은 금액 글자뿐이다).
+  if (bareAmountExample !== KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166 && AB_KAKAO_PERSISTED_RESPONSE.test(reply())) bareAmountExample = KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166;
+  return { kind: "bare_amount", text: reply(), quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -2672,8 +2908,9 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.159: 내 계좌 사이 이체·받은 돈 방향·한글 금액 띄어쓰기(kakaoGuardNewV229159)는 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.164: 대출 이자 수입·남이 사 준 것·여러 줄 날짜(kakaoGuardNewV229164)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.165: 띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴(kakaoGuardNewV229165)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.166: 낱말 조각과 섞인 맨 금액 조각(kakaoGuardNewV229166)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
-    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows);
+    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.

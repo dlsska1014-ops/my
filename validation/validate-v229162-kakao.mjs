@@ -871,7 +871,9 @@ await scene(async (fx) => {
     ["탕후루 4000원", "카페/간식"], ["두쫀쿠 5000원", "카페/간식"], ["빙수 9000원", "카페/간식"], ["와플 5000원", "카페/간식"], ["호떡 2000원", "카페/간식"],
     ["젤라또 6000원", "카페/간식"], ["버블티 5500원", "카페/간식"], ["스무디 6000원", "카페/간식"], ["베이글 4000원", "카페/간식"],
     // 넓히지 않음: 끝말·속 말로 다른 물건이 음식이 되지 않는다(사전 앞 판과 같은 답 — 검증 증거 폴더 work/words-negative.md).
-    ["빙수기 30000원", "기타지출"], ["와플기계 40000원", "기타지출"], ["와플메이커 35000원", "기타지출"], ["순대볶음 15000원", "기타지출"], ["목욕탕 9000원", "기타지출"],
+    ["빙수기 30000원", "기타지출"], ["와플기계 40000원", "기타지출"], ["와플메이커 35000원", "기타지출"], ["순대볶음 15000원", "기타지출"],
+    // V22.9.166 W3: 목욕탕을 문화/여가 낱말로 넣었다 — ‘탕’ 으로 끝나도 음식(외식)이 아닌 것은 그대로다.
+    ["목욕탕 9000원", "문화/여가"],
     ["면도기 25000원", "기타지출"], ["전기밥솥 120000원", "기타지출"], ["포켓몬 카드 5000원", "기타지출"],
     // Codex 처음 검토(P1): 새 낱말이 기구·옷감·다른 말 속에서 맞지 않는다 — 타코는 정확히 ‘타코’ 일 때만(타코야끼·타코벨도 앞 판처럼 기타지출).
     // Codex 재검토(P1-6): 와플·빙수·훠궈·샤브샤브는 예외 낱말 대신 끝말 규칙(tail) — 메모(금액·날짜·결제수단 말을 뺀 것)가 띄어쓰기 없는 한 낱말이고 그 말로 끝날
@@ -896,11 +898,11 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   const reply = await say(fx, "마라샹궈 15000원");
   check(() => ok(reply.text.startsWith("01번 - 마라샹궈 / 15,000원 / - / 외식"), `④ 카카오 저장도 외식 (${head(reply.text)})`), "④ kakao");
-  for (const [path, word, status] of [["/assets/ab-category-rules-v229165.js", "마라샹궈", 200]]) {
+  for (const [path, word, status] of [["/assets/ab-category-rules-v229166.js", "마라샹궈", 200]]) {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
     check(() => eq(response.status, status, `④ 새 분류 규칙 주소 ${path}`), "④ asset");
-    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"]') && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"') /* V22.9.165 W1: 외식 exact 뒤에 bhc·bbq·한솥·육회·죽이 붙는다 — 타코는 여전히 exact */ && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
+    check(() => ok(body.includes(word) && body.includes("탕후루") && body.includes('"tail":["빙수","와플"') /* V22.9.166 W3: 카페/간식 tail 뒤에 콜라·사이다·주스·쥬스·쿠키가 붙는다 — 빙수·와플은 여전히 tail 의 맨 앞 */ && body.includes('"tail":["훠궈","샤브샤브"]') && !body.includes("와플팬") && !body.includes("훠궈냄비") && body.includes('"exact":["순대","타코"') /* V22.9.165 W1: 외식 exact 뒤에 bhc·bbq·한솥·육회·죽이 붙는다 — 타코는 여전히 exact */ && !body.includes('"분짜","타코"'), `④ 새 주소에 새 낱말·끝말 규칙(tail)·타코는 exact·1차 예외 낱말 없음`), "④ asset");
     check(() => ok(/immutable/.test(response.headers.get("cache-control") || ""), "④ 1년 캐시 머리"), "④ asset");
   }
 });

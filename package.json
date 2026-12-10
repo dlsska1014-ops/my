@@ -1,12 +1,14 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.165",
+  "version": "22.9.166",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229166-kakao-guards": "node validation/validate-v229166-kakao-guards.mjs",
+    "validate:v229166-income-words": "node validation/validate-v229166-income-words.mjs",
     "validate:v229165-kakao-fixes": "node validation/validate-v229165-kakao-fixes.mjs",
     "validate:v229165-category-web": "node validation/validate-v229165-category-web.mjs",
     "validate:v229164-server-fixes": "node validation/validate-v229164-server-fixes.mjs",

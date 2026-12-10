@@ -1,5 +1,5 @@
 // @build:imports-start
-import { moneyTokenSpans } from "../client/shared-input-parsers.js";
+import { incomeNounEndV229166, moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
@@ -8,9 +8,7 @@ import {
   detectPaymentMethod, extractDate, formatDate, normalizeDateValue, normalizePaymentMethod,
   nowKstDate,
 } from "./date-payment.js";
-import {
-  cleanMemo, inferCategoryFromMemoV229162, normalizeCategoryName,
-} from "./category-rules.js";
+import { cleanMemo, inferCategoryPairV229166, normalizeCategoryName } from "./category-rules.js";
 // @build:imports-end
 
 // V22.9.63: 줄머리 목록 표식. 한 줄짜리("1. 점심 12000원")와 여러 줄 모두에서 뗀다.
@@ -213,16 +211,19 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   const original = text;
   text = stripCardDigitsV22994(foldInputWidth(text));
   const clauses = splitTransactionClauses(text);
+  // V22.9.166 Codex 재검토(12-09) ⑨: 요청이 기록 엔티티를 실어 오면 여러 건으로 나뉜 조각도 수입 명사로 뒤집지 않는다(조각은 엔티티 없이 읽으므로 따로 알려 준다 —
+  // ‘커피 4500, 알바 81000’ + 결제수단 카드: 한 건짜리 글은 뒤집지 않는데 여러 건은 조각의 ‘알바’ 가 수입이 됐다. 앞 판처럼 모두 지출).
+  const entityGiven = kakaoRecordEntityGivenV229166(payload);
   if (clauses.length <= 1) {
     // V22.9.63: 한 줄짜리 번호 목록("1. 점심 12000원")도 표식을 뗀 본문으로 읽는다. 예전에는 "1"이 금액으로 읽혔다.
-    const one = parseTransaction(clauses.length === 1 && (clauses.dateJoined || KAKAO_LIST_MARKER_PREFIX.test(String(text || "").trim())) ? clauses[0] : text, payload, true);
+    const one = parseTransaction(clauses.length === 1 && (clauses.dateJoined || KAKAO_LIST_MARKER_PREFIX.test(String(text || "").trim())) ? clauses[0] : text, payload, true, original);
     if (one.ok && one.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(one));
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
   const dropped = [];
   for (const clause of clauses) {
-    const parsed = parseTransaction(clause, {}, true);
+    const parsed = parseTransaction(clause, {}, true, original, entityGiven);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
@@ -236,7 +237,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
-  const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original);
+  const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
   // 않는다). 저장 직전 안전망의 날짜 판정(kakao/request-guards.js kakaoGuardDateLeftV229120)이 버린 조각의 날짜 말도 본다 — 기록의 분류·메모는 예전처럼 남은 조각으로 읽는다.
@@ -260,7 +261,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
 // 커피 4500, 택시’ 의 쉼표 뒤 ‘택시’ 가 앞의 ‘택시랑’ 글자 때문에 함께 합쳐져 메모가 ‘택시랑 커피 , 택시’ 가 됐다(이제 예전 그대로). ⑥ 합친 한 건에는 V22.9.164 가
 // 저장했을 원문(나눈 조각 — ‘쫀디기 1500’)을 legacyRawV229165 로 남긴다 — 저장 직전 120초 중복 판정(kakao/transaction-save.js)이 배포 직전에 앞 판 꼴로 저장된 같은 말도
 // 같은 말로 본다(이 값은 저장하지 않는다).
-function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "") {
+function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", original = "", entityGiven = false) {
   if (out.length !== 1 || !dropped.length || /[\r\n]/.test(String(original || "").trim())) return null;
   // Codex 재검토 R2-K10: 버린 조각을 줄 글에서 indexOf 로 다시 찾지 않는다 — 같은 글자가 앞에 또 있으면(‘CU랑 커피 4500, CU’ 의 끝 ‘CU’ ↔ 앞 ‘CU랑’) 그 자리를 잡아 끝 조각이
   // ‘랑’ 앞 조각으로 읽혀 메모가 ‘CU랑 커피 , CU’ 가 됐다(V22.9.164 는 ‘CU랑 커피’). 나눌 때와 같은 구분(KAKAO_CLAUSE_SEPARATOR_V229165)으로 조각과 그 바로 뒤 구분을 차례로 얻어,
@@ -287,7 +288,7 @@ function kakaoJoinedPieceRecordV229165(out = [], dropped = [], text = "", origin
   if (dropped.some((piece) => /(?<![0-9A-Za-z가-힣])\d|[십백천만억]\s*원/.test(piece)
     || (piece.match(/[일이삼사오육칠팔구십백천만억]{2,}/g) || []).some((run) => /[십백천만억]/.test(run)))) return null;
   const row = out[0];
-  const whole = parseTransaction(text, {}, true);
+  const whole = parseTransaction(text, {}, true, original, entityGiven);
   if (!whole.ok || whole.type_confirmation || whole.type !== row.type || Number(whole.amount) !== Number(row.amount)
     || String(whole.transaction_date || "") !== String(row.transaction_date || "") || String(whole.payment_method || "") !== String(row.payment_method || "")) return null;
   const fallback = row.type === "income" ? "기타수입" : "기타지출";
@@ -495,12 +496,26 @@ function splitByAmountEnds(text) {
 function findAmountTokenSpans(text) { return moneyTokenSpans(normalizeText(text)); }
 
 // V22.9.93: 점 자릿수 판정은 줄 전체를 봐야 한다(foldInputWidth 머리말). 입구에서 이미 접은 절은 folded 로 넘겨 다시 판정하지 않는다.
-function parseTransaction(text, payload, folded = false) {
+// V22.9.166(Codex 처음 검토 W1-③): typed = 받은 그대로의 글(여러 건이면 메시지 전체 — parseMultipleTransactionsPlainV229122 가 넘긴다. 주지 않으면 text).
+// 글 다듬기가 지우는 괄호·부호(‘편의점(알바) 80000’·‘점심:알바 12000’)를 수입 명사 판정이 보게 한다 — 다른 판정은 typed 를 쓰지 않는다.
+function parseTransaction(text, payload, folded = false, typed = text, entityGivenByRequest = false) {
   const raw = normalizeText(foldInputWidth(text, folded));
   const params = extractKakaoParams(payload);
   const entityType = normalizeType(params.type || params.transaction_type || params.거래구분 || params.구분);
   const typeDetail = entityType ? null : detectTypeDetail(raw);
-  const type = entityType || typeDetail.type;
+  // V22.9.166 W1: 지출로 읽힌 글이 수입 명사로 끝나는 기록 꼴이면 수입이다(client/shared-input-parsers.js incomeNounEndV229166 — ‘알바 80000’·‘편의점 알바 80000’·
+  // ‘국민연금 수령 600000’ 이 지출로 저장됐다). 구분을 엔티티로 받았거나 구분 낱말·받은 말·준 말·쓰는 말·카드 결제로 정해진 글은 그대로다(그 함수가 그런 글을 모두 뺀다).
+  // 웹 빠른 입력(quickSmartInputController)도 같은 함수에 같은 글을 넘겨 같은 구분을 고른다. 분류·메모는 아래에서 뒤집은 구분으로 읽는다(수입 규칙).
+  // 뒤집은 해석에는 type_reason 을 남긴다 — 가계부가 그 낱말을 지출 쪽에만 가르쳐 두었는지·등록한 결제수단이 읽히는지 보는 쪽(settings/payment-assets.js
+  // expenseTaughtIncomeNounV229166·expensePaidIncomeNounV229166)과 저장 직전 중복 판정(kakao/transaction-save.js)이 이 판정으로 수입이 된 줄만 알아보게(엔티티·구분 낱말·
+  // 받은 말로 수입인 줄에는 없다). 저장 칸은 아니다(저장 행은 칸을 골라 만든다).
+  // Codex 처음 검토 W1-⑤: 요청이 기록 엔티티를 하나라도 실어 오면 뒤집지 않는다 — 구분뿐 아니라 결제수단·분류·메모·금액·날짜도. 엔티티로 받은 칸은 글의 그 칸을
+  // 덮으므로(‘지원금 50000’ + 결제수단 카드 + 분류 장보기 = 카드로 장 본 돈, ‘알바 80000’ + 메모 수리비) 글의 마지막 낱말만으로 구분을 바꾸지 않는다. 엔티티 이름은
+  // 아래에서 읽는 것과 같은 목록이다(KAKAO_RECORD_ENTITY_KEYS_V229166 — 해석이 읽지 않는 다른 값은 보지 않는다).
+  // Codex 재검토 ⑨: 여러 건으로 나뉜 조각은 엔티티 없이 읽는다(payload {}) — 요청에 기록 엔티티가 있었다는 것은 부르는 쪽이 알려 준다(entityGivenByRequest).
+  const entityGiven = entityGivenByRequest === true || KAKAO_RECORD_ENTITY_KEYS_V229166.some((key) => params[key] !== undefined);
+  const incomeNounEnd = !entityType && !entityGiven && typeDetail.type === "expense" && incomeNounEndV229166(raw, typed);
+  const type = entityType || (incomeNounEnd ? "income" : typeDetail.type);
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
 
   const entityAmountValue = params.amount || params.amount_text || params.금액;
@@ -523,7 +538,10 @@ function parseTransaction(text, payload, folded = false) {
   // (category-rules.js inferCategoryFromMemoV229162). 분류는 메모가 비었을 때의 대신 글로만 쓰이므로(‘기타지출’ 이 나오면) 그때만 분류를 넣어 다시 다듬는다 — 메모는 예전과 같다.
   const memoSource = entityMemo ? String(entityMemo) : raw;
   const bareMemo = cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, "");
-  const category = explicitCategory || inferCategoryFromMemoV229162(raw, type, bareMemo);
+  // V22.9.166 Codex 재검토(12-09) ⑭: 앞 판(V22.9.165)의 차례로 읽은 분류가 다르면 함께 남긴다(category_before — 이 판의 낱말이 채운 글·덮은 글뿐이다. 가계부의 키워드를 보는
+  // 쪽 settings/payment-assets.js applyUserSettingsToParsedTransactions 가 읽는다. 저장 칸은 아니다 — 저장 행은 칸을 골라 만든다).
+  const [inferredCategory, categoryBefore] = explicitCategory ? [explicitCategory, explicitCategory] : inferCategoryPairV229166(raw, type, bareMemo);
+  const category = inferredCategory;
   const memo = /^기타(?:지출|수입)$/.test(bareMemo) ? cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, category) : bareMemo;
 
   return {
@@ -535,6 +553,8 @@ function parseTransaction(text, payload, folded = false) {
     payment_method: paymentMethod,
     transaction_date: transactionDate,
     ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : {}),
+    ...(incomeNounEnd ? { type_reason: "income_noun_end" } : {}),
+    ...(categoryBefore !== category ? { category_before: categoryBefore } : {}),
   };
 }
 
@@ -550,6 +570,16 @@ function amountFailText() {
     "월급 250만원",
   ].join("\n");
 }
+
+// V22.9.166 Codex 재검토 ⑨: 요청이 기록 엔티티를 하나라도 실어 왔는가(parseTransaction 과 같은 목록 — 여러 건 해석이 조각에 알려 준다).
+function kakaoRecordEntityGivenV229166(payload) {
+  const params = extractKakaoParams(payload);
+  return KAKAO_RECORD_ENTITY_KEYS_V229166.some((key) => params[key] !== undefined);
+}
+
+// V22.9.166: parseTransaction 이 읽는 기록 엔티티 이름 전부(구분·금액·날짜·결제수단·분류·메모 — 그 함수의 params.* 읽기와 같은 목록이다. 검사가 견준다).
+const KAKAO_RECORD_ENTITY_KEYS_V229166 = Object.freeze(["type", "transaction_type", "거래구분", "구분", "amount", "amount_text", "금액", "date", "transaction_date", "날짜", "일자",
+  "payment_method", "payment", "결제수단", "수단", "category", "카테고리", "분류", "memo", "description", "메모", "내용"]);
 
 function extractKakaoParams(payload) {
   const out = Object.create(null);

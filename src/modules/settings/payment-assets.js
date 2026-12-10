@@ -1,6 +1,9 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
-import { inputPaymentNameIn, inputPaymentPatterns } from "../client/shared-input-nlu.js";
+import { incomeNounEndV229166 } from "../client/shared-input-parsers.js";
+import {
+  foldInputWidth, inputPaymentNameIn, inputPaymentPatterns,
+} from "../client/shared-input-nlu.js";
 import {
   claimOperationLease, operationLeaseOwner, parseStrictSettingsArray, parseStrictSettingsObject,
   releaseOperationLease, safeError,
@@ -15,7 +18,7 @@ import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
 import { extractAmount, normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import { currentMonthKst, detectPaymentMethod, validMonth } from "../nlu/date-payment.js";
-import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
+import { cleanMemo, inferCategoryPairV229166 } from "../nlu/category-rules.js";
 import { parseStrictAmount } from "../domain/strict-input.js";
 // @build:imports-end
 
@@ -409,15 +412,19 @@ async function deletePaymentAsset(env, householdId = "", id = "") {
 // V22.9.80 T-15: 등록한 이름과 발급사 말은 낱말 끝(또는 바로 뒤의 카드·통장 같은 말)에서만 맞는다(웹 빠른 입력과 같은 공유 판정
 // inputPaymentNameIn). 예전에는 낱말 속에서도 찾아 결제수단 ‘토스’를 등록하면 "토스트 3000"이 결제수단 토스로, 발급사 ‘토스’인 카드가 있으면
 // "토스트 3000 카드"가 그 카드로 저장됐다. 기본 판정이 그 이름 그대로 읽는 이름(현금·카드·국민카드 …)은 기본 판정에 맡긴다(같은 이름이 나온다).
-function inferPaymentAssetFromText(text = "", assets = []) {
+// V22.9.166: 맞은 결제수단 줄을 돌려주는 본문(paymentAssetInTextV229166 — 갈래(kind)를 보는 쪽이 쓴다)과 이름만 돌려주는 예전 함수로 나눴다. 찾는 차례·판정은 그대로다.
+function paymentAssetInTextV229166(text = "", assets = []) {
   const raw = normalizeText(text);
-  if (!raw) return "";
+  if (!raw) return null;
   const sorted = safeArray(assets).filter((a) => a.name).sort((a, b) => b.name.length - a.name.length);
   for (const asset of sorted) {
-    if (inputPaymentNameIn(raw, asset.name)) return asset.name;
-    if (asset.issuer && inputPaymentNameIn(raw, String(asset.issuer), true) && /(카드|체크|통장|계좌|페이|현금)/.test(raw)) return asset.name;
+    if (inputPaymentNameIn(raw, asset.name)) return asset;
+    if (asset.issuer && inputPaymentNameIn(raw, String(asset.issuer), true) && /(카드|체크|통장|계좌|페이|현금)/.test(raw)) return asset;
   }
-  return "";
+  return null;
+}
+function inferPaymentAssetFromText(text = "", assets = []) {
+  return paymentAssetInTextV229166(text, assets)?.name || "";
 }
 
 // V22.9.76 감사 D-9: 사용자 키워드(직접 만든 분류·키워드 카드)는 기본 규칙보다 먼저 보고, 여러 분류의 키워드가 함께
@@ -504,6 +511,42 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
   return inferCustomCategoryLongestV229162(text, type, categories, { skip });
 }
 
+// V22.9.166 W1: 수입으로 뒤집힌 글의 마지막 낱말을 이 가계부가 지출 쪽에만 가르쳐 두었는지 본다(applyUserSettingsToParsedTransactions 가 쓴다 — 카카오 저장·별도 구매).
+//  - 뒤집힌 글만 본다: 해석이 그 판정으로 수입이 됐다고 남긴 줄(type_reason — nlu/transaction-parser.js parseTransaction)이다. 구분 낱말·받은 말로 수입인 글
+//    (‘수입 알바 80000’·‘알바비 받음’)·구분을 엔티티로 받은 글·웹에서 구분을 고른 글에는 그 표식이 없어 여기 오지 않는다.
+//  - ‘가르쳤다’ = 지출 분류 카드의 이름·키워드(분류 단추로 기억한 키워드 포함)가 다듬은 메모 안에서 메모 끝의 수입 명사 자리에 걸쳐 있다 — ‘알바’·‘주말알바’ 의 ‘알바’,
+//    ‘재난지원금’ 의 ‘지원금’, 두 낱말 키워드 ‘편의점 알바’. 앞쪽 꾸밈말에만 걸친 키워드(‘편의점 알바’ 의 ‘편의점’·‘교통지원금’ 의 ‘교통’)는 아니다 — 그런 글은 수입 그대로다.
+//  - 같은 자리에 수입 쪽 카드·키워드도 걸치면(부수입 카드의 ‘알바’) 수입 그대로다. ‘…수령’ 꼴(받았다고 적은 글)은 보지 않는다.
+//  - 웹 분류 요청·웹 저장은 화면에서 고른 구분을 그대로 쓴다(해석을 거치지 않아 표식이 없다 — 화면은 가계부의 키워드를 모르고 수입을 미리 고르며, 그 칸은 눈에 보인다).
+// 저장소 요청은 늘지 않는다(이미 읽은 카드 목록만 본다).
+function expenseTaughtIncomeNounV229166(p, categories) {
+  if (p?.type !== "income" || p.type_reason !== "income_noun_end" || !safeArray(categories).length) return false;
+  // 수입 명사 목록은 그 판정 함수의 것 한 벌이다(처음 부를 때 만들어 함수에 붙여 둔다 — 아직 없으면 빈 글로 한 번 불러 만든다).
+  const re = incomeNounEndV229166.re || (incomeNounEndV229166(""), incomeNounEndV229166.re);
+  // 메모 끝의 ‘두 번째’~‘열 번째’ 는 그 판정처럼 떼고 본다(nth — ‘알바 80000 두 번째’ 의 수입 명사 자리는 ‘알바’ 다. 떼지 않으면 가르친 가계부에서 이 글만 수입이 된다).
+  const memo = normalizeText(p.memo || "").toLowerCase().replace(re.nth, "");
+  const noun = re.noun.exec(memo);
+  if (!noun) return false;
+  const taught = (type) => safeArray(categories).some((c) => c?.name && (c.type || "expense") === type && [...normalizeCategoryKeywords(c.keywords || ""), c.name].some((term) => {
+    const key = normalizeText(term).toLowerCase();
+    if (!key) return false;
+    for (let at = memo.indexOf(key); at >= 0; at = memo.indexOf(key, at + 1)) if (at + key.length > noun.index) return true;
+    return false;
+  }));
+  return taught("expense") && !taught("income");
+}
+
+// V22.9.166(Codex 처음 검토 W1-⑤): 수입으로 뒤집힌 글에서 이 가계부가 등록한 결제수단이 읽히면 앞 판처럼 지출이다. 수입 명사 판정은 기본 판정이 아는 결제수단 말
+// (카드·간편결제·계좌)이 든 글을 뒤집지 않는데(client/shared-input-parsers.js incomeNounEndV229166), 가계부가 등록한 이름(간편결제로 등록한 ‘온누리상품권’)은 그 판정이
+// 모른다 — ‘온누리상품권 지원금 50000’ 이 수입이면서 결제수단 온누리상품권으로 저장됐다. 아래 저장 길이 결제수단으로 고르는 바로 그 줄(같은 글·같은 차례)을 본다.
+// 현금 갈래(kind cash)로 등록한 수단은 기본 판정의 ‘현금’ 처럼 뒤집힌 그대로다. 위 가르친 낱말 판정과 같이 뒤집힌 줄(type_reason)만 보고, 저장소 요청은 늘지 않는다.
+// 웹 빠른 입력은 등록 결제수단을 모른 채 구분을 미리 고른다(그 칸은 눈에 보인다 — 가르친 낱말과 같은 줄).
+function expensePaidIncomeNounV229166(p, paymentAssets) {
+  if (p?.type !== "income" || p.type_reason !== "income_noun_end") return false;
+  const asset = paymentAssetInTextV229166(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
+  return Boolean(asset) && asset.kind !== "cash";
+}
+
 // V22.9.80 T-18: 사용자 분류는 결제수단 칸을 뺀 글(원문·메모·분류)로, 등록 결제수단은 분류 이름을 뺀 글(원문·메모·결제수단)로 찾는다.
 // 예전에는 넷을 이어 붙여 결제수단 칸의 이름(‘농협’)이 분류 키워드를, 분류 이름(‘주유/충전’)이 등록 결제수단 이름(‘주유’)을 맞혔다.
 // V22.9.165 W3(V164:F-26 — AGY N2, Claude 결정): 2단계의 부분 일치(낱말 속에 든 짧은 키워드 — ‘하늘’ 을 기억한 뒤 ‘하늘공원 주차’)는 기본 규칙이 기타일 때(또는 기본
@@ -516,13 +559,32 @@ function inferCustomCategoryFromText(text = "", type = "expense", categories = [
 // 그 뒤가 글 끝 또는 낱말 경계여도(‘알바비가 들어옴’·‘커피값이’ — 통합 때 Claude 12-08, 바탕의 키워드 분류와 같게) 예외다. 조사 뒤에 낱말 글자가 더 이어지면
 // (‘커피값이벤트’·‘커피값과일’) 예외가 아니다. 결제수단 말의 카드사·은행 이름으로만 나온 키워드는 세 단계 모두 보지 않는다(customCategoryPaymentWordOnlyV229165).
 // keyword_memo(웹 분류 — resolveManualInputClassification)가 있으면 키워드 글에만 그 메모를 쓰고, 등록 결제수단 찾기는 memo 를 본다(재검토 R2-W6).
+// V22.9.166 W1: 수입 명사로 끝나 수입으로 읽힌 글(nlu/transaction-parser.js parseTransaction — ‘알바 80000’·‘재난지원금 250000’)이라도, 이 가계부가 그 낱말을 지출 쪽에만
+// 가르쳐 두었으면 앞 판처럼 지출이다(expenseTaughtIncomeNounV229166) — 사람을 쓰는 가계부(지출 카드 ‘가게’ 의 키워드 ‘알바’·분류 단추로 기억한 지출 키워드)의 ‘알바 80000’ 이
+// 이 판에서 수입으로 바뀌지 않게. 되돌린 뒤의 분류는 지출로 읽었을 때의 기본 분류에서 아래 세 단계로 정한다(앞 판과 같은 결과). 등록한 결제수단(현금 갈래 밖)이 읽힌
+// 글도 같은 되돌림이다(expensePaidIncomeNounV229166).
+// Codex 재검토(12-09) ⑭: 이 판의 낱말이 채운 분류(앞 판 차례로는 기타 — category_before, nlu/category-rules.js inferCategoryPairV229166)는 가계부의 키워드 앞에서 앞 판처럼
+// 기타로 본다 — 먼저 앞 판과 같은 글(원문·메모 + 그 기타 이름)에서 부분 일치까지 찾고, 없을 때만 새 분류 이름으로 찾는다. 처음에는 새 분류가 정해진 글의 2단계를 그 분류
+// 이름만으로 보아, 앞 판이 부분 일치로 맞히던 가르친 키워드가 빠졌다(‘하늘’ 을 간식비로 기억한 가계부의 ‘하늘정원 핫도그 3500’ — 앞 판 간식비, 이 판 카페/간식).
+// 새 분류 이름에 맞춘 카드(‘식비’ 카드의 ‘외식’ 키워드 — ‘삼계탕 15000’)는 그대로 이어진다. 덮은 글(앞 판 차례의 답이 기타가 아니다)은 새 분류 이름으로만 본다.
+// Codex 재검토 ⑩: 지출로 되돌린 줄(revertedIncomeNounRowV229166)은 저장 길이 저장 직전 안전망을 그 구분으로 다시 본다(kakao/transaction-save.js).
+function revertedIncomeNounRowV229166(item, categories = [], paymentAssets = []) {
+  if (!(expenseTaughtIncomeNounV229166(item, categories) || expensePaidIncomeNounV229166(item, paymentAssets))) return null;
+  const [category, before] = inferCategoryPairV229166(normalizeText(foldInputWidth(String(item.raw_text || ""))), "expense", String(item.memo || ""));
+  const row = { ...item, type: "expense", category: category || "기타지출" };
+  if (before && before !== row.category) row.category_before = before; else delete row.category_before;
+  return row;
+}
 function applyUserSettingsToParsedTransactions(parsedList = [], categories = [], paymentAssets = []) {
-  return safeArray(parsedList).map((p) => {
+  return safeArray(parsedList).map((item) => {
+    const p = revertedIncomeNounRowV229166(item, categories, paymentAssets) || item;
     const baseCategory = String(p.category || "");
     const ownText = `${p.raw_text || ""} ${typeof p.keyword_memo === "string" ? p.keyword_memo : p.memo || ""}`;
     const partialText = !baseCategory || /^기타/.test(baseCategory) ? `${ownText} ${baseCategory}` : baseCategory;
     const skip = (key) => customCategoryPaymentWordOnlyV229165(p.raw_text || "", key);
-    const customCategory = inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
+    const filledNow = typeof p.category_before === "string" && /^기타/.test(p.category_before) && baseCategory !== "" && !/^기타/.test(baseCategory);
+    const customCategory = (filledNow ? inferCustomCategoryFromText(`${ownText} ${p.category_before}`, p.type, categories, { ownText, skip }) : "")
+      || inferCustomCategoryFromText(partialText, p.type, categories, { ownText, skip });
     const customPayment = inferPaymentAssetFromText(`${p.raw_text || ""} ${p.memo || ""} ${p.payment_method || ""}`, paymentAssets);
     return {
       ...p,
@@ -546,11 +608,18 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
   const clearedPayment = fields.manual_payment === true && !explicitPayment;
   // V22.9.162(Codex 재검토 P1-6): 위험한 음식 낱말은 메모(직접 고친 메모가 있으면 그것, 아니면 원문 — 금액·날짜·결제수단 말을 뺀 것)가 그 말로 끝나는 한 낱말일 때만
   // 그 분류다(category-rules.js inferCategoryFromMemoV229162 — 기본 규칙이 기타일 때만 메모를 다듬는다).
-  const tailSource = String((autoMemo || !String(fields.memo || "").trim() ? fields.raw_text : fields.memo) || "");
+  // V22.9.166 Codex 재검토(12-09) ⑬: 원문에서 메모를 다듬을 때는 화면 빠른 입력(client/shared-input-parsers.js readLine)·웹 저장의 문장 판정(admin/transactions-households.js
+  // smartText)·카카오 해석과 같은 글로 본다 — 전각 숫자·점 찍은 금액·띄어 쓴 날짜를 접고(foldInputWidth) 줄머리 표식을 뗀다. 예전에는 받은 원문 그대로 다듬어, 화면이 저장하는
+  // 메모(‘쿠팡 와우’)와 다른 메모(‘쿠팡 와우 7.’·‘1 쿠팡 와우’)로 분류를 정했다 — 메모 꼴을 보는 판정이 카카오와 갈렸다(‘쿠팡 와우 7.890원’·‘1) 쿠팡 와우 7890’: 카카오 구독,
+  // 웹 쇼핑. V22.9.162 의 끝말도 같았다: ‘1) 빙수 9000’ 이 카카오는 카페/간식, 웹은 기타지출). 직접 적은 메모는 그대로 쓴다. 기본 분류를 읽는 글(rawText)은 바꾸지 않는다.
+  const tailFromRaw = autoMemo || !String(fields.memo || "").trim();
+  const tailSource = tailFromRaw ? foldInputWidth(String(fields.raw_text || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/, "") : String(fields.memo || "");
   const tailAmount = extractAmount(normalizeText(tailSource))?.raw || "", tailPayment = detectPaymentMethod(normalizeText(tailSource));
   let tailMemoValue = null;
   const tailMemo = () => tailMemoValue ?? (tailMemoValue = cleanMemo(tailSource, tailAmount, cleanType, tailPayment, ""));
-  const baseCategory = clearedCategory ? "" : explicitCategory || inferCategoryFromMemoV229162(rawText, cleanType, tailMemo) || "";
+  // V22.9.166 Codex 재검토 ⑭: 앞 판 차례의 분류도 함께 받아(category_before) 카카오 저장과 같은 키워드 판정을 한다.
+  const [inferredCategory, inferredBefore] = clearedCategory || explicitCategory ? ["", ""] : inferCategoryPairV229166(rawText, cleanType, tailMemo);
+  const baseCategory = clearedCategory ? "" : explicitCategory || inferredCategory || "";
   // V22.9.165 W3(Codex 처음 검토 ⑭): 사용자 키워드는 카카오 저장(nlu/transaction-parser.js parseTransaction)과 같은 메모로 본다 — 다듬은 메모, 그 메모가 비어
   // ‘기타지출·기타수입’ 이면 정한 분류를 넣어 다시 다듬은 메모. 예전에는 빈 메모를 넘겨, 카카오가 다듬은 메모의 온전한 낱말(‘커피샀어 4500원’ 의 ‘커피’)로 맞히는
   // 키워드를 웹은 1단계에서 놓쳤다(개인음료[커피] — 카카오 개인음료, 웹 분류 요청·웹 저장 카페/간식).
@@ -563,7 +632,8 @@ async function resolveManualInputClassification(env, householdId = "", type = "e
       fetchCustomCategories(env, householdId, { includeKeywordCards: true }),
       fetchPaymentAssets(env, householdId),
     ]);
-    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment }], customCategoryRows, paymentAssetRows)[0] || {};
+    const refined = applyUserSettingsToParsedTransactions([{ type: cleanType, raw_text: rawText, memo: "", keyword_memo: keywordMemo, category: baseCategory, payment_method: basePayment,
+      ...(inferredBefore && inferredBefore !== baseCategory ? { category_before: inferredBefore } : {}) }], customCategoryRows, paymentAssetRows)[0] || {};
     return {
       category: clearedCategory ? "" : String(explicitCategory || refined.category || baseCategory || "").trim(),
       payment_method: clearedPayment ? "" : String(explicitPayment || refined.payment_method || basePayment || "").trim(),
@@ -686,6 +756,6 @@ export {
   handlePaymentAssetCreate, handlePaymentAssetDelete, handlePaymentAssetUpdate,
   isValidPaymentAssetKind, normalizePaymentAssetAmount, normalizePaymentAssetList,
   paymentAssetGroupMeta, paymentAssetKindMeta, paymentAssetsKey, paymentMethodsLocation,
-  resolveManualInputClassification,
+  resolveManualInputClassification, revertedIncomeNounRowV229166,
 };
 // @build:exports-end

@@ -36,6 +36,8 @@ const PAGE_GLOBALS = [
   { client: "quickSmartInputController", name: "foreignCurrencyAmountIn", providers: ["mobileHomeJsAsset"] },
   // V22.9.165 W5: 대출 꼴 이자 구분 고르기(카카오가 묻는 같은 말). 홈 자산만 싣고, 컨트롤러는 typeof 로 먼저 본다(없는 화면에서는 예전처럼 동작).
   { client: "quickSmartInputController", name: "quickLoanInterestIncome", providers: ["mobileHomeJsAsset"] },
+  // V22.9.166 W1: 수입 명사로 끝나는 기록을 수입으로 고르기(서버 해석과 같은 함수). 홈 자산만 싣고, 컨트롤러는 typeof 로 먼저 본다(없는 화면에서는 예전처럼 동작).
+  { client: "quickSmartInputController", name: "incomeNounEndV229166", providers: ["mobileHomeJsAsset"] },
 ];
 
 const program = parseModule(readFileSync(fileURLToPath(new URL("../src/index.js", import.meta.url)), "utf8"));

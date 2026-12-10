@@ -54,11 +54,12 @@ await fixture(async (fx) => {
     const again = await skill(fx, "커피 4500 표없음둘째");
     ok(again.includes("저장했어요") && savedRow(fx, "표없음둘째"), "두 번째 저장도 된다");
     eq(events().slice(before).filter((e) => e.kind === "kakao_category_table_unavailable").length, 1, "같은 인스턴스에서는 이벤트를 다시 남기지 않는다");
-    eq(tableCalls, 1, "404 PGRST205를 받은 뒤에는 10분 동안 분류 표를 다시 조회하지 않는다");
+    // 기억 시간은 뒤 판에서 10분 → 1시간이 됐다(settings/categories-keywords.js — 시간 값은 그 판의 검사가 본다). 여기서는 기억하는 동안 다시 읽지 않고, 끝나면 다시 읽는 것만 본다.
+    eq(tableCalls, 1, "404 PGRST205를 받은 뒤에는 기억하는 동안(1시간) 분류 표를 다시 조회하지 않는다");
     globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() - 1;
     const expired = await skill(fx, "우유 3200 표캐시만료");
     ok(expired.includes("저장했어요"), "캐시 만료 뒤에도 기록을 저장한다");
-    eq(tableCalls, 2, "10분 캐시가 만료되면 분류 표를 다시 조회한다");
+    eq(tableCalls, 2, "표 없음 기억이 끝나면 분류 표를 다시 조회한다");
   } finally { restore(); }
 });
 

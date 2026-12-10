@@ -106,7 +106,7 @@ const fromAsset = (source, name) => {
 };
 const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns"];
 const homeOld = await assetText("/assets/mobile-home-v22993.js");
-const homeNew = await assetText("/assets/mobile-home-v229165.js");
+const homeNew = await assetText("/assets/mobile-home-v229166.js");
 function webFunctions(source) {
   const context = vm.createContext({});
   vm.runInContext(WEB_FNS.map((name) => fromAsset(source, name)).join("\n") + "\n;globalThis.__fns={normalizeInputText,quickAmountCount,parseMobileAmountText};", context);
@@ -147,6 +147,11 @@ function corpus() {
 const INTENDED = /[​-‍⁠﻿　！-～]|운동화|충전기|참기름|들기름|버스킹/;
 // 옛 번들(73d2f48) 의 parseMultipleTransactions 출력 해시(의도한 차이 문장을 뺀 모음, 장면 시계 2026-07-15). 해석기를 일부러 바꾸면 새로 적는다.
 const OLD_PARSER_DIGEST = "33ff7496e7a157067248edd8dd5459fb8007235c0672fc8ea0b25bf5bca17f56";
+// V22.9.166 W3(Codex 처음 검토 T-⑤): 분류 칸만 의도해 달라진 문장 — [문장, 옛 분류, 새 분류]. 옛·새 대조는 이 문장도 다른 칸(구분·금액·날짜·메모·결제수단 …)을 모두 견주고,
+// 분류 칸만 옛 값으로 되돌려 견준다(새 분류는 따로 단언한다). ‘아이폰’ 은 정본 표의 답이 기타일 때만 읽는 서버 낱말이다(쇼핑).
+// V22.9.166 Codex 재검토(12-09) ⑭: 이 판의 낱말이 채운 줄은 앞 판 차례의 분류(category_before — 가계부 키워드 판정에 넘기는 칸, DB 로 보내는 칸이 아니다)를 함께 싣는다.
+// 분류 칸을 옛 값으로 되돌릴 때 그 칸도 떼고, 그 값이 옛 분류와 같은지는 따로 단언한다.
+const CATEGORY_ONLY = [["아이폰 케이스 15000", "기타지출", "쇼핑"]];
 const parserLine = (text, value) => `${JSON.stringify(text)}\t${JSON.stringify(value)}`;
 function oldParserLines(sentences) {
   let dir = "";
@@ -313,7 +318,7 @@ await section("공지 띠", async () => {
     ok(!(await pub("/kakao-guide")).includes("abNoticeBand"), "공지 빈칸뿐인 NOTICE_TEXT 는 그리지 않는다");
     fx.env.NOTICE_TEXT = "점검 안내";
     const health = await app.fetch(new Request(`${BASE}/health`), fx.env, ctx);
-    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229165.js`), fx.env, ctx);
+    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229166.js`), fx.env, ctx);
     ok(!String(health.headers.get("content-type")).includes("text/html") && !(await health.text()).includes("abNoticeBand") && !(await asset.text()).includes("abNoticeBand"), "공지 HTML 이 아닌 답(/health·자산)에는 붙이지 않는다");
   });
 });
@@ -331,7 +336,7 @@ await section("문의 메뉴", async () => {
 // ── R-16 분류 예외·보이지 않는 글자 ─────────────────────────────────────────
 await section("R-16 분류 예외", async () => {
   const oldRules = rulesFrom(await assetText("/assets/ab-category-rules-v22993.js"));
-  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229165.js"));
+  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229166.js"));
   ok(Array.isArray(oldRules) && Array.isArray(newRules) && oldRules.length === newRules.length, "R-16 옛(v22993)·새(v22995) 분류 규칙 자산을 읽는다");
   const cat = (rules, text) => inferInputCategory(normalizeInputText(text).toLowerCase(), "expense", rules) || "";
   for (const [word, pair] of [["운동화 89000", "운동 50000"], ["충전기 25000", "전기요금 30000"], ["참기름 12000", "기름 50000"], ["들기름 15000", "기름 50000"], ["버스킹 5000", "버스 1500"]]) {
@@ -366,7 +371,17 @@ await section("보이지 않는 글자", async () => {
 await section("옛·새 대조", async () => {
   const sentences = corpus();
   const kept = sentences.filter((text) => !INTENDED.test(text));
-  const newLines = await withClock("2026-07-15", () => kept.map((text) => { try { return parserLine(text, parseMultipleTransactions(text, {})); } catch (error) { return parserLine(text, `ERR ${error.message}`); } }));
+  const categoryOnly = new Map(CATEGORY_ONLY.map(([text, before, after]) => [text, { before, after }]));
+  const categorySeen = [];
+  const newValue = (text) => {
+    const rows = parseMultipleTransactions(text, {});
+    const only = categoryOnly.get(text);
+    if (!only || !Array.isArray(rows)) return rows;
+    categorySeen.push([text, ...rows.map((row) => [row.category, row.category_before ?? "(없음)"])]);
+    return rows.map((row) => (row.category === only.after && row.category_before === only.before ? (({ category_before, ...rest }) => ({ ...rest, category: only.before }))(row) : row));
+  };
+  const newLines = await withClock("2026-07-15", () => kept.map((text) => { try { return parserLine(text, newValue(text)); } catch (error) { return parserLine(text, `ERR ${error.message}`); } }));
+  ok(JSON.stringify(categorySeen) === JSON.stringify(CATEGORY_ONLY.map(([text, before, after]) => [text, [after, before]])), `분류 칸만 달라진 문장의 새 분류와 앞 판 차례의 분류(category_before) ${show(categorySeen)}`);
   const digest = sha(newLines.join("\n"));
   const oldLines = oldParserLines(kept);
   const diffs = oldLines ? kept.filter((_, i) => oldLines[i] !== newLines[i]) : [];

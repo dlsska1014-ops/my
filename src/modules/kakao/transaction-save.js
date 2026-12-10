@@ -17,6 +17,7 @@ import {
 } from "../settings/categories-keywords.js";
 import {
   applyUserSettingsToParsedTransactions, normalizePaymentAssetList, paymentAssetsKey,
+  revertedIncomeNounRowV229166,
 } from "../settings/payment-assets.js";
 import {
   fetchHouseholdMembers, isDefaultMemberNameShapeV229152, memberAliasSettingsKey, memberNameMap,
@@ -51,7 +52,9 @@ import {
   kakaoSavedRowLineV229148, twoDigitSeq,
 } from "./edit-session-v4.js";
 import { kakaoEditCategoryConflictV4 } from "./edit-flow-v4.js";
-import { kakaoRecordCheckReply, optionalWithin } from "./request-guards.js";
+import {
+  kakaoRecordCheckReply, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, optionalWithin,
+} from "./request-guards.js";
 import { kakaoHouseholdReplyName } from "./household-budget-commands.js";
 import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
@@ -278,6 +281,18 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     : null;
   payerMembersPromise?.catch(() => {});
   const finalParsedList = applyUserSettingsToParsedTransactions(parsedList, customCategoryRows, paymentAssetRows);
+  // V22.9.166 Codex 재검토(12-09) ⑩: 수입 명사로 끝나 수입으로 읽힌 줄을 가계부 설정(지출 쪽에만 가르친 낱말·등록한 결제수단) 때문에 지출로 되돌렸으면, 저장 직전 안전망을
+  // 그 구분으로 다시 본다. 안전망은 저장소를 읽기 전(요청 머리)에 해석 그대로의 구분으로 한 번 보는데(skill-handler.js), 되돌린 줄은 그때 수입이었다 — 앞 판은 같은 글을
+  // 지출로 읽어 되물었다(간편결제 ‘온누리상품권’ 을 등록한 가계부의 ‘온누리상품권 배당금 45000’ = 구분 되묻기). 처음에는 되묻지 않고 지출로 저장됐다. 되돌린 줄만 지출로 바꾼
+  // 해석(가계부의 분류·결제수단을 입히기 전 — 요청 머리의 판정과 같은 모양)을 같은 날짜 기준으로 다시 넣는다. 저장소 요청은 늘지 않고, 되돌린 줄이 없으면 아무것도 하지 않는다.
+  const revertedGuardRows = parsedList.map((row, index) => (row?.type === "income" && row.type_reason === "income_noun_end" && finalParsedList[index]?.type === "expense"
+    ? revertedIncomeNounRowV229166(row, customCategoryRows, paymentAssetRows) : null));
+  if (revertedGuardRows.some(Boolean)) {
+    const guardRows = parsedList.map((row, index) => revertedGuardRows[index] || row);
+    for (const name of ["blocked", "unread", "droppedV229165"]) if (parsedList[name] !== undefined) guardRows[name] = parsedList[name];
+    const revertedGuard = kakaoRecordGuardV229120(utterance, guardRows, env?.__AB_KAKAO_REQUEST?.todayV229120 || formatDate(nowKstDate()));
+    if (revertedGuard) return kakaoRecordGuardReplyV229120(revertedGuard, firstNotice, env);
+  }
 
   const kakaoBulkLimit = boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80);
   const limitedParsedList = finalParsedList.slice(0, kakaoBulkLimit);
@@ -296,6 +311,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   // V22.9.165 Codex 처음 검토 K2-⑥: ‘랑’ 으로 합친 한 건이 V22.9.164 라면 저장했을 원문(나눈 조각 — nlu/transaction-parser.js kakaoJoinedPieceRecordV229165)을 아래 120초 중복
   // 판정에만 넘긴다(보이지 않는 칸 — 저장 칸·표식·답에는 실리지 않는다).
   limitedParsedList.forEach((parsed, index) => { if (parsed.legacyRawV229165) Object.defineProperty(rowsToInsert[index], "legacyRawV229165", { value: String(parsed.legacyRawV229165), enumerable: false }); });
+  // V22.9.166(Codex 처음 검토 W1-①): 수입 명사로 끝나 수입으로 읽힌 줄(type_reason — 가계부 설정으로 지출로 되돌린 줄은 아니다)이라는 것도 같은 중복 판정에만 넘긴다
+  // (보이지 않는 칸 — 저장 칸·표식·답·메시지 지문에는 실리지 않는다).
+  limitedParsedList.forEach((parsed, index) => { if (parsed.type === "income" && parsed.type_reason === "income_noun_end") Object.defineProperty(rowsToInsert[index], "incomeNounEndV229166", { value: true, enumerable: false }); });
   // V22.9.45: waitUntil keeps the same save alive after the 4s response. Bound
   // preparation at 20s, leaving time for the write and lease cleanup; synchronous
   // callers retain the 3.5s gate. Group first-record forwards this via ...context.
@@ -567,14 +585,30 @@ function kakaoKeepLegacyRawV229165(legacyRawOf, source = {}, clean = {}) {
   return clean;
 }
 
+// V22.9.166(Codex 처음 검토 W1-①): 저장 칸만 남긴 행(clean)이 수입 명사로 끝나 수입으로 읽힌 줄인지(보이지 않는 칸 incomeNounEndV229166)도 따로 적어 둔다.
+function kakaoKeepIncomeNounEndV229166(rows, source = {}, clean = {}) {
+  if (source.incomeNounEndV229166 === true && clean.type === "income") rows.add(clean);
+  return clean;
+}
+
 // V22.9.165 Codex 재검토 R2-K7: 저장 직전 120초 중복 판정이 ‘같은 말’ 로 보는 행인가 — 같은 날·구분·금액에 같은 원문, 앞 판 원문(legacyRaw — 합친 한 건의 나눈 조각
 // 원문, 아래 K2-⑥), 또는 분류·메모·결제수단이 모두 같음. 별도 구매 추가(separate-purchase.js)의 원래 기록 찾기도 이 판정을 쓴다 — 중복 답이 권하는 ‘별도 구매 추가 …’ 가
 // 그 답이 중복으로 본 원래 기록을 찾게(예전에는 분류·메모가 다른 앞 판 꼴 기록 ‘쫀디기 1500’ 을 찾지 못해 ‘원래 기록을 확인하지 못했어요’ 로 끝났다). DB 를 부르지 않는다.
-function kakaoSameRecordRowV229165(existing = {}, row = {}, legacyRaw = "") {
+// V22.9.166(Codex 처음 검토 W1-①): incomeNounEnd = 새 행이 수입 명사로 끝나 수입으로 읽힌 줄이다(앞 판은 같은 글을 지출로 저장했다 — nlu/transaction-parser.js parseTransaction 의
+// type_reason). 그런 행은 같은 날·같은 금액·같은 원문의 지출 행도 같은 말로 본다 — 배포 직전에 앞 판이 지출로 저장한 ‘알바 80000’ 을 새 판에 다시 보내면 구분이 달라 한 번 더
+// 저장됐다. 원문이 같을 때만이다(분류·메모가 같다는 것만으로는 아니다). 다른 수입 글(‘월급 80000’)과 별도 구매 추가의 원래 기록 찾기(인자 셋)는 예전 판정 그대로다.
+// Codex 재검토(12-09) ①: 구분이 다른 행은 원문이 글자 그대로 같을 때만 같은 말이다(앞뒤 빈칸만 뗀다). 다듬어 견주면 괄호가 지워져 ‘편의점(알바) 80000’(괄호 때문에 지출)과
+// 뒤에 보낸 ‘편의점 알바 80000, 물 1000’ 의 첫 건(수입)이 같은 말이 됐고, 그 건이 ‘중복’ 으로 빠졌다 — 이 판이 다르게 읽는 두 글이다. 같은 글을 다시 보낸 것은 글자가 같다.
+function kakaoSameRecordRowV229165(existing = {}, row = {}, legacyRaw = "", incomeNounEnd = false) {
   const norm = (value) => normalizeText(value || "");
   const legacy = norm(legacyRaw);
+  const sameRaw = norm(row.raw_text) && norm(existing.raw_text) === norm(row.raw_text);
+  if (incomeNounEnd === true && row.type === "income" && existing.type === "expense") {
+    const typed = String(row.raw_text || "").trim();
+    return existing.transaction_date === row.transaction_date && Number(existing.amount) === Number(row.amount) && typed !== "" && String(existing.raw_text || "").trim() === typed;
+  }
   return existing.transaction_date === row.transaction_date && existing.type === row.type && Number(existing.amount) === Number(row.amount)
-    && ((norm(row.raw_text) && norm(existing.raw_text) === norm(row.raw_text)) || (legacy && norm(existing.raw_text) === legacy)
+    && (sameRaw || (legacy && norm(existing.raw_text) === legacy)
       || (norm(existing.category) === norm(row.category) && norm(existing.memo) === norm(row.memo) && norm(existing.payment_method) === norm(row.payment_method)));
 }
 
@@ -592,7 +626,7 @@ async function dedupeKakaoRowsBeforeInsert(env, cleanRows = [], options = {}) {
   for (const row of cleanRows) {
     // V22.9.165 Codex 처음 검토 K2-⑥: 합친 한 건은 V22.9.164 가 저장했을 원문(나눈 조각)과 같은 원문의 행도 같은 말로 본다 — 배포 직전에 앞 판으로 저장된 ‘gs25 삼김이랑
     // 쫀디기 1500’(원문 ‘쫀디기 1500’)을 새 판에 다시 보내면 1,500원이 한 번 더 저장됐다. 앞 판도 그 둘을 같은 원문으로 보았다(같은 판정, 새 읽기 없음).
-    const duplicate = candidates.find(r => kakaoSameRecordRowV229165(r, row, options.legacyRawOfV229165?.get(row) || ""));
+    const duplicate = candidates.find(r => kakaoSameRecordRowV229165(r, row, options.legacyRawOfV229165?.get(row) || "", options.incomeNounEndRowsV229166?.has(row) === true));
     if (duplicate) {const found={...duplicate,__duplicate_skipped:true};existing.push(found);resolved.push(found);} else {fresh.push(row);resolved.push(row);}
   }
   return { existing, fresh, resolved };
@@ -609,7 +643,8 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   if (originalCount > bulkLimit) rememberDuplicateEvent({ kind: "bulk_limited", source: "kakao_skill", detail: `${originalCount} requested, ${bulkLimit} processed`, path: "/skill", method: "POST" });
   rows = rows.slice(0, bulkLimit);
   const legacyRawOfV229165 = new Map();
-  const cleanRows = rows.map((r) => kakaoKeepLegacyRawV229165(legacyRawOfV229165, r, {
+  const incomeNounEndRowsV229166 = new Set();
+  const cleanRows = rows.map((r) => kakaoKeepIncomeNounEndV229166(incomeNounEndRowsV229166, r, kakaoKeepLegacyRawV229165(legacyRawOfV229165, r, {
     household_id: r.household_id,
     user_id: r.user_id,
     type: r.type === "income" ? "income" : "expense",
@@ -621,7 +656,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
     source: "kakao_skill",
     source_user_key: String(r.source_user_key || "").slice(0, 160),
     raw_text: String(r.raw_text || "").slice(0, 300),
-  })).filter((r) => r.household_id && r.user_id && r.amount > 0);
+  }))).filter((r) => r.household_id && r.user_id && r.amount > 0);
 
   if (!cleanRows.length) return [];
   // V22.9.34 proto (B13 Kakao): row ids are chosen here. When the same message (same fingerprint) had an UNKNOWN result
@@ -658,7 +693,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   };
   // 둘 다 끝난 뒤에 판단한다. 중복 조회가 먼저 실패했을 때 표식 저장이 끝나기 전에 지우면 늦게 들어온 표식이 남는다.
   const [dedupeResult, markerResult] = await Promise.allSettled([
-    dedupeKakaoRowsBeforeInsert(env, cleanRows, legacyRawOfV229165.size ? { ...options, legacyRawOfV229165 } : options),
+    dedupeKakaoRowsBeforeInsert(env, cleanRows, legacyRawOfV229165.size || incomeNounEndRowsV229166.size ? { ...options, legacyRawOfV229165, incomeNounEndRowsV229166 } : options),
     writeKakaoPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, initialMarker, {exists:!!options.pendingWriteExists,marker:pending,emptyValue:options.pendingWriteEmptyValue}),
   ]);
   if (markerResult.status === "rejected") throw await unsent(markerResult.reason);

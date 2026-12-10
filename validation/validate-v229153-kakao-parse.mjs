@@ -422,12 +422,25 @@ const A3_KEEP = [
   ["내일 관리비 15만원\n아직 안 냈어", [`${e(150000, "2026-12-03")}|-`]], // 앞날 기록의 다음 줄
   ["점심 9000원 결제 안 했던 거 오늘 냄", [`${e(9000)}|-`]], // 꾸미는 꼴
   ["점심 9000원 결제 안 하고, 현금으로 냄", [`${e(9000)}|-`]], // 이음 꼴 뒤 같은 문장의 금액 없는 조각으로 이어 말했다
-  ["3만원씩 12회 할부 교통비 7000원", [`${e(30000)}|-`, `${e(7000)}|-`]], // 할부는 그 금액 뒤의 것만
+  ["신발 3만원씩 12회 할부 교통비 7000원", [`${e(30000)}|-`, `${e(7000)}|-`]], // 할부는 그 금액 뒤의 것만
   ["12만원짜리 신발 샀어, 할인쿠폰 받음", [`${e(120000)}|-`]], // 다음 조각에 금액이 없다
   ["12만원짜리 신발, 커피 4500원", [`${e(120000)}|-`, `${e(4500)}|-`]], // 할인 말이 없다
   ["1만원짜리 티셔츠 / 할인마트 우유 3000원", [`${e(10000)}|-`, `${e(3000)}|-`]], // 쉼표·‘하고’ 밖의 경계(띄운 빗금) 뒤 조각은 다른 거래
 ];
+// 이 판의 되묻기(카드 끝 번호·되풀이 결제)가 받지 않는 글 가운데 뒤 판의 맨 금액 되묻기(bare_amount — 낱말 없는 금액 조각이 낱말 있는 조각 옆에 놓인 한 줄)가 받는 글:
+// [말, 맨 금액으로 쓴 글, 읽은 금액]. 예전에는 그대로 저장했다(‘3만원씩 12회 할부 교통비 7000원’ = 30,000원 [기타지출] + 7,000원). 이 판이 지키는 뜻은 그대로다: 할부 말이
+// 그 금액 뒤에 오면 되풀이 결제 되묻기가 아니다(앞에 낱말이 있는 ‘신발 3만원씩 12회 할부 교통비 7000원’ 은 위 A3_KEEP 에서 두 건으로 저장된다).
+// 합이 맞는 합계 끝말이 함께 적힌 ‘점심 신한카드 5000 3000원 현금 총 8000원’ 은 뒤 판도 묻지 않는다(위 METHOD — 예전처럼 5,000원 신한카드 + 3,000원 두 건).
+const THEN_BARE_AMOUNT = [["3만원씩 12회 할부 교통비 7000원", "3만원", "30,000"]];
 for (const path of A3_PATHS) {
+  for (const [utterance, token, amount] of THEN_BARE_AMOUNT) {
+    const r = await run(`bare-${utterance}`, path, [utterance]);
+    const reply = r.replies[0];
+    check(() => eq(r.addedPerTurn[0].length, 0, `${path} 맨 금액 되묻기 ‘${utterance}’: 저장 없음 — ${JSON.stringify(r.addedPerTurn[0])}`), "then-bare");
+    check(() => eq(reply.text.split("\n")[0], `‘${token}’ 부분이 따로 쓴 돈 ${amount}원으로 읽혀서 저장하지 않았어요.`, `${path} 맨 금액 되묻기 ‘${utterance}’: 답의 첫 줄`), "then-bare");
+    check(() => eq(JSON.stringify(reply.buttons), sent(ONE), `${path} 맨 금액 되묻기 ‘${utterance}’: 단추(이름·보내는 명령)`), "then-bare");
+    check(() => eq(reply.result, "clarify", `${path} 맨 금액 되묻기 ‘${utterance}’: 응답 결과 머리글(되묻기)`), "then-bare");
+  }
   for (const [kind, utterance, text, labels] of A3_BLOCK) {
     const r = await run(`a3-${kind}-${utterance}`, path, [utterance]);
     const reply = r.replies[0];

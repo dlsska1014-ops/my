@@ -140,7 +140,7 @@ async function setCategoryKeywords(env, householdId = "", type = "expense", name
 //   · 쓸 상태(같은 읽기·같은 잠금)로 분류기(classify — 부르는 쪽이 넘기는 저장 길의 분류기)를 그 낱말에 돌려 카카오 저장·웹 입력 두 목록 모두 목표 분류가 나올
 //     때만 쓴다. 아니면(다른 분류 이름이 그 낱말과 같아 겨룸에서 지는 등) 아무것도 쓰지 않고 "shadowed" — 부르는 쪽은 ‘… 키워드로 기억했어요’ 줄을 붙이지 않는다.
 // 이미 그 분류에 있고 다른 곳에 없으면 쓰지 않고 "remembered". 잠금을 못 잡았거나 읽기·쓰기가 실패하면 "failed" — 부르는 쪽은 분류 바꾸기만 하고 줄을 붙이지 않는다.
-// DB 호출: 잠금 1·가계부 확인 1·분류 표 0~1(없는 표는 10분 기억)·설정 읽기 1·쓰기 0~1·풀기 1 = 많아야 6.
+// DB 호출: 잠금 1·가계부 확인 1·분류 표 0~1(없는 표는 1시간 기억 — CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166)·설정 읽기 1·쓰기 0~1·풀기 1 = 많아야 6.
 // Codex 재검토(N2 P1): 자체 키워드(분류 목록)와 키워드 표 두 줄을 한 요청(여러 줄 upsert — 한 문장이라 둘 다 쓰이거나 둘 다 안 쓰인다)으로 쓴다. 예전에는 두 요청이라
 // 둘째(키워드 표)가 실패하면 원래 분류의 자체 키워드에서는 빠지고 목표 분류에는 들어가지 않아 그 낱말이 어디에도 없게 됐다. 바뀐 줄이 하나면 예전처럼 한 줄이다.
 // held(Codex 재검토 N4): 부르는 쪽이 이미 쥔 그 가계부 잠금({ assertFresh }) — 넘기면 다시 잡지 않는다(잡기·가계부 확인·풀기가 빠져 많아야 3).
@@ -540,12 +540,19 @@ function categoriesTableAbsent(err) {
   return /^Supabase 404:/.test(message) && /PGRST205/.test(message);
 }
 
+// V22.9.166 K2(전체 점검 2026-12-09): 분류 표가 없다는 답(404 PGRST205)을 기억하는 시간 — 10분 → 1시간.
+// 분류 표가 없는 운영 모드(V22.9.36)에서는 인스턴스마다 이 기억이 끝날 때 분류 표를 한 번 더 물어 404 를 다시 받는다(그 요청의 DB 왕복 한 번 + DB 쪽 4xx 한 건).
+// 표가 없는 동안에는 그 물음에 얻을 것이 없으므로 기억을 길게 둔다. 대신 표를 만든 뒤(마이그레이션) 이미 떠 있던 인스턴스가 알아채는 데 최대 1시간이 걸린다(그 전까지는
+// 예전처럼 설정 줄의 분류를 쓴다 — 새로 뜬 인스턴스는 기억이 없어 바로 읽는다). 기억하는 것은 ‘표 없음’(404 PGRST205)뿐이다 — 다른 실패(장애·시한)는 기억하지 않고
+// 다음 요청이 다시 읽는다. 표가 있는 모드에서는 이 기억이 생기지 않아 동작·DB 호출 수가 그대로다.
+const CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166 = 60 * 60 * 1000;
+
 async function readOptionalCategoryTable(env, path) {
   if (Number(globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL || 0) > Date.now()) return null;
   try { return await supabase(env, path, { method: "GET", optionalTable: "accountbook_categories" }); }
   catch (err) {
     if (!categoriesTableAbsent(err)) throw err;
-    globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + 10 * 60 * 1000;
+    globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + CATEGORY_TABLE_ABSENT_MEMORY_MS_V229166;
     return null;
   }
 }

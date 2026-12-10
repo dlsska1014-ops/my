@@ -142,6 +142,9 @@ function makeLegacyRunner(helpersSource, rules) {
   };
 }
 
+// V22.9.166 W3: 서버만 아는 낱말(정본 표의 답이 기타일 때만 읽는 보탬 낱말 — nlu/category-rules.js)이 든 문장은 화면 추정이 기타지출이고, 분류 요청·저장 때 서버가 그 분류로
+// 정한다(앞 판의 tail 낱말 ‘빙수’·‘와플’ 과 같은 결). 그 문장은 분류 칸만 따로 본다 — 다른 칸은 그대로 웹 = 카카오다.
+const SERVER_ONLY_CATEGORY = new Map([["카드 연회비 15000", "세금/수수료"]]);
 // 한 문장을 카카오·웹(·옛 화면)에 넣어 기대한 값과 서로의 같음을 함께 본다. expected 의 키만 비교한다.
 function expectParse(label, text, expected, { web, legacy, legacyKeys = ["amount", "memo", "payment", "category", "type"] } = {}) {
   const k = kakao(text);
@@ -151,11 +154,15 @@ function expectParse(label, text, expected, { web, legacy, legacyKeys = ["amount
     t.eq(k.view?.[key], value, `${label} 카카오 ${key}: "${text}"`);
     t.eq(w.view()[key], value, `${label} 웹 ${key}: "${text}"`);
   }
-  for (const key of ["amount", "memo", "payment", "category", "type", "date"]) t.eq(w.view()[key], k.view?.[key], `${label} 웹과 카카오가 같다(${key}): "${text}"`);
+  for (const key of ["amount", "memo", "payment", "category", "type", "date"]) {
+    const serverOnly = key === "category" ? SERVER_ONLY_CATEGORY.get(text) : undefined;
+    if (serverOnly) t.eq(`${w.view().category}|${k.view?.category}`, `기타지출|${serverOnly}`, `${label} 서버만 아는 낱말 — 화면 추정은 기타지출·카카오는 서버 분류: "${text}"`);
+    else t.eq(w.view()[key], k.view?.[key], `${label} 웹과 카카오가 같다(${key}): "${text}"`);
+  }
   if (legacy) {
     const l = legacy(text);
     // 옛 화면은 걸린 분류가 없으면 분류 칸을 채우지 않는다(예전과 같음). 그 밖에는 카카오와 같아야 한다.
-    for (const key of legacyKeys) t.eq(l[key], key === "category" && k.view?.[key] === "기타지출" ? "" : k.view?.[key], `${label} 옛 화면도 카카오와 같다(${key}): "${text}"`);
+    for (const key of legacyKeys) t.eq(l[key], key === "category" && (k.view?.[key] === "기타지출" || SERVER_ONLY_CATEGORY.has(text)) ? "" : k.view?.[key], `${label} 옛 화면도 카카오와 같다(${key}): "${text}"`);
   }
 }
 function expectRejected(label, text, { web }) {
