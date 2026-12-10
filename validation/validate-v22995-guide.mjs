@@ -149,6 +149,8 @@ const INTENDED = /[​-‍⁠﻿　！-～]|운동화|충전기|참기름|들기
 const OLD_PARSER_DIGEST = "33ff7496e7a157067248edd8dd5459fb8007235c0672fc8ea0b25bf5bca17f56";
 // V22.9.166 W3(Codex 처음 검토 T-⑤): 분류 칸만 의도해 달라진 문장 — [문장, 옛 분류, 새 분류]. 옛·새 대조는 이 문장도 다른 칸(구분·금액·날짜·메모·결제수단 …)을 모두 견주고,
 // 분류 칸만 옛 값으로 되돌려 견준다(새 분류는 따로 단언한다). ‘아이폰’ 은 정본 표의 답이 기타일 때만 읽는 서버 낱말이다(쇼핑).
+// V22.9.166 Codex 재검토(12-09) ⑭: 이 판의 낱말이 채운 줄은 앞 판 차례의 분류(category_before — 가계부 키워드 판정에 넘기는 칸, DB 로 보내는 칸이 아니다)를 함께 싣는다.
+// 분류 칸을 옛 값으로 되돌릴 때 그 칸도 떼고, 그 값이 옛 분류와 같은지는 따로 단언한다.
 const CATEGORY_ONLY = [["아이폰 케이스 15000", "기타지출", "쇼핑"]];
 const parserLine = (text, value) => `${JSON.stringify(text)}\t${JSON.stringify(value)}`;
 function oldParserLines(sentences) {
@@ -375,11 +377,11 @@ await section("옛·새 대조", async () => {
     const rows = parseMultipleTransactions(text, {});
     const only = categoryOnly.get(text);
     if (!only || !Array.isArray(rows)) return rows;
-    categorySeen.push([text, ...rows.map((row) => row.category)]);
-    return rows.map((row) => (row.category === only.after ? { ...row, category: only.before } : row));
+    categorySeen.push([text, ...rows.map((row) => [row.category, row.category_before ?? "(없음)"])]);
+    return rows.map((row) => (row.category === only.after && row.category_before === only.before ? (({ category_before, ...rest }) => ({ ...rest, category: only.before }))(row) : row));
   };
   const newLines = await withClock("2026-07-15", () => kept.map((text) => { try { return parserLine(text, newValue(text)); } catch (error) { return parserLine(text, `ERR ${error.message}`); } }));
-  ok(JSON.stringify(categorySeen) === JSON.stringify(CATEGORY_ONLY.map(([text, , after]) => [text, after])), `분류 칸만 달라진 문장의 새 분류 ${show(categorySeen)}`);
+  ok(JSON.stringify(categorySeen) === JSON.stringify(CATEGORY_ONLY.map(([text, before, after]) => [text, [after, before]])), `분류 칸만 달라진 문장의 새 분류와 앞 판 차례의 분류(category_before) ${show(categorySeen)}`);
   const digest = sha(newLines.join("\n"));
   const oldLines = oldParserLines(kept);
   const diffs = oldLines ? kept.filter((_, i) => oldLines[i] !== newLines[i]) : [];

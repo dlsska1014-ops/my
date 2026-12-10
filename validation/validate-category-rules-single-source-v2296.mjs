@@ -71,15 +71,22 @@ eq((recBody.match(/\["([^"]+)", \//g) || []).length, 0, "저장 경로가 제 �
 // 먼저 부르고, 답이 기타일 때만 같은 정본 표(CATEGORY_RULES 의 tail 칸 — 위험한 음식 낱말)로 메모 한 낱말의 끝말을 본다. 표가 하나인 것은 그대로다.
 ok(recBody.includes("return inferCategory(") || recBody.includes("return inferCategoryFromMemoV229162("), "저장 경로가 정본에 위임한다");
 {
+  // V22.9.166 Codex 재검토(12-09) ⑪·⑭: 그 함수는 [분류, 앞 판 차례의 분류] 를 함께 돌려주는 inferCategoryPairV229166 의 첫 값이다. 끝말은 categoryTailV229166 이 정본 표
+  // (CATEGORY_RULES 의 tail 칸)에서 본다 — 앞 판의 끝말(false)은 이 판의 낱말보다 먼저, 이 판이 더한 끝말(true)은 마지막이다. 세 함수 모두 제 표를 들고 있지 않다.
+  const bodyOf = (head) => { const at = source.indexOf(head); return at < 0 ? "" : source.slice(at, source.indexOf("\n}\n", at)); };
   const memoStart = source.indexOf("function inferCategoryFromMemoV229162(");
-  const memoBody = source.slice(memoStart, source.indexOf("\n}\n", memoStart));
-  ok(memoStart > 0 && memoBody.includes("const found = inferCategory(text, type);") && memoBody.includes("CATEGORY_RULES.find(") && !/\["[^"]+", \//.test(memoBody),
+  const memoBody = bodyOf("function inferCategoryPairV229166(");
+  const tailBody = bodyOf("function categoryTailV229166(");
+  ok(memoStart > 0 && bodyOf("function inferCategoryFromMemoV229162(").includes("return inferCategoryPairV229166(text, type, memo)[0];")
+    && memoBody.includes("const found = inferCategory(text, type);") && tailBody.includes("CATEGORY_RULES.find(") && ![memoBody, tailBody].some((body) => /\["[^"]+", \//.test(body)),
     "정본 모듈의 메모 끝말 판정도 inferCategory 를 먼저 부르고 정본 표(CATEGORY_RULES)만 쓴다");
   // V22.9.166: 그 함수는 정본 표의 답이 기타일 때만(앞 판의 차례 — 분류 이름·다듬은 메모 — 뒤에) 같은 정본 모듈의 보탬 낱말(CATEGORY_FALLBACK_RULES_V229166)을 읽는다. 보탬 낱말은
   // 서버에만 있다 — 화면 자산의 규칙 표에는 실리지 않으므로(화면 추정은 기타로 두고 분류 요청·저장 때 서버가 정한다) 화면과 서버가 서로 다른 표로 겨루는 일은 없다.
   const moreAt = memoBody.indexOf("inferInputCategory(raw, type, CATEGORY_FALLBACK_RULES_V229166)");
-  ok(moreAt > memoBody.indexOf("if (!/^기타/.test(found)) return") && memoBody.indexOf("if (!/^기타/.test(found)) return") > 0 && moreAt > memoBody.indexOf("inferCategoryFromCleanMemoV229165(raw, type, word);"),
-    "보탬 낱말은 정본 표의 답이 기타일 때만, 앞 판의 차례 뒤에 읽는다");
+  const order = ["if (!/^기타/.test(found)) return", "categoryNameFromMemoV229165(word, type)", "inferCategoryFromCleanMemoV229165(raw, type, word) ||", "categoryTailV229166(word, type, false)",
+    "if (!/^기타/.test(before)) return [before, before];", "inferInputCategory(raw, type, CATEGORY_FALLBACK_RULES_V229166)", "categoryTailV229166(word, type, true)"].map((piece) => memoBody.indexOf(piece));
+  ok(moreAt > 0 && order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])),
+    "보탬 낱말은 정본 표의 답이 기타일 때만, 앞 판의 차례(분류 이름·다듬은 메모·앞 판의 끝말) 뒤에 읽고, 이 판이 더한 끝말은 마지막이다");
   const moreStart = source.indexOf("const CATEGORY_FALLBACK_WORDS_V229166 = [");
   const moreWords = [...source.slice(moreStart, source.indexOf("\n];\n", moreStart)).matchAll(/(?:words|ends): \[([^\]]+)\]/g)].flatMap((m) => JSON.parse(`[${m[1]}]`));
   const assetWords = new Set(win.AB_CATEGORY_RULES.flatMap((rule) => [...(rule.words || []), ...(rule.exact || []), ...(rule.ends || []), ...(rule.tail || [])]));
