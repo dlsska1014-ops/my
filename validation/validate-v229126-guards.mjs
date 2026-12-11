@@ -28,7 +28,7 @@ const TODAY = "2026-11-10";
 const SECRET = "validate-v229126-guards-secret";
 const USER = "kakao_login:2265";
 const roomKey = (id) => crypto.createHash("sha256").update(`v229126-guards-room-${id}`).digest("hex");
-const { ok, eq, done } = counter("카카오 저장 직전 안전망 되묻기 아홉 가족(범위·외화·거스름돈·할인·단가·나눠 냄·총액·여러 날짜·수입/지출)과 두 자리 금액 검사 통과");
+const { ok, eq, deepEq, done } = counter("카카오 저장 직전 안전망 되묻기 아홉 가족(범위·외화·거스름돈·할인·단가·나눠 냄·총액·여러 날짜·수입/지출)과 두 자리 금액 검사 통과");
 const failures = [];
 const check = (fn, label) => { try { fn(); } catch (error) { failures.push(`${label}: ${String(error.message || error).split("\n")[0].slice(0, 300)}`); } };
 
@@ -345,7 +345,10 @@ const MIXED = Object.keys(MIXED_AMOUNT);
 // 저장된다), 단위 없는 두 수 옆에 다른 금액이 있으면 범위 되묻기가 아니다(해석기는 앞의 수도 기록으로 읽는다 — 두 자리 앞 수 ‘24~25’ 는 3차 C 가 되묻는다).
 // V22.9.167 W2: 해석기가 ‘환불’ 의 부정·대기 꼴(환불 안 됨·환불 신청 …)에서 먼저 구분을 묻는 글 — 받은 말이 함께 있어도 안전망의 섞인 말 답(위 BLOCK)보다 해석기의
 // 구분 되묻기(실제 섞인 말 확인 답)가 먼저다. 기록이 생기지 않고, 주소 없이, 예전 기록을 건드리지 않는 것은 같다.
+// 검토 R2-23·R2-26: 이 글들로 만든 수입 예문(‘용돈 10만원, 수입 받음 …’)은 다시 구분을 묻고 지출 예문은 ‘용돈’ 을 수입으로 저장하므로(만든 글을 저장 직전 안전망과 같은 규칙으로 다시
+// 읽어 거른다) 예문·구분 단추 없이 한 건씩 보내 달라고 한다 — 답에 예문이나 단추가 있으면 그 글을 그대로 다시 보내 본다(355c1b82 는 예문과 두 단추를 냈다).
 const BLOCK_TYPE_ASK_V229167 = ["용돈 10만원 받음 신발 6만원 샀는데 환불 안 됨", "용돈 10만원 받음 신발 6만원 샀는데 환불은 안 됨"];
+const TYPE_ONE_BY_ONE_V229167 = "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.";
 const KEEP_THEN_BARE_AMOUNT = [["discount", "5천원 쿠폰 샀어 커피 4500", "5천원", "5,000"], ["range", "운동화 250~255 고민하다 89000원", "255", "255"]];
 const LATE = [["4500원짜리 커피 2잔", "unit", []], ["지원금 30만원 입금됨", "mixed", []], ["피자 23000원 동생이랑 나눠 먹음", "", [e(23000)]], ["커피 4500, 기념품 20달러", "", [e(4500)]],
   ["네일아트 받음 현금 45000 냈음", "mixed", []], ["월세 50만원 받고 관리비 7만원 냈어", "type_conflict", []], ["11~12월 주차비 두 달치 120000", "small:11", []],
@@ -371,6 +374,15 @@ for (const path of ["direct", "room"]) {
     check(() => ok(reply.text.startsWith("수입인지 지출인지 헷갈려서 아직 저장하지 않았어요."), `${path} [type_ask] ‘${utterance}’: 구분 되묻기 — ${JSON.stringify(reply.text.slice(0, 90))}`), "block");
     check(() => ok(!/https?:\/\//.test(reply.text), `${path} [type_ask] ‘${utterance}’: 글에 주소 없음`), "block");
     check(() => eq(r.touchedSeed, 0, `${path} [type_ask] ‘${utterance}’: 예전 기록 그대로`), "block");
+    const examples = [...reply.text.matchAll(/‘([^’]*(?:지출|수입)[^’]*\d[^’]*)’/g)].map((m) => m[1]);
+    const typeButtons = reply.messages.filter((message, at) => /^(?:지출|수입)/.test(message) || /^(?:지출로|수입으로) 기록$/.test(reply.labels[at]));
+    check(() => deepEq([reply.text.split("\n").slice(0, 2).join("\n"), examples, typeButtons], [TYPE_ONE_BY_ONE_V229167, [], []],
+      `${path} [type_ask] ‘${utterance}’: 예문·구분 단추 없이 한 건씩 보내 달라는 글`), "block");
+    for (const resend of [...new Set([...examples, ...typeButtons])]) {
+      const again = await run(`type-ask-resend-${resend}`, path, [resend]);
+      check(() => ok(again.addedPerTurn[0].length > 0 && !again.addedPerTurn[0].some((row) => row.endsWith("|i") && resend.startsWith("지출")),
+        `${path} [type_ask] ‘${utterance}’ 의 예문·단추 ‘${resend}’ 를 그대로 보내면 그 구분으로 저장 — ${JSON.stringify(again.addedPerTurn[0])} · ${again.replies[0].text.slice(0, 60)}`), "block");
+    }
   }
   for (const [utterance, n] of SMALL) {
     const r = await run(`small-${utterance}`, path, [utterance]);

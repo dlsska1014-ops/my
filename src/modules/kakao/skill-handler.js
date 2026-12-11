@@ -532,9 +532,21 @@ function kakaoFirstContactReplyV229148(env) {
 // 44자(한 건 글의 40자 + 구분 낱말·쉼표)까지만 보이고 그보다 길면 한 건씩 보내 달라는 줄을 쓴다 — 단추는 80자까지 그대로 둔다.
 const KAKAO_TYPE_CHOICE_MULTI_V229167 = (expense, income) => `쓴 돈이면 ‘${expense}’, 들어온 돈이면 ‘${income}’처럼 헷갈린 기록 앞에만 구분을 붙여 다시 보내 주세요.`;
 const KAKAO_TYPE_CHOICE_ONE_BY_ONE_V229167 = "기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.";
-function kakaoMixedTypeConfirmationReply(utterance = "") {
+// V22.9.167 검토 R2-23: 여러 건 글의 예문·단추는 그 글을 다시 보냈을 때와 같은 판정(해석기 + 저장 직전 안전망 + 원 요청의 엔티티)을 지날 때만 낸다 — 만든 글에 안전망이 걸리거나
+// (‘용돈 10만원, 수입 받음 신발 …’ 은 다시 구분을 묻는다), 원 요청 글에 구분 말고 다른 안전망 되묻기가 걸리면(‘2080 치약 4500 환불 신청 15000’ 은 맨 금액 ‘2080’ — 만든 글은 쉼표로
+// 나뉘어 2,080원이 따로 저장됐다), 요청이 기록 엔티티를 실어 왔으면(nlu 쪽에서 본다) 예문 없이 한 건씩 보내 달라고 한다. 판정 날은 받은 때의 날이다(라우터의 안전망과 같다).
+// V22.9.167 검토 R2-24: 만든 글이 본문(44자)·단추(80자, 줄바꿈 글은 단추 없음) 어디에도 실릴 수 없으면 만들지 않는다(그 상한을 nlu 쪽에 준다).
+function kakaoMixedTypeConfirmationReply(utterance = "", payload = {}, receivedAtMs = 0) {
   const lined = /\n/.test(String(utterance || ""));
-  const choice = kakaoTypeChoiceExamplesV229167(utterance);
+  const choice = withKstNowAtV229153(receivedAtMs, () => {
+    const today = formatDate(nowKstDate());
+    const check = (example, rows) => {
+      if (kakaoRecordGuardV229120(example, rows, today)) return false;
+      const first = kakaoRecordGuardV229120(utterance, rows, today);
+      return !first || first.kind === "type_conflict";
+    };
+    return kakaoTypeChoiceExamplesV229167(utterance, { payload, max: lined ? 44 : KAKAO_QR_MESSAGE_MAX_V229127, check });
+  });
   if (choice && choice.one) {
     const text = choice.text;
     // V22.9.127: 단추가 보내는 글(‘지출 …’·‘수입 …’, 앞말 석 자)이 바로가기에 온전히 실릴 때만 단추를 만든다(response-builders.js kakaoQr 는 그보다 긴 글을 자른다 —
@@ -739,7 +751,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const explicitEditCommandV229141 = routeFacts.explicitEdit;
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
-  if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance);
+  if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance, payload, receivedAtMs);
   // V22.9.167 K9: 알림 문자의 취소 안내와 같은 글(request-guards.js KAKAO_CANCEL_NOTICE_TEXT_V229122 — ‘삭제 NN번’·‘환불 15000’·앞에 ‘지출’). 번호를 보라는 말이 있어
   // 그 안내처럼 [오늘기록] 바로답을 단다.
   // V22.9.167 검토 R1-13: 돌려받은 돈의 예문은 글의 금액이 하나뿐일 때 그 금액이다(kakaoCancelNoticeTextV229167 — 아니면 금액 없는 안내).
