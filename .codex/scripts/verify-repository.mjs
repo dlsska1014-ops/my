@@ -528,7 +528,8 @@ function run(command, args, label) {
 // V22.9.164: 외부 검토 결함 고침 검사 둘(validate-v229164-kakao-guards·validate-v229164-server-fixes)과 추적표 V164 항목이 더해지고, 예전 동작을 고정해 둔 검사 14개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 132,680 / 132,673 중 작은 값.
 // V22.9.165: 분류·입력 결함 고침 검사 둘(validate-v229165-kakao-fixes·validate-v229165-category-web)과 추적표 V165 항목이 더해지고, 예전 동작을 고정해 둔 검사 24개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 W 갈래가 홈 셋을, 판 의식이 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 135,441 / 135,434 중 작은 값.
 // V22.9.166: 입력 결함 고침 검사 둘(validate-v229166-kakao-guards·validate-v229166-income-words)과 추적표 V166 항목이 더해지고, 예전 동작을 고정해 둔 검사 24개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 W 갈래가 홈 셋을, 판 의식이 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 144,464 / 144,457 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 144457;
+// V22.9.167: 입력 결함 고침 검사 둘(validate-v229167-command-guards·validate-v229167-type-words)과 추적표 V167 항목이 더해지고, 예전 동작을 고정해 둔 검사 29개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 W 갈래가 홈 넷을, 판 의식이 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 149,763 / 149,756 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 149756;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
