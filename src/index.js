@@ -62044,6 +62044,8 @@ function formatMessageText(msg) {
     // V22.9.165 W5(F-27): 웹 거래 추가 서버가 화면 빠른 입력과 같은 판정으로 막은 외화 금액·수입으로 고른 대출 꼴 이자(admin/transactions-households.js).
     foreign_amount_required: "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요. 입력 내용은 저장되지 않았습니다.",
     loan_interest_type_required: "대출 이자는 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
+    // V22.9.167 W2: 웹 거래 추가 서버가 화면 빠른 입력과 같은 판정으로 막은 ‘환불’ 의 부정·대기 꼴(‘환불 불가 15000’·‘환불 신청 15000’ — admin/transactions-households.js).
+    refund_type_required: "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     backup_too_large: "기록이 많아 이 범위를 한 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
     // V22.9.153 (Codex 재검토 P2): 고른 범위와 넘은 한도를 알린다 — 한 달 CSV 에 ‘월별 CSV로 나눠’ 라고 하지 않는다(이 화면은 한 달보다 작게 나눌 수 없다).
     backup_too_large_month: "선택한 달의 기록이 많아 한 번에 읽을 수 있는 양을 넘어 CSV 파일을 만들지 않았습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 이 화면에서는 한 달보다 작게 나눠 내려받을 수 없습니다.",
@@ -62140,7 +62142,7 @@ function kakaoSkillSafeFallbackText(origin = "") {
 // 화면 이름·주소는 지금 코드에 있는 그대로다:
 //   백업 = /my/backup(제목 ‘백업/가져오기’, ‘백업 다운로드’ 절의 ‘CSV 다운로드’ — my/backup-import.js)
 //   계정 탈퇴 = 화면 기능 없음(개인정보처리방침에 적힌 문의 경로 — kakaoDataPolicyText·/contact 와 같은 사실, 웹 계정 화면에는 탈퇴 칸이 없다)
-//   기록 지우기 = ‘삭제 NN번’(번호는 ‘오늘기록’), 가계부 전체 삭제 = 만든 사람만 ‘가계부 전환·관리’(/my/households — my/households-lifecycle.js ‘가계부 영구 삭제’)
+//   기록 지우기 = ‘삭제 NN번’(번호는 ‘오늘기록’), 가계부 전체 삭제 = 가계부 소유자만 ‘가계부 전환·관리’(/my/households — my/households-lifecycle.js ‘가계부 영구 삭제’)
 //   분류 = ‘수정 NN번 분류 …’ 와 키워드 화면(/my/settings?view=keywords → /keyword-guide ‘키워드 안내·설정’ — kakaoKeywordGuideText 와 같은 주소·단추 이름)
 //   문의 = /contact(‘문의 안내’ — public/guide-content.js), 로그인 이름·비밀번호 = /my/backup-login(‘내 계정·보안’)
 // 주소 줄 바로 앞 줄이 링크 단추 이름이다(response-builders.js kakaoTextLinks — 14자 이하·문장부호 없음). 주소를 모르면(origin 없음) 그 두 줄을 뺀다. 예문은 ‘예) ’ 로
@@ -62148,7 +62150,7 @@ function kakaoSkillSafeFallbackText(origin = "") {
 const KAKAO_HELP_TOPIC_TEXTS_V229167 = Object.freeze({
   backup: Object.freeze({ lines: ["기록 백업은 웹 가계부의 ‘백업/가져오기’ 화면에서 CSV 파일로 받을 수 있어요."], link: ["백업 화면 열기", "/my/backup"] }),
   account: Object.freeze({ lines: ["화면에서 바로 하는 계정 탈퇴 기능은 없어요.", "개인정보 삭제는 개인정보처리방침에 적힌 문의 경로로 요청해 주세요."], link: ["개인정보처리방침", "/privacy"] }),
-  reset: Object.freeze({ lines: ["카카오톡에서는 기록을 번호로 한 건씩 지워요. 번호는 ‘오늘기록’ 으로 확인해 주세요.", "예) 삭제 01번", "가계부 전체 삭제는 만든 사람만 웹의 ‘가계부 전환·관리’ 화면에서 할 수 있어요."], link: null }),
+  reset: Object.freeze({ lines: ["카카오톡에서는 기록을 번호로 한 건씩 지워요. 번호는 ‘오늘기록’ 으로 확인해 주세요.", "예) 삭제 01번", "가계부 전체 삭제는 가계부 소유자만 웹의 ‘가계부 전환·관리’ 화면에서 할 수 있어요."], link: null }),
   category: Object.freeze({ lines: ["저장한 기록의 분류는 번호로 바꿀 수 있어요.", "예) 수정 01번 분류 외식", "낱말마다 들어갈 분류는 웹 가계부 키워드 화면에서 정할 수 있어요."], link: ["키워드 화면 열기", "/my/settings?view=keywords"] }),
   contact: Object.freeze({ lines: ["문의는 웹의 ‘문의 안내’ 화면에 적힌 경로로 보내 주세요."], link: ["문의 안내", "/contact"] }),
   login: Object.freeze({ lines: ["웹 가계부 로그인 이름과 비밀번호는 ‘내 계정·보안’ 화면에서 정하거나 바꿀 수 있어요."], link: ["내 계정·보안", "/my/backup-login"] }),

@@ -708,6 +708,8 @@ await section("W1·W2·W4·W5·W6 웹 분류 요청·웹 저장", async () => {
         ok(String(shown.html).includes(formatMessage(err)), `막은 저장의 화면에 안내가 보인다(‘${formatMessage(err).slice(0, 30)}…’)`);
       }
     }
+    // 통합(Claude): refund_type_required 의 글을 reply-texts 에 넣었다 — 일반 안내(‘요청을 처리하지 못했습니다 …’)가 아니라 이 막음의 까닭과 할 일을 보인다.
+    ok(/진행 중인 내역/.test(formatMessage("refund_type_required")) && /직접 선택/.test(formatMessage("refund_type_required")) && !/요청을 처리하지 못했습니다/.test(formatMessage("refund_type_required")), "W2 웹 저장 막음의 안내 글(refund_type_required)");
     resetIsolate();
   });
 });
