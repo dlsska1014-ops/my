@@ -6,7 +6,7 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 
 // V22.9.151: 저장 띠가 전체 예산 한 줄(__total)을 세도록 스크립트가 바뀌어 주소를 올렸다(앞 주소 …-v22993.js 의 보관은 적용 판의 일 — 지금은 시안).
-const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229160.js";
+const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229167.js";
 
 function budgetPlanInput(incomeRows = [], expenseRows = []) {
   return {
@@ -52,6 +52,7 @@ function budgetPlanPreviewCss() {
 
 // V22.9.160(V159:F-37): 저장 띠의 셋째 칸 이름과 읽어 주는 글을 예산 머리 카드(admin/budget-plan-render-v229151.js)의 ‘계획 차액(예상 수입 − 지출 예산)’ 과
 // 같게 했다(예전 ‘계획상 남는 돈’ — 예산을 넘긴 달에도 ‘남는 돈’ 으로 읽혔다). 바이트가 바뀌어 자산 주소를 accountbook-budget-preview-v229160.js 로 올렸다.
+// V22.9.167 W7: 함께 싣는 공용 금액 판정(moneyTokenSpans — 모델 이름 바로 뒤의 금액)이 바뀌어 바이트가 달라져 주소를 accountbook-budget-preview-v229167.js 로 올렸다(이 함수는 그대로).
 function budgetPlanPreviewClientMain(contract) {
   const form = document.querySelector("#budgetBulkForm,#budgetPlanForm");
   if (!form || form.dataset.budgetPreviewReady) return;

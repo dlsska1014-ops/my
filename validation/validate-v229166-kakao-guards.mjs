@@ -301,7 +301,7 @@ const K1_ASK = [
   // (‘5000합 9000’·‘합500 4500’)을 만들지 않는다 — ‘소계’·‘합정’ 은 해석기의 합계 말이 아니라 만든다.
   ["김밥 3000 5000", "5000", "5,000", ""],
   ["김밥 3000 5000 = 8000", "5000", "5,000", ""],
-  ["김밥 3000 5000 소계 8000", "5000", "5,000", "5000소계 8000"],
+  // V22.9.167 W3: ‘소계’ 는 해석기·안전망 사본의 합계 말이 됐다 — ‘김밥 3000 5000 소계 8000’ 은 합이 맞는 합계 끝말이라 묻지 않는다(아래 K1_SAME).
   ["총무 3000 5000", "5000", "5,000", ""],
   ["김밥 3000 5000 합 9000", "5000", "5,000", ""],
   ["김밥 3000 5000 총합 9000", "5000", "5,000", ""],
@@ -468,6 +468,8 @@ const K1_SAME = [
   ["김밥 3000 5000 총합 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 총액 8000원", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 합 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  // V22.9.167 W3: ‘소계’ 도 합계 말이다(앞 판은 맨 금액 되묻기 — 위 K1_ASK 의 이웃이었다).
+  ["김밥 3000 5000 소계 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 도합 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 합쳐서 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 모두 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
@@ -547,7 +549,8 @@ const askCalls = (utterance, where) => (K1_SLOW.has(utterance) ? ASK_CALLS_SLOW 
 checkAt(() => {
   eq(K1_ASK.map(([utterance]) => utterance).filter((utterance) => !GUARDS.isStrongKakaoTransactionInput(utterance, PARSER.parseMultipleTransactions(utterance, {}))).join(" / "), [...K1_SLOW].join(" / "),
     "K1 빠른 길을 타지 않는 되묻기 글 = 글자로 적은 목록(되묻기 표의 차례 — 제품 판정과 같다)");
-  ok(K1_SLOW.size >= 9 && K1_ASK.length - K1_SLOW.size >= 181, `K1 되묻기 표 ${K1_ASK.length}건: 느린 길 ${K1_SLOW.size}건 · 빠른 길 ${K1_ASK.length - K1_SLOW.size}건(두 길 모두 본다)`);
+  // V22.9.167 W3: ‘김밥 3000 5000 소계 8000’ 을 K1_SAME 으로 옮겨 빠른 길이 하나 줄었다(181 → 180).
+  ok(K1_SLOW.size >= 9 && K1_ASK.length - K1_SLOW.size >= 180, `K1 되묻기 표 ${K1_ASK.length}건: 느린 길 ${K1_SLOW.size}건 · 빠른 길 ${K1_ASK.length - K1_SLOW.size}건(두 길 모두 본다)`);
 }, "K1 빠른 길");
 // 반복 방지가 ‘저장한 답’ 으로 읽는 말(kakao/request-guards.js AB_KAKAO_PERSISTED_RESPONSE 와 같은 목록 — 아래 원본 대조가 같은지 본다). 되묻기 답은 이 말에 걸리지 않아야 한다.
 const PERSISTED_WORDS = /(저장했어요|기록했어요|수정했어요|삭제했어요|복구했어요|반영했어요|등록했어요|건 저장|새로 저장 [1-9]\d*건)/;

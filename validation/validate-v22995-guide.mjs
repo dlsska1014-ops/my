@@ -106,7 +106,7 @@ const fromAsset = (source, name) => {
 };
 const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns"];
 const homeOld = await assetText("/assets/mobile-home-v22993.js");
-const homeNew = await assetText("/assets/mobile-home-v229166.js");
+const homeNew = await assetText("/assets/mobile-home-v229167.js");
 function webFunctions(source) {
   const context = vm.createContext({});
   vm.runInContext(WEB_FNS.map((name) => fromAsset(source, name)).join("\n") + "\n;globalThis.__fns={normalizeInputText,quickAmountCount,parseMobileAmountText};", context);
@@ -318,7 +318,7 @@ await section("공지 띠", async () => {
     ok(!(await pub("/kakao-guide")).includes("abNoticeBand"), "공지 빈칸뿐인 NOTICE_TEXT 는 그리지 않는다");
     fx.env.NOTICE_TEXT = "점검 안내";
     const health = await app.fetch(new Request(`${BASE}/health`), fx.env, ctx);
-    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229166.js`), fx.env, ctx);
+    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229167.js`), fx.env, ctx);
     ok(!String(health.headers.get("content-type")).includes("text/html") && !(await health.text()).includes("abNoticeBand") && !(await asset.text()).includes("abNoticeBand"), "공지 HTML 이 아닌 답(/health·자산)에는 붙이지 않는다");
   });
 });
@@ -336,7 +336,7 @@ await section("문의 메뉴", async () => {
 // ── R-16 분류 예외·보이지 않는 글자 ─────────────────────────────────────────
 await section("R-16 분류 예외", async () => {
   const oldRules = rulesFrom(await assetText("/assets/ab-category-rules-v22993.js"));
-  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229166.js"));
+  const newRules = rulesFrom(await assetText("/assets/ab-category-rules-v229167.js"));
   ok(Array.isArray(oldRules) && Array.isArray(newRules) && oldRules.length === newRules.length, "R-16 옛(v22993)·새(v22995) 분류 규칙 자산을 읽는다");
   const cat = (rules, text) => inferInputCategory(normalizeInputText(text).toLowerCase(), "expense", rules) || "";
   for (const [word, pair] of [["운동화 89000", "운동 50000"], ["충전기 25000", "전기요금 30000"], ["참기름 12000", "기름 50000"], ["들기름 15000", "기름 50000"], ["버스킹 5000", "버스 1500"]]) {
