@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_166.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_167.sha256",
 );
 const validationScripts = [
   ["V22.9.167 카카오 명령·안전망(K 갈래 — 조사 붙은 예산 말은 기록으로 저장하지 않고 설정·안내, 목표를·…으로 정했어 = 계획 안내, 점으로 쓴 소수가 앞날·31일 넘게 지난 날짜로 읽히면 되묻기, 방금·아까는 24시간 안에 저장한 기록만, 합·소계·총액 합계 말 되묻기, 순대·현대 이름 저장, 이천 쌀·2080 치약 되묻기, 기간 지출·내역 보여줘·분류 얼마 조회, 백업·탈퇴·초기화·문의·로그인 안내, 취소 안내 세 갈래, 결제수단만 붙은 금액 조각 되묻기 — 1:1·방·DB 행·DB 호출)", "validation/validate-v229167-command-guards.mjs"],
