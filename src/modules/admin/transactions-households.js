@@ -315,7 +315,9 @@ async function handleAdminAddTransaction(request, env) {
   const smartText=foldInputWidth(String(form.get("raw_text") || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/,"");
   // V22.9.167 W1: ‘취소’ 로 끝나는 지출 글(cancelEndAskV229167 — 카카오 해석·화면 빠른 입력과 같은 함수)도 결제·승인 취소와 같이 막는다(구분을 손으로 고르지 않았으면).
   if (((/(?:결제|승인)\s*취소/.test(smartText) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(smartText)) || cancelEndAskV229167(smartText, txType)) && form.get("quick_manual_type")!=="1") {
-    const err="취소 내역은 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
+    // V22.9.167 검토 R1-32: 막음의 까닭은 전용 코드로 돌려준다(kakao/reply-texts.js cancel_type_required — 화면이 그 글을 보인다). 예전에는 자유 문장을 실어 화면이 일반 안내
+    // (‘요청을 처리하지 못했습니다 …’)를 보였다 — 코드로 적은 오류만 사용자 글로 바꾼다(V22.9.76 감사 C-3).
+    const err="cancel_type_required";
     return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err}),transactionAddRedirectExtras(form,{err},"error")));
   }
   // V22.9.167 W2: ‘환불’ 의 부정·대기 꼴(‘환불 불가 15000’·‘환불 신청 15000’ — transactionTypeFromText 의 { detail: true } 결과 reason "refund", 카카오는 구분 되묻기)은

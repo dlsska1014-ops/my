@@ -406,6 +406,8 @@ function categoryCoverFitsV229166(memo, at, length, type, name) {
 // 서버 분류기에서만 본다(화면의 임시 분류는 앞 판처럼 쇼핑이었다가 분류 요청 답·저장 때 서버가 정한다 — V22.9.166 의 덮는 꼴과 같다).
 const CATEGORY_BUY_VERBS_V229167 = Object.freeze(["구매", "샀", "주문"]);
 const CATEGORY_BUY_NOUN_NAMES_V229167 = Object.freeze(["운동", "여행", "문화/여가", "경조사/선물", "반려동물", "세금/수수료"]);
+// V22.9.167 검토 R1-28: 쓰임새 꾸밈 — ‘용’ 으로 끝나는 낱말(앞이 빈칸·글머리, 뒤가 빈칸·글끝). 산 말 꼴의 표결 글에서 뺀다.
+const CATEGORY_BUY_PURPOSE_V229167 = /(?:^|\s)\S+용(?=\s|$)/g;
 let categoryBuyRulesCacheV229167 = null;
 function categoryBuyNounV229167(raw, type, memoWord) {
   if (!CATEGORY_BUY_VERBS_V229167.some((verb) => raw.includes(verb))) return "";
@@ -418,11 +420,17 @@ function categoryBuyNounV229167(raw, type, memoWord) {
   }
   const { shopOther, others } = categoryBuyRulesCacheV229167;
   if (inferInputCategory(raw, type, shopOther) === "쇼핑") return "";
-  const hit = others.filter((rule) => inferInputCategory(raw, type, [rule]) === rule.name);
-  if (hit.length !== 1 || !CATEGORY_BUY_NOUN_NAMES_V229167.includes(hit[0].name)) return "";
-  const name = hit[0].name;
-  const added = inferInputCategory(raw, type, CATEGORY_FALLBACK_RULES_V229166);
-  if (!/^기타/.test(added) && added !== name && added !== "쇼핑") return "";
+  // V22.9.167 검토 R1-28: ‘…용’ 꾸밈 낱말(게임용·여행용·운동용·캠핑용 …)은 쓰임새일 뿐 산 물건이 아니라 표결에서 뺀다(‘게임용 의자 구매’·‘캠핑용 의자 구매’ 가 문화/여가·여행이
+  // 됐다 — 앞 판처럼 쇼핑). 이 판의 낱말표(CATEGORY_FALLBACK_RULES_V229166)도 기본표와 똑같이 쓴다: 그 표의 쇼핑 낱말(맥북·애플워치·아이폰·갤럭시)이 맞으면 쇼핑 그대로
+  // (‘게임용 맥북 구매’·‘여행용 애플워치 구매’ 가 문화/여가·여행이 됐다), 기본표에 맞은 분류가 없으면 그 표의 분류가 여섯 가운데 하나일 때 그 분류다(‘닌텐도 구매’ = ‘닌텐도’ =
+  // 문화/여가, ‘태권도 도복 구매’ = ‘태권도 도복’ = 운동 — 예전에는 산 말이 붙으면 쇼핑이었다). 여섯 밖의 분류(장보기·생활용품 …)는 이 꼴이 보지 않는다(쇼핑 그대로).
+  const vote = raw.replace(CATEGORY_BUY_PURPOSE_V229167, " ");
+  const added = inferInputCategory(vote, type, CATEGORY_FALLBACK_RULES_V229166);
+  if (added === "쇼핑") return "";
+  const hit = others.filter((rule) => inferInputCategory(vote, type, [rule]) === rule.name);
+  const name = hit.length === 1 ? hit[0].name : !hit.length && !/^기타/.test(added) ? added : "";
+  if (!CATEGORY_BUY_NOUN_NAMES_V229167.includes(name)) return "";
+  if (!/^기타/.test(added) && added !== name) return "";
   if (name === "경조사/선물" && (raw.includes("선물") || CATEGORY_GIFT_FUTURES_V229166.test(raw))) return "";
   const memo = memoWord();
   return memo && !CATEGORY_COVER_JOIN_V229166.test(memo) ? name : "";

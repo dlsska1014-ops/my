@@ -244,7 +244,9 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // 둘 이상일 때)를 더한다 — ‘김밥 3000 떡볶이 5000 소계 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 합이 맞을 때만 빼는 조건은 그대로다(합이 안 맞는 글은 기록으로 남고
   // 저장 직전 안전망이 받는다 — kakao/request-guards.js). 아래 두 목록은 안전망 사본 두 줄(KAKAO_GUARD_TOTAL_TAIL_WORD_V229166·KAKAO_GUARD_TOTAL_TAIL_ALL_V229166)과 글자까지 같다.
   // 기호 ‘=’ 는 다듬기가 지워 끝 조각의 메모가 기본 분류 이름만 남는다 — 아래 equalTotal 이 따로 본다.
-  const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서|해서)$/;
+  // V22.9.167 검토 R1-36: ‘다 해서’ 의 빈칸은 사본과 같은 ‘\s?’ 다(예전 ‘\s*’ — 검사가 사본의 글자를 바꿔 끼워 견줬다). 사본이 든 안전망 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않으므로
+  // (validate-prelaunch-sweep-v229122) 이쪽을 맞췄다. 견주는 메모는 다듬기가 빈칸을 한 칸으로 접은 글이라(‘다  해서’ → ‘다 해서’) 판정은 그대로다. 카드 끝자리 합계 말(AB_CARD_DIGITS_TOTAL_V229153)도 ‘\s?’.
+  const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s?해서|해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   // V22.9.167 W3: 글이 ‘= <끝 조각>’ 으로 끝나고(‘김밥 3000 떡볶이 5000 = 8000’·‘김밥 3000 + 떡볶이 5000 = 8000’) 그 조각에 제 낱말이 없으면(메모가 기본 분류 이름) 합계 말과 같게 본다.
@@ -259,6 +261,57 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // 예전(V22.9.164 도)에는 버린 조각의 ‘어제는’ 을 보지 못해 오늘로 저장됐다. 여러 줄 글은 예전 그대로다(다른 줄의 머리말·잡담).
   if (dropped.length && !/[\r\n]/.test(String(original || "").trim())) out.droppedV229165 = dropped.slice();
   return out;
+}
+
+// V22.9.167 검토 R1-29·R1-30: 구분 되묻기 답(kakao/skill-handler.js kakaoMixedTypeConfirmationReply)의 예문·단추가 보낼 글.
+//  · 한 건 글: 줄마다 줄머리 목록 표식(‘1. ’·‘1) ’·‘- ’)을 떼고 빈칸 하나로 이은 글을 돌려준다({ one: true, text }) — 부르는 쪽이 앞에 구분을 붙인다. 예전에는 표식을 그대로 두어
+//    ‘1. 환불 불가 15000’ 의 예문·단추 ‘지출 1. 환불 불가 15000’ 이 맨 금액 1원 되묻기였다.
+//  · 여러 건 글: 글 전체 앞에 구분을 붙이면 그 구분이 첫 조각에도 붙어(‘수입 점심 8000 환불 신청 15000’ = 점심도 수입) 묻지 않던 조각의 구분이 바뀌었다. 조각(splitTransactionClauses)을
+//    쉼표로 잇되 묻던 조각(구분 되묻기·‘취소’ 끝말·결제·승인 취소) 바로 앞에만 구분을 붙인다(조각 머리 날짜 뒤 — ‘점심 8000, 지출 환불 신청 15000’). 첫 조각의 머리 날짜를 이어받은
+//    뒤 조각은 그 날짜를 떼고 잇는다(다시 읽을 때 같은 날짜를 이어받는다). 만든 글을 다시 읽어(parseMultipleTransactions) 저장될 건 수·금액·날짜가 같고 묻지 않던 조각은 제 구분·
+//    분류, 묻던 조각은 고른 구분일 때만 { one: false, expense, income } 를 돌려준다. 맞지 않으면 null — 부르는 쪽이 예문 없이 한 건씩 보내 달라고 한다.
+function kakaoTypeChoiceExamplesV229167(text) {
+  const source = String(text || "");
+  const folded = stripCardDigitsV22994(foldInputWidth(source));
+  const clauses = splitTransactionClauses(folded);
+  if (clauses.length <= 1) {
+    // 표식은 전각 숫자·점·괄호(‘１. ’)도 해석기처럼 본다 — 글자 하나씩 바꾼 줄로 표식 길이를 재고 원래 줄에서 뗀다(나머지 글자는 손대지 않는다).
+    const unmark = (line) => { const head = KAKAO_LIST_MARKER_PREFIX.exec(line.replace(/[０-９．）]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))); return head ? line.slice(head[0].length) : line; };
+    return { one: true, text: source.split(/\r?\n/).map((line) => unmark(line.trim()).trim()).filter(Boolean).join(" ").replace(/\s+/g, " ").trim() };
+  }
+  const own = clauses.map((clause) => parseTransaction(clause, {}, true, source, false));
+  const asked = own.map((parsed) => (parsed.ok && !!parsed.type_confirmation) || parsed.message === "transaction_type_confirmation_required");
+  if (!asked.some(Boolean)) return null;
+  const headDate = extractLeadingDateHint(clauses[0]);
+  // 이어받은 날짜는 splitTransactionClauses 의 carryDate 꼴(‘12/8’ → ‘12월 8일’)로 붙는다 — 두 꼴 모두 뗀다.
+  const carried = headDate.replace(/(^|\s)(\d{1,2})[.\/-](\d{1,2})일?$/, "$1$2월 $3일");
+  const pieces = clauses.map((clause, i) => {
+    const head = i && headDate ? [headDate, carried].find((date) => clause.startsWith(`${date} `)) : "";
+    return head ? clause.slice(head.length).trim() : clause;
+  });
+  const build = (word, type) => {
+    const parts = [], want = [];
+    for (const [i, piece] of pieces.entries()) {
+      if (!asked[i]) {
+        parts.push(piece);
+        if (own[i].ok) want.push([own[i].type, own[i].category, own[i].amount, own[i].transaction_date]);
+        continue;
+      }
+      const date = extractLeadingDateHint(piece);
+      const part = date ? `${date} ${word} ${piece.slice(date.length).trim()}` : `${word} ${piece}`;
+      const one = parseTransaction(i ? `${headDate && !date ? `${headDate} ` : ""}${part}` : part, {}, true, part, false);
+      if (!one.ok || one.type_confirmation || one.type !== type || (own[i].ok && (one.amount !== own[i].amount || one.transaction_date !== own[i].transaction_date))) return "";
+      parts.push(part);
+      want.push([type, one.category, one.amount, one.transaction_date]);
+    }
+    // 날짜만 쓴 조각(머리말 줄 ‘어제’)은 다음 조각과 빈칸으로 잇는다(‘어제 점심 8000, 지출 환불 신청 15000’).
+    const rebuilt = parts.map((part, i) => (!i ? "" : isDateOnlyPiece(parts[i - 1]) ? " " : ", ") + part).join("");
+    const rows = parseMultipleTransactions(rebuilt, {});
+    if (!Array.isArray(rows) || rows.blocked || rows.length !== want.length) return "";
+    return rows.every((row, i) => row.type === want[i][0] && row.category === want[i][1] && row.amount === want[i][2] && row.transaction_date === want[i][3]) ? rebuilt : "";
+  };
+  const expense = build("지출", "expense"), income = build("수입", "income");
+  return expense && income ? { one: false, expense, income } : null;
 }
 
 // V22.9.165 K2(AGY 검토 12-07 N1 = V159:F-25 — 2026-12-08): ‘X랑 Y 금액’·‘X하고 Y 금액’ 은 ‘랑·하고’ 에서 나뉘어 금액 없는 앞 조각(X)이 버려지고 뒤 조각만 한 건으로
@@ -633,7 +686,7 @@ function unwrapKakaoParam(value) {
 export {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
   extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
-  parseMultipleTransactions, parseTransaction, splitAmountSemicolons, splitByAmountEnds,
-  splitInlineNumberedList, stripCardDigitsV22994,
+  kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
+  splitAmountSemicolons, splitByAmountEnds, splitInlineNumberedList, stripCardDigitsV22994,
 };
 // @build:exports-end
