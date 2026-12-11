@@ -137,9 +137,13 @@ ok(hb.includes("(?:예산|설정|저장|등록|변경|수정|월|전체|총)(?=\
 ok(!hb.includes("if (!/\\s/.test(withoutAmount)) return"), "파서에 ‘분류 두 낱말↑면 지출’ 가드가 없다(예산 말을 지출로 저장하는 회귀 막기)");
 const sk = read("src/modules/kakao/skill-handler.js");
 // 이 판 또는 뒤 판(V22.9.167 K1): 백스톱 판정은 조사 붙은 예산 말까지 본다(hasKakaoBudgetWordV229167 — 떨어져 쓴 ‘예산’ 을 포함하는 더 넓은 꼴).
-const hbWord = /const KAKAO_BUDGET_WORD_V229167 = \/(.+)\/;/.exec(hb)?.[1] || "";
+// V22.9.167 검토 R1-3: 그 판정은 정규식 상수 하나가 아니라 함수다(붙여 쓴 앞말은 분류 이름·별칭·달 말일 때만 — ‘저예산 영화표 12000’ 은 기록). 그래서 원본 글자 대신
+// 떨어져 쓴 ‘예산’(예전 넓은 꼴)이 든 말을 그 함수가 늘 예산 말로 보는지 돌려 본다.
+const hbModule = await import(new URL("src/modules/kakao/household-budget-commands.js", root).href);
+const BACKSTOP_WIDE = ["예산 100만원", "동아리 예산 회식 50000원", "예산 카페 간식 5만원", "식비 예산 매달 30만원", "이번 달 예산 60만원", "예산 아이 학원 30만원", "회식 50000 예산"];
 ok(sk.includes("/(?:^|\\s)예산(?=\\s|$)/.test(utterance)) return kakaoText(kakaoBudgetGuideText(origin))")
-  || (sk.includes("hasKakaoBudgetWordV229167(utterance)) return kakaoText(kakaoBudgetGuideText(origin))") && hbWord.startsWith("(?:^|\\s)\\S*?예산") && hbWord.endsWith("(?=\\s|$)")),
+  || (sk.includes("hasKakaoBudgetWordV229167(utterance)) return kakaoText(kakaoBudgetGuideText(origin))") && typeof hbModule.hasKakaoBudgetWordV229167 === "function"
+    && BACKSTOP_WIDE.every((text) => hbModule.hasKakaoBudgetWordV229167(text))),
   "백스톱은 ‘예산’+금액이면 저장하지 않고 안내하는 넓은 꼴 그대로다");
 ok(sk.includes(HINT), "처리기에 ‘‘예산’ 말을 빼고 ‘점심 12000원’처럼’ 안내 한 줄이 있다");
 ok(sk.includes('/\\s/.test(String(directBudget.category || ""))'), "안내 한 줄은 분류가 두 낱말 이상일 때만 붙는다");

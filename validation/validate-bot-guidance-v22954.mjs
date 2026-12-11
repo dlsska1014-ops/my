@@ -27,7 +27,7 @@ await withClock("2026-10-15",async()=>{
     const reply=await skill(fx,text);
     eq(fx.db.transactions.length,type?1:0,"actual stored count "+text);
     if(type){const row=fx.db.transactions[0];deepEq([row.type,row.amount],[type,amount],"type and amount "+text);if(memo)eq(row.memo,memo,"merchant boundary "+text);ok(row.raw_text.includes(memo||text.split(" ")[0]),"business raw preserved "+text);}
-    else ok(reply.includes("앞에 ‘지출’ 을 붙여")&&reply.includes("‘환불 15000’"),"ambiguous cancellation requests explicit type"); // 이 판 또는 뒤 판(V22.9.167 K9)의 취소 안내 글 — 지출이면 앞에 ‘지출’, 돌려받은 돈이면 ‘환불’
+    else ok(reply.includes("앞에 ‘지출’ 을 붙여")&&reply.includes("‘환불 36000’"),"ambiguous cancellation requests explicit type"); // 이 판 또는 뒤 판(V22.9.167 K9)의 취소 안내 글 — 지출이면 앞에 ‘지출’, 돌려받은 돈이면 ‘환불’(검토 R1-13: 예문 금액은 글의 금액 하나 — 지어낸 15000 이 아니다)
   });
   await fixture(async fx=>{
     fx.db.transactions=[];putSetting(fx,"kakao_selected_household_v2251:user-bin","house-home");
