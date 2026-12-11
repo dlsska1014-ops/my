@@ -1643,8 +1643,11 @@ ${formatRecentTransactions(rows)}`);
   // 먼저 그 일의 안내로 답한다(reply-texts.js KAKAO_HELP_TOPIC_TEXTS_V229167). 안내만이다 — 지우거나 바꾸지 않고 그런 단추도 없다. 금액이 든 말은 이 꼴이 아니다.
   const helpTopicV229167 = kakaoHelpTopicV229167(utterance, origin);
   if (helpTopicV229167) {
-    markKakaoNluOutcomeV229148(env, "hint", helpTopicV229167.text);
-    return kakaoText(helpTopicV229167.text, KAKAO_HELP_TOPIC_QUICK_V229167);
+    // V22.9.167 검토 R2-17: 조회 전용 구성원에게는 기록을 지우거나 고치는 예문 줄(‘예) 삭제 01번’·‘예) 수정 01번 분류 외식’)을 싣지 않는다 — 그대로 보내면 권한 막음 글이다(R1-15 로
+    // 이 안내가 조회 전용 구성원에게도 보이게 됐다). 나머지 줄은 그대로다.
+    const topicTextV229167 = accessRole === "viewer" ? helpTopicV229167.text.split("\n").filter((line) => !line.startsWith("예) ")).join("\n") : helpTopicV229167.text;
+    markKakaoNluOutcomeV229148(env, "hint", topicTextV229167);
+    return kakaoText(topicTextV229167, KAKAO_HELP_TOPIC_QUICK_V229167);
   }
   if (looksLikeKakaoChangeRequest(commandText)) return kakaoChangeRequestReply();
   // T-44: 조회 전용은 위 판정에서 막는다. 조회 판정이 넓어져도 새 기록 저장에는 닿지 않게 저장 바로 앞에서 한 번 더 본다.

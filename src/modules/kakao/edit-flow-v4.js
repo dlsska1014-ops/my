@@ -894,7 +894,7 @@ async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey 
     // 지출자 바꾸기 모두 이 길) 그 기록과 번호로 고치는 법을 답한다(kakaoLatestStaleTextV229167). 위의 두 되묻기(여러 건·뒤에 바뀐 기록)가 먼저다 — 그 답도 아무것도 바꾸지 않는다.
     // V22.9.167 검토 R1-13: 답의 예문은 하려던 일 하나다(kakaoLatestStaleActionV229167 — 지우기·그 글의 금액으로 고치기·그 밖은 번호로 여는 꼴).
     if ((target.latestWord === "방금" || target.latestWord === "아까") && kakaoLatestStaleV229167(row)) {
-      return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoLatestStaleTextV229167(target.latestWord, row, seqIn(rows, row), kakaoLatestStaleActionV229167(target)) };
+      return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoLatestStaleTextV229167(target.latestWord, row, seqIn(rows, row), kakaoLatestStaleActionV229167(target), Number(rows.dailyLimit || 0)) };
     }
     return { row, seq: seqIn(rows, row), dailyLimit: Number(rows.dailyLimit || 0) };
   }
@@ -989,7 +989,9 @@ function kakaoLatestStaleActionV229167(target = {}) {
 // V22.9.167 검토 R1-13: 예문은 하려던 일 하나다 — 예전(K4)에는 늘 ‘수정 NN번 금액 13000 / 삭제 NN번’ 이라 지어낸 금액(13000)을 그대로 보내면 그 금액으로 고쳐졌다.
 // 지우기 = ‘삭제 NN번’, 금액 고치기 = 받은 글의 금액(‘방금 거 5000원으로’ → ‘수정 NN번 금액 5000’), 그 밖(결제수단·분류·지출자 …) = 그 기록의 수정 창을 여는 ‘수정 NN번’.
 // V22.9.167 검토 R1-14: 번호가 99를 넘는 기록(그날 100번째 뒤)은 번호 명령(두 자리)으로 고칠 수 없다 — 번호 예문 대신 웹 가계부의 ‘거래 내역’ 을 안내한다(웹 메뉴의 이름 그대로).
-function kakaoLatestStaleTextV229167(word = "방금", row = {}, seq = 0, action = "") {
+// V22.9.167 검토 R2-17: 그날 목록이 읽는 한도(앞의 500건 — dailyLimit)에 닿아 그 기록의 번호를 모르면(그날 501번째 뒤) 채팅 목록에서도 찾을 수 없다 — ‘오늘기록’ 으로 번호를
+// 확인하라는 말 대신 웹 가계부 ‘거래 내역’ 과 그날 목록이 앞의 500건만 읽었다는 줄(kakaoDailyLimitLineV22980 — 수정 창 답과 같은 글)을 쓴다.
+function kakaoLatestStaleTextV229167(word = "방금", row = {}, seq = 0, action = "", dailyLimit = 0) {
   const prefix = kakaoEditDayPrefixV4(row.transaction_date);
   const n = Number(seq);
   const shown = n >= 1 && n <= 99 ? twoDigitSeq(seq) : "";
@@ -999,7 +1001,8 @@ function kakaoLatestStaleTextV229167(word = "방금", row = {}, seq = 0, action 
     `${prefix}${kakaoRowLabel(row, seq)}`,
     shown ? `이 기록이 맞으면 번호로 보내 주세요. 예: ${example}`
       : n > 99 ? `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${action === "delete" ? "지워" : "고쳐"} 주세요. 채팅의 번호 명령은 99번까지예요.`
-        : "‘오늘기록’(다른 날 기록은 ‘어제 기록 보기’처럼)으로 번호를 확인해 보내 주세요.",
+        : dailyLimit > 0 ? `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${action === "delete" ? "지워" : "고쳐"} 주세요.\n${kakaoDailyLimitLineV22980(dailyLimit)}`
+          : "‘오늘기록’(다른 날 기록은 ‘어제 기록 보기’처럼)으로 번호를 확인해 보내 주세요.",
   ].join("\n");
 }
 

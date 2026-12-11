@@ -27,6 +27,10 @@
 // 점 꼴(R1-8), 앞 건 하나 + 합계 말·‘소계는·total·→·전부·합쳐서’(R1-9), 홀로 선 ‘…대’ 이름만(R1-10), 앞 숫자 이름의 꼬리·괄호·줄바꿈(R1-11), ‘계산기·결제창’ 과 이웃 결제수단
 // 예문(R1-12), 하려던 일 하나의 K4 예문·글 금액의 K9 예문(R1-13), 99번을 넘는 번호(R1-14), 조회 전용 구성원의 M 안내(R1-15), 시계 하나(R1-17), M 의 처음 부른 방·미가입·조회
 // 전용 구성원 쓰기(R1-18), 되묻기 DB 호출 정확히(R1-19).
+// 검토 2차 고침(R2 — 아래 ‘V22.9.167 검토 2차’ 구역과 K4 두 시계·R1-15·R1-18 의 R2 줄): 끝 물음표 뒤 채팅 꾸밈(R2-1), 예산 분류는 지출 분류 먼저(R2-2), 낸 말의 조사·꾸밈(R2-3)과 부정·서류
+// (R2-4), 제 날짜·결제수단의 합계 꼬리 조각(R2-5)과 ‘= 금액’ 꼬리(R2-6), 붙여 쓴 ‘…순대’ 는 정한 음식 이름만(R2-7), 맺음 ‘끝’(R2-8)과 이름 글자 ‘도·이’(R2-9), 취소 안내의 금액 예문은
+// 원화 거래 금액 하나일 때만(R2-10), 원화 기호를 붙여 쓴 예산 말(R2-11), 점 수가 든 조각마다·앞 숫자 이름의 괄호(R2-12), 긴 글의 판정 시간(R2-13), 두 시계의 지운 기록을 번호가 아닌 id 로
+// (R2-15), R1-18 의 줄 값(R2-16), 그날 목록 한도 밖 기록·조회 전용 구성원의 예문 줄(R2-17).
 // DB 호출: 되묻기는 1:1 3(느린 길 6)·방 7(표가 없는 모드는 장면의 둘째 요청부터 6, 느린 길 +1)이고 쓰기 0(바탕은 같은 말을 저장했다 — 1:1 8 이상·방 9 이상). ‘방금’ 의 오래된 기록 답은 1:1 9(바탕 지우기 15). ‘예산은 100만원’ 은
 // 바탕과 같은 1:1 5. 분류 물음의 짧은 꼴이 아닌 ‘커피 얼마’ 는 바탕과 같은 수(1:1 6·방 7). 새 답(예산 설정·요약·분류 한 장·안내 글)은 그 답의 읽기·쓰기만큼이다.
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 시계는 장면마다 고정한다(KST 2026-12-09 수요일 — K3 는 1월·해 끝·2월 29일·자정 둘레 시계도). K4 장면은 Date.now 도 고정 시계로 두고
@@ -37,6 +41,8 @@ import { app, BASE, counter, fixture, intercept, putSetting, withClock, withoutR
 
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
 const GUARDS = await import(new URL("../src/modules/kakao/request-guards.js", import.meta.url).href);
+const BUDGET = await import(new URL("../src/modules/kakao/household-budget-commands.js", import.meta.url).href);
+const GROUP_LINKS = await import(new URL("../src/modules/kakao/group-links-first-record.js", import.meta.url).href);
 
 const SECRET = "validate-v229167-command-guards-secret";
 const hex = (label) => crypto.createHash("sha256").update(`v229167-command-guards-${label}`).digest("hex") + "ab";
@@ -545,8 +551,11 @@ await run("K4 두 시계", () => scene(async (fx) => {
     const row = fx.db.transactions.find((r) => String(r.id) === String(id));
     if (stale) check(() => ok(saved.added.length === 1 && firstLine(reply) === staleHead("방금") && reply.removed.length + reply.changed.length === 0 && row && !row.deleted_at,
       `K4 두 시계(고정 = 벽시계 + 400일, 48시간 전 저장): 오래된 기록 답·그대로 (실제 ${firstLine(reply)})`), "K4 두 시계");
-    else check(() => ok(saved.added.length === 1 && /^🗑️ 01번 기록을 삭제했어요\./.test(firstLine(reply)) && reply.removed.length + reply.changed.length === 1,
-      `K4 두 시계(고정 = 벽시계 − 400일, 1시간 전 저장): 가리켜 지운다 (실제 ${firstLine(reply)})`), "K4 두 시계");
+    // V22.9.167 검토 R2-15: 지운 기록은 번호가 아니라 id 로 본다 — 고정 시각이 벽시계 − 400일이면 그날에 픽스처의 다른 기록(7월 1일 ‘7월 월급’ 등)이 있을 수 있어 번호가 01번이 아닐 수 있다
+    // (앞에는 ‘01번’ 을 단언해 벽시계 2027-08-05 에 실패했다).
+    else check(() => ok(saved.added.length === 1 && /^🗑️ \d{2}번 기록을 삭제했어요\./.test(firstLine(reply)) && reply.removed.length + reply.changed.length === 1
+      && (reply.removed.includes(String(id)) || (reply.changed.length === 1 && reply.changed[0].id === String(id) && !!reply.changed[0].deleted)),
+      `K4 두 시계(고정 = 벽시계 − 400일, 1시간 전 저장): 방금 저장한 그 기록(id ${id})을 가리켜 지운다 (실제 ${firstLine(reply)} · 바뀐 ${JSON.stringify(reply.changed.map((r) => [r.id, !!r.deleted]))} · 지운 ${JSON.stringify(reply.removed)})`), "K4 두 시계");
   }
 }));
 
@@ -938,9 +947,14 @@ await run("R1-15 조회 전용 구성원의 안내 말", () => scene(async (fx) 
   const reset = snapshot(fx);
   for (const where of WHERE) {
     for (const topic of M_TOPICS) {
+      // V22.9.167 검토 R2-17: 조회 전용 구성원의 안내에는 ‘예) ’ 예문 줄(삭제 01번·수정 01번 분류 외식 — 그대로 보내면 권한 막음 글)이 없고, 나머지 줄은 소유자가 받는 안내와 같다.
+      reset();
+      const owner = await say(fx, topic[0], { room: where === "방" ? room : "" });
       reset();
       const reply = await say(fx, topic[0], { user: WIFI, room: where === "방" ? room : "" });
-      checkTopic(reply, where, `R1-15 조회 전용 [${where}]`, topic);
+      checkTopic(reply, where, `R1-15 조회 전용 [${where}]`, [topic[0], topic[1], topic[2]]);
+      const withoutExamples = (text) => text.split("\n").filter((line) => !line.startsWith("예) ")).join("\n");
+      check(() => eq(reply.plain, withoutExamples(owner.plain), `R2-17 조회 전용 [${where}] ‘${topic[0]}’ = 소유자 안내에서 ‘예) ’ 줄만 뺀 글`), "R2-17");
       check(() => eq(`${reply.writes}|${reply.plain.includes("조회 전용 권한")}`, "0|false", `R1-15 조회 전용 [${where}] ‘${topic[0]}’: 쓰기 0·권한 막음 글 없음`), "R1-15");
     }
     for (const text of ["빵 3000원", "삭제 01번"]) {
@@ -974,8 +988,31 @@ for (const [situation, coreDelta] of R1_18_SITUATIONS) {
         fx.db.household_members.find((m) => m.household_id === "house-home" && m.user_id === "user-wifi").role = "viewer";
       }
       const before = tableCounts(fx);
+      const seenIds = Object.fromEntries(["households", "household_members", "users"].map((table) => [table, new Set(fx.db[table].map((row) => String(row.id)))]));
+      const linkKey = GROUP_LINKS.kakaoGroupLinkItemSettingsKey(room);
+      const linkOf = () => { const row = fx.db.accountbook_settings.find((item) => item.key === linkKey); return row ? GROUP_LINKS.normalizeKakaoGroupLinkItem(typeof row.value === "string" ? JSON.parse(row.value) : row.value, room) : null; };
+      const linkBefore = JSON.stringify(linkOf());
       const reply = await say(fx, text, { user, room });
       const delta = countDelta(before, tableCounts(fx));
+      // V22.9.167 검토 R2-16: 줄 수만이 아니라 값을 직접 본다 — 처음 부른 방은 새 가계부 하나·그 가계부의 소유자 = 부른 사람(역할 owner)·방 연결 설정(키 = 이 방의 연결 키)의 가계부 = 새 가계부,
+      // 미가입 구성원은 새 사용자(그 카카오 키) 하나·그 사용자가 방의 가계부(house-home)의 구성원(역할 member)·방 연결 그대로, 조회 전용 구성원은 새 줄 없음·역할 viewer 그대로·방 연결 그대로.
+      const fresh = (table) => fx.db[table].filter((row) => !seenIds[table].has(String(row.id)));
+      const link = linkOf();
+      const madeHouse = fresh("households"), madeMembers = fresh("household_members"), madeUsers = fresh("users");
+      const valueView = situation === "처음 부른 방"
+        ? { households: madeHouse.length, members: madeMembers.map((m) => [m.household_id === madeHouse[0]?.id, m.user_id, m.role]), users: madeUsers.length,
+          link: link && [link.household_id === madeHouse[0]?.id, link.group_key === room, link.linked_by, link.invite_code === madeHouse[0]?.invite_code] }
+        : situation === "미가입 구성원"
+          ? { households: madeHouse.length, members: madeMembers.map((m) => [m.household_id, m.user_id === madeUsers[0]?.id, m.role]), users: madeUsers.map((u) => u.kakao_user_key),
+            link: link && [link.household_id, JSON.stringify(link) === linkBefore] }
+          : { households: madeHouse.length, members: madeMembers.length, users: madeUsers.length,
+            role: fx.db.household_members.filter((m) => m.user_id === "user-wifi" && m.household_id === "house-home").map((m) => m.role), link: link && [link.household_id, JSON.stringify(link) === linkBefore] };
+      const valueWant = situation === "처음 부른 방"
+        ? { households: 1, members: [[true, "user-bin", "owner"]], users: 0, link: [true, true, "user-bin", true] }
+        : situation === "미가입 구성원"
+          ? { households: 0, members: [["house-home", true, "member"]], users: [NEWCOMER], link: ["house-home", true] }
+          : { households: 0, members: 0, users: 0, role: ["viewer"], link: ["house-home", true] };
+      check(() => eq(JSON.stringify(valueView), JSON.stringify(valueWant), `R2-16 ${situation} ‘${text}’: 만든 가계부·소유자와 역할·구성원의 가계부·방 연결 설정 값`), "R2-16");
       const core = delta.split(",").filter((part) => /^(households|household_members|users)[+-]/.test(part)).join(",");
       seen[text] = `${delta} · 쓰기 ${reply.writeList.join(",")}`;
       check(() => eq(core, coreDelta, `R1-18 ${situation} ‘${text}’: 가계부·구성원·사용자 줄 변화`), "R1-18");
@@ -984,6 +1021,187 @@ for (const [situation, coreDelta] of R1_18_SITUATIONS) {
     }));
   }
 }
+
+// ── V22.9.167 검토 2차(R2) ───────────────────────────────────────────────────────────────────
+// R2-1: 끝 물음표 뒤의 채팅 꾸밈(‘^^’·‘:)’·‘ㅎㅎ’·그림 글자·하트·‘!’·‘~’)을 떼고 묻는 꼴을 본다 — 예산 안내, 예산 줄·기록 그대로(앞에는 전체 예산 600,000원·식비 예산 300,000원을 썼다).
+const R2_BUDGET_ASK = ["이번 달 예산이 60만원이야?^^", "이번 달 예산이 60만원이야? :)", "이번 달 예산이 60만원이야?ㅎㅎ", "이번 달 예산이 60만원이야?😅", "식비 예산 30만원이야?^^",
+  "식비 예산 30만원? ♡", "이번 달 예산이 60만원이야?!~"];
+await bothPlaces("R2-1 꾸밈 붙은 묻는 꼴", R2_BUDGET_ASK, async (fx, { where, room, item: text }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(firstLine(reply), "💰 예산 사용법", `R2-1 [${where}] ‘${text}’ = 예산 안내`), "R2-1");
+  check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.writes}|${budgetRows(fx).length}`, "0|0|0|0", `R2-1 [${where}] ‘${text}’: 쓰기 0·예산 줄 그대로`), "R2-1");
+});
+// R2-2: 수입 분류에만 ‘카페’ 가 있는 가계부의 ‘카페 예산’ 은 지출 분류(별칭 카페/간식)다 — 분류 물음 ‘카페 얼마’ 와 같은 후보·차례(앞에는 그 수입 분류에 예산을 써 ‘카페 얼마’ 가
+// 예산 없음). 지출 분류에 없는 이름(수입 분류 ‘용돈벌이’)은 예전처럼 그 이름(운영도 같음). 사용자 지출 분류 ‘카페’ 는 위 R1-2 그대로.
+await run("R2-2 수입 분류 이름", () => scene(async (fx) => {
+  const customs = [{ id: "cat-v229167-r22-cafe", household_id: "house-home", name: "카페", type: "income", sort_order: 100, created_at: "2026-12-01T00:00:00.000Z" },
+    { id: "cat-v229167-r22-side", household_id: "house-home", name: "용돈벌이", type: "income", sort_order: 101, created_at: "2026-12-01T00:00:00.000Z" }];
+  fx.db.accountbook_categories.push(...customs);
+  putSetting(fx, "custom_categories:house-home", JSON.stringify(customs));
+  const reset = snapshot(fx);
+  for (const where of WHERE) {
+    for (const [text, category, ask] of [["카페 예산 5만원", "카페/간식", true], ["카페예산 5만원", "카페/간식", true], ["카페 예산을 5만원으로 해줘", "카페/간식", true], ["용돈벌이 예산 5만원", "용돈벌이", false]]) {
+      reset();
+      const room = where === "방" ? await newRoom(fx) : "";
+      const reply = await say(fx, text, { room });
+      const rows = budgetRows(fx);
+      check(() => ok(firstLine(reply) === `✅ 2026-12 ${category} 예산을 설정했어요.` && rows.length === 1 && rows[0].category === category && Number(rows[0].amount) === 50000 && reply.added.length === 0,
+        `R2-2 [${where}] ‘${text}’ = ${category} 예산 (실제 ${firstLine(reply)} · ${JSON.stringify(rows.map((r) => r.category))})`), "R2-2");
+      if (!ask) continue;
+      const lines = (await say(fx, "카페 얼마", { room })).plain.split("\n");
+      check(() => ok(lines.includes("📊 이번 달 카페/간식 0원 · 0건") && lines.includes("예산 50,000원 · 50,000원 남음 (0%)"),
+        `R2-2 [${where}] ‘${text}’ 뒤 ‘카페 얼마’ = 카페/간식 한 장(예산 50,000원) (실제 ${lines.slice(0, 2).join(" ⏎ ")})`), "R2-2");
+    }
+  }
+}));
+// R2-3: 낸 말에 조사·꾸밈이 붙은 꼴(‘결제를 완료했어’·‘결제 다 했어’·‘결제가 됐어’)도 계획 꼴 뒤의 낸 말이다 — 운영처럼 저장(앞에는 계획 안내로 막혔다).
+await bothPlaces("R2-3 조사 붙은 낸 말", [["호텔 8만원으로 잡았고 카드로 결제를 완료했어", "카드"], ["호텔 8만원으로 잡았고 결제 다 했어", ""], ["호텔 8만원으로 잡았고 결제가 됐어", ""]],
+  async (fx, { where, room, item: [text, pay] }) => {
+    expectSaved(await say(fx, text, { room }), [[TODAY, "expense", 80000, undefined, pay]], `R2-3 [${where}] ‘${text}’`);
+  });
+// R2-4: 낸 말 바로 앞이 부정(‘안’·‘못’)이거나 보낸 것이 서류·글(‘신청서’·‘메일’ …)이면 낸 말이 아니다 — 계획 안내(앞에는 80,000원 지출로 저장 — 운영도 같음). 돈을 보낸 말은 그대로 저장.
+const R2_PLAN_ASK = askList(["호텔 8만원으로 잡았고 아직 안 냈어", "호텔 8만원으로 잡았고 신청서 보냈어", "호텔 8만원으로 잡았고 못 냈어", "호텔 8만원으로 잡았고 메일 보냈어", "호텔 8만원으로 잡았고 안 냄"]);
+await bothPlaces("R2-4 부정·서류의 낸 말", R2_PLAN_ASK, async (fx, { where, room, item: text }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(firstLine(reply), PLAN_HEAD, `R2-4 [${where}] ‘${text}’ = 계획 안내`), "R2-4");
+  expectAsk(reply, where, `R2-4 [${where}] ‘${text}’`, text);
+});
+await bothPlaces("R2-4 그대로 저장", [["호텔 8만원으로 잡았고 돈 보냈어", ""], ["호텔 8만원으로 잡았고 카드 긁었어", "카드"], ["호텔 8만원으로 잡았고 송금 완료", "계좌이체"]],
+  async (fx, { where, room, item: [text, pay] }) => {
+    expectSaved(await say(fx, text, { room }), [[TODAY, "expense", 80000, undefined, pay]], `R2-4 그대로 [${where}] ‘${text}’`);
+  });
+// R2-5: 끝 조각에 제 날짜 말이나 결제수단이 있으면 합계 꼬리가 아니라 따로 쓴 기록이다(해석기의 합계 빼기와 같은 조건) — 운영처럼 두 건(앞에는 총액 되묻기로 둘 다 막혔다).
+// 해석기가 앞 조각의 머리 날짜를 이어 붙인 조각(‘12/8 점심 8000, 계 9000’)과 결제수단이 앞 조각에만 있는 글은 그대로 총액 되묻기다.
+await bothPlaces("R2-5 제 날짜·결제수단의 끝 조각", [
+  ["어제 점심 8000 카드, 오늘 계 50000 계좌이체", [["2026-12-08", "expense", 8000, "점심", "카드"], [TODAY, "expense", 50000, "계", "계좌이체"]]],
+  ["어제 점심 8000, 어제 계 9000", [["2026-12-08", "expense", 8000, "점심", ""], ["2026-12-08", "expense", 9000, "계", ""]]],
+  ["점심 8000, 계 9000 카드", [[TODAY, "expense", 8000, "점심", ""], [TODAY, "expense", 9000, "계", "카드"]]],
+], async (fx, { where, room, item: [text, expected] }) => {
+  expectSaved(await say(fx, text, { room }), expected, `R2-5 [${where}] ‘${text}’`);
+});
+// R2-6: 글이 ‘= <끝 조각>’ 으로 끝나고 그 조각에 제 낱말이 없으면(줄을 바꾼 꼴도) 합계 말과 같다 — 합이 안 맞으면 총액 되묻기(앞에는 줄을 바꾼 꼴이 두 건 17,000원으로 저장 — 운영도 같음,
+// 한 줄 꼴은 맨 금액 되묻기). 합이 맞으면 해석기가 합계를 빼 앞 건만 저장한다(그대로).
+const R2_TOTAL_ASK = askList(["12/8 점심 8000, 계 9000", "점심 8000 카드, 계 9000", "커피 8000\n= 9000", "커피 8000\n=9000", "김밥 3000\n떡볶이 5000\n= 9000", "커피 8000 = 9000"]);
+await bothPlaces("R2-5·6 합계 꼬리 되묻기", R2_TOTAL_ASK, async (fx, { where, room, item: text }) => {
+  const reply = await say(fx, text, { room });
+  const shown = text.replace(/\n/g, "⏎");
+  check(() => eq(firstLine(reply), TOTAL_HEAD, `R2-5·6 [${where}] ‘${shown}’ = 총액 되묻기`), "R2-5·6");
+  expectAsk(reply, where, `R2-5·6 [${where}] ‘${shown}’`, text);
+});
+await bothPlaces("R2-6 그대로 저장", [["커피 8000\n= 8000", [[TODAY, "expense", 8000, "커피"]]], ["김밥 3000 떡볶이 5000 = 8000", [[TODAY, "expense", 3000, "김밥"], [TODAY, "expense", 5000, "떡볶이"]]]],
+  async (fx, { where, room, item: [text, expected] }) => {
+    expectSaved(await say(fx, text, { room }), expected, `R2-6 그대로 [${where}] ‘${text.replace(/\n/g, "⏎")}’`);
+  });
+// R2-7: 붙여 쓴 ‘…순대’ 는 정한 음식 겹말만 이름이다 — ‘벽 부순대’ 는 들은 말 안내(앞에는 50,000원 저장, 운영 = 들은 말 안내). 홀로 선 ‘순대’·정한 겹말은 그대로 저장(위 K6·R1-10).
+await bothPlaces("R2-7 들은 말", ["철거비 5만원 주면 벽 부순대", "창고 문 3만원이면 부순대"], async (fx, { where, room, item: text }) => {
+  const reply = await say(fx, text, { room });
+  check(() => ok(firstLine(reply) === "다른 사람에게 들은 말로 보여서 기록하지 않았어요." && reply.added.length === 0 && reply.writes === 0, `R2-7 [${where}] ‘${text}’ = 들은 말 안내 (실제 ${firstLine(reply)})`), "R2-7");
+});
+await bothPlaces("R2-7 음식 이름 저장", [["9000 병천순대", 9000, "병천순대"], ["12000 아바이순대", 12000, "아바이순대"], ["9000 찹쌀순대", 9000, "찹쌀순대"], ["5000 순대", 5000, "순대"]],
+  async (fx, { where, room, item: [text, amount, memo] }) => {
+    expectSaved(await say(fx, text, { room }), [[TODAY, "expense", amount, memo]], `R2-7 [${where}] ‘${text}’`);
+  });
+// R2-8: 맺음 글자 ‘끝’(‘결제끝’)도 낸 말이다 — 운영처럼 두 건(앞에는 결제수단 조각 되묻기). R2-9: 조사 글자는 그 뒤가 끝·빈칸·문장부호·서술어일 때만 낸 말이다 — ‘승인도장’·‘결제이력’ 은
+// 이름이라 결제수단 조각 되묻기(앞에는 세 건 30,500원 저장 — 운영도 같음). ‘결제로 김밥’ 은 그대로 낸 말(두 건).
+await bothPlaces("R2-8·9 그대로 저장", [
+  ["신한카드 5000 결제끝 점심 3000원", [[TODAY, "expense", 5000, undefined, "신한카드"], [TODAY, "expense", 3000, "결제끝 점심"]]],
+  ["카드 7000 결제로 김밥 3500", [[TODAY, "expense", 7000, undefined, "카드"], [TODAY, "expense", 3500, "결제로 김밥"]]],
+], async (fx, { where, room, item: [text, expected] }) => {
+  expectSaved(await say(fx, text, { room }), expected, `R2-8·9 [${where}] ‘${text}’`);
+});
+const R2_PAID = askList([["카드 7000 김밥 3500 승인도장 20000", "김밥 3500 카드", "카드"], ["카드 7000 김밥 3500 결제이력 20000", "김밥 3500 카드", "카드"]]);
+await bothPlaces("R2-9 결제수단 조각", R2_PAID, async (fx, { where, room, item: [text, example, pay] }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(firstLine(reply), "‘카드 7000’ 부분이 따로 쓴 돈 7,000원으로 읽혀서 저장하지 않았어요.", `R2-9 [${where}] ‘${text}’ 첫 줄`), "R2-9");
+  check(() => eq(JSON.stringify(exampleLine(reply)), JSON.stringify([example]), `R2-9 [${where}] ‘${text}’ 예문`), "R2-9");
+  expectAsk(reply, where, `R2-9 [${where}] ‘${text}’`, text);
+  expectSaved(await say(fx, example, { room }), [[TODAY, "expense", 3500, "김밥", pay]], `R2-9 [${where}] ‘${text}’ 의 예문 ‘${example}’`);
+});
+// R2-10: 취소 안내의 금액 예문은 원화 거래 금액이 하나로 정해질 때만이다 — 외화(통화 낱말 ‘유로’ 까지)·승인번호·카드 끝 번호인 글은 금액 없는 글(앞에는 ‘환불 100’·‘환불 123456’ 을 권해
+// 그대로 보내면 100원·123,456원 수입이 저장됐다). 원화 금액 하나인 글은 그대로 그 금액(위 K9).
+await bothPlaces("R2-10 금액 없는 취소 안내", ["호텔 100 유로 취소", "[Web발신]\n카드 승인 취소\n승인번호 123456"], async (fx, { where, room, item: text }) => {
+  const shown = text.replace(/\n/g, "⏎");
+  const reply = await say(fx, text, { room });
+  check(() => eq(reply.plain, cancelText(""), `R2-10 [${where}] ‘${shown}’ = 금액 없는 취소 안내`), "R2-10");
+  check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `R2-10 [${where}] ‘${shown}’: 저장·쓰기 없음`), "R2-10");
+});
+await withClock(TODAY, async () => {
+  const line = (text) => GUARDS.kakaoCancelNoticeTextV229167(text, TODAY).split("\n")[1];
+  const noAmount = cancelText("").split("\n")[1];
+  for (const [text, example] of [["호텔 100 유로 취소", ""], ["호텔 100유로 취소", ""], ["승인번호 123456 취소", ""], ["주문번호: 20231209 취소", ""], ["하나 1357 승인 취소", ""], ["잔액 50000 취소", ""],
+    ["택시 취소 3000", "환불 3000"], ["결제 취소 15000원", "환불 15000"]]) {
+    check(() => eq(line(text), example ? cancelText(example).split("\n")[1] : noAmount, `R2-10 모듈 ‘${text}’: ${example ? `예문 ‘${example}’` : "금액 없는 글"}`), "R2-10 모듈");
+  }
+});
+// R2-11: 원화 기호를 붙여 쓴 예산 말(‘식비 예산을₩80000’)은 띄어 쓴 꼴(‘식비 예산을 ₩80000’)과 같은 답이다 — 쓰기 0(앞에는 80,000원 지출로 저장).
+await bothPlaces("R2-11 원화 기호를 붙여 쓴 예산 말", ["식비 예산을₩80000", "식비 예산₩80000"], async (fx, { where, room, item: text }) => {
+  const reply = await say(fx, text, { room });
+  const spaced = await say(fx, text.replace("₩", " ₩"), { room });
+  check(() => ok(reply.plain === spaced.plain && firstLine(reply) === "등록된 카테고리를 찾지 못했어요." && reply.added.length + spaced.added.length === 0 && reply.writes + spaced.writes === 0,
+    `R2-11 [${where}] ‘${text}’ = 띄어 쓴 꼴과 같은 답·쓰기 0 (실제 ${firstLine(reply)} · ${savedView(reply.added)})`), "R2-11");
+});
+// R2-12: 점 수가 든 조각이 여럿이면 조각마다 본다 — 제 날짜 말 없는 조각(‘생수 1.5 3000’)의 점 수는 되묻기(앞에는 앞 조각의 날짜 말에 묻혀 1월 5일로 저장 — 운영도 같음).
+const R2_DOT_ASK = askList(["콜라 1.5 2800 1월 5일, 생수 1.5 3000", "1월 5일 콜라 1.5 2800, 생수 1.5 3000"]);
+await bothPlaces("R2-12 점 수가 든 조각마다", R2_DOT_ASK, async (fx, { where, room, item: text }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(firstLine(reply), dotHead("1.5", "1월 5일"), `R2-12 [${where}] ‘${text}’ 첫 줄`), "R2-12");
+  check(() => eq(JSON.stringify(exampleLine(reply)), JSON.stringify(["콜라 1.5L 2800"]), `R2-12 [${where}] ‘${text}’: 수량 예문 하나(날짜 예문 없음)`), "R2-12");
+  expectAsk(reply, where, `R2-12 [${where}] ‘${text}’`, text);
+});
+// R2-12: 앞 숫자 이름 뒤의 여는 괄호는 ‘(’·‘[’ 밖의 꼴(【·「 …)도, 2080 과 ‘치약’ 사이의 괄호 낱말 하나도 건넌다 — 되묻기(앞에는 1,664원·2,080원·4,000원 저장 — 운영도 같음).
+const R2_LEAD = askList([["1664 【블랑】", "1664", "1,664"], ["1664 「블랑」", "1664", "1,664"], ["2080 (미백) 치약", "2080", "2,080"], ["2080 [미백] 치약", "2080", "2,080"], ["사천 【짜장】", "사천", "4,000"]]);
+await bothPlaces("R2-12 앞 숫자 이름의 괄호", R2_LEAD, async (fx, { where, room, item: [text, token, amount] }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(firstLine(reply), `‘${token}’ 부분이 금액 ${amount}원으로 읽혀서 저장하지 않았어요.`, `R2-12 [${where}] ‘${text}’ 첫 줄`), "R2-12");
+  expectAsk(reply, where, `R2-12 [${where}] ‘${text}’`, text);
+  const reset = snapshot(fx);
+  await examplesSaveOne(fx, reset, reply, where, room, `R2-12 ‘${text}’`, [TODAY, TODAY]);
+});
+// R2-13: 긴 글의 판정 시간 — 붙여 쓴 금액 예산 후보가 여럿인 글(예산 낱말·설정 판정)과 같은 점 수를 되풀이한 글(저장 직전 안전망 전체). 길이 네 배에 시간 여덟 배 미만(두 배마다 약 2.8배
+// 미만 — 앞에는 길이의 제곱으로 늘어 네 배에 10~150배였다)이고 긴 글의 절대 시간도 상한 아래다(둘 다 본다). 아홉 번 × 다섯 회의 가운데값, 넘으면 두 번까지 다시 재어 가장 짧은 값을 쓴다
+// (다른 일에 밀린 한 구간의 잡음 — 길이의 제곱이면 다시 재도 넘는다). 해석기 시계는 TODAY(점 수 ‘12.5’ = 31일 안의 날 — 모든 점 수를 끝까지 보는 길).
+const cpuMedian = (fn) => { fn(); const runs = []; for (let i = 0; i < 9; i += 1) { const at = process.hrtime.bigint(); for (let k = 0; k < 5; k += 1) fn(); runs.push(Number(process.hrtime.bigint() - at) / 5e6); } return runs.sort((a, b) => a - b)[4]; };
+function cpuGrowth(label, smallFn, bigFn, absMs) {
+  let small = cpuMedian(smallFn), big = cpuMedian(bigFn);
+  for (let again = 0; again < 2 && !(big < small * 8 && big < absMs); again += 1) { small = Math.min(small, cpuMedian(smallFn)); big = Math.min(big, cpuMedian(bigFn)); }
+  check(() => ok(big < small * 8 && big < absMs, `R2-13 ${label}: 긴 글 ${big.toFixed(3)}ms · 짧은 글 ${small.toFixed(3)}ms — 여덟 배 미만이고 ${absMs}ms 미만`), "R2-13");
+}
+const fillTo = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n).trim();
+for (const [label, unit] of [["붙여 쓴 금액 예산", "식비예산30만원 "], ["조사 + 붙인 금액 예산", "예산이60만원이야 "], ["원화 기호 예산", "식비 예산을₩80000 "]]) {
+  const small = fillTo(unit, 335), big = fillTo(unit, 1340);
+  cpuGrowth(`${label} 낱말 판정(1,340자 · 335자)`, () => BUDGET.hasKakaoBudgetWordV229167(small), () => BUDGET.hasKakaoBudgetWordV229167(big), 20);
+  cpuGrowth(`${label} 설정 판정(1,340자 · 335자)`, () => BUDGET.parseDirectBudgetSetCommand(small), () => BUDGET.parseDirectBudgetSetCommand(big), 20);
+}
+await withClock(TODAY, async () => {
+  const fillDot = (unit, tail, n) => { let text = ""; while ((text + unit).length + tail.length <= n) text += unit; return text + tail; };
+  for (const [label, unit, tail] of [["같은 점 수 ‘1.5’", "1.5 ", "콜라 2800"], ["31일 안 점 수 ‘12.5’", "12.5 ", "콜라 2800"], ["괄호 점 수 ‘(1.5)’", "(1.5) ", "콜라 2800"]]) {
+    const small = fillDot(unit, tail, 122), big = fillDot(unit, tail, 487);
+    const smallRows = PARSER.parseMultipleTransactions(small, {}), bigRows = PARSER.parseMultipleTransactions(big, {});
+    cpuGrowth(`${label} 안전망(487자 · 122자)`, () => GUARDS.kakaoRecordGuardV229120(small, smallRows, TODAY), () => GUARDS.kakaoRecordGuardV229120(big, bigRows, TODAY), 8);
+  }
+});
+// R2-17: 그날 목록이 읽는 한도(앞의 500건)에 닿아 번호를 모르는 오래된 기록(그날 501번째)은 웹 가계부 ‘거래 내역’ 안내와 한도 줄이다(앞에는 ‘오늘기록’ 으로 번호를 확인하라고 했다 —
+// 그 목록에 없는 기록이다). 아무것도 바꾸지 않는다.
+await run("R2-17 그날 501번째 기록", () => fixedClockScene(async (fx) => {
+  const tpl = fx.db.transactions.find((r) => r.household_id === "house-home" && r.user_id === "user-bin" && !r.deleted_at);
+  const base = globalThis.__AB_QA_FIXED_NOW_MS - 8 * 24 * HOUR;
+  for (let i = 1; i <= 501; i += 1) {
+    const stamp = new Date(base + i * 1000).toISOString();
+    fx.db.transactions.push({ ...structuredClone(tpl), id: `tx-v229167-r217-${i}`, transaction_date: "2026-12-01", amount: 1000 + i, memo: `많은기록${i}`, raw_text: `많은기록${i} ${1000 + i}`, created_at: stamp, updated_at: stamp });
+  }
+  const reset = snapshot(fx);
+  for (const where of WHERE) {
+    for (const [text, word, verb] of [["방금 거 지워줘", "방금", "지워"], ["방금 거 5000원으로", "방금", "고쳐"], ["아까 거 카드로", "아까", "고쳐"]]) {
+      reset();
+      const room = where === "방" ? await newRoom(fx) : "";
+      const reply = await say(fx, text, { room });
+      check(() => eq(reply.plain.split("\n").slice(0, 4).join("\n"), [staleHead(word), "12월 1일 많은기록501 / 수입 1,501원 / 급여통장 / 급여",
+        `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${verb} 주세요.`, "※ 이 날 가계부 기록이 500건에 닿아 앞의 500건까지만 읽었어요. 뒤쪽 기록은 목록에 없을 수 있어요."].join("\n"),
+      `R2-17 [${where}] 그날 501번째 기록 ‘${text}’ = 웹 안내·한도 줄`), "R2-17");
+      check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `R2-17 [${where}] 그날 501번째 기록 ‘${text}’: 아무것도 바꾸지 않음`), "R2-17");
+    }
+  }
+}));
 
 // ── 원본: 새 안내 글은 한곳(상수 묶음)에, 취소 안내 글은 한 곳에서 정의해 두 길이 같이 쓴다 ─────────────────────────
 check(() => {
