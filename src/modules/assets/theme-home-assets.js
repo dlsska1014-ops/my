@@ -1,9 +1,9 @@
 // @build:imports-start
 import { accountbookAmountMaskClientMain } from "../client/lucian-e-mains.js";
 import {
-  explicitDateIntent, incomeNounEndV229166, moneyTokenSpans, parseMobileAmountText,
-  quickAmountCount, quickAmountFieldState, quickInputDate, quickLoanInterestIncome,
-  transactionTypeFromText,
+  cancelEndAskV229167, explicitDateIntent, incomeNounEndV229166, moneyTokenSpans,
+  parseMobileAmountText, quickAmountCount, quickAmountFieldState, quickInputDate,
+  quickLoanInterestIncome, transactionTypeFromText,
 } from "../client/shared-input-parsers.js";
 import {
   cleanInputMemo, detectInputPayment, foldInputWidth, foreignCurrencyAmountIn, inferInputCategory,
@@ -371,11 +371,12 @@ function homeHeaderClientMain() {
 function mobileHomeJsAsset() {
   if (!AB_MOBILE_HOME_JS_CACHE) {
     AB_MOBILE_HOME_JS_CACHE = [
-      quickAmountFieldState.toString(), moneyTokenSpans.toString(), quickAmountCount.toString(), transactionTypeFromText.toString(), quickLoanInterestIncome.toString(), incomeNounEndV229166.toString(), quickInputDate.toString(), explicitDateIntent.toString(), parseMobileAmountText.toString(),
+      quickAmountFieldState.toString(), moneyTokenSpans.toString(), quickAmountCount.toString(), transactionTypeFromText.toString(), quickLoanInterestIncome.toString(), incomeNounEndV229166.toString(), cancelEndAskV229167.toString(), quickInputDate.toString(), explicitDateIntent.toString(), parseMobileAmountText.toString(),
       // V22.9.79: 서버(nlu/*)와 같은 해석 함수 — 전각·띄어 쓴 금액 정리, 결제수단·분류·메모 판정(client/shared-input-nlu.js).
       // V22.9.95 R-20: 웹 빠른 입력이 외화 금액을 되묻는 판정(foreignCurrencyAmountIn)도 같은 본문을 받는다.
       // V22.9.165 W5: 대출 꼴 이자를 수입으로 고르지 않게 하는 판정(quickLoanInterestIncome — 위 줄)도 같은 본문을 받는다(컨트롤러가 typeof 로 먼저 본다).
       // V22.9.166 W1: 수입 명사로 끝나는 기록 꼴을 수입으로 고르는 판정(incomeNounEndV229166 — 위 줄)도 같은 본문을 받는다(서버 해석과 같은 답. 컨트롤러가 typeof 로 먼저 본다).
+      // V22.9.167 W1: ‘취소’ 로 끝나는 지출 글을 묻는 판정(cancelEndAskV229167 — 위 줄)도 같은 본문을 받는다(서버 해석과 같은 답. 컨트롤러가 typeof 로 먼저 본다).
       foldInputWidth.toString(), joinSpacedKoreanAmount.toString(), normalizeInputText.toString(), foreignCurrencyAmountIn.toString(), inputPaymentPatterns.toString(), detectInputPayment.toString(), inputPaymentNameIn.toString(), inferInputCategory.toString(), cleanInputMemo.toString(),
       rawMobileHomeInlineRuntime(),
       `(${mobileShellUiClientMain.toString()})();`,

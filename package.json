@@ -7,6 +7,7 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229167-type-words": "node validation/validate-v229167-type-words.mjs",
     "validate:v229166-kakao-guards": "node validation/validate-v229166-kakao-guards.mjs",
     "validate:v229166-income-words": "node validation/validate-v229166-income-words.mjs",
     "validate:v229165-kakao-fixes": "node validation/validate-v229165-kakao-fixes.mjs",

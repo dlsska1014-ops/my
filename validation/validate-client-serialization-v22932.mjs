@@ -38,6 +38,10 @@ const PAGE_GLOBALS = [
   { client: "quickSmartInputController", name: "quickLoanInterestIncome", providers: ["mobileHomeJsAsset"] },
   // V22.9.166 W1: 수입 명사로 끝나는 기록을 수입으로 고르기(서버 해석과 같은 함수). 홈 자산만 싣고, 컨트롤러는 typeof 로 먼저 본다(없는 화면에서는 예전처럼 동작).
   { client: "quickSmartInputController", name: "incomeNounEndV229166", providers: ["mobileHomeJsAsset"] },
+  // V22.9.167 W1: ‘취소’ 로 끝나는 지출 글의 구분 고르기(서버 해석과 같은 함수). 홈 자산만 싣고, 컨트롤러는 typeof 로 먼저 본다(없는 화면에서는 예전처럼 동작).
+  { client: "quickSmartInputController", name: "cancelEndAskV229167", providers: ["mobileHomeJsAsset"] },
+  // V22.9.167 W2: ‘환불’ 의 부정·대기 꼴의 구분 고르기 — 컨트롤러가 공용 구분 판정의 자세한 결과(reason)를 typeof 로 먼저 보고 부른다(두 런타임 모두 싣는다).
+  { client: "quickSmartInputController", name: "transactionTypeFromText", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },
 ];
 
 const program = parseModule(readFileSync(fileURLToPath(new URL("../src/index.js", import.meta.url)), "utf8"));

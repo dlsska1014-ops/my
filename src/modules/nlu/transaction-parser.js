@@ -1,5 +1,7 @@
 // @build:imports-start
-import { incomeNounEndV229166, moneyTokenSpans } from "../client/shared-input-parsers.js";
+import {
+  cancelEndAskV229167, incomeNounEndV229166, moneyTokenSpans,
+} from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
@@ -222,8 +224,13 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   }
   const out = [];
   const dropped = [];
+  // V22.9.167 W1·W2: 되묻기 답의 예문처럼 받은 글 전체 앞에 구분을 붙여(‘지출 점심 8000 커피 4500 취소’·‘수입 점심 8000 환불 신청 15000’) 여러 건 글을 다시 보내면, 구분 낱말은
+  // 첫 조각에만 붙어 ‘취소’ 로 끝나는 조각(type_confirmation "cancel_end")·‘환불’ 의 부정·대기 조각(type_confirmation_reason "refund")이 또 묻혔다 — 같은 되묻기가 되풀이됐다.
+  // 글이 구분 낱말로 시작하면(머리말 줄 ‘지출’ 포함) 이 두 판정이 묻는 조각만 그 구분을 앞에 붙여 다시 읽는다. 다른 조각·다른 되묻기(결제·승인 취소·앞 판의 구분 되묻기)는 앞 판 그대로다.
+  const leadType = (/^(수입|지출)(?=\s|$)/.exec(String(text || "").trim()) || [])[1] || "";
   for (const clause of clauses) {
-    const parsed = parseTransaction(clause, {}, true, original, entityGiven);
+    let parsed = parseTransaction(clause, {}, true, original, entityGiven);
+    if (leadType && parsed.ok && (parsed.type_confirmation === "cancel_end" || parsed.type_confirmation_reason === "refund")) parsed = parseTransaction(`${leadType} ${clause}`, {}, true, original, entityGiven);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) out.push({ ...parsed, raw_text: clause });
@@ -233,10 +240,18 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
-  const totalWord = /^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서)$/;
+  // V22.9.167 W3(합계 말 — 12-09 점검): 소계·total(TOTAL·Total)·홀로 선 ‘계’(끝 조각 메모 전체가 ‘계’ 일 때만 — ‘계란’·‘계좌’·‘계는’ 은 아니다)·화살표 ‘→’ 와 ‘해서’(앞 건이
+  // 둘 이상일 때)를 더한다 — ‘김밥 3000 떡볶이 5000 소계 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 합이 맞을 때만 빼는 조건은 그대로다(합이 안 맞는 글은 기록으로 남고
+  // 저장 직전 안전망이 받는다 — kakao/request-guards.js). 아래 두 목록은 안전망 사본 두 줄(KAKAO_GUARD_TOTAL_TAIL_WORD_V229166·KAKAO_GUARD_TOTAL_TAIL_ALL_V229166)과 글자까지 같다.
+  // 기호 ‘=’ 는 다듬기가 지워 끝 조각의 메모가 기본 분류 이름만 남는다 — 아래 equalTotal 이 따로 본다.
+  const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서|해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
-  if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  // V22.9.167 W3: 글이 ‘= <끝 조각>’ 으로 끝나고(‘김밥 3000 떡볶이 5000 = 8000’·‘김밥 3000 + 떡볶이 5000 = 8000’) 그 조각에 제 낱말이 없으면(메모가 기본 분류 이름) 합계 말과 같게 본다.
+  // ‘김밥=3000 떡볶이=5000’ 처럼 ‘=’ 뒤에 낱말이 있는 끝 조각은 아니다(제 낱말이 있다). 합이 맞을 때만 빼는 것은 위 낱말과 같다.
+  const equalTail = before.length ? /=\s*([^=]*)$/.exec(String(text || "").trim()) : null;
+  const equalTotal = !!equalTail && /^기타(?:지출|수입)$/.test(String(last.memo || "")) && equalTail[1].trim() === String(last.raw_text || "").trim();
+  if (before.length && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
@@ -543,6 +558,11 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
   const [inferredCategory, categoryBefore] = explicitCategory ? [explicitCategory, explicitCategory] : inferCategoryPairV229166(raw, type, bareMemo);
   const category = inferredCategory;
   const memo = /^기타(?:지출|수입)$/.test(bareMemo) ? cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, category) : bareMemo;
+  // V22.9.167 W1: 지출로 읽힌 글의 다듬은 메모가 ‘취소’ 꼴로 끝나면(‘취소 15000’·‘커피 4500 취소’·‘주문취소 15000’·‘취소했어 15000’ — client/shared-input-parsers.js
+  // cancelEndAskV229167, 웹 빠른 입력과 같은 함수) 결제·승인 취소처럼 저장하지 않고 묻는다. 위(금액 읽기 앞)의 결제·승인 취소와 달리 금액을 읽은 뒤의 표식(type_confirmation "cancel_end")으로
+  // 남긴다 — 카카오가 쓰는 parseMultipleTransactions 만 막고(카카오 type_cancel 답), 가져오기(import/flexible-import-parser.js)는 예전처럼 읽어 제 취소 확인 표시를 단다.
+  // 금액이 없는 글(‘취소’·‘방금 취소’)은 예전 답 그대로다. 구분을 엔티티로 받은 요청은 보지 않는다(결제·승인 취소 줄과 같다).
+  const cancelEnd = !entityType && type === "expense" && cancelEndAskV229167(raw, type);
 
   return {
     ok: true,
@@ -552,7 +572,9 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
     memo,
     payment_method: paymentMethod,
     transaction_date: transactionDate,
-    ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : {}),
+    ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : cancelEnd ? { type_confirmation: "cancel_end" } : {}),
+    // V22.9.167 W2: 구분 되묻기의 까닭이 ‘환불’ 의 부정·대기 꼴이면 그 까닭을 함께 남긴다(여러 건 글의 머리 구분 — parseMultipleTransactionsPlainV229122). 저장 칸은 아니다.
+    ...(typeDetail && typeDetail.ambiguous && typeDetail.reason ? { type_confirmation_reason: typeDetail.reason } : {}),
     ...(incomeNounEnd ? { type_reason: "income_noun_end" } : {}),
     ...(categoryBefore !== category ? { category_before: categoryBefore } : {}),
   };

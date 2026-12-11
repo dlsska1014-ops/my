@@ -3,9 +3,12 @@ import { boundedRuntimeNumber, rememberOpsEvent } from "../runtime/ops-telemetry
 import { HTML_HEADERS } from "../runtime/config-readiness.js";
 import { appName } from "../public/site-config.js";
 import {
-  explicitDateIntent, moneyTokenSpans, quickLoanInterestIncome,
+  cancelEndAskV229167, explicitDateIntent, moneyTokenSpans, quickLoanInterestIncome,
+  transactionTypeFromText,
 } from "../client/shared-input-parsers.js";
-import { foldInputWidth, foreignCurrencyAmountIn } from "../client/shared-input-nlu.js";
+import {
+  foldInputWidth, foreignCurrencyAmountIn, normalizeInputText,
+} from "../client/shared-input-nlu.js";
 import {
   claimOperationLease, operationLeaseOwner, releaseOperationLease, safeError,
   withHouseholdDatabaseLease,
@@ -310,10 +313,14 @@ async function handleAdminAddTransaction(request, env) {
   // V22.9.93 Q-2: 문장 판정은 해석기와 같은 글자를 읽는다. 미리 보기는 ‘월세 1.200.000원’을 읽는데 여기는 원문을 봐서 ‘금액 없음’으로 막혔다.
   // V22.9.93 Q-72: 화면 미리 보기(readLine)와 같이 목록 표식을 뗀다. ‘- 4500원 커피’ 를 화면은 저장할 수 있다고 보여 주고 여기서는 음수로 읽어 막았다.
   const smartText=foldInputWidth(String(form.get("raw_text") || "")).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/,"");
-  if (/(?:결제|승인)\s*취소/.test(smartText) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(smartText) && form.get("quick_manual_type")!=="1") {
+  // V22.9.167 W1: ‘취소’ 로 끝나는 지출 글(cancelEndAskV229167 — 카카오 해석·화면 빠른 입력과 같은 함수)도 결제·승인 취소와 같이 막는다(구분을 손으로 고르지 않았으면).
+  if (((/(?:결제|승인)\s*취소/.test(smartText) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(smartText)) || cancelEndAskV229167(smartText, txType)) && form.get("quick_manual_type")!=="1") {
     const err="취소 내역은 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
     return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err}),transactionAddRedirectExtras(form,{err},"error")));
   }
+  // V22.9.167 W2: ‘환불’ 의 부정·대기 꼴(‘환불 불가 15000’·‘환불 신청 15000’ — transactionTypeFromText 의 { detail: true } 결과 reason "refund", 카카오는 구분 되묻기)은
+  // 구분을 손으로 고르지 않았으면 저장하지 않는다. 예전 화면(배포 전에 열어 둔 1년 캐시 스크립트)은 이 글에 수입을 미리 골라 보낸다.
+  if ((transactionTypeFromText(normalizeInputText(smartText), [], { detail: true }) || {}).reason === "refund" && form.get("quick_manual_type")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"refund_type_required"}),transactionAddRedirectExtras(form,{err:"refund_type_required"},"error")));
   // V22.9.165 W5(F-27 — AGY b-kakao-nlu 10번): 화면 빠른 입력과 같은 판정으로 서버도 막는다. 외화 금액(기호·코드·띄어 쓴 통화 낱말 — foreignCurrencyAmountIn 의 { words: true },
   // 카카오 기록 되묻기와 같은 판정)은 금액 칸을 손으로 채우지 않았으면, 수입으로 고른 대출 꼴 이자(quickLoanInterestIncome)는 구분을 손으로 고르지 않았으면 저장하지 않는다.
   // 예전 화면(배포 전에 열어 둔 1년 캐시 스크립트)은 이 판정을 몰라 ‘호텔 100 유로’ 를 100원으로, ‘마통 이자 30000원’ 을 수입으로 보냈다. 돌아간 화면은 새 스크립트가 같은 안내를 보인다.
