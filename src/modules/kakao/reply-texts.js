@@ -190,6 +190,47 @@ function kakaoSkillSafeFallbackText(origin = "") {
   ].join("\n");
 }
 
+// V22.9.167 K8 M(12-09 후보 재현 — 사용자 결정 6, 2026-12-11): 안내가 없던 말(백업·엑셀·탈퇴·초기화·분류 바꾸기·문의·로그인)의 안내 글. 사용자 확인 전 초안이라 글만
+// 바꿀 수 있게 이 한곳에 모은다(판 폴더 M-TEXTS.txt). 안내만 한다 — 어떤 말도 지우거나 바꾸는 일로 잇지 않는다(‘전체 삭제’·‘데이터 삭제’·‘초기화’ 포함, 단추도 없음).
+// 화면 이름·주소는 지금 코드에 있는 그대로다:
+//   백업 = /my/backup(제목 ‘백업/가져오기’, ‘백업 다운로드’ 절의 ‘CSV 다운로드’ — my/backup-import.js)
+//   계정 탈퇴 = 화면 기능 없음(개인정보처리방침에 적힌 문의 경로 — kakaoDataPolicyText·/contact 와 같은 사실, 웹 계정 화면에는 탈퇴 칸이 없다)
+//   기록 지우기 = ‘삭제 NN번’(번호는 ‘오늘기록’), 가계부 전체 삭제 = 만든 사람만 ‘가계부 전환·관리’(/my/households — my/households-lifecycle.js ‘가계부 영구 삭제’)
+//   분류 = ‘수정 NN번 분류 …’ 와 키워드 화면(/my/settings?view=keywords → /keyword-guide ‘키워드 안내·설정’ — kakaoKeywordGuideText 와 같은 주소·단추 이름)
+//   문의 = /contact(‘문의 안내’ — public/guide-content.js), 로그인 이름·비밀번호 = /my/backup-login(‘내 계정·보안’)
+// 주소 줄 바로 앞 줄이 링크 단추 이름이다(response-builders.js kakaoTextLinks — 14자 이하·문장부호 없음). 주소를 모르면(origin 없음) 그 두 줄을 뺀다. 예문은 ‘예) ’ 로
+// 시작하는 줄에 따로 둔다 — 단톡방 답은 그 줄에 봇 부르기를 넣는다(response-builders.js KAKAO_GROUP_HINT_LEAD_LINE_V229134).
+const KAKAO_HELP_TOPIC_TEXTS_V229167 = Object.freeze({
+  backup: Object.freeze({ lines: ["기록 백업은 웹 가계부의 ‘백업/가져오기’ 화면에서 CSV 파일로 받을 수 있어요."], link: ["백업 화면 열기", "/my/backup"] }),
+  account: Object.freeze({ lines: ["화면에서 바로 하는 계정 탈퇴 기능은 없어요.", "개인정보 삭제는 개인정보처리방침에 적힌 문의 경로로 요청해 주세요."], link: ["개인정보처리방침", "/privacy"] }),
+  reset: Object.freeze({ lines: ["카카오톡에서는 기록을 번호로 한 건씩 지워요. 번호는 ‘오늘기록’ 으로 확인해 주세요.", "예) 삭제 01번", "가계부 전체 삭제는 만든 사람만 웹의 ‘가계부 전환·관리’ 화면에서 할 수 있어요."], link: null }),
+  category: Object.freeze({ lines: ["저장한 기록의 분류는 번호로 바꿀 수 있어요.", "예) 수정 01번 분류 외식", "낱말마다 들어갈 분류는 웹 가계부 키워드 화면에서 정할 수 있어요."], link: ["키워드 화면 열기", "/my/settings?view=keywords"] }),
+  contact: Object.freeze({ lines: ["문의는 웹의 ‘문의 안내’ 화면에 적힌 경로로 보내 주세요."], link: ["문의 안내", "/contact"] }),
+  login: Object.freeze({ lines: ["웹 가계부 로그인 이름과 비밀번호는 ‘내 계정·보안’ 화면에서 정하거나 바꿀 수 있어요."], link: ["내 계정·보안", "/my/backup-login"] }),
+});
+// 받는 말: 금액 없는 정확한 꼴만(끝 물음표·마침표는 뗀다). 이 꼴의 말은 예전에 못 알아들음·기록 안내·고치는 말 안내로 끝났다 — 앞서 다른 답을 받던 말(‘분류 설정’ = 키워드
+// 안내, ‘기록 삭제’ = 수정 안내 등)은 부르는 곳이 그 답을 먼저 보므로 그대로다. 고치는 말의 칸 이름·명령 낱말로 시작하는 ‘X 분류’ 는 분류 물음으로 보지 않는다.
+const KAKAO_HELP_TOPIC_ASK_TAIL_V229167 = "(?:\\s?(?:방법|하는\\s?(?:법|방법)|어떻게\\s?(?:해|해요|하나요|하지|하죠)|하고\\s?싶어요?|하기|할래(?:요)?|해\\s?줘(?:요)?))?";
+const KAKAO_HELP_TOPIC_MATCH_V229167 = Object.freeze([
+  ["backup", new RegExp(`^(?:(?:데이터|기록|내역)\\s?)?(?:백업|내보내기|엑셀|csv)(?:\\s?파일)?(?:\\s?(?:다운로드|다운|받기)|${KAKAO_HELP_TOPIC_ASK_TAIL_V229167})$|^(?:엑셀|csv)(?:\\s?파일)?(?:로|으로)\\s?(?:내보내기|받기|받고\\s?싶어요?|다운로드|다운|저장)$`, "i")],
+  ["account", new RegExp(`^(?:(?:회원|계정)\\s?)?탈퇴${KAKAO_HELP_TOPIC_ASK_TAIL_V229167}$|^계정\\s?(?:삭제|지우기|없애기)${KAKAO_HELP_TOPIC_ASK_TAIL_V229167}$`)],
+  ["reset", new RegExp(`^(?:(?:데이터|기록|내역|가계부)\\s?)?(?:전체|전부|모두)\\s?삭제(?:\\s?해\\s?줘(?:요)?)?$|^(?:데이터|가계부)\\s?(?:삭제|지우기)(?:\\s?해\\s?줘(?:요)?)?$|^(?:(?:데이터|기록|가계부)\\s?)?초기화${KAKAO_HELP_TOPIC_ASK_TAIL_V229167}$`)],
+  ["category", new RegExp(`^(?:카테고리|분류)(?:\\s?(?:변경|수정|추가|목록|바꾸기|바꾸고\\s?싶어요?|바꿔\\s?줘(?:요)?|보기|보여\\s?줘(?:요)?)${KAKAO_HELP_TOPIC_ASK_TAIL_V229167})?$|^(?!(?:금액|가격|내용|분류|카테고리|결제수단|날짜|메모|지출자|수입자|구분|수정|삭제|복구)(?:은|는|이|가)?(?:\\s|$))[^\\s\\d][^\\s\\d]{0,19}(?:은|는|이|가)?\\s?(?:(?:무슨|어떤|어느)\\s?(?:분류|카테고리)(?:야|예요|에요|임|일까|인가요?)?|(?:분류|카테고리)(?:\\s?(?:뭐야|뭐예요|뭐에요|뭐임|뭘까))?|어디로\\s?분류(?:돼|돼요|되나요?|되는지|됨)?)$`)],
+  ["contact", /^(?:문의(?:\s?(?:하기|방법|처|하고\s?싶어요?))?|고객\s?센터|고객\s?문의)$/],
+  ["login", /^(?:웹\s?)?(?:로그인|비밀번호|비번)(?:\s?(?:방법|하는\s?법|변경|바꾸기|설정))?$/],
+]);
+function kakaoHelpTopicV229167(utterance = "", origin = "") {
+  const t = normalizeText(stripKakaoBotMention(String(utterance || ""))).replace(/\s*[?？!.~]+$/, "").trim();
+  if (!t || t.length > 40) return null;
+  const hit = KAKAO_HELP_TOPIC_MATCH_V229167.find(([, pattern]) => pattern.test(t));
+  if (!hit) return null;
+  const { lines, link } = KAKAO_HELP_TOPIC_TEXTS_V229167[hit[0]];
+  const base = String(origin || "").replace(/\/+$/, "");
+  return { topic: hit[0], text: [...lines, ...(link && base ? [link[0], base + link[1]] : [])].join("\n") };
+}
+// 안내 답의 바로답(도움말 하나 — 지우거나 바꾸는 단추를 달지 않는다).
+const KAKAO_HELP_TOPIC_QUICK_V229167 = Object.freeze([["도움말 보기", "도움말 보기"]]);
+
 // V22.9.148: 글과 함께 어떤 갈래의 답인지(kind)를 돌려준다 — 관제가 못 알아들음(no_match)·금액 없음(no_amount)·단추 이름만(button_label)·
 // 이름·초대 안내(hint)를 따로 센다(runtime/ops-telemetry.js markKakaoNluOutcomeV229148). 답 글은 그대로다.
 function kakaoNoMatchGuideText(utterance = "", origin = "") {
@@ -203,6 +244,9 @@ function kakaoNoMatchGuideText(utterance = "", origin = "") {
       "예) 수입 지원금 30만원",
     ].join("\n") };
   }
+  // V22.9.167 K8 M: 안내가 없던 말(위 KAKAO_HELP_TOPIC_TEXTS_V229167)은 그 일의 안내로 답한다(관제 갈래 hint — 이름·초대 안내와 같다).
+  const topicV229167 = kakaoHelpTopicV229167(utterance, origin);
+  if (topicV229167) return { kind: "hint", text: topicV229167.text, topic: topicV229167.topic };
   if (/(닉네임|별명|표시명|내 이름|이름 수정|이름 변경)/.test(t)) {
     return { kind: "hint", text: [
       "이 가계부에서 표시할 이름을 바꾸려는 것으로 이해했어요 😊",
@@ -327,7 +371,9 @@ function kakaoForeignAmountText(origin = "") {
 function kakaoNoMatchGuide(utterance = "", origin = "") {
   if (isKakaoGreetingUtterance(utterance)) return { ...kakaoGreetingReply(utterance), kind: "greeting" };
   const nlu = detectKakaoNaturalIntent(utterance);
-  const { text, kind } = kakaoNoMatchGuideText(utterance, origin);
+  const { text, kind, topic } = kakaoNoMatchGuideText(utterance, origin);
+  // V22.9.167 K8 M: 안내 글은 아래 이름·초대·예산·가계부 안내가 덮지 않는다(‘가계부 초기화’ 는 가계부 고르기 안내가 아니라 지우기 안내).
+  if (topic) return { text, quickReplies: KAKAO_HELP_TOPIC_QUICK_V229167, kind };
   if (nlu.intent === "MEMBER_ALIAS_CHANGE") return { text, quickReplies: [["이름설정", "이름설정"], ["취소", "취소"]], kind };
   if (["INVITE_CODE_SHOW","INVITE_MEMBER"].includes(nlu.intent) || /(초대|코드|구성원|멤버)/.test(nlu.normalized)) {
     return { text, quickReplies: [["초대코드", "초대코드"], ["코드로 참여", "초대코드로 참여"]], kind };
@@ -498,10 +544,11 @@ function kakaoDataPolicyText(origin = "") {
 }
 // @build:exports-start
 export {
-  detectKakaoAmbiguity, formatMessage, formatMessageText, groupLabel, isMissingCategory,
-  isMissingPayment, kakaoAmbiguityGuide, kakaoBrandGuideText, kakaoBudgetGuideText,
-  kakaoDataPolicyText, kakaoEditSimpleGuideText, kakaoForeignAmountText, kakaoInputExampleText,
-  kakaoKeywordGuideText, kakaoNoMatchGuide, kakaoOpenBuilderGuideText, kakaoReserveSimpleGuideText,
-  kakaoSkillSafeFallbackText, mergedOptions, renderGroupOptions, renderQualityOptions,
+  KAKAO_HELP_TOPIC_QUICK_V229167, detectKakaoAmbiguity, formatMessage, formatMessageText,
+  groupLabel, isMissingCategory, isMissingPayment, kakaoAmbiguityGuide, kakaoBrandGuideText,
+  kakaoBudgetGuideText, kakaoDataPolicyText, kakaoEditSimpleGuideText, kakaoForeignAmountText,
+  kakaoHelpTopicV229167, kakaoInputExampleText, kakaoKeywordGuideText, kakaoNoMatchGuide,
+  kakaoOpenBuilderGuideText, kakaoReserveSimpleGuideText, kakaoSkillSafeFallbackText, mergedOptions,
+  renderGroupOptions, renderQualityOptions,
 };
 // @build:exports-end

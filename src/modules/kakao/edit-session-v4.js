@@ -530,7 +530,7 @@ function parseKakaoDeleteCommandV4(text = "") {
   if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError };
   // V22.9.93 Q-25: ‘방금 거 지워줘’·‘방금꺼 삭제’·‘마지막 거 삭제해줘’·‘아까 거 삭제’·‘최근 기록 삭제’ 도 ‘방금 삭제’ 다(지운 기록은 ‘복구’ 로 되돌린다). ‘취소’ 는 지우지 않고 안내한다(isUndoCommand).
   if (KAKAO_LATEST_DELETE_V4.test(body)) {
-    return { seq: 0, latest: true, date, prefix, dateError };
+    return { seq: 0, latest: true, latestWord: kakaoLatestWordV229167(body), date, prefix, dateError };
   }
   return null;
 }
@@ -590,6 +590,7 @@ function parseKakaoEditCommandV4(text = "") {
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
   let seq = 0;
   let latest = false;
+  let latestWord = "";
   let rest = "";
   // V22.9.93 Q-24: ‘01번을 12000원으로 수정’ 의 조사도 받는다. Q-45: ‘1번 기록 수정’·‘1번 거 금액 5000원’ 의 ‘기록’·‘거’ 도 번호의 일부다.
   const m = body.match(/^수정\s*(\d{1,2})(?:\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를)?\s*|\s+|$)(.*)$/) || body.match(/^(\d{1,2})\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를|(?:은|는)(?=\s|$))?\s*(.*)$/);
@@ -598,6 +599,7 @@ function parseKakaoEditCommandV4(text = "") {
     rest = m[2] || "";
   } else if ((KAKAO_LATEST_HEAD_V4.test(body) && /(수정|변경|바꿔|고쳐|금액|가격|분류|카테고리|결제수단|내용|메모|날짜|일자|지출자|결제자|수입자|구분)/.test(body)) || KAKAO_LATEST_AMOUNT_EDIT_V4.test(body) || KAKAO_LATEST_VALUE_EDIT_V4.test(body)) {
     latest = true;
+    latestWord = kakaoLatestWordV229167(body);
     // V22.9.93 Q-73: 낱말 경계를 본다(‘방금 거래 수정’ 의 ‘거’ 만 떼고 ‘래’ 를 내용으로 물었다).
     rest = body.replace(/^(방금|아까|최근|마지막)\s*(?:(?:거래(?:\s*내역)?|내역|거|것|건|꺼|기록|입력)(?=\s|을|를|$)(?:을|를)?)?\s*/, "");
   } else {
@@ -623,7 +625,14 @@ function parseKakaoEditCommandV4(text = "") {
   if (named) rest = `금액 ${named[1].trim()}`;
   // ‘로’ 는 고치는 말이 있을 때만 조사다(Q-70, edit-state-machine 의 stripKakaoEditDirection).
   const directed = verbless !== fieldRest || /으로$/.test(verbless);
-  return { seq, latest, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: normalizeText(rest), multi, namedWord, directed };
+  return { seq, latest, latestWord, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: normalizeText(rest), multi, namedWord, directed };
+}
+
+// V22.9.167 K4(E — 12-09 후보 재현, 사용자 결정 1): 마지막 기록을 가리키는 말 가운데 무엇으로 시작했는가(‘방금’·‘아까’·‘최근’·‘마지막’ — 날짜 머리를 뗀 글).
+// 대상 고르기(edit-flow-v4.js resolveKakaoEditTargetRowV4)가 ‘방금·아까’ 일 때만 저장 시각(24시간)을 본다 — ‘마지막·최근’ 은 예전처럼 마지막 저장 기록이다.
+function kakaoLatestWordV229167(text = "") {
+  const m = /^(방금|아까|최근|마지막)/.exec(stripKakaoEditDatePrefixV4(normalizeText(text)));
+  return m ? m[1] : "";
 }
 
 function isKakaoTransactionSpenderChangeCommand(text = "") {
@@ -976,12 +985,13 @@ export {
   kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
   kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
   kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
-  kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
-  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoSavedBulkRowLineV229148,
-  kakaoSavedRowLineV229148, parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165,
-  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162,
-  parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue, postgrestQuotedValueV22979,
-  readKakaoEditUndoItemsV4, resolveKakaoEditDateV4, saveKakaoEditSessionV4,
-  stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
+  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
+  kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148, parseKakaoCategoryStepOpenV229165,
+  parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
+  postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
+  saveKakaoEditSessionV4, stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
+  writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end

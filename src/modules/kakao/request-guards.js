@@ -28,7 +28,7 @@ import {
   isKakaoFlowCancelCommand, isKakaoGuidedCommand, isKakaoStartCommand,
 } from "./guided-flow-state.js";
 import {
-  isKakaoReservedCreateFlowReply, parseKakaoSummaryRange,
+  hasKakaoBudgetWordV229167, isKakaoReservedCreateFlowReply, parseKakaoSummaryRange,
 } from "./household-budget-commands.js";
 import { normalizeKakaoButtonLabel } from "./skill-handler.js";
 import { parseKakaoSeparatePurchaseCommand } from "./separate-purchase.js";
@@ -70,6 +70,9 @@ function stripLeadingCommand(text = "") {
   // 명령어만 보낸 "기록하기"는 그대로 두어 기록 방법 안내로 간다.
   // "수정 01번 금액 13000원" → "01번 금액 13000원"
   const m = t.match(/^\/?(기록하기|입력하기|기록|입력)(?:\s*[:：]\s*|\s+)(.+)$/i);
+  // V22.9.167 K8 L: ‘기록 보여줘’·‘기록 보기’·‘기록 알려줘’ 는 기록 머리 + 글이 아니라 최근 내역 물음이다(simple-commands.js isRecentCommand) — 머리를 떼면 ‘보여줘’ 만 남아
+  // 못 알아들음이었다. 뒤가 그 말 하나뿐일 때만 그대로 둔다.
+  if (m && /^기록$/i.test(m[1]) && /^(?:보여\s?줘(?:요)?|보기|알려\s?줘(?:요)?)$/.test(m[2].trim())) return t.trim();
   if (m) return m[2].trim();
   // V22.9.93 Q-79: ‘수정’ 을 떼면 ‘1번 커피 5000원’ 이 ‘1번 국도 8000원’ 같은 기록과 같아져 메모 ‘1번 커피’ 로 저장됐다. ‘수정 01번 …’ 처럼 두 자리로 맞춰 고치는 말로 남긴다.
   const e = t.match(/^\/?수정\s+(\d{1,3}\s*번.+)$/i);
@@ -162,6 +165,10 @@ function isStrongKakaoTransactionInput(text = "", parsedList = []) {
 // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록 자동 준비는 "밥 4500원", "물 1000원"처럼 한 글자 내용도 받는다. 강한 입력
 // 판정(내용 두 글자 이상)은 그대로 두고, 단위(원)가 분명한 한 건짜리 기록만 더 받는다. 첫 기록 자동 준비 자리에서만 쓴다.
 function isKakaoFirstRecordInput(text = "", parsedList = []) {
+  // V22.9.167 K1(A — 12-09 후보 재현): 예산 낱말이 조사·붙여 쓴 이름과 함께 든 말(‘예산을 100만원으로’·‘식비예산은 30만원’ — household-budget-commands.js
+  // hasKakaoBudgetWordV229167)은 강한 기록 입력이어도 기록으로 저장하는 길(1:1 첫 기록·방 기록·저장 지점 자동 고름 — skill-handler.js firstRecordInput)로 보내지 않는다.
+  // 그 말은 예산 처리기가 받는다(설정 또는 예산 안내 — 기록 저장 없음). 강한 기록 입력 판정(위)은 예전 그대로라 길 고르기 읽기·열린 수정 창·명령 관문은 예전과 같다.
+  if (hasKakaoBudgetWordV229167(normalizeText(stripLeadingCommand(text)))) return false;
   if (isStrongKakaoTransactionInput(text, parsedList)) return true;
   const raw = normalizeText(stripLeadingCommand(text));
   if (!raw || !Array.isArray(parsedList) || parsedList.length !== 1) return false;
@@ -780,11 +787,18 @@ const KAKAO_GUARD_PLAN_MOVE_END_V229120 = /(?:(?:(?<![가-힣])(?:낼|보낼|넣
 // — 조정자 결정으로 유지(V22.9.120 후속 2). V22.9.120 후속 3: 숫자 뒤에 돈이 아닌 단위가 붙으면 금액이 아니다(‘다이어트 목표 5kg 달성 기념 케이크 32000원’·‘목표 30%’·‘목표 3번’·걸음 수 ‘목표 10만보’).
 // 단위 앞의 만·천도 함께 본다(‘10만보’ 를 ‘10’ 까지만 금액으로 읽고 넘어가지 않게). ‘일’ 은 빼지 않는다: 해석기가 ‘목표 3일 …’ 의 ‘3일’ 을 날짜(이번 달 3일)로
 // 읽으므로 예전처럼 막는다. ‘1만 걸음’ 처럼 띄어 쓴 걸음 수도 해석기가 10000원 기록으로 읽으므로 막는다.
-const KAKAO_GUARD_PLAN_GOAL_AMOUNT_V229120 = new RegExp(String.raw`목표\s*(?:금액|액)?\s*(?:은|는|이|가)?\s*${KAKAO_GUARD_AMOUNT_V229120}(?![\d,.]|\s*[A-Za-z%㎏㎞]|[만천]?(?:번|회|개|명|등|위|권|층|살|점|시간|분|주|개월|년|키로|킬로|칼로리|프로|퍼센트|보))`);
+// V22.9.167 K2(D — 12-09 후보 재현): 목표 뒤 조사에 을·를도 받는다(‘저축 목표를 100만원으로’·‘목표 금액을 100만원으로’ 가 100만원 기록으로 저장됐다).
+const KAKAO_GUARD_PLAN_GOAL_AMOUNT_V229120 = new RegExp(String.raw`목표\s*(?:금액|액)?\s*(?:은|는|이|가|을|를)?\s*${KAKAO_GUARD_AMOUNT_V229120}(?![\d,.]|\s*[A-Za-z%㎏㎞]|[만천]?(?:번|회|개|명|등|위|권|층|살|점|시간|분|주|개월|년|키로|킬로|칼로리|프로|퍼센트|보))`);
+// 낱말이 있는 글만 금액 꼴을 본다(긴 숫자 글에서 금액 꼴을 자리마다 다시 맞춰 보지 않게).
+const KAKAO_GUARD_PLAN_SET_WORD_V229167 = /(?:으로|로)\s?(?:정함|정했|정하기로|잡았|잡음|잡기로|하기로)/;
+// 금액 꼴은 ‘100만원’·‘30만 원’·‘삼십만원’ 처럼 단위 둘(만·천 + 원)까지 받는다(KAKAO_GUARD_AMOUNT_V229120 은 단위 하나라 ‘100만원으로’ 에 닿지 못한다).
+// 숫자 줄·한글 수 줄의 첫 글자에서만 맞춰 본다(긴 숫자 줄에서 자리마다 다시 훑지 않게).
+const KAKAO_GUARD_PLAN_SET_AMOUNT_V229167 = new RegExp(String.raw`(?:(?<![\d,.])\d[\d,]*(?:\.\d+)?\s?(?:[만천]\s?)?원?|(?<![일이삼사오육칠팔구십백천만억])[일이삼사오육칠팔구십백천만억]*[십백천만억]\s?원?)\s?(?:으로|로)\s?(?:정함|정했|정하기로|잡았|잡음|잡기로|하기로)`);
 // 전해 들은 말: 조각 끝이 ‘…이래·…하래·…라던데·…준대’ 꼴일 때만 본다. ‘…더라고’ 는 직접 겪은 일이라 보지 않고(‘15000원 나오더라고’),
 // ‘시켰는대’ 처럼 ‘는데’ 를 잘못 친 말은 끝난 기록 서술어로 읽혀 걸리지 않는다.
 const KAKAO_GUARD_HEARSAY_V229120 = /(?:이래|하래|래요|라던데|다던데|라더라|다더라|라네|다네)$/;
 const KAKAO_GUARD_PRICE_RANGE_V229120 = /(?:원|[\d일이삼사오육칠팔구십백천만억]\s*[십백천만억])\s*대(?:요|여)?$/;
+const KAKAO_GUARD_HEARSAY_NAME_V229167 = /(?:순대|현대|군대|건대|연대|인대|근대)요?$/;
 function kakaoGuardHearsayEndV229120(piece) {
   const t = kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(piece));
   if (KAKAO_GUARD_HEARSAY_V229120.test(t)) return true;
@@ -792,6 +806,9 @@ function kakaoGuardHearsayEndV229120(piece) {
   if (!m) return false;
   // 값의 범위(‘3만원대’·‘1만원대요’·‘10만대’)는 전해 들은 말이 아니다(V22.9.120 후속 3 — ‘원’·‘만’ 도 받침이 ㄴ 이라 ‘준대’ 와 같은 꼴로 읽혔다).
   if (KAKAO_GUARD_PRICE_RANGE_V229120.test(t)) return false;
+  // V22.9.167 K6(N — 12-09 후보 재현): ‘ㄴ 받침 + 대’ 로 끝나는 이름(순대·현대·군대·건대·연대·인대·근대)은 전해 들은 말이 아니다(‘5000 순대’·‘주유 50000 현대’·
+  // ‘택시 15000 건대’ 가 ‘다른 사람에게 들은 말’ 로 막혔다). ‘준대·낸대·올린대’ 는 그대로 막는다.
+  if (KAKAO_GUARD_HEARSAY_NAME_V229167.test(t)) return false;
   const code = m[1].charCodeAt(0) - 0xAC00;
   return code >= 0 && code < 11172 && code % 28 === 4; // 준대·간대·는대 — 받침 ㄴ + 대
 }
@@ -807,6 +824,9 @@ function kakaoGuardNotRecordV229120(text, rows, today) {
   // 두 건 이상으로 읽힌 말에 계획 꼴(‘1억 모으기 목표 시작! 첫 입금 100만원’ → 1억·100만원 두 건)이 있으면 목표 금액이 기록으로 들어가므로 끝난 서술어가 있어도 막는다
   // — 조정자 결정으로 유지(V22.9.120 후속 2).
   let plan = (quiet || (notFuture && rows.length > 1)) && (KAKAO_GUARD_PLAN_ANY_V229120.test(flat) || KAKAO_GUARD_PLAN_GOAL_AMOUNT_V229120.test(flat));
+  // V22.9.167 K2(D): 금액 바로 뒤 ‘으로/로’ + 정했다는 말(‘생활비 100만원으로 정했어’·‘식비 30만원으로 잡았어’·‘용돈 30만원으로 정함’·‘… 100만원으로 하기로 했어’)은
+  // 정한 금액이지 쓴 돈이 아니다 — 끝난 서술어(‘했어’·‘잡았어’)가 있어도 계획으로 본다(앞날 날짜의 기록은 예전처럼 본다 — notFuture).
+  if (!plan && notFuture && KAKAO_GUARD_PLAN_SET_WORD_V229167.test(flat) && KAKAO_GUARD_PLAN_SET_AMOUNT_V229167.test(flat)) plan = true;
   // V22.9.120 후속 3(재검토 반영): 끝 꼴 계획(PLAN_END)은 금액이 든 조각이나 금액 조각보다 앞에 온 조각에서만 본다. 기록 뒤에 붙인 금액 없는 덧말
   // (‘치킨 21000원 ㅋㅋ 또 먹고 싶다’)은 계획이 아니다. 앞에 온 계획 말(‘다음달에 냉장고 사고 싶어. 120만원 정도?’)은 그대로 본다.
   // V22.9.120 후속 4(3차 재검토): 금액 조각보다 뒤의 조각은 돈이 오가는 움직임의 앞날 꼴(PLAN_MOVE_END)일 때만 계획으로 본다(‘카드값 50만원. 나갈 듯’).
@@ -867,7 +887,14 @@ const KAKAO_NOTICE_TYPE_WORD_V229122 = /(?:^|\s)(?:수입|지출)(?=\s|$)/;
 const KAKAO_NOTICE_BALANCE_UNIT_V229122 = /(?:누적|잔액|잔고|남은\s{0,2}한도|한도)\s{0,2}:?\s{0,2}[\d,.]{1,15}\s{0,2}[십백천만억]/;
 // 카드 이름 바로 뒤의 네 자리(끝이 0 이 아닌 수)만 끝 번호로 본다 — ‘주차 2000 승인 점심 8000’·‘카드 4500 승인 났고 …’ 는 금액이다(V22.9.94 C-3 과 같은 기준).
 const KAKAO_NOTICE_CARD_DIGITS_V229122 = new RegExp("(?:카드|체크|" + KAKAO_NOTICE_ISSUERS_V229122 + ")\\s{0,2}[\\])】]?\\s{0,2}[(\\[]?(\\d{3}[1-9])[)\\]]?\\s{0,2}승인(?!\\s{0,2}번호)", "gi");
-const KAKAO_CANCEL_NOTICE_TEXT_V229122 = "결제·승인 취소 내역으로 보여 새 기록을 저장하지 않았어요. 환불받은 돈을 기록하려면 ‘수입 결제 취소 36000원’처럼 구분을 명시해 주세요.";
+// V22.9.167 K9(B 의 짝 — 12-09 후보 재현): 취소 되묻기 답 글은 ‘결제·승인’ 에 묶지 않는다 — W1 이 ‘취소’ 로 끝나는 말(취소·취소됨·부분취소·전액 취소 …)을 같은 되묻기 길
+// (skill-handler.js type_cancel)로 보낸다. 무엇을 하려던 말인지 세 갈래로 알린다: 앞 기록을 지우려면 ‘삭제 NN번’, 돌려받은 돈이면 ‘환불 15000’(수입/환급 한 건),
+// 실제로 낸 돈이면 앞에 ‘지출’(‘지출 결제 취소 15000원’ = 지출 한 건). 알림 문자의 취소(notice_cancel)와 해석기의 구분 되묻기(type_cancel)가 같은 글이다.
+const KAKAO_CANCEL_NOTICE_TEXT_V229122 = [
+  "취소 내역으로 보여서 새 기록으로 저장하지 않았어요.",
+  "앞에 저장한 기록을 지우려면 번호로 ‘삭제 01번’, 돌려받은 돈이면 ‘환불 15000’ 처럼 보내 주세요.",
+  "실제로 낸 돈이면 앞에 ‘지출’ 을 붙여 다시 보내 주세요.",
+].join("\n");
 // 다시 보낼 예시. 지어낸 금액·가게 이름을 쓰지 않는다 — 그대로 보내면 틀린 기록이 저장된다. 금액과 날짜를 알 때만 그 값으로 만들고
 // (쓴 곳 자리는 ‘쓴곳’, 들어온 돈이면 ‘수입’), 모르면 예시 없이 순서만 알린다.
 function kakaoCardSmsExampleV229122(date, amount, today, income = false) {
@@ -1152,7 +1179,9 @@ const KAKAO_GUARD_HEADS_V229126 = /(?<!\d)(?:[2-9]|[1-9]\d)\s?명|(?<![가-힣])
 const KAKAO_GUARD_MINE_BEFORE_V229126 = /(?:^|[^가-힣])(?:내\s?(?:꺼|거|것|몫|부담)|나|난|내가|제\s?(?:꺼|거|것|몫)|저|전|제가)(?:은|는|이|가|만|도)?\s?$/;
 const KAKAO_GUARD_MINE_AFTER_V229126 = /^원?\s?(?:내가|제가|내\s?(?:꺼|거|몫)|나|저)(?:\s?(?:냄|냈|낸|부담))?\s{0,2}(?:$|[^\s가-힣])/;
 // total_items: ‘총·합계·토탈’ 바로 뒤 금액 + 글에 금액 셋 이상(‘총무한테 30000’·‘총각네 …’ 는 바로 뒤가 금액이 아니고, 메뉴 뒤 ‘떡볶이2’ 의 2 는 금액으로 세지 않는다).
-const KAKAO_GUARD_TOTAL_V229126 = /(?:^|[^가-힣])(?:총|합계|토탈)\s?(?=[\d일이삼사오육칠팔구십백천만억])/g;
+// V22.9.167 K5(Q — 12-09 후보 재현): 합계 말에 합·총합·총액·총계·도합·소계를 더했다(‘김밥 3000 떡볶이 5000 소계 9000’ 이 셋째 기록 9,000원으로 저장됐다). 낱말 앞이 한글이
+// 아니고 바로 뒤가 금액일 때만이라 이름 속 글자(‘합정역 택시 8000’·‘결합 상품 5000’)는 그대로다. 합이 맞는 합계 끝말을 해석기가 빼는 쪽은 W 갈래(V22.9.167 W3)다.
+const KAKAO_GUARD_TOTAL_V229126 = /(?:^|[^가-힣])(?:총합|총액|총계|합계|도합|소계|토탈|총|합)\s?(?=[\d일이삼사오육칠팔구십백천만억])/g;
 // multi_date: 적힌 날이 둘 이상인데 어느 기록의 날에도 없는 날이 있으면(줄마다 다른 ‘N일’ 이 첫 날로 저장되던 알려진 한계) 되묻는다.
 // ‘3일 동안’·‘7일 체험권’·‘2박3일’·‘1일 1식’ 처럼 기간·되풀이를 말하는 ‘N일’ 과 세는 말이 바로 붙은 분수(‘1/2판’·‘1/4조각’)는 날로 세지 않는다.
 const KAKAO_GUARD_DAY_MENTION_V229126 = /(?<!\d)\d{1,2}\s?월\s?(\d{1,2})\s?일|(?<![\d/.])\d{1,2}\/(\d{1,2})(?![\d/]|판|조각|쪽|컵|공기|인분|개|잔|병|근|통|봉|팩|토막|줄|등분)|(?<![\d월/.~\-]|박\s?|박)(\d{1,2})\s?일(?!\s?(?:전|후|간|동안|치|분|째|마다|장|권|부터|까지|씩|이상|넘게|정도|쯤|간격|~|연속|짜리|코스|과정|복용|이용권|체험권|자유이용권|패스|정기권|사용권|\d{1,2}\s?(?:식|회|번|알|포|봉|잔|끼)))/g;
@@ -2707,7 +2736,8 @@ const KAKAO_GUARD_BARE_AMOUNT_NAME_NUMBER_BELOW_V229166 = 1000;
 // 붙이면 다른 수가 되는 자리: 숫자로 끝나는 글 바로 뒤에 숫자로 시작하는 글(‘5000’ + ‘7up’ = ‘50007up’, ‘A4’ + ‘500’ = ‘A4500’). 이런 글로는 예문을 만들지 않는다.
 const KAKAO_GUARD_BARE_AMOUNT_DIGIT_END_V229166 = /\d$/;
 const KAKAO_GUARD_BARE_AMOUNT_DIGIT_START_V229166 = /^\d/;
-function kakaoGuardBareAmountV229166(text, rows) {
+// V22.9.167 K10: paidMode 면 맨 금액 대신 결제수단 말만 붙은 금액 조각을 찾는다(kakaoGuardPaidPieceV229167 — 맨 금액 판정의 결과는 그대로).
+function kakaoGuardBareAmountV229166(text, rows, paidMode = false) {
   // 싼 판정 먼저: 기록이 둘 이상이고, 메모가 기본 분류 이름인 기록(맨 금액 조각의 기록이 그렇다)과 그렇지 않은 기록이 함께 있을 때만 글을 다시 나눈다.
   const noOwnMemo = (row) => KAKAO_GUARD_NO_OWN_MEMO_V229166.test(String(row?.memo || ""));
   if (rows.length < 2 || !rows.some(noOwnMemo) || rows.every(noOwnMemo)) return null;
@@ -2772,10 +2802,20 @@ function kakaoGuardBareAmountV229166(text, rows) {
       }
       // 제 낱말: 해석기가 이 기록을 읽은 글(원문 — 머리 날짜를 붙인 꼴)을 해석기와 같게 다듬어, 분류 이름으로 채우기 전의 메모가 남는지 본다.
       const raw = normalizeText(foldInputWidth(String(row.raw_text || ""), true));
-      return { piece, group, row, token: "", worded: !KAKAO_GUARD_NO_OWN_MEMO_V229166.test(cleanMemo(raw, extractAmount(raw)?.raw || "", row.type, row.payment_method, "")) };
+      const worded = !KAKAO_GUARD_NO_OWN_MEMO_V229166.test(cleanMemo(raw, extractAmount(raw)?.raw || "", row.type, row.payment_method, ""));
+      // V22.9.167 K10: 결제수단 말만 붙은 금액 조각(제 낱말·날짜 말 없이 금액 자리 하나가 기록 금액이고 기록에 결제수단이 있다 — ‘카드 5000’). paidMode 에서만 본다.
+      // 조각의 글은 결제수단 말 하나와 그 금액뿐이어야 한다(kakaoGuardPaidOnlyPieceV229167 — 조사·낸 말이 붙은 ‘3000원은 현금으로 냄’·‘삼성카드 결제 1230원’ 은 아니다).
+      const method = String(row.payment_method || "").trim();
+      const paid = paidMode && !worded && !!method && spans.length === 1 && Number(row.amount) === Number(spans[0].amount) && !hasDateHint(piece)
+        && !!kakaoGuardPaidOnlyPieceV229167(n, spans[0], method);
+      return { piece, group, row, token: "", worded, paid };
     });
-    const at = seen.findIndex((item) => item.token && seen.some((other) => other.worded && other.group === item.group));
+    const at = seen.findIndex((item) => (paidMode ? item.paid : item.token) && seen.some((other) => other.worded && other.group === item.group));
     if (at < 0) continue;
+    if (paidMode) {
+      const near = [seen[at + 1], seen[at - 1]].find((other) => other?.worded && other.group === seen[at].group) || seen.find((other) => other.worded && other.group === seen[at].group);
+      return { paid: { piece: seen[at].piece, row: seen[at].row, worded: near }, tails };
+    }
     const next = seen[at + 1], prev = seen[at - 1];
     return { token: seen[at].token, unit: seen[at].unit, amount: Number(seen[at].row.amount), next: next?.worded && next.group === seen[at].group ? next : null, prev: prev?.worded && prev.group === seen[at].group ? prev : null,
       tails, typed: src.replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, ""), normal: normalizeText(src).replace(KAKAO_GUARD_BARE_AMOUNT_TYPED_SKIP_V229166, "") };
@@ -2846,6 +2886,186 @@ function kakaoGuardNewV229166(text, rows, today) {
   return { kind: "bare_amount", text: reply(), quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
 }
 
+// V22.9.167 K3(C — 12-09 후보 재현, 사용자 결정 2 — 2026-12-11): 점으로만 이은 두 수(‘콜라 1.5 2800’ 의 ‘1.5’)를 해석기가 날짜(1월 5일)로 읽은 기록 — 읽힌 날이
+// 앞날이거나 오늘(KST)에서 31일 넘게 지난 날이면 저장하지 않고 묻는다(31일 전 날은 저장, 32일 전부터 묻기). 날짜 읽기는 그대로다(해석기가 이 꼴을 날짜로 읽는 규칙
+// client/shared-input-parsers.js quickInputDate 는 바꾸지 않는다). 묻는 조건: 글에 점으로 이은 수(1~2자리 + 점 + 1~2자리, 앞뒤에 다른 숫자·점·쉼표가 붙지 않음 —
+// ‘2026.12.30’·‘1.2.3’ 은 아니다)가 있고, 그 수의 달·날과 같은 날짜로 읽힌 기록이 있고 그날이 위 창 밖이며,
+// 그 자리를 뺀 글에 다른 날짜 말(‘1월 5일’·‘12/5’·‘어제’ … — 해석기와 같은 hasDateHint)이 없거나 그 말만으로 읽은 날짜가 기록 날짜와 다르다(해석기가 점 꼴을 먼저 읽었다). 단위가 붙은 소수(‘1.5L’·‘1.2kg’·‘4.5천원’)는 해석기가 날짜로 읽지 않아 기록 날짜가 오늘이다 — 묻지 않는다. DB 를 부르지 않는다.
+// 같은 판정의 짝: 달력에 없는 수(‘생수 2.0 1000’·‘콜라 0.5 2800’ — 달 1~12·날 1~31 밖)는 해석기가 ‘달력에 없는 날짜’ 로 막아 기록 길까지 오지 않는다 — 그 답 자리
+// (skill-handler.js 의 invalid_date)에서 kakaoDotQuantityAskTextV229167 로 같은 되묻기 글을 쓴다(‘2.30’ 처럼 달·날 범위 안의 없는 날은 예전 답 그대로).
+// 날짜 뒤에 찍은 마침표(‘12.5.’)도 그 꼴의 자리로 함께 가린다(예문에 마침표가 남지 않게 — 보이는 수는 ‘12.5’).
+const KAKAO_GUARD_DOT_DATE_V229167 = /(?<![\d.,])(\d{1,2})\.(\d{1,2})(?!\d)(?!\.\d)\.?/g;
+const KAKAO_GUARD_DOT_DATE_WINDOW_DAYS_V229167 = 31;
+// 수량 예문(그대로 보내면 한 건 — 단위가 붙은 소수는 날짜로 읽지 않는다).
+const KAKAO_GUARD_DOT_QUANTITY_EXAMPLE_V229167 = "콜라 1.5L 2800";
+const KAKAO_GUARD_DOT_EXAMPLE_MAX_V229167 = 40;
+function kakaoGuardDayNumberV229167(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ""));
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000 : NaN;
+}
+// 글의 점 꼴 수와, 그 자리를 빈칸으로 가린 글(다른 날짜 말을 볼 때 쓴다). 점이 없는 글은 정규식을 돌리지 않는다.
+function kakaoGuardDotTokensV229167(text) {
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r?\n/g, " "));
+  if (!t.includes(".")) return [];
+  return [...t.matchAll(KAKAO_GUARD_DOT_DATE_V229167)].map((m) => ({
+    text: `${m[1]}.${m[2]}`, month: Number(m[1]), day: Number(m[2]), index: m.index, t,
+    rest: t.slice(0, m.index) + " ".repeat(m[0].length) + t.slice(m.index + m[0].length),
+  }));
+}
+// 답 글(세 줄): 무엇을 왜 저장하지 않았는지 · 날짜면·수량이면 어떻게 보낼지 · 예문(‘예: ’ 줄 — 날짜 예문을 만들었으면 수량 예문과 함께).
+function kakaoGuardDotQuantityTextV229167(token, dated = "", example = "") {
+  const dotDateExample = example ? `${example} / ${KAKAO_GUARD_DOT_QUANTITY_EXAMPLE_V229167}` : KAKAO_GUARD_DOT_QUANTITY_EXAMPLE_V229167;
+  return [
+    `‘${token.text}’ 부분이 날짜${dated ? `(${dated})` : ""}인지 수량인지 알 수 없어서 저장하지 않았어요.`,
+    example ? "날짜면 앞에 달과 날을 적고, 수량이면 단위를 붙여 다시 보내 주세요."
+      : `날짜면 앞에 ‘${token.month >= 1 && token.month <= 12 && token.day >= 1 && token.day <= 31 ? `${token.month}월 ${token.day}일` : "1월 5일"}’처럼 달과 날을 적고, 수량이면 단위를 붙여 다시 보내 주세요.`,
+    `예: ${dotDateExample}`,
+  ].join("\n");
+}
+// 달력에 없는 수만 쓴 점 꼴(달 1~12·날 1~31 밖 — ‘2.0’·‘0.5’·‘13.5’·‘1.32’)이 다른 날짜 말 없이 있으면 되묻기 글, 아니면 "".
+function kakaoDotQuantityAskTextV229167(utterance = "") {
+  const token = kakaoGuardDotTokensV229167(utterance).find((item) => item.month < 1 || item.month > 12 || item.day < 1 || item.day > 31);
+  if (!token || hasDateHint(token.rest)) return "";
+  return kakaoGuardDotQuantityTextV229167(token);
+}
+// 점 꼴 자리를 가린 글만으로 읽은 기록 날짜(한 건일 때만, 아니면 "").
+function kakaoGuardDotRestDateV229167(rest) {
+  const got = parseMultipleTransactions(rest.split(/\s/).filter(Boolean).join(" "), {});
+  return got.length === 1 ? String(got[0].transaction_date || "") : "";
+}
+function kakaoGuardDotDateV229167(text, rows, today) {
+  const tokens = kakaoGuardDotTokensV229167(text);
+  if (!tokens.length) return null;
+  const base = kakaoGuardDayNumberV229167(today);
+  if (!Number.isFinite(base)) return null;
+  for (const token of tokens) {
+    if (token.month < 1 || token.month > 12 || token.day < 1 || token.day > 31) continue;
+    const tail = `-${String(token.month).padStart(2, "0")}-${String(token.day).padStart(2, "0")}`;
+    const row = rows.find((item) => {
+      const date = String(item?.transaction_date || "");
+      if (!date.endsWith(tail)) return false;
+      const diff = kakaoGuardDayNumberV229167(date) - base;
+      return diff > 0 || diff < -KAKAO_GUARD_DOT_DATE_WINDOW_DAYS_V229167;
+    });
+    if (!row) continue;
+    // 다른 날짜 말(‘1월 5일’·‘12/5’·‘어제’ …)이 있는 글은 그 말만으로 읽은 날짜가 기록 날짜와 같을 때 묻지 않는다(‘1월 5일 콜라 1.5 2800’ — 적은 날짜 그대로). 다르면
+    // 해석기가 점 꼴을 먼저 날짜로 읽어 적은 날짜를 버린 글이라(‘콜라 1.5 2800 12/5’ → 1월 5일) 묻는다 — 받은 글로 날짜 예문을 만들지 않는다.
+    const otherDated = hasDateHint(token.rest);
+    if (otherDated && kakaoGuardDotRestDateV229167(token.rest) === row.transaction_date) continue;
+    const year = Number(String(row.transaction_date).slice(0, 4));
+    const label = `${year !== Number(String(today).slice(0, 4)) ? `${year}년 ` : ""}${token.month}월 ${token.day}일`;
+    // 날짜 예문: 기록이 한 건일 때만, 받은 글에서 그 점 꼴을 빼고 앞에 ‘M월 D일’ 을 붙인 글. 해석기가 같은 날짜·금액·구분의 한 건으로 읽고 안전망에 걸리지 않을 때만 쓴다
+    // (그 날짜로 읽히지 않으면 ‘YYYY년 M월 D일’ 로 한 번 더 본다). 못 만들면 달·날을 적으라는 말만 쓴다.
+    let example = "";
+    const body = token.rest.split(/\s/).filter(Boolean).join(" ");
+    if (rows.length === 1 && body && !otherDated) {
+      for (const head of [`${token.month}월 ${token.day}일`, `${year}년 ${token.month}월 ${token.day}일`]) {
+        const candidate = `${head} ${body}`;
+        if (candidate.length > KAKAO_GUARD_DOT_EXAMPLE_MAX_V229167) break;
+        const got = parseMultipleTransactions(candidate, {});
+        if (got.length === 1 && got[0].type === row.type && Number(got[0].amount) === Number(row.amount) && got[0].transaction_date === row.transaction_date
+          && !kakaoRecordGuardV229120(candidate, got, today)) { example = candidate; break; }
+      }
+    }
+    const lines = () => kakaoGuardDotQuantityTextV229167(token, label, example);
+    // 받은 글로 만든 예문에 저장했다는 말이 들어 있으면(반복 방지가 저장한 답으로 읽는다 — V22.9.166 K1-⑤ 와 같은 까닭) 달·날을 적으라는 말만 쓴다.
+    if (example && AB_KAKAO_PERSISTED_RESPONSE.test(lines())) example = "";
+    return { kind: "dot_date", text: lines(), quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  return null;
+}
+
+// V22.9.167 K7(F — 12-09 후보 재현, 사용자 결정 3 — 목록의 꼴만): 금액 자리가 하나뿐인 글의 맨 앞 수가 이름의 일부일 수 있는 꼴 — ‘이천 쌀’(쌀 2,000원으로 저장)·‘사천 짜장’·
+// ‘2080 치약’·‘1865 와인’·‘1664 블랑’·‘4711 향수’ — 은 그 수가 금액이 됐다. 이 목록의 꼴만 저장하지 않고 묻는다(그 밖의 앞 수 — ‘5000 커피’·‘삼천원 김밥’·‘2천 쌀’·
+// ‘오천 커피’·‘만 택시’·‘삼천 김밥’·‘472 버스’ — 는 예전처럼 저장). 묻는 조건: 기록이 한 건이고 글이 한 줄이며 금액 자리가 하나뿐이고(해석기와 같은 findAmountTokenSpans),
+// 글이 ‘이천’·‘사천’ + 띄어 쓴 낱말(바로 뒤 ‘원’ 은 아니다), ‘2080’ + 띄어 쓴 ‘치약’, ‘1865’·‘1664’·‘4711’ + 띄어 쓴 낱말로 시작하고(뒤 낱말은 넷까지), 그 수가 기록 금액이다.
+// 붙여 쓴 ‘이천쌀 30000’·‘2080치약 4500’ 은 금액이 따로 있어 예전처럼 한 건이다. 금액 둘인 ‘이천 쌀 30000’ 은 V22.9.166 맨 금액 되묻기가 받는다.
+const KAKAO_GUARD_LEAD_NAME_V229167 = /^(?:(이천|사천) (?!원)([가-힣A-Za-z][^\s]*(?: [^\s]+){0,3})|(2080) (치약[^\s]*(?: [^\s]+){0,3})|(1865|1664|4711) ([가-힣A-Za-z][^\s]*(?: [^\s]+){0,3}))$/;
+const KAKAO_GUARD_LEAD_NAME_KOREAN_EXAMPLE_V229167 = "이천쌀 30000";
+function kakaoGuardLeadNameV229167(text, rows, today) {
+  if (rows.length !== 1 || /[\r\n]/.test(String(text || "").trim())) return null;
+  const t = kakaoGuardNormV229120(String(text || ""));
+  const m = KAKAO_GUARD_LEAD_NAME_V229167.exec(t);
+  if (!m) return null;
+  const spans = findAmountTokenSpans(t);
+  const row = rows[0];
+  const number = m[1] || m[3] || m[5];
+  const word = m[2] || m[4] || m[6];
+  if (spans.length !== 1 || Number(spans[0].amount) !== Number(row.amount) || normalizeText(t).slice(spans[0].start, spans[0].end).trim() !== number) return null;
+  const amount = Number(row.amount);
+  // 금액이 맞을 때의 예문: 낱말 뒤에 금액을 숫자로 쓴 글(‘쌀 2000원’). 해석기가 같은 금액·구분의 한 건으로 읽고 안전망에 걸리지 않을 때만 쓴다.
+  let amountExample = `${word} ${amount}원`;
+  const got = amountExample.length <= KAKAO_GUARD_DOT_EXAMPLE_MAX_V229167 ? parseMultipleTransactions(amountExample, {}) : [];
+  if (!(got.length === 1 && got[0].type === row.type && Number(got[0].amount) === amount && !kakaoRecordGuardV229120(amountExample, got, today))) amountExample = "";
+  const nameExample = m[1] ? KAKAO_GUARD_LEAD_NAME_KOREAN_EXAMPLE_V229167 : KAKAO_GUARD_BARE_AMOUNT_EXAMPLE_V229166;
+  const lines = () => {
+    const leadNameExample = amountExample ? `${nameExample} / ${amountExample}` : nameExample;
+    return [
+      `‘${number}’ 부분이 금액 ${kakaoGuardCommasV229159(amount)}원으로 읽혀서 저장하지 않았어요.`,
+      `이름의 일부면 붙여 쓰고 금액을 함께 보내 주세요. ${kakaoGuardCommasV229159(amount)}원이 맞으면 금액을 낱말 뒤에 적어 주세요.`,
+      `예: ${leadNameExample}`,
+    ].join("\n");
+  };
+  if (amountExample && AB_KAKAO_PERSISTED_RESPONSE.test(lines())) amountExample = "";
+  return { kind: "lead_name_number", text: lines(), quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+}
+
+// V22.9.167 K10(J — 12-09 후보 재현): 결제수단 말만 붙은 금액 조각(‘카드 5000’)과 제 낱말이 있는 조각(‘커피 4500’)이 사람이 나누지 않은 한 줄에 함께 있으면
+// (‘카드 5000 커피 4500’·‘3000 커피 4500 카드’·‘커피 4500 5000 카드’) 결제수단 조각이 따로 한 건(기타지출)이 됐다 — 결제수단이 그 기록에 붙는 말인지 따로 쓴 돈인지
+// 모른다. V22.9.166 맨 금액 되묻기와 같은 길(kakaoGuardBareAmountV229166 — 한 줄·사람이 쓴 구분 부호·이음말이 없는 묶음·조각과 기록의 짝 맞추기)에서 맨 금액 대신
+// 결제수단 조각을 찾는다(paidMode). 그대로 두는 것: 결제수단 조각끼리인 글(‘카드 5000 현금 3000’ — 나눠 낸 돈, 기록이 모두 기본 분류라 그 판정의 첫 관문에서 빠진다),
+// 사람이 나눈 글(‘카드 5000, 커피 4500’·여러 줄), 결제수단이 낱말 조각에 붙은 글(‘커피 4500 카드, 빵 3000 현금’), 날짜 말이 붙은 금액 조각(‘어제 5000 오늘 3000’),
+// 합이 맞는 합계 끝말이 함께 적힌 글, 결제수단 조각에 결제수단 말·금액 밖의 말이 있는 글(‘3000원은 현금으로 냄’ — kakaoGuardPaidOnlyPieceV229167), 낸 말(결제·승인·계산·
+// 지불·냄·냈 …)이 있는 글(‘신한카드 5000 결제 점심 3000원’ — 그 조각이 낸 일을 적은 말과 한 거래다. V22.9.153 검사가 그대로 저장으로 정한 꼴).
+const KAKAO_GUARD_PAID_PIECE_EXAMPLE_V229167 = "커피 4500 카드";
+const KAKAO_GUARD_PAID_VERB_V229167 = /(?:^|\s)(?:결제|승인|계산|지불|냈)|(?:^|\s)냄(?=\s|$)/;
+// 조각의 글이 결제수단 말(뒤에 ‘로·으로’ 만 붙어도)과 금액 자리 하나뿐이면 그 결제수단 말을, 아니면 빈 글을 돌려준다(‘카드 5000’·‘4500원 카드’·‘카드로 5000’·원화 기호를
+// 쓴 ‘카드 ₩5000’ — 다듬은 글 ‘카드 원5000’). 띄어 쓴 결제수단 말(‘신한 카드 5000’ — 해석기는 ‘신한카드’ 로 읽는다)은 빈칸을 빼고 견준다. 결제수단 말이 둘인 조각
+// (‘카드 5000 현금’)·조사·낸 말이 붙은 조각은 아니다(바탕처럼 저장). n = 다듬은 조각, span = 그 금액 자리(findAmountTokenSpans), method = 해석기가 읽은 결제수단.
+function kakaoGuardPaidOnlyPieceV229167(n, span, method) {
+  const won = KAKAO_GUARD_BARE_AMOUNT_WON_LEAD_V229166;
+  const before = n.slice(Math.max(0, span.start - won.length), span.start) === won ? n.slice(0, span.start - won.length) : n.slice(0, span.start);
+  const word = `${before}${n.slice(span.end)}`.replace(/\s/g, ""); // 빈칸은 한 글자씩 뺀다(이 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다)
+  return !!method && (word === method || word === `${method}로` || word === `${method}으로`) ? word : "";
+}
+function kakaoGuardPaidPieceV229167(text, rows, today) {
+  if (KAKAO_GUARD_PAID_VERB_V229167.test(normalizeText(String(text || "")))) return null;
+  const hit = kakaoGuardBareAmountV229166(text, rows, true);
+  if (!hit || !hit.paid || kakaoGuardTotalTailV229166(hit.tails, rows)) return null;
+  // 보이는 조각 글은 받은 글자로 쓴다 — 다듬은 글의 ‘원5000’ 이 받은 글의 ‘₩5000’ 이면 그 글자로(빈칸을 빼고 받은 글에 있을 때만).
+  const n = normalizeText(hit.paid.piece);
+  const normalPiece = n.trim();
+  const wonTyped = normalPiece.replace(/(^|\s)원(?=\d)/g, "$1₩");
+  const paidText = wonTyped !== normalPiece && foldInputWidth(String(text || "")).replace(/\s/g, "").includes(wonTyped.replace(/\s/g, "")) ? wonTyped : normalPiece;
+  const spans = findAmountTokenSpans(hit.paid.piece);
+  const payWord = spans.length === 1 ? kakaoGuardPaidOnlyPieceV229167(n, spans[0], String(hit.paid.row.payment_method || "").trim()) : "";
+  // 예문: 낱말 조각 뒤에 결제수단 말을 붙인 글(‘커피 4500 카드’). 해석기가 그 낱말 조각과 같은 금액·구분·날짜·결제수단의 한 건으로 읽고 안전망에 걸리지 않을 때만 쓴다.
+  let example = "";
+  const worded = hit.paid.worded;
+  // 결제수단 말은 빈칸 없는 한 낱말이다(kakaoGuardPaidOnlyPieceV229167 — 원화 기호는 떼고, 띄어 쓴 ‘신한 카드’ 는 ‘신한카드’).
+  if (worded && payWord) {
+    const candidate = `${normalizeText(worded.piece).trim()} ${payWord}`;
+    const got = candidate.length <= KAKAO_GUARD_DOT_EXAMPLE_MAX_V229167 ? parseMultipleTransactions(candidate, {}) : [];
+    if (got.length === 1 && got[0].type === worded.row.type && Number(got[0].amount) === Number(worded.row.amount) && got[0].transaction_date === worded.row.transaction_date
+      && String(got[0].payment_method || "") === String(hit.paid.row.payment_method || "") && !kakaoRecordGuardV229120(candidate, got, today)) example = candidate;
+  }
+  const lines = () => {
+    const paidPieceExample = example || KAKAO_GUARD_PAID_PIECE_EXAMPLE_V229167;
+    return [
+      `‘${paidText}’ 부분이 따로 쓴 돈 ${kakaoGuardCommasV229159(Number(hit.paid.row.amount))}원으로 읽혀서 저장하지 않았어요.`,
+      "결제수단이면 기록 뒤에 붙이고, 따로 쓴 돈이면 쓴 곳을 적어 한 건씩 보내 주세요.",
+      `예: ${paidPieceExample}`,
+    ].join("\n");
+  };
+  if (example && AB_KAKAO_PERSISTED_RESPONSE.test(lines())) example = "";
+  return { kind: "paid_piece", text: lines(), quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+}
+
+// V22.9.167: 위 세 판정은 그 앞 판정이 모두 받지 않은 말에만 쓴다(kakaoRecordGuardV229120 의 맨 끝 — 예전 되묻기 답은 그대로).
+function kakaoGuardNewV229167(text, rows, today) {
+  return kakaoGuardDotDateV229167(text, rows, today) || kakaoGuardLeadNameV229167(text, rows, today) || kakaoGuardPaidPieceV229167(text, rows, today);
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -2909,8 +3129,9 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.164: 대출 이자 수입·남이 사 준 것·여러 줄 날짜(kakaoGuardNewV229164)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.165: 띄어 쓴 건물 번호·남이 낸 돈의 남은 꼴(kakaoGuardNewV229165)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.166: 낱말 조각과 섞인 맨 금액 조각(kakaoGuardNewV229166)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.167: 점으로 쓴 날짜·앞 숫자 이름·결제수단 조각(kakaoGuardNewV229167)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
-    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today);
+    || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today) || kakaoGuardNewV229167(text, rows, today);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
@@ -3004,9 +3225,10 @@ function kakaoRecordGuardReplyV229120(guard, sessionNotice = "", env = null) {
 }
 // @build:exports-start
 export {
-  armKakaoRepeatGuard, buildKakaoSkillTestPayload, checkKakaoRepeatGuard, clearKakaoInFlight,
-  isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoChangeRequestReply,
-  kakaoDeferredReply, kakaoForeignAmountWordV229164, kakaoGuardFutureBareDayV229120,
+  KAKAO_CANCEL_NOTICE_TEXT_V229122, armKakaoRepeatGuard, buildKakaoSkillTestPayload,
+  checkKakaoRepeatGuard, clearKakaoInFlight, isKakaoFirstRecordInput, isKakaoQaPayload,
+  isStrongKakaoTransactionInput, kakaoChangeRequestReply, kakaoDeferredReply,
+  kakaoDotQuantityAskTextV229167, kakaoForeignAmountWordV229164, kakaoGuardFutureBareDayV229120,
   kakaoQaRequestAllowed, kakaoRecordCheckReply, kakaoRecordGuardReplyV229120,
   kakaoRecordGuardV229120, kakaoRepeatGuardText, looksLikeKakaoChangeRequest,
   looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, optionalWithin, stripKakaoBotMention,

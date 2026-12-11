@@ -41,12 +41,12 @@ import {
   kakaoCategoryStepPickTextV229165, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
   kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
   kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
-  kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
-  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, parseKakaoCategoryStepOpenV229165,
-  parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
-  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
-  readKakaoEditUndoItemsV4, resolveKakaoEditDateV4, saveKakaoEditSessionV4, twoDigitSeq,
-  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
+  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
+  parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
+  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
+  saveKakaoEditSessionV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 } from "./edit-session-v4.js";
 import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
@@ -64,7 +64,7 @@ import {
 import { supabase } from "../data/supabase-client.js";
 import { parseMultipleTransactions } from "../nlu/transaction-parser.js";
 import { normalizeText } from "../nlu/amount-parser.js";
-import { extractDate, formatDate, nowKstDate } from "../nlu/date-payment.js";
+import { extractDate, formatDate, nowKstDate, qaFixedNowMs } from "../nlu/date-payment.js";
 import {
   CATEGORY_RULES, LEGACY_CATEGORY_SPLITS, inferCategoryPairV229166,
 } from "../nlu/category-rules.js";
@@ -890,6 +890,11 @@ async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey 
       return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoEditTouchedAmbiguousTextV229116({ item: current, seq: seqIn(touchedList, current) }, saved) };
     }
     if (sameSave.length > 1) return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoEditAmbiguousLatestTextV4(sameSave) };
+    // V22.9.167 K4(E — 사용자 결정 1): ‘방금·아까’ 는 24시간 안에 저장한 기록만 가리킨다 — 마지막에 저장한 내 기록이 그보다 오래면 아무것도 바꾸지 않고(지우기·금액 고치기·
+    // 지출자 바꾸기 모두 이 길) 그 기록과 번호로 고치는 법을 답한다(kakaoLatestStaleTextV229167). 위의 두 되묻기(여러 건·뒤에 바뀐 기록)가 먼저다 — 그 답도 아무것도 바꾸지 않는다.
+    if ((target.latestWord === "방금" || target.latestWord === "아까") && kakaoLatestStaleV229167(row)) {
+      return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoLatestStaleTextV229167(target.latestWord, row, seqIn(rows, row)) };
+    }
     return { row, seq: seqIn(rows, row), dailyLimit: Number(rows.dailyLimit || 0) };
   }
   const found = await findDailyKakaoRowBySeq(env, household.id, user.id, kakaoUserKey, target.date, target.seq);
@@ -959,6 +964,27 @@ function kakaoChangedAfterV229116(changedAt = "", savedAt = "") {
   if (!changed || !saved) return false;
   const a = kakaoTimestampMicrosV229116(changed), b = kakaoTimestampMicrosV229116(saved);
   return Number.isFinite(a) && Number.isFinite(b) ? a > b : changed !== saved;
+}
+
+// V22.9.167 K4(E — 12-09 후보 재현, 사용자 결정 1 — 2026-12-11): ‘방금·아까’ 가 가리킬 수 있는 기록은 24시간 안에 저장한 것이다. 시각은 대상을 고를 때 이미 읽은 행의
+// created_at(저장 시각 — 대상도 created_at 순으로 고른다)을 쓴다(DB 를 더 부르지 않는다). updated_at(고친 시각)은 쓰지 않는다: 결정 1 이 ‘24시간 안에 저장한 기록’ 이고,
+// 옛 기록을 방금 고쳤다고 그 기록이 ‘방금 저장한 기록’ 이 되지는 않는다(막는 쪽). 저장 시각을 읽지 못하면 24시간 안이라고 정할 수 없어 바꾸지 않는다. 지금 시각은
+// 운영에서 Date.now() 하나다(받은 때와 몇 초 차이는 24시간 경계에 비해 무시된다). 검사 픽스처는 해석기의 고정 시계(qaFixedNowMs — 운영에서는 Date.now() 와 같은 값)와
+// 저장 시각을 적는 실제 시계가 다를 수 있어 둘 다로 본다 — 둘 다 24시간이 지났다고 할 때만 오래된 기록이다(운영에서는 두 값이 같아 이 판정은 24시간 하나다).
+const KAKAO_LATEST_FRESH_MS_V229167 = 24 * 60 * 60 * 1000;
+function kakaoLatestStaleV229167(row = {}) {
+  const saved = kakaoTimestampMicrosV229116(row?.created_at);
+  if (!Number.isFinite(saved)) return true;
+  return [Date.now(), qaFixedNowMs()].every((nowMs) => nowMs * 1000 - saved > KAKAO_LATEST_FRESH_MS_V229167 * 1000);
+}
+function kakaoLatestStaleTextV229167(word = "방금", row = {}, seq = 0) {
+  const prefix = kakaoEditDayPrefixV4(row.transaction_date);
+  const shown = Number(seq) >= 1 ? twoDigitSeq(seq) : "";
+  return [
+    `‘${word}’${word === "아까" ? "는" : "은"} 24시간 안에 저장한 기록만 가리켜요. 마지막에 저장한 기록은 그보다 오래돼서 아무것도 바꾸지 않았어요.`,
+    `${prefix}${kakaoRowLabel(row, seq)}`,
+    shown ? `이 기록이 맞으면 번호로 보내 주세요. 예: ${prefix}수정 ${shown}번 금액 13000 / ${prefix}삭제 ${shown}번` : "‘오늘기록’(다른 날 기록은 ‘어제 기록 보기’처럼)으로 번호를 확인해 보내 주세요.",
+  ].join("\n");
 }
 
 // V22.9.116: 마지막 저장 뒤에 다른 기록을 고쳤을 때의 ‘방금’ 답. 고친 기록과 마지막에 저장한 기록(한 말로 여러 건이면 그 기록들)을 날짜·번호와 함께 보이고
@@ -1463,7 +1489,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.76 감사 B-4: 바꿀 수 없는 사람에게도 선택지 세션을 열어, 그 세션이 다음 명령(예산 등)을 ‘목록의 번호로
     // 골라주세요’로 삼켰다. 기록 수정 권한과 지출자 변경 권한(소유자·관리자)을 먼저 본다.
     { const refused = await refuseRecordChange(); if (refused) return refused; }
-    const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, { latest: true });
+    // V22.9.167 K4: 번호 없는 지출자 변경도 ‘방금·아까’ 로 시작하면 저장 시각(24시간)을 본다.
+    const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, { latest: true, latestWord: kakaoLatestWordV229167(raw) });
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText("변경할 최근 기록이 없어요. 먼저 ‘오늘기록’에서 번호를 확인해 주세요.");
     if (!canManageMyHousehold(ctx.role)) return kakaoText(`${row.type === "income" ? "수입자" : "지출자"}는 가계부 소유자·관리자만 바꿀 수 있어요. 기록은 그대로예요.\n금액·분류·결제수단·내용·날짜는 바꿀 수 있어요.`);
