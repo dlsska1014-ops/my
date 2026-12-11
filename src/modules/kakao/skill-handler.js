@@ -39,7 +39,8 @@ import {
 } from "../auth/room-reauth.js";
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import {
-  kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText, kakaoSkillSafeFallbackText,
+  KAKAO_HELP_TOPIC_QUICK_V229167, kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText,
+  kakaoHelpTopicV229167, kakaoSkillSafeFallbackText,
 } from "./reply-texts.js";
 import {
   detectKakaoNaturalIntent, hasKakaoImageAttachment, isCommandMenuCommand, isHouseholdSwitchCommand,
@@ -62,11 +63,12 @@ import {
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
 import {
-  armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight, isKakaoFirstRecordInput,
-  isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoChangeRequestReply, kakaoDeferredReply,
-  kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
-  kakaoRepeatGuardText, looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4,
-  normalizeKakaoSkillResponse, stripKakaoBotMention, stripLeadingCommand,
+  KAKAO_CANCEL_NOTICE_TEXT_V229122, armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight,
+  isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoChangeRequestReply,
+  kakaoDeferredReply, kakaoDotQuantityAskTextV229167, kakaoQaRequestAllowed,
+  kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, kakaoRepeatGuardText,
+  looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse,
+  stripKakaoBotMention, stripLeadingCommand,
 } from "./request-guards.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
@@ -78,16 +80,16 @@ import {
 } from "./guided-flow-state.js";
 import {
   KAKAO_JOIN_PICK_BUSY_V229162, KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice,
-  clearKakaoSelectedHousehold, getKakaoSelectedHouseholdId, inferKakaoCreateKind,
-  isKakaoBudgetYearMonthCommand, isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds,
-  kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
-  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText,
-  kakaoDateSummaryParts, kakaoHouseholdReplyName, kakaoInviteManagementText,
-  kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoMemberPolicyReply,
-  kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
-  parseBudgetMonthHint, parseDirectBudgetSetCommand, parseInviteCodeJoinCommand,
-  parseKakaoSummaryRange, resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget,
-  setKakaoSelectedHouseholdLockedV229162,
+  clearKakaoSelectedHousehold, getKakaoSelectedHouseholdId, hasKakaoBudgetWordV229167,
+  inferKakaoCreateKind, isKakaoBudgetYearMonthCommand, isKakaoRoomRestartCommandV229133,
+  kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
+  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoCategoryAliasV229167,
+  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdReplyName,
+  kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
+  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
+  kakaoUnlinkedGroupStartText, parseBudgetMonthHint, parseDirectBudgetSetCommand,
+  parseInviteCodeJoinCommand, parseKakaoSummaryRange, resolveBudgetCategoryName,
+  sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHouseholdLockedV229162,
 } from "./household-budget-commands.js";
 import {
   KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_SET_V229159, KAKAO_CHOICE_NOT_SAVED_V229159,
@@ -468,7 +470,8 @@ function isKakaoEditSessionBypassCommand(text = "") {
   // V22.9.164 K8(AGY A5-3a): V22.9.162 분류 물음의 정확한 꼴(‘이번 달 외식’·‘외식 얼마 썼어’·‘식비 얼마 남았어’ — parseKakaoCategoryAskV229162)은 세션 값이
   // 아니다. 예전에는 열린 수정 창이 ‘혹시 내용을 '이번 달 외식'으로 바꾸는 건가요?’ 로 받아 ‘네’ 하면 메모가 바뀌었다. 칸 이름으로 시작한 말(‘내용 이번 달 외식’)은
   // 위에서 세션 값으로 남는다. 날짜 낱말 규칙(아래)보다 먼저 본다 — 그 규칙의 말(‘이번 달’ 한 낱말)은 분류 물음 꼴이 아니라 겹치지 않는다.
-  if (parseKakaoCategoryAskV229162(t)) return true;
+  // V22.9.167 K8 L: 분류 물음의 짧은 꼴(‘식비 얼마’)은 여기서 명령으로 보지 않는다 — 예전처럼 창의 값이다(옛 꼴만 비켜 간다).
+  if (parseKakaoCategoryAskV229162(t, { short: false })) return true;
   // ‘오늘’·‘어제’ 한 낱말은 요약 명령이기도 하지만, 세션 안에서는 날짜 값(1. 오늘 2. 어제 3. 그제)이다.
   if (/^(?:오늘|어제|그제|그저께|엊그제|이번\s*주|지난\s*주|이번\s*달|지난\s*달)$/.test(t)) return false;
   // V22.9.144 독립 검토 F3: 해 말·연도 + N월을 적은 금액 있는 예산 설정 명령(‘내년 1월 식비 예산 22만원’)도 예산 명령으로 비켜 간다. 예전에는
@@ -476,6 +479,11 @@ function isKakaoEditSessionBypassCommand(text = "") {
   return isKakaoDailyListCommand(t) || isRecentCommand(t) || isSummaryCommand(t) || !!parseKakaoSummaryRange(t) ||
     isSettlementCommand(t) || isBudgetCommand(t) || isKakaoBudgetSetupCommand(t) || isHouseholdSwitchCommand(t) || isCommandMenuCommand(t) ||
     isKakaoBudgetYearMonthCommand(t);
+}
+
+// V22.9.167 K8 L: 분류 물음의 짧은 꼴보다 먼저 볼 조회 말(DB 를 부르지 않는다).
+function kakaoReadCommandFirstV229167(text = "") {
+  return isBudgetCommand(text) || isSettlementCommand(text) || !!parseKakaoSummaryRange(text) || isSummaryCommand(text) || isRecentCommand(text);
 }
 
 // V22.9.79 감사 A-18: ‘오늘 뭐 썼어’·‘어제 뭐 썼어’·‘오늘 기록 보여줘’·‘7월 3일 뭐 썼어’처럼 하루를 가리킨 조회가 그 날짜와 상관없이
@@ -567,17 +575,26 @@ async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedLi
 // 아니면 사용자 분류(분류 표·저장 목록·키워드 카드 — 저장 길이 분류로 쓰는 이름)를 한 번 읽는다. 기간·예산 같은 흔한 앞 낱말과 명령 낱말(이번 달 요약·정산·기록 등 — 같은 이름의 사용자 분류가 있어도 그 명령이 이긴다)은 읽지 않고 예전 길로 보낸다.
 const KAKAO_CATEGORY_ASK_SKIP_WORDS_V229162 = new Set(["이번달", "이번", "이달", "요번달", "지난달", "저번달", "지지난달", "저저번달", "오늘", "어제", "그제", "그저께", "내일", "이번주", "지난주", "저번주", "주말", "올해", "작년", "요즘", "최근", "방금", "아까", "총", "전체", "모두", "다", "돈", "나", "내가", "우리", "합계", "예산", "남은", "잔액", "지출", "수입", "요약", "정산", "기록", "내역", "목록", "리포트", "보고서", "분석", "현황", "통계", "분류", "카테고리", "결산", "예산현황", "잔고", "남은돈", "가계부", "도움말", "설명서", "메뉴", "수입내역", "지출내역", "전체요약", "월간", "주간"]);
 const KAKAO_INCOME_DEFAULT_CATEGORIES_V229162 = new Set(["급여", "상여/보너스", "용돈수입", "환급", "이자배당", "부업/매출"]);
-async function resolveKakaoAskCategoryV229162(env, householdId = "", input = "") {
+async function resolveKakaoAskCategoryV229162(env, householdId = "", input = "", { short = false } = {}) {
   const key = normalizeText(input);
   if (!key || KAKAO_CATEGORY_ASK_SKIP_WORDS_V229162.has(key)) return "";
-  const hit = [...DEFAULT_CATEGORIES.filter((name) => !KAKAO_INCOME_DEFAULT_CATEGORIES_V229162.has(name)), "기타지출"].find((name) => normalizeText(name) === key);
+  const defaults = [...DEFAULT_CATEGORIES.filter((name) => !KAKAO_INCOME_DEFAULT_CATEGORIES_V229162.has(name)), "기타지출"];
+  const hit = defaults.find((name) => normalizeText(name) === key);
   if (hit) return hit;
-  if (!householdId || !hasDatabaseRoom(env, 2)) return "";
+  // V22.9.167 K8(L — 결정 5): 예산 명령과 같은 분류 별칭(household-budget-commands.js — ‘카페’ → ‘카페/간식’)도 본다. 같은 이름의 사용자 분류가 있으면 그 이름이
+  // 먼저다(사용자 분류를 읽은 뒤에 별칭을 본다 — 읽기 수는 예전과 같다). 예전에는 ‘카페 얼마 썼어’ 가 이번 달 요약, ‘카페 얼마’ 가 못 알아들음이었다.
+  const alias = normalizeText(kakaoCategoryAliasV229167(key));
+  const aliasHit = alias !== key ? defaults.find((name) => normalizeText(name) === alias) || "" : "";
+  // 짧은 꼴(‘식비 얼마’ — parseKakaoCategoryAskV229162 의 short)은 기본 분류 이름(위)·별칭일 때만 받는다. 그 밖의 낱말(‘커피 얼마’·‘이거 얼마’)은 사용자 분류를
+  // 읽지 않고 빈 값 — 부르는 곳이 예전 답으로 간다(같은 답에 DB 호출이 늘지 않게). 사용자 분류 이름의 물음은 긴 꼴(‘모임비 얼마 썼어’)이 받는다.
+  if (short && !aliasHit) return "";
+  if (!householdId || !hasDatabaseRoom(env, 2)) return aliasHit;
   try {
     const rows = await fetchCustomCategories(env, householdId, { includeKeywordCards: true });
-    return safeArray(rows).filter((row) => row?.type !== "income").map((row) => String(row?.name || "").trim()).find((name) => name && normalizeText(name) === key) || "";
+    const names = safeArray(rows).filter((row) => row?.type !== "income").map((row) => String(row?.name || "").trim()).filter(Boolean);
+    return names.find((name) => normalizeText(name) === key) || aliasHit || (alias !== key ? names.find((name) => normalizeText(name) === alias) : "") || "";
   } catch (_) {
-    return "";
+    return aliasHit;
   }
 }
 
@@ -705,13 +722,21 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
   if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance);
-  if (routeFacts.early === "type_cancel") return kakaoText("결제·승인 취소 내역으로 보여 새 기록을 저장하지 않았어요. 환불받은 돈을 기록하려면 ‘수입 결제 취소 36000원’처럼 구분을 명시해 주세요.");
+  // V22.9.167 K9: 알림 문자의 취소 안내와 같은 글(request-guards.js KAKAO_CANCEL_NOTICE_TEXT_V229122 — ‘삭제 NN번’·‘환불 15000’·앞에 ‘지출’). 번호를 보라는 말이 있어
+  // 그 안내처럼 [오늘기록] 바로답을 단다.
+  if (routeFacts.early === "type_cancel") return kakaoText(KAKAO_CANCEL_NOTICE_TEXT_V229122, [["오늘기록", "오늘기록"]]);
+  // V22.9.167 K3: 달력에 없는 수만 쓴 점 꼴(‘생수 2.0 1000’·‘콜라 0.5 2800’)은 점으로 쓴 날짜의 되묻기와 같은 글로 답한다(request-guards.js kakaoDotQuantityAskTextV229167).
+  // 그 밖의 달력에 없는 날짜는 예전 글 그대로다.
+  const dotQuantityAskV229167 = routeFacts.early === "invalid_date" ? kakaoDotQuantityAskTextV229167(routeFacts.utterance) : "";
+  if (dotQuantityAskV229167) return kakaoText(dotQuantityAskV229167);
   if (routeFacts.early === "invalid_date") return kakaoText("달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.");
   if (routeFacts.early === "foreign") return kakaoText(kakaoForeignAmountText(origin));
   const { strongTransactionInput, recordGuard, roomRestartCommand, guardToday: guardTodayV229120 } = routeFacts;
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
-  const firstRecordInput = strongTransactionInput || isKakaoFirstRecordInput(commandText, preParsedList);
+  // V22.9.167 K1: 예산 낱말이 든 강한 기록 입력(‘예산을 100만원으로’)은 첫 기록·방 기록으로 보내지 않는다 — isKakaoFirstRecordInput 이 강한 기록 입력 판정보다 먼저 뺀다
+  // (그 밖의 말은 예전 ‘강한 기록 입력 || 첫 기록 꼴’ 과 같다 — 그 함수가 강한 기록 입력이면 참으로 시작한다).
+  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList);
   const kakaoUserKey = getKakaoUserKey(payload);
   const nickname = getKakaoNickname(payload);
   const skillConfigured = !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -1408,7 +1433,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       || isBudgetCommand(utterance)
       || isSettlementCommand(utterance)
       || !!parseKakaoSummaryRange(utterance)
-      || !!parseKakaoCategoryAskV229162(utterance)
+      || !!parseKakaoCategoryAskV229162(utterance, { short: true }) // V22.9.167 K8 L: 짧은 꼴(‘식비 얼마’)도 조회다
       || isHouseholdSwitchCommand(utterance);
     // V22.9.79 통합 검토(T-44): 아래 길은 쓰는 말(새 기록·별도 구매·내 이름)을 조회 말보다 먼저 본다. 그래서 ‘요약 커피 4500’·‘정산 커피 4500’·
     // ‘8월 요약 커피 4500’·‘내 이름 설정 요약’이 위 조회 판정을 지나 저장됐다(V22.9.78 운영에도 있음). 쓰는 말로 읽히면 조회 낱말이 있어도 막는다.
@@ -1493,7 +1518,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // isStrongKakaoTransactionInput이 수정 명령 패턴을 이미 제외하므로 게이트 불필요.
   // V22.9.113: 이 백스톱은 넓은 그대로 둔다(‘예산’+금액인데 파서가 못 받은 말은 저장하지 않고 안내). ‘예산 바로 뒤 숫자’로 좁히는 안(Gemini ①)은
   // ‘식비 예산 매달 30만원’ 같은 예산 말이 30만원 지출로 저장되는 회귀가 있어 넣지 않았다(픽스처 대조).
-  if (!directBudget && moneyTokenSpans(utterance).length && /(?:^|\s)예산(?=\s|$)/.test(utterance)) return kakaoText(kakaoBudgetGuideText(origin));
+  // V22.9.167 K1: 예산 낱말은 조사·붙여 쓴 이름까지 본다(‘예산을 초과한 회식 50000’ 도 이제 기록이 아니라 안내 — 사용자 결정 4, 2026-12-11).
+  if (!directBudget && moneyTokenSpans(utterance).length && hasKakaoBudgetWordV229167(utterance)) return kakaoText(kakaoBudgetGuideText(origin));
   // V22.9.79 감사 A-18: 하루를 가리킨 ‘뭐 썼어’류 조회는 그날의 번호 있는 기록 목록으로 답한다(아래 최근 5건 답은 날짜 없는 ‘최근’용).
   const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, originalUtteranceV229163: utterance, household, user, kakaoUserKey, payload, origin, role: accessRole });
   if (kakaoEditCommandReply) return kakaoEditCommandReply;
@@ -1508,9 +1534,11 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
 
   // V22.9.162 ②: ‘식비 얼마 썼어’·‘이번 달 식비’·‘식비 남은 예산’·‘지난달 식비 얼마 썼어’ — 앞 낱말이 그 가계부의 분류 이름과 정확히 같을 때만 그 분류 한 장으로 답한다.
   // 분류 이름이 아니면(‘커피 얼마 나갔어’) 아래 예전 길(이번 달 요약·예산 현황·못 알아들음) 그대로다.
-  const categoryAskV229162 = strongTransactionInput ? null : parseKakaoCategoryAskV229162(utterance);
-  if (categoryAskV229162) {
-    const askCategory = await resolveKakaoAskCategoryV229162(env, household.id, categoryAskV229162.category);
+  const categoryAskV229162 = strongTransactionInput ? null : parseKakaoCategoryAskV229162(utterance, { short: true });
+  // V22.9.167 K8 L: 짧은 꼴(‘식비 얼마’)은 다른 조회 말(예산·정산·기간 요약·이번 달 요약·최근 내역)이 이미 답하는 글이면 그 답이 먼저다(분류 목록을 읽지 않는다 —
+  // ‘월급 얼마’ = 수입 요약·‘더치페이 얼마’ = 정산 그대로).
+  if (categoryAskV229162 && !(categoryAskV229162.short && kakaoReadCommandFirstV229167(utterance))) {
+    const askCategory = await resolveKakaoAskCategoryV229162(env, household.id, categoryAskV229162.category, { short: !!categoryAskV229162.short });
     if (askCategory) return kakaoCategoryAskReplyV229162(env, household, { ...categoryAskV229162, category: askCategory });
   }
 
@@ -1588,6 +1616,13 @@ ${formatRecentTransactions(rows)}`);
   }
   // D3: 날짜를 읽지 못한 수정·삭제 명령("지난주 금요일 01번 금액 5000")이 여기까지 오면 새 기록으로 저장하지 않는다.
   if (looksLikeKakaoEditCommandV4(commandText)) return kakaoText("수정·삭제 명령으로 보여서 새 기록으로 저장하지 않았어요.\n날짜는 이렇게 붙여 주세요.\n어제 수정 01번 금액 13000\n7월 10일 삭제 01번");
+  // V22.9.167 K8 M: ‘계정 삭제’·‘전체 삭제’·‘데이터 삭제’·‘분류 추가’·‘분류 목록’·‘분류 바꾸고 싶어’ 는 고치는 말 판정(아래 — ‘기록을 고치거나 지우려는 말로 보여서…’)보다
+  // 먼저 그 일의 안내로 답한다(reply-texts.js KAKAO_HELP_TOPIC_TEXTS_V229167). 안내만이다 — 지우거나 바꾸지 않고 그런 단추도 없다. 금액이 든 말은 이 꼴이 아니다.
+  const helpTopicV229167 = kakaoHelpTopicV229167(utterance, origin);
+  if (helpTopicV229167) {
+    markKakaoNluOutcomeV229148(env, "hint", helpTopicV229167.text);
+    return kakaoText(helpTopicV229167.text, KAKAO_HELP_TOPIC_QUICK_V229167);
+  }
   if (looksLikeKakaoChangeRequest(commandText)) return kakaoChangeRequestReply();
   // T-44: 조회 전용은 위 판정에서 막는다. 조회 판정이 넓어져도 새 기록 저장에는 닿지 않게 저장 바로 앞에서 한 번 더 본다.
   if (accessRole === "viewer") return kakaoText(roleBlockedMessage(accessRole, household.name));
