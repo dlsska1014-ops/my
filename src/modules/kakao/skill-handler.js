@@ -63,12 +63,12 @@ import {
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
 import {
-  KAKAO_CANCEL_NOTICE_TEXT_V229122, armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight,
-  isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoChangeRequestReply,
-  kakaoDeferredReply, kakaoDotQuantityAskTextV229167, kakaoQaRequestAllowed,
-  kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, kakaoRepeatGuardText,
-  looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse,
-  stripKakaoBotMention, stripLeadingCommand,
+  armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight, isKakaoFirstRecordInput,
+  isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoCancelNoticeTextV229167,
+  kakaoChangeRequestReply, kakaoDeferredReply, kakaoDotQuantityAskTextV229167,
+  kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
+  kakaoRepeatGuardText, looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4,
+  normalizeKakaoSkillResponse, stripKakaoBotMention, stripLeadingCommand,
 } from "./request-guards.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
@@ -83,13 +83,14 @@ import {
   clearKakaoSelectedHousehold, getKakaoSelectedHouseholdId, hasKakaoBudgetWordV229167,
   inferKakaoCreateKind, isKakaoBudgetYearMonthCommand, isKakaoRoomRestartCommandV229133,
   kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
-  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoCategoryAliasV229167,
-  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdReplyName,
-  kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
-  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
-  kakaoUnlinkedGroupStartText, parseBudgetMonthHint, parseDirectBudgetSetCommand,
-  parseInviteCodeJoinCommand, parseKakaoSummaryRange, resolveBudgetCategoryName,
-  sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHouseholdLockedV229162,
+  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167,
+  kakaoCategoryAliasV229167, kakaoCreateKindPromptText, kakaoDateSummaryParts,
+  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
+  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
+  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, parseBudgetMonthHint,
+  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoSummaryRange,
+  resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget,
+  setKakaoSelectedHouseholdLockedV229162,
 } from "./household-budget-commands.js";
 import {
   KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_SET_V229159, KAKAO_CHOICE_NOT_SAVED_V229159,
@@ -724,7 +725,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance);
   // V22.9.167 K9: 알림 문자의 취소 안내와 같은 글(request-guards.js KAKAO_CANCEL_NOTICE_TEXT_V229122 — ‘삭제 NN번’·‘환불 15000’·앞에 ‘지출’). 번호를 보라는 말이 있어
   // 그 안내처럼 [오늘기록] 바로답을 단다.
-  if (routeFacts.early === "type_cancel") return kakaoText(KAKAO_CANCEL_NOTICE_TEXT_V229122, [["오늘기록", "오늘기록"]]);
+  // V22.9.167 검토 R1-13: 돌려받은 돈의 예문은 글의 금액이 하나뿐일 때 그 금액이다(kakaoCancelNoticeTextV229167 — 아니면 금액 없는 안내).
+  if (routeFacts.early === "type_cancel") return kakaoText(kakaoCancelNoticeTextV229167(utterance), [["오늘기록", "오늘기록"]]);
   // V22.9.167 K3: 달력에 없는 수만 쓴 점 꼴(‘생수 2.0 1000’·‘콜라 0.5 2800’)은 점으로 쓴 날짜의 되묻기와 같은 글로 답한다(request-guards.js kakaoDotQuantityAskTextV229167).
   // 그 밖의 달력에 없는 날짜는 예전 글 그대로다.
   const dotQuantityAskV229167 = routeFacts.early === "invalid_date" ? kakaoDotQuantityAskTextV229167(routeFacts.utterance) : "";
@@ -1434,6 +1436,9 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       || isSettlementCommand(utterance)
       || !!parseKakaoSummaryRange(utterance)
       || !!parseKakaoCategoryAskV229162(utterance, { short: true }) // V22.9.167 K8 L: 짧은 꼴(‘식비 얼마’)도 조회다
+      // V22.9.167 검토 R1-15: 안내 없는 말의 안내 줄(백업·탈퇴·초기화·분류 바꾸기·문의·로그인 — kakaoHelpTopicV229167)도 읽기다 — 조회 전용 구성원에게도 보인다(쓰기 0).
+      // 예전(K8)에는 권한 막음 글로 끝났다. 답은 아래 같은 안내 줄 자리에서 나간다(그 앞 길은 이 말들을 받지 않는다).
+      || !!kakaoHelpTopicV229167(utterance, origin)
       || isHouseholdSwitchCommand(utterance);
     // V22.9.79 통합 검토(T-44): 아래 길은 쓰는 말(새 기록·별도 구매·내 이름)을 조회 말보다 먼저 본다. 그래서 ‘요약 커피 4500’·‘정산 커피 4500’·
     // ‘8월 요약 커피 4500’·‘내 이름 설정 요약’이 위 조회 판정을 지나 저장됐다(V22.9.78 운영에도 있음). 쓰는 말로 읽히면 조회 낱말이 있어도 막는다.
@@ -1507,7 +1512,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     if (!["owner","admin"].includes(accessRole)) return kakaoText(`예산은 가계부 소유자 또는 관리자만 설정할 수 있어요.${expenseRetryHint}`);
     // V22.9.37 감사 NEW-8: "예산 50억"도 웹 예산 저장과 같은 20억 상한에서 거절한다.
     if (directBudget.amount > MAX_TRANSACTION_AMOUNT) return kakaoText(kakaoBudgetAmountTooLargeText(directBudget.amount));
-    const category = await resolveBudgetCategoryName(env, household.id, directBudget.category);
+    // V22.9.167 검토 R1-2: 명령이 적은 분류 이름(별칭을 쓰기 전)을 넘긴다 — 그 가계부에 같은 이름의 분류(사용자 분류 ‘카페’)가 있으면 그 분류가 먼저다.
+    const category = await resolveBudgetCategoryName(env, household.id, kakaoBudgetCategoryWordsOfV229167(directBudget) || directBudget.category);
     if (!category) return kakaoText(`등록된 카테고리를 찾지 못했어요.${expenseRetryHint}\n‘예산설정’을 입력해 단계별로 선택해 주세요.`, [["예산설정", "예산설정"]]);
     await saveKakaoBudget(env, household.id, directBudget.month, category, directBudget.amount);
     const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, household.id, directBudget.month) : "";
