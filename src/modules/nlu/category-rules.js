@@ -408,6 +408,9 @@ const CATEGORY_BUY_VERBS_V229167 = Object.freeze(["구매", "샀", "주문"]);
 const CATEGORY_BUY_NOUN_NAMES_V229167 = Object.freeze(["운동", "여행", "문화/여가", "경조사/선물", "반려동물", "세금/수수료"]);
 // V22.9.167 검토 R1-28: 쓰임새 꾸밈 — ‘용’ 으로 끝나는 낱말(앞이 빈칸·글머리, 뒤가 빈칸·글끝). 산 말 꼴의 표결 글에서 뺀다.
 const CATEGORY_BUY_PURPOSE_V229167 = /(?:^|\s)\S+용(?=\s|$)/g;
+// V22.9.167 검토 R2-22: 산 곳 — ‘에서’ 로 끝나는 낱말(에버랜드에서·수영장에서)과 ‘장’ 으로 끝나는 낱말(태권도장·수영장·골프장·매장·‘2장’ — 앞이 빈칸·글머리, 뒤가 빈칸·글끝).
+// 산 물건이 아니라 산 곳·수량이라 표결 글에서 뺀다.
+const CATEGORY_BUY_PLACE_V229167 = /(?:^|\s)\S+(?:에서|장)(?=\s|$)/g;
 let categoryBuyRulesCacheV229167 = null;
 function categoryBuyNounV229167(raw, type, memoWord) {
   if (!CATEGORY_BUY_VERBS_V229167.some((verb) => raw.includes(verb))) return "";
@@ -424,7 +427,9 @@ function categoryBuyNounV229167(raw, type, memoWord) {
   // 됐다 — 앞 판처럼 쇼핑). 이 판의 낱말표(CATEGORY_FALLBACK_RULES_V229166)도 기본표와 똑같이 쓴다: 그 표의 쇼핑 낱말(맥북·애플워치·아이폰·갤럭시)이 맞으면 쇼핑 그대로
   // (‘게임용 맥북 구매’·‘여행용 애플워치 구매’ 가 문화/여가·여행이 됐다), 기본표에 맞은 분류가 없으면 그 표의 분류가 여섯 가운데 하나일 때 그 분류다(‘닌텐도 구매’ = ‘닌텐도’ =
   // 문화/여가, ‘태권도 도복 구매’ = ‘태권도 도복’ = 운동 — 예전에는 산 말이 붙으면 쇼핑이었다). 여섯 밖의 분류(장보기·생활용품 …)는 이 꼴이 보지 않는다(쇼핑 그대로).
-  const vote = raw.replace(CATEGORY_BUY_PURPOSE_V229167, " ");
+  // V22.9.167 검토 R2-22: 산 곳(…에서·…장) 낱말도 표결에서 뺀다 — ‘에버랜드에서 우비 구매 5000’ 이 문화/여가, ‘태권도장 제습기 구매 150000’ 이 운동이 됐다(운영 쇼핑).
+  // 산 물건 낱말(‘영화 티켓’·‘태권도 도복’·‘요가 매트’)은 그대로 표결한다(W4 의 덮는 문장 그대로).
+  const vote = raw.replace(CATEGORY_BUY_PURPOSE_V229167, " ").replace(CATEGORY_BUY_PLACE_V229167, " ");
   const added = inferInputCategory(vote, type, CATEGORY_FALLBACK_RULES_V229166);
   if (added === "쇼핑") return "";
   const hit = others.filter((rule) => inferInputCategory(vote, type, [rule]) === rule.name);
