@@ -128,7 +128,9 @@ import {
   parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
   parseKakaoSettlementMonthV229164,
 } from "./simple-commands.js";
-import { parseMultipleTransactions, parseTransaction } from "../nlu/transaction-parser.js";
+import {
+  kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
+} from "../nlu/transaction-parser.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import {
   currentMonthKst, formatDate, nowKstDate, qaFixedNowMs, withKstNowAtV229153,
@@ -523,13 +525,28 @@ function kakaoFirstContactReplyV229148(env) {
   return kakaoText(text, kakaoStartQuickReplies(false));
 }
 
+// V22.9.167 검토 R1-29·R1-30: 예문·단추 글은 nlu/transaction-parser.js kakaoTypeChoiceExamplesV229167 이 만든다 — 한 건 글은 줄머리 목록 표식을 뗀 글 앞에 구분(예전 그대로의 글),
+// 여러 건 글은 묻던 조각 앞에만 구분을 붙여 다시 읽어 본 글(‘점심 8000, 지출 환불 신청 15000’ — 예전에는 글 전체 앞에 붙여 ‘수입 …’ 단추가 묻지 않던 점심까지 수입으로 저장했다).
+// 다시 읽어 맞지 않으면 예문·단추 없이 한 건씩 보내 달라고 한다(안전망의 여러 건 구분 되묻기 — request-guards.js kakaoGuardTypeConflictReplyV229126 — 와 같은 줄). 본문 예문은
+// 44자(한 건 글의 40자 + 구분 낱말·쉼표)까지만 보이고 그보다 길면 한 건씩 보내 달라는 줄을 쓴다 — 단추는 80자까지 그대로 둔다.
+const KAKAO_TYPE_CHOICE_MULTI_V229167 = (expense, income) => `쓴 돈이면 ‘${expense}’, 들어온 돈이면 ‘${income}’처럼 헷갈린 기록 앞에만 구분을 붙여 다시 보내 주세요.`;
+const KAKAO_TYPE_CHOICE_ONE_BY_ONE_V229167 = "기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.";
 function kakaoMixedTypeConfirmationReply(utterance = "") {
-  const text = String(utterance || "").replace(/\s+/g, " ").trim();
-  // V22.9.127: 단추가 보내는 글(‘지출 …’·‘수입 …’, 앞말 석 자)이 바로가기에 온전히 실릴 때만 단추를 만든다(response-builders.js kakaoQr 는 그보다 긴 글을 자른다 —
-  // 잘린 글이 그대로 저장으로 이어져 금액이 달라졌다). request-guards.js kakaoGuardTypeConflictReplyV229126 과 같은 조건이다.
-  const replies = text.length + 3 <= KAKAO_QR_MESSAGE_MAX_V229127 && !/\n/.test(String(utterance || "")) ? [["지출로 기록", `지출 ${text}`], ["수입으로 기록", `수입 ${text}`]] : [];
-  // 글은 response-builders.js kakaoTypeChoiceAskTextV229127 — 40자를 넘는 문장은 잘린 예시를 보여 주지 않는다.
-  return kakaoText(kakaoTypeChoiceAskTextV229127(text), replies);
+  const lined = /\n/.test(String(utterance || ""));
+  const choice = kakaoTypeChoiceExamplesV229167(utterance);
+  if (choice && choice.one) {
+    const text = choice.text;
+    // V22.9.127: 단추가 보내는 글(‘지출 …’·‘수입 …’, 앞말 석 자)이 바로가기에 온전히 실릴 때만 단추를 만든다(response-builders.js kakaoQr 는 그보다 긴 글을 자른다 —
+    // 잘린 글이 그대로 저장으로 이어져 금액이 달라졌다). request-guards.js kakaoGuardTypeConflictReplyV229126 과 같은 조건이다.
+    const replies = text.length + 3 <= KAKAO_QR_MESSAGE_MAX_V229127 && !lined ? [["지출로 기록", `지출 ${text}`], ["수입으로 기록", `수입 ${text}`]] : [];
+    // 글은 response-builders.js kakaoTypeChoiceAskTextV229127 — 40자를 넘는 문장은 잘린 예시를 보여 주지 않는다.
+    return kakaoText(kakaoTypeChoiceAskTextV229127(text), replies);
+  }
+  const head = kakaoTypeChoiceAskTextV229127("").split("\n")[0];
+  if (!choice) return kakaoText(`${head}\n${KAKAO_TYPE_CHOICE_ONE_BY_ONE_V229167}`, []);
+  const longest = Math.max(choice.expense.length, choice.income.length);
+  const replies = longest <= KAKAO_QR_MESSAGE_MAX_V229127 && !lined ? [["지출로 기록", choice.expense], ["수입으로 기록", choice.income]] : [];
+  return kakaoText(`${head}\n${longest <= 44 ? KAKAO_TYPE_CHOICE_MULTI_V229167(choice.expense, choice.income) : KAKAO_TYPE_CHOICE_ONE_BY_ONE_V229167}`, replies);
 }
 
 // V22.9.159(제보 점검 2026-12-05 — K2b): 예산 설정이 열린 채 기록을 저장해 그 흐름을 닫았을 때 저장한 답 끝에 붙이는 한 줄.
