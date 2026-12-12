@@ -12989,9 +12989,11 @@ function moneyTokenSpans(text = "") {
   // V22.9.168 T5: 아래 두 정규식(쉼표 뒤 두 자리 금액·단위 붙은 수 빼기)은 긴 숫자 줄(‘커피 1.’ + 0 2만 개)에서 자리마다 줄 끝까지 다시 훑어 길이의 제곱(1초 넘게)이었다.
   // 숫자 줄의 첫 자리에서만 맞춰 보게 한다 — 앞 글자가 숫자가 아닐 때(\D·글머리, 뒤보기 없이 — 화면 자산에도 실린다)·낱말 경계(\b)일 때. 맞는 글은 같다(숫자 줄 가운데서 맞는 꼴은
   // 그 줄의 첫 자리에서도 맞는다).
+  // V22.9.168 검토 R1-6: 앞 글자가 라틴 글자·밑줄이면 \b 가 서지 않아 ‘할인_20% 커피 7’ 의 20% 를 못 뺐다(웹 서버가 7원 저장) — 그 한 글자를 잡는 갈래로 바탕처럼 뺀다(잡은 글자는 범위에서
+  // 뺀다). 뒤보기 없이(화면 자산에도 실린다), 숫자 줄의 첫 자리에서만 맞춰 보는 것은 그대로다.
   if (/(?:^|\D)\d+,\d{1,2}(?!\d)/.test(source)) return [];
   const unsure = [], rescued = [], modelPrice = [];
-  const excluded = [...source.matchAll(/\b01[016789][ -]?\d{3,4}[ -]?\d{4}\b|\b20\d{6}\b|\b20\d{2}[./-]\d{1,2}[./-]\d{1,2}\b|\b\d{1,2}\/\d{1,2}\b(?![억만천백십원])|\b\d{1,2}[.-]\d{1,2}\b(?![억만천백십원]|\s+(?:[억만천백십]+(?:\s|$|원)|원(?!\d)))|\b\d{1,2}:\d{2}(?::\d{2})?\b|\(\s*\d{2,4}\s*\)|\d{2,4}(?:[-\s]?[*＊xX]{2,})+(?:[-\s]?\d{2,4})?|[*＊xX]{2,}[-\s]?\d{2,4}|(?:끝자리|끝번호|뒷자리|뒷번호)\s*\d{2,4}|(?:누적|잔액|잔고|남은\s*한도|한도)\s*:?\s*[\d,]+\s*원?|\b\d+(?:\.\d+)?\s*(?:%|퍼센트|명|시|분|일|월|년|번)|\b\d\s?\+\s?\d\b/g)].filter(m => {
+  const excluded = [...source.matchAll(/\b01[016789][ -]?\d{3,4}[ -]?\d{4}\b|\b20\d{6}\b|\b20\d{2}[./-]\d{1,2}[./-]\d{1,2}\b|\b\d{1,2}\/\d{1,2}\b(?![억만천백십원])|\b\d{1,2}[.-]\d{1,2}\b(?![억만천백십원]|\s+(?:[억만천백십]+(?:\s|$|원)|원(?!\d)))|\b\d{1,2}:\d{2}(?::\d{2})?\b|\(\s*\d{2,4}\s*\)|\d{2,4}(?:[-\s]?[*＊xX]{2,})+(?:[-\s]?\d{2,4})?|[*＊xX]{2,}[-\s]?\d{2,4}|(?:끝자리|끝번호|뒷자리|뒷번호)\s*\d{2,4}|(?:누적|잔액|잔고|남은\s*한도|한도)\s*:?\s*[\d,]+\s*원?|\b\d+(?:\.\d+)?\s*(?:%|퍼센트|명|시|분|일|월|년|번)|[A-Za-z_](\d+(?:\.\d+)?\s*(?:%|퍼센트|명|시|분|일|월|년|번))|\b\d\s?\+\s?\d\b/g)].map(m => m[1] === undefined ? m : { 0: m[1], index: m.index + 1 }).filter(m => {
     const free = /^(?!20[23]\d\s)\d{3,}\s+\S$/.test(m[0]) && priceNoun.test(source.slice(m.index + m[0].length - 1));
     if (free && !/^(?:[월일]요일|일주일\s*전)\s*(?:[,;\n]|$)/.test(source.slice(m.index + m[0].length - 1))) rescued.push(m.index + m[0].search(/\s/));
     return !free;
@@ -13111,7 +13113,8 @@ function moneyTokenSpans(text = "") {
     // V22.9.168 T5(12-12 AGY 점검): 금액 조각의 소수는 넷째 자리까지만 돈 꼴이다(‘0.0001만원’ = 1원). 그보다 긴 소수(‘커피 1.00000’·‘커피 1.’ + 0 2만 개)는 예전에 정수로
     // 떨어지면 1원으로 읽었다 — 정수로 떨어지지 않는 소수(아래 total % scale)처럼 그 글의 금액을 하나도 읽지 않는다(다른 조각만 골라 읽지 않는다 — 넓히지 않음). 앞에서 건너뛰는 조각
     // (‘비트코인 0.00012345개 샀어 50000원’ 의 수량)은 여기 오지 않아 예전 그대로다. 웹 빠른 입력·서버 웹 거래 추가도 이 함수라 같다.
-    if (places > 4) return [];
+    // V22.9.168 검토 R1-2: 표지를 단 빈 목록 — 여러 건 해석기가 이 조각이 든 글 전체를 금액 없음으로 본다. 표지는 세지 않는 칸이라(enumerable 아님) 배열로 쓰는 곳·같음 비교는 그대로 빈 목록이다.
+    if (places > 4) return Object.defineProperty([], "decimalCapV229168", { value: true });
     const scale = 10n ** BigInt(places);
     const units = value => {
       const [whole, fraction = ""] = String(value).split(".");
@@ -13212,10 +13215,14 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
       break;
     }
   }
-  const refundGot = (rest) => {
-    for (const got of rest.matchAll(/받(?:았|음|아서)|받은\s?(?=\d|돈|금액)|들어\s?(?:왔|옴|와서)|들어온\s?(?=\d|돈|금액)|입금\s?(?:됐|됨|되었|완료)/g)) {
+  // V22.9.168 검토 R1-3: 받은 말은 환불(금)을 받은 말만이다 — 받 앞에 다른 낱말이 붙은 꼴(‘할인받아서’·‘적립받았어’)은 아니다(붙어도 되는 앞말: 환불·환급·돌려·입금·돈 + 토씨,
+  // 에서·에게서·한테서·로부터). 대기 말 뒤(wait)의 맺는 완료 말(‘환불 완료’·‘환불됐어’ — ‘완료 예정’·‘환불됨?’ 은 아니다)도 받은 말이다. 부정 말 뒤에서는 아니다(구분 되묻기).
+  const refundGot = (rest, wait = false) => {
+    for (const got of rest.matchAll(/받(?:았|음|아서)|받은\s?(?=\d|돈|금액)|들어\s?(?:왔|옴|와서)|들어온\s?(?=\d|돈|금액)|입금\s?(?:됐|됨|되었|완료)|환불금?\s?(?:완료(?:됐|됨|되었|했|함)?|됐|됨|되었)(?:어요|어|음|습니다|다|네|고|는데|지만|으니까|으니|요)?(?=[\s\d.,!~…)]|$)(?!\s?(?:\?|예정|예상|전|까지|여부|안|못|대기|요청|신청|문의|처리\s?중|시(?=\s|\d|$)))/g)) {
+      if (!wait && got[0][0] === "환") continue;
       const head = rest.slice(Math.max(0, got.index - 12), got.index);
       if (/(?:^|[^가-힣])(?:못|안)\s?(?:돌려\s?)?$/.test(head) || /(?:문자|통보|연락|안내|메일|메시지|메세지|알림|카톡|전화|답변|답장|회신|통지|공지|거절|거부|확인)\s?(?:을|를|도|만|이|가|로|으로)?\s?$/.test(head)) continue;
+      if (got[0][0] === "받" && /[가-힣]$/.test(head) && !/(?:(?:환불금?|환급금?|돌려|입금|돈)(?:을|를|은|는|도|이|가)?|에서|에게서|한테서|로부터)$/.test(head)) continue;
       return true;
     }
     return false;
@@ -13225,7 +13232,8 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
   // 대기 꼴의 조사(은·는·이·가·도·을·를)·같은 사이말과 ‘보류·취소(환불 취소 — ‘취소 환불’·‘취소환불’ 은 그대로 수입)·미입금·미처리·처리/진행/심사/검토 중·대기·기다리’,
   // 따로 선 ‘미환불’. 뒤에 받은 말이 오면 예전처럼 수입이다(‘환불 처리 중이었는데 들어왔어 15000’). 그대로 수입: ‘환불 처리 15000’·‘환불 처리 완료’·‘환불금 입금 완료’·‘환불 신청 후 들어왔어’.
   // 붙여 쓴 ‘환불처리중’·‘환불대기’ 는 V22.9.167 의 ‘환불불가’·‘환불신청’ 처럼 그대로다(예전에도 수입이 아니었다).
-  const refundNot = /(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:(?:처리|진행|입금)\s?)?(?:불가|안\s?(?:됨|돼|됐|되|해\s?(?:줌|줬|줘|준|주)|받|들어)|못\s?(?:받|돌려)|(?:거절|거부)(?:\s?(?:받|당))?)[가-힣]*/.exec(raw);
+  // V22.9.168 검토 R1-5: 따로 선 ‘미환불’ 도 부정 꼴이다 — 뒤에 물건 낱말이 오면 바탕처럼 지출(‘미환불 수수료 5000원’), 금액만 오면 구분 되묻기.
+  const refundNot = /(?:(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:(?:처리|진행|입금)\s?)?(?:불가|안\s?(?:됨|돼|됐|되|해\s?(?:줌|줬|줘|준|주)|받|들어)|못\s?(?:받|돌려)|(?:거절|거부)(?:\s?(?:받|당))?)|(?:^|\s)미환불)[가-힣]*/.exec(raw);
   if (refundNot) {
     const rest = raw.slice(refundNot.index + refundNot[0].length);
     if (refundGot(rest)) return result("income");
@@ -13234,14 +13242,17 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
       while (from < to && ".,!?~…()[]{}<>\"'‘’“”".includes(word[from])) from += 1;
       while (to > from && ".,!?~…()[]{}<>\"'‘’“”".includes(word[to - 1])) to -= 1;
       const one = word.slice(from, to);
-      return /[가-힣A-Za-z]/.test(one) && !/^(?:[\d.,일이삼사오육칠팔구십백천만억]*원?(?:이요|요|임|입니다|이에요|예요|정도|쯤|가량|어치|짜리)?|(?:\d{2,4}년)?(?:\d{1,2}월)?(?:\d{1,2}일)?에?|(?:\d{1,3}(?:일|주|주일|달|개월|년)|하루|이틀|사흘|나흘|일주일|열흘|보름)?(?:전|후|뒤)?에?|오늘|어제|그제|그저께|엊그제|내일|모레|아까|방금|지금|지난주|지난달|이번주|이번달|저번주|저번달|지난번|저번|다음주|다음달|못|안|아직|(?:못|안)?(?:돌려)?받(?:았|음|아|은|고|지)\S*|들어(?:왔|옴|와|온)\S*|입금\S*|(?:문자|통보|연락|안내|메일|이메일|메시지|메세지|알림|카톡|전화|답변|답장|회신|통지|공지)(?:을|를|도|만|이|가|로|으로)?)$/.test(one);
+      // V22.9.168 검토 R1-4·R1-3: 결제수단 낱말(카드·현금·○○페이 …, 결제·일시불·할부)·상태 서술(상태야·중이야 …)·받은 꼴(‘할인받아서’)·다시 쓴 ‘환불’ 과 완료 말은 산 물건이
+      // 아니다(구분 되묻기 — ‘환불 불가 상품 30000’ 은 지출 그대로).
+      return /[가-힣A-Za-z]/.test(one) && !/^(?:(?:(?:신한|현대|삼성|국민|[Kk][Bb]|우리|롯데|하나|농협|[Nn][Hh]|[Bb][Cc]|비씨|카카오|토스)?(?:체크|신용)?카드|체크|신용|현금|계좌(?:이체)?|이체|통장|(?:카카오|네이버|삼성|애플|제로|토스)?페이|카페이|네페|삼페|페이코|토스(?:뱅크)?|카카오뱅크)(?:로|으로|결제|결재|계산|이요|요|임)?|결제|결재|일시불|할부|(?:상태|중)(?:야|이야|임|이에요|예요|에요|입니다|이다|이고|고|인데|이라|이라서|라|라서|여서|이어서|요|이요|이네|네)?|[\d.,일이삼사오육칠팔구십백천만억]*원?(?:이요|요|임|입니다|이에요|예요|정도|쯤|가량|어치|짜리)?|(?:\d{2,4}년)?(?:\d{1,2}월)?(?:\d{1,2}일)?에?|(?:\d{1,3}(?:일|주|주일|달|개월|년)|하루|이틀|사흘|나흘|일주일|열흘|보름)?(?:전|후|뒤)?에?|오늘|어제|그제|그저께|엊그제|내일|모레|아까|방금|지금|지난주|지난달|이번주|이번달|저번주|저번달|지난번|저번|다음주|다음달|못|안|아직|[가-힣]*받(?:았|음|아|은|고|지)\S*|환불금?(?:은|는|이|가|도|을|를|(?:완료|됐|됨|되었)\S*)?|완료\S*|들어(?:왔|옴|와|온)\S*|입금\S*|(?:문자|통보|연락|안내|메일|이메일|메시지|메세지|알림|카톡|전화|답변|답장|회신|통지|공지)(?:을|를|도|만|이|가|로|으로)?)$/.test(one);
     });
     return item ? result("expense") : result("income", true, "refund");
   }
   // V22.9.168 T1 보강(통합 — 입력 갈래 보고 7절 2): 뒤에 부정·대기 말 없이 ‘아직’ 으로 맺은 꼴(‘환불 아직 15000’·‘환불 아직이야 15000’·‘환불은 아직도 15000’)도 아직 받지 않은 환불이다
   // — 예전에는 수입/환급으로 저장됐다(운영 V22.9.167 도 같음). 띄어 쓴 꼴만 보고(‘환불아직’ 은 그대로), 뒤에 받은 말이 오면 예전처럼 수입이다.
-  const refundWait =/(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:신청|예정|대기|요청|접수|보류|취소|미입금|미처리|(?:처리|진행|심사|검토)\s?(?:중|대기)|기다(?:리|림|려)|중(?=\s|\d|$)|아직(?:도)?(?:이야|이에요|예요|임|입니다|이다|요)?(?=\s|\d|$))|(?:^|\s)미환불/.exec(raw);
-  if (refundWait) return refundGot(raw.slice(refundWait.index + refundWait[0].length)) ? result("income") : result("income", true, "refund");
+  // V22.9.168 검토 R1-4: ‘아직’·‘중’ 의 끝 경계에 문장부호를 더한다(‘15000원 환불 아직.’ = 구분 되묻기). 따로 선 ‘미환불’ 은 위 부정 꼴로 옮겼다(R1-5).
+  const refundWait =/(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:신청|예정|대기|요청|접수|보류|취소|미입금|미처리|(?:처리|진행|심사|검토)\s?(?:중|대기)|기다(?:리|림|려)|중(?=[\s\d.,!?~…)]|$)|아직(?:도)?(?:이야|이에요|예요|임|입니다|이다|요)?(?=[\s\d.,!?~…)]|$))/.exec(raw);
+  if (refundWait) return refundGot(raw.slice(refundWait.index + refundWait[0].length), true) ? result("income") : result("income", true, "refund");
   if (/(?:^|\s|취소)환불(?:\s*(?:완료|됨|금|처리|입금))?(?=\s|\d|$)|(?:^|\s)반품(?=\s|\d|$)|환급|돌려받/.test(raw)) return result("income");
   if (/(?:적금|예금|저축|투자)\s*(?:입금|이체|납입|송금)/.test(raw)) return result("expense");
   const receives = /(?:받음|받았|들어옴|들어온)|(?:돈|급여|월급|용돈|수당|정산금|대금)\s*(?:받은|받기)|받은\s*(?:돈|급여|월급|용돈|수당|정산금|대금)|(?:부모님|엄마|아빠|어머니|아버지|어머님|아버님|할머니|할아버지|이모|고모|삼촌|큰아빠|작은아빠|큰엄마|작은엄마|형|누나|언니|오빠|동생|친척|장모님|장인어른|시어머니|시아버지|남편|아내|와이프|신랑)\s*(?:이|가|께서)\s+(?:용돈|세뱃돈)\s*(?:을|를)?\s*(?:주셨|줬|줌|준|주었|보내\s*주셨|보내\s*줬|보내\s*줌)/.test(raw);
@@ -20995,6 +21006,9 @@ const ADMIN_IMPORT_BATCH_ROWS = 1000;
 // V22.9.159 (Codex 처음 검토 21): 음수 금액 행을 어느 쪽으로 읽었는지 행마다 남기는 안내 글(예전 글 그대로). 미리보기 위 부호 설명(my/backup-import.js)이
 // 표의 행을 이 글로 세어 행 판정과 맞춘다 — 해석 결과(rows·accepted·sign_convention)는 바꾸지 않는다.
 const IMPORT_REFUND_WARNING_V229159 = "음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.";
+// V22.9.168 검토 R1-5: 글로 구분을 정한 행에서 공용 구분 판정(client/shared-input-parsers.js transactionTypeFromText 의 구분 확인 — 카카오가 저장하지 않고 수입·지출을 묻는 글)이 나오면
+// 다는 경고 한 줄(행은 확인 필요 — 미리보기에서 처음에 체크되지 않는다).
+const IMPORT_TYPE_ASK_WARNING_V229168 = "내용만으로는 수입인지 지출인지 정할 수 없어 확인이 필요합니다. 구분을 확인한 뒤 저장하세요.";
 const IMPORT_INCOME_REVERSED_WARNING_V229159 = "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.";
 // V22.9.159 (Codex 처음 검토 18): 관리자 가져오기가 저장하지 않은 방향 어긋남 행(D1)의 안내 — 행 번호(파일의 줄)와 까닭. 다시 올릴 때 이미 저장한 행이
 // 겹치지 않게 그 행만 고쳐 따로 올리라고 한다(행 id 는 원문 전체로 정하므로 고친 파일 전체를 다시 올리면 저장한 행을 같은 행으로 알아보지 못한다).
@@ -22243,9 +22257,16 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     type = "income";
     if (detectType(cellsText) === "expense") warnings.push("파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.");
   }
+  // V22.9.168 검토 R1-5: 글로 구분을 정한 행(구분 칸·금액 칸 방향·부호로 정하지 못한 행)에서 공용 구분 판정이 구분 확인을 내면(자연어 해석의 type_confirmation "mixed_cues" —
+  // ‘환불’ 의 부정·대기 꼴(‘환불 신청 15000’·‘환불 아직 15000’)·수입 낱말과 쓰는 말이 함께 있는 글, 칸 글이면 detectTypeDetail 의 ambiguous) 확인 필요로 두고 경고 한 줄을 단다.
+  // 예전에는 그 행을 수입(환급)으로 읽어 기본 선택 그대로 저장했다(카카오는 같은 글을 저장하지 않고 묻는다). 구분·금액·분류 읽기는 그대로다(새 칸·새 화면 없음).
+  let typeAskV229168 = false;
   if (!type) {
-    type = naturalParsed?.type || detectType(cellsText);
+    const typeDetailV229168 = naturalParsed ? null : detectTypeDetail(cellsText);
+    type = naturalParsed?.type || typeDetailV229168.type;
+    typeAskV229168 = naturalParsed ? naturalParsed.type_confirmation === "mixed_cues" : !!typeDetailV229168.ambiguous;
     if (typeVal) warnings.push(`구분 ‘${String(typeVal).slice(0, 30)}’을 직접 해석하지 못해 문맥으로 ${type === "income" ? "수입" : "지출"} 처리했습니다.`);
+    if (typeAskV229168) warnings.push(IMPORT_TYPE_ASK_WARNING_V229168);
   }
   type = type === "income" ? "income" : "expense";
   // V22.9.26: 구분 열이 지출인데 금액이 음수면 카드사 명세서의 취소·환불 표기다. 양수 지출로
@@ -22313,7 +22334,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159 || typeAskV229168,
   };
   // V22.9.159 (Codex 처음 검토 18): D1 방향 어긋남은 행 밖에 함께 돌려준다(저장할 행의 값에는 넣지 않는다 — 관리자 가져오기가 그 행을 저장하지 않는다).
   // 어긋난 행에만 붙여 다른 행의 결과는 예전과 같다.
@@ -80345,6 +80366,10 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
+    // V22.9.168 검토 R1-2: 금액 조각의 소수가 넷째 자리를 넘어(moneyTokenSpans 의 표지 decimalCapV229168) 금액을 못 읽은 조각이 하나라도 있으면 글 전체를 기록하지 않는다 —
+    // 한 조각 글(‘할인가 2.50000만원’)과 같은 ‘금액 없음’ 이다(빈 결과, 까닭 없음). 예전에는 그 조각만 버려 ‘정가 28000원, 할인가 2.50000만원’ 이 정가 28,000원 한 건으로 저장됐다
+    // (운영은 2.5만원 = 25,000원으로 읽어 정가 되묻기). 다섯 자리 넘는 소수가 든 조각에서만 금액 읽기를 한 번 더 부른다(그 밖의 글은 예전 그대로).
+    else if (/\.\d{5}/.test(clause) && findAmountTokenSpans(clause).decimalCapV229168) return blockedTransactionParse(parsed);
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
     else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
@@ -80359,9 +80384,10 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // (validate-prelaunch-sweep-v229122) 이쪽을 맞췄다. 견주는 메모는 다듬기가 빈칸을 한 칸으로 접은 글이라(‘다  해서’ → ‘다 해서’) 판정은 그대로다. 카드 끝자리 합계 말(AB_CARD_DIGITS_TOTAL_V229153)도 ‘\s?’.
   // V22.9.168 T2(12-12 AGY 점검): 띄어 쓴 합계 말(‘총 금액’·‘총 비용’·‘총 결제금액’·‘총 결제 금액’·‘합계 금액’ — 다듬은 메모는 ‘결제’ 가 빠져 ‘총 금액’ 이 되기도 한다)을
   // 붙여 쓴 ‘총금액’·‘총비용’ 과 같게 본다 — ‘커피 3000 빵 5000 총 금액 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 빈칸은 사본 구간 규칙대로 한 칸(‘\s?’·‘\s’)이다.
-  // 운영의 합계 말 목록(oldTail)에도 같게 더한다(붙여 쓴 ‘총금액’ 과 판정이 같다). 합이 안 맞는 글(‘… 총 금액 9000’)은 저장 직전 안전망의 합계 끝말 판정이 총액 되묻기로 받는다.
+  // 합이 안 맞는 글(‘… 총 금액 9000’)은 저장 직전 안전망의 합계 끝말 판정이 총액 되묻기로 받는다.
   // ‘결제금액’·‘금액’ 앞의 빈칸은 띄어 쓴 꼴만 더한다 — 붙여 쓴 ‘총결제금액’·‘합계금액’ 은 예전 그대로 합계 말이 아니다(‘할인가 27000원 총결제금액 27000원’ 은 V22.9.164 K5 의
-  // 할인 되묻기 그대로). 띄어 쓴 ‘할인가 27000원 총 결제금액 27000원’ 은 ‘총 결제 27000원’ 처럼 해석기가 총액으로 빼 한 건으로 저장한다(K5 대조와 같은 길).
+  // 할인 되묻기 그대로). V22.9.168 검토 R1-1: 띄어 쓴 다섯 말은 앞 건이 둘 이상일 때만 빼고 운영 목록(oldTail)에는 두지 않는다(아래 spacedTotalV229168) — 띄어 쓴
+  // ‘할인가 27000원 총 결제금액 27000원’ 도 운영처럼 할인 되묻기다(12-12 통합 때 받아들였던 한 건 저장을 거둔다).
   const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총\s?금액|총합계|총\s?비용|총\s결제\s?금액|합계\s금액|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s?해서|해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
@@ -80377,8 +80403,14 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // R2-5 몫이다 — 이 고침만으로는 금액이 셋 이상인 글(‘김밥 3000 떡볶이 5000 소계 8000 카드’)을 안전망의 총액 검사가 묻는다(저장 0 — 운영은 합계까지 세 건).
   const lastAt = outAt[out.length - 1];
   const tailOwn = !!(clauses.ownDateV229167 && clauses.ownDateV229167[lastAt]) || !!(last && last.payment_method);
-  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총\s?금액|총합계|총\s?비용|총\s결제\s?금액|합계\s금액|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
-  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  // V22.9.168 검토 R1-1: 이 판에 더한 띄어 쓴 합계 말 다섯(총 금액·총 비용·총 결제금액·총 결제 금액·합계 금액 — spacedTotalV229168)은 앞 건이 둘 이상일 때만 합계로 빼고,
+  // 운영의 합계 말 목록(oldTail — 끝 조각에 제 날짜·결제수단이 붙어도 빼는 목록)에는 두지 않는다(운영 목록 그대로 — 붙여 쓴 ‘총금액’·‘총비용’ 만). 앞 건 하나 뒤의 띄어 쓴 합계 말을
+  // 빼면 할인 글의 끝 금액이 빠져 할인 되묻기가 사라졌다 — ‘할인가 27000원 총 결제금액 27000원’(‘…, 실결제 0원’·‘달러 할인가 100 총 결제금액 100’·‘어제 본 할인가 27000원,
+  // 오늘 총 결제금액 27000원 카드’)이 한 건으로 저장됐다(운영 할인 되묻기). 남은 꼴(앞 건 하나·제 날짜·결제수단이 붙은 끝 조각)은 저장 직전 안전망(kakao/request-guards.js —
+  // 할인 되묻기·합계 끝말·합계 낱말만 든 메모)이 되묻는다. totalWord 는 그대로 둔다(안전망 사본 KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 과 글자가 같다).
+  const spacedTotalV229168 = /^(?:총\s금액|총\s비용|총\s결제\s?금액|합계\s금액)(?:은|는|이|가|을|를)?$/;
+  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
+  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !(before.length < 2 && spacedTotalV229168.test(last.memo)) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
