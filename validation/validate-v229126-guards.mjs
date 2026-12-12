@@ -28,7 +28,7 @@ const TODAY = "2026-11-10";
 const SECRET = "validate-v229126-guards-secret";
 const USER = "kakao_login:2265";
 const roomKey = (id) => crypto.createHash("sha256").update(`v229126-guards-room-${id}`).digest("hex");
-const { ok, eq, done } = counter("카카오 저장 직전 안전망 되묻기 아홉 가족(범위·외화·거스름돈·할인·단가·나눠 냄·총액·여러 날짜·수입/지출)과 두 자리 금액 검사 통과");
+const { ok, eq, deepEq, done } = counter("카카오 저장 직전 안전망 되묻기 아홉 가족(범위·외화·거스름돈·할인·단가·나눠 냄·총액·여러 날짜·수입/지출)과 두 자리 금액 검사 통과");
 const failures = [];
 const check = (fn, label) => { try { fn(); } catch (error) { failures.push(`${label}: ${String(error.message || error).split("\n")[0].slice(0, 300)}`); } };
 
@@ -182,10 +182,12 @@ const BLOCK = [
   ["type_conflict", "월급 300만원 들어옴 관리비 15만원 결제계좌에서 빠지고 이자 들어옴"],
   // 9차(독립 검토): 허용 목록 밖의 낱말이 낀 서비스(강사·모델), 맺지 않은 되돌림(‘환불은 안 됨’·‘돌려받지 못함’·‘환불될 예정’), 결제 실패.
   ["type_conflict", "요가 강사 5만원 받고 점심 9000원"], ["type_conflict", "속눈썹 모델 3만원 받고 커피 4500원"],
-  ["type_conflict", "용돈 10만원 받음 신발 6만원 샀는데 환불은 안 됨"], ["type_conflict", "용돈 10만원 받음 밥값 3만원 냈는데 돌려받지 못함"],
+  ["type_conflict", "용돈 10만원 받음 밥값 3만원 냈는데 돌려받지 못함"],
+  // V22.9.167 검토 R1-25: ‘…샀는데 환불은 안 됨’(조사 붙은 부정)도 ‘환불 안 됨’ 과 같은 판정이라 해석기가 먼저 구분을 묻는다(아래 BLOCK_TYPE_ASK_V229167).
   ["type_conflict", "용돈 10만원 받음 신발 6만원 샀는데 환불될 예정"], ["type_conflict", "월급 250만원 들어옴 넷플릭스 17000원 결제 실패"],
   // 8차(독립 검토): 안 된·앞으로의 되돌림, 결제일 뒤 다른 주어의 들어온 말, 서비스 낱말과 금액 사이의 돈 말.
-  ["type_conflict", "용돈 10만원 받음 신발 6만원 샀는데 환불 안 됨"], ["type_conflict", "용돈 10만원 받음 밥값 3만원 냈는데 돌려받기로 함"],
+  // V22.9.167 W2: ‘용돈 10만원 받음 신발 6만원 샀는데 환불 안 됨’ 은 해석기가 먼저 구분을 묻는다(‘환불 안 됨’ — 아래 BLOCK_TYPE_ASK_V229167).
+  ["type_conflict", "용돈 10만원 받음 밥값 3만원 냈는데 돌려받기로 함"],
   ["type_conflict", "월급 300만원 들어옴 카드값 80만원 결제일이라 월급 들어오자마자 빠짐"], ["type_conflict", "피부 관리 모델 사례비 10만원 받고 점심 9000원"],
   // 남이 보낸 돈이 든 수입 둘은 아직 되묻는다(3차 그대로 — 주어가 금액 바로 앞일 때만 놓아준다). 놓아주려면 위의 ‘아이가 다니는 학원 … 이체함’ 과 가를 수 있어야 한다.
   ["type_conflict", "알바비 30만원 받았는데 친구가 밥값 3만원 보냄"],
@@ -231,6 +233,8 @@ const KEEP = [
   ["multi_date", "제주 2박3일 숙소 30만원\n5일 렌트 8만원", [e(300000), e(80000, "2026-11-05")]],
   ["multi_date", "어제 커피 4500, 택시 8000", [e(4500, "2026-11-09"), e(8000, "2026-11-09")]],
   ["type_conflict", "수입 과외비 60만원 들어왔다", [`${TODAY}|600000|i`]], ["type_conflict", "지출 환불 안 되는 티켓 99000 결제함", [e(99000)]],
+  // V22.9.167 W2: ‘환불’ 의 부정 뒤에 물건 낱말(티켓)이 오면 해석기가 지출로 읽는다 — 반대 구분으로 읽던 꼴이 아니라 되묻지 않고 지출 한 건이다(앞 판은 아래 MIXED 의 되묻기).
+  ["type_conflict", "공연 끝나고 환불 안 되는 티켓 99000 결제함", [e(99000)]],
   ["type_conflict", "서류 수정 대행비 3만원 입금했어요", [e(30000)]], ["type_conflict", "총무님 경조사비 5만원 입금했습니다", [e(50000)]],
   ["type_conflict", "환불받으러 매장까지 가느라 택시비 12000원 씀", [e(12000)]], ["type_conflict", "2일 회식 정산 받음 35000 (민수가 보냄)", ["2026-11-02|35000|i"]],
   ["type_conflict", "홍삼 30000", [e(30000)]], ["type_conflict", "용돈 5만원 들어왔다", [`${TODAY}|50000|i`]],
@@ -297,7 +301,7 @@ const KEEP = [
 // type_conflict 막는 말(해석기가 반대 구분으로 읽던 꼴의 변형) — 되물은 뒤 단추 말로 다시 보내면 그 구분으로 한 건.
 // ‘들어왔·벌었’ 은 같은 줄 앞에 돈 말(환불·청구·…비)이나 금액이 있을 때만 센다 — 그 꼴(뒤 둘)은 계속 되묻는다. 마지막 문장은 40자가 넘는다(예시를 자른다).
 const MIXED_AMOUNT = { "지원금 30만원 입금됨": 300000, "보험금 12만원 들어왔다": 120000, "외주비 80만원 입금됐어": 800000, "레슨비 25만원 입금됐어요": 250000, "안 쓰는 가방 팔았다 4만원": 40000,
-  "공연 끝나고 환불 안 되는 티켓 99000 결제함": 99000, "이자 받는 날이라 피자 시킴 21000": 21000, "환불 받으러 가는 길에 택시 9800원 냄": 9800,
+  "이자 받는 날이라 피자 시킴 21000": 21000, "환불 받으러 가는 길에 택시 9800원 냄": 9800,
   "환불된대서 반품했는데 오늘 들어왔네 32000원": 32000, "실손 청구한거 오늘 들어왔더라고요 54000원": 54000,
   "디자인 외주 작업비 80만원 오늘 드디어 입금됐어 ㅎㅎ 이번 달은 진짜 열심히 일했다": 800000,
   // 3차 A: 받은 것이 돈이 아니고(서비스·용돈으로 산 것) 금액에 붙은 낸 말로 끝나는 수입 한 건.
@@ -339,6 +343,12 @@ const MIXED = Object.keys(MIXED_AMOUNT);
 // [갈래, 말, 맨 금액으로 쓴 글, 읽은 금액]. 예전에는 그대로 저장했다(‘5천원 쿠폰 샀어 커피 4500’ = 5,000원 [기타지출] + ‘쿠폰 커피’ 4,500원, ‘운동화 250~255 고민하다
 // 89000원’ = 250원·255원·89,000원 세 건). 이 판이 지키는 뜻은 그대로다: 산 쿠폰은 할인 되묻기가 아니고(낱말이 앞에 있는 ‘커피 4500 5천원 쿠폰 샀어’ 는 위 KEEP 에서 두 건으로
 // 저장된다), 단위 없는 두 수 옆에 다른 금액이 있으면 범위 되묻기가 아니다(해석기는 앞의 수도 기록으로 읽는다 — 두 자리 앞 수 ‘24~25’ 는 3차 C 가 되묻는다).
+// V22.9.167 W2: 해석기가 ‘환불’ 의 부정·대기 꼴(환불 안 됨·환불 신청 …)에서 먼저 구분을 묻는 글 — 받은 말이 함께 있어도 안전망의 섞인 말 답(위 BLOCK)보다 해석기의
+// 구분 되묻기(실제 섞인 말 확인 답)가 먼저다. 기록이 생기지 않고, 주소 없이, 예전 기록을 건드리지 않는 것은 같다.
+// 검토 R2-23·R2-26: 이 글들로 만든 수입 예문(‘용돈 10만원, 수입 받음 …’)은 다시 구분을 묻고 지출 예문은 ‘용돈’ 을 수입으로 저장하므로(만든 글을 저장 직전 안전망과 같은 규칙으로 다시
+// 읽어 거른다) 예문·구분 단추 없이 한 건씩 보내 달라고 한다 — 답에 예문이나 단추가 있으면 그 글을 그대로 다시 보내 본다(355c1b82 는 예문과 두 단추를 냈다).
+const BLOCK_TYPE_ASK_V229167 = ["용돈 10만원 받음 신발 6만원 샀는데 환불 안 됨", "용돈 10만원 받음 신발 6만원 샀는데 환불은 안 됨"];
+const TYPE_ONE_BY_ONE_V229167 = "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.";
 const KEEP_THEN_BARE_AMOUNT = [["discount", "5천원 쿠폰 샀어 커피 4500", "5천원", "5,000"], ["range", "운동화 250~255 고민하다 89000원", "255", "255"]];
 const LATE = [["4500원짜리 커피 2잔", "unit", []], ["지원금 30만원 입금됨", "mixed", []], ["피자 23000원 동생이랑 나눠 먹음", "", [e(23000)]], ["커피 4500, 기념품 20달러", "", [e(4500)]],
   ["네일아트 받음 현금 45000 냈음", "mixed", []], ["월세 50만원 받고 관리비 7만원 냈어", "type_conflict", []], ["11~12월 주차비 두 달치 120000", "small:11", []],
@@ -356,6 +366,23 @@ for (const path of ["direct", "room"]) {
     check(() => eq(JSON.stringify(reply.labels), JSON.stringify(ONE), `${path} [${kind}] ‘${utterance}’: 단추`), "block");
     check(() => ok(!/https?:\/\//.test(reply.text), `${path} [${kind}] ‘${utterance}’: 글에 주소 없음`), "block");
     check(() => eq(r.touchedSeed, 0, `${path} [${kind}] ‘${utterance}’: 예전 기록 그대로`), "block");
+  }
+  for (const utterance of BLOCK_TYPE_ASK_V229167) {
+    const r = await run(`type-ask-${utterance}`, path, [utterance]);
+    const reply = r.replies[0];
+    check(() => eq(r.addedPerTurn[0].length, 0, `${path} [type_ask] ‘${utterance}’: 저장 없음 — ${JSON.stringify(r.addedPerTurn[0])}`), "block");
+    check(() => ok(reply.text.startsWith("수입인지 지출인지 헷갈려서 아직 저장하지 않았어요."), `${path} [type_ask] ‘${utterance}’: 구분 되묻기 — ${JSON.stringify(reply.text.slice(0, 90))}`), "block");
+    check(() => ok(!/https?:\/\//.test(reply.text), `${path} [type_ask] ‘${utterance}’: 글에 주소 없음`), "block");
+    check(() => eq(r.touchedSeed, 0, `${path} [type_ask] ‘${utterance}’: 예전 기록 그대로`), "block");
+    const examples = [...reply.text.matchAll(/‘([^’]*(?:지출|수입)[^’]*\d[^’]*)’/g)].map((m) => m[1]);
+    const typeButtons = reply.messages.filter((message, at) => /^(?:지출|수입)/.test(message) || /^(?:지출로|수입으로) 기록$/.test(reply.labels[at]));
+    check(() => deepEq([reply.text.split("\n").slice(0, 2).join("\n"), examples, typeButtons], [TYPE_ONE_BY_ONE_V229167, [], []],
+      `${path} [type_ask] ‘${utterance}’: 예문·구분 단추 없이 한 건씩 보내 달라는 글`), "block");
+    for (const resend of [...new Set([...examples, ...typeButtons])]) {
+      const again = await run(`type-ask-resend-${resend}`, path, [resend]);
+      check(() => ok(again.addedPerTurn[0].length > 0 && !again.addedPerTurn[0].some((row) => row.endsWith("|i") && resend.startsWith("지출")),
+        `${path} [type_ask] ‘${utterance}’ 의 예문·단추 ‘${resend}’ 를 그대로 보내면 그 구분으로 저장 — ${JSON.stringify(again.addedPerTurn[0])} · ${again.replies[0].text.slice(0, 60)}`), "block");
+    }
   }
   for (const [utterance, n] of SMALL) {
     const r = await run(`small-${utterance}`, path, [utterance]);

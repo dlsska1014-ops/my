@@ -396,7 +396,12 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // 수를 이름에 붙이고 맨 금액을 뒤에 둔 사용자 글(‘맥주500 4500’) — 둘 다 40자 안, 한 건으로 읽히고 안전망·금액 상한에 걸리지 않을 때만이고 저장했다는 말이 든 글은 쓰지 않는다 —
   // 또는 고정 예문, request-guards.js kakaoGuardNewV229166. 답 글을 만드는 곳은 한 곳이고 예시 줄의 자리는 이 식 하나다). 사용자 글은 봇의 말이 아니라 예시 줄로 빼도 봇 안내를
   // 놓치지 않고, 답은 record_guard 표시(되묻기 — kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다.
-  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample"];
+  // 이 판 또는 뒤 판(V22.9.167): 점으로 쓴 날짜·앞 숫자 이름·결제수단 조각 되묻기의 예시(request-guards.js kakaoGuardNewV229167 — dotDateExample = 받은 글에서 점 꼴을
+  // 빼고 ‘M월 D일’ 을 앞에 붙인 사용자 글(40자 안, 한 건으로 읽히고 안전망에 걸리지 않을 때만, 저장했다는 말이 든 글은 쓰지 않는다) + 고정 수량 예문, leadNameExample = 고정 예문
+  // + 받은 글의 낱말 뒤에 금액을 숫자로 쓴 글(같은 조건), paidPieceExample = 받은 글의 낱말 조각 뒤에 결제수단 한 낱말을 붙인 글(같은 조건) 또는 고정 예문). 사용자 글은 봇의
+  // 말이 아니라 예시 줄로 빼도 봇 안내를 놓치지 않고, 세 답 모두 record_guard 표시(kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다. 달력에 없는 점 꼴의 같은 글
+  // (kakaoDotQuantityAskTextV229167 — 표시 없이 보낸다)은 예시 줄이 고정 수량 예문뿐이다(dotDateExample 의 사용자 글 갈래는 빈 글).
+  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;

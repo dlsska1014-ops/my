@@ -1,5 +1,7 @@
 // @build:imports-start
-import { incomeNounEndV229166, moneyTokenSpans } from "../client/shared-input-parsers.js";
+import {
+  cancelEndAskV229167, incomeNounEndV229166, moneyTokenSpans,
+} from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
@@ -221,22 +223,47 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
+  const outAt = []; // V22.9.167 검토 R2-14: out 의 기록마다 그 조각의 자리(clauses 의 번호)
   const dropped = [];
-  for (const clause of clauses) {
-    const parsed = parseTransaction(clause, {}, true, original, entityGiven);
+  // V22.9.167 W1·W2: 되묻기 답의 예문처럼 받은 글 전체 앞에 구분을 붙여(‘지출 점심 8000 커피 4500 취소’·‘수입 점심 8000 환불 신청 15000’) 여러 건 글을 다시 보내면, 구분 낱말은
+  // 첫 조각에만 붙어 ‘취소’ 로 끝나는 조각(type_confirmation "cancel_end")·‘환불’ 의 부정·대기 조각(type_confirmation_reason "refund")이 또 묻혔다 — 같은 되묻기가 되풀이됐다.
+  // 글이 구분 낱말로 시작하면(머리말 줄 ‘지출’ 포함) 이 두 판정이 묻는 조각만 그 구분을 앞에 붙여 다시 읽는다. 다른 조각·다른 되묻기(결제·승인 취소·앞 판의 구분 되묻기)는 앞 판 그대로다.
+  const leadType = (/^(수입|지출)(?=\s|$)/.exec(String(text || "").trim()) || [])[1] || "";
+  for (const [clauseAt, clause] of clauses.entries()) {
+    let parsed = parseTransaction(clause, {}, true, original, entityGiven);
+    if (leadType && parsed.ok && (parsed.type_confirmation === "cancel_end" || parsed.type_confirmation_reason === "refund")) parsed = parseTransaction(`${leadType} ${clause}`, {}, true, original, entityGiven);
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
-    if (parsed.ok) out.push({ ...parsed, raw_text: clause });
+    if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
     else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
     else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
-  const totalWord = /^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s*해서)$/;
+  // V22.9.167 W3(합계 말 — 12-09 점검): 소계·total(TOTAL·Total)·홀로 선 ‘계’(끝 조각 메모 전체가 ‘계’ 일 때만 — ‘계란’·‘계좌’·‘계는’ 은 아니다)·화살표 ‘→’ 와 ‘해서’(앞 건이
+  // 둘 이상일 때)를 더한다 — ‘김밥 3000 떡볶이 5000 소계 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 합이 맞을 때만 빼는 조건은 그대로다(합이 안 맞는 글은 기록으로 남고
+  // 저장 직전 안전망이 받는다 — kakao/request-guards.js). 아래 두 목록은 안전망 사본 두 줄(KAKAO_GUARD_TOTAL_TAIL_WORD_V229166·KAKAO_GUARD_TOTAL_TAIL_ALL_V229166)과 글자까지 같다.
+  // 기호 ‘=’ 는 다듬기가 지워 끝 조각의 메모가 기본 분류 이름만 남는다 — 아래 equalTotal 이 따로 본다.
+  // V22.9.167 검토 R1-36: ‘다 해서’ 의 빈칸은 사본과 같은 ‘\s?’ 다(예전 ‘\s*’ — 검사가 사본의 글자를 바꿔 끼워 견줬다). 사본이 든 안전망 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않으므로
+  // (validate-prelaunch-sweep-v229122) 이쪽을 맞췄다. 견주는 메모는 다듬기가 빈칸을 한 칸으로 접은 글이라(‘다  해서’ → ‘다 해서’) 판정은 그대로다. 카드 끝자리 합계 말(AB_CARD_DIGITS_TOTAL_V229153)도 ‘\s?’.
+  const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s?해서|해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
-  if (before.length && (totalWord.test(last.memo) || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  // V22.9.167 W3: 글이 ‘= <끝 조각>’ 으로 끝나고(‘김밥 3000 떡볶이 5000 = 8000’·‘김밥 3000 + 떡볶이 5000 = 8000’) 그 조각에 제 낱말이 없으면(메모가 기본 분류 이름) 합계 말과 같게 본다.
+  // ‘김밥=3000 떡볶이=5000’ 처럼 ‘=’ 뒤에 낱말이 있는 끝 조각은 아니다(제 낱말이 있다). 합이 맞을 때만 빼는 것은 위 낱말과 같다.
+  const equalTail = before.length ? /=\s*([^=]*)$/.exec(String(text || "").trim()) : null;
+  const equalTotal = !!equalTail && /^기타(?:지출|수입)$/.test(String(last.memo || "")) && equalTail[1].trim() === String(last.raw_text || "").trim();
+  // V22.9.167 검토 R2-14: 이 판에 더한 합계 말(소계·total·홀로 선 ‘계’·‘→’·‘해서’·‘=’)의 끝 조각에 제 날짜 말이나 결제수단(조각 낱말에서 읽은 것)이 있으면 합계가 아니라 따로 쓴
+  // 기록이다 — ‘어제 점심 8000 카드, 오늘 계 8000 계좌이체’ 의 둘째 기록(계모임 돈)이 합계로 빠져 한 건만 저장됐다(운영 두 건). 이어받은 머리 날짜·줄 끝 날짜만 쓴 조각의 날짜는
+  // 제 날짜가 아니다(‘어제 김밥 3000 떡볶이 5000 소계 8000’·‘김밥 3000, 떡볶이 5000, 소계 8000, 어제’ 는 그대로 두 건). 운영의 합계 말(총·합·합계 … / 전체·모두·전부·합쳐서·
+  // 다 해서)은 운영 그대로 본다(‘커피 3000 택시 8000, 오늘 총 11000 카드’ 는 운영처럼 두 건 — 이 조건을 걸면 합계가 한 건 더 남아 저장 직전 안전망이 묻는다). 이 판의 말에 이
+  // 조건을 걸면 그 글은 운영과 같은 결과다(운영은 그 말을 합계로 보지 않았다). 저장 직전 안전망(kakao/request-guards.js)이 같은 조각을 합계 꼬리로 보지 않게 하는 일은 K 갈래
+  // R2-5 몫이다 — 이 고침만으로는 금액이 셋 이상인 글(‘김밥 3000 떡볶이 5000 소계 8000 카드’)을 안전망의 총액 검사가 묻는다(저장 0 — 운영은 합계까지 세 건).
+  const lastAt = outAt[out.length - 1];
+  const tailOwn = !!(clauses.ownDateV229167 && clauses.ownDateV229167[lastAt]) || !!(last && last.payment_method);
+  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
+  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
@@ -244,6 +271,68 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // 예전(V22.9.164 도)에는 버린 조각의 ‘어제는’ 을 보지 못해 오늘로 저장됐다. 여러 줄 글은 예전 그대로다(다른 줄의 머리말·잡담).
   if (dropped.length && !/[\r\n]/.test(String(original || "").trim())) out.droppedV229165 = dropped.slice();
   return out;
+}
+
+// V22.9.167 검토 R1-29·R1-30: 구분 되묻기 답(kakao/skill-handler.js kakaoMixedTypeConfirmationReply)의 예문·단추가 보낼 글.
+//  · 한 건 글: 줄마다 줄머리 목록 표식(‘1. ’·‘1) ’·‘- ’)을 떼고 빈칸 하나로 이은 글을 돌려준다({ one: true, text }) — 부르는 쪽이 앞에 구분을 붙인다. 예전에는 표식을 그대로 두어
+//    ‘1. 환불 불가 15000’ 의 예문·단추 ‘지출 1. 환불 불가 15000’ 이 맨 금액 1원 되묻기였다.
+//  · 여러 건 글: 글 전체 앞에 구분을 붙이면 그 구분이 첫 조각에도 붙어(‘수입 점심 8000 환불 신청 15000’ = 점심도 수입) 묻지 않던 조각의 구분이 바뀌었다. 조각(splitTransactionClauses)을
+//    쉼표로 잇되 묻던 조각(구분 되묻기·‘취소’ 끝말·결제·승인 취소) 바로 앞에만 구분을 붙인다(조각 머리 날짜 뒤 — ‘점심 8000, 지출 환불 신청 15000’). 첫 조각의 머리 날짜를 이어받은
+//    뒤 조각은 그 날짜를 떼고 잇는다(다시 읽을 때 같은 날짜를 이어받는다). 만든 글을 다시 읽어(parseMultipleTransactions) 저장될 건 수·금액·날짜가 같고 묻지 않던 조각은 제 구분·
+//    분류, 묻던 조각은 고른 구분일 때만 { one: false, expense, income } 를 돌려준다. 맞지 않으면 null — 부르는 쪽이 예문 없이 한 건씩 보내 달라고 한다.
+// V22.9.167 검토 R2-23·R2-24: options = { payload, max, check } — 여러 건 글에만 쓴다. payload 가 기록 엔티티를 실어 왔으면 null, 만든 글이 max 자를 넘을 것이 조각 길이만으로
+//    정해지면 조각을 읽기 전에 null, 만든 글과 그 글을 읽은 기록을 check(글, 기록)에 주어 거짓이면 그 예문을 내지 않는다(둘 중 하나라도 못 내면 null).
+function kakaoTypeChoiceExamplesV229167(text, options = {}) {
+  const source = String(text || "");
+  const folded = stripCardDigitsV22994(foldInputWidth(source));
+  const clauses = splitTransactionClauses(folded);
+  if (clauses.length <= 1) {
+    // 표식은 전각 숫자·점·괄호(‘１. ’)도 해석기처럼 본다 — 글자 하나씩 바꾼 줄로 표식 길이를 재고 원래 줄에서 뗀다(나머지 글자는 손대지 않는다).
+    const unmark = (line) => { const head = KAKAO_LIST_MARKER_PREFIX.exec(line.replace(/[０-９．）]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))); return head ? line.slice(head[0].length) : line; };
+    return { one: true, text: source.split(/\r?\n/).map((line) => unmark(line.trim()).trim()).filter(Boolean).join(" ").replace(/\s+/g, " ").trim() };
+  }
+  // 검토 R2-23: 요청이 기록 엔티티(결제수단·구분·금액 …)를 실어 왔으면 예문을 만들지 않는다 — 예문을 다시 보내는 글에는 그 엔티티가 없어 묻지 않던 조각의 판정이 달라질 수 있다
+  // (‘알바 81000, 환불 신청 15000’ + 결제수단 카드: 원 요청에서는 알바가 지출인데 단추 글로는 수입이 됐다).
+  if (kakaoRecordEntityGivenV229166(options.payload)) return null;
+  const headDate = extractLeadingDateHint(clauses[0]);
+  // 이어받은 날짜는 splitTransactionClauses 의 carryDate 꼴(‘12/8’ → ‘12월 8일’)로 붙는다 — 두 꼴 모두 뗀다.
+  const carried = headDate.replace(/(^|\s)(\d{1,2})[.\/-](\d{1,2})일?$/, "$1$2월 $3일");
+  const pieces = clauses.map((clause, i) => {
+    const head = i && headDate ? [headDate, carried].find((date) => clause.startsWith(`${date} `)) : "";
+    return head ? clause.slice(head.length).trim() : clause;
+  });
+  // 검토 R2-24: 만든 글이 실릴 수 없는 길이(부르는 쪽이 주는 상한 — 본문 예문·단추의 긴 쪽)로 정해지면 조각을 읽기 전에 그만둔다. 만든 글은 조각들 + 이음(쉼표와 빈칸, 날짜만 쓴
+  // 조각 뒤는 빈칸 하나) + 묻던 조각 앞의 구분(‘지출 ’ 석 자)이라 이 셈보다 짧을 수 없다. 예전에는 191자 글도 조각마다 두 번 다시 읽은 뒤 길이로 버렸다(/skill 가운데 18.64 → 34.88ms).
+  const max = Number.isFinite(options.max) ? options.max : Infinity;
+  if (pieces.reduce((sum, piece) => sum + piece.length, 0) + pieces.length - 1 + 3 > max) return null;
+  const own = clauses.map((clause) => parseTransaction(clause, {}, true, source, false));
+  const asked = own.map((parsed) => (parsed.ok && !!parsed.type_confirmation) || parsed.message === "transaction_type_confirmation_required");
+  if (!asked.some(Boolean)) return null;
+  const build = (word, type) => {
+    const parts = [], want = [];
+    for (const [i, piece] of pieces.entries()) {
+      if (!asked[i]) {
+        parts.push(piece);
+        if (own[i].ok) want.push([own[i].type, own[i].category, own[i].amount, own[i].transaction_date]);
+        continue;
+      }
+      const date = extractLeadingDateHint(piece);
+      const part = date ? `${date} ${word} ${piece.slice(date.length).trim()}` : `${word} ${piece}`;
+      const one = parseTransaction(i ? `${headDate && !date ? `${headDate} ` : ""}${part}` : part, {}, true, part, false);
+      if (!one.ok || one.type_confirmation || one.type !== type || (own[i].ok && (one.amount !== own[i].amount || one.transaction_date !== own[i].transaction_date))) return "";
+      parts.push(part);
+      want.push([type, one.category, one.amount, one.transaction_date]);
+    }
+    // 날짜만 쓴 조각(머리말 줄 ‘어제’)은 다음 조각과 빈칸으로 잇는다(‘어제 점심 8000, 지출 환불 신청 15000’).
+    const rebuilt = parts.map((part, i) => (!i ? "" : isDateOnlyPiece(parts[i - 1]) ? " " : ", ") + part).join("");
+    const rows = parseMultipleTransactions(rebuilt, {});
+    if (!Array.isArray(rows) || rows.blocked || rows.length !== want.length) return "";
+    if (!rows.every((row, i) => row.type === want[i][0] && row.category === want[i][1] && row.amount === want[i][2] && row.transaction_date === want[i][3])) return "";
+    // 검토 R2-23: 부르는 쪽의 확인(카카오 = 저장 직전 안전망을 만든 글과 원 요청에 — kakao/skill-handler.js)을 지나야 낸다.
+    return typeof options.check !== "function" || options.check(rebuilt, rows) ? rebuilt : "";
+  };
+  const expense = build("지출", "expense"), income = expense ? build("수입", "income") : "";
+  return expense && income ? { one: false, expense, income } : null;
 }
 
 // V22.9.165 K2(AGY 검토 12-07 N1 = V159:F-25 — 2026-12-08): ‘X랑 Y 금액’·‘X하고 Y 금액’ 은 ‘랑·하고’ 에서 나뉘어 금액 없는 앞 조각(X)이 버려지고 뒤 조각만 한 건으로
@@ -394,6 +483,8 @@ function splitTransactionClauses(text) {
   const dayHeadLine = (line) => /^(?:[1-9]|[12]\d|3[01])일$/.test(line);
   const dayHeadsOn = sourceLines.length > 1 && dayHeadLine(sourceLines[0]) && extractLeadingDateHint(raw) === sourceLines[0];
   const dayHeads = new Set();
+  // V22.9.167 검토 R2-14: 줄 끝의 날짜만 쓴 조각(‘김밥 3000, 떡볶이 5000, 소계 8000, 어제’)이 그 줄의 모든 조각에 붙은 자리 — 그 날짜는 조각 제 날짜가 아니다.
+  const sharedDate = new Set();
   let produced = 0;
   const firstPass = sourceLines.flatMap((line, index) => {
     const pieces = line
@@ -404,6 +495,7 @@ function splitTransactionClauses(text) {
     .filter(Boolean);
     const joined = attachDateOnlyPieces(pieces);
     dateJoined ||= joined.length < pieces.length;
+    if (joined.length < pieces.length && isDateOnlyPiece(pieces[pieces.length - 1])) for (let k = 0; k < joined.length; k += 1) sharedDate.add(produced + k);
     if (dayHeadsOn && index > 0 && joined.length === 1 && dayHeadLine(line)) dayHeads.add(produced);
     produced += joined.length;
     return joined;
@@ -412,17 +504,21 @@ function splitTransactionClauses(text) {
   // V22.9.93 Q-56: 머리 날짜는 ‘7월 3일’ 꼴로 붙인다. ‘7.3’ 그대로 붙이면 다음 조각의 ‘만원’ 과 이어져 7.3만 = 73,000원이 됐다.
   const carryDate = (date) => date.replace(/(^|\s)(\d{1,2})[.\/-](\d{1,2})일?$/, "$1$2월 $3일");
   const clauses = [];
+  // V22.9.167 검토 R2-14: 조각마다 제 날짜 말이 있었는가(머리 날짜를 이어받기 전 — 이어받은 날짜·줄 끝 날짜만 쓴 조각의 날짜는 제 날짜가 아니다). 합계 끝말 판정이 본다.
+  const ownDate = [];
   for (const [at, part] of firstPass.entries()) {
     if ((isDateOnlyPiece(part) && !raw.includes(`${part}랑 `) && !raw.includes(`${part}하고 `)) || dayHeads.has(at)) datePrefix = part;
     // V22.9.93 Q-117: 줄 전체에서 한 조각이어도 그 조각만 보면 금액이 둘일 수 있다(‘커피 5000점심 9000 택시 3000’ 의 앞 조각). 다시 나누지 않으면 뒤 금액이 메모로 사라진다.
     const pieces = splitByAmountEnds(part).flatMap(splitByAmountEnds);
     for (let piece of pieces) {
+      const own = hasDateHint(piece) && !sharedDate.has(at);
       // V22.9.81 U-24: 머리 날짜로 시작하는 조각(첫 조각)에는 다시 붙이지 않는다. 달 없는 ‘25일’은 조각 날짜 판정에 없어 두 번 붙으면 메모에 ‘25일’이 남는다.
       if (datePrefix && !hasDateHint(piece) && !`${piece} `.startsWith(`${datePrefix} `)) piece = `${carryDate(datePrefix)} ${piece}`;
-      if (piece.trim()) clauses.push(piece.trim());
+      if (piece.trim()) { clauses.push(piece.trim()); ownDate.push(own); }
     }
   }
   if (dateJoined) clauses.dateJoined = true;
+  clauses.ownDateV229167 = ownDate;
   return clauses;
 }
 
@@ -543,6 +639,11 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
   const [inferredCategory, categoryBefore] = explicitCategory ? [explicitCategory, explicitCategory] : inferCategoryPairV229166(raw, type, bareMemo);
   const category = inferredCategory;
   const memo = /^기타(?:지출|수입)$/.test(bareMemo) ? cleanMemo(memoSource, amountInfo.raw, type, paymentMethod, category) : bareMemo;
+  // V22.9.167 W1: 지출로 읽힌 글의 다듬은 메모가 ‘취소’ 꼴로 끝나면(‘취소 15000’·‘커피 4500 취소’·‘주문취소 15000’·‘취소했어 15000’ — client/shared-input-parsers.js
+  // cancelEndAskV229167, 웹 빠른 입력과 같은 함수) 결제·승인 취소처럼 저장하지 않고 묻는다. 위(금액 읽기 앞)의 결제·승인 취소와 달리 금액을 읽은 뒤의 표식(type_confirmation "cancel_end")으로
+  // 남긴다 — 카카오가 쓰는 parseMultipleTransactions 만 막고(카카오 type_cancel 답), 가져오기(import/flexible-import-parser.js)는 예전처럼 읽어 제 취소 확인 표시를 단다.
+  // 금액이 없는 글(‘취소’·‘방금 취소’)은 예전 답 그대로다. 구분을 엔티티로 받은 요청은 보지 않는다(결제·승인 취소 줄과 같다).
+  const cancelEnd = !entityType && type === "expense" && cancelEndAskV229167(raw, type);
 
   return {
     ok: true,
@@ -552,7 +653,9 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
     memo,
     payment_method: paymentMethod,
     transaction_date: transactionDate,
-    ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : {}),
+    ...(typeDetail && typeDetail.ambiguous ? { type_confirmation: "mixed_cues" } : cancelEnd ? { type_confirmation: "cancel_end" } : {}),
+    // V22.9.167 W2: 구분 되묻기의 까닭이 ‘환불’ 의 부정·대기 꼴이면 그 까닭을 함께 남긴다(여러 건 글의 머리 구분 — parseMultipleTransactionsPlainV229122). 저장 칸은 아니다.
+    ...(typeDetail && typeDetail.ambiguous && typeDetail.reason ? { type_confirmation_reason: typeDetail.reason } : {}),
     ...(incomeNounEnd ? { type_reason: "income_noun_end" } : {}),
     ...(categoryBefore !== category ? { category_before: categoryBefore } : {}),
   };
@@ -611,7 +714,7 @@ function unwrapKakaoParam(value) {
 export {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
   extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
-  parseMultipleTransactions, parseTransaction, splitAmountSemicolons, splitByAmountEnds,
-  splitInlineNumberedList, stripCardDigitsV22994,
+  kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
+  splitAmountSemicolons, splitByAmountEnds, splitInlineNumberedList, stripCardDigitsV22994,
 };
 // @build:exports-end

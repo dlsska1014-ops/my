@@ -698,7 +698,9 @@ function parseInviteCodeJoinCommand(text = "") {
   return m ? parseBareInviteCode(m[1]) : "";
 }
 
-function normalizeBudgetCategoryInput(value = "") {
+// V22.9.167 검토 R1-2: 적은 분류 이름을 별칭을 쓰기 전까지만 다듬는다(아래 normalizeBudgetCategoryInput 은 여기에 별칭을 쓴다). 분류 해석(resolveBudgetCategoryName)이
+// 이 이름을 먼저 본다.
+function kakaoBudgetCategoryWordsV229167(value = "") {
   // 이 함수는 두 번 거친다(명령 파서에서 한 번, 분류 해석에서 또 한 번).
   // 첫 번째가 내놓은 "__total"을 두 번째가 다시 정규화하면 밑줄이 지워져
   // "total"이 되고, 그러면 "전체 예산설정 300만원"이 분류를 못 찾는다.
@@ -708,12 +710,113 @@ function normalizeBudgetCategoryInput(value = "") {
     .replace(/\s*예산$/, "")
     .trim();
   if (/^(전체|전체 월|월 전체|총|총액)$/.test(raw)) return "__total";
-  const aliases = {
-    "교통비": "교통", "병원비": "의료/병원", "의료": "의료/병원", "교육비": "교육/학습",
-    "문화 여가": "문화/여가", "여가": "문화/여가", "카페 간식": "카페/간식",
-    "주거 월세": "주거/월세", "가족 용돈": "가족/용돈", "세금 수수료": "세금/수수료",
-  };
-  return aliases[raw] || raw;
+  return raw;
+}
+function normalizeBudgetCategoryInput(value = "") {
+  const raw = kakaoBudgetCategoryWordsV229167(value);
+  return raw === "__total" ? raw : KAKAO_BUDGET_CATEGORY_ALIASES_V229167[raw] || raw;
+}
+
+// V22.9.167 K1: 분류 별칭 표를 함수 밖으로 꺼내 분류 물음(skill-handler.js resolveKakaoAskCategoryV229162)도 같은 표를 쓴다. ‘카페’ 를 더했다
+// (‘카페 예산 5만원’ 이 ‘등록된 카테고리를 찾지 못했어요’ 였다 — 기본 분류 이름은 ‘카페/간식’).
+const KAKAO_BUDGET_CATEGORY_ALIASES_V229167 = Object.freeze({
+  "교통비": "교통", "병원비": "의료/병원", "의료": "의료/병원", "교육비": "교육/학습",
+  "문화 여가": "문화/여가", "여가": "문화/여가", "카페 간식": "카페/간식", "카페": "카페/간식",
+  "주거 월세": "주거/월세", "가족 용돈": "가족/용돈", "세금 수수료": "세금/수수료",
+});
+function kakaoCategoryAliasV229167(value = "") {
+  const key = normalizeText(value);
+  return KAKAO_BUDGET_CATEGORY_ALIASES_V229167[key] || key;
+}
+
+// V22.9.167 K1(A·K — 12-09 후보 재현): ‘예산’ 낱말을 조사·붙여 쓴 꼴까지 본다. 예전 판정(홀로 쓴 ‘예산’)은 ‘예산을 100만원으로’·‘식비 예산은 30만원’·
+// ‘식비예산은 30만원’ 을 예산 말로 보지 않아 100만원·30만원 지출로 저장했다. 이제 ‘예산’ 바로 뒤의 조사 하나(은·는·을·를·이·가·도·으로)와 앞에 붙여 쓴
+// 이름(‘식비예산’·‘외식예산’)까지 예산 낱말이다 — 금액이 있으면 기록으로 넘기지 않는다(설정하거나 예산 안내). ‘예산안’ 처럼 뒤에 다른 글자가 붙은 낱말은
+// 아니다(‘예산안 책 15000’ 은 예전처럼 기록). 기록으로 넘기지 않는 판정(request-guards.js 강한 기록 판정·skill-handler.js 예산 백스톱)이 함께 쓴다.
+// V22.9.167 검토 R1-3: ‘예산’ 앞에 붙여 쓴 한글 말은 분류 이름(기본 분류 — 수입 이름은 빼고 카카오 기본 ‘기타지출’ 을 더함)·분류 별칭·전체 말(월·전체·총·한달)·
+// 달 말(이번달 …·N월)일 때만 예산 낱말이다. 그 밖의 앞말은 글 전체가 예산 명령 꼴(앞의 달 말 + ‘이름예산(+조사)’ + 금액 하나 + 정하는·정했다는·묻는 꼬리 —
+// ‘모임비예산은 5만원’ 처럼 사용자 분류 이름일 수 있는 글)일 때만 예산 낱말이다. 예전(K1)에는 앞말을 가리지 않아 ‘저예산 영화표 12000’ 이 분류 안내로 끝났다(운영
+// V22.9.166 = 지출/문화/여가 12,000 — 다시 그렇게 저장한다). 한글이 없는 앞말(‘OTT예산’)은 K1 그대로다.
+// V22.9.167 검토 R1-4: ‘예산’(또는 그 조사) 바로 뒤에 숫자로 시작하는 금액을 붙여 쓴 꼴(‘예산이60만원이야’·‘식비 예산을80만원으로’)도 띄어 쓴 꼴과 같이 본다 — 뒤에
+// 붙은 글이 금액 자리(moneyTokenSpans)로 시작할 때만(‘예산2호점’ 은 아니다). 한글 수(‘예산이십만원’ — 조사 ‘이’ 와 수 ‘이십’ 이 겹친다)는 붙여 쓴 꼴로 보지 않는다
+// (금액 읽기를 넓히지 않는다).
+// V22.9.167 검토 R2-11: 원화 기호를 붙여 쓴 금액(‘식비 예산을₩80000’ — 다듬은 글 ‘예산을원80000’)도 띄어 쓴 꼴(‘식비 예산을 ₩80000’ — 분류 안내, 저장 0)과 같이 본다 —
+// 예전(R1-4)에는 기호 앞에 빈칸이 없으면 예산 낱말이 아니어서 80,000원 지출로 저장됐다. 금액 읽기는 그대로다(기호 뒤 숫자가 금액 자리로 시작할 때만).
+const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d)/g;
+const KAKAO_BUDGET_PREFIX_MONTH_V229167 = /^(?:20\d{2}년|재작년|작년|올해|금년|내년)?\d{1,2}월$/;
+const KAKAO_BUDGET_HEAD_MONTH_V229167 = /^(?:이번\s?달|이달|다음\s?달|지난\s?달|저번\s?달|지지난\s?달|저저번\s?달|한\s?달|(?:(?:20\d{2}년|재작년|작년|지난\s?해|올해|금년|내년|다음\s?해)\s?)?\d{1,2}\s?월)$/;
+let kakaoBudgetPrefixWordsV229167 = null; // 처음 쓸 때 만든다(기본 분류 목록은 다른 모듈의 값이다)
+function kakaoBudgetPrefixOkV229167(name = "") {
+  if (!name || !/[가-힣]/.test(name) || KAKAO_BUDGET_PREFIX_MONTH_V229167.test(name)) return true;
+  kakaoBudgetPrefixWordsV229167 ||= new Set([
+    ...DEFAULT_CATEGORIES.filter((item) => !["급여", "상여/보너스", "용돈수입", "환급", "이자배당", "부업/매출"].includes(item)), "기타지출",
+    ...Object.keys(KAKAO_BUDGET_CATEGORY_ALIASES_V229167).filter((item) => !/\s/.test(item)),
+    "월", "전체", "총", "한달", "이번달", "이달", "다음달", "지난달", "저번달", "지지난달", "저저번달",
+  ].map((item) => normalizeText(item)));
+  return kakaoBudgetPrefixWordsV229167.has(name);
+}
+// 글 전체가 예산 명령 꼴인가(위 R1-3 — 목록 밖 앞말의 예산 낱말 m 을 볼 때만).
+function kakaoBudgetWholeCommandV229167(t = "", m = null) {
+  const head = t.slice(0, m.index).trim();
+  if (head && !KAKAO_BUDGET_HEAD_MONTH_V229167.test(head)) return false;
+  const rest = t.slice(m.index + m[0].length);
+  const spans = moneyTokenSpans(rest);
+  if (spans.length !== 1 || rest.slice(0, spans[0].start).trim()) return false;
+  const tail = rest.slice(spans[0].end);
+  return !tail.trim() || KAKAO_BUDGET_SET_TAIL_V229167.test(tail) || KAKAO_BUDGET_STATED_TAIL_V229167.test(tail) || KAKAO_BUDGET_ASK_TAIL_V229167.test(tail);
+}
+// 예산 낱말 바로 뒤에 붙여 쓴 금액(R1-4 — 숫자, 또는 R2-11 의 원화 기호를 다듬은 ‘원’ + 숫자)이 금액 자리로 시작하는가. 붙여 쓴 숫자가 없으면 null.
+// V22.9.167 검토 R2-13: 금액 자리는 다음 예산 낱말 앞까지(until)의 글에서 본다 — 예전(R1-4)에는 예산 낱말마다 글 끝까지 다시 읽어 붙여 쓴 예산 후보가 여럿인 긴 글에서
+// 길이 두 배에 시간이 네 배 가까이 늘었다(671자 약 15ms). 예산 낱말이 하나인 글은 예전과 같은 글을 읽는다.
+function kakaoBudgetGluedAmountV229167(t = "", end = 0, until = t.length) {
+  const won = t[end] === "원" && /\d/.test(t[end + 1] || "") ? 1 : 0;
+  if (!won && !/\d/.test(t[end] || "")) return null;
+  return moneyTokenSpans(t.slice(end + won, until))[0]?.start === 0;
+}
+// 다듬은 글(normalizeText)의 예산 낱말 자리들(위 두 조건을 지난 것만).
+function kakaoBudgetWordsV229167(t = "") {
+  if (!t.includes("예산")) return [];
+  const all = [...t.matchAll(KAKAO_BUDGET_WORD_AT_V229167)];
+  return all.filter((m, i) => {
+    if (kakaoBudgetGluedAmountV229167(t, m.index + m[0].length, i + 1 < all.length ? all[i + 1].index : t.length) === false) return false;
+    return kakaoBudgetPrefixOkV229167(m[2]) || kakaoBudgetWholeCommandV229167(t, m);
+  });
+}
+function hasKakaoBudgetWordV229167(text = "") {
+  return kakaoBudgetWordsV229167(normalizeText(foldInputWidth(String(text || "")))).length > 0;
+}
+// 금액 뒤에 붙는 ‘그렇게 정해 달라’ 는 꼬리 — 떼고 설정한다(‘예산 100만원으로 해줘’·‘예산 100만원 설정해줘’·‘예산 100만원이야’·‘예산 100만원으로’).
+const KAKAO_BUDGET_SET_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:(?:해|바꿔|잡아|정해|올려|줄여|설정\s?해|변경\s?해|수정\s?해)\s?(?:줘|줘요|주세요)|설정|변경|이야|입니다|이에요|이요|요|임)?$/;
+// 정했다고 알리는 꼬리(‘예산 100만원 잡음’·‘예산을 100만원으로 잡았어’)는 설정하지 않고 예산 안내로 답한다(예산 명령으로 받지 않는다 — 백스톱이 안내).
+const KAKAO_BUDGET_STATED_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:잡음|잡았어요?|잡았음|정함|정했어요?|정했음|했어요?|했음|하기로\s?했어요?)$/;
+// V22.9.167 검토 R1-1: 묻는 꼬리(‘예산 60만원이니’·‘식비 예산 30만원인가요’·‘… 30만원으로 할까’·‘… 40만원 맞아’·‘… 100만원이었나’)와 끝 물음표(전각 ‘？’ 포함 —
+// 다듬은 글에서는 지워지므로 받은 글에서 본다)는 묻는 말이다 — 예산을 정하지 않는다(백스톱이 예산 안내로 답한다, 쓰기 0). 예전(K1)에는 ‘이번 달 예산이 60만원이야?’ 가
+// 전체 예산 600,000원을 썼다(운영 V22.9.166 = 묻는 말 안내, 쓰기 0).
+const KAKAO_BUDGET_ASK_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:(?:이|인|일)?(?:니|냐|나요|가요|까|까요)|인가|인지|(?:이었|였)(?:나|나요|니|어|어요|지|죠)?|(?:할|될|하면\s?될)까요?|맞(?:아|지|나|냐|니|죠|나요|아요|지요|는지|을까|을까요)?)$/;
+// V22.9.167 검토 R2-1: 끝 물음표 뒤의 채팅 꾸밈(‘^^’·‘:)’·‘ㅎㅎ’·‘ㅋ’·‘~’·‘!’·하트·별·그림 글자)은 떼고 본다 — 예전(R1-1)에는 ‘이번 달 예산이 60만원이야?^^’·‘…? :)’ 가 묻는 말로
+// 보이지 않아 전체 예산 600,000원을 썼다(운영 V22.9.166 = 묻는 말 안내, 쓰기 0). 물음표 뒤에 꾸밈 밖의 글자(낱말·숫자)가 오면 예전처럼 끝 물음표가 아니다.
+const KAKAO_BUDGET_ASK_MARK_V229167 = /[?？](?:[\s?？!！.~ㅋㅎㅠㅜㅡ^;:)(\-_*♡♥☆★…'"]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)*$/u;
+// 예산 낱말을 ‘<앞 이름> 예산’ 꼴로 펴고(조사를 떼고 붙여 쓴 이름을 띄운다 — 바로 뒤에 붙인 금액도 띄운다), 맨 앞의 ‘한 달’ 과 금액 뒤 꼬리를 뗀다. 예산 낱말이 없으면 그대로 돌려준다.
+function kakaoBudgetCommandShapeV229167(t = "") {
+  const words = kakaoBudgetWordsV229167(t);
+  if (!words.length) return { text: t, stated: false, asked: false };
+  let shaped = "";
+  let from = 0;
+  for (const m of words) {
+    const end = m.index + m[0].length;
+    shaped += `${t.slice(from, m.index)}${m[1]}${m[2] ? `${m[2]} ` : ""}예산${/^(?:\d|원\d)/.test(t.slice(end, end + 2)) ? " " : ""}`;
+    from = end;
+  }
+  shaped = `${shaped}${t.slice(from)}`.replace(/^한\s?달\s+/, "");
+  const spans = moneyTokenSpans(shaped);
+  const last = spans[spans.length - 1];
+  if (last) {
+    const tail = shaped.slice(last.end);
+    if (KAKAO_BUDGET_STATED_TAIL_V229167.test(tail)) return { text: shaped, stated: true, asked: false };
+    if (KAKAO_BUDGET_ASK_TAIL_V229167.test(tail)) return { text: shaped, stated: false, asked: true };
+    if (tail && KAKAO_BUDGET_SET_TAIL_V229167.test(tail)) shaped = shaped.slice(0, last.end);
+  }
+  return { text: shaped.trim(), stated: false, asked: false };
 }
 
 // V22.9.144: 예산 말의 달 말 하나를 읽는다(아래 parseBudgetMonthHint 가 예전부터 보던 순서 그대로). { month: "YYYY-MM" } 이거나,
@@ -753,9 +856,28 @@ function parseBudgetMonthHint(text = "") {
   return budgetMonthHintToken(normalizeText(text))?.month || currentMonthKst();
 }
 
+// V22.9.167 검토 R1-2: 명령이 적은 분류 이름(별칭을 쓰기 전)을 결과에 붙여 둔다 — 결과의 칸({ month, category, amount })은 그대로다(부르는 곳·검사가 보는 꼴).
+const KAKAO_BUDGET_WORDS_OF_V229167 = new WeakMap();
+function kakaoBudgetCategoryWordsOfV229167(command = null) {
+  return command && typeof command === "object" ? KAKAO_BUDGET_WORDS_OF_V229167.get(command) || "" : "";
+}
+function kakaoBudgetCommandWithWordsV229167(command, words = "") {
+  if (words && words !== "__total") KAKAO_BUDGET_WORDS_OF_V229167.set(command, words);
+  return command;
+}
+// V22.9.167 검토 R1-1: 묻는 말(끝 물음표·묻는 꼬리 — 위 KAKAO_BUDGET_ASK_*)은 예산 설정 명령이 아니다. 해 말 예산 명령 판정(isKakaoBudgetYearMonthCommand — 달력 답을
+// 건너뛸지)은 묻는 말도 예산 말로 본다(그래야 ‘내년 1월 식비 예산 22만원?’ 이 달력 답이 아니라 예산 안내로 간다).
 function parseDirectBudgetSetCommand(text = "") {
+  return kakaoBudgetSetCommandV229167(text, { askOk: false });
+}
+function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
   // V22.9.93 Q-2: ‘식비 예산 300.000원’이 300원이 됐다 — 거래 입구와 같은 접기를 지난다.
-  const t = normalizeText(foldInputWidth(text));
+  // V22.9.167 K1: 예산 낱말의 조사·붙여 쓴 이름·‘한 달’·금액 뒤 꼬리를 먼저 다듬는다(kakaoBudgetCommandShapeV229167). 정했다고 알리는 꼬리면 받지 않는다(백스톱 안내).
+  const folded = foldInputWidth(String(text || ""));
+  const shapedV229167 = kakaoBudgetCommandShapeV229167(normalizeText(folded));
+  if (shapedV229167.stated) return null;
+  if (!askOk && (shapedV229167.asked || KAKAO_BUDGET_ASK_MARK_V229167.test(folded.trim()))) return null;
+  const t = shapedV229167.text;
   // V22.9.113: ‘월 예산 200만원’이 분류 ‘월’로 읽혀 ‘등록된 카테고리를 찾지 못했어요’가 됐다(아래 bareTotal 이 전체 예산으로 받아야 할 말을
   // 이 조기 반환이 먼저 가로챔). 월·전체·총도 떼어 내 전체 예산(__total)으로 본다.
   // ‘동아리 예산 회식 50000원’처럼 ‘예산’이 가운데 든 말을 지출로 넘기는 가드(Gemini ①)는 넣지 않는다: 같은 꼴의 예산 말
@@ -768,7 +890,7 @@ function parseDirectBudgetSetCommand(text = "") {
   if (span && /(?:^|\s)예산(?=\s|$)/.test(t)) {
     // V22.9.144 V122:K-5: 앞의 ‘내년·올해·작년 … N월’ 도 달 말로 떼어 낸다(예전에는 분류 이름이 ‘내년 1월 식비’ 가 됐다).
     const withoutAmount = (t.slice(0,span.start) + " " + t.slice(span.end)).replace(/^(?:이번\s*달|다음\s*달|지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|(?:(?:20\d{2}년|재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*)?\d{1,2}월)\s*/, "").replace(/(?:^|\s)(?:예산|설정|저장|등록|변경|수정|월|전체|총)(?=\s|$)/g," ").replace(/\s+/g," ").trim();
-    return {month:parseBudgetMonthHint(t), category:withoutAmount ? normalizeBudgetCategoryInput(withoutAmount) : "__total", amount:span.amount};
+    return kakaoBudgetCommandWithWordsV229167({month:parseBudgetMonthHint(t), category:withoutAmount ? normalizeBudgetCategoryInput(withoutAmount) : "__total", amount:span.amount}, withoutAmount ? kakaoBudgetCategoryWordsV229167(withoutAmount) : "");
   }
   // V22.9.81: 앞의 ‘지지난달·저저번달’도 달 말로 떼어 낸다(예전에는 분류 이름이 ‘지지난달’·‘지지난달 식비’가 됐다).
   // V22.9.144 V122:K-5: ‘내년·올해·작년 … N월’ 도 달 말이다(위 앞말 떼기·parseBudgetMonthHint 와 같은 낱말).
@@ -790,11 +912,11 @@ function parseDirectBudgetSetCommand(text = "") {
   if (implicit && !normalizeKakaoEditAmountValue(m[3])) return null;
   const amount = parseAmountValue(m[3]);
   if (!amount) return null;
-  return {
+  return kakaoBudgetCommandWithWordsV229167({
     month: parseBudgetMonthHint(m[1] || ""),
     category: normalizeBudgetCategoryInput(m[2]),
     amount: Math.round(amount),
-  };
+  }, kakaoBudgetCategoryWordsV229167(m[2]));
 }
 
 // V22.9.144 V122:K-5·독립 검토 F2·F3·F4: 해 말·연도 + N월(1~12, 뒤에 날 숫자 없음)을 적은 금액 있는 예산 설정 명령인지 본다.
@@ -810,7 +932,7 @@ function isKakaoBudgetYearMonthCommand(text = "", { leading = false } = {}) {
   const phrase = t.match(BUDGET_YEAR_MONTH_PHRASE);
   if (!phrase || (leading && phrase.index !== 0)) return false;
   if (explicitDateIntent(`${t.slice(0, phrase.index)} ${t.slice(phrase.index + phrase[0].length)}`)) return false;
-  return !!parseDirectBudgetSetCommand(text);
+  return !!kakaoBudgetSetCommandV229167(text, { askOk: true });
 }
 
 async function resolveBudgetCategoryName(env, householdId = "", input = "") {
@@ -818,8 +940,19 @@ async function resolveBudgetCategoryName(env, householdId = "", input = "") {
   if (!category || category === "직접 입력") return "";
   if (category === "__total") return category;
   const custom = await fetchCustomCategories(env, householdId);
-  const options = [...DEFAULT_CATEGORIES.filter((x) => !["급여","상여/보너스","용돈수입","환급","이자배당","부업/매출"].includes(x)), ...custom.map((x) => x.name).filter(Boolean)];
-  const found = options.find((x) => normalizeText(x) === normalizeText(category));
+  const defaults = DEFAULT_CATEGORIES.filter((x) => !["급여","상여/보너스","용돈수입","환급","이자배당","부업/매출"].includes(x));
+  const options = [...defaults, ...custom.map((x) => x.name).filter(Boolean)];
+  // V22.9.167 검토 R1-2: 적은 이름 그대로(별칭을 쓰기 전)가 그 가계부의 분류 이름(기본·사용자)과 같으면 그 이름이 먼저다 — 별칭(‘카페’ → ‘카페/간식’)은 같은 이름이 없을 때만
+  // 쓴다(분류 물음 skill-handler.js resolveKakaoAskCategoryV229162 와 같은 차례). 예전(K1)에는 사용자 분류 ‘카페’ 가 있는 가계부의 ‘카페 예산 5만원’ 이 ‘카페/간식’ 에
+  // 쓰여 ‘카페 얼마’(사용자 분류 ‘카페’ 한 장)가 ‘예산 없음’ 이었다. 부르는 곳은 명령이 적은 이름(kakaoBudgetCategoryWordsOfV229167)을 넘긴다.
+  // V22.9.167 검토 R2-2: 지출 분류(기본 분류 + 수입이 아닌 사용자 분류)에서 적은 이름 → 별칭 차례로 먼저 찾는다 — 분류 물음(‘카페 얼마’ — resolveKakaoAskCategoryV229162)과
+  // 같은 후보·차례다. 예전(R1-2)에는 수입 분류에만 ‘카페’ 가 있는 가계부의 ‘카페 예산 5만원’ 이 그 수입 분류에 예산을 써 ‘카페 얼마’(카페/간식 한 장)와 갈렸다. 지출 분류에
+  // 없는 이름은 예전처럼 모든 분류에서 찾는다(수입 분류 이름만 있는 ‘부업 예산 5만원’ 은 운영처럼 그 이름).
+  const words = normalizeText(kakaoBudgetCategoryWordsV229167(input));
+  const key = normalizeText(category);
+  const expense = [...defaults, ...custom.filter((x) => x?.type !== "income").map((x) => x.name).filter(Boolean)];
+  const same = (list, name) => list.find((x) => normalizeText(x) === name);
+  const found = same(expense, words) || same(expense, key) || same(options, words) || same(options, key);
   return found || "";
 }
 
@@ -885,8 +1018,15 @@ function parseKakaoSummaryRange(text = "") {
   const incomeAsk = t.match(/^(?:(오늘|어제|그제|그저께|이번주|이번 주|지난주|지난 주|지지난주|지지난 주|이번달|이번 달|지난달|지난 달|지지난달|지지난 달)\s*)?(?:수입|월급|급여)(?:\s*(?:은|는|이))?\s*(?:내역|현황|합계|요약|얼마|얼마야|얼마지|얼마\s*들어왔어|얼마\s*들어왔지|얼마\s*들어왔나|들어왔어|들어왔나|알려줘)$/)
     || t.match(/^(오늘|어제|그제|그저께|이번주|이번 주|지난주|지난 주|지지난주|지지난 주|이번달|이번 달|지난달|지난 달|지지난달|지지난 달)\s*수입$/);
   if (incomeAsk) { focus = "income"; t = `${incomeAsk[1] || "이번 달"} 요약`; }
-  const natural = t.match(/^(오늘|어제|그제|그저께|이번주|이번 주|지난주|지난 주|지지난주|지지난 주|이번달|이번 달|지난달|지난 달|지지난달|지지난 달)\s*(?:얼마\s*썼어|얼마\s*썼지|얼마\s*썼나|지출\s*알려줘|쓴\s*돈|사용\s*금액|지출\s*현황)$/);
+  // V22.9.167 K8 L(12-09 후보 재현 — 사용자 결정 5, 2026-12-11): 기간 말 뒤의 ‘(총)지출’(+ 얼마·얼마야·얼마지·내역·보여줘·알려줘·현황)·‘쓴 금액’·‘합계’·‘총액’·
+  // ‘리포트’·‘보고서’ 도 그 기간의 요약이다(예전에는 ‘이번 달 지출’·‘어제 지출’ 이 기록 안내, ‘이번 달 합계’·‘오늘 쓴 금액’·‘이번 달 리포트’ 가 못 알아들음). 꼴이 끝까지
+  // 맞아야 하므로 금액이 든 말(‘오늘 지출 4500’)은 여기 오지 않는다. 앞 판의 ‘지출 알려줘’·‘지출 현황’ 은 이 꼴에 든다. 기간 말 없는 ‘리포트’·‘보고서’ 는 예전처럼 리포트 안내다.
+  const natural = t.match(/^(오늘|어제|그제|그저께|이번주|이번 주|지난주|지난 주|지지난주|지지난 주|이번달|이번 달|지난달|지난 달|지지난달|지지난 달)\s*(?:얼마\s*썼어|얼마\s*썼지|얼마\s*썼나|(?:총\s*)?지출(?:\s*(?:얼마(?:야|지)?|내역|보여\s*줘|알려\s*줘|현황))?|쓴\s*(?:돈|금액)|사용\s*금액|합계|총액|리포트|보고서)$/);
   if (natural) t = `${natural[1]} 요약`;
+  // V22.9.167 K8 L: ‘N월 (총)지출’(+ 얼마·얼마야·얼마지·내역·보여줘·알려줘)은 그 달의 요약이다 — ‘N월 지출 요약’ 과 같은 길(아래 monthMatch: 연도 없이 이번 달보다 뒤의 달이면
+  // 작년). 1~12월만 바꾼다(‘13월 지출’ 은 예전 답 그대로). ‘N월 지출 현황’ 은 예전부터 그 달의 요약이다.
+  const monthSpendV229167 = natural ? null : t.match(/^((?:20\d{2}년\s*)?(\d{1,2})월)\s*(?:총\s*)?지출(?:\s*(?:얼마(?:야|지)?|내역|보여\s*줘|알려\s*줘))?$/);
+  if (monthSpendV229167 && Number(monthSpendV229167[2]) >= 1 && Number(monthSpendV229167[2]) <= 12) t = `${monthSpendV229167[1]} 지출 요약`;
   // V22.9.79: ‘이번 주 뭐 썼어’·‘이번 달 쓴 거’는 날짜와 상관없이 방금 입력한 5건을 보였다(헤더만 ‘최근 입력 내역’). 기간을 가리킨 이 말은
   // 그 기간의 요약으로 답한다. 하루를 가리킨 ‘오늘·어제 뭐 썼어’는 그날의 기록 목록(skill-handler 의 kakaoRecentDayListUtterance)이고,
   // 기간 없는 ‘최근 기록’은 그대로 최근 5건이다.
@@ -1197,20 +1337,20 @@ export {
   beginKakaoHouseholdChoice, clearKakaoAutoSelectionsForHouseholdV229162,
   clearKakaoSelectedHousehold, copyKakaoBudgetsFromPreviousMonth,
   findExistingKakaoHouseholdByNameV2254, getHouseholdById, getKakaoSelectedHouseholdId,
-  inferKakaoCreateKind, isKakaoBudgetYearMonthCommand, isKakaoCreateConfirmNo,
-  isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest, isKakaoPeriodRecordAskV229159,
-  isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds,
-  kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
-  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoCreateKindPromptText,
-  kakaoDateSummaryParts, kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts,
-  kakaoHouseholdListLines, kakaoHouseholdReplyName, kakaoInviteManagementText,
-  kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoMemberPolicyReply,
-  kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
-  kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode, parseBudgetMonthHint,
-  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoCreateKind,
-  parseKakaoHouseholdChoice, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
-  resolveBudgetCategoryName, sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput,
-  saveKakaoBudget, setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162,
-  suggestedHouseholdName,
+  hasKakaoBudgetWordV229167, inferKakaoCreateKind, isKakaoBudgetYearMonthCommand,
+  isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
+  isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133,
+  kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
+  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167,
+  kakaoCategoryAliasV229167, kakaoCreateKindPromptText, kakaoDateSummaryParts,
+  kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
+  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
+  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
+  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta,
+  parseBareInviteCode, parseBudgetMonthHint, parseDirectBudgetSetCommand,
+  parseInviteCodeJoinCommand, parseKakaoCreateKind, parseKakaoHouseholdChoice,
+  parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName,
+  sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput, saveKakaoBudget,
+  setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
 };
 // @build:exports-end

@@ -41,18 +41,18 @@ import {
   kakaoCategoryStepPickTextV229165, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
   kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
   kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
-  kakaoKeywordMethodNamesV229162, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
-  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, parseKakaoCategoryStepOpenV229165,
-  parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
-  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
-  readKakaoEditUndoItemsV4, resolveKakaoEditDateV4, saveKakaoEditSessionV4, twoDigitSeq,
-  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
+  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
+  parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
+  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
+  saveKakaoEditSessionV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 } from "./edit-session-v4.js";
 import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
   isKakaoEditNotValue, isSessionExpired, josa, kakaoEditComplaintField, kakaoEditTypeValue,
-  startsWithKakaoEditField,
+  parseEditInput, startsWithKakaoEditField,
 } from "./edit-state-machine.js";
 import { kakaoGuardFutureBareDayV229120, optionalWithin } from "./request-guards.js";
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
@@ -64,7 +64,7 @@ import {
 import { supabase } from "../data/supabase-client.js";
 import { parseMultipleTransactions } from "../nlu/transaction-parser.js";
 import { normalizeText } from "../nlu/amount-parser.js";
-import { extractDate, formatDate, nowKstDate } from "../nlu/date-payment.js";
+import { extractDate, formatDate, nowKstDate, qaFixedNowMs } from "../nlu/date-payment.js";
 import {
   CATEGORY_RULES, LEGACY_CATEGORY_SPLITS, inferCategoryPairV229166,
 } from "../nlu/category-rules.js";
@@ -890,6 +890,12 @@ async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey 
       return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoEditTouchedAmbiguousTextV229116({ item: current, seq: seqIn(touchedList, current) }, saved) };
     }
     if (sameSave.length > 1) return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoEditAmbiguousLatestTextV4(sameSave) };
+    // V22.9.167 K4(E — 사용자 결정 1): ‘방금·아까’ 는 24시간 안에 저장한 기록만 가리킨다 — 마지막에 저장한 내 기록이 그보다 오래면 아무것도 바꾸지 않고(지우기·금액 고치기·
+    // 지출자 바꾸기 모두 이 길) 그 기록과 번호로 고치는 법을 답한다(kakaoLatestStaleTextV229167). 위의 두 되묻기(여러 건·뒤에 바뀐 기록)가 먼저다 — 그 답도 아무것도 바꾸지 않는다.
+    // V22.9.167 검토 R1-13: 답의 예문은 하려던 일 하나다(kakaoLatestStaleActionV229167 — 지우기·그 글의 금액으로 고치기·그 밖은 번호로 여는 꼴).
+    if ((target.latestWord === "방금" || target.latestWord === "아까") && kakaoLatestStaleV229167(row)) {
+      return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoLatestStaleTextV229167(target.latestWord, row, seqIn(rows, row), kakaoLatestStaleActionV229167(target), Number(rows.dailyLimit || 0)) };
+    }
     return { row, seq: seqIn(rows, row), dailyLimit: Number(rows.dailyLimit || 0) };
   }
   const found = await findDailyKakaoRowBySeq(env, household.id, user.id, kakaoUserKey, target.date, target.seq);
@@ -959,6 +965,45 @@ function kakaoChangedAfterV229116(changedAt = "", savedAt = "") {
   if (!changed || !saved) return false;
   const a = kakaoTimestampMicrosV229116(changed), b = kakaoTimestampMicrosV229116(saved);
   return Number.isFinite(a) && Number.isFinite(b) ? a > b : changed !== saved;
+}
+
+// V22.9.167 K4(E — 12-09 후보 재현, 사용자 결정 1 — 2026-12-11): ‘방금·아까’ 가 가리킬 수 있는 기록은 24시간 안에 저장한 것이다. 시각은 대상을 고를 때 이미 읽은 행의
+// created_at(저장 시각 — 대상도 created_at 순으로 고른다)을 쓴다(DB 를 더 부르지 않는다). updated_at(고친 시각)은 쓰지 않는다: 결정 1 이 ‘24시간 안에 저장한 기록’ 이고,
+// 옛 기록을 방금 고쳤다고 그 기록이 ‘방금 저장한 기록’ 이 되지는 않는다(막는 쪽). 저장 시각을 읽지 못하면 24시간 안이라고 정할 수 없어 바꾸지 않는다. 지금 시각은
+// 운영에서 Date.now() 하나다(받은 때와 몇 초 차이는 24시간 경계에 비해 무시된다 — 검사 픽스처의 시계는 아래 R1-17).
+const KAKAO_LATEST_FRESH_MS_V229167 = 24 * 60 * 60 * 1000;
+// V22.9.167 검토 R1-17: 지금 시각은 요청 하나에 하나다(qaFixedNowMs() — 운영에서는 Date.now()). 예전(K4)에는 두 시계(Date.now()·검사 고정 시각)가 모두 오래됐다고 할 때만
+// 오래됨이라 검사 시계와 벽시계가 다른 검사에서 판정이 어느 시계를 따르는지 흐렸다(운영 값은 같다). 검사 픽스처는 저장 시각(created_at)을 벽시계로 적으므로, 고정 시각이
+// 벽시계보다 하루 넘게 앞인 검사에서 방금 저장한 기록을 ‘방금’ 으로 가리키려면 저장 시각도 그 고정 시각으로 적어 둔다(V22.9.167 검사의 say 처럼).
+function kakaoLatestStaleV229167(row = {}) {
+  const saved = kakaoTimestampMicrosV229116(row?.created_at);
+  if (!Number.isFinite(saved)) return true;
+  return qaFixedNowMs() * 1000 - saved > KAKAO_LATEST_FRESH_MS_V229167 * 1000;
+}
+// V22.9.167 검토 R1-13: 하려던 일 — "delete"(지우기 — 삭제 명령이 넘긴 꼴), "amount:<금액>"(그 글의 금액으로 고치기 — 수정 말의 값이 금액 하나), 그 밖은 ""(번호로 여는 꼴).
+function kakaoLatestStaleActionV229167(target = {}) {
+  if (target.staleActionV229167) return target.staleActionV229167;
+  const parsed = target.rest ? parseEditInput(target.rest, {}) : null;
+  return parsed?.field === "amount" && /^\d+$/.test(String(parsed.value || "")) && parsed.confidence !== "low" ? `amount:${parsed.value}` : "";
+}
+// V22.9.167 검토 R1-13: 예문은 하려던 일 하나다 — 예전(K4)에는 늘 ‘수정 NN번 금액 13000 / 삭제 NN번’ 이라 지어낸 금액(13000)을 그대로 보내면 그 금액으로 고쳐졌다.
+// 지우기 = ‘삭제 NN번’, 금액 고치기 = 받은 글의 금액(‘방금 거 5000원으로’ → ‘수정 NN번 금액 5000’), 그 밖(결제수단·분류·지출자 …) = 그 기록의 수정 창을 여는 ‘수정 NN번’.
+// V22.9.167 검토 R1-14: 번호가 99를 넘는 기록(그날 100번째 뒤)은 번호 명령(두 자리)으로 고칠 수 없다 — 번호 예문 대신 웹 가계부의 ‘거래 내역’ 을 안내한다(웹 메뉴의 이름 그대로).
+// V22.9.167 검토 R2-17: 그날 목록이 읽는 한도(앞의 500건 — dailyLimit)에 닿아 그 기록의 번호를 모르면(그날 501번째 뒤) 채팅 목록에서도 찾을 수 없다 — ‘오늘기록’ 으로 번호를
+// 확인하라는 말 대신 웹 가계부 ‘거래 내역’ 과 그날 목록이 앞의 500건만 읽었다는 줄(kakaoDailyLimitLineV22980 — 수정 창 답과 같은 글)을 쓴다.
+function kakaoLatestStaleTextV229167(word = "방금", row = {}, seq = 0, action = "", dailyLimit = 0) {
+  const prefix = kakaoEditDayPrefixV4(row.transaction_date);
+  const n = Number(seq);
+  const shown = n >= 1 && n <= 99 ? twoDigitSeq(seq) : "";
+  const example = action === "delete" ? `${prefix}삭제 ${shown}번` : action.startsWith("amount:") ? `${prefix}수정 ${shown}번 금액 ${action.slice(7)}` : `${prefix}수정 ${shown}번`;
+  return [
+    `‘${word}’${word === "아까" ? "는" : "은"} 24시간 안에 저장한 기록만 가리켜요. 마지막에 저장한 기록은 그보다 오래돼서 아무것도 바꾸지 않았어요.`,
+    `${prefix}${kakaoRowLabel(row, seq)}`,
+    shown ? `이 기록이 맞으면 번호로 보내 주세요. 예: ${example}`
+      : n > 99 ? `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${action === "delete" ? "지워" : "고쳐"} 주세요. 채팅의 번호 명령은 99번까지예요.`
+        : dailyLimit > 0 ? `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${action === "delete" ? "지워" : "고쳐"} 주세요.\n${kakaoDailyLimitLineV22980(dailyLimit)}`
+          : "‘오늘기록’(다른 날 기록은 ‘어제 기록 보기’처럼)으로 번호를 확인해 보내 주세요.",
+  ].join("\n");
 }
 
 // V22.9.116: 마지막 저장 뒤에 다른 기록을 고쳤을 때의 ‘방금’ 답. 고친 기록과 마지막에 저장한 기록(한 말로 여러 건이면 그 기록들)을 날짜·번호와 함께 보이고
@@ -1319,7 +1364,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const rejected = kakaoEditTargetRejectTextV4(deleteTarget);
     if (rejected) return kakaoText(rejected);
     { const refused = await refuseRecordChange(); if (refused) return refused; }
-    const { row, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, deleteTarget);
+    // V22.9.167 검토 R1-13: 오래된 ‘방금’ 답의 예문이 지우기 하나가 되게 하려던 일을 함께 넘긴다.
+    const { row, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, { ...deleteTarget, staleActionV229167: "delete" });
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText(kakaoEditRowNotFoundTextV4(deleteTarget, dailyLimit, { dayCount }));
     // V22.9.135 N-2: 다른 사람의 기록을 지우면 답의 기록 줄에 그 기록의 지출자 이름을 붙인다. 이름표는 지우는 동안 함께 읽는다(늦으면 이름 없이).
@@ -1463,7 +1509,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.76 감사 B-4: 바꿀 수 없는 사람에게도 선택지 세션을 열어, 그 세션이 다음 명령(예산 등)을 ‘목록의 번호로
     // 골라주세요’로 삼켰다. 기록 수정 권한과 지출자 변경 권한(소유자·관리자)을 먼저 본다.
     { const refused = await refuseRecordChange(); if (refused) return refused; }
-    const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, { latest: true });
+    // V22.9.167 K4: 번호 없는 지출자 변경도 ‘방금·아까’ 로 시작하면 저장 시각(24시간)을 본다.
+    const { row, seq, dailyLimit, ambiguousText, failedText } = await resolveKakaoEditTargetRowV4(env, ctx, { latest: true, latestWord: kakaoLatestWordV229167(raw) });
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText("변경할 최근 기록이 없어요. 먼저 ‘오늘기록’에서 번호를 확인해 주세요.");
     if (!canManageMyHousehold(ctx.role)) return kakaoText(`${row.type === "income" ? "수입자" : "지출자"}는 가계부 소유자·관리자만 바꿀 수 있어요. 기록은 그대로예요.\n금액·분류·결제수단·내용·날짜는 바꿀 수 있어요.`);

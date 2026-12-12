@@ -235,8 +235,13 @@ function isKakaoSpentQuestion(text = "") {
   return /^(?:\S.*?\s)?(?:돈\s*)?얼마(?:나)?\s*(?:썼|나갔)(?:어|지|죠|나|니|냐|는지|더라)?요?(?:\s*(?:알려줘|보여줘))?$/.test(t) && !extractAmount(t);
 }
 
+// V22.9.167 K8 L(사용자 결정 5): 기간 말 없는 ‘총 지출’·‘총지출’ 과 ‘(총)지출 + 얼마·얼마야·얼마지·내역·보여줘’ 는 이번 달 요약이다(‘지출 합계’ 와 같은 답 — 예전에는 기록 안내).
+// 맨 ‘지출’ 은 예전 답 그대로다. 금액이 든 말은 꼴이 끝까지 맞지 않아 여기 오지 않는다.
+const KAKAO_SPEND_SUMMARY_ASK_V229167 = /^(?:총\s?지출(?:\s?(?:얼마(?:야|지)?|내역|보여\s?줘))?|지출\s?(?:얼마(?:야|지)?|내역|보여\s?줘))$/;
+
 function isSummaryCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "SUMMARY" || /^(요약|이번달|이번 달|월요약|월 요약|합계|현황|통계|분류별지출|분류별 지출|이번달요약|이번 달 요약)$/i.test(normalizeText(text)) || isKakaoSpentQuestion(text);
+  return detectKakaoNaturalIntent(text).intent === "SUMMARY" || /^(요약|이번달|이번 달|월요약|월 요약|합계|현황|통계|분류별지출|분류별 지출|이번달요약|이번 달 요약)$/i.test(normalizeText(text)) || isKakaoSpentQuestion(text)
+    || KAKAO_SPEND_SUMMARY_ASK_V229167.test(normalizeText(text));
 }
 
 // V22.9.159(제보 점검 2026-12-05 — K2e): 남은 예산을 묻는 금액 없는 고정 꼴 몇 개를 더한다(‘이번달 얼마 남았어’·‘얼마 남았나’·‘남은 돈 알려줘’·‘잔액’ 이
@@ -258,6 +263,11 @@ const KAKAO_CATEGORY_SPENT_TAIL_V229162 = "(?:돈\\s*)?얼마(?:나)?\\s*(?:썼|
 const KAKAO_CATEGORY_NAME_V229162 = "([^\\s\\d]\\S*(?:\\s+\\S+)*?)";
 const KAKAO_CATEGORY_SPENT_ASK_V229162 = new RegExp(`^(?:(이번|지난)\\s?달\\s+)?${KAKAO_CATEGORY_NAME_V229162}\\s+${KAKAO_CATEGORY_SPENT_TAIL_V229162}$`);
 const KAKAO_CATEGORY_MONTH_ASK_V229162 = new RegExp(`^이번\\s?달\\s+${KAKAO_CATEGORY_NAME_V229162}$`);
+// V22.9.167 K8 L(사용자 결정 5): ‘<분류> 얼마’·‘<분류> 얼마야|얼마지’·‘이번 달|지난달 <분류> 얼마’ 도 분류 물음이다(짧은 꼴 — short). 덩어리 가운데 하나라도 아래 기간·물음·명령
+// 낱말이면(조사 하나를 뗀 꼴도) 분류로 보지 않는다(옛 꼴보다 좁다 — ‘지출 얼마’·‘수입 얼마’·‘이번 달 얼마’·‘돈 얼마’ 는 예전 길). 다른 조회 말이 이미 답하는 글(‘월급 얼마’·
+// ‘더치페이 얼마’·‘사용 금액 얼마’)은 부르는 곳(skill-handler.js)이 그 답을 먼저 본다 — 그런 말은 분류 목록을 읽지 않는다. 짧은 꼴은 부르는 곳이 { short: true } 로 켤 때만
+// 본다(기본은 V22.9.162 의 정확한 꼴만 — 열린 수정 창의 값 판정 isKakaoCommandLike 는 짧은 꼴을 명령으로 보지 않는다, 예전처럼 창의 값).
+const KAKAO_CATEGORY_HOW_MUCH_ASK_V229167 = new RegExp(`^(?:(이번|지난)\\s?달\\s+)?${KAKAO_CATEGORY_NAME_V229162}\\s+얼마(?:야|지)?$`);
 const KAKAO_CATEGORY_LEFT_ASK_V229162 = new RegExp(`^${KAKAO_CATEGORY_NAME_V229162}\\s+(?:(?:예산\\s+)?얼마(?:나)?\\s*남았(?:어|나|지|니|냐|는지|더라)?요?(?:\\s*(?:알려줘|보여줘))?|남은\\s?예산)$`);
 const KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162 = new Set(["이번", "지난", "저번", "요번", "지지난", "저저번", "다음", "다다음", "담", "달", "이달", "이번달", "지난달", "저번달", "요번달", "지지난달", "저저번달", "다음달", "다다음달", "담달", "내달", "전달", "내년", "오늘", "어제", "그제", "그저께", "엊그제", "내일", "주", "이번주", "지난주", "저번주", "주말", "평일", "올해", "작년", "요즘", "최근", "방금", "아까", "하루", "얼마", "얼마나", "남았어", "남았나", "남았지", "남은", "예산", "썼어", "썼지", "썼나", "나갔어", "알려줘", "보여줘", "알려", "보여", "요약", "기록", "내역", "목록", "정산", "총", "전체", "모두", "다", "돈", "뭐", "왜", "어디", "언제", "어떻게", "몇", "거", "것", "좀", "나", "내가", "우리", "합계", "잔액", "지출", "수입", "현황", "통계", "리포트", "분석", "가계부"]);
 function kakaoCategoryAskNameV229162(name = "") {
@@ -267,12 +277,17 @@ function kakaoCategoryAskNameV229162(name = "") {
   if (tokens.length > 1 && tokens.every((token) => KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token) || KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token.replace(/(?:에는|에서|에|은|는|도|엔)$/, "")))) return "";
   return value;
 }
-function parseKakaoCategoryAskV229162(text = "") {
+function parseKakaoCategoryAskV229162(text = "", { short = false } = {}) {
   const t = normalizeText(text).replace(/\s*[?？!.~]+$/, "");
   if (!t || extractAmount(t)) return null;
   const found = (() => {
     const spent = t.match(KAKAO_CATEGORY_SPENT_ASK_V229162);
     if (spent) return { name: spent[2], month: spent[1] === "지난" ? "last" : "this" };
+    // V22.9.167 K8 L: 짧은 꼴은 옛 ‘이번 달 <이름>’ 꼴보다 먼저 본다(‘이번 달 식비 얼마’ 를 옛 꼴은 이름 ‘식비 얼마’ 로 읽었다). 이름에 기간·물음·명령 낱말이 있으면
+    // 짧은 꼴이 아니고 아래 옛 꼴 그대로다.
+    const howMuch = short ? t.match(KAKAO_CATEGORY_HOW_MUCH_ASK_V229167) : null;
+    const phrase = (token) => KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token) || KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162.has(token.replace(/(?:에는|에서|에|은|는|도|엔)$/, ""));
+    if (howMuch && !howMuch[2].split(/\s+/).some(phrase)) return { name: howMuch[2], month: howMuch[1] === "지난" ? "last" : "this", short: true };
     const month = t.match(KAKAO_CATEGORY_MONTH_ASK_V229162);
     if (month) return { name: month[1], month: "this" };
     const left = t.match(KAKAO_CATEGORY_LEFT_ASK_V229162);
@@ -280,7 +295,7 @@ function parseKakaoCategoryAskV229162(text = "") {
     return null;
   })();
   const category = found ? kakaoCategoryAskNameV229162(found.name) : "";
-  return category ? { category, month: found.month } : null;
+  return category ? { category, month: found.month, ...(found.short ? { short: true } : {}) } : null;
 }
 
 // 이름 입력 단계의 조회 판정(guided-flow-state.js isKakaoReadQuestionV22979 — Codex 처음 검토 #8)도 이 꼴을 쓴다.
@@ -292,8 +307,11 @@ function isBudgetCommand(text) {
   return detectKakaoNaturalIntent(text).intent === "BUDGET_STATUS" || isKakaoBudgetLeftAskV229159(text) || /^(남은예산|남은 예산|예산|예산확인|예산 확인|월예산|월 예산|이번달예산|이번 달 예산|예산현황|예산 현황|예산잔액|예산 잔액|사용금액|사용 금액|예산사용률|예산 사용률|예산 얼마나 남았어|예산얼마나남았어|얼마남았어|얼마 남았어|돈얼마남았어|돈 얼마 남았어|남은금액|남은 금액|남은돈|남은 돈|쓸수있는돈|쓸 수 있는 돈|쓸수있는금액|쓸 수 있는 금액|이번달 얼마 쓸 수 있어|이번 달 얼마 쓸 수 있어|잔여예산|잔여 예산|내예산|내 예산|내예산확인|내 예산 확인)$/i.test(normalizeText(text));
 }
 
+// V22.9.167 K8 L(사용자 결정 5): ‘내역 보여줘’·‘기록 보여줘’(+ 보기·알려줘)는 최근 내역이다(예전에는 못 알아들음). 하루를 가리킨 말(‘오늘 기록 보여줘’)은 예전처럼 그날 목록이다.
+const KAKAO_RECENT_LIST_ASK_V229167 = /^(?:내역|기록)\s?(?:보여\s?줘(?:요)?|보기|알려\s?줘(?:요)?)$/;
+
 function isRecentCommand(text) {
-  return detectKakaoNaturalIntent(text).intent === "RECENT_RECORDS" || /^(최근|최근기록|최근 기록|최근내역|최근 내역|내기록|내 기록|내가쓴내역|내가 쓴 내역|내역|마지막|마지막내역|마지막 내역|방금기록|방금 기록|최근 5건|최근5건|오늘기록보기|오늘 기록 보기|오늘기록|오늘 기록|오늘내역|오늘 내역|오늘뭐썼어|오늘 뭐 썼어|오늘쓴거|오늘 쓴 거)$/i.test(normalizeText(text));
+  return detectKakaoNaturalIntent(text).intent === "RECENT_RECORDS" || KAKAO_RECENT_LIST_ASK_V229167.test(normalizeText(text)) || /^(최근|최근기록|최근 기록|최근내역|최근 내역|내기록|내 기록|내가쓴내역|내가 쓴 내역|내역|마지막|마지막내역|마지막 내역|방금기록|방금 기록|최근 5건|최근5건|오늘기록보기|오늘 기록 보기|오늘기록|오늘 기록|오늘내역|오늘 내역|오늘뭐썼어|오늘 뭐 썼어|오늘쓴거|오늘 쓴 거)$/i.test(normalizeText(text));
 }
 
 function isUndoCommand(text) {

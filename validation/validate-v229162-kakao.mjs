@@ -898,7 +898,7 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   const reply = await say(fx, "마라샹궈 15000원");
   check(() => ok(reply.text.startsWith("01번 - 마라샹궈 / 15,000원 / - / 외식"), `④ 카카오 저장도 외식 (${head(reply.text)})`), "④ kakao");
-  for (const [path, word, status] of [["/assets/ab-category-rules-v229166.js", "마라샹궈", 200]]) {
+  for (const [path, word, status] of [["/assets/ab-category-rules-v229167.js", "마라샹궈", 200]]) {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
     check(() => eq(response.status, status, `④ 새 분류 규칙 주소 ${path}`), "④ asset");

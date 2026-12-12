@@ -38,7 +38,8 @@ const CATEGORY_RULES = [
   { name: "보험", type: "expense", weight: 94, words: ["보험","보험료","실비","암보험","화재보험","자동차보험"] },
   { name: "약국", type: "expense", weight: 92, words: ["약국","약값","의약품","처방","영양제","비타민"] },
   { name: "의료/병원", type: "expense", weight: 90, words: ["병원","의원","치과","안과","내과","피부과","한의원","소아과","진료","검진","의료","렌즈","콘택트","수술","정형외과","산부인과","이비인후과","비뇨기과","신경외과","정신과"] },
-  { name: "차량관리", type: "expense", weight: 89, words: ["세차","정비","엔진오일","타이어","주차","주차비","하이패스","톨비","카센터","대리운전","톨게이트","통행료","차량수리","차수리"] },
+  // V22.9.167 W6: ‘정비’ 가 ‘고정비’(고정 지출) 안에서 맞아 ‘고정비 500000’ 이 차량관리였다 — 빼는 말(‘차 정비’·‘정비소’·‘자전거 정비’ 는 그대로 차량관리).
+  { name: "차량관리", type: "expense", weight: 89, words: ["세차","정비","엔진오일","타이어","주차","주차비","하이패스","톨비","카센터","대리운전","톨게이트","통행료","차량수리","차수리"], except: ["고정비"] },
   { name: "주유/충전", type: "expense", weight: 88, words: ["주유","휘발유","경유","기름","충전소","전기차충전","전기차","전기자동차"], exact: ["ev"], except: ["참기름","들기름"] },
   { name: "택시", type: "expense", weight: 87, words: ["택시","카카오t","타다"] },
   { name: "교통", type: "expense", weight: 86, words: ["교통","버스","지하철","기차","ktx","srt","티머니","캐시비","따릉이","킥보드","쏘카","그린카","렌트카","렌터카"], except: ["그린카드","그린카페","그린카레","렌트카페","렌터카페","버스킹"] },
@@ -150,10 +151,15 @@ const CATEGORY_WORDS_V229166 = [
   ["의료/병원", { tail: ["예방접종", "백신", "백신접종"] }],
   ["세금/수수료", { tail: ["연회비"] }],
 ];
+// V22.9.167 W6: 이 판의 끝말 — 맨 ‘이사’(이사한 돈 — 메모가 그 한 낱말일 때만, 아래 가드 ^이사$). ‘김 이사’·‘이사님’·‘상무이사’ 는 아니다(‘이사비’·‘이사 비용’·‘포장이사’ 는
+// 앞 판의 흔한 낱말). 앞 판의 끝말 표와 같은 길로 더한다 — 이 판이 더한 끝말(CATEGORY_ADDED_TAILS_V229166)이라 흔한 낱말 뒤에 본다.
+const CATEGORY_WORDS_V229167 = [
+  ["주거/월세", { tail: ["이사"] }],
+];
 // Codex 재검토(12-09) ⑪: 이 판이 더한 끝말(규칙 → 낱말들)을 따로 적어 둔다 — 앞 판의 끝말(빙수·와플·훠궈·샤브샤브)은 앞 판 차례 그대로 이 판의 낱말(①)보다 먼저 보고,
 // 이 판의 끝말은 예전처럼 마지막에 본다(categoryTailV229166).
 const CATEGORY_ADDED_TAILS_V229166 = new Map();
-for (const [name, add] of CATEGORY_WORDS_V229166) {
+for (const [name, add] of [...CATEGORY_WORDS_V229166, ...CATEGORY_WORDS_V229167]) {
   const rule = CATEGORY_RULES.find((item) => item.type === "expense" && item.name === name);
   if (!rule) throw new Error(`category word table V22.9.166: unknown expense rule ${name}`);
   if (Object.keys(add).some((field) => field !== "tail")) throw new Error(`category word table V22.9.166: only tail is allowed (${name})`);
@@ -168,6 +174,7 @@ const CATEGORY_TAIL_GUARD_V229166 = new Map([
   ["백신접종", new RegExp(`^(?:${CATEGORY_VACCINE_NAMES_V229166.join("|")})?백신접종$`)],
   ["쿠키", /^(?!.*(?:웹툰|네이버|시리즈|카카오|만화|소설|충전)).*쿠키$/],
   ["연회비", /^연회비$/],
+  ["이사", /^이사$/], // V22.9.167 W6
 ]);
 
 // ① 흔한 낱말(위 표의 답이 기타일 때만 읽는다). 낱말 꼴은 위 V22.9.165 표와 같은 규칙이다 — words 는 낱말 속 일치가 없는 긴 말만, 두 글자 말은 ends(그 말로 끝나는 꼴 — 조사
@@ -205,10 +212,27 @@ const CATEGORY_FALLBACK_WORDS_V229166 = [
   ["expense", "반려동물", { ends: ["츄르"] }],
   ["expense", "세금/수수료", { words: ["카드 연회비", "카드연회비", "주민세"] }],
 ];
-const CATEGORY_FALLBACK_RULES_V229166 = Object.freeze(CATEGORY_FALLBACK_WORDS_V229166.map(([type, name, add]) => {
+// V22.9.167 W5·W6: 이 판의 흔한 낱말 — 앞 판 표(위)와 같은 규칙·같은 차례(위 표의 답이 기타일 때만 읽고, 새 낱말끼리는 그 분류의 무게로 겨룬다)이고, 앞 판 표 뒤에 이어 붙인다.
+//  · 지출(W6 — 흔한 지출 낱말): 요거트·요구르트·두부(장보기 — 두부는 낱말 경계일 때만(exact), 머리를 뜻하는 ‘두부 외상’·‘두부 CT·MRI’ 는 빼는 말), 정수기·TV·티비(생활용품 — TV·티비는
+//    exact), 태권도(운동), 맥북·애플워치(쇼핑), 닌텐도(문화/여가), 위약금(세금/수수료). 맨 ‘이사’ 는 위 끝말 표(CATEGORY_WORDS_V229167 — 메모가 ‘이사’ 한 낱말일 때만)다.
+//  · 수입(W5 — 받은 돈 이름을 수입으로 읽게 되면서, client/shared-input-parsers.js incomeNounEndV229166): 근로소득·임금·떡값(급여)·출연료·인세(부업/매출 — 인세는 exact).
+//    장학금·사례금·상금·포상금·기초연금은 기타수입 그대로다. 구분 판정은 이 표를 읽지 않는다(위 앞 판 표와 같다).
+//  · 넣지 않은 것(지금 동작 그대로): 이삿짐, 오뎅·이삭토스트·스팀·약·대리(짧아 다른 낱말 속에서 맞는다), 스마트tv 처럼 붙여 쓴 꼴(TV·티비는 낱말 경계일 때만).
+//  · exact 칸(낱말 경계 — 위 표의 exact 와 같은 읽기)은 이 판의 줄부터 쓴다(앞 판 줄에는 없다).
+const CATEGORY_FALLBACK_WORDS_V229167 = [
+  ["income", "급여", { words: ["근로소득"], ends: ["임금", "떡값"] }],
+  ["income", "부업/매출", { words: ["출연료"], exact: ["인세"] }],
+  ["expense", "장보기", { words: ["요거트", "요구르트"], exact: ["두부"], except: ["두부외상", "두부 외상", "두부ct", "두부 ct", "두부mri", "두부 mri"] }],
+  ["expense", "생활용품", { words: ["정수기"], exact: ["tv", "티비"] }],
+  ["expense", "운동", { words: ["태권도"] }],
+  ["expense", "쇼핑", { words: ["맥북", "애플워치"] }],
+  ["expense", "문화/여가", { words: ["닌텐도"] }],
+  ["expense", "세금/수수료", { words: ["위약금"] }],
+];
+const CATEGORY_FALLBACK_RULES_V229166 = Object.freeze([...CATEGORY_FALLBACK_WORDS_V229166, ...CATEGORY_FALLBACK_WORDS_V229167].map(([type, name, add]) => {
   const rule = CATEGORY_RULES.find((item) => item.type === type && item.name === name);
   if (!rule) throw new Error(`category fallback table V22.9.166: unknown ${type} rule ${name}`);
-  return Object.freeze({ name, type, weight: rule.weight, words: Object.freeze(add.words || []), exact: Object.freeze([]), ends: Object.freeze(add.ends || []), except: Object.freeze(add.except || []) });
+  return Object.freeze({ name, type, weight: rule.weight, words: Object.freeze(add.words || []), exact: Object.freeze(add.exact || []), ends: Object.freeze(add.ends || []), except: Object.freeze(add.except || []) });
 }));
 
 // ② 분류 우선순위 — 앞 판이 다른 분류로 읽던 글을 바꾸는 세 꼴(Codex 처음 검토 W2-①·②). 저장할 메모(다듬은 메모)로 본다.
@@ -289,7 +313,8 @@ const AB_TYPE_HINTS = Object.freeze({
 // 이미 있는 낱말이 받는 말(초밥=밥·닭갈비=갈비·부대찌개=찌개·붕어빵=빵)은 더하지 않았다. 한 글자 말은 넣지 않는다.
 // V22.9.165 W1: 낱말 표(CATEGORY_WORDS_V229165)를 더해 v229162 → v229165. 옛 주소(운영 V22.9.162~164)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
 // V22.9.166 W2·W3: 끝말 칸(CATEGORY_WORDS_V229166 의 tail — 화면은 읽지 않는다)을 더해 v229165 → v229166. 옛 주소(운영 V22.9.165)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
-const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v229166.js";
+// V22.9.167 W6: 차량관리의 빼는 말 ‘고정비’ 와 끝말 ‘이사’(화면은 tail 을 읽지 않는다)를 더해 v229166 → v229167. 옛 주소(운영 V22.9.166)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
+const AB_CATEGORY_RULES_ASSET_PATH = "/assets/ab-category-rules-v229167.js";
 const AB_CATEGORY_RULES_SCRIPT_TAG = `<script src="${AB_CATEGORY_RULES_ASSET_PATH}"></script>`;
 function abCategoryRulesJsAsset() {
   return `window.AB_CATEGORY_RULES=${JSON.stringify(CATEGORY_RULES)};window.AB_TYPE_HINTS=${JSON.stringify(AB_TYPE_HINTS)};`;
@@ -369,13 +394,60 @@ function categoryCoverFitsV229166(memo, at, length, type, name) {
   const other = /^기타/.test(table) ? inferInputCategory(rest, type, CATEGORY_FALLBACK_RULES_V229166) : table;
   return /^기타/.test(other) || other === name || other === "쇼핑";
 }
+// V22.9.167 W4(쇼핑 동사 — 12-09 점검): 쇼핑 규칙(무게 68)의 낱말에 산 말(구매·샀·주문)이 있어, 무게가 낮은 분류의 명사가 함께 있으면 산 말이 이겼다 — ‘게임 샀어 50000’·
+// ‘영화 티켓 구매’·‘항공권 구매’·‘꽃 샀어’·‘사료 주문’·‘로또 샀어’ 가 쇼핑(산 말 없이는 문화/여가·여행·경조사/선물·반려동물). 위 표의 답이 쇼핑이고, 쇼핑이 산 말로만 맞았고(산 곳·
+// 물건 낱말 — 쿠팡·택배·노트북 … — 이 없다), 산 말 말고 맞은 다른 분류가 무게 낮은 여섯(CATEGORY_BUY_NOUN_NAMES_V229167) 가운데 하나뿐이면 그 분류다. 명사가 없으면 쇼핑
+// 그대로(‘마스크 샀어’·‘티켓 샀어’), 쿠팡처럼 쇼핑 낱말이 따로 맞으면 쇼핑 그대로(‘쿠팡 게임 구매’), 무게가 높은 분류는 이미 산 말을 이긴다(‘책 샀어’ = 도서·‘커피 샀어’ =
+// 카페/간식). 막는 꼴은 V22.9.166 의 두 꼴(반려동물·선물을 산 말 — 아래 categoryCoverV229166)과 같다: 메모에 이어 주는 말 뒤 다른 낱말(CATEGORY_COVER_JOIN_V229166 —
+// ‘게임 샀고 마스크 샀어’), 다른 분류가 둘 이상 맞은 글(‘선물 주문 취소 수수료’ = 쇼핑 그대로), 이 판의 흔한 낱말 표가 다른 분류를 가리키는 글, 사고파는 선물(先物 —
+// CATEGORY_GIFT_FUTURES_V229166). 낱말 ‘선물’ 이 든 글은 이 꼴이 보지 않는다 — 앞 판의 선물을 산 말 꼴(‘선물 샀어’ — 선물 바로 뒤의 산 말)만 경조사/선물로 바꾸고, 그 꼴이 아닌
+// ‘선물세트 구매’·‘선물 포장지 구매’·‘선물옵션 주문’(금융 상품) 은 앞 판처럼 쇼핑이다(경조사/선물의 다른 명사 — 꽃·답례품 … — 만 이 꼴이 본다).
+// 반려동물·선물을 산 말의 두 꼴(쿠팡에서 산 ‘쿠팡 선물 구매’·‘쿠팡 강아지 간식’ 도 덮는다)이 먼저이고 이 꼴은 그 뒤에 본다 — 셋이 한 함수의 덮는 꼴이다.
+// 서버 분류기에서만 본다(화면의 임시 분류는 앞 판처럼 쇼핑이었다가 분류 요청 답·저장 때 서버가 정한다 — V22.9.166 의 덮는 꼴과 같다).
+const CATEGORY_BUY_VERBS_V229167 = Object.freeze(["구매", "샀", "주문"]);
+const CATEGORY_BUY_NOUN_NAMES_V229167 = Object.freeze(["운동", "여행", "문화/여가", "경조사/선물", "반려동물", "세금/수수료"]);
+// V22.9.167 검토 R1-28: 쓰임새 꾸밈 — ‘용’ 으로 끝나는 낱말(앞이 빈칸·글머리, 뒤가 빈칸·글끝). 산 말 꼴의 표결 글에서 뺀다.
+const CATEGORY_BUY_PURPOSE_V229167 = /(?:^|\s)\S+용(?=\s|$)/g;
+// V22.9.167 검토 R2-22: 산 곳 — ‘에서’ 로 끝나는 낱말(에버랜드에서·수영장에서)과 ‘장’ 으로 끝나는 낱말(태권도장·수영장·골프장·매장·‘2장’ — 앞이 빈칸·글머리, 뒤가 빈칸·글끝).
+// 산 물건이 아니라 산 곳·수량이라 표결 글에서 뺀다.
+const CATEGORY_BUY_PLACE_V229167 = /(?:^|\s)\S+(?:에서|장)(?=\s|$)/g;
+let categoryBuyRulesCacheV229167 = null;
+function categoryBuyNounV229167(raw, type, memoWord) {
+  if (!CATEGORY_BUY_VERBS_V229167.some((verb) => raw.includes(verb))) return "";
+  if (!categoryBuyRulesCacheV229167) {
+    const shop = CATEGORY_RULES.find((rule) => rule.type === "expense" && rule.name === "쇼핑");
+    categoryBuyRulesCacheV229167 = {
+      shopOther: [{ ...shop, words: shop.words.filter((word) => !CATEGORY_BUY_VERBS_V229167.includes(word)) }],
+      others: CATEGORY_RULES.filter((rule) => rule.type === "expense" && rule.name !== "쇼핑"),
+    };
+  }
+  const { shopOther, others } = categoryBuyRulesCacheV229167;
+  if (inferInputCategory(raw, type, shopOther) === "쇼핑") return "";
+  // V22.9.167 검토 R1-28: ‘…용’ 꾸밈 낱말(게임용·여행용·운동용·캠핑용 …)은 쓰임새일 뿐 산 물건이 아니라 표결에서 뺀다(‘게임용 의자 구매’·‘캠핑용 의자 구매’ 가 문화/여가·여행이
+  // 됐다 — 앞 판처럼 쇼핑). 이 판의 낱말표(CATEGORY_FALLBACK_RULES_V229166)도 기본표와 똑같이 쓴다: 그 표의 쇼핑 낱말(맥북·애플워치·아이폰·갤럭시)이 맞으면 쇼핑 그대로
+  // (‘게임용 맥북 구매’·‘여행용 애플워치 구매’ 가 문화/여가·여행이 됐다), 기본표에 맞은 분류가 없으면 그 표의 분류가 여섯 가운데 하나일 때 그 분류다(‘닌텐도 구매’ = ‘닌텐도’ =
+  // 문화/여가, ‘태권도 도복 구매’ = ‘태권도 도복’ = 운동 — 예전에는 산 말이 붙으면 쇼핑이었다). 여섯 밖의 분류(장보기·생활용품 …)는 이 꼴이 보지 않는다(쇼핑 그대로).
+  // V22.9.167 검토 R2-22: 산 곳(…에서·…장) 낱말도 표결에서 뺀다 — ‘에버랜드에서 우비 구매 5000’ 이 문화/여가, ‘태권도장 제습기 구매 150000’ 이 운동이 됐다(운영 쇼핑).
+  // 산 물건 낱말(‘영화 티켓’·‘태권도 도복’·‘요가 매트’)은 그대로 표결한다(W4 의 덮는 문장 그대로).
+  const vote = raw.replace(CATEGORY_BUY_PURPOSE_V229167, " ").replace(CATEGORY_BUY_PLACE_V229167, " ");
+  const added = inferInputCategory(vote, type, CATEGORY_FALLBACK_RULES_V229166);
+  if (added === "쇼핑") return "";
+  const hit = others.filter((rule) => inferInputCategory(vote, type, [rule]) === rule.name);
+  const name = hit.length === 1 ? hit[0].name : !hit.length && !/^기타/.test(added) ? added : "";
+  if (!CATEGORY_BUY_NOUN_NAMES_V229167.includes(name)) return "";
+  if (!/^기타/.test(added) && added !== name) return "";
+  if (name === "경조사/선물" && (raw.includes("선물") || CATEGORY_GIFT_FUTURES_V229166.test(raw))) return "";
+  const memo = memoWord();
+  return memo && !CATEGORY_COVER_JOIN_V229166.test(memo) ? name : "";
+}
 // found = 위 표의 답(기타가 아니다), memoWord = 다듬은 메모를 돌려주는 함수(상한을 넘으면 null). 덮는 분류 이름, 덮지 않으면 "".
 function categoryCoverV229166(raw, type, found, memoWord) {
   if (type !== "expense" || found === "반려동물" || raw.length > CATEGORY_TAIL_SOURCE_MAX_V229162) return "";
   const pet = /강아지|고양이/.test(raw);
   const gift = found === "쇼핑" && CATEGORY_GIFT_BUY_V229166.test(raw) && !CATEGORY_GIFT_FUTURES_V229166.test(raw);
   const wow = found === "쇼핑" && /쿠팡\s와우/.test(raw);
-  if (!pet && !gift && !wow) return "";
+  const buy = found === "쇼핑" && /구매|샀|주문/.test(raw);
+  if (!pet && !gift && !wow && !buy) return "";
   const memo = memoWord();
   if (!memo) return "";
   if (wow && CATEGORY_WOW_MEMO_V229166.test(memo)) return "구독";
@@ -387,6 +459,7 @@ function categoryCoverV229166(raw, type, found, memoWord) {
     const chain = CATEGORY_GIFT_CHAIN_V229166.exec(memo);
     if (chain && categoryCoverFitsV229166(memo, chain.index, chain[0].length, type, "경조사/선물")) return "경조사/선물";
   }
+  if (buy) return categoryBuyNounV229167(raw, type, () => memo);
   return "";
 }
 // V22.9.166: 위 표의 답이 기타가 아니면 분류 우선순위 세 꼴(categoryCoverV229166)만 보고 그대로다. 기타면 앞 판의 차례(분류 이름 → 다듬은 메모로 다시 보기 → 앞 판의 끝말)를

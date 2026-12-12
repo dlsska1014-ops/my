@@ -27,6 +27,18 @@ const ORIGIN = "https://malhaebook.com";
 // 주소 → 그 주소가 지금 돌려주는 바이트의 SHA-256.
 // 내용을 고쳤으면 주소의 판 번호를 올리고 여기 해시를 새로 적는다.
 const PINNED = {
+  // V22.9.167(W1 ‘취소’ 로 끝나는 글·W2 ‘환불’ 의 부정·대기 꼴·W5 받은 돈 이름·W6 흔한 낱말·W7 모델 이름 뒤의 금액): 분류 규칙 자산, 그 규칙과 공용 입력 판정을 인라인으로 싣는 홈 셸,
+  // 홈 스크립트, 공용 금액 판정(moneyTokenSpans)을 싣는 예산 저장 띠 스크립트의 바이트가 바뀌어 네 주소를 v229167 로 올렸다. 옛 주소 넷(분류 규칙·홈 셸·홈 스크립트 v229166 —
+  // 운영 V22.9.166, 예산 저장 띠 v229160 — 운영 V22.9.160~166)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다.
+  // 새 주소 넷은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
+  // 검토 R1(같은 판 안의 고침): 홈 셸·홈 스크립트·예산 저장 띠가 싣는 공용 판정(incomeNounEndV229166 받은 돈 이름 R1-20·21, moneyTokenSpans 사양 단위 R1-22,
+  // transactionTypeFromText 환불 꼴 R1-23~26, cancelEndAskV229167 끝 꾸밈 R1-27)이 바뀌어 세 해시를 다시 적었다(분류 규칙 자산은 그대로).
+  // 검토 R2(같은 판 안의 고침): 같은 세 자산이 싣는 공용 판정(transactionTypeFromText 받은 말 R2-18·비용 말 R2-19·물건 낱말이 아닌 말 R2-25, incomeNounEndV229166 받는 쪽 이름 R2-20,
+  // moneyTokenSpans 사양 단위 R2-21, cancelEndAskV229167 그림 글자 R2-25)이 바뀌어 세 해시를 다시 적었다(분류 규칙 자산은 그대로).
+  "/assets/ab-category-rules-v229167.js": "c1d2cd14fd2d3f22744740a1d1c269ea09e6c9ed186f6dfe302394320740ab63",
+  "/assets/mobile-home-shell-v229167.js": "e73440ea40dcfe8c36698df826c3b55b1f845d66d73c43baefc05753a1dfeab3",
+  "/assets/mobile-home-v229167.js": "468cf79540f78b81eb931cc67ff7fa85425eba8f6aec4a7ec0b108264d639da2",
+  "/assets/accountbook-budget-preview-v229167.js": "66055901907892bba4b104fb15a591155590313613ae716ca692a895617c6f5b",
   // V22.9.166(W1 수입 명사로 끝나는 기록·W2 분류 우선순위·W3 흔한 낱말): 분류 규칙 자산, 그 규칙과 공용 입력 판정을 인라인으로 싣는 홈 셸, 홈 스크립트의 바이트가 바뀌어
   // 세 주소를 v229166 으로 올렸다. 옛 주소 셋(v229165 — 운영 V22.9.165)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다.
   // 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.

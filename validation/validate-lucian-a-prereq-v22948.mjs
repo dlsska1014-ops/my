@@ -50,7 +50,7 @@ await withClock("2026-10-14",async()=>{
   const huge=await api(fx,"/u/api/input-classification","POST",{household_id:"house-home",type:"expense",memo:"x".repeat(1001)});eq(huge.status,400,"bounded memo");
   eq(fx.db.transactions.length,before,"classification never stores a transaction");
   const base={household_id:"house-home",month:"2026-10",type:"expense",transaction_date:"2026-10-14",amount:"36000",memo:"결제 취소",raw_text:"결제 취소 36000",user_id:"user-bin",return_to:"/app?household_id=house-home&month=2026-10"};
-  const cancelled=await post(fx,"/admin/transactions",base);eq(fx.db.transactions.length,before,"server rejects default type cancellation");ok(new URL("https://malhaebook.com"+cancelled.location).searchParams.get("err")?.includes("취소 내역"),"cancellation refusal survives return_to");
+  const cancelled=await post(fx,"/admin/transactions",base);eq(fx.db.transactions.length,before,"server rejects default type cancellation");ok(new URL("https://malhaebook.com"+cancelled.location).searchParams.get("err")==="cancel_type_required","cancellation refusal survives return_to"); // V22.9.167 검토 R1-32: 취소 막음은 전용 코드(화면 글 = reply-texts.js cancel_type_required ‘취소 내역은 …’)
   await post(fx,"/admin/transactions",{...base,type:"income",quick_manual_type:"1"});eq(fx.db.transactions.length,before+1,"explicit manual type saves cancellation");
  });
 });

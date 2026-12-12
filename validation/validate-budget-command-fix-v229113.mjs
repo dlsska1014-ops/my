@@ -87,6 +87,16 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   eq(custom.added, 0, "소유자 '예산 아이 학원 30만원' 은 지출이 아니다");
   ok(custom.text.includes("아이 학원 예산을 설정했어요"), "소유자 '예산 아이 학원 30만원' 은 사용자 분류 ‘아이 학원’ 예산을 설정한다");
   eq(custom.budget("2026-07", "아이 학원")?.amount, 300000, "아이 학원 2026-07 예산이 300,000원이 된다");
+  // V22.9.167 검토 R2(재검토 P2 — 넓은 예산 판정을 예시 일곱 개가 아니라 사용자 분류를 둔 실제 저장 행으로): 여러 낱말 사용자 분류 ‘아이 학원’ 의 예산 말은 조사·달 말·명령 꼬리가
+  // 붙거나 ‘예산’ 을 붙여 써도 지출로 저장하지 않고 그 분류의 예산을 설정한다(기록 0건·예산 줄 = 그 분류·그 금액). 운영(V22.9.166)은 ‘아이 학원 예산은 25만원’ 을 지출로 저장하고
+  // ‘… 예산을 26만원으로 해줘’ 를 수정 안내로 답했다. 붙여 쓰고 조사까지 붙인 ‘아이 학원예산은 6만원’ 은 이 판도 운영처럼 지출이다 — 저장 직전 안전망이 가계부의 사용자 분류 목록을
+  // 모른다(V22.9.167 검토 R2-11 — 기록에 남김). 여기서는 그 꼴을 단언하지 않는다.
+  for (const [utterance, amount] of [["아이 학원 예산 20만원", 200000], ["아이 학원 예산은 25만원", 250000], ["아이 학원 예산을 26만원으로 해줘", 260000], ["이번 달 아이 학원 예산 27만원", 270000],
+    ["아이 학원예산 28만원", 280000]]) {
+    const r = await run(utterance);
+    eq(r.added, 0, `소유자 '${utterance}' 은 지출이 아니다(여러 낱말 사용자 분류의 예산 말)`);
+    eq(r.budget("2026-07", "아이 학원")?.amount, amount, `소유자 '${utterance}' → 아이 학원 2026-07 예산 ${amount}`);
+  }
 
   const monthly = await run("월 예산 200만원");
   eq(monthly.added, 0, "소유자 '월 예산 200만원' 은 지출이 아니다");
@@ -123,6 +133,13 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
     ok(!r.budgetChanged, `구성원 '${utterance}' 은 예산도 바꾸지 못한다`);
   }
 
+  // V22.9.167 검토 R2(재검토 P2): 여러 낱말 사용자 분류의 예산 말도 구성원에게는 지출이 아니고 예산도 바꾸지 못한다(실제 저장 행).
+  for (const utterance of ["아이 학원 예산 20만원", "아이 학원 예산은 25만원", "아이 학원예산 28만원"]) {
+    const r = await run(utterance);
+    eq(r.added, 0, `구성원 '${utterance}' 은 지출로 저장되지 않는다`);
+    ok(!r.budgetChanged, `구성원 '${utterance}' 은 예산도 바꾸지 못한다`);
+  }
+
   const food = await run("식비 예산 30만원");
   eq(food.added, 0, "구성원 '식비 예산 30만원' 은 지출이 아니다");
   eq(food.text.trim(), OWNER_ONLY, "구성원 한 낱말 예산 명령의 답은 예전 권한 안내 그대로다(안내 한 줄 없음)");
@@ -136,7 +153,15 @@ const hb = read("src/modules/kakao/household-budget-commands.js");
 ok(hb.includes("(?:예산|설정|저장|등록|변경|수정|월|전체|총)(?=\\s|$)"), "파서 조기 반환이 월·전체·총도 떼어 낸다(‘월 예산 200만원’ → 전체)");
 ok(!hb.includes("if (!/\\s/.test(withoutAmount)) return"), "파서에 ‘분류 두 낱말↑면 지출’ 가드가 없다(예산 말을 지출로 저장하는 회귀 막기)");
 const sk = read("src/modules/kakao/skill-handler.js");
-ok(sk.includes("/(?:^|\\s)예산(?=\\s|$)/.test(utterance)) return kakaoText(kakaoBudgetGuideText(origin))"), "백스톱은 ‘예산’+금액이면 저장하지 않고 안내하는 넓은 꼴 그대로다");
+// 이 판 또는 뒤 판(V22.9.167 K1): 백스톱 판정은 조사 붙은 예산 말까지 본다(hasKakaoBudgetWordV229167 — 떨어져 쓴 ‘예산’ 을 포함하는 더 넓은 꼴).
+// V22.9.167 검토 R1-3: 그 판정은 정규식 상수 하나가 아니라 함수다(붙여 쓴 앞말은 분류 이름·별칭·달 말일 때만 — ‘저예산 영화표 12000’ 은 기록). 그래서 원본 글자 대신
+// 떨어져 쓴 ‘예산’(예전 넓은 꼴)이 든 말을 그 함수가 늘 예산 말로 보는지 돌려 본다.
+const hbModule = await import(new URL("src/modules/kakao/household-budget-commands.js", root).href);
+const BACKSTOP_WIDE = ["예산 100만원", "동아리 예산 회식 50000원", "예산 카페 간식 5만원", "식비 예산 매달 30만원", "이번 달 예산 60만원", "예산 아이 학원 30만원", "회식 50000 예산"];
+ok(sk.includes("/(?:^|\\s)예산(?=\\s|$)/.test(utterance)) return kakaoText(kakaoBudgetGuideText(origin))")
+  || (sk.includes("hasKakaoBudgetWordV229167(utterance)) return kakaoText(kakaoBudgetGuideText(origin))") && typeof hbModule.hasKakaoBudgetWordV229167 === "function"
+    && BACKSTOP_WIDE.every((text) => hbModule.hasKakaoBudgetWordV229167(text))),
+  "백스톱은 ‘예산’+금액이면 저장하지 않고 안내하는 넓은 꼴 그대로다");
 ok(sk.includes(HINT), "처리기에 ‘‘예산’ 말을 빼고 ‘점심 12000원’처럼’ 안내 한 줄이 있다");
 ok(sk.includes('/\\s/.test(String(directBudget.category || ""))'), "안내 한 줄은 분류가 두 낱말 이상일 때만 붙는다");
 const design = read("validation/validate-kakao-intent-skill-auth-v22876.mjs");

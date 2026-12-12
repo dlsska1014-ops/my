@@ -90,7 +90,9 @@ await scenario(async (fx) => {
   await say(fx, "지출 월급 받아서 카드값 냈어 50만원");
   t.ok(newest(fx).type === "expense" && newest(fx).amount === 500000 && count(fx) === before + 1, "1 버튼 문장(앞에 ‘지출’)은 지출로 저장된다");
   const cancel = await say(fx, "결제 취소 36000원");
-  t.ok(cancel.text.includes("결제·승인 취소 내역으로 보여") && count(fx) === before + 1, "1 결제 취소 안내는 예전 그대로");
+  // V22.9.167 K9: 취소 안내 글은 ‘결제·승인’ 에 묶지 않고 세 갈래(‘삭제 NN번’·‘환불 + 금액’·앞에 ‘지출’)를 알린다 — 저장하지 않는 것은 그대로다.
+  // V22.9.167 검토 R1-13: 돌려받은 돈의 예문은 글의 금액(하나일 때만 — ‘환불 36000’)이다(지어낸 ‘환불 15000’ 을 쓰지 않는다).
+  t.ok(cancel.text.includes("취소 내역으로 보여서 새 기록으로 저장하지 않았어요") && cancel.text.includes("‘환불 36000’") && count(fx) === before + 1, "1 결제 취소 안내(이 판 또는 뒤 판의 글)는 저장하지 않는다");
 
   // 화면 빠른입력은 이 함수 본문을 그대로 싣는다. 두 인자로 부르면 문자열을 돌려주고, 밖의 함수 없이 같은 답을 낸다.
   const client = vm.createContext({});

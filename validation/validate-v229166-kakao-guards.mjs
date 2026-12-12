@@ -299,14 +299,14 @@ const K1_ASK = [
   // 바탕은 합계까지 세 건으로 저장했다), 합이 맞지 않는데 총액 안전망이 모르는 합계 말(‘합 9000’·‘총합 9000’ — 바탕 세 건), 앞 건에도 합계 말이 있는 글(‘전체 … 모두 …’ — 해석기가
   // 빼지 않는다), 합계 말로 시작하는 이름(‘총무’·‘합정’), 합계 끝말 뒤에 읽히지 않는 조각이 셋인 글(끝에서 세 조각까지만 본다). 낱말 조각의 이름이 합계 말이면 붙인 예문
   // (‘5000합 9000’·‘합500 4500’)을 만들지 않는다 — ‘소계’·‘합정’ 은 해석기의 합계 말이 아니라 만든다.
+  // (V22.9.167 W3 부터 ‘소계’ 는 해석기·안전망 사본의 합계 말이다 — 아래 K1_SAME·K1_TOTAL_ASK.)
   ["김밥 3000 5000", "5000", "5,000", ""],
   ["김밥 3000 5000 = 8000", "5000", "5,000", ""],
-  ["김밥 3000 5000 소계 8000", "5000", "5,000", "5000소계 8000"],
+  // V22.9.167 W3: ‘소계’ 는 해석기·안전망 사본의 합계 말이 됐다 — ‘김밥 3000 5000 소계 8000’ 은 합이 맞는 합계 끝말이라 묻지 않는다(아래 K1_SAME).
+  // 이 판 또는 뒤 판(V22.9.167 K5): ‘… 합 9000’·‘… 총합 9000’(합이 맞지 않음)은 총액 안전망이 먼저 받는다(아래 K1_TOTAL_ASK).
   ["총무 3000 5000", "5000", "5,000", ""],
-  ["김밥 3000 5000 합 9000", "5000", "5,000", ""],
-  ["김밥 3000 5000 총합 9000", "5000", "5,000", ""],
   ["전체 3000 5000 모두 8000", "5000", "5,000", ""],
-  ["5000 합계 9000", "5000", "5,000", ""],
+  // 이 판 또는 뒤 판(V22.9.167 검토 R1-9): 한 건 + 합이 맞지 않는 합계 끝말(‘5000 합계 9000’)은 총액 되묻기다(아래 K1_TOTAL_ASK — 저장 0 은 그대로).
   ["3000 모두 5000", "3000", "3,000", ""],
   ["합 500 4500", "4500", "4,500", ""],
   ["5000 합정 9000", "5000", "5,000", "5000합정 9000"],
@@ -400,7 +400,6 @@ const K1_SAME = [
   // 지시서의 ‘그대로 두는 것’
   ["3000 5000", `${TODAY}|expense|3000|기타지출||3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["어제 5000 오늘 3000", `${YESTERDAY}|expense|5000|기타지출||어제 5000 / ${TODAY}|expense|3000|기타지출||오늘 3000`],
-  ["카드 5000 커피 4500", `${TODAY}|expense|5000|기타지출|카드|카드 5000 / ${TODAY}|expense|4500|커피||커피 4500`],
   ["5000, 커피 4500", `${TODAY}|expense|5000|기타지출||5000 / ${TODAY}|expense|4500|커피||커피 4500`],
   ["5000; 커피 4500", `${TODAY}|expense|5000|기타지출||5000 / ${TODAY}|expense|4500|커피||커피 4500`],
   ["5000 / 커피 4500", `${TODAY}|expense|5000|기타지출||5000 / ${TODAY}|expense|4500|커피||커피 4500`],
@@ -434,16 +433,12 @@ const K1_SAME = [
   ["5000 월세", `${TODAY}|expense|5000|월세||5000 월세`],
   ["2080치약 4500", `${TODAY}|expense|4500|2080치약||2080치약 4500`],
   ["이천쌀 30000", `${TODAY}|expense|30000|이천쌀||이천쌀 30000`],
-  // 금액 하나뿐인 앞 숫자 이름(이 판에서 고치지 않음 — 다음 판 후보)
-  ["이천 쌀", `${TODAY}|expense|2000|쌀||이천 쌀`],
-  ["2080 치약", `${TODAY}|expense|2080|치약||2080 치약`],
+  // 금액 하나뿐인 앞 숫자 이름(‘이천 쌀’·‘2080 치약’)은 이 판 또는 뒤 판(V22.9.167 K7)에서 되묻는다 — 아래 K1_V167_ASK
   // 이웃 꼴(이 판에서 묻지 않음): 모든 조각이 맨 금액, 결제수단·날짜·구분 낱말이 붙은 금액 조각, 뒤에 말이 이어져 금액 앞에서 나뉘는 글, 말꼬리가 붙은 금액, 한 건으로 읽히는 글
   ["5000 6000 7000", `${TODAY}|expense|5000|기타지출||5000 / ${TODAY}|expense|6000|기타지출||6000 / ${TODAY}|expense|7000|기타지출||7000`],
-  ["현금 5000 커피 4500", `${TODAY}|expense|5000|기타지출|현금|현금 5000 / ${TODAY}|expense|4500|커피||커피 4500`],
   ["커피 4500 어제 5000", `${TODAY}|expense|4500|커피||커피 4500 / ${YESTERDAY}|expense|5000|기타지출||어제 5000`],
   ["지출 2080 치약 4500", `${TODAY}|expense|2080|기타지출||지출 2080 / ${TODAY}|expense|4500|치약||치약 4500`],
   ["어제 2080 치약 4500", `${YESTERDAY}|expense|2080|기타지출||어제 2080 / ${YESTERDAY}|expense|4500|치약||어제 치약 4500`],
-  ["2080 치약 4500 카드", `${TODAY}|expense|2080|치약||2080 치약 / ${TODAY}|expense|4500|기타지출|카드|4500 카드`],
   ["커피 4500 5000원이요", `${TODAY}|expense|4500|커피||커피 4500 / ${TODAY}|expense|5000|기타지출||5000원 이요`],
   ["100 만두 4500", `${TODAY}|expense|4500|100 만두||100 만두 4500`],
   // 앞 판 검사의 이웃 꼴(그 검사들이 지금도 ‘그대로 저장’ 으로 단언한다): 금액 조각마다 제 낱말이 있는 글(금액에 붙은 뒷말 ‘어치’·‘씩 12회 할부’ 가 뒤 조각으로 넘어가도),
@@ -468,6 +463,8 @@ const K1_SAME = [
   ["김밥 3000 5000 총합 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 총액 8000원", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 합 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
+  // V22.9.167 W3: ‘소계’ 도 합계 말이다(앞 판은 맨 금액 되묻기 — 위 K1_ASK 의 이웃이었다).
+  ["김밥 3000 5000 소계 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 도합 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 합쳐서 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
   ["김밥 3000 5000 모두 8000", `${TODAY}|expense|3000|김밥||김밥 3000 / ${TODAY}|expense|5000|기타지출||5000`],
@@ -522,13 +519,27 @@ const K1_SAME = [
   ["₩5,000, 커피 4,500", `${TODAY}|expense|5000|기타지출||원5,000 / ${TODAY}|expense|4500|커피||커피 4,500`],
   ["₩5,000 + 커피 4,500", `${TODAY}|expense|5000|기타지출||원5,000 / ${TODAY}|expense|4500|커피||커피 4,500`],
   ["어제 ₩5000 커피 4500", `${YESTERDAY}|expense|5000|기타지출||어제 원5000 / ${YESTERDAY}|expense|4500|커피||어제 커피 4500`],
-  ["카드 ₩5000 커피 4500", `${TODAY}|expense|5000|기타지출|카드|카드 원5000 / ${TODAY}|expense|4500|커피||커피 4500`],
   // 고치지 않은 이웃(바탕과 같은 두 건 — 다음 판 후보): 낱말 조각의 이름이 기본 분류 이름 그대로인 글(그 조각의 메모가 기본 분류 이름이라 제 낱말이 없는 조각으로 본다).
   ["5000 기타지출 4500", `${TODAY}|expense|5000|기타지출||5000 / ${TODAY}|expense|4500|기타지출||기타지출 4500`],
 ];
+// 이 판 또는 뒤 판(V22.9.167 K7·K10 — 12-09 후보 재현 F·J, 사용자 결정 3): 위 ‘그대로’ 에 있던 말 가운데 금액 하나뿐인 앞 숫자 이름(‘이천 쌀’·‘2080 치약’)과 결제수단 말만
+// 붙은 금액 조각(‘카드 5000 커피 4500’·‘현금 5000 커피 4500’·‘2080 치약 4500 카드’·‘카드 ₩5000 커피 4500’)은 저장하지 않고 그 판의 되묻기로 답한다(맨 금액 되묻기는 아니다).
+const K1_V167_ASK = [
+  ["카드 5000 커피 4500", "paid_piece", "‘카드 5000’ 부분이 따로 쓴 돈 5,000원으로 읽혀서 저장하지 않았어요."],
+  ["현금 5000 커피 4500", "paid_piece", "‘현금 5000’ 부분이 따로 쓴 돈 5,000원으로 읽혀서 저장하지 않았어요."],
+  ["2080 치약 4500 카드", "paid_piece", "‘4500 카드’ 부분이 따로 쓴 돈 4,500원으로 읽혀서 저장하지 않았어요."],
+  ["카드 ₩5000 커피 4500", "paid_piece", "‘카드 ₩5000’ 부분이 따로 쓴 돈 5,000원으로 읽혀서 저장하지 않았어요."],
+  ["이천 쌀", "lead_name_number", "‘이천’ 부분이 금액 2,000원으로 읽혀서 저장하지 않았어요."],
+  ["2080 치약", "lead_name_number", "‘2080’ 부분이 금액 2,080원으로 읽혀서 저장하지 않았어요."],
+];
 // 합이 맞지 않는 합계는 예전처럼 총액 되묻기다(앞 판 안전망이 먼저 받는다 — 합계가 기록으로 남는다). 합계 말이 글 머리에 있거나 두 번 적힌 글도 같다.
 const TOTAL_ASK_FIRST = "총액과 내역이 함께 적혀 있어서 저장하지 않았어요.";
-const K1_TOTAL_ASK = ["김밥 3000 5000 총 9000원", "커피 4500 5000 총 9000", "김밥 3000 5000 합계 9000원", "총 8000원 김밥 3000 5000", "커피 4500 5000 총 9500 총 9500"];
+// 이 판 또는 뒤 판(V22.9.167 K5): ‘소계·합·총합’ 도 총액 안전망의 합계 말이다 — 합이 맞지 않으면(‘합 9000’·‘총합 9000’) ‘총 9000원’ 과 같은 총액 되묻기다
+// (예전에는 맨 금액 되묻기 — 저장 0 은 그대로). 합이 맞는 ‘소계 8000’ 은 W3 으로 해석기가 합계를 빼 두 건이다(위 K1_SAME).
+// 이 판 또는 뒤 판(V22.9.167 검토 R1-9): 해석기의 합계 말(사본 KAKAO_GUARD_TOTAL_TAIL_*)로 끝나는 끝 건의 금액이 앞 건들의 합과 다르면 앞 건이 하나여도 총액 되묻기다(‘5000 합계 9000’ —
+// 앞 판은 맨 금액 되묻기, 바탕은 두 건 저장).
+const K1_TOTAL_ASK = ["김밥 3000 5000 총 9000원", "커피 4500 5000 총 9000", "김밥 3000 5000 합계 9000원", "총 8000원 김밥 3000 5000", "커피 4500 5000 총 9500 총 9500",
+  "김밥 3000 5000 합 9000", "김밥 3000 5000 총합 9000", "5000 합계 9000"];
 // 되묻기 DB 호출 = 앞 판 되묻기 길 실측 그대로(1:1 사용자·구성원·설정 3, 방 7) — 상한이 아니라 수로 견준다. 빠른 길(강한 기록 글 — 금액·결제수단 말·날짜 말을 뺀 글에 두 글자
 // 이상 이어진 낱말이 있다, isStrongKakaoTransactionInput)을 타지 않는 글(한 글자 이름 ‘물 500 1000’·한글 수로 시작하는 ‘이천 쌀 30000’ …)은 바탕에서도 설정을 따로 읽어 셋이
 // 더 있다(바탕 저장 길 1:1 14·방 12 — 다른 말은 11) — 그런 글은 1:1 6·방 8.
@@ -547,7 +558,9 @@ const askCalls = (utterance, where) => (K1_SLOW.has(utterance) ? ASK_CALLS_SLOW 
 checkAt(() => {
   eq(K1_ASK.map(([utterance]) => utterance).filter((utterance) => !GUARDS.isStrongKakaoTransactionInput(utterance, PARSER.parseMultipleTransactions(utterance, {}))).join(" / "), [...K1_SLOW].join(" / "),
     "K1 빠른 길을 타지 않는 되묻기 글 = 글자로 적은 목록(되묻기 표의 차례 — 제품 판정과 같다)");
-  ok(K1_SLOW.size >= 9 && K1_ASK.length - K1_SLOW.size >= 181, `K1 되묻기 표 ${K1_ASK.length}건: 느린 길 ${K1_SLOW.size}건 · 빠른 길 ${K1_ASK.length - K1_SLOW.size}건(두 길 모두 본다)`);
+  // V22.9.167: 합계 말 셋을 K1_ASK 에서 옮겨 빠른 길 하한이 181 → 178 이다 — ‘… 소계 8000’ 은 K1_SAME(W3 — 해석기 합계 말), ‘… 합 9000’·‘… 총합 9000’ 은 K1_TOTAL_ASK(K5).
+  // V22.9.167 검토 R1-9: ‘5000 합계 9000’(빠른 길)을 K1_TOTAL_ASK 로 옮겨 178 → 177 이다(한 건 + 합이 맞지 않는 합계 끝말 = 총액 되묻기).
+  ok(K1_SLOW.size >= 9 && K1_ASK.length - K1_SLOW.size >= 177, `K1 되묻기 표 ${K1_ASK.length}건: 느린 길 ${K1_SLOW.size}건 · 빠른 길 ${K1_ASK.length - K1_SLOW.size}건(두 길 모두 본다)`);
 }, "K1 빠른 길");
 // 반복 방지가 ‘저장한 답’ 으로 읽는 말(kakao/request-guards.js AB_KAKAO_PERSISTED_RESPONSE 와 같은 목록 — 아래 원본 대조가 같은지 본다). 되묻기 답은 이 말에 걸리지 않아야 한다.
 const PERSISTED_WORDS = /(저장했어요|기록했어요|수정했어요|삭제했어요|복구했어요|반영했어요|등록했어요|건 저장|새로 저장 [1-9]\d*건)/;
@@ -575,6 +588,9 @@ for (const where of ["1:1", "방"]) {
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, utterance, { room });
       check(() => eq(`${reply.plain.split("\n")[0]}|${reply.added.length}/${reply.txWrites}`, `${TOTAL_ASK_FIRST}|0/0`, `K1 [${where}] ‘${utterance}’ 은 예전처럼 총액 되묻기(합이 맞지 않는 합계 — 저장 0)`), "K1 합계");
+      // V22.9.167 검토 R1-19: 옮긴 글(‘… 합 9000’·‘… 총합 9000’·‘5000 합계 9000’)도 DB 호출을 정확히 본다 — 총액 되묻기는 맨 금액 되묻기의 빠른 길과 같은 수(1:1 3·방 7,
+      // 두 모드 같음 — 글마다 새 장면이라 방도 분류 표를 한 번 읽는다), 쓰기 0. 앞 판(맨 금액 되묻기 길)에서 단언하던 수가 옮긴 뒤에도 그대로인지 본다.
+      check(() => eq(`${reply.calls}|${reply.writes}`, `${ASK_CALLS[where]}|0`, `K1 [${where}] ‘${utterance}’ 총액 되묻기 DB 호출 ${ASK_CALLS[where]}·쓰기 0`), "K1 합계");
     });
   }
   for (const [utterance, want] of K1_SAME) {
@@ -584,6 +600,13 @@ for (const where of ["1:1", "방"]) {
       notePath(`${where} 그대로 저장`, reply.calls);
       check(() => eq(savedView(reply.added), want, `K1 [${where}] ‘${utterance.replace(/\n/g, "⏎")}’ 은 예전처럼 저장`), "K1 그대로");
       check(() => ok(!reply.plain.includes("따로 쓴 돈"), `K1 [${where}] ‘${utterance.replace(/\n/g, "⏎")}’ 에는 맨 금액 되묻기가 없다`), "K1 그대로");
+    });
+  }
+  for (const [utterance, , first] of K1_V167_ASK) {
+    await scene(async (fx) => {
+      const room = where === "방" ? await newRoom(fx) : "";
+      const reply = await say(fx, utterance, { room });
+      check(() => eq(`${reply.plain.split("\n")[0]}|${reply.added.length}/${reply.txWrites}`, `${first}|0/0`, `K1 [${where}] ‘${utterance}’ 은 이 판 또는 뒤 판(V22.9.167)의 되묻기(저장 0)`), "K1 그대로");
     });
   }
 }
@@ -645,6 +668,7 @@ checkAt(() => {
 checkAt(() => {
   eq(K1_ASK.map(([u]) => kindOf(u)).filter((kind) => kind !== "bare_amount").length, 0, "K1 안전망: 되묻는 말은 모두 bare_amount");
   eq(K1_SAME.map(([u]) => kindOf(u)).filter((kind) => kind !== "save").join(","), "", "K1 안전망: 그대로 두는 말은 모두 안전망 통과");
+  eq(K1_V167_ASK.map(([u]) => `${u}:${kindOf(u)}`).join(","), K1_V167_ASK.map(([u, kind]) => `${u}:${kind}`).join(","), "K1 안전망: 이 판 또는 뒤 판(V22.9.167)의 되묻기 말은 그 판정");
   const text = "2080 치약 4500";
   const rows = PARSER.parseMultipleTransactions(text, {});
   eq(rows.map((r) => `${r.amount}:${r.memo}:${r.raw_text}`).join(","), "2080:기타지출:2080,4500:치약:치약 4500", "K1 해석기: ‘2080 치약 4500’ 은 예전처럼 두 건으로 읽힌다(금액 읽기·나누기 그대로 — 되묻기가 저장을 막는다)");
@@ -1034,9 +1058,11 @@ check(() => {
     eq(body.split("\\n예: ${").length - 1, 1, `K1 ${name}: 답 글의 예시 줄은 한 곳`);
   }
 }, "K1 원본");
-// 원본·번들: 합계 끝말 판정의 낱말 목록은 해석기 목록(nlu/transaction-parser.js parseMultipleTransactions 의 totalWord·allWord)의 사본이다 — 글자까지 같아야 한다(다른 곳은
-// ‘다 해서’ 의 빈칸 표기 하나뿐: 해석기 ‘\s*’, 안전망 ‘\s?’ — 안전망 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다). 해석기 목록에 낱말을 더하면 이 단언이 사본도 고치게 한다
-// (사본이 뒤처지면 해석기가 뺀 합계 끝말을 안전망이 알아보지 못해, 합이 맞는 글을 맨 금액으로 되묻는다).
+// 원본·번들: 합계 끝말 판정의 낱말 목록은 해석기 목록(nlu/transaction-parser.js parseMultipleTransactions 의 totalWord·allWord)의 사본이다 — 글자까지 같아야 한다. 해석기 목록에
+// 낱말을 더하면 이 단언이 사본도 고치게 한다(사본이 뒤처지면 해석기가 뺀 합계 끝말을 안전망이 알아보지 못해, 합이 맞는 글을 맨 금액으로 되묻는다).
+// V22.9.167 검토 R1-36: 예전에는 ‘다 해서’ 의 빈칸 표기만 달라(해석기 ‘\s*’, 사본 ‘\s?’) 이 단언이 사본의 글자를 바꿔 끼워 견줬다(바꿔 끼운 단언은 어긋남을 숨길 수 있다).
+// 해석기 쪽을 사본과 같은 ‘\s?’ 로 맞추고(사본이 든 안전망 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않는다 — validate-prelaunch-sweep-v229122) 치환 없이 견준다. 견주는 메모는 다듬기가
+// 빈칸을 한 칸으로 접은 글이라(‘다  해서’ → ‘다 해서’) 판정은 그대로다(validate-v229167-type-words 의 W3 해석 판정이 본다).
 check(() => {
   const between = (source, head, tail) => { const from = source.indexOf(head); const to = from < 0 ? -1 : source.indexOf(tail, from + head.length); return to < 0 ? "" : source.slice(from + head.length, to); };
   for (const [name, guardFile, parserFile] of [["원본", "../src/modules/kakao/request-guards.js", "../src/modules/nlu/transaction-parser.js"], ["번들", "../src/index.js", "../src/index.js"]]) {
@@ -1045,7 +1071,7 @@ check(() => {
     const word = between(guard, "const KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 = ", ";");
     const all = between(guard, "const KAKAO_GUARD_TOTAL_TAIL_ALL_V229166 = ", ";");
     ok(word.startsWith("/^(?:") && all.startsWith("/^(?:") && all.includes("다\\s?해서"), `K1 ${name}: 안전망의 합계 말 목록 둘을 찾는다`);
-    eq(between(parser, "const totalWord = ", ";"), `${word}, allWord = ${all.replace("다\\s?해서", "다\\s*해서")}`, `K1 ${name}: 안전망의 합계 말 목록 = 해석기의 totalWord·allWord`);
+    eq(between(parser, "const totalWord = ", ";"), `${word}, allWord = ${all}`, `K1 ${name}: 안전망의 합계 말 목록 = 해석기의 totalWord·allWord`);
     for (const head of ["const totalWord = ", "const KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 = ", "const KAKAO_GUARD_TOTAL_TAIL_ALL_V229166 = "]) {
       eq((head === "const totalWord = " ? parser : guard).split(head).length - 1, 1, `K1 ${name}: ‘${head.trim()}’ 는 한 곳`);
     }
