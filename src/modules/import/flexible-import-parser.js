@@ -19,7 +19,9 @@ import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { readJson } from "../api/admin-api.js";
 import { supabase } from "../data/supabase-client.js";
 import { parseTransaction } from "../nlu/transaction-parser.js";
-import { detectType, normalizeText, withNormalizeTextScope } from "../nlu/amount-parser.js";
+import {
+  detectType, detectTypeDetail, normalizeText, withNormalizeTextScope,
+} from "../nlu/amount-parser.js";
 import {
   currentMonthKst, detectPaymentMethod, formatDate, nowKstDate, parseDateStrict, safeYmd,
   validMonth, withKstNowScope,
@@ -70,6 +72,9 @@ const ADMIN_IMPORT_BATCH_ROWS = 1000;
 // V22.9.159 (Codex 처음 검토 21): 음수 금액 행을 어느 쪽으로 읽었는지 행마다 남기는 안내 글(예전 글 그대로). 미리보기 위 부호 설명(my/backup-import.js)이
 // 표의 행을 이 글로 세어 행 판정과 맞춘다 — 해석 결과(rows·accepted·sign_convention)는 바꾸지 않는다.
 const IMPORT_REFUND_WARNING_V229159 = "음수 금액이라 취소·환불(수입)로 처리했습니다. 확인 후 저장하세요.";
+// V22.9.168 검토 R1-5: 글로 구분을 정한 행에서 공용 구분 판정(client/shared-input-parsers.js transactionTypeFromText 의 구분 확인 — 카카오가 저장하지 않고 수입·지출을 묻는 글)이 나오면
+// 다는 경고 한 줄(행은 확인 필요 — 미리보기에서 처음에 체크되지 않는다).
+const IMPORT_TYPE_ASK_WARNING_V229168 = "내용만으로는 수입인지 지출인지 정할 수 없어 확인이 필요합니다. 구분을 확인한 뒤 저장하세요.";
 const IMPORT_INCOME_REVERSED_WARNING_V229159 = "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.";
 // V22.9.159 (Codex 처음 검토 18): 관리자 가져오기가 저장하지 않은 방향 어긋남 행(D1)의 안내 — 행 번호(파일의 줄)와 까닭. 다시 올릴 때 이미 저장한 행이
 // 겹치지 않게 그 행만 고쳐 따로 올리라고 한다(행 id 는 원문 전체로 정하므로 고친 파일 전체를 다시 올리면 저장한 행을 같은 행으로 알아보지 못한다).
@@ -1318,9 +1323,16 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     type = "income";
     if (detectType(cellsText) === "expense") warnings.push("파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.");
   }
+  // V22.9.168 검토 R1-5: 글로 구분을 정한 행(구분 칸·금액 칸 방향·부호로 정하지 못한 행)에서 공용 구분 판정이 구분 확인을 내면(자연어 해석의 type_confirmation "mixed_cues" —
+  // ‘환불’ 의 부정·대기 꼴(‘환불 신청 15000’·‘환불 아직 15000’)·수입 낱말과 쓰는 말이 함께 있는 글, 칸 글이면 detectTypeDetail 의 ambiguous) 확인 필요로 두고 경고 한 줄을 단다.
+  // 예전에는 그 행을 수입(환급)으로 읽어 기본 선택 그대로 저장했다(카카오는 같은 글을 저장하지 않고 묻는다). 구분·금액·분류 읽기는 그대로다(새 칸·새 화면 없음).
+  let typeAskV229168 = false;
   if (!type) {
-    type = naturalParsed?.type || detectType(cellsText);
+    const typeDetailV229168 = naturalParsed ? null : detectTypeDetail(cellsText);
+    type = naturalParsed?.type || typeDetailV229168.type;
+    typeAskV229168 = naturalParsed ? naturalParsed.type_confirmation === "mixed_cues" : !!typeDetailV229168.ambiguous;
     if (typeVal) warnings.push(`구분 ‘${String(typeVal).slice(0, 30)}’을 직접 해석하지 못해 문맥으로 ${type === "income" ? "수입" : "지출"} 처리했습니다.`);
+    if (typeAskV229168) warnings.push(IMPORT_TYPE_ASK_WARNING_V229168);
   }
   type = type === "income" ? "income" : "expense";
   // V22.9.26: 구분 열이 지출인데 금액이 음수면 카드사 명세서의 취소·환불 표기다. 양수 지출로
@@ -1388,7 +1400,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159 || typeAskV229168,
   };
   // V22.9.159 (Codex 처음 검토 18): D1 방향 어긋남은 행 밖에 함께 돌려준다(저장할 행의 값에는 넣지 않는다 — 관리자 가져오기가 그 행을 저장하지 않는다).
   // 어긋난 행에만 붙여 다른 행의 결과는 예전과 같다.

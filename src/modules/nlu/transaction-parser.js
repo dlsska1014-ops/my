@@ -235,6 +235,10 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
+    // V22.9.168 검토 R1-2: 금액 조각의 소수가 넷째 자리를 넘어(moneyTokenSpans 의 표지 decimalCapV229168) 금액을 못 읽은 조각이 하나라도 있으면 글 전체를 기록하지 않는다 —
+    // 한 조각 글(‘할인가 2.50000만원’)과 같은 ‘금액 없음’ 이다(빈 결과, 까닭 없음). 예전에는 그 조각만 버려 ‘정가 28000원, 할인가 2.50000만원’ 이 정가 28,000원 한 건으로 저장됐다
+    // (운영은 2.5만원 = 25,000원으로 읽어 정가 되묻기). 다섯 자리 넘는 소수가 든 조각에서만 금액 읽기를 한 번 더 부른다(그 밖의 글은 예전 그대로).
+    else if (/\.\d{5}/.test(clause) && findAmountTokenSpans(clause).decimalCapV229168) return blockedTransactionParse(parsed);
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
     else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
@@ -249,9 +253,10 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // (validate-prelaunch-sweep-v229122) 이쪽을 맞췄다. 견주는 메모는 다듬기가 빈칸을 한 칸으로 접은 글이라(‘다  해서’ → ‘다 해서’) 판정은 그대로다. 카드 끝자리 합계 말(AB_CARD_DIGITS_TOTAL_V229153)도 ‘\s?’.
   // V22.9.168 T2(12-12 AGY 점검): 띄어 쓴 합계 말(‘총 금액’·‘총 비용’·‘총 결제금액’·‘총 결제 금액’·‘합계 금액’ — 다듬은 메모는 ‘결제’ 가 빠져 ‘총 금액’ 이 되기도 한다)을
   // 붙여 쓴 ‘총금액’·‘총비용’ 과 같게 본다 — ‘커피 3000 빵 5000 총 금액 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 빈칸은 사본 구간 규칙대로 한 칸(‘\s?’·‘\s’)이다.
-  // 운영의 합계 말 목록(oldTail)에도 같게 더한다(붙여 쓴 ‘총금액’ 과 판정이 같다). 합이 안 맞는 글(‘… 총 금액 9000’)은 저장 직전 안전망의 합계 끝말 판정이 총액 되묻기로 받는다.
+  // 합이 안 맞는 글(‘… 총 금액 9000’)은 저장 직전 안전망의 합계 끝말 판정이 총액 되묻기로 받는다.
   // ‘결제금액’·‘금액’ 앞의 빈칸은 띄어 쓴 꼴만 더한다 — 붙여 쓴 ‘총결제금액’·‘합계금액’ 은 예전 그대로 합계 말이 아니다(‘할인가 27000원 총결제금액 27000원’ 은 V22.9.164 K5 의
-  // 할인 되묻기 그대로). 띄어 쓴 ‘할인가 27000원 총 결제금액 27000원’ 은 ‘총 결제 27000원’ 처럼 해석기가 총액으로 빼 한 건으로 저장한다(K5 대조와 같은 길).
+  // 할인 되묻기 그대로). V22.9.168 검토 R1-1: 띄어 쓴 다섯 말은 앞 건이 둘 이상일 때만 빼고 운영 목록(oldTail)에는 두지 않는다(아래 spacedTotalV229168) — 띄어 쓴
+  // ‘할인가 27000원 총 결제금액 27000원’ 도 운영처럼 할인 되묻기다(12-12 통합 때 받아들였던 한 건 저장을 거둔다).
   const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총\s?금액|총합계|총\s?비용|총\s결제\s?금액|합계\s금액|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s?해서|해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
@@ -267,8 +272,14 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // R2-5 몫이다 — 이 고침만으로는 금액이 셋 이상인 글(‘김밥 3000 떡볶이 5000 소계 8000 카드’)을 안전망의 총액 검사가 묻는다(저장 0 — 운영은 합계까지 세 건).
   const lastAt = outAt[out.length - 1];
   const tailOwn = !!(clauses.ownDateV229167 && clauses.ownDateV229167[lastAt]) || !!(last && last.payment_method);
-  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총\s?금액|총합계|총\s?비용|총\s결제\s?금액|합계\s금액|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
-  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  // V22.9.168 검토 R1-1: 이 판에 더한 띄어 쓴 합계 말 다섯(총 금액·총 비용·총 결제금액·총 결제 금액·합계 금액 — spacedTotalV229168)은 앞 건이 둘 이상일 때만 합계로 빼고,
+  // 운영의 합계 말 목록(oldTail — 끝 조각에 제 날짜·결제수단이 붙어도 빼는 목록)에는 두지 않는다(운영 목록 그대로 — 붙여 쓴 ‘총금액’·‘총비용’ 만). 앞 건 하나 뒤의 띄어 쓴 합계 말을
+  // 빼면 할인 글의 끝 금액이 빠져 할인 되묻기가 사라졌다 — ‘할인가 27000원 총 결제금액 27000원’(‘…, 실결제 0원’·‘달러 할인가 100 총 결제금액 100’·‘어제 본 할인가 27000원,
+  // 오늘 총 결제금액 27000원 카드’)이 한 건으로 저장됐다(운영 할인 되묻기). 남은 꼴(앞 건 하나·제 날짜·결제수단이 붙은 끝 조각)은 저장 직전 안전망(kakao/request-guards.js —
+  // 할인 되묻기·합계 끝말·합계 낱말만 든 메모)이 되묻는다. totalWord 는 그대로 둔다(안전망 사본 KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 과 글자가 같다).
+  const spacedTotalV229168 = /^(?:총\s금액|총\s비용|총\s결제\s?금액|합계\s금액)(?:은|는|이|가|을|를)?$/;
+  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
+  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !(before.length < 2 && spacedTotalV229168.test(last.memo)) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지
