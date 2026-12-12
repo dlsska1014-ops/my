@@ -149,7 +149,8 @@ const W1_KEEP = [
   ["취소금액 15000", []],
   ["지출 취소 15000", ["지출/기타지출/15000/2026-12-09/취소/"]],
   ["지출 결제 취소 36000원", ["지출/기타지출/36000/2026-12-09/취소/"]],
-  ["환불 취소 15000", ["수입/환급/15000/2026-12-09/환불 취소/"]],
+  // V22.9.168 T1: ‘환불 취소’ 는 환불이 취소된(돈이 들어오지 않은) 꼴이라 구분 되묻기로 바꿨다(저장 안 함 — V22.9.168 입력 안전 검사가 1:1·방·웹을 본다).
+  ["환불 취소 15000", []],
   ["취소 환불 15000", ["수입/환급/15000/2026-12-09/취소 환불/"]],
   ["수입 결제 취소 36000원", ["수입/기타수입/36000/2026-12-09/취소/"]],
   ["수입 취소 15000", ["수입/기타수입/15000/2026-12-09/취소/"]],
@@ -1221,7 +1222,7 @@ await section("W5·W6 낱말 목록", () => {
 await section("W8 자산 주소", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET],
-    ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229167.js", "/assets/mobile-home-v229167.js", "/assets/accountbook-budget-preview-v229167.js"], "자산 새 주소 넷");
+    ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229168.js", "/assets/mobile-home-v229168.js", "/assets/accountbook-budget-preview-v229168.js"], "자산 새 주소 넷");
   const OLD = [["/assets/ab-category-rules-v229166.js", 12923, "fb6a6b96eb55c2d676097d966e6739616d374444da2908f3c62621c0580c1cec"],
     ["/assets/mobile-home-shell-v229166.js", 141500, "a10d2551fe416e0aea1c41a8c44772fd59e6f162dcc8188c51e94de51716fdb5"],
     ["/assets/mobile-home-v229166.js", 126119, "b1a58dac6a0031e8544a131bf5bda2bc4f54f7cf3b11c3499c5b6c7cc7b2fba4"],

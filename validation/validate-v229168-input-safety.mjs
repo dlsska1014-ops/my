@@ -1,0 +1,448 @@
+// 입력 안전망 검사(2026-12-12 AGY 점검 확인 — 입력 갈래). 모두 ‘저장하지 않고 되묻기·안내’ 쪽으로만 좁혔다: 금액·날짜 읽기를 넓히지 않았고 DB 구조·SQL·운영 변수·설정 줄은 그대로다.
+//  T1  ‘환불’ 의 진행·대기·부정 꼴(‘환불 처리 중’·‘환불 아직 못 받았어’·‘환불이 아직 안됐어’·‘환불 취소’·‘환불금 미입금’·‘환불 기다리는 중’ — 조사 이·은·는·도, 아직·여전히·아직도,
+//      진행중·처리 대기·보류·심사 중·검토 중·미처리·미환불)은 구분 되묻기(transactionTypeFromText 의 { detail: true } reason "refund" — 카카오 1:1·방, 화면 빠른 입력, 서버 웹 저장).
+//      그대로: 환불 완료·받았어·입금 완료·맨 ‘환불’·들어왔어·신청 후 들어왔어·환불 처리(완료)·들어옴·쿠팡 환불(수입/환급), 환불 불가 상품·환불 수수료·환불불가 호텔(지출).
+//  T2  띄어 쓴 합계 말(총 금액·총 비용·총 결제금액·총 결제 금액·합계 금액): 합이 맞으면 앞 건만 두 건, 안 맞으면 총액 되묻기(카카오). ‘합정역 택시’·‘총각김치’·‘합계 8000’ 은 그대로.
+//      붙여 쓴 ‘총결제금액’ 은 예전 그대로 합계 말이 아니다(‘할인가 27000원 총결제금액 27000원’ = 할인 되묻기 그대로).
+//  T3  결제 안 된 돈(결제 실패·승인 거절·미결제·결제 전)·기록하지 말라는 말·예시·사려는데·‘내일 … 쓸 예정’ 은 저장하지 않고 안내(카카오). 결제 완료·썼어·어제·‘… 카드’·
+//      ‘결제 실패 후 다시 결제’ 는 그대로 저장.
+//  T4  맨 ‘계획 + 금액’(‘계획 10만원’·‘계획은 30만원’)은 계획 안내. ‘계획표 노트 3000’·‘여행 계획 30만원 썼어’·‘무계획 여행 30만원’ 은 그대로 저장.
+//  T5  1,500자를 넘는 카카오 글은 해석 전에 짧은 안내로 답한다(저장·DB 호출 0). 금액 조각의 소수는 넷째 자리까지만(‘커피 1.00000원’ 은 금액이 아니다 — 카카오·웹 같은 해석기),
+//      긴 숫자 줄(‘커피 1.’ + 0 × 2만)의 판정이 바로 끝난다. 1,500자 안의 여러 건 글(10건·25건)은 그대로.
+// DB 호출: 구분 되묻기(T1)·긴 글(T5)은 0(T1 은 바탕이 같은 글을 저장했다 — 1:1·방 13, 표가 없는 모드 12. T5 는 바탕이 해석 뒤 되묻기 6~7), 저장 직전 안전망의 되묻기(T2·T3·T4)는
+// 1:1 3·방 6 + 분류 표 읽기 0~1 이고
+// 쓰기 0 — 같은 장면의 한 건 저장보다 늘 적다. 웹 저장 막음(T1)은 2(바탕은 저장 10, 표가 없는 모드 9).
+// 1년 캐시 자산: 공용 판정을 싣는 홈 셸·홈 스크립트·예산 저장 띠 스크립트만 v229168 로 올렸다(옛 v229167 셋은 운영 바이트 그대로, 분류 규칙 자산은 그대로 v229167).
+// 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 시계는 KST 2026-12-09 수요일로 고정한다. 판 이름 글자는 적지 않는다.
+import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { parse, parseExpressionAt } from "../tools/vendor/acorn.mjs";
+import { app, BASE, ctx, counter, fixture, intercept, post, putSetting, withClock, withoutRoomMention } from "./lib-audit-v22934.mjs";
+import { createInputBrowser } from "./lib-lucian-a-browser.mjs";
+import { MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH } from "../src/modules/assets/asset-registry.js";
+import { moneyTokenSpans, transactionTypeFromText } from "../src/modules/client/shared-input-parsers.js";
+import { normalizeInputText } from "../src/modules/client/shared-input-nlu.js";
+import { AB_CATEGORY_RULES_ASSET_PATH } from "../src/modules/nlu/category-rules.js";
+import { parseMultipleTransactions } from "../src/modules/nlu/transaction-parser.js";
+import { KAKAO_TOO_LONG_TEXT_V229168, kakaoTooLongV229168 } from "../src/modules/kakao/request-guards.js";
+import { formatMessage } from "../src/modules/kakao/reply-texts.js";
+
+const { ok, done } = counter("입력 안전망(‘환불’ 진행·대기 꼴 구분 되묻기·띄어 쓴 합계 말·결제 안 된 돈·기록하지 말라는 말·맨 ‘계획’ 금액·1,500자 넘는 글·소수 넷째 자리 상한·긴 숫자 줄 — 1:1·방·웹·DB 호출·자산)");
+// 값 비교는 깊은 같음(배열·객체)으로 본다 — 실패하면 실제 값을 함께 적는다.
+const eq = (actual, expected, message) => ok(isDeepStrictEqual(actual, expected), `${message} (실제 ${JSON.stringify(actual)?.slice(0, 400)})`);
+const failures = [];
+const check = (fn, label) => { try { fn(); } catch (error) { failures.push(`${label}: ${String(error.message || error).split("\n")[0].slice(0, 600)}`); } };
+const run = async (label, task) => { try { await task(); } catch (error) { failures.push(`${label}: ${String(error?.stack || error).split("\n").slice(0, 3).join(" | ").slice(0, 700)}`); } };
+
+const SECRET = "validate-v229168-input-safety-secret";
+const hex = (label) => crypto.createHash("sha256").update(`v229168-input-safety-${label}`).digest("hex") + "ab";
+const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
+const BIN = "kakao_login:2265"; // 픽스처 user-bin(house-home 소유자) — 1:1 은 house-home 을 고른 상태로 둔다
+const TODAY = "2026-12-09";
+const CATEGORIES_ABSENT = process.env.AB_QA_CATEGORIES_ABSENT === "1";
+const KEEP_GLOBALS = new Set(["__AB_QA_FIXED_NOW_MS", "__AB_CATEGORY_TABLE_ABSENT_UNTIL"]);
+function resetIsolateState() {
+  for (const name of Object.keys(globalThis)) {
+    if (!name.startsWith("__AB_") || KEEP_GLOBALS.has(name)) continue;
+    const value = globalThis[name];
+    if (value instanceof Map || value instanceof Set) value.clear();
+    else if (Array.isArray(value)) value.length = 0;
+  }
+}
+const clearGuards = () => { for (const name of ["__AB_SKILL_RATE_BUCKETS", "__AB_TRAFFIC_BUCKETS", "__AB_KAKAO_REPEAT_GUARD", "__AB_KAKAO_INFLIGHT"]) globalThis[name]?.clear?.(); };
+const at = (ymd, hm) => { globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${ymd}T${hm}:00+09:00`); };
+const payloadFor = (utterance, { user, room = "" }) => {
+  const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance, lang: "ko", user: { id: user, type: "botUserKey", properties: { botUserKey: user } } };
+  if (room) userRequest.chat = { id: room, type: "botGroupKey", properties: { botGroupKey: room } };
+  return { bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] };
+};
+const outputText = (o) => o?.simpleText?.text ?? [o?.textCard?.title, o?.textCard?.description].filter(Boolean).join("\n");
+const rowView = (row) => ({ date: String(row.transaction_date || ""), type: row.type === "income" ? "수입" : "지출", category: String(row.category || ""), amount: Number(row.amount) });
+let sceneCatRead = false;
+// 스킬 요청 한 번(단톡방이면 앞에 봇 부르기). DB 호출은 답을 낸 뒤의 일(waitUntil)까지 센다. 단추 = 바로답 + 카드의 말 단추.
+async function say(fx, utterance, { user = BIN, room = "", gap = 20 } = {}) {
+  clearGuards();
+  globalThis.__AB_QA_FIXED_NOW_MS += gap * 1000;
+  const before = new Map(fx.db.transactions.map((row) => [String(row.id), JSON.stringify(row)]));
+  const jobs = [];
+  let calls = 0, writes = 0, catReads = 0;
+  const catSeen = sceneCatRead;
+  const restore = intercept(async ({ url, method }) => {
+    if (url.pathname.startsWith("/rest/v1/")) calls += 1;
+    if (method === "GET" && url.pathname === "/rest/v1/accountbook_categories") catReads += 1;
+    if (method !== "GET" && url.pathname.startsWith("/rest/v1/") && !/\/rpc\/accountbook_(?:claim_operation|release_operation|auth_attempt)$/.test(url.pathname)) writes += 1;
+    return null;
+  });
+  const started = performance.now();
+  let raw = "";
+  try {
+    const response = await app.fetch(new Request(`${BASE}/skill`, {
+      method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET },
+      body: JSON.stringify(payloadFor(room ? `@말해가계부 ${utterance}` : utterance, { user, room })),
+    }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
+    raw = await response.text();
+    for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
+  } finally { restore(); }
+  const ms = performance.now() - started;
+  if (catReads) sceneCatRead = true;
+  let body = null;
+  try { body = JSON.parse(raw); } catch (_) {}
+  const outputs = body?.template?.outputs || [];
+  const added = fx.db.transactions.filter((row) => !before.has(String(row.id))).map(rowView);
+  const changed = fx.db.transactions.filter((row) => before.has(String(row.id)) && before.get(String(row.id)) !== JSON.stringify(row)).length;
+  const removed = [...before.keys()].filter((id) => !fx.db.transactions.some((row) => String(row.id) === id)).length;
+  const cardButtons = outputs.flatMap((o) => o?.textCard?.buttons || o?.basicCard?.buttons || []);
+  const buttons = [...(body?.template?.quickReplies || []), ...cardButtons.filter((b) => b?.action === "message")].map((q) => `${q.label}→${q.messageText ?? ""}`);
+  const text = outputs.map(outputText).join("\n");
+  const plain = room ? withoutRoomMention(text) : text;
+  return { raw, text, plain, first: plain.split("\n")[0], buttons, added, changed, removed, calls, writes, catReads, catSeen, ms };
+}
+const scene = (task) => withClock(TODAY, () => fixture(async (fx) => {
+  resetIsolateState();
+  sceneCatRead = false;
+  fx.env.KAKAO_SKILL_SECRET = SECRET;
+  putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+  putSetting(fx, "kakao_selected_household_v2251:user-wifi", "house-home");
+  at(TODAY, "09:00");
+  try { return await task(fx); } finally { resetIsolateState(); }
+}));
+// 같은 장면 안에서 문장마다 처음 상태로 되돌린다(기록·설정 줄과 인스턴스 기억·시계).
+function snapshot(fx) {
+  const saved = {};
+  for (const [table, rows] of Object.entries(fx.db)) if (Array.isArray(rows)) saved[table] = structuredClone(rows);
+  const clock = globalThis.__AB_QA_FIXED_NOW_MS;
+  return () => {
+    for (const [table, rows] of Object.entries(saved)) { const live = fx.db[table]; if (Array.isArray(live)) live.splice(0, live.length, ...structuredClone(rows)); }
+    resetIsolateState();
+    globalThis.__AB_QA_FIXED_NOW_MS = clock;
+  };
+}
+let roomSeq = 0;
+async function newRoom(fx) {
+  roomSeq += 1;
+  const room = hex(`room-${roomSeq}`);
+  const linked = await say(fx, "단톡방 연결 HOME2265", { room });
+  if (!/연결/.test(linked.text)) throw new Error(`방 연결 실패: ${linked.text.slice(0, 120)}`);
+  return room;
+}
+// 장면 하나를 1:1·방(BIN 이 연결한 house-home 방) 두 곳에서 돌린다. 문장마다 처음 상태로 되돌린다. 같은 장면의 한 건 저장(‘커피 4500원’)의 DB 호출을 먼저 잰다.
+async function bothPlaces(label, list, task) {
+  for (const where of ["1:1", "방"]) {
+    await run(`${label} [${where}]`, () => scene(async (fx) => {
+      const room = where === "방" ? await newRoom(fx) : "";
+      const reset = snapshot(fx);
+      const reference = await say(fx, "커피 4500원", { room });
+      if (reference.added.length !== 1) throw new Error(`기준 저장 실패: ${reference.first}`);
+      for (const item of list) {
+        reset();
+        await task(fx, { where, room, item, reset, saveCalls: reference.calls });
+      }
+    }));
+  }
+}
+const view = (rows) => rows.map((r) => `${r.date}|${r.type}|${r.category}|${r.amount}`).join(" / ");
+const nothingSaved = (reply, label) => check(() => eq(`${reply.added.length}|${reply.changed}|${reply.removed}|${reply.writes}`, "0|0|0|0", `${label}: 저장·고침·지움·쓰기 없음`), label);
+// 저장 직전 안전망의 되묻기: 1:1 3·방 6 + 분류 표 읽기(0~1), 같은 장면의 한 건 저장보다 적다.
+function guardCalls(reply, where, saveCalls, label) {
+  check(() => eq(`${reply.calls - reply.catReads}|${reply.catReads <= 1}`, `${where === "1:1" ? 3 : 6}|true`, `${label}: 되묻기 DB 호출(분류 표 읽기 ${reply.catReads} 빼고)`), label);
+  check(() => ok(reply.calls < saveCalls, `${label}: 되묻기 DB 호출 ${reply.calls} < 한 건 저장 ${saveCalls}`), label);
+}
+const NO_FREE = (text, label) => check(() => ok(!/무료/.test(text) && !/다시 보내주세요|잠시 후 다시|처리하지 못했어요|저장하지 못했어요/.test(text), `${label}: 답에 ‘무료’·실패 신호 글이 없다`), label);
+
+// ── 문장 표 ─────────────────────────────────────────────────────────────────────────────────
+const MIXED_HEAD = "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.";
+const TOTAL_HEAD = "총액과 내역이 함께 적혀 있어서 저장하지 않았어요.";
+const DISCOUNT_HEAD = "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요.";
+const UNPAID_HEAD = "결제가 되지 않은 돈으로 보여서 기록하지 않았어요.";
+const NO_RECORD_HEAD = "기록하지 말라는 말이나 예시로 보여서 기록하지 않았어요.";
+const PLAN_HEAD = "앞으로의 계획·목표로 보여서 기록하지 않았어요.";
+const T1_ASK = ["환불 처리 중 15000", "환불 처리중 15000", "환불 진행 중 15000", "환불 진행중 15000", "환불 아직 못 받았어 15000", "환불이 아직 안됐어 15000", "환불 취소 15000",
+  "환불금 미입금 15000", "환불이 아직 안 들어왔어 15000", "환불 기다리는 중 15000", "환불은 처리 중 15000", "환불도 아직 처리 중 15000", "환불 여전히 처리 중 15000",
+  "환불 아직도 안 들어옴 15000", "환불 처리 대기 15000", "환불 보류 15000", "환불 심사 중 15000", "환불 검토 중 15000", "환불 미처리 15000", "미환불 15000"];
+const T1_KEEP = [["환불 완료 15000", "수입|환급|15000"], ["환불 받았어 15000", "수입|환급|15000"], ["환불금 입금 완료 15000", "수입|환급|15000"], ["환불 15000", "수입|환급|15000"],
+  ["반품 환불금 15000 들어왔어", "수입|환급|15000"], ["환불 신청 후 들어왔어 15000", "수입|환급|15000"], ["환불 처리 15000", "수입|환급|15000"], ["환불 처리 완료 15000", "수입|환급|15000"],
+  ["환불 들어옴 15000", "수입|환급|15000"], ["쿠팡 환불 15000", "수입|환급|15000"], ["환불 불가 상품 30000", "지출|기타지출|30000"], ["환불 수수료 3000", "지출|세금/수수료|3000"],
+  ["환불불가 호텔 80000", "지출|여행|80000"]];
+const T2_TWO = ["커피 3000 빵 5000 총 금액 8000", "커피 3000 빵 5000 총 비용 8000", "커피 3000 빵 5000 총 결제금액 8000", "커피 3000 빵 5000 총 결제 금액 8000", "커피 3000 빵 5000 합계 금액 8000",
+  "커피 3000 빵 5000 총 금액은 8000", "커피 3000\n빵 5000\n총 금액 8000"];
+const T2_ASK = ["커피 3000 빵 5000 총 금액 9000", "커피 3000 빵 5000 총 비용 9000", "커피 3000 빵 5000 총 결제금액 9000", "커피 3000 빵 5000 총 결제 금액 9000", "커피 3000 빵 5000 합계 금액 9000"];
+const T2_KEEP = [["커피 3000 빵 5000 총금액 8000", [3000, 5000]], ["커피 3000 빵 5000 합계 8000", [3000, 5000]], ["합정역 택시 8000", [8000]], ["총각김치 12000", [12000]], ["총 금액 8000", [8000]],
+  ["택시비 총 비용 12000", [12000]]];
+// 띄어 쓴 ‘총 결제금액’ 이 합계 말이 되어 할인된 값 한 건 + 같은 금액의 그 말은 해석기가 총액으로 빼 한 건이다(V22.9.164 K5 대조 ‘할인가 27000원 총 결제 27000원’ 과 같은 길 —
+// 바탕은 두 금액이 모두 기록으로 읽혀 할인 되묻기였다). 붙여 쓴 ‘총결제금액’ 은 바탕 그대로 할인 되묻기(아래 T2_KEEP_ASK).
+const T2_DISCOUNT_ONE = [["할인가 27000원 총 결제금액 27000원", [27000]], ["할인가 27000원 총 결제 금액 27000원", [27000]]];
+const T2_KEEP_ASK = [["커피 3000 빵 5000 총 합계 8000", TOTAL_HEAD], ["할인가 27000원 총결제금액 27000원", DISCOUNT_HEAD]];
+const T3_ASK = [["커피 4500원 결제 실패", UNPAID_HEAD], ["커피 4500원 결제 실패함", UNPAID_HEAD], ["커피 4500원 결제 실패했어", UNPAID_HEAD], ["커피 4500원 승인 거절", UNPAID_HEAD],
+  ["커피 4500원 미결제", UNPAID_HEAD], ["커피 4500원 아직 결제 전이야", UNPAID_HEAD], ["커피 4500 아직 결제 전이야", UNPAID_HEAD], ["점심 8000원 커피 4500원 결제 실패", UNPAID_HEAD], ["커피 4500원 기록하지 마", NO_RECORD_HEAD],
+  ["커피 4500원 저장하지마", NO_RECORD_HEAD], ["커피 4500 저장하지마", NO_RECORD_HEAD], ["커피 4500원 기록하지 말아줘", NO_RECORD_HEAD], ["이건 예시야 커피 4500", NO_RECORD_HEAD], ["커피 4500원 사려는데", PLAN_HEAD],
+  ["커피 4500원 사려고 해", PLAN_HEAD], ["내일 커피 4500원 쓸 예정", PLAN_HEAD]];
+const T3_KEEP = [["커피 4500 결제", [[TODAY, 4500]]], ["커피 4500원 결제 완료", [[TODAY, 4500]]], ["커피 4500원 썼어", [[TODAY, 4500]]], ["어제 커피 4500원", [["2026-12-08", 4500]]],
+  ["아메리카노 4500 카드", [[TODAY, 4500]]], ["커피 4500원 결제 실패 후 다시 결제", [[TODAY, 4500]]], ["결제 실패해서 다시 결제 커피 4500원", [[TODAY, 4500]]],
+  ["내일 관리비 187000원", [["2026-12-10", 187000]]]];
+const T4_ASK = ["계획 10만원", "계획은 30만원", "계획 금액 30만원"];
+const T4_KEEP = [["계획표 노트 3000", 3000], ["여행 계획 30만원 썼어", 300000], ["무계획 여행 30만원", 300000]];
+const SPACED = (length) => { const a = "커피 4500원", b = "빵 3000원"; return a + " ".repeat(length - a.length - b.length) + b; };
+const LONG_DECIMAL = "커피 1." + "0".repeat(20000);
+const MID_DECIMAL = "커피 1." + "0".repeat(1400);
+const LINES = (count, pad = "") => Array.from({ length: count }, (_, i) => `${pad}품목${i + 1} ${1000 + i * 100}원`).join("\n");
+const best = (task, times = 3) => { let least = Infinity, value; for (let i = 0; i < times; i += 1) { const started = performance.now(); value = task(); least = Math.min(least, performance.now() - started); } return { ms: least, value }; };
+
+// ── T1 해석(모듈)·T5 금액 조각(모듈) ─────────────────────────────────────────────────────────────
+await run("T1·T5 해석(모듈)", async () => {
+  for (const text of T1_ASK) check(() => eq((transactionTypeFromText(normalizeInputText(text), [], { detail: true }) || {}).reason ?? "", "refund", `T1 ‘${text}’ 구분 판정 = 환불 되묻기`), "T1 모듈");
+  for (const [text] of T1_KEEP) check(() => ok((transactionTypeFromText(normalizeInputText(text), [], { detail: true }) || {}).reason !== "refund", `T1 그대로 ‘${text}’ 는 환불 되묻기가 아니다`), "T1 모듈");
+  for (const text of T2_TWO) check(() => eq(parseMultipleTransactions(text, {}).map((row) => row.amount), [3000, 5000], `T2 해석기 ‘${text.replace(/\n/g, "⏎")}’ = 앞 건 두 건`), "T2 모듈");
+  const amounts = (text) => moneyTokenSpans(text).map((span) => span.amount);
+  check(() => eq(amounts("커피 1.00000원"), [], "T5 소수 다섯째 자리 조각(‘1.00000원’)은 금액이 아니다"), "T5 모듈");
+  check(() => eq(amounts("커피 1.234567"), [], "T5 소수 여섯째 자리 조각은 금액이 아니다"), "T5 모듈");
+  for (const [text, want] of [["커피 1.2345만원", [12345]], ["커피 0.0001만원", [1]], ["커피 4500.00", [4500]], ["커피 4.5천원", [4500]], ["비트코인 0.00012345개 샀어 50000원", [50000]], ["커피 1,500원", [1500]]]) {
+    check(() => eq(amounts(text), want, `T5 그대로 ‘${text}’ 금액`), "T5 모듈");
+  }
+  // 긴 숫자 줄: 예전에는 자리마다 줄 끝까지 다시 읽어 2만 자리에서 금액 판정 1초·해석 3초 넘게 걸렸다(이 판 ~3 ms·~30 ms). 세 번 중 가장 빠른 값으로 넉넉한 상한을 본다.
+  const longDecimal = best(() => moneyTokenSpans(LONG_DECIMAL));
+  check(() => ok(longDecimal.ms < 250 && longDecimal.value.length === 0, `T5 ‘커피 1.’ + 0 × 2만: 금액 판정 ${longDecimal.ms.toFixed(1)} ms < 250 ms · 금액 없음`), "T5 시간");
+  const longInteger = best(() => moneyTokenSpans("커피 1" + "0".repeat(20000)));
+  check(() => ok(longInteger.ms < 250, `T5 ‘커피 1’ + 0 × 2만: 금액 판정 ${longInteger.ms.toFixed(1)} ms < 250 ms`), "T5 시간");
+  const parsed = best(() => parseMultipleTransactions(LONG_DECIMAL, {}), 2);
+  check(() => ok(parsed.ms < 1000 && parsed.value.length === 0, `T5 ‘커피 1.’ + 0 × 2만: 해석 ${parsed.ms.toFixed(1)} ms < 1000 ms · 기록 없음`), "T5 시간");
+  check(() => eq([kakaoTooLongV229168(SPACED(1500)), kakaoTooLongV229168(SPACED(1501)), kakaoTooLongV229168("가".repeat(1500)), kakaoTooLongV229168("가".repeat(1501))], [false, true, false, true],
+    "T5 1,500자 경계: 1,500자는 읽고 1,501자부터 안내"), "T5 경계");
+  check(() => ok(/1,500자/.test(KAKAO_TOO_LONG_TEXT_V229168) && /나눠서 보내/.test(KAKAO_TOO_LONG_TEXT_V229168), "T5 안내 글: 1,500자·나눠 보내기"), "T5 글");
+  NO_FREE(KAKAO_TOO_LONG_TEXT_V229168, "T5 안내 글");
+});
+
+// ── T1 카카오 ───────────────────────────────────────────────────────────────────────────────────
+await bothPlaces("T1 환불 진행·대기 꼴", T1_ASK, async (fx, { where, room, item: text, reset }) => {
+  const label = `T1 [${where}] ‘${text}’`;
+  const reply = await say(fx, text, { room });
+  nothingSaved(reply, label);
+  check(() => eq(reply.first, MIXED_HEAD, `${label}: 구분 되묻기`), label);
+  check(() => eq(reply.calls, 0, `${label}: DB 호출 0(바탕은 저장 — 13)`), label);
+  check(() => ok(reply.plain.includes(`‘지출 ${text}’`) && reply.plain.includes(`‘수입 ${text}’`), `${label}: 구분을 붙인 예문 둘`), label);
+  if (where === "1:1") check(() => eq(reply.buttons, [`지출로 기록→지출 ${text}`, `수입으로 기록→수입 ${text}`], `${label}: 구분 단추 둘`), label);
+  for (const [word, type] of [["지출", "지출"], ["수입", "수입"]]) {
+    reset();
+    const sent = await say(fx, `${word} ${text}`, { room });
+    check(() => eq(sent.added.map((row) => `${row.type}|${row.amount}`), [`${type}|15000`], `${label}: ‘${word} …’ 로 다시 보내면 ${type} 한 건`), label);
+  }
+});
+await bothPlaces("T1 그대로", T1_KEEP, async (fx, { where, room, item: [text, want] }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(reply.added.map((row) => `${row.type}|${row.category}|${row.amount}`), [want], `T1 그대로 [${where}] ‘${text}’ 한 건(${view(reply.added)})`), "T1 그대로");
+});
+
+// ── T2 카카오 ───────────────────────────────────────────────────────────────────────────────────
+await bothPlaces("T2 띄어 쓴 합계 말", [...T2_TWO.map((t) => ["two", t]), ...T2_ASK.map((t) => ["ask", t]), ...T2_KEEP.map(([t, w]) => ["keep", t, w]), ...T2_DISCOUNT_ONE.map(([t, w]) => ["one", t, w]),
+  ...T2_KEEP_ASK.map(([t, h]) => ["keepAsk", t, h])],
+  async (fx, { where, room, item: [kind, text, want], saveCalls }) => {
+    const label = `T2 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
+    const reply = await say(fx, text, { room });
+    if (kind === "two") check(() => eq(reply.added.map((row) => row.amount), [3000, 5000], `${label}: 합계는 빼고 앞 건 두 건(${view(reply.added)})`), label);
+    if (kind === "keep") check(() => eq(reply.added.map((row) => row.amount), want, `${label}: 그대로(${view(reply.added)})`), label);
+    if (kind === "one") check(() => eq(reply.added.map((row) => row.amount), want, `${label}: 합계 말을 총액으로 빼 한 건(${view(reply.added)} — ${reply.first.slice(0, 30)})`), label);
+    if (kind === "ask" || kind === "keepAsk") {
+      nothingSaved(reply, label);
+      check(() => eq(reply.first, kind === "ask" ? TOTAL_HEAD : want, `${label}: ${kind === "ask" ? "총액 되묻기" : "그대로 되묻기"}`), label);
+      guardCalls(reply, where, saveCalls, label);
+    }
+  });
+
+// ── T3·T4 카카오 ────────────────────────────────────────────────────────────────────────────────
+const exampleTexts = (reply) => [...reply.plain.matchAll(/‘([^’]+)’처럼/g)].map((m) => m[1].replace(/^@말해가계부\s+/, ""));
+await bothPlaces("T3·T4 안내", [...T3_ASK, ...T4_ASK.map((t) => [t, PLAN_HEAD])], async (fx, { where, room, item: [text, head], reset, saveCalls }) => {
+  const label = `T3·T4 [${where}] ‘${text}’`;
+  const reply = await say(fx, text, { room });
+  nothingSaved(reply, label);
+  check(() => eq(reply.first, head, `${label}: 안내 첫 줄`), label);
+  check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
+  NO_FREE(reply.plain, label);
+  guardCalls(reply, where, saveCalls, label);
+  const examples = exampleTexts(reply);
+  check(() => eq(examples, ["커피 4500원", "내일 관리비 187000원"], `${label}: 예문 둘`), label);
+  for (const [index, example] of examples.entries()) {
+    reset();
+    const sent = await say(fx, example, { room });
+    check(() => eq(sent.added.map((row) => `${row.date}|${row.amount}`), [index ? "2026-12-10|187000" : `${TODAY}|4500`], `${label}: 예문 ‘${example}’ 을 그대로 보내면 한 건`), label);
+  }
+});
+await bothPlaces("T3·T4 그대로", [...T3_KEEP, ...T4_KEEP.map(([t, amount]) => [t, [[TODAY, amount]]])], async (fx, { where, room, item: [text, want] }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want.map(([date, amount]) => `${date}|${amount}`), `T3·T4 그대로 [${where}] ‘${text}’(${view(reply.added)} — ${reply.first.slice(0, 40)})`), "T3·T4 그대로");
+});
+
+// ── T5 카카오 ───────────────────────────────────────────────────────────────────────────────────
+await bothPlaces("T5 긴 글", [["spaced1500", SPACED(1500)], ["spaced1501", SPACED(1501)], ["longDecimal", LONG_DECIMAL], ["midDecimal", MID_DECIMAL], ["lines10", LINES(10)],
+  ["lines25", LINES(25, "긴메모".repeat(14))], ["lines26", LINES(26)]], async (fx, { where, room, item: [kind, text], saveCalls }) => {
+  const label = `T5 [${where}] ${kind}(${text.length}자)`;
+  const reply = await say(fx, text, { room });
+  if (kind === "spaced1500") check(() => eq(reply.added.map((row) => row.amount), [4500, 3000], `${label}: 1,500자는 예전처럼 읽어 두 건`), label);
+  if (kind === "spaced1501" || kind === "longDecimal") {
+    nothingSaved(reply, label);
+    check(() => eq(reply.plain, KAKAO_TOO_LONG_TEXT_V229168, `${label}: 나눠 보내 달라는 안내만`), label);
+    check(() => eq(reply.calls, 0, `${label}: DB 호출 0`), label);
+    check(() => ok(reply.ms < 1500, `${label}: 답 ${reply.ms.toFixed(0)} ms < 1500 ms(바탕은 2만 자리 소수에서 9초 넘게 썼다)`), label);
+  }
+  if (kind === "midDecimal") {
+    nothingSaved(reply, label);
+    check(() => ok(!/1원으로 읽혀/.test(reply.plain), `${label}: 소수 1,400자리 조각은 금액이 아니다(예전 ‘1원으로 읽혀’ 되묻기 아님 — ${reply.first.slice(0, 40)})`), label);
+    check(() => ok(reply.ms < 1500 && reply.calls < saveCalls, `${label}: 답 ${reply.ms.toFixed(0)} ms < 1500 ms · DB 호출 ${reply.calls} < 한 건 저장 ${saveCalls}`), label);
+  }
+  if (kind === "lines10") check(() => eq(reply.added.map((row) => row.amount), Array.from({ length: 10 }, (_, i) => 1000 + i * 100), `${label}: 열 건 그대로`), label);
+  if (kind === "lines25") {
+    check(() => ok(text.length > 1300 && text.length <= 1500, `${label}: 1,500자 안의 긴 여러 건 글`), label);
+    check(() => eq(reply.added.map((row) => row.amount), Array.from({ length: 25 }, (_, i) => 1000 + i * 100), `${label}: 스물다섯 건 그대로`), label);
+  }
+  if (kind === "lines26") {
+    nothingSaved(reply, label);
+    check(() => ok(reply.first.startsWith("한 번에 25건까지 입력할 수 있어요."), `${label}: 26건은 예전처럼 25건 한도 안내(${reply.first.slice(0, 40)})`), label);
+  }
+});
+
+// ── 웹 저장(서버) ───────────────────────────────────────────────────────────────────────────────
+let webDay = 0;
+async function webSave(fx, fields) {
+  // 저장마다 다른 날(2026-01-02 부터 하루씩)에 넣어 같은 날 같은 기록 막기에 걸리지 않게 한다.
+  webDay += 1;
+  const day = new Date(Date.UTC(2026, 0, 1) + webDay * 86400000).toISOString().slice(0, 10);
+  const before = new Set(fx.db.transactions.map((row) => row.id));
+  let calls = 0;
+  const restore = intercept(async ({ url }) => { if (url.pathname.startsWith("/rest/v1/")) calls += 1; return null; });
+  const started = performance.now();
+  let response;
+  try {
+    response = await post(fx, "/admin/transactions", { household_id: "house-home", month: day.slice(0, 7), transaction_date: day, type: "expense", category: "", payment_method: "",
+      return_to: "/app?household_id=house-home&month=2026-11", quick_manual_amount: "0", quick_manual_date: "0", quick_manual_category: "0", quick_manual_payment: "0", quick_manual_memo: "0",
+      quick_manual_type: "0", ...fields });
+  } finally { restore(); }
+  const ms = performance.now() - started;
+  const added = fx.db.transactions.filter((row) => !before.has(row.id)).map(rowView);
+  return { err: new URL(response.location || "/", BASE).searchParams.get("err") || "", saved: added.map((row) => `${row.type}|${row.category}|${row.amount}`), calls, ms };
+}
+await run("웹 저장", () => withClock(TODAY, () => fixture(async (fx) => {
+  resetIsolateState();
+  const reference = await webSave(fx, { raw_text: "점심 12000원", amount: "12000", memo: "점심" });
+  check(() => eq(reference.saved, ["지출|외식|12000"], "웹 저장 기준 한 건"), "웹 저장");
+  for (const text of T1_ASK) {
+    const blocked = await webSave(fx, { raw_text: text, amount: "15000", memo: text.replace(/\s*15000$/, ""), type: "income" });
+    check(() => eq([blocked.err, blocked.saved.length], ["refund_type_required", 0], `T1 웹 저장 ‘${text}’: 구분을 손으로 고르지 않았으면 저장하지 않는다`), "T1 웹 저장");
+    check(() => ok(blocked.calls < reference.calls, `T1 웹 저장 ‘${text}’: DB 호출 ${blocked.calls} < 저장 ${reference.calls}`), "T1 웹 저장");
+  }
+  for (const [type, word] of [["income", "수입"], ["expense", "지출"]]) {
+    const manual = await webSave(fx, { raw_text: "환불 처리 중 15000", amount: "15000", memo: "환불 처리 중", type, quick_manual_type: "1" });
+    check(() => eq(manual.saved.map((row) => row.split("|")[0]), [word], `T1 웹 저장: 구분(${word})을 손으로 고르면 저장한다`), "T1 웹 저장");
+  }
+  for (const [text, want] of T1_KEEP) {
+    const kept = await webSave(fx, { raw_text: text, amount: want.split("|").at(-1), memo: text.replace(/\s*\d+$/, ""), type: want.startsWith("수입") ? "income" : "expense" });
+    check(() => eq([kept.err, kept.saved.map((row) => row.split("|")[0])], ["", [want.split("|")[0]]], `T1 웹 저장 그대로 ‘${text}’`), "T1 웹 저장");
+  }
+  check(() => ok(/진행 중인 내역/.test(formatMessage("refund_type_required")), "T1 웹 저장 막음의 안내 글(앞 판 그대로)"), "T1 웹 저장");
+  // T5: 긴 숫자 줄 글은 금액이 없어 저장하지 않고 바로 끝난다(예전 1.4초 — 쉼표 꼴 검사·금액 판정이 숫자 자리마다 줄 끝까지 다시 읽었다).
+  let fastest = Infinity, last = null;
+  for (let i = 0; i < 3; i += 1) { last = await webSave(fx, { raw_text: LONG_DECIMAL, amount: "", memo: "커피" }); fastest = Math.min(fastest, last.ms); }
+  check(() => eq([last.err, last.saved.length], ["amount_required", 0], "T5 웹 저장 ‘커피 1.’ + 0 × 2만: 금액 없음 막음"), "T5 웹 저장");
+  check(() => ok(fastest < 800, `T5 웹 저장 ‘커피 1.’ + 0 × 2만: 세 번 중 가장 빠른 ${fastest.toFixed(0)} ms < 800 ms(이 컴퓨터 바탕 1.4초·이 판 0.06초)`), "T5 웹 저장");
+  const decimal = await webSave(fx, { raw_text: "커피 1.00000원", amount: "", memo: "커피" });
+  check(() => eq([decimal.err, decimal.saved.length], ["amount_required", 0], "T5 웹 저장 ‘커피 1.00000원’: 소수 다섯째 자리 조각은 금액이 아니다"), "T5 웹 저장");
+  resetIsolateState();
+})));
+
+// ── 1년 캐시 자산·웹 빠른 입력(홈 셸·홈 스크립트 자산의 잇는 줄 그대로 — 가짜 브라우저) ─────────────────────────────────
+const assetText = async (path) => {
+  const response = await app.fetch(new Request(`${BASE}${path}`), {}, ctx);
+  return { status: response.status, etag: response.headers.get("etag") || "", cache: response.headers.get("cache-control") || "", text: await response.text() };
+};
+const moduleText = (path) => readFileSync(new URL(`../src/modules/${path}`, import.meta.url), "utf8");
+const literalOf = (source, name) => { const head = `const ${name} = `, start = source.indexOf(head); if (start < 0) throw new Error(`${name} 없음`); return JSON.parse(source.slice(start + head.length, source.indexOf(";", start))); };
+const fromAsset = (source, name) => {
+  const start = source.indexOf(`function ${name}(`);
+  if (start < 0) throw new Error(`자산에 ${name} 이 없다`);
+  const node = parseExpressionAt(source, start, { ecmaVersion: "latest" });
+  return source.slice(node.start, node.end);
+};
+const WEB_FNS = ["parseKoreanAmount", "abNorm", "detectQuickType", "detectQuickPayment", "inferQuickCategory", "stripQuickMemo", "quickInputDate", "incomeNounEndV229166", "quickLoanInterestIncome",
+  "foreignCurrencyAmountIn", "quickAmountFieldState", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns", "parseMobileAmountText", "moneyTokenSpans",
+  "transactionTypeFromText", "detectInputPayment", "cleanInputMemo", "inferInputCategory", "quickAmountCount", "explicitDateIntent", "cancelEndAskV229167"];
+const WEB_WIRING = "{amount:parseKoreanAmount,date:quickInputDate,type:detectQuickType,payment:detectQuickPayment,category:inferQuickCategory,memo:stripQuickMemo,sync:abQuickSyncMore}";
+const WEB_REFUND = "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
+await run("자산·웹 빠른 입력", async () => {
+  const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
+  check(() => eq([MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET, AB_CATEGORY_RULES_ASSET_PATH],
+    ["/assets/mobile-home-shell-v229168.js", "/assets/mobile-home-v229168.js", "/assets/accountbook-budget-preview-v229168.js", "/assets/ab-category-rules-v229167.js"],
+    "자산 주소: 공용 판정을 싣는 셋만 v229168, 분류 규칙 자산은 그대로"), "자산");
+  const fresh = {};
+  for (const path of [MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET]) {
+    fresh[path] = await assetText(path);
+    check(() => eq([fresh[path].status, fresh[path].cache, fresh[path].etag], [200, "public, max-age=31536000, immutable", `"${path.slice(8).replace(/\.js$/, "-js")}"`], `자산 새 주소 ${path}`), "자산");
+    check(() => ok(fresh[path].text.includes(moneyTokenSpans.toString()), `자산 ${path}: 공용 금액 판정이 서버와 같은 글 그대로`), "자산");
+  }
+  for (const path of [MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH]) check(() => ok(fresh[path].text.includes(transactionTypeFromText.toString()), `자산 ${path}: 구분 판정이 서버와 같은 글 그대로`), "자산");
+  // 옛 주소 셋(운영 V22.9.167)은 운영 바이트 그대로 계속 내려간다 — 이 판의 판정 글은 없다.
+  for (const [path, bytes, hash] of [["/assets/mobile-home-shell-v229167.js", 150697, "e73440ea40dcfe8c36698df826c3b55b1f845d66d73c43baefc05753a1dfeab3"],
+    ["/assets/mobile-home-v229167.js", 135275, "468cf79540f78b81eb931cc67ff7fa85425eba8f6aec4a7ec0b108264d639da2"],
+    ["/assets/accountbook-budget-preview-v229167.js", 38452, "66055901907892bba4b104fb15a591155590313613ae716ca692a895617c6f5b"],
+    ["/assets/ab-category-rules-v229167.js", 12964, "c1d2cd14fd2d3f22744740a1d1c269ea09e6c9ed186f6dfe302394320740ab63"]]) {
+    const old = await assetText(path);
+    check(() => eq([old.status, Buffer.byteLength(old.text), sha(old.text), old.cache], [200, bytes, hash, "public, max-age=31536000, immutable"], `자산 옛 주소 ${path} 는 운영 바이트 그대로`), "자산");
+    if (!path.includes("ab-category-rules")) check(() => ok(!old.text.includes(moneyTokenSpans.toString()), `자산 옛 주소 ${path} 에는 이 판의 금액 판정 글이 없다`), "자산");
+  }
+  const shell = fresh[MOBILE_HOME_SHELL_JS_ASSET_PATH].text, script = fresh[MOBILE_HOME_JS_ASSET_PATH].text;
+  const exprAfter = (source, marker) => {
+    const start = source.indexOf(marker);
+    if (start < 0) throw new Error(`자산에 ${marker} 이 없다`);
+    const node = parseExpressionAt(source, start + marker.length, { ecmaVersion: "latest" });
+    return { node, text: source.slice(node.start, node.end) };
+  };
+  const prelude = `var window=globalThis;window.addEventListener=function(){};window.removeEventListener=function(){};window.AB_CATEGORY_RULES=${exprAfter(shell, "window.AB_CATEGORY_RULES=").text};`
+    + `window.AB_TYPE_HINTS=${exprAfter(shell, "window.AB_TYPE_HINTS=").text};var quickRules=(window.AB_CATEGORY_RULES||[]);function abQuickSyncMore(){}`;
+  for (const [label, source] of [["홈 셸", shell], ["홈 스크립트", script]]) {
+    const top = new Set(parse(source, { ecmaVersion: "latest" }).body.filter((node) => node.type === "FunctionDeclaration").map((node) => node.id.name));
+    check(() => eq(["transactionTypeFromText", "moneyTokenSpans"].filter((name) => !top.has(name)), [], `자산 ${label}: 판정 함수가 맨 위 선언이다`), "웹 빠른 입력");
+    const wiring = exprAfter(source, "var abSmartState = ");
+    check(() => eq(source.slice(wiring.node.arguments[0].start, wiring.node.arguments[0].end), WEB_WIRING, `자산 ${label}: 조종 코드에 잇는 함수들`), "웹 빠른 입력");
+    const functions = WEB_FNS.map((name) => fromAsset(source, name)).join("\n");
+    const quickPage = () => {
+      const browser = createInputBrowser({ now: Date.parse("2026-12-09T10:03:00+09:00") });
+      const submit = browser.element("button", { class: "quickSubmit", type: "submit" }, browser.form);
+      browser.run(prelude);
+      browser.run(functions);
+      browser.run(`var abSmartState = ${wiring.text};`);
+      const f = browser.fields;
+      return {
+        submit,
+        type(text) { browser.smart.value = text; browser.run("abSmartState.apply(false)"); },
+        block: () => f.after.getAttribute?.("data-ab-quick-block") ?? f.after.attributes?.["data-ab-quick-block"] ?? "",
+        after: () => String(f.after.textContent || ""),
+        state: () => ({ type: f.income.checked ? "수입" : "지출", amount: String(f.amountInput.value).replace(/,/g, "") }),
+        submits: () => browser.fire(browser.form, "submit"),
+        choose(kind) { f.income.checked = kind === "income"; f.expense.checked = kind !== "income"; browser.fire(kind === "income" ? f.income : f.expense, "change"); },
+      };
+    };
+    for (const text of T1_ASK) {
+      const p = quickPage();
+      p.type(text);
+      check(() => eq([p.block(), p.after(), p.submits()], ["type", WEB_REFUND, false], `${label} 웹 ‘${text}’ 은 구분을 직접 고르게 하고 저장을 막는다`), "웹 빠른 입력");
+    }
+    for (const [text, want] of T1_KEEP) {
+      const p = quickPage();
+      p.type(text);
+      const [kind, , amount] = want.split("|");
+      check(() => eq([p.block() === "type", p.state().type, p.state().amount], [false, kind, amount], `${label} 웹 ‘${text}’ 은 구분을 묻지 않고 카카오와 같은 구분·금액이다`), "웹 빠른 입력");
+    }
+    for (const [text, kind] of [["환불 처리 중 15000", "income"], ["환불 취소 15000", "expense"]]) {
+      const p = quickPage();
+      p.type(text);
+      p.choose(kind);
+      check(() => eq([p.block(), p.submit.disabled, p.submits()], ["", false, true], `${label} 웹 ‘${text}’ 은 구분(${kind})을 직접 고르면 저장할 수 있다`), "웹 빠른 입력");
+    }
+    const decimal = quickPage();
+    decimal.type("커피 1.00000원");
+    check(() => eq(decimal.state().amount, "", `${label} 웹 ‘커피 1.00000원’ 은 금액 칸을 채우지 않는다(카카오와 같은 해석기)`), "웹 빠른 입력");
+  }
+});
+
+if (failures.length) {
+  console.error(`실패 ${failures.length}건:\n${failures.map((line) => `  - ${line}`).join("\n")}`);
+  process.exit(1);
+}
+done();

@@ -3443,7 +3443,7 @@ await section("저장소 요청 수(뒤집힌 글 = 예전부터 수입이던 �
 
 // ── 자산 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 await section("자산(바뀐 세 주소만 새 주소 — 옛 주소는 운영 바이트 그대로)", async () => {
-  eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH], ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229167.js", "/assets/mobile-home-v229167.js"], "자산 새 주소 셋");
+  eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH], ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229168.js", "/assets/mobile-home-v229168.js"], "자산 새 주소 셋");
   const OLD = [["/assets/ab-category-rules-v229165.js", 12731, "9f24a886ab33127e485da9bdf3835e911cc2017a8376a3e3ee1dbef8369c218b"],
     ["/assets/mobile-home-shell-v229165.js", 132775, "c0b1200cfe3a95cbe9fc80e1885e1a00ff1df8200a49faddf8c0df057771f22d"],
     ["/assets/mobile-home-v229165.js", 117586, "9c27315dd57b65b760a4d2fea1bdb47c4e46e850f6f494cd6f549a76e5140602"]];
@@ -3452,7 +3452,7 @@ await section("자산(바뀐 세 주소만 새 주소 — 옛 주소는 운영 �
     eq([old.status, Buffer.byteLength(old.text), sha(old.text), old.cache], [200, bytes, hash, "public, max-age=31536000, immutable"], `자산 옛 주소 ${path} 는 운영 바이트 그대로`);
     ok(!old.text.includes("incomeNounEndV229166") && !old.text.includes("츄르"), `자산 옛 주소 ${path} 에는 이 판의 함수·낱말이 없다`);
   }
-  for (const [path, etag] of [[AB_CATEGORY_RULES_ASSET_PATH, '"ab-category-rules-v229167-js"'], [MOBILE_HOME_SHELL_JS_ASSET_PATH, '"mobile-home-shell-v229167-js"'], [MOBILE_HOME_JS_ASSET_PATH, '"mobile-home-v229167-js"']]) {
+  for (const [path, etag] of [[AB_CATEGORY_RULES_ASSET_PATH, '"ab-category-rules-v229167-js"'], [MOBILE_HOME_SHELL_JS_ASSET_PATH, '"mobile-home-shell-v229168-js"'], [MOBILE_HOME_JS_ASSET_PATH, '"mobile-home-v229168-js"']]) {
     const fresh = await assetText(path);
     eq([fresh.status, fresh.cache, fresh.etag], [200, "public, max-age=31536000, immutable", etag], `자산 새 주소 ${path}`);
   }
@@ -3464,7 +3464,7 @@ await section("자산(바뀐 세 주소만 새 주소 — 옛 주소는 운영 �
     '"tail":["향수"]', '"tail":["연회비"]'], "자산 분류 규칙: 이 판이 더한 것은 끝말(tail 칸)뿐이다 — tail 칸 전부");
   await fixture(async (fx) => {
     const home = await page(fx, "/app?household_id=house-home&month=2026-07");
-    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229167.js"') && !String(home.html).includes("mobile-home-shell-v229165.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
+    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229168.js"') && !String(home.html).includes("mobile-home-shell-v229165.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
   });
 });
 

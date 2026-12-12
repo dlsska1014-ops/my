@@ -8,6 +8,7 @@
   },
   "scripts": {
     "validate:v229168-admin-session-order": "node validation/validate-v229168-admin-session-order.mjs",
+    "validate:v229168-input-safety": "node validation/validate-v229168-input-safety.mjs",
     "validate:v229167-command-guards": "node validation/validate-v229167-command-guards.mjs",
     "validate:v229167-type-words": "node validation/validate-v229167-type-words.mjs",
     "validate:v229166-kakao-guards": "node validation/validate-v229166-kakao-guards.mjs",

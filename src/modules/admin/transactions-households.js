@@ -328,7 +328,9 @@ async function handleAdminAddTransaction(request, env) {
   // 예전 화면(배포 전에 열어 둔 1년 캐시 스크립트)은 이 판정을 몰라 ‘호텔 100 유로’ 를 100원으로, ‘마통 이자 30000원’ 을 수입으로 보냈다. 돌아간 화면은 새 스크립트가 같은 안내를 보인다.
   if (foreignCurrencyAmountIn(smartText, { words: true }) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"foreign_amount_required"}),transactionAddRedirectExtras(form,{err:"foreign_amount_required"},"error")));
   if (quickLoanInterestIncome(smartText, txType) && form.get("quick_manual_type")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"loan_interest_type_required"}),transactionAddRedirectExtras(form,{err:"loan_interest_type_required"},"error")));
-  if (/\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
+  // V22.9.168 T5: 쉼표 뒤 한두 자리 꼴은 숫자 줄의 첫 자리에서만 맞춰 본다(공용 금액 판정 moneyTokenSpans 와 같은 고침 — 뜻은 같다). 예전 꼴은 긴 숫자 줄(‘커피 1.’ + 0 × 2만)에서
+  // 자리마다 줄 끝까지 다시 읽어 이 한 줄이 0.2초 넘게 걸렸다.
+  if (/(?:^|\D)\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
   if (explicitDateIntent(smartText) && !extractDate(smartText) && form.get("quick_manual_date")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"invalid_date"}),transactionAddRedirectExtras(form,{err:"invalid_date"},"error")));
   // 문장 속 날짜를 서버에서도 다시 풀어, 날짜를 직접 고치지 않았는데 폼 날짜와 다르면 저장하지 않는다(QA B04).
   // 배포 전에 열어 둔 화면처럼 요일 표현을 못 읽는 옛 스크립트가 오늘 날짜를 보내도 다른 날로 집계되지 않는다.

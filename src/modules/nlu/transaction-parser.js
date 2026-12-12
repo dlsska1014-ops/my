@@ -247,7 +247,12 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // 기호 ‘=’ 는 다듬기가 지워 끝 조각의 메모가 기본 분류 이름만 남는다 — 아래 equalTotal 이 따로 본다.
   // V22.9.167 검토 R1-36: ‘다 해서’ 의 빈칸은 사본과 같은 ‘\s?’ 다(예전 ‘\s*’ — 검사가 사본의 글자를 바꿔 끼워 견줬다). 사본이 든 안전망 구간은 빈칸 되풀이에 상한 없는 꼴을 쓰지 않으므로
   // (validate-prelaunch-sweep-v229122) 이쪽을 맞췄다. 견주는 메모는 다듬기가 빈칸을 한 칸으로 접은 글이라(‘다  해서’ → ‘다 해서’) 판정은 그대로다. 카드 끝자리 합계 말(AB_CARD_DIGITS_TOTAL_V229153)도 ‘\s?’.
-  const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s?해서|해서)$/;
+  // V22.9.168 T2(12-12 AGY 점검): 띄어 쓴 합계 말(‘총 금액’·‘총 비용’·‘총 결제금액’·‘총 결제 금액’·‘합계 금액’ — 다듬은 메모는 ‘결제’ 가 빠져 ‘총 금액’ 이 되기도 한다)을
+  // 붙여 쓴 ‘총금액’·‘총비용’ 과 같게 본다 — ‘커피 3000 빵 5000 총 금액 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 빈칸은 사본 구간 규칙대로 한 칸(‘\s?’·‘\s’)이다.
+  // 운영의 합계 말 목록(oldTail)에도 같게 더한다(붙여 쓴 ‘총금액’ 과 판정이 같다). 합이 안 맞는 글(‘… 총 금액 9000’)은 저장 직전 안전망의 합계 끝말 판정이 총액 되묻기로 받는다.
+  // ‘결제금액’·‘금액’ 앞의 빈칸은 띄어 쓴 꼴만 더한다 — 붙여 쓴 ‘총결제금액’·‘합계금액’ 은 예전 그대로 합계 말이 아니다(‘할인가 27000원 총결제금액 27000원’ 은 V22.9.164 K5 의
+  // 할인 되묻기 그대로). 띄어 쓴 ‘할인가 27000원 총 결제금액 27000원’ 은 ‘총 결제 27000원’ 처럼 해석기가 총액으로 빼 한 건으로 저장한다(K5 대조와 같은 길).
+  const totalWord = /^(?:(?:총|합|합계|총합|총액|총계|총\s?금액|총합계|총\s?비용|총\s결제\s?금액|합계\s금액|도합|토탈|소계|total|TOTAL|Total)(?:은|는|이|가|을|를)?|계|→)$/, allWord = /^(?:전체|모두|전부|합쳐서|다\s?해서|해서)$/;
   const last = out[out.length - 1];
   const before = out.slice(0, -1);
   // V22.9.167 W3: 글이 ‘= <끝 조각>’ 으로 끝나고(‘김밥 3000 떡볶이 5000 = 8000’·‘김밥 3000 + 떡볶이 5000 = 8000’) 그 조각에 제 낱말이 없으면(메모가 기본 분류 이름) 합계 말과 같게 본다.
@@ -262,7 +267,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // R2-5 몫이다 — 이 고침만으로는 금액이 셋 이상인 글(‘김밥 3000 떡볶이 5000 소계 8000 카드’)을 안전망의 총액 검사가 묻는다(저장 0 — 운영은 합계까지 세 건).
   const lastAt = outAt[out.length - 1];
   const tailOwn = !!(clauses.ownDateV229167 && clauses.ownDateV229167[lastAt]) || !!(last && last.payment_method);
-  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
+  const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총\s?금액|총합계|총\s?비용|총\s결제\s?금액|합계\s금액|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
   if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;

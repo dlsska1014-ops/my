@@ -63,12 +63,13 @@ import {
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
 import {
-  armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight, isKakaoFirstRecordInput,
-  isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoCancelNoticeTextV229167,
-  kakaoChangeRequestReply, kakaoDeferredReply, kakaoDotQuantityAskTextV229167,
-  kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
-  kakaoRepeatGuardText, looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4,
-  normalizeKakaoSkillResponse, stripKakaoBotMention, stripLeadingCommand,
+  KAKAO_TOO_LONG_TEXT_V229168, armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight,
+  isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput,
+  kakaoCancelNoticeTextV229167, kakaoChangeRequestReply, kakaoDeferredReply,
+  kakaoDotQuantityAskTextV229167, kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120,
+  kakaoRecordGuardV229120, kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
+  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, stripKakaoBotMention,
+  stripLeadingCommand,
 } from "./request-guards.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
@@ -658,6 +659,9 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
 function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0) {
   const raw = String(rawText || "");
   const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim()));
+  // V22.9.168 T5: 저장 직전 안전망의 길이 상한(1,500자)보다 긴 말은 해석·본인 확인 번호·흐름보다 먼저 짧은 안내로 답한다(request-guards.js kakaoTooLongV229168 —
+  // 예전에는 안전망이 판정하지 않아 그대로 저장됐다). 라우터가 바로 답한다 — DB 를 부르지 않는다.
+  if (kakaoTooLongV229168(utterance)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
@@ -747,6 +751,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 한다 — 분류 단계 단추(edit-flow-v4.js)가 같은 판정으로 단추 글이 열린 창에 닿는지 본다. 판정·답·순서는 예전 그대로다(설명은 그 함수에 옮겼다).
   const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs);
   const { utterance, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance } = routeFacts;
+  // V22.9.168 T5: 1,500자를 넘는 말은 읽지 않고 나눠 보내 달라고만 답한다(저장 직전 안전망의 되묻기와 같은 표시 — 되묻기로 센다).
+  if (routeFacts.early === "too_long") {
+    markKakaoNluOutcomeV229148(env, "record_guard", KAKAO_TOO_LONG_TEXT_V229168);
+    return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
+  }
   if (routeFacts.roomReauth) return kakaoRoomReauthReplyV229154(request, env, payload, routeFacts.roomReauth);
   const explicitEditCommandV229141 = routeFacts.explicitEdit;
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
