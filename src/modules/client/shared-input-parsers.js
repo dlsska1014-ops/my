@@ -313,7 +313,9 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
     });
     return item ? result("expense") : result("income", true, "refund");
   }
-  const refundWait = /(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:신청|예정|대기|요청|접수|보류|취소|미입금|미처리|(?:처리|진행|심사|검토)\s?(?:중|대기)|기다(?:리|림|려)|중(?=\s|\d|$))|(?:^|\s)미환불/.exec(raw);
+  // V22.9.168 T1 보강(통합 — 입력 갈래 보고 7절 2): 뒤에 부정·대기 말 없이 ‘아직’ 으로 맺은 꼴(‘환불 아직 15000’·‘환불 아직이야 15000’·‘환불은 아직도 15000’)도 아직 받지 않은 환불이다
+  // — 예전에는 수입/환급으로 저장됐다(운영 V22.9.167 도 같음). 띄어 쓴 꼴만 보고(‘환불아직’ 은 그대로), 뒤에 받은 말이 오면 예전처럼 수입이다.
+  const refundWait =/(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:신청|예정|대기|요청|접수|보류|취소|미입금|미처리|(?:처리|진행|심사|검토)\s?(?:중|대기)|기다(?:리|림|려)|중(?=\s|\d|$)|아직(?:도)?(?:이야|이에요|예요|임|입니다|이다|요)?(?=\s|\d|$))|(?:^|\s)미환불/.exec(raw);
   if (refundWait) return refundGot(raw.slice(refundWait.index + refundWait[0].length)) ? result("income") : result("income", true, "refund");
   if (/(?:^|\s|취소)환불(?:\s*(?:완료|됨|금|처리|입금))?(?=\s|\d|$)|(?:^|\s)반품(?=\s|\d|$)|환급|돌려받/.test(raw)) return result("income");
   if (/(?:적금|예금|저축|투자)\s*(?:입금|이체|납입|송금)/.test(raw)) return result("expense");
