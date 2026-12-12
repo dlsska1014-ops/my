@@ -67599,7 +67599,10 @@ async function optionalWithin(promise, timeoutMs, fallback) {
   }
 }
 
-function checkKakaoRepeatGuard(userKey = "", utterance = "", env = {}, payload = {}) {
+function checkKakaoRepeatGuard(userKey = "", utterance = "", env = {}, payload = {}, { tooLong } = {}) {
+  // V22.9.168 검토 R1-13: 1,500자를 넘는 말(skill-handler.js 공통 입구가 정한 같은 결정 — 따로 부르면 같은 함수로 본다)은 해석기를 부르지 않고 건너뛴다. 이 말은 라우터가
+  // 읽지 않고 짧은 안내로 답하므로 잠글 일이 없다(예전에는 ‘초대’ 낱말이 든 긴 글을 여기서 먼저 해석했다).
+  if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return { ok: true, skipped: true, tooLong: true };
   const text = normalizeText(stripLeadingCommand(utterance));
   if (parseKakaoSeparatePurchaseCommand(text)) return {ok:true,skipped:true};
   // V22.9.126 D-7(최종 점검): ‘초대권 15000원’ 처럼 금액이 분명한 기록은 ‘초대’ 낱말이 있어도 다른 기록처럼 반복 방지를 받는다.
@@ -67772,7 +67775,9 @@ function kakaoRecordChangeListCommandV229126(text = "") {
   return date && (date !== formatDate(nowKstDate()) || date !== kstReplyTodayV229153()) ? `${date} 기록` : "오늘기록";
 }
 
-function kakaoDeferredReply(utterance = "", payload = {}) {
+function kakaoDeferredReply(utterance = "", payload = {}, { tooLong } = {}) {
+  // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 본 처리(라우터)와 같은 짧은 안내다 — 해석하지 않는다(예전에는 해석 뒤 ‘저장 확인이 늦어지고 있어요’ 로 답했다).
+  if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   const text = stripLeadingCommand(utterance);
   const separate = parseKakaoSeparatePurchaseCommand(text);
   const recordRows = separate ? [] : parseMultipleTransactions(text, payload);
@@ -68192,6 +68197,17 @@ const KAKAO_GUARD_PLAN_GOAL_AMOUNT_V229120 = new RegExp(String.raw`목표\s*(?:�
 // 서술어가 없거나 두 건 이상으로 읽힘)에서 계획으로 본다. 앞이 글머리·빈칸인 ‘계획’ 만이다(‘무계획’·‘여행계획’ 은 아니다), 바로 뒤가 금액이어야 한다(‘계획표 노트 3000’·
 // ‘계획에 없던 지출 15000’·‘계획 세우려고 다이어리 샀어 18000원’ 은 기록). 금액 뒤 돈이 아닌 단위는 목표와 같게 뺀다.
 const KAKAO_GUARD_PLAN_WORD_AMOUNT_V229168 = new RegExp(String.raw`(?:^|\s)계획\s?(?:금액|액)?\s?(?:은|이|:)?\s?${KAKAO_GUARD_AMOUNT_V229120}(?![\d,.]|\s?[A-Za-z%㎏㎞]|[만천]?(?:번|회|개|명|등|위|권|층|살|점|시간|분|주|개월|년|키로|킬로|칼로리|프로|퍼센트|보))`);
+// V22.9.168 검토 R1-11: ‘계획’ 뒤 수는 그 자리가 해석기가 금액으로 읽는 조각(findAmountTokenSpans — 해석기와 같은 다듬은 글)의 첫 자리일 때만 계획 금액이다. 예전에는
+// ‘주간 계획 6공 다이어리 12000원’ 의 ‘6’(상품 규격 ‘6공’ — 해석기는 금액으로 읽지 않는다)을 금액으로 보아 계획 안내였다(바탕은 12,000원 한 건). 위 꼴이 글에 있을 때만 다듬은
+// 글에서 다시 맞춰 본다(긴 숫자 글은 위 꼴의 첫 판정에서 끝난다). 수 자리 = 맞은 글 끝에서 금액 꼴 길이만큼 앞(뒤보기는 길이가 없다).
+const KAKAO_GUARD_PLAN_WORD_AMOUNT_ALL_V229168 = new RegExp(String.raw`(?:^|\s)계획\s?(?:금액|액)?\s?(?:은|이|:)?\s?(${KAKAO_GUARD_AMOUNT_V229120})(?![\d,.]|\s?[A-Za-z%㎏㎞]|[만천]?(?:번|회|개|명|등|위|권|층|살|점|시간|분|주|개월|년|키로|킬로|칼로리|프로|퍼센트|보))`, "g");
+function kakaoGuardPlanWordAmountV229168(flat) {
+  if (!KAKAO_GUARD_PLAN_WORD_AMOUNT_V229168.test(flat)) return false;
+  const norm = normalizeText(flat);
+  const starts = new Set(findAmountTokenSpans(norm).map((span) => span.start));
+  for (const m of norm.matchAll(KAKAO_GUARD_PLAN_WORD_AMOUNT_ALL_V229168)) if (starts.has(m.index + m[0].length - m[1].length)) return true;
+  return false;
+}
 // 낱말이 있는 글만 금액 꼴을 본다(긴 숫자 글에서 금액 꼴을 자리마다 다시 맞춰 보지 않게).
 const KAKAO_GUARD_PLAN_SET_WORD_V229167 = /(?:으로|로)\s?(?:정함|정했|정하기로|잡았|잡음|잡기로|하기로)/;
 // 금액 꼴은 ‘100만원’·‘30만 원’·‘삼십만원’ 처럼 단위 둘(만·천 + 원)까지 받는다(KAKAO_GUARD_AMOUNT_V229120 은 단위 하나라 ‘100만원으로’ 에 닿지 못한다).
@@ -68256,7 +68272,8 @@ function kakaoGuardNotRecordV229120(text, rows, today) {
   // 두 건 이상으로 읽힌 말에 계획 꼴(‘1억 모으기 목표 시작! 첫 입금 100만원’ → 1억·100만원 두 건)이 있으면 목표 금액이 기록으로 들어가므로 끝난 서술어가 있어도 막는다
   // — 조정자 결정으로 유지(V22.9.120 후속 2).
   // V22.9.168 T4: 홀로 선 ‘계획’ + 금액(KAKAO_GUARD_PLAN_WORD_AMOUNT_V229168)도 ‘목표 + 금액’ 과 같은 조건으로 본다.
-  let plan = (quiet || (notFuture && rows.length > 1)) && (KAKAO_GUARD_PLAN_ANY_V229120.test(flat) || KAKAO_GUARD_PLAN_GOAL_AMOUNT_V229120.test(flat) || KAKAO_GUARD_PLAN_WORD_AMOUNT_V229168.test(flat));
+  // V22.9.168 검토 R1-11: 그 수가 해석기가 읽는 금액 자리일 때만이다(kakaoGuardPlanWordAmountV229168).
+  let plan = (quiet || (notFuture && rows.length > 1)) && (KAKAO_GUARD_PLAN_ANY_V229120.test(flat) || KAKAO_GUARD_PLAN_GOAL_AMOUNT_V229120.test(flat) || kakaoGuardPlanWordAmountV229168(flat));
   // V22.9.167 K2(D): 금액 바로 뒤 ‘으로/로’ + 정했다는 말(‘생활비 100만원으로 정했어’·‘식비 30만원으로 잡았어’·‘용돈 30만원으로 정함’·‘… 100만원으로 하기로 했어’)은
   // 정한 금액이지 쓴 돈이 아니다 — 끝난 서술어(‘했어’·‘잡았어’)가 있어도 계획으로 본다(앞날 날짜의 기록은 예전처럼 본다 — notFuture).
   // V22.9.167 검토 R1-5: 정한 꼴 뒤에 낸 말이 이어지면 계획이 아니다(kakaoGuardPlanSetV229167).
@@ -68298,8 +68315,22 @@ const KAKAO_GUARD_MAX_TEXT_V229120 = 1500;
 // V22.9.168 T5(12-12 AGY 점검): 이 상한보다 긴 말은 위 안전망이 판정하지 않고(null) 예전처럼 저장했다 — 붙여 넣은 긴 글이 판정 없이 기록이 됐고 해석에도 CPU 를 썼다.
 // 라우터(skill-handler.js kakaoRouteFactsV229165)가 해석 전에 이 글로 답하고 저장하지 않는다(DB 를 부르지 않는다). 상한 아래의 글(여러 건 글 포함)은 그대로다.
 const KAKAO_TOO_LONG_TEXT_V229168 = "보낸 글이 1,500자를 넘어서 읽지 않았어요.\n기록은 몇 건씩 나눠서 보내 주세요.";
+// V22.9.168 검토 R1-12·R1-13: 카카오가 보낸 말 하나의 길이 결정(라우터·늦은 답·반복 방지·저장 직전 안전망이 모두 이 함수 하나로 잰다).
+//  잴 글 = 봇 부르기와 허용한 명령 머리(‘기록 ’·‘기록하기:’ …)를 뗀 글이다. 여러 줄 글의 머리도 한 줄 글처럼 떼고 잰다 — 해석에 넘기는 글(stripLeadingCommand)은 예전처럼 한 줄
+//  글만 머리를 뗀다(여러 줄 글의 머리를 떼면 ‘기록:⏎3일 주유 50000⏎5일 세차 15000’ 의 첫 줄 날짜가 글 전체의 날짜가 되어 바탕이 두 건으로 저장하던 글이 날짜 되묻기가 된다).
+//  단추 이름 다듬기(skill-handler.js normalizeKakaoButtonLabel — 앞 그림 글자를 뗀다) 전의 글로 잰다. 예전에는 라우터가 다듬은 뒤에 재 ‘😀 + 1,500자’ 가 라우터를 지났고,
+//  안전망은 받은 글(다듬기 전 글·여러 줄 글의 머리까지)을 그대로 재 1,500자 넘음으로 판정을 건너뛸 수 있었다. 안전망이 받는 글은 이 글에서 떼기만 한 글이라 이 함수로 재면 더 길 수 없어,
+//  라우터를 지난 말은 안전망이 늘 판정한다. 단위는 String.length(UTF-16) — 그림 글자 하나가 2로 세어져 그림 글자 750개 + 낱말 9자도 1,509 로 넘는다(받아들인 단위).
+//  skill-handler.js 공통 입구가 요청마다 한 번 정해 반복 방지·라우터·늦은 답·지표 쓰기에 넘긴다(결정을 받지 않고 부르는 곳은 같은 함수로 잰다).
+const KAKAO_LENGTH_HEAD_V229168 = /^\/?(?:기록하기|입력하기|기록|입력)(?:[ \t]{0,8}[:：][ \t\r\n]{0,8}|[ \t\r\n]{1,8})([\s\S]+)$/i;
+function kakaoLengthTextV229168(utterance = "") {
+  const text = stripLeadingCommand(String(utterance || "").trim());
+  if (!text.includes("\n")) return text;
+  const m = text.match(KAKAO_LENGTH_HEAD_V229168);
+  return m ? m[1].trim() : text;
+}
 function kakaoTooLongV229168(utterance = "") {
-  return String(utterance || "").length > KAKAO_GUARD_MAX_TEXT_V229120;
+  return kakaoLengthTextV229168(utterance).length > KAKAO_GUARD_MAX_TEXT_V229120;
 }
 
 // V22.9.122 K-1 (출시 전 점검 2026-11-14): 카드·은행 알림 문자를 붙여 넣은 말에서 예전 길이 틀리게 저장하던 꼴 여섯 가지를 저장 직전에 막고 되묻는다.
@@ -68658,7 +68689,21 @@ const KAKAO_GUARD_TOTAL_V229126 = /(?:^|[^가-힣])(?:총합|총액|총계|합�
 // V22.9.168 T2 보강: 합계를 뜻하는 낱말로만 된 메모(앞말 총·합계·최종·전체(+ 결제·청구) 또는 결제·청구 + 금액·액·가격·비용, 조사·맺음말 하나까지 — 닫힌 목록, 빈칸은 한 칸).
 // 기록 둘 이상 가운데 이 메모가 있으면 총액 되묻기다(kakaoRecordGuardV229120 의 R1-9 판정 뒤). 앞말 없는 ‘금액·비용’, 제 낱말이 붙은 메모(‘주차 비용’·‘이자 금액’), 해석기가 결제수단을
 // 떼어 ‘대금’ 만 남은 ‘카드 대금’, 내역의 한 몫인 ‘주문금액’·‘구매금액’·‘이용금액’(‘주문금액 25000 배달팁 3000’ = 두 건)은 아니다.
-const KAKAO_GUARD_TOTAL_ONLY_MEMO_V229168 = /^(?:(?:총|합계|최종|전체)\s?(?:(?:결제|청구)\s?)?|(?:결제|청구)\s?)(?:금액|액|가격|비용)(?:은|는|이|가|을|를|도)?(?:\s?(?:이야|이에요|예요|입니다|이다|임|요))?$/;
+// V22.9.168 검토 R1-7: 앞말 없이 ‘청구’ 로 시작한 메모(‘청구금액’)는 이 목록이 아니다 — 따로 쓴 청구 건이다(‘어제 카드 청구금액 8000 오늘 택시 3000’ = 바탕처럼 두 건, 앞 판은
+// 총액 되묻기였다). ‘총 청구금액’ 처럼 앞말이 있으면 그대로 합계다. 메모 전체가 맨 ‘금액’(+ 조사·맺음말 하나)인 꼴을 더한다(해석기가 ‘결제’ 를 떼어 ‘결제 금액 8000’ 의 메모가
+// ‘금액’ 만 남는다 — 앞 판은 ‘커피 3000 빵 5000 결제 금액 8000’ 을 세 건 16,000원으로 저장했다). 앞말 없는 ‘비용·가격’ 은 그대로 아니다(‘주차 비용’ 처럼 제 낱말이 붙는 말이다).
+const KAKAO_GUARD_TOTAL_ONLY_MEMO_V229168 = /^(?:(?:(?:총|합계|최종|전체)\s?(?:(?:결제|청구)\s?)?|결제\s?)(?:금액|액|가격|비용)|금액)(?:은|는|이|가|을|를|도)?(?:\s?(?:이야|이에요|예요|입니다|이다|임|요))?$/;
+// V22.9.168 검토 R1-7: 메모와 조각 원문(row.raw_text) 두 쪽을 본다. 메모는 끝의 그림 글자·문장부호·ㅋㅎ 줄을 뗀 뒤 보고(‘총 금액 8000원 🙂’ 의 메모 ‘총 금액 🙂’ — 앞 판은 세 건),
+// 원문은 금액(숫자 + 단위·원, 따로 선 한글 수 + 원)을 떼고 같은 다듬기를 한 뒤 본다(해석기가 메모를 다듬다 ‘결제’ 를 떼거나 바꾼 꼴). 넓게 읽지 않고 저장하지 않는 쪽이다.
+const KAKAO_GUARD_TOTAL_ONLY_AMOUNT_V229168 = /\d[\d,.]*\s?(?:[십백천만억]\s?)*원?|(?<![가-힣])[일이삼사오육칠팔구십백천만억]+원(?![가-힣])/g;
+// 판정 시간(V22.9.168 검토 R1-7): 위 꼴은 ‘액·격·용’ 가운데 한 글자를 꼭 품는다(금액·액·가격·비용). 다듬기와 금액 떼기는 글자를 지우거나 빈칸·반각으로만 바꾸므로 이 글자가
+// 없는 메모·원문은 다듬지 않고 넘긴다(결과는 같다 — 여러 줄 글의 행마다 다듬기를 두 번 하지 않게).
+const KAKAO_GUARD_TOTAL_ONLY_HINT_V229168 = /[액격용]/;
+function kakaoGuardTotalOnlyRowV229168(row) {
+  const look = (value) => KAKAO_GUARD_TOTAL_ONLY_HINT_V229168.test(value) && KAKAO_GUARD_TOTAL_ONLY_MEMO_V229168.test(kakaoGuardTrimTailV229120(kakaoGuardNormV229120(value)).trim());
+  const raw = String(row?.raw_text || "");
+  return look(String(row?.memo || "")) || (KAKAO_GUARD_TOTAL_ONLY_HINT_V229168.test(raw) && look(raw.replace(KAKAO_GUARD_TOTAL_ONLY_AMOUNT_V229168, " ")));
+}
 // multi_date: 적힌 날이 둘 이상인데 어느 기록의 날에도 없는 날이 있으면(줄마다 다른 ‘N일’ 이 첫 날로 저장되던 알려진 한계) 되묻는다.
 // ‘3일 동안’·‘7일 체험권’·‘2박3일’·‘1일 1식’ 처럼 기간·되풀이를 말하는 ‘N일’ 과 세는 말이 바로 붙은 분수(‘1/2판’·‘1/4조각’)는 날로 세지 않는다.
 const KAKAO_GUARD_DAY_MENTION_V229126 = /(?<!\d)\d{1,2}\s?월\s?(\d{1,2})\s?일|(?<![\d/.])\d{1,2}\/(\d{1,2})(?![\d/]|판|조각|쪽|컵|공기|인분|개|잔|병|근|통|봉|팩|토막|줄|등분)|(?<![\d월/.~\-]|박\s?|박)(\d{1,2})\s?일(?!\s?(?:전|후|간|동안|치|분|째|마다|장|권|부터|까지|씩|이상|넘게|정도|쯤|간격|~|연속|짜리|코스|과정|복용|이용권|체험권|자유이용권|패스|정기권|사용권|\d{1,2}\s?(?:식|회|번|알|포|봉|잔|끼)))/g;
@@ -69132,7 +69177,8 @@ function kakaoGuardMoreV229126(text, rows) {
     // ‘총결제금액’ 은 V22.9.164 K5 의 할인 되묻기 대조라 해석기 목록에 넣지 않았다) 예전에는 ‘커피 3000 빵 5000 총결제금액 8000’ 이 세 건(합계가 한 건 더), ‘커피 3000 총결제금액 3000’ 이
     // 같은 금액 두 건, 앞에 쓴 ‘총 금액 8000 커피 3000 빵 5000’ 이 세 건, 결제수단이 붙은 ‘… 총 금액 9000 카드’ 가 세 건으로 저장됐다(운영 V22.9.167 도 같음). 해석기가 합이 맞는 합계 끝말을
     // 빼고 남긴 글(‘커피 3000 빵 5000 총 금액 8000’ → 두 건)은 여기 오지 않는다. 낱말 하나만 든 ‘계’·‘총’·‘합계’·‘소계’ 는 이 목록이 아니다(R1-9·R2-5 그대로). 넓게 읽지 않고 저장하지 않는 쪽이다.
-    if (rows.some((row) => KAKAO_GUARD_TOTAL_ONLY_MEMO_V229168.test(String(row.memo || "")))) {
+    // V22.9.168 검토 R1-7: 메모 끝 장식을 떼고, 조각 원문도 본다(kakaoGuardTotalOnlyRowV229168).
+    if (rows.some(kakaoGuardTotalOnlyRowV229168)) {
       return ask("total_items", "총액과 내역이 함께 적혀 있어서 저장하지 않았어요.\n총액 하나만 보내거나 내역만 보내 주세요.\n예: 마트 43500원");
     }
   }
@@ -70658,36 +70704,126 @@ function kakaoGuardNewV229167(text, rows, today) {
 //    ‘쓸·살 예정(계획·생각)’ 이다. 앞날 기록을 미리 적어 두는 말(‘내일 관리비 187000원’·‘11월 25일 월급 320만원 들어올 예정입니다’·‘… 굿즈 40000 예정 ㅎㅎ’)은 그대로다.
 //    조각은 계획 끝 꼴처럼 금액이 든 조각과 그보다 앞 조각만 본다(기록 뒤 덧말은 아니다).
 // 빈칸 되풀이에는 모두 상한을 둔다(알림 문자 안전망 구간 — validate-prelaunch-sweep-v229122). 조각 끝은 마지막 32자만 본다(판정 시간).
-const KAKAO_GUARD_UNPAID_END_V229168 = /(?:결제\s?(?:가\s?|에\s?)?실패|승인\s?(?:이\s?)?(?:거절|거부|실패)|미결제|미승인|결제\s?전)(?:\s?(?:당함|당했어|당했음|상태(?:야|임|예요|에요)?)|함|했어|했음|했다|했네|했어요|했습니다|됨|됐어|됐음|됐다|됐네|됐어요|됐습니다|이야|이에요|임|입니다|이다|요)?$/;
+// V22.9.168 검토 R1-8·R1-9·R1-10(Codex 처음 검토): 위 셋을 거래 조각마다 본다 — 끝은 해석기와 같은 조각 구분(쉼표 …)과 괄호로 나눈 거래 조각의 끝, 다시 낸 말은 같은 문장 조각에서
+//    실패 말 뒤(또는 같은 거래의 덧말에 든 분명한 말)만, 끝난 기록 서술어는 그 거래에서만 본다. 앞날 기록이 든 글의 ‘…려는데·…려고 해’ 도 계획이다(아래 kakaoGuardNewV229168).
+// V22.9.168 검토 R1-9: ‘미결제·미승인’ 은 앞이 한글이 아닐 때만이다(‘커피 4500원 이미결제’ 의 ‘미결제’ 가 아니다 — 앞 판은 막았다, 바탕은 4,500원 한 건).
+const KAKAO_GUARD_UNPAID_END_V229168 = /(?:결제\s?(?:가\s?|에\s?)?실패|승인\s?(?:이\s?)?(?:거절|거부|실패)|(?<![가-힣])미결제|(?<![가-힣])미승인|결제\s?전)(?:\s?(?:당함|당했어|당했음|상태(?:야|임|예요|에요)?)|함|했어|했음|했다|했네|했어요|했습니다|됨|됐어|됐음|됐다|됐네|됐어요|됐습니다|이야|이에요|임|입니다|이다|요)?$/;
 const KAKAO_GUARD_NO_RECORD_V229168 = /(?:기록|저장|입력)(?:은|는|도)?\s?하지\s?(?:마(?:요|세요|라)?|말아(?:요|줘|주세요)?)(?![가-힣])|(?:^|\s)적지\s?(?:마(?:요|세요|라)?|말아(?:요|줘|주세요)?)(?![가-힣])|(?:^|\s)(?:(?:이건|이거|요건|이것은|그냥)\s)?예(?:시|제)(?:야|임|예요|에요|입니다|이에요|일\s?뿐)(?![가-힣])/;
+// V22.9.168 검토 R1-9: 괄호·꺾쇠는 빈칸으로 보고 위 꼴을 본다(‘(예시야) 커피 4500원’ — 앞 판은 저장). 괄호 안이 ‘예시·예제’ 뿐인 표시(‘[예시] 커피 4500원’·‘커피 4500원 (예시)’)도 같다.
+const KAKAO_GUARD_BRACKETS_V229168 = /[()[\]{}<>【】「」『』〈〉《》]/g;
+const KAKAO_GUARD_EXAMPLE_TAG_V229168 = /[([{<【「『〈《]\s?예(?:시|제)(?:야|임|예요|에요|입니다|이에요)?\s?[)\]}>】」』〉》]/;
 const KAKAO_GUARD_PLAN_INTENT_END_V229168 = /[가-힣]려(?:는데|는데요|고\s?(?:해|해요|함|하는데|하는데요|합니다))$/;
 const KAKAO_GUARD_PLAN_SPEND_END_V229168 = /(?:쓸|살)\s?(?:예정|계획|생각)(?:이에요|예요|입니다|이야|이다|임|요)?$/;
 const KAKAO_GUARD_TAIL_SPAN_V229168 = 32;
 const KAKAO_GUARD_NOT_RECORD_LINES_V229168 = "이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.";
+// V22.9.168 검토 R1-8·R1-9·R1-10: 글을 문장 조각과 거래 조각으로 나눠 본다(앞 판은 문장 조각 끝만 보고, 다시 낸 말·끝난 기록 서술어는 글 전체에서 한 번 봤다).
+//  문장 조각 = 앞 판 그대로의 자리(KAKAO_GUARD_PIECE_SPLIT_V229120 — 문장 끝 ? ! . … 뒤·줄바꿈·ㅋㅋ/ㅠㅠ 뒤 빈칸).
+//  거래 조각 = 문장 조각을 해석기와 같은 조각 구분(쉼표 — 두 숫자 사이는 자릿수라 아니다 · 세미콜론 · 빈칸 붙은 빗금 · 가운뎃점 · 낱말 ‘그리고·또·추가로·다음으로’ · 두 글자 뒤
+//    ‘랑·하고’ — nlu/transaction-parser.js KAKAO_CLAUSE_SEPARATOR_V229165)과 괄호·꺾쇠로 다시 나눈 것(괄호 안 상태 낱말 ‘[승인거절]’ 의 끝도 따로 본다).
+//  거래 = 금액이 든 거래 조각 + 그 뒤의 금액 없는 거래 조각(덧말 — 다음 줄이어도). 첫 금액 조각보다 앞의 금액 없는 조각은 첫 거래에 든다.
+// 자르는 자리는 한 번 훑어 찾는다(정규식은 빈칸을 한 칸만 본다 — 글은 미리 빈칸 줄을 한 칸으로 줄인다).
+const KAKAO_GUARD_CUT_V229168 = /(?<coarse>\n|(?<=[ㅋㅎㅠㅜ]{2}) )|(?<!\d),|,(?!\d)|;|(?<= )\/|\/(?= )|·|[()[\]{}<>【】「」『』〈〉《》]|(?<=^|[ \n])(?:그리고|또|추가로|다음으로) |(?<=[가-힣]{2})(?:랑|하고) |(?<sentence>(?<=[?!.。…]))/g;
+// 다시 낸 말: 같은 문장 조각 안에서 실패 말 뒤에 오면 알림 문자 안전망의 다시 낸 말(KAKAO_NOTICE_REPAID_V229122 — 현금으로·다른 카드로 …) 모두를, 같은 거래의 뒤 덧말(다음 줄의
+// 금액 없는 조각)까지는 다시 낸 것이 분명한 말(재결제·다시 결제·현금으로 냄·카드로 결제 …)만 본다. 실패 말보다 앞의 결제수단 낱말(‘체크카드로 결제 실패’)과 다른 거래의 말
+// (‘커피 4500원 결제 실패⏎택시 8000원 현금으로 냄’ 의 택시 줄)은 다시 낸 말이 아니다(앞 판은 글 어디든 있으면 저장했다).
+const KAKAO_GUARD_REPAID_ALL_V229168 = new RegExp(KAKAO_NOTICE_REPAID_V229122.source, "g");
+const KAKAO_GUARD_REPAID_STRONG_V229168 = /현금(?:으로)?\s?(?:결제|계산|냄|냈|드림|드렸|승차|지불)|(?:카드|페이|토스|계좌|계좌이체)(?:으로|로)\s?(?:결제|계산|냄|냈|긁|지불)|송금|성공|재결제|다시\s?(?:결제|이체|보냄|보냈|긁|냄|냈|계산|지불)|겨우\s?결제/g;
+// 다듬은 글(kakaoGuardNormV229120 과 같은 다듬기 — 줄바꿈만 남긴다): 폭 0 글자를 지우고 전각을 반각으로, 줄바꿈 밖의 빈칸 줄은 한 칸으로.
+function kakaoGuardLinesV229168(raw) {
+  return String(raw || "").replace(KAKAO_GUARD_ZERO_WIDTH_V229120, "").replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/[^\S\n]+/g, " ");
+}
+function kakaoGuardClausesV229168(src) {
+  const clauses = [];
+  let from = 0;
+  let coarse = 0;
+  const push = (to) => {
+    let a = from;
+    let b = to;
+    while (a < b && src.charCodeAt(a) === 32) a += 1;
+    while (b > a && src.charCodeAt(b - 1) === 32) b -= 1;
+    if (b > a) clauses.push({ start: a, end: b, coarse, text: src.slice(a, b) });
+  };
+  for (const m of src.matchAll(KAKAO_GUARD_CUT_V229168)) {
+    push(m.index);
+    from = m.index + m[0].length;
+    if (m.groups.coarse !== undefined || m.groups.sentence !== undefined) coarse += 1;
+  }
+  push(src.length);
+  return clauses;
+}
+// 정렬된 자리 목록에 from 이상 to 미만이 있는가(이분 찾기).
+function kakaoGuardAnyInV229168(starts, from, to) {
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid] < from) lo = mid + 1; else hi = mid; }
+  return lo < starts.length && starts[lo] < to;
+}
+// 기록하지 말라는 말·예시라는 말(no_record). 라우터(skill-handler.js kakaoRouteFactsV229165)도 구분 되묻기보다 먼저 이 판정을 쓴다(V22.9.168 검토 R1-15).
+function kakaoGuardNoRecordV229168(text) {
+  const flat = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  return KAKAO_GUARD_NO_RECORD_V229168.test(flat.replace(KAKAO_GUARD_BRACKETS_V229168, " ")) || KAKAO_GUARD_EXAMPLE_TAG_V229168.test(flat);
+}
+const KAKAO_GUARD_BROWSE_V229168 = [["오늘기록", "오늘기록"], ["이번달요약", "이번달요약"]];
+function kakaoNoRecordGuardV229168(text) {
+  return kakaoGuardNoRecordV229168(text) ? { kind: "no_record", text: "기록하지 말라는 말이나 예시로 보여서 기록하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: KAKAO_GUARD_BROWSE_V229168 } : null;
+}
 function kakaoGuardNewV229168(text, rows, today) {
   const raw = String(text || "").replace(/\r/g, "");
-  const flat = kakaoGuardNormV229120(raw);
-  const browse = [["오늘기록", "오늘기록"], ["이번달요약", "이번달요약"]];
-  if (KAKAO_GUARD_NO_RECORD_V229168.test(flat)) return { kind: "no_record", text: "기록하지 말라는 말이나 예시로 보여서 기록하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: browse };
-  const repaid = KAKAO_NOTICE_REPAID_V229122.test(flat);
+  const noRecord = kakaoNoRecordGuardV229168(raw);
+  if (noRecord) return noRecord;
+  const browse = KAKAO_GUARD_BROWSE_V229168;
+  const plan = { kind: "plan", text: "앞으로의 계획·목표로 보여서 기록하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: browse };
+  const futurePlan = { kind: "plan", text: "앞으로의 계획·목표로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘예정’ 같은 말 없이 ‘내일 관리비 187000원’처럼 보내 주세요.", quickReplies: browse };
+  const src = kakaoGuardLinesV229168(raw);
+  const clauses = kakaoGuardClausesV229168(src);
+  // 거래(unit)·문장 조각의 금액 유무·끝 자리를 한 번 매긴다.
+  const coarseMoney = [];
+  const coarseEnd = [];
+  const unitEnd = [];
+  let unit = 0;
+  let unitMoney = false;
+  for (const [index, clause] of clauses.entries()) {
+    clause.money = KAKAO_GUARD_HAS_MONEY_V229120.test(clause.text);
+    if (clause.money) { if (unitMoney) unit += 1; unitMoney = true; }
+    clause.unit = unit;
+    clause.last = index + 1 === clauses.length || clauses[index + 1].coarse !== clause.coarse;
+    coarseMoney[clause.coarse] = coarseMoney[clause.coarse] || clause.money;
+    coarseEnd[clause.coarse] = clause.end;
+    unitEnd[unit] = clause.end;
+  }
   const future = rows.some((row) => String(row.transaction_date || "") > today);
-  // 끝난 기록 서술어(kakaoGuardHasDoneV229120 — 글 전체를 낱말로 나눠 본다)는 글마다 한 번만 본다. 조각마다 보면 앞날 기록이 든 긴 여러 줄 글에서 길이의 제곱이다
-  // (1,400자 93줄에서 판정 11 ms — 한 번 보면 0.1 ms).
-  const done = kakaoGuardHasDoneV229120(raw);
-  const quiet = !future && !done;
-  let moneySeen = false;
-  for (const part of raw.split(KAKAO_GUARD_PIECE_SPLIT_V229120)) {
-    const piece = part.trim();
-    if (!piece) continue;
-    const bare = kakaoGuardNormV229120(kakaoGuardTrimTailV229120(kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(piece)))).slice(-KAKAO_GUARD_TAIL_SPAN_V229168);
-    if (!repaid && KAKAO_GUARD_UNPAID_END_V229168.test(bare)) return { kind: "unpaid", text: "결제가 되지 않은 돈으로 보여서 기록하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: browse };
-    const hasMoney = KAKAO_GUARD_HAS_MONEY_V229120.test(piece);
-    if (moneySeen && !hasMoney) continue; // 금액 조각보다 뒤의 금액 없는 조각(기록 뒤 덧말)은 계획 꼴을 보지 않는다
-    if (hasMoney) moneySeen = true;
-    if (quiet && KAKAO_GUARD_PLAN_INTENT_END_V229168.test(bare)) return { kind: "plan", text: "앞으로의 계획·목표로 보여서 기록하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: browse };
-    if (future && !done && KAKAO_GUARD_PLAN_SPEND_END_V229168.test(bare)) {
-      return { kind: "plan", text: "앞으로의 계획·목표로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘예정’ 같은 말 없이 ‘내일 관리비 187000원’처럼 보내 주세요.", quickReplies: browse };
+  // 다시 낸 말의 자리와 끝난 기록 서술어가 든 거래는 쓸 때 한 번만 구한다(글 전체를 한 번 훑는다 — 조각마다 다시 훑지 않는다).
+  let repay = null;
+  const repaidAfter = (clause) => {
+    repay ||= { all: [...src.matchAll(KAKAO_GUARD_REPAID_ALL_V229168)].map((m) => m.index), strong: [...src.matchAll(KAKAO_GUARD_REPAID_STRONG_V229168)].map((m) => m.index) };
+    const sentenceEnd = coarseEnd[clause.coarse];
+    return kakaoGuardAnyInV229168(repay.all, clause.end, sentenceEnd) || kakaoGuardAnyInV229168(repay.strong, clause.end, Math.max(sentenceEnd, unitEnd[clause.unit]));
+  };
+  let doneUnits = null;
+  const unitDone = (u) => {
+    if (!doneUnits) {
+      doneUnits = new Set();
+      const words = kakaoGuardWordsV229120(src);
+      let k = 0;
+      for (let i = 0; i < words.length; i += 1) {
+        if (!kakaoGuardDoneAtV229120(words, i)) continue;
+        while (k + 1 < clauses.length && clauses[k + 1].start <= words[i].start) k += 1;
+        doneUnits.add(clauses[k] ? clauses[k].unit : 0);
+      }
     }
+    return doneUnits.has(u);
+  };
+  let moneyBefore = false; // 앞 문장 조각에 금액이 있었는가
+  for (const [index, clause] of clauses.entries()) {
+    if (index && clauses[index - 1].coarse !== clause.coarse) moneyBefore ||= coarseMoney[clauses[index - 1].coarse];
+    const bare = kakaoGuardTrimTailV229120(kakaoGuardDropQuestionMarksV229120(kakaoGuardTrimTailV229120(clause.text))).trim().slice(-KAKAO_GUARD_TAIL_SPAN_V229168);
+    if (KAKAO_GUARD_UNPAID_END_V229168.test(bare) && !repaidAfter(clause)) return { kind: "unpaid", text: "결제가 되지 않은 돈으로 보여서 기록하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: browse };
+    // 계획 꼴은 금액이 든 거래 조각, 그리고 문장 조각의 끝(그 문장 조각에 금액이 있거나 앞 문장 조각들에 금액이 없을 때 — 앞 판의 자리)에서 본다. 기록 뒤 덧말은 아니다.
+    if (!clause.money && !(clause.last && (coarseMoney[clause.coarse] || !moneyBefore))) continue;
+    // V22.9.168 검토 R1-10: 끝난 기록 서술어는 그 거래(금액 조각 + 덧말)에서만 본다 — 앞줄의 ‘샀어’ 가 다음 줄 ‘내일 커피 4500원 쓸 예정’ 을 저장하게 하지 않는다. 앞날 기록이 든 글의
+    // ‘…려고 해·…려는데’ 도 계획이다(‘내일 커피 4500원 사려고 해’ — 앞 판은 저장). 그때 답은 ‘예정’ 같은 말 없이 보내 달라는 글이다.
+    if (KAKAO_GUARD_PLAN_INTENT_END_V229168.test(bare) && !unitDone(clause.unit)) return future ? futurePlan : plan;
+    if (future && KAKAO_GUARD_PLAN_SPEND_END_V229168.test(bare) && !unitDone(clause.unit)) return futurePlan;
   }
   return null;
 }
@@ -70696,7 +70832,9 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
   const text = String(utterance || "");
-  if (text.length > KAKAO_GUARD_MAX_TEXT_V229120) return null;
+  // V22.9.168 검토 R1-12: 상한은 라우터와 같은 길이 결정으로 본다(kakaoTooLongV229168 — 여러 줄 글의 머리·봇 부르기를 뗀 길이). 예전 ‘text.length’ 는 라우터가 지나보낸
+  // 여러 줄 글(‘기록 ’ + 1,500자)을 1,503자로 재 판정을 건너뛰었다.
+  if (kakaoTooLongV229168(text)) return null;
   const notice = kakaoGuardNoticeV229122(text.replace(/\r/g, ""), rows, today);
   if (notice) return notice;
   if (kakaoGuardEditLikeV229120(text, rows)) return { kind: "edit", text: KAKAO_CHANGE_REQUEST_TEXT_V229120, quickReplies: [["오늘기록", "오늘기록"]] };
@@ -73322,6 +73460,10 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     }
   }
 
+  // V22.9.168 검토 R1-13: 1,500자를 넘는 말인지 인증 뒤 이 입구에서 한 번 정한다(request-guards.js kakaoTooLongV229168). 반복 방지(해석기를 부르지 않는다)·라우터(짧은 안내)·
+  // 늦은 답(같은 안내)·NLU 지표의 DB 쓰기(record_nlu_metric 을 부르지 않는다 — 요청 전체 DB 0)가 이 결정을 같이 쓴다. 예전에는 반복 방지가 ‘초대’ 낱말이 든 긴 글을 먼저 해석했고,
+  // 늦은 답은 해석 뒤 저장 확인을 기다리라고 답했고, 지표 쓰기가 한 번 나갔다.
+  const tooLongV229168 = kakaoTooLongV229168(utterance);
   const skillStartedAt = Date.now();
   const requestId = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : randomEntityId("req");
   const intentMatch = detectKakaoNaturalIntent(loggedUtteranceV229154);
@@ -73335,7 +73477,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     return kakaoGroupCompatibleResponse(rateLimitedKakaoText(origin), payload, origin);
   }
 
-  const repeat = checkKakaoRepeatGuard(userKey, utterance, env, payload);
+  const repeat = checkKakaoRepeatGuard(userKey, utterance, env, payload, { tooLong: tooLongV229168 });
   if (!repeat.ok) {
     abMonitorOutcome(env, "ok");
     rememberSkillEvent({ kind: "repeat_guard", user_key: userKey, utterance: loggedUtteranceV229154, detail: `${repeat.elapsedMs}ms` });
@@ -73365,7 +73507,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
       body: JSON.stringify(payload || {}),
     });
     let response;
-    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage, receivedAtMs: receivedAtMsV229153 }); }
+    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage, receivedAtMs: receivedAtMsV229153, tooLong: tooLongV229168 }); }
     finally { await finishKakaoMessageLeases(env); }
     // V22.9.115: 방 명령을 처리하다 그 자리에서 이 방 가계부에 들였으면(또는 첫 호출자로 공동 가계부를 준비했으면) 답 맨 앞에 한 줄로 알린다(답 모양과 무관).
     response = await prependKakaoRoomJoinNoticeV229115(response, env);
@@ -73390,7 +73532,8 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     rememberSkillLatency(latencyMs, { intent: metricIntent(), result: outcome.result });
     const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: outcome.result, reason: outcome.reason, latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
-    scheduleNluOpsPersistence(ctx, env, nluEvent);
+    // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 지표를 DB 에 쓰지 않는다(이 Worker 메모리의 집계에는 남는다).
+    if (!tooLongV229168) scheduleNluOpsPersistence(ctx, env, nluEvent);
     rememberSkillEvent({ kind: "ok", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; intent=${metricIntent()}; result=${outcome.result}; status=${response.status}; normalized=${safeResponse.status}; latency_ms=${latencyMs}; db_retries=${env.__AB_MONITOR_REQUEST?.db_retries || 0}` });
     const safeHeaders = new Headers(safeResponse.headers || {});
     safeHeaders.set("x-kakao-skill-latency-ms", String(latencyMs));
@@ -73406,7 +73549,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     const latencyMs = Date.now() - skillStartedAt;
     const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: "error", reason: safeError(err), latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
-    scheduleNluOpsPersistence(ctx, env, nluEvent);
+    if (!tooLongV229168) scheduleNluOpsPersistence(ctx, env, nluEvent);
     // V22.9.148(Codex 6차 검토 — V148:C-61): 걸린 시간을 DB 오류 글 앞에 둔다 — 관제 가리기는 첫 ‘Supabase 상태: ’ 뒤를 글 끝까지 응답 본문으로 본다(앞 순서에서는
     // 본문이 ‘; latency_ms=숫자’ 꼴로 끝나면 그 숫자가 남았다).
     rememberSkillEvent({ kind: "error", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; intent=${metricIntent()}; latency_ms=${latencyMs}; ${safeError(err)}` }, env);
@@ -73453,7 +73596,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.118 P-3: 지연 답도 그때까지 첫 사용(계정·참여)이 정해졌으면 같은 약관 안내를 단다(정해지기 전에 4초가 지나면 이 답에는 없다).
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
   const deferredReplyV229153 = roomReauthCommandV229154 ? kakaoText(roomReauthGuardTextV229154("deferred"))
-    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));
+    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);
@@ -73751,12 +73894,15 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
 // V22.9.165 Codex 처음 검토 K1-①: 라우터(handleKakaoSkill) 앞머리의 판정을 한 함수로 모은다 — 라우터와 분류 단계 단추(edit-flow-v4.js openKakaoCategoryStepV229165 — 단추 글이
 // 열린 창의 분류 고르기로 그대로 닿는 이름만 단추로 낸다, kakaoCategoryStepButtonReachesV229165)가 같은 판정을 쓴다. DB 를 부르지 않는다. 판정·순서는 예전 라우터 그대로다
 // (본인 확인 번호·되묻기 앞 거절 셋(early)이면 그 뒤 판정은 하지 않는다 — 라우터가 바로 답한다).
-function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0) {
+function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { tooLong } = {}) {
   const raw = String(rawText || "");
   const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim()));
   // V22.9.168 T5: 저장 직전 안전망의 길이 상한(1,500자)보다 긴 말은 해석·본인 확인 번호·흐름보다 먼저 짧은 안내로 답한다(request-guards.js kakaoTooLongV229168 —
   // 예전에는 안전망이 판정하지 않아 그대로 저장됐다). 라우터가 바로 답한다 — DB 를 부르지 않는다.
-  if (kakaoTooLongV229168(utterance)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
+  // V22.9.168 검토 R1-12·R1-13: 길이는 단추 이름 다듬기(앞 그림 글자 떼기) 전의 받은 글로 잰다(kakaoTooLongV229168 이 봇 부르기·명령 머리만 뗀다 — 예전에는 다듬은 뒤에 재
+  // ‘😀 + 1,500자’ 가 지나갔다). 공통 입구(handleKakaoSkillStable)가 정한 결정을 받으면 그대로 쓴다 — 반복 방지·늦은 답·지표 쓰기와 같은 결정이다(결정을 받지 않고 부르는 곳 —
+  // 분류 단계 단추의 판정 — 은 같은 함수로 같은 글을 잰다).
+  if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(raw)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
@@ -73781,6 +73927,10 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0) {
   let alone = null;
   const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
   if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && parsedAlone().message === "transaction_type_confirmation_required"))) {
+    // V22.9.168 검토 R1-15: 기록하지 말라는 말·예시라는 말이 든 글(request-guards.js kakaoNoRecordGuardV229168 — 저장 직전 안전망의 no_record 와 같은 판정)은 구분 되묻기보다 그 안내가
+    // 먼저다. 예전에는 ‘환불 아직 15000원 기록하지 마’ 에 ‘지출 환불 아직 15000원 기록하지 마’ 를 예문으로 주고, 그 예문을 보내면 다시 안전망이 막아 0건이었다. DB 를 부르지 않는다.
+    const noRecord = kakaoNoRecordGuardV229168(utterance);
+    if (noRecord) return Object.assign(facts, { early: "no_record", noRecordGuard: noRecord });
     facts.early = preParsedList.blocked?.reason === "mixed_cues" ? "type_mixed" : "type_cancel";
     return facts;
   }
@@ -73838,13 +73988,14 @@ function kakaoCategoryStepButtonReachesV229165(text = "") {
   return !!kakaoCategoryStepPickFactsV229165(facts) && (kakaoEditSessionTextV4(facts.utterance) || facts.utterance) === String(text);
 }
 
-async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
+async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0, tooLong } = {}) {
   const handlerStartedAt = Date.now();
   const payload = await readJson(request);
   const origin = publicBaseUrl(env, new URL(request.url));
   // V22.9.165 Codex 처음 검토 K1-①: 앞머리 판정(본인 확인 번호·기록 해석·되묻기 앞 거절 셋·저장 직전 안전망·방 새로 시작·설명서)은 kakaoRouteFactsV229165 한 곳에서
   // 한다 — 분류 단계 단추(edit-flow-v4.js)가 같은 판정으로 단추 글이 열린 창에 닿는지 본다. 판정·답·순서는 예전 그대로다(설명은 그 함수에 옮겼다).
-  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs);
+  // V22.9.168 검토 R1-13: 공통 입구가 정한 길이 결정(tooLong)을 넘긴다.
+  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs, { tooLong });
   const { utterance, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance } = routeFacts;
   // V22.9.168 T5: 1,500자를 넘는 말은 읽지 않고 나눠 보내 달라고만 답한다(저장 직전 안전망의 되묻기와 같은 표시 — 되묻기로 센다).
   if (routeFacts.early === "too_long") {
@@ -73855,6 +74006,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const explicitEditCommandV229141 = routeFacts.explicitEdit;
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
+  // V22.9.168 검토 R1-15: 구분 되묻기 자리의 기록하지 말라는 말·예시(라우터가 먼저 가린다)는 저장 직전 안전망의 같은 안내로 답한다(되묻기로 센다).
+  if (routeFacts.early === "no_record") return kakaoRecordGuardReplyV229120(routeFacts.noRecordGuard, "", env);
   if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance, payload, receivedAtMs);
   // V22.9.167 K9: 알림 문자의 취소 안내와 같은 글(request-guards.js KAKAO_CANCEL_NOTICE_TEXT_V229122 — ‘삭제 NN번’·‘환불 15000’·앞에 ‘지출’). 번호를 보라는 말이 있어
   // 그 안내처럼 [오늘기록] 바로답을 단다.
