@@ -85,6 +85,15 @@ function adminImportHeldRowV229159(entry = {}) {
   const typeRead = conflict.amount === "income" ? "지출로" : "수입으로";
   return { row_number: rowNumber, message: `${rowNumber}행: 구분 칸(‘${String(conflict.text || "")}’)은 ${typeRead} 읽히지만 금액이 ${amountSide} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.` };
 }
+// V22.9.168 검토 R2-5: 관리자 가져오기도 이 판의 구분 확인 행(typeAskV229168 — 경고 IMPORT_TYPE_ASK_WARNING_V229168 을 단 행, 미리보기에서는 확인 필요로 기본 선택하지 않는 행)을
+// D1 방향 어긋남 행처럼 저장하지 않고 보류 행으로 돌려준다 — 예전에는 구분 칸 없는 ‘2026-12-09,환불 아직,15000’ 을 수입 15,000원으로 바로 저장했다(경고 없음, 카카오는 같은 글을
+// 묻는다). 까닭 글은 이미 있는 글(그 미리보기 경고)을 쓴다 — 행마다의 글은 ‘N행: ’ + 경고, 까닭별 묶음(400)의 까닭은 경고의 첫 문장이다. reason_code "type_ask" 로 D1 행과 나눈다
+// (D1 행의 글·꼴·까닭 묶음은 예전 그대로). 행 id 는 예전처럼 저장 후보 전체의 순서로 정한다(다른 행의 id 는 그대로).
+const ADMIN_IMPORT_TYPE_ASK_REASON_V229168 = IMPORT_TYPE_ASK_WARNING_V229168.slice(0, IMPORT_TYPE_ASK_WARNING_V229168.indexOf("."));
+function adminImportAskRowV229168(entry = {}) {
+  const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0);
+  return { row_number: rowNumber, reason_code: "type_ask", message: `${rowNumber}행: ${IMPORT_TYPE_ASK_WARNING_V229168}` };
+}
 // V22.9.159 (Codex 재검토 — 관리자 보류 행): 저장할 행이 없을 때(400 import_rows_need_review) 까닭별로 행 번호(파일의 줄)를 묶는다 — 방향이 다른 행만이
 // 아니라 해석기가 뺀 행(날짜·금액 오류, 제목·합계 행 등)도 까닭마다 보인다. 예전 글은 ‘방향이 다른 1행뿐’ 이라 함께 빠진 날짜 오류 행을 가렸다.
 const ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159 = "구분 칸과 금액 칸의 수입·지출 방향이 다름";
@@ -94,7 +103,11 @@ function adminImportReasonGroupsV229159(heldRows = [], rejected = []) {
     if (!groups.has(code)) groups.set(code, { reason_code: code, reason, rows: [] });
     groups.get(code).rows.push(rowNumber);
   };
-  for (const held of safeArray(heldRows)) add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
+  // V22.9.168 검토 R2-5: 구분 확인 행(reason_code "type_ask")은 따로 묶는다(까닭 = 미리보기 경고의 첫 문장). 그 밖의 보류 행은 예전처럼 방향 다름이다.
+  for (const held of safeArray(heldRows)) {
+    if (held?.reason_code === "type_ask") add("type_ask", ADMIN_IMPORT_TYPE_ASK_REASON_V229168, Number(held?.row_number || 0));
+    else add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
+  }
   for (const item of safeArray(rejected)) add(String(item?.reason_code || "unsupported_row"), String(item?.reason || "제외"), Number(item?.source_location?.start_line || item?.row_number || 0));
   return [...groups.values()];
 }
@@ -130,10 +143,12 @@ async function handleAdminImportJson(request, env) {
     // 행 id 를 정하는 방식(원문 전체 + 저장 후보 전체의 순서)은 바탕 동작이라 바꾸지 않는다 — 고친 파일 전체를 다시 올리면 저장한 행이 다시 들어갈 수
     // 있어, 업로드 화면 글은 보류한 행만 고쳐 따로 올리라고 안내한다(web/menu-and-guides.js).
     const heldEntriesV229159 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.type_conflict && entry.row).map((entry) => [entry.row, entry]));
+    // V22.9.168 검토 R2-5: 구분 확인 행(경고 IMPORT_TYPE_ASK_WARNING_V229168 — adminImportAskRowV229168 의 주석)도 저장하지 않고 돌려준다. 해석 결과(rows·accepted)는 바꾸지 않는다.
+    const askEntriesV229168 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.row && !entry.type_conflict && safeArray(entry.row._import_warnings).includes(IMPORT_TYPE_ASK_WARNING_V229168)).map((entry) => [entry.row, entry]));
     const candidates = [];
     for (const parsedRow of safeArray(parsed.rows)) {
       const [clean] = cleanImportedRowsForInsert([parsedRow]);
-      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null });
+      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null, ask: askEntriesV229168.get(parsedRow) || null });
     }
     const cleaned = candidates.map((candidate) => candidate.row);
     if (parsed.analysis_complete === false || cleaned.length > ADMIN_IMPORT_MAX_ROWS) {
@@ -144,6 +159,7 @@ async function handleAdminImportJson(request, env) {
     const heldRows = [];
     for (const [index, candidate] of candidates.entries()) {
       if (candidate.held) { heldRows.push(adminImportHeldRowV229159(candidate.held)); continue; }
+      if (candidate.ask) { heldRows.push(adminImportAskRowV229168(candidate.ask)); continue; }
       const row = candidate.row;
       rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
     }

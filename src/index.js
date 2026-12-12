@@ -13017,6 +13017,8 @@ function moneyTokenSpans(text = "") {
     }
     if (/^\d/.test(source.slice(start, end)) && /(?:^|[^A-Za-z])[+\-\u2212\uFE63\uFF0D\uFF0B]\s*(?:원\s*)?$/.test(source.slice(0, start))) return [];
     if (/^[일이삼사오육칠팔구십백천만억]*[십백천만억]$/.test(source.slice(start, end)) && /^\d[\d,]*(?:[\s.]|$|원|[십백천만억])/.test(source.slice(end)) && !/[가-힣A-Za-z\d,.]/.test(source[start - 1] || "")) return [];
+    // V22.9.168 검토 R2-2: 쉼표 자릿수 금액 바로 뒤 소수 다섯째 자리 이상(‘정가 28000원, 할인가 25,000.00000원’ — 예전 정가 한 건)도 아래 소수 상한처럼 표지 단 빈 목록(글 전체 금액 없음).
+    if (/^\.\d{5}/.test(source.slice(end, end + 6)) && /^\d{1,3}(?:,\d{3})+$/.test(source.slice(start, end)) && !/[A-Za-z\d,.]/.test(source[start - 1] || "")) return Object.defineProperty([], "decimalCapV229168", { value: true });
     if (/[A-Za-z\d,.]/.test(source[start - 1] || "") || /[A-Za-z\d]/.test(source[end] || "") || /^(?:,,|,\d|\.\d)/.test(source.slice(end))) continue;
     if (/^\d[\d,]*$/.test(source.slice(start, end)) && /^-\d/.test(source.slice(end))) return [];
     let raw = source.slice(start, end).trim();
@@ -13217,12 +13219,16 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
   }
   // V22.9.168 검토 R1-3: 받은 말은 환불(금)을 받은 말만이다 — 받 앞에 다른 낱말이 붙은 꼴(‘할인받아서’·‘적립받았어’)은 아니다(붙어도 되는 앞말: 환불·환급·돌려·입금·돈 + 토씨,
   // 에서·에게서·한테서·로부터). 대기 말 뒤(wait)의 맺는 완료 말(‘환불 완료’·‘환불됐어’ — ‘완료 예정’·‘환불됨?’ 은 아니다)도 받은 말이다. 부정 말 뒤에서는 아니다(구분 되묻기).
+  // V22.9.168 검토 R2-3: 받 앞의 띄어 쓴 낱말이 혜택 낱말(할인·적립·쿠폰·포인트·혜택·마일리지·캐시백·사은품)이거나 돈 낱말(환불·환급·보상·처리·취소·…금·…액·돈·전부·일부·나머지·반·금액 꼴
+  // ‘15000원을’·‘만원을’) 밖 목적어(‘할인을’·‘물건을’)면 받은 환불이 아니다(‘환불이 아직 안 되는 호텔 할인을 받아서 80000원’ = 지출/여행, ‘환불 신청했는데 15000원을 받았어’ = 수입 그대로).
+  // 붙여 쓴 금액 꼴(‘15000원받았어’)도 받은 말. 완료 말 바로 뒤가 후·뒤·이후·되면·하면·시면이면 완료가 아니다(‘환불 예정인데 환불 완료 후 받을 금액 15000’ = 구분 되묻기).
   const refundGot = (rest, wait = false) => {
-    for (const got of rest.matchAll(/받(?:았|음|아서)|받은\s?(?=\d|돈|금액)|들어\s?(?:왔|옴|와서)|들어온\s?(?=\d|돈|금액)|입금\s?(?:됐|됨|되었|완료)|환불금?\s?(?:완료(?:됐|됨|되었|했|함)?|됐|됨|되었)(?:어요|어|음|습니다|다|네|고|는데|지만|으니까|으니|요)?(?=[\s\d.,!~…)]|$)(?!\s?(?:\?|예정|예상|전|까지|여부|안|못|대기|요청|신청|문의|처리\s?중|시(?=\s|\d|$)))/g)) {
+    for (const got of rest.matchAll(/받(?:았|음|아서)|받은\s?(?=\d|돈|금액)|들어\s?(?:왔|옴|와서)|들어온\s?(?=\d|돈|금액)|입금\s?(?:됐|됨|되었|완료)|환불금?\s?(?:완료(?:됐|됨|되었|했|함)?|됐|됨|되었)(?:어요|어|음|습니다|다|네|고|는데|지만|으니까|으니|요)?(?=[\s\d.,!~…)]|$)(?!\s?(?:\?|예정|예상|전|까지|여부|안|못|대기|요청|신청|문의|처리\s?중|시(?=\s|\d|$)|후|뒤|이후|되면|하면|시면))/g)) {
       if (!wait && got[0][0] === "환") continue;
       const head = rest.slice(Math.max(0, got.index - 12), got.index);
       if (/(?:^|[^가-힣])(?:못|안)\s?(?:돌려\s?)?$/.test(head) || /(?:문자|통보|연락|안내|메일|메시지|메세지|알림|카톡|전화|답변|답장|회신|통지|공지|거절|거부|확인)\s?(?:을|를|도|만|이|가|로|으로)?\s?$/.test(head)) continue;
-      if (got[0][0] === "받" && /[가-힣]$/.test(head) && !/(?:(?:환불금?|환급금?|돌려|입금|돈)(?:을|를|은|는|도|이|가)?|에서|에게서|한테서|로부터)$/.test(head)) continue;
+      if (got[0][0] === "받" && /[가-힣]$/.test(head) && !/(?:(?:환불금?|환급금?|돌려|입금|돈|[\d일이삼사오육칠팔구십백천만억]원|\d[가-힣]{1,2})(?:을|를|은|는|도|이|가)?|에서|에게서|한테서|로부터)$/.test(head)) continue;
+      if (got[0][0] === "받" && /\s$/.test(head) && (/(?:할인|적립금?|쿠폰|포인트|혜택|마일리지|캐시백|사은품)(?:을|를|은|는|도|만|이|가)?\s$/.test(head) || (/[가-힣A-Za-z](?:을|를)\s$/.test(head) && !/(?:환불|환급|보상|배상|처리|취소|돈|금|액|전부|일부|나머지|(?:^|\s)절?반|[\s\d일이삼사오육칠팔구십백천만억]원|\d[가-힣]{1,2})(?:을|를)\s$/.test(head)))) continue;
       return true;
     }
     return false;
@@ -13238,7 +13244,8 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
   const refundNot = /(?:(?:^|\s|취소)환불금?(?:은|는|이|가|도|을|를)?\s(?:(?:아직도|아직|여전히)\s)?(?:(?:처리|진행|입금)\s?)?(?:불가|안\s?(?:됨|돼|됐|되|된|됩|해\s?(?:줌|줬|줘|준|주)|받|들어)|못\s?(?:받|돌려)|(?:거절|거부)(?:\s?(?:받|당))?)|(?:^|\s)미환불)[가-힣]*/.exec(raw);
   if (refundNot) {
     const rest = raw.slice(refundNot.index + refundNot[0].length);
-    if (refundGot(rest)) return result("income");
+    // V22.9.168 검토 R2-4: 지난 꼴(‘…던’)·따로 선 ‘미환불’ 뒤의 완료 말도 받은 말이다(‘미환불이던 배송비 오늘 환불 완료 3000원’ = 수입/환급, 운영 그대로).
+    if (refundGot(rest, /던$/.test(refundNot[0]) || refundNot[0].includes("미환불"))) return result("income");
     const item = rest.split(/\s+/).some((word) => {
       let from = 0, to = word.length;
       while (from < to && ".,!?~…()[]{}<>\"'‘’“”".includes(word[from])) from += 1;
@@ -13246,7 +13253,8 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
       const one = word.slice(from, to);
       // V22.9.168 검토 R1-4·R1-3: 결제수단 낱말(카드·현금·○○페이 …, 결제·일시불·할부)·상태 서술(상태야·중이야 …)·받은 꼴(‘할인받아서’)·다시 쓴 ‘환불’ 과 완료 말은 산 물건이
       // 아니다(구분 되묻기 — ‘환불 불가 상품 30000’ 은 지출 그대로).
-      return /[가-힣A-Za-z]/.test(one) && !/^(?:(?:(?:신한|현대|삼성|국민|[Kk][Bb]|우리|롯데|하나|농협|[Nn][Hh]|[Bb][Cc]|비씨|카카오|토스)?(?:체크|신용)?카드|체크|신용|현금|계좌(?:이체)?|이체|통장|(?:카카오|네이버|삼성|애플|제로|토스)?페이|카페이|네페|삼페|페이코|토스(?:뱅크)?|카카오뱅크)(?:로|으로|결제|결재|계산|이요|요|임)?|결제|결재|일시불|할부|(?:상태|중)(?:야|이야|임|이에요|예요|에요|입니다|이다|이고|고|인데|이라|이라서|라|라서|여서|이어서|요|이요|이네|네)?|[\d.,일이삼사오육칠팔구십백천만억]*원?(?:이요|요|임|입니다|이에요|예요|정도|쯤|가량|어치|짜리)?|(?:\d{2,4}년)?(?:\d{1,2}월)?(?:\d{1,2}일)?에?|(?:\d{1,3}(?:일|주|주일|달|개월|년)|하루|이틀|사흘|나흘|일주일|열흘|보름)?(?:전|후|뒤)?에?|오늘|어제|그제|그저께|엊그제|내일|모레|아까|방금|지금|지난주|지난달|이번주|이번달|저번주|저번달|지난번|저번|다음주|다음달|못|안|아직|[가-힣]*받(?:았|음|아|은|고|지)\S*|환불금?(?:은|는|이|가|도|을|를|(?:완료|됐|됨|되었)\S*)?|완료\S*|들어(?:왔|옴|와|온)\S*|입금\S*|(?:문자|통보|연락|안내|메일|이메일|메시지|메세지|알림|카톡|전화|답변|답장|회신|통지|공지)(?:을|를|도|만|이|가|로|으로)?)$/.test(one);
+      // V22.9.168 검토 R2-4: 상태 서술 끝말 인데요·(이)네요·(이)고요·(이)거든(요)·(이)래(요)·(이)라고(요)를 더하고(‘환불 안 된 상태인데요 15000’ = 구분 되묻기), ‘중고’ 는 뺀다(물건).
+      return /[가-힣A-Za-z]/.test(one) && !/^(?:(?:(?:신한|현대|삼성|국민|[Kk][Bb]|우리|롯데|하나|농협|[Nn][Hh]|[Bb][Cc]|비씨|카카오|토스)?(?:체크|신용)?카드|체크|신용|현금|계좌(?:이체)?|이체|통장|(?:카카오|네이버|삼성|애플|제로|토스)?페이|카페이|네페|삼페|페이코|토스(?:뱅크)?|카카오뱅크)(?:로|으로|결제|결재|계산|이요|요|임)?|결제|결재|일시불|할부|(?!중고)(?:상태|중)(?:야|이야|임|이에요|예요|에요|입니다|이다|이고|고|이고요|고요|인데|인데요|이라|이라서|라|라서|여서|이어서|요|이요|이네|네|이네요|네요|이거든|이거든요|거든|거든요|이래|이래요|래|래요|이라고|이라고요|라고|라고요)?|[\d.,일이삼사오육칠팔구십백천만억]*원?(?:이요|요|임|입니다|이에요|예요|정도|쯤|가량|어치|짜리)?|(?:\d{2,4}년)?(?:\d{1,2}월)?(?:\d{1,2}일)?에?|(?:\d{1,3}(?:일|주|주일|달|개월|년)|하루|이틀|사흘|나흘|일주일|열흘|보름)?(?:전|후|뒤)?에?|오늘|어제|그제|그저께|엊그제|내일|모레|아까|방금|지금|지난주|지난달|이번주|이번달|저번주|저번달|지난번|저번|다음주|다음달|못|안|아직|[가-힣]*받(?:았|음|아|은|고|지)\S*|환불금?(?:은|는|이|가|도|을|를|(?:완료|됐|됨|되었)\S*)?|완료\S*|들어(?:왔|옴|와|온)\S*|입금\S*|(?:문자|통보|연락|안내|메일|이메일|메시지|메세지|알림|카톡|전화|답변|답장|회신|통지|공지)(?:을|를|도|만|이|가|로|으로)?)$/.test(one);
     });
     return item ? result("expense") : result("income", true, "refund");
   }
@@ -21021,6 +21029,15 @@ function adminImportHeldRowV229159(entry = {}) {
   const typeRead = conflict.amount === "income" ? "지출로" : "수입으로";
   return { row_number: rowNumber, message: `${rowNumber}행: 구분 칸(‘${String(conflict.text || "")}’)은 ${typeRead} 읽히지만 금액이 ${amountSide} 금액 칸에 있어 저장하지 않았습니다. 이 행만 구분이나 금액 칸을 고쳐 따로 올려 주세요.` };
 }
+// V22.9.168 검토 R2-5: 관리자 가져오기도 이 판의 구분 확인 행(typeAskV229168 — 경고 IMPORT_TYPE_ASK_WARNING_V229168 을 단 행, 미리보기에서는 확인 필요로 기본 선택하지 않는 행)을
+// D1 방향 어긋남 행처럼 저장하지 않고 보류 행으로 돌려준다 — 예전에는 구분 칸 없는 ‘2026-12-09,환불 아직,15000’ 을 수입 15,000원으로 바로 저장했다(경고 없음, 카카오는 같은 글을
+// 묻는다). 까닭 글은 이미 있는 글(그 미리보기 경고)을 쓴다 — 행마다의 글은 ‘N행: ’ + 경고, 까닭별 묶음(400)의 까닭은 경고의 첫 문장이다. reason_code "type_ask" 로 D1 행과 나눈다
+// (D1 행의 글·꼴·까닭 묶음은 예전 그대로). 행 id 는 예전처럼 저장 후보 전체의 순서로 정한다(다른 행의 id 는 그대로).
+const ADMIN_IMPORT_TYPE_ASK_REASON_V229168 = IMPORT_TYPE_ASK_WARNING_V229168.slice(0, IMPORT_TYPE_ASK_WARNING_V229168.indexOf("."));
+function adminImportAskRowV229168(entry = {}) {
+  const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0);
+  return { row_number: rowNumber, reason_code: "type_ask", message: `${rowNumber}행: ${IMPORT_TYPE_ASK_WARNING_V229168}` };
+}
 // V22.9.159 (Codex 재검토 — 관리자 보류 행): 저장할 행이 없을 때(400 import_rows_need_review) 까닭별로 행 번호(파일의 줄)를 묶는다 — 방향이 다른 행만이
 // 아니라 해석기가 뺀 행(날짜·금액 오류, 제목·합계 행 등)도 까닭마다 보인다. 예전 글은 ‘방향이 다른 1행뿐’ 이라 함께 빠진 날짜 오류 행을 가렸다.
 const ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159 = "구분 칸과 금액 칸의 수입·지출 방향이 다름";
@@ -21030,7 +21047,11 @@ function adminImportReasonGroupsV229159(heldRows = [], rejected = []) {
     if (!groups.has(code)) groups.set(code, { reason_code: code, reason, rows: [] });
     groups.get(code).rows.push(rowNumber);
   };
-  for (const held of safeArray(heldRows)) add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
+  // V22.9.168 검토 R2-5: 구분 확인 행(reason_code "type_ask")은 따로 묶는다(까닭 = 미리보기 경고의 첫 문장). 그 밖의 보류 행은 예전처럼 방향 다름이다.
+  for (const held of safeArray(heldRows)) {
+    if (held?.reason_code === "type_ask") add("type_ask", ADMIN_IMPORT_TYPE_ASK_REASON_V229168, Number(held?.row_number || 0));
+    else add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
+  }
   for (const item of safeArray(rejected)) add(String(item?.reason_code || "unsupported_row"), String(item?.reason || "제외"), Number(item?.source_location?.start_line || item?.row_number || 0));
   return [...groups.values()];
 }
@@ -21066,10 +21087,12 @@ async function handleAdminImportJson(request, env) {
     // 행 id 를 정하는 방식(원문 전체 + 저장 후보 전체의 순서)은 바탕 동작이라 바꾸지 않는다 — 고친 파일 전체를 다시 올리면 저장한 행이 다시 들어갈 수
     // 있어, 업로드 화면 글은 보류한 행만 고쳐 따로 올리라고 안내한다(web/menu-and-guides.js).
     const heldEntriesV229159 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.type_conflict && entry.row).map((entry) => [entry.row, entry]));
+    // V22.9.168 검토 R2-5: 구분 확인 행(경고 IMPORT_TYPE_ASK_WARNING_V229168 — adminImportAskRowV229168 의 주석)도 저장하지 않고 돌려준다. 해석 결과(rows·accepted)는 바꾸지 않는다.
+    const askEntriesV229168 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.row && !entry.type_conflict && safeArray(entry.row._import_warnings).includes(IMPORT_TYPE_ASK_WARNING_V229168)).map((entry) => [entry.row, entry]));
     const candidates = [];
     for (const parsedRow of safeArray(parsed.rows)) {
       const [clean] = cleanImportedRowsForInsert([parsedRow]);
-      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null });
+      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null, ask: askEntriesV229168.get(parsedRow) || null });
     }
     const cleaned = candidates.map((candidate) => candidate.row);
     if (parsed.analysis_complete === false || cleaned.length > ADMIN_IMPORT_MAX_ROWS) {
@@ -21080,6 +21103,7 @@ async function handleAdminImportJson(request, env) {
     const heldRows = [];
     for (const [index, candidate] of candidates.entries()) {
       if (candidate.held) { heldRows.push(adminImportHeldRowV229159(candidate.held)); continue; }
+      if (candidate.ask) { heldRows.push(adminImportAskRowV229168(candidate.ask)); continue; }
       const row = candidate.row;
       rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
     }
@@ -33919,6 +33943,8 @@ function renderImportTab({ month, households = [], household, defaultHouseholdId
   // V22.9.159 (Codex 처음 검토 18): 업로드 스크립트의 완료 글에 확인이 필요해 저장하지 않은 행(held·held_rows — 구분 칸과 금액 칸의 방향이 다른 행)을 함께 보인다.
   // (Codex 재검토) 보류 행은 행 번호로 보인다(앞 10개 + 나머지 수 — 예전에는 까닭 글 세 개뿐이었다). 보류한 행만 고쳐 따로 올리라고 안내한다 — 행 id 가
   // 원문 전체로 정해져 고친 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있다. 저장할 행이 없을 때(400)는 서버 글이 까닭별 행을 싣는다.
+  // V22.9.168 검토 R2-5: 보류 행에 구분 확인 행(reason_code "type_ask" — import/flexible-import-parser.js adminImportAskRowV229168)이 있으면 까닭 글을 그 행의 미리보기 경고 첫 문장
+  // (‘내용만으로는 수입인지 지출인지 정할 수 없어 확인이 필요합니다.’ — 이미 있는 글)으로 보인다(importHeldWhy). 방향이 다른 행만이면 예전 글 그대로, 둘 다 있으면 두 문장을 잇는다.
   return `<section class="onboardHero"><h3>📥 엑셀/CSV 가져오기</h3><p class="muted">위 ‘가계부’ 칸의 가계부에 올립니다. 다른 가계부에 올리려면 그 칸의 ‘다른 가계부’ 를 누르세요.</p><div class="templateLinks"><a class="btn ghost" href="/admin/import/template.csv">CSV 양식 다운로드</a><a class="btn ghost" href="/admin/import/template.xls">엑셀 양식 다운로드</a></div></section><section class="card"><h3>1. 업로드 대상 가계부</h3><p class="muted" style="margin:0">현재 업로드 대상: <b id="importTargetName">${escapeHtml(selectedHousehold?.name || "선택 안 됨")}</b> — 위 ‘가계부’ 칸의 가계부예요.</p></section><section class="importGrid"><div class="card"><h3>2. 파일 업로드</h3><div class="formField"><label>업로드 기본 지출자</label><select id="importUserId">${importSpenderOptions}</select></div><div class="importDrop"><input id="importFile" type="file" accept=".csv,.txt,.tsv,.xls,.xlsx"/><div class="fileHint">CSV, TXT, TSV는 바로 분석합니다. XLS/XLSX는 브라우저에서 변환을 시도하며, 안 되면 엑셀에서 CSV로 저장 후 업로드하세요.</div></div><h3 style="margin-top:18px">또는 내용 붙여넣기</h3><textarea id="importText" class="importPaste" placeholder="엑셀에서 복사해 붙여넣거나, 자유 형식으로 입력하세요.&#10;예:&#10;2026-06-18,지출,12000,식비,점심,카드&#10;어제 병원 만오천원&#10;수입 300만원 급여"></textarea><div class="onboardActions"><button type="button" onclick="previewImportRows()">미리보기</button><button type="button" onclick="uploadImportRows()">업로드</button><button class="soft" type="button" onclick="clearImportRows()">비우기</button></div><div id="importStatus" class="importStatus" style="margin-top:12px">파일을 선택하거나 내용을 붙여넣은 뒤 미리보기를 누르세요.</div></div><div class="card"><h3>자동 분석 기준</h3><div class="mappingList"><div><b>날짜</b><br/>날짜, 일자, 거래일, 사용일, 승인일, date, 1/1/26</div><div><b>금액</b><br/>금액, 결제금액, 실지출, 지출, 수입, 출금, 입금</div><div><b>분류/내용</b><br/>분류, 카테고리, 내용, 메모, 적요, 사용처, 가맹점</div><div><b>결제수단</b><br/>카드, 현금, 계좌, 결제수단, payment</div></div><p class="muted">분류가 비어 있으면 기존 카카오 입력 분석 규칙으로 자동 분류합니다.</p></div></section><section class="card"><h3>업로드 미리보기</h3><div id="importPreview" class="importPreview"><div class="empty">아직 미리보기 데이터가 없습니다.</div></div></section><script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script><script>
 window.__IMPORT_HOUSEHOLD_ID__=${JSON.stringify(effectiveHouseholdId)};
 function setImportStatus(msg, cls){var el=document.getElementById('importStatus');if(!el)return;el.className='importStatus '+(cls||'');el.textContent=msg;}
@@ -33929,8 +33955,9 @@ function localPreviewRows(text){var lines=guessLines(text);var rows=[];for(var i
 function renderImportPreview(text){var rows=localPreviewRows(text);if(!rows.length){document.getElementById('importPreview').innerHTML='<div class="empty">읽을 데이터가 없습니다.</div>';return;}var html='<table><tbody>';for(var i=0;i<Math.min(rows.length,30);i++){html+='<tr>'+rows[i].slice(0,8).map(function(c){return '<td>'+String(c||'').replace(/[&<>]/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[m];})+'</td>';}).join('')+'</tr>';}html+='</tbody></table>';document.getElementById('importPreview').innerHTML=html;setImportStatus('미리보기 '+rows.length+'행을 읽었습니다. 업로드 전 날짜/금액 열이 잘 보이는지 확인하세요.','ok');}
 function previewImportRows(){renderImportPreview(document.getElementById('importText').value);}
 function getImportHouseholdId(){var sel=document.getElementById('importHouseholdSelect');return (sel&&sel.value)||window.__IMPORT_HOUSEHOLD_ID__||'';}
+function importHeldWhy(rows){var list=rows||[];var ask=list.some(function(h){return h&&h.reason_code==='type_ask';});var other=!ask||list.some(function(h){return !(h&&h.reason_code==='type_ask');});return (other?'구분 칸과 금액 칸의 수입·지출 방향이 달라요. ':'')+(ask?'내용만으로는 수입인지 지출인지 정할 수 없어 확인이 필요합니다. ':'');}
 function importHeldRowList(rows,total){var nums=(rows||[]).map(function(h){return Number(h&&h.row_number)||0;}).filter(function(n){return n>0;});var shown=nums.slice(0,10);var count=Math.max(Number(total)||0,nums.length);return shown.map(function(n){return n+'행';}).join(', ')+(count>shown.length?' 외 '+(count-shown.length)+'건':'');}
-async function uploadImportRows(){var raw=document.getElementById('importText').value;var householdId=getImportHouseholdId();if(!householdId){setImportStatus('업로드할 가계부를 먼저 선택하세요. 상단의 가계부 선택 후 다시 시도하세요.','err');return;}if(!raw.trim()){setImportStatus('업로드할 내용이 없습니다.','err');return;}setImportStatus('업로드 중입니다...','');try{var res=await fetch('/admin/import/json',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({household_id:householdId,user_id:(document.getElementById('importUserId')?document.getElementById('importUserId').value:''),raw_text:raw})});var text=await res.text();var data=null;try{data=JSON.parse(text);}catch(parseErr){var head=String(text||'').slice(0,80).replace(/\s+/g,' ');throw new Error(res.status===401?'로그인 세션이 만료되었습니다. 새로고침 후 다시 로그인하세요.':'서버가 JSON이 아닌 응답을 보냈습니다: '+head);}if(!res.ok||!data.ok)throw new Error((data&&(data.message||data.error))||('서버 오류 HTTP '+res.status));setImportStatus('업로드 완료: '+data.inserted+'건 저장, '+data.skipped+'건 제외'+(data.held?' · 확인이 필요해 저장하지 않은 행 '+data.held+'건('+importHeldRowList(data.held_rows,data.held)+') — 구분 칸과 금액 칸의 수입·지출 방향이 달라요. 보류된 행만 고쳐서 따로 올려 주세요. 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있어요.':'')+(data.date_samples&&data.date_samples.length?' · 날짜 예시: '+data.date_samples.join(', '):''),'ok');}catch(e){setImportStatus('업로드 실패: '+(e.message||e),'err');}}
+async function uploadImportRows(){var raw=document.getElementById('importText').value;var householdId=getImportHouseholdId();if(!householdId){setImportStatus('업로드할 가계부를 먼저 선택하세요. 상단의 가계부 선택 후 다시 시도하세요.','err');return;}if(!raw.trim()){setImportStatus('업로드할 내용이 없습니다.','err');return;}setImportStatus('업로드 중입니다...','');try{var res=await fetch('/admin/import/json',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({household_id:householdId,user_id:(document.getElementById('importUserId')?document.getElementById('importUserId').value:''),raw_text:raw})});var text=await res.text();var data=null;try{data=JSON.parse(text);}catch(parseErr){var head=String(text||'').slice(0,80).replace(/\s+/g,' ');throw new Error(res.status===401?'로그인 세션이 만료되었습니다. 새로고침 후 다시 로그인하세요.':'서버가 JSON이 아닌 응답을 보냈습니다: '+head);}if(!res.ok||!data.ok)throw new Error((data&&(data.message||data.error))||('서버 오류 HTTP '+res.status));setImportStatus('업로드 완료: '+data.inserted+'건 저장, '+data.skipped+'건 제외'+(data.held?' · 확인이 필요해 저장하지 않은 행 '+data.held+'건('+importHeldRowList(data.held_rows,data.held)+') — '+importHeldWhy(data.held_rows)+'보류된 행만 고쳐서 따로 올려 주세요. 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있어요.':'')+(data.date_samples&&data.date_samples.length?' · 날짜 예시: '+data.date_samples.join(', '):''),'ok');}catch(e){setImportStatus('업로드 실패: '+(e.message||e),'err');}}
 function decodeImportBytes(bytes){if(bytes[0]===0xff&&bytes[1]===0xfe)return {text:new TextDecoder('utf-16le').decode(bytes),label:'UTF-16'};if(bytes[0]===0xfe&&bytes[1]===0xff)return {text:new TextDecoder('utf-16be').decode(bytes),label:'UTF-16'};try{return {text:new TextDecoder('utf-8',{fatal:true}).decode(bytes),label:''};}catch(_){}try{return {text:new TextDecoder('euc-kr').decode(bytes),label:'CP949(한글 윈도우)'};}catch(_){}return {text:new TextDecoder('utf-8').decode(bytes),label:''};}
 document.getElementById('importFile').addEventListener('change',function(ev){var file=ev.target.files&&ev.target.files[0];if(!file)return;var name=(file.name||'').toLowerCase();if(/\\.xlsx?$/.test(name)){var reader=new FileReader();reader.onload=function(e){try{if(!window.XLSX)throw new Error('엑셀 변환 라이브러리를 불러오지 못했습니다. CSV로 저장 후 다시 업로드하세요.');var wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellDates:false});var ws=wb.Sheets[wb.SheetNames[0]];var csv=XLSX.utils.sheet_to_csv(ws,{rawNumbers:false});document.getElementById('importText').value=csv;renderImportPreview(csv);}catch(err){setImportStatus(err.message||String(err),'err');}};reader.readAsArrayBuffer(file);}else{var r=new FileReader();r.onload=function(e){var decoded=decodeImportBytes(new Uint8Array(e.target.result));document.getElementById('importText').value=decoded.text;renderImportPreview(decoded.text);if(decoded.label){var st=document.getElementById('importStatus');setImportStatus(decoded.label+' 형식으로 저장된 파일을 읽었습니다. '+(st?st.textContent:''),'ok');}};r.readAsArrayBuffer(file);}});
 </script>`;
@@ -80657,8 +80684,13 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // 오늘 총 결제금액 27000원 카드’)이 한 건으로 저장됐다(운영 할인 되묻기). 남은 꼴(앞 건 하나·제 날짜·결제수단이 붙은 끝 조각)은 저장 직전 안전망(kakao/request-guards.js —
   // 할인 되묻기·합계 끝말·합계 낱말만 든 메모)이 되묻는다. totalWord 는 그대로 둔다(안전망 사본 KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 과 글자가 같다).
   const spacedTotalV229168 = /^(?:총\s금액|총\s비용|총\s결제\s?금액|합계\s금액)(?:은|는|이|가|을|를)?$/;
+  // V22.9.168 검토 R2-1: 글에 할인·쿠폰·포인트·적립·마일리지·기프티콘·캐시백·실결제(실제 결제) 말이나 외화 말(달러·엔화·유로·위안·USD·JPY·EUR·CNY·GBP·$€¥£ — 위 AB_SMS_COMPLEX_V229122 의
+  // 외화 말과 같다)이 있으면 띄어 쓴 다섯 말은 앞 건이 둘 이상이어도 빼지 않는다(운영 그대로). 빼면 저장 직전 안전망의 할인 판정(낸 돈 표지 금액과 할인가 금액이 둘 다 기록으로
+  // 읽혔는가)이 낸 돈 금액을 못 봐 ‘할인가 20000원, 배송비 7000원, 총 결제금액 27000원, 실결제 0원’·‘달러 할인가 300, 커피 500 총 결제금액 800’ 이 두 건으로 저장됐다(운영 할인
+  // 되묻기). 그런 말이 없는 글(‘커피 3000 빵 5000 총 금액 8000’)은 R1-1 그대로 두 건이다.
+  const spacedKeepV229168 = /할인|쿠폰|포인트|적립|마일리지|기프티콘|캐시백|실결제|실제\s?결제|USD|JPY|EUR|CNY|GBP|[$€¥£]|달러|엔화|유로|위안/i;
   const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
-  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !(before.length < 2 && spacedTotalV229168.test(last.memo)) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !(spacedTotalV229168.test(last.memo) && (before.length < 2 || spacedKeepV229168.test(text))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지

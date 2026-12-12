@@ -278,8 +278,13 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // 오늘 총 결제금액 27000원 카드’)이 한 건으로 저장됐다(운영 할인 되묻기). 남은 꼴(앞 건 하나·제 날짜·결제수단이 붙은 끝 조각)은 저장 직전 안전망(kakao/request-guards.js —
   // 할인 되묻기·합계 끝말·합계 낱말만 든 메모)이 되묻는다. totalWord 는 그대로 둔다(안전망 사본 KAKAO_GUARD_TOTAL_TAIL_WORD_V229166 과 글자가 같다).
   const spacedTotalV229168 = /^(?:총\s금액|총\s비용|총\s결제\s?금액|합계\s금액)(?:은|는|이|가|을|를)?$/;
+  // V22.9.168 검토 R2-1: 글에 할인·쿠폰·포인트·적립·마일리지·기프티콘·캐시백·실결제(실제 결제) 말이나 외화 말(달러·엔화·유로·위안·USD·JPY·EUR·CNY·GBP·$€¥£ — 위 AB_SMS_COMPLEX_V229122 의
+  // 외화 말과 같다)이 있으면 띄어 쓴 다섯 말은 앞 건이 둘 이상이어도 빼지 않는다(운영 그대로). 빼면 저장 직전 안전망의 할인 판정(낸 돈 표지 금액과 할인가 금액이 둘 다 기록으로
+  // 읽혔는가)이 낸 돈 금액을 못 봐 ‘할인가 20000원, 배송비 7000원, 총 결제금액 27000원, 실결제 0원’·‘달러 할인가 300, 커피 500 총 결제금액 800’ 이 두 건으로 저장됐다(운영 할인
+  // 되묻기). 그런 말이 없는 글(‘커피 3000 빵 5000 총 금액 8000’)은 R1-1 그대로 두 건이다.
+  const spacedKeepV229168 = /할인|쿠폰|포인트|적립|마일리지|기프티콘|캐시백|실결제|실제\s?결제|USD|JPY|EUR|CNY|GBP|[$€¥£]|달러|엔화|유로|위안/i;
   const oldTail = !!last && (/^(?:총|합|합계|총합|총액|총계|총금액|총합계|총비용|도합|토탈)(?:은|는|이|가|을|를)?$/.test(last.memo) || (before.length > 1 && /^(?:전체|모두|전부|합쳐서|다\s?해서)$/.test(last.memo)));
-  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !(before.length < 2 && spacedTotalV229168.test(last.memo)) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
+  if (before.length && (oldTail || !tailOwn) && (totalWord.test(last.memo) || equalTotal || (before.length > 1 && allWord.test(last.memo))) && !(spacedTotalV229168.test(last.memo) && (before.length < 2 || spacedKeepV229168.test(text))) && !before.some((row) => totalWord.test(row.memo) || allWord.test(row.memo)) && last.amount === before.reduce((sum, row) => sum + row.amount, 0)) out.pop();
   const joined = kakaoJoinedPieceRecordV229165(out, dropped, text, original, entityGiven);
   if (joined) return joined;
   // V22.9.165 Codex 재검토 R2-K6: 한 줄 글에서 버린 조각(금액이 없거나 읽지 못한 조각 — ‘어제는 운동하고 물 1500’ 의 ‘어제는 운동’)을 목록에 남긴다(droppedV229165 — 저장하지

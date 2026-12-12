@@ -18,6 +18,10 @@
 //      가져오기는 구분을 정하지 못한 행을 확인 필요로)·R1-6(밑줄·라틴 글자 바로 뒤의 단위 붙은 수도 금액 후보가 아니다 — 바탕 그대로)·R1-19(시간은 짧은 글 대비 비율).
 //  재검토(Codex 재검토 — 카톡 갈래 K2): R2-6~R2-10(아래 R2 표)·R2-11(답 뒤 appUserId 진단)·R2-12(늦은 답의 차례)·R2-13(b)(긴 글의 의도 찾기)·R2-V1(모듈 절의 시계)·
 //      R2-V2(되묻기 DB 호출 총수)·R2-V3(방 예문을 보인 글 그대로 보내기).
+//  재검토(Codex 재검토 — W 갈래): R2-1(할인·쿠폰·포인트·적립·마일리지·기프티콘·캐시백·실결제 말이나 외화 말이 든 글은 띄어 쓴 합계 말을 빼지 않는다 — 운영처럼 할인·총액 되묻기)·
+//      R2-2(쉼표 자릿수 금액 바로 뒤 소수 다섯째 자리 이상도 소수 상한 조각 — 글 전체 금액 없음)·R2-3(받 앞의 혜택 낱말·돈 낱말 밖 목적어는 받은 환불이 아니다, 완료 말 바로 뒤의
+//      후·뒤·이후·되면·하면·시면은 완료가 아니다)·R2-4(지난 꼴 부정·따로 선 ‘미환불’ 뒤의 완료 말 = 수입, 상태 서술 끝말 더함, ‘중고’ 는 물건)·R2-5(관리자 가져오기도 구분 확인 행은
+//      저장하지 않고 보류 행·까닭으로 돌려준다 — 맞는 행의 저장·행 id 와 방향 다른 행의 글은 그대로).
 // DB 호출: 구분 되묻기(T1)·긴 글(T5)은 0(T1 은 바탕이 같은 글을 저장했다 — 1:1·방 13, 표가 없는 모드 12. T5 는 바탕이 해석 뒤 되묻기 6~7), 저장 직전 안전망의 되묻기(T2·T3·T4)는
 // 1:1 3·방 6(분류 표가 없다는 기억이 있을 때)·7(없을 때 — 분류 표 읽기 1)로 총수가 정해지고(R2-V2)
 // 쓰기 0 — 같은 장면의 한 건 저장보다 늘 적다. 웹 저장 막음(T1)은 2(바탕은 저장 10, 표가 없는 모드 9).
@@ -268,6 +272,35 @@ const R1_TYPE_KEEP = [["환불이 아직 안 되는 호텔 할인받아서 80000
 // R1-6: 라틴 글자·밑줄 바로 뒤의 단위 붙은 수(‘할인_20%’)도 금액 후보에서 뺀다(바탕 그대로 — 한 자리 금액 막음이 선다).
 const R1_UNIT_SPANS = [["할인_20% 커피 7", [7]], ["_20% 커피 7", [7]], ["할인_20%커피 7", [7]], ["a20% 커피 4500원", [4500]], ["abc_5명 커피 5000", [5000]], ["할인 20% 커피 4500원", [4500]],
   ["커피 3잔 12000원", [12000]]];
+// V22.9.168 검토(Codex 재검토 — W 갈래)의 문장 표.
+// R2-1: 할인·쿠폰·포인트·적립·마일리지·기프티콘·캐시백·실결제(실제 결제) 말이나 외화 말(달러·엔화 …)이 든 글은 띄어 쓴 합계 말을 앞 건이 둘 이상이어도 빼지 않는다 — 해석 행은 합계 말까지
+//       그대로이고 저장 직전 안전망이 운영처럼 되묻는다(할인 글 = 할인 되묻기 — 재검토 때 cdb88ef0 은 두 건 저장, 합계 글 = 총액 되묻기 — 운영은 합계까지 세 건). 그런 말이 없는 합계 글은
+//       R1-1 그대로 앞 건만(R2_TOTAL_TWO — ‘주문금액’ 의 ‘금액’ 같은 낱말은 남김 말이 아니다).
+const R2_DISCOUNT_ASK = [["할인가 20000원, 배송비 7000원, 총 결제금액 27000원, 실결제 0원", [20000, 7000, 27000]], ["달러 할인가 300, 커피 500 총 결제금액 800", [300, 500, 800]],
+  ["할인가 20000원 배송비 7000원 총 결제금액 27000원", [20000, 7000, 27000]], ["할인가 20000원, 배송비 7000원, 총 결제 금액 27000원", [20000, 7000, 27000]],
+  ["할인된 금액 20000원 배송비 7000원 총 결제금액 27000원", [20000, 7000, 27000]]];
+const R2_TOTAL_ASK = [["할인가 20000원, 배송비 7000원, 총 금액 27000원", [20000, 7000, 27000]], ["엔화 커피 300 빵 500 총 금액 800", [300, 500, 800]]];
+const R2_TOTAL_TWO = [["점심 8000 커피 4500 총 결제 금액은 12500", [8000, 4500]], ["주문금액 25000 배달팁 3000 총 결제금액 28000", [25000, 3000]], ["커피 3000원 빵 5000원 총 금액 8000원", [3000, 5000]]];
+// R2-2: 쉼표 자릿수 금액 바로 뒤의 소수 다섯째 자리 이상(‘25,000.00000원’)도 소수 상한을 넘은 조각이다 — 글 전체 금액 없음(R1-2 의 한 조각 글 ‘할인가 2.50000만원’ 과 같은 답 — 운영은
+//       정가·커피 한 건 저장). 넷째 자리까지(‘1,234.5678원’ — 그 조각은 예전처럼 금액이 아니다)와 소수 없는 쉼표 금액은 그대로(넓히지 않음).
+const R2_DECIMAL_NONE = ["정가 28000원, 할인가 25,000.00000원", "정가 28,000원, 할인가 25,000.00000원", "커피 4500원, 빵 1,000.00000원", "커피 4500원, 빵 1,234.56789원", "커피 4500원 빵 1,000.000001원"];
+const R2_DECIMAL_KEEP = [["커피 4500원, 빵 1,234.5678원", [4500]], ["커피 4,500원, 빵 3,000원", [4500, 3000]], ["커피 12,000원 빵 3,000원", [12000, 3000]]];
+// R2-3: 받 앞의 띄어 쓴 낱말이 혜택 낱말(할인·적립(금)·쿠폰·포인트·혜택·마일리지·캐시백·사은품 + 토씨)이거나 돈 낱말(환불·환급·보상·배상·처리·취소·돈·…금·…액·전부·일부·나머지·
+//       (절)반·금액 꼴 ‘15000원을’·‘만 원을’·‘15달러를’) 밖의 목적어(‘할인을·물건을·택배를’)면 받은 환불이 아니다 — 돈을 받은 글은 운영 그대로 수입(‘환불 신청했는데 15000원을 받았어’·
+//       ‘보증금을’·‘카드 취소를’, 붙여 쓴 ‘15000원받았어’). 맺는 완료 말 바로 뒤가 후·뒤·이후·되면·하면·시면이면 완료가 아니다(앞날 조건 — 운영 그대로 구분 되묻기).
+// R2-4: 지난 꼴 부정(‘…던’)·따로 선 ‘미환불’ 뒤의 맺는 완료 말은 받은 말 = 수입(대기 뒤 완료와 같은 규칙 — R1-3). 상태 서술 끝말에 인데요·(이)네요·(이)고요·(이)거든(요)·(이)래(요)·
+//       (이)라고(요)를 더한다(구분 되묻기). ‘중고’ 는 상태 서술(‘중’)이 아니다(물건 — ‘환불 불가 중고 30000’ = 지출, 운영 그대로).
+const R2_TYPE_ASK = [["환불 예정인데 환불 완료 후 받을 금액 15000", 15000], ["환불 예정인데 환불 완료 뒤 15000", 15000], ["환불 예정인데 환불 완료 이후 15000", 15000],
+  ["환불 예정인데 환불 완료 되면 15000", 15000], ["환불 예정인데 환불 완료 하면 15000", 15000], ["환불 예정인데 환불 완료 시면 15000", 15000],
+  ["환불 신청했는데 포인트를 받았어 3000", 3000], ["환불 신청했는데 할인도 받았어 3000", 3000], ["환불 신청했는데 쿠폰 받았어 3000", 3000], ["환불 신청했는데 물건을 받았어 30000", 30000],
+  ["환불 신청했는데 택배를 받았어 15000", 15000], ["환불 안 된 상태인데요 15000", 15000], ["환불 안 된 상태네요 15000", 15000], ["환불 안 된 상태이고요 15000", 15000], ["환불 못 받은 상태이거든요 15000", 15000],
+  ["환불 안 된 상태래요 15000", 15000], ["환불 안 된 상태라고 15000", 15000], ["환불 안 들어온 중이네요 15000", 15000]];
+const R2_TYPE_KEEP = [["환불이 아직 안 되는 호텔 할인을 받아서 80000원", "지출|여행|80000"], ["환불이 아직 안 되는 호텔 할인 받아서 80000원", "지출|여행|80000"],
+  ["환불 처리 중이었는데 오늘 받았어 15000", "수입|환급|15000"], ["환불 신청했는데 돈을 받았어 15000", "수입|환급|15000"], ["환불 신청했는데 환불금을 받았어 15000", "수입|환급|15000"],
+  ["환불 신청 후 환불 완료 15000", "수입|환급|15000"], ["미환불이던 배송비 오늘 환불 완료 3000원", "수입|환급|3000"], ["미환불 배송비 오늘 환불 완료 3000원", "수입|환급|3000"],
+  ["환불 안 되던 거 환불됐어 15000", "수입|환급|15000"], ["환불이 안 됐던 거 오늘 환불 완료 15000", "수입|환급|15000"], ["환불 불가 중고 30000", "지출|기타지출|30000"],
+  ["환불 안 된 상태인데요 상품 30000", "지출|기타지출|30000"], ["환불 신청했는데 15000원을 받았어", "수입|환급|15000"], ["환불 처리 중인데 15000원받았어", "수입|환급|15000"],
+  ["환불 신청했는데 보증금을 받았어 50000", "수입|환급|50000"], ["환불 신청했는데 카드 취소를 받았어 15000", "수입|환급|15000"], ["환불 안 됐는데 15000원을 받았어", "수입|환급|15000"]];
 // R1-19: 시간 비교의 짧은 글 묶음
 const SHORT_TEXTS = ["커피 4500원", "점심 12000원 국민카드", "택시 8000", "마트 3만원 삼성페이", "월급 250만원", "커피 1.2345만원", "할인 20% 커피 4500원", "어제 김밥 3000 떡볶이 5000"];
 // ── T1 해석(모듈)·T5 금액 조각(모듈) ─────────────────────────────────────────────────────────────
@@ -299,6 +332,21 @@ await run("T1·T5 해석(모듈)", async () => {
   }
   // V22.9.168 검토 R1-6: 밑줄·라틴 글자 뒤의 단위 붙은 수도 금액 후보가 아니다
   for (const [text, want] of R1_UNIT_SPANS) check(() => eq(amounts(text), want, `R1-6 ‘${text}’ 금액 후보`), "R1-6 모듈");
+  // V22.9.168 검토 R2-1: 할인·포인트·외화 말이 든 글은 띄어 쓴 합계 말까지 해석 행 그대로(안전망이 운영처럼 되묻는다), 그런 말이 없는 합계 글은 앞 건만.
+  for (const [text, want] of [...R2_DISCOUNT_ASK, ...R2_TOTAL_ASK]) check(() => eq(parseMultipleTransactions(text, {}).map((row) => row.amount), want, `R2-1 해석기 ‘${text}’ = 합계 말까지 그대로`), "R2-1 모듈");
+  for (const [text, want] of R2_TOTAL_TWO) check(() => eq(parseMultipleTransactions(text, {}).map((row) => row.amount), want, `R2-1 해석기 ‘${text}’ = 앞 건만(R1-1 그대로)`), "R2-1 모듈");
+  // V22.9.168 검토 R2-2: 쉼표 자릿수 금액 + 소수 다섯째 자리 이상 = 표지 단 빈 목록(글 전체 금액 없음 — 기록 없음·까닭 없음), 넷째 자리까지·소수 없는 쉼표 금액은 그대로.
+  for (const text of R2_DECIMAL_NONE) {
+    const spans = moneyTokenSpans(text), parsed = parseMultipleTransactions(text, {});
+    check(() => eq([spans.length, spans.decimalCapV229168 === true, parsed.length, parsed.blocked ?? null, parsed.unread ?? null], [0, true, 0, null, null], `R2-2 ‘${text}’ = 금액 없음(표지)·기록 없음`), "R2-2 모듈");
+  }
+  for (const [text, want] of R2_DECIMAL_KEEP) check(() => eq([amounts(text), parseMultipleTransactions(text, {}).map((row) => row.amount)], [want, want], `R2-2 그대로 ‘${text}’`), "R2-2 모듈");
+  // V22.9.168 검토 R2-3·R2-4: 공용 구분 판정
+  for (const [text] of R2_TYPE_ASK) check(() => eq((transactionTypeFromText(normalizeInputText(text), [], { detail: true }) || {}).reason ?? "", "refund", `R2-3·4 ‘${text}’ 구분 판정 = 환불 되묻기`), "R2-3·4 모듈");
+  for (const [text, want] of R2_TYPE_KEEP) {
+    const detail = transactionTypeFromText(normalizeInputText(text), [], { detail: true }) || {};
+    check(() => eq([detail.reason ?? "", !!detail.ambiguous, detail.type], ["", false, want.startsWith("수입") ? "income" : "expense"], `R2-3·4 그대로 ‘${text}’ = ${want.split("|")[0]}`), "R2-3·4 모듈");
+  }
   // 긴 숫자 줄: 예전에는 자리마다 줄 끝까지 다시 읽어 2만 자리에서 금액 판정 1초·해석 3초 넘게 걸렸다(이 판 ~1 ms·~10 ms). 결과(금액 없음·기록 없음)는 그대로 단언한다.
   // V22.9.168 검토 R1-19: 시간은 같은 프로세스에서 잰 짧은 글 묶음(금액 판정 200번·해석 20번 — 다섯 번 중 가장 빠른 값)에 견준 비율로 본다(기계 부하에 흔들리던 절대 문턱 250 ms·1,000 ms 를
   // 거둠). 이 판의 비율은 금액 판정 1 안팎·해석 2 안팎이고 바탕은 130~600 이다 — 문턱은 넉넉히 금액 판정 20배·해석 40배(짧은 글 묶음이 아주 빠르면 30 ms·150 ms 까지는 둔다).
@@ -358,9 +406,29 @@ await bothPlaces("R1-3·5 그대로", R1_TYPE_KEEP, async (fx, { where, room, it
   check(() => eq(reply.added.map((row) => `${row.type}|${row.category}|${row.amount}`), [want], `R1-3·5 그대로 [${where}] ‘${text}’ 한 건(${view(reply.added)})`), "R1-3·5 그대로");
   check(() => ok(reply.calls <= saveCalls, `R1-3·5 그대로 [${where}] ‘${text}’: DB 호출 ${reply.calls} ≤ 한 건 저장 ${saveCalls}`), "R1-3·5 그대로");
 });
+// ── V22.9.168 검토 R2-3·R2-4 카카오(받은 말 앞 낱말·완료 말 뒤 앞날 조건·지난 꼴 부정·상태 서술 끝말) ───────────────────────────
+await bothPlaces("R2-3·4 구분 되묻기", R2_TYPE_ASK, async (fx, { where, room, item: [text, amount], reset }) => {
+  const label = `R2-3·4 [${where}] ‘${text}’`;
+  const reply = await say(fx, text, { room });
+  nothingSaved(reply, label);
+  check(() => eq([reply.first, reply.calls], [MIXED_HEAD, 0], `${label}: 구분 되묻기·DB 호출 0`), label);
+  for (const word of ["지출", "수입"]) {
+    reset();
+    const sent = await say(fx, `${word} ${text}`, { room });
+    check(() => eq(sent.added.map((row) => `${row.type}|${row.amount}`), [`${word}|${amount}`], `${label}: ‘${word} …’ 로 다시 보내면 ${word} 한 건`), label);
+  }
+});
+// 운영이 되묻던 지난 꼴 부정 + 완료 말(‘환불이 안 됐던 거 오늘 환불 완료’)은 이제 수입 한 건 — DB 호출은 같은 장면의 한 건 저장과 같은 길이다(되묻기 3·6 → 저장).
+await bothPlaces("R2-3·4 그대로", R2_TYPE_KEEP, async (fx, { where, room, item: [text, want], saveCalls }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(reply.added.map((row) => `${row.type}|${row.category}|${row.amount}`), [want], `R2-3·4 그대로 [${where}] ‘${text}’ 한 건(${view(reply.added)})`), "R2-3·4 그대로");
+  check(() => ok(reply.calls <= saveCalls, `R2-3·4 그대로 [${where}] ‘${text}’: DB 호출 ${reply.calls} ≤ 한 건 저장 ${saveCalls}`), "R2-3·4 그대로");
+});
 
 // ── V22.9.168 검토 R1-2·R1-6 카카오(소수 상한 조각이 든 여러 건 글·밑줄 뒤 단위 붙은 수) ──────────────────────────────────
-await bothPlaces("R1-2 소수 상한 조각", [...R1_DECIMAL_NONE.map((t) => ["none", t]), ...R1_DECIMAL_KEEP.map(([t, w]) => ["keep", t, w])],
+// V22.9.168 검토 R2-2: 쉼표 자릿수 금액 + 소수 다섯째 자리 이상(R2_DECIMAL_NONE)도 같은 답(운영은 정가·커피 한 건 저장 — DB 12 → 1:1 6·방 7), 소수 없는 쉼표 금액은 그대로.
+await bothPlaces("R1-2 소수 상한 조각", [...R1_DECIMAL_NONE.map((t) => ["none", t]), ...R1_DECIMAL_KEEP.map(([t, w]) => ["keep", t, w]), ...R2_DECIMAL_NONE.map((t) => ["none", t]),
+  ...R2_DECIMAL_KEEP.slice(1).map(([t, w]) => ["keep", t, w])],
   async (fx, { where, room, item: [kind, text, want], reset }) => {
     const label = `R1-2 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
     if (kind === "keep") {
@@ -381,8 +449,9 @@ await bothPlaces("R1-6 밑줄 뒤 단위 붙은 수", ["할인_20% 커피 7", "_
   check(() => ok(reply.first.startsWith("금액이 7원으로 읽혀 저장하지 않았어요."), `${label}: 한 자리 금액 되묻기(바탕 그대로 — ${reply.first.slice(0, 30)})`), label);
 });
 // ── T2 카카오 ───────────────────────────────────────────────────────────────────────────────────
+// V22.9.168 검토 R2-1: 할인·외화 말이 든 글(R2_DISCOUNT_ASK = 운영 그대로 할인 되묻기, R2_TOTAL_ASK = 총액 되묻기 — 운영은 합계까지 세 건)과 그런 말이 없는 합계 글(R2_TOTAL_TWO = 앞 건만).
 await bothPlaces("T2 띄어 쓴 합계 말", [...T2_TWO.map((t) => ["two", t]), ...T2_ASK.map((t) => ["ask", t]), ...T2_KEEP.map(([t, w]) => ["keep", t, w]), ...R1_TOTAL_ASK.map(([t]) => ["ask", t]), ...R1_DISCOUNT_ASK.map(([t]) => ["keepAsk", t, DISCOUNT_HEAD]),
-  ...T2_KEEP_ASK.map(([t, h]) => ["keepAsk", t, h])],
+  ...T2_KEEP_ASK.map(([t, h]) => ["keepAsk", t, h]), ...R2_DISCOUNT_ASK.map(([t]) => ["keepAsk", t, DISCOUNT_HEAD]), ...R2_TOTAL_ASK.map(([t]) => ["ask", t]), ...R2_TOTAL_TWO.map(([t, w]) => ["keep", t, w])],
   async (fx, { where, room, item: [kind, text, want], saveCalls }) => {
     const label = `T2 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
     const reply = await say(fx, text, { room });
@@ -486,9 +555,9 @@ await bothPlaces("R1-18 구분 되묻기 예문(같은 상태)", ["환불 처리
 //        든 글은 동사 + 사려는 말·‘쓸 예정’·‘살 예정’ 도) 앞 거래의 끝이다 — 그 거래에 끝난 기록 서술어가 없으면 계획 안내(운영·cdb88ef0 은 저장). 다른 낱말이 든 덧말(‘다음엔 케이크 사려고 해’)·
 //        돈을 쓰지 않는 동사(오늘 기록의 ‘먹으려고 해’)·끝난 기록 서술어가 든 거래(‘빵 5000원 샀어⏎사려는데’)는 그대로.
 //  R2-10 ‘계획’ 뒤 조사 ‘이’ 가 한글 수의 첫 자리(‘이천만원’·‘이십만원’ — 빈칸 하나 건너도)이면 계획 금액이다 — 계획 안내(운영·cdb88ef0 은 2,000만 원·20만 원 저장).
-const R2_TOTAL_ASK = ["커피 3000원 빵 5000원 청구 비용 8000원", "커피 3000원 빵 5000원 청구비용 8000원", "커피 3000원 빵 5000원 청구 가격 8000원", "커피 3000원\n빵 5000원\n청구 비용 8000원",
+const R2_BILL_ASK = ["커피 3000원 빵 5000원 청구 비용 8000원", "커피 3000원 빵 5000원 청구비용 8000원", "커피 3000원 빵 5000원 청구 가격 8000원", "커피 3000원\n빵 5000원\n청구 비용 8000원",
   "커피 3000원 빵 5000원 청구 비용 8000원 카드"];
-const R2_TOTAL_KEEP = [["어제 카드 청구금액 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]], ["어제 카드 청구 비용 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]],
+const R2_BILL_KEEP = [["어제 카드 청구금액 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]], ["어제 카드 청구 비용 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]],
   ["커피 3000 빵 5000 청구 비용 9000", [`${TODAY}|3000`, `${TODAY}|5000`, `${TODAY}|9000`]], ["어제 커피 3000원 오늘 빵 5000원 청구 비용 8000원", ["2026-12-08|3000", `${TODAY}|5000`, "2026-12-08|8000"]],
   ["관리비 청구 비용 187000", [`${TODAY}|187000`]], ["청구 가격 12000", [`${TODAY}|12000`]]];
 const R2_GUARD_ASK = [
@@ -521,7 +590,7 @@ const R2_GUARD_KEEP = [
   ["빵 5000원 샀어\n사려는데", [[TODAY, 5000]]], ["커피 4500원 친구랑\n빵 5000원", [[TODAY, 4500], [TODAY, 5000]]], ["점심 9000원 회사 동료랑\n커피 4500원", [[TODAY, 9000], [TODAY, 4500]]],
   // R2-10 의 그대로
   ["여행 계획 이백만원 들었어", [[TODAY, 2000000]]], ["여행 계획 이천만원 썼어", [[TODAY, 20000000]]]];
-await bothPlaces("R2-6 청구 합계 말", [...R2_TOTAL_ASK.map((t) => ["ask", t]), ...R2_TOTAL_KEEP.map(([t, want]) => ["keep", t, want])], async (fx, { where, room, item: [kind, text, want], saveCalls }) => {
+await bothPlaces("R2-6 청구 합계 말", [...R2_BILL_ASK.map((t) => ["ask", t]), ...R2_BILL_KEEP.map(([t, want]) => ["keep", t, want])], async (fx, { where, room, item: [kind, text, want], saveCalls }) => {
   const label = `R2-6 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
   const reply = await say(fx, text, { room });
   if (kind === "keep") return check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want, `${label}: 그대로(${view(reply.added)} — ${reply.first.slice(0, 40)})`), label);
@@ -781,6 +850,25 @@ await run("웹 저장", () => withClock(TODAY, () => fixture(async (fx) => {
     const kept = await webSave(fx, { raw_text: text, amount, memo: "환불", type: kind === "수입" ? "income" : "expense", quick_manual_date: "1" });
     check(() => eq([kept.err, kept.saved.map((row) => row.split("|")[0])], ["", [kind]], `R1-3·5 웹 저장 그대로 ‘${text}’`), "R1 웹 저장");
   }
+  // V22.9.168 검토 R2-3·R2-4: 서버 웹 저장도 같은 판정. 운영 화면(v229167 — 배포 전에 열어 둔 화면)이 수입이나 지출을 미리 골라 보내도 구분을 손으로 고르지 않았으면 막는다.
+  for (const [text, amount] of R2_TYPE_ASK) {
+    const blocked = await webSave(fx, { raw_text: text, amount: String(amount), memo: "환불", type: "income" });
+    check(() => eq([blocked.err, blocked.saved.length], ["refund_type_required", 0], `R2-3·4 웹 저장 ‘${text}’: 구분을 손으로 고르지 않았으면 저장하지 않는다`), "R2 웹 저장");
+    check(() => ok(blocked.calls < reference.calls, `R2-3·4 웹 저장 ‘${text}’: DB 호출 ${blocked.calls} < 저장 ${reference.calls}`), "R2 웹 저장");
+  }
+  for (const [text, want] of R2_TYPE_KEEP) {
+    const [kind, , amount] = want.split("|");
+    const kept = await webSave(fx, { raw_text: text, amount, memo: "환불", type: kind === "수입" ? "income" : "expense", quick_manual_date: "1" });
+    check(() => eq([kept.err, kept.saved.map((row) => row.split("|")[0])], ["", [kind]], `R2-3·4 웹 저장 그대로 ‘${text}’`), "R2 웹 저장");
+  }
+  // V22.9.168 검토 R2-2: 운영 화면은 ‘정가 28000원, 할인가 25,000.00000원’ 에 금액 칸 28000 을 채워 보낸다(아래 ‘R2-2 옛 화면’) — 서버는 글에 금액이 없다고 막는다(금액을 손으로
+  // 고친 요청은 저장). 새 화면은 금액 칸을 채우지 않는다(아래 ‘자산·웹 빠른 입력’).
+  for (const text of R2_DECIMAL_NONE) {
+    const blocked = await webSave(fx, { raw_text: text, amount: "28000", memo: "정가" });
+    check(() => eq([blocked.err, blocked.saved.length], ["amount_required", 0], `R2-2 웹 저장 ‘${text}’ 자동 금액: 금액 없음 막음`), "R2-2 웹 저장");
+  }
+  const manualDecimal = await webSave(fx, { raw_text: R2_DECIMAL_NONE[0], amount: "25000", memo: "할인가", quick_manual_amount: "1" });
+  check(() => eq(manualDecimal.saved.map((row) => `${row.split("|")[0]}|${row.split("|").at(-1)}`), ["지출|25000"], "R2-2 웹 저장: 금액을 손으로 고치면 저장"), "R2-2 웹 저장");
   // V22.9.168 검토 R1-6: 화면이 금액 칸에 자동으로 채운 7(아래 ‘R1-6 옛·새 화면’ 이 두 화면의 실제 값을 다시 보낸다)은 서버가 한 자리 금액으로 막는다(바탕 그대로).
   // 금액을 손으로 고친 요청(quick_manual_amount=1)은 저장한다.
   for (const text of ["할인_20% 커피 7", "_20% 커피 7", "커피 7"]) {
@@ -906,6 +994,23 @@ await run("자산·웹 빠른 입력", async () => {
       const [kind, , amount] = want.split("|");
       check(() => eq([p.block() === "type", p.state().type, p.state().amount], [false, kind, amount], `R1-3·5 ${label} 웹 ‘${text}’ 그대로 — 카카오와 같은 구분·금액`), "웹 빠른 입력");
     }
+    // V22.9.168 검토 R2-3·R2-4: 화면 빠른 입력도 같은 판정. R2-2: 쉼표 자릿수 금액 + 소수 다섯째 자리 이상이 든 글은 금액 칸을 채우지 않는다(카카오와 같은 금액 없음).
+    for (const [text] of R2_TYPE_ASK) {
+      const p = quickPage();
+      p.type(text);
+      check(() => eq([p.block(), p.after(), p.submits()], ["type", WEB_REFUND, false], `R2-3·4 ${label} 웹 ‘${text}’ 은 구분을 직접 고르게 하고 저장을 막는다`), "웹 빠른 입력");
+    }
+    for (const [text, want] of R2_TYPE_KEEP) {
+      const p = quickPage();
+      p.type(text);
+      const [kind, , amount] = want.split("|");
+      check(() => eq([p.block() === "type", p.state().type, p.state().amount], [false, kind, amount], `R2-3·4 ${label} 웹 ‘${text}’ 그대로 — 카카오와 같은 구분·금액`), "웹 빠른 입력");
+    }
+    for (const text of R2_DECIMAL_NONE) {
+      const p = quickPage();
+      p.type(text);
+      check(() => eq(p.state().amount, "", `R2-2 ${label} 웹 ‘${text}’ 은 금액 칸을 채우지 않는다`), "웹 빠른 입력");
+    }
     // V22.9.168 검토 R1-6: ‘할인_20% 커피 7’ 은 바탕처럼 금액 칸에 7 을 채운다 — 서버가 한 자리 금액으로 막는다(위 ‘R1-6 웹 저장’).
     for (const text of ["할인_20% 커피 7", "_20% 커피 7"]) {
       const p = quickPage();
@@ -921,7 +1026,10 @@ await run("자산·웹 빠른 입력", async () => {
   for (const [label, path] of [["옛 홈 셸", "/assets/mobile-home-shell-v229167.js"], ["옛 홈 스크립트", "/assets/mobile-home-v229167.js"]]) {
     const source = path.includes("shell") ? oldShell : (await assetText(path)).text;
     const functions = WEB_FNS.map((name) => fromAsset(source, name)).join("\n"), wiring = exprAfter(source, "var abSmartState = ").text;
-    for (const [text, want] of [["할인_20% 커피 7", ["7", "지출", true]], ["환불 불가 30000 카드", ["30000", "지출", true]]]) {
+    // V22.9.168 검토 R2-2·R2-3: 옛 화면은 ‘정가 28000원, 할인가 25,000.00000원’ 에 금액 28000, ‘환불 신청했는데 포인트를 받았어 3000’ 에 수입을 채워 보낸다 — 서버가 막는다
+    // (위 ‘R2-2 웹 저장’·‘R2-3·4 웹 저장’).
+    for (const [text, want] of [["할인_20% 커피 7", ["7", "지출", true]], ["환불 불가 30000 카드", ["30000", "지출", true]], ["정가 28000원, 할인가 25,000.00000원", ["28000", "지출", true]],
+      ["환불 신청했는데 포인트를 받았어 3000", ["3000", "수입", true]]]) {
       const browser = createInputBrowser({ now: Date.parse("2026-12-09T10:03:00+09:00") });
       browser.element("button", { class: "quickSubmit", type: "submit" }, browser.form);
       browser.run(oldPrelude);
@@ -958,6 +1066,83 @@ await run("R1-5 가져오기", async () => {
   const typed = rowsOf(["날짜,구분,내용,금액", "2026-12-01,지출,환불 아직,15000", "2026-12-01,수입,환불 아직,15000", "2026-12-01,,환불 아직,15000"].join("\n"));
   check(() => eq(typed.map((row) => [row.type, row._import_needs_confirmation]), [["expense", false], ["income", false], ["income", true]], "R1-5 가져오기: 구분 칸이 있으면 그 구분 그대로(기본 선택), 빈 칸만 확인 필요"), "R1-5 가져오기");
 });
+
+// ── V22.9.168 검토 R2-5 관리자 가져오기(/admin/import/json — 확인 없이 바로 저장하는 길) ──────────────────────────────────────
+// 구분 확인 행(위 R1-5 의 경고를 단 행 — 미리보기에서 기본 선택하지 않는 행)은 관리자 길에서도 저장하지 않고 보류 행(reason_code "type_ask")·까닭으로 돌려준다. 운영(V22.9.167)과
+// 재검토 때의 cdb88ef0 은 구분 칸 없는 ‘2026-12-09,환불 아직,15000’ 을 수입 15,000원으로 바로 저장했다(경고 없음). 글은 이미 있는 글(그 경고)을 쓴다. 맞는 행은 예전처럼 저장하고
+// 행 id 도 예전 그대로다(아래 id 는 운영 코드 e7f4372f 로 같은 파일을 보내 얻었다 — 보류 행을 빼고 차례를 매기면 바뀐다). 방향이 다른 행(D1)만인 파일의 글·까닭 묶음은 예전 그대로다.
+await run("R2-5 관리자 가져오기", () => withClock("2026-12-10", () => fixture(async (fx) => {
+  const { page } = await import("./lib-audit-v22934.mjs");
+  const { default: vm } = await import("node:vm");
+  fx.env.ADMIN_PASSWORD = "v168-r25-admin-pass";
+  fx.env.ADMIN_SESSION_SECRET = "v168-r25-admin-secret";
+  const login = await post(fx, "/login", { password: "v168-r25-admin-pass", return_to: "/ops-monitor" }, { cookie: "" });
+  const admin = (login.setCookie.match(/ab_admin=[^;]+/) || [""])[0];
+  if (!admin) throw new Error("R2-5 관리자 로그인 실패");
+  const send = async (lines) => {
+    const before = fx.db.transactions.length;
+    const response = await app.fetch(new Request(`${BASE}/admin/import/json`, { method: "POST", headers: { cookie: admin, "content-type": "application/json", accept: "application/json", origin: BASE, "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ household_id: "house-home", user_id: "user-bin", raw_text: lines.join("\n") }) }), fx.env, ctx);
+    return { status: response.status, body: await response.json(), added: fx.db.transactions.slice(before).map((row) => `${row.type}|${row.amount}|${row.id}`) };
+  };
+  const tab = await page(fx, "/?legacy=1&tab=import&household_id=house-home", { cookie: admin });
+  const script = [...tab.html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("function uploadImportRows")) || "";
+  if (!script) throw new Error(`R2-5 관리 화면 파일 탭에 업로드 스크립트가 없다 (${tab.status})`);
+  // 업로드 화면 글(관리 화면 파일 탭 스크립트를 그대로 돌린다 — 서버 답을 넘겨준다).
+  const screen = async (reply, httpStatus) => {
+    const elements = new Map();
+    const element = (id) => ({ id, value: id === "importText" ? "x" : id === "importUserId" ? "user-bin" : "", innerHTML: "", textContent: "", className: "", style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {} });
+    const context = { console: { log() {}, error() {}, warn() {} }, TextDecoder, setTimeout, clearTimeout, JSON,
+      document: { getElementById: (id) => (tab.html.includes(`id="${id}"`) ? (elements.get(id) || elements.set(id, element(id)).get(id)) : null), querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
+      fetch: async () => ({ ok: httpStatus < 400, status: httpStatus, text: async () => JSON.stringify(reply) }) };
+    context.window = context;
+    vm.createContext(context);
+    vm.runInContext(script, context);
+    await vm.runInContext("uploadImportRows()", context);
+    return elements.get("importStatus")?.textContent || "";
+  };
+  const ASK = "내용만으로는 수입인지 지출인지 정할 수 없어 확인이 필요합니다";
+  const askRow = (n) => ({ row_number: n, reason_code: "type_ask", message: `${n}행: ${ASK}. 구분을 확인한 뒤 저장하세요.` });
+  const TAIL = "보류된 행만 고쳐서 따로 올려 주세요. 파일 전체를 다시 올리면 이미 저장한 행이 다시 들어갈 수 있어요.";
+  const D1_WHY = "구분 칸과 금액 칸의 수입·지출 방향이 달라요.";
+  const refused = (groups) => `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${groups}. 행을 고친 뒤 다시 올려 주세요.`;
+  const label = "R2-5 관리자 가져오기";
+  // (1) 구분 확인 행 하나뿐 — 저장 0(400), 까닭별 행에 구분 확인
+  const one = await send(["2026-12-09,환불 아직,15000"]);
+  check(() => eq([one.status, one.body.ok, one.body.error, one.body.held, one.added.length], [400, false, "import_rows_need_review", 1, 0], `${label} 한 줄: 저장 0·보류 1 (${JSON.stringify(one.body).slice(0, 200)})`), label);
+  check(() => eq(one.body.held_rows, [askRow(1)], `${label} 한 줄: 보류 행 글`), label);
+  check(() => eq(one.body.reasons, [{ reason_code: "type_ask", reason: ASK, rows: [1] }], `${label} 한 줄: 까닭별 행`), label);
+  check(() => eq(one.body.message, refused(`${ASK} 1행(1행)`), `${label} 한 줄: 안내 글`), label);
+  { const shown = await screen(one.body, one.status); check(() => eq(shown, `업로드 실패: ${one.body.message}`, `${label} 한 줄: 업로드 화면 글`), label); }
+  // (2) 구분 확인 행 + 맞는 행 — 맞는 행만 저장(행 id 운영 그대로), 화면 글의 까닭은 구분 확인
+  const mixed = await send(["2026-12-09,환불 아직,15000", "2026-12-09,커피,4500"]);
+  check(() => eq([mixed.status, mixed.body.inserted, mixed.body.skipped, mixed.body.held, mixed.added], [200, 1, 1, 1, ["expense|4500|ba913ec9-324a-4d92-9ea3-d5c248357f56"]],
+    `${label} 섞인 파일: 맞는 행만 저장·행 id 운영 그대로 (${JSON.stringify(mixed.body).slice(0, 200)})`), label);
+  check(() => eq([mixed.body.held_rows, mixed.body.warnings?.[0]], [[askRow(1)], askRow(1).message], `${label} 섞인 파일: 보류 행 글·경고 앞줄`), label);
+  { const shown = await screen(mixed.body, mixed.status); check(() => eq(shown, `업로드 완료: 1건 저장, 1건 제외 · 확인이 필요해 저장하지 않은 행 1건(1행) — ${ASK}. ${TAIL} · 날짜 예시: 2026-12-09`, `${label} 섞인 파일: 업로드 화면 글`), label); }
+  // (3) 방향이 다른 행(D1) + 구분 확인 행 + 맞는 행(두 표) — 두 까닭을 함께 보인다
+  const both = await send(["거래일자,거래구분,적요,출금액,입금액", "2026-11-07,입금,카드 결제,9000,", "2026-11-09,출금,편의점,3000,", "", "날짜,내용,금액", "2026-12-01,환불 아직,15000", "2026-12-01,커피,4500"]);
+  check(() => eq([both.status, both.body.inserted, both.body.held, both.added], [200, 2, 2, ["expense|3000|0cb4b8e8-868c-4e6f-813c-d7994e2b3e67", "expense|4500|20412357-5145-43e7-ad01-c0b8a0a9b4fb"]],
+    `${label} 두 표: 맞는 두 행만 저장·행 id 운영 그대로 (${JSON.stringify(both.body).slice(0, 200)})`), label);
+  check(() => eq((both.body.held_rows || []).map((row) => [row.row_number, row.reason_code ?? ""]), [[2, ""], [6, "type_ask"]], `${label} 두 표: 보류 행 = 방향 다름 2행(예전 꼴)·구분 확인 6행`), label);
+  { const shown = await screen(both.body, both.status); check(() => eq(shown, `업로드 완료: 2건 저장, 3건 제외 · 확인이 필요해 저장하지 않은 행 2건(2행, 6행) — ${D1_WHY} ${ASK}. ${TAIL} · 날짜 예시: 2026-11-09, 2026-12-01`,
+    `${label} 두 표: 업로드 화면 글에 두 까닭`), label); }
+  // (4) 방향이 다른 행만 — 예전 글·까닭 묶음 그대로
+  const d1 = await send(["거래일자,거래구분,적요,출금액,입금액", "2026-11-17,입금,카드 결제,9000,", "2026-11-19,출금,편의점,3000,"]);
+  { const shown = await screen(d1.body, d1.status); check(() => eq(shown, `업로드 완료: 1건 저장, 1건 제외 · 확인이 필요해 저장하지 않은 행 1건(2행) — ${D1_WHY} ${TAIL} · 날짜 예시: 2026-11-19`, `${label} 방향 다른 행만: 예전 글 그대로`), label); }
+  check(() => eq((d1.body.held_rows || []).map((row) => Object.keys(row).join(",")), ["row_number,message"], `${label} 방향 다른 행만: 보류 행의 꼴 그대로(까닭 코드 없음)`), label);
+  // (5) 구분 칸이 있는 행은 그대로 저장, 빈 칸 행만 보류 / 자연어 줄의 구분 확인 글도 보류 / 구분 확인 + 날짜 오류는 두 까닭
+  const typed = await send(["날짜,구분,내용,금액", "2026-12-01,지출,환불 아직,15000", "2026-12-01,수입,환불 아직,15000", "2026-12-01,,환불 아직,15000"]);
+  check(() => eq([typed.status, typed.added.map((row) => row.split("|").slice(0, 2).join("|")), (typed.body.held_rows || []).map((row) => row.row_number)], [200, ["expense|15000", "income|15000"], [4]],
+    `${label} 구분 칸: 고른 구분 그대로 저장·빈 칸 행만 보류`), label);
+  const natural = await send(["2026-12-01 환불 아직 15000", "2026-12-01 커피 4500원", "2026-12-02 월급 받아서 카드값 냈어 50만원"]);
+  check(() => eq([natural.status, natural.added.map((row) => row.split("|").slice(0, 2).join("|")), (natural.body.held_rows || []).map((row) => row.row_number)], [200, ["expense|4500"], [1, 3]],
+    `${label} 자연어 줄: 구분 확인 두 줄 보류(운영은 수입 15,000·50만 원 저장)`), label);
+  const dated = await send(["날짜,내용,금액", "2026-12-01,환불 아직,15000", "2026-13-45,커피,4500"]);
+  check(() => eq([dated.status, dated.body.reasons], [400, [{ reason_code: "type_ask", reason: ASK, rows: [2] }, { reason_code: "invalid_date", reason: "날짜 형식을 해석하지 못함", rows: [3] }]],
+    `${label} 구분 확인 + 날짜 오류: 까닭별 행 둘`), label);
+  check(() => eq(dated.body.message, refused(`${ASK} 1행(2행) · 날짜 형식을 해석하지 못함 1행(3행)`), `${label} 구분 확인 + 날짜 오류: 안내 글`), label);
+})));
 if (failures.length) {
   console.error(`실패 ${failures.length}건:\n${failures.map((line) => `  - ${line}`).join("\n")}`);
   process.exit(1);
