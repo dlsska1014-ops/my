@@ -216,10 +216,13 @@ async function verifyAdminSession(request, env) {
   const exp = Number(parts[0]);
   const version = Number(parts[1]);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
-  const state = await getAdminSecurityState(env);
-  if (!Number.isFinite(version) || version !== Math.max(1, Number(state.session_version || 1))) return false;
+  if (!Number.isFinite(version)) return false;
+  // V22.9.168 (12-12 AGY 점검 H-1): 서명을 먼저 맞춰 본다. 예전에는 서명 전에 관리자 보안 줄을 DB 에서 읽어, 꼴만 맞춘 가짜 쿠키로도
+  // 공개 화면 요청마다 DB 읽기가 한 번씩 생겼다. 서명이 맞는 쿠키만 세션 번호를 DB 와 견준다(맞는 쿠키의 결과·DB 호출 수는 예전과 같다).
   const sig = await hmacSha256(adminSessionSecret(env), data);
-  return constantTimeTextEqual(sig, signature);
+  if (!constantTimeTextEqual(sig, signature)) return false;
+  const state = await getAdminSecurityState(env);
+  return version === Math.max(1, Number(state.session_version || 1));
 }
 
 function verifyCronExecutionAuth(request, env) {
