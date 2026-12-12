@@ -233,7 +233,11 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   const tooLongV229168 = kakaoTooLongV229168(utterance);
   const skillStartedAt = Date.now();
   const requestId = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : randomEntityId("req");
-  const intentMatch = detectKakaoNaturalIntent(loggedUtteranceV229154);
+  // V22.9.168 검토 R2-13(b)(Codex 재검토): 1,500자를 넘는 말은 자연어 의도 찾기를 부르지 않는다 — 길이를 정한 뒤에도 원문 전체를 찾아 2,400·4,800·9,600자 글에서 약 6·22·91 ms 를
+  // 썼다(Codex 잰 값 — 답은 길이 안내라 의도를 쓰지 않는다). 의도는 있는 이름 ‘알 수 없음’(UNKNOWN, 확신 0 — intent-nlu.js 의 규칙 없음과 같은 값)으로 둔다. 지표의 의도(metricIntent)도
+  // UNKNOWN 이다(길이 안내의 표지 record_guard 에는 의도 이름이 없다 — 예전에는 ‘도움말’ 로 시작하는 긴 글이 HELP 로 셌다). NLU 지표의 DB 쓰기는 하지 않는다(R1-13).
+  // UNKNOWN 은 메모리 표본·관제의 의도 이름 목록(ops-telemetry.js nluDiagnosticFields)에 있는 이름이다.
+  const intentMatch = tooLongV229168 ? { intent: "UNKNOWN", confidence: 0, normalized: "", reason: "no-rule" } : detectKakaoNaturalIntent(loggedUtteranceV229154);
   const blockName = String(payload?.userRequest?.block?.name || payload?.intent?.name || "").slice(0, 100);
   rememberSkillEvent({ kind: "received", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; version=${APP_VERSION}; intent=${intentMatch.intent}; confidence=${intentMatch.confidence}` });
 
@@ -349,7 +353,10 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   } })();
   // V22.9.91 계정 잇기: 답 처리 중 모아 둔 잇기 제안과 appUserId 도착 진단을 답 처리가 끝난 뒤 쓴다(auth/kakao-account-link.js).
   // 답을 늦추지 않게 waitUntil 로 미루고, 이 요청의 DB 호출 여유가 있을 때만 쓴다. 실패해도 답에는 영향이 없다.
-  if (canDeferSave) ctx.waitUntil(work.then(() => {}, () => {}).then(() => runKakaoAfterReply(env)).then(() => afterKakaoSkillIdentityWork(env, payload, trustedChatFirstSkillCaller(request, env))).catch(() => {}));
+  // V22.9.168 검토 R2-11(Codex 재검토): 1,500자를 넘는 말(길이 안내 — 요청 전체 DB 0)은 답 뒤 appUserId 도착 진단(noteKakaoAppUserIdProbe — 설정 줄 쓰기)을 남기지 않는다. 웹 카카오
+  // 로그인이 켜진 곳에서는 그 진단의 한 시간 기억(isolate·칸마다)이 빈 때 온 긴 글에도 설정 줄 쓰기 하나가 나갔다. 모아 둔 잇기 제안 쓰기(flushKakaoAccountLinkOffers)는 그대로다
+  // (길이 안내는 제안을 모으지 않는다).
+  if (canDeferSave) ctx.waitUntil(work.then(() => {}, () => {}).then(() => runKakaoAfterReply(env)).then(() => afterKakaoSkillIdentityWork(env, payload, !tooLongV229168 && trustedChatFirstSkillCaller(request, env))).catch(() => {}));
   if (!canDeferSave) return await work;
   const budgetMs = boundedRuntimeNumber(env.KAKAO_RESPONSE_BUDGET_MS, 4000, 200, 4700);
   let deadlineTimer = null;
@@ -362,7 +369,8 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.72: 짧은 안내 + 다시 묻는 버튼(기록이면 ‘오늘기록’ 확인, 조회·명령이면 같은 명령). 2026-10-20 디자이너 피드백.
   // V22.9.118 P-3: 지연 답도 그때까지 첫 사용(계정·참여)이 정해졌으면 같은 약관 안내를 단다(정해지기 전에 4초가 지나면 이 답에는 없다).
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
-  const deferredReplyV229153 = roomReauthCommandV229154 ? kakaoText(roomReauthGuardTextV229154("deferred"))
+  // V22.9.168 검토 R2-12(a)(Codex 재검토): 길이 결정이 본인 확인 명령보다 먼저다(라우터와 같은 차례 — 1,500자를 넘는 ‘본인 … 확인 123456’ 의 늦은 답도 길이 안내).
+  const deferredReplyV229153 = roomReauthCommandV229154 && !tooLongV229168 ? kakaoText(roomReauthGuardTextV229154("deferred"))
     : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.

@@ -16,8 +16,10 @@
 //  검토(Codex 처음 검토 — W 갈래): R1-1(위 T2)·R1-2(소수 상한을 넘은 조각이 하나라도 든 여러 건 글은 글 전체를 기록하지 않는다 — 한 조각 글과 같은 금액 없음 안내)·
 //      R1-3·R1-4·R1-5(‘환불’ 의 받은 말은 환불(금)을 받은 말만·결제수단 낱말과 상태 서술은 물건 낱말이 아니다·‘아직.’ 처럼 문장부호로 맺은 꼴·따로 선 ‘미환불’ + 물건 낱말은 지출,
 //      가져오기는 구분을 정하지 못한 행을 확인 필요로)·R1-6(밑줄·라틴 글자 바로 뒤의 단위 붙은 수도 금액 후보가 아니다 — 바탕 그대로)·R1-19(시간은 짧은 글 대비 비율).
+//  재검토(Codex 재검토 — 카톡 갈래 K2): R2-6~R2-10(아래 R2 표)·R2-11(답 뒤 appUserId 진단)·R2-12(늦은 답의 차례)·R2-13(b)(긴 글의 의도 찾기)·R2-V1(모듈 절의 시계)·
+//      R2-V2(되묻기 DB 호출 총수)·R2-V3(방 예문을 보인 글 그대로 보내기).
 // DB 호출: 구분 되묻기(T1)·긴 글(T5)은 0(T1 은 바탕이 같은 글을 저장했다 — 1:1·방 13, 표가 없는 모드 12. T5 는 바탕이 해석 뒤 되묻기 6~7), 저장 직전 안전망의 되묻기(T2·T3·T4)는
-// 1:1 3·방 6 + 분류 표 읽기 0~1 이고
+// 1:1 3·방 6(분류 표가 없다는 기억이 있을 때)·7(없을 때 — 분류 표 읽기 1)로 총수가 정해지고(R2-V2)
 // 쓰기 0 — 같은 장면의 한 건 저장보다 늘 적다. 웹 저장 막음(T1)은 2(바탕은 저장 10, 표가 없는 모드 9).
 // 1년 캐시 자산: 공용 판정을 싣는 홈 셸·홈 스크립트·예산 저장 띠 스크립트만 v229168 로 올렸다(옛 v229167 셋은 운영 바이트 그대로, 분류 규칙 자산은 그대로 v229167).
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 시계는 KST 2026-12-09 수요일로 고정한다. 판 이름 글자는 적지 않는다.
@@ -70,9 +72,12 @@ const rowView = (row) => ({ date: String(row.transaction_date || ""), type: row.
 let sceneCatRead = false;
 // 스킬 요청 한 번(단톡방이면 앞에 봇 부르기). DB 호출은 답을 낸 뒤의 일(waitUntil)까지 센다. 단추 = 바로답 + 카드의 말 단추.
 // keep: 같은 대화 상태로 보낸다 — 반복 방지·처리 중 기억과 요청 수 세기를 지우지 않는다(V22.9.168 검토 R1-18 — 예문 다시 보내기).
-async function say(fx, utterance, { user = BIN, room = "", gap = 20, keep = false } = {}) {
+// asIs: 방에서도 봇 부르기를 붙이지 않고 받은 글자 그대로 보낸다(V22.9.168 검토 R2-V3 — 답에 보인 예문을 그대로 보내기).
+async function say(fx, utterance, { user = BIN, room = "", gap = 20, keep = false, asIs = false } = {}) {
   if (!keep) clearGuards();
   globalThis.__AB_QA_FIXED_NOW_MS += gap * 1000;
+  // 분류 표가 없다는 기억(분류 표 없는 모드에서 처음 404 를 받은 뒤 1시간 — 실제 시계)이 이 요청 앞에 있는가(V22.9.168 검토 R2-V2 — 방 되묻기의 DB 호출 총수가 이것으로 정해진다).
+  const catWarm = Number(globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL || 0) > Date.now();
   const before = new Map(fx.db.transactions.map((row) => [String(row.id), JSON.stringify(row)]));
   const jobs = [];
   let calls = 0, writes = 0, catReads = 0;
@@ -88,7 +93,7 @@ async function say(fx, utterance, { user = BIN, room = "", gap = 20, keep = fals
   try {
     const response = await app.fetch(new Request(`${BASE}/skill`, {
       method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET },
-      body: JSON.stringify(payloadFor(room ? `@말해가계부 ${utterance}` : utterance, { user, room })),
+      body: JSON.stringify(payloadFor(room && !asIs ? `@말해가계부 ${utterance}` : utterance, { user, room })),
     }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
     raw = await response.text();
     for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
@@ -105,7 +110,7 @@ async function say(fx, utterance, { user = BIN, room = "", gap = 20, keep = fals
   const buttons = [...(body?.template?.quickReplies || []), ...cardButtons.filter((b) => b?.action === "message")].map((q) => `${q.label}→${q.messageText ?? ""}`);
   const text = outputs.map(outputText).join("\n");
   const plain = room ? withoutRoomMention(text) : text;
-  return { raw, text, plain, first: plain.split("\n")[0], buttons, added, changed, removed, calls, writes, catReads, catSeen, ms };
+  return { raw, text, plain, first: plain.split("\n")[0], buttons, added, changed, removed, calls, writes, catReads, catSeen, catWarm, ms };
 }
 const scene = (task) => withClock(TODAY, () => fixture(async (fx) => {
   resetIsolateState();
@@ -152,9 +157,12 @@ async function bothPlaces(label, list, task) {
 }
 const view = (rows) => rows.map((r) => `${r.date}|${r.type}|${r.category}|${r.amount}`).join(" / ");
 const nothingSaved = (reply, label) => check(() => eq(`${reply.added.length}|${reply.changed}|${reply.removed}|${reply.writes}`, "0|0|0|0", `${label}: 저장·고침·지움·쓰기 없음`), label);
-// 저장 직전 안전망의 되묻기: 1:1 3·방 6 + 분류 표 읽기(0~1), 같은 장면의 한 건 저장보다 적다.
+// 저장 직전 안전망의 되묻기: 같은 장면의 한 건 저장보다 적다.
+// V22.9.168 검토 R2-V2(Codex 재검토): 총수로 고정한다 — 1:1 3(분류 표 읽기 0), 방은 분류 표가 없다는 기억이 있으면 6(읽기 0)·없으면 7(읽기 1). 앞 판 단언(총수 − 분류 표 읽기 = 3·6,
+// 분류 표 읽기 ≤ 1)은 1:1 의 ‘총 4 − 분류 표 읽기 1 = 3’ 도 통과시켰다.
 function guardCalls(reply, where, saveCalls, label) {
-  check(() => eq(`${reply.calls - reply.catReads}|${reply.catReads <= 1}`, `${where === "1:1" ? 3 : 6}|true`, `${label}: 되묻기 DB 호출(분류 표 읽기 ${reply.catReads} 빼고)`), label);
+  const want = where === "1:1" ? "3|0" : reply.catWarm ? "6|0" : "7|1";
+  check(() => eq(`${reply.calls}|${reply.catReads}`, want, `${label}: 되묻기 DB 호출 총수|분류 표 읽기(분류 표가 없다는 기억 ${reply.catWarm ? "있음" : "없음"})`), label);
   check(() => ok(reply.calls < saveCalls, `${label}: 되묻기 DB 호출 ${reply.calls} < 한 건 저장 ${saveCalls}`), label);
 }
 const NO_FREE = (text, label) => check(() => ok(!/무료/.test(text) && !/다시 보내주세요|잠시 후 다시|처리하지 못했어요|저장하지 못했어요/.test(text), `${label}: 답에 ‘무료’·실패 신호 글이 없다`), label);
@@ -395,27 +403,34 @@ await bothPlaces("T2 띄어 쓴 합계 말", [...T2_TWO.map((t) => ["two", t]), 
 // 붙이는 머리가 같은 글자라 떼고 넘긴다). 예문이 둘이면 예문마다 처음 상태에서 원문 → 그 예문 차례로 본다(사람은 하나를 고른다 — 원문과 예문 사이에는 상태를 되돌리지 않는다).
 const MENTION = "@말해가계부 ";
 const ROOM_GUIDE = "단톡방에서는 말 앞에 @말해가계부 를 붙여 보내 주세요.";
-const shownExamples = (reply, where, label) => {
+// V22.9.168 검토 R2-V3(Codex 재검토): 방 답의 예문 꼴을 답마다 정해 본다 — style "mention"(저장 직전 안전망의 안내 — 예문마다 봇 부르기가 붙고 붙여 보내라는 줄은 없다)·"guide"(구분 되묻기 —
+// 예문에는 붙이지 않고 붙여 보내라는 줄이 있다). 앞 판은 둘 중 하나면 통과해, 봇 부르기를 뺀 안내도 붙여 보내라는 줄이 남으면 통과했고 say() 가 봇 부르기를 다시 붙여 보냈다.
+// 보낼 글은 보인 예문 그대로다(방의 "mention" 예문은 봇 부르기까지 그 글자 그대로, "guide" 답은 그 줄대로 봇 부르기를 붙인 글) — say(…, { asIs: true }).
+const shownExamples = (reply, where, label, style) => {
   const raw = [...reply.text.matchAll(/‘([^’]+)’(?=처럼|, )/g)].map((m) => m[1]);
-  const placed = where === "방" ? raw.every((example) => example.startsWith(MENTION)) || (!raw.some((example) => example.startsWith("@")) && reply.text.includes(ROOM_GUIDE)) : !raw.some((example) => example.startsWith("@"));
-  check(() => ok(raw.length > 0 && placed, `${label}: 답 원문의 예문(방 = 봇 부르기가 붙거나 붙여 보내라는 줄 · 1:1 = 없음 — ${JSON.stringify(raw)})`), label);
-  return raw.map((example) => (example.startsWith(MENTION) ? example.slice(MENTION.length) : example));
+  const guide = reply.text.includes(ROOM_GUIDE);
+  const placed = where === "1:1" ? !raw.some((example) => example.startsWith("@")) && !guide
+    : style === "mention" ? raw.every((example) => example.startsWith(MENTION)) && !guide
+    : !raw.some((example) => example.startsWith("@")) && guide;
+  const want = where === "1:1" ? "봇 부르기·붙여 보내라는 줄 없음" : style === "mention" ? "예문마다 봇 부르기 · 붙여 보내라는 줄 없음" : "예문에는 봇 부르기 없음 · 붙여 보내라는 줄";
+  check(() => ok(raw.length > 0 && placed, `${label}: 답 원문의 예문(${want} — ${JSON.stringify(raw)})`), label);
+  return { shown: raw.map((example) => (example.startsWith(MENTION) ? example.slice(MENTION.length) : example)), send: raw.map((example) => (where === "방" && style === "guide" ? MENTION + example : example)) };
 };
 const rowsOf = (reply) => reply.added.map((row) => `${row.date}|${row.type}|${row.amount}`);
-async function sameStateExamples(fx, { where, room, text, head, label, reset, examples: wantExamples, rows: wantRows }) {
+async function sameStateExamples(fx, { where, room, text, head, label, reset, style, examples: wantExamples, rows: wantRows }) {
   for (const [index, want] of wantRows.entries()) {
     reset();
     const reply = await say(fx, text, { room });
-    const examples = shownExamples(reply, where, label);
+    const { shown: examples, send } = shownExamples(reply, where, label, style);
     if (!index) {
       check(() => eq(examples, wantExamples, `${label}: 예문`), label);
       const again = await say(fx, text, { room, gap: 3, keep: true });
       nothingSaved(again, `${label} 곧 다시`);
       check(() => eq(again.first, head, `${label}: 같은 상태에서 원문을 곧 다시 보내도 같은 첫 줄`), label);
     }
-    if (examples[index] === undefined) continue;
-    const sent = await say(fx, examples[index], { room, gap: 3, keep: true });
-    check(() => eq(rowsOf(sent), want, `${label}: 같은 상태에서 예문 ‘${examples[index]}’ 을 그대로 보내면 ${want.join(" / ")}(${sent.first.slice(0, 40)})`), label);
+    if (send[index] === undefined) continue;
+    const sent = await say(fx, send[index], { room, gap: 3, keep: true, asIs: true });
+    check(() => eq(rowsOf(sent), want, `${label}: 같은 상태에서 보인 예문 ‘${send[index]}’ 을 그대로 보내면 ${want.join(" / ")}(${sent.first.slice(0, 40)})`), label);
   }
 }
 const T3_EXAMPLES = ["커피 4500원", "내일 관리비 187000원"];
@@ -428,7 +443,7 @@ await bothPlaces("T3·T4 안내", [...T3_ASK, ...T3_ASK_R1, ...T4_ASK.map((t) =>
   check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
   NO_FREE(reply.plain, label);
   guardCalls(reply, where, saveCalls, label);
-  await sameStateExamples(fx, { where, room, text, head, label, reset, examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
+  await sameStateExamples(fx, { where, room, text, head, label, reset, style: "mention", examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
 });
 await bothPlaces("T3·T4 그대로", [...T3_KEEP, ...T3_KEEP_R1, ...T4_KEEP.map(([t, amount]) => [t, [[TODAY, amount]]])], async (fx, { where, room, item: [text, want] }) => {
   const reply = await say(fx, text, { room });
@@ -453,12 +468,105 @@ await bothPlaces("R1-15 구분 되묻기 자리의 기록하지 말라는 말", 
   check(() => eq(reply.calls, 0, `${label}: DB 호출 0(구분 되묻기 자리와 같음)`), label);
   check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
   NO_FREE(reply.plain, label);
-  await sameStateExamples(fx, { where, room, text, head: NO_RECORD_HEAD, label, reset, examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
+  await sameStateExamples(fx, { where, room, text, head: NO_RECORD_HEAD, label, reset, style: "mention", examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
 });
 // V22.9.168 검토 R1-18: 구분 되묻기(T1)의 예문도 같은 대화 상태에서 본다(위 T1 표의 검사는 예문을 상태를 되돌린 뒤 따로 만든 글로 보낸다).
 await bothPlaces("R1-18 구분 되묻기 예문(같은 상태)", ["환불 처리 중 15000", "환불 아직 못 받았어 15000"], async (fx, { where, room, item: text, reset }) => {
-  await sameStateExamples(fx, { where, room, text, head: MIXED_HEAD, label: `R1-18 [${where}] ‘${text}’`, reset, examples: [`지출 ${text}`, `수입 ${text}`], rows: [[`${TODAY}|지출|15000`], [`${TODAY}|수입|15000`]] });
+  await sameStateExamples(fx, { where, room, text, head: MIXED_HEAD, label: `R1-18 [${where}] ‘${text}’`, reset, style: "guide", examples: [`지출 ${text}`, `수입 ${text}`], rows: [[`${TODAY}|지출|15000`], [`${TODAY}|수입|15000`]] });
 });
+
+// ── V22.9.168 검토(Codex 재검토 — 카톡 안전망·라우터 갈래 K2)의 문장 표 ─────────────────────────────────────────────
+//  R2-6  ‘청구 비용·청구비용·청구 가격’ 도 앞말 없는 청구 합계 말이다 — 그 금액이 나머지 기록의 합과 같으면 총액 되묻기(운영·cdb88ef0 은 세 건 16,000원). 기록들의 날짜가 서로 다르면 합이
+//        맞아도 합계가 아니다(‘어제 카드 청구금액 8000 오늘 택시 8000’ = 운영처럼 두 건 — cdb88ef0 은 총액 되묻기). 합이 다르면 그대로(세 건).
+//  R2-7  다시 낸 말 바로 뒤가 부정·실패·앞날 말이면(‘카드로 결제 안 했어’·‘카드로 결제할 예정’·‘재결제도 실패’·‘현금으로 냈어야 했는데’ …) 다시 낸 말이 아니다 — 결제 안 된 돈 안내
+//        (운영·cdb88ef0 은 지출 저장). ‘결제하면서’·‘하자마자’ 뒤는 낸 말 그대로다.
+//  R2-8  거래 조각의 금액 유무는 해석기의 금액 자리로 본다(‘2차 재결제 성공’ 은 새 거래가 아니다)·같은 거래에서 실패 말 앞에 현금·계좌이체·송금으로 끝낸 말도 낸 말이다(운영처럼 한 건 —
+//        cdb88ef0 은 안내 — 쉼표 없이 ‘결제 실패’ 가 바로 붙어도). 카드로 결제한 말·다른 거래 줄의 말·바로 뒤가 부정인 말은 아니다(그대로 안내 — 위 T3_ASK_R1).
+//  R2-9  줄 끝·글 끝의 ‘하고·랑’ 도 거래 조각 구분이다(‘커피 4500원 결제 실패하고⏎빵 5000원’ = 안내 — 운영·cdb88ef0 은 두 건). 금액 없는 줄이 돈을 쓰는 동사 + 사려는 말뿐이면(앞날 기록이
+//        든 글은 동사 + 사려는 말·‘쓸 예정’·‘살 예정’ 도) 앞 거래의 끝이다 — 그 거래에 끝난 기록 서술어가 없으면 계획 안내(운영·cdb88ef0 은 저장). 다른 낱말이 든 덧말(‘다음엔 케이크 사려고 해’)·
+//        돈을 쓰지 않는 동사(오늘 기록의 ‘먹으려고 해’)·끝난 기록 서술어가 든 거래(‘빵 5000원 샀어⏎사려는데’)는 그대로.
+//  R2-10 ‘계획’ 뒤 조사 ‘이’ 가 한글 수의 첫 자리(‘이천만원’·‘이십만원’ — 빈칸 하나 건너도)이면 계획 금액이다 — 계획 안내(운영·cdb88ef0 은 2,000만 원·20만 원 저장).
+const R2_TOTAL_ASK = ["커피 3000원 빵 5000원 청구 비용 8000원", "커피 3000원 빵 5000원 청구비용 8000원", "커피 3000원 빵 5000원 청구 가격 8000원", "커피 3000원\n빵 5000원\n청구 비용 8000원",
+  "커피 3000원 빵 5000원 청구 비용 8000원 카드"];
+const R2_TOTAL_KEEP = [["어제 카드 청구금액 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]], ["어제 카드 청구 비용 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]],
+  ["커피 3000 빵 5000 청구 비용 9000", [`${TODAY}|3000`, `${TODAY}|5000`, `${TODAY}|9000`]], ["어제 커피 3000원 오늘 빵 5000원 청구 비용 8000원", ["2026-12-08|3000", `${TODAY}|5000`, "2026-12-08|8000"]],
+  ["관리비 청구 비용 187000", [`${TODAY}|187000`]], ["청구 가격 12000", [`${TODAY}|12000`]]];
+const R2_GUARD_ASK = [
+  // R2-7
+  ["커피 4500원 결제 실패. 카드로 결제 안 했어", UNPAID_HEAD], ["커피 4500원 결제 실패. 카드로 결제할 예정", UNPAID_HEAD], ["커피 4500원 결제 실패. 카드로 결제 안했어", UNPAID_HEAD],
+  ["커피 4500원 결제 실패. 카드로 결제 못 했어", UNPAID_HEAD], ["커피 4500원 결제 실패. 다시 결제할게", UNPAID_HEAD], ["커피 4500원 결제 실패. 재결제 예정", UNPAID_HEAD],
+  ["커피 4500원 결제 실패. 재결제도 실패", UNPAID_HEAD], ["커피 4500원 결제 실패. 현금으로 결제하려고", UNPAID_HEAD], ["커피 4500원 결제 실패, 다른 카드로 결제할게", UNPAID_HEAD],
+  ["커피 4500원 결제 실패, 현금으로 할게", UNPAID_HEAD], ["커피 4500원 결제 실패. 다시 결제해 볼게", UNPAID_HEAD], ["커피 4500원 결제 실패. 다시 결제해야 함", UNPAID_HEAD],
+  ["커피 4500원 결제 실패. 현금으로 냈어야 했는데", UNPAID_HEAD], ["커피 4500원 결제 실패. 현금 결제 예정", UNPAID_HEAD], ["커피 4500원 결제 실패, 현금으로 결제하면 할인", UNPAID_HEAD],
+  // R2-8(b) 의 아닌 쪽(카드로 결제한 말·부정이 붙은 말)
+  ["커피 4500원 카드로 결제했는데 승인 거절", UNPAID_HEAD], ["커피 4500원 현금으로 냈어야 했는데 카드 승인 거절", UNPAID_HEAD], ["커피 4500원 현금 결제 완료 안 됨, 카드 승인 거절", UNPAID_HEAD],
+  ["커피 4500원 결제 실패. 이체할게", UNPAID_HEAD],
+  // R2-9
+  ["커피 4500원 결제 실패하고\n빵 5000원", UNPAID_HEAD], ["커피 4500원 결제 실패하고", UNPAID_HEAD], ["빵 5000원 샀어\n내일 커피 4500원\n사려고 해", PLAN_HEAD],
+  ["빵 5000원 샀어\n내일 커피 4500원\n사려는데", PLAN_HEAD], ["빵 5000원 샀어\n내일 커피 4500원\n쓸 예정", PLAN_HEAD], ["빵 5000원 샀어\n내일 커피 4500원\n살 예정", PLAN_HEAD],
+  ["커피 4500원\n사려고 해", PLAN_HEAD], ["커피 4500원\n결제하려고 해", PLAN_HEAD], ["내일 점심 9000원\n먹으려고 해", PLAN_HEAD],
+  // R2-10
+  ["여행 계획 이천만원", PLAN_HEAD], ["계획 이십만원", PLAN_HEAD], ["계획 이 천만원", PLAN_HEAD], ["여행 계획: 이천만원", PLAN_HEAD], ["이번 달 계획 이십만원 정도", PLAN_HEAD]];
+const R2_GUARD_KEEP = [
+  // R2-7 의 그대로(낸 말)
+  ["결제 실패 후 재결제 배민 23000원", [[TODAY, 23000]]], ["카드 승인 거절돼서 현금으로 냄 점심 9000원", [[TODAY, 9000]]], ["커피 4500원 결제 실패. 현금으로 결제하면서 포인트 적립", [[TODAY, 4500]]],
+  ["커피 4500원 결제 실패. 다시 결제하자마자 승인됨", [[TODAY, 4500]]], ["커피 4500원 결제 실패. 재결제 했어", [[TODAY, 4500]]], ["커피 4500원 결제 실패, 다른 카드로 결제 완료", [[TODAY, 4500]]],
+  // R2-8
+  ["커피 4500원 결제 실패. 2차 재결제 성공", [[TODAY, 4500]]], ["커피 4500원 현금으로 냄, 카드 승인 거절", [[TODAY, 4500]]], ["커피 4500원 현금으로 냈어, 카드 승인 거절", [[TODAY, 4500]]],
+  ["커피 4500원 현금으로 드렸어, 카드 승인 거절", [[TODAY, 4500]]], ["커피 4500원 현금으로 지불했어 카드 승인 거절", [[TODAY, 4500]]], ["커피 4500원 계좌이체 했어, 카드 승인 거절", [[TODAY, 4500]]],
+  ["커피 4500원 송금했어, 결제 실패", [[TODAY, 4500]]], ["커피 4500원 현금 결제 완료, 카드 승인 거절", [[TODAY, 4500]]], ["커피 4500원 이체했어, 카드 승인 거절", [[TODAY, 4500]]],
+  ["커피 4500원 계좌로 보냈어, 카드 승인 거절", [[TODAY, 4500]]], ["커피 4500원 현금으로 냄 결제 실패", [[TODAY, 4500]]], ["커피 4500원 이체 완료 결제 실패", [[TODAY, 4500]]],
+  // R2-9 의 그대로
+  ["커피 4500원 승인 거절하고\n현금으로 냄", [[TODAY, 4500]]], ["커피 4500원\n다음엔 케이크 사려고 해", [[TODAY, 4500]]], ["빵 5000원 샀어\n커피 4500원\n먹으려고 해", [[TODAY, 5000], [TODAY, 4500]]],
+  ["빵 5000원 샀어\n사려는데", [[TODAY, 5000]]], ["커피 4500원 친구랑\n빵 5000원", [[TODAY, 4500], [TODAY, 5000]]], ["점심 9000원 회사 동료랑\n커피 4500원", [[TODAY, 9000], [TODAY, 4500]]],
+  // R2-10 의 그대로
+  ["여행 계획 이백만원 들었어", [[TODAY, 2000000]]], ["여행 계획 이천만원 썼어", [[TODAY, 20000000]]]];
+await bothPlaces("R2-6 청구 합계 말", [...R2_TOTAL_ASK.map((t) => ["ask", t]), ...R2_TOTAL_KEEP.map(([t, want]) => ["keep", t, want])], async (fx, { where, room, item: [kind, text, want], saveCalls }) => {
+  const label = `R2-6 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
+  const reply = await say(fx, text, { room });
+  if (kind === "keep") return check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want, `${label}: 그대로(${view(reply.added)} — ${reply.first.slice(0, 40)})`), label);
+  nothingSaved(reply, label);
+  check(() => eq(reply.first, TOTAL_HEAD, `${label}: 총액 되묻기(운영·cdb88ef0 은 세 건 저장)`), label);
+  NO_FREE(reply.plain, label);
+  guardCalls(reply, where, saveCalls, label);
+});
+await bothPlaces("R2-7~R2-10 안내", R2_GUARD_ASK, async (fx, { where, room, item: [text, head], reset, saveCalls }) => {
+  const label = `R2 안내 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
+  const reply = await say(fx, text, { room });
+  nothingSaved(reply, label);
+  check(() => eq(reply.first, head, `${label}: 안내 첫 줄`), label);
+  check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
+  NO_FREE(reply.plain, label);
+  guardCalls(reply, where, saveCalls, label);
+  await sameStateExamples(fx, { where, room, text, head, label, reset, style: "mention", examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
+});
+await bothPlaces("R2-7~R2-10 그대로", R2_GUARD_KEEP, async (fx, { where, room, item: [text, want] }) => {
+  const reply = await say(fx, text, { room });
+  check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want.map(([date, amount]) => `${date}|${amount}`), `R2 그대로 [${where}] ‘${text.replace(/\n/g, "⏎")}’(${view(reply.added)} — ${reply.first.slice(0, 40)})`), "R2 그대로");
+});
+// V22.9.168 검토 R2-V2(Codex 재검토): 원래 할인 문장(‘할인가 27000원 총 결제금액 27000원’ — 할인 되묻기)의 DB 호출 총수를 사람·방·분류 표 기억 상태마다 고정한다(같은 셈으로 운영 3134c5c1 에서
+// 잰 값과 같다 — Codex 셈 3·7·17·33). 분류 표가 없다는 기억이 없을 때 = 기존 1:1 3 · 기존 방 7 · 새 사람 17 · 새 방(새 사람) 33, 있을 때 = 3 · 6 · 17 · 32(방은 분류 표 읽기 하나가 빠진다).
+// 기억은 그 요청 앞에서 직접 정하고 끝나면 되돌린다(뒤 절의 상태를 바꾸지 않는다).
+const R2_DISCOUNT_CALLS = { cold: { "기존 1:1": "3|0", "기존 방": "7|1", "새 사람": "17|0", "새 방": "33|1" }, warm: { "기존 1:1": "3|0", "기존 방": "6|0", "새 사람": "17|0", "새 방": "32|0" } };
+for (const [state, wants] of Object.entries(R2_DISCOUNT_CALLS)) for (const [who, want] of Object.entries(wants)) {
+  await run(`R2-V2 할인 되묻기 DB [${state} ${who}]`, () => scene(async (fx) => {
+    const label = `R2-V2 [${state === "cold" ? "분류 표 기억 없음" : "분류 표 기억 있음"} · ${who}]`;
+    let room = "", user = BIN;
+    if (who === "기존 방") room = await newRoom(fx);
+    if (who === "새 사람") user = hex(`r2v2-person-${state}`);
+    if (who === "새 방") { room = hex(`r2v2-room-${state}`); user = hex(`r2v2-room-person-${state}`); }
+    const previous = globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL;
+    resetIsolateState();
+    if (state === "cold") delete globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL; else globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + 3600000;
+    try {
+      const reply = await say(fx, "할인가 27000원 총 결제금액 27000원", { user, room });
+      check(() => eq(`${reply.added.length}|${reply.first}`, `0|${DISCOUNT_HEAD}`, `${label}: 할인 되묻기 · 저장 없음`), label);
+      check(() => eq(`${reply.calls}|${reply.catReads}`, want, `${label}: DB 호출 총수|분류 표 읽기(운영과 같은 값)`), label);
+    } finally {
+      if (previous === undefined) delete globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL; else globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = previous;
+    }
+  }));
+}
 
 // ── T5 카카오 ───────────────────────────────────────────────────────────────────────────────────
 // V22.9.168 검토 R1-12: 길이는 봇 부르기·명령 머리만 뗀 글을 단추 이름 다듬기(앞 그림 글자 떼기) 전에 String.length(UTF-16 단위)로 잰다 — ‘😀’ + 1,500자(앞 판은 두 건 저장)는 안내,
@@ -530,7 +638,9 @@ await bothPlaces("T5 긴 글", [["spaced1500", SPACED(1500)], ["spaced1501", SPA
 });
 // V22.9.168 검토 R1-12·R1-13(모듈): 길이 결정 하나(kakaoTooLongV229168 — 봇 부르기·명령 머리를 뗀 글, 여러 줄 글의 머리도)를 라우터·반복 방지·늦은 답·저장 직전 안전망이 같이 쓴다.
 // 긴 글은 반복 방지·늦은 답이 해석 전에 돌아온다. 해석에 넘기는 글(stripLeadingCommand)은 예전처럼 여러 줄 글의 머리를 그대로 둔다(‘기록:⏎3일 주유 50000⏎5일 세차 15000’ = 두 건 그대로).
-await run("R1-12·R1-13 길이 결정(모듈)", async () => {
+// V22.9.168 검토 R2-V1(Codex 재검토): 이 절도 시계를 KST 2026-12-09 로 고정한다 — 앞 판은 벽시계로 ‘3일 주유’ 의 날을 정해, 2027-01-09 에 돌리면 그 단언이 실패하고 뒤 단언(반복 방지·늦은 답)을
+// 건너뛰었다.
+await run("R1-12·R1-13 길이 결정(모듈)", () => withClock(TODAY, async () => {
   const G = await import("../src/modules/kakao/request-guards.js");
   const cases = [["😀 + 1,500자", "😀" + SPACED(1500), true], ["😀 + 1,498자(UTF-16 1,500)", "😀" + SPACED(1498), false], ["기록 + 여러 줄 1,500자", "기록 " + MULTI(1500), false],
     ["기록하기: + 여러 줄 1,500자", "기록하기: " + MULTI(1500), false], ["봇 부르기 + 1,500자", "@말해가계부 " + SPACED(1500), false], ["봇 부르기 + 1,501자", "@말해가계부 " + SPACED(1501), true],
@@ -547,6 +657,78 @@ await run("R1-12·R1-13 길이 결정(모듈)", async () => {
   eq(G.checkKakaoRepeatGuard("user-r1-13", "커피 4500원", {}, {}, { tooLong: true }), { ok: true, skipped: true, tooLong: true }, "R1-13 반복 방지는 공통 입구의 결정을 그대로 쓴다");
   const deferred = await G.kakaoDeferredReply(SPACED(1501), {}).json();
   eq(deferred?.template?.outputs?.[0]?.simpleText?.text, KAKAO_TOO_LONG_TEXT_V229168, "R1-13 늦은 답도 긴 글은 같은 길이 안내(앞 판은 저장 확인을 기다리라고 답했다)");
+}));
+
+// ── V22.9.168 검토(Codex 재검토 — 카톡 갈래 K2): 길이 결정을 쓰는 나머지 자리 ─────────────────────────────────────────
+// R2-11: 웹 카카오 로그인이 켜진 곳(답 뒤 appUserId 도착 진단을 남기는 곳 — auth/kakao-account-link.js noteKakaoAppUserIdProbe)에서도 1,500자를 넘는 글은 진단을 쓰지 않는다 — 진단 기억이
+//   빈 요청의 DB 호출 0(cdb88ef0 은 accountbook_settings 쓰기 1회). 같은 설정의 짧은 글은 진단을 쓴다(대조 — 이 픽스처에서 진단이 켜져 있다는 것).
+const KAKAO_LOGIN_ENV = { KAKAO_LOGIN_ENABLED: "1", KAKAO_REST_API_KEY: "qa-rest-api-key", PUBLIC_BASE_URL: BASE, KAKAO_REDIRECT_URI: `${BASE}/auth/kakao/callback` };
+async function withCalls(task) {
+  const calls = [];
+  const restore = intercept(async ({ url, method }) => { if (url.pathname.startsWith("/rest/v1/")) calls.push(`${method} ${url.pathname.replace("/rest/v1/", "")}`); return null; });
+  try { return { reply: await task(), calls }; } finally { restore(); }
+}
+await bothPlaces("R2-11 답 뒤 appUserId 진단", [["long", SPACED(1501)], ["short", "커피 4500원 기록하지 마"]], async (fx, { where, room, item: [kind, text] }) => {
+  const label = `R2-11 [${where}] ${kind}(${text.length}자)`;
+  Object.assign(fx.env, KAKAO_LOGIN_ENV);
+  try {
+    globalThis.__AB_KAKAO_APP_USER_ID_PROBE?.clear?.();
+    const { reply, calls } = await withCalls(() => say(fx, text, { room }));
+    if (kind === "long") {
+      nothingSaved(reply, label);
+      check(() => eq(`${reply.plain === KAKAO_TOO_LONG_TEXT_V229168}|${calls.length}`, "true|0", `${label}: 길이 안내 · 답 뒤 진단까지 DB 호출 0(${JSON.stringify(calls)})`), label);
+    } else {
+      check(() => ok(reply.first === NO_RECORD_HEAD && calls.includes("POST accountbook_settings") && `${reply.added.length}|${reply.changed}|${reply.removed}|${reply.writes}` === "0|0|0|1", `${label}: 같은 설정의 짧은 글은 답 뒤 진단(설정 줄 쓰기 하나)만 쓴다(대조 — ${JSON.stringify(calls)})`), label);
+    }
+  } finally { for (const key of Object.keys(KAKAO_LOGIN_ENV)) delete fx.env[key]; }
+});
+// R2-12: 늦은 답도 본 처리와 같은 차례다 — (a) 1,500자를 넘는 ‘본인 … 확인 123456’ 은 길이 안내(cdb88ef0 의 늦은 답은 본인 확인 번호를 확인하고 있다는 답), (b) 구분 되묻기 자리의 기록하지 말라는
+//   말(‘환불 아직 15000원 기록하지 마’)은 그 안내(cdb88ef0 의 늦은 답은 같은 내용을 다시 보내 달라는 답). 그 밖의 늦은 답은 그대로다(대조 — 짧은 본인 확인 명령·‘환불 처리 중 15000’·한 건 기록).
+//   늦은 답 길은 이 요청의 응답 예산 타이머(skill-handler.js handleKakaoSkillStable 의 Promise.race — 예산 4,700 ms)를 곧바로 끝내 연다. 이 글들은 DB 를 부르지 않아 처리가 늦어질 일이 없다.
+//   예산보다 긴 타이머 하나만 바로 부르고(4,000 ms 넘고 4,700 ms 이하 — 이 길의 다른 타이머는 없다) 늦은 답 사건(deferred)이 한 번 남았는지 본다.
+async function sayDeferred(fx, text, opts) {
+  fx.env.KAKAO_RESPONSE_BUDGET_MS = "4700";
+  const realSetTimeout = globalThis.setTimeout;
+  const mark = new Set(globalThis.__AB_SKILL_EVENTS || []);
+  let forced = 0;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (!forced && typeof fn === "function" && Number(ms) > 4000 && Number(ms) <= 4700) { forced += 1; fn(...args); return realSetTimeout(() => {}, 0); }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  try {
+    const reply = await say(fx, text, opts);
+    const deferredEvents = (globalThis.__AB_SKILL_EVENTS || []).filter((event) => !mark.has(event) && event.kind === "deferred").length;
+    return { ...reply, forced, deferredEvents };
+  } finally { globalThis.setTimeout = realSetTimeout; delete fx.env.KAKAO_RESPONSE_BUDGET_MS; }
+}
+const REAUTH_LONG = "본인" + " ".repeat(1500) + "확인 123456";
+const DEFERRED_RECORD_HEAD = "기록 저장 확인이 조금 늦어지고 있어요";
+await bothPlaces("R2-12 늦은 답의 차례", [["reauthLong", REAUTH_LONG], ["noRecord", "환불 아직 15000원 기록하지 마"], ["reauthShort", "본인확인 123456"], ["typeAsk", "환불 처리 중 15000"], ["record", "커피 4500원"]],
+  async (fx, { where, room, item: [kind, text] }) => {
+    const label = `R2-12 [${where}] ${kind}(${text.length}자)`;
+    const reply = await sayDeferred(fx, text, { room });
+    check(() => eq(`${reply.forced}|${reply.deferredEvents}`, "1|1", `${label}: 늦은 답 길(예산 타이머 하나 · 늦은 답 사건 하나)`), label);
+    if (kind === "reauthLong") {
+      check(() => eq(reply.plain, KAKAO_TOO_LONG_TEXT_V229168, `${label}: 길이 안내(본 처리와 같음)`), label);
+      check(() => eq(`${reply.calls}|${reply.raw.includes("123456")}`, "0|false", `${label}: DB 호출 0 · 번호가 답에 없다`), label);
+    }
+    if (kind === "noRecord") {
+      nothingSaved(reply, label);
+      check(() => eq(reply.first, NO_RECORD_HEAD, `${label}: 기록하지 말라는 말 안내(본 처리와 같음)`), label);
+      check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
+    }
+    if (kind === "reauthShort") check(() => ok(!reply.raw.includes("123456") && reply.plain !== KAKAO_TOO_LONG_TEXT_V229168 && /본인 확인/.test(reply.plain), `${label}: 짧은 본인 확인 명령의 늦은 답은 그대로(번호 없는 본인 확인 답 — ${reply.first.slice(0, 40)})`), label);
+    if (kind === "typeAsk") check(() => ok(reply.first.startsWith("확인이 조금 늦어지고 있어요") && reply.added.length === 0, `${label}: 기록하지 말라는 말이 없는 구분 되묻기 글의 늦은 답은 그대로(${reply.first.slice(0, 40)})`), label);
+    if (kind === "record") check(() => ok(reply.plain.includes(DEFERRED_RECORD_HEAD) && reply.added.length === 1, `${label}: 한 건 기록의 늦은 답은 그대로 · 답 뒤에 저장(${reply.first.slice(0, 40)})`), label);
+  });
+// R2-13(b): 1,500자를 넘는 글은 자연어 의도 찾기를 부르지 않는다 — 받은 요청의 의도는 ‘알 수 없음’(UNKNOWN · 확신 0). 1,500자 글은 예전처럼 찾는다(‘도움말’ = HELP).
+const HELP_PADDED = (length) => "도움말" + " ".repeat(length - 4) + "x";
+await bothPlaces("R2-13(b) 긴 글의 의도 찾기", [[1500, "HELP"], [1501, "UNKNOWN"]], async (fx, { where, room, item: [length, intent] }) => {
+  const label = `R2-13(b) [${where}] ‘도움말’ + ${length}자`;
+  const mark = new Set(globalThis.__AB_SKILL_EVENTS || []);
+  await say(fx, HELP_PADDED(length), { room });
+  const received = (globalThis.__AB_SKILL_EVENTS || []).filter((event) => !mark.has(event) && event.kind === "received").map((event) => (String(event.detail).match(/intent=(\w+); confidence=([\d.]+)/) || []).slice(1).join("|"));
+  check(() => eq(received, [intent === "UNKNOWN" ? "UNKNOWN|0" : `${intent}|0.96`], `${label}: 받은 요청의 의도`), label);
 });
 
 // ── 웹 저장(서버) ───────────────────────────────────────────────────────────────────────────────

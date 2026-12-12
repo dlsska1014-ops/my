@@ -113,7 +113,8 @@ const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replac
   // V22.9.154(Codex 처음 검토 P1): ‘본인확인 123456’ 명령의 늦은 답은 번호 없는 본인 확인 답이다(공통 늦은 답은 보낸 말을 단추·예시에 싣는다).
   // 그 밖의 말은 예전 그대로이고, 어느 쪽이든 같은 안내를 붙인다 — 단언의 뜻은 그대로.
   // V22.9.168 검토 R1-13: 늦은 답에 공통 입구가 정한 길이 결정(tooLongV229168)을 넘긴다 — 단언의 뜻은 그대로.
-  ok(skillHandler.includes("const deferredReplyV229153 = roomReauthCommandV229154 ? kakaoText(roomReauthGuardTextV229154(\"deferred\"))\n    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));")
+  // V22.9.168 검토 R2-12(a): 길이 결정이 본인 확인 명령보다 먼저다(1,500자를 넘는 ‘본인 … 확인 123456’ 의 늦은 답도 길이 안내 — 라우터와 같은 차례) — 단언의 뜻은 그대로.
+  ok(skillHandler.includes("const deferredReplyV229153 = roomReauthCommandV229154 && !tooLongV229168 ? kakaoText(roomReauthGuardTextV229154(\"deferred\"))\n    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));")
     && skillHandler.includes("const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);"), "0 C4 지연 답에도 붙인다");
   const chatFirst = read("src/modules/kakao/identity-chat-first.js");
   const onSavedAt = chatFirst.indexOf("onSaved: async () => {", chatFirst.indexOf("async function tryKakaoChatFirstRecord"));
