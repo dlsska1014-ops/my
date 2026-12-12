@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_167.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_168.sha256",
 );
 const validationScripts = [
   ["V22.9.168 관리자 쿠키 서명 먼저(12-12 AGY 점검 H-1 — 서명이 틀린 쿠키는 관리자 보안 줄을 읽지 않고, 맞는 쿠키·지난 세션 번호·지난 시각 쿠키는 예전과 같다)", "validation/validate-v229168-admin-session-order.mjs"],
