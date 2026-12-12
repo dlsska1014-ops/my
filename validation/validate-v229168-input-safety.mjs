@@ -64,8 +64,9 @@ const outputText = (o) => o?.simpleText?.text ?? [o?.textCard?.title, o?.textCar
 const rowView = (row) => ({ date: String(row.transaction_date || ""), type: row.type === "income" ? "수입" : "지출", category: String(row.category || ""), amount: Number(row.amount) });
 let sceneCatRead = false;
 // 스킬 요청 한 번(단톡방이면 앞에 봇 부르기). DB 호출은 답을 낸 뒤의 일(waitUntil)까지 센다. 단추 = 바로답 + 카드의 말 단추.
-async function say(fx, utterance, { user = BIN, room = "", gap = 20 } = {}) {
-  clearGuards();
+// keep: 같은 대화 상태로 보낸다 — 반복 방지·처리 중 기억과 요청 수 세기를 지우지 않는다(V22.9.168 검토 R1-18 — 예문 다시 보내기).
+async function say(fx, utterance, { user = BIN, room = "", gap = 20, keep = false } = {}) {
+  if (!keep) clearGuards();
   globalThis.__AB_QA_FIXED_NOW_MS += gap * 1000;
   const before = new Map(fx.db.transactions.map((row) => [String(row.id), JSON.stringify(row)]));
   const jobs = [];
@@ -192,6 +193,26 @@ const T3_ASK = [["커피 4500원 결제 실패", UNPAID_HEAD], ["커피 4500원 
 const T3_KEEP = [["커피 4500 결제", [[TODAY, 4500]]], ["커피 4500원 결제 완료", [[TODAY, 4500]]], ["커피 4500원 썼어", [[TODAY, 4500]]], ["어제 커피 4500원", [["2026-12-08", 4500]]],
   ["아메리카노 4500 카드", [[TODAY, 4500]]], ["커피 4500원 결제 실패 후 다시 결제", [[TODAY, 4500]]], ["결제 실패해서 다시 결제 커피 4500원", [[TODAY, 4500]]],
   ["내일 관리비 187000원", [["2026-12-10", 187000]]]];
+// V22.9.168 검토(Codex 처음 검토 — 카톡 안전망·라우터 갈래 K)의 문장 표. 위 표에 섞지 않고 따로 둔다.
+//  R1-7  합계 낱말만 든 메모 — 메모 끝 그림 글자·문장부호를 떼고 보고(‘총 금액 8000원 🙂’), 해석기가 ‘결제’ 를 떼어 남은 맨 ‘금액’(‘결제 금액 8000’)도 합계 말이다 — 기록 둘 이상이면
+//        총액 되묻기(바탕·앞 판 모두 세 건 저장). 앞말 없는 ‘청구금액’ 은 따로 쓴 청구 건이라 바탕처럼 두 건(앞 판은 총액 되묻기), ‘주문금액·카드 대금·주차 비용’ 두 건·한 건 글 한 건 그대로.
+//  R1-8  다시 낸 말은 같은 문장 조각에서 실패 말 뒤(또는 같은 거래의 덧말에 든 ‘다시 결제’ 처럼 분명한 말)만 — 실패 말 앞의 결제수단 낱말·다른 거래 줄의 ‘현금으로 냄’ 은 아니다.
+//  R1-9  해석기와 같은 조각 끝(쉼표 …)·괄호 안 상태 낱말(‘[승인거절]’·‘(예시야)’)도 본다. 앞이 한글인 ‘…미결제’(‘이미결제’)는 결제 안 된 말이 아니다.
+//  R1-10 끝난 기록 서술어는 그 거래에서만 본다(앞줄 ‘샀어’ 가 다음 줄 ‘내일 … 쓸 예정’ 을 저장하게 하지 않는다). 앞날 기록이 든 글의 ‘…려고 해·…려는데’ 도 계획 안내.
+//  R1-11 ‘계획’ 뒤 수는 해석기가 금액으로 읽는 자리일 때만 계획 금액이다(‘주간 계획 6공 다이어리 12000원’ = 바탕처럼 한 건).
+//  R1-17 다시 낸 말 대조는 실패 낱말로 끝나는 조각이 있는 글로 본다 — 예외가 없으면 막히는 같은 거래의 다시 낸 말(저장)과, 다른 거래의 낸 말(막음).
+const TOTAL_ONLY_ASK = ["커피 3000 빵 5000 결제 금액 8000", "커피 3000 빵 5000 총 금액 8000원 🙂", "커피 3000 빵 5000 금액 8000", "커피 3000 빵 5000 총 금액은 8000원이에요 😊",
+  "커피 3000\n빵 5000\n결제 금액 8000", "커피 3000, 빵 5000, 결제 금액 8000원 🙂"];
+const TOTAL_ONLY_KEEP = [["어제 카드 청구금액 8000 오늘 택시 3000", ["2026-12-08|8000", `${TODAY}|3000`]], ["카드 청구금액 8000 택시 3000", [`${TODAY}|8000`, `${TODAY}|3000`]],
+  ["주문금액 25000 배달팁 3000", [`${TODAY}|25000`, `${TODAY}|3000`]], ["카드 대금 500000 커피 3000", [`${TODAY}|500000`, `${TODAY}|3000`]], ["택시 8000 주차 비용 3000", [`${TODAY}|8000`, `${TODAY}|3000`]],
+  ["총결제금액 8000", [`${TODAY}|8000`]]];
+const T3_ASK_R1 = [["커피 4500원 체크카드로 결제 실패", UNPAID_HEAD], ["커피 4500원 결제 실패\n택시 8000원 현금으로 냄", UNPAID_HEAD], ["택시 8000원 현금으로 냄\n커피 4500원 결제 실패", UNPAID_HEAD],
+  ["커피 4500원 다시 결제 실패", UNPAID_HEAD], ["커피 4500원 결제 실패, 빵 5000원", UNPAID_HEAD], ["커피 4500원 [승인거절]", UNPAID_HEAD], ["(예시야) 커피 4500원", NO_RECORD_HEAD],
+  ["빵 5000원 샀어\n내일 커피 4500원 쓸 예정", PLAN_HEAD], ["내일 커피 4500원 사려고 해", PLAN_HEAD], ["내일 점심 9000원 먹으려고 해", PLAN_HEAD]];
+const T3_KEEP_R1 = [["커피 4500원 이미결제", [[TODAY, 4500]]], ["카드 승인 거절돼서 현금으로 점심 9000원", [[TODAY, 9000]]], ["커피 4500원 결제 실패, 현금으로 냄", [[TODAY, 4500]]],
+  ["커피 4500원 결제 실패. 다시 결제함", [[TODAY, 4500]]], ["커피 4500원 승인 거절\n다른 카드로 다시 결제", [[TODAY, 4500]]], ["주간 계획 6공 다이어리 12000원", [[TODAY, 12000]]]];
+//  R1-15 구분 되묻기 자리(‘환불’ 대기 꼴)의 기록하지 말라는 말·예시는 그 안내가 먼저다(바탕·앞 판은 구분 되묻기 — 예문 ‘지출 … 기록하지 마’ 를 보내면 다시 막혀 0건).
+const NO_RECORD_TYPE_R1 = ["환불 아직 15000원 기록하지 마", "환불 처리 중 15000원 기록하지 마", "환불 처리 중 15000원 예시야"];
 const T4_ASK = ["계획 10만원", "계획은 30만원", "계획 금액 30만원"];
 const T4_KEEP = [["계획표 노트 3000", 3000], ["여행 계획 30만원 썼어", 300000], ["무계획 여행 30만원", 300000]];
 const SPACED = (length) => { const a = "커피 4500원", b = "빵 3000원"; return a + " ".repeat(length - a.length - b.length) + b; };
@@ -261,44 +282,135 @@ await bothPlaces("T2 띄어 쓴 합계 말", [...T2_TWO.map((t) => ["two", t]), 
   });
 
 // ── T3·T4 카카오 ────────────────────────────────────────────────────────────────────────────────
-const exampleTexts = (reply) => [...reply.plain.matchAll(/‘([^’]+)’처럼/g)].map((m) => m[1].replace(/^@말해가계부\s+/, ""));
-await bothPlaces("T3·T4 안내", [...T3_ASK, ...T4_ASK.map((t) => [t, PLAN_HEAD])], async (fx, { where, room, item: [text, head], reset, saveCalls }) => {
-  const label = `T3·T4 [${where}] ‘${text}’`;
+// V22.9.168 검토 R1-18: 예문은 답을 받은 그 대화 상태에서 본다. 앞 판 검사는 예문을 보내기 전에 상태를 되돌리고 반복 방지 기억을 지웠고, 방 답은 봇 부르기를 뗀 글에서 예문을
+// 꺼내 보낼 때 새로 붙였다(잘못된 반복 방지 답이나 방 예문의 봇 부르기 빠짐을 잡지 못했다). 이제 답을 받은 상태 그대로 원문을 곧(3초 뒤 — 반복 방지 8초 안) 다시 보내면 같은 첫 줄이고
+// (‘방금 같은 내용을 처리했어요’ 가 아님), 답에 보인 예문을 그 글자 그대로 보내면 그 예문의 기록이 된다. 방 답은 봇 부르기를 떼지 않은 원문(reply.text)에서 예문을 꺼내 ‘@말해가계부 ’ 로
+// 시작하는지(구분 되묻기처럼 예문에 붙이지 않는 답은 ‘단톡방에서는 말 앞에 @말해가계부 를 붙여 보내 주세요.’ 줄이 있는지) 보고(1:1 은 붙지 않음), 그 글 그대로 보낸다(say 가 방에서
+// 붙이는 머리가 같은 글자라 떼고 넘긴다). 예문이 둘이면 예문마다 처음 상태에서 원문 → 그 예문 차례로 본다(사람은 하나를 고른다 — 원문과 예문 사이에는 상태를 되돌리지 않는다).
+const MENTION = "@말해가계부 ";
+const ROOM_GUIDE = "단톡방에서는 말 앞에 @말해가계부 를 붙여 보내 주세요.";
+const shownExamples = (reply, where, label) => {
+  const raw = [...reply.text.matchAll(/‘([^’]+)’(?=처럼|, )/g)].map((m) => m[1]);
+  const placed = where === "방" ? raw.every((example) => example.startsWith(MENTION)) || (!raw.some((example) => example.startsWith("@")) && reply.text.includes(ROOM_GUIDE)) : !raw.some((example) => example.startsWith("@"));
+  check(() => ok(raw.length > 0 && placed, `${label}: 답 원문의 예문(방 = 봇 부르기가 붙거나 붙여 보내라는 줄 · 1:1 = 없음 — ${JSON.stringify(raw)})`), label);
+  return raw.map((example) => (example.startsWith(MENTION) ? example.slice(MENTION.length) : example));
+};
+const rowsOf = (reply) => reply.added.map((row) => `${row.date}|${row.type}|${row.amount}`);
+async function sameStateExamples(fx, { where, room, text, head, label, reset, examples: wantExamples, rows: wantRows }) {
+  for (const [index, want] of wantRows.entries()) {
+    reset();
+    const reply = await say(fx, text, { room });
+    const examples = shownExamples(reply, where, label);
+    if (!index) {
+      check(() => eq(examples, wantExamples, `${label}: 예문`), label);
+      const again = await say(fx, text, { room, gap: 3, keep: true });
+      nothingSaved(again, `${label} 곧 다시`);
+      check(() => eq(again.first, head, `${label}: 같은 상태에서 원문을 곧 다시 보내도 같은 첫 줄`), label);
+    }
+    if (examples[index] === undefined) continue;
+    const sent = await say(fx, examples[index], { room, gap: 3, keep: true });
+    check(() => eq(rowsOf(sent), want, `${label}: 같은 상태에서 예문 ‘${examples[index]}’ 을 그대로 보내면 ${want.join(" / ")}(${sent.first.slice(0, 40)})`), label);
+  }
+}
+const T3_EXAMPLES = ["커피 4500원", "내일 관리비 187000원"];
+const T3_EXAMPLE_ROWS = [[`${TODAY}|지출|4500`], ["2026-12-10|지출|187000"]];
+await bothPlaces("T3·T4 안내", [...T3_ASK, ...T3_ASK_R1, ...T4_ASK.map((t) => [t, PLAN_HEAD])], async (fx, { where, room, item: [text, head], reset, saveCalls }) => {
+  const label = `T3·T4 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
   const reply = await say(fx, text, { room });
   nothingSaved(reply, label);
   check(() => eq(reply.first, head, `${label}: 안내 첫 줄`), label);
   check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
   NO_FREE(reply.plain, label);
   guardCalls(reply, where, saveCalls, label);
-  const examples = exampleTexts(reply);
-  check(() => eq(examples, ["커피 4500원", "내일 관리비 187000원"], `${label}: 예문 둘`), label);
-  for (const [index, example] of examples.entries()) {
-    reset();
-    const sent = await say(fx, example, { room });
-    check(() => eq(sent.added.map((row) => `${row.date}|${row.amount}`), [index ? "2026-12-10|187000" : `${TODAY}|4500`], `${label}: 예문 ‘${example}’ 을 그대로 보내면 한 건`), label);
-  }
+  await sameStateExamples(fx, { where, room, text, head, label, reset, examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
 });
-await bothPlaces("T3·T4 그대로", [...T3_KEEP, ...T4_KEEP.map(([t, amount]) => [t, [[TODAY, amount]]])], async (fx, { where, room, item: [text, want] }) => {
+await bothPlaces("T3·T4 그대로", [...T3_KEEP, ...T3_KEEP_R1, ...T4_KEEP.map(([t, amount]) => [t, [[TODAY, amount]]])], async (fx, { where, room, item: [text, want] }) => {
   const reply = await say(fx, text, { room });
-  check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want.map(([date, amount]) => `${date}|${amount}`), `T3·T4 그대로 [${where}] ‘${text}’(${view(reply.added)} — ${reply.first.slice(0, 40)})`), "T3·T4 그대로");
+  check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want.map(([date, amount]) => `${date}|${amount}`), `T3·T4 그대로 [${where}] ‘${text.replace(/\n/g, "⏎")}’(${view(reply.added)} — ${reply.first.slice(0, 40)})`), "T3·T4 그대로");
+});
+// V22.9.168 검토 R1-7: 합계 낱말만 든 메모의 놓친 꼴은 총액 되묻기, 앞말 없는 ‘청구금액’·제 낱말이 붙은 금액 말은 그대로(위 표 설명).
+await bothPlaces("R1-7 합계 낱말만 든 메모", [...TOTAL_ONLY_ASK.map((t) => ["ask", t]), ...TOTAL_ONLY_KEEP.map(([t, want]) => ["keep", t, want])], async (fx, { where, room, item: [kind, text, want], saveCalls }) => {
+  const label = `R1-7 [${where}] ‘${text.replace(/\n/g, "⏎")}’`;
+  const reply = await say(fx, text, { room });
+  if (kind === "keep") return check(() => eq(reply.added.map((row) => `${row.date}|${row.amount}`), want, `${label}: 그대로(${view(reply.added)} — ${reply.first.slice(0, 40)})`), label);
+  nothingSaved(reply, label);
+  check(() => eq(reply.first, TOTAL_HEAD, `${label}: 총액 되묻기(바탕·앞 판은 세 건 저장)`), label);
+  NO_FREE(reply.plain, label);
+  guardCalls(reply, where, saveCalls, label);
+});
+// V22.9.168 검토 R1-15: 구분 되묻기 자리의 기록하지 말라는 말·예시는 저장 직전 안전망의 같은 안내가 먼저다(라우터 — DB 호출 0). 그 답의 예문은 같은 상태에서 그대로 보내면 기록이 된다.
+await bothPlaces("R1-15 구분 되묻기 자리의 기록하지 말라는 말", NO_RECORD_TYPE_R1, async (fx, { where, room, item: text, reset }) => {
+  const label = `R1-15 [${where}] ‘${text}’`;
+  const reply = await say(fx, text, { room });
+  nothingSaved(reply, label);
+  check(() => eq(reply.first, NO_RECORD_HEAD, `${label}: 기록하지 말라는 말 안내(바탕·앞 판은 구분 되묻기)`), label);
+  check(() => eq(reply.calls, 0, `${label}: DB 호출 0(구분 되묻기 자리와 같음)`), label);
+  check(() => eq(reply.buttons, ["오늘기록→오늘기록", "이번달요약→이번달요약"], `${label}: 둘러보기 단추`), label);
+  NO_FREE(reply.plain, label);
+  await sameStateExamples(fx, { where, room, text, head: NO_RECORD_HEAD, label, reset, examples: T3_EXAMPLES, rows: T3_EXAMPLE_ROWS });
+});
+// V22.9.168 검토 R1-18: 구분 되묻기(T1)의 예문도 같은 대화 상태에서 본다(위 T1 표의 검사는 예문을 상태를 되돌린 뒤 따로 만든 글로 보낸다).
+await bothPlaces("R1-18 구분 되묻기 예문(같은 상태)", ["환불 처리 중 15000", "환불 아직 못 받았어 15000"], async (fx, { where, room, item: text, reset }) => {
+  await sameStateExamples(fx, { where, room, text, head: MIXED_HEAD, label: `R1-18 [${where}] ‘${text}’`, reset, examples: [`지출 ${text}`, `수입 ${text}`], rows: [[`${TODAY}|지출|15000`], [`${TODAY}|수입|15000`]] });
 });
 
 // ── T5 카카오 ───────────────────────────────────────────────────────────────────────────────────
+// V22.9.168 검토 R1-12: 길이는 봇 부르기·명령 머리만 뗀 글을 단추 이름 다듬기(앞 그림 글자 떼기) 전에 String.length(UTF-16 단위)로 잰다 — ‘😀’ + 1,500자(앞 판은 두 건 저장)는 안내,
+//   여러 줄 1,500자 글 앞의 ‘기록 ’ 은 한 줄 글처럼 떼어 그대로 두 건(앞 판은 머리까지 세어 안내), 그림 글자 750개 + 9자(UTF-16 1,509)는 안내(받아들인 단위).
+// V22.9.168 검토 R1-13: 긴 글은 지표 쓰기를 켠 설정(NLU_METRICS_ENABLED=1)에서도 요청 전체의 DB 호출이 0이다(앞 판은 record_nlu_metric 1회 — 켠 설정의 짧은 글은 부른다는 것도 본다).
+//   ‘초대권’ 이 든 1,520자 글도 같다(앞 판은 반복 방지 단계가 먼저 해석했다 — 아래 모듈 검사).
+// V22.9.168 검토 R1-19: 걸린 시간은 같은 글 세 번 중 가장 빠른 답에 넉넉한 상한(3초 — 바탕은 2만 자리 소수에서 9초 넘게 썼다)을 둔다(한 번 잰 1.5초 문턱은 기계 부하에 흔들렸다).
+const MULTI = (length, first = "커피 4500원") => { const a = first + "\n", b = "빵 3000원"; return a + " ".repeat(length - a.length - b.length) + b; };
+const INVITE = (length) => { const a = "초대권 15000원", b = "빵 3000원"; return a + " ".repeat(length - a.length - b.length) + b; };
+const TOO_LONG_KINDS = new Set(["spaced1501", "longDecimal", "emoji1501", "emoji750", "invite1520"]);
+const TIME_CAP_MS = 3000;
+async function fastestOf3(send) {
+  let first = null, least = Infinity;
+  for (let i = 0; i < 3; i += 1) { const reply = await send(); first ||= reply; least = Math.min(least, reply.ms); }
+  return { reply: first, ms: least };
+}
+async function withPaths(task) {
+  const paths = [];
+  const restore = intercept(async ({ url }) => { if (url.pathname.startsWith("/rest/v1/")) paths.push(url.pathname); return null; });
+  try { return { reply: await task(), paths }; } finally { restore(); }
+}
 await bothPlaces("T5 긴 글", [["spaced1500", SPACED(1500)], ["spaced1501", SPACED(1501)], ["longDecimal", LONG_DECIMAL], ["midDecimal", MID_DECIMAL], ["lines10", LINES(10)],
-  ["lines25", LINES(25, "긴메모".repeat(14))], ["lines26", LINES(26)]], async (fx, { where, room, item: [kind, text], saveCalls }) => {
+  ["lines25", LINES(25, "긴메모".repeat(14))], ["lines26", LINES(26)], ["emoji1501", "😀" + SPACED(1500)], ["head1500", "기록 " + MULTI(1500)], ["emoji750", "커피 4500원 " + "😀".repeat(750)],
+  ["invite1520", INVITE(1520)], ["metricsOn", "커피 4500원 기록하지 마"]], async (fx, { where, room, item: [kind, text], saveCalls }) => {
   const label = `T5 [${where}] ${kind}(${text.length}자)`;
-  const reply = await say(fx, text, { room });
+  if (kind === "metricsOn") {
+    fx.env.NLU_METRICS_ENABLED = "1";
+    try {
+      const { reply, paths } = await withPaths(() => say(fx, text, { room }));
+      check(() => ok(reply.first === NO_RECORD_HEAD && paths.includes("/rest/v1/rpc/record_nlu_metric"), `${label}: 지표 쓰기를 켠 설정의 짧은 글은 record_nlu_metric 을 부른다(아래 긴 글 DB 0 의 대조 — ${JSON.stringify(paths)})`), label);
+    } finally { delete fx.env.NLU_METRICS_ENABLED; }
+    return;
+  }
+  const beforeIds = new Set(fx.db.transactions.map((row) => String(row.id)));
+  const timed = ["spaced1501", "longDecimal", "midDecimal"].includes(kind) ? await fastestOf3(() => say(fx, text, { room })) : null;
+  const reply = timed ? timed.reply : await say(fx, text, { room });
   if (kind === "spaced1500") check(() => eq(reply.added.map((row) => row.amount), [4500, 3000], `${label}: 1,500자는 예전처럼 읽어 두 건`), label);
-  if (kind === "spaced1501" || kind === "longDecimal") {
+  if (kind === "head1500") {
+    check(() => eq(reply.added.map((row) => row.amount), [4500, 3000], `${label}: 여러 줄 글의 ‘기록 ’ 머리를 떼고 잰 1,500자 — 두 건(앞 판은 머리까지 세어 길이 안내)`), label);
+    const memo = fx.db.transactions.find((row) => !beforeIds.has(String(row.id)) && Number(row.amount) === 4500)?.memo;
+    check(() => ok(!/기록/.test(String(memo || "")), `${label}: 메모에 머리 ‘기록’ 이 붙지 않는다(${memo})`), label);
+  }
+  if (TOO_LONG_KINDS.has(kind)) {
     nothingSaved(reply, label);
     check(() => eq(reply.plain, KAKAO_TOO_LONG_TEXT_V229168, `${label}: 나눠 보내 달라는 안내만`), label);
     check(() => eq(reply.calls, 0, `${label}: DB 호출 0`), label);
-    check(() => ok(reply.ms < 1500, `${label}: 답 ${reply.ms.toFixed(0)} ms < 1500 ms(바탕은 2만 자리 소수에서 9초 넘게 썼다)`), label);
+    if (timed) check(() => ok(timed.ms < TIME_CAP_MS, `${label}: 세 번 중 가장 빠른 답 ${timed.ms.toFixed(0)} ms < ${TIME_CAP_MS} ms(바탕은 2만 자리 소수에서 9초 넘게 썼다)`), label);
+    fx.env.NLU_METRICS_ENABLED = "1";
+    try {
+      const { reply: metered, paths } = await withPaths(() => say(fx, text, { room }));
+      nothingSaved(metered, `${label} 지표 켬`);
+      check(() => eq(`${metered.calls}|${paths.length}|${metered.plain === KAKAO_TOO_LONG_TEXT_V229168}`, "0|0|true", `${label}: 지표 쓰기를 켜도 요청 전체 DB 호출 0(앞 판은 record_nlu_metric 1회 — ${JSON.stringify(paths)})`), label);
+    } finally { delete fx.env.NLU_METRICS_ENABLED; }
   }
   if (kind === "midDecimal") {
     nothingSaved(reply, label);
     check(() => ok(!/1원으로 읽혀/.test(reply.plain), `${label}: 소수 1,400자리 조각은 금액이 아니다(예전 ‘1원으로 읽혀’ 되묻기 아님 — ${reply.first.slice(0, 40)})`), label);
-    check(() => ok(reply.ms < 1500 && reply.calls < saveCalls, `${label}: 답 ${reply.ms.toFixed(0)} ms < 1500 ms · DB 호출 ${reply.calls} < 한 건 저장 ${saveCalls}`), label);
+    check(() => ok(timed.ms < TIME_CAP_MS && reply.calls < saveCalls, `${label}: 세 번 중 가장 빠른 답 ${timed.ms.toFixed(0)} ms < ${TIME_CAP_MS} ms · DB 호출 ${reply.calls} < 한 건 저장 ${saveCalls}`), label);
   }
   if (kind === "lines10") check(() => eq(reply.added.map((row) => row.amount), Array.from({ length: 10 }, (_, i) => 1000 + i * 100), `${label}: 열 건 그대로`), label);
   if (kind === "lines25") {
@@ -309,6 +421,26 @@ await bothPlaces("T5 긴 글", [["spaced1500", SPACED(1500)], ["spaced1501", SPA
     nothingSaved(reply, label);
     check(() => ok(reply.first.startsWith("한 번에 25건까지 입력할 수 있어요."), `${label}: 26건은 예전처럼 25건 한도 안내(${reply.first.slice(0, 40)})`), label);
   }
+});
+// V22.9.168 검토 R1-12·R1-13(모듈): 길이 결정 하나(kakaoTooLongV229168 — 봇 부르기·명령 머리를 뗀 글, 여러 줄 글의 머리도)를 라우터·반복 방지·늦은 답·저장 직전 안전망이 같이 쓴다.
+// 긴 글은 반복 방지·늦은 답이 해석 전에 돌아온다. 해석에 넘기는 글(stripLeadingCommand)은 예전처럼 여러 줄 글의 머리를 그대로 둔다(‘기록:⏎3일 주유 50000⏎5일 세차 15000’ = 두 건 그대로).
+await run("R1-12·R1-13 길이 결정(모듈)", async () => {
+  const G = await import("../src/modules/kakao/request-guards.js");
+  const cases = [["😀 + 1,500자", "😀" + SPACED(1500), true], ["😀 + 1,498자(UTF-16 1,500)", "😀" + SPACED(1498), false], ["기록 + 여러 줄 1,500자", "기록 " + MULTI(1500), false],
+    ["기록하기: + 여러 줄 1,500자", "기록하기: " + MULTI(1500), false], ["봇 부르기 + 1,500자", "@말해가계부 " + SPACED(1500), false], ["봇 부르기 + 1,501자", "@말해가계부 " + SPACED(1501), true],
+    ["기록 + 여러 줄 1,501자", "기록 " + MULTI(1501), true], ["그림 글자 750개 + 9자", "커피 4500원 " + "😀".repeat(750), true], ["초대권 1,520자", INVITE(1520), true]];
+  for (const [name, text, want] of cases) eq(G.kakaoTooLongV229168(text), want, `R1-12 길이 결정 ${name}`);
+  eq(G.stripLeadingCommand("기록:\n3일 주유 50000\n5일 세차 15000"), "기록:\n3일 주유 50000\n5일 세차 15000", "R1-12 해석에 넘기는 글은 여러 줄 글의 머리를 예전처럼 둔다");
+  eq(G.stripLeadingCommand("기록 커피 4500원"), "커피 4500원", "R1-12 한 줄 글 머리 떼기 그대로");
+  const parsedRows = (text) => parseMultipleTransactions(G.stripLeadingCommand(text), {}).map((row) => `${row.transaction_date}|${row.amount}`);
+  eq(parsedRows("기록:\n3일 주유 50000\n5일 세차 15000"), ["2026-12-03|50000", "2026-12-05|15000"], "R1-12 여러 줄 글 머리 그대로 — 줄마다 제 날짜(바탕과 같음)");
+  const failed = "기록 " + MULTI(1500, "커피 4500원 결제 실패");
+  const guarded = G.kakaoRecordGuardV229120(failed, parseMultipleTransactions(failed, {}), TODAY);
+  eq(guarded?.kind, "unpaid", "R1-12 라우터를 지난 여러 줄 글(‘기록 ’ + 1,500자 안팎)은 안전망도 판정한다(앞 판은 1,503자로 재 건너뜀)");
+  eq(G.checkKakaoRepeatGuard("user-r1-13", INVITE(1520), {}, {}), { ok: true, skipped: true, tooLong: true }, "R1-13 반복 방지는 ‘초대권’ 이 든 긴 글을 해석 전에 건너뛴다");
+  eq(G.checkKakaoRepeatGuard("user-r1-13", "커피 4500원", {}, {}, { tooLong: true }), { ok: true, skipped: true, tooLong: true }, "R1-13 반복 방지는 공통 입구의 결정을 그대로 쓴다");
+  const deferred = await G.kakaoDeferredReply(SPACED(1501), {}).json();
+  eq(deferred?.template?.outputs?.[0]?.simpleText?.text, KAKAO_TOO_LONG_TEXT_V229168, "R1-13 늦은 답도 긴 글은 같은 길이 안내(앞 판은 저장 확인을 기다리라고 답했다)");
 });
 
 // ── 웹 저장(서버) ───────────────────────────────────────────────────────────────────────────────
