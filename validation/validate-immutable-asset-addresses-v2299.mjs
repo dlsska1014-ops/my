@@ -31,9 +31,9 @@ const PINNED = {
   // 공용 금액 판정을 싣는 예산 저장 띠 스크립트의 바이트가 바뀌어 세 주소를 v229168 로 올렸다. 옛 주소 셋(v229167 — 운영 V22.9.167)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아
   // 아래 블록의 옛 해시 그대로 계속 내려간다. 분류 규칙 자산(ab-category-rules-v229167)은 바이트가 같아 그대로다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의
   // 고침은 해시만 다시 적는다.
-  "/assets/mobile-home-shell-v229168.js": "e9d695b53eef95fe74f9fbedde067f96418dc5f3844b183d2c7c02b96fa6ba4c",
-  "/assets/mobile-home-v229168.js": "0e31c015565257d19264ce9afe1381580f010b79c231319d40e568748d5b4b75",
-  "/assets/accountbook-budget-preview-v229168.js": "2a1102b8cfe46be2964e51da61b6bca12968d49a39dec24d5a3ca88ac08e7e66",
+  "/assets/mobile-home-shell-v229168.js": "dc51c5c98adcfd60c4552e5920bb002b9ceb9a28b6b12d1dbd737c7d6f6339eb",
+  "/assets/mobile-home-v229168.js": "2d3035e995812a6d00d5d36b06d63b9f1a392b1342b64811cd637c06ea08c8b1",
+  "/assets/accountbook-budget-preview-v229168.js": "63edc53ce9cd6530f3e8f21056eed9c9e91728cb33b228700d6b2a73a7c65163",
   // V22.9.167(W1 ‘취소’ 로 끝나는 글·W2 ‘환불’ 의 부정·대기 꼴·W5 받은 돈 이름·W6 흔한 낱말·W7 모델 이름 뒤의 금액): 분류 규칙 자산, 그 규칙과 공용 입력 판정을 인라인으로 싣는 홈 셸,
   // 홈 스크립트, 공용 금액 판정(moneyTokenSpans)을 싣는 예산 저장 띠 스크립트의 바이트가 바뀌어 네 주소를 v229167 로 올렸다. 옛 주소 넷(분류 규칙·홈 셸·홈 스크립트 v229166 —
   // 운영 V22.9.166, 예산 저장 띠 v229160 — 운영 V22.9.160~166)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다.
