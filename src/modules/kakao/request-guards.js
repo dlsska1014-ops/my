@@ -1305,6 +1305,19 @@ function kakaoGuardTotalOnlyRowV229168(row) {
   const raw = String(row?.raw_text || "");
   return look(String(row?.memo || "")) || (KAKAO_GUARD_TOTAL_ONLY_HINT_V229168.test(raw) && look(raw.replace(KAKAO_GUARD_TOTAL_ONLY_AMOUNT_V229168, " ")));
 }
+// V22.9.168 검토 R1-7 보강(통합): 앞말 없는 ‘청구금액·청구액’ 은 그 기록의 금액이 나머지 기록의 합과 같을 때만 합계로 본다. R1-7 이 이 말을 위 목록에서 빼 따로 쓴 청구 건
+// (‘어제 카드 청구금액 8000 오늘 택시 3000’ = 두 건)은 바탕처럼 두 건이 됐지만, 합이 맞는 ‘커피 3000 빵 5000 청구금액 8000’ 도 운영처럼 세 건 16,000원(합계가 한 건 더)으로
+// 돌아갔다 — 합이 같으면 같은 총액 되묻기다. 합을 먼저 견줘 맞을 때만 낱말을 본다.
+const KAKAO_GUARD_BILL_ONLY_MEMO_V229168 = /^청구\s?(?:금액|액)(?:은|는|이|가|을|를|도)?(?:\s?(?:이야|이에요|예요|입니다|이다|임|요))?$/;
+function kakaoGuardBillTotalV229168(rows) {
+  const total = rows.reduce((acc, row) => acc + (Number(row?.amount) || 0), 0);
+  const look = (value) => KAKAO_GUARD_TOTAL_ONLY_HINT_V229168.test(value) && KAKAO_GUARD_BILL_ONLY_MEMO_V229168.test(kakaoGuardTrimTailV229120(kakaoGuardNormV229120(value)).trim());
+  return rows.some((row) => {
+    if (Number(row?.amount) * 2 !== total) return false;
+    const raw = String(row?.raw_text || "");
+    return look(String(row?.memo || "")) || (KAKAO_GUARD_TOTAL_ONLY_HINT_V229168.test(raw) && look(raw.replace(KAKAO_GUARD_TOTAL_ONLY_AMOUNT_V229168, " ")));
+  });
+}
 // multi_date: 적힌 날이 둘 이상인데 어느 기록의 날에도 없는 날이 있으면(줄마다 다른 ‘N일’ 이 첫 날로 저장되던 알려진 한계) 되묻는다.
 // ‘3일 동안’·‘7일 체험권’·‘2박3일’·‘1일 1식’ 처럼 기간·되풀이를 말하는 ‘N일’ 과 세는 말이 바로 붙은 분수(‘1/2판’·‘1/4조각’)는 날로 세지 않는다.
 const KAKAO_GUARD_DAY_MENTION_V229126 = /(?<!\d)\d{1,2}\s?월\s?(\d{1,2})\s?일|(?<![\d/.])\d{1,2}\/(\d{1,2})(?![\d/]|판|조각|쪽|컵|공기|인분|개|잔|병|근|통|봉|팩|토막|줄|등분)|(?<![\d월/.~\-]|박\s?|박)(\d{1,2})\s?일(?!\s?(?:전|후|간|동안|치|분|째|마다|장|권|부터|까지|씩|이상|넘게|정도|쯤|간격|~|연속|짜리|코스|과정|복용|이용권|체험권|자유이용권|패스|정기권|사용권|\d{1,2}\s?(?:식|회|번|알|포|봉|잔|끼)))/g;
@@ -1778,8 +1791,8 @@ function kakaoGuardMoreV229126(text, rows) {
     // ‘총결제금액’ 은 V22.9.164 K5 의 할인 되묻기 대조라 해석기 목록에 넣지 않았다) 예전에는 ‘커피 3000 빵 5000 총결제금액 8000’ 이 세 건(합계가 한 건 더), ‘커피 3000 총결제금액 3000’ 이
     // 같은 금액 두 건, 앞에 쓴 ‘총 금액 8000 커피 3000 빵 5000’ 이 세 건, 결제수단이 붙은 ‘… 총 금액 9000 카드’ 가 세 건으로 저장됐다(운영 V22.9.167 도 같음). 해석기가 합이 맞는 합계 끝말을
     // 빼고 남긴 글(‘커피 3000 빵 5000 총 금액 8000’ → 두 건)은 여기 오지 않는다. 낱말 하나만 든 ‘계’·‘총’·‘합계’·‘소계’ 는 이 목록이 아니다(R1-9·R2-5 그대로). 넓게 읽지 않고 저장하지 않는 쪽이다.
-    // V22.9.168 검토 R1-7: 메모 끝 장식을 떼고, 조각 원문도 본다(kakaoGuardTotalOnlyRowV229168).
-    if (rows.some(kakaoGuardTotalOnlyRowV229168)) {
+    // V22.9.168 검토 R1-7: 메모 끝 장식을 떼고, 조각 원문도 본다(kakaoGuardTotalOnlyRowV229168). 앞말 없는 ‘청구금액’ 은 합이 맞을 때만(kakaoGuardBillTotalV229168 — 통합 보강).
+    if (rows.some(kakaoGuardTotalOnlyRowV229168) || kakaoGuardBillTotalV229168(rows)) {
       return ask("total_items", "총액과 내역이 함께 적혀 있어서 저장하지 않았어요.\n총액 하나만 보내거나 내역만 보내 주세요.\n예: 마트 43500원");
     }
   }
