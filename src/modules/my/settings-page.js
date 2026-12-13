@@ -259,10 +259,11 @@ async function handleMyRecurringSave(request, env) {
         return;
       }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
-      if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
+      const settledV229169 = {};
+      if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row, settledV229169); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
       // V22.9.169 R-1: 고치기도 고친 뒤의 값으로 이번 달 확인을 한다(같은 기록이 있으면 이번 달은 반영된 것으로 — 아래 PATCH 가 표식을 함께 쓴다).
-      if (existing) { await markRecurringAppliedOnEditV229169(env, selected.id, existing, row); assertFresh(); }
+      if (existing) { await markRecurringAppliedOnEditV229169(env, selected.id, existing, row, settledV229169); assertFresh(); }
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(selected.id)}` : "/rest/v1/accountbook_recurring", {
         method: ruleId ? "PATCH" : "POST",
         // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받는다. 말일 실행 뒤에 만든 규칙의 이번 달 몫을 바로 넣는 데 쓴다.
@@ -273,7 +274,16 @@ async function handleMyRecurringSave(request, env) {
       await settleRecurringMonthEndAfterSave(env, selected.id, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/my/recurring/save" });
     });
     if (changedElsewhereV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_changed_elsewhere" }));
-    return redirectResponse(mySettingsLocation(month, selected.id, { msg: applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved" }));
+    // V22.9.169 R-1(Codex 처음 검토 P2): 그 기록을 남긴 사람을 지금 지출자로 고를 수 없으면(조회 전용·나간 사람) 지출자를 고치라고 하지 않는다(그대로 하면 저장이 거절된다)
+    // — 자동 반영이 그대로 진행되니 같은 지출이면 하나를 지워 달라고 알린다(recurring_saved_other_recorded_keep). 참여자를 읽지 못하면 예전 안내다(저장은 이미 끝났다).
+    let savedMsgV229169 = applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";
+    if (applied.otherMemberRecorded) {
+      try {
+        const rawMembers = await fetchRawHouseholdMembers(env, selected.id);
+        if (!safeArray(applied.otherMemberIds).some((id) => recurringSpenderEligible(rawMembers, id))) savedMsgV229169 = "recurring_saved_other_recorded_keep";
+      } catch (_) {}
+    }
+    return redirectResponse(mySettingsLocation(month, selected.id, { msg: savedMsgV229169 }));
   } catch (err) {
     // V22.9.76 감사 D-25: 두 번 누른 저장의 두 번째 요청은 첫 요청이 쓰는 동안 잠금을 못 얻는다. 저장 공간 장애로 안내하지 않는다.
     return redirectResponse(mySettingsLocation(month, selected.id, { err: isUncertainStorageWrite(err) ? "db_write_unknown" : /settings_rmw_busy/.test(safeError(err)) ? "recurring_busy" : "recurring_table_required" }));
@@ -320,9 +330,32 @@ async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, ro
   const same = safeArray(rows).filter((item) => Number(item.amount) === Number(row.amount)
     && (normalizeText(item.memo || "") === memoKey || normalizeText(item.raw_text || "").includes(memoKey)));
   const recorded = same.some((item) => !spender || String(item.user_id || "") === spender);
-  if (info && typeof info === "object") info.otherMemberRecorded = !recorded && same.length > 0;
+  if (info && typeof info === "object") {
+    // V22.9.169 R-1(Codex 처음 검토 P1·P2): ‘이 항목의 지출자를 그 기록과 같게 고쳐 달라’ 는 안내는 고치기의 이번 달 확인(markRecurringAppliedOnEditV229169 — 내용 전체가
+    // 같은 기록만·다른 정기 항목의 자동 기록은 빼고)이 맞출 수 있는 기록이 있을 때만 낸다(otherMemberRecorded). 그 기록을 남긴 사람(otherMemberIds)이 지출자로 고를 수
+    // 없는 사람이면 부르는 쪽이 다른 안내를 낸다. 이 항목의 이번 달 표식(위 recorded — 원문에 내용이 든 기록도 센다)은 예전 그대로다.
+    const strict = same.filter((item) => normalizeText(item.memo || "") === memoKey && String(item.source || "") !== "recurring_auto");
+    info.otherMemberRecorded = !recorded && strict.length > 0;
+    info.otherMemberIds = info.otherMemberRecorded ? [...new Set(strict.map((item) => String(item.user_id || "")).filter(Boolean))] : [];
+  }
   if (recorded) row.last_applied_month = thisMonth;
   return recorded;
+}
+
+// V22.9.169 R-1(Codex 처음 검토 P2): 고치기의 이번 달 확인은 이번 달 같은 구분·같은 금액의 기록만 한 번 읽는다(예전에는 이번 달 같은 구분의 기록을 모두 1,000건씩
+// 쪽으로 읽어, 기록이 많은 가계부에서는 요청 하나의 DB 호출 한도에 닿았다). 500건이 넘으면 확인하지 않는다(null — 예전처럼 반영 전 그대로).
+async function fetchRecurringEditMatchesV229169(env, householdId, type = "expense", amount = 0) {
+  const month = currentMonthKst();
+  const params = new URLSearchParams();
+  params.set("select", "id,user_id,amount,memo,raw_text,source");
+  params.set("household_id", `eq.${householdId}`);
+  params.set("type", `eq.${type === "income" ? "income" : "expense"}`);
+  params.set("amount", `eq.${Number(amount)}`);
+  params.set("transaction_date", `gte.${month}-01`);
+  params.append("transaction_date", `lt.${nextMonthStart(month)}`);
+  params.set("limit", "501");
+  const rows = await supabase(env, `/rest/v1/transactions?${params.toString()}`);
+  return Array.isArray(rows) && rows.length <= 500 ? rows : null;
 }
 
 // V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 있는 항목을 고칠 때도 새 항목을 만들 때와 같은 이번 달 확인을 한다(고친 뒤의 구분·금액·내용·지출자로).
@@ -330,13 +363,41 @@ async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, ro
 // 새 항목에만 해서 안내대로 지출자를 고치면 이번 달이 반영 전으로 남아 다음 자동 반영이 같은 달을 한 번 더 넣었다(B 가 적은 월세 65만 원 + 자동 반영 65만 원 = 130만 원).
 // 이번 달 몫이 이미 반영된 항목(표식이 이번 달이나 그 뒤)은 보지 않는다 — 표식을 뒤로 옮기지 않는다. 같은 기록이 있으면 row.last_applied_month 를 이번 달로 채워
 // 같은 PATCH 로 쓴다. 지출자를 보내지 않은 고치기는 기존 지출자로 본다. 다른 참여자의 같은 기록만 있으면 예전처럼 반영 전 그대로다(만들 때와 같은 규칙 — 저장
-// 안내는 고치기에서는 다시 내지 않는다). 읽기는 이번 달 같은 구분의 기록 한 번(만들 때와 같은 읽기)이다.
-async function markRecurringAppliedOnEditV229169(env, householdId, existing = null, row = {}) {
+// 안내는 고치기에서는 다시 내지 않는다).
+// V22.9.169 R-1(Codex 처음 검토 P1·P2) — 이 확인을 하는 때와 맞추는 기록을 좁힌다:
+//  - 저장 뒤에도 꺼진 항목은 보지 않는다(꺼 둔 채 고친 항목에 표식이 남아, 뒤에 다른 값으로 다시 켜도 이번 달이 빠졌다). 다시 켜는 고치기는 고친 뒤의 값으로 본다.
+//  - 구분·금액·내용·지출자가 바뀐 고치기(또는 다시 켜기)만 본다(지정일만 고쳐도 표식이 찍혔다).
+//  - 지난달 몫이 끝난 것으로 확인된 규칙만 앞당긴다 — 표식이 지난달이나 그 뒤, 고치기 전 지난달 몫 넣기(settled — settleRecurringBeforeEdit 의 info)가 끝났다고
+//    알렸거나, 이번 달에 만든 규칙이다. 그 밖(지난달 따라잡기가 남았을 수 있음)은 예전처럼 반영 전 그대로다(표식을 이번 달로 옮기면 지난달 몫이 빠졌다).
+//  - 맞추는 기록은 내용(메모) 전체가 같은 기록이다(원문에 내용이 들기만 한 ‘커피포트 부품’ 은 ‘커피’ 가 아니다). 다른 정기 항목이 넣은 자동 기록
+//    (recurring_auto · ‘recurring:<그 항목>:’)은 이 항목의 몫이 아니다. 읽기는 같은 금액의 기록 한 번이다(fetchRecurringEditMatchesV229169).
+async function markRecurringAppliedOnEditV229169(env, householdId, existing = null, row = {}, settled = null) {
   if (!existing) return false;
   const thisMonth = currentMonthKst();
   if (String(existing.last_applied_month || "") >= thisMonth) return false;
   const effective = { ...existing, ...row };
-  const recorded = await markRecurringAppliedIfRecordedThisMonth(env, householdId, { type: effective.type, amount: effective.amount, memo: effective.memo, user_id: effective.user_id }, null, null);
+  const off = (value) => value === false || String(value) === "false";
+  if (off(effective.is_active)) return false;
+  const reactivated = off(existing.is_active);
+  const matchChanged = Number(effective.amount) !== Number(existing.amount)
+    || ["type", "memo", "user_id"].some((key) => String(effective[key] ?? "") !== String(existing[key] ?? ""));
+  if (!matchChanged && !reactivated) return false;
+  const createdMs = Date.parse(String(existing.created_at || ""));
+  const createdThisMonth = Number.isFinite(createdMs) && createdMs >= Date.parse(`${thisMonth}-01T00:00:00+09:00`);
+  const previousDone = String(existing.last_applied_month || "") >= addMonthsYm(thisMonth, -1) || settled?.previousMonthDoneV229169 === true || createdThisMonth;
+  if (!previousDone) return false;
+  const memoKey = normalizeText(effective.memo || "");
+  const amount = Number(effective.amount);
+  if (!memoKey || !(amount > 0)) return false;
+  const rows = await fetchRecurringEditMatchesV229169(env, householdId, effective.type, amount);
+  if (!rows) return false;
+  const spender = String(effective.user_id || "");
+  const ownId = String(existing.id || "");
+  const recorded = rows.some((item) => {
+    const autoOf = /^recurring:([^:]+):/.exec(String(item.raw_text || ""))?.[1] || "";
+    if (String(item.source || "") === "recurring_auto" && autoOf !== ownId) return false;
+    return Number(item.amount) === amount && normalizeText(item.memo || "") === memoKey && (!spender || String(item.user_id || "") === spender);
+  });
   if (recorded) row.last_applied_month = thisMonth;
   return recorded;
 }

@@ -453,6 +453,18 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
+  const groupIds = new Map();
+  const byId = (row, id) => {
+    const groupKey = key(row);
+    let index = groupIds.get(groupKey);
+    if (!index) {
+      index = new Map();
+      for (const entry of groups.get(groupKey) || []) { const own = String(entry.row.id || "").toLowerCase(); if (own && !index.has(own)) index.set(own, entry); }
+      groupIds.set(groupKey, index);
+    }
+    return index.get(id) || null;
+  };
+  const nearText = text => String(text || "").normalize("NFKC").replace(/[​-‍⁠﻿]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
     return (groups.get(key(row)) || []).find(item => {
@@ -478,13 +490,15 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
   // 다르면 null(예전 그대로 후보)이다. 후보 전체로 번호 표를 따로 만들지 않는다(후보 4만 건이면 그것만 수 ms). 같은 기록을 가리키는 행이 둘이면 둘 다 뺀다.
   // 내용은 내보낼 때 칸 머리에 붙인 작은따옴표(csvSafeText — 수식으로 읽히지 않게)가 남은 꼴도 같은 내용으로 본다.
   // V22.9.169 I-1(12-13 Codex 정밀 검토 R03): 지출자를 아는 행(options.knownSpender)도 기록ID 로 맞춘다. 그 번호의 기록이 같은 날짜·구분·금액 묶음에 있으면 백업한 뒤
-  // 내용·분류·결제수단을 고쳤어도 바로 그 기록이다 — 예전에는 내용 비교(consume)만 해 고친 기록이 옛 값으로 한 번 더 저장됐다. 이 길은 이미 다른 행이 차지한
-  // 기록을 다시 쓰지 않는다(같은 내용의 행 둘 가운데 하나만 남은 기록과 맞춰, 행 순서와 상관없이 파일의 건수가 그대로 남는다). 자리 말 행은 예전 그대로다.
+  // 내용·분류·결제수단을 고쳤어도 바로 그 기록이다 — 예전에는 내용 비교(consume)만 해 고친 기록이 옛 값으로 한 번 더 저장됐다. 자리 말 행은 예전 그대로다.
+  // V22.9.169 I-1(Codex 처음 검토 P1): 부르는 쪽(미리보기·저장)이 모든 행의 기록ID 를 내용 비교보다 먼저 맞추므로, 이미 다른 행이 같은 번호로 맞춘 기록도 다시
+  // 맞춘다 — 같은 번호의 행이 둘이면 둘 다 그 기록이다(예전에는 지출자를 적은 행이 뒤에 있으면 새 거래로 기본 선택됐다). 번호 표는 묶음마다 처음 찾을 때 한 번 만든다
+  // (예전에는 행마다 묶음 전체를 훑었다 — 같은 날짜·금액의 기록 2,000건이면 200만 번).
   consumeRecord(row, recordId = "", options = {}) {
     const id = String(recordId || "").toLowerCase();
     const knownSpender = options.knownSpender === true;
-    const item = id ? (groups.get(key(row)) || []).find(entry => String(entry.row.id || "").toLowerCase() === id) : null;
-    if (!item || knownSpender && used.has(String(item.row.id))) return null;
+    const item = id ? byId(row, id) : null;
+    if (!item) return null;
     const content = normalizeText(row.memo || row.raw_text || "");
     if (!knownSpender && ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
     used.add(String(item.row.id)); return item.row;
@@ -499,12 +513,17 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const value = normal(row), known = normal(record || {});
     return !!(value.raw && value.raw === known.raw || value.basic === known.basic);
   },
+  // V22.9.169 I-1(Codex 처음 검토 P2): 이 비교의 내용은 적은 글 그대로 본다(nearText — 머리의 ‘@이름’ 을 지우는 normalizeText 를 쓰지 않는다. 예전에는
+  // ‘@강남점 커피’ 와 ‘@인천점 커피’ 가 같은 내용으로 보였다). 내보낼 때 붙인 머리 작은따옴표(csvSafeText)가 남은 꼴은 consumeRecord 처럼 같은 내용이다.
+  // 후보의 비교 값은 처음 견줄 때 한 번만 만든다(예전에는 견줄 때마다 정규화했다).
   consumeNear(row, explicitSpender = false) {
-    const memo = normalizeText(row.memo || "");
+    const memo = nearText(row.memo);
     if (!memo) return null;
-    const item = (groups.get(key(row)) || []).find(entry => !used.has(String(entry.row.id)) && !nearUsed.has(String(entry.row.id))
-      && !(explicitSpender && String(entry.row.user_id) !== String(row.user_id))
-      && normalizeText(entry.row.memo || "") === memo);
+    const item = (groups.get(key(row)) || []).find(entry => {
+      if (used.has(String(entry.row.id)) || nearUsed.has(String(entry.row.id)) || explicitSpender && String(entry.row.user_id) !== String(row.user_id)) return false;
+      const near = entry.near || (entry.near = [nearText(entry.row.memo), nearText(csvSafeText(entry.row.memo || ""))]);
+      return near[0] === memo || near[1] === memo;
+    });
     if (!item) return null;
     nearUsed.add(String(item.row.id)); return item.row;
   } };
@@ -776,15 +795,11 @@ async function handleMyImport(request, env) {
     const matcher = createImportDuplicateMatcher(duplicateCandidates, [...safeArray(tokenPayload.duplicate_basis), ...ready.map(entry => String(entry.row?.id || ""))]);
     // Allocate competing DB occurrences over the entire signed file order
     // before applying this request's partial selection.
-    for (const entry of ready) {
-      const picked = selectedRows.has(Number(entry.row_number || 0));
+    // V22.9.169 I-1(Codex 처음 검토 P1): 미리보기와 같은 차례로 맞춘다 — 저장할 값을 행마다 먼저 만들고(rowsV229169), 모든 행의 기록ID 를 먼저 맞춘 뒤(idHitsV229169)
+    // 남은 행을 지출자를 적은 행부터 내용으로 견준다(contentHitsV229169). 결과 줄은 아래 반복이 예전처럼 미리보기 차례로 쓴다.
+    const rowsV229169 = ready.map((entry) => {
       const candidate = { ...safeObject(entry.row) };
-      if (String(candidate.household_id || "") !== selected.id) {
-        if (!picked) continue;
-        failed += 1;
-        outcomes.push(importRejection("write_failed", entry.row_number, entry.raw));
-        continue;
-      }
+      if (String(candidate.household_id || "") !== selected.id) return { candidate, row: null, foreign: true };
       // V22.9.37 감사 T10: 미리보기에서 행별로 바꾼 구분(row_type_N)을 저장 전에 반영한다. 환급으로 뒤집혔던 행을
       // 지출로 되돌리면 분류도 환급에서 되돌린다. 값은 income·expense 둘만 받는다.
       const typeOverride = String(form.get(`row_type_${Number(entry.row_number || 0)}`) || "");
@@ -793,7 +808,35 @@ async function handleMyImport(request, env) {
         if (typeOverride === "expense" && candidate.category === "환급") candidate.category = "기타지출";
         else if (typeOverride === "income" && candidate.category === "기타지출") candidate.category = "기타수입";
       }
-      const row = cleanImportedRowsForInsert([candidate])[0];
+      return { candidate, row: cleanImportedRowsForInsert([candidate])[0] || null, foreign: false };
+    });
+    const openRowV229169 = (index) => {
+      const { row } = rowsV229169[index];
+      return row && !knownIds.has(String(row.id)) && !(row.source_user_key && knownKeys.has(String(row.source_user_key))) ? row : null;
+    };
+    const idHitsV229169 = new Map(), contentHitsV229169 = new Set();
+    if (skipDuplicates) {
+      ready.forEach((entry, index) => {
+        const row = openRowV229169(index);
+        if (!row || !entry.backup_record_id) return;
+        const record = matcher.consumeRecord(row, entry.backup_record_id, { knownSpender: entry.spender_placeholder !== true });
+        if (record) idHitsV229169.set(index, record);
+      });
+      for (const explicit of [true, false]) ready.forEach((entry, index) => {
+        const row = openRowV229169(index);
+        if (!row || idHitsV229169.has(index) || entry.spender_placeholder === true || (entry.spender_explicit === true) !== explicit) return;
+        if (matcher.consume(row, explicit)) contentHitsV229169.add(index);
+      });
+    }
+    for (const [index, entry] of ready.entries()) {
+      const picked = selectedRows.has(Number(entry.row_number || 0));
+      const { candidate, row, foreign } = rowsV229169[index];
+      if (foreign) {
+        if (!picked) continue;
+        failed += 1;
+        outcomes.push(importRejection("write_failed", entry.row_number, entry.raw));
+        continue;
+      }
       if (!row) {
         if (!picked) continue;
         const issue = importStorageTextIssue(candidate);
@@ -826,21 +869,22 @@ async function handleMyImport(request, env) {
       }
       // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
       // V22.9.153 (Codex 재검토 P2): 다만 기록ID 로 이 가계부에 남은 바로 그 기록이면(미리보기 뒤에 되살아난 경우 등) 미리보기와 같이 뺀다.
-      if (skipDuplicates && entry.spender_placeholder === true && entry.backup_record_id && matcher.consumeRecord(row, entry.backup_record_id)) {
+      // V22.9.169 I-1: 기록ID 로 찾은 기록(위 idHitsV229169 — 자리 말 행은 내용도 같을 때만)이면 뺀다.
+      const sameIdV229169 = idHitsV229169.get(index) || null;
+      if (sameIdV229169 && entry.spender_placeholder === true) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 });
         continue;
       }
       // V22.9.169 I-1: 지출자를 아는 행도 기록ID 로 이 가계부에 남은 바로 그 기록이면 미리보기와 같이 뺀다(그 뒤에 되살아난 경우 등).
-      const sameIdV229169 = skipDuplicates && entry.spender_placeholder !== true && entry.backup_record_id ? matcher.consumeRecord(row, entry.backup_record_id, { knownSpender: true }) : null;
       if (sameIdV229169) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), ...(matcher.sameContent(row, sameIdV229169, entry.spender_explicit === true) ? {} : { suggestion: MY_IMPORT_SAME_ID_SUGGESTION_V229169 }) });
         continue;
       }
-      if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
+      if (contentHitsV229169.has(index)) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push(importRejection("duplicate", entry.row_number, entry.raw));
@@ -1061,8 +1105,46 @@ async function handleMyImport(request, env) {
   const knownKeys = new Map(duplicateCandidates.filter(row => row.source_user_key).map(row => [row.source_user_key, row]));
   const ownIds = duplicateCandidates.filter(row => String(row.source_user_key || "").startsWith(`import_v2264:${jti}:`)).map(row => String(row.id));
   const matcher = createImportDuplicateMatcher(duplicateCandidates, ownIds);
-  for (const entry of parsed.accepted) {
-    const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
+  // V22.9.169 I-1(Codex 처음 검토 P1): 중복 판정이 행 차례에 매이지 않게 셋으로 나눈다 — ① 모든 행의 기록ID 로 바로 그 기록을 먼저 찾고(같은 번호의 행이 여럿이면
+  // 모두 그 기록이다), ② 남은 행을 내용으로 견주고, ③ 그래도 남은 행에서 결제수단·분류만 다른 기록을 찾는다(아래 batchV229169 위). ②·③ 은 지출자를 적은 행을 먼저
+  // 본다 — 그 사람의 기록에만 맞출 수 있어서다(예전에는 지출자 칸이 빈 행이 파일에서 앞에 있으면 그 기록을 먼저 차지해, 지출자를 적은 행이 새 거래로 저장됐다).
+  // 예전에는 한 행씩 ①·② 를 이어 해, 백업한 뒤 고친 기록의 옛 줄이 다른 행에 내용으로 먼저 차지되면 옛 값이 새 거래로 저장됐다. 결과 줄은 아래 반복이 파일 차례로 쓴다.
+  const itemsV229169 = parsed.accepted.map(entry => ({ entry, prepared: prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti) }));
+  const openV229169 = item => !item.prepared.error_code && !knownKeys.get(item.prepared.row.source_user_key);
+  const hitsV229169 = new Map(), nearV229169 = new Set();
+  if (skipDuplicates) {
+    for (const item of itemsV229169) {
+      if (!openV229169(item) || !item.prepared.backup_record_id) continue;
+      const record = matcher.consumeRecord(item.prepared.row, item.prepared.backup_record_id, { knownSpender: !item.prepared.spender_placeholder });
+      if (record) hitsV229169.set(item, { record, byId: true });
+    }
+    for (const explicit of [true, false]) for (const item of itemsV229169) {
+      if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || !!item.prepared.spender_explicit !== explicit) continue;
+      const record = matcher.consume(item.prepared.row, item.prepared.spender_explicit);
+      if (record) hitsV229169.set(item, { record, byId: false });
+    }
+    // V22.9.169 I-1(12-13 Codex 정밀 검토 R03 — 운영 기록에서도 같은 꼴을 확인함): 중복으로 빼지 않은 행 가운데 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록이 있는 행은
+    // 안내를 붙이고 처음에 고르지 않은 채로 둔다(확인 필요 — 사용자가 고르면 저장한다). 위 ①·② 가 모든 행의 중복을 먼저 차지한 뒤에 보므로 같은 기록이 있는 행부터
+    // 빠지고 남은 기록만 알린다. 자리 말 행은 예전 그대로(아래 peek 안내). 내용 칸이 비어 해석기가 분류 이름을 내용으로 넣은 행(memo_filled)은 보지 않는다
+    // (Codex 처음 검토 P2 — ‘식비,,국민카드’ 뒤의 ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 저장할 때는 고른 행만 저장한다.
+    for (const explicit of [true, false]) for (const item of itemsV229169) {
+      if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || item.entry.memo_filled === true || !!item.prepared.spender_explicit !== explicit) continue;
+      const near = matcher.consumeNear(item.prepared.row, item.prepared.spender_explicit);
+      if (!near) continue;
+      item.prepared.warnings.push(myImportNearDuplicateNoteV229169(near, item.prepared.row, userId, memberLookup));
+      item.prepared.needs_confirmation = true;
+      nearV229169.add(item);
+    }
+  }
+  // V22.9.169 I-1(Codex 처음 검토 P2): 이번 묶음(importLimit)은 위 ③ 으로 확인이 필요해진 행보다 다른 저장 후보를 먼저 채우고, 남는 자리에 그런 행을 파일 차례로
+  // 둔다 — 파일 차례 그대로 채우면 앞 120행이 모두 그런 행일 때 고르지 않고는 다음 묶음으로 넘어가지 못했다(같은 파일을 다시 분석해도 같은 120행이 나왔다).
+  const batchV229169 = new Set();
+  for (const deferred of [false, true]) for (const item of itemsV229169) {
+    if (batchV229169.size >= importLimit) break;
+    if (openV229169(item) && !hitsV229169.has(item) && nearV229169.has(item) === deferred) batchV229169.add(item);
+  }
+  for (const item of itemsV229169) {
+    const { entry, prepared } = item;
     if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
     // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
@@ -1070,9 +1152,11 @@ async function handleMyImport(request, env) {
     // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
     // V22.9.153 (Codex 재검토 P2): 그런 행도 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 뺀다 — 예전에는
     // 원본이 남은 가계부로 다시 가져와 그 행을 고르면 같은 8,500원이 새 ID 로 한 번 더 저장됐다. 다른 가계부의 번호이거나 값이 다르면 예전처럼 후보다.
-    // V22.9.169 I-1: 지출자를 아는 행도 기록ID 로 바로 그 기록을 먼저 찾는다(내용 비교보다 앞 — 고친 기록도 같은 기록이다). 찾지 못하면 예전처럼 내용으로 견준다.
-    const sameRecord = !savedBefore && skipDuplicates && prepared.backup_record_id ? matcher.consumeRecord(prepared.row, prepared.backup_record_id, { knownSpender: !prepared.spender_placeholder }) : null;
-    const matched = savedBefore || sameRecord || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.169 I-1: 지출자를 아는 행도 기록ID 로 바로 그 기록을 먼저 찾는다(내용 비교보다 앞 — 고친 기록도 같은 기록이다). 찾지 못하면 예전처럼 내용으로 견준다
+    // (둘 다 위 ①·② 에서 미리 했다 — hitsV229169).
+    const hit = savedBefore ? null : hitsV229169.get(item);
+    const sameRecord = hit?.byId ? hit.record : null;
+    const matched = savedBefore || hit?.record || null;
     if (!matched && skipDuplicates && prepared.spender_placeholder) {
       const similar = matcher.peek(prepared.row);
       if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
@@ -1088,21 +1172,9 @@ async function handleMyImport(request, env) {
       outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord && prepared.spender_placeholder ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : sameRecord && !matcher.sameContent(prepared.row, sameRecord, prepared.spender_explicit) ? { suggestion: MY_IMPORT_SAME_ID_SUGGESTION_V229169 } : {}) });
       continue;
     }
-    if (ready.length >= importLimit) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
+    if (!batchV229169.has(item)) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
     prepared.row.id = await myImportDeterministicTransactionId(jti, entry.row_number);
     ready.push(prepared);
-  }
-  // V22.9.169 I-1(12-13 Codex 정밀 검토 R03 — 운영 기록에서도 같은 꼴을 확인함): 중복으로 빼지 않은 행 가운데 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록이 있는 행은
-  // 안내를 붙이고 처음에 고르지 않은 채로 둔다(확인 필요 — 사용자가 고르면 저장한다). 위 반복이 모든 행의 중복(같은 행·같은 기록ID·같은 내용)을 먼저 차지한 뒤에
-  // 보므로, 행 순서와 상관없이 같은 기록이 있는 행부터 빠지고 남은 기록만 알린다. 자리 말 행은 예전 그대로(위 peek 안내). 저장할 때는 고른 행만 저장한다.
-  if (skipDuplicates) {
-    for (const prepared of ready) {
-      if (prepared.spender_placeholder) continue;
-      const near = matcher.consumeNear(prepared.row, prepared.spender_explicit);
-      if (!near) continue;
-      prepared.warnings.push(myImportNearDuplicateNoteV229169(near, prepared.row, userId, memberLookup));
-      prepared.needs_confirmation = true;
-    }
   }
   const parsedMeta = {
     format: parsed.format,

@@ -15,11 +15,17 @@
 //      안내 글은 그 길 하나만 권한다.
 //  K-1 카톡 수정 금액(정밀 검토 C02): 금액을 묻는 예문이 칸 이름을 붙인 꼴(‘금액 13000’)이다. 금액 단계 창이 끝난 바로 뒤(30분 안) 같은 사람이 보낸 맨 금액은
 //      새 지출로 저장하지 않고 끝났다고 알린다(같은 말을 한 번 더 보내면 저장). 다른 사람·다른 단계·창이 없을 때의 맨 금액은 예전처럼 기록한다.
+//  Codex 처음 검토(12-13) 고침:
+//   I-1 기록ID 는 모든 행을 먼저 맞추고(같은 번호의 행이 여럿이면 모두 그 기록), 남은 행을 지출자를 적은 행부터 내용·비슷한 기록으로 견준다(행 순서와 상관없음).
+//       내용 칸이 빈 행·머리의 ‘@이름’ 이 다른 내용은 비슷한 기록이 아니다. 묶음 한도는 확인이 필요해진 행보다 다른 저장 후보를 먼저 채운다. 저장 단계도 같은 차례다.
+//   R-1 저장 뒤에도 꺼진 항목·구분/금액/내용/지출자가 그대로인 고치기는 이번 달 확인을 하지 않고, 지난달 따라잡기가 남았을 수 있으면 표식을 앞당기지 않는다.
+//       맞추는 기록은 내용 전체가 같은 기록(다른 정기 항목의 자동 기록은 뺌), 읽기는 같은 금액 한 번이다. 그 기록을 남긴 사람을 지출자로 고를 수 없으면 다른 안내다.
+//   K-1 맨 금액은 창 안의 금액 읽기와 같은 꼴(‘1만삼천원’ 등)이고, 명령은 읽은 금액으로 적는다(40자 넘는 글은 옮기지 않음). 창을 못 지우면 새 기록 줄이 없다.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 실행: node validation/validate-v229169-record-fixes.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import { createHash } from "node:crypto";
 import app, { runRecurringAutoApply } from "../src/index.js";
-import { BASE, ctx, fixture, intercept, page, post, putSetting, withClock } from "./lib-audit-v22934.mjs";
+import { BASE, ctx, failure, fixture, intercept, page, post, putSetting, withClock } from "./lib-audit-v22934.mjs";
 import { recurringRuleRevV229159 } from "../src/modules/domain/budgets.js";
 import { formatMessageText } from "../src/modules/kakao/reply-texts.js";
 
@@ -204,7 +210,8 @@ await section("I-1 지출자를 아는 앱 백업 행의 기록ID", async () => 
     fx.db.transactions.push({ ...original, payment_method: "국민카드" });
     const done = await importCommit(fx, cookie, preview, preview.checked);
     ok(stored(fx, 7890).length === 1 && stored(fx, 7890)[0].id === C1, `I-1 저장 단계: 고쳐서 되살아난 같은 기록이면 저장하지 않는다 (${stored(fx, 7890).map((row) => row.id).join(" · ")})`);
-    ok(done.text.includes("같은 기록ID의 기록") || /duplicate|중복/.test(done.decoded || "") || done.status === 303, `I-1 저장 단계 결과 (${done.status} ${done.decoded || ""})`);
+    // Codex 처음 검토(검사 P2): 응답 꼴만 보지 않고 결과 화면의 셈(저장 0·중복 1)을 본다.
+    ok(done.status === 200 && /<span>저장 완료<\/span><b>0<\/b>/.test(done.text) && /<span>중복 제외<\/span><b>1<\/b>/.test(done.text), `I-1 저장 단계 결과: 저장 0·중복 1 (${done.status} ${done.decoded || ""})`);
   });
 });
 
@@ -252,6 +259,8 @@ async function recurringScene({ manualUser = B, manualAmount = 650000 } = {}, ta
 }
 const revOf = async (fx) => (await page(fx, `/reserve-plans?month=${MONTH}&household_id=${H}`)).html.match(/name="rev" value="([^"]+)"/)?.[1] || "";
 const cron = (fx) => runRecurringAutoApply(fx.env, { month: MONTH, today: TODAY, lock: false });
+// 매일 실행과 같은 부름(달을 정하지 않음) — 지난달 따라잡기(checked_date 뒤의 지정일)까지 한다.
+const cronDaily = (fx) => runRecurringAutoApply(fx.env, { today: TODAY, lock: false });
 
 await section("R-1 /admin/recurring/save 지출자 맞추기", async () => {
   await recurringScene({}, async (fx, form, saved) => {
@@ -321,7 +330,7 @@ await section("R-1 옛 길 /my/recurring/save 지출자 맞추기", async () => 
 // ── K-1 카톡 수정 금액 ───────────────────────────────────────────────────
 const SECRET = "local-audit-fixture";
 const hashKey = (s) => createHash("sha256").update(`qa-local:${s}`).digest("hex") + "ab";
-async function say(fx, utterance, user, room = "") {
+async function say(fx, utterance, user, room = "", { failSessionClear = false } = {}) {
   globalThis.__AB_QA_FIXED_NOW_MS += 120000;
   const ids = new Set(fx.db.transactions.map((row) => row.id));
   const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance, lang: "ko", user: { id: user, type: "botUserKey", properties: { botUserKey: user } } };
@@ -329,8 +338,10 @@ async function say(fx, utterance, user, room = "") {
   const request = new Request(`${BASE}/skill`, { method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET }, body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "a", params: {}, detailParams: {}, clientExtra: {} } }) });
   const jobs = [];
   let writes = 0, txWrites = 0;
-  const restore = intercept(({ url, method }) => {
+  const restore = intercept(({ url, method, init }) => {
     if (url.hostname !== "mock.supabase.co") throw new Error(`바깥 요청 ${url.hostname}`);
+    // 수정 창 지우기(빈 값 쓰기)를 실패시킨다 — 창을 지우지 못한 때의 안내를 본다.
+    if (failSessionClear && method === "POST" && url.pathname === "/rest/v1/accountbook_settings" && /"key":"kakao_edit_v4:/.test(String(init?.body || "")) && /"value":""/.test(String(init?.body || ""))) return failure(503, "session clear failed");
     if (url.pathname.startsWith("/rest/v1/") && method !== "GET" && method !== "HEAD") { writes += 1; if (url.pathname.startsWith("/rest/v1/transactions") || url.pathname.includes("/rpc/")) txWrites += 1; }
     return null;
   });
@@ -341,7 +352,7 @@ async function say(fx, utterance, user, room = "") {
     const outputs = json?.template?.outputs || [];
     const reply = outputs.map((item) => item.simpleText?.text || item.textCard?.description || item.basicCard?.description || "").join("\n");
     const added = fx.db.transactions.filter((row) => !ids.has(row.id)).map((row) => Number(row.amount));
-    return { status: response.status, reply, added, writes, txWrites };
+    return { status: response.status, reply, added, writes, txWrites, amounts: fx.db.transactions.map((row) => Number(row.amount)).sort((a, b) => a - b) };
   } finally { restore(); }
 }
 const T0 = Date.parse("2026-12-12T12:01:00+09:00");
@@ -354,12 +365,12 @@ async function chat(name, actions, { room = true } = {}) {
     const roomKey = room ? hashKey(`room169:${name}`) : "";
     const users = [hashKey(`a169:${name}`), hashKey(`b169:${name}`)];
     let time = T0;
-    for (const [who, text, seconds = 7] of actions) {
+    for (const [who, text, seconds = 7, options = {}] of actions) {
       time += seconds * 1000;
       globalThis.__AB_QA_FIXED_NOW_MS = time - 120000;
       const RealDate = globalThis.Date;
       globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [time])); } static now() { return time; } };
-      try { results.push({ text, ...(await say(fx, text, users[who], roomKey)) }); } finally { globalThis.Date = RealDate; }
+      try { results.push({ text, ...(await say(fx, text, users[who], roomKey, options)) }); } finally { globalThis.Date = RealDate; }
     }
   });
   delete globalThis.__AB_QA_FIXED_NOW_MS;
@@ -374,7 +385,7 @@ await section("K-1 금액 예문", async () => {
   ok(room[3].reply.includes("얼마로 바꿀까요? 예: @말해가계부 금액 13000 · @말해가계부 금액 1만3천원"), `K-1 단톡방 금액 예문 = 칸 이름 붙인 꼴 (${room[3].reply})`);
   const dm = await chat("prompt-dm", START, { room: false });
   ok(dm[3].reply.includes("얼마로 바꿀까요? 예: 금액 13000 · 금액 1만3천원"), `K-1 1:1 금액 예문 (${dm[3].reply})`);
-  for (const [label, text, seconds] of [["창 안 ‘금액 13000’", "금액 13000", 30], ["창 안 ‘금액 1만3천원’", "금액 1만3천원", 30], ["창 안 맨 금액(예전 답)", "13000", 299]]) {
+  for (const [label, text, seconds] of [["창 안 ‘금액 13000’", "금액 13000", 30], ["창 안 ‘금액 1만3천원’", "금액 1만3천원", 30], ["창 안 맨 금액(예전 답)", "13000", 299], ["창 안 ‘1만삼천원’", "1만삼천원", 30], ["창 안 ‘1만 삼천원’", "1만 삼천원", 30], ["창 안 ‘일만3천원’", "일만3천원", 30]]) {
     const steps = await chat(`in-${label}`, [...START, [0, text, seconds]]);
     const last = steps.at(-1);
     ok(last.reply.includes("01번 금액을 13,000원으로 변경했어요") && last.added.length === 0, `K-1 ${label}: 그 기록의 금액을 바꾼다 (${last.reply.slice(0, 80)})`);
@@ -382,7 +393,8 @@ await section("K-1 금액 예문", async () => {
 });
 
 await section("K-1 금액 단계 창이 끝난 뒤의 맨 금액", async () => {
-  for (const [label, text, example] of [["‘13000’", "13000", "금액 13000"], ["‘1만3천원’", "1만3천원", "금액 1만3천원"], ["‘13000원’", "13000원", "금액 13000원"]]) {
+  // Codex 처음 검토 P1: 창 안에서 금액으로 받는 꼴(섞어 쓴 한글 수 포함)은 모두 같은 안내다. 명령은 보낸 글이 아니라 읽은 금액으로 적는다.
+  for (const [label, text, example] of [["‘13000’", "13000", "금액 13000"], ["‘1만3천원’", "1만3천원", "금액 13000"], ["‘13000원’", "13000원", "금액 13000"], ["‘1만삼천원’", "1만삼천원", "금액 13000"], ["‘1만 삼천원’", "1만 삼천원", "금액 13000"], ["‘일만3천원’", "일만3천원", "금액 13000"], ["‘13,000원’", "13,000원", "금액 13000"]]) {
     const steps = await chat(`expired-${text}`, [...START, [0, text, 301]]);
     const last = steps.at(-1);
     ok(last.added.length === 0 && last.reply.includes(EXPIRED_HEAD), `K-1 5분 뒤 같은 사람의 ${label}: 저장하지 않고 끝났다고 알림 (${last.added} · ${last.reply.slice(0, 60)})`);
@@ -406,6 +418,224 @@ await section("K-1 예전 그대로인 맨 금액", async () => {
   ok(JSON.stringify(category.at(-1).added) === "[13000]", `K-1 금액 단계가 아닌 창(분류) 뒤의 맨 금액은 기록 (${category.at(-1).reply.slice(0, 60)})`);
   const field = await chat("field-expired", [...START, [0, "금액 13000", 301]]);
   ok(field.at(-1).added.length === 0 && field.at(-1).reply.includes(EXPIRED_HEAD) && !field.at(-1).reply.includes(AGAIN_LINE), "K-1 칸 이름 꼴(‘금액 13000’)은 예전 안내 그대로(새 기록 줄 없음)");
+});
+
+await section("K-1 Codex 처음 검토 고침 — 작은 금액·긴 글·창을 못 지움·안내대로 다시 보내기", async () => {
+  // P2: 단위 없는 한 자리(창 안에서도 다시 묻는 꼴)·0 은 맨 금액 안내가 아니다(예전 길 그대로 — ‘1’ 은 메뉴 번호 꼴이라 예전 B-3 안내, ‘0’ 은 예전 기록 길).
+  for (const text of ["1", "0"]) {
+    const steps = await chat(`small-${text}`, [...START, [0, text, 301]]);
+    ok(!/01번 금액 [01]$/m.test(steps.at(-1).reply) && !steps.at(-1).reply.includes(AGAIN_LINE), `K-1 5분 뒤 ‘${text}’ 는 맨 금액 안내가 아니다 (${steps.at(-1).reply.slice(0, 80)})`);
+  }
+  // P2: 40자를 넘는 칸 이름 글은 잘라 옮기지 않고 예시 줄을 적는다.
+  const longText = "금액 15000원으로 바꿔 주세요 아까 점심값을 잘못 적어서 다시 보내는 거예요 확인 부탁드려요";
+  const long = await chat("long-field", [...START, [0, longText, 301]]);
+  ok(long.at(-1).reply.includes(EXPIRED_HEAD) && long.at(-1).reply.includes("👉 @말해가계부 수정 01번 금액 13000") && !long.at(-1).reply.includes("15000원으로 바꿔"), `K-1 40자 넘는 글은 잘라 옮기지 않는다 (${long.at(-1).reply})`);
+  eq(long.at(-1).txWrites, 0, "K-1 긴 글: 기록 쓰기 0");
+  // P2: 창을 지우지 못하면 ‘한 번 더 보내면 저장’ 줄을 싣지 않는다.
+  const stuck = await chat("clear-failed", [...START, [0, "13000", 301, { failSessionClear: true }]]);
+  ok(stuck.at(-1).reply.includes(EXPIRED_HEAD) && stuck.at(-1).reply.includes("👉 @말해가계부 수정 01번 금액 13000") && !stuck.at(-1).reply.includes(AGAIN_LINE), `K-1 창을 못 지우면 새 기록 줄 없음 (${stuck.at(-1).reply})`);
+  eq(stuck.at(-1).txWrites, 0, "K-1 창을 못 지움: 기록 쓰기 0");
+  // 검사 보강(Codex 처음 검토): 안내의 한 줄 명령을 그대로 보내면 원래 기록(점심 24,000원)의 금액이 13,000원이 된다(새 기록 없음).
+  const follow = await chat("follow-command", [...START, [0, "1만 삼천원", 301], [0, "수정 01번 금액 13000", 7]], { room: false });
+  ok(follow.at(-2).reply.includes("👉 수정 01번 금액 13000"), `K-1 1:1 안내의 명령 (${follow.at(-2).reply.slice(0, 120)})`);
+  ok(follow.at(-1).reply.includes("01번 금액을 13,000원으로 변경했어요") && follow.at(-1).added.length === 0 && follow.at(-1).amounts.includes(13000) && !follow.at(-1).amounts.includes(24000), `K-1 명령대로 보내면 원래 기록이 13,000원 (${JSON.stringify(follow.at(-1).amounts)} · ${follow.at(-1).reply.slice(0, 80)})`);
+});
+
+// ── Codex 처음 검토(12-13) 고침 검사 — I-1 ─────────────────────────────
+await section("I-1 Codex 처음 검토 — 기록ID 를 먼저 모두 맞춘다(행 순서와 상관없음)", async () => {
+  // P1: A=점심·B=저녁(같은 날·금액)을 백업한 뒤 A 를 저녁으로 고치고 B 를 지웠다. 어느 차례로 가져와도 A 는 같은 기록, B 는 되살린다(A 의 옛 값 ‘점심’ 을 새로 넣지 않는다).
+  for (const order of ["A 먼저", "B 먼저"]) {
+    await importScene(async (fx, cookie) => {
+      const RA = "00169000-0000-4000-8000-0000000000f1", RB = "00169000-0000-4000-8000-0000000000f2";
+      fx.db.transactions.push(rec169(RA, U.bin, { memo: "점심169", amount: 9870, payment_method: "현금", raw_text: "점심169 9870", source: "kakao" }));
+      fx.db.transactions.push(rec169(RB, U.bin, { memo: "저녁169", amount: 9870, payment_method: "현금", raw_text: "저녁169 9870", source: "kakao", created_at: "2026-07-12T04:00:00.000Z" }));
+      const csv = (await exportCsv(fx, cookie)).text;
+      const lines = order === "A 먼저" ? [lineOf(csv, RA), lineOf(csv, RB)] : [lineOf(csv, RB), lineOf(csv, RA)];
+      const a = fx.db.transactions.find((row) => row.id === RA);
+      a.memo = "저녁169"; a.raw_text = "저녁169 9870";
+      fx.db.transactions = fx.db.transactions.filter((row) => row.id !== RB);
+      const preview = await importPreview(fx, cookie, `${BACKUP_HEADER}\n${lines.join("\n")}`);
+      const readyMemos = preview.ready.map((item) => item?.row?.memo);
+      ok(preview.reasonCounts.duplicate === 1 && JSON.stringify(readyMemos) === JSON.stringify(["저녁169"]) && preview.checked.length === 1, `I-1 ${order}: A 는 같은 기록, B(저녁)만 되살릴 후보 (ready ${JSON.stringify(readyMemos)} · ${JSON.stringify(preview.reasonCounts)})`);
+      const done = await importCommit(fx, cookie, preview, preview.checked);
+      const memos = stored(fx, 9870).map((row) => row.memo).sort();
+      ok(JSON.stringify(memos) === JSON.stringify(["저녁169", "저녁169"]) && done.status === 200 && /<span>저장 완료<\/span><b>1<\/b>/.test(done.text), `I-1 ${order}: 저장 뒤 저녁 두 건(옛 값 점심 없음) (${JSON.stringify(memos)} · ${done.status})`);
+    });
+  }
+  // P1: 같은 기록ID 가 파일에 두 번 있으면 둘 다 그 기록이다 — 지출자 칸이 [Bin, 미지정]·[미지정, Bin]·[Bin, Bin] 어느 꼴이든.
+  for (const [label, spenders] of [["Bin·미지정", ["Bin", "미지정"]], ["미지정·Bin", ["미지정", "Bin"]], ["Bin·Bin", ["Bin", "Bin"]]]) {
+    await importScene(async (fx, cookie) => {
+      const R = "00169000-0000-4000-8000-0000000000f3";
+      fx.db.transactions.push(rec169(R, U.bin, { memo: "국수169", amount: 6540, payment_method: "현금", raw_text: "국수169 6540", source: "kakao" }));
+      const line = lineOf((await exportCsv(fx, cookie)).text, R);
+      const cells = line.split(",");
+      const rows = spenders.map((name) => { const copy = cells.slice(); copy[6] = name; return copy.join(","); });
+      const preview = await importPreview(fx, cookie, `${BACKUP_HEADER}\n${rows.join("\n")}`);
+      ok(preview.reasonCounts.duplicate === 2 && preview.ready.length === 0 && preview.checked.length === 0, `I-1 같은 기록ID 두 줄(${label}): 둘 다 중복 (ready ${preview.ready.length} · 체크 ${preview.checked.length} · ${JSON.stringify(preview.reasonCounts)})`);
+      eq(stored(fx, 6540).length, 1, `I-1 같은 기록ID 두 줄(${label}): 기록 한 건 그대로`);
+    });
+  }
+});
+
+await section("I-1 Codex 처음 검토 — 비슷한 기록 안내(지출자 먼저·빈 내용·@이름·묶음 한도)", async () => {
+  // P1: 두 사람이 같은 날·금액·내용을 카드로 하나씩 적었다. 현금으로 적힌 파일의 [지출자 빈칸, Bin] 어느 차례든 두 행 모두 확인 필요(기본 선택 없음).
+  for (const order of ["빈칸 먼저", "Bin 먼저"]) {
+    await importScene(async (fx, cookie) => {
+      fx.db.transactions.push(rec169("00169000-0000-4000-8000-0000000000f4", U.bin));
+      fx.db.transactions.push(rec169("00169000-0000-4000-8000-0000000000f5", U.wifi, { created_at: "2026-07-12T05:00:00.000Z" }));
+      const blank = "2026-07-12,지출,12340,식비,점심169,현금,", named = "2026-07-12,지출,12340,식비,점심169,현금,Bin";
+      const preview = await importPreview(fx, cookie, `${SPENDER_HEADER}\n${(order === "빈칸 먼저" ? [blank, named] : [named, blank]).join("\n")}`);
+      const flagged = preview.ready.filter((item) => (item.warnings || []).some((text) => text.includes("만 다른 기록")));
+      ok(preview.ready.length === 2 && flagged.length === 2 && preview.checked.length === 0, `I-1 ${order}: 두 행 모두 확인 필요 (ready ${preview.ready.length} · 알림 ${flagged.length} · 체크 ${preview.checked.length})`);
+      await importCommit(fx, cookie, preview, preview.checked.length ? preview.checked : [999]);
+      eq(stored(fx, 12340).length, 2, `I-1 ${order}: 기본 선택으로는 더 저장하지 않음`);
+    });
+  }
+  // P2: 내용 칸이 빈 행(해석기가 분류 이름을 내용으로 넣음)은 실제 가져오기 길로 넣은 뒤 다시 가져와도 안내하지 않는다.
+  await importScene(async (fx, cookie) => {
+    const first = await importPreview(fx, cookie, `${MAPPED_HEADER}\n2026-07-12,지출,12340,식비,,국민카드`);
+    await importCommit(fx, cookie, first, first.checked);
+    ok(stored(fx, 12340).length === 1 && stored(fx, 12340)[0].memo === "식비", `I-1 (준비) 빈 내용 행은 분류 이름이 내용으로 저장됨 (${JSON.stringify(stored(fx, 12340).map((row) => row.memo))})`);
+    const again = await importPreview(fx, cookie, `${MAPPED_HEADER}\n2026-07-12,지출,12340,식비,,현금`);
+    ok(again.checked.length === 1 && !again.ready.some((item) => (item.warnings || []).some((text) => text.includes("만 다른 기록"))), `I-1 빈 내용 행은 비슷한 기록 안내 없이 체크 (${JSON.stringify(again.ready.map((item) => item.warnings))})`);
+  });
+  // P2: 머리의 ‘@이름’ 은 지우지 않고 견준다(‘@강남점 커피’ ≠ ‘@인천점 커피’). 내보낼 때 붙인 머리 작은따옴표 꼴은 같은 내용이다.
+  await importScene(async (fx, cookie) => {
+    fx.db.transactions.push(rec169("00169000-0000-4000-8000-0000000000f6", U.bin, { memo: "@강남점 커피", raw_text: "@강남점 커피 12340" }));
+    const other = await importPreview(fx, cookie, `${MAPPED_HEADER}\n2026-07-12,지출,12340,식비,@인천점 커피,현금`);
+    ok(other.checked.length === 1 && !other.ready.some((item) => (item.warnings || []).some((text) => text.includes("만 다른 기록"))), `I-1 ‘@인천점 커피’ 는 ‘@강남점 커피’ 와 다른 내용 (${JSON.stringify(other.ready.map((item) => [item.row?.memo, item.warnings]))})`);
+    const same = await importPreview(fx, cookie, `${MAPPED_HEADER}\n2026-07-12,지출,12340,식비,@강남점 커피,현금`);
+    ok(same.checked.length === 0 && same.ready.some((item) => (item.warnings || []).some((text) => text.includes("결제수단만 다른 기록"))), `I-1 ‘@강남점 커피’ 끼리는 같은 내용 (${JSON.stringify(same.ready.map((item) => [item.row?.memo, item.warnings]))})`);
+    const quoted = await importPreview(fx, cookie, `${MAPPED_HEADER}\n2026-07-12,지출,12340,식비,'@강남점 커피,현금`);
+    ok(quoted.checked.length === 0 && quoted.ready.some((item) => (item.warnings || []).some((text) => text.includes("결제수단만 다른 기록"))), `I-1 머리 작은따옴표 꼴도 같은 내용 (${JSON.stringify(quoted.ready.map((item) => [item.row?.memo, item.warnings]))})`);
+  });
+  // P2: 묶음 한도(여기서는 10행)는 확인이 필요해진 행보다 다른 저장 후보를 먼저 채운다 — 앞 10행이 모두 그런 행이어도 11번째 새 거래가 이번 묶음에 든다.
+  await importScene(async (fx, cookie) => {
+    fx.env.MY_IMPORT_LIMIT = "10";
+    for (let i = 0; i < 10; i += 1) fx.db.transactions.push(rec169(`00169000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`, U.bin, { memo: `반찬${i}`, raw_text: `반찬${i} 12340` }));
+    const lines = Array.from({ length: 10 }, (_, i) => `2026-07-12,지출,12340,식비,반찬${i},현금`);
+    lines.push("2026-07-12,지출,12340,식비,새반찬,현금");
+    const preview = await importPreview(fx, cookie, `${MAPPED_HEADER}\n${lines.join("\n")}`);
+    const fresh = preview.ready.find((item) => item?.row?.memo === "새반찬");
+    const over = preview.outcomes.filter((item) => item.reason_code === "over_limit").length;
+    ok(fresh && preview.checked.includes(Number(fresh.row_number)) && preview.ready.length === 10 && over === 1, `I-1 묶음 한도: 새 거래가 이번 묶음에 들고 확인 필요 행 하나가 다음으로 (ready ${preview.ready.length} · 체크 ${JSON.stringify(preview.checked)} · 한도 초과 ${over})`);
+    await importCommit(fx, cookie, preview, preview.checked);
+    ok(stored(fx, 12340).some((row) => row.memo === "새반찬"), "I-1 묶음 한도: 새 거래 저장");
+    const next = await importPreview(fx, cookie, `${MAPPED_HEADER}\n${lines.join("\n")}`);
+    ok(next.reasonCounts.duplicate === 1 && next.ready.length === 10 && next.checked.length === 0, `I-1 다시 분석하면 저장한 새 거래는 중복, 남은 확인 필요 행 10개 (ready ${next.ready.length} · ${JSON.stringify(next.reasonCounts)})`);
+  });
+});
+
+// ── Codex 처음 검토(12-13) 고침 검사 — R-1 ─────────────────────────────
+// 앞 달에 만든 규칙(만든 시각·반영 표식·예약 실행 상태를 정해 둔다)과 이번 달 수동 기록으로 본다.
+const R1 = "00169000-0000-4000-8000-0000000000a9", R2 = "00169000-0000-4000-8000-0000000000b9";
+async function olderRuleScene({ rules = [], manual = [], checked = "2026-12-11", members = null } = {}, task) {
+  await fixture(async (fx) => withClock(TODAY, async () => {
+    resetIsolateState();
+    let requests = [];
+    const stop = intercept(({ url, method }) => { if (url.hostname !== "mock.supabase.co") throw new Error(`바깥 요청 ${url.hostname}`); requests.push(`${method} ${url.pathname}${url.search}`); });
+    try {
+      fx.db.transactions.length = 0;
+      fx.db.accountbook_recurring.length = 0;
+      for (const item of manual) fx.db.transactions.push({ household_id: H, type: "expense", category: "주거", payment_method: "", source: "kakao_skill", created_at: `${item.transaction_date || "2026-12-05"}T02:00:00Z`, transaction_date: "2026-12-05", ...item });
+      for (const item of rules) fx.db.accountbook_recurring.push({ household_id: H, type: "expense", category: "주거", payment_method: "", day_of_month: 5, is_active: true, created_at: "2026-09-01T00:00:00Z", ...item });
+      putSetting(fx, "cron_recurring_state_v22976", JSON.stringify({ checked_date: checked }));
+      if (members) members(fx);
+      await task(fx, { take: () => { const out = requests; requests = []; return out; } });
+    } finally { stop(); }
+  }));
+}
+const ruleById = (fx, id) => fx.db.accountbook_recurring.find((item) => item.id === id);
+const editForm = (fx, id, changes = {}) => {
+  const current = ruleById(fx, id);
+  return { household_id: H, month: MONTH, id, rev: recurringRuleRevV229159(current), type: current.type, category: current.category, memo: current.memo, amount: String(current.amount), day_of_month: String(current.day_of_month), user_id: current.user_id, ...changes };
+};
+
+await section("R-1 Codex 처음 검토 — 지난달 따라잡기가 남은 항목", async () => {
+  // P1: 예약 실행이 11월 20일까지만 처리했고(11월 25일 몫이 남음) 표식이 10월인 항목을 값 그대로 저장해도 표식을 이번 달로 앞당기지 않는다 — 다음 따라잡기가 11월 몫을 넣는다.
+  await olderRuleScene({ rules: [{ id: R1, memo: "월세", amount: 650000, user_id: A, day_of_month: 25, last_applied_month: "2026-10" }], manual: [{ id: "m1", user_id: A, memo: "월세", raw_text: "월세", amount: 650000 }], checked: "2026-11-20" }, async (fx) => {
+    const saved = await post(fx, "/admin/recurring/save", editForm(fx, R1));
+    ok(saved.decoded.includes("msg=recurring_saved"), `R-1 값 그대로 저장 (${saved.decoded})`);
+    eq(ruleById(fx, R1).last_applied_month, "2026-10", "R-1 값 그대로 저장은 표식을 앞당기지 않는다");
+    await cronDaily(fx);
+    eq(total(fx, "2026-11"), 650000, "R-1 다음 따라잡기가 11월 몫을 넣는다(예전 판과 같음)");
+  });
+  // 바뀐 값이 있으면 고치기 전 지난달 몫 넣기가 11월 몫을 먼저 넣고(옛 값), 그 뒤에 이번 달 확인이 표식을 이번 달로 둔다.
+  await olderRuleScene({ rules: [{ id: R1, memo: "월세", amount: 650000, user_id: A, day_of_month: 25, last_applied_month: "2026-10" }], manual: [{ id: "m1", user_id: A, memo: "월세", raw_text: "월세", amount: 600000 }], checked: "2026-11-20" }, async (fx) => {
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { amount: "600000" }));
+    eq(total(fx, "2026-11"), 650000, "R-1 금액을 고치면 11월 몫(옛 값 65만 원)을 먼저 넣는다");
+    eq(ruleById(fx, R1).last_applied_month, MONTH, "R-1 그 뒤 이번 달 확인이 같은 기록(60만 원)을 보고 표식을 이번 달로");
+    await cronDaily(fx); await cronDaily(fx);
+    eq(total(fx, "2026-11"), 650000, "R-1 따라잡기가 11월 몫을 또 넣지 않는다");
+    eq(total(fx), 600000, "R-1 이번 달은 수동 기록 한 건");
+  });
+});
+
+await section("R-1 Codex 처음 검토 — 맞추는 기록과 확인하는 때", async () => {
+  const coffee = { id: R1, memo: "커피", amount: 4500, user_id: A, day_of_month: 20, last_applied_month: "2026-11", category: "카페" };
+  // P1: 지정일만 고친 저장은 보지 않는다(원문에 ‘커피’ 가 든 ‘커피포트 부품’ 기록 때문에 표식이 찍혔다).
+  await olderRuleScene({ rules: [coffee], manual: [{ id: "m1", user_id: A, memo: "커피포트 부품", raw_text: "커피포트 부품 4500", amount: 4500 }] }, async (fx) => {
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { day_of_month: "21" }));
+    eq(ruleById(fx, R1).last_applied_month, "2026-11", "R-1 지정일만 고치면 이번 달 확인을 하지 않는다");
+  });
+  // P1: 내용을 고친 저장도 내용 전체가 같은 기록만 센다(‘커피포트 부품’ ≠ ‘커피’).
+  await olderRuleScene({ rules: [{ ...coffee, memo: "차" }], manual: [{ id: "m1", user_id: A, memo: "커피포트 부품", raw_text: "커피포트 부품 4500", amount: 4500 }] }, async (fx) => {
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { memo: "커피" }));
+    eq(ruleById(fx, R1).last_applied_month, "2026-11", "R-1 원문에 내용이 들기만 한 기록은 같은 기록이 아니다");
+  });
+  // P1: 다른 정기 항목이 넣은 자동 기록은 이 항목의 몫이 아니다.
+  await olderRuleScene({ rules: [{ ...coffee, user_id: B }, { id: R2, memo: "커피", amount: 4500, user_id: A, day_of_month: 3, last_applied_month: MONTH, category: "카페" }], manual: [{ id: "auto2", user_id: A, memo: "커피", raw_text: `recurring:${R2}:${MONTH}`, amount: 4500, source: "recurring_auto", transaction_date: "2026-12-03" }] }, async (fx) => {
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { user_id: A }));
+    eq(ruleById(fx, R1).last_applied_month, "2026-11", "R-1 다른 항목의 자동 기록으로 이번 달 표식을 찍지 않는다");
+  });
+  // 같은 사람·같은 내용 전체·같은 금액의 수동 기록이면 예전처럼 이번 달은 반영된 것이다(지출자를 고친 때).
+  await olderRuleScene({ rules: [{ ...coffee, user_id: B }], manual: [{ id: "m1", user_id: A, memo: "커피", raw_text: "커피 4500", amount: 4500 }] }, async (fx, probe) => {
+    probe.take();
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { user_id: A }));
+    const reads = probe.take().filter((line) => line.startsWith("GET /rest/v1/transactions"));
+    eq(ruleById(fx, R1).last_applied_month, MONTH, "R-1 같은 기록이면 이번 달은 반영된 것으로");
+    // P2: 이 확인의 읽기는 같은 금액의 기록 한 번이다(예전에는 이번 달 같은 구분의 기록을 모두 1,000건씩 쪽으로 읽었다).
+    ok(reads.length === 1 && reads[0].includes("amount=eq.4500") && reads[0].includes("limit=501"), `R-1 이번 달 확인 읽기 = 같은 금액 한 번 (${JSON.stringify(reads)})`);
+  });
+  // P1: 꺼 둔 채 고친 항목은 보지 않는다 — 뒤에 다른 값으로 다시 켜면 이번 달 몫이 그대로 들어간다.
+  await olderRuleScene({ rules: [{ ...coffee, is_active: false, user_id: B }], manual: [{ id: "m1", user_id: A, memo: "커피", raw_text: "커피 4500", amount: 4500 }] }, async (fx) => {
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { user_id: A }));
+    eq(ruleById(fx, R1).last_applied_month, "2026-11", "R-1 꺼진 채 고친 항목에는 표식을 찍지 않는다");
+    eq(ruleById(fx, R1).is_active, false, "R-1 (꺼진 채 그대로)");
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { memo: "정기 회비", amount: "9800", day_of_month: "6", reactivate: "1" }));
+    eq(ruleById(fx, R1).is_active, true, "R-1 다시 켬");
+    eq(ruleById(fx, R1).last_applied_month, "2026-11", "R-1 다시 켠 값(9,800원)의 같은 기록이 없으면 표식 그대로");
+    await cron(fx);
+    eq(total(fx), 4500 + 9800, "R-1 다시 켠 항목의 이번 달 몫(9,800원)이 들어간다");
+  });
+  // 다시 켜는 고치기는 고친 뒤의 값으로 본다(같은 기록이 있으면 이번 달은 반영된 것으로).
+  await olderRuleScene({ rules: [{ ...coffee, is_active: false }], manual: [{ id: "m1", user_id: A, memo: "커피", raw_text: "커피 4500", amount: 4500 }] }, async (fx) => {
+    await post(fx, "/admin/recurring/save", editForm(fx, R1, { reactivate: "1" }));
+    eq(ruleById(fx, R1).last_applied_month, MONTH, "R-1 다시 켜는 고치기는 고친 뒤의 값으로 이번 달 확인");
+  });
+});
+
+await section("R-1 Codex 처음 검토 — 지출자로 고를 수 없는 사람의 같은 기록", async () => {
+  const keep = formatMessageText("recurring_saved_other_recorded_keep");
+  ok(String(keep).includes("이번 달 자동 반영은 그대로 진행돼요") && !String(keep).includes("지출자를 그 기록과 같게 고쳐"), `R-1 고를 수 없을 때의 안내 (${keep})`);
+  for (const [label, change] of [["조회 전용", (fx) => { fx.db.household_members.find((item) => item.household_id === H && item.user_id === B).role = "viewer"; }], ["나간 사람", (fx) => { fx.db.household_members = fx.db.household_members.filter((item) => !(item.household_id === H && item.user_id === B)); }]]) {
+    await olderRuleScene({ manual: [{ id: "m1", user_id: B, memo: "월세", raw_text: "월세", amount: 650000 }], members: change }, async (fx) => {
+      const saved = await post(fx, "/admin/recurring/save", { household_id: H, month: MONTH, type: "expense", category: "주거", memo: "월세", user_id: A, amount: "650000", day_of_month: "5" });
+      ok(saved.decoded.includes("msg=recurring_saved_other_recorded_keep"), `R-1 ${label}: 지출자를 고치라고 하지 않는다 (${saved.decoded})`);
+      const landing = await page(fx, saved.location);
+      ok(landing.html.includes("그 기록을 남긴 분은 이 항목의 지출자로 고를 수 없어"), `R-1 ${label}: 정기 화면 알림`);
+    });
+  }
+  // 고를 수 있는 사람이면 예전 안내 그대로.
+  await olderRuleScene({ manual: [{ id: "m1", user_id: B, memo: "월세", raw_text: "월세", amount: 650000 }] }, async (fx) => {
+    const saved = await post(fx, "/admin/recurring/save", { household_id: H, month: MONTH, type: "expense", category: "주거", memo: "월세", user_id: A, amount: "650000", day_of_month: "5" });
+    ok(saved.decoded.includes("msg=recurring_saved_other_recorded") && !saved.decoded.includes("_keep"), `R-1 고를 수 있는 사람: 예전 안내 (${saved.decoded})`);
+  });
+  // 원문에만 내용이 든 다른 사람의 기록(‘이번달 월세’)은 고치기가 맞출 수 없어 지출자를 고치라고 하지 않는다.
+  await olderRuleScene({ manual: [{ id: "m1", user_id: B, memo: "이번달 월세", raw_text: "이번달 월세 650000", amount: 650000 }] }, async (fx) => {
+    const saved = await post(fx, "/admin/recurring/save", { household_id: H, month: MONTH, type: "expense", category: "주거", memo: "월세", user_id: A, amount: "650000", day_of_month: "5" });
+    ok(!saved.decoded.includes("other_recorded"), `R-1 원문에만 든 기록은 안내하지 않는다 (${saved.decoded})`);
+  });
 });
 
 if (failures.length) {

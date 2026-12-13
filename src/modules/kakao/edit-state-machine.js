@@ -261,9 +261,13 @@ function isKakaoAmountAnswer(textRaw = "") {
 
 // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액만 있는 답(‘13000’·‘1만3천원’) — isKakaoAmountAnswer 가 빼는 꼴이다. 금액 단계의 수정 창이 끝난 바로 뒤에 같은 사람이
 // 보낸 이 꼴만 끝났다고 알리는 데 쓴다(edit-flow-v4.js). 창이 없을 때의 맨 금액 기록은 예전 그대로다.
+// V22.9.169 K-1(Codex 처음 검토 P1·P2): 창 안에서 금액으로 받는 꼴과 같게 본다 — 글 전체가 금액 단계의 금액 읽기(normalizeKakaoEditAmountValue — ‘1만삼천원’·‘1만 삼천원’·
+// ‘일만3천원’ 도 받는다)로 읽히는 한 금액일 때다. 단위 없는 한 자리(‘1’ — 창 안에서도 다시 묻는다)·0 은 빼고, 읽은 금액(‘13000’)을 돌려준다(아니면 빈 글).
+// 금액 상한은 부르는 쪽이 본다(edit-flow-v4.js — MAX_TRANSACTION_AMOUNT).
 function isKakaoBareAmountAnswerV229169(textRaw = "") {
-  const value = kakaoAmountAnswerValue(textRaw);
-  return !!value && value === normalize(textRaw);
+  const value = normalizeKakaoEditAmountValue(textRaw);
+  const amount = Number(value || 0);
+  return Number.isSafeInteger(amount) && amount > 0 && !kakaoEditSmallAmountV229126(textRaw, value) ? String(amount) : "";
 }
 
 // V22.9.93 Q-73: ‘서류 확인’·‘주문 잘못’ 은 내용이다. 끝말이 ‘확인’·‘잘못’ 이면 혼자 쓰거나 칸 이름·‘이거’ 뒤에 올 때만 값이 아니다.
@@ -691,7 +695,8 @@ function handleEditMessage(session, textRaw, config = {}) {
     if (numbered && (session.field !== "content" || numbered[1].startsWith("0") || !numbered[2] || /\d/.test(numbered[2]) || tokenToField(numbered[2].split(" ")[0]))) return fail(session, now, text, `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 값만 보내 주세요.\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`);
     if (session.field === "amount") {
       const num = normalizeKakaoEditAmountValue(kakaoEditNamedAmount(spoken) || value);
-      if (!num) return fail(session, now, text, `금액을 알아듣지 못했어요. 13000 · 1만3천 · 1만3천원 처럼 보내주세요.`);
+      // V22.9.169 K-1(Codex 처음 검토 P2): 다시 묻는 예도 칸 이름을 붙인 꼴이다(창이 끝난 뒤에 보내도 새 기록이 되지 않는 꼴 — 위 묻는 말과 같다).
+      if (!num) return fail(session, now, text, `금액을 알아듣지 못했어요. 금액 13000 · 금액 1만3천원 처럼 보내주세요.`);
       const small = kakaoEditSmallAmountV229126(text, num);
       if (small) return kakaoEditSmallAmountReaskV229126(session, now, text, small);
       value = num;

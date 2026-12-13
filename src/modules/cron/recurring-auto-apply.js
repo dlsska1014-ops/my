@@ -865,27 +865,35 @@ async function runRecurringAutoApplyUnlocked(env, opts = {}) {
 // 먼저 넣는다. 고친 금액·날짜·분류·지출자는 다음 반영(이번 달)부터 쓴다. 예전에는 새 달의 따라잡기가 고친 뒤 값을 써서
 // 11월 1일에 70만 원으로 올린 월세가 10월분도 70만 원으로 기록됐다. 지난달 몫이 따라잡기 대상이 아니면(그 달 지정일까지
 // 실행이 끝까지 처리했거나, 지난달에 없던 규칙이거나, 꺼져 있거나 지출자 자격이 없으면) 아무것도 넣지 않는다.
-async function settleRecurringBeforeEdit(env, householdId, existing = {}, next = {}) {
+// V22.9.169 R-1(Codex 처음 검토 P1): info 를 넘기면 지난달 몫이 끝난 것으로 확인된 때(이미 반영함·이번에 넣음·예약 실행이 고친 뒤의 지정일까지 처리함·지난달에 없던
+// 규칙) info.previousMonthDoneV229169 = true 로 알린다 — 고치기의 이번 달 확인(my/settings-page.js markRecurringAppliedOnEditV229169)이 이번 달 표식을 앞당겨도 되는지
+// 본다(지난달 따라잡기가 남은 규칙의 표식을 이번 달로 옮기면 예약 실행이 지난달 몫을 넣지 않는다). 읽기·쓰기·돌려주는 값은 예전 그대로다.
+async function settleRecurringBeforeEdit(env, householdId, existing = {}, next = {}, info = null) {
+  const done = () => { if (info && typeof info === "object") info.previousMonthDoneV229169 = true; };
   if (!existing?.id || !householdId) return "none";
   const today = formatDate(nowKstDate());
   const previousMonth = addMonthsYm(today.slice(0, 7), -1);
   const marker = String(existing.last_applied_month || "");
-  if (marker && marker >= previousMonth) return "none";
+  if (marker && marker >= previousMonth) { done(); return "none"; }
   if (existing.is_active === false || String(existing.is_active) === "false" || !(Number(existing.amount || 0) > 0)) return "none";
   const changed = ["type", "amount", "category", "memo", "payment_method", "day_of_month", "user_id"]
     .some((key) => Object.prototype.hasOwnProperty.call(next, key) && String(next[key] ?? "") !== String(existing[key] ?? ""));
   if (!changed) return "none";
   const state = recurringCronState(await getSettingValueStrict(env, RECURRING_CRON_STATE_KEY));
   const checked = state.checked_date || recurringDateForMonth(previousMonth, 31);
-  if (recurringCronDueDate(existing, previousMonth) <= checked) return "none";
-  if (!recurringCronExistedIn(existing, previousMonth, state.pending_month)) return "none";
+  if (recurringCronDueDate(existing, previousMonth) <= checked) {
+    // 고친 뒤의 지정일도 예약 실행이 처리한 날까지면 지난달은 끝났다(고친 지정일이 그 뒤면 다음 따라잡기가 고친 값으로 넣을 수 있다).
+    if (recurringCronDueDate({ ...existing, ...next }, previousMonth) <= checked) done();
+    return "none";
+  }
+  if (!recurringCronExistedIn(existing, previousMonth, state.pending_month)) { done(); return "none"; }
   if (!recurringSpenderEligible(await fetchRawHouseholdMembers(env, householdId), existing.user_id)) return "none";
   const outcome = await applyRecurringRuleForMonth(env, householdId, existing, previousMonth);
   // V22.9.77 감사 M-8: 이 지난달 몫은 따라잡기가 넣었을 기록인데 표식이 지난달로 바뀌어 다음 예약 실행은 이 가계부를 다시
   // 보지 않는다. 지난달 월간 스냅숏이 이미 있으면 여기서 다시 만든다(실패해도 고친 내용 저장은 막지 않는다).
   // V22.9.79 N-9: 그 기록이 든 주가 끝났으면 그 주 주간 스냅숏도 있으면 다시 만든다.
   // V22.9.79 N-10: 여기서 못 만든 스냅숏(확인·기록 조회·저장 실패)은 예약 실행의 다시 만들기 대기에 보태 다음 예약 실행이 잇는다.
-  if (outcome === "applied" || outcome === "deduplicated") await refreshRecurringReports(env, householdId, [existing], previousMonth);
+  if (outcome === "applied" || outcome === "deduplicated") { done(); await refreshRecurringReports(env, householdId, [existing], previousMonth); }
   return outcome;
 }
 
