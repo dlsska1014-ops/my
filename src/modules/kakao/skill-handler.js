@@ -63,12 +63,13 @@ import {
 import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edit-flow-v4.js";
 import {
-  armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight, isKakaoFirstRecordInput,
-  isKakaoQaPayload, isStrongKakaoTransactionInput, kakaoCancelNoticeTextV229167,
-  kakaoChangeRequestReply, kakaoDeferredReply, kakaoDotQuantityAskTextV229167,
-  kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
-  kakaoRepeatGuardText, looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4,
-  normalizeKakaoSkillResponse, stripKakaoBotMention, stripLeadingCommand,
+  KAKAO_TOO_LONG_TEXT_V229168, armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight,
+  isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput,
+  kakaoCancelNoticeTextV229167, kakaoChangeRequestReply, kakaoDeferredReply,
+  kakaoDotQuantityAskTextV229167, kakaoNoRecordGuardV229168, kakaoQaRequestAllowed,
+  kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, kakaoRepeatGuardText, kakaoTooLongV229168,
+  looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse,
+  stripKakaoBotMention, stripLeadingCommand,
 } from "./request-guards.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
@@ -226,9 +227,17 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     }
   }
 
+  // V22.9.168 검토 R1-13: 1,500자를 넘는 말인지 인증 뒤 이 입구에서 한 번 정한다(request-guards.js kakaoTooLongV229168). 반복 방지(해석기를 부르지 않는다)·라우터(짧은 안내)·
+  // 늦은 답(같은 안내)·NLU 지표의 DB 쓰기(record_nlu_metric 을 부르지 않는다 — 요청 전체 DB 0)가 이 결정을 같이 쓴다. 예전에는 반복 방지가 ‘초대’ 낱말이 든 긴 글을 먼저 해석했고,
+  // 늦은 답은 해석 뒤 저장 확인을 기다리라고 답했고, 지표 쓰기가 한 번 나갔다.
+  const tooLongV229168 = kakaoTooLongV229168(utterance);
   const skillStartedAt = Date.now();
   const requestId = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : randomEntityId("req");
-  const intentMatch = detectKakaoNaturalIntent(loggedUtteranceV229154);
+  // V22.9.168 검토 R2-13(b)(Codex 재검토): 1,500자를 넘는 말은 자연어 의도 찾기를 부르지 않는다 — 길이를 정한 뒤에도 원문 전체를 찾아 2,400·4,800·9,600자 글에서 약 6·22·91 ms 를
+  // 썼다(Codex 잰 값 — 답은 길이 안내라 의도를 쓰지 않는다). 의도는 있는 이름 ‘알 수 없음’(UNKNOWN, 확신 0 — intent-nlu.js 의 규칙 없음과 같은 값)으로 둔다. 지표의 의도(metricIntent)도
+  // UNKNOWN 이다(길이 안내의 표지 record_guard 에는 의도 이름이 없다 — 예전에는 ‘도움말’ 로 시작하는 긴 글이 HELP 로 셌다). NLU 지표의 DB 쓰기는 하지 않는다(R1-13).
+  // UNKNOWN 은 메모리 표본·관제의 의도 이름 목록(ops-telemetry.js nluDiagnosticFields)에 있는 이름이다.
+  const intentMatch = tooLongV229168 ? { intent: "UNKNOWN", confidence: 0, normalized: "", reason: "no-rule" } : detectKakaoNaturalIntent(loggedUtteranceV229154);
   const blockName = String(payload?.userRequest?.block?.name || payload?.intent?.name || "").slice(0, 100);
   rememberSkillEvent({ kind: "received", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; version=${APP_VERSION}; intent=${intentMatch.intent}; confidence=${intentMatch.confidence}` });
 
@@ -239,7 +248,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     return kakaoGroupCompatibleResponse(rateLimitedKakaoText(origin), payload, origin);
   }
 
-  const repeat = checkKakaoRepeatGuard(userKey, utterance, env, payload);
+  const repeat = checkKakaoRepeatGuard(userKey, utterance, env, payload, { tooLong: tooLongV229168 });
   if (!repeat.ok) {
     abMonitorOutcome(env, "ok");
     rememberSkillEvent({ kind: "repeat_guard", user_key: userKey, utterance: loggedUtteranceV229154, detail: `${repeat.elapsedMs}ms` });
@@ -269,7 +278,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
       body: JSON.stringify(payload || {}),
     });
     let response;
-    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage, receivedAtMs: receivedAtMsV229153 }); }
+    try { response = await handleKakaoSkill(cloned, env, { canDeferSave, usage, receivedAtMs: receivedAtMsV229153, tooLong: tooLongV229168 }); }
     finally { await finishKakaoMessageLeases(env); }
     // V22.9.115: 방 명령을 처리하다 그 자리에서 이 방 가계부에 들였으면(또는 첫 호출자로 공동 가계부를 준비했으면) 답 맨 앞에 한 줄로 알린다(답 모양과 무관).
     response = await prependKakaoRoomJoinNoticeV229115(response, env);
@@ -294,7 +303,8 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     rememberSkillLatency(latencyMs, { intent: metricIntent(), result: outcome.result });
     const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: outcome.result, reason: outcome.reason, latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
-    scheduleNluOpsPersistence(ctx, env, nluEvent);
+    // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 지표를 DB 에 쓰지 않는다(이 Worker 메모리의 집계에는 남는다).
+    if (!tooLongV229168) scheduleNluOpsPersistence(ctx, env, nluEvent);
     rememberSkillEvent({ kind: "ok", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; intent=${metricIntent()}; result=${outcome.result}; status=${response.status}; normalized=${safeResponse.status}; latency_ms=${latencyMs}; db_retries=${env.__AB_MONITOR_REQUEST?.db_retries || 0}` });
     const safeHeaders = new Headers(safeResponse.headers || {});
     safeHeaders.set("x-kakao-skill-latency-ms", String(latencyMs));
@@ -310,7 +320,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     const latencyMs = Date.now() - skillStartedAt;
     const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: "error", reason: safeError(err), latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
-    scheduleNluOpsPersistence(ctx, env, nluEvent);
+    if (!tooLongV229168) scheduleNluOpsPersistence(ctx, env, nluEvent);
     // V22.9.148(Codex 6차 검토 — V148:C-61): 걸린 시간을 DB 오류 글 앞에 둔다 — 관제 가리기는 첫 ‘Supabase 상태: ’ 뒤를 글 끝까지 응답 본문으로 본다(앞 순서에서는
     // 본문이 ‘; latency_ms=숫자’ 꼴로 끝나면 그 숫자가 남았다).
     rememberSkillEvent({ kind: "error", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; intent=${metricIntent()}; latency_ms=${latencyMs}; ${safeError(err)}` }, env);
@@ -343,7 +353,10 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   } })();
   // V22.9.91 계정 잇기: 답 처리 중 모아 둔 잇기 제안과 appUserId 도착 진단을 답 처리가 끝난 뒤 쓴다(auth/kakao-account-link.js).
   // 답을 늦추지 않게 waitUntil 로 미루고, 이 요청의 DB 호출 여유가 있을 때만 쓴다. 실패해도 답에는 영향이 없다.
-  if (canDeferSave) ctx.waitUntil(work.then(() => {}, () => {}).then(() => runKakaoAfterReply(env)).then(() => afterKakaoSkillIdentityWork(env, payload, trustedChatFirstSkillCaller(request, env))).catch(() => {}));
+  // V22.9.168 검토 R2-11(Codex 재검토): 1,500자를 넘는 말(길이 안내 — 요청 전체 DB 0)은 답 뒤 appUserId 도착 진단(noteKakaoAppUserIdProbe — 설정 줄 쓰기)을 남기지 않는다. 웹 카카오
+  // 로그인이 켜진 곳에서는 그 진단의 한 시간 기억(isolate·칸마다)이 빈 때 온 긴 글에도 설정 줄 쓰기 하나가 나갔다. 모아 둔 잇기 제안 쓰기(flushKakaoAccountLinkOffers)는 그대로다
+  // (길이 안내는 제안을 모으지 않는다).
+  if (canDeferSave) ctx.waitUntil(work.then(() => {}, () => {}).then(() => runKakaoAfterReply(env)).then(() => afterKakaoSkillIdentityWork(env, payload, !tooLongV229168 && trustedChatFirstSkillCaller(request, env))).catch(() => {}));
   if (!canDeferSave) return await work;
   const budgetMs = boundedRuntimeNumber(env.KAKAO_RESPONSE_BUDGET_MS, 4000, 200, 4700);
   let deadlineTimer = null;
@@ -356,8 +369,9 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.72: 짧은 안내 + 다시 묻는 버튼(기록이면 ‘오늘기록’ 확인, 조회·명령이면 같은 명령). 2026-10-20 디자이너 피드백.
   // V22.9.118 P-3: 지연 답도 그때까지 첫 사용(계정·참여)이 정해졌으면 같은 약관 안내를 단다(정해지기 전에 4초가 지나면 이 답에는 없다).
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
-  const deferredReplyV229153 = roomReauthCommandV229154 ? kakaoText(roomReauthGuardTextV229154("deferred"))
-    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload));
+  // V22.9.168 검토 R2-12(a)(Codex 재검토): 길이 결정이 본인 확인 명령보다 먼저다(라우터와 같은 차례 — 1,500자를 넘는 ‘본인 … 확인 123456’ 의 늦은 답도 길이 안내).
+  const deferredReplyV229153 = roomReauthCommandV229154 && !tooLongV229168 ? kakaoText(roomReauthGuardTextV229154("deferred"))
+    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);
@@ -655,9 +669,15 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
 // V22.9.165 Codex 처음 검토 K1-①: 라우터(handleKakaoSkill) 앞머리의 판정을 한 함수로 모은다 — 라우터와 분류 단계 단추(edit-flow-v4.js openKakaoCategoryStepV229165 — 단추 글이
 // 열린 창의 분류 고르기로 그대로 닿는 이름만 단추로 낸다, kakaoCategoryStepButtonReachesV229165)가 같은 판정을 쓴다. DB 를 부르지 않는다. 판정·순서는 예전 라우터 그대로다
 // (본인 확인 번호·되묻기 앞 거절 셋(early)이면 그 뒤 판정은 하지 않는다 — 라우터가 바로 답한다).
-function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0) {
+function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { tooLong } = {}) {
   const raw = String(rawText || "");
   const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim()));
+  // V22.9.168 T5: 저장 직전 안전망의 길이 상한(1,500자)보다 긴 말은 해석·본인 확인 번호·흐름보다 먼저 짧은 안내로 답한다(request-guards.js kakaoTooLongV229168 —
+  // 예전에는 안전망이 판정하지 않아 그대로 저장됐다). 라우터가 바로 답한다 — DB 를 부르지 않는다.
+  // V22.9.168 검토 R1-12·R1-13: 길이는 단추 이름 다듬기(앞 그림 글자 떼기) 전의 받은 글로 잰다(kakaoTooLongV229168 이 봇 부르기·명령 머리만 뗀다 — 예전에는 다듬은 뒤에 재
+  // ‘😀 + 1,500자’ 가 지나갔다). 공통 입구(handleKakaoSkillStable)가 정한 결정을 받으면 그대로 쓴다 — 반복 방지·늦은 답·지표 쓰기와 같은 결정이다(결정을 받지 않고 부르는 곳 —
+  // 분류 단계 단추의 판정 — 은 같은 함수로 같은 글을 잰다).
+  if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(raw)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
@@ -682,6 +702,10 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0) {
   let alone = null;
   const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
   if (!separatePurchaseCommand && !editLikeUtterance && (preParsedList.blocked?.message === "transaction_type_confirmation_required" || (!preParsedList.length && parsedAlone().message === "transaction_type_confirmation_required"))) {
+    // V22.9.168 검토 R1-15: 기록하지 말라는 말·예시라는 말이 든 글(request-guards.js kakaoNoRecordGuardV229168 — 저장 직전 안전망의 no_record 와 같은 판정)은 구분 되묻기보다 그 안내가
+    // 먼저다. 예전에는 ‘환불 아직 15000원 기록하지 마’ 에 ‘지출 환불 아직 15000원 기록하지 마’ 를 예문으로 주고, 그 예문을 보내면 다시 안전망이 막아 0건이었다. DB 를 부르지 않는다.
+    const noRecord = kakaoNoRecordGuardV229168(utterance);
+    if (noRecord) return Object.assign(facts, { early: "no_record", noRecordGuard: noRecord });
     facts.early = preParsedList.blocked?.reason === "mixed_cues" ? "type_mixed" : "type_cancel";
     return facts;
   }
@@ -739,18 +763,26 @@ function kakaoCategoryStepButtonReachesV229165(text = "") {
   return !!kakaoCategoryStepPickFactsV229165(facts) && (kakaoEditSessionTextV4(facts.utterance) || facts.utterance) === String(text);
 }
 
-async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0 } = {}) {
+async function handleKakaoSkill(request, env, { canDeferSave = false, usage = null, receivedAtMs = 0, tooLong } = {}) {
   const handlerStartedAt = Date.now();
   const payload = await readJson(request);
   const origin = publicBaseUrl(env, new URL(request.url));
   // V22.9.165 Codex 처음 검토 K1-①: 앞머리 판정(본인 확인 번호·기록 해석·되묻기 앞 거절 셋·저장 직전 안전망·방 새로 시작·설명서)은 kakaoRouteFactsV229165 한 곳에서
   // 한다 — 분류 단계 단추(edit-flow-v4.js)가 같은 판정으로 단추 글이 열린 창에 닿는지 본다. 판정·답·순서는 예전 그대로다(설명은 그 함수에 옮겼다).
-  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs);
+  // V22.9.168 검토 R1-13: 공통 입구가 정한 길이 결정(tooLong)을 넘긴다.
+  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs, { tooLong });
   const { utterance, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance } = routeFacts;
+  // V22.9.168 T5: 1,500자를 넘는 말은 읽지 않고 나눠 보내 달라고만 답한다(저장 직전 안전망의 되묻기와 같은 표시 — 되묻기로 센다).
+  if (routeFacts.early === "too_long") {
+    markKakaoNluOutcomeV229148(env, "record_guard", KAKAO_TOO_LONG_TEXT_V229168);
+    return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
+  }
   if (routeFacts.roomReauth) return kakaoRoomReauthReplyV229154(request, env, payload, routeFacts.roomReauth);
   const explicitEditCommandV229141 = routeFacts.explicitEdit;
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
+  // V22.9.168 검토 R1-15: 구분 되묻기 자리의 기록하지 말라는 말·예시(라우터가 먼저 가린다)는 저장 직전 안전망의 같은 안내로 답한다(되묻기로 센다).
+  if (routeFacts.early === "no_record") return kakaoRecordGuardReplyV229120(routeFacts.noRecordGuard, "", env);
   if (routeFacts.early === "type_mixed") return kakaoMixedTypeConfirmationReply(utterance, payload, receivedAtMs);
   // V22.9.167 K9: 알림 문자의 취소 안내와 같은 글(request-guards.js KAKAO_CANCEL_NOTICE_TEXT_V229122 — ‘삭제 NN번’·‘환불 15000’·앞에 ‘지출’). 번호를 보라는 말이 있어
   // 그 안내처럼 [오늘기록] 바로답을 단다.

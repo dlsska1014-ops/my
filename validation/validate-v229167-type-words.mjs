@@ -149,7 +149,8 @@ const W1_KEEP = [
   ["취소금액 15000", []],
   ["지출 취소 15000", ["지출/기타지출/15000/2026-12-09/취소/"]],
   ["지출 결제 취소 36000원", ["지출/기타지출/36000/2026-12-09/취소/"]],
-  ["환불 취소 15000", ["수입/환급/15000/2026-12-09/환불 취소/"]],
+  // V22.9.168 T1: ‘환불 취소’ 는 환불이 취소된(돈이 들어오지 않은) 꼴이라 구분 되묻기로 바꿨다(저장 안 함 — V22.9.168 입력 안전 검사가 1:1·방·웹을 본다).
+  ["환불 취소 15000", []],
   ["취소 환불 15000", ["수입/환급/15000/2026-12-09/취소 환불/"]],
   ["수입 결제 취소 36000원", ["수입/기타수입/36000/2026-12-09/취소/"]],
   ["수입 취소 15000", ["수입/기타수입/15000/2026-12-09/취소/"]],
@@ -1161,6 +1162,7 @@ await section("W1·W2·W4·W5·W6 웹 분류 요청·웹 저장", async () => {
 
 // ── 웹 가져오기(붙여 넣은 글) ──────────────────────────────────────────────────────────────────────────────────────────
 // 가져오기는 해석의 저장 행을 읽고 되묻기 표식은 보지 않는다(예전 그대로) — 취소 말은 가져오기 제 확인 표시(확인 필요)를 단다. ‘환불 불가 15000원’ 은 예전처럼 수입 [환급] 이다(기록의 남은 위험).
+// V22.9.168 검토 R1-5(b): 그 남은 위험을 닫았다 — 구분 칸 없이 공용 판정이 구분 확인을 내는 행(카카오는 구분 되묻기)은 확인 필요(기본 선택 아님)·경고 한 줄을 단다. 구분 값은 그대로 수입 [환급].
 await section("웹 가져오기(글 줄)", async () => {
   const UID = "11111111-1111-4111-8111-111111111111", OTHER = "22222222-2222-4222-8222-222222222222"; // 가져오기는 uuid 가 아닌 user_id 를 지운다
   const result = await fixture(async (fx) => {
@@ -1182,9 +1184,9 @@ await section("웹 가져오기(글 줄)", async () => {
     return { status: [preview.status, saved.status], shown, stored };
   });
   eq(result.status, [200, 200], "가져오기 미리 보기·저장 응답");
-  eq(result.shown, ["expense/기타지출/15000/취소//확인 필요", "expense/카페/간식/4500/커피 취소//확인 필요", "income/환급/15000/환불 불가/", "expense/기타지출/30000/환불 불가 상품/",
+  eq(result.shown, ["expense/기타지출/15000/취소//확인 필요", "expense/카페/간식/4500/커피 취소//확인 필요", "income/환급/15000/환불 불가//확인 필요", "expense/기타지출/30000/환불 불가 상품/",
     "expense/문화/여가/50000/게임/", "income/기타수입/500000/장학금/", "expense/기타지출/500000/고정비/", "expense/쇼핑/1550000/아이폰/", "expense/외식/8000/점심/"],
-    "가져오기 글 줄: 해석의 저장 행(이 판의 분류·구분·금액) · 취소 말은 확인 필요 · 환불 부정 꼴은 예전처럼 수입");
+    "가져오기 글 줄: 해석의 저장 행(이 판의 분류·구분·금액) · 취소 말은 확인 필요 · 환불 부정 꼴은 수입 + 확인 필요(V22.9.168 검토 R1-5)");
   eq(result.stored, result.shown.map((line) => line.replace("/확인 필요", "")), "가져오기 글 줄: 고른 줄이 미리 보기와 같은 구분·분류로 저장된다");
 });
 
@@ -1221,7 +1223,7 @@ await section("W5·W6 낱말 목록", () => {
 await section("W8 자산 주소", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET],
-    ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229167.js", "/assets/mobile-home-v229167.js", "/assets/accountbook-budget-preview-v229167.js"], "자산 새 주소 넷");
+    ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229168.js", "/assets/mobile-home-v229168.js", "/assets/accountbook-budget-preview-v229168.js"], "자산 새 주소 넷");
   const OLD = [["/assets/ab-category-rules-v229166.js", 12923, "fb6a6b96eb55c2d676097d966e6739616d374444da2908f3c62621c0580c1cec"],
     ["/assets/mobile-home-shell-v229166.js", 141500, "a10d2551fe416e0aea1c41a8c44772fd59e6f162dcc8188c51e94de51716fdb5"],
     ["/assets/mobile-home-v229166.js", 126119, "b1a58dac6a0031e8544a131bf5bda2bc4f54f7cf3b11c3499c5b6c7cc7b2fba4"],
