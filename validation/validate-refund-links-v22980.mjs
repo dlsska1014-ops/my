@@ -281,10 +281,13 @@ const SOFT = process.env.V22980_SOFT === "1";
 // V22.9.168 판 의식(판 이름, 2026-12-13): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 19개를
 // 바탕(3134c5c1)과 견줘 판 이름과 입력 갈래가 올린 홈 셸·예산 저장 띠 주소를 되돌리면 바이트까지 같음을 먼저 확인했고(같음 12·의도한 차이만 7 — 홈 셋·예산은 입력 갈래 값 그대로·
 // 그 밖의 차이 0), 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(e4c9bd55) 그대로다.
+// V22.9.169 W-1(휴대폰 홈 ‘입력 바로 기록’ 바로가기, 2026-12-13): 쓸 수 있는 세션의 그 바로가기에 빠른 입력을 여는 표시(data-ab-quick-open)를 달아 홈 셋(home·homeTrend·homePrev)의
+// HTML 만 달라졌다. 바탕(64ec5a70)과 이 검사의 해시 입력 97개를 견줘 그 표시를 가리면 바이트까지 같음을 먼저 확인했고(같음 80·표시만 다름 17·그 밖의 차이 0 — 판 폴더
+// work/hash-dump-compare-v169.mjs), 그 뒤 --print-golden 으로 홈 셋의 값을 다시 얻었다. 나머지는 그대로다.
 const FLAG_OFF_GOLDEN = {
-  "home": "200 121c714867a12bf9cd350707",
-  "homeTrend": "200 b0f88fd04add93d63f6af359",
-  "homePrev": "200 8231a5d8dd7e411a48e1cc21",
+  "home": "200 c2ade24a0e003e4f63090c73",
+  "homeTrend": "200 c876d1a87e70458c3e8bb677",
+  "homePrev": "200 b830081a29dee64e18d332dc",
   "budgets": "200 a59a99b3cc706649eb7f0311",
   "budgetAlerts": "200 9b756009578994c00e311971",
   "notifications": "200 66c9272b3c7b49d47411251a",

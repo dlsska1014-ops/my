@@ -259,6 +259,13 @@ function isKakaoAmountAnswer(textRaw = "") {
   return !!value && value !== normalize(textRaw);
 }
 
+// V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액만 있는 답(‘13000’·‘1만3천원’) — isKakaoAmountAnswer 가 빼는 꼴이다. 금액 단계의 수정 창이 끝난 바로 뒤에 같은 사람이
+// 보낸 이 꼴만 끝났다고 알리는 데 쓴다(edit-flow-v4.js). 창이 없을 때의 맨 금액 기록은 예전 그대로다.
+function isKakaoBareAmountAnswerV229169(textRaw = "") {
+  const value = kakaoAmountAnswerValue(textRaw);
+  return !!value && value === normalize(textRaw);
+}
+
 // V22.9.93 Q-73: ‘서류 확인’·‘주문 잘못’ 은 내용이다. 끝말이 ‘확인’·‘잘못’ 이면 혼자 쓰거나 칸 이름·‘이거’ 뒤에 올 때만 값이 아니다.
 function isKakaoEditNotValue(textRaw = "") {
   const text = normalize(textRaw);
@@ -521,7 +528,9 @@ function buildValuePrompt(field, config = {}) {
     return { prompt: `날짜를 번호로 고르거나 직접 입력해주세요.\n${numbered(options)}  (직접 입력 예: 7월 20일)`, options, allowFreeText: true };
   }
   if (field === "amount") {
-    return { prompt: "얼마로 바꿀까요? 예: 13000 · 1만3천원", options: null };
+    // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 예문은 칸 이름을 붙인 꼴이다. 예전 예문(‘13000’ — 단톡방에서는 ‘@말해가계부 13000’)을 창이 끝난 5분 뒤에 그대로
+    // 보내면 새 지출 13,000원으로 저장됐다. ‘금액 13000’ 은 창 안에서는 같은 답이고, 창이 끝난 뒤에는 저장하지 않고 끝났다고 알린다(아래 칸 이름 꼴 — B-3).
+    return { prompt: "얼마로 바꿀까요? 예: 금액 13000 · 금액 1만3천원", options: null };
   }
   // content — 유일한 완전 자유 입력란
   return { prompt: "내용을 무엇으로 바꿀까요? 예: 점심", options: null };
@@ -918,8 +927,8 @@ export {
   FIELD_BY_NUMBER, FIELD_LABEL, FIELD_SYNONYMS, KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_RO_WORD,
   KAKAO_EDIT_TWO_AMOUNTS, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS, SESSION_TTL_MS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
-  isKakaoClearAmount, isKakaoEditNotValue, isSessionExpired, josa, kakaoEditComplaintField,
-  kakaoEditTypeValue, loopFuzzTest, normalizeKakaoEditAmountValue, parseEditInput, selfTest,
-  startsWithKakaoEditField,
+  isKakaoBareAmountAnswerV229169, isKakaoClearAmount, isKakaoEditNotValue, isSessionExpired, josa,
+  kakaoEditComplaintField, kakaoEditTypeValue, loopFuzzTest, normalizeKakaoEditAmountValue,
+  parseEditInput, selfTest, startsWithKakaoEditField,
 };
 // @build:exports-end

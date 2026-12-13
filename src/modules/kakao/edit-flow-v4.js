@@ -51,8 +51,8 @@ import {
 import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
-  isKakaoEditNotValue, isSessionExpired, josa, kakaoEditComplaintField, kakaoEditTypeValue,
-  parseEditInput, startsWithKakaoEditField,
+  isKakaoBareAmountAnswerV229169, isKakaoEditNotValue, isSessionExpired, josa,
+  kakaoEditComplaintField, kakaoEditTypeValue, parseEditInput, startsWithKakaoEditField,
 } from "./edit-state-machine.js";
 import { kakaoGuardFutureBareDayV229120, optionalWithin } from "./request-guards.js";
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
@@ -730,8 +730,12 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     // V22.9.76 감사 B-3: 수정 메뉴 5분 뒤 온 "금액 13000"이 새 지출 ‘금액 / 13,000원’으로 저장됐고, "1번 13000"은 오늘의
     // 01번을 바로 바꿀 수 있었다. 세션이 끝난 지 30분 안에 온 수정 값 모양의 말은 끝났다고 알리고 한 줄 명령을 보여 준다.
     const sinceUpdateMs = Date.now() - Number(session.updatedAt || 0);
-    if (session.updatedAt && sinceUpdateMs <= 35 * 60 * 1000 && (isExactKakaoEditFieldStart(utterance) || isKakaoSessionSeqReplyV4(utterance) || isKakaoAmountAnswer(utterance))) {
-      return kakaoText(kakaoEditExpiredTextV4(session, utterance));
+    // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액을 묻던 창(금액 단계)이면 금액만 있는 답(‘13000’ — 예전 예문 그대로)도 같은 안내다. 예전에는 이 꼴만 빠져
+    // 창이 끝난 뒤 같은 사람이 보낸 답이 새 지출로 저장됐다. 다른 단계의 창·다른 사람(창은 사람마다)·창이 없을 때의 맨 금액은 예전처럼 기록한다.
+    // 창은 위에서 지웠으므로 새 기록이었으면 같은 말을 한 번 더 보내면 저장된다(안내에 적는다). DB 는 더 부르지 않는다.
+    const bareAmountStepV229169 = session.step === "awaiting_value" && session.field === "amount" && isKakaoBareAmountAnswerV229169(utterance);
+    if (session.updatedAt && sinceUpdateMs <= 35 * 60 * 1000 && (isExactKakaoEditFieldStart(utterance) || isKakaoSessionSeqReplyV4(utterance) || isKakaoAmountAnswer(utterance) || bareAmountStepV229169)) {
+      return kakaoText(kakaoEditExpiredTextV4(session, utterance, { bareAmount: bareAmountStepV229169 }));
     }
     return null;
   }
@@ -839,13 +843,16 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
 
 // V22.9.76 감사 B-3: 끝난 세션에 수정 값이 왔을 때의 안내. 아무것도 바꾸지 않았다고 말하고, 그 기록을 고치는 한 줄 명령을
 // 보낸 말로 만들어 보여 준다(어제 기록이면 ‘어제’·‘8월 4일’을 앞에 붙인다).
-function kakaoEditExpiredTextV4(session = {}, utterance = "") {
+function kakaoEditExpiredTextV4(session = {}, utterance = "", options = {}) {
   const head = `${kakaoEditDayPrefixV4(session.entryDate)}수정 ${session.entryNo}번`;
   const text = normalizeText(utterance).slice(0, 40);
   const person = session.rowType === "income" ? "수입자" : "지출자";
   const fieldFirst = !isKakaoSessionSeqReplyV4(text) && !/^[1-8]$/.test(text) && isExactKakaoEditFieldStart(text);
-  const examples = [fieldFirst ? `${head} ${text}` : `${head} 금액 13000`, `${head} ${person} 엄마`];
-  return [`⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 끝냈어요. 보낸 내용은 반영하지 않았어요.`, "다시 하려면 한 줄로 보내 주세요:", ...[...new Set(examples)].map((line) => `👉 ${line}`)].join("\n");
+  // V22.9.169 K-1: 금액 단계 창 뒤의 맨 금액은 그 금액으로 한 줄 명령을 적는다(‘수정 01번 금액 13000’).
+  const bareAmount = options.bareAmount === true;
+  const examples = [fieldFirst ? `${head} ${text}` : bareAmount ? `${head} 금액 ${text}` : `${head} 금액 13000`, `${head} ${person} 엄마`];
+  // 창은 이미 지웠으므로 새 기록이었으면 같은 말을 한 번 더 보내면 저장된다.
+  return [`⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 끝냈어요. 보낸 내용은 반영하지 않았어요.`, "다시 하려면 한 줄로 보내 주세요:", ...[...new Set(examples)].map((line) => `👉 ${line}`), ...(bareAmount ? ["새 기록이면 같은 말을 한 번 더 보내 주세요."] : [])].join("\n");
 }
 
 async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey }, target = {}) {

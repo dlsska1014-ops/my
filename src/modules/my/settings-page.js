@@ -261,6 +261,8 @@ async function handleMyRecurringSave(request, env) {
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
       if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
+      // V22.9.169 R-1: 고치기도 고친 뒤의 값으로 이번 달 확인을 한다(같은 기록이 있으면 이번 달은 반영된 것으로 — 아래 PATCH 가 표식을 함께 쓴다).
+      if (existing) { await markRecurringAppliedOnEditV229169(env, selected.id, existing, row); assertFresh(); }
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(selected.id)}` : "/rest/v1/accountbook_recurring", {
         method: ruleId ? "PATCH" : "POST",
         // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받는다. 말일 실행 뒤에 만든 규칙의 이번 달 몫을 바로 넣는 데 쓴다.
@@ -319,6 +321,22 @@ async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, ro
     && (normalizeText(item.memo || "") === memoKey || normalizeText(item.raw_text || "").includes(memoKey)));
   const recorded = same.some((item) => !spender || String(item.user_id || "") === spender);
   if (info && typeof info === "object") info.otherMemberRecorded = !recorded && same.length > 0;
+  if (recorded) row.last_applied_month = thisMonth;
+  return recorded;
+}
+
+// V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 있는 항목을 고칠 때도 새 항목을 만들 때와 같은 이번 달 확인을 한다(고친 뒤의 구분·금액·내용·지출자로).
+// 다른 참여자 이름의 같은 기록이 있을 때 저장 안내(recurring_saved_other_recorded)는 ‘이 항목의 지출자를 그 기록과 같게 고쳐 달라’ 고 하는데, 예전에는 이 확인을
+// 새 항목에만 해서 안내대로 지출자를 고치면 이번 달이 반영 전으로 남아 다음 자동 반영이 같은 달을 한 번 더 넣었다(B 가 적은 월세 65만 원 + 자동 반영 65만 원 = 130만 원).
+// 이번 달 몫이 이미 반영된 항목(표식이 이번 달이나 그 뒤)은 보지 않는다 — 표식을 뒤로 옮기지 않는다. 같은 기록이 있으면 row.last_applied_month 를 이번 달로 채워
+// 같은 PATCH 로 쓴다. 지출자를 보내지 않은 고치기는 기존 지출자로 본다. 다른 참여자의 같은 기록만 있으면 예전처럼 반영 전 그대로다(만들 때와 같은 규칙 — 저장
+// 안내는 고치기에서는 다시 내지 않는다). 읽기는 이번 달 같은 구분의 기록 한 번(만들 때와 같은 읽기)이다.
+async function markRecurringAppliedOnEditV229169(env, householdId, existing = null, row = {}) {
+  if (!existing) return false;
+  const thisMonth = currentMonthKst();
+  if (String(existing.last_applied_month || "") >= thisMonth) return false;
+  const effective = { ...existing, ...row };
+  const recorded = await markRecurringAppliedIfRecordedThisMonth(env, householdId, { type: effective.type, amount: effective.amount, memo: effective.memo, user_id: effective.user_id }, null, null);
   if (recorded) row.last_applied_month = thisMonth;
   return recorded;
 }
@@ -445,6 +463,6 @@ export {
   RECURRING_INCOME_CATEGORIES, findRecentDuplicateRecurringRule, handleMyBudgetSave,
   handleMyCategoryKeywordsBulkSave, handleMyCategoryKeywordsSave, handleMyRecurringDelete,
   handleMyRecurringSave, handleMySettingsPage, handleRecurringCandidateConfirm,
-  markRecurringAppliedIfRecordedThisMonth, recurringFormProblem,
+  markRecurringAppliedIfRecordedThisMonth, markRecurringAppliedOnEditV229169, recurringFormProblem,
 };
 // @build:exports-end

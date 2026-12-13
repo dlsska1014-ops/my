@@ -26,7 +26,8 @@ import {
   parseBudgetFormAmount, recurringSummary,
 } from "../my/groups-budget-bulk.js";
 import {
-  findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth, recurringFormProblem,
+  findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth,
+  markRecurringAppliedOnEditV229169, recurringFormProblem,
 } from "../my/settings-page.js";
 import {
   getMySelectedHousehold, householdChoiceLabelV229118, householdIdWasRemembered,
@@ -294,6 +295,10 @@ async function handleRecurringSave(request, env) {
       if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
       if (!ruleId && await findRecentDuplicateRecurringRule(env, householdId, row)) return;
+      // V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 고치기도 고친 뒤의 값으로 이번 달 확인을 한다(만들 때와 같은 규칙 — my/settings-page.js
+      // markRecurringAppliedOnEditV229169). 저장 안내(다른 참여자 이름의 같은 기록)대로 지출자를 맞추면 이번 달은 반영된 것으로 둔다 — 예전에는 새 항목에만 확인해
+      // 다음 자동 반영이 같은 달을 한 번 더 넣었다. 표식은 아래 PATCH 가 함께 쓴다.
+      if (existing) { await markRecurringAppliedOnEditV229169(env, householdId, existing, row); assertFresh(); }
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받고, 말일 예약 실행 뒤에 만들거나 다시 켠 규칙의 이번 달 몫을 저장 직후 넣는다
       // (예전에는 넣을 실행이 없어 빠졌다. 말일이 아닌 날은 아무것도 하지 않고 예전처럼 다음 날 실행이 넣는다).
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(householdId)}` : "/rest/v1/accountbook_recurring", { method: ruleId ? "PATCH" : "POST", headers: { Prefer: ruleId ? "return=minimal" : "return=representation" }, body: JSON.stringify(row) });
