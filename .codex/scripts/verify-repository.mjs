@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_168.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_169.sha256",
 );
 const validationScripts = [
   ["V22.9.169 기록 결함 넷(12-13 Codex 분석 셋 — 백업 가져오기에서 날짜·구분·금액·내용이 같고 결제수단·분류만 다른 기록이 있는 행은 안내를 붙이고 처음에 고르지 않으며 지출자를 아는 앱 백업 행도 기록ID 로 고친 기록까지 같은 기록으로 빼고, 휴대폰 홈 ‘입력 바로 기록’ 은 빠른 입력을 열며, 정기 항목 지출자를 다른 참여자의 같은 기록과 같게 고치면 이번 달을 반영된 것으로 두고, 카톡 수정 금액 예문은 ‘금액 13000’ 이며 금액 단계 창이 끝난 바로 뒤 같은 사람의 맨 금액은 저장하지 않는다)", "validation/validate-v229169-record-fixes.mjs"],
