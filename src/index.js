@@ -4085,7 +4085,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.168-SAFETY-FIXES";
+const APP_VERSION = "V22.9.169-RECORD-FIXES";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5744,6 +5744,13 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-14", versions: ["V22.9.169"], title: "두 번 저장되던 기록과 휴대폰 바로가기 고침", items: [
+    "같은 백업을 다시 가져올 때 결제수단이나 분류만 다른 같은 거래는 확인 필요로 두고 처음에 고르지 않도록 했습니다.",
+    "백업한 뒤 내용·분류·결제수단·지출자를 고친 기록은 그 백업을 다시 가져와도 옛 값으로 한 번 더 저장되지 않도록 했습니다.",
+    "휴대폰 홈의 ‘입력 바로 기록’을 누르면 빠른 입력 창이 열리도록 했습니다.",
+    "정기 항목의 지출자를 이번 달에 이미 적은 기록과 같게 고치면 그 달이 한 번 더 반영되지 않도록 했습니다.",
+    "카톡 수정의 금액 예문을 ‘금액 13000’으로 바꾸고, 수정 시간이 지난 바로 뒤에 보낸 금액만 있는 글은 끝났다고 먼저 알리도록 했습니다.",
+  ] },
   { date: "2026-12-13", versions: ["V22.9.168"], title: "받지 못한 돈을 기록하지 않는 카톡 입력 고침", items: [
     "‘환불 처리 중 15000’·‘환불 아직 못 받았어 15000’처럼 아직 받지 못한 환불은 수입으로 저장하지 않고 다시 묻도록 했습니다.",
     "‘커피 3000 빵 5000 총 금액 8000’처럼 합계를 함께 적은 글에서 합계가 한 건 더 저장되지 않도록 했습니다.",
@@ -20314,7 +20321,8 @@ function recurringFeedbackV229149({ code = "", isError = false, addedRule = null
   if (isError) return wrap(`<div class="error" role="status">${scheduleInputMessage || budgetPlanMessage(code) || formatMessage(code)}</div>`);
   // 다른 참여자 이름의 같은 기록이 있으면(recurring_saved_other_recorded) ‘추가했어요’ 아래에 그 안내를 함께 둔다 — 추가 결과 한 줄로 바꾸면 이 경고가 사라졌다.
   const base = budgetPlanMessage(code) || formatMessage(code);
-  const note = code === "recurring_saved_other_recorded" ? `<small class="rp2ToastNote">${escapeHtml(String(base).replace(/^정기 항목을 저장했어요\.\s*/, ""))}</small>` : "";
+  // V22.9.169 R-1: 그 기록을 남긴 분을 지출자로 고를 수 없을 때의 안내(recurring_saved_other_recorded_keep)도 같은 자리다.
+  const note = code === "recurring_saved_other_recorded" || code === "recurring_saved_other_recorded_keep" || code === "recurring_saved_other_recorded_applied" ? `<small class="rp2ToastNote">${escapeHtml(String(base).replace(/^정기 항목을 저장했어요\.\s*/, ""))}</small>` : "";
   const text = addedRule ? `추가했어요 · <b>${escapeHtml(addedRule.memo || addedRule.category || "정기 항목")}</b> 매달 ${escapeHtml(recurringDayLabelV229149(addedRule.day_of_month))} ${addedRule.type === "income" ? "+" : ""}${numberWithCommas(addedRule.amount)}원${note}` : base;
   return wrap(`<div class="ok rp2Toast" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><span>${text}</span></div>`);
 }
@@ -20447,7 +20455,7 @@ async function handleReservePlansPage(request, env, url) {
   // 오래된 줄을 ‘방금 추가’ 로 보이게 하거나 요약 숫자를 굴리지 못한다(V149 Codex 검토). 만든 시각(created_at — 표의 기본값 now(), 늘 있다)이 없거나
   // 앞날이면 믿지 않는다 — 예전에는 시각을 모르면 따랐고 앞날 시각도 ‘10분 안’ 으로 셌다(V149 Codex 재검토). DB 와 Worker 시계가 조금 어긋나도 되게 2분은 둔다.
   const addedId = String(url.searchParams.get("added") || "").trim();
-  const addedFromSave = ["recurring_saved", "recurring_saved_other_recorded", "recurring_registered"].includes(String(url.searchParams.get("msg") || "")) && !url.searchParams.get("err");
+  const addedFromSave = ["recurring_saved", "recurring_saved_other_recorded", "recurring_saved_other_recorded_keep", "recurring_saved_other_recorded_applied", "recurring_registered"].includes(String(url.searchParams.get("msg") || "")) && !url.searchParams.get("err");
   const addedCandidate = addedId && addedFromSave ? recurring.find((r) => String(r.id) === addedId) || null : null;
   const addedAgo = Date.now() - Date.parse(String(addedCandidate?.created_at || ""));
   const addedRule = addedCandidate && Number.isFinite(addedAgo) && addedAgo >= -2 * 60 * 1000 && addedAgo <= 10 * 60 * 1000 ? addedCandidate : null;
@@ -22347,7 +22355,15 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 메모 칸은 5 MiB 까지 들어온다 — 상한(CATEGORY_TAIL_SOURCE_MAX_V229162)을 넘는 글은 다듬지 않고 그대로 넘겨 기본 규칙 답 그대로다(그 줄은 메모 160자 상한으로 거절).
   const tailMemo = () => { const source = String(memoVal || memoSource || ""); return source.length > CATEGORY_TAIL_SOURCE_MAX_V229162 ? source : cleanMemo(source, memoVal ? "" : (chosen.raw || String(chosen.amount)), type, memoVal ? "" : payment, ""); };
   const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategoryFromMemoV229162(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type, tailMemo)));
-  const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category) || category);
+  // V22.9.169 I-1(Codex 처음 검토 P2): 내용 칸이 빈 행(칸으로 읽은 표에서 내용 값이 없는 행 — 메모는 다른 칸의 글이나 분류 이름으로 채운다)과 메모를 분류 이름으로 넣은
+  // 행은 표시해 둔다(memoFromCategoryV229169 → 받은 행의 memo_filled) — 웹 가져오기의 ‘결제수단·분류만 다른 기록’ 비교가 그 행을 보지 않는다(‘식비,,국민카드’ 뒤의
+  // ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 메모 값과 cleanMemo 를 부르는 차례는 예전 그대로다.
+  const memoCleanedV229169 = backup || memoVal || naturalParsed?.memo ? "" : cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category);
+  const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || memoCleanedV229169 || category);
+  // V22.9.169 I-1(Codex 재검토 P2): 칸으로 읽은 표(__mapped)는 내용 값이 없으면(내용 열이 없거나 그 칸이 빈 행) 모두 이 표시다 — 메모는 날짜·금액·분류·결제수단 칸의
+  // 글이나 분류 이름으로 채운 것이라 사용자가 적은 내용이 아니다(예전에는 내용 열이 없는 표의 ‘식비·국민카드’ 뒤 ‘식비·현금’ 이 내용이 같은 기록으로 보였다).
+  const memoAbsentV229169 = obj.__mapped === true || Object.keys(obj || {}).some((key) => !key.startsWith("__") && canonicalImportField(key) === "memo");
+  const memoFromCategoryV229169 = !backup && !memoVal && (memoAbsentV229169 || !naturalParsed?.memo && !memoCleanedV229169);
   const textIssue = importStorageTextIssue({ memo, payment_method: payment });
   if (textIssue) return { row: null, rejection: importRejection(textIssue, options.rowNumber, rawText), warnings };
   const spender = canonicalImportValue(obj, "spender");
@@ -22373,6 +22389,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   return {
     row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal),
     ...(typeConflictV229159 ? { typeConflict: { text: String(typeVal).slice(0, 30), amount: forcedType } } : {}),
+    ...(memoFromCategoryV229169 ? { memoFromCategory: true } : {}),
   };
 }
 
@@ -22547,7 +22564,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
     // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
     const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}) });
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}), ...(detailed.memoFromCategory ? { memo_filled: true } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -37193,6 +37210,9 @@ const BACKUP_SPENDER_PLACEHOLDER = /^(?:미지정|이전 구성원(?: ?\d+)?|.{1
 const MY_IMPORT_ALREADY_SAVED_SUGGESTION = "이 원본에서 앞서 저장한 행이라 다시 저장하지 않았습니다. 중복 건너뛰기 설정과 상관없이 같은 행은 한 번만 저장합니다.";
 // V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 백업 행이 기록ID 와 날짜·구분·금액·내용까지 이 가계부에 남아 있는 기록과 같을 때(createImportDuplicateMatcher 의 consumeRecord).
 const MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 = "이 가계부에 남아 있는 같은 기록(기록ID·날짜·구분·금액·내용이 같음)이라 다시 저장하지 않았습니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
+// V22.9.169 I-1: 지출자를 아는 백업 행이 기록ID 로 이 가계부에 남은 바로 그 기록일 때(날짜·구분·금액이 같음 — 내용·분류·결제수단은 백업한 뒤 고쳤을 수 있다).
+// 기록ID 로 찾은 기록이 내용으로도 같으면(consume 이 맞췄을 기록) 예전처럼 이 안내를 붙이지 않는다(sameContent).
+const MY_IMPORT_SAME_ID_SUGGESTION_V229169 = "이 가계부에 같은 기록ID의 기록(날짜·구분·금액이 같음)이 남아 있어 다시 저장하지 않았습니다. 백업한 뒤 그 기록의 내용·분류·결제수단·지출자를 고쳤어도 같은 기록으로 봅니다. 의도한 중복이면 중복 건너뛰기를 끄고 다시 가져오세요.";
 const MY_IMPORT_RECORD_ID_V229153 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // V22.9.164 W11(AGY 검토 C B3-3·N-3): 백업 행의 지출자 자격은 웹 저장과 같은 규칙이다. 소유자·관리자는 웹에서 대기·차단이 아닌 참여자 누구든(조회 전용 포함 —
@@ -37303,7 +37323,8 @@ function prepareMyImportEntry(entry = {}, userId = "", selected = {}, memberLook
     spender_explicit: !!spender && !errorCode,
     ...(placeholderRow ? { spender_placeholder: true } : {}),
     // V22.9.153 (Codex 재검토 P2): 지출자를 알 수 없는 앱 백업 행의 기록ID(기록 번호 꼴일 때만) — 같은 가계부에 남은 바로 그 기록이면 중복으로 뺀다.
-    ...(placeholderRow && MY_IMPORT_RECORD_ID_V229153.test(String(entry.backup_record_id || "")) ? { backup_record_id: String(entry.backup_record_id).toLowerCase() } : {}),
+    // V22.9.169 I-1: 지출자를 아는 행도 넘긴다(그 기록을 백업한 뒤 고쳤어도 같은 기록으로 뺀다 — createImportDuplicateMatcher 의 consumeRecord).
+    ...(MY_IMPORT_RECORD_ID_V229153.test(String(entry.backup_record_id || "")) ? { backup_record_id: String(entry.backup_record_id).toLowerCase() } : {}),
     error_code: errorCode,
     raw: String(entry.raw || "").slice(0, 500),
     warnings: [...new Set(warnings.map((item) => String(item || "").trim()).filter(Boolean))],
@@ -37378,7 +37399,7 @@ async function importDuplicateCandidates(env, householdId, rows = []) {
 }
 
 function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
-  const used = new Set(reservedIds.map(String)), groups = new Map();
+  const used = new Set(reservedIds.map(String)), groups = new Map(), nearUsed = new Set();
   const normal = row => ({ raw: normalizeText(row.raw_text || ""), basic: JSON.stringify([normalizeText(row.category || ""), normalizeText(row.memo || ""), normalizeText(row.payment_method || "")]) });
   const key = row => JSON.stringify([row.household_id, row.transaction_date, row.type, Number(row.amount)]);
   // V22.9.79 감사 E-1: 후보 행의 내용 정규화는 같은 날짜·구분·금액인 행과 견줄 때 처음 한 번만 한다. 예전에는 후보 전체(최대 4만 건,
@@ -37387,6 +37408,34 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     const groupKey = key(row); if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push({ row, normal: null });
   }
+  const groupIds = new Map();
+  const byId = (row, id) => {
+    const groupKey = key(row);
+    let index = groupIds.get(groupKey);
+    if (!index) {
+      index = new Map();
+      for (const entry of groups.get(groupKey) || []) { const own = String(entry.row.id || "").toLowerCase(); if (own && !index.has(own)) index.set(own, entry); }
+      groupIds.set(groupKey, index);
+    }
+    return index.get(id) || null;
+  };
+  const nearText = text => String(text || "").normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  // V22.9.169 I-1(Codex 재검토 P2): 비슷한 기록 찾기는 묶음마다 내용별 색인을 처음 찾을 때 한 번 만든다(예전에는 행마다 묶음 전체를 견줘, 같은 날짜·금액의 기록
+  // 2,000건과 행 2,000개면 800만 번이었다). 이미 차지된 후보(used·nearUsed — 늘기만 한다)는 찾다가 색인에서 뺀다.
+  const groupNear = new Map();
+  const nearIndex = (row) => {
+    const groupKey = key(row);
+    let index = groupNear.get(groupKey);
+    if (!index) {
+      index = new Map();
+      for (const entry of groups.get(groupKey) || []) {
+        const near = entry.near || (entry.near = [nearText(entry.row.memo), nearText(csvSafeText(entry.row.memo || ""))]);
+        for (const text of new Set(near)) { if (!text) continue; if (!index.has(text)) index.set(text, []); index.get(text).push(entry); }
+      }
+      groupNear.set(groupKey, index);
+    }
+    return index;
+  };
   const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
     return (groups.get(key(row)) || []).find(item => {
@@ -37411,21 +37460,69 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
   // 없는 행이어도 이미 있는 기록으로 뺀다. 번호는 같은 가계부·날짜·구분·금액의 후보 묶음(groups)에서만 찾는다 — 다른 가계부의 번호(후보에 없음)나 값이
   // 다르면 null(예전 그대로 후보)이다. 후보 전체로 번호 표를 따로 만들지 않는다(후보 4만 건이면 그것만 수 ms). 같은 기록을 가리키는 행이 둘이면 둘 다 뺀다.
   // 내용은 내보낼 때 칸 머리에 붙인 작은따옴표(csvSafeText — 수식으로 읽히지 않게)가 남은 꼴도 같은 내용으로 본다.
-  consumeRecord(row, recordId = "") {
+  // V22.9.169 I-1(12-13 Codex 정밀 검토 R03): 지출자를 아는 행(options.knownSpender)도 기록ID 로 맞춘다. 그 번호의 기록이 같은 날짜·구분·금액 묶음에 있으면 백업한 뒤
+  // 내용·분류·결제수단을 고쳤어도 바로 그 기록이다 — 예전에는 내용 비교(consume)만 해 고친 기록이 옛 값으로 한 번 더 저장됐다. 자리 말 행은 예전 그대로다.
+  // V22.9.169 I-1(Codex 처음 검토 P1): 부르는 쪽(미리보기·저장)이 모든 행의 기록ID 를 내용 비교보다 먼저 맞추므로, 이미 다른 행이 같은 번호로 맞춘 기록도 다시
+  // 맞춘다 — 같은 번호의 행이 둘이면 둘 다 그 기록이다(예전에는 지출자를 적은 행이 뒤에 있으면 새 거래로 기본 선택됐다). 번호 표는 묶음마다 처음 찾을 때 한 번 만든다
+  // (예전에는 행마다 묶음 전체를 훑었다 — 같은 날짜·금액의 기록 2,000건이면 200만 번).
+  consumeRecord(row, recordId = "", options = {}) {
     const id = String(recordId || "").toLowerCase();
-    const item = id ? (groups.get(key(row)) || []).find(entry => String(entry.row.id || "").toLowerCase() === id) : null;
+    const knownSpender = options.knownSpender === true;
+    const item = id ? byId(row, id) : null;
+    if (!item) return null;
     const content = normalizeText(row.memo || row.raw_text || "");
-    if (!item || ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
+    if (!knownSpender && ![item.row.memo || item.row.raw_text || "", csvSafeText(item.row.memo || item.row.raw_text || "")].some(text => normalizeText(text) === content)) return null;
     used.add(String(item.row.id)); return item.row;
+  },
+  // V22.9.169 I-1(12-13 Codex 정밀 검토 R03 — 운영 기록에서도 같은 꼴을 확인함): 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록 — 같은 거래를 다른 열 연결로 두 번
+  // 가져오면 이렇게 남는다(예전에는 원문이 같거나 분류·내용·결제수단이 모두 같을 때만 중복으로 봐 그대로 두 번 저장됐다). 중복으로 빼지 않고 알리기만
+  // 한다 — 부르는 쪽(미리보기)이 그 행을 처음에 고르지 않은 채로 둔다. 내용이 빈 행은 보지 않는다. 지출자 규칙은 consume 과 같다(지출자를 적은 행은 그 사람의 기록만).
+  // 다른 행이 중복으로 차지한 기록(used)은 보지 않고, 한 기록은 한 행에만 알린다(nearUsed — 파일에 같은 행이 둘이고 가계부에 하나면 하나만 알린다).
+  // V22.9.169 I-1: 기록ID 로 찾은 기록이 내용으로도 같은지(consume 의 비교와 같다 — 지출자를 적은 행은 지출자도) — 같으면 예전처럼 따로 안내하지 않는다.
+  sameContent(row, record, explicitSpender = false) {
+    if (explicitSpender && String(record?.user_id) !== String(row?.user_id)) return false;
+    const value = normal(row), known = normal(record || {});
+    return !!(value.raw && value.raw === known.raw || value.basic === known.basic);
+  },
+  // V22.9.169 I-1(Codex 처음 검토 P2): 이 비교의 내용은 적은 글 그대로 본다(nearText — 머리의 ‘@이름’ 을 지우는 normalizeText 를 쓰지 않는다. 예전에는
+  // ‘@강남점 커피’ 와 ‘@인천점 커피’ 가 같은 내용으로 보였다). 내보낼 때 붙인 머리 작은따옴표(csvSafeText)가 남은 꼴은 consumeRecord 처럼 같은 내용이다.
+  // 후보의 비교 값은 처음 견줄 때 한 번만 만든다(예전에는 견줄 때마다 정규화했다).
+  consumeNear(row, explicitSpender = false) {
+    const memo = nearText(row.memo);
+    if (!memo) return null;
+    const list = nearIndex(row).get(memo) || [];
+    let item = null;
+    for (let at = 0; at < list.length; at += 1) {
+      const entry = list[at], id = String(entry.row.id);
+      if (used.has(id) || nearUsed.has(id)) { list.splice(at, 1); at -= 1; continue; }
+      if (explicitSpender && String(entry.row.user_id) !== String(row.user_id)) continue;
+      item = entry; break;
+    }
+    if (!item) return null;
+    nearUsed.add(String(item.row.id)); return item.row;
   } };
 }
 
 // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행과 날짜·구분·금액·내용이 같은 기록이 가계부에 이미 있을 때 그 행에 붙이는 안내(그 기록의 지출자도 적는다).
-function myImportPlaceholderDuplicateNoteV229153(similar = {}, userId = "", memberLookup = new Map()) {
+function myImportRecordOwnerLabelV229169(similar = {}, userId = "", memberLookup = new Map()) {
   const owner = String(similar?.user_id || "");
-  const label = !owner ? "지출자가 없는 기록"
+  return !owner ? "지출자가 없는 기록"
     : owner === String(userId) ? "가져오는 분의 기록"
       : memberLookup.labels?.[owner] ? `‘${String(memberLookup.labels[owner]).slice(0, 40)}’ 님의 기록` : "지금 참여자가 아닌 분의 기록";
+}
+
+// V22.9.169 I-1(12-13 Codex 정밀 검토 R03): 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록이 가계부에 있을 때 그 행에 붙이는 안내(consumeNear).
+// 무엇이 다른지와 그 기록의 지출자를 적는다. 이 행은 처음에 고르지 않은 채로 둔다(handleMyImport 미리보기).
+function myImportNearDuplicateNoteV229169(similar = {}, row = {}, userId = "", memberLookup = new Map()) {
+  const differs = [];
+  if (normalizeText(similar?.payment_method || "") !== normalizeText(row?.payment_method || "")) differs.push("결제수단");
+  if (normalizeText(similar?.category || "") !== normalizeText(row?.category || "")) differs.push("분류");
+  const what = differs.length ? `${differs.join("·")}만 다른` : "원문만 다른";
+  return `날짜·구분·금액·내용이 같고 ${what} 기록(${myImportRecordOwnerLabelV229169(similar, userId, memberLookup)})이 이미 있어 중복일 수 있습니다. 같은 거래를 다시 가져온 것이면 선택하지 말고, 다른 거래일 때만 선택해 저장하세요.`;
+}
+
+function myImportPlaceholderDuplicateNoteV229153(similar = {}, userId = "", memberLookup = new Map()) {
+  const label = myImportRecordOwnerLabelV229169(similar, userId, memberLookup);
   return `날짜·구분·금액·내용이 같은 기록(${label})이 이미 있어 중복일 수 있습니다. 지출자를 알 수 없는 행이라 중복으로 빼지 않았습니다. 같은 기록이면 선택하지 말고, 다른 기록일 때만 선택해 저장하세요.`;
 }
 
@@ -37672,15 +37769,11 @@ async function handleMyImport(request, env) {
     const matcher = createImportDuplicateMatcher(duplicateCandidates, [...safeArray(tokenPayload.duplicate_basis), ...ready.map(entry => String(entry.row?.id || ""))]);
     // Allocate competing DB occurrences over the entire signed file order
     // before applying this request's partial selection.
-    for (const entry of ready) {
-      const picked = selectedRows.has(Number(entry.row_number || 0));
+    // V22.9.169 I-1(Codex 처음 검토 P1): 미리보기와 같은 차례로 맞춘다 — 저장할 값을 행마다 먼저 만들고(rowsV229169), 모든 행의 기록ID 를 먼저 맞춘 뒤(idHitsV229169)
+    // 남은 행을 지출자를 적은 행부터 내용으로 견준다(contentHitsV229169). 결과 줄은 아래 반복이 예전처럼 미리보기 차례로 쓴다.
+    const rowsV229169 = ready.map((entry) => {
       const candidate = { ...safeObject(entry.row) };
-      if (String(candidate.household_id || "") !== selected.id) {
-        if (!picked) continue;
-        failed += 1;
-        outcomes.push(importRejection("write_failed", entry.row_number, entry.raw));
-        continue;
-      }
+      if (String(candidate.household_id || "") !== selected.id) return { candidate, row: null, foreign: true };
       // V22.9.37 감사 T10: 미리보기에서 행별로 바꾼 구분(row_type_N)을 저장 전에 반영한다. 환급으로 뒤집혔던 행을
       // 지출로 되돌리면 분류도 환급에서 되돌린다. 값은 income·expense 둘만 받는다.
       const typeOverride = String(form.get(`row_type_${Number(entry.row_number || 0)}`) || "");
@@ -37689,7 +37782,35 @@ async function handleMyImport(request, env) {
         if (typeOverride === "expense" && candidate.category === "환급") candidate.category = "기타지출";
         else if (typeOverride === "income" && candidate.category === "기타지출") candidate.category = "기타수입";
       }
-      const row = cleanImportedRowsForInsert([candidate])[0];
+      return { candidate, row: cleanImportedRowsForInsert([candidate])[0] || null, foreign: false };
+    });
+    const openRowV229169 = (index) => {
+      const { row } = rowsV229169[index];
+      return row && !knownIds.has(String(row.id)) && !(row.source_user_key && knownKeys.has(String(row.source_user_key))) ? row : null;
+    };
+    const idHitsV229169 = new Map(), contentHitsV229169 = new Set();
+    if (skipDuplicates) {
+      ready.forEach((entry, index) => {
+        const row = openRowV229169(index);
+        if (!row || !entry.backup_record_id) return;
+        const record = matcher.consumeRecord(row, entry.backup_record_id, { knownSpender: entry.spender_placeholder !== true });
+        if (record) idHitsV229169.set(index, record);
+      });
+      for (const explicit of [true, false]) ready.forEach((entry, index) => {
+        const row = openRowV229169(index);
+        if (!row || idHitsV229169.has(index) || entry.spender_placeholder === true || (entry.spender_explicit === true) !== explicit) return;
+        if (matcher.consume(row, explicit)) contentHitsV229169.add(index);
+      });
+    }
+    for (const [index, entry] of ready.entries()) {
+      const picked = selectedRows.has(Number(entry.row_number || 0));
+      const { candidate, row, foreign } = rowsV229169[index];
+      if (foreign) {
+        if (!picked) continue;
+        failed += 1;
+        outcomes.push(importRejection("write_failed", entry.row_number, entry.raw));
+        continue;
+      }
       if (!row) {
         if (!picked) continue;
         const issue = importStorageTextIssue(candidate);
@@ -37722,13 +37843,22 @@ async function handleMyImport(request, env) {
       }
       // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말)은 내용만 같은 기록과 맞춰 빼지 않는다 — 미리보기에서 중복 후보로 알리고, 고른 행만 저장한다.
       // V22.9.153 (Codex 재검토 P2): 다만 기록ID 로 이 가계부에 남은 바로 그 기록이면(미리보기 뒤에 되살아난 경우 등) 미리보기와 같이 뺀다.
-      if (skipDuplicates && entry.spender_placeholder === true && entry.backup_record_id && matcher.consumeRecord(row, entry.backup_record_id)) {
+      // V22.9.169 I-1: 기록ID 로 찾은 기록(위 idHitsV229169 — 자리 말 행은 내용도 같을 때만)이면 뺀다.
+      const sameIdV229169 = idHitsV229169.get(index) || null;
+      if (sameIdV229169 && entry.spender_placeholder === true) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 });
         continue;
       }
-      if (skipDuplicates && entry.spender_placeholder !== true && matcher.consume(row, entry.spender_explicit === true)) {
+      // V22.9.169 I-1: 지출자를 아는 행도 기록ID 로 이 가계부에 남은 바로 그 기록이면 미리보기와 같이 뺀다(그 뒤에 되살아난 경우 등).
+      if (sameIdV229169) {
+        if (!picked) continue;
+        duplicate += 1;
+        outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), ...(matcher.sameContent(row, sameIdV229169, entry.spender_explicit === true) ? {} : { suggestion: MY_IMPORT_SAME_ID_SUGGESTION_V229169 }) });
+        continue;
+      }
+      if (contentHitsV229169.has(index)) {
         if (!picked) continue;
         duplicate += 1;
         outcomes.push(importRejection("duplicate", entry.row_number, entry.raw));
@@ -37949,8 +38079,54 @@ async function handleMyImport(request, env) {
   const knownKeys = new Map(duplicateCandidates.filter(row => row.source_user_key).map(row => [row.source_user_key, row]));
   const ownIds = duplicateCandidates.filter(row => String(row.source_user_key || "").startsWith(`import_v2264:${jti}:`)).map(row => String(row.id));
   const matcher = createImportDuplicateMatcher(duplicateCandidates, ownIds);
-  for (const entry of parsed.accepted) {
-    const prepared = prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti);
+  // V22.9.169 I-1(Codex 처음 검토 P1): 중복 판정이 행 차례에 매이지 않게 셋으로 나눈다 — ① 모든 행의 기록ID 로 바로 그 기록을 먼저 찾고(같은 번호의 행이 여럿이면
+  // 모두 그 기록이다), ② 남은 행을 내용으로 견주고, ③ 그래도 남은 행에서 결제수단·분류만 다른 기록을 찾는다(아래 batchV229169 위). ②·③ 은 지출자를 적은 행을 먼저
+  // 본다 — 그 사람의 기록에만 맞출 수 있어서다(예전에는 지출자 칸이 빈 행이 파일에서 앞에 있으면 그 기록을 먼저 차지해, 지출자를 적은 행이 새 거래로 저장됐다).
+  // 예전에는 한 행씩 ①·② 를 이어 해, 백업한 뒤 고친 기록의 옛 줄이 다른 행에 내용으로 먼저 차지되면 옛 값이 새 거래로 저장됐다. 결과 줄은 아래 반복이 파일 차례로 쓴다.
+  const itemsV229169 = parsed.accepted.map(entry => ({ entry, prepared: prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti) }));
+  const openV229169 = item => !item.prepared.error_code && !knownKeys.get(item.prepared.row.source_user_key);
+  const hitsV229169 = new Map(), nearV229169 = new Set();
+  // V22.9.169 I-1(12-13 Codex 정밀 검토 R03 — 운영 기록에서도 같은 꼴을 확인함): 중복으로 빼지 않은 행 가운데 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록이 있는 행은
+  // 안내를 붙이고 처음에 고르지 않은 채로 둔다(확인 필요 — 사용자가 고르면 저장한다). 아래 ①·② 가 중복을 먼저 차지한 뒤에 보므로 같은 기록이 있는 행부터
+  // 빠지고 남은 기록만 알린다. 자리 말 행은 예전 그대로(아래 peek 안내). 내용 칸이 비어 해석기가 분류 이름을 내용으로 넣은 행(memo_filled)은 보지 않는다
+  // (Codex 처음 검토 P2 — ‘식비,,국민카드’ 뒤의 ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 저장할 때는 고른 행만 저장한다.
+  const nearPassV229169 = (explicit) => {
+    for (const item of itemsV229169) {
+      if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || item.entry.memo_filled === true || !!item.prepared.spender_explicit !== explicit) continue;
+      const near = matcher.consumeNear(item.prepared.row, item.prepared.spender_explicit);
+      if (!near) continue;
+      item.prepared.warnings.push(myImportNearDuplicateNoteV229169(near, item.prepared.row, userId, memberLookup));
+      item.prepared.needs_confirmation = true;
+      nearV229169.add(item);
+    }
+  };
+  if (skipDuplicates) {
+    for (const item of itemsV229169) {
+      if (!openV229169(item) || !item.prepared.backup_record_id) continue;
+      const record = matcher.consumeRecord(item.prepared.row, item.prepared.backup_record_id, { knownSpender: !item.prepared.spender_placeholder });
+      if (record) hitsV229169.set(item, { record, byId: true });
+    }
+    // V22.9.169 I-1(Codex 재검토 P1): ②·③ 은 지출자를 적은 행을 모두 본 뒤(내용 → 비슷한 기록) 지출자 칸이 빈 행을 본다 — 빈칸 행은 누구의 기록과도 맞출 수 있어,
+    // 같은 내용의 기록이 둘(Bin·다른 사람)이면 빈칸 행이 기록 차례대로 Bin 의 기록을 먼저 차지해 Bin 의 결제수단만 다른 행이 안내 없이 체크됐다(기록 차례에 따라 갈렸다).
+    // 내용 비교(consume)는 비슷한 기록 표시(nearUsed)를 보지 않으므로 빈칸 행의 중복 판정은 예전 그대로다.
+    for (const explicit of [true, false]) {
+      for (const item of itemsV229169) {
+        if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || !!item.prepared.spender_explicit !== explicit) continue;
+        const record = matcher.consume(item.prepared.row, item.prepared.spender_explicit);
+        if (record) hitsV229169.set(item, { record, byId: false });
+      }
+      nearPassV229169(explicit);
+    }
+  }
+  // V22.9.169 I-1(Codex 처음 검토 P2): 이번 묶음(importLimit)은 위 ③ 으로 확인이 필요해진 행보다 다른 저장 후보를 먼저 채우고, 남는 자리에 그런 행을 파일 차례로
+  // 둔다 — 파일 차례 그대로 채우면 앞 120행이 모두 그런 행일 때 고르지 않고는 다음 묶음으로 넘어가지 못했다(같은 파일을 다시 분석해도 같은 120행이 나왔다).
+  const batchV229169 = new Set();
+  for (const deferred of [false, true]) for (const item of itemsV229169) {
+    if (batchV229169.size >= importLimit) break;
+    if (openV229169(item) && !hitsV229169.has(item) && nearV229169.has(item) === deferred) batchV229169.add(item);
+  }
+  for (const item of itemsV229169) {
+    const { entry, prepared } = item;
     if (prepared.error_code) { const rejected = importRejection(prepared.error_code === "ambiguous_spender" ? "ambiguous_spender" : "invalid_spender", entry.row_number, entry.raw); rejected.source_location = entry.source_location; if (prepared.error_code === "ambiguous_spender" && prepared.warnings.length) rejected.suggestion = prepared.warnings[prepared.warnings.length - 1]; outcomes.push(rejected); continue; }
     const savedBefore = knownKeys.get(prepared.row.source_user_key);
     // V22.9.153 (Codex 처음 검토 P1): 지출자를 알 수 없는 행(자리 말 — spender_placeholder)은 같은 원본에서 앞서 저장한 행(같은 출처 열쇠, V22.9.126 FC-22)일
@@ -37958,8 +38134,11 @@ async function handleMyImport(request, env) {
     // 알리고 고르게 한다(이 행은 이미 확인 필요라 처음에 체크되어 있지 않다). 저장할 때도 같은 규칙이다(handleMyImport 의 commit 쪽).
     // V22.9.153 (Codex 재검토 P2): 그런 행도 앱 백업의 기록ID 가 이 가계부에 남아 있는 기록이고 날짜·구분·금액·내용이 같으면 바로 그 기록이라 뺀다 — 예전에는
     // 원본이 남은 가계부로 다시 가져와 그 행을 고르면 같은 8,500원이 새 ID 로 한 번 더 저장됐다. 다른 가계부의 번호이거나 값이 다르면 예전처럼 후보다.
-    const sameRecord = !savedBefore && skipDuplicates && prepared.spender_placeholder && prepared.backup_record_id ? matcher.consumeRecord(prepared.row, prepared.backup_record_id) : null;
-    const matched = savedBefore || sameRecord || (skipDuplicates && !prepared.spender_placeholder && matcher.consume(prepared.row, prepared.spender_explicit));
+    // V22.9.169 I-1: 지출자를 아는 행도 기록ID 로 바로 그 기록을 먼저 찾는다(내용 비교보다 앞 — 고친 기록도 같은 기록이다). 찾지 못하면 예전처럼 내용으로 견준다
+    // (둘 다 위 ①·② 에서 미리 했다 — hitsV229169).
+    const hit = savedBefore ? null : hitsV229169.get(item);
+    const sameRecord = hit?.byId ? hit.record : null;
+    const matched = savedBefore || hit?.record || null;
     if (!matched && skipDuplicates && prepared.spender_placeholder) {
       const similar = matcher.peek(prepared.row);
       if (similar) prepared.warnings.push(myImportPlaceholderDuplicateNoteV229153(similar, userId, memberLookup));
@@ -37972,10 +38151,10 @@ async function handleMyImport(request, env) {
         continue;
       }
       duplicateBasis.push(String(matched.id));
-      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : {}) });
+      outcomes.push({ ...importRejection("duplicate", entry.row_number, entry.raw), source_location: entry.source_location, ...(savedBefore ? { suggestion: MY_IMPORT_ALREADY_SAVED_SUGGESTION } : sameRecord && prepared.spender_placeholder ? { suggestion: MY_IMPORT_SAME_RECORD_SUGGESTION_V229153 } : sameRecord && !matcher.sameContent(prepared.row, sameRecord, prepared.spender_explicit) ? { suggestion: MY_IMPORT_SAME_ID_SUGGESTION_V229169 } : {}) });
       continue;
     }
-    if (ready.length >= importLimit) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
+    if (!batchV229169.has(item)) { limited++; outcomes.push({ ...importRejection("over_limit", entry.row_number, entry.raw), source_location: entry.source_location }); continue; }
     prepared.row.id = await myImportDeterministicTransactionId(jti, entry.row_number);
     ready.push(prepared);
   }
@@ -39029,27 +39208,35 @@ async function runRecurringAutoApplyUnlocked(env, opts = {}) {
 // 먼저 넣는다. 고친 금액·날짜·분류·지출자는 다음 반영(이번 달)부터 쓴다. 예전에는 새 달의 따라잡기가 고친 뒤 값을 써서
 // 11월 1일에 70만 원으로 올린 월세가 10월분도 70만 원으로 기록됐다. 지난달 몫이 따라잡기 대상이 아니면(그 달 지정일까지
 // 실행이 끝까지 처리했거나, 지난달에 없던 규칙이거나, 꺼져 있거나 지출자 자격이 없으면) 아무것도 넣지 않는다.
-async function settleRecurringBeforeEdit(env, householdId, existing = {}, next = {}) {
+// V22.9.169 R-1(Codex 처음 검토 P1): info 를 넘기면 지난달 몫이 끝난 것으로 확인된 때(이미 반영함·이번에 넣음·예약 실행이 고친 뒤의 지정일까지 처리함·지난달에 없던
+// 규칙) info.previousMonthDoneV229169 = true 로 알린다 — 고치기의 이번 달 확인(my/settings-page.js markRecurringAppliedOnEditV229169)이 이번 달 표식을 앞당겨도 되는지
+// 본다(지난달 따라잡기가 남은 규칙의 표식을 이번 달로 옮기면 예약 실행이 지난달 몫을 넣지 않는다). 읽기·쓰기·돌려주는 값은 예전 그대로다.
+async function settleRecurringBeforeEdit(env, householdId, existing = {}, next = {}, info = null) {
+  const done = () => { if (info && typeof info === "object") info.previousMonthDoneV229169 = true; };
   if (!existing?.id || !householdId) return "none";
   const today = formatDate(nowKstDate());
   const previousMonth = addMonthsYm(today.slice(0, 7), -1);
   const marker = String(existing.last_applied_month || "");
-  if (marker && marker >= previousMonth) return "none";
+  if (marker && marker >= previousMonth) { done(); return "none"; }
   if (existing.is_active === false || String(existing.is_active) === "false" || !(Number(existing.amount || 0) > 0)) return "none";
   const changed = ["type", "amount", "category", "memo", "payment_method", "day_of_month", "user_id"]
     .some((key) => Object.prototype.hasOwnProperty.call(next, key) && String(next[key] ?? "") !== String(existing[key] ?? ""));
   if (!changed) return "none";
   const state = recurringCronState(await getSettingValueStrict(env, RECURRING_CRON_STATE_KEY));
   const checked = state.checked_date || recurringDateForMonth(previousMonth, 31);
-  if (recurringCronDueDate(existing, previousMonth) <= checked) return "none";
-  if (!recurringCronExistedIn(existing, previousMonth, state.pending_month)) return "none";
+  if (recurringCronDueDate(existing, previousMonth) <= checked) {
+    // 고친 뒤의 지정일도 예약 실행이 처리한 날까지면 지난달은 끝났다(고친 지정일이 그 뒤면 다음 따라잡기가 고친 값으로 넣을 수 있다).
+    if (recurringCronDueDate({ ...existing, ...next }, previousMonth) <= checked) done();
+    return "none";
+  }
+  if (!recurringCronExistedIn(existing, previousMonth, state.pending_month)) { done(); return "none"; }
   if (!recurringSpenderEligible(await fetchRawHouseholdMembers(env, householdId), existing.user_id)) return "none";
   const outcome = await applyRecurringRuleForMonth(env, householdId, existing, previousMonth);
   // V22.9.77 감사 M-8: 이 지난달 몫은 따라잡기가 넣었을 기록인데 표식이 지난달로 바뀌어 다음 예약 실행은 이 가계부를 다시
   // 보지 않는다. 지난달 월간 스냅숏이 이미 있으면 여기서 다시 만든다(실패해도 고친 내용 저장은 막지 않는다).
   // V22.9.79 N-9: 그 기록이 든 주가 끝났으면 그 주 주간 스냅숏도 있으면 다시 만든다.
   // V22.9.79 N-10: 여기서 못 만든 스냅숏(확인·기록 조회·저장 실패)은 예약 실행의 다시 만들기 대기에 보태 다음 예약 실행이 잇는다.
-  if (outcome === "applied" || outcome === "deduplicated") await refreshRecurringReports(env, householdId, [existing], previousMonth);
+  if (outcome === "applied" || outcome === "deduplicated") { done(); await refreshRecurringReports(env, householdId, [existing], previousMonth); }
   return outcome;
 }
 
@@ -39060,6 +39247,15 @@ async function settleRecurringBeforeEdit(env, householdId, existing = {}, next =
 // 그날 실행 전이어도 넣는다(실행은 표식을 보고 건너뛰고, 실행과 겹쳐도 기록 확인과 (household_id, raw_text) 고유 색인으로 한 건만 들어간다).
 // 지난달 따라잡기가 아직 끝나지 않았으면(checked_date 가 지난달 말일 앞) 넣지 않는다: 지난달 몫을 먼저 넣어야 하고, 다음 날 따라잡기가 이번 달
 // 전체를 본다. 다른 날에는 아무것도 하지 않는다(예전처럼 다음 날 실행이 넣는다). 던지지 않는다(규칙 저장 결과를 바꾸지 않는다, 운영 이벤트만).
+// V22.9.169 R-1(Codex 재검토 P1): 꺼 둔 항목을 다시 켜는 고치기는 위 settleRecurringBeforeEdit 가 보지 않아(꺼진 항목은 지난달 몫을 넣지 않는다) 지난달이 끝났는지
+// 알림이 없다. 예약 실행이 이 항목의 지난달 지정일(고친 뒤의 값)까지 처리했으면 따라잡기가 넣을 지난달 몫이 없다 — 그때만 true. 설정 한 줄을 읽는다.
+async function recurringPreviousMonthPassedV229169(env, rule = {}) {
+  const previousMonth = addMonthsYm(formatDate(nowKstDate()).slice(0, 7), -1);
+  const state = recurringCronState(await getSettingValueStrict(env, RECURRING_CRON_STATE_KEY));
+  const checked = state.checked_date || recurringDateForMonth(previousMonth, 31);
+  return recurringCronDueDate(rule, previousMonth) <= checked;
+}
+
 async function settleRecurringMonthEndAfterSave(env, householdId, rule = {}, { path = "/recurring/save", method = "POST" } = {}) {
   try {
     if (!rule?.id || !householdId) return "none";
@@ -43566,6 +43762,7 @@ async function handleMyRecurringSave(request, env) {
     // 고치기에서 기존 지출자를 두고(row 에 user_id 가 없다) 꺼 둔 항목을 고치면 다시 켜므로(row.is_active = true), 기존 행 위에 row 를 얹은 행으로 본다.
     // 판을 싣지 않은 고치기는 위에서 이미 돌려보냈다.
     let changedElsewhereV229159 = false;
+    let monthEndV229169 = "none";
     await withHouseholdDatabaseLease(env, selected.id, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(selected.id))) throw new Error("recurring_scope_invalid");
@@ -43577,8 +43774,11 @@ async function handleMyRecurringSave(request, env) {
         return;
       }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
-      if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row); assertFresh(); }
+      const settledV229169 = {};
+      if (existing) { await settleRecurringBeforeEdit(env, selected.id, existing, row, settledV229169); assertFresh(); }
       if (!ruleId && await findRecentDuplicateRecurringRule(env, selected.id, row)) return;
+      // V22.9.169 R-1: 고치기도 고친 뒤의 값으로 이번 달 확인을 한다(같은 기록이 있으면 이번 달은 반영된 것으로 — 아래 PATCH 가 표식을 함께 쓴다).
+      if (existing) { await markRecurringAppliedOnEditV229169(env, selected.id, existing, row, settledV229169); assertFresh(); }
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(selected.id)}` : "/rest/v1/accountbook_recurring", {
         method: ruleId ? "PATCH" : "POST",
         // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받는다. 말일 실행 뒤에 만든 규칙의 이번 달 몫을 바로 넣는 데 쓴다.
@@ -43586,10 +43786,26 @@ async function handleMyRecurringSave(request, env) {
         body: JSON.stringify(row),
       });
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 말일 예약 실행 뒤에 만들거나 다시 켠 규칙은 이번 달 몫을 넣을 실행이 없어 빠졌다. 말일에만 저장 직후 넣는다.
-      await settleRecurringMonthEndAfterSave(env, selected.id, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/my/recurring/save" });
+      monthEndV229169 = await settleRecurringMonthEndAfterSave(env, selected.id, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/my/recurring/save" });
     });
     if (changedElsewhereV229159) return redirectResponse(mySettingsLocation(month, selected.id, { err: "recurring_changed_elsewhere" }));
-    return redirectResponse(mySettingsLocation(month, selected.id, { msg: applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved" }));
+    // V22.9.169 R-1(Codex 처음 검토 P2): 그 기록을 남긴 사람을 지금 지출자로 고를 수 없으면(조회 전용·나간 사람) 지출자를 고치라고 하지 않는다(그대로 하면 저장이 거절된다)
+    // — 자동 반영이 그대로 진행되니 같은 지출이면 하나를 지워 달라고 알린다(recurring_saved_other_recorded_keep). 참여자를 읽지 못하면 예전 안내다(저장은 이미 끝났다).
+    // V22.9.169 R-1(Codex 재검토 P2): 지출자를 고치라는 안내는 그 사람을 고를 수 있음을 확인했을 때만이다 — 참여자를 읽지 못하면 고치라고 하지 않는 안내다
+    // (예전에는 읽기가 실패하면 조회 전용인 사람을 지출자로 고치라고 했다). 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남으므로
+    // 하나를 지워 달라는 안내다(recurring_saved_other_recorded_applied). 참여자 읽기는 이 안내가 필요할 때만 한 번이다(이 옛 길은 만들 때 참여자를 읽지 않는다).
+    let savedMsgV229169 = "recurring_saved";
+    if (applied.otherMemberRecorded) {
+      savedMsgV229169 = "recurring_saved_other_recorded_keep";
+      if (monthEndV229169 === "applied" || monthEndV229169 === "deduplicated") savedMsgV229169 = "recurring_saved_other_recorded_applied";
+      else {
+        try {
+          const rawMembers = await fetchRawHouseholdMembers(env, selected.id);
+          if (safeArray(applied.otherMemberIds).some((id) => recurringSpenderEligible(rawMembers, id))) savedMsgV229169 = "recurring_saved_other_recorded";
+        } catch (_) {}
+      }
+    }
+    return redirectResponse(mySettingsLocation(month, selected.id, { msg: savedMsgV229169 }));
   } catch (err) {
     // V22.9.76 감사 D-25: 두 번 누른 저장의 두 번째 요청은 첫 요청이 쓰는 동안 잠금을 못 얻는다. 저장 공간 장애로 안내하지 않는다.
     return redirectResponse(mySettingsLocation(month, selected.id, { err: isUncertainStorageWrite(err) ? "db_write_unknown" : /settings_rmw_busy/.test(safeError(err)) ? "recurring_busy" : "recurring_table_required" }));
@@ -43626,6 +43842,12 @@ async function handleMyRecurringDelete(request, env) {
 // V22.9.102(Codex 검토 P2): 같은 금액·내용이라도 다른 참여자 이름으로 기록된 것은 ‘이미 반영됨’으로 치지 않는다. 예전에는 B 가 적은 ‘월세 650,000’
 // 때문에 A 가 만든 월세 규칙이 이번 달을 건너뛰어 A 의 몫이 빠졌다. 규칙의 지출자(user_id)가 있으면 그 사람의 기록만 세고, 없으면 예전처럼 누구 것이든 센다.
 // 다른 참여자의 같은 기록만 있으면 info.otherMemberRecorded 로 알려 저장 안내에 적는다(중복이면 사용자가 그 기록이나 규칙의 지출자를 고친다).
+// V22.9.169 R-1(Codex 재검토 P1): 다른 참여자 안내·고치기의 이번 달 확인이 견주는 내용 키 — 적은 글 그대로(NFKC·너비 없는 글자·빈칸·대소문자만 맞춘다).
+// normalizeText 는 머리의 ‘@이름’ 을 지워 ‘@강남점 커피’ 항목이 ‘@인천점 커피’ 기록과 같은 내용이 됐다.
+function recurringMemoKeyV229169(text = "") {
+  return String(text || "").normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
 async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, rowsHint = null, info = null) {
   const thisMonth = currentMonthKst();
   const memoKey = normalizeText(row.memo || "");
@@ -43636,7 +43858,80 @@ async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, ro
   const same = safeArray(rows).filter((item) => Number(item.amount) === Number(row.amount)
     && (normalizeText(item.memo || "") === memoKey || normalizeText(item.raw_text || "").includes(memoKey)));
   const recorded = same.some((item) => !spender || String(item.user_id || "") === spender);
-  if (info && typeof info === "object") info.otherMemberRecorded = !recorded && same.length > 0;
+  if (info && typeof info === "object") {
+    // V22.9.169 R-1(Codex 처음 검토 P1·P2): ‘이 항목의 지출자를 그 기록과 같게 고쳐 달라’ 는 안내는 고치기의 이번 달 확인(markRecurringAppliedOnEditV229169 — 내용 전체가
+    // 같은 기록만·다른 정기 항목의 자동 기록은 빼고)이 맞출 수 있는 기록이 있을 때만 낸다(otherMemberRecorded). 그 기록을 남긴 사람(otherMemberIds)이 지출자로 고를 수
+    // 없는 사람이면 부르는 쪽이 다른 안내를 낸다. 이 항목의 이번 달 표식(위 recorded — 원문에 내용이 든 기록도 센다)은 예전 그대로다.
+    const strictKey = recurringMemoKeyV229169(row.memo);
+    const strict = same.filter((item) => strictKey && recurringMemoKeyV229169(item.memo) === strictKey && String(item.source || "") !== "recurring_auto");
+    info.otherMemberRecorded = !recorded && strict.length > 0;
+    info.otherMemberIds = info.otherMemberRecorded ? [...new Set(strict.map((item) => String(item.user_id || "")).filter(Boolean))] : [];
+  }
+  if (recorded) row.last_applied_month = thisMonth;
+  return recorded;
+}
+
+// V22.9.169 R-1(Codex 처음 검토 P2): 고치기의 이번 달 확인은 이번 달 같은 구분·같은 금액의 기록만 한 번 읽는다(예전에는 이번 달 같은 구분의 기록을 모두 1,000건씩
+// 쪽으로 읽어, 기록이 많은 가계부에서는 요청 하나의 DB 호출 한도에 닿았다). 500건이 넘으면 확인하지 않는다(null — 예전처럼 반영 전 그대로).
+async function fetchRecurringEditMatchesV229169(env, householdId, type = "expense", amount = 0, spender = "") {
+  const month = currentMonthKst();
+  const params = new URLSearchParams();
+  params.set("select", "id,user_id,amount,memo,raw_text,source");
+  params.set("household_id", `eq.${householdId}`);
+  params.set("type", `eq.${type === "income" ? "income" : "expense"}`);
+  params.set("amount", `eq.${Number(amount)}`);
+  // V22.9.169 R-1(Codex 재검토 P2): 지출자가 정해진 항목은 그 사람의 기록만 읽는다 — 다른 사람의 같은 금액 기록이 500건을 넘으면 확인을 건너뛰어, 안내대로 지출자를
+  // 고쳐도 같은 달이 한 번 더 들어갔다.
+  if (spender) params.set("user_id", `eq.${spender}`);
+  params.set("transaction_date", `gte.${month}-01`);
+  params.append("transaction_date", `lt.${nextMonthStart(month)}`);
+  params.set("limit", "501");
+  const rows = await supabase(env, `/rest/v1/transactions?${params.toString()}`);
+  return Array.isArray(rows) && rows.length <= 500 ? rows : null;
+}
+
+// V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 있는 항목을 고칠 때도 새 항목을 만들 때와 같은 이번 달 확인을 한다(고친 뒤의 구분·금액·내용·지출자로).
+// 다른 참여자 이름의 같은 기록이 있을 때 저장 안내(recurring_saved_other_recorded)는 ‘이 항목의 지출자를 그 기록과 같게 고쳐 달라’ 고 하는데, 예전에는 이 확인을
+// 새 항목에만 해서 안내대로 지출자를 고치면 이번 달이 반영 전으로 남아 다음 자동 반영이 같은 달을 한 번 더 넣었다(B 가 적은 월세 65만 원 + 자동 반영 65만 원 = 130만 원).
+// 이번 달 몫이 이미 반영된 항목(표식이 이번 달이나 그 뒤)은 보지 않는다 — 표식을 뒤로 옮기지 않는다. 같은 기록이 있으면 row.last_applied_month 를 이번 달로 채워
+// 같은 PATCH 로 쓴다. 지출자를 보내지 않은 고치기는 기존 지출자로 본다. 다른 참여자의 같은 기록만 있으면 예전처럼 반영 전 그대로다(만들 때와 같은 규칙 — 저장
+// 안내는 고치기에서는 다시 내지 않는다).
+// V22.9.169 R-1(Codex 처음 검토 P1·P2) — 이 확인을 하는 때와 맞추는 기록을 좁힌다:
+//  - 저장 뒤에도 꺼진 항목은 보지 않는다(꺼 둔 채 고친 항목에 표식이 남아, 뒤에 다른 값으로 다시 켜도 이번 달이 빠졌다). 다시 켜는 고치기는 고친 뒤의 값으로 본다.
+//  - 구분·금액·내용·지출자가 바뀐 고치기(또는 다시 켜기)만 본다(지정일만 고쳐도 표식이 찍혔다).
+//  - 지난달 몫이 끝난 것으로 확인된 규칙만 앞당긴다 — 표식이 지난달이나 그 뒤, 고치기 전 지난달 몫 넣기(settled — settleRecurringBeforeEdit 의 info)가 끝났다고
+//    알렸거나, 이번 달에 만든 규칙이다. 그 밖(지난달 따라잡기가 남았을 수 있음)은 예전처럼 반영 전 그대로다(표식을 이번 달로 옮기면 지난달 몫이 빠졌다).
+//  - 맞추는 기록은 내용(메모) 전체가 같은 기록이다(원문에 내용이 들기만 한 ‘커피포트 부품’ 은 ‘커피’ 가 아니다). 다른 정기 항목이 넣은 자동 기록
+//    (recurring_auto · ‘recurring:<그 항목>:’)은 이 항목의 몫이 아니다. 읽기는 같은 금액의 기록 한 번이다(fetchRecurringEditMatchesV229169).
+async function markRecurringAppliedOnEditV229169(env, householdId, existing = null, row = {}, settled = null) {
+  if (!existing) return false;
+  const thisMonth = currentMonthKst();
+  if (String(existing.last_applied_month || "") >= thisMonth) return false;
+  const effective = { ...existing, ...row };
+  const off = (value) => value === false || String(value) === "false";
+  if (off(effective.is_active)) return false;
+  const reactivated = off(existing.is_active);
+  const matchChanged = Number(effective.amount) !== Number(existing.amount)
+    || ["type", "memo", "user_id"].some((key) => String(effective[key] ?? "") !== String(existing[key] ?? ""));
+  if (!matchChanged && !reactivated) return false;
+  const createdMs = Date.parse(String(existing.created_at || ""));
+  const createdThisMonth = Number.isFinite(createdMs) && createdMs >= Date.parse(`${thisMonth}-01T00:00:00+09:00`);
+  const memoKey = recurringMemoKeyV229169(effective.memo);
+  const amount = Number(effective.amount);
+  if (!memoKey || !(amount > 0)) return false;
+  let previousDone = String(existing.last_applied_month || "") >= addMonthsYm(thisMonth, -1) || settled?.previousMonthDoneV229169 === true || createdThisMonth;
+  // V22.9.169 R-1(Codex 재검토 P1): 꺼 둔 항목을 다시 켜는 고치기는 지난달 몫 넣기가 보지 않으므로 예약 실행이 처리한 날로 본다(설정 한 줄 읽기 — 이 경우에만).
+  if (!previousDone && reactivated) previousDone = await recurringPreviousMonthPassedV229169(env, effective);
+  if (!previousDone) return false;
+  const spender = String(effective.user_id || "");
+  const rows = await fetchRecurringEditMatchesV229169(env, householdId, effective.type, amount, spender);
+  if (!rows) return false;
+  const ownId = String(existing.id || "");
+  const recorded = rows.some((item) => {
+    const autoOf = /^recurring:([^:]+):/.exec(String(item.raw_text || ""))?.[1] || "";
+    if (String(item.source || "") === "recurring_auto" && autoOf !== ownId) return false;
+    return Number(item.amount) === amount && recurringMemoKeyV229169(item.memo) === memoKey && (!spender || String(item.user_id || "") === spender);
+  });
   if (recorded) row.last_applied_month = thisMonth;
   return recorded;
 }
@@ -55891,7 +56186,10 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 경로다(설정 화면을 한 번도 연 적 없는 계정이 대다수).
   const homeLayoutHref = `/home-layout?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
   const homeShortcutParts = {
-    add: `<a href="#add"><b>입력</b><span>바로 기록</span></a>`,
+    // V22.9.169 W-1(12-13 Codex UI·UX 연구): 쓸 수 있는 세션의 ‘입력 바로 기록’ 은 입력 바(.abEntryBar)처럼 빠른 입력을 여는 표시(data-ab-quick-open)를 단다.
+    // 예전에는 같은 화면 링크(#add)만이라 899px 이하(시트가 #add 칸을 품어 본문에서 숨김 — body.abQuickSheetOnly)에서 눌러도 아무 일이 없었다.
+    // 쓸 수 없는 세션은 입력 바가 없어 #add 칸(‘기록할 수 없어요’)이 보이므로 예전처럼 그 칸으로 간다. JS 가 없으면 둘 다 #add 로 간다.
+    add: appCanWrite ? `<a href="#add" data-ab-quick-open><b>입력</b><span>바로 기록</span></a>` : `<a href="#add"><b>입력</b><span>바로 기록</span></a>`,
     budgets: `<a href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>예산</b><span>남은 돈</span></a>`,
     "reserve-plans": `<a href="/reserve-plans?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>정기 수입·지출</b><span>세금·보험</span></a>`,
     "smart-tools": `<a href="/smart-tools?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>스마트</b><span>스마트 도구</span></a>`,
@@ -57737,6 +58035,7 @@ async function handleRecurringSave(request, env) {
     // 반영된 것으로 둔다’ 는 이번 요청이 넣은 행의 이야기라, 먼저 만든 같은 항목에는 맞지 않을 수 있다(V149 Codex 재검토).
     let inserted = false;
     let changedElsewhereV229159 = false;
+    let monthEndV229169 = "none";
     await withHouseholdDatabaseLease(env, householdId, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
@@ -57756,20 +58055,30 @@ async function handleRecurringSave(request, env) {
         return;
       }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
-      if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
+      const settledV229169 = {};
+      if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row, settledV229169); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
       if (!ruleId && await findRecentDuplicateRecurringRule(env, householdId, row)) return;
+      // V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 고치기도 고친 뒤의 값으로 이번 달 확인을 한다(만들 때와 같은 규칙 — my/settings-page.js
+      // markRecurringAppliedOnEditV229169). 저장 안내(다른 참여자 이름의 같은 기록)대로 지출자를 맞추면 이번 달은 반영된 것으로 둔다 — 예전에는 새 항목에만 확인해
+      // 다음 자동 반영이 같은 달을 한 번 더 넣었다. 표식은 아래 PATCH 가 함께 쓴다.
+      if (existing) { await markRecurringAppliedOnEditV229169(env, householdId, existing, row, settledV229169); assertFresh(); }
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받고, 말일 예약 실행 뒤에 만들거나 다시 켠 규칙의 이번 달 몫을 저장 직후 넣는다
       // (예전에는 넣을 실행이 없어 빠졌다. 말일이 아닌 날은 아무것도 하지 않고 예전처럼 다음 날 실행이 넣는다).
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(householdId)}` : "/rest/v1/accountbook_recurring", { method: ruleId ? "PATCH" : "POST", headers: { Prefer: ruleId ? "return=minimal" : "return=representation" }, body: JSON.stringify(row) });
       if (!ruleId) inserted = true;
       if (!ruleId && Array.isArray(written) && written[0]?.id) addedId = String(written[0].id);
-      await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
+      monthEndV229169 = await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
     });
     if (changedElsewhereV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_changed_elsewhere" }));
     // V22.9.149: 정기 화면에서 새로 만든 항목은 그 줄로 돌아간다(id 를 added 로 함께 보내 ‘방금 추가’ 를 표시한다). 안내 코드는 예전 그대로 recurring_saved 다.
     const toRecurringScreen = Boolean(addedId) && returnTo.startsWith("/reserve-plans?");
-    const savedCode = inserted && applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";
+    // V22.9.169 R-1(Codex 처음 검토 P2): 그 기록을 남긴 사람을 지금 지출자로 고를 수 없으면(조회 전용·나간 사람 — 위 지출자 자격과 같은 판정) 지출자를 고치라고 하지
+    // 않는다(그대로 하면 recurring_spender_ineligible 로 거절된다). 자동 반영이 그대로 진행되니 같은 지출이면 하나를 지워 달라고 알린다.
+    const otherPickableV229169 = safeArray(applied.otherMemberIds).some((id) => spenderEligibleAsJob(members, id));
+    // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남는다 — 하나를 지워 달라는 안내다.
+    const monthEndAppliedV229169 = monthEndV229169 === "applied" || monthEndV229169 === "deduplicated";
+    const savedCode = inserted && applied.otherMemberRecorded ? (monthEndAppliedV229169 ? "recurring_saved_other_recorded_applied" : otherPickableV229169 ? "recurring_saved_other_recorded" : "recurring_saved_other_recorded_keep") : "recurring_saved";
     const savedTo = addQueryToUrl(returnTo, toRecurringScreen ? { msg: savedCode, added: addedId } : { msg: savedCode });
     return redirectResponse(toRecurringScreen ? `${savedTo.replace(/#.*$/, "")}#rp-${encodeURIComponent(addedId)}` : savedTo);
   } catch (err) {
@@ -62165,7 +62474,15 @@ function formatMessageText(msg) {
     preference_saved: "설정을 저장했습니다.",
     recurring_exists: "같은 반복 항목이 이미 등록되어 있어 중복 저장하지 않았습니다.",
     // V22.9.102: 다른 참여자 이름의 같은 기록은 ‘이미 반영됨’이 아니다(규칙 지출자의 기록만 센다). 중복이면 사용자가 고른다.
-    recurring_saved_other_recorded: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요. 같은 지출이면 그 기록이나 이 항목의 지출자를 맞춰 주세요.",
+    // V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 예전 안내의 ‘그 기록(의 지출자)을 맞추는’ 길은 이번 달 반영 표식을 바꾸지 않아 다음 자동 반영이 같은 달을 또 넣었다.
+    // 이 항목의 지출자를 고치는 길(고치기 저장이 고친 뒤의 지출자로 이번 달 확인을 다시 한다 — settings-page.js markRecurringAppliedOnEditV229169) 하나만 권한다.
+    // V22.9.169 R-1(Codex 재검토 P3): 수입 항목에도 맞게 ‘같은 거래이면’·‘지출자·수입자’ 로 쓴다(화면의 사람 칸은 수입 항목에서 ‘수입자’ 다).
+    recurring_saved_other_recorded: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어 이번 달 자동 반영은 그대로 진행돼요. 같은 거래이면 이 항목의 지출자·수입자를 그 기록과 같게 고쳐 주세요.",
+    // V22.9.169 R-1(Codex 처음 검토 P2): 그 기록을 남긴 분을 지금 이 항목의 지출자로 고를 수 없을 때(조회 전용·나간 분) — 지출자를 고치라고 하지 않는다.
+    // V22.9.169 R-1(Codex 재검토 P2): 그 분을 고를 수 있는지 확인하지 못한 때(참여자 읽기 실패)도 이 안내다 — 까닭은 적지 않는다.
+    recurring_saved_other_recorded_keep: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어요. 이 항목의 이번 달 자동 반영은 그대로 진행되니, 같은 거래이면 자동 반영된 뒤 두 기록 가운데 하나를 지워 주세요.",
+    // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어간 때 — 지출자를 고쳐도 두 기록이 남는다.
+    recurring_saved_other_recorded_applied: "정기 항목을 저장했어요. 이번 달 몫은 바로 반영됐는데, 같은 금액·내용의 기록이 다른 참여자 이름으로도 있어요. 같은 거래이면 두 기록 가운데 하나를 지워 주세요.",
     account_reauth_verified: "본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.",
     // V22.9.152: 카카오 계정으로 본인 확인(로그인 이름·비밀번호를 정하는 길)을 마친 뒤. 예전에는 위 문장(비밀번호로 확인한 뒤 카카오를 잇는 길)을 같이 써
     // 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
@@ -65406,6 +65723,25 @@ function isKakaoAmountAnswer(textRaw = "") {
   return !!value && value !== normalize(textRaw);
 }
 
+// V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액만 있는 답(‘13000’·‘1만3천원’) — isKakaoAmountAnswer 가 빼는 꼴이다. 금액 단계의 수정 창이 끝난 바로 뒤에 같은 사람이
+// 보낸 이 꼴만 끝났다고 알리는 데 쓴다(edit-flow-v4.js). 창이 없을 때의 맨 금액 기록은 예전 그대로다.
+// V22.9.169 K-1(Codex 처음 검토 P1·P2): 창 안에서 금액으로 받는 꼴과 같게 본다 — 글 전체가 금액 단계의 금액 읽기(normalizeKakaoEditAmountValue — ‘1만삼천원’·‘1만 삼천원’·
+// ‘일만3천원’ 도 받는다)로 읽히는 한 금액일 때다. 단위 없는 한 자리(‘1’ — 창 안에서도 다시 묻는다)·0 은 빼고, 읽은 금액(‘13000’)을 돌려준다(아니면 빈 글).
+// 금액 상한은 부르는 쪽이 본다(edit-flow-v4.js — MAX_TRANSACTION_AMOUNT).
+function isKakaoBareAmountAnswerV229169(textRaw = "") {
+  const value = normalizeKakaoEditAmountValue(textRaw);
+  const amount = Number(value || 0);
+  return Number.isSafeInteger(amount) && amount > 0 && !kakaoEditSmallAmountV229126(textRaw, value) ? String(amount) : "";
+}
+
+// V22.9.169 K-1(Codex 재검토 P1): 금액 칸 이름으로 시작한 글(‘금액 0…012345원’)의 금액 — 칸 이름 뒤가 위 맨 금액 꼴일 때만 읽은 금액(아니면 빈 글).
+// 창이 끝난 뒤 안내가 40자 넘는 글을 옮겨 적지 않을 때 그 금액으로 명령을 적는 데 쓴다(예전에는 예시 13000 을 적어, 그대로 보내면 13,000원으로 고쳤다).
+function kakaoEditNamedFieldAmountV229169(textRaw = "") {
+  const words = normalize(textRaw).split(" ").filter(Boolean);
+  if (words.length < 2 || tokenToField(words[0]) !== "amount") return "";
+  return isKakaoBareAmountAnswerV229169(words.slice(1).join(" "));
+}
+
 // V22.9.93 Q-73: ‘서류 확인’·‘주문 잘못’ 은 내용이다. 끝말이 ‘확인’·‘잘못’ 이면 혼자 쓰거나 칸 이름·‘이거’ 뒤에 올 때만 값이 아니다.
 function isKakaoEditNotValue(textRaw = "") {
   const text = normalize(textRaw);
@@ -65668,7 +66004,9 @@ function buildValuePrompt(field, config = {}) {
     return { prompt: `날짜를 번호로 고르거나 직접 입력해주세요.\n${numbered(options)}  (직접 입력 예: 7월 20일)`, options, allowFreeText: true };
   }
   if (field === "amount") {
-    return { prompt: "얼마로 바꿀까요? 예: 13000 · 1만3천원", options: null };
+    // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 예문은 칸 이름을 붙인 꼴이다. 예전 예문(‘13000’ — 단톡방에서는 ‘@말해가계부 13000’)을 창이 끝난 5분 뒤에 그대로
+    // 보내면 새 지출 13,000원으로 저장됐다. ‘금액 13000’ 은 창 안에서는 같은 답이고, 창이 끝난 뒤에는 저장하지 않고 끝났다고 알린다(아래 칸 이름 꼴 — B-3).
+    return { prompt: "얼마로 바꿀까요? 예: 금액 13000 · 금액 1만3천원", options: null };
   }
   // content — 유일한 완전 자유 입력란
   return { prompt: "내용을 무엇으로 바꿀까요? 예: 점심", options: null };
@@ -65829,7 +66167,8 @@ function handleEditMessage(session, textRaw, config = {}) {
     if (numbered && (session.field !== "content" || numbered[1].startsWith("0") || !numbered[2] || /\d/.test(numbered[2]) || tokenToField(numbered[2].split(" ")[0]))) return fail(session, now, text, `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 값만 보내 주세요.\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`);
     if (session.field === "amount") {
       const num = normalizeKakaoEditAmountValue(kakaoEditNamedAmount(spoken) || value);
-      if (!num) return fail(session, now, text, `금액을 알아듣지 못했어요. 13000 · 1만3천 · 1만3천원 처럼 보내주세요.`);
+      // V22.9.169 K-1(Codex 처음 검토 P2): 다시 묻는 예도 칸 이름을 붙인 꼴이다(창이 끝난 뒤에 보내도 새 기록이 되지 않는 꼴 — 위 묻는 말과 같다).
+      if (!num) return fail(session, now, text, `금액을 알아듣지 못했어요. 금액 13000 · 금액 1만3천원 처럼 보내주세요.`);
       const small = kakaoEditSmallAmountV229126(text, num);
       if (small) return kakaoEditSmallAmountReaskV229126(session, now, text, small);
       value = num;
@@ -66295,8 +66634,9 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   if (field === "amount") {
     const amount = Number(String(value).replace(/[^\d]/g, ""));
     if (!Number.isFinite(amount) || amount <= 0) {
+      // V22.9.169 K-1(Codex 처음 검토 P2): 예는 칸 이름을 붙인 꼴이다(금액 단계의 묻는 말과 같다).
       return {
-        reply: `⚠️ 금액은 1 이상의 숫자로 보내주세요. 예: 13000`,
+        reply: `⚠️ 금액은 1 이상의 숫자로 보내주세요. 예: 금액 13000`,
         nextSession: { ...session, step: "awaiting_value", field: "amount", valueOptions: null, updatedAt: Date.now() },
       };
     }
@@ -66714,12 +67054,24 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   if (!session) return null;
   // T6: 시간이 지난 세션은 없는 것으로 본다. 다음 말(새 지출·조회)을 만료 안내로 삼키지 않는다.
   if (isSessionExpired(session, Date.now())) {
-    try { await saveKakaoEditSessionV4(env, kakaoUserKey, payload, null); } catch (_) {}
+    // V22.9.169 K-1(Codex 처음 검토 P2): 창을 지우지 못했으면 아래 안내의 ‘한 번 더 보내면 저장’ 줄을 싣지 않는다(다시 보내도 이 안내가 또 나온다).
+    let clearedV229169 = false;
+    try { await saveKakaoEditSessionV4(env, kakaoUserKey, payload, null); clearedV229169 = true; } catch (_) {}
     // V22.9.76 감사 B-3: 수정 메뉴 5분 뒤 온 "금액 13000"이 새 지출 ‘금액 / 13,000원’으로 저장됐고, "1번 13000"은 오늘의
     // 01번을 바로 바꿀 수 있었다. 세션이 끝난 지 30분 안에 온 수정 값 모양의 말은 끝났다고 알리고 한 줄 명령을 보여 준다.
     const sinceUpdateMs = Date.now() - Number(session.updatedAt || 0);
-    if (session.updatedAt && sinceUpdateMs <= 35 * 60 * 1000 && (isExactKakaoEditFieldStart(utterance) || isKakaoSessionSeqReplyV4(utterance) || isKakaoAmountAnswer(utterance))) {
-      return kakaoText(kakaoEditExpiredTextV4(session, utterance));
+    // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액을 묻던 창(금액 단계)이면 금액만 있는 답(‘13000’ — 예전 예문 그대로)도 같은 안내다. 예전에는 이 꼴만 빠져
+    // 창이 끝난 뒤 같은 사람이 보낸 답이 새 지출로 저장됐다. 다른 단계의 창·다른 사람(창은 사람마다)·창이 없을 때의 맨 금액은 예전처럼 기록한다.
+    // 창은 위에서 지웠으므로 새 기록이었으면 같은 말을 한 번 더 보내면 저장된다(안내에 적는다). DB 는 더 부르지 않는다.
+    const bareAmountValueV229169 = session.step === "awaiting_value" && session.field === "amount" ? isKakaoBareAmountAnswerV229169(utterance) : "";
+    const bareAmountStepV229169 = !!bareAmountValueV229169 && Number(bareAmountValueV229169) <= MAX_TRANSACTION_AMOUNT;
+    // V22.9.169 K-1(Codex 재검토 P1·P2): 금액 단계에서 금액 칸 이름으로 시작한 글은 창 안처럼 그 뒤의 금액을 읽어 둔다(40자 넘어 옮겨 적지 않을 때 명령에 쓴다).
+    // ‘한 번 더 보내면 저장’ 줄은 그 맨 금액이 창 없이도 한 건 기록으로 읽힐 때만이다(‘20261213’ 은 날짜 꼴이라 다시 보내도 기록이 되지 않는다). 해석기 읽기는 DB 를 부르지 않는다.
+    const namedAmountRawV229169 = session.step === "awaiting_value" && session.field === "amount" && !bareAmountStepV229169 ? kakaoEditNamedFieldAmountV229169(utterance) : "";
+    const namedAmountV229169 = namedAmountRawV229169 && Number(namedAmountRawV229169) <= MAX_TRANSACTION_AMOUNT ? namedAmountRawV229169 : "";
+    const recordLikeV229169 = bareAmountStepV229169 && (() => { const rows = parseMultipleTransactions(utterance, {}); return rows.length === 1 && Number(rows[0]?.amount) === Number(bareAmountValueV229169); })();
+    if (session.updatedAt && sinceUpdateMs <= 35 * 60 * 1000 && (isExactKakaoEditFieldStart(utterance) || isKakaoSessionSeqReplyV4(utterance) || isKakaoAmountAnswer(utterance) || bareAmountStepV229169)) {
+      return kakaoText(kakaoEditExpiredTextV4(session, utterance, { bareAmount: bareAmountStepV229169 ? bareAmountValueV229169 : "", namedAmount: namedAmountV229169, recordLike: recordLikeV229169, cleared: clearedV229169 }));
     }
     return null;
   }
@@ -66827,13 +67179,24 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
 
 // V22.9.76 감사 B-3: 끝난 세션에 수정 값이 왔을 때의 안내. 아무것도 바꾸지 않았다고 말하고, 그 기록을 고치는 한 줄 명령을
 // 보낸 말로 만들어 보여 준다(어제 기록이면 ‘어제’·‘8월 4일’을 앞에 붙인다).
-function kakaoEditExpiredTextV4(session = {}, utterance = "") {
+function kakaoEditExpiredTextV4(session = {}, utterance = "", options = {}) {
   const head = `${kakaoEditDayPrefixV4(session.entryDate)}수정 ${session.entryNo}번`;
-  const text = normalizeText(utterance).slice(0, 40);
+  // V22.9.169 K-1(Codex 처음 검토 P2): 보낸 말을 명령에 옮겨 적는 것은 40자 안일 때만이다 — 예전에는 40자에서 잘라 적어, 잘린 명령을 그대로 보내면 다른 값으로 고쳤다.
+  // 더 길면 아래 예시 줄이다.
+  const full = normalizeText(utterance);
+  const text = full.length <= 40 ? full : "";
   const person = session.rowType === "income" ? "수입자" : "지출자";
-  const fieldFirst = !isKakaoSessionSeqReplyV4(text) && !/^[1-8]$/.test(text) && isExactKakaoEditFieldStart(text);
-  const examples = [fieldFirst ? `${head} ${text}` : `${head} 금액 13000`, `${head} ${person} 엄마`];
-  return [`⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 끝냈어요. 보낸 내용은 반영하지 않았어요.`, "다시 하려면 한 줄로 보내 주세요:", ...[...new Set(examples)].map((line) => `👉 ${line}`)].join("\n");
+  const fieldFirst = !!text && !isKakaoSessionSeqReplyV4(text) && !/^[1-8]$/.test(text) && isExactKakaoEditFieldStart(text);
+  // V22.9.169 K-1: 금액 단계 창 뒤의 맨 금액은 읽은 금액으로 한 줄 명령을 적는다(‘1만 삼천원’ → ‘수정 01번 금액 13000’ — 보낸 글을 옮기지 않는다).
+  // V22.9.169 K-1(Codex 재검토 P1): 읽은 맨 금액은 칸 번호 판정보다 먼저다 — ‘4 천원’ 의 ‘4’ 를 칸 번호로 읽어 ‘수정 01번 4 천원’(4번 칸 = 내용을 ‘천원’ 으로)을
+  // 적었다. 40자 넘어 옮겨 적지 않는 칸 이름 금액 글은 읽은 금액(options.namedAmount)으로 적는다. 한 자리 금액은 ‘원’ 을 붙인다(‘금액 9’ 는 창 안에서 다시 묻는다).
+  const amountOf = (value) => /^[1-9]\d*$/.test(String(value || "")) ? String(value) : "";
+  const bareAmount = amountOf(options.bareAmount);
+  const commandAmount = bareAmount || (!text ? amountOf(options.namedAmount) : "");
+  const amountWord = Number(commandAmount) < 10 ? `${commandAmount}원` : commandAmount;
+  const examples = [commandAmount ? `${head} 금액 ${amountWord}` : fieldFirst ? `${head} ${text}` : `${head} 금액 13000`, `${head} ${person} 엄마`];
+  // 창을 지웠고(options.cleared) 그 맨 금액이 창 없이도 한 건 기록으로 읽히면(options.recordLike) 새 기록이었을 때 같은 말을 한 번 더 보내면 저장된다.
+  return [`⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 끝냈어요. 보낸 내용은 반영하지 않았어요.`, "다시 하려면 한 줄로 보내 주세요:", ...[...new Set(examples)].map((line) => `👉 ${line}`), ...(bareAmount && options.cleared === true && options.recordLike === true ? ["새 기록이면 같은 말을 한 번 더 보내 주세요."] : [])].join("\n");
 }
 
 async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey }, target = {}) {

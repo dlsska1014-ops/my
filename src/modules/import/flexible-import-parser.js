@@ -1397,7 +1397,15 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 메모 칸은 5 MiB 까지 들어온다 — 상한(CATEGORY_TAIL_SOURCE_MAX_V229162)을 넘는 글은 다듬지 않고 그대로 넘겨 기본 규칙 답 그대로다(그 줄은 메모 160자 상한으로 거절).
   const tailMemo = () => { const source = String(memoVal || memoSource || ""); return source.length > CATEGORY_TAIL_SOURCE_MAX_V229162 ? source : cleanMemo(source, memoVal ? "" : (chosen.raw || String(chosen.amount)), type, memoVal ? "" : payment, ""); };
   const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategoryFromMemoV229162(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type, tailMemo)));
-  const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category) || category);
+  // V22.9.169 I-1(Codex 처음 검토 P2): 내용 칸이 빈 행(칸으로 읽은 표에서 내용 값이 없는 행 — 메모는 다른 칸의 글이나 분류 이름으로 채운다)과 메모를 분류 이름으로 넣은
+  // 행은 표시해 둔다(memoFromCategoryV229169 → 받은 행의 memo_filled) — 웹 가져오기의 ‘결제수단·분류만 다른 기록’ 비교가 그 행을 보지 않는다(‘식비,,국민카드’ 뒤의
+  // ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 메모 값과 cleanMemo 를 부르는 차례는 예전 그대로다.
+  const memoCleanedV229169 = backup || memoVal || naturalParsed?.memo ? "" : cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category);
+  const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || memoCleanedV229169 || category);
+  // V22.9.169 I-1(Codex 재검토 P2): 칸으로 읽은 표(__mapped)는 내용 값이 없으면(내용 열이 없거나 그 칸이 빈 행) 모두 이 표시다 — 메모는 날짜·금액·분류·결제수단 칸의
+  // 글이나 분류 이름으로 채운 것이라 사용자가 적은 내용이 아니다(예전에는 내용 열이 없는 표의 ‘식비·국민카드’ 뒤 ‘식비·현금’ 이 내용이 같은 기록으로 보였다).
+  const memoAbsentV229169 = obj.__mapped === true || Object.keys(obj || {}).some((key) => !key.startsWith("__") && canonicalImportField(key) === "memo");
+  const memoFromCategoryV229169 = !backup && !memoVal && (memoAbsentV229169 || !naturalParsed?.memo && !memoCleanedV229169);
   const textIssue = importStorageTextIssue({ memo, payment_method: payment });
   if (textIssue) return { row: null, rejection: importRejection(textIssue, options.rowNumber, rawText), warnings };
   const spender = canonicalImportValue(obj, "spender");
@@ -1423,6 +1431,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   return {
     row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal),
     ...(typeConflictV229159 ? { typeConflict: { text: String(typeVal).slice(0, 30), amount: forcedType } } : {}),
+    ...(memoFromCategoryV229169 ? { memoFromCategory: true } : {}),
   };
 }
 
@@ -1597,7 +1606,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
     // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
     const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}) });
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}), ...(detailed.memoFromCategory ? { memo_filled: true } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));

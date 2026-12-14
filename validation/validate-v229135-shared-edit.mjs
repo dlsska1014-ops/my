@@ -141,7 +141,8 @@ await scene("단톡방 구성원이 다른 사람의 기록을", async (fx) => {
   check(() => ok(menu.lines.includes(`무엇을 바꿀까요? 번호를 보내주세요. 예: ${BOT} 1`), `M-11 단톡방 수정 창의 번호 물음에 ‘예: ${BOT} 1’(${menu.lines.slice(0, 3).join(" | ")})`), "room session prompt");
   check(() => ok(/^01번 - 점심 \/ 13,000원 \/ .+$/.test(menu.lines[0] || ""), `N-2 수정 창은 다른 사람의 기록도 연다(${menu.lines[0]})`), "room session opens other");
   const ask = await say(fx, "1", { user: B, room });
-  check(() => ok(ask.text.includes(`예: ${BOT} 13000`), `N-2 수정 창이 번호(1 = 금액)를 받아 값을 묻는다(${ask.lines.slice(0, 2).join(" | ")})`), "room session number");
+  // V22.9.169 K-1: 금액 예문은 ‘금액 13000’ 꼴이다(맨 금액 예문은 창이 끝난 뒤 그대로 보내면 새 지출이 됐다 — validate-v229169-record-fixes.mjs).
+  check(() => ok(ask.text.includes(`예: ${BOT} 금액 13000`), `N-2 수정 창이 번호(1 = 금액)를 받아 값을 묻는다(${ask.lines.slice(0, 2).join(" | ")})`), "room session number");
   const changed = await say(fx, "9000", { user: B, room });
   check(() => ok(changed.text.includes("01번 금액을 9,000원으로 변경했어요") && Number(lunch()?.amount) === 9000 && lunch()?.user_id === a?.id, `N-2 수정 창으로 다른 사람의 기록을 고친다(${changed.lines[0]})`), "room session done");
   // 수정 창의 날짜 고르기(5)와 구분 바꾸기 확인(8)도 단톡방에서 보낼 말의 예시를 받는다(독립 검토 2026-11-21 — 단추가 없는 물음).

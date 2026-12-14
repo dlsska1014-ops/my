@@ -422,7 +422,8 @@ await scene("삭제·복구를 그냥 보내던 방", async (fx) => {
   const menu = await say(fx, `수정 ${number}번`, { user: A, room });
   check(() => ok(menu.lines.some((line) => line.startsWith(`한 줄로도 돼요: ${BOT} `)) && menu.lines.includes(`(그만하려면: ${BOT} 취소)`) && !menu.text.includes(FOOTER), `M-1 수정 창의 첫 안내: ‘한 줄로도 돼요’·‘그만하려면’ 줄에 봇 부르기(${menu.lines.slice(-2).join(" | ")})`), "room edit menu");
   const ask = await say(fx, "금액", { user: A, room });
-  check(() => ok(ask.text.includes(`예: ${BOT} 13000`) && ask.lines.includes(`(그만하려면: ${BOT} 취소)`), `M-1 수정 창이 값을 물을 때의 예시에도 봇 부르기(${ask.text.slice(0, 80)})`), "room edit ask");
+  // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액 예문은 ‘금액 13000’ 꼴이다(맨 금액 예문은 창이 끝난 뒤 그대로 보내면 새 지출이 됐다) — 봇 부르기는 두 예문 모두에 그대로.
+  check(() => ok(ask.text.includes(`예: ${BOT} 금액 13000 · ${BOT} 금액 1만3천원`) && ask.lines.includes(`(그만하려면: ${BOT} 취소)`), `M-1 수정 창이 값을 물을 때의 예시에도 봇 부르기(${ask.text.slice(0, 80)})`), "room edit ask");
   const changed = await say(fx, "9000", { user: A, room });
   check(() => ok(changed.text.includes(`${number}번 금액을 9,000원으로 변경했어요`) && !changed.text.includes(BOT), "M-1 수정 창의 답은 그대로 처리되고, 결과 답에는 아무것도 붙지 않는다"), "room edit done");
   const empty = await say(fx, "어제 기록 보기", { user: B, room });

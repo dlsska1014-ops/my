@@ -26,7 +26,8 @@ import {
   parseBudgetFormAmount, recurringSummary,
 } from "../my/groups-budget-bulk.js";
 import {
-  findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth, recurringFormProblem,
+  findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth,
+  markRecurringAppliedOnEditV229169, recurringFormProblem,
 } from "../my/settings-page.js";
 import {
   getMySelectedHousehold, householdChoiceLabelV229118, householdIdWasRemembered,
@@ -272,6 +273,7 @@ async function handleRecurringSave(request, env) {
     // 반영된 것으로 둔다’ 는 이번 요청이 넣은 행의 이야기라, 먼저 만든 같은 항목에는 맞지 않을 수 있다(V149 Codex 재검토).
     let inserted = false;
     let changedElsewhereV229159 = false;
+    let monthEndV229169 = "none";
     await withHouseholdDatabaseLease(env, householdId, async ({ assertFresh }) => {
       const existing = ruleId ? await fetchRecurringRuleByIdStrict(env, ruleId) : null;
       if (ruleId && (!existing || String(existing.household_id) !== String(householdId))) throw new Error("recurring_scope_invalid");
@@ -291,20 +293,30 @@ async function handleRecurringSave(request, env) {
         return;
       }
       // V22.9.76 감사 D-10: 놓친 지난달 몫은 고치기 전 값으로 먼저 넣고, 고친 값은 다음 반영부터 쓴다.
-      if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row); assertFresh(); }
+      const settledV229169 = {};
+      if (existing) { await settleRecurringBeforeEdit(env, householdId, existing, row, settledV229169); assertFresh(); }
       // V22.9.76 감사 D-25: 두 번 보낸 같은 새 항목은 한 번만 만든다.
       if (!ruleId && await findRecentDuplicateRecurringRule(env, householdId, row)) return;
+      // V22.9.169 R-1(12-13 Codex 정밀 검토 R01): 고치기도 고친 뒤의 값으로 이번 달 확인을 한다(만들 때와 같은 규칙 — my/settings-page.js
+      // markRecurringAppliedOnEditV229169). 저장 안내(다른 참여자 이름의 같은 기록)대로 지출자를 맞추면 이번 달은 반영된 것으로 둔다 — 예전에는 새 항목에만 확인해
+      // 다음 자동 반영이 같은 달을 한 번 더 넣었다. 표식은 아래 PATCH 가 함께 쓴다.
+      if (existing) { await markRecurringAppliedOnEditV229169(env, householdId, existing, row, settledV229169); assertFresh(); }
       // V22.9.122 T-1(출시 전 점검 2026-11-14): 새 규칙은 저장된 행(id)을 돌려받고, 말일 예약 실행 뒤에 만들거나 다시 켠 규칙의 이번 달 몫을 저장 직후 넣는다
       // (예전에는 넣을 실행이 없어 빠졌다. 말일이 아닌 날은 아무것도 하지 않고 예전처럼 다음 날 실행이 넣는다).
       const written = await supabase(env, ruleId ? `/rest/v1/accountbook_recurring?id=eq.${encodeURIComponent(ruleId)}&household_id=eq.${encodeURIComponent(householdId)}` : "/rest/v1/accountbook_recurring", { method: ruleId ? "PATCH" : "POST", headers: { Prefer: ruleId ? "return=minimal" : "return=representation" }, body: JSON.stringify(row) });
       if (!ruleId) inserted = true;
       if (!ruleId && Array.isArray(written) && written[0]?.id) addedId = String(written[0].id);
-      await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
+      monthEndV229169 = await settleRecurringMonthEndAfterSave(env, householdId, ruleId ? { ...existing, ...row } : (Array.isArray(written) ? written[0] : null), { path: "/admin/recurring/save" });
     });
     if (changedElsewhereV229159) return redirectResponse(addQueryToUrl(returnTo, { err: "recurring_changed_elsewhere" }));
     // V22.9.149: 정기 화면에서 새로 만든 항목은 그 줄로 돌아간다(id 를 added 로 함께 보내 ‘방금 추가’ 를 표시한다). 안내 코드는 예전 그대로 recurring_saved 다.
     const toRecurringScreen = Boolean(addedId) && returnTo.startsWith("/reserve-plans?");
-    const savedCode = inserted && applied.otherMemberRecorded ? "recurring_saved_other_recorded" : "recurring_saved";
+    // V22.9.169 R-1(Codex 처음 검토 P2): 그 기록을 남긴 사람을 지금 지출자로 고를 수 없으면(조회 전용·나간 사람 — 위 지출자 자격과 같은 판정) 지출자를 고치라고 하지
+    // 않는다(그대로 하면 recurring_spender_ineligible 로 거절된다). 자동 반영이 그대로 진행되니 같은 지출이면 하나를 지워 달라고 알린다.
+    const otherPickableV229169 = safeArray(applied.otherMemberIds).some((id) => spenderEligibleAsJob(members, id));
+    // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남는다 — 하나를 지워 달라는 안내다.
+    const monthEndAppliedV229169 = monthEndV229169 === "applied" || monthEndV229169 === "deduplicated";
+    const savedCode = inserted && applied.otherMemberRecorded ? (monthEndAppliedV229169 ? "recurring_saved_other_recorded_applied" : otherPickableV229169 ? "recurring_saved_other_recorded" : "recurring_saved_other_recorded_keep") : "recurring_saved";
     const savedTo = addQueryToUrl(returnTo, toRecurringScreen ? { msg: savedCode, added: addedId } : { msg: savedCode });
     return redirectResponse(toRecurringScreen ? `${savedTo.replace(/#.*$/, "")}#rp-${encodeURIComponent(addedId)}` : savedTo);
   } catch (err) {

@@ -567,7 +567,10 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 경로다(설정 화면을 한 번도 연 적 없는 계정이 대다수).
   const homeLayoutHref = `/home-layout?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
   const homeShortcutParts = {
-    add: `<a href="#add"><b>입력</b><span>바로 기록</span></a>`,
+    // V22.9.169 W-1(12-13 Codex UI·UX 연구): 쓸 수 있는 세션의 ‘입력 바로 기록’ 은 입력 바(.abEntryBar)처럼 빠른 입력을 여는 표시(data-ab-quick-open)를 단다.
+    // 예전에는 같은 화면 링크(#add)만이라 899px 이하(시트가 #add 칸을 품어 본문에서 숨김 — body.abQuickSheetOnly)에서 눌러도 아무 일이 없었다.
+    // 쓸 수 없는 세션은 입력 바가 없어 #add 칸(‘기록할 수 없어요’)이 보이므로 예전처럼 그 칸으로 간다. JS 가 없으면 둘 다 #add 로 간다.
+    add: appCanWrite ? `<a href="#add" data-ab-quick-open><b>입력</b><span>바로 기록</span></a>` : `<a href="#add"><b>입력</b><span>바로 기록</span></a>`,
     budgets: `<a href="/budgets?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>예산</b><span>남은 돈</span></a>`,
     "reserve-plans": `<a href="/reserve-plans?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>정기 수입·지출</b><span>세금·보험</span></a>`,
     "smart-tools": `<a href="/smart-tools?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}"><b>스마트</b><span>스마트 도구</span></a>`,

@@ -259,6 +259,25 @@ function isKakaoAmountAnswer(textRaw = "") {
   return !!value && value !== normalize(textRaw);
 }
 
+// V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 금액만 있는 답(‘13000’·‘1만3천원’) — isKakaoAmountAnswer 가 빼는 꼴이다. 금액 단계의 수정 창이 끝난 바로 뒤에 같은 사람이
+// 보낸 이 꼴만 끝났다고 알리는 데 쓴다(edit-flow-v4.js). 창이 없을 때의 맨 금액 기록은 예전 그대로다.
+// V22.9.169 K-1(Codex 처음 검토 P1·P2): 창 안에서 금액으로 받는 꼴과 같게 본다 — 글 전체가 금액 단계의 금액 읽기(normalizeKakaoEditAmountValue — ‘1만삼천원’·‘1만 삼천원’·
+// ‘일만3천원’ 도 받는다)로 읽히는 한 금액일 때다. 단위 없는 한 자리(‘1’ — 창 안에서도 다시 묻는다)·0 은 빼고, 읽은 금액(‘13000’)을 돌려준다(아니면 빈 글).
+// 금액 상한은 부르는 쪽이 본다(edit-flow-v4.js — MAX_TRANSACTION_AMOUNT).
+function isKakaoBareAmountAnswerV229169(textRaw = "") {
+  const value = normalizeKakaoEditAmountValue(textRaw);
+  const amount = Number(value || 0);
+  return Number.isSafeInteger(amount) && amount > 0 && !kakaoEditSmallAmountV229126(textRaw, value) ? String(amount) : "";
+}
+
+// V22.9.169 K-1(Codex 재검토 P1): 금액 칸 이름으로 시작한 글(‘금액 0…012345원’)의 금액 — 칸 이름 뒤가 위 맨 금액 꼴일 때만 읽은 금액(아니면 빈 글).
+// 창이 끝난 뒤 안내가 40자 넘는 글을 옮겨 적지 않을 때 그 금액으로 명령을 적는 데 쓴다(예전에는 예시 13000 을 적어, 그대로 보내면 13,000원으로 고쳤다).
+function kakaoEditNamedFieldAmountV229169(textRaw = "") {
+  const words = normalize(textRaw).split(" ").filter(Boolean);
+  if (words.length < 2 || tokenToField(words[0]) !== "amount") return "";
+  return isKakaoBareAmountAnswerV229169(words.slice(1).join(" "));
+}
+
 // V22.9.93 Q-73: ‘서류 확인’·‘주문 잘못’ 은 내용이다. 끝말이 ‘확인’·‘잘못’ 이면 혼자 쓰거나 칸 이름·‘이거’ 뒤에 올 때만 값이 아니다.
 function isKakaoEditNotValue(textRaw = "") {
   const text = normalize(textRaw);
@@ -521,7 +540,9 @@ function buildValuePrompt(field, config = {}) {
     return { prompt: `날짜를 번호로 고르거나 직접 입력해주세요.\n${numbered(options)}  (직접 입력 예: 7월 20일)`, options, allowFreeText: true };
   }
   if (field === "amount") {
-    return { prompt: "얼마로 바꿀까요? 예: 13000 · 1만3천원", options: null };
+    // V22.9.169 K-1(12-13 Codex 정밀 검토 C02): 예문은 칸 이름을 붙인 꼴이다. 예전 예문(‘13000’ — 단톡방에서는 ‘@말해가계부 13000’)을 창이 끝난 5분 뒤에 그대로
+    // 보내면 새 지출 13,000원으로 저장됐다. ‘금액 13000’ 은 창 안에서는 같은 답이고, 창이 끝난 뒤에는 저장하지 않고 끝났다고 알린다(아래 칸 이름 꼴 — B-3).
+    return { prompt: "얼마로 바꿀까요? 예: 금액 13000 · 금액 1만3천원", options: null };
   }
   // content — 유일한 완전 자유 입력란
   return { prompt: "내용을 무엇으로 바꿀까요? 예: 점심", options: null };
@@ -682,7 +703,8 @@ function handleEditMessage(session, textRaw, config = {}) {
     if (numbered && (session.field !== "content" || numbered[1].startsWith("0") || !numbered[2] || /\d/.test(numbered[2]) || tokenToField(numbered[2].split(" ")[0]))) return fail(session, now, text, `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 값만 보내 주세요.\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`);
     if (session.field === "amount") {
       const num = normalizeKakaoEditAmountValue(kakaoEditNamedAmount(spoken) || value);
-      if (!num) return fail(session, now, text, `금액을 알아듣지 못했어요. 13000 · 1만3천 · 1만3천원 처럼 보내주세요.`);
+      // V22.9.169 K-1(Codex 처음 검토 P2): 다시 묻는 예도 칸 이름을 붙인 꼴이다(창이 끝난 뒤에 보내도 새 기록이 되지 않는 꼴 — 위 묻는 말과 같다).
+      if (!num) return fail(session, now, text, `금액을 알아듣지 못했어요. 금액 13000 · 금액 1만3천원 처럼 보내주세요.`);
       const small = kakaoEditSmallAmountV229126(text, num);
       if (small) return kakaoEditSmallAmountReaskV229126(session, now, text, small);
       value = num;
@@ -918,8 +940,8 @@ export {
   FIELD_BY_NUMBER, FIELD_LABEL, FIELD_SYNONYMS, KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_RO_WORD,
   KAKAO_EDIT_TWO_AMOUNTS, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS, SESSION_TTL_MS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
-  isKakaoClearAmount, isKakaoEditNotValue, isSessionExpired, josa, kakaoEditComplaintField,
-  kakaoEditTypeValue, loopFuzzTest, normalizeKakaoEditAmountValue, parseEditInput, selfTest,
-  startsWithKakaoEditField,
+  isKakaoBareAmountAnswerV229169, isKakaoClearAmount, isKakaoEditNotValue, isSessionExpired, josa,
+  kakaoEditComplaintField, kakaoEditNamedFieldAmountV229169, kakaoEditTypeValue, loopFuzzTest,
+  normalizeKakaoEditAmountValue, parseEditInput, selfTest, startsWithKakaoEditField,
 };
 // @build:exports-end
