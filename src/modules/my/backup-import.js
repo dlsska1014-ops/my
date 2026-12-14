@@ -464,7 +464,23 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
     }
     return index.get(id) || null;
   };
-  const nearText = text => String(text || "").normalize("NFKC").replace(/[​-‍⁠﻿]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const nearText = text => String(text || "").normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  // V22.9.169 I-1(Codex 재검토 P2): 비슷한 기록 찾기는 묶음마다 내용별 색인을 처음 찾을 때 한 번 만든다(예전에는 행마다 묶음 전체를 견줘, 같은 날짜·금액의 기록
+  // 2,000건과 행 2,000개면 800만 번이었다). 이미 차지된 후보(used·nearUsed — 늘기만 한다)는 찾다가 색인에서 뺀다.
+  const groupNear = new Map();
+  const nearIndex = (row) => {
+    const groupKey = key(row);
+    let index = groupNear.get(groupKey);
+    if (!index) {
+      index = new Map();
+      for (const entry of groups.get(groupKey) || []) {
+        const near = entry.near || (entry.near = [nearText(entry.row.memo), nearText(csvSafeText(entry.row.memo || ""))]);
+        for (const text of new Set(near)) { if (!text) continue; if (!index.has(text)) index.set(text, []); index.get(text).push(entry); }
+      }
+      groupNear.set(groupKey, index);
+    }
+    return index;
+  };
   const find = (row, explicitSpender, anyUsed = false) => {
     const value = normal(row);
     return (groups.get(key(row)) || []).find(item => {
@@ -519,11 +535,14 @@ function createImportDuplicateMatcher(candidates = [], reservedIds = []) {
   consumeNear(row, explicitSpender = false) {
     const memo = nearText(row.memo);
     if (!memo) return null;
-    const item = (groups.get(key(row)) || []).find(entry => {
-      if (used.has(String(entry.row.id)) || nearUsed.has(String(entry.row.id)) || explicitSpender && String(entry.row.user_id) !== String(row.user_id)) return false;
-      const near = entry.near || (entry.near = [nearText(entry.row.memo), nearText(csvSafeText(entry.row.memo || ""))]);
-      return near[0] === memo || near[1] === memo;
-    });
+    const list = nearIndex(row).get(memo) || [];
+    let item = null;
+    for (let at = 0; at < list.length; at += 1) {
+      const entry = list[at], id = String(entry.row.id);
+      if (used.has(id) || nearUsed.has(id)) { list.splice(at, 1); at -= 1; continue; }
+      if (explicitSpender && String(entry.row.user_id) !== String(row.user_id)) continue;
+      item = entry; break;
+    }
     if (!item) return null;
     nearUsed.add(String(item.row.id)); return item.row;
   } };
@@ -1112,28 +1131,36 @@ async function handleMyImport(request, env) {
   const itemsV229169 = parsed.accepted.map(entry => ({ entry, prepared: prepareMyImportEntry(entry, userId, { ...selected, role: actor.role }, memberLookup, jti) }));
   const openV229169 = item => !item.prepared.error_code && !knownKeys.get(item.prepared.row.source_user_key);
   const hitsV229169 = new Map(), nearV229169 = new Set();
-  if (skipDuplicates) {
+  // V22.9.169 I-1(12-13 Codex 정밀 검토 R03 — 운영 기록에서도 같은 꼴을 확인함): 중복으로 빼지 않은 행 가운데 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록이 있는 행은
+  // 안내를 붙이고 처음에 고르지 않은 채로 둔다(확인 필요 — 사용자가 고르면 저장한다). 아래 ①·② 가 중복을 먼저 차지한 뒤에 보므로 같은 기록이 있는 행부터
+  // 빠지고 남은 기록만 알린다. 자리 말 행은 예전 그대로(아래 peek 안내). 내용 칸이 비어 해석기가 분류 이름을 내용으로 넣은 행(memo_filled)은 보지 않는다
+  // (Codex 처음 검토 P2 — ‘식비,,국민카드’ 뒤의 ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 저장할 때는 고른 행만 저장한다.
+  const nearPassV229169 = (explicit) => {
     for (const item of itemsV229169) {
-      if (!openV229169(item) || !item.prepared.backup_record_id) continue;
-      const record = matcher.consumeRecord(item.prepared.row, item.prepared.backup_record_id, { knownSpender: !item.prepared.spender_placeholder });
-      if (record) hitsV229169.set(item, { record, byId: true });
-    }
-    for (const explicit of [true, false]) for (const item of itemsV229169) {
-      if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || !!item.prepared.spender_explicit !== explicit) continue;
-      const record = matcher.consume(item.prepared.row, item.prepared.spender_explicit);
-      if (record) hitsV229169.set(item, { record, byId: false });
-    }
-    // V22.9.169 I-1(12-13 Codex 정밀 검토 R03 — 운영 기록에서도 같은 꼴을 확인함): 중복으로 빼지 않은 행 가운데 날짜·구분·금액·내용이 같고 결제수단이나 분류만 다른 기록이 있는 행은
-    // 안내를 붙이고 처음에 고르지 않은 채로 둔다(확인 필요 — 사용자가 고르면 저장한다). 위 ①·② 가 모든 행의 중복을 먼저 차지한 뒤에 보므로 같은 기록이 있는 행부터
-    // 빠지고 남은 기록만 알린다. 자리 말 행은 예전 그대로(아래 peek 안내). 내용 칸이 비어 해석기가 분류 이름을 내용으로 넣은 행(memo_filled)은 보지 않는다
-    // (Codex 처음 검토 P2 — ‘식비,,국민카드’ 뒤의 ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 저장할 때는 고른 행만 저장한다.
-    for (const explicit of [true, false]) for (const item of itemsV229169) {
       if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || item.entry.memo_filled === true || !!item.prepared.spender_explicit !== explicit) continue;
       const near = matcher.consumeNear(item.prepared.row, item.prepared.spender_explicit);
       if (!near) continue;
       item.prepared.warnings.push(myImportNearDuplicateNoteV229169(near, item.prepared.row, userId, memberLookup));
       item.prepared.needs_confirmation = true;
       nearV229169.add(item);
+    }
+  };
+  if (skipDuplicates) {
+    for (const item of itemsV229169) {
+      if (!openV229169(item) || !item.prepared.backup_record_id) continue;
+      const record = matcher.consumeRecord(item.prepared.row, item.prepared.backup_record_id, { knownSpender: !item.prepared.spender_placeholder });
+      if (record) hitsV229169.set(item, { record, byId: true });
+    }
+    // V22.9.169 I-1(Codex 재검토 P1): ②·③ 은 지출자를 적은 행을 모두 본 뒤(내용 → 비슷한 기록) 지출자 칸이 빈 행을 본다 — 빈칸 행은 누구의 기록과도 맞출 수 있어,
+    // 같은 내용의 기록이 둘(Bin·다른 사람)이면 빈칸 행이 기록 차례대로 Bin 의 기록을 먼저 차지해 Bin 의 결제수단만 다른 행이 안내 없이 체크됐다(기록 차례에 따라 갈렸다).
+    // 내용 비교(consume)는 비슷한 기록 표시(nearUsed)를 보지 않으므로 빈칸 행의 중복 판정은 예전 그대로다.
+    for (const explicit of [true, false]) {
+      for (const item of itemsV229169) {
+        if (!openV229169(item) || hitsV229169.has(item) || item.prepared.spender_placeholder || !!item.prepared.spender_explicit !== explicit) continue;
+        const record = matcher.consume(item.prepared.row, item.prepared.spender_explicit);
+        if (record) hitsV229169.set(item, { record, byId: false });
+      }
+      nearPassV229169(explicit);
     }
   }
   // V22.9.169 I-1(Codex 처음 검토 P2): 이번 묶음(importLimit)은 위 ③ 으로 확인이 필요해진 행보다 다른 저장 후보를 먼저 채우고, 남는 자리에 그런 행을 파일 차례로

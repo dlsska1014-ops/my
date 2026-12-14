@@ -270,6 +270,14 @@ function isKakaoBareAmountAnswerV229169(textRaw = "") {
   return Number.isSafeInteger(amount) && amount > 0 && !kakaoEditSmallAmountV229126(textRaw, value) ? String(amount) : "";
 }
 
+// V22.9.169 K-1(Codex 재검토 P1): 금액 칸 이름으로 시작한 글(‘금액 0…012345원’)의 금액 — 칸 이름 뒤가 위 맨 금액 꼴일 때만 읽은 금액(아니면 빈 글).
+// 창이 끝난 뒤 안내가 40자 넘는 글을 옮겨 적지 않을 때 그 금액으로 명령을 적는 데 쓴다(예전에는 예시 13000 을 적어, 그대로 보내면 13,000원으로 고쳤다).
+function kakaoEditNamedFieldAmountV229169(textRaw = "") {
+  const words = normalize(textRaw).split(" ").filter(Boolean);
+  if (words.length < 2 || tokenToField(words[0]) !== "amount") return "";
+  return isKakaoBareAmountAnswerV229169(words.slice(1).join(" "));
+}
+
 // V22.9.93 Q-73: ‘서류 확인’·‘주문 잘못’ 은 내용이다. 끝말이 ‘확인’·‘잘못’ 이면 혼자 쓰거나 칸 이름·‘이거’ 뒤에 올 때만 값이 아니다.
 function isKakaoEditNotValue(textRaw = "") {
   const text = normalize(textRaw);
@@ -933,7 +941,7 @@ export {
   KAKAO_EDIT_TWO_AMOUNTS, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS, SESSION_TTL_MS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
   isKakaoBareAmountAnswerV229169, isKakaoClearAmount, isKakaoEditNotValue, isSessionExpired, josa,
-  kakaoEditComplaintField, kakaoEditTypeValue, loopFuzzTest, normalizeKakaoEditAmountValue,
-  parseEditInput, selfTest, startsWithKakaoEditField,
+  kakaoEditComplaintField, kakaoEditNamedFieldAmountV229169, kakaoEditTypeValue, loopFuzzTest,
+  normalizeKakaoEditAmountValue, parseEditInput, selfTest, startsWithKakaoEditField,
 };
 // @build:exports-end

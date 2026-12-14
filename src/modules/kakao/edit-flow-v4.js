@@ -52,7 +52,8 @@ import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
   isKakaoBareAmountAnswerV229169, isKakaoEditNotValue, isSessionExpired, josa,
-  kakaoEditComplaintField, kakaoEditTypeValue, parseEditInput, startsWithKakaoEditField,
+  kakaoEditComplaintField, kakaoEditNamedFieldAmountV229169, kakaoEditTypeValue, parseEditInput,
+  startsWithKakaoEditField,
 } from "./edit-state-machine.js";
 import { kakaoGuardFutureBareDayV229120, optionalWithin } from "./request-guards.js";
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
@@ -738,8 +739,13 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     // 창은 위에서 지웠으므로 새 기록이었으면 같은 말을 한 번 더 보내면 저장된다(안내에 적는다). DB 는 더 부르지 않는다.
     const bareAmountValueV229169 = session.step === "awaiting_value" && session.field === "amount" ? isKakaoBareAmountAnswerV229169(utterance) : "";
     const bareAmountStepV229169 = !!bareAmountValueV229169 && Number(bareAmountValueV229169) <= MAX_TRANSACTION_AMOUNT;
+    // V22.9.169 K-1(Codex 재검토 P1·P2): 금액 단계에서 금액 칸 이름으로 시작한 글은 창 안처럼 그 뒤의 금액을 읽어 둔다(40자 넘어 옮겨 적지 않을 때 명령에 쓴다).
+    // ‘한 번 더 보내면 저장’ 줄은 그 맨 금액이 창 없이도 한 건 기록으로 읽힐 때만이다(‘20261213’ 은 날짜 꼴이라 다시 보내도 기록이 되지 않는다). 해석기 읽기는 DB 를 부르지 않는다.
+    const namedAmountRawV229169 = session.step === "awaiting_value" && session.field === "amount" && !bareAmountStepV229169 ? kakaoEditNamedFieldAmountV229169(utterance) : "";
+    const namedAmountV229169 = namedAmountRawV229169 && Number(namedAmountRawV229169) <= MAX_TRANSACTION_AMOUNT ? namedAmountRawV229169 : "";
+    const recordLikeV229169 = bareAmountStepV229169 && (() => { const rows = parseMultipleTransactions(utterance, {}); return rows.length === 1 && Number(rows[0]?.amount) === Number(bareAmountValueV229169); })();
     if (session.updatedAt && sinceUpdateMs <= 35 * 60 * 1000 && (isExactKakaoEditFieldStart(utterance) || isKakaoSessionSeqReplyV4(utterance) || isKakaoAmountAnswer(utterance) || bareAmountStepV229169)) {
-      return kakaoText(kakaoEditExpiredTextV4(session, utterance, { bareAmount: bareAmountStepV229169 ? bareAmountValueV229169 : "", cleared: clearedV229169 }));
+      return kakaoText(kakaoEditExpiredTextV4(session, utterance, { bareAmount: bareAmountStepV229169 ? bareAmountValueV229169 : "", namedAmount: namedAmountV229169, recordLike: recordLikeV229169, cleared: clearedV229169 }));
     }
     return null;
   }
@@ -856,10 +862,15 @@ function kakaoEditExpiredTextV4(session = {}, utterance = "", options = {}) {
   const person = session.rowType === "income" ? "수입자" : "지출자";
   const fieldFirst = !!text && !isKakaoSessionSeqReplyV4(text) && !/^[1-8]$/.test(text) && isExactKakaoEditFieldStart(text);
   // V22.9.169 K-1: 금액 단계 창 뒤의 맨 금액은 읽은 금액으로 한 줄 명령을 적는다(‘1만 삼천원’ → ‘수정 01번 금액 13000’ — 보낸 글을 옮기지 않는다).
-  const bareAmount = /^[1-9]\d*$/.test(String(options.bareAmount || "")) ? String(options.bareAmount) : "";
-  const examples = [fieldFirst ? `${head} ${text}` : bareAmount ? `${head} 금액 ${bareAmount}` : `${head} 금액 13000`, `${head} ${person} 엄마`];
-  // 창을 지웠으면(options.cleared) 새 기록이었을 때 같은 말을 한 번 더 보내면 저장된다.
-  return [`⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 끝냈어요. 보낸 내용은 반영하지 않았어요.`, "다시 하려면 한 줄로 보내 주세요:", ...[...new Set(examples)].map((line) => `👉 ${line}`), ...(bareAmount && options.cleared === true ? ["새 기록이면 같은 말을 한 번 더 보내 주세요."] : [])].join("\n");
+  // V22.9.169 K-1(Codex 재검토 P1): 읽은 맨 금액은 칸 번호 판정보다 먼저다 — ‘4 천원’ 의 ‘4’ 를 칸 번호로 읽어 ‘수정 01번 4 천원’(4번 칸 = 내용을 ‘천원’ 으로)을
+  // 적었다. 40자 넘어 옮겨 적지 않는 칸 이름 금액 글은 읽은 금액(options.namedAmount)으로 적는다. 한 자리 금액은 ‘원’ 을 붙인다(‘금액 9’ 는 창 안에서 다시 묻는다).
+  const amountOf = (value) => /^[1-9]\d*$/.test(String(value || "")) ? String(value) : "";
+  const bareAmount = amountOf(options.bareAmount);
+  const commandAmount = bareAmount || (!text ? amountOf(options.namedAmount) : "");
+  const amountWord = Number(commandAmount) < 10 ? `${commandAmount}원` : commandAmount;
+  const examples = [commandAmount ? `${head} 금액 ${amountWord}` : fieldFirst ? `${head} ${text}` : `${head} 금액 13000`, `${head} ${person} 엄마`];
+  // 창을 지웠고(options.cleared) 그 맨 금액이 창 없이도 한 건 기록으로 읽히면(options.recordLike) 새 기록이었을 때 같은 말을 한 번 더 보내면 저장된다.
+  return [`⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 끝냈어요. 보낸 내용은 반영하지 않았어요.`, "다시 하려면 한 줄로 보내 주세요:", ...[...new Set(examples)].map((line) => `👉 ${line}`), ...(bareAmount && options.cleared === true && options.recordLike === true ? ["새 기록이면 같은 말을 한 번 더 보내 주세요."] : [])].join("\n");
 }
 
 async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey }, target = {}) {

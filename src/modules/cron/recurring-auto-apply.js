@@ -904,6 +904,15 @@ async function settleRecurringBeforeEdit(env, householdId, existing = {}, next =
 // 그날 실행 전이어도 넣는다(실행은 표식을 보고 건너뛰고, 실행과 겹쳐도 기록 확인과 (household_id, raw_text) 고유 색인으로 한 건만 들어간다).
 // 지난달 따라잡기가 아직 끝나지 않았으면(checked_date 가 지난달 말일 앞) 넣지 않는다: 지난달 몫을 먼저 넣어야 하고, 다음 날 따라잡기가 이번 달
 // 전체를 본다. 다른 날에는 아무것도 하지 않는다(예전처럼 다음 날 실행이 넣는다). 던지지 않는다(규칙 저장 결과를 바꾸지 않는다, 운영 이벤트만).
+// V22.9.169 R-1(Codex 재검토 P1): 꺼 둔 항목을 다시 켜는 고치기는 위 settleRecurringBeforeEdit 가 보지 않아(꺼진 항목은 지난달 몫을 넣지 않는다) 지난달이 끝났는지
+// 알림이 없다. 예약 실행이 이 항목의 지난달 지정일(고친 뒤의 값)까지 처리했으면 따라잡기가 넣을 지난달 몫이 없다 — 그때만 true. 설정 한 줄을 읽는다.
+async function recurringPreviousMonthPassedV229169(env, rule = {}) {
+  const previousMonth = addMonthsYm(formatDate(nowKstDate()).slice(0, 7), -1);
+  const state = recurringCronState(await getSettingValueStrict(env, RECURRING_CRON_STATE_KEY));
+  const checked = state.checked_date || recurringDateForMonth(previousMonth, 31);
+  return recurringCronDueDate(rule, previousMonth) <= checked;
+}
+
 async function settleRecurringMonthEndAfterSave(env, householdId, rule = {}, { path = "/recurring/save", method = "POST" } = {}) {
   try {
     if (!rule?.id || !householdId) return "none";
@@ -1212,7 +1221,8 @@ export {
   AUDIT_RETENTION_CALLS_V22995, SCHEDULED_RUN_LOG_CALLS, applyRecurringRulesForMonthBatched,
   auditRetentionDaysV22995, cleanupTransactionAuditRetentionV22995, eligibleRecurringSpenders,
   handleRecurringCronApply, mergeScheduledCleanupV22995, readScheduledRunLog, recordScheduledRun,
-  recurringDateForMonth, recurringSpenderEligible, refreshRecurringReports, runRecurringAutoApply,
-  scheduledRunErrorCode, settleRecurringBeforeEdit, settleRecurringMonthEndAfterSave,
+  recurringDateForMonth, recurringPreviousMonthPassedV229169, recurringSpenderEligible,
+  refreshRecurringReports, runRecurringAutoApply, scheduledRunErrorCode, settleRecurringBeforeEdit,
+  settleRecurringMonthEndAfterSave,
 };
 // @build:exports-end

@@ -1097,8 +1097,6 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
   }
   // V22.9.159 (Codex 처음 검토 16): 행 칸이 비어도 표가 통장 꼴인지 알 수 있게 칸 구성으로 적어 둔다(__canonical 에는 값이 든 칸만 있다).
   obj.__bankbook = importBankbookColumnsV229159(columns, headers);
-  // V22.9.169 I-1(Codex 처음 검토 P2): 내용 칸으로 이은 열이 있는 표인가(열거되지 않는 칸 — 행 값에는 들지 않는다). 그 칸이 빈 행은 아래 memoFromCategoryV229169 로 알린다.
-  Object.defineProperty(obj, "__memo_column", { value: columns.some((column) => column?.field === "memo") });
   return obj;
 }
 
@@ -1399,13 +1397,15 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   // 메모 칸은 5 MiB 까지 들어온다 — 상한(CATEGORY_TAIL_SOURCE_MAX_V229162)을 넘는 글은 다듬지 않고 그대로 넘겨 기본 규칙 답 그대로다(그 줄은 메모 160자 상한으로 거절).
   const tailMemo = () => { const source = String(memoVal || memoSource || ""); return source.length > CATEGORY_TAIL_SOURCE_MAX_V229162 ? source : cleanMemo(source, memoVal ? "" : (chosen.raw || String(chosen.amount)), type, memoVal ? "" : payment, ""); };
   const category = refundFlipped ? "환급" : incomeReversed ? "기타지출" : (categoryVal || (backup ? (type === "income" ? "기타수입" : "기타지출") : naturalParsed?.category || inferCategoryFromMemoV229162(obj.__mapped === true ? contextText : `${evidence()} ${memoVal}`, type, tailMemo)));
-  // V22.9.169 I-1(Codex 처음 검토 P2): 내용 칸이 빈 행(내용 칸이 있는 표에서 그 칸이 빈 행 — 메모는 다른 칸의 글이나 분류 이름으로 채운다)과 메모를 분류 이름으로 넣은
+  // V22.9.169 I-1(Codex 처음 검토 P2): 내용 칸이 빈 행(칸으로 읽은 표에서 내용 값이 없는 행 — 메모는 다른 칸의 글이나 분류 이름으로 채운다)과 메모를 분류 이름으로 넣은
   // 행은 표시해 둔다(memoFromCategoryV229169 → 받은 행의 memo_filled) — 웹 가져오기의 ‘결제수단·분류만 다른 기록’ 비교가 그 행을 보지 않는다(‘식비,,국민카드’ 뒤의
   // ‘식비,,현금’ 이 내용이 같은 기록으로 보였다). 메모 값과 cleanMemo 를 부르는 차례는 예전 그대로다.
   const memoCleanedV229169 = backup || memoVal || naturalParsed?.memo ? "" : cleanMemo(memoSource, chosen.raw || String(chosen.amount), type, payment, category);
   const memo = backup ? memoVal : (memoVal || naturalParsed?.memo || memoCleanedV229169 || category);
-  const memoCellBlankV229169 = obj.__mapped === true ? obj.__memo_column === true : Object.keys(obj || {}).some((key) => !key.startsWith("__") && canonicalImportField(key) === "memo");
-  const memoFromCategoryV229169 = !backup && !memoVal && (memoCellBlankV229169 || !naturalParsed?.memo && !memoCleanedV229169);
+  // V22.9.169 I-1(Codex 재검토 P2): 칸으로 읽은 표(__mapped)는 내용 값이 없으면(내용 열이 없거나 그 칸이 빈 행) 모두 이 표시다 — 메모는 날짜·금액·분류·결제수단 칸의
+  // 글이나 분류 이름으로 채운 것이라 사용자가 적은 내용이 아니다(예전에는 내용 열이 없는 표의 ‘식비·국민카드’ 뒤 ‘식비·현금’ 이 내용이 같은 기록으로 보였다).
+  const memoAbsentV229169 = obj.__mapped === true || Object.keys(obj || {}).some((key) => !key.startsWith("__") && canonicalImportField(key) === "memo");
+  const memoFromCategoryV229169 = !backup && !memoVal && (memoAbsentV229169 || !naturalParsed?.memo && !memoCleanedV229169);
   const textIssue = importStorageTextIssue({ memo, payment_method: payment });
   if (textIssue) return { row: null, rejection: importRejection(textIssue, options.rowNumber, rawText), warnings };
   const spender = canonicalImportValue(obj, "spender");
