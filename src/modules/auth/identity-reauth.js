@@ -39,6 +39,49 @@ function identityLinksLoaderV229154(env) {
   return () => (pending ||= fetchUserIdentityLinks(env));
 }
 
+// V22.9.170(Supabase 전송량): 전역 식별 링크 표는 한 줄(약 0.8MB JSON)이라, 카카오 요청마다 별칭 한두 개를 보려고
+// 표 전체를 받아 Supabase 전송량(egress)의 큰 몫이 됐다. 읽기만 하는 판정은 필요한 키만 받는다.
+// 운영자가 migrations/V22_9_170_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql 을 적용하고 AB_IDENTITY_LINKS_LOOKUP=rpc 를
+// 켰을 때만 함수를 부른다. 설정이 없거나 함수가 없으면(PGRST202·404) 예전처럼 표 전체를 읽고 그 키만 골라 준다.
+// 함수가 없다는 답은 인스턴스마다 10분 기억해 요청마다 두 번 부르지 않는다. 그 밖의 실패는 빈 값으로 보지 않는다(V22.9.26).
+// 읽고-고쳐-쓰는 길(잠금 안의 저장)은 계속 표 전체를 읽는다 — 이 함수가 돌려주는 값은 저장에 쓰지 않는다.
+const AB_IDENTITY_LINKS_LOOKUP_MISSING = { until: 0 };
+const AB_IDENTITY_LINKS_LOOKUP_MAX_KEYS = 50;
+
+function identityLinksKeyLookupEnabled(env) {
+  return String(env?.AB_IDENTITY_LINKS_LOOKUP || "").trim().toLowerCase() === "rpc";
+}
+
+function identityLinksLookupMissing(err) {
+  return /(?:Supabase\s+404\b|\bPGRST202\b|Could not find the function)/i.test(safeError(err));
+}
+
+function pickIdentityLinks(links = {}, keys = []) {
+  const source = safeObject(links);
+  const picked = Object.create(null);
+  for (const key of keys) if (Object.prototype.hasOwnProperty.call(source, key)) picked[key] = source[key];
+  return picked;
+}
+
+async function fetchUserIdentityLinksForKeys(env, keys = []) {
+  const wanted = [...new Set((Array.isArray(keys) ? keys : []).map((key) => String(key ?? "")).filter(Boolean))];
+  if (!wanted.length) return {};
+  if (wanted.length <= AB_IDENTITY_LINKS_LOOKUP_MAX_KEYS && identityLinksKeyLookupEnabled(env) && Date.now() >= AB_IDENTITY_LINKS_LOOKUP_MISSING.until) {
+    try {
+      // GET 으로 부른다(STABLE 함수): POST 는 쓰기로 세어 같은 요청의 사용자 행 기억을 지우고 카카오 요청을 '내용 쓰기'로 표시한다(data/supabase-client.js).
+      const literal = `{${wanted.map((key) => `"${key.replace(/[\\"]/g, (ch) => `\\${ch}`)}"`).join(",")}}`;
+      const value = await supabase(env, `/rest/v1/rpc/accountbook_identity_links_lookup?p_keys=${encodeURIComponent(literal)}`, { method: "GET" });
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("identity_links_lookup_invalid_shape");
+      return pickIdentityLinks(value, wanted);
+    } catch (err) {
+      if (!identityLinksLookupMissing(err)) throw err;
+      AB_IDENTITY_LINKS_LOOKUP_MISSING.until = Date.now() + 10 * 60 * 1000;
+      rememberOpsEvent({ kind: "identity_links_lookup_missing", severity: "warn", path: "", method: "", detail: "rpc_missing" });
+    }
+  }
+  return pickIdentityLinks(await fetchUserIdentityLinks(env), wanted);
+}
+
 async function saveUserIdentityLinks(env, links = {}) {
   const clean = safeObject(links);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -393,7 +436,7 @@ async function lookupKakaoLoginOwner(env, kakaoId = "", options = {}) {
     if (user) return effectiveKakaoLoginOwner(env, { user, source: "strong" });
   }
   const key = kakaoLoginUserKey(kid);
-  const links = options.links || await fetchUserIdentityLinks(env);
+  const links = options.links || await fetchUserIdentityLinksForKeys(env, [key]);
   const linkedUserId = String(safeObject(links[key]).user_id || "");
   if (linkedUserId) {
     const linked = await fetchUserById(env, linkedUserId);
@@ -469,8 +512,9 @@ async function ensureKakaoLoginUser(env, kakaoId, nickname, { allowCreate = true
 // @build:exports-start
 export {
   boundedFormRequest, clearHouseholdDeleteReauthCookie, effectiveKakaoLoginOwner,
-  ensureKakaoLoginUser, fetchStrongIdentityForUser, fetchUserIdentityLinks, findUserByKakaoLoginId,
-  findUserByLocalLoginIdentity, handleAccountReauth, hasBackupLoginIdentity, hasKakaoLoginIdentity,
+  ensureKakaoLoginUser, fetchStrongIdentityForUser, fetchUserIdentityLinks,
+  fetchUserIdentityLinksForKeys, findUserByKakaoLoginId, findUserByLocalLoginIdentity,
+  handleAccountReauth, hasBackupLoginIdentity, hasKakaoLoginIdentity,
   householdDeleteReauthCookieName, identityLinksLoaderV229154, isPlaceholderUserNickname,
   kakaoLoginIdentityMatchesUser, linkKakaoLoginToUser, lookupKakaoLoginOwner, makeCredentialProof,
   makeDeleteRestoreTicket, makeHouseholdDeleteReauthToken, makeQuickUndoTicket,

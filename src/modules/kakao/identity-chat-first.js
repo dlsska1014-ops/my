@@ -9,7 +9,8 @@ import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { kakaoLoginUserKey, resolveEffectiveUserId } from "../auth/user-session.js";
 import {
-  effectiveKakaoLoginOwner, fetchUserIdentityLinks, lookupKakaoLoginOwner, saveUserIdentityLinks,
+  effectiveKakaoLoginOwner, fetchUserIdentityLinks, fetchUserIdentityLinksForKeys,
+  lookupKakaoLoginOwner, saveUserIdentityLinks,
 } from "../auth/identity-reauth.js";
 import {
   AB_POSTGREST_EMBED_SUPPORT, createUserHousehold, ensureOwnerMembership, fetchUserById,
@@ -113,7 +114,9 @@ function lookupKakaoLoginOwnerOnce(env, kakaoId = "", links = {}) {
 
 async function resolveLinkedIdentityUser(env, aliasKeys = [], options = {}) {
   if (!safeArray(aliasKeys).length) return null;
-  const links = await fetchUserIdentityLinks(env);
+  // V22.9.170: 이 별칭들과 나중에 찾을 앱 별칭(deferredAppAlias)만 본다(표 전체를 받지 않는다 — auth/identity-reauth.js fetchUserIdentityLinksForKeys).
+  // 아래에서 links 로 보는 키는 이 둘뿐이다(kakao_login: 별칭의 주인 찾기도 같은 키를 본다).
+  const links = await fetchUserIdentityLinksForKeys(env, [...aliasKeys, options.deferredAppAlias]);
   for (const alias of aliasKeys) {
     const linkedUserId = String(safeObject(links[String(alias || "")]).user_id || "");
     if (!linkedUserId) continue;
@@ -346,7 +349,8 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
   try {
     if (options.afterReplyStrict) throw new Error("identity_preflight_deferred");
     const canonicalUid = await resolveEffectiveUserId(env, requestedUid);
-    const links = canonicalUid ? await fetchUserIdentityLinks(env) : null;
+    // V22.9.170: 읽기만 하는 미리 확인은 이 요청의 별칭만 받는다. 바꿀 것이 있으면 아래 잠금 경로가 표 전체를 다시 읽는다.
+    const links = canonicalUid ? await fetchUserIdentityLinksForKeys(env, aliases) : null;
     if (links) await dropForeignKakaoLogin(canonicalUid, links);
     if (!aliases.length) return false;
     let allLinked = !!links;

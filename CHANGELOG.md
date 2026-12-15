@@ -1,3 +1,15 @@
+## V22.9.170-IDENTITY-LINKS-LOOKUP · 2026-12-15 · Supabase 전송량 — 식별 링크 표를 물은 키만 읽기
+
+- 왜: Supabase 알림(2026-12-04): Cloudflare Workers 를 거친 전송량(egress)이 11-30 부터 바르게 세지고, 무료 판 한도(5GB)를 넘을 수 있으며 1월 2일까지는 제한을 미룬다. 운영 기록(12-14~12-15, 하루 요청 17,554건)에서 전역 식별 링크 표(`accountbook_settings` key `user_identity_links` — 한 줄 약 0.8MB JSON, 별칭 약 4,090개)를 하루 150번 넘게 통째로 받았다(하루 약 120MB, 압축 전). 그 판정들은 별칭 한두 개만 본다.
+- 바뀐 것(`src/modules/auth/identity-reauth.js` `fetchUserIdentityLinksForKeys`): 읽기만 하는 판정 넷 — 카카오 사용자 찾기(`resolveLinkedIdentityUser` — 별칭과 나중에 찾을 앱 별칭), 별칭 미리 확인(`persistIdentityAliases` 잠금 전), 카카오 로그인 주인 찾기(`lookupKakaoLoginOwner` — 링크를 받지 않았을 때), 방 열기 신원 찾기(`kakaoRoomOpenIdentity`) — 은 물은 키만 받는다. 운영 변수 `AB_IDENTITY_LINKS_LOOKUP=rpc` 일 때만 새 함수 `accountbook_identity_links_lookup(text[])` 를 GET 으로 부르고(쓰기로 세지 않아 요청 안의 사용자 행 기억·카카오 내용 쓰기 표시가 그대로다), 변수가 없으면 예전과 같은 요청(표 전체 읽기)에서 그 키만 골라 준다. 함수가 없으면(404·PGRST202) 표 전체 읽기로 돌아가고 인스턴스마다 10분 동안 다시 부르지 않는다(운영 이벤트 `identity_links_lookup_missing`). 그 밖의 실패는 빈 값으로 보지 않는다(V22.9.26). 키가 50개를 넘으면 표 전체 읽기다.
+- 그대로인 것: 잠금 안의 읽고-고쳐-쓰기(`withGlobalIdentitySettingsRmw` 안)·저장(`saveUserIdentityLinks`)·표를 훑는 판정(웹 로그인·관리자 통합·계정 잇기·방 본인 확인)은 계속 표 전체를 읽는다. 요청 수는 같다.
+- SQL(검토용, 실행 금지 줄로 막힘): `migrations/V22_9_170_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql`(함수 1개 — STABLE·SECURITY INVOKER·service_role 만 실행, 표·행·다른 권한 안 바꿈)·`..._ROLLBACK_REVIEW_ONLY.sql`(함수만 지움). 운영 순서: 배포 → SQL 적용 → 변수 넣기. 되돌림은 변수를 지우면 바로다.
+- 검사: 새 검사 `validation/validate-v229170-identity-links-lookup.mjs`(61 checks): 변수 없음·켬·함수 없음(10분)·그 밖 실패·큰 목록·저장·호출부·SQL. 식별 링크 표를 쓰는 등록 검사 21개를 변수를 켠 채(픽스처에 함수를 임시로 붙여 — 커밋하지 않음)로도 돌려 모두 통과했다. 이 판의 첫 수정은 미리 찾을 앱 별칭을 키 목록에서 빠뜨려 등록 검사(`validate-skill-identity-defer-v229101`)가 잡았고 고쳤다.
+- 고쳐 쓴 등록 검사 1개: `validate-v229148-first-record`(C-50·C-92 — 새 SQL 의 raise 이름 넷을 운영 이벤트 이름표 `OPS_DB_RAISE_NAMES_V229148`(`src/modules/runtime/ops-telemetry.js`)에 더해 104 → 108개, 묶음 SQL 경로 22 → 24개 — 고정 해시 둘을 새 값으로 옮김, 지운 단언 없음). 새 SQL 은 raise 기본 번호(P0001)만 쓴다.
+- 판 올리기: 환불 지문 검사(`validate-refund-links-v22980`)의 판 이름이 드는 셋(analysis·backupFull·backupMonth)을 다시 고정했다 — 판 이름만 V22.9.169 로 되돌리면 옛 값 그대로 통과함을 먼저 확인했다.
+- 공개 글: 업데이트 소식(/updates·RSS)에 이 판 묶음 하나(‘계정 확인에 주고받는 정보 줄이기’ — 한 줄, 보이는 동작은 같다고 적음).
+- 손대지 않은 것: 관제의 DB 지표 수집(`/customer/v1/privileged/metrics`, 5분마다)은 Workers 가 이미 압축을 요청해 받고, 결과를 기억해 두면 관제의 CPU 계산(누적 값의 차이)이 깨져 이번에는 바꾸지 않았다.
+
 ## V22.9.169-RECORD-FIXES · 2026-12-14 · 기록 결함 넷(백업 가져오기 중복·휴대폰 홈 바로가기·정기 항목 지출자 맞추기·카톡 수정 금액)
 
 - 왜: 운영자(2026-12-08, 물음 창): 12-20 판단 전까지는 결함 수정만 한다 — 새 분류 칸·새 화면은 두지 않는다. 2026-12-13 에 받은 외부 분석 셋(UI·UX 연구, 가상 사용자 시뮬레이션, 정밀 검토 40건)의 재현을 운영 코드(V22.9.168)에서 다시 돌려 모두 맞음을 확인했고, 그 가운데 실제로 일어났거나 안내대로 하면 잘못 저장되는 넷을 운영자(2026-12-13)가 골랐다 — 백업 가져오기 중복(운영 기록에서 같은 꼴을 확인함 — 수는 적지 않는다), 휴대폰 홈 바로가기, 정기 항목 지출자 맞추기, 카톡 수정 금액 예문. 발견 기록 `docs/codex/FOLLOWUP_FINDINGS_V22_9_169.md`(V169:F-1~V169:F-30).

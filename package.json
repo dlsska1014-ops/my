@@ -1,6 +1,6 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.169",
+  "version": "22.9.170",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +9,7 @@
   "scripts": {
     "validate:v229168-admin-session-order": "node validation/validate-v229168-admin-session-order.mjs",
     "validate:v229169-record-fixes": "node validation/validate-v229169-record-fixes.mjs",
+    "validate:v229170-identity-links-lookup": "node validation/validate-v229170-identity-links-lookup.mjs",
     "validate:v229168-input-safety": "node validation/validate-v229168-input-safety.mjs",
     "validate:v229167-command-guards": "node validation/validate-v229167-command-guards.mjs",
     "validate:v229167-type-words": "node validation/validate-v229167-type-words.mjs",

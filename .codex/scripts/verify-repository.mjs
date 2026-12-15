@@ -12,9 +12,10 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_169.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_170.sha256",
 );
 const validationScripts = [
+  ["V22.9.170 식별 링크 키 조회(Supabase 전송량 — 읽기만 하는 판정은 전역 식별 링크 표에서 물은 키만 받는다: AB_IDENTITY_LINKS_LOOKUP=rpc 일 때 GET 함수, 설정이 없거나 함수가 없으면 예전 표 전체 읽기, 그 밖의 실패는 빈 값으로 보지 않고, 잠금 안의 읽고-고쳐-쓰기는 그대로)", "validation/validate-v229170-identity-links-lookup.mjs"],
   ["V22.9.169 기록 결함 넷(12-13 Codex 분석 셋 — 백업 가져오기에서 날짜·구분·금액·내용이 같고 결제수단·분류만 다른 기록이 있는 행은 안내를 붙이고 처음에 고르지 않으며 지출자를 아는 앱 백업 행도 기록ID 로 고친 기록까지 같은 기록으로 빼고, 휴대폰 홈 ‘입력 바로 기록’ 은 빠른 입력을 열며, 정기 항목 지출자를 다른 참여자의 같은 기록과 같게 고치면 이번 달을 반영된 것으로 두고, 카톡 수정 금액 예문은 ‘금액 13000’ 이며 금액 단계 창이 끝난 바로 뒤 같은 사람의 맨 금액은 저장하지 않는다)", "validation/validate-v229169-record-fixes.mjs"],
   ["V22.9.168 관리자 쿠키 서명 먼저(12-12 AGY 점검 H-1 — 서명이 틀린 쿠키는 관리자 보안 줄을 읽지 않고, 맞는 쿠키·지난 세션 번호·지난 시각 쿠키는 예전과 같다)", "validation/validate-v229168-admin-session-order.mjs"],
   ["V22.9.168 입력 안전망(12-12 AGY 점검 입력 갈래 — ‘환불’ 의 진행·대기·부정 꼴(‘환불 처리 중’·‘환불 아직 못 받았어’·‘환불 취소’·‘미환불’ …)은 구분 되묻기(카카오 1:1·방·웹 빠른 입력·웹 저장), 띄어 쓴 합계 말(‘총 금액’·‘총 결제금액’·‘합계 금액’ …)은 합이 맞으면 두 건·안 맞으면 총액 되묻기, 결제 안 된 돈·기록하지 말라는 말·예시·사려는데·‘쓸 예정’ 과 맨 ‘계획 + 금액’ 은 안내, 1,500자 넘는 글은 해석 전에 나눠 보내 달라는 안내, 금액 조각의 소수는 넷째 자리까지·긴 숫자 줄 판정 시간 — 그대로인 글·DB 호출·새 1년 캐시 주소 셋만 v229168·옛 세 주소 운영 바이트 그대로)", "validation/validate-v229168-input-safety.mjs"],
@@ -534,7 +535,8 @@ function run(command, args, label) {
 // V22.9.167: 입력 결함 고침 검사 둘(validate-v229167-command-guards·validate-v229167-type-words)과 추적표 V167 항목이 더해지고, 예전 동작을 고정해 둔 검사 29개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 W 갈래가 홈 넷을, 판 의식이 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 149,763 / 149,756 중 작은 값.
 // V22.9.168: 저장 안전 고침 검사 둘(validate-v229168-input-safety·validate-v229168-admin-session-order)과 추적표 V168 항목이 더해지고, 예전 동작을 고정해 둔 검사 21개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 입력 갈래가 홈 넷을, 판 의식이 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 153,894 / 153,887 중 작은 값.
 // V22.9.169: 기록 결함 넷 검사(validate-v229169-record-fixes)와 추적표 V169 항목이 더해지고, 예전 동작을 고정해 둔 검사 5개를 새 동작에 맞게 고쳐 썼다(환불 지문 검사는 구현이 홈 셋을, 판 의식이 판 이름 셋을 다시 고정). 하한 = 하네스 두 모드 154,469 / 154,462 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 154462;
+// V22.9.170: 식별 링크 키 조회 검사(validate-v229170-identity-links-lookup, 61개)가 더해졌다. 고쳐 쓴 등록 검사는 없다. 하한 = 154,462 + 61.
+const EXPECTED_MINIMUM_CHECKS = 154523;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

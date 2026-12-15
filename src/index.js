@@ -834,6 +834,7 @@ const OPS_DB_RAISE_NAMES_V229148 = new Set([
   "asset_name_invalid", "asset_not_found", "asset_sensitive_or_invalid", "asset_snapshot_month_invalid", "asset_storage_invalid",
   "asset_text_too_long", "bulk_household_scope_mismatch", "expected_row_required", "household_import_pending", "household_leave_not_applied",
   "household_membership_not_found", "household_not_found", "household_owner_cannot_leave", "household_purge_scope_too_large",
+  "identity_links_invalid_shape", "identity_links_lookup_too_many_keys",
   "import_contract_upgrade_required", "import_household_scope_mismatch", "import_pending_identity_changed", "import_pending_rows_exist",
   "import_pending_rows_missing", "import_pending_unresolved", "import_source_not_pending", "import_source_scope_changed",
   "import_source_scope_invalid", "import_source_state_changed", "import_source_state_invalid", "import_spender_not_member",
@@ -848,6 +849,7 @@ const OPS_DB_RAISE_NAMES_V229148 = new Set([
   "refund_links_prerequisite_table_missing", "rows_must_be_array", "same_user", "secondary_user_not_found", "spender_not_household_member",
   "too_many_budget_rows", "transaction_not_found", "user_not_found", "v229119_review_only_drop_kakao_request_unique_approval_required",
   "v229119_transactions_table_missing", "v229148_review_only_db_advisor_grants_already_applied_2026_11_27", "v229148_trigger_probe_failed",
+  "v229170_review_only_identity_links_lookup_approval_required", "v229170_review_only_identity_links_lookup_rollback_approval_required",
   "v22959r2_post_contract_changed", "v22959r2_pre_contract_changed", "v22959r2_rollback_post_contract_changed",
   "v22959r2_rollback_pre_contract_changed", "v22979_review_only_refund_links_approval_required",
   "v22979_review_only_refund_links_rollback_approval_required", "v22982_review_only_usage_summary_approval_required",
@@ -4085,7 +4087,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.169-RECORD-FIXES";
+const APP_VERSION = "V22.9.170-IDENTITY-LINKS-LOOKUP";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5744,6 +5746,9 @@ const SUBSCRIPTION_CASE = [
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-15", versions: ["V22.9.170"], title: "계정 확인에 주고받는 정보 줄이기", items: [
+    "카톡으로 기록하거나 단톡방 가계부를 열 때 계정을 확인하면서 받던 정보를 그 사람에게 필요한 만큼만 받을 수 있도록 했고, 보이는 동작은 바꾸지 않았습니다.",
+  ] },
   { date: "2026-12-14", versions: ["V22.9.169"], title: "두 번 저장되던 기록과 휴대폰 바로가기 고침", items: [
     "같은 백업을 다시 가져올 때 결제수단이나 분류만 다른 같은 거래는 확인 필요로 두고 처음에 고르지 않도록 했습니다.",
     "백업한 뒤 내용·분류·결제수단·지출자를 고친 기록은 그 백업을 다시 가져와도 옛 값으로 한 번 더 저장되지 않도록 했습니다.",
@@ -34417,6 +34422,49 @@ function identityLinksLoaderV229154(env) {
   return () => (pending ||= fetchUserIdentityLinks(env));
 }
 
+// V22.9.170(Supabase 전송량): 전역 식별 링크 표는 한 줄(약 0.8MB JSON)이라, 카카오 요청마다 별칭 한두 개를 보려고
+// 표 전체를 받아 Supabase 전송량(egress)의 큰 몫이 됐다. 읽기만 하는 판정은 필요한 키만 받는다.
+// 운영자가 migrations/V22_9_170_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql 을 적용하고 AB_IDENTITY_LINKS_LOOKUP=rpc 를
+// 켰을 때만 함수를 부른다. 설정이 없거나 함수가 없으면(PGRST202·404) 예전처럼 표 전체를 읽고 그 키만 골라 준다.
+// 함수가 없다는 답은 인스턴스마다 10분 기억해 요청마다 두 번 부르지 않는다. 그 밖의 실패는 빈 값으로 보지 않는다(V22.9.26).
+// 읽고-고쳐-쓰는 길(잠금 안의 저장)은 계속 표 전체를 읽는다 — 이 함수가 돌려주는 값은 저장에 쓰지 않는다.
+const AB_IDENTITY_LINKS_LOOKUP_MISSING = { until: 0 };
+const AB_IDENTITY_LINKS_LOOKUP_MAX_KEYS = 50;
+
+function identityLinksKeyLookupEnabled(env) {
+  return String(env?.AB_IDENTITY_LINKS_LOOKUP || "").trim().toLowerCase() === "rpc";
+}
+
+function identityLinksLookupMissing(err) {
+  return /(?:Supabase\s+404\b|\bPGRST202\b|Could not find the function)/i.test(safeError(err));
+}
+
+function pickIdentityLinks(links = {}, keys = []) {
+  const source = safeObject(links);
+  const picked = Object.create(null);
+  for (const key of keys) if (Object.prototype.hasOwnProperty.call(source, key)) picked[key] = source[key];
+  return picked;
+}
+
+async function fetchUserIdentityLinksForKeys(env, keys = []) {
+  const wanted = [...new Set((Array.isArray(keys) ? keys : []).map((key) => String(key ?? "")).filter(Boolean))];
+  if (!wanted.length) return {};
+  if (wanted.length <= AB_IDENTITY_LINKS_LOOKUP_MAX_KEYS && identityLinksKeyLookupEnabled(env) && Date.now() >= AB_IDENTITY_LINKS_LOOKUP_MISSING.until) {
+    try {
+      // GET 으로 부른다(STABLE 함수): POST 는 쓰기로 세어 같은 요청의 사용자 행 기억을 지우고 카카오 요청을 '내용 쓰기'로 표시한다(data/supabase-client.js).
+      const literal = `{${wanted.map((key) => `"${key.replace(/[\\"]/g, (ch) => `\\${ch}`)}"`).join(",")}}`;
+      const value = await supabase(env, `/rest/v1/rpc/accountbook_identity_links_lookup?p_keys=${encodeURIComponent(literal)}`, { method: "GET" });
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("identity_links_lookup_invalid_shape");
+      return pickIdentityLinks(value, wanted);
+    } catch (err) {
+      if (!identityLinksLookupMissing(err)) throw err;
+      AB_IDENTITY_LINKS_LOOKUP_MISSING.until = Date.now() + 10 * 60 * 1000;
+      rememberOpsEvent({ kind: "identity_links_lookup_missing", severity: "warn", path: "", method: "", detail: "rpc_missing" });
+    }
+  }
+  return pickIdentityLinks(await fetchUserIdentityLinks(env), wanted);
+}
+
 async function saveUserIdentityLinks(env, links = {}) {
   const clean = safeObject(links);
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
@@ -34771,7 +34819,7 @@ async function lookupKakaoLoginOwner(env, kakaoId = "", options = {}) {
     if (user) return effectiveKakaoLoginOwner(env, { user, source: "strong" });
   }
   const key = kakaoLoginUserKey(kid);
-  const links = options.links || await fetchUserIdentityLinks(env);
+  const links = options.links || await fetchUserIdentityLinksForKeys(env, [key]);
   const linkedUserId = String(safeObject(links[key]).user_id || "");
   if (linkedUserId) {
     const linked = await fetchUserById(env, linkedUserId);
@@ -60003,7 +60051,7 @@ async function kakaoRoomOpenIdentity(env, botUserKey = "") {
   const rows = await supabase(env, `/rest/v1/users?kakao_user_key=eq.${encodeURIComponent(key)}&select=id,kakao_user_key,nickname&limit=2`, { method: "GET" }) || [];
   const raw = (Array.isArray(rows) ? rows : []).filter((row) => row?.id && row.kakao_user_key === key);
   if (raw.length > 1) return null;
-  const sourceId = raw.length ? String(raw[0].id) : String(safeObject((await fetchUserIdentityLinks(env))[`skill_identity:${key}`]).user_id || "").trim();
+  const sourceId = raw.length ? String(raw[0].id) : String(safeObject((await fetchUserIdentityLinksForKeys(env, [`skill_identity:${key}`]))[`skill_identity:${key}`]).user_id || "").trim();
   if (!sourceId) return null;
   const effectiveId = await resolveEffectiveUserId(env, sourceId, { fresh: true });
   if (!effectiveId) return null;
@@ -79524,7 +79572,9 @@ function lookupKakaoLoginOwnerOnce(env, kakaoId = "", links = {}) {
 
 async function resolveLinkedIdentityUser(env, aliasKeys = [], options = {}) {
   if (!safeArray(aliasKeys).length) return null;
-  const links = await fetchUserIdentityLinks(env);
+  // V22.9.170: 이 별칭들과 나중에 찾을 앱 별칭(deferredAppAlias)만 본다(표 전체를 받지 않는다 — auth/identity-reauth.js fetchUserIdentityLinksForKeys).
+  // 아래에서 links 로 보는 키는 이 둘뿐이다(kakao_login: 별칭의 주인 찾기도 같은 키를 본다).
+  const links = await fetchUserIdentityLinksForKeys(env, [...aliasKeys, options.deferredAppAlias]);
   for (const alias of aliasKeys) {
     const linkedUserId = String(safeObject(links[String(alias || "")]).user_id || "");
     if (!linkedUserId) continue;
@@ -79757,7 +79807,8 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
   try {
     if (options.afterReplyStrict) throw new Error("identity_preflight_deferred");
     const canonicalUid = await resolveEffectiveUserId(env, requestedUid);
-    const links = canonicalUid ? await fetchUserIdentityLinks(env) : null;
+    // V22.9.170: 읽기만 하는 미리 확인은 이 요청의 별칭만 받는다. 바꿀 것이 있으면 아래 잠금 경로가 표 전체를 다시 읽는다.
+    const links = canonicalUid ? await fetchUserIdentityLinksForKeys(env, aliases) : null;
     if (links) await dropForeignKakaoLogin(canonicalUid, links);
     if (!aliases.length) return false;
     let allLinked = !!links;
