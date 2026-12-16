@@ -156,6 +156,14 @@ function kakaoSettlementMonthLabelV229164(month = "") {
   return month.slice(0, 4) === now.slice(0, 4) ? `${m}월` : `${month.slice(0, 4)}년 ${m}월`;
 }
 
+// V22.9.173: 되돌리는 말(단추·안내 글). 달을 넣는다 — 앞 카드나 다른 달의 답에서 눌러도 그사이 다른 달에 한 일을 되돌리지 않는다(달이 다르면 마지막 일이 무엇인지 알린다).
+// 일 년이 넘은 달은 ‘N월’ 로 가리킬 수 없어 달 없이 쓴다.
+function kakaoBulkUndoWordV229173(kind = "", month = "") {
+  const short = `${Number(month.slice(5, 7))}월`;
+  const head = parseKakaoSettlementMonthV229164(`${short} 정산`)?.month === month ? `${short} ` : "";
+  return `${head}${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
+}
+
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
 // V22.9.164 K7: month(‘YYYY-MM’)를 받으면 그 달로 계산한다(읽는 일은 이번 달과 같다 — 구성원·그 달 기록·나간 사람 이름). 없으면 이번 달.
 // V22.9.173: 정산 완료로 표시한 기록은 빼고 계산한다. 표시가 하나도 없는 달의 글은 예전과 같다. 표시를 못 읽으면 금액을 보이지 않는다(failed).
@@ -179,7 +187,7 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (!model.people.length || (!model.totalExpense && !model.refundTotal)) {
     if (split.states.size) {
       const head = split.done.length ? `${label} 지출 ${settledCountTextV229173(split.done)}은 모두 정산 완료예요.` : `${label}에는 새로 정산할 지출이 없어요.`;
-      return { ...state, text: [`📊 ${month} 정산`, head, ...changedLines, ...unknownPaidLines, ...(thisMonth ? ["새 지출을 기록하면 그 지출만 다음 정산에 들어가요."] : []), ...(canManage && split.done.length ? ["잘못 표시했으면 ‘정산 완료 되돌리기’를 보내 주세요."] : []), "", ...refundLines.map((line) => `※ ${line}`)].join("\n") };
+      return { ...state, text: [`📊 ${month} 정산`, head, ...changedLines, ...unknownPaidLines, ...(thisMonth ? ["새 지출을 기록하면 그 지출만 다음 정산에 들어가요."] : []), ...(canManage && split.done.length ? [`잘못 표시했으면 ‘${kakaoBulkUndoWordV229173("settle", month)}’를 보내 주세요.`] : []), "", ...refundLines.map((line) => `※ ${line}`)].join("\n") };
     }
     // D3(V22.9.58): 환급 미리보기 한계 문장은 빈 정산에도 남긴다(validate-d3-refund-guidance).
     // V22.9.164 K7: 다른 달은 ‘N월에는 정산할 지출이 없어요.’ — 지난 달에는 ‘기록이 쌓이면’ 이 맞지 않아 그 줄을 빼고, 이번 달은 예전 글 그대로다.
@@ -239,26 +247,27 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   return { ...state, text };
 }
 
-// V22.9.173: 그 달 정산에 쓰는 것(구성원·기록·정산 완료 표시)을 동시에 읽는다. 정산 답과 정산 완료·지출자 바꾸기의 확인 글(settle-commands-v229173.js)이 같은 값을 쓴다.
-// 표시를 못 읽으면 marks 가 null 이다 — 부르는 곳은 금액을 보이지도, 무엇을 바꾸지도 않는다. model(행) 은 그 행만 똑같이 나눈 계산이다.
+// V22.9.173: 그 달 정산에 쓰는 것(구성원·기록·정산 완료 표시)을 동시에 읽는다. 정산 답과 정산 완료·지출자 바꾸기(settle-commands-v229173.js — 물을 때와, 잠금 안에서 저장하기 전)가 같은 값을 쓴다.
+// 표시를 못 읽으면 marks·settled 가 null 이다 — 부르는 곳은 금액을 보이지도, 무엇을 바꾸지도 않는다. model(행) 은 그 행만 똑같이 나눈 계산이다.
 async function readKakaoSettlementMonthV229173(env, householdId = "", month = "") {
   // V22.9.79 D-5: 환불 연결 플래그가 켜지면 같은 달 환급 행까지 한 번에 읽고 연결한 환불을 정산에서 뺀다(꺼지면 예전 그대로).
   // 표가 없으면(DDL 적용 전) 연결 없이 예전 답장과 같다. 원래 지출 고르기는 웹 정산 화면에서만 한다.
   const refundOn = refundLinksEnabled(env);
-  const [members, monthRows, marks] = await Promise.all([
+  const [members, monthRows, settled] = await Promise.all([
     fetchHouseholdMembers(env, householdId),
     fetchAdminRows(env, { month, householdId, type: refundOn ? "all" : "expense" }),
-    readSettledMarksV229173(env, householdId, month).then((read) => read.marks, (err) => {
+    readSettledMarksV229173(env, householdId, month).catch((err) => {
       rememberOpsEvent({ kind: "settled_marks_read_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
       return null;
     }),
   ]);
+  const marks = settled?.marks || null;
   const expenses = refundOn ? monthRows.filter((row) => row.type === "expense") : monthRows;
   const refund = refundOn ? settledRefundStateV229173(await loadRefundLinkMonthState(env, { householdId, monthRows }), marks) : null;
   // V22.9.77 감사 B-5: 웹 정산과 같이 나간 사람의 이름을 읽어 ‘별명(나간 구성원)’으로 구분한다(명단에 없는 지출자가 없으면 읽지 않는다).
   const formerMembers = await fetchFormerSpenderMembers(env, refund ? refundSettlementSpenderRows(expenses, refund) : expenses, members);
   const model = (rows) => buildSettlementModel(rows, members, { formerMembers, ...(refund?.netting ? { refundNetting: refund.netting } : {}) });
-  return { members, formerMembers, expenses, refund, marks, split: splitSettledRowsV229173(expenses, marks, members), model };
+  return { members, formerMembers, expenses, refund, settled, marks, split: splitSettledRowsV229173(expenses, marks, members), model };
 }
 
 // V22.9.80 T-39: ‘얼마나 썼어’·‘얼마 나갔어’·‘돈 얼마나 나갔지’도 ‘얼마 썼어’와 같은 이번 달 요약 물음이다. 예전에는 요약 낱말(‘얼마 썼’)만 보아
@@ -402,8 +411,8 @@ export {
   isHelpCommand, isInputExampleCommand, isInviteCommand, isJoinCancelCommand,
   isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand, isOpenBuilderGuideCommand,
   isRecentCommand, isReserveGuideCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
-  kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164, kakaoSettlementParts,
-  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
-  parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
+  kakaoBulkUndoWordV229173, kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164,
+  kakaoSettlementParts, parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162,
+  parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
 };
 // @build:exports-end

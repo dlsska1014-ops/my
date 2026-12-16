@@ -366,6 +366,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   const first = await Promise.race([work, new Promise((resolve) => { deadlineTimer = setTimeout(() => resolve(null), Math.max(0, budgetMs - (Date.now() - requestStartedAt))); })]);
   if (deadlineTimer) clearTimeout(deadlineTimer);
   if (first) return first;
+  if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.lateV229173 = true; // V22.9.173: 이제 본 처리의 답을 볼 사람이 없다 — 되묻는 확인을 열지 않는다(settle-commands-v229173.js).
   ctx.waitUntil(work.then(() => {}, () => {}));
   abMonitorOutcome(env, "deferred", work); // V22.9.77(G-5): 뒤 작업이 끝나면 관제에 최종 결과 표본을 한 번 더 보낸다.
   rememberSkillEvent({ kind: "deferred", user_key: userKey, utterance: loggedUtteranceV229154, detail: `request_id=${requestId}; budget_ms=${budgetMs}` });
@@ -486,7 +487,7 @@ function isKakaoEditSessionBypassCommand(text = "") {
   // ‘내년’·‘금년’ 은 칸 이름 ‘내용’·‘금액’ 과 한 글자 차이라 오타 판정이 그 칸의 값으로 잡았다(‘혹시 내용을 … 바꾸는 건가요?’ 에 ‘네’ 하면 메모가
   // 바뀜). 칸 이름을 먼저 적은 말(‘내용 내년 1월 …’)은 해 말로 시작하지 않으므로 예전처럼 세션 값이다.
   if (isKakaoBudgetYearMonthCommand(t, { leading: true })) return true;
-  // V22.9.173: 지출자 한꺼번에 바꾸기·되돌리기와 그 확인 단추(‘11월 7건 바꾸기’)는 기록 하나를 고치는 창의 값이 아니다(‘지출자 준호로 바꿔줘’·‘바꾸기’ 는 예전처럼 창의 값이다).
+  // V22.9.173: 지출자 한꺼번에 바꾸기·되돌리기와 그 확인 단추(‘11월 민지→준호 바꾸기’)는 기록 하나를 고치는 창의 값이 아니다(‘지출자 준호로 바꿔줘’·‘바꾸기’ 는 예전처럼 창의 값이다).
   if (isKakaoSettleBulkOverEditV229173(text)) return true;
   if (!t || startsWithKakaoEditField(t) || /^\d+\s*번?$/.test(t)) return false;
   // V22.9.164 K8(AGY A5-3a): V22.9.162 분류 물음의 정확한 꼴(‘이번 달 외식’·‘외식 얼마 썼어’·‘식비 얼마 남았어’ — parseKakaoCategoryAskV229162)은 세션 값이

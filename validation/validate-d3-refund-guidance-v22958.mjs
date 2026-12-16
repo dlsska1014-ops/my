@@ -59,7 +59,8 @@ for(const [rel,names] of Object.entries(protection)){
 // (validate-v229158-treasurer-complete R 장면이 네 길의 결과 모름·성공·겹침·거절·읽기 실패를, validate-core-write-smoke 가 503 쓰기 뒤의 바쁨·시한 뒤 다시 하기를 본다).
 // V22.9.173 정산 완료 표시(사용자 요청 — 정산한 기록과 안 한 기록을 가린다): handleSettlementHistorySave 가 ‘정산 완료’ 표시가 없는 지출만 계산하고(표시를 못 읽으면 저장하지 않는다),
 // 이력을 저장한 같은 잠금에서 계산에 든 기록에 표시를 달게 그 지문을 새로 적었다. 지문이 달라진 제출은 그대로 거절하되 방금(5분) 같은 사람이 같은 지문으로 완료했으면
-// ‘이미 완료’ 로 알린다. 계산·지문·30건 자르기·이력 항목의 값·결과 모름 때 잠금을 남기는 일은 그대로다(validate-v229173-settled-bulk 가 본다).
+// ‘이미 완료’ 로 알린다. 기록·구성원 읽기도 잠금 안으로 옮겼다(Codex 검토 — 밖에서 읽고 잠금을 기다리면 그사이 바뀐 지출자·금액을 모르고 낡은 이력을 남긴다).
+// 계산·지문·30건 자르기·이력 항목의 값·결과 모름 때 잠금을 남기는 일은 그대로다(validate-v229173-settled-bulk 가 본다).
  for(const [name,hash]of Object.entries(names)){const node=ast.body.find(n=>n.id?.name===name);ok(!!node,"protected function exists "+name);eq(sha(source.slice(node.start,node.end)),hash,"V57 unchanged contract "+name);}
 }
 const renderer=readFileSync(new URL("../src/modules/my/analysis-page.js",import.meta.url),"utf8");
@@ -197,9 +198,9 @@ await withClock("2026-10-15",async()=>{
   eq(requests.filter(r=>r.method!=="GET").length,0,"preview persistent writes zero");deepEq(fx.db.transactions,original,"preview changes no original or income");
   for(const path of ["/settlement-summary","/split-summary","/meeting-settlement"]){const result=await page(fx,path+qs+"&mode="+mode);eq(result.status,200,"ordinary alias "+path+mode);ok(result.html.includes(notice),"ordinary result always explains limitation");const copy=result.html.match(/id="settlementCopy">([\s\S]*?)<\/div>/)[1];ok(copy.includes(notice)&&copy.includes("50,000원"),"copied area includes 50000 and limitation");ok(result.html.includes('name="confirmed" value="yes" required/> 참여자와 환급 미리보기 계산이 포함되지 않은 금액'),"completion checkbox describes unchanged ordinary amount");}
   const ordinary=await page(fx,"/settlement-summary"+qs+"&mode="+mode);const digest=ordinary.html.match(/name="preview_digest" value="([^"]+)"/)[1];const values={household_id:"house-home",month:"2026-10",mode,confirmed:"yes",preview_digest:digest};
-  const saved=await post(fx,"/my/settlement/save",values);ok(saved.location.includes("settlement_completed"),"ordinary completion succeeds after preview");
+  const saved=await post(fx,"/my/settlement/save",values);eq(new URL(saved.location,"https://qa.invalid").searchParams.get("msg"),"settlement_completed","ordinary completion succeeds after preview (marks written too, V22.9.173)");
   const history=JSON.parse(fx.db.accountbook_settings.find(r=>r.key==="settlement_history:house-home").value);eq(history.at(-1).total_expense,100000,"ordinary stored expense excludes income");eq(history.at(-1).transfers[0].amount,50000,"ordinary stored transfer stays 50000");ok(!("refundLinks" in history.at(-1)),"no new refund persistence field");
-  const duplicate=await post(fx,"/my/settlement/save",values);ok(duplicate.location.includes("settlement_already_completed"),"completion duplicate unchanged");eq(JSON.parse(fx.db.accountbook_settings.find(r=>r.key==="settlement_history:house-home").value).length,history.length,"duplicate adds no history");
+  const duplicate=await post(fx,"/my/settlement/save",values);eq(new URL(duplicate.location,"https://qa.invalid").searchParams.get("msg"),"settlement_already_completed","completion duplicate unchanged");eq(JSON.parse(fx.db.accountbook_settings.find(r=>r.key==="settlement_history:house-home").value).length,history.length,"duplicate adds no history");
   for(const location of [saved.location,duplicate.location,"/settlement-summary"+qs+"&err=settlement_save_failed"]){const result=await page(fx,location);ok(result.html.includes(notice)&&result.html.includes("50,000원"),"success/duplicate/error/history reentry keeps limitation and amount");}
   const blocked=await post(fx,"/my/settlement/refund-preview",{...values,expense_id:"expense",refund_id:"refund",recipient_user_id:recipient,amount:"40000"});eq(blocked.status,409,"completed preview blocked");ok(blocked.text.includes(notice),"completed-month response explains preview limitation");
  });

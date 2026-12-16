@@ -274,14 +274,12 @@ export const withoutSettledPartsV229173 = (html) => String(html || "")
   .replace(/<section class="card" id="settledStatus">[\s\S]*?<\/section>/, "")
   .replace('<span id="settlementComplete" style="scroll-margin-top:84px"></span>', "")
   .replace(/<p class="muted">저장하면 위 계산에 든 [\d,]+건에 ‘정산 완료’ 표시가 달려 다음 정산부터 빠져요\.<\/p>/, "");
-// V22.9.173: 카카오톡 ‘정산’ 답에 더한 것은 ‘… 정산 완료’ 단추 하나다(표시가 하나도 없는 달의 글은 그대로). 그 단추를 떼어 앞 판의 답 모양으로 되돌린 JSON 글 —
-// 단톡방은 단추가 붙으면 글 말풍선이 카드가 되므로 그 카드도 글 말풍선으로 되돌린다.
-export function withoutSettleButtonV229173(json) {
-  let data;
-  try { data = JSON.parse(json); } catch { return json; }
-  const template = data?.template;
-  if (!template) return json;
-  const settle = (button) => / 정산 완료$/.test(button?.messageText || "");
+// V22.9.173: 카카오톡 ‘정산’ 답에 더한 것은 ‘<달> 정산 완료’ 단추 하나다(표시가 하나도 없는 달의 글은 그대로). 부른 쪽이 정한 그 단추(word — 이름과 보내는 글이 모두 같고
+// 딱 하나여야 한다)를 떼어 앞 판의 답 모양으로 되돌린 JSON 글. 단톡방은 단추가 붙으면 글 말풍선이 카드가 되므로 그 카드도 글 말풍선으로 되돌린다.
+// 정산 답이 아닌 답에는 쓰지 않는다 — 거기에 이 단추가 붙었다면 앞 판의 값과 달라져야 한다.
+export function withoutSettleButtonV229173(json, word) {
+  const data = JSON.parse(json), template = data?.template || {};
+  const settle = (button) => button?.messageText === word && button?.label === word && button?.action === "message";
   let removed = 0;
   const keep = (buttons) => buttons.filter((button) => !settle(button) || !(removed += 1));
   if (Array.isArray(template.quickReplies)) {
@@ -291,9 +289,10 @@ export function withoutSettleButtonV229173(json) {
   template.outputs = (template.outputs || []).map((output) => {
     if (!output.textCard?.buttons?.some(settle)) return output;
     const buttons = keep(output.textCard.buttons);
-    return buttons.length ? { textCard: { ...output.textCard, buttons } } : output.textCard.title ? null : { simpleText: { text: output.textCard.description } };
-  }).filter(Boolean);
-  return removed ? JSON.stringify(data) : json;
+    return buttons.length || output.textCard.title ? { textCard: { ...output.textCard, buttons } } : { simpleText: { text: output.textCard.description } };
+  });
+  if (removed !== 1) throw new Error(`‘${word}’ 단추가 ${removed}개다(하나여야 한다)`);
+  return JSON.stringify(data);
 }
 // 요약 카드 한 칸의 값(‘지출’·‘돌아온 돈’·‘수입’·‘앞으로 나갈 돈’): 금액은 ‘650,000원’, 못 읽은 값은 ‘확인 불가’, 그 칸이 없으면 "".
 export function homeSummaryCell(html, label) {

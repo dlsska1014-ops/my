@@ -277,10 +277,15 @@ const BASE_PINS_CATEGORIES_ABSENT = {
   "카카오 방 점심 12000원": "200||16|584|06dec1c9c8b67682",
 };
 const EXPECTED_BASE_PINS = process.env.AB_QA_CATEGORIES_ABSENT === "1" ? { ...BASE_PINS, ...BASE_PINS_CATEGORIES_ABSENT } : BASE_PINS;
-const pinNorm = (text) => withoutSettleButtonV229173(withoutSettledPartsV229173(norm(text))).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREASURER-SETTLE)/g, "V22.9.…");
+const pinNorm = (text) => norm(text).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREASURER-SETTLE)/g, "V22.9.…");
+// V22.9.173 이 더한 조각은 그 조각이 있어야 하는 장면에서만 걷는다 — 정산 화면의 세 조각(settledPage), 카카오 ‘정산’ 답의 [이번 달 정산 완료] 단추 하나(settleReply).
+// 다른 화면이나 요약·도움말·기록 답에 붙으면 앞 판의 값과 달라져 잡힌다. 그 단추를 보내면 무엇을 하는지는 validate-v229173-settled-bulk 의 K-1 이 본다.
+const settledPage = (text) => withoutSettledPartsV229173(text);
+const SETTLE_ASKS = new Set(["정산", "이번 달 정산", "11월 정산"]);
+const settleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(text, "이번 달 정산 완료") : undefined;
 const sha16 = (text) => createHash("sha256").update(String(text)).digest("hex").slice(0, 16);
 const byteLen = (text) => Buffer.byteLength(String(text), "utf8");
-const pinOf = (r) => { const body = pinNorm(r.text); return `${r.status}|${r.location}|${r.calls.length}|${byteLen(body)}|${sha16(body)}`; };
+const pinOf = (r, strip = (text) => text) => { const body = pinNorm(strip(r.text)); return `${r.status}|${r.location}|${r.calls.length}|${byteLen(body)}|${sha16(body)}`; };
 // 카카오 스킬 응답 전체(상태 + JSON 본문 — 말풍선·카드·단추·바로답 모두). lib 의 skill() 은 글만 돌려준다.
 async function skillRaw(fx, utterance, { user = "kakao_login:2265", groupKey = "" } = {}) {
   resetIsolateState();
@@ -318,10 +323,10 @@ async function basePinRecords({ switchValue = null, parts = ["pages", "others", 
       ["/meeting-settlement", "/meeting-settlement?household_id=house-home&month=2026-07", fx.cookie],
       // 재검토 R2-8: 지금 정산 화면의 가계부 기억(빈 household_id 먼저 + 기억 쿠키 — 기억한 가계부로 연다)은 바탕 그대로다. 총무 화면만 되풀이를 범위 오류로 본다.
       ["household_id 두 번·기억", "/settlement-summary?household_id=&household_id=house-trip&month=2026-07", `${fx.cookie}; ab_hh=house-home`],
-    ]) out[`화면 ${label}`] = pinOf(await traced(() => get(fx, p, cookie)));
+    ]) out[`화면 ${label}`] = pinOf(await traced(() => get(fx, p, cookie)), settledPage);
     setRow(fx, "settlement_history:house-home", PIN_HISTORY);
-    out["화면 정산 이력 있음"] = pinOf(await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie)));
-    out["화면 정산 이력 읽기 실패"] = pinOf(await failing(historyRead, () => traced(() => get(fx, `${S}&month=2026-07`, fx.cookie))));
+    out["화면 정산 이력 있음"] = pinOf(await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie)), settledPage);
+    out["화면 정산 이력 읽기 실패"] = pinOf(await failing(historyRead, () => traced(() => get(fx, `${S}&month=2026-07`, fx.cookie))), settledPage);
   }));
   if (parts.includes("others")) await withClock("2026-11-20", () => fixture(async (fx) => {
     prepare(fx);
@@ -340,7 +345,7 @@ async function basePinRecords({ switchValue = null, parts = ["pages", "others", 
       prepare(fx);
       const have = fx.db.transactions.filter((row) => row.household_id === "house-home" && row.type === "expense" && String(row.transaction_date).startsWith("2026-07")).length;
       for (let i = have; i < 44001; i += 1) addTx(fx, "house-home", "user-bin", `2026-07-${String(1 + (i % 28)).padStart(2, "0")}`, 1000 + (i % 7), "지출", { id: `tx-pin-${String(i).padStart(6, "0")}` });
-      out["화면 지출 44,001건"] = pinOf(await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie)));
+      out["화면 지출 44,001건"] = pinOf(await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie)), settledPage);
     }));
     // 나간 지출자 4,000명(명단에 없고 사용자 줄에 이름이 있다) — 바탕은 이름 조회로 몫을 다 쓰고 모두 이름으로 보인다. 예전 판은 몫이 모자라 ‘이전 구성원 N’.
     await withClock("2026-11-20", () => fixture(async (fx) => {
@@ -350,16 +355,16 @@ async function basePinRecords({ switchValue = null, parts = ["pages", "others", 
         fx.db.users.push({ id, kakao_user_key: `kakao_login:${id}`, nickname: `나간사람${i}`, created_at: "2026-01-01T00:00:00.000Z" });
         addTx(fx, "house-home", id, `2026-07-${String(1 + (i % 28)).padStart(2, "0")}`, 1000, "지출", { id: `tx-pin-former-${String(i).padStart(5, "0")}` });
       }
-      out["화면 나간 지출자 4,000명"] = pinOf(await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie)));
+      out["화면 나간 지출자 4,000명"] = pinOf(await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie)), settledPage);
     }));
   }
   if (parts.includes("kakao")) await withClock("2026-11-20", () => fixture(async (fx) => {
     prepare(fx);
     fx.db.transactions.push({ id: "tx-v229157-pin-kakao", household_id: "house-home", user_id: "user-bin", transaction_date: "2026-11-14", type: "expense", amount: 240000, category: "숙박", memo: "MT 숙소", payment_method: "카드", source: "web", raw_text: "MT 숙소 24만원", created_at: "2026-11-14T01:00:00.000Z" });
     setRow(fx, "kakao_selected_household_v2251:user-bin", "house-home");
-    for (const u of PIN_ONE) out[`카카오 1:1 ${u}`] = pinOf(await traced(() => skillRaw(fx, u)));
+    for (const u of PIN_ONE) out[`카카오 1:1 ${u}`] = pinOf(await traced(() => skillRaw(fx, u)), settleReply(u));
     out["카카오 방 연결"] = pinOf(await traced(() => skillRaw(fx, "단톡방 연결 HOME2265", { groupKey: PIN_ROOM })));
-    for (const u of PIN_GROUP) out[`카카오 방 ${u}`] = pinOf(await traced(() => skillRaw(fx, u, { groupKey: PIN_ROOM })));
+    for (const u of PIN_GROUP) out[`카카오 방 ${u}`] = pinOf(await traced(() => skillRaw(fx, u, { groupKey: PIN_ROOM })), settleReply(u));
   }));
   return out;
 }

@@ -26,8 +26,8 @@ import {
   refundSettlementNetting,
 } from "../domain/refund-links.js";
 import {
-  readSettledMarksV229173, settledRefundMarkRowsV229173, settledRefundStateV229173,
-  splitSettledRowsV229173,
+  readBulkUndoTextV229173, readSettledMarksV229173, refundMarkIdV229173,
+  settledRefundMarkRowsV229173, settledRefundStateV229173, splitSettledRowsV229173,
 } from "./settled-marks-v229173.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import {
@@ -240,7 +240,7 @@ function renderRefundLinkFlash(url) {
 }
 
 // 정산 화면의 ‘환불·환급’ 구역. 연결한 환불, 확인 대상(원래 지출 고르기·수입으로 두기), 수입으로 둔 환급을 보여 준다.
-function renderSettlementRefundSection({ state = {}, month = "", householdId = "", canManage = false, completed = false, members = [] }) {
+function renderSettlementRefundSection({ state = {}, month = "", householdId = "", canManage = false, completed = false, members = [], marks = null }) {
   const head = `<section class="card" id="refund-links"><h2>환불·환급</h2>`;
   if (!state.available) return `${head}<p class="note">환불 연결 기능을 아직 쓸 수 없어 환급은 이 정산에서 빼지 않았어요. 준비가 끝나면 이곳에서 원래 지출을 고를 수 있어요.</p></section>`;
   if (!safeArray(state.refundRows).length) return `${head}<p class="note">이 달에는 분류가 ‘환급’인 수입이 없어요. 환불을 ‘환급’ 수입으로 기록하면 이곳에서 원래 지출과 연결해 정산과 지출 합계에서 뺄 수 있어요.</p></section>`;
@@ -257,8 +257,9 @@ function renderSettlementRefundSection({ state = {}, month = "", householdId = "
     const expenseText = expense
       ? `${refundShortDate(expense.transaction_date)} ${refundRowLabel(expense, "지출")} ${numberWithCommas(expense.amount)}원(${expense.category || "분류 없음"})`
       : "원래 지출";
-    const text = `${refundShortDate(refund.transaction_date)} ${refundRowLabel(refund, "환급")} ${numberWithCommas(link.amount)}원 → ${expenseText}에서 뺐어요`;
-    const action = editable ? button("/my/settlement/refund-unlink", `<input type="hidden" name="link_id" value="${escapeHtml(link.id)}"/><input type="hidden" name="amount" value="${escapeHtml(link.amount)}"/>`, "연결 풀기") : "";
+    const settled = !!marks?.has(refundMarkIdV229173(link)); // V22.9.173: 이미 정산한 연결 — 풀어서 다른 지출에 이으면 같은 환불이 두 번 빠진다.
+    const text = `${refundShortDate(refund.transaction_date)} ${refundRowLabel(refund, "환급")} ${numberWithCommas(link.amount)}원 → ${expenseText}에서 뺐어요${settled ? " · 정산 완료" : ""}`;
+    const action = editable && !settled ? button("/my/settlement/refund-unlink", `<input type="hidden" name="link_id" value="${escapeHtml(link.id)}"/><input type="hidden" name="amount" value="${escapeHtml(link.amount)}"/>`, "연결 풀기") : "";
     return item(`<span>${escapeHtml(text)}</span>${action ? `<div>${action}</div>` : ""}`);
   });
   const reviewItems = safeArray(state.review).filter((entry) => entry.needsReview).map((entry) => {
@@ -286,13 +287,14 @@ function renderSettlementRefundSection({ state = {}, month = "", householdId = "
 }
 
 // 정산 화면에 넣을 조각을 한 번에 만든다(settlement-ops-pages.js 의 화면 틀은 그대로 두고 값만 바꾼다).
-function settlementRefundPageParts({ state = {}, model = {}, month = "", householdId = "", canManage = false, history = [], members = [], url }) {
+// V22.9.173: state 는 이 달의 연결 모두(목록), counted 는 이미 정산한 연결을 뺀 것(이 정산에서 실제로 뺀 금액 — 안내 문장)이다.
+function settlementRefundPageParts({ state = {}, counted = state, marks = null, model = {}, month = "", householdId = "", canManage = false, history = [], members = [], url }) {
   const completed = settlementMonthCompleted(history, month);
   return {
-    notice: settlementRefundNotice(state),
+    notice: settlementRefundNotice(counted),
     linkHtml: state.available ? `<a href="#refund-links">환불·환급 연결 확인</a>` : "",
     confirmText: state.available ? "참여자와 연결한 환불을 뺀 금액을 확인했고 완료 이력으로 저장합니다." : "",
-    sectionHtml: renderSettlementRefundSection({ state, month, householdId, canManage, completed, members }),
+    sectionHtml: renderSettlementRefundSection({ state, month, householdId, canManage, completed, members, marks }),
     metricHtml: model.refundTotal ? `<div class="metric"><span>뺀 환불</span><b>${numberWithCommas(model.refundTotal)}원</b></div>` : "",
     flashHtml: url ? renderRefundLinkFlash(url) : "",
   };
@@ -436,6 +438,7 @@ async function handleRefundUnlinkPost(request, env) {
     const refundMonth = String(refund.transaction_date || "").slice(0, 7);
     await withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
       await assertRefundMonthOpen(env, householdId, refundMonth);
+      if ((await readSettledMarksV229173(env, householdId, refundMonth)).marks.has(refundMarkIdV229173(link))) throw new Error("refund_link_settled");
       assertFresh();
       await supabase(env, "/rest/v1/rpc/accountbook_unlink_refund_v22979", {
         method: "POST",
@@ -585,11 +588,12 @@ async function handleSettlementHistorySaveV22979(request, env) {
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
       // V22.9.158: 이력은 버전 확인으로 읽는다(깨진 응답은 던진다) — 아래 쓰기가 읽은 버전 그대로일 때만 고친다(settlement-ops-pages.js).
       // V22.9.173: 이미 정산 완료로 표시한 지출·환급은 빼고 계산한다(플래그 꺼짐 저장과 같은 규칙).
-      const [monthRows, members, historyRead, settledNow] = await Promise.all([
+      const [monthRows, members, historyRead, settledNow, undoNow] = await Promise.all([
         fetchAdminRows(env, { month, householdId: selected.id, type: "all" }),
         fetchHouseholdMembers(env, selected.id),
         readSettlementHistoryV229158(env, settlementHistoryKey(selected.id)),
         readSettledMarksV229173(env, selected.id, month),
+        readBulkUndoTextV229173(env, selected.id, userId),
       ]);
       const expenseRows = monthRows.filter((row) => row.type === "expense");
       const rows = splitSettledRowsV229173(expenseRows, settledNow.marks, members).open;
@@ -600,12 +604,12 @@ async function handleSettlementHistorySaveV22979(request, env) {
       const model = buildSettlementModel(rows, members, { mode, ...conditions, formerMembers, ...(refund.netting ? { refundNetting: refund.netting } : {}) });
       const digest = await settlementRefundDigest({ month, mode, conditions, rows, links: refund.links, members });
       if (submittedDigest && submittedDigest !== digest) return settlementJustCompletedV229173(parseJsonSetting(historyRead.value, []), { month, mode, userId, digest: submittedDigest }) ? "duplicate" : "changed";
-      if (expenseRows.length && !model.itemCount && !refund.links.length) return "nothing_open";
+      if (expenseRows.length && !model.itemCount && !refund.links.length) return !submittedDigest && settlementJustCompletedV229173(parseJsonSetting(historyRead.value, []), { month, mode, userId }) ? "duplicate" : "nothing_open";
       // V22.9.148(Codex 3차 검토): 이 판 전 지문은 비교할 이력이 있을 때만 만든다(settlementDuplicateCompletionV229148).
       const legacyDigest = () => settlementRefundDigest({ month, mode, conditions, rows, links: refund.links, members, allocationFormula: false });
       const history = parseJsonArraySettingStrict(historyRead.value, "settlement_history_json_invalid");
       const duplicate = await settlementDuplicateCompletionV229148(history, { month, mode, note, userId, model, digest, legacyDigest });
-      const mark = () => markSettlementRowsV229173(env, { householdId: selected.id, month, rows, refundRows: settledRefundMarkRowsV229173(refund), members, userId, read: settledNow, assertFresh });
+      const mark = () => markSettlementRowsV229173(env, { householdId: selected.id, month, rows, refundRows: settledRefundMarkRowsV229173(refund), monthRows: expenseRows, members, userId, read: settledNow, undoBefore: undoNow, assertFresh });
       if (duplicate) return await mark() || "duplicate";
       const linked = refund.links.length > 0;
       history.push({
@@ -635,8 +639,7 @@ async function handleSettlementHistorySaveV22979(request, env) {
       await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), historyRead, settlementHistoryForSave(history));
       return await mark() || "saved";
     }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
-    if (outcome === "changed" || outcome === "nothing_open") return redirectResponse(`${backTo}&err=settlement_${outcome}`);
-    return redirectResponse(`${backTo}&msg=${SETTLEMENT_SAVED_MSG_V229173[outcome]}`);
+    return redirectResponse(`${backTo}&${SETTLEMENT_SAVED_MSG_V229173[outcome] ? `msg=${SETTLEMENT_SAVED_MSG_V229173[outcome]}` : `err=settlement_${outcome}`}`);
   } catch (err) {
     rememberOpsEvent({ kind: "settlement_history_save_failed", severity: "warn", path: "/my/settlement/save", method: "POST", detail: safeError(err) });
     if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(`${backTo}&err=settlement_busy`);
