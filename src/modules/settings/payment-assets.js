@@ -10,7 +10,9 @@ import {
 } from "../runtime/leases.js";
 import { redirectResponse } from "../runtime/http.js";
 import { randomEntityId, verifyAdminSession } from "../auth/crypto-admin-session.js";
-import { fetchCustomCategories, normalizeCategoryKeywords } from "./categories-keywords.js";
+import {
+  fetchCustomCategories, normalizeCategoryKeywords, userCategoryNameKnownV229171,
+} from "./categories-keywords.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { verifyUserSession } from "../auth/user-session.js";
@@ -481,19 +483,39 @@ function customCategoryPaymentWordOnlyV229165(rawText = "", key = "") {
   for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) if (!pay.instrument.test(raw.slice(at + key.length))) return false;
   return true;
 }
+// V22.9.171(Codex 처음 검토 P1-1·P1-2·P1-3): 사용자 분류 — 분류 표·설정 목록의 분류(웹 ‘내 분류’ 로 더한 것·예산 저장이 넣은 것). 기본 분류 카드 줄(default_keyword_)과
+// 키워드 카드 줄(keyword_card_)은 아니다. 사용자 분류의 *이름* 은 기록 글(원문·메모)에 온전한 낱말(또는 비·값·료·세 꼴)로 적혔을 때만 맞힌다 — 2단계(기본 분류 이름·원문의
+// 부분 일치)에는 쓰지 않는다. 예전에는 예산 저장이 넣은 ‘카페’ 가 기본 분류 ‘카페/간식’ 의 쿠키·빵을, ‘교’ 가 교통·교육/학습을 가져갔다. 키워드는 예전 그대로다.
+// 같은 길이로 겨루면 사용자 분류 이름이 키워드를 이긴다 — 분류 이름을 그대로 적은 기록은 그 분류다(카카오·웹이 분류 목록을 늘어놓는 차례와 상관없이 같은 답).
+// 이름이 아는 분류(기본 분류·분류 규칙·카톡 기본 목록 등 — 이 판의 ‘내 분류’·예산 저장이 만들지 못하는 이름)인 줄도 사용자 분류로 보지 않는다: 관리자 화면 ‘분류 추가’ 가
+// 만든 ‘외식’ 같은 줄과 분류 표의 기본 분류 줄은 예전처럼 기본 분류 카드와 같게 겨룬다(바탕 그대로). 한 요청 안에서 같은 줄을 여러 번 보므로 줄마다 한 번만 정한다.
+const customCategoryUserRowSeenV229171 = new WeakMap();
+function customCategoryUserRowV229171(c) {
+  if (!c || typeof c !== "object") return false;
+  if (customCategoryUserRowSeenV229171.has(c)) return customCategoryUserRowSeenV229171.get(c);
+  const id = String(c.id || ""), storage = String(c.storage || "");
+  const user = !id.startsWith("default_keyword_") && !id.startsWith("keyword_card_") && !["default_keyword", "keyword_card", "default"].includes(storage) && !userCategoryNameKnownV229171(String(c.name || ""));
+  customCategoryUserRowSeenV229171.set(c, user);
+  return user;
+}
 function inferCustomCategoryLongestV229162(text = "", type = "expense", categories = [], { wholeWord = false, costWord = false, skip = null } = {}) {
   const raw = normalizeText(text).toLowerCase();
   if (!raw) return "";
+  const explicit = wholeWord || costWord;
   let best = null;
   for (const c of safeArray(categories)) {
     if (!c?.name || (c.type || "expense") !== type) continue;
-    for (const term of [...normalizeCategoryKeywords(c.keywords || ""), c.name]) {
+    const userRow = customCategoryUserRowV229171(c);
+    const terms = normalizeCategoryKeywords(c.keywords || "").map((term) => [term, false]);
+    if (explicit || !userRow) terms.push([c.name, userRow]);
+    for (const [term, userName] of terms) {
       const key = normalizeText(term).toLowerCase();
-      if (!key || !raw.includes(key) || (best && key.length <= best.key.length)) continue;
+      if (!key || !raw.includes(key)) continue;
+      if (best && (key.length < best.key.length || (key.length === best.key.length && !(userName && !best.userName)))) continue;
       if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
       if (costWord && !customCategoryCostWordAtV229165(raw, key)) continue;
       if (skip && skip(key)) continue;
-      best = { name: c.name, key };
+      best = { name: c.name, key, userName };
     }
   }
   return best ? best.name : "";
@@ -527,12 +549,20 @@ function expenseTaughtIncomeNounV229166(p, categories) {
   const memo = normalizeText(p.memo || "").toLowerCase().replace(re.nth, "");
   const noun = re.noun.exec(memo);
   if (!noun) return false;
-  const taught = (type) => safeArray(categories).some((c) => c?.name && (c.type || "expense") === type && [...normalizeCategoryKeywords(c.keywords || ""), c.name].some((term) => {
-    const key = normalizeText(term).toLowerCase();
-    if (!key) return false;
-    for (let at = memo.indexOf(key); at >= 0; at = memo.indexOf(key, at + 1)) if (at + key.length > noun.index) return true;
-    return false;
-  }));
+  // V22.9.171(Codex 처음 검토 P1-1): 지출 쪽 사용자 분류의 *이름* 은 분류기(inferCustomCategoryLongestV229162)처럼 메모에 온전한 낱말(또는 비·값·료·세 꼴)로 적혔을 때만
+  // 가르친 낱말로 본다 — 예산 저장이 넣은 지출 분류 ‘지원금’·‘급’ 이 ‘재난지원금 250000’·‘특별성과급 4000000’ 을 부분 글자로 지출로 뒤집었다. 이름을 그대로 적은 글(‘알바 80000’)은
+  // V22.9.166 처럼 그 지출 분류다(둘이 어긋나면 ‘주말알바’ 가 지출로 뒤집힌 뒤 분류를 찾지 못해 기타지출이 된다). 키워드·수입 쪽은 예전 그대로.
+  const taught = (type) => safeArray(categories).some((c) => {
+    if (!c?.name || (c.type || "expense") !== type) return false;
+    const explicitName = type === "expense" && customCategoryUserRowV229171(c);
+    return [...normalizeCategoryKeywords(c.keywords || "").map((term) => [term, false]), [c.name, explicitName]].some(([term, explicitOnly]) => {
+      const key = normalizeText(term).toLowerCase();
+      if (!key) return false;
+      if (explicitOnly && !customCategoryWholeWordV229162(memo, key) && !customCategoryCostWordAtV229165(memo, key)) return false;
+      for (let at = memo.indexOf(key); at >= 0; at = memo.indexOf(key, at + 1)) if (at + key.length > noun.index) return true;
+      return false;
+    });
+  });
   return taught("expense") && !taught("income");
 }
 

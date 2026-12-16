@@ -6,7 +6,7 @@ import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import { safeAdminReturnPath, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { MAX_TRANSACTION_AMOUNT, resolveTransactionAccess } from "./transactions-households.js";
 import {
-  fetchCustomCategories, userCategoryNameKnownV229171, userCategoryRowsV229171,
+  fetchCustomCategories, userCategoryBudgetNoteV229171, userCategoryRowsV229171,
 } from "../settings/categories-keywords.js";
 import {
   attachSpenderNames, fetchAdminHouseholds, fetchAdminRows, fetchHouseholdMembers,
@@ -57,7 +57,6 @@ import { addMonthsYm, viewedMonthLabel } from "../domain/analytics.js";
 import { mergedOptions } from "../kakao/reply-texts.js";
 import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { supabase } from "../data/supabase-client.js";
-import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, nextMonthStart, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -143,9 +142,9 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   // V22.9.171 C-1: 이름 추천 목록에 사용자 지출 분류도 넣는다(defaultExpenseBudgetNames 는 기본 분류 24개에서 잘려 사용자 분류가 들지 않았다).
   const userExpenseNamesV229171 = userCategoryRowsV229171(customCategories).filter((c) => c.type !== "income").map((c) => String(c.name || ""));
   const categoryNames = mergedOptions(defaultExpenseBudgetNames(customCategories), userExpenseNamesV229171);
-  // V22.9.171 C-1: 아는 분류도 사용자 분류도 아닌 한도 줄 — 기록이 들 수 없는 이름(사용자 분류를 읽지 못했으면 말하지 않는다).
-  const userNameKeysV229171 = new Set(userCategoryRowsV229171(customCategories).map((c) => normalizeText(String(c.name || ""))));
-  const unregisteredV229171 = !customNoteV229171.failed ? expensePlans.map((row) => String(row.name || "")).filter((name) => name && !userCategoryNameKnownV229171(name) && !userNameKeysV229171.has(normalizeText(name))) : [];
+  // V22.9.171 C-1: 아는 분류도 사용자 지출 분류도 아닌 한도 줄 — 기록이 들 수 없는 이름. 다음 저장이 넣을 수 있는 이름·이름 꼴 때문에 넣을 수 없는 이름·수입 분류와 같은
+  // 이름으로 나누고 남은 자리를 본다(Codex 처음 검토 P2 — 예전 글은 넣을 수 없는 이름·30개가 찬 때에도 ‘다시 저장하면 들어간다’ 고 했다). 사용자 분류를 읽지 못했으면 말하지 않는다.
+  const unregisteredV229171 = !customNoteV229171.failed ? userCategoryBudgetNoteV229171(expensePlans.map((row) => String(row.name || "")), customCategories) : null;
   // V22.9.151 예산 화면 개편(‘이번 달 계획’): 보기는 목록, 고치기는 접어 둔 편집기 하나. 값은 모두 위 center(budgetCenterSummary)에서 온다 —
   // 그리기 조각은 admin/budget-plan-render-v229151.js, 화면 CSS 는 1년 캐시 자산(assets/ledger-kit-css-v229151.js).
   // 편집기의 칸 이름·행 상자(#incomeRows·#expenseRows)·추가 단추([data-add])·미리보기 표식은 저장 스크립트(/assets/accountbook-budget-preview-…js)가
@@ -199,7 +198,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   const flashHtml = (msg ? `<p class="k2Flash" role="status">${budgetPlanMessage(msg) || escapeHtml(householdPageMessage(msg))}</p>` : "")
     + (err ? `<p class="k2Flash is-error" role="alert">${budgetPlanMessage(err) || escapeHtml(householdPageMessage(err))}</p>` : "");
   const heroHtml = renderBudgetPlanHeroV229151({ center, monthLabel: budgetMonthLabel, elapsedRate, refundNote: budgetRefundNote, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed) });
-  const catsHtml = renderBudgetPlanCatsV229151({ center, expensePlans, legacyTotal, canEdit, monthLabel: budgetMonthLabel, totalFormHtml, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed), outside: budgetPlanOutsideV229151({ rows, center, refundDeductions: refund.entries || [] }), unregistered: unregisteredV229171, categoryHref: `/keyword-guide?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}#myCategories` });
+  const catsHtml = renderBudgetPlanCatsV229151({ center, expensePlans, legacyTotal, canEdit, monthLabel: budgetMonthLabel, totalFormHtml, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed), outside: budgetPlanOutsideV229151({ rows, center, refundDeductions: refund.entries || [] }), unregistered: unregisteredV229171, categoryHref: roleCanEdit ? `/keyword-guide?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}#myCategories` : "" });
   const incomeHtml = renderBudgetPlanIncomeV229151({ center, incomePlans, monthLabel: budgetMonthLabel, canEdit, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed) });
   const recurringHtml = renderBudgetPlanRecurringV229151({ summary: recurringRules ? recurringSummary(recurringRules) : null, href: `/reserve-plans?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}` });
   const helpHtml = `<details class="k2Card pl2Help calculationHelp"><summary>계산 기준 보기</summary><p>실제 수입 = 수입 거래 합계 · 예상 수입 = 수입 종류별 계획 합계 · 전체 지출 예산 = 지출 분류별 한도 합계(분류별 한도가 없으면 전체 예산 한 줄) · 남은 예산 = 전체 지출 예산 - 예산에 드는 지출입니다. 상위·하위 분류의 사용액은 겹칠 수 있으며 전체 사용액은 거래마다 한 번만 셉니다.</p></details>`;

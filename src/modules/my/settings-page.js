@@ -8,9 +8,9 @@ import {
   MAX_TRANSACTION_AMOUNT, normalizeTransactionType, readOptionalFormAmount,
 } from "../admin/transactions-households.js";
 import {
-  addUserCategoryV229171, deleteUserCategoryV229171, fetchCategoryKeywordMap,
-  keywordEditorCardKeywords, normalizeCategoryKeywords, sameKeywordList, saveCategoryKeywordMap,
-  setCategoryKeywords,
+  addUserCategoryV229171, deleteUserCategoryV229171, keywordEditorCardKeywords,
+  keywordEditorNameAllowedV229171, normalizeCategoryKeywords, readUserCategoryStoreV229171,
+  sameKeywordList, saveCategoryKeywordMap, setCategoryKeywords, userCategoryTypeHintsV229171,
 } from "../settings/categories-keywords.js";
 import { fetchAdminRows, fetchAdminRowsRange } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -154,6 +154,8 @@ async function handleMyUserCategoryChangeV229171(request, env, action = "add") {
   const form = await request.formData();
   const householdId = String(form.get("household_id") || "").trim();
   const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
+  // Codex 처음 검토 P1-10: 가계부 번호가 빈 요청은 받지 않는다 — 고르기 규칙(getMySelectedHousehold)이 첫 가계부를 골라, 다른 가계부에 분류가 들어갔다(예산 일괄 저장과 같게).
+  if (!householdId) return redirectResponse("/my?err=no_household");
   const { selected } = await getMySelectedHousehold(env, userId, householdId);
   if (!selected) return redirectResponse("/my?err=no_household");
   const back = (extra) => redirectResponse(`${keywordEditorLocation("guide", month, selected.id, extra)}#myCategories`);
@@ -168,7 +170,8 @@ async function handleMyUserCategoryChangeV229171(request, env, action = "add") {
   } catch (err) {
     const detail = safeError(err);
     rememberOpsEvent({ kind: action === "delete" ? "my_user_category_delete_failed" : "my_user_category_add_failed", severity: "warn", path: action === "delete" ? "/my/categories/delete" : "/my/categories/add", method: "POST", detail });
-    return back({ err: /settings_rmw_busy/.test(detail) ? "category_busy" : "category_save_failed" });
+    // Codex 처음 검토 P2: 쓰기 요청은 갔는데 답을 받지 못한 실패는 ‘그대로입니다’ 라고 하지 않는다(목록부터 확인하게).
+    return back({ err: /settings_rmw_busy/.test(detail) ? "category_busy" : isUncertainStorageWrite(err) ? "category_change_unknown" : "category_save_failed" });
   }
 }
 function handleMyUserCategoryAddV229171(request, env) { return handleMyUserCategoryChangeV229171(request, env, "add"); }
@@ -194,7 +197,11 @@ async function handleMyCategoryKeywordsBulkSave(request, env) {
   try {
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
       // V22.9.26: strict 읽기 — 읽기 실패를 빈 값으로 보면 기존 키워드가 모두 사라진다.
-      const map = await fetchCategoryKeywordMap(env, selected.id, { strict: true });
+      // V22.9.171(Codex 처음 검토 P1-4): 키워드 표와 함께 지금 분류 목록도 같은 잠금 안에서 엄격하게 읽는다(설정은 같은 한 번 — 두 줄을 함께, 분류 표는 없으면 기억).
+      // 화면을 연 뒤 지운 사용자 분류의 카드는 받지 않고(겹침으로 센다), 사용자 분류 카드는 그 분류의 구분 키에 쓴다.
+      const store = await readUserCategoryStoreV229171(env, selected.id);
+      const map = store.keywordMap;
+      const hints = userCategoryTypeHintsV229171(store.categories);
       let changed = 0;
       let conflicts = 0;
       for (let i = 0; i < names.length; i++) {
@@ -203,7 +210,8 @@ async function handleMyCategoryKeywordsBulkSave(request, env) {
         const next = normalizeCategoryKeywords(keywords[i] || "");
         const orig = normalizeCategoryKeywords(origs[i] || "");
         if (sameKeywordList(next, orig)) continue;
-        const current = keywordEditorCardKeywords(name, map);
+        if (!keywordEditorNameAllowedV229171(name, map, store.categories)) { conflicts += 1; continue; }
+        const current = keywordEditorCardKeywords(name, map, hints.get(name) || "");
         // 화면을 연 뒤 다른 곳에서 이 분류를 바꿨다면 덮어쓰지 않는다.
         if (!sameKeywordList(current.keywords, orig)) { conflicts += 1; continue; }
         map[current.key] = next;

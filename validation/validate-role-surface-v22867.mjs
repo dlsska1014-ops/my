@@ -12,7 +12,8 @@ ok(/const APP_VERSION = "V\d+\.\d+\.\d+[-A-Z0-9]*"/.test(source), "runtime expos
 
 // 1. 키워드 편집기가 권한 플래그를 받는지 소스에서 확인한다.
 ok(/function renderKeywordBulkEditor\(\{.*writable = true.*returnTo/.test(source), "keyword editor accepts a writable flag");
-ok(/function keywordEditorCard\(name = "", keywordMap = \{\}, initiallyOpen = false, writable = true\)/.test(source), "keyword card accepts a writable flag");
+// V22.9.171: 카드는 사용자 분류의 구분(typeHint)도 받는다 — 쓰기 플래그 자리는 그대로.
+ok(/function keywordEditorCard\(name = "", keywordMap = \{\}, initiallyOpen = false, writable = true(?:, typeHint = "")?\)/.test(source), "keyword card accepts a writable flag");
 ok(source.includes("function keywordEditorLocation("), "keyword editor has its own return-location helper");
 ok(source.includes(".kwReadOnly .kwRemove{display:none!important}"), "read-only keyword chips hide their delete control");
 ok(source.includes(".kwAddRow[hidden]{display:none}"), "hidden keyword add rows really collapse");
