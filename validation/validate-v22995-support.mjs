@@ -183,13 +183,24 @@ await withClock(TODAY, () => fixture(async (fx) => {
     putSetting(fx, "cursor:v1:user:user-bin", "off");
     const off = await page(fx, MENU);
     ok(off.html.includes("마우스 따라오는 표시") && !/name="cursor" value="on" checked/.test(off.html), "4-d 마우스 표시 꺼짐 설정은 그대로 읽는다");
-    // 화면이 함께 읽는 설정(마우스 표시·구성원 별명)을 못 읽어도 예전처럼 기본값으로 그린다.
-    const restore = intercept(({ url, method }) => (method === "GET" && url.pathname.endsWith("/accountbook_settings") && /cursor:v1:|member_alias/.test(decodeURIComponent(url.search)) ? failure(503) : null));
+    // 화면이 함께 읽는 설정(마우스 표시·구성원 별명)을 못 읽어도 예전처럼 기본값으로 그린다. 별명은 원래 이름(WIFI♥)과 다르게 둔다 — 같으면 못 읽은 때와 읽은 때를 가를 수 없다.
+    const aliases = fx.db.accountbook_settings.find((row) => row.key === "member_aliases:house-home"), aliasWas = aliases.value;
+    aliases.value = JSON.stringify({ "user-bin": "Bin", "user-wifi": "별명으로 바꾼 이름" });
+    const named = (await page(fx, MEMBERS)).html;
+    ok(named.includes("별명으로 바꾼 이름"), "4-e 참여자: 별명을 읽으면 별명으로 보인다");
+    let refusedAliases = 0;
+    const restore = intercept(({ url, method }) => {
+      const search = decodeURIComponent(url.search);
+      if (method !== "GET" || !url.pathname.endsWith("/accountbook_settings") || !/cursor:v1:|member_alias/.test(search)) return null;
+      if (search.includes("member_alias")) refusedAliases += 1;
+      return failure(503);
+    });
     const unread = new Map();
     try { for (const [name, path] of USER_SCREENS) unread.set(name, await page(fx, path)); } finally { restore(); }
     for (const [name, result] of unread) ok(result.status === 200 && result.html.includes("우리집 생활비") && !SUPPORTER_MARKERS.test(result.html), `4-e ${name}: 설정을 못 읽어도 화면이 열린다(${result.status} ${result.location || ""})`);
     ok(/name="cursor" value="on" checked/.test(unread.get("전체 메뉴").html), "4-e 전체 메뉴: 마우스 표시는 기본(켜짐)이다 — 꺼 둔 값을 못 읽은 때");
-    ok(unread.get("참여자").html.includes("WIFI♥"), "4-e 참여자: 별명을 못 읽으면 원래 이름으로 보인다");
+    ok(refusedAliases > 0 && unread.get("참여자").html.includes("WIFI♥") && !unread.get("참여자").html.includes("별명으로 바꾼 이름"), `4-e 참여자: 별명을 못 읽으면 원래 이름으로 보인다(못 읽은 요청 ${refusedAliases}번)`);
+    aliases.value = aliasWas;
     fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== "cursor:v1:user:user-bin");
 
     // 보는 사람과 다른 구성원 모두 확인 기록이 켜져 있고, 옛 판이 남긴 명단 이름·후원자 방 변수·포인트 색 쿠키까지 있는 자리.
