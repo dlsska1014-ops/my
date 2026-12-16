@@ -7,7 +7,9 @@ import { randomEntityId } from "../auth/crypto-admin-session.js";
 import { CATEGORY_KEYWORD_GUIDE, keywordGuideForCategory } from "../admin/category-guide-pages.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
-import { defaultExpenseBudgetNames, incomeBudgetCategory } from "../my/groups-budget-bulk.js";
+import {
+  defaultExpenseBudgetNames, incomeBudgetCategory, incomeBudgetName, isIncomeBudgetCategory,
+} from "../my/groups-budget-bulk.js";
 import { BUDGET_CATEGORY_PARENT_ALIASES } from "../domain/budgets.js";
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import { mergedOptions } from "../kakao/reply-texts.js";
@@ -185,7 +187,9 @@ async function rememberCategoryKeywordV229162(env, householdId = "", word = "", 
       // V22.9.171(Codex 처음 검토 P1-5·P1-6): 지금 이 가계부에 없는 이름(웹에서 지운 사용자 분류·목록에 없던 이름)에는 새 키워드 카드를 만들지 않는다 — 같은 잠금 안에서
       // 방금 읽은 목록으로 본다. 예전에는 수정 창을 연 뒤 웹에서 지운 분류를 고르거나 ‘수정 01번 분류 <없는 이름>’ 을 보내면(기록을 고칠 수 있는 구성원도) 그 이름의 카드가
       // 생겨 다음 같은 말이 그 분류로 저장됐다. 기본 분류·지금 있는 사용자 지출 분류·이미 있는 카드는 예전처럼 기억한다. 기록의 분류는 이미 바뀐 그대로다(줄만 붙지 않는다).
-      if (!Object.prototype.hasOwnProperty.call(map, targetKey) && !userCategoryNameKnownV229171(name)
+      // Codex 재검토 P1-B: 기본 분류는 글자 그대로의 지출 이름만 본다 — 빈칸·대소문자를 뺀 견줌(아는 이름)은 ‘월 급’·‘외 식’ 을 ‘월급’·‘외식’ 으로 봐, 기록을 고칠 수 있는
+      // 구성원이 ‘수정 01번 분류 월 급’ 으로 ‘expense::월 급’ 카드를 만들었고 다음 같은 말이 지출/월 급 이 됐다(수입 이름도 받았다).
+      if (!Object.prototype.hasOwnProperty.call(map, targetKey) && !kakaoRememberDefaultExpenseNameV229171(name)
         && ![...(Array.isArray(tableRows) ? tableRows : []), ...list].some(isTarget)) return { status: "skipped" };
       const movedFrom = [];
       let mapChanged = false;
@@ -627,8 +631,9 @@ async function fetchCustomCategories(env, householdId = "", options = {}) {
     // V22.9.171(Codex 처음 검토 P2): 읽은 값을 풀지 못한 것도 ‘다 읽지 못함’ 이다 — 화면이 빈 목록을 정상으로 그리지 않게.
     if (note) note.failed = true;
   }
+  // Codex 재검토 P2: listFailed = 분류 목록 줄만 풀지 못함(카카오 수정 창의 엄격 읽기가 쓴다 — 키워드 표만 깨진 것은 분류 이름 판정에 쓰지 않는다).
   if (note && rows === null && values.has(keys[1])) {
-    try { parseStrictSettingsArray(values.get(keys[1]), "categories", { allowItemsObject: true }); } catch (_) { note.failed = true; }
+    try { parseStrictSettingsArray(values.get(keys[1]), "categories", { allowItemsObject: true }); } catch (_) { note.failed = true; note.listFailed = true; }
   }
   const categories = rows === null ? normalizeStoredCategoryList(values.get(keys[1]), householdId) : safeArray(rows);
   const attached = attachCategoryKeywords(categories, keywordMap);
@@ -677,6 +682,40 @@ function userCategoryKnownNameSetV229171() {
 function userCategoryNameKnownV229171(name = "") {
   return userCategoryKnownNameSetV229171().has(userCategoryNameKeyV229171(name));
 }
+// Codex 재검토 P1-E·P2: 수입 쪽만 아는 이름(급여·월급·상여/성과급·부수입 등 — 카톡이 수입으로 아는 이름·카톡 기본 수입 목록). 지출 쪽 열쇠 → 그 이름(아는 지출 이름의
+// 글자 그대로 — 예산 줄 이름을 맞출 때 쓴다). 둘 다 처음 쓸 때 만든다.
+let userCategoryKnownIncomeKeysV229171 = null;
+let userCategoryKnownExpenseNamesV229171 = null;
+function userCategoryIncomeOnlyNameV229171(name = "") {
+  if (!userCategoryKnownIncomeKeysV229171) {
+    const kakaoTypes = kakaoEditCategoryTypeSetsV4();
+    userCategoryKnownIncomeKeysV229171 = new Set([...kakaoTypes.income, ...KAKAO_EDIT_DEFAULT_CATEGORIES.income].map((item) => userCategoryNameKeyV229171(String(item || ""))).filter(Boolean));
+  }
+  return userCategoryKnownIncomeKeysV229171.has(userCategoryNameKeyV229171(name));
+}
+function userCategoryKnownExpenseNameV229171(name = "") {
+  if (!userCategoryKnownExpenseNamesV229171) {
+    const kakaoTypes = kakaoEditCategoryTypeSetsV4();
+    userCategoryKnownExpenseNamesV229171 = new Map();
+    for (const item of [
+      ...DEFAULT_CATEGORIES, ...CATEGORY_RULES.filter((rule) => rule.type !== "income").map((rule) => rule.name),
+      ...KAKAO_EDIT_DEFAULT_CATEGORIES.expense, ...kakaoTypes.expense,
+      ...CATEGORY_KEYWORD_GUIDE.map((guide) => guide.category),
+      ...Object.keys(LEGACY_CATEGORY_SPLITS), ...Object.keys(BUDGET_CATEGORY_PARENT_ALIASES),
+      "기타", "기타지출",
+    ]) {
+      const clean = String(item || "").trim();
+      const key = userCategoryNameKeyV229171(clean);
+      if (key && !userCategoryIncomeOnlyNameV229171(clean) && !userCategoryKnownExpenseNamesV229171.has(key)) userCategoryKnownExpenseNamesV229171.set(key, clean);
+    }
+  }
+  return userCategoryKnownExpenseNamesV229171.get(userCategoryNameKeyV229171(name)) || "";
+}
+// Codex 재검토 P1-B: 카카오 키워드 기억이 카드를 새로 만들 수 있는 기본 지출 분류 — 글자 그대로 같은 이름만(빈칸·대소문자를 뺀 견줌 없음, 수입 쪽 이름 뺌).
+function kakaoRememberDefaultExpenseNameV229171(name = "") {
+  const value = String(name || "").trim();
+  return !!value && userCategoryKnownExpenseNameV229171(value) === value;
+}
 // 적은 이름 정리: 폭 없는 글자는 빼고(normalizeText 와 같게 — Codex 처음 검토 P2: 빈칸으로 바꾸면 ‘안전​보건’ 한도 줄과 이름이 달라 예산이 0원이었다), 제어 글자는 빈칸으로, 빈칸은 하나로.
 function userCategoryCleanNameV229171(value = "") {
   return String(value ?? "").replace(/[​-‍⁠﻿]/g, "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
@@ -710,20 +749,32 @@ function userCategoryTypeHintsV229171(categories = []) {
 }
 // 예산 화면 안내(Codex 처음 검토 P2): 분류에 없는 이름의 지출 한도 줄을 ‘다음 저장 때 넣을 수 있는 이름’·‘이름 꼴 때문에 넣을 수 없는 이름’·‘수입 분류와 같은 이름’ 으로 나누고,
 // 넣을 수 있는 이름이 남은 자리(30개)보다 많은지 본다. 사용자 분류를 읽지 못했으면 부르지 않는다(부르는 곳 — 읽기 실패는 말하지 않는다).
+// Codex 재검토 P1-E·P2: 분류와 빈칸·대소문자만 다른 줄(‘office’ ↔ 분류 ‘Office’, ‘생활 용품’ ↔ ‘생활용품’ — 예산 셈은 글자로 견주어 기록이 들지 않는다)은 rename([줄 이름, 분류 이름]) —
+// 다음 저장이 분류 이름으로 맞춘다(canonicalBudgetExpenseRowsV229171). 수입 쪽만 아는 이름(월급·상여/성과급 등)의 지출 줄도 수입 분류와 같은 이름으로 알린다(예전에는 아는 이름이라 말이 없었다).
 function userCategoryBudgetNoteV229171(names = [], categories = []) {
   const own = userCategoryRowsV229171(categories);
-  const keys = new Map(own.map((c) => [userCategoryNameKeyV229171(c.name), c.type === "income" ? "income" : "expense"]));
-  const note = { addable: [], invalid: [], income: [], full: false };
+  const keys = new Map();
+  for (const c of own) {
+    const key = userCategoryNameKeyV229171(c.name);
+    if (key && !keys.has(key)) keys.set(key, { type: c.type === "income" ? "income" : "expense", name: String(c.name || "").trim() });
+  }
+  const exactOwn = new Set(own.filter((c) => c.type !== "income").map((c) => normalizeText(c.name)));
+  const note = { addable: [], invalid: [], income: [], rename: [], full: false };
   const seen = new Set();
   for (const raw of safeArray(names)) {
     const name = String(raw || "").trim();
     const key = userCategoryNameKeyV229171(name);
-    if (!name || !key || seen.has(key) || userCategoryNameKnownV229171(name)) continue;
-    seen.add(key);
+    if (!name || !key || seen.has(normalizeText(name))) continue;
+    seen.add(normalizeText(name));
+    if (exactOwn.has(normalizeText(name))) continue;
     const owned = keys.get(key);
-    if (owned === "expense") continue;
-    if (owned === "income") note.income.push(name);
-    else if (userCategoryNameProblemV229171(name)) note.invalid.push(name);
+    if (owned?.type === "expense") { note.rename.push([name, owned.name]); continue; }
+    if (owned?.type === "income") { note.income.push(name); continue; }
+    const known = userCategoryKnownExpenseNameV229171(name);
+    if (known) { if (normalizeText(known) !== normalizeText(name)) note.rename.push([name, known]); continue; }
+    if (userCategoryIncomeOnlyNameV229171(name)) { note.income.push(name); continue; }
+    if (userCategoryNameKnownV229171(name)) continue;
+    if (userCategoryNameProblemV229171(name)) note.invalid.push(name);
     else note.addable.push(name);
   }
   note.full = note.addable.length > Math.max(0, USER_CATEGORY_LIMIT_V229171 - own.length);
@@ -769,13 +820,18 @@ async function addUserCategoryV229171(env, householdId = "", { name = "", type =
   const cleanType = type === "income" ? "income" : "expense";
   const pieces = String(keywords || "").split(/[,\n|/]+/).map((item) => item.trim()).filter(Boolean);
   if (pieces.some((item) => item.length > 40) || new Set(pieces.map((item) => normalizeText(item).toLowerCase()).filter(Boolean)).size > CATEGORY_KEYWORD_LIMIT_V229162) return { status: "category_keywords_limit" };
-  const words = normalizeCategoryKeywords(pieces);
+  // Codex 재검토 P2: 대소문자만 다른 낱말은 한 번만 넣는다 — 한도 검사는 대소문자를 가리지 않고 세는데 저장은 가려서, ‘K,k,…’ 를 적으면 30개 넘게 남은 끝 낱말이 말없이 잘렸다.
+  const caseOnce = (list) => { const seen = new Set(); return list.filter((kw) => { const key = normalizeText(kw).toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }); };
+  const words = normalizeCategoryKeywords(caseOnce(pieces));
   const nameKey = userCategoryNameKeyV229171(cleanName);
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
     const store = await readUserCategoryStoreV229171(env, hid);
     if (store.categories.some((c) => userCategoryNameKeyV229171(c.name) === nameKey)) return { status: "category_exists", name: cleanName };
     if (store.categories.length >= USER_CATEGORY_LIMIT_V229171) return { status: "category_limit" };
-    const clash = words.find((word) => store.categories.some((c) => (c.type === "income" ? "income" : "expense") === cleanType && userCategoryNameKeyV229171(c.name) === userCategoryNameKeyV229171(word)));
+    // Codex 재검토 P2: 같은 구분의 기본 분류 이름(지출 ‘외식’, 수입 ‘급여’ 등)도 키워드로 받지 않는다 — 기본 ‘외식’ 카드에 키워드가 있으면 새 ‘회식비’ 의 키워드 ‘외식’ 이 받아져,
+    // ‘외식 15000’ 이 분류 표가 있으면 회식비·없으면 외식이 됐다.
+    const clash = words.find((word) => store.categories.some((c) => (c.type === "income" ? "income" : "expense") === cleanType && userCategoryNameKeyV229171(c.name) === userCategoryNameKeyV229171(word))
+      || (cleanType === "expense" ? !!userCategoryKnownExpenseNameV229171(word) : userCategoryIncomeOnlyNameV229171(word)));
     if (clash) return { status: "category_keyword_is_category", word: clash };
     // 같은 구분의 다른 카드·사용자 분류 자체 키워드에 있던 같은 낱말은 이 분류로 옮긴다(카카오 키워드 기억 V22.9.162 ③ 처럼 마지막에 정한 곳 — 같은 길이 낱말이 두 곳에
     // 있으면 분류기가 앞 카드를 골랐다). 남은 목록이 비면 빈 목록으로 남긴다(키를 지우면 편집기가 안내 예시를 다시 그린다 — saveCategoryKeywordMap 의 V22.9.34 S4).
@@ -802,7 +858,7 @@ async function addUserCategoryV229171(env, householdId = "", { name = "", type =
       if (!movedFrom.includes(c.name)) movedFrom.push(c.name);
       return { ...c, keywords: kept };
     });
-    map[targetKey] = normalizeCategoryKeywords([...before, ...words]);
+    map[targetKey] = normalizeCategoryKeywords(caseOnce([...before, ...words]));
     assertFresh();
     if (store.tableMode) {
       await supabase(env, "/rest/v1/accountbook_categories", {
@@ -814,6 +870,8 @@ async function addUserCategoryV229171(env, householdId = "", { name = "", type =
         assertFresh();
         await upsertUserCategorySettingsRowsV229171(env, [...(listChanged ? [settingsCategoriesRowV229162(hid, nextSettings).row] : []), categoryKeywordMapRowV229162(hid, map).row]);
       } catch (err) {
+        // Codex 재검토 P2: 키워드 쓰기가 갔는데 답만 못 받았으면(결과 모름) ‘키워드를 저장하지 못함’ 이 아니라 결과 모름이다(부르는 곳이 category_change_unknown 으로 바꾼다).
+        if (isUncertainStorageWrite(err)) throw err;
         rememberOpsEvent({ kind: "user_category_keywords_pending", severity: "warn", path: "/my/categories/add", method: "POST", detail: safeError(err) });
         return { status: "category_added_keywords_failed", name: cleanName };
       }
@@ -842,10 +900,17 @@ async function deleteUserCategoryV229171(env, householdId = "", { id = "" } = {}
     if (!target) return { status: "category_gone" };
     const type = target.type === "income" ? "income" : "expense";
     const name = String(target.name || "").trim();
-    const budgetKey = normalizeText(type === "income" ? incomeBudgetCategory(name) : name);
+    // Codex 재검토 P1-I·P2: 예산 줄은 구분(__income: 앞머리)을 먼저 가르고 이름만 분류 넣기와 같은 열쇠(빈칸·대소문자 뺌)로 견준다 — 예전에는 앞머리째 다듬어
+    // ‘__income:특강’ 과 지출 이름 ‘income 특강’ 이 같아졌고, ‘Office’ 분류는 ‘office’ 한도 줄이 있어도 지워졌다. 읽은 줄이 한도(1,000)만큼이면 뒤의 줄을 보지 못했을 수 있어 지우지 않는다.
+    const budgetKey = userCategoryNameKeyV229171(type === "income" ? incomeBudgetName(incomeBudgetCategory(name)) : name);
     const budgetRows = await supabase(env, `/rest/v1/accountbook_budgets?household_id=eq.${encodeURIComponent(hid)}&month=gte.${encodeURIComponent(currentMonthKst())}&amount=gt.0&select=month,category&order=month.asc&limit=1000`, { method: "GET" });
     if (!Array.isArray(budgetRows)) throw new Error("user_category_budget_unreadable");
-    const inBudget = budgetRows.find((row) => normalizeText(String(row?.category || "")) === budgetKey);
+    if (budgetRows.length >= 1000) return { status: "category_budget_unchecked", name };
+    const inBudget = budgetRows.find((row) => {
+      const raw = String(row?.category || "");
+      if (raw === "__total" || isIncomeBudgetCategory(raw) !== (type === "income")) return false;
+      return userCategoryNameKeyV229171(type === "income" ? incomeBudgetName(raw) : raw) === budgetKey;
+    });
     if (inBudget) return { status: "category_in_budget", name, month: String(inBudget.month || "") };
     const map = { ...store.keywordMap };
     const cardKey = categoryKeywordKey(type, name);
@@ -873,7 +938,9 @@ async function deleteUserCategoryV229171(env, householdId = "", { id = "" } = {}
 // 넣을 이름이 없으면 DB 를 부르지 않는다. Codex 처음 검토 P2(DB 호출): 먼저 잠금 없이 한 번 읽어(fetchCustomCategories — 설정 1·분류 표 0~1) 모두 이미 있는 분류면 잠금을
 // 잡지 않는다 — 예전에는 이미 넣은 이름만 다시 저장해도 잠금·확인·읽기·풀기(4~5번)를 불렀고, 잠금이 바쁘면 넣을 것이 없는데도 ‘넣지 못함’ 을 알렸다.
 // status: none · added · full(넣을 수 있는 만큼만 — 30개) · failed(잠금·읽기·쓰기 실패 — 예산은 이미 저장됨, 운영 이벤트를 남긴다). 던지지 않는다.
-async function registerBudgetNamesAsCategoriesV229171(env, householdId = "", names = []) {
+// Codex 재검토 P2: unknown = 분류 쓰기가 갔는데 답을 받지 못함(들어갔을 수 있다 — ‘넣지 못함’ 이라고 하지 않는다). glance = 저장 전 이름 맞추기
+// (canonicalBudgetExpenseRowsV229171)가 이미 읽은 목록 — 있으면 다시 읽지 않는다.
+async function registerBudgetNamesAsCategoriesV229171(env, householdId = "", names = [], { glance: presetGlance = null } = {}) {
   const hid = String(householdId || "").trim();
   const wanted = [];
   const wantedKeys = new Set();
@@ -886,8 +953,8 @@ async function registerBudgetNamesAsCategoriesV229171(env, householdId = "", nam
   }
   if (!hid || !wanted.length) return { status: "none", added: [] };
   try {
-    const glance = {};
-    const seen = await fetchCustomCategories(env, hid, { readNote: glance });
+    const glance = presetGlance && Array.isArray(presetGlance.categories) ? { failed: !!presetGlance.failed } : {};
+    const seen = presetGlance && Array.isArray(presetGlance.categories) ? presetGlance.categories : await fetchCustomCategories(env, hid, { readNote: glance });
     const seenKeys = new Set(userCategoryRowsV229171(seen).map((c) => userCategoryNameKeyV229171(c.name)));
     if (!glance.failed && wanted.every((name) => seenKeys.has(userCategoryNameKeyV229171(name)))) return { status: "none", added: [] };
     return await withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
@@ -914,8 +981,61 @@ async function registerBudgetNamesAsCategoriesV229171(env, householdId = "", nam
     });
   } catch (err) {
     rememberOpsEvent({ kind: "budget_category_register_failed", severity: "warn", path: "/my/budget-bulk/save", method: "POST", detail: safeError(err) });
-    return { status: "failed", added: [] };
+    return { status: isUncertainStorageWrite(err) ? "unknown" : "failed", added: [] };
   }
+}
+
+// Codex 재검토 P1-E: 예산 저장 전, 지출 줄 이름이 이 가계부의 지출 사용자 분류·아는 지출 분류와 빈칸·대소문자만 다르면 그 분류 이름으로 맞춘다 — 예산 셈(budgetSummary)은
+// 글자(normalizeText)로 견주는데 분류 넣기는 빈칸·대소문자를 뺀 열쇠로 견줘, ‘Office’ 분류가 있는 가계부의 ‘office’ 한도와 기본 분류와 빈칸만 다른 ‘생활 용품’ 한도는
+// 분류로 넣지도 기록을 세지도 않아 0원이었다(안내도 없었다). 글자 그대로 같은 사용자 분류가 있으면 그대로 둔다. 맞춘 뒤 같은 이름이 된 줄은 계획 검사와 같게 — 금액이 같으면
+// 한 줄, 다르면 duplicate(저장하지 않는다 — budget_duplicate_category). 사용자 분류는 아는 이름과 글자 그대로 같지 않은 줄이 있을 때만 읽고(저장 뒤 분류 넣기가 그 목록을
+// 다시 쓴다 — 넣을 이름이 있는 저장의 호출 수는 예전과 같다), 읽지 못하면 아는 이름만 맞춘다. 수입 줄·전체 예산 줄은 그대로다. 던지지 않는다.
+async function canonicalBudgetExpenseRowsV229171(env, householdId = "", rows = []) {
+  const hid = String(householdId || "").trim();
+  let glance = null;
+  const readOwn = async () => {
+    if (!glance) {
+      const note = {};
+      const seen = await fetchCustomCategories(env, hid, { readNote: note }).catch(() => { note.failed = true; return []; });
+      glance = { categories: safeArray(seen), failed: !!note.failed };
+    }
+    return userCategoryRowsV229171(glance.categories).filter((c) => (c.type === "income" ? "income" : "expense") === "expense");
+  };
+  // 같은 계획 안에서 빈칸·대소문자만 다른 새 이름(‘Office’·‘office’)도 앞 줄 이름으로 맞춘다 — 분류 넣기는 앞 줄 하나만 넣으므로 뒤 줄은 0원으로 남았다.
+  const planNames = new Map();
+  const named = [];
+  for (const row of safeArray(rows)) {
+    const category = String(row?.category || "");
+    if (!category || category === "__total" || isIncomeBudgetCategory(category)) { named.push(row); continue; }
+    const exact = normalizeText(category);
+    const key = userCategoryNameKeyV229171(category);
+    const known = userCategoryKnownExpenseNameV229171(category);
+    if (known && normalizeText(known) === exact) { named.push(row); continue; }
+    let canonical = "";
+    if (hid) {
+      const own = await readOwn();
+      if (own.some((c) => normalizeText(c.name) === exact)) { named.push(row); continue; }
+      canonical = String(own.find((c) => userCategoryNameKeyV229171(c.name) === key)?.name || "");
+    }
+    if (!canonical) canonical = known;
+    if (!canonical && key) {
+      if (planNames.has(key)) canonical = planNames.get(key);
+      else planNames.set(key, category);
+    }
+    named.push(canonical && normalizeText(canonical) !== exact ? { ...row, category: canonical } : row);
+  }
+  const seenNames = new Map();
+  const out = [];
+  let duplicate = false;
+  for (const row of named) {
+    const category = String(row?.category || "");
+    if (!category || category === "__total" || isIncomeBudgetCategory(category)) { out.push(row); continue; }
+    const key = normalizeText(category);
+    const prior = seenNames.get(key);
+    if (!prior) { seenNames.set(key, row); out.push(row); continue; }
+    if (Number(prior.amount) !== Number(row.amount)) duplicate = true;
+  }
+  return { rows: out, duplicate, glance };
 }
 
 // C-2 화면: 분류·키워드 화면(/keyword-guide)의 ‘내 분류’ 칸. 스크립트 없음 — 지우기는 접힌 칸을 열고 한 번 더 누른다(실수로 한 번에 지우지 않게).
@@ -948,9 +1068,10 @@ function userCategoryPanelCssV229171() {
 }
 // @build:exports-start
 export {
-  addSettingsCategory, addUserCategoryV229171, attachCategoryKeywords, categoryKeywordDisplayRows,
-  categoryKeywordsSettingsKey, categorySettingsKey, defaultCategoryKeywordRows,
-  deleteSettingsCategory, deleteUserCategoryV229171, fetchCategoryKeywordMap, fetchCustomCategories,
+  addSettingsCategory, addUserCategoryV229171, attachCategoryKeywords,
+  canonicalBudgetExpenseRowsV229171, categoryKeywordDisplayRows, categoryKeywordsSettingsKey,
+  categorySettingsKey, defaultCategoryKeywordRows, deleteSettingsCategory,
+  deleteUserCategoryV229171, fetchCategoryKeywordMap, fetchCustomCategories,
   keywordCardClassificationRows, keywordEditorCardKeywords, keywordEditorCss,
   keywordEditorNameAllowedV229171, normalizeCategoryKeywords, normalizeStoredCategoryList,
   readOptionalCategoryTable, readUserCategoryStoreV229171, registerBudgetNamesAsCategoriesV229171,

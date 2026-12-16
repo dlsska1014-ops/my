@@ -685,14 +685,21 @@ function handleEditMessage(session, textRaw, config = {}) {
     if (opts) {
       // V22.9.93 Q-31: ‘현금이요’·‘외식요’ 도 목록의 이름이다.
       const polite = value.replace(/(?:이요|요|입니다|이에요|예요)$/, "");
-      // V22.9.171(Codex 처음 검토 P1-12): 글자가 그대로 같은 이름을 먼저 고른다 — 빈칸만 다른 이름(‘생활 용품’)이 목록 앞에 있으면 ‘생활용품’ 을 보내도 그 이름이 골라졌다.
-      const same = (o) => normalize(o) === normalize(value) || normalize(o) === normalize(polite);
-      const hit = opts.find(same) || opts.find((o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite));
-      if (hit) return applyResult(session, session.field, hit);
-      // V22.9.165 K1(N6): 분류 칸은 목록 밖이어도 그 가계부에서 고를 수 있는 지출 분류 이름(config.extraCategoriesV229165 — edit-flow-v4 buildKakaoEditConfigV4)이면 받는다.
-      const named = session.field === "category" && Array.isArray(config.extraCategoriesV229165)
-        ? config.extraCategoriesV229165.find(same) || config.extraCategoriesV229165.find((o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite)) : "";
-      if (named) return applyResult(session, "category", named);
+      // V22.9.165 K1(N6): 분류 칸은 목록 밖이어도 그 가계부에서 고를 수 있는 분류 이름(config.extraCategoriesV229165 — edit-flow-v4 buildKakaoEditConfigV4)이면 받는다.
+      // V22.9.171(Codex 처음 검토 P1-12·재검토): 더 가깝게 같은 이름을 먼저 고른다 — 글자 그대로 → ‘요’ 뗀 글자 → 빈칸 뺀 글자 차례이고, 단계마다 목록을 본 뒤 목록 밖을 본다.
+      // 예전에는 목록 안의 빈칸만 다른 이름(‘생활 용품’)이 목록 밖의 글자 그대로 같은 이름(‘생활용품’)보다, ‘요’ 를 뗀 기본 분류(‘외식’)가 목록 밖 사용자 분류 ‘외식요’ 보다 먼저 골라졌다.
+      const extras = session.field === "category" && Array.isArray(config.extraCategoriesV229165) ? config.extraCategoriesV229165 : [];
+      const closeness = [
+        (o) => normalize(o) === normalize(value),
+        (o) => normalize(o) === normalize(polite),
+        (o) => compact(o) === c || compact(o) === compact(value) || compact(o) === compact(polite),
+      ];
+      for (const near of closeness) {
+        const hit = opts.find(near);
+        if (hit) return applyResult(session, session.field, hit);
+        const named = extras.find(near);
+        if (named) return applyResult(session, "category", named);
+      }
       // 선택형인데 목록 밖 텍스트 → 날짜처럼 자유 입력 허용 필드만 통과
       if (session.field !== "date") {
         return fail(session, now, text, `목록의 번호로 골라주세요.\n${opts.map((v, i) => `${i + 1}. ${v}`).join("  ")}`);

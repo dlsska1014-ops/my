@@ -470,6 +470,29 @@ function customCategoryCostWordAtV229165(raw = "", key = "") {
   }
   return false;
 }
+// V22.9.171(Codex 재검토 P1-F·P1-G·P2): 사용자 분류 *이름* 의 낱말 판정 — 위 두 판정과 같되, 자리 하나마다 본다(at). 키워드 판정(위 둘)은 바탕 그대로다.
+//  · 숫자는 낱말 경계지만 이름 끝 글자와 이웃 글자가 둘 다 숫자면 경계가 아니다 — ‘1월 행사’ 는 ‘11월 행사’ 의, ‘팀1’ 은 ‘팀10 식사’ 의 낱말이 아니다(예전에는 그 분류가 됐다).
+//    이름 끝이 글자면 뒤 숫자는 예전처럼 경계다(‘카페4800’·‘커피2잔’ — 금액·수량을 붙여 쓴 글).
+//  · 붙임표(-·+)도 경계다 — ‘안전보건-장갑 5104’ 는 안전보건이다(이 판의 처음 고침 뒤 기타지출이 됐다).
+//  · mode "whole" = 낱말 끝(경계, 두 글자 이상 이름은 조사 하나 뒤 경계), "cost" = 이름 바로 뒤 비·값·료·세 한 글자 뒤 낱말 끝.
+function customCategoryUserEdgeV229171(ch, inner = "") {
+  if (!ch) return true;
+  if (/\d/.test(ch) && /\d/.test(inner)) return false;
+  return ch === "-" || ch === "+" || customCategoryWordEdgeV229162(ch);
+}
+function customCategoryUserWordAtV229171(raw = "", key = "", at = -1, mode = "whole") {
+  if (!raw || !key || at < 0 || raw.slice(at, at + key.length) !== key) return false;
+  if (!customCategoryUserEdgeV229171(raw[at - 1], key[0])) return false;
+  const rest = raw.slice(at + key.length);
+  if (mode === "cost") return !!rest[0] && CUSTOM_CATEGORY_COST_SUFFIXES_V229165.includes(rest[0]) && customCategoryWordEndV229165(rest.slice(1));
+  if (customCategoryUserEdgeV229171(rest[0], key[key.length - 1])) return true;
+  return key.length >= 2 && CUSTOM_CATEGORY_WORD_TAILS_V229162.some((tail) => rest.startsWith(tail) && customCategoryWordEdgeV229162(rest[tail.length]));
+}
+function customCategoryUserWordV229171(raw = "", key = "", mode = "whole") {
+  if (!raw || !key) return false;
+  for (let at = raw.indexOf(key); at >= 0; at = raw.indexOf(key, at + 1)) if (customCategoryUserWordAtV229171(raw, key, at, mode)) return true;
+  return false;
+}
 // V22.9.165 W3(Codex 처음 검토 ⑭): 키워드가 원문에서 결제수단 말의 카드사·은행 이름으로만 나오면(‘농협체크로 9500’·‘점심 9000 농협체크’ 의 ‘농협’) 그 키워드는
 // 보지 않는다 — 메모는 결제수단 말을 지운 글이라 ‘체크’ 를 지운 ‘농협’ 이 온전한 낱말로 남아, 장보기 키워드 ‘농협’ 이 카카오에서 ‘점심 9000 농협체크’ 를 장보기로
 // 정했다(웹이 카카오와 같은 메모를 보면 웹도 그렇게 된다). 이름 목록·결제수단 말은 메모 다듬기와 같은 한 벌(client/shared-input-nlu.js inputPaymentPatterns bank·instrument).
@@ -512,8 +535,8 @@ function inferCustomCategoryLongestV229162(text = "", type = "expense", categori
       const key = normalizeText(term).toLowerCase();
       if (!key || !raw.includes(key)) continue;
       if (best && (key.length < best.key.length || (key.length === best.key.length && !(userName && !best.userName)))) continue;
-      if (wholeWord && !customCategoryWholeWordV229162(raw, key)) continue;
-      if (costWord && !customCategoryCostWordAtV229165(raw, key)) continue;
+      if (wholeWord && !(userName ? customCategoryUserWordV229171(raw, key, "whole") : customCategoryWholeWordV229162(raw, key))) continue;
+      if (costWord && !(userName ? customCategoryUserWordV229171(raw, key, "cost") : customCategoryCostWordAtV229165(raw, key))) continue;
       if (skip && skip(key)) continue;
       best = { name: c.name, key, userName };
     }
@@ -558,8 +581,13 @@ function expenseTaughtIncomeNounV229166(p, categories) {
     return [...normalizeCategoryKeywords(c.keywords || "").map((term) => [term, false]), [c.name, explicitName]].some(([term, explicitOnly]) => {
       const key = normalizeText(term).toLowerCase();
       if (!key) return false;
-      if (explicitOnly && !customCategoryWholeWordV229162(memo, key) && !customCategoryCostWordAtV229165(memo, key)) return false;
-      for (let at = memo.indexOf(key); at >= 0; at = memo.indexOf(key, at + 1)) if (at + key.length > noun.index) return true;
+      // Codex 재검토 P1-F: 이름은 수입 명사 자리에 걸친 *그 자리* 가 낱말이어야 한다 — 예전에는 메모 앞의 온전한 ‘알바’ 를 보고 뒤의 ‘주말알바’ 속 ‘알바’ 로 걸침을 봐
+      // ‘알바 주말알바 80000’·‘지원금 2차 재난지원금 50001’ 이 지출로 뒤집혔다.
+      for (let at = memo.indexOf(key); at >= 0; at = memo.indexOf(key, at + 1)) {
+        if (at + key.length <= noun.index) continue;
+        if (explicitOnly && !customCategoryUserWordAtV229171(memo, key, at, "whole") && !customCategoryUserWordAtV229171(memo, key, at, "cost")) continue;
+        return true;
+      }
       return false;
     });
   });

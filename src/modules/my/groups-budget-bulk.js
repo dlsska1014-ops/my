@@ -4,7 +4,9 @@ import { appName } from "../public/site-config.js";
 import { moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { safeError, withSettingsRmwLease } from "../runtime/leases.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
-import { registerBudgetNamesAsCategoriesV229171 } from "../settings/categories-keywords.js";
+import {
+  canonicalBudgetExpenseRowsV229171, registerBudgetNamesAsCategoriesV229171,
+} from "../settings/categories-keywords.js";
 import { fetchHouseholdMembers } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { maskKey } from "../admin/ops-diagnostics-pages.js";
@@ -239,6 +241,11 @@ async function handleMyBudgetBulkSave(request, env) {
         return "read_failed";
       }
       if (currentFingerprint !== submittedFingerprint) return "changed";
+      // V22.9.171(Codex 재검토 P1-E): 지출 줄 이름이 분류와 빈칸·대소문자만 다르면 그 분류 이름으로 맞춰 저장한다(categories-keywords.js canonicalBudgetExpenseRowsV229171 —
+      // 읽은 사용자 분류는 아래 분류 넣기가 다시 쓴다). 맞춘 뒤 같은 이름에 다른 금액이 남으면 바꾸기 전에 거절한다.
+      const canon = await canonicalBudgetExpenseRowsV229171(env, selected.id, rows);
+      if (canon.duplicate) return "duplicate";
+      rows = canon.rows;
       // V22.9.151: 전체 예산 한 줄(__total — 카카오톡 ‘월 예산 150만원’ 이나 예산 화면의 한 칸으로 정한 값)은 분류별 한도를 하나도 저장하지 않을 때 그대로 둔다.
       // 예전에는 이 저장이 그 달 계획을 통째로 바꿔, 예상 수입만 고쳐 저장해도 전체 예산이 사라졌다(분류별 한도를 하나라도 저장하면 그 합계가
       // 전체 예산이 되므로 그때는 예전처럼 지운다). 방금 읽은 계획(지문이 같은 것)에서 가져오고, 저장 뒤 확인(exact)도 이 줄을 넣은 목록으로 한다.
@@ -264,14 +271,15 @@ async function handleMyBudgetBulkSave(request, env) {
       // 사용자 분류만 본다 — ‘소모품’ = 생활용품). 저장을 확인한 뒤 그런 이름을 이 가계부의 지출 사용자 분류로 넣는다 — 넣을 이름이 없으면 DB 호출도 예전 그대로다.
       // Codex 처음 검토 P1-9: 예산 잠금 안에서 넣는다 — 예전에는 잠금을 푼 뒤라, 그 사이 다른 창이 계획을 바꿔도(카페 줄을 뺌) 이 요청의 옛 이름(카페)을 분류로 넣었다.
       // 넣지 못해도(registerBudgetNamesAsCategoriesV229171 는 던지지 않는다) 예산은 저장된 그대로이고 글로 알린다.
-      registered = await registerBudgetNamesAsCategoriesV229171(env, selected.id, rows.map((row) => String(row.category || "")).filter((category) => category && category !== "__total" && !isIncomeBudgetCategory(category)));
+      registered = await registerBudgetNamesAsCategoriesV229171(env, selected.id, rows.map((row) => String(row.category || "")).filter((category) => category && category !== "__total" && !isIncomeBudgetCategory(category)), { glance: canon.glance });
       return "saved";
     });
     if (outcome === "read_failed") return await fail("budget_read_failed");
+    if (outcome === "duplicate") return await fail("budget_duplicate_category");
     if (outcome === "too_many") return await fail("budget_plan_too_many");
     if (outcome === "changed") return await fail("budget_changed");
     if (outcome === "unknown") return await fail("db_write_unknown");
-    const savedCode = { added: "budget_saved_categories_added", full: "budget_saved_categories_full", failed: "budget_saved_categories_failed" }[registered.status] || "budget_saved";
+    const savedCode = { added: "budget_saved_categories_added", full: "budget_saved_categories_full", failed: "budget_saved_categories_failed", unknown: "budget_saved_categories_unknown" }[registered.status] || "budget_saved";
     return redirectResponse(addQueryToUrl(returnTo, { msg: savedCode }));
   } catch (err) {
     rememberOpsEvent({ kind: "my_budget_bulk_save_failed", severity: "warn", path: "/my/budget-bulk/save", method: "POST", detail: safeError(err) });
@@ -327,8 +335,8 @@ function withBudgetPlanLease(env, householdId, month, task) {
 // @build:exports-start
 export {
   defaultExpenseBudgetNames, defaultIncomeBudgetNames, expenseBudgetRows, handleMyBudgetBulkSave,
-  handleMyGroupsPage, incomeBudgetCategory, incomeBudgetRows, isIncomeBudgetCategory,
-  keywordEditorLocation, mySettingsLocation, parseBudgetFormAmount, recurringSummary,
-  saveMyBudgetTotalLockedV229151, upsertMyBudgetRow, withBudgetPlanLease,
+  handleMyGroupsPage, incomeBudgetCategory, incomeBudgetName, incomeBudgetRows,
+  isIncomeBudgetCategory, keywordEditorLocation, mySettingsLocation, parseBudgetFormAmount,
+  recurringSummary, saveMyBudgetTotalLockedV229151, upsertMyBudgetRow, withBudgetPlanLease,
 };
 // @build:exports-end

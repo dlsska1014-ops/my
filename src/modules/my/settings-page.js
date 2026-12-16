@@ -194,6 +194,9 @@ async function handleMyCategoryKeywordsBulkSave(request, env) {
   // 저장하면 다른 분류의 키워드까지 예시·옛 값으로 바뀌었다. kw_orig 가 없는 폼은 배포 전 화면이다.
   const origs = form.getAll("kw_orig").map((v) => String(v ?? ""));
   if (names.length && origs.length !== names.length) return redirectResponse(keywordEditorLocation(returnTo, month, selected.id, { err: "keyword_form_stale" }));
+  // V22.9.171(Codex 재검토 P1-D): 카드마다 그릴 때의 구분(kw_type)도 견준다 — 화면을 연 뒤 같은 이름의 수입 분류를 지우고 지출 분류로 다시 더하면, 두 카드의 원래 키워드가 모두 비어
+  // 위 견줌을 지나 옛 수입 카드의 낱말이 새 지출 분류 키에 저장됐다(그 낱말의 기록이 지출/그 분류). kw_type 이 카드 수와 다른 폼(배포 전 화면)은 예전 그대로다.
+  const types = form.getAll("kw_type").map((v) => String(v ?? ""));
   try {
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
       // V22.9.26: strict 읽기 — 읽기 실패를 빈 값으로 보면 기존 키워드가 모두 사라진다.
@@ -214,6 +217,7 @@ async function handleMyCategoryKeywordsBulkSave(request, env) {
         const current = keywordEditorCardKeywords(name, map, hints.get(name) || "");
         // 화면을 연 뒤 다른 곳에서 이 분류를 바꿨다면 덮어쓰지 않는다.
         if (!sameKeywordList(current.keywords, orig)) { conflicts += 1; continue; }
+        if (types.length === names.length && ["income", "expense"].includes(types[i]) && types[i] !== current.type) { conflicts += 1; continue; }
         map[current.key] = next;
         changed += 1;
       }

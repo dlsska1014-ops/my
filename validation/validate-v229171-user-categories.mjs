@@ -19,6 +19,10 @@
 //      표 모드 지우기 차례(카드 먼저 — P1-8), 예산 잠금 안의 넣기(P1-9)·잠금 차례·이미 넣은 이름은 잠금 없이 한 번 읽기, 빈 가계부 번호(P1-10), 이름 규칙(금액·결제수단·
 //      constructor·빈칸·대소문자·폭 없는 글자·카톡 수입 이름 — P1-11·P1-12·P2), 결과 모름 글·깨진 설정 값, 카톡 일반 수정 창의 지운 분류(P1-5)·없는 이름 기억 안 함(P1-6),
 //      분류 칸 창의 목록 이름 그대로 고르기(P1-11)·수입 목록 밖의 기본 수입 이름.
+//  R2 Codex 고친 부분 재검토 고침: 사용자 분류 이름의 낱말 경계(숫자끼리 이어진 곳은 경계 아님·붙임표는 경계 — P1-G)·수입 명사 자리마다 따로 봄(P1-F),
+//      카톡 분류 창(전용·일반)에서 목록 밖의 금액 든 이름 = 그 분류 고르기(P1-A), 빈칸 낀 아는 이름은 기억하지 않음(P1-B), 일반 창의 지운 ‘기타…’·수입 분류(P1-C)·
+//      수입 목록 밖 이름·읽기 실패 글, 예산 줄 이름 맞추기(같은 이름 다른 금액 = 막음)·예전 줄 안내(P1-E), 지우기 견줌(대소문자·구분 앞머리)·읽기 한도(P1-I),
+//      키워드 대소문자 한 번만·기본 분류 이름 키워드 막음·옛 수입 카드(P1-D), 쓴 뒤 답을 못 받으면 결과 모름(표 모드 키워드·지우기·예산 저장 뒤 넣기), 넣기 잠금 차례.
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로 보며 네트워크를 쓰지 않는다. 장면마다 따로 잡아 하나가 실패해도 나머지를 본다.
 // 실행: node validation/validate-v229171-user-categories.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import app from "../src/index.js";
@@ -182,13 +186,17 @@ await scene("C-1 넣을 이름 없음·호출 수", async (fx) => {
 });
 
 await scene("C-1 이름 꼴·대소문자·빈칸", async (fx) => {
-  const res = await saveBudget(fx, [["  소모품비   / 안전보건 ", 10000], ["123", 5000], ["Office", 7000], ["office", 7100], ["생활 용품", 3000], ["출장비 2026", 4000], ["카드", 6000],
+  const res = await saveBudget(fx, [["  소모품비   / 안전보건 ", 10000], ["123", 5000], ["Office", 7000], ["office", 7000], ["생활 용품", 3000], ["출장비 2026", 4000], ["카드", 6000],
     ["안전\u200B보건", 8000], ["작업   소모품", 9000], ["constructor", 1000], ["월급", 2000], ["상여/성과급", 2100], ["4대보험", 5500]]);
   const names = stored(fx).map((item) => item.name);
   ok(res.msg === "budget_saved_categories_added", `C-1 꼴 장면 저장 (실제 ${res.msg} ${res.err})`);
   ok(!names.includes("123"), `C-1 글자 없는 이름(123)은 분류로 넣지 않는다 (실제 ${JSON.stringify(names)})`);
   ok(names.includes("Office") && !names.includes("office"), `C-1 대소문자만 다른 이름은 하나만(앞 줄) (실제 ${JSON.stringify(names)})`);
   ok(!names.includes("생활 용품"), `C-1 빈칸만 다른 기본 분류 이름(생활 용품)은 넣지 않는다 (실제 ${JSON.stringify(names)})`);
+  // Codex 재검토 P1-E: 예산 줄 이름도 그 분류 이름으로 맞춰 저장한다(같은 금액의 ‘office’ 줄은 ‘Office’ 한 줄로, ‘생활 용품’ 은 ‘생활용품’).
+  const planNames = fx.db.accountbook_budgets.filter((row) => row.household_id === HOME && row.month === MONTH).map((row) => row.category);
+  ok(planNames.filter((name) => name === "Office").length === 1 && !planNames.includes("office") && planNames.includes("생활용품") && !planNames.includes("생활 용품"),
+    `C-1 예산 줄 이름을 분류 이름으로 맞춘다(Office 한 줄·생활용품) (실제 ${JSON.stringify(planNames)})`);
   ok(!names.includes("출장비 2026") && !names.includes("카드") && !names.includes("constructor"), `C-1 금액으로 읽히는 이름·결제수단 말뿐인 이름·constructor 는 넣지 않는다 (실제 ${JSON.stringify(names)})`);
   ok(!names.includes("월급") && !names.includes("상여/성과급"), `C-1 카톡이 수입으로 아는 이름(월급·상여/성과급)은 지출 분류로 넣지 않는다 (실제 ${JSON.stringify(names)})`);
   ok(names.includes("안전보건") && names.includes("작업 소모품") && names.includes("4대보험"), `C-1 폭 없는 글자는 빼고 빈칸은 하나로 — 금액이 아닌 숫자(4대보험)는 넣는다 (실제 ${JSON.stringify(names)})`);
@@ -199,8 +207,9 @@ await scene("C-1 이름 꼴·대소문자·빈칸", async (fx) => {
 });
 
 await scene("C-1 넣지 못함", async (fx) => {
+  // 확실한 거절(4xx)만 ‘넣지 못함’ 이다(503 처럼 답을 못 받은 쓰기는 아래 결과 모름 장면).
   const restore = intercept(async ({ url, method, init }) => {
-    if (method === "POST" && (url.pathname === "/rest/v1/accountbook_categories" || (url.pathname === "/rest/v1/accountbook_settings" && String(init.body || "").includes("custom_categories:")))) return failure(503);
+    if (method === "POST" && (url.pathname === "/rest/v1/accountbook_categories" || (url.pathname === "/rest/v1/accountbook_settings" && String(init.body || "").includes("custom_categories:")))) return failure(400);
     return null;
   });
   let res;
@@ -211,7 +220,7 @@ await scene("C-1 넣지 못함", async (fx) => {
   const view = await budgetPage(fx, `&msg=${res.msg}`);
   ok(strip(view.html).includes("분류에 없던 이름을 분류로 더하지 못했어요"), "C-1 예산 화면 머리 글(넣지 못함)");
   const cats = strip(sectionOf(view.html, "pl2Cats"));
-  ok(cats.includes("분류에 없는 이름이라 기록이 들지 않는 줄") && cats.includes("소모품비/안전보건") && !/줄: [^.]*생활용품/.test(cats), `C-1 못 넣은 줄은 안내에 남는다(아는 분류 생활용품은 빼고) (실제 ${cats.slice(-320)})`);
+  ok(cats.includes("분류에 없는 이름이라 카톡·웹 기록이 이 이름으로 분류되지 않는 줄") && cats.includes("소모품비/안전보건") && !/줄: [^.]*생활용품/.test(cats), `C-1 못 넣은 줄은 안내에 남는다(아는 분류 생활용품은 빼고) (실제 ${cats.slice(-320)})`);
   ok(/href="\/keyword-guide\?month=2026-12&amp;household_id=house-home#myCategories"/.test(sectionOf(view.html, "pl2Cats")), "C-1 안내의 분류·키워드 링크");
   const release = holdSettingsLock(fx);
   const busy = await saveBudget(fx, INQUIRY);
@@ -236,22 +245,27 @@ await scene("C-1 예산 화면 안내", async (fx) => {
   budgetRow(fx, MONTH, "외식", 300000);
   const view = await budgetPage(fx);
   const cats = strip(sectionOf(view.html, "pl2Cats"));
-  ok(/분류에 없는 이름이라 기록이 들지 않는 줄: 소모품비 ?\. /.test(cats), `C-1 분류에 없는 줄만 이름을 적는다(사용자 분류·기본 분류는 빼고) (실제 ${cats.slice(-260)})`);
+  ok(/분류에 없는 이름이라 카톡·웹 기록이 이 이름으로 분류되지 않는 줄: 소모품비 ?\. /.test(cats), `C-1 분류에 없는 줄만 이름을 적는다(사용자 분류·기본 분류는 빼고) (실제 ${cats.slice(-260)})`);
   ok(cats.includes("계획을 한 번 더 저장하면 이 이름들이 이 가계부의 분류로 들어가요"), "C-1 소유자에게는 다시 저장하면 들어간다고 적는다");
   // Codex 처음 검토 P2: 넣을 수 없는 이름·수입 분류와 같은 이름·30개가 찬 때·구성원에게는 그 사정대로 적는다.
   seedCategories(fx, [{ name: "안전보건" }, { name: "강의료", type: "income" }]);
   budgetRow(fx, MONTH, "출장비 2026", 50000);
   budgetRow(fx, MONTH, "강의료", 70000);
   const split = strip(sectionOf((await budgetPage(fx)).html, "pl2Cats"));
-  ok(/분류에 없는 이름이라 기록이 들지 않는 줄: 소모품비 ?\./.test(split) && /분류 이름으로 쓸 수 없는 줄[^:]*: 출장비 2026/.test(split) && /수입 분류와 같은 이름이라 지출 한도에는 기록이 들지 않는 줄: 강의료/.test(split),
+  ok(/분류에 없는 이름이라 카톡·웹 기록이 이 이름으로 분류되지 않는 줄: 소모품비 ?\./.test(split) && /분류 이름으로 쓸 수 없는 줄[^:]*: 출장비 2026/.test(split) && /수입 분류와 같은 이름이라 지출 한도에는 기록이 들지 않는 줄: 강의료/.test(split),
     `C-1 안내를 넣을 수 있는 이름·쓸 수 없는 이름·수입 분류 이름으로 나눈다 (실제 ${split.slice(-420)})`);
   const wifi = await fx.cookieFor("user-wifi");
   const memberView = await page(fx, `/budgets?month=${MONTH}&household_id=${HOME}`, { cookie: wifi });
   const memberCats = sectionOf(memberView.html, "pl2Cats");
   ok(strip(memberCats).includes("소유자·관리자가 계획을 저장하면 이 이름들이 이 가계부의 분류로 들어가요") && !memberCats.includes("/keyword-guide"), `C-1 구성원에게는 소유자·관리자가 저장하면 들어간다고만(분류·키워드 길 없음) (실제 ${strip(memberCats).slice(-300)})`);
+  // Codex 재검토 P2: 구성원에게 줄 이름을 바꿔 저장하라고 하지 않는다(구성원은 예산을 저장할 수 없다).
+  ok(strip(memberCats).includes("줄 이름을 바꾸는 일은 소유자·관리자에게 부탁해 주세요") && !strip(memberCats).includes("줄 이름을 바꿔 저장해 주세요"), `C-1 구성원에게는 쓸 수 없는 이름을 소유자·관리자에게 부탁하라고 (실제 ${strip(memberCats).slice(-300)})`);
   seedCategories(fx, Array.from({ length: 30 }, (_, index) => ({ name: `내분류${index + 1}` })));
   const full = strip(sectionOf((await budgetPage(fx)).html, "pl2Cats"));
   ok(full.includes("분류는 30개까지라 다 넣을 수 없어요") && !full.includes("계획을 한 번 더 저장하면"), `C-1 30개가 찼으면 다시 저장하라고 하지 않는다 (실제 ${full.slice(-300)})`);
+  // Codex 재검토 P2: 30개가 찬 가계부의 구성원에게 ‘저장하면 들어간다’ 고 하지 않는다.
+  const memberFull = strip(sectionOf((await page(fx, `/budgets?month=${MONTH}&household_id=${HOME}`, { cookie: wifi })).html, "pl2Cats"));
+  ok(memberFull.includes("분류는 30개까지라 다 넣을 수 없어요") && !memberFull.includes("저장하면 이 이름들이"), `C-1 30개가 찼으면 구성원에게도 들어간다고 하지 않는다 (실제 ${memberFull.slice(-300)})`);
   let customGets = 0;
   const restore = intercept(async ({ url, method }) => {
     if (method === "GET" && url.pathname === "/rest/v1/accountbook_settings" && String(url.search).includes("custom_categories")) { customGets += 1; return failure(503); }
@@ -460,13 +474,14 @@ await scene("R1 분류기 — 사용자 분류 이름은 적힌 그대로만", a
     ok(`${row?.type}/${row?.category}` === want, `R1 카톡 ‘${text}’ = ${want} (실제 ${row?.type}/${row?.category})`);
     if (want.startsWith("expense/")) {
       const web = await webCategory(fx, text);
-      ok(web === want.slice("expense/".length), `R1 웹 분류 ‘${text}’ = 카톡과 같은 ${want.slice("expense/".length)} (실제 ${web})`);
+      ok(web === want.slice("expense/".length), `R1 웹 분류(지출 구분) ‘${text}’ = 카톡과 같은 ${want.slice("expense/".length)} (실제 ${web})`);
     }
   }
 });
 
 // P1-3: 같은 길이로 겨루면 사용자 분류 이름이 이기고, 키워드끼리 겨룰 때도 카카오·웹이 같은 차례로 본다.
-await scene("R1 카톡·웹 같은 답", async (fx) => {
+// 웹 견줌은 지출 구분을 고른 뒤의 분류 이름이다(Codex 재검토 T4) — 웹 빠른 입력은 서버 분류 전에 화면이 구분을 고르고(‘편의점 알바 90000’ = 수입), 서버는 받은 구분을 지킨다(바탕 그대로).
+await scene("R1 카톡·웹(지출 구분) 같은 답", async (fx) => {
   putKeywords(fx, { "expense::외식": ["커피"], "expense::생활용품": ["휴지"], "expense::소모품": ["휴지"] });
   seedCategories(fx, [{ name: "커피" }, { name: "소모품" }]);
   const coffee = await kakaoRow(fx, "커피 4500");
@@ -613,17 +628,20 @@ await scene("R1 카톡 일반 수정 창의 지운 분류", async (fx) => {
   const row = fx.db.transactions.find((entry) => entry.household_id === HOME && Number(entry.amount) === 6000);
   ok(at > 0 && reply.includes("지금 가계부 분류 목록에 없어") && row?.category !== "안전보건", `R1 창을 연 뒤 지운 분류를 번호로 고르면 바꾸지 않는다 (실제 ${at} ${row?.category} · ${reply.replace(/\s+/g, " ").slice(0, 120)})`);
   ok(!Object.keys(keywordMap(fx)).some((key) => key.endsWith("::안전보건")), `R1 지운 분류의 키워드 카드가 생기지 않는다 (실제 ${JSON.stringify(keywordMap(fx))})`);
-  const next = await kakaoRow(fx, "모모 7000원");
-  ok(next.row?.category !== "안전보건", `R1 다음 같은 말도 지운 분류가 아니다 (실제 ${next.row?.category})`);
+  // 창이 열린 동안 고치는 기록과 같은 메모의 기록 꼴 말은 ‘새로 기록할까요?’ 로 한 번 되묻는다(V22.9.131) — 창을 닫고 보낸다.
+  await kakao(fx, "취소");
+const next = await kakaoRow(fx, "모모 7000원");
+  ok(next.row?.type === "expense" && Number(next.row?.amount) === 7000 && next.row.category !== "안전보건", `R1 다음 같은 말은 한 건 지출로 저장되고 지운 분류가 아니다 (실제 ${next.row?.type}/${next.row?.amount}/${next.row?.category})`);
 });
 
 // P1-6: ‘수정 01번 분류 <목록에 없는 이름>’ 은 그 이름의 키워드 카드를 만들지 않는다(기록의 분류는 예전처럼 바뀐다). 지금 있는 사용자 분류에는 예전처럼 기억한다.
 await scene("R1 카톡 기억 — 없는 분류 이름", async (fx) => {
   await kakao(fx, "모모 6000원");
   const reply = await kakao(fx, "수정 01번 분류 안전보건");
+  ok(fx.db.transactions.find((entry) => entry.household_id === HOME && Number(entry.amount) === 6000)?.category === "안전보건", `R1 기록의 분류는 예전처럼 그 이름으로 바뀐다 (실제 ${reply.replace(/\s+/g, " ").slice(0, 120)})`);
   ok(!Object.keys(keywordMap(fx)).some((key) => key.endsWith("::안전보건")) && !reply.includes("키워드로 기억했어요"), `R1 목록에 없는 이름으로 고쳐도 키워드 카드·기억 줄이 없다 (실제 ${JSON.stringify(keywordMap(fx))} · ${reply.replace(/\s+/g, " ").slice(0, 120)})`);
   const next = await kakaoRow(fx, "모모 7000원");
-  ok(next.row?.category !== "안전보건", `R1 다음 같은 말은 그 이름으로 저장되지 않는다 (실제 ${next.row?.category})`);
+  ok(next.row?.type === "expense" && Number(next.row?.amount) === 7000 && next.row.category !== "안전보건", `R1 다음 같은 말은 한 건 지출로 저장되고 그 이름이 아니다 (실제 ${next.row?.type}/${next.row?.amount}/${next.row?.category})`);
   await addCategory(fx, { name: "작업복", type: "expense" });
   await kakao(fx, "조끼 8000원");
   const remembered = await kakao(fx, "수정 03번 분류 작업복");
@@ -658,6 +676,256 @@ await scene("R1 카톡 수입 목록 밖 이름", async (fx) => {
   ok(!listed.includes("급여") && row?.category === "급여", `R1 수입 목록에 없는 기본 수입 분류도 이름으로 고른다 (목록 ${JSON.stringify(listed)} · 실제 ${row?.category})`);
 });
 
+// ── R2: Codex 고친 부분 재검토 고침 ─────────────────────────────────────
+async function kakaoAs(fx, text, user) {
+  resetIsolate();
+  globalThis.__AB_QA_FIXED_NOW_MS += 20000;
+  return skill(fx, text, { user });
+}
+const homeRows = (fx) => fx.db.transactions.filter((row) => row.household_id === HOME);
+
+// P1-F·P1-G·P2: 사용자 분류 이름은 그 자리에서 낱말이어야 한다 — 숫자끼리 이어진 곳은 경계가 아니고, 붙임표는 경계다. 수입 명사에 걸친 자리가 낱말이어야 지출로 뒤집는다.
+await scene("R2 분류기 — 숫자 경계·붙임표·수입 명사 자리", async (fx) => {
+  seedCategories(fx, [{ name: "1월 행사" }, { name: "팀1" }, { name: "안전보건" }, { name: "알바" }, { name: "지원금" }, { name: "성과" }]);
+  const cases = [["11월 행사 5100", (r) => r?.category !== "1월 행사", "1월 행사 아님"], ["1월 행사 5105", (r) => r?.category === "1월 행사", "1월 행사"],
+    ["팀10 식사 5101", (r) => r?.category !== "팀1", "팀1 아님"], ["팀1 식사 5106", (r) => r?.category === "팀1", "팀1"], ["안전보건-장갑 5104", (r) => r?.category === "안전보건", "안전보건"],
+    ["알바 주말알바 80000", (r) => `${r?.type}/${r?.category}` === "income/급여", "income/급여"], ["지원금 2차 재난지원금 50001", (r) => `${r?.type}/${r?.category}` === "income/기타수입", "income/기타수입"],
+    ["성과 특별성과급 100000", (r) => `${r?.type}/${r?.category}` === "income/급여", "income/급여"], ["편의점 알바 90000", (r) => `${r?.type}/${r?.category}` === "expense/알바", "expense/알바(설계)"]];
+  for (const [text, test, want] of cases) {
+    const { row } = await kakaoRow(fx, text);
+    ok(test(row), `R2 카톡 ‘${text}’ = ${want} (실제 ${row?.type}/${row?.category})`);
+  }
+  for (const [text, want] of [["11월 행사 5200", ""], ["팀10 식사 5201", ""], ["안전보건-장갑 5202", "안전보건"], ["1월 행사 5203", "1월 행사"]]) {
+    const web = await webCategory(fx, text);
+    ok(want ? web === want : !["1월 행사", "팀1"].includes(web), `R2 웹 분류 ‘${text}’ = 카톡과 같은 규칙 (실제 ${web})`);
+  }
+});
+
+// P1-A·T3·T5: 전용 분류 창(‘01번 점심 분류’)과 일반 창의 목록 밖 이름 — 금액으로 읽히는 예전 이름을 보내도 새 기록이 생기지 않고 그 분류 고르기다.
+await scene("R2 카톡 분류 창 — 목록 밖의 금액 든 이름", async (fx) => {
+  seedCategories(fx, [{ name: "출장비 2026" }]);
+  await kakao(fx, "모모 12000");
+  const opened = await kakao(fx, "01번 모모 분류");
+  ok(opened.includes("기록의 분류를 골라 주세요"), `R2 전용 분류 창이 열린다 (실제 ${opened.replace(/\s+/g, " ").slice(0, 120)})`);
+  const before = homeRows(fx).length;
+  const reply = await kakao(fx, "출장비 2026");
+  const row = homeRows(fx).find((entry) => Number(entry.amount) === 12000);
+  ok(homeRows(fx).length === before && !homeRows(fx).some((entry) => Number(entry.amount) === 2026) && row?.category === "출장비 2026",
+    `R2 전용 창에서 목록 밖 이름 ‘출장비 2026’ = 그 분류 고르기·새 기록 없음 (실제 ${homeRows(fx).length - before}건 더함 · ${row?.category} · ${reply.replace(/\s+/g, " ").slice(0, 120)})`);
+  await kakao(fx, "취소");
+  seedCategories(fx, [...Array.from({ length: 11 }, (_, i) => ({ name: `앞분류${i + 1}` })), { name: "출장비 2026" }]);
+  homeRows(fx).find((entry) => Number(entry.amount) === 12000).category = "외식";
+  await kakao(fx, "수정 01번 분류");
+  const general = homeRows(fx).length;
+  await kakao(fx, "출장비 2026");
+  ok(homeRows(fx).length === general && !homeRows(fx).some((entry) => Number(entry.amount) === 2026) && homeRows(fx).find((entry) => Number(entry.amount) === 12000)?.category === "출장비 2026",
+    `R2 일반 창의 12번째(목록 밖) 금액 든 이름도 그 분류 고르기 (실제 ${homeRows(fx).length - general}건 더함)`);
+  await kakao(fx, "수정 01번 분류");
+  const passed = homeRows(fx).length;
+  await kakao(fx, "택시 2027");
+  ok(homeRows(fx).length === passed + 1 && homeRows(fx).some((entry) => Number(entry.amount) === 2027), "R2 분류 창에서 분류 이름이 아닌 기록 말은 예전처럼 새 기록");
+});
+
+// P1-B·T5: 기록을 고칠 수 있는 구성원이 ‘수정 01번 분류 월 급’(빈칸 낀 아는 이름)으로 키워드 카드를 만들지 못한다.
+// P1-12(재검토): 값 고르기는 더 가깝게 같은 이름이 먼저다 — 글자 그대로 → ‘요’ 뗀 글자 → 빈칸 뺀 글자, 단계마다 목록 → 목록 밖.
+await scene("R2 카톡 분류 창 — 목록 밖 글자 그대로 먼저", async (fx) => {
+  seedCategories(fx, [{ name: "생활 용품" }, ...Array.from({ length: 10 }, (_, i) => ({ name: `앞분류${i + 1}` })), { name: "외식요" }]);
+  await kakao(fx, "모모 6000원");
+  const pick = async (name) => {
+    const listed = listedOptions(await kakao(fx, "수정 01번 분류"));
+    await kakao(fx, name);
+    return { listed, category: homeRows(fx).find((entry) => Number(entry.amount) === 6000)?.category };
+  };
+  const plain = await pick("생활용품");
+  ok(plain.listed.includes("생활 용품") && !plain.listed.includes("생활용품") && plain.category === "생활용품", `R2 목록 밖의 글자 그대로 같은 기본 분류(생활용품)가 목록 안의 빈칸만 다른 이름보다 먼저 (목록 ${plain.listed.length}개 · 실제 ${plain.category})`);
+  const polite = await pick("외식요");
+  ok(!polite.listed.includes("외식요") && polite.category === "외식요", `R2 목록 밖 사용자 분류 ‘외식요’ 가 ‘요’ 뗀 기본 분류(외식)보다 먼저 (실제 ${polite.category})`);
+  const softly = await pick("앞분류3이요");
+  ok(softly.category === "앞분류3", `R2 ‘앞분류3이요’ = 목록의 앞분류3(예전 그대로) (실제 ${softly.category})`);
+});
+
+// T2: 분류 표 없는 모드에서 분류 목록 줄(custom_categories)이 깨졌으면 웹 화면은 그 칸을 잠그고, 더하기·예산 넣기는 깨진 줄을 덮어쓰지 않는다.
+if (ABSENT) await scene("R2 깨진 분류 목록 — 웹 화면·더하기·예산 넣기", async (fx) => {
+  const key = `custom_categories:${HOME}`;
+  fx.db.accountbook_settings.push({ id: "v171-cc-bad", key, value: "[broken", created_at: "2026-12-01T00:00:00Z" });
+  const view = await keywordPage(fx);
+  const panel = sectionOf(view.html, "ucPanel");
+  ok(view.status === 200 && strip(panel).includes("내 분류를 불러오지 못했습니다") && !panel.includes("<form"), `R2 깨진 분류 목록이면 ‘내 분류’ 칸을 잠근다 (실제 ${strip(panel).slice(0, 160)})`);
+  budgetRow(fx, MONTH, "분류에없는줄", 10000);
+  ok(!strip(sectionOf((await budgetPage(fx)).html, "pl2Cats")).includes("분류에 없는 이름"), "R2 깨진 분류 목록이면 예산 화면 안내도 말하지 않는다");
+  const add = await addCategory(fx, { name: "안전보건", type: "expense" });
+  const raw = () => fx.db.accountbook_settings.find((row) => row.key === key)?.value;
+  ok(locationParam(add, "err") === "category_save_failed" && raw() === "[broken", `R2 더하기 = 저장 실패 글·깨진 줄 그대로 (실제 ${add.decoded} ${raw()})`);
+  fx.db.accountbook_budgets = fx.db.accountbook_budgets.filter((row) => row.household_id !== HOME);
+  const saved = await saveBudget(fx, [["외식", 100000], ["안전보건", 20000]]);
+  const plan = fx.db.accountbook_budgets.filter((row) => row.household_id === HOME && row.month === MONTH).map((row) => row.category).sort();
+  ok(saved.msg === "budget_saved_categories_failed" && raw() === "[broken" && JSON.stringify(plan) === JSON.stringify(["안전보건", "외식"]), `R2 예산은 저장되고 분류 넣기는 깨진 줄을 덮어쓰지 않는다 (실제 ${saved.msg} ${saved.err} ${raw()} ${JSON.stringify(plan)})`);
+});
+
+await scene("R2 카톡 기억 — 빈칸 낀 아는 이름(구성원)", async (fx) => {
+  const member = "kakao_login:2266";
+  fx.db.accountbook_settings.push({ id: "v171-select-wifi", key: "kakao_selected_household_v2251:user-wifi", value: HOME, created_at: "2026-11-01T00:00:00.000Z" });
+  await kakaoAs(fx, "모모 6000원", member);
+  const reply = await kakaoAs(fx, "수정 01번 분류 월 급", member);
+  ok(!Object.keys(keywordMap(fx)).some((key) => key.includes("월 급")) && !reply.includes("키워드로 기억했어요"), `R2 ‘월 급’ 카드·기억 줄 없음 (실제 ${JSON.stringify(keywordMap(fx))} · ${reply.replace(/\s+/g, " ").slice(0, 120)})`);
+  const before = homeRows(fx).length;
+  await kakaoAs(fx, "모모 7000원", member);
+  const next = homeRows(fx).find((entry) => Number(entry.amount) === 7000);
+  ok(homeRows(fx).length === before + 1 && next?.type === "expense" && next?.category !== "월 급", `R2 다음 ‘모모 7000원’ 은 한 건·지출/월 급 아님 (실제 ${next?.type}/${next?.category})`);
+  await kakaoAs(fx, "수정 02번 분류 외식", member);
+  ok(JSON.stringify(keywordMap(fx)["expense::외식"]) === JSON.stringify(["모모"]), `R2 글자 그대로의 기본 분류(외식)에는 예전처럼 기억한다 (실제 ${JSON.stringify(keywordMap(fx))})`);
+});
+
+// P1-C·P2: 일반 창에서 지운 ‘기타장비’·지운 수입 분류를 번호로 고르면 바꾸지 않는다. 수입 목록 밖의 기타수입·상여/보너스·‘기타강의료’ 는 이름으로 고른다.
+// 분류를 읽지 못하면 일반 창에는 번호·이름을 다시 보내라고 한다(단추 말 아님). 분류 표 없는 모드에서 분류 목록 줄이 깨졌으면 지운 분류라고 하지 않는다.
+await scene("R2 카톡 일반 창 — 기타 이름·수입 분류·읽기 실패", async (fx) => {
+  await addCategory(fx, { name: "기타장비", type: "expense" });
+  await kakao(fx, "모모 6000원");
+  await kakao(fx, "수정 01번");
+  const listed = listedOptions(await kakao(fx, "2"));
+  await deleteCategory(fx, stored(fx).find((c) => c.name === "기타장비")?.id);
+  const reply = await kakao(fx, String(listed.indexOf("기타장비") + 1));
+  ok(listed.includes("기타장비") && reply.includes("지금 가계부 분류 목록에 없어") && homeRows(fx).find((entry) => Number(entry.amount) === 6000)?.category !== "기타장비",
+    `R2 지운 ‘기타장비’ 를 번호로 고르면 바꾸지 않는다 (실제 ${JSON.stringify(listed)} · ${reply.replace(/\s+/g, " ").slice(0, 100)})`);
+  await kakao(fx, "취소");
+  await addCategory(fx, { name: "강의료", type: "income" });
+  await kakao(fx, "환급 30000원 들어옴");
+  const incomeNo = "02"; // 오늘 기록: 01 = 모모 6000원, 02 = 환급 30000원
+  await kakao(fx, `수정 ${incomeNo}번`);
+  const incomeList = listedOptions(await kakao(fx, "2"));
+  await deleteCategory(fx, stored(fx).find((c) => c.name === "강의료")?.id);
+  const incomeReply = await kakao(fx, String(incomeList.indexOf("강의료") + 1));
+  ok(incomeList.includes("강의료") && incomeReply.includes("지금 가계부 분류 목록에 없어") && homeRows(fx).find((entry) => Number(entry.amount) === 30000)?.category !== "강의료",
+    `R2 지운 수입 분류를 번호로 고르면 바꾸지 않는다 (실제 ${JSON.stringify(incomeList)} · ${incomeReply.replace(/\s+/g, " ").slice(0, 100)})`);
+  await kakao(fx, "취소");
+  seedCategories(fx, [...Array.from({ length: 11 }, (_, i) => ({ name: `수입분류${i + 1}`, type: "income" })), { name: "기타강의료", type: "income" }]);
+  for (const name of ["기타수입", "상여/보너스", "용돈수입", "기타강의료"]) {
+    await kakao(fx, `수정 ${incomeNo}번`);
+    const shown = listedOptions(await kakao(fx, "2"));
+    await kakao(fx, name);
+    ok(!shown.includes(name) && homeRows(fx).find((entry) => Number(entry.amount) === 30000)?.category === name, `R2 수입 목록 밖 ‘${name}’ 도 이름으로 고른다 (목록 ${shown.length}개 · 실제 ${homeRows(fx).find((entry) => Number(entry.amount) === 30000)?.category})`);
+  }
+  seedCategories(fx, [{ name: "안전보건" }]);
+  await kakao(fx, "수정 01번");
+  const safety = listedOptions(await kakao(fx, "2"));
+  const restore = intercept(async ({ url, method }) => {
+    if (method === "GET" && url.pathname === "/rest/v1/accountbook_settings" && String(url.search).includes("custom_categories")) return failure(503);
+    return null;
+  });
+  let failedReply;
+  try { failedReply = await kakao(fx, String(safety.indexOf("안전보건") + 1)); } finally { restore(); }
+  ok(failedReply.includes("번호나 분류 이름을 다시 보내 주세요") && !failedReply.includes("단추를 다시 눌러") && homeRows(fx).find((entry) => Number(entry.amount) === 6000)?.category !== "안전보건",
+    `R2 일반 창에서 분류를 못 읽으면 번호·이름을 다시 보내라고(단추 말 아님)·바꾸지 않는다 (실제 ${failedReply.replace(/\s+/g, " ").slice(0, 120)})`);
+  if (ABSENT) {
+    const key = `custom_categories:${HOME}`;
+    const row = fx.db.accountbook_settings.find((item) => item.key === key);
+    const good = row.value;
+    row.value = "[broken";
+    const brokenReply = await kakao(fx, String(safety.indexOf("안전보건") + 1));
+    row.value = good;
+    ok(brokenReply.includes("확인하지 못해") && !brokenReply.includes("목록에 없어"), `R2 분류 목록 줄이 깨졌으면 지운 분류라고 하지 않는다 (실제 ${brokenReply.replace(/\s+/g, " ").slice(0, 120)})`);
+  }
+});
+
+// P1-E·P1-I·P2: 예산 줄 이름 맞추기·안내, 지우기 견줌(빈칸·대소문자·구분 앞머리)·읽기 한도.
+await scene("R2 예산 이름 맞추기·지우기 견줌", async (fx) => {
+  seedCategories(fx, [{ name: "Office" }]);
+  const saved = await saveBudget(fx, [["office", 50000]]);
+  const plan = () => fx.db.accountbook_budgets.filter((row) => row.household_id === HOME && row.month === MONTH).map((row) => `${row.category}=${row.amount}`).sort();
+  ok(saved.msg === "budget_saved" && JSON.stringify(plan()) === JSON.stringify(["Office=50000"]) && stored(fx).length === 1, `R2 ‘office’ 한도 = 분류 ‘Office’ 이름으로 저장·분류 더 넣지 않음 (실제 ${saved.msg} ${JSON.stringify(plan())})`);
+  txRow(fx, { amount: 12000, category: "Office", memo: "복사지" });
+  ok(/Office 12,000 \/ 50,000원/.test(strip(sectionOf((await budgetPage(fx)).html, "pl2Cats"))), "R2 그 분류의 기록이 한도 줄에 든다");
+  const dup = await saveBudget(fx, [["생활용품", 100000], ["생활 용품", 50000]]);
+  ok(dup.err === "budget_duplicate_category" && JSON.stringify(plan()) === JSON.stringify(["Office=50000"]), `R2 맞춘 뒤 같은 이름에 다른 금액 = 저장하지 않음 (실제 ${dup.status} ${dup.err} ${JSON.stringify(plan())})`);
+  const same = await saveBudget(fx, [["생활 용품", 30000], ["Office", 50000]]);
+  ok(same.msg === "budget_saved" && JSON.stringify(plan()) === JSON.stringify(["Office=50000", "생활용품=30000"]), `R2 ‘생활 용품’ = 기본 분류 이름 ‘생활용품’ 으로 (실제 ${same.msg} ${JSON.stringify(plan())})`);
+  fx.db.accountbook_budgets = fx.db.accountbook_budgets.filter((row) => row.household_id !== HOME);
+  budgetRow(fx, MONTH, "office", 30000);
+  budgetRow(fx, MONTH, "생활 용품", 20000);
+  budgetRow(fx, MONTH, "월급", 10000);
+  const cats = strip(sectionOf((await budgetPage(fx)).html, "pl2Cats"));
+  ok(/빈칸·대소문자만 달라[^:]*:[^.]*office → Office/.test(cats) && /빈칸·대소문자만 달라[^:]*:[^.]*생활 용품 → 생활용품/.test(cats) && /수입 분류와 같은 이름이라[^:]*: 월급/.test(cats), `R2 예전에 저장된 줄 = 맞출 이름·수입 이름 안내 (실제 ${cats.slice(-360)})`);
+  const blocked = await deleteCategory(fx, stored(fx).find((c) => c.name === "Office")?.id);
+  ok(locationParam(blocked, "err") === "category_in_budget" && stored(fx).some((c) => c.name === "Office"), `R2 대소문자만 다른 예산 줄(office)이 있으면 ‘Office’ 를 지우지 않는다 (실제 ${blocked.decoded})`);
+  seedCategories(fx, [{ name: "income 특강" }]);
+  budgetRow(fx, "2027-01", "__income:특강", 40000);
+  const prefix = await deleteCategory(fx, stored(fx).find((c) => c.name === "income 특강")?.id);
+  ok(locationParam(prefix, "msg") === "category_deleted", `R2 예상 수입 줄 ‘__income:특강’ 은 지출 분류 ‘income 특강’ 을 막지 않는다 (실제 ${prefix.decoded})`);
+  seedCategories(fx, [{ name: "남는분류" }]);
+  for (let i = 0; i < 1000; i += 1) fx.db.accountbook_budgets.push({ id: `b-v171-many-${i}`, household_id: HOME, month: `2027-${String((i % 12) + 1).padStart(2, "0")}`, category: `다른줄${i}`, amount: 1000, created_at: "2026-12-01T00:00:00Z" });
+  const many = await deleteCategory(fx, stored(fx).find((c) => c.name === "남는분류")?.id);
+  ok(locationParam(many, "err") === "category_budget_unchecked" && stored(fx).some((c) => c.name === "남는분류"), `R2 예산 줄을 한도(1,000)만큼 읽으면 지우지 않는다 (실제 ${many.decoded})`);
+});
+
+// P2·P1-D·검사 지적(prototype): 키워드 대소문자 한 번만·기본 분류 이름 키워드 막음·오래된 수입 카드·예약어.
+await scene("R2 키워드 — 대소문자·기본 분류 이름·오래된 수입 카드", async (fx) => {
+  const res = await addCategory(fx, { name: "대소분류", type: "expense", keywords: ["K", "k", ...Array.from({ length: 29 }, (_, i) => `단어${i}`)].join(",") });
+  const words = keywordMap(fx)["expense::대소분류"] || [];
+  ok(locationParam(res, "msg") === "category_added" && words.length === 30 && words.includes("단어28") && words.includes("K") && !words.includes("k"), `R2 대소문자만 다른 키워드는 한 번만 — 끝 낱말이 잘리지 않는다 (실제 ${res.decoded} ${words.length} ${words.slice(-2).join(",")})`);
+  putKeywords(fx, { ...keywordMap(fx), "expense::외식": ["회식"] });
+  const clash = await addCategory(fx, { name: "회식비", type: "expense", keywords: "외식" });
+  ok(locationParam(clash, "err") === "category_keyword_is_category" && !stored(fx).some((c) => c.name === "회식비"), `R2 기본 분류 이름(외식)을 키워드로 = 막음 (실제 ${clash.decoded})`);
+  const proto = await addCategory(fx, { name: "prototype", type: "expense" });
+  ok(locationParam(proto, "err") === "category_name_invalid", `R2 prototype = 쓸 수 없는 이름 (실제 ${proto.decoded})`);
+  await addCategory(fx, { name: "강의료", type: "income", keywords: "" });
+  const view = await keywordPage(fx);
+  const form = new URLSearchParams({ household_id: HOME, month: MONTH });
+  for (const [, type, name, orig] of view.html.matchAll(/<details class="kwBox" data-type="([^"]*)" data-name="([^"]*)" data-orig="([^"]*)"/g)) {
+    const cardName = unescapeAttr(name);
+    form.append("kw_type", type); form.append("kw_name", cardName); form.append("kw_orig", unescapeAttr(orig)); form.append("kw_keywords", cardName === "강의료" ? "모모네" : unescapeAttr(orig));
+  }
+  await deleteCategory(fx, stored(fx).find((c) => c.name === "강의료")?.id);
+  await addCategory(fx, { name: "강의료", type: "expense", keywords: "" });
+  const stale = await post(fx, "/my/category-keywords/bulk-save", form);
+  ok(locationParam(stale, "err") === "category_keywords_conflict" && !(keywordMap(fx)["expense::강의료"] || []).includes("모모네"), `R2 옛 수입 카드를 같은 이름의 새 지출 분류에 저장하지 않는다 (실제 ${stale.decoded} ${JSON.stringify(keywordMap(fx)["expense::강의료"])})`);
+});
+
+// P2·T6: 쓰기가 실제로 들어간 뒤 답만 못 받으면(503) ‘결과 모름’ 이다 — 표 모드 키워드 쓰기·표 모드 지우기·예산 저장 뒤 분류 넣기.
+await scene("R2 결과 모름 — 쓴 뒤 답을 못 받음", async (fx) => {
+  if (!ABSENT) {
+    let restore = intercept(async ({ url, method, init, forward }) => {
+      if (method === "POST" && url.pathname === "/rest/v1/accountbook_settings" && String(init.body || "").includes("category_keywords:")) { await forward(); return failure(503); }
+      return null;
+    });
+    let res;
+    try { res = await addCategory(fx, { name: "강의료", type: "income", keywords: "특강" }); } finally { restore(); }
+    ok(locationParam(res, "err") === "category_change_unknown" && stored(fx).some((c) => c.name === "강의료") && JSON.stringify(keywordMap(fx)["income::강의료"]) === JSON.stringify(["특강"]),
+      `R2 표 모드 키워드 쓰기가 들어간 뒤 답만 못 받음 = 결과 모름 (실제 ${res.decoded} ${JSON.stringify(keywordMap(fx))})`);
+    restore = intercept(async ({ url, method, forward }) => {
+      if (method === "DELETE" && url.pathname === "/rest/v1/accountbook_categories") { await forward(); return failure(503); }
+      return null;
+    });
+    let gone;
+    try { gone = await deleteCategory(fx, stored(fx).find((c) => c.name === "강의료")?.id); } finally { restore(); }
+    ok(locationParam(gone, "err") === "category_change_unknown" && !stored(fx).some((c) => c.name === "강의료"), `R2 표 지우기가 들어간 뒤 답만 못 받음 = 결과 모름 (실제 ${gone.decoded})`);
+  }
+  const restore = intercept(async ({ url, method, init, forward }) => {
+    if (method === "POST" && (url.pathname === "/rest/v1/accountbook_categories" || (url.pathname === "/rest/v1/accountbook_settings" && String(init.body || "").includes("custom_categories:")))) { await forward(); return failure(503); }
+    return null;
+  });
+  let saved;
+  try { saved = await saveBudget(fx, [["외식", 100000], ["안전보건", 20000]]); } finally { restore(); }
+  ok(saved.msg === "budget_saved_categories_unknown" && stored(fx).some((c) => c.name === "안전보건"), `R2 예산 저장 뒤 분류 넣기가 들어간 뒤 답만 못 받음 = 결과 모름 글 (실제 ${saved.msg} ${saved.err} ${JSON.stringify(stored(fx))})`);
+  ok(strip((await budgetPage(fx, `&msg=${saved.msg}`)).html).includes("분류로 들어갔는지는 확인하지 못했어요"), "R2 그 글이 예산 화면 머리 글로");
+});
+
+// T1: 예산 저장 뒤 분류 넣기는 두 잠금을 모두 쥔 사이에 쓴다(예산 잡기 → 설정 잡기 → 분류 쓰기 → 설정 풀기 → 예산 풀기).
+await scene("R2 넣기 잠금 차례(잡기·쓰기·풀기)", async (fx) => {
+  const seq = [];
+  const restore = intercept(async ({ url, method, init }) => {
+    const body = () => { try { return JSON.parse(String(init.body || "{}")); } catch (_) { return {}; } };
+    if (url.pathname === "/rest/v1/rpc/accountbook_claim_operation") seq.push(`claim:${String(body().p_key || "").split(":")[0]}`);
+    else if (url.pathname === "/rest/v1/rpc/accountbook_release_operation") seq.push(`release:${String(body().p_key || "").split(":")[0]}`);
+    else if (method === "POST" && (url.pathname === "/rest/v1/accountbook_categories" || (url.pathname === "/rest/v1/accountbook_settings" && String(init.body || "").includes("custom_categories:")))) seq.push("write:category");
+    else if (url.pathname === "/rest/v1/rpc/accountbook_replace_budget_plan_v227") seq.push("write:budget");
+    return null;
+  });
+  let saved;
+  try { saved = await saveBudget(fx, [["외식", 100000], ["안전보건", 20000]]); } finally { restore(); }
+  const want = ["claim:budget-plan", "write:budget", "claim:household-settings-rmw", "write:category", "release:household-settings-rmw", "release:budget-plan"];
+  ok(saved.msg === "budget_saved_categories_added" && JSON.stringify(seq) === JSON.stringify(want), `R2 분류 쓰기는 두 잠금 안 (실제 ${saved.msg} ${JSON.stringify(seq)})`);
+});
+
 // ── C-5: 글 ─────────────────────────────────────────────────────────
 await scene("C-5 카톡 안내·메뉴", async (fx) => {
   const reply = await kakao(fx, "분류 추가");
@@ -671,4 +939,4 @@ if (failures.length) {
   for (const item of failures) console.error(` - ${item}`);
   process.exit(1);
 }
-console.log(`PASS: V22.9.171 사용자 분류 [${MODE}] — 예산 저장 뒤 새 이름을 분류로·‘내 분류’ 더하기와 지우기·카톡 분류 목록·안내 글·Codex 처음 검토 고침 (${checks} checks)`);
+console.log(`PASS: V22.9.171 사용자 분류 [${MODE}] — 예산 저장 뒤 새 이름을 분류로·‘내 분류’ 더하기와 지우기·카톡 분류 목록·안내 글·Codex 처음 검토·고친 부분 재검토 고침 (${checks} checks)`);

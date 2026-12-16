@@ -128,18 +128,26 @@ function budgetPlanOutsideV229151({ rows = [], center = null, refundDeductions =
 //    소유자·관리자가 저장하면 들어간다고만 한다(Codex 처음 검토 P2 — 예전에는 구성원에게도 직접 더하라고 했다). 분류·키워드 화면 길은 고칠 수 있는 사람에게만(categoryHref).
 //  · 이름 꼴 때문에 넣을 수 없는 이름(금액으로 읽힘·결제수단 말뿐·글자 없음 등): 이름을 바꾸라고 한다. · 수입 분류와 같은 이름: 지출 한도에는 기록이 들지 않는다고 한다.
 // 이름은 줄마다 다섯까지.
+// Codex 재검토 P2: 카톡·웹 기록이 ‘이 이름으로 분류되지 않는’ 줄이라고 쓴다(예전 글 ‘기록이 들지 않는 줄’ 은 같은 이름으로 고쳐 둔 지난 기록이 셈에 든 줄 바로 아래에서
+// 맞지 않았다). 30개가 찬 가계부의 구성원에게 ‘저장하면 들어간다’ 고 하지 않고, 구성원에게 줄 이름을 바꿔 저장하라고 하지 않는다(구성원은 예산을 저장할 수 없다).
+// rename = 분류와 빈칸·대소문자만 다른 줄 — 다음 저장이 분류 이름으로 맞춘다.
 function budgetPlanLooseNoteV229171(note = null, { canEdit = false, categoryHref = "" } = {}) {
   if (!note) return "";
   const names = (list) => { const items = safeArray(list).map((name) => String(name || "")).filter(Boolean); return `<b>${items.slice(0, 5).map((name) => escapeHtml(name)).join(" · ")}</b>${items.length > 5 ? ` 그 밖 ${numberWithCommas(items.length - 5)}개` : ""}`; };
   const link = categoryHref ? ` <a href="${escapeHtml(categoryHref)}">분류·키워드</a> 화면에서 직접 더하거나 지울 수 있어요.` : "";
+  const ask = "소유자·관리자에게 부탁해 주세요.";
   let html = "";
   if (safeArray(note.addable).length) {
-    const how = !canEdit ? "소유자·관리자가 계획을 저장하면 이 이름들이 이 가계부의 분류로 들어가요."
-      : note.full ? "분류는 30개까지라 다 넣을 수 없어요. 쓰지 않는 분류를 지운 뒤 계획을 다시 저장해 주세요."
-        : "계획을 한 번 더 저장하면 이 이름들이 이 가계부의 분류로 들어가요.";
-    html += `<p class="pl2Out pl2Loose">분류에 없는 이름이라 기록이 들지 않는 줄: ${names(note.addable)}. ${how}${link}</p>`;
+    const how = note.full ? (canEdit ? "분류는 30개까지라 다 넣을 수 없어요. 쓰지 않는 분류를 지운 뒤 계획을 다시 저장해 주세요." : `분류는 30개까지라 다 넣을 수 없어요. 쓰지 않는 분류를 지우는 일은 ${ask}`)
+      : canEdit ? "계획을 한 번 더 저장하면 이 이름들이 이 가계부의 분류로 들어가요." : "소유자·관리자가 계획을 저장하면 이 이름들이 이 가계부의 분류로 들어가요.";
+    html += `<p class="pl2Out pl2Loose">분류에 없는 이름이라 카톡·웹 기록이 이 이름으로 분류되지 않는 줄: ${names(note.addable)}. ${how}${link}</p>`;
   }
-  if (safeArray(note.invalid).length) html += `<p class="pl2Out pl2Loose">분류 이름으로 쓸 수 없는 줄(금액·결제수단으로 읽히는 이름 등)이라 기록이 들지 않아요: ${names(note.invalid)}. 줄 이름을 바꿔 저장해 주세요.</p>`;
+  const renamed = safeArray(note.rename).filter((pair) => Array.isArray(pair) && pair[0] && pair[1]);
+  if (renamed.length) {
+    const pairs = `<b>${renamed.slice(0, 5).map(([from, to]) => `${escapeHtml(from)} → ${escapeHtml(to)}`).join(" · ")}</b>${renamed.length > 5 ? ` 그 밖 ${numberWithCommas(renamed.length - 5)}개` : ""}`;
+    html += `<p class="pl2Out pl2Loose">분류 이름과 빈칸·대소문자만 달라 그 분류의 기록이 셈에 들지 않는 줄: ${pairs}. ${canEdit ? "계획을 한 번 더 저장하면 분류 이름으로 맞춰요." : "소유자·관리자가 계획을 저장하면 분류 이름으로 맞춰요."}</p>`;
+  }
+  if (safeArray(note.invalid).length) html += `<p class="pl2Out pl2Loose">분류 이름으로 쓸 수 없는 줄(금액·결제수단으로 읽히는 이름 등)이라 카톡·웹 기록이 이 이름으로 분류되지 않아요: ${names(note.invalid)}. ${canEdit ? "줄 이름을 바꿔 저장해 주세요." : `줄 이름을 바꾸는 일은 ${ask}`}</p>`;
   if (safeArray(note.income).length) html += `<p class="pl2Out pl2Loose">수입 분류와 같은 이름이라 지출 한도에는 기록이 들지 않는 줄: ${names(note.income)}.</p>`;
   return html;
 }
