@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_171.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_173.sha256",
 );
 const validationScripts = [
   ["V22.9.173 정산 완료 표시와 한꺼번에 바꾸기(12-16 채널 문의 — 카톡 ‘이번 달 정산 완료’ 는 건수·합계·주고받을 돈을 보이며 되묻고 [표시하기] 를 눌러야 그달 미정산 지출에 표시를 달고, 표시한 지출은 카톡·웹 정산 계산에서 빠지며 낸 사람은 그대로다. ‘이번 달 A의 지출을 모두 B의 지출로 변경해 줘’ 는 정산이 어떻게 달라지는지 보이고 DB 함수 한 번으로 바꾼다. 거래 내역은 미정산·정산 완료·정산 뒤 바뀜으로 보고 [여러 건 고르기] 로 500건까지 표시하거나 지출자를 바꾼다. 물어본 뒤·화면을 연 뒤 바뀐 기록이 있으면 하나도 바꾸지 않고, 소유자·관리자만, 되돌리기 7일, 중간에 실패한 되돌리기는 남은 건수를 알린다. 표시를 못 읽으면 금액을 말하지 않고, 이름이 ‘서버 오류 대응팀’ 이어도 관제 결과가 같으며, 가계부를 지우면 표시도 지운다. 웹 분류 제안의 내 분류 이름(F-27)·‘분류로 보기’ 의 ‘$$’(F-28), DB 호출 수)", "validation/validate-v229173-settled-bulk.mjs"],
