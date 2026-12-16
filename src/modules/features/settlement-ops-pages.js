@@ -473,18 +473,21 @@ async function handleSettlementHistorySave(request, env) {
       const history = parseJsonSetting((await readSettlementHistoryV229158(env, settlementHistoryKey(selected.id))).value, []);
       return redirectResponse(`${backTo}&${settlementJustCompletedV229173(history, { month, mode, userId, digest: submittedDigest }) ? "msg=settlement_already_completed" : "err=settlement_changed"}`);
     }
-    if (monthRows.length && !rows.length) return redirectResponse(`${backTo}&err=settlement_nothing_open`);
+    if (monthRows.length && !model.itemCount) return redirectResponse(`${backTo}&err=settlement_nothing_open`);
     const note = String(form.get("note") || "").trim().slice(0, 160);
     // 정산 이력은 JSON 한 행을 읽고 다시 쓴다. 가계부 설정 잠금(가계부 삭제와 같은 잠금, 감사 S9)으로
     // 서로 다른 완료 요청까지 직렬화해 이력 유실과 중복을 함께 막고, 지운 가계부에 이력을 되살리지 않는다.
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
-      // V22.9.158: 버전 확인 읽기(깨진 응답은 던진다) — 아래 쓰기가 읽은 버전 그대로일 때만 고친다.
-      const read = await readSettlementHistoryV229158(env, settlementHistoryKey(selected.id));
+      // V22.9.158: 버전 확인 읽기(깨진 응답은 던진다) — 아래 쓰기가 읽은 버전 그대로일 때만 고친다. V22.9.173: 정산 완료 표시도 잠금 안에서 다시 읽는다.
+      const [read, settledNow] = await Promise.all([readSettlementHistoryV229158(env, settlementHistoryKey(selected.id)), readSettledMarksV229173(env, selected.id, month)]);
       const history = parseJsonArraySettingStrict(read.value, "settlement_history_json_invalid");
       const duplicate = await settlementDuplicateCompletionV229148(history, { month, mode, note, userId, model, digest, legacyDigest });
+      const mark = () => markSettlementRowsV229173(env, { householdId: selected.id, month, rows, members, userId, read: settledNow, assertFresh });
       // V22.9.173: 이력은 있는데 이 계산의 기록에 표시가 없다(앞 저장이 표시를 못 달았거나 표시를 지움) — 이력은 그대로 두고 표시만 단다.
-      const mark = () => markSettlementRowsV229173(env, { householdId: selected.id, month, rows, members, userId, assertFresh });
-      if (duplicate) return await mark() ? "duplicate" : "unmarked";
+      if (duplicate) return await mark() || "duplicate";
+      // V22.9.173: 잠금을 기다리는 사이 표시가 달라졌으면(다른 관리자가 먼저 정산함) 이 금액은 낡았다 — 이미 정산한 기록을 이력에 또 넣지 않는다.
+      const openNow = splitSettledRowsV229173(monthRows, settledNow.marks, members).open;
+      if (openNow.length !== rows.length || openNow.some((row, index) => row !== rows[index])) return "changed";
       history.push({
         id: crypto.randomUUID(),
         schema_version: 2,
@@ -504,9 +507,9 @@ async function handleSettlementHistorySave(request, env) {
       assertFresh();
       writing = true;
       await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), read, settlementHistoryForSave(history));
-      return await mark() ? "saved" : "unmarked";
+      return await mark() || "saved";
     }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
-    return redirectResponse(`${backTo}&msg=${SETTLEMENT_SAVED_MSG_V229173[outcome]}`);
+    return redirectResponse(`${backTo}&${outcome === "changed" ? "err=settlement_changed" : `msg=${SETTLEMENT_SAVED_MSG_V229173[outcome]}`}`);
   } catch (err) {
     rememberOpsEvent({ kind: "settlement_history_save_failed", severity: "warn", path: "/my/settlement/save", method: "POST", detail: safeError(err) });
     if (/settings_rmw_busy/.test(safeError(err))) return redirectResponse(`${backTo}&err=settlement_busy`);
@@ -518,7 +521,7 @@ async function handleSettlementHistorySave(request, env) {
   }
 }
 
-const SETTLEMENT_SAVED_MSG_V229173 = Object.freeze({ saved: "settlement_completed", duplicate: "settlement_already_completed", unmarked: "settlement_completed_unmarked" });
+const SETTLEMENT_SAVED_MSG_V229173 = Object.freeze({ saved: "settlement_completed", duplicate: "settlement_already_completed", unmarked: "settlement_completed_unmarked", unsure: "settlement_completed_unsure" });
 
 // V22.9.173: 방금(5분 안) 같은 사람이 같은 달·같은 방식·같은 지문으로 완료한 이력이 있는지.
 function settlementJustCompletedV229173(history = [], { month = "", mode = "", userId = "", digest = "" } = {}) {
@@ -529,17 +532,18 @@ function settlementJustCompletedV229173(history = [], { month = "", mode = "", u
   });
 }
 
-// V22.9.173: 완료 이력을 남긴 계산에 든 기록(지출자가 있는 지출과 거기서 뺀 환급)에 ‘정산 완료’ 표시를 단다 — 같은 잠금 안. 이력은 이미 저장됐으므로
-// 여기서 실패해도 던지지 않고 false 로 돌려준다(화면이 ‘이력은 저장, 표시는 못 닮’ 을 알린다).
-async function markSettlementRowsV229173(env, { householdId = "", month = "", rows = [], refundRows = [], members = [], userId = "", assertFresh = () => {} } = {}) {
+// V22.9.173: 완료 이력을 남긴 계산에 든 기록(지출자가 있는 지출과 거기서 뺀 환불 연결)에 ‘정산 완료’ 표시를 단다 — 같은 잠금 안, read 는 그 안에서 읽은 표시다.
+// 이력은 이미 저장됐으므로 여기서 실패해도 던지지 않는다. 됐으면 ""(이미 달려 있음 포함), 못 달았으면 "unmarked", 달렸는지 모르면 "unsure" — 화면이 그대로 알린다.
+async function markSettlementRowsV229173(env, { householdId = "", month = "", rows = [], refundRows = [], members = [], userId = "", read = null, assertFresh = () => {} } = {}) {
   const counted = safeArray(rows).filter((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0);
+  let writing = false;
   try {
-    const done = await writeSettledMarksV229173(env, { householdId, month, rows: [...counted, ...refundRows], members, userId, via: "settlement", assertFresh });
+    const done = await writeSettledMarksV229173(env, { householdId, month, rows: [...counted, ...refundRows], members, userId, via: "settlement", read, assertFresh, onWrite: () => { writing = true; } });
     if (done.count) await saveSettledUndoV229173(env, { householdId, month, userId, action: "settle", done });
-    return true;
+    return "";
   } catch (err) {
     rememberOpsEvent({ kind: "settled_marks_save_failed", severity: "warn", path: "/my/settlement/save", method: "POST", detail: safeError(err) });
-    return false;
+    return writing && settlementHistoryWriteUncertainV229158(err) ? "unsure" : "unmarked";
   }
 }
 
@@ -696,12 +700,14 @@ function settlementStatusCardV229173({ settled = {}, showAll = false, householdI
   const link = (href, label) => `<a href="${href}">${label}</a>`;
   if (showAll) return card(["<b>정산 완료한 기록까지 넣어 계산한 화면이에요.</b>", "보기만 하는 계산이에요. 정산 완료 저장은 미정산만 볼 때 할 수 있어요."], [button(escapeHtml(openPath), "미정산만 보기")]);
   const marked = done.length + changed.length > 0;
+  const countable = open.some((row) => String(row.user_id || "").trim());
   const lines = [`<b>${open.length ? `아직 정산하지 않은 지출 ${settledCountTextV229173(open)}` : changed.length ? "아직 정산하지 않은 지출은 없어요." : `이 달 지출 ${settledCountTextV229173(done)}은 모두 정산 완료예요.`}</b>`];
   if (done.length && (open.length || changed.length)) lines.push(`정산 완료한 ${settledCountTextV229173(done)}은 빼고 계산했어요.`);
   if (changed.length) lines.push(`정산한 뒤 금액이나 지출자가 바뀐 ${settledCountTextV229173(changed)}은 계산에 넣지 않았어요. ${link(list({ state: "changed", pick: canManage ? "1" : "" }), "바뀐 기록 보기")}`);
-  if (!marked && completedBefore) lines.push(canManage ? "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요. 이미 주고받은 정산이면 기록에 표시해 주세요." : "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요.");
+  if (open.length && !countable) lines.push("지출자가 없어 정산 계산에 들지 않아요. 지출자를 정하면 들어가요.");
+  else if (!marked && completedBefore) lines.push(canManage ? "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요. 이미 주고받은 정산이면 기록에 표시해 주세요." : "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요.");
   else if (!marked && canManage) lines.push("돈을 주고받은 뒤 정산 완료로 저장하면 그 기록은 다음 정산부터 빠져요. 기록과 낸 사람은 그대로 남아요.");
-  const buttons = !canManage || !open.length ? [] : !marked && completedBefore
+  const buttons = !canManage || !open.length ? [] : !countable ? [button(list({ pick: "1", by: "-" }), "지출자 정하기")] : !marked && completedBefore
     ? [button(list({ pick: "all" }), "이 달 기록에 표시하기"), button(list({ pick: "1" }), "몇 건만 골라 표시", true)]
     : [button("#settlementComplete", "정산 완료로 저장"), button(list({ pick: "1" }), "몇 건만 골라 표시", true)];
   return card(lines, buttons, marked ? [link(list({ state: done.length ? "done" : "changed" }), "정산 완료한 기록 보기"), link(escapeHtml(allPath), "정산 완료한 기록까지 넣어 보기")] : []);
@@ -756,9 +762,9 @@ async function handleSettlementSummaryPage(request, env, url) {
   const keepAll = showAll ? '<input type="hidden" name="settled" value="all"/>' : "";
   const statusCard = settlementStatusCardV229173({ settled, showAll, householdId: selected.id, month, canManage: canComplete, completedBefore: settlementMonthCompleted(history, month), allPath: `${pagePath}&settled=all`, openPath: pagePath });
   const marksFailedCard = `<section class="card" id="settledStatus"><h2>정산 상태</h2><div class="error">어떤 기록이 정산 완료인지 불러오지 못해 금액을 보이지 않아요. 잠시 뒤 다시 열어 주세요.</div><p><a class="btn" href="${escapeHtml(pagePath)}">다시 열기</a></p></section>`;
-  // 완료 저장 칸: 미정산 지출이 있을 때(또는 이 달에 지출이 하나도 없을 때 — 예전 그대로)만 둔다.
-  const completeBlocked = showAll ? "정산 완료 저장은 미정산만 볼 때 할 수 있어요." : expenseRows.length && !rows.length && !refundState?.links?.length ? "미정산 기록이 없어 새로 저장할 것이 없어요." : "";
-  const completeHint = rows.length && !showAll ? `<p class="muted">저장하면 위 계산에 든 ${numberWithCommas(model.itemCount)}건에 ‘정산 완료’ 표시가 달려 다음 정산부터 빠져요.</p>` : "";
+  // 완료 저장 칸: 계산에 든 미정산 지출이 있을 때(또는 이 달에 지출이 하나도 없을 때 — 예전 그대로)만 둔다.
+  const completeBlocked = showAll ? "정산 완료 저장은 미정산만 볼 때 할 수 있어요." : expenseRows.length && !model.itemCount && !refundState?.links?.length ? (rows.length ? "지출자가 있는 미정산 기록이 없어 저장할 것이 없어요." : "미정산 기록이 없어 새로 저장할 것이 없어요.") : "";
+  const completeHint = model.itemCount && !showAll ? `<p class="muted">저장하면 위 계산에 든 ${numberWithCommas(model.itemCount)}건에 ‘정산 완료’ 표시가 달려 다음 정산부터 빠져요.</p>` : "";
   // 카톡의 ‘정산 완료’ 와 거래 내역의 표시는 기록에만 남고 아래 이력에는 들지 않는다 — 이 달 이력이 없는데 표시가 있으면 까닭을 적는다.
   const unlistedNote = settled.states.size && !settlementMonthCompleted(history, month) ? '<p class="note">카톡이나 거래 내역에서 표시한 정산은 이 이력에 남지 않아요.</p>' : "";
   const settlementMessage = url.searchParams.get("msg") || "";
@@ -769,6 +775,8 @@ async function handleSettlementSummaryPage(request, env, url) {
       ? `<div class="ok">같은 조건의 완료 이력이 이미 있어 중복 저장하지 않았습니다. ${refundNotice}</div>`
     : settlementMessage === "settlement_completed_unmarked"
       ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시를 달지 못했어요. 표시가 없으면 다음 정산에도 그대로 들어가요. ${pickLink({ pick: "all" }, "지금 표시하기")}</div>`
+    : settlementMessage === "settlement_completed_unsure"
+      ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시가 달렸는지 확인하지 못했어요. 미정산으로 남은 기록이 있는지 확인해 주세요. ${pickLink({ pick: "1" }, "미정산 기록 보기")}</div>`
       : "";
   const settlementError = refundParts?.flashHtml && refundLinkMessage(url.searchParams.get("err") || "") ? "" : url.searchParams.get("err") || "";
   const error = settlementError === "settlement_busy"
@@ -776,7 +784,7 @@ async function handleSettlementSummaryPage(request, env, url) {
     : settlementError === "settlement_changed"
       ? `<div class="error">화면을 연 뒤 이 달 지출 기록이나 참여자가 바뀌어 저장하지 않았습니다. 바뀐 내용으로 다시 계산된 금액을 확인한 뒤 완료해 주세요.</div>`
     : settlementError === "settlement_nothing_open"
-      ? `<div class="error">이 달 지출은 모두 정산 완료로 표시돼 있어 새로 저장할 것이 없어요.</div>`
+      ? `<div class="error">새로 정산할 지출이 없어 저장하지 않았어요. 이미 정산 완료로 표시했거나 지출자가 없는 기록이에요.</div>`
     : settlementError === "settlement_history_conflict"
       ? `<div class="error">정산 이력이 방금 바뀌어 저장하지 않았어요. 이력을 확인한 뒤 다시 완료해 주세요.</div>`
     : settlementError === "settlement_history_uncertain"

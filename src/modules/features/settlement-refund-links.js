@@ -26,7 +26,7 @@ import {
   refundSettlementNetting,
 } from "../domain/refund-links.js";
 import {
-  readSettledMarksV229173, settledLinkedRefundRowsV229173, settledRefundStateV229173,
+  readSettledMarksV229173, settledRefundMarkRowsV229173, settledRefundStateV229173,
   splitSettledRowsV229173,
 } from "./settled-marks-v229173.js";
 import { verifyUserSession } from "../auth/user-session.js";
@@ -585,28 +585,28 @@ async function handleSettlementHistorySaveV22979(request, env) {
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
       // V22.9.158: 이력은 버전 확인으로 읽는다(깨진 응답은 던진다) — 아래 쓰기가 읽은 버전 그대로일 때만 고친다(settlement-ops-pages.js).
       // V22.9.173: 이미 정산 완료로 표시한 지출·환급은 빼고 계산한다(플래그 꺼짐 저장과 같은 규칙).
-      const [monthRows, members, historyRead, { marks }] = await Promise.all([
+      const [monthRows, members, historyRead, settledNow] = await Promise.all([
         fetchAdminRows(env, { month, householdId: selected.id, type: "all" }),
         fetchHouseholdMembers(env, selected.id),
         readSettlementHistoryV229158(env, settlementHistoryKey(selected.id)),
         readSettledMarksV229173(env, selected.id, month),
       ]);
       const expenseRows = monthRows.filter((row) => row.type === "expense");
-      const rows = splitSettledRowsV229173(expenseRows, marks, members).open;
-      const refund = settledRefundStateV229173(await loadRefundLinkMonthState(env, { householdId: selected.id, monthRows }), marks);
+      const rows = splitSettledRowsV229173(expenseRows, settledNow.marks, members).open;
+      const refund = settledRefundStateV229173(await loadRefundLinkMonthState(env, { householdId: selected.id, monthRows }), settledNow.marks);
       const conditions = parseSettlementConditions(form, members, rows);
       backTo = `${returnTo}${settlementConditionQuery(mode, conditions)}`;
       const formerMembers = await fetchFormerSpenderMembers(env, refundSettlementSpenderRows(rows, refund), members);
       const model = buildSettlementModel(rows, members, { mode, ...conditions, formerMembers, ...(refund.netting ? { refundNetting: refund.netting } : {}) });
       const digest = await settlementRefundDigest({ month, mode, conditions, rows, links: refund.links, members });
       if (submittedDigest && submittedDigest !== digest) return settlementJustCompletedV229173(parseJsonSetting(historyRead.value, []), { month, mode, userId, digest: submittedDigest }) ? "duplicate" : "changed";
-      if (expenseRows.length && !rows.length && !refund.links.length) return "nothing_open";
+      if (expenseRows.length && !model.itemCount && !refund.links.length) return "nothing_open";
       // V22.9.148(Codex 3차 검토): 이 판 전 지문은 비교할 이력이 있을 때만 만든다(settlementDuplicateCompletionV229148).
       const legacyDigest = () => settlementRefundDigest({ month, mode, conditions, rows, links: refund.links, members, allocationFormula: false });
       const history = parseJsonArraySettingStrict(historyRead.value, "settlement_history_json_invalid");
       const duplicate = await settlementDuplicateCompletionV229148(history, { month, mode, note, userId, model, digest, legacyDigest });
-      const mark = () => markSettlementRowsV229173(env, { householdId: selected.id, month, rows, refundRows: settledLinkedRefundRowsV229173(refund), members, userId, assertFresh });
-      if (duplicate) return await mark() ? "duplicate" : "unmarked";
+      const mark = () => markSettlementRowsV229173(env, { householdId: selected.id, month, rows, refundRows: settledRefundMarkRowsV229173(refund), members, userId, read: settledNow, assertFresh });
+      if (duplicate) return await mark() || "duplicate";
       const linked = refund.links.length > 0;
       history.push({
         id: crypto.randomUUID(),
@@ -633,7 +633,7 @@ async function handleSettlementHistorySaveV22979(request, env) {
       // V22.9.81 U-27: 30건으로 자를 때 잘려 나가는 달은 완료 달 표식으로 남긴다(플래그 꺼짐 저장과 같은 규칙).
       writing = true;
       await writeSettlementHistoryV229158(env, settlementHistoryKey(selected.id), historyRead, settlementHistoryForSave(history));
-      return await mark() ? "saved" : "unmarked";
+      return await mark() || "saved";
     }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
     if (outcome === "changed" || outcome === "nothing_open") return redirectResponse(`${backTo}&err=settlement_${outcome}`);
     return redirectResponse(`${backTo}&msg=${SETTLEMENT_SAVED_MSG_V229173[outcome]}`);

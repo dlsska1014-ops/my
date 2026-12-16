@@ -173,25 +173,29 @@ function settledCountTextV229173(rows = []) {
   return `${numberWithCommas(safeArray(rows).length)}건 · ${numberWithCommas(settledSumV229173(rows))}원`;
 }
 
-// 거래 내역의 그 상태·고르기 화면으로 가는 길(정산 화면이 쓴다). pick: "1" 고르기, "all" 모두 고른 채.
-function settledListPathV229173(householdId = "", month = "", { state = "", pick = "" } = {}) {
+// 거래 내역의 그 상태·고르기 화면으로 가는 길(정산 화면이 쓴다). pick: "1" 고르기, "all" 모두 고른 채. by: "-" 지출자 없는 기록만.
+function settledListPathV229173(householdId = "", month = "", { state = "", pick = "", by = "" } = {}) {
   const params = new URLSearchParams({ month, household_id: householdId, tab: "transactions" });
   if (state) params.set("type", state);
   if (pick) params.set("pick", pick);
+  if (by) params.set("by", by);
   return `/app?${params}`;
 }
 
-// 환불 연결(플래그 — 운영에서는 꺼져 있음)을 켠 정산: 이미 정산한 환급은 빼고 다시 센다. 환급 행의 표시는 그 달을 정산할 때 함께 단다.
+// 환불 연결(플래그 — 운영에서는 꺼져 있음)을 켠 정산: 환급 하나가 여러 지출에 나뉠 수 있어 표시는 환급 행이 아니라 연결(환급~지출 쌍)마다 단다.
+// 이미 정산한 연결은 빼고 다시 센다.
+const refundMarkIdV229173 = (link = {}) => `${link.refund_id}~${link.expense_id}`;
+
 function settledRefundStateV229173(state, marks = null) {
   if (!state?.links?.length || !marks?.size) return state;
-  const links = state.links.filter((link) => !marks.has(String(link.refund_id)));
+  const links = state.links.filter((link) => !marks.has(refundMarkIdV229173(link)));
   return links.length === state.links.length ? state : { ...state, links, netting: refundSettlementNetting(links), linkedTotal: links.reduce((sum, link) => sum + link.amount, 0) };
 }
 
-function settledLinkedRefundRowsV229173(state, expenseIds = null) {
-  if (!state?.links?.length) return [];
-  const ids = new Set(state.links.filter((link) => !expenseIds || expenseIds.has(String(link.expense_id))).map((link) => String(link.refund_id)));
-  return safeArray(state.refundRows).filter((row) => ids.has(String(row.id)));
+// 연결에 표시를 달 때 쓰는 행. expenseIds 를 받으면 그 지출에 이어진 연결만, 없으면 그 계산에 든 연결 모두(지난달 지출의 환급도 이 달 정산에 든다).
+function settledRefundMarkRowsV229173(state, expenseIds = null) {
+  return safeArray(state?.links).filter((link) => !expenseIds || expenseIds.has(String(link.expense_id)))
+    .map((link) => ({ id: refundMarkIdV229173(link), type: "income", amount: link.amount, user_id: link.recipient_user_id }));
 }
 
 // ── 쓰기 ── 모두 가계부 잠금(withHouseholdSettingsRmw) 안에서 부른다. 정산 이력과 같은 버전 확인 쓰기(writeSettlementHistoryV229158 — 읽은 수정 시각
@@ -210,9 +214,9 @@ function clearSettledMarkV229173(docs, id, stamp) {
 }
 
 // action settle: 미정산·정산 뒤 바뀜 기록에 지금 값으로 표시를 단다. clear: 표시를 지운다. 이미 그 상태인 기록은 세지 않는다.
-// 돌려주는 prior 는 되돌리기에 쓰는 바꾸기 전 표시(없었으면 null)이고, at 은 이번에 적은 시각이다.
-async function writeSettledMarksV229173(env, { householdId = "", month = "", rows = [], members = [], action = "settle", userId = "", via = "web", assertFresh = () => {}, onWrite = () => {} } = {}) {
-  const { marks, docs } = await readSettledMarksV229173(env, householdId, month);
+// 돌려주는 prior 는 되돌리기에 쓰는 바꾸기 전 표시(없었으면 null)이고, at 은 이번에 적은 시각이다. read 는 같은 잠금 안에서 이미 읽은 표시다.
+async function writeSettledMarksV229173(env, { householdId = "", month = "", rows = [], members = [], action = "settle", userId = "", via = "web", read = null, assertFresh = () => {}, onWrite = () => {} } = {}) {
+  const { marks, docs } = read || await readSettledMarksV229173(env, householdId, month);
   const stamp = { at: nextSettledStampV229173(docs), by: String(userId || ""), via };
   const ids = settledMemberIdsV229173(members);
   const prior = new Map();
@@ -296,11 +300,13 @@ async function clearBulkUndoV229173(env, householdId = "", userId = "") {
 }
 
 // 표시 달기·지우기 한 번(잠금 → 표시 쓰기 → 되돌리기 줄). 되돌리기 줄만 실패하면 표시는 된 것이다(undo: false 로 알린다).
+// 되돌리기 줄도 잠금 안에서 쓴다: 같은 사람이 거의 동시에 둘을 했을 때 줄에는 늘 나중 일이 남는다.
 async function applySettledMarksV229173(env, { householdId = "", month = "", rows = [], members = [], action = "settle", userId = "", via = "web" } = {}) {
   let writing = false;
-  const done = await withHouseholdSettingsRmw(env, householdId, ({ assertFresh }) => writeSettledMarksV229173(env, { householdId, month, rows, members, action, userId, via, assertFresh, onWrite: () => { writing = true; } }), { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
-  const undo = done.count ? await saveSettledUndoV229173(env, { householdId, month, userId, action, done }) : false;
-  return { ...done, undo };
+  return withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
+    const done = await writeSettledMarksV229173(env, { householdId, month, rows, members, action, userId, via, assertFresh, onWrite: () => { writing = true; } });
+    return { ...done, undo: done.count ? await saveSettledUndoV229173(env, { householdId, month, userId, action, done }) : false };
+  }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
 }
 
 async function saveSettledUndoV229173(env, { householdId = "", month = "", userId = "", action = "settle", done = {} } = {}) {
@@ -330,15 +336,18 @@ async function applySpenderChangeV229173(env, { householdId = "", month = "", ro
     groups.set(from, [...(groups.get(from) || []), String(row.id)]);
   }
   const undoKey = bulkUndoKeyV229173(householdId, userId);
+  // 바꾸지 못했을 때 되살릴 앞의 되돌리기 줄. 잠금을 얻는 동안 읽어 답을 늦추지 않는다.
+  const earlier = groups.size ? getSettingValueStrict(env, undoKey).catch(() => null) : null;
   return withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
+    const before = await earlier;
     if (groups.size) await saveSettingValue(env, undoKey, bulkUndoTextV229173({ kind: "payer", month, at, count: targets.length, total: settledSumV229173(targets), to, groups, skipped: lost }));
-    assertFresh();
     let result;
     try {
+      assertFresh();
       result = await bulkUpdateSkippingRefundLocks(env, targets.map((row) => String(row.id)).sort(), householdId, { user_id: to }, { actorUserId: userId, actorKind: "user" });
     } catch (err) {
-      // 바뀌지 않은 것이 확실하면 되돌리기 줄을 남기지 않는다. 결과를 모르면 남긴다(바뀌었을 수 있다 — 되돌리기는 바뀐 기록만 돌린다).
-      if (groups.size && !isUncertainStorageWrite(err)) await clearBulkUndoV229173(env, householdId, userId).catch(() => {});
+      // 바뀌지 않은 것이 확실하면 되돌리기 줄을 앞의 것으로 돌려놓는다(없었으면 지운다). 결과를 모르면 남긴다(바뀌었을 수 있다 — 되돌리기는 바뀐 기록만 돌린다).
+      if (groups.size && !isUncertainStorageWrite(err)) await (before ? saveSettingValue(env, undoKey, before) : clearBulkUndoV229173(env, householdId, userId)).catch(() => {});
       throw err;
     }
     const updated = new Set(result.updatedIds.map(String));
@@ -347,7 +356,7 @@ async function applySpenderChangeV229173(env, { householdId = "", month = "", ro
 }
 
 // 마지막에 한꺼번에 바꾼 것 하나를 되돌린다. at 을 받으면 화면에 보이던 그 일일 때만 한다. 돌려주는 outcome: none(없음·지남·다른 일) · done ·
-// part(지출자를 되돌리다 일부만 저장됨 — 되돌리기 줄을 남겨, 다시 누르면 나머지 left 건을 되돌린다).
+// part(지출자를 되돌리다 일부만 저장됨 — 되돌리기 줄을 남겨, 다시 누르면 나머지 left 건을 되돌린다). lost 는 바꿀 때부터 되돌릴 수 없던 건수다.
 async function undoBulkV229173(env, { householdId = "", userId = "", at = "" } = {}) {
   let writing = false;
   return withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
@@ -358,7 +367,7 @@ async function undoBulkV229173(env, { householdId = "", userId = "", at = "" } =
     else result = await restoreSettledMarksV229173(env, { householdId, undo: { ...undo, by: userId }, assertFresh, onWrite: () => { writing = true; } });
     if (result.left) return { outcome: "part", kind: undo.kind, month: undo.month, ...result };
     await clearBulkUndoV229173(env, householdId, userId).catch((err) => rememberOpsEvent({ kind: "bulk_undo_clear_failed", severity: "warn", path: "/my/transactions/bulk", method: "POST", detail: safeError(err) }));
-    return { outcome: "done", kind: undo.kind, month: undo.month, ...result };
+    return { outcome: "done", kind: undo.kind, month: undo.month, lost: undo.skipped || 0, ...result };
   }, { keepLeaseOnError: (err) => writing && settlementHistoryWriteUncertainV229158(err) });
 }
 
@@ -389,8 +398,8 @@ async function restoreSpendersV229173(env, { householdId = "", userId = "", undo
 export {
   BULK_LIMIT_V229173, applySettledMarksV229173, applySpenderChangeV229173, bulkUndoKeyV229173,
   parseBulkUndoV229173, readBulkUndoV229173, readSettledMarksV229173, saveSettledUndoV229173,
-  settledCountTextV229173, settledLinkedRefundRowsV229173, settledListPathV229173,
-  settledMarksFromValuesV229173, settledMarksKeysV229173, settledRefundStateV229173,
+  settledCountTextV229173, settledListPathV229173, settledMarksFromValuesV229173,
+  settledMarksKeysV229173, settledRefundMarkRowsV229173, settledRefundStateV229173,
   settledSumV229173, spenderToTextV229173, splitSettledRowsV229173, undoBulkV229173,
   writeSettledMarksV229173,
 };

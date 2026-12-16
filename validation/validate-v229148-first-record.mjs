@@ -143,7 +143,7 @@ t.eq(outcome(simple("가계부를 저장하지 못했어요. 잠시 후 다시 �
   // 결과를 적지 않고 나가는 답이 늘지 않았는지 아래에서 세고, 이름이 ‘서버 오류 대응팀’ 이어도 결과가 같은지는 validate-v229173-settled-bulk.mjs 가 실제 답으로 본다.
   const MARKED_FILE = "settle-commands-v229173.js";
   const MARKED_BY_MAKER = new Map([
-    ["정산", ["kakaoBulkTransfersV229173(model)"]],
+    ["정산", ["kakaoBulkTransfersV229173(plan.model)"]],
     ["지금 정산", ["kakaoBulkTransfersV229173(data.model(data.split.open))"]],
     ["바꾼 뒤", ["kakaoBulkTransfersV229173(plan.after())"]],
     ["이 가계부의 이름", ["guide.names"]],

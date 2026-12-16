@@ -267,8 +267,11 @@ const handler = read("src/modules/kakao/skill-handler.js");
 const calendarAt = handler.indexOf(`return kakaoText("${CALENDAR}`);
 const budgetAt = handler.indexOf("const directBudget = parseDirectBudgetSetCommand(utterance);");
 ok(calendarAt > 0 && budgetAt > calendarAt, "skill-handler: 달력 답이 예산 처리기보다 앞에 있다(그래서 예외가 필요하다)");
-const calendarLine = handler.slice(handler.lastIndexOf("if (!separatePurchaseCommand", calendarAt), calendarAt);
-ok(calendarLine.includes("!isKakaoBudgetYearMonthCommand(utterance)"), "skill-handler: 달력 답 조건의 예외는 해 말 예산 명령 판정 하나다");
+// V22.9.173: 조건의 첫 낱말이 notRecord(기록으로 읽지 않는 말 — 두 칸 구매 명령과, 여러 기록을 한꺼번에 바꾸는 말)가 됐다. 달력에 없는 날이 든 말의 예외는 여전히 하나다.
+const calendarFrom = handler.lastIndexOf("if (!notRecord", calendarAt);
+const calendarLine = handler.slice(calendarFrom, handler.indexOf("\n", calendarFrom));
+ok(calendarFrom > 0 && calendarLine.includes('"invalid_transaction_date" && !isKakaoBudgetYearMonthCommand(utterance))'), "skill-handler: 달력 답 조건의 예외는 해 말 예산 명령 판정 하나다");
+ok(handler.includes("const notRecord = !!separatePurchaseCommand || settleBulkCommand;"), "skill-handler: 기록으로 읽지 않는 말은 두 칸 구매 명령과 여러 기록을 한꺼번에 바꾸는 말뿐이다");
 const bypass = handler.slice(handler.indexOf("function isKakaoEditSessionBypassCommand("), handler.indexOf("function isKakaoEditSessionBypassCommand(") + 2400);
 const leadingAt = bypass.indexOf("isKakaoBudgetYearMonthCommand(t, { leading: true })");
 ok(leadingAt > 0 && leadingAt < bypass.indexOf("startsWithKakaoEditField(t)"), "skill-handler: 수정 창은 칸 이름 판정보다 먼저 해 말로 시작하는 예산 명령을 비켜 보낸다");
