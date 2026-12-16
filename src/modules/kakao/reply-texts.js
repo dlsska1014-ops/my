@@ -146,6 +146,29 @@ function formatMessageText(msg) {
     // V22.9.81 U-3: 정기 수입·지출 화면의 고정항목 반영 실패 코드(예전에는 err 에 문장으로 실어 일반 안내로 보였다).
     recurring_spender_required: "지출자가 정해지지 않은 고정항목이 있어 반영하지 않았습니다. 고정항목의 지출자를 먼저 지정해 주세요.",
     recurring_apply_failed: "고정항목 반영을 완료하지 못했습니다. 기존 기록은 변경하지 않았습니다.",
+    // V22.9.171 C-2: 분류·키워드 화면 ‘내 분류’ 더하기·지우기 결과.
+    category_added: "분류를 더했습니다. 기록에 분류 이름을 그대로 적거나, 아래 키워드 카드에 넣은 낱말을 적으면 그 기록이 이 분류로 들어가요.",
+    category_added_moved: "분류를 더했습니다. 다른 분류에 있던 같은 키워드는 이 분류로 옮겼습니다.",
+    category_added_keywords_failed: "분류는 더했지만 키워드를 저장하지 못했습니다. 아래 키워드 카드에서 다시 더해 주세요.",
+    category_deleted: "분류를 지웠습니다. 지난 기록의 분류 이름은 그대로 남아 있습니다.",
+    category_delete_partial: "분류의 키워드는 비웠지만 분류는 지우지 못했습니다. 잠시 뒤 다시 지워 주세요.",
+    category_name_missing: "분류 이름을 적어 주세요. 아무것도 저장하지 않았습니다.",
+    category_name_too_long: "분류 이름은 80자까지 쓸 수 있어요. 저장하지 않았습니다.",
+    category_name_invalid: "분류 이름에는 글자가 하나 이상 있어야 하고, __ 로 시작하는 이름과 constructor·prototype 은 쓸 수 없어요. 저장하지 않았습니다.",
+    category_name_amount: "기록에서 금액으로 읽히는 이름(예: ‘출장비 2026’)은 분류 이름으로 쓸 수 없어요. 숫자를 빼고 다시 적어 주세요. 저장하지 않았습니다.",
+    category_name_payment: "결제수단 이름(카드·현금·○○페이 등)만으로 된 이름은 분류로 쓸 수 없어요. 그 낱말은 결제수단으로 읽혀요. 저장하지 않았습니다.",
+    category_keywords_limit: "키워드는 30개까지, 낱말 하나는 40자까지 넣을 수 있어요(같은 이름의 키워드 카드에 이미 있던 키워드도 함께 셉니다). 저장하지 않았습니다.",
+    category_keyword_is_category: "적은 키워드 가운데 같은 구분의 다른 분류 이름과 같은 낱말이 있어 더하지 않았습니다. 그 낱말을 적은 기록은 그 이름의 분류로 들어가요. 그 낱말을 빼고 다시 더해 주세요.",
+    category_exists_default: "기본 분류(또는 카톡이 아는 분류 이름)와 같은 이름이라 더하지 않았습니다. 빈칸·대소문자만 다른 이름도 같은 이름으로 봅니다. 기본 분류는 그대로 고를 수 있어요.",
+    category_exists: "같은 이름의 분류가 이미 있어 더하지 않았습니다. 빈칸·대소문자만 다른 이름도 같은 이름으로 봅니다.",
+    category_limit: "분류는 30개까지 더할 수 있어요. 쓰지 않는 분류를 지운 뒤 더해 주세요.",
+    category_gone: "지우려던 분류가 이미 없습니다. 지금 목록을 확인해 주세요.",
+    category_in_budget: "이번 달 이후 예산에 같은 이름의 줄이 있어 지우지 않았습니다. 예산 화면에서 그 줄을 먼저 지운 뒤 다시 지워 주세요. 빈칸·대소문자만 다른 줄도 같은 이름으로 봅니다.",
+    category_budget_unchecked: "이번 달 이후 예산 줄이 많아 이 분류를 쓰는 줄이 있는지 다 확인하지 못해 지우지 않았습니다. 쓰지 않는 달의 예산을 정리한 뒤 다시 지워 주세요.",
+    category_manage_only: "분류 더하기·지우기는 가계부 소유자·관리자만 할 수 있습니다. 지금 분류는 그대로 볼 수 있습니다.",
+    category_busy: "다른 저장이 끝나는 중이라 바꾸지 않았습니다. 잠시 뒤 다시 시도해 주세요.",
+    category_save_failed: "분류를 저장하지 못했습니다. 저장된 분류는 그대로입니다. 잠시 뒤 다시 시도해 주세요.",
+    category_change_unknown: "분류가 바뀌었는지 확인하지 못했습니다. 같은 요청을 다시 보내기 전에 이 화면을 새로고침해 ‘내 분류’ 목록을 먼저 확인해 주세요.",
   };
   // V22.9.76 감사 C-3: 표에 직접 적은 코드만 찾는다(?msg=constructor 가 Object 의 함수 본문을 보였다).
   if (Object.hasOwn(friendly, String(msg)) && friendly[msg]) return friendly[msg];
@@ -209,6 +232,7 @@ function kakaoSkillSafeFallbackText(origin = "") {
 //   계정 탈퇴 = 화면 기능 없음(개인정보처리방침에 적힌 문의 경로 — kakaoDataPolicyText·/contact 와 같은 사실, 웹 계정 화면에는 탈퇴 칸이 없다)
 //   기록 지우기 = ‘삭제 NN번’(번호는 ‘오늘기록’), 가계부 전체 삭제 = 가계부 소유자만 ‘가계부 전환·관리’(/my/households — my/households-lifecycle.js ‘가계부 영구 삭제’)
 //   분류 = ‘수정 NN번 분류 …’ 와 키워드 화면(/my/settings?view=keywords → /keyword-guide ‘키워드 안내·설정’ — kakaoKeywordGuideText 와 같은 주소·단추 이름)
+//   V22.9.171 C-5: 그 화면에 ‘내 분류’(사용자 분류 더하기·지우기 — 소유자·관리자)가 생겨, 분류 글의 셋째 줄이 더하고 지우는 곳도 말한다(단추 이름·주소는 그대로).
 //   문의 = /contact(‘문의 안내’ — public/guide-content.js), 로그인 이름·비밀번호 = /my/backup-login(‘내 계정·보안’)
 // 주소 줄 바로 앞 줄이 링크 단추 이름이다(response-builders.js kakaoTextLinks — 14자 이하·문장부호 없음). 주소를 모르면(origin 없음) 그 두 줄을 뺀다. 예문은 ‘예) ’ 로
 // 시작하는 줄에 따로 둔다 — 단톡방 답은 그 줄에 봇 부르기를 넣는다(response-builders.js KAKAO_GROUP_HINT_LEAD_LINE_V229134).
@@ -216,7 +240,7 @@ const KAKAO_HELP_TOPIC_TEXTS_V229167 = Object.freeze({
   backup: Object.freeze({ lines: ["기록 백업은 웹 가계부의 ‘백업/가져오기’ 화면에서 CSV 파일로 받을 수 있어요."], link: ["백업 화면 열기", "/my/backup"] }),
   account: Object.freeze({ lines: ["화면에서 바로 하는 계정 탈퇴 기능은 없어요.", "개인정보 삭제는 개인정보처리방침에 적힌 문의 경로로 요청해 주세요."], link: ["개인정보처리방침", "/privacy"] }),
   reset: Object.freeze({ lines: ["카카오톡에서는 기록을 번호로 한 건씩 지워요. 번호는 ‘오늘기록’ 으로 확인해 주세요.", "예) 삭제 01번", "가계부 전체 삭제는 가계부 소유자만 웹의 ‘가계부 전환·관리’ 화면에서 할 수 있어요."], link: null }),
-  category: Object.freeze({ lines: ["저장한 기록의 분류는 번호로 바꿀 수 있어요.", "예) 수정 01번 분류 외식", "낱말마다 들어갈 분류는 웹 가계부 키워드 화면에서 정할 수 있어요."], link: ["키워드 화면 열기", "/my/settings?view=keywords"] }),
+  category: Object.freeze({ lines: ["저장한 기록의 분류는 번호로 바꿀 수 있어요.", "예) 수정 01번 분류 외식", "분류를 더하거나 지우는 일과 낱말마다 들어갈 분류는 웹 가계부 ‘분류·키워드’ 화면에서 할 수 있어요."], link: ["키워드 화면 열기", "/my/settings?view=keywords"] }),
   contact: Object.freeze({ lines: ["문의는 웹의 ‘문의 안내’ 화면에 적힌 경로로 보내 주세요."], link: ["문의 안내", "/contact"] }),
   login: Object.freeze({ lines: ["웹 가계부 로그인 이름과 비밀번호는 ‘내 계정·보안’ 화면에서 정하거나 바꿀 수 있어요."], link: ["내 계정·보안", "/my/backup-login"] }),
 });

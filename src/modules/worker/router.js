@@ -149,6 +149,7 @@ import {
 import {
   handleMyBudgetSave, handleMyCategoryKeywordsBulkSave, handleMyCategoryKeywordsSave,
   handleMyRecurringDelete, handleMyRecurringSave, handleMySettingsPage,
+  handleMyUserCategoryAddV229171, handleMyUserCategoryDeleteV229171,
   handleRecurringCandidateConfirm,
 } from "../my/settings-page.js";
 import {
@@ -722,6 +723,15 @@ const ACCOUNTBOOK_WORKER = {
 
       if (url.pathname === "/my/category-keywords/bulk-save" && request.method === "POST") {
         return await handleMyCategoryKeywordsBulkSave(request, env);
+      }
+
+      // V22.9.171 C-2: 분류·키워드 화면의 ‘내 분류’ 더하기·지우기(소유자·관리자 — my/settings-page.js).
+      if (url.pathname === "/my/categories/add" && request.method === "POST") {
+        return await handleMyUserCategoryAddV229171(request, env);
+      }
+
+      if (url.pathname === "/my/categories/delete" && request.method === "POST") {
+        return await handleMyUserCategoryDeleteV229171(request, env);
       }
 
       if (url.pathname === "/my/recurring/save" && request.method === "POST") {
