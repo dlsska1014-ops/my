@@ -132,7 +132,7 @@ const OPS_DB_RAISE_NAMES_V229148 = new Set([
   "refund_links_prerequisite_table_missing", "rows_must_be_array", "same_user", "secondary_user_not_found", "spender_not_household_member",
   "too_many_budget_rows", "transaction_not_found", "user_not_found", "v229119_review_only_drop_kakao_request_unique_approval_required",
   "v229119_transactions_table_missing", "v229148_review_only_db_advisor_grants_already_applied_2026_11_27", "v229148_trigger_probe_failed",
-  "v229170_review_only_identity_links_lookup_approval_required", "v229170_review_only_identity_links_lookup_rollback_approval_required",
+  "v229172_review_only_identity_links_lookup_approval_required", "v229172_review_only_identity_links_lookup_rollback_approval_required",
   "v22959r2_post_contract_changed", "v22959r2_pre_contract_changed", "v22959r2_rollback_post_contract_changed",
   "v22959r2_rollback_pre_contract_changed", "v22979_review_only_refund_links_approval_required",
   "v22979_review_only_refund_links_rollback_approval_required", "v22982_review_only_usage_summary_approval_required",

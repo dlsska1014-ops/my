@@ -86,7 +86,17 @@ try {
   ok(ENTRIES.length >= 20, `묶음이 있다 (${ENTRIES.length})`);
   const seen = new Map();
   for (const entry of ENTRIES) for (const v of entry.versions) seen.set(v, (seen.get(v) || 0) + 1);
-  for (let n = FIRST; n <= CURRENT; n += 1) eq(seen.get(`V22.9.${n}`), 1, `V22.9.${n}: 묶음에 한 번 있다`);
+  // V22.9.171 판 의식(2026-12-16): V22.9.170 은 다른 갈래의 PR 초안이 잡아 둔 번호이고 main 에 들어오지 않았다 — 그 번호는 건너뛴다. 건너뛴 번호는 묶음에도
+  //   CHANGELOG 머리 줄에도 없어야 한다(그 판이 들어오면 이 표에서 빼야 이 검사를 지난다). 그 밖의 판은 예전처럼 빠짐없이 한 번씩이다.
+  const SKIPPED = new Set([170]);
+  for (let n = FIRST; n <= CURRENT; n += 1) {
+    if (SKIPPED.has(n)) {
+      eq(seen.get(`V22.9.${n}`), undefined, `V22.9.${n}: 건너뛴 번호라 묶음에 없다`);
+      eq(heads.get(`V22.9.${n}`), undefined, `V22.9.${n}: 건너뛴 번호라 CHANGELOG 머리 줄이 없다`);
+      continue;
+    }
+    eq(seen.get(`V22.9.${n}`), 1, `V22.9.${n}: 묶음에 한 번 있다`);
+  }
   eq([...seen.keys()].filter((v) => !/^V22\.9\.\d+$/.test(v) || versionNumber(v) < FIRST || versionNumber(v) > CURRENT), [], "묶음의 판 번호는 V22.9.20 ~ 지금 판 꼴뿐이다");
   ok(ENTRIES[0].versions.includes(`V22.9.${CURRENT}`), `가장 새 묶음에 지금 판(V22.9.${CURRENT})이 있다`);
   const ids = ENTRIES.map(idOf);

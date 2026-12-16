@@ -1,4 +1,4 @@
-// V22.9.170 Supabase 전송량 — 전역 식별 링크 표(user_identity_links, 약 0.8MB JSON 한 줄)를 읽기만 하는 판정이 필요한 키만 받는지 보는 검사.
+// V22.9.172 Supabase 전송량 — 전역 식별 링크 표(user_identity_links, 약 0.8MB JSON 한 줄)를 읽기만 하는 판정이 필요한 키만 받는지 보는 검사.
 //
 // ── 무엇을 보나 ──
 //  L-1 AB_IDENTITY_LINKS_LOOKUP 설정이 없으면 예전과 같은 요청 하나(설정 표 전체 읽기)이고, 돌려주는 값은 물은 키만 담는다.
@@ -11,7 +11,7 @@
 //      잠금 안의 읽고-고쳐-쓰기는 계속 fetchUserIdentityLinks(표 전체)를 쓴다. 이 검사들은 원본 모듈 글에서 본다.
 //  L-7 검토용 SQL 두 파일은 맨 위 RAISE EXCEPTION 줄로 막혀 있고, 함수는 STABLE · SECURITY INVOKER · service_role 만 실행이다.
 // 네트워크를 쓰지 않는다(fetch 를 바꿔 끼운다).
-// 실행: node validation/validate-v229170-identity-links-lookup.mjs
+// 실행: node validation/validate-v229172-identity-links-lookup.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -65,7 +65,7 @@ globalThis.fetch = async (input, init = {}) => {
   }
   return json(404, { code: "PGRST205", message: `unexpected ${method} ${url.pathname}` });
 };
-const baseEnv = () => ({ SUPABASE_URL: "https://example-v229170.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-test" });
+const baseEnv = () => ({ SUPABASE_URL: "https://example-v229172.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-test" });
 const rpcCalls = () => calls.filter((c) => c.path === "/rest/v1/rpc/accountbook_identity_links_lookup");
 const fullReads = () => calls.filter((c) => c.path === "/rest/v1/accountbook_settings" && c.method === "GET" && c.search.includes("user_identity_links"));
 const reset = () => { calls.length = 0; };
@@ -191,12 +191,12 @@ await section("L-6 호출부(원본 글)", async () => {
 });
 
 await section("L-7 검토용 SQL", async () => {
-  const apply = readFileSync(resolve(root, "migrations/V22_9_170_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql"), "utf8");
-  const rollback = readFileSync(resolve(root, "migrations/V22_9_170_IDENTITY_LINKS_LOOKUP_ROLLBACK_REVIEW_ONLY.sql"), "utf8");
+  const apply = readFileSync(resolve(root, "migrations/V22_9_172_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql"), "utf8");
+  const rollback = readFileSync(resolve(root, "migrations/V22_9_172_IDENTITY_LINKS_LOOKUP_ROLLBACK_REVIEW_ONLY.sql"), "utf8");
   for (const [name, text] of [["적용", apply], ["되돌리기", rollback]]) {
     ok(text.startsWith("-- 실행 금지(DO NOT RUN)"), `L-7 ${name} 첫 줄 실행 금지`);
     const begin = text.indexOf("BEGIN;");
-    const guard = text.indexOf("RAISE EXCEPTION 'v229170_review_only_");
+    const guard = text.indexOf("RAISE EXCEPTION 'v229172_review_only_");
     const firstChange = Math.min(...["CREATE ", "DROP ", "GRANT ", "REVOKE "].map((w) => { const i = text.indexOf(w); return i < 0 ? Infinity : i; }));
     ok(begin >= 0 && guard > begin && guard < firstChange, `L-7 ${name} 막는 줄이 바꾸는 줄보다 먼저`);
   }
@@ -211,8 +211,8 @@ await section("L-7 검토용 SQL", async () => {
 Date.now = realNow;
 globalThis.fetch = realFetch;
 if (failures.length) {
-  console.error(`FAIL: V22.9.170 식별 링크 키 조회 — ${failures.length} of ${checks} checks`);
+  console.error(`FAIL: V22.9.172 식별 링크 키 조회 — ${failures.length} of ${checks} checks`);
   for (const failure of failures) console.error(` - ${failure}`);
   process.exit(1);
 }
-console.log(`PASS: V22.9.170 식별 링크 키 조회 — 설정이 없으면 예전 읽기·켜면 물은 키만 GET 함수로·함수 없으면 10분 표 전체·그 밖 실패는 오류·잠금 안 저장은 그대로·검토용 SQL (${checks} checks)`);
+console.log(`PASS: V22.9.172 식별 링크 키 조회 — 설정이 없으면 예전 읽기·켜면 물은 키만 GET 함수로·함수 없으면 10분 표 전체·그 밖 실패는 오류·잠금 안 저장은 그대로·검토용 SQL (${checks} checks)`);

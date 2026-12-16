@@ -1,9 +1,9 @@
 -- 실행 금지(DO NOT RUN) — 운영자 승인 전.
--- V22.9.170 되돌리기: 식별 링크 키 조회 함수만 지운다. 표·행은 바뀌지 않는다.
+-- V22.9.172 되돌리기: 식별 링크 키 조회 함수만 지운다. 표·행은 바뀌지 않는다.
 -- 먼저 Worker 변수 AB_IDENTITY_LINKS_LOOKUP 을 지운다. 지우지 않아도 앱은 함수가 없다는 답(PGRST202)을 보고 표 전체 읽기로 돌아간다.
 -- 맨 위 RAISE EXCEPTION 줄이 있는 동안에는 실행해도 아무것도 바뀌지 않는다.
 BEGIN;
-DO $review_only$ BEGIN RAISE EXCEPTION 'v229170_review_only_identity_links_lookup_rollback_approval_required'; END $review_only$;
+DO $review_only$ BEGIN RAISE EXCEPTION 'v229172_review_only_identity_links_lookup_rollback_approval_required'; END $review_only$;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DROP FUNCTION IF EXISTS public.accountbook_identity_links_lookup(text[]);

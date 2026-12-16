@@ -8,8 +8,9 @@ import {
   MAX_TRANSACTION_AMOUNT, normalizeTransactionType, readOptionalFormAmount,
 } from "../admin/transactions-households.js";
 import {
-  fetchCategoryKeywordMap, keywordEditorCardKeywords, normalizeCategoryKeywords, sameKeywordList,
-  saveCategoryKeywordMap, setCategoryKeywords,
+  addUserCategoryV229171, deleteUserCategoryV229171, keywordEditorCardKeywords,
+  keywordEditorNameAllowedV229171, normalizeCategoryKeywords, readUserCategoryStoreV229171,
+  sameKeywordList, saveCategoryKeywordMap, setCategoryKeywords, userCategoryTypeHintsV229171,
 } from "../settings/categories-keywords.js";
 import { fetchAdminRows, fetchAdminRowsRange } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -145,6 +146,37 @@ async function handleMyCategoryKeywordsSave(request, env) {
   }
 }
 
+// V22.9.171 C-2: 분류·키워드 화면의 ‘내 분류’ 더하기·지우기(소유자·관리자만 — 키워드 저장과 같은 권한). 돌아갈 곳은 그 화면이고 결과는 정한 글 코드로만 싣는다.
+// 같은 출처 검사는 모든 POST 공통(runtime/ops-telemetry.js csrfOriginAllowed). 저장은 settings/categories-keywords.js addUserCategoryV229171·deleteUserCategoryV229171.
+async function handleMyUserCategoryChangeV229171(request, env, action = "add") {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const form = await request.formData();
+  const householdId = String(form.get("household_id") || "").trim();
+  const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
+  // Codex 처음 검토 P1-10: 가계부 번호가 빈 요청은 받지 않는다 — 고르기 규칙(getMySelectedHousehold)이 첫 가계부를 골라, 다른 가계부에 분류가 들어갔다(예산 일괄 저장과 같게).
+  if (!householdId) return redirectResponse("/my?err=no_household");
+  const { selected } = await getMySelectedHousehold(env, userId, householdId);
+  if (!selected) return redirectResponse("/my?err=no_household");
+  const back = (extra) => redirectResponse(`${keywordEditorLocation("guide", month, selected.id, extra)}#myCategories`);
+  if (!canManageMyHousehold(selected.role)) return back({ err: "category_manage_only" });
+  const okCodes = new Set(["category_added", "category_added_moved", "category_deleted"]);
+  try {
+    const result = action === "delete"
+      ? await deleteUserCategoryV229171(env, selected.id, { id: String(form.get("category_id") || "") })
+      : await addUserCategoryV229171(env, selected.id, { name: String(form.get("name") || ""), type: form.get("type") === "income" ? "income" : "expense", keywords: String(form.get("keywords") || "") });
+    const status = String(result?.status || "category_save_failed");
+    return back(okCodes.has(status) ? { msg: status } : { err: status });
+  } catch (err) {
+    const detail = safeError(err);
+    rememberOpsEvent({ kind: action === "delete" ? "my_user_category_delete_failed" : "my_user_category_add_failed", severity: "warn", path: action === "delete" ? "/my/categories/delete" : "/my/categories/add", method: "POST", detail });
+    // Codex 처음 검토 P2: 쓰기 요청은 갔는데 답을 받지 못한 실패는 ‘그대로입니다’ 라고 하지 않는다(목록부터 확인하게).
+    return back({ err: /settings_rmw_busy/.test(detail) ? "category_busy" : isUncertainStorageWrite(err) ? "category_change_unknown" : "category_save_failed" });
+  }
+}
+function handleMyUserCategoryAddV229171(request, env) { return handleMyUserCategoryChangeV229171(request, env, "add"); }
+function handleMyUserCategoryDeleteV229171(request, env) { return handleMyUserCategoryChangeV229171(request, env, "delete"); }
+
 async function handleMyCategoryKeywordsBulkSave(request, env) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
@@ -162,10 +194,17 @@ async function handleMyCategoryKeywordsBulkSave(request, env) {
   // 저장하면 다른 분류의 키워드까지 예시·옛 값으로 바뀌었다. kw_orig 가 없는 폼은 배포 전 화면이다.
   const origs = form.getAll("kw_orig").map((v) => String(v ?? ""));
   if (names.length && origs.length !== names.length) return redirectResponse(keywordEditorLocation(returnTo, month, selected.id, { err: "keyword_form_stale" }));
+  // V22.9.171(Codex 재검토 P1-D): 카드마다 그릴 때의 구분(kw_type)도 견준다 — 화면을 연 뒤 같은 이름의 수입 분류를 지우고 지출 분류로 다시 더하면, 두 카드의 원래 키워드가 모두 비어
+  // 위 견줌을 지나 옛 수입 카드의 낱말이 새 지출 분류 키에 저장됐다(그 낱말의 기록이 지출/그 분류). kw_type 이 카드 수와 다른 폼(배포 전 화면)은 예전 그대로다.
+  const types = form.getAll("kw_type").map((v) => String(v ?? ""));
   try {
     const outcome = await withHouseholdSettingsRmw(env, selected.id, async ({ assertFresh }) => {
       // V22.9.26: strict 읽기 — 읽기 실패를 빈 값으로 보면 기존 키워드가 모두 사라진다.
-      const map = await fetchCategoryKeywordMap(env, selected.id, { strict: true });
+      // V22.9.171(Codex 처음 검토 P1-4): 키워드 표와 함께 지금 분류 목록도 같은 잠금 안에서 엄격하게 읽는다(설정은 같은 한 번 — 두 줄을 함께, 분류 표는 없으면 기억).
+      // 화면을 연 뒤 지운 사용자 분류의 카드는 받지 않고(겹침으로 센다), 사용자 분류 카드는 그 분류의 구분 키에 쓴다.
+      const store = await readUserCategoryStoreV229171(env, selected.id);
+      const map = store.keywordMap;
+      const hints = userCategoryTypeHintsV229171(store.categories);
       let changed = 0;
       let conflicts = 0;
       for (let i = 0; i < names.length; i++) {
@@ -174,9 +213,11 @@ async function handleMyCategoryKeywordsBulkSave(request, env) {
         const next = normalizeCategoryKeywords(keywords[i] || "");
         const orig = normalizeCategoryKeywords(origs[i] || "");
         if (sameKeywordList(next, orig)) continue;
-        const current = keywordEditorCardKeywords(name, map);
+        if (!keywordEditorNameAllowedV229171(name, map, store.categories)) { conflicts += 1; continue; }
+        const current = keywordEditorCardKeywords(name, map, hints.get(name) || "");
         // 화면을 연 뒤 다른 곳에서 이 분류를 바꿨다면 덮어쓰지 않는다.
         if (!sameKeywordList(current.keywords, orig)) { conflicts += 1; continue; }
+        if (types.length === names.length && ["income", "expense"].includes(types[i]) && types[i] !== current.type) { conflicts += 1; continue; }
         map[current.key] = next;
         changed += 1;
       }
@@ -544,7 +585,8 @@ function mostFrequentValue(values = []) {
 export {
   RECURRING_INCOME_CATEGORIES, findRecentDuplicateRecurringRule, handleMyBudgetSave,
   handleMyCategoryKeywordsBulkSave, handleMyCategoryKeywordsSave, handleMyRecurringDelete,
-  handleMyRecurringSave, handleMySettingsPage, handleRecurringCandidateConfirm,
+  handleMyRecurringSave, handleMySettingsPage, handleMyUserCategoryAddV229171,
+  handleMyUserCategoryDeleteV229171, handleRecurringCandidateConfirm,
   markRecurringAppliedIfRecordedThisMonth, markRecurringAppliedOnEditV229169, recurringFormProblem,
 };
 // @build:exports-end

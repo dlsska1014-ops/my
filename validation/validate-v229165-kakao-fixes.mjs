@@ -163,6 +163,14 @@ const writes = (reply) => `${reply.added.length}/${reply.changed.length}/${reply
 // 분류 단계 단추: 보내는 글 ‘이름(NN번·표식)’ 을 읽은 이름·번호·표식(방은 단추 이름 = 보내는 글, 1:1 은 단추 이름 = 분류 이름).
 const pickOf = (text) => EDIT.parseKakaoCategoryStepPickV229165(text);
 const pickNames = (reply) => reply.buttons.map((b) => pickOf(b.text)?.name || `?${b.text}`);
+// V22.9.171 C-3: 사용자 분류가 있는 가계부의 카톡 목록 = 사용자 분류 뒤에 기본 지출 분류(‘기타지출’ 빼고, 끝 ‘기타’ 까지 12개 — 예전에는 사용자 분류와 ‘기타’ 뿐).
+// 단추는 그 목록에서 낼 수 있는 이름(drop = 단추로 내지 않는 이름) 10개까지다.
+const KAKAO_EXPENSE_DEFAULTS_V229171 = ["외식", "배달", "카페/간식", "장보기", "편의점", "교통", "생활용품", "쇼핑", "의료/병원", "문화/여가"];
+const shownWithDefaultsV229171 = (custom, drop = []) => {
+  const list = [...custom];
+  for (const name of KAKAO_EXPENSE_DEFAULTS_V229171) if (!list.includes(name) && list.length < 11) list.push(name);
+  return list.filter((name) => !drop.includes(name)).slice(0, 10);
+};
 const pressText = (reply, name) => reply.buttons.find((b) => pickOf(b.text)?.name === name)?.text || "";
 // 그 기록(id)의 카드가 내는 글(재검토 R2-K1 — 표식 = 기록 id 에서 만든 글자).
 const stepText = (name, no, id, room) => EDIT.kakaoCategoryStepPickTextV229165(name, no, { id, room: !!room });
@@ -349,7 +357,8 @@ await scene(async (fx) => {
   await say(fx, "삭제 02번", { room });
   const step = await say(fx, "01번 모모 분류", { room });
   // 재검토 R2-K1: 표식이 붙은 ‘복구(01번·…)’ 는 복구 명령 꼴이 아니라 고르기로 닿아 단추로 낸다(아래 — 창 없는 사람이 눌러도 복구되지 않는다). ‘오늘기록’ 은 여전히 단추 없음.
-  check(() => eq(pickNames(step).join(","), "복구,예산,취소,기록,외식", `K1-① 방 명령과 겹치는 이름(오늘기록)은 단추 없음, 표식이 붙은 ‘복구’ 는 단추: ${labels(step).join(" | ")}`), "K1 ①");
+  check(() => eq(pickNames(step).join(","), shownWithDefaultsV229171(["복구", "예산", "취소", "기록", "오늘기록", "외식"], ["오늘기록"]).join(","), `K1-① 방 명령과 겹치는 이름(오늘기록)은 단추 없음, 표식이 붙은 ‘복구’ 는 단추: ${labels(step).join(" | ")}`), "K1 ①");
+  check(() => ok(!pickNames(step).includes("오늘기록"), "K1-① ‘오늘기록’ 단추 없음(V22.9.171 — 기본 분류를 이어도)"), "K1 ①");
   check(() => ok(step.buttons.length > 0 && step.buttons.every((b) => SKILL.kakaoCategoryStepButtonReachesV229165(b.text)), "K1-① 낸 단추 글은 모두 라우터를 지나 분류 고르기로 닿는다(같은 판정)"), "K1 ①");
   for (const name of ["예산", "기록", "복구"]) {
     const other = await say(fx, pressText(step, name), { user: WIFI, room });
@@ -380,7 +389,8 @@ await scene(async (fx) => {
   const room = await newRoom(fx);
   await say(fx, "모모 6000원", { room });
   const step = await say(fx, "01번 모모 분류", { room });
-  check(() => eq(pickNames(step).join(","), "외식", `K1-① 방 창이 다르게 읽는 이름(２차·（주）회식)은 단추 없음: ${labels(step).join(" | ")}`), "K1 ①");
+  check(() => eq(pickNames(step).join(","), shownWithDefaultsV229171(["２차", "（주）회식", "외식"], ["２차", "（주）회식"]).join(","), `K1-① 방 창이 다르게 읽는 이름(２차·（주）회식)은 단추 없음: ${labels(step).join(" | ")}`), "K1 ①");
+  check(() => ok(!pickNames(step).some((name) => ["２차", "（주）회식"].includes(name)), "K1-① 전각 이름 단추 없음(V22.9.171 — 기본 분류를 이어도)"), "K1 ①");
 });
 
 // I. K1-② 두 카드(방·1:1): 앞 카드의 단추를 뒤에 연 창에서 누르면 아무것도 바꾸지 않고 알린다(창 그대로). 바탕: 앞 카드의 ‘외식’ 이 02번을 바꾸고 ‘하늘’ 을 기억했다.
@@ -427,7 +437,8 @@ for (const where of ["방", "1:1"]) {
     const room = where === "방" ? await newRoom(fx) : "";
     const momo = await say(fx, "모모 6000원", { room });
     const step = await say(fx, "01번 모모 분류", { room });
-    check(() => eq(pickNames(step).join(","), "나의분류,외식", `K1-④ [${where}] 사용자 분류 단추`), "K1 ④");
+    const shownK4 = shownWithDefaultsV229171(["나의분류", "외식"]);
+    check(() => eq(pickNames(step).join(","), shownK4.join(","), `K1-④ [${where}] 사용자 분류 단추`), "K1 ④");
     const restore = failCategoryReads();
     let unknown;
     try { unknown = await say(fx, pressText(step, "나의분류"), { room }); } finally { restore(); }
@@ -437,7 +448,8 @@ for (const where of ["방", "1:1"]) {
     cats(fx, ["외식"]);
     const gone = await say(fx, where === "방" ? pressText(step, "나의분류") : "나의분류", { room });
     notePath(`${where} 지운 분류`, gone.calls);
-    check(() => ok(gone.plain.startsWith(GONE("나의분류", "01")) && gone.buttons.map((b) => b.text).join(",") === stepText("외식", "01", momo.added[0]?.id, room), `K1-④ [${where}] 지운 분류(${where === "방" ? "단추" : "이름을 씀"})는 알리고 남은 단추만: ${head(gone.plain)} ${labels(gone).join("|")}`), "K1 ④");
+    // V22.9.171 C-3: 남은 단추 = 보였던 단추에서 지운 ‘나의분류’ 만 뺀 것(기본 분류 포함).
+    check(() => ok(gone.plain.startsWith(GONE("나의분류", "01")) && gone.buttons.map((b) => b.text).join(",") === shownK4.filter((name) => name !== "나의분류").map((name) => stepText(name, "01", momo.added[0]?.id, room)).join(","), `K1-④ [${where}] 지운 분류(${where === "방" ? "단추" : "이름을 씀"})는 알리고 남은 단추만: ${head(gone.plain)} ${labels(gone).join("|")}`), "K1 ④");
     check(() => eq(`${writes(gone)}|${rowById(fx, momo.added[0]?.id).category}|${JSON.stringify(keywordsOf(fx))}`, "0/0/0|기타지출|{}", `K1-④ [${where}] 지운 분류는 기록·키워드를 쓰지 않음`), "K1 ④");
     const pick = await say(fx, pressText(step, "외식"), { room });
     check(() => eq(`${ids(pick.changed)}|${rowById(fx, momo.added[0]?.id).category}|${JSON.stringify(keywordsOf(fx))}`, `${momo.added[0]?.id}|외식|${JSON.stringify({ "expense::외식": ["모모"] })}`, `K1-④ [${where}] 창은 그대로 — 남은 단추로 고름`), "K1 ④");
@@ -453,7 +465,8 @@ for (const where of ["방", "1:1"]) {
     const sky = await say(fx, "하늘 7000원", { room });
     const step = await say(fx, "01번 모모 분류", { room });
     // 재검토 R2-K1: 1:1 은 단추 이름이 분류 이름(14자 안)이라 보내는 글(이름 + 여섯 글자 표식)이 14자를 넘어도 단추를 낸다. 방은 이름 = 보내는 글이라 14자 안의 글만.
-    const shown = where === "방" ? ["긴 이름", "목록둘"] : ["아주아주긴사용자분류명", "긴 이름", "목록둘"];
+    // V22.9.171 C-3: 사용자 분류 뒤에 기본 분류가 이어진다(단추 10개까지) — 방은 14자를 넘는 단추 글의 이름을 빼고 센다.
+    const shown = shownWithDefaultsV229171(["아주아주긴사용자분류명", "긴 이름", "목록둘"], where === "방" ? ["아주아주긴사용자분류명"] : []);
     check(() => eq(pickNames(step).join(","), shown.join(","), `K1-⑤ [${where}] 단추 = 띄어 쓴 이름 포함, 방은 14자를 넘는 단추 글의 이름 없음: ${labels(step).join(" | ")}`), "K1 ⑤");
     const first = await say(fx, "1", { room });
     check(() => eq(`${ids(first.changed)}|${rowById(fx, momo.added[0]?.id).category}`, `${momo.added[0]?.id}|${shown[0]}`, `K1-⑤ [${where}] 번호 ‘1’ = 첫 단추 ‘${shown[0]}’: ${head(first.plain)}`), "K1 ⑤");
@@ -608,22 +621,26 @@ await scene(async (fx) => {
 });
 
 // Q. 재검토 R2-K2 (방·1:1): 지운 분류 알림으로 단추를 다시 보이면 창의 번호 목록도 다시 보인 차례 — ‘2’ = 둘째로 보인 ‘셋분류’(바탕: 처음 목록 차례의 ‘둘분류’ 를 바꾸고 기억했다).
+// V22.9.171 C-3: 사용자 분류가 있는 가계부의 목록은 사용자 분류 뒤에 그 구분의 기본 분류를 잇는다(예전에는 사용자 분류뿐) — 단추는 10개까지라 처음 단추는 사용자 셋 + 기본 일곱,
+// 다시 보인 단추(= 창의 번호 목록)는 지운 ‘첫분류’ 를 뺀 아홉이다. ‘2’ = 둘째로 보인 ‘셋분류’ 는 그대로다.
+const K2_FIRST_V229171 = "첫분류,둘분류,셋분류,외식,배달,카페/간식,장보기,편의점,교통,생활용품";
+const K2_AFTER_V229171 = "둘분류,셋분류,외식,배달,카페/간식,장보기,편의점,교통,생활용품";
 for (const where of ["방", "1:1"]) {
   await scene(async (fx) => {
     cats(fx, ["첫분류", "둘분류", "셋분류"]);
     const room = where === "방" ? await newRoom(fx) : "";
     const momo = await say(fx, "모모 6000원", { room });
     const step = await say(fx, "01번 모모 분류", { room });
-    check(() => eq(pickNames(step).join(","), "첫분류,둘분류,셋분류", `R2-K2 [${where}] 처음 단추`), "R2-K2");
+    check(() => eq(pickNames(step).join(","), K2_FIRST_V229171, `R2-K2 [${where}] 처음 단추`), "R2-K2");
     cats(fx, ["둘분류", "셋분류"]);
     const gone = await say(fx, pressText(step, "첫분류"), { room });
     notePath(`${where} 지운 분류 다시 보임`, gone.calls);
     const session = editSessions(fx).find((x) => String(x.entryId) === String(momo.added[0]?.id));
-    check(() => ok(gone.plain.startsWith(GONE("첫분류", "01")) && pickNames(gone).join(",") === "둘분류,셋분류" && (session?.valueOptions || []).join(",") === "둘분류,셋분류",
+    check(() => ok(gone.plain.startsWith(GONE("첫분류", "01")) && pickNames(gone).join(",") === K2_AFTER_V229171 && (session?.valueOptions || []).join(",") === K2_AFTER_V229171,
       `R2-K2 [${where}] 다시 보인 단추 = 창의 번호 목록: ${labels(gone).join("|")} · ${(session?.valueOptions || []).join(",")}`), "R2-K2");
     check(() => eq(`${writes(gone)}|${JSON.stringify(gone.tableWrites)}|${JSON.stringify(keywordsOf(fx))}`, `0/0/0|${JSON.stringify({ accountbook_settings: 1 })}|{}`, `R2-K2 [${where}] 창의 목록만 다시 적음(설정 쓰기 1, 거래·키워드 0)`), "R2-K2");
     const again = await say(fx, pressText(step, "첫분류"), { room });
-    check(() => ok(again.plain.startsWith(GONE("첫분류", "01")) && pickNames(again).join(",") === "둘분류,셋분류" && JSON.stringify(again.tableWrites) === "{}",
+    check(() => ok(again.plain.startsWith(GONE("첫분류", "01")) && pickNames(again).join(",") === K2_AFTER_V229171 && JSON.stringify(again.tableWrites) === "{}",
       `R2-K2 [${where}] 같은 단추를 한 번 더: 보인 목록이 창의 목록과 같으면 다시 적지 않음(쓰기 0): ${JSON.stringify(again.tableWrites)}`), "R2-K2");
     const second = await say(fx, "2", { room });
     check(() => eq(`${ids(second.changed)}|${rowById(fx, momo.added[0]?.id).category}|${JSON.stringify(keywordsOf(fx))}`, `${momo.added[0]?.id}|셋분류|${JSON.stringify({ "expense::셋분류": ["모모"] })}`,
@@ -649,7 +666,9 @@ for (const where of ["1:1", "방"]) {
     const room = where === "방" ? await newRoom(fx) : "";
     const momo = await say(fx, "모모 6000원", { room });
     const step = await say(fx, "01번 모모 분류", { room });
-    check(() => eq(pickNames(step).join(","), "외식", `R2-K3 [${where}] ‘말해가계부 외식’ 단추 없음: ${labels(step).join(" | ")}`), "R2-K3");
+    // V22.9.171 C-3: 목록이 사용자 분류 뒤에 기본 분류를 이어, 단추는 사용자 분류 ‘외식’(기본 분류와 같은 이름 — 한 번만) 뒤에 기본 분류 아홉이다. ‘말해가계부 외식’ 단추는 그대로 없다.
+    check(() => eq(pickNames(step).join(","), "외식,배달,카페/간식,장보기,편의점,교통,생활용품,쇼핑,의료/병원,문화/여가", `R2-K3 [${where}] ‘말해가계부 외식’ 단추 없음: ${labels(step).join(" | ")}`), "R2-K3");
+    check(() => ok(!step.buttons.some((b) => b.text.includes("말해가계부")), `R2-K3 [${where}] 봇 부름이 든 이름은 단추가 아니다`), "R2-K3");
     check(() => ok(step.buttons.every((b) => SKILL.kakaoCategoryStepButtonReachesV229165(b.text) && b.text === stepText(pickOf(b.text)?.name, "01", momo.added[0]?.id, room)), `R2-K3 [${where}] 낸 단추 글은 그대로 창에 닿는다`), "R2-K3");
   });
 }

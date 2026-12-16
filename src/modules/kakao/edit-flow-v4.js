@@ -7,7 +7,7 @@ import {
 } from "../runtime/leases.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import {
-  fetchCustomCategories, rememberCategoryKeywordV229162,
+  fetchCustomCategories, rememberCategoryKeywordV229162, userCategoryRowsV229171,
 } from "../settings/categories-keywords.js";
 import {
   applyUserSettingsToParsedTransactions, fetchPaymentAssets, resolveManualInputClassification,
@@ -138,11 +138,15 @@ async function kakaoEditTypeChangeCategoryV4(env, householdId = "", row = {}, to
 // 아니다 — 설정 줄을 읽는다). 다른 길은 예전 그대로(읽지 못하면 빈 목록 → 기본 분류).
 async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense", { paymentAssets: presetPaymentAssets = null, strictCategories = false } = {}) {
   let categoriesReadFailed = false;
+  // V22.9.171(Codex 재검토 P2): 엄격 읽기는 분류 목록 줄을 풀지 못한 것도 읽기 실패로 본다(분류 표가 없는 운영 모드 — 예전에는 빈 목록이 되어 사용자 분류를
+  // ‘지금 가계부 분류 목록에 없다’ 고 했다). 호출 수 같음.
+  const listNoteV229171 = {};
   const [members, paymentAssets, categoryRows] = await Promise.all([
     fetchHouseholdMembers(env, householdId).catch(() => []),
     Array.isArray(presetPaymentAssets) ? presetPaymentAssets : fetchPaymentAssets(env, householdId).catch(() => []),
-    fetchCustomCategories(env, householdId, strictCategories ? { strict: true } : {}).catch(() => { categoriesReadFailed = true; return []; }),
+    fetchCustomCategories(env, householdId, strictCategories ? { strict: true, readNote: listNoteV229171 } : {}).catch(() => { categoriesReadFailed = true; return []; }),
   ]);
+  if (listNoteV229171.listFailed) categoriesReadFailed = true;
   // V22.9.79 감사 N-4: 지출자 고르기의 이름도 저장 답장·웹 지출자 목록·요약·정산과 같은 규칙(memberNameMap — 같은 이름이면 참여 순서
   // 번호 ‘이름 1’·‘이름 2’)이다. 예전에는 같은 이름의 둘째부터 ‘이름·2’를 붙여, 저장 답장의 ‘카카오사용자 2’와 다른 이름으로 보였다.
   // 번호는 명단 전체(조회 전용·승인 대기 포함)로 매기고 고르는 목록에는 지출자가 될 수 있는 사람만 둔다(웹 renderSpenderOptions 와 같다).
@@ -179,6 +183,10 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
     if (!custom) categories.push(...KAKAO_EDIT_DEFAULT_CATEGORIES[type]);
     for (const name of keywordDefaults[type]) if (!categories.includes(name) && categories.length < 12) categories.push(name);
     if (!custom) continue;
+    // V22.9.171 C-3: 사용자 분류 뒤에 그 구분의 기본 분류를 잇는다(끝의 ‘기타’ 까지 12개). 예전에는 사용자 분류가 하나라도 있으면 목록이 사용자 분류와 ‘기타’ 뿐이라
+    // 기본 분류를 번호로 고를 수 없었고, 수입 기록은 이름으로도 고를 수 없었다(목록 밖 이름 받기 extraCategoriesV229165 는 지출만). 이 판부터 웹에서 분류를 직접
+    // 더하거나 예산 저장이 분류에 없던 이름을 넣으므로(C-1·C-2) 그런 가계부가 생긴다. 사용자 분류가 없는 가계부의 목록은 그대로다.
+    for (const name of KAKAO_EDIT_DEFAULT_CATEGORIES[type]) if (!/^기타/.test(name) && !categories.includes(name) && categories.length < 11) categories.push(name);
     if (!categories.includes("기타")) {
       if (categories.length >= 12) categories.pop();
       categories.push("기타");
@@ -201,7 +209,11 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
   // V22.9.165 K1(N6 — AGY 검토 12-07): 지출 기록의 분류 단계는 보여 주는 목록(기본 11개 또는 사용자 분류 12개까지) 밖이어도 그 가계부에서 고를 수 있는 지출 분류
   // 이름(분류 단추 길과 같은 목록 — 기본 분류 + 사용자 지출 분류, 기타·기타지출·수입 분류 뺌, kakaoGuardedCategorySelectableV229162)이면 받는다. 예전에는 ‘교육/학습’ 을
   // ‘목록의 번호로 골라주세요’ 로 되물었다. 사용자 분류를 읽지 못했으면 기본 분류만 받는다("unknown" 은 받지 않음). 새 읽기 없음.
-  config.extraCategoriesV229165 = type === "expense" ? mergedOptions(DEFAULT_CATEGORIES, safeArray(customCategoryTypes.expense)).filter((name) => kakaoGuardedCategorySelectableV229162(name, config) === true) : [];
+  // V22.9.171(Codex 처음 검토 P2): 수입 기록도 목록 밖의 수입 분류 이름(기본 수입 분류 + 사용자 수입 분류)을 받는다 — 사용자 수입 분류가 11개를 넘으면 ‘급여’ 를 이름으로도 고를 수 없었다.
+  config.extraCategoriesV229165 = type === "expense" ? mergedOptions(DEFAULT_CATEGORIES, safeArray(customCategoryTypes.expense)).filter((name) => kakaoGuardedCategorySelectableV229162(name, config) === true)
+    // Codex 재검토 P2: 카톡이 수입으로 아는 이름(상여/보너스·용돈수입 등)과 ‘기타’ 로 시작하는 수입 분류(기타수입·사용자 분류 ‘기타강의료’)도 받는다 — 예전에는 ‘기타’ 로
+    // 시작하는 이름을 모두 빼서 목록 밖의 그런 이름을 고를 수 없었다(맨 ‘기타’ 는 목록 끝에 늘 있다).
+    : mergedOptions([...KAKAO_EDIT_DEFAULT_CATEGORIES.income, ...kakaoEditCategoryTypeSetsV4().income], safeArray(customCategoryTypes.income)).filter((name) => name && name !== "기타" && !kakaoEditCategoryConflictV4(name, "income", config));
   return config;
 }
 
@@ -527,6 +539,20 @@ function kakaoEditFutureBareDayAskV229126(future = {}) {
 // 읽지 못했을 때의 답. 둘 다 아무것도 바꾸지 않았다.
 const KAKAO_GUARDED_CATEGORY_BUSY_V229162 = "같은 가계부의 다른 변경을 처리하는 중이라 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
 const KAKAO_GUARDED_CATEGORY_UNKNOWN_V229162 = "가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.";
+// V22.9.171(Codex 재검토 P2): 일반 번호 수정 창은 단추가 없는 창이라 같은 실패를 번호·이름으로 다시 보내라고 알린다.
+const KAKAO_EDIT_WINDOW_CATEGORY_UNKNOWN_V229171 = "가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 번호나 분류 이름을 다시 보내 주세요.\n(그만하려면: 취소)";
+// V22.9.171(Codex 재검토 P1-C): 일반 번호 수정 창의 분류 값을 지금 고를 수 있는지 — 지출 = 분류 단추 길과 같은 판정(기타·기타지출은 늘 받는다), 수입 = 이 말 때 읽은 수입
+// 목록·목록 밖 수입 이름(기타·기타수입은 늘 받는다). true · false · "unknown"(사용자 분류를 읽지 못함). 예전에는 ‘기타’ 로 시작하는 이름을 모두 받아 지운 ‘기타장비’ 를 골랐다.
+function kakaoEditWindowCategorySelectableV229171(value = "", rowType = "expense", config = {}) {
+  const name = String(value || "").trim();
+  if (rowType === "income") {
+    if (["기타", "기타수입"].includes(name)) return true;
+    if (safeArray(config.categoriesByType?.income).includes(name) || safeArray(config.extraCategoriesV229165).includes(name)) return true;
+    return config.categoriesReadFailed ? "unknown" : false;
+  }
+  if (["기타", "기타지출"].includes(name)) return true;
+  return kakaoGuardedCategorySelectableV229162(name, config);
+}
 // V22.9.163(Codex 처음 검토 P1-3): 분류 단추를 닮았지만 받는 꼴이 아닌 말의 답 첫 줄(아무것도 바꾸지 않았다).
 const KAKAO_CATEGORY_BUTTON_LIKE_TEXT_V229163 = "분류를 바꾸는 단추의 글과 달라 아무것도 바꾸지 않았어요.";
 // 잠금 안의 조건부 쓰기가 0행이었다(그사이 웹에서 분류·메모·지출자가 바뀜). 다시 읽은 기록으로 답한다 — 이미 다른 분류면 단추 길의 같은 답, 아니면 번호를 다시 보게 한다.
@@ -787,6 +813,20 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), originalLabel: kakaoRowLabel(row, seq), originalAmount: row.amount, originalRevision: row.updated_at || "", askedText: "" };
     return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
   }
+  // V22.9.171(Codex 처음 검토 P1-11): 분류 칸 창에서 보낸 말이 창의 목록 이름과 글자 그대로 같으면 새 기록이 아니라 그 분류 고르기다(예전 자료의 ‘출장비 2026’ 같은 이름 —
+  // 이 판부터는 금액으로 읽히는 이름을 분류로 만들지 않는다). 새 기록으로 넘기지 않고(아래 T6) 새 기록 꼴 두 길 안내(recordShaped)에도 넣지 않는다.
+  // Codex 재검토 P1-A: 창의 목록 밖 이름도 본다 — 전용 분류 창(‘01번 모모 분류’)의 목록은 단추로 낼 수 있는 이름(열 개까지 — 금액으로 읽히는 이름은 단추가 못 된다)뿐이고
+  // 일반 창의 목록은 12개까지라, 그 밖의 ‘출장비 2026’ 을 보내면 2,026원 새 지출이 생겼다. 그 창에서 기록 꼴의 말이 왔고 목록에 없을 때만 사용자 분류를 한 번 읽는다(설정 1·분류 표 0~1 —
+  // 새 기록으로 넘어가는 길에만 는다). 글자 그대로 같은 그 구분의 사용자 분류가 있으면 고르기다(지운 분류인지는 아래 같은 판정이 다시 본다).
+  if (newTransaction && session.step === "awaiting_value" && session.field === "category") {
+    const sameNameV229171 = (name) => String(name || "").trim() === String(utterance || "").trim();
+    if (safeArray(session.valueOptions).some(sameNameV229171)) newTransaction = false;
+    else if (String(utterance || "").trim().length <= 80 && !/\n/.test(String(utterance || ""))) {
+      const rowsV229171 = await fetchCustomCategories(env, session.householdId).catch(() => []);
+      const typeV229171 = session.rowType === "income" ? "income" : "expense";
+      if (userCategoryRowsV229171(rowsV229171).some((c) => (c.type === "income" ? "income" : "expense") === typeV229171 && sameNameV229171(c.name))) newTransaction = false;
+    }
+  }
   // T6: 항목 이름 없이 온 분명한 새 기록(금액+내용)은 수정 값이 아니다. 세션을 끝내고 기록 경로로 넘긴다.
   // V22.9.94 C-1: ‘5000원 아니야’ 는 금액과 낱말이 있어 여기서 새 기록으로 넘어갔다. 새 기록도 값도 아니다.
   const negatedAmount = isKakaoEditNegatedAmountV22994(utterance);
@@ -798,7 +838,11 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   // 읽기가 실패하면 빈 목록으로 바꾸지 않고 알리게 읽는다(strictCategories — 호출 수 같음, 아래 K1-④ 판정이 쓴다).
   const pickIndex = stepPick ? safeArray(session.valueOptions).indexOf(stepPick.name) : -1;
   const text = stepPick ? (pickIndex >= 0 ? String(pickIndex + 1) : stepPick.name) : isKakaoEditCancelCommand(utterance) ? "취소" : utterance;
-  const config = await buildKakaoEditConfigV4(env, session.householdId, session.rowType, categoryStep ? { strictCategories: true } : {});
+  // V22.9.171(Codex 처음 검토 P1-5): 일반 번호 수정 창의 분류 칸(‘수정 01번’ → 분류)도 지출 기록이면 같은 판정을 한다 — 창을 연 뒤 웹에서 지운 사용자 분류를 번호로 고르면
+  // 기록이 지운 분류로 바뀌고 그 이름의 키워드 카드까지 생겼다. 그 창도 분류 목록을 엄격하게 읽는다(호출 수 같음).
+  // Codex 재검토 P1-C: 수입 기록의 일반 창도 같은 판정을 한다(창을 연 뒤 지운 수입 분류 ‘강의료’ 를 번호로 고르면 기록이 그 이름이 됐다).
+  const categoryValueV229171 = categoryStep || (session.step === "awaiting_value" && session.field === "category");
+  const config = await buildKakaoEditConfigV4(env, session.householdId, session.rowType, categoryValueV229171 ? { strictCategories: true } : {});
   let result = negatedAmount
     ? kakaoEditNegatedAmountResultV22994(session, utterance, config, Date.now())
     : handleEditMessage(session, text, { ...config, now: Date.now() });
@@ -827,6 +871,13 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
   // 재검토 R2-K2 곁: 이 창이 낸 단추 글인데 이름이 창의 목록에 없으면(아래에서 목록을 다시 적은 뒤 같은 옛 단추를 또 누름) 번호 답이 아니라 그 이름으로 같은 판정을 한다 —
   // 지운 분류면 같은 알림(쓰기 없음). 예전 목록이었다면 번호로 골라 같은 알림이 났다(이름으로 넘기면 ‘목록의 번호로 골라주세요’ 와 반복 셈 쓰기가 났다).
   const stepPickName = categoryStep && stepPick && pickIndex < 0 ? stepPick.name : "";
+  if (!categoryStep && categoryValueV229171 && result?.action === "apply" && result.field === "category") {
+    // 일반 창은 단추 없이 글로 알린다(창의 번호 목록은 그대로 — 보낸 사람이 본 번호와 같게). 쓰기 없음.
+    const value = String(result.value || "");
+    const selectable = kakaoEditWindowCategorySelectableV229171(value, session.rowType, config);
+    if (selectable === "unknown") return kakaoText(KAKAO_EDIT_WINDOW_CATEGORY_UNKNOWN_V229171);
+    if (selectable !== true) return kakaoText(`‘${value}’ 분류는 지금 가계부 분류 목록에 없어 ${session.entryNo}번 기록의 분류를 바꾸지 않았어요.\n다른 번호나 분류 이름을 보내 주세요.\n(그만하려면: 취소)`);
+  }
   if (categoryStep && ((result?.action === "apply" && result.field === "category") || stepPickName)) {
     const value = stepPickName || String(result.value || "");
     const selectable = kakaoGuardedCategorySelectableV229162(value, config);
@@ -1546,5 +1597,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
   return null;
 }
 // @build:exports-start
-export { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4, kakaoEditCategoryConflictV4 };
+export {
+  handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4, kakaoEditCategoryConflictV4,
+  kakaoEditCategoryTypeSetsV4,
+};
 // @build:exports-end

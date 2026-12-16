@@ -52,15 +52,15 @@ const cases = [
   { label:"empty replacement", income:[], expense:[], expected:[["__total",2500000]], totals:{income:"0원",expense:"2,500,000원",net:NO_NET} },
   { label:"identical duplicates", income:[["급여","100"],["급여","100"]], expense:[["외식","20"],["/외식","20"]], expected:[["__income:급여",100],["외식",20]], totals:{income:"100원",expense:"20원",net:"80원"} },
   { label:"different duplicate", income:[], expense:[["외식","100"],["/외식","200"]], error:"budget_duplicate_category" },
-  { label:"namespaces", income:[["월급","100"]], expense:[["월급","50"],["income 월급","20"]], expected:[["__income:월급",100],["월급",50],["income 월급",20]], totals:{income:"100원",expense:"70원",net:"30원"} },
+  { label:"namespaces", registers:true, income:[["월급","100"]], expense:[["월급","50"],["income 월급","20"]], expected:[["__income:월급",100],["월급",50],["income 월급",20]], totals:{income:"100원",expense:"70원",net:"30원"} },
   { label:"blank and zero exclusion", income:[["급여","0"]], expense:[["외식","0"],["", "1000"],["   ",""],["배달","  "]], expected:[["__total",2500000]], totals:{income:"0원",expense:"2,500,000원",net:NO_NET} },
   { label:"default income order", income:[["","100"],["","200"],["","300"],["","400"],["","500"]], expense:[], expected:[["__income:월급",100],["__income:상여/성과급",200],["__income:부수입",300],["__income:기타수입",400],["__income:수입5",500],["__total",2500000]], totals:{income:"1,500원",expense:"2,500,000원",net:"-2,498,500원"} },
   { label:"truncated name collision", income:[["가".repeat(60)+"A","100"],["가".repeat(60)+"B","200"]], expense:[], error:"budget_duplicate_category" },
-  { label:"truncated same amount", income:[["가".repeat(60)+"A","100"],["가".repeat(60)+"B","100"]], expense:[["나".repeat(81),"50"]], expected:[["__income:"+"가".repeat(60),100],["나".repeat(80),50]], totals:{income:"100원",expense:"50원",net:"50원"} },
+  { label:"truncated same amount", registers:true, income:[["가".repeat(60)+"A","100"],["가".repeat(60)+"B","100"]], expense:[["나".repeat(81),"50"]], expected:[["__income:"+"가".repeat(60),100],["나".repeat(80),50]], totals:{income:"100원",expense:"50원",net:"50원"} },
   { label:"trim after income truncation",income:[["x".repeat(59)+" z","100"]],expense:[],expected:[["__income:"+"x".repeat(59),100],["__total",2500000]],totals:{income:"100원",expense:"2,500,000원",net:"-2,499,900원"} },
-  { label:"trim after expense truncation",income:[],expense:[["x".repeat(79)+" z","100"]],expected:[["x".repeat(79),100]],totals:{income:"0원",expense:"100원",net:NO_NET} },
-  { label:"distinct canonically equivalent raw names",income:[],expense:[["é","100"],["e\u0301","100"]],expected:[["é",100],["e\u0301",100]],totals:{income:"0원",expense:"200원",net:NO_NET} },
-  { label:"reversed canonically equivalent raw names",income:[],expense:[["e\u0301","100"],["é","100"]],expected:[["e\u0301",100],["é",100]],totals:{income:"0원",expense:"200원",net:NO_NET} },
+  { label:"trim after expense truncation",registers:true,income:[],expense:[["x".repeat(79)+" z","100"]],expected:[["x".repeat(79),100]],totals:{income:"0원",expense:"100원",net:NO_NET} },
+  { label:"distinct canonically equivalent raw names",registers:true,income:[],expense:[["é","100"],["e\u0301","100"]],expected:[["é",100],["e\u0301",100]],totals:{income:"0원",expense:"200원",net:NO_NET} },
+  { label:"reversed canonically equivalent raw names",registers:true,income:[],expense:[["e\u0301","100"],["é","100"]],expected:[["e\u0301",100],["é",100]],totals:{income:"0원",expense:"200원",net:NO_NET} },
   ...[["__income",72],["__total",73]].map(([name,length])=>({label:"reserved name after truncation "+name,income:[],expense:[[name+" ".repeat(length)+"x","100"]],error:"budget_reserved_category"})),
   ...["1e3","-10","1.5","1.5원","1,,000",",1000","1000,","abc","2000000001","9007199254740993"].map(raw => ({label:"invalid blank name "+raw,income:[],expense:[["",raw]],error:"invalid_budget_amount"})),
   ...["__total","__income","__income:월급"].map(name=>({label:"reserved expense "+name,income:[],expense:[[name,"10"]],error:"budget_reserved_category"})),
@@ -106,7 +106,9 @@ await withClock("2026-07-15", async () => {
         eq(formFields(response.text,"/my/budget-bulk/save").fields.getAll("budget_amount"),item.expense.map(row=>row[1]),"failed amount originals preserved");
         eq(formFields(response.text,"/my/budget-bulk/save").fields.get("plan_fingerprint"),original.get("plan_fingerprint"),"failure preserves original fingerprint");
       } else {
-        eq(new URL(response.location,BASE).searchParams.get("msg"),"budget_saved",path+" saves "+item.label);
+        // V22.9.171 C-1: 분류에 없는 지출 줄 이름이 있는 저장(registers)은 저장 뒤 그 이름이 이 가계부의 사용자 분류로 들어가 결과 글이 ‘분류로 더함’ 이다.
+        // 예산 저장 계약(교체 한 번·아래 저장 줄 대조·미리보기 합계)은 그대로다. 아는 분류만 있는 저장은 예전 글 그대로다.
+        eq(new URL(response.location,BASE).searchParams.get("msg"),item.registers?"budget_saved_categories_added":"budget_saved",path+" saves "+item.label);
         eq(writes(fx).length,1,"normal save invokes replacement once");
         const expected = [...before.filter(row=>!target(row)),...item.expected.map(([category,amount])=>({household_id:"house-home",month:"2026-07",category,amount}))];
         eq(canonical(fx.db.accountbook_budgets),canonical(expected),"whole stored set matches explicit expected plan and preserved scopes");
