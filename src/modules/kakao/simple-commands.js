@@ -157,11 +157,11 @@ function kakaoSettlementMonthLabelV229164(month = "") {
 }
 
 // V22.9.173: 되돌리는 말(단추·안내 글). 달을 넣는다 — 앞 카드나 다른 달의 답에서 눌러도 그사이 다른 달에 한 일을 되돌리지 않는다(달이 다르면 마지막 일이 무엇인지 알린다).
-// 일 년이 넘은 달은 ‘N월’ 로 가리킬 수 없어 달 없이 쓴다.
+// ‘N월’ 로 가리킬 수 없는 일 년이 넘은 달은 해까지 쓴다(단추 14자를 넘어 글로만 알린다).
 function kakaoBulkUndoWordV229173(kind = "", month = "") {
   const short = `${Number(month.slice(5, 7))}월`;
-  const head = parseKakaoSettlementMonthV229164(`${short} 정산`)?.month === month ? `${short} ` : "";
-  return `${head}${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
+  const head = parseKakaoSettlementMonthV229164(`${short} 정산`)?.month === month ? short : `${month.slice(0, 4)}년 ${short}`;
+  return `${head} ${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
 }
 
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).

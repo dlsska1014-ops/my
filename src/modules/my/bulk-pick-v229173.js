@@ -54,7 +54,7 @@ function settledTabRequestV229173({ url, userId = "", household = null, month = 
 function settledTabStateV229173({ settings = {}, rows = [], members = [], householdId = "", month = "", filter = "" } = {}) {
   const marks = settings.extraUnavailable ? null : settledMarksFromValuesV229173((key) => settings.extra?.get(key), householdId, month);
   const states = marks ? splitSettledRowsV229173(rows, marks, members).states : new Map();
-  return { failed: !marks, states, of: (row) => row?.type === "income" ? "" : states.get(String(row?.id)) || "open", filter: marks && ["open", "done", "changed"].includes(filter) ? filter : "" };
+  return { failed: !marks, marks, states, of: (row) => row?.type === "income" ? "" : states.get(String(row?.id)) || "open", filter: marks && ["open", "done", "changed"].includes(filter) ? filter : "" };
 }
 
 // 보통 목록의 칩: 이 달에 표시가 하나라도 있거나 이미 그 조건으로 보고 있을 때만 [전체] 다음에 선다. rows = 종류·정산 상태를 뺀 나머지 조건으로 거른 기록.
@@ -87,9 +87,9 @@ function bulkPickSpenderKeyV229173(row = {}) {
   return id ? stableShortHash(id) : "-";
 }
 
-// 체크 칸의 값: 화면에서 본 기록 그대로인지 저장할 때 견준다.
-function bulkPickValueV229173(row = {}, state = "open") {
-  return `${row.id}~${Math.round(Number(row.amount || 0)).toString(36)}~${bulkPickSpenderKeyV229173(row)}~${state[0]}`;
+// 체크 칸의 값: 화면에서 본 기록 그대로인지 저장할 때 견준다. 표시가 있던 기록은 그 표시의 시각까지 — 그사이 다른 관리자가 지우고 새로 단 정산 표시를 옛 화면이 지우지 않게.
+function bulkPickValueV229173(row = {}, state = "open", mark = null) {
+  return `${row.id}~${Math.round(Number(row.amount || 0)).toString(36)}~${bulkPickSpenderKeyV229173(row)}~${state[0]}${mark ? Date.parse(mark.at).toString(36) : ""}`;
 }
 
 // 주소의 조건. 거래 내역에서 하루(date)로 좁혀 보던 중이면 그날부터 그날까지로 옮긴다.
@@ -156,7 +156,7 @@ function bulkPickNoticeV229173({ params, undo = null, names = {}, hidden = "" } 
     const tail = [undo.kind === "settle" ? "다음 정산부터 빠져요." : undo.kind === "clear" ? "다시 미정산으로 계산해요." : "", undo.skipped ? `그중 ${numberWithCommas(undo.skipped)}건은 원래 지출자가 없거나 나간 사람이라 되돌릴 수 없어요.` : "", number("s") ? `고른 것 가운데 ${numberWithCommas(number("s"))}건은 이미 그렇게 돼 있었어요.` : ""].filter(Boolean).join(" ");
     return note("ok", `<p><b>${undoText}</b>${tail ? `<span>${tail}</span>` : ""}</p>${undoForm}`);
   }
-  const last = undo ? note("last", `<p>마지막 · <b>${escapeHtml(`${bulkPickMonthLabelV229173(undo.month)} ${numberWithCommas(undo.count)}건 ${{ settle: "정산 완료", clear: "정산 표시 지움", payer: "지출자 바꿈" }[undo.kind]}`)}</b></p>${undoForm}`) : "";
+  const last = undo ? note("last", `<p>마지막 · <b>${escapeHtml(`${bulkPickMonthLabelV229173(undo.month)} ${numberWithCommas(undo.count)}건 ${{ settle: "정산 완료 표시", clear: "정산 표시 지우기", payer: "지출자 바꾸기" }[undo.kind]}`)}</b></p>${undoForm}`) : "";
   if (["settle", "clear", "payer"].includes(code) && number("n")) return `${note("ok", `<p><b>${escapeHtml(bulkPickDoneTextV229173(code, { count: number("n") }))}</b></p>`)}${last}`;
   if (code === "undone") return note("ok", `<p><b>${number("n") ? `${numberWithCommas(number("n"))}건을 되돌렸어요.` : "되돌릴 기록이 없어요."}</b>${number("s") ? `<span>그 뒤에 따로 바뀌었거나 되돌릴 수 없는 ${numberWithCommas(number("s"))}건은 그대로예요.</span>` : ""}</p>`);
   if (code === "undo_part") return `${note("bad", `<p><b>${numberWithCommas(number("n"))}건만 되돌렸어요.</b><span>${numberWithCommas(number("s"))}건은 저장하지 못해 아직 그대로예요. 잠시 뒤 되돌리기를 다시 눌러 주세요.</span></p>`)}${last}`;
@@ -318,6 +318,7 @@ function renderBulkPickV229173({ params, pick = "1", rows = [], state, undo = nu
   const days = new Map();
   for (const row of shown) { const date = String(row.transaction_date || ""); days.set(date, [...(days.get(date) || []), row]); }
   // pick=all 이면 모두 고른 채 연다. before(완료한 정산의 시각)가 있으면 그때까지 적은, 지출자가 있는 기록만 — 그 정산에 들지 않은 지출까지 정산 완료가 되지 않게.
+  // 그 뒤에 고친 기록은 가려낼 수 없다(읽는 칸에 고친 시각이 없다) — 그때 합계(sum)와 다르면 그렇게 알린다.
   const before = params.get("before");
   const isPicked = (row) => pick === "all" && (before === null || (!!String(row.user_id || "").trim() && Date.parse(String(row.created_at || "")) <= Date.parse(before)));
   const picked = shown.filter(isPicked);
@@ -327,10 +328,11 @@ function renderBulkPickV229173({ params, pick = "1", rows = [], state, undo = nu
     const status = state.of(row), amount = Math.round(Number(row.amount || 0));
     const meta = [row.category || "미분류", row.payment_method || "미입력", withName || spenderIds.size > 1 ? (row.user_id ? names[String(row.user_id)] || "이전 참여자" : "미지정") : ""].filter(Boolean).join(" · ");
     const tag = status === "done" && filters.settled === "all" ? "<em>정산 완료</em>" : status === "changed" ? "<em>정산 뒤 바뀜</em>" : "";
-    return `<label class="bpRow" data-state="${status}"><input type="checkbox" name="id" value="${escapeHtml(bulkPickValueV229173(row, status))}" data-a="${amount}" data-s="${status}"${spenderIds.has(String(row.user_id || "")) ? "" : ' data-l="1"'}${checkedIf([row])}/><span><b>${transactionTitleHtmlV229160(row.memo || row.raw_text || "-", row)}</b><small>${escapeHtml(meta)}</small></span><strong>${numberWithCommas(amount)}원${tag}</strong></label>`;
+    return `<label class="bpRow" data-state="${status}"><input type="checkbox" name="id" value="${escapeHtml(bulkPickValueV229173(row, status, state.marks.get(String(row.id))))}" data-a="${amount}" data-s="${status}"${spenderIds.has(String(row.user_id || "")) ? "" : ' data-l="1"'}${checkedIf([row])}/><span><b>${transactionTitleHtmlV229160(row.memo || row.raw_text || "-", row)}</b><small>${escapeHtml(meta)}</small></span><strong>${numberWithCommas(amount)}원${tag}</strong></label>`;
   };
   const groups = [...days].map(([date, list]) => `<section><div class="bpDay"><label class="bpPick"><input type="checkbox" data-bp-day autocomplete="off"${checkedIf(list)}/><span>${escapeHtml(txDayHeadLabel(date))}</span></label><b>${numberWithCommas(settledSumV229173(list))}원</b></div>${list.map(rowHtml).join("")}</section>`).join("");
-  const settledThen = before === null || pick !== "all" ? "" : `<p class="bpLead">완료한 정산에 들었던 기록을 골라 뒀어요.${picked.length < shown.length ? ` 그 뒤에 적었거나 지출자가 없는 ${numberWithCommas(shown.length - picked.length)}건은 고르지 않았어요.` : ""}</p>`;
+  const sumThen = /^\d{1,12}$/.test(params.get("sum") || "") ? Number(params.get("sum")) : null, sumNow = settledSumV229173(found.filter(isPicked));
+  const settledThen = before === null || pick !== "all" ? "" : `<p class="bpLead">${!picked.length ? "완료한 정산에 들었던 기록이 남아 있지 않아요. 아래는 그 뒤에 적었거나 지출자가 없는 기록이에요." : `${sumThen === null || sumThen === sumNow ? "완료한 정산에 들었던 기록을 골라 뒀어요." : `정산을 완료할 때까지 적은 기록을 골라 뒀어요. <b>그때 정산한 금액은 ${numberWithCommas(sumThen)}원인데 이 기록은 ${numberWithCommas(sumNow)}원이에요.</b> 그 뒤에 바뀐 기록이 있으니 확인하고 표시해 주세요.`}${picked.length < shown.length ? ` 그 뒤에 적었거나 지출자가 없는 ${numberWithCommas(shown.length - picked.length)}건은 고르지 않았어요.` : ""}`}</p>`;
   const over = found.length > shown.length ? `<p class="bpLead">조건에 맞는 기록이 ${numberWithCommas(found.length)}건이라 최근 ${numberWithCommas(shown.length)}건만 보여요. 날짜나 분류로 좁히면 나머지도 고를 수 있어요.</p>` : "";
   const allLine = `<div class="bpAll"><label class="bpPick" data-bp-js><input type="checkbox" data-bp-all autocomplete="off"${checkedIf(shown)}/><span>모두 고르기</span></label><noscript><style>[data-bp-js],.bpDay input{display:none!important}</style><a href="${path({}, { pick: checkedIf(shown) ? "1" : "all" })}">${checkedIf(shown) ? "모두 풀기" : "모두 고르기"}</a></noscript><b>${settledCountTextV229173(shown)}</b></div>`;
   const others = spenders.filter((member) => bulkPickSpenderKeyV229173(member) !== filters.by);
@@ -385,7 +387,7 @@ async function handleBulkPickPostV229173(request, env) {
         const rows = keys.map((key) => byId.get(key.split("~")[0]));
         if (rows.includes(undefined)) return { stop: "stale" };
         if (rows.every((row) => action === "payer" ? String(row.user_id || "") === to : stateOf(row) === (action === "settle" ? "done" : "open"))) return { stop: "same" };
-        if (rows.some((row, index) => bulkPickValueV229173(row, stateOf(row)) !== keys[index])) return { stop: "stale" };
+        if (rows.some((row, index) => bulkPickValueV229173(row, stateOf(row), settled.marks.get(String(row.id))) !== keys[index])) return { stop: "stale" };
         // 환불 연결(운영에서는 꺼져 있음)을 켠 가계부: 이번에 표시를 달거나 지우는 지출에 이어진 환불 연결에도 같은 일을 한다.
         const refunds = action === "payer" || !refundOn ? [] : settledRefundMarkRowsV229173(await loadRefundLinkMonthState(env, { householdId, monthRows, withExpenses: true }), new Set(rows.filter((row) => action === "clear" || stateOf(row) !== "done").map((row) => String(row.id))));
         return { action, rows: [...rows, ...refunds], to };

@@ -45,16 +45,17 @@ const ok = (condition, label) => { checks += 1; if (!condition) failures.push(`[
 const eq = (actual, expected, label) => ok(JSON.stringify(actual) === JSON.stringify(expected), `${label} — 실제 ${JSON.stringify(actual)?.slice(0, 400)} / 바람 ${JSON.stringify(expected)?.slice(0, 400)}`);
 const has = (text, parts, label) => { for (const part of [parts].flat()) ok(String(text).includes(part), `${label} — ‘${part}’ 가 없다: ${String(text).replace(/\s+/g, " ").slice(0, 420)}`); };
 const hasNot = (text, parts, label) => { for (const part of [parts].flat()) ok(!String(text).includes(part), `${label} — ‘${part}’ 가 있다`); };
-// 장면의 시계(Date.now()·인자 없는 new Date()): wait 로 앞으로만 가고, 장면이 끝나면 실제 시각으로 돌아온다. 날짜(한국 시각의 오늘)는 withClock 이 따로 정한다.
+// 장면의 시계(Date.now()·인자 없는 new Date()): 그날 한국 시각 정오에서 시작해 wait 로 앞으로만 가고, 장면이 끝나면 실제 시각으로 돌아온다. 앱의 ‘오늘’(withClock)도 같은 때다
+// — 검사를 돌리는 날이 언제든 기록을 적은 때와 정산한 때의 앞뒤가 같다.
 const RealDate = globalThis.Date;
 let ahead = 0;
 class SceneDate extends RealDate {
   constructor(...args) { super(...(args.length ? args : [SceneDate.now()])); }
   static now() { return RealDate.now() + ahead; }
 }
-const wait = (minutes) => { ahead += minutes * 60000; };
+const wait = (minutes) => { ahead += minutes * 60000; globalThis.__AB_QA_FIXED_NOW_MS += minutes * 60000; };
 async function scene(label, task, { names = { [BIN]: "지수", [WIFI]: "도윤" }, day = DAY } = {}) {
-  ahead = 0;
+  ahead = RealDate.parse(`${day}T12:00:00+09:00`) - RealDate.now();
   globalThis.Date = SceneDate;
   try {
     await withClock(day, () => fixture(async (fx) => { prepare(fx, names); await task(fx); }, { auditUpdates: true })); // 지출자 되돌리기는 고친 이력 표를 읽는다.
@@ -147,19 +148,25 @@ async function slow(fx, match, task) {
 }
 const settingsWrite = (name) => ({ url, method, init }) => method !== "GET" && url.pathname.endsWith("/accountbook_settings") && (decodeURIComponent(url.search) + String(init.body || "")).includes(name);
 const rowsRead = ({ url, method }) => method === "GET" && url.pathname.endsWith("/rest/v1/transactions");
-// 바꾸는 요청이 지나간 차례. 겹친 것도 그대로 남긴다(한 번 할 일을 두 번 하면 드러나게).
+// 저장하는 요청이 지나간 차례. 겹친 것도 그대로 남긴다(한 번 할 일을 두 번 하면 드러나게). 나란히 읽는 것은 ‘읽기(구성원·기록·…)’ 하나로 모은다.
+// 잠금 앞의 읽기도 적는다 — 무엇을 바꿀지 정하는 값을 잠금 밖에서 읽으면 드러나게(구성원은 로그인·권한을 보는 읽기라 잠금 안의 것만 적는다).
 async function writesOf(task) {
   const order = [];
+  const stored = [["kakao_flow_", "확인 닫기"], ["bulk-undo:v1", "되돌리기 줄"], ["settled-marks:v1", "표시"], ["settlement_history:", "이력"]];
   const restore = intercept(({ url, method, init }) => {
-    const text = decodeURIComponent(url.search) + String(init.body || "");
-    if (url.pathname.endsWith("/rpc/accountbook_claim_operation") && text.includes("household-settings-rmw")) order.push("잠금");
-    else if (method === "GET") { if (order.length && rowsRead({ url, method })) order.push("기록 읽기"); }
+    const text = decodeURIComponent(url.search) + String(init.body || ""), table = url.pathname.split("/").pop();
+    const words = table === "accountbook_settings" ? stored.filter(([name]) => text.includes(name)).map(([, word]) => word) : [];
+    if (method === "GET") {
+      const read = table === "transactions" ? ["기록"] : table === "accountbook_transaction_audit" ? ["고친 이력"] : table === "household_members" && order.includes("잠금") ? ["구성원"] : words.filter((word) => word !== "확인 닫기");
+      if (read.length && !Array.isArray(order.at(-1))) order.push([]);
+      if (read.length) order.at(-1).push(...read);
+    } else if (table === "accountbook_claim_operation" && text.includes("household-settings-rmw")) order.push("잠금");
     else if (text.includes("household-settings-rmw")) order.push("풂");
     else if (bulkRpc({ url })) order.push("지출자");
-    else for (const [name, word] of [["kakao_flow_", "확인 닫기"], ["bulk-undo:v1", "되돌리기 줄"], ["settled-marks:v1", "표시"], ["settlement_history:", "이력"]]) if (url.pathname.endsWith("/accountbook_settings") && text.includes(name)) order.push(word);
+    else order.push(...words);
     return null;
   });
-  try { return { value: await task(), order }; } finally { restore(); }
+  try { const value = await task(); return { value, order: order.map((item) => Array.isArray(item) ? `읽기(${item.sort().join("·")})` : item) }; } finally { restore(); }
 }
 const settingsRead = (name) => ({ url, method }) => method === "GET" && url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(url.search).includes(name);
 const bulkRpc = ({ url }) => url.pathname.endsWith("/rpc/accountbook_bulk_transactions_v227");
@@ -328,7 +335,7 @@ await scene("K-2 정산한 기록은 그대로·말 읽기", async (fx) => {
     ["이번 달 서준 지출 모두 도윤 지출로 바꿔줘", ["‘서준’ 이름을 이 가계부에서 찾지 못해 아무것도 바꾸지 않았어요.", "이 가계부의 이름: 지수 · 도윤", "이렇게 보내 주세요: 이번 달 지수 지출 모두 도윤 지출로 바꿔줘"]],
     ["이번 달 식비 지출 모두 도윤 지출로 바꿔줘", ["‘식비’ 이름을 이 가계부에서 찾지 못해", "분류나 결제수단으로 고르려면 웹 거래 내역의 ‘여러 건 고르기’를 써 주세요."], ["웹가계부"]],
     ["이번 달 지수 지출 모두 서준 지출로 바꿔줘", ["‘서준’ 이름을 이 가계부에서 찾지 못해"], []],
-    ["이번 달 도윤 지출 모두 도윤 지출로 바꿔줘", ["같은 사람으로 바꾸는 말이라 아무것도 바꾸지 않았어요."]],
+    ["이번 달 도윤 지출 모두 도윤 지출로 바꿔줘", ["바꿀 사람과 새 지출자가 모두 도윤 님이라 아무것도 바꾸지 않았어요."]],
     ["지출자 일괄 변경", ["한 사람의 지출을 다른 사람 지출로 한꺼번에 바꿀 수 있어요.", "이렇게 보내 주세요: 이번 달 지수 지출 모두 도윤 지출로 바꿔줘"]],
     ["어제 지수 지출 모두 도윤 지출로 바꿔줘", ["카톡에서는 한 달씩만 바꿀 수 있어 아무것도 바꾸지 않았어요."]],
     ["지난달 지수 지출 모두 도윤 지출로 바꿔줘", ["11월에 바꿀 지수 지출이 없어요."]],
@@ -387,6 +394,9 @@ await scene("K-3 실패를 실패로 말한다", async (fx) => {
   await say(fx, "이번 달 지수 지출 모두 도윤 지출로 바꿔줘");
   const lost = await broken(bulkRpc, () => say(fx, "바꾸기"), { after: true });
   ok(lost.text.includes("처리 결과를 확인하지 못했어요.") && !!settingValue(fx, undoKey()), `K-3 답을 잃으면 모른다고 하고 되돌리기 줄을 남긴다: ${lost.text.slice(0, 120)}`);
+  // 늦게 반영될 수 있는 동안(잠금 시한 90초)은 다음 일도 되돌리기도 끼어들지 않는다.
+  has((await say(fx, "지출자 되돌리기")).text, ["다른 저장이 진행 중이라 아무것도 바꾸지 않았어요.", "잠시 뒤 ‘12월 지출자 되돌리기’를 다시 보내 주세요."], "K-3 결과를 모르는 동안의 되돌리기");
+  wait(2);
   has((await say(fx, "지출자 되돌리기")).text, "지출 5건의 지출자를 되돌렸어요.", "K-3 그 뒤에도 되돌릴 수 있다");
   ok(spenders(fx) === before, "K-3 되돌리면 처음과 같다");
   // 확인을 닫지 못했거나 닫혔는지 모르면 바꾸지 않는다 — 바꾸고 확인이 남으면 같은 단추가 또 받아들여진다.
@@ -515,6 +525,77 @@ await scene("K-6 새 말이 앞 확인을 닫는다", async (fx) => {
   hasNot((await say(fx, "취소")).text, "그대로 두었어요", "K-6 처리한 뒤의 ‘취소’");
   eq(marked(fx).length, 8, "K-6 처리한 뒤의 ‘취소’ 로 되돌아가지 않는다");
 });
+// 닫힌 확인(취소·시간 지남)이 쓴 단추 이름은 내용이 달라진 다음 확인에 다시 쓰지 않는다 — 대화에 남은 그 카드의 단추가 보지 못한 금액을 승인하지 않게.
+await scene("K-6 닫힌 확인의 단추 이름", async (fx) => {
+  const first = await say(fx, "정산 완료");
+  await say(fx, "취소");
+  eq((await say(fx, "정산 완료")).names[0], first.names[0], "K-6 내용이 그대로면 단추 이름도 그대로다");
+  await say(fx, "취소");
+  row(fx, "m01").amount = 99000;
+  const second = await say(fx, "정산 완료");
+  eq([first.names[0], second.names[0]], ["12월 8건 표시하기", "12월 8건 표시할게요"], "K-6 취소한 뒤 금액이 달라졌으면 단추 이름도 다르다");
+  has((await say(fx, first.names[0])).text, ["앞서 물어본 확인의 단추라 아무것도 바꾸지 않았어요.", "‘12월 8건 표시할게요’"], "K-6 취소한 카드의 단추");
+  wait(31);
+  row(fx, "m01").amount = 98000;
+  const third = await say(fx, "정산 완료");
+  ok(![first.names[0], second.names[0]].includes(third.names[0]), `K-6 시간이 지나 닫힌 확인의 이름도 피한다(${third.names})`);
+  for (const old of [first, second]) { await say(fx, old.names[0]); eq(marked(fx), [], `K-6 앞 카드의 단추(${old.names[0]})로는 표시하지 않는다`); }
+  await say(fx, third.names[0]);
+  eq(marked(fx).length, 8, "K-6 지금 카드의 단추면 표시한다");
+});
+// 이름에 물음표가 든 사람: 단추 이름에 이미 있는 물음표는 묻는 말로 보지 않고, 덧붙인 물음표는 묻는 말이다.
+await scene("K-6 물음표가 든 이름", async (fx) => {
+  const before = spenders(fx), ask = await say(fx, "이번 달 지수 지출 모두 도윤? 지출로 바꿔줘");
+  has(ask.text, "지수 → 도윤? · 5건", "K-6 물음표가 든 이름");
+  ok((await say(fx, `${ask.names[0]}?`)).text.includes("바꿀까요?") && spenders(fx) === before, "K-6 단추 이름에 물음표를 덧붙이면 승인이 아니라 묻는 말이다");
+  await say(fx, ask.names[0]);
+  ok(ids(BIN).every((id) => row(fx, id).user_id === WIFI), "K-6 단추 그대로면 승인이다");
+}, { names: { [BIN]: "지수", [WIFI]: "도윤?" } });
+// 금액이 든 말은 기록일 수 있다: 그 이름의 사람이 없으면 앞 확인을 닫지 않고 기록 길로 보낸다.
+await scene("K-6 기록일 수도 있는 말", async (fx) => {
+  const ask = await say(fx, "정산 완료");
+  for (const line of ["점심 12000 지출로 해줘", "13월 간식 3000 지출로 해줘"]) has((await say(fx, line)).text, "지출 저장했어요.", `K-6 ‘${line}’ 은 기록이다`);
+  has((await say(fx, ask.names[0])).text, ["물어본 뒤 내용이 바뀌어 다시 확인할게요.", "미정산 10건 · 405,000원"], "K-6 그 뒤에도 앞 확인은 열려 있고, 늘어난 기록은 다시 묻는다");
+  eq(marked(fx), [], "K-6 다시 묻는 동안은 표시하지 않는다");
+  has((await say(fx, "13월 지수 지출 모두 도윤 지출로 바꿔줘")).text, "예) 11월 정산 · 이번 달 정산", "K-6 이름을 찾았으면 달력에 없는 달을 알린다");
+});
+// 바꿀 기록은 그대로여도 확인 글에 적은 정산 금액이 달라졌으면 다시 묻는다.
+await scene("K-6 물은 뒤 정산 금액이 달라짐", async (fx) => {
+  const ask = await say(fx, "이번 달 지수 지출 모두 도윤 지출로 바꿔줘"), before = spenders(fx);
+  fx.db.transactions.push(txRow("x1", WIFI, "2026-12-15", 40000, "식비", "회식", "현금"));
+  const again = await say(fx, ask.names[0]);
+  has(again.text, ["물어본 뒤 내용이 바뀌어 다시 확인할게요.", "지수 → 도윤 · 5건 · 274,000원", "지금 정산: 도윤 → 지수 59,000원", "바꾼 뒤: 지수 → 도윤 215,000원"], "K-6 새 금액으로 다시 묻는다");
+  ok(spenders(fx) === before && again.names[0] !== ask.names[0], `K-6 보지 못한 금액으로 바꾸지 않는다(${again.names})`);
+  await say(fx, again.names[0]);
+  ok(ids(BIN).every((id) => row(fx, id).user_id === WIFI), "K-6 다시 본 뒤에는 바꾼다");
+});
+// 한 해가 넘은 달: 단추와 안내에 해가 있고, 그 단추가 그 달의 일을 한다(달만 적으면 올해의 같은 달을 가리킨다).
+await scene("K-6 한 해가 넘은 달", async (fx) => {
+  fx.db.transactions.push(txRow("o1", BIN, "2025-11-20", 52000, "식비", "김장", "현금"), txRow("o2", WIFI, "2025-11-21", 8000, "식비", "두부", "현금"), txRow("n1", BIN, "2026-11-20", 7000, "식비", "대파", "현금"));
+  const ask = await say(fx, "2025년 11월 정산 완료");
+  has(ask.text, "미정산 2건 · 60,000원", "K-6 2025년 11월만 묻는다");
+  ok(ask.names[0].startsWith("2025년11월 ") && ask.names.every((name) => name.length <= 14), `K-6 단추에 해가 있다(${ask.names})`);
+  const done = await say(fx, ask.names[0]);
+  eq([marked(fx, "2025-11"), marked(fx, "2026-11"), marked(fx)], [["o1", "o2"], [], []], "K-6 그 해 그 달만 표시한다");
+  has(done.text, "‘2025년 11월 정산 완료 되돌리기’를 보내 주세요.", "K-6 되돌리는 말에도 해가 있다");
+  eq(done.names, ["2025년11월 정산"], "K-6 그 달 정산을 보는 단추");
+  eq((await say(fx, ask.names[0])).names, ["2025년11월 정산"], "K-6 처리한 뒤 같은 단추를 또 누르면 그 해 그 달을 보라고 한다");
+  has((await say(fx, done.names[0])).text, "2건 · 60,000원은 모두 정산 완료예요.", "K-6 그 단추는 2025년 11월을 보여 준다");
+  has((await say(fx, "11월 정산 완료 되돌리기")).text, "아직 되돌리지 않았어요.", "K-6 달만 적으면 올해 11월이라 되돌리지 않는다");
+  await say(fx, "2025년 11월 정산 완료 되돌리기");
+  eq(marked(fx, "2025-11"), [], "K-6 해를 적으면 되돌린다");
+  const payer = await say(fx, "2025년 11월 지수 지출 모두 도윤 지출로 바꿔줘");
+  ok(payer.names[0].startsWith("2025년11월 ") && payer.names.every((name) => name.length <= 14), `K-6 지출자 단추에도 해가 있다(${payer.names})`);
+  const moved = await say(fx, payer.names[0]);
+  eq([row(fx, "o1").user_id, row(fx, "n1").user_id, row(fx, "m01").user_id], [WIFI, BIN, BIN], "K-6 그 해 그 달의 지출자만 바꾼다");
+  has(moved.text, "‘2025년 11월 지출자 되돌리기’를 보내 주세요.", "K-6 지출자를 되돌리는 말에도 해가 있다");
+  await say(fx, "2025년 11월 지출자 되돌리기");
+  eq(row(fx, "o1").user_id, BIN, "K-6 지출자도 되돌린다");
+  // 지난달 저장의 결과를 모르면 이번 달이 아니라 그 달의 정산을 보라고 한다.
+  const november = await say(fx, "지난달 정산 완료");
+  const lost = await broken(settingsWrite("settled-marks:v1"), () => say(fx, november.names[0]), { after: true });
+  eq([lost.names, marked(fx, "2026-11")], [["11월 정산"], ["n1"]], "K-6 지난달 저장의 결과를 모를 때의 단추");
+});
 // 확인을 열다 실패하면 묻지 않는다 — 건수·합계를 보지 못한 일이 ‘네’ 한 마디로 되지 않게.
 await scene("K-6 확인을 열지 못함", async (fx) => {
   fx.db.transactions.push(txRow("m10", BIN, DAY, 4500, "카페/간식", "커피", "현금"));
@@ -530,9 +611,19 @@ await scene("K-6 확인을 열지 못함", async (fx) => {
   const kept = await broken(settingsWrite("kakao_flow_"), () => say(fx, "이번 달 지수 지출 모두 도윤 지출로 바꿔줘"), { after: true });
   has(kept.text, ["지출자를 바꿀까요?", "278,500원"], "K-6 답만 잃은 확인 저장");
   await say(fx, "취소");
-  // 저장 결과도 모르고 다시 읽지도 못하면 묻지 않는다.
-  const blind = await broken((request) => settingsWrite("kakao_flow_")(request) || (request.method === "GET" && decodeURIComponent(request.url.search).includes("kakao_flow_")), () => say(fx, "정산 완료"), { after: true });
-  hasNot(blind.text, "표시할까요?", "K-6 확인이 열렸는지 모르면 묻지 않는다");
+  // 저장은 됐는데 답을 잃었고 바로 다시 읽지도 못하면 묻지 않고, 저장된 확인은 닫아 둔다(이어진 ‘네’ 가 보지 못한 일을 하지 않게).
+  let lost = 0, unread = 0;
+  const stop = intercept(async (request) => {
+    if (!lost && settingsWrite("kakao_flow_")(request)) { lost += 1; await request.forward(); throw new TypeError("network lost"); }
+    if (lost && !unread && settingsRead("kakao_flow_")(request)) { unread += 1; return failure(503); }
+    return null;
+  });
+  let blind;
+  try { blind = await say(fx, "정산 완료"); } finally { stop(); }
+  eq([lost, unread], [1, 1], "K-6 확인 저장의 답과 바로 뒤의 읽기를 잃었다");
+  has(blind.text, "묻지 않았어요. 아무것도 바꾸지 않았어요.", "K-6 확인이 열렸는지 모르면 묻지 않는다");
+  await say(fx, "네");
+  eq(marked(fx), [], "K-6 묻지 않은 일이 ‘네’ 로 되지 않는다");
   // 열려 있는 수정 창을 닫지 못하면 묻지 않는다: 이어진 ‘네’ 를 그 창이 받는다.
   await say(fx, "수정 01번");
   await say(fx, "라떼");
@@ -557,6 +648,24 @@ await scene("K-6 늦은 답", async (fx) => {
   has(pressed.text, "같은 단추를 다시 누르지 말고 잠시 뒤 ‘11월 정산’에서 확인해 주세요.", "K-6 누른 뒤 늦은 답은 그 달 정산을 보라고 한다");
   eq([pressed.names, marked(fx, "2026-11")], [["11월 정산"], ["n01"]], "K-6 누른 일은 뒤에서 끝난다");
 });
+// 늦은 답을 보고 곧바로 다시 물은 확인은, 뒤에서 끝난 앞 요청이 닫지 않는다.
+await scene("K-6 늦은 답 뒤에 다시 물음", async (fx) => {
+  let second = null;
+  fx.env.KAKAO_RESPONSE_BUDGET_MS = "200";
+  const stop = intercept(async (request) => {
+    if (second || !settingsWrite("kakao_flow_")(request)) return null;
+    second = {};
+    const saved = await request.forward();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    second = await say(fx, "이번 달 정산 완료");
+    return saved;
+  });
+  let late;
+  try { late = await say(fx, "이번 달 정산 완료"); } finally { stop(); delete fx.env.KAKAO_RESPONSE_BUDGET_MS; }
+  has(late.text, "확인이 조금 늦어지고 있어요", "K-6 첫 물음은 늦었다");
+  has(second.text, "표시할까요?", "K-6 다시 물은 것은 물었다");
+  has((await say(fx, second.names[0])).text, "8건 · 390,000원을 정산 완료로 표시했어요.", "K-6 다시 물은 확인은 열려 있다");
+});
 // 대화에 남은 다른 달의 되돌리기 단추는 그 뒤에 한 이번 달 일을 되돌리지 않는다.
 await scene("K-6 다른 달의 되돌리기 단추", async (fx) => {
   fx.db.transactions.push(txRow("n01", WIFI, "2026-11-20", 52000, "식비", "김장", "현금"), txRow("n02", BIN, "2026-11-21", 8000, "식비", "두부", "현금"));
@@ -576,8 +685,7 @@ await scene("K-6 다른 달의 되돌리기 단추", async (fx) => {
   }
   has((await say(fx, "12월 정산 완료 되돌리기")).text, "↩️ 이번 달 정산 완료 표시 8건을 되돌렸어요.", "K-6 달이 맞으면 되돌린다");
   eq([marked(fx).length, marked(fx, "2026-11").length], [0, 2], "K-6 이번 달 것만 되돌아간다");
-  // ‘N월’ 로 가리킬 수 없는 일 년 넘은 달은 달 없이 쓴다 — 그 말이 다른 해의 같은 달로 읽히지 않게.
-  eq([kakaoBulkUndoWordV229173("settle", "2026-12"), kakaoBulkUndoWordV229173("payer", "2026-01"), kakaoBulkUndoWordV229173("settle", "2025-12")], ["12월 정산 완료 되돌리기", "1월 지출자 되돌리기", "정산 완료 되돌리기"], "K-6 되돌리는 말의 달");
+  eq([kakaoBulkUndoWordV229173("settle", "2026-12"), kakaoBulkUndoWordV229173("payer", "2026-01"), kakaoBulkUndoWordV229173("settle", "2025-12")], ["12월 정산 완료 되돌리기", "1월 지출자 되돌리기", "2025년 12월 정산 완료 되돌리기"], "K-6 되돌리는 말의 달");
 });
 await scene("K-6 물은 뒤 구성원이 늘면", async (fx) => {
   const ask = await say(fx, "정산 완료");
@@ -630,6 +738,30 @@ await scene("K-6 이름에 든 수·이름을 묻는 단계", async (fx) => {
   has((await say(fx, ask.names[0])).text, "지금 확인을 기다리는 일이 없어요.", "K-6 이름을 묻는 단계에서 누른 앞 단추");
   eq(JSON.parse(settingValue(fx, `member_aliases:${HOME}`))[BIN], "지수 10", "K-6 단추 글이 이름이 되지 않는다");
 }, { names: { [BIN]: "지수 10", [WIFI]: "도윤" } });
+// 달이나 ‘모두’ 가 있으면 금액으로도 읽히는 이름(하린2010)이라도 기록하지 않고 묻는다. ‘회식 지출 30000 교통비 지출로 해줘’ 같은 말은 기록이다.
+await scene("K-6 금액처럼 보이는 이름", async (fx) => {
+  openRoom(fx);
+  for (const room of [ROOM, ""]) {
+    const where = room ? "단톡방" : "1:1", send = (line) => say(fx, room ? `@말해가계부 ${line}` : line, { room });
+    const count = fx.db.transactions.length;
+    for (const line of ["이번 달 지수 지출을 하린2010 지출로 변경", "지수 지출 모두 하린2010 지출로 바꿔", "12월 지수 지출을 모두 하린2010 지출로 바꿔줘"]) {
+      const reply = await send(line);
+      ok(reply.text.includes("지수 → 하린2010 · 5건 · 274,000원") && fx.db.transactions.length === count, `K-6 ${where} ‘${line}’: ${reply.text.slice(0, 140)}`);
+    }
+    await send("취소");
+    for (const line of ["회식 지출 30000 교통비 지출로 해줘", "이번 달 회식 지출 30000 교통비 지출로 해줘"]) {
+      await send(line);
+      eq([fx.db.transactions.length, fx.db.transactions.at(-1).amount], [count + 1, 30000], `K-6 ${where} ‘${line}’ 은 기록이다`);
+      fx.db.transactions.pop();
+    }
+  }
+  // 기록일 수도 있는 말이 이름을 찾아 이 명령이 되면 앞 확인은 끝이고(묻지 못했어도), 달력에 없는 달은 알린다.
+  await say(fx, "정산 완료");
+  has((await say(fx, "하린2010 지출을 하린2010 지출로 변경")).text, "모두 하린2010 님이라", "K-6 이름을 찾은 말");
+  await say(fx, "네");
+  eq(marked(fx), [], "K-6 그 뒤의 ‘네’ 가 앞의 일을 하지 않는다");
+  has((await say(fx, "13월 지수 지출 하린2010 지출로 바꿔줘")).text, "예) 11월 정산 · 이번 달 정산", "K-6 이름을 찾았으면 달력에 없는 달을 알린다");
+}, { names: { [BIN]: "지수", [WIFI]: "하린2010" } });
 // ‘도윤’ 과 ‘도윤❤️’ 는 다른 사람이다. 이모지 없이 쓴 이름은 그런 사람이 하나일 때만 받는다.
 await scene("K-6 이모지가 든 이름", async (fx) => {
   joinThird(fx);
@@ -642,6 +774,12 @@ await scene("K-6 이모지가 든 이름", async (fx) => {
   eq(await target("이번 달 지수 지출 모두 도윤 지출로 바꿔줘"), "‘도윤’ 이름을 이 가계부에서 찾지 못해 아무것도 바꾸지 않았어요.", "K-6 이모지를 떼면 두 사람이면 고르지 않는다");
   rename({ [BIN]: "지수", [WIFI]: "도윤🐰", "user-third": "하린" });
   eq(await target("이번 달 지수 지출 모두 🙏 도윤 지출로 바꿔줘"), "지수→도윤🐰", "K-6 한 사람이면 이모지 없이 써도 된다");
+  // 이모지로만 다른 세 사람: 글 그대로인 사람이 먼저고, 말에 홀로 붙인 이모지는 이름이 아니다.
+  rename({ [BIN]: "지수🌙", [WIFI]: "지수🌸", "user-third": "지수" });
+  for (const [from, to] of [["지수🌙", "지수🌸"], ["지수🌸", "지수🌙"], ["지수🌸", "지수"], ["지수🌙", "지수"]]) eq(await target(`이번 달 ${from} 지출 모두 ${to} 지출로 바꿔줘`), `${from}→${to}`, `K-6 이모지로만 다른 이름(${from}→${to})`);
+  eq(await target("🙏 이번 달 지수🌙 지출 모두 🙏 지수🌸 지출로 바꿔줘 🙏"), "지수🌙→지수🌸", "K-6 홀로 붙인 이모지는 빼고 읽는다");
+  rename({ [BIN]: "지수", [WIFI]: "도윤", "user-third": "도윤 ❤️" });
+  eq(await target("이번 달 지수 지출 모두 도윤 ❤️ 지출로 바꿔줘"), "지수→도윤 ❤️", "K-6 이름에서 띄어 쓴 이모지는 이름이다");
   rename({ [BIN]: "지수", [WIFI]: "본인", "user-third": "하린" });
   eq(await target("이번 달 하린 지출 모두 본인 지출로 바꿔줘"), "이번 달에 바꿀 하린 지출이 없어요.", "K-6 하린은 지출이 없다");
   eq(await target("이번 달 지수 지출 모두 본인 지출로 바꿔줘"), "지수→본인", "K-6 ‘본인’ 이라는 이름의 사람이 말한 사람보다 먼저다");
@@ -741,7 +879,7 @@ await scene("W-2 고르고 바꾸기", async (fx) => {
   const back = await page(fx, payer.location);
   has(strip(back.html), ["12월 지출 2건 · 230,200원의 지출자를 도윤으로 바꿨어요.", "되돌리기"], "W-2 결과와 되돌리기");
   const at = back.html.match(/name="at" value="([^"]+)"/)?.[1];
-  has(strip((await page(fx, pickPath())).html), "마지막 · 12월 2건 지출자 바꿈", "W-2 다시 열어도 마지막 한 일이 있다");
+  has(strip((await page(fx, pickPath())).html), "마지막 · 12월 2건 지출자 바꾸기", "W-2 다시 열어도 마지막 한 일이 있다");
   const undone = await send(fx, [["action", "undo"], ["at", at]]);
   ok(undone.location.includes("bulk=undone") && undone.location.includes("n=2") && row(fx, "m01").user_id === BIN, `W-2 되돌리기(${undone.location})`);
   ok((await send(fx, [["action", "undo"], ["at", at]])).location.includes("bulk=undo_none"), "W-2 두 번째 되돌리기는 할 것이 없다");
@@ -814,6 +952,14 @@ await scene("W-2 화면을 연 뒤 다시 정산함", async (fx) => {
   await say(fx, "정산 완료");
   await say(fx, "표시하기");
   ok((await send(fx, picking("clear", [old]))).location.includes("bulk=stale") && marked(fx).length === 8, `W-2 새로 정산한 표시는 그대로다(${marked(fx)})`);
+  // 금액도 사람도 상태도 같지만 그사이 지우고 다시 단 표시다 — 앞서 연 화면이 본 표시가 아니다.
+  const seen = valueOf((await page(fx, pickPath("&type=done"))).html, "m02");
+  await say(fx, "정산 완료 되돌리기");
+  await say(fx, "정산 완료");
+  await say(fx, "표시하기");
+  const again = await send(fx, picking("clear", [seen]));
+  ok(again.location.includes("bulk=stale") && marked(fx).length === 8, `W-2 지우고 다시 단 표시를 앞서 연 화면으로 지우지 않는다(${again.location})`);
+  ok((await send(fx, picking("clear", [valueOf((await page(fx, pickPath("&type=done"))).html, "m02")]))).location.includes("bulk=clear") && marked(fx).length === 7, "W-2 새로 연 화면에서는 지운다");
 });
 // 두 관리자가 거의 동시에 저장한다: 잠금을 기다리는 사이 바뀐 값으로 다시 본다.
 await scene("W-2 잠금을 기다리는 사이 바뀜", async (fx) => {
@@ -881,6 +1027,23 @@ await scene("W-2 권한", async (fx) => {
   const cross = await app.fetch(new Request(`${BASE}/my/transactions/bulk`, { method: "POST", headers: { cookie: fx.cookie, "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example", "sec-fetch-site": "cross-site" }, body: new URLSearchParams(picking("settle", values)).toString() }), fx.env, { waitUntil() {}, passThroughOnException() {} });
   ok(cross.status === 403 && marked(fx).length === 1, `W-2 다른 출처의 POST 는 막는다(${cross.status})`);
 });
+// 표시·지출자와 그 되돌리기, 넷 다 저장의 답을 잃으면 결과가 정해질 때까지(90초) 그 가계부의 다음 일을 받지 않는다 — 늦게 닿은 저장과 엇갈리지 않게.
+await scene("W-2 저장의 답을 잃은 동안", async (fx) => {
+  const fresh = async (id) => valueOf((await page(fx, pickPath())).html, id);
+  const marksWrite = settingsWrite("settled-marks");
+  for (const [name, hit, act, done] of [
+    ["표시", marksWrite, async () => send(fx, picking("settle", [await fresh("m01")])), () => marked(fx).join() === "m01"],
+    ["표시 되돌리기", marksWrite, () => send(fx, [["action", "undo"]]), () => !marked(fx).length],
+    ["지출자", bulkRpc, async () => send(fx, picking("payer", [await fresh("m01")], [["to", WIFI]])), () => row(fx, "m01").user_id === WIFI],
+    ["지출자 되돌리기", bulkRpc, () => send(fx, [["action", "undo"]]), () => row(fx, "m01").user_id === BIN],
+  ]) {
+    const lost = await broken(hit, act, { after: true });
+    ok(lost.location.includes("bulk=unknown") && done(), `W-2 ${name}의 답을 잃으면 모른다고 한다(${lost.location})`);
+    const next = await send(fx, picking("settle", [await fresh("m02")]));
+    ok(next.location.includes("bulk=busy") && done() && !marked(fx).includes("m02"), `W-2 ${name}의 결과를 모르는 동안은 다음 일을 하지 않는다(${next.location})`);
+    wait(2);
+  }
+});
 await scene("W-2 저장 실패·되돌리기가 중간에 실패", async (fx) => {
   joinThird(fx);
   const view = await page(fx, pickPath());
@@ -895,6 +1058,8 @@ await scene("W-2 저장 실패·되돌리기가 중간에 실패", async (fx) =>
   // 저장은 됐는데 답을 잃었다 — 실패라고 하지 않고, 되돌리기를 남긴다.
   const lost = await broken(bulkRpc, () => send(fx, picking("payer", [valueOf(view.html, "m02")], [["to", "user-third"]])), { after: true });
   ok(lost.location.includes("bulk=unknown") && row(fx, "m02").user_id === "user-third" && !!settingValue(fx, undoKey()), `W-2 답을 잃으면 모른다고 한다(${lost.location})`);
+  ok([await send(fx, picking("settle", [valueOf(view.html, "m04")])), await send(fx, [["action", "undo"]])].every((sent) => sent.location.includes("bulk=busy")) && !marked(fx).length && row(fx, "m02").user_id === "user-third", "W-2 결과를 모르는 동안은 다음 일도 되돌리기도 하지 않는다");
+  wait(2);
   ok((await send(fx, [["action", "undo"]])).location.includes("bulk=undone") && row(fx, "m02").user_id === BIN, "W-2 바뀐 것을 보고 되돌릴 수 있다");
   const busy = await broken(({ url, init }) => url.pathname.endsWith("/rpc/accountbook_claim_operation") && String(init.body || "").includes("household-settings-rmw"), () => send(fx, picking("settle", values)));
   ok(/bulk=(?:busy|failed|unknown)/.test(busy.location) && !marked(fx).length, `W-2 잠금을 못 잡으면 쓰지 않는다(${busy.location})`);
@@ -936,6 +1101,7 @@ await scene("W-2 되돌리기가 다시 보는 것", async (fx) => {
   fx.db.transactions.push(txRow("m10", null, DAY, 4500, "카페/간식", "커피", "현금"));
   const unknown = await broken(bulkRpc, () => change(["m01", "m10"], WIFI), { status: 503 });
   ok(unknown.includes("bulk=unknown") && row(fx, "m01").user_id === BIN, `W-2 결과를 모르는 실패(${unknown})`);
+  wait(2);
   await editRow(fx, "m01", { user_id: WIFI });
   const nothing = await undo();
   ok(nothing.includes("n=0") && nothing.includes("s=1") && row(fx, "m01").user_id === WIFI, `W-2 바꾸지 못한 일의 되돌리기는 손으로 고친 한 건을 그대로 두고, 바꾸지 못한 지출자 없는 기록은 세지 않는다(${nothing})`);
@@ -957,6 +1123,39 @@ await scene("W-2 되돌리기가 다시 보는 것", async (fx) => {
   await undo();
   eq(row(fx, "m06").user_id, WIFI, "W-2 바로 앞 지출자에게 돌아간다");
 });
+// 지출자 되돌리기는 이력 표에 남은 ‘이 일이 바꾸기 바로 앞의 지출자’ 로 돌린다. 이력을 못 읽으면 되돌리지 않는다.
+await scene("W-2 지출자 되돌리기의 이력", async (fx) => {
+  joinThird(fx);
+  const audit = ({ url, method }) => method === "GET" && url.pathname.endsWith("/accountbook_transaction_audit");
+  const change = async (ids, to) => { const html = (await page(fx, pickPath())).html; return (await send(fx, picking("payer", ids.map((id) => valueOf(html, id)), [["to", to]]))).location; };
+  const undo = async () => (await send(fx, [["action", "undo"]])).location;
+  const now = (...ids) => ids.map((id) => row(fx, id).user_id);
+  // 잠금 안에서 읽은 뒤 바꾸는 요청이 DB 에 닿기 바로 앞에, 한 건 고치기가 그 기록의 지출자를 바꿨다 — 되돌리면 읽은 사람이 아니라 그 사람에게 돌아간다.
+  let once = true;
+  const stop = intercept((request) => { if (once && bulkRpc(request)) { once = false; row(fx, "m01").user_id = "user-third"; } return null; });
+  try { ok((await change(["m01", "m02"], WIFI)).includes("n=2"), "W-2 두 건을 바꿨다"); } finally { stop(); }
+  const kept = settingValue(fx, undoKey());
+  ok((await broken(audit, undo)).includes("bulk=failed"), "W-2 이력을 못 읽으면 되돌리지 못했다고 한다");
+  eq([now("m01", "m02"), settingValue(fx, undoKey()) === kept], [[WIFI, WIFI], true], "W-2 그때는 아무것도 바꾸지 않고 다시 누를 수 있다");
+  ok((await undo()).includes("n=2"), "W-2 다시 누르면 되돌린다");
+  eq(now("m01", "m02"), ["user-third", BIN], "W-2 DB 가 바꾼 바로 앞 지출자에게 돌아간다");
+  // 이력에 이 일의 줄이 없으면(일부 또는 모두) 그 기록은 이 일이 바꾼 것이 아니다.
+  await change(["m04", "m06"], WIFI);
+  const own = fx.db.accountbook_transaction_audit.filter((item) => item.transaction_id === "m06").pop();
+  fx.db.accountbook_transaction_audit = fx.db.accountbook_transaction_audit.filter((item) => item !== own);
+  const some = await undo();
+  ok(some.includes("n=1") && some.includes("s=0"), `W-2 이력에 남은 한 건만 되돌린다(${some})`);
+  eq(now("m04", "m06"), [BIN, WIFI], "W-2 이력에 없는 기록은 그대로다");
+  // 수입으로 고쳤다가 되돌린 기록은 지금 지출자가 이 일이 바꾼 사람 그대로이므로 되돌리고, 다른 달로 옮긴 기록은 그대로 둔다.
+  await editRow(fx, "m06", { user_id: BIN });
+  await change(["m04", "m06"], WIFI);
+  await editRow(fx, "m04", { type: "income", category: "환급" });
+  await editRow(fx, "m04", { type: "expense", category: "카페/간식" });
+  await editRow(fx, "m06", { transaction_date: "2026-11-30" });
+  const moved = await undo();
+  ok(moved.includes("n=1") && moved.includes("s=1"), `W-2 옮긴 기록은 따로 바뀐 것으로 센다(${moved})`);
+  eq(now("m04", "m06"), [BIN, WIFI], "W-2 다른 달로 옮긴 기록의 지출자는 그대로다");
+});
 // ‘정산 뒤 바뀐’ 기록은 미정산과도 정산 완료와도 따로 알린다. 다시 표시했다가 되돌리면 그 상태로 돌아가므로 ‘다시 정산에 들어가요’ 라고 하지 않는다.
 await scene("W-2 정산 뒤 바뀐 기록", async (fx) => {
   for (let index = 0; index < 4; index += 1) fx.db.transactions.push(txRow(`x${index}`, BIN, "2026-12-13", 1000 + index, "식비", "간식", "현금"));
@@ -975,7 +1174,7 @@ await scene("W-2 정산 뒤 바뀐 기록", async (fx) => {
   ok((await send(fx, picking("settle", two))).location.includes("n=2"), "W-2 바뀐 기록에 다시 표시한다");
   for (let index = 0; index < 4; index += 1) fx.db.transactions.push(txRow(`y${index}`, WIFI, "2026-12-14", 2000 + index, "식비", "간식", "현금"));
   has((await say(fx, "미정산 내역")).text, "웹 거래 내역에서 ‘미정산’을 골라 볼 수 있어요.", "W-2 표시가 있는 달에는 ‘미정산’ 칩으로 안내한다");
-  has((await say(fx, "정산 완료 되돌리기")).text, ["정산 완료 표시 2건을 되돌렸어요.", "1건은 다시 정산에 들어가고, 1건은 정산한 뒤 바뀐 기록으로 돌아가 계산에 넣지 않아요."], "W-2 되돌린 뒤의 두 상태");
+  has((await say(fx, "정산 완료 되돌리기")).text, ["정산 완료 표시 2건을 되돌렸어요.", "1건은 다시 정산에 들어가고, 1건은 전에도 정산한 기록이라 계속 계산에서 빠져요."], "W-2 되돌린 뒤의 두 상태");
   eq([txIds((await page(fx, `${TAB}&type=changed`)).html), txIds((await page(fx, `${TAB}&type=done`)).html)], [["m03"], ["m01"]], "W-2 표시하기 전으로 돌아간다");
 });
 // 표시를 지운 일의 되돌리기.
@@ -1016,20 +1215,56 @@ await scene("W-2 되돌리기 줄을 못 씀", async (fx) => {
   has((await say(fx, "정산 완료 되돌리기")).text, "정산 완료 표시 1건을 되돌렸어요.", "W-2 앞의 일은 그대로 되돌릴 수 있다");
   eq(marked(fx), [], "W-2 되돌린 것은 앞의 한 건이다");
 });
+// 되돌리기 줄을 못 읽으면 아무것도 하지 않는다(모르고 쓰면 앞에 한 일의 되돌리기가 사라진다). 앞 줄로 돌려놓는 쓰기까지 실패해도 ‘되돌리기’ 가 하지 않은 일이나 앞의 일을 되돌리지 않는다.
+await scene("W-2 되돌리기 줄을 못 읽음·못 돌려놓음", async (fx) => {
+  const html = (await page(fx, pickPath())).html, state = () => [marked(fx), row(fx, "m04").user_id];
+  await send(fx, picking("settle", [valueOf(html, "m01")]));
+  const kept = settingValue(fx, undoKey()), unread = settingsRead("bulk-undo:v1");
+  const jobs = [["settle", "m02", []], ["payer", "m04", [["to", WIFI]]]];
+  for (const [action, id, extra] of jobs) {
+    const sent = await broken(unread, () => send(fx, picking(action, [valueOf(html, id)], extra)));
+    ok(sent.location.includes("bulk=failed") && settingValue(fx, undoKey()) === kept, `W-2 ${action}: 앞 줄을 못 읽으면 하지 않는다(${sent.location})`);
+    eq(state(), [["m01"], BIN], `W-2 ${action}: 기록도 표시도 그대로다`);
+  }
+  const form = formFields((await page(fx, `/settlement-summary?month=${MONTH}&household_id=${HOME}`)).html, "/my/settlement/save");
+  form.fields.append("confirmed", "yes");
+  ok((await broken(unread, () => post(fx, "/my/settlement/save", form.fields))).location.includes("err=settlement_save_failed"), "W-2 정산 화면의 완료도 저장하지 않는다");
+  eq([settingValue(fx, `settlement_history:${HOME}`), ...state()], [undefined, ["m01"], BIN], "W-2 이력도 남기지 않는다");
+  // 새 줄을 쓰다 답을 잃었거나(saved) 일이 거절됐고(refused), 앞 줄로 돌려놓는 쓰기도 실패했다 — 남은 새 줄은 하지 않은 일의 것이다.
+  for (const [action, id, extra] of jobs) for (const how of ["saved", "refused"]) {
+    putSetting(fx, undoKey(), kept);
+    let wrote = 0;
+    const stop = intercept(async (request) => {
+      if (settingsWrite("bulk-undo:v1")(request)) { wrote += 1; if (wrote > 1) return failure(503); if (how === "saved") { await request.forward(); throw new TypeError("network lost"); } }
+      return bulkRpc(request) || settingsWrite("settled-marks:v1")(request) ? failure(400) : null;
+    });
+    let sent;
+    try { sent = await send(fx, picking(action, [valueOf(html, id)], extra)); } finally { stop(); }
+    ok(wrote === 2 && sent.location.includes("bulk=failed") && settingValue(fx, undoKey()) !== kept, `W-2 ${action}(${how}): 줄을 돌려놓지 못했다(${sent.location}, ${wrote}번)`);
+    eq(state(), [["m01"], BIN], `W-2 ${action}(${how}): 일은 되지 않았다`);
+    const undone = await send(fx, [["action", "undo"]]);
+    ok(undone.location.includes("bulk=undone") && undone.location.includes("n=0"), `W-2 ${action}(${how}): 되돌릴 것이 없다(${undone.location})`);
+    eq(state(), [["m01"], BIN], `W-2 ${action}(${how}): 하지 않은 일의 되돌리기는 아무것도 바꾸지 않는다`);
+  }
+});
 await scene("W-2 쓰기 차례", async (fx) => {
   const view = await page(fx, pickPath());
   const web = (fields) => () => send(fx, fields);
-  const lock = (...steps) => ["잠금", "기록 읽기", ...steps, "풂"];
+  const now = "읽기(구성원·기록·되돌리기 줄·표시)", undo = "읽기(고친 이력·구성원·기록·되돌리기 줄·표시)";
   const order = async (label, task, want) => eq((await writesOf(task)).order, want, `W-2 ${label}: 읽기도 쓰기도 가계부 잠금 안에서 한 번씩`);
-  await order("표시", web(picking("settle", [valueOf(view.html, "m01")])), lock("되돌리기 줄", "표시"));
-  await order("지출자", web(picking("payer", [valueOf(view.html, "m02")], [["to", WIFI]])), lock("되돌리기 줄", "지출자"));
-  await order("지출자 되돌리기", web([["action", "undo"]]), lock("지출자", "되돌리기 줄"));
+  await order("표시", web(picking("settle", [valueOf(view.html, "m01")])), ["잠금", now, "되돌리기 줄", "표시", "풂"]);
+  await order("지출자", web(picking("payer", [valueOf(view.html, "m02")], [["to", WIFI]])), ["잠금", now, "되돌리기 줄", "지출자", "풂"]);
+  await order("지출자 되돌리기", web([["action", "undo"]]), ["잠금", undo, "지출자", "되돌리기 줄", "풂"]);
   const ask = await say(fx, "정산 완료");
-  await order("카톡 정산 완료", () => say(fx, ask.names[0]), lock("확인 닫기", "되돌리기 줄", "표시"));
-  await order("카톡 되돌리기", () => say(fx, "정산 완료 되돌리기"), lock("표시", "되돌리기 줄"));
+  await order("카톡 정산 완료", () => say(fx, ask.names[0]), ["잠금", now, "확인 닫기", "되돌리기 줄", "표시", "풂"]);
+  // 되돌릴 것이 무엇인지 먼저 읽어 답하고(잠금 앞), 되돌릴 때는 잠금 안에서 다시 읽는다.
+  await order("카톡 되돌리기", () => say(fx, "정산 완료 되돌리기"), ["읽기(되돌리기 줄)", "잠금", "읽기(기록·되돌리기 줄·표시)", "표시", "되돌리기 줄", "풂"]);
+  const payer = await say(fx, "이번 달 도윤 지출 모두 지수 지출로 바꿔줘");
+  await order("카톡 지출자 바꾸기", () => say(fx, payer.names[0]), ["잠금", now, "확인 닫기", "되돌리기 줄", "지출자", "풂"]);
+  await order("카톡 지출자 되돌리기", () => say(fx, "지출자 되돌리기"), ["읽기(되돌리기 줄)", "잠금", undo, "지출자", "되돌리기 줄", "풂"]);
   const form = formFields((await page(fx, `/settlement-summary?month=${MONTH}&household_id=${HOME}`)).html, "/my/settlement/save");
   form.fields.append("confirmed", "yes");
-  await order("정산 화면의 완료 저장", () => post(fx, "/my/settlement/save", form.fields), lock("이력", "되돌리기 줄", "표시"));
+  await order("정산 화면의 완료 저장", () => post(fx, "/my/settlement/save", form.fields), ["잠금", "읽기(구성원·기록·되돌리기 줄·이력·표시)", "이력", "되돌리기 줄", "표시", "풂"]);
 });
 // 정산한 기록의 날짜를 옮기면 표시도 그 달로 따라간다(표시는 앞뒤 한 달만 찾는다). 못 옮기면 날짜도 바꾸지 않는다.
 await scene("W-2 정산한 기록의 날짜 옮기기", async (fx) => {
@@ -1043,19 +1278,31 @@ await scene("W-2 정산한 기록의 날짜 옮기기", async (fx) => {
   }
   // 지운 표시는 옮긴 달에서도 지운 것이고, 표시한 적이 없는 기록을 옮길 때는 표시 줄을 쓰지 않는다.
   await send(fx, picking("clear", [valueOf((await page(fx, pickPath("&type=done"))).html, "m02")]));
+  const line = (month, part) => Object.keys(JSON.parse(settingValue(fx, marksKey(month)) || "{}")[part] || {}).sort();
   await editRow(fx, "m02", { transaction_date: "2026-09-02" });
-  eq(await state("2026-09"), [], "W-2 지운 표시는 옮긴 달에서도 없다");
+  eq([row(fx, "m02").transaction_date, await state("2026-09"), line("2026-09", "x")], ["2026-09-02", [], ["m02"]], "W-2 지운 표시는 옮긴 달에서도 지운 것이다");
+  // 옮긴 달에서 표시를 지우고 되옮기면 앞 달에 남은 옛 표시가 되살아나지 않는다.
+  await editRow(fx, "m05", { transaction_date: "2026-09-05" });
+  const september = `/app?month=2026-09&household_id=${HOME}&tab=transactions&pick=1&type=done`;
+  const gone = await post(fx, "/my/transactions/bulk", new URLSearchParams([["household_id", HOME], ["month", "2026-09"], ["back", september], ["action", "clear"], ["id", valueOf((await page(fx, september)).html, "m05")]]));
+  ok(gone.location.includes("bulk=clear") && gone.location.includes("n=1"), `W-2 옮긴 달에서 표시를 지운다(${gone.location})`);
+  await editRow(fx, "m05", { transaction_date: "2026-12-06" });
+  eq([row(fx, "m05").transaction_date, txIds((await page(fx, `${TAB}&type=open`)).html)], ["2026-12-06", ["m05"]], "W-2 되옮긴 기록은 미정산이다");
   fx.db.transactions.push(txRow("m11", BIN, "2026-12-14", 3000, "식비", "두부", "현금"));
   const { order } = await writesOf(() => editRow(fx, "m11", { transaction_date: "2026-09-03" }));
   eq([row(fx, "m11").transaction_date, order.includes("표시")], ["2026-09-03", false], "W-2 표시한 적 없는 기록");
   // 표시를 옮기지 못하면 저장하지 않는다.
   const failed = await broken(settingsWrite("settled-marks:v1"), () => editRow(fx, "m04", { transaction_date: "2026-09-04" }), { status: 400 });
   ok(row(fx, "m04").transaction_date === "2026-12-05" && !/msg=(?:updated|saved)/.test(failed.location || ""), `W-2 표시를 못 옮기면 날짜도 그대로다(${failed.status} ${failed.location})`);
-  // 카톡 수정 창의 날짜 바꾸기도 같다.
+  // 카톡 수정 창의 날짜 바꾸기도, 한 줄로 보낸 날짜 수정도 같다.
   await say(fx, "수정 01번");
   await say(fx, "날짜 2026-09-16");
   await say(fx, "네");
   eq([row(fx, "m10").transaction_date, (await state("2026-09")).includes("m10")], ["2026-09-16", true], "W-2 카톡에서 날짜를 옮겨도 정산 완료다");
+  fx.db.transactions.push(txRow("m12", BIN, DAY, 2500, "카페/간식", "녹차", "현금"));
+  await send(fx, picking("settle", [valueOf((await page(fx, pickPath())).html, "m12")]));
+  await say(fx, "01번 날짜 9월 17일로 수정");
+  eq([row(fx, "m12").transaction_date, (await state("2026-09")).includes("m12")], ["2026-09-17", true], "W-2 한 줄로 날짜를 고쳐도 정산 완료다");
 });
 
 await scene("W-2 모르는 결과 값", async (fx) => {
@@ -1158,6 +1405,50 @@ await scene("W-3 저장하는 사이·표시 결과·지출자 없는 기록만"
   wait(6);
   ok((await post(fx, "/my/settlement/save", before)).location.includes("err=settlement_nothing_open"), "W-3 한참 뒤면 정산할 지출이 없다고 한다");
 });
+// 앞 판에서 완료해 이력만 있고 표시가 없는 달: 그 정산을 완료한 때까지 적은, 지출자가 있는 기록만 골라 둔 채 고르기 화면을 연다.
+await scene("W-3 이력만 있는 달", async (fx) => {
+  const path = `/settlement-summary?month=${MONTH}&household_id=${HOME}`;
+  const completed = (at, more = {}) => putSetting(fx, `settlement_history:${HOME}`, JSON.stringify([{ id: "history-1", schema_version: 2, month: MONTH, mode: "equal", completed_by: BIN, ...(at ? { completed_at: at } : {}), ...more }]));
+  const linkTo = (html, label) => html.match(new RegExp(`href="([^"]+)"[^>]*>${label}<`))?.[1]?.replace(/&amp;/g, "&") || "";
+  const checked = (html) => [...html.matchAll(/name="id" value="([^"~]+)~[^"]*"[^>]* checked/g)].map((found) => found[1]).sort();
+  completed(new Date().toISOString());
+  wait(1);
+  fx.db.transactions.push({ ...txRow("new1", WIFI, "2026-12-15", 100000, "식비", "모임", "카드"), created_at: new Date().toISOString() });
+  row(fx, "m03").user_id = null;
+  const card = (await page(fx, path)).html;
+  has(strip(card), ["아직 정산하지 않은 지출 9건 · 490,000원", "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요."], "W-3 이력만 있는 달의 정산 상태");
+  const then = ids().filter((id) => id !== "m03"), opened = (await page(fx, linkTo(card, "정산한 기록에 표시하기"))).html;
+  eq(checked(opened), then, "W-3 그 정산에 든 기록만 고른 채 연다");
+  has(strip(opened), "완료한 정산에 들었던 기록을 골라 뒀어요. 그 뒤에 적었거나 지출자가 없는 2건은 고르지 않았어요.", "W-3 몇 건을 고르지 않았는지 알린다");
+  // 그때 정산한 금액과 지금 고른 기록의 합이 다르면(그 뒤에 금액이나 지출자를 고침) 고른 것이 그 정산 그대로라고 하지 않는다.
+  const done = JSON.parse(settingValue(fx, `settlement_history:${HOME}`))[0].completed_at, lead = async () => { const html = (await page(fx, linkTo((await page(fx, path)).html, "정산한 기록에 표시하기"))).html; return [strip(html).match(/(?:완료한 정산에 들었던|정산을 완료할 때까지 적은) 기록을 골라 뒀어요\.(?: 그때 정산한 금액은 [\d,]+원인데 이 기록은 [\d,]+원이에요\.)?/)?.[0], checked(html).length]; };
+  completed(done, { total_expense: 370000 });
+  eq(await lead(), ["완료한 정산에 들었던 기록을 골라 뒀어요.", 7], "W-3 금액이 그때 그대로");
+  row(fx, "m01").amount = 50000;
+  eq(await lead(), ["정산을 완료할 때까지 적은 기록을 골라 뒀어요. 그때 정산한 금액은 370,000원인데 이 기록은 371,800원이에요.", 7], "W-3 그 뒤에 금액을 고쳤다");
+  Object.assign(row(fx, "m01"), { amount: 48200 });
+  row(fx, "m03").user_id = WIFI;
+  eq(await lead(), ["정산을 완료할 때까지 적은 기록을 골라 뒀어요. 그때 정산한 금액은 370,000원인데 이 기록은 390,000원이에요.", 8], "W-3 그 뒤에 지출자를 정했다");
+  row(fx, "m03").user_id = null;
+  completed(done, { total_expense: 350000, refund_total: 20000 });
+  eq(await lead(), ["완료한 정산에 들었던 기록을 골라 뒀어요.", 7], "W-3 환불을 뺀 정산은 기록의 합과 견주지 않는다");
+  // 두 번 완료한 달이면 적힌 차례와 상관없이 나중 완료를 쓴다.
+  putSetting(fx, `settlement_history:${HOME}`, JSON.stringify([done, "2026-12-05T00:00:00.000Z"].map((at, index) => ({ id: `history-${index}`, schema_version: 2, month: MONTH, mode: "equal", completed_by: BIN, completed_at: at, total_expense: index ? 1000 : 370000 }))));
+  eq(await lead(), ["완료한 정산에 들었던 기록을 골라 뒀어요.", 7], "W-3 두 번 완료한 달");
+  completed(done);
+  ok((await send(fx, picking("settle", then.map((id) => valueOf(opened, id))))).location.includes("bulk=settle") && marked(fx).join() === then.join(), `W-3 그 기록에만 표시가 달린다(${marked(fx)})`);
+  // 그 정산에 든 기록을 모두 지우고 새로 적었으면 고른 것이 없다고 말한다.
+  fx.db.accountbook_settings = fx.db.accountbook_settings.filter((item) => item.key !== marksKey());
+  completed("2026-12-01T00:00:00.000Z");
+  const none = (await page(fx, linkTo((await page(fx, path)).html, "정산한 기록에 표시하기"))).html;
+  eq(checked(none), [], "W-3 완료한 뒤의 기록은 고르지 않는다");
+  has(strip(none), "완료한 정산에 들었던 기록이 남아 있지 않아요.", "W-3 고른 것이 없는 글");
+  hasNot(strip(none), "골라 뒀어요", "W-3 고르지 않은 것을 골랐다고 하지 않는다");
+  // 완료한 시각을 모르는 이력이면 골라 두지 않고 직접 고르게 한다.
+  completed("");
+  const unknown = (await page(fx, path)).html;
+  eq([linkTo(unknown, "정산한 기록에 표시하기"), checked((await page(fx, linkTo(unknown, "몇 건만 골라 표시"))).html)], ["", []], "W-3 완료 시각을 모르면 골라 두지 않는다");
+});
 
 // ── R-1 ─────────────────────────────────────────────────────────────
 await scene("R-1 환불 연결", async (fx) => {
@@ -1233,10 +1524,12 @@ await scene("D-1 가계부 삭제", async (fx) => {
 
 // ── C-1 · Q-1 ───────────────────────────────────────────────────────
 await scene("C-1 분류 제안과 분류로 보기", async (fx) => {
+  // 제안은 설정 줄(분류 표가 없는 운영이 ‘내 분류’ 를 두는 곳)에서 온다 — 그 줄이 있으면 두 모드가 같다. 분류 표에만 있는 이름은 제안하지 않는다(제안 때문에 DB 를 더 부르지 않는다).
   const mine = ["반려식물", "현장$$비품"];
-  if (ABSENT) putSetting(fx, `custom_categories:${HOME}`, JSON.stringify(mine.map((name, index) => ({ id: `settings_v172_${index}`, household_id: HOME, name, type: "expense", sort_order: 100 }))));
+  putSetting(fx, `custom_categories:${HOME}`, JSON.stringify(mine.map((name, index) => ({ id: `settings_v173_${index}`, household_id: HOME, name, type: "expense", sort_order: 100 }))));
+  if (!ABSENT) fx.db.accountbook_categories.push({ id: "table-only", household_id: HOME, name: "표에만 있는 분류", type: "expense", sort_order: 100, created_at: "2026-11-01T00:00:00Z" });
   const suggested = (html) => { const list = String(html).match(/<datalist id="categoryList">([\s\S]*?)<\/datalist>/)?.[1] || ""; return mine.filter((name) => list.includes(`value="${name}"`)); };
-  const want = ABSENT ? mine : [];
+  const want = mine;
   const home = await counted(() => page(fx, `/app?month=${MONTH}&household_id=${HOME}`));
   const tab = await counted(() => page(fx, TAB));
   const pick = await counted(() => page(fx, pickPath()));
@@ -1247,6 +1540,7 @@ await scene("C-1 분류 제안과 분류로 보기", async (fx) => {
   eq(mine.filter((name) => (sheet.categories || []).includes(name)), want, "C-1 날짜 시트의 분류 제안(F-27)");
   eq((sheet.members || []).map((member) => member.nickname), ["지수", "도윤"], "C-1 이름표는 그대로 읽는다");
   has(edit.value.html, "지수", "C-1 수정 화면의 이름표");
+  for (const view of [home, tab, edit, day]) hasNot(view.value.html, "표에만 있는 분류", "C-1 분류 표에만 있는 이름");
   eq([home.calls, tab.calls, pick.calls, edit.calls, day.calls], [9, 9, 9, 6, 5], "Q-1 DB 호출 수(홈·거래 내역·고르기·수정 화면·날짜 시트)");
   // 설정 줄을 못 읽어도 화면은 예전처럼 열린다(이름표 없는 이름·기본 분류).
   const unread = await broken(settingsRead("member_aliases:"), () => page(fx, `/transactions/edit?id=m01&household_id=${HOME}`));

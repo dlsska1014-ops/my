@@ -369,6 +369,8 @@ async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = u
       // 또 지우고 있었다 — 한 번이라도 흐름을 탄 사용자는 이후 모든 메시지에 쓰기 한 번씩이
       // 붙었다. 흐름 이름이 남아 있는(만료·손상된) 상태만 지운다. 빈 상태는 그대로 둔다.
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
+      // V22.9.173: 닫힌(또는 시간이 지난) ‘한꺼번에 바꾸기’ 확인이 쓴 단추 이름 — 이 요청이 새로 물으면 그 이름을 피한다(settle-commands-v229173.js).
+      if (env?.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.closedWordsV229173 = safeObject(obj).words || safeObject(safeObject(obj).data).words;
       return null;
     }
     // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
@@ -411,11 +413,12 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
 
 // V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
 // 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
-async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null) {
+// V22.9.173: left 는 닫은 줄에 남길 값이다(흐름 이름이 없으면 닫힌 줄로 읽는다 — 기본은 예전 그대로 "{}").
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, left = "{}") {
   const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
   if (!raw) return false;
   const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
-  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "{}" }) });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: left }) });
   return Array.isArray(rows) && rows.length > 0;
 }
 

@@ -30719,9 +30719,13 @@ async function handleSettlementHistorySave(request, env) {
 
 const SETTLEMENT_SAVED_MSG_V229173 = Object.freeze({ saved: "settlement_completed", duplicate: "settlement_already_completed", unmarked: "settlement_completed_unmarked", unsure: "settlement_completed_unsure" });
 
-// V22.9.173: 이 달을 마지막으로 정산 완료한 시각. 그 뒤에 적은 지출은 그 정산에 들지 않았다. 달 표식만 남은 오래된 달은 시각을 몰라 "" 이다.
-function settlementCompletedAtV229173(history = [], month = "") {
-  return safeArray(history).filter((item) => item?.month === month && Number.isFinite(Date.parse(String(item.completed_at || "")))).map((item) => new Date(item.completed_at).toISOString()).sort().pop() || "";
+// V22.9.173: 이 달을 마지막으로 정산 완료한 때(before — 그 뒤에 적은 지출은 그 정산에 들지 않았다)와 그때의 총 지출(sum — 환불을 뺀 정산이면 기록의 합과 달라 null).
+// 달 표식만 남은 오래된 달은 시각을 몰라 before 가 "" 이다.
+function settlementLastCompletionV229173(history = [], month = "") {
+  const at = (item) => Date.parse(String(item?.completed_at || ""));
+  const last = safeArray(history).filter((item) => item?.month === month && Number.isFinite(at(item))).sort((a, b) => at(a) - at(b)).pop();
+  if (!last) return { before: "", sum: null };
+  return { before: new Date(at(last)).toISOString(), sum: Number(last.refund_total) > 0 || !Number.isSafeInteger(last.total_expense) ? null : last.total_expense };
 }
 
 // V22.9.173: 방금(5분 안) 같은 사람이 같은 달·같은 방식·같은 지문으로 완료한 이력이 있는지(지문을 넘기지 않으면 지문은 보지 않는다).
@@ -30892,7 +30896,7 @@ function renderSettlementHistory(history = []) {
 }
 
 // V22.9.173: 정산 화면 머리의 ‘정산 상태’. 미정산만 계산하고, 뺀 기록이 몇 건·얼마인지와 다음에 할 일을 한 자리에 둔다. 이 달에 지출이 없으면 두지 않는다.
-function settlementStatusCardV229173({ settled = {}, showAll = false, householdId = "", month = "", canManage = false, completedBefore = false, completedAt = "", allPath = "", openPath = "" } = {}) {
+function settlementStatusCardV229173({ settled = {}, showAll = false, householdId = "", month = "", canManage = false, completedBefore = false, completion = {}, allPath = "", openPath = "" } = {}) {
   const { open = [], done = [], changed = [] } = settled;
   if (!open.length && !done.length && !changed.length) return "";
   const list = (options) => escapeHtml(settledListPathV229173(householdId, month, options));
@@ -30909,7 +30913,7 @@ function settlementStatusCardV229173({ settled = {}, showAll = false, householdI
   else if (!marked && completedBefore) lines.push(canManage ? "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요. 이미 주고받은 정산이면 기록에 표시해 주세요." : "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요.");
   else if (!marked && canManage) lines.push("돈을 주고받은 뒤 정산 완료로 저장하면 그 기록은 다음 정산부터 빠져요. 기록과 낸 사람은 그대로 남아요.");
   const buttons = !canManage || !open.length ? [] : !countable ? [button(list({ pick: "1", by: "-" }), "지출자 정하기")] : !marked && completedBefore
-    ? [...(completedAt ? [button(list({ pick: "all", before: completedAt }), "정산한 기록에 표시하기")] : []), button(list({ pick: "1" }), "몇 건만 골라 표시", !!completedAt)]
+    ? [...(completion.before ? [button(list({ pick: "all", ...completion }), "정산한 기록에 표시하기")] : []), button(list({ pick: "1" }), "몇 건만 골라 표시", !!completion.before)]
     : [button("#settlementComplete", "정산 완료로 저장"), button(list({ pick: "1" }), "몇 건만 골라 표시", true)];
   return card(lines, buttons, marked ? [link(list({ state: done.length ? "done" : "changed" }), "정산 완료한 기록 보기"), link(escapeHtml(allPath), "정산 완료한 기록까지 넣어 보기")] : []);
 }
@@ -30963,7 +30967,7 @@ async function handleSettlementSummaryPage(request, env, url) {
   const keptItems = [expenseRows, settled.open].map((list) => parseSettlementConditions(url.searchParams, members, list).itemParticipants);
   const pagePath = `/settlement-summary?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}&mode=${encodeURIComponent(mode)}${settlementConditionQuery(mode, { weights, itemParticipants: { ...keptItems[0], ...keptItems[1] } })}`;
   const keepAll = showAll ? '<input type="hidden" name="settled" value="all"/>' : "";
-  const statusCard = settlementStatusCardV229173({ settled, showAll, householdId: selected.id, month, canManage: canComplete, completedBefore: settlementMonthCompleted(history, month), completedAt: settlementCompletedAtV229173(history, month), allPath: `${pagePath}&settled=all`, openPath: pagePath });
+  const statusCard = settlementStatusCardV229173({ settled, showAll, householdId: selected.id, month, canManage: canComplete, completedBefore: settlementMonthCompleted(history, month), completion: settlementLastCompletionV229173(history, month), allPath: `${pagePath}&settled=all`, openPath: pagePath });
   const marksFailedCard = `<section class="card" id="settledStatus"><h2>정산 상태</h2><div class="error">어떤 기록이 정산 완료인지 불러오지 못해 금액을 보이지 않아요. 잠시 뒤 다시 열어 주세요.</div><p><a class="btn" href="${escapeHtml(pagePath)}">다시 열기</a></p></section>`;
   // 완료 저장 칸: 계산에 든 미정산 지출이 있을 때(또는 이 달에 지출이 하나도 없을 때 — 예전 그대로)만 둔다.
   const completeBlocked = showAll ? "정산 완료 저장은 미정산만 볼 때 할 수 있어요." : expenseRows.length && !model.itemCount && !refundState?.links?.length ? (rows.length ? "지출자가 있는 미정산 기록이 없어 저장할 것이 없어요." : "미정산 기록이 없어 새로 저장할 것이 없어요.") : "";
@@ -30977,7 +30981,7 @@ async function handleSettlementSummaryPage(request, env, url) {
     : settlementMessage === "settlement_already_completed"
       ? `<div class="ok">같은 조건의 완료 이력이 이미 있어 중복 저장하지 않았습니다. ${refundNotice}</div>`
     : settlementMessage === "settlement_completed_unmarked"
-      ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시를 달지 못했어요. 표시가 없으면 다음 정산에도 그대로 들어가요. ${pickLink({ pick: "all", before: settlementCompletedAtV229173(history, month) }, "지금 표시하기")}</div>`
+      ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시를 달지 못했어요. 표시가 없으면 다음 정산에도 그대로 들어가요. ${pickLink({ pick: "all", ...settlementLastCompletionV229173(history, month) }, "지금 표시하기")}</div>`
     : settlementMessage === "settlement_completed_unsure"
       ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시가 달렸는지 확인하지 못했어요. 미정산으로 남은 기록이 있는지 확인해 주세요. ${pickLink({ pick: "1" }, "미정산 기록 보기")}</div>`
       : "";
@@ -34247,13 +34251,14 @@ function settledCountTextV229173(rows = []) {
 }
 
 // 거래 내역의 그 상태·고르기 화면으로 가는 길(정산 화면이 쓴다). pick: "1" 고르기, "all" 모두 고른 채. by: "-" 지출자 없는 기록만.
-// before: 그 시각까지 적은, 지출자가 있는 기록만 고른 채(완료한 정산에 들었던 기록 — 그 뒤에 적은 지출까지 정산 완료가 되지 않게).
-function settledListPathV229173(householdId = "", month = "", { state = "", pick = "", by = "", before = "" } = {}) {
+// before: 그 시각까지 적은, 지출자가 있는 기록만 고른 채(완료한 정산에 들었던 기록 — 그 뒤에 적은 지출까지 정산 완료가 되지 않게). sum: 그 정산의 합계 — 고른 기록의 합계와 다르면 화면이 알린다.
+function settledListPathV229173(householdId = "", month = "", { state = "", pick = "", by = "", before = "", sum = null } = {}) {
   const params = new URLSearchParams({ month, household_id: householdId, tab: "transactions" });
   if (state) params.set("type", state);
   if (pick) params.set("pick", pick);
   if (by) params.set("by", by);
   if (before) params.set("before", before);
+  if (before && sum !== null) params.set("sum", String(sum));
   return `/app?${params}`;
 }
 
@@ -34395,9 +34400,9 @@ async function readBulkUndoV229173(env, householdId = "", userId = "") {
   return parseBulkUndoV229173(await getSettingValueStrict(env, bulkUndoKeyV229173(householdId, userId)));
 }
 
-// 일을 하기 전에 읽어 두는 앞의 되돌리기 줄(일이 안 됐을 때 돌려놓는다). 못 읽었으면 없는 것으로 본다.
-function readBulkUndoTextV229173(env, householdId = "", userId = "") {
-  return getSettingValueStrict(env, bulkUndoKeyV229173(householdId, userId)).then((text) => String(text || ""), () => "");
+// 일을 하기 전에 읽어 두는 앞의 되돌리기 줄(일이 안 됐을 때 돌려놓는다). 못 읽으면 던진다 — 돌려놓을 수 없는 채로 덮지 않는다(아직 아무것도 바꾸지 않았다).
+async function readBulkUndoTextV229173(env, householdId = "", userId = "") {
+  return String(await getSettingValueStrict(env, bulkUndoKeyV229173(householdId, userId)) || "");
 }
 
 async function saveBulkUndoV229173(env, householdId = "", userId = "", text = "") {
@@ -34427,15 +34432,16 @@ async function withBulkUndoV229173(env, { householdId = "", userId = "", text = 
 // ── 한꺼번에 바꾸기(고르기 화면·카톡의 한 길) ──
 // 잠금 → read(그 달 지출 expenses·구성원 members·표시 settled) → decide(화면·확인 글에서 본 것과 같은지 보고 무엇을 바꿀지) → 되돌리기 줄 → 바꾸기.
 // 읽기가 잠금 안에 있어야 한다: 밖에서 읽고 기다리면 그사이 끝난 다른 관리자의 저장을 모르고 덮는다. decide 가 { stop } 을 주면 아무것도 쓰지 않는다.
+// 바꾸기를 보낸 뒤(onWrite) 결과를 모르면 잠금을 풀지 않고 시한에 맡긴다 — 늦게 반영될 수 있는 동안 다음 일·되돌리기가 끼어들지 않게.
 async function runBulkChangeV229173(env, { householdId = "", month = "", userId = "", via = "web", read, decide } = {}) {
   let writing = false;
   return withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
     const [data, before] = await Promise.all([read(), readBulkUndoTextV229173(env, householdId, userId)]);
     const job = await decide(data);
     if (job.stop) return { stop: job.stop, data };
-    const common = { householdId, month, userId, rows: job.rows, members: data.members, before, assertFresh };
+    const common = { householdId, month, userId, rows: job.rows, members: data.members, before, assertFresh, onWrite: () => { writing = true; } };
     const done = job.action === "payer" ? await changeSpendersV229173(env, { ...common, to: job.to })
-      : await writeSettledMarksV229173(env, { ...common, monthRows: data.expenses, read: data.settled, action: job.action, via, onWrite: () => { writing = true; } });
+      : await writeSettledMarksV229173(env, { ...common, monthRows: data.expenses, read: data.settled, action: job.action, via });
     return { ...done, data, job };
   }, { keepLeaseOnError: (err) => writing && isUncertainStorageWrite(err) });
 }
@@ -34444,7 +34450,7 @@ async function runBulkChangeV229173(env, { householdId = "", month = "", userId 
 const bulkActorV229173 = (kind, at) => `${kind}:${Date.parse(at).toString(36)}`;
 
 // DB 함수 한 번이 한 트랜잭션이라 하나라도 안 되면 모두 그대로다. 기록 번호는 정렬해 보낸다: 같은 기록들을 동시에 바꾸는 두 요청이 서로의 줄을 기다리다 함께 실패하지 않게.
-async function changeSpendersV229173(env, { householdId = "", month = "", rows = [], members = [], to = "", userId = "", before = "", assertFresh = () => {} } = {}) {
+async function changeSpendersV229173(env, { householdId = "", month = "", rows = [], members = [], to = "", userId = "", before = "", assertFresh = () => {}, onWrite = () => {} } = {}) {
   const targets = safeArray(rows).filter((row) => String(row.user_id || "").trim() !== to);
   const at = new Date().toISOString();
   if (!targets.length) return { count: 0, rows: [], at, undo: false, lost: 0, skipped: 0 };
@@ -34455,6 +34461,7 @@ async function changeSpendersV229173(env, { householdId = "", month = "", rows =
   const text = ids.length ? bulkUndoTextV229173({ kind: "payer", month, at, count: targets.length, total: settledSumV229173(targets), ids, to, skipped: lost }) : "";
   const result = await withBulkUndoV229173(env, { householdId, userId, text, before }, () => {
     assertFresh();
+    onWrite();
     return bulkUpdateSkippingRefundLocks(env, targets.map((row) => String(row.id)).sort(), householdId, { user_id: to }, { actorUserId: userId, actorKind: bulkActorV229173("bulk", at) });
   });
   const updated = new Set(result.updatedIds.map(String));
@@ -34516,11 +34523,11 @@ async function bulkSpenderLogV229173(env, householdId = "", at = "") {
   return last;
 }
 
-// 지출자 되돌리기: 이 일이 정말 바꿨고(바꾸지 못한 일의 줄이 남아 있을 수 있다) 그 뒤로 지출자가 그대로인 지출만, 그때의 지출자에게 돌린다. 그사이 수입으로 바꿨거나
-// 정산 완료로 표시한 기록은 그대로 둔다. 원래 지출자마다 DB 함수를 한 번씩 부르고, 지금 구성원이 아닌 사람에게는 돌릴 수 없다(DB 함수가 받지 않는다).
-async function restoreSpendersV229173(env, { householdId = "", userId = "", undo = {}, assertFresh = () => {} } = {}) {
+// 지출자 되돌리기: 이 일이 정말 바꿨고(바꾸지 못한 일의 줄이 남아 있을 수 있다) 그 뒤로 지출자가 그대로인 지출만, 그때의 지출자에게 돌린다. 그사이 수입으로 바꿨거나 다른 달로
+// 옮겼거나(그 달에서 이미 정산했을 수 있다) 정산 완료로 표시한 기록은 그대로 둔다. 원래 지출자마다 DB 함수를 한 번씩 부르고, 지금 구성원이 아닌 사람에게는 돌릴 수 없다(DB 함수가 받지 않는다).
+async function restoreSpendersV229173(env, { householdId = "", userId = "", undo = {}, assertFresh = () => {}, onWrite = () => {} } = {}) {
   const [members, rows, log, { marks }] = await Promise.all([
-    fetchHouseholdMembers(env, householdId), fetchRowsByPlainIds(env, "transactions", undo.ids, "id,household_id,user_id,type"),
+    fetchHouseholdMembers(env, householdId), fetchRowsByPlainIds(env, "transactions", undo.ids, "id,household_id,user_id,type,transaction_date"),
     bulkSpenderLogV229173(env, householdId, undo.at), readSettledMarksV229173(env, householdId, undo.month),
   ]);
   const spenders = new Set(members.filter(memberCanBeSpender).map((member) => String(member.user_id)));
@@ -34531,7 +34538,7 @@ async function restoreSpendersV229173(env, { householdId = "", userId = "", undo
   for (const id of undo.ids) {
     const last = log.get(id), row = now.get(id);
     if (!last || last.by === undone) continue; // 이 일이 바꾸지 못했거나, 일부만 되돌린 앞 번에 이미 되돌린 기록
-    if (last.by !== mine || !row || row.type === "income" || String(row.user_id || "") !== undo.to || (marks.get(id)?.at || "") > undo.at) skipped += 1;
+    if (last.by !== mine || !row || row.type === "income" || String(row.user_id || "") !== undo.to || String(row.transaction_date || "").slice(0, 7) !== undo.month || (marks.get(id)?.at || "") > undo.at) skipped += 1;
     else if (!spenders.has(last.was)) lost += 1;
     else jobs.set(last.was, [...(jobs.get(last.was) || []), id]);
   }
@@ -34540,6 +34547,7 @@ async function restoreSpendersV229173(env, { householdId = "", userId = "", undo
   for (const [index, [from, ids]] of lists.entries()) {
     try {
       assertFresh();
+      onWrite();
       count += (await bulkUpdateSkippingRefundLocks(env, ids.sort(), householdId, { user_id: from }, { actorUserId: userId, actorKind: undone })).updatedIds.length;
     } catch (err) {
       // 앞사람 몫은 이미 되돌렸으므로 ‘그대로예요’ 라고 하지 않는다. 결과를 모르는 실패는 그대로 올려 모른다고 알린다.
@@ -56827,7 +56835,7 @@ function settledTabRequestV229173({ url, userId = "", household = null, month = 
 function settledTabStateV229173({ settings = {}, rows = [], members = [], householdId = "", month = "", filter = "" } = {}) {
   const marks = settings.extraUnavailable ? null : settledMarksFromValuesV229173((key) => settings.extra?.get(key), householdId, month);
   const states = marks ? splitSettledRowsV229173(rows, marks, members).states : new Map();
-  return { failed: !marks, states, of: (row) => row?.type === "income" ? "" : states.get(String(row?.id)) || "open", filter: marks && ["open", "done", "changed"].includes(filter) ? filter : "" };
+  return { failed: !marks, marks, states, of: (row) => row?.type === "income" ? "" : states.get(String(row?.id)) || "open", filter: marks && ["open", "done", "changed"].includes(filter) ? filter : "" };
 }
 
 // 보통 목록의 칩: 이 달에 표시가 하나라도 있거나 이미 그 조건으로 보고 있을 때만 [전체] 다음에 선다. rows = 종류·정산 상태를 뺀 나머지 조건으로 거른 기록.
@@ -56860,9 +56868,9 @@ function bulkPickSpenderKeyV229173(row = {}) {
   return id ? stableShortHash(id) : "-";
 }
 
-// 체크 칸의 값: 화면에서 본 기록 그대로인지 저장할 때 견준다.
-function bulkPickValueV229173(row = {}, state = "open") {
-  return `${row.id}~${Math.round(Number(row.amount || 0)).toString(36)}~${bulkPickSpenderKeyV229173(row)}~${state[0]}`;
+// 체크 칸의 값: 화면에서 본 기록 그대로인지 저장할 때 견준다. 표시가 있던 기록은 그 표시의 시각까지 — 그사이 다른 관리자가 지우고 새로 단 정산 표시를 옛 화면이 지우지 않게.
+function bulkPickValueV229173(row = {}, state = "open", mark = null) {
+  return `${row.id}~${Math.round(Number(row.amount || 0)).toString(36)}~${bulkPickSpenderKeyV229173(row)}~${state[0]}${mark ? Date.parse(mark.at).toString(36) : ""}`;
 }
 
 // 주소의 조건. 거래 내역에서 하루(date)로 좁혀 보던 중이면 그날부터 그날까지로 옮긴다.
@@ -56929,7 +56937,7 @@ function bulkPickNoticeV229173({ params, undo = null, names = {}, hidden = "" } 
     const tail = [undo.kind === "settle" ? "다음 정산부터 빠져요." : undo.kind === "clear" ? "다시 미정산으로 계산해요." : "", undo.skipped ? `그중 ${numberWithCommas(undo.skipped)}건은 원래 지출자가 없거나 나간 사람이라 되돌릴 수 없어요.` : "", number("s") ? `고른 것 가운데 ${numberWithCommas(number("s"))}건은 이미 그렇게 돼 있었어요.` : ""].filter(Boolean).join(" ");
     return note("ok", `<p><b>${undoText}</b>${tail ? `<span>${tail}</span>` : ""}</p>${undoForm}`);
   }
-  const last = undo ? note("last", `<p>마지막 · <b>${escapeHtml(`${bulkPickMonthLabelV229173(undo.month)} ${numberWithCommas(undo.count)}건 ${{ settle: "정산 완료", clear: "정산 표시 지움", payer: "지출자 바꿈" }[undo.kind]}`)}</b></p>${undoForm}`) : "";
+  const last = undo ? note("last", `<p>마지막 · <b>${escapeHtml(`${bulkPickMonthLabelV229173(undo.month)} ${numberWithCommas(undo.count)}건 ${{ settle: "정산 완료 표시", clear: "정산 표시 지우기", payer: "지출자 바꾸기" }[undo.kind]}`)}</b></p>${undoForm}`) : "";
   if (["settle", "clear", "payer"].includes(code) && number("n")) return `${note("ok", `<p><b>${escapeHtml(bulkPickDoneTextV229173(code, { count: number("n") }))}</b></p>`)}${last}`;
   if (code === "undone") return note("ok", `<p><b>${number("n") ? `${numberWithCommas(number("n"))}건을 되돌렸어요.` : "되돌릴 기록이 없어요."}</b>${number("s") ? `<span>그 뒤에 따로 바뀌었거나 되돌릴 수 없는 ${numberWithCommas(number("s"))}건은 그대로예요.</span>` : ""}</p>`);
   if (code === "undo_part") return `${note("bad", `<p><b>${numberWithCommas(number("n"))}건만 되돌렸어요.</b><span>${numberWithCommas(number("s"))}건은 저장하지 못해 아직 그대로예요. 잠시 뒤 되돌리기를 다시 눌러 주세요.</span></p>`)}${last}`;
@@ -57091,6 +57099,7 @@ function renderBulkPickV229173({ params, pick = "1", rows = [], state, undo = nu
   const days = new Map();
   for (const row of shown) { const date = String(row.transaction_date || ""); days.set(date, [...(days.get(date) || []), row]); }
   // pick=all 이면 모두 고른 채 연다. before(완료한 정산의 시각)가 있으면 그때까지 적은, 지출자가 있는 기록만 — 그 정산에 들지 않은 지출까지 정산 완료가 되지 않게.
+  // 그 뒤에 고친 기록은 가려낼 수 없다(읽는 칸에 고친 시각이 없다) — 그때 합계(sum)와 다르면 그렇게 알린다.
   const before = params.get("before");
   const isPicked = (row) => pick === "all" && (before === null || (!!String(row.user_id || "").trim() && Date.parse(String(row.created_at || "")) <= Date.parse(before)));
   const picked = shown.filter(isPicked);
@@ -57100,10 +57109,11 @@ function renderBulkPickV229173({ params, pick = "1", rows = [], state, undo = nu
     const status = state.of(row), amount = Math.round(Number(row.amount || 0));
     const meta = [row.category || "미분류", row.payment_method || "미입력", withName || spenderIds.size > 1 ? (row.user_id ? names[String(row.user_id)] || "이전 참여자" : "미지정") : ""].filter(Boolean).join(" · ");
     const tag = status === "done" && filters.settled === "all" ? "<em>정산 완료</em>" : status === "changed" ? "<em>정산 뒤 바뀜</em>" : "";
-    return `<label class="bpRow" data-state="${status}"><input type="checkbox" name="id" value="${escapeHtml(bulkPickValueV229173(row, status))}" data-a="${amount}" data-s="${status}"${spenderIds.has(String(row.user_id || "")) ? "" : ' data-l="1"'}${checkedIf([row])}/><span><b>${transactionTitleHtmlV229160(row.memo || row.raw_text || "-", row)}</b><small>${escapeHtml(meta)}</small></span><strong>${numberWithCommas(amount)}원${tag}</strong></label>`;
+    return `<label class="bpRow" data-state="${status}"><input type="checkbox" name="id" value="${escapeHtml(bulkPickValueV229173(row, status, state.marks.get(String(row.id))))}" data-a="${amount}" data-s="${status}"${spenderIds.has(String(row.user_id || "")) ? "" : ' data-l="1"'}${checkedIf([row])}/><span><b>${transactionTitleHtmlV229160(row.memo || row.raw_text || "-", row)}</b><small>${escapeHtml(meta)}</small></span><strong>${numberWithCommas(amount)}원${tag}</strong></label>`;
   };
   const groups = [...days].map(([date, list]) => `<section><div class="bpDay"><label class="bpPick"><input type="checkbox" data-bp-day autocomplete="off"${checkedIf(list)}/><span>${escapeHtml(txDayHeadLabel(date))}</span></label><b>${numberWithCommas(settledSumV229173(list))}원</b></div>${list.map(rowHtml).join("")}</section>`).join("");
-  const settledThen = before === null || pick !== "all" ? "" : `<p class="bpLead">완료한 정산에 들었던 기록을 골라 뒀어요.${picked.length < shown.length ? ` 그 뒤에 적었거나 지출자가 없는 ${numberWithCommas(shown.length - picked.length)}건은 고르지 않았어요.` : ""}</p>`;
+  const sumThen = /^\d{1,12}$/.test(params.get("sum") || "") ? Number(params.get("sum")) : null, sumNow = settledSumV229173(found.filter(isPicked));
+  const settledThen = before === null || pick !== "all" ? "" : `<p class="bpLead">${!picked.length ? "완료한 정산에 들었던 기록이 남아 있지 않아요. 아래는 그 뒤에 적었거나 지출자가 없는 기록이에요." : `${sumThen === null || sumThen === sumNow ? "완료한 정산에 들었던 기록을 골라 뒀어요." : `정산을 완료할 때까지 적은 기록을 골라 뒀어요. <b>그때 정산한 금액은 ${numberWithCommas(sumThen)}원인데 이 기록은 ${numberWithCommas(sumNow)}원이에요.</b> 그 뒤에 바뀐 기록이 있으니 확인하고 표시해 주세요.`}${picked.length < shown.length ? ` 그 뒤에 적었거나 지출자가 없는 ${numberWithCommas(shown.length - picked.length)}건은 고르지 않았어요.` : ""}`}</p>`;
   const over = found.length > shown.length ? `<p class="bpLead">조건에 맞는 기록이 ${numberWithCommas(found.length)}건이라 최근 ${numberWithCommas(shown.length)}건만 보여요. 날짜나 분류로 좁히면 나머지도 고를 수 있어요.</p>` : "";
   const allLine = `<div class="bpAll"><label class="bpPick" data-bp-js><input type="checkbox" data-bp-all autocomplete="off"${checkedIf(shown)}/><span>모두 고르기</span></label><noscript><style>[data-bp-js],.bpDay input{display:none!important}</style><a href="${path({}, { pick: checkedIf(shown) ? "1" : "all" })}">${checkedIf(shown) ? "모두 풀기" : "모두 고르기"}</a></noscript><b>${settledCountTextV229173(shown)}</b></div>`;
   const others = spenders.filter((member) => bulkPickSpenderKeyV229173(member) !== filters.by);
@@ -57158,7 +57168,7 @@ async function handleBulkPickPostV229173(request, env) {
         const rows = keys.map((key) => byId.get(key.split("~")[0]));
         if (rows.includes(undefined)) return { stop: "stale" };
         if (rows.every((row) => action === "payer" ? String(row.user_id || "") === to : stateOf(row) === (action === "settle" ? "done" : "open"))) return { stop: "same" };
-        if (rows.some((row, index) => bulkPickValueV229173(row, stateOf(row)) !== keys[index])) return { stop: "stale" };
+        if (rows.some((row, index) => bulkPickValueV229173(row, stateOf(row), settled.marks.get(String(row.id))) !== keys[index])) return { stop: "stale" };
         // 환불 연결(운영에서는 꺼져 있음)을 켠 가계부: 이번에 표시를 달거나 지우는 지출에 이어진 환불 연결에도 같은 일을 한다.
         const refunds = action === "payer" || !refundOn ? [] : settledRefundMarkRowsV229173(await loadRefundLinkMonthState(env, { householdId, monthRows, withExpenses: true }), new Set(rows.filter((row) => action === "clear" || stateOf(row) !== "done").map((row) => String(row.id))));
         return { action, rows: [...rows, ...refunds], to };
@@ -73335,6 +73345,8 @@ async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = u
       // 또 지우고 있었다 — 한 번이라도 흐름을 탄 사용자는 이후 모든 메시지에 쓰기 한 번씩이
       // 붙었다. 흐름 이름이 남아 있는(만료·손상된) 상태만 지운다. 빈 상태는 그대로 둔다.
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
+      // V22.9.173: 닫힌(또는 시간이 지난) ‘한꺼번에 바꾸기’ 확인이 쓴 단추 이름 — 이 요청이 새로 물으면 그 이름을 피한다(settle-commands-v229173.js).
+      if (env?.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.closedWordsV229173 = safeObject(obj).words || safeObject(safeObject(obj).data).words;
       return null;
     }
     // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
@@ -73377,11 +73389,12 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
 
 // V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
 // 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
-async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null) {
+// V22.9.173: left 는 닫은 줄에 남길 값이다(흐름 이름이 없으면 닫힌 줄로 읽는다 — 기본은 예전 그대로 "{}").
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, left = "{}") {
   const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
   if (!raw) return false;
   const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
-  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "{}" }) });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: left }) });
   return Array.isArray(rows) && rows.length > 0;
 }
 
@@ -82103,11 +82116,11 @@ function kakaoSettlementMonthLabelV229164(month = "") {
 }
 
 // V22.9.173: 되돌리는 말(단추·안내 글). 달을 넣는다 — 앞 카드나 다른 달의 답에서 눌러도 그사이 다른 달에 한 일을 되돌리지 않는다(달이 다르면 마지막 일이 무엇인지 알린다).
-// 일 년이 넘은 달은 ‘N월’ 로 가리킬 수 없어 달 없이 쓴다.
+// ‘N월’ 로 가리킬 수 없는 일 년이 넘은 달은 해까지 쓴다(단추 14자를 넘어 글로만 알린다).
 function kakaoBulkUndoWordV229173(kind = "", month = "") {
   const short = `${Number(month.slice(5, 7))}월`;
-  const head = parseKakaoSettlementMonthV229164(`${short} 정산`)?.month === month ? `${short} ` : "";
-  return `${head}${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
+  const head = parseKakaoSettlementMonthV229164(`${short} 정산`)?.month === month ? short : `${month.slice(0, 4)}년 ${short}`;
+  return `${head} ${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
 }
 
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
@@ -82387,8 +82400,9 @@ const KAKAO_BULK_PAYER_HELP_V229173 = new RegExp(`${KAKAO_BULK_HEAD_V229173}${St
 const KAKAO_BULK_VERB_V229173 = new RegExp(String.raw`\s?(?:바꾸기|바꾸자|바꿀래|바꿀게|(?:변경|수정)\s?(?:하기|하자|할래|할게|부탁해|부탁해요|부탁드려요|부탁드립니다)?|부탁해|부탁해요|부탁드려요|(?:바꿔|변경\s?해|수정\s?해|옮겨|고쳐|돌려)(?:\s?${KAKAO_BULK_PLEASE_V229173})?|해\s?${KAKAO_BULK_PLEASE_V229173})$`);
 const KAKAO_BULK_ALL_V229173 = /^(?:(?:모두|전부|전체|다|싹|몽땅|일괄|한꺼번에|한번에)(?:를|을|로)?|모든)$/;
 const KAKAO_BULK_NOUN_V229173 = /지출|기록|내역|거래|결제|소비|(?:쓴|낸|산)\s?(?:거|것|돈|걸)/;
-// ‘지수 10 지출을 도윤 지출로’ — 달도 ‘모두’ 도 없지만 두 쪽을 다 적은 말. 이름에 든 한두 자리 수를 방의 기록 길이 먼저 금액으로 저장하지 않게 한다.
-const KAKAO_BULK_BOTH_V229173 = /\S\s?(?:지출|기록|내역|거래|결제|소비)(?:을|를)\s\S+(?:\s\S+)*?\s?(?:지출|기록|내역|거래|결제|소비|거|것)(?:으로|로)$/;
+// ‘지수 10 지출을 도윤 지출로’·‘하린2010 지출 모두 도윤 지출로’ — 앞뒤 두 쪽에 다 ‘지출’ 을 적은 말. 이름에 든 수를 방의 기록 길이 금액으로 읽지 않게 한다(‘모두’ 가 없으면 앞쪽이 ‘지출을’ 이어야 한다).
+const KAKAO_BULK_BOTH_V229173 = /\S\s?(?:지출|기록|내역|거래|결제|소비)(?:을|를)?\s\S+(?:\s\S+)*?\s?(?:지출|기록|내역|거래|결제|소비|거|것)(?:으로|로)$/;
+const KAKAO_BULK_OBJECT_V229173 = /(?:지출|기록|내역|거래|결제|소비)(?:을|를)\s/;
 // 그 달 전체가 아니라 기록 하나를 가리키는 말·번호·금액이 든 말은 예전 길(방금 기록·NN번 고치기·새 기록)이다.
 const KAKAO_BULK_ONE_ROW_V229173 = /^(?:방금|아까|마지막|최근|직전)|\d{1,3}\s?번(?!에)|\d[\d,.]*\s?(?:원|만원|천원|만|천)(?=\s|을|를|$)/;
 const KAKAO_BULK_YES_V229173 = /^(?:네|넵|넹|예|응|웅|ㅇㅇ|ㅇㅋ|그래|그래요|좋아|좋아요|맞아|맞아요|확인|오케이|ok|okay|yes|진행해?|진행\s?해\s?(?:줘|주세요)|해\s?(?:줘|주세요))$/i;
@@ -82439,7 +82453,8 @@ function parseKakaoBulkUndoAskV229173(text = "") {
 }
 
 // ‘… B(의 지출)로 바꿔줘’ 꼴. 이름은 여기서 정하지 않는다(구성원을 읽은 뒤 resolveKakaoBulkPeopleV229173). sure: 이름을 못 찾아도 이 명령으로 보고 보내는 법을 알릴 만큼 분명한 말.
-// 금액으로 읽히는 글이 든 말(‘이번 달 점심 12000 지출로 해줘’·‘교통비 오만원 …’)은 기록이다 — 그 글까지 이름인 사람이 있을 때만 이 명령이 된다. 한두 자리 수(‘지수 10’)는 이름으로 본다.
+// 금액으로 읽히는 글이 든 말(‘이번 달 점심 12000 지출로 해줘’·‘교통비 오만원 …’)은 기록이다 — 그 글까지 이름인 사람이 있을 때만 이 명령이 된다. 한두 자리 수(‘지수 10’)와, 앞뒤 두 쪽에
+// 다 ‘지출’ 을 적은 말의 수(‘이번 달 하린2010 지출을 모두 도윤 지출로’)는 이름으로 본다.
 function parseKakaoBulkPayerV229173(text = "") {
   const t = kakaoBulkNamedTextV229173(text);
   if (!t || t.length > 120) return null;
@@ -82465,23 +82480,25 @@ function parseKakaoBulkPayerV229173(text = "") {
   const said = KAKAO_BULK_NOUN_V229173.test(body) || payer;
   if (!said && !all) return null;
   const money = extractAmount(body.replace(/(?:으로|로)$/, ""))?.raw || "";
-  const numbered = /^\d{1,2}$/.test(money);
-  return { month, tokens, wide: !!head || all, sure: said && (!money || numbered) && (!!head || all || (numbered && KAKAO_BULK_BOTH_V229173.test(body))) };
+  const numbered = /^\d{1,2}$/.test(money), wide = !!head || all;
+  const both = KAKAO_BULK_BOTH_V229173.test(body) && (all || KAKAO_BULK_OBJECT_V229173.test(body));
+  return { month, tokens, wide, sure: said && ((wide && (!money || numbered)) || (both && (wide || numbered))) };
 }
 
-// 되묻기에 대한 답: yes 승인 · no 그만두기 · again 승인으로 보지 않고 같은 확인을 다시 보임(물음표로 끝난 말·물은 지 5분이 지난 ‘네’) · old 지금 확인의 단추가 아님(앞 카드의 단추) · "" 답이 아님.
+// 되묻기에 대한 답: yes 승인 · no 그만두기 · again 승인으로 보지 않고 같은 확인을 다시 보임(물음표가 든 말·물은 지 5분이 지난 ‘네’) · old 지금 확인의 단추가 아님(앞 카드의 단추) · "" 답이 아님.
 function kakaoBulkAnswerV229173(text = "", { flow = "", data = {} } = {}) {
   const t = kakaoBulkTextV229173(text);
   if (KAKAO_BULK_NO_V229173.test(t)) return "no";
   const loose = t === (flow === "settle_month" ? "표시하기" : "바꾸기") || KAKAO_BULK_YES_V229173.test(t);
   const pressed = !!data?.word && kakaoBulkNamedTextV229173(text) === kakaoBulkNamedTextV229173(data.word);
-  if (loose || pressed) return /[?？][^\p{L}\p{N}]*$/u.test(text) || (loose && !(Date.now() - Number(data?.at) < KAKAO_BULK_YES_MS_V229173)) ? "again" : "yes";
+  const marks = (value) => (String(value).match(/[?？]/g) || []).length; // 이름에 든 물음표는 단추에도 있다.
+  if (loose || pressed) return marks(text) > (pressed ? marks(data.word) : 0) || (loose && !(Date.now() - Number(data?.at) < KAKAO_BULK_YES_MS_V229173)) ? "again" : "yes";
   return isKakaoBulkButtonWordV229173(text) ? "old" : "";
 }
 
-// 되묻기의 승인 단추 이름(‘11월 7건 표시하기’·‘11월 지수→도윤 바꾸기’). 흐름이 닫힌 뒤나 다른 단계가 열려 있을 때 눌러도 그 단계의 값(이름·금액)이 되지 않게 이 말은 늘 이 파일이 받는다.
+// 되묻기의 승인 단추 이름(‘11월 7건 표시하기’·‘11월 지수→도윤 바꾸기’, 일 년이 넘은 달은 ‘2025년11월 …’). 흐름이 닫힌 뒤나 다른 단계가 열려 있을 때 눌러도 그 단계의 값(이름·금액)이 되지 않게 이 말은 늘 이 파일이 받는다.
 // 달 없이 손으로 쓴 ‘표시하기’·‘바꾸기’ 는 이 확인이 열려 있을 때만 답이다(열린 수정 창에서는 예전처럼 그 창의 값).
-const KAKAO_BULK_BUTTON_V229173 = /^(?:1[0-2]|[1-9])월 (?:(?:\d{1,5}건 )?(?:표시하기|표시할게요|바꾸기|바꿀게요)|\S(?:.*\S)?→\S(?:.*\S)? (?:바꾸기|바꿀게요|변경))$/;
+const KAKAO_BULK_BUTTON_V229173 = /^(?:\d{4}년)?(?:1[0-2]|[1-9])월 (?:(?:\d{1,5}건 )?(?:표시하기|표시할게요|바꾸기|바꿀게요)|\S(?:.*\S)?→\S(?:.*\S)? (?:바꾸기|바꿀게요|변경))$/;
 function isKakaoBulkButtonWordV229173(text = "") {
   const t = kakaoBulkNamedTextV229173(text);
   return t.length <= 40 && KAKAO_BULK_BUTTON_V229173.test(t);
@@ -82562,10 +82579,15 @@ function kakaoBulkNameTriesV229173(text = "", target = false) {
   return { tries, name: names[target ? 0 : names.length - 1] };
 }
 
-// 낱말 사이를 하나씩 끊어 앞(바꿀 사람)·뒤(새 지출자)가 모두 맞는 곳을 찾는다. from: 사람 번호·""(지출자 없음)·"*"(새 지출자 말고 모두). 못 찾으면 unknown 에 찾지 못한 이름.
+// 글 그대로 먼저 찾고(‘도윤 ❤️’ 라는 사람이 있으면 그 사람), 못 찾으면 꾸밈으로 홀로 쓴 이모지를 빼고 다시 찾는다.
 function resolveKakaoBulkPeopleV229173(parsed = {}, people) {
-  // 꾸밈으로 홀로 쓴 이모지는 낱말로 보지 않는다(그런 이름의 사람이 있으면 그 사람이다).
-  const words = parsed.tokens.filter((token) => kakaoBulkTextV229173(token) || people.find(token) !== null);
+  const found = findKakaoBulkPeopleV229173(parsed.tokens, parsed.wide, people);
+  const plain = parsed.tokens.filter((token) => kakaoBulkTextV229173(token) || people.find(token) !== null);
+  return found.to || plain.length === parsed.tokens.length ? found : findKakaoBulkPeopleV229173(plain, parsed.wide, people);
+}
+
+// 낱말 사이를 하나씩 끊어 앞(바꿀 사람)·뒤(새 지출자)가 모두 맞는 곳을 찾는다. from: 사람 번호·""(지출자 없음)·"*"(새 지출자 말고 모두). 못 찾으면 unknown 에 찾지 못한 이름.
+function findKakaoBulkPeopleV229173(words = [], allowAll = false, people) {
   const all = (token) => KAKAO_BULK_ALL_V229173.test(token);
   const look = (text, target) => {
     const { tries, name } = kakaoBulkNameTriesV229173(text, target);
@@ -82594,7 +82616,7 @@ function resolveKakaoBulkPeopleV229173(parsed = {}, people) {
     else if (from.id !== undefined && to.unknown && i > 0) half ||= { unknown: to.unknown, source: "" };
     else if (from.unknown && to.unknown && ends(words[i - 1])) both ||= { unknown: `${from.unknown}’·‘${to.unknown}`, source: left.join(" ") };
   }
-  if (wide && parsed.wide) return wide;
+  if (wide && allowAll) return wide;
   return half || both || { unknown: "", source: words.join(" ") };
 }
 
@@ -82603,18 +82625,22 @@ function kakaoBulkDigestV229173(rows = []) {
   return stableShortHash(safeArray(rows).map((row) => `${row.id}~${Math.round(Number(row.amount || 0))}~${row.user_id || ""}`).sort().join("|"));
 }
 
+// 주고받을 돈의 지문. 기록은 그대로여도 물은 뒤 구성원이 늘거나 줄거나 다른 지출이 들어오면 확인 글에 적은 금액이 달라진다.
+function kakaoBulkMoneyDigestV229173(...models) {
+  return stableShortHash(models.map((model) => safeArray(model.transfers).map((item) => `${item.from}~${item.to}~${item.amount}`).join("|")).join(">"));
+}
+
 function kakaoBulkTransfersV229173(model = {}) {
   const [first, ...rest] = safeArray(model.transfers);
   return first ? `${first.from} → ${first.to} ${numberWithCommas(first.amount)}원${rest.length ? ` 외 ${numberWithCommas(rest.length)}건` : ""}` : "주고받을 돈 없음";
 }
 
-// 지문에는 주고받을 돈도 넣는다 — 기록은 그대로여도 물은 뒤 구성원이 늘거나 줄면 나눌 금액이 달라진다.
 function kakaoSettlePlanV229173(read) {
   const rows = read.split.open.filter((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0);
   const model = read.model(rows);
   return {
     rows, model, refunds: settledRefundMarkRowsV229173(read.refund), nobody: read.split.open.filter((row) => !String(row.user_id || "").trim()),
-    digest: `${kakaoBulkDigestV229173(rows)}.${stableShortHash(safeArray(model.transfers).map((item) => `${item.from}~${item.to}~${item.amount}`).join("|"))}`,
+    digest: `${kakaoBulkDigestV229173(rows)}.${kakaoBulkMoneyDigestV229173(model)}`,
   };
 }
 
@@ -82626,19 +82652,20 @@ function kakaoPayerPlanV229173(read, people, { from = "", to = "" } = {}) {
   const names = [...new Set(rows.map((row) => String(row.user_id || "").trim()))];
   const label = from !== "*" ? people.name(from) : names.length ? `${names.slice(0, 3).map(people.name).join("·")}${names.length > 3 ? ` 외 ${names.length - 3}명` : ""}` : "다른 사람";
   const lost = rows.filter((row) => !people.can.has(String(row.user_id || "").trim()));
+  const now = read.model(read.split.open), after = read.model(read.split.open.map((row) => (ids.has(row.id) ? { ...row, user_id: to } : row)));
   return {
-    rows, label, lost, digest: `${kakaoBulkDigestV229173(rows)}.${lost.length}`,
+    rows, label, lost, now, after, digest: `${kakaoBulkDigestV229173(rows)}.${lost.length}.${kakaoBulkMoneyDigestV229173(now, after)}`,
     done: read.split.done.filter(same), changed: read.split.changed.filter(same),
-    after: () => read.model(read.split.open.map((row) => (ids.has(row.id) ? { ...row, user_id: to } : row))),
   };
 }
 
 // ── 답 ──
-function kakaoBulkMonthWordV229173(month = "") {
-  if (month === currentMonthKst()) return "이번 달";
+// 단추에 적는 달: ‘11월’, 그것으로 가리킬 수 없는 일 년이 넘은 달은 ‘2025년11월’.
+function kakaoBulkMonthNumberV229173(month = "") {
   const short = `${Number(month.slice(5, 7))}월`;
   return kakaoBulkMonthV229173(short) === month ? short : `${month.slice(0, 4)}년${short}`;
 }
+const kakaoBulkMonthWordV229173 = (month = "") => (month === currentMonthKst() ? "이번 달" : kakaoBulkMonthNumberV229173(month));
 // 단톡방 단추는 이름(14자 이하)을 그대로 보낸다. 그보다 긴 말은 단추로 내지 않는다.
 function kakaoBulkButtonsV229173(words = []) {
   return words.filter((word) => word && word.length <= 14).map((word) => [word, word]);
@@ -82647,7 +82674,7 @@ const kakaoSettleDoneWordV229173 = (month) => `${kakaoBulkMonthWordV229173(month
 const kakaoUnsettledWordV229173 = (month) => `${kakaoBulkMonthWordV229173(month)} 미정산 내역`;
 // 그 달 정산을 다시 보는 말(‘정산’·‘11월 정산’). 지난 달에 한 일 뒤에 ‘정산’ 을 권하면 이번 달이 나온다.
 const kakaoSettlementWordV229173 = (month = "") => (!month || month === currentMonthKst() ? "정산" : `${kakaoBulkMonthWordV229173(month)} 정산`);
-const kakaoBulkButtonMonthV229173 = (text = "") => kakaoBulkMonthV229173(kakaoBulkNamedTextV229173(text).match(/^\d{1,2}월/)?.[0] || "");
+const kakaoBulkButtonMonthV229173 = (text = "") => kakaoBulkMonthV229173(kakaoBulkNamedTextV229173(text).match(/^(?:\d{4}년)?\d{1,2}월/)?.[0] || "");
 
 // 승인 단추의 이름(14자까지). 정산 완료는 달과 건수, 지출자 바꾸기는 달과 누구→누구를 넣는다: 대화에 남은 앞 카드의 단추가 지금 확인을 승인하지 않게. 긴 이름은 앞 두 글자만 쓴다.
 // 앞서 물은 것(used)과 이름이 같은데 내용(key)이 다르면 다음 이름을 쓴다.
@@ -82656,7 +82683,7 @@ function kakaoBulkYesWordV229173({ flow = "", month = "", count = 0, names = [],
   const acts = flow === "settle_month" ? ["표시하기", "표시할게요"] : ["바꾸기", "바꿀게요"];
   const pairs = names.length ? [names.join("→"), names.map(cut).join("→")] : [];
   const words = [...pairs.flatMap((pair) => [`${pair} 바꾸기`, `${pair} 변경`]), ...pairs.map((pair) => `${pair} 바꿀게요`), ...acts.map((act) => `${count}건 ${act}`), ...acts]
-    .map((tail) => `${Number(month.slice(5, 7))}월 ${tail}`).filter((word) => word.length <= 14);
+    .map((tail) => `${kakaoBulkMonthNumberV229173(month)} ${tail}`).filter((word) => word.length <= 14);
   const taken = (word) => used.some(([old, oldKey]) => oldKey !== key && kakaoBulkNamedTextV229173(old) === kakaoBulkNamedTextV229173(word));
   return words.find((word) => !taken(word)) || words[words.length - 1];
 }
@@ -82682,7 +82709,9 @@ async function handleKakaoSettleBulkV229173(env, { utterance = "", payload = {},
   const canManage = canManageMyHousehold(role);
   const mine = ["settle_month", "bulk_payer"].includes(state?.flow) ? state : null;
   const note = (kind, text, buttons = []) => { markKakaoNluOutcomeV229148(env, kind, text); return kakaoText(text, kakaoBulkButtonsV229173(buttons)); };
-  const context = { env, payload, user, kakaoUserKey, household, note, canManage, householdLine: householdLabel ? [`가계부: ${householdLabel}`] : [] };
+  // prior: 앞 확인, 또는 닫힌 앞 확인이 남긴 단추 이름(closeKakaoBulkAskV229173). 새로 물을 때 같은 이름을 다른 내용에 다시 쓰지 않는 데만 쓴다.
+  const prior = mine || { data: { words: env.__AB_KAKAO_REQUEST?.closedWordsV229173 } };
+  const context = { env, payload, user, kakaoUserKey, household, note, canManage, prior, householdLine: householdLabel ? [`가계부: ${householdLabel}`] : [] };
   const undo = parseKakaoBulkUndoAskV229173(utterance);
   const button = isKakaoBulkButtonWordV229173(utterance);
   if (mine || button) {
@@ -82701,14 +82730,23 @@ async function handleKakaoSettleBulkV229173(env, { utterance = "", payload = {},
   if (!asked && !undo && !payer) return null;
   if (usage) usage.intent = payer || undo?.kind === "payer" ? "EDIT" : "SETTLEMENT";
   // 새로 바꾸거나 되돌리라는 말이면 앞서 물어본 확인은 끝이다. 이번 말이 묻기까지 가지 못해도(이름을 못 찾음 등) 뒤의 ‘네’ 가 앞의 일을 하지 않게 먼저 닫는다.
-  if (mine && !await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, mine).then(() => true, () => false)) {
-    return note("read_failed", "앞서 물어본 확인을 닫지 못해 새로 묻지 않았어요. 아무것도 바꾸지 않았어요.\n‘취소’를 보낸 뒤 다시 말해 주세요.", ["취소"]);
-  }
+  // 못 닫았으면 그 답을, 닫았으면(앞 확인이 없을 때 포함) null 을 준다. 기록일 수도 있는 말(unsure — 금액이 든 말)은 그 이름의 사람을 찾은 뒤에 닫는다.
+  const closePrior = async () => (!mine || await closeKakaoBulkAskV229173(context, mine).then(() => true, () => false) ? null
+    : note("read_failed", "앞서 물어본 확인을 닫지 못해 새로 묻지 않았어요. 아무것도 바꾸지 않았어요.\n‘취소’를 보낸 뒤 다시 말해 주세요.", ["취소"]));
+  const unsure = !!payer && !payer.help && !payer.sure;
+  if (unsure) return canManage ? askKakaoPayerV229173({ ...context, parsed: payer, closePrior }) : null;
+  const stuck = await closePrior();
+  if (stuck) return stuck;
   // 달력에 없는 달(‘13월 정산 완료’)은 정산 답과 같은 달 안내다.
   if ((asked || payer || (undo?.monthSaid ? undo : null))?.month === "") return note("flow_question", kakaoSettlementMonthGuideTextV229164());
-  if (!canManage) return payer && !payer.help && !payer.sure ? null : note("handled", KAKAO_BULK_MANAGE_TEXT_V229173, ["정산"]);
+  if (!canManage) return note("handled", KAKAO_BULK_MANAGE_TEXT_V229173, ["정산"]);
   if (undo) return undoKakaoBulkV229173({ ...context, undo });
-  return asked ? askKakaoSettleV229173({ ...context, prior: mine, month: asked.month }) : askKakaoPayerV229173({ ...context, prior: mine, parsed: payer });
+  return asked ? askKakaoSettleV229173({ ...context, month: asked.month }) : askKakaoPayerV229173({ ...context, parsed: payer });
+}
+
+// 확인을 닫는다(읽은 값 그대로일 때만 — 닫았으면 true). 쓴 단추 이름은 남긴다: 대화에 남은 그 카드의 단추가 다음 확인을 승인하지 않게(guided-flow-state.js 가 닫힌 줄에서 읽어 둔다).
+function closeKakaoBulkAskV229173({ env, user, payload }, state) {
+  return clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, JSON.stringify({ words: safeArray(state.data?.words).slice(-6) }));
 }
 
 // 물을 때 열려 있는 수정 창(없거나 시간이 지났으면 null, 못 읽었으면 "failed"). 그 달 기록과 나란히 읽는다.
@@ -82717,7 +82755,7 @@ function kakaoBulkEditWindowV229173({ env, kakaoUserKey, payload }) {
 }
 
 // 확인 하나를 연다. 열린 수정 창을 먼저 닫고(남아 있으면 이 물음에 보낸 ‘네’·‘취소’ 를 그 창이 받는다) 흐름 줄을 쓴다 — 하나라도 안 되면 묻지 않는다(reply).
-// 저장 결과를 모르면 다시 읽어 방금 연 확인이 있을 때만 묻고, 그사이 늦은 답이 나가 확인 글을 볼 사람이 없으면 도로 닫는다: 글을 보지 못한 일이 ‘네’ 한 마디로 되지 않게.
+// 저장 결과를 모르면 다시 읽어 방금 연 확인이 있을 때만 묻는다. 답이 늦어 확인 글 대신 늦은 답이 나갔으면 답 뒤에 도로 닫는다: 글을 보지 못한 일이 ‘네’ 한 마디로 되지 않게.
 // state 를 받으면(다시 물을 때) 읽은 값 그대로일 때만 바꾼다 — 그사이 다른 흐름이 열렸으면 덮지 않는다. words 는 이어서 물은 동안 쓴 단추 이름이다.
 async function openKakaoBulkAskV229173(context, edit, flow, { month = "", digest = "", count = 0, from = "", to = "", names = [] } = {}) {
   const { env, payload, user, kakaoUserKey, household, note, state = null, prior = state } = context;
@@ -82732,6 +82770,7 @@ async function openKakaoBulkAskV229173(context, edit, flow, { month = "", digest
   const word = kakaoBulkYesWordV229173({ flow, month, count, names, key, used });
   const at = Date.now();
   const data = { household_id: String(household.id), at, month, digest, word, words: [...used.filter(([old]) => old !== word), [word, key]], ...(flow === "bulk_payer" ? { from, to } : {}) };
+  const isThis = (now) => now?.flow === flow && now.data?.at === at;
   let opened = false;
   try {
     const next = { flow, step: "confirm", data };
@@ -82739,14 +82778,15 @@ async function openKakaoBulkAskV229173(context, edit, flow, { month = "", digest
   } catch (_) {
     const now = await getKakaoFlowState(env, user.id, payload).catch(() => undefined);
     if (now === undefined) await clearKakaoFlowState(env, user.id, payload).catch(() => {});
-    if (now?.flow !== flow || now.data?.at !== at) return failed();
+    if (!isThis(now)) return failed();
     opened = true;
   }
   if (!opened) return { reply: kakaoBulkStaleReplyV229173(note, month) };
-  if (late()) {
-    await clearKakaoFlowState(env, user.id, payload).catch(() => {});
-    return failed();
-  }
+  // 늦었는지는 이 요청의 처리가 다 끝난 뒤에야 정해진다. 그때 다시 읽어 아직 이 확인일 때만 닫는다(그사이 다시 물었으면 그 확인이다).
+  await deferKakaoAfterReply(env, async () => {
+    const now = late() ? await getKakaoFlowState(env, user.id, payload) : null;
+    if (isThis(now)) await closeKakaoBulkAskV229173(context, now);
+  }, { cost: 2, critical: true });
   return { word, lines: edit ? [`열려 있던 ${edit.entryNo}번 수정은 닫았어요.`] : [] };
 }
 
@@ -82823,7 +82863,12 @@ async function askKakaoPayerV229173(context) {
   const [data, edit] = await Promise.all([readKakaoSettlementMonthV229173(env, household.id, month), kakaoBulkEditWindowV229173(context)]);
   const people = kakaoBulkPeopleV229173({ ...data, userId: String(user.id) });
   const found = parsed.help ? null : resolveKakaoBulkPeopleV229173(parsed, people);
-  if (found && !found.to && !parsed.sure) return null;
+  if (found && !parsed.sure) {
+    if (!found.to) return null;
+    const stuck = await context.closePrior();
+    if (stuck) return stuck;
+    if (!parsed.month) return note("flow_question", kakaoSettlementMonthGuideTextV229164());
+  }
   // 고를 수 있는 사람이 하나뿐이어도 지출자가 없거나 나간 사람의 기록은 그 사람으로 바꿀 수 있다.
   const stray = data.split.open.find((row) => !people.can.has(String(row.user_id || "").trim()));
   if (people.choices.length < 2 && !stray) {
@@ -82852,7 +82897,7 @@ async function askKakaoPayerConfirmV229173(context, data, people, edit) {
   const label = kakaoSettlementMonthLabelV229164(month);
   if (!data.marks) return note("read_failed", KAKAO_BULK_MARKS_FAILED_TEXT_V229173);
   if (!people.can.has(to)) return note("flow_question", `${people.name(to)} 님은 지금 이 가계부의 구성원이 아니라 지출자로 바꿀 수 없어요. 아무것도 바꾸지 않았어요.`);
-  if (from === to) return note("flow_question", `${people.name(to)} 님에서 같은 사람으로 바꾸는 말이라 아무것도 바꾸지 않았어요.`);
+  if (from === to) return note("flow_question", `바꿀 사람과 새 지출자가 모두 ${people.name(to)} 님이라 아무것도 바꾸지 않았어요.`);
   const plan = kakaoPayerPlanV229173(data, people, { from, to });
   const kept = [
     ...(plan.done.length ? [`정산 완료한 ${settledCountTextV229173(plan.done)}은 그대로 둬요.`] : []),
@@ -82874,8 +82919,8 @@ async function askKakaoPayerConfirmV229173(context, data, people, edit) {
     ...kept,
     ...(plan.lost.length ? [`지금 지출자가 없거나 나간 사람인 ${numberWithCommas(plan.lost.length)}건은 바꾼 뒤 되돌릴 수 없어요.`] : []),
     "",
-    `지금 정산: ${kakaoBulkTransfersV229173(data.model(data.split.open))}`,
-    `바꾼 뒤: ${kakaoBulkTransfersV229173(plan.after())}`,
+    `지금 정산: ${kakaoBulkTransfersV229173(plan.now)}`,
+    `바꾼 뒤: ${kakaoBulkTransfersV229173(plan.after)}`,
     "",
     `이미 돈을 주고받은 지출이면 바꾸지 말고 ‘${kakaoSettleDoneWordV229173(month)}’를 보내 주세요.`,
     ...asked.lines,
@@ -82884,10 +82929,10 @@ async function askKakaoPayerConfirmV229173(context, data, people, edit) {
 
 // 되묻기에 대한 답. 승인이면 가계부 잠금 안에서 다시 읽어, 물을 때와 내용이 같을 때만 흐름을 닫고 저장한다(features/settled-marks-v229173.js runBulkChangeV229173).
 async function answerKakaoBulkAskV229173(context) {
-  const { env, payload, user, household, note, state, answer, canManage } = context;
+  const { env, user, household, note, state, answer, canManage } = context;
   const { month = "", from = "", to = "", digest = "", word = "" } = state.data || {};
   const settle = state.flow === "settle_month";
-  const close = () => clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+  const close = () => closeKakaoBulkAskV229173(context, state);
   if (answer === "no") return await close() ? note("handled", "그대로 두었어요. 아무것도 바꾸지 않았어요.", ["정산"]) : kakaoBulkStaleReplyV229173(note, month);
   // 앞 카드의 단추(다른 달·다른 건수·다른 일)나 그사이 바꾼 가계부에서는 쓰지 않는다.
   if (answer === "old") return note("flow_question", `앞서 물어본 확인의 단추라 아무것도 바꾸지 않았어요.\n지금 기다리는 확인을 승인하려면 ‘${word}’${josa(word, "을를")} 눌러 주세요.`, [word, "취소"]);
@@ -82922,23 +82967,25 @@ async function answerKakaoBulkAskV229173(context) {
   if (done.stop === "again") return askAgain(done.data);
   if (done.stop === "closed") return kakaoBulkStaleReplyV229173(note, month);
   if (done.stop) return kakaoBulkFailedReplyV229173(context, new Error("kakao_bulk_close_failed"), { action, month, again });
-  const settlementWord = kakaoSettlementWordV229173(month);
+  const settlementWord = kakaoSettlementWordV229173(month), undoWord = kakaoBulkUndoWordV229173(action, month);
+  // 일 년이 넘은 달의 되돌리는 말은 해까지 적어 단추(14자)에 들지 않는다 — 보낼 말을 글로 알린다.
+  const undoLine = (when) => `${when} 7일 안에 ${undoWord.length > 14 ? `‘${undoWord}’를 보내 주세요.` : "되돌릴 수 있어요."}`;
   if (settle) {
     const marked = done.rows.filter((row) => row.type !== "income");
     if (!marked.length) return note("handled", `${label} 지출은 이미 정산 완료예요.`, [settlementWord]);
     return note("handled", [
       `✅ ${label} 지출 ${settledCountTextV229173(marked)}을 정산 완료로 표시했어요.`,
       "다음 정산부터는 새로 적은 지출만 계산해요.",
-      "잘못 눌렀으면 7일 안에 되돌릴 수 있어요.",
-    ].join("\n"), [kakaoBulkUndoWordV229173("settle", month), settlementWord]);
+      undoLine("잘못 눌렀으면"),
+    ].join("\n"), [undoWord, settlementWord]);
   }
   return note("handled", [
     `✅ ${label} 지출 ${numberWithCommas(done.count)}건의 지출자를 바꿨어요.`,
     `${plan.label} → ${people.name(to)} · ${numberWithCommas(settledSumV229173(done.rows))}원`,
     ...(done.skipped ? [`환불에 연결된 ${numberWithCommas(done.skipped)}건은 바꾸지 않았어요.`] : []),
-    ...(done.undo ? ["잘못 바꿨으면 7일 안에 되돌릴 수 있어요."] : []),
+    ...(done.undo ? [undoLine("잘못 바꿨으면")] : []),
     ...(done.undo && done.lost ? [`지출자가 없거나 나간 사람이던 ${numberWithCommas(done.lost)}건은 되돌릴 수 없어요.`] : []),
-  ].join("\n"), [done.undo ? kakaoBulkUndoWordV229173("payer", month) : "", settlementWord]);
+  ].join("\n"), [done.undo ? undoWord : "", settlementWord]);
 }
 
 // 바꾸지 못한 답. pressed 는 확인이 아직 열려 있어 다시 누르면 되는 단추, again 은 처음부터 다시 보낼 말이다.
@@ -82983,11 +83030,11 @@ async function undoKakaoBulkV229173(context) {
   return note("handled", [...back, ...skipped].join("\n"), [settlementWord]);
 }
 
-// 표시를 되돌린 기록 가운데 다시 정산에 드는 것만 그렇게 말한다. 나머지는 표시하기 전에 이미 ‘정산한 뒤 바뀐’ 기록이었다.
+// 표시를 되돌린 기록 가운데 다시 정산에 드는 것만 그렇게 말한다. 나머지는 그 전에도 표시가 있던 기록이라 앞 표시로 돌아간다(지금 값이 그 표시와 같으면 ‘정산 완료’, 다르면 ‘정산 뒤 바뀜’ — 둘 다 계산에서 빠진다).
 function kakaoBulkReopenedTextV229173({ count = 0, reopened = 0 } = {}) {
   if (reopened === count) return "그 지출은 다시 정산에 들어가요.";
-  const changed = `${numberWithCommas(count - reopened)}건은 정산한 뒤 바뀐 기록으로 돌아가 계산에 넣지 않아요.`;
-  return reopened ? `${numberWithCommas(reopened)}건은 다시 정산에 들어가고, ${changed}` : changed;
+  const kept = `${numberWithCommas(count - reopened)}건은 전에도 정산한 기록이라 계속 계산에서 빠져요.`;
+  return reopened ? `${numberWithCommas(reopened)}건은 다시 정산에 들어가고, ${kept}` : kept;
 }
 
 // V22.9.63: 줄머리 목록 표식. 한 줄짜리("1. 점심 12000원")와 여러 줄 모두에서 뗀다.

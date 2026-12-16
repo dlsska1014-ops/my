@@ -520,9 +520,13 @@ async function handleSettlementHistorySave(request, env) {
 
 const SETTLEMENT_SAVED_MSG_V229173 = Object.freeze({ saved: "settlement_completed", duplicate: "settlement_already_completed", unmarked: "settlement_completed_unmarked", unsure: "settlement_completed_unsure" });
 
-// V22.9.173: 이 달을 마지막으로 정산 완료한 시각. 그 뒤에 적은 지출은 그 정산에 들지 않았다. 달 표식만 남은 오래된 달은 시각을 몰라 "" 이다.
-function settlementCompletedAtV229173(history = [], month = "") {
-  return safeArray(history).filter((item) => item?.month === month && Number.isFinite(Date.parse(String(item.completed_at || "")))).map((item) => new Date(item.completed_at).toISOString()).sort().pop() || "";
+// V22.9.173: 이 달을 마지막으로 정산 완료한 때(before — 그 뒤에 적은 지출은 그 정산에 들지 않았다)와 그때의 총 지출(sum — 환불을 뺀 정산이면 기록의 합과 달라 null).
+// 달 표식만 남은 오래된 달은 시각을 몰라 before 가 "" 이다.
+function settlementLastCompletionV229173(history = [], month = "") {
+  const at = (item) => Date.parse(String(item?.completed_at || ""));
+  const last = safeArray(history).filter((item) => item?.month === month && Number.isFinite(at(item))).sort((a, b) => at(a) - at(b)).pop();
+  if (!last) return { before: "", sum: null };
+  return { before: new Date(at(last)).toISOString(), sum: Number(last.refund_total) > 0 || !Number.isSafeInteger(last.total_expense) ? null : last.total_expense };
 }
 
 // V22.9.173: 방금(5분 안) 같은 사람이 같은 달·같은 방식·같은 지문으로 완료한 이력이 있는지(지문을 넘기지 않으면 지문은 보지 않는다).
@@ -693,7 +697,7 @@ function renderSettlementHistory(history = []) {
 }
 
 // V22.9.173: 정산 화면 머리의 ‘정산 상태’. 미정산만 계산하고, 뺀 기록이 몇 건·얼마인지와 다음에 할 일을 한 자리에 둔다. 이 달에 지출이 없으면 두지 않는다.
-function settlementStatusCardV229173({ settled = {}, showAll = false, householdId = "", month = "", canManage = false, completedBefore = false, completedAt = "", allPath = "", openPath = "" } = {}) {
+function settlementStatusCardV229173({ settled = {}, showAll = false, householdId = "", month = "", canManage = false, completedBefore = false, completion = {}, allPath = "", openPath = "" } = {}) {
   const { open = [], done = [], changed = [] } = settled;
   if (!open.length && !done.length && !changed.length) return "";
   const list = (options) => escapeHtml(settledListPathV229173(householdId, month, options));
@@ -710,7 +714,7 @@ function settlementStatusCardV229173({ settled = {}, showAll = false, householdI
   else if (!marked && completedBefore) lines.push(canManage ? "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요. 이미 주고받은 정산이면 기록에 표시해 주세요." : "이 달은 정산 완료로 저장한 이력이 있지만 기록에는 표시가 없어 모두 다시 계산했어요.");
   else if (!marked && canManage) lines.push("돈을 주고받은 뒤 정산 완료로 저장하면 그 기록은 다음 정산부터 빠져요. 기록과 낸 사람은 그대로 남아요.");
   const buttons = !canManage || !open.length ? [] : !countable ? [button(list({ pick: "1", by: "-" }), "지출자 정하기")] : !marked && completedBefore
-    ? [...(completedAt ? [button(list({ pick: "all", before: completedAt }), "정산한 기록에 표시하기")] : []), button(list({ pick: "1" }), "몇 건만 골라 표시", !!completedAt)]
+    ? [...(completion.before ? [button(list({ pick: "all", ...completion }), "정산한 기록에 표시하기")] : []), button(list({ pick: "1" }), "몇 건만 골라 표시", !!completion.before)]
     : [button("#settlementComplete", "정산 완료로 저장"), button(list({ pick: "1" }), "몇 건만 골라 표시", true)];
   return card(lines, buttons, marked ? [link(list({ state: done.length ? "done" : "changed" }), "정산 완료한 기록 보기"), link(escapeHtml(allPath), "정산 완료한 기록까지 넣어 보기")] : []);
 }
@@ -764,7 +768,7 @@ async function handleSettlementSummaryPage(request, env, url) {
   const keptItems = [expenseRows, settled.open].map((list) => parseSettlementConditions(url.searchParams, members, list).itemParticipants);
   const pagePath = `/settlement-summary?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}&mode=${encodeURIComponent(mode)}${settlementConditionQuery(mode, { weights, itemParticipants: { ...keptItems[0], ...keptItems[1] } })}`;
   const keepAll = showAll ? '<input type="hidden" name="settled" value="all"/>' : "";
-  const statusCard = settlementStatusCardV229173({ settled, showAll, householdId: selected.id, month, canManage: canComplete, completedBefore: settlementMonthCompleted(history, month), completedAt: settlementCompletedAtV229173(history, month), allPath: `${pagePath}&settled=all`, openPath: pagePath });
+  const statusCard = settlementStatusCardV229173({ settled, showAll, householdId: selected.id, month, canManage: canComplete, completedBefore: settlementMonthCompleted(history, month), completion: settlementLastCompletionV229173(history, month), allPath: `${pagePath}&settled=all`, openPath: pagePath });
   const marksFailedCard = `<section class="card" id="settledStatus"><h2>정산 상태</h2><div class="error">어떤 기록이 정산 완료인지 불러오지 못해 금액을 보이지 않아요. 잠시 뒤 다시 열어 주세요.</div><p><a class="btn" href="${escapeHtml(pagePath)}">다시 열기</a></p></section>`;
   // 완료 저장 칸: 계산에 든 미정산 지출이 있을 때(또는 이 달에 지출이 하나도 없을 때 — 예전 그대로)만 둔다.
   const completeBlocked = showAll ? "정산 완료 저장은 미정산만 볼 때 할 수 있어요." : expenseRows.length && !model.itemCount && !refundState?.links?.length ? (rows.length ? "지출자가 있는 미정산 기록이 없어 저장할 것이 없어요." : "미정산 기록이 없어 새로 저장할 것이 없어요.") : "";
@@ -778,7 +782,7 @@ async function handleSettlementSummaryPage(request, env, url) {
     : settlementMessage === "settlement_already_completed"
       ? `<div class="ok">같은 조건의 완료 이력이 이미 있어 중복 저장하지 않았습니다. ${refundNotice}</div>`
     : settlementMessage === "settlement_completed_unmarked"
-      ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시를 달지 못했어요. 표시가 없으면 다음 정산에도 그대로 들어가요. ${pickLink({ pick: "all", before: settlementCompletedAtV229173(history, month) }, "지금 표시하기")}</div>`
+      ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시를 달지 못했어요. 표시가 없으면 다음 정산에도 그대로 들어가요. ${pickLink({ pick: "all", ...settlementLastCompletionV229173(history, month) }, "지금 표시하기")}</div>`
     : settlementMessage === "settlement_completed_unsure"
       ? `<div class="error">완료 이력은 저장했지만 기록에 ‘정산 완료’ 표시가 달렸는지 확인하지 못했어요. 미정산으로 남은 기록이 있는지 확인해 주세요. ${pickLink({ pick: "1" }, "미정산 기록 보기")}</div>`
       : "";

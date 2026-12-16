@@ -184,13 +184,14 @@ function settledCountTextV229173(rows = []) {
 }
 
 // 거래 내역의 그 상태·고르기 화면으로 가는 길(정산 화면이 쓴다). pick: "1" 고르기, "all" 모두 고른 채. by: "-" 지출자 없는 기록만.
-// before: 그 시각까지 적은, 지출자가 있는 기록만 고른 채(완료한 정산에 들었던 기록 — 그 뒤에 적은 지출까지 정산 완료가 되지 않게).
-function settledListPathV229173(householdId = "", month = "", { state = "", pick = "", by = "", before = "" } = {}) {
+// before: 그 시각까지 적은, 지출자가 있는 기록만 고른 채(완료한 정산에 들었던 기록 — 그 뒤에 적은 지출까지 정산 완료가 되지 않게). sum: 그 정산의 합계 — 고른 기록의 합계와 다르면 화면이 알린다.
+function settledListPathV229173(householdId = "", month = "", { state = "", pick = "", by = "", before = "", sum = null } = {}) {
   const params = new URLSearchParams({ month, household_id: householdId, tab: "transactions" });
   if (state) params.set("type", state);
   if (pick) params.set("pick", pick);
   if (by) params.set("by", by);
   if (before) params.set("before", before);
+  if (before && sum !== null) params.set("sum", String(sum));
   return `/app?${params}`;
 }
 
@@ -332,9 +333,9 @@ async function readBulkUndoV229173(env, householdId = "", userId = "") {
   return parseBulkUndoV229173(await getSettingValueStrict(env, bulkUndoKeyV229173(householdId, userId)));
 }
 
-// 일을 하기 전에 읽어 두는 앞의 되돌리기 줄(일이 안 됐을 때 돌려놓는다). 못 읽었으면 없는 것으로 본다.
-function readBulkUndoTextV229173(env, householdId = "", userId = "") {
-  return getSettingValueStrict(env, bulkUndoKeyV229173(householdId, userId)).then((text) => String(text || ""), () => "");
+// 일을 하기 전에 읽어 두는 앞의 되돌리기 줄(일이 안 됐을 때 돌려놓는다). 못 읽으면 던진다 — 돌려놓을 수 없는 채로 덮지 않는다(아직 아무것도 바꾸지 않았다).
+async function readBulkUndoTextV229173(env, householdId = "", userId = "") {
+  return String(await getSettingValueStrict(env, bulkUndoKeyV229173(householdId, userId)) || "");
 }
 
 async function saveBulkUndoV229173(env, householdId = "", userId = "", text = "") {
@@ -364,15 +365,16 @@ async function withBulkUndoV229173(env, { householdId = "", userId = "", text = 
 // ── 한꺼번에 바꾸기(고르기 화면·카톡의 한 길) ──
 // 잠금 → read(그 달 지출 expenses·구성원 members·표시 settled) → decide(화면·확인 글에서 본 것과 같은지 보고 무엇을 바꿀지) → 되돌리기 줄 → 바꾸기.
 // 읽기가 잠금 안에 있어야 한다: 밖에서 읽고 기다리면 그사이 끝난 다른 관리자의 저장을 모르고 덮는다. decide 가 { stop } 을 주면 아무것도 쓰지 않는다.
+// 바꾸기를 보낸 뒤(onWrite) 결과를 모르면 잠금을 풀지 않고 시한에 맡긴다 — 늦게 반영될 수 있는 동안 다음 일·되돌리기가 끼어들지 않게.
 async function runBulkChangeV229173(env, { householdId = "", month = "", userId = "", via = "web", read, decide } = {}) {
   let writing = false;
   return withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
     const [data, before] = await Promise.all([read(), readBulkUndoTextV229173(env, householdId, userId)]);
     const job = await decide(data);
     if (job.stop) return { stop: job.stop, data };
-    const common = { householdId, month, userId, rows: job.rows, members: data.members, before, assertFresh };
+    const common = { householdId, month, userId, rows: job.rows, members: data.members, before, assertFresh, onWrite: () => { writing = true; } };
     const done = job.action === "payer" ? await changeSpendersV229173(env, { ...common, to: job.to })
-      : await writeSettledMarksV229173(env, { ...common, monthRows: data.expenses, read: data.settled, action: job.action, via, onWrite: () => { writing = true; } });
+      : await writeSettledMarksV229173(env, { ...common, monthRows: data.expenses, read: data.settled, action: job.action, via });
     return { ...done, data, job };
   }, { keepLeaseOnError: (err) => writing && isUncertainStorageWrite(err) });
 }
@@ -381,7 +383,7 @@ async function runBulkChangeV229173(env, { householdId = "", month = "", userId 
 const bulkActorV229173 = (kind, at) => `${kind}:${Date.parse(at).toString(36)}`;
 
 // DB 함수 한 번이 한 트랜잭션이라 하나라도 안 되면 모두 그대로다. 기록 번호는 정렬해 보낸다: 같은 기록들을 동시에 바꾸는 두 요청이 서로의 줄을 기다리다 함께 실패하지 않게.
-async function changeSpendersV229173(env, { householdId = "", month = "", rows = [], members = [], to = "", userId = "", before = "", assertFresh = () => {} } = {}) {
+async function changeSpendersV229173(env, { householdId = "", month = "", rows = [], members = [], to = "", userId = "", before = "", assertFresh = () => {}, onWrite = () => {} } = {}) {
   const targets = safeArray(rows).filter((row) => String(row.user_id || "").trim() !== to);
   const at = new Date().toISOString();
   if (!targets.length) return { count: 0, rows: [], at, undo: false, lost: 0, skipped: 0 };
@@ -392,6 +394,7 @@ async function changeSpendersV229173(env, { householdId = "", month = "", rows =
   const text = ids.length ? bulkUndoTextV229173({ kind: "payer", month, at, count: targets.length, total: settledSumV229173(targets), ids, to, skipped: lost }) : "";
   const result = await withBulkUndoV229173(env, { householdId, userId, text, before }, () => {
     assertFresh();
+    onWrite();
     return bulkUpdateSkippingRefundLocks(env, targets.map((row) => String(row.id)).sort(), householdId, { user_id: to }, { actorUserId: userId, actorKind: bulkActorV229173("bulk", at) });
   });
   const updated = new Set(result.updatedIds.map(String));
@@ -453,11 +456,11 @@ async function bulkSpenderLogV229173(env, householdId = "", at = "") {
   return last;
 }
 
-// 지출자 되돌리기: 이 일이 정말 바꿨고(바꾸지 못한 일의 줄이 남아 있을 수 있다) 그 뒤로 지출자가 그대로인 지출만, 그때의 지출자에게 돌린다. 그사이 수입으로 바꿨거나
-// 정산 완료로 표시한 기록은 그대로 둔다. 원래 지출자마다 DB 함수를 한 번씩 부르고, 지금 구성원이 아닌 사람에게는 돌릴 수 없다(DB 함수가 받지 않는다).
-async function restoreSpendersV229173(env, { householdId = "", userId = "", undo = {}, assertFresh = () => {} } = {}) {
+// 지출자 되돌리기: 이 일이 정말 바꿨고(바꾸지 못한 일의 줄이 남아 있을 수 있다) 그 뒤로 지출자가 그대로인 지출만, 그때의 지출자에게 돌린다. 그사이 수입으로 바꿨거나 다른 달로
+// 옮겼거나(그 달에서 이미 정산했을 수 있다) 정산 완료로 표시한 기록은 그대로 둔다. 원래 지출자마다 DB 함수를 한 번씩 부르고, 지금 구성원이 아닌 사람에게는 돌릴 수 없다(DB 함수가 받지 않는다).
+async function restoreSpendersV229173(env, { householdId = "", userId = "", undo = {}, assertFresh = () => {}, onWrite = () => {} } = {}) {
   const [members, rows, log, { marks }] = await Promise.all([
-    fetchHouseholdMembers(env, householdId), fetchRowsByPlainIds(env, "transactions", undo.ids, "id,household_id,user_id,type"),
+    fetchHouseholdMembers(env, householdId), fetchRowsByPlainIds(env, "transactions", undo.ids, "id,household_id,user_id,type,transaction_date"),
     bulkSpenderLogV229173(env, householdId, undo.at), readSettledMarksV229173(env, householdId, undo.month),
   ]);
   const spenders = new Set(members.filter(memberCanBeSpender).map((member) => String(member.user_id)));
@@ -468,7 +471,7 @@ async function restoreSpendersV229173(env, { householdId = "", userId = "", undo
   for (const id of undo.ids) {
     const last = log.get(id), row = now.get(id);
     if (!last || last.by === undone) continue; // 이 일이 바꾸지 못했거나, 일부만 되돌린 앞 번에 이미 되돌린 기록
-    if (last.by !== mine || !row || row.type === "income" || String(row.user_id || "") !== undo.to || (marks.get(id)?.at || "") > undo.at) skipped += 1;
+    if (last.by !== mine || !row || row.type === "income" || String(row.user_id || "") !== undo.to || String(row.transaction_date || "").slice(0, 7) !== undo.month || (marks.get(id)?.at || "") > undo.at) skipped += 1;
     else if (!spenders.has(last.was)) lost += 1;
     else jobs.set(last.was, [...(jobs.get(last.was) || []), id]);
   }
@@ -477,6 +480,7 @@ async function restoreSpendersV229173(env, { householdId = "", userId = "", undo
   for (const [index, [from, ids]] of lists.entries()) {
     try {
       assertFresh();
+      onWrite();
       count += (await bulkUpdateSkippingRefundLocks(env, ids.sort(), householdId, { user_id: from }, { actorUserId: userId, actorKind: undone })).updatedIds.length;
     } catch (err) {
       // 앞사람 몫은 이미 되돌렸으므로 ‘그대로예요’ 라고 하지 않는다. 결과를 모르는 실패는 그대로 올려 모른다고 알린다.
