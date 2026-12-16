@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_169.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_171.sha256",
 );
 const validationScripts = [
   ["V22.9.171 사용자 분류(12-16 채널 문의 — 웹 예산 일괄 저장이 끝나면 아는 분류도 사용자 분류도 아닌 지출 줄 이름을 그 가계부의 지출 사용자 분류로 넣고(30개까지, 결과 글 셋, 넣을 이름이 없으면 쓰기 없음) 예산 화면이 분류에 없는 한도 줄을 알리며, 분류·키워드 화면 ‘내 분류’ 에서 소유자·관리자가 분류를 더하고(이름 규칙·키워드는 키워드 표 카드·같은 구분의 같은 낱말은 옮김) 지우며(카드도 — 이번 달 이후 예산 줄이 있으면 막음), 카톡 분류 고르기 목록은 사용자 분류 뒤에 기본 분류를 잇는다. 예산 줄 이름은 빈칸·대소문자만 다른 분류 이름으로 맞춰 저장하고, 사용자 분류 이름은 기록에 적힌 그대로의 낱말만 맞히며 수입 기록을 뒤집지 않는다 — Codex 처음 검토·고친 부분 재검토 고침. 예상 수입 화면은 바탕 그대로)", "validation/validate-v229171-user-categories.mjs"],
