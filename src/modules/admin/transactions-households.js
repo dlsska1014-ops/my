@@ -21,6 +21,7 @@ import {
   authAttemptNetwork, checkAdminPassword, makeAdminSession, recordAuthAccountWideAttempt,
   recordAuthAttempt, safeAdminReturnPath, verifyAdminSession,
 } from "../auth/crypto-admin-session.js";
+import { fetchMembersWithCategoryNamesV229173 } from "../settings/categories-keywords.js";
 import { resolveManualInputClassification } from "../settings/payment-assets.js";
 import { returnLocation, safeUserReturnPath } from "./bulk-and-return-paths.js";
 import {
@@ -568,8 +569,8 @@ async function handleTransactionEditPage(request, env, url) {
   // 권한 판정용 조회(fetchTransactionRowById)는 id·가계부·지출자 세 칸만 가져온다. 운영 DB 는 요청한 칸만
   // 돌려주므로 그 행으로 폼을 그리면 금액·날짜·분류가 빈 폼이 되고, 그대로 저장하면 기록을 덮어쓴다.
   // 그래서 폼은 같은 가계부 범위의 전체 행으로 그린다(V22.9.33 감사 T1).
-  const [members, editRow] = await Promise.all([
-    fetchHouseholdMembers(env, rowHousehold),
+  const [{ members, categoryNames }, editRow] = await Promise.all([
+    fetchMembersWithCategoryNamesV229173(env, rowHousehold),
     getTransactionForUserEdit(env, id, rowHousehold),
   ]);
   if (!editRow) {
@@ -592,7 +593,7 @@ async function handleTransactionEditPage(request, env, url) {
   const title = escapeHtml(appName(env));
   // V22.9.79 V44 F-3: 온전한 수정 화면은 폼의 분류·결제수단 칸이 가리키는 제안 목록(datalist)을 폼 뒤에 함께 싣는다(조각에는 싣지 않는다).
   // V22.9.79 F-4: 이 화면은 홈 스타일시트(.v8-edit 격자)를 받지 않아 긴 표시 이름이 든 지출자 select 가 폼 밖(R=620 @360px)으로 나갔다. 폼·라벨을 한 열 격자(minmax(0,1fr))로 두고 입력칸이 줄어들게 한다.
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>기록 수정 · ${title}</title><style>.wrap{max-width:640px;margin:0 auto;padding:16px}.txEditHead{margin:0 0 12px}.txEditHead h1{font-size:20px;margin:0 0 4px}.txEditBack{display:inline-flex;min-height:44px;align-items:center}.v8-edit,.v8-edit-field{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}.v8-edit-field>span{font-size:12px;font-weight:800}.v8-edit select,.v8-edit input{min-width:0;max-width:100%;width:100%}</style></head><body>${renderUnifiedNav("transactions", { role: access.role })}<main class="wrap" id="main"><section class="txEditHead"><h1>기록 수정</h1><p class="muted">${escapeHtml(String(targetRow.transaction_date || ""))} · ${escapeHtml(memo)}</p></section><section class="card">${formHtml}${renderTxEditSuggestionLists(editRow)}</section><p><a class="txEditBack" href="${escapeHtml(backTo)}">돌아가기</a></p></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>기록 수정 · ${title}</title><style>.wrap{max-width:640px;margin:0 auto;padding:16px}.txEditHead{margin:0 0 12px}.txEditHead h1{font-size:20px;margin:0 0 4px}.txEditBack{display:inline-flex;min-height:44px;align-items:center}.v8-edit,.v8-edit-field{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}.v8-edit-field>span{font-size:12px;font-weight:800}.v8-edit select,.v8-edit input{min-width:0;max-width:100%;width:100%}</style></head><body>${renderUnifiedNav("transactions", { role: access.role })}<main class="wrap" id="main"><section class="txEditHead"><h1>기록 수정</h1><p class="muted">${escapeHtml(String(targetRow.transaction_date || ""))} · ${escapeHtml(memo)}</p></section><section class="card">${formHtml}${renderTxEditSuggestionLists(editRow, categoryNames)}</section><p><a class="txEditBack" href="${escapeHtml(backTo)}">돌아가기</a></p></main></body></html>`);
 }
 
 async function handleAdminUpdateTransaction(request, env) {
@@ -638,9 +639,9 @@ async function handleAdminUpdateTransaction(request, env) {
     const error = "지출자를 선택하세요. 기존 지출자를 유지하려면 현재 참여자를 다시 선택하세요.";
     return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: error }), { err: error }));
   }
-  let members = [];
+  let members = [], categoryNames = [];
   if (isManager && requestedUserId) {
-    members = await fetchHouseholdMembers(env, rowHousehold);
+    ({ members, categoryNames } = await fetchMembersWithCategoryNamesV229173(env, rowHousehold));
     if (!activeSpenderExists(members, requestedUserId)) {
       const error = "선택한 지출자가 이 가계부의 참여자가 아닙니다.";
       return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: error }), { err: error }));
@@ -682,9 +683,9 @@ async function handleAdminUpdateTransaction(request, env) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const plan = planTransactionEdit(current, submitted, baseline);
       if (plan.conflicts.length) {
-        if (!members.length) members = await fetchHouseholdMembers(env, rowHousehold);
+        if (!members.length) ({ members, categoryNames } = await fetchMembersWithCategoryNamesV229173(env, rowHousehold));
         const backTo = safeUserReturnPath(String(form.get("return_to") || ""), `/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(rowHousehold)}`);
-        return htmlResponse(renderTransactionEditConflictHtml(env, current, plan.conflicts, backTo, members, isManager), 409);
+        return htmlResponse(renderTransactionEditConflictHtml(env, current, plan.conflicts, backTo, members, isManager, categoryNames), 409);
       }
       if (!Object.keys(plan.patch).length) return back({ msg: "updated" });
       const outcome = await updateTransactionIfUnchangedV22994(env, id, plan.patch, current, { householdId: rowHousehold, actorUserId: access.userId || null, actorKind: access.admin ? "admin" : "user", path: "/admin/update", requireUserId });
@@ -755,12 +756,12 @@ function abEditOriginalFields(t = {}) {
   return AB_EDIT_FIELDS.map((field) => `<input type="hidden" name="orig_${field}" value="${escapeHtml(field === "type" ? (t.type === "income" ? "income" : "expense") : String(t[field] ?? ""))}"/>`).join("");
 }
 
-function renderTransactionEditConflictHtml(env, current, conflicts, backTo, members, isManager) {
+function renderTransactionEditConflictHtml(env, current, conflicts, backTo, members, isManager, categoryNames = []) {
   const shown = (c) => c.field === "amount" ? `${numberWithCommas(c.now)}원` : c.field === "type" ? (c.now === "income" ? "수입" : "지출") : (c.now || "(비어 있음)");
   const typed = (c) => c.field === "amount" ? `${numberWithCommas(c.next)}원` : c.field === "type" ? (c.next === "income" ? "수입" : "지출") : (c.next || "(비어 있음)");
   const rows = conflicts.map((c) => `<li><b>${escapeHtml(c.label)}</b> 지금 값 ${escapeHtml(shown(c))} · 내가 입력한 값 ${escapeHtml(typed(c))}</li>`).join("");
   // V22.9.79 V44 F-3: 충돌 안내의 수정 폼도 같은 제안 목록을 가진다.
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>기록 수정 · ${escapeHtml(appName(env))}</title></head><body><main class="wrap" id="main"><section class="txEditHead"><h1>기록 수정</h1><div class="error" role="alert"><b>다른 곳에서 이 기록이 먼저 바뀌었어요.</b> 저장하지 않았어요. 지금 값을 확인하고 다시 저장해 주세요.<ul>${rows}</ul></div></section><section class="card">${renderV8TxEditForm(current, backTo, members, isManager)}${renderTxEditSuggestionLists(current)}</section><p><a class="txEditBack" href="${escapeHtml(backTo)}">돌아가기</a></p></main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>기록 수정 · ${escapeHtml(appName(env))}</title></head><body><main class="wrap" id="main"><section class="txEditHead"><h1>기록 수정</h1><div class="error" role="alert"><b>다른 곳에서 이 기록이 먼저 바뀌었어요.</b> 저장하지 않았어요. 지금 값을 확인하고 다시 저장해 주세요.<ul>${rows}</ul></div></section><section class="card">${renderV8TxEditForm(current, backTo, members, isManager)}${renderTxEditSuggestionLists(current, categoryNames)}</section><p><a class="txEditBack" href="${escapeHtml(backTo)}">돌아가기</a></p></main></body></html>`;
 }
 
 async function handleAdminHouseholdCreate(request, env) {

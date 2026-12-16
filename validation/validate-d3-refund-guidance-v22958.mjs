@@ -57,6 +57,9 @@ for(const [rel,names] of Object.entries(protection)){
 // settlementHistoryWriteUncertainV229158) ‘저장하지 못함’ 대신 새 오류 settlement_history_uncertain 으로 돌려보내고, 가계부 설정 잠금을 풀지 않고 시한에
 // 맡기게(keepLeaseOnError) 그 지문을 새로 적었다. 계산·지문·5분 중복·30건 자르기·저장 값·성공 길의 호출 수와 순서·바쁨·겹침·보통 실패는 그대로다
 // (validate-v229158-treasurer-complete R 장면이 네 길의 결과 모름·성공·겹침·거절·읽기 실패를, validate-core-write-smoke 가 503 쓰기 뒤의 바쁨·시한 뒤 다시 하기를 본다).
+// V22.9.173 정산 완료 표시(사용자 요청 — 정산한 기록과 안 한 기록을 가린다): handleSettlementHistorySave 가 ‘정산 완료’ 표시가 없는 지출만 계산하고(표시를 못 읽으면 저장하지 않는다),
+// 이력을 저장한 같은 잠금에서 계산에 든 기록에 표시를 달게 그 지문을 새로 적었다. 지문이 달라진 제출은 그대로 거절하되 방금(5분) 같은 사람이 같은 지문으로 완료했으면
+// ‘이미 완료’ 로 알린다. 계산·지문·30건 자르기·이력 항목의 값·결과 모름 때 잠금을 남기는 일은 그대로다(validate-v229173-settled-bulk 가 본다).
  for(const [name,hash]of Object.entries(names)){const node=ast.body.find(n=>n.id?.name===name);ok(!!node,"protected function exists "+name);eq(sha(source.slice(node.start,node.end)),hash,"V57 unchanged contract "+name);}
 }
 const renderer=readFileSync(new URL("../src/modules/my/analysis-page.js",import.meta.url),"utf8");

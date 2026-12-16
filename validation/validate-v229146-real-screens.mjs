@@ -327,7 +327,9 @@ try {
     const budgetReply = seeded.replies.find((r) => r.scope === "personal" && /예산/.test(r.message.text));
     ok(JSON.stringify(budgetReply?.body || {}).includes("800,000"), "3 ‘월 예산 80만원’ 답에 800,000원");
     const settle = seeded.replies.find((r) => r.scope === "room" && /정산$/.test(r.message.text));
-    const settleText = String(settle?.body?.template?.outputs?.find((o) => o.simpleText)?.simpleText?.text || "");
+    // V22.9.173: 방의 소유자·관리자가 부른 정산 답에는 ‘… 정산 완료’ 단추가 붙어 글 말풍선이 카드가 된다(글은 그대로).
+    const settleOutputs = settle?.body?.template?.outputs || [];
+    const settleText = String(settleOutputs.find((o) => o.simpleText)?.simpleText?.text || settleOutputs.find((o) => o.textCard)?.textCard?.description || "");
     const sendBlock = (settleText.split("💸 이렇게 보내면 돼요")[1] || "").split("\n\n")[0];
     eq([...sendBlock.matchAll(/• (\S+) → (\S+): ([\d,]+)원/g)].map((m) => `${m[1]}>${m[2]}:${m[3]}`).join(" "), ROOM.transfers.map(([from, to, amount]) => `${from}>${to}:${Number(amount).toLocaleString("en-US")}`).join(" "), "3 단톡방 정산 답의 송금 = 시나리오 transfers");
     const cookie = seeded.cookie;

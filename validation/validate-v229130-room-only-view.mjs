@@ -426,7 +426,7 @@ await roomFixture(async (fx, { hh }) => {
   check(() => ok(link.status === linkAnonymous.status && norm(link.location) === norm(linkAnonymous.location) && !/kauth\.kakao\.com.*link/.test(link.location), `R-4 계정에 카카오 로그인을 잇는 길(link=1)은 세션 없는 사람과 같다(${link.status} ${norm(link.location).slice(0, 50)})`), "kakao link not available");
   // 모든 저장 요청: 로그인하지 않은 사람과 같고, 저장소가 바뀌지 않는다.
   const posts = [
-    ["/my/transactions", { household_id: hh, month: "2026-11", text: "방전용시험 1300원" }], ["/my/update", { household_id: hh, id: "x" }], ["/my/delete", { household_id: hh, id: "x" }], ["/my/undo", { household_id: hh }], ["/my/restore", { household_id: hh }],
+    ["/my/transactions", { household_id: hh, month: "2026-11", text: "방전용시험 1300원" }], ["/my/transactions/bulk", { household_id: hh, month: "2026-11", action: "undo", at: "x" }], ["/my/update", { household_id: hh, id: "x" }], ["/my/delete", { household_id: hh, id: "x" }], ["/my/undo", { household_id: hh }], ["/my/restore", { household_id: hh }],
     ["/my/budget/save", { household_id: hh, category: "식비", amount: "1000" }], ["/my/budget-bulk/save", { household_id: hh }], ["/my/category-keywords/save", { household_id: hh }], ["/my/category-keywords/bulk-save", { household_id: hh }],
     ["/my/recurring/save", { household_id: hh }], ["/my/recurring/delete", { household_id: hh }], ["/my/recurring/from-candidate", { household_id: hh }], ["/my/import", { household_id: hh }],
     ["/my/household/update", { household_id: hh, name: "바뀐 이름" }], ["/my/household/delete", { household_id: hh }], ["/my/household/leave", { household_id: hh }], ["/my/household/transfer-owner", { household_id: hh, user_id: WEB_USER }], ["/my/member-policy/save", { household_id: hh, mode: "record_only" }],
@@ -523,6 +523,33 @@ await roomFixture(async (fx, { hh }) => {
   check(() => ok(h.same && !/treasurer_history_cancelled/.test(h.scoped.location) && historyNow() === beforeCancel, `R-4 실제 취소 폼: 방 전용 세션 = 로그인하지 않은 사람과 같고 이력을 바꾸지 않는다(${h.scoped.status} ${h.scoped.location.slice(0, 60)})`), "treasurer history blocked for scoped");
   const cancelled = await send(fx, actRequest.method, actRequest.path, { jar: new Jar(full), body: actRequest.body });
   check(() => ok(/[?&]msg=treasurer_history_cancelled(?:&|$)/.test(cancelled.location) && JSON.parse(historyNow() || "[]")[0]?.status === "cancelled", `R-4 대조군: 같은 취소 폼을 온전한 세션이 보내면 취소된다(${cancelled.location.slice(0, 80)})`), "treasurer history cancelled for full");
+}, { role: "admin" });
+
+// V22.9.173: 거래 내역의 ‘여러 건 고르기’(정산 완료 표시·지출자 바꾸기)도 같다 — 그 방 가계부의 관리자라도 방 전용 세션에는 고르기 단추·화면이 없고,
+// 실제 화면에서 받은 폼을 보내도 로그인하지 않은 사람과 같은 답이며 기록·표시가 그대로다. 같은 폼을 온전한 세션이 보내면 표시된다(대조군).
+await roomFixture(async (fx, { hh }) => {
+  const jar = await roomViewJar(fx);
+  const full = new Jar();
+  full.items.set("ab_user", encodeURIComponent(await sessionModule.makeUserSession(fx.env, WEB_USER)));
+  const month = DAY.slice(0, 7), listPath = `/app?tab=transactions&household_id=${hh}&month=${month}`, pickPath = `${listPath}&pick=1`;
+  const marks = () => fx.db.accountbook_settings.find((row) => row.key === `settled-marks:v1:${hh}:${month}`)?.value ?? null;
+  const list = await go(fx, listPath, { jar: new Jar(jar) });
+  check(() => ok(list.status === 200 && list.html.includes(WORD_A1) && !list.html.includes("여러 건 고르기"), `R-4 방 전용 세션의 거래 내역에는 [여러 건 고르기] 가 없다(${list.status})`), "no bulk button for scoped");
+  const picked = await go(fx, pickPath, { jar: new Jar(jar) });
+  check(() => ok(!picked.html.includes('id="bulkPick"') && !picked.html.includes('action="/my/transactions/bulk"'), `R-4 방 전용 세션은 고르기 화면을 열 수 없다(${picked.status} ${picked.location})`), "no bulk screen for scoped");
+  const page = await go(fx, pickPath, { jar: new Jar(full) });
+  const values = [...page.html.matchAll(/<input type="checkbox" name="id" value="([^"]+)"/g)].map((found) => found[1]);
+  check(() => ok(page.status === 200 && page.html.includes('id="bulkPick"') && values.length >= 2, `R-4 대조군: 관리자의 온전한 세션에는 고르기 화면(${page.status}, ${values.length}건)`), "bulk screen for full");
+  const before = coreSnapshot(fx);
+  for (const action of ["settle", "payer"]) {
+    const body = new URLSearchParams([["household_id", hh], ["month", month], ["back", pickPath], ["action", action], ["to", WEB_USER], ...values.map((value) => ["id", value])]);
+    const scoped = await send(fx, "POST", "/my/transactions/bulk", { jar: new Jar(jar), body });
+    const anonymous = await send(fx, "POST", "/my/transactions/bulk", { body });
+    check(() => ok(scoped.status === anonymous.status && norm(scoped.location) === norm(anonymous.location) && !issuesSession(scoped.cookies) && coreSnapshot(fx) === before && marks() === null, `R-4 한꺼번에 바꾸기(${action}): 방 전용 세션 = 로그인하지 않은 사람과 같고 아무것도 바뀌지 않는다(${scoped.status} ${scoped.location.slice(0, 60)})`), `bulk ${action} blocked for scoped`);
+  }
+  const body = new URLSearchParams([["household_id", hh], ["month", month], ["back", pickPath], ["action", "settle"], ...values.map((value) => ["id", value])]);
+  const saved = await send(fx, "POST", "/my/transactions/bulk", { jar: new Jar(full), body });
+  check(() => ok(/[?&]bulk=settle(?:&|$)/.test(saved.location) && Object.keys(JSON.parse(marks() || '{"m":{}}').m).length === values.length, `R-4 대조군: 같은 폼을 온전한 세션이 보내면 표시된다(${saved.location.slice(0, 120)})`), "bulk settle saved for full");
 }, { role: "admin" });
 
 // ── R-5. 다른 방의 단추 ─────────────────────────────────────────────────────

@@ -168,6 +168,7 @@ import {
 } from "../features/meme-cards.js";
 import { appIconAssetResponse } from "../assets/icons-manifest.js";
 import { mobileHomePerformanceAssetResponse } from "../assets/asset-responses.js";
+import { handleBulkPickPostV229173 } from "../my/bulk-pick-v229173.js";
 import { handleMobileV8Page } from "../my/mobile-home.js";
 import {
   handleBudgetDelete, handleBudgetSave, handlePcAnalysisPage, handlePcCalendarPage,
@@ -766,6 +767,11 @@ const ACCOUNTBOOK_WORKER = {
       // V22.9.90: 웹 삭제의 ‘되돌리기’(삭제 응답에 실린 서명 표가 있어야 되살린다 — my/transactions.js handleMyDeleteRestore).
       if (url.pathname === "/my/restore" && request.method === "POST") {
         return await handleMyDeleteRestore(request, env);
+      }
+
+      // V22.9.173: 거래 내역 ‘여러 건 고르기’ 의 정산 완료 표시·지우기·지출자 바꾸기·되돌리기(my/bulk-pick-v229173.js handleBulkPickPostV229173 — 소유자·관리자만).
+      if (url.pathname === "/my/transactions/bulk" && request.method === "POST") {
+        return await handleBulkPickPostV229173(request, env);
       }
 
       if (url.pathname === "/my/logout" && request.method === "POST") {

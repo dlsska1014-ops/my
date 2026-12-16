@@ -1,4 +1,6 @@
 // @build:imports-start
+import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
+import { safeError } from "../runtime/leases.js";
 import {
   fetchAdminRows, fetchFormerSpenderMembers, fetchHouseholdMembers,
 } from "../data/households-members-rows.js";
@@ -8,6 +10,10 @@ import {
   kakaoRefundSettlementLines, kakaoRefundSurplusLine, loadRefundLinkMonthState,
   refundSettlementSpenderRows,
 } from "../features/settlement-refund-links.js";
+import {
+  readSettledMarksV229173, settledCountTextV229173, settledRefundStateV229173,
+  splitSettledRowsV229173,
+} from "../features/settled-marks-v229173.js";
 import { detectKakaoNaturalIntent } from "./intent-nlu.js";
 import { extractAmount, normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst } from "../nlu/date-payment.js";
@@ -95,7 +101,7 @@ async function kakaoSettlementText(env, household = {}) {
 // ‘이번 달·이달 정산’ = 이번 달. 뒤에는 ‘은·는’, ‘현황·요약·내역’, ‘알려줘·보여줘·해줘’(‘좀’ 과 ‘…주세요’ 꼴 포함) 정도만 붙는다(‘11월달 정산’ 도 그 달).
 // 그 밖의 때 말(‘지난주 정산’·‘작년 정산’·‘어제 정산’, 꼴이 다른 ‘지난달 정산 다 했어?’)이 든 정산 말은 이번 달로 조용히 답하지 않고 달마다 볼 수 있다고
 // 알린다(unsupported). 때 말이 없거나 이번 달 말뿐인 정산 말(‘정산’·‘정산 현황’·‘이번 달 정산했어?’)은 예전처럼 이번 달이다(null).
-// 완료한 정산 읽기(V159:F-30 — 결정 대기)는 하지 않는다.
+// 정산 완료로 표시한 기록은 빼고 계산한다(V22.9.173 — V159:F-30). ‘N월 정산 완료’·‘미정산 내역’ 은 settle-commands-v229173.js 가 먼저 받는다.
 const KAKAO_SETTLEMENT_TAIL_V229164 = String.raw`(?:은|는)?(?:\s?(?:현황|요약|내역))?(?:\s?(?:좀\s?)?(?:알려|보여|해)\s?(?:줘|주세요|줄래|줄래요|주라))?(?:요)?`;
 const KAKAO_SETTLEMENT_THIS_V229164 = new RegExp(String.raw`^(?:이번\s?달|이달|금월)\s?정산${KAKAO_SETTLEMENT_TAIL_V229164}$`);
 const KAKAO_SETTLEMENT_LAST_V229164 = new RegExp(String.raw`^(?:지난\s?달|저번\s?달|전월|전달)\s?정산${KAKAO_SETTLEMENT_TAIL_V229164}$`);
@@ -152,20 +158,18 @@ function kakaoSettlementMonthLabelV229164(month = "") {
 
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
 // V22.9.164 K7: month(‘YYYY-MM’)를 받으면 그 달로 계산한다(읽는 일은 이번 달과 같다 — 구성원·그 달 기록·나간 사람 이름). 없으면 이번 달.
-async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "" } = {}) {
+// V22.9.173: 정산 완료로 표시한 기록은 빼고 계산한다. 표시가 하나도 없는 달의 글은 예전과 같다. 표시를 못 읽으면 금액을 보이지 않는다(failed).
+// canSettle: 이 달을 정산 완료로 표시할 지출이 있다, hasSettled: 이미 표시한 지출이 있다(부르는 곳이 단추를 정한다). canManage: 표시할 수 있는 사람이 물었다.
+async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "", canManage = false } = {}) {
   const month = /^\d{4}-\d{2}$/.test(String(askedMonth || "")) ? String(askedMonth) : currentMonthKst();
   const label = kakaoSettlementMonthLabelV229164(month);
   const thisMonth = label === "이번 달";
-  const members = await fetchHouseholdMembers(env, household.id);
-  // V22.9.79 D-5: 환불 연결 플래그가 켜지면 같은 달 환급 행까지 한 번에 읽고 연결한 환불을 정산에서 뺀다(꺼지면 예전 그대로).
-  // 표가 없으면(DDL 적용 전) 연결 없이 예전 답장과 같다. 원래 지출 고르기는 웹 정산 화면에서만 한다.
-  const refundOn = refundLinksEnabled(env);
-  const monthRows = await fetchAdminRows(env, { month, householdId: household.id, type: refundOn ? "all" : "expense" });
-  const rows = refundOn ? monthRows.filter((row) => row.type === "expense") : monthRows;
-  const refund = refundOn ? await loadRefundLinkMonthState(env, { householdId: household.id, monthRows }) : null;
-  // V22.9.77 감사 B-5: 웹 정산과 같이 나간 사람의 이름을 읽어 ‘별명(나간 구성원)’으로 구분한다(명단에 없는 지출자가 없으면 읽지 않는다).
-  const formerMembers = await fetchFormerSpenderMembers(env, refund ? refundSettlementSpenderRows(rows, refund) : rows, members);
-  const model = buildSettlementModel(rows, members, { formerMembers, ...(refund?.netting ? { refundNetting: refund.netting } : {}) });
+  const read = await readKakaoSettlementMonthV229173(env, household.id, month);
+  if (!read.marks) return { empty: false, failed: true, month, text: `📊 ${month} 정산\n어떤 기록이 정산 완료인지 확인하지 못해 금액을 보이지 않아요.\n잠시 뒤 다시 보내 주세요.` };
+  const { refund, split } = read;
+  const model = read.model(split.open);
+  const state = { empty: false, month, canSettle: split.open.some((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0), hasSettled: split.done.length > 0 };
+  const changedLines = split.changed.length ? [`정산한 뒤 금액이나 지출자가 바뀐 ${settledCountTextV229173(split.changed)}은 계산에 넣지 않았어요. 웹 거래 내역에서 확인해 주세요.`] : [];
   // V22.9.76 카카오 감사 14: 이 답장에는 환급 계산이 없다. 정산은 지출만 나누고 환급(돌려받은 돈)을 빼지 않으며, 환급 연결
   // 미리보기는 웹 정산 화면(소유자·관리자)에만 있다. 예전 문장은 여기서 환급을 미리 계산해 주는 것처럼 읽혔다.
   const refundNotice = "환급(돌려받은 돈)은 이 정산에서 빼지 않아요. 환급 미리보기는 웹 정산 화면에서 볼 수 있고, 일반 정산 금액과 완료 이력에는 반영하지 않습니다.";
@@ -173,11 +177,15 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   // V22.9.126 FC-16: 지출자가 없는 지출은 정산에서 빠진다. 웹 정산처럼 뺀 금액을 한 줄로 알린다(예전에는 말없이 빠져 총 지출이 기록 합과 달랐다).
   const unknownPaidLines = Number(model.unknownPaid || 0) > 0 ? [`지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했어요.`] : [];
   if (!model.people.length || (!model.totalExpense && !model.refundTotal)) {
+    if (split.states.size) {
+      const head = split.done.length ? `${label} 지출 ${settledCountTextV229173(split.done)}은 모두 정산 완료예요.` : `${label}에는 새로 정산할 지출이 없어요.`;
+      return { ...state, text: [`📊 ${month} 정산`, head, ...changedLines, ...unknownPaidLines, ...(thisMonth ? ["새 지출을 기록하면 그 지출만 다음 정산에 들어가요."] : []), ...(canManage && split.done.length ? ["잘못 표시했으면 ‘정산 완료 되돌리기’를 보내 주세요."] : []), "", ...refundLines.map((line) => `※ ${line}`)].join("\n") };
+    }
     // D3(V22.9.58): 환급 미리보기 한계 문장은 빈 정산에도 남긴다(validate-d3-refund-guidance).
     // V22.9.164 K7: 다른 달은 ‘N월에는 정산할 지출이 없어요.’ — 지난 달에는 ‘기록이 쌓이면’ 이 맞지 않아 그 줄을 빼고, 이번 달은 예전 글 그대로다.
     const emptyLines = thisMonth ? ["아직 정산할 지출이 없어요.", ...unknownPaidLines, "기록이 쌓이면 한 사람 몫과 누가 누구에게 얼마를 보내면 되는지 바로 계산해 드려요."]
       : [`${label}에는 정산할 지출이 없어요.`, ...unknownPaidLines];
-    return { empty: true, text: [`📊 ${month} 정산`, `가계부: ${household.name || "가계부"}`, "", ...emptyLines, "", ...refundLines].join("\n") };
+    return { ...state, empty: true, text: [`📊 ${month} 정산`, `가계부: ${household.name || "가계부"}`, "", ...emptyLines, "", ...refundLines].join("\n") };
   }
   // V22.9.134 S-1: 읽는 차례를 바꾼다 — 무엇을 어떻게 나눴는지 → 누가 누구에게 얼마(할 일) → 사람마다 낸 돈과 결과 → 이름 안내 → 환급 안내.
   const count = Math.max(1, Math.round(Number(model.participantCount || 1)));
@@ -186,8 +194,11 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   // 줄(kakaoRefundSurplusLine)이 말한다(독립 검토 — ‘-5,000원이에요’ 는 어색하고 다음 줄과 겹쳤다).
   // V22.9.164 K7: 다른 달은 ‘이번 달’ 자리에 ‘N월에’ 를 쓴다(이번 달 글은 그대로).
   const when = thisMonth ? "이번 달" : `${label}에`;
+  // V22.9.173: 이미 정산한 기록을 뺀 달은 무엇을 나눴는지 바로 보이게 ‘아직 정산하지 않은 지출’ 이라고 적고, 뺀 건수·금액을 한 줄로 알린다.
+  const partly = split.states.size > 0;
+  const settledLines = [...(split.done.length ? [`정산 완료한 ${settledCountTextV229173(split.done)}은 빼고 계산했어요.`] : []), ...changedLines];
   const headLine = model.totalExpense < 0 ? `${when} 함께 쓴 돈에서 연결한 환불 ${numberWithCommas(model.refundTotal || 0)}원을 빼면 남는 지출이 없어요(${numberWithCommas(count)}명).`
-    : count > 1 ? `${when} 함께 쓴 돈 ${totalText}을 ${numberWithCommas(count)}명이 똑같이 나눴어요.` : `${when} 쓴 돈은 ${totalText}이에요. 나눌 사람이 한 명뿐이에요.`;
+    : count > 1 ? `${when} ${partly ? "아직 정산하지 않은 지출" : "함께 쓴 돈"} ${totalText}을 ${numberWithCommas(count)}명이 똑같이 나눴어요.` : `${when} ${partly ? "아직 정산하지 않은 지출은" : "쓴 돈은"} ${totalText}이에요. 나눌 사람이 한 명뿐이에요.`;
   // 연결한 환불이 지출보다 많은 달의 둘째 줄: 주고받을 돈이 있을 때만 ‘아래대로 보내면 돼요’ 까지 적는다(독립 검토 — 한 사람뿐이면 바로 아래가 ‘주고받을 돈이 없어요’ 다).
   const surplusLine = () => (model.transfers.length ? kakaoRefundSurplusLine(model) : kakaoRefundSurplusLine(model).replace(/ 아래대로 보내면 돼요\.$/, ""));
   const shareLines = model.totalExpense < 0 ? [surplusLine()] : count > 1 ? [kakaoSettlementShareLine(model)] : [];
@@ -206,6 +217,7 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
       `📊 ${month} 정산`,
       headLine,
       ...shareLines,
+      ...settledLines,
       ...unknownPaidLines,
       ...(noticeFirst ? notice : []),
       "",
@@ -224,7 +236,29 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134) text = build(8, false);
   for (let shown = 7; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 3; shown -= 1) text = build(shown, false);
   for (let shown = 3; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 1; shown -= 1) text = build(shown, false, true);
-  return { empty: false, text };
+  return { ...state, text };
+}
+
+// V22.9.173: 그 달 정산에 쓰는 것(구성원·기록·정산 완료 표시)을 동시에 읽는다. 정산 답과 정산 완료·지출자 바꾸기의 확인 글(settle-commands-v229173.js)이 같은 값을 쓴다.
+// 표시를 못 읽으면 marks 가 null 이다 — 부르는 곳은 금액을 보이지도, 무엇을 바꾸지도 않는다. model(행) 은 그 행만 똑같이 나눈 계산이다.
+async function readKakaoSettlementMonthV229173(env, householdId = "", month = "") {
+  // V22.9.79 D-5: 환불 연결 플래그가 켜지면 같은 달 환급 행까지 한 번에 읽고 연결한 환불을 정산에서 뺀다(꺼지면 예전 그대로).
+  // 표가 없으면(DDL 적용 전) 연결 없이 예전 답장과 같다. 원래 지출 고르기는 웹 정산 화면에서만 한다.
+  const refundOn = refundLinksEnabled(env);
+  const [members, monthRows, marks] = await Promise.all([
+    fetchHouseholdMembers(env, householdId),
+    fetchAdminRows(env, { month, householdId, type: refundOn ? "all" : "expense" }),
+    readSettledMarksV229173(env, householdId, month).then((read) => read.marks, (err) => {
+      rememberOpsEvent({ kind: "settled_marks_read_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+      return null;
+    }),
+  ]);
+  const expenses = refundOn ? monthRows.filter((row) => row.type === "expense") : monthRows;
+  const refund = refundOn ? settledRefundStateV229173(await loadRefundLinkMonthState(env, { householdId, monthRows }), marks) : null;
+  // V22.9.77 감사 B-5: 웹 정산과 같이 나간 사람의 이름을 읽어 ‘별명(나간 구성원)’으로 구분한다(명단에 없는 지출자가 없으면 읽지 않는다).
+  const formerMembers = await fetchFormerSpenderMembers(env, refund ? refundSettlementSpenderRows(expenses, refund) : expenses, members);
+  const model = (rows) => buildSettlementModel(rows, members, { formerMembers, ...(refund?.netting ? { refundNetting: refund.netting } : {}) });
+  return { members, formerMembers, expenses, refund, marks, split: splitSettledRowsV229173(expenses, marks, members), model };
 }
 
 // V22.9.80 T-39: ‘얼마나 썼어’·‘얼마 나갔어’·‘돈 얼마나 나갔지’도 ‘얼마 썼어’와 같은 이번 달 요약 물음이다. 예전에는 요약 낱말(‘얼마 썼’)만 보아
@@ -363,12 +397,13 @@ function parseGroupBindCommand(text = "") {
 }
 // @build:exports-start
 export {
-  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand,
-  isEditGuideSimpleCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand,
-  isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
-  isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
-  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementMonthGuideTextV229164,
-  kakaoSettlementParts, parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162,
-  parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164,
+  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand,
+  isBudgetCommand, isDataPolicyCommand, isEditGuideSimpleCommand, isGroupLinkInfoCommand,
+  isHelpCommand, isInputExampleCommand, isInviteCommand, isJoinCancelCommand,
+  isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand, isOpenBuilderGuideCommand,
+  isRecentCommand, isReserveGuideCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
+  kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164, kakaoSettlementParts,
+  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
 };
 // @build:exports-end

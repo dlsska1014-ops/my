@@ -94,9 +94,10 @@ function txEditPath(id = "", returnTo = "") {
 // V22.9.79 V44 F-3: 수정 폼의 분류·결제수단 칸은 홈 빠른 입력과 같은 제안 목록(#categoryList·#paymentList)을 가리킨다.
 // 홈 안에서 열리는 폼 조각은 홈이 이미 그려 둔 목록을 쓴다(홈에 같은 id 가 겹치지 않도록 조각에는 목록을 싣지 않는다).
 // 홈 밖의 온전한 수정 화면(전체 화면·충돌 안내)은 이 도우미로 목록을 직접 붙인다. 새 조회 없이 기본 목록과 그 기록의 현재 값만 쓴다.
-function renderTxEditSuggestionLists(t = {}) {
+// V22.9.173(V171:F-27): 부르는 곳이 이름표와 함께 읽어 온 ‘내 분류’ 이름(categoryNames)도 넣는다.
+function renderTxEditSuggestionLists(t = {}, categoryNames = []) {
   const options = (list) => list.map((value) => `<option value="${escapeHtml(value)}"></option>`).join("");
-  return `<datalist id="categoryList">${options(mergedOptions(DEFAULT_CATEGORIES, [t.category]))}</datalist><datalist id="paymentList">${options(mergedOptions(DEFAULT_PAYMENTS, [t.payment_method]))}</datalist>`;
+  return `<datalist id="categoryList">${options(mergedOptions(DEFAULT_CATEGORIES, [...categoryNames, t.category]))}</datalist><datalist id="paymentList">${options(mergedOptions(DEFAULT_PAYMENTS, [t.payment_method]))}</datalist>`;
 }
 
 // V22.9.90(사용자 피드백 2026-10-30): restorableDelete 는 지운 뒤 홈 알림에 ‘되돌리기’가 따라오는 화면(로그인 사용자, 관리자 세션 아님)이다.
@@ -366,7 +367,7 @@ function txRowDateLabel(date = "") {
   const key = String(date || "");
   return /^\d{4}-\d{2}-\d{2}$/.test(key) ? `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일` : "날짜 없음";
 }
-function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, { filtered = false, showSpender = null, homeV2 = false } = {}) {
+function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members = [], canEditSpender = false, { filtered = false, showSpender = null, homeV2 = false, settledOf = null } = {}) {
   // V22.9.110 #10: 기록이 있는데 필터·검색으로 비면 '첫 거래를 기록' 안내는 틀린다 — 거래 탭과 같은 '조건에 맞는 기록이 없습니다'를 쓴다.
   if (!rows.length) return filtered
     ? `<div class="v8-empty">조건에 맞는 기록이 없습니다. 필터·검색을 해제하면 다시 볼 수 있어요.</div>`
@@ -392,10 +393,12 @@ function renderV8TxCards(rows = [], currentPath = "", canEditRow = null, members
     // (정리 필터도 수입을 빼고 센다). 수입에 결제수단이 있으면 그대로 보여 준다.
     const paymentText = t.payment_method ? ` · ${escapeHtml(t.payment_method)}` : t.type === "income" ? "" : " · 미입력";
     const spenderText = typeof showSpender !== "function" || showSpender(t) ? ` · <i class="srOnly">${spenderLabel} </i>${escapeHtml(spenderName)}` : "";
+    // V22.9.173: 거래 내역 탭의 정산 상태 — 보이는 표는 CSS 가 금액 아래에 그리고(my/bulk-pick-v229173.js), 읽어 주는 글만 행에 둔다. 미정산에는 달지 않는다.
+    const settled = typeof settledOf === "function" ? { done: "정산 완료", changed: "정산 뒤 바뀜" }[settledOf(t)] || "" : "";
     // V22.9.160 W6: 제목에 금액 낱말이 있으면 금액 가리기를 켰을 때 분류명으로 바뀌는 둘째 제목을 함께 그린다(home-v2-render-v229150.js transactionTitleHtmlV229160).
-    const body = `<div><b>${transactionTitleHtmlV229160(memo, t)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
+    const body = `<div><b>${transactionTitleHtmlV229160(memo, t)}</b><span class="v8-tx-meta"><i class="srOnly">${escapeHtml(txRowDateLabel(t.transaction_date))} · </i>${escapeHtml(t.category || "미분류")}${paymentText}${spenderText}${sourceTag ? `<em class="hv2Src"><i class="srOnly"> · </i>${sourceTag}</em>` : ""}${settled ? `<i class="srOnly"> · ${settled}</i>` : ""}</span></div><strong class="${cls}">${sign}${numberWithCommas(Math.abs(Number(t.amount || 0)))}원</strong>`;
     const editable = !canEditRow || canEditRow(t);
-    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${Number.isFinite(savedMs) && savedMs > 0 ? ` data-c="${savedMs}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
+    return `<article class="v8-tx" id="tx-${escapeHtml(t.id)}" data-type="${escapeHtml(t.type || "")}"${settled ? ` data-settled="${settledOf(t)}"` : ""}${Number.isFinite(savedMs) && savedMs > 0 ? ` data-c="${savedMs}"` : ""}>${editable ? `<details class="v8-editWrap" data-ab-edit-src="${escapeHtml(txEditPath(t.id, currentPath))}"><summary class="v8-tx-main">${body}<i class="srOnly">수정·삭제</i></summary><div class="v8-editSlot"><a class="v8-editOpen" href="${escapeHtml(txEditPath(t.id, currentPath))}">수정·삭제 화면 열기</a></div></details>` : `<div class="v8-tx-main">${body}</div>`}</article>`;
   }).join("");
 }
 
@@ -466,6 +469,6 @@ export {
   lastNDaysExpense, longestNoSpendStreak, makeMemeCard, memeAmountByRegex, memeCardFor,
   memeCountByRegex, normalizeHomeLayout, renderHomeReportCards, renderHomeSummaryCard,
   renderTxEditSuggestionLists, renderV8TxCards, renderV8TxDayGroups, renderV8TxEditForm,
-  todayExpense, txEditPath,
+  todayExpense, txDayHeadLabel, txEditPath,
 };
 // @build:exports-end

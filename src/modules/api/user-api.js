@@ -5,6 +5,7 @@ import { jsonResponse } from "../runtime/http.js";
 import {
   MAX_TRANSACTION_AMOUNT, isValidTransactionDateString,
 } from "../admin/transactions-households.js";
+import { fetchMembersWithCategoryNamesV229173 } from "../settings/categories-keywords.js";
 import { resolveManualInputClassification } from "../settings/payment-assets.js";
 import {
   fetchReservePlans, isIncomeReservePlan, reserveDashboard,
@@ -221,8 +222,8 @@ async function handleUserDayTransactions(request, env, url) {
   const month = date.slice(0, 7);
   const role = String(household.role || "").toLowerCase();
   // V22.9.43: 구성원 권한(기록만)은 같은 단계에서 함께 읽는다. 구성원일 때만 조회하고, 읽지 못하면 수정·삭제 단추를 끈다.
-  const [members, rawRows, recordChangeAllowed] = await Promise.all([
-    fetchHouseholdMembers(env, household.id),
+  const [{ members, categoryNames }, rawRows, recordChangeAllowed] = await Promise.all([
+    fetchMembersWithCategoryNamesV229173(env, household.id),
     fetchAdminRows(env, { month, householdId: household.id, type: "all", date }),
     scope.adminOk ? true : canChangeMyHouseholdRecordsForView(env, role, household.id),
   ]);
@@ -270,8 +271,9 @@ async function handleUserDayTransactions(request, env, url) {
     // 그때만 data-ab-delete-restorable 을 달아 묻지 않고 바로 지운다(삭제 스크립트 lucian-b-mains.js). 관리자 세션은 예전처럼 먼저 묻는다.
     restorable_delete: !scope.adminOk && !!scope.userId,
     // V22.9.79 V44 F-3: 날짜 시트 수정 칸의 분류·결제수단 제안 목록. 기본 목록에 그날 기록의 값만 더한다(새 조회 없음).
+    // V22.9.173(V171:F-27): 분류에는 ‘내 분류’ 이름도 넣는다(이름표와 함께 읽어 조회 수는 그대로).
     // 수정 폼을 쓸 수 없는 역할에는 비워 보낸다.
-    categories: canWrite ? mergedOptions(DEFAULT_CATEGORIES, items.map((item) => item.category)) : [],
+    categories: canWrite ? mergedOptions(DEFAULT_CATEGORIES, [...categoryNames, ...items.map((item) => item.category)]) : [],
     payments: canWrite ? mergedOptions(DEFAULT_PAYMENTS, items.map((item) => item.payment_method)) : [],
     // V22.9.79 감사 N-4: 날짜 시트의 지출자 고르기 이름도 같은 날 목록의 지출자(item.member)·요약·정산·카카오 저장 답장과 같은 규칙이다.
     // 이름이 같은 구성원(‘카카오사용자’ 여럿)이 목록에서는 ‘카카오사용자 1·2’인데 여기서는 둘 다 ‘카카오사용자’여서 고를 수 없었다.

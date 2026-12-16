@@ -237,7 +237,8 @@ await fixture(async (fx) => {
   eq(head28?.sum, `-${total28}원`, "A5 쪽 안에 다 보이는 날은 예전 그대로다");
   eq(first.calls.length, baseTab.calls.length, `A5 정확한 합계를 내려고 DB 를 더 부르지 않는다 (${first.calls.length}회)`);
   // V22.9.137 U-12: 일곱째 인자(지출자를 적을지 — 참여자가 둘 이상이거나 명단 밖 지출자)가 더해졌다. 합계용 txAll 은 그대로 여섯째다.
-  ok(source.includes("renderV8TxDayGroups(txRows, `${currentPath}&tab=transactions`, appCanEditRow, [], false, txAll, { showSpender: homeShowSpender })"), "A5 거래내역 탭은 이미 읽은 필터 결과 전체(txAll)를 합계용으로 넘긴다");
+  // V22.9.173: 일곱째 인자에 행마다의 정산 상태(settledOf)가 더해졌다. 합계용 txAll 은 그대로 여섯째다.
+  ok(/renderV8TxDayGroups\(txRows, `\$\{currentPath\}&tab=transactions`, appCanEditRow, \[\], false, txAll, \{ showSpender: homeShowSpender, settledOf: [^}]+\}\)/.test(source), "A5 거래내역 탭은 이미 읽은 필터 결과 전체(txAll)를 합계용으로 넘긴다");
 });
 
 done();

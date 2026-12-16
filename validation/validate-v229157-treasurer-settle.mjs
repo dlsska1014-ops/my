@@ -44,7 +44,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import app, { buildSettlementModel } from "../src/index.js";
-import { BASE, ctx, failure, fixture, intercept, skill, withClock } from "./lib-audit-v22934.mjs";
+import { BASE, ctx, failure, fixture, intercept, skill, withClock, withoutSettleButtonV229173, withoutSettledPartsV229173 } from "./lib-audit-v22934.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MODULE_FILE = path.join(ROOT, "src/modules/features/treasurer-settlement-v229157.js");
@@ -211,6 +211,12 @@ const amountsOf = (html) => ({ total: kpiOf(html, "나눌 지출"), people: pers
 // 같다, DB 호출 13 그대로), ‘카카오 방 연결’ = 본문 같고 DB 호출 27 → 28(⑤ 방 연결이 그 가계부의 1:1 자동 선택 표시를 한 번 읽는다 — 표시가 없으면 쓰기 없음).
 // 그 세 장면의 기대값을 이 판 번들 값으로 옮겼다(바탕 = 이 판 구현 커밋). 나머지 32장면·분류 표 없는 모드의 값 하나는 그대로다.
 const BASE_PIN_COMMIT = "14f12996";
+// V22.9.173 정산 완료 표시: 정산 화면에 ‘정산 상태’ 카드·완료 칸으로 가는 이동 표식·완료 칸의 안내 한 줄이 더해졌다. 바탕(c91ffa91)과 정산 화면 여섯 장면을 견줘 다른
+// 조각이 그 셋뿐임을 확인했고(판 폴더 work/settle-diff.mjs·settle-diff-compare.mjs), 여기서는 그 셋을 걷은 본문(withoutSettledPartsV229173)을 앞 판의 기대값 그대로와 견준다
+// (DB 호출 수 6 그대로 — 표시 세 줄은 정산 이력·스위치와 한 번에 읽는다). ‘화면 정산 이력 읽기 실패’ 한 장면만 값을 옮겼다: 그 한 번을 못 읽으면 어떤 기록이 정산 완료인지도
+// 몰라 예전처럼 금액을 보이지 않고 다시 열어 달라고 한다(아래 B 의 ‘읽지 못함’ 장면이 글을 본다).
+// 카카오 ‘정산’ 다섯 장면: 글은 그대로이고 ‘이번 달 정산 완료’ 단추 하나와 표시를 읽는 DB 호출 하나가 더해졌다(구성원·기록과 동시에 읽어 기다리는 깊이는 그대로). 단추를 뗀
+// 답(withoutSettleButtonV229173)의 바이트 수·해시가 앞 판 기대값과 같고, 호출 수만 1:1 8 → 9·방 10 → 11 로 옮겼다.
 // V22.9.169 W-1(휴대폰 홈 ‘입력 바로 기록’ 바로가기): 쓸 수 있는 세션의 그 바로가기에 빠른 입력을 여는 표시(data-ab-quick-open, +19 B)를 달아 ‘다른 화면 홈’ 한 장면만 달라졌다
 // (DB 호출 8 그대로). 바탕(64ec5a70)과 이 검사의 해시 입력 92개를 견줘 그 표시를 가리면 바이트까지 같음을 확인했고(같음 89·표시만 다름 3·그 밖 0 — 판 폴더
 // work/hash-dump-compare-v169.mjs), 그 장면의 기대값을 이 판 번들 값으로 옮겼다.
@@ -237,7 +243,7 @@ const BASE_PINS = {
   "화면 /meeting-settlement": "200||6|41642|dbf74e2648268df7",
   "화면 household_id 두 번·기억": "200||6|41642|dbf74e2648268df7",
   "화면 정산 이력 있음": "200||6|41902|2d660256fd713bae",
-  "화면 정산 이력 읽기 실패": "200||6|41642|dbf74e2648268df7",
+  "화면 정산 이력 읽기 실패": "200||6|21968|4f99c798250396ce",
   "다른 화면 홈": "200||8|30154|a812cad5cd963b1e",
   "다른 화면 전체 메뉴": "200||3|48207|3fc5d6038b512347",
   "다른 화면 내 화면": "303|/app?month=2026-11&household_id=house-home|2|0|e3b0c44298fc1c14",
@@ -246,17 +252,17 @@ const BASE_PINS = {
   "다른 화면 리포트": "200||9|48767|fc25793d87eb3455",
   "화면 지출 44,001건": "200||50|41681|14a9e2d830fb4daf",
   "화면 나간 지출자 4,000명": "200||50|1833333|a1bdc30b0d646d99",
-  "카카오 1:1 정산": "200||8|596|47a4d8ecf0e44936",
-  "카카오 1:1 이번 달 정산": "200||8|596|47a4d8ecf0e44936",
-  "카카오 1:1 11월 정산": "200||8|596|47a4d8ecf0e44936",
+  "카카오 1:1 정산": "200||9|596|47a4d8ecf0e44936",
+  "카카오 1:1 이번 달 정산": "200||9|596|47a4d8ecf0e44936",
+  "카카오 1:1 11월 정산": "200||9|596|47a4d8ecf0e44936",
   "카카오 1:1 요약": "200||11|452|6c1c92d23e254b31",
   "카카오 1:1 도움말": "200||4|626|d9fe4859f03c4c8f",
   "카카오 1:1 점심 12000원": "200||13|334|f8cd5adca7798e7a",
   "카카오 1:1 오늘": "200||10|228|4d63f195d9cf9927",
   "카카오 1:1 웹가계부": "200||1|300|086c78358c326111",
   "카카오 방 연결": "200||28|663|d8eff418ddbc4520",
-  "카카오 방 정산": "200||10|596|1614e17759e56ba2",
-  "카카오 방 이번 달 정산": "200||10|596|1614e17759e56ba2",
+  "카카오 방 정산": "200||11|596|1614e17759e56ba2",
+  "카카오 방 이번 달 정산": "200||11|596|1614e17759e56ba2",
   "카카오 방 요약": "200||12|258|d907be59e58f9791",
   "카카오 방 도움말": "200||6|986|a239da3eb6d10b72",
   "카카오 방 점심 12000원": "200||17|584|06dec1c9c8b67682",
@@ -269,7 +275,7 @@ const BASE_PINS_CATEGORIES_ABSENT = {
   "카카오 방 점심 12000원": "200||16|584|06dec1c9c8b67682",
 };
 const EXPECTED_BASE_PINS = process.env.AB_QA_CATEGORIES_ABSENT === "1" ? { ...BASE_PINS, ...BASE_PINS_CATEGORIES_ABSENT } : BASE_PINS;
-const pinNorm = (text) => norm(text).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREASURER-SETTLE)/g, "V22.9.…");
+const pinNorm = (text) => withoutSettleButtonV229173(withoutSettledPartsV229173(norm(text))).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREASURER-SETTLE)/g, "V22.9.…");
 const sha16 = (text) => createHash("sha256").update(String(text)).digest("hex").slice(0, 16);
 const byteLen = (text) => Buffer.byteLength(String(text), "utf8");
 const pinOf = (r) => { const body = pinNorm(r.text); return `${r.status}|${r.location}|${r.calls.length}|${byteLen(body)}|${sha16(body)}`; };
@@ -470,8 +476,16 @@ await section("B 꺼진 가계부", () => withClock("2026-11-20", () => fixture(
   setRow(fx, SWITCH("house-trip"), ON_ROW());
   compare(await snap(), "다른 가계부(house-trip)만 켬");
   setRow(fx, SWITCH("house-trip"), null);
+  // V22.9.173: 정산 이력·스위치와 정산 완료 표시를 한 번에 읽으므로, 그 한 번을 못 읽으면 금액 대신 다시 열어 달라고 한다. 켠 줄이 있든 없든 응답이 같아야 한다
+  // (못 읽은 화면으로는 총무 칸이 켜졌는지 알 수 없다 — 이 판 전에는 ‘줄 없을 때와 같다’ 로 봤다).
+  const unreadOff = await failing(switchRead, snap);
   setRow(fx, SWITCH("house-home"), ON_ROW());
-  compare(await failing(switchRead, snap), "켠 줄을 읽지 못함");
+  const unreadOn = await failing(switchRead, snap);
+  for (const [label] of pages) {
+    ok(unreadOn[label] === unreadOff[label], `B 켠 줄을 읽지 못함: ${label} 응답이 줄 없는 가계부에서 못 읽을 때와 바이트까지 같다`);
+    ok(unreadOn[label].startsWith("200 ") && !unreadOn[label].includes("총무 정산") && unreadOn[label].includes("어떤 기록이 정산 완료인지 불러오지 못해 금액을 보이지 않아요"), `B 켠 줄을 읽지 못함: ${label} 은 총무 정산 글 없이 다시 열어 달라고 한다`);
+    ok(!/\d[\d,]*원/.test(unreadOn[label].slice(unreadOn[label].indexOf("<main"), unreadOn[label].indexOf("</main>"))), `B 켠 줄을 읽지 못함: ${label} 에 금액이 없다`);
+  }
   const onSnap = await snap();
   for (const [label, p] of pages) {
     const month = new URL(p, BASE).searchParams.get("month");
@@ -488,7 +502,7 @@ await section("B 꺼진 가계부", () => withClock("2026-11-20", () => fixture(
   const once = await traced(() => get(fx, `${S}&month=2026-07`, fx.cookie));
   eq(treasurerReads(once.calls).length, 1, "B 정산 화면은 스위치 줄을 한 번 읽는다");
   // Codex 처음 검토 1번: 스위치는 이미 읽던 정산 이력 줄과 한 번에 읽는다(따로 읽지 않는다 — DB 호출 수 = 바탕).
-  ok(treasurerReads(once.calls).every((c) => c.search.includes('key=in.("settlement_history:house-home","treasurer_v229157:house-home")')), "B 그 읽기 = 정산 이력 줄과 스위치 줄을 함께 읽는 한 번(이 가계부의 두 키)");
+  ok(treasurerReads(once.calls).every((c) => c.search.includes('key=in.("settlement_history:house-home","treasurer_v229157:house-home","settled-marks:v1:house-home:2026-07","settled-marks:v1:house-home:2026-06","settled-marks:v1:house-home:2026-08")')), "B 그 읽기 = 정산 이력 줄·스위치 줄과 정산 완료 표시(이 달·앞달·다음 달 — V22.9.173)를 함께 읽는 한 번(이 가계부의 다섯 키)");
   eq(once.calls.filter((c) => c.table === "accountbook_settings" && c.method === "GET" && c.search.includes("settlement_history:")).length, 1, "B 정산 이력 줄은 그 한 번으로만 읽는다(따로 읽지 않는다)");
   eq(once.calls.filter((c) => c.search.includes("key=eq.settlement_history:") || c.search.includes("key=eq.treasurer_v229157:")).length, 0, "B 정산 이력·스위치를 key=eq. 로 따로 읽지 않는다");
   eq(writesOf(once.calls).length, 0, "B 정산 화면 GET 은 쓰지 않는다");

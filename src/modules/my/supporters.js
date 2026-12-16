@@ -65,7 +65,7 @@ function supporterInValueV22995(value = "") {
 }
 
 // 설정 여러 줄을 key=in.(…) 한 번으로 읽는다. 읽지 못하면 빈 Map 이다(각 화면이 기본값으로 그린다 — getSettingValue 와 같은 뜻).
-async function fetchSettingValuesByKeysV22995(env, keys = []) {
+async function fetchSettingValuesByKeysV22995(env, keys = [], { onFailure = null } = {}) {
   const list = [...new Set(safeArray(keys).map((key) => String(key || "")).filter(Boolean))];
   const out = new Map();
   if (!list.length) return out;
@@ -73,7 +73,9 @@ async function fetchSettingValuesByKeysV22995(env, keys = []) {
   params.set("key", `in.(${list.map(supporterInValueV22995).join(",")})`);
   params.set("select", "key,value");
   params.set("limit", String(list.length));
-  const rows = await optionalSupabase(env, `/rest/v1/accountbook_settings?${params.toString()}`, { method: "GET" }, []);
+  const rows = await optionalSupabase(env, `/rest/v1/accountbook_settings?${params.toString()}`, { method: "GET" }, null);
+  // V22.9.173: 못 읽은 것과 줄이 없는 것을 가려야 하는 곳(정산 완료 표시)만 onFailure 를 넘긴다. 나머지는 예전처럼 빈 값이다.
+  if (!Array.isArray(rows)) onFailure?.();
   for (const row of safeArray(rows)) out.set(String(row?.key || ""), row?.value);
   return out;
 }

@@ -489,6 +489,9 @@ await scene("1:1 채팅의 없는 번호", async (fx) => {
 });
 
 // ── S-1. 정산 답 ─────────────────────────────────────────────────────────
+// V22.9.173: 방의 소유자·관리자가 부르면 ‘이번 달 정산 완료’ 단추가 붙는다. 400자를 넘는 답은 글 말풍선이 그대로이고 단추만 든 카드가 뒤따른다 — 정산 글은 첫 말풍선으로 본다.
+const settleBubble = (reply) => reply.bubbles[0] || "";
+const settleButtonAfter = (reply) => reply.bubbles.length === 2 && reply.bubbles[1] === "돈을 다 주고받았나요?" && reply.buttons.join("|") === "이번 달 정산 완료";
 await scene("2026-11-20 의 정산", async (fx) => {
   const room = key("room-settle"), A = key("a"), B = key("b"), C = key("c");
   await say(fx, "저녁 10만원", { user: A, room });
@@ -566,12 +569,12 @@ await scene("정산의 여러 모양", async (fx) => {
   const personLines = many.lines.filter((line) => /^• [^→]+: .+ → .+$/.test(line));
   const transferLines = many.lines.filter((line) => /^• .+ → .+: [\d,]+원$/.test(line));
   check(() => ok(personLines.length === 8 && many.lines.includes("외 2명은 웹 정산 화면에서 볼 수 있어요.") && transferLines.length <= 8, `S-1 열 사람: 사람 줄 8개와 ‘외 2명’(${personLines.length}줄)`), "settle many people");
-  check(() => ok(many.lines.at(-1) === `※ ${NOTICE}` && many.text.length <= 950 && many.bubbles.length === 1, `S-1 열 사람: 환급 안내가 잘리지 않고 끝에 있다(${many.text.length}자)`), "settle many notice");
+  check(() => ok(settleBubble(many).endsWith(`\n※ ${NOTICE}`) && settleBubble(many).length <= 950 && settleButtonAfter(many), `S-1 열 사람: 환급 안내가 잘리지 않고 끝에 있고 정산 완료 단추가 뒤따른다(${settleBubble(many).length}자)`), "settle many notice");
   check(() => ok(many.text.indexOf("💸 이렇게 보내면 돼요") < many.text.indexOf("🧾 한 사람씩 보면") && many.text.indexOf("🧾 한 사람씩 보면") < many.text.indexOf("외 2명"), "S-1 차례: 보낼 돈 → 사람마다 → 외 N명"), "settle many order");
   // 이름이 긴 열 사람: 950자를 넘지 않게 이름 안내를 빼거나 줄 수를 줄이고, 환급 안내는 남긴다.
   for (const [index, person] of people.entries()) await say(fx, `내 이름 ${"가나다라마바사아자차카타파하".slice(0, 14)}${String.fromCharCode(0xac00 + index)}${"거너더러머".slice(0, 5)}`, { user: person, room });
   const longNames = await say(fx, "정산", { user: people[0], room });
-  check(() => ok(longNames.text.length <= 950 && longNames.lines.at(-1) === `※ ${NOTICE}` && /외 \d+명은 웹 정산 화면에서 볼 수 있어요\./.test(longNames.text), `S-1 이름이 긴 방: 950자 안이고 환급 안내가 끝에 남는다(${longNames.text.length}자)`), "settle long names");
+  check(() => ok(settleBubble(longNames).length <= 950 && settleBubble(longNames).endsWith(`\n※ ${NOTICE}`) && settleButtonAfter(longNames) && /외 \d+명은 웹 정산 화면에서 볼 수 있어요\./.test(longNames.text), `S-1 이름이 긴 방: 950자 안이고 환급 안내가 끝에 남는다(${settleBubble(longNames).length}자)`), "settle long names");
   check(() => ok(longNames.lines.filter((line) => /^• [^→]+: .+ → .+$/.test(line)).length >= 3 && longNames.lines.includes("💸 이렇게 보내면 돼요"), "S-1 이름이 긴 방: 줄 수를 줄여도 두 묶음은 남는다"), "settle long names blocks");
 });
 await scene("정산: 지출자 없는 기록 · 1:1", async (fx) => {
@@ -726,7 +729,7 @@ await scene("정산: 이름이 길어 줄 수를 줄이는 방", async (fx) => {
     const reply = await say(fx, "정산", { user: people[0], room });
     const { person, transfer } = linesOf(reply);
     seen.add(person.length);
-    check(() => ok(reply.text.length <= 950 && reply.bubbles.length === 1 && reply.lines.at(-1) === `※ ${NOTICE}`, `S-1 이름 ${length}자: 950자 안이고 환급 안내가 끝에 있다(${reply.text.length}자)`), `long ${length} notice`);
+    check(() => ok(settleBubble(reply).length <= 950 && settleButtonAfter(reply) && settleBubble(reply).endsWith(`\n※ ${NOTICE}`), `S-1 이름 ${length}자: 950자 안이고 환급 안내가 끝에 있다(${settleBubble(reply).length}자)`), `long ${length} notice`);
     check(() => eq(person.length + outside(reply, /외 (\d+)명은 웹 정산 화면에서/), 10, `S-1 이름 ${length}자: 보이는 사람 줄 + ‘외 N명’ = 10명(${person.length}줄)`), `long ${length} people count`);
     check(() => eq(transfer.length + outside(reply, /외 (\d+)건은 웹 정산 화면에서/), 9, `S-1 이름 ${length}자: 보이는 송금 줄 + ‘외 N건’ = 9건(${transfer.length}줄)`), `long ${length} transfer count`);
     check(() => ok(person.length >= 3 && person.length <= 8 && transfer.length === Math.min(person.length, 9), `S-1 이름 ${length}자: 두 묶음이 같은 줄 수로 줄어든다(사람 ${person.length} · 송금 ${transfer.length})`), `long ${length} same shown`);

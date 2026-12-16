@@ -671,6 +671,35 @@ export async function createV2265QaFixture(options = {}) {
         }
         return new Response(JSON.stringify([clone(row)]), { status: 200, headers: { "content-type": "application/json" } });
       }
+      // V22.9.173: 운영 함수(accountbook_bulk_transactions_v227)와 같은 규칙·같은 예외 이름 — 1~500건, 그 가계부에서 찾은 수가 보낸 수와 다르면(겹친 번호 포함)
+      // 하나도 바꾸지 않는다. 한 트랜잭션이라 지출자가 지금 구성원이 아니어도(blocked·pending 포함) 모두 그대로다. 감사 줄은 한 건 고치기와 같은 값이다.
+      if (rpcName === "accountbook_bulk_transactions_v227") {
+        const raise = (message) => new Response(JSON.stringify({ code: "P0001", message }), { status: 400, headers: { "content-type": "application/json" } });
+        const ids = (Array.isArray(data?.p_transaction_ids) ? data.p_transaction_ids : []).map(String);
+        const householdId = String(data?.p_household_id || "");
+        const patch = data?.p_patch && typeof data.p_patch === "object" ? data.p_patch : {};
+        const deleting = data?.p_delete === true;
+        if (ids.length < 1 || ids.length > 500) return raise("invalid_bulk_size");
+        const rows = db.transactions.filter((row) => String(row.household_id) === householdId && ids.includes(String(row.id)));
+        if (rows.length !== ids.length) return raise("bulk_household_scope_mismatch");
+        if (!deleting && "user_id" in patch && !db.household_members.some((member) => String(member.household_id) === householdId && String(member.user_id) === String(patch.user_id) && !["blocked", "pending"].includes(String(member.role)))) return raise("spender_not_household_member");
+        if (deleting) {
+          rows.forEach(auditDelete);
+          db.transactions = db.transactions.filter((row) => !rows.includes(row));
+        } else for (const row of rows) {
+          const before = clone(row);
+          Object.assign(row, patch);
+          if (auditUpdates) {
+            row.updated_at = new Date().toISOString();
+            (db.accountbook_transaction_audit ||= []).push({
+              id: `audit-update-${db.accountbook_transaction_audit.length + 1}`, transaction_id: row.id, household_id: row.household_id,
+              actor_user_id: data?.p_actor_user_id ?? null, actor_kind: String(data?.p_actor_kind ?? "user").slice(0, 30), action: "update",
+              before_value: before, after_value: clone(row), created_at: new Date().toISOString(),
+            });
+          }
+        }
+        return new Response(JSON.stringify({ processed: ids.length, deleted: deleting }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (rpcName === "accountbook_delete_transaction_v227") {
         const transactionId = String(data?.p_transaction_id || "");
         const householdId = String(data?.p_household_id || "");

@@ -871,8 +871,11 @@ await section("D-20", async () => {
     eq(names.join(","), "Bin,민수(나간 구성원),지영(나간 구성원)", "D-20 완료 이력에도 나간 사람을 구분된 이름으로 저장한다");
 
     // 사용자 이름을 알 수 없으면 번호로 구분한다.
+    // V22.9.173: 위에서 완료한 기록은 ‘정산 완료’ 라 계산에서 빠진다 — 정산 완료한 기록까지 넣어 보는 화면(settled=all)에서 이름을 본다.
     for (const user of fx.db.users) if (["user-ms", "user-jy"].includes(user.id)) user.nickname = "";
-    const numbered = settlementPart((await page(fx, q)).html);
+    const settledOut = settlementPart((await page(fx, q)).html);
+    ok(!settledOut.includes("이전 구성원") && !settledOut.includes("나간 구성원"), `D-20 완료한 기록만 남은 달의 정산에는 나간 사람이 없다 (${settledOut.slice(0, 160)})`);
+    const numbered = settlementPart((await page(fx, `${q}&settled=all`)).html);
     ok(numbered.includes("이전 구성원 1") && numbered.includes("이전 구성원 2"), `D-20 이름을 모르는 나간 사람은 번호로 구분한다 (${numbered.slice(0, 220)})`);
   }));
 });

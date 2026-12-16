@@ -26,7 +26,7 @@ import { refundAdjustedStats } from "../domain/refund-links.js";
 import { loadRefundDeductions } from "../features/settlement-refund-links.js";
 import { fetchUserHouseholds } from "../data/users-household-create.js";
 import { shiftMonthString } from "../my/analysis-page.js";
-import { canManageMyHousehold } from "../my/access-control.js";
+import { canManageMyHousehold, householdChoiceLabelV229118 } from "../my/access-control.js";
 import {
   kakaoBudgetStatusParts, kakaoCategoryAskTextV229162, kakaoCategoryMonthDataV229162,
   kakaoCategoryUsageV229162,
@@ -126,10 +126,13 @@ import { supabase } from "../data/supabase-client.js";
 import {
   isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
   isJoinCancelCommand, isLinkCommand, isRecentCommand, isSettlementCommand, isSummaryCommand,
-  isUndoCommand, kakaoSettlementMonthGuideTextV229164, kakaoSettlementParts, parseGroupBindCommand,
-  parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
-  parseKakaoSettlementMonthV229164,
+  isUndoCommand, kakaoSettlementMonthGuideTextV229164, parseGroupBindCommand, parseJoinCode,
+  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164,
 } from "./simple-commands.js";
+import {
+  handleKakaoSettleBulkV229173, isKakaoSettleBulkCommandV229173, isKakaoSettleBulkOverEditV229173,
+  kakaoSettlementReplyV229173,
+} from "./settle-commands-v229173.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
 } from "../nlu/transaction-parser.js";
@@ -483,6 +486,8 @@ function isKakaoEditSessionBypassCommand(text = "") {
   // ‘내년’·‘금년’ 은 칸 이름 ‘내용’·‘금액’ 과 한 글자 차이라 오타 판정이 그 칸의 값으로 잡았다(‘혹시 내용을 … 바꾸는 건가요?’ 에 ‘네’ 하면 메모가
   // 바뀜). 칸 이름을 먼저 적은 말(‘내용 내년 1월 …’)은 해 말로 시작하지 않으므로 예전처럼 세션 값이다.
   if (isKakaoBudgetYearMonthCommand(t, { leading: true })) return true;
+  // V22.9.173: 지출자 한꺼번에 바꾸기·되돌리기와 그 확인 단추(‘바꾸기’·‘표시하기’)는 기록 하나를 고치는 창의 값이 아니다(‘지출자 준호로 바꿔줘’ 는 예전처럼 창의 값이다).
+  if (isKakaoSettleBulkOverEditV229173(text)) return true;
   if (!t || startsWithKakaoEditField(t) || /^\d+\s*번?$/.test(t)) return false;
   // V22.9.164 K8(AGY A5-3a): V22.9.162 분류 물음의 정확한 꼴(‘이번 달 외식’·‘외식 얼마 썼어’·‘식비 얼마 남았어’ — parseKakaoCategoryAskV229162)은 세션 값이
   // 아니다. 예전에는 열린 수정 창이 ‘혹시 내용을 '이번 달 외식'으로 바꾸는 건가요?’ 로 받아 ‘네’ 하면 메모가 바뀌었다. 칸 이름으로 시작한 말(‘내용 이번 달 외식’)은
@@ -864,7 +869,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.126 FC-11: ‘수정 01번 내용 자동차보험’ 처럼 고치기 명령으로 읽히는 말은 값의 낱말(자동차보험·홈페이지·개인정보 …)로 공개 안내를 내지 않고 고치기로 보낸다.
   const bypassPublic = roomRestartCommand || !!separatePurchaseCommand || editLikeUtterance || isKakaoStartCommand(utterance) || isHelpCommand(utterance) || isCommandMenuCommand(utterance) ||
     isKakaoCreateFlowCommand(utterance) || isKakaoJoinFlowCommand(utterance) || isKakaoBudgetSetupCommand(utterance) ||
-    isKakaoMemberAliasCommand(utterance) || !!parseKakaoSummaryRange(utterance) || !!parseKakaoMemberPolicyCommand(utterance);
+    isKakaoMemberAliasCommand(utterance) || !!parseKakaoSummaryRange(utterance) || !!parseKakaoMemberPolicyCommand(utterance) ||
+    isKakaoSettleBulkCommandV229173(utterance); // V22.9.173: ‘이번 달 민지 기록 모두 … 수정해줘’ 가 수정 가이드로 끝나지 않게
   const earlyReply = strongTransactionInput || bypassPublic ? "" : kakaoPublicCommandReply(utterance, origin, env);
   const seedChatFirst = !botGroupKey && trustedIdentity;
   const groupFirstRecord = !!botGroupKey && trustedIdentity && firstRecordInput && getExplicitKakaoBotGroupKey(payload) === botGroupKey;
@@ -1509,6 +1515,13 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
 
   // V22.9.43: 구성원 권한(기록만/기록·수정) 보기·바꾸기. 바꾸기는 소유자만 한다(kakaoMemberPolicyReply).
   if (separatePurchaseCommand) return handleKakaoSeparatePurchase(env, {command:separatePurchaseCommand,household,user,kakaoUserKey,payload});
+  // V22.9.173: 정산 완료로 표시하기·미정산 내역·지출자 한꺼번에 바꾸기·되돌리기와 그 확인(settle-commands-v229173.js). 그 꼴이 아니면 null — 아래는 예전 길이다.
+  // 이름에 수가 든 말(‘카카오사용자 1 지출 모두 …’)이 ‘1원’ 기록으로 읽히기 전에 본다(금액이 든 말은 이 명령이 받지 않는다).
+  const settleBulkReply = await handleKakaoSettleBulkV229173(env, {
+    utterance, payload, user, household, role: accessRole, state: activeFlowBeforeRouting, usage,
+    householdLabel: !botGroupKey && activeHouseholds.length > 1 ? householdChoiceLabelV229118(household, activeHouseholds) || household.name || "" : "",
+  });
+  if (settleBulkReply) return settleBulkReply;
   const memberPolicyCommand = strongTransactionInput ? null : parseKakaoMemberPolicyCommand(utterance);
   if (memberPolicyCommand) return kakaoText(await kakaoMemberPolicyReply(env, { household, user, role: accessRole, command: memberPolicyCommand }));
 
@@ -1630,8 +1643,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
       markKakaoNluOutcomeV229148(env, "flow_question", guide);
       return kakaoText(guide);
     }
-    const settlement = await kakaoSettlementParts(env, household, { month: settlementMonth?.month || "" });
-    return settlement.empty ? kakaoNextStepReply(settlement.text, payload) : kakaoText(settlement.text);
+    // V22.9.173: 정산 완료로 표시한 기록은 빼고 계산하고, 소유자·관리자에게는 그 달을 정산 완료로 표시하는 단추를 단다.
+    return kakaoSettlementReplyV229173(env, household, { month: settlementMonth?.month || "", canManage: canManageMyHousehold(accessRole), payload });
   }
 
   const summaryRange = parseKakaoSummaryRange(utterance);
