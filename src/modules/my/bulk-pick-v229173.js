@@ -118,7 +118,8 @@ function bulkPickMonthLabelV229173(month = "") {
   return month.slice(0, 4) === currentMonthKst().slice(0, 4) ? label : `${Number(month.slice(0, 4))}년 ${label}`;
 }
 
-const BULK_PICK_RESULT_V229173 = Object.freeze({
+// 함수로 둔다: 파일을 따로 불러올 때(검사) 다른 모듈의 상수(BULK_LIMIT)가 아직 준비되지 않았을 수 있다(서로 가져오는 모듈 — 한 파일 번들에서는 차례가 정해져 있다).
+const bulkPickResultsV229173 = () => new Map(Object.entries({
   same: ["ok", "고른 기록은 이미 그렇게 돼 있어요. 새로 바뀐 것은 없어요."],
   none: ["bad", "바꿀 기록을 먼저 골라 주세요."],
   to: ["bad", "누구로 바꿀지 먼저 골라 주세요."],
@@ -128,7 +129,7 @@ const BULK_PICK_RESULT_V229173 = Object.freeze({
   unknown: ["bad", "저장 결과를 확인하지 못했어요. 아래 목록에서 바뀌었는지 먼저 확인해 주세요."],
   failed: ["bad", "저장하지 못했어요. 기록은 그대로예요. 잠시 뒤 다시 눌러 주세요."],
   undo_none: ["bad", "되돌릴 것이 없어요. 이미 되돌렸거나 7일이 지났어요."],
-});
+}));
 
 // 무엇을 했는지 한 문장. 되돌리기 줄(undo)이 있으면 그 값으로, 없으면 건수만 말한다.
 function bulkPickDoneTextV229173(kind = "", { count = 0, total = null, month = "", toName = "" } = {}) {
@@ -153,7 +154,7 @@ function bulkPickNoticeV229173({ params, undo = null, names = {}, hidden = "" } 
   if (["settle", "clear", "payer"].includes(code) && number("n")) return `${note("ok", `<p><b>${escapeHtml(bulkPickDoneTextV229173(code, { count: number("n") }))}</b></p>`)}${last}`;
   if (code === "undone") return note("ok", `<p><b>${number("n") ? `${numberWithCommas(number("n"))}건을 되돌렸어요.` : "되돌릴 기록이 없어요."}</b>${number("s") ? `<span>그 뒤에 따로 바뀌었거나 되돌릴 수 없는 ${numberWithCommas(number("s"))}건은 그대로예요.</span>` : ""}</p>`);
   if (code === "undo_part") return `${note("bad", `<p><b>${numberWithCommas(number("n"))}건만 되돌렸어요.</b><span>${numberWithCommas(number("s"))}건은 저장하지 못해 아직 그대로예요. 잠시 뒤 되돌리기를 다시 눌러 주세요.</span></p>`)}${last}`;
-  const known = BULK_PICK_RESULT_V229173[code];
+  const known = bulkPickResultsV229173().get(code);
   return `${known ? note(known[0], `<p><b>${escapeHtml(known[1])}</b></p>`) : ""}${last}`;
 }
 

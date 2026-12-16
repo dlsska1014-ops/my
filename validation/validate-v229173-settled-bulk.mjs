@@ -16,9 +16,11 @@
 //  D-1 가계부를 지우면 이 판이 더한 두 줄(표시·되돌리기)도 지운다. 같은 앞머리의 다른 가계부 줄은 남는다.
 //  C-1 V171:F-27 웹 기록 칸의 분류 제안에 내 분류 이름(홈·날짜 시트·수정 화면·충돌 안내), V171:F-28 ‘분류로 보기’ 의 ‘$$’·‘$&’.
 //  Q-1 DB 호출 수: 홈 9·거래 내역 9·고르기 9(설정 조회 한 번에 얹는다)·날짜 시트 5·수정 화면 6.
+//  G-1 안내 글: /group-accountbook·/faq·/kakao-commands 에 적은 말을 이름만 바꿔 그대로 보내면 적은 대로 움직인다(되묻기·단추 이름·500건·7일·화면 이름).
 // 메모리 픽스처(validation/qa-fixture.mjs)와 실제 요청(app.fetch)으로만 보며 네트워크를 쓰지 않는다. 사람 이름·금액은 모두 지어낸 것이다.
 // 실행: node validation/validate-v229173-settled-bulk.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import app, { kakaoGroupLinkItemSettingsKey } from "../src/index.js";
+import { BULK_LIMIT_V229173 } from "../src/modules/features/settled-marks-v229173.js";
 import { BASE, failure, fixture, formFields, intercept, page, post, putSetting, settingValue, withClock } from "./lib-audit-v22934.mjs";
 
 const ABSENT = process.env.AB_QA_CATEGORIES_ABSENT === "1";
@@ -458,6 +460,12 @@ await scene("W-2 저장 실패·되돌리기가 중간에 실패", async (fx) =>
   has(strip((await page(fx, nothing.location)).html), ["되돌릴 기록이 없어요.", "그 뒤에 따로 바뀌었거나 되돌릴 수 없는 1건은 그대로예요."], "W-2 되돌릴 것이 없으면 없다고 한다");
 });
 
+await scene("W-2 모르는 결과 값", async (fx) => {
+  const plain = strip((await page(fx, pickPath())).html);
+  for (const code of ["constructor", "__proto__", "toString", "nope"]) eq(strip((await page(fx, pickPath(`&bulk=${code}`))).html), plain, `W-2 주소의 모르는 결과 값(${code})은 아무 안내도 만들지 않는다`);
+  has((await page(fx, pickPath("&bulk=limit"))).html, `한 번에 ${BULK_LIMIT_V229173}건까지 바꿀 수 있어요.`, "W-2 아는 결과 값");
+});
+
 // ── W-3 ─────────────────────────────────────────────────────────────
 await scene("W-3 정산 화면", async (fx) => {
   const path = `/settlement-summary?month=${MONTH}&household_id=${HOME}`;
@@ -555,6 +563,34 @@ await scene("C-1 분류 제안과 분류로 보기", async (fx) => {
   // 충돌 안내(409)의 수정 폼도 같은 제안을 쓴다.
   const conflict = await post(fx, "/admin/update", { id: "m04", household_id: HOME, month: MONTH, amount: "5000", category: "카페/간식", memo: "커피", payment_method: "국민카드", type: "expense", transaction_date: "2026-12-05", orig_amount: "4400", orig_category: "카페/간식", orig_memo: "커피", orig_payment_method: "국민카드", orig_type: "expense", orig_transaction_date: "2026-12-05", return_to: TAB });
   ok(conflict.status === 409 && JSON.stringify(suggested(conflict.text)) === JSON.stringify(want), `C-1 충돌 안내의 분류 제안(${conflict.status} ${suggested(conflict.text)})`);
+});
+
+// ── G-1 ─────────────────────────────────────────────────────────────
+await scene("G-1 안내 글", async (fx) => {
+  const visible = async (path) => strip((await page(fx, path, { cookie: "" })).html);
+  const group = await visible("/group-accountbook"), faq = await visible("/faq"), commands = await visible("/kakao-commands");
+  const SETTLE = "이번 달 정산 완료", OPEN = "미정산 내역", PAYER = "이번 달 민지 지출을 모두 준호 지출로 바꿔줘";
+  has(group, ["계산에 든 지출이 ‘정산 완료’로 표시되어 다음 정산부터 빠집니다", `‘${SETTLE}’라고 보내도 됩니다. 봇이 건수와 합계를 보이며 되묻고, ‘표시하기’를 눌러야 표시합니다`, `‘${OPEN}’으로 봅니다`, `‘${PAYER}’처럼 보내거나 웹 거래 내역의 ‘여러 건 고르기’에서 한꺼번에 바꿉니다`], "G-1 /group-accountbook");
+  has(faq, ["정산한 지출과 아직 안 한 지출을 구분할 수 있나요?", "웹 거래 내역에서 ‘미정산’과 ‘정산 완료’로 나눠 볼 수 있고", `‘${SETTLE}’라고 보내 건수와 합계를 확인한 뒤 ‘표시하기’를 누릅니다`, "7일 안에 되돌릴 수 있습니다", "여러 기록의 지출자를 한꺼번에 바꿀 수 있나요?", `‘${PAYER}’처럼 보냅니다`, "되묻고 ‘바꾸기’를 눌러야 바꿉니다", `한 번에 ${BULK_LIMIT_V229173}건까지`], "G-1 /faq");
+  has(commands, [`${SETTLE} `, `${PAYER} `, "(소유자·관리자)"], "G-1 /kakao-commands");
+  hasNot(`${group} ${faq}`, ["가상 구성원", "무료"], "G-1 안내 글");
+  // 글에 적은 말을 그대로 보낸다(이름만 이 가계부의 이름으로).
+  const before = spenders(fx);
+  const payer = await say(fx, PAYER.replace("민지", "지수").replace("준호", "도윤"));
+  has(payer.text, ["지수", "도윤", "5건", "274,000원"], "G-1 지출자 바꾸기는 건수와 합계를 보인다");
+  eq([payer.names[0], payer.names.at(-1), spenders(fx) === before], ["바꾸기", "취소", true], "G-1 [바꾸기] 를 눌러야 바뀐다");
+  const open = await say(fx, OPEN);
+  has(open.text, ["8건", "390,000원"], "G-1 미정산 내역");
+  const settle = await say(fx, SETTLE);
+  has(settle.text, ["8건", "390,000원"], "G-1 정산 완료는 건수와 합계를 보인다");
+  eq([settle.names, marked(fx)], [["표시하기", "취소"], []], "G-1 [표시하기] 를 눌러야 표시된다");
+  has((await say(fx, "표시하기")).text, ["정산 완료로 표시했어요", "7일 안에 되돌릴 수 있어요"], "G-1 표시한 답");
+  eq(marked(fx), ids(), "G-1 이 달 지출에 표시된다");
+  // 화면 이름: 거래 내역의 [여러 건 고르기]·칩, 고르기 화면의 단추.
+  const tab = await page(fx, TAB);
+  ok(strip(tab.html).includes("여러 건 고르기") && chips(tab.html).some((chip) => chip.startsWith("정산 완료")), "G-1 거래 내역에 ‘여러 건 고르기’ 와 ‘정산 완료’ 칩이 있다");
+  fx.db.transactions.push(txRow("m09", BIN, "2026-12-15", 7000, "식비", "빵", "현금"));
+  has(strip((await page(fx, pickPath())).html), ["지출자 바꾸기", "정산 완료 표시"], "G-1 고르기 화면의 단추 이름");
 });
 
 if (failures.length) {
