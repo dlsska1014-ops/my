@@ -2,7 +2,7 @@
 import { nluOpsConfig } from "../runtime/ops-telemetry.js";
 import {
   BUSINESS_FOOTER_INFO, POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146,
-  POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS, REAL_SCREENS_COPY_DATE_V229146, adSlotMarkup,
+  POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS, SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup,
   adsHeadMarkup, adsHeaders, adsPolicyLinks, adsPolicyNetwork, adsPolicyText,
   adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName, kakaoLoginButtonHtml,
   policyDateLabel, publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl,
@@ -31,7 +31,6 @@ import {
 import { headOnlyResponse, htmlResponse } from "../runtime/http.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { inspectKakaoLoginConfig } from "../auth/user-session.js";
-import { fetchPublicSupporterNames } from "../my/supporters.js";
 import { renderReportTopRows } from "../my/reports-premium.js";
 import { budgetSummary } from "../domain/budgets.js";
 import { homeV2PaceModelV229150 } from "../my/home-v2-model-v229150.js";
@@ -60,7 +59,7 @@ function publicPolicyPurposeNoticeV229146() {
   return `${policyDateLabel(POLICY_PURPOSE_REVISION_DATE_V229146)}부터 처리 목적(1절)에 ‘개인을 알아볼 수 없게 집계한 이용 통계를 서비스 안내 글에 공개’를 더합니다(자세한 내용은 2절). 이용 목적이 늘어나는 변경이라 12절에 따라 시행 30일 전부터 알리며, 그 전에는 이 목적으로 통계를 공개하지 않습니다. 이용자가 보낸 문장이나 이름, 한 건 한 건의 금액은 공개하지 않습니다.`;
 }
 
-function publicPageCatalog(env = {}, url = null, extra = {}) {
+function publicPageCatalog(env = {}, url = null) {
   // V22.9.92: 카카오 애드핏으로 광고를 내는 서버(adsPolicyNetwork 가 "adfit")에서는 개인정보처리방침·쿠키 안내의 광고 절을
   // 카카오 기준 문장과 링크로 바꾼다(Google 안내·지역별 동의 절은 Google 광고에만 맞는 말이라 뺀다). 그 밖(심사 모드·AdSense)은 지금 그대로다.
   const adfit = adsPolicyNetwork(env) === "adfit";
@@ -69,6 +68,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
   // V22.9.121: 후원 확인 때 받아 온 정보(회원 번호 = my/member-code.js·보낸 분 이름·보낸 날짜)와 후원자 표시 기간·공개 명단 이름을 6절 표 ‘후원(원하는
   // 분만)’ 줄로, 후원자 포인트 색 쿠키 ab_sp 를 쿠키 목록에 적고, 12절에 그 개정의 성격(새로 받는 항목이 아니라 더 자세히 적은 것) 한 문단을 더했다.
   // V22.9.118 의 12절 설명 문단은 그대로 둔다.
+  // V22.9.173: 후원자 배지·포인트 색·공개 명단을 없애 6절 후원 줄에서 명단 이름을, 쿠키 목록에서 ab_sp 를 빼고 12절에 그 개정 한 문단을 더했다.
+  // 항목이 줄어드는 변경이라 알린 날부터다. 배포가 밀려도 틀린 날짜가 남지 않게 문단에는 날짜를 적지 않고, 이 쪽 수정일(글을 고친 날)만 올린다.
   // 항목은 코드로 확인한 것만 적는다. Supabase 리전은 V22.9.95 배포 전에 운영 프로젝트 DB 호스트(db.<ref>.supabase.co)의 주소를 AWS 공식 IP 범위와
   // 대조해 ap-southeast-2(호주 시드니)로 확인했다(E-19). 2026-11-05 19:09 KST 에 운영 DB 를 서울 프로젝트(ref jqzmpzdqvmzkxznnylkp, AWS ap-northeast-2)로
   // 옮겼으므로(docs/deployments/V22_9_102_2026_11_05.md 의 서울 전환 절) V22.9.103 부터 아래 리전 문구는 서울이다. 개정은 공고일에 알리고
@@ -101,10 +102,10 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
           ["카카오톡 챗봇", "카카오가 보내는 챗봇 사용자 식별키(botUserKey 등), 단톡방 식별키(botGroupKey), 보낸 문장 원문", "챗봇에 문장을 보낼 때", "회원 이용 기간. 문장 원문은 그 문장으로 저장한 거래와 함께 보관합니다."],
           ["가계부 데이터", "수입·지출 내역(금액·날짜·분류·결제수단·메모), 예산, 정기 규칙, 가계부 이름, 참여자와 권한, 초대코드, 설정값", "사용자가 입력하거나 설정할 때", "가계부를 영구 삭제할 때까지"],
           ["거래 변경 이력", "고치거나 지운 거래의 바뀌기 전·후 내용, 변경한 사용자, 변경 시각", "거래를 고치거나 지울 때", "최대 180일"],
-          ["후원(원하는 분만)", "후원자 표시 기간, 확인 메모(보낸 분 이름·보낸 날짜처럼 후원 확인에 쓴 내용), 공개 명단에 올릴 이름(원하는 분만)", "후원 사실을 메일이나 오픈채팅으로 알려 주실 때(보낸 분 이름·보낸 날짜·회원 번호로 확인하고, 후원자 표시와 공개 명단에만 씁니다)", "후원자 표시를 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다."],
+          ["후원(원하는 분만)", "후원을 확인한 계정의 확인 기록(시작일·끝나는 날, 보낸 분 이름·보낸 날짜처럼 확인에 쓴 메모)", "후원 사실을 메일이나 오픈채팅으로 알려 주실 때(후원 확인과 그 문의에 답하는 데만 씁니다)", "확인 기록을 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다."],
           ["접속·보안 기록", "IP 주소, 브라우저 정보(User-Agent), 요청 경로와 시각", "서비스에 접속할 때 자동으로 생성", "요청 횟수 제한에 쓰는 값은 서버 인스턴스 메모리에만 잠시 두고 저장하지 않습니다. 로그인·가입 시도 제한에는 IP 주소 등을 복원할 수 없게 변환한 값과 시도 횟수만 데이터베이스에 저장하고, 로그인에 성공하면 그 기록을 지웁니다."],
           ["쿠키", "아래 쿠키 목록", "로그인·본인 확인·가계부 선택 때", "아래 쿠키 목록"],
-        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일(카카오톡 단톡방 단추로 연 방 전용 보기는 12시간)", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일","kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
+        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일(카카오톡 단톡방 단추로 연 방 전용 보기는 12시간)", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
         { title: "7. 개인정보 보호책임자", paragraphs: [`개인정보 처리 업무를 총괄하고 이용자의 불만 처리와 피해 구제를 맡는 개인정보 보호책임자는 다음과 같습니다. 성명 ${BUSINESS_FOOTER_INFO.representative}(대표), 이메일 ${supportEmail}.`, "개인정보의 열람·정정·삭제·처리정지 요구와 개인정보 관련 문의는 위 이메일로 보내 주세요. 본인임을 확인한 뒤 처리하며, 요구를 받은 날부터 10일 안에 결과를 알립니다. 그 안에 처리하기 어려우면 이유와 처리할 날짜를 알립니다. 이메일에 계정 비밀번호나 연결 코드는 적지 마세요."], links: [["개인정보 보호책임자에게 이메일 보내기", `mailto:${supportEmail}`]] },
         { title: "8. 개인정보 처리 위탁과 국외 이전", paragraphs: ["말해가계부는 서비스를 제공하려고 아래 사업자에게 개인정보 처리 업무를 맡깁니다. 미국 법인에 맡기는 처리는 개인정보의 국외 이전에 해당하며, 서비스 제공 계약을 이행하는 데 필요한 처리 위탁과 보관이므로 이 방침에 알리고 이전합니다. 맡긴 업무 밖으로 개인정보를 쓰지 않도록 관리합니다."], table: { caption: "개인정보 처리 위탁과 국외 이전", headers: ["받는 자(국가)", "맡기는 업무", "이전되는 항목", "이전 시점과 방법", "보유·이용 기간"], rows: [
           ["Cloudflare, Inc.(미국)", "서비스 실행(Workers), 네트워크 전송과 보안, 문의 메일(admin@malhaebook.com) 전달(Email Routing)", "서비스를 이용하며 주고받는 정보(접속 기록 포함), 문의 메일의 내용과 보낸 주소", "이용할 때마다 암호화 통신(HTTPS)으로 전송. 문의 메일은 보낼 때 전달", "위탁 계약이 끝날 때까지(Cloudflare 개인정보처리방침에 따름)"],
@@ -117,7 +118,7 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
         { title: "9. 만 14세 미만 아동의 개인정보", paragraphs: ["만 14세 미만 아동도 말해가계부를 쓸 수 있습니다. 가계부 기록과 로그인처럼 서비스를 쓰는 데 꼭 필요한 개인정보만 처리합니다. 이 처리는 서비스 이용 계약을 지키는 데 필요한 처리(개인정보 보호법 제15조제1항제4호)라서 따로 동의를 받지 않습니다.", "만 14세 미만 아동의 개인정보로는 꼭 필요하지 않은 정보를 모으거나 이름을 공개하는 일처럼 동의를 받아야 하는 처리를 하지 않습니다. 그런 처리가 필요하면 그 처리에서만 나이를 확인하고 법정대리인(부모 등 보호자)의 동의를 받습니다.", "아동에게 알리는 내용은 알기 쉬운 말로 씁니다(개인정보 보호법 제22조의2제3항).", "법정대리인은 아동의 개인정보를 보거나, 고치거나, 지우거나, 처리를 멈추라고 요청할 수 있습니다. 7절의 개인정보 보호책임자 이메일로 요청하면 법정대리인인지 확인한 뒤 지체 없이 처리합니다."] },
         { title: "10. 개인정보의 파기 절차와 방법", paragraphs: ["보유기간이 끝나거나 처리 목적을 이룬 개인정보는 지체 없이 파기합니다. 다른 법령에 따라 보존해야 하면 다른 정보와 분리해 그 기간 동안만 보관합니다.", "파기 절차: 파기할 개인정보를 정하고 개인정보 보호책임자의 확인을 거쳐 파기합니다. 파기 방법: 전자 파일은 복구할 수 없도록 데이터베이스에서 삭제합니다. 개인정보를 종이로 출력해 두지 않으며, 출력한 것이 있으면 분쇄하거나 소각합니다.", "거래 변경 이력(고치거나 지운 거래의 바뀌기 전 내용)은 실행 취소와 복구를 위해 보관하며, 180일이 지나면 자동으로 삭제합니다.", "사용자가 내려받은 백업 파일은 사용자 기기에 저장되므로 사용자가 직접 지워야 합니다. 장애에 대비해 데이터베이스 사본을 만드는 경우 운영자만 접근하게 하고, 원본에서 지운 정보는 사본의 보관 기간이 끝날 때 함께 지웁니다."] },
         { title: "11. 권익침해 구제 방법", paragraphs: ["개인정보 침해에 대한 신고나 상담이 필요하면 아래 기관에 문의할 수 있습니다."], bullets: ["개인정보침해신고센터(한국인터넷진흥원): privacy.kisa.or.kr, 국번 없이 118", "개인정보분쟁조정위원회: www.kopico.go.kr, 1833-6972", "대검찰청 사이버수사과: www.spo.go.kr, 국번 없이 1301", "경찰청 사이버수사국: ecrm.police.go.kr, 국번 없이 182"] },
-        { title: "12. 개인정보처리방침의 변경", paragraphs: ["이 방침을 바꾸면 시행 7일 전부터 서비스 화면에 알립니다. 수집 항목이나 이용 목적이 늘어나는 것처럼 이용자 권리에 중요한 변경은 시행 30일 전부터 알립니다. 동의 절차나 보호 조치를 더하거나 처리 내용을 더 자세히 적는 것처럼 이용자에게 불리하지 않은 변경은 알린 날부터 적용할 수 있습니다.", POLICY_NOTICE_DATE === POLICY_REVISION_DATE ? `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 같은 날부터 시행합니다. 이번 개정은 단톡방에서 기록뿐 아니라 조회나 설명서 보기로 봇을 불러도 그 방의 공동 가계부를 준비하는 지금의 동작에 맞춰 1절의 단톡방 연결키 설명을 고치고, 이용약관·개인정보처리방침 안내를 단톡방의 설명서 첫 화면과 봇만 불렀을 때의 인사(인사에는 이용약관 안내만)에 늘 두고 카카오톡 챗봇을 처음 쓸 때의 답(1:1 첫 기록으로 개인 가계부를 준비하는 답, 단톡방 가계부를 준비하거나 그 가계부에 들어가는 답)에도 붙인 것이어서, 처리하는 개인정보 항목과 목적이 그대로인 이용자에게 불리하지 않은 변경입니다. 다만 처음 쓸 때의 답이 늦어지는 등 일부 답에는 안내가 붙지 않을 수 있습니다. 같은 날 개정에는 후원 확인 방법도 들어 있습니다. 후원을 확인할 때 로그인 이름 대신 ‘내 계정·보안’ 에 보이는 회원 번호를 받도록 하면서 회원 번호와 그 번호가 가리키는 계정을 6절 표에 더하고, 후원 확인 때 받는 정보와 보관 기간을 6절 표에 적고, 후원자 포인트 색 쿠키(ab_sp)를 쿠키 목록에 더했습니다. 회원 번호는 계정마다 이미 있는 내부 식별값으로 만든 번호이고 이용자에게서 새로 받는 정보가 없으며 쓰는 곳도 후원 확인과 문의뿐이어서, 이것도 이용자에게 불리하지 않은 변경입니다.` : `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 ${policyDateLabel(POLICY_REVISION_DATE)}부터 시행합니다.`, `${policyDateLabel(POLICY_PURPOSE_REVISION_DATE_V229146)}에 시행하는 개정은 처리 목적(1절)에 집계한 이용 통계를 서비스 안내 글에 공개하는 목적을 더하고 그 내용을 2절에 적은 것입니다. 이용 목적이 늘어나는 변경이라 시행 30일 전부터 이 방침 맨 위에 알리고, 시행 전에는 이 목적으로 통계를 공개하지 않습니다. 처리하는 항목과 보유기간은 그대로입니다.`] },
+        { title: "12. 개인정보처리방침의 변경", paragraphs: ["이 방침을 바꾸면 시행 7일 전부터 서비스 화면에 알립니다. 수집 항목이나 이용 목적이 늘어나는 것처럼 이용자 권리에 중요한 변경은 시행 30일 전부터 알립니다. 동의 절차나 보호 조치를 더하거나 처리 내용을 더 자세히 적는 것처럼 이용자에게 불리하지 않은 변경은 알린 날부터 적용할 수 있습니다.", POLICY_NOTICE_DATE === POLICY_REVISION_DATE ? `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 같은 날부터 시행합니다. 이번 개정은 단톡방에서 기록뿐 아니라 조회나 설명서 보기로 봇을 불러도 그 방의 공동 가계부를 준비하는 지금의 동작에 맞춰 1절의 단톡방 연결키 설명을 고치고, 이용약관·개인정보처리방침 안내를 단톡방의 설명서 첫 화면과 봇만 불렀을 때의 인사(인사에는 이용약관 안내만)에 늘 두고 카카오톡 챗봇을 처음 쓸 때의 답(1:1 첫 기록으로 개인 가계부를 준비하는 답, 단톡방 가계부를 준비하거나 그 가계부에 들어가는 답)에도 붙인 것이어서, 처리하는 개인정보 항목과 목적이 그대로인 이용자에게 불리하지 않은 변경입니다. 다만 처음 쓸 때의 답이 늦어지는 등 일부 답에는 안내가 붙지 않을 수 있습니다. 같은 날 개정에는 후원 확인 방법도 들어 있습니다. 후원을 확인할 때 로그인 이름 대신 ‘내 계정·보안’ 에 보이는 회원 번호를 받도록 하면서 회원 번호와 그 번호가 가리키는 계정을 6절 표에 더하고, 후원 확인 때 받는 정보와 보관 기간을 6절 표에 적고, 후원자 포인트 색 쿠키(ab_sp)를 쿠키 목록에 더했습니다. 회원 번호는 계정마다 이미 있는 내부 식별값으로 만든 번호이고 이용자에게서 새로 받는 정보가 없으며 쓰는 곳도 후원 확인과 문의뿐이어서, 이것도 이용자에게 불리하지 않은 변경입니다.` : `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 ${policyDateLabel(POLICY_REVISION_DATE)}부터 시행합니다.`, "후원자 배지와 포인트 색, 공개 명단을 없앴습니다. 이에 맞춰 6절 표의 후원 줄에서 공개 명단에 올릴 이름을 빼고 확인 기록을 후원 확인과 그 문의에만 쓴다고 고쳤으며, 쿠키 목록에서 후원자 포인트 색 쿠키를 뺐습니다. 처리하는 항목과 쓰는 곳이 줄어드는 변경이라 이용자에게 불리하지 않으며, 알린 날부터 적용합니다.", `${policyDateLabel(POLICY_PURPOSE_REVISION_DATE_V229146)}에 시행하는 개정은 처리 목적(1절)에 집계한 이용 통계를 서비스 안내 글에 공개하는 목적을 더하고 그 내용을 2절에 적은 것입니다. 이용 목적이 늘어나는 변경이라 시행 30일 전부터 이 방침 맨 위에 알리고, 시행 전에는 이 목적으로 통계를 공개하지 않습니다. 처리하는 항목과 보유기간은 그대로입니다.`] },
         { title: "13. 안전성 확보 조치", bullets: ["가계부별 권한 확인", "HTTPS 통신", "관리자 경로와 사용자 경로 분리", "중복 요청 방지", "민감 문자열 마스킹", "백업·복구 전 확인 절차"] },
       ],
     },
@@ -163,7 +164,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
   }
   // V22.9.95 R-9: 이번 판에 고친 방침·약관은 수정일이 개정 공고일(화면에 올린 날)이다(쿠키 안내는 그대로).
   // V22.9.146 B5: 방침은 이용 목적 추가 개정을 알리는 문단·알림 상자를 더해 수정일이 그 글을 고친 날이다(약관은 그대로).
-  catalog.privacy.updated = REAL_SCREENS_COPY_DATE_V229146;
+  // V22.9.173: 후원 줄·쿠키 목록·12절을 고쳐 수정일을 그날로 옮겼다.
+  catalog.privacy.updated = SUPPORT_REWARDS_REMOVED_DATE_V229173;
   // V22.9.142 E4: 쿠키 안내는 ‘방문 측정’ 절을 더해 수정일이 2026-11-24 다(방침·약관 날짜는 그대로).
   catalog.cookies.updated = "2026-11-24";
   catalog.terms.updated = POLICY_NOTICE_DATE;
@@ -182,8 +184,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
   catalog.articles = publicArticlesHubPage(articleIndex);
   const siteMapArticles = safeArray(catalog["site-map"]?.sections).find((section) => section.title === "생활비 가이드 글");
   if (siteMapArticles) siteMapArticles.links = publicArticleSiteMapLinks(articleIndex);
-  // V22.9.95 후원: 후원 안내(/support). 명단은 handlePublicContentPage 가 GET 때만 읽어 extra.supporters 로 넘긴다.
-  catalog.support = publicSupportPageV22995(env, safeArray(extra?.supporters));
+  // V22.9.95 후원: 후원 안내(/support). V22.9.173: 공개 명단을 없애 DB 를 읽지 않는다.
+  catalog.support = publicSupportPageV22995(env);
   return catalog;
 }
 
@@ -485,8 +487,8 @@ function publicOgImageMeta(origin) {
   return `<meta property="og:image" content="${escapeHtml(`${origin}${AB_OG_IMAGE_PATH}`)}"/><meta property="og:image:type" content="image/png"/><meta property="og:image:width" content="${AB_OG_IMAGE_WIDTH}"/><meta property="og:image:height" content="${AB_OG_IMAGE_HEIGHT}"/><meta property="og:image:alt" content="${escapeHtml(AB_OG_IMAGE_ALT)}"/><meta name="twitter:card" content="summary_large_image"/>`;
 }
 
-function renderPublicContentPage(env = {}, url = null, key = "home", extra = {}) {
-  const catalog = publicPageCatalog(env, url, extra);
+function renderPublicContentPage(env = {}, url = null, key = "home") {
+  const catalog = publicPageCatalog(env, url);
   const page = Object.hasOwn(catalog, key) ? catalog[key] : catalog.home;
   const origin = publicBaseUrl(env, url);
   const canonical = `${origin}${key === "home" ? "/" : `/${key}`}`;
@@ -543,11 +545,9 @@ function publicContentAdKey(key = "home") {
 }
 
 async function handlePublicContentPage(request, env, url, key = "home") {
-  // V22.9.95 후원: /support 는 후원자 명단(이름을 올려도 된다고 한 분)을 GET 때 한 번 읽는다. 읽지 못하면 명단 절을 뺀다. HEAD 는 읽지 않는다.
-  const extra = key === "support" && request.method === "GET" ? { supporters: await fetchPublicSupporterNames(env) } : {};
   // V22.9.97 후원 지표: /support 에는 화면이 실제로 보일 때 방문 신호(POST /support/visit)를 보내는 작은 스크립트를 붙인다.
   // GET 응답에서는 세지 않는다(미리 렌더링 규칙과 GET 무변경 약속, public/support-page.js).
-  const html = renderPublicContentPage(env, url, key, extra);
+  const html = renderPublicContentPage(env, url, key);
   // V22.9.142 E4: 공개 안내·글 화면은 Cloudflare Web Analytics 스크립트를 CSP 에서 허용한다(site-config.js publicAnalyticsHeadersV229142).
   return htmlResponse(key === "support" ? withSupportVisitScriptV22997(html) : html, 200, publicAnalyticsHeadersV229142(adsHeaders(env, adsPublicRequestKeyV229106(env, url, publicContentAdKey(key)), { "cache-control": "public, max-age=300, stale-while-revalidate=600", "x-robots-tag": "index, follow" })));
 }

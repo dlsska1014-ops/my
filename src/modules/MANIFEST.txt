@@ -125,7 +125,6 @@ my/bulk-pick-v229173.js
 my/mobile-home.js
 admin/pc-analysis-calendar.js
 my/money-plan-home-layout.js
-my/supporter-accent.js
 my/merge-carry.js
 admin/budget-plan-render-v229151.js
 admin/budget-center-recurring.js

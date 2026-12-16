@@ -28,10 +28,6 @@ import { fetchUserById } from "../data/users-household-create.js";
 import {
   backupLoginKnown, householdSetupStatus, setupBandHtml, setupStatusCookie,
 } from "./setup-page.js";
-import {
-  activeSupporterFlag, supporterBadgeHtml, supporterHeadHtml, supporterHtmlAttr,
-  supporterSettingsKey,
-} from "./supporters.js";
 import { abEchoQuickRequestId } from "./backup-import.js";
 import { buildReportChallengeForHousehold, renderHomeChallenge } from "./report-challenge.js";
 import {
@@ -74,7 +70,6 @@ import {
   settledTabStateV229173, settledTypeOptionsV229173,
 } from "./bulk-pick-v229173.js";
 import { renderMonthlySeriesChart } from "../admin/pc-analysis-calendar.js";
-import { withSupporterAccentCookieV229121 } from "./supporter-accent.js";
 import { renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { withTermsNoticeBandV229114 } from "../auth/kakao-start-screen.js";
 import { addMonthsYm, householdStartYmd, percentChange } from "../domain/analytics.js";
@@ -179,7 +174,7 @@ function budgetReadFailedHomeCardsV229126(html, failed) {
   return failed ? html.replace('<b>미설정</b><div class="homeReportBars"></div><small>분류별 예산을 정하면 넘치는 항목을 미리 알려드려요</small>', '<b>확인 불가</b><div class="homeReportBars"></div><small>예산을 불러오지 못했어요</small>') : html;
 }
 
-function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, supporter = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "", settledTab = null, bulkPickHtml = "" }) {
+function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "", settledTab = null, bulkPickHtml = "" }) {
   // 8.4: 저장된 홈 구성이 없거나 깨졌으면 기본 순서다. 이 폴백이 정상 경로다.
   const homeLayout = normalizeHomeLayout(homeLayoutSetting);
   const roleLower = String(sessionRole || "").toLowerCase();
@@ -927,7 +922,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 찾는 중에 가리기를 바꾸면(html 의 data-ab-hide-amounts) 같은 검색어로 다시 거른다. 분류·결제수단·날짜로 좁히기는 위 필터 양식도 한다.
   // V22.9.97 홈 HTML 예산(35 KiB, validate-ui-perf-v22940): 후원 줄·사이드바 후원 링크를 더하기 전 여유가 32 B 뿐이었다. 맨 끝의 바이트 줄이기(빈 요소의
   // ‘/>’ 빼기)에 빈 option 의 끝 태그 빼기를 더한다 — HTML 규칙상 생략할 수 있는 태그라 브라우저가 만드는 DOM 은 같다(분류·결제수단 목록 75개 = 675 B).
-  return `<!doctype html><html lang="ko"${supporterHtmlAttr(!!supporter)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}${supporterHeadHtml({ viewer: !!supporter })}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1>${supporter ? supporterBadgeHtml() : ""}</div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1></div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
 ${entryBarHtml}
 ${homeRecapV2}
 ${homePairV2(homeWeekV2, homeUpV2 || homeReserveCard)}
@@ -1048,15 +1043,13 @@ async function handleMobileV8Page(request, env, url) {
   // V22.9.80 V76 M-7: 플래그가 켜진 홈은 연결한 환불 차감을 한 번 더 읽는다. 대신 홈 구성 줄을 아래 설정 조회에 합쳐 홈 조회 9회를 지킨다.
   const refundOn = !!selectedHousehold && refundLinksEnabled(env);
   const layoutKey = homeLayoutKey(selectedHousehold?.id || "", userId || "shared");
-  // V22.9.95 후원: 로그인한 사용자의 후원자 표시도 아래 설정 조회 한 번에 얹는다(홈 조회 9회 그대로). 관리자 세션은 읽지 않는다.
-  const homeSupporterKey = !adminOk && userId && !env?.__AB_ROOM_VIEW ? supporterSettingsKey(userId) : "";
   const trendMonthly = !!selectedHousehold && url.searchParams.get("tab") !== "transactions" && url.searchParams.get("trend") === "monthly";
   // V22.9.173: 거래 내역 탭이면 정산 완료 표시 줄(과 고르기 화면의 되돌리기 줄)을 같은 설정 조회 한 번에 얹어 읽는다.
   // V171:F-27: 기록할 수 있는 사람의 홈은 분류 목록 줄도 얹어, 기록 칸의 분류 제안에 ‘내 분류’ 이름이 든다.
   const categoryKey = canLoadWriteOptions ? categorySettingsKey(householdId) : "";
   const settledRequest = settledTabRequestV229173({ url, userId, household: selectedHousehold, month, roomView: !!env?.__AB_ROOM_VIEW });
   const homeSettingsPromise = selectedHousehold
-    ? fetchMobileHomeSettings(env, householdId, month, { includeReserve, includePayment: canLoadWriteOptions, includeMemberPolicy: !adminOk && String(selectedHousehold?.role || "").toLowerCase() === "member", extraKeys: [...(refundOn ? [layoutKey] : []), homeSupporterKey, categoryKey, ...(settledRequest?.keys || [])].filter(Boolean) })
+    ? fetchMobileHomeSettings(env, householdId, month, { includeReserve, includePayment: canLoadWriteOptions, includeMemberPolicy: !adminOk && String(selectedHousehold?.role || "").toLowerCase() === "member", extraKeys: [...(refundOn ? [layoutKey] : []), categoryKey, ...(settledRequest?.keys || [])].filter(Boolean) })
     : Promise.resolve({ aliases: {}, reservePlans: [], paymentAssets: [], challengeValue: {} });
   // V22.8.94 (8.4): 홈 구성은 (가계부·사용자)별 설정 한 줄이다. 읽지 못해도 홈은
   // 기본 순서로 그려야 하므로 실패를 삼킨다 — 설정 조회가 홈을 막을 이유는 없다.
@@ -1183,11 +1176,8 @@ async function handleMobileV8Page(request, env, url) {
   const setupStatus = userId && selectedHousehold && !env?.__AB_ROOM_VIEW ? householdSetupStatus({ household: selectedHousehold, members, userId, backupKnown: backupLoginKnown(request) }) : null;
   const setupBand = setupStatus && !setupStatus.done ? setupBandHtml({ householdId, missing: setupStatus.missing, month }) : "";
   const setupHeaders = setupStatus ? { "set-cookie": setupStatusCookie(householdId, setupStatus) } : {};
-  // V22.9.121: 보는 사람의 후원자 표시(위 설정 조회 한 번에 얹어 읽은 값). 홈 그리기와 포인트 색 쿠키(ab_sp)가 같은 값을 쓴다(추가 조회 없음).
-  // 관리자 세션은 표시를 읽지 않으므로 쿠키도 그대로 둔다(my/supporter-accent.js).
-  const homeSupporter = homeSupporterKey ? activeSupporterFlag(homeSettings.extra?.get(homeSupporterKey)) : null;
   // V22.9.104 L-3: 동의 기록이 없다고 확인된 사용자(쿠키 ab_cs=0)만 홈 위에 동의 팝업을 붙인다(DB 읽기 0회, 관리자 세션 제외).
-  return withSupporterAccentCookieV229121(request, htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters, settledTab, bulkPickHtml, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, supporter: homeSupporter, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders), homeSupporterKey ? !!homeSupporter : null);
+  return htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters, settledTab, bulkPickHtml, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders);
 }
 // @build:exports-start
 export { filterMobileTransactionRows, handleMobileV8Page, lastNonEmptyParam, renderMobileV81Html };

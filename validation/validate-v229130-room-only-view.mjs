@@ -19,7 +19,7 @@
 //  R-9 독립 검토 2 반영: 가계부에서 조회 전용인 구성원에게는 ‘로그인하면 기록할 수 있어요’ 라고 하지 않는다. 범위의 가계부를 읽을 수 없게 된 방 전용 세션
 //      (승인 대기로 바뀜·내보내짐)은 띠를 붙이는 대신 끝낸다. 방 전용 세션을 뗀 요청은 인앱 자동 로그인으로 보내지 않는다. 다른 방의 단추에서 다시 정하지
 //      못하면 들고 있던 방 전용 세션을 끝낸다(앱에서 바로 연 이동일 때만). 허용 화면·조회 API 에 구성원의 카카오 채팅 키·방 키가 실리지 않는다.
-//      다른 쿠키(포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저에서도 허용 밖의 요청은 로그인하지 않은 사람과 같다.
+//      다른 쿠키(옛 포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저에서도 허용 밖의 요청은 로그인하지 않은 사람과 같다.
 //  R-10 독립 검토 3 반영: 방 전용 세션을 끝낸 뒤에는 자동 로그인을 끈 로그인 화면으로 보낸다(카카오톡 안의 브라우저는 로그인 이름 칸 — 그냥 /my 로
 //      보내면 화면 없는 카카오 로그인이 돈다). 끝내기로 한 다른 방의 방 전용 세션은 없는 세션으로 다뤄 세션이 없는 사람과 같은 결과·같은 곳으로 간다.
 //      역할 읽기 실패는 ‘구성원 아님’ 이 아니다(세션을 끝내지 않는다). 가계부 목록 읽기 실패도 세션을 끝내지 않는다. 돌려보낸 띠는 조건만 말한다.
@@ -252,9 +252,9 @@ await roomFixture(async (fx, { u1, u2, hh }) => {
   check(() => ok(!/botUserKey|botGroupKey|appUserId|room=/.test(open.location), "R-2 넘기는 주소에 카카오 값·방 표식이 없다"), "linked pc clean location");
   const probe = fx.db.accountbook_settings.find((row) => row.key === "kakao_room_open_probe_v229105:linked_room_view");
   check(() => ok(probe && Object.keys(typeof probe.value === "string" ? JSON.parse(probe.value) : probe.value).sort().join(",") === "app_version,at,version", "R-2 진단 기록: linked_room_view 에 시각·판만"), "linked pc probe");
-  // 앞사람의 후원자 포인트 색 쿠키가 남아 있던 브라우저: 방 전용 세션을 주는 응답이 그 쿠키를 지운다(응답 마무리 — my/supporter-accent.js).
+  // V22.9.173: 후원자 포인트 색을 없앴다. 옛 쿠키가 남은 브라우저에도 방 전용 세션을 주고, 아무도 읽지 않는 그 쿠키는 건드리지 않는다(하루 안에 저절로 없어진다).
   const tinted = await go(fx, tapped("/my", { user: U_ALIAS }), { ua: PC, headers: { cookie: "ab_sp=1" } });
-  check(() => ok(issuesSession(tinted.cookies) && tinted.cookies.some((line) => /^ab_sp=;/.test(line) || (/^ab_sp=/.test(line) && /Max-Age=0/.test(line))), "R-9 방 전용 세션을 줄 때 앞사람의 포인트 색 쿠키(ab_sp)를 지운다"), "clears accent cookie");
+  check(() => ok(issuesSession(tinted.cookies) && !tinted.cookies.some((line) => /^ab_sp=/.test(line)), "R-9 옛 포인트 색 쿠키(ab_sp)가 있어도 방 전용 세션을 주고 그 쿠키는 다루지 않는다"), "ignores old accent cookie");
   // 카카오톡 안의 브라우저: 예전 그대로(세션 없음, 그 방 가계부 주소 → 인앱 자동 로그인이 맡는다).
   const inapp = await go(fx, tapped("/my", { user: U_ALIAS }), { ua: INAPP });
   check(() => ok(inapp.status === 303 && inapp.location === `/app?household_id=${hh}` && !issuesSession(inapp.cookies) && lastRoomOpen() === "linked_account", `R-2 인앱 이어진 구성원: 예전 그대로(${inapp.location}, ${lastRoomOpen()})`), "linked inapp unchanged");
@@ -746,7 +746,7 @@ await roomFixture(async (fx, { hh, hhB }) => {
   check(() => ok(hhB !== hh, "픽스처"), "fixture rooms");
 });
 await roomFixture(async (fx, { hh }) => {
-  // 다른 쿠키(포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저: 허용 밖의 GET 은 그래도 로그인하지 않은 사람(같은 쿠키, 세션만 없음)과 같다.
+  // 다른 쿠키(옛 포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저: 허용 밖의 GET 은 그래도 로그인하지 않은 사람(같은 쿠키, 세션만 없음)과 같다.
   const jar = await roomViewJar(fx);
   const extras = [["ab_sp", "1"], ["ab_kakao_auto", "skip"], ["ab_setup", encodeURIComponent(`${hh}|name`)], ["ab_bk", "0"], ["ab_cs", "0"]];
   const scopedJar = new Jar(jar), plainJar = new Jar();

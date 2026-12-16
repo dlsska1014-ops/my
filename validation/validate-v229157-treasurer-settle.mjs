@@ -232,6 +232,8 @@ const BASE_PIN_COMMIT = "14f12996";
 // 바탕(a5a77766)과 같은 픽스처 홈 화면을 견줘 두 주소만 되돌리면 바이트까지 같음을 확인했고, 그 장면의 기대값을 이 갈래 번들 값으로 옮겼다.
 // V22.9.164 서버·웹 결함 고침(W12 — 정산 화면 지표 이름 ‘최소 송금 제안’ → ‘송금 제안’, 짝짓기는 그대로): 정산 화면 13장면이 7바이트(‘최소 ’)씩 줄었다.
 // 이 판 번들에서 그 낱말만 되돌려 찍으면 두 모드 모두 예전 기대값과 장면마다 같음을 확인했고(DB 호출 수 그대로), 그 13장면의 기대값을 이 판 번들 값으로 옮겼다.
+// V22.9.173 후원 보상 없애기: 전체 메뉴의 화면 설정에서 ‘후원자에게는 포인트 색 3가지를 더 드려요. ’(59바이트)를 뺐고(DB 호출 3 그대로), 참여자 화면은 후원 기록을 읽지 않아
+// DB 호출이 9 → 8 이다(글자는 그대로). 그 두 장면의 기대값만 이 판 번들 값으로 옮겼다.
 const BASE_PINS = {
   "화면 소유자·동일": "200||6|41642|dbf74e2648268df7",
   "화면 소유자·비율": "200||6|42232|b5bb8692929f7e81",
@@ -245,10 +247,10 @@ const BASE_PINS = {
   "화면 정산 이력 있음": "200||6|41902|2d660256fd713bae",
   "화면 정산 이력 읽기 실패": "200||6|21968|4f99c798250396ce",
   "다른 화면 홈": "200||8|30154|a812cad5cd963b1e",
-  "다른 화면 전체 메뉴": "200||3|48207|3fc5d6038b512347",
+  "다른 화면 전체 메뉴": "200||3|48148|afae2230e259ac94",
   "다른 화면 내 화면": "303|/app?month=2026-11&household_id=house-home|2|0|e3b0c44298fc1c14",
   "다른 화면 설정": "303|/budgets?household_id=house-home|2|0|e3b0c44298fc1c14",
-  "다른 화면 참여자": "200||9|47786|18d05d03967900ee",
+  "다른 화면 참여자": "200||8|47786|18d05d03967900ee",
   "다른 화면 리포트": "200||9|48767|fc25793d87eb3455",
   "화면 지출 44,001건": "200||50|41681|14a9e2d830fb4daf",
   "화면 나간 지출자 4,000명": "200||50|1833333|a1bdc30b0d646d99",
@@ -1648,7 +1650,7 @@ await section("K 9번 후보 상한·이름 조회 몫·응답 크기(→ 재검
     ok(r.status === 200 && errorOf(r.text) === MSG.too_large && byteLen(r.text) < 100000 && r.text.includes(RANGE_HINT), `K9 응답이 1 MB 를 넘으면 안내만 (${errorOf(r.text)} · ${byteLen(r.text)} 바이트)`);
   }));
   await withClock("2026-11-20", () => fixture(async (fx) => {
-    // 최종 본문 상한(재검토 R2-9): 공통 마무리(런타임·꼬리말)와 바깥 띠(후원 포인트 색·공지)까지 붙은 최종 본문으로 1,000,000 바이트를 지킨다. 나간 지출자 190명의
+    // 최종 본문 상한(재검토 R2-9): 공통 마무리(런타임·꼬리말)까지 붙은 최종 본문으로 1,000,000 바이트를 지킨다. 나간 지출자 190명의
     // 이름 길이로 경계를 찾는다 — 바로 아래 = 그 화면 그대로(1,000,000 이하), 한 글자 위 = 줄이라는 안내.
     setRow(fx, SWITCH("house-home"), ON_ROW());
     fx.db.transactions = fx.db.transactions.filter((row) => row.household_id !== "house-home");
@@ -1670,13 +1672,14 @@ await section("K 9번 후보 상한·이름 조회 몫·응답 크기(→ 재검
     const below = await probe(lo, tlo);
     const above = await probe(lo, thi);
     fx.env.NOTICE_TEXT = "점검 공지";
+    // V22.9.173: 이 화면에 색 조각을 붙이던 후원자 포인트 색을 없앴다. 남은 바깥 띠(공지·가계부 설정)는 이 화면에 붙지 않지만, 켜져 있어도 상한을 지키는지 본다.
     let banded;
-    try { banded = await probe(lo, tlo, `${fx.cookie}; ab_sp=1`); } finally { delete fx.env.NOTICE_TEXT; }
+    try { banded = await probe(lo, tlo, `${fx.cookie}; ab_setup=${encodeURIComponent("house-home|name")}; ab_sp=1`); } finally { delete fx.env.NOTICE_TEXT; }
     const cap = 1000000;
     ok(loOk && hiOver && tailOver, `R2-9 경계 찾기 장면이 선다 (이름 ${lo}자 + ${tlo}자)`);
     ok(below.status === 200 && !tooLarge(below) && byteLen(below.text) <= cap && byteLen(below.text) > cap - 8192 - 64, `R2-9 경계 바로 아래 = 그 화면 그대로·최종 본문 ${byteLen(below.text)} 바이트 ≤ 1,000,000(상한 − 여유 8,192 에 붙어 있다)`);
     ok(above.status === 200 && tooLarge(above) && byteLen(above.text) < 100000 && !above.text.includes("긴이름0-"), `R2-9 한 글자 위 = 줄이라는 안내만 (${byteLen(above.text)} 바이트)`);
-    ok(banded.status === 200 && !tooLarge(banded) && byteLen(banded.text) <= cap && byteLen(banded.text) > byteLen(below.text), `R2-9 후원 포인트 색·공지 띠까지 붙어도 최종 본문 ${byteLen(banded.text)} ≤ 1,000,000 (바깥 띠 ${byteLen(banded.text) - byteLen(below.text)} 바이트)`);
+    ok(banded.status === 200 && !tooLarge(banded) && byteLen(banded.text) <= cap && byteLen(banded.text) >= byteLen(below.text), `R2-9 공지·설정 띠를 켜고 옛 포인트 색 쿠키가 있어도 최종 본문 ${byteLen(banded.text)} ≤ 1,000,000 (바깥 띠 ${byteLen(banded.text) - byteLen(below.text)} 바이트)`);
   }));
 });
 

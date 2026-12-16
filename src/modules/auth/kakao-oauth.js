@@ -23,7 +23,6 @@ import { fetchUserById, fetchUserHouseholds } from "../data/users-household-crea
 import { backupLoginKnownCookie, clearSetupCookies } from "../my/setup-page.js";
 import { canReadMyHousehold } from "../my/access-control.js";
 import { createHouseholdForUserV229104 } from "../my/households-lifecycle.js";
-import { supporterAccentCookieV229121 } from "../my/supporter-accent.js";
 import { addQueryToUrl, recordSignupConsent } from "./local-login-pages.js";
 import {
   isKakaoTalkInAppBrowser, kakaoAccountLinkProofAfterKakao, kakaoAccountLinkProofCookie,
@@ -522,8 +521,7 @@ async function handleKakaoLoginCallback(request, env, url) {
 function handleMyLogout({ explicit = false } = {}) {
   // V22.9.102: 가계부 기본 설정 띠의 판정 쿠키(ab_setup·ab_bk)도 함께 지운다(다음 사람의 로그인에 남지 않게).
   // V22.9.104 L-3: 동의 팝업 쿠키(ab_cs)도 지운다.
-  // V22.9.121: 후원자 포인트 색 쿠키(ab_sp, my/supporter-accent.js)도 지운다(다음 사람의 화면에 색이 남지 않게).
-  const cookies = ["ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", ...clearSetupCookies(), clearConsentStateCookie(), supporterAccentCookieV229121(false)];
+  const cookies = ["ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", ...clearSetupCookies(), clearConsentStateCookie()];
   // V22.9.164 W10(AGY 검토 C B4-1): 본인 확인·계정 잇기의 짧은 표(5~10분)도 지운다 — 방 본인 확인(ab_room_reauth, /my/room-reauth)·계정·보안(ab_credential_reauth)·
   // 삭제·양도(ab_household_delete_reauth)·계정 잇기(ab_account_link, /my/account-link). 표를 낸 곳과 같은 Path 로 지운다(Path 가 다르면 브라우저가 지우지 않는다).
   // 넷 다 그 사용자에 묶여 다른 사람이 쓸 수는 없지만, 로그아웃한 브라우저에 남겨 둘 까닭이 없다(예전에는 남았다).

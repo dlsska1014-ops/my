@@ -2682,8 +2682,6 @@ const ACCOUNTBOOK_WORKER = {
     try {
       // V22.9.95 공지 띠: NOTICE_TEXT 가 있을 때만 HTML 을 다시 쓴다(없으면 응답 그대로). html-postprocess.js attachNoticeBand 참고.
       // V22.9.102 가계부 기본 설정 띠: 홈이 적은 쿠키(ab_setup)만 보고 주요 화면에 붙인다(DB 읽기 없음). my/setup-page.js 참고.
-      // V22.9.121 후원자 포인트 색: 홈·전체 메뉴·참여자가 적은 쿠키(ab_sp)만 보고 다른 셸 화면에도 붙인다(DB 읽기 없음, 쿠키가 없으면 응답 그대로).
-      // my/supporter-accent.js 참고.
       // V22.9.130 방 전용 보기: 방 전용 세션으로 그린 화면에는 띠를 붙이고(맨 안쪽), 볼 수 없는 화면을 열어 로그인 화면으로 보내지는 응답은 그 방 가계부 홈으로
       // 돌려보낸다(맨 바깥). 방 전용 세션이 아닌 요청에서는 두 함수 모두 받은 응답을 그대로 돌려준다(auth/kakao-room-open.js).
       // 방 전용 세션을 뗀 요청이면 응답 마무리 함수들도 뗀 요청을 본다(쿠키만 보고 띠·색을 붙이는 함수들이 로그인하지 않은 사람과 같은 판정을 하게 —
@@ -2693,7 +2691,7 @@ const ACCOUNTBOOK_WORKER = {
       // 저장소를 읽지 않는 이 화면의 빠른 답이 화면 응답 시간 표본에 섞이면 가계부 화면이 빨라진 것처럼 보인다.
       if (entryProgressIsShellV229132(requestEnv, routedResponse)) return routedResponse;
       if (requestEnv.__AB_ROOM_VIEW_STRIPPED_REQUEST) routed.request = requestEnv.__AB_ROOM_VIEW_STRIPPED_REQUEST;
-      const response = roomViewBounceResponseV229130(routed.request, requestEnv, sessionUnavailableResponseV229122(routed.request, requestEnv, await supporterAccentResponseV229121(routed.request, env, await setupBandResponse(routed.request, env, await noticeBandResponse(routed.request, env, await roomViewBandResponseV229130(routed.request, requestEnv, routedResponse))))));
+      const response = roomViewBounceResponseV229130(routed.request, requestEnv, sessionUnavailableResponseV229122(routed.request, requestEnv, await setupBandResponse(routed.request, env, await noticeBandResponse(routed.request, env, await roomViewBandResponseV229130(routed.request, requestEnv, routedResponse)))));
       abMonitorCompleted(requestEnv, ctx, response);
       return withRememberedHouseholdCookie(routed, response);
     } catch (error) {
@@ -4285,12 +4283,9 @@ const POLICY_REVISION_DATE = "2026-11-13";
 const PUBLIC_COPY_REVISION_DATE = POLICY_NOTICE_DATE;
 // V22.9.126: /kakao-guide 의 ‘잘 읽히는 문장과 다시 묻는 말’ 표를 실제 동작에 맞춰 고친 날이다(날짜가 다른 기록 여러 줄은 저장하지 않고 다시 묻는다 · 카드 승인 문자 한 줄, V122:K-7).
 // 이 쪽만 바뀌었으므로 여섯 쪽이 함께 쓰는 위 상수와 따로 둔다. 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
-// V22.9.146 애드센스 B4: 실제 화면 사진 절을 더한 쪽(첫 화면·/kakao-guide·/group-accountbook·/demo)과 이용 목적 추가 개정을 알린 /privacy 의 수정일.
-// 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다). ‘가상’ → ‘예시’ 낱말만 바뀐 글은 수정일을 올리지 않는다
-// (V22.9.140 규칙 — 본문·예제가 바뀐 글에만 수정일).
-const REAL_SCREENS_COPY_DATE_V229146 = "2026-11-25";
+// 쪽 수정일은 본문·예제가 바뀐 글에만 올린다(V22.9.140 규칙 — 낱말만 바뀐 글은 그대로).
 // V22.9.150: 홈을 새로 짜 실제 화면 사진 네 장과 /demo 의 홈 미리보기를 바꾼 날. 사진을 싣는 공개 화면 네 곳(첫 화면·/kakao-guide·/group-accountbook·/demo)의 수정일이다.
-// 처리방침(/privacy)의 날짜는 위 상수 그대로다(사진과 상관없는 글의 개정일).
+// 처리방침(/privacy)의 수정일은 따로다(아래 SUPPORT_REWARDS_REMOVED_DATE_V229173).
 const REAL_SCREENS_SHOT_DATE_V229150 = "2026-12-01";
 // V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더하고 표 위 문단·표 이름의 ‘가상’ 을 고쳐 수정일이 위 날짜다(그 앞 = 2026-11-16, V22.9.126).
 const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
@@ -4300,6 +4295,9 @@ const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
 // 그날 날짜도 본다). 시행 전에는 /privacy 머리 아래에 알림 상자를 둔다. 가입 동의 기록의 version(POLICY_REVISION_DATE)은 그대로다(읽는 곳은
 // 기록 유무만 본다) — 시행 뒤 판에서 위 공고·시행 상수로 합친다.
 const POLICY_PURPOSE_REVISION_DATE_V229146 = "2027-01-04";
+// V22.9.173: 후원 보상(배지·포인트 색·공개 명단)을 없애며 /support 와 /privacy(6절 후원 줄·쿠키 목록·12절)를 고친 날 = 두 쪽의 수정일이다.
+// 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
+const SUPPORT_REWARDS_REMOVED_DATE_V229173 = "2026-12-16";
 
 // "2026-07-13" → "2026년 7월 13일"(방침 머리의 시행·공고·개정일 표기).
 function policyDateLabel(ymd = POLICY_REVISION_DATE) {
@@ -4649,7 +4647,7 @@ const PUBLIC_CONTENT_PATHS = Object.freeze([
   // V22.9.97 생활비 글: 연말정산·절세 시즌 글 8편. 글 본문은 public/living-cost-articles-v22997.js.
   // V22.9.142(애드센스 걷어내기): 세무 11편 → 4편, 통계·공과금 2편은 가까운 글에 합쳤다. 옛 주소는 content-pages.js 별칭이 308 로 넘긴다.
   "/pension-savings-irp-tax-credit",
-  // V22.9.95 후원: 후원 안내(운영 비용·후원하는 방법·후원자 혜택). 광고 화면 목록(AD_PAGE_KEYS)에는 넣지 않는다.
+  // V22.9.95 후원: 후원 안내(운영 비용·후원하는 방법). 광고 화면 목록(AD_PAGE_KEYS)에는 넣지 않는다.
   "/support",
   // V22.9.143 D1: 업데이트 소식(목록은 guide-content.js 의 PUBLIC_UPDATES_V229143, RSS 는 /updates.xml). 광고 화면 목록에는 넣지 않는다.
   "/updates",
@@ -11207,7 +11205,8 @@ function publicLivingCostArticlesV22997() {
 
 // V22.9.95 후원: 공개 후원 안내 페이지(/support). 결제 연동·금액 입력·영수증은 없다. 비용 표·예정 금액은 싣지 않는다(E-18, 사용자 결정) — 받는 길(카카오페이 송금 링크·계좌이체·토스 송금 링크)과
 // 오픈채팅 주소는 운영 변수로만 받고, 값이 없거나 http(s) 주소가 아니면 그 줄을 숨긴다. 이 변수들은 /ready·/health 에 내보내지 않는다.
-// 후원자 오픈채팅 주소는 공개 페이지에 싣지 않는다 — 후원을 확인한 분의 전체 메뉴(화면 설정)에만 보인다(누구나 들어오면 후원자 방이 아니다).
+// V22.9.173 보상 없는 단순 후원: 카카오 수익화 정책(2027-01-31 뒤)이 챗봇 서비스에는 ‘별도의 보상을 지급하지 않는 단순 후원’ 만 허용해, 후원자에게 주던 것 —
+// 배지·포인트 색 3가지·후원자 오픈채팅방·공개 명단 — 을 없앴다(사용자 2026-12-16). 이 페이지에 ‘드리는 것’ 절을 다시 두지 않는다.
 const SUPPORT_CONTACT_EMAIL_V22995 = "admin@malhaebook.com";
 // V22.9.163 (사용자 2026-12-07 "후원방 제외하고는 이 링크로 오게 만들어주고 후원방만 1:1후원방으로 이동되게 해줘"): 누구나 들어오는 소통 오픈채팅방
 // (그룹방)은 공개 주소라 코드에 둔다 — 채널 소식에도 같은 주소를 싣는다. 운영 변수 COMMUNITY_OPENCHAT_URL(지금 값 = 1:1 후원 안내방)은 ‘후원하는 방법’
@@ -11240,7 +11239,6 @@ function supportConfigV22995(env = {}) {
     toss: supportUrlV22995(env.SUPPORT_TOSS_URL),
     // V22.9.163: 이 칸은 1:1 후원 안내방이다(‘후원하는 방법’ 절·/support/go/openchat). 소통방은 COMMUNITY_ROOM_URL_V229163.
     community: supportUrlV22995(env.COMMUNITY_OPENCHAT_URL),
-    supporterChat: supportUrlV22995(env.SUPPORTER_OPENCHAT_URL),
   };
 }
 
@@ -11254,13 +11252,12 @@ function publicSupportWaysSectionV22995(config, email) {
   if (!ways.length) {
     // V22.9.97 사용자(2026-11-03) "후원은 카톡방 전용 링크로 접속한 사람한테 내가 안내할께": 송금 창구 변수가 없고 소통 오픈채팅(COMMUNITY_OPENCHAT_URL)만 있으면
     // ‘준비 중’ 대신 오픈채팅에서 운영자가 직접 안내한다는 문장과 경유 링크(/support/go/openchat, 누른 수를 센다)를 둔다. 오픈채팅도 없으면 종전처럼 준비 중 한 줄.
-    // V22.9.121: 후원자 표시는 계정 하나에 켠다 — 어느 계정인지 알 수 있게 ‘내 계정·보안’ 의 회원 번호(my/member-code.js)를 함께 알려 달라고 한다.
+    // V22.9.173: 계정에 켜 주는 표시가 없으므로 회원 번호를 묻지 않는다(V22.9.121 문단을 뺐다).
     if (config.community) {
       return {
         title: "후원하는 방법",
         paragraphs: [
           "후원 방법은 1:1 오픈채팅에서 운영자가 직접 안내해 드려요. 아래 ‘후원 1:1 오픈채팅 들어가기’ 로 들어와 ‘후원하고 싶어요’ 라고 말씀해 주세요.",
-          "후원자 표시를 켜 드리려면 어느 계정인지 알아야 해요. 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 있는 회원 번호(MB- 로 시작)를 함께 알려 주세요.",
           `오픈채팅이 어려우면 ${email} 로 알려 주셔도 돼요.`,
         ],
         note: "말해가계부 후원은 연말정산 공제 대상이 아니고 영수증을 발행하지 않아요.",
@@ -11274,24 +11271,22 @@ function publicSupportWaysSectionV22995(config, email) {
   const links = [config.kakaopay ? ["카카오페이로 송금하기", "/support/go/kakaopay"] : null, config.toss ? ["토스로 송금하기", "/support/go/toss"] : null].filter(Boolean);
   return {
     title: "후원하는 방법",
-    // V22.9.121: 로그인 이름은 카카오 로그인만 쓰는 분에게 없다 → 누구에게나 있는 회원 번호를 알려 달라고 한다.
-    paragraphs: [`정해진 금액은 없어요. 편한 방법으로 보내 주신 뒤 보낸 분 이름·보낸 날짜·회원 번호(웹 가계부 ‘전체 메뉴 → 내 계정·보안’)를 ${email} 로 알려 주시면 확인하고 후원자 표시를 켜 드려요.`],
+    paragraphs: [`정해진 금액은 없어요. 편한 방법으로 보내 주세요. 잘 도착했는지 확인하고 싶으면 보낸 분 이름과 보낸 날짜를 ${email} 로 알려 주세요.`],
     bullets: ways,
     note: "말해가계부 후원은 연말정산 공제 대상이 아니고 영수증을 발행하지 않아요. 잘못 보냈다면 같은 이메일로 알려 주세요.",
     ...(links.length ? { links } : {}),
   };
 }
 
-function publicSupportPageV22995(env = {}, supporters = []) {
+function publicSupportPageV22995(env = {}) {
   const config = supportConfigV22995(env);
   const email = SUPPORT_CONTACT_EMAIL_V22995;
-  const names = safeArray(supporters).map((name) => String(name || "").trim()).filter(Boolean);
   const sections = [
     {
       title: "왜 후원이 필요한가요",
       paragraphs: [
         "말해가계부가 돌아가는 데는 매달 비용이 들어요. 카카오톡으로 묻고 답하는 서버, 여러분의 소중한 기록을 안전하게 보관하는 외부 저장소, 그리고 주소(도메인)와 장애 감시가 쉬지 않고 돌아가야 하거든요. 기능을 고치고 더하는 유지보수·업데이트에도 꾸준히 시간이 들어요.",
-        "보내 주시는 후원은 이렇게 끊이지 않고 드는 운영 비용과 유지보수·업데이트에 큰 도움이 됩니다. 금액은 정해져 있지 않아요.",
+        "보내 주시는 후원은 이렇게 끊이지 않고 드는 운영 비용과 유지보수·업데이트에 큰 도움이 됩니다. 금액은 정해져 있지 않아요. 후원에 따로 드리는 보상은 없어요.",
       ],
     },
     {
@@ -11300,40 +11295,25 @@ function publicSupportPageV22995(env = {}, supporters = []) {
     },
     publicSupportWaysSectionV22995(config, email),
     {
-      title: "후원자에게 드리는 것",
-      // V22.9.118 P-2: 후원자 오픈채팅방(SUPPORTER_OPENCHAT_URL)이 없으면 그 보상 줄과 ‘이야기 나누는 곳’ 말을 빼고, 변수가 생기면 예전처럼 보인다.
-      bullets: ["웹 가계부에 보이는 ‘후원자’ 배지", "후원자만 고를 수 있는 포인트 색 3가지(코랄·민트·라벤더)", config.supporterChat ? "후원자 오픈채팅방 초대(운영 소식을 먼저 듣고 의견을 나누는 곳)" : "", "이 페이지 후원자 명단에 이름 올리기(원하는 분만, 원하는 이름으로)"].filter(Boolean),
-      note: config.supporterChat ? "보상은 보이는 표시와 이야기 나누는 곳이에요." : "보상은 화면에 보이는 표시예요.",
-    },
-    {
       title: "함께 이야기하는 곳",
       // V22.9.163: 소통방은 운영 변수와 상관없이 늘 싣는다(공개 주소로 바로 — 바깥 링크라 새 창 + noopener, publicContentLinks).
-      paragraphs: [
-        `누구나 들어올 수 있는 ‘${COMMUNITY_ROOM_NAME_V229163}’ 오픈채팅방이 있어요. 쓰는 방법을 묻거나 이상한 동작·불편한 점을 알려 주시고, 절약·생활 팁도 함께 나눠요. 눈팅만 해도 괜찮아요.`,
-        config.supporterChat
-          ? "후원자 오픈채팅방은 후원을 확인한 분께 웹 가계부 ‘전체 메뉴’ 의 화면 설정에서 들어가는 단추로 안내해요."
-          : "",
-      ].filter(Boolean),
+      paragraphs: [`누구나 들어올 수 있는 ‘${COMMUNITY_ROOM_NAME_V229163}’ 오픈채팅방이 있어요. 쓰는 방법을 묻거나 이상한 동작·불편한 점을 알려 주시고, 절약·생활 팁도 함께 나눠요. 눈팅만 해도 괜찮아요.`],
       links: [["소통방 들어가기", COMMUNITY_ROOM_URL_V229163]],
     },
-    ...(names.length ? [{
-      title: "고마운 후원자",
-      paragraphs: ["명단에 이름을 올려도 된다고 알려 주신 분만 적었어요. 먼저 후원해 주신 순서예요.", names.join(" · ")],
-    }] : []),
     {
       title: "문의",
-      paragraphs: [`후원 확인, 후원자 표시, 명단 이름 바꾸기와 빼기는 ${email} 로 알려 주세요. 보낸 분 이름·보낸 날짜·회원 번호를 함께 적어 주시면 빨리 확인할 수 있어요.`],
+      paragraphs: [`후원이 잘 도착했는지 묻거나 잘못 보낸 후원을 알릴 때는 ${email} 로 메일을 보내 주세요. 보낸 분 이름과 보낸 날짜를 함께 적어 주시면 빨리 확인할 수 있어요.`],
       links: [[`${email} 로 메일 보내기`, `mailto:${email}`], ["문의 안내", "/contact"]],
     },
   ];
   return {
     title: "말해가계부 후원 안내",
-    description: "말해가계부 후원이 서버와 저장소 운영 비용, 유지보수·업데이트에 쓰이는 곳, 후원하는 방법, 후원자에게 드리는 배지·포인트 색·오픈채팅과 문의 방법을 안내합니다.",
+    description: "말해가계부 후원이 서버와 저장소 운영 비용, 유지보수·업데이트에 쓰이는 곳, 후원하는 방법과 문의 방법을 안내합니다.",
     eyebrow: "후원은 선택이에요",
     intro: "후원은 선택이에요. 보내 주시는 후원은 카카오톡으로 묻고 답하는 서버와 기록을 안전하게 보관하는 저장소, 그리고 유지보수·업데이트에 쓰여 서비스를 더 오래 안정적으로 운영하는 데 큰 도움이 됩니다.",
     sections,
     type: "WebPage",
-    updated: PUBLIC_COPY_REVISION_DATE,
+    updated: SUPPORT_REWARDS_REMOVED_DATE_V229173,
     primary: ["후원하는 방법 보기", "#section-3"],
     secondary: ["문의 안내", "/contact"],
   };
@@ -11347,11 +11327,11 @@ function publicSupportPageV22995(env = {}, supporters = []) {
 const SUPPORT_STATS_PREFIX_V22997 = "support_stats:";
 const SUPPORT_CLICK_KEYS_V22997 = Object.freeze(["kakaopay", "toss", "openchat", "supporter_openchat"]);
 // 경유 주소 종류 → [설정 칸(supportConfigV22995), 집계 칸]. 계좌(SUPPORT_BANK_ACCOUNT)는 글자라 경유하지 않는다.
+// V22.9.173: 후원자 오픈채팅 경유 주소(supporter-openchat)를 없앴다(모르는 종류와 같은 404). 집계 칸 supporter_openchat 은 관제가 읽는 모양이라 0 으로 남긴다.
 const SUPPORT_GO_KINDS_V22997 = Object.freeze({
   kakaopay: ["kakaopay", "kakaopay"],
   toss: ["toss", "toss"],
   openchat: ["community", "openchat"],
-  "supporter-openchat": ["supporterChat", "supporter_openchat"],
 });
 // 지침의 봇 목록(bot·crawl·spider·slurp·facebookexternalhit·preview·lighthouse)에 국내 수집기 셋을 더했다: 카카오톡 링크 미리보기(kakaotalk-scrap,
 // auth/kakao-account-link.js 와 같은 판단)·네이버 검색(Yeti)·다음 검색(Daumoa·Daum/4.1 꼴, 사람이 쓰는 다음 앱 DaumApps 는 세는 쪽). 자동화 브라우저(HeadlessChrome)도 사람이 아니다.
@@ -11444,17 +11424,6 @@ function withSupportVisitScriptV22997(html) {
   return text.includes("</body>") ? text.replace("</body>", () => `${SUPPORT_VISIT_SCRIPT_V22997}</body>`) : text;
 }
 
-// 후원자 오픈채팅은 지금 켜진 후원자 세션에만 보낸다. V22.9.95 약속(후원자 방 주소는 공개 페이지에 싣지 않는다)을 경유 주소에서도 지킨다 —
-// 이 주소를 아는 누구나 방에 들어오면 후원자 방이 아니다. 아니면 다른 ‘없음’ 과 같은 404 다(방이 있는지도 알리지 않는다).
-async function supportViewerIsSupporterV22997(request, env) {
-  try {
-    const userId = await verifyUserSession(request, env);
-    return !!userId && supporterFlagActive(await fetchSupporterFlag(env, userId));
-  } catch (_) {
-    return false;
-  }
-}
-
 const SUPPORT_GO_MISSING_HTML_V22997 = `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex,nofollow"/><title>후원 링크를 찾을 수 없어요</title></head><body><main style="max-width:620px;margin:70px auto;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans-serif;color:#172033"><h1>후원 링크를 찾을 수 없어요.</h1><p style="color:#475569;line-height:1.65">이 후원 창구는 지금 열려 있지 않아요. 후원 안내에서 다른 방법을 확인해 주세요.</p><p><a href="/support" style="display:inline-flex;align-items:center;min-height:44px;color:#1d4ed8">후원 안내로 돌아가기</a></p></main></body></html>`;
 
 function supportGoMissingResponseV22997(method = "GET") {
@@ -11469,8 +11438,7 @@ async function supportGoResponseV22997(request, env, url, ctx) {
   const method = String(request?.method || "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") return null;
   const kind = Object.prototype.hasOwnProperty.call(SUPPORT_GO_KINDS_V22997, match[1]) ? match[1] : "";
-  let target = kind ? supportConfigV22995(env)[SUPPORT_GO_KINDS_V22997[kind][0]] : "";
-  if (target && kind === "supporter-openchat" && !(await supportViewerIsSupporterV22997(request, env))) target = "";
+  const target = kind ? supportConfigV22995(env)[SUPPORT_GO_KINDS_V22997[kind][0]] : "";
   if (!target) return supportGoMissingResponseV22997(method);
   if (method === "GET" && supportCountableRequestV22997(request)) recordSupportStatV22997(request, env, ctx, SUPPORT_GO_KINDS_V22997[kind][1]);
   return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow" } });
@@ -12350,7 +12318,7 @@ function publicPolicyPurposeNoticeV229146() {
   return `${policyDateLabel(POLICY_PURPOSE_REVISION_DATE_V229146)}부터 처리 목적(1절)에 ‘개인을 알아볼 수 없게 집계한 이용 통계를 서비스 안내 글에 공개’를 더합니다(자세한 내용은 2절). 이용 목적이 늘어나는 변경이라 12절에 따라 시행 30일 전부터 알리며, 그 전에는 이 목적으로 통계를 공개하지 않습니다. 이용자가 보낸 문장이나 이름, 한 건 한 건의 금액은 공개하지 않습니다.`;
 }
 
-function publicPageCatalog(env = {}, url = null, extra = {}) {
+function publicPageCatalog(env = {}, url = null) {
   // V22.9.92: 카카오 애드핏으로 광고를 내는 서버(adsPolicyNetwork 가 "adfit")에서는 개인정보처리방침·쿠키 안내의 광고 절을
   // 카카오 기준 문장과 링크로 바꾼다(Google 안내·지역별 동의 절은 Google 광고에만 맞는 말이라 뺀다). 그 밖(심사 모드·AdSense)은 지금 그대로다.
   const adfit = adsPolicyNetwork(env) === "adfit";
@@ -12359,6 +12327,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
   // V22.9.121: 후원 확인 때 받아 온 정보(회원 번호 = my/member-code.js·보낸 분 이름·보낸 날짜)와 후원자 표시 기간·공개 명단 이름을 6절 표 ‘후원(원하는
   // 분만)’ 줄로, 후원자 포인트 색 쿠키 ab_sp 를 쿠키 목록에 적고, 12절에 그 개정의 성격(새로 받는 항목이 아니라 더 자세히 적은 것) 한 문단을 더했다.
   // V22.9.118 의 12절 설명 문단은 그대로 둔다.
+  // V22.9.173: 후원자 배지·포인트 색·공개 명단을 없애 6절 후원 줄에서 명단 이름을, 쿠키 목록에서 ab_sp 를 빼고 12절에 그 개정 한 문단을 더했다.
+  // 항목이 줄어드는 변경이라 알린 날부터다. 배포가 밀려도 틀린 날짜가 남지 않게 문단에는 날짜를 적지 않고, 이 쪽 수정일(글을 고친 날)만 올린다.
   // 항목은 코드로 확인한 것만 적는다. Supabase 리전은 V22.9.95 배포 전에 운영 프로젝트 DB 호스트(db.<ref>.supabase.co)의 주소를 AWS 공식 IP 범위와
   // 대조해 ap-southeast-2(호주 시드니)로 확인했다(E-19). 2026-11-05 19:09 KST 에 운영 DB 를 서울 프로젝트(ref jqzmpzdqvmzkxznnylkp, AWS ap-northeast-2)로
   // 옮겼으므로(docs/deployments/V22_9_102_2026_11_05.md 의 서울 전환 절) V22.9.103 부터 아래 리전 문구는 서울이다. 개정은 공고일에 알리고
@@ -12391,10 +12361,10 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
           ["카카오톡 챗봇", "카카오가 보내는 챗봇 사용자 식별키(botUserKey 등), 단톡방 식별키(botGroupKey), 보낸 문장 원문", "챗봇에 문장을 보낼 때", "회원 이용 기간. 문장 원문은 그 문장으로 저장한 거래와 함께 보관합니다."],
           ["가계부 데이터", "수입·지출 내역(금액·날짜·분류·결제수단·메모), 예산, 정기 규칙, 가계부 이름, 참여자와 권한, 초대코드, 설정값", "사용자가 입력하거나 설정할 때", "가계부를 영구 삭제할 때까지"],
           ["거래 변경 이력", "고치거나 지운 거래의 바뀌기 전·후 내용, 변경한 사용자, 변경 시각", "거래를 고치거나 지울 때", "최대 180일"],
-          ["후원(원하는 분만)", "후원자 표시 기간, 확인 메모(보낸 분 이름·보낸 날짜처럼 후원 확인에 쓴 내용), 공개 명단에 올릴 이름(원하는 분만)", "후원 사실을 메일이나 오픈채팅으로 알려 주실 때(보낸 분 이름·보낸 날짜·회원 번호로 확인하고, 후원자 표시와 공개 명단에만 씁니다)", "후원자 표시를 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다."],
+          ["후원(원하는 분만)", "후원을 확인한 계정의 확인 기록(시작일·끝나는 날, 보낸 분 이름·보낸 날짜처럼 확인에 쓴 메모)", "후원 사실을 메일이나 오픈채팅으로 알려 주실 때(후원 확인과 그 문의에 답하는 데만 씁니다)", "확인 기록을 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다."],
           ["접속·보안 기록", "IP 주소, 브라우저 정보(User-Agent), 요청 경로와 시각", "서비스에 접속할 때 자동으로 생성", "요청 횟수 제한에 쓰는 값은 서버 인스턴스 메모리에만 잠시 두고 저장하지 않습니다. 로그인·가입 시도 제한에는 IP 주소 등을 복원할 수 없게 변환한 값과 시도 횟수만 데이터베이스에 저장하고, 로그인에 성공하면 그 기록을 지웁니다."],
           ["쿠키", "아래 쿠키 목록", "로그인·본인 확인·가계부 선택 때", "아래 쿠키 목록"],
-        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일(카카오톡 단톡방 단추로 연 방 전용 보기는 12시간)", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일","kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
+        ] }, bullets: ["ab_user: 로그인 유지(세션), 14일(카카오톡 단톡방 단추로 연 방 전용 보기는 12시간)", "ab_hh: 마지막으로 연 가계부 기억, 1년", "ab_cs: 이용약관 안내 확인 기록을 읽은 결과(가계부 홈의 안내 띠를 띄울지), 14일", "ab_bk·ab_setup: 가계부 기본 설정 안내 띠를 띄울지(로그인 비밀번호 설정 여부·가계부 설정 확인 결과), 14일·1시간", "ab_notice_hide: 공지 띠 ‘오늘 하루 안 보기’, 24시간", "kakao_oauth_state·kakao_oauth_link_user·kakao_oauth_reauth_household·kakao_oauth_return_to: 카카오 로그인 요청 확인, 10분", "ab_credential_reauth·ab_household_delete_reauth·ab_account_link: 본인 확인과 계정 잇기 확인, 5분", "ab_kakao_auto: 카카오톡 안 자동 로그인 시도 상태, 10분~30일(직접 로그아웃하면 30일 동안 멈춤)", "ab_account_link_later·ab_account_link_pause: 계정 잇기 안내 미루기, 7일·10분", "ab_room_reauth: 카카오톡 채팅방에서 하는 본인 확인의 번호와 이 브라우저 확인 값(본인 확인 화면 주소에만 보냄), 10분", "ab_admin: 운영자 관리 화면 로그인(운영자만), 12시간", "sobimon_liked_*·sobimon_viewed_*: 소비몬 카드 공유 화면(그 기능을 연 경우에만)에서 좋아요·조회를 한 번만 세는 표시(값 1, 개인정보 없음), 30일·6시간", "모든 쿠키는 HTTPS 연결에서만 보내고(Secure) 화면의 스크립트가 읽지 못하게(HttpOnly) 설정합니다. 광고 쿠키는 4절을 따릅니다."] },
         { title: "7. 개인정보 보호책임자", paragraphs: [`개인정보 처리 업무를 총괄하고 이용자의 불만 처리와 피해 구제를 맡는 개인정보 보호책임자는 다음과 같습니다. 성명 ${BUSINESS_FOOTER_INFO.representative}(대표), 이메일 ${supportEmail}.`, "개인정보의 열람·정정·삭제·처리정지 요구와 개인정보 관련 문의는 위 이메일로 보내 주세요. 본인임을 확인한 뒤 처리하며, 요구를 받은 날부터 10일 안에 결과를 알립니다. 그 안에 처리하기 어려우면 이유와 처리할 날짜를 알립니다. 이메일에 계정 비밀번호나 연결 코드는 적지 마세요."], links: [["개인정보 보호책임자에게 이메일 보내기", `mailto:${supportEmail}`]] },
         { title: "8. 개인정보 처리 위탁과 국외 이전", paragraphs: ["말해가계부는 서비스를 제공하려고 아래 사업자에게 개인정보 처리 업무를 맡깁니다. 미국 법인에 맡기는 처리는 개인정보의 국외 이전에 해당하며, 서비스 제공 계약을 이행하는 데 필요한 처리 위탁과 보관이므로 이 방침에 알리고 이전합니다. 맡긴 업무 밖으로 개인정보를 쓰지 않도록 관리합니다."], table: { caption: "개인정보 처리 위탁과 국외 이전", headers: ["받는 자(국가)", "맡기는 업무", "이전되는 항목", "이전 시점과 방법", "보유·이용 기간"], rows: [
           ["Cloudflare, Inc.(미국)", "서비스 실행(Workers), 네트워크 전송과 보안, 문의 메일(admin@malhaebook.com) 전달(Email Routing)", "서비스를 이용하며 주고받는 정보(접속 기록 포함), 문의 메일의 내용과 보낸 주소", "이용할 때마다 암호화 통신(HTTPS)으로 전송. 문의 메일은 보낼 때 전달", "위탁 계약이 끝날 때까지(Cloudflare 개인정보처리방침에 따름)"],
@@ -12407,7 +12377,7 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
         { title: "9. 만 14세 미만 아동의 개인정보", paragraphs: ["만 14세 미만 아동도 말해가계부를 쓸 수 있습니다. 가계부 기록과 로그인처럼 서비스를 쓰는 데 꼭 필요한 개인정보만 처리합니다. 이 처리는 서비스 이용 계약을 지키는 데 필요한 처리(개인정보 보호법 제15조제1항제4호)라서 따로 동의를 받지 않습니다.", "만 14세 미만 아동의 개인정보로는 꼭 필요하지 않은 정보를 모으거나 이름을 공개하는 일처럼 동의를 받아야 하는 처리를 하지 않습니다. 그런 처리가 필요하면 그 처리에서만 나이를 확인하고 법정대리인(부모 등 보호자)의 동의를 받습니다.", "아동에게 알리는 내용은 알기 쉬운 말로 씁니다(개인정보 보호법 제22조의2제3항).", "법정대리인은 아동의 개인정보를 보거나, 고치거나, 지우거나, 처리를 멈추라고 요청할 수 있습니다. 7절의 개인정보 보호책임자 이메일로 요청하면 법정대리인인지 확인한 뒤 지체 없이 처리합니다."] },
         { title: "10. 개인정보의 파기 절차와 방법", paragraphs: ["보유기간이 끝나거나 처리 목적을 이룬 개인정보는 지체 없이 파기합니다. 다른 법령에 따라 보존해야 하면 다른 정보와 분리해 그 기간 동안만 보관합니다.", "파기 절차: 파기할 개인정보를 정하고 개인정보 보호책임자의 확인을 거쳐 파기합니다. 파기 방법: 전자 파일은 복구할 수 없도록 데이터베이스에서 삭제합니다. 개인정보를 종이로 출력해 두지 않으며, 출력한 것이 있으면 분쇄하거나 소각합니다.", "거래 변경 이력(고치거나 지운 거래의 바뀌기 전 내용)은 실행 취소와 복구를 위해 보관하며, 180일이 지나면 자동으로 삭제합니다.", "사용자가 내려받은 백업 파일은 사용자 기기에 저장되므로 사용자가 직접 지워야 합니다. 장애에 대비해 데이터베이스 사본을 만드는 경우 운영자만 접근하게 하고, 원본에서 지운 정보는 사본의 보관 기간이 끝날 때 함께 지웁니다."] },
         { title: "11. 권익침해 구제 방법", paragraphs: ["개인정보 침해에 대한 신고나 상담이 필요하면 아래 기관에 문의할 수 있습니다."], bullets: ["개인정보침해신고센터(한국인터넷진흥원): privacy.kisa.or.kr, 국번 없이 118", "개인정보분쟁조정위원회: www.kopico.go.kr, 1833-6972", "대검찰청 사이버수사과: www.spo.go.kr, 국번 없이 1301", "경찰청 사이버수사국: ecrm.police.go.kr, 국번 없이 182"] },
-        { title: "12. 개인정보처리방침의 변경", paragraphs: ["이 방침을 바꾸면 시행 7일 전부터 서비스 화면에 알립니다. 수집 항목이나 이용 목적이 늘어나는 것처럼 이용자 권리에 중요한 변경은 시행 30일 전부터 알립니다. 동의 절차나 보호 조치를 더하거나 처리 내용을 더 자세히 적는 것처럼 이용자에게 불리하지 않은 변경은 알린 날부터 적용할 수 있습니다.", POLICY_NOTICE_DATE === POLICY_REVISION_DATE ? `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 같은 날부터 시행합니다. 이번 개정은 단톡방에서 기록뿐 아니라 조회나 설명서 보기로 봇을 불러도 그 방의 공동 가계부를 준비하는 지금의 동작에 맞춰 1절의 단톡방 연결키 설명을 고치고, 이용약관·개인정보처리방침 안내를 단톡방의 설명서 첫 화면과 봇만 불렀을 때의 인사(인사에는 이용약관 안내만)에 늘 두고 카카오톡 챗봇을 처음 쓸 때의 답(1:1 첫 기록으로 개인 가계부를 준비하는 답, 단톡방 가계부를 준비하거나 그 가계부에 들어가는 답)에도 붙인 것이어서, 처리하는 개인정보 항목과 목적이 그대로인 이용자에게 불리하지 않은 변경입니다. 다만 처음 쓸 때의 답이 늦어지는 등 일부 답에는 안내가 붙지 않을 수 있습니다. 같은 날 개정에는 후원 확인 방법도 들어 있습니다. 후원을 확인할 때 로그인 이름 대신 ‘내 계정·보안’ 에 보이는 회원 번호를 받도록 하면서 회원 번호와 그 번호가 가리키는 계정을 6절 표에 더하고, 후원 확인 때 받는 정보와 보관 기간을 6절 표에 적고, 후원자 포인트 색 쿠키(ab_sp)를 쿠키 목록에 더했습니다. 회원 번호는 계정마다 이미 있는 내부 식별값으로 만든 번호이고 이용자에게서 새로 받는 정보가 없으며 쓰는 곳도 후원 확인과 문의뿐이어서, 이것도 이용자에게 불리하지 않은 변경입니다.` : `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 ${policyDateLabel(POLICY_REVISION_DATE)}부터 시행합니다.`, `${policyDateLabel(POLICY_PURPOSE_REVISION_DATE_V229146)}에 시행하는 개정은 처리 목적(1절)에 집계한 이용 통계를 서비스 안내 글에 공개하는 목적을 더하고 그 내용을 2절에 적은 것입니다. 이용 목적이 늘어나는 변경이라 시행 30일 전부터 이 방침 맨 위에 알리고, 시행 전에는 이 목적으로 통계를 공개하지 않습니다. 처리하는 항목과 보유기간은 그대로입니다.`] },
+        { title: "12. 개인정보처리방침의 변경", paragraphs: ["이 방침을 바꾸면 시행 7일 전부터 서비스 화면에 알립니다. 수집 항목이나 이용 목적이 늘어나는 것처럼 이용자 권리에 중요한 변경은 시행 30일 전부터 알립니다. 동의 절차나 보호 조치를 더하거나 처리 내용을 더 자세히 적는 것처럼 이용자에게 불리하지 않은 변경은 알린 날부터 적용할 수 있습니다.", POLICY_NOTICE_DATE === POLICY_REVISION_DATE ? `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 같은 날부터 시행합니다. 이번 개정은 단톡방에서 기록뿐 아니라 조회나 설명서 보기로 봇을 불러도 그 방의 공동 가계부를 준비하는 지금의 동작에 맞춰 1절의 단톡방 연결키 설명을 고치고, 이용약관·개인정보처리방침 안내를 단톡방의 설명서 첫 화면과 봇만 불렀을 때의 인사(인사에는 이용약관 안내만)에 늘 두고 카카오톡 챗봇을 처음 쓸 때의 답(1:1 첫 기록으로 개인 가계부를 준비하는 답, 단톡방 가계부를 준비하거나 그 가계부에 들어가는 답)에도 붙인 것이어서, 처리하는 개인정보 항목과 목적이 그대로인 이용자에게 불리하지 않은 변경입니다. 다만 처음 쓸 때의 답이 늦어지는 등 일부 답에는 안내가 붙지 않을 수 있습니다. 같은 날 개정에는 후원 확인 방법도 들어 있습니다. 후원을 확인할 때 로그인 이름 대신 ‘내 계정·보안’ 에 보이는 회원 번호를 받도록 하면서 회원 번호와 그 번호가 가리키는 계정을 6절 표에 더하고, 후원 확인 때 받는 정보와 보관 기간을 6절 표에 적고, 후원자 포인트 색 쿠키(ab_sp)를 쿠키 목록에 더했습니다. 회원 번호는 계정마다 이미 있는 내부 식별값으로 만든 번호이고 이용자에게서 새로 받는 정보가 없으며 쓰는 곳도 후원 확인과 문의뿐이어서, 이것도 이용자에게 불리하지 않은 변경입니다.` : `이 개정 방침은 ${policyDateLabel(POLICY_NOTICE_DATE)}에 알리고 ${policyDateLabel(POLICY_REVISION_DATE)}부터 시행합니다.`, "후원자 배지와 포인트 색, 공개 명단을 없앴습니다. 이에 맞춰 6절 표의 후원 줄에서 공개 명단에 올릴 이름을 빼고 확인 기록을 후원 확인과 그 문의에만 쓴다고 고쳤으며, 쿠키 목록에서 후원자 포인트 색 쿠키를 뺐습니다. 처리하는 항목과 쓰는 곳이 줄어드는 변경이라 이용자에게 불리하지 않으며, 알린 날부터 적용합니다.", `${policyDateLabel(POLICY_PURPOSE_REVISION_DATE_V229146)}에 시행하는 개정은 처리 목적(1절)에 집계한 이용 통계를 서비스 안내 글에 공개하는 목적을 더하고 그 내용을 2절에 적은 것입니다. 이용 목적이 늘어나는 변경이라 시행 30일 전부터 이 방침 맨 위에 알리고, 시행 전에는 이 목적으로 통계를 공개하지 않습니다. 처리하는 항목과 보유기간은 그대로입니다.`] },
         { title: "13. 안전성 확보 조치", bullets: ["가계부별 권한 확인", "HTTPS 통신", "관리자 경로와 사용자 경로 분리", "중복 요청 방지", "민감 문자열 마스킹", "백업·복구 전 확인 절차"] },
       ],
     },
@@ -12453,7 +12423,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
   }
   // V22.9.95 R-9: 이번 판에 고친 방침·약관은 수정일이 개정 공고일(화면에 올린 날)이다(쿠키 안내는 그대로).
   // V22.9.146 B5: 방침은 이용 목적 추가 개정을 알리는 문단·알림 상자를 더해 수정일이 그 글을 고친 날이다(약관은 그대로).
-  catalog.privacy.updated = REAL_SCREENS_COPY_DATE_V229146;
+  // V22.9.173: 후원 줄·쿠키 목록·12절을 고쳐 수정일을 그날로 옮겼다.
+  catalog.privacy.updated = SUPPORT_REWARDS_REMOVED_DATE_V229173;
   // V22.9.142 E4: 쿠키 안내는 ‘방문 측정’ 절을 더해 수정일이 2026-11-24 다(방침·약관 날짜는 그대로).
   catalog.cookies.updated = "2026-11-24";
   catalog.terms.updated = POLICY_NOTICE_DATE;
@@ -12472,8 +12443,8 @@ function publicPageCatalog(env = {}, url = null, extra = {}) {
   catalog.articles = publicArticlesHubPage(articleIndex);
   const siteMapArticles = safeArray(catalog["site-map"]?.sections).find((section) => section.title === "생활비 가이드 글");
   if (siteMapArticles) siteMapArticles.links = publicArticleSiteMapLinks(articleIndex);
-  // V22.9.95 후원: 후원 안내(/support). 명단은 handlePublicContentPage 가 GET 때만 읽어 extra.supporters 로 넘긴다.
-  catalog.support = publicSupportPageV22995(env, safeArray(extra?.supporters));
+  // V22.9.95 후원: 후원 안내(/support). V22.9.173: 공개 명단을 없애 DB 를 읽지 않는다.
+  catalog.support = publicSupportPageV22995(env);
   return catalog;
 }
 
@@ -12775,8 +12746,8 @@ function publicOgImageMeta(origin) {
   return `<meta property="og:image" content="${escapeHtml(`${origin}${AB_OG_IMAGE_PATH}`)}"/><meta property="og:image:type" content="image/png"/><meta property="og:image:width" content="${AB_OG_IMAGE_WIDTH}"/><meta property="og:image:height" content="${AB_OG_IMAGE_HEIGHT}"/><meta property="og:image:alt" content="${escapeHtml(AB_OG_IMAGE_ALT)}"/><meta name="twitter:card" content="summary_large_image"/>`;
 }
 
-function renderPublicContentPage(env = {}, url = null, key = "home", extra = {}) {
-  const catalog = publicPageCatalog(env, url, extra);
+function renderPublicContentPage(env = {}, url = null, key = "home") {
+  const catalog = publicPageCatalog(env, url);
   const page = Object.hasOwn(catalog, key) ? catalog[key] : catalog.home;
   const origin = publicBaseUrl(env, url);
   const canonical = `${origin}${key === "home" ? "/" : `/${key}`}`;
@@ -12833,11 +12804,9 @@ function publicContentAdKey(key = "home") {
 }
 
 async function handlePublicContentPage(request, env, url, key = "home") {
-  // V22.9.95 후원: /support 는 후원자 명단(이름을 올려도 된다고 한 분)을 GET 때 한 번 읽는다. 읽지 못하면 명단 절을 뺀다. HEAD 는 읽지 않는다.
-  const extra = key === "support" && request.method === "GET" ? { supporters: await fetchPublicSupporterNames(env) } : {};
   // V22.9.97 후원 지표: /support 에는 화면이 실제로 보일 때 방문 신호(POST /support/visit)를 보내는 작은 스크립트를 붙인다.
   // GET 응답에서는 세지 않는다(미리 렌더링 규칙과 GET 무변경 약속, public/support-page.js).
-  const html = renderPublicContentPage(env, url, key, extra);
+  const html = renderPublicContentPage(env, url, key);
   // V22.9.142 E4: 공개 안내·글 화면은 Cloudflare Web Analytics 스크립트를 CSP 에서 허용한다(site-config.js publicAnalyticsHeadersV229142).
   return htmlResponse(key === "support" ? withSupportVisitScriptV22997(html) : html, 200, publicAnalyticsHeadersV229142(adsHeaders(env, adsPublicRequestKeyV229106(env, url, publicContentAdKey(key)), { "cache-control": "public, max-age=300, stale-while-revalidate=600", "x-robots-tag": "index, follow" })));
 }
@@ -17289,11 +17258,7 @@ async function handleAdminLogin(request, env) {
 }
 
 function handleAdminLogout() {
-  // V22.9.121: 후원자 포인트 색 쿠키(ab_sp, my/supporter-accent.js)도 함께 지운다.
-  return redirectResponseWithCookies("/", [
-    "ab_admin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
-    supporterAccentCookieV229121(false),
-  ]);
+  return redirectResponseWithCookies("/", ["ab_admin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"]);
 }
 
 async function handleAdminPage(request, env, url) {
@@ -32339,7 +32304,7 @@ const TREASURER_MAX_PARAMS_V229157 = 1200;
 const TREASURER_MAX_CANDIDATES_V229157 = 200;
 // 응답 본문의 바이트 상한(후보 상한 안에서 이름이 아주 긴 경우의 마지막 막음). 넘으면 계산 결과 대신 줄이라는 안내만 보낸다.
 // V22.9.157 (Codex 재검토 R2-9): 상한은 공통 마무리(htmlResponse 의 화면 공통 스크립트·꼬리말)를 붙인 본문으로 재고, 라우터가 그 뒤에 붙이는 띠·색
-// (worker/router.js — 이 주소에는 후원자 색 스타일 정도)의 몫으로 TREASURER_RESPONSE_SLACK 을 남긴다. 예전에는 그리기 전 글을 재어 최종 본문이 1,010,129
+// (worker/router.js — 공지·가계부 설정 띠. 지금은 이 주소에 붙는 것이 없다)의 몫으로 TREASURER_RESPONSE_SLACK 을 남긴다. 예전에는 그리기 전 글을 재어 최종 본문이 1,010,129
 // 바이트였다.
 const TREASURER_MAX_RESPONSE_BYTES_V229157 = 1000000;
 const TREASURER_RESPONSE_SLACK_V229157 = 8192;
@@ -34902,21 +34867,16 @@ async function handleUnifiedMenuPage(request, env, url) {
   // V22.8.95 (10.1): 마우스 따라오는 표시 스위치. 테마·톤과 달리 이 값은 기기가
   // 아니라 계정에 붙으므로(지시서) 폼 하나로 서버에 저장한다. 데스크톱에서만 뜻이
   // 있어서 모바일에서는 아무것도 하지 않는다는 사실을 문구로 말한다.
-  // V22.9.95 후원: 마우스 표시 설정과 후원자 표시를 한 번에 읽는다(전체 메뉴 조회 수 그대로). 읽지 못하면 둘 다 기본값(켜짐·후원자 아님)이다.
-  const menuSupporterKey = userId ? supporterSettingsKey(userId) : "";
-  const menuPrefs = await fetchSettingValuesByKeysV22995(env, [cursorPrefKey(userId || "shared"), menuSupporterKey]).catch(() => new Map());
+  const menuPrefs = await fetchSettingValuesByKeysV22995(env, [cursorPrefKey(userId || "shared")]).catch(() => new Map());
   const cursorOn = String(menuPrefs.get(cursorPrefKey(userId || "shared")) || "") !== "off";
-  const menuSupporter = menuSupporterKey ? activeSupporterFlag(menuPrefs.get(menuSupporterKey)) : null;
   const cursorSwitchHtml = `<form class="abCursorPref" method="post" action="/cursor-preference/save"><input type="hidden" name="household_id" value="${escapeHtml(hid)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="abCursorPick"><input type="checkbox" name="cursor" value="on"${cursorOn ? " checked" : ""}/><span><b>마우스 따라오는 표시</b><small>마우스가 있는 큰 화면에서만 켜집니다. 동작 줄이기를 켜 두면 이 설정과 무관하게 나타나지 않습니다.</small></span></label><button type="submit">표시 설정 저장</button></form>`;
-  // V22.9.97 후원 진입점(설정): 후원자가 아니면 포인트 색 줄 자리에 ‘후원하기’ 한 줄을 둔다(후원자는 V22.9.95 고마움 줄·포인트 색 그대로).
-  // 후원자 오픈채팅 단추는 경유 주소(/support/go/supporter-openchat)로 간다 — 누른 수를 세고, 그 주소는 지금 켜진 후원자 세션에만 방으로 보낸다.
-  const menuSupportInviteHtml = `<p class="abAppearanceStatus" data-ab-support-invite style="grid-column:1/-1">후원자에게는 포인트 색 3가지를 더 드려요. <a href="/support" style="display:inline-flex;align-items:center;min-height:44px">후원하기 — 운영 비용 함께 나누기</a></p>`;
-  const appearanceHtml = `<section class="abAppearancePanel" aria-labelledby="abAppearanceTitle"><div class="abAppearanceHead"><div><h2 id="abAppearanceTitle">화면 설정</h2><p>이 브라우저에서 사용할 화면 모드와 포인트 컬러를 선택하세요.</p></div><span class="abAppearanceDevice">기기별 저장</span></div><div class="abAppearanceRows"><div><b>화면 모드</b><div class="abAppearanceChoices" role="group" aria-label="화면 모드"><button type="button" data-ab-theme-choice="light" aria-pressed="false">라이트</button><button type="button" data-ab-theme-choice="dark" aria-pressed="false">다크</button></div></div><div><b>컬러톤</b><div class="abAppearanceChoices abToneChoices" role="group" aria-label="컬러톤"><button type="button" data-ab-tone-choice="blue" aria-pressed="false"><i class="abToneDot abToneBlue" aria-hidden="true"></i>블루</button><button type="button" data-ab-tone-choice="emerald" aria-pressed="false"><i class="abToneDot abToneEmerald" aria-hidden="true"></i>그린</button><button type="button" data-ab-tone-choice="violet" aria-pressed="false"><i class="abToneDot abToneViolet" aria-hidden="true"></i>바이올렛</button><button type="button" data-ab-tone-choice="amber" aria-pressed="false"><i class="abToneDot abToneAmber" aria-hidden="true"></i>앰버</button></div></div>${menuSupporter ? supporterAccentChoicesHtml({ supporterChatUrl: supportConfigV22995(env).supporterChat ? "/support/go/supporter-openchat" : "" }) : menuSupportInviteHtml}</div><p id="abAppearanceStatus" class="abAppearanceStatus" aria-live="polite">화면 설정을 불러오는 중입니다.</p>${cursorSwitchHtml}</section>`;
+  // V22.9.97 후원 진입점(설정): 화면 설정 끝에 ‘후원하기’ 한 줄. V22.9.173: 보상(포인트 색)을 없애 누구에게나 같은 줄이다.
+  const menuSupportInviteHtml = `<p class="abAppearanceStatus" data-ab-support-invite style="grid-column:1/-1"><a href="/support" style="display:inline-flex;align-items:center;min-height:44px">후원하기 — 운영 비용 함께 나누기</a></p>`;
+  const appearanceHtml = `<section class="abAppearancePanel" aria-labelledby="abAppearanceTitle"><div class="abAppearanceHead"><div><h2 id="abAppearanceTitle">화면 설정</h2><p>이 브라우저에서 사용할 화면 모드와 포인트 컬러를 선택하세요.</p></div><span class="abAppearanceDevice">기기별 저장</span></div><div class="abAppearanceRows"><div><b>화면 모드</b><div class="abAppearanceChoices" role="group" aria-label="화면 모드"><button type="button" data-ab-theme-choice="light" aria-pressed="false">라이트</button><button type="button" data-ab-theme-choice="dark" aria-pressed="false">다크</button></div></div><div><b>컬러톤</b><div class="abAppearanceChoices abToneChoices" role="group" aria-label="컬러톤"><button type="button" data-ab-tone-choice="blue" aria-pressed="false"><i class="abToneDot abToneBlue" aria-hidden="true"></i>블루</button><button type="button" data-ab-tone-choice="emerald" aria-pressed="false"><i class="abToneDot abToneEmerald" aria-hidden="true"></i>그린</button><button type="button" data-ab-tone-choice="violet" aria-pressed="false"><i class="abToneDot abToneViolet" aria-hidden="true"></i>바이올렛</button><button type="button" data-ab-tone-choice="amber" aria-pressed="false"><i class="abToneDot abToneAmber" aria-hidden="true"></i>앰버</button></div></div>${menuSupportInviteHtml}</div><p id="abAppearanceStatus" class="abAppearanceStatus" aria-live="polite">화면 설정을 불러오는 중입니다.</p>${cursorSwitchHtml}</section>`;
   // V22.9.34 감사 U1: 일반 사용자 화면에 로그아웃이 없어 공용 PC 에서 14일 세션이 남았다.
   // 관리자 세션은 운영 화면의 로그아웃을 쓴다.
   const logoutHtml = userId ? `<form class="menuLogout" method="post" action="/my/logout"><button class="secondary" type="submit">로그아웃</button><p>이 기기에서 로그인을 끝냅니다. 여러 사람이 쓰는 PC 라면 사용 뒤 꼭 로그아웃하세요.</p></form>` : "";
-  // V22.9.121: 위에서 읽은 보는 사람의 후원자 표시로 포인트 색 쿠키(ab_sp)도 맞춘다(추가 조회 없음). 관리자 세션은 읽지 않으므로 그대로 둔다.
-  return withSupporterAccentCookieV229121(request, htmlResponse(`<!doctype html><html lang="ko"${supporterHtmlAttr(!!menuSupporter)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>전체 메뉴</title>${supporterHeadHtml({ viewer: !!menuSupporter })}<style>.menuLogout{margin:22px 0 6px;display:grid;justify-items:center;gap:8px;text-align:center}.menuLogout button{appearance:none;width:100%;max-width:340px;min-height:46px;border:1px solid currentColor;border-radius:14px;background:transparent;color:inherit;font:inherit;font-weight:800;cursor:pointer}.menuLogout p{margin:0;font-size:13px;line-height:1.5;opacity:.75}.menuPage .menuLogout button{width:auto!important;min-width:150px;max-width:240px;min-height:40px!important;padding:0 18px!important;border:1px solid currentColor!important;border-radius:12px!important;background:transparent!important;color:inherit!important;opacity:.78;box-shadow:none!important;font-weight:700!important}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#fff;color:#172033;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;overflow-x:hidden}.menuPage select,.menuPage input,.menuPage button{border:1px solid #cfd6e1;border-radius:11px;background:#fff;color:#172033;padding:0 12px;font:inherit}.menuPage button{background:var(--ab12-action,#2457d6);color:#fff;border-color:var(--ab12-action,#2457d6);font-weight:700;cursor:pointer}.adminNote{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:13px;padding:12px 14px;line-height:1.55}</style></head><body>${renderUnifiedNav("menu", { month, householdId: hid, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "", role: userId ? String(selectedHousehold?.role || "") : "" })}<main class="wrap menuPage"><header class="menuHeader"><div><h1>전체 메뉴</h1>${menuSupporter ? supporterThanksHtml() : ""}</div><form class="menuContext" method="get" action="/menu"><select name="household_id" aria-label="가계부">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}" aria-label="기준 월"/><button type="submit">기준 변경</button></form></header>${adminOk ? `<p class="adminNote">관리자로 접속 중입니다. 운영·점검 기능은 운영센터에서 별도로 관리합니다.</p>` : ""}<section class="menuSection featuredSection"><div class="menuSectionHead"><h2>매일 쓰는 기능</h2><span>가장 자주 찾는 4개</span></div><div class="featuredGrid">${featuredHtml}</div></section><div class="menuSecondary">${sectionHtml}${moreHtml}</div><nav class="menuJourney" aria-label="처음 사용 순서"><div class="journeyStep"><span class="journeyNum">1</span><span class="journeyCopy"><b>가계부 선택</b><span>쓸 가계부가 맞는지 확인</span></span></div><div class="journeyStep"><span class="journeyNum">2</span><span class="journeyCopy"><b>첫 기록</b><span>금액과 내용만 입력</span></span></div><div class="journeyStep"><span class="journeyNum">3</span><span class="journeyCopy"><b>결과 확인</b><span>월 지출 확인</span></span></div></nav>${appearanceHtml}${logoutHtml}</main></body></html>`), menuSupporterKey ? !!menuSupporter : null);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>전체 메뉴</title><style>.menuLogout{margin:22px 0 6px;display:grid;justify-items:center;gap:8px;text-align:center}.menuLogout button{appearance:none;width:100%;max-width:340px;min-height:46px;border:1px solid currentColor;border-radius:14px;background:transparent;color:inherit;font:inherit;font-weight:800;cursor:pointer}.menuLogout p{margin:0;font-size:13px;line-height:1.5;opacity:.75}.menuPage .menuLogout button{width:auto!important;min-width:150px;max-width:240px;min-height:40px!important;padding:0 18px!important;border:1px solid currentColor!important;border-radius:12px!important;background:transparent!important;color:inherit!important;opacity:.78;box-shadow:none!important;font-weight:700!important}*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#fff;color:#172033;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;overflow-x:hidden}.menuPage select,.menuPage input,.menuPage button{border:1px solid #cfd6e1;border-radius:11px;background:#fff;color:#172033;padding:0 12px;font:inherit}.menuPage button{background:var(--ab12-action,#2457d6);color:#fff;border-color:var(--ab12-action,#2457d6);font-weight:700;cursor:pointer}.adminNote{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:13px;padding:12px 14px;line-height:1.55}</style></head><body>${renderUnifiedNav("menu", { month, householdId: hid, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "", role: userId ? String(selectedHousehold?.role || "") : "" })}<main class="wrap menuPage"><header class="menuHeader"><div><h1>전체 메뉴</h1></div><form class="menuContext" method="get" action="/menu"><select name="household_id" aria-label="가계부">${householdOptions}</select><input type="month" name="month" value="${escapeHtml(month)}" aria-label="기준 월"/><button type="submit">기준 변경</button></form></header>${adminOk ? `<p class="adminNote">관리자로 접속 중입니다. 운영·점검 기능은 운영센터에서 별도로 관리합니다.</p>` : ""}<section class="menuSection featuredSection"><div class="menuSectionHead"><h2>매일 쓰는 기능</h2><span>가장 자주 찾는 4개</span></div><div class="featuredGrid">${featuredHtml}</div></section><div class="menuSecondary">${sectionHtml}${moreHtml}</div><nav class="menuJourney" aria-label="처음 사용 순서"><div class="journeyStep"><span class="journeyNum">1</span><span class="journeyCopy"><b>가계부 선택</b><span>쓸 가계부가 맞는지 확인</span></span></div><div class="journeyStep"><span class="journeyNum">2</span><span class="journeyCopy"><b>첫 기록</b><span>금액과 내용만 입력</span></span></div><div class="journeyStep"><span class="journeyNum">3</span><span class="journeyCopy"><b>결과 확인</b><span>월 지출 확인</span></span></div></nav>${appearanceHtml}${logoutHtml}</main></body></html>`);
 }
 
 function renderPcSidebar(active, month, householdId, householdName = "") {
@@ -36349,8 +36309,7 @@ async function handleKakaoLoginCallback(request, env, url) {
 function handleMyLogout({ explicit = false } = {}) {
   // V22.9.102: 가계부 기본 설정 띠의 판정 쿠키(ab_setup·ab_bk)도 함께 지운다(다음 사람의 로그인에 남지 않게).
   // V22.9.104 L-3: 동의 팝업 쿠키(ab_cs)도 지운다.
-  // V22.9.121: 후원자 포인트 색 쿠키(ab_sp, my/supporter-accent.js)도 지운다(다음 사람의 화면에 색이 남지 않게).
-  const cookies = ["ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", ...clearSetupCookies(), clearConsentStateCookie(), supporterAccentCookieV229121(false)];
+  const cookies = ["ab_user=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax", ...clearSetupCookies(), clearConsentStateCookie()];
   // V22.9.164 W10(AGY 검토 C B4-1): 본인 확인·계정 잇기의 짧은 표(5~10분)도 지운다 — 방 본인 확인(ab_room_reauth, /my/room-reauth)·계정·보안(ab_credential_reauth)·
   // 삭제·양도(ab_household_delete_reauth)·계정 잇기(ab_account_link, /my/account-link). 표를 낸 곳과 같은 Path 로 지운다(Path 가 다르면 브라우저가 지우지 않는다).
   // 넷 다 그 사용자에 묶여 다른 사람이 쓸 수는 없지만, 로그아웃한 브라우저에 남겨 둘 까닭이 없다(예전에는 남았다).
@@ -36742,16 +36701,12 @@ async function handleMyMembersPage(request, env, url) {
   if (!selected) return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
   if (!canManageMyHousehold(selected.role)) return myAccessStatusResponse({ env, user, household: selected, role: selected.role, month, manageOnly: true, screen: "members" });
   // V22.9.43: 구성원 권한은 참여자 목록과 함께 읽는다. 읽지 못하면 값을 추측하지 않고 확인 불가로 그린다.
-  // V22.9.95 후원: 구성원 id 를 모아 후원자 표시를 한 번에 읽는다(구성원 목록 뒤 한 번, 권한 읽기와는 나란히). 읽지 못하면 배지 없이 그린다.
-  const [[members, supporterFlags], memberPolicy] = await Promise.all([
-    fetchHouseholdMembers(env, selected.id).then(async (rows) => [rows, await fetchSupporterFlags(env, safeArray(rows).map((m) => m.user_id)).catch(() => new Map())]),
+  const [members, memberPolicy] = await Promise.all([
+    fetchHouseholdMembers(env, selected.id),
     fetchHouseholdMemberPolicy(env, selected.id).catch(() => ""),
   ]);
-  // V22.9.121: 보는 사람도 구성원이라 위 조회에 들어 있다 → 포인트 색 쿠키(ab_sp)도 맞춘다(추가 조회 없음). 구성원이 50명을 넘어
-  // 보는 사람의 표시를 읽지 않았으면(fetchSupporterFlags 는 앞 50명만 읽는다) 쿠키를 그대로 둔다.
-  const viewerFlagRead = [...new Set(safeArray(members).map((m) => String(m?.user_id || "").trim()).filter(Boolean))].slice(0, 50).includes(String(userId));
   const transferReauth = await ownerTransferReauthStateV229126(request, env, String(userId), user, selected, members);
-  return withSupporterAccentCookieV229121(request, htmlResponse(renderMyMembersHtml({ env, user, month, households, selected, members, memberPolicy, supporterFlags, transferReauth, msg: url.searchParams.get("msg") || "", err: url.searchParams.get("err") || "" })), viewerFlagRead ? supporterFlags instanceof Map && supporterFlags.has(String(userId)) : null);
+  return htmlResponse(renderMyMembersHtml({ env, user, month, households, selected, members, memberPolicy, transferReauth, msg: url.searchParams.get("msg") || "", err: url.searchParams.get("err") || "" }));
 }
 
 // V22.9.126 FC-9: 양도 칸에 가계부 삭제 화면과 같은 본인 확인 칸을 그리려고, 소유자가 보는 화면에 양도할 카드가 있을 때만 로그인 수단과
@@ -36888,11 +36843,7 @@ function renderMemberPolicySection({ selected, month, memberPolicy = "" }) {
   return `<section class="card" id="member-policy"><h2>구성원 권한</h2>${intro}<form method="post" action="/my/member-policy/save" class="policyForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>${option(MEMBER_POLICY_RECORD_EDIT)}${option(MEMBER_POLICY_RECORD_ONLY)}<button type="submit">권한 저장</button></form><p class="muted">카카오톡에서는 ‘구성원 권한 기록만’ 또는 ‘구성원 권한 기록 수정’으로도 바꿀 수 있습니다.</p></section>`;
 }
 
-function renderMyMembersHtml({ env, user = null, month, households, selected, members = [], memberPolicy = "", msg = "", err = "", supporterFlags = null, transferReauth = null }) {
-  const supporterIds = supporterFlags instanceof Map ? supporterFlags : new Map();
-  const supporterBadges = safeArray(members).some((m) => supporterIds.has(String(m.user_id || "")));
-  // V22.9.95 후원: 보는 사람도 구성원이라 같은 조회에 들어 있다. 후원자면 이 화면에도 고른 포인트 색을 맞춘다(추가 조회 없음).
-  const supporterViewer = supporterIds.has(String(user?.id || ""));
+function renderMyMembersHtml({ env, user = null, month, households, selected, members = [], memberPolicy = "", msg = "", err = "", transferReauth = null }) {
   const title = escapeHtml(appName(env));
   const hh = `household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}`;
   const returnTo = `/my/members?${hh}`;
@@ -36935,11 +36886,11 @@ function renderMyMembersHtml({ env, user = null, month, households, selected, me
     // V22.9.115: 소유자 양도 단추(소유자가 보는 화면의 관리자·구성원 카드). 승인 대기·조회 전용·이용 제한은 먼저 권한을 바꾼 뒤 양도한다.
     const transfer = owner || !viewerIsOwner || !["admin", "member"].includes(role) ? "" : transferBox(m);
     const remove = owner ? "" : `<form method="post" action="/admin/member/remove" onsubmit="return confirm('이 참여자를 가계부에서 내보낼까요?')"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/><button class="danger" type="submit">내보내기</button></form>`;
-    return `<article class="memberCard"><div class="memberHead"><div class="avatar">${escapeHtml(String(cardNames[m.user_id] || m.nickname || "구").slice(0, 1))}</div><div><b>${escapeHtml(cardNames[m.user_id] || m.nickname || "구성원")}${supporterIds.has(String(m.user_id || "")) ? supporterBadgeHtml() : ""}</b><span>${escapeHtml(userHouseholdRoleLabel(role))} · ${escapeHtml(String(m.created_at || "").slice(0, 10) || "참여일 미상")}</span></div></div><form method="post" action="/admin/member/nickname" class="nameForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/><label>이 가계부에서 보일 이름<input name="nickname" value="${escapeHtml(memberCardNameValueV229152(m, cardNames))}" placeholder="${escapeHtml(cardNames[m.user_id] || m.nickname || "")}" maxlength="40" required/></label><button type="submit">이름 저장</button></form>${roleForm}${transfer}<div class="memberFoot"><small>표시 이름과 권한으로 구분합니다.</small><div class="memberActions">${remove}</div></div></article>`;
+    return `<article class="memberCard"><div class="memberHead"><div class="avatar">${escapeHtml(String(cardNames[m.user_id] || m.nickname || "구").slice(0, 1))}</div><div><b>${escapeHtml(cardNames[m.user_id] || m.nickname || "구성원")}</b><span>${escapeHtml(userHouseholdRoleLabel(role))} · ${escapeHtml(String(m.created_at || "").slice(0, 10) || "참여일 미상")}</span></div></div><form method="post" action="/admin/member/nickname" class="nameForm"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="user_id" value="${escapeHtml(m.user_id || "")}"/><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"/><label>이 가계부에서 보일 이름<input name="nickname" value="${escapeHtml(memberCardNameValueV229152(m, cardNames))}" placeholder="${escapeHtml(cardNames[m.user_id] || m.nickname || "")}" maxlength="40" required/></label><button type="submit">이름 저장</button></form>${roleForm}${transfer}<div class="memberFoot"><small>표시 이름과 권한으로 구분합니다.</small><div class="memberActions">${remove}</div></div></article>`;
   }).join("") || `<div class="empty">참여자가 없습니다.</div>`;
   // V22.9.79 F-4: 줄바꿈 없는 긴 표시 이름(영문 닉네임 등)이 참여자 카드를 360px 밖(R=576)으로 밀고 "이름 저장" 단추가 카드 밖으로 나갔다. 모바일 격자를 minmax(0,1fr)로, 이름 칸에 min-width:0·줄바꿈 허용.
   // V22.9.118 U-1c: 다크에서 초대코드 글씨는 셸이 밝은 파랑으로 바꾸는데 칸 바탕은 흰색 그대로(1.80:1)였다 — 다크 선택자에서만 칸 바탕을 다크 토큰으로.
-  return `<!doctype html><html lang="ko"${supporterHtmlAttr(supporterViewer)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 참여자·초대</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px 16px 120px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px}.hero p,.muted{color:#667085;line-height:1.6}.toolbar{display:grid;grid-template-columns:minmax(0,1fr) 160px 100px;gap:8px}.toolbar select,.toolbar input,.toolbar button,.nameForm input,.roleForm select{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.toolbar button,.nameForm button,.roleForm button,.danger,.btn,.transferButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px}.inviteBox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#fffbea;border:1px solid #fde68a;border-radius:18px;padding:14px}.inviteBox code{display:grid;gap:4px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteBox .inviteKey{display:inline-block;width:max-content;max-width:100%;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:12px;padding:6px 12px 6px 14px;overflow-wrap:anywhere}@media(max-width:560px){.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}}.inviteBox button{min-height:42px;border:0;border-radius:13px;background:#FEE500;color:#191919;font-weight:1000;padding:0 14px}.memberGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}.memberCard{border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:12px;min-width:0}.memberHead{display:flex;gap:10px;align-items:center}.avatar{width:42px;height:42px;border-radius:15px;background:#eef2ff;color:#3730a3;display:grid;place-items:center;font-weight:700;font-size:18px}.memberHead>div:last-child{min-width:0}.avatar{flex:none}.memberHead b{overflow-wrap:anywhere}.memberHead b,.memberHead span{display:block}.memberHead span{color:#667085;font-size:12px;margin-top:4px}.nameForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.nameForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:1000}.roleForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.memberFoot{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #edf0f4;padding-top:8px}.memberFoot small{color:#98a2b3}.danger{background:#fee2e2;color:#991b1b!important;min-height:38px}.transferButton{background:#eef2ff;color:#3730a3!important;min-height:38px}.transferBox{display:grid;gap:8px}.transferBox p{margin:0;font-size:13px;line-height:1.55}.roomReauthStart{margin:0}.roomReauthStart .reauthButton{width:100%;cursor:pointer;font:inherit;font-weight:600}.transferForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.transferForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:600}.transferForm input{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.transferForm .transferButton{min-height:44px}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;font-size:13px;font-weight:700}.orText{text-align:center;color:#667085;font-size:12px;font-weight:600}.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}@media(max-width:760px){.transferForm{grid-template-columns:minmax(0,1fr)}.transferForm input{font-size:16px}}.memberActions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.ownerBadge{display:inline-flex;justify-self:start;background:#dcfce7;color:#166534;border-radius:999px;padding:8px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.empty{padding:16px;color:#667085;background:#f8fafc;border-radius:16px}@media(max-width:760px){.wrap{padding:10px 10px 126px}.toolbar,.nameForm,.roleForm{grid-template-columns:minmax(0,1fr)}.memberGrid{grid-template-columns:minmax(0,1fr)}.hero,.card{padding:16px;border-radius:19px}.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}.memberFoot{align-items:flex-start}.nameForm input,.roleForm select,.toolbar select,.toolbar input{font-size:16px}}.policyForm{display:grid;gap:8px}.policyOption{display:flex;gap:10px;align-items:flex-start;border:1px solid #e8edf4;border-radius:16px;padding:12px}.policyOption input{width:20px;height:20px;margin:2px 0 0;flex:none}.policyOption b,.policyOption small{display:block}.policyOption small{color:#5f6b7a;margin-top:4px;line-height:1.5}html[data-ab-resolved-theme="dark"] .inviteBox .inviteKey{background:var(--ab12-surface,#1e2026);color:var(--ab12-accent,#93c5fd);border-color:var(--ab12-line,#3b475a)}</style>${supporterHeadHtml({ viewer: supporterViewer, badges: supporterBadges })}</head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "members")}<div class="pageMain"><section class="hero"><h1>참여자·초대 관리</h1><p>초대코드를 공유하고, 승인 대기·기록 가능·조회 전용·이용 제한을 가계부별로 관리합니다. 소유자는 다른 참여자에게 소유자를 양도할 수 있습니다.</p></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}<section class="card"><form class="toolbar" method="get" action="/my/members"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="card"><h2>초대코드</h2><div class="inviteBox"><code><span>초대 문구 · 단톡방이나 참여자에게 그대로 보내세요</span><span>가계부 참여 <b class="inviteKey">${escapeHtml(selected.invite_code || "")}</b></span></code><button type="button" id="copyInvite">초대 문구 복사</button></div><p class="muted">참여자는 자기 카카오 계정 또는 내 계정 로그인 비밀번호로 접속합니다. 초대코드는 가계부 참여용이며 비밀번호가 아닙니다.</p></section>${renderMemberPolicySection({ selected, month, memberPolicy })}<section class="card"><h2>참여자 ${numberWithCommas(members.length)}명</h2><div class="memberGrid">${cards}</div></section></div></div></main><script>(function(){var b=document.getElementById('copyInvite');if(!b)return;var t=${jsonForInlineScript(`가계부 참여 ${selected.invite_code || ""}`)};b.addEventListener('click',function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨';});}else{window.prompt('복사하세요',t);}});})();</script></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 참여자·초대</title><style>${myNavCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px 16px 120px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero h1{margin:0 0 7px}.hero p,.muted{color:#667085;line-height:1.6}.toolbar{display:grid;grid-template-columns:minmax(0,1fr) 160px 100px;gap:8px}.toolbar select,.toolbar input,.toolbar button,.nameForm input,.roleForm select{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.toolbar button,.nameForm button,.roleForm button,.danger,.btn,.transferButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:0;border-radius:13px;background:#111827;color:#fff!important;text-decoration:none;font-weight:1000;padding:0 12px}.inviteBox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#fffbea;border:1px solid #fde68a;border-radius:18px;padding:14px}.inviteBox code{display:grid;gap:4px;font-family:inherit;font-size:14px;font-weight:400;color:#854d0e;word-break:keep-all}.inviteBox .inviteKey{display:inline-block;width:max-content;max-width:100%;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:.16em;color:#191f28;background:#fff;border:1px dashed #e4c45a;border-radius:12px;padding:6px 12px 6px 14px;overflow-wrap:anywhere}@media(max-width:560px){.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}}.inviteBox button{min-height:42px;border:0;border-radius:13px;background:#FEE500;color:#191919;font-weight:1000;padding:0 14px}.memberGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}.memberCard{border:1px solid #e5e7eb;border-radius:18px;padding:14px;display:grid;gap:12px;min-width:0}.memberHead{display:flex;gap:10px;align-items:center}.avatar{width:42px;height:42px;border-radius:15px;background:#eef2ff;color:#3730a3;display:grid;place-items:center;font-weight:700;font-size:18px}.memberHead>div:last-child{min-width:0}.avatar{flex:none}.memberHead b{overflow-wrap:anywhere}.memberHead b,.memberHead span{display:block}.memberHead span{color:#667085;font-size:12px;margin-top:4px}.nameForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.nameForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:1000}.roleForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.memberFoot{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #edf0f4;padding-top:8px}.memberFoot small{color:#98a2b3}.danger{background:#fee2e2;color:#991b1b!important;min-height:38px}.transferButton{background:#eef2ff;color:#3730a3!important;min-height:38px}.transferBox{display:grid;gap:8px}.transferBox p{margin:0;font-size:13px;line-height:1.55}.roomReauthStart{margin:0}.roomReauthStart .reauthButton{width:100%;cursor:pointer;font:inherit;font-weight:600}.transferForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.transferForm label{display:grid;gap:6px;color:#475467;font-size:12px;font-weight:600}.transferForm input{width:100%;min-width:0;height:44px;border:1px solid #d0d5dd;border-radius:13px;padding:0 11px;background:#fff;font:inherit}.transferForm .transferButton{min-height:44px}.reauthOk{background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;border-radius:13px;padding:11px;font-size:13px;font-weight:700}.orText{text-align:center;color:#667085;font-size:12px;font-weight:600}.reauthButton{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:13px;background:#eef2ff;color:#3730a3!important;text-decoration:none;font-weight:600;padding:0 12px}@media(max-width:760px){.transferForm{grid-template-columns:minmax(0,1fr)}.transferForm input{font-size:16px}}.memberActions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.ownerBadge{display:inline-flex;justify-self:start;background:#dcfce7;color:#166534;border-radius:999px;padding:8px 10px;font-size:12px;font-weight:500}.ok,.error{border-radius:14px;padding:11px;margin:10px 0}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}.empty{padding:16px;color:#667085;background:#f8fafc;border-radius:16px}@media(max-width:760px){.wrap{padding:10px 10px 126px}.toolbar,.nameForm,.roleForm{grid-template-columns:minmax(0,1fr)}.memberGrid{grid-template-columns:minmax(0,1fr)}.hero,.card{padding:16px;border-radius:19px}.inviteBox{grid-template-columns:1fr}.inviteBox button{width:100%}.memberFoot{align-items:flex-start}.nameForm input,.roleForm select,.toolbar select,.toolbar input{font-size:16px}}.policyForm{display:grid;gap:8px}.policyOption{display:flex;gap:10px;align-items:flex-start;border:1px solid #e8edf4;border-radius:16px;padding:12px}.policyOption input{width:20px;height:20px;margin:2px 0 0;flex:none}.policyOption b,.policyOption small{display:block}.policyOption small{color:#5f6b7a;margin-top:4px;line-height:1.5}html[data-ab-resolved-theme="dark"] .inviteBox .inviteKey{background:var(--ab12-surface,#1e2026);color:var(--ab12-accent,#93c5fd);border-color:var(--ab12-line,#3b475a)}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected.role, month, "members")}<div class="pageMain"><section class="hero"><h1>참여자·초대 관리</h1><p>초대코드를 공유하고, 승인 대기·기록 가능·조회 전용·이용 제한을 가계부별로 관리합니다. 소유자는 다른 참여자에게 소유자를 양도할 수 있습니다.</p></section>${msg ? `<div class="ok">${escapeHtml(householdPageMessage(msg))}</div>` : ""}${err ? `<div class="error">${escapeHtml(householdPageMessage(err))}</div>` : ""}<section class="card"><form class="toolbar" method="get" action="/my/members"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section><section class="card"><h2>초대코드</h2><div class="inviteBox"><code><span>초대 문구 · 단톡방이나 참여자에게 그대로 보내세요</span><span>가계부 참여 <b class="inviteKey">${escapeHtml(selected.invite_code || "")}</b></span></code><button type="button" id="copyInvite">초대 문구 복사</button></div><p class="muted">참여자는 자기 카카오 계정 또는 내 계정 로그인 비밀번호로 접속합니다. 초대코드는 가계부 참여용이며 비밀번호가 아닙니다.</p></section>${renderMemberPolicySection({ selected, month, memberPolicy })}<section class="card"><h2>참여자 ${numberWithCommas(members.length)}명</h2><div class="memberGrid">${cards}</div></section></div></div></main><script>(function(){var b=document.getElementById('copyInvite');if(!b)return;var t=${jsonForInlineScript(`가계부 참여 ${selected.invite_code || ""}`)};b.addEventListener('click',function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){b.textContent='복사됨';});}else{window.prompt('복사하세요',t);}});})();</script></body></html>`;
 }
 
 // V22.9.152 재검토: 참여자 카드의 이름 칸에 미리 채우는 값 — 정해 둔 별명(없으면 기본 이름 꼴이 아닌 원래 닉네임)이 카드 제목(memberNameMap)과 같을 때만이다.
@@ -37251,15 +37202,12 @@ function renderMySetupHtml({ env, user, month, selected, status, members = [], c
   const memberCount = Array.isArray(members) ? members.length : 0;
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${title} · 가계부 기본 설정</title><style>${myNavCss()}body{margin:0;background:#f8fafc;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1240px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 14px 34px rgba(15,23,42,.055)}.hero{background:#111827;color:#fff}.hero p{color:#dbeafe}.muted{color:#667085;line-height:1.65}.ok{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:16px;padding:13px;line-height:1.6}.error{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:16px;padding:13px;line-height:1.6}.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:18px;padding:14px;line-height:1.65}.setupHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.setupHead h2{margin:0}.setupState{display:inline-flex;align-items:center;min-height:30px;padding:0 12px;border-radius:999px;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;font-size:13px;font-weight:400}.setupState.isDone{background:#ecfdf5;color:#166534;border-color:#bbf7d0}html[data-ab-resolved-theme="dark"] .setupState{background:var(--ab12-warn-bg,#49351a);color:var(--ab12-warn-text,#fcd34d);border-color:var(--ab12-warn-line,#765b26)}html[data-ab-resolved-theme="dark"] .setupState.isDone{background:var(--ab12-ok-bg,#123c33);color:var(--ab12-ok-text,#bbf7d0);border-color:#2f6f5e}.setupCard.isDone{border-color:#bbf7d0}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;font-weight:1000;color:#475467}.field input{width:100%;height:50px;border:1px solid #d0d5dd;border-radius:14px;padding:0 13px;font:inherit}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;border:0;border-radius:14px;background:#111827;color:#fff!important;font-weight:1000;padding:0 16px;text-decoration:none}.secondary{background:#eef2f7!important;color:#111827!important;border:1px solid #d8dee8}.setupFoot{display:flex;gap:8px;flex-wrap:wrap}</style></head><body><main class="wrap"><div class="appLayout">${renderMySideNav(selected, selected?.role || "", month, "home")}<div class="pageMain"><section class="hero"><h1>가계부 기본 설정</h1><p>${escapeHtml(selected?.name || "가계부")} · 참여자 ${memberCount}명</p></section>${message}${error}${summary}${nameCard}${meCard}${passwordCard}<section class="card"><div class="setupFoot"><a class="btn secondary" href="/app?household_id=${encodeURIComponent(hid)}&month=${encodeURIComponent(month)}">홈으로</a><a class="btn secondary" href="/my/households?household_id=${encodeURIComponent(hid)}&month=${encodeURIComponent(month)}&manage=${encodeURIComponent(hid)}#manage">가계부 관리</a></div></section></div></div></main></body></html>`;
 }
-// V22.9.95 후원자 표시: 후원자는 설정 표의 한 줄 `supporter:<user_id>` 로만 켠다(새 표·SQL 없음). 운영자가 송금을 확인한 뒤
-// 관리자 화면(/admin/supporters)에서 넣는다. 값은 { since, until|null, note, public_name|null } 이고 until 이 지났으면 꺼진 것으로 본다.
-// 후원자라도 기능은 같다 — 배지와 포인트 색처럼 보이는 표시만 다르다. 읽지 못하면 조용히 ‘후원자 아님’ 이다(화면을 막지 않는다).
-// 조회는 이미 설정 표를 읽는 길에 얹는다: 홈은 fetchMobileHomeSettings 의 extraKeys, 전체 메뉴는 마우스 표시 설정과 한 번에,
-// 참여자 화면은 구성원 id 들을 모아 한 번(fetchSupporterFlags). 공개 /support 명단은 GET 때 한 번(fetchPublicSupporterNames).
+// V22.9.95 후원 기록: 설정 표의 한 줄 `supporter:<user_id>` 다(새 표·SQL 없음). 운영자가 송금을 확인한 뒤 관리자 화면(/admin/supporters)에서 적는다.
+// 값은 { since, until|null, note } 이고 until 이 지났으면 끝난 것으로 본다(옛 줄의 public_name = 공개 명단 이름은 V22.9.173 부터 읽지도 적지도 않는다).
+// V22.9.173: 이 기록으로 켜던 것 — ‘후원자’ 배지(홈·전체 메뉴·참여자)·포인트 색 3가지(쿠키 ab_sp)·공개 명단(/support)·후원자 오픈채팅 단추 — 을 모두 없앴다.
+// 카카오 수익화 정책이 챗봇 서비스에 ‘별도의 보상을 지급하지 않는 단순 후원’ 만 허용하기 때문이다(2027-01-31 뒤). 사용자 화면은 이 줄을 읽지 않는다 —
+// 읽는 곳은 관리자 화면과 이용 현황의 후원자 수(public/support-page.js supportUsageSummaryV22997), 계정 합치기(my/merge-carry.js)뿐이다.
 const SUPPORTER_KEY_PREFIX_V22995 = "supporter:";
-const SUPPORTER_ACCENTS_V22995 = Object.freeze([["coral", "코랄"], ["mint", "민트"], ["lavender", "라벤더"]]);
-// 포인트 색 점(선택 단추 안)의 색. 아래 CSS 의 --ab12-brand 와 같다.
-const SUPPORTER_ACCENT_DOTS_V22995 = Object.freeze({ coral: "#e8593c", mint: "#14a38b", lavender: "#7c6fd6" });
 
 function supporterSettingsKey(userId = "") {
   const id = String(userId || "").trim();
@@ -37288,7 +37236,7 @@ function normalizeSupporterFlag(value) {
   if (!since) return null;
   const until = raw.until == null || raw.until === "" ? null : supporterDateV22995(raw.until);
   if (until === "" || (until && until < since)) return null;
-  return { since, until, note: supporterTextV22995(raw.note, 200), public_name: supporterTextV22995(raw.public_name, 30) || null };
+  return { since, until, note: supporterTextV22995(raw.note, 200) };
 }
 
 function supporterTodayV22995() {
@@ -37298,11 +37246,6 @@ function supporterTodayV22995() {
 // 오늘(KST)이 시작일과 끝나는 날 사이면 켜져 있다. 끝나는 날 당일까지 켜져 있고 다음 날 꺼진다.
 function supporterFlagActive(flag, today = supporterTodayV22995()) {
   return !!flag && flag.since <= today && (!flag.until || flag.until >= today);
-}
-
-function activeSupporterFlag(value, today = supporterTodayV22995()) {
-  const flag = normalizeSupporterFlag(value);
-  return supporterFlagActive(flag, today) ? flag : null;
 }
 
 // PostgREST in.(…) 목록 안의 값은 큰따옴표로 감싼다(쉼표·괄호가 섞여도 목록이 깨지지 않게). 따옴표와 역슬래시는 키에 없으므로 뺀다.
@@ -37334,21 +37277,7 @@ async function fetchSupporterFlag(env, userId = "") {
   return normalizeSupporterFlag(safeArray(rows)[0]?.value);
 }
 
-// 여러 사용자(최대 50명): key=in.(…) 한 번. 지금 켜진 사람만 Map(user_id → flag)에 담는다. 실패하면 빈 Map.
-async function fetchSupporterFlags(env, userIds = []) {
-  const ids = [...new Set(safeArray(userIds).map((id) => String(id || "").trim()).filter(Boolean))].slice(0, 50);
-  const out = new Map();
-  if (!ids.length) return out;
-  const values = await fetchSettingValuesByKeysV22995(env, ids.map(supporterSettingsKey));
-  const today = supporterTodayV22995();
-  for (const id of ids) {
-    const flag = activeSupporterFlag(values.get(supporterSettingsKey(id)), today);
-    if (flag) out.set(id, flag);
-  }
-  return out;
-}
-
-// 모든 후원자 줄(관리자 목록·공개 명단). 읽지 못하면 null 이다(관리자 화면은 ‘불러오지 못함’, 공개 명단은 절을 뺀다).
+// 모든 후원자 줄(관리자 목록·이용 현황의 후원자 수). 읽지 못하면 null 이다(관리자 화면은 ‘불러오지 못함’).
 async function fetchSupporterRows(env, limit = 200) {
   const params = new URLSearchParams();
   params.set("key", `like.${SUPPORTER_KEY_PREFIX_V22995}*`);
@@ -37366,59 +37295,6 @@ async function fetchSupporterRows(env, limit = 200) {
   }
 }
 
-// 공개 /support 의 후원자 명단: 지금 켜져 있고 명단 이름(public_name)을 준 분만, 먼저 후원한 순서. 많아야 100명.
-async function fetchPublicSupporterNames(env) {
-  const rows = await fetchSupporterRows(env, 200);
-  if (!rows) return [];
-  const today = supporterTodayV22995();
-  return rows.filter((row) => supporterFlagActive(row.flag, today) && row.flag.public_name)
-    .sort((a, b) => a.flag.since.localeCompare(b.flag.since) || a.flag.public_name.localeCompare(b.flag.public_name, "ko"))
-    .slice(0, 100).map((row) => row.flag.public_name);
-}
-
-// 배지: 글자 + 하트 아이콘. 대비 7.3:1(밝은 화면)·11:1(다크). 읽는 프로그램에는 ‘후원자’ 한 번만 읽힌다.
-function supporterBadgeHtml() {
-  return '<span class="abSupporterBadge" role="img" aria-label="후원자" title="후원해 주셔서 고마워요"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false"><path d="M12 20.6s-7.3-4.5-9.3-8.9C1.3 8.5 3.3 4.8 7 4.8c2 0 3.5 1.1 5 2.9 1.5-1.8 3-2.9 5-2.9 3.7 0 5.7 3.7 4.3 6.9-2 4.4-9.3 8.9-9.3 8.9z"/></svg>후원자</span>';
-}
-
-// 배지 CSS(배지가 하나라도 있는 화면). 화면마다 이름 칸 CSS 가 span 을 덮어서(예: 참여자 카드 .memberHead span) 몇 칸은 !important 로 지킨다.
-const SUPPORTER_BADGE_CSS_V22995 = '.abSupporterBadge{display:inline-flex!important;align-items:center;gap:3px;margin:0 0 0 6px!important;padding:1px 8px;border:1px solid #fecdd3;border-radius:999px;background:#fff1f2;color:#9f1239!important;font-size:12px!important;font-weight:800;line-height:1.6;vertical-align:middle;white-space:nowrap}.abSupporterBadge svg{width:12px;height:12px;fill:currentColor;flex:none}html[data-ab-resolved-theme="dark"] .abSupporterBadge{background:#4c0519;border-color:#881337;color:#fecdd3!important}';
-
-// 포인트 색: 셸 CSS 의 컬러톤(html[data-ab-tone=…] body.abV22812Shell)과 같은 변수 넷을 덮는다. 서버가 data-supporter="1" 을 그린 화면에서만
-// 맞는다 — 후원이 끝나면 저장값(ab:appearance:accent)이 남아도 적용되지 않는다. 선택자가 컬러톤보다 구체적이라(0,3,0 > 0,2,2, 다크 0,4,0 > 0,3,2)
-// 포인트 색을 고르면 컬러톤보다 먼저 보인다. 대비: 단추 흰 글자 5.4:1 이상, 본문 강조 글자 4.7:1 이상(밝은), 8:1 이상(다크).
-const SUPPORTER_ACCENT_CSS_V22995 = [
-  ["coral", "#e8593c", "#b93a22", "#ffe8e1", "#f28b6d", "#ffb4a0", "#4a2018"],
-  ["mint", "#14a38b", "#0f766e", "#d5f7ee", "#2dc2a4", "#7eead2", "#123d37"],
-  ["lavender", "#7c6fd6", "#5a4bc2", "#ece9fd", "#9d92ec", "#cfc8ff", "#2b2650"],
-].map(([name, brand, accent, soft, darkBrand, darkAccent, darkSoft]) => `[data-supporter="1"][data-ab-accent=${name}] .abV22812Shell{--ab12-brand:${brand};--ab12-accent:${accent};--ab12-action:${accent};--ab12-accent-soft:${soft}}[data-supporter="1"][data-ab-accent=${name}][data-ab-resolved-theme=dark] .abV22812Shell{--ab12-brand:${darkBrand};--ab12-accent:${darkAccent};--ab12-action:${accent};--ab12-accent-soft:${darkSoft}}`).join("");
-
-// 저장·적용 스크립트(머리 안, 그리기 전에 속성을 붙인다). 기존 화면 설정 스크립트(1년 캐시 자산)는 건드리지 않는다.
-// 컬러톤 단추를 누르면 포인트 색을 끈다(고른 컬러톤이 바로 보이게). data-supporter 가 없는 화면에서는 아무것도 하지 않는다.
-const SUPPORTER_ACCENT_JS_V22995 = '(function(){var D=document,d=D.documentElement,K="ab:appearance:accent",A=["coral","mint","lavender"],C="[data-ab-accent-choice]";function g(){try{var v=localStorage.getItem(K);return A.indexOf(v)>=0?v:""}catch(e){return""}}function s(v,m){if(d.getAttribute("data-supporter")!=="1")return;v?d.setAttribute("data-ab-accent",v):d.removeAttribute("data-ab-accent");var b=D.querySelectorAll(C),i,o,n="기본",t=D.getElementById("abAccentStatus");for(i=0;i<b.length;i++){o=b[i].getAttribute("data-ab-accent-choice")===v;b[i].setAttribute("aria-pressed",o);if(o&&v)n=b[i].textContent}if(t)t.textContent=(m?"저장했어요. ":"")+"포인트 색: "+n}s(g());D.addEventListener("click",function(e){var x=e.target.closest&&e.target.closest(C+",[data-ab-tone-choice]");if(!x)return;var v=x.getAttribute("data-ab-accent-choice")||"";v=A.indexOf(v)>=0?v:"";if(!v&&!g())return;try{v?localStorage.setItem(K,v):localStorage.removeItem(K)}catch(_){}s(v,1)});D.addEventListener("DOMContentLoaded",function(){s(g())})})();';
-
-// <html> 에 붙이는 표식. 지금 보는 사람이 후원자일 때만.
-function supporterHtmlAttr(viewerIsSupporter = false) {
-  return viewerIsSupporter ? ' data-supporter="1"' : "";
-}
-
-// 머리(<head>) 안 조각. 보는 사람이 후원자면 배지 CSS + 포인트 색 CSS + 스크립트, 다른 사람 배지만 있으면 배지 CSS 만, 둘 다 없으면 빈 글(바이트 그대로).
-function supporterHeadHtml({ viewer = false, badges = false } = {}) {
-  if (!viewer && !badges) return "";
-  return `<style id="abSupporterStyle">${SUPPORTER_BADGE_CSS_V22995}${viewer ? SUPPORTER_ACCENT_CSS_V22995 : ""}</style>${viewer ? `<script id="abSupporterAccent">${SUPPORTER_ACCENT_JS_V22995}</script>` : ""}`;
-}
-
-// 전체 메뉴 머리말의 후원자 줄(보는 사람이 후원자일 때만).
-function supporterThanksHtml() {
-  return `<p class="abSupporterThanks">${supporterBadgeHtml()} 후원해 주셔서 고마워요. 포인트 색은 아래 화면 설정에서 고를 수 있어요.</p>`;
-}
-
-// 전체 메뉴 ‘화면 설정’ 패널의 후원자 줄(후원자에게만 그린다). 기본(지금 컬러톤) + 포인트 색 셋. 후원자 오픈채팅 주소가 있으면 들어가는 단추도 둔다.
-function supporterAccentChoicesHtml({ supporterChatUrl = "" } = {}) {
-  const choices = SUPPORTER_ACCENTS_V22995.map(([value, label]) => `<button type="button" data-ab-accent-choice="${value}" aria-pressed="false"><i class="abToneDot" style="background:${SUPPORTER_ACCENT_DOTS_V22995[value]}" aria-hidden="true"></i>${escapeHtml(label)}</button>`).join("");
-  const chat = supporterChatUrl ? `<p><a class="abSupporterChat" href="${escapeHtml(supporterChatUrl)}" target="_blank" rel="noopener noreferrer">후원자 오픈채팅 들어가기</a></p>` : "";
-  return `<div class="abAccentRow" data-ab-supporter-accent style="grid-column:1/-1"><b>포인트 색 ${supporterBadgeHtml()}</b><div class="abAppearanceChoices" role="group" aria-label="포인트 색"><button type="button" data-ab-accent-choice="" aria-pressed="true">기본</button>${choices}</div><p id="abAccentStatus" class="abAppearanceStatus" aria-live="polite">포인트 색: 기본</p><p class="abAppearanceStatus">후원자만 고를 수 있는 색이에요. 이 브라우저에 저장되고, 고르면 컬러톤보다 먼저 보여요.</p>${chat}</div>`;
-}
 // V22.9.121 회원 번호(MB-XXXX-XXXX): 후원 확인이나 문의 때 사용자가 운영자에게 알려 주는 번호. 사용자 id(uuid)는 사용자 화면에 싣지 않는다.
 // 사용자 결정(2026-11-04): "누구든 내 계정 보안 탭에서 나의 고유 아이디 혹은 로그인 아이디를 확인할 수 있고, 그걸 나한테 알려주면 내 관리자
 // 화면에는 리스트가 있어서 적용" → 2026-11-13 범위 결정(내 계정·보안 카드 + 관리자 회원 번호 찾기·전체 사용자 목록 + /support·방침 문구).
@@ -57236,7 +57112,7 @@ function budgetReadFailedHomeCardsV229126(html, failed) {
   return failed ? html.replace('<b>미설정</b><div class="homeReportBars"></div><small>분류별 예산을 정하면 넘치는 항목을 미리 알려드려요</small>', '<b>확인 불가</b><div class="homeReportBars"></div><small>예산을 불러오지 못했어요</small>') : html;
 }
 
-function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, supporter = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "", settledTab = null, bulkPickHtml = "" }) {
+function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "", settledTab = null, bulkPickHtml = "" }) {
   // 8.4: 저장된 홈 구성이 없거나 깨졌으면 기본 순서다. 이 폴백이 정상 경로다.
   const homeLayout = normalizeHomeLayout(homeLayoutSetting);
   const roleLower = String(sessionRole || "").toLowerCase();
@@ -57984,7 +57860,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 찾는 중에 가리기를 바꾸면(html 의 data-ab-hide-amounts) 같은 검색어로 다시 거른다. 분류·결제수단·날짜로 좁히기는 위 필터 양식도 한다.
   // V22.9.97 홈 HTML 예산(35 KiB, validate-ui-perf-v22940): 후원 줄·사이드바 후원 링크를 더하기 전 여유가 32 B 뿐이었다. 맨 끝의 바이트 줄이기(빈 요소의
   // ‘/>’ 빼기)에 빈 option 의 끝 태그 빼기를 더한다 — HTML 규칙상 생략할 수 있는 태그라 브라우저가 만드는 DOM 은 같다(분류·결제수단 목록 75개 = 675 B).
-  return `<!doctype html><html lang="ko"${supporterHtmlAttr(!!supporter)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}${supporterHeadHtml({ viewer: !!supporter })}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1>${supporter ? supporterBadgeHtml() : ""}</div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1></div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
 ${entryBarHtml}
 ${homeRecapV2}
 ${homePairV2(homeWeekV2, homeUpV2 || homeReserveCard)}
@@ -58105,15 +57981,13 @@ async function handleMobileV8Page(request, env, url) {
   // V22.9.80 V76 M-7: 플래그가 켜진 홈은 연결한 환불 차감을 한 번 더 읽는다. 대신 홈 구성 줄을 아래 설정 조회에 합쳐 홈 조회 9회를 지킨다.
   const refundOn = !!selectedHousehold && refundLinksEnabled(env);
   const layoutKey = homeLayoutKey(selectedHousehold?.id || "", userId || "shared");
-  // V22.9.95 후원: 로그인한 사용자의 후원자 표시도 아래 설정 조회 한 번에 얹는다(홈 조회 9회 그대로). 관리자 세션은 읽지 않는다.
-  const homeSupporterKey = !adminOk && userId && !env?.__AB_ROOM_VIEW ? supporterSettingsKey(userId) : "";
   const trendMonthly = !!selectedHousehold && url.searchParams.get("tab") !== "transactions" && url.searchParams.get("trend") === "monthly";
   // V22.9.173: 거래 내역 탭이면 정산 완료 표시 줄(과 고르기 화면의 되돌리기 줄)을 같은 설정 조회 한 번에 얹어 읽는다.
   // V171:F-27: 기록할 수 있는 사람의 홈은 분류 목록 줄도 얹어, 기록 칸의 분류 제안에 ‘내 분류’ 이름이 든다.
   const categoryKey = canLoadWriteOptions ? categorySettingsKey(householdId) : "";
   const settledRequest = settledTabRequestV229173({ url, userId, household: selectedHousehold, month, roomView: !!env?.__AB_ROOM_VIEW });
   const homeSettingsPromise = selectedHousehold
-    ? fetchMobileHomeSettings(env, householdId, month, { includeReserve, includePayment: canLoadWriteOptions, includeMemberPolicy: !adminOk && String(selectedHousehold?.role || "").toLowerCase() === "member", extraKeys: [...(refundOn ? [layoutKey] : []), homeSupporterKey, categoryKey, ...(settledRequest?.keys || [])].filter(Boolean) })
+    ? fetchMobileHomeSettings(env, householdId, month, { includeReserve, includePayment: canLoadWriteOptions, includeMemberPolicy: !adminOk && String(selectedHousehold?.role || "").toLowerCase() === "member", extraKeys: [...(refundOn ? [layoutKey] : []), categoryKey, ...(settledRequest?.keys || [])].filter(Boolean) })
     : Promise.resolve({ aliases: {}, reservePlans: [], paymentAssets: [], challengeValue: {} });
   // V22.8.94 (8.4): 홈 구성은 (가계부·사용자)별 설정 한 줄이다. 읽지 못해도 홈은
   // 기본 순서로 그려야 하므로 실패를 삼킨다 — 설정 조회가 홈을 막을 이유는 없다.
@@ -58240,11 +58114,8 @@ async function handleMobileV8Page(request, env, url) {
   const setupStatus = userId && selectedHousehold && !env?.__AB_ROOM_VIEW ? householdSetupStatus({ household: selectedHousehold, members, userId, backupKnown: backupLoginKnown(request) }) : null;
   const setupBand = setupStatus && !setupStatus.done ? setupBandHtml({ householdId, missing: setupStatus.missing, month }) : "";
   const setupHeaders = setupStatus ? { "set-cookie": setupStatusCookie(householdId, setupStatus) } : {};
-  // V22.9.121: 보는 사람의 후원자 표시(위 설정 조회 한 번에 얹어 읽은 값). 홈 그리기와 포인트 색 쿠키(ab_sp)가 같은 값을 쓴다(추가 조회 없음).
-  // 관리자 세션은 표시를 읽지 않으므로 쿠키도 그대로 둔다(my/supporter-accent.js).
-  const homeSupporter = homeSupporterKey ? activeSupporterFlag(homeSettings.extra?.get(homeSupporterKey)) : null;
   // V22.9.104 L-3: 동의 기록이 없다고 확인된 사용자(쿠키 ab_cs=0)만 홈 위에 동의 팝업을 붙인다(DB 읽기 0회, 관리자 세션 제외).
-  return withSupporterAccentCookieV229121(request, htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters, settledTab, bulkPickHtml, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, supporter: homeSupporter, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders), homeSupporterKey ? !!homeSupporter : null);
+  return htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters, settledTab, bulkPickHtml, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders);
 }
 
 async function handleBudgetSave(request, env) {
@@ -58848,122 +58719,15 @@ async function handleHomeLayoutSave(request, env) {
   await saveSettingValue(env, homeLayoutKey(householdId, userId || "shared"), JSON.stringify(layout));
   return redirectResponse(`${back}&msg=saved`);
 }
-// V22.9.121 후원자 포인트 색을 모든 웹 가계부 화면에(DB 조회를 늘리지 않고).
-// 포인트 색(셸 CSS 변수 넷을 덮는 CSS · 이 브라우저에 저장한 색을 붙이는 작은 스크립트 · <html data-supporter="1">, my/supporters.js)은
-// 지금까지 보는 사람의 후원자 표시를 읽는 세 화면 — 홈(/app·/m)·전체 메뉴(/menu)·참여자(/my/members) — 에만 그렸다. 다른 셸 화면
-// (body.abV22812Shell)은 컬러톤만 보여, 전체 메뉴의 ‘고르면 컬러톤보다 먼저 보여요’ 가 그 화면들에서는 맞지 않았다.
-//  · 쿠키 ab_sp(1일): 세 화면은 이미 보는 사람의 표시를 읽는다. 지금 켜진 후원자인데 요청에 ab_sp=1 이 없으면 쿠키를 주고, 후원자가 아닌데
-//    ab_sp 가 있으면 지운다. 이번 요청에서 표시를 읽지 않았으면(관리자 세션의 홈·전체 메뉴, 구성원 50명 밖의 참여자 화면) 그대로 둔다.
-//    로그아웃(/logout·/my/logout)도 지운다. 세 화면의 DB 호출 수는 그대로다.
-//    로그인 세션(ab_user)을 새로 주거나 지우는 응답(다른 계정 로그인·방 바로 열기·계정 잇기 등)도 ab_sp 를 지운다 — 같은 브라우저의 다음
-//    사람 화면에 앞사람의 색이 남지 않게(가계부 기억 쿠키 ab_hh 의 H4 와 같은 자리). 후원자는 다음 홈·전체 메뉴·참여자에서 다시 받는다.
-//  · 응답 마무리(worker/router.js fetch): 로그인 쿠키(ab_user)와 ab_sp=1 이 함께 온 GET 의 200 HTML 가운데 셸 화면이고 <html> 에
-//    data-supporter 가 아직 없는 것에만 data-supporter="1" 과 supporterHeadHtml({ viewer: true })(배지 CSS·포인트 색 CSS·스크립트)를 붙인다.
-//    세 화면은 스스로 정하므로 건드리지 않고, 공개 화면(pubHeader)·관리자 화면·로그인 화면·HTML 이 아닌 응답은 붙이지 않는다.
-//    쿠키가 없으면 응답을 그대로 돌려준다 — 비후원자 화면은 바이트 그대로다(홈 35 KiB 예산).
-//  · 이 쿠키는 보기만 바꾼다. 위조한 쿠키는 위조한 사람 자기 화면의 색만 바꾸고, 다른 사람이 보는 ‘후원자’ 배지·공개 명단은 서버가 설정 표의
-//    후원자 표시(supporter:<user_id>)로만 그린다. 그래서 서명하지 않는다.
-const SUPPORTER_ACCENT_COOKIE_V229121 = "ab_sp";
-const SUPPORTER_ACCENT_SET_COOKIE_V229121 = "ab_sp=1; Path=/; Max-Age=86400; SameSite=Lax; Secure; HttpOnly";
-const SUPPORTER_ACCENT_CLEAR_COOKIE_V229121 = "ab_sp=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly";
-// 보는 사람의 표시를 스스로 읽어 그리는 화면. 응답 마무리는 이 화면들에 덧붙이지 않는다(후원이 끝난 사람의 홈에 남은 쿠키로 색을 칠하지 않게).
-const SUPPORTER_ACCENT_SELF_PATHS_V229121 = new Set(["/app", "/m", "/menu", "/my/members"]);
-// 운영·관리자 화면은 셸이 아니지만(운영 내비) 주소로도 한 번 더 뺀다.
-const SUPPORTER_ACCENT_ADMIN_PATH_V229121 = /^\/(?:admin(?:[/-]|$)|ops(?:[/-]|$)|identity-audit(?:\/|$))/;
-
-function supporterAccentCookieV229121(on = true) {
-  return on ? SUPPORTER_ACCENT_SET_COOKIE_V229121 : SUPPORTER_ACCENT_CLEAR_COOKIE_V229121;
-}
-
-// 세 화면의 응답에 쿠키를 맞춘다. viewerIsSupporter: true = 지금 켜진 후원자, false = 아님(읽지 못해 화면도 색 없이 그렸을 때 포함),
-// 그 밖(null) = 이번 요청에서 읽지 않음 → 그대로. 쿠키가 이미 맞으면 응답을 그대로 돌려준다.
-function withSupporterAccentCookieV229121(request, response, viewerIsSupporter = null) {
-  try {
-    if (viewerIsSupporter !== true && viewerIsSupporter !== false) return response;
-    if (!(response instanceof Response) || response.status !== 200) return response;
-    const current = getCookie(request, SUPPORTER_ACCENT_COOKIE_V229121);
-    if (viewerIsSupporter ? current === "1" : !current) return response;
-    return withSetCookie(response, supporterAccentCookieV229121(viewerIsSupporter));
-  } catch (_) {
-    return response;
-  }
-}
-
-function setCookieLinesV229121(response) {
-  return typeof response.headers.getSetCookie === "function"
-    ? response.headers.getSetCookie()
-    : String(response.headers.get("set-cookie") || "").split(/,(?=\s*[A-Za-z0-9_-]+=)/);
-}
-
-// 응답이 이미 ab_sp 를 정했는지(세 화면·로그아웃).
-function setsSupporterAccentCookieV229121(response) {
-  return setCookieLinesV229121(response).some((line) => /^\s*ab_sp=/.test(line));
-}
-
-// 응답이 로그인 세션(ab_user)을 새로 주거나 지우는지.
-function changesUserSessionV229121(response) {
-  return setCookieLinesV229121(response).some((line) => /^\s*ab_user=/.test(line));
-}
-
-// 셸 화면 HTML 에 포인트 색을 붙인다. 붙일 화면이 아니면 받은 글을 그대로 돌려준다.
-function attachSupporterAccentV229121(html = "") {
-  const source = String(html || "");
-  const htmlTag = source.match(/<html\b[^>]*>/i);
-  const bodyTag = source.match(/<body\b[^>]*>/i);
-  const headEnd = source.indexOf("</head>");
-  if (!htmlTag || !bodyTag || headEnd < 0 || headEnd > bodyTag.index) return source;
-  if (/\sdata-supporter\s*=/i.test(htmlTag[0]) || source.includes('id="abSupporterAccent"')) return source;
-  if (!/\bclass\s*=\s*["'][^"']*\babV22812Shell\b/i.test(bodyTag[0])) return source;
-  // 셸이 붙는 로그인 화면(로그인 이름 로그인·가입 폼)·공개 화면·운영 내비 화면은 뺀다.
-  if (/\babPageLogin\b/.test(bodyTag[0]) || source.includes('action="/my/local-login"') || source.includes('action="/my/local-signup"')
-    || /class=["'][^"']*\bpubHeader\b/i.test(source) || /data-nav-scope="(?:ops|admin)"/.test(source)) return source;
-  // 세 화면처럼 셸 CSS 링크 앞에 둔다(셸 링크가 머리의 마지막 스타일로 남는다). 링크가 없으면 </head> 앞.
-  const shellLink = `<link rel="stylesheet" href="${ACCOUNTBOOK_SHELL_CSS_ASSET_PATH}"/>`;
-  const linkAt = source.indexOf(shellLink);
-  const at = linkAt >= 0 && linkAt < headEnd ? linkAt : headEnd;
-  const withHead = source.slice(0, at) + supporterHeadHtml({ viewer: true }) + source.slice(at);
-  return withHead.replace(/<html\b[^>]*>/i, (tag) => `${tag.slice(0, -1)} data-supporter="1">`);
-}
-
-// 응답 마무리(worker/router.js fetch). 쿠키가 없거나 붙일 화면이 아니면 받은 응답 그대로다.
-async function supporterAccentResponseV229121(request, env, response) {
-  try {
-    if (!(response instanceof Response)) return response;
-    const accentCookie = getCookie(request, SUPPORTER_ACCENT_COOKIE_V229121);
-    if (!accentCookie) return response;
-    // 세션이 바뀌는 응답: 앞사람의 색 쿠키를 지운다(응답이 ab_sp 를 스스로 정했으면 그대로).
-    if (changesUserSessionV229121(response)) {
-      return setsSupporterAccentCookieV229121(response) ? response : withSetCookie(response, supporterAccentCookieV229121(false));
-    }
-    if (response.status !== 200 || request?.method !== "GET") return response;
-    if (accentCookie !== "1" || !getCookie(request, "ab_user")) return response;
-    if (!/^text\/html\b/i.test(response.headers.get("content-type") || "")) return response;
-    const url = new URL(request.url);
-    if (SUPPORTER_ACCENT_SELF_PATHS_V229121.has(url.pathname) || SUPPORTER_ACCENT_ADMIN_PATH_V229121.test(url.pathname)) return response;
-    if (setsSupporterAccentCookieV229121(response)) return response;
-    const html = await response.clone().text();
-    const changed = attachSupporterAccentV229121(html);
-    if (changed === html) return response;
-    const headers = new Headers(response.headers);
-    headers.delete("content-length");
-    const vary = (headers.get("vary") || "").split(",").map((value) => value.trim()).filter(Boolean);
-    if (!vary.some((value) => /^(cookie|\*)$/i.test(value))) vary.push("Cookie");
-    headers.set("vary", vary.join(", "));
-    return new Response(changed, { status: response.status, statusText: response.statusText, headers });
-  } catch (err) {
-    rememberOpsEvent({ kind: "supporter_accent_attach_failed", severity: "warn", path: "", method: "GET", detail: safeError(err) });
-    return response;
-  }
-}
 // V22.9.121 계정 합치기 뒤 설정 줄 옮기기. 관리자 통합(/admin/identity/merge)과 계정 잇기(/my/account-link/run)는 모두
 // performIdentityMerge(admin/identity-merge.js) → 합치기 RPC(accountbook_merge_users_v227)로 가계부 참여·기록·정기 규칙·로그인 연결을
-// 주 계정으로 옮기지만, 설정 표의 사용자 줄은 옮기지 않는다. 그래서 보조 계정 쪽에 있던 후원자 표시(supporter:<id>)가 남아
-// 계정을 이은 후원자가 배지·포인트 색·공개 명단 줄을 잃었고, 주 계정에 안내 확인 기록(consent:<id>)이 없을 수 있었다.
+// 주 계정으로 옮기지만, 설정 표의 사용자 줄은 옮기지 않는다. 그래서 보조 계정 쪽에 있던 후원 기록(supporter:<id>)이 합쳐져
+// 쓰지 않는 계정에 남았고, 주 계정에 안내 확인 기록(consent:<id>)이 없을 수 있었다.
 // performIdentityMerge 의 맨 끝(합치기 RPC 와 기존 뒤처리 — 세션·링크 표·방 연결·가계부별 표시 별명 — 다음)에서 이 둘만 옮긴다.
 //  · 읽기: 네 줄(supporter:주·보조, consent:주·보조)을 key=in.(…) 한 번으로 읽는다.
-//  · 후원자 표시: 보조 계정 값이 맞는 표시(normalizeSupporterFlag)이고 주 계정에 맞는 표시가 없으면 그대로 주 계정에 적고, 둘 다 있으면
+//  · 후원 기록: 보조 계정 값이 맞는 기록(normalizeSupporterFlag)이고 주 계정에 맞는 기록이 없으면 그대로 주 계정에 적고, 둘 다 있으면
 //    시작일은 이른 날, 끝나는 날은 한쪽이라도 없으면 없음(계속) · 둘 다 있으면 늦은 날, 메모는 주 계정 것 우선(둘 다 있고 다르면 ‘주 / 보조’,
-//    200자), 명단 이름은 주 계정 것 우선으로 합쳐 적는다. 그다음 보조 계정 줄을 지운다(남으면 관리자 목록·공개 명단에 같은 분이 두 번 보인다).
+//    200자)으로 합쳐 적는다. 그다음 보조 계정 줄을 지운다(남으면 관리자 목록에 같은 분이 두 번 보인다).
 //    보조 계정 값이 맞지 않으면(값 오류) 아무것도 바꾸지 않는다.
 //  · 안내 확인 기록: 주 계정에 없고 보조 계정에 있으면 같은 값을 주 계정에 적는다(보조 계정 줄은 남긴다 — 그 사람이 안내를 본 기록이다).
 //  · DB 호출은 읽기 1회 + 쓰기 많아야 3회(후원자 쓰기·보조 줄 지우기·안내 기록 쓰기). 부르는 쪽의 남은 호출(hasRoom)이 모자라면 시작하지 않거나
@@ -58976,13 +58740,13 @@ function mergeCarryConsentKeyV229121(userId = "") {
   return id ? `consent:${id}`.slice(0, 180) : "";
 }
 
-// 두 후원자 표시(둘 다 normalizeSupporterFlag 를 지난 값)를 하나로 합친다.
+// 두 후원 기록(둘 다 normalizeSupporterFlag 를 지난 값)을 하나로 합친다.
 function mergeSupporterFlagsV229121(primary, secondary) {
   const since = primary.since <= secondary.since ? primary.since : secondary.since;
   const until = !primary.until || !secondary.until ? null : (primary.until >= secondary.until ? primary.until : secondary.until);
   const notes = [primary.note, secondary.note].filter(Boolean);
   const note = notes.length === 2 && notes[0] !== notes[1] ? supporterTextV22995(`${notes[0]} / ${notes[1]}`, 200) : (notes[0] || "");
-  return { since, until, note, public_name: primary.public_name || secondary.public_name || null };
+  return { since, until, note };
 }
 
 // 운영 이벤트에 붙일 짧은 이유(오류 글의 본문·키·값은 싣지 않는다).
@@ -80648,10 +80412,10 @@ async function performIdentityMerge(env, options = {}) {
       rememberOpsEvent({ kind: "identity_alias_cleanup_failed", severity: "warn", path, method: "POST", detail: "alias cleanup pending" });
     }
   }
-  // V22.9.121: 설정 표의 후원자 표시(supporter:<id>)와 안내 확인 기록(consent:<id>)은 합치기 RPC 가 옮기지 않는다. 기존 뒤처리(세션 → 링크 표 →
+  // V22.9.121: 설정 표의 후원 기록(supporter:<id>)과 안내 확인 기록(consent:<id>)은 합치기 RPC 가 옮기지 않는다. 기존 뒤처리(세션 → 링크 표 →
   // 방 연결 → 가계부별 표시 별명)가 다 끝난 뒤 맨 끝에서, 남은 호출로만 주 계정에 옮긴다(읽기 1회 + 쓰기 많아야 3회). 그래서 기존 뒤처리의 예산과 순서는
   // V22.9.120 과 같다 — 앞에 두면 링크 표·방 연결·별명 정리 몫을 먼저 썼다(독립 검토 V22.9.121 1차·2차 P2). 남은 호출이 모자라면 쓰지 않고 운영 이벤트
-  // (merge_settings_carry_deferred)만 남긴다. 그때는 관리자가 주 계정에 후원자 표시를 다시 켜고, 약관 안내 띠는 한 번 더 뜬 뒤 닫으면 끝난다.
+  // (merge_settings_carry_deferred)만 남긴다. 그때는 관리자가 주 계정에 후원 기록을 다시 적고, 약관 안내 띠는 한 번 더 뜬 뒤 닫으면 끝난다.
   // 모든 오류를 그 안에서 받으므로 합치기 결과·응답은 그대로다(my/merge-carry.js). 부르는 쪽(관리자 통합·계정 잇기)은 이 뒤에 DB 를 쓰지 않는다.
   await carryUserSettingsAfterMergeV229121(env, primaryId, secondaryId, { path, hasRoom: dbRoom });
   return { summary, primaryId, secondaryId };
@@ -80682,12 +80446,13 @@ async function handleIdentityMerge(request, env) {
   }
   return redirectResponse(`${base}&msg=${encodeURIComponent("계정 통합이 완료됐습니다. 거래와 참여 권한은 한 번에 이동됐습니다.")}`);
 }
-// V22.9.95 후원: 관리자 후원자 설정(/admin/supporters). 운영자가 송금을 확인한 뒤 사용자 한 명에게 후원자 표시를 켜고(설정 표 한 줄
-// supporter:<user_id>), 끝나는 날·메모·공개 명단 이름을 고치거나 지운다. 새 표·SQL 없음. 금액·계좌 같은 결제 정보는 받지 않는다.
+// V22.9.95 후원: 관리자 후원 확인 기록(/admin/supporters). 운영자가 송금을 확인한 뒤 사용자 한 명에게 기록을 남기고(설정 표 한 줄
+// supporter:<user_id>), 끝나는 날·메모를 고치거나 지운다. 새 표·SQL 없음. 금액·계좌 같은 결제 정보는 받지 않는다.
+// V22.9.173: 이 기록으로 켜던 배지·포인트 색·공개 명단을 없앴다(my/supporters.js) — 운영자만 보는 기록이고 공개 명단 이름 칸도 뺐다.
 // CSRF 는 다른 관리자 폼처럼 라우터의 전역 확인(같은 출처 POST 만 통과)에 맡기고, 세션은 verifyAdminSession 으로 본다.
 // V22.9.121: 후원한 분이 알려 주는 회원 번호(MB-XXXX-XXXX, my/member-code.js — 내 계정·보안 화면에 보인다)로 찾는다(찾는 방법 ‘회원 번호’, 기본값).
 // 그리고 ‘전체 사용자 목록’ 칸: 표시 이름 일부·회원 번호·user_id 앞자리로 걸러 최근 가입 순 50명씩, 줄마다 회원 번호·표시 이름·계정 유형(카카오
-// 로그인/로그인 이름/채팅 전용)·가입일(KST)·user_id 앞 8자·후원 상태와 ‘후원자 추가’(이미 있으면 ‘고치기’) 링크. 추가 링크는 아래 폼을 그 사용자로
+// 로그인/로그인 이름/채팅 전용)·가입일(KST)·user_id 앞 8자·후원 상태와 ‘기록 추가’(이미 있으면 ‘고치기’) 링크. 추가 링크는 아래 폼을 그 사용자로
 // 채운다(?add=<user_id>#edit, 숨은 user_id — 저장은 예전처럼 user_id 를 받은 길). 다른 계정으로 합쳐진 계정(키 merged: 또는 이름 끝 ‘(통합됨)’)은
 // ‘통합됨’ 표시만 하고 추가 링크가 없으며, 새로 켜는 저장도 받지 않는다(이미 있는 줄 고치기·제거는 그대로).
 // 화면 한 번에 DB 호출은 많아야 5번이다: 관리자 세션 · 후원자 줄 · 사용자 한 쪽(또는 회원 번호 기억 줄 + 없거나 틀릴 때 훑기) · 그 쪽에 없는
@@ -80696,8 +80461,8 @@ async function handleIdentityMerge(request, env) {
 // 화면 GET 에서 훑어 찾은 번호는 기억 줄을 쓰지 않는다(쓰기는 내 계정·보안 화면이 보이면 보내는 신호 POST /my/member-code/seen 과
 // 아래 찾기 POST 가 한다).
 const SUPPORTER_ADMIN_MESSAGES_V22995 = Object.freeze({
-  saved: "후원자 표시를 저장했어요.",
-  removed: "후원자 표시를 지웠어요.",
+  saved: "후원 확인 기록을 저장했어요.",
+  removed: "후원 확인 기록을 지웠어요.",
 });
 const SUPPORTER_ADMIN_ERRORS_V22995 = Object.freeze({
   form: "입력을 읽지 못했어요. 다시 시도해 주세요.",
@@ -80707,7 +80472,7 @@ const SUPPORTER_ADMIN_ERRORS_V22995 = Object.freeze({
   member_code_invalid: "회원 번호는 MB-XXXX-XXXX 꼴이에요.",
   member_code_unavailable: "회원 번호를 계산할 수 없어요. 운영 설정을 확인해 주세요.",
   member_code_lookup_failed: "회원 번호로 찾다가 사용자 목록을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.",
-  user_merged: "다른 계정으로 합쳐진 계정이라 새로 켤 수 없어요. 전체 사용자 목록에서 ‘통합됨’ 이 없는 계정을 골라 주세요.",
+  user_merged: "다른 계정으로 합쳐진 계정이라 새로 적을 수 없어요. 전체 사용자 목록에서 ‘통합됨’ 이 없는 계정을 골라 주세요.",
   since_invalid: "시작일은 YYYY-MM-DD 꼴로 적어 주세요.",
   until_invalid: "끝나는 날은 YYYY-MM-DD 꼴로 적거나 비워 두세요.",
   until_before_since: "끝나는 날이 시작일보다 빨라요.",
@@ -80795,7 +80560,7 @@ async function supporterAdminUsersByIdV229121(env, ids = [], known = new Map()) 
 function supporterAdminStateV22995(flag, today) {
   if (!flag) return ["값 오류", "bad"];
   if (flag.since > today) return ["시작 전", "wait"];
-  return supporterFlagActive(flag, today) ? ["켜짐", "on"] : ["끝남", "off"];
+  return supporterFlagActive(flag, today) ? ["후원 중", "on"] : ["끝남", "off"];
 }
 
 // V22.9.121: 목록 찾기 칸(q). 회원 번호 꼴(구분 기호를 뺀 길이 10 + MB 머리, 또는 ‘XXXX-XXXX’ 처럼 넷째 글자 뒤 구분 기호)이면 그 번호 한 명,
@@ -80924,7 +80689,7 @@ async function handleSupportersAdminPage(request, env, url) {
   const msg = SUPPORTER_ADMIN_MESSAGES_V22995[String(url.searchParams.get("msg") || "")] || "";
   const err = SUPPORTER_ADMIN_ERRORS_V22995[String(url.searchParams.get("err") || "")] || "";
   let editing = editId ? safeArray(rows).find((row) => row.user_id === editId) || null : null;
-  // V22.9.121: ‘후원자 추가’ 링크(?add=). 이미 후원자 줄이 있으면 고치기로 연다. 합쳐진 계정·없는 사용자는 찾기 폼과 안내 한 줄.
+  // V22.9.121: ‘기록 추가’ 링크(?add=). 이미 후원자 줄이 있으면 고치기로 연다. 합쳐진 계정·없는 사용자는 찾기 폼과 안내 한 줄.
   let addUser = null;
   let addNote = "";
   if (!editing && addId) {
@@ -80943,12 +80708,14 @@ async function handleSupportersAdminPage(request, env, url) {
   const codes = await memberCodesForUsersV229121(env, [...pageUsers.map((user) => user.id), addUser?.id || "", editing?.user_id || ""]);
   const codeHtml = (id) => (codes.get(String(id || "")) ? `<code>${escapeHtml(codes.get(String(id)))}</code>` : `<span class="muted">-</span>`);
   const tableRows = rows === null
-    ? `<tr><td colspan="9">후원자 목록을 불러오지 못했어요. 잠시 뒤 새로 고쳐 주세요.</td></tr>`
+    ? `<tr><td colspan="8">후원 확인 기록을 불러오지 못했어요. 잠시 뒤 새로 고쳐 주세요.</td></tr>`
     : rows.map((row) => {
       const [stateLabel, stateKey] = supporterAdminStateV22995(row.flag, today);
       const id = escapeHtml(row.user_id);
-      return `<tr><td><code>${id}</code></td><td>${escapeHtml(nameOf(row.user_id) || "(이름 없음)")}</td><td><span class="state ${stateKey}">${stateLabel}</span></td><td>${escapeHtml(row.flag?.since || "-")}</td><td>${escapeHtml(row.flag?.until || "없음")}</td><td>${escapeHtml(row.flag?.note || "")}</td><td>${escapeHtml(row.flag?.public_name || "(명단에 안 보임)")}</td><td><a href="/admin/supporters?user_id=${encodeURIComponent(row.user_id)}#edit">고치기</a></td><td><form method="post" action="/admin/supporters/remove" class="inline"><input type="hidden" name="user_id" value="${id}"/><label>확인 문구 <input name="confirm_text" placeholder="제거" autocomplete="off" required/></label><button type="submit" class="danger">제거</button></form></td></tr>`;
-    }).join("") || `<tr><td colspan="9">아직 후원자 표시가 없어요.</td></tr>`;
+      // V22.9.173: 없앤 공개 명단의 이름이 옛 줄에 남아 있으면 알린다. 고치기에서 저장하면(그 칸 없이 다시 적는다) 지워진다.
+      const oldListName = /"public_name"\s*:\s*"[^"]/.test(typeof row.raw === "string" ? row.raw : JSON.stringify(row.raw || null));
+      return `<tr><td><code>${id}</code></td><td>${escapeHtml(nameOf(row.user_id) || "(이름 없음)")}</td><td><span class="state ${stateKey}">${stateLabel}</span></td><td>${escapeHtml(row.flag?.since || "-")}</td><td>${escapeHtml(row.flag?.until || "없음")}</td><td>${escapeHtml(row.flag?.note || "")}${oldListName ? `<br/><span class="muted">없앤 공개 명단의 이름이 남아 있어요. 고치기에서 저장하면 지워져요.</span>` : ""}</td><td><a href="/admin/supporters?user_id=${encodeURIComponent(row.user_id)}#edit">고치기</a></td><td><form method="post" action="/admin/supporters/remove" class="inline"><input type="hidden" name="user_id" value="${id}"/><label>확인 문구 <input name="confirm_text" placeholder="제거" autocomplete="off" required/></label><button type="submit" class="danger">제거</button></form></td></tr>`;
+    }).join("") || `<tr><td colspan="8">아직 후원 확인 기록이 없어요.</td></tr>`;
   const value = (key) => escapeHtml(editFlag?.[key] || "");
   const finder = editing
     ? `<input type="hidden" name="user_id" value="${escapeHtml(editing.user_id)}"/><p>고치는 사용자: <code>${escapeHtml(editing.user_id)}</code> · ${escapeHtml(nameOf(editing.user_id) || "(이름 없음)")} · 회원 번호 ${codeHtml(editing.user_id)} <a href="/admin/supporters#edit">새로 추가하기</a></p>`
@@ -80967,7 +80734,7 @@ async function handleSupportersAdminPage(request, env, url) {
         ? `<span class="muted">-</span>`
         : supporter
           ? `<a href="/admin/supporters?user_id=${encodeURIComponent(id)}#edit">고치기</a>`
-          : `<a href="/admin/supporters?add=${encodeURIComponent(id)}#edit">후원자 추가</a>`;
+          : `<a href="/admin/supporters?add=${encodeURIComponent(id)}#edit">기록 추가</a>`;
       return `<tr><td>${codeHtml(id)}</td><td>${escapeHtml(user.nickname || "(이름 없음)")}${merged ? ` <span class="state merged">통합됨</span>` : ""}</td><td>${escapeHtml(supporterAdminAccountTypeV229121(user))}</td><td>${escapeHtml(supporterAdminKstDateV229121(user.created_at))}</td><td><code>${escapeHtml(id.slice(0, 8))}</code></td><td><span class="state ${stateKey}">${escapeHtml(stateLabel)}</span></td><td>${action}</td></tr>`;
     }).join("") || `<tr><td colspan="7">${listMode && pageNo > 1 ? `이 쪽에는 사용자가 없어요. <a href="${escapeHtml(supporterAdminUserListLinkV229121(query, 1))}">첫 쪽으로</a>` : query.kind === "all" ? "아직 사용자가 없어요." : "찾는 사용자가 없어요."}</td></tr>`;
   let lookupNote = "";
@@ -80983,8 +80750,8 @@ async function handleSupportersAdminPage(request, env, url) {
   const pager = listMode && (pageNo > 1 || hasNext)
     ? `<nav class="pager" aria-label="사용자 목록 쪽">${pageNo > 1 ? `<a href="${escapeHtml(supporterAdminUserListLinkV229121(query, pageNo - 1))}">이전 50명</a>` : ""}${hasNext ? `<a href="${escapeHtml(supporterAdminUserListLinkV229121(query, pageNo + 1))}">다음 50명</a>` : ""}</nav>`
     : "";
-  const userList = `<section class="card" id="users"><h2>전체 사용자 목록</h2><p class="muted">최근에 가입한 순서로 50명씩 보여요. 표시 이름 일부, 회원 번호(MB-XXXX-XXXX), user_id 앞자리(4자 이상)로 찾을 수 있어요.</p><form method="get" action="/admin/supporters#users" class="userFilter"><label class="field">찾기<input name="q" value="${escapeHtml(query.text)}" maxlength="60" autocomplete="off" placeholder="이름 · MB-XXXX-XXXX · user_id 앞자리"/></label><button type="submit">찾기</button>${query.text ? `<a href="/admin/supporters#users">전체 보기</a>` : ""}</form>${lookupNote}${range}<div class="tableWrap"><table><thead><tr><th scope="col">회원 번호</th><th scope="col">표시 이름</th><th scope="col">계정 유형</th><th scope="col">가입일(KST)</th><th scope="col">user_id 앞 8자</th><th scope="col">후원 상태</th><th scope="col">후원자 표시</th></tr></thead><tbody>${userRows}</tbody></table></div>${pager}</section>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>후원자 관리</title><style>*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 28px rgba(15,23,42,.06)}.hero{background:#111827;color:#fff}.hero p{color:#ede9fe;line-height:1.6}.hero a{color:#fff}.ok,.error,.warn{border-radius:15px;padding:12px;line-height:1.55}.ok{background:#ecfdf5;border:1px solid #86efac;color:#166534}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412}.muted{color:#475467;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0;font-weight:700}.field input,.field select{height:44px;border:1px solid #d0d5dd;border-radius:12px;padding:0 12px;font:inherit;font-weight:400}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-top:1px solid #e5e7eb;padding:10px 8px;text-align:left;vertical-align:top}code{font-size:12px;word-break:break-all}button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:800;background:#111827;color:#fff;cursor:pointer}button.danger{background:#b42318}.inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.inline input{height:36px;width:72px;border:1px solid #d0d5dd;border-radius:10px;padding:0 8px}.state{display:inline-block;border-radius:999px;padding:2px 8px;font-weight:800;font-size:12px}.state.on{background:#dcfce7;color:#166534}.state.off,.state.none{background:#f2f4f7;color:#475467}.state.wait{background:#eff6ff;color:#1d4ed8}.state.bad{background:#fef2f2;color:#991b1b}.state.merged{background:#fef3c7;color:#92400e}.userFilter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.userFilter .field{flex:1 1 280px;margin:0}.userFilter a,.pager a{font-weight:800;color:#1d4ed8}.pager{display:flex;gap:16px;justify-content:flex-end;margin:12px 0 0}@media(max-width:720px){.grid{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("supporters", { scope: "admin" })}<main class="wrap"><section class="hero"><h1>후원자 관리</h1><p>송금을 확인한 사용자에게 후원자 배지와 포인트 색을 켜요. 기능은 후원과 관계없이 같아요. 오늘(KST) ${escapeHtml(today)} 기준으로 끝나는 날이 지나면 저절로 꺼져요.</p><p>후원한 분이 알려 준 회원 번호(MB-XXXX-XXXX, 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 보여요)로 찾거나, 아래 전체 사용자 목록에서 골라 주세요.</p><p><a href="/ops-dashboard">운영 대시보드</a> · <a href="/support">공개 후원 안내</a></p></section>${msg ? `<p class="ok" role="status">${escapeHtml(msg)}</p>` : ""}${err ? `<p class="error" role="alert">${escapeHtml(err)}</p>` : ""}<section class="card"><h2>후원자 목록</h2><div class="tableWrap"><table><thead><tr><th scope="col">user_id</th><th scope="col">표시 이름</th><th scope="col">상태</th><th scope="col">시작일(since)</th><th scope="col">끝나는 날(until)</th><th scope="col">메모(note)</th><th scope="col">명단 이름(public_name)</th><th scope="col">고치기</th><th scope="col">제거</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card" id="edit"><h2>${editing ? "후원자 표시 고치기" : "후원자 표시 추가"}</h2><form method="post" action="/admin/supporters/save">${finder}<div class="grid"><label class="field">시작일(비우면 ${editing ? "그대로" : "오늘"})<input name="since" placeholder="YYYY-MM-DD" value="${value("since")}" inputmode="numeric" maxlength="10"/></label><label class="field">끝나는 날(비우면 끝없음)<input name="until" placeholder="YYYY-MM-DD" value="${value("until")}" inputmode="numeric" maxlength="10"/></label><label class="field">메모(관리자만 봐요, 200자)<input name="note" value="${value("note")}" maxlength="200" autocomplete="off"/></label><label class="field">명단 이름(공개 /support 에 보임, 비우면 안 보임, 30자)<input name="public_name" value="${value("public_name")}" maxlength="30" autocomplete="off"/></label></div><p class="warn">명단 이름은 본인이 공개해도 된다고 한 이름만 적어요. 메모에는 계좌번호·금액 같은 결제 정보를 적지 않아요.</p><button type="submit">저장</button></form></section>${userList}</main></body></html>`);
+  const userList = `<section class="card" id="users"><h2>전체 사용자 목록</h2><p class="muted">최근에 가입한 순서로 50명씩 보여요. 표시 이름 일부, 회원 번호(MB-XXXX-XXXX), user_id 앞자리(4자 이상)로 찾을 수 있어요.</p><form method="get" action="/admin/supporters#users" class="userFilter"><label class="field">찾기<input name="q" value="${escapeHtml(query.text)}" maxlength="60" autocomplete="off" placeholder="이름 · MB-XXXX-XXXX · user_id 앞자리"/></label><button type="submit">찾기</button>${query.text ? `<a href="/admin/supporters#users">전체 보기</a>` : ""}</form>${lookupNote}${range}<div class="tableWrap"><table><thead><tr><th scope="col">회원 번호</th><th scope="col">표시 이름</th><th scope="col">계정 유형</th><th scope="col">가입일(KST)</th><th scope="col">user_id 앞 8자</th><th scope="col">후원 상태</th><th scope="col">확인 기록</th></tr></thead><tbody>${userRows}</tbody></table></div>${pager}</section>`;
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>후원 확인 기록</title><style>*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 28px rgba(15,23,42,.06)}.hero{background:#111827;color:#fff}.hero p{color:#ede9fe;line-height:1.6}.hero a{color:#fff}.ok,.error,.warn{border-radius:15px;padding:12px;line-height:1.55}.ok{background:#ecfdf5;border:1px solid #86efac;color:#166534}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412}.muted{color:#475467;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0;font-weight:700}.field input,.field select{height:44px;border:1px solid #d0d5dd;border-radius:12px;padding:0 12px;font:inherit;font-weight:400}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-top:1px solid #e5e7eb;padding:10px 8px;text-align:left;vertical-align:top}code{font-size:12px;word-break:break-all}button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:800;background:#111827;color:#fff;cursor:pointer}button.danger{background:#b42318}.inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.inline input{height:36px;width:72px;border:1px solid #d0d5dd;border-radius:10px;padding:0 8px}.state{display:inline-block;border-radius:999px;padding:2px 8px;font-weight:800;font-size:12px}.state.on{background:#dcfce7;color:#166534}.state.off,.state.none{background:#f2f4f7;color:#475467}.state.wait{background:#eff6ff;color:#1d4ed8}.state.bad{background:#fef2f2;color:#991b1b}.state.merged{background:#fef3c7;color:#92400e}.userFilter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.userFilter .field{flex:1 1 280px;margin:0}.userFilter a,.pager a{font-weight:800;color:#1d4ed8}.pager{display:flex;gap:16px;justify-content:flex-end;margin:12px 0 0}@media(max-width:720px){.grid{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("supporters", { scope: "admin" })}<main class="wrap"><section class="hero"><h1>후원 확인 기록</h1><p>후원을 확인한 분을 운영자가 적어 두는 곳이에요. 여기 적은 내용은 사용자 화면에 보이지 않아요(배지·포인트 색·공개 명단은 없앴어요). 더 둘 까닭이 없는 기록은 목록에서 제거해 주세요. 상태는 오늘(KST) ${escapeHtml(today)} 기준이에요.</p><p>후원한 분이 알려 준 회원 번호(MB-XXXX-XXXX, 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 보여요)로 찾거나, 아래 전체 사용자 목록에서 골라 주세요.</p><p><a href="/ops-dashboard">운영 대시보드</a> · <a href="/support">공개 후원 안내</a></p></section>${msg ? `<p class="ok" role="status">${escapeHtml(msg)}</p>` : ""}${err ? `<p class="error" role="alert">${escapeHtml(err)}</p>` : ""}<section class="card"><h2>확인 기록 목록</h2><div class="tableWrap"><table><thead><tr><th scope="col">user_id</th><th scope="col">표시 이름</th><th scope="col">상태</th><th scope="col">시작일(since)</th><th scope="col">끝나는 날(until)</th><th scope="col">메모(note)</th><th scope="col">고치기</th><th scope="col">제거</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card" id="edit"><h2>${editing ? "확인 기록 고치기" : "확인 기록 추가"}</h2><form method="post" action="/admin/supporters/save">${finder}<div class="grid"><label class="field">시작일(비우면 ${editing ? "그대로" : "오늘"})<input name="since" placeholder="YYYY-MM-DD" value="${value("since")}" inputmode="numeric" maxlength="10"/></label><label class="field">끝나는 날(비우면 끝없음)<input name="until" placeholder="YYYY-MM-DD" value="${value("until")}" inputmode="numeric" maxlength="10"/></label><label class="field">메모(관리자만 봐요, 200자)<input name="note" value="${value("note")}" maxlength="200" autocomplete="off"/></label></div><p class="warn">메모에는 계좌번호·금액 같은 결제 정보를 적지 않아요.</p><button type="submit">저장</button></form></section>${userList}</main></body></html>`);
 }
 
 async function handleSupportersAdminSave(request, env, ctx = null) {
@@ -81006,7 +80773,7 @@ async function handleSupportersAdminSave(request, env, ctx = null) {
   }
   const userId = String(user.id);
   const existing = await fetchSupporterFlag(env, userId).catch(() => null);
-  // V22.9.121: 오류로 돌아갈 때 고치기(이미 있는 줄)는 user_id, 목록의 ‘후원자 추가’(아직 없는 줄)는 add 로 같은 폼을 다시 연다.
+  // V22.9.121: 오류로 돌아갈 때 고치기(이미 있는 줄)는 user_id, 목록의 ‘기록 추가’(아직 없는 줄)는 add 로 같은 폼을 다시 연다.
   const back = fixedId ? (existing ? { user_id: fixedId } : { add: fixedId }) : {};
   // V22.9.121: 다른 계정으로 합쳐진 계정에는 새로 켜지 않는다(이미 있는 줄을 고치거나 지우는 것은 그대로).
   if (!existing && supporterAdminMergedV229121(user)) return supporterAdminRedirectV22995({ err: "user_merged" });
@@ -81017,7 +80784,7 @@ async function handleSupportersAdminSave(request, env, ctx = null) {
   const until = untilRaw ? supporterDateV22995(untilRaw) : null;
   if (untilRaw && !until) return supporterAdminRedirectV22995({ err: "until_invalid", ...back });
   if (until && until < since) return supporterAdminRedirectV22995({ err: "until_before_since", ...back });
-  const flag = { since, until, note: supporterTextV22995(field("note"), 200), public_name: supporterTextV22995(field("public_name"), 30) || null };
+  const flag = { since, until, note: supporterTextV22995(field("note"), 200) };
   try {
     await saveSettingValue(env, supporterSettingsKey(userId), flag);
   } catch (_) {

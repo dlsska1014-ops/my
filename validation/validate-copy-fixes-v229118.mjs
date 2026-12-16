@@ -34,7 +34,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BASE, ctx, failure, fixture, intercept, page, skill, withClock } from "./lib-audit-v22934.mjs";
 import { KAKAO_GUIDE_COPY_REVISION_DATE, POLICY_NOTICE_DATE, POLICY_REVISION_DATE, PUBLIC_COPY_REVISION_DATE } from "../src/modules/public/site-config.js";
-import { REAL_SCREENS_COPY_DATE_V229146, REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
+import { REAL_SCREENS_SHOT_DATE_V229150, SUPPORT_REWARDS_REMOVED_DATE_V229173 } from "../src/modules/public/site-config.js";
 import { kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply, kakaoTermsNoticeResponseV229118, noteKakaoTermsNoticeDroppedV229118 } from "../src/modules/kakao/response-builders.js";
 import { kakaoGroupFirstKeys } from "../src/modules/kakao/group-links-first-record.js";
 
@@ -84,8 +84,8 @@ const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replac
     return next < 0 ? source.slice(start) : source.slice(start, start + 1 + next);
   };
   ok(pageSource(guide, "kakao-guide").includes("updated: KAKAO_GUIDE_COPY_REVISION_DATE"), "0 C2 /kakao-guide 쪽 정의를 찾았다(수정일 = 상수)");
-  // V22.9.150: 첫 화면 정의의 수정일 상수는 실제 화면 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)이다(앞 값 REAL_SCREENS_COPY_DATE_V229146 은 이제 /privacy 만 쓴다).
-  ok(count(guide, "updated: PUBLIC_COPY_REVISION_DATE") === 2 && guide.includes('updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true') && count(guide, "updated: KAKAO_GUIDE_COPY_REVISION_DATE") === 1 && count(support, "updated: PUBLIC_COPY_REVISION_DATE") === 1, "0 C2 안내 쪽은 각 문서 개정일을 쓰고 홈은 실제 화면 사진을 다시 찍은 날짜를 쓴다");
+  // V22.9.150: 첫 화면 정의의 수정일 상수는 실제 화면 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)이다. V22.9.173: /support 와 /privacy 는 후원 보상을 없앤 날(SUPPORT_REWARDS_REMOVED_DATE_V229173)이다.
+  ok(count(guide, "updated: PUBLIC_COPY_REVISION_DATE") === 2 && guide.includes('updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true') && count(guide, "updated: KAKAO_GUIDE_COPY_REVISION_DATE") === 1 && count(support, "updated: SUPPORT_REWARDS_REMOVED_DATE_V229173") === 1, "0 C2 안내 쪽은 각 문서 개정일을 쓰고 홈은 실제 화면 사진을 다시 찍은 날짜를 쓴다");
   ok(/^\d{4}-\d{2}-\d{2}$/.test(GUIDE_DATE) && GUIDE_DATE >= COPY_DATE && !new RegExp(`updated: "${GUIDE_DATE}"`).test(pageSource(guide, "kakao-guide")), "0 C2 /kakao-guide 수정일 상수는 날짜 꼴이고 다섯 쪽의 수정일보다 앞서지 않으며 쪽에 날짜 글자를 따로 적지 않는다");
   ok(/^\d{4}-\d{2}-\d{2}$/.test(COPY_DATE) && !new RegExp(`updated: "${COPY_DATE}"`).test(guide + support), "0 C2 안내 쪽 6곳에 수정일 날짜 글자를 따로 적지 않는다");
   // V118 범위 — 다음 개정 때 지워도 됨(배포일이 밀려 site-config.js 날짜를 바꾸면 이 줄도 같이 고친다).
@@ -203,7 +203,8 @@ await withClock(DAY, () => fixture(async (fx) => {
   const lastmod = (path) => sitemap.match(new RegExp(`<loc>${BASE.replace(/[.]/g, "\\.")}${path === "/" ? "/" : path}</loc>\\s*<lastmod>([^<]+)</lastmod>`))?.[1] || "";
   // V22.9.146: 첫 화면·/group-accountbook 은 실제 화면 사진 절, /privacy 는 이용 목적 추가 개정 알림을 더해 그 판의 글 날짜가 수정일이다(약관은 공고일 그대로).
   // V22.9.150: 홈을 새로 짜 사진을 다시 찍어 첫 화면·/group-accountbook 의 수정일은 사진을 다시 찍은 날이다(/kakao-guide 의 상수도 그 날짜를 가리킨다). /privacy 는 V22.9.146 의 글 날짜 그대로다.
-  for (const [path, date] of [["/", REAL_SCREENS_SHOT_DATE_V229150], ["/how-it-works", COPY_DATE], ["/group-accountbook", REAL_SCREENS_SHOT_DATE_V229150], ["/faq", COPY_DATE], ["/kakao-guide", GUIDE_DATE], ["/support", COPY_DATE], ["/terms", NOTICE], ["/privacy", REAL_SCREENS_COPY_DATE_V229146]]) {
+  // V22.9.173: 후원 보상을 없애며 글을 고친 /support·/privacy 는 그날이 수정일이다.
+  for (const [path, date] of [["/", REAL_SCREENS_SHOT_DATE_V229150], ["/how-it-works", COPY_DATE], ["/group-accountbook", REAL_SCREENS_SHOT_DATE_V229150], ["/faq", COPY_DATE], ["/kakao-guide", GUIDE_DATE], ["/support", SUPPORT_REWARDS_REMOVED_DATE_V229173], ["/terms", NOTICE], ["/privacy", SUPPORT_REWARDS_REMOVED_DATE_V229173]]) {
     ok(html[path].includes(`<time datetime="${date}">`), `1 C2 ${path} 수정일 표시 = 상수(${date})`);
     ok(jsonLd(html[path]).some((item) => item.dateModified === date), `1 C2 ${path} JSON-LD dateModified = 상수(${date})`);
     eq(lastmod(path), date, `1 C2 ${path} sitemap lastmod = 상수`);
@@ -234,12 +235,13 @@ async function supportPage(vars, path = "/support") {
   const liveText = visible(live.html);
   eq(live.status, 200, "2 C3 /support(운영 변수) 200");
   ok(!promise.test(liveText), `2 C3 운영 변수로 그린 /support 에 ‘준비’·‘열리면’·‘출시 뒤’ 가 없다 (${(liveText.match(new RegExp(`.{0,30}(?:${promise.source}).{0,30}`)) || [""])[0]})`);
-  ok(!liveText.includes("후원자 오픈채팅방 초대") && !liveText.includes("이야기 나누는 곳이에요") && liveText.includes("보상은 화면에 보이는 표시예요."), "2 C3 후원자 오픈채팅방이 없으면 그 보상 줄과 문장을 뺀다");
+  // V22.9.173: 보상 자체를 없앴다 — 후원자 방·배지·포인트 색·명단이 없고, 따로 드리는 보상이 없다고 적는다.
+  ok(!/후원자|배지|포인트 색|명단/.test(liveText) && liveText.includes("후원에 따로 드리는 보상은 없어요."), "2 C3 운영 변수로 그린 /support 에 보상 글이 없고 ‘따로 드리는 보상은 없어요’ 가 있다(V22.9.173)");
   // V22.9.163: 이야기하는 곳 절은 소통방 고정 주소, 변수(지금 1:1 후원방)의 경유 링크는 ‘후원하는 방법’ 절에 남는다.
   ok(liveText.includes("누구나 들어올 수 있는 ‘[말해가계부] 가계부＆짠테크 소통방’ 오픈채팅방이 있어요.") && live.html.includes('href="https://open.kakao.com/o/gIXVPuYi"') && live.html.includes('href="/support/go/openchat"'), "2 C3 소통방 안내·고정 주소 링크(V22.9.163)와 후원 절의 1:1 경유 링크");
-  // 후원자 오픈채팅방이 생기면 예전처럼 보인다.
+  // V22.9.173: 옛 후원자 오픈채팅방 변수가 남아 있어도 화면이 같다(읽지 않는다).
   const both = visible((await supportPage({ COMMUNITY_OPENCHAT_URL: "https://open.kakao.com/o/sQaCommunity1", SUPPORTER_OPENCHAT_URL: "https://open.kakao.com/o/sQaSupporter1" })).html);
-  ok(both.includes("후원자 오픈채팅방 초대(운영 소식을 먼저 듣고 의견을 나누는 곳)") && both.includes("후원자 오픈채팅방은 후원을 확인한 분께"), "2 C3 SUPPORTER_OPENCHAT_URL 이 있으면 보상 줄·안내 문장이 보인다");
+  eq(both, liveText, "2 C3 SUPPORTER_OPENCHAT_URL 이 있어도 화면 글자가 같다(V22.9.173 — 후원자 방을 없앴다)");
   ok(!promise.test(both), "2 C3 변수가 다 있어도 미래 약속 말이 없다");
   // 변수가 하나도 없을 때도 약속하지 않는다.
   const none = visible((await supportPage({})).html);

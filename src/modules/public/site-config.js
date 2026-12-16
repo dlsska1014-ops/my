@@ -194,12 +194,9 @@ const POLICY_REVISION_DATE = "2026-11-13";
 const PUBLIC_COPY_REVISION_DATE = POLICY_NOTICE_DATE;
 // V22.9.126: /kakao-guide 의 ‘잘 읽히는 문장과 다시 묻는 말’ 표를 실제 동작에 맞춰 고친 날이다(날짜가 다른 기록 여러 줄은 저장하지 않고 다시 묻는다 · 카드 승인 문자 한 줄, V122:K-7).
 // 이 쪽만 바뀌었으므로 여섯 쪽이 함께 쓰는 위 상수와 따로 둔다. 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
-// V22.9.146 애드센스 B4: 실제 화면 사진 절을 더한 쪽(첫 화면·/kakao-guide·/group-accountbook·/demo)과 이용 목적 추가 개정을 알린 /privacy 의 수정일.
-// 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다). ‘가상’ → ‘예시’ 낱말만 바뀐 글은 수정일을 올리지 않는다
-// (V22.9.140 규칙 — 본문·예제가 바뀐 글에만 수정일).
-const REAL_SCREENS_COPY_DATE_V229146 = "2026-11-25";
+// 쪽 수정일은 본문·예제가 바뀐 글에만 올린다(V22.9.140 규칙 — 낱말만 바뀐 글은 그대로).
 // V22.9.150: 홈을 새로 짜 실제 화면 사진 네 장과 /demo 의 홈 미리보기를 바꾼 날. 사진을 싣는 공개 화면 네 곳(첫 화면·/kakao-guide·/group-accountbook·/demo)의 수정일이다.
-// 처리방침(/privacy)의 날짜는 위 상수 그대로다(사진과 상관없는 글의 개정일).
+// 처리방침(/privacy)의 수정일은 따로다(아래 SUPPORT_REWARDS_REMOVED_DATE_V229173).
 const REAL_SCREENS_SHOT_DATE_V229150 = "2026-12-01";
 // V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더하고 표 위 문단·표 이름의 ‘가상’ 을 고쳐 수정일이 위 날짜다(그 앞 = 2026-11-16, V22.9.126).
 const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
@@ -209,6 +206,9 @@ const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
 // 그날 날짜도 본다). 시행 전에는 /privacy 머리 아래에 알림 상자를 둔다. 가입 동의 기록의 version(POLICY_REVISION_DATE)은 그대로다(읽는 곳은
 // 기록 유무만 본다) — 시행 뒤 판에서 위 공고·시행 상수로 합친다.
 const POLICY_PURPOSE_REVISION_DATE_V229146 = "2027-01-04";
+// V22.9.173: 후원 보상(배지·포인트 색·공개 명단)을 없애며 /support 와 /privacy(6절 후원 줄·쿠키 목록·12절)를 고친 날 = 두 쪽의 수정일이다.
+// 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
+const SUPPORT_REWARDS_REMOVED_DATE_V229173 = "2026-12-16";
 
 // "2026-07-13" → "2026년 7월 13일"(방침 머리의 시행·공고·개정일 표기).
 function policyDateLabel(ymd = POLICY_REVISION_DATE) {
@@ -558,7 +558,7 @@ const PUBLIC_CONTENT_PATHS = Object.freeze([
   // V22.9.97 생활비 글: 연말정산·절세 시즌 글 8편. 글 본문은 public/living-cost-articles-v22997.js.
   // V22.9.142(애드센스 걷어내기): 세무 11편 → 4편, 통계·공과금 2편은 가까운 글에 합쳤다. 옛 주소는 content-pages.js 별칭이 308 로 넘긴다.
   "/pension-savings-irp-tax-credit",
-  // V22.9.95 후원: 후원 안내(운영 비용·후원하는 방법·후원자 혜택). 광고 화면 목록(AD_PAGE_KEYS)에는 넣지 않는다.
+  // V22.9.95 후원: 후원 안내(운영 비용·후원하는 방법). 광고 화면 목록(AD_PAGE_KEYS)에는 넣지 않는다.
   "/support",
   // V22.9.143 D1: 업데이트 소식(목록은 guide-content.js 의 PUBLIC_UPDATES_V229143, RSS 는 /updates.xml). 광고 화면 목록에는 넣지 않는다.
   "/updates",
@@ -626,9 +626,9 @@ export {
   APP_MODE, APP_VERSION, BUSINESS_FOOTER_INFO, DEFAULT_PUBLIC_BASE_URL,
   KAKAO_GUIDE_COPY_REVISION_DATE, KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS,
   POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE,
-  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146,
-  REAL_SCREENS_SHOT_DATE_V229150, adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders, adsMode,
-  adsPolicyLinks, adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106,
+  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150,
+  SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders,
+  adsMode, adsPolicyLinks, adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106,
   adsensePublisherIdForTxt, appName, canonicalRedirectResponse, cardPerformanceEnabled,
   currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
   hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled, kakaoChatCommandCatalog,

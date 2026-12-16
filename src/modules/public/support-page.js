@@ -1,17 +1,14 @@
 // @build:imports-start
 import { HTML_HEADERS } from "../runtime/config-readiness.js";
-import { PUBLIC_COPY_REVISION_DATE } from "./site-config.js";
+import { SUPPORT_REWARDS_REMOVED_DATE_V229173 } from "./site-config.js";
 import { verifyAdminSession } from "../auth/crypto-admin-session.js";
-import { safeArray } from "../admin/backup-compare.js";
-import { verifyUserSession } from "../auth/user-session.js";
-import {
-  fetchSupporterFlag, fetchSupporterRows, supporterFlagActive, supporterTodayV22995,
-} from "../my/supporters.js";
+import { fetchSupporterRows, supporterFlagActive, supporterTodayV22995 } from "../my/supporters.js";
 import { supabase } from "../data/supabase-client.js";
 // @build:imports-end
 // V22.9.95 후원: 공개 후원 안내 페이지(/support). 결제 연동·금액 입력·영수증은 없다. 비용 표·예정 금액은 싣지 않는다(E-18, 사용자 결정) — 받는 길(카카오페이 송금 링크·계좌이체·토스 송금 링크)과
 // 오픈채팅 주소는 운영 변수로만 받고, 값이 없거나 http(s) 주소가 아니면 그 줄을 숨긴다. 이 변수들은 /ready·/health 에 내보내지 않는다.
-// 후원자 오픈채팅 주소는 공개 페이지에 싣지 않는다 — 후원을 확인한 분의 전체 메뉴(화면 설정)에만 보인다(누구나 들어오면 후원자 방이 아니다).
+// V22.9.173 보상 없는 단순 후원: 카카오 수익화 정책(2027-01-31 뒤)이 챗봇 서비스에는 ‘별도의 보상을 지급하지 않는 단순 후원’ 만 허용해, 후원자에게 주던 것 —
+// 배지·포인트 색 3가지·후원자 오픈채팅방·공개 명단 — 을 없앴다(사용자 2026-12-16). 이 페이지에 ‘드리는 것’ 절을 다시 두지 않는다.
 const SUPPORT_CONTACT_EMAIL_V22995 = "admin@malhaebook.com";
 // V22.9.163 (사용자 2026-12-07 "후원방 제외하고는 이 링크로 오게 만들어주고 후원방만 1:1후원방으로 이동되게 해줘"): 누구나 들어오는 소통 오픈채팅방
 // (그룹방)은 공개 주소라 코드에 둔다 — 채널 소식에도 같은 주소를 싣는다. 운영 변수 COMMUNITY_OPENCHAT_URL(지금 값 = 1:1 후원 안내방)은 ‘후원하는 방법’
@@ -44,7 +41,6 @@ function supportConfigV22995(env = {}) {
     toss: supportUrlV22995(env.SUPPORT_TOSS_URL),
     // V22.9.163: 이 칸은 1:1 후원 안내방이다(‘후원하는 방법’ 절·/support/go/openchat). 소통방은 COMMUNITY_ROOM_URL_V229163.
     community: supportUrlV22995(env.COMMUNITY_OPENCHAT_URL),
-    supporterChat: supportUrlV22995(env.SUPPORTER_OPENCHAT_URL),
   };
 }
 
@@ -58,13 +54,12 @@ function publicSupportWaysSectionV22995(config, email) {
   if (!ways.length) {
     // V22.9.97 사용자(2026-11-03) "후원은 카톡방 전용 링크로 접속한 사람한테 내가 안내할께": 송금 창구 변수가 없고 소통 오픈채팅(COMMUNITY_OPENCHAT_URL)만 있으면
     // ‘준비 중’ 대신 오픈채팅에서 운영자가 직접 안내한다는 문장과 경유 링크(/support/go/openchat, 누른 수를 센다)를 둔다. 오픈채팅도 없으면 종전처럼 준비 중 한 줄.
-    // V22.9.121: 후원자 표시는 계정 하나에 켠다 — 어느 계정인지 알 수 있게 ‘내 계정·보안’ 의 회원 번호(my/member-code.js)를 함께 알려 달라고 한다.
+    // V22.9.173: 계정에 켜 주는 표시가 없으므로 회원 번호를 묻지 않는다(V22.9.121 문단을 뺐다).
     if (config.community) {
       return {
         title: "후원하는 방법",
         paragraphs: [
           "후원 방법은 1:1 오픈채팅에서 운영자가 직접 안내해 드려요. 아래 ‘후원 1:1 오픈채팅 들어가기’ 로 들어와 ‘후원하고 싶어요’ 라고 말씀해 주세요.",
-          "후원자 표시를 켜 드리려면 어느 계정인지 알아야 해요. 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 있는 회원 번호(MB- 로 시작)를 함께 알려 주세요.",
           `오픈채팅이 어려우면 ${email} 로 알려 주셔도 돼요.`,
         ],
         note: "말해가계부 후원은 연말정산 공제 대상이 아니고 영수증을 발행하지 않아요.",
@@ -78,24 +73,22 @@ function publicSupportWaysSectionV22995(config, email) {
   const links = [config.kakaopay ? ["카카오페이로 송금하기", "/support/go/kakaopay"] : null, config.toss ? ["토스로 송금하기", "/support/go/toss"] : null].filter(Boolean);
   return {
     title: "후원하는 방법",
-    // V22.9.121: 로그인 이름은 카카오 로그인만 쓰는 분에게 없다 → 누구에게나 있는 회원 번호를 알려 달라고 한다.
-    paragraphs: [`정해진 금액은 없어요. 편한 방법으로 보내 주신 뒤 보낸 분 이름·보낸 날짜·회원 번호(웹 가계부 ‘전체 메뉴 → 내 계정·보안’)를 ${email} 로 알려 주시면 확인하고 후원자 표시를 켜 드려요.`],
+    paragraphs: [`정해진 금액은 없어요. 편한 방법으로 보내 주세요. 잘 도착했는지 확인하고 싶으면 보낸 분 이름과 보낸 날짜를 ${email} 로 알려 주세요.`],
     bullets: ways,
     note: "말해가계부 후원은 연말정산 공제 대상이 아니고 영수증을 발행하지 않아요. 잘못 보냈다면 같은 이메일로 알려 주세요.",
     ...(links.length ? { links } : {}),
   };
 }
 
-function publicSupportPageV22995(env = {}, supporters = []) {
+function publicSupportPageV22995(env = {}) {
   const config = supportConfigV22995(env);
   const email = SUPPORT_CONTACT_EMAIL_V22995;
-  const names = safeArray(supporters).map((name) => String(name || "").trim()).filter(Boolean);
   const sections = [
     {
       title: "왜 후원이 필요한가요",
       paragraphs: [
         "말해가계부가 돌아가는 데는 매달 비용이 들어요. 카카오톡으로 묻고 답하는 서버, 여러분의 소중한 기록을 안전하게 보관하는 외부 저장소, 그리고 주소(도메인)와 장애 감시가 쉬지 않고 돌아가야 하거든요. 기능을 고치고 더하는 유지보수·업데이트에도 꾸준히 시간이 들어요.",
-        "보내 주시는 후원은 이렇게 끊이지 않고 드는 운영 비용과 유지보수·업데이트에 큰 도움이 됩니다. 금액은 정해져 있지 않아요.",
+        "보내 주시는 후원은 이렇게 끊이지 않고 드는 운영 비용과 유지보수·업데이트에 큰 도움이 됩니다. 금액은 정해져 있지 않아요. 후원에 따로 드리는 보상은 없어요.",
       ],
     },
     {
@@ -104,40 +97,25 @@ function publicSupportPageV22995(env = {}, supporters = []) {
     },
     publicSupportWaysSectionV22995(config, email),
     {
-      title: "후원자에게 드리는 것",
-      // V22.9.118 P-2: 후원자 오픈채팅방(SUPPORTER_OPENCHAT_URL)이 없으면 그 보상 줄과 ‘이야기 나누는 곳’ 말을 빼고, 변수가 생기면 예전처럼 보인다.
-      bullets: ["웹 가계부에 보이는 ‘후원자’ 배지", "후원자만 고를 수 있는 포인트 색 3가지(코랄·민트·라벤더)", config.supporterChat ? "후원자 오픈채팅방 초대(운영 소식을 먼저 듣고 의견을 나누는 곳)" : "", "이 페이지 후원자 명단에 이름 올리기(원하는 분만, 원하는 이름으로)"].filter(Boolean),
-      note: config.supporterChat ? "보상은 보이는 표시와 이야기 나누는 곳이에요." : "보상은 화면에 보이는 표시예요.",
-    },
-    {
       title: "함께 이야기하는 곳",
       // V22.9.163: 소통방은 운영 변수와 상관없이 늘 싣는다(공개 주소로 바로 — 바깥 링크라 새 창 + noopener, publicContentLinks).
-      paragraphs: [
-        `누구나 들어올 수 있는 ‘${COMMUNITY_ROOM_NAME_V229163}’ 오픈채팅방이 있어요. 쓰는 방법을 묻거나 이상한 동작·불편한 점을 알려 주시고, 절약·생활 팁도 함께 나눠요. 눈팅만 해도 괜찮아요.`,
-        config.supporterChat
-          ? "후원자 오픈채팅방은 후원을 확인한 분께 웹 가계부 ‘전체 메뉴’ 의 화면 설정에서 들어가는 단추로 안내해요."
-          : "",
-      ].filter(Boolean),
+      paragraphs: [`누구나 들어올 수 있는 ‘${COMMUNITY_ROOM_NAME_V229163}’ 오픈채팅방이 있어요. 쓰는 방법을 묻거나 이상한 동작·불편한 점을 알려 주시고, 절약·생활 팁도 함께 나눠요. 눈팅만 해도 괜찮아요.`],
       links: [["소통방 들어가기", COMMUNITY_ROOM_URL_V229163]],
     },
-    ...(names.length ? [{
-      title: "고마운 후원자",
-      paragraphs: ["명단에 이름을 올려도 된다고 알려 주신 분만 적었어요. 먼저 후원해 주신 순서예요.", names.join(" · ")],
-    }] : []),
     {
       title: "문의",
-      paragraphs: [`후원 확인, 후원자 표시, 명단 이름 바꾸기와 빼기는 ${email} 로 알려 주세요. 보낸 분 이름·보낸 날짜·회원 번호를 함께 적어 주시면 빨리 확인할 수 있어요.`],
+      paragraphs: [`후원이 잘 도착했는지 묻거나 잘못 보낸 후원을 알릴 때는 ${email} 로 메일을 보내 주세요. 보낸 분 이름과 보낸 날짜를 함께 적어 주시면 빨리 확인할 수 있어요.`],
       links: [[`${email} 로 메일 보내기`, `mailto:${email}`], ["문의 안내", "/contact"]],
     },
   ];
   return {
     title: "말해가계부 후원 안내",
-    description: "말해가계부 후원이 서버와 저장소 운영 비용, 유지보수·업데이트에 쓰이는 곳, 후원하는 방법, 후원자에게 드리는 배지·포인트 색·오픈채팅과 문의 방법을 안내합니다.",
+    description: "말해가계부 후원이 서버와 저장소 운영 비용, 유지보수·업데이트에 쓰이는 곳, 후원하는 방법과 문의 방법을 안내합니다.",
     eyebrow: "후원은 선택이에요",
     intro: "후원은 선택이에요. 보내 주시는 후원은 카카오톡으로 묻고 답하는 서버와 기록을 안전하게 보관하는 저장소, 그리고 유지보수·업데이트에 쓰여 서비스를 더 오래 안정적으로 운영하는 데 큰 도움이 됩니다.",
     sections,
     type: "WebPage",
-    updated: PUBLIC_COPY_REVISION_DATE,
+    updated: SUPPORT_REWARDS_REMOVED_DATE_V229173,
     primary: ["후원하는 방법 보기", "#section-3"],
     secondary: ["문의 안내", "/contact"],
   };
@@ -151,11 +129,11 @@ function publicSupportPageV22995(env = {}, supporters = []) {
 const SUPPORT_STATS_PREFIX_V22997 = "support_stats:";
 const SUPPORT_CLICK_KEYS_V22997 = Object.freeze(["kakaopay", "toss", "openchat", "supporter_openchat"]);
 // 경유 주소 종류 → [설정 칸(supportConfigV22995), 집계 칸]. 계좌(SUPPORT_BANK_ACCOUNT)는 글자라 경유하지 않는다.
+// V22.9.173: 후원자 오픈채팅 경유 주소(supporter-openchat)를 없앴다(모르는 종류와 같은 404). 집계 칸 supporter_openchat 은 관제가 읽는 모양이라 0 으로 남긴다.
 const SUPPORT_GO_KINDS_V22997 = Object.freeze({
   kakaopay: ["kakaopay", "kakaopay"],
   toss: ["toss", "toss"],
   openchat: ["community", "openchat"],
-  "supporter-openchat": ["supporterChat", "supporter_openchat"],
 });
 // 지침의 봇 목록(bot·crawl·spider·slurp·facebookexternalhit·preview·lighthouse)에 국내 수집기 셋을 더했다: 카카오톡 링크 미리보기(kakaotalk-scrap,
 // auth/kakao-account-link.js 와 같은 판단)·네이버 검색(Yeti)·다음 검색(Daumoa·Daum/4.1 꼴, 사람이 쓰는 다음 앱 DaumApps 는 세는 쪽). 자동화 브라우저(HeadlessChrome)도 사람이 아니다.
@@ -248,17 +226,6 @@ function withSupportVisitScriptV22997(html) {
   return text.includes("</body>") ? text.replace("</body>", () => `${SUPPORT_VISIT_SCRIPT_V22997}</body>`) : text;
 }
 
-// 후원자 오픈채팅은 지금 켜진 후원자 세션에만 보낸다. V22.9.95 약속(후원자 방 주소는 공개 페이지에 싣지 않는다)을 경유 주소에서도 지킨다 —
-// 이 주소를 아는 누구나 방에 들어오면 후원자 방이 아니다. 아니면 다른 ‘없음’ 과 같은 404 다(방이 있는지도 알리지 않는다).
-async function supportViewerIsSupporterV22997(request, env) {
-  try {
-    const userId = await verifyUserSession(request, env);
-    return !!userId && supporterFlagActive(await fetchSupporterFlag(env, userId));
-  } catch (_) {
-    return false;
-  }
-}
-
 const SUPPORT_GO_MISSING_HTML_V22997 = `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex,nofollow"/><title>후원 링크를 찾을 수 없어요</title></head><body><main style="max-width:620px;margin:70px auto;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans-serif;color:#172033"><h1>후원 링크를 찾을 수 없어요.</h1><p style="color:#475569;line-height:1.65">이 후원 창구는 지금 열려 있지 않아요. 후원 안내에서 다른 방법을 확인해 주세요.</p><p><a href="/support" style="display:inline-flex;align-items:center;min-height:44px;color:#1d4ed8">후원 안내로 돌아가기</a></p></main></body></html>`;
 
 function supportGoMissingResponseV22997(method = "GET") {
@@ -273,8 +240,7 @@ async function supportGoResponseV22997(request, env, url, ctx) {
   const method = String(request?.method || "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") return null;
   const kind = Object.prototype.hasOwnProperty.call(SUPPORT_GO_KINDS_V22997, match[1]) ? match[1] : "";
-  let target = kind ? supportConfigV22995(env)[SUPPORT_GO_KINDS_V22997[kind][0]] : "";
-  if (target && kind === "supporter-openchat" && !(await supportViewerIsSupporterV22997(request, env))) target = "";
+  const target = kind ? supportConfigV22995(env)[SUPPORT_GO_KINDS_V22997[kind][0]] : "";
   if (!target) return supportGoMissingResponseV22997(method);
   if (method === "GET" && supportCountableRequestV22997(request)) recordSupportStatV22997(request, env, ctx, SUPPORT_GO_KINDS_V22997[kind][1]);
   return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow" } });
@@ -314,7 +280,7 @@ async function supportUsageSummaryV22997(env) {
 }
 // @build:exports-start
 export {
-  publicSupportPageV22995, supportConfigV22995, supportGoResponseV22997, supportUsageSummaryV22997,
+  publicSupportPageV22995, supportGoResponseV22997, supportUsageSummaryV22997,
   supportVisitResponseV22997, withSupportVisitScriptV22997,
 };
 // @build:exports-end

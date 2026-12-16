@@ -96,7 +96,7 @@ const TREASURER_MAX_PARAMS_V229157 = 1200;
 const TREASURER_MAX_CANDIDATES_V229157 = 200;
 // 응답 본문의 바이트 상한(후보 상한 안에서 이름이 아주 긴 경우의 마지막 막음). 넘으면 계산 결과 대신 줄이라는 안내만 보낸다.
 // V22.9.157 (Codex 재검토 R2-9): 상한은 공통 마무리(htmlResponse 의 화면 공통 스크립트·꼬리말)를 붙인 본문으로 재고, 라우터가 그 뒤에 붙이는 띠·색
-// (worker/router.js — 이 주소에는 후원자 색 스타일 정도)의 몫으로 TREASURER_RESPONSE_SLACK 을 남긴다. 예전에는 그리기 전 글을 재어 최종 본문이 1,010,129
+// (worker/router.js — 공지·가계부 설정 띠. 지금은 이 주소에 붙는 것이 없다)의 몫으로 TREASURER_RESPONSE_SLACK 을 남긴다. 예전에는 그리기 전 글을 재어 최종 본문이 1,010,129
 // 바이트였다.
 const TREASURER_MAX_RESPONSE_BYTES_V229157 = 1000000;
 const TREASURER_RESPONSE_SLACK_V229157 = 8192;
