@@ -4,6 +4,7 @@ import { appName } from "../public/site-config.js";
 import { moneyTokenSpans } from "../client/shared-input-parsers.js";
 import { safeError, withSettingsRmwLease } from "../runtime/leases.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
+import { registerBudgetNamesAsCategoriesV229171 } from "../settings/categories-keywords.js";
 import { fetchHouseholdMembers } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { maskKey } from "../admin/ops-diagnostics-pages.js";
@@ -264,7 +265,12 @@ async function handleMyBudgetBulkSave(request, env) {
     if (outcome === "too_many") return await fail("budget_plan_too_many");
     if (outcome === "changed") return await fail("budget_changed");
     if (outcome === "unknown") return await fail("db_write_unknown");
-    return redirectResponse(addQueryToUrl(returnTo, { msg: "budget_saved" }));
+    // V22.9.171 C-1(12-16 채널 문의): 예산 이름 칸은 자유 입력이라, 분류에 없는 이름(‘소모품비/안전보건’)의 줄에는 카톡·웹 기록이 들지 않았다(분류기는 기본 규칙과
+    // 사용자 분류만 본다 — ‘소모품’ = 생활용품). 저장이 끝난 뒤(예산 잠금 밖) 그런 이름을 이 가계부의 지출 사용자 분류로 넣는다 — 넣을 이름이 없으면 DB 호출도 예전 그대로다.
+    // 넣지 못해도 예산은 저장된 그대로이고 글로 알린다.
+    const registered = await registerBudgetNamesAsCategoriesV229171(env, selected.id, rows.map((row) => String(row.category || "")).filter((category) => category && category !== "__total" && !isIncomeBudgetCategory(category)));
+    const savedCode = { added: "budget_saved_categories_added", full: "budget_saved_categories_full", failed: "budget_saved_categories_failed" }[registered.status] || "budget_saved";
+    return redirectResponse(addQueryToUrl(returnTo, { msg: savedCode }));
   } catch (err) {
     rememberOpsEvent({ kind: "my_budget_bulk_save_failed", severity: "warn", path: "/my/budget-bulk/save", method: "POST", detail: safeError(err) });
     if (/settings_rmw_busy/.test(safeError(err))) return await fail("budget_busy");
@@ -319,8 +325,8 @@ function withBudgetPlanLease(env, householdId, month, task) {
 // @build:exports-start
 export {
   defaultExpenseBudgetNames, defaultIncomeBudgetNames, expenseBudgetRows, handleMyBudgetBulkSave,
-  handleMyGroupsPage, incomeBudgetRows, isIncomeBudgetCategory, keywordEditorLocation,
-  mySettingsLocation, parseBudgetFormAmount, recurringSummary, saveMyBudgetTotalLockedV229151,
-  upsertMyBudgetRow, withBudgetPlanLease,
+  handleMyGroupsPage, incomeBudgetCategory, incomeBudgetRows, isIncomeBudgetCategory,
+  keywordEditorLocation, mySettingsLocation, parseBudgetFormAmount, recurringSummary,
+  saveMyBudgetTotalLockedV229151, upsertMyBudgetRow, withBudgetPlanLease,
 };
 // @build:exports-end

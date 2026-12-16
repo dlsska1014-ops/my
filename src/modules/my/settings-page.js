@@ -8,8 +8,9 @@ import {
   MAX_TRANSACTION_AMOUNT, normalizeTransactionType, readOptionalFormAmount,
 } from "../admin/transactions-households.js";
 import {
-  fetchCategoryKeywordMap, keywordEditorCardKeywords, normalizeCategoryKeywords, sameKeywordList,
-  saveCategoryKeywordMap, setCategoryKeywords,
+  addUserCategoryV229171, deleteUserCategoryV229171, fetchCategoryKeywordMap,
+  keywordEditorCardKeywords, normalizeCategoryKeywords, sameKeywordList, saveCategoryKeywordMap,
+  setCategoryKeywords,
 } from "../settings/categories-keywords.js";
 import { fetchAdminRows, fetchAdminRowsRange } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -144,6 +145,34 @@ async function handleMyCategoryKeywordsSave(request, env) {
     return redirectResponse(keywordEditorLocation(returnTo, month, selected.id, { err: "category_keywords_save_failed" }));
   }
 }
+
+// V22.9.171 C-2: 분류·키워드 화면의 ‘내 분류’ 더하기·지우기(소유자·관리자만 — 키워드 저장과 같은 권한). 돌아갈 곳은 그 화면이고 결과는 정한 글 코드로만 싣는다.
+// 같은 출처 검사는 모든 POST 공통(runtime/ops-telemetry.js csrfOriginAllowed). 저장은 settings/categories-keywords.js addUserCategoryV229171·deleteUserCategoryV229171.
+async function handleMyUserCategoryChangeV229171(request, env, action = "add") {
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const form = await request.formData();
+  const householdId = String(form.get("household_id") || "").trim();
+  const month = validMonth(String(form.get("month") || "")) || currentMonthKst();
+  const { selected } = await getMySelectedHousehold(env, userId, householdId);
+  if (!selected) return redirectResponse("/my?err=no_household");
+  const back = (extra) => redirectResponse(`${keywordEditorLocation("guide", month, selected.id, extra)}#myCategories`);
+  if (!canManageMyHousehold(selected.role)) return back({ err: "category_manage_only" });
+  const okCodes = new Set(["category_added", "category_added_moved", "category_deleted"]);
+  try {
+    const result = action === "delete"
+      ? await deleteUserCategoryV229171(env, selected.id, { id: String(form.get("category_id") || "") })
+      : await addUserCategoryV229171(env, selected.id, { name: String(form.get("name") || ""), type: form.get("type") === "income" ? "income" : "expense", keywords: String(form.get("keywords") || "") });
+    const status = String(result?.status || "category_save_failed");
+    return back(okCodes.has(status) ? { msg: status } : { err: status });
+  } catch (err) {
+    const detail = safeError(err);
+    rememberOpsEvent({ kind: action === "delete" ? "my_user_category_delete_failed" : "my_user_category_add_failed", severity: "warn", path: action === "delete" ? "/my/categories/delete" : "/my/categories/add", method: "POST", detail });
+    return back({ err: /settings_rmw_busy/.test(detail) ? "category_busy" : "category_save_failed" });
+  }
+}
+function handleMyUserCategoryAddV229171(request, env) { return handleMyUserCategoryChangeV229171(request, env, "add"); }
+function handleMyUserCategoryDeleteV229171(request, env) { return handleMyUserCategoryChangeV229171(request, env, "delete"); }
 
 async function handleMyCategoryKeywordsBulkSave(request, env) {
   const userId = await verifyUserSession(request, env);
@@ -544,7 +573,8 @@ function mostFrequentValue(values = []) {
 export {
   RECURRING_INCOME_CATEGORIES, findRecentDuplicateRecurringRule, handleMyBudgetSave,
   handleMyCategoryKeywordsBulkSave, handleMyCategoryKeywordsSave, handleMyRecurringDelete,
-  handleMyRecurringSave, handleMySettingsPage, handleRecurringCandidateConfirm,
+  handleMyRecurringSave, handleMySettingsPage, handleMyUserCategoryAddV229171,
+  handleMyUserCategoryDeleteV229171, handleRecurringCandidateConfirm,
   markRecurringAppliedIfRecordedThisMonth, markRecurringAppliedOnEditV229169, recurringFormProblem,
 };
 // @build:exports-end

@@ -815,6 +815,10 @@ function budgetPlanMessage(code = "") {
   switch (text) {
     case "recurring_apply_incomplete": return escapeHtml("고정항목 반영을 끝내지 못했습니다. 일부 기록이 이미 반영되었으므로 거래내역과 반영 상태를 먼저 확인해 주세요.");
     case "budget_month_invalid": return escapeHtml("월 형식이 올바르지 않아 저장하지 않았습니다(예: 2026-07). 다른 달의 예산도 바꾸지 않았습니다.");
+    // V22.9.171 C-1: 예산 저장 뒤 분류에 없던 줄 이름을 이 가계부의 분류로 넣은 결과(예산은 셋 모두 저장됨).
+    case "budget_saved_categories_added": return escapeHtml("예산을 저장했습니다. 분류에 없던 이름은 이 가계부의 분류로 더했어요. 이제 그 분류로 남긴 카톡·웹 기록이 이 예산에 들어와요. 낱말은 ‘분류·키워드’ 화면에서 더할 수 있어요.");
+    case "budget_saved_categories_full": return escapeHtml("예산을 저장했습니다. 분류는 30개까지라 분류에 없던 이름 일부를 분류로 더하지 못했어요. ‘분류·키워드’ 화면에서 쓰지 않는 분류를 지운 뒤 계획을 다시 저장해 주세요.");
+    case "budget_saved_categories_failed": return escapeHtml("예산을 저장했습니다. 다만 분류에 없던 이름을 분류로 더하지 못했어요. 잠시 뒤 계획을 한 번 더 저장하거나 ‘분류·키워드’ 화면에서 더해 주세요.");
     case "budget_duplicate_category": return escapeHtml("같은 분류가 두 줄 이상 서로 다른 금액으로 들어 있어 저장하지 않았습니다. 한 줄만 남기고 다시 저장해 주세요. 기존 예산은 그대로입니다.");
     case "reserve_name_duplicate": return escapeHtml("같은 이름의 정기 항목이 이미 있어 저장하지 않았습니다. 기존 항목을 수정하거나 다른 이름을 써 주세요. 두 항목 모두 그대로 있습니다.");
     case "reserve_due_day_invalid": return escapeHtml("납부·입금일은 1~28 사이 숫자로 입력해 주세요. 저장하지 않았습니다.");
@@ -837,15 +841,15 @@ function budgetPlanMessage(code = "") {
 }
 // @build:exports-start
 export {
-  budgetAlertText, budgetCategoryMatches, budgetCategoryScope, budgetCenterSummary,
-  budgetFeedbackLine, budgetPlanFingerprint, budgetPlanMessage, budgetStageInfo, budgetStatusLabel,
-  budgetSummary, fetchBudgets, fetchMobileHomeSettings, fetchObservationMonthRows,
-  fetchRecurringMarkerRows, fetchRecurringRuleByIdStrict, fetchRecurringStrict,
-  kakaoBudgetStatusParts, kakaoCategoryAskTextV229162, kakaoCategoryMonthDataV229162,
-  kakaoCategoryUsageV229162, kakaoSaveCategoryTopV229162, kakaoSaveFeedbackDataV229123,
-  kakaoSaveFeedbackFromDataV229123, kakaoSaveFeedbackRowsV229162, kakaoSaveFeedbackTextV229123,
-  kakaoShiftYmdV229163, kakaoWeekCompareLineV229163, kakaoWeekRangeTextV229163,
-  kakaoWeekSpendV229163, optionalSupabase, recurringRuleRevMatchesV229159, recurringRuleRevV229159,
-  recurringRuleSaveUnchangedV229159,
+  BUDGET_CATEGORY_PARENT_ALIASES, budgetAlertText, budgetCategoryMatches, budgetCategoryScope,
+  budgetCenterSummary, budgetFeedbackLine, budgetPlanFingerprint, budgetPlanMessage,
+  budgetStageInfo, budgetStatusLabel, budgetSummary, fetchBudgets, fetchMobileHomeSettings,
+  fetchObservationMonthRows, fetchRecurringMarkerRows, fetchRecurringRuleByIdStrict,
+  fetchRecurringStrict, kakaoBudgetStatusParts, kakaoCategoryAskTextV229162,
+  kakaoCategoryMonthDataV229162, kakaoCategoryUsageV229162, kakaoSaveCategoryTopV229162,
+  kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123, kakaoSaveFeedbackRowsV229162,
+  kakaoSaveFeedbackTextV229123, kakaoShiftYmdV229163, kakaoWeekCompareLineV229163,
+  kakaoWeekRangeTextV229163, kakaoWeekSpendV229163, optionalSupabase,
+  recurringRuleRevMatchesV229159, recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
 };
 // @build:exports-end

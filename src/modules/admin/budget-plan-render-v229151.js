@@ -17,6 +17,8 @@ const plWonV229151 = (value) => `${numberWithCommas(value)}원`;
 // 금액 가리기의 첫 그림 흐림은 금액이 든 글에만 건다(공용 스크립트는 금액을 찾은 자리에만 ‘준비됨’ 을 달아, 금액 없는 안내 글이 흐린 채 남았다 — 재검토).
 const plWonClsV229151 = (text) => (/\d[\d,]*\s*원/.test(String(text || "").replace(/<[^>]*>/g, "")) ? " has-won" : "");
 const plPctV229151 = (value, digits = 1) => `${Math.max(0, Math.min(100, Number(value) || 0)).toFixed(digits).replace(/\.0+$/, "")}%`;
+// V22.9.171 C-4: 예상 수입 줄 이름 → 같은 이름이 없을 때 잇는 수입 분류(분류기가 내는 이름). 왼쪽은 예산 화면의 기본 예상 수입 이름(defaultIncomeBudgetNames).
+const BUDGET_INCOME_PLAN_ALIASES_V229171 = Object.freeze({ "월급": Object.freeze(["급여"]), "상여/성과급": Object.freeze(["상여/보너스"]), "부수입": Object.freeze(["부업/매출"]) });
 
 // 머리 카드의 값(검사가 같은 값을 읽는다).
 function budgetPlanHeroModelV229151({ center = null, elapsedRate = null } = {}) {
@@ -124,7 +126,7 @@ function budgetPlanOutsideV229151({ rows = [], center = null, refundDeductions =
 }
 
 // 분류별 한도 목록. expensePlans = 저장된 한도 행(이름·금액), center.budget.categoryAlerts = 분류마다 쓴 돈.
-function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyTotal = null, canEdit = false, monthLabel = "이번 달", totalFormHtml = "", outside = [], readFailed = false, refundFailed = false } = {}) {
+function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyTotal = null, canEdit = false, monthLabel = "이번 달", totalFormHtml = "", outside = [], readFailed = false, refundFailed = false, unregistered = [], categoryHref = "" } = {}) {
   if (readFailed) return `<section class="k2Card pl2Cats" aria-labelledby="pl2CatsT"><div class="k2Head"><h2 id="pl2CatsT">지출 예산</h2></div><p class="pl2Empty">지출 예산을 불러오지 못했어요.<br/>잠시 뒤 새로고침해 주세요.</p></section>`;
   const alerts = safeArray(center?.budget?.categoryAlerts);
   const plans = safeArray(expensePlans).map((row) => {
@@ -153,6 +155,10 @@ function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyT
       body += `<p class="pl2Out has-won"><b>한도를 정하지 않은 분류에서 ${plWonV229151(outsideSum)}</b> — ${top}${outsideList.length > 3 ? ` · 그 밖 ${numberWithCommas(outsideList.length - 3)}개` : ""}</p>`;
     }
     if (legacy) body += `<p class="pl2Out has-won">전에 정한 전체 예산 ${plWonV229151(legacy)}은 분류별 한도가 있는 동안 계산에 쓰지 않아요.</p>`;
+    // V22.9.171 C-1: 분류에 없는 이름의 한도 줄(예전에 저장한 줄 — 이 판부터는 저장할 때 분류로 들어간다)을 알린다. 이름은 다섯까지.
+    const loose = safeArray(unregistered).map((name) => String(name || "")).filter(Boolean);
+    if (loose.length) body += `<p class="pl2Out pl2Loose">분류에 없는 이름이라 기록이 들지 않는 줄: <b>${loose.slice(0, 5).map((name) => escapeHtml(name)).join(" · ")}</b>${loose.length > 5 ? ` 그 밖 ${numberWithCommas(loose.length - 5)}개` : ""}. `
+      + `${canEdit ? "계획을 한 번 더 저장하면 이 이름들이 이 가계부의 분류로 들어가요. " : ""}${categoryHref ? `<a href="${escapeHtml(categoryHref)}">분류·키워드</a> 화면에서 직접 더할 수도 있어요.` : ""}</p>`;
   } else if (legacy) {
     body = `<p class="k2Note"><b>전체 예산 ${plWonV229151(legacy)}</b> 한 줄로 보고 있어요. 분류별 한도를 저장하면 그 합계가 전체 예산이 돼요.</p>${totalFormHtml}`;
   } else {
@@ -165,16 +171,32 @@ function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyT
 function renderBudgetPlanIncomeV229151({ center = null, incomePlans = [], monthLabel = "이번 달", canEdit = false, readFailed = false, refundFailed = false } = {}) {
   const actual = safeArray(center?.actualIncomeCategories);
   const used = new Set();
-  const rows = safeArray(incomePlans).filter((row) => Number(row.amount || 0) > 0).map((row) => {
+  // V22.9.171 C-4(12-16 운영 DB 읽기 — 예상 수입 줄 6곳 모두 분류가 아닌 이름): 예상 수입 기본 이름(월급·상여/성과급·부수입 — defaultIncomeBudgetNames)은 분류기가 내는
+  // 수입 분류(급여·상여/보너스·부업/매출)와 이름이 달라, 같은 달에 ‘월급 0원 · 아직 들어온 기록이 없어요’ 와 ‘급여 … 예상에 없던 수입’ 이 함께 보였다. 이름이 같은 줄을
+  // 먼저 모두 잇고(두 번 돈다 — 별칭이 다른 줄의 같은 이름 분류를 가져가지 않게), 남은 줄만 별칭으로 잇는다. 이은 분류 이름은 그 줄의 밑글에 적는다. 셈·저장은 그대로다.
+  const plansV229171 = safeArray(incomePlans).filter((row) => Number(row.amount || 0) > 0);
+  const hits = plansV229171.map((row) => {
     const hit = actual.find((item) => !used.has(item) && normalizeText(item.category) === normalizeText(row.name));
     if (hit) used.add(hit);
+    return hit || null;
+  });
+  const viaAlias = plansV229171.map(() => "");
+  plansV229171.forEach((row, index) => {
+    if (hits[index]) return;
+    const aliases = safeArray(BUDGET_INCOME_PLAN_ALIASES_V229171[normalizeText(row.name)]).map((name) => normalizeText(name));
+    const hit = aliases.length ? actual.find((item) => !used.has(item) && aliases.includes(normalizeText(item.category))) : null;
+    if (hit) { used.add(hit); hits[index] = hit; viaAlias[index] = String(hit.category || ""); }
+  });
+  const rows = plansV229171.map((row, index) => {
+    const hit = hits[index];
     const plan = Number(row.amount || 0);
     const got = Number(hit?.amount || 0);
     // 기록이 있는데 합이 0원인 줄(연결한 환불로 다 빠진 수입 등)을 ‘기록이 없어요’ 라 하지 않는다 — 기록 유무는 건수로 본다(V151 Codex P2).
     // 환불 차감을 읽지 못하면 연결한 환급이 수입에 그대로 들어 있다(정상이면 0원인 환급 줄이 ‘예상한 만큼 들어왔어요’ 였다 — 재검토 P1). 예상과 견주지 않는다.
     const note = refundFailed ? "환불 차감을 확인하지 못해 예상과 견주지 않아요(들어온 돈은 차감 전)" : !got ? (Number(hit?.count || 0) > 0 ? `기록 ${numberWithCommas(hit.count)}건 · 합계 0원` : "아직 들어온 기록이 없어요") : got === plan ? "예상한 만큼 들어왔어요" : got < plan ? `예상까지 ${plWonV229151(plan - got)} 남았어요` : `예상보다 ${plWonV229151(got - plan)} 더 들어왔어요`;
+    const noteHtml = viaAlias[index] ? `${note} · ‘${escapeHtml(viaAlias[index])}’ 기록으로 셈` : note;
     return `<li class="pl2Row is-in"><div class="pl2RowTop"><b>${escapeHtml(row.name)}</b><span><strong data-ab-num-unit="원">${numberWithCommas(got)}</strong> / ${plWonV229151(plan)}</span></div>`
-      + `<div class="pl2RowBar" aria-hidden="true"><i style="--f:${plPctV229151(plan ? (got / plan) * 100 : 0, 0)}"></i></div><span class="pl2RowNote${plWonClsV229151(note)}">${note}</span></li>`;
+      + `<div class="pl2RowBar" aria-hidden="true"><i style="--f:${plPctV229151(plan ? (got / plan) * 100 : 0, 0)}"></i></div><span class="pl2RowNote${plWonClsV229151(note)}">${noteHtml}</span></li>`;
   });
   const extra = actual.filter((item) => !used.has(item)).map((item) => `<li class="pl2Row"><div class="pl2RowTop"><b>${escapeHtml(item.category)}</b><span><strong>${plWonV229151(item.amount)}</strong></span></div>`
     + `<span class="pl2RowNote">${rows.length ? "예상에 없던 수입 · " : ""}${numberWithCommas(item.count)}건</span></li>`);

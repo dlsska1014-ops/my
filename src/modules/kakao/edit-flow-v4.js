@@ -179,6 +179,10 @@ async function buildKakaoEditConfigV4(env, householdId = "", rowType = "expense"
     if (!custom) categories.push(...KAKAO_EDIT_DEFAULT_CATEGORIES[type]);
     for (const name of keywordDefaults[type]) if (!categories.includes(name) && categories.length < 12) categories.push(name);
     if (!custom) continue;
+    // V22.9.171 C-3: 사용자 분류 뒤에 그 구분의 기본 분류를 잇는다(끝의 ‘기타’ 까지 12개). 예전에는 사용자 분류가 하나라도 있으면 목록이 사용자 분류와 ‘기타’ 뿐이라
+    // 기본 분류를 번호로 고를 수 없었고, 수입 기록은 이름으로도 고를 수 없었다(목록 밖 이름 받기 extraCategoriesV229165 는 지출만). 이 판부터 웹에서 분류를 직접
+    // 더하거나 예산 저장이 분류에 없던 이름을 넣으므로(C-1·C-2) 그런 가계부가 생긴다. 사용자 분류가 없는 가계부의 목록은 그대로다.
+    for (const name of KAKAO_EDIT_DEFAULT_CATEGORIES[type]) if (!/^기타/.test(name) && !categories.includes(name) && categories.length < 11) categories.push(name);
     if (!categories.includes("기타")) {
       if (categories.length >= 12) categories.pop();
       categories.push("기타");
