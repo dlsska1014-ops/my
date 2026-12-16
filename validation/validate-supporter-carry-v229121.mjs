@@ -506,10 +506,19 @@ await withClock(TODAY, () => fixture(async (fx) => {
   await section("3 옛 쿠키", async () => {
     // 확인 기록이 켜져 있는 사람이 옛 쿠키까지 보내는 자리(가장 나쁜 경우)로 본다.
     putSetting(fx, "supporter:user-bin", flag("2026-07-01"));
-    for (const path of [...SELF_PAGES.map(([, value]) => value), ...SHELL_PAGES, ...SETTINGS_REDIRECT]) {
+    for (const path of [...SELF_PAGES.map(([, value]) => value), ...SHELL_PAGES]) {
       const old = await get(fx, path, withSp);
       const plain = await get(fx, path, user);
-      ok([200, 303].includes(plain.status) && same(old, plain), `3-a ${path}: 옛 쿠키(ab_sp=1)를 보내도 응답이 같고 쿠키를 주거나 지우지 않는다(${plain.status})`);
+      ok(plain.status === 200 && /<body\b[^>]*class="[^"]*\babV22812Shell\b/.test(plain.html) && (path === "/my/setup" ? /<title>말해가계부 · 가계부 기본 설정/ : /우리집 생활비/).test(plain.html), `3-a (준비) ${path}: 그 가계부의 셸 화면이 열린다(${plain.status} ${plain.location || ""})`);
+      ok(same(old, plain), `3-a ${path}: 옛 쿠키(ab_sp=1)를 보내도 응답이 같고 쿠키를 주거나 지우지 않는다`);
+    }
+    {
+      // V22.9.151: ‘전체 요약’(/my/settings)은 같은 질의의 예산 화면으로 303 넘긴다.
+      const [path, landing] = SETTINGS_REDIRECT;
+      const old = await get(fx, path, withSp);
+      const plain = await get(fx, path, user);
+      eq([plain.status, plain.location], [303, landing], `3-a ${path}: 같은 질의의 예산 화면으로 넘긴다`);
+      ok(same(old, plain), `3-a ${path}: 옛 쿠키를 보내도 넘김 응답이 같다`);
     }
     // 공개 화면: 사이트맵 전부 + 첫 화면·후원·방침·약관·둘러보기.
     const sitemap = await get(fx, "/sitemap.xml", "");
