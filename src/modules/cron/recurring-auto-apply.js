@@ -1152,7 +1152,7 @@ async function readScheduledRunLog(env) {
 
 // V22.9.95 R-12(전체 점검 P2 데이터): 거래 변경 감사 표(accountbook_transaction_audit)는 지운 행 전체(메모·원문·카카오 키)를 기한 없이 쌓았다.
 // 이 표를 읽는 곳은 웹 ‘되돌리기’(domain/transactions-core.js fetchDeletedTransactionAudit — 표는 60초 유효, 지운 시각 2분 전부터 읽는다)와
-// 지운 직후의 감사 번호 읽기(fetchDeleteAuditIdV22994 — 방금 남은 행)뿐이다. 카카오 ‘복구’(24시간)는 수정 세션 버퍼의 행을 다시 넣고 이 표를
+// 지운 직후의 감사 번호 읽기(fetchDeleteAuditIdV22994 — 방금 남은 행), 한꺼번에 바꾼 지출자 되돌리기(V22.9.173 bulkSpenderLogV229173 — 7일)뿐이다. 카카오 ‘복구’(24시간)는 수정 세션 버퍼의 행을 다시 넣고 이 표를
 // 읽지 않는다. 점검 화면(/ready·/diagnostics·운영 점검)은 표가 있는지만 본다. 그래서 그 창보다 훨씬 긴 AUDIT_RETENTION_DAYS(기본 180일, 30~3650 정수)보다
 // 오래된 행만 매일 예약 실행의 정리 단계에서 지운다. 한 실행에 오래된 것부터 500행씩 두 묶음(읽기 1 + 지우기 1)까지이고, 그 몫
 // (AUDIT_RETENTION_CALLS_V22995)은 예약 실행이 처음부터 떼어 둔다(리포트 단계가 다 쓰지 않게). 지우기는 읽은 번호(id=in.)에 기준 시각

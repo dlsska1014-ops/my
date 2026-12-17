@@ -17,6 +17,7 @@ import {
 } from "../import/flexible-import-parser.js";
 import { fetchPostgrestRows } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
+import { carrySettledMarkV229173 } from "../features/settled-marks-v229173.js";
 import { findExactDuplicateTransaction } from "../import/csv-duplicates.js";
 import { myImportStoredValue, reconcileImportedTransactionIds } from "../my/backup-import.js";
 import { isMissingCategory } from "../kakao/reply-texts.js";
@@ -421,6 +422,8 @@ async function updateTransactionIfUnchangedV22994(env, id, body, expected = {}, 
     });
     return { status: "updated", row: after };
   };
+  // V22.9.173: 다른 달로 옮기면 정산 완료 표시가 새 달에서도 보이게 먼저 적어 둔다(달이 그대로면 아무것도 읽지 않는다. 못 적으면 던지고 기록은 그대로다).
+  await carrySettledMarkV229173(env, { householdId, id: transactionId, from: expected?.transaction_date, to: patch.transaction_date });
   const conditioned = scope();
   for (const key of keys) conditioned.set(key, txConditionalEditFilterV22994(key, expected?.[key]));
   if (options.strictExpected && expected?.updated_at) conditioned.set("updated_at", "eq." + expected.updated_at);

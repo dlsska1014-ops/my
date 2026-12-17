@@ -11,6 +11,7 @@ import {
 import { fetchHouseholdMembers } from "../data/households-members-rows.js";
 import { refundLinkLockedReason } from "../domain/refund-links.js";
 import { bulkUpdateSkippingRefundLocks } from "../features/settlement-refund-links.js";
+import { carrySettledMarkV229173 } from "../features/settled-marks-v229173.js";
 import { activeSpenderExists } from "../my/transactions.js";
 import { formatMessageText } from "../kakao/reply-texts.js";
 import { isKakaoRequestUniqueConflictV229119 } from "../kakao/response-builders.js";
@@ -258,6 +259,7 @@ async function handleApi(request, env, url) {
     }
     let updated;
     try {
+      await carrySettledMarkV229173(env, { householdId: target.household_id, id: txId, from: target.transaction_date, to: body.transaction_date }); // V22.9.173: 다른 달로 옮길 때 정산 표시도
       updated = await updateTransaction(env, txId, body, { householdId: target.household_id, actorKind: "admin_api" });
     } catch (err) {
       if (adminApiDbRaisedV229156(err, ["transaction_not_found"])) return missingResponse(scope);

@@ -40,6 +40,10 @@ import {
   isSummaryCommand, isUndoCommand, parseGroupBindCommand,
 } from "./simple-commands.js";
 import {
+  isKakaoBulkButtonWordV229173, isKakaoSettleBulkCommandV229173,
+  kakaoSettleBulkDeferredReplyV229173,
+} from "./settle-commands-v229173.js";
+import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
   extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
   parseMultipleTransactions, parseTransaction, splitAmountSemicolons, splitByAmountEnds,
@@ -207,7 +211,7 @@ function checkKakaoRepeatGuard(userKey = "", utterance = "", env = {}, payload =
   const text = normalizeText(stripLeadingCommand(utterance));
   if (parseKakaoSeparatePurchaseCommand(text)) return {ok:true,skipped:true};
   // V22.9.126 D-7(최종 점검): ‘초대권 15000원’ 처럼 금액이 분명한 기록은 ‘초대’ 낱말이 있어도 다른 기록처럼 반복 방지를 받는다.
-  if (!text || isKakaoStartCommand(text) || isCommandMenuCommand(text) || isSummaryCommand(text) || isRecentCommand(text) || isBudgetCommand(text) || isSettlementCommand(text) || isHelpCommand(text) || isLinkCommand(text) || (isInviteCommand(text) && !isStrongKakaoTransactionInput(text, parseMultipleTransactions(text, payload))) || isGroupLinkInfoCommand(text) || !!parseGroupBindCommand(text) || isHouseholdSwitchCommand(text) || isInputExampleCommand(text) || isEditGuideSimpleCommand(text) || isUndoCommand(text) || !!parseKakaoEditCommandV4(text) || !!parseKakaoDeleteCommandV4(text) || !!parseKakaoRestoreCommandV4(text) || isKakaoTransactionSpenderChangeCommand(text) || hasKakaoEditSessionHint(userKey, payload) || isKakaoGuidedCommand(text) || isKakaoReservedCreateFlowReply(text) || isKakaoFlowCancelCommand(text) || !!parseKakaoSummaryRange(text)) return { ok: true, skipped: true };
+  if (!text || isKakaoStartCommand(text) || isCommandMenuCommand(text) || isSummaryCommand(text) || isRecentCommand(text) || isBudgetCommand(text) || isSettlementCommand(text) || isHelpCommand(text) || isLinkCommand(text) || (isInviteCommand(text) && !isStrongKakaoTransactionInput(text, parseMultipleTransactions(text, payload))) || isGroupLinkInfoCommand(text) || !!parseGroupBindCommand(text) || isHouseholdSwitchCommand(text) || isInputExampleCommand(text) || isEditGuideSimpleCommand(text) || isUndoCommand(text) || !!parseKakaoEditCommandV4(text) || !!parseKakaoDeleteCommandV4(text) || !!parseKakaoRestoreCommandV4(text) || isKakaoTransactionSpenderChangeCommand(text) || hasKakaoEditSessionHint(userKey, payload) || isKakaoGuidedCommand(text) || isKakaoReservedCreateFlowReply(text) || isKakaoFlowCancelCommand(text) || !!parseKakaoSummaryRange(text) || isKakaoBulkButtonWordV229173(text) || isKakaoSettleBulkCommandV229173(text)) return { ok: true, skipped: true };
   const windowMs = boundedRuntimeNumber(env.KAKAO_REPEAT_GUARD_SECONDS, 8, 2, 600) * 1000;
   const now = Date.now();
   const conversationScope = getKakaoBotGroupKey(payload) || "direct";
@@ -380,6 +384,9 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong } = {}) {
   // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 본 처리(라우터)와 같은 짧은 안내다 — 해석하지 않는다(예전에는 해석 뒤 ‘저장 확인이 늦어지고 있어요’ 로 답했다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   const text = stripLeadingCommand(utterance);
+  // V22.9.173: 정산 완료·지출자 한꺼번에 바꾸기 — 누르면 바뀌는 말은 다시 누르지 말라고, 되묻기만 하는 말은 다시 보내라고 알린다(이름의 수를 금액으로 읽기 전에).
+  const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text);
+  if (settleBulkReply) return settleBulkReply;
   const separate = parseKakaoSeparatePurchaseCommand(text);
   const recordRows = separate ? [] : parseMultipleTransactions(text, payload);
   // V22.9.168 검토 R2-12(b)(Codex 재검토): 본 처리의 라우터(skill-handler.js kakaoRouteFactsV229165)와 같은 자리에서 같은 답이다 — 해석기가 지출·수입 구분을 물을 글(구분 되묻기)이면

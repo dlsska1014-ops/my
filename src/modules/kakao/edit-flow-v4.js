@@ -18,6 +18,7 @@ import {
 import { fetchHouseholdMembers, memberNameMap } from "../data/households-members-rows.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { refundLinkLockedKakaoText, refundLinkLockedReason } from "../domain/refund-links.js";
+import { carrySettledMarkV229173 } from "../features/settled-marks-v229173.js";
 import { myImportStoredValue, reconcileImportedTransactionIds } from "../my/backup-import.js";
 import {
   canChangeMyHouseholdRecords, canManageMyHousehold, canWriteMyHousehold,
@@ -473,6 +474,7 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
     } else {
       // 행은 이미 이 가계부에서 찾았다. householdId 를 넘기면 RPC 전 행 조회 한 번이 빠진다.
       // V22.9.37 감사 NEW-9: 웹 수정처럼 행위자(요청한 사용자)와 종류를 감사 기록에 남긴다. 예전에는 행위자 없는 system 이었다.
+      await carrySettledMarkV229173(env, { householdId: session.householdId, id: session.entryId, from: row.transaction_date, to: patch.transaction_date }); // V22.9.173: 다른 달로 옮길 때 정산 표시도
       await updateTransaction(env, session.entryId, patch, { householdId: session.householdId, actorUserId: session.userId, actorKind: KAKAO_AUDIT_ACTOR_KIND });
     }
   } catch (err) {

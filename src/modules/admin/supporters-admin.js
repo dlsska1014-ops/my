@@ -19,12 +19,13 @@ import { optionalSupabase } from "../domain/budgets.js";
 import { supabase } from "../data/supabase-client.js";
 import { escapeHtml } from "../domain/transactions-core.js";
 // @build:imports-end
-// V22.9.95 후원: 관리자 후원자 설정(/admin/supporters). 운영자가 송금을 확인한 뒤 사용자 한 명에게 후원자 표시를 켜고(설정 표 한 줄
-// supporter:<user_id>), 끝나는 날·메모·공개 명단 이름을 고치거나 지운다. 새 표·SQL 없음. 금액·계좌 같은 결제 정보는 받지 않는다.
+// V22.9.95 후원: 관리자 후원 확인 기록(/admin/supporters). 운영자가 송금을 확인한 뒤 사용자 한 명에게 기록을 남기고(설정 표 한 줄
+// supporter:<user_id>), 끝나는 날·메모를 고치거나 지운다. 새 표·SQL 없음. 금액·계좌 같은 결제 정보는 받지 않는다.
+// V22.9.173: 이 기록으로 켜던 배지·포인트 색·공개 명단을 없앴다(my/supporters.js) — 운영자만 보는 기록이고 공개 명단 이름 칸도 뺐다.
 // CSRF 는 다른 관리자 폼처럼 라우터의 전역 확인(같은 출처 POST 만 통과)에 맡기고, 세션은 verifyAdminSession 으로 본다.
 // V22.9.121: 후원한 분이 알려 주는 회원 번호(MB-XXXX-XXXX, my/member-code.js — 내 계정·보안 화면에 보인다)로 찾는다(찾는 방법 ‘회원 번호’, 기본값).
 // 그리고 ‘전체 사용자 목록’ 칸: 표시 이름 일부·회원 번호·user_id 앞자리로 걸러 최근 가입 순 50명씩, 줄마다 회원 번호·표시 이름·계정 유형(카카오
-// 로그인/로그인 이름/채팅 전용)·가입일(KST)·user_id 앞 8자·후원 상태와 ‘후원자 추가’(이미 있으면 ‘고치기’) 링크. 추가 링크는 아래 폼을 그 사용자로
+// 로그인/로그인 이름/채팅 전용)·가입일(KST)·user_id 앞 8자·후원 상태와 ‘기록 추가’(이미 있으면 ‘고치기’) 링크. 추가 링크는 아래 폼을 그 사용자로
 // 채운다(?add=<user_id>#edit, 숨은 user_id — 저장은 예전처럼 user_id 를 받은 길). 다른 계정으로 합쳐진 계정(키 merged: 또는 이름 끝 ‘(통합됨)’)은
 // ‘통합됨’ 표시만 하고 추가 링크가 없으며, 새로 켜는 저장도 받지 않는다(이미 있는 줄 고치기·제거는 그대로).
 // 화면 한 번에 DB 호출은 많아야 5번이다: 관리자 세션 · 후원자 줄 · 사용자 한 쪽(또는 회원 번호 기억 줄 + 없거나 틀릴 때 훑기) · 그 쪽에 없는
@@ -33,8 +34,8 @@ import { escapeHtml } from "../domain/transactions-core.js";
 // 화면 GET 에서 훑어 찾은 번호는 기억 줄을 쓰지 않는다(쓰기는 내 계정·보안 화면이 보이면 보내는 신호 POST /my/member-code/seen 과
 // 아래 찾기 POST 가 한다).
 const SUPPORTER_ADMIN_MESSAGES_V22995 = Object.freeze({
-  saved: "후원자 표시를 저장했어요.",
-  removed: "후원자 표시를 지웠어요.",
+  saved: "후원 확인 기록을 저장했어요.",
+  removed: "후원 확인 기록을 지웠어요.",
 });
 const SUPPORTER_ADMIN_ERRORS_V22995 = Object.freeze({
   form: "입력을 읽지 못했어요. 다시 시도해 주세요.",
@@ -44,7 +45,7 @@ const SUPPORTER_ADMIN_ERRORS_V22995 = Object.freeze({
   member_code_invalid: "회원 번호는 MB-XXXX-XXXX 꼴이에요.",
   member_code_unavailable: "회원 번호를 계산할 수 없어요. 운영 설정을 확인해 주세요.",
   member_code_lookup_failed: "회원 번호로 찾다가 사용자 목록을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.",
-  user_merged: "다른 계정으로 합쳐진 계정이라 새로 켤 수 없어요. 전체 사용자 목록에서 ‘통합됨’ 이 없는 계정을 골라 주세요.",
+  user_merged: "다른 계정으로 합쳐진 계정이라 새로 적을 수 없어요. 전체 사용자 목록에서 ‘통합됨’ 이 없는 계정을 골라 주세요.",
   since_invalid: "시작일은 YYYY-MM-DD 꼴로 적어 주세요.",
   until_invalid: "끝나는 날은 YYYY-MM-DD 꼴로 적거나 비워 두세요.",
   until_before_since: "끝나는 날이 시작일보다 빨라요.",
@@ -132,7 +133,7 @@ async function supporterAdminUsersByIdV229121(env, ids = [], known = new Map()) 
 function supporterAdminStateV22995(flag, today) {
   if (!flag) return ["값 오류", "bad"];
   if (flag.since > today) return ["시작 전", "wait"];
-  return supporterFlagActive(flag, today) ? ["켜짐", "on"] : ["끝남", "off"];
+  return supporterFlagActive(flag, today) ? ["후원 중", "on"] : ["끝남", "off"];
 }
 
 // V22.9.121: 목록 찾기 칸(q). 회원 번호 꼴(구분 기호를 뺀 길이 10 + MB 머리, 또는 ‘XXXX-XXXX’ 처럼 넷째 글자 뒤 구분 기호)이면 그 번호 한 명,
@@ -261,7 +262,7 @@ async function handleSupportersAdminPage(request, env, url) {
   const msg = SUPPORTER_ADMIN_MESSAGES_V22995[String(url.searchParams.get("msg") || "")] || "";
   const err = SUPPORTER_ADMIN_ERRORS_V22995[String(url.searchParams.get("err") || "")] || "";
   let editing = editId ? safeArray(rows).find((row) => row.user_id === editId) || null : null;
-  // V22.9.121: ‘후원자 추가’ 링크(?add=). 이미 후원자 줄이 있으면 고치기로 연다. 합쳐진 계정·없는 사용자는 찾기 폼과 안내 한 줄.
+  // V22.9.121: ‘기록 추가’ 링크(?add=). 이미 후원자 줄이 있으면 고치기로 연다. 합쳐진 계정·없는 사용자는 찾기 폼과 안내 한 줄.
   let addUser = null;
   let addNote = "";
   if (!editing && addId) {
@@ -280,12 +281,14 @@ async function handleSupportersAdminPage(request, env, url) {
   const codes = await memberCodesForUsersV229121(env, [...pageUsers.map((user) => user.id), addUser?.id || "", editing?.user_id || ""]);
   const codeHtml = (id) => (codes.get(String(id || "")) ? `<code>${escapeHtml(codes.get(String(id)))}</code>` : `<span class="muted">-</span>`);
   const tableRows = rows === null
-    ? `<tr><td colspan="9">후원자 목록을 불러오지 못했어요. 잠시 뒤 새로 고쳐 주세요.</td></tr>`
+    ? `<tr><td colspan="8">후원 확인 기록을 불러오지 못했어요. 잠시 뒤 새로 고쳐 주세요.</td></tr>`
     : rows.map((row) => {
       const [stateLabel, stateKey] = supporterAdminStateV22995(row.flag, today);
       const id = escapeHtml(row.user_id);
-      return `<tr><td><code>${id}</code></td><td>${escapeHtml(nameOf(row.user_id) || "(이름 없음)")}</td><td><span class="state ${stateKey}">${stateLabel}</span></td><td>${escapeHtml(row.flag?.since || "-")}</td><td>${escapeHtml(row.flag?.until || "없음")}</td><td>${escapeHtml(row.flag?.note || "")}</td><td>${escapeHtml(row.flag?.public_name || "(명단에 안 보임)")}</td><td><a href="/admin/supporters?user_id=${encodeURIComponent(row.user_id)}#edit">고치기</a></td><td><form method="post" action="/admin/supporters/remove" class="inline"><input type="hidden" name="user_id" value="${id}"/><label>확인 문구 <input name="confirm_text" placeholder="제거" autocomplete="off" required/></label><button type="submit" class="danger">제거</button></form></td></tr>`;
-    }).join("") || `<tr><td colspan="9">아직 후원자 표시가 없어요.</td></tr>`;
+      // V22.9.173: 없앤 공개 명단의 이름이 옛 줄에 남아 있으면 알린다. 고치기에서 저장하면(그 칸 없이 다시 적는다) 지워진다.
+      const oldListName = /"public_name"\s*:\s*"[^"]/.test(typeof row.raw === "string" ? row.raw : JSON.stringify(row.raw || null));
+      return `<tr><td><code>${id}</code></td><td>${escapeHtml(nameOf(row.user_id) || "(이름 없음)")}</td><td><span class="state ${stateKey}">${stateLabel}</span></td><td>${escapeHtml(row.flag?.since || "-")}</td><td>${escapeHtml(row.flag?.until || "없음")}</td><td>${escapeHtml(row.flag?.note || "")}${oldListName ? `<br/><span class="muted">없앤 공개 명단의 이름이 남아 있어요. 고치기에서 저장하면 지워져요.</span>` : ""}</td><td><a href="/admin/supporters?user_id=${encodeURIComponent(row.user_id)}#edit">고치기</a></td><td><form method="post" action="/admin/supporters/remove" class="inline"><input type="hidden" name="user_id" value="${id}"/><label>확인 문구 <input name="confirm_text" placeholder="제거" autocomplete="off" required/></label><button type="submit" class="danger">제거</button></form></td></tr>`;
+    }).join("") || `<tr><td colspan="8">아직 후원 확인 기록이 없어요.</td></tr>`;
   const value = (key) => escapeHtml(editFlag?.[key] || "");
   const finder = editing
     ? `<input type="hidden" name="user_id" value="${escapeHtml(editing.user_id)}"/><p>고치는 사용자: <code>${escapeHtml(editing.user_id)}</code> · ${escapeHtml(nameOf(editing.user_id) || "(이름 없음)")} · 회원 번호 ${codeHtml(editing.user_id)} <a href="/admin/supporters#edit">새로 추가하기</a></p>`
@@ -304,7 +307,7 @@ async function handleSupportersAdminPage(request, env, url) {
         ? `<span class="muted">-</span>`
         : supporter
           ? `<a href="/admin/supporters?user_id=${encodeURIComponent(id)}#edit">고치기</a>`
-          : `<a href="/admin/supporters?add=${encodeURIComponent(id)}#edit">후원자 추가</a>`;
+          : `<a href="/admin/supporters?add=${encodeURIComponent(id)}#edit">기록 추가</a>`;
       return `<tr><td>${codeHtml(id)}</td><td>${escapeHtml(user.nickname || "(이름 없음)")}${merged ? ` <span class="state merged">통합됨</span>` : ""}</td><td>${escapeHtml(supporterAdminAccountTypeV229121(user))}</td><td>${escapeHtml(supporterAdminKstDateV229121(user.created_at))}</td><td><code>${escapeHtml(id.slice(0, 8))}</code></td><td><span class="state ${stateKey}">${escapeHtml(stateLabel)}</span></td><td>${action}</td></tr>`;
     }).join("") || `<tr><td colspan="7">${listMode && pageNo > 1 ? `이 쪽에는 사용자가 없어요. <a href="${escapeHtml(supporterAdminUserListLinkV229121(query, 1))}">첫 쪽으로</a>` : query.kind === "all" ? "아직 사용자가 없어요." : "찾는 사용자가 없어요."}</td></tr>`;
   let lookupNote = "";
@@ -320,8 +323,8 @@ async function handleSupportersAdminPage(request, env, url) {
   const pager = listMode && (pageNo > 1 || hasNext)
     ? `<nav class="pager" aria-label="사용자 목록 쪽">${pageNo > 1 ? `<a href="${escapeHtml(supporterAdminUserListLinkV229121(query, pageNo - 1))}">이전 50명</a>` : ""}${hasNext ? `<a href="${escapeHtml(supporterAdminUserListLinkV229121(query, pageNo + 1))}">다음 50명</a>` : ""}</nav>`
     : "";
-  const userList = `<section class="card" id="users"><h2>전체 사용자 목록</h2><p class="muted">최근에 가입한 순서로 50명씩 보여요. 표시 이름 일부, 회원 번호(MB-XXXX-XXXX), user_id 앞자리(4자 이상)로 찾을 수 있어요.</p><form method="get" action="/admin/supporters#users" class="userFilter"><label class="field">찾기<input name="q" value="${escapeHtml(query.text)}" maxlength="60" autocomplete="off" placeholder="이름 · MB-XXXX-XXXX · user_id 앞자리"/></label><button type="submit">찾기</button>${query.text ? `<a href="/admin/supporters#users">전체 보기</a>` : ""}</form>${lookupNote}${range}<div class="tableWrap"><table><thead><tr><th scope="col">회원 번호</th><th scope="col">표시 이름</th><th scope="col">계정 유형</th><th scope="col">가입일(KST)</th><th scope="col">user_id 앞 8자</th><th scope="col">후원 상태</th><th scope="col">후원자 표시</th></tr></thead><tbody>${userRows}</tbody></table></div>${pager}</section>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>후원자 관리</title><style>*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 28px rgba(15,23,42,.06)}.hero{background:#111827;color:#fff}.hero p{color:#ede9fe;line-height:1.6}.hero a{color:#fff}.ok,.error,.warn{border-radius:15px;padding:12px;line-height:1.55}.ok{background:#ecfdf5;border:1px solid #86efac;color:#166534}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412}.muted{color:#475467;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0;font-weight:700}.field input,.field select{height:44px;border:1px solid #d0d5dd;border-radius:12px;padding:0 12px;font:inherit;font-weight:400}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-top:1px solid #e5e7eb;padding:10px 8px;text-align:left;vertical-align:top}code{font-size:12px;word-break:break-all}button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:800;background:#111827;color:#fff;cursor:pointer}button.danger{background:#b42318}.inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.inline input{height:36px;width:72px;border:1px solid #d0d5dd;border-radius:10px;padding:0 8px}.state{display:inline-block;border-radius:999px;padding:2px 8px;font-weight:800;font-size:12px}.state.on{background:#dcfce7;color:#166534}.state.off,.state.none{background:#f2f4f7;color:#475467}.state.wait{background:#eff6ff;color:#1d4ed8}.state.bad{background:#fef2f2;color:#991b1b}.state.merged{background:#fef3c7;color:#92400e}.userFilter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.userFilter .field{flex:1 1 280px;margin:0}.userFilter a,.pager a{font-weight:800;color:#1d4ed8}.pager{display:flex;gap:16px;justify-content:flex-end;margin:12px 0 0}@media(max-width:720px){.grid{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("supporters", { scope: "admin" })}<main class="wrap"><section class="hero"><h1>후원자 관리</h1><p>송금을 확인한 사용자에게 후원자 배지와 포인트 색을 켜요. 기능은 후원과 관계없이 같아요. 오늘(KST) ${escapeHtml(today)} 기준으로 끝나는 날이 지나면 저절로 꺼져요.</p><p>후원한 분이 알려 준 회원 번호(MB-XXXX-XXXX, 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 보여요)로 찾거나, 아래 전체 사용자 목록에서 골라 주세요.</p><p><a href="/ops-dashboard">운영 대시보드</a> · <a href="/support">공개 후원 안내</a></p></section>${msg ? `<p class="ok" role="status">${escapeHtml(msg)}</p>` : ""}${err ? `<p class="error" role="alert">${escapeHtml(err)}</p>` : ""}<section class="card"><h2>후원자 목록</h2><div class="tableWrap"><table><thead><tr><th scope="col">user_id</th><th scope="col">표시 이름</th><th scope="col">상태</th><th scope="col">시작일(since)</th><th scope="col">끝나는 날(until)</th><th scope="col">메모(note)</th><th scope="col">명단 이름(public_name)</th><th scope="col">고치기</th><th scope="col">제거</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card" id="edit"><h2>${editing ? "후원자 표시 고치기" : "후원자 표시 추가"}</h2><form method="post" action="/admin/supporters/save">${finder}<div class="grid"><label class="field">시작일(비우면 ${editing ? "그대로" : "오늘"})<input name="since" placeholder="YYYY-MM-DD" value="${value("since")}" inputmode="numeric" maxlength="10"/></label><label class="field">끝나는 날(비우면 끝없음)<input name="until" placeholder="YYYY-MM-DD" value="${value("until")}" inputmode="numeric" maxlength="10"/></label><label class="field">메모(관리자만 봐요, 200자)<input name="note" value="${value("note")}" maxlength="200" autocomplete="off"/></label><label class="field">명단 이름(공개 /support 에 보임, 비우면 안 보임, 30자)<input name="public_name" value="${value("public_name")}" maxlength="30" autocomplete="off"/></label></div><p class="warn">명단 이름은 본인이 공개해도 된다고 한 이름만 적어요. 메모에는 계좌번호·금액 같은 결제 정보를 적지 않아요.</p><button type="submit">저장</button></form></section>${userList}</main></body></html>`);
+  const userList = `<section class="card" id="users"><h2>전체 사용자 목록</h2><p class="muted">최근에 가입한 순서로 50명씩 보여요. 표시 이름 일부, 회원 번호(MB-XXXX-XXXX), user_id 앞자리(4자 이상)로 찾을 수 있어요.</p><form method="get" action="/admin/supporters#users" class="userFilter"><label class="field">찾기<input name="q" value="${escapeHtml(query.text)}" maxlength="60" autocomplete="off" placeholder="이름 · MB-XXXX-XXXX · user_id 앞자리"/></label><button type="submit">찾기</button>${query.text ? `<a href="/admin/supporters#users">전체 보기</a>` : ""}</form>${lookupNote}${range}<div class="tableWrap"><table><thead><tr><th scope="col">회원 번호</th><th scope="col">표시 이름</th><th scope="col">계정 유형</th><th scope="col">가입일(KST)</th><th scope="col">user_id 앞 8자</th><th scope="col">후원 상태</th><th scope="col">확인 기록</th></tr></thead><tbody>${userRows}</tbody></table></div>${pager}</section>`;
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>후원 확인 기록</title><style>*,*:before,*:after{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1180px;margin:0 auto;padding:18px}.hero,.card{background:#fff;border:1px solid #e5e7eb;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 28px rgba(15,23,42,.06)}.hero{background:#111827;color:#fff}.hero p{color:#ede9fe;line-height:1.6}.hero a{color:#fff}.ok,.error,.warn{border-radius:15px;padding:12px;line-height:1.55}.ok{background:#ecfdf5;border:1px solid #86efac;color:#166534}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412}.muted{color:#475467;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:6px;margin:10px 0;font-weight:700}.field input,.field select{height:44px;border:1px solid #d0d5dd;border-radius:12px;padding:0 12px;font:inherit;font-weight:400}.tableWrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-top:1px solid #e5e7eb;padding:10px 8px;text-align:left;vertical-align:top}code{font-size:12px;word-break:break-all}button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:800;background:#111827;color:#fff;cursor:pointer}button.danger{background:#b42318}.inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.inline input{height:36px;width:72px;border:1px solid #d0d5dd;border-radius:10px;padding:0 8px}.state{display:inline-block;border-radius:999px;padding:2px 8px;font-weight:800;font-size:12px}.state.on{background:#dcfce7;color:#166534}.state.off,.state.none{background:#f2f4f7;color:#475467}.state.wait{background:#eff6ff;color:#1d4ed8}.state.bad{background:#fef2f2;color:#991b1b}.state.merged{background:#fef3c7;color:#92400e}.userFilter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.userFilter .field{flex:1 1 280px;margin:0}.userFilter a,.pager a{font-weight:800;color:#1d4ed8}.pager{display:flex;gap:16px;justify-content:flex-end;margin:12px 0 0}@media(max-width:720px){.grid{grid-template-columns:1fr}}</style></head><body>${renderUnifiedNav("supporters", { scope: "admin" })}<main class="wrap"><section class="hero"><h1>후원 확인 기록</h1><p>후원을 확인한 분을 운영자가 적어 두는 곳이에요. 여기 적은 내용은 사용자 화면에 보이지 않아요(배지·포인트 색·공개 명단은 없앴어요). 더 둘 까닭이 없는 기록은 목록에서 제거해 주세요. 상태는 오늘(KST) ${escapeHtml(today)} 기준이에요.</p><p>후원한 분이 알려 준 회원 번호(MB-XXXX-XXXX, 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 보여요)로 찾거나, 아래 전체 사용자 목록에서 골라 주세요.</p><p><a href="/ops-dashboard">운영 대시보드</a> · <a href="/support">공개 후원 안내</a></p></section>${msg ? `<p class="ok" role="status">${escapeHtml(msg)}</p>` : ""}${err ? `<p class="error" role="alert">${escapeHtml(err)}</p>` : ""}<section class="card"><h2>확인 기록 목록</h2><div class="tableWrap"><table><thead><tr><th scope="col">user_id</th><th scope="col">표시 이름</th><th scope="col">상태</th><th scope="col">시작일(since)</th><th scope="col">끝나는 날(until)</th><th scope="col">메모(note)</th><th scope="col">고치기</th><th scope="col">제거</th></tr></thead><tbody>${tableRows}</tbody></table></div></section><section class="card" id="edit"><h2>${editing ? "확인 기록 고치기" : "확인 기록 추가"}</h2><form method="post" action="/admin/supporters/save">${finder}<div class="grid"><label class="field">시작일(비우면 ${editing ? "그대로" : "오늘"})<input name="since" placeholder="YYYY-MM-DD" value="${value("since")}" inputmode="numeric" maxlength="10"/></label><label class="field">끝나는 날(비우면 끝없음)<input name="until" placeholder="YYYY-MM-DD" value="${value("until")}" inputmode="numeric" maxlength="10"/></label><label class="field">메모(관리자만 봐요, 200자)<input name="note" value="${value("note")}" maxlength="200" autocomplete="off"/></label></div><p class="warn">메모에는 계좌번호·금액 같은 결제 정보를 적지 않아요.</p><button type="submit">저장</button></form></section>${userList}</main></body></html>`);
 }
 
 async function handleSupportersAdminSave(request, env, ctx = null) {
@@ -343,7 +346,7 @@ async function handleSupportersAdminSave(request, env, ctx = null) {
   }
   const userId = String(user.id);
   const existing = await fetchSupporterFlag(env, userId).catch(() => null);
-  // V22.9.121: 오류로 돌아갈 때 고치기(이미 있는 줄)는 user_id, 목록의 ‘후원자 추가’(아직 없는 줄)는 add 로 같은 폼을 다시 연다.
+  // V22.9.121: 오류로 돌아갈 때 고치기(이미 있는 줄)는 user_id, 목록의 ‘기록 추가’(아직 없는 줄)는 add 로 같은 폼을 다시 연다.
   const back = fixedId ? (existing ? { user_id: fixedId } : { add: fixedId }) : {};
   // V22.9.121: 다른 계정으로 합쳐진 계정에는 새로 켜지 않는다(이미 있는 줄을 고치거나 지우는 것은 그대로).
   if (!existing && supporterAdminMergedV229121(user)) return supporterAdminRedirectV22995({ err: "user_merged" });
@@ -354,7 +357,7 @@ async function handleSupportersAdminSave(request, env, ctx = null) {
   const until = untilRaw ? supporterDateV22995(untilRaw) : null;
   if (untilRaw && !until) return supporterAdminRedirectV22995({ err: "until_invalid", ...back });
   if (until && until < since) return supporterAdminRedirectV22995({ err: "until_before_since", ...back });
-  const flag = { since, until, note: supporterTextV22995(field("note"), 200), public_name: supporterTextV22995(field("public_name"), 30) || null };
+  const flag = { since, until, note: supporterTextV22995(field("note"), 200) };
   try {
     await saveSettingValue(env, supporterSettingsKey(userId), flag);
   } catch (_) {

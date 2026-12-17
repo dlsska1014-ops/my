@@ -1,12 +1,13 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.171",
+  "version": "22.9.173",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229173-settled-bulk": "node validation/validate-v229173-settled-bulk.mjs",
     "validate:v229171-user-categories": "node validation/validate-v229171-user-categories.mjs",
     "validate:v229168-admin-session-order": "node validation/validate-v229168-admin-session-order.mjs",
     "validate:v229169-record-fixes": "node validation/validate-v229169-record-fixes.mjs",

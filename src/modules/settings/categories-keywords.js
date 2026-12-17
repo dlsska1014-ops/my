@@ -5,6 +5,7 @@ import {
 } from "../runtime/leases.js";
 import { randomEntityId } from "../auth/crypto-admin-session.js";
 import { CATEGORY_KEYWORD_GUIDE, keywordGuideForCategory } from "../admin/category-guide-pages.js";
+import { fetchHouseholdMembers, memberAliasSettingsKey } from "../data/households-members-rows.js";
 import { getSettingValue, getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import {
@@ -647,6 +648,21 @@ async function fetchCustomCategories(env, householdId = "", options = {}) {
   return [...ordered, ...keywordCardClassificationRows(keywordMap, ordered, householdId)];
 }
 
+// V22.9.173(V171:F-27): 웹 기록 칸의 분류 제안 목록에 넣을 ‘내 분류’ 이름. 설정의 분류 목록 줄만 본다 — 분류 표를 쓰는 환경에서는 비어 예전 목록(기본 분류 + 그 화면 기록의 분류)
+// 그대로다. 제안일 뿐이라 이것 때문에 DB 를 더 부르지 않는다: 홈은 설정 조회 한 번에 이 줄을 얹고, 날짜 시트·수정 화면은 아래처럼 이름표 줄을 읽던 조회에 얹는다.
+function storedCategoryNamesV229173(value, householdId = "") {
+  return normalizeStoredCategoryList(value, householdId).map((row) => row.name).filter(Boolean);
+}
+
+// 구성원 명단(fetchHouseholdMembers 와 같은 것)과 내 분류 이름. DB 호출 수는 명단만 읽을 때와 같다. 설정을 못 읽으면 예전처럼 이름표 없는 명단이고 분류 이름은 비어 있다.
+async function fetchMembersWithCategoryNamesV229173(env, householdId = "") {
+  const keys = [memberAliasSettingsKey(householdId), categorySettingsKey(householdId)];
+  const values = supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, { method: "GET" })
+    .catch(() => []).then((rows) => new Map(safeArray(rows).map((row) => [row.key, row.value])));
+  const [members, settings] = await Promise.all([fetchHouseholdMembers(env, householdId, { aliasesPromise: values.then((map) => map.get(keys[0]) || {}) }), values]);
+  return { members, categoryNames: storedCategoryNamesV229173(settings.get(keys[1]), householdId) };
+}
+
 // V22.9.171 C-1·C-2(2026-12-16 채널 1:1 문의 — 예산 화면 ‘지출 분류별 한도’ 에 적은 이름은 분류가 아니라 카톡·웹 기록이 그 줄에 들지 않았다. 사용자 결정(12-16)
 // ‘분류를 사용자가 직접 추가하고 키워드를 관리할 수 있도록’): 사용자 분류 더하기·지우기와 예산 저장 뒤의 새 이름 넣기. 저장 자리는 예전 그대로다 — 분류 표가 있으면
 // 표(관리자 ‘분류 추가’ 와 같은 줄), 없는 운영 모드면 설정 줄 custom_categories:<가계부>(fetchCustomCategories 가 읽는 줄). 키워드는 분류 항목 안이 아니라 키워드 표
@@ -1072,11 +1088,12 @@ export {
   canonicalBudgetExpenseRowsV229171, categoryKeywordDisplayRows, categoryKeywordsSettingsKey,
   categorySettingsKey, defaultCategoryKeywordRows, deleteSettingsCategory,
   deleteUserCategoryV229171, fetchCategoryKeywordMap, fetchCustomCategories,
-  keywordCardClassificationRows, keywordEditorCardKeywords, keywordEditorCss,
-  keywordEditorNameAllowedV229171, normalizeCategoryKeywords, normalizeStoredCategoryList,
-  readOptionalCategoryTable, readUserCategoryStoreV229171, registerBudgetNamesAsCategoriesV229171,
-  rememberCategoryKeywordV229162, renderKeywordBulkEditor, renderUserCategoryPanelV229171,
-  sameKeywordList, saveCategoryKeywordMap, setCategoryKeywords, userCategoryBudgetNoteV229171,
-  userCategoryNameKnownV229171, userCategoryRowsV229171, userCategoryTypeHintsV229171,
+  fetchMembersWithCategoryNamesV229173, keywordCardClassificationRows, keywordEditorCardKeywords,
+  keywordEditorCss, keywordEditorNameAllowedV229171, normalizeCategoryKeywords,
+  normalizeStoredCategoryList, readOptionalCategoryTable, readUserCategoryStoreV229171,
+  registerBudgetNamesAsCategoriesV229171, rememberCategoryKeywordV229162, renderKeywordBulkEditor,
+  renderUserCategoryPanelV229171, sameKeywordList, saveCategoryKeywordMap, setCategoryKeywords,
+  storedCategoryNamesV229173, userCategoryBudgetNoteV229171, userCategoryNameKnownV229171,
+  userCategoryRowsV229171, userCategoryTypeHintsV229171,
 };
 // @build:exports-end

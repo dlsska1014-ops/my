@@ -96,7 +96,7 @@ const TREASURER_MAX_PARAMS_V229157 = 1200;
 const TREASURER_MAX_CANDIDATES_V229157 = 200;
 // 응답 본문의 바이트 상한(후보 상한 안에서 이름이 아주 긴 경우의 마지막 막음). 넘으면 계산 결과 대신 줄이라는 안내만 보낸다.
 // V22.9.157 (Codex 재검토 R2-9): 상한은 공통 마무리(htmlResponse 의 화면 공통 스크립트·꼬리말)를 붙인 본문으로 재고, 라우터가 그 뒤에 붙이는 띠·색
-// (worker/router.js — 이 주소에는 후원자 색 스타일 정도)의 몫으로 TREASURER_RESPONSE_SLACK 을 남긴다. 예전에는 그리기 전 글을 재어 최종 본문이 1,010,129
+// (worker/router.js — 공지·가계부 설정 띠. 지금은 이 주소에 붙는 것이 없다)의 몫으로 TREASURER_RESPONSE_SLACK 을 남긴다. 예전에는 그리기 전 글을 재어 최종 본문이 1,010,129
 // 바이트였다.
 const TREASURER_MAX_RESPONSE_BYTES_V229157 = 1000000;
 const TREASURER_RESPONSE_SLACK_V229157 = 8192;
@@ -315,12 +315,15 @@ async function treasurerEnabledV229157(env, householdId = "") {
 // 스위치를 따로 한 번 더 읽어, 바탕이 요청당 몫(50)을 마지막 호출까지 쓰는 화면(7월 지출 44,001건)이 500 이 되고, 나간 지출자 4,000명의 이름 조회가
 // 몫이 모자라 모두 ‘이전 구성원 N’ 이 됐다. 읽기는 이미 쓰는 여러 줄 읽기(my/supporters.js fetchSettingValuesByKeysV22995 — 메뉴 화면도 쓴다)다.
 // 이력은 바탕의 읽기(getSettingValue — 실패하면 빈 글, 줄이 없거나 값이 비면 빈 글)와 같은 뜻이고, 스위치는 같은 응답에서 판단한다(읽지 못함 = 꺼짐).
-async function treasurerSettlementSettingsV229157(env, householdId = "", historyKey = "") {
+// V22.9.173: 정산 화면이 함께 쓰는 줄(extraKeys — 정산 완료 표시)도 이 한 번에 읽어 extra(키 → 값)로 돌려준다. 읽지 못하면 extra 가 null 이다(‘표시 없음’ 과
+// 가려야 이미 정산한 기록을 다시 계산에 넣지 않는다). 이력·스위치는 예전처럼 못 읽으면 빈 값·꺼짐이다.
+async function treasurerSettlementSettingsV229157(env, householdId = "", historyKey = "", extraKeys = []) {
   const hid = String(householdId || "").trim();
   const history = String(historyKey || "");
   const switchKey = treasurerSwitchKeyV229157(hid);
-  const values = await fetchSettingValuesByKeysV22995(env, [history, switchKey]);
-  return { historyValue: values.get(history) || "", treasurerOn: Boolean(hid) && treasurerSwitchFromValueV229157(values.get(switchKey)).on === true };
+  let failed = false;
+  const values = await fetchSettingValuesByKeysV22995(env, [history, switchKey, ...extraKeys], { onFailure: () => { failed = true; } });
+  return { historyValue: values.get(history) || "", treasurerOn: Boolean(hid) && treasurerSwitchFromValueV229157(values.get(switchKey)).on === true, extra: failed ? null : new Map(extraKeys.map((key) => [key, values.get(key) || ""])) };
 }
 
 // 관리 화면이 쓰는 줄 값(켜기·끄기 모두 줄을 남긴다 — 끈 때도 ‘마지막으로 끈 때’ 가 보이게).

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // V22.9.97 후원 검사 — 후원 진입점 3곳·경유 주소 /support/go/<kind>·일별 집계 support_stats:<KST 날짜>·/internal/ops-usage 의 support 칸.
-//   1. 진입점: 로그인 홈(/app 홈 탭 아래 한 줄)·데스크톱 사이드바 아래쪽(사용자 화면만)·화면 설정 패널(후원자가 아닐 때만)에 /support 링크가 하나씩,
-//      조작 높이 44px, 홈 HTML 35 KiB 예산. 후원자에게는 기존 포인트 색 선택지와 고마움 문구. 로그인 전 화면(/my·/my/kakao-claim·/admin-view)·관리자 화면에는 없다.
+//   1. 진입점: 로그인 홈(/app 홈 탭 아래 한 줄)·데스크톱 사이드바 아래쪽(사용자 화면만)·화면 설정 패널에 /support 링크가 하나씩,
+//      조작 높이 44px, 홈 HTML 35 KiB 예산. V22.9.173: 보상을 없애 후원 확인 기록이 있는 사람에게도 같은 링크다. 로그인 전 화면(/my·/my/kakao-claim·/admin-view)·관리자 화면에는 없다.
 //   2. /support/go/<kind>: 변수가 있으면 302(Location = 변수 값, no-store·no-referrer·noindex, 쿠키 없음), 없거나 http(s) 가 아니거나 모르는 종류면 404 안내.
-//      후원자 방(supporter-openchat)은 지금 켜진 후원자 세션에만 302. /support 의 송금·오픈채팅 링크는 경유 주소이고 원래 주소는 싣지 않는다.
+//      후원자 방(supporter-openchat)은 V22.9.173 부터 없는 주소다(옛 변수가 남아 있어도 누구에게나 404). /support 의 송금·오픈채팅 링크는 경유 주소이고 원래 주소는 싣지 않는다.
 //   3. 집계: 하루 한 줄(support_stats:<KST 날짜>)에 더한다. 방문은 /support 화면이 실제로 보일 때 보내는 신호(POST /support/visit)로 세고 GET /support 는
 //      아무것도 쓰지 않는다(미리 렌더링은 열릴 때 한 번 — 스크립트를 가짜 문서에서 돌려 본다). 클릭은 경유 302. 읽기·올리기 요청 모양, 사용자 id 없음,
 //      봇·미리 받기·화면 이동 아님(경유)·같은 출처 아님(신호)·UA 없음·HEAD·관리자 세션은 세지 않음, 응답은 집계를 기다리지 않음(waitUntil),
@@ -36,6 +36,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const TODAY = "2026-07-15";
 const KEY = `support_stats:${TODAY}`;
 const HUMAN = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+// SUPPORTER_OPENCHAT_URL 은 V22.9.173 부터 읽지 않는 옛 변수다 — 남아 있어도 화면·경유 주소가 달라지지 않는지 보려고 둔다.
 const VARS = Object.freeze({
   SUPPORT_KAKAOPAY_URL: "https://qr.kakaopay.com/qa-v22997-kakaopay",
   SUPPORT_BANK_ACCOUNT: "QA은행 000-00-0000000 도담 네트워크",
@@ -108,14 +109,14 @@ await withClock(TODAY, () => fixture(async (fx) => {
     ok(navLinks.length === 1 && home.html.includes('<div class="abNavFooter">') && footer.includes('class="abNavSupport"'), `1-b 데스크톱 셸 사이드바 아래쪽(abNavFooter)에 ‘후원하기’ 링크가 하나 있다: ${navLinks.length}`);
     ok(Buffer.byteLength(home.html) < 35 * 1024, `1-c 홈 HTML 이 35 KiB 예산 안이다 (${Buffer.byteLength(home.html)} B)`);
     const menu = await open(fx, `/menu?${H}`, { cookie: fx.cookie });
-    const invites = menu.html.match(/<p class="abAppearanceStatus" data-ab-support-invite[^>]*>후원자에게는 포인트 색 3가지를 더 드려요\. <a href="\/support"[^>]*>후원하기 — 운영 비용 함께 나누기<\/a><\/p>/g) || [];
-    ok(menu.status === 200 && invites.length === 1 && !menu.html.includes("data-ab-accent-choice"), `1-d 화면 설정 패널: 후원자가 아니면 포인트 색 안내 옆에 ‘후원하기’ 링크 한 줄(선택지 없음): ${invites.length}`);
+    const invites = menu.html.match(/<p class="abAppearanceStatus" data-ab-support-invite[^>]*><a href="\/support"[^>]*>후원하기 — 운영 비용 함께 나누기<\/a><\/p>/g) || [];
+    ok(menu.status === 200 && invites.length === 1 && !menu.html.includes("data-ab-accent-choice"), `1-d 화면 설정 패널에 ‘후원하기’ 링크 한 줄(포인트 색 안내·선택지 없음): ${invites.length}`);
     ok([homeLines[0], navLinks[0], invites[0]].every((html) => String(html || "").includes("min-height:44px")), "1-e 새 링크 셋은 조작 높이 44px 이다");
     putSetting(fx, "supporter:user-bin", flag("2026-07-01"));
     const supporterMenu = await open(fx, `/menu?${H}`, { cookie: fx.cookie });
     dropSetting(fx, "supporter:user-bin");
-    ok(!supporterMenu.html.includes("data-ab-support-invite") && supporterMenu.html.includes("data-ab-accent-choice") && supporterMenu.html.includes("후원해 주셔서 고마워요"),
-      "1-f 후원자에게는 안내 링크 대신 기존 포인트 색 선택지와 ‘후원해 주셔서 고마워요’ 문구");
+    ok(supporterMenu.html.includes(invites[0]) && !supporterMenu.html.includes("data-ab-accent-choice") && !supporterMenu.html.includes("후원해 주셔서 고마워요"),
+      "1-f 후원 확인 기록이 있는 사람의 화면 설정도 같은 링크 한 줄이다(V22.9.173 — 포인트 색 선택지·고마움 문구 없음)");
     const signedOut = [];
     for (const path of ["/my", "/my/kakao-claim", "/admin-view"]) {
       const page = await open(fx, path);
@@ -166,9 +167,9 @@ await withClock(TODAY, () => fixture(async (fx) => {
     putSetting(fx, "supporter:user-bin", flag("2026-06-01", "2026-07-10"));
     const ended = await open(fx, "/support/go/supporter-openchat", { cookie: fx.cookie });
     dropSetting(fx, "supporter:user-bin");
-    eq([anon.status, plain.status, member.status, member.location, ended.status], [404, 404, 302, VARS.SUPPORTER_OPENCHAT_URL, 404],
-      "2-i 후원자 방 경유는 지금 켜진 후원자 세션에만 302(로그인 전·후원자 아님·끝난 후원은 다른 ‘없음’ 과 같은 404)");
-    ok([anon, plain, ended].every((page) => !page.html.includes(VARS.SUPPORTER_OPENCHAT_URL) && !page.location), "2-j 404 안내에 후원자 방 주소가 없다");
+    eq([anon.status, plain.status, member.status, member.location, ended.status], [404, 404, 404, "", 404],
+      "2-i 후원자 방 경유 주소는 옛 변수가 남아 있고 후원 확인 기록이 켜져 있어도 누구에게나 없는 주소다(V22.9.173 — 다른 ‘없음’ 과 같은 404)");
+    ok([anon, plain, member, ended].every((page) => !page.html.includes(VARS.SUPPORTER_OPENCHAT_URL) && !page.location), "2-j 404 안내에 후원자 방 주소가 없다");
     const support = await open(fx, "/support", { ua: "" });
     // V22.9.163: 송금 창구가 있으면 ‘후원하는 방법’ 은 송금 링크만이고(1:1 후원방 경유 주소 없음), 이야기하는 곳 절은 소통방 고정 주소다.
     ok(support.status === 200 && ["/support/go/kakaopay", "/support/go/toss"].every((path) => support.html.includes(`href="${path}"`))
@@ -231,8 +232,8 @@ await withClock(TODAY, () => fixture(async (fx) => {
     putSetting(fx, "supporter:user-bin", flag("2026-07-01"));
     await open(fx, "/support/go/supporter-openchat", { cookie: fx.cookie });
     dropSetting(fx, "supporter:user-bin");
-    eq([fx.db.accountbook_settings.filter((row) => String(row.key).startsWith("support_stats:")).length, stat(fx)], [1, { visits: 2, clicks: { kakaopay: 1, toss: 1, openchat: 1, supporter_openchat: 1 } }],
-      "3-f 경유 302 마다 그 종류 클릭 +1, 하루 한 줄");
+    eq([fx.db.accountbook_settings.filter((row) => String(row.key).startsWith("support_stats:")).length, stat(fx)], [1, { visits: 2, clicks: { kakaopay: 1, toss: 1, openchat: 1, supporter_openchat: 0 } }],
+      "3-f 경유 302 마다 그 종류 클릭 +1, 하루 한 줄(없앤 후원자 방의 칸은 관제가 읽는 모양이라 0 으로 남는다)");
     const before = JSON.stringify(stat(fx));
     const untouched = async (runs) => {
       const { result: statuses, log } = await withDb(async () => { const out = []; for (const run of runs) out.push((await run()).status); return out; });

@@ -8,7 +8,7 @@ import { escapeHtml } from "../domain/transactions-core.js";
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.171-USER-CATEGORIES";
+const APP_VERSION = "V22.9.173-SETTLED-MARKS";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -188,18 +188,15 @@ const BUSINESS_FOOTER_INFO = Object.freeze({
 // 변경 → 공고일 = 시행일 = 배포일(2026-11-13 예정). 배포가 다른 날로 넘어가면 두 줄을 그날로 바꾼다.
 const POLICY_NOTICE_DATE = "2026-11-13";
 const POLICY_REVISION_DATE = "2026-11-13";
-// V22.9.118 독립 검토: 이 개정과 함께 고친 안내 쪽(첫 화면·/how-it-works·/kakao-guide·/group-accountbook·/faq·/support)의 수정일(화면·구조화 데이터·사이트맵)은
-// 개정 공고일과 같은 날이다. 날짜를 쪽마다 따로 적지 않고 이 상수를 쓴다 — 배포일이 바뀌면 위 두 줄만 고친다. 다음 개정에서 약관·방침 날짜만 바꾸고
+// V22.9.118 독립 검토: 이 개정과 함께 고친 안내 쪽의 수정일(화면·구조화 데이터·사이트맵)은 개정 공고일과 같은 날이다. 그 뒤 판에서 글을 고친 쪽은 아래 상수로 옮겨 가
+// 지금 이 상수를 쓰는 쪽은 /how-it-works 하나다(V22.9.173). 날짜를 쪽마다 따로 적지 않고 이 상수를 쓴다 — 배포일이 바뀌면 위 두 줄만 고친다. 다음 개정에서 약관·방침 날짜만 바꾸고
 // 이 쪽들은 그대로 둘 때는 이 줄을 그 전 날짜 글자로 고정한다(쪽 수정일이 내용 변경 없이 따라 바뀌지 않게).
 const PUBLIC_COPY_REVISION_DATE = POLICY_NOTICE_DATE;
 // V22.9.126: /kakao-guide 의 ‘잘 읽히는 문장과 다시 묻는 말’ 표를 실제 동작에 맞춰 고친 날이다(날짜가 다른 기록 여러 줄은 저장하지 않고 다시 묻는다 · 카드 승인 문자 한 줄, V122:K-7).
-// 이 쪽만 바뀌었으므로 여섯 쪽이 함께 쓰는 위 상수와 따로 둔다. 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
-// V22.9.146 애드센스 B4: 실제 화면 사진 절을 더한 쪽(첫 화면·/kakao-guide·/group-accountbook·/demo)과 이용 목적 추가 개정을 알린 /privacy 의 수정일.
-// 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다). ‘가상’ → ‘예시’ 낱말만 바뀐 글은 수정일을 올리지 않는다
-// (V22.9.140 규칙 — 본문·예제가 바뀐 글에만 수정일).
-const REAL_SCREENS_COPY_DATE_V229146 = "2026-11-25";
-// V22.9.150: 홈을 새로 짜 실제 화면 사진 네 장과 /demo 의 홈 미리보기를 바꾼 날. 사진을 싣는 공개 화면 네 곳(첫 화면·/kakao-guide·/group-accountbook·/demo)의 수정일이다.
-// 처리방침(/privacy)의 날짜는 위 상수 그대로다(사진과 상관없는 글의 개정일).
+// 이 쪽만 바뀌었으므로 위 상수와 따로 둔다. 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
+// 쪽 수정일은 본문·예제가 바뀐 글에만 올린다(V22.9.140 규칙 — 낱말만 바뀐 글은 그대로).
+// V22.9.150: 홈을 새로 짜 실제 화면 사진 네 장과 /demo 의 홈 미리보기를 바꾼 날. 사진을 싣는 공개 화면 세 곳(첫 화면·/kakao-guide·/demo)의 수정일이다.
+// 사진을 싣는 /group-accountbook 은 V22.9.173 에 글을 더해 아래 SETTLED_GUIDE_DATE_V229173, 처리방침(/privacy)은 SUPPORT_REWARDS_REMOVED_DATE_V229173 이다.
 const REAL_SCREENS_SHOT_DATE_V229150 = "2026-12-01";
 // V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더하고 표 위 문단·표 이름의 ‘가상’ 을 고쳐 수정일이 위 날짜다(그 앞 = 2026-11-16, V22.9.126).
 const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
@@ -209,6 +206,11 @@ const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
 // 그날 날짜도 본다). 시행 전에는 /privacy 머리 아래에 알림 상자를 둔다. 가입 동의 기록의 version(POLICY_REVISION_DATE)은 그대로다(읽는 곳은
 // 기록 유무만 본다) — 시행 뒤 판에서 위 공고·시행 상수로 합친다.
 const POLICY_PURPOSE_REVISION_DATE_V229146 = "2027-01-04";
+// V22.9.173: 후원 보상(배지·포인트 색·공개 명단)을 없애며 /support 와 /privacy(6절 후원 줄·쿠키 목록·12절)를 고친 날 = 두 쪽의 수정일이다.
+// 글을 고친 날을 적는 값이라 배포일에 맞춰 바꾸지 않는다(앞날 날짜만 아니면 된다).
+const SUPPORT_REWARDS_REMOVED_DATE_V229173 = "2026-12-16";
+// V22.9.173: 정산 완료 표시와 지출자 한꺼번에 바꾸기 안내를 더한 날 = /group-accountbook(‘모임 총무로 쓰기’)과 /faq(문항 둘)의 수정일이다.
+const SETTLED_GUIDE_DATE_V229173 = "2026-12-16";
 
 // "2026-07-13" → "2026년 7월 13일"(방침 머리의 시행·공고·개정일 표기).
 function policyDateLabel(ymd = POLICY_REVISION_DATE) {
@@ -558,7 +560,7 @@ const PUBLIC_CONTENT_PATHS = Object.freeze([
   // V22.9.97 생활비 글: 연말정산·절세 시즌 글 8편. 글 본문은 public/living-cost-articles-v22997.js.
   // V22.9.142(애드센스 걷어내기): 세무 11편 → 4편, 통계·공과금 2편은 가까운 글에 합쳤다. 옛 주소는 content-pages.js 별칭이 308 로 넘긴다.
   "/pension-savings-irp-tax-credit",
-  // V22.9.95 후원: 후원 안내(운영 비용·후원하는 방법·후원자 혜택). 광고 화면 목록(AD_PAGE_KEYS)에는 넣지 않는다.
+  // V22.9.95 후원: 후원 안내(운영 비용·후원하는 방법). 광고 화면 목록(AD_PAGE_KEYS)에는 넣지 않는다.
   "/support",
   // V22.9.143 D1: 업데이트 소식(목록은 guide-content.js 의 PUBLIC_UPDATES_V229143, RSS 는 /updates.xml). 광고 화면 목록에는 넣지 않는다.
   "/updates",
@@ -626,11 +628,11 @@ export {
   APP_MODE, APP_VERSION, BUSINESS_FOOTER_INFO, DEFAULT_PUBLIC_BASE_URL,
   KAKAO_GUIDE_COPY_REVISION_DATE, KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS,
   POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE,
-  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_COPY_DATE_V229146,
-  REAL_SCREENS_SHOT_DATE_V229150, adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders, adsMode,
-  adsPolicyLinks, adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106,
-  adsensePublisherIdForTxt, appName, canonicalRedirectResponse, cardPerformanceEnabled,
-  currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
+  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150,
+  SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adfitUnitStatus,
+  adsHeadMarkup, adsHeaders, adsMode, adsPolicyLinks, adsPolicyNetwork, adsPolicyText,
+  adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName, canonicalRedirectResponse,
+  cardPerformanceEnabled, currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
   hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled, kakaoChatCommandCatalog,
   kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg, memeCardsEnabled,
   normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled, publicAdsenseHead,

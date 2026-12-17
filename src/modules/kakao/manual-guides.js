@@ -202,6 +202,8 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
     ].join("\n"),
     buttons: [
       { messageText: "오늘기록" },
+      // V22.9.173: 누르면 이 가계부의 이름으로 된 예문과 보내는 법을 알린다(settle-commands-v229173.js).
+      { messageText: "지출자 일괄 변경" },
       KAKAO_MANUAL_HOME,
     ],
   },

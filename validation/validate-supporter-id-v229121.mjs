@@ -14,7 +14,7 @@
 //   4. 관리자 전체 사용자 목록(GET /admin/supporters): 줄·계정 유형·가입일(KST)·id 앞 8자·후원 상태·추가/고치기 링크, 이름·번호·id 앞자리 찾기,
 //      쪽 넘기기, 통합됨 표시, 이름 이스케이프, 관리자만, 화면 한 번 DB 호출 5번 이하(정식 꼴이 아닌 번호 꼴을 번호로 못 찾아 표시 이름으로도 찾을
 //      때만 6번)·줄마다 읽지 않음, 정식 꼴 번호는 이름으로 찾지 않음, 훑기 읽기 실패는 다시 시도 안내, 추가 링크 → 폼 → 저장.
-//   5. /support 문구(오픈채팅 길·송금 길·문의)와 ‘내 계정·보안’ 메뉴 이름, 6. 개인정보처리방침 6절 표 줄·ab_sp·12절 한 문단, 7. 소스·등록.
+//   5. /support 문구(오픈채팅 길·송금 길·문의 — V22.9.173: 계정에 켜 주는 표시를 없애 회원 번호를 묻지 않는다), 6. 개인정보처리방침 6절 표 줄·12절, 7. 소스·등록.
 // 실제 번들(src/index.js)의 app.fetch 와 QA 픽스처로 본다. DB·네트워크 없음.
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -409,7 +409,7 @@ await withClock(DAY, () => fixture(async (fx) => {
     const mergedEdit = await post(fx, "/admin/supporters/save", { user_id: "user-merged-121", since: "", until: "2026-12-31", note: "", public_name: "" }, { cookie: admin });
     ok(mergedEdit.location === "/admin/supporters?msg=saved" && JSON.parse(settingValue(fx, "supporter:user-merged-121")).until === "2026-12-31", "3-l 합쳐진 계정에 이미 있는 줄은 고칠 수 있다(끝나는 날 정하기)");
     const mergedShown = await page(fx, "/admin/supporters?err=user_merged", { cookie: admin });
-    ok(mergedShown.html.includes("다른 계정으로 합쳐진 계정이라 새로 켤 수 없어요."), "3-m 오류 문구: 합쳐진 계정");
+    ok(mergedShown.html.includes("다른 계정으로 합쳐진 계정이라 새로 적을 수 없어요."), "3-m 오류 문구: 합쳐진 계정");
     dropSettings(fx, "supporter:");
     fx.db.users = fx.db.users.filter((row) => row.id !== "user-merged-121");
   });
@@ -465,10 +465,10 @@ await withClock(DAY, () => fixture(async (fx) => {
     eq(rowFor(rows, C)?.text.slice(2, 3), ["카카오 로그인 · 로그인 이름"], "4-f 계정 유형: 둘 다면 둘 다");
     eq(rowFor(rows, D)?.text.slice(2, 3), ["채팅 전용"], "4-g 계정 유형: 강한 식별도 웹 로그인 별칭도 없으면 채팅 전용");
     eq(rowFor(rows, G)?.text.slice(2, 3), ["카카오 로그인"], "4-h 계정 유형: 강한 식별이 없어도 옛 웹 로그인 별칭(kakao_login:)이면 카카오 로그인");
-    eq([rowFor(rows, "user-bin")?.text[5], rowFor(rows, "user-wifi")?.text[5], rowFor(rows, D)?.text[5]], ["켜짐", "끝남", "없음"], "4-i 후원 상태: 켜짐·끝남·없음");
-    ok(rowFor(rows, D)?.raw.includes(`<a href="/admin/supporters?add=${D}#edit">후원자 추가</a>`) && rowFor(rows, "user-bin")?.raw.includes('<a href="/admin/supporters?user_id=user-bin#edit">고치기</a>'), "4-j 후원자 아닌 사람은 ‘후원자 추가’, 이미 줄이 있으면 ‘고치기’ 링크");
+    eq([rowFor(rows, "user-bin")?.text[5], rowFor(rows, "user-wifi")?.text[5], rowFor(rows, D)?.text[5]], ["후원 중", "끝남", "없음"], "4-i 후원 상태: 후원 중·끝남·없음");
+    ok(rowFor(rows, D)?.raw.includes(`<a href="/admin/supporters?add=${D}#edit">기록 추가</a>`) && rowFor(rows, "user-bin")?.raw.includes('<a href="/admin/supporters?user_id=user-bin#edit">고치기</a>'), "4-j 기록이 없는 사람은 ‘기록 추가’, 이미 줄이 있으면 ‘고치기’ 링크");
     const merged = rowFor(rows, E);
-    ok(merged?.raw.includes('<span class="state merged">통합됨</span>') && !merged.raw.includes("후원자 추가") && !merged.raw.includes("add="), "4-k 합쳐진 계정은 ‘통합됨’ 표시만, 추가 링크가 없다");
+    ok(merged?.raw.includes('<span class="state merged">통합됨</span>') && !merged.raw.includes("기록 추가") && !merged.raw.includes("add="), "4-k 합쳐진 계정은 ‘통합됨’ 표시만, 추가 링크가 없다");
     ok(all.html.includes("&lt;script&gt;alert(1)&lt;/script&gt;") && !all.html.includes("<script>alert(1)</script>"), "4-l 표시 이름은 이스케이프한다(<script> 그대로 나가지 않음)");
     ok(allLog.length <= 5 && allLog.filter((row) => row.decoded.startsWith("/rest/v1/users")).length <= 2 && !allLog.some((row) => row.decoded.startsWith("/rest/v1/accountbook_user_identities")), `4-m 화면 한 번 DB 호출 5번 이하, 사용자 줄은 많아야 두 번(로그인 수단은 같은 호출에 포함): ${show(allLog.map((row) => row.decoded))}`);
 
@@ -573,16 +573,16 @@ await withClock(DAY, () => fixture(async (fx) => {
 
     // 추가 링크 → 폼 → 저장(예전 user_id 길).
     const addView = await withDb(() => page(fx, `/admin/supporters?add=${D}`, { cookie: admin }));
-    ok(addView.result.html.includes("<h2>후원자 표시 추가</h2>") && addView.result.html.includes(`<input type="hidden" name="user_id" value="${D}"/>`) && addView.result.html.includes(`추가할 사용자: 회원 번호 <code>${codeOf(D)}</code> · 채팅 사용자`) && !addView.result.html.includes('<select name="by">'), "4-ad ‘후원자 추가’ 는 그 사람(번호·이름)으로 채운 폼을 연다(숨은 user_id)");
+    ok(addView.result.html.includes("<h2>확인 기록 추가</h2>") && addView.result.html.includes(`<input type="hidden" name="user_id" value="${D}"/>`) && addView.result.html.includes(`추가할 사용자: 회원 번호 <code>${codeOf(D)}</code> · 채팅 사용자`) && !addView.result.html.includes('<select name="by">'), "4-ad ‘기록 추가’ 는 그 사람(번호·이름)으로 채운 폼을 연다(숨은 user_id)");
     ok(addView.log.length <= 5, `4-ae 추가 폼 화면도 DB 호출 5번 이하: ${addView.log.length}`);
     const addSave = await post(fx, "/admin/supporters/save", { user_id: D, since: "", until: "", note: "추가 링크", public_name: "" }, { cookie: admin });
     ok(addSave.location === "/admin/supporters?msg=saved" && JSON.parse(settingValue(fx, `supporter:${D}`) || "{}").since === DAY, "4-af 그 폼으로 저장하면 그 사람에게 켜진다(시작일 오늘)");
     const addBad = await post(fx, "/admin/supporters/save", { user_id: B, since: "", until: "2026-13-01", note: "", public_name: "" }, { cookie: admin });
     ok(addBad.location === `/admin/supporters?err=until_invalid&add=${B}`, `4-ag 추가 폼에서 날짜가 틀리면 같은 추가 폼으로 돌아간다: ${addBad.location}`);
     const addExisting = await page(fx, "/admin/supporters?add=user-bin", { cookie: admin });
-    ok(addExisting.html.includes("<h2>후원자 표시 고치기</h2>") && addExisting.html.includes('<input type="hidden" name="user_id" value="user-bin"/>') && addExisting.html.includes(`회원 번호 <code>${codeOf("user-bin")}</code>`), "4-ah 이미 후원자면 추가 링크도 고치기 폼(번호 보임)으로 연다");
+    ok(addExisting.html.includes("<h2>확인 기록 고치기</h2>") && addExisting.html.includes('<input type="hidden" name="user_id" value="user-bin"/>') && addExisting.html.includes(`회원 번호 <code>${codeOf("user-bin")}</code>`), "4-ah 이미 기록이 있으면 추가 링크도 고치기 폼(번호 보임)으로 연다");
     const addMerged = await page(fx, `/admin/supporters?add=${E}`, { cookie: admin });
-    ok(!addMerged.html.includes(`name="user_id" value="${E}"`) && addMerged.html.includes("다른 계정으로 합쳐진 계정이라 새로 켤 수 없어요."), "4-ai 합쳐진 계정 추가 링크는 폼을 채우지 않고 안내한다");
+    ok(!addMerged.html.includes(`name="user_id" value="${E}"`) && addMerged.html.includes("다른 계정으로 합쳐진 계정이라 새로 적을 수 없어요."), "4-ai 합쳐진 계정 추가 링크는 폼을 채우지 않고 안내한다");
     const addNobody = await page(fx, "/admin/supporters?add=user-nobody-121", { cookie: admin });
     ok(addNobody.html.includes("추가할 사용자를 찾지 못했어요.") && addNobody.html.includes('<select name="by">'), "4-aj 없는 사용자 추가 링크는 찾기 폼과 안내");
     const addJunk = await page(fx, `/admin/supporters?add=${encodeURIComponent('"><script>x</script>')}`, { cookie: admin });
@@ -595,35 +595,33 @@ await withClock(DAY, () => fixture(async (fx) => {
     const failing = intercept(({ url }) => (url.pathname === "/rest/v1/users" && url.searchParams.get("order") === "created_at.desc,id.desc" && url.searchParams.get("offset") ? new Response(JSON.stringify({ message: "QA" }), { status: 503 }) : null));
     let broken;
     try { broken = await page(fx, "/admin/supporters", { cookie: admin }); } finally { failing(); }
-    ok(broken.status === 200 && broken.html.includes("사용자 목록을 불러오지 못했어요.") && broken.html.includes("<h2>후원자 목록</h2>"), "4-am 목록을 읽지 못하면 그 칸만 안내하고 화면은 200");
+    ok(broken.status === 200 && broken.html.includes("사용자 목록을 불러오지 못했어요.") && broken.html.includes("<h2>확인 기록 목록</h2>"), "4-am 목록을 읽지 못하면 그 칸만 안내하고 화면은 200");
   });
 }));
 
 // ── 5. /support 문구 ─────────────────────────────────────────────────────────
 await section("5 /support", async () => {
   const sectionsOf = (html) => [...html.matchAll(/<section class="pubSection" id="section-(\d+)"><h2>([^<]*)<\/h2>([\s\S]*?)<\/section>/g)].map((m) => ({ title: m[2], body: m[3], paragraphs: [...m[3].matchAll(/<p>([\s\S]*?)<\/p>/g)].map((p) => p[1]) }));
-  const OPEN_CHAT_LINE = "후원자 표시를 켜 드리려면 어느 계정인지 알아야 해요. 웹 가계부 ‘전체 메뉴 → 내 계정·보안’ 에 있는 회원 번호(MB- 로 시작)를 함께 알려 주세요.";
   await withClock(DAY, () => fixture(async (fx) => {
     for (const key of ["SUPPORT_KAKAOPAY_URL", "SUPPORT_BANK_ACCOUNT", "SUPPORT_TOSS_URL", "COMMUNITY_OPENCHAT_URL", "SUPPORTER_OPENCHAT_URL"]) delete fx.env[key];
     const none = await page(fx, "/support", { cookie: "" });
     const noneAsk = sectionsOf(none.html).find((s) => s.title === "문의");
-    ok(none.status === 200 && !none.html.includes("로그인 이름") && noneAsk?.paragraphs[0]?.includes("보낸 분 이름·보낸 날짜·회원 번호를 함께 적어 주시면 빨리 확인할 수 있어요."), "5-a 문의 절은 로그인 이름 대신 회원 번호를 함께 적어 달라고 한다");
+    ok(none.status === 200 && !none.html.includes("로그인 이름") && !none.html.includes("회원 번호") && noneAsk?.paragraphs[0]?.includes("보낸 분 이름과 보낸 날짜를 함께 적어 주시면 빨리 확인할 수 있어요."), "5-a 문의 절은 보낸 분 이름·날짜만 받는다 — 로그인 이름·회원 번호를 묻지 않는다(V22.9.173)");
 
     fx.env.COMMUNITY_OPENCHAT_URL = "https://open.kakao.com/o/qaV229121";
     const chat = await page(fx, "/support", { cookie: "" });
     const way = sectionsOf(chat.html).find((s) => s.title === "후원하는 방법");
-    eq(way?.paragraphs.length, 3, "5-b 오픈채팅 길: 안내 문단 셋");
-    eq(way?.paragraphs[1], OPEN_CHAT_LINE, "5-c 오픈채팅 길: 첫 문단 다음에 회원 번호를 함께 알려 달라는 문단");
-    ok(!chat.html.includes("로그인 이름"), "5-d 오픈채팅 길 화면에 ‘로그인 이름’ 이 없다");
+    eq(way?.paragraphs.length, 2, "5-b 오픈채팅 길: 안내 문단 둘(들어오는 법·메일)");
+    ok(!/로그인 이름|회원 번호|후원자/.test(chat.html), "5-d 오픈채팅 길 화면에 ‘로그인 이름’·‘회원 번호’·‘후원자’ 가 없다(V22.9.173)");
 
     fx.env.SUPPORT_KAKAOPAY_URL = "https://qr.kakaopay.com/qa-v229121";
     const pay = await page(fx, "/support", { cookie: "" });
     const payWay = sectionsOf(pay.html).find((s) => s.title === "후원하는 방법");
-    ok(payWay?.paragraphs[0]?.includes("보낸 분 이름·보낸 날짜·회원 번호(웹 가계부 ‘전체 메뉴 → 내 계정·보안’)를 admin@malhaebook.com 로 알려 주시면 확인하고 후원자 표시를 켜 드려요."), `5-e 송금 길: 회원 번호(어디서 보는지)를 알려 달라고 한다: ${show(payWay?.paragraphs[0])}`);
-    ok(!pay.html.includes("로그인 이름") && !/무료/.test(pay.html), "5-f 송금 길 화면에 ‘로그인 이름’·‘무료’ 가 없다");
+    ok(payWay?.paragraphs[0]?.includes("잘 도착했는지 확인하고 싶으면 보낸 분 이름과 보낸 날짜를 admin@malhaebook.com 로 알려 주세요."), `5-e 송금 길: 확인하고 싶은 사람만 보낸 분 이름·날짜를 메일로 알린다: ${show(payWay?.paragraphs[0])}`);
+    ok(!/로그인 이름|회원 번호|후원자|무료/.test(pay.html), "5-f 송금 길 화면에 ‘로그인 이름’·‘회원 번호’·‘후원자’·‘무료’ 가 없다");
 
     const menu = await page(fx, "/menu?household_id=house-home&month=2026-11");
-    ok(menu.status === 200 && /<a data-key="backup-login" href="\/my\/backup-login[^"]*">[\s\S]{0,120}<span>내 계정·보안<\/span><\/a>/.test(menu.html), "5-g 안내가 가리키는 메뉴 이름 ‘전체 메뉴 → 내 계정·보안’ 이 실제로 /my/backup-login 으로 간다");
+    ok(menu.status === 200 && /<a data-key="backup-login" href="\/my\/backup-login[^"]*">[\s\S]{0,120}<span>내 계정·보안<\/span><\/a>/.test(menu.html), "5-g 회원 번호가 있는 ‘전체 메뉴 → 내 계정·보안’ 은 그대로 /my/backup-login 으로 간다(문의 때 쓰는 번호)");
   }));
 });
 
@@ -632,9 +630,9 @@ await section("6 /privacy", async () => {
   await withClock(DAY, () => fixture(async (fx) => {
     const privacy = await page(fx, "/privacy", { cookie: "" });
     ok(privacy.status === 200, "6-a /privacy 200");
-    ok(privacy.html.includes("<tr><th scope=\"row\">후원(원하는 분만)</th><td>후원자 표시 기간, 확인 메모(보낸 분 이름·보낸 날짜처럼 후원 확인에 쓴 내용), 공개 명단에 올릴 이름(원하는 분만)</td><td>후원 사실을 메일이나 오픈채팅으로 알려 주실 때(보낸 분 이름·보낸 날짜·회원 번호로 확인하고, 후원자 표시와 공개 명단에만 씁니다)</td><td>후원자 표시를 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다.</td></tr>"), "6-b 6절 후원 줄: 저장하는 것(표시 기간·확인 메모·명단 이름), 확인에 쓰는 것, 보관(메일은 8절 기준·오픈채팅은 그 대화방)");
+    ok(privacy.html.includes("<tr><th scope=\"row\">후원(원하는 분만)</th><td>후원을 확인한 계정의 확인 기록(시작일·끝나는 날, 보낸 분 이름·보낸 날짜처럼 확인에 쓴 메모)</td><td>후원 사실을 메일이나 오픈채팅으로 알려 주실 때(후원 확인과 그 문의에 답하는 데만 씁니다)</td><td>확인 기록을 지울 때까지(요청하면 바로 지움). 알려 주신 메일은 8절의 문의 메일 기준을 따르고, 오픈채팅으로 알려 주신 내용은 그 대화방(카카오톡 오픈채팅)에 남아 카카오톡의 대화 보관 방식을 따릅니다.</td></tr>"), "6-b 6절 후원 줄: 저장하는 것(확인 기록 — 시작일·끝나는 날·메모, V22.9.173 부터 명단 이름 없음), 확인에 쓰는 것, 보관(메일은 8절 기준·오픈채팅은 그 대화방)");
     ok(privacy.html.includes("<tr><th scope=\"row\">회원 번호</th><td>회원 번호(MB- 로 시작, 계정마다 이미 있는 내부 식별값으로 만든 번호)와 그 번호가 가리키는 계정</td><td>‘내 계정·보안’ 화면을 열 때나 운영자가 후원 확인·문의 때 그 번호로 계정을 찾을 때(번호로 계정을 찾는 데만 씁니다)</td><td>회원 이용 기간(삭제 요청 시까지)</td></tr>"), "6-b2 6절 회원 번호 줄(번호와 번호가 가리키는 계정 기억 — 운영자가 번호로 찾을 때도 기억한다, 회원 이용 기간)");
-    ok(privacy.html.includes("<li>ab_sp: 후원자가 고른 포인트 색을 웹 가계부의 다른 화면에도 보이게 하는 표시(값 1, 개인정보 없음), 1일</li>"), "6-c 6절 쿠키 목록에 ab_sp");
+    ok(!privacy.html.includes("<li>ab_sp"), "6-c 6절 쿠키 목록에 없앤 포인트 색 쿠키(ab_sp)가 없다(V22.9.173)");
     const v121 = "같은 날 개정에는 후원 확인 방법도 들어 있습니다. 후원을 확인할 때 로그인 이름 대신 ‘내 계정·보안’ 에 보이는 회원 번호를 받도록 하면서 회원 번호와 그 번호가 가리키는 계정을 6절 표에 더하고, 후원 확인 때 받는 정보와 보관 기간을 6절 표에 적고, 후원자 포인트 색 쿠키(ab_sp)를 쿠키 목록에 더했습니다. 회원 번호는 계정마다 이미 있는 내부 식별값으로 만든 번호이고 이용자에게서 새로 받는 정보가 없으며 쓰는 곳도 후원 확인과 문의뿐이어서, 이것도 이용자에게 불리하지 않은 변경입니다.";
     const twelfth = privacy.html.slice(privacy.html.indexOf("<h2>12. 개인정보처리방침의 변경</h2>"));
     const v121At = twelfth.indexOf(v121);

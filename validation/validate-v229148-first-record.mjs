@@ -139,6 +139,16 @@ t.eq(outcome(simple("가계부를 저장하지 못했어요. 잠시 후 다시 �
     ["초대코드", ["household.invite_code", "code"]], // 만든 초대코드
     ["한 줄로도 돼요", ["person", "other"]], // ‘지출자’·‘수입자’, ‘지출’·‘수입’(edit-session-v4.js kakaoEditMenuTextV4)
   ]);
+  // V22.9.173: 구성원 이름이 드는 줄 — 그 답은 만든 곳이 결과를 적으므로(settle-commands-v229173.js 의 note → markKakaoNluOutcomeV229148) 글로 읽지 않는다. 그 파일에서
+  // 결과를 적지 않고 나가는 답이 늘지 않았는지 아래에서 세고, 이름이 ‘서버 오류 대응팀’ 이어도 결과가 같은지는 validate-v229173-settled-bulk.mjs 가 실제 답으로 본다.
+  const MARKED_FILE = "settle-commands-v229173.js";
+  const MARKED_BY_MAKER = new Map([
+    ["정산", ["kakaoBulkTransfersV229173(plan.model)"]],
+    ["지금 정산", ["kakaoBulkTransfersV229173(plan.now)"]],
+    ["바꾼 뒤", ["kakaoBulkTransfersV229173(plan.after)"]],
+    ["이 가계부의 이름", ["guide.names"]],
+    ["이렇게 보내 주세요", ["guide.example"]],
+  ]);
   const dir = new URL("../src/modules/kakao/", import.meta.url);
   const found = new Map();
   // V22.9.148(Codex 6차 검토 — V148:C-70): 이름표는 줄 첫머리(글의 시작 또는 \n 뒤)에서 찾고, 그 줄 끝(다음 \n)까지의 보간식을 모두 모은다 — 이름표와 첫 식
@@ -241,12 +251,15 @@ t.eq(outcome(simple("가계부를 저장하지 못했어요. 잠시 후 다시 �
       "6-l C-86·C-99·C-133 줄 첫머리의 보간식이 빈 글일 수 있으면(조건식의 빈 갈래·&&·|| \"\"·왼쪽이 빈 글일 수 있는 ??·값을 모르는 식) 그 뒤의 이름표 줄 값도 모은다(6차 수집은 memo 를, 7차 수집은 ?? 뒤의 memo2 를, 8차 수집은 템플릿 왼쪽 ?? 뒤의 memo3 를, 9차 수집은 ‘null ?? 이름’ 뒤의 memo5·이름 하나 뒤의 memo6 을 놓쳤다) — 빈 글이 될 수 없는 식 뒤의 ‘지출: ’·‘잔액: ’·‘남은 금액: ’·글자 왼쪽 ?? 뒤의 ‘남는 금액: ’ 은 이름표가 아니다");
   }
   const removed = (label) => outcome(simple(`${label}: 서버 오류 대응팀`)) === "ok/handled";
-  const unreviewed = [...found].flatMap(([label, uses]) => (removed(label) ? [] : uses.filter((use) => !NOT_USER_VALUES.get(label)?.includes(use.expression)).map((use) => `${label}@${use.where} ${use.expression.slice(0, 60)}`)));
+  const unreviewed = [...found].flatMap(([label, uses]) => (removed(label) ? [] : uses.filter((use) => !NOT_USER_VALUES.get(label)?.includes(use.expression) && !(use.where.startsWith(`${MARKED_FILE}:`) && MARKED_BY_MAKER.get(label)?.includes(use.expression))).map((use) => `${label}@${use.where} ${use.expression.slice(0, 60)}`)));
   const stale = [...NOT_USER_VALUES.keys()].filter((label) => !found.has(label) || removed(label));
-  const staleExpressions = [...NOT_USER_VALUES].flatMap(([label, list]) => list.filter((expression) => !(found.get(label) || []).some((use) => use.expression === expression)).map((expression) => `${label}=${expression}`));
+  const staleExpressions = [...NOT_USER_VALUES, ...MARKED_BY_MAKER].flatMap(([label, list]) => list.filter((expression) => !(found.get(label) || []).some((use) => use.expression === expression)).map((expression) => `${label}=${expression}`));
+  // 결과를 적지 않고 나가는 답은 넷뿐이다: 늦은 답 둘(정해 둔 글 — request-guards.js 가 늦음으로 센다), ‘정산’ 답(송금·사람 줄은 관제가 빼는 이름 줄 꼴이고 표시를 못 읽은 답만 적는다), note 자신.
+  const markedSource = readFileSync(new URL(MARKED_FILE, dir), "utf8");
+  t.eq((markedSource.match(/\bkakaoText\(/g) || []).length, 4, "6-a 정산 완료·지출자 바꾸기의 답은 모두 결과를 적는 note 로 나간다");
   const uses = [...found.values()].reduce((sum, list) => sum + list.length, 0);
   t.ok(found.size >= 30 && found.has("현재 연결") && found.has("예") && removed("예") && !unreviewed.length && !stale.length && !staleExpressions.length,
-    `6-a 답 글의 꼬리표 ${found.size}개(${uses}곳) = 관제가 빼는 ${[...found.keys()].filter(removed).length}개 + 사용자 글이 아님을 확인한 ${NOT_USER_VALUES.size}개 (‘현재 연결’ = ${found.get("현재 연결")?.[0].where || "못 찾음"} · ‘예’ ${found.get("예")?.length || 0}곳) (확인하지 않은 것: ${unreviewed.join(", ") || "없음"} · 표에만 남은 것: ${[...stale, ...staleExpressions].join(", ") || "없음"})`);
+    `6-a 답 글의 꼬리표 ${found.size}개(${uses}곳) = 관제가 빼는 ${[...found.keys()].filter(removed).length}개 + 사용자 글이 아님을 확인한 ${NOT_USER_VALUES.size}개 + 만든 곳이 결과를 적는 ${MARKED_BY_MAKER.size}개 (‘현재 연결’ = ${found.get("현재 연결")?.[0].where || "못 찾음"} · ‘예’ ${found.get("예")?.length || 0}곳) (확인하지 않은 것: ${unreviewed.join(", ") || "없음"} · 표에만 남은 것: ${[...stale, ...staleExpressions].join(", ") || "없음"})`);
 }
 // 6-a′ 이름·분류가 목록 줄로 되풀이되는 답(Codex 2차 검토 — 가계부 고르기의 ‘1. 서버 오류 대응팀 · 소유자’ 가 오류로 셌다). 답을 만드는 코드의 글 그대로.
 t.eq(outcome(simple("카카오 챗봇 계정에서 사용할 가계부를 선택해 주세요.\n\n1. 서버 오류 대응팀 · 소유자\n2. 우리집 생활비 · 구성원 · 만든 날 2026-11-02\n\n번호 또는 가계부 이름을 입력해 주세요.", ["1. 서버 오류 대응팀", "2. 우리집 생활비", "취소"])), "clarify/guided_clarification", "6-a′ 가계부 고르기 목록의 이름은 뺀다(예전 error)");
@@ -3568,6 +3581,8 @@ async function settlementDigestCount(run) {
 }
 // 6-g 배포 경계의 같은 완료(Codex 2차 검토): 이 판 전에 완료한 정산(계산식 표지 없는 지문)을 배포 뒤 5분 안에 새 화면으로 다시 완료하면 지문만 달라 두 건이
 // 저장됐다. 몫이 같은 완료는 ‘이미 완료’ 로 막고, 예전 식으로 몫이 달랐던 완료를 바로잡는 완료(0.7 : 0.3)는 새로 저장한다. 일반 저장과 환불 연결 저장 모두.
+// V22.9.173: 이제 완료는 계산에 든 기록에 ‘정산 완료’ 표시도 단다. 배포 전에 한 완료에는 그 표시가 없으므로, 그 완료를 흉내 낼 때 표시를 걷는다.
+const dropSettledMarksV229173 = (fx) => { fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => !/^(?:settled-marks|bulk-undo):v1:/.test(row.key)); };
 for (const refundLinks of [false, true]) {
   for (const [weights, label, expectSaved, shares] of [[["1", "1"], "1 : 1(두 식의 몫이 같다)", false, "45000/45000"], [["0.7", "0.3"], "0.7 : 0.3(예전 식은 62,999 / 27,001)", true, "62999/27001 · 63000/27000"]]) {
     await withClock("2026-07-15", () => fixture(async (fx) => {
@@ -3589,6 +3604,7 @@ for (const refundLinks of [false, true]) {
       first.rows_digest = await settlementPreviewDigest({ month: "2026-07", mode: "ratio", conditions: { weights: w }, rows, members, allocationFormula: false });
       if (weights[0] === "0.7") first.shares = first.shares.map((s) => { const share = s.share === 63000 ? 62999 : 27001; return { ...s, share, balance: s.paid - share }; });
       setting().value = JSON.stringify(items);
+      dropSettledMarksV229173(fx);
       const { result: again, count: againDigests } = await settlementDigestCount(() => post(fx, "/my/settlement/save", form));
       const outcomeText = (again.decoded.match(/msg=[a-z_]+|err=[a-z_]+/) || ["?"])[0];
       t.ok(firstSave.count === 1 && againDigests === 2 && outcomeText === (expectSaved ? "msg=settlement_completed" : "msg=settlement_already_completed") && history().map((h) => h.shares.map((s) => s.share).join("/")).join(" · ") === shares,
@@ -3605,6 +3621,7 @@ for (const refundLinks of [false, true]) {
         const other = JSON.parse(setting().value);
         other[other.length - 1].rows_digest = "0".repeat(32);
         setting().value = JSON.stringify(other);
+        dropSettledMarksV229173(fx);
         const { result: third, count: thirdDigests } = await settlementDigestCount(() => post(fx, "/my/settlement/save", form));
         t.ok(/msg=settlement_completed/.test(third.decoded) && history().length === 2 && thirdDigests === 2, `6-g ${refundLinks ? "환불 연결 저장" : "일반 저장"} 지문이 다른 이력은 같은 완료로 보지 않는다(이력 ${history().length}건 · 지문 계산 ${thirdDigests}번)`);
       }
@@ -3695,6 +3712,7 @@ for (const [label, tweak, expectSaved] of [["몫이 같은 이력", false, false
       ]))).slice(0, 32);
       if (tweak) first.shares = first.shares.map((p, i) => { const share = p.share + (i ? 1 : -1); return { ...p, share, balance: p.paid - share }; });
       setting().value = JSON.stringify(items);
+      dropSettledMarksV229173(fx);
       const { result: again, count: againDigests } = await settlementDigestCount(() => post(fx, "/my/settlement/save", form));
       const outcomeText = (again.decoded.match(/msg=[a-z_]+|err=[a-z_]+/) || ["?"])[0];
       t.ok(first.schema_version === 3 && /msg=settlement_completed/.test(firstSave.result.decoded) && firstSave.count === 1 && againDigests === 2
