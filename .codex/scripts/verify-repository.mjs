@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_173.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_174.sha256",
 );
 const validationScripts = [
   ["V22.9.174 업데이트 소식 쓰는 법(사용자 12-17 — 웹 업데이트 소식의 V22.9.171 묶음에 채널 소식 카드의 ‘이렇게 쓰세요’ 넷을 더해 화면은 바뀐 것 목록 뒤의 소제목과 목록, RSS 는 설명 끝에 그 줄들이고, 줄에 적힌 단추·예문 그대로 해 보면 줄대로 되며(예산 다시 저장 → 분류, 카톡 기록·지난 날 옮기기, 웹 분류 칸), ‘내 분류’ 칸의 안내 글·입력 칸 예시가 지어낸 이름이고 그대로 하면 그 분류로 들어가며, 예전 예시 이름이 없는지)", "validation/validate-v229174-updates-howto.mjs"],

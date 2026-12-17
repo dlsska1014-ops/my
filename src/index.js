@@ -4097,7 +4097,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.173-SETTLED-MARKS";
+const APP_VERSION = "V22.9.174-UPDATES-HOWTO";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5760,6 +5760,10 @@ const SUBSCRIPTION_CASE = [
 // V22.9.174(사용자 2026-12-17 — 채널 소식 카드의 ‘이렇게 쓰세요’ 를 업데이트 소식에도): 묶음에 howto(‘이렇게 쓰세요’ 줄 1~5 — 없으면 키를 두지 않는다, 지금 쓰는 법)를 둘 수 있다. 화면은 바뀐 것 목록 뒤의
 // ‘이렇게 쓰세요’ 목록이고, RSS 는 설명 끝에 ‘이렇게 쓰세요:’ 와 그 줄들을 잇는다. 예시는 지어낸 값만 쓴다. 줄의 사실은 validate-v229174-updates-howto 가 실제 답·화면과 대조한다.
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-17", versions: ["V22.9.174"], title: "업데이트 소식에 쓰는 법 더하기", items: [
+    "12월 16일 소식에 ‘이렇게 쓰세요’ 다섯 줄을 더했습니다.",
+    "분류·키워드 화면 ‘내 분류’의 안내 글과 입력 칸 예시를 바꿨습니다.",
+  ] },
   { date: "2026-12-17", versions: ["V22.9.173"], title: "정산한 기록 표시와 지출자 한꺼번에 바꾸기", items: [
     "정산이 끝난 지출에 ‘정산 완료’를 표시하고, 표시한 지출은 다음 정산 계산에서 빠지도록 했습니다.",
     "웹 거래 내역의 ‘여러 건 고르기’에서 지출을 골라 정산 완료로 표시하거나 지출자를 바꿀 수 있게 했습니다.",
