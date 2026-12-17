@@ -7,6 +7,7 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229174-updates-howto": "node validation/validate-v229174-updates-howto.mjs",
     "validate:v229173-settled-bulk": "node validation/validate-v229173-settled-bulk.mjs",
     "validate:v229171-user-categories": "node validation/validate-v229171-user-categories.mjs",
     "validate:v229168-admin-session-order": "node validation/validate-v229168-admin-session-order.mjs",

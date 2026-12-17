@@ -231,7 +231,7 @@ function publicTableStackLabelCssV229124(table, id) {
 
 // V22.9.143 D1: 업데이트 소식 목록. 달마다 절 하나(h2), 묶음마다 날짜·제목(h3)·판 번호·바뀐 것 목록. 묶음의 쪽 안 앵커 id 는 그 묶음의 가장 새 판 번호
 // (V22.9.141 → v229141)이고 RSS 항목의 링크다. 글자 크기·굵기는 V22.9.125 눈금(18px·700) 안에서 고른다. 규칙은 이 화면에만 싣는다.
-const PUBLIC_UPDATES_CSS_V229143 = ".pubUpdate{margin:0 0 24px}.pubUpdate h3{margin:0 0 4px;font-size:18px;font-weight:700;line-height:1.5}.pubUpdate .pubMeta{margin:0 0 8px}";
+const PUBLIC_UPDATES_CSS_V229143 = ".pubUpdate{margin:0 0 24px}.pubUpdate h3{margin:0 0 4px;font-size:18px;font-weight:700;line-height:1.5}.pubUpdate .pubMeta{margin:0 0 8px}.pubUpdate h4{margin:12px 0 4px;font-size:14px;font-weight:700;line-height:1.5}";
 function publicUpdateIdV229143(entry = {}) {
   const newest = [...safeArray(entry.versions)].sort((a, b) => Number(String(b).split(".")[2]) - Number(String(a).split(".")[2]))[0] || "";
   return `v${String(newest).replace(/[^0-9]/g, "")}`;
@@ -256,8 +256,19 @@ function publicUpdatesListV229143(entries = []) {
   return [...months].map(([month, list]) => `<section class="pubSection pubUpdates" id="m-${month}"><h2>${Number(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월</h2>${list.map((entry) => {
     const day = entry.label || `${Number(entry.date.slice(5, 7))}월 ${Number(entry.date.slice(8, 10))}일`;
     const items = safeArray(entry.items);
-    return `<div class="pubUpdate" id="${publicUpdateIdV229143(entry)}"><h3><time datetime="${escapeHtml(entry.label ? entry.date.slice(0, 7) : entry.date)}">${escapeHtml(day)}</time> · ${escapeHtml(entry.title)}</h3><p class="pubMeta">${escapeHtml(publicUpdateVersionsLabelV229143(entry.versions))}</p>${items.length ? `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}</div>`;
+    const howto = safeArray(entry.howto);
+    return `<div class="pubUpdate" id="${publicUpdateIdV229143(entry)}"><h3><time datetime="${escapeHtml(entry.label ? entry.date.slice(0, 7) : entry.date)}">${escapeHtml(day)}</time> · ${escapeHtml(entry.title)}</h3><p class="pubMeta">${escapeHtml(publicUpdateVersionsLabelV229143(entry.versions))}</p>${items.length ? `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}${publicUpdateHowtoV229174(howto)}</div>`;
   }).join("")}</section>`).join("");
+}
+// V22.9.174: 묶음의 ‘이렇게 쓰세요’(howto) — 바뀐 것 목록 뒤에 소제목과 목록. 줄이 없으면 아무것도 그리지 않는다(앞 묶음들의 화면 그대로).
+function publicUpdateHowtoV229174(howto = []) {
+  const lines = safeArray(howto);
+  return lines.length ? `<h4>이렇게 쓰세요</h4><ul class="pubHowto">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : "";
+}
+// RSS 설명 = 바뀐 것 줄, ‘이렇게 쓰세요’ 줄이 있으면 그 뒤에 ‘이렇게 쓰세요:’ 와 그 줄들(V22.9.174).
+function publicUpdateFeedTextV229174(entry = {}) {
+  const howto = safeArray(entry.howto);
+  return [...safeArray(entry.items), ...(howto.length ? ["이렇게 쓰세요:", ...howto] : [])].join(" ");
 }
 // RSS 2.0. 날짜만 있으므로 그날 09:00 KST(= 00:00 UTC)로 적는다(기간 묶음은 끝날). 항목 링크는 쪽 안 앵커, guid 는 바뀌지 않는 판 번호 표식.
 function publicUpdatesRfc822V229143(date) {
@@ -272,7 +283,7 @@ function handlePublicUpdatesFeedV229143(env = {}, url = null) {
     <link>${escapeHtml(`${origin}/updates#${id}`)}</link>
     <guid isPermaLink="false">malhaebook-update-${id}</guid>
     <pubDate>${publicUpdatesRfc822V229143(entry.date)}</pubDate>
-    <description>${escapeHtml(safeArray(entry.items).join(" "))}</description>
+    <description>${escapeHtml(publicUpdateFeedTextV229174(entry))}</description>
   </item>`;
   }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

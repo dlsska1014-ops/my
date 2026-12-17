@@ -11,6 +11,9 @@
 // 3. E3: 첫 화면 문서 제목은 ‘카카오톡 가계부·단톡방 가계부’ 로 시작하고 설명은 V22.9.140 의 공개 정산 예제 문장을 그대로 둔다. /kakao-guide 문서 제목은
 //    V22.9.140 의 찾는 말 ‘카카오톡 가계부 입력 방법’ 으로 그대로 시작하고 ‘1:1 채팅과 단톡방’ 을 단다. 두 쪽 모두 화면의 h1 과 수정일(dateModified)은
 //    그대로다(V22.9.143 기준 값 — 뒤 판이 그 쪽 본문을 바꾸면 이 값도 고친다).
+// 4. V22.9.174(사용자 2026-12-17): 묶음에 howto(‘이렇게 쓰세요’ 줄 1~5)가 있으면 화면은 바뀐 것 목록 바로 뒤에 ‘이렇게 쓰세요’ 소제목과 그 목록이고, RSS 설명은
+//    바뀐 것 줄 뒤에 ‘이렇게 쓰세요:’ 와 그 줄들이다. 그 줄은 지금 쓰는 법이라 ‘…니다.’ 로 끝나고(지난 일 꼴은 아님) 같은 금지 낱말 검사를 받는다.
+//    줄의 사실은 validate-v229174-updates-howto 가 본다.
 // 바깥 요청은 0회여야 한다.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -34,6 +37,7 @@ const listOf = (pattern) => [...((siteConfig.match(pattern) || ["", ""])[1]).mat
 const dataBlock = (guideSource.match(/const PUBLIC_UPDATES_V229143 = Object\.freeze\(\[([\s\S]*?)\n\]\);/) || ["", ""])[1];
 const ENTRIES = Function(`"use strict"; return [${dataBlock}];`)();
 const versionNumber = (v) => Number(String(v).split(".")[2]);
+const safeList = (value) => (Array.isArray(value) ? value : []);
 const idOf = (entry) => `v${String([...entry.versions].sort((a, b) => versionNumber(b) - versionNumber(a))[0]).replace(/[^0-9]/g, "")}`;
 const decode = (s) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 // 화면·RSS 의 판 번호 표시(번들과 따로 계산): 셋 이상 이어지면 ‘V22.9.45~V22.9.62’, 둘이거나 떨어져 있으면 ‘ · ’ 로 잇는다.
@@ -116,6 +120,13 @@ try {
       ok(!PROMISE.test(text), `${id}: ‘무료’·앞날 약속이 없다 — ${text.slice(0, 30)}`);
     }
     for (const text of entry.items) ok(pastTense(text), `${id}: 바뀐 것 줄은 지난 일로 적는다(…ㅆ습니다.) — ${text.slice(0, 30)}`);
+    if (entry.howto !== undefined) {
+      ok(Array.isArray(entry.howto) && entry.howto.length >= 1 && entry.howto.length <= 5, `${id}: 이렇게 쓰세요 1~5줄`);
+      for (const text of safeList(entry.howto)) {
+        ok(typeof text === "string" && text.length <= 90 && /니다\.$/.test(text), `${id}: 이렇게 쓰세요 줄은 90자 이내이고 ‘…니다.’ 로 끝난다 — ${String(text).slice(0, 30)}`);
+        ok(!INTERNAL.test(text) && !PROMISE.test(text), `${id}: 이렇게 쓰세요 줄에 내부 이름·발견 번호·요금 말·앞날 약속이 없다 — ${String(text).slice(0, 30)}`);
+      }
+    }
     if (entry.label !== undefined) ok(typeof entry.label === "string" && /^\d+월 \d+~\d+일$/.test(entry.label), `${id}: 기간 표시 꼴 (${entry.label})`);
   }
   // 묶음 날짜 = CHANGELOG 머리 줄 날짜(운영에 함께 나간 날로 옮기지 않는다). 머리 줄에 날짜가 없는 판은 HEADERLESS 표의 날짜, 기간 묶음은 그 기간 안.
@@ -149,13 +160,14 @@ try {
   eq((page.html.match(/<h1>([^<]+)<\/h1>/) || [])[1], "업데이트 소식", "/updates 제목");
   ok(page.html.includes(`<link rel="canonical" href="${ORIGIN}/updates"/>`), "/updates 정본 주소");
   ok(page.html.includes(`<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${ORIGIN}/updates.xml"/>`), "/updates 머리에 RSS 알림 링크");
-  const blocks = [...page.html.matchAll(/<div class="pubUpdate" id="(v\d+)"><h3><time datetime="([^"]+)">([^<]+)<\/time> · ([^<]+)<\/h3><p class="pubMeta">([^<]+)<\/p>(?:<ul>([\s\S]*?)<\/ul>)?<\/div>/g)];
+  const blocks = [...page.html.matchAll(/<div class="pubUpdate" id="(v\d+)"><h3><time datetime="([^"]+)">([^<]+)<\/time> · ([^<]+)<\/h3><p class="pubMeta">([^<]+)<\/p>(?:<ul>([\s\S]*?)<\/ul>)?(?:<h4>이렇게 쓰세요<\/h4><ul class="pubHowto">([\s\S]*?)<\/ul>)?<\/div>/g)];
   eq(blocks.map((m) => m[1]), ids, "화면의 묶음과 앵커 id 가 원본 순서 그대로다");
   for (const [i, m] of blocks.entries()) {
     const entry = ENTRIES[i];
     eq([m[2], decode(m[4]), decode(m[5])], [entry.label ? entry.date.slice(0, 7) : entry.date, entry.title, versionsLabel(entry.versions)], `${ids[i]}: 날짜(기간 묶음은 그 달)·제목·판 번호`);
     eq(decode(m[3]), entry.label || `${Number(entry.date.slice(5, 7))}월 ${Number(entry.date.slice(8, 10))}일`, `${ids[i]}: 보이는 날짜`);
     eq([...(m[6] || "").matchAll(/<li>([^<]*)<\/li>/g)].map((x) => decode(x[1])), entry.items, `${ids[i]}: 바뀐 것 줄`);
+    eq([...(m[7] || "").matchAll(/<li>([^<]*)<\/li>/g)].map((x) => decode(x[1])), safeList(entry.howto), `${ids[i]}: 이렇게 쓰세요 줄(없으면 소제목도 없다)`);
   }
   const months = [...new Set(ENTRIES.map((e) => e.date.slice(0, 7)))];
   eq([...page.html.matchAll(/<section class="pubSection pubUpdates" id="m-(\d{4}-\d\d)"><h2>(\d{4})년 (\d+)월<\/h2>/g)].map((m) => m[1]), months, "달마다 절 하나(새 달부터)");
@@ -206,7 +218,7 @@ try {
     eq(m[3], `malhaebook-update-${ids[i]}`, `${ids[i]}: guid`);
     ok(RFC822.test(m[4]), `${ids[i]}: pubDate 는 RFC 822 꼴 (${m[4]})`);
     eq(new Date(m[4]).toISOString(), `${entry.date}T00:00:00.000Z`, `${ids[i]}: pubDate 는 그날 09:00 KST`);
-    eq(decode(m[5]), entry.items.join(" "), `${ids[i]}: RSS 설명`);
+    eq(decode(m[5]), [...entry.items, ...(safeList(entry.howto).length ? ["이렇게 쓰세요:", ...entry.howto] : [])].join(" "), `${ids[i]}: RSS 설명(이렇게 쓰세요 줄이 있으면 그 뒤에)`);
   }
   const lastBuild = (feed.html.match(/<lastBuildDate>([^<]+)<\/lastBuildDate>/) || [])[1] || "";
   ok(RFC822.test(lastBuild), `lastBuildDate 는 RFC 822 꼴 (${lastBuild})`);
