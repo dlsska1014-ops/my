@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_174.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_175.sha256",
 );
 const validationScripts = [
   ["V22.9.175 식별 링크(저장소 전송량 — 전역 식별 링크 표는 설정 표의 한 줄이라 별칭 하나를 보려 해도 표 전체를 받았다: AB_IDENTITY_LINKS_LOOKUP=rpc 와 함수 둘이 있으면 물은 별칭만 읽고 바뀐 별칭만 쓴다. 변수가 없으면 앞 판과 같은 요청, 끈 때와 켠 때의 답·화면·남은 표·호출 수가 같음, 저장소가 함수를 거절하거나 답의 모양이 다르면 답은 같고 그때만 호출이 하나나 둘 늘며 10분 쉼, 응답 없는 실패와 결과를 모르는 쓰기는 오류, 잠금을 잃었거나 그 사이 별칭이 바뀌면 아무것도 쓰지 않고 그만둠(다음 말이 새로 판단), 한도에 닿는 1:1 첫 말은 쓰기가 거절돼도 별칭을 잇고 웹 로그인이 같은 사람, 찾은 뒤 통합된 계정이면 기록도 주 계정으로, 모양이 다른 표 읽기를 빈 표로 보지 않음, 검토용 SQL 두 장과 앱의 짝)", "validation/validate-v229175-identity-links.mjs"],
