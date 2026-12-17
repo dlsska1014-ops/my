@@ -7,7 +7,7 @@ DO $review_only$ BEGIN RAISE EXCEPTION 'v229175_review_only_identity_links_rpc_r
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DROP FUNCTION IF EXISTS public.accountbook_identity_links_lookup_v229175(text[], text, text);
-DROP FUNCTION IF EXISTS public.accountbook_identity_links_change_v229175(jsonb, jsonb);
+DROP FUNCTION IF EXISTS public.accountbook_identity_links_change_v229175(jsonb, jsonb, text);
 COMMIT;
 NOTIFY pgrst, 'reload schema';
 

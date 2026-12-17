@@ -1,23 +1,25 @@
 // V22.9.175 저장소 전송량 — 전역 식별 링크 표(설정 표의 user_identity_links 한 줄, JSON)를 물은 만큼만 읽고 바뀐 별칭만 쓴다.
 //
 // ── 무엇을 보나 ──
-//  1부 읽기 함수(auth/identity-reauth.js): 변수(AB_IDENTITY_LINKS_LOOKUP=rpc)가 없으면 요청·답이 앞 판과 같고(표 전체 읽기 하나), 켜면 물은 것만 GET 함수
-//      하나로 받는다. 저장소가 함수 호출을 거절하면 표 전체 읽기로 같은 답을 주고 10분 동안 함수를 부르지 않는다. 응답이 없는 실패와 표 전체 읽기의 실패는
-//      오류로 올린다(빈 값으로 보지 않는다 — V22.9.26).
-//  2부 저장 함수: 켜면 바뀐 별칭만 보내고(다른 별칭은 보내지도 바꾸지도 않는다), 읽은 뒤 누가 바꿨으면 ‘잠금이 바쁨’ 으로 올린다. 거절이면 표 전체를 다시
-//      읽어 같은 확인을 하고 예전처럼 저장하며, 결과를 모르는 실패는 다시 쓰지 않는다. 저장 앞에는 늘 잠금 시한을 본다.
-//  3부 로그인 수단 판정 셋(로그인 이름·카카오 로그인·카카오톡 채팅)은 켠 때와 끈 때의 답이 같다.
-//  4부 장면(메모리 저장소로 앱 전체): 카카오 기록·1:1 말·웹에서 먼저 가입한 카카오·주인이 다른 별칭·웹 화면·가입·방 단추를 끈 때 / 켠 때 / 켰는데 함수가 없는
-//      때로 돌려 답·화면·남은 표가 같고, 켠 때의 저장소 호출 수가 끈 때와 같으며, 켠 때는 표 전체를 읽지도 쓰지도 않는다.
-//  5부 겨루기: 잠금 안의 읽기와 저장 사이에 표가 바뀌어도 남의 별칭이 사라지지 않고, 같은 별칭이 바뀌었으면 처음부터 다시 판단한다.
-//  6부 검토용 SQL 두 장과 앱의 짝(이름·한도·접두사·권한·실행 금지 줄), 표 전체를 읽고 쓰는 곳이 남은 자리.
+//  1부 읽기 함수(auth/identity-reauth.js): 변수(AB_IDENTITY_LINKS_LOOKUP=rpc)가 없으면 요청·답이 앞 판과 같고(표 전체 읽기 하나), 켜면 물은 것만 함수
+//      하나로 받는다(별칭은 주소가 아니라 본문에). 저장소가 함수 호출을 거절하거나 답의 모양이 다르면 표 전체 읽기로 같은 답을 주고 10분 동안 함수를 부르지
+//      않는다. 응답이 없는 실패와 표 전체 읽기의 실패·모양이 다른 답은 오류로 올린다(빈 값으로 보지 않는다 — V22.9.26).
+//  2부 저장 함수: 켜면 바뀐 별칭만 잠금 주인과 함께 보내고(다른 별칭은 보내지도 바꾸지도 않는다), 읽은 뒤 누가 바꿨거나 잠금을 잃었으면 ‘잠금이 바쁨’ 으로
+//      올린다. 거절이면 표 전체를 다시 읽어 같은 확인을 하고 예전처럼 저장하며, 결과를 모르는 실패와 저장했다고 답하지 않은 성공은 다시 쓰지 않는다. 저장
+//      앞에는 늘 잠금 시한을 본다.
+//  3부 로그인 수단 판정 셋(로그인 이름·카카오 로그인·카카오톡 채팅)은 켠 때와 끈 때 모두 정한 답이다.
+//  4부 장면(메모리 저장소로 앱 전체): 카카오 기록·1:1 말·웹에서 먼저 가입한 카카오·주인이 다른 별칭·웹 화면·가입·방 단추를 끈 때 / 켠 때 / 함수가 없는 때 /
+//      쓰기 함수만 거절되는 때로 돌려 답·화면·남은 표가 글자까지 같고, 켠 때의 저장소 호출 수가 끈 때와 같으며, 켠 때는 표 전체를 읽지도 쓰지도 않는다.
+//  5부 겨루기: 잠금 안의 읽기와 저장 사이에 표가 바뀌어도 남의 별칭이 사라지지 않고, 같은 별칭이 바뀌었거나 잠금을 잃었으면 처음부터 다시 판단한다.
+//      호출 한도 때문에 첫 말에서 잇지 못한 별칭은 다음 말이 잇는다.
+//  6부 검토용 SQL 두 장과 앱의 짝(이름·한도·접두사·잠금 이름·권한·실행 금지 줄·시험한 글의 해시), 표 전체를 읽고 쓰는 곳이 남은 자리.
 // 네트워크를 쓰지 않는다. 실행: node validation/validate-v229175-identity-links.mjs
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { app, BASE, failure, fixture, intercept, settingValue, withClock } from "./lib-audit-v22934.mjs";
 import {
-  IDENTITY_LINKS_CHANGE_RPC_V229175 as CHANGE, IDENTITY_LINKS_LOOKUP_RPC_V229175 as LOOKUP, IDENTITY_LINKS_SETTING_KEY as LINKS_KEY,
-  identityLinksRpcModel, parseTextArrayLiteral,
+  IDENTITY_LINKS_CHANGE_RPC_V229175 as CHANGE, IDENTITY_LINKS_LOCK_KEY as LOCK_KEY, IDENTITY_LINKS_LOOKUP_RPC_V229175 as LOOKUP,
+  IDENTITY_LINKS_SETTING_KEY as LINKS_KEY, identityLinksRpcModel,
 } from "./lib-identity-links-v229175.mjs";
 import {
   fetchUserIdentityLinksByPrefixV229175, fetchUserIdentityLinksForKeysV229175, fetchUserIdentityLinksForUserV229175, hasBackupLoginIdentity,
@@ -36,6 +38,7 @@ async function part(name, task) {
 }
 const sorted = (links) => Object.fromEntries(Object.entries(links || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 const resetRpc = () => { if (globalThis.__AB_IDENTITY_LINKS_RPC_V229175) globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil = 0; };
+const clearEvents = () => { if (globalThis.__AB_OPS_EVENTS) globalThis.__AB_OPS_EVENTS.length = 0; };
 const rpcEvents = () => (globalThis.__AB_OPS_EVENTS || []).filter((event) => event.kind === "identity_links_rpc_unavailable").length;
 async function caught(task) { try { await task(); return ""; } catch (error) { return String(error?.message || error); } }
 
@@ -53,9 +56,12 @@ const FULL_READ = `GET accountbook_settings?key=eq.${LINKS_KEY}&select=value&lim
 const FULL_WRITE = "POST accountbook_settings?on_conflict=key";
 const nativeFetch = globalThis.fetch;
 const realNow = Date.now;
+const OWNER = "settings-rmw:v229175-test";
+// 전역 식별 잠금을 잡은 요청이 받는 값(runtime/leases.js withGlobalIdentitySettingsRmw).
+const lockOf = (assertFresh = () => {}) => ({ lease: { acquired: true, key: LOCK_KEY, owner: OWNER }, assertFresh });
 // value = null 이면 그 줄이 아직 없는 저장소.
 function store(value = TABLE) {
-  const state = { value: value === null ? undefined : typeof value === "string" ? value : JSON.stringify(value), calls: [], respond: null };
+  const state = { value: value === null ? undefined : typeof value === "string" ? value : JSON.stringify(value), calls: [], respond: null, locks: [{ operation_key: LOCK_KEY, owner: OWNER, locked_until: "2999-01-01T00:00:00.000Z" }] };
   state.lines = () => state.calls.map((call) => `${call.method} ${call.path}${call.search}`);
   state.table = () => JSON.parse(state.value);
   state.count = (text) => state.lines().filter((line) => line.includes(text)).length;
@@ -67,7 +73,7 @@ function store(value = TABLE) {
     if (custom) return custom;
     const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (call.path.startsWith("rpc/")) {
-      const answer = identityLinksRpcModel(call.path.slice(4), { method: call.method, params: call.params, body: call.body, value: state.value });
+      const answer = identityLinksRpcModel(call.path.slice(4), { method: call.method, body: call.body, value: state.value, locks: state.locks });
       if (answer.value !== undefined) state.value = answer.value;
       return json(answer.status, answer.body);
     }
@@ -104,9 +110,9 @@ await part("1부 켬", async () => {
     sorted({ "skill_identity:aaa": TABLE["skill_identity:aaa"], 'skill_identity:따옴"표\\역,중{괄}호': TABLE['skill_identity:따옴"표\\역,중{괄}호'] }), "1부 켬: 물은 별칭만(중복·빈 것은 빼고, 따옴표·역슬래시·쉼표·중괄호가 든 이름도)");
   eq(sorted(await fetchUserIdentityLinksForUserV229175(env, "u-1")), sorted({ "skill_identity:aaa": TABLE["skill_identity:aaa"], "kakao_login:778": TABLE["kakao_login:778"] }), "1부 켬: 그 사용자의 별칭만");
   eq(await fetchUserIdentityLinksByPrefixV229175(env, "local_web:"), { "local_web:x": TABLE["local_web:x"] }, "1부 켬: 로그인 이름 별칭만(비슷한 이름은 빠짐)");
-  ok(state.calls.length === 3 && state.calls.every((call) => isLookup(call) && call.method === "GET"), `1부 켬: 요청은 읽기 함수 GET 하나씩 (${state.lines().join(" / ").slice(0, 200)})`);
-  eq(state.calls.map((call) => [...call.params.keys()]), [["p_keys"], ["p_user_id"], ["p_prefix"]], "1부 켬: 물은 방법 하나만 보낸다");
-  eq(parseTextArrayLiteral(state.calls[0].params.get("p_keys")), ["skill_identity:aaa", "none", 'skill_identity:따옴"표\\역,중{괄}호'], "1부 켬: 별칭은 PostgreSQL 배열 글로 보낸다");
+  ok(state.calls.length === 3 && state.calls.every((call) => isLookup(call) && call.method === "POST"), `1부 켬: 요청은 읽기 함수 하나씩 (${state.lines().join(" / ").slice(0, 200)})`);
+  eq(state.calls.map((call) => call.body), [{ p_keys: ["skill_identity:aaa", "none", 'skill_identity:따옴"표\\역,중{괄}호'] }, { p_user_id: "u-1" }, { p_prefix: "local_web:" }], "1부 켬: 물은 방법 하나만 본문에 적는다");
+  ok(state.calls.every((call) => call.search === ""), "1부 켬: 별칭·사용자 번호를 주소에 적지 않는다(주소는 저장소의 요청 기록에 남는다)");
   ok(env.__AB_REQUEST_USER_ROWS.has("u-9") && env.__AB_KAKAO_REQUEST.settings.has("k") && !env.__AB_KAKAO_REQUEST.contentWriteV229122, "1부 켬: 읽기는 쓰기로 세지 않는다(요청 안의 기억·‘내용 쓰기’ 표시 그대로)");
 
   state = store();
@@ -126,9 +132,16 @@ await part("1부 켬", async () => {
   eq(state.lines(), [FULL_READ], "1부 켬: 함수가 받지 않는 접두사는 표 전체 읽기");
   state = store(null);
   eq(sorted(await fetchUserIdentityLinksForKeysV229175(env, ["skill_identity:aaa"])), {}, "1부 켬: 줄이 아직 없으면 빈 값");
+  eq(state.calls.length, 1, "1부 켬: 줄이 아직 없는 답도 함수 하나로 끝난다(표 전체를 다시 읽지 않는다)");
+  // 저장소의 글 칸이 받지 못하는 글자가 든 별칭은 함수로 묻지 않고 표 전체에서 본다(앞 판과 같은 답). 함수를 멈춰 두지는 않는다.
+  for (const [label, odd] of [["가운데에서 잘린 이모지", "skill_identity:" + "\ud83d"], ["NUL", "skill_identity:\u0000x"]]) {
+    state = store({ ...TABLE, [odd]: { user_id: "u-7", provider: "skill" } });
+    eq(sorted(await fetchUserIdentityLinksForKeysV229175(env, [odd, "skill_identity:aaa"])), sorted({ [odd]: { user_id: "u-7", provider: "skill" }, "skill_identity:aaa": TABLE["skill_identity:aaa"] }), `1부 켬 · ${label}: 앞 판과 같은 답`);
+    eq([state.lines(), globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil], [[FULL_READ], 0], `1부 켬 · ${label}: 표 전체 읽기 하나이고 함수를 멈춰 두지 않는다`);
+  }
   state = store();
-  state.respond = (call) => (isLookup(call) ? new Response(JSON.stringify(TABLE), { status: 200 }) : null);
-  eq(Object.keys(await fetchUserIdentityLinksForKeysV229175(env, ["skill_identity:bbb"])), ["skill_identity:bbb"], "1부 켬: 묻지 않은 별칭이 더 와도 버린다");
+  await fetchUserIdentityLinksForKeysV229175(env, ["skill_identity:자전거🚲"]);
+  ok(state.calls.length === 1 && isLookup(state.calls[0]) && state.calls[0].body.p_keys[0] === "skill_identity:자전거🚲", "1부 켬: 온전한 이모지는 함수로 묻는다");
 });
 
 await part("1부 함수를 부를 수 없음", async () => {
@@ -141,6 +154,14 @@ await part("1부 함수를 부를 수 없음", async () => {
     ["모양이 틀린 답(배열)", reply(200, [])],
     ["모양이 틀린 답(null)", reply(200, "null")],
     ["모양이 틀린 답(글)", reply(200, "\"x\"")],
+    ["모양이 틀린 답(빈 본문)", reply(200, "")],
+    ["모양이 틀린 답(웹 글)", reply(200, "<html>ok</html>")],
+    ["모양이 틀린 답(빈 객체)", reply(200, {})],
+    ["모양이 틀린 답(오류 객체)", reply(200, { error: "upstream" })],
+    ["모양이 틀린 답(links 없이 별칭)", reply(200, { "skill_identity:bbb": TABLE["skill_identity:bbb"] })],
+    ["모양이 틀린 답(links 가 배열)", reply(200, { links: [] })],
+    ["모양이 틀린 답(links 가 글)", reply(200, { links: "x" })],
+    ["모양이 틀린 답(묻지 않은 별칭)", reply(200, { links: { "skill_identity:aaa": TABLE["skill_identity:aaa"] } })],
   ]) {
     resetRpc();
     let now = realNow();
@@ -163,15 +184,24 @@ await part("1부 함수를 부를 수 없음", async () => {
       ok(state.calls.length === 1 && isLookup(state.calls[0]), `1부 ${label}: 10분 뒤에는 다시 함수 하나`);
     } finally { Date.now = realNow; }
   }
-  // 저장소가 오류 글에 보낸 값을 되돌려 보내도(배열 글 오류 등) 운영 이벤트에는 별칭이 남지 않는다.
+  // 사용자 번호·접두사로 물었을 때도 묻지 않은 것이 섞인 답은 쓰지 않는다.
+  for (const [label, ask, links] of [["사용자", (env) => fetchUserIdentityLinksForUserV229175(env, "u-2"), { "skill_identity:bbb": { user_id: "u-1" } }], ["접두사", (env) => fetchUserIdentityLinksByPrefixV229175(env, "local_web:"), { "local_webby:y": TABLE["local_webby:y"] }]]) {
+    resetRpc();
+    const state = store();
+    state.respond = (call) => (isLookup(call) ? reply(200, { links })() : null);
+    eq(sorted(await ask(envOf(ON))), sorted(TABLE), `1부 ${label}로 묻기: 묻지 않은 것이 섞인 답 대신 표 전체를 준다`);
+    eq([state.calls.length, state.lines()[1]], [2, FULL_READ], `1부 ${label}로 묻기: 함수 한 번 뒤 표 전체 한 번`);
+  }
+  // 저장소가 오류 글에 보낸 값을 되돌려 보내도 운영 이벤트에는 별칭이 남지 않는다.
   for (const [label, body] of [["이름 있는 오류", { code: "P0001", message: "identity_links_selector_invalid" }], ["값이 든 오류", { code: "22P02", message: `malformed array literal: "{\"skill_identity:leak-v229175\"}"`, details: "skill_identity:leak-v229175" }]]) {
     resetRpc();
+    clearEvents();
     const state = store();
     state.respond = (call) => (isLookup(call) ? new Response(JSON.stringify(body), { status: 400 }) : null);
     await fetchUserIdentityLinksForKeysV229175(envOf(ON), ["skill_identity:leak-v229175"]);
-    const event = (globalThis.__AB_OPS_EVENTS || []).filter((item) => item.kind === "identity_links_rpc_unavailable").sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))[0];
+    const event = (globalThis.__AB_OPS_EVENTS || []).find((item) => item.kind === "identity_links_rpc_unavailable");
     const all = JSON.stringify(globalThis.__AB_OPS_EVENTS || []);
-    ok(event && !all.includes("leak-v229175"), `1부 운영 이벤트(${label}): 별칭을 남기지 않는다 (${String(event?.detail || "").slice(0, 120)})`);
+    ok(event && rpcEvents() === 1 && !all.includes("leak-v229175"), `1부 운영 이벤트(${label}): 별칭을 남기지 않는다 (${String(event?.detail || "").slice(0, 120)})`);
     if (label === "이름 있는 오류") ok(all.includes("identity_links_selector_invalid"), "1부 운영 이벤트: 정한 오류 이름은 남는다");
   }
   // 응답이 없는 실패: 앞 판처럼 조회를 한 번 더 보내고, 그래도 없으면 오류다. 표 전체 읽기로 숨기거나 멈춰 두지 않는다.
@@ -188,6 +218,8 @@ await part("1부 함수를 부를 수 없음", async () => {
     ["둘 다 실패", (s) => { s.respond = () => failure(503, "down"); }, /Supabase 503/],
     ["깨진 값(JSON 아님)", (s) => { s.value = "{not-json"; }, /malformed_json/],
     ["깨진 값(배열)", (s) => { s.value = "[]"; }, /invalid_shape/],
+    ["깨진 값(빈칸뿐)", (s) => { s.value = "   "; }, /malformed_json/],
+    ...[["객체", "{}"], ["null", "null"], ["빈 본문", ""], ["웹 글", "<html>ok</html>"], ["값 칸이 없는 줄", "[{}]"], ["줄이 객체가 아님", "[7]"]].map(([what, body]) => [`표 전체의 답이 줄 목록이 아님(${what})`, (s) => { s.respond = () => new Response(body, { status: 200 }); }, /user_identity_links_settings_invalid_shape/]),
   ]) for (const variable of [undefined, ON]) {
     resetRpc();
     state = store();
@@ -205,7 +237,7 @@ await part("2부 저장", async () => {
   let state = store();
   let fresh = 0;
   let found = await readUserIdentityLinksForChangeV229175(envOf(), ["skill_identity:new", "skill_identity:aaa"]);
-  await saveUserIdentityLinkChangesV229175(envOf(), found, changeOf([["skill_identity:new", "u-9", ""]]), () => { fresh += 1; });
+  await saveUserIdentityLinkChangesV229175(envOf(), found, changeOf([["skill_identity:new", "u-9", ""]]), lockOf(() => { fresh += 1; }));
   eq(state.lines(), [FULL_READ, FULL_WRITE], "2부 끔: 표 전체 읽기 → 표 전체 쓰기");
   eq(state.calls[1].body, { key: LINKS_KEY, value: JSON.stringify({ ...TABLE, "skill_identity:new": entry("u-9") }) }, "2부 끔: 쓰는 글이 앞 판과 같다");
   ok(fresh === 1, "2부 끔: 쓰기 앞에서 잠금 시한을 본다");
@@ -215,18 +247,46 @@ await part("2부 저장", async () => {
   const env = envOf(ON, { __AB_KAKAO_REQUEST: { settings: new Map() } });
   found = await readUserIdentityLinksForChangeV229175(env, ["skill_identity:new", "skill_identity:aaa", undefined]);
   eq([found.partial, sorted(found.links)], [true, { "skill_identity:aaa": TABLE["skill_identity:aaa"] }], "2부 켬: 잠금 안에서도 물은 별칭만 읽는다");
-  await saveUserIdentityLinkChangesV229175(env, found, changeOf([["skill_identity:new", "u-9", ""], ["skill_identity:aaa", "u-2", "u-1"]]), () => { fresh += 1; ok(state.calls.length === 1, "2부 켬: 잠금 시한은 저장 요청보다 먼저 본다"); });
+  await saveUserIdentityLinkChangesV229175(env, found, changeOf([["skill_identity:new", "u-9", ""], ["skill_identity:aaa", "u-2", "u-1"]]), lockOf(() => { fresh += 1; ok(state.calls.length === 1, "2부 켬: 잠금 시한은 저장 요청보다 먼저 본다"); }));
   ok(state.calls.length === 2 && isLookup(state.calls[0]) && isChange(state.calls[1]) && state.calls[1].method === "POST", `2부 켬: 요청은 읽기 함수 하나·쓰기 함수 하나 (${state.lines().map((line) => line.slice(0, 60)).join(" / ")})`);
-  eq(state.calls[1].body, { p_set: { "skill_identity:new": entry("u-9"), "skill_identity:aaa": entry("u-2") }, p_expected: { "skill_identity:new": "", "skill_identity:aaa": "u-1" } }, "2부 켬: 바뀐 별칭과 읽었을 때의 사용자만 보낸다");
+  eq(state.calls[1].body, { p_set: { "skill_identity:new": entry("u-9"), "skill_identity:aaa": entry("u-2") }, p_expected: { "skill_identity:new": "", "skill_identity:aaa": "u-1" }, p_lock_owner: OWNER }, "2부 켬: 바뀐 별칭과 읽었을 때의 사용자, 잠금 주인만 보낸다");
+  ok(state.calls[1].search === "", "2부 켬: 별칭을 주소에 적지 않는다");
   eq(sorted(state.table()), sorted({ ...TABLE, "skill_identity:new": entry("u-9"), "skill_identity:aaa": entry("u-2") }), "2부 켬: 그 별칭만 바뀌고 나머지는 그대로");
   eq([fresh, env.__AB_KAKAO_REQUEST.contentWriteV229122], [1, "other"], "2부 켬: 카카오 요청에서는 앞 판처럼 내용 쓰기로 센다");
 
   // 읽은 뒤 누가 바꿨다: 아무것도 쓰지 않고 ‘잠금이 바쁨’ 으로 올린다(부르는 곳이 처음부터 다시 한다).
   for (const [label, pairs] of [["있던 사용자가 다름", [["skill_identity:aaa", "u-9", "u-7"]]], ["없다고 읽었는데 있음", [["skill_identity:aaa", "u-9", ""]]], ["있다고 읽었는데 없음", [["skill_identity:none", "u-9", "u-1"]]], ["둘 가운데 하나만 다름", [["skill_identity:new", "u-9", ""], ["skill_identity:bbb", "u-9", "u-1"]]]]) {
     state = store();
-    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf(pairs)));
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf(pairs), lockOf()));
     ok(/settings_rmw_busy/.test(message) && state.calls.length === 1 && state.value === JSON.stringify(TABLE), `2부 ${label}: 쓰지 않고 다시 하게 한다 (${message.slice(0, 60)})`);
     ok(globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil === 0, `2부 ${label}: 함수를 멈춰 두지 않는다`);
+  }
+  // 잠금을 잃었다(늦게 도착했거나 시한이 지나 다른 요청이 넘겨받음): 별칭이 그대로여도 쓰지 않고 다시 하게 한다.
+  for (const [label, locks] of [["다른 요청이 넘겨받음", [{ operation_key: LOCK_KEY, owner: "settings-rmw:next", locked_until: "2999-01-01T00:00:00.000Z" }]], ["시한이 지남", [{ operation_key: LOCK_KEY, owner: OWNER, locked_until: "2020-01-01T00:00:00.000Z" }]], ["다른 이름의 잠금뿐", [{ operation_key: "settings-rmw:other", owner: OWNER, locked_until: "2999-01-01T00:00:00.000Z" }]]]) {
+    state = store();
+    state.locks = locks;
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf()));
+    ok(/settings_rmw_busy/.test(message) && state.calls.length === 1 && state.value === JSON.stringify(TABLE), `2부 잠금을 잃음(${label}): 쓰지 않고 다시 하게 한다 (${message.slice(0, 60)})`);
+    ok(globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil === 0, `2부 잠금을 잃음(${label}): 함수를 멈춰 두지 않는다`);
+  }
+  // 저장했다고 답하지 않은 성공(200 이지만 바꾼 별칭 수가 다름): 저장됐는지 모르므로 다시 쓰지 않고 올린다. 다음 요청은 표 전체로 한다.
+  for (const [label, body] of [["0개", { changed: 0 }], ["한 개 모자람", { changed: 1 }], ["글로 적은 수", { changed: "2" }], ["빈 객체", {}], ["배열", [{ changed: 2 }]], ["null", null], ["빈 본문", undefined], ["웹 글", "<html>ok</html>"]]) {
+    resetRpc();
+    state = store();
+    state.respond = (call) => (isChange(call) ? new Response(body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body), { status: 200 }) : null);
+    let error = null;
+    try { await saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""], ["skill_identity:aaa", "u-2", "u-1"]]), lockOf()); } catch (err) { error = err; }
+    ok(error?.uncertain_write === true && state.calls.length === 1, `2부 저장했다고 답하지 않음(${label}): 결과 불확실로 올리고 다시 쓰지 않는다 (${String(error?.message).slice(0, 60)}·${state.calls.length})`);
+    ok(globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil > realNow(), `2부 저장했다고 답하지 않음(${label}): 10분 동안 함수를 부르지 않는다`);
+  }
+  // 읽은 뒤 이 인스턴스의 다른 요청이 함수를 멈춰 두었다: 함수를 다시 부르지 않고 표 전체를 다시 읽어 같은 확인을 하고 저장한다.
+  for (const [label, pairs, saved] of [["그대로", [["skill_identity:new", "u-9", ""]], true], ["그 사이 바뀜", [["skill_identity:aaa", "u-9", "u-7"]], false]]) {
+    resetRpc();
+    state = store();
+    globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil = realNow() + 60 * 1000;
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf(pairs), lockOf()));
+    eq([state.lines(), /settings_rmw_busy/.test(message)], [saved ? [FULL_READ, FULL_WRITE] : [FULL_READ], !saved], `2부 그 사이 함수를 멈춤(${label})`);
+    eq(sorted(state.table()), sorted(saved ? { ...TABLE, "skill_identity:new": entry("u-9") } : TABLE), `2부 그 사이 함수를 멈춤(${label}): 남은 표`);
   }
 
   // 함수를 부를 수 없다(거절 — 저장되지 않았다): 표 전체를 다시 읽어 같은 확인을 하고 예전처럼 저장한다.
@@ -235,7 +295,7 @@ await part("2부 저장", async () => {
     state = store(); fresh = 0;
     state.respond = (call) => (isChange(call) ? new Response(JSON.stringify({ code: "X", message: "refused" }), { status }) : null);
     const events = rpcEvents();
-    await saveUserIdentityLinkChangesV229175(envOf(ON), { links: { "skill_identity:aaa": TABLE["skill_identity:aaa"] }, partial: true }, changeOf([["skill_identity:new", "u-9", ""], ["skill_identity:aaa", "u-2", "u-1"]]), () => { fresh += 1; });
+    await saveUserIdentityLinkChangesV229175(envOf(ON), { links: { "skill_identity:aaa": TABLE["skill_identity:aaa"] }, partial: true }, changeOf([["skill_identity:new", "u-9", ""], ["skill_identity:aaa", "u-2", "u-1"]]), lockOf(() => { fresh += 1; }));
     ok(state.calls.length === 3 && isChange(state.calls[0]) && state.lines()[1] === FULL_READ && state.lines()[2] === FULL_WRITE, `2부 거절 ${status}: 표 전체 읽기 → 표 전체 쓰기로 이어간다 (${state.calls.length})`);
     eq(sorted(state.table()), sorted({ ...TABLE, "skill_identity:new": entry("u-9"), "skill_identity:aaa": entry("u-2") }), `2부 거절 ${status}: 물은 별칭만 읽은 값으로 표를 덮지 않는다`);
     ok(fresh === 2 && rpcEvents() - events === 1 && globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil > realNow(), `2부 거절 ${status}: 표 전체 쓰기 앞에서도 잠금 시한을 보고, 함수는 10분 멈춘다`);
@@ -243,15 +303,31 @@ await part("2부 저장", async () => {
     resetRpc();
     state = store();
     state.respond = (call) => (isChange(call) ? new Response(JSON.stringify({ code: "X", message: "refused" }), { status }) : null);
-    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:aaa", "u-9", "u-7"]])));
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:aaa", "u-9", "u-7"]]), lockOf()));
     ok(/settings_rmw_busy/.test(message) && state.count(FULL_WRITE) === 0 && state.value === JSON.stringify(TABLE), `2부 거절 ${status}: 다시 읽은 표가 다르면 쓰지 않는다`);
   }
+  // ‘그 사이 바뀜’·‘잠금을 잃음’ 은 함수가 던진 이름(P0001 의 message)으로만 읽는다 — 다른 칸에 같은 글이 있으면 보통 거절이다.
+  for (const [label, body] of [["상세 칸의 글", { code: "22000", message: "other", details: "identity_links_changed" }], ["다른 번호의 같은 이름", { code: "22000", message: "identity_links_changed" }], ["이름이 섞인 글", { code: "P0001", message: "not identity_links_lock_lost really" }]]) {
+    resetRpc();
+    state = store();
+    state.respond = (call) => (isChange(call) ? new Response(JSON.stringify(body), { status: 400 }) : null);
+    await saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf());
+    eq([state.calls.length, state.table()["skill_identity:new"]], [3, entry("u-9")], `2부 거절(${label}): 겹침으로 읽지 않고 표 전체로 이어 저장한다`);
+  }
+  // 거절 뒤 다시 읽은 표 전체의 답이 줄 목록이 아니면 ‘별칭 없음’ 으로 보고 덮어쓰지 않는다.
+  for (const [label, body] of [["객체", "{}"], ["값 칸이 없는 줄", "[{}]"], ["null", "null"], ["웹 글", "<html>ok</html>"]]) {
+    resetRpc();
+    state = store();
+    state.respond = (call) => (isChange(call) ? failure(403) : call.method === "GET" ? new Response(body, { status: 200 }) : null);
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf()));
+    ok(/invalid_shape/.test(message) && state.count(FULL_WRITE) === 0 && state.value === JSON.stringify(TABLE), `2부 거절 뒤 다시 읽은 답이 이상함(${label}): 오류이고 표를 덮지 않는다 (${message.slice(0, 80)})`);
+  }
   // 결과를 모르는 실패(5xx·408·응답 없음): 저장됐을 수 있어 다시 쓰지 않고 그대로 올린다.
-  for (const [label, respond] of [["500", () => failure(500)], ["503", () => failure(503)], ["408", () => failure(408)], ["응답 없음", () => { throw new TypeError("fetch failed"); }]]) {
+  for (const [label, respond] of [["500", () => failure(500)], ["503", () => failure(503)], ["408", () => failure(408)], ["응답 없음", () => { throw new TypeError("fetch failed"); }], ["본문이 끊김", () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("terminated")); } }), { status: 200 })]]) {
     resetRpc();
     state = store();
     state.respond = (call) => (isChange(call) ? respond() : null);
-    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]])));
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf()));
     ok(/supabase_write_result_unknown/.test(message) && state.calls.length === 1, `2부 결과 모름 ${label}: 다시 쓰지 않는다 (${message.slice(0, 50)} · ${state.calls.length})`);
     ok(globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil === 0, `2부 결과 모름 ${label}: 함수를 멈춰 두지 않는다`);
   }
@@ -260,24 +336,27 @@ await part("2부 저장", async () => {
   for (const [label, variable, start] of [["켬", ON, { links: {}, partial: true }], ["끔", undefined, { links: { ...TABLE }, partial: false }]]) {
     resetRpc();
     state = store();
-    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(variable), start, changeOf([["skill_identity:new", "u-9", ""]]), expired));
+    const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(variable), start, changeOf([["skill_identity:new", "u-9", ""]]), lockOf(expired)));
     ok(/settings_rmw_lease_expired/.test(message) && state.calls.length === 0, `2부 시한 지남 · ${label}: 저장 요청을 보내지 않는다`);
   }
   resetRpc();
   state = store(); fresh = 0;
   state.respond = (call) => (isChange(call) ? failure(404) : null);
-  const late = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), () => { fresh += 1; if (fresh > 1) expired(); }));
+  const late = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf(() => { fresh += 1; if (fresh > 1) expired(); })));
   ok(/settings_rmw_lease_expired/.test(late) && state.count(FULL_WRITE) === 0, "2부 시한 지남 · 거절 뒤: 표 전체 쓰기도 보내지 않는다");
   // 줄이 아직 없는 저장소에서의 첫 저장.
   resetRpc();
   state = store(null);
-  await saveUserIdentityLinkChangesV229175(envOf(ON), await readUserIdentityLinksForChangeV229175(envOf(ON), ["skill_identity:new"]), changeOf([["skill_identity:new", "u-9", ""]]));
+  await saveUserIdentityLinkChangesV229175(envOf(ON), await readUserIdentityLinksForChangeV229175(envOf(ON), ["skill_identity:new"]), changeOf([["skill_identity:new", "u-9", ""]]), lockOf());
   eq(state.table(), { "skill_identity:new": entry("u-9") }, "2부 켬: 줄이 없던 저장소의 첫 저장");
 });
 
 await part("3부 판정", async () => {
   const chatEnv = { KAKAO_SKILL_SECRET: "secret-v229175" };
-  for (const [uid, key] of [["u-1", "kakao_login:0"], ["u-1", "plusfriend:1"], ["u-2", "plusfriend:2"], ["u-3", "plusfriend:3"], ["u-4", "plusfriend:4"], ["u-5", "plusfriend:5"], ["u-x", "plusfriend:6"]]) {
+  for (const [uid, key, want] of [
+    ["u-1", "kakao_login:0", [false, true, true]], ["u-1", "plusfriend:1", [false, true, true]], ["u-2", "plusfriend:2", [false, false, true]], ["u-3", "plusfriend:3", [false, true, false]],
+    ["u-4", "plusfriend:4", [true, false, false]], ["u-5", "plusfriend:5", [false, false, false]], ["u-6", "plusfriend:6", [false, false, true]], ["u-x", "plusfriend:7", [false, false, false]],
+  ]) {
     const answers = [];
     for (const variable of [undefined, ON]) {
       resetRpc();
@@ -290,11 +369,11 @@ await part("3부 판정", async () => {
       const identityLinks = identityLinksLoaderV229154(env, uid);
       const shared = await Promise.all([hasBackupLoginIdentity(env, user, null, { identityLinks }), hasKakaoLoginIdentity(env, user, null, { identityLinks }), roomReauthReachableV229154(env, user, null, { identityLinks })]);
       const together = state.calls.filter((call) => isLookup(call) || call.path === "accountbook_settings");
-      eq(shared, own, `3부 ${uid}/${key} · 변수 ${variable || "없음"}: 함께 읽은 값과 따로 읽은 값의 판정이 같다`);
-      ok(together.length === 1 && (variable ? isLookup(together[0]) && together[0].params.get("p_user_id") === uid : state.lines().includes(FULL_READ)), `3부 ${uid}/${key} · 변수 ${variable || "없음"}: 화면 하나의 세 판정이 한 번만 읽는다`);
-      answers.push([own, separate]);
+      eq([own, shared], [want, want], `3부 ${uid}/${key} · 변수 ${variable || "없음"}: 따로 읽은 값과 함께 읽은 값의 판정`);
+      ok(together.length === 1 && (variable ? isLookup(together[0]) && together[0].body.p_user_id === uid : state.lines().includes(FULL_READ)), `3부 ${uid}/${key} · 변수 ${variable || "없음"}: 화면 하나의 세 판정이 한 번만 읽는다`);
+      answers.push(separate);
     }
-    eq(answers[1], answers[0], `3부 ${uid}/${key}: 켠 때와 끈 때의 판정·읽기 수가 같다`);
+    eq(answers[1], answers[0], `3부 ${uid}/${key}: 켠 때와 끈 때의 읽기 수가 같다`);
   }
   // 읽지 못하면 두 때 모두 앞 판의 값(사용자 행만)과 ‘읽지 못함’ 표시다.
   for (const variable of [undefined, ON]) {
@@ -312,7 +391,7 @@ await part("3부 판정", async () => {
     const state = store();
     const owner = await lookupKakaoLoginOwner(envOf(variable), "777");
     eq([owner?.user?.id, owner?.source, owner?.provider], ["u-3", "link", "kakao_login"], `3부 카카오 로그인 주인 · 변수 ${variable || "없음"}`);
-    if (variable) eq(state.calls.filter(isLookup).map((call) => parseTextArrayLiteral(call.params.get("p_keys"))), [["kakao_login:777"]], "3부 카카오 로그인 주인 · 켬: 그 별칭 하나만 묻는다");
+    if (variable) eq(state.calls.filter(isLookup).map((call) => call.body.p_keys), [["kakao_login:777"]], "3부 카카오 로그인 주인 · 켬: 그 별칭 하나만 묻는다");
     state.calls.length = 0;
     await lookupKakaoLoginOwner(envOf(variable), "777", { links: { "kakao_login:777": { user_id: "u-3" } } });
     eq(state.calls.filter((call) => isLookup(call) || call.path === "accountbook_settings").length, 0, `3부 카카오 로그인 주인 · 변수 ${variable || "없음"}: 받은 값이 있으면 읽지 않는다`);
@@ -332,10 +411,21 @@ function resetIsolate() {
   if (offers) { offers.value = null; offers.at = 0; }
   resetRpc();
 }
+// 장면마다 같은 차례의 난수를 쓰게 한다(시각은 withClock 이 고정한다) — 표·임의 값이 든 화면과 답도 가리지 않고 글자까지 견줄 수 있다.
+async function withFixedRandom(task) {
+  let state = 175;
+  const next = () => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >>> 8) & 0xff; };
+  const random = Math.random;
+  const own = { getRandomValues: (view) => { const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength); for (let i = 0; i < bytes.length; i += 1) bytes[i] = next(); return view; },
+    randomUUID: () => { const digits = Array.from({ length: 32 }, () => (next() & 15).toString(16)).join(""); return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-4${digits.slice(13, 16)}-a${digits.slice(17, 20)}-${digits.slice(20)}`; } };
+  for (const [name, value] of Object.entries(own)) Object.defineProperty(globalThis.crypto, name, { configurable: true, value });
+  Math.random = () => (next() * 256 + next()) / 65536;
+  try { return await task(); } finally { Math.random = random; for (const name of Object.keys(own)) delete globalThis.crypto[name]; }
+}
 async function settle(jobs) { for (let round = 0; round < 8 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0)); }
 // 요청마다 저장소 호출 수와 식별 링크 표의 읽기·쓰기를 센다.
 function tracer(fx) {
-  const trace = { calls: 0, lookups: 0, changes: 0, fullReads: 0, fullWrites: 0, answerBytes: 0 };
+  const trace = { calls: 0, lookups: 0, changes: 0, fullReads: 0, fullWrites: 0, answerBytes: 0, inAddress: 0 };
   const previous = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url);
@@ -344,8 +434,9 @@ function tracer(fx) {
     const links = url.pathname.endsWith("/accountbook_settings") && (method === "GET" ? url.searchParams.get("key") === `eq.${LINKS_KEY}` : String(init.body || "").includes(`"key":"${LINKS_KEY}"`));
     if (links) trace[method === "GET" ? "fullReads" : "fullWrites"] += 1;
     if (url.pathname.endsWith(`/rpc/${CHANGE}`)) trace.changes += 1;
+    if (/\/rpc\/accountbook_identity_links_/.test(url.pathname) && url.search) trace.inAddress += 1;
     const response = await previous(input, init);
-    if (url.pathname.endsWith(`/rpc/${LOOKUP}`)) { trace.lookups += 1; trace.answerBytes = Math.max(trace.answerBytes, (await response.clone().text()).length); }
+    if (url.pathname.endsWith(`/rpc/${LOOKUP}`)) { trace.lookups += 1; trace.answerBytes = Math.max(trace.answerBytes, (await response.clone().arrayBuffer()).byteLength); }
     return response;
   };
   fx.trace = trace;
@@ -362,7 +453,7 @@ async function say(fx, utterance, { user, room = ROOM, properties = {} }) {
   const body = await response.json();
   await settle(jobs);
   const text = (body?.template?.outputs || []).map((output) => output.simpleText?.text || [output.textCard?.title, output.textCard?.description].filter(Boolean).join("\n")).filter(Boolean).join("\n");
-  return { status: response.status, text, atReply, total: fx.trace.calls - before };
+  return { status: response.status, text, body: JSON.stringify(body), atReply, total: fx.trace.calls - before };
 }
 async function http(fx, method, path, { cookie = "", form = null, ua = INAPP } = {}) {
   for (const name of ["__AB_TRAFFIC_BUCKETS", "__AB_AUTH_WIDE_BLOCKED"]) globalThis[name]?.clear?.();
@@ -375,24 +466,23 @@ async function http(fx, method, path, { cookie = "", form = null, ua = INAPP } =
   const cookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
   return { status: response.status, location: response.headers.get("location") || "", cookies, html, total: fx.trace.calls - before };
 }
-// 요청마다 새로 만드는 값(표·임의 값·시각)을 가려 화면을 글자까지 견준다.
-const maskHtml = (html) => html.replace(/[A-Za-z0-9_-]{24,}(?:\.[A-Za-z0-9_-]+)*/g, "#").replace(/\b\d{9,}\b/g, "#").replace(/\b[0-9a-f]{8}\b/g, "#");
 const linksOf = (fx) => Object.fromEntries(Object.entries(sorted(JSON.parse(settingValue(fx, LINKS_KEY) || "{}"))).filter(([key]) => !key.startsWith("skill_identity:filler")).map(([key, value]) => [key, { ...value, linked_at: value.linked_at ? "t" : undefined }]));
 const FILLER = Object.fromEntries(Array.from({ length: 1500 }, (_, i) => [`skill_identity:filler${String(i).padStart(5, "0")}${hex("f").slice(0, 24)}`, { user_id: `filler-user-${i}`, provider: "skill", linked_at: "2026-11-01T00:00:00.000Z" }]));
 
+const GONE = { "함수 없음": [LOOKUP, CHANGE], "쓰기만 거절": [CHANGE] };
 async function scene(mode, task, options = {}) {
   let outcome = null;
-  await withClock(DAY, () => fixture(async (fx) => {
+  await withFixedRandom(() => withClock(DAY, () => fixture(async (fx) => {
     resetIsolate();
     Object.assign(fx.env, { KAKAO_SKILL_SECRET: SECRET, KAKAO_LOGIN_ENABLED: "1", KAKAO_REST_API_KEY: "qa-rest-api-key", PUBLIC_BASE_URL: BASE, KAKAO_REDIRECT_URI: `${BASE}/auth/kakao/callback`, KAKAO_ACCOUNT_LINK_ENABLED: "1", ...(mode === "끔" ? {} : { AB_IDENTITY_LINKS_LOOKUP: "rpc" }) });
-    if (mode === "함수 없음") fx.db.__missing_rpcs = [LOOKUP, CHANGE];
+    if (GONE[mode]) fx.db.__missing_rpcs = GONE[mode];
     fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== LINKS_KEY);
     if (options.links !== null) fx.db.accountbook_settings.push({ key: LINKS_KEY, value: JSON.stringify({ ...FILLER, ...(options.links || {}) }) });
     options.prepare?.(fx);
     const untrace = tracer(fx);
     try { outcome = { steps: await task(fx), links: linksOf(fx), trace: { ...fx.trace }, fillers: Object.keys(JSON.parse(settingValue(fx, LINKS_KEY) || "{}")).filter((key) => key.startsWith("skill_identity:filler")).length, transactions: fx.db.transactions.length, users: fx.db.users.length }; }
     finally { untrace(); resetIsolate(); }
-  }));
+  })));
   return outcome;
 }
 async function compare(name, task, options = {}) {
@@ -400,13 +490,14 @@ async function compare(name, task, options = {}) {
     const off = await scene("끔", task, options);
     const on = await scene("켬", task, options);
     const missing = await scene("함수 없음", task, options);
+    const refused = await scene("쓰기만 거절", task, options);
     options.look?.(off);
     ok(off.steps.length > 0 && off.trace.fullReads > 0 && off.trace.lookups === 0 && off.trace.changes === 0, `4부 ${name} · 끔: 앞 판처럼 표 전체를 읽는다 (읽기 ${off.trace.fullReads}·쓰기 ${off.trace.fullWrites})`);
-    for (const [mode, other] of [["켬", on], ["함수 없음", missing]]) {
+    for (const [mode, other] of [["켬", on], ["함수 없음", missing], ["쓰기만 거절", refused]]) {
       off.steps.forEach((step, index) => {
         const same = other.steps[index] || {};
         eq([same.status, same.location, same.session, same.text], [step.status, step.location, step.session, step.text], `4부 ${name} · ${mode} · ${index + 1}번째(${step.label}): 답이 같다`);
-        if (step.html !== undefined) ok(maskHtml(same.html || "") === maskHtml(step.html), `4부 ${name} · ${mode} · ${index + 1}번째(${step.label}): 화면이 같다`);
+        for (const [what, key] of [["화면", "html"], ["답 전체(단추·카드까지)", "body"]]) if (step[key] !== undefined) ok(same[key] === step[key], `4부 ${name} · ${mode} · ${index + 1}번째(${step.label}): ${what}가 글자까지 같다`);
       });
       eq([other.links, other.transactions, other.users], [off.links, off.transactions, off.users], `4부 ${name} · ${mode}: 남은 별칭·기록 수·사용자 수가 같다`);
       ok(options.links === null || other.fillers === 1500, `4부 ${name} · ${mode}: 다른 사람의 별칭 1,500개가 그대로다 (${other.fillers})`);
@@ -415,8 +506,11 @@ async function compare(name, task, options = {}) {
     ok(on.trace.fullReads === 0 && on.trace.fullWrites === 0, `4부 ${name} · 켬: 표 전체를 읽지도 쓰지도 않는다 (${on.trace.fullReads}·${on.trace.fullWrites})`);
     eq([on.trace.lookups, on.trace.changes], [off.trace.fullReads, off.trace.fullWrites], `4부 ${name} · 켬: 표 전체 읽기·쓰기 자리마다 함수 하나`);
     ok(on.trace.lookups === 0 || on.trace.answerBytes < 1500, `4부 ${name} · 켬: 받은 답이 작다 (가장 큰 답 ${on.trace.answerBytes}자, 표 전체는 ${JSON.stringify(FILLER).length}자)`);
-    const extra = missing.trace.calls - off.trace.calls;
-    ok(extra === 1 && missing.trace.lookups === 1, `4부 ${name} · 함수 없음: 처음 한 번만 더 부른다 (${extra})`);
+    ok([on, missing, refused].every((result) => result.trace.inAddress === 0), `4부 ${name}: 별칭을 주소에 적지 않는다`);
+    const extra = (result) => result.trace.calls - off.trace.calls;
+    ok(extra(missing) === 1 && missing.trace.lookups === 1, `4부 ${name} · 함수 없음: 처음 한 번만 더 부른다 (${extra(missing)})`);
+    // 쓰기 함수만 거절되면 그 저장 한 번이 표 전체 읽기·쓰기로 이어져 호출이 둘 늘고, 그 뒤 10분은 앞 판과 같다.
+    ok(extra(refused) === (off.trace.fullWrites ? 2 : 0) && refused.trace.changes === (off.trace.fullWrites ? 1 : 0), `4부 ${name} · 쓰기만 거절: 저장 한 번만 두 번 더 부른다 (${extra(refused)})`);
   });
 }
 const sessionOf = (cookies = []) => decodeURIComponent((cookies.find((line) => line.startsWith("ab_user=") && !/Max-Age=0/i.test(line)) || "ab_user=").split(";")[0].slice("ab_user=".length)).split("|")[0];
@@ -509,7 +603,7 @@ for (const [who, links] of [["별칭 없음", {}], ["로그인 이름 별칭", {
     look: (off) => {
       ok(off.steps.slice(0, 4).every((s) => s.status === 200), `4부 웹 화면(${who}): 화면 넷이 열린다 (${off.steps.map((s) => s.status).join(" ")})`);
       const account = off.steps[0].html;
-      accountPages.set(who, maskHtml(account));
+      accountPages.set(who, account);
       eq(account.includes('action="/my/room-reauth/start"'), who === "채팅 별칭", `4부 웹 화면(${who}): ‘카카오톡에서 본인 확인’ 은 채팅 별칭이 있을 때만`);
       ok(off.steps[5].status >= 300 && /err=/.test(off.steps[5].location), `4부 웹 화면(${who}): 본인 확인 없이는 지우지 않는다 (${off.steps[5].location.slice(0, 120)})`);
     } });
@@ -538,30 +632,112 @@ await compare("방 단추(별칭으로 찾기)", async (fx) => {
   // 별칭으로 웹 계정에 이어진 구성원은 그 방 가계부 주소로 보내되 세션은 주지 않는다(V22.9.105 R-6). 모르는 사람은 보통 첫 화면이다.
   look: (off) => eq(off.steps.slice(1).map((s) => [!!s.session, s.location.includes("이 방")]), [[false, true], [true, true], [false, false]], "4부 방 단추: 별칭으로 이어진 구성원은 그 방 가계부로 가고 모르는 사람은 가지 않는다") });
 
-// 5부: 켠 채로, 잠금 안의 읽기와 저장 사이에 표가 바뀐다.
-await part("5부 겨루기", async () => {
-  const race = async (change, times = 1) => {
-    let done = 0;
-    return scene("켬", async (fx) => {
-      fx.db.__before_rpc = (name) => {
-        if (name !== CHANGE || done >= times) return;
-        done += 1;
-        const row = fx.db.accountbook_settings.find((item) => item.key === LINKS_KEY);
-        row.value = JSON.stringify({ ...JSON.parse(row.value), ...change(fx) });
-      };
-      const first = await say(fx, "점심 6000원", { user: KEYS.a, properties: { appUserId: "901175009" } });
-      const own = String(fx.db.users.find((row) => row.kakao_user_key === KEYS.a)?.id || "");
-      return [step("첫 기록", { ...first, own })];
+// 5부: 켠 채로, 잠금 안의 읽기와 저장 사이에 표·잠금·주인이 바뀐다(쓰기 함수가 닿기 바로 전에 바꾼다).
+const putLinks = (fx, extra) => { const row = fx.db.accountbook_settings.find((item) => item.key === LINKS_KEY); row.value = JSON.stringify({ ...JSON.parse(row.value), ...extra }); };
+const linkTo = (userId, provider = "skill") => ({ user_id: userId, provider, linked_at: "2026-12-17T03:00:00.000Z" });
+const onFirstChange = (fx, during) => { let done = false; fx.db.__before_rpc = (name) => { if (name !== CHANGE || done) return; done = true; during(fx); }; };
+const ownId = (fx, key) => String(fx.db.users.find((row) => row.kakao_user_key === key)?.id || "");
+const sentChanges = (fx) => fx.db.__rpc_calls.filter((call) => call.name === CHANGE).map((call) => Object.keys(call.data.p_set).map((key) => key.split(":")[0]).sort());
+const lockRow = (fx) => fx.db.accountbook_operation_locks.find((row) => row.operation_key === LOCK_KEY);
+const lockHeld = (fx) => Date.parse(lockRow(fx)?.locked_until || 0) > Date.now();
+await part("5부 겨루기 · 단톡방 첫 기록", async () => {
+  const alias = "kakao_login:901175009", self = `skill_identity:${KEYS.a}`;
+  const race = (during, after = null) => scene("켬", async (fx) => {
+    onFirstChange(fx, during);
+    const state = (result) => step("말", { ...result, own: ownId(fx, KEYS.a), sent: sentChanges(fx), held: lockHeld(fx), links: linksOf(fx) });
+    const steps = [state(await say(fx, "점심 6000원", { user: KEYS.a, properties: { appUserId: "901175009" } }))];
+    if (after) { after(fx); steps.push(state(await say(fx, "커피 2000원", { user: KEYS.a, properties: { appUserId: "901175009" } }))); }
+    return steps;
+  });
+  const both = ["kakao_login", "skill_identity"];
+  const stranger = await race((fx) => putLinks(fx, { "skill_identity:stranger-v229175": linkTo("user-wifi") }));
+  eq([stranger.steps[0].sent, stranger.links[alias]?.user_id, stranger.links[self]?.user_id, stranger.links["skill_identity:stranger-v229175"]?.user_id], [[both], stranger.steps[0].own, stranger.steps[0].own, "user-wifi"], "5부 다른 별칭이 그 사이 늘어남: 한 번에 저장되고 둘 다 남는다");
+  const taken = await race((fx) => putLinks(fx, { [alias]: linkTo("user-wifi", "kakao_login") }));
+  eq([taken.steps[0].sent, taken.links[alias]?.user_id, taken.links[self]?.user_id], [[both, ["skill_identity"]], "user-wifi", taken.steps[0].own], "5부 같은 별칭을 그 사이 다른 사람이 가짐: 다시 읽어 그 별칭은 두고 제 채팅 별칭만 잇는다");
+  const mine = await race((fx) => putLinks(fx, { [alias]: linkTo(ownId(fx, KEYS.a)) }));
+  eq([mine.steps[0].sent, mine.links[alias]?.user_id, mine.links[self]?.user_id], [[both, ["skill_identity"]], mine.steps[0].own, mine.steps[0].own], "5부 같은 별칭을 그 사이 같은 사람이 이음: 나머지만 잇는다");
+  const late = await race((fx) => { lockRow(fx).locked_until = "2020-01-01T00:00:00.000Z"; });
+  eq([late.steps[0].sent, late.links[alias]?.user_id, late.links[self]?.user_id], [[both, both], late.steps[0].own, late.steps[0].own], "5부 쓰기가 닿기 전에 잠금 시한이 지남: 잠금을 다시 잡고 잇는다");
+  const lost = await race((fx) => Object.assign(lockRow(fx), { owner: "settings-rmw:next", locked_until: "2999-01-01T00:00:00.000Z" }), (fx) => { lockRow(fx).locked_until = "2020-01-01T00:00:00.000Z"; });
+  eq([lost.steps[0].sent, lost.steps[0].links], [[both], {}], "5부 다른 요청이 잠금을 넘겨받음: 늦은 쓰기는 들어가지 않고, 그 잠금이 풀리기 전에는 다시 쓰지도 않는다");
+  // 단톡방의 채팅 별칭은 사용자 행의 키와 같은 말이라(그 키로 바로 찾는다) 다음 말은 앞 판처럼 앱 별칭만 잇는다.
+  eq([lost.steps[1].sent, lost.links[alias]?.user_id, lost.steps[1].own], [[both, ["kakao_login"]], lost.steps[0].own, lost.steps[0].own], "5부 다른 요청이 잠금을 넘겨받음: 다음 말이 앱 별칭을 잇고, 사람은 그대로다");
+  for (const [label, result] of Object.entries({ "다른 별칭": stranger, "다른 사람": taken, "같은 사람": mine, "시한 지남": late, "넘겨받음": lost })) {
+    ok(result.steps.every((s) => s.text.includes("저장했어요") && s.own), `5부 ${label}: 기록은 저장된다`);
+    eq([result.fillers, result.trace.fullReads, result.trace.fullWrites, result.transactions - stranger.transactions], [1500, 0, 0, result.steps.length - 1], `5부 ${label}: 남의 별칭은 그대로이고, 표 전체를 읽거나 쓰지 않고, 기록은 말마다 하나다`);
+    ok(!result.steps.at(-1).held, `5부 ${label}: 끝나면 잠금이 풀려 있다`);
+  }
+});
+
+// 호출 한도(요청 하나에 50)에 닿는 1:1 첫 말: 첫 말에서 잇지 못한 별칭은 다음 말이 잇고, 그동안 새 사람이 생기지 않는다.
+await part("5부 한도에 닿는 1:1 첫 말", async () => {
+  const mineOf = [`skill_identity:${KEYS.dm}`, "plusfriend_identity:pf-v229175-1"], login = "kakao_login:901175003";
+  for (const [label, mode, during, first, reply] of [
+    ["쓰기만 거절", "쓰기만 거절", null, true],
+    ["겹침", "켬", (fx) => putLinks(fx, { [login]: linkTo("user-wifi", "kakao_login") }), false],
+    ["쓰기의 답을 못 받음(저장 안 됨)", "켬", null, false, () => failure(503)],
+    ["쓰기의 답을 못 받음(저장은 됨)", "켬", null, true, async (forward) => { await forward(); return failure(503); }],
+  ]) {
+    const result = await scene(mode, async (fx) => {
+      const people = fx.db.users.length, records = fx.db.transactions.length, known = new Set(fx.db.transactions.map((row) => row.id));
+      if (during) onFirstChange(fx, during);
+      let lost = 0;
+      const restore = reply ? intercept(({ url, forward }) => (url.pathname.endsWith(`/rpc/${CHANGE}`) && !lost ? (lost += 1, reply(forward)) : null)) : () => {};
+      const steps = [];
+      for (const text of ["점심 9000원", "커피 4000원"]) {
+        const said = await say(fx, text, { user: KEYS.dm, room: "", properties: { plusfriendUserKey: "pf-v229175-1", appUserId: "901175003" } });
+        steps.push(step(text, { ...said, links: linksOf(fx), held: lockHeld(fx) }));
+      }
+      restore();
+      const own = ownId(fx, KEYS.dm), added = fx.db.transactions.filter((row) => !known.has(row.id));
+      return [...steps, { own, people: fx.db.users.length - people, records: fx.db.transactions.length - records, owners: [...new Set(added.map((row) => String(row.user_id || row.created_by || "")))] }];
     });
+    const [one, two, end] = result.steps;
+    ok(one.text.includes("저장했어요") && two.text.includes("저장했어요") && one.total <= 50, `5부 1:1 첫 말 · ${label}: 두 말 모두 저장되고 한도를 넘지 않는다 (${one.total}·${two.total})`);
+    eq([end.people, end.records, end.owners], [1, 2, [end.own]], `5부 1:1 첫 말 · ${label}: 사람은 하나만 생기고 두 기록 모두 그 사람의 것이다`);
+    eq(mineOf.map((key) => one.links[key]?.user_id || ""), first ? [end.own, end.own] : ["", ""], `5부 1:1 첫 말 · ${label}: 첫 말 뒤`);
+    eq([...mineOf.map((key) => two.links[key]?.user_id || ""), two.held], [end.own, end.own, false], `5부 1:1 첫 말 · ${label}: 다음 말 뒤에는 모두 이어져 있다`);
+    if (label === "겹침") eq(two.links[login]?.user_id, "user-wifi", "5부 1:1 첫 말 · 겹침: 그 사이 다른 사람이 가진 앱 별칭은 옮기지 않는다");
+  }
+});
+
+// 답 앞에서 잇는 길: 겹치면 잠금 앞에서 한 확인(주인·통합 상태)도 버리고 처음 받은 별칭부터 다시 본다. 겹침 없이 같은 일이 먼저 있었을 때와 답이 같다.
+await part("5부 겹친 뒤 다시 판단", async () => {
+  const self = "skill_identity:race-v229175", login = "kakao_login:901175011";
+  const strong = (userId) => ({ provider: "kakao", provider_subject: "901175011", user_id: userId });
+  const merge = (fx) => {
+    Object.assign(fx.db.users.find((row) => row.id === "user-bin"), { kakao_user_key: "merged:user-wifi" });
+    fx.db.accountbook_settings.push({ key: "identity_merge_redirect:user-bin", value: JSON.stringify({ secondary_user_id: "user-bin", primary_user_id: "user-wifi" }) });
   };
-  const alias = "kakao_login:901175009";
-  const stranger = await race(() => ({ "skill_identity:stranger-v229175": { user_id: "user-wifi", provider: "skill", linked_at: "t" } }));
-  ok(stranger.steps[0].text.includes("저장했어요") && stranger.links["skill_identity:stranger-v229175"]?.user_id === "user-wifi" && stranger.links[alias]?.user_id === stranger.steps[0].own && stranger.fillers === 1500, "5부 다른 별칭이 그 사이 늘어남: 둘 다 남는다");
-  const taken = await race(() => ({ [alias]: { user_id: "user-wifi", provider: "kakao_login", linked_at: "t" } }));
-  ok(taken.steps[0].text.includes("저장했어요") && taken.links[alias]?.user_id === "user-wifi" && taken.trace.lookups >= 2, `5부 같은 별칭을 그 사이 다른 사람이 가짐: 다시 읽고 옮기지 않는다 (읽기 ${taken.trace.lookups})`);
-  const mine = await race((fx) => ({ [alias]: { user_id: String(fx.db.users.find((row) => row.kakao_user_key === KEYS.a)?.id || ""), provider: "skill", linked_at: "t" } }));
-  ok(mine.links[alias]?.user_id === mine.steps[0].own && mine.fillers === 1500, "5부 같은 별칭을 그 사이 같은 사람이 이음: 그대로 끝난다");
-  ok([stranger, taken, mine].every((result) => result.trace.fullReads === 0 && result.trace.fullWrites === 0), "5부 겨루는 동안에도 표 전체를 읽고 쓰지 않는다");
+  const run = (event, { prepare, paused = false, before = false } = {}) => scene("켬", async (fx) => {
+    const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map() };
+    let restore = () => {};
+    if (before) event(fx);
+    else if (!paused) onFirstChange(fx, event);
+    else {
+      // 잠금 안의 읽기가 답한 뒤, 이 인스턴스의 다른 요청이 함수를 멈추고 그 사이 표도 바뀐다.
+      let reads = 0;
+      restore = intercept(async ({ url, forward }) => { if (!url.pathname.endsWith(`/rpc/${LOOKUP}`)) return null; const answer = await forward(); reads += 1; if (reads === 2) { event(fx); globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil = Date.now() + 60 * 1000; } return answer; });
+    }
+    try {
+      const changed = await persistIdentityAliases(env, [self, login], "user-bin", "skill", { trustedKakaoCaller: true });
+      return [{ changed, sent: sentChanges(fx).length, held: lockHeld(fx) }];
+    } finally { restore(); }
+  }, { prepare });
+  for (const [label, event, options, want] of [
+    ["앱 별칭의 주인이 생김", (fx) => { fx.db.accountbook_user_identities.push(strong("user-wifi")); putLinks(fx, { [self]: linkTo("user-bin") }); }, {}, ["user-bin", ""]],
+    ["앱 별칭의 주인이 이 사람이 됨", (fx) => { fx.db.accountbook_user_identities.find((row) => row.provider_subject === "901175011").user_id = "user-bin"; putLinks(fx, { [self]: linkTo("user-bin") }); }, { prepare: (fx) => fx.db.accountbook_user_identities.push(strong("user-wifi")) }, ["user-bin", "user-bin"]],
+    ["이 사람이 다른 계정에 통합됨", (fx) => { merge(fx); putLinks(fx, { [self]: linkTo("user-wifi") }); }, {}, ["user-wifi", "user-wifi"]],
+  ]) {
+    const first = await run(event, { ...options, before: true });
+    eq([first.links[self]?.user_id || "", first.links[login]?.user_id || ""], want, `5부 ${label}: 먼저 있었을 때의 답`);
+    for (const paused of [false, true]) {
+      const raced = await run(event, { ...options, paused });
+      const how = paused ? "함수를 멈춘 채 겹침" : "겹침";
+      eq([raced.links[self]?.user_id || "", raced.links[login]?.user_id || "", raced.fillers], [...want, 1500], `5부 ${label} · ${how}: 다시 판단한 답이 같다`);
+      eq([raced.steps[0].held, raced.steps[0].sent > 0], [false, !paused], `5부 ${label} · ${how}: 장면이 뜻대로 돌고 잠금이 풀려 있다`);
+    }
+  }
 });
 
 await part("6부 SQL 과 앱의 짝", async () => {
@@ -576,23 +752,31 @@ await part("6부 SQL 과 앱의 짝", async () => {
     ok(body.includes("NOTIFY pgrst, 'reload schema';"), `6부 ${name} SQL: 함수 목록을 다시 읽게 한다`);
   }
   const code = apply.replace(/^\s*--.*$/gm, "");
-  const signature = { [LOOKUP]: "text[], text, text", [CHANGE]: "jsonb, jsonb" };
+  const signature = { [LOOKUP]: "text[], text, text", [CHANGE]: "jsonb, jsonb, text" };
   for (const [name, args] of Object.entries(signature)) {
-    ok(source.includes(`/rest/v1/rpc/${name}`) && new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\(`).test(code), `6부 ${name}: 앱이 부르는 이름 = SQL 이 만드는 이름`);
+    ok((source.includes(`"/rest/v1/rpc/${name}"`) || (source.includes(`const path = "${name}";`) && source.includes("`/rest/v1/rpc/${path}`"))) && code.includes(`CREATE FUNCTION public.${name}(`), `6부 ${name}: 앱이 부르는 이름 = SQL 이 만드는 이름`);
     const call = `public.${name}(${args})`;
     ok(code.includes(`REVOKE ALL ON FUNCTION ${call} FROM PUBLIC;`) && code.includes(`REVOKE ALL ON FUNCTION ${call} FROM anon, authenticated;`) && code.includes(`GRANT EXECUTE ON FUNCTION ${call} TO service_role;`), `6부 ${name}: service_role 만 부를 수 있다`);
     ok(rollback.includes(`DROP FUNCTION IF EXISTS ${call};`), `6부 ${name}: 되돌리기가 그 함수를 지운다`);
   }
-  eq((code.match(/CREATE OR REPLACE FUNCTION/g) || []).length, 2, "6부 적용 SQL 은 함수 둘만 만든다");
+  eq([(code.match(/\bCREATE\b/g) || []).length, (code.match(/\bCREATE FUNCTION public\./g) || []).length, /\bOR REPLACE\b|\bDROP\b|\bALTER\b/.test(code)], [2, 2, false], "6부 적용 SQL 은 함수 둘만 새로 만든다(있는 것을 바꾸거나 지우지 않는다)");
+  // 모형과 견준 시험(저장소 밖의 PGlite 시험)이 본 바로 그 SQL 인가. SQL 을 고치면 그 시험을 다시 돌리고 이 값을 그 시험이 찍은 값으로 바꾼다.
+  eq(createHash("sha256").update(code.replace(/\s+/g, " ").trim()).digest("hex"), "2923e98a6d85d37ec535d054d3f7020851daa4ba7668c3c7974d46572862d609", "6부 적용 SQL(주석을 뺀 글)이 시험한 그대로다");
   ok((code.match(/SECURITY INVOKER/g) || []).length === 2 && !/SECURITY DEFINER/.test(code) && (code.match(/SET search_path TO 'pg_catalog', 'pg_temp'/g) || []).length === 2, "6부 두 함수 모두 부른 쪽 권한이고 찾는 길이 고정이다");
   const lookupBody = code.slice(code.indexOf(`FUNCTION public.${LOOKUP}`), code.indexOf("$lookup$;")), changeBody = code.slice(code.indexOf(`FUNCTION public.${CHANGE}`), code.indexOf("$change$;"));
   ok(/\bSTABLE\b/.test(lookupBody) && !/\b(?:INSERT|UPDATE|DELETE)\b/.test(lookupBody), "6부 읽기 함수는 STABLE 이고 쓰지 않는다");
   ok(/\bVOLATILE\b/.test(changeBody) && changeBody.includes("FOR UPDATE") && !/\bDELETE\b/.test(changeBody) && (changeBody.match(/'user_identity_links'/g) || []).length === 3 && (changeBody.match(/UPDATE public\.|INSERT INTO public\./g) || []).length === 2, "6부 쓰기 함수는 그 줄만 잠그고 쓰며 지우지 않는다");
+  // 쓰기 함수가 보는 잠금 = 앱이 잡는 잠금(runtime/leases.js)·모형의 잠금. 잠금을 본 다음에 표를 잡는다.
+  ok(LOCK_KEY === `settings-rmw:${LINKS_KEY}` && read("src/modules/runtime/leases.js").includes(`withSettingsRmwLease(env, "${LOCK_KEY}", task)`) && changeBody.includes(`l.operation_key = '${LOCK_KEY}' AND l.owner = p_lock_owner AND l.locked_until > clock_timestamp()`), "6부 잠금 이름이 앱과 같고, 주인과 시한을 본다");
+  ok(changeBody.indexOf("FOR SHARE") > 0 && changeBody.indexOf("FOR SHARE") < changeBody.indexOf("'identity_links_lock_lost'") && changeBody.indexOf("'identity_links_lock_lost'") < changeBody.indexOf("FOR UPDATE"), "6부 잠금 줄을 먼저 잡고 본 뒤에 표를 잡는다");
+  // 별칭은 본문으로 묻는다. 저장소 요청을 보내는 곳(data/supabase-client.js)은 바로 그 주소만 조회로 다룬다.
+  const client = read("src/modules/data/supabase-client.js");
+  ok(source.includes(`"/rest/v1/rpc/${LOOKUP}", { method: "POST", body:`) && client.includes(`const READ_ONLY_RPC_PATH_V229175 = "/rest/v1/rpc/${LOOKUP}";`) && client.includes('(method === "POST" && path === READ_ONLY_RPC_PATH_V229175)'), "6부 조회로 다루는 주소 = 앱이 읽기 함수를 부르는 주소");
   const limit = Number((source.match(/IDENTITY_LINKS_RPC_MAX_KEYS_V229175 = (\d+);/) || [])[1]);
   const limits = [/cardinality\(p_keys\) > (\d+)\b/.exec(lookupBody)?.[1], /NOT BETWEEN 1 AND (\d+)\b/.exec(changeBody)?.[1]].map(Number);
   eq([limit, ...limits], [50, 50, 50], "6부 별칭 수 한도가 앱과 같다");
   ok(source.includes('new Set(["local_web:"])') && lookupBody.includes("p_prefix <> 'local_web:'"), "6부 접두사 목록이 앱과 같다");
-  ok(source.includes("migrations/V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql") && changeBody.includes("'identity_links_changed'") && source.includes("identity_links_changed"), "6부 앱이 가리키는 SQL 파일과 ‘그 사이 바뀜’ 이름이 맞다");
+  ok(source.includes("migrations/V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql") && ["changed", "lock_lost"].every((name) => changeBody.includes(`'identity_links_${name}'`)) && source.includes("/^identity_links_(?:changed|lock_lost)$/"), "6부 앱이 가리키는 SQL 파일과 ‘그 사이 바뀜’·‘잠금을 잃음’ 이름이 맞다");
   // 표 전체를 읽거나 쓰는 자리: 늘면 전송량이 다시 는다. 계정 통합(관리자·본인 잇기)과 다른 카카오 로그인 확인만 남겼다.
   const sites = { reads: [], writes: [], loaders: [], wholeLoaders: [] };
   const walk = (dir) => { for (const item of readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true })) { const path = `${dir}/${item.name}`; if (item.isDirectory()) walk(path); else if (item.name.endsWith(".js") && item.name !== "historical-runtime-assets.js") {

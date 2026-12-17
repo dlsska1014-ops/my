@@ -834,7 +834,8 @@ const OPS_DB_RAISE_NAMES_V229148 = new Set([
   "asset_name_invalid", "asset_not_found", "asset_sensitive_or_invalid", "asset_snapshot_month_invalid", "asset_storage_invalid",
   "asset_text_too_long", "bulk_household_scope_mismatch", "expected_row_required", "household_import_pending", "household_leave_not_applied",
   "household_membership_not_found", "household_not_found", "household_owner_cannot_leave", "household_purge_scope_too_large",
-  "identity_links_change_invalid", "identity_links_changed", "identity_links_invalid_shape", "identity_links_selector_invalid",
+  "identity_links_change_failed", "identity_links_change_invalid", "identity_links_changed", "identity_links_invalid_shape",
+  "identity_links_lock_lost", "identity_links_selector_invalid",
   "import_contract_upgrade_required", "import_household_scope_mismatch", "import_pending_identity_changed", "import_pending_rows_exist",
   "import_pending_rows_missing", "import_pending_unresolved", "import_source_not_pending", "import_source_scope_changed",
   "import_source_scope_invalid", "import_source_state_changed", "import_source_state_invalid", "import_spender_not_member",
@@ -849,8 +850,9 @@ const OPS_DB_RAISE_NAMES_V229148 = new Set([
   "refund_links_prerequisite_table_missing", "rows_must_be_array", "same_user", "secondary_user_not_found", "spender_not_household_member",
   "too_many_budget_rows", "transaction_not_found", "user_not_found", "v229119_review_only_drop_kakao_request_unique_approval_required",
   "v229119_transactions_table_missing", "v229148_review_only_db_advisor_grants_already_applied_2026_11_27", "v229148_trigger_probe_failed",
+  "v229175_functions_already_exist", "v229175_identity_links_invalid_entry",
   "v229175_review_only_identity_links_rpc_approval_required", "v229175_review_only_identity_links_rpc_rollback_approval_required",
-  "v229175_settings_table_changed",
+  "v229175_tables_changed",
   "v22959r2_post_contract_changed", "v22959r2_pre_contract_changed", "v22959r2_rollback_post_contract_changed",
   "v22959r2_rollback_pre_contract_changed", "v22979_review_only_refund_links_approval_required",
   "v22979_review_only_refund_links_rollback_approval_required", "v22982_review_only_usage_summary_approval_required",
@@ -35560,9 +35562,12 @@ function userIdentityLinksSettingsKey() {
 
 // V22.9.26: 전역 식별 링크 표는 읽기 실패를 빈 값으로 보지 않는다. 모든 호출부가 읽고-고쳐-쓰는
 // 길이라, 503 한 번이 다른 모든 사용자의 카카오 식별 링크를 지우고 새 사용자로 갈라 놓을 수 있었다.
+// V22.9.175(Codex 검토 P1-1): 200 이어도 답이 줄 목록이 아니거나 값 칸이 없는 줄이면 ‘별칭 없음’ 이 아니라 오류다 — 빈 값으로 보면 그 뒤의 표 전체 저장이
+// 모든 별칭을 지운다. 줄이 없는 것(빈 목록)만 빈 값이다.
 async function fetchUserIdentityLinks(env) {
-  const value = await getSettingValueStrict(env, userIdentityLinksSettingsKey());
-  return parseStrictSettingsObject(value, "user_identity_links");
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(userIdentityLinksSettingsKey())}&select=value&limit=1`, { method: "GET" });
+  if (!Array.isArray(rows) || (rows.length && !Object.prototype.hasOwnProperty.call(safeObject(rows[0]), "value"))) throw settingsDataError("user_identity_links", "invalid_shape");
+  return parseStrictSettingsObject(rows[0]?.value, "user_identity_links");
 }
 
 // V22.9.154(Codex 검토 P2 — 화면 하나가 전역 식별 링크 표를 판정마다 따로 읽음): 같은 화면의 판정들(비밀번호·카카오 로그인·카카오톡 본인 확인)이
@@ -35578,8 +35583,10 @@ function identityLinksLoaderV229154(env, userId = "") {
 // 물은 것만 받고(accountbook_identity_links_lookup_v229175), 잠금 안의 저장도 바뀐 별칭만 보낸다(accountbook_identity_links_change_v229175). 저장하는 자리와 꼴은 그대로라
 // 변수를 빼거나 앞 판으로 되돌려도 같은 표를 읽고 쓴다.
 //  - 변수가 없으면 요청·답·저장이 앞 판과 같다(표 전체).
-//  - 이 함수들은 일을 줄이는 데만 쓴다. 저장소가 함수 호출을 거절하면(함수 없음·권한·모양 등 — 응답이 온 실패) 표 전체를 읽고, 그 인스턴스는 10분 동안
-//    함수를 다시 부르지 않는다. 응답이 없는 실패(시한·연결)와 표 전체 읽기의 실패는 앞 판처럼 오류로 올린다 — 빈 값으로 보지 않는다(V22.9.26).
+//  - 이 함수들은 일을 줄이는 데만 쓴다. 저장소가 함수 호출을 거절하거나(함수 없음·권한 등 — 응답이 온 실패) 답의 모양이 다르면 표 전체를 읽고, 그 인스턴스는
+//    10분 동안 함수를 다시 부르지 않는다(그 한 번은 호출이 하나 늘어난다). 응답이 없는 실패(시한·연결)와 표 전체 읽기의 실패는 앞 판처럼 오류로 올린다 —
+//    빈 값으로 보지 않는다(V22.9.26).
+//  - 별칭은 주소가 아니라 본문에 적는다(주소는 저장소의 요청 기록에 남는다). 읽기 함수는 POST 로 부르지만 data/supabase-client.js 가 조회로 다룬다.
 const IDENTITY_LINKS_RPC_V229175 = globalThis.__AB_IDENTITY_LINKS_RPC_V229175 || (globalThis.__AB_IDENTITY_LINKS_RPC_V229175 = { pausedUntil: 0 });
 const IDENTITY_LINKS_RPC_PAUSE_MS_V229175 = 10 * 60 * 1000;
 const IDENTITY_LINKS_RPC_MAX_KEYS_V229175 = 50;
@@ -35594,24 +35601,30 @@ function pauseIdentityLinksRpcV229175(path, err) {
   rememberOpsEvent({ kind: "identity_links_rpc_unavailable", severity: "warn", path, method: "", detail: safeError(err) });
 }
 
-// 물은 것: { keys } 별칭들 · { userId } 그 사용자에게 이어진 별칭 · { prefix } 그 말로 시작하는 별칭. 함수로 물을 수 없는 것이면 빈 글이다.
-function identityLinksLookupQueryV229175({ keys = null, userId = "", prefix = "" } = {}) {
-  if (keys) {
-    if (!keys.length || keys.length > IDENTITY_LINKS_RPC_MAX_KEYS_V229175) return "";
-    return `p_keys=${encodeURIComponent(`{${keys.map((key) => `"${key.replace(/[\\"]/g, (ch) => `\\${ch}`)}"`).join(",")}}`)}`;
-  }
-  if (userId) return `p_user_id=${encodeURIComponent(userId)}`;
-  return IDENTITY_LINKS_RPC_PREFIXES_V229175.has(prefix) ? `p_prefix=${encodeURIComponent(prefix)}` : "";
+// 물은 것: { keys } 별칭들 · { userId } 그 사용자에게 이어진 별칭 · { prefix } 그 말로 시작하는 별칭. 함수로 물을 수 없는 것이면 null(표 전체를 읽는다).
+// 저장소의 글 칸이 받지 못하는 글자(NUL·짝이 없는 서로게이트 — 이모지 가운데에서 잘린 열쇠)가 든 별칭도 그렇다.
+function identityLinksLookupBodyV229175({ keys = null, userId = "", prefix = "" } = {}) {
+  if (keys) return keys.length && keys.length <= IDENTITY_LINKS_RPC_MAX_KEYS_V229175 && !keys.some((key) => /[\u0000\uD800-\uDFFF]/u.test(key)) ? { p_keys: keys } : null;
+  if (userId) return { p_user_id: userId };
+  return IDENTITY_LINKS_RPC_PREFIXES_V229175.has(prefix) ? { p_prefix: prefix } : null;
+}
+
+// 읽기 함수의 답 {links: {별칭: 값}} 에서 links. 그 꼴이 아니거나 묻지 않은 것이 섞였으면 null — 모양이 다른 200 을 ‘별칭 없음’ 으로 읽으면 이미 있는
+// 사람을 새 사람으로 만든다(Codex 검토 P1-2).
+function identityLinksAnswerV229175(answer, { keys = null, userId = "", prefix = "" } = {}) {
+  const links = answer && typeof answer === "object" && !Array.isArray(answer) ? answer.links : null;
+  if (!links || typeof links !== "object" || Array.isArray(links)) return null;
+  const asked = ([key, entry]) => (keys ? keys.includes(key) : userId ? String(safeObject(entry).user_id || "") === userId : key.startsWith(prefix));
+  return Object.entries(links).every(asked) ? links : null;
 }
 
 // 돌려주는 값의 partial 이 true 면 물은 것만 담긴 값이다 — 표 전체를 다시 쓰는 데 쓰면 안 된다(saveUserIdentityLinkChangesV229175 가 가른다).
-// GET 으로 부른다(읽기만 하는 함수): POST 는 쓰기로 세어 같은 요청의 사용자 행 기억을 지우고 카카오 요청을 ‘내용 쓰기’ 로 표시한다(data/supabase-client.js).
 async function readUserIdentityLinksV229175(env, wanted = {}) {
-  const query = identityLinksRpcEnabledV229175(env) ? identityLinksLookupQueryV229175(wanted) : "";
-  if (query) {
+  const body = identityLinksRpcEnabledV229175(env) ? identityLinksLookupBodyV229175(wanted) : null;
+  if (body) {
     try {
-      const links = await supabase(env, `/rest/v1/rpc/accountbook_identity_links_lookup_v229175?${query}`, { method: "GET" });
-      if (links && typeof links === "object" && !Array.isArray(links)) return { links, partial: true };
+      const links = identityLinksAnswerV229175(await supabase(env, "/rest/v1/rpc/accountbook_identity_links_lookup_v229175", { method: "POST", body: JSON.stringify(body) }), wanted);
+      if (links) return { links, partial: true };
       pauseIdentityLinksRpcV229175("accountbook_identity_links_lookup_v229175", new Error("identity_links_lookup_invalid_shape"));
     } catch (err) {
       if (!/^Supabase \d{3}:/.test(safeError(err))) throw err;
@@ -35649,24 +35662,39 @@ async function readUserIdentityLinksForChangeV229175(env, keys = []) {
   return readUserIdentityLinksV229175(env, { keys: cleanIdentityLinkKeysV229175(keys) });
 }
 
-// changes: Map(별칭 → { entry: 새 값, previousUserId: 읽었을 때의 사용자 번호(없었으면 빈 글) }). 잠금 안에서만 부른다.
+// 바뀐 별칭만 저장소 함수로 보낸다. 저장했으면 true, 함수를 부를 수 없어 아무것도 저장되지 않았으면(거절) false.
+//  - 함수는 전역 식별 잠금이 아직 이 요청의 것인지, 별칭마다 지금 사용자가 읽은 때와 같은지 본 뒤 그 별칭만 바꾼다. 아니면(늦게 도착했거나 그 사이 누가
+//    바꿈) 아무것도 바꾸지 않는다 — ‘잠금이 바쁨’ 으로 올려 부르는 곳이 처음부터 다시 읽고 판단하게 한다.
+//  - 결과를 모르는 실패는 그대로 올린다. 저장한 별칭 수를 답하지 않은 성공도 그렇게 본다(Codex 검토 P1-3).
+async function sendIdentityLinkChangesV229175(env, changes, lockOwner) {
+  const path = "accountbook_identity_links_change_v229175";
+  const body = { p_set: Object.create(null), p_expected: Object.create(null), p_lock_owner: lockOwner };
+  for (const [key, change] of changes) { body.p_set[key] = change.entry; body.p_expected[key] = change.previousUserId; }
+  let answer;
+  try { answer = await supabase(env, `/rest/v1/rpc/${path}`, { method: "POST", body: JSON.stringify(body) }); }
+  catch (err) {
+    const reason = supabaseErrorBodyV229156(err);
+    if (reason?.code === "P0001" && /^identity_links_(?:changed|lock_lost)$/.test(reason.message)) throw new Error(`settings_rmw_busy:${reason.message}`, { cause: err });
+    if (!isDefiniteStorageFailure(err)) throw err;
+    pauseIdentityLinksRpcV229175(path, err);
+    return false;
+  }
+  if (answer?.changed === changes.size) return true;
+  const unconfirmed = Object.assign(new Error("identity_links_change_unconfirmed"), { uncertain_write: true });
+  pauseIdentityLinksRpcV229175(path, unconfirmed);
+  throw unconfirmed;
+}
+
+// changes: Map(별칭 → { entry: 새 값, previousUserId: 읽었을 때의 사용자 번호(없었으면 빈 글) }). 전역 식별 잠금 안에서만 부른다 — lease·assertFresh 는
+// withGlobalIdentitySettingsRmw(runtime/leases.js)가 주는 값이다.
 //  - read.partial 이 false 면 예전처럼 읽은 표 전체에 바꿔 넣어 저장한다.
-//  - true 면 바뀐 별칭만 저장소 함수로 보낸다. 함수는 그 줄을 잠그고 별칭마다 지금 사용자가 읽은 때와 같은지 다시 본 뒤 그 별칭만 바꾼다. 다르면
-//    (잠금이 끝난 뒤 누가 바꿈 등) 아무것도 바꾸지 않고 ‘잠금이 바쁨’ 으로 올려 부르는 곳이 처음부터 다시 읽고 판단한다.
-//  - 함수를 부를 수 없으면(거절 — 아무것도 저장되지 않았다) 표 전체를 다시 읽어 같은 확인을 하고 예전처럼 저장한다. 결과를 모르는 실패는 그대로 올린다.
-async function saveUserIdentityLinkChangesV229175(env, read, changes, assertFresh = () => {}) {
+//  - true 면 바뀐 별칭만 보낸다. 그럴 수 없으면(거절됐거나 그 사이 함수를 멈춤) 표 전체를 다시 읽어 같은 확인을 하고 예전처럼 저장한다(호출이 하나나 둘 는다).
+async function saveUserIdentityLinkChangesV229175(env, read, changes, { lease, assertFresh }) {
   let links = read.links;
   if (read.partial) {
-    const body = { p_set: {}, p_expected: {} };
-    for (const [key, change] of changes) { body.p_set[key] = change.entry; body.p_expected[key] = change.previousUserId; }
-    assertFresh();
-    try {
-      await supabase(env, "/rest/v1/rpc/accountbook_identity_links_change_v229175", { method: "POST", body: JSON.stringify(body) });
-      return;
-    } catch (err) {
-      if (/\bidentity_links_changed\b/.test(safeError(err))) throw new Error("settings_rmw_busy:identity_links_changed", { cause: err });
-      if (!isDefiniteStorageFailure(err)) throw err;
-      pauseIdentityLinksRpcV229175("accountbook_identity_links_change_v229175", err);
+    if (identityLinksRpcEnabledV229175(env)) {
+      assertFresh();
+      if (await sendIdentityLinkChangesV229175(env, changes, lease.owner)) return;
     }
     links = await fetchUserIdentityLinks(env);
     for (const [key, change] of changes) if (String(safeObject(links[key]).user_id || "").trim() !== change.previousUserId) throw new Error("settings_rmw_busy:identity_links_changed");
@@ -81396,7 +81424,8 @@ async function readLockedKakaoIdentityRows(env, requestedUid, aliases, links) {
 
 async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider = "skill", options = {}) {
   const requestedUid = String(userId || "").trim();
-  let aliases = [...new Set(safeArray(aliasKeys).map((alias) => String(alias || "").trim()).filter(Boolean))];
+  const requestedAliases = [...new Set(safeArray(aliasKeys).map((alias) => String(alias || "").trim()).filter(Boolean))];
+  let aliases = requestedAliases;
   if (!requestedUid || !aliases.length) return false;
   if (env.__AB_IDENTITY_CONFIRMED && aliases.every(alias => env.__AB_IDENTITY_CONFIRMED.get(alias) === requestedUid)) return false;
   // V22.9.77 감사 B-7: 주인이 따로 있는 kakao_login 별칭(foreignKakaoLoginOwner)은 묶지 않는다.
@@ -81446,16 +81475,18 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
     }
   } catch (_) {}
   let lastBusyError = null;
+  // 답 전에 확인한 주인·통합 상태를 믿지 않고 새로 읽는가(답 뒤 일은 늘, 답 앞 일은 V22.9.175 의 겹침 뒤에만 — 아래 catch).
+  let fresh = options.afterReplyStrict === true;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await withGlobalIdentitySettingsRmw(env, async ({ assertFresh }) => {
+      return await withGlobalIdentitySettingsRmw(env, async (lock) => {
         // V22.9.175: 잠금 안에서도 이 요청의 별칭만 읽고(변수가 켜져 있을 때) 바뀐 별칭만 저장한다 — auth/identity-reauth.js saveUserIdentityLinkChangesV229175.
         // 아래에서 links 로 보는 별칭은 aliases 와 discoveredAppAlias 뿐이다(readLockedKakaoIdentityRows·foreignKakaoLoginOwner 도 같다).
         const readLinks = () => readUserIdentityLinksForChangeV229175(env, [...aliases, options.discoveredAppAlias]);
         const lockedRead = options.afterReplyStrict ? await readLinks() : null;
         const lockedLinks = lockedRead?.links || null;
         const lockedRows = lockedLinks ? await readLockedKakaoIdentityRows(env, requestedUid, aliases, lockedLinks) : null;
-        const canonicalUid = await resolveEffectiveUserId(env, requestedUid, { fresh: options.afterReplyStrict === true });
+        const canonicalUid = await resolveEffectiveUserId(env, requestedUid, { fresh });
         const canonicalUser = canonicalUid ? await fetchUserById(env, canonicalUid) : null;
         if (!canonicalUser) throw new Error("identity_alias_target_missing");
         const linksRead = lockedRead || await readLinks();
@@ -81475,7 +81506,7 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
           // 확인된 카카오 요청은 그 별칭만 건너뛰고, 그 밖의 호출은 링크 표 충돌이면 오류, 아니면 건너뛴다(위 설명).
           // Deferred work never trusts pre-response ownership or negative caches.
           const foreign = kakaoLoginIdFromAlias(key) && (existingUid || !kakaoLoginChecked.has(key))
-            ? await foreignKakaoLoginOwner(env, key, canonicalUid, links, { fresh: options.afterReplyStrict === true, lockedRows }) : null;
+            ? await foreignKakaoLoginOwner(env, key, canonicalUid, links, { fresh, lockedRows }) : null;
           if (foreign) {
             options.conflictedAliases?.add(key);
             if (!keepCurrentOnConflict && foreign.explicit) throw new Error("identity_alias_conflict");
@@ -81483,14 +81514,14 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
             continue;
           }
           if (existingUid) {
-            const existingCanonicalUid = await resolveEffectiveUserId(env, existingUid, { fresh: options.afterReplyStrict === true });
+            const existingCanonicalUid = await resolveEffectiveUserId(env, existingUid, { fresh });
             if (existingCanonicalUid && existingCanonicalUid !== canonicalUid) throw new Error("identity_alias_conflict");
           }
           if (existingUid === canonicalUid) continue;
           changes.set(key, { entry: { user_id: canonicalUid, provider, linked_at: new Date().toISOString() }, previousUserId: existingUid });
         }
         const changed = changes.size > 0;
-        if (changed) await saveUserIdentityLinkChangesV229175(env, linksRead, changes, assertFresh);
+        if (changed) await saveUserIdentityLinkChangesV229175(env, linksRead, changes, lock);
         if (env.__AB_IDENTITY_CONFIRMED) for (const alias of aliases) env.__AB_IDENTITY_CONFIRMED.set(alias, canonicalUid);
         // V22.9.164 W2: 답 뒤 일(queueKakaoSkillIdentityAliases)이 잠금 안에서 확인한 주인을 알 수 있게 남긴다 — 그 주인이 이 요청의 사용자와 같을 때만
         // 확인한 별칭을 isolate 에 기억한다(충돌로 건너뛴 별칭은 conflictedAliases 로 뺀다). 사용자를 고르거나 쓰기를 허락하는 데는 쓰지 않는다.
@@ -81500,6 +81531,9 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
     } catch (err) {
       if (isSettingsRmwBusyError(err) && attempt < 2) {
         lastBusyError = err;
+        // V22.9.175(Codex 검토 P1-4): 저장하려는 사이 식별 표가 바뀌었으면(auth/identity-reauth.js saveUserIdentityLinkChangesV229175) 앞에서 한 주인 확인도
+        // 낡았다 — 처음 받은 별칭부터 다시 보고, 주인·통합 상태를 새로 읽는다. 잠금을 못 잡은 때(앞 판부터 있던 ‘바쁨’)는 예전 그대로다.
+        if (/settings_rmw_busy:identity_links_/.test(safeError(err))) { aliases = requestedAliases; kakaoLoginChecked.clear(); env.__AB_REQUEST_USER_ROWS?.clear(); fresh = true; }
         await new Promise((resolve) => setTimeout(resolve, 12 + attempt * 11 + Math.floor(Math.random() * 7)));
         continue;
       }
@@ -81988,13 +82022,17 @@ function kakaoMarkerSettingsWriteV229122(path, body) {
   return rows.length > 0 && rows.every((row) => typeof row?.key === "string" && row.key.startsWith("kakao_"));
 }
 
+// V22.9.175(Codex 검토 P1-7): 카카오 식별 별칭을 주소(저장소의 요청 기록에 남는다)에 적지 않으려고 본문으로 묻는 읽기 전용 함수. DB 에서 STABLE 이라
+// 아무것도 바꾸지 않는다 — POST 지만 조회로 다룬다(응답이 없으면 한 번 더 보내고, 쓰기로 세거나 결과 불확실로 바꾸지 않는다).
+const READ_ONLY_RPC_PATH_V229175 = "/rest/v1/rpc/accountbook_identity_links_lookup_v229175";
+
 async function supabase(env, path, init = {}) {
   const base = String(env.SUPABASE_URL || "").replace(/\/$/, "");
   if (!base) throw new Error("SUPABASE_URL is not set");
   if (!env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY is not set");
   const { timeoutMs, rawHeadResponse = false, analysisGetResponse = false, optionalTable = "", ...fetchInit } = init;
   const method = String(fetchInit.method || "GET").toUpperCase();
-  const readOnly = ["GET", "HEAD", "OPTIONS"].includes(method);
+  const readOnly = ["GET", "HEAD", "OPTIONS"].includes(method) || (method === "POST" && path === READ_ONLY_RPC_PATH_V229175);
   if (!readOnly && !/\/rpc\/accountbook_(?:auth_attempt|claim_operation|release_operation)/.test(path)) env.__AB_REQUEST_USER_ROWS?.clear();
   if (!readOnly && /^\/rest\/v1\/accountbook_settings(?:\?|$)/.test(path)) env.__AB_KAKAO_REQUEST?.settings.clear();
   const headers = new Headers(fetchInit.headers || {});

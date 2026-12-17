@@ -44,13 +44,17 @@ function kakaoMarkerSettingsWriteV229122(path, body) {
   return rows.length > 0 && rows.every((row) => typeof row?.key === "string" && row.key.startsWith("kakao_"));
 }
 
+// V22.9.175(Codex 검토 P1-7): 카카오 식별 별칭을 주소(저장소의 요청 기록에 남는다)에 적지 않으려고 본문으로 묻는 읽기 전용 함수. DB 에서 STABLE 이라
+// 아무것도 바꾸지 않는다 — POST 지만 조회로 다룬다(응답이 없으면 한 번 더 보내고, 쓰기로 세거나 결과 불확실로 바꾸지 않는다).
+const READ_ONLY_RPC_PATH_V229175 = "/rest/v1/rpc/accountbook_identity_links_lookup_v229175";
+
 async function supabase(env, path, init = {}) {
   const base = String(env.SUPABASE_URL || "").replace(/\/$/, "");
   if (!base) throw new Error("SUPABASE_URL is not set");
   if (!env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY is not set");
   const { timeoutMs, rawHeadResponse = false, analysisGetResponse = false, optionalTable = "", ...fetchInit } = init;
   const method = String(fetchInit.method || "GET").toUpperCase();
-  const readOnly = ["GET", "HEAD", "OPTIONS"].includes(method);
+  const readOnly = ["GET", "HEAD", "OPTIONS"].includes(method) || (method === "POST" && path === READ_ONLY_RPC_PATH_V229175);
   if (!readOnly && !/\/rpc\/accountbook_(?:auth_attempt|claim_operation|release_operation)/.test(path)) env.__AB_REQUEST_USER_ROWS?.clear();
   if (!readOnly && /^\/rest\/v1\/accountbook_settings(?:\?|$)/.test(path)) env.__AB_KAKAO_REQUEST?.settings.clear();
   const headers = new Headers(fetchInit.headers || {});

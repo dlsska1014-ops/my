@@ -732,7 +732,7 @@ export async function createV2265QaFixture(options = {}) {
       }
       // V22.9.175 식별 링크 함수 둘(migrations/V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql 과 같은 판정 — validation/lib-identity-links-v229175.mjs).
       if (rpcName === IDENTITY_LINKS_LOOKUP_RPC_V229175 || rpcName === IDENTITY_LINKS_CHANGE_RPC_V229175) {
-        const answer = identityLinksRpcModel(rpcName, { method, params: url.searchParams, body: data, value: (db.accountbook_settings || []).find((row) => row.key === IDENTITY_LINKS_SETTING_KEY)?.value });
+        const answer = identityLinksRpcModel(rpcName, { method, body: data, locks: db.accountbook_operation_locks, value: (db.accountbook_settings || []).find((row) => row.key === IDENTITY_LINKS_SETTING_KEY)?.value });
         if (answer.value !== undefined) upsert(db, "accountbook_settings", { key: IDENTITY_LINKS_SETTING_KEY, value: answer.value }, ["key"], sequence);
         return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
       }

@@ -33,6 +33,7 @@ export const STAGING_MODULES = [
   ["index.js", "src/index.js"],
   ["qa-fixture.mjs", "validation/qa-fixture.mjs"],
   ["lifecycle-fixture-v22961.mjs", "validation/lifecycle-fixture-v22961.mjs"],
+  ["lib-identity-links-v229175.mjs", "validation/lib-identity-links-v229175.mjs"],
   ["demo-handler.mjs", "tools/staging/demo-handler.mjs"],
   ["demo-data.mjs", "tools/staging/demo-data.mjs"],
 ];
