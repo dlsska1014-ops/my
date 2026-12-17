@@ -24,6 +24,9 @@ import {
   isKakaoBudgetLeftAskV229159, isLinkCommand, isRecentCommand, isSettlementCommand,
   isSummaryCommand, isUndoCommand, parseGroupBindCommand, parseJoinCode,
 } from "./simple-commands.js";
+import {
+  isKakaoBulkButtonWordV229173, isKakaoSettleBulkCommandV229173, isKakaoSettleBulkOverEditV229173,
+} from "./settle-commands-v229173.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 // @build:imports-end
 
@@ -208,6 +211,9 @@ const KAKAO_FLOW_STEPS_V2254 = Object.freeze({
   household_choice: Object.freeze(["choose", "confirm_bind"]),
   budget_setup: Object.freeze(["root", "category", "category_custom", "amount", "confirm"]),
   member_alias: Object.freeze(["name"]),
+  // V22.9.173: 이 달 지출을 정산 완료로 표시할지·지출자를 한꺼번에 바꿀지 되묻는 중(kakao/settle-commands-v229173.js).
+  settle_month: Object.freeze(["confirm"]),
+  bulk_payer: Object.freeze(["confirm"]),
 });
 
 function normalizeKakaoFlowStateV2254(value = null) {
@@ -235,7 +241,7 @@ function isKakaoTopLevelCommandV2254(text = "") {
     !!parseKakaoSummaryRange(t) || isRecentCommand(t) || isSettlementCommand(t) ||
     isInviteCommand(t) || isGroupLinkInfoCommand(t) || !!parseGroupBindCommand(t) ||
     isInputExampleCommand(t) || isKakaoMemberAliasCommand(t) || isKakaoEditGuideCommand(t) ||
-    isKakaoTransactionSpenderChangeCommand(t) || isUndoCommand(t) || isLinkCommand(t) || isKakaoDailyListCommand(t);
+    isKakaoTransactionSpenderChangeCommand(t) || isUndoCommand(t) || isLinkCommand(t) || isKakaoDailyListCommand(t) || isKakaoSettleBulkCommandV229173(t) || isKakaoBulkButtonWordV229173(t);
 }
 
 function isExplicitKakaoTopLevelCommandV2254(text = "") {
@@ -249,6 +255,8 @@ function isExplicitKakaoTopLevelCommandV2254(text = "") {
   // V22.9.79: ‘어제 기록 보기’·‘7월 3일 기록 보기’도 ‘오늘기록’처럼 열려 있던 단계 흐름을 끊고 목록으로 답한다. 조회 전용도 이 목록을 볼 수 있게
   // 되면서(skill-handler), 남아 있던 이름 입력 흐름이 이 말을 입력값으로 삼키지 않도록 하는 쪽이다.
   if (isKakaoDailyListCommand(t)) return true;
+  // V22.9.173: 정산 완료·미정산 내역·지출자 한꺼번에 바꾸기·되돌리기와 그 확인 단추(‘11월 7건 표시하기’)도 열려 있던 단계의 값(가계부 이름·분류·내 이름)이 아니다.
+  if (isKakaoSettleBulkCommandV229173(t) || isKakaoBulkButtonWordV229173(t)) return true;
   if (/^(?:\d{1,2}\s*번|방금|아까|최근|마지막).*(?:수정|변경|바꿔|고쳐|삭제|지워|지출자|결제자|수입자)/.test(t)) return true;
   if (/^(?:수정|삭제|복구)\s*\d{1,2}\s*번/.test(t)) return true;
   if (/^(?:취소|수정취소|선택취소|방금삭제|입력취소|삭제확인|삭제 확인)$/.test(t)) return true;
@@ -258,7 +266,7 @@ function isExplicitKakaoTopLevelCommandV2254(text = "") {
 function isKakaoFlowLocalReplyV2254(state = null, text = "") {
   if (!state?.flow) return false;
   const t = normalizeText(text).trim();
-  if (isKakaoFlowCancelCommand(t)) return true;
+  if (isKakaoFlowCancelCommand(t)) return !isKakaoSettleBulkOverEditV229173(t); // V22.9.173: ‘정산 완료 취소’ 는 이 단계의 취소가 아니라 정산 말이다(열린 수정 창과 같은 규칙).
   if (state.flow === "create_household") {
     if (state.step === "kind") return !!parseKakaoCreateKind(t) || isKakaoCreateKindOptionsRequest(t) || !!plausibleHouseholdNameAtKindStep(t);
     if (state.step === "name") return /^(종류 다시 선택|종류 선택|다시 선택)$/.test(t) || !!sanitizeHouseholdNameInput(t);
@@ -361,6 +369,8 @@ async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = u
       // 또 지우고 있었다 — 한 번이라도 흐름을 탄 사용자는 이후 모든 메시지에 쓰기 한 번씩이
       // 붙었다. 흐름 이름이 남아 있는(만료·손상된) 상태만 지운다. 빈 상태는 그대로 둔다.
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
+      // V22.9.173: 닫힌(또는 시간이 지난) ‘한꺼번에 바꾸기’ 확인이 쓴 단추 이름 — 이 요청이 새로 물으면 그 이름을 피한다(settle-commands-v229173.js).
+      if (env?.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.closedWordsV229173 = safeObject(obj).words || safeObject(safeObject(obj).data).words;
       return null;
     }
     // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
@@ -403,11 +413,12 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
 
 // V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
 // 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
-async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null) {
+// V22.9.173: left 는 닫은 줄에 남길 값이다(흐름 이름이 없으면 닫힌 줄로 읽는다 — 기본은 예전 그대로 "{}").
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, left = "{}") {
   const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
   if (!raw) return false;
   const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
-  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "{}" }) });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: left }) });
   return Array.isArray(rows) && rows.length > 0;
 }
 

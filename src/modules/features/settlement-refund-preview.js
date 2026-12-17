@@ -12,6 +12,9 @@ import {
   buildSettlementModel, parseSettlementConditions, renderSettlementRows, renderTransferRows,
   settlementConditionPairs, settlementHistoryKey, settlementRoleAllowed,
 } from "./settlement-ops-pages.js";
+import {
+  readSettledMarksV229173, settledRefundAmountsV229173, splitSettledRowsV229173,
+} from "./settled-marks-v229173.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { parseJsonArraySettingStrict } from "../my/reports-premium.js";
 import { canManageMyHousehold, getMySelectedHousehold } from "../my/access-control.js";
@@ -70,9 +73,15 @@ async function handleSettlementRefundPreview(request,env,url) {
   const {selected}=await getMySelectedHousehold(env,userId,householdId);
   if (!selected || selected.id !== householdId || !canManageMyHousehold(selected.role)) return htmlResponse("<main><h1>환급 연결 미리보기</h1><p>이 가계부의 소유자·관리자 권한이 필요합니다.</p></main>",403);
   if (!month) return htmlResponse("<main><p>정산 월을 확인해 주세요.</p></main>",400);
-  const [rows,members,historyRaw]=await Promise.all([
-    fetchAdminRows(env,{month,householdId,type:"all"}),fetchHouseholdMembers(env,householdId),getSettingValueStrict(env,settlementHistoryKey(householdId)),
+  const [monthRows,members,historyRaw,{marks}]=await Promise.all([
+    fetchAdminRows(env,{month,householdId,type:"all"}),fetchHouseholdMembers(env,householdId),getSettingValueStrict(env,settlementHistoryKey(householdId)),readSettledMarksV229173(env,householdId,month),
   ]);
+  // V22.9.173: 정산 화면처럼 이미 정산 완료로 표시한 지출은 뺀다. 환급은 연결마다 표시하므로 이미 정산한 금액만 빼고 남은 만큼 고를 수 있다.
+  const settledIds=splitSettledRowsV229173(monthRows,marks,members).states,settledRefunds=settledRefundAmountsV229173(marks);
+  const rows=monthRows.flatMap(row=>{
+    const settled=row.type==="income"?settledRefunds.get(String(row.id))||0:0;
+    return settledIds.has(String(row.id))||(settled&&Number(row.amount)<=settled)?[]:[settled?{...row,amount:Number(row.amount)-settled}:row];
+  });
   const history=parseJsonArraySettingStrict(historyRaw,"settlement_history_json_invalid");
   if (history.some(item=>item?.month===month)) return htmlResponse(`<main><h1>환급 연결 미리보기</h1><p>${refundNotice}</p><p>완료 이력이 있는 달은 환급을 다시 계산하지 않습니다. 기존 완료 이력은 그대로 유지됩니다.</p></main>`,409);
   const mode=["equal","ratio","headcount","item"].includes(params.get("mode"))?params.get("mode"):"equal";

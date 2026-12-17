@@ -225,6 +225,7 @@ const REFUND_LINK_MESSAGES = Object.freeze({
   refund_link_unavailable: "환불 연결 기능을 아직 쓸 수 없어요. 아무것도 바꾸지 않았어요.",
   refund_link_permission_denied: "소유자·관리자만 환불을 연결하거나 풀 수 있어요.",
   refund_link_month_completed: "정산을 완료한 달의 환급은 연결하거나 풀 수 없어요. 완료 이력은 그대로예요.",
+  refund_link_settled: "정산 완료로 표시한 환불이라 연결을 풀지 않았어요. 정산 완료 표시를 먼저 지우면 풀 수 있어요.",
   refund_link_amount_exceeded: "연결 금액이 남은 환급액이나 원래 지출의 남은 금액보다 커요. 아무것도 바꾸지 않았어요.",
   refund_link_amount_invalid: "연결 금액을 확인해 주세요. 1원 이상, 기록 금액 이하만 연결할 수 있어요.",
   refund_link_source_changed: "화면을 연 뒤 기록이나 연결이 바뀌어 저장하지 않았어요. 다시 열어 확인해 주세요.",

@@ -137,7 +137,8 @@ async function fetchMobileHomeSettings(env, householdId = "", month = currentMon
     challengeValue: parseJsonSetting(values.get(reportChallengeSettingsKey(householdId)) || {}, {}),
     memberPolicy: options.includeMemberPolicy ? homeMemberPolicyValue(values.get(memberPolicySettingsKey(householdId))) : "",
     // 따로 읽던 getSettingValue 와 같은 값: 없거나 읽지 못하면 "".
-    ...(extraKeys.length ? { extra: new Map(extraKeys.map((key) => [key, values.get(key) || ""])) } : {}),
+    // V22.9.173: 정산 완료 표시처럼 ‘없음’ 과 ‘못 읽음’ 을 가려야 하는 줄은 extraUnavailable 을 함께 본다.
+    ...(extraKeys.length ? { extra: new Map(extraKeys.map((key) => [key, values.get(key) || ""])), extraUnavailable: settingsUnavailable } : {}),
   };
 }
 

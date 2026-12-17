@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import app from "../src/index.js";
 import { kakaoManualTopic } from "../src/modules/kakao/manual-guides.js";
+import { isKakaoSettleBulkCommandV229173 } from "../src/modules/kakao/settle-commands-v229173.js";
 import {
   isBudgetCommand, isGroupLinkInfoCommand, isInviteCommand, isLinkCommand, isRecentCommand, isSettlementCommand, isSummaryCommand,
 } from "../src/modules/kakao/simple-commands.js";
@@ -50,7 +51,8 @@ const MAPPED_BUTTON_LABELS = new Set(["도움말", "도움말 보기", "웹가�
 const KNOWN_COMMAND = (text) => isKakaoBudgetSetupCommand(text) || isBudgetCommand(text) || isRecentCommand(text) || isSummaryCommand(text)
   || isSettlementCommand(text) || isLinkCommand(text) || isInviteCommand(text) || isKakaoMemberAliasCommand(text) || isGroupLinkInfoCommand(text)
   || isKakaoCreateFlowCommand(text) || isKakaoJoinFlowCommand(text) || isHouseholdSwitchCommand(text) || /^단톡방 연결$/.test(text)
-  || MAPPED_BUTTON_LABELS.has(text);
+  // V22.9.173: ‘고치기’ 의 [지출자 일괄 변경] 은 보내는 법을 알리는 답으로 이어진다.
+  || isKakaoSettleBulkCommandV229173(text) || MAPPED_BUTTON_LABELS.has(text);
 const GROUP_PLUGINS = new Set(["mention", "inviteMember", "guide"]);
 
 const ENTRY = {

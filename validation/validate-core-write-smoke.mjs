@@ -439,6 +439,15 @@ try {
     globalThis.fetch = fixtureFetch;
   }
 
+  // V22.9.173: a completed settlement marks its rows (settled-marks:v1) and they leave the next calculation, so the same month has nothing left to complete.
+  // These scenes are about the history write; take the marks off before completing the same month again.
+  const dropSettledMarks = () => { settlementFailureFixture.db.accountbook_settings = settlementFailureFixture.db.accountbook_settings.filter((row) => !/^(?:settled-marks|bulk-undo):v1:/.test(row.key)); };
+  const nothingOpen = await request(settlementFailureFixture, "/my/settlement/save", {
+    method: "POST",
+    body: form({ household_id: "house-home", month: "2026-07", mode: "ratio", confirmed: "yes", note: "쓰기 실패 보호" }),
+  });
+  ok(String(nothingOpen.headers.get("location") || "").includes("err=settlement_nothing_open"), "a month whose expenses are all marked as settled has nothing to complete");
+  dropSettledMarks();
   const beforeWriteFailure = settlementFailureFixture.db.accountbook_settings.find((row) => row.key === settlementKey)?.value;
   settlementFailureFixture.db.__fail_next_settings_write = true;
   const failedWrite = await request(settlementFailureFixture, "/my/settlement/save", {
@@ -463,7 +472,13 @@ try {
     method: "POST",
     body: form({ household_id: "house-home", month: "2026-07", mode: "ratio", confirmed: "yes", note: "쓰기 실패 보호" }),
   });
-  ok(String(retriedWrite.headers.get("location") || "").includes("msg=settlement_completed"), "settlement settings write can be retried after the kept lease times out");
+  // V22.9.173: ‘…_unmarked’·‘…_unsure’ (history saved, marks failed or unknown) also start with settlement_completed, so compare the exact value and the marked rows.
+  eq(new URL(retriedWrite.headers.get("location") || "/", "https://qa.invalid").searchParams.get("msg"), "settlement_completed", "settlement settings write can be retried after the kept lease times out");
+  const julyExpenses = settlementFailureFixture.db.transactions.filter((row) => row.household_id === "house-home" && row.type === "expense" && row.user_id && String(row.transaction_date).startsWith("2026-07")).map((row) => row.id).sort();
+  const markedRow = settlementFailureFixture.db.accountbook_settings.find((row) => row.key === "settled-marks:v1:house-home:2026-07");
+  const markedIds = Object.keys(JSON.parse(markedRow?.value || "{}").m || {}).sort();
+  ok(julyExpenses.length > 0 && markedIds.join("|") === julyExpenses.join("|"), `the retried completion marks exactly the expenses of that month as settled (${markedIds})`);
+  dropSettledMarks();
   settlementFailureFixture.db.accountbook_settings.find((row) => row.key === settlementKey).value = "{invalid-settlement-json";
   const corruptedHistory = await request(settlementFailureFixture, "/my/settlement/save", {
     method: "POST",

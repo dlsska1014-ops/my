@@ -14,8 +14,7 @@
 // 실제 번들(src/index.js)의 app.fetch 와 QA 픽스처로 본다. DB·네트워크 없음. 장면 시계는 단계마다 2026-09·10 의 날로 고정한다.
 import { isDeepStrictEqual } from "node:util";
 import { app, BASE, ctx, fixture, page, post, withClock } from "./lib-audit-v22934.mjs";
-import { PUBLIC_COPY_REVISION_DATE } from "../src/modules/public/site-config.js";
-import { REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
+import { REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173 } from "../src/modules/public/site-config.js";
 
 let checks = 0;
 const failures = [];
@@ -245,7 +244,7 @@ await section("3 /faq 새 문항", async () => {
   const facts = ["봇을 부르고", "기록한 사람이 지출자가 됩니다", "‘정산’을 보내면", "1인 기준", "송금 제안", "소유자·관리자가 웹 거래 내역에서 지출자를 바꾸고", "웹 정산 화면", "수입으로 적은 돈은 정산에 넣지 않으며", "송금은 직접"];
   eq(facts.filter((fact) => !answer.includes(fact)), [], "3-d 답이 방·지출자·정산·지출자 바꾸기·웹 정산·수입 제외·송금을 사실대로 적는다(2절에서 대조한 사실)");
   eq(forbiddenIn(`${QUESTION} ${answer}`), [], "3-e 새 문항에 유료·가격·플랜·결제 낱말이 없다");
-  eq(countOf(faq.html.slice(faq.html.indexOf('<div class="pubFaq">'), faq.html.indexOf('<div class="pubFaq">') >= 0 ? faq.html.indexOf("</div>", faq.html.lastIndexOf("</details>")) : 0), '<div class="pubLinks">'), 1, "3-f 링크를 단 문항은 새 문항 하나뿐이다(다른 답은 그대로)");
+  eq(countOf(faq.html.slice(faq.html.indexOf('<div class="pubFaq">'), faq.html.indexOf('<div class="pubFaq">') >= 0 ? faq.html.indexOf("</div>", faq.html.lastIndexOf("</details>")) : 0), '<div class="pubLinks">'), 2, "3-f 링크를 단 문항은 이 문항과 정산 완료 문항(V22.9.173 — ‘모임 총무로 쓰는 법’) 둘뿐이다(다른 답은 그대로)");
   const structured = structuredOf(faq.html);
   ok(structured["@type"] === "FAQPage" && Array.isArray(structured.mainEntity) && structured.mainEntity.length === countOf(faq.html, "<details><summary>"), "3-g FAQPage 구조화 데이터의 문항 수가 화면 문항 수와 같다(새 문항만큼 함께 늘었다)");
   eq(structured.mainEntity?.find((q) => q.name === QUESTION)?.acceptedAnswer?.text, answer, "3-h 구조화 데이터의 새 문항 답이 화면 답과 같다(링크 없이 글만)");
@@ -256,11 +255,10 @@ await section("3 /faq 새 문항", async () => {
 await section("4 수정일·사이트맵·첫 화면", async () => {
   const xml = (await publicPage("/sitemap.xml")).html;
   const lastmodOf = (path) => ((xml.split(`<loc>${BASE}${path}</loc>`)[1] || "").match(/^\s*<lastmod>([^<]+)<\/lastmod>/) || [])[1];
-  // V22.9.118 P-1·P-8: /group-accountbook·/faq 는 단톡방 참여 규칙 문장을 고친 날(site-config.js 상수 PUBLIC_COPY_REVISION_DATE = 개정 공고일)이 수정일이다(/demo 는 그대로).
-  const COPY_REVISION_V229118 = PUBLIC_COPY_REVISION_DATE;
   // V22.9.146: /demo·/group-accountbook 은 실제 화면 사진 절을 더해 그 판의 글 날짜가 수정일이다(/demo 의 앞 날짜 = REVISION).
-  // V22.9.150: 홈을 새로 짜 그 사진(과 /demo 머리의 홈 미리보기)을 바꿔 두 쪽의 수정일은 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)이다. /faq 는 그대로다.
-  for (const [path, html, revision] of [["/demo", demo.html, REAL_SCREENS_SHOT_DATE_V229150], ["/group-accountbook", group.html, REAL_SCREENS_SHOT_DATE_V229150], ["/faq", faq.html, COPY_REVISION_V229118]]) {
+  // V22.9.150: 홈을 새로 짜 그 사진(과 /demo 머리의 홈 미리보기)을 바꿔 두 쪽의 수정일은 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)이다.
+  // V22.9.173: /group-accountbook·/faq 는 정산 완료 표시와 지출자 한꺼번에 바꾸기 안내를 더한 날(SETTLED_GUIDE_DATE_V229173)로 옮겨 갔다(/demo 는 그대로).
+  for (const [path, html, revision] of [["/demo", demo.html, REAL_SCREENS_SHOT_DATE_V229150], ["/group-accountbook", group.html, SETTLED_GUIDE_DATE_V229173], ["/faq", faq.html, SETTLED_GUIDE_DATE_V229173]]) {
     ok(html.includes(`안내 수정 <time datetime="${revision}">${revision}</time>`) && structuredOf(html).dateModified === revision && lastmodOf(path) === revision, `4-a ${path} 의 안내 수정일·구조화 데이터·사이트맵 lastmod 가 내용을 바꾼 ${revision} 이다`);
   }
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);

@@ -389,7 +389,9 @@ function kakaoGroupChoiceCards(quickReplies = [], outputs = [], leadButtons = []
   }
   while (used < buttons.length && merged.length < 3) {
     const chunk = buttons.slice(used, used + 5);
-    const title = used ? "더 보기" : chunk.every((button) => button.action === "webLink") ? "바로 열기" : "골라 주세요";
+    // V22.9.173: 긴 정산 답(사람이 많은 방) 뒤에 ‘… 정산 완료’ 단추 하나만 오면 고르는 말 대신 언제 누르는지 묻는다.
+    const settleOnly = chunk.length === 1 && / 정산 완료$/.test(chunk[0].messageText || "");
+    const title = used ? "더 보기" : chunk.every((button) => button.action === "webLink") ? "바로 열기" : settleOnly ? "돈을 다 주고받았나요?" : "골라 주세요";
     merged.push({ textCard: { title, buttons: chunk, buttonLayout: "vertical" } });
     used += chunk.length;
   }

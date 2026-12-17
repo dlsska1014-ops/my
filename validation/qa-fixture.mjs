@@ -278,7 +278,9 @@ function projectSelectedColumns(rows, select = "") {
     const [alias, source] = name.includes(":") ? name.split(":").map((part) => part.trim()) : [name, name];
     return [alias, source];
   }).filter(([alias]) => alias);
-  return rows.map((row) => Object.fromEntries(pairs.filter(([, source]) => source in row).map(([alias, source]) => [alias, row[source]])));
+  // V22.9.173: JSON 칸의 값 하나(별명:칸->>이름) — 운영처럼 글로 돌려주고, 없으면 null 이다.
+  const json = (row, source) => { const value = row[source.split("->>")[0]]?.[source.split("->>")[1]]; return value === undefined || value === null ? null : String(value); };
+  return rows.map((row) => Object.fromEntries(pairs.filter(([, source]) => source.includes("->>") || source in row).map(([alias, source]) => [alias, source.includes("->>") ? json(row, source) : row[source]])));
 }
 
 function upsert(db, table, item, keys, sequence, statementAt = new Date().toISOString()) {
@@ -372,6 +374,8 @@ export async function createV2265QaFixture(options = {}) {
   // transactions 의 updated_at 은 트리거(set_transactions_updated_at)가 고칠 때마다 바꾼다(조건부 저장의 감사 한 줄은 앱이 POST 로 쓴다 — 아래 일반 처리).
   // ‘방금’ 이 마지막 저장 뒤에 내가 고친 남의 기록을 알아보는 검사가 이 값을 켠다. 기본은 꺼짐이다(예전 검사의 fx.db 비교가 그대로다).
   const auditUpdates = options.auditUpdates === true;
+  // V22.9.173: 운영의 이력 번호(bigint)는 늘어나기만 해 order=id.desc 가 차례를 정한다. 픽스처의 정렬은 글자로 하므로 자릿수를 맞춘다.
+  const auditUpdateId = () => `audit-update-${String((db.accountbook_transaction_audit ||= []).length + 1).padStart(7, "0")}`;
   const createdAt = "2026-07-01T00:00:00.000Z";
   const db = {
     users: [
@@ -664,12 +668,41 @@ export async function createV2265QaFixture(options = {}) {
         if (auditUpdates) {
           row.updated_at = new Date().toISOString();
           (db.accountbook_transaction_audit ||= []).push({
-            id: `audit-update-${db.accountbook_transaction_audit.length + 1}`, transaction_id: row.id, household_id: row.household_id,
+            id: auditUpdateId(), transaction_id: row.id, household_id: row.household_id,
             actor_user_id: data?.p_actor_user_id ?? null, actor_kind: String(data?.p_actor_kind ?? "user").slice(0, 30), action: "update",
             before_value: before, after_value: clone(row), created_at: new Date().toISOString(),
           });
         }
         return new Response(JSON.stringify([clone(row)]), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      // V22.9.173: 운영 함수(accountbook_bulk_transactions_v227)와 같은 규칙·같은 예외 이름 — 1~500건, 그 가계부에서 찾은 수가 보낸 수와 다르면(겹친 번호 포함)
+      // 하나도 바꾸지 않는다. 한 트랜잭션이라 지출자가 지금 구성원이 아니어도(blocked·pending 포함) 모두 그대로다. 감사 줄은 한 건 고치기와 같은 값이다.
+      if (rpcName === "accountbook_bulk_transactions_v227") {
+        const raise = (message) => new Response(JSON.stringify({ code: "P0001", message }), { status: 400, headers: { "content-type": "application/json" } });
+        const ids = (Array.isArray(data?.p_transaction_ids) ? data.p_transaction_ids : []).map(String);
+        const householdId = String(data?.p_household_id || "");
+        const patch = data?.p_patch && typeof data.p_patch === "object" ? data.p_patch : {};
+        const deleting = data?.p_delete === true;
+        if (ids.length < 1 || ids.length > 500) return raise("invalid_bulk_size");
+        const rows = db.transactions.filter((row) => String(row.household_id) === householdId && ids.includes(String(row.id)));
+        if (rows.length !== ids.length) return raise("bulk_household_scope_mismatch");
+        if (!deleting && "user_id" in patch && !db.household_members.some((member) => String(member.household_id) === householdId && String(member.user_id) === String(patch.user_id) && !["blocked", "pending"].includes(String(member.role)))) return raise("spender_not_household_member");
+        if (deleting) {
+          rows.forEach(auditDelete);
+          db.transactions = db.transactions.filter((row) => !rows.includes(row));
+        } else for (const row of rows) {
+          const before = clone(row);
+          Object.assign(row, patch);
+          if (auditUpdates) {
+            row.updated_at = new Date().toISOString();
+            (db.accountbook_transaction_audit ||= []).push({
+              id: auditUpdateId(), transaction_id: row.id, household_id: row.household_id,
+              actor_user_id: data?.p_actor_user_id ?? null, actor_kind: String(data?.p_actor_kind ?? "user").slice(0, 30), action: "update",
+              before_value: before, after_value: clone(row), created_at: new Date().toISOString(),
+            });
+          }
+        }
+        return new Response(JSON.stringify({ processed: ids.length, deleted: deleting }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (rpcName === "accountbook_delete_transaction_v227") {
         const transactionId = String(data?.p_transaction_id || "");
@@ -736,7 +769,7 @@ export async function createV2265QaFixture(options = {}) {
         if (!db.__omit_count_header) Object.assign(headers, { "content-range": selectedRows.length ? `${offset}-${offset + selectedRows.length - 1}/${total}` : `*/${total}`, "range-unit": "items", "preference-applied": "count=exact" });
         status = total > selectedRows.length ? 206 : 200;
       }
-      return new Response(JSON.stringify(db.__honor_select ? projectSelectedColumns(selectedRows, url.searchParams.get("select")) : selectedRows), { status, headers });
+      return new Response(JSON.stringify(db.__honor_select || String(url.searchParams.get("select") || "").includes("->>") ? projectSelectedColumns(selectedRows, url.searchParams.get("select")) : selectedRows), { status, headers });
     }
     if (method === "POST") {
       const items = Array.isArray(data) ? data : [data];
@@ -810,6 +843,7 @@ export async function createV2265QaFixture(options = {}) {
           return saved;
         }
         if (table === "accountbook_budgets") return upsert(db, table, item, ["household_id", "month", "category"], sequence);
+        if (table === "accountbook_transaction_audit" && auditUpdates && !item.id) return upsert(db, table, { ...item, id: auditUpdateId() }, ["id"], sequence, statementAt);
         return upsert(db, table, item, ["id"], sequence, statementAt);
       });
       if (table === "transactions" && Number(db.__lose_next_transaction_response || 0) > 0) {

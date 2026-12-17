@@ -39,9 +39,9 @@ function identityLinksLoaderV229154(env) {
   return () => (pending ||= fetchUserIdentityLinks(env));
 }
 
-// V22.9.172(Supabase 전송량): 전역 식별 링크 표는 한 줄(약 0.8MB JSON)이라, 카카오 요청마다 별칭 한두 개를 보려고
+// V22.9.174(Supabase 전송량): 전역 식별 링크 표는 한 줄(약 0.8MB JSON)이라, 카카오 요청마다 별칭 한두 개를 보려고
 // 표 전체를 받아 Supabase 전송량(egress)의 큰 몫이 됐다. 읽기만 하는 판정은 필요한 키만 받는다.
-// 운영자가 migrations/V22_9_172_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql 을 적용하고 AB_IDENTITY_LINKS_LOOKUP=rpc 를
+// 운영자가 migrations/V22_9_174_IDENTITY_LINKS_LOOKUP_APPLY_REVIEW_ONLY.sql 을 적용하고 AB_IDENTITY_LINKS_LOOKUP=rpc 를
 // 켰을 때만 함수를 부른다. 설정이 없거나 함수가 없으면(PGRST202·404) 예전처럼 표 전체를 읽고 그 키만 골라 준다.
 // 함수가 없다는 답은 인스턴스마다 10분 기억해 요청마다 두 번 부르지 않는다. 그 밖의 실패는 빈 값으로 보지 않는다(V22.9.26).
 // 읽고-고쳐-쓰는 길(잠금 안의 저장)은 계속 표 전체를 읽는다 — 이 함수가 돌려주는 값은 저장에 쓰지 않는다.

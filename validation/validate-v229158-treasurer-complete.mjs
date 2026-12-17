@@ -180,8 +180,12 @@ const SWITCH = (hid) => `treasurer_v229157:${hid}`;
 const HISTORY = (hid) => `settlement_history:${hid}`;
 const ON_ROW = () => JSON.stringify({ v: 1, on: true, source: "admin", by: "admin", at: "2026-11-19T00:00:00.000Z" });
 const OFF_ROW = JSON.stringify({ v: 1, on: false, source: "admin", by: "admin", at: "2026-11-19T00:00:00.000Z" });
+// V22.9.173: 지금 달 정산 완료는 계산에 든 기록에 ‘정산 완료’ 표시(settled-marks:v1)를 달아 다음 계산에서 뺀다(모두 달면 완료 폼이 없다). 같은 달을 거듭 완료해 보는
+// 장면들은 이력 줄을 새로 놓을 때 그 이력이 단 표시도 함께 걷는다 — 이 검사가 보는 것은 이력 저장이다(표시는 validate-v229173-settled-bulk.mjs).
+const dropSettledMarks = (fx) => { fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => !/^(?:settled-marks|bulk-undo):v1:/.test(row.key)); };
 function setRow(fx, key, value) {
   fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== key);
+  if (String(key).startsWith("settlement_history:")) dropSettledMarks(fx);
   if (value !== null && value !== undefined) fx.db.accountbook_settings.push({ id: `v229158-${key}`, key, value: typeof value === "string" ? value : JSON.stringify(value), created_at: "2026-11-01T00:00:00.000Z" });
 }
 const rowOf = (fx, key) => fx.db.accountbook_settings.find((row) => row.key === key);
@@ -1110,14 +1114,20 @@ await section("Q 지문 변이(조건 하나씩)·cv 만 낡은 값·섞은 규�
     const tPage = await get(fx, P(JULY), fx.cookie);
     const tSaved = await send(fx, COMPLETE_POST, completeBody(tPage.text), fx.cookie);
     clock.advance(4 * 60 * 1000 + 59 * 1000);
-    const mSaved = await traced(async () => send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie));
+    const mPage = (await get(fx, S(JULY), fx.cookie)).text;
+    const mSaved = await traced(() => send(fx, "/my/settlement/save", settleBody(mPage), fx.cookie));
     const both = historyOf(fx);
     const gap = Date.parse(both[1]?.completed_at) - Date.parse(both[0]?.completed_at);
     ok(locTail(tSaved.location) === "msg=treasurer_complete_saved" && locTail(mSaved.location) === "msg=settlement_completed" && historyWrites(mSaved.calls).length === 1, `Q 총무 완료 뒤 지금 달 정산 완료 = 저장 (${locTail(tSaved.location)} · ${locTail(mSaved.location)})`);
     ok(both.length === 2 && both[0].kind === "treasurer_v229157" && both[1].month === "2026-07" && both[1].mode === "equal" && both[1].total_expense === both[0].total_expense && both[1].note === both[0].note
       && both[0].completed_at === new Date(clock.start).toISOString() && gap === 299000 && gap >= 0 && gap < 5 * 60 * 1000, `Q 5분 안(차이 ${gap} ms)·같은 합계·같은 메모라도 두 항목이 다 남는다 (${both.length}건)`);
-    const mAgain = await send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie);
-    ok(locTail(mAgain.location) === "msg=settlement_already_completed" && historyOf(fx).length === 2, `Q 장면 대조: 같은 달 정산을 한 번 더(T0 + 4분 59초) = 5분 중복으로 막힘 (${locTail(mAgain.location)})`);
+    // V22.9.173: 완료한 기록에는 표시가 달려 다시 연 화면에는 완료 폼이 없다. 같은 폼을 한 번 더 보내면(두 번 누름) ‘이미 완료’, 표시가 사라진 채 다시 완료하면(5분 안) 이력은 그대로다.
+    ok(!settleFormOf((await get(fx, S(JULY), fx.cookie)).text), "Q 달 정산을 완료한 뒤 다시 연 화면 = 완료 폼 없음(모두 정산 완료)");
+    const mAgain = await send(fx, "/my/settlement/save", settleBody(mPage), fx.cookie);
+    ok(locTail(mAgain.location) === "msg=settlement_already_completed" && historyOf(fx).length === 2, `Q 장면 대조: 같은 폼을 한 번 더(T0 + 4분 59초) = 이미 완료 (${locTail(mAgain.location)})`);
+    dropSettledMarks(fx);
+    const mUnmarked = await send(fx, "/my/settlement/save", settleBody((await get(fx, S(JULY), fx.cookie)).text), fx.cookie);
+    ok(locTail(mUnmarked.location) === "msg=settlement_already_completed" && historyOf(fx).length === 2, `Q 장면 대조: 표시 없이 다시 연 화면으로 한 번 더 = 5분 중복으로 막힘(이력 그대로) (${locTail(mUnmarked.location)})`);
   });
 })));
 

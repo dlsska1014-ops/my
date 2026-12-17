@@ -19,7 +19,7 @@
 //  R-9 독립 검토 2 반영: 가계부에서 조회 전용인 구성원에게는 ‘로그인하면 기록할 수 있어요’ 라고 하지 않는다. 범위의 가계부를 읽을 수 없게 된 방 전용 세션
 //      (승인 대기로 바뀜·내보내짐)은 띠를 붙이는 대신 끝낸다. 방 전용 세션을 뗀 요청은 인앱 자동 로그인으로 보내지 않는다. 다른 방의 단추에서 다시 정하지
 //      못하면 들고 있던 방 전용 세션을 끝낸다(앱에서 바로 연 이동일 때만). 허용 화면·조회 API 에 구성원의 카카오 채팅 키·방 키가 실리지 않는다.
-//      다른 쿠키(포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저에서도 허용 밖의 요청은 로그인하지 않은 사람과 같다.
+//      다른 쿠키(옛 포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저에서도 허용 밖의 요청은 로그인하지 않은 사람과 같다.
 //  R-10 독립 검토 3 반영: 방 전용 세션을 끝낸 뒤에는 자동 로그인을 끈 로그인 화면으로 보낸다(카카오톡 안의 브라우저는 로그인 이름 칸 — 그냥 /my 로
 //      보내면 화면 없는 카카오 로그인이 돈다). 끝내기로 한 다른 방의 방 전용 세션은 없는 세션으로 다뤄 세션이 없는 사람과 같은 결과·같은 곳으로 간다.
 //      역할 읽기 실패는 ‘구성원 아님’ 이 아니다(세션을 끝내지 않는다). 가계부 목록 읽기 실패도 세션을 끝내지 않는다. 돌려보낸 띠는 조건만 말한다.
@@ -252,9 +252,9 @@ await roomFixture(async (fx, { u1, u2, hh }) => {
   check(() => ok(!/botUserKey|botGroupKey|appUserId|room=/.test(open.location), "R-2 넘기는 주소에 카카오 값·방 표식이 없다"), "linked pc clean location");
   const probe = fx.db.accountbook_settings.find((row) => row.key === "kakao_room_open_probe_v229105:linked_room_view");
   check(() => ok(probe && Object.keys(typeof probe.value === "string" ? JSON.parse(probe.value) : probe.value).sort().join(",") === "app_version,at,version", "R-2 진단 기록: linked_room_view 에 시각·판만"), "linked pc probe");
-  // 앞사람의 후원자 포인트 색 쿠키가 남아 있던 브라우저: 방 전용 세션을 주는 응답이 그 쿠키를 지운다(응답 마무리 — my/supporter-accent.js).
+  // V22.9.173: 후원자 포인트 색을 없앴다. 옛 쿠키가 남은 브라우저에도 방 전용 세션을 주고, 아무도 읽지 않는 그 쿠키는 건드리지 않는다(하루 안에 저절로 없어진다).
   const tinted = await go(fx, tapped("/my", { user: U_ALIAS }), { ua: PC, headers: { cookie: "ab_sp=1" } });
-  check(() => ok(issuesSession(tinted.cookies) && tinted.cookies.some((line) => /^ab_sp=;/.test(line) || (/^ab_sp=/.test(line) && /Max-Age=0/.test(line))), "R-9 방 전용 세션을 줄 때 앞사람의 포인트 색 쿠키(ab_sp)를 지운다"), "clears accent cookie");
+  check(() => ok(issuesSession(tinted.cookies) && !tinted.cookies.some((line) => /^ab_sp=/.test(line)), "R-9 옛 포인트 색 쿠키(ab_sp)가 있어도 방 전용 세션을 주고 그 쿠키는 다루지 않는다"), "ignores old accent cookie");
   // 카카오톡 안의 브라우저: 예전 그대로(세션 없음, 그 방 가계부 주소 → 인앱 자동 로그인이 맡는다).
   const inapp = await go(fx, tapped("/my", { user: U_ALIAS }), { ua: INAPP });
   check(() => ok(inapp.status === 303 && inapp.location === `/app?household_id=${hh}` && !issuesSession(inapp.cookies) && lastRoomOpen() === "linked_account", `R-2 인앱 이어진 구성원: 예전 그대로(${inapp.location}, ${lastRoomOpen()})`), "linked inapp unchanged");
@@ -426,7 +426,7 @@ await roomFixture(async (fx, { hh }) => {
   check(() => ok(link.status === linkAnonymous.status && norm(link.location) === norm(linkAnonymous.location) && !/kauth\.kakao\.com.*link/.test(link.location), `R-4 계정에 카카오 로그인을 잇는 길(link=1)은 세션 없는 사람과 같다(${link.status} ${norm(link.location).slice(0, 50)})`), "kakao link not available");
   // 모든 저장 요청: 로그인하지 않은 사람과 같고, 저장소가 바뀌지 않는다.
   const posts = [
-    ["/my/transactions", { household_id: hh, month: "2026-11", text: "방전용시험 1300원" }], ["/my/update", { household_id: hh, id: "x" }], ["/my/delete", { household_id: hh, id: "x" }], ["/my/undo", { household_id: hh }], ["/my/restore", { household_id: hh }],
+    ["/my/transactions", { household_id: hh, month: "2026-11", text: "방전용시험 1300원" }], ["/my/transactions/bulk", { household_id: hh, month: "2026-11", action: "undo", at: "x" }], ["/my/update", { household_id: hh, id: "x" }], ["/my/delete", { household_id: hh, id: "x" }], ["/my/undo", { household_id: hh }], ["/my/restore", { household_id: hh }],
     ["/my/budget/save", { household_id: hh, category: "식비", amount: "1000" }], ["/my/budget-bulk/save", { household_id: hh }], ["/my/category-keywords/save", { household_id: hh }], ["/my/category-keywords/bulk-save", { household_id: hh }],
     ["/my/recurring/save", { household_id: hh }], ["/my/recurring/delete", { household_id: hh }], ["/my/recurring/from-candidate", { household_id: hh }], ["/my/import", { household_id: hh }],
     ["/my/household/update", { household_id: hh, name: "바뀐 이름" }], ["/my/household/delete", { household_id: hh }], ["/my/household/leave", { household_id: hh }], ["/my/household/transfer-owner", { household_id: hh, user_id: WEB_USER }], ["/my/member-policy/save", { household_id: hh, mode: "record_only" }],
@@ -523,6 +523,33 @@ await roomFixture(async (fx, { hh }) => {
   check(() => ok(h.same && !/treasurer_history_cancelled/.test(h.scoped.location) && historyNow() === beforeCancel, `R-4 실제 취소 폼: 방 전용 세션 = 로그인하지 않은 사람과 같고 이력을 바꾸지 않는다(${h.scoped.status} ${h.scoped.location.slice(0, 60)})`), "treasurer history blocked for scoped");
   const cancelled = await send(fx, actRequest.method, actRequest.path, { jar: new Jar(full), body: actRequest.body });
   check(() => ok(/[?&]msg=treasurer_history_cancelled(?:&|$)/.test(cancelled.location) && JSON.parse(historyNow() || "[]")[0]?.status === "cancelled", `R-4 대조군: 같은 취소 폼을 온전한 세션이 보내면 취소된다(${cancelled.location.slice(0, 80)})`), "treasurer history cancelled for full");
+}, { role: "admin" });
+
+// V22.9.173: 거래 내역의 ‘여러 건 고르기’(정산 완료 표시·지출자 바꾸기)도 같다 — 그 방 가계부의 관리자라도 방 전용 세션에는 고르기 단추·화면이 없고,
+// 실제 화면에서 받은 폼을 보내도 로그인하지 않은 사람과 같은 답이며 기록·표시가 그대로다. 같은 폼을 온전한 세션이 보내면 표시된다(대조군).
+await roomFixture(async (fx, { hh }) => {
+  const jar = await roomViewJar(fx);
+  const full = new Jar();
+  full.items.set("ab_user", encodeURIComponent(await sessionModule.makeUserSession(fx.env, WEB_USER)));
+  const month = DAY.slice(0, 7), listPath = `/app?tab=transactions&household_id=${hh}&month=${month}`, pickPath = `${listPath}&pick=1`;
+  const marks = () => fx.db.accountbook_settings.find((row) => row.key === `settled-marks:v1:${hh}:${month}`)?.value ?? null;
+  const list = await go(fx, listPath, { jar: new Jar(jar) });
+  check(() => ok(list.status === 200 && list.html.includes(WORD_A1) && !list.html.includes("여러 건 고르기"), `R-4 방 전용 세션의 거래 내역에는 [여러 건 고르기] 가 없다(${list.status})`), "no bulk button for scoped");
+  const picked = await go(fx, pickPath, { jar: new Jar(jar) });
+  check(() => ok(!picked.html.includes('id="bulkPick"') && !picked.html.includes('action="/my/transactions/bulk"'), `R-4 방 전용 세션은 고르기 화면을 열 수 없다(${picked.status} ${picked.location})`), "no bulk screen for scoped");
+  const page = await go(fx, pickPath, { jar: new Jar(full) });
+  const values = [...page.html.matchAll(/<input type="checkbox" name="id" value="([^"]+)"/g)].map((found) => found[1]);
+  check(() => ok(page.status === 200 && page.html.includes('id="bulkPick"') && values.length >= 2, `R-4 대조군: 관리자의 온전한 세션에는 고르기 화면(${page.status}, ${values.length}건)`), "bulk screen for full");
+  const before = coreSnapshot(fx);
+  for (const action of ["settle", "payer"]) {
+    const body = new URLSearchParams([["household_id", hh], ["month", month], ["back", pickPath], ["action", action], ["to", WEB_USER], ...values.map((value) => ["id", value])]);
+    const scoped = await send(fx, "POST", "/my/transactions/bulk", { jar: new Jar(jar), body });
+    const anonymous = await send(fx, "POST", "/my/transactions/bulk", { body });
+    check(() => ok(scoped.status === anonymous.status && norm(scoped.location) === norm(anonymous.location) && !issuesSession(scoped.cookies) && coreSnapshot(fx) === before && marks() === null, `R-4 한꺼번에 바꾸기(${action}): 방 전용 세션 = 로그인하지 않은 사람과 같고 아무것도 바뀌지 않는다(${scoped.status} ${scoped.location.slice(0, 60)})`), `bulk ${action} blocked for scoped`);
+  }
+  const body = new URLSearchParams([["household_id", hh], ["month", month], ["back", pickPath], ["action", "settle"], ...values.map((value) => ["id", value])]);
+  const saved = await send(fx, "POST", "/my/transactions/bulk", { jar: new Jar(full), body });
+  check(() => ok(/[?&]bulk=settle(?:&|$)/.test(saved.location) && Object.keys(JSON.parse(marks() || '{"m":{}}').m).length === values.length, `R-4 대조군: 같은 폼을 온전한 세션이 보내면 표시된다(${saved.location.slice(0, 120)})`), "bulk settle saved for full");
 }, { role: "admin" });
 
 // ── R-5. 다른 방의 단추 ─────────────────────────────────────────────────────
@@ -719,7 +746,7 @@ await roomFixture(async (fx, { hh, hhB }) => {
   check(() => ok(hhB !== hh, "픽스처"), "fixture rooms");
 });
 await roomFixture(async (fx, { hh }) => {
-  // 다른 쿠키(포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저: 허용 밖의 GET 은 그래도 로그인하지 않은 사람(같은 쿠키, 세션만 없음)과 같다.
+  // 다른 쿠키(옛 포인트 색·자동 로그인 되풀이 막기·설정 띠)가 있는 브라우저: 허용 밖의 GET 은 그래도 로그인하지 않은 사람(같은 쿠키, 세션만 없음)과 같다.
   const jar = await roomViewJar(fx);
   const extras = [["ab_sp", "1"], ["ab_kakao_auto", "skip"], ["ab_setup", encodeURIComponent(`${hh}|name`)], ["ab_bk", "0"], ["ab_cs", "0"]];
   const scopedJar = new Jar(jar), plainJar = new Jar();

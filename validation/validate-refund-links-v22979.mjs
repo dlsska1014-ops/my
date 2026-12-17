@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { BASE, app, ctx, fixture, intercept, page, post, skill, withClock } from "./lib-audit-v22934.mjs";
+import { BASE, app, ctx, fixture, intercept, page, post, skill, withClock, withoutSettledPartsV229173 } from "./lib-audit-v22934.mjs";
 
 const PRINT_GOLDEN = process.argv.includes("--print-golden");
 // V22.9.126(F-20, 2026-11-16): 정산 완료 지문(preview_digest)에 기본 참여자의 id·역할을 넣어 정산 화면 본문 셋(equalMain·itemMain·afterMain)과 완료 이력 항목(entry 의 rows_digest)의 값이 바뀌었다.
@@ -150,7 +150,8 @@ function refundDb(fx, { table = true, rpcs = true } = {}) {
   return log;
 }
 
-const mainOf = (html = "") => { const start = html.indexOf("<main"); const end = html.indexOf("</main>"); return start >= 0 && end > start ? html.slice(start, end + 7) : ""; };
+// V22.9.173: 정산 화면이 더한 세 조각(정산 상태 카드·이동 표식·완료 칸의 안내 한 줄)은 걷고 견준다(lib 의 withoutSettledPartsV229173) — 나머지 본문은 예전 값 그대로다.
+const mainOf = (html = "") => { const start = html.indexOf("<main"); const end = html.indexOf("</main>"); return start >= 0 && end > start ? withoutSettledPartsV229173(html.slice(start, end + 7)) : ""; };
 // 완료 이력의 ‘완료일’ 칸은 앱이 실제 시계(new Date())로 찍은 completed_at 의 한국 날짜다(V22.9.80 T-40 전에는 UTC 앞 10글자). 고정값이 검사한 날짜에 묶이지 않게
 // 그 칸만 자리표시로 바꿔 비교한다(2026-10-26: 10-25 에 만든 afterMain 고정값이 날짜가 바뀌자 어긋났다).
 const completedMainOf = (html = "", completedAt = "") => {
@@ -291,6 +292,10 @@ for (const flag of [undefined, "0", "false", "", "off", "no", "disabled"]) {
     const history = await historyOf(fx);
     const entry = { ...(history.at(-1) || {}) };
     delete entry.id; delete entry.completed_at;
+    // V22.9.173: 완료 저장은 계산에 든 기록에 ‘정산 완료’ 표시도 단다 — 다시 연 화면은 모두 정산 완료라 계산할 지출이 없다. 표시를 걷은 화면(이 판 전에 완료한 달과 같다)은 예전 값 그대로다.
+    const marked = await page(fx, `${SUMMARY}&msg=settlement_completed`);
+    t.ok(/<section class="card" id="settledStatus"><h2>정산 상태<\/h2><p><b>이 달 지출 2건 · 130,000원은 모두 정산 완료예요\.<\/b><\/p>/.test(marked.html) && !postForms(marked.html, "/my/settlement/save").length, `${label}: 완료한 달을 다시 열면 모두 정산 완료이고 완료 폼이 없다`);
+    fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => !/^(?:settled-marks|bulk-undo):v1:/.test(row.key));
     const after = await page(fx, `${SUMMARY}&msg=settlement_completed`);
     const routes = [];
     for (const path of ["/my/settlement/refund-link?household_id=house-home&month=2026-10&refund_id=r1"]) routes.push(`GET ${path.split("?")[0]} ${(await page(fx, path)).status}`);
@@ -453,7 +458,10 @@ await scenario("완료한 달", async (fx) => {
   const otherMonth = await post(fx, "/my/settlement/refund-unlink", { household_id: HH, month: "2026-09", link_id: "link-a", amount: "40000" });
   t.ok(otherMonth.location.includes("err=refund_link_month_completed") && log.calls("accountbook_unlink_refund_v22979").length === 0, "완료한 달: 폼의 달을 바꿔도 환급 날짜의 달로 막는다");
   const kakao = await skill(fx, "정산");
-  t.ok(kakao.includes("이번 달 함께 쓴 돈 90,000원(환불 40,000원 뺌)을 2명이 똑같이 나눴어요."), "완료한 달: 이미 연결한 환불은 그대로 반영된다");
+  // V22.9.173: 완료 저장이 그 기록들에 ‘정산 완료’ 표시를 달아, 카톡은 다시 나누지 않고 모두 정산 완료라고 답한다. 연결한 환불을 뺀 계산은 ‘정산 완료한 기록까지 넣어 보기’ 에 그대로 있다.
+  t.ok(kakao.includes("이번 달 지출 2건 · 130,000원은 모두 정산 완료예요.") && !kakao.includes("함께 쓴 돈"), "완료한 달: 카톡 정산은 모두 정산 완료라고 답한다(다시 나누지 않는다)");
+  const whole = copyText((await page(fx, `${SUMMARY}&settled=all`)).html);
+  t.ok(whole.includes("총 지출: 90,000원") && whole.includes("연결한 환불 40,000원은 이 정산과 완료 이력에 반영했습니다.") && whole.includes("WIFI♥ → Bin 15,000원"), "완료한 달: 이미 연결한 환불은 그대로 반영된다");
 });
 
 // ── 7. 소유자·관리자만(운영자 답 4): 화면에서 숨기는 것만이 아니라 서버가 막는다 ───────────────────────

@@ -168,6 +168,7 @@ import {
 } from "../features/meme-cards.js";
 import { appIconAssetResponse } from "../assets/icons-manifest.js";
 import { mobileHomePerformanceAssetResponse } from "../assets/asset-responses.js";
+import { handleBulkPickPostV229173 } from "../my/bulk-pick-v229173.js";
 import { handleMobileV8Page } from "../my/mobile-home.js";
 import {
   handleBudgetDelete, handleBudgetSave, handlePcAnalysisPage, handlePcCalendarPage,
@@ -175,7 +176,6 @@ import {
 import {
   handleCursorPreference, handleCursorPreferenceSave, handleHomeLayoutPage, handleHomeLayoutSave,
 } from "../my/money-plan-home-layout.js";
-import { supporterAccentResponseV229121 } from "../my/supporter-accent.js";
 import {
   handleBudgetCenterPage, handleRecurringApply, handleRecurringDelete, handleRecurringSave,
 } from "../admin/budget-center-recurring.js";
@@ -381,8 +381,6 @@ const ACCOUNTBOOK_WORKER = {
     try {
       // V22.9.95 공지 띠: NOTICE_TEXT 가 있을 때만 HTML 을 다시 쓴다(없으면 응답 그대로). html-postprocess.js attachNoticeBand 참고.
       // V22.9.102 가계부 기본 설정 띠: 홈이 적은 쿠키(ab_setup)만 보고 주요 화면에 붙인다(DB 읽기 없음). my/setup-page.js 참고.
-      // V22.9.121 후원자 포인트 색: 홈·전체 메뉴·참여자가 적은 쿠키(ab_sp)만 보고 다른 셸 화면에도 붙인다(DB 읽기 없음, 쿠키가 없으면 응답 그대로).
-      // my/supporter-accent.js 참고.
       // V22.9.130 방 전용 보기: 방 전용 세션으로 그린 화면에는 띠를 붙이고(맨 안쪽), 볼 수 없는 화면을 열어 로그인 화면으로 보내지는 응답은 그 방 가계부 홈으로
       // 돌려보낸다(맨 바깥). 방 전용 세션이 아닌 요청에서는 두 함수 모두 받은 응답을 그대로 돌려준다(auth/kakao-room-open.js).
       // 방 전용 세션을 뗀 요청이면 응답 마무리 함수들도 뗀 요청을 본다(쿠키만 보고 띠·색을 붙이는 함수들이 로그인하지 않은 사람과 같은 판정을 하게 —
@@ -392,7 +390,7 @@ const ACCOUNTBOOK_WORKER = {
       // 저장소를 읽지 않는 이 화면의 빠른 답이 화면 응답 시간 표본에 섞이면 가계부 화면이 빨라진 것처럼 보인다.
       if (entryProgressIsShellV229132(requestEnv, routedResponse)) return routedResponse;
       if (requestEnv.__AB_ROOM_VIEW_STRIPPED_REQUEST) routed.request = requestEnv.__AB_ROOM_VIEW_STRIPPED_REQUEST;
-      const response = roomViewBounceResponseV229130(routed.request, requestEnv, sessionUnavailableResponseV229122(routed.request, requestEnv, await supporterAccentResponseV229121(routed.request, env, await setupBandResponse(routed.request, env, await noticeBandResponse(routed.request, env, await roomViewBandResponseV229130(routed.request, requestEnv, routedResponse))))));
+      const response = roomViewBounceResponseV229130(routed.request, requestEnv, sessionUnavailableResponseV229122(routed.request, requestEnv, await setupBandResponse(routed.request, env, await noticeBandResponse(routed.request, env, await roomViewBandResponseV229130(routed.request, requestEnv, routedResponse)))));
       abMonitorCompleted(requestEnv, ctx, response);
       return withRememberedHouseholdCookie(routed, response);
     } catch (error) {
@@ -766,6 +764,11 @@ const ACCOUNTBOOK_WORKER = {
       // V22.9.90: 웹 삭제의 ‘되돌리기’(삭제 응답에 실린 서명 표가 있어야 되살린다 — my/transactions.js handleMyDeleteRestore).
       if (url.pathname === "/my/restore" && request.method === "POST") {
         return await handleMyDeleteRestore(request, env);
+      }
+
+      // V22.9.173: 거래 내역 ‘여러 건 고르기’ 의 정산 완료 표시·지우기·지출자 바꾸기·되돌리기(my/bulk-pick-v229173.js handleBulkPickPostV229173 — 소유자·관리자만).
+      if (url.pathname === "/my/transactions/bulk" && request.method === "POST") {
+        return await handleBulkPickPostV229173(request, env);
       }
 
       if (url.pathname === "/my/logout" && request.method === "POST") {

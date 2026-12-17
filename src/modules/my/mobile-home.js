@@ -5,6 +5,9 @@ import { quickSmartInputController } from "../client/shared-input-parsers.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import { verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { isValidTransactionDateString } from "../admin/transactions-households.js";
+import {
+  categorySettingsKey, storedCategoryNamesV229173,
+} from "../settings/categories-keywords.js";
 import { reserveDashboard } from "../settings/reserve-plans.js";
 import {
   attachSpenderNames, fetchAdminHouseholds, fetchAdminRows, fetchFormerSpenderMembers,
@@ -18,16 +21,13 @@ import {
   refundLinksEnabled,
 } from "../domain/refund-links.js";
 import { loadRefundDeductions } from "../features/settlement-refund-links.js";
+import { parseBulkUndoV229173 } from "../features/settled-marks-v229173.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { readDeleteRestoreTicket, readQuickUndoTicket } from "../auth/identity-reauth.js";
 import { fetchUserById } from "../data/users-household-create.js";
 import {
   backupLoginKnown, householdSetupStatus, setupBandHtml, setupStatusCookie,
 } from "./setup-page.js";
-import {
-  activeSupporterFlag, supporterBadgeHtml, supporterHeadHtml, supporterHtmlAttr,
-  supporterSettingsKey,
-} from "./supporters.js";
 import { abEchoQuickRequestId } from "./backup-import.js";
 import { buildReportChallengeForHousehold, renderHomeChallenge } from "./report-challenge.js";
 import {
@@ -65,8 +65,11 @@ import {
 import {
   HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH,
 } from "../assets/asset-registry.js";
+import {
+  renderBulkPickV229173, settledChipsV229173, settledListNoticeV229173, settledTabRequestV229173,
+  settledTabStateV229173, settledTypeOptionsV229173,
+} from "./bulk-pick-v229173.js";
 import { renderMonthlySeriesChart } from "../admin/pc-analysis-calendar.js";
-import { withSupporterAccentCookieV229121 } from "./supporter-accent.js";
 import { renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { withTermsNoticeBandV229114 } from "../auth/kakao-start-screen.js";
 import { addMonthsYm, householdStartYmd, percentChange } from "../domain/analytics.js";
@@ -171,7 +174,7 @@ function budgetReadFailedHomeCardsV229126(html, failed) {
   return failed ? html.replace('<b>미설정</b><div class="homeReportBars"></div><small>분류별 예산을 정하면 넘치는 항목을 미리 알려드려요</small>', '<b>확인 불가</b><div class="homeReportBars"></div><small>예산을 불러오지 못했어요</small>') : html;
 }
 
-function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, supporter = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "" }) {
+function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly = false, month, households, selectedHousehold, members, rows, filteredRows = null, stats, prevStats = null, budgets, reservePlans = [], reserveLoaded = true, monthlyTrend = [], budget, recurring = [], meme = null, categoryOptions, paymentOptions, paymentAssetNames = [], msg = "", err = "", mobileFeed = "10", mobileFilters = {}, focusTab = "home", txPage = 1, trendView = "", balert = "", homeView = "", calendarRows = null, reportChallenge = null, sessionRole = "admin", sessionUserId = "", isAdminSession = true, homeLayoutSetting = null, sharePrefill = "", spenderMembers = members, memberCanChangeRecords = true, ledgerHasRecords = rows.length > 0, refundDeductions = [], refundFailed = false, quickRetry = false, quickUndo = null, deleteRestore = null, budgetReadFailed = false, prevAmountRows = [], refundEntries = [], startedOn = "", settledTab = null, bulkPickHtml = "" }) {
   // 8.4: 저장된 홈 구성이 없거나 깨졌으면 기본 순서다. 이 폴백이 정상 경로다.
   const homeLayout = normalizeHomeLayout(homeLayoutSetting);
   const roleLower = String(sessionRole || "").toLowerCase();
@@ -181,7 +184,9 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 구성원도 이 가계부의 다른 사람 기록에 수정·삭제 단추를 둔다(채팅과 같은 규칙, 예전에는 내 기록만).
   const appCanEditRow = () => appIsManager || (appCanWrite && memberCanChangeRecords && !!sessionUserId);
   const householdId = selectedHousehold?.id || "";
-  const filterType = mobileFilters.type === "income" ? "income" : mobileFilters.type === "expense" ? "expense" : "all";
+  // V22.9.173 정산 상태(거래 내역 탭에서만 — my/bulk-pick-v229173.js): 구분(type)의 값으로 미정산(open)·정산 완료(done)·정산 뒤 바뀜(changed)이 더 있다.
+  const filterSettled = String(settledTab?.filter || "");
+  const filterType = filterSettled || (mobileFilters.type === "income" ? "income" : mobileFilters.type === "expense" ? "expense" : "all");
   const filterQ = String(mobileFilters.q || "").trim();
   const filterQuality = ["missing_any", "missing_category", "missing_payment", "kakao_only", "web_only"].includes(String(mobileFilters.quality || "")) ? String(mobileFilters.quality) : "all";
   const filterDate = isValidTransactionDateString(mobileFilters.date || "") ? String(mobileFilters.date) : "";
@@ -237,6 +242,8 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   const monthNavHidden = [
     ...[...appParams.entries()].filter(([key]) => !["month", "household_id", "date"].includes(key)),
     ...(focusTab === "transactions" ? [["tab", "transactions"]] : []),
+    // V22.9.173: 고르기 화면에서 달을 옮겨도 고르기 화면이다.
+    ...(bulkPickHtml ? [["pick", "1"]] : []),
     // V22.9.150: 고르지 않은 홈은 소비 흐름이 접혀 있어 ‘일별’ 도 고른 값이다 — 달을 옮겨도 그대로 둔다.
     ...(trendView ? [["trend", trendView]] : []),
     ...(mobileFeed === "all" || mobileFeed === "30" ? [["feed", mobileFeed]] : []),
@@ -442,11 +449,14 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // V22.9.34 2차 점검 B10: select 와 직접 입력이 같은 이름(category)이면 직접 입력이 무시됐다. 거래내역 탭의
   // 직접 입력은 category_text 로 보내고 서버가 우선한다. 고른 분류가 목록에 있으면 select 에, 없으면 입력칸에 보인다.
   const filterCategoryIsOption = categoryOptions.some((name) => normalizeText(name) === normalizeText(filterCategory));
+  // V22.9.173(V171:F-28): 바꿀 글은 함수로 넘긴다 — 글로 넘기면 분류 이름 속 ‘$$’·‘$&’ 가 replace 의 특수 꼴로 읽혀, ‘현장$$비품’ 이 ‘현장$비품’ 이 되어 골라도
+  // 걸러지지 않았다.
   const txFilterForm = mobileFilterForm
     .replace('action="/app">', 'action="/app"><input type="hidden" name="tab" value="transactions"/>')
-    .replace('<details class="filterAdvanced"', `${txCategorySelect}<details class="filterAdvanced"`)
-    .replace(`<input name="category" list="categoryList" value="${escapeHtml(filterCategory)}"`, `<input name="category_text" list="categoryList" value="${escapeHtml(filterCategoryIsOption ? "" : filterCategory)}"`)
-    .replace(`href="${escapeHtml(resetAppPath)}#feed"`, `href="${escapeHtml(`${resetAppPath}&tab=transactions`)}"`);
+    .replace(">수입만</option>", `>수입만</option>${settledTypeOptionsV229173(settledTab)}`)
+    .replace('<details class="filterAdvanced"', () => `${txCategorySelect}<details class="filterAdvanced"`)
+    .replace(`<input name="category" list="categoryList" value="${escapeHtml(filterCategory)}"`, () => `<input name="category_text" list="categoryList" value="${escapeHtml(filterCategoryIsOption ? "" : filterCategory)}"`)
+    .replace(`href="${escapeHtml(resetAppPath)}#feed"`, () => `href="${escapeHtml(`${resetAppPath}&tab=transactions`)}"`);
   // V22.8.92 (7.2): 자주 쓰는 필터는 한 줄 칩 바로 먼저 보이고, 나머지 조건은
   // 접어 둔다. 그리드 폼 하나만 두면 390px 에서 가로로 넘쳤다. 칩은 GET 링크라
   // JS 가 없어도 그대로 동작하고, 접힌 폼 안에 기존 조건이 전부 남는다.
@@ -466,14 +476,17 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   };
   const txChipBar = `<nav class="txChipBar" aria-label="거래내역 빠른 필터">${[
     ["전체", { type: "all", quality: "all" }, filterType === "all" && filterQuality === "all"],
+    ...(settledTab?.chips || []),
     ["지출만", { type: "expense" }, filterType === "expense"],
     ["수입만", { type: "income" }, filterType === "income"],
     ["정리 필요", { quality: "missing_any" }, filterQuality === "missing_any"],
     ["미분류", { quality: "missing_category" }, filterQuality === "missing_category"],
     ["결제수단 미입력", { quality: "missing_payment" }, filterQuality === "missing_payment"],
   ].map(([label, patch, on]) => `<a class="txChip${on ? " isOn" : ""}" href="${escapeHtml(txChipPath(patch))}"${on ? ` aria-current="true"` : ""}>${escapeHtml(label)}</a>`).join("")}</nav>`;
-  const txEmpty = focusTab === "transactions" && !txRows.length ? renderMobileTransactionEmptyState(rows, { type: filterType, quality: filterQuality, q: filterQ, date: filterDate, category: filterCategory, payment_method: filterPayment }, appParams, appCanWrite, true, isCurrentMonth) : "";
-  const txViewHtml = `<section class="txTabHead" data-count="${txAll.length}" data-income="${txSums.income}" data-expense="${txSums.expense}"><div><h2 id="abTxResults" tabindex="-1">거래내역</h2><p>${numberWithCommas(txAll.length)}건${hasMobileFilter ? " · 필터 적용" : ""} · 수입 ${numberWithCommas(txSums.income)}원 · 지출 ${numberWithCommas(txSums.expense)}원</p></div><a class="txTabHome" href="${escapeHtml(resetAppPath)}">홈으로</a></section>${txChipBar}<section class="txTabFilter"><details class="txFilterMore"${hasMobileFilter ? " open" : ""}><summary>날짜 · 분류 · 결제수단 · 검색어로 좁히기</summary>${txFilterForm}<input id="v8Search" placeholder="이 페이지에서 빠른 검색"/></details></section><section class="txTabList">${txRows.length ? `<div id="v8Feed">${renderV8TxDayGroups(txRows, `${currentPath}&tab=transactions`, appCanEditRow, [], false, txAll, { showSpender: homeShowSpender })}</div>` : txEmpty}${txPager}</section>`;
+  const txEmpty = focusTab === "transactions" && !txRows.length ? renderMobileTransactionEmptyState(rows, { type: filterType, quality: filterQuality, q: filterQ, date: filterDate, category: filterCategory, payment_method: filterPayment, settledOf: settledTab?.of }, appParams, appCanWrite, true, isCurrentMonth) : "";
+  // V22.9.173: 소유자·관리자이고 이 달에 지출이 있으면 [여러 건 고르기]. 보던 조건을 그대로 들고 간다(혼자 쓰는 가계부에도 둔다 — 정산 완료 표시는 혼자서도 쓴다).
+  const txPickHtml = settledTab?.canPick && rows.some((row) => row.type !== "income") ? `<a class="txTabHome txTabPick" href="${escapeHtml(`${txChipPath({})}&pick=1`)}">여러 건 고르기</a>` : "";
+  const txViewHtml = bulkPickHtml || `<section class="txTabHead" data-count="${txAll.length}" data-income="${txSums.income}" data-expense="${txSums.expense}"><div><h2 id="abTxResults" tabindex="-1">거래내역</h2><p>${numberWithCommas(txAll.length)}건${hasMobileFilter ? " · 필터 적용" : ""} · <span style="white-space:nowrap">수입 ${numberWithCommas(txSums.income)}원</span> · <span style="white-space:nowrap">지출 ${numberWithCommas(txSums.expense)}원</span></p></div>${txPickHtml ? `<div style="display:flex;flex:none;gap:8px">${txPickHtml}` : ""}<a class="txTabHome" href="${escapeHtml(resetAppPath)}">홈으로</a>${txPickHtml ? "</div>" : ""}</section>${txChipBar}<section class="txTabFilter"><details class="txFilterMore"${hasMobileFilter && !(filterSettled && filterQuality === "all" && !filterQ && !filterDate && !filterCategory && !filterPayment) ? " open" : ""}><summary>날짜 · 분류 · 결제수단 · 검색어로 좁히기</summary>${txFilterForm}<input id="v8Search" placeholder="이 페이지에서 빠른 검색"/></details></section>${settledListNoticeV229173(settledTab)}<section class="txTabList">${txRows.length ? `<div id="v8Feed">${renderV8TxDayGroups(txRows, `${currentPath}&tab=transactions`, appCanEditRow, [], false, txAll, { showSpender: homeShowSpender, settledOf: settledTab?.states.size ? settledTab.of : null })}</div>` : txEmpty}${txPager}</section>`;
   const hidden = `<input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="return_to" value="${escapeHtml(currentPath)}"/>`;
   const today = formatDate(nowKstDate());
   const quickInputDate = filterDate || today;
@@ -909,7 +922,7 @@ function renderMobileV81Html({ title, setupBand = "", roomView = false, roomOnly
   // 찾는 중에 가리기를 바꾸면(html 의 data-ab-hide-amounts) 같은 검색어로 다시 거른다. 분류·결제수단·날짜로 좁히기는 위 필터 양식도 한다.
   // V22.9.97 홈 HTML 예산(35 KiB, validate-ui-perf-v22940): 후원 줄·사이드바 후원 링크를 더하기 전 여유가 32 B 뿐이었다. 맨 끝의 바이트 줄이기(빈 요소의
   // ‘/>’ 빼기)에 빈 option 의 끝 태그 빼기를 더한다 — HTML 규칙상 생략할 수 있는 태그라 브라우저가 만드는 DOM 은 같다(분류·결제수단 목록 75개 = 675 B).
-  return `<!doctype html><html lang="ko"${supporterHtmlAttr(!!supporter)}><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}${supporterHeadHtml({ viewer: !!supporter })}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1>${supporter ? supporterBadgeHtml() : ""}</div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#3182f6"/><title>${title} · 모바일</title><link rel="stylesheet" href="${MOBILE_HOME_CSS_ASSET_PATH}"/>${focusTab === "transactions" ? "" : `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/><script>document.documentElement.classList.add("hv2Js")</script>`}</head><body>${setupBand}${renderUnifiedNav(appNavActive, { month, householdId, householdName: householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부", showSidebarDashboard: true, sidebarRows: rows, sidebarBudget: budget, role: String(selectedHousehold?.role || "") })}<header class="appTop" id="top"><div class="topLine"><h1>${escapeHtml(householdChoiceLabelV229118(selectedHousehold, households) || selectedHousehold?.name || "가계부")}</h1></div><form class="selectLine" method="get" action="/app">${monthNavHidden}<select name="household_id" onchange="this.form.submit()">${households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("")}</select><input type="month" name="month" value="${escapeHtml(month)}" onchange="this.form.submit()"/></form>${monthAwayHtml}</header><main class="wrap">${focusTab === "transactions" ? txViewHtml : `<div class="hv2" data-hv2-hh="${escapeHtml(householdId)}" data-hv2-seen="${homeSeenMsV2}">${homeMsgV2}${homeHeroV2}
 ${entryBarHtml}
 ${homeRecapV2}
 ${homePairV2(homeWeekV2, homeUpV2 || homeReserveCard)}
@@ -956,7 +969,9 @@ function filterMobileTransactionRows(rows = [], filters = {}) {
   const date = String(filters.date || "");
   const category = String(filters.category || "");
   const payment = String(filters.payment_method || "");
+  const settled = typeof filters.settledOf === "function" && ["open", "done", "changed"].includes(filters.type) ? filters.type : "";
   return safeArray(rows).filter((row) => {
+    if (settled && filters.settledOf(row) !== settled) return false;
     if (type !== "all" && row.type !== type) return false;
     if (date && String(row.transaction_date || "") !== date) return false;
     if (tokens.length && !tokens.every((token) => filterRowMatchesToken(row, token))) return false;
@@ -1028,11 +1043,13 @@ async function handleMobileV8Page(request, env, url) {
   // V22.9.80 V76 M-7: 플래그가 켜진 홈은 연결한 환불 차감을 한 번 더 읽는다. 대신 홈 구성 줄을 아래 설정 조회에 합쳐 홈 조회 9회를 지킨다.
   const refundOn = !!selectedHousehold && refundLinksEnabled(env);
   const layoutKey = homeLayoutKey(selectedHousehold?.id || "", userId || "shared");
-  // V22.9.95 후원: 로그인한 사용자의 후원자 표시도 아래 설정 조회 한 번에 얹는다(홈 조회 9회 그대로). 관리자 세션은 읽지 않는다.
-  const homeSupporterKey = !adminOk && userId && !env?.__AB_ROOM_VIEW ? supporterSettingsKey(userId) : "";
   const trendMonthly = !!selectedHousehold && url.searchParams.get("tab") !== "transactions" && url.searchParams.get("trend") === "monthly";
+  // V22.9.173: 거래 내역 탭이면 정산 완료 표시 줄(과 고르기 화면의 되돌리기 줄)을 같은 설정 조회 한 번에 얹어 읽는다.
+  // V171:F-27: 기록할 수 있는 사람의 홈은 분류 목록 줄도 얹어, 기록 칸의 분류 제안에 ‘내 분류’ 이름이 든다.
+  const categoryKey = canLoadWriteOptions ? categorySettingsKey(householdId) : "";
+  const settledRequest = settledTabRequestV229173({ url, userId, household: selectedHousehold, month, roomView: !!env?.__AB_ROOM_VIEW });
   const homeSettingsPromise = selectedHousehold
-    ? fetchMobileHomeSettings(env, householdId, month, { includeReserve, includePayment: canLoadWriteOptions, includeMemberPolicy: !adminOk && String(selectedHousehold?.role || "").toLowerCase() === "member", extraKeys: [...(refundOn ? [layoutKey] : []), homeSupporterKey].filter(Boolean) })
+    ? fetchMobileHomeSettings(env, householdId, month, { includeReserve, includePayment: canLoadWriteOptions, includeMemberPolicy: !adminOk && String(selectedHousehold?.role || "").toLowerCase() === "member", extraKeys: [...(refundOn ? [layoutKey] : []), categoryKey, ...(settledRequest?.keys || [])].filter(Boolean) })
     : Promise.resolve({ aliases: {}, reservePlans: [], paymentAssets: [], challengeValue: {} });
   // V22.8.94 (8.4): 홈 구성은 (가계부·사용자)별 설정 한 줄이다. 읽지 못해도 홈은
   // 기본 순서로 그려야 하므로 실패를 삼킨다 — 설정 조회가 홈을 막을 이유는 없다.
@@ -1073,14 +1090,10 @@ async function handleMobileV8Page(request, env, url) {
   const reservePlans = homeSettings.reservePlans;
   const paymentAssetRows = homeSettings.paymentAssets;
   const rows = attachSpenderNames(rawMonthlyRows, members);
-  const filteredRows = filterMobileTransactionRows(rows, {
-    type: mobileType,
-    q: mobileQ,
-    quality: mobileQuality,
-    date: mobileDate,
-    category: mobileCategory,
-    payment_method: mobilePayment,
-  });
+  const mobileFilters = { type: mobileType, q: mobileQ, quality: mobileQuality, date: mobileDate, category: mobileCategory, payment_method: mobilePayment };
+  const settledState = settledRequest ? settledTabStateV229173({ settings: homeSettings, rows, members, householdId, month, filter: String(url.searchParams.get("type") || "") }) : null;
+  const filteredRows = filterMobileTransactionRows(rows, { ...mobileFilters, type: settledState?.filter || mobileType, settledOf: settledState?.of });
+  const settledTab = settledState ? { ...settledState, canPick: settledRequest.canPick, chips: settledChipsV229173(settledState, filterMobileTransactionRows(rows, { ...mobileFilters, type: "expense" })) } : null;
   // V22.9.80 V76 M-7: 차감(환급 날짜의 달에 원지출 분류로)을 이번 달·지난달 같은 기간·월별 흐름에 반영한다. 플래그가 꺼져 있으면 빈 목록이다.
   const refundEntries = safeArray(refundRead?.entries);
   const monthEntries = refundDeductionsInRange(refundEntries, `${month}-01`, `${month}-31`);
@@ -1110,8 +1123,10 @@ async function handleMobileV8Page(request, env, url) {
         : null,
   ]);
   const spenderMembers = formerSpenders.length ? [...members, ...formerSpenders] : members;
-  const categoryOptions = mergedOptions(DEFAULT_CATEGORIES, rows.map((r) => r.category).filter(Boolean));
+  const categoryOptions = mergedOptions(DEFAULT_CATEGORIES, [...(categoryKey ? storedCategoryNamesV229173(homeSettings.extra?.get(categoryKey), householdId) : []), ...rows.map((r) => r.category).filter(Boolean)]);
   const paymentOptions = mergedOptions(DEFAULT_PAYMENTS, [...paymentAssetRows.map((p) => p.name).filter(Boolean), ...rows.map((r) => r.payment_method).filter(Boolean)]);
+  // V22.9.173 여러 건 고르기(pick=1): 거래 내역 탭의 본문만 바꿔 그린다. 되돌리기 줄을 못 읽었거나 지났으면 단추만 없다.
+  const bulkPickHtml = settledRequest?.pick ? renderBulkPickV229173({ params: url.searchParams, pick: settledRequest.pick, rows, state: settledState, undo: parseBulkUndoV229173(homeSettings.extra?.get(settledRequest.undoKey)), members, spenderMembers, householdId, month }) : "";
   const msg = url.searchParams.get("msg") || "";
   const err = url.searchParams.get("err") || "";
   const mobileFeed = url.searchParams.get("feed") === "all" ? "all" : url.searchParams.get("feed") === "30" ? "30" : "10";
@@ -1161,12 +1176,9 @@ async function handleMobileV8Page(request, env, url) {
   const setupStatus = userId && selectedHousehold && !env?.__AB_ROOM_VIEW ? householdSetupStatus({ household: selectedHousehold, members, userId, backupKnown: backupLoginKnown(request) }) : null;
   const setupBand = setupStatus && !setupStatus.done ? setupBandHtml({ householdId, missing: setupStatus.missing, month }) : "";
   const setupHeaders = setupStatus ? { "set-cookie": setupStatusCookie(householdId, setupStatus) } : {};
-  // V22.9.121: 보는 사람의 후원자 표시(위 설정 조회 한 번에 얹어 읽은 값). 홈 그리기와 포인트 색 쿠키(ab_sp)가 같은 값을 쓴다(추가 조회 없음).
-  // 관리자 세션은 표시를 읽지 않으므로 쿠키도 그대로 둔다(my/supporter-accent.js).
-  const homeSupporter = homeSupporterKey ? activeSupporterFlag(homeSettings.extra?.get(homeSupporterKey)) : null;
   // V22.9.104 L-3: 동의 기록이 없다고 확인된 사용자(쿠키 ab_cs=0)만 홈 위에 동의 팝업을 붙인다(DB 읽기 0회, 관리자 세션 제외).
-  return withSupporterAccentCookieV229121(request, htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters: { type: mobileType, q: mobileQ, quality: mobileQuality, date: mobileDate, category: mobileCategory, payment_method: mobilePayment }, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, supporter: homeSupporter, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders), homeSupporterKey ? !!homeSupporter : null);
+  return htmlResponse(withTermsNoticeBandV229114(request, url, !!userId && !adminOk, abEchoQuickRequestId(url, err, renderMobileV81Html({ title, setupBand, roomView: !adminOk && !!env?.__AB_ROOM_VIEW && canWriteMyHousehold(selectedHousehold?.room_view_role), roomOnly: !adminOk && !!env?.__AB_ROOM_VIEW, month, households, selectedHousehold, members, rows, filteredRows, stats, prevStats, budgets, budgetReadFailed, reservePlans, budget, recurring: recurringRules, meme: null, categoryOptions, paymentOptions, paymentAssetNames: paymentAssetRows.map((p) => p.name), msg, err, quickRetry: url.searchParams.get("quick") === "1", mobileFeed, mobileFilters, settledTab, bulkPickHtml, focusTab, txPage, trendView, reserveLoaded: includeReserve, monthlyTrend, balert, homeView, calendarRows, reportChallenge, sessionRole: adminOk ? "admin" : String(selectedHousehold?.role || ""), sessionUserId: userId || "", isAdminSession: !!adminOk, homeLayoutSetting, sharePrefill, spenderMembers, ledgerHasRecords, memberCanChangeRecords: homeSettings.memberPolicy !== MEMBER_POLICY_RECORD_ONLY, refundDeductions: monthEntries, refundFailed: !!refundRead?.failed, quickUndo, deleteRestore, prevAmountRows, refundEntries, startedOn: householdStartYmd(selectedHousehold, rows) }))), 200, setupHeaders);
 }
 // @build:exports-start
-export { handleMobileV8Page, lastNonEmptyParam, renderMobileV81Html };
+export { filterMobileTransactionRows, handleMobileV8Page, lastNonEmptyParam, renderMobileV81Html };
 // @build:exports-end
