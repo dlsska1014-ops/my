@@ -2,16 +2,17 @@
 //
 // ── 무엇을 보나 ──
 //  1부 읽기 함수(auth/identity-reauth.js): 변수(AB_IDENTITY_LINKS_LOOKUP=rpc)가 없으면 요청·답이 앞 판과 같고(표 전체 읽기 하나), 켜면 물은 것만 함수
-//      하나로 받는다(별칭은 주소가 아니라 본문에). 저장소가 함수 호출을 거절하거나 답의 모양이 다르면 표 전체 읽기로 같은 답을 주고 10분 동안 함수를 부르지
-//      않는다. 응답이 없는 실패와 표 전체 읽기의 실패·모양이 다른 답은 오류로 올린다(빈 값으로 보지 않는다 — V22.9.26).
-//  2부 저장 함수: 켜면 바뀐 별칭만 잠금 주인과 함께 보내고(다른 별칭은 보내지도 바꾸지도 않는다), 읽은 뒤 누가 바꿨거나 잠금을 잃었으면 ‘잠금이 바쁨’ 으로
+//      하나로 받는다(별칭은 주소가 아니라 본문에). 저장소가 함수 호출을 거절하거나 답의 모양(값의 사용자 번호까지)이 다르면 표 전체 읽기로 같은 답을 주고 10분
+//      동안 함수를 부르지 않는다. 응답이 없는 실패와 표 전체 읽기의 실패·모양이 다른 답은 오류로 올린다(빈 값으로 보지 않는다 — V22.9.26).
+//  2부 저장 함수: 켜면 바뀐 별칭만 잠금 주인과 함께 보내고(다른 별칭은 보내지도 바꾸지도 않는다), 읽은 뒤 누가 바꿨거나 잠금을 잃었으면 그 이름의 오류로
 //      올린다. 거절이면 표 전체를 다시 읽어 같은 확인을 하고 예전처럼 저장하며, 결과를 모르는 실패와 저장했다고 답하지 않은 성공은 다시 쓰지 않는다. 저장
 //      앞에는 늘 잠금 시한을 본다.
 //  3부 로그인 수단 판정 셋(로그인 이름·카카오 로그인·카카오톡 채팅)은 켠 때와 끈 때 모두 정한 답이다.
 //  4부 장면(메모리 저장소로 앱 전체): 카카오 기록·1:1 말·웹에서 먼저 가입한 카카오·주인이 다른 별칭·웹 화면·가입·방 단추를 끈 때 / 켠 때 / 함수가 없는 때 /
 //      쓰기 함수만 거절되는 때로 돌려 답·화면·남은 표가 글자까지 같고, 켠 때의 저장소 호출 수가 끈 때와 같으며, 켠 때는 표 전체를 읽지도 쓰지도 않는다.
-//  5부 겨루기: 잠금 안의 읽기와 저장 사이에 표가 바뀌어도 남의 별칭이 사라지지 않고, 같은 별칭이 바뀌었거나 잠금을 잃었으면 처음부터 다시 판단한다.
-//      호출 한도 때문에 첫 말에서 잇지 못한 별칭은 다음 말이 잇는다.
+//  5부 겨루기: 잠금 안의 읽기와 저장 사이에 표가 바뀌어도 남의 별칭이 사라지지 않고, 같은 별칭이 바뀌었거나 잠금을 잃었으면 다시 시도하지 않고 이번 잇기를
+//      그만둔다(답 앞이면 ‘다시 보내 주세요’, 답 뒤면 기록은 그대로) — 다음 말이 새로 읽고 판단한다. 호출 한도에 닿는 1:1 첫 말은 쓰기 함수가 거절돼도 별칭을
+//      잇고, 바로 다음에 웹으로 로그인해도 같은 사람이다.
 //  6부 검토용 SQL 두 장과 앱의 짝(이름·한도·접두사·잠금 이름·권한·실행 금지 줄·시험한 글의 해시), 표 전체를 읽고 쓰는 곳이 남은 자리.
 // 네트워크를 쓰지 않는다. 실행: node validation/validate-v229175-identity-links.mjs
 import { createHash } from "node:crypto";
@@ -22,11 +23,11 @@ import {
   IDENTITY_LINKS_SETTING_KEY as LINKS_KEY, identityLinksRpcModel,
 } from "./lib-identity-links-v229175.mjs";
 import {
-  fetchUserIdentityLinksByPrefixV229175, fetchUserIdentityLinksForKeysV229175, fetchUserIdentityLinksForUserV229175, hasBackupLoginIdentity,
+  ensureKakaoLoginUser, fetchUserIdentityLinksByPrefixV229175, fetchUserIdentityLinksForKeysV229175, fetchUserIdentityLinksForUserV229175, hasBackupLoginIdentity,
   hasKakaoLoginIdentity, identityLinksLoaderV229154, lookupKakaoLoginOwner, readUserIdentityLinksForChangeV229175, saveUserIdentityLinkChangesV229175,
 } from "../src/modules/auth/identity-reauth.js";
 import { roomReauthReachableV229154 } from "../src/modules/auth/room-reauth.js";
-import { persistIdentityAliases } from "../src/modules/kakao/identity-chat-first.js";
+import { getKakaoIdentityAliases, persistIdentityAliases } from "../src/modules/kakao/identity-chat-first.js";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const results = [];
@@ -138,6 +139,14 @@ await part("1부 켬", async () => {
     state = store({ ...TABLE, [odd]: { user_id: "u-7", provider: "skill" } });
     eq(sorted(await fetchUserIdentityLinksForKeysV229175(env, [odd, "skill_identity:aaa"])), sorted({ [odd]: { user_id: "u-7", provider: "skill" }, "skill_identity:aaa": TABLE["skill_identity:aaa"] }), `1부 켬 · ${label}: 앞 판과 같은 답`);
     eq([state.lines(), globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil], [[FULL_READ], 0], `1부 켬 · ${label}: 표 전체 읽기 하나이고 함수를 멈춰 두지 않는다`);
+    // 그런 별칭이 표에 하나라도 있으면 저장소가 표를 읽지 못해(글 → jsonb) 다른 별칭을 묻는 사람까지 모두 표 전체로 돌아간다.
+    state.calls.length = 0;
+    eq(sorted(await fetchUserIdentityLinksForKeysV229175(env, ["skill_identity:aaa"])), { "skill_identity:aaa": TABLE["skill_identity:aaa"] }, `1부 켬 · ${label}: 같은 표의 다른 별칭도 같은 답`);
+    ok(state.calls.length === 2 && isLookup(state.calls[0]) && state.lines()[1] === FULL_READ && globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil > realNow(), `1부 켬 · ${label}: 다만 함수가 멈춘다`);
+    resetRpc();
+    // 그래서 채팅의 식별 값에서 별칭을 만들 때부터 뺀다. 온전한 값은 그대로 만든다.
+    const made = (plusfriendUserKey) => getKakaoIdentityAliases({ userRequest: { user: { id: "bot-1", type: "botUserKey", properties: { botUserKey: "bot-1", appUserId: "777", plusfriendUserKey } } } }, "bot-1");
+    eq([made(odd.slice("skill_identity:".length)), made("pf-🚲")], [["skill_identity:bot-1", "kakao_login:777"], ["skill_identity:bot-1", "kakao_login:777", "plusfriend_identity:pf-🚲"]], `1부 ${label}: 그 글자가 든 채널 키로는 별칭을 만들지 않는다`);
   }
   state = store();
   await fetchUserIdentityLinksForKeysV229175(env, ["skill_identity:자전거🚲"]);
@@ -162,6 +171,7 @@ await part("1부 함수를 부를 수 없음", async () => {
     ["모양이 틀린 답(links 가 배열)", reply(200, { links: [] })],
     ["모양이 틀린 답(links 가 글)", reply(200, { links: "x" })],
     ["모양이 틀린 답(묻지 않은 별칭)", reply(200, { links: { "skill_identity:aaa": TABLE["skill_identity:aaa"] } })],
+    ...[["null", null], ["빈 객체", {}], ["배열", []], ["글", "u-2"], ["숫자 번호", { user_id: 2 }], ["빈 번호", { user_id: "" }], ["빈칸뿐인 번호", { user_id: "  " }]].map(([what, value]) => [`모양이 틀린 답(별칭의 값이 ${what})`, reply(200, { links: { "skill_identity:bbb": value } })]),
   ]) {
     resetRpc();
     let now = realNow();
@@ -185,7 +195,8 @@ await part("1부 함수를 부를 수 없음", async () => {
     } finally { Date.now = realNow; }
   }
   // 사용자 번호·접두사로 물었을 때도 묻지 않은 것이 섞인 답은 쓰지 않는다.
-  for (const [label, ask, links] of [["사용자", (env) => fetchUserIdentityLinksForUserV229175(env, "u-2"), { "skill_identity:bbb": { user_id: "u-1" } }], ["접두사", (env) => fetchUserIdentityLinksByPrefixV229175(env, "local_web:"), { "local_webby:y": TABLE["local_webby:y"] }]]) {
+  for (const [label, ask, links] of [["사용자", (env) => fetchUserIdentityLinksForUserV229175(env, "u-2"), { "skill_identity:bbb": { user_id: "u-1" } }], ["접두사", (env) => fetchUserIdentityLinksByPrefixV229175(env, "local_web:"), { "local_webby:y": TABLE["local_webby:y"] }],
+    ["사용자(값이 null)", (env) => fetchUserIdentityLinksForUserV229175(env, "u-2"), { "skill_identity:bbb": null }], ["접두사(값에 번호가 없음)", (env) => fetchUserIdentityLinksByPrefixV229175(env, "local_web:"), { "local_web:x": { provider: "local" } }]]) {
     resetRpc();
     const state = store();
     state.respond = (call) => (isLookup(call) ? reply(200, { links })() : null);
@@ -219,13 +230,22 @@ await part("1부 함수를 부를 수 없음", async () => {
     ["깨진 값(JSON 아님)", (s) => { s.value = "{not-json"; }, /malformed_json/],
     ["깨진 값(배열)", (s) => { s.value = "[]"; }, /invalid_shape/],
     ["깨진 값(빈칸뿐)", (s) => { s.value = "   "; }, /malformed_json/],
-    ...[["객체", "{}"], ["null", "null"], ["빈 본문", ""], ["웹 글", "<html>ok</html>"], ["값 칸이 없는 줄", "[{}]"], ["줄이 객체가 아님", "[7]"]].map(([what, body]) => [`표 전체의 답이 줄 목록이 아님(${what})`, (s) => { s.respond = () => new Response(body, { status: 200 }); }, /user_identity_links_settings_invalid_shape/]),
+    ...[["객체", "{}"], ["null", "null"], ["빈 본문", ""], ["웹 글", "<html>ok</html>"], ["값 칸이 없는 줄", "[{}]"], ["줄이 객체가 아님", "[7]"], ["값이 객체", '[{"value":{}}]'], ["값이 배열", '[{"value":[]}]'], ["값이 거짓", '[{"value":false}]'], ["값이 0", '[{"value":0}]'], ["줄이 둘", '[{"value":"{}"},{"value":"{}"}]']].map(([what, body]) => [`표 전체의 답이 줄 목록이 아님(${what})`, (s) => { s.respond = () => new Response(body, { status: 200 }); }, /user_identity_links_settings_invalid_shape/]),
   ]) for (const variable of [undefined, ON]) {
     resetRpc();
     state = store();
     prepare(state);
     const message = await caught(() => fetchUserIdentityLinksForKeysV229175(envOf(variable), ["skill_identity:bbb"]));
     ok(want.test(message), `1부 ${label} · 변수 ${variable || "없음"}: 오류 (${message.slice(0, 80)})`);
+  }
+});
+
+await part("1부 아직 없는 값", async () => {
+  for (const [label, body] of [["줄이 없음", "[]"], ["값이 NULL", '[{"value":null}]'], ["빈 글", '[{"value":""}]']]) for (const variable of [undefined, "off"]) {
+    resetRpc();
+    const state = store();
+    state.respond = () => new Response(body, { status: 200 });
+    eq(sorted(await fetchUserIdentityLinksForUserV229175(envOf(variable), "u-1")), {}, `1부 아직 없는 값(${label}): 빈 표로 읽는다`);
   }
 });
 
@@ -254,19 +274,19 @@ await part("2부 저장", async () => {
   eq(sorted(state.table()), sorted({ ...TABLE, "skill_identity:new": entry("u-9"), "skill_identity:aaa": entry("u-2") }), "2부 켬: 그 별칭만 바뀌고 나머지는 그대로");
   eq([fresh, env.__AB_KAKAO_REQUEST.contentWriteV229122], [1, "other"], "2부 켬: 카카오 요청에서는 앞 판처럼 내용 쓰기로 센다");
 
-  // 읽은 뒤 누가 바꿨다: 아무것도 쓰지 않고 ‘잠금이 바쁨’ 으로 올린다(부르는 곳이 처음부터 다시 한다).
+  // 읽은 뒤 누가 바꿨다: 아무것도 쓰지 않고 올린다. 잠금을 못 잡은 ‘바쁨’(settings_rmw_busy — 부르는 곳이 다시 시도한다)과 다른 이름이다.
   for (const [label, pairs] of [["있던 사용자가 다름", [["skill_identity:aaa", "u-9", "u-7"]]], ["없다고 읽었는데 있음", [["skill_identity:aaa", "u-9", ""]]], ["있다고 읽었는데 없음", [["skill_identity:none", "u-9", "u-1"]]], ["둘 가운데 하나만 다름", [["skill_identity:new", "u-9", ""], ["skill_identity:bbb", "u-9", "u-1"]]]]) {
     state = store();
     const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf(pairs), lockOf()));
-    ok(/settings_rmw_busy/.test(message) && state.calls.length === 1 && state.value === JSON.stringify(TABLE), `2부 ${label}: 쓰지 않고 다시 하게 한다 (${message.slice(0, 60)})`);
+    ok(message === "identity_links_changed" && state.calls.length === 1 && state.value === JSON.stringify(TABLE), `2부 ${label}: 쓰지 않고 그 이름으로 올린다 (${message.slice(0, 60)})`);
     ok(globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil === 0, `2부 ${label}: 함수를 멈춰 두지 않는다`);
   }
-  // 잠금을 잃었다(늦게 도착했거나 시한이 지나 다른 요청이 넘겨받음): 별칭이 그대로여도 쓰지 않고 다시 하게 한다.
+  // 잠금을 잃었다(늦게 도착했거나 시한이 지나 다른 요청이 넘겨받음): 별칭이 그대로여도 쓰지 않는다.
   for (const [label, locks] of [["다른 요청이 넘겨받음", [{ operation_key: LOCK_KEY, owner: "settings-rmw:next", locked_until: "2999-01-01T00:00:00.000Z" }]], ["시한이 지남", [{ operation_key: LOCK_KEY, owner: OWNER, locked_until: "2020-01-01T00:00:00.000Z" }]], ["다른 이름의 잠금뿐", [{ operation_key: "settings-rmw:other", owner: OWNER, locked_until: "2999-01-01T00:00:00.000Z" }]]]) {
     state = store();
     state.locks = locks;
     const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf()));
-    ok(/settings_rmw_busy/.test(message) && state.calls.length === 1 && state.value === JSON.stringify(TABLE), `2부 잠금을 잃음(${label}): 쓰지 않고 다시 하게 한다 (${message.slice(0, 60)})`);
+    ok(message === "identity_links_lock_lost" && state.calls.length === 1 && state.value === JSON.stringify(TABLE), `2부 잠금을 잃음(${label}): 쓰지 않고 그 이름으로 올린다 (${message.slice(0, 60)})`);
     ok(globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil === 0, `2부 잠금을 잃음(${label}): 함수를 멈춰 두지 않는다`);
   }
   // 저장했다고 답하지 않은 성공(200 이지만 바꾼 별칭 수가 다름): 저장됐는지 모르므로 다시 쓰지 않고 올린다. 다음 요청은 표 전체로 한다.
@@ -285,7 +305,7 @@ await part("2부 저장", async () => {
     state = store();
     globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil = realNow() + 60 * 1000;
     const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf(pairs), lockOf()));
-    eq([state.lines(), /settings_rmw_busy/.test(message)], [saved ? [FULL_READ, FULL_WRITE] : [FULL_READ], !saved], `2부 그 사이 함수를 멈춤(${label})`);
+    eq([state.lines(), message], [saved ? [FULL_READ, FULL_WRITE] : [FULL_READ], saved ? "" : "identity_links_changed"], `2부 그 사이 함수를 멈춤(${label})`);
     eq(sorted(state.table()), sorted(saved ? { ...TABLE, "skill_identity:new": entry("u-9") } : TABLE), `2부 그 사이 함수를 멈춤(${label}): 남은 표`);
   }
 
@@ -304,7 +324,7 @@ await part("2부 저장", async () => {
     state = store();
     state.respond = (call) => (isChange(call) ? new Response(JSON.stringify({ code: "X", message: "refused" }), { status }) : null);
     const message = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:aaa", "u-9", "u-7"]]), lockOf()));
-    ok(/settings_rmw_busy/.test(message) && state.count(FULL_WRITE) === 0 && state.value === JSON.stringify(TABLE), `2부 거절 ${status}: 다시 읽은 표가 다르면 쓰지 않는다`);
+    ok(message === "identity_links_changed" && state.count(FULL_WRITE) === 0 && state.value === JSON.stringify(TABLE), `2부 거절 ${status}: 다시 읽은 표가 다르면 쓰지 않는다`);
   }
   // ‘그 사이 바뀜’·‘잠금을 잃음’ 은 함수가 던진 이름(P0001 의 message)으로만 읽는다 — 다른 칸에 같은 글이 있으면 보통 거절이다.
   for (const [label, body] of [["상세 칸의 글", { code: "22000", message: "other", details: "identity_links_changed" }], ["다른 번호의 같은 이름", { code: "22000", message: "identity_links_changed" }], ["이름이 섞인 글", { code: "P0001", message: "not identity_links_lock_lost really" }]]) {
@@ -315,7 +335,7 @@ await part("2부 저장", async () => {
     eq([state.calls.length, state.table()["skill_identity:new"]], [3, entry("u-9")], `2부 거절(${label}): 겹침으로 읽지 않고 표 전체로 이어 저장한다`);
   }
   // 거절 뒤 다시 읽은 표 전체의 답이 줄 목록이 아니면 ‘별칭 없음’ 으로 보고 덮어쓰지 않는다.
-  for (const [label, body] of [["객체", "{}"], ["값 칸이 없는 줄", "[{}]"], ["null", "null"], ["웹 글", "<html>ok</html>"]]) {
+  for (const [label, body] of [["객체", "{}"], ["값 칸이 없는 줄", "[{}]"], ["null", "null"], ["웹 글", "<html>ok</html>"], ["값이 객체", '[{"value":{}}]'], ["줄이 둘", '[{"value":"{}"},{"value":"{}"}]']]) {
     resetRpc();
     state = store();
     state.respond = (call) => (isChange(call) ? failure(403) : call.method === "GET" ? new Response(body, { status: 200 }) : null);
@@ -344,6 +364,12 @@ await part("2부 저장", async () => {
   state.respond = (call) => (isChange(call) ? failure(404) : null);
   const late = await caught(() => saveUserIdentityLinkChangesV229175(envOf(ON), { links: {}, partial: true }, changeOf([["skill_identity:new", "u-9", ""]]), lockOf(() => { fresh += 1; if (fresh > 1) expired(); })));
   ok(/settings_rmw_lease_expired/.test(late) && state.count(FULL_WRITE) === 0, "2부 시한 지남 · 거절 뒤: 표 전체 쓰기도 보내지 않는다");
+  // whole: 변수가 켜져 있고 함수를 부를 수 있어도 앞 판처럼 표 전체를 읽고 쓴다(남은 호출이 모자라는 요청 — 5부). 함수를 멈춰 두지는 않는다.
+  resetRpc();
+  state = store();
+  found = await readUserIdentityLinksForChangeV229175(envOf(ON), ["skill_identity:new"], { whole: true });
+  await saveUserIdentityLinkChangesV229175(envOf(ON), found, changeOf([["skill_identity:new", "u-9", ""]]), lockOf());
+  eq([state.lines(), found.partial, sorted(state.table()), globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil], [[FULL_READ, FULL_WRITE], false, sorted({ ...TABLE, "skill_identity:new": entry("u-9") }), 0], "2부 켬 · whole: 표 전체 읽기 → 표 전체 쓰기");
   // 줄이 아직 없는 저장소에서의 첫 저장.
   resetRpc();
   state = store(null);
@@ -470,6 +496,8 @@ const linksOf = (fx) => Object.fromEntries(Object.entries(sorted(JSON.parse(sett
 const FILLER = Object.fromEntries(Array.from({ length: 1500 }, (_, i) => [`skill_identity:filler${String(i).padStart(5, "0")}${hex("f").slice(0, 24)}`, { user_id: `filler-user-${i}`, provider: "skill", linked_at: "2026-11-01T00:00:00.000Z" }]));
 
 const GONE = { "함수 없음": [LOOKUP, CHANGE], "쓰기만 거절": [CHANGE] };
+// 별칭이 누구의 것인가를 사용자 번호(픽스처의 순번)가 아니라 사용자 키로 적는다 — 앞에서 줄이 하나 더 생기면 번호가 밀린다.
+const ownersOf = (fx) => Object.fromEntries(Object.entries(linksOf(fx)).map(([key, value]) => [key, { ...value, user_id: String(fx.db.users.find((row) => String(row.id) === String(value.user_id))?.kakao_user_key || "없는 사용자") }]));
 async function scene(mode, task, options = {}) {
   let outcome = null;
   await withFixedRandom(() => withClock(DAY, () => fixture(async (fx) => {
@@ -480,7 +508,7 @@ async function scene(mode, task, options = {}) {
     if (options.links !== null) fx.db.accountbook_settings.push({ key: LINKS_KEY, value: JSON.stringify({ ...FILLER, ...(options.links || {}) }) });
     options.prepare?.(fx);
     const untrace = tracer(fx);
-    try { outcome = { steps: await task(fx), links: linksOf(fx), trace: { ...fx.trace }, fillers: Object.keys(JSON.parse(settingValue(fx, LINKS_KEY) || "{}")).filter((key) => key.startsWith("skill_identity:filler")).length, transactions: fx.db.transactions.length, users: fx.db.users.length }; }
+    try { outcome = { steps: await task(fx), links: linksOf(fx), linkOwners: ownersOf(fx), trace: { ...fx.trace }, fillers: Object.keys(JSON.parse(settingValue(fx, LINKS_KEY) || "{}")).filter((key) => key.startsWith("skill_identity:filler")).length, transactions: fx.db.transactions.length, users: fx.db.users.length }; }
     finally { untrace(); resetIsolate(); }
   })));
   return outcome;
@@ -499,7 +527,7 @@ async function compare(name, task, options = {}) {
         eq([same.status, same.location, same.session, same.text], [step.status, step.location, step.session, step.text], `4부 ${name} · ${mode} · ${index + 1}번째(${step.label}): 답이 같다`);
         for (const [what, key] of [["화면", "html"], ["답 전체(단추·카드까지)", "body"]]) if (step[key] !== undefined) ok(same[key] === step[key], `4부 ${name} · ${mode} · ${index + 1}번째(${step.label}): ${what}가 글자까지 같다`);
       });
-      eq([other.links, other.transactions, other.users], [off.links, off.transactions, off.users], `4부 ${name} · ${mode}: 남은 별칭·기록 수·사용자 수가 같다`);
+      eq([other.linkOwners, other.transactions, other.users], [off.linkOwners, off.transactions, off.users], `4부 ${name} · ${mode}: 남은 별칭과 그 주인·기록 수·사용자 수가 같다`);
       ok(options.links === null || other.fillers === 1500, `4부 ${name} · ${mode}: 다른 사람의 별칭 1,500개가 그대로다 (${other.fillers})`);
     }
     eq(on.steps.map((step) => [step.atReply, step.total]), off.steps.map((step) => [step.atReply, step.total]), `4부 ${name} · 켬: 저장소 호출 수(답까지·뒤까지)가 같다`);
@@ -535,6 +563,15 @@ await compare("1:1 말", async (fx) => {
   }
   return steps;
 }, { look: (off) => ok(off.steps.every((s) => s.text.includes("저장했어요")) && Object.keys(off.links).some((key) => key.includes("pf-v229175-1")) && off.links["kakao_login:901175003"], `4부 1:1 말: 채널 별칭과 앱 별칭이 이어진다 (${Object.keys(off.links).join(", ").slice(0, 160)})`) });
+
+// 채널 키에 저장소가 받지 못하는 글자가 있어도 기록은 되고, 그 별칭만 빠진다. 켠 때 함수가 멈추지 않는다(compare 가 표 전체 읽기 0 을 본다).
+await compare("저장소가 받지 못하는 채널 키", async (fx) => {
+  const steps = [];
+  for (const [label, text, user, plusfriendUserKey] of [["첫 말", "점심 9100원", KEYS.dm, "pf\u0000v229175"], ["다음 말", "커피 4100원", KEYS.dm, "pf\u0000v229175"], ["다른 사람", "간식 2600원", KEYS.b, "pf-\ud83d"], ["온전한 채널 키의 사람", "버스 1600원", KEYS.web, "pf-v229175-2"]]) {
+    steps.push(step(label, await say(fx, text, { user, room: "", properties: { plusfriendUserKey } })));
+  }
+  return steps;
+}, { look: (off) => eq([off.steps.every((s) => s.text.includes("저장했어요")), Object.keys(off.links).filter((key) => key.startsWith("plusfriend_identity:"))], [true, ["plusfriend_identity:pf-v229175-2"]], "4부 저장소가 받지 못하는 채널 키: 네 번 모두 저장되고 온전한 채널 키만 이어진다") });
 
 await compare("웹에서 먼저 가입한 카카오", async (fx) => [
   step("새 방의 첫 말", await say(fx, "점심 8000원", { user: KEYS.web, properties: { appUserId: "901175004" } })),
@@ -632,85 +669,110 @@ await compare("방 단추(별칭으로 찾기)", async (fx) => {
   // 별칭으로 웹 계정에 이어진 구성원은 그 방 가계부 주소로 보내되 세션은 주지 않는다(V22.9.105 R-6). 모르는 사람은 보통 첫 화면이다.
   look: (off) => eq(off.steps.slice(1).map((s) => [!!s.session, s.location.includes("이 방")]), [[false, true], [true, true], [false, false]], "4부 방 단추: 별칭으로 이어진 구성원은 그 방 가계부로 가고 모르는 사람은 가지 않는다") });
 
-// 5부: 켠 채로, 잠금 안의 읽기와 저장 사이에 표·잠금·주인이 바뀐다(쓰기 함수가 닿기 바로 전에 바꾼다).
+// 5부: 켠 채로, 잠금 안의 읽기와 저장 사이에 표·잠금·주인이 바뀐다(쓰기 함수가 닿기 바로 전에 바꾼다). 표를 바꾸는 곳은 모두 같은 잠금을 잡으므로 잠금을 쥔
+// 동안에는 생기지 않을 일이다 — 생기면 다시 시도하지 않고 그만둔다.
 const putLinks = (fx, extra) => { const row = fx.db.accountbook_settings.find((item) => item.key === LINKS_KEY); row.value = JSON.stringify({ ...JSON.parse(row.value), ...extra }); };
 const linkTo = (userId, provider = "skill") => ({ user_id: userId, provider, linked_at: "2026-12-17T03:00:00.000Z" });
-const onFirstChange = (fx, during) => { let done = false; fx.db.__before_rpc = (name) => { if (name !== CHANGE || done) return; done = true; during(fx); }; };
+const onFirst = (fx, wanted, during) => { let done = false; fx.db.__before_rpc = (name, data) => { if (done || !wanted(name, data)) return; done = true; during(fx); }; };
+const onFirstChange = (fx, during) => onFirst(fx, (name) => name === CHANGE, during);
 const ownId = (fx, key) => String(fx.db.users.find((row) => row.kakao_user_key === key)?.id || "");
 const sentChanges = (fx) => fx.db.__rpc_calls.filter((call) => call.name === CHANGE).map((call) => Object.keys(call.data.p_set).map((key) => key.split(":")[0]).sort());
 const lockRow = (fx) => fx.db.accountbook_operation_locks.find((row) => row.operation_key === LOCK_KEY);
-const lockHeld = (fx) => Date.parse(lockRow(fx)?.locked_until || 0) > Date.now();
+const heldLocks = (fx) => fx.db.accountbook_operation_locks.filter((row) => Date.parse(row.locked_until) > Date.now()).map((row) => row.operation_key);
+const loseLock = (fx) => { lockRow(fx).locked_until = "2020-01-01T00:00:00.000Z"; };
+const offersIn = (fx) => Object.values(JSON.parse(settingValue(fx, "kakao_login_link_offers_v22991") || "{}")).length;
+// 관리자나 본인이 user-bin 을 user-wifi 에 통합했다: 사용자 키·강한 식별·참여·리다이렉트(accountbook_merge_users_v227 이 옮기는 것).
+const mergeBinIntoWifi = (fx) => {
+  Object.assign(fx.db.users.find((row) => row.id === "user-bin"), { kakao_user_key: "merged:user-wifi" });
+  for (const row of fx.db.accountbook_user_identities) if (row.user_id === "user-bin") row.user_id = "user-wifi";
+  fx.db.household_members = fx.db.household_members.filter((row) => row.user_id !== "user-bin");
+  fx.db.accountbook_settings.push({ key: "identity_merge_redirect:user-bin", value: JSON.stringify({ secondary_user_id: "user-bin", primary_user_id: "user-wifi" }) });
+};
 await part("5부 겨루기 · 단톡방 첫 기록", async () => {
-  const alias = "kakao_login:901175009", self = `skill_identity:${KEYS.a}`;
-  const race = (during, after = null) => scene("켬", async (fx) => {
+  const alias = "kakao_login:901175009", self = `skill_identity:${KEYS.a}`, both = ["kakao_login", "skill_identity"];
+  const race = (during) => scene("켬", async (fx) => {
     onFirstChange(fx, during);
-    const state = (result) => step("말", { ...result, own: ownId(fx, KEYS.a), sent: sentChanges(fx), held: lockHeld(fx), links: linksOf(fx) });
-    const steps = [state(await say(fx, "점심 6000원", { user: KEYS.a, properties: { appUserId: "901175009" } }))];
-    if (after) { after(fx); steps.push(state(await say(fx, "커피 2000원", { user: KEYS.a, properties: { appUserId: "901175009" } }))); }
+    const steps = [];
+    for (const text of ["점심 6000원", "커피 2000원"]) {
+      const said = await say(fx, text, { user: KEYS.a, properties: { appUserId: "901175009" } });
+      steps.push(step(text, { ...said, own: ownId(fx, KEYS.a), sent: sentChanges(fx), links: linksOf(fx), held: heldLocks(fx) }));
+      if (lockRow(fx)) loseLock(fx); // 다른 요청이 넘겨받은 잠금은 다음 말 전에 풀린다
+    }
     return steps;
   });
-  const both = ["kakao_login", "skill_identity"];
-  const stranger = await race((fx) => putLinks(fx, { "skill_identity:stranger-v229175": linkTo("user-wifi") }));
-  eq([stranger.steps[0].sent, stranger.links[alias]?.user_id, stranger.links[self]?.user_id, stranger.links["skill_identity:stranger-v229175"]?.user_id], [[both], stranger.steps[0].own, stranger.steps[0].own, "user-wifi"], "5부 다른 별칭이 그 사이 늘어남: 한 번에 저장되고 둘 다 남는다");
-  const taken = await race((fx) => putLinks(fx, { [alias]: linkTo("user-wifi", "kakao_login") }));
-  eq([taken.steps[0].sent, taken.links[alias]?.user_id, taken.links[self]?.user_id], [[both, ["skill_identity"]], "user-wifi", taken.steps[0].own], "5부 같은 별칭을 그 사이 다른 사람이 가짐: 다시 읽어 그 별칭은 두고 제 채팅 별칭만 잇는다");
-  const mine = await race((fx) => putLinks(fx, { [alias]: linkTo(ownId(fx, KEYS.a)) }));
-  eq([mine.steps[0].sent, mine.links[alias]?.user_id, mine.links[self]?.user_id], [[both, ["skill_identity"]], mine.steps[0].own, mine.steps[0].own], "5부 같은 별칭을 그 사이 같은 사람이 이음: 나머지만 잇는다");
-  const late = await race((fx) => { lockRow(fx).locked_until = "2020-01-01T00:00:00.000Z"; });
-  eq([late.steps[0].sent, late.links[alias]?.user_id, late.links[self]?.user_id], [[both, both], late.steps[0].own, late.steps[0].own], "5부 쓰기가 닿기 전에 잠금 시한이 지남: 잠금을 다시 잡고 잇는다");
-  const lost = await race((fx) => Object.assign(lockRow(fx), { owner: "settings-rmw:next", locked_until: "2999-01-01T00:00:00.000Z" }), (fx) => { lockRow(fx).locked_until = "2020-01-01T00:00:00.000Z"; });
-  eq([lost.steps[0].sent, lost.steps[0].links], [[both], {}], "5부 다른 요청이 잠금을 넘겨받음: 늦은 쓰기는 들어가지 않고, 그 잠금이 풀리기 전에는 다시 쓰지도 않는다");
-  // 단톡방의 채팅 별칭은 사용자 행의 키와 같은 말이라(그 키로 바로 찾는다) 다음 말은 앞 판처럼 앱 별칭만 잇는다.
-  eq([lost.steps[1].sent, lost.links[alias]?.user_id, lost.steps[1].own], [[both, ["kakao_login"]], lost.steps[0].own, lost.steps[0].own], "5부 다른 요청이 잠금을 넘겨받음: 다음 말이 앱 별칭을 잇고, 사람은 그대로다");
-  for (const [label, result] of Object.entries({ "다른 별칭": stranger, "다른 사람": taken, "같은 사람": mine, "시한 지남": late, "넘겨받음": lost })) {
-    ok(result.steps.every((s) => s.text.includes("저장했어요") && s.own), `5부 ${label}: 기록은 저장된다`);
-    eq([result.fillers, result.trace.fullReads, result.trace.fullWrites, result.transactions - stranger.transactions], [1500, 0, 0, result.steps.length - 1], `5부 ${label}: 남의 별칭은 그대로이고, 표 전체를 읽거나 쓰지 않고, 기록은 말마다 하나다`);
-    ok(!result.steps.at(-1).held, `5부 ${label}: 끝나면 잠금이 풀려 있다`);
+  // [장면, 사이에 생긴 일, 첫 말 뒤 (앱 별칭·채팅 별칭)의 사용자, 다음 말 뒤, 다음 말이 더 보낸 저장]. ""=없음, own = 이 사람.
+  for (const [label, during, first, second, more] of [
+    ["다른 별칭이 늘어남", (fx) => putLinks(fx, { "skill_identity:stranger-v229175": linkTo("user-wifi") }), ["own", "own"], ["own", "own"], []],
+    ["같은 별칭을 다른 사람이 가짐", (fx) => putLinks(fx, { [alias]: linkTo("user-wifi", "kakao_login") }), ["user-wifi", ""], ["user-wifi", ""], []],
+    ["같은 별칭을 같은 사람이 이음", (fx) => putLinks(fx, { [alias]: linkTo(ownId(fx, KEYS.a)) }), ["own", ""], ["own", ""], []],
+    ["쓰기가 닿기 전에 잠금 시한이 지남", loseLock, ["", ""], ["own", ""], [["kakao_login"]]],
+    ["다른 요청이 잠금을 넘겨받음", (fx) => Object.assign(lockRow(fx), { owner: "settings-rmw:next", locked_until: "2999-01-01T00:00:00.000Z" }), ["", ""], ["own", ""], [["kakao_login"]]],
+  ]) {
+    const result = await race(during), [one, two] = result.steps;
+    const seen = (s) => [alias, self].map((key) => s.links[key]?.user_id || "").map((uid) => (uid === s.own ? "own" : uid));
+    eq([seen(one), one.sent], [first, [both]], `5부 ${label}: 저장은 한 번만 보내고, 첫 말 뒤의 별칭`);
+    // 단톡방의 채팅 별칭은 사용자 행의 키와 같은 말이라(그 키로 바로 찾는다) 다음 말은 앞 판처럼 앱 별칭만 잇는다.
+    eq([seen(two), two.sent.slice(1), two.held], [second, more, []], `5부 ${label}: 다음 말 뒤의 별칭`);
+    ok([one, two].every((s) => s.text.includes("저장했어요") && s.own && s.own === one.own), `5부 ${label}: 두 기록 모두 저장되고 사람은 그대로다`);
+    eq([result.fillers, result.trace.fullReads, result.trace.fullWrites, result.users], [1500, 0, 0, 3], `5부 ${label}: 남의 별칭은 그대로이고, 표 전체를 읽거나 쓰지 않고, 새 사람은 하나다`);
+    if (label === "다른 별칭이 늘어남") eq(result.links["skill_identity:stranger-v229175"]?.user_id, "user-wifi", `5부 ${label}: 그 별칭도 남는다`);
   }
 });
 
-// 호출 한도(요청 하나에 50)에 닿는 1:1 첫 말: 첫 말에서 잇지 못한 별칭은 다음 말이 잇고, 그동안 새 사람이 생기지 않는다.
+// 호출 한도(요청 하나에 50)에 닿는 1:1 첫 말. 쓰기 함수가 거절되면 2회가 더 들므로, 그 몫이 남지 않은 요청(사용자 조회가 따로따로 나뉘는 저장소)은 처음부터 표
+// 전체로 읽고 쓴다. 첫 말에서 잇지 못하는 것은 겹쳤거나 저장 결과를 모를 때뿐이고, 그때는 다음 말이 잇는다.
 await part("5부 한도에 닿는 1:1 첫 말", async () => {
-  const mineOf = [`skill_identity:${KEYS.dm}`, "plusfriend_identity:pf-v229175-1"], login = "kakao_login:901175003";
-  for (const [label, mode, during, first, reply] of [
-    ["쓰기만 거절", "쓰기만 거절", null, true],
-    ["겹침", "켬", (fx) => putLinks(fx, { [login]: linkTo("user-wifi", "kakao_login") }), false],
-    ["쓰기의 답을 못 받음(저장 안 됨)", "켬", null, false, () => failure(503)],
-    ["쓰기의 답을 못 받음(저장은 됨)", "켬", null, true, async (forward) => { await forward(); return failure(503); }],
+  const login = "kakao_login:901175003", mineOf = [`skill_identity:${KEYS.dm}`, "plusfriend_identity:pf-v229175-1", login];
+  const support = globalThis.__AB_POSTGREST_EMBED_SUPPORT, known = { ...support };
+  const noReply = (saved) => async (fx, forward) => { if (saved) await forward(); else { fx.trace.calls += 1; fx.trace.changes += 1; } return failure(503); };
+  for (const [label, mode, { during = null, split = false, reply = null, linked = true, sent }] of [
+    ["쓰기만 거절", "쓰기만 거절", { sent: [1, 1] }],
+    ...["끔", "켬", "함수 없음", "쓰기만 거절"].map((mode) => [`사용자 조회가 나뉨 · ${mode}`, mode, { split: true, sent: [0, 1] }]),
+    ["겹침", "켬", { during: (fx) => putLinks(fx, { [login]: linkTo("user-wifi", "kakao_login") }), linked: false, sent: [1, 0] }],
+    ["쓰기의 답을 못 받음(저장 안 됨)", "켬", { reply: noReply(false), linked: false, sent: [1, 0] }],
+    ["쓰기의 답을 못 받음(저장은 됨)", "켬", { reply: noReply(true), sent: [1, 0] }],
   ]) {
+    let lost = 0;
     const result = await scene(mode, async (fx) => {
-      const people = fx.db.users.length, records = fx.db.transactions.length, known = new Set(fx.db.transactions.map((row) => row.id));
+      const people = fx.db.users.length, old = new Set(fx.db.transactions.map((row) => row.id));
+      if (split) Object.assign(support, { kakao_owner_discovery: false, kakao_owner_locked: false });
       if (during) onFirstChange(fx, during);
-      let lost = 0;
-      const restore = reply ? intercept(({ url, forward }) => (url.pathname.endsWith(`/rpc/${CHANGE}`) && !lost ? (lost += 1, reply(forward)) : null)) : () => {};
+      const restore = reply ? intercept(({ url, forward }) => (url.pathname.endsWith(`/rpc/${CHANGE}`) && !lost ? (lost += 1, reply(fx, forward)) : null)) : () => {};
       const steps = [];
+      let web = "";
       for (const text of ["점심 9000원", "커피 4000원"]) {
         const said = await say(fx, text, { user: KEYS.dm, room: "", properties: { plusfriendUserKey: "pf-v229175-1", appUserId: "901175003" } });
-        steps.push(step(text, { ...said, links: linksOf(fx), held: lockHeld(fx) }));
+        steps.push(step(text, { ...said, links: linksOf(fx), held: heldLocks(fx), sent: [fx.trace.changes, fx.trace.fullWrites] }));
+        // 첫 말 바로 다음에 같은 카카오로 웹에 로그인한다: 앱 별칭이 이어져 있어 같은 사람으로 들어간다.
+        if (linked && !web) web = String((await ensureKakaoLoginUser({ ...fx.env }, "901175003", "웹"))?.id || "");
       }
       restore();
-      const own = ownId(fx, KEYS.dm), added = fx.db.transactions.filter((row) => !known.has(row.id));
-      return [...steps, { own, people: fx.db.users.length - people, records: fx.db.transactions.length - records, owners: [...new Set(added.map((row) => String(row.user_id || row.created_by || "")))] }];
-    });
+      const own = ownId(fx, KEYS.dm), added = fx.db.transactions.filter((row) => !old.has(row.id));
+      return [...steps, { own, web, people: fx.db.users.length - people, owners: added.map((row) => String(row.user_id || row.created_by || "")) }];
+    }).finally(() => { for (const key of Object.keys(support)) delete support[key]; Object.assign(support, known); });
     const [one, two, end] = result.steps;
-    ok(one.text.includes("저장했어요") && two.text.includes("저장했어요") && one.total <= 50, `5부 1:1 첫 말 · ${label}: 두 말 모두 저장되고 한도를 넘지 않는다 (${one.total}·${two.total})`);
-    eq([end.people, end.records, end.owners], [1, 2, [end.own]], `5부 1:1 첫 말 · ${label}: 사람은 하나만 생기고 두 기록 모두 그 사람의 것이다`);
-    eq(mineOf.map((key) => one.links[key]?.user_id || ""), first ? [end.own, end.own] : ["", ""], `5부 1:1 첫 말 · ${label}: 첫 말 뒤`);
-    eq([...mineOf.map((key) => two.links[key]?.user_id || ""), two.held], [end.own, end.own, false], `5부 1:1 첫 말 · ${label}: 다음 말 뒤에는 모두 이어져 있다`);
-    if (label === "겹침") eq(two.links[login]?.user_id, "user-wifi", "5부 1:1 첫 말 · 겹침: 그 사이 다른 사람이 가진 앱 별칭은 옮기지 않는다");
+    const seen = (s) => mineOf.map((key) => s.links[key]?.user_id || "").map((uid) => (uid === end.own ? "own" : uid));
+    const stranger = label === "겹침" ? "user-wifi" : "own";
+    ok(one.text.includes("저장했어요") && two.text.includes("저장했어요") && one.total <= 50 && two.total <= 50, `5부 1:1 첫 말 · ${label}: 두 말 모두 저장되고 한도를 넘지 않는다 (${one.total}·${two.total})`);
+    eq([seen(one), one.sent, lost, one.held], [linked ? ["own", "own", "own"] : ["", "", label === "겹침" ? stranger : ""], sent, reply ? 1 : 0, []], `5부 1:1 첫 말 · ${label}: 첫 말 뒤의 별칭·저장 수(함수·표 전체)·남은 잠금`);
+    eq([end.people, end.owners, end.web], [1, [end.own, end.own], linked ? end.own : ""], `5부 1:1 첫 말 · ${label}: 사람은 하나만 생기고 두 기록과 웹 로그인이 모두 그 사람이다`);
+    eq([seen(two), two.held], [["own", "own", stranger], []], `5부 1:1 첫 말 · ${label}: 다음 말 뒤에는 모두 이어져 있다`);
   }
 });
 
-// 답 앞에서 잇는 길: 겹치면 잠금 앞에서 한 확인(주인·통합 상태)도 버리고 처음 받은 별칭부터 다시 본다. 겹침 없이 같은 일이 먼저 있었을 때와 답이 같다.
-await part("5부 겹친 뒤 다시 판단", async () => {
+// 답 앞에서 잇는 길: 겹치면 그만두고 오류로 올린다. 앞에서 한 판단(주인·통합 상태·잇기 제안)은 모두 버리고, 다음 요청이 새로 판단한 답은 그 일이 먼저 있었을 때와 같다.
+await part("5부 겹치면 그만두고 다음에 새로 판단", async () => {
   const self = "skill_identity:race-v229175", login = "kakao_login:901175011";
   const strong = (userId) => ({ provider: "kakao", provider_subject: "901175011", user_id: userId });
-  const merge = (fx) => {
-    Object.assign(fx.db.users.find((row) => row.id === "user-bin"), { kakao_user_key: "merged:user-wifi" });
-    fx.db.accountbook_settings.push({ key: "identity_merge_redirect:user-bin", value: JSON.stringify({ secondary_user_id: "user-bin", primary_user_id: "user-wifi" }) });
-  };
   const run = (event, { prepare, paused = false, before = false } = {}) => scene("켬", async (fx) => {
-    const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map() };
+    const attempt = async () => {
+      globalThis.__AB_EFFECTIVE_USER_CACHE?.clear();
+      const earlier = { chatUserId: "earlier-chat", loginUserId: "earlier-login" };
+      const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map(), __AB_PENDING_ACCOUNT_LINK_OFFERS: [earlier] }, sent = sentChanges(fx).length;
+      const message = await caught(() => persistIdentityAliases(env, [self, login], "user-bin", "skill", { trustedKakaoCaller: true }));
+      const links = linksOf(fx);
+      return { message, links: [self, login].map((key) => links[key]?.user_id || ""), earlier: env.__AB_PENDING_ACCOUNT_LINK_OFFERS[0] === earlier, offers: env.__AB_PENDING_ACCOUNT_LINK_OFFERS.slice(1).map((offer) => [offer.chatUserId, offer.loginUserId]), sent: sentChanges(fx).length - sent, held: heldLocks(fx) };
+    };
     let restore = () => {};
     if (before) event(fx);
     else if (!paused) onFirstChange(fx, event);
@@ -719,24 +781,95 @@ await part("5부 겹친 뒤 다시 판단", async () => {
       let reads = 0;
       restore = intercept(async ({ url, forward }) => { if (!url.pathname.endsWith(`/rpc/${LOOKUP}`)) return null; const answer = await forward(); reads += 1; if (reads === 2) { event(fx); globalThis.__AB_IDENTITY_LINKS_RPC_V229175.pausedUntil = Date.now() + 60 * 1000; } return answer; });
     }
-    try {
-      const changed = await persistIdentityAliases(env, [self, login], "user-bin", "skill", { trustedKakaoCaller: true });
-      return [{ changed, sent: sentChanges(fx).length, held: lockHeld(fx) }];
-    } finally { restore(); }
+    try { return before ? [await attempt()] : [await attempt(), await attempt()]; } finally { restore(); }
   }, { prepare });
-  for (const [label, event, options, want] of [
-    ["앱 별칭의 주인이 생김", (fx) => { fx.db.accountbook_user_identities.push(strong("user-wifi")); putLinks(fx, { [self]: linkTo("user-bin") }); }, {}, ["user-bin", ""]],
-    ["앱 별칭의 주인이 이 사람이 됨", (fx) => { fx.db.accountbook_user_identities.find((row) => row.provider_subject === "901175011").user_id = "user-bin"; putLinks(fx, { [self]: linkTo("user-bin") }); }, { prepare: (fx) => fx.db.accountbook_user_identities.push(strong("user-wifi")) }, ["user-bin", "user-bin"]],
-    ["이 사람이 다른 계정에 통합됨", (fx) => { merge(fx); putLinks(fx, { [self]: linkTo("user-wifi") }); }, {}, ["user-wifi", "user-wifi"]],
+  for (const [label, event, options, between, want, offers] of [
+    ["앱 별칭의 주인이 생김", (fx) => { fx.db.accountbook_user_identities.push(strong("user-wifi")); putLinks(fx, { [self]: linkTo("user-bin") }); }, {}, ["user-bin", ""], ["user-bin", ""], [["user-bin", "user-wifi"]]],
+    ["앱 별칭의 주인이 이 사람이 됨", (fx) => { fx.db.accountbook_user_identities.find((row) => row.provider_subject === "901175011").user_id = "user-bin"; putLinks(fx, { [self]: linkTo("user-bin") }); }, { prepare: (fx) => fx.db.accountbook_user_identities.push(strong("user-wifi")) }, ["user-bin", ""], ["user-bin", "user-bin"], []],
+    ["이 사람이 다른 계정에 통합됨", (fx) => { mergeBinIntoWifi(fx); putLinks(fx, { [self]: linkTo("user-wifi") }); }, {}, ["user-wifi", ""], ["user-wifi", "user-wifi"], []],
   ]) {
-    const first = await run(event, { ...options, before: true });
-    eq([first.links[self]?.user_id || "", first.links[login]?.user_id || ""], want, `5부 ${label}: 먼저 있었을 때의 답`);
+    const [first] = (await run(event, { ...options, before: true })).steps;
+    eq([first.message, first.links, first.offers], ["", want, offers], `5부 ${label}: 먼저 있었을 때의 답`);
     for (const paused of [false, true]) {
-      const raced = await run(event, { ...options, paused });
+      const raced = await run(event, { ...options, paused }), [one, two] = raced.steps;
       const how = paused ? "함수를 멈춘 채 겹침" : "겹침";
-      eq([raced.links[self]?.user_id || "", raced.links[login]?.user_id || "", raced.fillers], [...want, 1500], `5부 ${label} · ${how}: 다시 판단한 답이 같다`);
-      eq([raced.steps[0].held, raced.steps[0].sent > 0], [false, !paused], `5부 ${label} · ${how}: 장면이 뜻대로 돌고 잠금이 풀려 있다`);
+      eq([one.message, one.links, one.sent, one.held], ["identity_alias_persistence_failed:identity_links_changed", between, paused ? 0 : 1, []], `5부 ${label} · ${how}: 한 번만 시도하고 아무것도 쓰지 않으며 잠금을 푼다`);
+      eq([one.offers, one.earlier], [[], true], `5부 ${label} · ${how}: 낡은 판단에서 나온 잇기 제안만 버린다(먼저 있던 제안은 그대로)`);
+      eq([two.message, two.links, two.offers, two.held, raced.fillers], ["", want, offers, [], 1500], `5부 ${label} · ${how}: 다음 요청이 새로 판단한 답이 같다`);
     }
+  }
+});
+
+// 별칭은 그대로인데 잠금만 잃은 때도 같다(그 사이 다른 요청이 무엇을 했는지 모른다).
+await part("5부 잠금을 잃은 때의 잇기 제안", async () => {
+  const { steps } = await scene("켬", async (fx) => {
+    onFirstChange(fx, loseLock);
+    const seen = [];
+    for (let round = 0; round < 2; round += 1) {
+      globalThis.__AB_EFFECTIVE_USER_CACHE?.clear();
+      const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map() };
+      const message = await caught(() => persistIdentityAliases(env, ["skill_identity:race-v229175", "kakao_login:901175011"], "user-bin", "skill", { trustedKakaoCaller: true }));
+      seen.push([message, (env.__AB_PENDING_ACCOUNT_LINK_OFFERS || []).map((offer) => [offer.chatUserId, offer.loginUserId]), Object.keys(linksOf(fx)), heldLocks(fx)]);
+    }
+    return [{ seen }];
+  }, { prepare: (fx) => fx.db.accountbook_user_identities.push({ provider: "kakao", provider_subject: "901175011", user_id: "user-wifi" }) });
+  eq(steps[0].seen, [["identity_alias_persistence_failed:identity_links_lock_lost", [], [], []], ["", [["user-bin", "user-wifi"]], ["skill_identity:race-v229175"], []]], "5부 잠금을 잃음: 아무것도 쓰지 않고 제안도 버리고, 다음 요청이 새로 판단한 제안을 남긴다");
+});
+
+// 저장 결과를 모를 때는 판단이 낡은 것이 아니다 — 끈 때(표 전체 쓰기)와 같이 잇기 제안을 그대로 둔다.
+await part("5부 저장 결과를 모를 때의 잇기 제안", async () => {
+  const seen = [];
+  for (const mode of ["끔", "켬"]) {
+    const { steps: [one] } = await scene(mode, async (fx) => {
+      const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map() };
+      const restore = intercept(({ url, method }) => ((mode === "켬" ? url.pathname.endsWith(`/rpc/${CHANGE}`) : method === "POST" && url.pathname.endsWith("/accountbook_settings")) ? failure(503) : null));
+      try {
+        const message = await caught(() => persistIdentityAliases(env, ["skill_identity:race-v229175", "kakao_login:901175011"], "user-bin", "skill", { trustedKakaoCaller: true }));
+        return [{ message, offers: (env.__AB_PENDING_ACCOUNT_LINK_OFFERS || []).map((offer) => [offer.chatUserId, offer.loginUserId]), links: Object.keys(linksOf(fx)), held: heldLocks(fx) }];
+      } finally { restore(); }
+    }, { prepare: (fx) => fx.db.accountbook_user_identities.push({ provider: "kakao", provider_subject: "901175011", user_id: "user-wifi" }) });
+    seen.push(one);
+  }
+  ok(/^identity_alias_persistence_failed:supabase_write_result_unknown/.test(seen[0].message), `5부 저장 결과를 모를 때 · 끔: 결과 불확실 (${seen[0].message.slice(0, 80)})`);
+  eq([seen[0].offers, seen[0].links, seen[0].held], [[["user-bin", "user-wifi"]], [], []], "5부 저장 결과를 모를 때 · 끔: 잇기 제안은 남고 별칭은 없고 잠금은 풀린다");
+  eq(seen[1], seen[0], "5부 저장 결과를 모를 때: 켠 때도 같다");
+});
+
+// 웹에서 먼저 가입한 사람(user-bin)이 처음 말한다 — 별칭을 답 앞에서 잇는다.
+await part("5부 답 앞의 첫 말", async () => {
+  const app = { appUserId: "901175004" }, self = `skill_identity:${KEYS.web}`, login = "kakao_login:901175004";
+  // 1:1 에서는 쓸 가계부를 먼저 고르게 한다 — 두 계정 모두 이미 골라 둔 것으로 본다.
+  const strong = (fx) => { fx.db.accountbook_user_identities.push({ provider: "kakao", provider_subject: "901175004", user_id: "user-bin" }); for (const id of ["user-bin", "user-wifi"]) fx.db.accountbook_settings.push({ key: `kakao_selected_household_v2251:${id}`, value: "house-home" }); };
+  const talk = (mode, room, texts, before) => scene(mode, async (fx) => {
+    const old = new Set(fx.db.transactions.map((row) => row.id)), homes = fx.db.households.length;
+    before(fx);
+    const steps = [];
+    for (const text of texts) {
+      const said = await say(fx, text, { user: KEYS.web, room, properties: app });
+      const added = fx.db.transactions.filter((row) => !old.has(row.id)), links = linksOf(fx);
+      steps.push(step(text, { ...said, owners: added.map((row) => String(row.user_id || row.created_by || "")), homes: fx.db.households.length - homes, links: [self, login].map((key) => links[key]?.user_id || ""), held: heldLocks(fx), offers: offersIn(fx) }));
+      if (lockRow(fx)) loseLock(fx);
+    }
+    return steps;
+  }, { prepare: strong });
+  // 겹치면: 저장하지 않았다고 답하고, 가계부도 기록도 만들지 않으며, 잠금을 남기지 않는다. 같은 말을 다시 보내면 저장되고, 바로 이은 다른 말도 저장된다.
+  for (const [where, room] of [["단톡방", ROOM], ["1:1", ""]]) for (const [label, during] of [["별칭이 바뀜", (fx) => putLinks(fx, { [login]: linkTo("user-bin", "kakao_login") })], ["잠금 시한이 지남", loseLock]]) {
+    const { steps: [one, two, three], users } = await talk("켬", room, ["점심 8000원", "점심 8000원", "커피 2000원"], (fx) => onFirstChange(fx, during));
+    ok(one.status === 200 && one.text.includes("이번 내용은 저장하지 못했어요") && one.text.includes("한 번 더 보내"), `5부 답 앞의 첫 말 · ${where} · ${label}: 저장하지 못했으니 다시 보내라고 답한다 (${one.text.slice(0, 80).replace(/\n/g, " ")})`);
+    eq([one.owners, one.homes, one.links[0], one.held, one.offers], [[], 0, "", [], 0], `5부 답 앞의 첫 말 · ${where} · ${label}: 기록·가계부·채팅 별칭·잠금·제안을 남기지 않는다`);
+    ok(two.text.includes("저장했어요") && three.text.includes("저장했어요"), `5부 답 앞의 첫 말 · ${where} · ${label}: 다시 보낸 말과 다음 말이 저장된다`);
+    eq([three.owners, three.links, three.held, users], [["user-bin", "user-bin"], ["user-bin", "user-bin"], [], 2], `5부 답 앞의 첫 말 · ${where} · ${label}: 모두 그 웹 계정의 것이다`);
+  }
+  // 그 계정을 찾은 뒤 잠금을 잡기 전에 다른 계정에 통합됐다: 별칭도 기록도 주 계정으로 간다(변수와 무관하다). 통합이 먼저 끝났을 때와 같다.
+  for (const [where, room] of [["단톡방", ROOM], ["1:1", ""]]) for (const mode of ["끔", "켬"]) {
+    const seen = [];
+    for (const before of [mergeBinIntoWifi, (fx) => onFirst(fx, (name, data) => name === "accountbook_claim_operation" && data.p_key === LOCK_KEY, mergeBinIntoWifi)]) {
+      const { steps: [one], users } = await talk(mode, room, ["점심 8000원"], before);
+      seen.push([one.text, one.owners, one.homes, one.links, one.held, users]);
+    }
+    ok(seen[0][0].includes("저장했어요"), `5부 답 앞의 첫 말 · ${where} · ${mode}: 통합이 먼저 끝났으면 저장된다 (${seen[0][0].slice(0, 60).replace(/\n/g, " ")})`);
+    eq([seen[0][1], seen[0][3], seen[0][4]], [["user-wifi"], ["user-wifi", "user-wifi"], []], `5부 답 앞의 첫 말 · ${where} · ${mode}: 통합이 먼저 끝났으면 주 계정의 것이다`);
+    eq(seen[1], seen[0], `5부 답 앞의 첫 말 · ${where} · ${mode}: 찾은 뒤 통합돼도 답·기록·별칭이 같다`);
   }
 });
 
@@ -761,7 +894,7 @@ await part("6부 SQL 과 앱의 짝", async () => {
   }
   eq([(code.match(/\bCREATE\b/g) || []).length, (code.match(/\bCREATE FUNCTION public\./g) || []).length, /\bOR REPLACE\b|\bDROP\b|\bALTER\b/.test(code)], [2, 2, false], "6부 적용 SQL 은 함수 둘만 새로 만든다(있는 것을 바꾸거나 지우지 않는다)");
   // 모형과 견준 시험(저장소 밖의 PGlite 시험)이 본 바로 그 SQL 인가. SQL 을 고치면 그 시험을 다시 돌리고 이 값을 그 시험이 찍은 값으로 바꾼다.
-  eq(createHash("sha256").update(code.replace(/\s+/g, " ").trim()).digest("hex"), "2923e98a6d85d37ec535d054d3f7020851daa4ba7668c3c7974d46572862d609", "6부 적용 SQL(주석을 뺀 글)이 시험한 그대로다");
+  eq(createHash("sha256").update(code.replace(/\s+/g, " ").trim()).digest("hex"), "fbb487703b655311dd95a65daeefd16df5bfda9b0c2be6c64497086ac2a75515", "6부 적용 SQL(주석을 뺀 글)이 시험한 그대로다");
   ok((code.match(/SECURITY INVOKER/g) || []).length === 2 && !/SECURITY DEFINER/.test(code) && (code.match(/SET search_path TO 'pg_catalog', 'pg_temp'/g) || []).length === 2, "6부 두 함수 모두 부른 쪽 권한이고 찾는 길이 고정이다");
   const lookupBody = code.slice(code.indexOf(`FUNCTION public.${LOOKUP}`), code.indexOf("$lookup$;")), changeBody = code.slice(code.indexOf(`FUNCTION public.${CHANGE}`), code.indexOf("$change$;"));
   ok(/\bSTABLE\b/.test(lookupBody) && !/\b(?:INSERT|UPDATE|DELETE)\b/.test(lookupBody), "6부 읽기 함수는 STABLE 이고 쓰지 않는다");
@@ -772,6 +905,8 @@ await part("6부 SQL 과 앱의 짝", async () => {
   // 별칭은 본문으로 묻는다. 저장소 요청을 보내는 곳(data/supabase-client.js)은 바로 그 주소만 조회로 다룬다.
   const client = read("src/modules/data/supabase-client.js");
   ok(source.includes(`"/rest/v1/rpc/${LOOKUP}", { method: "POST", body:`) && client.includes(`const READ_ONLY_RPC_PATH_V229175 = "/rest/v1/rpc/${LOOKUP}";`) && client.includes('(method === "POST" && path === READ_ONLY_RPC_PATH_V229175)'), "6부 조회로 다루는 주소 = 앱이 읽기 함수를 부르는 주소");
+  // 줄을 기다리는 시간의 상한: 이 함수가 잡아 둔 잠금 줄 때문에 다른 요청이 전역 식별 잠금을 풀거나 잡지 못하는 시간이 그만큼으로 끝난다.
+  eq([(code.match(/^SET lock_timeout TO '2s'$/gm) || []).length, changeBody.includes("SET lock_timeout TO '2s'")], [1, true], "6부 쓰기 함수만 줄을 2초까지 기다린다");
   const limit = Number((source.match(/IDENTITY_LINKS_RPC_MAX_KEYS_V229175 = (\d+);/) || [])[1]);
   const limits = [/cardinality\(p_keys\) > (\d+)\b/.exec(lookupBody)?.[1], /NOT BETWEEN 1 AND (\d+)\b/.exec(changeBody)?.[1]].map(Number);
   eq([limit, ...limits], [50, 50, 50], "6부 별칭 수 한도가 앱과 같다");

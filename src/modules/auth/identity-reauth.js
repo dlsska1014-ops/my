@@ -28,12 +28,13 @@ function userIdentityLinksSettingsKey() {
 
 // V22.9.26: 전역 식별 링크 표는 읽기 실패를 빈 값으로 보지 않는다. 모든 호출부가 읽고-고쳐-쓰는
 // 길이라, 503 한 번이 다른 모든 사용자의 카카오 식별 링크를 지우고 새 사용자로 갈라 놓을 수 있었다.
-// V22.9.175(Codex 검토 P1-1): 200 이어도 답이 줄 목록이 아니거나 값 칸이 없는 줄이면 ‘별칭 없음’ 이 아니라 오류다 — 빈 값으로 보면 그 뒤의 표 전체 저장이
-// 모든 별칭을 지운다. 줄이 없는 것(빈 목록)만 빈 값이다.
+// V22.9.175(Codex 검토 P1-1·재검토 P1-2): 200 이어도 답이 이 줄 하나(값은 글이나 NULL)도 빈 목록도 아니면 ‘별칭 없음’ 이 아니라 오류다 — 빈 값으로 보면
+// 그 뒤의 표 전체 저장이 모든 별칭을 지운다. 줄이 없는 것과 빈 값만 빈 표다.
 async function fetchUserIdentityLinks(env) {
   const rows = await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(userIdentityLinksSettingsKey())}&select=value&limit=1`, { method: "GET" });
-  if (!Array.isArray(rows) || (rows.length && !Object.prototype.hasOwnProperty.call(safeObject(rows[0]), "value"))) throw settingsDataError("user_identity_links", "invalid_shape");
-  return parseStrictSettingsObject(rows[0]?.value, "user_identity_links");
+  const value = Array.isArray(rows) ? (rows.length ? safeObject(rows[0]).value : null) : undefined;
+  if ((value !== null && typeof value !== "string") || rows.length > 1) throw settingsDataError("user_identity_links", "invalid_shape");
+  return parseStrictSettingsObject(value, "user_identity_links");
 }
 
 // V22.9.154(Codex 검토 P2 — 화면 하나가 전역 식별 링크 표를 판정마다 따로 읽음): 같은 화면의 판정들(비밀번호·카카오 로그인·카카오톡 본인 확인)이
@@ -67,26 +68,34 @@ function pauseIdentityLinksRpcV229175(path, err) {
   rememberOpsEvent({ kind: "identity_links_rpc_unavailable", severity: "warn", path, method: "", detail: safeError(err) });
 }
 
+// 저장소의 JSON(jsonb)이 받는 글자만 든 별칭인가(NUL·짝이 없는 서로게이트는 받지 않는다). 그런 별칭이 표에 하나라도 들어가면 함수가 표를 읽지 못해 모두가
+// 표 전체 읽기로 돌아간다 — 그래서 채팅의 식별 값에서 별칭을 만들 때부터 뺀다(kakao/identity-chat-first.js getKakaoIdentityAliases, Codex 재검토 P2-8).
+function identityLinkKeyStorableV229175(key = "") {
+  return !/[\u0000\uD800-\uDFFF]/u.test(String(key));
+}
+
 // 물은 것: { keys } 별칭들 · { userId } 그 사용자에게 이어진 별칭 · { prefix } 그 말로 시작하는 별칭. 함수로 물을 수 없는 것이면 null(표 전체를 읽는다).
-// 저장소의 글 칸이 받지 못하는 글자(NUL·짝이 없는 서로게이트 — 이모지 가운데에서 잘린 열쇠)가 든 별칭도 그렇다.
 function identityLinksLookupBodyV229175({ keys = null, userId = "", prefix = "" } = {}) {
-  if (keys) return keys.length && keys.length <= IDENTITY_LINKS_RPC_MAX_KEYS_V229175 && !keys.some((key) => /[\u0000\uD800-\uDFFF]/u.test(key)) ? { p_keys: keys } : null;
+  if (keys) return keys.length && keys.length <= IDENTITY_LINKS_RPC_MAX_KEYS_V229175 && keys.every(identityLinkKeyStorableV229175) ? { p_keys: keys } : null;
   if (userId) return { p_user_id: userId };
   return IDENTITY_LINKS_RPC_PREFIXES_V229175.has(prefix) ? { p_prefix: prefix } : null;
 }
 
-// 읽기 함수의 답 {links: {별칭: 값}} 에서 links. 그 꼴이 아니거나 묻지 않은 것이 섞였으면 null — 모양이 다른 200 을 ‘별칭 없음’ 으로 읽으면 이미 있는
-// 사람을 새 사람으로 만든다(Codex 검토 P1-2).
+// 읽기 함수의 답 {links: {별칭: 값}} 에서 links. 그 꼴이 아니거나, 묻지 않은 것이 섞였거나, 사용자 번호(글)가 없는 값이 있으면 null — 모양이 다른 200 을
+// ‘별칭 없음’ 으로 읽으면 이미 있는 사람을 새 사람으로 만든다(Codex 검토 P1-2·재검토 P1-1). SQL 의 사전 확인이 표의 값마다 사용자 번호가 있는지 본다.
 function identityLinksAnswerV229175(answer, { keys = null, userId = "", prefix = "" } = {}) {
-  const links = answer && typeof answer === "object" && !Array.isArray(answer) ? answer.links : null;
+  const links = safeObject(answer).links;
   if (!links || typeof links !== "object" || Array.isArray(links)) return null;
-  const asked = ([key, entry]) => (keys ? keys.includes(key) : userId ? String(safeObject(entry).user_id || "") === userId : key.startsWith(prefix));
+  const asked = ([key, entry]) => {
+    const uid = safeObject(entry).user_id;
+    return typeof uid === "string" && !!uid.trim() && (keys ? keys.includes(key) : userId ? uid === userId : key.startsWith(prefix));
+  };
   return Object.entries(links).every(asked) ? links : null;
 }
 
 // 돌려주는 값의 partial 이 true 면 물은 것만 담긴 값이다 — 표 전체를 다시 쓰는 데 쓰면 안 된다(saveUserIdentityLinkChangesV229175 가 가른다).
-async function readUserIdentityLinksV229175(env, wanted = {}) {
-  const body = identityLinksRpcEnabledV229175(env) ? identityLinksLookupBodyV229175(wanted) : null;
+async function readUserIdentityLinksV229175(env, wanted = {}, { whole = false } = {}) {
+  const body = !whole && identityLinksRpcEnabledV229175(env) ? identityLinksLookupBodyV229175(wanted) : null;
   if (body) {
     try {
       const links = identityLinksAnswerV229175(await supabase(env, "/rest/v1/rpc/accountbook_identity_links_lookup_v229175", { method: "POST", body: JSON.stringify(body) }), wanted);
@@ -124,13 +133,15 @@ async function fetchUserIdentityLinksByPrefixV229175(env, prefix = "") {
 }
 
 // 전역 식별 잠금 안에서 별칭을 더하거나 옮길 때 읽는 값. 이 값으로 정한 바뀐 별칭은 saveUserIdentityLinkChangesV229175 로 저장한다.
-async function readUserIdentityLinksForChangeV229175(env, keys = []) {
-  return readUserIdentityLinksV229175(env, { keys: cleanIdentityLinkKeysV229175(keys) });
+// whole 이 true 면 변수가 켜져 있어도 예전처럼 표 전체를 읽고 쓴다(호출 수가 앞 판과 같다).
+async function readUserIdentityLinksForChangeV229175(env, keys = [], { whole = false } = {}) {
+  return readUserIdentityLinksV229175(env, { keys: cleanIdentityLinkKeysV229175(keys) }, { whole });
 }
 
 // 바뀐 별칭만 저장소 함수로 보낸다. 저장했으면 true, 함수를 부를 수 없어 아무것도 저장되지 않았으면(거절) false.
 //  - 함수는 전역 식별 잠금이 아직 이 요청의 것인지, 별칭마다 지금 사용자가 읽은 때와 같은지 본 뒤 그 별칭만 바꾼다. 아니면(늦게 도착했거나 그 사이 누가
-//    바꿈) 아무것도 바꾸지 않는다 — ‘잠금이 바쁨’ 으로 올려 부르는 곳이 처음부터 다시 읽고 판단하게 한다.
+//    바꿈) 아무것도 바꾸지 않는다 — identity_links_changed·identity_links_lock_lost 로 올린다. 잠금을 쥔 동안에는 생기지 않는 일이라(표를 바꾸는 곳은 모두 이
+//    잠금을 잡는다) 부르는 곳은 다시 시도하지 않고 이번 잇기를 그만둔다: 앞에서 한 판단이 모두 낡았고, 다음 말이 새로 읽고 판단한다(Codex 재검토 P2-5~7).
 //  - 결과를 모르는 실패는 그대로 올린다. 저장한 별칭 수를 답하지 않은 성공도 그렇게 본다(Codex 검토 P1-3).
 async function sendIdentityLinkChangesV229175(env, changes, lockOwner) {
   const path = "accountbook_identity_links_change_v229175";
@@ -140,7 +151,7 @@ async function sendIdentityLinkChangesV229175(env, changes, lockOwner) {
   try { answer = await supabase(env, `/rest/v1/rpc/${path}`, { method: "POST", body: JSON.stringify(body) }); }
   catch (err) {
     const reason = supabaseErrorBodyV229156(err);
-    if (reason?.code === "P0001" && /^identity_links_(?:changed|lock_lost)$/.test(reason.message)) throw new Error(`settings_rmw_busy:${reason.message}`, { cause: err });
+    if (reason?.code === "P0001" && /^identity_links_(?:changed|lock_lost)$/.test(reason.message)) throw new Error(reason.message, { cause: err });
     if (!isDefiniteStorageFailure(err)) throw err;
     pauseIdentityLinksRpcV229175(path, err);
     return false;
@@ -163,7 +174,7 @@ async function saveUserIdentityLinkChangesV229175(env, read, changes, { lease, a
       if (await sendIdentityLinkChangesV229175(env, changes, lease.owner)) return;
     }
     links = await fetchUserIdentityLinks(env);
-    for (const [key, change] of changes) if (String(safeObject(links[key]).user_id || "").trim() !== change.previousUserId) throw new Error("settings_rmw_busy:identity_links_changed");
+    for (const [key, change] of changes) if (String(safeObject(links[key]).user_id || "").trim() !== change.previousUserId) throw new Error("identity_links_changed");
   }
   for (const [key, change] of changes) links[key] = change.entry;
   assertFresh();
@@ -604,12 +615,12 @@ export {
   fetchUserIdentityLinksByPrefixV229175, fetchUserIdentityLinksForKeysV229175,
   fetchUserIdentityLinksForUserV229175, findUserByKakaoLoginId, findUserByLocalLoginIdentity,
   handleAccountReauth, hasBackupLoginIdentity, hasKakaoLoginIdentity,
-  householdDeleteReauthCookieName, identityLinksLoaderV229154, isPlaceholderUserNickname,
-  kakaoLoginIdentityMatchesUser, linkKakaoLoginToUser, lookupKakaoLoginOwner, makeCredentialProof,
-  makeDeleteRestoreTicket, makeHouseholdDeleteReauthToken, makeQuickUndoTicket,
-  normalizeLocalLoginName, passwordReauthErrorCodeV229126, quickUndoFingerprint,
-  readDeleteRestoreTicket, readPurposeToken, readQuickUndoTicket,
-  readUserIdentityLinksForChangeV229175, replaceLocalLoginForUser,
+  householdDeleteReauthCookieName, identityLinkKeyStorableV229175, identityLinksLoaderV229154,
+  isPlaceholderUserNickname, kakaoLoginIdentityMatchesUser, linkKakaoLoginToUser,
+  lookupKakaoLoginOwner, makeCredentialProof, makeDeleteRestoreTicket,
+  makeHouseholdDeleteReauthToken, makeQuickUndoTicket, normalizeLocalLoginName,
+  passwordReauthErrorCodeV229126, quickUndoFingerprint, readDeleteRestoreTicket, readPurposeToken,
+  readQuickUndoTicket, readUserIdentityLinksForChangeV229175, replaceLocalLoginForUser,
   saveUserIdentityLinkChangesV229175, saveUserIdentityLinks, signedPurposeToken,
   verifyCredentialProof, verifyHouseholdDeleteReauth, verifyPasswordReauth,
 };

@@ -21,7 +21,9 @@
 --     앱이 잡은 전역 식별 잠금(settings-rmw:user_identity_links)의 주인 값. 별칭 1~50개. 답은 {"changed": 바꾼 별칭 수}.
 --     · 그 잠금이 이 요청의 것이 아니거나 시한이 지났으면 identity_links_lock_lost 로 멈춘다. 늦게 도착한 쓰기가, 잠금을 넘겨받은 다른 요청의 ‘줄 전체 읽기 →
 --       쓰기’(계정 통합) 사이에 끼지 않게 한다. 바꾸는 동안 그 잠금 줄을 잡고 있으므로(FOR SHARE) 다 바꾸기 전에는 아무도 잠금을 풀거나 넘겨받지 못한다.
---     · 하나라도 지금 값과 다르면 identity_links_changed 로 멈춘다. 두 경우 모두 아무것도 바꾸지 않고, 앱은 처음부터 다시 읽고 판단한다.
+--     · 하나라도 지금 값과 다르면 identity_links_changed 로 멈춘다. 두 경우 모두 아무것도 바꾸지 않고, 앱은 이번 잇기를 그만둔다(다음 말이 새로 읽고 판단한다).
+--     · 줄을 기다리는 시간은 2초까지다(lock_timeout — 넘으면 55P03, 아무것도 바꾸지 않는다). 누가 설정 줄을 오래 쥐고 있어도, 이 함수가 잡은 잠금 줄 때문에
+--       다른 요청이 전역 식별 잠금을 풀거나 잡지 못하고 기다리는 시간이 그만큼으로 끝난다.
 --     · 다른 별칭은 그대로 두고, 지우는 길은 없다.
 --   - 값이 JSON 객체가 아니면 두 함수 모두 오류다(빈 값으로 답하거나 덮어쓰지 않는다). 빈 글과 NULL 만 ‘아직 없음’ 이다(앱과 같다).
 --   - 두 함수 모두 SECURITY INVOKER 이고 service_role 만 부를 수 있다.
@@ -30,7 +32,8 @@ DO $review_only$ BEGIN RAISE EXCEPTION 'v229175_review_only_identity_links_rpc_a
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 사전 확인: 쓰는 칸들의 형, 같은 이름의 함수가 없음, 지금 그 줄이 JSON 객체이고 별칭마다 사용자 번호(글)가 있음.
+-- 사전 확인: 쓰는 칸들의 형, 같은 이름의 함수가 없음, 지금 그 줄이 JSON 객체이고 별칭마다 사용자 번호(비어 있지 않은 글)가 있음 — 앱은 사용자 번호가 없는 값이 든
+-- 답을 받지 않고 표 전체 읽기로 돌아간다.
 DO $preflight$
 DECLARE
   v_links jsonb;
@@ -48,7 +51,7 @@ BEGIN
   SELECT nullif(s.value, '')::jsonb INTO v_links FROM public.accountbook_settings s WHERE s.key = 'user_identity_links';
   v_links := coalesce(v_links, '{}'::jsonb);
   IF jsonb_typeof(v_links) <> 'object' THEN RAISE EXCEPTION 'identity_links_invalid_shape'; END IF;
-  IF EXISTS (SELECT 1 FROM jsonb_each(v_links) AS e WHERE jsonb_typeof(e.value -> 'user_id') IS DISTINCT FROM 'string') THEN
+  IF EXISTS (SELECT 1 FROM jsonb_each(v_links) AS e WHERE jsonb_typeof(e.value -> 'user_id') IS DISTINCT FROM 'string' OR btrim(e.value ->> 'user_id') = '') THEN
     RAISE EXCEPTION 'v229175_identity_links_invalid_entry';
   END IF;
 END
@@ -91,6 +94,7 @@ LANGUAGE plpgsql
 VOLATILE
 SECURITY INVOKER
 SET search_path TO 'pg_catalog', 'pg_temp'
+SET lock_timeout TO '2s'
 AS $change$
 DECLARE
   v_raw text;
@@ -141,7 +145,7 @@ COMMENT ON FUNCTION public.accountbook_identity_links_change_v229175(jsonb, json
 COMMIT;
 NOTIFY pgrst, 'reload schema';
 
--- 적용 뒤 확인(읽기만, 바꾸는 것 없음, 별칭·사용자 번호는 찍지 않는다). 기대: 한 행, functions = 2, 나머지는 모두 true.
+-- 적용 뒤 확인(읽기만, 바꾸는 것 없음, 별칭·사용자 번호는 찍지 않는다). 기대: 한 행, functions = 2, 나머지는 모두 true(빈칸이면 맞지 않은 것이다).
 WITH f AS (
   SELECT p.oid, p.proname, p.provolatile, p.prosecdef FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'public' AND p.proname IN ('accountbook_identity_links_lookup_v229175', 'accountbook_identity_links_change_v229175')
@@ -154,8 +158,11 @@ SELECT (SELECT count(*) FROM f) AS functions,
        (SELECT bool_and(NOT prosecdef AND provolatile = CASE WHEN proname LIKE '%lookup%' THEN 's' ELSE 'v' END) FROM f) AS invoker_and_volatility,
        (SELECT bool_and(has_function_privilege('service_role', oid, 'EXECUTE') AND NOT has_function_privilege('anon', oid, 'EXECUTE')
                         AND NOT has_function_privilege('authenticated', oid, 'EXECUTE')) FROM f) AS service_role_only,
-       public.accountbook_identity_links_lookup_v229175(p_keys => ARRAY['skill_identity:v229175-none']) = '{"links": {}}'::jsonb AS unknown_key_is_empty,
-       coalesce((SELECT public.accountbook_identity_links_lookup_v229175(p_keys => ARRAY[alias]) -> 'links' = jsonb_build_object(alias, t.links -> alias) FROM one), true) AS by_key_same,
-       coalesce((SELECT public.accountbook_identity_links_lookup_v229175(p_user_id => uid) -> 'links' = (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(t.links) AS e WHERE e.value ->> 'user_id' = uid) FROM one), true) AS by_user_same,
-       public.accountbook_identity_links_lookup_v229175(p_prefix => 'local_web:') -> 'links' = coalesce((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(t.links) AS e WHERE e.key LIKE 'local\_web:%'), '{}'::jsonb) AS by_prefix_same
+       public.accountbook_identity_links_lookup_v229175(p_keys => ARRAY['skill_identity:v229175-none']) IS NOT DISTINCT FROM '{"links": {}}'::jsonb AS unknown_key_is_empty,
+       NOT EXISTS (SELECT 1 FROM one) OR (SELECT public.accountbook_identity_links_lookup_v229175(p_keys => ARRAY[alias]) IS NOT DISTINCT FROM
+         jsonb_build_object('links', jsonb_build_object(alias, t.links -> alias)) FROM one) AS by_key_same,
+       NOT EXISTS (SELECT 1 FROM one) OR (SELECT public.accountbook_identity_links_lookup_v229175(p_user_id => uid) IS NOT DISTINCT FROM
+         jsonb_build_object('links', (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(t.links) AS e WHERE e.value ->> 'user_id' = uid)) FROM one) AS by_user_same,
+       public.accountbook_identity_links_lookup_v229175(p_prefix => 'local_web:') IS NOT DISTINCT FROM
+         jsonb_build_object('links', coalesce((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(t.links) AS e WHERE e.key LIKE 'local\_web:%'), '{}'::jsonb)) AS by_prefix_same
   FROM t;
