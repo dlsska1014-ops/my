@@ -541,7 +541,8 @@ function run(command, args, label) {
 // V22.9.171: 사용자 분류 검사(validate-v229171-user-categories — 두 모드의 수가 다르다)와 추적표 V171 항목이 더해지고, 예전 동작을 고정해 둔 검사 4개를 새 동작에 맞게 고쳐 썼다(판 의식은 업데이트 소식 검사의 건너뛴 번호 V22.9.170 과 환불 지문 검사의 판 이름 셋). 하한 = 하네스 두 모드 154,985 / 154,977 중 작은 값.
 // V22.9.173: 정산 완료 표시·여러 기록 한꺼번에 바꾸기 검사(validate-v229173-settled-bulk)와 추적표 V173 항목이 더해지고, 예전 동작을 고정해 둔 검사 22개를 새 동작에 맞게 고쳐 썼다(후원 보상 장면은 보상이 없는지 보는 장면으로). 하한 = 하네스 두 모드 156,244 / 156,236 중 작은 값.
 // V22.9.174: 업데이트 소식 쓰는 법 검사(validate-v229174-updates-howto)와 추적표 V174 항목이 더해지고, 업데이트 소식 검사가 ‘이렇게 쓰세요’ 의 꼴·화면·RSS 를 함께 보게 됐다. 하한 = 하네스 두 모드 156,913 / 156,906 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 156906;
+// V22.9.175: 식별 링크 검사(validate-v229175-identity-links)와 추적표 V175 항목이 더해졌다. 하한 = 하네스 두 모드 158,238 / 158,231 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 158231;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
