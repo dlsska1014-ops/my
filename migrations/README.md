@@ -62,6 +62,8 @@ V22.9.44 감사 G-13 이 짚은 3개(`accountbook_mutate_payment_assets_v2280`·
 
 ## V22.9.175 식별 링크 함수 둘(검토용, 실행 금지)
 
+2026-12-17 21:10 에 운영 DB 에 적용했다(`SQL_HISTORY.md` V22.9.175 절). 다시 실행하지 않는다.
+
 `V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql` 은 전역 식별 링크 표(`accountbook_settings` 의 `user_identity_links` 한 줄, JSON)를 물은 만큼만 읽는
 `accountbook_identity_links_lookup_v229175(text[], text, text)` 와 바뀐 별칭만 쓰는 `accountbook_identity_links_change_v229175(jsonb, jsonb, text)` 를 만든다
 (표·행 변경 없음, service_role 만 실행). 되돌리기는 `V22_9_175_IDENTITY_LINKS_RPC_ROLLBACK_REVIEW_ONLY.sql`(함수만 지움).
