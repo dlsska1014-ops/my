@@ -4097,7 +4097,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.173-SETTLED-MARKS";
+const APP_VERSION = "V22.9.174-UPDATES-HOWTO";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5757,7 +5757,13 @@ const SUBSCRIPTION_CASE = [
 // 묶음으로 적었고 V22.9.142 부터는 판마다 한 묶음이다. 날짜는 validate-v229143-updates-feed 가 머리 줄과 대조한다(머리 줄에 날짜가 없는 판은 그 검사의 목록에만).
 // 보안 점검의 세부·관리자·관제·배포·DB 같은 내부 내용, 점검한 도구의 이름, 옛 서비스 이름은 적지 않고, 문장은 그 판의 CHANGELOG 절보다 넓게 쓰지 않는다(조건이 있으면 조건까지).
 // 새 판은 맨 앞에 그 판의 묶음 하나를 더한다(이미 있는 묶음에 판을 끼우지 않는다 — 쪽 안 앵커 id 는 묶음의 가장 새 판 번호(v229143 꼴)이고 RSS 항목의 링크·guid 라 바뀌면 안 된다).
+// V22.9.174(사용자 2026-12-17 — 채널 소식 카드의 ‘이렇게 쓰세요’ 를 업데이트 소식에도): 묶음에 howto(‘이렇게 쓰세요’ 줄 1~5 — 없으면 키를 두지 않는다, 지금 쓰는 법)를 둘 수 있다. 화면은 바뀐 것 목록 뒤의
+// ‘이렇게 쓰세요’ 목록이고, RSS 는 설명 끝에 ‘이렇게 쓰세요:’ 와 그 줄들을 잇는다. 예시는 지어낸 값만 쓴다. 줄의 사실은 validate-v229174-updates-howto 가 실제 답·화면과 대조한다.
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-17", versions: ["V22.9.174"], title: "업데이트 소식에 쓰는 법 더하기", items: [
+    "12월 16일 소식에 ‘이렇게 쓰세요’ 다섯 줄을 더했습니다.",
+    "분류·키워드 화면 ‘내 분류’의 안내 글과 입력 칸 예시를 바꿨습니다.",
+  ] },
   { date: "2026-12-17", versions: ["V22.9.173"], title: "정산한 기록 표시와 지출자 한꺼번에 바꾸기", items: [
     "정산이 끝난 지출에 ‘정산 완료’를 표시하고, 표시한 지출은 다음 정산 계산에서 빠지도록 했습니다.",
     "웹 거래 내역의 ‘여러 건 고르기’에서 지출을 골라 정산 완료로 표시하거나 지출자를 바꿀 수 있게 했습니다.",
@@ -5771,6 +5777,12 @@ const PUBLIC_UPDATES_V229143 = Object.freeze([
     "분류·키워드 화면의 ‘내 분류’에서 분류를 직접 더하고 지우며 키워드를 정할 수 있게 했습니다.",
     "지출 한도 이름이 분류 이름과 빈칸·대소문자만 다르면 저장할 때 분류 이름으로 맞추도록 했습니다.",
     "내 분류가 있는 가계부도 카톡 분류 고르기에서 기본 분류를 함께 고를 수 있게 했습니다.",
+  ], howto: [
+    "이번 달 지출 한도에 새 이름을 적었다면 ‘예산·예상 수입 고치기’를 펼쳐 ‘이번 달 계획 저장’을 한 번 더 누르면 이 가계부의 분류로 들어갑니다.",
+    "계획은 예산을 고칠 수 있는 사람만 저장할 수 있습니다. 들어갔는지는 저장 뒤 ‘분류·키워드’ 화면의 ‘내 분류’에서 확인할 수 있습니다.",
+    "그 뒤에는 ‘캠핑 12000’처럼 적어 캠핑 지출로 저장되면 그 예산에 셈합니다. 저장된 분류는 카톡 답과 웹 기록에 보입니다.",
+    "기록을 고칠 수 있다면 이미 적은 지출도 카톡에서 ‘12월 15일 내역’으로 번호를 보고 ‘12월 15일 수정 01번 분류 캠핑’처럼 보내 옮길 수 있습니다.",
+    "웹에서는 고칠 기록을 눌러 분류 칸에 그 이름을 적고 저장합니다.",
   ] },
   { date: "2026-12-14", versions: ["V22.9.169"], title: "두 번 저장되던 기록과 휴대폰 바로가기 고침", items: [
     "같은 백업을 다시 가져올 때 결제수단이나 분류만 다른 같은 거래는 확인 필요로 두고 처음에 고르지 않도록 했습니다.",
@@ -12504,7 +12516,7 @@ function publicTableStackLabelCssV229124(table, id) {
 
 // V22.9.143 D1: 업데이트 소식 목록. 달마다 절 하나(h2), 묶음마다 날짜·제목(h3)·판 번호·바뀐 것 목록. 묶음의 쪽 안 앵커 id 는 그 묶음의 가장 새 판 번호
 // (V22.9.141 → v229141)이고 RSS 항목의 링크다. 글자 크기·굵기는 V22.9.125 눈금(18px·700) 안에서 고른다. 규칙은 이 화면에만 싣는다.
-const PUBLIC_UPDATES_CSS_V229143 = ".pubUpdate{margin:0 0 24px}.pubUpdate h3{margin:0 0 4px;font-size:18px;font-weight:700;line-height:1.5}.pubUpdate .pubMeta{margin:0 0 8px}";
+const PUBLIC_UPDATES_CSS_V229143 = ".pubUpdate{margin:0 0 24px}.pubUpdate h3{margin:0 0 4px;font-size:18px;font-weight:700;line-height:1.5}.pubUpdate .pubMeta{margin:0 0 8px}.pubUpdate h4{margin:12px 0 4px;font-size:14px;font-weight:700;line-height:1.5}";
 function publicUpdateIdV229143(entry = {}) {
   const newest = [...safeArray(entry.versions)].sort((a, b) => Number(String(b).split(".")[2]) - Number(String(a).split(".")[2]))[0] || "";
   return `v${String(newest).replace(/[^0-9]/g, "")}`;
@@ -12529,8 +12541,19 @@ function publicUpdatesListV229143(entries = []) {
   return [...months].map(([month, list]) => `<section class="pubSection pubUpdates" id="m-${month}"><h2>${Number(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월</h2>${list.map((entry) => {
     const day = entry.label || `${Number(entry.date.slice(5, 7))}월 ${Number(entry.date.slice(8, 10))}일`;
     const items = safeArray(entry.items);
-    return `<div class="pubUpdate" id="${publicUpdateIdV229143(entry)}"><h3><time datetime="${escapeHtml(entry.label ? entry.date.slice(0, 7) : entry.date)}">${escapeHtml(day)}</time> · ${escapeHtml(entry.title)}</h3><p class="pubMeta">${escapeHtml(publicUpdateVersionsLabelV229143(entry.versions))}</p>${items.length ? `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}</div>`;
+    const howto = safeArray(entry.howto);
+    return `<div class="pubUpdate" id="${publicUpdateIdV229143(entry)}"><h3><time datetime="${escapeHtml(entry.label ? entry.date.slice(0, 7) : entry.date)}">${escapeHtml(day)}</time> · ${escapeHtml(entry.title)}</h3><p class="pubMeta">${escapeHtml(publicUpdateVersionsLabelV229143(entry.versions))}</p>${items.length ? `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}${publicUpdateHowtoV229174(howto)}</div>`;
   }).join("")}</section>`).join("");
+}
+// V22.9.174: 묶음의 ‘이렇게 쓰세요’(howto) — 바뀐 것 목록 뒤에 소제목과 목록. 줄이 없으면 아무것도 그리지 않는다(앞 묶음들의 화면 그대로).
+function publicUpdateHowtoV229174(howto = []) {
+  const lines = safeArray(howto);
+  return lines.length ? `<h4>이렇게 쓰세요</h4><ul class="pubHowto">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : "";
+}
+// RSS 설명 = 바뀐 것 줄, ‘이렇게 쓰세요’ 줄이 있으면 그 뒤에 ‘이렇게 쓰세요:’ 와 그 줄들(V22.9.174).
+function publicUpdateFeedTextV229174(entry = {}) {
+  const howto = safeArray(entry.howto);
+  return [...safeArray(entry.items), ...(howto.length ? ["이렇게 쓰세요:", ...howto] : [])].join(" ");
 }
 // RSS 2.0. 날짜만 있으므로 그날 09:00 KST(= 00:00 UTC)로 적는다(기간 묶음은 끝날). 항목 링크는 쪽 안 앵커, guid 는 바뀌지 않는 판 번호 표식.
 function publicUpdatesRfc822V229143(date) {
@@ -12545,7 +12568,7 @@ function handlePublicUpdatesFeedV229143(env = {}, url = null) {
     <link>${escapeHtml(`${origin}/updates#${id}`)}</link>
     <guid isPermaLink="false">malhaebook-update-${id}</guid>
     <pubDate>${publicUpdatesRfc822V229143(entry.date)}</pubDate>
-    <description>${escapeHtml(safeArray(entry.items).join(" "))}</description>
+    <description>${escapeHtml(publicUpdateFeedTextV229174(entry))}</description>
   </item>`;
   }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -19250,7 +19273,7 @@ async function canonicalBudgetExpenseRowsV229171(env, householdId = "", rows = [
 function renderUserCategoryPanelV229171({ selected = null, month = "", customCategories = [], writable = false, readFailed = false } = {}) {
   const hid = String(selected?.id || "");
   const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(hid)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>`;
-  const head = `<h2 id="ucTitle">내 분류</h2><p class="ucLead">기본 분류에 없는 이름(예: 소모품비)을 이 가계부의 분류로 더해요. 더한 분류는 카톡 ‘수정 01번 분류 …’·웹 기록·예산에서 고를 수 있어요. 기록에 분류 이름을 그대로 적거나(예: ‘소모품비 12000’), 아래 키워드 카드에 넣은 낱말을 적으면 이 분류로 들어가요.</p>`;
+  const head = `<h2 id="ucTitle">내 분류</h2><p class="ucLead">기본 분류에 없는 이름(예: 캠핑)을 이 가계부의 분류로 더해요. 더한 분류는 카톡 ‘수정 01번 분류 …’·웹 기록·예산에서 고를 수 있어요. 기록에 분류 이름을 그대로 적거나(예: ‘캠핑 12000’), 아래 키워드 카드에 넣은 낱말을 적으면 이 분류로 들어가요.</p>`;
   const wrap = (inner) => `<style>${userCategoryPanelCssV229171()}</style><section class="card ucPanel" id="myCategories" aria-labelledby="ucTitle">${head}${inner}</section>`;
   if (readFailed) return wrap(`<div class="kwLocked" role="alert"><b>내 분류를 불러오지 못했습니다</b><br/>저장된 분류는 그대로입니다. 잠시 뒤 새로고침하면 다시 더하거나 지울 수 있습니다.</div>`);
   const own = userCategoryRowsV229171(customCategories);
@@ -19265,9 +19288,9 @@ function renderUserCategoryPanelV229171({ selected = null, month = "", customCat
   if (!writable) form = `<p class="ucNote">분류 더하기·지우기는 가계부 소유자·관리자만 할 수 있어요.</p>`;
   else if (own.length >= USER_CATEGORY_LIMIT_V229171) form = `<p class="ucNote">분류는 ${USER_CATEGORY_LIMIT_V229171}개까지 더할 수 있어요. 쓰지 않는 분류를 지운 뒤 더해 주세요.</p>`;
   else form = `<form class="ucAdd" method="post" action="/my/categories/add">${hidden}`
-    + `<label class="ucField"><span>분류 이름</span><input name="name" maxlength="80" required autocomplete="off" placeholder="예: 소모품비/안전보건"/></label>`
+    + `<label class="ucField"><span>분류 이름</span><input name="name" maxlength="80" required autocomplete="off" placeholder="예: 캠핑"/></label>`
     + `<fieldset class="ucType"><legend>구분</legend><label><input type="radio" name="type" value="expense" checked/> 지출</label><label><input type="radio" name="type" value="income"/> 수입</label></fieldset>`
-    + `<label class="ucField"><span>키워드 <small>쉼표로 나눠요 · 비워 둬도 돼요</small></span><input name="keywords" maxlength="600" autocomplete="off" placeholder="예: 안전화, 장갑"/></label>`
+    + `<label class="ucField"><span>키워드 <small>쉼표로 나눠요 · 비워 둬도 돼요</small></span><input name="keywords" maxlength="600" autocomplete="off" placeholder="예: 텐트, 장작"/></label>`
     + `<button type="submit">분류 더하기</button></form>`;
   return wrap(`${list}${form}`);
 }

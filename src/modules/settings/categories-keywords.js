@@ -1058,7 +1058,7 @@ async function canonicalBudgetExpenseRowsV229171(env, householdId = "", rows = [
 function renderUserCategoryPanelV229171({ selected = null, month = "", customCategories = [], writable = false, readFailed = false } = {}) {
   const hid = String(selected?.id || "");
   const hidden = `<input type="hidden" name="household_id" value="${escapeHtml(hid)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/>`;
-  const head = `<h2 id="ucTitle">내 분류</h2><p class="ucLead">기본 분류에 없는 이름(예: 소모품비)을 이 가계부의 분류로 더해요. 더한 분류는 카톡 ‘수정 01번 분류 …’·웹 기록·예산에서 고를 수 있어요. 기록에 분류 이름을 그대로 적거나(예: ‘소모품비 12000’), 아래 키워드 카드에 넣은 낱말을 적으면 이 분류로 들어가요.</p>`;
+  const head = `<h2 id="ucTitle">내 분류</h2><p class="ucLead">기본 분류에 없는 이름(예: 캠핑)을 이 가계부의 분류로 더해요. 더한 분류는 카톡 ‘수정 01번 분류 …’·웹 기록·예산에서 고를 수 있어요. 기록에 분류 이름을 그대로 적거나(예: ‘캠핑 12000’), 아래 키워드 카드에 넣은 낱말을 적으면 이 분류로 들어가요.</p>`;
   const wrap = (inner) => `<style>${userCategoryPanelCssV229171()}</style><section class="card ucPanel" id="myCategories" aria-labelledby="ucTitle">${head}${inner}</section>`;
   if (readFailed) return wrap(`<div class="kwLocked" role="alert"><b>내 분류를 불러오지 못했습니다</b><br/>저장된 분류는 그대로입니다. 잠시 뒤 새로고침하면 다시 더하거나 지울 수 있습니다.</div>`);
   const own = userCategoryRowsV229171(customCategories);
@@ -1073,9 +1073,9 @@ function renderUserCategoryPanelV229171({ selected = null, month = "", customCat
   if (!writable) form = `<p class="ucNote">분류 더하기·지우기는 가계부 소유자·관리자만 할 수 있어요.</p>`;
   else if (own.length >= USER_CATEGORY_LIMIT_V229171) form = `<p class="ucNote">분류는 ${USER_CATEGORY_LIMIT_V229171}개까지 더할 수 있어요. 쓰지 않는 분류를 지운 뒤 더해 주세요.</p>`;
   else form = `<form class="ucAdd" method="post" action="/my/categories/add">${hidden}`
-    + `<label class="ucField"><span>분류 이름</span><input name="name" maxlength="80" required autocomplete="off" placeholder="예: 소모품비/안전보건"/></label>`
+    + `<label class="ucField"><span>분류 이름</span><input name="name" maxlength="80" required autocomplete="off" placeholder="예: 캠핑"/></label>`
     + `<fieldset class="ucType"><legend>구분</legend><label><input type="radio" name="type" value="expense" checked/> 지출</label><label><input type="radio" name="type" value="income"/> 수입</label></fieldset>`
-    + `<label class="ucField"><span>키워드 <small>쉼표로 나눠요 · 비워 둬도 돼요</small></span><input name="keywords" maxlength="600" autocomplete="off" placeholder="예: 안전화, 장갑"/></label>`
+    + `<label class="ucField"><span>키워드 <small>쉼표로 나눠요 · 비워 둬도 돼요</small></span><input name="keywords" maxlength="600" autocomplete="off" placeholder="예: 텐트, 장작"/></label>`
     + `<button type="submit">분류 더하기</button></form>`;
   return wrap(`${list}${form}`);
 }
