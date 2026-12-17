@@ -15,7 +15,7 @@ import {
   resolveEffectiveUserId, roomViewEnabledV229130, roomViewSessionOfRequestV229130,
   verifyUserSession,
 } from "./user-session.js";
-import { fetchUserIdentityLinks } from "./identity-reauth.js";
+import { fetchUserIdentityLinksForKeysV229175 } from "./identity-reauth.js";
 import { fetchUserById } from "../data/users-household-create.js";
 import { clearSetupCookies } from "../my/setup-page.js";
 import { saveSettingValue } from "../my/reports-premium.js";
@@ -141,7 +141,7 @@ async function kakaoRoomOpenIdentity(env, botUserKey = "") {
   const rows = await supabase(env, `/rest/v1/users?kakao_user_key=eq.${encodeURIComponent(key)}&select=id,kakao_user_key,nickname&limit=2`, { method: "GET" }) || [];
   const raw = (Array.isArray(rows) ? rows : []).filter((row) => row?.id && row.kakao_user_key === key);
   if (raw.length > 1) return null;
-  const sourceId = raw.length ? String(raw[0].id) : String(safeObject((await fetchUserIdentityLinks(env))[`skill_identity:${key}`]).user_id || "").trim();
+  const sourceId = raw.length ? String(raw[0].id) : String(safeObject((await fetchUserIdentityLinksForKeysV229175(env, [`skill_identity:${key}`]))[`skill_identity:${key}`]).user_id || "").trim();
   if (!sourceId) return null;
   const effectiveId = await resolveEffectiveUserId(env, sourceId, { fresh: true });
   if (!effectiveId) return null;

@@ -1560,10 +1560,12 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
     // 없어(옛 schema_v22_6_8·v22_7_0·v22_7_1·점검 SQL·RPC 서명 추정본) 이름이 다 나오지 않으므로, 이름표는 git 이 아는 SQL 로 확인한 이름표의 해시
     // (RAISE_NAMES_SHA256 — 정렬해 줄 바꿈으로 이은 글)와 견주고 묶음 SQL 의 이름은 표에 모두 있는지만 본다. git 폴더(.git)가 있는데 git 이 목록을 주지
     // 못하면 그대로 떨어진다(묶음 목록으로 바꾸지 않는다). git 폴더에서는 이름표가 그 해시와도 같아야 해(SQL 이름이 바뀌면 해시도 함께 고친다) 묶음 쪽 대조가 낡지 않는다.
-    const RAISE_NAMES_SHA256 = "7eb5ed474a231d08087e4008284504f0565c7f476da2af3285ad5dd6fab3e7b2";
+    // V22.9.175: 식별 링크 함수 둘의 SQL(migrations/V22_9_175_IDENTITY_LINKS_RPC_*_REVIEW_ONLY.sql)의 이름 열하나를 더해(104 → 115개) 해시를 고쳤다.
+    const RAISE_NAMES_SHA256 = "37ddd7b55cd43f1e9577f9ecb7c40a809f2c2fa3246bff715dbe07365e23b104";
     // V22.9.148(Codex 8차 검토 — V148:C-92): 배포 묶음 목록이 싣는 SQL 경로 목록(정렬해 줄 바꿈으로 이은 글 — 지금 22개)의 해시. 남은 파일의 해시와 이름표의 해시만으로는
     // 목록에서 빠진 SQL 을 알 수 없었다(7차 검사는 22개 중 하나를 목록에서 빼도 20개 이상이라 지났다). SQL 을 묶음에 더하거나 빼면 이 해시도 함께 고친다.
-    const BUNDLE_SQL_PATHS_SHA256 = "3fe061d3d60570875cb9564db2bb709798b8791cf93e0cadcbe280acf10676a8";
+    // V22.9.175: 묶음에 그 SQL 두 장을 더해(22 → 24개) 해시를 고쳤다.
+    const BUNDLE_SQL_PATHS_SHA256 = "47b95350704ca082ff35f2ee306a84b814fa32af3fbe499312a6fa274c09d9d4";
     const sentences = ["attempt key is required", "operation key and owner are required"];
     const harnessSource = readFileSync(new URL("../.codex/scripts/verify-repository.mjs", import.meta.url), "utf8");
     const manifestName = (harnessSource.match(/"(BUNDLE_FILE_CHECKSUMS_V[0-9_]+\.sha256)"/) || [])[1] || "";
@@ -3804,7 +3806,9 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   t.ok(!projectRef.test(sql) && !/supabase\.co/i.test(sql), "5 기록 파일에 프로젝트 식별자·주소가 없다(공개 저장소)");
   const history = readFileSync(new URL("../SQL_HISTORY.md", import.meta.url), "utf8");
   const section = history.slice(history.indexOf("## V22.9.148 SQL 판단"), history.indexOf("## V22.9.147 SQL 판단"));
-  t.ok(history.indexOf("## V22.9.148 SQL 판단") === 0 && section.includes("V22_9_148_DB_ADVISOR_GRANTS_REVIEW_ONLY.sql") && section.includes("2026-11-27 11:49:52") && !projectRef.test(section), "5 SQL_HISTORY 맨 위 V22.9.148 절에 운영 적용 줄(식별자 없음)");
+  // V22.9.175: 그 위에 새 SQL 의 절이 생겼다 — 맨 위에 있는지 대신, 위에 있는 절이 모두 뒤 판의 것인지 본다.
+  const newer = [...history.slice(0, history.indexOf("## V22.9.148 SQL 판단")).matchAll(/^## (.*)$/gm)].map((m) => Number((m[1].match(/^V22\.9\.(\d+) /) || [])[1]));
+  t.ok(history.startsWith("## ") && history.includes("## V22.9.148 SQL 판단") && newer.every((n) => n > 148) && section.includes("V22_9_148_DB_ADVISOR_GRANTS_REVIEW_ONLY.sql") && section.includes("2026-11-27 11:49:52") && !projectRef.test(section), "5 SQL_HISTORY 의 V22.9.148 절(위에는 뒤 판의 절만)에 운영 적용 줄(식별자 없음)");
   const calculator = readFileSync(new URL("../src/modules/public/group-settlement-v229147.js", import.meta.url), "utf8");
   // 두 계산의 대조(정수 몫)는 validate-v229147-group-settlement 가 본다. 여기서는 계산기 설명 주석이 이 판의 고침과 맞는지만 본다.
   // V148:C-118: 이 검사의 모든 카카오 요청에서 관제 줄 저장은 운영 정의에 맞아 받아들여졌다(거절 0 — 저장한 줄이 있어야 이 셈이 뜻이 있다).

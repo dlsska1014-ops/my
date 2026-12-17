@@ -2,6 +2,7 @@
 // NotSupportedError 로 거절한다. Node 에는 이 상한이 없어 210,000 회 해시가 모든 검사를 통과했고 운영 가입만
 // 실패했다(V22.9.35). 이 픽스처를 쓰는 검사 프로세스에도 같은 상한을 둔다.
 import { createLifecycleContractModel } from "./lifecycle-fixture-v22961.mjs";
+import { IDENTITY_LINKS_CHANGE_RPC_V229175, IDENTITY_LINKS_LOOKUP_RPC_V229175, IDENTITY_LINKS_SETTING_KEY, identityLinksRpcModel } from "./lib-identity-links-v229175.mjs";
 export const WORKERS_PBKDF2_MAX_ITERATIONS = 100000;
 (function installWorkersPbkdf2Cap() {
   const proto = globalThis.crypto?.subtle && Object.getPrototypeOf(globalThis.crypto.subtle);
@@ -728,6 +729,12 @@ export async function createV2265QaFixture(options = {}) {
         auditDelete(row);
         db.transactions = db.transactions.filter((item) => String(item.id) !== transactionId);
         return new Response(JSON.stringify({ deleted: true, id: transactionId }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      // V22.9.175 식별 링크 함수 둘(migrations/V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql 과 같은 판정 — validation/lib-identity-links-v229175.mjs).
+      if (rpcName === IDENTITY_LINKS_LOOKUP_RPC_V229175 || rpcName === IDENTITY_LINKS_CHANGE_RPC_V229175) {
+        const answer = identityLinksRpcModel(rpcName, { method, body: data, locks: db.accountbook_operation_locks, value: (db.accountbook_settings || []).find((row) => row.key === IDENTITY_LINKS_SETTING_KEY)?.value });
+        if (answer.value !== undefined) upsert(db, "accountbook_settings", { key: IDENTITY_LINKS_SETTING_KEY, value: answer.value }, ["key"], sequence);
+        return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
       }
       return new Response(JSON.stringify({ code: "PGRST202", message: "RPC not found" }), { status: 404, headers: { "content-type": "application/json" } });
     }

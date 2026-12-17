@@ -9,7 +9,8 @@ import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { kakaoLoginUserKey, resolveEffectiveUserId } from "../auth/user-session.js";
 import {
-  effectiveKakaoLoginOwner, fetchUserIdentityLinks, lookupKakaoLoginOwner, saveUserIdentityLinks,
+  effectiveKakaoLoginOwner, fetchUserIdentityLinksForKeysV229175, identityLinkKeyStorableV229175,
+  lookupKakaoLoginOwner, readUserIdentityLinksForChangeV229175, saveUserIdentityLinkChangesV229175,
 } from "../auth/identity-reauth.js";
 import {
   AB_POSTGREST_EMBED_SUPPORT, createUserHousehold, ensureOwnerMembership, fetchUserById,
@@ -18,7 +19,9 @@ import {
 } from "../data/users-household-create.js";
 import { saveSettingValue } from "../my/reports-premium.js";
 import { kakaoClaimUserUnmerged } from "../auth/kakao-web-claim.js";
-import { kakaoAccountLinkEnabled, queueKakaoAccountLinkOffer } from "../auth/kakao-account-link.js";
+import {
+  hasDatabaseRoom, kakaoAccountLinkEnabled, queueKakaoAccountLinkOffer,
+} from "../auth/kakao-account-link.js";
 import { kakaoText } from "./response-builders.js";
 import { postgrestQuotedValueV22979 } from "./edit-session-v4.js";
 import {
@@ -66,7 +69,7 @@ function getKakaoIdentityAliases(payload = {}, primaryKey = "") {
   if (appUserId) aliases.add(kakaoLoginUserKey(appUserId));
   const plusfriend = String(props.plusfriendUserKey || payload?.plusfriendUserKey || "").trim();
   if (plusfriend) aliases.add(`plusfriend_identity:${plusfriend}`);
-  return [...aliases];
+  return [...aliases].filter(identityLinkKeyStorableV229175);
 }
 
 function stableShortHash(text) {
@@ -113,7 +116,8 @@ function lookupKakaoLoginOwnerOnce(env, kakaoId = "", links = {}) {
 
 async function resolveLinkedIdentityUser(env, aliasKeys = [], options = {}) {
   if (!safeArray(aliasKeys).length) return null;
-  const links = await fetchUserIdentityLinks(env);
+  // V22.9.175: 이 별칭들과 나중에 찾을 앱 별칭(deferredAppAlias)만 읽는다 — 아래에서 links 로 보는 별칭은 이 둘뿐이다(카카오 로그인 주인 찾기도 같은 별칭).
+  const links = await fetchUserIdentityLinksForKeysV229175(env, [...aliasKeys, options.deferredAppAlias]);
   for (const alias of aliasKeys) {
     const linkedUserId = String(safeObject(links[String(alias || "")]).user_id || "");
     if (!linkedUserId) continue;
@@ -313,6 +317,7 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
   let aliases = [...new Set(safeArray(aliasKeys).map((alias) => String(alias || "").trim()).filter(Boolean))];
   if (!requestedUid || !aliases.length) return false;
   if (env.__AB_IDENTITY_CONFIRMED && aliases.every(alias => env.__AB_IDENTITY_CONFIRMED.get(alias) === requestedUid)) return false;
+  const offersBefore = env.__AB_PENDING_ACCOUNT_LINK_OFFERS?.length || 0;
   // V22.9.77 감사 B-7: 주인이 따로 있는 kakao_login 별칭(foreignKakaoLoginOwner)은 묶지 않는다.
   //  - Secret 으로 확인된 카카오 요청(options.trustedKakaoCaller): 봇 채널의 appUserId 가 로그인 앱과 같은 번호 체계인지
   //    확인되지 않았으므로 두 계정을 자동으로 합치지 않고, 그 별칭만 빼고 지금 계정으로 계속한다(운영 이벤트를 남긴다).
@@ -346,7 +351,7 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
   try {
     if (options.afterReplyStrict) throw new Error("identity_preflight_deferred");
     const canonicalUid = await resolveEffectiveUserId(env, requestedUid);
-    const links = canonicalUid ? await fetchUserIdentityLinks(env) : null;
+    const links = canonicalUid ? await fetchUserIdentityLinksForKeysV229175(env, aliases) : null;
     if (links) await dropForeignKakaoLogin(canonicalUid, links);
     if (!aliases.length) return false;
     let allLinked = !!links;
@@ -362,13 +367,20 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
   let lastBusyError = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await withGlobalIdentitySettingsRmw(env, async ({ assertFresh }) => {
-        const lockedLinks = options.afterReplyStrict ? await fetchUserIdentityLinks(env) : null;
+      return await withGlobalIdentitySettingsRmw(env, async (lock) => {
+        // V22.9.175: 잠금 안에서도 이 요청의 별칭만 읽고(변수가 켜져 있을 때) 바뀐 별칭만 저장한다 — auth/identity-reauth.js saveUserIdentityLinkChangesV229175.
+        // 아래에서 links 로 보는 별칭은 aliases 와 discoveredAppAlias 뿐이다(readLockedKakaoIdentityRows·foreignKakaoLoginOwner 도 같다).
+        // 쓰기 함수가 거절되면 표 전체 읽기·쓰기 2회가 더 든다. 그 몫까지 남은 호출이 6회(읽기 1·사용자 확인 2·쓰기 1 + 2)가 안 되는 요청(한도에 닿는 1:1 첫 말)은
+        // 처음부터 표 전체로 한다 — 그러면 앞 판과 호출 수가 같아, 거절이 겹쳐도 별칭을 잇지 못하는 일이 새로 생기지 않는다(Codex 재검토 P1-4).
+        const readLinks = () => readUserIdentityLinksForChangeV229175(env, [...aliases, options.discoveredAppAlias], { whole: !hasDatabaseRoom(env, 6) });
+        const lockedRead = options.afterReplyStrict ? await readLinks() : null;
+        const lockedLinks = lockedRead?.links || null;
         const lockedRows = lockedLinks ? await readLockedKakaoIdentityRows(env, requestedUid, aliases, lockedLinks) : null;
         const canonicalUid = await resolveEffectiveUserId(env, requestedUid, { fresh: options.afterReplyStrict === true });
         const canonicalUser = canonicalUid ? await fetchUserById(env, canonicalUid) : null;
         if (!canonicalUser) throw new Error("identity_alias_target_missing");
-        const links = lockedLinks || await fetchUserIdentityLinks(env);
+        const linksRead = lockedRead || await readLinks();
+        const links = linksRead.links;
         if (options.discoveredAppAlias) {
           const alias = options.discoveredAppAlias;
           const linkedUid = String(safeObject(links[alias]).user_id || "");
@@ -377,7 +389,7 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
               : await lookupNewKakaoSkillOwner(env, kakaoLoginIdFromAlias(alias), lockedRows?.legacy.get(alias) || null);
           if (!owner?.user || owner.merged || String(owner.user.id) !== canonicalUid) throw new Error("kakao_discovered_owner_changed");
         }
-        let changed = false;
+        const changes = new Map();
         for (const key of aliases) {
           const existingUid = String(safeObject(links[key]).user_id || "").trim();
           // V22.9.77 감사 B-7: 다른 사람에게 묶였거나 주인이 따로 있는 kakao_login 별칭은 절대 이 사용자에게 옮기지 않는다.
@@ -396,17 +408,22 @@ async function persistIdentityAliases(env, aliasKeys = [], userId = "", provider
             if (existingCanonicalUid && existingCanonicalUid !== canonicalUid) throw new Error("identity_alias_conflict");
           }
           if (existingUid === canonicalUid) continue;
-          links[key] = { user_id: canonicalUid, provider, linked_at: new Date().toISOString() };
-          changed = true;
+          changes.set(key, { entry: { user_id: canonicalUid, provider, linked_at: new Date().toISOString() }, previousUserId: existingUid });
         }
+        const changed = changes.size > 0;
         if (changed) {
-          assertFresh();
-          await saveUserIdentityLinks(env, links);
+          try { await saveUserIdentityLinkChangesV229175(env, linksRead, changes, lock); }
+          catch (err) {
+            // 읽은 뒤 표가 바뀌었거나 잠금을 잃었으면 위에서 한 판단이 모두 낡았다 — 거기서 나온 계정 잇기 제안도 버린다(다음 말이 새로 판단한다).
+            if (/^identity_links_(?:changed|lock_lost)$/.test(safeError(err))) env.__AB_PENDING_ACCOUNT_LINK_OFFERS?.splice(offersBefore);
+            throw err;
+          }
         }
         if (env.__AB_IDENTITY_CONFIRMED) for (const alias of aliases) env.__AB_IDENTITY_CONFIRMED.set(alias, canonicalUid);
         // V22.9.164 W2: 답 뒤 일(queueKakaoSkillIdentityAliases)이 잠금 안에서 확인한 주인을 알 수 있게 남긴다 — 그 주인이 이 요청의 사용자와 같을 때만
         // 확인한 별칭을 isolate 에 기억한다(충돌로 건너뛴 별칭은 conflictedAliases 로 뺀다). 사용자를 고르거나 쓰기를 허락하는 데는 쓰지 않는다.
-        if (options.afterReplyStrict) options.confirmedUid = canonicalUid;
+        // V22.9.175: 답 앞에서 웹 계정을 찾아 잇는 길(domain/users-households.js ensureUser)은 잠금 안에서 확인한 그 사용자 행으로 이어 간다.
+        if (options.afterReplyStrict) { options.confirmedUid = canonicalUid; options.confirmedUser = canonicalUser; }
         return changed;
       });
     } catch (err) {

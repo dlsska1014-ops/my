@@ -66,8 +66,11 @@ async function ensureUser(env, kakaoUserKey, nickname, aliasKeys = [], options =
     if (deferred && resolveOptions.discoveredKakaoOwner === true) {
       // A discovered web owner has no durable bot identity yet. Commit both
       // aliases before records, and fail if ownership changed under the lock.
-      await persistIdentityAliases(env, allAliases, effective.id, "skill", { ...trust, afterReplyStrict: true, discoveredAppAlias: appAlias });
-      return effective;
+      // V22.9.175(Codex 재검토 P2-5): 찾은 뒤 잠금을 잡기 전에 그 계정이 통합됐으면 별칭은 주 계정에 이어진다 — 기록도 잠금 안에서 확인한 그 계정으로 잇는다.
+      // 예전에는 통합된 옛 계정으로 이어 가 가계부를 찾지 못하고 첫 이용 안내가 나왔다.
+      const confirmed = { ...trust, afterReplyStrict: true, discoveredAppAlias: appAlias };
+      await persistIdentityAliases(env, allAliases, effective.id, "skill", confirmed);
+      return confirmed.confirmedUser && String(confirmed.confirmedUser.id) !== String(effective.id) ? confirmed.confirmedUser : effective;
     }
     return finishIdentity(effective, !resolveOptions.identityAliasesLinked || String(effective.id) !== String(linked.id), resolveOptions.discoveredKakaoOwner === true);
   }
