@@ -68,7 +68,7 @@ async function ownerTransferReauthStateV229126(request, env, userId, user, selec
   // V22.9.154: 카카오톡 채팅으로 기록하는 계정이면 ‘카카오톡에서 본인 확인’ 을 둔다(auth/room-reauth.js — 읽기 실패는 roomLookup.unavailable).
   const roomLookup = {};
   // V22.9.154(Codex 검토 P2): 세 판정이 전역 식별 링크 표를 한 번만 읽는다(같은 요청 안에서 읽은 것을 함께 쓴다).
-  const identityLinksV229154 = identityLinksLoaderV229154(env);
+  const identityLinksV229154 = identityLinksLoaderV229154(env, user?.id);
   const [hasLocalLogin, hasKakaoLogin, kakaoVerified, roomReachable] = await Promise.all([
     hasBackupLoginIdentity(env, user, localLookup, { identityLinks: identityLinksV229154 }),
     hasKakaoLoginIdentity(env, user, kakaoLookup, { identityLinks: identityLinksV229154 }),

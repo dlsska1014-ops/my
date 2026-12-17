@@ -1,3 +1,14 @@
+## V22.9.175 식별 링크 함수 둘(검토용, 운영자 승인 뒤 적용)
+
+새 검토용 SQL `migrations/V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql` 은 함수 둘만 만든다(둘 다 SECURITY INVOKER·search_path 고정, 실행 권한은 service_role 만). 표·행·RLS·인덱스·다른 함수는 바꾸지 않고, 식별 링크를 저장하는 자리와 꼴(설정 표의 `user_identity_links` 한 줄, JSON)도 그대로다.
+- `public.accountbook_identity_links_lookup_v229175(p_keys text[], p_user_id text, p_prefix text)`(STABLE, 읽기만): 별칭들(50개까지)·한 사용자에게 이어진 별칭·로그인 이름 별칭(`local_web:`) 가운데 하나로 물으면 맞는 것만 JSON 객체로 준다. 값이 JSON 객체가 아니면 오류다(빈 값으로 답하지 않는다).
+- `public.accountbook_identity_links_change_v229175(p_set jsonb, p_expected jsonb)`(VOLATILE): 그 줄을 잠그고(FOR UPDATE) 별칭마다 지금 사용자가 앱이 읽은 때와 같은지 본 뒤 준 별칭만 바꾼다. 하나라도 다르면 `identity_links_changed` 로 멈추고 아무것도 바꾸지 않는다. 지우는 길은 없다.
+- 까닭: 앱은 별칭 하나를 보거나 바꾸려 해도 이 줄 전체를 받고 다시 보냈다. 사용자가 늘수록 이 줄이 저장소 전송량의 대부분이 된다.
+- 앱은 운영 변수 `AB_IDENTITY_LINKS_LOOKUP=rpc` 가 있을 때만 이 함수들을 부른다(`docs/OPERATIONS_CONFIG.md`). 없으면 앞 판과 같은 요청이다. 순서: Worker V22.9.175 배포 → SQL 검토·승인·적용 → 파일 맨 아래 읽기 전용 확인 한 행 → 변수 넣기. SQL 과 변수는 저마다 따로 승인받는다.
+- 되돌리기는 변수를 지우는 것으로 충분하다(바로 앞 방식). 함수까지 지우는 파일은 `migrations/V22_9_175_IDENTITY_LINKS_RPC_ROLLBACK_REVIEW_ONLY.sql`(함수만 지움). 두 파일 모두 맨 앞 `RAISE EXCEPTION` 가드로 멈춘다.
+- 적용 SQL 은 PGlite(WASM Postgres)에서 그대로 돌려 확인했다(가드·사전 확인·권한·세 가지 묻기·거절·그 사이 바뀜·깨진 값·되돌리기). 두 세션이 겨루는 줄 잠금 자체는 PGlite(연결 하나)로 시험하지 못했다 — 앱은 이 함수를 늘 전역 식별 잠금 안에서 부르므로 줄 잠금은 그 잠금이 끝난 뒤의 겹침만 막는다.
+- 이 함수들은 `/ready` 필수 목록에 넣지 않았다(없어도 앱이 예전 방식으로 돈다).
+
 ## V22.9.148 SQL 판단
 
 - 이 판의 앱은 SQL 이 없다(스키마·RPC·RLS·권한·인덱스를 바꾸지 않는다). 관제의 새 이름(NO_MATCH·NO_AMOUNT·GREETING·FIRST_CONTACT)은 기존 표 `nlu_intent_metrics_hourly` 의 intent 칸에 그대로 들어간다(그 표의 제약은 result 네 값뿐이고 intent 는 글자 칸이다 — 2026-11-19 덤프). 웹 정산 소수 몫 고침(V147:G-2)은 계산만 바꾼다(저장된 정산 이력은 그대로).

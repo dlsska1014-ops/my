@@ -200,7 +200,7 @@ async function handleMyHouseholdsPage(request, env, url) {
   const preset = householdTemplatePreset(url.searchParams.get("template") || "");
   const identityLookup = {};
   // V22.9.154(Codex 검토 P2): 이 화면의 로그인 수단 판정(비밀번호·카카오 로그인·카카오톡 본인 확인)은 전역 식별 링크 표를 한 번만 읽는다.
-  const identityLinksV229154 = identityLinksLoaderV229154(env);
+  const identityLinksV229154 = identityLinksLoaderV229154(env, user?.id);
   const [hasLocalLogin, hasKakaoLogin, selectedMembers] = await Promise.all([
     hasBackupLoginIdentity(env, user, identityLookup, { identityLinks: identityLinksV229154 }),
     hasKakaoLoginIdentity(env, user, identityLookup, { identityLinks: identityLinksV229154 }),

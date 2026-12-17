@@ -17,8 +17,8 @@ import {
   verifyUserSession,
 } from "./user-session.js";
 import {
-  fetchStrongIdentityForUser, fetchUserIdentityLinks, lookupKakaoLoginOwner, readPurposeToken,
-  signedPurposeToken,
+  fetchStrongIdentityForUser, fetchUserIdentityLinks, fetchUserIdentityLinksForKeysV229175,
+  lookupKakaoLoginOwner, readPurposeToken, signedPurposeToken,
 } from "./identity-reauth.js";
 import { saveSettingValue } from "../my/reports-premium.js";
 import { MY_ACCESS_STATUS_CSS } from "../my/access-control.js";
@@ -296,7 +296,7 @@ async function queueKakaoSkillIdentityAliases(env, { rawKey, user, aliases = [],
     // V22.9.164 W2: 앱 별칭이 없는 일(1:1 의 plusfriendUserKey 별칭 등)도 먼저 잠금 없이 확인한다(V44:B-6 의 뜻을 답 뒤 길에도). 바꿀 것이 있을 때만
     // 아래 잠금 길로 간다 — 그 길은 잠금 안에서 표를 새로 읽고 판단한다(B-0: 답 전에 읽은 값·기억으로 쓰기를 정하지 않는다).
     if (!newIdentity) {
-      const links = await fetchUserIdentityLinks(env);
+      const links = await fetchUserIdentityLinksForKeysV229175(env, wanted);
       // This read only avoids redundant work; it does not select a user or
       // authorize a write. Mutations always re-read ownership under the lease.
       verified = wanted.every(alias => String(safeObject(links[alias]).user_id || "") === String(user.id));

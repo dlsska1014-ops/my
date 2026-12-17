@@ -11,7 +11,7 @@ import { safeUserReturnPath } from "../admin/bulk-and-return-paths.js";
 import { safeObject } from "../admin/backup-compare.js";
 import { userSessionSecret, verifyUserSession } from "./user-session.js";
 import {
-  fetchUserIdentityLinks, householdDeleteReauthCookieName, makeCredentialProof,
+  fetchUserIdentityLinksForUserV229175, householdDeleteReauthCookieName, makeCredentialProof,
   makeHouseholdDeleteReauthToken, readPurposeToken, signedPurposeToken,
 } from "./identity-reauth.js";
 import { fetchUserById } from "../data/users-household-create.js";
@@ -126,7 +126,7 @@ async function roomReauthReachableV229154(env, user = {}, detail = null, options
   if (!uid || !roomReauthChatVerifiableV229154(env)) return false;
   if (roomReauthChatKeyV229154(user?.kakao_user_key)) return true;
   try {
-    const links = typeof options?.identityLinks === "function" ? await options.identityLinks() : await fetchUserIdentityLinks(env);
+    const links = typeof options?.identityLinks === "function" ? await options.identityLinks() : await fetchUserIdentityLinksForUserV229175(env, uid);
     return Object.entries(safeObject(links)).some(([key, value]) => String(key || "").startsWith("skill_identity:")
       && roomReauthChatKeyV229154(String(key).slice("skill_identity:".length)) && String(safeObject(value).user_id || "") === uid);
   } catch (err) {

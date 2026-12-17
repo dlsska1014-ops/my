@@ -18,7 +18,7 @@ import {
   mergedMarkerFreeName, verifyUserSession,
 } from "./user-session.js";
 import {
-  fetchStrongIdentityForUser, fetchUserIdentityLinks, findUserByLocalLoginIdentity,
+  fetchStrongIdentityForUser, fetchUserIdentityLinksByPrefixV229175, findUserByLocalLoginIdentity,
   hasBackupLoginIdentity, hasKakaoLoginIdentity, identityLinksLoaderV229154,
   normalizeLocalLoginName, passwordReauthErrorCodeV229126, replaceLocalLoginForUser,
   verifyCredentialProof, verifyPasswordReauth,
@@ -112,7 +112,7 @@ async function createLocalLoginUser(env, loginName = "", displayName = "", acces
   // V22.9.126 FC-15 2차: 한 글자 넓힌 패턴(*)은 한 쪽(50행)을 넘게 맞을 수 있어 같은 이름이 잘려 나갔을 수 있다 → 쪽이 차면 이미 쓰는 이름으로 닫는다.
   // V22.9.126 FC-15 3차: 흔한 앞 글자 + * (예: ‘김*’)는 같은 이름이 없어도 여기서 ‘이미 사용 중’ 이 될 수 있다 — 받아들인 제약(다른 이름을 고르면 된다).
   if (Array.isArray(legacy) && legacy.length >= legacyLimit) throw new Error("login_name_in_use:legacy_scan_full");
-  const links = await fetchUserIdentityLinks(env);
+  const links = await fetchUserIdentityLinksByPrefixV229175(env, "local_web:");
   if (Object.entries(links).some(([key,value]) => key.startsWith("local_web:") && normalizeLocalLoginName(safeObject(value).nickname) === normalizeLocalLoginName(cleanLoginName))) throw new Error("login_name_in_use:legacy_recovery_required");
   const salt = newPasswordSalt();
   const hash = await pbkdf2PasswordHash(cleanCode, salt, PASSWORD_KDF_ITERATIONS);
@@ -299,7 +299,7 @@ function kakaoLoginStatusBlock(env, returnTo = "") {
 async function backupLoginAccountStateV229152(request, env, user = {}, options = {}) {
   const kakaoDetail = {};
   // V22.9.154(Codex 검토 P2): 화면의 판정들이 전역 식별 링크 표를 한 번만 읽는다 — 화면이 준 읽기 함수를 함께 쓰고, 없으면 여기서 하나 만든다.
-  const identityLinks = typeof options?.identityLinks === "function" ? options.identityLinks : identityLinksLoaderV229154(env);
+  const identityLinks = typeof options?.identityLinks === "function" ? options.identityLinks : identityLinksLoaderV229154(env, user?.id);
   // V22.9.154: 카카오톡 채팅으로 기록하는 계정이면(roomReachable) 1번 칸에 ‘카카오톡에서 본인 확인’ 을 둔다(auth/room-reauth.js).
   const [hasKakao, credentialReady, roomReachable] = await Promise.all([
     hasKakaoLoginIdentity(env, user, kakaoDetail, { identityLinks }).catch(() => { kakaoDetail.unavailable = true; return false; }),
@@ -320,7 +320,7 @@ async function handleMyBackupLoginPage(request, env, url) {
   // V22.9.126 FC-9 2차: 웹 연결 코드·카카오·비밀번호로 막 본인 확인을 마친 사람(5분 표)에게는 1번 칸이 ‘마쳤어요’ 라고 말한다(양도 칸이 가리키는 길).
   // V22.9.152: 카카오 본인 확인 단추는 이 계정에 카카오 로그인이 있을 때만 둔다(없으면 눌러도 카카오 화면 없이 바로 실패했다). 카카오 로그인 유무를
   // 읽지 못했으면(kakaoDetail.unavailable) 예전처럼 단추를 둔다.
-  const identityLinksV229154 = identityLinksLoaderV229154(env);
+  const identityLinksV229154 = identityLinksLoaderV229154(env, user.id);
   const [hasBackup, pageState, identity, memberCode] = await Promise.all([
     hasBackupLoginIdentity(env, user, null, { identityLinks: identityLinksV229154 }),
     backupLoginAccountStateV229152(request, env, user, { identityLinks: identityLinksV229154 }),
@@ -340,7 +340,7 @@ async function handleMyBackupLoginSave(request, env) {
   let hasBackup = false;
   // V22.9.154 Codex 재검토(P2 — 처음 검토 #19 덜 고침): 저장(POST)도 GET 처럼 전역 식별 링크 표를 한 요청에 한 번만 읽는다 — 비밀번호 유무와 화면의
   // 계정 상태(카카오 로그인 유무·카카오톡 본인 확인 길)가 같은 읽기 함수를 함께 쓴다. 예전에는 저장 오류 화면 하나에 그 표를 두 번 읽었다.
-  const identityLinksV229154 = identityLinksLoaderV229154(env);
+  const identityLinksV229154 = identityLinksLoaderV229154(env, user.id);
   try {
     hasBackup = await hasBackupLoginIdentity(env, user, null, { identityLinks: identityLinksV229154 });
   } catch (err) {
