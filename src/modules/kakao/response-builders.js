@@ -326,9 +326,15 @@ const KAKAO_INVITE_ROOM_CARD_TITLE_V229176 = "다른 모임 방에서도 쓸 수
 function kakaoInviteButtonOnV229176(env) {
   return !/^(?:1|true|on|yes)$/i.test(String(env?.KAKAO_INVITE_BUTTON_DISABLED || "").trim());
 }
+// Codex 처음 검토 P2-2: 요약 답은 이 꼴(withLink)로 싣는다 — [상세 분석 보기] 가 실제로 함께 나갈 때만 다는 단추다. 요약이 길어 글이 길이 한도로 잘리면 끝의 분석 주소가 빠지는데,
+// 예전에는 다는지를 자르기 전에 정해 주소 단추 없이 이 단추만 남았다.
+const KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176 = Object.freeze({ ...KAKAO_INVITE_ROOM_BUTTON_V229176, withLink: true });
 // 바로가기에 실려 온 것 가운데 단톡방 카드에 그대로 달 플러그인 단추. 위 단추 하나뿐이다(이름과 action 이 모두 같을 때만 — 다른 플러그인은 지나가지 못한다).
-function kakaoGroupPluginButtonsV229176(quickReplies = []) {
-  const found = (Array.isArray(quickReplies) ? quickReplies : []).some((reply) => reply?.action === KAKAO_INVITE_ROOM_BUTTON_V229176.action && reply?.label === KAKAO_INVITE_ROOM_BUTTON_V229176.label);
+// withLink 로 실린 것은 글에서 옮긴 주소 단추(leadButtons 의 webLink)가 있을 때만 단다.
+function kakaoGroupPluginButtonsV229176(quickReplies = [], leadButtons = []) {
+  const linked = (Array.isArray(leadButtons) ? leadButtons : []).some((button) => button?.action === "webLink");
+  const found = (Array.isArray(quickReplies) ? quickReplies : []).some((reply) => reply?.action === KAKAO_INVITE_ROOM_BUTTON_V229176.action && reply?.label === KAKAO_INVITE_ROOM_BUTTON_V229176.label
+    && (reply.withLink !== true || linked));
   return found ? [{ ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : [];
 }
 
@@ -392,7 +398,7 @@ function kakaoGroupChoiceButtons(quickReplies = []) {
 // 말풍선이 이미 3개이고 마지막 글이 길어 카드를 못 만들면 링크는 kakaoPlaceLeftLinks 가 다른 자리에 붙인다.
 function kakaoGroupChoiceCards(quickReplies = [], outputs = [], leadButtons = []) {
   // V22.9.176: ‘다른 방에서도 쓰기’(플러그인)는 링크·말 보내는 단추 뒤에 둔다. 카드에 자리가 없으면 내지 않는다(글로 늘어놓는 나머지에 넣지 않는다 — 치는 말이 아니다).
-  let buttons = [...leadButtons, ...kakaoGroupChoiceButtons(quickReplies), ...kakaoGroupPluginButtonsV229176(quickReplies)];
+  let buttons = [...leadButtons, ...kakaoGroupChoiceButtons(quickReplies), ...kakaoGroupPluginButtonsV229176(quickReplies, leadButtons)];
   // V22.9.127: 수입·지출을 되묻는 답이 단톡방에서 단추 없이 나가면(보낼 글이 바로가기에 실리지 않는 긴 문장) 다시 보내기 쉽게 ‘기록하기’(봇 부르기)를 단다.
   if (!buttons.length && outputs.some((output) => String(output?.simpleText?.text || "").includes(KAKAO_TYPE_CHOICE_ASK_V229127))) buttons = [{ ...KAKAO_RECORD_MENTION_BUTTON }];
   if (!buttons.length) return { outputs, rest: [] };
@@ -1036,14 +1042,14 @@ async function kakaoGroupCompatibleResponse(response, payload = {}, origin = "")
 // @build:exports-start
 export {
   KAKAO_GROUP_CARD_TEXT_MAX, KAKAO_GROUP_MENTION_V229134, KAKAO_INVITE_ROOM_BUTTON_V229176,
-  KAKAO_QR_MESSAGE_MAX_V229127, KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies,
-  isDefiniteStorageFailure, isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite,
-  kakaoDefaultQuickReplies, kakaoEditSameTextTextV229119, kakaoGroupChoiceButtons,
-  kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply, kakaoGroupMentionLinesV229134,
-  kakaoGroupQuotedSegmentsV229134, kakaoInviteButtonOnV229176, kakaoNextStepReply, kakaoQr,
-  kakaoRoomLedgerLinkOutputsV229129, kakaoSafeText, kakaoSameTextExistsTextV229119,
-  kakaoSameTextLongV229119, kakaoSaveFailedText, kakaoSeparateSameTextTextV229119,
-  kakaoTermsNoticeResponseV229118, kakaoText, kakaoTextLinks, kakaoTypeChoiceAskTextV229127,
-  kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
+  KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176, KAKAO_QR_MESSAGE_MAX_V229127,
+  KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies, isDefiniteStorageFailure,
+  isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite, kakaoDefaultQuickReplies,
+  kakaoEditSameTextTextV229119, kakaoGroupChoiceButtons, kakaoGroupCompatibleResponse,
+  kakaoGroupEmptyMentionReply, kakaoGroupMentionLinesV229134, kakaoGroupQuotedSegmentsV229134,
+  kakaoInviteButtonOnV229176, kakaoNextStepReply, kakaoQr, kakaoRoomLedgerLinkOutputsV229129,
+  kakaoSafeText, kakaoSameTextExistsTextV229119, kakaoSameTextLongV229119, kakaoSaveFailedText,
+  kakaoSeparateSameTextTextV229119, kakaoTermsNoticeResponseV229118, kakaoText, kakaoTextLinks,
+  kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
 };
 // @build:exports-end

@@ -295,18 +295,28 @@ export function withoutSettleButtonV229173(json, word) {
   return JSON.stringify(data);
 }
 // V22.9.176: 단톡방 답에 더한 것은 ‘다른 방에서도 쓰기’ 단추(카카오 그룹 챗봇의 기본 단추 — action "invite") 하나다. 그 단추(이름·action 이 그것이고 다른 키가 없으며 딱 하나여야
-// 한다)를 떼어 앞 판의 답 모양으로 되돌린 JSON 글. 그 단추만 있던 카드는 글 말풍선으로 되돌리고(제목 없는 카드), 긴 답 뒤에 그 단추만 따로 붙은 카드(제목만 있는 카드)는 없앤다.
-// 이 단추가 붙어야 하는 답(둘 이상이 나누는 방의 정산 답 등)에만 쓴다 — 단추가 없거나 둘 이상이면 던진다.
+// 한다)를 떼어 앞 판의 답 모양으로 되돌린 JSON 글. 이 단추가 붙어야 하는 답(둘 이상이 나누는 방의 정산 답 등)에만 쓴다 — 단추가 없거나 둘 이상이면 던진다.
+// Codex 처음 검토(검사 P2-5): 그 단추가 놓일 수 있는 카드 모양만 받는다 — 모양이 다르면 떼지 않고 던진다(예전에는 그 단추뿐인 카드를 통째로 지워, 잘못 붙은 제목·덧붙은 키도 함께 사라졌다).
+//  (가) 다른 단추 뒤의 마지막 단추: 그 단추만 뗀다. 카드의 글·제목·그 밖의 키는 그대로 남는다(앞 판의 카드와 견줄 때 달라진 것이 드러난다).
+//  (나) 그 단추뿐인 카드 — 두 꼴만: 글과 단추만 있는 카드(제목 없음)는 앞 판의 글 말풍선으로 되돌리고, 답 맨 끝에 따로 붙은 제목 카드(글 없음, 제목은 정해진 글)는 앞 판에 없던 것이라 없앤다.
+export const INVITE_ONLY_CARD_TITLE_V229176 = "다른 모임 방에서도 쓸 수 있어요";
 export function withoutInviteButtonV229176(json) {
   const data = JSON.parse(json), template = data?.template || {};
   const invite = (button) => button?.action === "invite" && button?.label === "다른 방에서도 쓰기" && Object.keys(button).length === 2;
   if (JSON.stringify(template.quickReplies || []).includes('"invite"')) throw new Error("‘다른 방에서도 쓰기’ 가 바로가기에 남아 있다(단톡방 카드 단추여야 한다)");
+  const keysOf = (card) => Object.keys(card).sort().join(",");
   let removed = 0;
-  template.outputs = (template.outputs || []).flatMap((output) => {
-    if (!output.textCard?.buttons?.some(invite)) return [output];
-    const buttons = output.textCard.buttons.filter((button) => !invite(button) || !(removed += 1));
-    if (buttons.length) return [{ textCard: { ...output.textCard, buttons } }];
-    return output.textCard.description ? [{ simpleText: { text: output.textCard.description } }] : [];
+  template.outputs = (template.outputs || []).flatMap((output, index, all) => {
+    const card = output.textCard;
+    const found = (card?.buttons || []).filter(invite).length;
+    if (!found) return [output];
+    removed += found;
+    if (found !== 1 || !invite(card.buttons.at(-1))) throw new Error("‘다른 방에서도 쓰기’ 는 그 카드의 마지막 단추 하나여야 한다");
+    const buttons = card.buttons.slice(0, -1);
+    if (buttons.length) return [{ textCard: { ...card, buttons } }];
+    if (keysOf(card) === "buttonLayout,buttons,description" && card.buttonLayout === "vertical" && typeof card.description === "string" && card.description) return [{ simpleText: { text: card.description } }];
+    if (keysOf(card) === "buttonLayout,buttons,title" && card.buttonLayout === "vertical" && card.title === INVITE_ONLY_CARD_TITLE_V229176 && index > 0 && index === all.length - 1) return [];
+    throw new Error(`‘다른 방에서도 쓰기’ 만 있는 카드의 모양이 다르다(글과 단추만 있는 카드이거나 답 맨 끝의 ‘${INVITE_ONLY_CARD_TITLE_V229176}’ 카드여야 한다): ${JSON.stringify(card).slice(0, 200)}`);
   });
   if (removed !== 1) throw new Error(`‘다른 방에서도 쓰기’ 단추가 ${removed}개다(하나여야 한다)`);
   return JSON.stringify(data);

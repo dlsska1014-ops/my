@@ -166,6 +166,7 @@ function kakaoBulkUndoWordV229173(kind = "", month = "") {
 
 // V22.9.176: 혼자 쓰는 방의 정산 답에 다는 단추 이름. 단톡방 단추는 이름을 그대로 보내므로 이름 = 보낼 말이다. ‘나도 정산’ 은 예전부터 정산으로 읽는 말이라(isSettlementCommand)
 // 그 방의 다른 사람이 누르면 이 방 가계부에 들어오고 둘이 나눈 답을 받는다 — 해석을 넓히지 않는다. 이번 달 답에만 단다: 달을 넣은 ‘나도 11월 정산’ 은 정산으로 읽지 않는 말이다.
+// 단톡방에서 정확히 이 말이 오면 라우터 입구가 ‘정산’ 으로 읽는다(skill-handler.js kakaoSettlementJoinTapV229176 — 진행 중인 단계의 값으로 받지 않는다).
 const KAKAO_SETTLEMENT_JOIN_WORD_V229176 = "나도 정산";
 
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
@@ -213,11 +214,16 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   // V22.9.176: 단톡방에서 아직 혼자 쓰는 가계부의 이번 달 정산. 예전 답은 ‘나눌 사람이 한 명뿐이에요’·‘서로 주고받을 돈이 없어요’ 로 끝나 다음에 할 일이 없었다(방에 다른 사람이 있어도
   // 그 사람이 한 번 불러야 이 방 가계부에 들어온다). 이제 함께 쓴 사람이 누를 단추를 알리고, 한 사람뿐인 ‘이렇게 보내면 돼요’·‘한 사람씩 보면’ 은 뺀다(머리 줄의 금액과 같은 말이다).
   // 정산 완료로 뺀 건수·지출자 미지정 금액·환급 안내 줄은 그대로 둔다. 1:1 채팅·다른 달·연결한 환불이 지출보다 많거나 같은 달은 예전 글 그대로다.
-  if (group && thisMonth && count === 1 && model.totalExpense > 0) {
+  // Codex 처음 검토 P2-1: 조회 전용·이용 제한 구성원이 있는 가계부는 나누는 사람이 한 명이어도 예전 글 그대로다(이미 읽은 구성원 목록 read.members 로 본다 — 새로 읽지 않는다).
+  // 그 구성원은 단추를 눌러도 나누는 사람이 되지 않아 같은 답이 되풀이됐다. 승인 대기 구성원은 이 방에서 부르면 들어오므로(skill-handler.js joinRoomOnCallSync) 새 글 그대로다.
+  // Codex 처음 검토 P2-3: 단추는 누른 때의 이번 달을 계산한다. 글에 이번 달 정산임을 적고, 달이 바뀐 뒤에 이 달을 부르는 말(‘N월 정산’ — V22.9.164 K7)을 한 줄로 알린다.
+  const stuck = read.members.some((member) => ["viewer", "blocked"].includes(String(member?.role || "").toLowerCase()));
+  if (group && thisMonth && count === 1 && !stuck && model.totalExpense > 0) {
     return { ...state, joinWord: KAKAO_SETTLEMENT_JOIN_WORD_V229176, text: [
       `📊 ${month} 정산`,
       `${when} ${partly ? "아직 정산하지 않은 지출은" : "쓴 돈은"} ${totalText}이에요. 아직 혼자 쓰고 있어요.`,
-      `함께 쓴 분이 아래 ‘${KAKAO_SETTLEMENT_JOIN_WORD_V229176}’을 누르면 바로 나눠서 알려 드려요.`,
+      `함께 쓴 분이 아래 ‘${KAKAO_SETTLEMENT_JOIN_WORD_V229176}’을 누르면 이 방 가계부에 들어오고, 이번 달 정산을 바로 나눠서 알려 드려요.`,
+      `달이 바뀐 뒤에는 ‘${Number(month.slice(5, 7))}월 정산’이라고 보내야 이 달을 계산해요.`,
       ...settledLines,
       ...unknownPaidLines,
       "",
@@ -425,13 +431,14 @@ function parseGroupBindCommand(text = "") {
 }
 // @build:exports-start
 export {
-  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand,
-  isBudgetCommand, isDataPolicyCommand, isEditGuideSimpleCommand, isGroupLinkInfoCommand,
-  isHelpCommand, isInputExampleCommand, isInviteCommand, isJoinCancelCommand,
-  isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand, isOpenBuilderGuideCommand,
-  isRecentCommand, isReserveGuideCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
-  kakaoBulkUndoWordV229173, kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164,
-  kakaoSettlementParts, parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162,
-  parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
+  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, KAKAO_SETTLEMENT_JOIN_WORD_V229176,
+  KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand,
+  isEditGuideSimpleCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand,
+  isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
+  isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
+  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoBulkUndoWordV229173,
+  kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164, kakaoSettlementParts,
+  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
 };
 // @build:exports-end
