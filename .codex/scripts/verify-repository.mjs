@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_175.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_176.sha256",
 );
 const validationScripts = [
   ["V22.9.176 혼자 쓰는 방의 정산 답·다른 방에서도 쓰기·빌린 돈 되묻기(단톡방에서 혼자 쓰는 가계부의 이번 달 정산 답은 ‘아직 혼자 쓰고 있어요’ 와 [나도 정산] 단추 하나이고 둘째 사람이 누르면 그 방 가계부에 들어와 곧바로 둘이 나눈 정산이 나온다 — 다른 달·1:1·모두 정산한 달·지출 없는 달은 예전 글. 둘 이상이 나누는 방의 정산 답·[상세 분석 보기] 가 함께 나가는 요약 답(지출을 적은 사람이 둘 이상)·단톡방 ‘함께쓰기’ 카드에는 카카오 기본 단추 ‘다른 방에서도 쓰기’(action invite)가 달리고, 그 단추만 떼면 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 로 끈 답과 글자까지 같으며 DB 호출 수도 같다. 1:1 답에는 없다. 빌린 돈·남이 갚은(갚을) 돈을 구분 없이 적으면 저장하지 않고 수입인지 지출인지 되묻는다(카카오 저장 길만 — 금액·날짜 읽기는 그대로, 내가 갚은 돈·빌려준 돈·물건 빌린 값·카드값은 예전처럼 저장). 운영 변수 문서와 카카오 문서의 오픈채팅 줄)", "validation/validate-v229176-settle-join.mjs"],
