@@ -351,25 +351,35 @@ const on = await runSteps({}), off = await runSteps(OFF);
 }
 // D. 기록할 수 없는 구성원(조회 전용)이 1:1 에서 받는 혼자 정산 답: 카드는 붙고(조건은 그대로) 글은 그 사람에게도 맞다 — ‘기록해 보세요’ 라고 시키지 않는다(Codex 처음 검토 제품 P2).
 // 정산 글 속에 서비스 주소가 있으면(구성원 이름) 1:1 주소 변환이 그 주소를 맨 끝 ‘바로 열기’ 카드로 옮기고 초대 카드는 그 앞에 선다(제품 P3 — 이 순서를 둔다, 말풍선 셋).
+// 두 장면도 운영 변수를 켜고 끈 두 번 돌려, DB 호출 수를 앞 판(1aa3afc0)의 같은 장면에서 잰 값(두 모드 모두 9 — 켜든 끄든)으로 고정하고, 그 카드만 떼면 끈 답과 글자까지 같은지 본다
+// (Codex 재검토 검사 P2-3 — 예전에는 켠 때 한 번만 돌고 호출 수를 보지 않았다).
 {
-  const viewer = await scene(async (fx) => {
+  const PINNED_SCENE_CALLS = 9;
+  const viewerScene = (env) => scene(async (fx) => {
     const row = fx.db.household_members.find((r) => r.household_id === "house-home" && r.user_id === "user-wifi");
     row.role = "viewer";
     addTx(fx, { hid: "house-home", user: "user-bin", date: "2026-12-05", amount: 12000 });
     return say(fx, "정산", { user: WIFI });
-  });
+  }, { env });
+  const viewer = await viewerScene({}), viewerOff = await viewerScene(OFF);
   check(() => ok(String(viewer.outputs[0]?.simpleText?.text || "").includes("나눌 사람이 한 명뿐이에요") && JSON.stringify(viewer.outputs.slice(1)) === JSON.stringify([inviteCard("chatsettle", SETTLE_CARD_TEXT)]), `D 조회 전용 구성원이 1:1 에서 본 혼자 정산 답에도 같은 카드(${oneLine(viewer.text).slice(0, 80)})`), "D viewer");
   check(() => ok(!SETTLE_CARD_TEXT.includes("기록해 보세요") && SETTLE_CARD_TEXT.startsWith("함께 쓴 돈은 같은 가계부에 기록하면 정산할 수 있어요."), "D 카드 글은 기록하라고 시키지 않는다(정산은 같은 가계부 기준)"), "D viewer text");
-  const named = await scene(async (fx) => {
+  const namedScene = (env) => scene(async (fx) => {
     const key = hex("d-named");
     await say(fx, "점심 12000", { user: key });
     userByKey(fx, key).nickname = "민지 https://malhaebook.com/my"; // 구성원 이름은 사용자 이름(users.nickname)에서 읽는다
     check(() => ok(householdOf(fx, key), "D 준비: 이름에 주소를 넣은 사람의 가계부"), "D named setup");
     return say(fx, "정산", { user: key });
-  });
+  }, { env });
+  const named = await namedScene({}), namedOff = await namedScene(OFF);
   const open = named.outputs[2]?.textCard;
   check(() => ok(named.outputs.length === 3 && !/https?:\/\//.test(String(named.outputs[0]?.simpleText?.text || "")) && JSON.stringify(named.outputs[1]) === JSON.stringify(inviteCard("chatsettle", SETTLE_CARD_TEXT)) && open?.title === "바로 열기" && JSON.stringify((open?.buttons || []).map((b) => b.webLinkUrl)) === JSON.stringify([`${BASE}/my`]), `D 이름에 서비스 주소가 든 혼자 정산 답: 글 → 초대 카드 → ‘바로 열기’ 카드(${JSON.stringify(named.outputs).slice(0, 200)})`), "D named order");
   check(() => eq(JSON.stringify(JSON.parse(withoutInviteLinkV229177(named.raw, "chatsettle")).template.outputs.map((o) => Object.keys(o)[0])), JSON.stringify(["simpleText", "textCard"]), "D 그 답도 비교 도우미가 초대 카드만 뗀다(‘바로 열기’ 카드는 둔다)"), "D named strip");
+  for (const [name, a, b] of [["조회 전용 구성원의 혼자 정산", viewer, viewerOff], ["이름에 주소가 든 구성원의 혼자 정산", named, namedOff]]) {
+    check(() => ok(a.calls === PINNED_SCENE_CALLS && b.calls === PINNED_SCENE_CALLS, `D ${name}: DB 호출 수는 앞 판에서 잰 값 그대로(켜든 끄든 — 실제 ${a.calls}/${b.calls}, 바람 ${PINNED_SCENE_CALLS})`), `D scene calls ${name}`);
+    check(() => ok(!b.anyLink, `D 끈 때 ${name}: 초대 주소·이름이 없다`), `D scene off ${name}`);
+    check(() => eq(normIds(withoutInviteLinkV229177(a.raw, "chatsettle")), b.json, `D ${name}: 그 카드만 떼면 끈 답과 글자까지 같다`), `D scene strip ${name}`);
+  }
 }
 // E. 비교 도우미는 카드 종류마다 정확한 꼴만 받는다(Codex 처음 검토 검사 P2-2 — 주소의 형, 카드별 표식·글, 단추 하나, 그 주소 글자가 답에 한 번).
 {
@@ -379,11 +389,15 @@ const on = await runSteps({}), off = await runSteps(OFF);
   const SETTLE = inviteCard("chatsettle", SETTLE_CARD_TEXT), TOGETHER = inviteCard("chattogether", TOGETHER_CARD_TEXT);
   const OPEN = { textCard: { title: "바로 열기", buttons: [{ label: "웹 가계부", action: "webLink", webLinkUrl: `${BASE}/my` }], buttonLayout: "vertical" } };
   const settleWith = (patch) => ({ textCard: { ...SETTLE.textCard, ...patch } });
+  const openWith = (patch) => ({ textCard: { ...OPEN.textCard, buttons: [{ ...OPEN.textCard.buttons[0], ...patch }] } });
+  const OPEN3 = { textCard: { ...OPEN.textCard, buttons: [OPEN.textCard.buttons[0], { label: "가".repeat(14), action: "webLink", webLinkUrl: `${BASE}/my/households` }, { label: "설정", action: "webLink", webLinkUrl: `${BASE}/my/settings` }] } };
+  const manualWith = (buttons) => ({ textCard: { ...TOGETHER_CARD.textCard, buttons } });
   const buttonWith = (patch) => settleWith({ buttons: [{ ...link("chatsettle"), ...patch }] });
   const good = [
     ["‘함께쓰기’ 카드 뒤의 초대 카드 → 그 출력을 뗀다", [TOGETHER_CARD, TOGETHER], "chattogether", [TOGETHER_CARD]],
     ["정산 글 뒤의 초대 카드 → 그 출력을 뗀다", [bubble, SETTLE], "chatsettle", [bubble]],
     ["초대 카드 뒤의 ‘바로 열기’ 카드는 둔다", [bubble, SETTLE, OPEN], "chatsettle", [bubble, OPEN]],
+    ["‘바로 열기’ 단추 셋·이름 14자까지는 둔다", [bubble, SETTLE, OPEN3], "chatsettle", [bubble, OPEN3]],
   ];
   for (const [name, outputs, referer, expected] of good) check(() => sameJson(strip(outputs, referer), expected, `E 비교 도우미 — ${name}`), `E good ${name}`);
   const bad = [
@@ -409,9 +423,31 @@ const on = await runSteps({}), off = await runSteps(OFF);
     ["다른 카드의 단추 가운데 하나로", [{ textCard: { title: "함께쓰기", description: "글", buttons: [link("chattogether"), msg("하나")], buttonLayout: "vertical" } }], "chattogether"],
     ["한 출력에 말풍선 둘", [{ simpleText: { text: "글" }, textCard: SETTLE.textCard }], "chatsettle"],
     ["그 카드가 없다", [bubble], "chatsettle"],
+    // Codex 재검토 검사 P2-2: 초대 카드 앞의 말풍선과 ‘바로 열기’ 카드도 표식마다 정해진 꼴만 받는다.
+    ["앞 말풍선이 비어 있음(null)", [null, SETTLE], "chatsettle"],
+    ["앞 말풍선이 빈 객체", [{}, SETTLE], "chatsettle"],
+    ["앞 말풍선에 키 둘(글과 카드)", [{ simpleText: { text: "글" }, textCard: { title: "추가" } }, SETTLE], "chatsettle"],
+    ["앞 글 말풍선에 글이 없음", [{ simpleText: {} }, SETTLE], "chatsettle"],
+    ["앞 글 말풍선이 빈칸뿐", [{ simpleText: { text: "  " } }, SETTLE], "chatsettle"],
+    ["정산 답의 앞이 카드", [TOGETHER_CARD, SETTLE], "chatsettle"],
+    ["글 말풍선 셋 뒤의 초대 카드", [bubble, bubble, bubble, SETTLE], "chatsettle"],
+    ["정산 글 뒤의 ‘함께쓰기’ 초대 카드", [bubble, TOGETHER], "chattogether"],
+    ["‘함께쓰기’ 초대 카드 뒤에 ‘바로 열기’ 카드", [TOGETHER_CARD, TOGETHER, OPEN], "chattogether"],
+    ["앞 설명서 카드의 단추가 다섯", [manualWith([...TOGETHER_CARD.textCard.buttons, msg("다섯째")]), TOGETHER], "chattogether"],
+    ["앞 설명서 카드에 주소 단추", [manualWith([...TOGETHER_CARD.textCard.buttons.slice(0, 3), { label: "웹", action: "webLink", webLinkUrl: `${BASE}/my` }]), TOGETHER], "chattogether"],
+    ["앞 설명서 카드에 제목이 없음", [{ textCard: { description: "글", buttons: TOGETHER_CARD.textCard.buttons, buttonLayout: "vertical" } }, TOGETHER], "chattogether"],
+    ["‘바로 열기’ 단추 이름이 글이 아님", [bubble, SETTLE, openWith({ label: false })], "chatsettle"],
+    ["‘바로 열기’ 단추 이름이 15자", [bubble, SETTLE, openWith({ label: "가".repeat(15) })], "chatsettle"],
+    ["‘바로 열기’ 단추가 넷", [bubble, SETTLE, { textCard: { ...OPEN.textCard, buttons: [...OPEN3.textCard.buttons, OPEN.textCard.buttons[0]] } }], "chatsettle"],
+    ["‘바로 열기’ 카드에 덧붙은 키", [bubble, SETTLE, { textCard: { ...OPEN.textCard, description: "글" } }], "chatsettle"],
   ];
   for (const [name, outputs, referer] of bad) check(() => ok(String(strip(outputs, referer)).startsWith("던짐: "), `E 비교 도우미 — ${name}: 떼지 않고 던진다(${JSON.stringify(strip(outputs, referer)).slice(0, 80)})`), `E bad ${name}`);
   check(() => ok(String(strip([bubble, SETTLE], "chatsettle", [{ label: "x", action: "message", messageText: `${INVITE_URL}?referer=chatsettle` }])).startsWith("던짐: "), "E 비교 도우미 — 바로가기에 그 주소가 있으면 던진다"), "E bad quick");
+  // Codex 재검토 검사 P3-1: 그 주소 글자는 JSON 을 푼 뒤에 센다 — 빗금을 이스케이프한 꼴(‘chatbot\/invite’)로 다른 자리에 같은 주소를 넣어도 던진다.
+  const escaped = wrap([{ simpleText: { text: "자리" } }, SETTLE]).replace('"자리"', JSON.stringify(`${INVITE_URL}?referer=chatsettle`).replaceAll("/", "\\/"));
+  let escapedResult = "";
+  try { escapedResult = withoutInviteLinkV229177(escaped, "chatsettle"); } catch (error) { escapedResult = `던짐: ${String(error?.message || error)}`; }
+  check(() => ok(escaped.includes("chatbot\\/invite") && escapedResult.startsWith("던짐: 초대 주소 글자가 답에 2번"), `E 비교 도우미 — 빗금을 이스케이프한 같은 주소도 세어 던진다(${escapedResult.slice(0, 60)})`), "E bad escaped");
 }
 
 // ── F. 문서 ──────────────────────────────────────────────────────────────────────────────────────────────────────

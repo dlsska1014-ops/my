@@ -25,10 +25,8 @@ const groupPayload = { userRequest: { utterance: "x", user: { id: "u", type: "bo
 const directPayload = { userRequest: { utterance: "x", user: { id: "u", type: "botUserKey", properties: { botUserKey: "u" } } } };
 const finish = async (response, payload) => (await kakaoGroupCompatibleResponse(response, payload, BASE)).json();
 const cards = (body) => (body.template?.outputs || []).map((output) => output.textCard || output.basicCard).filter(Boolean);
-const textsOf = (body) => (body.template?.outputs || []).flatMap((output) => {
-  const value = Object.values(output)[0] || {};
-  return [value.text, value.title, value.description].filter((text) => typeof text === "string");
-});
+// V22.9.177 재검토(Codex 검사 P2-2): 말풍선의 모든 값을 읽는다 — 예전에는 첫 키만 읽어, 한 말풍선에 덧붙은 둘째 값(글 속 바깥 주소)을 보지 못했다.
+const textsOf = (body) => (body.template?.outputs || []).flatMap((output) => Object.values(output || {}).flatMap((value) => [value?.text, value?.title, value?.description].filter((text) => typeof text === "string")));
 const buttonsOf = (body) => cards(body).flatMap((card) => card.buttons || []);
 const links = (body) => buttonsOf(body).filter((button) => button.action === "webLink");
 
@@ -169,6 +167,7 @@ await fixture(async (fx) => {
   const INVITE_LINK_ANSWERS_V229177 = new Map([["1:1 함께쓰기", "chattogether"]]);
   const inspect = (body, label, user = OWNER) => {
     t.ok(cards(body).every((card) => (card.buttons || []).length <= 5) && (body.template?.outputs || []).length <= 3, `${label}: 카드당 버튼 5개·말풍선 3개 이하(떼기 전의 답)`);
+    t.ok((body.template?.outputs || []).every((output) => output && typeof output === "object" && !Array.isArray(output) && Object.keys(output).length === 1), `${label}: 말풍선마다 꼴(키) 하나(떼기 전의 답 — V22.9.177)`);
     const referer = INVITE_LINK_ANSWERS_V229177.get(label) || "";
     const raw = JSON.stringify(body);
     t.eq(raw.includes("chatbot/invite"), Boolean(referer), `${label}: [단톡방에 초대하기] 주소는 1:1 ‘함께쓰기’ 답에만(V22.9.177)`);

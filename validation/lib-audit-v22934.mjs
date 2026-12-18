@@ -325,8 +325,11 @@ export function withoutInviteButtonV229176(json) {
 }
 // V22.9.177: 1:1 답에서 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크를 여는 주소 단추 하나만 단 카드)를 떼어, 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 로 끈 답과 견주게 한다.
 // 부르는 곳이 어느 카드인지 표식(referer)으로 알려 준다 — chattogether: ‘함께쓰기’ 카드 뒤, chatsettle: 나누는 사람이 한 명뿐인 정산 답 뒤. 그 카드의 글·모양·주소가 정확히 그 카드의
-// 것이어야 하고(글자·키·단추 하나·주소 문자열), 답 전체에서 그 주소 글자는 그 단추 한 곳뿐이어야 한다(바로가기·글·다른 단추에 없다). 그 카드 앞에는 그 답의 말풍선이 있어야 하고,
-// 뒤에는 1:1 주소 변환이 정산 글 속 서비스 주소를 옮겨 단 ‘바로 열기’ 카드 하나만 올 수 있다. 하나라도 다르면 떼지 않고 던진다(Codex 처음 검토 검사 P2-2).
+// 것이어야 하고(글자·키·단추 하나·주소 문자열), 답 전체에서 그 주소 글자는 그 단추 한 곳뿐이어야 한다(바로가기·글·다른 단추에 없다 — JSON 을 푼 뒤에 센다). 하나라도 다르면
+// 떼지 않고 던진다(Codex 처음 검토 검사 P2-2). 답의 꼴도 표식마다 하나다(Codex 재검토 검사 P2-2·P3-1):
+//   chattogether = [‘함께쓰기’ 설명서 카드(제목·글·말 단추 1~4개 — 앞 판 꼴), 초대 카드]
+//   chatsettle   = [정산 글 말풍선, 초대 카드] 또는 그 뒤에 1:1 주소 변환이 정산 글 속 서비스 주소를 옮겨 단 ‘바로 열기’ 카드(우리 주소를 여는 단추 1~3개) 하나
+// 말풍선마다 키는 하나, 단추 이름은 1~14자 글이다. 떼고 나면 그 주소 글자가 남지 않는다.
 const INVITE_LINK_LABEL_V229177 = "단톡방에 초대하기";
 const INVITE_LINK_CARDS_V229177 = Object.freeze({
   chattogether: "같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.",
@@ -334,12 +337,14 @@ const INVITE_LINK_CARDS_V229177 = Object.freeze({
 });
 export function withoutInviteLinkV229177(json, referer) {
   if (typeof referer !== "string" || !Object.hasOwn(INVITE_LINK_CARDS_V229177, referer)) throw new Error(`어느 카드인지(표식) 모른다: ${String(referer)}`);
-  const raw = String(json);
-  const count = raw.split("chatbot/invite").length - 1;
+  const data = JSON.parse(String(json)), template = data?.template;
+  if (!template || typeof template !== "object" || Array.isArray(template)) throw new Error("답에 template 이 없다");
+  const count = JSON.stringify(data).split("chatbot/invite").length - 1; // 푼 뒤에 센다: ‘chatbot\/invite’ 처럼 빗금을 이스케이프한 꼴도 같은 글자다
   if (count !== 1) throw new Error(`초대 주소 글자가 답에 ${count}번 있다(그 단추 한 곳이어야 한다)`);
-  const data = JSON.parse(raw), template = data?.template || {};
   const outputs = Array.isArray(template.outputs) ? template.outputs : [];
   const keysOf = (value) => (value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).sort().join(",") : "");
+  const isText = (value) => typeof value === "string" && value.trim().length > 0;
+  const isLabel = (value) => isText(value) && [...value].length <= 14;
   const url = `https://pf.kakao.com/_WpNXX/chatbot/invite?referer=${referer}`;
   const isInviteCard = (output) => {
     const card = output?.textCard, button = Array.isArray(card?.buttons) && card.buttons.length === 1 ? card.buttons[0] : null;
@@ -350,16 +355,25 @@ export function withoutInviteLinkV229177(json, referer) {
   const isOpenCard = (output) => {
     const card = output?.textCard;
     return keysOf(output) === "textCard" && keysOf(card) === "buttonLayout,buttons,title" && card.title === "바로 열기" && card.buttonLayout === "vertical"
-      && Array.isArray(card.buttons) && card.buttons.length >= 1
-      && card.buttons.every((button) => keysOf(button) === "action,label,webLinkUrl" && button.action === "webLink" && typeof button.webLinkUrl === "string" && button.webLinkUrl.startsWith(`${BASE}/`));
+      && Array.isArray(card.buttons) && card.buttons.length >= 1 && card.buttons.length <= 3
+      && card.buttons.every((button) => keysOf(button) === "action,label,webLinkUrl" && button.action === "webLink" && isLabel(button.label) && typeof button.webLinkUrl === "string" && button.webLinkUrl.startsWith(`${BASE}/`));
   };
-  const at = outputs.findIndex(isInviteCard);
-  if (at < 0) throw new Error(`정해진 꼴의 [단톡방에 초대하기] 카드(${referer})가 없다`);
-  if (at === 0) throw new Error("[단톡방에 초대하기] 카드가 답의 첫 말풍선이다(앞에 그 답의 글·카드가 있어야 한다)");
-  const after = outputs.slice(at + 1);
-  if (!(after.length === 0 || (after.length === 1 && isOpenCard(after[0])))) throw new Error("[단톡방에 초대하기] 카드 뒤에는 ‘바로 열기’ 카드 하나만 올 수 있다");
-  template.outputs = [...outputs.slice(0, at), ...after];
-  return JSON.stringify(data);
+  const isManualCard = (output) => {
+    const card = output?.textCard;
+    return keysOf(output) === "textCard" && keysOf(card) === "buttonLayout,buttons,description,title" && card.buttonLayout === "vertical" && isText(card.title) && isText(card.description)
+      && Array.isArray(card.buttons) && card.buttons.length >= 1 && card.buttons.length <= 4
+      && card.buttons.every((button) => keysOf(button) === "action,label,messageText" && button.action === "message" && isLabel(button.label) && isText(button.messageText));
+  };
+  const isTextBubble = (output) => keysOf(output) === "simpleText" && keysOf(output.simpleText) === "text" && isText(output.simpleText.text);
+  const together = referer === "chattogether";
+  if (!(outputs.length >= 2 && isInviteCard(outputs[1]))) throw new Error(`정해진 꼴의 [단톡방에 초대하기] 카드(${referer})가 답의 둘째 말풍선에 없다`);
+  if (!(together ? isManualCard(outputs[0]) : isTextBubble(outputs[0]))) throw new Error(together ? "초대 카드 앞이 ‘함께쓰기’ 설명서 카드(제목·글·말 단추 1~4개)가 아니다" : "초대 카드 앞이 정산 글 말풍선 하나가 아니다");
+  const after = outputs.slice(2);
+  if (!(after.length === 0 || (!together && after.length === 1 && isOpenCard(after[0])))) throw new Error(together ? "‘함께쓰기’ 뒤 초대 카드 뒤에는 아무것도 없어야 한다" : "정산 답의 초대 카드 뒤에는 ‘바로 열기’ 카드 하나만 올 수 있다");
+  template.outputs = [outputs[0], ...after];
+  const result = JSON.stringify(data);
+  if (result.includes("chatbot/invite")) throw new Error("떼고 난 답에 초대 주소 글자가 남는다");
+  return result;
 }
 // 요약 카드 한 칸의 값(‘지출’·‘돌아온 돈’·‘수입’·‘앞으로 나갈 돈’): 금액은 ‘650,000원’, 못 읽은 값은 ‘확인 불가’, 그 칸이 없으면 "".
 export function homeSummaryCell(html, label) {

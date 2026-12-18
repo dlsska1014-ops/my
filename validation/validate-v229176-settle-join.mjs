@@ -768,6 +768,8 @@ check(() => sameJson(BUILDERS.KAKAO_INVITE_ROOM_BUTTON_V229176, INVITE, "B 단�
     const label = `${step.who} ‘${step.text}’(${index + 1}번째 걸음)`;
     const a = step.reply, b = off[index].reply;
     check(() => eq(b.anyInvite, false, `B 끈 때 ${label}: 그 단추·이름이 어디에도 없다`), `B off none ${index}`);
+    // V22.9.177 재검토(Codex 검사 P2-1): 끈 답에는 [단톡방에 초대하기] 주소 글자도 없다 — 단추 종류·이름만 보면 글 속에 남은 그 주소를 놓친다.
+    check(() => eq(b.raw.includes("chatbot/invite"), false, `B 끈 때 ${label}: [단톡방에 초대하기] 주소도 어디에도 없다(V22.9.177)`), `B off no link ${index}`);
     check(() => eq(a.calls, b.calls, `B ${label}: DB 호출 수는 켜든 끄든 같다`), `B switch calls ${index}`);
     check(() => eq(offWord[index].reply.json, b.json, `B ${label}: 값 ‘Yes’ 로 끈 답 = ‘1’ 로 끈 답`), `B switch yes ${index}`);
     check(() => eq(onZero[index].reply.json, a.json, `B ${label}: 값 ‘0’ 은 켜진 답`), `B switch zero ${index}`);
@@ -782,6 +784,12 @@ check(() => sameJson(BUILDERS.KAKAO_INVITE_ROOM_BUTTON_V229176, INVITE, "B 단�
     if (step.text === "함께쓰기") {
       check(() => sameJson(b.buttons.map((button) => [button.label, button.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말 보기", "message"]], `B 끈 때 ${label}: 예전 단추([초대코드])로 돌아간다`), `B off together ${index}`);
       check(() => eq(JSON.stringify({ ...card(a), buttons: [] }), JSON.stringify({ ...card(b), buttons: [] }), `B ${label}: 카드의 제목·글은 같다`), `B together text ${index}`);
+      // V22.9.177 재검토(Codex 검사 P2-1): 켠 답·끈 답 모두 그 카드 하나뿐이고, 켠 답의 [다른 방에서도 쓰기] 자리(넷째)에 끈 답의 [초대코드] 를 넣으면 두 답이 글자까지 같다
+      // (예전에는 카드의 단추와 글만 견줘, 끈 답 끝에 말풍선이 더 붙어도 통과했다).
+      const swapped = JSON.parse(a.raw), swapButtons = swapped?.template?.outputs?.[0]?.textCard?.buttons;
+      const at = Array.isArray(swapButtons) ? swapButtons.findIndex((button) => button?.action === "invite") : -1;
+      if (at >= 0) swapButtons[at] = b.buttons[at];
+      check(() => ok(a.outputs.length === 1 && b.outputs.length === 1 && at === 3 && normIds(JSON.stringify(swapped)) === normIds(JSON.stringify(b.body)), `B ${label}: 켠 답·끈 답 모두 카드 하나, 넷째 단추만 다르다(V22.9.177)`), `B together swap ${index}`);
     } else {
       check(() => eq(normIds(withoutInviteButtonV229176(a.raw)), b.json, `B ${label}: 그 단추만 떼면 끈 답과 글자까지 같다`), `B strip ${index}`);
     }
