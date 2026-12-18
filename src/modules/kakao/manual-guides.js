@@ -1,4 +1,7 @@
 // @build:imports-start
+import {
+  KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177,
+} from "../public/site-config.js";
 import { jsonResponse } from "../runtime/http.js";
 // @build:imports-end
 
@@ -10,6 +13,8 @@ import { jsonResponse } from "../runtime/http.js";
 // 버튼이 보내는 문장은 모두 아래 KAKAO_MANUAL_TRIGGERS 또는 기존 명령으로 다시 처리된다.
 const KAKAO_MANUAL_CARD_DESCRIPTION_MAX = 400;
 const KAKAO_MANUAL_BUTTON_LABEL_MAX = 14;
+// V22.9.177: 1:1 ‘함께쓰기’ 카드 뒤에 따로 붙는 [단톡방에 초대하기] 카드의 글(카드에 단추 하나 — 앞 카드의 단추 수는 앞 판 그대로 둔다).
+const KAKAO_MANUAL_INVITE_TEXT_V229177 = "같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.";
 
 // V22.9.72: 디자이너 피드백(2026-10-20) — ‘도움말 보기’ 워딩을 ‘도움말’로 맞춘다. 단톡방에서 ‘도움말’ 그대로는
 // OpenBuilder 기본 도움말 블록(고정 패턴)이 가로채므로 단톡방 버튼 이름은 ‘도움말 보기’(스킬이 ‘도움말’로 읽는다).
@@ -182,6 +187,8 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
   },
   together: {
     title: "함께쓰기",
+    // V22.9.177: 1:1 에서는 이 카드 뒤에 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크, 표식 chattogether)를 따로 하나 붙인다(kakaoManualOutputs).
+    directInvite: "chattogether",
     description: [
       "같은 단톡방에서 기록하면",
       "모두 한 가계부를 함께 써요.",
@@ -231,6 +238,11 @@ function kakaoManualOutputs(topic = "home", { group = false, statusLine = "", in
   if (page.more) {
     const more = kakaoManualCard(page.more, { group, invite });
     if (more.textCard.buttons.length) outputs.push(more);
+  }
+  // V22.9.177: 1:1 에는 그룹 챗봇 기본 단추(invite)가 없다. 대신 directInvite 가 있는 화면(‘함께쓰기’)은 카드 뒤에 [단톡방에 초대하기] 카드를 따로 하나 붙인다 —
+  // 앞 카드의 단추 수를 늘리지 않는다(카카오 일반 챗봇 문서는 세로 단추를 3개까지로 적는다 — 앞 카드는 앞 판의 단추 넷 그대로). 같은 운영 변수로 끈다(invite).
+  if (!group && invite && page.directInvite) {
+    outputs.push({ textCard: { description: KAKAO_MANUAL_INVITE_TEXT_V229177, buttons: [{ label: KAKAO_CHATBOT_INVITE_LABEL_V229177, action: "webLink", webLinkUrl: kakaoChatbotInviteUrlV229177(page.directInvite) }], buttonLayout: "vertical" } });
   }
   return outputs;
 }

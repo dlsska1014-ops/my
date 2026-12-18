@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { kakaoGroupCompatibleResponse, kakaoText } from "../src/modules/kakao/response-builders.js";
 import { KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS } from "../src/modules/public/site-config.js";
-import { app, BASE, counter, fixture } from "./lib-audit-v22934.mjs";
+import { app, BASE, counter, fixture, withoutInviteLinkV229177 } from "./lib-audit-v22934.mjs";
 
 const t = counter("V22.9.88 Y-7 카카오 답 링크 버튼(글에 주소 없음·버튼으로 열기)");
 const URL_TEXT = /https?:\/\//i;
@@ -25,10 +25,8 @@ const groupPayload = { userRequest: { utterance: "x", user: { id: "u", type: "bo
 const directPayload = { userRequest: { utterance: "x", user: { id: "u", type: "botUserKey", properties: { botUserKey: "u" } } } };
 const finish = async (response, payload) => (await kakaoGroupCompatibleResponse(response, payload, BASE)).json();
 const cards = (body) => (body.template?.outputs || []).map((output) => output.textCard || output.basicCard).filter(Boolean);
-const textsOf = (body) => (body.template?.outputs || []).flatMap((output) => {
-  const value = Object.values(output)[0] || {};
-  return [value.text, value.title, value.description].filter((text) => typeof text === "string");
-});
+// V22.9.177 재검토(Codex 검사 P2-2): 말풍선의 모든 값을 읽는다 — 예전에는 첫 키만 읽어, 한 말풍선에 덧붙은 둘째 값(글 속 바깥 주소)을 보지 못했다.
+const textsOf = (body) => (body.template?.outputs || []).flatMap((output) => Object.values(output || {}).flatMap((value) => [value?.text, value?.title, value?.description].filter((text) => typeof text === "string")));
 const buttonsOf = (body) => cards(body).flatMap((card) => card.buttons || []);
 const links = (body) => buttonsOf(body).filter((button) => button.action === "webLink");
 
@@ -164,7 +162,20 @@ await fixture(async (fx) => {
     return body;
   }
   const opened = new Map(); // 링크 버튼 주소 → 그 답을 받은 사람(끝에서 그 사람으로 열어 본다)
+  // V22.9.177: 1:1 ‘함께쓰기’ 답 뒤에는 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크 — 우리 주소가 아닌 단 하나의 링크 단추)가 따로 붙는다. 그 답에서만 그 카드를
+  // 정확한 꼴로 확인해 떼고(lib-audit withoutInviteLinkV229177) 아래를 본다. 다른 모든 답에는 그 주소가 없다. 카드당 단추·말풍선 수는 떼기 전의 답으로 본다(Codex 처음 검토 검사 P2-3).
+  const INVITE_LINK_ANSWERS_V229177 = new Map([["1:1 함께쓰기", "chattogether"]]);
   const inspect = (body, label, user = OWNER) => {
+    t.ok(cards(body).every((card) => (card.buttons || []).length <= 5) && (body.template?.outputs || []).length <= 3, `${label}: 카드당 버튼 5개·말풍선 3개 이하(떼기 전의 답)`);
+    t.ok((body.template?.outputs || []).every((output) => output && typeof output === "object" && !Array.isArray(output) && Object.keys(output).length === 1), `${label}: 말풍선마다 꼴(키) 하나(떼기 전의 답 — V22.9.177)`);
+    const referer = INVITE_LINK_ANSWERS_V229177.get(label) || "";
+    const raw = JSON.stringify(body);
+    t.eq(raw.includes("chatbot/invite"), Boolean(referer), `${label}: [단톡방에 초대하기] 주소는 1:1 ‘함께쓰기’ 답에만(V22.9.177)`);
+    if (referer) {
+      let stripped = null;
+      try { stripped = JSON.parse(withoutInviteLinkV229177(raw, referer)); } catch (error) { t.ok(false, `${label}: [단톡방에 초대하기] 카드 꼴 — ${error.message}`); }
+      if (stripped) { t.ok(true, `${label}: [단톡방에 초대하기] 카드는 정해진 꼴(V22.9.177)`); body = stripped; }
+    }
     for (const button of links(body)) if (!opened.has(button.webLinkUrl)) opened.set(button.webLinkUrl, { user, label });
     t.ok(textsOf(body).every((text) => !URL_TEXT.test(text)), `${label}: 답 글에 주소가 없다`);
     t.ok(links(body).every((button) => String(button.webLinkUrl).startsWith(`${BASE}/`) && button.label.length >= 1 && button.label.length <= 14), `${label}: 링크 버튼은 우리 주소를 열고 이름은 1~14자`);

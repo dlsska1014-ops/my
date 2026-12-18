@@ -83,7 +83,10 @@ try {
       // V22.9.118 독립 검토 P2: 단톡방 첫 화면(home) 답은 끝에 약관 안내 카드(제목 없음, 이용약관·개인정보처리방침 링크 단추)를 늘 단다 — 그 카드는 따로 보고 아래 규칙은 설명서 카드만 본다.
       const termsCard = group && topic === "home" ? outputs.at(-1)?.textCard : null;
       if (termsCard) ok(outputs.length === 2 && termsCard.description === "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요." && JSON.stringify((termsCard.buttons || []).map((b) => [b.label, b.action, b.webLinkUrl])) === JSON.stringify([["이용약관", "webLink", "https://malhaebook.com/terms"], ["개인정보처리방침", "webLink", "https://malhaebook.com/privacy"]]), `${where} ${topic}: 끝 말풍선은 약관 안내 카드`);
-      for (const { textCard: card } of termsCard ? outputs.slice(0, -1) : outputs) {
+      // V22.9.177: 1:1 ‘함께쓰기’ 답은 설명서 카드(앞 판 그대로) 뒤에 [단톡방에 초대하기] 카드(제목 없음, 카카오 공식 챗봇 초대하기 링크 단추 하나)를 단다 — 그 카드는 따로 본다.
+      const inviteCard = !group && topic === "together" ? outputs.at(-1)?.textCard : null;
+      if (inviteCard) ok(outputs.length === 2 && JSON.stringify(outputs.at(-1)) === JSON.stringify({ textCard: { description: "같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.", buttons: [{ label: "단톡방에 초대하기", action: "webLink", webLinkUrl: "https://pf.kakao.com/_WpNXX/chatbot/invite?referer=chattogether" }], buttonLayout: "vertical" } }), `${where} ${topic}: 끝에 [단톡방에 초대하기] 카드 하나(V22.9.177)`);
+      for (const { textCard: card } of termsCard || inviteCard ? outputs.slice(0, -1) : outputs) {
         ok(card.title && card.title.length <= 50, `${where} ${topic}: 제목 50자 이하`);
         ok(String(card.description || "").length <= KAKAO_MANUAL_CARD_DESCRIPTION_MAX, `${where} ${topic}: 설명 400자 이하`);
         ok(!/https?:\/\//.test(`${card.title}\n${card.description}`), `${where} ${topic}: 본문에 URL 없음`);

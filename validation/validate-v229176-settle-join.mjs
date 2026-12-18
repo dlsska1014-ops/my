@@ -22,7 +22,7 @@
 // 실행: node validation/validate-v229176-settle-join.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { app, BASE, fixture, intercept, putSetting, ROOM_MENTION_FOOTER, withClock, withoutInviteButtonV229176 } from "./lib-audit-v22934.mjs";
+import { app, BASE, fixture, intercept, putSetting, ROOM_MENTION_FOOTER, withClock, withoutInviteButtonV229176, withoutInviteLinkV229177 } from "./lib-audit-v22934.mjs";
 
 const GUARDS = await import(new URL("../src/modules/kakao/request-guards.js", import.meta.url).href);
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
@@ -554,7 +554,9 @@ await scene(async (fx) => {
   check(() => sameJson(together.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["도움말 보기", "message"]], "B 단톡방 ‘함께쓰기’ 카드: 넷째 단추가 [다른 방에서도 쓰기](다섯 개 그대로)"), "B together group");
   check(() => ok(JSON.stringify(together.invites) === JSON.stringify([INVITE]) && card(together).title === "함께쓰기", "B ‘함께쓰기’ 카드의 그 단추도 이름과 action 만 가진다"), "B together shape");
   const direct = await say(fx, "함께쓰기", { user: BIN });
-  check(() => sameJson(direct.buttons.map((b) => [b.label, b.action]), [["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말", "message"]], "B 1:1 ‘함께쓰기’ 카드는 예전 단추 그대로([초대코드])"), "B together direct");
+  // V22.9.177 에서 고쳐 씀: 1:1 ‘함께쓰기’ 카드는 앞 판 그대로이고, 그 뒤에 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크 단추 하나)가 따로 붙는다 — 모양은 validate-v229177-invite-link 가 본다.
+  check(() => sameJson(card(direct).buttons.map((b) => [b.label, b.action]), [["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말", "message"]], "B 1:1 ‘함께쓰기’ 카드는 예전 단추 그대로([초대코드])"), "B together direct");
+  check(() => ok(direct.outputs.length === 2 && !direct.anyInvite && JSON.stringify(direct.outputs[1]?.textCard?.buttons?.map((b) => [b.label, b.action])) === JSON.stringify([["단톡방에 초대하기", "webLink"]]), "B 1:1 ‘함께쓰기’: ‘다른 방에서도 쓰기’ 는 없고 카드 뒤에 [단톡방에 초대하기] 카드가 따로 하나(V22.9.177)"), "B together direct link card");
   let seen = 0;
   for (const ask of ["도움말", "기록하기", "리포트보기", "예산정하기", "함께쓰기", "웹관리하기", "고치기", "정기지출 방법"]) {
     const inRoom = await say(fx, ask, { user: A, room }), inDirect = await say(fx, ask, { user: BIN });
@@ -766,15 +768,28 @@ check(() => sameJson(BUILDERS.KAKAO_INVITE_ROOM_BUTTON_V229176, INVITE, "B 단�
     const label = `${step.who} ‘${step.text}’(${index + 1}번째 걸음)`;
     const a = step.reply, b = off[index].reply;
     check(() => eq(b.anyInvite, false, `B 끈 때 ${label}: 그 단추·이름이 어디에도 없다`), `B off none ${index}`);
+    // V22.9.177 재검토(Codex 검사 P2-1): 끈 답에는 [단톡방에 초대하기] 주소 글자도 없다 — 단추 종류·이름만 보면 글 속에 남은 그 주소를 놓친다.
+    check(() => eq(b.raw.includes("chatbot/invite"), false, `B 끈 때 ${label}: [단톡방에 초대하기] 주소도 어디에도 없다(V22.9.177)`), `B off no link ${index}`);
     check(() => eq(a.calls, b.calls, `B ${label}: DB 호출 수는 켜든 끄든 같다`), `B switch calls ${index}`);
     check(() => eq(offWord[index].reply.json, b.json, `B ${label}: 값 ‘Yes’ 로 끈 답 = ‘1’ 로 끈 답`), `B switch yes ${index}`);
     check(() => eq(onZero[index].reply.json, a.json, `B ${label}: 값 ‘0’ 은 켜진 답`), `B switch zero ${index}`);
+    // V22.9.177 에서 더함: 이 걸음들 가운데 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크)가 붙는 답은 1:1 ‘함께쓰기’ 하나뿐이고(다른 걸음에는 그 주소가 없다),
+    // 이 변수로 함께 꺼진다 — 그 카드만 떼면 끈 답과 글자까지 같다(Codex 처음 검토 검사 P2-1: 예전에는 그 주소가 든 어느 걸음이든 떼고 견줬다).
+    const linkStep = step.who === "a:1" && step.text === "함께쓰기";
+    check(() => eq(a.raw.includes("chatbot/invite"), linkStep, `B ${label}: [단톡방에 초대하기] 주소는 1:1 ‘함께쓰기’ 답에만(V22.9.177)`), `B link where ${index}`);
+    if (linkStep) { check(() => eq(normIds(withoutInviteLinkV229177(a.raw, "chattogether")), b.json, `B ${label}: 1:1 의 [단톡방에 초대하기] 카드만 떼면 끈 답과 글자까지 같다(V22.9.177)`), `B strip link ${index}`); continue; }
     if (!a.invites.length) { check(() => eq(a.json, b.json, `B ${label}: 그 단추가 없는 답은 켜든 끄든 글자까지 같다`), `B same ${index}`); continue; }
     withInvite += 1;
     check(() => eq(a.invites.length, 1, `B ${label}: 그 단추는 하나`), `B one ${index}`);
     if (step.text === "함께쓰기") {
       check(() => sameJson(b.buttons.map((button) => [button.label, button.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말 보기", "message"]], `B 끈 때 ${label}: 예전 단추([초대코드])로 돌아간다`), `B off together ${index}`);
       check(() => eq(JSON.stringify({ ...card(a), buttons: [] }), JSON.stringify({ ...card(b), buttons: [] }), `B ${label}: 카드의 제목·글은 같다`), `B together text ${index}`);
+      // V22.9.177 재검토(Codex 검사 P2-1): 켠 답·끈 답 모두 그 카드 하나뿐이고, 켠 답의 [다른 방에서도 쓰기] 자리(넷째)에 끈 답의 [초대코드] 를 넣으면 두 답이 글자까지 같다
+      // (예전에는 카드의 단추와 글만 견줘, 끈 답 끝에 말풍선이 더 붙어도 통과했다).
+      const swapped = JSON.parse(a.raw), swapButtons = swapped?.template?.outputs?.[0]?.textCard?.buttons;
+      const at = Array.isArray(swapButtons) ? swapButtons.findIndex((button) => button?.action === "invite") : -1;
+      if (at >= 0) swapButtons[at] = b.buttons[at];
+      check(() => ok(a.outputs.length === 1 && b.outputs.length === 1 && at === 3 && normIds(JSON.stringify(swapped)) === normIds(JSON.stringify(b.body)), `B ${label}: 켠 답·끈 답 모두 카드 하나, 넷째 단추만 다르다(V22.9.177)`), `B together swap ${index}`);
     } else {
       check(() => eq(normIds(withoutInviteButtonV229176(a.raw)), b.json, `B ${label}: 그 단추만 떼면 끈 답과 글자까지 같다`), `B strip ${index}`);
     }

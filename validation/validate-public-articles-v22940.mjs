@@ -145,7 +145,9 @@ try {
     const internal = [...body.matchAll(/href="(\/[^"#]*)"/g)].map((m) => m[1]);
     ok(internal.length >= 2, `${path}: at least two internal links`);
     for (const href of internal) ok(publicPaths.includes(href) || WORKSHEET_LINKS.includes(href), `${path}: internal link ${href} is a public canonical page`);
-    for (const [, href] of body.matchAll(/href="(https?:[^"]+)"/g)) ok(EXTERNAL_ALLOWED.some((rule) => rule.test(new URL(href).hostname)), `${path}: external link ${href} is an allowed official source`);
+    // V22.9.177: /shared-living-cost-rules 머리 단추 묶음의 [단톡방에 초대하기] 는 우리 카카오톡 채널의 공식 챗봇 초대하기 링크다(출처 링크가 아니다 — 그 쪽의 그 주소 하나만).
+    const ownInvite = (href) => path === "/shared-living-cost-rules" && href === "https://pf.kakao.com/_WpNXX/chatbot/invite?referer=webliving";
+    for (const [, href] of body.matchAll(/href="(https?:[^"]+)"/g)) ok(ownInvite(href) || EXTERNAL_ALLOWED.some((rule) => rule.test(new URL(href).hostname)), `${path}: external link ${href} is an allowed official source`);
     const titlesH2 = [...html.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => decode(m[1]));
     ok(titlesH2.some((t) => t.includes("자주 하는 실수")), `${path}: has a common-mistakes section`);
     ok(!titlesH2.includes("말해가계부에서는") && !titlesH2.includes("다음에 읽을 글") && html.includes('<aside class="pubService"><b>말해가계부에서는</b>') && html.includes('<aside class="pubRelated"><b>함께 읽을 글</b>'), `${path}: ends with the service note and further reading as aside boxes (V22.9.74)`);

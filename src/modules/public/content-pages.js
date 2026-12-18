@@ -1,12 +1,12 @@
 // @build:imports-start
 import { nluOpsConfig } from "../runtime/ops-telemetry.js";
 import {
-  BUSINESS_FOOTER_INFO, POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146,
-  POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS, SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup,
-  adsHeadMarkup, adsHeaders, adsPolicyLinks, adsPolicyNetwork, adsPolicyText,
-  adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName, kakaoLoginButtonHtml,
-  policyDateLabel, publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl,
-  publicSiteFooter, publicSiteNav,
+  BUSINESS_FOOTER_INFO, KAKAO_CHATBOT_INVITE_LABEL_V229177, POLICY_NOTICE_DATE,
+  POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS,
+  SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adsHeadMarkup, adsHeaders, adsPolicyLinks,
+  adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName,
+  kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml, policyDateLabel, publicAdsenseHead,
+  publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav,
 } from "./site-config.js";
 import { kakaoSentenceCountV229145 } from "./kakao-sentences-v229145.js";
 import {
@@ -498,6 +498,15 @@ function publicOgImageMeta(origin) {
   return `<meta property="og:image" content="${escapeHtml(`${origin}${AB_OG_IMAGE_PATH}`)}"/><meta property="og:image:type" content="image/png"/><meta property="og:image:width" content="${AB_OG_IMAGE_WIDTH}"/><meta property="og:image:height" content="${AB_OG_IMAGE_HEIGHT}"/><meta property="og:image:alt" content="${escapeHtml(AB_OG_IMAGE_ALT)}"/><meta name="twitter:card" content="summary_large_image"/>`;
 }
 
+// V22.9.177: 머리 단추 묶음 끝에 [단톡방에 초대하기] 를 두는 쪽과 그 단추의 표식(referer — site-config.js 의 정해 둔 값). 단톡방에서 함께 쓰는 이야기가 중심인 쪽만이다.
+const PUBLIC_INVITE_PAGES_V229177 = Object.freeze({
+  home: "webhome",
+  "kakao-guide": "webguide",
+  "group-accountbook": "webgroup",
+  "group-settlement": "websettle",
+  "shared-living-cost-rules": "webliving",
+});
+
 function renderPublicContentPage(env = {}, url = null, key = "home") {
   const catalog = publicPageCatalog(env, url);
   const page = Object.hasOwn(catalog, key) ? catalog[key] : catalog.home;
@@ -521,6 +530,10 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   const type = page.type || "Article";
   const primary = page.primary || ["예제로 확인하기", "/demo"];
   const secondary = page.secondary || ["전체 사용 가이드", "/guides"];
+  // V22.9.177: 단톡방에서 쓰는 이야기가 중심인 다섯 쪽은 머리 단추 묶음 끝에 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크 — site-config.js)를 하나 더 둔다.
+  // 있는 단추 모양(pubBtn secondary)을 그대로 쓰고 새 CSS 는 없다(묶음은 줄을 바꿔 쌓이고 좁은 화면에서는 세로로 선다). 그 밖의 쪽은 예전 마크업 그대로다.
+  const inviteMark = Object.hasOwn(PUBLIC_INVITE_PAGES_V229177, key) ? PUBLIC_INVITE_PAGES_V229177[key] : "";
+  const tertiary = inviteMark ? [KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177(inviteMark)] : null;
   const chartHtml = living ? renderArticleDataChartV229139(key) : "";
   const chartCss = chartHtml ? ".pubDataChart{margin:20px 0 24px;padding:16px;border:1px solid #dce3ef;border-radius:16px;background:#fff}.pubChartSvg{display:block;width:100%;height:auto;max-height:220px}.pubDataChart figcaption{margin-top:8px;color:#526075;font-size:13.5px;line-height:1.6}" : "";
   // V22.9.147: 모임 정산 계산기(/group-settlement)는 계산기가 쪽의 본론이라 머리·목차 바로 아래에 둔다(page.toolFirst).
@@ -547,7 +560,7 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   // V22.9.104 A-4: 글에 기준 한 줄(basis, 세무 글 8편의 귀속연도·확인한 법령 시점)이 있으면 작성·수정일 줄 바로 아래에 같은 모양(pubMeta)으로
   // 단다. 머리(pubHero) 안이라 본문 분량·40자 창 검사에는 들어가지 않고, 새 CSS 가 없어 다른 화면의 바이트는 그대로다.
   const readingNext = living ? `<a href="/articles">생활비 가이드 글 전체 목록 보기 →</a>` : `<a href="/guides">다른 사용 가이드 찾아보기 →</a>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a></div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a>${tertiary ? `<a class="pubBtn secondary" href="${escapeHtml(tertiary[1])}">${escapeHtml(tertiary[0])}</a>` : ""}</div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
 }
 
 // V22.9.40 (B): 광고 게이트가 쓰는 화면 키는 정본 경로다. 정책·신원 페이지는 게이트의 허용 목록에 없다.

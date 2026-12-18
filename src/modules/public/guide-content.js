@@ -1,7 +1,8 @@
 // @build:imports-start
 import {
-  BUSINESS_FOOTER_INFO, KAKAO_GUIDE_COPY_REVISION_DATE, PUBLIC_COPY_REVISION_DATE,
-  REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173, adsPolicyText, publicSupportEmail,
+  BUSINESS_FOOTER_INFO, KAKAO_CHANNEL_CHAT_URL_V229177, KAKAO_GUIDE_COPY_REVISION_DATE,
+  PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173,
+  adsPolicyText, publicSupportEmail,
 } from "./site-config.js";
 import {
   kakaoSentenceCountV229145, kakaoSentenceSectionsV229145,
@@ -11,7 +12,8 @@ import { groupSettlementGuidePageV229147 } from "./group-settlement-v229147.js";
 // Public guides use synthetic examples, never household or account records.
 // V22.9.140: 카카오톡 채널(@말해가계부)의 1:1 채팅 주소. 채널 관리자센터의 ‘채널 URL’ 을 읽기만 해서 얻었다(2026-11-22, 공개 채널 화면 제목 = 말해가계부).
 // 처음 온 사람이 봇에게 바로 첫 기록을 보내게 첫 화면 둘째 단추와 /kakao-guide 첫 단추에 쓴다(V22.9.139 까지는 사이트 어디에도 봇으로 가는 링크가 없었다).
-const KAKAO_CHANNEL_CHAT_URL_V229140 = "https://pf.kakao.com/_WpNXX/chat";
+// V22.9.177: 그 주소 글자는 site-config.js 한 곳으로 옮겼다(KAKAO_CHANNEL_CHAT_URL_V229177 — 초대 링크와 같은 채널 주소에서 만든다, 값은 그대로다).
+// 이 파일은 그 값을 쪽을 만드는 함수 안에서만 읽는다: 모듈을 따로 불러오는 검사에서는 순환 가져오기 때문에 맨 위에서 읽으면 초기화 전일 수 있다.
 
 const SHARED_LIVING_PURCHASES = [
   { item: "관리비·공과금", amount: 150000, payer: "A", participants: "A,B,C" },
@@ -38,6 +40,12 @@ const SUBSCRIPTION_CASE = [
 // V22.9.174(사용자 2026-12-17 — 채널 소식 카드의 ‘이렇게 쓰세요’ 를 업데이트 소식에도): 묶음에 howto(‘이렇게 쓰세요’ 줄 1~5 — 없으면 키를 두지 않는다, 지금 쓰는 법)를 둘 수 있다. 화면은 바뀐 것 목록 뒤의
 // ‘이렇게 쓰세요’ 목록이고, RSS 는 설명 끝에 ‘이렇게 쓰세요:’ 와 그 줄들을 잇는다. 예시는 지어낸 값만 쓴다. 줄의 사실은 validate-v229174-updates-howto 가 실제 답·화면과 대조한다.
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-18", versions: ["V22.9.177"], title: "단톡방에 말해가계부를 초대하는 단추", items: [
+    "첫 화면과 ‘카카오톡 가계부 입력 방법’·‘단톡방 정산 방법’·‘모임 정산 계산기’·‘공동 생활비’ 안내 맨 위에 [단톡방에 초대하기] 단추를 두었습니다.",
+    "휴대폰 카카오톡에서 누르면 초대할 단톡방을 고르는 창이 열리도록 카카오의 챗봇 초대 화면으로 이어 두었습니다.",
+    "1:1 채팅의 ‘함께쓰기’ 안내와, 혼자 쓰는 가계부의 ‘정산’ 답에도 같은 단추를 두었습니다.",
+    "단톡방 안의 답과 기록하는 방법은 그대로 두었습니다.",
+  ] },
   { date: "2026-12-18", versions: ["V22.9.176"], title: "단톡방 정산 답의 새 단추와 빌린 돈 되묻기", items: [
     "단톡방에서 아직 한 사람만 쓰는 가계부의 ‘정산’ 답에 [나도 정산] 단추를 달았습니다.",
     "함께 쓴 분이 그 단추를 누르면 그 방 가계부에 들어와 둘이 나눈 정산을 바로 받게 했습니다.",
@@ -517,7 +525,7 @@ function publicGuidePages(env = {}) {
       { title: "처음이라면 이 글부터", paragraphs: ["앱을 쓰지 않아도 생활비를 계획하고 점검할 때 참고할 수 있는 글을 도담 네트워크 운영팀이 쓰고 있습니다. 글마다 작성일과 수정일, 참고한 공식 자료를 표시하며 숫자 예시는 설명을 위해 구성한 가정입니다. 가계부를 처음 쓴다면 기록 습관과 주기를 정하는 글부터 예산·분류, 고정비·구독, 공동 생활비, 월말 결산 순서로 읽어 보세요. 새로 올린 글은 전체 목록에서 볼 수 있습니다."], links: [["생활비 가이드 글 전체 목록 보기", "/articles"]] },
     // V22.9.87 T-21: 랜딩 순서(content-pages.js publicLandingHtml). ‘함께 쓴 돈…’ 절은 공동 가계부·정산 묶음으로, ‘기록 이후에 필요한 도구’의
     // 독립 서비스 문장은 ‘알아 둘 점’으로 옮겼다(문장 그대로). 첫 화면에서는 공개 정산 사례와 카카오톡 채널 1:1 채팅으로 바로 이동한다(웹 가계부는 머리의 ‘로그인’·‘가계부 시작하기’).
-    ], { type: "SoftwareApplication", htmlTitle: "카카오톡 가계부·단톡방 가계부 · 말해가계부", primary: ["가입 없이 생활비 정산하기", "/shared-living-cost-rules#inline-worksheet"], secondary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true }),
+    ], { type: "SoftwareApplication", htmlTitle: "카카오톡 가계부·단톡방 가계부 · 말해가계부", primary: ["가입 없이 생활비 정산하기", "/shared-living-cost-rules#inline-worksheet"], secondary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229177], updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true }),
     guides: page("기록에서 월말 점검까지, 사용 가이드", "처음 기록하기, 카카오 명령, 예산 계산, 공동 정산, 생활비 리포트와 파일 가져오기, 생활비 가이드 글을 목적별로 찾아보세요.", "필요한 순간에 찾아보는 안내", "지금 하려는 일에 맞는 글을 고르세요. 각 가이드는 말해가계부의 실제 동작과 직접 구성한 예시를 기준으로 설명합니다. 예제에는 실제 사용자의 거래나 이용 후기를 사용하지 않습니다.", [
       { title: "처음 사용하는 날", paragraphs: ["개인 채팅과 단톡방의 시작 방식부터 구분합니다. 이어서 기록 문장과 저장 결과를 맞춰 보고, 필요할 때 같은 가계부를 웹으로 이어 여세요."], links: [["첫 기록과 웹 이어 열기", "/how-it-works"], ["카카오 입력·수정·오류 대응", "/kakao-guide"], ["카카오톡 문장 사전: 보낸 문장과 실제 저장 결과", "/kakao-sentences"], ["예시 가계부 둘러보기", "/demo"], ["카카오톡 한 줄 기록 예시와 결과", "/demo#kakao-examples"]] },
       { title: "생활비를 점검하는 날", paragraphs: ["분류별 예산을 설정했다면 예산 밖 지출을 함께 확인하세요. 리포트에서는 이번 달 전체와 지난달 일부를 섞어 비교하지 않는 것이 중요합니다."], links: [["예산 적용 사용액 계산", "/budget-guide"], ["주간·월간 리포트 해석", "/report-guide"], ["가족·여행비 공동 정산", "/group-accountbook"], ["모임 정산 계산기: 여행·회식 사람별 몫과 송금 순서", "/group-settlement"]] },
@@ -568,10 +576,10 @@ function publicGuidePages(env = {}) {
       { title: "단톡방에서 호출할 때", paragraphs: ["단톡방에서는 봇을 선택하거나 멘션한 뒤 요청을 보냅니다. 같은 사람이 여러 방에서 사용해도 각 방의 연결 가계부가 기준입니다. 1:1에서 선택한 개인 가계부와 단톡방 가계부를 혼동하지 마세요.", "채팅 응답에 개인 계정의 웹 연결 코드를 요구하지 마세요. 개인 웹 연결은 1:1에서 ‘웹 가계부 열기’로 진행합니다."], links: [["방별 연결과 참여 방법", "/group-accountbook"]] },
       { title: "응답이 늦거나 저장 확인이 지연될 때", steps: ["같은 문장을 연속으로 보내지 않습니다.", "‘오늘 기록 보기’ 또는 웹 거래 목록에서 이미 저장되었는지 확인합니다.", "이미 있다면 다시 입력하지 않습니다. 없다면 오류 안내에 따라 다시 시도합니다.", "계속 실패하면 발생 시각과 오류 문구를 적어 문의합니다. 연결 코드와 거래 원문은 가립니다."], links: [["문의에 필요한 정보", "/contact"]] },
     // V22.9.143 E3: 문서 제목은 V22.9.140 의 찾는 말 ‘카카오톡 가계부 입력 방법’ 으로 시작하고 1:1 채팅과 단톡방을 함께 적는다(화면의 h1 은 그대로).
-    ], { htmlTitle: "카카오톡 가계부 입력 방법: 1:1 채팅과 단톡방 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], secondary: ["예제로 확인하기", "/demo"], updated: KAKAO_GUIDE_COPY_REVISION_DATE }),
+    ], { htmlTitle: "카카오톡 가계부 입력 방법: 1:1 채팅과 단톡방 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229177], secondary: ["예제로 확인하기", "/demo"], updated: KAKAO_GUIDE_COPY_REVISION_DATE }),
     // V22.9.145 B3(애드센스 마지막 신청 계획): 카카오톡 문장 사전. 절·표는 kakao-sentences-v229145.js 가 만들고, 표의 값은 실제 봇에 보낸 결과다
     // (validate-v229145-kakao-sentences 가 1:1·단톡방 두 길로 다시 보내 대조한다). 작성자 표기는 다른 안내와 같은 상호(사용자 2026-11-25 결정 4).
-    "kakao-sentences": page(`카카오톡 가계부 문장 사전: 보낸 문장 ${kakaoSentenceCountV229145()}개와 실제 저장 결과`, `말해가계부 카카오톡 봇에 보낸 문장 ${kakaoSentenceCountV229145()}개가 어떤 금액·날짜·분류·결제수단으로 저장되는지, 봇과 같은 코드로 1:1 채팅과 단톡방에 보내 확인한 결과를 갈래별 표로 정리했습니다.`, "실제 봇 결과 모음", "금액 쓰는 법, 날짜 말, 결제수단, 분류, 수입, 여러 건, 카드 승인 문자, 그리고 봇이 다시 묻는 문장까지 갈래별로 모았습니다. 보내려는 문장과 비슷한 줄을 찾아 저장될 값을 미리 확인하세요.", kakaoSentenceSectionsV229145(), { htmlTitle: "카카오톡 가계부 문장 사전: 보낸 문장과 저장 결과 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], secondary: ["카카오톡 가계부 입력 방법", "/kakao-guide"], updated: "2026-11-25" }),
+    "kakao-sentences": page(`카카오톡 가계부 문장 사전: 보낸 문장 ${kakaoSentenceCountV229145()}개와 실제 저장 결과`, `말해가계부 카카오톡 봇에 보낸 문장 ${kakaoSentenceCountV229145()}개가 어떤 금액·날짜·분류·결제수단으로 저장되는지, 봇과 같은 코드로 1:1 채팅과 단톡방에 보내 확인한 결과를 갈래별 표로 정리했습니다.`, "실제 봇 결과 모음", "금액 쓰는 법, 날짜 말, 결제수단, 분류, 수입, 여러 건, 카드 승인 문자, 그리고 봇이 다시 묻는 문장까지 갈래별로 모았습니다. 보내려는 문장과 비슷한 줄을 찾아 저장될 값을 미리 확인하세요.", kakaoSentenceSectionsV229145(), { htmlTitle: "카카오톡 가계부 문장 사전: 보낸 문장과 저장 결과 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229177], secondary: ["카카오톡 가계부 입력 방법", "/kakao-guide"], updated: "2026-11-25" }),
     "budget-guide": page("분류별 예산과 전체 지출을 정확히 비교하기", "식비·교통·의료 예제로 예산 400,000원, 적용 사용액 225,000원, 예산 밖 지출 30,000원이 계산되는 과정을 설명합니다.", "계산 근거가 있는 예산 안내", "말해가계부에서 분류별 예산을 정하면 그 분류들의 합계를 월 예산으로 사용합니다. 전체 지출을 무조건 예산으로 나누면 화면과 다른 결과가 나올 수 있습니다. 아래 예시로 기준부터 확인하세요.", [
       { title: "예시: 식비와 교통에만 예산을 정한 달", table: { caption: "직접 구성한 예시 예산과 지출, 단위 원", headers: ["분류", "예산", "기록한 지출", "예산 비교에 포함"], rows: [["식비", "300,000", "180,000", "포함"], ["교통", "100,000", "45,000", "포함"], ["의료", "설정하지 않음", "30,000", "예산 밖으로 구분"]] }, note: "실제 사용자의 지출이나 권장 생활비가 아닙니다. 계산 방식을 설명하기 위한 예시 데이터입니다." },
       { title: "계산 순서", steps: ["월 예산: 식비 300,000원 + 교통 100,000원 = 400,000원입니다.", "예산 적용 사용액: 식비 180,000원 + 교통 45,000원 = 225,000원입니다.", "사용률: 225,000 ÷ 400,000 × 100 = 56.25%이며 화면에서는 반올림한 56%로 표시합니다.", "남은 예산: 400,000원 − 225,000원 = 175,000원입니다.", "전체 지출: 225,000원 + 의료 30,000원 = 255,000원이며 예산 밖 지출은 30,000원입니다."], links: [["예산을 바꿔 직접 계산해 보기", "/demo"]] },
