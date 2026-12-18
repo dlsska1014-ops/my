@@ -33,6 +33,7 @@
   **미지원: QuickReplies, CommerceCard, Carousel — 의존 금지.**
   - SimpleText는 `extra.markdown=true` 지원. ListCard `listLayout=ranking` 지원.
   - 버튼: horizontal 최대 2개 / vertical 최대 5개.
+  - 카카오 일반 챗봇 스킬 응답 문서는 세로 3개까지로 적는다(2026-12-18 확인) — 1:1 카드에 단추를 더할 때는 앞 판 수를 넘기지 않고 따로 카드를 붙인다(V22.9.177).
   - 응답이 채팅창을 덮지 않게 짧게. 웹 랜딩 전에 챗봇 응답 자체로 핵심 정보 제공.
 - 멘션: `@sys.user.mention` 활성화 + SimpleText에서만 응답 멘션 동작.
   **보수 기준: SkillResponse 전체 최대 15명** (48장의 45명 해석은 사용하지 않음).
@@ -50,7 +51,7 @@
   - Event API 무료 요금제는 메일로 신청.
 - Webhook: entrance / leave / inviteMember 이벤트. 신청 시 botId + HTTPS URL + Header.
   초대 링크: `https://pf.kakao.com/{encoded_profile_id}/chatbot/invite?referer={referer}` — 입장 이벤트에서 inviter botUserKey + referer 수신 가능.
-  2026-12-18 휴대폰에서 이 링크로 방을 골라 챗봇이 초대되는 것을 확인했다. V22.9.177 부터 공개 웹 다섯 쪽·1:1 두 곳에 이 링크 단추를 둔다(주소는 site-config.js 한 곳, Webhook 을 신청하지 않아 referer 는 아직 받지 않는다).
+  2026-12-18 휴대폰에서 이 링크로 방을 골라 챗봇이 초대되는 것을 확인했다. V22.9.177 부터 공개 웹 다섯 쪽·1:1 두 곳(그 단추 하나만 단 카드)에 이 링크 단추를 둔다(주소는 site-config.js 한 곳, Webhook 을 신청하지 않아 referer 는 아직 받지 않는다).
 - 생성형 AI 콜백 URL: 5분 유효, 1회 호출.
 - 디버깅: `@{봇이름} .showmethebug` → chp로 시작하는 Footprint ID.
 

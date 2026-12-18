@@ -358,8 +358,9 @@ function kakaoBulkYesWordV229173({ flow = "", month = "", count = 0, names = [],
   return words.find((word) => !taken(word)) || words[words.length - 1];
 }
 
-// V22.9.177: 1:1 혼자 쓰는 가계부의 정산 답 뒤 카드의 글.
-const KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177 = "함께 쓴 돈을 나누려면 같이 쓰는 단톡방에서 기록해 보세요. 그 방에 말해가계부가 없으면 아래 단추로 초대할 수 있어요.";
+// V22.9.177: 1:1 에서 나누는 사람이 한 명뿐인 정산 답 뒤 카드의 글. 정산은 같은 가계부 기준이고(단톡방·1:1·웹 기록 모두), 받는 사람이 기록할 수 없는 구성원(조회 전용)일 수도 있어
+// ‘기록해 보세요’ 라고 시키지 않는다.
+const KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177 = "함께 쓴 돈은 같은 가계부에 기록하면 정산할 수 있어요. 같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.";
 const KAKAO_BULK_MANAGE_TEXT_V229173 = "정산 완료 표시와 지출자 한꺼번에 바꾸기는 가계부 소유자·관리자만 할 수 있어요.";
 const KAKAO_BULK_MARKS_FAILED_TEXT_V229173 = "어떤 기록이 정산 완료인지 확인하지 못해 아무것도 바꾸지 않았어요.\n잠시 뒤 다시 보내 주세요.";
 const kakaoBulkStaleReplyV229173 = (note, month = "") => {
@@ -379,8 +380,9 @@ async function kakaoSettlementReplyV229173(env, household, { month = "", canMana
   if (settlement.empty) return kakaoNextStepReply(settlement.text, payload);
   const buttons = kakaoBulkButtonsV229173([settlement.joinWord || (canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : ""), settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
   const invite = group && Number(settlement.people || 0) >= 2 && kakaoInviteButtonOnV229176(env);
-  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명뿐인 정산 답(settlement.directInvite)에는 글 뒤에 [단톡방에 초대하기] 카드를 하나 더한다. 함께 쓴 돈은 단톡방에서 기록해야
-  // 나눠진다. 지금 가계부가 이미 어느 방의 가계부인지는 여기서 모른다(새로 읽지 않는다) — 그래서 글은 ‘그 방에 말해가계부가 없으면’ 초대하라고만 적는다. 같은 운영 변수로 끈다.
+  // V22.9.177: 1:1 채팅의 정산 답 가운데 나누는 사람이 한 명이고 정산할 순지출이 남은 답(settlement.directInvite — 빈 달·모두 정산한 달·순지출이 0 이하인 달에는 없다)에는
+  // 글 뒤에 [단톡방에 초대하기] 카드를 하나 더한다. 이 가계부가 이미 어느 방의 가계부인지·이 사람이 기록할 수 있는지는 여기서 새로 읽지 않는다 — 글은 어느 쪽이든 맞게 적었다.
+  // 같은 운영 변수로 끈다. 정산 글 속에 서비스 주소가 있으면(예: 구성원 이름) 1:1 주소 변환(kakaoDirectLinkResponse)이 그 주소를 맨 끝 ‘바로 열기’ 카드로 옮겨, 이 카드는 그 앞에 선다.
   if (!group && settlement.directInvite && kakaoInviteButtonOnV229176(env)) {
     return kakaoTextWithLinkCardV229177(settlement.text, buttons, KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177, kakaoLinkButton(KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177("chatsettle")));
   }

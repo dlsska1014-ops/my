@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { kakaoGroupCompatibleResponse, kakaoText } from "../src/modules/kakao/response-builders.js";
 import { KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS } from "../src/modules/public/site-config.js";
-import { app, BASE, counter, fixture } from "./lib-audit-v22934.mjs";
+import { app, BASE, counter, fixture, withoutInviteLinkV229177 } from "./lib-audit-v22934.mjs";
 
 const t = counter("V22.9.88 Y-7 카카오 답 링크 버튼(글에 주소 없음·버튼으로 열기)");
 const URL_TEXT = /https?:\/\//i;
@@ -164,14 +164,19 @@ await fixture(async (fx) => {
     return body;
   }
   const opened = new Map(); // 링크 버튼 주소 → 그 답을 받은 사람(끝에서 그 사람으로 열어 본다)
-  // V22.9.177: 1:1 의 [단톡방에 초대하기] 는 카카오 공식 챗봇 초대하기 링크(우리 채널 — 누르면 초대할 단톡방을 고르는 창)를 연다. 우리 주소가 아닌 링크 버튼은 이것뿐이고
-  // 1:1 답에만 있다(‘함께쓰기’ 카드·나누는 사람이 한 명뿐인 정산 답 — 모양은 validate-v229177-invite-link 가 본다). 아래 열어 보기는 우리 주소만 한다.
-  const INVITE_LINK_V229177 = /^https:\/\/pf\.kakao\.com\/_WpNXX\/chatbot\/invite\?referer=(?:chattogether|chatsettle)$/;
-  const isInviteLink = (button) => button.label === "단톡방에 초대하기" && INVITE_LINK_V229177.test(String(button.webLinkUrl));
+  // V22.9.177: 1:1 ‘함께쓰기’ 답 뒤에는 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크 — 우리 주소가 아닌 단 하나의 링크 단추)가 따로 붙는다. 그 답에서만 그 카드를
+  // 정확한 꼴로 확인해 떼고(lib-audit withoutInviteLinkV229177) 아래를 본다. 다른 모든 답에는 그 주소가 없다. 카드당 단추·말풍선 수는 떼기 전의 답으로 본다(Codex 처음 검토 검사 P2-3).
+  const INVITE_LINK_ANSWERS_V229177 = new Map([["1:1 함께쓰기", "chattogether"]]);
   const inspect = (body, label, user = OWNER) => {
-    const invites = links(body).filter(isInviteLink);
-    t.ok(invites.every(() => label.startsWith("1:1 ")) && invites.length <= 1 && (label !== "1:1 함께쓰기" || invites.length === 1), `${label}: [단톡방에 초대하기] 는 1:1 답에만, 하나(‘함께쓰기’ 에는 있다 — V22.9.177)`);
-    body = invites.length ? { ...body, template: { ...body.template, outputs: (body.template?.outputs || []).map((output) => output.textCard ? { textCard: { ...output.textCard, buttons: (output.textCard.buttons || []).filter((button) => !isInviteLink(button)) } } : output) } } : body;
+    t.ok(cards(body).every((card) => (card.buttons || []).length <= 5) && (body.template?.outputs || []).length <= 3, `${label}: 카드당 버튼 5개·말풍선 3개 이하(떼기 전의 답)`);
+    const referer = INVITE_LINK_ANSWERS_V229177.get(label) || "";
+    const raw = JSON.stringify(body);
+    t.eq(raw.includes("chatbot/invite"), Boolean(referer), `${label}: [단톡방에 초대하기] 주소는 1:1 ‘함께쓰기’ 답에만(V22.9.177)`);
+    if (referer) {
+      let stripped = null;
+      try { stripped = JSON.parse(withoutInviteLinkV229177(raw, referer)); } catch (error) { t.ok(false, `${label}: [단톡방에 초대하기] 카드 꼴 — ${error.message}`); }
+      if (stripped) { t.ok(true, `${label}: [단톡방에 초대하기] 카드는 정해진 꼴(V22.9.177)`); body = stripped; }
+    }
     for (const button of links(body)) if (!opened.has(button.webLinkUrl)) opened.set(button.webLinkUrl, { user, label });
     t.ok(textsOf(body).every((text) => !URL_TEXT.test(text)), `${label}: 답 글에 주소가 없다`);
     t.ok(links(body).every((button) => String(button.webLinkUrl).startsWith(`${BASE}/`) && button.label.length >= 1 && button.label.length <= 14), `${label}: 링크 버튼은 우리 주소를 열고 이름은 1~14자`);

@@ -65993,6 +65993,8 @@ async function kakaoGroupCompatibleResponse(response, payload = {}, origin = "")
 // 버튼이 보내는 문장은 모두 아래 KAKAO_MANUAL_TRIGGERS 또는 기존 명령으로 다시 처리된다.
 const KAKAO_MANUAL_CARD_DESCRIPTION_MAX = 400;
 const KAKAO_MANUAL_BUTTON_LABEL_MAX = 14;
+// V22.9.177: 1:1 ‘함께쓰기’ 카드 뒤에 따로 붙는 [단톡방에 초대하기] 카드의 글(카드에 단추 하나 — 앞 카드의 단추 수는 앞 판 그대로 둔다).
+const KAKAO_MANUAL_INVITE_TEXT_V229177 = "같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.";
 
 // V22.9.72: 디자이너 피드백(2026-10-20) — ‘도움말 보기’ 워딩을 ‘도움말’로 맞춘다. 단톡방에서 ‘도움말’ 그대로는
 // OpenBuilder 기본 도움말 블록(고정 패턴)이 가로채므로 단톡방 버튼 이름은 ‘도움말 보기’(스킬이 ‘도움말’로 읽는다).
@@ -66046,9 +66048,6 @@ function kakaoManualButtons(items = [], { group = false, invite = false } = {}) 
       // mention·inviteMember·invite 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
       // V22.9.176: invite(‘다른 방에서도 쓰기’)는 부르는 곳이 켰을 때만(invite) 낸다 — 껐으면 1:1 처럼 대신할 단추를 쓴다.
       if (group && (item.plugin !== "invite" || invite)) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
-      // V22.9.177: 1:1 에서는 directInvite 가 있는 자리에 카카오 공식 ‘챗봇 초대하기 링크’ 를 여는 주소 단추를 둔다(1:1 에는 그룹 챗봇 기본 단추가 없다).
-      // 같은 운영 변수(invite — KAKAO_INVITE_BUTTON_DISABLED)로 끄고, 끄면 예전처럼 그 자리를 뺀다.
-      else if (!group && invite && item.directInvite) out.push({ label: KAKAO_CHATBOT_INVITE_LABEL_V229177, action: "webLink", webLinkUrl: kakaoChatbotInviteUrlV229177(item.directInvite) });
       else if (item.fallback) out.push(kakaoManualMessageButton(item.fallback.messageText, item.fallback.messageText));
       continue;
     }
@@ -66168,13 +66167,14 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
   },
   together: {
     title: "함께쓰기",
+    // V22.9.177: 1:1 에서는 이 카드 뒤에 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크, 표식 chattogether)를 따로 하나 붙인다(kakaoManualOutputs).
+    directInvite: "chattogether",
     description: [
       "같은 단톡방에서 기록하면",
       "모두 한 가계부를 함께 써요.",
     ].join("\n"),
     buttons: [
-      // V22.9.177: 1:1 에서는 이 자리(단톡방 전용 ‘친구 초대하기’ — 1:1 에서는 빠지던 자리)에 [단톡방에 초대하기] 주소 단추가 선다. ‘초대코드’ 단추는 그대로다.
-      { label: "친구 초대하기", plugin: "inviteMember", directInvite: "chattogether" },
+      { label: "친구 초대하기", plugin: "inviteMember" },
       { messageText: "이름설정" },
       { messageText: "단톡방연결" },
       // V22.9.176: 단톡방에서는 이 자리에 ‘다른 방에서도 쓰기’(챗봇을 다른 채팅방에 초대하는 카카오 기본 단추)를 둔다. 카드 단추는 다섯 개까지라 ‘초대코드’ 와 바꾼다 —
@@ -66218,6 +66218,11 @@ function kakaoManualOutputs(topic = "home", { group = false, statusLine = "", in
   if (page.more) {
     const more = kakaoManualCard(page.more, { group, invite });
     if (more.textCard.buttons.length) outputs.push(more);
+  }
+  // V22.9.177: 1:1 에는 그룹 챗봇 기본 단추(invite)가 없다. 대신 directInvite 가 있는 화면(‘함께쓰기’)은 카드 뒤에 [단톡방에 초대하기] 카드를 따로 하나 붙인다 —
+  // 앞 카드의 단추 수를 늘리지 않는다(카카오 일반 챗봇 문서는 세로 단추를 3개까지로 적는다 — 앞 카드는 앞 판의 단추 넷 그대로). 같은 운영 변수로 끈다(invite).
+  if (!group && invite && page.directInvite) {
+    outputs.push({ textCard: { description: KAKAO_MANUAL_INVITE_TEXT_V229177, buttons: [{ label: KAKAO_CHATBOT_INVITE_LABEL_V229177, action: "webLink", webLinkUrl: kakaoChatbotInviteUrlV229177(page.directInvite) }], buttonLayout: "vertical" } });
   }
   return outputs;
 }
@@ -82777,7 +82782,8 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134) text = build(8, false);
   for (let shown = 7; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 3; shown -= 1) text = build(shown, false);
   for (let shown = 3; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 1; shown -= 1) text = build(shown, false, true);
-  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명뿐이고 나눌 지출이 있는 답(어느 달이든)이면 directInvite — 부르는 곳이 글 뒤에 [단톡방에 초대하기] 카드를 단다. 글은 그대로다.
+  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명이고 정산할 순지출(연결한 환불을 뺀, 아직 정산하지 않은 지출)이 남은 답(어느 달이든)이면 directInvite —
+  // 부르는 곳이 글 뒤에 [단톡방에 초대하기] 카드를 단다. 글은 그대로다.
   return { ...state, text, directInvite: !group && count === 1 && model.totalExpense > 0 };
 }
 
@@ -83263,8 +83269,9 @@ function kakaoBulkYesWordV229173({ flow = "", month = "", count = 0, names = [],
   return words.find((word) => !taken(word)) || words[words.length - 1];
 }
 
-// V22.9.177: 1:1 혼자 쓰는 가계부의 정산 답 뒤 카드의 글.
-const KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177 = "함께 쓴 돈을 나누려면 같이 쓰는 단톡방에서 기록해 보세요. 그 방에 말해가계부가 없으면 아래 단추로 초대할 수 있어요.";
+// V22.9.177: 1:1 에서 나누는 사람이 한 명뿐인 정산 답 뒤 카드의 글. 정산은 같은 가계부 기준이고(단톡방·1:1·웹 기록 모두), 받는 사람이 기록할 수 없는 구성원(조회 전용)일 수도 있어
+// ‘기록해 보세요’ 라고 시키지 않는다.
+const KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177 = "함께 쓴 돈은 같은 가계부에 기록하면 정산할 수 있어요. 같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.";
 const KAKAO_BULK_MANAGE_TEXT_V229173 = "정산 완료 표시와 지출자 한꺼번에 바꾸기는 가계부 소유자·관리자만 할 수 있어요.";
 const KAKAO_BULK_MARKS_FAILED_TEXT_V229173 = "어떤 기록이 정산 완료인지 확인하지 못해 아무것도 바꾸지 않았어요.\n잠시 뒤 다시 보내 주세요.";
 const kakaoBulkStaleReplyV229173 = (note, month = "") => {
@@ -83284,8 +83291,9 @@ async function kakaoSettlementReplyV229173(env, household, { month = "", canMana
   if (settlement.empty) return kakaoNextStepReply(settlement.text, payload);
   const buttons = kakaoBulkButtonsV229173([settlement.joinWord || (canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : ""), settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
   const invite = group && Number(settlement.people || 0) >= 2 && kakaoInviteButtonOnV229176(env);
-  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명뿐인 정산 답(settlement.directInvite)에는 글 뒤에 [단톡방에 초대하기] 카드를 하나 더한다. 함께 쓴 돈은 단톡방에서 기록해야
-  // 나눠진다. 지금 가계부가 이미 어느 방의 가계부인지는 여기서 모른다(새로 읽지 않는다) — 그래서 글은 ‘그 방에 말해가계부가 없으면’ 초대하라고만 적는다. 같은 운영 변수로 끈다.
+  // V22.9.177: 1:1 채팅의 정산 답 가운데 나누는 사람이 한 명이고 정산할 순지출이 남은 답(settlement.directInvite — 빈 달·모두 정산한 달·순지출이 0 이하인 달에는 없다)에는
+  // 글 뒤에 [단톡방에 초대하기] 카드를 하나 더한다. 이 가계부가 이미 어느 방의 가계부인지·이 사람이 기록할 수 있는지는 여기서 새로 읽지 않는다 — 글은 어느 쪽이든 맞게 적었다.
+  // 같은 운영 변수로 끈다. 정산 글 속에 서비스 주소가 있으면(예: 구성원 이름) 1:1 주소 변환(kakaoDirectLinkResponse)이 그 주소를 맨 끝 ‘바로 열기’ 카드로 옮겨, 이 카드는 그 앞에 선다.
   if (!group && settlement.directInvite && kakaoInviteButtonOnV229176(env)) {
     return kakaoTextWithLinkCardV229177(settlement.text, buttons, KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177, kakaoLinkButton(KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177("chatsettle")));
   }
