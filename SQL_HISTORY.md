@@ -1,5 +1,7 @@
 ## V22.9.175 식별 링크 함수 둘(검토용, 운영자 승인 뒤 적용)
 
+- **운영 적용(2026-12-17 21:10:40 KST)**: 운영자 승인 뒤 서울 프로젝트의 SQL 편집기에서 적용 파일의 실행 금지 한 줄만 뺀 글을 실행했다(‘Success. No rows returned’). 맨 아래 확인 쿼리 = 한 행, functions 2, 나머지 여섯 칸 true. 운영 변수 `AB_IDENTITY_LINKS_LOOKUP=rpc` 는 같은 날 22:49:43 에 넣었다. 되돌리기 SQL 은 변수를 지운 뒤에만, 따로 승인받아 쓴다.
+
 새 검토용 SQL `migrations/V22_9_175_IDENTITY_LINKS_RPC_APPLY_REVIEW_ONLY.sql` 은 함수 둘만 새로 만든다(둘 다 SECURITY INVOKER·search_path 고정, 실행 권한은 service_role 만). 표·행·RLS·인덱스·다른 함수는 바꾸지 않고, 식별 링크를 저장하는 자리와 꼴(설정 표의 `user_identity_links` 한 줄, JSON)도 그대로다.
 - `public.accountbook_identity_links_lookup_v229175(p_keys text[], p_user_id text, p_prefix text)`(STABLE, 읽기만): 별칭들(50개까지)·한 사용자에게 이어진 별칭·로그인 이름 별칭(`local_web:`) 가운데 하나로 물으면 맞는 것만 `{"links": {별칭: 값}}` 으로 준다. 값이 JSON 객체가 아니면 오류다(빈 값으로 답하지 않는다).
 - `public.accountbook_identity_links_change_v229175(p_set jsonb, p_expected jsonb, p_lock_owner text)`(VOLATILE): 앱이 잡은 전역 식별 잠금이 아직 그 요청의 것이고 시한이 남았는지 보고(다 바꿀 때까지 그 잠금 줄을 잡아 둔다 — FOR SHARE), 설정 줄을 잠근 뒤(FOR UPDATE) 별칭마다 지금 사용자가 앱이 읽은 때와 같은지 본 다음 준 별칭만 바꾼다. 잠금을 잃었으면 `identity_links_lock_lost`, 하나라도 다르면 `identity_links_changed` 로 멈추고 아무것도 바꾸지 않는다(앱은 이번 잇기를 그만두고 다음 말이 새로 판단한다). 줄을 기다리는 시간은 2초까지다(`SET lock_timeout` — 넘으면 55P03 으로 멈추고 바꾼 것이 없다). 지우는 길은 없다. 답은 `{"changed": 바꾼 별칭 수}` 다.

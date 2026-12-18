@@ -55,13 +55,14 @@ function kakaoManualMessageButton(label, messageText) {
   return { label: String(label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: "message", messageText: String(messageText) };
 }
 
-function kakaoManualButtons(items = [], { group = false } = {}) {
+function kakaoManualButtons(items = [], { group = false, invite = false } = {}) {
   const out = [];
   for (const item of items) {
     if (!item) continue;
     if (item.plugin) {
-      // mention·inviteMember 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
-      if (group) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
+      // mention·inviteMember·invite 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
+      // V22.9.176: invite(‘다른 방에서도 쓰기’)는 부르는 곳이 켰을 때만(invite) 낸다 — 껐으면 1:1 처럼 대신할 단추를 쓴다.
+      if (group && (item.plugin !== "invite" || invite)) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
       else if (item.fallback) out.push(kakaoManualMessageButton(item.fallback.messageText, item.fallback.messageText));
       continue;
     }
@@ -189,7 +190,9 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
       { label: "친구 초대하기", plugin: "inviteMember" },
       { messageText: "이름설정" },
       { messageText: "단톡방연결" },
-      { messageText: "초대코드" },
+      // V22.9.176: 단톡방에서는 이 자리에 ‘다른 방에서도 쓰기’(챗봇을 다른 채팅방에 초대하는 카카오 기본 단추)를 둔다. 카드 단추는 다섯 개까지라 ‘초대코드’ 와 바꾼다 —
+      // ‘초대코드’ 라고 치는 길은 그대로다. 1:1 과, 이 단추를 끈 때(운영 변수 KAKAO_INVITE_BUTTON_DISABLED)는 예전처럼 ‘초대코드’ 다.
+      { label: "다른 방에서도 쓰기", plugin: "invite", fallback: { messageText: "초대코드" } },
       KAKAO_MANUAL_HOME,
     ],
   },
@@ -208,24 +211,25 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
     ],
   },
 });
-function kakaoManualCard(page, { group = false, prefix = "" } = {}) {
+function kakaoManualCard(page, { group = false, prefix = "", invite = false } = {}) {
   const body = !group && page.directDescription ? page.directDescription : page.description;
   const description = [prefix, body].filter(Boolean).join("\n\n").slice(0, KAKAO_MANUAL_CARD_DESCRIPTION_MAX);
   return {
     textCard: {
       title: page.title,
       description,
-      buttons: kakaoManualButtons(page.buttons, { group }),
+      buttons: kakaoManualButtons(page.buttons, { group, invite }),
       buttonLayout: "vertical",
     },
   };
 }
 
-function kakaoManualOutputs(topic = "home", { group = false, statusLine = "" } = {}) {
+// V22.9.176: invite — ‘다른 방에서도 쓰기’ 를 낼지(부르는 곳이 운영 변수를 보고 정한다. 주지 않으면 내지 않는다).
+function kakaoManualOutputs(topic = "home", { group = false, statusLine = "", invite = false } = {}) {
   const page = KAKAO_MANUAL_PAGES[topic] || KAKAO_MANUAL_PAGES.home;
-  const outputs = [kakaoManualCard(page, { group, prefix: topic === "home" ? statusLine : "" })];
+  const outputs = [kakaoManualCard(page, { group, invite, prefix: topic === "home" ? statusLine : "" })];
   if (page.more) {
-    const more = kakaoManualCard(page.more, { group });
+    const more = kakaoManualCard(page.more, { group, invite });
     if (more.textCard.buttons.length) outputs.push(more);
   }
   return outputs;

@@ -430,7 +430,8 @@ await scene("K-5 단톡방", async (fx) => {
   openRoom(fx);
   const first = await say(fx, "@말해가계부 정산", { room: ROOM });
   has(first.text, "79,000", "K-5 방의 정산 답");
-  eq(first.names, ["이번 달 정산 완료"], "K-5 방의 정산 답 단추");
+  // V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’(카카오 기본 단추)가 끝에 하나 더 붙는다.
+  eq(first.names, ["이번 달 정산 완료", "다른 방에서도 쓰기"], "K-5 방의 정산 답 단추");
   const pressed = async (name, options) => say(fx, `@말해가계부 ${name}`, { room: ROOM, ...options });
   const replies = [first, await pressed("이번 달 정산 완료")];
   has(replies[1].text, "미정산 8건 · 390,000원", "K-5 방에서 되묻는 글");
@@ -451,7 +452,7 @@ await scene("K-5 단톡방", async (fx) => {
   }
   const long = await pressed("정산");
   ok(long.bubbles.length === 2 && long.bubbles[0].length > 400 && long.bubbles[1].startsWith("돈을 다 주고받았나요?"), `K-5 긴 정산 답 뒤의 카드(${long.bubbles.map((bubble) => bubble.length)}: ${long.bubbles[1]})`);
-  eq(long.names, ["이번 달 정산 완료"], "K-5 뒤 카드의 단추");
+  eq(long.names, ["이번 달 정산 완료", "다른 방에서도 쓰기"], "K-5 뒤 카드의 단추(V22.9.176: 그 단추가 붙어도 카드 제목은 그대로)");
 });
 
 // ── K-6 ─────────────────────────────────────────────────────────────

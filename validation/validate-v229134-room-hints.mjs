@@ -491,7 +491,8 @@ await scene("1:1 채팅의 없는 번호", async (fx) => {
 // ── S-1. 정산 답 ─────────────────────────────────────────────────────────
 // V22.9.173: 방의 소유자·관리자가 부르면 ‘이번 달 정산 완료’ 단추가 붙는다. 400자를 넘는 답은 글 말풍선이 그대로이고 단추만 든 카드가 뒤따른다 — 정산 글은 첫 말풍선으로 본다.
 const settleBubble = (reply) => reply.bubbles[0] || "";
-const settleButtonAfter = (reply) => reply.bubbles.length === 2 && reply.bubbles[1] === "돈을 다 주고받았나요?" && reply.buttons.join("|") === "이번 달 정산 완료";
+// V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’ 가 끝에 하나 더 붙는다(카드 제목은 그대로).
+const settleButtonAfter = (reply) => reply.bubbles.length === 2 && reply.bubbles[1] === "돈을 다 주고받았나요?" && reply.buttons.join("|") === "이번 달 정산 완료|다른 방에서도 쓰기";
 await scene("2026-11-20 의 정산", async (fx) => {
   const room = key("room-settle"), A = key("a"), B = key("b"), C = key("c");
   await say(fx, "저녁 10만원", { user: A, room });
@@ -516,9 +517,11 @@ await scene("2026-11-20 의 정산", async (fx) => {
     `예) ${BOT} 내 이름 민지`,
     "",
     `※ ${NOTICE}`,
+    // V22.9.176: 둘 이상이 나누는 방의 정산 답 뒤에 ‘다른 방에서도 쓰기’ 단추 하나가 붙는다 — 글이 카드에 담기지 않는 길이면 제목만 있는 카드로 따로(글은 그대로).
+    "다른 모임 방에서도 쓸 수 있어요",
   ], "S-1 그날의 정산(세 사람·기본 이름): 나눈 방식 → 보낼 돈 → 사람마다 낸 돈과 결과 → 이름 안내 → 환급 안내"), "settle transcript");
   check(() => ok(!reply.text.includes("1인 기준") && !reply.text.includes("참여자:") && !reply.text.includes("총 지출:") && !reply.text.includes("송금 제안") && !/원 (?:받기|보내기)$/m.test(reply.text), "S-1 예전의 줄(총 지출·참여자·1인 기준·받기/보내기·송금 제안)은 없다"), "settle old words");
-  check(() => ok(reply.bubbles.length === 1 && reply.text.length <= 950 && !reply.text.includes(FOOTER), `S-1 말풍선 하나, 950자 안, 끝 한 줄 없음(${reply.text.length}자)`), "settle shape");
+  check(() => ok(reply.bubbles.length === 2 && reply.bubbles[0].length <= 950 && !reply.text.includes(FOOTER) && reply.bubbles[1] === "다른 모임 방에서도 쓸 수 있어요" && reply.buttons.join("|") === "다른 방에서도 쓰기", `S-1 글 말풍선 하나(950자 안, 끝 한 줄 없음 — ${reply.bubbles[0].length}자)와 ‘다른 방에서도 쓰기’ 카드`), "settle shape");
   // 이름을 정하면 그 이름으로 보이고, 기본 이름인 사람이 남아 있는 동안만 이름 안내가 붙는다.
   await say(fx, "내 이름 도윤", { user: C, room });
   const partly = await say(fx, "정산", { user: B, room });
@@ -554,7 +557,9 @@ await scene("정산의 여러 모양", async (fx) => {
   // 한 사람뿐인 방.
   await say(fx, "저녁 60000원", { user: people[0], room });
   const single = await say(fx, "정산", { user: people[0], room });
-  check(() => sameLines(single.lines.slice(0, 7), ["📊 2026-11 정산", "이번 달 쓴 돈은 60,000원이에요. 나눌 사람이 한 명뿐이에요.", "", "💸 서로 주고받을 돈이 없어요.", "", "🧾 한 사람씩 보면", "• 카카오사용자: 낸 돈 60,000원 → 주고받을 돈 없어요"], "S-1 한 사람뿐인 방: 나눌 사람이 없다고 말하고 한 사람 몫 줄은 없다"), "settle single");
+  // V22.9.176: 단톡방에서 혼자 쓰는 가계부의 이번 달 정산 — ‘나눌 사람이 한 명뿐이에요’·‘서로 주고받을 돈이 없어요’·‘한 사람씩 보면’ 대신 함께 쓴 사람이 누를 단추([나도 정산])를 알린다.
+  check(() => sameLines(single.lines.slice(0, 5), ["📊 2026-11 정산", "이번 달 쓴 돈은 60,000원이에요. 아직 혼자 쓰고 있어요.", "함께 쓴 분이 아래 ‘나도 정산’을 눌러 이 방 가계부에 들어오면, 이번 달 정산을 바로 나눠서 알려 드려요.", "달이 바뀐 뒤에는 ‘2026년 11월 정산’이라고 보내야 이 달을 계산해요.", ""], "S-1 한 사람뿐인 방: 아직 혼자 쓴다고 말하고 한 사람 몫 줄은 없다"), "settle single");
+  check(() => ok(single.buttons.join("|") === "나도 정산" && !single.text.includes("한 사람 몫") && !single.text.includes("서로 주고받을 돈이 없어요") && !single.text.includes("한 사람씩 보면"), `S-1 한 사람뿐인 방: 단추는 [나도 정산] 하나(${single.buttons.join("|")})`), "settle single button");
   // 나누어떨어지지 않는 금액(3명·100,000원): 한 사람 몫은 내림이고 나머지를 알린다.
   await say(fx, "택시 40000원", { user: people[1], room });
   await say(fx, "시작", { user: people[2], room });
@@ -677,7 +682,8 @@ await scene("정산의 이름 안내와 줄 수 줄이기", async (fx) => {
   // 한 사람뿐인 방: 기본 이름이어도 이름 안내를 붙이지 않는다(나눌 사람이 없다).
   await say(fx, "저녁 60000원", { user: people[0], room });
   const single = await say(fx, "정산", { user: people[0], room });
-  check(() => ok(single.lines.includes("이번 달 쓴 돈은 60,000원이에요. 나눌 사람이 한 명뿐이에요.") && !single.text.includes("이름을 정해 두면") && !single.text.includes("내 이름 민지"), "S-1 한 사람뿐인 가계부에는 이름 안내를 붙이지 않는다"), "fit single no hint");
+  // V22.9.176: 단톡방에서 혼자 쓰는 가계부의 이번 달 정산은 ‘나눌 사람이 한 명뿐이에요’ 대신 함께 쓴 사람이 누를 단추를 알린다(이름 안내는 여전히 없다).
+  check(() => ok(single.lines.includes("이번 달 쓴 돈은 60,000원이에요. 아직 혼자 쓰고 있어요.") && !single.text.includes("이름을 정해 두면") && !single.text.includes("내 이름 민지"), "S-1 한 사람뿐인 가계부에는 이름 안내를 붙이지 않는다"), "fit single no hint");
   // 열 사람: 낸 돈이 많은 여덟은 이름을 정하고, 보이지 않는 두 사람(외 2명)만 기본 이름 — 이름 안내는 보이는 이름으로만 정한다.
   for (const [index, person] of people.entries()) if (index >= 1) await say(fx, `간식 ${1000 * (11 - index)}원`, { user: person, room });
   for (const [index, person] of people.entries()) if (index < 8) await say(fx, `내 이름 이름${index}`, { user: person, room });

@@ -121,7 +121,8 @@ try {
   eq(record.buttons.at(-1).action, "mention", "기록 화면 맨 아래 기록하기는 멘션");
   eq(JSON.stringify((await skill("@말해가계부 리포트보기", MINA)).labels), JSON.stringify(["이번달요약", "오늘기록", "남은예산", "정산", "도움말 보기"]), "리포트보기 버튼");
   eq(JSON.stringify((await skill("@말해가계부 예산정하기", MINA)).labels), JSON.stringify(["예산설정", "남은예산", "정기지출", "도움말 보기"]), "예산정하기 버튼");
-  eq(JSON.stringify((await skill("@말해가계부 함께쓰기", MINA)).labels), JSON.stringify(["친구 초대하기", "이름설정", "단톡방연결", "초대코드", "도움말 보기"]), "함께쓰기 버튼");
+  // V22.9.176: 단톡방 ‘함께쓰기’ 카드의 넷째 단추는 ‘다른 방에서도 쓰기’(카카오 기본 단추)다 — ‘초대코드’ 는 1:1 카드와, 그 단추를 끈 때의 자리다.
+  eq(JSON.stringify((await skill("@말해가계부 함께쓰기", MINA)).labels), JSON.stringify(["친구 초대하기", "이름설정", "단톡방연결", "다른 방에서도 쓰기", "도움말 보기"]), "함께쓰기 버튼");
   eq(JSON.stringify((await skill("@말해가계부 웹관리하기", MINA)).labels), JSON.stringify(["웹가계부", "가계부만들기", "초대코드참여", "가계부전환", "도움말 보기"]), "웹관리하기 버튼");
   eq(JSON.stringify((await skill("@말해가계부 고치기", MINA)).labels), JSON.stringify(["오늘기록", "지출자 일괄 변경", "도움말 보기"]), "고치기 버튼(V22.9.173 지출자 일괄 변경)");
   for (const [label, expectedText] of [["웹가계부", "웹 가계부"], ["가계부만들기", "어떤 용도로 쓸 가계부인가요?"], ["초대코드참여", "초대코드를 입력해 주세요."], ["이름설정", "표시할 내 이름을 입력해 주세요."], ["예산설정", "소유자 또는 관리자만"], ["정산", "정산"]]) {

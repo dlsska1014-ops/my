@@ -44,7 +44,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import app, { buildSettlementModel } from "../src/index.js";
-import { BASE, ctx, failure, fixture, intercept, skill, withClock, withoutSettleButtonV229173, withoutSettledPartsV229173 } from "./lib-audit-v22934.mjs";
+import { BASE, ctx, failure, fixture, intercept, skill, withClock, withoutInviteButtonV229176, withoutSettleButtonV229173, withoutSettledPartsV229173 } from "./lib-audit-v22934.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MODULE_FILE = path.join(ROOT, "src/modules/features/treasurer-settlement-v229157.js");
@@ -283,6 +283,9 @@ const pinNorm = (text) => norm(text).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREA
 const settledPage = (text) => withoutSettledPartsV229173(text);
 const SETTLE_ASKS = new Set(["정산", "이번 달 정산", "11월 정산"]);
 const settleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(text, "이번 달 정산 완료") : undefined;
+// V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’ 단추 하나가 더 붙는다(글·DB 호출 수는 그대로). 방의 ‘정산’ 두 장면만 그 단추를 먼저 뗀 뒤(withoutInviteButtonV229176 —
+// 딱 하나여야 한다) 위와 같이 견준다. 1:1 답과 방의 요약·도움말·기록 답에 그 단추가 붙으면 앞 판의 값과 달라져 잡힌다. 어디에 붙는지는 validate-v229176-settle-join 이 본다.
+const roomSettleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(withoutInviteButtonV229176(text), "이번 달 정산 완료") : undefined;
 const sha16 = (text) => createHash("sha256").update(String(text)).digest("hex").slice(0, 16);
 const byteLen = (text) => Buffer.byteLength(String(text), "utf8");
 const pinOf = (r, strip = (text) => text) => { const body = pinNorm(strip(r.text)); return `${r.status}|${r.location}|${r.calls.length}|${byteLen(body)}|${sha16(body)}`; };
@@ -364,7 +367,7 @@ async function basePinRecords({ switchValue = null, parts = ["pages", "others", 
     setRow(fx, "kakao_selected_household_v2251:user-bin", "house-home");
     for (const u of PIN_ONE) out[`카카오 1:1 ${u}`] = pinOf(await traced(() => skillRaw(fx, u)), settleReply(u));
     out["카카오 방 연결"] = pinOf(await traced(() => skillRaw(fx, "단톡방 연결 HOME2265", { groupKey: PIN_ROOM })));
-    for (const u of PIN_GROUP) out[`카카오 방 ${u}`] = pinOf(await traced(() => skillRaw(fx, u, { groupKey: PIN_ROOM })), settleReply(u));
+    for (const u of PIN_GROUP) out[`카카오 방 ${u}`] = pinOf(await traced(() => skillRaw(fx, u, { groupKey: PIN_ROOM })), roomSettleReply(u));
   }));
   return out;
 }

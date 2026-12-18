@@ -47,8 +47,9 @@ import {
   kakaoImageNotSupportedText, kakaoPublicCommandReply, parseCreateHouseholdCommand,
 } from "./intent-nlu.js";
 import {
-  KAKAO_QR_MESSAGE_MAX_V229127, KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies,
-  kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply, kakaoNextStepReply,
+  KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176, KAKAO_QR_MESSAGE_MAX_V229127,
+  KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies, kakaoGroupCompatibleResponse,
+  kakaoGroupEmptyMentionReply, kakaoInviteButtonOnV229176, kakaoNextStepReply,
   kakaoRoomLedgerLinkOutputsV229129, kakaoTermsNoticeResponseV229118, kakaoText,
   kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
 } from "./response-builders.js";
@@ -124,10 +125,11 @@ import {
 } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
 import {
-  isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand, isInviteCommand,
-  isJoinCancelCommand, isLinkCommand, isRecentCommand, isSettlementCommand, isSummaryCommand,
-  isUndoCommand, kakaoSettlementMonthGuideTextV229164, parseGroupBindCommand, parseJoinCode,
-  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164,
+  KAKAO_SETTLEMENT_JOIN_WORD_V229176, isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand,
+  isInputExampleCommand, isInviteCommand, isJoinCancelCommand, isLinkCommand, isRecentCommand,
+  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementMonthGuideTextV229164,
+  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  parseKakaoSettlementMonthV229164,
 } from "./simple-commands.js";
 import {
   handleKakaoSettleBulkV229173, isKakaoBulkButtonWordV229173, isKakaoSettleBulkCommandV229173,
@@ -472,6 +474,15 @@ function normalizeKakaoButtonLabel(text = "") {
   return KAKAO_LEGACY_BUTTON_LABELS[base] || base;
 }
 
+// V22.9.176(Codex 처음 검토 P1-1): 혼자 쓰는 방의 정산 답 단추 [나도 정산](simple-commands.js KAKAO_SETTLEMENT_JOIN_WORD_V229176)은 단톡방에서 이름을 그대로 보낸다. 그 말은 정산으로
+// 읽지만(isSettlementCommand) 단계 흐름을 끊는 명령 목록(guided-flow-state.js isExplicitKakaoTopLevelCommandV2254)에는 없어, 이름 설정·가계부 만들기 도중에 누르면 그 단계의 값으로
+// 받았다(내 이름이 ‘나도 정산’ 으로 저장됐다). 단톡방에서 온 말이 정확히 그 단추 이름이면 라우터 입구에서 ‘정산’ 으로 읽는다 — 그 뒤의 판정(단계 흐름·열린 수정 창·분류 단계)이
+// 모두 ‘정산’ 과 같은 길을 간다. 흐름 밖에서 받는 답은 예전과 글자까지 같다(둘째 사람은 방 가계부에 들어오고 나눈 정산을 받는다 — ‘정산’ 을 보낸 것과 같다).
+// 1:1 채팅과 그 밖의 말(‘나도정산’·‘내 이름 나도 정산’)은 그대로다.
+function kakaoSettlementJoinTapV229176(utterance = "", payload = {}) {
+  return utterance === KAKAO_SETTLEMENT_JOIN_WORD_V229176 && getKakaoBotGroupKey(payload) ? "정산" : utterance;
+}
+
 // V22.9.76 카카오 감사 1: 수입 낱말과 쓰는 말이 함께 있으면 저장하지 않고 구분을 묻는다. 단톡방은 바로답장 버튼을
 // 버리므로 글로도 다시 보낼 문장을 알려 준다.
 // V22.9.76 감사 B-4: 열린 수정 세션이 날짜별 목록 보기 같은 조회·이동 명령을 ‘내용 변경’ 값으로 삼켰다(‘네’ 하면 메모가 바뀜).
@@ -677,7 +688,7 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
 // (본인 확인 번호·되묻기 앞 거절 셋(early)이면 그 뒤 판정은 하지 않는다 — 라우터가 바로 답한다).
 function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { tooLong } = {}) {
   const raw = String(rawText || "");
-  const utterance = normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim()));
+  const utterance = kakaoSettlementJoinTapV229176(normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim())), payload);
   // V22.9.168 T5: 저장 직전 안전망의 길이 상한(1,500자)보다 긴 말은 해석·본인 확인 번호·흐름보다 먼저 짧은 안내로 답한다(request-guards.js kakaoTooLongV229168 —
   // 예전에는 안전망이 판정하지 않아 그대로 저장됐다). 라우터가 바로 답한다 — DB 를 부르지 않는다.
   // V22.9.168 검토 R1-12·R1-13: 길이는 단추 이름 다듬기(앞 그림 글자 떼기) 전의 받은 글로 잰다(kakaoTooLongV229168 이 봇 부르기·명령 머리만 뗀다 — 예전에는 다듬은 뒤에 재
@@ -869,7 +880,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // "입력 예시"는 앞의 "입력"이 명령 접두어로 벗겨져 "예시"가 되므로, 멘션만 뺀 원문으로 먼저 판별한다.
   const manualTopic = routeFacts.manualTopic;
   // V22.9.115: 설명서를 부른 사람도 답 뒤에 이 방 가계부에 들인다(답은 예전처럼 바로).
-  if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey }); }
+  // V22.9.176: 단톡방의 ‘함께쓰기’ 카드에는 ‘다른 방에서도 쓰기’ 를 단다(운영 변수로 껐으면 예전 단추 — manual-guides.js).
+  if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey, invite: kakaoInviteButtonOnV229176(env) }); }
 
   // V22.9.126 FC-11: ‘수정 01번 내용 자동차보험’ 처럼 고치기 명령으로 읽히는 말은 값의 낱말(자동차보험·홈페이지·개인정보 …)로 공개 안내를 내지 않고 고치기로 보낸다.
   const bypassPublic = roomRestartCommand || !!separatePurchaseCommand || editLikeUtterance || isKakaoStartCommand(utterance) || isHelpCommand(utterance) || isCommandMenuCommand(utterance) ||
@@ -1663,7 +1675,10 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   }
   if (summaryRange) {
     const dateSummary = await kakaoDateSummaryParts(env, household, user, summaryRange, origin);
-    return dateSummary.empty ? kakaoNextStepReply(dateSummary.text, payload) : kakaoText(dateSummary.text);
+    if (dateSummary.empty) return kakaoNextStepReply(dateSummary.text, payload);
+    // V22.9.176: 단톡방에서 [상세 분석 보기] 가 함께 나가는 요약 답(지출을 적은 사람이 둘 이상)에는 그 아래 ‘다른 방에서도 쓰기’ 를 단다. 1:1 답과 끈 때는 예전 그대로다.
+    // Codex 처음 검토 P2-2: 주소 단추와 함께일 때만 다는 꼴로 싣는다 — 긴 요약의 글이 잘려 분석 주소가 빠진 답에는 달지 않는다(response-builders.js kakaoGroupPluginButtonsV229176).
+    return kakaoText(dateSummary.text, dateSummary.invite && botGroupKey && kakaoInviteButtonOnV229176(env) ? [{ ...KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176 }] : null);
   }
 
   if (!strongTransactionInput && isSummaryCommand(utterance)) {
