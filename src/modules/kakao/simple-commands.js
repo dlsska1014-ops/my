@@ -164,11 +164,16 @@ function kakaoBulkUndoWordV229173(kind = "", month = "") {
   return `${head} ${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
 }
 
+// V22.9.176: 혼자 쓰는 방의 정산 답에 다는 단추 이름. 단톡방 단추는 이름을 그대로 보내므로 이름 = 보낼 말이다. ‘나도 정산’ 은 예전부터 정산으로 읽는 말이라(isSettlementCommand)
+// 그 방의 다른 사람이 누르면 이 방 가계부에 들어오고 둘이 나눈 답을 받는다 — 해석을 넓히지 않는다. 이번 달 답에만 단다: 달을 넣은 ‘나도 11월 정산’ 은 정산으로 읽지 않는 말이다.
+const KAKAO_SETTLEMENT_JOIN_WORD_V229176 = "나도 정산";
+
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
 // V22.9.164 K7: month(‘YYYY-MM’)를 받으면 그 달로 계산한다(읽는 일은 이번 달과 같다 — 구성원·그 달 기록·나간 사람 이름). 없으면 이번 달.
 // V22.9.173: 정산 완료로 표시한 기록은 빼고 계산한다. 표시가 하나도 없는 달의 글은 예전과 같다. 표시를 못 읽으면 금액을 보이지 않는다(failed).
 // canSettle: 이 달을 정산 완료로 표시할 지출이 있다, hasSettled: 이미 표시한 지출이 있다(부르는 곳이 단추를 정한다). canManage: 표시할 수 있는 사람이 물었다.
-async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "", canManage = false } = {}) {
+// V22.9.176: group(단톡방에서 물었다)을 받고, 나누는 사람 수(people)와 혼자 쓰는 방의 이번 달 답에 다는 단추 이름(joinWord)을 함께 돌려준다 — 아래 KAKAO_SETTLEMENT_JOIN_WORD_V229176.
+async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "", canManage = false, group = false } = {}) {
   const month = /^\d{4}-\d{2}$/.test(String(askedMonth || "")) ? String(askedMonth) : currentMonthKst();
   const label = kakaoSettlementMonthLabelV229164(month);
   const thisMonth = label === "이번 달";
@@ -176,7 +181,8 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (!read.marks) return { empty: false, failed: true, month, text: `📊 ${month} 정산\n어떤 기록이 정산 완료인지 확인하지 못해 금액을 보이지 않아요.\n잠시 뒤 다시 보내 주세요.` };
   const { refund, split } = read;
   const model = read.model(split.open);
-  const state = { empty: false, month, canSettle: split.open.some((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0), hasSettled: split.done.length > 0 };
+  const count = Math.max(1, Math.round(Number(model.participantCount || 1)));
+  const state = { empty: false, month, people: count, canSettle: split.open.some((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0), hasSettled: split.done.length > 0 };
   const changedLines = split.changed.length ? [`정산한 뒤 금액이나 지출자가 바뀐 ${settledCountTextV229173(split.changed)}은 계산에 넣지 않았어요. 웹 거래 내역에서 확인해 주세요.`] : [];
   // V22.9.76 카카오 감사 14: 이 답장에는 환급 계산이 없다. 정산은 지출만 나누고 환급(돌려받은 돈)을 빼지 않으며, 환급 연결
   // 미리보기는 웹 정산 화면(소유자·관리자)에만 있다. 예전 문장은 여기서 환급을 미리 계산해 주는 것처럼 읽혔다.
@@ -196,7 +202,6 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
     return { ...state, empty: true, text: [`📊 ${month} 정산`, `가계부: ${household.name || "가계부"}`, "", ...emptyLines, "", ...refundLines].join("\n") };
   }
   // V22.9.134 S-1: 읽는 차례를 바꾼다 — 무엇을 어떻게 나눴는지 → 누가 누구에게 얼마(할 일) → 사람마다 낸 돈과 결과 → 이름 안내 → 환급 안내.
-  const count = Math.max(1, Math.round(Number(model.participantCount || 1)));
   const totalText = `${numberWithCommas(model.totalExpense)}원${model.refundTotal ? `(환불 ${numberWithCommas(model.refundTotal)}원 뺌)` : ""}`;
   // 연결한 환불이 지출보다 많은 달(환불 연결이 켜져 있을 때만)은 ‘함께 쓴 돈 -5,000원’ 이라고 하지 않고 남는 지출이 없다고 적는다. 얼마가 많은지는 그다음
   // 줄(kakaoRefundSurplusLine)이 말한다(독립 검토 — ‘-5,000원이에요’ 는 어색하고 다음 줄과 겹쳤다).
@@ -205,6 +210,20 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   // V22.9.173: 이미 정산한 기록을 뺀 달은 무엇을 나눴는지 바로 보이게 ‘아직 정산하지 않은 지출’ 이라고 적고, 뺀 건수·금액을 한 줄로 알린다.
   const partly = split.states.size > 0;
   const settledLines = [...(split.done.length ? [`정산 완료한 ${settledCountTextV229173(split.done)}은 빼고 계산했어요.`] : []), ...changedLines];
+  // V22.9.176: 단톡방에서 아직 혼자 쓰는 가계부의 이번 달 정산. 예전 답은 ‘나눌 사람이 한 명뿐이에요’·‘서로 주고받을 돈이 없어요’ 로 끝나 다음에 할 일이 없었다(방에 다른 사람이 있어도
+  // 그 사람이 한 번 불러야 이 방 가계부에 들어온다). 이제 함께 쓴 사람이 누를 단추를 알리고, 한 사람뿐인 ‘이렇게 보내면 돼요’·‘한 사람씩 보면’ 은 뺀다(머리 줄의 금액과 같은 말이다).
+  // 정산 완료로 뺀 건수·지출자 미지정 금액·환급 안내 줄은 그대로 둔다. 1:1 채팅·다른 달·연결한 환불이 지출보다 많거나 같은 달은 예전 글 그대로다.
+  if (group && thisMonth && count === 1 && model.totalExpense > 0) {
+    return { ...state, joinWord: KAKAO_SETTLEMENT_JOIN_WORD_V229176, text: [
+      `📊 ${month} 정산`,
+      `${when} ${partly ? "아직 정산하지 않은 지출은" : "쓴 돈은"} ${totalText}이에요. 아직 혼자 쓰고 있어요.`,
+      `함께 쓴 분이 아래 ‘${KAKAO_SETTLEMENT_JOIN_WORD_V229176}’을 누르면 바로 나눠서 알려 드려요.`,
+      ...settledLines,
+      ...unknownPaidLines,
+      "",
+      ...refundLines.map((line) => `※ ${line}`),
+    ].join("\n") };
+  }
   const headLine = model.totalExpense < 0 ? `${when} 함께 쓴 돈에서 연결한 환불 ${numberWithCommas(model.refundTotal || 0)}원을 빼면 남는 지출이 없어요(${numberWithCommas(count)}명).`
     : count > 1 ? `${when} ${partly ? "아직 정산하지 않은 지출" : "함께 쓴 돈"} ${totalText}을 ${numberWithCommas(count)}명이 똑같이 나눴어요.` : `${when} ${partly ? "아직 정산하지 않은 지출은" : "쓴 돈은"} ${totalText}이에요. 나눌 사람이 한 명뿐이에요.`;
   // 연결한 환불이 지출보다 많은 달의 둘째 줄: 주고받을 돈이 있을 때만 ‘아래대로 보내면 돼요’ 까지 적는다(독립 검토 — 한 사람뿐이면 바로 아래가 ‘주고받을 돈이 없어요’ 다).

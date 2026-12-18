@@ -3523,6 +3523,52 @@ function kakaoGuardNewV229168(text, rows, today) {
   return null;
 }
 
+// V22.9.176: 빌린 돈·남이 갚은(갚을) 돈 — 저장하지 않고 수입인지 지출인지 되묻는다(V22.9.168 판정까지 모두 받지 않은 말에만, 답은 예전 구분 되묻기 kakaoGuardTypeConflictReplyV229126 그대로).
+// 실제 쓰임에서 나온 꼴이다: 사람 사이에 빌리고 갚는 돈을 적은 말(‘<남>이 <남>한테 5만원 빌림’·‘<남>이 <남>한테 5만원 갚아야 해’·‘<남>이 갚음 50000’)과 ‘빌린 돈 50000’ 이 모두 말한 사람의
+// [기타지출] 지출로 저장됐다 — 쓴 돈이 아니라 들어온 돈이거나 아직 오가지 않은 돈이고, 방의 정산에도 그 사람이 낸 돈으로 들어간다.
+// 금액·날짜·구분을 새로 읽지 않는다 — 해석기가 지출로 읽은 기록의 글에서 아래 정확한 꼴만 보고 묻는다. DB 를 부르지 않는다. 카카오만이다(웹 빠른 입력은 저장 전에 구분이 화면에 보인다).
+//  빌린 돈:
+//   ① ‘빌린 돈·꾼 돈’ 바로 뒤가 금액 — ‘빌린 돈 50000’·‘민지한테 빌린 돈 5만원’·‘빌린돈 오만원’ (‘빌린 돈 이자 5000’·‘빌린 책 연체료 2000’ 은 아니다)
+//   ② ‘돈·현금(을) 빌림·빌렸…·꿨…’ — ‘돈 빌림 50000’·‘돈을 빌렸어 5만원’
+//      ①·② 는 그 말 바로 앞이 남 주어면 묻지 않는다(‘민지가 돈 빌림 50000’·‘민지가 빌린 돈 50000’ — 누구에게서인지 없는 말은 내가 빌려준 돈일 수 있어 예전처럼 지출).
+//   ③ ‘<사람>한테(서)·에게(서)·께’ 뒤에 돈·금액 말만 두고(둘까지) ‘빌림·빌렸…·꿨…’ — ‘민지한테 5만원 빌림’·‘엄마한테 돈 빌렸어 10만원’·‘민지가 엄마한테 5만원 빌림’
+//      (‘친구한테 카메라 빌림 10000’ 은 물건이라 아니다)
+//   빌린 돈의 세 꼴은 갚은 말이 함께 있으면 묻지 않는다(‘빌린 돈 갚음 50000’·‘빌린 돈 50000 갚음’ 은 내가 갚은 돈 — 지출이 맞다).
+//  남이 갚은·갚을 돈: ‘<남>이·가·께서’ 뒤에 사람 말(<남>이·가, <사람>한테·에게·께)·빌린 말(빌린·빌려 간·꿔 간)·돈·금액 말만 두고(넷까지) ‘갚음·갚았…·갚은·갚을·갚아야…·갚기로·갚아 줌(줬)’ —
+//   ‘민지가 갚음 50000’·‘민지가 5만원 갚기로 함’·‘동생이 갚을 돈 30000’·‘민지가 빌린 돈 갚음 50000’·‘민지가 준호한테 5만원 갚아야 해’. 주어가 나(내가·제가·우리가·저희가)이거나
+//   값·대금·대출·할부·이자·월세·세·비로 끝나는 말(‘카드값이 밀려서 갚음’)이면 아니고, 사이에 다른 말이 끼면(‘남편이 카드값 갚음’·‘돈이 생겨서 대출 갚음’) 보지 않는다.
+//  묻지 않는 것: 앞에 ‘지출·수입’ 을 붙인 말(글 전체·그 기록 줄 — 되묻기 단추가 보내는 말이 다시 막히지 않는다), 빌려준 말(‘민지 빌려줌 50000’·‘민지한테 5만원 빌려줬어’ — 위 꼴에 맞지 않는다.
+//  남이 갚았다는 말이 함께 있으면 묻는다: ‘빌려준 돈 민지가 갚음 50000’), 물건을 빌린 말
+//  (‘한복 빌림 20000’), ‘카드값·대출 갚음’, ‘내가 갚음 50000’·‘민지한테 5만원 갚음’(내가 갚은 돈), 해석기가 수입으로 읽은 기록.
+const KAKAO_GUARD_DEBT_AMOUNT_V229176 = String.raw`(?:\d[\d,.]*\s?(?:만|천|백)?\s?원?|[일이삼사오육칠팔구십백천만]+\s?원)`;
+const KAKAO_GUARD_DEBT_MONEY_V229176 = String.raw`(?:${KAKAO_GUARD_DEBT_AMOUNT_V229176}|돈|현금)(?:을|를)?`;
+const KAKAO_GUARD_DEBT_WHO_V229176 = String.raw`[가-힣]{1,8}(?:한테서?|에게서?|께)`;
+const KAKAO_GUARD_DEBT_OTHER_V229176 = String.raw`(?<![가-힣])(?!(?:내|제|우리|저희|네)가)(?![가-힣]*(?:값|대금|대출|할부|이자|월세|세|비)(?:이|가)(?![가-힣]))[가-힣]{1,8}(?:이|가|께서)`;
+// ①·②
+const KAKAO_GUARD_DEBT_IN_V229176 = new RegExp(String.raw`(?:^|\s)(?:(?:빌린|꾼)\s?돈(?:은|이)?\s?(?=\d|[일이삼사오육칠팔구십백천만]+\s?원)|(?:돈|현금)(?:을|를)?\s?(?:빌림|빌렸|꿨))`);
+// ③
+const KAKAO_GUARD_DEBT_FROM_V229176 = new RegExp(String.raw`(?:^|\s)${KAKAO_GUARD_DEBT_WHO_V229176}\s(?:${KAKAO_GUARD_DEBT_MONEY_V229176}\s){0,2}(?:빌림|빌렸|꿨)`);
+const KAKAO_GUARD_DEBT_BACK_V229176 = new RegExp(String.raw`${KAKAO_GUARD_DEBT_OTHER_V229176}\s(?:(?:${KAKAO_GUARD_DEBT_WHO_V229176}|${KAKAO_GUARD_DEBT_OTHER_V229176}|빌린|빌려\s?간|꿔\s?간|${KAKAO_GUARD_DEBT_MONEY_V229176})\s){0,4}갚(?:음|았|은|을|아야|기로|아\s?(?:줌|줬))`);
+const KAKAO_GUARD_DEBT_OTHER_END_V229176 = new RegExp(String.raw`${KAKAO_GUARD_DEBT_OTHER_V229176}$`);
+const KAKAO_GUARD_DEBT_REPAY_V229176 = /갚|상환|반납|돌려\s?(?:줌|줬|주|드)/;
+function kakaoGuardDebtMoneyV229176(text, rows) {
+  return rows.some((row) => {
+    if (row.type !== "expense") return false;
+    const t = kakaoGuardNormV229120(String(typeof row?.raw_text === "string" ? row.raw_text : rows.length === 1 ? text : ""));
+    if (!t || KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t)) return false;
+    if (KAKAO_GUARD_DEBT_BACK_V229176.test(t)) return true;
+    if (KAKAO_GUARD_DEBT_REPAY_V229176.test(t)) return false;
+    if (KAKAO_GUARD_DEBT_FROM_V229176.test(t)) return true;
+    const borrowed = KAKAO_GUARD_DEBT_IN_V229176.exec(t);
+    return !!borrowed && !KAKAO_GUARD_DEBT_OTHER_END_V229176.test(t.slice(0, borrowed.index).trimEnd());
+  });
+}
+function kakaoGuardNewV229176(text, rows) {
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  if (KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t) || !kakaoGuardDebtMoneyV229176(text, rows)) return null;
+  return { ...kakaoGuardTypeConflictReplyV229126(text, rows), kind: "debt_money" };
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -3590,9 +3636,10 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.166: 낱말 조각과 섞인 맨 금액 조각(kakaoGuardNewV229166)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.167: 점으로 쓴 날짜·앞 숫자 이름·결제수단 조각(kakaoGuardNewV229167)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.168 T3: 결제가 되지 않았다는 말·기록하지 말라는 말·예시·사려는 말·앞날의 쓸 예정(kakaoGuardNewV229168)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.176: 빌린 돈·남이 갚은(갚을) 돈(kakaoGuardNewV229176)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
     || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today) || kakaoGuardNewV229167(text, rows, today)
-    || kakaoGuardNewV229168(text, rows, today);
+    || kakaoGuardNewV229168(text, rows, today) || kakaoGuardNewV229176(text, rows);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.

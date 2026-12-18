@@ -53,7 +53,8 @@ const KNOWN_COMMAND = (text) => isKakaoBudgetSetupCommand(text) || isBudgetComma
   || isKakaoCreateFlowCommand(text) || isKakaoJoinFlowCommand(text) || isHouseholdSwitchCommand(text) || /^단톡방 연결$/.test(text)
   // V22.9.173: ‘고치기’ 의 [지출자 일괄 변경] 은 보내는 법을 알리는 답으로 이어진다.
   || isKakaoSettleBulkCommandV229173(text) || MAPPED_BUTTON_LABELS.has(text);
-const GROUP_PLUGINS = new Set(["mention", "inviteMember", "guide"]);
+// V22.9.176: invite(‘다른 방에서도 쓰기’ — 챗봇을 다른 채팅방에 초대)는 단톡방 ‘함께쓰기’ 카드에만 있다.
+const GROUP_PLUGINS = new Set(["mention", "inviteMember", "guide", "invite"]);
 
 const ENTRY = {
   home: "사용 설명서", record: "기록하는 법", budget: "예산 정하는 법", report: "리포트 보는 법",
@@ -100,6 +101,7 @@ try {
             ok(group && b.label === "웹가계부" && b.webLinkUrl === "https://malhaebook.com/my", `${where} ${topic}: ${b.label} 링크 버튼은 단톡방 ‘웹가계부’ 만 (${b.webLinkUrl})`);
           } else {
             ok(group && GROUP_PLUGINS.has(b.action), `${where} ${topic}: ${b.label} 플러그인은 단톡방에서만 (${b.action})`);
+            if (b.action === "invite") ok(topic === "together" && b.label === "다른 방에서도 쓰기" && Object.keys(b).length === 2, `${where} ${topic}: 다른 방에 초대하는 단추는 ‘함께쓰기’ 카드에만, 이름·action 만 가진다`);
           }
         }
       }

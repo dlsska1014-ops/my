@@ -294,6 +294,23 @@ export function withoutSettleButtonV229173(json, word) {
   if (removed !== 1) throw new Error(`‘${word}’ 단추가 ${removed}개다(하나여야 한다)`);
   return JSON.stringify(data);
 }
+// V22.9.176: 단톡방 답에 더한 것은 ‘다른 방에서도 쓰기’ 단추(카카오 그룹 챗봇의 기본 단추 — action "invite") 하나다. 그 단추(이름·action 이 그것이고 다른 키가 없으며 딱 하나여야
+// 한다)를 떼어 앞 판의 답 모양으로 되돌린 JSON 글. 그 단추만 있던 카드는 글 말풍선으로 되돌리고(제목 없는 카드), 긴 답 뒤에 그 단추만 따로 붙은 카드(제목만 있는 카드)는 없앤다.
+// 이 단추가 붙어야 하는 답(둘 이상이 나누는 방의 정산 답 등)에만 쓴다 — 단추가 없거나 둘 이상이면 던진다.
+export function withoutInviteButtonV229176(json) {
+  const data = JSON.parse(json), template = data?.template || {};
+  const invite = (button) => button?.action === "invite" && button?.label === "다른 방에서도 쓰기" && Object.keys(button).length === 2;
+  if (JSON.stringify(template.quickReplies || []).includes('"invite"')) throw new Error("‘다른 방에서도 쓰기’ 가 바로가기에 남아 있다(단톡방 카드 단추여야 한다)");
+  let removed = 0;
+  template.outputs = (template.outputs || []).flatMap((output) => {
+    if (!output.textCard?.buttons?.some(invite)) return [output];
+    const buttons = output.textCard.buttons.filter((button) => !invite(button) || !(removed += 1));
+    if (buttons.length) return [{ textCard: { ...output.textCard, buttons } }];
+    return output.textCard.description ? [{ simpleText: { text: output.textCard.description } }] : [];
+  });
+  if (removed !== 1) throw new Error(`‘다른 방에서도 쓰기’ 단추가 ${removed}개다(하나여야 한다)`);
+  return JSON.stringify(data);
+}
 // 요약 카드 한 칸의 값(‘지출’·‘돌아온 돈’·‘수입’·‘앞으로 나갈 돈’): 금액은 ‘650,000원’, 못 읽은 값은 ‘확인 불가’, 그 칸이 없으면 "".
 export function homeSummaryCell(html, label) {
   const match = homeSummaryOf(html).match(new RegExp(`<div><dt>${label}</dt><dd>([\\s\\S]*?)</dd></div>`));

@@ -1242,8 +1242,11 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
     : refundApplied.surplus > 0 ? [`연결한 환불 ${numberWithCommas(refundApplied.surplus)}원은 이 기간 지출보다 많아 수입으로 남겼어요.`] : [];
   const expenseNotes = [wholeThisMonth && aheadExpense ? `오늘 뒤 날짜 ${numberWithCommas(aheadExpense)}원 포함` : "", refundNote && !refund.failed ? refundNote : ""].filter(Boolean);
   const cta = await maybeKakaoCta(env, user.id, household.id, origin, "analysis", `${origin}/my/analysis?household_id=${encodeURIComponent(household.id)}&month=${encodeURIComponent(range.month)}`);
-  if (weekCard) return { empty: false, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, priorComplete: priorComplete && !(refund.enabled && refund.available), refundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
-  return { empty: false, text: [
+  // V22.9.176: [상세 분석 보기] 가 함께 나가는 답이고(같은 사람·같은 가계부에 하루 한 번쯤 — maybeKakaoCta 의 간격) 이 기간에 지출을 적은 사람이 둘 이상이면, 단톡방 답에
+  // ‘다른 방에서도 쓰기’ 를 달 수 있다고 알린다(invite). 단톡방인지·운영 변수로 껐는지는 부르는 곳(skill-handler.js)이 본다. 새로 읽거나 쓰는 것은 없다.
+  const invite = !!cta && [...byUser.keys()].filter(Boolean).length >= 2;
+  if (weekCard) return { empty: false, invite, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, priorComplete: priorComplete && !(refund.enabled && refund.available), refundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
+  return { empty: false, invite, text: [
     `📊 ${range.label} 요약`,
     `가계부: ${household.name || "가계부"}`,
     "",

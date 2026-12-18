@@ -1,0 +1,573 @@
+// V22.9.176 검사 — 단톡방의 혼자 쓰는 가계부 정산 답([나도 정산]) · ‘다른 방에서도 쓰기’ 단추(카카오 그룹 챗봇 기본 단추 invite)와 끄는 운영 변수 ·
+// 빌린 돈·남이 갚은(갚을) 돈 되묻기(카카오만) · 문서. 금액·날짜 읽기는 넓히지 않았다(해석기는 그대로 — 저장 직전 안전망에 정확한 꼴 하나를 더했을 뿐이다).
+// DB 구조·SQL·새 설정 줄은 없고, 모든 길의 DB 호출 수는 그대로다(아래 ‘끄고 켠 두 번’ 이 걸음마다 호출 수를 견준다).
+//  A. 혼자 쓰는 방의 이번 달 정산: 글(‘아직 혼자 쓰고 있어요’ + 누를 단추 안내)과 단추 [나도 정산] 하나 — ‘정산’·‘이번 달 정산’·‘12월 정산’·‘나도 정산’ 모두 같은 답.
+//     다른 달·1:1 채팅·모두 정산 완료한 달·지출이 없는 달은 예전 글 그대로. 일부만 정산한 달은 ‘아직 정산하지 않은 지출은’ + 뺀 건수 줄 + [이번 달 미정산 내역].
+//     둘째 사람이 [나도 정산] 을 누르면 그 방 가계부에 들어오고 곧바로 둘이 나눈 정산이 나온다(‘정산’ 으로 들어온 것과 답·호출 수가 같다).
+//  B. ‘다른 방에서도 쓰기’: 둘 이상이 나누는 방의 정산 답(소유자 = [… 정산 완료] 뒤, 구성원 = 그 단추 하나) · 모두 정산 완료한 달의 답 ·
+//     [상세 분석 보기] 가 함께 나가고 그 기간에 지출을 적은 사람이 둘 이상인 요약 답(이번 달·지난주) · 단톡방 ‘함께쓰기’ 카드(‘초대코드’ 자리).
+//     단추는 이름과 action 만 가진다. 글이 카드에 담기면 한 카드에, 넘으면 글 뒤 카드에(다른 단추가 있으면 그 카드 제목 그대로, 이 단추뿐이면 새 제목).
+//     그 단추만 떼면(withoutInviteButtonV229176) 운영 변수로 끈 답과 글자까지 같다 — 글은 한 글자도 바뀌지 않는다. 1:1 답에는 어디에도 없다.
+//     운영 변수 KAKAO_INVITE_BUTTON_DISABLED: 1·true·on·yes(대소문자·앞뒤 공백 무시)면 꺼지고 그 밖의 값·없음은 켜짐. 끄면 ‘함께쓰기’ 카드는 예전 단추.
+//  C. 되묻기: 지어낸 문장 표(묻는 꼴 · 예전부터 묻던 꼴 · 묻지 않는 꼴 · 앞에 구분을 붙인 꼴)와 1:1·단톡방의 실제 답(저장 0건·단추가 보내는 말은 그 구분으로 저장·
+//     여러 건은 한 건씩 보내 달라는 답) · 판정이 긴 글에서도 곧 끝난다 · 웹 쪽 코드는 이 판정을 부르지 않는다.
+//  D. 문서: 운영 변수 문서 두 자리 · 카카오 문서의 오픈채팅 줄(가이드의 ‘미지원’ 뒤에 나온 보도자료를 적고, 우리 챗봇이 대상인지는 확인 전이라고 적는다).
+// 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 장면마다 시계(앱의 ‘오늘’ 과 Date.now())를 그날 정오(KST)에 맞춘다 — 검사를 돌리는 날이 언제든 같다. 판 이름 글자는 적지 않는다.
+// 실행: node validation/validate-v229176-settle-join.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { app, BASE, fixture, intercept, putSetting, ROOM_MENTION_FOOTER, withClock, withoutInviteButtonV229176 } from "./lib-audit-v22934.mjs";
+
+const GUARDS = await import(new URL("../src/modules/kakao/request-guards.js", import.meta.url).href);
+const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
+const BUILDERS = await import(new URL("../src/modules/kakao/response-builders.js", import.meta.url).href);
+
+const MODE = process.env.AB_QA_CATEGORIES_ABSENT === "1" ? "분류 표 없음" : "분류 표 있음";
+const TITLE = "V22.9.176 혼자 쓰는 방의 정산 답";
+const SECRET = "validate-v229176-settle-join-secret";
+const BIN = "kakao_login:2265"; // 픽스처 user-bin(house-home 소유자)
+const WIFI = "kakao_login:2266"; // 픽스처 user-wifi(house-home 구성원)
+const hex = (label) => crypto.createHash("sha256").update(`v229176-settle-join-${label}`).digest("hex") + "ab";
+// 셈: ok·eq 한 번이 검사 하나다. 떨어져도 멈추지 않고 모아 두었다가 끝에 한꺼번에 보인다. check 는 그 안에서 난 예외(없는 값 읽기 등)도 실패 하나로 센다.
+let checks = 0;
+const failures = [];
+const oneLine = (value) => String(value).replace(/\n/g, "⏎");
+const ok = (condition, message) => { checks += 1; if (!condition) failures.push(oneLine(`[${MODE}] ${message}`)); };
+const eq = (actual, expected, message) => ok(actual === expected, `${message} — 실제 ${JSON.stringify(actual)?.slice(0, 500)} / 바람 ${JSON.stringify(expected)?.slice(0, 500)}`);
+const check = (fn, label) => { try { fn(); } catch (error) { checks += 1; failures.push(oneLine(`[${MODE}] ${label}: 예외 ${String(error?.message || error).slice(0, 400)}`)); } };
+
+const NOTICE = "환급(돌려받은 돈)은 이 정산에서 빼지 않아요. 환급 미리보기는 웹 정산 화면에서 볼 수 있고, 일반 정산 금액과 완료 이력에는 반영하지 않습니다.";
+const JOIN = { label: "나도 정산", action: "message", messageText: "나도 정산" };
+const INVITE = { label: "다른 방에서도 쓰기", action: "invite" };
+const INVITE_TITLE = "다른 모임 방에서도 쓸 수 있어요";
+const SETTLE_DONE = { label: "이번 달 정산 완료", action: "message", messageText: "이번 달 정산 완료" };
+const UNSETTLED = { label: "이번 달 미정산 내역", action: "message", messageText: "이번 달 미정산 내역" };
+const soloText = (month, amountLine, extra = []) => [`📊 ${month} 정산`, `${amountLine} 아직 혼자 쓰고 있어요.`, "함께 쓴 분이 아래 ‘나도 정산’을 누르면 바로 나눠서 알려 드려요.", ...extra, "", `※ ${NOTICE}`].join("\n");
+const ASK_HEAD = "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.";
+const askText = (text) => `${ASK_HEAD}\n쓴 돈이면 ‘지출 ${text}’, 들어온 돈이면 ‘수입 ${text}’처럼 앞에 구분을 붙여 다시 보내 주세요.`;
+const ONE_BY_ONE = "기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.";
+
+const KEEP_GLOBALS = new Set(["__AB_QA_FIXED_NOW_MS", "__AB_CATEGORY_TABLE_ABSENT_UNTIL"]);
+function resetIsolateState() {
+  for (const name of Object.keys(globalThis)) {
+    if (!name.startsWith("__AB_") || KEEP_GLOBALS.has(name)) continue;
+    const value = globalThis[name];
+    if (value instanceof Map || value instanceof Set) value.clear();
+    else if (Array.isArray(value)) value.length = 0;
+  }
+}
+const clearGuards = () => { for (const name of ["__AB_SKILL_RATE_BUCKETS", "__AB_TRAFFIC_BUCKETS", "__AB_KAKAO_REPEAT_GUARD", "__AB_KAKAO_INFLIGHT"]) globalThis[name]?.clear?.(); };
+const payloadFor = (utterance, { user, room = "" }) => {
+  const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance, lang: "ko", user: { id: user, type: "botUserKey", properties: { botUserKey: user } } };
+  if (room) userRequest.chat = { id: room, type: "botGroupKey", properties: { botGroupKey: room } };
+  return { bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] };
+};
+// 가계부 번호(주소 속 household_id)는 픽스처가 그때그때 만든다 — 두 번 돌린 답을 견줄 때는 가린다.
+const quickInvites = []; // 그 단추가 바로가기(quickReplies)에 실려 나간 답(있으면 안 된다 — 카드 단추로만 나간다)
+const normIds = (text) => String(text).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>");
+// 스킬 요청 한 번(단톡방이면 앞에 봇 부르기). calls = 답 뒤의 일(waitUntil)까지 센 DB 호출 수, txWrites = 기록 표 쓰기.
+async function say(fx, utterance, { user = BIN, room = "" } = {}) {
+  clearGuards();
+  wait(1 / 3);
+  const jobs = [];
+  let calls = 0, txWrites = 0;
+  const restore = intercept(async ({ url, method }) => {
+    if (url.pathname.startsWith("/rest/v1/")) calls += 1;
+    if (method !== "GET" && url.pathname === "/rest/v1/transactions") txWrites += 1;
+    return null;
+  });
+  let raw = "";
+  try {
+    const response = await app.fetch(new Request(`${BASE}/skill`, {
+      method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET },
+      body: JSON.stringify(payloadFor(room ? `@말해가계부 ${utterance}` : utterance, { user, room })),
+    }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
+    raw = await response.text();
+    for (let round = 0; round < 6 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
+  } finally { restore(); }
+  let body = null;
+  try { body = JSON.parse(raw); } catch (_) {}
+  const outputs = body?.template?.outputs || [];
+  const quick = body?.template?.quickReplies || [];
+  const buttons = outputs.flatMap((o) => o?.textCard?.buttons || []);
+  if (quick.some((q) => q?.action === "invite" || q?.label === "다른 방에서도 쓰기")) quickInvites.push(`${room ? "단톡방" : "1:1"} ‘${utterance}’`);
+  const texts = outputs.map((o) => o?.simpleText?.text ?? o?.textCard?.description ?? "");
+  return {
+    raw, json: normIds(raw), body, outputs, quick, buttons, texts, text: texts.join("\n"), calls, txWrites,
+    labels: buttons.map((b) => b.label),
+    invites: [...buttons, ...quick].filter((b) => b?.action === "invite"),
+    anyInvite: /"invite"|다른 방에서도 쓰기/.test(raw),
+  };
+}
+const userByKey = (fx, key) => fx.db.users.find((row) => row.kakao_user_key === key);
+const householdOf = (fx, key) => { const u = userByKey(fx, key); return u ? fx.db.household_members.find((r) => String(r.user_id) === String(u.id))?.household_id || "" : ""; };
+const membersOf = (fx, hid) => new Set(fx.db.household_members.filter((r) => r.household_id === hid).map((r) => String(r.user_id))).size;
+let txSeq = 0;
+const addTx = (fx, { hid, user, date, amount, category = "외식", memo = "지어낸 기록", type = "expense" }) => {
+  txSeq += 1;
+  fx.db.transactions.push({ id: `tx-v176-${String(txSeq).padStart(5, "0")}`, household_id: hid, user_id: user, transaction_date: date, type, amount, category, memo, payment_method: "", source: "web", raw_text: memo, created_at: `${date}T01:00:00.000Z` });
+};
+// 장면의 시계: 앱의 ‘오늘’(withClock)과 Date.now()·인자 없는 new Date() 를 그날 한국 시각 정오에서 시작해 wait 로 앞으로만 보낸다. 장면이 끝나면 실제 시각으로 돌아온다.
+// [상세 분석 보기] 의 간격(같은 사람·같은 가계부에 24시간)과 기록·정산 표시가 적힌 때가 Date.now() 로 재어지므로, 검사를 돌리는 날과 상관없이 앞뒤가 같아야 한다.
+const RealDate = globalThis.Date;
+let ahead = 0;
+class SceneDate extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [SceneDate.now()])); }
+  static now() { return RealDate.now() + ahead; }
+}
+const wait = (minutes) => { ahead += minutes * 60000; globalThis.__AB_QA_FIXED_NOW_MS += minutes * 60000; };
+const NEXT_DAY = 25 * 60; // [상세 분석 보기] 가 다시 나갈 만큼(하루 넘게)
+const scene = (task, { today = "2026-12-09", env = {} } = {}) => withClock(today, async () => {
+  ahead = RealDate.parse(`${today}T12:00:00+09:00`) - RealDate.now();
+  globalThis.Date = SceneDate;
+  try {
+    return await fixture(async (fx) => {
+      resetIsolateState();
+      fx.env.KAKAO_SKILL_SECRET = SECRET;
+      Object.assign(fx.env, env);
+      putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+      putSetting(fx, "kakao_selected_household_v2251:user-wifi", "house-home");
+      try { return await task(fx); } finally { resetIsolateState(); }
+    });
+  } finally { globalThis.Date = RealDate; ahead = 0; }
+});
+const card = (reply, index = 0) => reply.outputs[index]?.textCard || null;
+const sameJson = (actual, expected, message) => eq(JSON.stringify(actual), JSON.stringify(expected), message);
+
+// ── A. 혼자 쓰는 방의 이번 달 정산 ──────────────────────────────────────────────────────────────────────────
+await scene(async (fx) => {
+  const room = hex("room-a"), A = hex("a-a"), B = hex("a-b");
+  await say(fx, "점심 12000", { user: A, room });
+  const hid = householdOf(fx, A);
+  const solo = await say(fx, "정산", { user: A, room });
+  const expected = [{ textCard: { description: soloText("2026-12", "이번 달 쓴 돈은 12,000원이에요."), buttons: [JOIN], buttonLayout: "vertical" } }];
+  check(() => sameJson(solo.outputs, expected, "A 혼자 쓰는 방의 이번 달 정산: 카드 하나 — 새 글과 [나도 정산] 단추 하나"), "A solo");
+  check(() => ok(!solo.quick.length && !solo.anyInvite && !solo.text.includes("@말해가계부") && !solo.text.includes(ROOM_MENTION_FOOTER), "A 혼자 쓰는 방의 답: 바로가기·‘다른 방에서도 쓰기’ 없음, 단추 이름(‘나도 정산’)에 봇 부르기를 붙이지 않고 끝 한 줄도 없다"), "A solo clean");
+  check(() => ok(!/한 사람 몫|서로 주고받을 돈이 없어요|한 사람씩 보면|나눌 사람이 한 명뿐|이름을 정해 두면/.test(solo.text), "A 혼자 쓰는 방의 답: 예전의 한 사람 줄(주고받을 돈 없음·한 사람씩 보면·이름 안내)은 없다"), "A solo old lines");
+  for (const ask of ["이번 달 정산", "12월 정산", "나도 정산"]) {
+    const again = await say(fx, ask, { user: A, room });
+    check(() => sameJson(again.outputs, expected, `A ‘${ask}’ 도 같은 답(혼자인 사람이 [나도 정산] 을 눌러도 같은 안내)`), `A solo ${ask}`);
+    check(() => eq(again.calls, solo.calls, `A ‘${ask}’ 의 DB 호출 수 = ‘정산’`), `A solo calls ${ask}`);
+  }
+  check(() => eq(membersOf(fx, hid), 1, "A 여기까지 그 방 가계부의 사람은 하나"), "A members 1");
+  // 다른 달(11월)은 예전 글·예전 단추 — ‘나도 11월 정산’ 은 정산으로 읽지 않으므로 그 달에는 [나도 정산] 을 달지 않는다.
+  addTx(fx, { hid, user: userByKey(fx, A).id, date: "2026-11-20", amount: 30000 });
+  const november = await say(fx, "11월 정산", { user: A, room });
+  check(() => ok(november.text.startsWith("📊 2026-11 정산\n11월에 쓴 돈은 30,000원이에요. 나눌 사람이 한 명뿐이에요.\n\n💸 서로 주고받을 돈이 없어요.") && !november.text.includes("나도 정산") && !november.text.includes("아직 혼자"), `A 다른 달(11월)은 예전 글 그대로(${november.text.slice(0, 80)})`), "A november text");
+  check(() => sameJson(november.buttons, [{ label: "11월 정산 완료", action: "message", messageText: "11월 정산 완료" }], "A 다른 달(11월)의 단추는 예전처럼 [11월 정산 완료] 하나"), "A november buttons");
+  check(() => eq(november.calls, solo.calls, "A 이번 달 답의 DB 호출 수 = 다른 달(예전 길) 답"), "A november calls");
+  // 같은 가계부를 1:1 채팅에서 물으면 예전 글(누를 사람이 없다) — 1:1 은 가계부를 고른 뒤에 답한다.
+  const choose = await say(fx, "정산", { user: A });
+  check(() => ok(choose.text.startsWith("카카오 챗봇 계정에서 사용할 가계부를 선택해 주세요.") && !choose.anyInvite, "A 1:1 은 먼저 가계부를 고르게 한다(예전 그대로)"), "A direct choose");
+  await say(fx, "가계부 선택 1", { user: A });
+  const direct = await say(fx, "정산", { user: A });
+  check(() => ok(direct.text.startsWith("📊 2026-12 정산\n이번 달 쓴 돈은 12,000원이에요. 나눌 사람이 한 명뿐이에요.\n\n💸 서로 주고받을 돈이 없어요.") && !direct.text.includes("나도 정산") && !direct.text.includes("아직 혼자"), `A 같은 가계부를 1:1 에서 물으면 예전 글(${direct.text.slice(0, 80)})`), "A direct text");
+  check(() => sameJson(direct.quick, [SETTLE_DONE], "A 1:1 의 바로가기는 예전처럼 [이번 달 정산 완료] 하나"), "A direct quick");
+  // 일부만 정산한 달·모두 정산한 달(혼자).
+  await say(fx, "이번 달 정산 완료", { user: A, room });
+  await say(fx, "12월 1건 표시하기", { user: A, room });
+  const allDone = await say(fx, "정산", { user: A, room });
+  check(() => ok(allDone.outputs.length === 1 && !!allDone.outputs[0].simpleText && allDone.text.startsWith("📊 2026-12 정산\n이번 달 지출 1건 · 12,000원은 모두 정산 완료예요.") && !allDone.text.includes("나도 정산") && !allDone.anyInvite, `A 혼자 쓰는 방에서 모두 정산 완료한 달: 예전 글 말풍선 하나, 새 단추 없음(${allDone.text.slice(0, 70)})`), "A all done solo");
+  await say(fx, "커피 3000", { user: A, room });
+  const partly = await say(fx, "정산", { user: A, room });
+  check(() => sameJson(partly.outputs, [{ textCard: { description: soloText("2026-12", "이번 달 아직 정산하지 않은 지출은 3,000원이에요.", ["정산 완료한 1건 · 12,000원은 빼고 계산했어요."]), buttons: [JOIN, UNSETTLED], buttonLayout: "vertical" } }], "A 일부만 정산한 달(혼자): ‘아직 정산하지 않은 지출은’ + 뺀 건수 줄 + [나도 정산]·[이번 달 미정산 내역]"), "A partly solo");
+  // 둘째 사람이 [나도 정산] 을 누른다 → 그 방 가계부에 들어오고 둘이 나눈 정산이 곧바로 나온다.
+  const joined = await say(fx, "나도 정산", { user: B, room });
+  check(() => eq(membersOf(fx, hid), 2, "A 둘째 사람이 [나도 정산] 을 누르면 그 방 가계부의 사람이 둘이 된다"), "A join members");
+  check(() => ok(joined.outputs.length === 2 && String(card(joined, 0)?.description || "").startsWith("이 방 가계부 ‘이 방의 공동 가계부’에 참여했어요.") && String(card(joined, 1)?.description || "").startsWith("📊 2026-12 정산\n이번 달 아직 정산하지 않은 지출 3,000원을 2명이 똑같이 나눴어요.\n한 사람 몫: 1,500원"), `A 둘째 사람의 답: 참여 알림 카드 + 둘이 나눈 정산(${joined.texts.map((t) => t.slice(0, 40)).join(" / ")})`), "A join reply");
+  check(() => sameJson(card(joined, 1)?.buttons, [UNSETTLED, INVITE], "A 둘째 사람(구성원)의 정산 카드 단추: [이번 달 미정산 내역]·[다른 방에서도 쓰기]"), "A join buttons");
+  check(() => ok(!joined.text.includes("아직 혼자") && !joined.labels.includes("나도 정산"), "A 둘이 된 뒤에는 혼자 쓰는 방의 글·단추가 나오지 않는다"), "A join no solo");
+  const owner = await say(fx, "정산", { user: A, room });
+  check(() => sameJson(owner.buttons, [SETTLE_DONE, UNSETTLED, INVITE], "A 둘이 된 뒤 소유자의 정산 단추: [이번 달 정산 완료]·[이번 달 미정산 내역]·[다른 방에서도 쓰기]"), "A owner buttons");
+});
+// 지출이 없는 방·수입만 있는 방: 예전의 빈 답.
+await scene(async (fx) => {
+  const room = hex("room-a-empty"), A = hex("a-empty");
+  await say(fx, "수입 용돈 50000", { user: A, room });
+  const empty = await say(fx, "정산", { user: A, room });
+  check(() => ok(empty.text.includes("아직 정산할 지출이 없어요.") && !empty.text.includes("나도 정산") && !empty.text.includes("아직 혼자") && !empty.anyInvite, `A 지출이 없는 방(혼자): 예전의 빈 답(${empty.text.slice(0, 70)})`), "A empty");
+  check(() => sameJson(empty.buttons, [{ label: "기록하기", action: "mention" }], "A 지출이 없는 방의 단추는 예전처럼 [기록하기] 하나"), "A empty buttons");
+});
+// 연결한 환불을 뺀 달(환불 연결을 켠 운영에서만 닿는다): 남는 지출이 있으면 새 글(뺀 금액도 그대로 적는다), 남는 지출이 없거나(0원) 환불이 더 많으면 예전 글 그대로.
+for (const [name, refund, linkedTo] of [["일부", 5000, "this"], ["모두", 12000, "this"], ["더 많음", 50000, "before"]]) await scene(async (fx) => {
+  const room = hex(`room-a-refund-${refund}`), A = hex(`a-refund-${refund}`);
+  await say(fx, "점심 12000", { user: A, room });
+  const hid = householdOf(fx, A), uid = userByKey(fx, A).id;
+  if (linkedTo === "before") addTx(fx, { hid, user: uid, date: "2026-11-20", amount: 80000, category: "생활", memo: "지어낸 지난달 기록" });
+  const expense = linkedTo === "before" ? fx.db.transactions.at(-1) : fx.db.transactions.find((row) => row.household_id === hid && row.type === "expense");
+  addTx(fx, { hid, user: uid, date: "2026-12-08", amount: refund, category: "환급", memo: "환급", type: "income" });
+  fx.db.accountbook_refund_links = [{ id: `link-v176-${refund}`, household_id: hid, expense_id: expense.id, refund_id: fx.db.transactions.at(-1).id, amount: refund, created_by: uid, created_at: "2026-12-08T02:00:00.000Z" }];
+  const reply = await say(fx, "정산", { user: A, room });
+  if (name === "일부") {
+    check(() => sameJson(reply.outputs, [{ textCard: { description: ["📊 2026-12 정산", "이번 달 쓴 돈은 7,000원(환불 5,000원 뺌)이에요. 아직 혼자 쓰고 있어요.", "함께 쓴 분이 아래 ‘나도 정산’을 누르면 바로 나눠서 알려 드려요.", "", "※ 연결한 환불 5,000원은 이 정산에서 뺐어요."].join("\n"), buttons: [JOIN], buttonLayout: "vertical" } }], "A 연결한 환불을 뺀 달(혼자·남는 지출 있음): 새 글에 뺀 금액을 그대로 적고 [나도 정산]"), "A refund partial");
+    return;
+  }
+  const head = name === "모두" ? "📊 2026-12 정산\n이번 달 쓴 돈은 0원(환불 12,000원 뺌)이에요. 나눌 사람이 한 명뿐이에요.\n\n💸 서로 주고받을 돈이 없어요." : "📊 2026-12 정산\n이번 달 함께 쓴 돈에서 연결한 환불 50,000원을 빼면 남는 지출이 없어요(1명).\n연결한 환불이 지출보다 38,000원 많아요.\n\n💸 서로 주고받을 돈이 없어요.";
+  check(() => ok(reply.text.startsWith(head) && !reply.text.includes("아직 혼자") && !reply.text.includes("나도 정산"), `A 연결한 환불을 빼면 남는 지출이 없는 달(혼자·${name}): 예전 글 그대로(${reply.text.slice(0, 120)})`), `A refund ${name}`);
+  check(() => sameJson(reply.buttons, [SETTLE_DONE], `A 연결한 환불을 빼면 남는 지출이 없는 달(혼자·${name}): 단추도 예전처럼 [이번 달 정산 완료] 하나`), `A refund buttons ${name}`);
+}, { env: { REFUND_LINKS_ENABLED: "1" } });
+// [나도 정산] 으로 들어온 것 = ‘정산’ 으로 들어온 것(답·DB 호출 수).
+{
+  const run = (word) => scene(async (fx) => {
+    const room = hex("room-a-join"), A = hex("a-join-a"), B = hex("a-join-b");
+    await say(fx, "점심 12000", { user: A, room });
+    return say(fx, word, { user: B, room });
+  });
+  const byButton = await run("나도 정산"), byWord = await run("정산");
+  check(() => eq(byButton.json, byWord.json, "A [나도 정산] 으로 들어온 둘째 사람의 답 = ‘정산’ 으로 들어온 답(글자까지)"), "A join parity");
+  check(() => eq(byButton.calls, byWord.calls, "A [나도 정산] 으로 들어온 요청의 DB 호출 수 = ‘정산’ 으로 들어온 요청"), "A join parity calls");
+  check(() => sameJson(card(byButton, 1)?.buttons, [INVITE], "A 정산 표시가 없는 달에 들어온 둘째 사람의 정산 카드 단추: [다른 방에서도 쓰기] 하나"), "A join parity buttons");
+}
+
+// ── B. ‘다른 방에서도 쓰기’ ───────────────────────────────────────────────────────────────────────────────
+// 둘이 나누는 방: 글이 카드에 담기는 길이 — 한 카드에 단다.
+await scene(async (fx) => {
+  const room = hex("room-b2"), A = hex("b2-a"), B = hex("b2-b");
+  await say(fx, "점심 12000", { user: A, room });
+  await say(fx, "빵 5000", { user: B, room });
+  const hid = householdOf(fx, A);
+  const owner = await say(fx, "정산", { user: A, room }), member = await say(fx, "정산", { user: B, room });
+  check(() => ok(owner.outputs.length === 1 && !card(owner).title && card(owner).description.startsWith("📊 2026-12 정산\n이번 달 함께 쓴 돈 17,000원을 2명이 똑같이 나눴어요."), `B 둘이 나누는 방(소유자): 카드 하나(${owner.text.slice(0, 60)})`), "B owner card");
+  check(() => sameJson(owner.buttons, [SETTLE_DONE, INVITE], "B 소유자의 단추: [이번 달 정산 완료] 뒤에 [다른 방에서도 쓰기]"), "B owner buttons");
+  check(() => ok(member.outputs.length === 1 && !card(member).title && card(member).description === card(owner).description, "B 구성원의 답: 같은 글의 카드 하나"), "B member card");
+  check(() => sameJson(member.buttons, [INVITE], "B 구성원의 단추: [다른 방에서도 쓰기] 하나(정산 완료 단추는 소유자·관리자만)"), "B member buttons");
+  check(() => ok(member.invites.length === 1 && Object.keys(member.invites[0]).join(",") === "label,action" && [...INVITE.label].length <= 14, "B 단추는 이름(14자 안)과 action 만 가진다(보낼 글·주소 없음)"), "B button shape");
+  // 그 단추만 떼면 앞 판의 답 모양: 소유자 = [이번 달 정산 완료] 카드, 구성원 = 글 말풍선.
+  check(() => sameJson(JSON.parse(withoutInviteButtonV229176(owner.raw)).template.outputs, [{ textCard: { description: card(owner).description, buttons: [SETTLE_DONE], buttonLayout: "vertical" } }], "B 소유자 답에서 그 단추만 떼면 [이번 달 정산 완료] 카드"), "B owner stripped");
+  check(() => sameJson(JSON.parse(withoutInviteButtonV229176(member.raw)).template.outputs, [{ simpleText: { text: card(member).description } }], "B 구성원 답에서 그 단추만 떼면 글 말풍선 하나"), "B member stripped");
+  // 요약: [상세 분석 보기] 가 나가는 답(그 사람·가계부에 24시간에 한 번)에만, 그 기간에 지출을 적은 사람이 둘 이상일 때.
+  const summary = await say(fx, "이번 달 요약", { user: A, room });
+  check(() => ok(summary.outputs.length === 1 && summary.buttons.length === 2 && summary.buttons[0].action === "webLink" && summary.buttons[0].label === "상세 분석 보기" && JSON.stringify(summary.buttons[1]) === JSON.stringify(INVITE), `B 요약 답(지출자 둘·[상세 분석 보기] 있음): 그 뒤에 [다른 방에서도 쓰기](${JSON.stringify(summary.labels)})`), "B summary invite");
+  check(() => ok(card(summary).description.startsWith("📊 이번 달 요약\n가계부: 이 방의 공동 가계부\n지출: 17,000원 · 2건"), `B 요약 답의 글은 그대로(${summary.text.slice(0, 60)})`), "B summary text");
+  const summaryAgain = await say(fx, "이번 달 요약", { user: A, room });
+  check(() => ok(summaryAgain.outputs.length === 1 && !!summaryAgain.outputs[0].simpleText && !summaryAgain.buttons.length && !summaryAgain.anyInvite && summaryAgain.text === card(summary).description, "B 곧바로 다시 물은 요약([상세 분석 보기] 가 쉬는 동안): 글 말풍선 하나, 단추 없음"), "B summary cooldown");
+  check(() => eq(summaryAgain.calls <= summary.calls, true, `B 요약 답의 DB 호출 수는 그 단추와 상관없다(${summary.calls} · 다시 ${summaryAgain.calls})`), "B summary calls");
+  const summaryMember = await say(fx, "이번 달 요약", { user: B, room });
+  check(() => sameJson(summaryMember.labels, ["상세 분석 보기", "다른 방에서도 쓰기"], "B 다른 구성원의 첫 요약에도 두 단추"), "B summary member");
+  // 지난주 요약(11/30~12/6): 그 주에 둘이 지출을 적었을 때.
+  addTx(fx, { hid, user: userByKey(fx, A).id, date: "2026-12-02", amount: 20000 });
+  addTx(fx, { hid, user: userByKey(fx, B).id, date: "2026-12-03", amount: 7000, category: "카페/간식" });
+  wait(NEXT_DAY);
+  const week = await say(fx, "지난주 요약", { user: A, room });
+  check(() => ok(week.text.startsWith("📊 지난주 요약 (11/30~12/6)") && JSON.stringify(week.labels) === JSON.stringify(["상세 분석 보기", "다른 방에서도 쓰기"]), `B 지난주 요약(지출자 둘·[상세 분석 보기] 있음)에도 그 단추(${week.text.slice(0, 40)} · ${JSON.stringify(week.labels)})`), "B week invite");
+  // 기록이 없는 기간의 요약: 예전처럼 [기록하기] 만.
+  wait(NEXT_DAY);
+  const emptyMonth = await say(fx, "10월 요약", { user: A, room });
+  check(() => ok(!emptyMonth.anyInvite && emptyMonth.labels.join("|") === "기록하기", `B 기록이 없는 기간의 요약에는 그 단추가 없다(${JSON.stringify(emptyMonth.labels)})`), "B empty summary");
+  // 모두 정산 완료한 달의 답(둘).
+  await say(fx, "이번 달 정산 완료", { user: A, room });
+  const mark = await say(fx, "12월 4건 표시하기", { user: A, room });
+  check(() => ok(mark.text.startsWith("✅ 이번 달 지출 4건") && !mark.anyInvite, `B 정산 완료로 표시한 답에는 그 단추가 없다(${mark.text.slice(0, 50)})`), "B mark reply");
+  const doneOwner = await say(fx, "정산", { user: A, room }), doneMember = await say(fx, "정산", { user: B, room });
+  check(() => ok(card(doneOwner)?.description.startsWith("📊 2026-12 정산\n이번 달 지출 4건 · 44,000원은 모두 정산 완료예요.") && JSON.stringify(doneOwner.buttons) === JSON.stringify([INVITE]), `B 모두 정산 완료한 달(둘, 소유자): 예전 글 + [다른 방에서도 쓰기](${doneOwner.text.slice(0, 60)})`), "B done owner");
+  check(() => ok(card(doneMember)?.description.startsWith("📊 2026-12 정산\n이번 달 지출 4건 · 44,000원은 모두 정산 완료예요.") && JSON.stringify(doneMember.buttons) === JSON.stringify([INVITE]), "B 모두 정산 완료한 달(둘, 구성원): 예전 글 + [다른 방에서도 쓰기]"), "B done member");
+  // 그 단추가 붙지 않는 답들.
+  for (const ask of ["커피 3000", "오늘 기록", "도움말", "남은 예산", "이번 달 미정산 내역", "웹가계부"]) {
+    const reply = await say(fx, ask, { user: A, room });
+    check(() => ok(reply.outputs.length >= 1 && !reply.anyInvite, `B 단톡방 ‘${ask}’ 답에는 그 단추가 없다`), `B no invite ${ask}`);
+  }
+});
+// 지출자가 한 사람뿐인 방(사람은 둘): 정산 답에는 달리고(나눌 사람이 둘) 요약 답에는 달리지 않는다.
+await scene(async (fx) => {
+  const room = hex("room-b1"), A = hex("b1-a"), B = hex("b1-b");
+  await say(fx, "점심 12000", { user: A, room });
+  await say(fx, "시작", { user: B, room });
+  const summary = await say(fx, "이번 달 요약", { user: A, room });
+  check(() => sameJson(summary.labels, ["상세 분석 보기"], "B 지출을 적은 사람이 하나뿐인 기간의 요약: [상세 분석 보기] 만"), "B one spender summary");
+  const settle = await say(fx, "정산", { user: B, room });
+  check(() => ok(settle.text.includes("2명이 똑같이 나눴어요") && JSON.stringify(settle.buttons) === JSON.stringify([INVITE]), "B 사람이 둘이면 지출자가 하나여도 정산 답에는 그 단추가 달린다"), "B one spender settle");
+});
+// 지출자를 정하지 않은 기록(미지정)은 지출을 적은 사람으로 세지 않는다.
+await scene(async (fx) => {
+  const room = hex("room-b1u"), A = hex("b1u-a"), B = hex("b1u-b");
+  await say(fx, "점심 12000", { user: A, room });
+  await say(fx, "시작", { user: B, room });
+  addTx(fx, { hid: householdOf(fx, A), user: null, date: "2026-12-08", amount: 7000 });
+  const summary = await say(fx, "이번 달 요약", { user: A, room });
+  check(() => ok(summary.text.includes("• 미지정: 7,000원") && JSON.stringify(summary.labels) === JSON.stringify(["상세 분석 보기"]), `B 한 사람의 지출 + 지출자 미지정 기록: 요약에 그 단추 없음(${JSON.stringify(summary.labels)})`), "B unknown spender");
+});
+// 셋이 나누는 방(기본 이름): 글이 카드에 담기지 않는 길이 — 글 말풍선은 그대로, 단추는 뒤 카드에.
+await scene(async (fx) => {
+  const room = hex("room-b3"), A = hex("b3-a"), B = hex("b3-b"), C = hex("b3-c");
+  await say(fx, "저녁 10만원", { user: A, room });
+  await say(fx, "커피 5000원", { user: B, room });
+  await say(fx, "시작", { user: C, room });
+  const member = await say(fx, "정산", { user: B, room }), owner = await say(fx, "정산", { user: A, room });
+  const bubble = member.outputs[0]?.simpleText?.text || "";
+  check(() => ok(member.outputs.length === 2 && bubble.length > 400 && bubble.length <= 950 && bubble.includes("예) @말해가계부 내 이름 민지") && bubble.endsWith(`\n※ ${NOTICE}`), `B 긴 정산 답(구성원): 글 말풍선은 그대로 — 봇 부르기 적기까지(${bubble.length}자)`), "B long member text");
+  check(() => sameJson(member.outputs[1], { textCard: { title: INVITE_TITLE, buttons: [INVITE], buttonLayout: "vertical" } }, "B 긴 정산 답(구성원) 뒤의 카드: 제목과 [다른 방에서도 쓰기] 하나"), "B long member card");
+  check(() => ok(owner.outputs.length === 2 && owner.outputs[0]?.simpleText?.text === bubble, "B 긴 정산 답(소유자): 같은 글 말풍선"), "B long owner text");
+  check(() => sameJson(owner.outputs[1], { textCard: { title: "돈을 다 주고받았나요?", buttons: [SETTLE_DONE, INVITE], buttonLayout: "vertical" } }, "B 긴 정산 답(소유자) 뒤의 카드: 제목은 예전 그대로, [이번 달 정산 완료] 뒤에 [다른 방에서도 쓰기]"), "B long owner card");
+  check(() => sameJson(JSON.parse(withoutInviteButtonV229176(member.raw)).template.outputs, [{ simpleText: { text: bubble } }], "B 긴 답(구성원)에서 그 단추만 떼면 글 말풍선 하나(뒤 카드도 없다)"), "B long member stripped");
+  check(() => sameJson(JSON.parse(withoutInviteButtonV229176(owner.raw)).template.outputs, [{ simpleText: { text: bubble } }, { textCard: { title: "돈을 다 주고받았나요?", buttons: [SETTLE_DONE], buttonLayout: "vertical" } }], "B 긴 답(소유자)에서 그 단추만 떼면 예전 두 말풍선"), "B long owner stripped");
+});
+// ‘함께쓰기’ 카드와 설명서 화면들.
+await scene(async (fx) => {
+  const room = hex("room-b-manual"), A = hex("bm-a");
+  await say(fx, "점심 12000", { user: A, room });
+  const together = await say(fx, "함께쓰기", { user: A, room });
+  check(() => sameJson(together.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["도움말 보기", "message"]], "B 단톡방 ‘함께쓰기’ 카드: 넷째 단추가 [다른 방에서도 쓰기](다섯 개 그대로)"), "B together group");
+  check(() => ok(JSON.stringify(together.invites) === JSON.stringify([INVITE]) && card(together).title === "함께쓰기", "B ‘함께쓰기’ 카드의 그 단추도 이름과 action 만 가진다"), "B together shape");
+  const direct = await say(fx, "함께쓰기", { user: BIN });
+  check(() => sameJson(direct.buttons.map((b) => [b.label, b.action]), [["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말", "message"]], "B 1:1 ‘함께쓰기’ 카드는 예전 단추 그대로([초대코드])"), "B together direct");
+  let seen = 0;
+  for (const ask of ["도움말", "기록하기", "리포트보기", "예산정하기", "함께쓰기", "웹관리하기", "고치기", "정기지출 방법"]) {
+    const inRoom = await say(fx, ask, { user: A, room }), inDirect = await say(fx, ask, { user: BIN });
+    seen += inRoom.invites.length;
+    check(() => eq(inRoom.invites.length, ask === "함께쓰기" ? 1 : 0, `B 단톡방 설명서 ‘${ask}’: 그 단추는 ‘함께쓰기’ 카드에만`), `B manual room ${ask}`);
+    check(() => ok(inDirect.outputs.length >= 1 && !inDirect.anyInvite, `B 1:1 설명서 ‘${ask}’: 그 단추 없음`), `B manual direct ${ask}`);
+  }
+  check(() => eq(seen, 1, "B 설명서 여덟 화면을 통틀어 그 단추는 하나"), "B manual total");
+});
+// 1:1 채팅(둘이 쓰는 가계부 — 픽스처 house-home): 어떤 답에도 그 단추가 없다.
+await scene(async (fx) => {
+  addTx(fx, { hid: "house-home", user: "user-bin", date: "2026-12-05", amount: 30000 });
+  addTx(fx, { hid: "house-home", user: "user-wifi", date: "2026-12-05", amount: 10000, category: "카페/간식" });
+  addTx(fx, { hid: "house-home", user: "user-bin", date: "2026-12-02", amount: 9000 });
+  addTx(fx, { hid: "house-home", user: "user-wifi", date: "2026-12-03", amount: 4000 });
+  const settle = await say(fx, "정산", { user: BIN });
+  check(() => ok(/2명이 똑같이 나눴어요/.test(settle.text) && !settle.anyInvite && !settle.buttons.length, `B 1:1 에서 본 둘의 정산 답: 그 단추 없음(${settle.text.slice(0, 60)})`), "B direct settle");
+  check(() => sameJson(settle.quick, [SETTLE_DONE], "B 1:1 정산 답의 바로가기는 예전처럼 [이번 달 정산 완료] 하나"), "B direct settle quick");
+  const summary = await say(fx, "이번 달 요약", { user: BIN });
+  check(() => ok(/지출자\n• /.test(summary.text) && summary.text.split("\n").filter((line) => line.startsWith("• ")).length >= 2 && !summary.anyInvite, "B 1:1 요약 답(지출자 둘): 그 단추 없음"), "B direct summary");
+  for (const [ask, user] of [["지난주 요약", BIN], ["지난달 요약", BIN], ["나도 정산", BIN], ["정산", WIFI], ["이번 달 요약", WIFI], ["오늘 기록", BIN], ["점심 9000", BIN], ["남은 예산", BIN]]) {
+    const reply = await say(fx, ask, { user });
+    check(() => ok(reply.outputs.length >= 1 && !reply.anyInvite, `B 1:1 ‘${ask}’ 답에 그 단추 없음`), `B direct ${ask}`);
+  }
+});
+// 단톡방 답 변환(바로가기 → 카드 단추): 이름과 action 이 모두 그 단추일 때만, 이름과 action 만 실어, 하나만, 링크·말 단추 뒤에 단다.
+{
+  const groupPayload = payloadFor("@말해가계부 정산", { user: hex("conv-user"), room: hex("conv-room") });
+  const convert = async (text, quick, payload = groupPayload) => (await (await BUILDERS.kakaoGroupCompatibleResponse(BUILDERS.kakaoText(text, quick), payload, BASE)).json()).template;
+  const msg = (label) => ({ label, action: "message", messageText: label });
+  const SHORT = "짧은 글이에요.", LONG = "가".repeat(401);
+  const five = ["하나", "둘", "셋", "넷", "다섯"].map(msg);
+  const cardOf = (buttons) => [{ textCard: { description: SHORT, buttons, buttonLayout: "vertical" } }];
+  const plain = [{ simpleText: { text: SHORT } }];
+  const cases = [
+    ["그 단추 하나", [INVITE], cardOf([INVITE])],
+    ["이름이 다른 invite 는 지나가지 못한다", [{ label: "초대하기", action: "invite" }], plain],
+    ["이름이 같아도 다른 플러그인은 지나가지 못한다", [{ label: "다른 방에서도 쓰기", action: "inviteMember" }, { label: "기록하기", action: "mention" }], plain],
+    ["덧붙은 키(보낼 글·주소)는 싣지 않는다", [{ label: "다른 방에서도 쓰기", action: "invite", messageText: "x", webLinkUrl: "https://example.com/x", extra: 1 }], cardOf([INVITE])],
+    ["두 번 실려 와도 하나", [INVITE, { ...INVITE }], cardOf([INVITE])],
+    ["앞에 실려 와도 말 단추 뒤", [INVITE, msg("하나")], cardOf([msg("하나"), INVITE])],
+    ["말 단추 넷 뒤 다섯째", [...five.slice(0, 4), INVITE], cardOf([...five.slice(0, 4), INVITE])],
+    ["말 단추 다섯이면 ‘더 보기’ 카드에", [...five, INVITE], [{ textCard: { description: SHORT, buttons: five, buttonLayout: "vertical" } }, { textCard: { title: "더 보기", buttons: [INVITE], buttonLayout: "vertical" } }]],
+  ];
+  for (const [name, quick, expected] of cases) {
+    const template = await convert(SHORT, quick);
+    check(() => sameJson(template.outputs, expected, `B 단톡방 답 변환 — ${name}`), `B convert ${name}`);
+    check(() => ok(!template.quickReplies, `B 단톡방 답 변환 — ${name}: 바로가기는 남지 않는다`), `B convert quick ${name}`);
+  }
+  // 카드 한도(400자) 바로 아래의 글 끝에 봇 부르기를 적을 예시 줄이 있을 때: 말 단추가 붙은 답은 글을 고치지 않고 카드에 담지만(예전 그대로), 그 단추만 붙은 답은 단추가 없을 때처럼
+  // 봇 부르기를 적은 글 말풍선이 나가고(카드 한도를 넘는다) 단추는 뒤 카드에 달린다 — 그 단추가 글을 바꾸지 않는다.
+  const HINT = "\n\n이름을 정해 두면 알아보기 쉬워요.\n예) 내 이름 민지";
+  const NEAR = `${"가".repeat(396 - HINT.length)}${HINT}`, CALLED = NEAR.replace("예) 내 이름 민지", "예) @말해가계부 내 이름 민지");
+  const nearPlain = await convert(NEAR, []), nearInvite = await convert(NEAR, [INVITE]), nearSaid = await convert(NEAR, [msg("하나")]), nearBoth = await convert(NEAR, [msg("하나"), INVITE]);
+  check(() => sameJson(nearPlain.outputs, [{ simpleText: { text: CALLED } }], "B 단톡방 답 변환 — 한도 바로 아래의 글(단추 없음): 봇 부르기를 적은 글 말풍선"), "B convert near plain");
+  check(() => sameJson(nearInvite.outputs, [{ simpleText: { text: CALLED } }, { textCard: { title: INVITE_TITLE, buttons: [INVITE], buttonLayout: "vertical" } }], "B 단톡방 답 변환 — 한도 바로 아래의 글 + 그 단추만: 글은 단추가 없을 때와 글자까지 같고 단추는 뒤 카드에"), "B convert near invite");
+  check(() => sameJson(nearSaid.outputs, [{ textCard: { description: NEAR, buttons: [msg("하나")], buttonLayout: "vertical" } }], "B 단톡방 답 변환 — 한도 바로 아래의 글 + 말 단추: 글을 고치지 않고 카드에(예전 그대로)"), "B convert near said");
+  check(() => sameJson(nearBoth.outputs, [{ textCard: { description: NEAR, buttons: [msg("하나"), INVITE], buttonLayout: "vertical" } }], "B 단톡방 답 변환 — 한도 바로 아래의 글 + 말 단추 + 그 단추: 말 단추만 있을 때의 카드에 그 단추만 더한다"), "B convert near both");
+  // 말풍선이 이미 셋이고 마지막 글이 카드에 담기지 않으면 단추를 달 자리가 없다 — 그 단추는 내지 않는다(남은 말 단추처럼 글로 늘어놓지 않는다: 치는 말이 아니다).
+  const convertOutputs = async (outputs, quickReplies) => (await (await BUILDERS.kakaoGroupCompatibleResponse(new Response(JSON.stringify({ version: "2.0", template: { outputs, quickReplies } }), { headers: { "content-type": "application/json; charset=utf-8" } }), groupPayload, BASE)).json()).template;
+  const bubble = (text) => ({ simpleText: { text } });
+  const fullOnly = await convertOutputs([bubble("첫째"), bubble("둘째"), bubble(LONG)], [INVITE]), fullSaid = await convertOutputs([bubble("첫째"), bubble("둘째"), bubble(LONG)], [msg("하나"), INVITE]), fullShort = await convertOutputs([bubble("첫째"), bubble("둘째"), bubble("셋째")], [INVITE]);
+  check(() => ok(JSON.stringify(fullOnly.outputs) === JSON.stringify([bubble("첫째"), bubble("둘째"), bubble(LONG)]) && !fullOnly.quickReplies && !JSON.stringify(fullOnly).includes(INVITE.label), "B 단톡방 답 변환 — 말풍선 셋(끝이 긴 글) + 그 단추: 달 자리가 없으면 내지 않는다(글도 그대로)"), "B convert full only");
+  check(() => ok(JSON.stringify(fullSaid.outputs) === JSON.stringify([bubble("첫째\n\n더 고르려면 아래 문구를 보내 주세요.\n1. 하나"), bubble("둘째"), bubble(LONG)]) && !JSON.stringify(fullSaid).includes(INVITE.label), "B 단톡방 답 변환 — 말풍선 셋(끝이 긴 글) + 말 단추 + 그 단추: 말 단추만 글로 적고 그 단추는 글에 넣지 않는다"), "B convert full said");
+  check(() => sameJson(fullShort.outputs, [bubble("첫째"), bubble("둘째"), { textCard: { description: "셋째", buttons: [INVITE], buttonLayout: "vertical" } }], "B 단톡방 답 변환 — 말풍선 셋(끝이 짧은 글) + 그 단추: 끝 글의 카드에 단다"), "B convert full short");
+  const longOnly = await convert(LONG, [INVITE]), longMore = await convert(LONG, [...five, INVITE]);
+  check(() => sameJson(longOnly.outputs, [{ simpleText: { text: LONG } }, { textCard: { title: INVITE_TITLE, buttons: [INVITE], buttonLayout: "vertical" } }], "B 단톡방 답 변환 — 긴 글 뒤 그 단추뿐인 카드는 제 제목"), "B convert long only");
+  check(() => sameJson(longMore.outputs, [{ simpleText: { text: LONG } }, { textCard: { title: "골라 주세요", buttons: five, buttonLayout: "vertical" } }, { textCard: { title: "더 보기", buttons: [INVITE], buttonLayout: "vertical" } }], "B 단톡방 답 변환 — 긴 글 + 말 단추 다섯: 카드 제목은 그 단추와 상관없이 예전 그대로"), "B convert long more");
+}
+// 운영 변수: 값 읽기.
+for (const [value, on] of [[undefined, true], ["", true], ["0", true], ["false", true], ["off", true], ["no", true], ["2", true], ["1", false], ["true", false], ["TRUE", false], ["on", false], ["On", false], ["yes", false], [" 1 ", false], [1, false], ["10", true], ["none", true], ["on1", true], ["yes please", true]]) {
+  check(() => eq(BUILDERS.kakaoInviteButtonOnV229176(value === undefined ? {} : { KAKAO_INVITE_BUTTON_DISABLED: value }), on, `B 운영 변수 값 ${JSON.stringify(value)} → ${on ? "켜짐" : "꺼짐"}`), `B switch ${JSON.stringify(value)}`);
+}
+check(() => ok(BUILDERS.kakaoInviteButtonOnV229176(null) === true && BUILDERS.kakaoInviteButtonOnV229176(undefined) === true, "B 운영 변수: 환경이 없어도 켜짐"), "B switch null");
+check(() => sameJson(BUILDERS.KAKAO_INVITE_ROOM_BUTTON_V229176, INVITE, "B 단추 상수: 이름 ‘다른 방에서도 쓰기’ · action invite"), "B constant");
+// 끄고 켠 두 번: 같은 걸음을 운영 변수 없이·넣고 돌려 걸음마다 견준다 — 그 단추만 다르고(떼면 글자까지 같다) DB 호출 수는 같다.
+{
+  const STEPS = [
+    ["a", "점심 12000"], ["a", "정산"], ["b", "나도 정산"], ["a", "정산"], ["b", "정산"], ["b", "빵 5000"], ["a", "이번 달 요약"], ["a", "이번 달 요약"], ["+"], ["a", "이번 달 요약"], ["b", "이번 달 요약"],
+    ["a", "함께쓰기"], ["a", "도움말"], ["a", "오늘 기록"], ["c", "시작"], ["b", "정산"], ["a", "정산"], ["a", "이번 달 정산 완료"], ["a", "12월 2건 표시하기"], ["a", "정산"], ["b", "정산"],
+    ["a", "커피 3000"], ["a", "정산"], ["c", "정산"], ["a:1", "함께쓰기"], ["a:1", "도움말"],
+  ];
+  const run = (env) => scene(async (fx) => {
+    const room = hex("room-b-switch"), keys = { a: hex("sw-a"), b: hex("sw-b"), c: hex("sw-c") };
+    const out = [];
+    for (const [who, text] of STEPS) {
+      if (who === "+") { wait(NEXT_DAY); continue; }
+      const [name, direct] = who.split(":");
+      out.push({ who, text, reply: await say(fx, text, { user: keys[name], room: direct ? "" : room }) });
+    }
+    return out;
+  }, { env });
+  const on = await run({}), off = await run({ KAKAO_INVITE_BUTTON_DISABLED: "1" }), offWord = await run({ KAKAO_INVITE_BUTTON_DISABLED: "Yes" }), onZero = await run({ KAKAO_INVITE_BUTTON_DISABLED: "0" });
+  let withInvite = 0;
+  for (const [index, step] of on.entries()) {
+    const label = `${step.who} ‘${step.text}’(${index + 1}번째 걸음)`;
+    const a = step.reply, b = off[index].reply;
+    check(() => eq(b.anyInvite, false, `B 끈 때 ${label}: 그 단추·이름이 어디에도 없다`), `B off none ${index}`);
+    check(() => eq(a.calls, b.calls, `B ${label}: DB 호출 수는 켜든 끄든 같다`), `B switch calls ${index}`);
+    check(() => eq(offWord[index].reply.json, b.json, `B ${label}: 값 ‘Yes’ 로 끈 답 = ‘1’ 로 끈 답`), `B switch yes ${index}`);
+    check(() => eq(onZero[index].reply.json, a.json, `B ${label}: 값 ‘0’ 은 켜진 답`), `B switch zero ${index}`);
+    if (!a.invites.length) { check(() => eq(a.json, b.json, `B ${label}: 그 단추가 없는 답은 켜든 끄든 글자까지 같다`), `B same ${index}`); continue; }
+    withInvite += 1;
+    check(() => eq(a.invites.length, 1, `B ${label}: 그 단추는 하나`), `B one ${index}`);
+    if (step.text === "함께쓰기") {
+      check(() => sameJson(b.buttons.map((button) => [button.label, button.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말 보기", "message"]], `B 끈 때 ${label}: 예전 단추([초대코드])로 돌아간다`), `B off together ${index}`);
+      check(() => eq(JSON.stringify({ ...card(a), buttons: [] }), JSON.stringify({ ...card(b), buttons: [] }), `B ${label}: 카드의 제목·글은 같다`), `B together text ${index}`);
+    } else {
+      check(() => eq(normIds(withoutInviteButtonV229176(a.raw)), b.json, `B ${label}: 그 단추만 떼면 끈 답과 글자까지 같다`), `B strip ${index}`);
+    }
+  }
+  check(() => ok(withInvite >= 12, `B 끄고 켠 두 번: 그 단추가 붙은 걸음을 충분히 지났다(${withInvite}걸음)`), "B switch coverage");
+  const soloOn = on[1].reply, soloOff = off[1].reply;
+  check(() => ok(soloOn.json === soloOff.json && soloOff.labels.join("|") === "나도 정산", "B 혼자 쓰는 방의 [나도 정산] 은 이 변수와 상관없다(끈 때도 그대로)"), "B switch solo");
+}
+
+// ── C. 빌린 돈·남이 갚은(갚을) 돈 되묻기 ─────────────────────────────────────────────────────────────────────
+const judge = (text) => {
+  const rows = PARSER.parseMultipleTransactions(text, {});
+  return { rows, kind: rows.length ? (GUARDS.kakaoRecordGuardV229120(text, rows, "2026-12-09")?.kind || "") : "(기록 아님)" };
+};
+// 묻는 꼴(새 판정).
+const DEBT_ASK = [
+  "빌린 돈 50000", "빌린돈 5만원", "빌린 돈 오만원", "빌린 돈은 5만원", "민지한테 빌린 돈 5만원", "민지한테 빌린 돈이 5만원", "꾼 돈 30000",
+  "돈 빌림 50000", "돈을 빌렸어 5만원", "현금 빌림 30000", "돈 꿨어 30000",
+  "민지한테 5만원 빌림", "엄마한테 돈 빌렸어 10만원", "민지한테서 빌렸어 50000", "친구에게 50000원 빌림", "언니한테 꿨어 20000", "엄마께 10만원 빌렸어요", "민지에게서 돈을 5만원 빌렸다",
+  "민지가 엄마한테 5만원 빌림", "내가 민지한테 5만원 빌림",
+  "민지가 갚음 50000", "민지가 5만원 갚기로 함", "동생이 갚을 돈 30000", "민지가 갚아줌 50000", "민지가 갚은 돈 50000", "민지가 갚아야 할 돈 50000", "민지가 돈을 갚았다 50000", "민지가 현금 3만원 갚음",
+  "민지가 빌린 돈 갚음 50000", "민지가 빌려간 돈 갚음 50000", "민지가 빌려간 5만원 갚았어",
+  "민지가 준호한테 5만원 갚아야해", "민준이 서준이 3만원 민지한테 갚아야대", "민지가 나한테 5만원 갚음",
+  // 빌려준 말이 함께 있어도 남이 갚았다(갚기로 했다)는 꼴이면 묻는다.
+  "빌려준 돈 민지가 갚음 50000", "민지 빌려준 돈 5만원 민지가 갚았어", "민지한테 빌려준 돈 민지가 5만원 갚음", "민지가 갚기로 하고 5만원 빌려줌",
+  "엄마께 5만원 빌림",
+];
+for (const text of DEBT_ASK) {
+  const { rows, kind } = judge(text);
+  check(() => ok(rows.length === 1 && rows[0].type === "expense" && kind === "debt_money", `C 묻는 꼴 ‘${text}’: 해석기는 지출 한 건으로 읽고 안전망이 되묻는다(${rows.map((r) => r.type).join("+")} · ${kind || "묻지 않음"})`), `C ask ${text}`);
+}
+// 예전부터 묻던 꼴(앞 판정이 먼저 받는다 — 답은 같은 구분 되묻기).
+for (const text of ["친구가 돈 갚았어 3만원", "남편이 카드값 갚음 500000", "누나가 100만원 갚음", "엄마께서 갚음 100000"]) {
+  check(() => eq(judge(text).kind, "type_conflict", `C 예전부터 묻던 꼴 ‘${text}’ 은 앞 판정 그대로`), `C already ${text}`);
+}
+// 앞 판정이 받는 말은 그 답 그대로다(기록하지 말라는 말·결제가 되지 않았다는 말·앞날의 계획 — 구분을 되묻지 않는다).
+for (const [text, kind] of [["빌린 돈 50000 기록하지 마", "no_record"], ["민지가 갚음 50000 기록하지 마", "no_record"], ["빌린 돈 50000 결제 실패", "unpaid"], ["빌린 돈 5만원 쓸 예정", "plan"]]) {
+  check(() => eq(judge(text).kind, kind, `C 앞 판정이 받는 말 ‘${text}’ 은 그 답 그대로`), `C earlier ${text}`);
+}
+// 묻지 않는 꼴: 내가 갚은 돈 · 빌려준 돈 · 물건을 빌린 값 · 카드값·대출 · 누구에게서인지 없는 남의 말 · 사이에 다른 말이 낀 말 · 빚과 상관없는 말.
+const DEBT_PASS = [
+  "빌린 돈 갚음 50000", "빌린 돈 50000 갚음", "내가 갚음 50000", "우리가 갚음 50000", "제가 갚았어요 50000", "내가 민지한테 5만원 갚음", "민지한테 5만원 갚음", "민지한테 5만원 갚아야해",
+  "민지 빌려줌 50000", "민지한테 빌려준 돈 50000", "민지한테 돈 빌려줬어 50000", "민지가 빌려준 돈 갚음 50000", "빌려준 돈 받음 50000",
+  "친구한테 카메라 빌림 10000", "한복 빌림 20000", "자전거 빌렸어 3000", "민지한테 책 빌림 3000", "엄마한테 차 빌렸어 20000", "빌린 책 연체료 2000", "빌린 차 주유 50000", "빌린 돈 이자 5000",
+  "카드값 갚음 500000", "카드값이 밀려서 갚음 50000", "학자금 대출 갚음 200000", "대출이 많아서 갚음 100000", "관리비가 밀려 갚았어 80000", "돈이 생겨서 대출 갚음 100000", "월급이 들어와서 카드빚 갚음 300000", "휴가 때 빌린 거 갚음 50000",
+  "민지가 돈 빌림 50000", "친구가 돈 빌렸어 50000", "민지가 빌린 돈 50000", "엄마께서 돈 빌림 100000",
+  "민지가 밥값 갚음 12000", "민지가 어제 갚음 50000", "민지가 갚는다고 함 50000",
+  "민지랑 커피 9000", "돈가스 9000", "돈까스 빌림 9000", "용돈 5만원", "잔돈 500", "잔돈 빌림 500",
+  // 빌려준 돈(나간 돈)은 묻는 꼴에 맞지 않는다.
+  "민지한테 5만원 빌려줌", "민지한테 5만원 빌려줬어", "엄마한테 10만원 빌려드림", "민지 빌려드림 100000", "엄마한테 빌려드린 돈 30만원", "빌려줌 50000", "친구 빌려줬어 2만원", "민지가 빌려준 돈 민지한테 갚음 50000",
+  // 갚은 말의 다른 꼴 · 값·대출 같은 말이 주어인 문장 · 나를 가리키는 다른 주어 · 높임 주어.
+  "빌린 돈 50000 상환", "민지한테 빌린 돈 5만원 돌려줌", "빌린 돈 3만원 반납", "민지한테 5만원 빌림 갚음",
+  "카드값이 50만원 갚아야해", "대출이 100만원 갚을 돈", "월세가 50만원 갚아야해", "이자가 5만원 갚음", "관리비가 8만원 갚아야해",
+  "저희가 갚음 50000", "네가 갚음 50000", "엄마께서 5만원 빌림",
+  // ‘빌린 돈’ 바로 뒤가 금액이 아닌 말(빌린 돈에 든 값·빌린 돈으로 산 것)은 쓴 돈이다.
+  "빌린 돈 수수료 3000", "꾼 돈 수수료 1000", "빌린 돈 연체료 2000", "빌린 돈으로 장봄 30000", "빌린 돈 커피 4500",
+];
+for (const text of DEBT_PASS) {
+  const { rows, kind } = judge(text);
+  check(() => ok(rows.length >= 1 && kind === "", `C 묻지 않는 꼴 ‘${text}’: 예전처럼 저장으로 간다(${kind || "묻지 않음"})`), `C pass ${text}`);
+}
+// 앞에 구분을 붙인 꼴(되묻기 단추·안내가 보내게 하는 말): 묻지 않고 그 구분으로 읽는다.
+for (const [text, type] of [["지출 빌린 돈 50000", "expense"], ["수입 빌린 돈 50000", "income"], ["지출 민지가 갚음 50000", "expense"], ["수입 민지가 갚음 50000", "income"], ["수입 민지한테 5만원 빌림", "income"], ["지출 동생이 갚을 돈 30000", "expense"], ["수입 동생이 갚을 돈 30000", "income"], ["지출: 빌린 돈 50000", "expense"], ["수입: 민지가 갚음 50000", "income"], ["수입 민지가 준호한테 5만원 갚아야해", "income"]]) {
+  const { rows, kind } = judge(text);
+  check(() => ok(rows.length === 1 && rows[0].type === type && kind === "", `C 구분을 붙인 ‘${text}’: 묻지 않고 ${type === "income" ? "수입" : "지출"}으로 읽는다(${rows.map((r) => r.type).join("+")} · ${kind || "묻지 않음"})`), `C explicit ${text}`);
+}
+// 여러 건: 구분 없는 빚 줄이 하나라도 있으면 묻고, 그 줄 앞에 구분을 붙이면 묻지 않는다.
+check(() => eq(judge("커피 4500, 빌린 돈 50000").kind, "debt_money", "C 여러 건 ‘커피 4500, 빌린 돈 50000’: 되묻는다"), "C multi ask");
+check(() => eq(judge("점심 8000, 지출 빌린 돈 50000").kind, "", "C 여러 건 ‘점심 8000, 지출 빌린 돈 50000’: 그 줄에 구분이 있으면 묻지 않는다"), "C multi explicit");
+check(() => eq(judge("지출 커피 4500, 빌린 돈 50000").kind, "", "C 여러 건 ‘지출 커피 4500, 빌린 돈 50000’: 글 앞에 구분을 붙였으면 묻지 않는다"), "C multi text explicit");
+check(() => eq(judge("커피 4500\n민지가 갚음 50000").kind, "debt_money", "C 여러 줄 ‘커피 4500⏎민지가 갚음 50000’: 되묻는다"), "C multi lines");
+// 해석기가 수입으로 읽은 기록에는 묻지 않는다(행을 직접 만들어 판정만 본다).
+check(() => eq(GUARDS.kakaoRecordGuardV229120("빌린 돈 50000", [{ type: "income", amount: 50000, raw_text: "빌린 돈 50000" }], "2026-12-09"), null, "C 수입으로 읽은 기록은 묻지 않는다"), "C income row");
+// 판정은 긴 글에서도 곧 끝난다(되짚기가 불어나지 않는다).
+{
+  const hostile = [
+    `${"민지가 ".repeat(120)}갚음 50000`, `${"가".repeat(8)}가 ${"돈 ".repeat(200)}갚음`, `민지한테 ${"5만원 ".repeat(150)}빌림`, `${"엄마한테 ".repeat(100)}빌림 3000`,
+    `${"가".repeat(900)} 빌린 돈 50000`, `빌린 ${"돈".repeat(400)} 5만원`, `${"민지가 준호한테 5만원 ".repeat(40)}갚아야해`, `${"일이삼사오육칠팔구십백천만".repeat(60)}원 갚음`,
+  ];
+  const started = Date.now();
+  for (let round = 0; round < 20; round += 1) for (const text of hostile) GUARDS.kakaoRecordGuardV229120(text, [{ type: "expense", amount: 50000, raw_text: text }], "2026-12-09");
+  const elapsed = Date.now() - started;
+  check(() => ok(elapsed < 5000, `C 긴 글 여덟 가지를 스무 번 판정해도 곧 끝난다(${elapsed}ms)`), "C time");
+}
+// 실제 답 — 1:1.
+await scene(async (fx) => {
+  const count = () => fx.db.transactions.length;
+  const before = count();
+  const ask = await say(fx, "빌린 돈 50000", { user: BIN });
+  check(() => ok(count() === before && ask.txWrites === 0, "C 1:1 ‘빌린 돈 50000’: 저장하지 않는다(기록 쓰기 0)"), "C direct no save");
+  check(() => sameJson(ask.body?.template, { outputs: [{ simpleText: { text: askText("빌린 돈 50000") } }], quickReplies: [{ label: "지출로 기록", action: "message", messageText: "지출 빌린 돈 50000" }, { label: "수입으로 기록", action: "message", messageText: "수입 빌린 돈 50000" }] }, "C 1:1 되묻기 답: 구분 되묻기 글 + [지출로 기록]·[수입으로 기록]"), "C direct ask");
+  const income = await say(fx, "수입 빌린 돈 50000", { user: BIN });
+  const saved = fx.db.transactions.at(-1);
+  check(() => ok(count() === before + 1 && saved.type === "income" && Number(saved.amount) === 50000 && income.text.includes("수입 저장했어요"), `C [수입으로 기록] 이 보내는 말은 수입으로 저장된다(${saved?.type} ${saved?.amount})`), "C direct income");
+  check(() => ok(ask.calls < income.calls, `C 되묻는 답은 저장하는 답보다 DB 를 덜 부른다(${ask.calls} < ${income.calls})`), "C direct calls");
+  await say(fx, "지출 민지가 갚음 30000", { user: BIN });
+  check(() => ok(count() === before + 2 && fx.db.transactions.at(-1).type === "expense" && Number(fx.db.transactions.at(-1).amount) === 30000, "C [지출로 기록] 이 보내는 말은 지출로 저장된다"), "C direct expense");
+  const multi = await say(fx, "커피 4500, 빌린 돈 50000", { user: BIN });
+  check(() => ok(count() === before + 2 && multi.txWrites === 0 && multi.text === `${ASK_HEAD}\n${ONE_BY_ONE}\n예: 수입 중고 자전거 15만원`, `C 여러 건에 빚 줄이 섞이면 한 건도 저장하지 않고 한 건씩 보내 달라고 한다(${multi.text.slice(0, 80)})`), "C direct multi");
+  await say(fx, "점심 8000, 지출 빌린 돈 50000", { user: BIN });
+  check(() => eq(count(), before + 4, "C 그 줄에 구분을 붙인 여러 건은 모두 저장된다"), "C direct multi explicit");
+  const long = await say(fx, "민지가 준호한테 5만원 갚아야해", { user: BIN });
+  check(() => ok(count() === before + 4 && long.text === askText("민지가 준호한테 5만원 갚아야해") && long.quick.map((q) => q.messageText).join("|") === "지출 민지가 준호한테 5만원 갚아야해|수입 민지가 준호한테 5만원 갚아야해", "C 사람 사이에 갚을 돈을 적은 말: 저장하지 않고 되묻는다"), "C direct between people");
+  for (const [text, type] of [["빌린 돈 갚음 50000", "expense"], ["한복 빌림 20000", "expense"], ["민지 빌려줌 50000", "expense"], ["카드값 갚음 500000", "expense"]]) {
+    const at = count();
+    const reply = await say(fx, text, { user: BIN });
+    check(() => ok(count() === at + 1 && fx.db.transactions.at(-1).type === type && !reply.text.includes(ASK_HEAD), `C 묻지 않는 꼴 ‘${text}’ 은 예전처럼 저장된다`), `C direct pass ${text}`);
+  }
+});
+// 실제 답 — 단톡방.
+await scene(async (fx) => {
+  const room = hex("room-c"), A = hex("c-a");
+  await say(fx, "점심 12000", { user: A, room });
+  const count = () => fx.db.transactions.length;
+  const before = count();
+  const ask = await say(fx, "빌린 돈 50000", { user: A, room });
+  check(() => ok(count() === before && ask.txWrites === 0, "C 단톡방 ‘빌린 돈 50000’: 저장하지 않는다"), "C room no save");
+  check(() => sameJson(ask.outputs, [{ textCard: { description: `${askText("빌린 돈 50000")}\n\n${ROOM_MENTION_FOOTER}`, buttons: [{ label: "지출 빌린 돈 50000", action: "message", messageText: "지출 빌린 돈 50000" }, { label: "수입 빌린 돈 50000", action: "message", messageText: "수입 빌린 돈 50000" }], buttonLayout: "vertical" } }], "C 단톡방 되묻기 답: 단추 이름이 곧 보낼 말(14자 안)"), "C room ask");
+  const income = await say(fx, "수입 빌린 돈 50000", { user: A, room });
+  check(() => ok(count() === before + 1 && fx.db.transactions.at(-1).type === "income" && income.text.includes("수입 저장했어요"), "C 단톡방에서 그 단추가 보내는 말은 수입으로 저장된다"), "C room income");
+  const long = await say(fx, "민지가 준호한테 5만원 갚아야해", { user: A, room });
+  check(() => ok(count() === before + 1 && long.text.startsWith(askText("민지가 준호한테 5만원 갚아야해")) && JSON.stringify(long.buttons) === JSON.stringify([{ label: "기록하기", action: "mention" }]), `C 단톡방 긴 문장의 되묻기: 보낼 글이 단추에 실리지 않으면 [기록하기](${JSON.stringify(long.labels)})`), "C room long");
+  const settle = await say(fx, "정산", { user: A, room });
+  check(() => ok(settle.text.includes("이번 달 쓴 돈은 12,000원이에요."), `C 되묻고 저장하지 않은 돈은 정산에 들어가지 않는다(${settle.text.split("\n")[1]})`), "C room settle");
+});
+// 웹 쪽은 이 판정을 부르지 않는다(카카오 저장 길의 안전망에만 있다).
+{
+  const read = (path) => fs.readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const readDoc = (path) => { try { return read(path); } catch (_) { return ""; } }; // 문서가 없는 트리(검사만 옮겨 돌릴 때)에서는 빈 글 — 아래 확인이 떨어진다
+  const walk =(dir) => fs.readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(`${dir}/${entry.name}`) : entry.name.endsWith(".js") ? [`${dir}/${entry.name}`] : []);
+  const files = walk("src/modules");
+  const using = (word) => files.filter((file) => read(file).includes(word)).sort();
+  check(() => sameJson(using("kakaoGuardNewV229176"), ["src/modules/kakao/request-guards.js"], "C 새 판정 함수는 카카오 안전망 파일에만 있다"), "C guard file");
+  check(() => sameJson(using("env?.KAKAO_INVITE_BUTTON_DISABLED"), ["src/modules/kakao/response-builders.js"], "B 운영 변수를 읽는 곳은 한 군데"), "B env read");
+  const matching = (pattern) => files.filter((file) => pattern.test(read(file))).sort();
+  check(() => sameJson(matching(/label:\s*"다른 방에서도 쓰기",\s*action:/), ["src/modules/kakao/response-builders.js"], "B 그 단추(이름 + action)를 적은 곳은 한 군데(상수) — 정산·요약 답은 그 상수를 쓴다"), "B invite literal");
+  check(() => sameJson(matching(/plugin:\s*"invite"/), ["src/modules/kakao/manual-guides.js"], "B 설명서 카드의 그 단추 자리는 한 군데(‘함께쓰기’)"), "B invite plugin");
+  check(() => ok(!files.filter((file) => file.startsWith("src/modules/client/")).some((file) => read(file).includes("V229176")), "C 웹·공용 해석기(client) 파일은 이 판에서 바뀌지 않았다"), "C client untouched");
+  // ── D. 문서 ──
+  const config = readDoc("docs/OPERATIONS_CONFIG.md");
+  check(() => ok(config.includes("`KAKAO_INVITE_BUTTON_DISABLED`(V22.9.176, 선택 — 없으면 켜짐)") && config.includes("`KAKAO_DEFAULT_HOUSEHOLD_ID`·`KAKAO_INVITE_BUTTON_DISABLED`·`KAKAO_RETURN_HINTS_DISABLED`"), "D 운영 변수 문서: 설명 문단과 카카오 변수 목록에 있다"), "D config");
+  const rules = readDoc("docs/kakao-manual/03_KAKAO_CANONICAL_RULES_AND_CONFLICTS.md"), learned = readDoc("docs/kakao-manual/LEARNED_SUMMARY.md");
+  check(() => ok(!rules.includes("나와의 채팅과 오픈채팅은 지원하지 않는다") && rules.includes("- 나와의 채팅은 지원하지 않는다.") && /- 오픈채팅: .*2026-07-15.*챗봇\(beta\).*확인하기 전에는/.test(rules), "D 카카오 규칙 문서: 오픈채팅 줄을 보도자료 기준으로 고쳐 적었다(대상인지는 확인 전)"), "D rules");
+  check(() => ok(!learned.includes("오픈채팅·나와의채팅 미지원") && /오픈채팅은 가이드에는 미지원으로 적혀 있으나 .*2026-07-15.*확인 전이다\./.test(learned), "D 카카오 요약 문서: 같은 내용"), "D learned");
+}
+
+check(() => eq(quickInvites.join(" / "), "", "B 그 단추는 어떤 답에서도 바로가기(quickReplies)로 나가지 않는다 — 카드 단추로만"), "B no quick invite");
+
+if (failures.length) {
+  console.error(`FAIL: ${TITLE} [${MODE}] — ${failures.length} of ${checks} checks`);
+  for (const item of failures) console.error(` - ${item}`);
+  process.exit(1);
+}
+console.log(`PASS: ${TITLE} [${MODE}] — 단톡방에서 혼자 쓰는 가계부의 [나도 정산], ‘다른 방에서도 쓰기’ 단추와 끄는 운영 변수, 빌린 돈·남이 갚은 돈 되묻기, 문서 (${checks} checks)`);

@@ -9,13 +9,17 @@ import {
 } from "../features/settled-marks-v229173.js";
 import { canManageMyHousehold } from "../my/access-control.js";
 import { memberCanBeSpender } from "../my/transactions.js";
-import { isUncertainStorageWrite, kakaoNextStepReply, kakaoText } from "./response-builders.js";
+import {
+  KAKAO_INVITE_ROOM_BUTTON_V229176, isUncertainStorageWrite, kakaoInviteButtonOnV229176,
+  kakaoNextStepReply, kakaoText,
+} from "./response-builders.js";
 import { getKakaoEditSessionV4, saveKakaoEditSessionV4 } from "./edit-session-v4.js";
 import { isSessionExpired, josa } from "./edit-state-machine.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, getKakaoFlowState, saveKakaoFlowState,
   saveKakaoFlowStateIfUnchangedV229159,
 } from "./guided-flow-state.js";
+import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { stableShortHash } from "./identity-chat-first.js";
 import {
   KAKAO_SETTLEMENT_TIME_WORD_V229164, kakaoBulkUndoWordV229173,
@@ -359,12 +363,18 @@ const kakaoBulkStaleReplyV229173 = (note, month = "") => {
 };
 
 // 정산 답(정산 명령과 ‘지난달 정산 완료했어?’). 소유자·관리자에게는 그 달을 정산 완료로 표시하는 단추를 단다.
+// V22.9.176(단톡방만 — 1:1 답은 그대로):
+//  · 아직 혼자 쓰는 방의 이번 달 정산(settlement.joinWord)에는 [나도 정산] 을 단다. 그때 [이번 달 정산 완료] 는 내지 않는다 — 혼자 표시해 두면 나중에 들어온 사람의 정산에서
+//    그 기록이 빠진다(‘이번 달 정산 완료’ 라고 치는 길은 그대로다).
+//  · 둘 이상이 나누는 방의 정산 답에는 맨 아래에 [다른 방에서도 쓰기] 를 단다(물은 사람이 누구든). 운영 변수로 끌 수 있다(response-builders.js kakaoInviteButtonOnV229176).
 async function kakaoSettlementReplyV229173(env, household, { month = "", canManage = false, payload = {} } = {}) {
-  const settlement = await kakaoSettlementParts(env, household, { month, canManage });
+  const group = !!getKakaoBotGroupKey(payload);
+  const settlement = await kakaoSettlementParts(env, household, { month, canManage, group });
   if (settlement.failed) markKakaoNluOutcomeV229148(env, "read_failed", settlement.text);
   if (settlement.empty) return kakaoNextStepReply(settlement.text, payload);
-  const buttons = kakaoBulkButtonsV229173([canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : "", settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
-  return kakaoText(settlement.text, buttons);
+  const buttons = kakaoBulkButtonsV229173([settlement.joinWord || (canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : ""), settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
+  const invite = group && Number(settlement.people || 0) >= 2 && kakaoInviteButtonOnV229176(env);
+  return kakaoText(settlement.text, invite ? [...buttons, { ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : buttons);
 }
 
 // 이 파일의 명령이 아니면 null. state 는 이 요청이 이미 읽은 단계 흐름이다.

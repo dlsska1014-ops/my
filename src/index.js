@@ -65213,6 +65213,23 @@ const KAKAO_MANUAL_HOME_GROUP_LABEL = "도움말 보기";
 const KAKAO_RECORD_MENTION_BUTTON = Object.freeze({ label: "기록하기", action: "mention" });
 const KAKAO_NEXT_STEP_CARD_TEXT_MAX = 400;
 
+// V22.9.176: 단톡방 답의 ‘다른 방에서도 쓰기’ 단추. 카카오 그룹 챗봇의 기본 단추(action "invite" — 챗봇을 다른 채팅방에 초대)다. 누르면 카카오톡이 초대할 방을 고르게 하고,
+// 고른 방은 그 방의 가계부를 따로 쓴다(방마다 가계부 하나 — 지금 방의 기록은 따라가지 않는다). 그룹 챗봇 전용이라 1:1 답에는 달지 않는다 — 부르는 곳이 단톡방일 때만 바로가기에 싣는다.
+// 다는 곳: 둘 이상이 나누는 정산 답(settle-commands-v229173.js) · [상세 분석 보기] 가 함께 나가는 요약 답(skill-handler.js) · ‘함께쓰기’ 설명서 카드(manual-guides.js).
+// 기본으로 켜져 있고, 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 가 1·true·on·yes 면 이 단추만 나가지 않는다(글과 다른 단추는 그대로, ‘함께쓰기’ 카드는 예전 단추로 돌아간다) —
+// 실제 방에서 눌러 본 적이 없는 단추라 코드 배포 없이 끌 수 있게 둔 스위치다(V22.9.123 KAKAO_RETURN_HINTS_DISABLED 와 같은 꼴).
+const KAKAO_INVITE_ROOM_BUTTON_V229176 = Object.freeze({ label: "다른 방에서도 쓰기", action: "invite" });
+// 긴 답(글이 카드에 담기지 않는 길이) 뒤에 이 단추만 따로 붙을 때의 카드 제목.
+const KAKAO_INVITE_ROOM_CARD_TITLE_V229176 = "다른 모임 방에서도 쓸 수 있어요";
+function kakaoInviteButtonOnV229176(env) {
+  return !/^(?:1|true|on|yes)$/i.test(String(env?.KAKAO_INVITE_BUTTON_DISABLED || "").trim());
+}
+// 바로가기에 실려 온 것 가운데 단톡방 카드에 그대로 달 플러그인 단추. 위 단추 하나뿐이다(이름과 action 이 모두 같을 때만 — 다른 플러그인은 지나가지 못한다).
+function kakaoGroupPluginButtonsV229176(quickReplies = []) {
+  const found = (Array.isArray(quickReplies) ? quickReplies : []).some((reply) => reply?.action === KAKAO_INVITE_ROOM_BUTTON_V229176.action && reply?.label === KAKAO_INVITE_ROOM_BUTTON_V229176.label);
+  return found ? [{ ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : [];
+}
+
 // V22.9.72: 다음 행동으로 이어지는 답(2026-10-20 디자이너 피드백: 빈 결과·참여 전·예산 없음 안내는 짧게 쓰고 버튼으로 잇는다).
 // 단톡방은 textCard 세로 버튼(메시지 버튼 + 맨 아래 ‘기록하기’ 멘션 플러그인), 1:1 은 바로가기(quickReplies)로 보낸다.
 function kakaoNextStepReply(text, payload = {}, quickReplies = [], { record = true } = {}) {
@@ -65272,7 +65289,8 @@ function kakaoGroupChoiceButtons(quickReplies = []) {
 // V22.9.88(Y-7): 링크 버튼(leadButtons)은 메시지 버튼보다 앞에 둔다. 그래서 늘 첫 카드에 들어가고, 글로 늘어놓는 나머지(rest)에는 오지 않는다.
 // 말풍선이 이미 3개이고 마지막 글이 길어 카드를 못 만들면 링크는 kakaoPlaceLeftLinks 가 다른 자리에 붙인다.
 function kakaoGroupChoiceCards(quickReplies = [], outputs = [], leadButtons = []) {
-  let buttons = [...leadButtons, ...kakaoGroupChoiceButtons(quickReplies)];
+  // V22.9.176: ‘다른 방에서도 쓰기’(플러그인)는 링크·말 보내는 단추 뒤에 둔다. 카드에 자리가 없으면 내지 않는다(글로 늘어놓는 나머지에 넣지 않는다 — 치는 말이 아니다).
+  let buttons = [...leadButtons, ...kakaoGroupChoiceButtons(quickReplies), ...kakaoGroupPluginButtonsV229176(quickReplies)];
   // V22.9.127: 수입·지출을 되묻는 답이 단톡방에서 단추 없이 나가면(보낼 글이 바로가기에 실리지 않는 긴 문장) 다시 보내기 쉽게 ‘기록하기’(봇 부르기)를 단다.
   if (!buttons.length && outputs.some((output) => String(output?.simpleText?.text || "").includes(KAKAO_TYPE_CHOICE_ASK_V229127))) buttons = [{ ...KAKAO_RECORD_MENTION_BUTTON }];
   if (!buttons.length) return { outputs, rest: [] };
@@ -65288,8 +65306,10 @@ function kakaoGroupChoiceCards(quickReplies = [], outputs = [], leadButtons = []
   while (used < buttons.length && merged.length < 3) {
     const chunk = buttons.slice(used, used + 5);
     // V22.9.173: 긴 정산 답(사람이 많은 방) 뒤에 ‘… 정산 완료’ 단추 하나만 오면 고르는 말 대신 언제 누르는지 묻는다.
-    const settleOnly = chunk.length === 1 && / 정산 완료$/.test(chunk[0].messageText || "");
-    const title = used ? "더 보기" : chunk.every((button) => button.action === "webLink") ? "바로 열기" : settleOnly ? "돈을 다 주고받았나요?" : "골라 주세요";
+    // V22.9.176: 카드 제목은 ‘다른 방에서도 쓰기’ 를 뺀 단추로 정한다(그 단추가 붙어도 제목은 예전과 같다). 그 단추뿐이면 무엇을 하는 단추인지 제목으로 알린다.
+    const said = chunk.filter((button) => button.action !== KAKAO_INVITE_ROOM_BUTTON_V229176.action);
+    const settleOnly = said.length === 1 && / 정산 완료$/.test(said[0].messageText || "");
+    const title = used ? "더 보기" : !said.length ? KAKAO_INVITE_ROOM_CARD_TITLE_V229176 : said.every((button) => button.action === "webLink") ? "바로 열기" : settleOnly ? "돈을 다 주고받았나요?" : "골라 주세요";
     merged.push({ textCard: { title, buttons: chunk, buttonLayout: "vertical" } });
     used += chunk.length;
   }
@@ -65878,6 +65898,8 @@ async function kakaoGroupCompatibleResponse(response, payload = {}, origin = "")
     if (!supported.length) return kakaoText(kakaoSkillSafeFallbackText(origin));
     const linked = kakaoLinkOutputs(supported, origin);
     // V22.9.134 M-1: 주소를 단추로 옮긴 글에 봇 부르기를 적는다(단추가 붙는 답이면 마지막 글을 카드 길이 안에 둔다).
+    // V22.9.176: ‘다른 방에서도 쓰기’ 만 붙는 답은 여기에 넣지 않는다 — 그 단추 때문에 글을 카드 길이에 맞추느라 봇 부르기 적기를 줄이지 않는다(글은 그 단추가 없을 때와 글자까지 같다).
+    // 고친 글이 카드에 담기면 한 카드에, 넘으면 글 뒤 따로 붙는 카드에 단다(kakaoGroupChoiceCards).
     const keepCard = linked.links.length > 0 || kakaoGroupChoiceButtons(quickReplies).length > 0
       || linked.outputs.some((output) => String(output?.simpleText?.text || "").includes(KAKAO_TYPE_CHOICE_ASK_V229127));
     const sendButtons = kakaoGroupChoiceButtons(quickReplies).filter((button) => button.action === "message");
@@ -65963,13 +65985,14 @@ function kakaoManualMessageButton(label, messageText) {
   return { label: String(label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: "message", messageText: String(messageText) };
 }
 
-function kakaoManualButtons(items = [], { group = false } = {}) {
+function kakaoManualButtons(items = [], { group = false, invite = false } = {}) {
   const out = [];
   for (const item of items) {
     if (!item) continue;
     if (item.plugin) {
-      // mention·inviteMember 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
-      if (group) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
+      // mention·inviteMember·invite 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
+      // V22.9.176: invite(‘다른 방에서도 쓰기’)는 부르는 곳이 켰을 때만(invite) 낸다 — 껐으면 1:1 처럼 대신할 단추를 쓴다.
+      if (group && (item.plugin !== "invite" || invite)) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
       else if (item.fallback) out.push(kakaoManualMessageButton(item.fallback.messageText, item.fallback.messageText));
       continue;
     }
@@ -66097,7 +66120,9 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
       { label: "친구 초대하기", plugin: "inviteMember" },
       { messageText: "이름설정" },
       { messageText: "단톡방연결" },
-      { messageText: "초대코드" },
+      // V22.9.176: 단톡방에서는 이 자리에 ‘다른 방에서도 쓰기’(챗봇을 다른 채팅방에 초대하는 카카오 기본 단추)를 둔다. 카드 단추는 다섯 개까지라 ‘초대코드’ 와 바꾼다 —
+      // ‘초대코드’ 라고 치는 길은 그대로다. 1:1 과, 이 단추를 끈 때(운영 변수 KAKAO_INVITE_BUTTON_DISABLED)는 예전처럼 ‘초대코드’ 다.
+      { label: "다른 방에서도 쓰기", plugin: "invite", fallback: { messageText: "초대코드" } },
       KAKAO_MANUAL_HOME,
     ],
   },
@@ -66116,24 +66141,25 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
     ],
   },
 });
-function kakaoManualCard(page, { group = false, prefix = "" } = {}) {
+function kakaoManualCard(page, { group = false, prefix = "", invite = false } = {}) {
   const body = !group && page.directDescription ? page.directDescription : page.description;
   const description = [prefix, body].filter(Boolean).join("\n\n").slice(0, KAKAO_MANUAL_CARD_DESCRIPTION_MAX);
   return {
     textCard: {
       title: page.title,
       description,
-      buttons: kakaoManualButtons(page.buttons, { group }),
+      buttons: kakaoManualButtons(page.buttons, { group, invite }),
       buttonLayout: "vertical",
     },
   };
 }
 
-function kakaoManualOutputs(topic = "home", { group = false, statusLine = "" } = {}) {
+// V22.9.176: invite — ‘다른 방에서도 쓰기’ 를 낼지(부르는 곳이 운영 변수를 보고 정한다. 주지 않으면 내지 않는다).
+function kakaoManualOutputs(topic = "home", { group = false, statusLine = "", invite = false } = {}) {
   const page = KAKAO_MANUAL_PAGES[topic] || KAKAO_MANUAL_PAGES.home;
-  const outputs = [kakaoManualCard(page, { group, prefix: topic === "home" ? statusLine : "" })];
+  const outputs = [kakaoManualCard(page, { group, invite, prefix: topic === "home" ? statusLine : "" })];
   if (page.more) {
-    const more = kakaoManualCard(page.more, { group });
+    const more = kakaoManualCard(page.more, { group, invite });
     if (more.textCard.buttons.length) outputs.push(more);
   }
   return outputs;
@@ -73024,6 +73050,52 @@ function kakaoGuardNewV229168(text, rows, today) {
   return null;
 }
 
+// V22.9.176: 빌린 돈·남이 갚은(갚을) 돈 — 저장하지 않고 수입인지 지출인지 되묻는다(V22.9.168 판정까지 모두 받지 않은 말에만, 답은 예전 구분 되묻기 kakaoGuardTypeConflictReplyV229126 그대로).
+// 실제 쓰임에서 나온 꼴이다: 사람 사이에 빌리고 갚는 돈을 적은 말(‘<남>이 <남>한테 5만원 빌림’·‘<남>이 <남>한테 5만원 갚아야 해’·‘<남>이 갚음 50000’)과 ‘빌린 돈 50000’ 이 모두 말한 사람의
+// [기타지출] 지출로 저장됐다 — 쓴 돈이 아니라 들어온 돈이거나 아직 오가지 않은 돈이고, 방의 정산에도 그 사람이 낸 돈으로 들어간다.
+// 금액·날짜·구분을 새로 읽지 않는다 — 해석기가 지출로 읽은 기록의 글에서 아래 정확한 꼴만 보고 묻는다. DB 를 부르지 않는다. 카카오만이다(웹 빠른 입력은 저장 전에 구분이 화면에 보인다).
+//  빌린 돈:
+//   ① ‘빌린 돈·꾼 돈’ 바로 뒤가 금액 — ‘빌린 돈 50000’·‘민지한테 빌린 돈 5만원’·‘빌린돈 오만원’ (‘빌린 돈 이자 5000’·‘빌린 책 연체료 2000’ 은 아니다)
+//   ② ‘돈·현금(을) 빌림·빌렸…·꿨…’ — ‘돈 빌림 50000’·‘돈을 빌렸어 5만원’
+//      ①·② 는 그 말 바로 앞이 남 주어면 묻지 않는다(‘민지가 돈 빌림 50000’·‘민지가 빌린 돈 50000’ — 누구에게서인지 없는 말은 내가 빌려준 돈일 수 있어 예전처럼 지출).
+//   ③ ‘<사람>한테(서)·에게(서)·께’ 뒤에 돈·금액 말만 두고(둘까지) ‘빌림·빌렸…·꿨…’ — ‘민지한테 5만원 빌림’·‘엄마한테 돈 빌렸어 10만원’·‘민지가 엄마한테 5만원 빌림’
+//      (‘친구한테 카메라 빌림 10000’ 은 물건이라 아니다)
+//   빌린 돈의 세 꼴은 갚은 말이 함께 있으면 묻지 않는다(‘빌린 돈 갚음 50000’·‘빌린 돈 50000 갚음’ 은 내가 갚은 돈 — 지출이 맞다).
+//  남이 갚은·갚을 돈: ‘<남>이·가·께서’ 뒤에 사람 말(<남>이·가, <사람>한테·에게·께)·빌린 말(빌린·빌려 간·꿔 간)·돈·금액 말만 두고(넷까지) ‘갚음·갚았…·갚은·갚을·갚아야…·갚기로·갚아 줌(줬)’ —
+//   ‘민지가 갚음 50000’·‘민지가 5만원 갚기로 함’·‘동생이 갚을 돈 30000’·‘민지가 빌린 돈 갚음 50000’·‘민지가 준호한테 5만원 갚아야 해’. 주어가 나(내가·제가·우리가·저희가)이거나
+//   값·대금·대출·할부·이자·월세·세·비로 끝나는 말(‘카드값이 밀려서 갚음’)이면 아니고, 사이에 다른 말이 끼면(‘남편이 카드값 갚음’·‘돈이 생겨서 대출 갚음’) 보지 않는다.
+//  묻지 않는 것: 앞에 ‘지출·수입’ 을 붙인 말(글 전체·그 기록 줄 — 되묻기 단추가 보내는 말이 다시 막히지 않는다), 빌려준 말(‘민지 빌려줌 50000’·‘민지한테 5만원 빌려줬어’ — 위 꼴에 맞지 않는다.
+//  남이 갚았다는 말이 함께 있으면 묻는다: ‘빌려준 돈 민지가 갚음 50000’), 물건을 빌린 말
+//  (‘한복 빌림 20000’), ‘카드값·대출 갚음’, ‘내가 갚음 50000’·‘민지한테 5만원 갚음’(내가 갚은 돈), 해석기가 수입으로 읽은 기록.
+const KAKAO_GUARD_DEBT_AMOUNT_V229176 = String.raw`(?:\d[\d,.]*\s?(?:만|천|백)?\s?원?|[일이삼사오육칠팔구십백천만]+\s?원)`;
+const KAKAO_GUARD_DEBT_MONEY_V229176 = String.raw`(?:${KAKAO_GUARD_DEBT_AMOUNT_V229176}|돈|현금)(?:을|를)?`;
+const KAKAO_GUARD_DEBT_WHO_V229176 = String.raw`[가-힣]{1,8}(?:한테서?|에게서?|께)`;
+const KAKAO_GUARD_DEBT_OTHER_V229176 = String.raw`(?<![가-힣])(?!(?:내|제|우리|저희|네)가)(?![가-힣]*(?:값|대금|대출|할부|이자|월세|세|비)(?:이|가)(?![가-힣]))[가-힣]{1,8}(?:이|가|께서)`;
+// ①·②
+const KAKAO_GUARD_DEBT_IN_V229176 = new RegExp(String.raw`(?:^|\s)(?:(?:빌린|꾼)\s?돈(?:은|이)?\s?(?=\d|[일이삼사오육칠팔구십백천만]+\s?원)|(?:돈|현금)(?:을|를)?\s?(?:빌림|빌렸|꿨))`);
+// ③
+const KAKAO_GUARD_DEBT_FROM_V229176 = new RegExp(String.raw`(?:^|\s)${KAKAO_GUARD_DEBT_WHO_V229176}\s(?:${KAKAO_GUARD_DEBT_MONEY_V229176}\s){0,2}(?:빌림|빌렸|꿨)`);
+const KAKAO_GUARD_DEBT_BACK_V229176 = new RegExp(String.raw`${KAKAO_GUARD_DEBT_OTHER_V229176}\s(?:(?:${KAKAO_GUARD_DEBT_WHO_V229176}|${KAKAO_GUARD_DEBT_OTHER_V229176}|빌린|빌려\s?간|꿔\s?간|${KAKAO_GUARD_DEBT_MONEY_V229176})\s){0,4}갚(?:음|았|은|을|아야|기로|아\s?(?:줌|줬))`);
+const KAKAO_GUARD_DEBT_OTHER_END_V229176 = new RegExp(String.raw`${KAKAO_GUARD_DEBT_OTHER_V229176}$`);
+const KAKAO_GUARD_DEBT_REPAY_V229176 = /갚|상환|반납|돌려\s?(?:줌|줬|주|드)/;
+function kakaoGuardDebtMoneyV229176(text, rows) {
+  return rows.some((row) => {
+    if (row.type !== "expense") return false;
+    const t = kakaoGuardNormV229120(String(typeof row?.raw_text === "string" ? row.raw_text : rows.length === 1 ? text : ""));
+    if (!t || KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t)) return false;
+    if (KAKAO_GUARD_DEBT_BACK_V229176.test(t)) return true;
+    if (KAKAO_GUARD_DEBT_REPAY_V229176.test(t)) return false;
+    if (KAKAO_GUARD_DEBT_FROM_V229176.test(t)) return true;
+    const borrowed = KAKAO_GUARD_DEBT_IN_V229176.exec(t);
+    return !!borrowed && !KAKAO_GUARD_DEBT_OTHER_END_V229176.test(t.slice(0, borrowed.index).trimEnd());
+  });
+}
+function kakaoGuardNewV229176(text, rows) {
+  const t = kakaoGuardNormV229120(String(text || "").replace(/\r/g, ""));
+  if (KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t) || !kakaoGuardDebtMoneyV229176(text, rows)) return null;
+  return { ...kakaoGuardTypeConflictReplyV229126(text, rows), kind: "debt_money" };
+}
+
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   if (!rows.length) return null;
@@ -73091,9 +73163,10 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.166: 낱말 조각과 섞인 맨 금액 조각(kakaoGuardNewV229166)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.167: 점으로 쓴 날짜·앞 숫자 이름·결제수단 조각(kakaoGuardNewV229167)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   // V22.9.168 T3: 결제가 되지 않았다는 말·기록하지 말라는 말·예시·사려는 말·앞날의 쓸 예정(kakaoGuardNewV229168)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
+  // V22.9.176: 빌린 돈·남이 갚은(갚을) 돈(kakaoGuardNewV229176)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
     || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today) || kakaoGuardNewV229167(text, rows, today)
-    || kakaoGuardNewV229168(text, rows, today);
+    || kakaoGuardNewV229168(text, rows, today) || kakaoGuardNewV229176(text, rows);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.
@@ -74796,8 +74869,11 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
     : refundApplied.surplus > 0 ? [`연결한 환불 ${numberWithCommas(refundApplied.surplus)}원은 이 기간 지출보다 많아 수입으로 남겼어요.`] : [];
   const expenseNotes = [wholeThisMonth && aheadExpense ? `오늘 뒤 날짜 ${numberWithCommas(aheadExpense)}원 포함` : "", refundNote && !refund.failed ? refundNote : ""].filter(Boolean);
   const cta = await maybeKakaoCta(env, user.id, household.id, origin, "analysis", `${origin}/my/analysis?household_id=${encodeURIComponent(household.id)}&month=${encodeURIComponent(range.month)}`);
-  if (weekCard) return { empty: false, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, priorComplete: priorComplete && !(refund.enabled && refund.available), refundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
-  return { empty: false, text: [
+  // V22.9.176: [상세 분석 보기] 가 함께 나가는 답이고(같은 사람·같은 가계부에 하루 한 번쯤 — maybeKakaoCta 의 간격) 이 기간에 지출을 적은 사람이 둘 이상이면, 단톡방 답에
+  // ‘다른 방에서도 쓰기’ 를 달 수 있다고 알린다(invite). 단톡방인지·운영 변수로 껐는지는 부르는 곳(skill-handler.js)이 본다. 새로 읽거나 쓰는 것은 없다.
+  const invite = !!cta && [...byUser.keys()].filter(Boolean).length >= 2;
+  if (weekCard) return { empty: false, invite, text: kakaoLastWeekCardTextV229163({ household, range, rows, priorRows, priorComplete: priorComplete && !(refund.enabled && refund.available), refundEntries, income, expenseNotes, refundLines, byUser, spenderLabels }) + reserveLine + cta };
+  return { empty: false, invite, text: [
     `📊 ${range.label} 요약`,
     `가계부: ${household.name || "가계부"}`,
     "",
@@ -76303,7 +76379,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // "입력 예시"는 앞의 "입력"이 명령 접두어로 벗겨져 "예시"가 되므로, 멘션만 뺀 원문으로 먼저 판별한다.
   const manualTopic = routeFacts.manualTopic;
   // V22.9.115: 설명서를 부른 사람도 답 뒤에 이 방 가계부에 들인다(답은 예전처럼 바로).
-  if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey }); }
+  // V22.9.176: 단톡방의 ‘함께쓰기’ 카드에는 ‘다른 방에서도 쓰기’ 를 단다(운영 변수로 껐으면 예전 단추 — manual-guides.js).
+  if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey, invite: kakaoInviteButtonOnV229176(env) }); }
 
   // V22.9.126 FC-11: ‘수정 01번 내용 자동차보험’ 처럼 고치기 명령으로 읽히는 말은 값의 낱말(자동차보험·홈페이지·개인정보 …)로 공개 안내를 내지 않고 고치기로 보낸다.
   const bypassPublic = roomRestartCommand || !!separatePurchaseCommand || editLikeUtterance || isKakaoStartCommand(utterance) || isHelpCommand(utterance) || isCommandMenuCommand(utterance) ||
@@ -77097,7 +77174,9 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   }
   if (summaryRange) {
     const dateSummary = await kakaoDateSummaryParts(env, household, user, summaryRange, origin);
-    return dateSummary.empty ? kakaoNextStepReply(dateSummary.text, payload) : kakaoText(dateSummary.text);
+    if (dateSummary.empty) return kakaoNextStepReply(dateSummary.text, payload);
+    // V22.9.176: 단톡방에서 [상세 분석 보기] 가 함께 나가는 요약 답(지출을 적은 사람이 둘 이상)에는 그 아래 ‘다른 방에서도 쓰기’ 를 단다. 1:1 답과 끈 때는 예전 그대로다.
+    return kakaoText(dateSummary.text, dateSummary.invite && botGroupKey && kakaoInviteButtonOnV229176(env) ? [{ ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : null);
   }
 
   if (!strongTransactionInput && isSummaryCommand(utterance)) {
@@ -82324,11 +82403,16 @@ function kakaoBulkUndoWordV229173(kind = "", month = "") {
   return `${head} ${kind === "payer" ? "지출자" : "정산 완료"} 되돌리기`;
 }
 
+// V22.9.176: 혼자 쓰는 방의 정산 답에 다는 단추 이름. 단톡방 단추는 이름을 그대로 보내므로 이름 = 보낼 말이다. ‘나도 정산’ 은 예전부터 정산으로 읽는 말이라(isSettlementCommand)
+// 그 방의 다른 사람이 누르면 이 방 가계부에 들어오고 둘이 나눈 답을 받는다 — 해석을 넓히지 않는다. 이번 달 답에만 단다: 달을 넣은 ‘나도 11월 정산’ 은 정산으로 읽지 않는 말이다.
+const KAKAO_SETTLEMENT_JOIN_WORD_V229176 = "나도 정산";
+
 // V22.9.72: 정산할 지출이 없으면 짧은 안내만 돌려주고(empty) 호출부가 ‘기록하기’ 버튼을 붙인다(2026-10-20 디자이너 피드백).
 // V22.9.164 K7: month(‘YYYY-MM’)를 받으면 그 달로 계산한다(읽는 일은 이번 달과 같다 — 구성원·그 달 기록·나간 사람 이름). 없으면 이번 달.
 // V22.9.173: 정산 완료로 표시한 기록은 빼고 계산한다. 표시가 하나도 없는 달의 글은 예전과 같다. 표시를 못 읽으면 금액을 보이지 않는다(failed).
 // canSettle: 이 달을 정산 완료로 표시할 지출이 있다, hasSettled: 이미 표시한 지출이 있다(부르는 곳이 단추를 정한다). canManage: 표시할 수 있는 사람이 물었다.
-async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "", canManage = false } = {}) {
+// V22.9.176: group(단톡방에서 물었다)을 받고, 나누는 사람 수(people)와 혼자 쓰는 방의 이번 달 답에 다는 단추 이름(joinWord)을 함께 돌려준다 — 아래 KAKAO_SETTLEMENT_JOIN_WORD_V229176.
+async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "", canManage = false, group = false } = {}) {
   const month = /^\d{4}-\d{2}$/.test(String(askedMonth || "")) ? String(askedMonth) : currentMonthKst();
   const label = kakaoSettlementMonthLabelV229164(month);
   const thisMonth = label === "이번 달";
@@ -82336,7 +82420,8 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (!read.marks) return { empty: false, failed: true, month, text: `📊 ${month} 정산\n어떤 기록이 정산 완료인지 확인하지 못해 금액을 보이지 않아요.\n잠시 뒤 다시 보내 주세요.` };
   const { refund, split } = read;
   const model = read.model(split.open);
-  const state = { empty: false, month, canSettle: split.open.some((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0), hasSettled: split.done.length > 0 };
+  const count = Math.max(1, Math.round(Number(model.participantCount || 1)));
+  const state = { empty: false, month, people: count, canSettle: split.open.some((row) => String(row.user_id || "").trim() && Math.round(Number(row.amount || 0)) > 0), hasSettled: split.done.length > 0 };
   const changedLines = split.changed.length ? [`정산한 뒤 금액이나 지출자가 바뀐 ${settledCountTextV229173(split.changed)}은 계산에 넣지 않았어요. 웹 거래 내역에서 확인해 주세요.`] : [];
   // V22.9.76 카카오 감사 14: 이 답장에는 환급 계산이 없다. 정산은 지출만 나누고 환급(돌려받은 돈)을 빼지 않으며, 환급 연결
   // 미리보기는 웹 정산 화면(소유자·관리자)에만 있다. 예전 문장은 여기서 환급을 미리 계산해 주는 것처럼 읽혔다.
@@ -82356,7 +82441,6 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
     return { ...state, empty: true, text: [`📊 ${month} 정산`, `가계부: ${household.name || "가계부"}`, "", ...emptyLines, "", ...refundLines].join("\n") };
   }
   // V22.9.134 S-1: 읽는 차례를 바꾼다 — 무엇을 어떻게 나눴는지 → 누가 누구에게 얼마(할 일) → 사람마다 낸 돈과 결과 → 이름 안내 → 환급 안내.
-  const count = Math.max(1, Math.round(Number(model.participantCount || 1)));
   const totalText = `${numberWithCommas(model.totalExpense)}원${model.refundTotal ? `(환불 ${numberWithCommas(model.refundTotal)}원 뺌)` : ""}`;
   // 연결한 환불이 지출보다 많은 달(환불 연결이 켜져 있을 때만)은 ‘함께 쓴 돈 -5,000원’ 이라고 하지 않고 남는 지출이 없다고 적는다. 얼마가 많은지는 그다음
   // 줄(kakaoRefundSurplusLine)이 말한다(독립 검토 — ‘-5,000원이에요’ 는 어색하고 다음 줄과 겹쳤다).
@@ -82365,6 +82449,20 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   // V22.9.173: 이미 정산한 기록을 뺀 달은 무엇을 나눴는지 바로 보이게 ‘아직 정산하지 않은 지출’ 이라고 적고, 뺀 건수·금액을 한 줄로 알린다.
   const partly = split.states.size > 0;
   const settledLines = [...(split.done.length ? [`정산 완료한 ${settledCountTextV229173(split.done)}은 빼고 계산했어요.`] : []), ...changedLines];
+  // V22.9.176: 단톡방에서 아직 혼자 쓰는 가계부의 이번 달 정산. 예전 답은 ‘나눌 사람이 한 명뿐이에요’·‘서로 주고받을 돈이 없어요’ 로 끝나 다음에 할 일이 없었다(방에 다른 사람이 있어도
+  // 그 사람이 한 번 불러야 이 방 가계부에 들어온다). 이제 함께 쓴 사람이 누를 단추를 알리고, 한 사람뿐인 ‘이렇게 보내면 돼요’·‘한 사람씩 보면’ 은 뺀다(머리 줄의 금액과 같은 말이다).
+  // 정산 완료로 뺀 건수·지출자 미지정 금액·환급 안내 줄은 그대로 둔다. 1:1 채팅·다른 달·연결한 환불이 지출보다 많거나 같은 달은 예전 글 그대로다.
+  if (group && thisMonth && count === 1 && model.totalExpense > 0) {
+    return { ...state, joinWord: KAKAO_SETTLEMENT_JOIN_WORD_V229176, text: [
+      `📊 ${month} 정산`,
+      `${when} ${partly ? "아직 정산하지 않은 지출은" : "쓴 돈은"} ${totalText}이에요. 아직 혼자 쓰고 있어요.`,
+      `함께 쓴 분이 아래 ‘${KAKAO_SETTLEMENT_JOIN_WORD_V229176}’을 누르면 바로 나눠서 알려 드려요.`,
+      ...settledLines,
+      ...unknownPaidLines,
+      "",
+      ...refundLines.map((line) => `※ ${line}`),
+    ].join("\n") };
+  }
   const headLine = model.totalExpense < 0 ? `${when} 함께 쓴 돈에서 연결한 환불 ${numberWithCommas(model.refundTotal || 0)}원을 빼면 남는 지출이 없어요(${numberWithCommas(count)}명).`
     : count > 1 ? `${when} ${partly ? "아직 정산하지 않은 지출" : "함께 쓴 돈"} ${totalText}을 ${numberWithCommas(count)}명이 똑같이 나눴어요.` : `${when} ${partly ? "아직 정산하지 않은 지출은" : "쓴 돈은"} ${totalText}이에요. 나눌 사람이 한 명뿐이에요.`;
   // 연결한 환불이 지출보다 많은 달의 둘째 줄: 주고받을 돈이 있을 때만 ‘아래대로 보내면 돼요’ 까지 적는다(독립 검토 — 한 사람뿐이면 바로 아래가 ‘주고받을 돈이 없어요’ 다).
@@ -82897,12 +82995,18 @@ const kakaoBulkStaleReplyV229173 = (note, month = "") => {
 };
 
 // 정산 답(정산 명령과 ‘지난달 정산 완료했어?’). 소유자·관리자에게는 그 달을 정산 완료로 표시하는 단추를 단다.
+// V22.9.176(단톡방만 — 1:1 답은 그대로):
+//  · 아직 혼자 쓰는 방의 이번 달 정산(settlement.joinWord)에는 [나도 정산] 을 단다. 그때 [이번 달 정산 완료] 는 내지 않는다 — 혼자 표시해 두면 나중에 들어온 사람의 정산에서
+//    그 기록이 빠진다(‘이번 달 정산 완료’ 라고 치는 길은 그대로다).
+//  · 둘 이상이 나누는 방의 정산 답에는 맨 아래에 [다른 방에서도 쓰기] 를 단다(물은 사람이 누구든). 운영 변수로 끌 수 있다(response-builders.js kakaoInviteButtonOnV229176).
 async function kakaoSettlementReplyV229173(env, household, { month = "", canManage = false, payload = {} } = {}) {
-  const settlement = await kakaoSettlementParts(env, household, { month, canManage });
+  const group = !!getKakaoBotGroupKey(payload);
+  const settlement = await kakaoSettlementParts(env, household, { month, canManage, group });
   if (settlement.failed) markKakaoNluOutcomeV229148(env, "read_failed", settlement.text);
   if (settlement.empty) return kakaoNextStepReply(settlement.text, payload);
-  const buttons = kakaoBulkButtonsV229173([canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : "", settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
-  return kakaoText(settlement.text, buttons);
+  const buttons = kakaoBulkButtonsV229173([settlement.joinWord || (canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : ""), settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
+  const invite = group && Number(settlement.people || 0) >= 2 && kakaoInviteButtonOnV229176(env);
+  return kakaoText(settlement.text, invite ? [...buttons, { ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : buttons);
 }
 
 // 이 파일의 명령이 아니면 null. state 는 이 요청이 이미 읽은 단계 흐름이다.

@@ -47,10 +47,11 @@ import {
   kakaoImageNotSupportedText, kakaoPublicCommandReply, parseCreateHouseholdCommand,
 } from "./intent-nlu.js";
 import {
-  KAKAO_QR_MESSAGE_MAX_V229127, KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies,
-  kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply, kakaoNextStepReply,
-  kakaoRoomLedgerLinkOutputsV229129, kakaoTermsNoticeResponseV229118, kakaoText,
-  kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
+  KAKAO_INVITE_ROOM_BUTTON_V229176, KAKAO_QR_MESSAGE_MAX_V229127, KAKAO_TERMS_NOTICE_LINE_V229118,
+  dedupeQuickReplies, kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply,
+  kakaoInviteButtonOnV229176, kakaoNextStepReply, kakaoRoomLedgerLinkOutputsV229129,
+  kakaoTermsNoticeResponseV229118, kakaoText, kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply,
+  noteKakaoTermsNoticeDroppedV229118,
 } from "./response-builders.js";
 import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
 import {
@@ -869,7 +870,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // "입력 예시"는 앞의 "입력"이 명령 접두어로 벗겨져 "예시"가 되므로, 멘션만 뺀 원문으로 먼저 판별한다.
   const manualTopic = routeFacts.manualTopic;
   // V22.9.115: 설명서를 부른 사람도 답 뒤에 이 방 가계부에 들인다(답은 예전처럼 바로).
-  if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey }); }
+  // V22.9.176: 단톡방의 ‘함께쓰기’ 카드에는 ‘다른 방에서도 쓰기’ 를 단다(운영 변수로 껐으면 예전 단추 — manual-guides.js).
+  if (manualTopic) { await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" }); return kakaoManualReply(manualTopic, { group: !!botGroupKey, invite: kakaoInviteButtonOnV229176(env) }); }
 
   // V22.9.126 FC-11: ‘수정 01번 내용 자동차보험’ 처럼 고치기 명령으로 읽히는 말은 값의 낱말(자동차보험·홈페이지·개인정보 …)로 공개 안내를 내지 않고 고치기로 보낸다.
   const bypassPublic = roomRestartCommand || !!separatePurchaseCommand || editLikeUtterance || isKakaoStartCommand(utterance) || isHelpCommand(utterance) || isCommandMenuCommand(utterance) ||
@@ -1663,7 +1665,9 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   }
   if (summaryRange) {
     const dateSummary = await kakaoDateSummaryParts(env, household, user, summaryRange, origin);
-    return dateSummary.empty ? kakaoNextStepReply(dateSummary.text, payload) : kakaoText(dateSummary.text);
+    if (dateSummary.empty) return kakaoNextStepReply(dateSummary.text, payload);
+    // V22.9.176: 단톡방에서 [상세 분석 보기] 가 함께 나가는 요약 답(지출을 적은 사람이 둘 이상)에는 그 아래 ‘다른 방에서도 쓰기’ 를 단다. 1:1 답과 끈 때는 예전 그대로다.
+    return kakaoText(dateSummary.text, dateSummary.invite && botGroupKey && kakaoInviteButtonOnV229176(env) ? [{ ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : null);
   }
 
   if (!strongTransactionInput && isSummaryCommand(utterance)) {
