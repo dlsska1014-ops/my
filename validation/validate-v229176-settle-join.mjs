@@ -22,7 +22,7 @@
 // 실행: node validation/validate-v229176-settle-join.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { app, BASE, fixture, intercept, putSetting, ROOM_MENTION_FOOTER, withClock, withoutInviteButtonV229176 } from "./lib-audit-v22934.mjs";
+import { app, BASE, fixture, intercept, putSetting, ROOM_MENTION_FOOTER, withClock, withoutInviteButtonV229176, withoutInviteLinkV229177 } from "./lib-audit-v22934.mjs";
 
 const GUARDS = await import(new URL("../src/modules/kakao/request-guards.js", import.meta.url).href);
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
@@ -554,7 +554,8 @@ await scene(async (fx) => {
   check(() => sameJson(together.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["도움말 보기", "message"]], "B 단톡방 ‘함께쓰기’ 카드: 넷째 단추가 [다른 방에서도 쓰기](다섯 개 그대로)"), "B together group");
   check(() => ok(JSON.stringify(together.invites) === JSON.stringify([INVITE]) && card(together).title === "함께쓰기", "B ‘함께쓰기’ 카드의 그 단추도 이름과 action 만 가진다"), "B together shape");
   const direct = await say(fx, "함께쓰기", { user: BIN });
-  check(() => sameJson(direct.buttons.map((b) => [b.label, b.action]), [["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말", "message"]], "B 1:1 ‘함께쓰기’ 카드는 예전 단추 그대로([초대코드])"), "B together direct");
+  // V22.9.177 에서 고쳐 씀: 1:1 에서 빠지던 첫 자리에 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크) 주소 단추가 선다 — 모양은 validate-v229177-invite-link 가 본다.
+  check(() => sameJson(direct.buttons.map((b) => [b.label, b.action]), [["단톡방에 초대하기", "webLink"], ["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말", "message"]], "B 1:1 ‘함께쓰기’ 카드에는 ‘다른 방에서도 쓰기’ 가 없고 [초대코드] 는 그대로다(V22.9.177 부터 첫 자리에 [단톡방에 초대하기])"), "B together direct");
   let seen = 0;
   for (const ask of ["도움말", "기록하기", "리포트보기", "예산정하기", "함께쓰기", "웹관리하기", "고치기", "정기지출 방법"]) {
     const inRoom = await say(fx, ask, { user: A, room }), inDirect = await say(fx, ask, { user: BIN });
@@ -769,6 +770,8 @@ check(() => sameJson(BUILDERS.KAKAO_INVITE_ROOM_BUTTON_V229176, INVITE, "B 단�
     check(() => eq(a.calls, b.calls, `B ${label}: DB 호출 수는 켜든 끄든 같다`), `B switch calls ${index}`);
     check(() => eq(offWord[index].reply.json, b.json, `B ${label}: 값 ‘Yes’ 로 끈 답 = ‘1’ 로 끈 답`), `B switch yes ${index}`);
     check(() => eq(onZero[index].reply.json, a.json, `B ${label}: 값 ‘0’ 은 켜진 답`), `B switch zero ${index}`);
+    // V22.9.177 에서 더함: 1:1 답의 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크를 여는 주소 단추)도 이 변수로 함께 꺼진다 — 그 단추만 떼면 끈 답과 글자까지 같다.
+    if (a.raw.includes("chatbot/invite")) { check(() => eq(normIds(withoutInviteLinkV229177(a.raw)), b.json, `B ${label}: 1:1 의 [단톡방에 초대하기] 만 떼면 끈 답과 글자까지 같다(V22.9.177)`), `B strip link ${index}`); continue; }
     if (!a.invites.length) { check(() => eq(a.json, b.json, `B ${label}: 그 단추가 없는 답은 켜든 끄든 글자까지 같다`), `B same ${index}`); continue; }
     withInvite += 1;
     check(() => eq(a.invites.length, 1, `B ${label}: 그 단추는 하나`), `B one ${index}`);

@@ -87,6 +87,20 @@ function currentRequestBaseUrl(url = null) {
   return normalizeBaseUrl(url?.origin || "");
 }
 
+// V22.9.177: 카카오톡 채널 ‘말해가계부’ 의 주소는 원본에서 여기 한 곳에만 적는다(validate-v229140-public-examples 가 원본 전체에서 그 주소 글자를 센다).
+// 1:1 채팅 주소(공개 웹의 [카카오톡에서 시작하기] — V22.9.140 에 guide-content.js 에 두었던 값을 옮겼다)와 카카오 공식 ‘챗봇 초대하기 링크’(그룹 챗봇 개발 가이드
+// ‘플러그인’ 절의 주소 꼴 — 누르면 초대할 단톡방을 고르는 창이 뜬다. 2026-12-18 휴대폰 카카오톡에서 확인)를 여기서 만든다.
+// referer 는 어디에 둔 단추인지 적는 표식이다. 확인한 꼴(영문 소문자)만 쓰고 정해 둔 값만 붙인다. 그 값은 채팅방 입장 알림(웹훅)을 카카오에 신청해야
+// 우리에게 오고 지금은 오지 않는다 — 표식으로 무엇을 잰다고 적지 않는다.
+const KAKAO_CHANNEL_HOME_URL_V229177 = "https://pf.kakao.com/_WpNXX";
+const KAKAO_CHANNEL_CHAT_URL_V229177 = `${KAKAO_CHANNEL_HOME_URL_V229177}/chat`;
+const KAKAO_CHATBOT_INVITE_LABEL_V229177 = "단톡방에 초대하기";
+const KAKAO_CHATBOT_INVITE_REFERERS_V229177 = Object.freeze(["webhome", "webguide", "webgroup", "websettle", "webliving", "chattogether", "chatsettle"]);
+function kakaoChatbotInviteUrlV229177(referer = "") {
+  const mark = KAKAO_CHATBOT_INVITE_REFERERS_V229177.includes(referer) ? referer : "";
+  return `${KAKAO_CHANNEL_HOME_URL_V229177}/chatbot/invite${mark ? `?referer=${mark}` : ""}`;
+}
+
 const KAKAO_REPRESENTATIVE_COMMANDS = Object.freeze([
   { order: 1, label: "시작", command: "시작", messageText: "시작", description: "" },
   { order: 2, label: "새 가계부 만들기", command: "새 가계부 만들기", messageText: "새 가계부 만들기", description: "" },
@@ -626,6 +640,7 @@ function publicSiteFooter() {
 // @build:exports-start
 export {
   APP_MODE, APP_VERSION, BUSINESS_FOOTER_INFO, DEFAULT_PUBLIC_BASE_URL,
+  KAKAO_CHANNEL_CHAT_URL_V229177, KAKAO_CHATBOT_INVITE_LABEL_V229177,
   KAKAO_GUIDE_COPY_REVISION_DATE, KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS,
   POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE,
   PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150,
@@ -634,9 +649,10 @@ export {
   adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName, canonicalRedirectResponse,
   cardPerformanceEnabled, currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
   hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled, kakaoChatCommandCatalog,
-  kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg, memeCardsEnabled,
-  normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled, publicAdsenseHead,
-  publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav, publicSupportEmail,
-  renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml, termsNoticeLineHtml,
+  kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg,
+  memeCardsEnabled, normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled,
+  publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav,
+  publicSupportEmail, renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml,
+  termsNoticeLineHtml,
 };
 // @build:exports-end

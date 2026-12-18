@@ -98,7 +98,9 @@ try {
             seenButtonTexts.add(b.messageText);
           } else if (b.action === "webLink") {
             // V22.9.88 Y-7: 단톡방의 ‘웹가계부’ 는 누르면 웹 가계부가 바로 열리는 링크 버튼이다(1:1 은 웹 연결 코드 답으로 가는 메시지 버튼).
-            ok(group && b.label === "웹가계부" && b.webLinkUrl === "https://malhaebook.com/my", `${where} ${topic}: ${b.label} 링크 버튼은 단톡방 ‘웹가계부’ 만 (${b.webLinkUrl})`);
+            // V22.9.177: 1:1 ‘함께쓰기’ 카드의 첫 자리 [단톡방에 초대하기] 는 카카오 공식 챗봇 초대하기 링크(우리 채널)를 연다 — 그 카드에만 있는 단 하나의 바깥 주소 단추다.
+            const inviteLink = !group && topic === "together" && b.label === "단톡방에 초대하기" && b.webLinkUrl === "https://pf.kakao.com/_WpNXX/chatbot/invite?referer=chattogether" && Object.keys(b).length === 3;
+            ok(inviteLink || (group && b.label === "웹가계부" && b.webLinkUrl === "https://malhaebook.com/my"), `${where} ${topic}: ${b.label} 링크 버튼은 단톡방 ‘웹가계부’ 와 1:1 ‘함께쓰기’ 의 [단톡방에 초대하기] 만 (${b.webLinkUrl})`);
           } else {
             ok(group && GROUP_PLUGINS.has(b.action), `${where} ${topic}: ${b.label} 플러그인은 단톡방에서만 (${b.action})`);
             if (b.action === "invite") ok(topic === "together" && b.label === "다른 방에서도 쓰기" && Object.keys(b).length === 2, `${where} ${topic}: 다른 방에 초대하는 단추는 ‘함께쓰기’ 카드에만, 이름·action 만 가진다`);

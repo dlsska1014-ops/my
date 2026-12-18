@@ -275,7 +275,8 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134) text = build(8, false);
   for (let shown = 7; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 3; shown -= 1) text = build(shown, false);
   for (let shown = 3; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 1; shown -= 1) text = build(shown, false, true);
-  return { ...state, text };
+  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명뿐이고 나눌 지출이 있는 답(어느 달이든)이면 directInvite — 부르는 곳이 글 뒤에 [단톡방에 초대하기] 카드를 단다. 글은 그대로다.
+  return { ...state, text, directInvite: !group && count === 1 && model.totalExpense > 0 };
 }
 
 // V22.9.173: 그 달 정산에 쓰는 것(구성원·기록·정산 완료 표시)을 동시에 읽는다. 정산 답과 정산 완료·지출자 바꾸기(settle-commands-v229173.js — 물을 때와, 잠금 안에서 저장하기 전)가 같은 값을 쓴다.

@@ -50,6 +50,7 @@
   - Event API 무료 요금제는 메일로 신청.
 - Webhook: entrance / leave / inviteMember 이벤트. 신청 시 botId + HTTPS URL + Header.
   초대 링크: `https://pf.kakao.com/{encoded_profile_id}/chatbot/invite?referer={referer}` — 입장 이벤트에서 inviter botUserKey + referer 수신 가능.
+  2026-12-18 휴대폰에서 이 링크로 방을 골라 챗봇이 초대되는 것을 확인했다. V22.9.177 부터 공개 웹 다섯 쪽·1:1 두 곳에 이 링크 단추를 둔다(주소는 site-config.js 한 곳, Webhook 을 신청하지 않아 referer 는 아직 받지 않는다).
 - 생성형 AI 콜백 URL: 5분 유효, 1회 호출.
 - 디버깅: `@{봇이름} .showmethebug` → chp로 시작하는 Footprint ID.
 

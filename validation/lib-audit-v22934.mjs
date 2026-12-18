@@ -323,6 +323,39 @@ export function withoutInviteButtonV229176(json) {
   if (removed !== 1) throw new Error(`‘다른 방에서도 쓰기’ 단추가 ${removed}개다(하나여야 한다)`);
   return JSON.stringify(data);
 }
+// V22.9.177: 1:1 답에서 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크를 여는 주소 단추)를 떼어, 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 로 끈 답과 견주게 한다.
+// 정해진 두 꼴만 받는다: ① 다른 단추가 있는 카드의 첫 단추(‘함께쓰기’ 카드 — 그 단추만 뗀다) ② 답 맨 끝의, 글과 그 단추 하나만 있는 카드(정산 답 뒤 카드 — 그 출력을 뗀다).
+// 모양이 다르거나 그 단추가 하나가 아니거나 바로가기·다른 곳에 그 주소가 있으면 떼지 않고 던진다.
+const INVITE_LINK_LABEL_V229177 = "단톡방에 초대하기";
+const INVITE_LINK_URL_V229177 = /^https:\/\/pf\.kakao\.com\/_WpNXX\/chatbot\/invite\?referer=(?:chattogether|chatsettle)$/;
+export function withoutInviteLinkV229177(json) {
+  const data = JSON.parse(json), template = data?.template || {};
+  const isLink = (button) => button?.action === "webLink" && button?.label === INVITE_LINK_LABEL_V229177 && INVITE_LINK_URL_V229177.test(String(button?.webLinkUrl || "")) && Object.keys(button).length === 3;
+  if (JSON.stringify(template.quickReplies || []).includes("chatbot/invite")) throw new Error("초대 링크가 바로가기에 남아 있다(카드 단추여야 한다)");
+  const keysOf = (card) => Object.keys(card).sort().join(",");
+  let removed = 0;
+  template.outputs = (template.outputs || []).flatMap((output, index, all) => {
+    if (!output || typeof output !== "object" || Object.keys(output).length !== 1) throw new Error(`출력 하나의 모양이 다르다(말풍선 하나여야 한다): ${JSON.stringify(output).slice(0, 200)}`);
+    const card = output.textCard;
+    const buttons = Array.isArray(card?.buttons) ? card.buttons : [];
+    const found = buttons.filter(isLink).length;
+    if (!found) {
+      if (JSON.stringify(output).includes("chatbot/invite")) throw new Error("초대 링크가 정해진 단추 꼴이 아닌 곳에 있다");
+      return [output];
+    }
+    removed += found;
+    if (found !== 1 || !isLink(buttons[0])) throw new Error("[단톡방에 초대하기] 는 그 카드의 첫 단추 하나여야 한다");
+    if (buttons.length > 1) {
+      if (JSON.stringify(buttons.slice(1)).includes("chatbot/invite")) throw new Error("초대 링크가 다른 단추에도 있다");
+      return [{ textCard: { ...card, buttons: buttons.slice(1) } }];
+    }
+    if (keysOf(card) === "buttonLayout,buttons,description" && card.buttonLayout === "vertical" && typeof card.description === "string" && card.description && index > 0 && index === all.length - 1) return [];
+    throw new Error(`[단톡방에 초대하기] 만 있는 카드의 모양이 다르다(답 맨 끝의, 글과 그 단추만 있는 카드여야 한다): ${JSON.stringify(card).slice(0, 200)}`);
+  });
+  if (removed !== 1) throw new Error(`[단톡방에 초대하기] 단추가 ${removed}개다(하나여야 한다)`);
+  if (JSON.stringify(template).includes("chatbot/invite")) throw new Error("뗀 뒤에도 초대 링크가 남아 있다");
+  return JSON.stringify(data);
+}
 // 요약 카드 한 칸의 값(‘지출’·‘돌아온 돈’·‘수입’·‘앞으로 나갈 돈’): 금액은 ‘650,000원’, 못 읽은 값은 ‘확인 불가’, 그 칸이 없으면 "".
 export function homeSummaryCell(html, label) {
   const match = homeSummaryOf(html).match(new RegExp(`<div><dt>${label}</dt><dd>([\\s\\S]*?)</dd></div>`));

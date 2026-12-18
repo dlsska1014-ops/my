@@ -23,6 +23,8 @@ const eq = (actual, expected, message) => { assert.deepEqual(actual, expected, m
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ORIGIN = "https://malhaebook.com";
 const CHANNEL_CHAT = "https://pf.kakao.com/_WpNXX/chat";
+// V22.9.177: 두 쪽의 머리 단추 묶음 끝에 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크 — 쪽마다 표식)가 선다. 앞 두 단추는 그대로다(validate-v229177-invite-link 가 다섯 쪽을 본다).
+const INVITE_BUTTON = (mark) => `<a class="pubBtn secondary" href="https://pf.kakao.com/_WpNXX/chatbot/invite?referer=${mark}">단톡방에 초대하기</a>`;
 const STARTER = ["/accountbook-habit", "/payday-budget-cycle", "/budget-ratio-guide", "/expense-category-rules", "/fixed-cost-checklist", "/subscription-cleanup", "/shared-living-cost-rules", "/monthly-closing-routine"];
 const UNCHANGED_SHEETS = ["/roommate-shared-ledger", "/cash-flow-table", "/sinking-fund-annual-expenses", "/monthly-closing-routine"];
 // 본문·기본 예제·계산 결과를 고친 글(예산 비율·카드 실적은 입력 예제가 같고 계산 결과가 바뀌었다 — 독립 검토).
@@ -117,7 +119,7 @@ try {
   ok(home.html.includes("<h1>말한 기록이, 함께 보는 생활비가 됩니다</h1>"), "히어로 문구는 공유 이미지와 같은 그대로다");
   const homeDescription = decode((home.html.match(/<meta name="description" content="([^"]*)"/) || ["", ""])[1]);
   ok(homeDescription.includes("가입하지 않아도 세 사람의 공동 생활비 예제로 정산을 직접 계산해 볼 수 있습니다.") && !homeDescription.includes("가상 예제"), "첫 화면 설명은 공개 정산 예제를 말하고 ‘가상 예제’ 가 없다");
-  eq(heroOf(home.html), `<a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="${CHANNEL_CHAT}">카카오톡에서 시작하기</a>`, "첫 화면 단추: 공개 정산 + 카카오톡 채널 1:1 채팅");
+  eq(heroOf(home.html), `<a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="${CHANNEL_CHAT}">카카오톡에서 시작하기</a>${INVITE_BUTTON("webhome")}`, "첫 화면 단추: 공개 정산 + 카카오톡 채널 1:1 채팅(V22.9.177 부터 끝에 [단톡방에 초대하기])");
   const group = await get("/group-accountbook");
   eq(group.status, 200, "/group-accountbook 200");
   ok(titleOf(group.html).startsWith("단톡방 정산 방법: 방별 공동 가계부와 세 사람 사례 · "), "/group-accountbook 제목이 ‘단톡방 정산 방법’ 으로 시작한다");
@@ -125,7 +127,7 @@ try {
   const guide = await get("/kakao-guide");
   eq(guide.status, 200, "/kakao-guide 200");
   ok(titleOf(guide.html).startsWith("카카오톡 가계부 입력 방법: 1:1 채팅과 단톡방 · "), "/kakao-guide 제목이 ‘카카오톡 가계부 입력 방법’ 으로 시작한다(V22.9.143 E3 — 뒤에 1:1 채팅과 단톡방)");
-  eq(heroOf(guide.html), `<a class="pubBtn" href="${CHANNEL_CHAT}">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="/demo">예제로 확인하기</a>`, "/kakao-guide 첫 단추가 카카오톡 채널 1:1 채팅으로 간다");
+  eq(heroOf(guide.html), `<a class="pubBtn" href="${CHANNEL_CHAT}">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="/demo">예제로 확인하기</a>${INVITE_BUTTON("webguide")}`, "/kakao-guide 첫 단추가 카카오톡 채널 1:1 채팅으로 간다(V22.9.177 부터 끝에 [단톡방에 초대하기])");
   const related = await get("/shared-living-cost-rules");
   ok(related.html.includes('href="/group-accountbook">단톡방 정산 방법: 방별 공동 가계부와 세 사람 사례'), "다른 글의 ‘다음에 읽을 글’ 링크 이름도 새 제목이다");
   // 공동 생활비: 같은 화면의 본문 비교표(동일 분배 120,000원씩)와 예제 검산 표가 같은 값을 보인다(독립 검토 — 기본값이 품목별이면 어긋났다).

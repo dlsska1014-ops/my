@@ -4181,6 +4181,20 @@ function currentRequestBaseUrl(url = null) {
   return normalizeBaseUrl(url?.origin || "");
 }
 
+// V22.9.177: 카카오톡 채널 ‘말해가계부’ 의 주소는 원본에서 여기 한 곳에만 적는다(validate-v229140-public-examples 가 원본 전체에서 그 주소 글자를 센다).
+// 1:1 채팅 주소(공개 웹의 [카카오톡에서 시작하기] — V22.9.140 에 guide-content.js 에 두었던 값을 옮겼다)와 카카오 공식 ‘챗봇 초대하기 링크’(그룹 챗봇 개발 가이드
+// ‘플러그인’ 절의 주소 꼴 — 누르면 초대할 단톡방을 고르는 창이 뜬다. 2026-12-18 휴대폰 카카오톡에서 확인)를 여기서 만든다.
+// referer 는 어디에 둔 단추인지 적는 표식이다. 확인한 꼴(영문 소문자)만 쓰고 정해 둔 값만 붙인다. 그 값은 채팅방 입장 알림(웹훅)을 카카오에 신청해야
+// 우리에게 오고 지금은 오지 않는다 — 표식으로 무엇을 잰다고 적지 않는다.
+const KAKAO_CHANNEL_HOME_URL_V229177 = "https://pf.kakao.com/_WpNXX";
+const KAKAO_CHANNEL_CHAT_URL_V229177 = `${KAKAO_CHANNEL_HOME_URL_V229177}/chat`;
+const KAKAO_CHATBOT_INVITE_LABEL_V229177 = "단톡방에 초대하기";
+const KAKAO_CHATBOT_INVITE_REFERERS_V229177 = Object.freeze(["webhome", "webguide", "webgroup", "websettle", "webliving", "chattogether", "chatsettle"]);
+function kakaoChatbotInviteUrlV229177(referer = "") {
+  const mark = KAKAO_CHATBOT_INVITE_REFERERS_V229177.includes(referer) ? referer : "";
+  return `${KAKAO_CHANNEL_HOME_URL_V229177}/chatbot/invite${mark ? `?referer=${mark}` : ""}`;
+}
+
 const KAKAO_REPRESENTATIVE_COMMANDS = Object.freeze([
   { order: 1, label: "시작", command: "시작", messageText: "시작", description: "" },
   { order: 2, label: "새 가계부 만들기", command: "새 가계부 만들기", messageText: "새 가계부 만들기", description: "" },
@@ -5738,7 +5752,8 @@ const GROUP_SETTLEMENT_CSS_V229147 = [
 // Public guides use synthetic examples, never household or account records.
 // V22.9.140: 카카오톡 채널(@말해가계부)의 1:1 채팅 주소. 채널 관리자센터의 ‘채널 URL’ 을 읽기만 해서 얻었다(2026-11-22, 공개 채널 화면 제목 = 말해가계부).
 // 처음 온 사람이 봇에게 바로 첫 기록을 보내게 첫 화면 둘째 단추와 /kakao-guide 첫 단추에 쓴다(V22.9.139 까지는 사이트 어디에도 봇으로 가는 링크가 없었다).
-const KAKAO_CHANNEL_CHAT_URL_V229140 = "https://pf.kakao.com/_WpNXX/chat";
+// V22.9.177: 그 주소 글자는 site-config.js 한 곳으로 옮겼다(KAKAO_CHANNEL_CHAT_URL_V229177 — 초대 링크와 같은 채널 주소에서 만든다, 값은 그대로다).
+// 이 파일은 그 값을 쪽을 만드는 함수 안에서만 읽는다: 모듈을 따로 불러오는 검사에서는 순환 가져오기 때문에 맨 위에서 읽으면 초기화 전일 수 있다.
 
 const SHARED_LIVING_PURCHASES = [
   { item: "관리비·공과금", amount: 150000, payer: "A", participants: "A,B,C" },
@@ -6244,7 +6259,7 @@ function publicGuidePages(env = {}) {
       { title: "처음이라면 이 글부터", paragraphs: ["앱을 쓰지 않아도 생활비를 계획하고 점검할 때 참고할 수 있는 글을 도담 네트워크 운영팀이 쓰고 있습니다. 글마다 작성일과 수정일, 참고한 공식 자료를 표시하며 숫자 예시는 설명을 위해 구성한 가정입니다. 가계부를 처음 쓴다면 기록 습관과 주기를 정하는 글부터 예산·분류, 고정비·구독, 공동 생활비, 월말 결산 순서로 읽어 보세요. 새로 올린 글은 전체 목록에서 볼 수 있습니다."], links: [["생활비 가이드 글 전체 목록 보기", "/articles"]] },
     // V22.9.87 T-21: 랜딩 순서(content-pages.js publicLandingHtml). ‘함께 쓴 돈…’ 절은 공동 가계부·정산 묶음으로, ‘기록 이후에 필요한 도구’의
     // 독립 서비스 문장은 ‘알아 둘 점’으로 옮겼다(문장 그대로). 첫 화면에서는 공개 정산 사례와 카카오톡 채널 1:1 채팅으로 바로 이동한다(웹 가계부는 머리의 ‘로그인’·‘가계부 시작하기’).
-    ], { type: "SoftwareApplication", htmlTitle: "카카오톡 가계부·단톡방 가계부 · 말해가계부", primary: ["가입 없이 생활비 정산하기", "/shared-living-cost-rules#inline-worksheet"], secondary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true }),
+    ], { type: "SoftwareApplication", htmlTitle: "카카오톡 가계부·단톡방 가계부 · 말해가계부", primary: ["가입 없이 생활비 정산하기", "/shared-living-cost-rules#inline-worksheet"], secondary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229177], updated: REAL_SCREENS_SHOT_DATE_V229150, landing: true }),
     guides: page("기록에서 월말 점검까지, 사용 가이드", "처음 기록하기, 카카오 명령, 예산 계산, 공동 정산, 생활비 리포트와 파일 가져오기, 생활비 가이드 글을 목적별로 찾아보세요.", "필요한 순간에 찾아보는 안내", "지금 하려는 일에 맞는 글을 고르세요. 각 가이드는 말해가계부의 실제 동작과 직접 구성한 예시를 기준으로 설명합니다. 예제에는 실제 사용자의 거래나 이용 후기를 사용하지 않습니다.", [
       { title: "처음 사용하는 날", paragraphs: ["개인 채팅과 단톡방의 시작 방식부터 구분합니다. 이어서 기록 문장과 저장 결과를 맞춰 보고, 필요할 때 같은 가계부를 웹으로 이어 여세요."], links: [["첫 기록과 웹 이어 열기", "/how-it-works"], ["카카오 입력·수정·오류 대응", "/kakao-guide"], ["카카오톡 문장 사전: 보낸 문장과 실제 저장 결과", "/kakao-sentences"], ["예시 가계부 둘러보기", "/demo"], ["카카오톡 한 줄 기록 예시와 결과", "/demo#kakao-examples"]] },
       { title: "생활비를 점검하는 날", paragraphs: ["분류별 예산을 설정했다면 예산 밖 지출을 함께 확인하세요. 리포트에서는 이번 달 전체와 지난달 일부를 섞어 비교하지 않는 것이 중요합니다."], links: [["예산 적용 사용액 계산", "/budget-guide"], ["주간·월간 리포트 해석", "/report-guide"], ["가족·여행비 공동 정산", "/group-accountbook"], ["모임 정산 계산기: 여행·회식 사람별 몫과 송금 순서", "/group-settlement"]] },
@@ -6295,10 +6310,10 @@ function publicGuidePages(env = {}) {
       { title: "단톡방에서 호출할 때", paragraphs: ["단톡방에서는 봇을 선택하거나 멘션한 뒤 요청을 보냅니다. 같은 사람이 여러 방에서 사용해도 각 방의 연결 가계부가 기준입니다. 1:1에서 선택한 개인 가계부와 단톡방 가계부를 혼동하지 마세요.", "채팅 응답에 개인 계정의 웹 연결 코드를 요구하지 마세요. 개인 웹 연결은 1:1에서 ‘웹 가계부 열기’로 진행합니다."], links: [["방별 연결과 참여 방법", "/group-accountbook"]] },
       { title: "응답이 늦거나 저장 확인이 지연될 때", steps: ["같은 문장을 연속으로 보내지 않습니다.", "‘오늘 기록 보기’ 또는 웹 거래 목록에서 이미 저장되었는지 확인합니다.", "이미 있다면 다시 입력하지 않습니다. 없다면 오류 안내에 따라 다시 시도합니다.", "계속 실패하면 발생 시각과 오류 문구를 적어 문의합니다. 연결 코드와 거래 원문은 가립니다."], links: [["문의에 필요한 정보", "/contact"]] },
     // V22.9.143 E3: 문서 제목은 V22.9.140 의 찾는 말 ‘카카오톡 가계부 입력 방법’ 으로 시작하고 1:1 채팅과 단톡방을 함께 적는다(화면의 h1 은 그대로).
-    ], { htmlTitle: "카카오톡 가계부 입력 방법: 1:1 채팅과 단톡방 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], secondary: ["예제로 확인하기", "/demo"], updated: KAKAO_GUIDE_COPY_REVISION_DATE }),
+    ], { htmlTitle: "카카오톡 가계부 입력 방법: 1:1 채팅과 단톡방 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229177], secondary: ["예제로 확인하기", "/demo"], updated: KAKAO_GUIDE_COPY_REVISION_DATE }),
     // V22.9.145 B3(애드센스 마지막 신청 계획): 카카오톡 문장 사전. 절·표는 kakao-sentences-v229145.js 가 만들고, 표의 값은 실제 봇에 보낸 결과다
     // (validate-v229145-kakao-sentences 가 1:1·단톡방 두 길로 다시 보내 대조한다). 작성자 표기는 다른 안내와 같은 상호(사용자 2026-11-25 결정 4).
-    "kakao-sentences": page(`카카오톡 가계부 문장 사전: 보낸 문장 ${kakaoSentenceCountV229145()}개와 실제 저장 결과`, `말해가계부 카카오톡 봇에 보낸 문장 ${kakaoSentenceCountV229145()}개가 어떤 금액·날짜·분류·결제수단으로 저장되는지, 봇과 같은 코드로 1:1 채팅과 단톡방에 보내 확인한 결과를 갈래별 표로 정리했습니다.`, "실제 봇 결과 모음", "금액 쓰는 법, 날짜 말, 결제수단, 분류, 수입, 여러 건, 카드 승인 문자, 그리고 봇이 다시 묻는 문장까지 갈래별로 모았습니다. 보내려는 문장과 비슷한 줄을 찾아 저장될 값을 미리 확인하세요.", kakaoSentenceSectionsV229145(), { htmlTitle: "카카오톡 가계부 문장 사전: 보낸 문장과 저장 결과 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229140], secondary: ["카카오톡 가계부 입력 방법", "/kakao-guide"], updated: "2026-11-25" }),
+    "kakao-sentences": page(`카카오톡 가계부 문장 사전: 보낸 문장 ${kakaoSentenceCountV229145()}개와 실제 저장 결과`, `말해가계부 카카오톡 봇에 보낸 문장 ${kakaoSentenceCountV229145()}개가 어떤 금액·날짜·분류·결제수단으로 저장되는지, 봇과 같은 코드로 1:1 채팅과 단톡방에 보내 확인한 결과를 갈래별 표로 정리했습니다.`, "실제 봇 결과 모음", "금액 쓰는 법, 날짜 말, 결제수단, 분류, 수입, 여러 건, 카드 승인 문자, 그리고 봇이 다시 묻는 문장까지 갈래별로 모았습니다. 보내려는 문장과 비슷한 줄을 찾아 저장될 값을 미리 확인하세요.", kakaoSentenceSectionsV229145(), { htmlTitle: "카카오톡 가계부 문장 사전: 보낸 문장과 저장 결과 · 말해가계부", primary: ["카카오톡에서 시작하기", KAKAO_CHANNEL_CHAT_URL_V229177], secondary: ["카카오톡 가계부 입력 방법", "/kakao-guide"], updated: "2026-11-25" }),
     "budget-guide": page("분류별 예산과 전체 지출을 정확히 비교하기", "식비·교통·의료 예제로 예산 400,000원, 적용 사용액 225,000원, 예산 밖 지출 30,000원이 계산되는 과정을 설명합니다.", "계산 근거가 있는 예산 안내", "말해가계부에서 분류별 예산을 정하면 그 분류들의 합계를 월 예산으로 사용합니다. 전체 지출을 무조건 예산으로 나누면 화면과 다른 결과가 나올 수 있습니다. 아래 예시로 기준부터 확인하세요.", [
       { title: "예시: 식비와 교통에만 예산을 정한 달", table: { caption: "직접 구성한 예시 예산과 지출, 단위 원", headers: ["분류", "예산", "기록한 지출", "예산 비교에 포함"], rows: [["식비", "300,000", "180,000", "포함"], ["교통", "100,000", "45,000", "포함"], ["의료", "설정하지 않음", "30,000", "예산 밖으로 구분"]] }, note: "실제 사용자의 지출이나 권장 생활비가 아닙니다. 계산 방식을 설명하기 위한 예시 데이터입니다." },
       { title: "계산 순서", steps: ["월 예산: 식비 300,000원 + 교통 100,000원 = 400,000원입니다.", "예산 적용 사용액: 식비 180,000원 + 교통 45,000원 = 225,000원입니다.", "사용률: 225,000 ÷ 400,000 × 100 = 56.25%이며 화면에서는 반올림한 56%로 표시합니다.", "남은 예산: 400,000원 − 225,000원 = 175,000원입니다.", "전체 지출: 225,000원 + 의료 30,000원 = 255,000원이며 예산 밖 지출은 30,000원입니다."], links: [["예산을 바꿔 직접 계산해 보기", "/demo"]] },
@@ -12799,6 +12814,15 @@ function publicOgImageMeta(origin) {
   return `<meta property="og:image" content="${escapeHtml(`${origin}${AB_OG_IMAGE_PATH}`)}"/><meta property="og:image:type" content="image/png"/><meta property="og:image:width" content="${AB_OG_IMAGE_WIDTH}"/><meta property="og:image:height" content="${AB_OG_IMAGE_HEIGHT}"/><meta property="og:image:alt" content="${escapeHtml(AB_OG_IMAGE_ALT)}"/><meta name="twitter:card" content="summary_large_image"/>`;
 }
 
+// V22.9.177: 머리 단추 묶음 끝에 [단톡방에 초대하기] 를 두는 쪽과 그 단추의 표식(referer — site-config.js 의 정해 둔 값). 단톡방에서 함께 쓰는 이야기가 중심인 쪽만이다.
+const PUBLIC_INVITE_PAGES_V229177 = Object.freeze({
+  home: "webhome",
+  "kakao-guide": "webguide",
+  "group-accountbook": "webgroup",
+  "group-settlement": "websettle",
+  "shared-living-cost-rules": "webliving",
+});
+
 function renderPublicContentPage(env = {}, url = null, key = "home") {
   const catalog = publicPageCatalog(env, url);
   const page = Object.hasOwn(catalog, key) ? catalog[key] : catalog.home;
@@ -12822,6 +12846,10 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   const type = page.type || "Article";
   const primary = page.primary || ["예제로 확인하기", "/demo"];
   const secondary = page.secondary || ["전체 사용 가이드", "/guides"];
+  // V22.9.177: 단톡방에서 쓰는 이야기가 중심인 다섯 쪽은 머리 단추 묶음 끝에 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크 — site-config.js)를 하나 더 둔다.
+  // 있는 단추 모양(pubBtn secondary)을 그대로 쓰고 새 CSS 는 없다(묶음은 줄을 바꿔 쌓이고 좁은 화면에서는 세로로 선다). 그 밖의 쪽은 예전 마크업 그대로다.
+  const inviteMark = Object.hasOwn(PUBLIC_INVITE_PAGES_V229177, key) ? PUBLIC_INVITE_PAGES_V229177[key] : "";
+  const tertiary = inviteMark ? [KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177(inviteMark)] : null;
   const chartHtml = living ? renderArticleDataChartV229139(key) : "";
   const chartCss = chartHtml ? ".pubDataChart{margin:20px 0 24px;padding:16px;border:1px solid #dce3ef;border-radius:16px;background:#fff}.pubChartSvg{display:block;width:100%;height:auto;max-height:220px}.pubDataChart figcaption{margin-top:8px;color:#526075;font-size:13.5px;line-height:1.6}" : "";
   // V22.9.147: 모임 정산 계산기(/group-settlement)는 계산기가 쪽의 본론이라 머리·목차 바로 아래에 둔다(page.toolFirst).
@@ -12848,7 +12876,7 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   // V22.9.104 A-4: 글에 기준 한 줄(basis, 세무 글 8편의 귀속연도·확인한 법령 시점)이 있으면 작성·수정일 줄 바로 아래에 같은 모양(pubMeta)으로
   // 단다. 머리(pubHero) 안이라 본문 분량·40자 창 검사에는 들어가지 않고, 새 CSS 가 없어 다른 화면의 바이트는 그대로다.
   const readingNext = living ? `<a href="/articles">생활비 가이드 글 전체 목록 보기 →</a>` : `<a href="/guides">다른 사용 가이드 찾아보기 →</a>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a></div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a>${tertiary ? `<a class="pubBtn secondary" href="${escapeHtml(tertiary[1])}">${escapeHtml(tertiary[0])}</a>` : ""}</div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
 }
 
 // V22.9.40 (B): 광고 게이트가 쓰는 화면 키는 정본 경로다. 정책·신원 페이지는 게이트의 허용 목록에 없다.
@@ -65171,6 +65199,14 @@ function kakaoText(text, quickReplies = null, status = 200) {
   }, status);
 }
 
+// V22.9.177: 1:1 답의 글 말풍선과 바로가기는 그대로 두고, 그 뒤에 주소 단추 하나를 단 카드를 더한다(button = kakaoLinkButton 모양 — 부르는 곳이 만든다).
+function kakaoTextWithLinkCardV229177(text, quickReplies = null, description = "", button = null) {
+  const template = { outputs: [{ simpleText: { text: kakaoSafeText(text) } }, { textCard: { description: kakaoSafeText(description).slice(0, KAKAO_NEXT_STEP_CARD_TEXT_MAX), buttons: [button], buttonLayout: "vertical" } }] };
+  const replies = Array.isArray(quickReplies) ? dedupeQuickReplies(quickReplies) : [];
+  if (replies.length) template.quickReplies = replies;
+  return jsonResponse({ version: "2.0", template }, 200);
+}
+
 // 그룹 단톡방에서 봇만 멘션하고 내용 없이 보낸 경우(빈 발화)의 짧은 안내.
 // 카카오 심사 요청: 문구는 기본 시작 안내의 절반 이하로 줄이고, 자세한 설명은
 // 관리자센터 '도움말 블록'에 둔다. 버튼은 그룹 챗봇 스킬 응답 플러그인 액션
@@ -66010,6 +66046,9 @@ function kakaoManualButtons(items = [], { group = false, invite = false } = {}) 
       // mention·inviteMember·invite 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
       // V22.9.176: invite(‘다른 방에서도 쓰기’)는 부르는 곳이 켰을 때만(invite) 낸다 — 껐으면 1:1 처럼 대신할 단추를 쓴다.
       if (group && (item.plugin !== "invite" || invite)) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
+      // V22.9.177: 1:1 에서는 directInvite 가 있는 자리에 카카오 공식 ‘챗봇 초대하기 링크’ 를 여는 주소 단추를 둔다(1:1 에는 그룹 챗봇 기본 단추가 없다).
+      // 같은 운영 변수(invite — KAKAO_INVITE_BUTTON_DISABLED)로 끄고, 끄면 예전처럼 그 자리를 뺀다.
+      else if (!group && invite && item.directInvite) out.push({ label: KAKAO_CHATBOT_INVITE_LABEL_V229177, action: "webLink", webLinkUrl: kakaoChatbotInviteUrlV229177(item.directInvite) });
       else if (item.fallback) out.push(kakaoManualMessageButton(item.fallback.messageText, item.fallback.messageText));
       continue;
     }
@@ -66134,7 +66173,8 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
       "모두 한 가계부를 함께 써요.",
     ].join("\n"),
     buttons: [
-      { label: "친구 초대하기", plugin: "inviteMember" },
+      // V22.9.177: 1:1 에서는 이 자리(단톡방 전용 ‘친구 초대하기’ — 1:1 에서는 빠지던 자리)에 [단톡방에 초대하기] 주소 단추가 선다. ‘초대코드’ 단추는 그대로다.
+      { label: "친구 초대하기", plugin: "inviteMember", directInvite: "chattogether" },
       { messageText: "이름설정" },
       { messageText: "단톡방연결" },
       // V22.9.176: 단톡방에서는 이 자리에 ‘다른 방에서도 쓰기’(챗봇을 다른 채팅방에 초대하는 카카오 기본 단추)를 둔다. 카드 단추는 다섯 개까지라 ‘초대코드’ 와 바꾼다 —
@@ -82737,7 +82777,8 @@ async function kakaoSettlementParts(env, household = {}, { month: askedMonth = "
   if (text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134) text = build(8, false);
   for (let shown = 7; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 3; shown -= 1) text = build(shown, false);
   for (let shown = 3; text.length > KAKAO_SETTLEMENT_TEXT_MAX_V229134 && shown >= 1; shown -= 1) text = build(shown, false, true);
-  return { ...state, text };
+  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명뿐이고 나눌 지출이 있는 답(어느 달이든)이면 directInvite — 부르는 곳이 글 뒤에 [단톡방에 초대하기] 카드를 단다. 글은 그대로다.
+  return { ...state, text, directInvite: !group && count === 1 && model.totalExpense > 0 };
 }
 
 // V22.9.173: 그 달 정산에 쓰는 것(구성원·기록·정산 완료 표시)을 동시에 읽는다. 정산 답과 정산 완료·지출자 바꾸기(settle-commands-v229173.js — 물을 때와, 잠금 안에서 저장하기 전)가 같은 값을 쓴다.
@@ -83222,6 +83263,8 @@ function kakaoBulkYesWordV229173({ flow = "", month = "", count = 0, names = [],
   return words.find((word) => !taken(word)) || words[words.length - 1];
 }
 
+// V22.9.177: 1:1 혼자 쓰는 가계부의 정산 답 뒤 카드의 글.
+const KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177 = "함께 쓴 돈을 나누려면 같이 쓰는 단톡방에서 기록해 보세요. 그 방에 말해가계부가 없으면 아래 단추로 초대할 수 있어요.";
 const KAKAO_BULK_MANAGE_TEXT_V229173 = "정산 완료 표시와 지출자 한꺼번에 바꾸기는 가계부 소유자·관리자만 할 수 있어요.";
 const KAKAO_BULK_MARKS_FAILED_TEXT_V229173 = "어떤 기록이 정산 완료인지 확인하지 못해 아무것도 바꾸지 않았어요.\n잠시 뒤 다시 보내 주세요.";
 const kakaoBulkStaleReplyV229173 = (note, month = "") => {
@@ -83241,6 +83284,11 @@ async function kakaoSettlementReplyV229173(env, household, { month = "", canMana
   if (settlement.empty) return kakaoNextStepReply(settlement.text, payload);
   const buttons = kakaoBulkButtonsV229173([settlement.joinWord || (canManage && settlement.canSettle ? kakaoSettleDoneWordV229173(settlement.month) : ""), settlement.hasSettled && settlement.canSettle ? kakaoUnsettledWordV229173(settlement.month) : "", settlement.failed ? kakaoSettlementWordV229173(settlement.month) : ""]);
   const invite = group && Number(settlement.people || 0) >= 2 && kakaoInviteButtonOnV229176(env);
+  // V22.9.177: 1:1 채팅에서 나누는 사람이 한 명뿐인 정산 답(settlement.directInvite)에는 글 뒤에 [단톡방에 초대하기] 카드를 하나 더한다. 함께 쓴 돈은 단톡방에서 기록해야
+  // 나눠진다. 지금 가계부가 이미 어느 방의 가계부인지는 여기서 모른다(새로 읽지 않는다) — 그래서 글은 ‘그 방에 말해가계부가 없으면’ 초대하라고만 적는다. 같은 운영 변수로 끈다.
+  if (!group && settlement.directInvite && kakaoInviteButtonOnV229176(env)) {
+    return kakaoTextWithLinkCardV229177(settlement.text, buttons, KAKAO_DIRECT_SETTLE_INVITE_TEXT_V229177, kakaoLinkButton(KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177("chatsettle")));
+  }
   return kakaoText(settlement.text, invite ? [...buttons, { ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : buttons);
 }
 

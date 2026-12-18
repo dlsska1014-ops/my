@@ -266,6 +266,14 @@ function kakaoText(text, quickReplies = null, status = 200) {
   }, status);
 }
 
+// V22.9.177: 1:1 답의 글 말풍선과 바로가기는 그대로 두고, 그 뒤에 주소 단추 하나를 단 카드를 더한다(button = kakaoLinkButton 모양 — 부르는 곳이 만든다).
+function kakaoTextWithLinkCardV229177(text, quickReplies = null, description = "", button = null) {
+  const template = { outputs: [{ simpleText: { text: kakaoSafeText(text) } }, { textCard: { description: kakaoSafeText(description).slice(0, KAKAO_NEXT_STEP_CARD_TEXT_MAX), buttons: [button], buttonLayout: "vertical" } }] };
+  const replies = Array.isArray(quickReplies) ? dedupeQuickReplies(quickReplies) : [];
+  if (replies.length) template.quickReplies = replies;
+  return jsonResponse({ version: "2.0", template }, 200);
+}
+
 // 그룹 단톡방에서 봇만 멘션하고 내용 없이 보낸 경우(빈 발화)의 짧은 안내.
 // 카카오 심사 요청: 문구는 기본 시작 안내의 절반 이하로 줄이고, 자세한 설명은
 // 관리자센터 '도움말 블록'에 둔다. 버튼은 그룹 챗봇 스킬 응답 플러그인 액션
@@ -1051,9 +1059,10 @@ export {
   isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite, kakaoDefaultQuickReplies,
   kakaoEditSameTextTextV229119, kakaoGroupChoiceButtons, kakaoGroupCompatibleResponse,
   kakaoGroupEmptyMentionReply, kakaoGroupMentionLinesV229134, kakaoGroupQuotedSegmentsV229134,
-  kakaoInviteButtonOnV229176, kakaoNextStepReply, kakaoQr, kakaoRoomLedgerLinkOutputsV229129,
-  kakaoSafeText, kakaoSameTextExistsTextV229119, kakaoSameTextLongV229119, kakaoSaveFailedText,
-  kakaoSeparateSameTextTextV229119, kakaoTermsNoticeResponseV229118, kakaoText, kakaoTextLinks,
+  kakaoInviteButtonOnV229176, kakaoLinkButton, kakaoNextStepReply, kakaoQr,
+  kakaoRoomLedgerLinkOutputsV229129, kakaoSafeText, kakaoSameTextExistsTextV229119,
+  kakaoSameTextLongV229119, kakaoSaveFailedText, kakaoSeparateSameTextTextV229119,
+  kakaoTermsNoticeResponseV229118, kakaoText, kakaoTextLinks, kakaoTextWithLinkCardV229177,
   kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
 };
 // @build:exports-end

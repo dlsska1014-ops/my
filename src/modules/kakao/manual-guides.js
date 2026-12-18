@@ -1,4 +1,7 @@
 // @build:imports-start
+import {
+  KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177,
+} from "../public/site-config.js";
 import { jsonResponse } from "../runtime/http.js";
 // @build:imports-end
 
@@ -63,6 +66,9 @@ function kakaoManualButtons(items = [], { group = false, invite = false } = {}) 
       // mention·inviteMember·invite 는 그룹 챗봇 전용 플러그인이다. 1:1 에서는 같은 뜻의 메시지 버튼으로 바꾸거나 뺀다.
       // V22.9.176: invite(‘다른 방에서도 쓰기’)는 부르는 곳이 켰을 때만(invite) 낸다 — 껐으면 1:1 처럼 대신할 단추를 쓴다.
       if (group && (item.plugin !== "invite" || invite)) out.push({ label: String(item.label).slice(0, KAKAO_MANUAL_BUTTON_LABEL_MAX), action: item.plugin });
+      // V22.9.177: 1:1 에서는 directInvite 가 있는 자리에 카카오 공식 ‘챗봇 초대하기 링크’ 를 여는 주소 단추를 둔다(1:1 에는 그룹 챗봇 기본 단추가 없다).
+      // 같은 운영 변수(invite — KAKAO_INVITE_BUTTON_DISABLED)로 끄고, 끄면 예전처럼 그 자리를 뺀다.
+      else if (!group && invite && item.directInvite) out.push({ label: KAKAO_CHATBOT_INVITE_LABEL_V229177, action: "webLink", webLinkUrl: kakaoChatbotInviteUrlV229177(item.directInvite) });
       else if (item.fallback) out.push(kakaoManualMessageButton(item.fallback.messageText, item.fallback.messageText));
       continue;
     }
@@ -187,7 +193,8 @@ const KAKAO_MANUAL_PAGES = Object.freeze({
       "모두 한 가계부를 함께 써요.",
     ].join("\n"),
     buttons: [
-      { label: "친구 초대하기", plugin: "inviteMember" },
+      // V22.9.177: 1:1 에서는 이 자리(단톡방 전용 ‘친구 초대하기’ — 1:1 에서는 빠지던 자리)에 [단톡방에 초대하기] 주소 단추가 선다. ‘초대코드’ 단추는 그대로다.
+      { label: "친구 초대하기", plugin: "inviteMember", directInvite: "chattogether" },
       { messageText: "이름설정" },
       { messageText: "단톡방연결" },
       // V22.9.176: 단톡방에서는 이 자리에 ‘다른 방에서도 쓰기’(챗봇을 다른 채팅방에 초대하는 카카오 기본 단추)를 둔다. 카드 단추는 다섯 개까지라 ‘초대코드’ 와 바꾼다 —

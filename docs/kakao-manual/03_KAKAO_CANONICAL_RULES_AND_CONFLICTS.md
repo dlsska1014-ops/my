@@ -62,6 +62,7 @@
 ## 7. 초대, Webhook과 채팅방 API
 
 - 프로모션 초대 링크 형식: `https://pf.kakao.com/{encoded_profile_id}/chatbot/invite?referer={referer}`.
+- 2026-12-18 휴대폰 카카오톡에서 말해가계부 채널의 이 링크를 열면 초대할 채팅방을 고르는 창이 뜨고, 고른 방에 챗봇이 초대된다(사람 확인). V22.9.177 부터 공개 웹 다섯 쪽의 머리 단추와 1:1 채팅 두 곳(‘함께쓰기’ 카드·나누는 사람이 한 명뿐인 정산 답)에 이 링크 단추를 둔다 — 주소는 `src/modules/public/site-config.js` 한 곳, referer 는 정해 둔 영문 소문자 표식만 붙인다. 입장 이벤트 Webhook 을 신청하지 않았으므로 referer 값은 아직 받지 않는다.
 - 입장 이벤트에서 inviter의 botUserKey와 referer를 받을 수 있다.
 - 상태 Webhook 이벤트: entrance, leave, inviteMember.
 - Webhook 신청 정보: botId, HTTPS 권장 URL, 필요한 Header.
