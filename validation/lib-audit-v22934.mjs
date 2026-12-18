@@ -299,6 +299,7 @@ export function withoutSettleButtonV229173(json, word) {
 // Codex 처음 검토(검사 P2-5): 그 단추가 놓일 수 있는 카드 모양만 받는다 — 모양이 다르면 떼지 않고 던진다(예전에는 그 단추뿐인 카드를 통째로 지워, 잘못 붙은 제목·덧붙은 키도 함께 사라졌다).
 //  (가) 다른 단추 뒤의 마지막 단추: 그 단추만 뗀다. 카드의 글·제목·그 밖의 키는 그대로 남는다(앞 판의 카드와 견줄 때 달라진 것이 드러난다).
 //  (나) 그 단추뿐인 카드 — 두 꼴만: 글과 단추만 있는 카드(제목 없음)는 앞 판의 글 말풍선으로 되돌리고, 답 맨 끝에 따로 붙은 제목 카드(글 없음, 제목은 정해진 글)는 앞 판에 없던 것이라 없앤다.
+// Codex 재검토(검사 지적 ④): 출력 하나는 말풍선 하나다 — 한 출력에 키가 둘 이상이거나(글 말풍선과 카드가 함께 · 덧붙은 키) 없으면 떼지 않고 던진다(카드 안만 보면 그런 답이 앞 판의 모양으로 보인다).
 export const INVITE_ONLY_CARD_TITLE_V229176 = "다른 모임 방에서도 쓸 수 있어요";
 export function withoutInviteButtonV229176(json) {
   const data = JSON.parse(json), template = data?.template || {};
@@ -307,6 +308,7 @@ export function withoutInviteButtonV229176(json) {
   const keysOf = (card) => Object.keys(card).sort().join(",");
   let removed = 0;
   template.outputs = (template.outputs || []).flatMap((output, index, all) => {
+    if (!output || typeof output !== "object" || Object.keys(output).length !== 1) throw new Error(`출력 하나의 모양이 다르다(말풍선 하나여야 한다): ${JSON.stringify(output).slice(0, 200)}`);
     const card = output.textCard;
     const found = (card?.buttons || []).filter(invite).length;
     if (!found) return [output];

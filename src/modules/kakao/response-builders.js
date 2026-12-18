@@ -326,15 +326,19 @@ const KAKAO_INVITE_ROOM_CARD_TITLE_V229176 = "다른 모임 방에서도 쓸 수
 function kakaoInviteButtonOnV229176(env) {
   return !/^(?:1|true|on|yes)$/i.test(String(env?.KAKAO_INVITE_BUTTON_DISABLED || "").trim());
 }
-// Codex 처음 검토 P2-2: 요약 답은 이 꼴(withLink)로 싣는다 — [상세 분석 보기] 가 실제로 함께 나갈 때만 다는 단추다. 요약이 길어 글이 길이 한도로 잘리면 끝의 분석 주소가 빠지는데,
-// 예전에는 다는지를 자르기 전에 정해 주소 단추 없이 이 단추만 남았다.
-const KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176 = Object.freeze({ ...KAKAO_INVITE_ROOM_BUTTON_V229176, withLink: true });
+// Codex 처음 검토 P2-2 · 재검토 P2-②: 요약 답은 이 꼴(withLink = 함께 나가야 하는 주소의 경로)로 싣는다 — [상세 분석 보기](분석 화면 주소)가 실제로 함께 나갈 때만 다는 단추다.
+// 요약이 길어 글이 길이 한도로 잘리면 끝의 분석 주소가 빠지는데, 예전에는 다는지를 자르기 전에 정해 주소 단추 없이 이 단추만 남았다. 글 안의 다른 우리 주소(분류 이름에 적힌
+// 주소가 [웹 가계부 열기] 단추가 된 것)는 세지 않는다 — 경로가 같은 주소 단추가 있을 때만이다. 다는지는 여기 한 곳에서 정한다(요약을 만드는 쪽은 사람 수만 본다).
+const KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176 = Object.freeze({ ...KAKAO_INVITE_ROOM_BUTTON_V229176, withLink: "/my/analysis" });
+function kakaoLinkPathV229176(url) {
+  try { return new URL(String(url || "")).pathname; } catch (_) { return ""; }
+}
 // 바로가기에 실려 온 것 가운데 단톡방 카드에 그대로 달 플러그인 단추. 위 단추 하나뿐이다(이름과 action 이 모두 같을 때만 — 다른 플러그인은 지나가지 못한다).
-// withLink 로 실린 것은 글에서 옮긴 주소 단추(leadButtons 의 webLink)가 있을 때만 단다.
+// withLink 로 실린 것은 글에서 옮긴 주소 단추(leadButtons 의 webLink) 가운데 그 경로의 주소가 있을 때만 단다.
 function kakaoGroupPluginButtonsV229176(quickReplies = [], leadButtons = []) {
-  const linked = (Array.isArray(leadButtons) ? leadButtons : []).some((button) => button?.action === "webLink");
+  const paths = (Array.isArray(leadButtons) ? leadButtons : []).filter((button) => button?.action === "webLink").map((button) => kakaoLinkPathV229176(button.webLinkUrl));
   const found = (Array.isArray(quickReplies) ? quickReplies : []).some((reply) => reply?.action === KAKAO_INVITE_ROOM_BUTTON_V229176.action && reply?.label === KAKAO_INVITE_ROOM_BUTTON_V229176.label
-    && (reply.withLink !== true || linked));
+    && (reply.withLink === undefined || paths.includes(reply.withLink)));
   return found ? [{ ...KAKAO_INVITE_ROOM_BUTTON_V229176 }] : [];
 }
 

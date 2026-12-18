@@ -55,7 +55,7 @@ import {
 import {
   extractDate, formatDate, kstReplyTodayV229153, nowKstDate, resolveWeekdayPhrase,
 } from "../nlu/date-payment.js";
-import { cleanMemo } from "../nlu/category-rules.js";
+import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
 // @build:imports-end
 
 function stripKakaoBotMention(text = "") {
@@ -3527,98 +3527,186 @@ function kakaoGuardNewV229168(text, rows, today) {
 // 실제 쓰임에서 나온 꼴이다: 사람 사이에 빌리고 갚는 돈을 적은 말(‘<남>이 <남>한테 5만원 빌림’·‘<남>이 <남>한테 5만원 갚아야 해’·‘<남>이 갚음 50000’)과 ‘빌린 돈 50000’ 이 모두 말한 사람의
 // [기타지출] 지출로 저장됐다 — 쓴 돈이 아니라 들어온 돈이거나 아직 오가지 않은 돈이고, 방의 정산에도 그 사람이 낸 돈으로 들어간다.
 // 금액·날짜·구분을 새로 읽지 않는다. DB 를 부르지 않는다. 카카오만이다(웹 빠른 입력은 저장 전에 구분이 화면에 보인다).
-// Codex 처음 검토(P1-2~7)로 꼴을 보는 법을 글자 정규식에서 낱말 갈래로 바꿨다:
-//  · 보는 단위는 해석기의 조각이다(줄·세미콜론·쉼표·‘그리고’ 로 나뉜 글 — kakaoGuardSplitPiecesV229153). 해석기가 금액 끝에서 더 나눈 기록(‘민지한테 5만원 빌림 커피 3000’ 의
-//    ‘민지한테 5만원’ + ‘빌림 커피 3000’)도 한 조각으로 본다 — 금액 뒤의 ‘빌림’·‘갚음’ 이 다음 기록에 붙어 가도 꼴을 놓치지 않고, ‘빌린 돈 50000 갚음 커피 3000’ 의 ‘갚음’ 도 본다.
-//  · 금액은 해석기가 그 조각에서 금액으로 인정한 자리만이다(findAmountTokenSpans — ‘3만5천원’·‘오만원’·붙여 쓴 ‘5만원빌림’ 의 금액은 금액이고, ‘3일치’·‘5%’·‘1차’ 의 수는 아니다).
-//  · 묻는 조각은 그 금액이 구분을 적지 않은 지출 기록의 금액일 때만이다(수입으로 읽힌 기록·앞에 ‘지출·수입’ 을 붙인 기록의 금액이 든 조각은 보지 않는다).
-// 낱말 갈래(조각의 낱말마다 한 글자 — kakaoGuardDebtWordV229176):
-//   A 금액 · C 돈·현금 · r 빌린·꾼(‘빌린 돈’ 의 꾸밈말) · t 빌려 간·꿔 간 · H <사람>한테(서)·에게(서)·께(‘나한테’·‘내게’ 도 — 아래) ·
-//   O 남 주어(<남>이·가·께서 — 나(내가·제가·우리가·저희가·본인이), 돈·빚 낱말(카드값이·대출이·이자가 …), ‘…페이’(카카오페이), 어찌말(같이·많이·다달이 …)은 아니다) ·
-//   L 빌린 맺음말(빌림·빌렸다·빌렸어(요)·빌렸음·꿨어 … — ‘빌렸던’·‘빌렸는데’ 처럼 이어지는 말은 아니다) · B 갚는 말(갚음·갚았…·갚은·갚을·갚아야…·갚기로·갚아 줌(줬)) · N 안·못 · x 그 밖.
-//  빌린 돈:
-//   ① ‘빌린 돈·꾼 돈’ 바로 뒤가 금액(rCA) — ‘빌린 돈 50000’·‘민지한테 빌린 돈 5만원’·‘빌린돈 오만원’ (‘빌린 돈 이자 5000’·‘빌린 돈 3일치 수수료 5000’·‘빌린 책 연체료 2000’ 은 아니다)
-//   ② ‘돈·현금’ + 금액 + 빌린 맺음말(CAL), 금액 없이 맺음말이면 바로 뒤가 금액이거나 조각의 끝(CL + A·끝) — ‘돈 빌림 50000’·‘돈을 빌렸어 5만원’·‘돈 5만원 빌림’
-//      ①·② 는 바로 앞이 남 주어면 묻지 않는다(‘민지가 돈 빌림 50000’·‘민지가 빌린 돈 50000’ — 누구에게서인지 없는 말은 내가 빌려준 돈일 수 있어 예전처럼 지출).
-//   ③ ‘<사람>한테’ + (돈) + 금액 + 맺음말(HAL·HCAL), ‘<사람>한테 돈’ + 맺음말 + 금액·끝(HCL), ‘<사람>한테’ + 맺음말 + 금액(HLA), 금액으로 시작한 ‘금액 <사람>한테’ + 맺음말(AHL) —
-//      ‘민지한테 5만원 빌림’·‘엄마한테 돈 빌렸어 10만원’·‘민지한테 빌림 50000’·‘5만원 민지한테 빌림’·‘민지가 엄마한테 5만원 빌림’·‘민지가 나한테 5만원 빌림’(남이 나한테서
-//      빌린 돈 — 실제 쓰임에서 나온 꼴이다: 쓴 돈으로 저장되면 방의 정산에 내가 낸 돈으로 들어간다). 물건이 낀 말(‘친구한테 카메라 빌림 10000’)·이어지는 말(‘친구한테 빌렸던 책 연체료 2000’)은 아니다.
-//   빌린 돈의 꼴은 같은 조각에 끝난 상환 말(갚음·갚았…·갚은·갚아 줌(줬)·상환(함·했…·완료)·반납(함·했…·완료)·돌려줌(줬…)·돌려드림(드렸…) — 바로 앞이 ‘안·못’ 이면 아니다)이 있으면
-//   묻지 않는다(‘빌린 돈 갚음 50000’·‘빌린 돈 50000 갚음’ 은 내가 갚은 돈 — 지출이 맞다). 아직 갚지 않았다는 말·갚겠다는 말(‘아직 안 갚음’·‘다음 달에 갚기로’)은 빌린 돈 그대로라 묻는다.
-//  남이 갚은·갚을 돈: 남 주어 뒤에 사람 말(H·O)·빌린 말(r·t)·돈·금액(C·A)만 두고(넷까지) 갚는 말(O…B) — ‘민지가 갚음 50000’·‘민지가 5만원 갚기로 함’·‘동생이 갚을 돈 30000’·
-//   ‘민지가 빌린 돈 갚음 50000’·‘민지가 준호한테 5만원 갚아야 해’·‘네가 갚음 50000’. 사이에 다른 말이 끼면(‘남편이 카드값 갚음’·‘돈이 생겨서 대출 갚음’·‘친구랑 같이 갚음’) 보지 않는다.
-//  묻지 않는 것: 앞에 ‘지출·수입’ 을 붙인 말(글 전체·그 조각 — 되묻기 단추가 보내는 말이 다시 막히지 않는다), 빌려준 말(‘민지 빌려줌 50000’ — 위 꼴에 맞지 않는다. 남이 갚았다는 말이
-//  함께 있으면 묻는다: ‘빌려준 돈 민지가 갚음 50000’), 물건을 빌린 말(‘한복 빌림 20000’), ‘카드값·대출 갚음’·‘카카오페이 갚음 5000’, ‘내가 갚음 50000’·‘민지한테 5만원 갚음’(내가 갚은 돈),
-//  해석기가 수입으로 읽은 기록.
+// 정한 꼴만 묻는다 — 꼴에 맞지 않는 빚 말은 예전처럼 지출로 저장한다(놓치는 쪽이 보통 지출을 막는 쪽보다 낫다: 여러 건 글은 되묻기에 단추가 없어 다시 적어야 한다).
+// 보는 법(Codex 처음 검토 P1-2~7 · 재검토 P1-①~⑦):
+//  · 보는 단위는 해석기의 기록 조각이다. 해석기(nlu/transaction-parser.js splitTransactionClauses)와 같은 차례로 줄을 나누고(금액 있는 쌍반점·한 줄 번호 목록·줄머리 목록 표식),
+//    쉼표·‘그리고’ 로 나누고(날짜만 쓴 조각 잇기), 금액 끝에서 나눈다(splitByAmountEnds 두 번 — 위 kakaoGuardLineDatesInScopeV229164 와 같은 꼴). 금액 자리가 하나인 조각만 본다.
+//    다른 기록의 낱말은 섞이지 않는다(‘떡볶이 5000 민지한테 5만원 갚음’ 의 ‘떡볶이’ 는 앞 기록의 것 · ‘카드값 갚음 20000 빌린 돈 50000’ 의 ‘갚음’ 도 앞 기록의 것).
+//  · 금액 끝에서 나뉜 뒤 조각의 머리에 온 빌린 맺음말·갚는 말은 그 뒤에 다른 낱말이 이어질 때만 앞 조각의 것으로 본다(‘민지한테 5만원 빌림 커피 3000’ 의 ‘빌림’ ·
+//    ‘빌린 돈 50000 갚음 커피 3000’ 의 ‘갚음’ — 해석기는 ‘빌림 커피 3000’ 으로 나눈다). 바로 금액이 오면(‘… 갚음 50000’) 해석기가 나눈 대로 뒤 조각의 것이다.
+//  · 꼴은 조각의 머리부터 맞춰 본다(머리 날짜 말과 아래 건너뛰는 말을 뺀 뒤). 꼴 앞에 다른 낱말이 있으면 묻지 않는다 — ‘한복 친구한테 2만원 빌림’·‘카메라 민지한테 3만5천원 빌림’
+//    (물건을 빌린 값일 수 있다)·‘카드값 남편이 갚음 500000’.
+//  · 금액은 해석기가 그 조각에서 금액으로 인정한 자리만이고(findAmountTokenSpans — ‘3만5천원’·‘오만원’·붙여 쓴 ‘5만원빌림’ 의 금액은 금액, ‘3일치’·‘5%’·‘1차’ 의 수는 아니다),
+//    그 금액이 구분을 적지 않은 지출 기록의 금액일 때만 묻는다. 조각마다 따로 본다 — 수입으로 읽힌 기록이 함께 있어도(‘월급 300만원 빌린 돈 50000’) 빌린 돈 조각은 묻는다.
+// 낱말 갈래(낱말마다 한 글자 — kakaoGuardDebtWordV229176. 낱말은 앞뒤 기호·낱자(마침표·ㅋㅋ·ㅠㅠ)를 뗀 알맹이로 본다):
+//   A 금액 · C 돈·현금 · r 빌린·꾼(‘빌린 돈’ 의 꾸밈말) · v 빌려준·꿔준 · t 빌려간·꿔간 · H <사람>한테(서)·에게(서)·께(‘나한테’·‘내게’ 도) ·
+//   O 남 주어(<남>이·가·께서 — 토씨는 앞 글자의 받침에 맞을 때만이다: 받침 뒤 ‘이’·받침 없는 글자 뒤 ‘가’. ‘오토바이’·‘넥타이’·‘물가’ 는 주어가 아니다. 돈·빚 낱말(카드값이·
+//     대출이·이자가 …), ‘…페이’(카카오페이·카카오페이가), 어찌말(같이·많이·다달이 …), 분류 규칙이 아는 산 것·쓴 곳의 이름(떡볶이·요가·고양이)도 아니다) ·
+//   L 빌린 맺음말(빌림·빌렸다·빌렸어(요)·빌렸음·꿨어 … — ‘빌렸던’·‘빌렸는데’·‘빌렸다가’ 처럼 이어지는 말은 아니다) · B 갚는 말(갚음·갚았…·갚은·갚을·갚아야…·갚기로·갚아 줌(줬) — ‘다갚음’ 도) ·
+//   s 그림 글자뿐인 낱말 · x 그 밖(다른 글자로 쓴 낱말 ‘カメラ’ 도).
+//   붙여 쓴 말은 풀어 본다: ‘빌린돈’(rC)·‘빌려준돈’(vC)·‘돈빌림’·‘돈을빌렸어’(CL)·금액 뒤에 붙은 ‘5만원을빌림’·‘5만원을갚음’(토씨를 뗀 맺음말·갚는 말).
+//   건너뛰는 말(꼴에서 뺀다): 금액 바로 뒤의 토씨·어림말(을·를·은·는·도·만·이나·정도·쯤·가량) · 때를 말하는 낱말(오늘·어제·어저께·그제·그저께·엊그제(은·는·도·에)·방금·아까·드디어·이미·벌써) ·
+//   다·모두·전부·전액 · 우리·울·저희·내·제(‘우리 엄마가’) · 나를 가리키는 말(내가·제가·우리가·저희가·본인이·나는·난·저는 — ‘내가 민지한테 5만원 빌림’ 은 꼴 ③, ‘내가 갚음 50000’ 은 꼴이 아니다).
+//  빌린 돈(조각의 머리부터):
+//   ① ‘빌린 돈·꾼 돈’ + 금액(rCA, 앞에 ‘<사람>한테’ 가 와도 — HrCA) — ‘빌린 돈 50000’·‘민지한테 빌린 돈 5만원’·‘빌린돈 오만원’ (‘빌린 돈 이자 5000’·‘빌린 돈 3일치 수수료 5000’ 은 아니다)
+//   ② ‘돈·현금’ + 금액 + 빌린 맺음말(CAL) · ‘돈·현금’ + 맺음말 + 금액(CLA) · 금액 + ‘돈·현금’ + 맺음말(ACL) — ‘돈 5만원 빌림’·‘돈 빌림 50000’·‘돈을 빌렸어 5만원’·‘돈빌림 50000’
+//      ①·② 는 남 주어로 시작하면 묻지 않는다(‘민지가 돈 빌림 50000’·‘민지가 빌린 돈 50000’ — 누구에게서인지 없는 말은 내가 빌려준 돈일 수 있어 예전처럼 지출).
+//   ③ ‘<사람>한테’ + (돈) + 금액 + 맺음말(HAL·HCAL) · ‘<사람>한테 돈’ + 맺음말 + 금액(HCLA) · ‘<사람>한테’ + 맺음말 + 금액(HLA) · 금액 + ‘<사람>한테’ + (돈) + 맺음말(AHL·AHCL).
+//      금액으로 시작하지 않는 꼴은 앞에 남 주어가 와도 된다 — ‘민지한테 5만원 빌림’·‘엄마한테 돈 빌렸어 10만원’·‘민지한테 빌림 50000’·‘5만원 민지한테 빌림’·‘민지가 엄마한테 5만원 빌림’·
+//      ‘민지가 나한테 5만원 빌림’(남이 나한테서 빌린 돈 — 실제 쓰임에서 나온 꼴이다: 쓴 돈으로 저장되면 방의 정산에 내가 낸 돈으로 들어간다).
+//      물건이 낀 말(‘친구한테 카메라 빌림 10000’·‘친구한테 📷 빌림 10000’)·이어지는 말(‘친구한테 빌렸던 책 연체료 2000’)은 아니다.
+//   빌린 돈의 꼴 바로 뒤가 끝난 상환 말이면 묻지 않는다 — 내가 갚은 돈, 지출이 맞다(‘빌린 돈 갚음 50000’ 은 꼴 ① 이 아니라 묻지 않는다). 끝난 상환 말은 둘로 본다:
+//   맺음 꼴(갚음·갚았다(어·음 …)·갚아 줌(줬…)·상환함(했…·완료)·반납함(했…·완료)·돌려줌(줬…)·돌려드림(드렸…))은 뒤에 다른 말이 이어져도 된다(‘빌린 돈 50000 갚음’·‘빌린 돈 5만원 다 갚음’·
+//   ‘빌린 돈 50000 갚음 12/5’), 맨 꼴(상환·반납·갚은)은 남은 말이 그것 하나뿐일 때만이다(‘빌린 돈 5만원 상환’ — 다음 기록 조각의 머리에서 옮겨 온 맨 꼴은 치지 않는다: ‘빌린 돈 5만원 상환 안 함 커피 3000’).
+//   그림 글자와, 바로 앞의 ‘<사람>한테’ 하나는 빼고 본다(‘빌린 돈 5만원 민지한테 갚음 😊’).
+//   그 밖에는 묻는다 — 아직 갚지 않았다는 말·갚겠다는 말(‘아직 안 갚음’·‘아직 상환 못했어’·‘상환 안 함’·‘갚은 적 없음’·‘다음 달에 갚기로’·‘내일 상환’)은 빌린 돈 그대로다.
+//  남이 갚은·갚을 돈(조각의 머리부터): 남 주어 뒤에 사람 말(H·O)·빌린 말(r·t)·돈·금액(C·A)만 두고(넷까지) 갚는 말(O…B) — ‘민지가 갚음 50000’·‘민지가 5만원 갚기로 함’·‘동생이 갚을 돈 30000’·
+//   ‘민지가 빌린 돈 갚음 50000’·‘민지가 준호한테 5만원 갚아야 해’·‘네가 갚음 50000’. 앞에 ‘빌려준 돈·꿔준 돈’(그 앞의 낱말 하나·뒤의 금액까지)이 와도 된다(‘빌려준 돈 민지가 갚음 50000’·
+//   ‘민지한테 빌려준 돈 민지가 5만원 갚음’). ‘민지가 빌려준 돈 갚음 50000’ 은 아니다(민지가 빌려준 돈을 내가 갚은 말일 수 있다).
+//   사이에 다른 말이 끼면(‘남편이 카드값 갚음’·‘돈이 생겨서 대출 갚음’·‘친구랑 같이 갚음’) 보지 않는다.
+//  묻지 않는 것: 앞에 ‘지출·수입’ 을 붙인 말(글 전체·쉼표로 나뉜 그 조각·그 기록 조각 — 되묻기 단추가 보내는 말이 다시 막히지 않는다), 빌려준 말(‘민지 빌려줌 50000’ — 위 꼴에 맞지 않는다),
+//  물건을 빌린 말(‘한복 빌림 20000’), ‘카드값·대출 갚음’·‘카카오페이 갚음 5000’, ‘내가 갚음 50000’·‘민지한테 5만원 갚음’·‘떡볶이 5000 민지한테 갚음’(내가 갚은 돈), 해석기가 수입으로 읽은 기록.
 // 이 낱말이 하나도 없는 글은 조각을 나누지 않는다(판정 시간).
 const KAKAO_GUARD_DEBT_CUE_V229176 = /빌린|빌림|빌렸|꾼|꿨|갚/;
 // 금액 자리 표시(사람이 보낸 글에 이 글자가 있으면 빈칸으로 바꾼 뒤 쓴다).
 const KAKAO_GUARD_DEBT_MARK_V229176 = "\uE000";
-// 띄어 쓴 두 낱말을 한 낱말로 본다: 빌려 간·꿔 간, 갚아 줌(줬), 돌려 줌(줬·드림·드렸).
-const KAKAO_GUARD_DEBT_JOIN_V229176 = /(빌려|꿔)\s(간)(?![가-힣])|(갚아)\s(줌|줬)|(돌려)\s(줌|줬|드림|드렸)/g;
+// 띄어 쓴 두 낱말을 한 낱말로 본다: 빌려 간·꿔 간, 빌려 준·꿔 준, 갚아 줌(줬), 돌려 줌(줬·드림·드렸), 상환 완료·반납 완료.
+const KAKAO_GUARD_DEBT_JOIN_V229176 = /(빌려|꿔)\s(간|준)(?![가-힣])|(갚아)\s(줌|줬)|(돌려)\s(줌|줬|드림|드렸)|(상환|반납)\s(완료)(?![가-힣])/g;
 const KAKAO_GUARD_DEBT_CHAR_V229176 = /[가-힣A-Za-z0-9\uE000]/;
-// 금액 바로 뒤에 떨어져 남는 토씨(‘5만원을’·‘5만원은’ — 금액 자리는 ‘원’ 까지다).
-const KAKAO_GUARD_DEBT_AMOUNT_TAIL_V229176 = /^(?:을|를|은|는|도|만)$/;
-const KAKAO_GUARD_DEBT_NOT_V229176 = /^(?:안|못)$/;
+// 알맹이 밖에 남은 글자: 그림 글자가 있으면 낱말 하나(s), 다른 글자(가나·한자 …)가 있으면 그 밖의 낱말(x), 낱자·문장 부호·기호뿐이면 없는 것으로 본다.
+const KAKAO_GUARD_DEBT_PICTURE_V229176 = /\p{Extended_Pictographic}/u;
+const KAKAO_GUARD_DEBT_LETTER_V229176 = /[^\sㄱ-ㆎ\p{P}\p{S}\p{M}\p{C}]/u;
+// 금액 바로 뒤에 떨어져 남는 토씨·어림말(‘5만원을’·‘5만원 정도’ — 금액 자리는 ‘원’ 까지다)과, 금액 뒤 맺음말·갚는 말 앞에 붙은 토씨(‘5만원을빌림’).
+const KAKAO_GUARD_DEBT_AMOUNT_TAIL_V229176 = /^(?:을|를|은|는|도|만|이나|정도|쯤|가량)$/;
+const KAKAO_GUARD_DEBT_AMOUNT_GLUE_V229176 = /^(?:을|를|은|는|도|만)(?=[가-힣])/;
+// 꼴에서 빼는 낱말(위 설명).
+const KAKAO_GUARD_DEBT_SKIP_V229176 = /^(?:(?:오늘|어제|어저께|그제|그저께|엊그제)(?:은|는|도|에)?|방금|아까|드디어|이미|벌써|다|모두|전부|전액|우리|울|저희|내|제|내가|제가|우리가|저희가|본인이|나는|난|저는)$/;
+// 머리 날짜 말 바로 뒤에 붙은 토씨(‘12월 5일에’).
+const KAKAO_GUARD_DEBT_DATE_TAIL_V229176 = /^(?:에는|에|엔|은|는|도)(?=\s|$)/;
 const KAKAO_GUARD_DEBT_LENT_CASH_V229176 = /^(?:빌린|꾼)돈(?:을|를|은|이)?$/;
 const KAKAO_GUARD_DEBT_LENT_V229176 = /^(?:빌린|꾼)$/;
+const KAKAO_GUARD_DEBT_GAVE_CASH_V229176 = /^(?:빌려준|꿔준)돈(?:을|를|은|이)?$/;
+const KAKAO_GUARD_DEBT_GAVE_V229176 = /^(?:빌려준|꿔준)$/;
 const KAKAO_GUARD_DEBT_CASH_V229176 = /^(?:돈|현금)(?:을|를|은|이)?$/;
 const KAKAO_GUARD_DEBT_TOOK_V229176 = /^(?:빌려간|꿔간)$/;
 const KAKAO_GUARD_DEBT_LEND_V229176 = /^(?:빌림|(?:빌렸|꿨)(?:다|어|음|지|네|당|습니다|었다|었어|었음)?요?)$/;
-const KAKAO_GUARD_DEBT_BACK_V229176 = /^갚(?:음|았|은|을|아야|기로|아줌|아줬)/;
-const KAKAO_GUARD_DEBT_DONE_V229176 = /^(?:갚(?:음|았[가-힣]*|은|아줌|아줬[가-힣]*)|(?:상환|반납)(?:함|했[가-힣]*|완료)?|돌려(?:줌|줬[가-힣]*|드림|드렸[가-힣]*))$/;
+const KAKAO_GUARD_DEBT_CASH_LEND_V229176 = /^(?:돈|현금)(?:을|를)?(?:빌림|(?:빌렸|꿨)(?:다|어|음|지|네|당|습니다|었다|었어|었음)?요?)$/;
+const KAKAO_GUARD_DEBT_BACK_V229176 = /^다?갚(?:음|았|은|을|아야|기로|아줌|아줬)/;
+// 끝난 상환 말 — 맺음 꼴(갚음·갚았다(어·음·습니다 …)·갚아줌(줬…)·상환함(했…·완료)·반납함(했…·완료)·돌려줌(줬…)·돌려드림(드렸…))과 맨 꼴(상환·반납·갚은 — 조각의 맨 끝에 홀로 있을 때만 끝난 말이다:
+// ‘상환 안 함’·‘갚은 적 없음’ 은 아니다). ‘갚았는데’·‘갚았으면’ 처럼 이어지는 말은 끝난 말이 아니다.
+const KAKAO_GUARD_DEBT_DONE_V229176 = /^(?:다?갚(?:음|아줌)|(?:다?갚았|다?갚아줬|상환했|반납했|돌려줬|돌려드렸)(?:다|어|음|지|네|당|습니다|었다|었어|었음)?요?|(?:상환|반납)(?:함|완료)|돌려(?:줌|드림))$/;
+const KAKAO_GUARD_DEBT_DONE_BARE_V229176 = /^(?:다?갚은|상환|반납)$/;
 const KAKAO_GUARD_DEBT_WHO_V229176 = /^(?:(?!함께$)[가-힣]{1,8}(?:한테서?|에게서?|께)|내게|제게)$/;
-const KAKAO_GUARD_DEBT_SUBJECT_V229176 = /^([가-힣]{1,8}?)(?:이|가|께서)$/;
-const KAKAO_GUARD_DEBT_ME_V229176 = /^(?:내가|제가|우리가|저희가|본인이)$/;
-// 주어 자리에 와도 사람이 아닌 말: 돈·빚 낱말(토씨 앞 끝말) · 결제수단 ‘…페이’ · ‘이’ 로 끝나는 어찌말.
+const KAKAO_GUARD_DEBT_SUBJECT_V229176 = /^([가-힣]{1,8}?)(이|가|께서)$/;
+// 주어 자리에 와도 사람이 아닌 말: 돈·빚 낱말(토씨 앞 끝말) · 결제수단 ‘…페이’(주어 토씨가 붙은 ‘카카오페이가’ 도) · ‘이’ 로 끝나는 어찌말.
 const KAKAO_GUARD_DEBT_THING_V229176 = /(?:값|대금|대출|대출금|할부|할부금|이자|월세|전세|관리비|회비|학자금|원금|빚|외상|잔액|잔금|금액|카드|통장)$/;
-const KAKAO_GUARD_DEBT_PAY_V229176 = /페이$/;
+const KAKAO_GUARD_DEBT_PAY_V229176 = /페이(?:가|께서)?$/;
 const KAKAO_GUARD_DEBT_ADVERB_V229176 = /^(?:같이|다같이|많이|깨끗이|틈틈이|일일이|굳이|번번이|다달이|나날이|가까이|더욱이|일찍이|낱낱이|샅샅이|곰곰이)$/;
-// 갈래 글자열의 꼴(위 설명).
-const KAKAO_GUARD_DEBT_OTHER_BACK_V229176 = /O[HOrtCA]{0,4}B/;
-const KAKAO_GUARD_DEBT_FROM_V229176 = /H(?:C?AL|CL(?:A|$)|LA)|^AHL/;
-const KAKAO_GUARD_DEBT_IN_V229176 = /(?<!O)(?:rCA|C(?:AL|L(?:A|$)))/;
+// 갈래 글자열의 꼴(위 설명 — 모두 조각의 머리부터).
+const KAKAO_GUARD_DEBT_OTHER_BACK_V229176 = /^(?:[xH]?vCA?)?O[HOrtCA]{0,4}B/;
+const KAKAO_GUARD_DEBT_OWN_V229176 = /^(?:O?H(?:C?AL|CLA|LA)|AHC?L|H?rCA|C(?:AL|LA)|ACL)/;
+// 남 주어의 토씨가 앞 글자의 받침에 맞는가(받침 뒤 ‘이’ · 받침 없는 글자 뒤 ‘가’ · ‘께서’ 는 가리지 않는다).
+function kakaoGuardDebtSubjectFitsV229176(stem, mark) {
+  if (mark === "께서") return true;
+  const closed = (stem.charCodeAt(stem.length - 1) - 0xAC00) % 28 !== 0;
+  return mark === "이" ? closed : !closed;
+}
+// 산 것·쓴 곳의 이름인가 — 분류 규칙이 그 낱말만으로 분류를 잡는 말(‘떡볶이’ = 외식 · ‘요가’ = 운동 · ‘고양이’ = 반려동물)은 ‘이·가’ 로 끝나도 남 주어가 아니다
+// (‘떡볶이 5000 민지한테 갚음’ 은 내가 갚은 돈이다). 분류 규칙을 한 번 도는 일이라 묻는 꼴이 맞은 조각의 그 꼴에 든 낱말에만 부르고(kakaoGuardDebtAskV229176),
+// 한 글에 KAKAO_GUARD_DEBT_ITEM_CHECKS_V229176 번까지만 본다 — 그 뒤의 낱말은 산 것·쓴 곳의 이름으로 본다(남 주어가 아니다 — 묻지 않는 쪽).
+const KAKAO_GUARD_DEBT_ITEM_CHECKS_V229176 = 8;
+function kakaoGuardDebtItemWordV229176(word, budget) {
+  if (budget.left <= 0) return true;
+  budget.left -= 1;
+  return !String(inferCategoryFromMemoV229162(word, "expense", word) || "기타").startsWith("기타");
+}
+// 낱말 알맹이의 갈래 글자열(붙여 쓴 말은 두 글자, 건너뛰는 말은 k — 꼴을 맞출 때는 뺀다). O 는 남 주어 꼴까지만 본 것이다 — 분류 낱말인지는 꼴이 맞은 뒤에 본다.
 function kakaoGuardDebtWordV229176(core) {
   if (core === KAKAO_GUARD_DEBT_MARK_V229176) return "A";
-  if (KAKAO_GUARD_DEBT_NOT_V229176.test(core)) return "N";
+  if (KAKAO_GUARD_DEBT_SKIP_V229176.test(core)) return "k";
   if (KAKAO_GUARD_DEBT_LENT_CASH_V229176.test(core)) return "rC";
   if (KAKAO_GUARD_DEBT_LENT_V229176.test(core)) return "r";
+  if (KAKAO_GUARD_DEBT_GAVE_CASH_V229176.test(core)) return "vC";
+  if (KAKAO_GUARD_DEBT_GAVE_V229176.test(core)) return "v";
   if (KAKAO_GUARD_DEBT_CASH_V229176.test(core)) return "C";
   if (KAKAO_GUARD_DEBT_TOOK_V229176.test(core)) return "t";
   if (KAKAO_GUARD_DEBT_LEND_V229176.test(core)) return "L";
+  if (KAKAO_GUARD_DEBT_CASH_LEND_V229176.test(core)) return "CL";
   if (KAKAO_GUARD_DEBT_BACK_V229176.test(core)) return "B";
   if (KAKAO_GUARD_DEBT_WHO_V229176.test(core)) return "H";
   const subject = KAKAO_GUARD_DEBT_SUBJECT_V229176.exec(core);
-  return subject && !KAKAO_GUARD_DEBT_ME_V229176.test(core) && !KAKAO_GUARD_DEBT_ADVERB_V229176.test(core) && !KAKAO_GUARD_DEBT_PAY_V229176.test(core) && !KAKAO_GUARD_DEBT_THING_V229176.test(subject[1]) ? "O" : "x";
+  return subject && kakaoGuardDebtSubjectFitsV229176(subject[1], subject[2]) && !KAKAO_GUARD_DEBT_ADVERB_V229176.test(core) && !KAKAO_GUARD_DEBT_PAY_V229176.test(core)
+    && !KAKAO_GUARD_DEBT_THING_V229176.test(subject[1]) ? "O" : "x";
 }
-// 조각 하나(해석기처럼 다듬은 글 t, 그 글의 금액 자리 spans)의 갈래 글자열(shape)과 끝난 상환 말이 있는지(done). 금액 자리는 표시 한 글자로 바꿔 앞뒤 낱말에서 떼어 낸다
-// (‘5만원빌림’ → 금액 + ‘빌림’). 낱말은 앞뒤 기호·낱자(마침표·ㅋㅋ·ㅠㅠ)를 한 번씩 훑어 뗀 알맹이로 본다.
-function kakaoGuardDebtShapeV229176(t, spans) {
+// 기록 조각 하나(해석기가 나눈 글)의 낱말 갈래(tokens — 낱말마다 { kind, done: 끝난 상환 말인가(2 맺음 꼴 · 1 맨 꼴 · 0 아님), word: 남 주어 꼴이면 그 낱말(분류 낱말인지 아직 보지 않음) }),
+// 그 조각의 금액(amounts), 앞에 ‘지출·수입’ 을 적었는가(typed). 금액 자리는 표시 한 글자로 바꿔 앞뒤 낱말에서
+// 떼어 낸다(‘5만원빌림’ → 금액 + ‘빌림’). 머리 날짜 말(해석기가 그 조각의 날짜로 읽는 말 — extractLeadingDateHint)은 금액 자리 앞에서 끝날 때 뺀다.
+function kakaoGuardDebtTokensV229176(clause) {
   const mark = KAKAO_GUARD_DEBT_MARK_V229176;
+  const t = normalizeText(clause);
+  const spans = findAmountTokenSpans(clause);
   const clean = (s) => (s.includes(mark) ? s.split(mark).join(" ") : s);
+  const hint = extractLeadingDateHint(t);
+  const dated = !!hint && t.startsWith(hint) && (!spans.length || spans[0].start >= hint.length);
+  let at = dated ? hint.length : 0;
+  if (dated) at += (KAKAO_GUARD_DEBT_DATE_TAIL_V229176.exec(t.slice(at, spans.length ? spans[0].start : t.length)) || [""])[0].length;
   let marked = "";
-  let at = 0;
   for (const span of spans) {
     marked += `${clean(t.slice(at, span.start))} ${mark} `;
     at = span.end;
   }
   marked += clean(t.slice(at));
-  let shape = "";
-  let done = false;
-  let before = "";
-  for (const word of marked.replace(KAKAO_GUARD_DEBT_JOIN_V229176, "$1$2$3$4$5$6").split(/\s/)) {
+  const tokens = [];
+  const edge = (s) => {
+    if (s && KAKAO_GUARD_DEBT_PICTURE_V229176.test(s)) tokens.push({ kind: "s", done: 0, word: "" });
+    else if (s && KAKAO_GUARD_DEBT_LETTER_V229176.test(s)) tokens.push({ kind: "x", done: 0, word: "" });
+  };
+  for (const word of marked.replace(KAKAO_GUARD_DEBT_JOIN_V229176, "$1$2$3$4$5$6$7$8").split(/\s/)) {
+    if (!word) continue;
     let head = 0;
     let tail = word.length;
     while (head < tail && !KAKAO_GUARD_DEBT_CHAR_V229176.test(word[head])) head += 1;
     while (tail > head && !KAKAO_GUARD_DEBT_CHAR_V229176.test(word[tail - 1])) tail -= 1;
-    const core = word.slice(head, tail);
-    if (!core || (before === "A" && KAKAO_GUARD_DEBT_AMOUNT_TAIL_V229176.test(core))) continue;
-    const kind = kakaoGuardDebtWordV229176(core);
-    if (before !== "N" && KAKAO_GUARD_DEBT_DONE_V229176.test(core)) done = true;
-    shape += kind;
-    before = kind;
+    const afterAmount = head === 0 && tokens.length > 0 && tokens[tokens.length - 1].kind === "A";
+    edge(word.slice(0, head));
+    let core = word.slice(head, tail);
+    if (core && afterAmount) {
+      if (KAKAO_GUARD_DEBT_AMOUNT_TAIL_V229176.test(core)) core = "";
+      else {
+        const bare = core.replace(KAKAO_GUARD_DEBT_AMOUNT_GLUE_V229176, "");
+        if (bare !== core && (KAKAO_GUARD_DEBT_LEND_V229176.test(bare) || KAKAO_GUARD_DEBT_BACK_V229176.test(bare) || KAKAO_GUARD_DEBT_DONE_V229176.test(bare) || KAKAO_GUARD_DEBT_DONE_BARE_V229176.test(bare))) core = bare;
+      }
+    }
+    if (core) {
+      const kinds = kakaoGuardDebtWordV229176(core);
+      const done = kinds.length !== 1 ? 0 : KAKAO_GUARD_DEBT_DONE_V229176.test(core) ? 2 : KAKAO_GUARD_DEBT_DONE_BARE_V229176.test(core) ? 1 : 0;
+      for (const kind of kinds) tokens.push({ kind, done, word: kind === "O" ? core : "" });
+    }
+    edge(word.slice(tail));
   }
-  return { shape, done };
+  return { tokens, amounts: spans.map((span) => span.amount), typed: KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t) };
+}
+// 조각의 낱말 갈래가 묻는 꼴인가(위 설명). budget = { left: 분류 낱말인지 더 볼 수 있는 횟수 }.
+function kakaoGuardDebtAskV229176(tokens, budget) {
+  const seen = tokens.filter((token) => token.kind !== "k");
+  for (;;) {
+    const shape = seen.map((token) => token.kind).join("");
+    const other = KAKAO_GUARD_DEBT_OTHER_BACK_V229176.exec(shape);
+    const own = other ? null : KAKAO_GUARD_DEBT_OWN_V229176.exec(shape);
+    if (!other && !own) return false;
+    // 맞은 꼴에 든 남 주어 꼴 낱말을 하나씩 확인한다 — 산 것·쓴 곳의 이름이면 그 밖의 낱말(x)로 바꿔 꼴을 다시 맞춘다.
+    const unsure = seen.slice(0, (other || own)[0].length).find((token) => token.word);
+    if (unsure) {
+      if (kakaoGuardDebtItemWordV229176(unsure.word, budget)) unsure.kind = "x";
+      unsure.word = "";
+      continue;
+    }
+    if (other) return true;
+    // 꼴 뒤에 남은 말(그림 글자는 빼고, 맨 앞의 ‘<사람>한테’ 하나도 빼고 — ‘빌린 돈 5만원 민지한테 갚음’): 맺음 꼴의 끝난 상환 말로 시작하거나, 맨 꼴 하나뿐이면 내가 갚은 돈이다.
+    const rest = seen.slice(own[0].length).filter((token) => token.kind !== "s");
+    if (rest.length > 1 && rest[0].kind === "H") rest.shift();
+    return !(rest.length > 0 && (rest[0].done === 2 || (rest.length === 1 && rest[0].done === 1)));
+  }
 }
 function kakaoGuardDebtMoneyV229176(raw, rows) {
   // 물을 수 있는 금액(구분을 적지 않은 지출 기록) · 묻지 않을 금액(수입으로 읽힌 기록·앞에 ‘지출·수입’ 을 적은 기록).
@@ -3629,21 +3717,42 @@ function kakaoGuardDebtMoneyV229176(raw, rows) {
     (row?.type === "expense" && !typed ? open : held).add(Number(row?.amount));
   }
   if (!open.size) return false;
-  for (const line of stripCardDigitsV22994(foldInputWidth(raw)).split("\n")) {
-    for (const part of line.split(/[;；]/)) { // 다듬기(normalizeText)가 세미콜론을 지우므로 먼저 나눈다(kakaoGuardPiecesV229153 과 같은 차례)
-      for (const { piece } of kakaoGuardSplitPiecesV229153(normalizeText(part))) {
-        if (!piece || !KAKAO_GUARD_DEBT_CUE_V229176.test(piece)) continue;
-        const t = normalizeText(piece);
-        if (KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(t)) continue;
-        const spans = findAmountTokenSpans(piece);
-        if (!spans.some((span) => open.has(span.amount)) || spans.some((span) => held.has(span.amount))) continue;
-        const { shape, done } = kakaoGuardDebtShapeV229176(t, spans);
-        if (KAKAO_GUARD_DEBT_OTHER_BACK_V229176.test(shape)) return true;
-        if (!done && (KAKAO_GUARD_DEBT_FROM_V229176.test(shape) || KAKAO_GUARD_DEBT_IN_V229176.test(shape))) return true;
+  const budget = { left: KAKAO_GUARD_DEBT_ITEM_CHECKS_V229176 };
+  // 조각마다 같은 글을 여러 번 다듬는다(줄·조각·금액 끝 나누기 두 번·금액 자리·머리 날짜). 이 판정 안에서만 다듬은 결과를 기억한다(kakaoGuardLineDatesV229164 와 같은 장치 — 결과는 같다).
+  return withNormalizeTextScope(() => {
+    const lines = stripCardDigitsV22994(foldInputWidth(raw)).split("\n").flatMap(splitAmountSemicolons).flatMap(splitInlineNumberedList)
+      .map((line) => normalizeText(line.trim().replace(KAKAO_LIST_MARKER_PREFIX, "")).trim()).filter(Boolean);
+    for (const line of lines) {
+      if (!KAKAO_GUARD_DEBT_CUE_V229176.test(line)) continue;
+      for (const part of attachDateOnlyPieces(kakaoGuardSplitPiecesV229153(line).map(({ piece }) => piece.trim()).filter(Boolean))) {
+        if (!KAKAO_GUARD_DEBT_CUE_V229176.test(part) || KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(part)) continue;
+        // 낱말 갈래는 빚 낱말이 있는 기록 조각과 그 앞뒤 조각에만 만든다 — 묻는 꼴에는 빚 낱말(빌린·꾼·빌린 맺음말·갚는 말)이 그 조각이나 바로 뒤 조각의 머리에 있어야 하고,
+        // 끝난 상환 말(‘상환’·‘반납’)은 빚 낱말이 있는 조각의 바로 뒤에서만 쓰인다. 나머지 조각은 건너뛴다(금액이 많은 긴 글의 판정 시간).
+        const texts = splitByAmountEnds(part).flatMap(splitByAmountEnds);
+        const cued = texts.map((clause) => KAKAO_GUARD_DEBT_CUE_V229176.test(clause));
+        const clauses = texts.map((clause, k) => (cued[k - 1] || cued[k] || cued[k + 1] ? kakaoGuardDebtTokensV229176(clause) : null));
+        // 금액 끝에서 나뉜 뒤 조각의 머리에 온 맺음말·갚는 말(앞의 건너뛰는 말까지 — ‘다 갚음’) — 그 뒤에 금액이 아닌 낱말이 이어지면 앞 조각으로 옮긴다.
+        // 옮긴 맨 꼴 상환 말(상환·반납·갚은)은 끝난 상환 말로 치지 않는다: 그 말이 조각의 끝인지 알 수 없다(‘… 상환 안 함 커피 3000’ 의 ‘안 함’ 은 뒤 조각에 남는다) — 묻는 쪽으로 둔다.
+        for (let k = 1; k < clauses.length; k += 1) {
+          if (!clauses[k]) continue;
+          const { tokens } = clauses[k];
+          let first = 0;
+          while (first < tokens.length && tokens[first].kind === "k") first += 1;
+          let lead = first;
+          while (lead < tokens.length && (tokens[lead].kind === "L" || tokens[lead].kind === "B" || tokens[lead].done)) lead += 1;
+          if (lead > first && lead < tokens.length && tokens[lead].kind !== "A") {
+            const moved = tokens.splice(0, lead);
+            for (const token of moved) if (token.done === 1) token.done = 0;
+            if (clauses[k - 1]) clauses[k - 1].tokens.push(...moved);
+          }
+        }
+        for (const clause of clauses) {
+          if (clause && !clause.typed && clause.amounts.length === 1 && open.has(clause.amounts[0]) && !held.has(clause.amounts[0]) && kakaoGuardDebtAskV229176(clause.tokens, budget)) return true;
+        }
       }
     }
-  }
-  return false;
+    return false;
+  });
 }
 function kakaoGuardNewV229176(text, rows) {
   const raw = String(text || "").replace(/\r/g, "");

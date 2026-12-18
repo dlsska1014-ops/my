@@ -558,7 +558,7 @@ await scene("정산의 여러 모양", async (fx) => {
   await say(fx, "저녁 60000원", { user: people[0], room });
   const single = await say(fx, "정산", { user: people[0], room });
   // V22.9.176: 단톡방에서 혼자 쓰는 가계부의 이번 달 정산 — ‘나눌 사람이 한 명뿐이에요’·‘서로 주고받을 돈이 없어요’·‘한 사람씩 보면’ 대신 함께 쓴 사람이 누를 단추([나도 정산])를 알린다.
-  check(() => sameLines(single.lines.slice(0, 5), ["📊 2026-11 정산", "이번 달 쓴 돈은 60,000원이에요. 아직 혼자 쓰고 있어요.", "함께 쓴 분이 아래 ‘나도 정산’을 누르면 이 방 가계부에 들어오고, 이번 달 정산을 바로 나눠서 알려 드려요.", "달이 바뀐 뒤에는 ‘11월 정산’이라고 보내야 이 달을 계산해요.", ""], "S-1 한 사람뿐인 방: 아직 혼자 쓴다고 말하고 한 사람 몫 줄은 없다"), "settle single");
+  check(() => sameLines(single.lines.slice(0, 5), ["📊 2026-11 정산", "이번 달 쓴 돈은 60,000원이에요. 아직 혼자 쓰고 있어요.", "함께 쓴 분이 아래 ‘나도 정산’을 눌러 이 방 가계부에 들어오면, 이번 달 정산을 바로 나눠서 알려 드려요.", "달이 바뀐 뒤에는 ‘2026년 11월 정산’이라고 보내야 이 달을 계산해요.", ""], "S-1 한 사람뿐인 방: 아직 혼자 쓴다고 말하고 한 사람 몫 줄은 없다"), "settle single");
   check(() => ok(single.buttons.join("|") === "나도 정산" && !single.text.includes("한 사람 몫") && !single.text.includes("서로 주고받을 돈이 없어요") && !single.text.includes("한 사람씩 보면"), `S-1 한 사람뿐인 방: 단추는 [나도 정산] 하나(${single.buttons.join("|")})`), "settle single button");
   // 나누어떨어지지 않는 금액(3명·100,000원): 한 사람 몫은 내림이고 나머지를 알린다.
   await say(fx, "택시 40000원", { user: people[1], room });
