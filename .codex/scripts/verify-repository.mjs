@@ -545,7 +545,8 @@ function run(command, args, label) {
 // V22.9.174: 업데이트 소식 쓰는 법 검사(validate-v229174-updates-howto)와 추적표 V174 항목이 더해지고, 업데이트 소식 검사가 ‘이렇게 쓰세요’ 의 꼴·화면·RSS 를 함께 보게 됐다. 하한 = 하네스 두 모드 156,913 / 156,906 중 작은 값.
 // V22.9.175: 식별 링크 검사(validate-v229175-identity-links)와 추적표 V175 항목이 더해졌다. 하한 = 하네스 두 모드 158,238 / 158,231 중 작은 값.
 // V22.9.176: 혼자 쓰는 방의 정산 답·다른 방에서도 쓰기 단추·빌린 돈 되묻기 검사(validate-v229176-settle-join)와 추적표 V176 항목이 더해지고, 예전 답을 고정해 둔 검사 5개를 새 답에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 160,455 / 160,448 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 160448;
+// V22.9.177: 단톡방 초대 링크 검사(validate-v229177-invite-link)와 추적표 V177 항목이 더해지고, 예전 답·화면을 고정해 둔 검사 6개를 새 단추에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 161,387 / 161,380 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 161380;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
