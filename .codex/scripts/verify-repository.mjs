@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_176.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_177.sha256",
 );
 const validationScripts = [
   ["V22.9.177 단톡방 초대 링크(카카오 공식 챗봇 초대하기 링크 — 주소는 site-config.js 한 곳이고 표식은 정해 둔 일곱 값만 붙인다. 공개 웹 다섯 쪽(첫 화면·카카오톡 가이드·단톡방 가계부·모임 정산·공동 생활비)의 머리 단추 묶음 끝에 [단톡방에 초대하기] 하나 — 앞 두 단추·수정일은 그대로이고 다른 공개 화면에는 그 주소가 없다. 1:1 ‘함께쓰기’ 카드의 첫 자리와 나누는 사람이 한 명뿐인 1:1 정산 답 뒤 카드에 같은 단추 — 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 로 함께 꺼지고, 그 단추만 떼면 끈 답과 글자까지 같으며 DB 호출 수도 같다. 둘 이상이 나누는 답·빈 달·모두 정산한 달·단톡방 답에는 없다. 운영 변수 문서와 카카오 문서)", "validation/validate-v229177-invite-link.mjs"],
