@@ -719,7 +719,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !notRecord && looksLikeKakaoEditCommandV4(commandText);
-  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance, early: "" };
+  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, settleBulkCommand, preParsedList, editLikeUtterance, early: "" };
   // 한 건 해석(parseTransaction)은 아래 두 거절 판정이 같은 결과를 본다 — 한 번만 읽는다.
   let alone = null;
   const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
@@ -1207,7 +1207,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   //     예산·기록을 고르는 단추를 만들지 않는다.
   const budgetAmountStepV229159 = activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""));
   const multiLineV229159 = String(utterance || "").split(/\r?\n/).filter((line) => line.trim()).length > 1;
-  if (budgetAmountStepV229159 && multiLineV229159 && (preParsedList.length || parseAmountValue(utterance) > 0)) {
+  // V22.9.178(Codex 처음 검토 P2-5): 한꺼번에 바꾸기·기간 정산 말(여러 줄로 보낸 ‘정산\n12/20~12/22’)은 금액 단계의 값이 아니다 — 한 줄로 보낸 같은 말처럼 그 처리기가 받는다.
+  if (budgetAmountStepV229159 && multiLineV229159 && !routeFacts.settleBulkCommand && (preParsedList.length || parseAmountValue(utterance) > 0)) {
     const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
     return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
   }

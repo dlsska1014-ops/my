@@ -5,12 +5,16 @@
 //     같은 기간이다. 앞뒤에 다른 말이 붙은 정산 말은 예전처럼 달 안내다 — 한 자리 달의 날짜 꼴(‘7/4’)도 이제 안내다(예전에는 이번 달 정산으로 답했다).
 //  Q. 정산 답(1:1·단톡방): 그 기간의 지출만 나누고, 맨 아래에 셈한 건수·행사 중·‘가계부 구성원 모두 기준이에요’(결정 D-1)·15자 완료 말의 보낼 말을 적는다.
 //     DB 호출은 달 정산보다 많지 않다. 혼자 쓰는 방은 [나도 정산] 대신 그 기간 정산 말 단추이고, 다른 사람이 누르면 들어와 둘이 나눈 그 기간 답을 받는다.
-//  R. 정산 완료(결정 D-2): 확인을 열어 묻고(기간 단추 이름), 누르면 그 기간의 열린 지출만 표시한다 — 표시는 시작 달 줄 하나에 쓰고, 달 정산에서도 빠지며(두 달에 걸친 기간도),
-//     ‘정산 완료 되돌리기’(7일)로 그대로 돌아온다. 묻는 동안 내용이 바뀌면 다시 묻고, 앞 카드의 단추·확인이 없을 때의 단추는 아무것도 바꾸지 않는다. 소유자·관리자만 표시한다.
-//     웹 ‘여러 건 고르기’ 의 마지막 한 일 줄은 그 기간 이름이다. 되돌리기 줄의 기간이 꼴에 맞지 않으면 그 줄을 쓰지 않는다.
+//  R. 정산 완료(결정 D-2): 확인을 열어 묻고(기간 단추 이름 — 늘 기간 전체, 14자 안), 누르면 그 기간의 열린 지출만 표시한다 — 표시는 시작 달 줄 하나에 쓰고, 달 정산에서도
+//     빠지며(두 달에 걸친 기간도), 그 기간의 되돌리는 말(‘7/4~7 되돌리기’ — 달 없이 보낸 ‘정산 완료 되돌리기’ 도 마지막 일을 되돌린다, 7일)로 그대로 돌아온다. 마지막 일이
+//     다른 기간·달이면 되돌리지 않고 그 일을 알린다. 묻는 동안 내용(환불 연결 포함)이 바뀌면 다시 묻고, 앞 카드의 단추·물결표를 지운 단추 말·확인이 없을 때의 단추·잘못된
+//     새 완료 말 뒤의 ‘네’·끈 뒤의 단추는 아무것도 바꾸지 않는다. 쓸 이름이 모두 앞 카드와 겹치면 단추 없이 ‘네’(5분 안)로만 승인한다. 소유자·관리자만 표시한다.
+//     웹 ‘여러 건 고르기’ 의 마지막 한 일 줄은 그 기간 이름이다. 되돌리기 줄의 기간이 꼴(글)에 맞지 않으면 그 줄을 쓰지 않는다. (Codex 처음 검토 P1-1~P1-7·P1-9 고침 포함)
 //  S. 운영 변수 KAKAO_RANGE_SETTLE_DISABLED(1·true·on·yes — 대소문자·앞뒤 공백 무시)면 기간 말에 예전 달 안내만 보낸다(기록으로는 읽지 않는다). 달 안내의 기간 한 줄도 빠진다.
-//  T. 지표(결정 D-3): 기간 정산 말은 시간별 합계 표에 SETTLEMENT_RANGE 로 남는다(DB 호출 그대로). 달 정산은 SETTLEMENT 그대로.
+//  T. 지표(결정 D-3): 기간 정산 말·기간 확인에 대한 답·기간 단추·기간 되돌리기는 시간별 합계 표에 SETTLEMENT_RANGE 로 남는다(DB 호출 그대로). 달 정산은 SETTLEMENT 그대로,
+//     끈 뒤의 기간 되돌리기도 SETTLEMENT.
 //  U. 기록 말은 그대로다: 날짜·금액이 든 기록 말의 해석 결과(앞 판에서 잰 값)와 저장. 기간 말은 기록 표에 쓰지 않는다(예전에는 ‘정산 7/4~7’ 의 7 이 금액으로 읽혔다).
+//     예산 금액 단계에 여러 줄로 보낸 기간 말도 한 줄로 보낸 것과 같은 답이다. 나누는 말(‘정산 1/3씩’·‘정산 1-2조’)은 앞 판처럼 이번 달 정산이다.
 //  V. 문서(운영 변수)와 소스(변수를 읽는 곳 한 군데·의도 이름 허용 목록).
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음). 장면마다 시계(앱의 ‘오늘’ 과 Date.now())를 그날 정오(KST)에 맞춘다 — 검사를 돌리는 날이 언제든 같다.
 // 실행: node validation/validate-v229178-range-settle.mjs   (분류 표 없는 운영 모드: AB_QA_CATEGORIES_ABSENT=1)
@@ -25,6 +29,7 @@ const FLOW = await import(new URL("../src/modules/kakao/guided-flow-state.js", i
 const NAMES = await import(new URL("../src/modules/kakao/household-budget-commands.js", import.meta.url).href);
 const GUARDS = await import(new URL("../src/modules/kakao/request-guards.js", import.meta.url).href);
 const PARSER = await import(new URL("../src/modules/nlu/transaction-parser.js", import.meta.url).href);
+const BUNDLE = await import(new URL("../src/index.js", import.meta.url).href); // 한 건 기록의 날짜 읽기(quickInputDate)를 견주려고
 
 const ABSENT = process.env.AB_QA_CATEGORIES_ABSENT === "1";
 const MODE = ABSENT ? "분류 표 없음" : "분류 표 있음";
@@ -157,17 +162,20 @@ const ACCEPT = [
   ["정산 7/15~7/15", "settle", "2026-07-15~2026-07-15"], ["정산 6/15~7/15", "settle", "2026-06-15~2026-07-15"], ["정산 7/9~7/20", "settle", "2026-07-09~2026-07-20"],
   ["7/4~7 정산 완료", "done", "2026-07-04~2026-07-07"], ["7/4~7/7 정산완료", "done", "2026-07-04~2026-07-07"], ["7월 4일~7일 정산 완료", "done", "2026-07-04~2026-07-07"],
   ["7.4~7.7 정산 완료!", "done", "2026-07-04~2026-07-07"], ["6/30~7/5 정산 완료", "done", "2026-06-30~2026-07-05"],
+  // 그 기간의 되돌리는 말(Codex 처음 검토 P1-6 — 달 없이 보낸 ‘정산 완료 되돌리기’ 는 V22.9.173 그대로 마지막 일).
+  ["7/4~7 되돌리기", "undo", "2026-07-04~2026-07-07"], ["7/4~7되돌리기", "undo", "2026-07-04~2026-07-07"], ["7/4~7 정산 완료 되돌리기", "undo", "2026-07-04~2026-07-07"],
+  ["7/4~7/7 정산 되돌리기", "undo", "2026-07-04~2026-07-07"], ["7월 4일~7일 되돌리기", "undo", "2026-07-04~2026-07-07"], ["6/30~7/5 되돌리기", "undo", "2026-06-30~2026-07-05"],
 ];
-const ASKED = [["정산 7/4~7/7?", "settle"], ["7/4~7 정산 완료?", "done"], ["7/4~7 정산 완료？", "done"]];
+const ASKED = [["정산 7/4~7/7?", "settle"], ["7/4~7 정산 완료?", "done"], ["7/4~7 정산 완료？", "done"], ["7/4~7 되돌리기?", "undo"]];
 const REJECT = [
   "제주 여행 정산 7/4~7/7", "정산 7/4-7/7", "정산 7/4 7/7", "정산 7.4~7/7", "정산 4일~7일", "정산 2026/7/4~2026/7/7", "정산 7/4~7/7 해줘", "7/4~7 정산해줘",
-  "정산 7/4~", "정산 ~7/7", "정산 7/4~7/7 커피 4500", "점심 7/4~7/7 12000", "7/4~7/7", "정산 완료 7/4~7/7", "정산 7월~8월", "정산 7월 4일~7월", "7/4~7 정산 완료 되돌리기",
-  "정산 7/4~7/7 7/8~7/9", "정산 1/n",
+  "정산 7/4~", "정산 ~7/7", "정산 7/4~7/7 커피 4500", "점심 7/4~7/7 12000", "7/4~7/7", "정산 완료 7/4~7/7", "정산 7월~8월", "정산 7월 4일~7월", "되돌리기 7/4~7",
+  "정산 7/4~7/7 7/8~7/9", "정산 1/n", "7/4~7 되돌려줘", "7/4~7 취소", "7/4~7 완료 되돌리기", "7/4~ 되돌리기",
 ];
 const ERRORS = [
   ["정산 6/1~7/9", "too_long"], ["정산 5/31~7/1", "too_long"], ["정산 6/14~7/15", "too_long"], ["정산 1/2~12/30", "too_long"], ["정산 2/30~3/1", "invalid_date"],
   ["정산 6/31~7/2", "invalid_date"], ["정산 13/1~13/2", "invalid_date"], ["정산 7/0~7/2", "invalid_date"], ["정산 7/9~7/4", "reversed"], ["정산 7/20~7/22", "future"],
-  ["7/16~7/18 정산 완료", "future"],
+  ["7/16~7/18 정산 완료", "future"], ["7/9~32 되돌리기", "invalid_date"], ["7/20~22 되돌리기", "future"], ["6/1~7/9 되돌리기", "too_long"],
 ];
 // 이름(‘7월 4일~7일’)의 해 붙이기는 앱의 ‘오늘’ 을 본다 — 읽는 말마다 그날의 시계로 돌린다(검사를 돌리는 날과 상관없이 같다).
 const onDay = (today, fn, label) => withClock(today, () => check(fn, label));
@@ -180,14 +188,26 @@ await withClock(P_TODAY, async () => {
   await check(() => eq([parse("정산 7/4~7/7")?.key, parse("정산 7/14~7/16")?.ongoing, parse("정산 7/16~7/18")?.error], ["2026-07-04~2026-07-07", true, "future"], "P 오늘을 주지 않으면 앱의 오늘"), "P default today");
 });
 // 해: 해를 넘는 기간·작년 기간·윤년·183일(한 건 기록의 날짜 읽기와 같은 문턱 — 2027-01-05 에서 7/7 은 183일 뒤라 올해, 7/8 은 184일 뒤라 작년).
+// 2/29 는 올해가 윤년일 때만 날짜다(한 건 기록의 날짜 읽기와 같다 — Codex 처음 검토 P1-7: 평년에 지난 윤년의 2/29 로 읽던 예외를 뺐다).
 const YEARS = [
   ["정산 12/30~1/2", "2027-01-03", "2026-12-30~2027-01-02"], ["정산 12/20~12/22", "2027-01-03", "2026-12-20~2026-12-22"], ["정산 12/30~1/2", "2026-12-31", "2026-12-30~2027-01-02"],
   ["정산 1/1~1/3", "2026-12-31", "2026-01-01~2026-01-03"], ["정산 2/28~3/1", "2028-03-05", "2028-02-28~2028-03-01"], ["정산 2/29~3/1", "2028-03-05", "2028-02-29~2028-03-01"],
-  ["정산 2/29~3/1", "2029-01-10", "2028-02-29~2028-03-01"], ["정산 7/8~7/10", "2027-01-05", "2026-07-08~2026-07-10"], ["정산 12/31~1/1", "2027-01-01", "2026-12-31~2027-01-01"],
+  ["정산 2/29~3/1", "2028-12-30", "2028-02-29~2028-03-01"], ["정산 7/8~7/10", "2027-01-05", "2026-07-08~2026-07-10"], ["정산 12/31~1/1", "2027-01-01", "2026-12-31~2027-01-01"],
 ];
 for (const [text, today, key] of YEARS) await onDay(today, () => eq(parse(text, today)?.key, key, `P 해 ‘${text}’(오늘 ${today})`), `P year ${text}`);
-for (const [text, today, error] of [["정산 12/30~1/2", "2026-12-23", "future"], ["정산 7/7~7/9", "2027-01-05", "future"], ["정산 2/29~3/1", "2027-03-05", "invalid_date"], ["정산 1/30~3/1", "2026-03-05", "too_long"]]) {
+for (const [text, today, error] of [
+  ["정산 12/30~1/2", "2026-12-23", "future"], ["정산 7/7~7/9", "2027-01-05", "future"], ["정산 2/29~3/1", "2027-03-05", "invalid_date"], ["정산 1/30~3/1", "2026-03-05", "too_long"],
+  ["정산 2/29~3/1", "2029-01-10", "invalid_date"], ["2/29~3/1 정산 완료", "2029-01-10", "invalid_date"], ["2/29~3/1 되돌리기", "2027-03-05", "invalid_date"],
+]) {
   await onDay(today, () => eq(parse(text, today)?.error, error, `P 정산하지 않는 기간 ‘${text}’(오늘 ${today})`), `P year error ${text}`);
+}
+// 시작 날의 해는 한 건 기록의 날짜 읽기(quickInputDate — 웹·카톡 기록이 같이 쓴다)와 같다: 그 함수가 날짜로 읽지 않으면 달력에 없는 날, 앞날이면 아직 오지 않은 기간이다
+// (Codex 처음 검토 — 검사 P2: 그 함수와 바로 견준다).
+for (const [day, today] of [["2/29", "2029-01-10"], ["2/29", "2028-12-30"], ["2/29", "2027-03-05"], ["2/29", "2028-03-05"], ["7/8", "2027-01-05"], ["7/7", "2027-01-05"], ["12/30", "2027-01-03"], ["1/1", "2026-12-31"], ["7/4", "2026-07-15"], ["6/30", "2026-07-15"]]) {
+  await onDay(today, () => {
+    const quick = BUNDLE.quickInputDate(`${day} 점심`, today), got = parse(`정산 ${day}~${day}`, today);
+    eq(got?.error ? got.error : got?.key, !quick ? "invalid_date" : quick > today ? "future" : `${quick}~${quick}`, `P ‘정산 ${day}~${day}’(오늘 ${today}) 의 해 = 한 건 기록의 날짜 읽기(${quick || "날짜 없음"})`);
+  }, `P quick date ${day} ${today}`);
 }
 // 이름·말: 정해진 꼴.
 await onDay(P_TODAY, () => {
@@ -202,9 +222,10 @@ await onDay("2027-01-03", () => {
   eq([x.word, x.doneWord, x.short, x.label, x.head, x.months, x.next], ["정산 12/30~1/2", "12/30~1/2 정산 완료", "12/30~1/2", "2026년 12월 30일~1월 2일", "2026-12-30~2027-01-02", ["2026-12", "2027-01"], "2027-01-03"], "P 해를 넘는 기간의 말·이름(시작 해가 지난해면 해를 붙인다)");
   eq(parse("정산 1/1~1/2", "2027-01-03").label, "1월 1일~2일", "P 올해 기간에는 해를 붙이지 않는다");
 }, "P words year");
-// 모든 기간(2년 동안 시작 날마다 1~31일, 이웃 두 달 안): 정산 말은 14자 안이고, 다시 읽으면 같은 기간(완료 말도). 같은 달 완료 말은 14자 안. 흐름 줄 값으로 되살려도 같다.
+// 모든 기간(2년 동안 시작 날마다 1~31일, 이웃 두 달 안): 정산 말은 14자 안이고, 다시 읽으면 같은 기간(완료 말·되돌리는 말도). 같은 달 완료 말·되돌리는 말은 14자 안.
+// 흐름 줄 값으로 되살려도 같다.
 await check(() => {
-  let count = 0, tooLong = 0, roundTrip = 0, doneLong = 0, doneTrip = 0, fromKey = 0, crossFit = 0;
+  let count = 0, tooLong = 0, roundTrip = 0, doneLong = 0, doneTrip = 0, fromKey = 0, crossFit = 0, undoTrip = 0, undoLong = 0, direct = 0;
   const monthNo = (ymd) => Number(ymd.slice(0, 4)) * 12 + Number(ymd.slice(5, 7));
   for (let startMs = Date.UTC(2026, 0, 1); startMs < Date.UTC(2028, 0, 1); startMs += 86400000) {
     for (let days = 1; days <= 31; days += 1) {
@@ -214,23 +235,27 @@ await check(() => {
       count += 1;
       const r = parse(`정산 ${Number(start.slice(5, 7))}/${Number(start.slice(8))}~${Number(end.slice(5, 7))}/${Number(end.slice(8))}`, end);
       if (!r || r.error) { roundTrip += 1; continue; }
+      if (r.key !== `${start}~${end}`) direct += 1; // 끝 날을 오늘로 보내면 그 기간 그대로다(다시 읽은 값끼리만 견주지 않는다 — Codex 처음 검토 검사 P2).
       if (r.word.length > 14) tooLong += 1;
       if (parse(r.word, end)?.key !== r.key) roundTrip += 1;
       if (parse(r.doneWord, end)?.key !== r.key || parse(r.doneWord, end)?.kind !== "done") doneTrip += 1;
       if (months.size === 1 && r.doneWord.length > 14) doneLong += 1;
       if (months.size === 2 && r.doneWord.length <= 14) crossFit += 1;
       if (SIMPLE.kakaoRangeFromKeyV229178(r.key)?.word !== r.word) fromKey += 1;
+      const undoWord = SIMPLE.kakaoRangeUndoWordV229178(r), undone = parse(undoWord, end);
+      if (undone?.key !== r.key || undone?.kind !== "undo") undoTrip += 1;
+      if (months.size === 1 && undoWord.length > 14) undoLong += 1;
     }
   }
   ok(count > 20000, `P 모든 기간을 돌았다(${count})`);
-  eq([tooLong, roundTrip, doneTrip, doneLong, fromKey], [0, 0, 0, 0, 0], "P 정산 말 14자 안·다시 읽으면 같은 기간·같은 달 완료 말 14자 안·흐름 줄 값 그대로");
+  eq([direct, tooLong, roundTrip, doneTrip, doneLong, fromKey, undoTrip, undoLong], [0, 0, 0, 0, 0, 0, 0, 0], "P 보낸 기간 그대로·정산 말 14자 안·다시 읽으면 같은 기간(완료·되돌리는 말도)·같은 달 완료·되돌리는 말 14자 안·흐름 줄 값 그대로");
   ok(crossFit > 0, `P 달을 넘는 기간도 14자에 드는 완료 말은 단추다(${crossFit})`);
 }, "P all ranges");
 await check(() => eq([SIMPLE.kakaoRangeFromKeyV229178("2026-07-04~2026-08-05"), SIMPLE.kakaoRangeFromKeyV229178("2026-07-07~2026-07-04"), SIMPLE.kakaoRangeFromKeyV229178("2026-06-30~2026-08-01"), SIMPLE.kakaoRangeFromKeyV229178("2026-02-30~2026-03-01"), SIMPLE.kakaoRangeFromKeyV229178("7/4~7/7")], [null, null, null, null, null], "P 흐름 줄 값이 꼴에 맞지 않으면 기간이 아니다"), "P bad keys");
 // 단계 흐름을 끊는 말·열린 수정 창을 비켜 가는 말·가계부 이름이 될 수 없는 말·반복 방지를 받지 않는 말(달 정산 말과 같은 길 — 이 판정들은 글을 먼저 다듬는데, 다듬으면
 // 물결표가 지워지므로 기간 말은 다듬기 전의 글로 따로 본다). 예전에는 가계부 만들기의 이름 단계가 ‘정산 7/4~7/7’ 을 새 가계부 이름으로 받았다.
 await withClock(P_TODAY, () => check(() => {
-  const words = ["정산 7/4~7/7", "7/4~7 정산 완료", "정산 6/1~7/9", "정산 7/20~7/22", "7/4~7 2건 표시하기", "6/30~7/5 표시하기", "11/30~ 3건 표시할게요", "11/30~ 표시하기"];
+  const words = ["정산 7/4~7/7", "7/4~7 정산 완료", "정산 6/1~7/9", "정산 7/20~7/22", "7/4~7 2건 표시하기", "6/30~7/5 표시하기", "7/4~7 2건 표시", "11/30~12/31 표시", "7/4~7 되돌리기", "6/30~7/5 되돌리기"];
   for (const text of words) {
     ok(SETTLE.isKakaoSettleBulkCommandV229173(text) || SETTLE.isKakaoBulkButtonWordV229173(text), `P ‘${text}’ 는 정산 처리기의 말`);
     ok(FLOW.isExplicitKakaoTopLevelCommandV2254(text), `P ‘${text}’ 는 단계 흐름 밖의 명령`);
@@ -242,7 +267,11 @@ await withClock(P_TODAY, () => check(() => {
     globalThis.__AB_KAKAO_REPEAT_GUARD?.clear?.();
     eq(GUARDS.checkKakaoRepeatGuard("v178-user", text, {}, {})?.skipped, true, `P ‘${text}’ 는 반복 방지를 받지 않는다(달 정산 말과 같다)`);
   }
-  for (const text of ["7/4~7 2건 바꾸기", "표시하기", "7/4~7/7 표시", "기간 3건 표시하기", "~7/7 표시하기", "11/30 표시하기"]) ok(!SETTLE.isKakaoBulkButtonWordV229173(text), `P ‘${text}’ 는 확인 단추 이름이 아니다`);
+  // 시작 날만 쓰던 이름(‘11/30~ 3건 표시하기’ — Codex 처음 검토 P1-1 로 없앴다)·물결표를 지운 말(P1-2)·되돌리는 말은 확인 단추 이름이 아니다.
+  for (const text of ["7/4~7 2건 바꾸기", "표시하기", "기간 3건 표시하기", "~7/7 표시하기", "11/30 표시하기", "11/30~ 3건 표시하기", "11/30~ 표시하기", "7/4 7 2건 표시하기", "7/4~7 되돌리기"]) {
+    ok(!SETTLE.isKakaoBulkButtonWordV229173(text), `P ‘${text}’ 는 확인 단추 이름이 아니다`);
+  }
+  ok(SETTLE.isKakaoBulkButtonWordV229173("7/4~7/7 표시"), "P 기간 전체를 적은 ‘… 표시’ 는 확인 단추 이름(긴 기간의 이름 꼴)");
   // 기간 말이 아닌 말은 앞 판 그대로다: 이름으로 받는 말·끊지 않는 말.
   eq(NAMES.sanitizeHouseholdNameInput("제주 여행 7/4~7/7"), "제주 여행 7/4~7/7", "P 날짜가 든 다른 이름은 앞 판처럼 가계부 이름");
   ok(!FLOW.shouldInterruptKakaoFlowV2254({ flow: "create_household", step: "name", data: {} }, "제주 여행 7/4~7/7"), "P 그 이름은 이름 단계를 끊지 않는다");
@@ -253,9 +282,17 @@ await withClock(P_TODAY, async () => {
     const shown = (body) => [body?.template?.outputs?.[0]?.simpleText?.text, (body?.template?.quickReplies || []).map((q) => q.label)];
     eq(shown(await later("정산 7/4~7/7")), ["확인이 조금 늦어지고 있어요 😊\n아직 아무것도 바꾸지 않았어요. 잠시 뒤 ‘정산 7/4~7/7’을 다시 보내 주세요.", ["정산 7/4~7/7"]], "P 늦은 답 — 기간 정산 말(물결표 그대로)");
     eq(shown(await later("7/4~7 2건 표시하기")), ["확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산 7/4~7/7’에서 확인해 주세요.", ["정산 7/4~7/7"]], "P 늦은 답 — 기간 확인 단추는 그 기간 정산에서 보라고 한다");
-    eq(shown(await later("11/30~ 3건 표시하기"))[0], "확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산’에서 확인해 주세요.", "P 늦은 답 — 끝 날이 없는 단추는 ‘정산’");
+    eq(shown(await later("7/4~7 2건 표시")), ["확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산 7/4~7/7’에서 확인해 주세요.", ["정산 7/4~7/7"]], "P 늦은 답 — ‘… 표시’ 단추도 그 기간 정산");
+    eq(shown(await later("11/30~12/10 표시"))[0], "확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산’에서 확인해 주세요.", "P 늦은 답 — 지금 정할 수 없는 기간(앞날)의 단추는 ‘정산’");
     eq(shown(await later("7월 3건 표시하기"))[0], "확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산’에서 확인해 주세요.", "P 늦은 답 — 달 단추는 앞 판 그대로");
     eq(await later("제주 여행 정산 7/4~7/7"), null, "P 늦은 답 — 기간 말이 아닌 말은 이 답이 아니다");
+    eq(await later("11/30~ 3건 표시하기"), null, "P 늦은 답 — 없앤 이름 꼴(시작 날만)은 이 답이 아니다");
+    // Codex 처음 검토 P2-7: 기간 되돌리기는 누르면 바뀌는 말이고, 물음표로 물은 완료 말은 그 기간·달의 정산 말을 권한다(물음표를 떼고 다시 보내면 완료 명령이 된다).
+    eq(shown(await later("7/4~7 되돌리기")), ["확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산 7/4~7/7’에서 확인해 주세요.", ["정산 7/4~7/7"]], "P 늦은 답 — 기간 되돌리기");
+    eq(shown(await later("7/9~32 되돌리기"))[0], "확인이 조금 늦어지고 있어요 😊\n같은 단추를 다시 누르지 말고 잠시 뒤 ‘정산’에서 확인해 주세요.", "P 늦은 답 — 정할 수 없는 기간의 되돌리기는 ‘정산’");
+    eq(shown(await later("7/4~7 정산 완료?")), ["확인이 조금 늦어지고 있어요 😊\n아직 아무것도 바꾸지 않았어요. 잠시 뒤 ‘정산 7/4~7/7’을 다시 보내 주세요.", ["정산 7/4~7/7"]], "P 늦은 답 — 물음표로 물은 기간 완료 말은 그 기간 정산 말");
+    eq(shown(await later("지난달 정산 완료했어?")), ["확인이 조금 늦어지고 있어요 😊\n아직 아무것도 바꾸지 않았어요. 잠시 뒤 ‘6월 정산’을 다시 보내 주세요.", ["6월 정산"]], "P 늦은 답 — 물음표로 물은 달 완료 말은 그 달 정산 말");
+    eq(shown(await later("7/4~7 정산 완료")), ["확인이 조금 늦어지고 있어요 😊\n아직 아무것도 바꾸지 않았어요. 잠시 뒤 ‘7/4~7 정산 완료’를 다시 보내 주세요.", ["7/4~7 정산 완료"]], "P 늦은 답 — 물음표 없는 완료 말은 그대로");
   }, "P deferred");
   // 달 안내: 인자 없이 부르면 앞 판 글 그대로, 기간 줄은 켜져 있을 때만(오늘까지 사흘 — 그대로 보내도 되는 기간).
   await check(() => {
@@ -323,12 +360,15 @@ await scene("Q 1:1 기간 정산 답", P_TODAY, async (fx) => {
 });
 await scene("Q 기간 말이 아닌 정산 말·정산하지 않는 기간", P_TODAY, async (fx) => {
   const guideOn = `${monthGuide(6)}\n기간은 ‘정산 7/13~7/15’처럼 보내 주세요.`;
-  for (const text of ["제주 여행 정산 7/4~7/7", "정산 7/4-7/7", "정산 7.4~7/7", "지난주 정산", "정산 12/20~12/22 해줘"]) {
+  for (const text of ["제주 여행 정산 7/4~7/7", "정산 7/4-7/7", "정산 7.4~7/7", "지난주 정산", "정산 12/20~12/22 해줘", "정산 7/4", "정산 7.4", "정산 1/3"]) {
     const r = await say(fx, text);
     eq([r.text, r.txWrites], [guideOn, 0], `Q ‘${text}’ 는 달 안내(기간 줄 포함)`);
   }
-  const plain = await say(fx, "정산 1/n");
-  ok(plain.first.startsWith("📊 2026-07 정산\n"), "Q ‘정산 1/n’ 은 예전처럼 이번 달 정산");
+  // 나누는 말(Codex 처음 검토 P2-6 — 한 자리 달의 날짜 꼴은 빗금·점만, 뒤에 ‘씩·조·배·등분’ 이 붙으면 날짜가 아니다)은 앞 판(4324e484)처럼 이번 달 정산이다.
+  for (const text of ["정산 1/n", "정산 1/3씩", "정산 1/2 씩", "정산 1-2조", "정산 2배", "정산 1/2등분"]) {
+    const plain = await say(fx, text);
+    ok(plain.first.startsWith("📊 2026-07 정산\n이번 달 함께 쓴 돈 248,600원을 2명이") && plain.txWrites === 0, `Q ‘${text}’ 는 앞 판처럼 이번 달 정산(${oneLine(plain.first).slice(0, 60)})`);
+  }
   const errors = [
     ["정산 6/1~7/9", "기간은 두 달 안에서 31일까지 볼 수 있어요.\n예) 정산 7/13~7/15\n달 전체는 ‘6월 정산’처럼 보내 주세요."],
     ["정산 6/31~7/2", "‘6/31~7/2’에는 달력에 없는 날짜가 있어 정산하지 않았어요.\n예) 정산 7/13~7/15"],
@@ -369,37 +409,62 @@ await scene("R 같은 달 기간", P_TODAY, async (fx) => {
   eq(ask.text, ["🧾 7월 4일~7일 지출을 정산 완료로 표시할까요?", "가계부: 우리집 생활비", "미정산 2건 · 220,000원", "정산: Bin → WIFI♥ 38,000원", "", "표시하면 다음 정산부터 빠져요. 기록과 낸 사람은 그대로예요."].join("\n"), "R 묻는 글");
   eq([ask.labels, ask.metric, marksOf(fx, "2026-07")], [["7/4~7 2건 표시하기", "취소"], "SETTLEMENT_RANGE/clarify", []], "R 묻는 단추(기간·건수)·관제 줄·아직 표시 없음");
   const yes = await say(fx, "7/4~7 2건 표시하기");
-  eq(yes.text, "✅ 7월 4일~7일 지출 2건 · 220,000원을 정산 완료로 표시했어요.\n다음 정산부터는 새로 적은 지출만 계산해요.\n잘못 눌렀으면 7일 안에 되돌릴 수 있어요.", "R 표시한 글");
-  eq(yes.labels, ["정산 완료 되돌리기", "정산 7/4~7/7"], "R 표시한 뒤 단추");
+  // 둘째 줄: 기간은 그 달의 다른 미정산 지출이 다음 정산에 그대로 든다 — ‘새로 적은 지출만’ 이라고 하지 않는다(Codex 처음 검토 P2-8).
+  eq(yes.text, "✅ 7월 4일~7일 지출 2건 · 220,000원을 정산 완료로 표시했어요.\n표시한 지출은 다음 정산부터 빠져요.\n잘못 눌렀으면 7일 안에 되돌릴 수 있어요.", "R 표시한 글");
+  eq([yes.labels, yes.metric], [["7/4~7 되돌리기", "정산 7/4~7/7"], "SETTLEMENT_RANGE/ok"], "R 표시한 뒤 단추(그 기간의 되돌리는 말 — Codex 처음 검토 P1-6)·관제 줄 이름(P2-12)");
   eq(marksOf(fx, "2026-07"), ["tx-expense-1", "tx-expense-2"], "R 그 기간의 지출 둘만 시작 달 줄에 표시");
   const undo = undoOf(fx);
   eq([undo?.kind, undo?.month, undo?.range, undo?.n, undo?.sum], ["settle", "2026-07", "2026-07-04~2026-07-07", 2, 220000], "R 되돌리기 줄에 기간");
   const month = await say(fx, "정산");
   ok(month.text.includes("이번 달 아직 정산하지 않은 지출 28,600원을 2명이 똑같이 나눴어요.") && month.text.includes("정산 완료한 2건 · 220,000원은 빼고 계산했어요."), "R 달 정산에서도 빠진다");
   const again = await say(fx, "정산 7/4~7/7");
-  eq(again.text, ["📊 2026-07-04~07-07 정산", "7월 4일~7일 지출 2건 · 220,000원은 모두 정산 완료예요.", "잘못 표시했으면 ‘정산 완료 되돌리기’를 보내 주세요.", "", NOTICE].join("\n"), "R 모두 표시한 기간의 정산 답");
+  eq(again.text, ["📊 2026-07-04~07-07 정산", "7월 4일~7일 지출 2건 · 220,000원은 모두 정산 완료예요.", "잘못 표시했으면 ‘7/4~7 되돌리기’를 보내 주세요.", "", NOTICE].join("\n"), "R 모두 표시한 기간의 정산 답");
   const twice = await say(fx, "7/4~7 정산 완료");
-  eq([twice.text, twice.labels], ["7월 4일~7일 지출 2건 · 220,000원은 이미 정산 완료예요.\n가계부: 우리집 생활비", ["정산 완료 되돌리기", "정산 7/4~7/7"]], "R 다시 완료 말");
+  eq([twice.text, twice.labels], ["7월 4일~7일 지출 2건 · 220,000원은 이미 정산 완료예요.\n가계부: 우리집 생활비", ["7/4~7 되돌리기", "정산 7/4~7/7"]], "R 다시 완료 말");
   const web = await page(fx, `/app?month=2026-07&household_id=${HOME}&tab=transactions&pick=1`);
   ok(String(web.html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").includes("마지막 · 7월 4일~7일 2건 정산 완료 표시"), "R 웹 ‘여러 건 고르기’ 의 마지막 한 일 줄은 그 기간 이름");
-  const back = await say(fx, "정산 완료 되돌리기");
-  eq([back.text, back.labels], ["↩️ 7월 4일~7일 정산 완료 표시 2건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", ["정산 7/4~7/7"]], "R 되돌린 글");
+  // 다른 기간·물음표·달을 말한 되돌리기는 되돌리지 않고 마지막 일을 알린다(Codex 처음 검토 P1-5·P1-6).
+  const lastIs = "마지막에 한꺼번에 바꾼 것은 7월 4일~7일 정산 완료 표시 2건이에요. 아직 되돌리지 않았어요.\n그 일을 되돌리려면 ‘7/4~7 되돌리기’를 보내 주세요.";
+  for (const text of ["7/4~6 되돌리기", "7/4~7 되돌리기?", "7월 정산 완료 되돌리기", "7/9~32 되돌리기"]) {
+    const told = await say(fx, text);
+    eq([told.first, marksOf(fx, "2026-07")], [lastIs, ["tx-expense-1", "tx-expense-2"]], `R ‘${text}’ 는 마지막 일을 알리기만 한다`);
+  }
+  const back = await say(fx, "7/4~7 되돌리기");
+  eq([back.text, back.labels, back.metric], ["↩️ 7월 4일~7일 정산 완료 표시 2건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", ["정산 7/4~7/7"], "SETTLEMENT_RANGE/ok"], "R 그 기간의 되돌리는 말로 되돌린 글·관제 줄 이름");
   const restored = await say(fx, "정산");
   ok(restored.first.startsWith("📊 2026-07 정산\n이번 달 함께 쓴 돈 248,600원을 2명이") && !restored.text.includes("빼고 계산"), "R 되돌리면 달 정산이 처음과 같다");
+  // 달 없이 보낸 ‘정산 완료 되돌리기’ 도 마지막 일(기간)을 되돌린다(V22.9.173 그대로).
+  const ask2 = await say(fx, "7/4~7 정산 완료");
+  await say(fx, ask2.labels[0]);
+  const plainBack = await say(fx, "정산 완료 되돌리기");
+  eq([plainBack.first, plainBack.metric, marksOf(fx, "2026-07")], ["↩️ 7월 4일~7일 정산 완료 표시 2건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", "SETTLEMENT_RANGE/ok", []],
+    "R 달 없이 보낸 ‘정산 완료 되돌리기’ 는 마지막 기간 표시를 되돌린다(기간 정산으로 센다 — Codex 처음 검토 P2-12)");
+  // 달 표시가 마지막 일이면 기간 되돌리기는 되돌리지 않는다.
+  const monthAsk = await say(fx, "이번 달 정산 완료");
+  const monthYes = await say(fx, monthAsk.labels[0]);
+  eq([monthYes.labels, monthYes.metric], [["7월 정산 완료 되돌리기", "정산"], "SETTLEMENT/ok"], "R 달 표시는 앞 판 그대로(단추·관제 줄 이름)");
+  const notMonth = await say(fx, "7/4~7 되돌리기");
+  eq([notMonth.first, marksOf(fx, "2026-07").length], ["마지막에 한꺼번에 바꾼 것은 이번 달 정산 완료 표시 3건이에요. 아직 되돌리지 않았어요.\n그 일을 되돌리려면 ‘7월 정산 완료 되돌리기’를 보내 주세요.", 3], "R 마지막 일이 달 표시면 기간 되돌리기는 알리기만 한다");
 });
 await scene("R 두 달에 걸친 기간", P_TODAY, async (fx) => {
   const june = addTx(fx, { user: "user-wifi", date: "2026-06-30", amount: 50000 });
   const ask = await say(fx, "6/30~7/5 정산 완료");
   ok(ask.text.startsWith("🧾 6월 30일~7월 5일 지출을 정산 완료로 표시할까요?\n가계부: 우리집 생활비\n미정산 2건 · 198,000원\n"), `R 두 달 기간 묻는 글(${oneLine(ask.text).slice(0, 120)})`);
-  eq(ask.labels, ["6/30~7/5 표시하기", "취소"], "R 건수를 넣으면 14자를 넘어 기간만 넣은 단추");
-  const yes = await say(fx, "6/30~7/5 표시하기");
+  eq(ask.labels, ["6/30~7/5 2건 표시", "취소"], "R ‘2건 표시하기’ 를 넣으면 14자를 넘어 ‘2건 표시’ 로 줄인 단추(건수는 남긴다)");
+  const yes = await say(fx, "6/30~7/5 2건 표시");
   ok(yes.first.startsWith("✅ 6월 30일~7월 5일 지출 2건 · 198,000원을 정산 완료로 표시했어요."), "R 두 달 기간 표시");
   eq([marksOf(fx, "2026-06"), marksOf(fx, "2026-07")], [[june.id, "tx-expense-1"].sort(), []], "R 표시는 시작 달 줄 하나에(두 달을 볼 때 모두 읽는 줄)");
   const july = await say(fx, "정산");
   ok(july.text.includes("정산 완료한 1건 · 148,000원은 빼고 계산했어요."), "R 7월 정산에서 7/4 가 빠진다");
   const juneReply = await say(fx, "6월 정산");
   ok(juneReply.text.includes("6월 지출 1건 · 50,000원은 모두 정산 완료예요."), `R 6월 정산에서 6/30 이 빠진다(${oneLine(juneReply.text).slice(0, 120)})`);
-  const back = await say(fx, "정산 완료 되돌리기");
+  // 시작 달·끝 달을 말한 달 되돌리기는 마지막 기간 표시를 되돌리지 않는다(Codex 처음 검토 P1-5 — 예전에는 ‘6월 정산 완료 되돌리기’ 가 7월에 걸친 표시까지 되돌렸다).
+  const lastIs = "마지막에 한꺼번에 바꾼 것은 6월 30일~7월 5일 정산 완료 표시 2건이에요. 아직 되돌리지 않았어요.\n그 일을 되돌리려면 ‘6/30~7/5 되돌리기’를 보내 주세요.";
+  for (const text of ["6월 정산 완료 되돌리기", "7월 정산 완료 되돌리기", "7/4~7 되돌리기"]) {
+    const told = await say(fx, text);
+    eq([told.first, marksOf(fx, "2026-06")], [lastIs, [june.id, "tx-expense-1"].sort()], `R 두 달 기간 뒤의 ‘${text}’ 는 알리기만 한다`);
+  }
+  const back = await say(fx, "6/30~7/5 되돌리기");
   eq(back.first, "↩️ 6월 30일~7월 5일 정산 완료 표시 2건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", "R 두 달 기간 되돌리기");
   const julyBack = await say(fx, "정산");
   ok(!julyBack.text.includes("빼고 계산"), "R 되돌리면 7월 정산이 처음과 같다");
@@ -411,12 +476,30 @@ await scene("R 이름이 긴 기간·해를 넘는 기간", "2027-01-05", async 
   const dec = addTx(fx, { user: "user-bin", date: "2026-12-30", amount: 10000 });
   const ask = await say(fx, "11/30~12/30 정산 완료");
   ok(ask.text.startsWith("🧾 2026년 11월 30일~12월 30일 지출을 정산 완료로 표시할까요?"), `R 작년 기간은 해를 붙인다(${oneLine(ask.text).slice(0, 80)})`);
-  eq(ask.labels, ["11/30~ 2건 표시하기", "취소"], "R 기간이 14자에 들지 않으면 시작 날만 적은 단추");
-  const yes = await say(fx, "11/30~ 2건 표시하기");
-  ok(yes.first.startsWith("✅ 2026년 11월 30일~12월 30일 지출 2건 · 50,000원을 정산 완료로 표시했어요."), "R 시작 날 단추로 표시");
-  eq(marksOf(fx, "2026-11"), [nov.id, dec.id].sort(), "R 시작 달(11월) 줄에 표시");
+  eq(ask.labels, ["11/30~12/30 표시", "취소"], "R 기간이 길면 건수를 빼고 ‘표시’ 로 줄인 단추(기간 전체 — Codex 처음 검토 P1-1)");
+  // 내용이 바뀐 뒤 다시 물으면 쓸 이름이 앞 카드와 겹친다 — 단추 없이 묻고 ‘네’(5분 안)로만 승인한다. 앞 카드의 단추는 승인하지 않는다.
+  const dec2 = addTx(fx, { user: "user-bin", date: "2026-12-15", amount: 5000 });
+  const noWord = await say(fx, "11/30~12/30 정산 완료");
+  ok(noWord.text.includes("미정산 3건 · 55,000원") && noWord.text.endsWith("기록과 낸 사람은 그대로예요.\n앞서 물어본 확인과 단추 이름이 겹쳐 승인 단추를 달지 않았어요. 맞으면 5분 안에 ‘네’를 보내 주세요."), `R 이름이 겹치면 단추 없이 묻는다(${oneLine(noWord.text).slice(-120)})`);
+  eq([noWord.labels, flowOf(fx, BIN)], [["취소"], "settle_month/confirm"], "R 그때의 단추는 취소뿐");
+  const oldCard = await say(fx, "11/30~12/30 표시");
+  eq([oldCard.text, oldCard.labels, marksOf(fx, "2026-11")], ["앞서 물어본 확인의 단추라 아무것도 바꾸지 않았어요.\n지금 기다리는 확인을 승인하려면 5분 안에 ‘네’를 보내 주세요.", ["취소"], []], "R 앞 카드의 단추는 이름 없는 확인을 승인하지 않는다");
+  const yes = await say(fx, "네");
+  eq(yes.text, "✅ 2026년 11월 30일~12월 30일 지출 3건 · 55,000원을 정산 완료로 표시했어요.\n표시한 지출은 다음 정산부터 빠져요.\n잘못 눌렀으면 7일 안에 ‘11/30~12/30 되돌리기’를 보내 주세요.", "R ‘네’ 로 표시 — 되돌리는 말이 14자를 넘으면 글로 알린다");
+  eq(yes.labels, ["정산 11/30~12/30"], "R 그때의 단추는 그 기간 정산 말뿐");
+  eq(marksOf(fx, "2026-11"), [nov.id, dec.id, dec2.id].sort(), "R 시작 달(11월) 줄에 표시");
   const year = await say(fx, "정산 12/30~1/2");
   ok(year.text.startsWith("📊 2026-12-30~2027-01-02 정산\n") && year.text.includes("2026년 12월 30일~1월 2일 지출 1건 · 10,000원은 모두 정산 완료예요."), `R 해를 넘는 기간(${oneLine(year.text).slice(0, 160)})`);
+  const twice = await say(fx, "11/30~12/30 정산 완료");
+  eq([twice.text, twice.labels], ["2026년 11월 30일~12월 30일 지출 3건 · 55,000원은 이미 정산 완료예요.\n가계부: 우리집 생활비\n잘못 표시했으면 ‘11/30~12/30 되돌리기’를 보내 주세요.", ["정산 11/30~12/30"]], "R 긴 기간을 다시 완료하라는 말 — 되돌리는 말은 글로");
+  const back = await say(fx, "11/30~12/30 되돌리기");
+  eq([back.first, marksOf(fx, "2026-11")], ["↩️ 2026년 11월 30일~12월 30일 정산 완료 표시 3건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", []], "R 긴 기간 되돌리기");
+  // 이름 없는 확인도 ‘네’ 는 물은 지 5분 안에만 승인이다(달 확인과 같다).
+  await say(fx, "11/30~12/30 정산 완료");
+  addTx(fx, { user: "user-wifi", date: "2026-12-16", amount: 7000 });
+  await say(fx, "11/30~12/30 정산 완료");
+  const late = await say(fx, "네", { gap: 6 });
+  ok(late.first.startsWith("🧾 2026년 11월 30일~12월 30일 지출을 정산 완료로 표시할까요?") && !marksOf(fx, "2026-11").length, `R 5분 뒤의 ‘네’ 는 같은 확인을 다시 보인다(${oneLine(late.first).slice(0, 60)})`);
 });
 await scene("R 묻는 동안 바뀜·앞 카드 단추·확인 없음", P_TODAY, async (fx) => {
   const stale = await say(fx, "7/4~7 2건 표시하기");
@@ -442,6 +525,62 @@ await scene("R 승인 단추를 곧바로 두 번", P_TODAY, async (fx) => {
   ok(first.first.startsWith("✅ 7월 4일~7일 지출 2건 · 220,000원을 정산 완료로 표시했어요."), "R 처음 누른 단추는 표시한다");
   eq([second.text, second.labels], ["지금 확인을 기다리는 일이 없어요. 이미 처리했거나 시간이 지났거나, 다른 분이 시작한 일이에요.\n‘정산 7/4~7/7’로 지금 상태를 볼 수 있어요.", ["정산 7/4~7/7"]], "R 곧바로 다시 누른 단추는 반복 방지 답이 아니라 ‘기다리는 확인이 없다’ 답(달 단추와 같은 길)");
   eq(marksOf(fx, "2026-07"), ["tx-expense-1", "tx-expense-2"], "R 표시는 한 번만");
+});
+
+// Codex 처음 검토 P1-1(시작 날이 같은 긴 기간)·P1-2(물결표를 지운 단추 말)·P1-3(잘못된 새 완료 말 뒤의 ‘네’)·P1-4(끈 뒤의 단추)·P1-9(물은 뒤 바뀐 환불 연결).
+await scene("R 시작 날이 같은 긴 기간 셋", "2026-12-15", async (fx) => {
+  for (const [date, amount] of [["2026-11-30", 1000], ["2026-12-02", 2000], ["2026-12-11", 30000], ["2026-12-12", 40000]]) addTx(fx, { user: "user-bin", date, amount });
+  const a = await say(fx, "11/30~12/10 정산 완료"), b = await say(fx, "11/30~12/11 정산 완료"), c = await say(fx, "11/30~12/12 정산 완료");
+  eq([a.labels[0], b.labels[0], c.labels[0]], ["11/30~12/10 표시", "11/30~12/11 표시", "11/30~12/12 표시"], "R 시작 날이 같은 긴 기간의 단추 이름은 서로 다르다");
+  for (const old of [a, b]) {
+    const pressed = await say(fx, old.labels[0]);
+    eq([pressed.first, marksOf(fx, "2026-11")], ["앞서 물어본 확인의 단추라 아무것도 바꾸지 않았어요.\n지금 기다리는 확인을 승인하려면 ‘11/30~12/12 표시’를 눌러 주세요.", []], `R 앞 카드의 ‘${old.labels[0]}’ 는 지금 확인을 승인하지 않는다`);
+  }
+  const yes = await say(fx, c.labels[0]);
+  ok(yes.first.startsWith("✅ 11월 30일~12월 12일 지출 4건 · 73,000원을 정산 완료로 표시했어요.") && marksOf(fx, "2026-11").length === 4, `R 지금 카드의 단추만 승인한다(${oneLine(yes.first).slice(0, 60)})`);
+});
+await scene("R 승인하지 않는 말", P_TODAY, async (fx) => {
+  await say(fx, "7/4~7 정산 완료");
+  const tilde = await say(fx, "7/4 7 2건 표시하기");
+  eq([tilde.txWrites, marksOf(fx, "2026-07"), flowOf(fx, BIN)], [0, [], "settle_month/confirm"], `R 물결표를 지운 단추 말은 승인이 아니다 — 확인은 그대로(${oneLine(tilde.first).slice(0, 60)})`);
+  const pressed = await say(fx, "7/4~7 2건 표시하기");
+  ok(pressed.first.startsWith("✅ 7월 4일~7일 지출 2건") && marksOf(fx, "2026-07").length === 2, "R 그 뒤 제 단추는 승인한다");
+  await say(fx, "7/4~7 되돌리기");
+  // 잘못된 새 완료 말은 앞 확인을 닫는다 — 뒤의 ‘네’ 가 앞의 일을 하지 않는다(달 말과 같다).
+  await say(fx, "7/4~7 정산 완료");
+  const wrong = await say(fx, "7/9~32 정산 완료");
+  eq([wrong.text, flowOf(fx, BIN)], ["‘7/9~32’에는 달력에 없는 날짜가 있어 정산하지 않았어요.\n예) 정산 7/13~7/15", "-/-"], "R 잘못된 새 완료 말은 까닭을 알리고 앞 확인을 닫는다");
+  const yesAfter = await say(fx, "네");
+  ok(!yesAfter.first.startsWith("✅") && !marksOf(fx, "2026-07").length, `R 그 뒤의 ‘네’ 는 아무것도 표시하지 않는다(${oneLine(yesAfter.first).slice(0, 40)})`);
+  const wrongMonth = await say(fx, "7/4~7 정산 완료");
+  await say(fx, "13월 정산 완료");
+  const yesMonth = await say(fx, wrongMonth.labels[0]);
+  ok(!yesMonth.first.startsWith("✅") && !marksOf(fx, "2026-07").length, "R 달력에 없는 달의 완료 말도 앞 확인을 닫는다(앞 판 그대로)");
+  // 끈 뒤에는 열려 있던 기간 확인도 승인하지 않는다 — 닫고 달 안내.
+  const open = await say(fx, "7/4~7 정산 완료");
+  fx.env.KAKAO_RANGE_SETTLE_DISABLED = "1";
+  const off = await say(fx, open.labels[0]);
+  eq([off.text, off.metric, marksOf(fx, "2026-07"), flowOf(fx, BIN)], [monthGuide(6), "SETTLEMENT/clarify", [], "-/-"], "R 끈 뒤의 기간 단추는 달 안내·확인을 닫는다");
+  const offYes = await say(fx, "네");
+  ok(!offYes.first.startsWith("✅") && !marksOf(fx, "2026-07").length, "R 끈 뒤의 ‘네’ 도 표시하지 않는다");
+  delete fx.env.KAKAO_RANGE_SETTLE_DISABLED;
+  const stale = await say(fx, open.labels[0]);
+  eq([stale.first, stale.metric], ["지금 확인을 기다리는 일이 없어요. 이미 처리했거나 시간이 지났거나, 다른 분이 시작한 일이에요.\n‘정산 7/4~7/7’로 지금 상태를 볼 수 있어요.", "SETTLEMENT_RANGE/clarify"], "R 다시 켠 뒤 그 단추는 기다리는 확인이 없다는 답·관제 줄 이름");
+});
+await scene("R 물은 뒤 바뀐 환불 연결", P_TODAY, async (fx) => {
+  fx.env.REFUND_LINKS_ENABLED = "1";
+  for (const [id, memo] of [["tx-v178-r1", "환불 하나"], ["tx-v178-r2", "환불 둘"]]) {
+    fx.db.transactions.push({ id, household_id: HOME, user_id: "user-wifi", transaction_date: "2026-07-06", type: "income", amount: 20000, category: "환급", memo, payment_method: "", source: "web", raw_text: memo, created_at: "2026-07-06T01:00:00.000Z" });
+  }
+  fx.db.accountbook_refund_links = [{ id: "link-1", household_id: HOME, expense_id: "tx-expense-1", refund_id: "tx-v178-r1", amount: 20000, created_by: "user-bin", created_at: "2026-07-06T02:00:00Z" }];
+  const view = await say(fx, "정산 7/4~7/7");
+  ok(view.text.includes("이 기간 함께 쓴 돈 200,000원(환불 20,000원 뺌)을 2명이") && view.text.includes("• Bin → WIFI♥: 28,000원"), `R 비교 — 연결한 환불을 뺀 기간 정산(${oneLine(view.text).slice(0, 80)})`);
+  const ask = await say(fx, "7/4~7 정산 완료");
+  fx.db.accountbook_refund_links[0].refund_id = "tx-v178-r2"; // 같은 금액의 다른 환불로 바꾼다 — 송금액은 그대로다.
+  const again = await say(fx, ask.labels[0]);
+  ok(again.first.startsWith("물어본 뒤 내용이 바뀌어 다시 확인할게요.\n\n🧾 7월 4일~7일 지출을 정산 완료로 표시할까요?") && !marksOf(fx, "2026-07").length, `R 물은 뒤 바뀐 환불 연결은 다시 묻는다(${oneLine(again.first).slice(0, 60)})`);
+  await say(fx, again.labels[0]);
+  eq(marksOf(fx, "2026-07"), ["tx-expense-1", "tx-expense-2", "tx-v178-r2~tx-expense-1"], "R 다시 물은 뒤의 승인은 지금 연결한 환불을 함께 표시한다");
 });
 
 // ── F. 단계 도중의 기간 말 ──────────────────────────────────────────
@@ -486,13 +625,42 @@ await scene("R 승인 단추를 곧바로 두 번", P_TODAY, async (fx) => {
       eq(range.opened, openedFlow, `F ${name} 단계가 열린다`);
       eq(range.reply.json, bare.reply.json, `F ${name} 단계에 보낸 ‘정산 7/14~7/15’ 의 답 = 단계가 없을 때의 답(글자까지)`);
       eq(range.after, peer.after, `F ${name} 단계 뒤의 상태 = 같은 단계에 ‘이번 달 미정산 내역’ 을 보낸 뒤(${range.after})`);
+      // 그 상태는 열린 단계 그대로이거나 닫힌 것뿐이다 — 기간 말을 단계 값으로 받아 다음 단계로 가지 않는다(직접 — Codex 처음 검토 검사 P2).
+      ok([openedFlow, "-/-"].includes(range.after), `F ${name} 단계 뒤의 상태는 그 단계 그대로이거나 닫힘(${range.after})`);
       eq([range.reply.txWrites, done.reply.txWrites], [0, 0], `F ${name} 단계의 기간 말은 기록을 쓰지 않는다`);
       ok(!/7\/14|7\/15/.test(`${range.kept.aliases} ${range.kept.households} ${done.kept.aliases} ${done.kept.households}`), `F ${name} 단계의 기간 말이 내 이름·가계부 이름으로 남지 않는다(${range.kept.households})`);
       // 열린 수정 창은 확인을 열 때 닫고 그렇다고 알린다(V22.9.173 K-6 — 달 완료 말과 같다).
       const closedEdit = openedFlow.includes("수정 01번") ? bareDone.reply.json.replace("기록과 낸 사람은 그대로예요.", "기록과 낸 사람은 그대로예요.\\n열려 있던 01번 수정은 닫았어요.") : bareDone.reply.json;
       eq(done.reply.json, closedEdit, `F ${name} 단계에 보낸 완료 말의 답 = 단계가 없을 때(확인을 연다)`);
+      eq(done.after, "settle_month/confirm", `F ${name} 단계에 보낸 완료 말 뒤에는 그 확인이 열려 있다(직접 — Codex 처음 검토 검사 P2)`);
     }, `F ${name}`);
   }
+}
+// 예산 금액 단계에 여러 줄로 보낸 기간 말(Codex 처음 검토 P2-5): 한 줄로 보낸 같은 말과 답·남는 단계가 같다(예전에는 여러 줄이면 예산 금액 되묻기였다).
+// 기록 여러 줄은 앞 판 그대로 예산 금액 되묻기다.
+{
+  const budget = async (word) => {
+    let out = null;
+    await scene(`F 예산 금액 단계 → ${oneLine(word)}`, P_TODAY, async (fx) => {
+      await say(fx, "예산설정");
+      await say(fx, "전체 월 예산");
+      const opened = flowOf(fx, BIN);
+      const reply = await say(fx, word);
+      out = { opened, reply, after: flowOf(fx, BIN) };
+    });
+    return out;
+  };
+  const one = await budget("정산 7/4~7/7"), two = await budget("정산\n7/4~7/7"), doneOne = await budget("7/4~7 정산 완료"), doneTwo = await budget("7/4~7\n정산 완료");
+  const records = await budget("점심 12000\n저녁 30000");
+  await check(() => {
+    eq(one.opened, "budget_setup/amount", "F 예산 금액 단계가 열린다");
+    eq([one.after, two.after], ["budget_setup/amount", "budget_setup/amount"], "F 예산 금액 단계에 보낸 기간 정산 말 뒤에도 그 단계가 남는다(한 줄·여러 줄 — 직접)");
+    ok(one.reply.first.startsWith("📊 2026-07-04~07-07 정산\n이 기간 함께 쓴 돈 220,000원을") && one.reply.txWrites === 0, `F 예산 금액 단계의 기간 정산 말(${oneLine(one.reply.first).slice(0, 60)})`);
+    eq([two.reply.json, two.after], [one.reply.json, one.after], "F 여러 줄로 보낸 기간 정산 말 = 한 줄로 보낸 것(답·남는 단계)");
+    ok(doneOne.reply.first.startsWith("🧾 7월 4일~7일 지출을 정산 완료로 표시할까요?") && doneOne.after === "settle_month/confirm", `F 예산 금액 단계의 기간 완료 말(${doneOne.after})`);
+    eq([doneTwo.reply.json, doneTwo.after], [doneOne.reply.json, doneOne.after], "F 여러 줄로 보낸 기간 완료 말 = 한 줄로 보낸 것");
+    ok(records.reply.first.startsWith("예산 금액을 묻는 중이라 아직 저장하지 않았어요.") && records.reply.txWrites === 0 && records.after === "-/-", `F 기록 여러 줄은 앞 판 그대로 예산 금액 되묻기(${records.after})`);
+  }, "F budget amount multi-line");
 }
 
 // ── S. 운영 변수 ────────────────────────────────────────────────────
@@ -513,15 +681,18 @@ await scene("S 끄는 변수", P_TODAY, async (fx) => {
   }
   delete fx.env.KAKAO_RANGE_SETTLE_DISABLED;
   eq(SIMPLE.kakaoRangeSettleOnV229178({}), true, "S 변수가 없으면 켜짐");
-  // 켜 둔 동안 해 둔 기간 완료 표시는 끈 뒤에도 달 정산에서 빠진 채로 남고, ‘정산 완료 되돌리기’ 는 그대로 된다(문서에 적은 대로).
-  await say(fx, "7/4~7 정산 완료");
-  await say(fx, "7/4~7 2건 표시하기");
-  fx.env.KAKAO_RANGE_SETTLE_DISABLED = "1";
-  const month = await say(fx, "정산");
-  ok(month.text.includes("정산 완료한 2건 · 220,000원은 빼고 계산했어요."), "S 끈 뒤에도 표시한 기간은 달 정산에서 빠진다");
-  const back = await say(fx, "정산 완료 되돌리기");
-  eq([back.first, marksOf(fx, "2026-07")], ["↩️ 7월 4일~7일 정산 완료 표시 2건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", []], "S 끈 뒤에도 되돌리기는 된다");
-  delete fx.env.KAKAO_RANGE_SETTLE_DISABLED;
+  // 켜 둔 동안 해 둔 기간 완료 표시는 끈 뒤에도 달 정산에서 빠진 채로 남고, 기간의 되돌리는 말과 ‘정산 완료 되돌리기’ 는 그대로 된다(문서에 적은 대로).
+  // 끈 뒤에는 권하는 정산 말이 달 말이고, 기간 되돌리기는 달 정산(SETTLEMENT)으로 센다.
+  for (const word of ["7/4~7 되돌리기", "정산 완료 되돌리기"]) {
+    const ask = await say(fx, "7/4~7 정산 완료");
+    await say(fx, ask.labels[0]);
+    fx.env.KAKAO_RANGE_SETTLE_DISABLED = "1";
+    const month = await say(fx, "정산");
+    ok(month.text.includes("정산 완료한 2건 · 220,000원은 빼고 계산했어요."), `S 끈 뒤에도 표시한 기간은 달 정산에서 빠진다(${word} 앞)`);
+    const back = await say(fx, word);
+    eq([back.text, back.labels, back.metric, marksOf(fx, "2026-07")], ["↩️ 7월 4일~7일 정산 완료 표시 2건을 되돌렸어요.\n그 지출은 다시 정산에 들어가요.", ["정산"], "SETTLEMENT/ok", []], `S 끈 뒤에도 ‘${word}’ 는 된다`);
+    delete fx.env.KAKAO_RANGE_SETTLE_DISABLED;
+  }
 });
 
 // ── U. 기록 말은 그대로 ─────────────────────────────────────────────
@@ -537,12 +708,16 @@ await withClock(P_TODAY, async () => {
   for (const [text, want] of PARSE_PIN) await check(() => eq(parsed(PARSER.parseMultipleTransactions(text, {})), want, `U 해석 결과 ‘${text}’ 는 앞 판 그대로`), `U parse pin ${text}`);
 });
 await scene("U 기록 길", P_TODAY, async (fx) => {
-  for (const text of ["정산 7/4~7", "정산 7/4~7/7", "7/4~7 정산 완료", "정산 12/20~22"]) {
+  for (const text of ["정산 7/4~7", "정산 7/4~7/7", "7/4~7 정산 완료", "정산 12/20~22", "7/4~7 되돌리기", "7/4~7 2건 표시", "11/30~12/31 표시", "7/4 7 2건 표시하기"]) {
     const r = await say(fx, text);
     eq(r.txWrites, 0, `U ‘${text}’ 는 기록 표에 쓰지 않는다`);
   }
   const record = await say(fx, "7/4 점심 12000");
   ok(record.txWrites === 1 && /12,000원/.test(record.text) && record.text.includes("(2026-07-04)"), `U 날짜가 든 기록은 예전처럼 저장(${oneLine(record.text).slice(0, 80)})`);
+  // ‘기록’ 을 앞에 붙인 기간 완료 말은 달 말(‘기록 7월 정산 완료’ — 앞 판 그대로 그 달 확인을 연다)처럼 그 기간 확인을 연다(Codex 처음 검토 P2-4 — 달 말과 같아 그대로 둔다).
+  const recordDone = await say(fx, "기록 7/4~7 정산 완료"), recordMonth = await say(fx, "기록 7월 정산 완료");
+  ok(recordDone.first.startsWith("🧾 7월 4일~7일 지출을 정산 완료로 표시할까요?") && recordMonth.first.startsWith("🧾 이번 달 지출을 정산 완료로 표시할까요?") && recordDone.txWrites + recordMonth.txWrites === 0,
+    `U ‘기록’ 을 붙인 완료 말은 달 말과 같은 길(${oneLine(recordDone.first).slice(0, 30)} · ${oneLine(recordMonth.first).slice(0, 30)})`);
 });
 
 // ── E. 되돌리기 줄 ──────────────────────────────────────────────────
@@ -554,6 +729,7 @@ await check(() => {
   const bad = [
     line({ range: "2026-06-30~2026-07-05" }), line({ range: "2026-07-04~2026-07-40" }), line({ range: "2026-07-04~2026-08-05" }), line({ range: "2026-07-07~2026-07-04" }),
     line({ range: "7/4~7/7" }), line({ range: 1 }), line({ range: "" }), line({ kind: "payer", to: "user-bin", range: "2026-07-04~2026-07-07" }),
+    line({ range: ["2026-07-04~2026-07-07"] }), line({ range: { toString: null } }), line({ range: null }), // 글이 아닌 값(Codex 처음 검토 P2-10 — 배열은 예전에 글로 바뀌어 받혔다)
   ];
   eq(bad.map((value) => MARKS.parseBulkUndoV229173(value)), bad.map(() => null), "E 기간이 꼴에 맞지 않거나 시작 달이 아니면 그 줄을 쓰지 않는다");
 }, "E undo lines");
@@ -563,6 +739,8 @@ await check(() => {
   const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   const config = read("docs/OPERATIONS_CONFIG.md");
   ok(config.includes("`KAKAO_RANGE_SETTLE_DISABLED`(V22.9.178, 선택 — 없으면 켜짐)") && config.includes("`KAKAO_INVITE_BUTTON_DISABLED`·`KAKAO_RETURN_HINTS_DISABLED`·`KAKAO_RANGE_SETTLE_DISABLED`"), "V 운영 변수 문서(설명·목록)");
+  ok(["그 기간의 되돌리는 말 ‘12/20~22 되돌리기’", "마지막 한 일 하나만 되돌린다", "시작 날이 오늘이나 그 앞이어야 한다", "끈 뒤에는 열려 있던 기간 확인도 승인하지 않는다", "기간의 되돌리는 말과 ‘정산 완료 되돌리기’ 는 그대로 된다"].every((part) => config.includes(part)),
+    "V 운영 변수 문서 — 되돌리는 말·마지막 한 일·시작 날·끈 뒤의 확인(Codex 처음 검토 P3)");
   const files = fs.readdirSync(new URL("../src/modules/", import.meta.url), { recursive: true }).filter((name) => String(name).endsWith(".js")).map((name) => `src/modules/${String(name).replace(/\\/g, "/")}`);
   const using = (needle) => files.filter((file) => read(file).includes(needle)).sort();
   eq(using("KAKAO_RANGE_SETTLE_DISABLED"), ["src/modules/kakao/simple-commands.js", "src/modules/kakao/skill-handler.js"], "V 변수 이름을 적은 곳(읽는 곳과 그 설명·달 안내의 주석)");

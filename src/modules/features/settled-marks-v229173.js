@@ -370,8 +370,8 @@ function parseBulkUndoV229173(value, nowMs = Date.now()) {
     const at = Date.parse(String(raw?.at || ""));
     if (raw?.v !== 1 || !["settle", "clear", "payer"].includes(raw.kind) || !validMonth(raw.month) || !Number.isFinite(at)) return null;
     if (nowMs - at > BULK_UNDO_DAYS_V229173 * 86400000 || !Array.isArray(raw.ids) || !raw.ids.length || (raw.kind === "payer" && !raw.to)) return null;
-    // V22.9.178: 기간 정산 표시의 줄은 기간을 담는다. 기간이 꼴에 맞지 않거나 시작 달이 month 가 아니면 이 줄을 쓰지 않는다(무엇을 되돌릴지 모른다).
-    const range = raw.range === undefined ? null : settledRangeOfKeyV229178(raw.range);
+    // V22.9.178: 기간 정산 표시의 줄은 기간을 담는다. 기간이 꼴에 맞지 않거나(글이 아닌 값 포함 — Codex 처음 검토 P2-10) 시작 달이 month 가 아니면 이 줄을 쓰지 않는다(무엇을 되돌릴지 모른다).
+    const range = raw.range === undefined ? null : typeof raw.range === "string" ? settledRangeOfKeyV229178(raw.range) : null;
     if (raw.range !== undefined && (raw.kind !== "settle" || !range || range.months[0] !== raw.month)) return null;
     const number = (item) => Math.max(0, Math.round(Number(item) || 0));
     return {
