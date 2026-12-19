@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_177.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_178.sha256",
 );
 const validationScripts = [
   ["V22.9.178 기간 정산(단톡방·1:1 — 글 전체가 정한 꼴인 말만 기간이다: ‘정산 12/20~12/22’·‘12/20~12/22 정산’·‘정산 12/20~22’·‘정산 12월 20일~22일’·점 꼴. 해는 한 건 기록의 날짜 읽기와 같은 183일 문턱이고 해를 넘는 기간도 읽는다. 두 달·31일 넘음·달력에 없는 날·끝이 앞·앞날 시작은 까닭을 알리고 정산을 읽지 않는다. 그 기간의 지출만 나눈 답 끝에 셈한 건수·행사 중·‘가계부 구성원 모두 기준’ 을 적고 DB 호출은 달 정산보다 많지 않다. 혼자 쓰는 방은 그 기간 정산 말 단추. ‘<기간> 정산 완료’ 는 확인을 열어 그 기간의 열린 지출만 시작 달 줄에 표시하고 달 정산에서도 빠지며 ‘정산 완료 되돌리기’ 로 돌아온다. 묻는 동안 바뀌면 다시 묻고 앞 카드·확인 없는 단추는 아무것도 바꾸지 않는다. 열린 단계(이름·가계부 만들기·전환·초대코드·예산·수정 창)의 값이 아니고 가계부 이름이 되지 않으며 반복 방지를 받지 않는다. 운영 변수 KAKAO_RANGE_SETTLE_DISABLED 로 끄면 예전 달 안내. 관제 줄 이름 SETTLEMENT_RANGE. 기록 말의 해석은 앞 판 그대로. 운영 변수 문서)", "validation/validate-v229178-range-settle.mjs"],
