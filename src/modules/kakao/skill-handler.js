@@ -127,9 +127,9 @@ import { supabase } from "../data/supabase-client.js";
 import {
   KAKAO_SETTLEMENT_JOIN_WORD_V229176, isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand,
   isInputExampleCommand, isInviteCommand, isJoinCancelCommand, isLinkCommand, isRecentCommand,
-  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementMonthGuideTextV229164,
-  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
-  parseKakaoSettlementMonthV229164,
+  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoRangeSettleOnV229178,
+  kakaoSettlementMonthGuideTextV229164, parseGroupBindCommand, parseJoinCode,
+  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164,
 } from "./simple-commands.js";
 import {
   handleKakaoSettleBulkV229173, isKakaoBulkButtonWordV229173, isKakaoSettleBulkCommandV229173,
@@ -271,7 +271,8 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.148: 답을 만든 곳이 표시를 남긴 답(못 알아들음·금액 없음·인사·첫 안내 — runtime/ops-telemetry.js markKakaoNluOutcomeV229148)은 그 이름(usage.markedIntent)이 먼저다.
   const usage = {};
   // 낱말이 없는 말(‘?’·‘…’ — 판별은 EMPTY)도 못 알아들음 답을 받았으면 그 이름이다(독립 검토: 단톡방의 빈 부름 EMPTY/ok 와 한 줄에 섞였다).
-  const metricIntent = () => (intentMatch.intent === "UNKNOWN" && (usage.markedIntent || usage.intent))
+  // V22.9.178(결정 D-3): 기간 정산 말(‘정산 12/20~12/22’·‘12/20~22 정산 완료’ — kakao/settle-commands-v229173.js)은 판별 이름(정산)과 따로 센다 — 시간별 합계 표의 새 이름 SETTLEMENT_RANGE.
+  const metricIntent = () => (usage.intent === "SETTLEMENT_RANGE" && usage.intent) || (intentMatch.intent === "UNKNOWN" && (usage.markedIntent || usage.intent))
     || (intentMatch.intent === "EMPTY" && usage.markedIntent) || intentMatch.intent;
   const work = (async () => { try {
     const headers = new Headers(request.headers || {});
@@ -1517,7 +1518,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       || isRecentCommand(utterance)
       || isKakaoDailyListCommand(utterance)
       || isBudgetCommand(utterance)
-      || isSettlementCommand(utterance)
+      || isSettlementCommand(utterance) // V22.9.178: 기간 정산 말(‘정산 12/20~12/22’·‘12/20~22 정산 완료’)도 이 판정에 든다(완료 말은 정산 처리기가 소유자·관리자만 받는다)
       || !!parseKakaoSummaryRange(utterance)
       || !!parseKakaoCategoryAskV229162(utterance, { short: true }) // V22.9.167 K8 L: 짧은 꼴(‘식비 얼마’)도 조회다
       // V22.9.167 검토 R1-15: 안내 없는 말의 안내 줄(백업·탈퇴·초기화·분류 바꾸기·문의·로그인 — kakaoHelpTopicV229167)도 읽기다 — 조회 전용 구성원에게도 보인다(쓰기 0).
@@ -1655,7 +1656,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     // (‘지난주 정산’·‘작년 정산’)이 든 정산 말은 이번 달로 답하지 않고 달마다 볼 수 있다고 알린다(DB 를 읽지 않는다 — 되묻기 표시).
     const settlementMonth = parseKakaoSettlementMonthV229164(utterance);
     if (settlementMonth?.unsupported) {
-      const guide = kakaoSettlementMonthGuideTextV229164();
+      // V22.9.178: 기간 정산이 켜져 있으면 기간을 보내는 꼴 한 줄을 더한다(운영 변수 KAKAO_RANGE_SETTLE_DISABLED=1 이면 예전 글).
+      const guide = kakaoSettlementMonthGuideTextV229164({ range: kakaoRangeSettleOnV229178(env) });
       markKakaoNluOutcomeV229148(env, "flow_question", guide);
       return kakaoText(guide);
     }

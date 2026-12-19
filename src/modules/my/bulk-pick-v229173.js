@@ -13,8 +13,8 @@ import { loadRefundLinkMonthState } from "../features/settlement-refund-links.js
 import {
   BULK_LIMIT_V229173, bulkUndoKeyV229173, readSettledMarksV229173, runBulkChangeV229173,
   settledCountTextV229173, settledMarksFromValuesV229173, settledMarksKeysV229173,
-  settledRefundMarkRowsV229173, settledSumV229173, spenderToTextV229173, splitSettledRowsV229173,
-  undoBulkV229173,
+  settledRangeLabelV229178, settledRangeOfKeyV229178, settledRefundMarkRowsV229173,
+  settledSumV229173, spenderToTextV229173, splitSettledRowsV229173, undoBulkV229173,
 } from "../features/settled-marks-v229173.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { canManageMyHousehold, getMySelectedHousehold } from "./access-control.js";
@@ -124,6 +124,12 @@ function bulkPickMonthLabelV229173(month = "") {
   return month.slice(0, 4) === currentMonthKst().slice(0, 4) ? label : `${Number(month.slice(0, 4))}년 ${label}`;
 }
 
+// V22.9.178: 마지막에 한꺼번에 바꾼 일의 때. 카톡 기간 정산 표시(undo.range — ‘정산 12/20~12/22’ 뒤 완료)는 달 대신 그 기간 이름이다.
+function bulkPickUndoWhenV229178(undo = {}) {
+  const range = undo.range ? settledRangeOfKeyV229178(undo.range) : null;
+  return range ? settledRangeLabelV229178(range.start, range.end) : bulkPickMonthLabelV229173(undo.month);
+}
+
 // 함수로 둔다: 파일을 따로 불러올 때(검사) 다른 모듈의 상수(BULK_LIMIT)가 아직 준비되지 않았을 수 있다(서로 가져오는 모듈 — 한 파일 번들에서는 차례가 정해져 있다).
 const bulkPickResultsV229173 = () => new Map(Object.entries({
   same: ["ok", "고른 기록은 이미 그렇게 돼 있어요. 새로 바뀐 것은 없어요."],
@@ -138,8 +144,8 @@ const bulkPickResultsV229173 = () => new Map(Object.entries({
 }));
 
 // 무엇을 했는지 한 문장. 되돌리기 줄(undo)이 있으면 그 값으로, 없으면 건수만 말한다.
-function bulkPickDoneTextV229173(kind = "", { count = 0, total = null, month = "", toName = "" } = {}) {
-  const what = `${month ? `${bulkPickMonthLabelV229173(month)} ` : ""}지출 ${numberWithCommas(count)}건${total === null ? "" : ` · ${numberWithCommas(total)}원`}`;
+function bulkPickDoneTextV229173(kind = "", { count = 0, total = null, month = "", when = month ? bulkPickMonthLabelV229173(month) : "", toName = "" } = {}) {
+  const what = `${when ? `${when} ` : ""}지출 ${numberWithCommas(count)}건${total === null ? "" : ` · ${numberWithCommas(total)}원`}`;
   if (kind === "settle") return `${what}을 정산 완료로 표시했어요.`;
   if (kind === "clear") return `${what}의 정산 표시를 지웠어요.`;
   return `${what}의 지출자를 ${toName ? `${spenderToTextV229173(toName)} ` : ""}바꿨어요.`;
@@ -149,14 +155,14 @@ function bulkPickNoticeV229173({ params, undo = null, names = {}, hidden = "" } 
   const code = String(params.get("bulk") || "");
   const number = (name) => Math.min(9999, Math.max(0, Math.floor(Number(params.get(name)) || 0)));
   const note = (kind, html) => `<section class="bpNote ${kind}" role="${kind === "bad" ? "alert" : "status"}">${html}</section>`;
-  const undoText = undo ? escapeHtml(bulkPickDoneTextV229173(undo.kind, { count: undo.count, total: undo.total, month: undo.month, toName: undo.kind === "payer" ? names[undo.to] || "" : "" })) : "";
+  const undoText = undo ? escapeHtml(bulkPickDoneTextV229173(undo.kind, { count: undo.count, total: undo.total, month: undo.month, when: bulkPickUndoWhenV229178(undo), toName: undo.kind === "payer" ? names[undo.to] || "" : "" })) : "";
   const undoForm = undo ? `<form method="post" action="/my/transactions/bulk">${hidden}<input type="hidden" name="at" value="${escapeHtml(undo.at)}"/><button type="submit" name="action" value="undo" class="secondary">되돌리기</button></form>` : "";
   const fresh = !!undo && ["settle", "clear", "payer"].includes(code) && String(params.get("u") || "") === Date.parse(undo.at).toString(36);
   if (fresh) {
     const tail = [undo.kind === "settle" ? "다음 정산부터 빠져요." : undo.kind === "clear" ? "다시 미정산으로 계산해요." : "", undo.skipped ? `그중 ${numberWithCommas(undo.skipped)}건은 원래 지출자가 없거나 나간 사람이라 되돌릴 수 없어요.` : "", number("s") ? `고른 것 가운데 ${numberWithCommas(number("s"))}건은 이미 그렇게 돼 있었어요.` : ""].filter(Boolean).join(" ");
     return note("ok", `<p><b>${undoText}</b>${tail ? `<span>${tail}</span>` : ""}</p>${undoForm}`);
   }
-  const last = undo ? note("last", `<p>마지막 · <b>${escapeHtml(`${bulkPickMonthLabelV229173(undo.month)} ${numberWithCommas(undo.count)}건 ${{ settle: "정산 완료 표시", clear: "정산 표시 지우기", payer: "지출자 바꾸기" }[undo.kind]}`)}</b></p>${undoForm}`) : "";
+  const last = undo ? note("last", `<p>마지막 · <b>${escapeHtml(`${bulkPickUndoWhenV229178(undo)} ${numberWithCommas(undo.count)}건 ${{ settle: "정산 완료 표시", clear: "정산 표시 지우기", payer: "지출자 바꾸기" }[undo.kind]}`)}</b></p>${undoForm}`) : "";
   if (["settle", "clear", "payer"].includes(code) && number("n")) return `${note("ok", `<p><b>${escapeHtml(bulkPickDoneTextV229173(code, { count: number("n") }))}</b></p>`)}${last}`;
   if (code === "undone") return note("ok", `<p><b>${number("n") ? `${numberWithCommas(number("n"))}건을 되돌렸어요.` : "되돌릴 기록이 없어요."}</b>${number("s") ? `<span>그 뒤에 따로 바뀌었거나 되돌릴 수 없는 ${numberWithCommas(number("s"))}건은 그대로예요.</span>` : ""}</p>`);
   if (code === "undo_part") return `${note("bad", `<p><b>${numberWithCommas(number("n"))}건만 되돌렸어요.</b><span>${numberWithCommas(number("s"))}건은 저장하지 못해 아직 그대로예요. 잠시 뒤 되돌리기를 다시 눌러 주세요.</span></p>`)}${last}`;

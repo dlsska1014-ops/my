@@ -7,6 +7,7 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229178-range-settle": "node validation/validate-v229178-range-settle.mjs",
     "validate:v229177-invite-link": "node validation/validate-v229177-invite-link.mjs",
     "validate:v229176-settle-join": "node validation/validate-v229176-settle-join.mjs",
     "validate:v229175-identity-links": "node validation/validate-v229175-identity-links.mjs",

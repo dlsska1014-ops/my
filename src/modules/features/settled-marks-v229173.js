@@ -2,7 +2,8 @@
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { safeError, withHouseholdSettingsRmw } from "../runtime/leases.js";
 import {
-  fetchAdminRows, fetchHouseholdMembers, fetchPostgrestRows, fetchRowsByPlainIds,
+  fetchAdminRows, fetchAdminRowsRange, fetchHouseholdMembers, fetchPostgrestRows,
+  fetchRowsByPlainIds,
 } from "../data/households-members-rows.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
@@ -17,7 +18,7 @@ import { addMonthsYm } from "../domain/analytics.js";
 import { isUncertainStorageWrite } from "../kakao/response-builders.js";
 import { josa } from "../kakao/edit-state-machine.js";
 import { supabase } from "../data/supabase-client.js";
-import { validMonth } from "../nlu/date-payment.js";
+import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 // V22.9.173 정산 완료 표시와 여러 기록 한꺼번에 바꾸기(사용자 2026-12-16 — 정산한 지출과 아직 안 한 지출을 가를 수 없다는 문의).
@@ -132,6 +133,55 @@ async function readSettledDocsV229173(env, keys = []) {
 async function readSettledMarksV229173(env, householdId = "", month = "") {
   const docs = await readSettledDocsV229173(env, settledMarksKeysV229173(householdId, month));
   return { marks: mergeSettledMarksV229173(docs), latest: latestSettledV229173(docs), docs };
+}
+
+// V22.9.178 기간 정산(카톡 ‘정산 12/20~12/22’ — kakao/simple-commands.js). 기간은 흐름 줄·되돌리기 줄에 ‘YYYY-MM-DD~YYYY-MM-DD’ 로 담는다.
+// 시작 ≤ 끝, 31일까지, 한 달이나 이웃한 두 달 안이다. 아니면 null. next 는 끝 날의 다음 날(기록을 읽을 때의 배타 끝)이다.
+const SETTLED_RANGE_DAYS_V229178 = 31;
+function settledRangeOfKeyV229178(key = "") {
+  const text = String(key || "");
+  if (!/^\d{4}-\d{2}-\d{2}~\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  const start = text.slice(0, 10), end = text.slice(11);
+  const startMs = Date.parse(`${start}T00:00:00Z`), endMs = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+  if (new Date(startMs).toISOString().slice(0, 10) !== start || new Date(endMs).toISOString().slice(0, 10) !== end) return null;
+  const days = (endMs - startMs) / 86400000 + 1;
+  const months = [...new Set([start.slice(0, 7), end.slice(0, 7)])];
+  if (days < 1 || days > SETTLED_RANGE_DAYS_V229178 || (months.length > 1 && addMonthsYm(months[0], 1) !== months[1])) return null;
+  return { start, end, key: text, months, next: new Date(endMs + 86400000).toISOString().slice(0, 10) };
+}
+
+// 글에 쓰는 기간: ‘12월 20일~22일’·‘12월 30일~1월 2일’·하루면 ‘12월 20일’. 시작 날이 올해(한국 시각)가 아니면 해를 붙인다(‘2025년 12월 30일~1월 2일’).
+function settledRangeLabelV229178(start = "", end = "") {
+  const [sy, sm, sd] = String(start).split("-").map(Number), [, em, ed] = String(end).split("-").map(Number);
+  const year = String(sy) === currentMonthKst().slice(0, 4) ? "" : `${sy}년 `;
+  if (start === end) return `${year}${sm}월 ${sd}일`;
+  return `${year}${sm}월 ${sd}일~${String(start).slice(0, 7) === String(end).slice(0, 7) ? "" : `${em}월 `}${ed}일`;
+}
+
+// 기간을 볼 때의 표시. 기간이 걸친 달마다 그 달을 볼 때 읽는 세 줄을 모아 한 번에 읽는다(한 달이면 그 셋, 두 달이면 네 줄 — 시작 달이 맨 앞이라 쓰기는 그 줄에 한다.
+// 그 줄은 두 달 모두를 볼 때 읽힌다). 기록마다의 상태는 그 기록의 달을 볼 때와 같게 정한다(latestFor·marksFor — 달마다 읽는 줄이 달라 합친 값과 다를 수 있다).
+// 기록이 아닌 표시(연결한 환불 — refund~expense)는 합친 값이다.
+async function readSettledMarksRangeV229178(env, householdId = "", months = []) {
+  const keys = [...new Set(safeArray(months).flatMap((month) => settledMarksKeysV229173(householdId, month)))];
+  if (!keys.length) throw settledDataErrorV229173();
+  const docs = await readSettledDocsV229173(env, keys);
+  const latest = latestSettledV229173(docs);
+  const byMonth = new Map(safeArray(months).map((month) => {
+    const own = new Set(settledMarksKeysV229173(householdId, month));
+    return [month, latestSettledV229173(docs.filter((doc) => own.has(doc.key)))];
+  }));
+  const latestFor = (rows = []) => {
+    const out = new Map(latest);
+    for (const row of safeArray(rows)) {
+      const id = String(row?.id ?? ""), own = byMonth.get(String(row?.transaction_date || "").slice(0, 7));
+      if (!id || !own) continue;
+      if (own.has(id)) out.set(id, own.get(id)); else out.delete(id);
+    }
+    return out;
+  };
+  const marksFor = (rows = []) => new Map([...latestFor(rows)].filter(([, item]) => !item.removed));
+  return { docs, latest, latestFor, marksFor };
 }
 
 function settledAmountV229173(row = {}) {
@@ -260,11 +310,12 @@ function planSettledMarksV229173({ marks, docs }, { rows = [], monthRows = [], m
 }
 
 // 표시 달기·지우기 한 번: 되돌리기 줄 → 표시. read 는 같은 잠금 안에서 읽은 표시, before 는 같은 때 읽은 앞의 되돌리기 줄이다.
-async function writeSettledMarksV229173(env, { householdId = "", month = "", rows = [], monthRows = rows, members = [], action = "settle", userId = "", via = "web", read, before = "", assertFresh = () => {}, onWrite = () => {} } = {}) {
+// V22.9.178: range(기간 정산의 기간 — settledRangeOfKeyV229178 의 key)를 받으면 되돌리기 줄에 함께 적는다(month 는 시작 달, 표시는 read.docs[0] = 시작 달 줄에 쓴다).
+async function writeSettledMarksV229173(env, { householdId = "", month = "", range = "", rows = [], monthRows = rows, members = [], action = "settle", userId = "", via = "web", read, before = "", assertFresh = () => {}, onWrite = () => {} } = {}) {
   const plan = planSettledMarksV229173(read, { rows, monthRows, members, action, userId, via });
   if (!plan.rows.length) return { count: 0, rows: [], at: plan.at, undo: false };
   const expenses = plan.rows.filter((row) => row.type !== "income");
-  const text = bulkUndoTextV229173({ kind: action, month, at: plan.at, count: expenses.length, total: settledSumV229173(expenses), ids: [...expenses, ...plan.rows.filter((row) => row.type === "income")].map((row) => String(row.id)), prior: plan.prior });
+  const text = bulkUndoTextV229173({ kind: action, month, range, at: plan.at, count: expenses.length, total: settledSumV229173(expenses), ids: [...expenses, ...plan.rows.filter((row) => row.type === "income")].map((row) => String(row.id)), prior: plan.prior });
   assertFresh();
   await withBulkUndoV229173(env, { householdId, userId, text, before }, async () => {
     onWrite();
@@ -304,10 +355,10 @@ async function carrySettledMarkV229173(env, { householdId = "", id = "", from = 
 
 // ── 되돌리기 줄 ── 그 사람이 마지막에 한꺼번에 바꾼 일 하나. kind settle·clear: ids(지출 먼저 — 앞의 n 개가 건수에 드는 지출이고, 뒤는 그 지출에 이어진 환불 연결) +
 // prior(표시가 있었던 기록만) · kind payer: ids(원래 지출자에게 돌릴 수 있던 기록), to. 원래 지출자는 여기 적지 않고 DB 의 이력 표에서 읽는다(restoreSpendersV229173).
-function bulkUndoTextV229173({ kind = "", month = "", at = "", count = 0, total = 0, ids = [], prior = null, to = "", skipped = 0 } = {}) {
+function bulkUndoTextV229173({ kind = "", month = "", range = "", at = "", count = 0, total = 0, ids = [], prior = null, to = "", skipped = 0 } = {}) {
   const marked = new Map([...(prior || new Map())].filter(([, mark]) => mark));
   return JSON.stringify({
-    v: 1, kind, month, at, n: count, sum: total, ids,
+    v: 1, kind, month, ...(range ? { range } : {}), at, n: count, sum: total, ids,
     ...(kind === "payer" ? { to, skip: skipped } : marked.size ? { prior: settledMarksTextV229173({ marks: marked, cleared: new Map() }) } : {}),
   });
 }
@@ -319,9 +370,12 @@ function parseBulkUndoV229173(value, nowMs = Date.now()) {
     const at = Date.parse(String(raw?.at || ""));
     if (raw?.v !== 1 || !["settle", "clear", "payer"].includes(raw.kind) || !validMonth(raw.month) || !Number.isFinite(at)) return null;
     if (nowMs - at > BULK_UNDO_DAYS_V229173 * 86400000 || !Array.isArray(raw.ids) || !raw.ids.length || (raw.kind === "payer" && !raw.to)) return null;
+    // V22.9.178: 기간 정산 표시의 줄은 기간을 담는다. 기간이 꼴에 맞지 않거나 시작 달이 month 가 아니면 이 줄을 쓰지 않는다(무엇을 되돌릴지 모른다).
+    const range = raw.range === undefined ? null : settledRangeOfKeyV229178(raw.range);
+    if (raw.range !== undefined && (raw.kind !== "settle" || !range || range.months[0] !== raw.month)) return null;
     const number = (item) => Math.max(0, Math.round(Number(item) || 0));
     return {
-      kind: raw.kind, month: raw.month, at: String(raw.at), count: number(raw.n), total: number(raw.sum), ids: raw.ids.map(String),
+      kind: raw.kind, month: raw.month, ...(range ? { range: range.key } : {}), at: String(raw.at), count: number(raw.n), total: number(raw.sum), ids: raw.ids.map(String),
       ...(raw.kind === "payer" ? { to: String(raw.to), skipped: number(raw.skip) } : { prior: parseSettledMarksV229173(raw.prior || "").marks }),
     };
   } catch (_) {
@@ -366,7 +420,8 @@ async function withBulkUndoV229173(env, { householdId = "", userId = "", text = 
 // 잠금 → read(그 달 지출 expenses·구성원 members·표시 settled) → decide(화면·확인 글에서 본 것과 같은지 보고 무엇을 바꿀지) → 되돌리기 줄 → 바꾸기.
 // 읽기가 잠금 안에 있어야 한다: 밖에서 읽고 기다리면 그사이 끝난 다른 관리자의 저장을 모르고 덮는다. decide 가 { stop } 을 주면 아무것도 쓰지 않는다.
 // 바꾸기를 보낸 뒤(onWrite) 결과를 모르면 잠금을 풀지 않고 시한에 맡긴다 — 늦게 반영될 수 있는 동안 다음 일·되돌리기가 끼어들지 않게.
-async function runBulkChangeV229173(env, { householdId = "", month = "", userId = "", via = "web", read, decide } = {}) {
+// V22.9.178: range(기간 정산 — 카톡만)를 받으면 month 는 시작 달이고, 표시와 되돌리기 줄에 기간을 적는다. 읽기(read)는 부르는 곳이 기간으로 준다.
+async function runBulkChangeV229173(env, { householdId = "", month = "", range = "", userId = "", via = "web", read, decide } = {}) {
   let writing = false;
   return withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
     const [data, before] = await Promise.all([read(), readBulkUndoTextV229173(env, householdId, userId)]);
@@ -374,7 +429,7 @@ async function runBulkChangeV229173(env, { householdId = "", month = "", userId 
     if (job.stop) return { stop: job.stop, data };
     const common = { householdId, month, userId, rows: job.rows, members: data.members, before, assertFresh, onWrite: () => { writing = true; } };
     const done = job.action === "payer" ? await changeSpendersV229173(env, { ...common, to: job.to })
-      : await writeSettledMarksV229173(env, { ...common, monthRows: data.expenses, read: data.settled, action: job.action, via });
+      : await writeSettledMarksV229173(env, { ...common, range, monthRows: data.expenses, read: data.settled, action: job.action, via });
     return { ...done, data, job };
   }, { keepLeaseOnError: (err) => writing && isUncertainStorageWrite(err) });
 }
@@ -419,8 +474,13 @@ async function undoBulkV229173(env, { householdId = "", userId = "", at = "" } =
 
 // 정산 표시 되돌리기: 지금 상태가 그 일이 적은 그대로이고(시각이 같고) 아직 그 달에 있는 기록만 앞 상태로 돌린다. reopened 는 다시 미정산이 된 건수다
 // (나머지는 그 전에 ‘정산 뒤 바뀜’ 이던 기록 — 그 상태로 돌아간다).
+// V22.9.178: 기간 정산 표시(undo.range)는 그 기간의 기록과 그 기간을 볼 때의 줄로 되돌린다(두 달에 걸친 기간도 시작 달 줄 하나에 쓴다).
 async function restoreSettledMarksV229173(env, { householdId = "", userId = "", undo = {}, assertFresh = () => {}, onWrite = () => {} } = {}) {
-  const [{ latest, docs }, monthRows] = await Promise.all([readSettledMarksV229173(env, householdId, undo.month), fetchAdminRows(env, { month: undo.month, householdId, type: "expense" })]);
+  const range = undo.range ? settledRangeOfKeyV229178(undo.range) : null;
+  const [read, monthRows] = await Promise.all(range
+    ? [readSettledMarksRangeV229178(env, householdId, range.months), fetchAdminRowsRange(env, { householdId, start: range.start, end: range.next, type: "expense" })]
+    : [readSettledMarksV229173(env, householdId, undo.month), fetchAdminRows(env, { month: undo.month, householdId, type: "expense" })]);
+  const { docs } = read, latest = range ? read.latestFor(monthRows) : read.latest;
   const here = new Set(monthRows.map((row) => String(row.id)));
   const stamp = { at: nextSettledStampV229173(docs), by: userId, via: "undo" };
   let changed = 0, count = 0, reopened = 0;
@@ -494,9 +554,10 @@ async function restoreSpendersV229173(env, { householdId = "", userId = "", undo
 // @build:exports-start
 export {
   BULK_LIMIT_V229173, bulkUndoKeyV229173, carrySettledMarkV229173, parseBulkUndoV229173,
-  readBulkUndoTextV229173, readBulkUndoV229173, readSettledMarksV229173, refundMarkIdV229173,
-  runBulkChangeV229173, settledCountTextV229173, settledListPathV229173,
-  settledMarksFromValuesV229173, settledMarksKeysV229173, settledRefundAmountsV229173,
+  readBulkUndoTextV229173, readBulkUndoV229173, readSettledMarksRangeV229178,
+  readSettledMarksV229173, refundMarkIdV229173, runBulkChangeV229173, settledCountTextV229173,
+  settledListPathV229173, settledMarksFromValuesV229173, settledMarksKeysV229173,
+  settledRangeLabelV229178, settledRangeOfKeyV229178, settledRefundAmountsV229173,
   settledRefundMarkRowsV229173, settledRefundStateV229173, settledSumV229173, spenderToTextV229173,
   splitSettledRowsV229173, undoBulkV229173, writeSettledMarksV229173,
 };

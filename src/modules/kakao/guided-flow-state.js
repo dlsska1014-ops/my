@@ -25,7 +25,8 @@ import {
   isSummaryCommand, isUndoCommand, parseGroupBindCommand, parseJoinCode,
 } from "./simple-commands.js";
 import {
-  isKakaoBulkButtonWordV229173, isKakaoSettleBulkCommandV229173, isKakaoSettleBulkOverEditV229173,
+  isKakaoBulkButtonWordV229173, isKakaoRangeSettleWordV229178, isKakaoSettleBulkCommandV229173,
+  isKakaoSettleBulkOverEditV229173,
 } from "./settle-commands-v229173.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 // @build:imports-end
@@ -241,7 +242,8 @@ function isKakaoTopLevelCommandV2254(text = "") {
     !!parseKakaoSummaryRange(t) || isRecentCommand(t) || isSettlementCommand(t) ||
     isInviteCommand(t) || isGroupLinkInfoCommand(t) || !!parseGroupBindCommand(t) ||
     isInputExampleCommand(t) || isKakaoMemberAliasCommand(t) || isKakaoEditGuideCommand(t) ||
-    isKakaoTransactionSpenderChangeCommand(t) || isUndoCommand(t) || isLinkCommand(t) || isKakaoDailyListCommand(t) || isKakaoSettleBulkCommandV229173(t) || isKakaoBulkButtonWordV229173(t);
+    isKakaoTransactionSpenderChangeCommand(t) || isUndoCommand(t) || isLinkCommand(t) || isKakaoDailyListCommand(t) || isKakaoSettleBulkCommandV229173(t) || isKakaoBulkButtonWordV229173(t) ||
+    isKakaoRangeSettleWordV229178(text); // V22.9.178: 기간 정산 말은 물결표를 지우기 전의 글로 본다
 }
 
 function isExplicitKakaoTopLevelCommandV2254(text = "") {
@@ -257,6 +259,8 @@ function isExplicitKakaoTopLevelCommandV2254(text = "") {
   if (isKakaoDailyListCommand(t)) return true;
   // V22.9.173: 정산 완료·미정산 내역·지출자 한꺼번에 바꾸기·되돌리기와 그 확인 단추(‘11월 7건 표시하기’)도 열려 있던 단계의 값(가계부 이름·분류·내 이름)이 아니다.
   if (isKakaoSettleBulkCommandV229173(t) || isKakaoBulkButtonWordV229173(t)) return true;
+  // V22.9.178: 기간 정산 말(‘정산 12/20~12/22’)과 그 승인 단추도 같다. normalizeText 가 물결표를 지우므로 다듬기 전의 글로 본다(예전에는 가계부 이름 단계가 그 말을 이름으로 받았다).
+  if (isKakaoRangeSettleWordV229178(text)) return true;
   if (/^(?:\d{1,2}\s*번|방금|아까|최근|마지막).*(?:수정|변경|바꿔|고쳐|삭제|지워|지출자|결제자|수입자)/.test(t)) return true;
   if (/^(?:수정|삭제|복구)\s*\d{1,2}\s*번/.test(t)) return true;
   if (/^(?:취소|수정취소|선택취소|방금삭제|입력취소|삭제확인|삭제 확인)$/.test(t)) return true;
@@ -265,6 +269,8 @@ function isExplicitKakaoTopLevelCommandV2254(text = "") {
 
 function isKakaoFlowLocalReplyV2254(state = null, text = "") {
   if (!state?.flow) return false;
+  // V22.9.178: 기간 정산 말·그 승인 단추는 어느 단계의 값도 아니다(아래 판정은 물결표를 지운 글을 본다 — 이름 단계는 그 글을 이름으로 받는다).
+  if (isKakaoRangeSettleWordV229178(text)) return false;
   const t = normalizeText(text).trim();
   if (isKakaoFlowCancelCommand(t)) return !isKakaoSettleBulkOverEditV229173(t); // V22.9.173: ‘정산 완료 취소’ 는 이 단계의 취소가 아니라 정산 말이다(열린 수정 창과 같은 규칙).
   if (state.flow === "create_household") {
