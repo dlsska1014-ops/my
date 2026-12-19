@@ -7,8 +7,8 @@
 //   - 업로드는 현재 배포 버전의 바인딩 전부를 inherit(latest, strict)로 넘기고 호환 설정을 그대로
 //     옮기며, 배포(POST /deployments)는 하지 않는다. 바인딩을 읽지 못하면 올리지 않는다.
 //   - 실제 Versions API 는 inherit 의 version_id 로 "latest" 만 받는다(버전 ID 는 10057, 2026-10-09 첫 실행).
-//     latest 는 최신 버전이므로, 최신 버전이 현재 배포 버전(또는 이 스크립트가 그 버전에서 올린 버전)이
-//     아니면 올리지 않는다. 가짜 API 도 실제처럼 버전 ID 를 거부하고 최신 버전에서 이어받는다.
+//     latest 는 최신 버전이므로, 최신 버전이 현재 배포 버전(또는 그 위가 모두 이 스크립트가 그 버전에서 차례로 올린 버전)이
+//     아니면 올리지 않는다. 가짜 API 도 실제처럼 버전 ID 를 거부하고 최신 버전에서 이어받으며, 버전 목록은 한 쪽에 10개씩 준다.
 //   - 저장된 버전의 바인딩·script_runtime·handlers 가 현재와 다르면 승격하지 않는다.
 //   - 승격은 업로드 기록·현재 소스·HEAD·etag 가 맞을 때만 하고, 승격 뒤 배포 상태·소스 해시·
 //     /health·공개 검사를 확인한다. 실패하면 되돌리기 대상 버전 id 만 기록으로 알리고(V22.9.118 O-4: 실행할 수 있는
@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../tools/build-worker.mjs";
-import { HEALTH_CONSECUTIVE, HEALTH_DELAY_MS, HEALTH_MAX_ATTEMPTS, READ_BACK_DELAYS_MS, READY_CACHE_WAIT_MS, READY_CONSECUTIVE, READY_MAX_ATTEMPTS, ROLLBACK_FLOORS, ROLLBACK_FLOOR_OVERRIDE, canonical, commandLine, compareVersionResources, createCloudflareClient, defaultDeps, deployedScriptSha256, describeNamedDelta, inheritSourceCheck, liveVersionOf, namedHandlerDelta, namedHandlersOfModule, parseArgs, readBackErrorSummary, readBackVersion, rollbackFloorProblem, runDeploy, writeFileReplacing } from "../tools/deploy-worker-version.mjs";
+import { HEALTH_CONSECUTIVE, HEALTH_DELAY_MS, HEALTH_MAX_ATTEMPTS, READ_BACK_DELAYS_MS, READY_CACHE_WAIT_MS, READY_CONSECUTIVE, READY_MAX_ATTEMPTS, RENAME_RETRY_MS, ROLLBACK_FLOORS, ROLLBACK_FLOOR_OVERRIDE, VERSION_LIST_MAX_PAGES, VERSION_PAGE_SIZE, belowInList, canonical, commandLine, compareVersionResources, createCloudflareClient, defaultDeps, deployedScriptSha256, describeNamedDelta, inheritSourceCheck, liveVersionOf, moreVersionPages, namedHandlerDelta, namedHandlersOfModule, parseArgs, readBackErrorSummary, readBackVersion, rollbackFloorProblem, runDeploy, writeFileReplacing } from "../tools/deploy-worker-version.mjs";
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -149,9 +149,15 @@ function fakeCloudflare(options = {}) {
     if (request.method === "GET" && call.path === "/deployments") return success({ deployments: structuredClone(deployments) });
     if (request.method === "GET" && call.path === "/versions") {
       if (options.versionListShape === "bad") return success({});
+      // 2026-12-19 (재검토): versionListError = 목록을 그 HTTP 상태로 거부한다(시험 중에 바꾸면 다음 요청부터).
+      if (options.versionListError) return failure(options.versionListError, 10013, `fake: temporary error ${SERVER_MARK}`);
       // 2026-12-19: hideUploadedFromList = 새로 저장한 버전이 목록에 아직 안 보이는 장면(저장 직후 읽기가 늦던 것처럼).
-      const listed = [...versions.values()].reverse().filter(({ id }) => !(options.hideUploadedFromList && uploadedIds.has(id)));
-      return success({ items: listed.map(({ id, number, metadata }) => structuredClone({ id, number, metadata })) });
+      // 재검토: hideFromList = 그 id 들을 목록에서 뺀다(목록이 늦게 반영돼 끼어든 버전이 아직 안 보이는 장면).
+      const hidden = new Set(options.hideFromList ?? []);
+      const listed = [...versions.values()].reverse().filter(({ id }) => !(options.hideUploadedFromList && uploadedIds.has(id)) && !hidden.has(id));
+      // 재검토 P2: 실제 API 처럼 한 쪽에 10개(page 기본 1). ignorePage = 쪽 번호를 받지 않고 늘 첫 쪽을 주는 답.
+      const page = options.ignorePage ? 1 : Math.max(1, Number(target.searchParams.get("page") ?? 1) || 1);
+      return success({ items: listed.slice((page - 1) * 10, page * 10).map(({ id, number, metadata }) => structuredClone({ id, number, metadata })) });
     }
     if (request.method === "GET" && call.path.startsWith("/versions/")) {
       const id = call.path.slice("/versions/".length);
@@ -176,6 +182,8 @@ function fakeCloudflare(options = {}) {
       const copy = structuredClone(version);
       // 실제 GET /versions/<id> 에는 시작 시간(startup_time_ms)이 없다(2026-12-18 완료 스크립트의 기록 — 저장 응답에만 온다). readBackStartup 을 주면 그 값을 넣는다.
       if (uploadedIds.has(id)) { if (typeof options.readBackStartup === "number") copy.startup_time_ms = options.readBackStartup; else delete copy.startup_time_ms; }
+      // 재검토 P3: mutateReadBack = 새로 저장한 버전을 다시 읽은 사본만 바꾼다(저장 응답은 그대로 — 대조가 다시 읽은 것으로 되는지 본다).
+      if (uploadedIds.has(id)) options.mutateReadBack?.(copy);
       return success(copy);
     }
     if (request.method === "POST" && call.path === "/versions") {
@@ -290,6 +298,14 @@ const recordOf = (h, prefix) => {
   const entry = [...h.files.entries()].find(([path]) => path.includes(prefix));
   return entry ? { path: entry[0], data: JSON.parse(entry[1]) } : null;
 };
+// 업로드 뒤에 저장된(배포하지 않은) 버전 count 개를 목록 맨 위에 더한다 — 목록 쪽 넘김 장면.
+const addNewerVersions = (fake, count) => {
+  for (let i = 0; i < count; i += 1) {
+    const id = `dddddddd-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    fake.versions.set(id, { ...structuredClone(fake.versions.get(LIVE_ID)), id, number: 900 + i });
+  }
+};
+const versionListCalls = (fake, from) => fake.calls.slice(from).filter((c) => c.method === "GET" && c.path === "/versions");
 async function upload(fakeOptions = {}, harnessOptions = {}) {
   const fake = fakeCloudflare(fakeOptions);
   const h = harness({ fake, ...harnessOptions });
@@ -561,12 +577,26 @@ eq(first.h.sleeps.length, 0, "평소 업로드는 기다리지 않는다");
   ok(h.output().includes(`승인 후 승격: node tools/deploy-worker-version.mjs --promote ${secondId} --out-dir output/deploy-alt`), "승격 명령에도 그 기록 폴더가 붙는다");
   ok(recordOf(h, `upload-${secondId}`).path.includes(`${sep}deploy-alt${sep}`), "기록은 그 폴더에 남는다");
 }
+{
+  // (g) 다시 올리라는 안내에도 승격 뒤 확인 주소(--origin·--legacy-origin)가 붙고, 그 업로드의 승격 명령까지 이어진다 (Codex 재검토 P2)
+  const args = ["--origin", "https://staging.example.com", "--legacy-origin", "https://old.example.com"];
+  const fake = fakeCloudflare({ readBackMisses: 99 });
+  const h = harness({ fake });
+  eq(await runDeploy(args, h.deps), 1, "확인 주소를 준 업로드도 5분 동안 못 읽으면 멈춘다");
+  ok(h.output().includes("같은 업로드 명령(node tools/deploy-worker-version.mjs --origin https://staging.example.com --legacy-origin https://old.example.com)을 다시 돌리면"), "다시 올리는 명령에 확인 주소가 붙는다");
+  fake.options.readBackMisses = 0;
+  eq(await runDeploy(args, h.deps), 0, "같은 옵션으로 다시 올린다");
+  const secondId = [...fake.versions.keys()].at(-1);
+  ok(h.output().includes(`승인 후 승격: node tools/deploy-worker-version.mjs --promote ${secondId} --origin https://staging.example.com --legacy-origin https://old.example.com`), "그 업로드의 승격 명령에도 확인 주소가 붙는다");
+}
 
 // ---------------------------------------------------------------------------
 // 3-2. 이어받기 출처 경쟁·되돌리기·도움 함수 (2026-12-19, Codex 검토)
 //      목록을 읽은 뒤 저장하기 전에 다른 버전이 저장되면 inherit latest 는 그 버전에서 이어받는다(Secret 값은 견줄 수 없다).
 //      저장한 버전 바로 아래가 이어받기로 한 버전인지 업로드 뒤·승격 때 목록으로 보고, 기록을 근거로 다시 올릴 때도 본다.
 //      이 도구가 올렸지만 대조하지 못했거나 대조를 통과하지 못한 버전으로는 되돌리지 않는다.
+//      재검토: 기록을 근거로 다시 올릴 때는 현재 배포 버전까지 모든 칸을 보고, 목록은 한 쪽 10개라 다음 쪽까지 읽으며,
+//      되돌리기도 업로드 뒤 확인 칸이 있는 기록이면 그 버전 바로 아래를 다시 본다. 기록은 있던 것을 바로 덮어쓰지 않는다.
 // ---------------------------------------------------------------------------
 {
   // 경쟁: 보이는 바인딩은 같아도 바로 아래가 다른 버전이면 멈춘다
@@ -649,15 +679,241 @@ for (const [label, edit, expected] of [
   eq(posts(fake, "/deployments"), 1, "배포 요청을 한 번 보낸다");
 }
 {
-  // 도움 함수: 이어받기 출처, 오류 요약, 다음 명령, 기록 쓰기, API 오류의 상태
-  const recorded = { mode: "upload", script: SCRIPT, uploaded: { version_id: OTHER_ID }, live: { version_id: LIVE_ID }, inherit: { latest_version_id: LIVE_ID } };
-  const base = { liveVersionId: LIVE_ID, latestVersionId: OTHER_ID, record: recorded };
-  eq(inheritSourceCheck({ liveVersionId: LIVE_ID, latestVersionId: LIVE_ID, record: null }).basis, "live", "최신 버전이 현재 배포 버전이면 된다");
-  eq(inheritSourceCheck({ ...base, script: SCRIPT, belowLatestId: LIVE_ID }).basis, "recorded-upload", "기록의 버전 바로 아래가 기록된 출처면 된다");
-  eq(inheritSourceCheck(base).basis, "recorded-upload", "Worker 이름·목록을 넘기지 않으면(옛 호출) 예전 규칙대로다");
-  eq(inheritSourceCheck({ ...base, script: SCRIPT, belowLatestId: RACE_ID }).ok, false, "바로 아래가 다른 버전이면 안 된다");
-  eq(inheritSourceCheck({ ...base, script: SCRIPT, belowLatestId: null }).ok, false, "바로 아래 버전이 없으면 안 된다");
-  eq(inheritSourceCheck({ ...base, script: "other-worker", belowLatestId: LIVE_ID }).ok, false, "다른 Worker 의 기록은 안 된다");
+  // 재검토 P1: 업로드 때 목록에 없어 승격 때로 미룬 버전이 승격에서 거부되면, 되돌리기도 그 버전으로 배포하지 않는다
+  const { fake, h, code } = await upload({ hideUploadedFromList: true, raceBeforePost: true });
+  const newId = [...fake.versions.keys()].at(-1);
+  eq(code, 0, "되돌리기 장면: 업로드 때는 목록에서 못 봐 넘어간다");
+  fake.options.hideUploadedFromList = false;
+  eq(await runDeploy(["--promote", newId], h.deps), 1, "되돌리기 장면: 승격은 거부된다");
+  eq(await runDeploy(["--rollback", newId], h.deps), 1, "승격에서 거부된 그 버전으로는 되돌리지 않는다");
+  ok(h.output().includes(`되돌리지 않습니다 — 버전 ${newId} 바로 아래가 그 업로드가 이어받기로 한 버전 ${LIVE_ID} 이 아닙니다(${RACE_ID})`), "되돌리지 않는 까닭(끼어든 버전)을 알린다");
+  eq(posts(fake, "/deployments"), 0, "되돌리기 장면: 배포하지 않는다");
+  ok(!recordOf(h, "rollback-"), "되돌리기 장면: 되돌리기 기록도 남기지 않는다");
+}
+{
+  // 재검토 P1: 업로드 때도 지금도 목록에서 그 버전 바로 아래를 보지 못하면 되돌리지 않는다
+  const { fake, h, newId } = await upload({ hideUploadedFromList: true });
+  eq(await runDeploy(["--rollback", newId], h.deps), 1, "업로드 때도 지금도 이어받은 버전을 확인하지 못한 버전으로는 되돌리지 않는다");
+  ok(h.output().includes("업로드 때 이어받은 버전을 확인하지 못했고, 지금도 버전 목록 앞쪽에서 찾지 못해 확인하지 못했습니다"), "그 까닭을 알린다");
+  fake.options.versionListError = 503;
+  eq(await runDeploy(["--rollback", newId], h.deps), 1, "그 버전은 목록을 읽지 못해도 되돌리지 않는다");
+  ok(h.output().includes("지금도 버전 목록을 읽지 못해(HTTP 503 — 오류 코드 10013) 확인하지 못했습니다"), "목록 오류는 상태와 오류 코드만 알린다");
+  fake.options.versionListError = null;
+  fake.options.hideUploadedFromList = false;
+  eq(await runDeploy(["--rollback", newId], h.deps), 0, "목록에서 바로 아래가 이어받기로 한 버전으로 보이면 되돌린다");
+  eq(posts(fake, "/deployments"), 1, "그때 한 번만 배포한다");
+}
+for (const [label, setup, pattern] of [
+  ["목록에서 못 찾음", (options) => { options.hideUploadedFromList = true; }, /경고: 버전 목록 앞쪽에서 찾지 못해 대상 버전이 이어받은 버전을 다시 보지 못했습니다/],
+  ["목록을 못 읽음", (options) => { options.versionListError = 503; }, /경고: 버전 목록을 읽지 못해\(HTTP 503 — 오류 코드 10013\) 대상 버전이 이어받은 버전을 다시 보지 못했습니다/],
+]) {
+  // 업로드 때 확인한 버전은 되돌릴 때 목록에서 못 보더라도 경고하고 진행한다(어떤 버전의 바로 아래 버전은 바뀌지 않는다)
+  const { fake, h, newId } = await upload();
+  setup(fake.options);
+  eq(await runDeploy(["--rollback", newId], h.deps), 0, `${label}: 업로드 때 확인한 버전으로는 되돌린다`);
+  ok(pattern.test(h.output()), `${label}: 경고를 남긴다`);
+  eq(posts(fake, "/deployments"), 1, `${label}: 배포 요청을 한 번 보낸다`);
+}
+{
+  // 업로드 뒤 확인 칸이 없는 예전 기록은 예전처럼 목록을 보지 않는다(운영의 되돌리기 대상은 모두 그런 기록이다)
+  const { fake, h, newId } = await upload();
+  const r = recordOf(h, `upload-${newId}`);
+  const inherit = { ...r.data.inherit };
+  delete inherit.after_upload;
+  h.files.set(r.path, JSON.stringify({ ...r.data, inherit }));
+  fake.options.versionListError = 503;
+  const before = fake.calls.length;
+  eq(await runDeploy(["--rollback", newId], h.deps), 0, "예전 기록이면 예전처럼 되돌린다");
+  eq(versionListCalls(fake, before).length, 0, "예전 기록이면 버전 목록을 읽지 않는다");
+}
+for (const [label, readBack] of [
+  ["대조 전", { ok: false, pending: true, attempts: 0, waited_ms: 0 }],
+  ["대조 못 함", { ok: false, attempts: 9, waited_ms: 300000, error: "HTTP 404 — 오류 코드 100146" }],
+]) {
+  // 재검토 P3: 대조 전·대조 못 함 기록이면 차이 칸이 비어 있어도 되돌리지 않는다
+  const { fake, h, newId } = await upload();
+  const r = recordOf(h, `upload-${newId}`);
+  h.files.set(r.path, JSON.stringify({ ...r.data, differences: [], read_back: readBack }));
+  eq(await runDeploy(["--rollback", newId], h.deps), 1, `${label} 기록이면 차이 칸이 비어 있어도 되돌리지 않는다`);
+  ok(/저장된 버전을 다시 읽지 못해 현재 버전과 대조하지 못한 버전입니다/.test(h.output()), `${label}: 되돌리지 않는 까닭을 알린다`);
+  eq(posts(fake, "/deployments"), 0, `${label}: 배포하지 않는다`);
+}
+{
+  // 재검토 P3: 목록이 늦게 반영돼 업로드 때 끼어든 버전이 안 보였어도, 승격·되돌리기 때 보이면 거부한다
+  const { fake, h, code } = await upload({ raceBeforePost: true, hideFromList: [RACE_ID] });
+  const newId = [...fake.versions.keys()].at(-1);
+  eq(code, 0, "목록 지연: 업로드 때는 끼어든 버전이 목록에 안 보여 넘어간다");
+  eq(canonical(recordOf(h, `upload-${newId}`).data.inherit.after_upload), canonical({ listed: true, below_version_id: LIVE_ID }), "목록 지연: 기록에는 그때 본 바로 아래 버전이 남는다");
+  fake.options.hideFromList = [];
+  eq(await runDeploy(["--promote", newId], h.deps), 1, "목록 지연: 승격 때 끼어든 버전이 보이면 거부한다");
+  ok(h.output().includes(`대상 버전 바로 아래가 그 업로드가 이어받기로 한 버전 ${LIVE_ID} 이 아닙니다(${RACE_ID})`), "목록 지연: 승격을 거부한 까닭을 알린다");
+  eq(await runDeploy(["--rollback", newId], h.deps), 1, "목록 지연: 되돌리기도 거부한다");
+  ok(h.output().includes(`되돌리지 않습니다 — 버전 ${newId} 바로 아래가 그 업로드가 이어받기로 한 버전 ${LIVE_ID} 이 아닙니다(${RACE_ID})`), "목록 지연: 되돌리기를 거부한 까닭을 알린다");
+  eq(posts(fake, "/deployments"), 0, "목록 지연: 배포하지 않는다");
+}
+{
+  // 재검토 P3: 끼어든 버전 위에 저장되고 다시 읽지도 못한 버전의 기록으로는 다시 올리지 않는다
+  const { fake, h, code } = await upload({ raceBeforePost: true, readBackMisses: 99 });
+  const newId = [...fake.versions.keys()].at(-1);
+  eq(code, 1, "경쟁 + 읽기 실패: 대조하지 못하고 멈춘다");
+  fake.options.readBackMisses = 0;
+  eq(await runDeploy([], h.deps), 1, "경쟁 + 읽기 실패: 그 기록을 근거로 다시 올리지 않는다");
+  eq(posts(fake, "/versions"), 1, "경쟁 + 읽기 실패: 업로드 요청을 더 보내지 않는다");
+  ok(h.output().includes(`버전 ${newId} 은 이 스크립트가 올린 버전이지만, 그 바로 아래 버전 ${RACE_ID} 이 그 업로드가 이어받기로 한 버전 ${LIVE_ID} 이 아닙니다`), "경쟁 + 읽기 실패: 끼어든 버전을 알린다");
+}
+{
+  // 재검토 P1: 기록을 근거로 다시 올릴 때 맨 위 하나가 아니라 현재 배포 버전까지 모든 칸을 본다
+  const fake = fakeCloudflare();
+  const h = harness({ fake });
+  for (let i = 1; i <= 3; i += 1) eq(await runDeploy([], h.deps), 0, `사슬: ${i}번째 업로드(앞 업로드 위에)`);
+  ok(/그 아래 이 스크립트가 올린 버전 1개도 저마다 이어받기로 한 버전 바로 위에 있음/.test(h.output()), "사슬: 셋째 업로드는 아래 업로드까지 본 것을 알린다");
+  const [b, c, d] = [...fake.versions.keys()].slice(1);
+  const third = recordOf(h, `upload-${d}`).data;
+  ok(third.inherit.latest_version_id === c && third.inherit.basis === "recorded-upload" && third.differences.length === 0, "사슬: 셋째 업로드는 둘째에서 이어받는다");
+  // 예전 도구가 남긴 기록처럼, 첫 업로드 b 가 사실은 다른 버전(RACE) 위에 저장된 목록으로 바꾼다 — 맨 위 d 의 바로 아래는 여전히 기록대로다
+  const entries = [...fake.versions.entries()];
+  fake.versions.clear();
+  fake.versions.set(LIVE_ID, entries[0][1]);
+  fake.versions.set(RACE_ID, { ...structuredClone(entries[0][1]), id: RACE_ID, number: 399 });
+  for (const [id, version] of entries.slice(1)) fake.versions.set(id, version);
+  eq(await runDeploy([], h.deps), 1, "사슬: 아래 칸의 업로드가 기록과 다른 버전 위에 있으면 다시 올리지 않는다");
+  eq(posts(fake, "/versions"), 3, "사슬: 업로드 요청을 더 보내지 않는다");
+  ok(h.output().includes(`버전 ${b} 은 이 스크립트가 올린 버전이지만, 그 바로 아래 버전 ${RACE_ID} 이 그 업로드가 이어받기로 한 버전 ${LIVE_ID} 이 아닙니다`), "사슬: 어느 칸이 어긋났는지 알린다");
+}
+{
+  // 재검토 P2: 목록은 한 쪽에 10개 — 기록된 업로드가 열 개를 넘어도 현재 배포 버전까지 다음 쪽을 읽어 본다
+  const fake = fakeCloudflare();
+  const h = harness({ fake });
+  let passed = 0;
+  for (let i = 1; i <= 11; i += 1) if (await runDeploy([], h.deps) === 0) passed += 1;
+  eq(passed, 11, "쪽 넘김: 업로드 열한 번이 모두 앞 업로드 위에 올라간다(열한째는 현재 배포 버전이 둘째 쪽에 있다)");
+  const before = fake.calls.length;
+  eq(await runDeploy([], h.deps), 0, "쪽 넘김: 현재 배포 버전이 둘째 쪽에 있어도 다시 올린다");
+  ok(versionListCalls(fake, before).some((c) => c.query === "?page=2"), "쪽 넘김: 둘째 쪽을 읽는다");
+  ok(/그 아래 이 스크립트가 올린 버전 10개도/.test(h.output()), "쪽 넘김: 아래 업로드 열 개까지 본 것을 알린다");
+}
+for (const [newer, wantsPage2] of [[8, false], [9, true], [10, true]]) {
+  // 재검토 P2: 승격할 버전 뒤에 저장된 버전이 여럿이면 그 버전이 첫 쪽 끝이나 둘째 쪽에 있다 — 그래도 바로 아래 버전을 본다
+  const { fake, h, newId } = await upload();
+  addNewerVersions(fake, newer);
+  const before = fake.calls.length;
+  eq(await runDeploy(["--promote", newId], h.deps), 0, `쪽 넘김: 뒤에 저장된 버전이 ${newer}개여도 승격한다`);
+  eq(versionListCalls(fake, before).some((c) => c.query === "?page=2"), wantsPage2, `쪽 넘김: 뒤에 ${newer}개면 둘째 쪽을 ${wantsPage2 ? "읽는다" : "읽지 않는다"}`);
+}
+{
+  // 열 쪽 너머(100개 넘게 뒤에 저장됨)면 목록에서 못 찾은 것으로 보고, 업로드 때 확인한 버전만 승격한다
+  const { fake, h, newId } = await upload();
+  addNewerVersions(fake, VERSION_PAGE_SIZE * VERSION_LIST_MAX_PAGES + 5);
+  const before = fake.calls.length;
+  eq(await runDeploy(["--promote", newId], h.deps), 0, "열 쪽 너머: 업로드 때 확인한 버전은 승격한다");
+  ok(/버전 목록 앞쪽에서 대상 버전을 찾지 못했습니다 — 그 바로 아래 버전은 업로드 때 확인했습니다/.test(h.output()), "열 쪽 너머: 목록에서 못 찾은 것을 알린다");
+  eq(versionListCalls(fake, before).length, VERSION_LIST_MAX_PAGES, "열 쪽 너머: 목록은 열 쪽까지만 읽는다");
+}
+{
+  // 쪽 번호를 받지 않고 늘 첫 쪽을 주는 답이면 한 번 더 읽고 멈춘다 — 그 버전이 첫 쪽 끝이면 바로 아래를 모르므로 승격하지 않는다
+  const { fake, h, newId } = await upload();
+  addNewerVersions(fake, 9);
+  fake.options.ignorePage = true;
+  const before = fake.calls.length;
+  eq(await runDeploy(["--promote", newId], h.deps), 1, "쪽 번호를 받지 않는 답: 승격하지 않는다");
+  eq(versionListCalls(fake, before).length, 2, "쪽 번호를 받지 않는 답: 목록은 두 번만 읽는다");
+  eq(posts(fake, "/deployments"), 0, "쪽 번호를 받지 않는 답: 배포하지 않는다");
+}
+{
+  // 업로드 직후: 다시 읽는 사이 버전 아홉이 더 저장돼 새 버전이 첫 쪽 끝이 돼도 둘째 쪽에서 바로 아래 버전을 본다
+  const fake = fakeCloudflare({ onReadBack: (id, n) => { if (n === 1) addNewerVersions(fake, 9); } });
+  const h = harness({ fake });
+  eq(await runDeploy([], h.deps), 0, "업로드 직후 쪽 넘김: 바로 아래가 둘째 쪽이어도 업로드는 끝난다");
+  const newId = [...fake.versions.keys()].find((id) => id.startsWith("00000001-"));
+  eq(canonical(recordOf(h, `upload-${newId}`).data.inherit.after_upload), canonical({ listed: true, below_version_id: LIVE_ID }), "업로드 직후 쪽 넘김: 기록에 둘째 쪽에서 본 바로 아래 버전이 남는다");
+  ok(fake.calls.some((c) => c.method === "GET" && c.path === "/versions" && c.query === "?page=2"), "업로드 직후 쪽 넘김: 둘째 쪽을 읽는다");
+}
+{
+  // 되돌리기: 업로드 때 확인하지 못한 버전이 지금 첫 쪽 끝에 있으면 둘째 쪽에서 바로 아래 버전을 보고 되돌린다
+  const { fake, h, newId } = await upload({ hideUploadedFromList: true });
+  fake.options.hideUploadedFromList = false;
+  addNewerVersions(fake, 9);
+  const before = fake.calls.length;
+  eq(await runDeploy(["--rollback", newId], h.deps), 0, "되돌리기 쪽 넘김: 바로 아래가 둘째 쪽이어도 이어받은 버전을 보고 되돌린다");
+  ok(versionListCalls(fake, before).some((c) => c.query === "?page=2"), "되돌리기 쪽 넘김: 둘째 쪽을 읽는다");
+}
+{
+  // 재검토 P3: 저장한 버전을 다시 읽은 뒤 목록을 못 읽어도(503) 대조를 끝내고 기록을 남긴다 — 대조 전 기록이 남지 않는다
+  const options = {};
+  options.onReadBack = () => { options.versionListError = 503; };
+  const { h, code, newId } = await upload(options);
+  eq(code, 0, "목록 503: 대조가 통과하면 업로드는 끝난다");
+  const record = recordOf(h, `upload-${newId}`).data;
+  ok(record.read_back.ok === true && record.differences.length === 0, "목록 503: 대조 전 기록이 아니라 대조한 기록이 남는다");
+  eq(canonical(record.inherit.after_upload), canonical({ listed: false, list_error: "HTTP 503 — 오류 코드 10013" }), "목록 503: 기록에는 목록을 못 읽은 것이 상태와 오류 코드로만 남는다");
+  ok(h.output().includes("버전 목록을 읽지 못해(HTTP 503 — 오류 코드 10013) 저장한 버전 바로 아래 버전은 확인하지 못했습니다"), "목록 503: 확인하지 못한 것을 알린다");
+  options.onReadBack = null;
+  options.versionListError = null;
+  eq(await runDeploy(["--promote", newId], h.deps), 0, "목록 503: 승격 때 목록에서 확인하면 승격한다");
+}
+{
+  // 재검토 P3: 대조는 다시 읽은 버전으로 한다 — 저장 응답은 같아도 다시 읽은 것이 다르면 멈춘다
+  const { fake, h, code } = await upload({ mutateReadBack: (v) => { v.resources.bindings.find((b) => b.name === "APP_NAME").text = "CHANGED-VALUE-NOT-PRINTED"; } });
+  eq(code, 1, "다시 읽은 버전이 다르면 저장 응답이 같아도 멈춘다");
+  ok(/바인딩 다름: APP_NAME [(]plain_text[)] — text/.test(h.output()), "다시 읽은 버전에서 다른 곳을 알린다");
+  ok(!h.output().includes("CHANGED-VALUE-NOT-PRINTED"), "다시 읽은 값도 출력하지 않는다");
+  eq(posts(fake, "/deployments"), 0, "다시 읽은 버전이 다르면 배포하지 않는다");
+}
+{
+  // 도움 함수: 이어받기 출처(사슬), 목록 쪽 넘김, 오류 요약, 다음 명령, 기록 쓰기, API 오류의 상태
+  const B_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const C_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const D_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const rec = (id, source, extra = {}) => ({ mode: "upload", script: SCRIPT, uploaded: { version_id: id }, live: { version_id: LIVE_ID }, inherit: { latest_version_id: source }, ...extra });
+  const chainCheck = (order, records, script = SCRIPT) => inheritSourceCheck({ liveVersionId: LIVE_ID, items: order.map((id) => ({ id })), recordOf: (id) => records[id] ?? null, script });
+  eq(canonical(chainCheck([LIVE_ID], {})), canonical({ ok: true, basis: "live", chain: [] }), "최신 버전이 현재 배포 버전이면 된다");
+  eq(canonical(chainCheck([C_ID, B_ID, LIVE_ID], { [C_ID]: rec(C_ID, B_ID), [B_ID]: rec(B_ID, LIVE_ID) })), canonical({ ok: true, basis: "recorded-upload", chain: [C_ID, B_ID] }), "현재 배포 버전까지 모든 칸이 기록대로 이어지면 된다");
+  const deep = chainCheck([D_ID, C_ID, B_ID, RACE_ID, LIVE_ID], { [D_ID]: rec(D_ID, C_ID), [C_ID]: rec(C_ID, B_ID), [B_ID]: rec(B_ID, LIVE_ID) });
+  ok(deep.ok === false && deep.reason.includes(`버전 ${B_ID} 은 이 스크립트가 올린 버전이지만, 그 바로 아래 버전 ${RACE_ID} 이`), "맨 위가 아니라 아래 칸의 출처가 어긋나도 안 된다");
+  const unrecorded = chainCheck([C_ID, RACE_ID, LIVE_ID], { [C_ID]: rec(C_ID, RACE_ID) });
+  ok(unrecorded.ok === false && unrecorded.reason.includes(`아래의 버전 ${RACE_ID} 이 현재 배포 버전 ${LIVE_ID} 도`), "아래 칸에 기록 없는 버전이 있으면 안 된다");
+  eq(chainCheck([C_ID, B_ID], { [C_ID]: rec(C_ID, B_ID), [B_ID]: rec(B_ID, LIVE_ID) }).ok, false, "목록에서 현재 배포 버전까지 닿지 못하면 안 된다");
+  eq(chainCheck([C_ID, OTHER_ID, LIVE_ID], { [C_ID]: rec(C_ID, LIVE_ID) }).ok, false, "바로 아래가 기록된 출처가 아니면 안 된다");
+  eq(chainCheck([C_ID, LIVE_ID], { [C_ID]: rec(C_ID, LIVE_ID) }, "other-worker").ok, false, "다른 Worker 의 기록은 안 된다");
+  eq(inheritSourceCheck({ liveVersionId: LIVE_ID, items: [{ id: C_ID }, { id: LIVE_ID }], recordOf: () => rec(C_ID, LIVE_ID) }).ok, false, "Worker 이름을 넘기지 않으면 기록을 받지 않는다");
+  for (const [label, extra] of [
+    ["다른 배포 버전에서 올린 기록", { live: { version_id: OTHER_ID } }],
+    ["버전 id 가 다른 기록", { uploaded: { version_id: OTHER_ID } }],
+    ["업로드가 아닌 기록", { mode: "promote" }],
+  ]) eq(chainCheck([C_ID, LIVE_ID], { [C_ID]: rec(C_ID, LIVE_ID, extra) }).ok, false, `${label}은 안 된다`);
+  const pageOf = (start, count) => Array.from({ length: count }, (_, i) => ({ id: `v${start + i}` }));
+  const pager = (pages) => { const asked = []; return { asked, list: async (page) => { asked.push(page); return pages[page] ?? []; } }; };
+  {
+    const p = pager({});
+    eq((await moreVersionPages(p.list, pageOf(0, 9), () => false)).length, 9, "쪽 넘김 도움 함수: 덜 찬 첫 쪽이면 그대로다");
+    eq(p.asked.length, 0, "쪽 넘김 도움 함수: 덜 찬 첫 쪽이면 더 요청하지 않는다");
+  }
+  {
+    const p = pager({ 2: pageOf(10, 3) });
+    eq((await moreVersionPages(p.list, pageOf(0, 10), () => false)).length, 13, "쪽 넘김 도움 함수: 꽉 찬 첫 쪽 뒤에 다음 쪽을 이어 붙인다");
+    eq(p.asked.join(","), "2", "쪽 넘김 도움 함수: 덜 찬 쪽에서 멈춘다");
+  }
+  {
+    const p = pager({ 2: pageOf(10, 10) });
+    await moreVersionPages(p.list, pageOf(0, 10), (items) => items.some((item) => item.id === "v5"));
+    eq(p.asked.length, 0, "쪽 넘김 도움 함수: 찾는 것이 보이면 더 읽지 않는다");
+  }
+  {
+    const p = pager({ 2: pageOf(0, 10) });
+    eq((await moreVersionPages(p.list, pageOf(0, 10), () => false)).length, 10, "쪽 넘김 도움 함수: 같은 쪽이 다시 오면 붙이지 않는다");
+    eq(p.asked.join(","), "2", "쪽 넘김 도움 함수: 같은 쪽이 다시 오면 멈춘다");
+  }
+  {
+    const asked = [];
+    const endless = async (page) => { asked.push(page); return pageOf(page * 10, 10); };
+    eq((await moreVersionPages(endless, pageOf(0, 10), () => false)).length, VERSION_PAGE_SIZE * VERSION_LIST_MAX_PAGES, "쪽 넘김 도움 함수: 끝없이 꽉 찬 쪽이 와도 열 쪽까지만 모은다");
+    eq(asked.join(","), "2,3,4,5,6,7,8,9,10", "쪽 넘김 도움 함수: 둘째부터 열째 쪽까지만 요청한다");
+  }
+  eq(canonical(await moreVersionPages(async () => { throw new Error("must not be called"); }, null, () => false)), canonical([]), "쪽 넘김 도움 함수: 첫 쪽이 배열이 아니면 빈 목록이다");
+  eq(belowInList([{ id: "a" }, { id: "b" }], "a"), "b", "바로 아래 버전 id 를 돌려준다");
+  eq(belowInList([{ id: "a" }, { id: "b" }], "b"), null, "맨 끝이면 null");
+  eq(belowInList([{ id: "a" }], "z"), undefined, "목록에 없으면 undefined");
+  eq(belowInList(null, "a"), undefined, "목록이 배열이 아니면 undefined");
   eq(readBackErrorSummary(Object.assign(new Error("server text"), { status: 404, codes: [100146] })), "HTTP 404 — 오류 코드 100146", "오류 요약 = HTTP 상태와 오류 코드");
   eq(readBackErrorSummary(Object.assign(new Error("server text"), { status: 500, codes: [1, "2", 3.5, 4] })), "HTTP 500 — 오류 코드 1, 4", "정수가 아닌 오류 코드는 뺀다");
   eq(readBackErrorSummary(Object.assign(new Error("server text"), { status: 502 })), "HTTP 502", "오류 코드가 없으면 상태만");
@@ -665,20 +921,63 @@ for (const [label, edit, expected] of [
   eq(readBackErrorSummary(Object.assign(new Error("server text"), { name: "weird name!" })), "HTTP 응답 없음(Error)", "이름이 이상하면 Error 로만 적는다");
   eq(readBackErrorSummary("plain text"), "HTTP 응답 없음(Error)", "Error 가 아닌 값도 글을 옮기지 않는다");
   eq(commandLine(parseArgs([])), "node tools/deploy-worker-version.mjs", "기본 옵션이면 옵션을 붙이지 않는다");
-  eq(commandLine(parseArgs(["--script", "other-worker", "--out-dir", "out dir/x", "--skip-public-checks"])), 'node tools/deploy-worker-version.mjs --script other-worker --out-dir "out dir/x"', "업로드 명령에는 Worker·기록 폴더를 붙이고, 빈칸이 있으면 따옴표로 감싼다");
+  eq(commandLine(parseArgs(["--script", "other-worker", "--out-dir", "out dir/x", "--skip-public-checks"])), "node tools/deploy-worker-version.mjs --script other-worker --out-dir 'out dir/x'", "Worker·기록 폴더를 붙이고, 빈칸이 있으면 작은따옴표로 감싼다(공개 검사 건너뛰기는 옮기지 않는다)");
+  eq(commandLine(parseArgs(["--origin", "https://example.com", "--legacy-origin", "https://old.example.com", "--skip-public-checks"])), "node tools/deploy-worker-version.mjs --origin https://example.com --legacy-origin https://old.example.com", "다시 올리는 업로드 명령에도 확인 주소를 붙인다(재검토 P2)");
   eq(commandLine(parseArgs(["--origin", "https://example.com", "--legacy-origin", "https://old.example.com", "--skip-public-checks"]), ["--promote", LIVE_ID]), `node tools/deploy-worker-version.mjs --promote ${LIVE_ID} --origin https://example.com --legacy-origin https://old.example.com`, "승격 명령에는 확인 주소를 붙이고 공개 검사 건너뛰기는 옮기지 않는다");
-  const fsCalls = [];
-  const fakeFs = (failRename) => ({
-    writeFileSync: (path, data) => { fsCalls.push(`write ${path} ${data}`); },
-    renameSync: (from, to) => { fsCalls.push(`rename ${from} ${to}`); if (failRename) throw new Error("EPERM"); },
-    existsSync: (path) => { fsCalls.push(`exists ${path}`); return true; },
-    unlinkSync: (path) => { fsCalls.push(`unlink ${path}`); },
-  });
-  eq(writeFileReplacing("rec.json", "A", fakeFs(false), 7), "renamed", "기록은 임시 파일에 쓴 뒤 이름을 바꿔 넣는다");
-  eq(fsCalls.join(" | "), "write rec.json.7.tmp A | rename rec.json.7.tmp rec.json", "임시 파일 = 같은 폴더의 <이름>.<pid>.tmp");
-  fsCalls.length = 0;
-  eq(writeFileReplacing("rec.json", "B", fakeFs(true), 7), "direct", "이름 바꾸기가 안 되면 바로 쓴다");
-  eq(fsCalls.join(" | "), "write rec.json.7.tmp B | rename rec.json.7.tmp rec.json | exists rec.json.7.tmp | unlink rec.json.7.tmp | write rec.json B", "그때는 임시 파일을 치우고 기록을 쓴다");
+  eq(commandLine(parseArgs(["--out-dir", "it's $HOME"])), "node tools/deploy-worker-version.mjs --out-dir 'it''s $HOME'", "PowerShell 에 붙여 넣어도 값이 바뀌지 않게 작은따옴표로 감싸고, 안의 작은따옴표는 겹친다(재검토 P3)");
+  // 기록 쓰기(재검토 P1): 있던 기록을 바로 덮어쓰지 않는다. store = 가짜 디스크(rec.json 에 있던 기록 "OLD"), waits = 다시 하기 전에 기다린 시간.
+  const diskWith = ({ writeError = null, renameErrors = [] } = {}) => {
+    const store = new Map([["rec.json", "OLD"]]);
+    const log = [];
+    const waits = [];
+    const queue = [...renameErrors];
+    const fs = {
+      writeFileSync: (path, data) => { log.push(`write ${path}`); if (writeError) { store.set(path, "PART"); throw Object.assign(new Error(`${writeError}: fake`), { code: writeError }); } store.set(path, String(data)); },
+      renameSync: (from, to) => { log.push(`rename ${from} ${to}`); const code = queue.length ? queue.shift() : null; if (code) throw Object.assign(new Error(`${code}: fake`), { code }); store.set(to, store.get(from)); store.delete(from); },
+      existsSync: (path) => store.has(path),
+      unlinkSync: (path) => { log.push(`unlink ${path}`); store.delete(path); },
+    };
+    return { store, log, waits, fs, wait: (ms) => { waits.push(ms); } };
+  };
+  const thrown = (run) => { try { run(); return null; } catch (error) { return error; } };
+  {
+    const disk = diskWith();
+    eq(writeFileReplacing("rec.json", "NEW", disk.fs, 7, disk.wait), "renamed", "기록은 임시 파일에 쓴 뒤 이름을 바꿔 넣는다");
+    eq(disk.log.join(" | "), "write rec.json.7.tmp | rename rec.json.7.tmp rec.json", "임시 파일 = 같은 폴더의 <이름>.<pid>.tmp");
+    ok(disk.store.get("rec.json") === "NEW" && !disk.store.has("rec.json.7.tmp"), "새 기록이 들어가고 임시 파일은 남지 않는다");
+  }
+  {
+    const disk = diskWith({ writeError: "ENOSPC" });
+    const error = thrown(() => writeFileReplacing("rec.json", "NEW", disk.fs, 7, disk.wait));
+    eq(error?.code, "ENOSPC", "임시 파일을 못 쓰면 그 오류를 낸다");
+    ok(disk.store.get("rec.json") === "OLD" && !disk.store.has("rec.json.7.tmp"), "임시 파일을 못 쓰면 반쪽 임시 파일을 치우고 있던 기록은 그대로 둔다");
+    eq(disk.log.join(" | "), "write rec.json.7.tmp | unlink rec.json.7.tmp", "임시 파일을 못 쓰면 기록을 바로 쓰지 않는다");
+  }
+  {
+    const disk = diskWith({ renameErrors: ["EPERM", "EBUSY"] });
+    eq(writeFileReplacing("rec.json", "NEW", disk.fs, 7, disk.wait), "renamed", "이름 바꾸기가 잠깐 막히면 기다렸다가 다시 한다");
+    eq(disk.waits.join(","), RENAME_RETRY_MS.slice(0, 2).join(","), "다시 하기 전에 0.1·0.3초 기다린다");
+    eq(disk.store.get("rec.json"), "NEW", "다시 해서 바꿔 넣으면 새 기록이 들어간다");
+  }
+  {
+    const disk = diskWith({ renameErrors: ["EPERM", "EPERM", "EACCES", "EPERM"] });
+    const error = thrown(() => writeFileReplacing("rec.json", "NEW", disk.fs, 7, disk.wait));
+    ok(error && /기록을 바꿔 넣지 못했습니다\(EPERM\) — 있던 기록은 그대로이고, 새 기록은 rec\.json\.7\.tmp 에 남겼습니다/.test(error.message) && error.temporary === "rec.json.7.tmp" && error.cause?.code === "EPERM", "끝내 못 바꾸면 임시 파일 자리를 알리는 오류를 낸다");
+    eq(disk.waits.join(","), RENAME_RETRY_MS.join(","), "세 번 다시 하고 멈춘다(0.1·0.3·0.9초)");
+    ok(disk.store.get("rec.json") === "OLD" && disk.store.get("rec.json.7.tmp") === "NEW", "끝내 못 바꾸면 있던 기록은 그대로이고 새 기록은 임시 파일에 남는다");
+    eq(disk.log.includes("write rec.json"), false, "끝내 못 바꿔도 기록을 바로 쓰지 않는다");
+  }
+  {
+    const disk = diskWith({ renameErrors: ["EXDEV"] });
+    const error = thrown(() => writeFileReplacing("rec.json", "NEW", disk.fs, 7, disk.wait));
+    ok(error && error.cause?.code === "EXDEV" && disk.waits.length === 0 && disk.store.get("rec.json") === "OLD", "다시 해도 될 일이 아닌 오류면 바로 멈추고 있던 기록은 그대로 둔다");
+  }
+  {
+    const disk = diskWith({ renameErrors: ["EACCES"] });
+    const started = Date.now();
+    eq(writeFileReplacing("rec.json", "NEW", disk.fs, 7), "renamed", "기본 기다리기로도 다시 해서 바꿔 넣는다");
+    ok(Date.now() - started >= RENAME_RETRY_MS[0] - 10, "기본 기다리기는 실제로 기다린다");
+  }
   // 실제 기본 쓰기(defaultDeps)도 그 함수를 쓴다: 같은 이름으로 남아 있던 임시 파일은 이름 바꾸기로 사라진다(바로 쓰면 남는다). 운영체제 임시 폴더에서만 쓴다.
   const scratch = mkdtempSync(join(tmpdir(), "deploy-record-"));
   try {
