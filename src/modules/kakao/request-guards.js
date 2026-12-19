@@ -382,12 +382,13 @@ function kakaoRecordChangeListCommandV229126(text = "") {
   return date && (date !== formatDate(nowKstDate()) || date !== kstReplyTodayV229153()) ? `${date} 기록` : "오늘기록";
 }
 
-function kakaoDeferredReply(utterance = "", payload = {}, { tooLong } = {}) {
+// V22.9.178(Codex 재검토 P1-3·P2-10): rangeOn = 기간 정산이 켜져 있는가, ask = 이 요청이 읽은 열린 정산 확인(guided-flow-state.js) — 정산 처리기의 늦은 답이 쓴다.
+function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = true, ask = null } = {}) {
   // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 본 처리(라우터)와 같은 짧은 안내다 — 해석하지 않는다(예전에는 해석 뒤 ‘저장 확인이 늦어지고 있어요’ 로 답했다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   const text = stripLeadingCommand(utterance);
   // V22.9.173: 정산 완료·지출자 한꺼번에 바꾸기 — 누르면 바뀌는 말은 다시 누르지 말라고, 되묻기만 하는 말은 다시 보내라고 알린다(이름의 수를 금액으로 읽기 전에).
-  const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text);
+  const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });
   if (settleBulkReply) return settleBulkReply;
   const separate = parseKakaoSeparatePurchaseCommand(text);
   const recordRows = separate ? [] : parseMultipleTransactions(text, payload);

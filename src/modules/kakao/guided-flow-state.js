@@ -366,19 +366,35 @@ function kakaoFlowStateKey(userId = "", payload = {}) {
   return `kakao_flow_v215:${String(userId || "anonymous").slice(0, 80)}:${stableShortHash(group)}`;
 }
 
+// V22.9.178(Codex 재검토 P1-1): ‘한꺼번에 바꾸기’ 확인(settle-commands-v229173.js)은 쓴 단추 이름을 제 줄(data.words)에 둔다. 다른 단계가 그 줄을 덮거나(‘예산설정’)
+// 닫아도(‘취소’·단계 끝) 이름을 맨 위 칸(words)으로 옮겨 남긴다 — 예전에는 그 뒤 다시 물은 확인이 첫 이름을 다시 써, 대화에 남은 앞 카드의 단추가 새 확인을 승인했다.
+// 옮길 이름은 이 요청이 읽은 줄의 것이다(getKakaoFlowState). 이름이 없으면(한 번도 묻지 않은 사람) 쓰는 값은 예전 그대로다. 더 부르는 DB 호출은 없다.
+const KAKAO_BULK_FLOWS_V229178 = new Set(["settle_month", "bulk_payer"]);
+function kakaoFlowWordsCarryV229178(env) {
+  const words = env?.__AB_KAKAO_REQUEST?.closedWordsV229173;
+  return Array.isArray(words) && words.length ? words.slice(-16) : null;
+}
+const kakaoFlowClearedValueV229178 = (env) => { const words = kakaoFlowWordsCarryV229178(env); return words ? JSON.stringify({ words }) : "{}"; };
+
 async function getKakaoFlowState(env, userId = "", payload = {}, snapshotRaw = undefined) {
   const raw = snapshotRaw === undefined ? await getSettingValueStrict(env, kakaoFlowStateKey(userId, payload)) : snapshotRaw;
   if (!raw) return null;
   try {
     const obj = typeof raw === "string" ? JSON.parse(raw || "{}") : raw;
     const valid = normalizeKakaoFlowStateV2254(obj);
+    // V22.9.173: 닫힌(또는 시간이 지난) ‘한꺼번에 바꾸기’ 확인이 쓴 단추 이름 — 이 요청이 새로 물으면 그 이름을 피한다(settle-commands-v229173.js).
+    // V22.9.178(Codex 재검토 P1-1): 열린 줄에서도 읽는다 — 그 확인의 이름(data.words), 다른 단계의 줄이면 그 단계가 옮겨 둔 이름(맨 위 칸 words). 이 요청이 줄을 새로 쓰면
+    // 그 이름을 함께 옮긴다(아래 kakaoFlowWordsCarryV229178). 열린 확인은 늦은 답이 결과를 볼 말을 고를 수 있게 따로 적어 둔다.
+    if (env?.__AB_KAKAO_REQUEST) {
+      const bulk = KAKAO_BULK_FLOWS_V229178.has(String(safeObject(obj).flow || ""));
+      env.__AB_KAKAO_REQUEST.closedWordsV229173 = (bulk ? safeObject(safeObject(obj).data).words : undefined) || safeObject(obj).words;
+      env.__AB_KAKAO_REQUEST.bulkAskV229178 = valid && bulk ? { flow: valid.flow, month: String(valid.data.month || ""), range: typeof valid.data.range === "string" ? valid.data.range : "" } : null;
+    }
     if (!valid) {
       // V22.9.16: 지운 상태는 "{}" 로 남는다. 그것을 다시 "유효하지 않다"고 보고 매 발화마다
       // 또 지우고 있었다 — 한 번이라도 흐름을 탄 사용자는 이후 모든 메시지에 쓰기 한 번씩이
       // 붙었다. 흐름 이름이 남아 있는(만료·손상된) 상태만 지운다. 빈 상태는 그대로 둔다.
       if (String(safeObject(obj).flow || "").trim()) await clearKakaoFlowState(env, userId, payload);
-      // V22.9.173: 닫힌(또는 시간이 지난) ‘한꺼번에 바꾸기’ 확인이 쓴 단추 이름 — 이 요청이 새로 물으면 그 이름을 피한다(settle-commands-v229173.js).
-      if (env?.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.closedWordsV229173 = safeObject(obj).words || safeObject(safeObject(obj).data).words;
       return null;
     }
     // V22.9.159(Codex 처음 검토 #9): 읽은 그대로의 저장 값을 숨은 칸으로 붙인다 — 저장한 뒤 흐름을 닫을 때 ‘그사이 바뀌지 않았을 때만’ 닫는 데 쓴다
@@ -395,6 +411,7 @@ async function saveKakaoFlowState(env, userId = "", payload = {}, state = {}) {
   const flow = String(state?.flow || "").trim();
   const step = String(state?.step || "").trim();
   if (!KAKAO_FLOW_STEPS_V2254[flow]?.includes(step)) throw new Error(`invalid_kakao_flow_state:${flow}:${step}`);
+  const words = KAKAO_BULK_FLOWS_V229178.has(flow) ? null : kakaoFlowWordsCarryV229178(env);
   const value = {
     flow,
     step,
@@ -402,6 +419,7 @@ async function saveKakaoFlowState(env, userId = "", payload = {}, state = {}) {
     attempts: Math.max(0, Math.min(5, Number(state?.attempts || 0))),
     state_version: "v2254",
     expires_at: Date.now() + 30 * 60 * 1000,
+    ...(words ? { words } : {}),
   };
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
@@ -415,18 +433,19 @@ async function clearKakaoFlowState(env, userId = "", payload = {}) {
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ key: kakaoFlowStateKey(userId, payload), value: "{}" }),
+    body: JSON.stringify({ key: kakaoFlowStateKey(userId, payload), value: kakaoFlowClearedValueV229178(env) }),
   });
 }
 
 // V22.9.159(Codex 처음 검토 #9): 읽었던 흐름 상태(getKakaoFlowState 가 붙인 저장 값)가 그대로일 때만 닫는다 — 저장소의 값이 같을 때만 바꾸는 한 번의 쓰기.
 // 그사이 다른 요청이 새 흐름(‘이름설정’ 등)을 열었으면 그 흐름을 지우지 않는다. 읽은 값을 모르면 닫지 않는다. 닫았으면 true.
 // V22.9.173: left 는 닫은 줄에 남길 값이다(흐름 이름이 없으면 닫힌 줄로 읽는다 — 기본은 예전 그대로 "{}").
-async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, left = "{}") {
+// V22.9.178: 기본값은 이 요청이 읽은 줄의 단추 이름을 남긴 줄이다(없으면 "{}" — kakaoFlowClearedValueV229178).
+async function clearKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = {}, state = null, left = undefined) {
   const raw = state && typeof state.rawV229159 === "string" ? state.rawV229159 : "";
   if (!raw) return false;
   const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
-  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: left }) });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: left === undefined ? kakaoFlowClearedValueV229178(env) : left }) });
   return Array.isArray(rows) && rows.length > 0;
 }
 
@@ -438,7 +457,8 @@ async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = 
   const flow = String(next?.flow || "").trim();
   const step = String(next?.step || "").trim();
   if (!KAKAO_FLOW_STEPS_V2254[flow]?.includes(step)) throw new Error(`invalid_kakao_flow_state:${flow}:${step}`);
-  const value = { flow, step, data: safeObject(next?.data), attempts: Math.max(0, Math.min(5, Number(next?.attempts || 0))), state_version: "v2254", expires_at: Date.now() + 30 * 60 * 1000 };
+  const words = KAKAO_BULK_FLOWS_V229178.has(flow) ? null : kakaoFlowWordsCarryV229178(env);
+  const value = { flow, step, data: safeObject(next?.data), attempts: Math.max(0, Math.min(5, Number(next?.attempts || 0))), state_version: "v2254", expires_at: Date.now() + 30 * 60 * 1000, ...(words ? { words } : {}) };
   const params = new URLSearchParams({ key: `eq.${kakaoFlowStateKey(userId, payload)}`, value: `eq.${raw}` });
   const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(value) }) });
   return Array.isArray(rows) && rows.length > 0;

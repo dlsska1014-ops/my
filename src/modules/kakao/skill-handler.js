@@ -378,7 +378,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
   // V22.9.168 검토 R2-12(a)(Codex 재검토): 길이 결정이 본인 확인 명령보다 먼저다(라우터와 같은 차례 — 1,500자를 넘는 ‘본인 … 확인 123456’ 의 늦은 답도 길이 안내).
   const deferredReplyV229153 = roomReauthCommandV229154 && !tooLongV229168 ? kakaoText(roomReauthGuardTextV229154("deferred"))
-    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));
+    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168, rangeOn: kakaoRangeSettleOnV229178(env), ask: env.__AB_KAKAO_REQUEST?.bulkAskV229178 || null }));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);

@@ -116,8 +116,9 @@ const KAKAO_SETTLEMENT_THIS_WORD_V229164 = /이번\s?달|이달|금월/g;
 // V22.9.164 Codex 재검토 K-R7: 앞에서 말한 때를 가리키는 말(‘그달’·‘그 달’·‘그때’·‘그 때’·‘그날’·‘그해’·‘그 주’ — 조사 ‘에·의·도·은·는·까지·부터’ 까지)도 달을 정하지 못하는
 // 말이다 — ‘그달 정산’ 이 이번 달 정산으로 답했다. ‘그 정산’·‘그거 정산’ 은 때 말이 아니라 예전처럼 이번 달이다.
 // V22.9.178: 날짜 꼴 수는 한 자리 달도 본다(‘7/4’·‘7.4’) — ‘제주 여행 정산 7/4~7/7’ 이 이번 달 정산으로 답했다(‘12/20’ 꼴만 안내였다). 기간 정산 말(글 전체가 그 꼴)은
-// settle-commands-v229173.js 가 먼저 받는다. 읽는 일을 넓히지 않는다 — 이 꼴은 되묻기로 보낼 뿐이다. Codex 처음 검토 P2-6: 한 자리 달은 빗금·점 꼴만 보고, 뒤에 ‘씩·조·배·등분’ 이
-// 붙은 수(‘정산 1/3씩’·‘1-2조’)는 나누는 말이라 날짜로 보지 않는다(두 자리 꼴은 예전 그대로).
+// settle-commands-v229173.js 가 먼저 받는다. 읽는 일을 넓히지 않는다 — 이 꼴은 되묻기로 보낼 뿐이다. Codex 처음 검토 P2-6: 뒤에 ‘씩·조·배·등분’ 이 붙은 수(‘정산 1/3씩’·‘1-2조’)는
+// 나누는 말이라 날짜로 보지 않는다(두 자리 꼴은 예전 그대로). Codex 재검토 P2-8·P2-9: 한 자리 달도 하이픈 꼴(‘정산 6-4~6-7’)을 보고, 단위는 뒤 글자까지 본다 — ‘조회’·‘배달’ 의
+// 첫 글자는 단위가 아니다(‘정산 6/4 조회’ 는 안내). 수량 단위(인분·명·원·%)와 나누는 말(‘1/3으로 나눠’)이 붙은 수도 날짜로 보지 않는다(‘정산 2/3만’ 은 날짜일 수 있어 안내 그대로).
 const KAKAO_SETTLEMENT_TIME_WORD_V229164 = new RegExp([
   String.raw`(?<![가-힣])그\s?(?:달|때|날|해|주)(?:에|의|도|은|는|까지|부터)?(?![가-힣])`,
   String.raw`(?:지난|저번|지지난|저저번|다음|담|이번|요번|오는|돌아오는)\s?(?:주|달|해|년|분기|번)`,
@@ -130,7 +131,7 @@ const KAKAO_SETTLEMENT_TIME_WORD_V229164 = new RegExp([
   String.raw`[일이삼사오육칠팔구십]{1,3}\s?(?:개월|년)`,
   String.raw`달\s?(?:전|후|째|치|간|동안)|개월|분기|반기|반년|년간|연간|월간|주간`,
   String.raw`\d{2,4}\s?[.\-/]\s?\d{1,2}`,
-  String.raw`(?<!\d)[1-9]\s?[./]\s?\d{1,2}(?!\d)(?!\s?(?:씩|조|배|등분))`,
+  String.raw`(?<!\d)[1-9]\s?[./\-]\s?\d{1,2}(?!\d)(?!\s?(?:씩|등분|(?:%|(?:만|천)?\s?원|인분?|명|조|배)(?:으로|로|씩|별|은|는|이|가|을|를|에|만|도)?(?![가-힣])|(?:으로|로)\s?나[누눠뉘]))`,
 ].join("|"));
 function parseKakaoSettlementMonthV229164(text = "") {
   const t = normalizeText(text).replace(/\s*[?？!.~]+$/, "");
@@ -169,6 +170,8 @@ const KAKAO_RANGE_PART_V229178 = String.raw`[\d\s./~～월일]+?`;
 const KAKAO_RANGE_SETTLE_V229178 = new RegExp(String.raw`^(?:정산\s?(${KAKAO_RANGE_PART_V229178})|(${KAKAO_RANGE_PART_V229178})\s?정산)$`);
 const KAKAO_RANGE_DONE_V229178 = new RegExp(String.raw`^(${KAKAO_RANGE_PART_V229178})\s?정산\s?완료$`);
 const KAKAO_RANGE_UNDO_V229178 = new RegExp(String.raw`^(${KAKAO_RANGE_PART_V229178})\s?(?:정산\s?(?:완료\s?)?)?되돌리기$`);
+// Codex 재검토 P1-4: 꼴이 틀려도(‘7/8~7.9’·‘7/4~’·‘7-4~7-7’) 날짜와 물결표를 적은 완료·되돌리기 말 — 그 명령으로 받아 앞 확인을 닫고 꼴을 알린다(표시·되돌리기는 하지 않는다).
+const KAKAO_RANGE_LOOSE_V229178 = new RegExp(String.raw`^([\d\s./\-~～월일]+?)\s?(?:정산\s?완료|((?:정산\s?(?:완료\s?)?)?되돌리기))$`);
 const KAKAO_RANGE_SLASH_V229178 = /^(\d{1,2})\s?([./])\s?(\d{1,2})\s?[~～]\s?(?:(\d{1,2})\s?\2\s?)?(\d{1,2})$/;
 const KAKAO_RANGE_KOREAN_V229178 = /^(\d{1,2})\s?월\s?(\d{1,2})\s?일\s?[~～]\s?(?:(\d{1,2})\s?월\s?)?(\d{1,2})\s?일$/;
 const KAKAO_RANGE_EMOJIS_V229178 = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]+/gu;
@@ -220,7 +223,8 @@ function kakaoRangeFromKeyV229178(key = "") {
   return base ? kakaoRangeBuildV229178(base.start, base.end) : null;
 }
 
-// 꼴이 아니면 null. 꼴이면 { kind: settle|done|undo, asked, text(기간 글), … } — 정산할 수 있는 기간이면 kakaoRangeBuildV229178 의 값, 아니면 error(invalid_date·reversed·too_long·future).
+// 꼴이 아니면 null. 꼴이면 { kind: settle|done|undo, asked, text(기간 글), md(적은 달·날 숫자 ‘7/8~7/10’), … } — 정산할 수 있는 기간이면 kakaoRangeBuildV229178 의 값, 아니면
+// error(invalid_date·reversed·too_long·future, 꼴이 틀린 완료·되돌리기 말은 invalid_shape — 그때는 md 가 없다).
 // Codex 처음 검토 P1-7: 달력에 없는 날(평년의 2/29)은 한 건 기록의 날짜 읽기처럼 올해 날짜로 보아 invalid_date 다(작년이 윤년이어도 작년으로 읽지 않는다).
 function parseKakaoSettleRangeV229178(text = "", today = "") {
   const t = kakaoRangeTextV229178(text);
@@ -231,9 +235,13 @@ function parseKakaoSettleRangeV229178(text = "", today = "") {
   const part = String((done ? done[1] : undo ? undo[1] : settle ? settle[1] ?? settle[2] : "") || "").trim();
   const slash = part.match(KAKAO_RANGE_SLASH_V229178);
   const korean = slash ? null : part.match(KAKAO_RANGE_KOREAN_V229178);
-  if (!slash && !korean) return null;
+  if (!slash && !korean) {
+    // 보기만 하는 정산 말은 예전처럼 달 안내다(null).
+    const loose = settle ? null : t.match(KAKAO_RANGE_LOOSE_V229178);
+    return loose && /\d/.test(loose[1]) ? { kind: loose[2] ? "undo" : "done", asked: /[?？]/.test(String(text)), text: loose[1].trim(), error: "invalid_shape" } : null;
+  }
   const [sm, sd, em, ed] = slash ? [slash[1], slash[3], slash[4] || slash[1], slash[5]].map(Number) : [korean[1], korean[2], korean[3] || korean[1], korean[4]].map(Number);
-  const base = { kind: done ? "done" : undo ? "undo" : "settle", asked: /[?？]/.test(String(text)), text: part };
+  const base = { kind: done ? "done" : undo ? "undo" : "settle", asked: /[?？]/.test(String(text)), text: part, md: `${sm}/${sd}~${em}/${ed}` };
   const day = today || kakaoRangeTodayV229178();
   const [ty, tm, td] = day.split("-").map(Number);
   if (!kakaoRangeRealV229178(ty, sm, sd)) return { ...base, error: "invalid_date" };
@@ -247,6 +255,12 @@ function parseKakaoSettleRangeV229178(text = "", today = "") {
   if (start > day) return { ...base, start, end, label: range.label, error: "future" };
   return { ...base, ...range };
 }
+
+// 기간의 달·날 숫자(‘7/8~7/10’ — 해 없이). 되돌리는 말을 마지막 일과 견줄 때 쓴다(Codex 재검토 P2-7: 오늘 다시 읽으면 해가 달라지는 날에도 같은 기간이다).
+const kakaoRangeMdV229178 = (range = {}) => {
+  const [, sm, sd] = String(range.start || "").split("-").map(Number), [, em, ed] = String(range.end || "").split("-").map(Number);
+  return sm && sd && em && ed ? `${sm}/${sd}~${em}/${ed}` : "";
+};
 
 // 기간 정산이 켜져 있는가. 운영 변수 KAKAO_RANGE_SETTLE_DISABLED=1 이면 기간 말에 예전처럼 달 안내만 보낸다(바인딩 33 → 34, 사용자 지목 → Aside).
 function kakaoRangeSettleOnV229178(env) {
@@ -286,6 +300,7 @@ function kakaoRangeGuideTextV229178(range = {}) {
     return ["기간은 두 달 안에서 31일까지 볼 수 있어요.", example, `달 전체는 ‘${month === 1 ? 12 : month - 1}월 정산’처럼 보내 주세요.`].join("\n");
   }
   if (range.error === "reversed") return ["끝 날이 시작 날보다 앞이라 정산하지 않았어요.", example].join("\n");
+  if (range.error === "invalid_shape") return [`‘${range.text}’에서 기간을 읽지 못해 아무것도 바꾸지 않았어요.`, example].join("\n");
   return [`‘${range.text}’에는 달력에 없는 날짜가 있어 정산하지 않았어요.`, example].join("\n");
 }
 // 답 글의 달 이름: 이번 달이면 ‘이번 달’, 올해의 다른 달이면 ‘N월’, 다른 해면 ‘YYYY년 N월’.
@@ -623,11 +638,11 @@ export {
   isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
   isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
   isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoBulkUndoWordV229173,
-  kakaoRangeFromKeyV229178, kakaoRangeGuideTextV229178, kakaoRangeSettleOnV229178,
-  kakaoRangeTextV229178, kakaoRangeUndoWordV229178, kakaoSettlementMonthGuideTextV229164,
-  kakaoSettlementMonthLabelV229164, kakaoSettlementParts, parseGroupBindCommand, parseJoinCode,
-  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand, parseKakaoSettleRangeV229178,
-  parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
+  kakaoRangeFromKeyV229178, kakaoRangeGuideTextV229178, kakaoRangeMdV229178,
+  kakaoRangeSettleOnV229178, kakaoRangeTextV229178, kakaoRangeUndoWordV229178,
+  kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164, kakaoSettlementParts,
+  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
+  parseKakaoSettleRangeV229178, parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,
   readKakaoSettlementRangeV229178,
 };
 // @build:exports-end
