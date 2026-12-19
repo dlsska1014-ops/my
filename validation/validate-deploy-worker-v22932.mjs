@@ -25,7 +25,7 @@ import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../tools/build-worker.mjs";
-import { HEALTH_CONSECUTIVE, HEALTH_DELAY_MS, HEALTH_MAX_ATTEMPTS, READY_CACHE_WAIT_MS, READY_CONSECUTIVE, READY_MAX_ATTEMPTS, ROLLBACK_FLOORS, ROLLBACK_FLOOR_OVERRIDE, canonical, compareVersionResources, defaultDeps, deployedScriptSha256, describeNamedDelta, liveVersionOf, namedHandlerDelta, namedHandlersOfModule, parseArgs, rollbackFloorProblem, runDeploy } from "../tools/deploy-worker-version.mjs";
+import { HEALTH_CONSECUTIVE, HEALTH_DELAY_MS, HEALTH_MAX_ATTEMPTS, READ_BACK_DELAYS_MS, READY_CACHE_WAIT_MS, READY_CONSECUTIVE, READY_MAX_ATTEMPTS, ROLLBACK_FLOORS, ROLLBACK_FLOOR_OVERRIDE, canonical, compareVersionResources, defaultDeps, deployedScriptSha256, describeNamedDelta, liveVersionOf, namedHandlerDelta, namedHandlersOfModule, parseArgs, readBackVersion, rollbackFloorProblem, runDeploy } from "../tools/deploy-worker-version.mjs";
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -63,6 +63,10 @@ function fakeCloudflare(options = {}) {
   const contents = new Map();
   const calls = [];
   let counter = 0;
+  // 2026-12-19: readBackMisses = 새로 저장한 버전마다 처음 몇 번의 GET /versions/<id> 를 404(100146)로 돌려준다(실제 2026-11-22·12-18 의 저장 직후 읽기),
+  // readBackError = 새로 저장한 버전의 GET 을 그 HTTP 상태로 늘 거부한다. 시험 중에 options 를 바꾸면 다음 요청부터 그 값이다.
+  const uploadedIds = new Set();
+  const misses = new Map();
   let healthCalls = 0;
   let readyCalls = 0;
   // V22.9.118 O-4: 되돌리기 하한(서울 DB 전환 #333, 2026-11-05) 뒤의 번호·시각으로 둔다(예전 40·2026-10-07 은 하한보다 앞이라 되돌리기 장면이 거절된다).
@@ -142,7 +146,13 @@ function fakeCloudflare(options = {}) {
       return success({ items: [...versions.values()].reverse().map(({ id, number, metadata }) => structuredClone({ id, number, metadata })) });
     }
     if (request.method === "GET" && call.path.startsWith("/versions/")) {
-      const version = versions.get(call.path.slice("/versions/".length));
+      const id = call.path.slice("/versions/".length);
+      if (uploadedIds.has(id) && options.readBackError) return failure(options.readBackError, 10013, "fake: temporary error");
+      if (uploadedIds.has(id) && (misses.get(id) ?? 0) < (options.readBackMisses ?? 0)) {
+        misses.set(id, (misses.get(id) ?? 0) + 1);
+        return failure(404, 100146, "The requested Worker version could not be found");
+      }
+      const version = versions.get(id);
       return version ? success(structuredClone(version)) : failure(404, 10007, "version not found");
     }
     if (request.method === "POST" && call.path === "/versions") {
@@ -181,6 +191,7 @@ function fakeCloudflare(options = {}) {
       };
       options.mutateUploaded?.(created);
       versions.set(id, created);
+      uploadedIds.add(id);
       contents.set(id, call.upload.file.bytes);
       return success(structuredClone(created));
     }
@@ -200,7 +211,7 @@ function fakeCloudflare(options = {}) {
     }
     return failure(404, 10000, `fake: no route ${request.method} ${call.path}`);
   }
-  return { fetch, calls, versions, deployments };
+  return { fetch, calls, versions, deployments, options };
 }
 
 function harness({ fake = null, env = { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, trackedChanges = [], buildText = null, overrides = {}, publicExit = 0, files = new Map(), localNamed = [] } = {}) {
@@ -342,6 +353,100 @@ const first = await upload();
   eq(await runDeploy(["--dry-run", "--state", statePath], h.deps), 0, "dry-run 이 저장된 스냅숏으로 실제 metadata 를 보여 준다");
   eq(h.network.length, 0, "--state dry-run 도 네트워크를 쓰지 않는다");
   ok(LIVE_BINDINGS.every((b) => h.output().includes(`"name": "${b.name}"`)) && h.output().includes(`"version_id": "latest"`) && !h.output().includes(`"version_id": "${LIVE_ID}"`), "dry-run metadata 가 모든 바인딩을 inherit latest 로 적는다");
+}
+
+// ---------------------------------------------------------------------------
+// 3-1. 저장 직후 읽기가 404 일 때 (2026-12-19 — V22.9.138·V22.9.177 업로드가 이 자리에서 멈춤)
+//      실제로는 POST /versions 가 새 id 를 돌려준 바로 뒤 GET /versions/<id> 가 404(100146)였고 몇 분 뒤에는 읽혔다.
+//      도구는 읽기 전에 ‘대조 전’ 기록을 쓰고, 404 일 때만 READ_BACK_DELAYS_MS 간격(모두 5분)으로 다시 읽는다.
+//      끝내 못 읽으면 ‘대조 못 함’ 기록을 남기고 멈춘다 — 그 버전은 승격하지 않고, 같은 업로드를 다시 돌리면 새 버전을 올려 대조한다.
+// ---------------------------------------------------------------------------
+eq(READ_BACK_DELAYS_MS.reduce((sum, ms) => sum + ms, 0), 300000, "저장 직후 읽기를 다시 하는 시간은 모두 5분이다");
+ok(Object.isFrozen(READ_BACK_DELAYS_MS) && READ_BACK_DELAYS_MS.every((ms, i) => ms > 0 && (i === 0 || ms >= READ_BACK_DELAYS_MS[i - 1])), "다시 읽는 간격은 고정돼 있고 점점 길어진다");
+eq(canonical(recordOf(first.h, `upload-${first.newId}`).data.read_back), canonical({ ok: true, attempts: 1, waited_ms: 0 }), "평소 업로드 기록에는 한 번에 읽었다고 남는다");
+eq(first.h.sleeps.length, 0, "평소 업로드는 기다리지 않는다");
+{
+  const h = harness();
+  eq(await runDeploy(["--dry-run"], h.deps), 0, "dry-run 은 그대로 네트워크 없이 끝난다");
+  ok(/404 면 5분 동안 다시 읽고/.test(h.output()), "dry-run 계획에 저장 직후 읽기를 다시 하는 규칙이 보인다");
+}
+{
+  // 함수 자체: 정한 간격만 쓰고, 404 가 아닌 것(Error 가 아닌 값 포함)은 바로 넘긴다
+  const waits = [];
+  let calls = 0;
+  const read = await readBackVersion({ getVersion: async () => { calls += 1; if (calls < 3) throw Object.assign(new Error("HTTP 404"), { status: 404 }); return { id: "v" }; }, versionId: "v", sleep: async (ms) => { waits.push(ms); }, log: () => {}, delays: [7, 9] });
+  ok(read.version.id === "v" && read.attempts === 3 && read.waited_ms === 16 && canonical(waits) === canonical([7, 9]), "readBackVersion 은 넘겨받은 간격으로만 다시 읽는다");
+  let thrown = null;
+  try { await readBackVersion({ getVersion: async () => { throw "not-an-error"; }, versionId: "v", sleep: async () => { thrown = "slept"; }, log: () => {} }); } catch (error) { thrown = error; }
+  ok(thrown instanceof Error && thrown.message === "not-an-error" && thrown.readBack?.attempts === 1 && thrown.readBack.waited_ms === 0, "Error 가 아닌 값을 던져도 기다리지 않고 Error 로 넘긴다");
+}
+{
+  // (a) 두 번 404 뒤 읽힘 → 평소처럼 대조·기록, 승격도 된다
+  const { fake, h, code, newId } = await upload({ readBackMisses: 2 });
+  eq(code, 0, "저장 직후 읽기가 두 번 404 여도 세 번째에 읽히면 업로드와 대조가 통과한다");
+  eq(fake.calls.map((c) => `${c.method} ${c.path}`).join(" | "), `GET /deployments | GET /versions/${LIVE_ID} | GET /versions | POST /versions | GET /versions/${newId} | GET /versions/${newId} | GET /versions/${newId}`, "저장된 버전만 다시 읽고 저장·배포 요청은 되풀이하지 않는다");
+  eq(canonical(h.sleeps), canonical(READ_BACK_DELAYS_MS.slice(0, 2)), "404 마다 정한 간격만큼 기다린다");
+  const record = recordOf(h, `upload-${newId}`);
+  ok(record && record.data.differences.length === 0 && record.data.read_back?.ok === true && record.data.read_back.attempts === 3 && record.data.read_back.waited_ms === READ_BACK_DELAYS_MS[0] + READ_BACK_DELAYS_MS[1], "기록은 대조 결과로 덮어써지고 몇 번 읽었는지 남는다");
+  eq(record.data.uploaded.startup_time_ms, 41, "저장 응답에만 오는 시작 시간이 기록에 남는다");
+  ok(/아직 읽지 못했습니다\(HTTP 404/.test(h.output()) && /3번째에 읽었습니다/.test(h.output()) && h.output().includes(`--promote ${newId}`), "기다리는 까닭과 읽은 때, 승격 명령을 알린다");
+  eq(await runDeploy(["--promote", newId], h.deps), 0, "다시 읽어 대조를 통과한 버전은 평소처럼 승격한다");
+}
+{
+  // (b) 5분 동안 계속 404 → ‘대조 못 함’ 기록, 승격 거부, 같은 업로드를 다시 돌리면 새 버전
+  const { fake, h, code, newId } = await upload({ readBackMisses: 99 });
+  eq(code, 1, "5분 동안 읽지 못하면 멈춘다(종료 코드 1)");
+  eq(fake.calls.filter((c) => c.method === "GET" && c.path === `/versions/${newId}`).length, READ_BACK_DELAYS_MS.length + 1, "처음 읽기와 정한 횟수만큼만 다시 읽는다");
+  eq(canonical(h.sleeps), canonical([...READ_BACK_DELAYS_MS]), "정한 간격을 모두 기다린 뒤에 멈춘다");
+  eq(posts(fake, "/versions"), 1, "멈출 때까지 다시 올리지 않는다");
+  eq(posts(fake, "/deployments"), 0, "읽지 못한 버전은 배포하지 않는다");
+  const record = recordOf(h, `upload-${newId}`);
+  ok(record && record.data.read_back?.ok === false && !record.data.read_back.pending && record.data.read_back.attempts === READ_BACK_DELAYS_MS.length + 1 && record.data.read_back.waited_ms === 300000, "기록에 다시 읽지 못했다는 것과 횟수·기다린 시간이 남는다");
+  ok(record.data.differences.length === 1 && /다시 읽지 못했습니다/.test(record.data.differences[0]) && /100146/.test(record.data.differences[0]), "기록의 차이 칸에 읽지 못한 까닭(100146)이 남는다");
+  ok(record.data.uploaded.version_id === newId && record.data.uploaded.startup_time_ms === 41 && record.data.uploaded.number === 350, "기록에 저장 응답의 번호·시작 시간이 남는다");
+  ok(/승격하지 마세요/.test(h.output()) && /다시 돌리면 새 버전을 올려 대조합니다/.test(h.output()) && !h.output().includes(`--promote ${newId}`), "승격 명령 대신 승격하지 말고 다시 올리라고 알린다");
+  eq(await runDeploy(["--promote", newId], h.deps), 1, "읽지 못한 버전은 --promote 가 거부한다");
+  ok(/다시 읽지 못해 현재 버전과 대조하지 못한 기록입니다/.test(h.output()), "승격 거부의 까닭을 알린다");
+  eq(posts(fake, "/deployments"), 0, "승격 시도에도 배포하지 않는다");
+  fake.options.readBackMisses = 0;
+  eq(await runDeploy([], h.deps), 0, "읽기가 풀린 뒤 같은 업로드를 다시 돌리면 통과한다");
+  eq(posts(fake, "/versions"), 2, "다시 돌리면 새 버전을 올린다");
+  const secondId = [...fake.versions.keys()].at(-1);
+  const second = recordOf(h, `upload-${secondId}`);
+  ok(secondId !== newId && second.data.inherit.latest_version_id === newId && second.data.inherit.basis === "recorded-upload" && second.data.differences.length === 0 && second.data.read_back.ok === true, "새 버전은 읽지 못한 버전의 기록을 근거로 이어받고 현재 버전과 대조를 통과한다");
+  eq(await runDeploy(["--promote", secondId], h.deps), 0, "새 버전은 평소처럼 승격한다");
+}
+{
+  // (c) 404 가 아닌 오류는 다시 읽지 않는다
+  const { fake, h, code, newId } = await upload({ readBackError: 500 });
+  eq(code, 1, "저장 직후 읽기가 404 가 아닌 오류면 멈춘다");
+  eq(fake.calls.filter((c) => c.method === "GET" && c.path === `/versions/${newId}`).length, 1, "404 가 아닌 오류는 다시 읽지 않는다");
+  eq(h.sleeps.length, 0, "그때는 기다리지 않는다");
+  const record = recordOf(h, `upload-${newId}`);
+  ok(record && record.data.read_back?.ok === false && record.data.read_back.attempts === 1 && /HTTP 500/.test(record.data.differences[0]), "기록에 그 오류가 남는다");
+  eq(await runDeploy(["--promote", newId], h.deps), 1, "그 버전도 --promote 가 거부한다");
+}
+{
+  // (d) 다시 읽기를 기다리는 동안의 기록 — 그때 창이 닫혀도 그 버전은 승격되지 않고, 같은 업로드로 다시 올릴 수 있다
+  const fake = fakeCloudflare({ readBackMisses: 1 });
+  const h = harness({ fake });
+  const seen = [];
+  h.deps.sleep = async (ms) => { h.sleeps.push(ms); seen.push(structuredClone(recordOf(h, "upload-")?.data ?? null)); };
+  eq(await runDeploy([], h.deps), 0, "한 번 404 뒤 읽히는 업로드");
+  const newId = [...fake.versions.keys()].at(-1);
+  const pending = seen[0];
+  ok(seen.length === 1 && pending?.uploaded?.version_id === newId && pending.read_back?.ok === false && pending.read_back.pending === true && pending.differences.length === 1 && /대조 전/.test(pending.differences[0]), "기다리는 동안에는 ‘대조 전’ 기록이 이미 있다");
+  ok(pending.uploaded.startup_time_ms === 41 && pending.live.version_id === LIVE_ID && pending.sha256 === SOURCE_SHA && pending.commit === HEAD, "‘대조 전’ 기록에도 저장 응답의 값과 현재 배포·소스·커밋이 있다");
+  const closed = harness({ fake });
+  const recordPath = recordOf(h, `upload-${newId}`).path;
+  closed.files.set(recordPath, `${JSON.stringify(pending, null, 2)}\n`);
+  eq(await runDeploy(["--promote", newId], closed.deps), 1, "‘대조 전’ 기록만 남은 버전은 --promote 가 거부한다");
+  ok(/다시 읽기 전에 멈춘 기록입니다/.test(closed.output()), "그 까닭을 알린다");
+  eq(await runDeploy([], closed.deps), 0, "‘대조 전’ 기록이 남은 뒤에도 같은 업로드를 다시 돌릴 수 있다");
+  const againId = [...fake.versions.keys()].at(-1);
+  const again = recordOf(closed, `upload-${againId}`);
+  ok(againId !== newId && again.data.inherit.basis === "recorded-upload" && again.data.inherit.latest_version_id === newId && again.data.differences.length === 0, "다시 돌린 업로드는 새 버전을 올려 대조를 통과한다");
+  eq(posts(fake, "/deployments"), 0, "이 모든 동안 배포는 하지 않았다");
 }
 
 // ---------------------------------------------------------------------------

@@ -39,6 +39,12 @@
 //   --rollback compares bindings, script_runtime and handlers the same way but not named_handlers:
 //   its target is other code, so after such a release the previous version's list differs by
 //   design. That difference is printed and recorded, never a reason to refuse the rollback.
+// - The read-back GET right after the save can return HTTP 404 for a while (100146, version not found:
+//   2026-11-22 and 2026-12-18, readable again minutes later). The upload writes its record before
+//   reading (marked as not yet compared, so --promote refuses it), retries only a 404 at
+//   READ_BACK_DELAYS_MS (5 minutes in all), then overwrites the record with the comparison. If the
+//   version still cannot be read, the record says so and the run stops: that version is never
+//   promoted, and running the same upload again uploads a new version, which is compared as usual.
 // - --promote needs the record written by the upload run for that version id, with the same
 //   SHA-256 as the current src/index.js, the same commit and an unchanged server etag. No API
 //   returns the source of a stored version, so the bytes are proven again after promotion.
@@ -180,11 +186,12 @@ export function createCloudflareClient({ fetch, token, accountId, script }) {
     if (body !== undefined) init.body = body;
     const response = await fetch(`${base}${path}`, init);
     if (raw) return response;
+    // 2026-12-19: 오류에 HTTP 상태를 붙인다(status). 저장 직후 읽기는 404 일 때만 다시 읽는다(readBackVersion).
     let envelope;
-    try { envelope = await response.json(); } catch { throw new Error(`${method} ${path}: HTTP ${response.status}, JSON 이 아닌 응답`); }
+    try { envelope = await response.json(); } catch { throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status}, JSON 이 아닌 응답`), { status: response.status }); }
     if (!response.ok || !envelope || envelope.success !== true) {
       const errors = (envelope?.errors || []).map((e) => `${e.code}: ${e.message}`).join("; ") || "오류 내용 없음";
-      throw new Error(`${method} ${path}: HTTP ${response.status} — ${errors}`);
+      throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status} — ${errors}`), { status: response.status });
     }
     return envelope.result;
   }
@@ -226,6 +233,29 @@ export function inheritSourceCheck({ liveVersionId, latestVersionId, record }) {
 }
 
 // Key-sorted JSON, so two objects with the same content compare equal regardless of key order.
+// 2026-12-19 (V22.9.177 업로드 뒤): 저장(POST /versions)이 새 버전 id 를 돌려준 바로 뒤의 GET /versions/<id> 가
+// HTTP 404(100146 — 버전을 찾지 못함)로 돌아온 일이 두 번 있었다(2026-11-22 V22.9.138, 2026-12-18 V22.9.177). 두 번 모두
+// 몇 분 뒤에는 같은 GET 이 읽혔다(Cloudflare 쪽 반영이 늦음). 그래서 404 일 때만 아래 간격으로 다시 읽는다(모두 5분).
+// 다른 오류는 다시 읽지 않는다.
+export const READ_BACK_DELAYS_MS = Object.freeze([5000, 10000, 15000, 30000, 60000, 60000, 60000, 60000]);
+
+export async function readBackVersion({ getVersion, versionId, sleep, log, delays = READ_BACK_DELAYS_MS }) {
+  let waited = 0;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return { version: await getVersion(versionId), attempts: attempt, waited_ms: waited };
+    } catch (error) {
+      if (error?.status !== 404 || attempt > delays.length) {
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { readBack: { attempts: attempt, waited_ms: waited } });
+      }
+      const ms = delays[attempt - 1];
+      log(`저장한 버전 ${versionId} 을 아직 읽지 못했습니다(HTTP 404 — Cloudflare 쪽 반영이 늦을 때 생깁니다). ${ms / 1000}초 뒤 다시 읽습니다(${attempt}/${delays.length}) — 이 창을 닫지 말고 기다려 주세요.`);
+      await sleep(ms);
+      waited += ms;
+    }
+  }
+}
+
 export function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object") {
@@ -594,7 +624,7 @@ async function runDryRun(options, deps) {
     `GET  ${base}/versions/<live-version-id>  — 바인딩·script_runtime·handlers`,
     `GET  ${base}/versions  — 최신 버전이 현재 배포 버전(또는 이 스크립트가 그 버전에서 올린 버전)인지. inherit latest 의 출처이므로 아니면 업로드 금지`,
     `POST ${base}/versions?bindings_inherit=strict  — multipart: metadata(application/json) + ${MAIN_MODULE}(application/javascript+module, ${local.bytes} bytes)`,
-    `GET  ${base}/versions/<new-version-id>  — 저장된 버전 깊은 비교, 다르면 승격 금지 (named export 목록만은 로컬 번들의 목록과 같으면 통과)`,
+    `GET  ${base}/versions/<new-version-id>  — 저장된 버전 깊은 비교, 다르면 승격 금지 (named export 목록만은 로컬 번들의 목록과 같으면 통과). 404 면 5분 동안 다시 읽고, 끝내 못 읽으면 ‘대조 못 함’ 기록을 남기고 멈춤`,
     "--promote <id> (승인 후): 기록·HEAD·etag 확인 → 다시 비교 → POST /deployments 100% → GET /deployments → GET /content/v2 해시 → /health → 공개 검사",
   ]) deps.log(`  ${line}`);
   let metadata;
@@ -627,19 +657,46 @@ async function runUpload(options, deps, client) {
   deps.log(`현재 배포 ${live.deploymentId} → 버전 ${live.versionId} (바인딩 ${metadata.bindings.length}개). 최신 버전 ${latestId}${inherit.basis === "live" ? " = 현재 배포 버전" : ` = 이 스크립트가 현재 배포 버전에서 올린 버전(${latestFound?.folder === local.appVersion ? "" : "이전 판 폴더 "}${latestRecordPath})`}. ${local.appVersion} 업로드 — 배포 아님`);
   const created = await client.uploadVersion(buildUploadForm(metadata, local.sourceBytes));
   if (!created?.id || !UUID.test(created.id)) throw new Error("업로드 응답에 버전 ID 가 없습니다");
-  const uploaded = await client.getVersion(created.id);
+  const recordName = `upload-${created.id}.json`;
+  const uploadRecord = ({ uploaded = null, differences, exportChange = null, readBack }) => {
+    const etag = uploaded?.resources?.script?.etag ?? created?.resources?.script?.etag ?? null;
+    return {
+      mode: "upload", at: deps.now().toISOString(), script: options.script, app_version: local.appVersion, commit, sha256: local.sha256, bytes: local.bytes,
+      live: { deployment_id: live.deploymentId, version_id: live.versionId, binding_count: metadata.bindings.length },
+      inherit: { version_id: "latest", latest_version_id: latestId, basis: inherit.basis },
+      uploaded: { version_id: created.id, number: uploaded?.number ?? created?.number ?? null, created_on: uploaded?.metadata?.created_on ?? created?.metadata?.created_on ?? null, etag, etag_equals_sha256: etag === local.sha256, startup_time_ms: created?.startup_time_ms ?? null, named_handlers: namedHandlersOf(uploaded ?? created) },
+      differences, export_change: exportChange, metadata_sent: metadata, read_back: readBack,
+    };
+  };
+  // 2026-12-19: 저장된 버전을 읽기 전에 ‘대조 전’ 기록을 먼저 쓴다. 읽기 도중 창이 닫혀도 기록이 남아
+  // --promote 는 이 버전을 받지 않고(differences 가 비어 있지 않음), 같은 업로드 명령은 이 기록을 근거로 다시 올릴 수 있다
+  // (예전에는 기록이 없어 둘 다 거부돼 바깥 스크립트로 기록을 마쳤다). 대조가 끝나면 같은 이름으로 덮어쓴다.
+  writeRecord(deps, directory, recordName, uploadRecord({ differences: ["저장된 버전을 아직 다시 읽지 않았습니다(대조 전 기록) — 이 기록이 남아 있으면 업로드가 끝나지 않은 것입니다"], readBack: { ok: false, pending: true, attempts: 0, waited_ms: 0 } }));
+  let uploaded;
+  let readBack;
+  try {
+    const read = await readBackVersion({ getVersion: client.getVersion, versionId: created.id, sleep: deps.sleep, log: deps.log });
+    uploaded = read.version;
+    readBack = { ok: true, attempts: read.attempts, waited_ms: read.waited_ms };
+  } catch (error) {
+    const attempts = error?.readBack?.attempts ?? 1;
+    const waited = error?.readBack?.waited_ms ?? 0;
+    const reason = error?.message ?? String(error);
+    const failedPath = writeRecord(deps, directory, recordName, uploadRecord({ differences: [`저장된 버전을 다시 읽지 못했습니다(${attempts}번 읽음, ${waited / 1000}초 기다림): ${reason}`], readBack: { ok: false, attempts, waited_ms: waited, error: reason } }));
+    deps.error([
+      `버전 ${created.id}(번호 ${created?.number ?? "?"}) 은 저장됐지만 다시 읽지 못했습니다 — ${attempts}번 읽음, ${waited / 1000}초 기다림: ${reason}`,
+      "현재 버전과 대조하지 못했으니 이 버전은 승격하지 마세요(--promote 도 이 기록으로는 거부합니다).",
+      `기록: ${failedPath}`,
+      "몇 분 뒤 같은 업로드 명령(node tools/deploy-worker-version.mjs)을 다시 돌리면 새 버전을 올려 대조합니다. 이 버전은 저장만 된 채 남습니다.",
+    ].join("\n"));
+    return 1;
+  }
+  if (readBack.attempts > 1) deps.log(`저장한 버전을 ${readBack.attempts}번째에 읽었습니다(${readBack.waited_ms / 1000}초 기다림).`);
   // V22.9.123: export 목록(named_handlers)이 현재 버전과 다르면 로컬 번들의 목록과 견준다. 같으면 코드가 바꾼 것이라 통과시키고 기록에 남긴다.
   const exportChange = namedHandlerDelta(liveVersion, uploaded);
   const differences = compareVersionResources(liveVersion, uploaded, { localNamedHandlers: exportChange ? await readLocalNamedHandlers(deps) : null });
-  const etag = uploaded?.resources?.script?.etag ?? created?.resources?.script?.etag ?? null;
-  const record = {
-    mode: "upload", at: deps.now().toISOString(), script: options.script, app_version: local.appVersion, commit, sha256: local.sha256, bytes: local.bytes,
-    live: { deployment_id: live.deploymentId, version_id: live.versionId, binding_count: metadata.bindings.length },
-    inherit: { version_id: "latest", latest_version_id: latestId, basis: inherit.basis },
-    uploaded: { version_id: created.id, number: uploaded?.number ?? created?.number ?? null, created_on: uploaded?.metadata?.created_on ?? null, etag, etag_equals_sha256: etag === local.sha256, startup_time_ms: created?.startup_time_ms ?? null, named_handlers: namedHandlersOf(uploaded) },
-    differences, export_change: exportChange, metadata_sent: metadata,
-  };
-  const path = writeRecord(deps, directory, `upload-${created.id}.json`, record);
+  const record = uploadRecord({ uploaded, differences, exportChange, readBack });
+  const path = writeRecord(deps, directory, recordName, record);
   deps.log(`저장된 버전 ${created.id} (번호 ${record.uploaded.number ?? "?"}, 시작 ${record.uploaded.startup_time_ms ?? "?"}ms). 기록: ${path}`);
   if (differences.length) {
     deps.error(`저장된 버전이 현재 버전과 다릅니다 — 승격하지 마세요:\n- ${differences.join("\n- ")}`);
@@ -708,7 +765,8 @@ async function runPromote(options, deps, client) {
   if (record.commit !== commit) mismatch.push(`업로드 커밋 ${record.commit} ≠ 현재 HEAD ${commit}`);
   if (record.app_version !== local.appVersion) mismatch.push(`업로드 판 ${record.app_version} ≠ ${local.appVersion}`);
   if (record.uploaded?.version_id !== options.versionId) mismatch.push("기록의 버전 ID 가 다릅니다");
-  if (!Array.isArray(record.differences) || record.differences.length) mismatch.push("업로드 때 현재 버전과의 대조를 통과하지 못한 기록입니다");
+  if (record.read_back?.ok === false) mismatch.push(record.read_back.pending ? "업로드가 저장된 버전을 다시 읽기 전에 멈춘 기록입니다(대조 전) — 같은 업로드 명령을 다시 돌려 새 버전을 올리세요" : "업로드 때 저장된 버전을 다시 읽지 못해 현재 버전과 대조하지 못한 기록입니다 — 같은 업로드 명령을 다시 돌려 새 버전을 올리세요");
+  else if (!Array.isArray(record.differences) || record.differences.length) mismatch.push("업로드 때 현재 버전과의 대조를 통과하지 못한 기록입니다");
   if (mismatch.length) { deps.error(`업로드 기록과 지금 상태가 다릅니다 — 승격하지 않습니다:\n- ${mismatch.join("\n- ")}`); return 1; }
   const live = liveVersionOf(await client.listDeployments());
   if (live.versionId === options.versionId) { deps.error(`버전 ${options.versionId} 는 이미 100% 배포돼 있습니다`); return 1; }
