@@ -45,6 +45,12 @@
 //   READ_BACK_DELAYS_MS (5 minutes in all), then overwrites the record with the comparison. If the
 //   version still cannot be read, the record says so and the run stops: that version is never
 //   promoted, and running the same upload again uploads a new version, which is compared as usual.
+// - Inherit source race (Codex review, 2026-12-19): if another version is saved between the list
+//   read and the POST, "latest" resolves to that version and its Secrets cannot be compared. After
+//   the read-back the version list must show the new version directly above the version it was
+//   meant to inherit from; --promote checks the same again, and an upload that relies on a
+//   recorded upload requires that recorded version to sit directly above its recorded source.
+//   --rollback refuses a version whose upload record says it was never compared or failed.
 // - --promote needs the record written by the upload run for that version id, with the same
 //   SHA-256 as the current src/index.js, the same commit and an unchanged server etag. No API
 //   returns the source of a stored version, so the bytes are proven again after promotion.
@@ -73,7 +79,7 @@
 // - Snapshots go to <out-dir>/<APP_VERSION>/ (untracked). Binding fields other than identifiers
 //   are stored as SHA-256 digests; the API never returns Secret values.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildFromModulesRoot, sha256 } from "./build-worker.mjs";
@@ -188,10 +194,12 @@ export function createCloudflareClient({ fetch, token, accountId, script }) {
     if (raw) return response;
     // 2026-12-19: 오류에 HTTP 상태를 붙인다(status). 저장 직후 읽기는 404 일 때만 다시 읽는다(readBackVersion).
     let envelope;
-    try { envelope = await response.json(); } catch { throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status}, JSON 이 아닌 응답`), { status: response.status }); }
+    try { envelope = await response.json(); } catch { throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status}, JSON 이 아닌 응답`), { status: response.status, codes: [] }); }
     if (!response.ok || !envelope || envelope.success !== true) {
-      const errors = (envelope?.errors || []).map((e) => `${e.code}: ${e.message}`).join("; ") || "오류 내용 없음";
-      throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status} — ${errors}`), { status: response.status });
+      // 2026-12-19 (Codex 검토 P3): errors 가 배열이 아닌 응답에서도 상태는 남긴다. codes = Cloudflare 오류 코드(정수만).
+      const list = Array.isArray(envelope?.errors) ? envelope.errors : [];
+      const errors = list.map((e) => `${e?.code}: ${e?.message}`).join("; ") || "오류 내용 없음";
+      throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status} — ${errors}`), { status: response.status, codes: list.map((e) => e?.code).filter((code) => Number.isInteger(code)) });
     }
     return envelope.result;
   }
@@ -226,9 +234,17 @@ export function latestVersionIdOf(items) {
 // inherit "latest" copies every binding, Secret values included, from the newest version. That is
 // the live configuration only when the newest version is the live one, or one this script uploaded
 // while the same version was live (that upload inherited from it in turn, under this same rule).
-export function inheritSourceCheck({ liveVersionId, latestVersionId, record }) {
+export function inheritSourceCheck({ liveVersionId, latestVersionId, record, script = null, belowLatestId }) {
   if (latestVersionId === liveVersionId) return { ok: true, basis: "live" };
-  if (record?.mode === "upload" && record?.uploaded?.version_id === latestVersionId && record?.live?.version_id === liveVersionId) return { ok: true, basis: "recorded-upload" };
+  if (record?.mode === "upload" && record?.uploaded?.version_id === latestVersionId && record?.live?.version_id === liveVersionId && (script === null || record?.script === script)) {
+    // 2026-12-19 (Codex 검토 P1): 그 업로드는 기록된 출처 바로 위에 저장됐어야 한다. 목록을 읽은 뒤 저장하기 전에 다른 버전이 끼면 inherit latest 는
+    // 그 버전에서 이어받는다(Secret 값은 API 로 견줄 수 없다). 대조하지 못한 기록(저장 직후 읽기 404)을 근거로 다시 올릴 때도 이것으로 출처를 본다
+    // — 예전에 손으로 돌리던 완료 스크립트가 보던 ‘맨 위 = 그 버전, 바로 아래 = 출처’ 와 같다.
+    if (belowLatestId !== undefined && belowLatestId !== (record?.inherit?.latest_version_id ?? null)) {
+      return { ok: false, reason: `최신 버전 ${latestVersionId} 은 이 스크립트가 올린 버전이지만, 그 바로 아래 버전 ${belowLatestId ?? "(없음)"} 이 그 업로드가 이어받기로 한 버전 ${record?.inherit?.latest_version_id ?? "(기록 없음)"} 이 아닙니다. 그사이 다른 버전이 저장돼 그 바인딩·Secret 을 이어받았을 수 있어 업로드하지 않습니다. 대시보드에서 그 버전이 무엇인지 확인합니다` };
+    }
+    return { ok: true, basis: "recorded-upload" };
+  }
   return { ok: false, reason: `최신 버전 ${latestVersionId} 이 현재 배포 버전 ${liveVersionId} 가 아닙니다. inherit 는 최신 버전의 바인딩·Secret 을 이어받으므로 업로드하지 않습니다. 대시보드에서 최신 버전이 무엇인지 확인합니다` };
 }
 
@@ -254,6 +270,30 @@ export async function readBackVersion({ getVersion, versionId, sleep, log, delay
       waited += ms;
     }
   }
+}
+
+// 2026-12-19 (Codex 검토 P2): ‘대조 못 함’ 기록과 그 안내에는 서버가 보낸 오류 글을 옮기지 않는다 — HTTP 상태와 Cloudflare 오류 코드만.
+export function readBackErrorSummary(error) {
+  if (Number.isInteger(error?.status)) {
+    const codes = Array.isArray(error.codes) ? error.codes.filter((code) => Number.isInteger(code)) : [];
+    return `HTTP ${error.status}${codes.length ? ` — 오류 코드 ${codes.join(", ")}` : ""}`;
+  }
+  return `HTTP 응답 없음(${typeof error?.name === "string" && /^[A-Za-z]{1,40}$/.test(error.name) ? error.name : "Error"})`;
+}
+
+// 2026-12-19 (Codex 검토 P2): 안내하는 다음 명령에는 처음 쓴 옵션 가운데 기본값이 아닌 것을 그대로 붙인다(--out-dir 이 빠지면 기록을 못 찾고,
+// --script 가 빠지면 다른 Worker 에 올린다). 승격 명령에는 승격 뒤 확인 주소(--origin·--legacy-origin)도 붙이지만, 공개 검사를 건너뛰는
+// --skip-public-checks 는 옮기지 않는다(안전 확인을 건너뛸지는 승격할 때 사람이 따로 정한다).
+export function commandLine(options, extra = []) {
+  const parts = ["node", "tools/deploy-worker-version.mjs", ...extra];
+  const add = (flag, value) => parts.push(flag, /^[A-Za-z0-9_./:@-]+$/.test(value) ? value : JSON.stringify(value));
+  if (options.script !== DEFAULT_SCRIPT) add("--script", options.script);
+  if (options.outDir !== DEFAULT_OUT_DIR) add("--out-dir", options.outDir);
+  if (extra[0] === "--promote") {
+    if (options.origin !== DEFAULT_ORIGIN) add("--origin", options.origin);
+    if (options.legacyOrigin) add("--legacy-origin", options.legacyOrigin);
+  }
+  return parts.join(" ");
 }
 
 export function canonical(value) {
@@ -625,6 +665,7 @@ async function runDryRun(options, deps) {
     `GET  ${base}/versions  — 최신 버전이 현재 배포 버전(또는 이 스크립트가 그 버전에서 올린 버전)인지. inherit latest 의 출처이므로 아니면 업로드 금지`,
     `POST ${base}/versions?bindings_inherit=strict  — multipart: metadata(application/json) + ${MAIN_MODULE}(application/javascript+module, ${local.bytes} bytes)`,
     `GET  ${base}/versions/<new-version-id>  — 저장된 버전 깊은 비교, 다르면 승격 금지 (named export 목록만은 로컬 번들의 목록과 같으면 통과). 404 면 5분 동안 다시 읽고, 끝내 못 읽으면 ‘대조 못 함’ 기록을 남기고 멈춤`,
+    `GET  ${base}/versions  — 저장한 버전 바로 아래가 이어받기로 한 버전인지(아니면 승격 금지, 목록에 아직 없으면 승격 때 다시 봄)`,
     "--promote <id> (승인 후): 기록·HEAD·etag 확인 → 다시 비교 → POST /deployments 100% → GET /deployments → GET /content/v2 해시 → /health → 공개 검사",
   ]) deps.log(`  ${line}`);
   let metadata;
@@ -648,22 +689,24 @@ async function runUpload(options, deps, client) {
   const metadata = buildUploadMetadata(liveVersion, { appVersion: local.appVersion, sha256: local.sha256, commitSha: commit });
   const directory = releaseDirectory(deps, options, local.appVersion);
   writeRecord(deps, directory, `live-${live.versionId}.json`, liveSnapshot(deps, options, live, liveVersion));
-  const latestId = latestVersionIdOf(await client.listVersions());
+  const versionItems = await client.listVersions();
+  const latestId = latestVersionIdOf(versionItems);
+  const belowLatestId = Array.isArray(versionItems) && typeof versionItems[1]?.id === "string" ? versionItems[1].id : null;
   const latestFound = latestId !== live.versionId ? findUploadRecord(deps, options, local.appVersion, latestId) : null;
   const latestRecord = latestFound?.record || null;
   const latestRecordPath = latestFound?.path || "";
-  const inherit = inheritSourceCheck({ liveVersionId: live.versionId, latestVersionId: latestId, record: latestRecord });
+  const inherit = inheritSourceCheck({ liveVersionId: live.versionId, latestVersionId: latestId, record: latestRecord, script: options.script, belowLatestId });
   if (!inherit.ok) { deps.error(inherit.reason); return 1; }
   deps.log(`현재 배포 ${live.deploymentId} → 버전 ${live.versionId} (바인딩 ${metadata.bindings.length}개). 최신 버전 ${latestId}${inherit.basis === "live" ? " = 현재 배포 버전" : ` = 이 스크립트가 현재 배포 버전에서 올린 버전(${latestFound?.folder === local.appVersion ? "" : "이전 판 폴더 "}${latestRecordPath})`}. ${local.appVersion} 업로드 — 배포 아님`);
   const created = await client.uploadVersion(buildUploadForm(metadata, local.sourceBytes));
   if (!created?.id || !UUID.test(created.id)) throw new Error("업로드 응답에 버전 ID 가 없습니다");
   const recordName = `upload-${created.id}.json`;
-  const uploadRecord = ({ uploaded = null, differences, exportChange = null, readBack }) => {
+  const uploadRecord = ({ uploaded = null, differences, exportChange = null, readBack, afterUpload = null }) => {
     const etag = uploaded?.resources?.script?.etag ?? created?.resources?.script?.etag ?? null;
     return {
       mode: "upload", at: deps.now().toISOString(), script: options.script, app_version: local.appVersion, commit, sha256: local.sha256, bytes: local.bytes,
       live: { deployment_id: live.deploymentId, version_id: live.versionId, binding_count: metadata.bindings.length },
-      inherit: { version_id: "latest", latest_version_id: latestId, basis: inherit.basis },
+      inherit: { version_id: "latest", latest_version_id: latestId, basis: inherit.basis, ...(afterUpload ? { after_upload: afterUpload } : {}) },
       uploaded: { version_id: created.id, number: uploaded?.number ?? created?.number ?? null, created_on: uploaded?.metadata?.created_on ?? created?.metadata?.created_on ?? null, etag, etag_equals_sha256: etag === local.sha256, startup_time_ms: created?.startup_time_ms ?? null, named_handlers: namedHandlersOf(uploaded ?? created) },
       differences, export_change: exportChange, metadata_sent: metadata, read_back: readBack,
     };
@@ -681,21 +724,27 @@ async function runUpload(options, deps, client) {
   } catch (error) {
     const attempts = error?.readBack?.attempts ?? 1;
     const waited = error?.readBack?.waited_ms ?? 0;
-    const reason = error?.message ?? String(error);
+    const reason = readBackErrorSummary(error);
     const failedPath = writeRecord(deps, directory, recordName, uploadRecord({ differences: [`저장된 버전을 다시 읽지 못했습니다(${attempts}번 읽음, ${waited / 1000}초 기다림): ${reason}`], readBack: { ok: false, attempts, waited_ms: waited, error: reason } }));
     deps.error([
       `버전 ${created.id}(번호 ${created?.number ?? "?"}) 은 저장됐지만 다시 읽지 못했습니다 — ${attempts}번 읽음, ${waited / 1000}초 기다림: ${reason}`,
       "현재 버전과 대조하지 못했으니 이 버전은 승격하지 마세요(--promote 도 이 기록으로는 거부합니다).",
       `기록: ${failedPath}`,
-      "몇 분 뒤 같은 업로드 명령(node tools/deploy-worker-version.mjs)을 다시 돌리면 새 버전을 올려 대조합니다. 이 버전은 저장만 된 채 남습니다.",
+      `몇 분 뒤 같은 업로드 명령(${commandLine(options)})을 다시 돌리면 새 버전을 올려 대조합니다. 이 버전은 저장만 된 채 남습니다.`,
     ].join("\n"));
     return 1;
   }
   if (readBack.attempts > 1) deps.log(`저장한 버전을 ${readBack.attempts}번째에 읽었습니다(${readBack.waited_ms / 1000}초 기다림).`);
   // V22.9.123: export 목록(named_handlers)이 현재 버전과 다르면 로컬 번들의 목록과 견준다. 같으면 코드가 바꾼 것이라 통과시키고 기록에 남긴다.
+  // 2026-12-19 (Codex 검토 P1): 저장한 버전이 이어받기로 한 버전 바로 위에 저장됐는지 목록으로 본다. 목록에 아직 없으면 승격할 때 다시 본다.
+  const listedAfter = await client.listVersions();
+  const at = Array.isArray(listedAfter) ? listedAfter.findIndex((item) => item?.id === created.id) : -1;
+  const afterUpload = at < 0 ? { listed: false } : { listed: true, below_version_id: typeof listedAfter[at + 1]?.id === "string" ? listedAfter[at + 1].id : null };
   const exportChange = namedHandlerDelta(liveVersion, uploaded);
   const differences = compareVersionResources(liveVersion, uploaded, { localNamedHandlers: exportChange ? await readLocalNamedHandlers(deps) : null });
-  const record = uploadRecord({ uploaded, differences, exportChange, readBack });
+  if (afterUpload.listed && afterUpload.below_version_id !== latestId) differences.push(`저장한 버전 바로 아래가 이어받기로 한 버전 ${latestId} 이 아닙니다(${afterUpload.below_version_id ?? "없음"}) — 목록을 읽은 뒤 저장하기 전에 다른 버전이 저장돼 그 바인딩·Secret 을 이어받았을 수 있습니다. 대시보드에서 그 버전을 확인합니다`);
+  if (!afterUpload.listed) deps.log("저장한 버전이 버전 목록에 아직 보이지 않아 그 바로 아래 버전은 확인하지 못했습니다 — 승격할 때 다시 봅니다.");
+  const record = uploadRecord({ uploaded, differences, exportChange, readBack, afterUpload });
   const path = writeRecord(deps, directory, recordName, record);
   deps.log(`저장된 버전 ${created.id} (번호 ${record.uploaded.number ?? "?"}, 시작 ${record.uploaded.startup_time_ms ?? "?"}ms). 기록: ${path}`);
   if (differences.length) {
@@ -704,7 +753,7 @@ async function runUpload(options, deps, client) {
   }
   deps.log(`바인딩 ${metadata.bindings.length}개·script_runtime·handlers 가 현재 버전과 같습니다. 배포는 하지 않았습니다.`);
   if (exportChange) deps.log(`named export 목록이 코드대로 바뀝니다(저장된 버전의 목록 = 로컬 번들의 목록, ${namedHandlersOf(uploaded).length}개): ${describeNamedDelta(exportChange)}`);
-  deps.log(`승인 후 승격: node tools/deploy-worker-version.mjs --promote ${created.id}`);
+  deps.log(`승인 후 승격: ${commandLine(options, ["--promote", created.id])}`);
   return 0;
 }
 
@@ -772,6 +821,9 @@ async function runPromote(options, deps, client) {
   if (live.versionId === options.versionId) { deps.error(`버전 ${options.versionId} 는 이미 100% 배포돼 있습니다`); return 1; }
   const liveVersion = await client.getVersion(live.versionId);
   const target = await client.getVersion(options.versionId);
+  // 2026-12-19 (Codex 검토 P1): 대상 버전이 그 업로드가 이어받기로 한 버전 바로 위에 저장됐는지 다시 본다(업로드 때 목록에 없었던 경우까지).
+  const listed = await client.listVersions();
+  const listedAt = Array.isArray(listed) ? listed.findIndex((item) => item?.id === options.versionId) : -1;
   // V22.9.123: export 목록의 변화는 업로드 때와 같은 규칙으로 다시 보고(로컬 번들의 목록과 같을 때만 통과), 업로드 기록에 적힌 변화와도 같아야 한다.
   const exportChange = namedHandlerDelta(liveVersion, target);
   const refuse = compareVersionResources(liveVersion, target, { localNamedHandlers: exportChange ? await readLocalNamedHandlers(deps) : null });
@@ -780,6 +832,17 @@ async function runPromote(options, deps, client) {
   // V22.9.76 (감사 G-4): 업로드 뒤 대시보드에서 Secret·설정을 바꾸면 새 버전이 만들어져 배포된다. 그 뒤 이 버전을
   //   승격하면 업로드 때 이어받은 옛 Secret 값으로 되돌아간다(Secret 값은 API 로 비교할 수 없어 위 대조는 통과한다).
   if (record.live?.version_id && live.versionId !== record.live.version_id) refuse.push(`업로드 뒤 현재 배포가 바뀌었습니다 (${record.live.version_id} → ${live.versionId}). 그사이 대시보드에서 Secret·설정을 바꿨다면 이 버전은 옛 값을 담고 있으니 다시 업로드하세요`);
+  // 버전 바로 아래 버전은 한 번 정해지면 바뀌지 않는다. 업로드 때 확인했으면(after_upload.listed) 목록에서 못 찾아도 넘어가고, 확인하지 못했으면 거부한다.
+  const source = record.inherit?.latest_version_id ?? null;
+  const verifiedAtUpload = record.inherit?.after_upload?.listed === true;
+  const below = listedAt >= 0 && typeof listed[listedAt + 1]?.id === "string" ? listed[listedAt + 1].id : null;
+  if (listedAt >= 0) {
+    if (!source || below !== source) refuse.push(`대상 버전 바로 아래가 그 업로드가 이어받기로 한 버전 ${source ?? "(기록 없음)"} 이 아닙니다(${below ?? "없음"}) — 목록을 읽은 뒤 저장하기 전에 다른 버전이 저장돼 그 바인딩·Secret 을 이어받았을 수 있습니다. 다시 업로드하기 전에 대시보드에서 그 버전을 확인합니다`);
+  } else if (!verifiedAtUpload) {
+    refuse.push("버전 목록 앞쪽에서 대상 버전을 찾지 못해, 그 업로드가 이어받기로 한 버전 바로 위에 저장됐는지 확인하지 못했습니다(업로드 때도 확인하지 못함) — 같은 업로드 명령을 다시 돌려 새 버전을 올리세요");
+  } else {
+    deps.log("버전 목록 앞쪽에서 대상 버전을 찾지 못했습니다 — 그 바로 아래 버전은 업로드 때 확인했습니다.");
+  }
   if (record.uploaded?.etag && etag !== record.uploaded.etag) refuse.push(`저장된 버전의 etag 가 업로드 때와 다릅니다 (${record.uploaded.etag} → ${etag})`);
   if (refuse.length) { deps.error(`현재 배포와 다릅니다 — 승격하지 않습니다:\n- ${refuse.join("\n- ")}`); return 1; }
   writeRecord(deps, directory, `live-${live.versionId}.json`, liveSnapshot(deps, options, live, liveVersion));
@@ -801,6 +864,16 @@ async function runRollback(options, deps, client) {
     return 1;
   }
   if (floorProblem) deps.error(`경고: ${ROLLBACK_FLOOR_OVERRIDE} — 하한을 일부러 넘깁니다: ${floorProblem}`);
+  // 2026-12-19 (Codex 검토 P1): 이 도구가 올렸지만 저장된 버전을 다시 읽지 못했거나 현재 버전과의 대조를 통과하지 못한 버전(업로드 기록에 그렇게
+  // 적힌 것)으로는 되돌리지 않는다. 그런 버전은 --promote 가 받지 않아 한 번도 승격된 적이 없다. 기록이 없는 버전(대시보드에서 만든 것 등)과
+  // 기록을 읽지 못한 경우는 예전처럼 아래 대조로만 본다(되돌리기는 급할 때 쓰므로 기록 파일 하나 때문에 막지 않는다).
+  let uploadedFound = null;
+  try { uploadedFound = findUploadRecord(deps, options, "rollback", options.versionId); } catch (error) { deps.error(`경고: 대상 버전의 업로드 기록을 읽지 못했습니다(${error?.name ?? "Error"}) — 기록 없이 진행합니다`); }
+  const uploadedRecord = uploadedFound?.record;
+  if (uploadedRecord?.mode === "upload" && (uploadedRecord.read_back?.ok === false || (Array.isArray(uploadedRecord.differences) && uploadedRecord.differences.length > 0))) {
+    deps.error(`되돌리지 않습니다 — 버전 ${options.versionId} 는 이 도구가 올렸지만 ${uploadedRecord.read_back?.ok === false ? "저장된 버전을 다시 읽지 못해 현재 버전과 대조하지 못한" : "현재 버전과의 대조를 통과하지 못한"} 버전입니다(기록: ${uploadedFound.path}). 한 번도 승격되지 않은 버전이라 되돌리기 대상이 아닙니다`);
+    return 1;
+  }
   // V22.9.123 (독립 검토 P2): 되돌릴 버전은 다른(앞선) 코드다. export 목록이 바뀐 판을 승격한 뒤에는 앞 판과 named_handlers 가 다른 것이
   // 정상이고, 그 칸까지 같아야 한다면 도구로는 앞 판에 되돌릴 수 없다. 바인딩·script_runtime·handlers 는 그대로 견주고, export 목록의 변화는
   // 막지 않고 출력과 기록에 남긴다.
@@ -853,6 +926,21 @@ export async function runDeploy(argv, deps) {
   }
 }
 
+// 2026-12-19 (Codex 검토 P2): 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꿔 넣는다(덮어쓰는 도중에 멈춰도 반쪽 기록이 남지 않게). 이름 바꾸기가
+// 안 되면(예: 다른 프로그램이 그 파일을 잡고 있음) 임시 파일을 치우고 예전처럼 바로 쓴다. 돌려주는 값 = "renamed" | "direct"(검사용).
+export function writeFileReplacing(path, data, fs = { writeFileSync, renameSync, unlinkSync, existsSync }, pid = process.pid) {
+  const temporary = `${path}.${pid}.tmp`;
+  try {
+    fs.writeFileSync(temporary, data);
+    fs.renameSync(temporary, path);
+    return "renamed";
+  } catch {
+    try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* 임시 파일을 못 지워도 아래에서 기록은 쓴다 */ }
+    fs.writeFileSync(path, data);
+    return "direct";
+  }
+}
+
 function gitOutput(root, args) {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true });
   if (result.error || result.status !== 0) throw new Error(`git ${args.join(" ")} 실패: ${String(result.stderr || result.error?.message || "").trim()}`);
@@ -872,7 +960,9 @@ export function defaultDeps(root) {
     // V22.9.123: 로컬 번들의 named export 목록(namedHandlersOfModule). 저장된 버전의 목록이 현재 버전과 다를 때만 읽는다.
     localNamedHandlers: async () => namedHandlersOfModule(await import(pathToFileURL(resolve(root, "src/index.js")).href)),
     readFile: readFileSync,
-    writeFile: writeFileSync,
+    // 2026-12-19 (Codex 검토 P2): 기록은 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꿔 넣는다(덮어쓰는 도중에 멈춰도 반쪽 기록이 남지 않게).
+    // 이름 바꾸기가 안 되면(예: 다른 프로그램이 그 파일을 잡고 있음) 예전처럼 바로 쓴다.
+    writeFile: (path, data) => { writeFileReplacing(path, data); },
     exists: existsSync,
     mkdir: (directory) => mkdirSync(directory, { recursive: true }),
     listDirectories: (directory) => existsSync(directory) ? readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [],
