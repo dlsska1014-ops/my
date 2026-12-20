@@ -549,7 +549,8 @@ function run(command, args, label) {
 // V22.9.176: 혼자 쓰는 방의 정산 답·다른 방에서도 쓰기 단추·빌린 돈 되묻기 검사(validate-v229176-settle-join)와 추적표 V176 항목이 더해지고, 예전 답을 고정해 둔 검사 5개를 새 답에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 160,455 / 160,448 중 작은 값.
 // V22.9.177: 단톡방 초대 링크 검사(validate-v229177-invite-link)와 추적표 V177 항목이 더해지고, 예전 답·화면을 고정해 둔 검사 6개를 새 단추에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 161,387 / 161,380 중 작은 값.
 // V22.9.178: 기간 정산 검사(validate-v229178-range-settle)와 추적표 V178 항목이 더해지고, 예전 답을 고정해 둔 검사 2개를 새 답에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 162,779 / 162,772 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 162772;
+// V22.9.179: 답 줄이기 검사(validate-v229179-reply-trim)와 추적표 V179 항목이 더해지고, 예전 답 글을 고정해 둔 검사 46개를 새 답에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 163,487 / 163,480 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 163480;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
