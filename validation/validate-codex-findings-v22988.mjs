@@ -142,11 +142,13 @@ await kakao(async (fx, later) => {
   await say(fx, "중복원본 7701원 현금");
   later(9000);
   const reply = await say(fx, "새점심 8701원 현금 / 중복원본 7701원 현금");
-  t.ok(reply.text.includes("새로 저장 1건 · 중복 저장 안 함 1건"), "Y-4 둘째 줄만 중복이다");
+  // V22.9.179(답 줄이기): 머리 줄이 ‘✅ 새로 저장 1건 · 중복 저장 안 함 1건 · 합계 …’ → ‘✅ 새로 저장 1건 · 합계 …원 · 중복 저장 안 함 1건’ 이 됐고 합계는 새로 저장한 것만 더한다.
+  t.ok(reply.text.includes("✅ 새로 저장 1건 · 합계 8,701원 · 중복 저장 안 함 1건"), `Y-4 둘째 줄만 중복이다 — ${reply.text.slice(0, 160)}`);
   t.ok(reply.text.includes("별도 구매 추가 중복원본 7701원 현금") && !reply.text.includes("별도 구매 추가 새점심"),
     `Y-4 중복 안내는 중복 거래(둘째 줄)의 문장이다 (예전: 결과가 중복부터라 첫째 줄 ‘새점심’을 보였다) — ${reply.text.slice(0, 160)}`);
-  const lines = reply.text.split("\n").filter((line) => line.includes(" · 지출 · "));
-  t.ok(lines.length === 2 && lines[0].includes("새점심") && lines[1].includes("중복원본"), "Y-4 저장 결과 목록은 입력 순서다(예전: 중복이 먼저)");
+  // V22.9.179(답 줄이기): 목록 줄이 ‘날짜 · 지출 · 메모 / 금액원 / 결제수단’ → ‘• 메모 · 금액원’ 이 됐고, 저장하지 않은 중복 줄 끝에만 ‘ — 중복 저장 안 함’ 이 붙는다.
+  const lines = reply.text.split("\n").filter((line) => line.startsWith("• "));
+  t.ok(lines.length === 2 && lines[0] === "• 새점심 · 8,701원" && lines[1] === "• 중복원본 · 7,701원 — 중복 저장 안 함", `Y-4 저장 결과 목록은 입력 순서다(예전: 중복이 먼저) — ${JSON.stringify(lines)}`);
 });
 await kakao(async (fx, later) => {
   await say(fx, "수입중복 31000원 용돈");

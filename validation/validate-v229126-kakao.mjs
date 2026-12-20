@@ -780,7 +780,8 @@ await scene(async (fx) => {
   await repeat.settle();
   t.ok(repeat.text.startsWith("방금 같은 내용을 처리했어요 😊") && repeat.text.includes("\n서로 다른 구매라면 원래 문장 앞에 ‘별도 구매 추가’를 붙여 보내 주세요."), `FC-19 반복 방지 안내: 예시 없이 원래 문장 앞에 붙이라고만 한다 (${repeat.text.split("\n")[0]})`);
   const dbDup = await say(fx, LONG);
-  t.ok(dbDup.text.includes("중복 저장 안 함 1건"), `FC-19 같은 긴 문장 다시: 중복 (${dbDup.text.split("\n")[0]})`);
+  // V22.9.179(답 줄이기): 한 건 중복 답의 ‘중복 저장 안 함 1건’ 줄이 머리 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ 로 바뀌었다
+  t.ok(dbDup.text.startsWith("⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n01번 "), `FC-19 같은 긴 문장 다시: 중복 (${dbDup.text.split("\n")[0]})`);
   t.ok(dbDup.text.includes("\n서로 다른 구매라면 원래 문장 앞에 ‘별도 구매 추가’를 붙여 보내 주세요."), "FC-19 중복 안내: 예시 없이 원래 문장 앞에 붙이라고만 한다");
   t.ok(![repeat.text, dbDup.text].some((text) => text.includes(`‘별도 구매 추가 ${LONG.slice(0, 20)}`)), "FC-19 60자에서 잘린 예시가 없다");
   const candidate = await say(fx, `별도 구매 추가 ${LONG}`);
@@ -789,7 +790,8 @@ await scene(async (fx) => {
   t.ok(!cut.text.startsWith("같은 내용의 별도 구매 후보입니다."), `FC-19 (예전 예시) 60자에서 자른 문장으로는 후보가 나오지 않는다 (${cut.text.split("\n")[0]})`);
   await say(fx, "택시 8000");
   const short = await say(fx, "택시 8000");
-  t.ok(short.text.includes("\n서로 다른 구매라면 ‘별도 구매 추가 택시 8000’라고 원래 기록 문장을 보내 후보를 확인해 주세요."), "FC-19 짧은 문장의 중복 안내는 예시 그대로");
+  // V22.9.179(답 줄이기): 중복 안내 끝이 ‘…라고 원래 기록 문장을 보내 후보를 확인해 주세요.’ 에서 ‘…라고 보내 주세요.’ 로 줄었다(예시는 그대로) — 옛 꼴이 없음도 본다
+  t.ok(short.text.includes("\n서로 다른 구매라면 ‘별도 구매 추가 택시 8000’라고 보내 주세요.") && !short.text.includes("후보를 확인해"), "FC-19 짧은 문장의 중복 안내는 예시 그대로");
 });
 
 // ── D-7 금액이 분명한 기록 문장의 ‘초대’ ────────────────────────────────────────

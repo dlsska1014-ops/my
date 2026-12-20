@@ -4,6 +4,8 @@
 //  K-1 저장 답 꼴: 새 기록 한 건만 저장한 답은 첫 줄 하나(‘01번 - 김밥 / 4,500원 / 현금 / 분류 · 💸 지출 저장했어요. (날짜)’ — ‘오늘기록’ 목록과 같은 줄,
 //      분류까지). 수정·삭제 안내는 단톡방에서는 매번(봇 부르기 붙음), 1:1 에서는 그날 내 첫 기록·오늘이 아닌 날짜의 기록·번호를 모르는 답(그날 500건 이상 — ‘기록 보기’ 안내)에만 붙고 예전 모양 그대로다
 //      (‘수정: "수정 01번" 또는 "수정 01번 금액 13000"’). 두 건 이상·중복이 섞인 답은 예전 꼴이다.
+//      V22.9.179(답 줄이기): 첫 줄은 ‘01번 김밥 · 4,500원 · 현금 · 분류 · 💸 지출 저장했어요’(지난 날짜는 줄 머리에 ‘11월 9일 ’, 끝의 ‘. (날짜)’ 없음),
+//      안내는 ‘👉 수정 01번 · 삭제 01번’ 한 줄이고 단톡방도 1:1 과 같은 조건(그날 첫 기록·지난 날짜·첫 답·번호 모름)이다. 1:1 에는 지출자·수입자 줄이 없다.
 //  K-2 여러 줄 글의 머리말(V140:P-5): 첫 줄이 금액 없는 머리말인데 그 줄의 날짜 말(‘지난주 금욜에’·‘… 나 어제 쓴거’)을 해석기가 쓰지 않아 기록이 모두
 //      오늘이면, 또는 받은 돈 말(‘회비 걷은거’·‘수입’)이 있는데 기록이 모두 지출이면 저장하지 않고 묻는다. 답의 예문대로 보내면 저장된다.
 //      예문의 날짜는 그 말이 가리키는 그날뿐이다(어제·그제·그끄제, 요일 말 = 해석기의 요일 규칙). 하루로 정할 수 없는 말(지난 주말·지난주·
@@ -82,28 +84,37 @@ const brief = (fx, householdId = HOME) => fx.db.transactions
 const sorted = (list) => JSON.stringify([...list].sort());
 const roomUser = (name) => createHash("sha256").update(name).digest("hex") + "ab";
 const roomHousehold = (fx, user) => String(fx.db.transactions.find((row) => row.source_user_key === user)?.household_id || "");
-const hintLines = (reply) => reply.lines.filter((line) => /^(수정|삭제):/.test(line));
+// V22.9.179(답 줄이기): 수정·삭제 안내는 ‘👉 수정 01번 · 삭제 01번’ 한 줄이다 — 새 꼴과 옛 두 줄 꼴을 모두 센다(없음을 보는 단언이 어느 꼴에도 속지 않게)
+const hintLines = (reply) => reply.lines.filter((line) => /^(?:👉 |(?:수정|삭제):)/.test(line));
 
 // ══ K-1 저장 답 꼴 ═════════════════════════════════════════════════════════════════════════
 await section("K-1 1:1 저장 답", async () => {
   await kakaoScene(async (fx) => {
     const first = await say(fx, "김밥 4500원 현금");
-    ok(/^01번 - 김밥 \/ 4,500원 \/ 현금 \/ [^\n]+? · 💸 지출 저장했어요\. \(2026-11-10\)$/.test(first.lines[0]), `K-1 그날 첫 기록 답의 첫 줄 = 번호·이름·금액·결제수단·분류 · 저장 (${first.lines[0]})`);
-    ok(first.lines.includes("가계부: 우리집 생활비") && first.lines.some((line) => /^지출자: /.test(line)), "K-1 가계부·지출자 줄은 그대로");
+    // V22.9.179(답 줄이기): 한 건 저장 답 첫 줄 새 꼴(‘01번 메모 · 금액원 · 결제수단 · 분류 · 💸 지출 저장했어요’ — 끝의 ‘. (날짜)’ 없음, 빈 결제수단 ‘-’ 없음)
+    ok(/^01번 김밥 · 4,500원 · 현금 · [^\n]+? · 💸 지출 저장했어요$/.test(first.lines[0]), `K-1 그날 첫 기록 답의 첫 줄 = 번호·이름·금액·결제수단·분류 · 저장 (${first.lines[0]})`);
+    // V22.9.179(답 줄이기): 1:1 에는 지출자 줄이 없고, 가계부가 둘 이상일 때만 가계부 줄이 기록 줄 다음에 온다(설계서 4-1)
+    ok(first.lines[1] === "가계부: 우리집 생활비" && !first.lines.some((line) => /^(?:지출자|수입자): /.test(line)), "K-1 1:1 가계부 둘이면 가계부 줄은 기록 줄 바로 다음, 지출자 줄은 없다");
     ok(!first.text.includes("새로 저장 1건") && !first.text.includes("날짜: ") && !first.text.includes("지출 저장했어요 😊"), "K-1 한 건 답에는 예전 머리 줄(‘💸 지출 저장했어요 😊’·‘새로 저장 1건 …’·‘날짜:’)이 없다");
-    eq(JSON.stringify(hintLines(first)), JSON.stringify(['수정: "수정 01번" 또는 "수정 01번 금액 13000"', '삭제: "삭제 01번"']), "K-1 1:1 그날 첫 기록: 수정·삭제 안내는 예전 모양 그대로");
+    // V22.9.179(답 줄이기): 안내 한 줄 새 꼴
+    eq(JSON.stringify(hintLines(first)), JSON.stringify(["👉 수정 01번 · 삭제 01번"]), "K-1 1:1 그날 첫 기록: 수정·삭제 안내 한 줄(‘금액 13000’ 예시 없음)");
     const second = await say(fx, "커피 3000원");
-    ok(/^02번 - 커피 \/ 3,000원 \/ - \/ [^\n]+? · 💸 지출 저장했어요\. \(2026-11-10\)$/.test(second.lines[0]), `K-1 둘째 기록 답의 첫 줄 (${second.lines[0]})`);
+    // V22.9.179(답 줄이기): 한 건 저장 답 첫 줄 새 꼴(‘01번 메모 · 금액원 · 결제수단 · 분류 · 💸 지출 저장했어요’ — 끝의 ‘. (날짜)’ 없음, 빈 결제수단 ‘-’ 없음) — 결제수단이 없으면 분류 한 칸만
+    ok(/^02번 커피 · 3,000원 · [^\n·]+ · 💸 지출 저장했어요$/.test(second.lines[0]), `K-1 둘째 기록 답의 첫 줄 (${second.lines[0]})`);
     eq(hintLines(second).length, 0, "K-1 1:1 그날 둘째 기록부터는 수정·삭제 안내를 다시 붙이지 않는다");
     const fixed = await say(fx, "수정 02번 금액 3500");
     ok(fixed.text.includes("변경했어요") && brief(fx).some((row) => row.startsWith(`${TODAY} 3500 expense 커피`)), `K-1 답의 번호(02번)로 바로 고칠 수 있다 (${fixed.lines[0]})`);
     const past = await say(fx, "어제 택시 15000원");
-    ok(/^0\d번 - 택시 \/ 15,000원 \/ - \/ [^\n]+? · 💸 지출 저장했어요\. \(2026-11-09\)$/.test(past.lines[0]), `K-1 어제 기록 답의 첫 줄에 그날 날짜 (${past.lines[0]})`);
-    ok(hintLines(past).length === 2 && hintLines(past)[0].startsWith('수정: "11월 9일 수정 0') && hintLines(past)[0].includes('금액 13000"') && hintLines(past)[1].startsWith('삭제: "11월 9일 삭제 0'), `K-1 오늘이 아닌 날짜의 기록에는 날짜가 붙은 안내가 늘 붙는다 (${hintLines(past).join(" | ")})`);
+    // V22.9.179(답 줄이기): 오늘이 아닌 기록은 날짜가 줄 머리에 온다(예전 끝의 ‘(2026-11-09)’), 분류가 메모와 같으면 빠진다
+    ok(/^11월 9일 0\d번 택시 · 15,000원 · (?:[^\n·]+ · )?💸 지출 저장했어요$/.test(past.lines[0]), `K-1 어제 기록 답의 첫 줄 머리에 그날 날짜 (${past.lines[0]})`);
+    // V22.9.179(답 줄이기): 지난 날짜 안내도 한 줄(‘👉 11월 9일 수정 01번 · 11월 9일 삭제 01번’), ‘금액 13000’ 예시 없음
+    ok(hintLines(past).length === 1 && /^👉 11월 9일 수정 0\d번 · 11월 9일 삭제 0\d번$/.test(hintLines(past)[0]) && !past.text.includes("금액 13000"), `K-1 오늘이 아닌 날짜의 기록에는 날짜가 붙은 안내가 늘 붙는다 (${hintLines(past).join(" | ")})`);
     const income = await say(fx, "용돈 50000원 받음");
-    ok(/^0\d번 - 용돈 \/ 수입 50,000원 \/ - \/ [^\n]+? · 💰 수입 저장했어요\. \(2026-11-10\)$/.test(income.lines[0]) && income.lines.some((line) => /^수입자: /.test(line)), `K-1 수입 한 건 답 (${income.lines[0]})`);
+    // V22.9.179(답 줄이기): 수입 줄 새 꼴(‘03번 용돈 · 수입 50,000원’), 1:1 에는 수입자 줄이 없다
+    ok(/^0\d번 용돈 · 수입 50,000원 · (?:[^\n·]+ · )?💰 수입 저장했어요$/.test(income.lines[0]) && !income.lines.some((line) => /^수입자: /.test(line)), `K-1 수입 한 건 답 (${income.lines[0]})`);
     const pair = await say(fx, "점심 9000 커피 4500");
-    ok(pair.text.includes("새로 저장 2건") && !/ · 💸 지출 저장했어요\. \(/.test(pair.text), `K-1 두 건 답은 예전 꼴 그대로 (${pair.lines[0]})`);
+    // V22.9.179(답 줄이기): 한 건 답 꼴이 ‘. (날짜)’ 없이 끝나므로 그 꼴이 없음을 새 꼴로 본다
+    ok(pair.text.includes("새로 저장 2건") && !/ · 💸 지출 저장했어요/.test(pair.text), `K-1 두 건 답은 여러 건 꼴 (${pair.lines[0]})`);
   });
 });
 
@@ -118,8 +129,10 @@ await section("K-1 번호를 모르는 답", async () => {
       fx.db.transactions.push({ ...template, id: `bulk-v229141-${i}`, household_id: HOME, user_id: "user-wifi", source_user_key: "kakao_login:bulk-v229141", type: "expense", amount: 1000 + i, memo: `묶음 ${i}`, raw_text: `묶음 ${i} ${1000 + i}`, category: "기타지출", payment_method: "-", transaction_date: TODAY, created_at: at, updated_at: at, deleted_at: null });
     }
     const reply = await say(fx, "김밥 4500 현금");
-    ok(/^김밥 \/ 4,500원 \/ 현금 \/ [^\n]+? · 💸 지출 저장했어요\. \(2026-11-10\)$/.test(reply.lines[0]), `K-1 번호를 모르면 첫 줄에 ‘00번’ 없이 (${reply.lines[0]})`);
-    ok(reply.lines.includes("수정할 번호는 ‘오늘 기록 보기’에서 확인해 주세요."), `K-1 번호를 모르는 1:1 답에는 ‘기록 보기’ 안내가 붙는다 (${JSON.stringify(reply.lines.slice(-3))})`);
+    // V22.9.179(답 줄이기): 한 건 저장 답 첫 줄 새 꼴(‘01번 메모 · 금액원 · 결제수단 · 분류 · 💸 지출 저장했어요’ — 끝의 ‘. (날짜)’ 없음, 빈 결제수단 ‘-’ 없음)
+    ok(/^김밥 · 4,500원 · 현금 · [^\n]+? · 💸 지출 저장했어요$/.test(reply.lines[0]), `K-1 번호를 모르면 첫 줄에 ‘00번’ 없이 (${reply.lines[0]})`);
+    // V22.9.179(답 줄이기): 번호를 못 읽은 답의 안내 새 글(예전 ‘수정할 번호는 …’)
+    ok(reply.lines.includes("번호는 ‘오늘 기록 보기’에서 확인해 주세요."), `K-1 번호를 모르는 1:1 답에는 ‘기록 보기’ 안내가 붙는다 (${JSON.stringify(reply.lines.slice(-3))})`);
     ok(brief(fx).some((row) => row.startsWith(`${TODAY} 4500 expense 김밥`)), "K-1 번호를 몰라도 기록은 저장");
   });
 });
@@ -130,12 +143,16 @@ await section("K-1 단톡방 저장 답", async () => {
     const first = await say(fx, "김밥 4500원 현금", { user: alice, room });
     const hid = roomHousehold(fx, alice);
     ok(!!hid && hid !== HOME, "K-1 단톡방 준비: 방 가계부에 저장");
-    ok(/^01번 - 김밥 \/ 4,500원 \/ 현금 \/ [^\n]+? · 💸 지출 저장했어요\. \(2026-11-10\)$/m.test(first.text), `K-1 단톡방 첫 기록의 첫 줄 (${first.lines[0]})`);
-    ok(first.lines.includes(`수정: "${BOT} 수정 01번" 또는 "${BOT} 수정 01번 금액 13000"`) && first.lines.includes(`삭제: "${BOT} 삭제 01번"`), `K-1 단톡방 안내에 봇 부르기 (${hintLines(first).join(" | ")})`);
+    // V22.9.179(답 줄이기): 한 건 저장 답 첫 줄 새 꼴(‘01번 메모 · 금액원 · 결제수단 · 분류 · 💸 지출 저장했어요’ — 끝의 ‘. (날짜)’ 없음, 빈 결제수단 ‘-’ 없음)
+    ok(/^01번 김밥 · 4,500원 · 현금 · [^\n]+? · 💸 지출 저장했어요$/m.test(first.text), `K-1 단톡방 첫 기록의 첫 줄 (${first.lines[0]})`);
+    // V22.9.179(답 줄이기): 단톡방 안내 한 줄 — 명령마다 봇 부르기
+    ok(first.lines.includes(`👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번`), `K-1 단톡방 안내에 봇 부르기 (${hintLines(first).join(" | ")})`);
     const second = await say(fx, "커피 3000원", { user: alice, room });
-    ok(second.lines.includes(`수정: "${BOT} 수정 02번" 또는 "${BOT} 수정 02번 금액 13000"`) && second.lines.includes(`삭제: "${BOT} 삭제 02번"`), `K-1 단톡방은 같은 사람의 둘째 기록에도 안내를 붙인다 (${hintLines(second).join(" | ")})`);
+    // V22.9.179(답 줄이기): 단톡방도 1:1 과 같은 조건이다 — 같은 날 둘째 기록에는 안내 줄이 없다(사용자 결정 12-20, 예전 ‘단톡방은 매번’)
+    ok(hintLines(second).length === 0 && /^02번 커피 · 3,000원 · /.test(second.lines[0]), `K-1 단톡방도 1:1 처럼 같은 사람의 그날 둘째 기록에는 안내를 붙이지 않는다 (${hintLines(second).join(" | ")})`);
     const other = await say(fx, "택시 8000원", { user: bora, room });
-    ok(other.lines.includes(`수정: "${BOT} 수정 03번" 또는 "${BOT} 수정 03번 금액 13000"`) && /^03번 - 택시 \/ 8,000원 /m.test(other.text), `K-1 다른 구성원의 기록도 가계부 전체 번호와 안내 (${hintLines(other).join(" | ")})`);
+    // V22.9.179(답 줄이기): 다른 구성원의 그날 첫 기록 = 가계부 전체 번호·안내 한 줄, 둘이 쓰는 방이라 기록 줄 끝에 ‘ (이름)’
+    ok(other.lines.includes(`👉 ${BOT} 수정 03번 · ${BOT} 삭제 03번`) && /^03번 택시 · 8,000원 \([^)\n]+\) · 💸 지출 저장했어요$/m.test(other.text), `K-1 다른 구성원의 기록도 가계부 전체 번호와 안내 (${hintLines(other).join(" | ")})`);
   });
 });
 
@@ -309,7 +326,8 @@ await section("K-4 선택 단계의 답 꼴 말", async () => {
       eq(JSON.stringify(ledgerOf(fx)), before, `K-4 선택 단계의 ‘${again}’: 01번·03번도 그대로이고 새 기록도 없다`);
     }
     const menu = await say(fx, "선택한 기록 보기");
-    ok(menu.text.includes("02번 - 택시 / 8,800원"), `K-4 ‘선택한 기록 보기’ 는 지금 내용으로 다시 연다 (${menu.lines[0]})`);
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴
+    ok(menu.text.includes("02번 택시 · 8,800원"), `K-4 ‘선택한 기록 보기’ 는 지금 내용으로 다시 연다 (${menu.lines[0]})`);
     const fixed = await say(fx, "금액 9000");
     ok(fixed.text.startsWith("✅ 02번 금액을 9,000원으로"), `K-4 다시 고른 뒤의 ‘금액 9000’ 은 02번을 고친다 (${fixed.lines[0]})`);
     eq(JSON.stringify(ledgerOf(fx).map((line) => line.split("|").slice(0, 2).join("|"))), JSON.stringify(["커피|4500", "택시|9000", "점심|12000"]), "K-4 02번만 바뀐다");
@@ -327,7 +345,8 @@ await section("K-4 선택 단계의 답 꼴 말", async () => {
       eq(JSON.stringify(ledgerOf(fx)), before, `K-4 모를 말 뒤의 ‘${again}’: 기록 그대로`);
     }
     const other = await say(fx, "수정 01번");
-    ok(other.text.includes("01번 - 커피") && other.text.includes("무엇을 바꿀까요?"), `K-4 선택 단계의 ‘수정 01번’ 은 01번 수정 창을 연다 (${other.lines[0]})`);
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴
+    ok(other.text.includes("01번 커피 · ") && other.text.includes("무엇을 바꿀까요?"), `K-4 선택 단계의 ‘수정 01번’ 은 01번 수정 창을 연다 (${other.lines[0]})`);
   });
   // ‘수정’ 을 붙인 한 줄 명령(답이 권하는 꼴)은 앞 단계가 ‘01번 금액 5000’ 으로 바꿔 넘겨도 예전처럼 그 기록을 고친다 — 붙잡으면 권한 대로 보내도 다시 붙잡힌다.
   await kakaoScene(async (fx) => {

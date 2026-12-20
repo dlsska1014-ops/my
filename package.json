@@ -1,12 +1,13 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.178",
+  "version": "22.9.179",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229179-reply-trim": "node validation/validate-v229179-reply-trim.mjs",
     "validate:v229178-range-settle": "node validation/validate-v229178-range-settle.mjs",
     "validate:v229177-invite-link": "node validation/validate-v229177-invite-link.mjs",
     "validate:v229176-settle-join": "node validation/validate-v229176-settle-join.mjs",

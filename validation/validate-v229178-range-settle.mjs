@@ -988,7 +988,8 @@ await scene("U 기록 길", P_TODAY, async (fx) => {
     eq(r.txWrites, 0, `U ‘${text}’ 는 기록 표에 쓰지 않는다`);
   }
   const record = await say(fx, "7/4 점심 12000");
-  ok(record.txWrites === 1 && /12,000원/.test(record.text) && record.text.includes("(2026-07-04)"), `U 날짜가 든 기록은 예전처럼 저장(${oneLine(record.text).slice(0, 80)})`);
+  // V22.9.179(답 줄이기): 끝의 ‘(2026-07-04)’ 대신 오늘이 아닌 날짜를 줄 머리에 ‘7월 4일 ’ 로 적고, 지난 날짜라 안내 줄의 명령에도 그 날짜가 붙는다.
+  ok(record.txWrites === 1 && /^7월 4일 \d{2}번 점심 · 12,000원 · .*💸 지출 저장했어요/.test(record.text) && /👉 7월 4일 수정 \d{2}번 · 7월 4일 삭제 \d{2}번/.test(record.text) && !record.text.includes("2026-07-04"), `U 날짜가 든 기록은 예전처럼 저장(${oneLine(record.text).slice(0, 80)})`);
   // ‘기록’ 을 앞에 붙인 기간 완료 말은 달 말(‘기록 7월 정산 완료’ — 앞 판 그대로 그 달 확인을 연다)처럼 그 기간 확인을 연다(Codex 처음 검토 P2-4 — 달 말과 같아 그대로 둔다).
   const recordDone = await say(fx, "기록 7/4~7 정산 완료"), recordMonth = await say(fx, "기록 7월 정산 완료");
   ok(recordDone.first.startsWith("🧾 7월 4일~7일 지출을 정산 완료로 표시할까요?") && recordMonth.first.startsWith("🧾 이번 달 지출을 정산 완료로 표시할까요?") && recordDone.txWrites + recordMonth.txWrites === 0,

@@ -46,7 +46,8 @@ async function say(fixture, utterance, userKey = "kakao_login:2265") {
 }
 
 const savedMemo = (text) => {
-  const m = String(text).match(/\d+번\s*-\s*(.+?)\s*\//);
+  // V22.9.179(답 줄이기): 기록 줄이 ‘01번 - 메모 / 금액원 / …’ → ‘01번 메모 · 금액원 · …’ 로 바뀌어 메모는 번호 뒤부터 ‘ · 금액원’ 앞까지다.
+  const m = String(text).match(/\d+번 (.+?) · (?:수입 )?[\d,]+원/);
   return m ? m[1].trim() : "";
 };
 

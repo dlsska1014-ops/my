@@ -255,7 +255,8 @@ for (const [name, refund, linkedTo] of [["일부", 5000, "this"], ["모두", 120
     ["예산 분류 고르기", ["예산설정", "카테고리별 예산"], "예산을 설정할 카테고리를 선택해 주세요.", "budget_setup/category", "budget_setup/category", ABSENT ? 9 : 10, ABSENT ? 9 : 10, false],
     ["가계부 전환", ["가계부전환"], "이 단톡방에 연결할 가계부를 선택해 주세요.\n1. 이 방의 공동 가계부 · 소유자\n", "household_choice/choose", "-/-", 11, 10, true],
     ["초대코드 참여", ["초대코드참여"], "초대코드를 입력해 주세요.\n예: @말해가계부 ABC123", "join_household/code", "-/-", 11, 10, true],
-    ["열린 수정 창", ["오늘 기록", "수정 01번"], "01번 - 점심 / 12,000원 / - / 외식\n무엇을 바꿀까요? 번호를 보내주세요. 예: @말해가계부 1\n", "-/- · 수정 01번", "-/- · 수정 01번", 10, 10, true],
+    // V22.9.179(답 줄이기): 수정 창 머리의 기록 줄이 ‘01번 점심 · 12,000원 · 외식’ 꼴이다.
+    ["열린 수정 창", ["오늘 기록", "수정 01번"], "01번 점심 · 12,000원 · 외식\n무엇을 바꿀까요? 번호를 보내주세요. 예: @말해가계부 1\n", "-/- · 수정 01번", "-/- · 수정 01번", 10, 10, true],
   ];
   const kept = (fx, key) => ({
     aliases: JSON.stringify(fx.db.accountbook_settings.filter((row) => String(row.key).startsWith("member_aliases:")).map((row) => row.value)),
@@ -1137,7 +1138,9 @@ await withClock(TODAY, async () => {
 // (재검토 검사 지적 ②: 예전에는 수입이 아닌 값을 모두 ‘지출’ 로 적어, 엉뚱한 구분으로 저장돼도 지출로 보였다).
 const TYPE_NAME = { expense: "지출", income: "수입" };
 const savedRows = (fx, from) => fx.db.transactions.slice(from).map((row) => `${TYPE_NAME[row.type] || `모르는 구분(${row.type})`} ${Number(row.amount)} ${row.transaction_date}`).sort().join(" + ");
-const SAVED_MARK = { 지출: "💸 지출 저장했어요. (2026-12-09)", 수입: "💰 수입 저장했어요. (2026-12-09)" };
+// V22.9.179(답 줄이기): 저장 답 끝의 마침표와 ‘(날짜)’ 가 빠졌다 — 오늘 기록이면 날짜를 적지 않으므로, 오늘(12-09)임은 줄 머리에 날짜가 없음(TODAY_HEAD)으로 본다.
+const SAVED_MARK = { 지출: " · 💸 지출 저장했어요", 수입: " · 💰 수입 저장했어요" };
+const TODAY_HEAD = /^\d{2}번 /;
 // DB 호출 수(재검토 검사 지적 ①): 되묻기는 저장하지 않으므로 저장보다 덜 부른다 — 예전부터 있던 구분 되묻기(‘친구가 돈 갚았어 3만원’)와 같은 수다(앞 판에서 잰 값: 1:1 3번 · 단톡방 7번, 분류 표 없는 모드 6번).
 const ASK_CALLS = { direct: 3, room: ABSENT ? 6 : 7 };
 await scene(async (fx) => {
@@ -1193,8 +1196,8 @@ for (const [text, amount, fitsRoom] of [["빌린 돈 50000", 50000, true], ["민
     const mine = savedRows(fx, before);
     const plain = await say(fx, type === "수입" ? "용돈 9000" : "저녁 9000", { user, room });
     check(() => ok(mine === `${type} ${amount} 2026-12-09` && !saved.text.includes(ASK_HEAD), `C ${where} 단추 말 ‘${sent}’: ${type} ${amount}원 한 건으로 저장된다(${mine || "저장 없음"})`), `C button save ${where} ${text} ${type}`);
-    check(() => ok(saved.text.includes(SAVED_MARK[type]) && saved.text.includes(`${won(amount)}원`), `C ${where} 단추 말 ‘${sent}’ 의 답: ${type} 저장 성공 글과 그 금액(${saved.text.slice(0, 80).replace(/\n/g, "⏎")})`), `C button saved text ${where} ${text} ${type}`);
-    check(() => ok(plain.text.includes(SAVED_MARK[type]) && saved.calls === plain.calls && tapped.calls < saved.calls, `C ${where} 단추 말 ‘${sent}’ 의 DB 호출 수: 같은 자리의 보통 ${type} 기록과 같고(${saved.calls} = ${plain.calls}) 되묻기(${tapped.calls})는 그보다 적다`), `C button save calls ${where} ${text} ${type}`);
+    check(() => ok(saved.text.includes(SAVED_MARK[type]) && TODAY_HEAD.test(saved.text) && saved.text.includes(`${won(amount)}원`), `C ${where} 단추 말 ‘${sent}’ 의 답: ${type} 저장 성공 글과 그 금액(${saved.text.slice(0, 80).replace(/\n/g, "⏎")})`), `C button saved text ${where} ${text} ${type}`);
+    check(() => ok(plain.text.includes(SAVED_MARK[type]) && TODAY_HEAD.test(plain.text) && saved.calls === plain.calls && tapped.calls < saved.calls, `C ${where} 단추 말 ‘${sent}’ 의 DB 호출 수: 같은 자리의 보통 ${type} 기록과 같고(${saved.calls} = ${plain.calls}) 되묻기(${tapped.calls})는 그보다 적다`), `C button save calls ${where} ${text} ${type}`);
   });
 }
 // 실제 답 — 단톡방.

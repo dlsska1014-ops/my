@@ -567,7 +567,8 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
         const firstNotice = "웹 로그인 없이 내 개인 가계부를 준비했어요.\n이름·예산은 나중에 웹에서 설정할 수 있어요.\n\n";
         return await saveKakaoParsedTransactionsReply(env, {
           household: { ...household, role: "owner" }, user, kakaoUserKey, nickname, origin, utterance, parsedList, handlerStartedAt, canDeferSave,
-          firstNotice, assertFresh,
+          // V22.9.179: 이 길은 가계부가 이것 하나뿐인 사람의 첫 기록이다(위에서 다른 가계부가 있으면 이 길을 타지 않는다) — 답에 가계부 이름 줄을 싣지 않는다.
+          firstNotice, assertFresh, multipleHouseholdsV229179: false,
           onSaved: async () => {
             recordSaved = true;
             // V22.9.118 P-3: 처음 개인 가계부가 만들어지는 답에 약관 안내 한 줄 + 단추를 단다(skill-handler → kakaoTermsNoticeResponseV229118). 저장소 호출 없음.

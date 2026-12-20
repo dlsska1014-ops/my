@@ -28,8 +28,8 @@ import { hasDatabaseRoom } from "../auth/kakao-account-link.js";
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import { mergedOptions } from "./reply-texts.js";
 import {
-  isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite, kakaoEditSameTextTextV229119,
-  kakaoNextStepReply, kakaoText,
+  KAKAO_GROUP_MENTION_V229134, isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite,
+  kakaoEditSameTextTextV229119, kakaoNextStepReply, kakaoText,
 } from "./response-builders.js";
 import { KAKAO_EDIT_AMOUNT_V4 } from "./edit-vocabulary.js";
 import {
@@ -39,9 +39,10 @@ import {
   hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
   isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
   isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
-  kakaoCategoryStepPickTextV229165, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
-  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
-  kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoCategoryStepPickTextV229165, kakaoDayLabelV229179, kakaoEditDayPrefixV4,
+  kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
+  kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditTargetRejectTextV4,
+  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
   kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
   parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
@@ -59,6 +60,7 @@ import {
 import { kakaoGuardFutureBareDayV229120, optionalWithin } from "./request-guards.js";
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
 import { kakaoCategoryStepButtonReachesV229165 } from "./skill-handler.js";
+import { KAKAO_WEB_ONLY_NUMBER_LINE_V229179 } from "./transaction-save.js";
 import { getKakaoBotGroupKey, getLinkedKakaoGroupHousehold } from "./group-links-first-record.js";
 import {
   KAKAO_ROLE_CHECK_FAILED_TEXT, readHouseholdRoleOrFailure, roleBlockedMessage,
@@ -448,7 +450,9 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   // V22.9.131: 값 확인을 모두 지나 이제 기록을 쓴다. 열린 창에 온 새 기록 꼴의 말이면(holdWrite) 쓰지 않고 돌려보낸다 — 부른 쪽이 두 길 안내로 끝낸다.
   if (holdWrite) return { held: true };
   if ((session.originalAmount != null && Number(row.amount) !== Number(session.originalAmount)) || (session.originalRevision && row.updated_at !== session.originalRevision)) {
-    return { reply: "그사이 기록이 바뀌었어요. 현재 거래는 " + kakaoRowLabel(row, session.entryNo) + "입니다. 이 거래를 고치려면 ‘선택한 기록 보기’를 보내 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
+    // V22.9.179(답 줄이기 설계서 4-0·6절 F7): 기록 줄을 제 줄로 뗀다 — 문장 속에 끼어 있으면 단톡방 변환이 줄 전체를 사용자 글로 읽어 ‘선택한 기록 보기’ 에 봇 부르기를
+    // 붙이지 못했다(새 꼴에서는 메모 속 따옴표 말에 붙을 수도 있다).
+    return { reply: "그사이 기록이 바뀌었어요. 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
   }
   try {
     // V22.9.104 J-9(Codex 검토 V102): 구성원(소유자·관리자 아님)이 카카오 기록 표시(source_user_key) 없는 기록(웹에서 만든 내 기록 — 지출자로 내 기록을
@@ -468,7 +472,7 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
       if (outcome.status !== "updated") {
         rememberOpsEvent({ kind: "record_edit_conflict", severity: "info", path: "/skill", method: "POST", detail: outcome.status === "spender_changed" ? "kakao_edit_spender_changed" : "kakao_edit_changed" });
         if (guardedLease && outcome.row) return kakaoGuardedCategoryChangedResultV229162(outcome.row, session.entryNo, guarded);
-        if (sessionStored && outcome.row) return { reply: "그사이 기록이 바뀌었어요. " + kakaoRowLabel(outcome.row, session.entryNo) + "\n최신 내용을 보려면 ‘선택한 기록 보기’를 눌러 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
+        if (sessionStored && outcome.row) return { reply: "그사이 기록이 바뀌었어요. 지금 기록:\n" + kakaoRowLabel(outcome.row, session.entryNo) + "\n최신 내용을 보려면 ‘선택한 기록 보기’를 눌러 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
         return { reply: kakaoEditConflictTextV229104(session.entryNo, row, outcome.status), nextSession: null };
       }
     } else {
@@ -723,7 +727,9 @@ function kakaoEditAmbiguousRecordResultV229131(session, utterance, { memoValue =
   return {
     action: "reprompt",
     nextSession: { ...session, step: "choose_record_or_edit", askedText: kakaoEditAskedTextV229141(utterance), updatedAt: Date.now() },
-    reply: "‘" + said + "’을 새로 기록할까요?\n아무것도 바꾸거나 저장하지 않았어요.\n" + newRecord + "\n기존 " + target + " · 고치려면 ‘선택한 기록 보기’를 보내 주세요.",
+    // V22.9.179 Codex 처음 검토(제품 P3): 기존 기록 줄을 문장 가운데가 아닌 제 줄에 둔다(F7 과 같은 까닭 — 단톡방 변환이 줄 전체를 사용자 글로 읽어 ‘선택한 기록 보기’ 에
+    // 봇 부르기를 붙이지 못했다).
+    reply: "‘" + said + "’을 새로 기록할까요?\n아무것도 바꾸거나 저장하지 않았어요.\n" + newRecord + "\n기존 기록:\n" + target + "\n고치려면 ‘선택한 기록 보기’를 보내 주세요.",
     nlu: "flow_question",
   };
 }
@@ -1112,10 +1118,12 @@ function kakaoEditRowNotFoundTextV4(target = {}, dailyLimit = 0, counts = {}) {
   const date = target.date || formatDate(nowKstDate());
   const seqText = target.seq ? ` ${twoDigitSeq(target.seq)}번` : "";
   const dayCount = Math.max(0, Math.round(Number(counts.dayCount || 0)));
-  const head = !target.seq || dailyLimit ? `${date}${seqText} 기록을 찾지 못했어요.`
-    : dayCount ? `${date}${seqText} 기록을 찾지 못했어요. 이 날 기록은 ${twoDigitSeq(dayCount)}번까지예요.`
-    : `${date}${seqText} 기록을 찾지 못했어요. 이 날은 기록이 없어요.`;
-  return [head, `"${date} 기록"이라고 입력해 번호를 다시 확인해 주세요.`, kakaoDailyLimitLineV22980(dailyLimit)].filter(Boolean).join("\n");
+  // V22.9.179(설계서 4-3): 날짜는 ‘12월 15일’ 꼴(해가 다르면 해까지)이다 — 그대로 보내면 되는 목록 명령과 같은 글자다(예전 ‘2026-12-15’).
+  const day = kakaoDayLabelV229179(date) || date;
+  const head = !target.seq || dailyLimit ? `${day}${seqText} 기록을 찾지 못했어요.`
+    : dayCount ? `${day}${seqText} 기록을 찾지 못했어요. 이 날 기록은 ${twoDigitSeq(dayCount)}번까지예요.`
+    : `${day}${seqText} 기록을 찾지 못했어요. 이 날은 기록이 없어요.`;
+  return [head, `"${day} 기록"이라고 입력해 번호를 다시 확인해 주세요.`, kakaoDailyLimitLineV22980(dailyLimit)].filter(Boolean).join("\n");
 }
 
 // V22.9.77 감사 A-14: ‘오늘기록’ 목록은 앞의 20건(가장 오래된 기록)에서 끊겼고, 950자를 넘으면 줄 중간이 잘렸다. 다 들어가면
@@ -1125,18 +1133,22 @@ const KAKAO_DAILY_LIST_MAX_ROWS_V22977 = 20;
 const KAKAO_DAILY_LIST_MAX_CHARS_V22977 = 900;
 // V22.9.135 N-2: rows 는 그날 가계부 기록 전체(번호 = 저장 순서)다. names 가 있으면(다른 사람의 기록이 섞인 날) 줄마다 끝에 지출자(수입자) 이름을 붙이고,
 // headLine(‘구성원 모두의 기록이에요 …’)은 그런 날에만 온다 — 모두 내 기록인 날의 목록은 예전 모양 그대로다.
-function kakaoDailyListTextV4({ date = "", householdName = "", headLine = "", limitLine = "", rows = [], dayPrefix = "", webLink = "", names = null } = {}) {
-  const head = [`🧾 ${date} 기록`, `가계부: ${householdName || "가계부"}`, ...(headLine ? [headLine] : []), ...(limitLine ? [limitLine] : [])];
-  const guide = (seq) => ["", `수정: "${dayPrefix}수정 ${seq}번" 또는 "${dayPrefix}수정 ${seq}번 금액 13000"`, `삭제: "${dayPrefix}삭제 ${seq}번"`];
+// V22.9.179(답 줄이기 설계서 4-3): 제목은 ‘🧾 12월 16일 기록’(해가 다르면 해까지), 빈 줄은 없고, 안내는 ‘👉 수정 01번 · 삭제 01번’ 한 줄이다(단톡방은 명령마다 봇 부르기를
+// 직접 적는다 — inRoom). 가계부 줄은 householdShown 일 때만(단톡방은 없음, 1:1 은 가계부가 둘 이상일 때), 조회 전용 구성원에게는 안내 줄을 싣지 않는다(showGuide — 6절 F5).
+// 저장 답에서 줄인 수정·삭제 안내는 이 목록에서 늘 찾을 수 있다.
+function kakaoDailyListTextV4({ date = "", householdName = "", headLine = "", limitLine = "", rows = [], dayPrefix = "", webLink = "", names = null, inRoom = false, householdShown = true, showGuide = true } = {}) {
+  const mention = inRoom ? `${KAKAO_GROUP_MENTION_V229134} ` : "";
+  const head = [`🧾 ${kakaoDayLabelV229179(date) || date} 기록`, ...(householdShown ? [`가계부: ${householdName || "가계부"}`] : []), ...(headLine ? [headLine] : []), ...(limitLine ? [limitLine] : [])];
+  // V22.9.179 Codex 처음 검토(제품 P2-5): 번호 명령은 99번까지라, 안내할 번호가 그보다 크면 웹 가계부 ‘거래 내역’ 을 알린다(저장 답과 같은 글).
+  const guide = (seq) => (!showGuide ? [] : Number(seq) > 99 ? [KAKAO_WEB_ONLY_NUMBER_LINE_V229179] : [`👉 ${mention}${dayPrefix}수정 ${seq}번 · ${mention}${dayPrefix}삭제 ${seq}번`]);
   const lines = safeArray(rows).map((r, i) => `${kakaoRowLabel(r, i + 1)}${kakaoRowOwnerSuffixV229135(r, names)}`.replace(/\s*\n+\s*/g, " "));
-  const all = [...head, "", ...lines, ...guide("01")].join("\n");
+  const all = [...head, ...lines, ...guide("01")].join("\n");
   if (lines.length <= KAKAO_DAILY_LIST_MAX_ROWS_V22977 && all.length <= KAKAO_DAILY_LIST_MAX_CHARS_V22977) return all;
   for (let shown = Math.min(lines.length - 1, KAKAO_DAILY_LIST_MAX_ROWS_V22977); shown >= 1; shown -= 1) {
     const omitted = lines.length - shown;
     const text = [
       ...head,
       `최근 ${shown}건을 번호순으로 보여요.`,
-      "",
       ...lines.slice(omitted),
       `… 외 ${omitted}건(01~${twoDigitSeq(omitted)}번)은 웹 가계부 기록에서 볼 수 있어요.`,
       ...(webLink ? [webLink] : []),
@@ -1316,15 +1328,26 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 이 목록은 그날 가계부 기록 전체다(V22.9.76 감사 7 부터 134 까지는 내 기록만 보였다).
     // 번호는 누가 보든 같다. 다른 사람의 기록이 섞인 날에는 줄마다 지출자(수입자) 이름을 붙이고 머리에 한 줄로 알린다(단톡방에서는 이 답을 모두가 본다 —
     // ‘나’ 가 아니라 이름이다). 모두 내 기록인 날(혼자 쓰는 가계부 포함)의 목록은 예전 모양 그대로다. 이름표를 늦게 읽으면 이름 없이 보인다.
-    if (!rows.length) return kakaoNextStepReply([`🧾 ${date} 기록`, `가계부: ${household.name || "가계부"}`, "", "아직 기록이 없어요.", "지금 내역을 기록해 보세요.", "예) @말해가계부 커피 4500원"].join("\n"), payload);
+    // V22.9.179(설계서 4-3): 단톡방 답에는 가계부 줄을 싣지 않고, 1:1 은 가계부가 둘 이상일 때만(호출부가 넘긴 값 — 넘기지 않으면 예전처럼) 싣는다.
+    const inRoom = !!(household?.bot_group_key || getKakaoBotGroupKey(payload));
+    const householdShown = !inRoom && ctx.multipleHouseholdsV229179 !== false;
+    // V22.9.179(설계서 6절 F5): 조회 전용 구성원(이미 아는 역할)에게는 수정·삭제 안내를 싣지 않는다. ‘기록만’ 구성원은 그 정책을 알려면 설정을 한 번 더 읽어야 해서
+    // (방 설정 사본은 기록 말에만 읽는다 — skill-handler.js roomRecordRead) 예전처럼 안내를 보이고, 고치려 하면 그때 권한을 읽어 막는다(DB 호출을 늘리지 않는다).
+    const role = String(ctx.role || household?.role || "").toLowerCase();
+    // V22.9.179 Codex 처음 검토(제품 P2-11): 조회 전용 구성원의 빈 날에는 기록을 권하지 않는다(‘지금 내역을 기록해 보세요.’·예시·[기록하기] 없이 — 기록할 수 없다).
+    if (!rows.length && role === "viewer") return kakaoText([`🧾 ${kakaoDayLabelV229179(date) || date} 기록`, ...(householdShown ? [`가계부: ${household.name || "가계부"}`] : []), "아직 기록이 없어요."].join("\n"));
+    if (!rows.length) return kakaoNextStepReply([`🧾 ${kakaoDayLabelV229179(date) || date} 기록`, ...(householdShown ? [`가계부: ${household.name || "가계부"}`] : []), "아직 기록이 없어요.", "지금 내역을 기록해 보세요.", "예) @말해가계부 커피 4500원"].join("\n"), payload);
     const limitLine = kakaoDailyLimitLineV22980(rows.dailyLimit);
     const namesPromise = kakaoOwnerNamesPromiseV229135(env, household.id, rows, user.id);
     const names = namesPromise ? await optionalWithin(namesPromise, KAKAO_OWNER_NAMES_WAIT_MS_V229135, null) : null;
-    const headLine = !namesPromise ? "" : names ? "구성원 모두의 기록이에요 · 괄호 안은 지출자(수입은 수입자)" : "구성원 모두의 기록이에요";
+    // V22.9.179: 단톡방은 줄마다 이름이 있으면 머리 줄(‘구성원 모두의 기록이에요 · 괄호 안은 …’)을 뺀다. 이름을 늦게 읽은 날은 섞였다는 표시로 머리 줄을 둔다.
+    // V22.9.179 Codex 처음 검토(제품 P2-4): 머리 줄은 다른 사람의 기록 모두에 이름이 붙을 때만 뺀다 — 기록을 남긴 사람이 나가 명단에 없으면 그 줄에는 이름이 없다.
+    const everyNamed = !!names && safeArray(rows).every((row) => String(row?.user_id || "") === String(user.id || "") || kakaoRowOwnerSuffixV229135(row, names));
+    const headLine = !namesPromise ? "" : names ? (inRoom && everyNamed ? "" : "구성원 모두의 기록이에요 · 괄호 안은 지출자(수입은 수입자)") : "구성원 모두의 기록이에요";
     // T2: 오늘이 아닌 날의 목록은 안내에도 그 날짜를 붙인다. 날짜 없는 "삭제 01번"은 오늘의 01번이다.
     const dayPrefix = kakaoEditDayPrefixV4(date);
     const webLink = origin ? `${origin}${myReturnLocation(date.slice(0, 7), household.id)}` : "";
-    return kakaoEditRowReplyV229148(env, "handled", kakaoDailyListTextV4({ date, householdName: household.name, headLine, limitLine, rows, dayPrefix, webLink, names }));
+    return kakaoEditRowReplyV229148(env, "handled", kakaoDailyListTextV4({ date, householdName: household.name, headLine, limitLine, rows, dayPrefix, webLink, names, inRoom, householdShown, showGuide: role !== "viewer" }));
   }
 
   const restoreTarget = parseKakaoRestoreCommandV4(raw);

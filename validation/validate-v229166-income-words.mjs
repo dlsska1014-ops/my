@@ -3211,7 +3211,8 @@ await section("W1 배포 경계: 앞 판이 지출로 저장한 같은 글", asy
     const snap = snapshot(fx);
     eq(await old(fx, "알바 80000"), ["지출/기타지출/80000/2026-12-09/알바/"], "배포 경계: 앞 판 꼴의 지출 행");
     const again = await say(fx, "알바 80000", { gap: 30 });
-    eq([again.rows, /중복 저장 안 함/.test(again.text), fx.db.transactions.filter((row) => row.raw_text === "알바 80000").map((row) => row.type)], [[], true, ["expense"]], `배포 경계: 120초 안에 다시 보낸 ‘알바 80000’ 은 저장하지 않는다 — ${again.text.slice(0, 40)}`);
+    // V22.9.179(답 줄이기): 한 건 중복 답의 머리가 ‘💸 지출 중복 저장 안 함’ 에서 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ 로 바뀌었다
+    eq([again.rows, /^⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요\.\n01번 알바 · 80,000원/.test(again.text), fx.db.transactions.filter((row) => row.raw_text === "알바 80000").map((row) => row.type)], [[], true, ["expense"]], `배포 경계: 120초 안에 다시 보낸 ‘알바 80000’ 은 저장하지 않는다 — ${again.text.slice(0, 40)}`);
     eq([(await say(fx, "알바 90000", { gap: 30 })).saved, (await say(fx, "어제 알바 80000", { gap: 30 })).saved, (await say(fx, "알바 80000 현금", { gap: 30 })).saved], ["income/급여", "income/급여", "income/급여"],
       "배포 경계: 금액·날짜·원문이 다르면 저장한다");
     age(fx);

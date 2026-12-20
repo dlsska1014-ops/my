@@ -387,14 +387,16 @@ await attempt("T-10", () => withClock(DAY, () => fixture(async (fx) => {
     eq(reads, 1, "T-10 날짜 목록: 기록 조회는 한 번뿐이다(한도 안내를 위해 더 읽지 않는다)");
     ok(LIMIT_LINE.test(list), `T-10 500건에 닿으면 목록에 한 줄로 알린다 (${list.split("\n").filter((line) => /500건/.test(line)).join(" / ")})`);
     eq(list.split("\n").filter((line) => /500건/.test(line)).length, 1, "T-10 안내는 한 줄이다");
-    const listed = list.split("\n").filter((line) => /^\d{2,3}번 - /.test(line)).map((line) => line.split(" / ")[0]);
-    ok(listed.length >= 1 && listed.at(-1) === "500번 - 기록499" && /… 외 \d+건\(01~\d+번\)은 웹 가계부 기록에서 볼 수 있어요\./.test(list) && list.includes("구성원 모두의 기록이에요"), `T-10 목록은 읽은 500건의 가계부 번호로 최근 몇 건을 보인다(${listed.slice(-2).join(" · ")})`);
+    // V22.9.179(답 줄이기): 기록 줄이 ‘500번 - 기록499 / …’ 에서 ‘500번 기록499 · …’ 로 바뀌었다(1:1 목록이라 머리 줄 ‘구성원 모두의 기록이에요’ 는 남는다).
+    const listed = list.split("\n").filter((line) => /^\d{2,3}번 \S/.test(line)).map((line) => line.split(" · ")[0]);
+    ok(listed.length >= 1 && listed.at(-1) === "500번 기록499" && /… 외 \d+건\(01~\d+번\)은 웹 가계부 기록에서 볼 수 있어요\./.test(list) && list.includes("구성원 모두의 기록이에요"), `T-10 목록은 읽은 500건의 가계부 번호로 최근 몇 건을 보인다(${listed.slice(-2).join(" · ")})`);
 
     // 내 기록이 읽은 범위 밖(뒤쪽)에만 있다: 목록은 읽은 범위의 가계부 기록이고 ‘아직 기록이 없어요’ 라고 하지 않는다
     seed(520, (i) => i >= 510);
     const empty = await say(fx, "오늘 기록 보기");
     ok(!empty.includes("아직 기록이 없어요"), "T-10 읽은 범위에 내 기록이 없어도 한도에 닿았으면 ‘아직 기록이 없어요’ 라고 하지 않는다");
-    ok(empty.includes("500번 - 기록499") && LIMIT_LINE.test(empty), "T-10 대신 읽은 범위의 가계부 기록과 한도를 보인다");
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴.
+    ok(empty.includes("500번 기록499 · ") && LIMIT_LINE.test(empty), "T-10 대신 읽은 범위의 가계부 기록과 한도를 보인다");
 
     // 번호로 지우기·고치기: 한도에 닿은 날에도 읽은 범위 안의 번호는 누구의 기록이든 그 번호다(못 찾은 안내도 한도 줄도 없다)
     seed(520, (i) => i % 100 === 0);
@@ -421,7 +423,8 @@ await attempt("T-10", () => withClock(DAY, () => fixture(async (fx) => {
     seed(7, (i) => i % 2 === 0);
     const normal = await say(fx, "오늘 기록 보기");
     // V22.9.135 N-2: 일곱 건 모두 가계부 전체 순서로 보인다(내 기록 0·2·4·6 과 다른 구성원의 1·3·5).
-    ok(!/500건/.test(normal) && /01번 - 기록0/.test(normal) && /04번 - 기록3/.test(normal) && /07번 - 기록6/.test(normal), "T-10 보통 날 목록은 가계부 전체 순서다(안내 없음)");
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 기록0 · …’).
+    ok(!/500건/.test(normal) && /^01번 기록0 · /m.test(normal) && /^04번 기록3 · /m.test(normal) && /^07번 기록6 · /m.test(normal), "T-10 보통 날 목록은 가계부 전체 순서다(안내 없음)");
     const deleted = await say(fx, "삭제 02번");
     ok(deleted.includes("기록을 삭제했어요") && !fx.db.transactions.some((item) => item.id === "t10-0001"), "T-10 번호로 지우기는 그 번호(다른 구성원의 기록이어도)를 지운다");
   } finally { stop(); }

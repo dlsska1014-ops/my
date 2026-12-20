@@ -362,13 +362,15 @@ await attempt("U-13", () => withClock(U13_DAY, () => fixture(async (fx) => {
   // 1) ‘방금 삭제’: 맞는 기록(저녁)을 지우고, 번호 없이 적고 번호 없는 ‘복구’로 안내한다.
   const removed = await say(fx, "방금 삭제");
   ok(!fx.db.transactions.some((item) => item.id === "u13-latest") && fx.db.transactions.some((item) => item.id === "u13-first"), "U-13 방금 삭제: 목록 밖의 최신 기록(저녁)을 지우고 01번(아침)은 그대로다");
-  ok(/기록을 삭제했어요/.test(removed) && removed.includes("저녁 / 1,600원"), `U-13 방금 삭제: 지운 기록을 적는다 (실제 ${JSON.stringify(removed.slice(0, 160))})`);
+  // V22.9.179(답 줄이기): 기록 줄 ‘저녁 / 1,600원 / …’ → ‘저녁 · 1,600원 · …’(번호를 모르면 번호 없이).
+  ok(/기록을 삭제했어요/.test(removed) && removed.includes("저녁 · 1,600원"), `U-13 방금 삭제: 지운 기록을 적는다 (실제 ${JSON.stringify(removed.slice(0, 160))})`);
   ok(!numberedLine.test(removed), `U-13 방금 삭제: 번호를 모르면 ‘01번’ 같은 번호를 적지 않는다 (실제 ${JSON.stringify(removed.slice(0, 160))})`);
   ok(/되돌리려면: 복구(?:\n|$)/.test(removed), "U-13 방금 삭제: 되돌리기 안내는 번호 없는 ‘복구’다");
   // 2) ‘복구’: 지운 기록이 돌아오고, 답장 줄에 지어낸 번호가 없다.
   const restored = await say(fx, "복구");
   ok(fx.db.transactions.some((item) => item.id === "u13-latest"), "U-13 복구: 지운 기록(저녁)이 돌아온다");
-  ok(/기록을 복구했어요/.test(restored) && restored.includes("저녁 / 1,600원") && !numberedLine.test(restored), `U-13 복구: 번호 없이 적는다 (실제 ${JSON.stringify(restored.slice(0, 160))})`);
+  // V22.9.179(답 줄이기): ‘저녁 / 1,600원’ → ‘저녁 · 1,600원’.
+  ok(/기록을 복구했어요/.test(restored) && restored.includes("저녁 · 1,600원") && !numberedLine.test(restored), `U-13 복구: 번호 없이 적는다 (실제 ${JSON.stringify(restored.slice(0, 160))})`);
   // 3) ‘방금 금액 5000’: 번호로 이어지는 수정 세션을 열지 않고 아무것도 바꾸지 않는다.
   const edited = await say(fx, "방금 금액 5000");
   eq(fx.db.transactions.find((item) => item.id === "u13-latest")?.amount, 1600, "U-13 방금 수정: 번호를 모르는 기록은 바꾸지 않는다");
@@ -381,9 +383,11 @@ await attempt("U-13", () => withClock(U13_DAY, () => fixture(async (fx) => {
   // 5) 목록 안의 ‘방금’ 기록은 예전처럼 번호로 적는다.
   fx.db.transactions = fx.db.transactions.filter((item) => !String(item.id).startsWith("u13-") || ["u13-first", "u13-latest"].includes(item.id));
   const small = await say(fx, "방금 삭제");
-  ok(small.includes("02번 기록을 삭제했어요") && small.includes("02번 - 저녁") && /되돌리려면: 복구 02번/.test(small), `U-13 목록 안의 기록은 예전처럼 번호(02번)로 적는다 (실제 ${JSON.stringify(small.slice(0, 160))})`);
+  // V22.9.179(답 줄이기): ‘02번 - 저녁’ → ‘02번 저녁 · ’.
+  ok(small.includes("02번 기록을 삭제했어요") && small.includes("02번 저녁 · ") && /되돌리려면: 복구 02번/.test(small), `U-13 목록 안의 기록은 예전처럼 번호(02번)로 적는다 (실제 ${JSON.stringify(small.slice(0, 160))})`);
   const back = await say(fx, "복구 02번");
-  ok(back.includes("02번 - 저녁"), "U-13 목록 안의 기록 복구도 예전처럼 번호로 적는다");
+  // V22.9.179(답 줄이기): ‘02번 - 저녁’ → ‘02번 저녁 · ’.
+  ok(back.includes("02번 저녁 · "), "U-13 목록 안의 기록 복구도 예전처럼 번호로 적는다");
 })));
 
 // ── U-14 수동 ‘기록하기’: 지출자 자격 없는 규칙이 섞인 경우 ─────────────────────────────

@@ -112,6 +112,9 @@ try {
   ok(!!botMatch, "봇 말풍선이 있다");
   const preview = decode(botMatch[1]).split("\n");
   eq(me, "식사 60000원 카드", "내 말풍선은 9월 9일 예제 기록 문장이다");
+  // V22.9.179(답 줄이기): 저장 답의 안내가 ‘👉 수정 01번 · 삭제 01번’ 한 줄로 줄어 ‘금액 13000’ 예시가 빠졌다. 둘러보기 문장(‘수정 01번 금액 13000’)이 맞는지는
+  // 같은 기록에 그 한 줄 명령을 실제로 보내 금액이 13,000원으로 바뀌는지로 본다(아래 5절).
+  let oneLineEditAmount = null;
   const real = await fixture(async (kfx) => withClock("2026-09-09", async () => {
     const choose = await skill(kfx, me);
     ok(choose.includes("우리집 생활비"), "픽스처 계정은 처음에 가계부를 고르게 한다");
@@ -120,15 +123,20 @@ try {
     const reply = await skill(kfx, me);
     const saved = kfx.db.transactions.slice(before);
     ok(saved.length === 1 && Number(saved[0].amount) === 60000 && saved[0].payment_method === "카드" && saved[0].transaction_date === "2026-09-09", "실제 /skill 이 같은 문장을 9월 9일 카드 지출 60,000원 한 건으로 저장한다");
+    await skill(kfx, "수정 01번 금액 13000");
+    oneLineEditAmount = Number(kfx.db.transactions.find((row) => row.id === saved[0].id)?.amount);
     return reply;
   }));
   // V22.9.123: 저장 답의 ‘이번 달 …’ 한 줄(예산 사용률·이번 달 지출)은 그 가계부의 그달 자료에 따라 달라지는 줄이라 공개 예시 말풍선에는 싣지 않는다. 나머지 줄은 그대로 같아야 한다.
   const realLines = real.split("\n").filter((line) => !/^(?:📊|⚠️|🚨) 이번 달 /u.test(line));
   eq(real.split("\n").length - realLines.length, 1, "실제 저장 답에는 ‘이번 달 …’ 한 줄이 하나 있다(예시에서는 뺀다)");
-  eq(countOf(real, " / 외식"), 1, "픽스처 답의 분류(외식)는 한 번 나온다(바꿀 값이 있다)");
-  eq(countOf(real, "지출자: Bin"), 1, "픽스처 답의 지출자(Bin)는 한 번 나온다(바꿀 값이 있다)");
+  // V22.9.179(답 줄이기): 기록 줄이 ‘ / 외식’ → ‘ · 외식 · 💸 …’ 꼴이 됐다.
+  eq(countOf(real, " · 외식 · "), 1, "픽스처 답의 분류(외식)는 한 번 나온다(바꿀 값이 있다)");
+  // V22.9.179(답 줄이기): 1:1 저장 답에는 지출자 줄이 없다(예전 ‘지출자: Bin’) — 지출자 이름이 어디에도 나오지 않는지 본다.
+  eq(countOf(real, "지출자") + countOf(real, "Bin"), 0, "1:1 저장 답에는 지출자 줄·이름(Bin)이 없다(바꿀 값은 분류 하나다)");
   // V22.9.141: 한 건 저장 답은 첫 줄 하나(‘01번 - 식사 / 60,000원 / 카드 / 외식 · 💸 지출 저장했어요. (날짜)’)라 분류가 줄 끝이 아니라 ‘ · ’ 앞에 있다.
-  const mapped = realLines.map((line) => line.replace(/ \/ 외식( · 💸 지출 저장했어요\. \(\d{4}-\d{2}-\d{2}\))$/u, " / 식비$1").replace(/^지출자: Bin$/, "지출자: 민지"));
+  // V22.9.179(답 줄이기): 첫 줄이 ‘01번 식사 · 60,000원 · 카드 · 외식 · 💸 지출 저장했어요’(끝 날짜 없음)가 됐고 1:1 이라 지출자 줄이 없어 분류만 바꾼다.
+  const mapped = realLines.map((line) => line.replace(/ · 외식( · 💸 지출 저장했어요)$/u, " · 식비$1"));
   eq(JSON.stringify(preview), JSON.stringify(mapped), "봇 말풍선은 실제 저장 답과 줄마다 같다(분류·지출자만 예제 값)");
   ok(preview.includes("가계부: 우리집 생활비"), "가계부 이름은 실제 답과 같은 ‘우리집 생활비’다");
   ok(html.includes("<tr><th scope=\"row\">2026-09-09</th><td>식비</td><td>식사</td><td>60,000원</td></tr>"), "말풍선 기록은 아래 예제 표의 9월 9일 식사 60,000원(식비)과 같다");
@@ -193,7 +201,9 @@ try {
   }, { auditDeletes: true });
   ok(undo.deleted && new URL(undo.location, ORIGIN).searchParams.get("tab") === "transactions", "픽스처: 거래 내역에서 지우면 바로 지우고 거래 내역으로 돌아간다");
   ok(undo.toast.includes("<b>기록을 삭제했습니다</b>") && /<form class="abSaveFeedbackUndo" method="post" action="\/my\/restore">[^]*<button type="submit" class="abSaveFeedbackAction" data-ab-restore>되돌리기<\/button>/.test(undo.toast), "픽스처: 돌아간 화면의 삭제 알림에 ‘되돌리기’ 단추(POST /my/restore)가 있다");
-  ok(tour.includes("‘수정 01번 금액 13000’, ‘삭제 01번’") && real.includes('"수정 01번 금액 13000"') && real.includes('"삭제 01번"'), "카카오 수정·삭제 명령 예시가 실제 저장 답의 안내와 같다");
+  // V22.9.179(답 줄이기): 저장 답의 안내가 ‘수정: "수정 01번" 또는 "수정 01번 금액 13000"’·‘삭제: "삭제 01번"’ → ‘👉 수정 01번 · 삭제 01번’ 한 줄이 됐다.
+  // 번호 명령은 안내 줄과 같은지, ‘금액 13000’ 한 줄 꼴은 실제로 그 기록을 13,000원으로 고치는지 본다.
+  ok(tour.includes("‘수정 01번 금액 13000’, ‘삭제 01번’") && real.split("\n").includes("👉 수정 01번 · 삭제 01번") && oneLineEditAmount === 13000, `카카오 수정·삭제 명령 예시가 실제 저장 답의 안내 번호와 같고 ‘수정 01번 금액 13000’ 은 실제로 금액을 고친다 (고친 뒤 ${oneLineEditAmount})`);
   ok(tour.includes("‘예산 안 정한 지출’") && html.includes("예산 안 정한 지출 30,000원"), "‘예산 안 정한 지출’ 이름이 맨 위 홈 미리보기·앱 홈과 같다");
   const head = await get("/demo", { method: "HEAD" });
   ok(head.status === 200 && head.html === "", "HEAD /demo 는 본문 없이 열린다");

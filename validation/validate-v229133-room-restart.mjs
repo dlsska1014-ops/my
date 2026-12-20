@@ -178,7 +178,8 @@ await scene("삭제된 방에서 누른다", async (fx) => {
   check(() => ok(!fx.db.household_members.some((row) => row.household_id === newId && row.user_id === old?.id), "R-1 지운 가계부의 소유자였던 사람은 새 가계부에 저절로 들어가 있지 않다"), "old owner not member");
   // R-2: 그 뒤의 기록과 다른 참여자.
   const saved = await say(fx, "@말해가계부 커피2천원", { user: U2, room });
-  check(() => ok(/지출 저장했어요/.test(saved.text) && saved.text.includes(`가계부: ${ROOM_NAME}`) && fx.db.transactions.some((row) => row.household_id === newId && Number(row.amount) === 2000), `R-2 그 뒤의 기록은 새 가계부에 저장된다(${saved.text.slice(0, 40)})`), "saves after restart");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 새 가계부에 들어간 것은 DB 행과 새 번호 01번으로 본다
+  check(() => ok(/지출 저장했어요/.test(saved.text) && saved.text.startsWith("01번 커피 · 2,000원") && !saved.text.includes("가계부:") && fx.db.transactions.some((row) => row.household_id === newId && Number(row.amount) === 2000), `R-2 그 뒤의 기록은 새 가계부에 저장된다(${saved.text.slice(0, 40)})`), "saves after restart");
   const joined = await say(fx, "@말해가계부 라떼 4500원", { user: U1, room });
   check(() => ok(/지출 저장했어요/.test(joined.text) && fx.db.household_members.some((row) => row.household_id === newId && row.user_id === old?.id && row.role !== "owner"), "R-2 다른 참여자(지운 가계부의 소유자였던 사람 포함)는 기록 한 번으로 구성원으로 들어온다"), "others join");
   check(() => eq(JSON.stringify(ownersOf(fx, newId)), JSON.stringify([userByKey(fx, U2)?.id]), "R-2 소유자는 여전히 누른 사람 한 명이다"), "one owner");

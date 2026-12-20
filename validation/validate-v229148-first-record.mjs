@@ -123,13 +123,11 @@ t.eq(outcome(simple("가계부를 저장하지 못했어요. 잠시 후 다시 �
   // ‘numberWithCommas(amount) + memo’ 같은 식도 받았다. 표에만 남은 식(코드에서 없어진 식)도 떨어뜨린다.
   const NOT_USER_VALUES = new Map([
     ["구성원 권한", ["memberPolicyLabel(policy)"]], // 정해 둔 권한 문구
-    ["날짜", ["saved.transaction_date"]], // YYYY-MM-DD
+    // V22.9.179(답 줄이기): 중복 답의 ‘날짜: YYYY-MM-DD’ 줄과 저장 답·목록의 ‘수정: "…"’·‘삭제: "…"’ 줄이 없어졌다(안내는 ‘👉 수정 01번 · 삭제 01번’ — 이름표 줄이 아니다).
     ["내 권한", ["userHouseholdRoleLabel(role)", 'userHouseholdRoleLabel(current.role || "member")', "userHouseholdRoleLabel(joined.role)", "userHouseholdRoleLabel(myRole)", 'departed ? "나간 이력이 있어 소유자·관리자가 승인해야 참여해요" : "이 방에서 봇을 부르거나 거래를 보내면 바로 참여해요"']], // 소유자·관리자·구성원·조회전용(서버가 정한 권한 값), 참여 안내 두 문장(정해 둔 글)
     ["되돌리려면", ['numbered ? `복구 ${twoDigitSeq(seq)}번` : "복구"', 'kakaoRefundLinkUndoNoteV4(refundLinks, "delete")', "session.entryNo"]], // 복구 01번 · 복구(·옛 수정 창의 번호 — edit-state-machine.js), 환불 연결 안내(정해 둔 글 — 줄을 바꿔 붙는다)
     // V22.9.148(Codex 6차 검토 — V148:C-70): 줄 첫머리 이름표와 첫 식 사이에 고정 글이 있어도 모으며 새로 모인 것 — 모두 번호·날짜 머리·정해 둔 낱말이다.
     ["다시 하려면", ["session.entryNo", 'session.rowType === "income" ? "수입자" : "지출자"']], // 수정 창 번호·정해 둔 낱말(edit-flow-v4.js 되풀이 막기 답)
-    ["수정", ["dayPrefix", "seq", "twoDigitSeq(seq)"]], // 날짜 머리(kakaoEditDayPrefixV4 — ‘11월 20일 ’)·번호(‘01’) — 오늘기록·저장 답의 수정 안내
-    ["삭제", ["dayPrefix", "seq", "twoDigitSeq(seq)"]], // 같음(삭제 안내)
     ["번호만 보내도 돼요", ["payerWord(session)"]], // ‘지출자’·‘수입자’(edit-state-machine.js payerWord)
     ["설정 금액", ["numberWithCommas(amount)", "numberWithCommas(directBudget.amount)", "totalNote", "cta", "cleanupNotice"]], // 숫자, 빈 줄 뒤에 붙는 정해 둔 안내(전체 예산 — household-budget-commands.js kakaoTotalBudgetNote, 웹 화면 바로가기 — maybeKakaoCta, 진행 상태 정리 — guided-flow-state.js completeKakaoFlowState)
     ["수입", ["numberWithCommas(income)", 'incomeFocus ? ` · ${incomes.length}건` : ""', 'wholeThisMonth && aheadIncome ? ` (오늘 뒤 날짜 ${numberWithCommas(aheadIncome)}원 포함)` : ""']], // 숫자·건수
@@ -414,7 +412,9 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // + 받은 글의 낱말 뒤에 금액을 숫자로 쓴 글(같은 조건), paidPieceExample = 받은 글의 낱말 조각 뒤에 결제수단 한 낱말을 붙인 글(같은 조건) 또는 고정 예문). 사용자 글은 봇의
   // 말이 아니라 예시 줄로 빼도 봇 안내를 놓치지 않고, 세 답 모두 record_guard 표시(kakaoRecordGuardReplyV229120)라 관제가 글을 읽지 않는다. 달력에 없는 점 꼴의 같은 글
   // (kakaoDotQuantityAskTextV229167 — 표시 없이 보낸다)은 예시 줄이 고정 수량 예문뿐이다(dotDateExample 의 사용자 글 갈래는 빈 글).
-  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample"];
+  // V22.9.179(답 줄이기 F2): 열린 수정이 없을 때의 ‘취소’ 답 예시 줄(‘예: ${m}오늘 기록 보기 → ${m}삭제 01번’ — skill-handler.js mentionV229179)의 보간식은
+  // 단톡방이면 ‘@말해가계부 ’, 1:1 이면 빈 글인 정해 둔 값이다(사용자 글이 아니다 — 판정 낱말이 들 수 없다).
+  const EXAMPLE_VALUES = ["session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;
@@ -2905,9 +2905,11 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
     t.eq(r.stored, "TRANSACTION/ok", `1 1:1 ‘${utterance}’ 저장하는 관제 줄`);
   }
   const again = await kakao(fx, "서버 오류 수리비 30000원");
-  t.ok(again.text.includes("중복 저장 안 함") && again.text.includes("‘별도 구매 추가 서버 오류 수리비 30000원’") && again.seen === "TRANSACTION/ok/handled", `1 1:1 같은 기록을 다시 보낸 답(원래 문장을 따옴표로 되풀이) = TRANSACTION/ok (${again.seen})`);
+  // V22.9.179(답 줄이기): 한 건 중복 답의 머리 줄은 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ 이다(원래 문장 되풀이는 그대로).
+  t.ok(again.text.includes("방금 저장한 기록과 같아 보여서 저장하지 않았어요") && again.text.includes("‘별도 구매 추가 서버 오류 수리비 30000원’") && again.seen === "TRANSACTION/ok/handled", `1 1:1 같은 기록을 다시 보낸 답(원래 문장을 따옴표로 되풀이) = TRANSACTION/ok (${again.seen})`);
   const today = await kakao(fx, "오늘기록");
-  t.ok(today.text.includes("01번 - 커피 / 4,500원") && today.text.includes("서버 오류 수리비 / 30,000원") && today.seen.split("/")[1] === "ok", `1 1:1 그 메모가 보이는 오늘기록 = ok (${today.seen})`);
+  // V22.9.179(답 줄이기): 목록 줄은 ‘01번 커피 · 4,500원 · …’ 꼴이다.
+  t.ok(today.text.includes("01번 커피 · 4,500원") && today.text.includes("서버 오류 수리비 · 30,000원") && today.seen.split("/")[1] === "ok", `1 1:1 그 메모가 보이는 오늘기록 = ok (${today.seen})`);
   const help = await kakao(fx, "도움말");
   t.ok(help.seen.startsWith("HELP/ok/") && help.text.includes("기록은 ‘점심 12000원’처럼 보내면 돼요.") && !help.text.includes("@말해가계부"), `3 1:1 도움말 예시에 @말해가계부 없음 (${help.text.replace(/\n/g, " / ").slice(0, 120)})`);
   const record = await kakao(fx, "기록하기");
@@ -2988,7 +2990,8 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
   Object.assign(fx.env, { KAKAO_SKILL_SECRET: SKILL_SECRET, NLU_METRICS_ENABLED: "1", NLU_PERSIST_FAILURE_SAMPLES: "0", NLU_STORE_REDACTED_TEXT: "0" });
   putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
   fx.db.households.find((row) => row.id === "house-home").name = "서버 오류 대응팀";
-  for (const [label, utterance, says] of [["한 건", "커피 4500원", "저장했어요"], ["같은 기록 다시", "커피 4500원", "중복 저장 안 함"], ["여러 건", "택시 8000원\n점심 12000원", "새로 저장 2건"]]) {
+  // V22.9.179(답 줄이기): 한 건 중복 답은 ‘중복 저장 안 함’ 대신 ‘방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ 이다(이 계정은 가계부가 둘이라 1:1 에도 가계부 줄이 있다).
+  for (const [label, utterance, says] of [["한 건", "커피 4500원", "저장했어요"], ["같은 기록 다시", "커피 4500원", "저장하지 않았어요"], ["여러 건", "택시 8000원\n점심 12000원", "새로 저장 2건"]]) {
     const r = await kakao(fx, utterance);
     t.ok(r.text.includes("서버 오류 대응팀") && r.text.includes(says), `1 가계부 이름 ‘서버 오류 대응팀’ 이 저장 답(${label})에 보인다 (${r.first})`);
     t.eq(`${r.seen} ${r.stored}`, "TRANSACTION/ok/handled TRANSACTION/ok", `1 가계부 이름이 오류 문구와 겹쳐도 저장(${label}) = TRANSACTION/ok`);
@@ -3331,7 +3334,9 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
       // V148:C-116(Codex 10차 검토): 웹에서 고친 메모의 줄 바꿈이 CRLF 이고 첫 줄이 번호 물음 꼴이면 단톡방은 보낼 때(CR 을 뺀 뒤) 그 줄 끝에 예시(‘ 예: @말해가계부 1’)를
       // 붙인다 — 표지도 보낼 글로 만들어야 처리함이다(9차 고침은 950자 안의 주소 없는 답을 다듬지 않아 단톡방에서 오류로 셌다). 1:1 은 예시가 붙지 않는다.
       const crlf = await menuOf("서버 오류 번호를 보내주세요.\r\n부품");
-      const crlfFirst = room ? "01번 - 서버 오류 번호를 보내주세요. 예: @말해가계부 1" : "01번 - 서버 오류 번호를 보내주세요.";
+      // V22.9.179(답 줄이기 — Codex 처음 검토 제품 P2-10): 기록 줄은 메모의 줄 바꿈(CRLF 포함)을 빈칸 하나로 접은 한 줄이다(‘01번 메모 · 금액원 · 분류’). 메모의 첫 줄이
+      // 답의 한 줄로 따로 서지 않으므로 단톡방도 예시를 붙이지 않는다(되풀이 줄 판정이 기록 줄로 알아본다) — 1:1 과 같은 첫 줄이고, 결과·저장하는 관제 줄은 그대로다.
+      const crlfFirst = "01번 서버 오류 번호를 보내주세요. 부품 · 5,000원 · 외식";
       check(crlf.seen === "EDIT/ok/handled" && crlf.stored === "EDIT/ok" && !crlf.metricRejected && crlf.first === crlfFirst,
         `${where} CRLF 메모(첫 줄 번호 물음 꼴)의 수정 창 ${crlf.seen} 저장 ${crlf.stored || "없음"} 첫 줄 ${json(crlf.first.slice(0, 48))}`);
     }
@@ -3356,7 +3361,7 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
     }
     {
       const r = await run(room, (say) => say("서버 오류 수리 8000원\n점심 12000원"));
-      check(r.seen === "TRANSACTION/ok/handled" && r.stored === "TRANSACTION/ok" && r.text.includes("서버 오류 수리 / 8,000원") && r.text.includes("새로 저장 2건"), `${where} 여러 건 저장(메모 ‘서버 오류 수리’) ${r.seen} ${r.stored}`);
+      check(r.seen === "TRANSACTION/ok/handled" && r.stored === "TRANSACTION/ok" && r.text.includes("• 서버 오류 수리 · 8,000원") && r.text.includes("새로 저장 2건") /* V22.9.179(답 줄이기): 여러 건 줄은 ‘• 메모 · 금액’ */, `${where} 여러 건 저장(메모 ‘서버 오류 수리’) ${r.seen} ${r.stored}`);
     }
     {
       const r = await run(room, async (say, fx, user) => {

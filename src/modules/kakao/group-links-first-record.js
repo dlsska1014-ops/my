@@ -1158,10 +1158,11 @@ export {
   fetchLegacyKakaoGroupLinkMap, getExplicitKakaoBotGroupKey, getKakaoBotGroupKey,
   getLinkedKakaoGroupHousehold, joinKakaoRoomOnCallV229115, kakaoGroupFirstKeys, kakaoGroupInfoText,
   kakaoGroupLinkItemSettingsKey, kakaoGroupLinksSettingsKey, kakaoRoomBindConfirmLine,
-  kakaoRoomBindDoneText, kakaoRoomDepartedFromHousehold, kakaoRoomPhaseOf, markKakaoGroupDeparture,
-  normalizeKakaoGroupLinkItem, parseKakaoGroupFirstMarker, preserveKakaoGroupDeparturesForMerge,
-  readKakaoGroupFirstSnapshot, readKakaoRoomRoutingSnapshot, reassignKakaoGroupLinkOwner,
-  removeKakaoGroupLink, restartKakaoRoomV229133, startKakaoRoomRecordSnapshot,
-  strictKakaoGroupMembershipRows, tryKakaoGroupFirstRecord, withKakaoGroupLifecycleLease,
+  kakaoRoomBindDoneText, kakaoRoomDepartedFromHousehold, kakaoRoomPhaseOf,
+  kakaoRoomTogetherCountV229163, markKakaoGroupDeparture, normalizeKakaoGroupLinkItem,
+  parseKakaoGroupFirstMarker, preserveKakaoGroupDeparturesForMerge, readKakaoGroupFirstSnapshot,
+  readKakaoRoomRoutingSnapshot, reassignKakaoGroupLinkOwner, removeKakaoGroupLink,
+  restartKakaoRoomV229133, startKakaoRoomRecordSnapshot, strictKakaoGroupMembershipRows,
+  tryKakaoGroupFirstRecord, withKakaoGroupLifecycleLease,
 };
 // @build:exports-end

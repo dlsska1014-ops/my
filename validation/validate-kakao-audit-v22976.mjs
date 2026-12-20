@@ -65,7 +65,8 @@ await scenario(async (fx) => {
   const total = count(fx);
   await say(fx, "수정 02번");
   const pick = await say(fx, "1번");
-  t.ok(pick.text.includes("얼마로 바꿀까요") && !pick.text.includes("01번 - 커피"), "B-2 메뉴에 ‘1번’ → 02번의 금액 묻기(예전: 01번 커피 메뉴로 바뀜)");
+  // V22.9.179(답 줄이기): 기록 줄이 ‘01번 - 커피 / …’ 에서 ‘01번 커피 · …’ 로 바뀌어 없음 단언도 새 꼴로 본다.
+  t.ok(pick.text.includes("얼마로 바꿀까요") && !pick.text.includes("01번 커피"), "B-2 메뉴에 ‘1번’ → 02번의 금액 묻기(예전: 01번 커피 메뉴로 바뀜)");
   await say(fx, "13000");
   t.eq(byMemo(fx, "점심").amount, 13000, "B-2 이어 보낸 13000 은 02번(점심)에 반영");
   t.eq(byMemo(fx, "커피").amount, 4500, "B-2 01번(커피)은 그대로");
@@ -81,7 +82,8 @@ await scenario(async (fx) => {
   await say(fx, "1번");
   t.eq(byMemo(fx, "택시").user_id, "user-bin", "B-2 지출자 선택지에 ‘1번’ → 1. Bin(예전: 01번 메뉴로 빠짐)");
   const outside = await say(fx, "1번");
-  t.ok(outside.text.includes("01번 - 커피 / 4,500원"), "B-2 세션이 없을 때 ‘1번’은 예전처럼 오늘의 01번 수정 메뉴");
+  // V22.9.179(답 줄이기): 기록 줄 ‘01번 - 커피 / 4,500원’ → ‘01번 커피 · 4,500원’.
+  t.ok(outside.text.includes("01번 커피 · 4,500원") && outside.text.includes("무엇을 바꿀까요?"), "B-2 세션이 없을 때 ‘1번’은 예전처럼 오늘의 01번 수정 메뉴");
   await say(fx, "취소");
   t.eq(count(fx), total, "B-2 어느 단계에서도 새 기록이 생기지 않는다");
 });
@@ -106,7 +108,8 @@ await scenario(async (fx) => {
   await seedToday(fx);
   await say(fx, "수정 01번");
   const list = await say(fx, "오늘 기록 보기");
-  t.ok(list.text.includes("🧾 2026-08-05 기록") && list.text.includes("01번 - 커피 / 4,500원"), "B-4 세션 중 ‘오늘 기록 보기’ → 목록(예전: ‘내용을 바꾸는 건가요?’)");
+  // V22.9.179(답 줄이기): 목록 제목 ‘🧾 2026-08-05 기록’ → ‘🧾 8월 5일 기록’, 기록 줄 ‘01번 - 커피 / 4,500원’ → ‘01번 커피 · 4,500원’.
+  t.ok(list.text.includes("🧾 8월 5일 기록") && list.text.includes("01번 커피 · 4,500원"), "B-4 세션 중 ‘오늘 기록 보기’ → 목록(예전: ‘내용을 바꾸는 건가요?’)");
   t.eq(byMemo(fx, "커피")?.memo, "커피", "B-4 01번 메모는 그대로");
   const summary = await say(fx, "이번달 요약");
   t.ok(summary.text.includes("📊 이번 달 요약"), "B-4 세션 중 ‘이번달 요약’ → 요약");

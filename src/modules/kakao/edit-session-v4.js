@@ -22,7 +22,7 @@ import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { stableShortHash } from "./identity-chat-first.js";
 import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
-import { detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
+import { addDays, detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
   deleteTransactionIfUnchanged, deleteTransactionWithAudit, numberWithCommas,
 } from "../domain/transactions-core.js";
@@ -194,7 +194,9 @@ function kakaoEditDayPrefixV4(date = "") {
   const today = formatDate(nowKstDate());
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
   if (!m || date === today) return "";
-  return m[1] === today.slice(0, 4) ? `${Number(m[2])}월 ${Number(m[3])}일 ` : `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 `;
+  // V22.9.179 Codex 처음 검토(제품 P1-2): 해를 빼는 것은 그 글을 이 명령 해석기(resolveKakaoEditDateV4 — 해 없는 날짜가 오늘보다 183일 넘게 뒤면 작년)로 다시 읽어
+  // 같은 날일 때만이다(kakaoDayLabelV229179). 예전에는 올해이기만 하면 뺐다 — 1월에 올해 12월 15일 기록의 안내 ‘12월 15일 삭제 01번’ 이 작년 12월 15일의 01번을 지웠다.
+  return `${kakaoDayLabelV229179(date)} `;
 }
 
 // N1·D4: 풀리지 않는 날짜 접두와 01 미만 번호는 아무것도 바꾸지 않고 거절한다.
@@ -255,9 +257,27 @@ function kakaoRestoreFailedNluV229148(outcome = {}) {
 }
 
 // T2: 수정 답장에 바뀐 기록을 적는다.
+// V22.9.179(답 줄이기 설계서 4-0): ‘기록: 메모 · 금액원 · 12월 16일’ — 아래 기록 줄과 같은 가름(‘ · ’)이고 날짜는 명령과 같은 ‘월 일’ 꼴이다(해가 다르면 해까지).
 function kakaoEditRecordLineV4(row = {}) {
-  const memo = row.memo || row.raw_text || row.category || "기록";
-  return `기록: ${memo} / ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원 / ${row.transaction_date || "-"}`;
+  const memo = String(row.memo || row.raw_text || row.category || "").replace(/\s+/g, " ").trim() || "기록";
+  const day = kakaoDayLabelV229179(row.transaction_date);
+  return `기록: ${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원${day ? ` · ${day}` : ""}`;
+}
+
+// V22.9.179: 날짜를 ‘12월 16일’(올해)·‘2025년 12월 16일’(다른 해)로 적는다. 오늘이어도 적는다(오늘이면 빈 글인 kakaoEditDayPrefixV4 와 다르다). 날짜 꼴이 아니면 "".
+// V22.9.179 Codex 처음 검토(제품 P1-2): 해는 올해이고 해를 뺀 글(‘12월 15일’)을 수정·삭제·목록 명령의 해석기로 다시 읽어 같은 날일 때만 뺀다 — 해 없는 날짜는
+// 오늘보다 183일 넘게 뒤면 작년으로 읽히므로(client/shared-input-parsers.js quickInputDate), 1월에 적은 올해 12월 기록은 ‘2026년 12월 15일’ 로 적는다.
+// V22.9.179 Codex 재검토(제품 P1-1): 안내는 나중에 보낸다 — 오늘만이 아니라 오늘부터 30일 뒤(KAKAO_DAY_LABEL_SHELF_DAYS_V229179)에 보내도 같은 날로 읽힐 때만 해를 뺀다.
+// 12월 31일에 적은 올해 1월 1일 기록의 안내 ‘1월 1일 삭제 01번’ 을 다음 날 보내면 새해 1월 1일의 01번을 지웠다. 해석은 오늘에서 멀어질수록 한쪽으로만 바뀌므로
+// (해가 바뀌면 그해 날짜로, 183일 안으로 들어오면 그해로) 두 끝이 같으면 그 사이 날도 같다. 30일 뒤에 보내는 안내는 드물다(그 뒤로는 해를 붙인 목록 제목이 같은 날을 가리킨다).
+const KAKAO_DAY_LABEL_SHELF_DAYS_V229179 = 30;
+function kakaoDayLabelV229179(date = "") {
+  const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const short = `${Number(m[2])}월 ${Number(m[3])}일`;
+  const now = nowKstDate(), today = formatDate(now);
+  const readsAs = (day) => quickInputDate(foldInputWidth(short), day) === date;
+  return m[1] === today.slice(0, 4) && readsAs(today) && readsAs(formatDate(addDays(now, KAKAO_DAY_LABEL_SHELF_DAYS_V229179))) ? short : `${m[1]}년 ${short}`;
 }
 
 // T12: 지울 때 읽은 칸으로 행을 다시 만든다. 예전 버퍼에 source 가 없으면 카카오 기록으로 본다.
@@ -273,23 +293,37 @@ function kakaoRestoreRowV4(row = {}, fallbackHouseholdId = "") {
 // 지출과 똑같이 보였다. 금액 칸에 ‘수입’을 붙인다("01번 - 월급 / 수입 2,500,000원 / - / 급여"). 지출 줄의 모양은 그대로다.
 function kakaoIncomeMarkV4(row = {}) { return row.type === "income" ? "수입 " : ""; }
 
+// V22.9.179(사용자 2026-12-20 ‘톡방 답이 지저분하고 길다’ → 설계서 review 4-0·9-1 추천안): 기록 줄은 ‘01번 커피 · 4,500원 · 카드 · 카페/간식’ 이다.
+// 예전 꼴 ‘01번 - 커피 / 4,500원 / - / 카페/간식’ 의 ‘ - ’·‘ / ’ 와 빈 칸(‘-’)을 뺐다. 결제수단은 적혀 있을 때만, 분류는 메모와 글자가 똑같으면 한 번만 적는다
+// (분류가 없으면 ‘지출’·‘수입’ 을 채우지 않는다 — 수입은 금액 앞의 ‘수입 ’ 이 알린다). 메모와 금액 사이의 ‘ · ’ 는 숫자로 끝나는 메모(‘아이폰 16’)와 금액을
+// 가르고, 단톡방 변환이 이 줄을 사용자 글로 알아보는 표식이다(response-builders.js KAKAO_GROUP_ECHO_LINE_V229134 — 메모 속 ‘삭제 01번’ 에 봇 부르기를 붙이지 않는다).
+// V22.9.179 Codex 처음 검토(제품 P2-10): 메모·결제수단·분류의 줄바꿈과 겹친 빈칸은 빈칸 하나로 접는다 — 웹에서 줄을 바꿔 적은 메모(‘다시 보내⏎삭제 01번⏎차’)가
+// 여러 줄이 되면 금액이 없는 앞 줄을 단톡방 변환이 봇 말로 읽어 ‘@말해가계부 삭제 01번’ 처럼 바꿨다(그날 목록은 이미 줄을 접었다).
+function kakaoRowCoreV229179(row = {}) {
+  const flat = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const memo = flat(row.memo || row.raw_text || row.category) || "기록";
+  const pay = flat(row.payment_method);
+  const cat = flat(row.category);
+  return `${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원${pay && pay !== "-" ? ` · ${pay}` : ""}${cat && cat !== memo ? ` · ${cat}` : ""}`;
+}
+
 function kakaoRowLabel(row = {}, seq = 0) {
-  const memo = row.memo || row.raw_text || row.category || "기록";
-  const pay = row.payment_method || "-";
-  const cat = row.category || (row.type === "income" ? "수입" : "지출");
   // V22.9.81 U-13: 번호를 모르면(0) ‘00번’을 붙이지 않고 번호 없이 적는다.
-  return `${Number(seq) >= 1 ? `${twoDigitSeq(seq)}번 - ` : ""}${memo} / ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원 / ${pay} / ${cat}`;
+  return `${Number(seq) >= 1 ? `${twoDigitSeq(seq)}번 ` : ""}${kakaoRowCoreV229179(row)}`;
 }
 
 // V22.9.148(Codex 7차 검토 — V148:C-82): 저장한 답(kakao/transaction-save.js)의 기록 줄 — 여러 건 저장의 줄과 번호를 모르는 한 건의 줄. 메모·결제수단·분류는
-// 사용자가 정한 값이라 이 줄이 든 답은 만든 곳의 표시(saved)로 센다. 기록 줄 꼴(‘… / 금액원 / …’)을 내는 함수는 이 모듈의 넷(kakaoRowLabel·kakaoEditRecordLineV4·
-// 아래 둘)뿐이다 — 검사(validate-v229148-first-record 6-k C-64)가 이 함수들의 쓰임을 모두 따라가 답마다 결과를 적었는지 본다.
+// 사용자가 정한 값이라 이 줄이 든 답은 만든 곳의 표시(saved)로 센다. 기록 줄 꼴(V22.9.179 부터 ‘… · 금액원 · …’)을 내는 함수는 이 모듈의 넷(kakaoRowLabel·
+// kakaoEditRecordLineV4·아래 둘)과 그 바탕(kakaoRowCoreV229179)뿐이다 — 검사(validate-v229148-first-record 6-k C-64)가 이 함수들의 쓰임을 모두 따라가 답마다 결과를 적었는지 본다.
+// V22.9.179: 여러 건 저장의 줄은 ‘• 커피 · 4,500원’(오늘이 아니면 ‘• 12월 15일 택시 · 12,000원’)이다 — 예전 ‘2026-12-16 · 지출 · 커피 / 4,500원 / -’ 에서 오늘 날짜·구분·
+// 빈 결제수단을 뺐다. 수입은 금액 앞의 ‘수입 ’ 으로 알린다. 번호 없는 한 건의 줄은 목록 줄에서 번호만 뺀 것이다(예전에는 수입 표시가 없었다).
 function kakaoSavedBulkRowLineV229148(row = {}) {
-  const memo = row.memo || row.raw_text || row.category || "기록";
-  return `${row.transaction_date} · ${row.type === "income" ? "수입" : "지출"} · ${memo} / ${numberWithCommas(row.amount)}원 / ${row.payment_method || "-"}`;
+  // V22.9.179 Codex 처음 검토(제품 P2-10): 메모의 줄바꿈은 빈칸 하나로(kakaoRowCoreV229179 와 같다).
+  const memo = String(row.memo || row.raw_text || row.category || "").replace(/\s+/g, " ").trim() || "기록";
+  return `• ${kakaoEditDayPrefixV4(row.transaction_date)}${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원`;
 }
-function kakaoSavedRowLineV229148(saved = {}, typeText = "") {
-  return `${saved.memo || saved.raw_text || saved.category || "기록"} / ${numberWithCommas(saved.amount)}원 / ${saved.payment_method || "-"} / ${saved.category || typeText}`;
+function kakaoSavedRowLineV229148(saved = {}) {
+  return kakaoRowCoreV229179(saved);
 }
 
 function isKakaoRowOwnedByRequesterV2254(row = {}, userId = "", kakaoUserKey = "") {
@@ -981,9 +1015,9 @@ export {
   isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
   kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162, kakaoCategoryStepButtonTextV229165,
   kakaoCategoryStepPickTextV229165, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
-  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
-  kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
-  kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
+  kakaoDayLabelV229179, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
+  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4,
+  kakaoEditRecordLineV4, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
   kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
   kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,

@@ -105,7 +105,8 @@ const EDIT = (day) => ["01번 기록을 바꾸지 않았어요. 기록은 그대
 const EDIT_DATE = (day, example = "") => ["01번 기록을 바꾸지 않았어요. 기록은 그대로예요.", `${day} 기록 중에 같은 문장·같은 금액으로 저장한 기록이 이미 있어서 바꿀 수 없어요.`, ...(example ? [`서로 다른 지출이라면 이 기록을 지우고 이 문장으로 다시 보내 주세요: ‘${example}’`] : [])].join("\n");
 const SEPARATE = ["별도 구매를 추가하지 않았어요. 새 기록은 저장하지 않았어요.", "같은 날 같은 문장은 한 번 더 저장되지 않아요.", `서로 다른 구매라면 ‘별도 구매 추가’ 없이 문장 끝에 낱말을 하나 덧붙여 보내 주세요. 예: ‘${EXAMPLE}’`].join("\n");
 const SEPARATE_LONG = ["별도 구매를 추가하지 않았어요. 새 기록은 저장하지 않았어요.", "같은 날 같은 문장은 한 번 더 저장되지 않아요.", "서로 다른 구매라면 ‘별도 구매 추가’ 없이 문장 앞에 낱말을 하나 덧붙여 보내 주세요."].join("\n");
-const RESTORE = ["같은 내용의 기록이 이미 있어 복구하지 않았어요.", "복구하려던 기록: 01번 - 버스 / 1,500원 / - / 교통", "‘오늘 기록 보기’로 같은 내용의 기록을 확인해 주세요."].join("\n");
+// V22.9.179(답 줄이기): 복구하려던 기록 줄이 ‘01번 - 버스 / 1,500원 / - / 교통’ 에서 ‘01번 버스 · 1,500원 · 교통’ 꼴이 됐다(아래 N1·N4 도)
+const RESTORE = ["같은 내용의 기록이 이미 있어 복구하지 않았어요.", "복구하려던 기록: 01번 버스 · 1,500원 · 교통", "‘오늘 기록 보기’로 같은 내용의 기록을 확인해 주세요."].join("\n");
 const RESTORE_OTHER = (label, numbers) => ["같은 내용의 기록이 이미 있어 복구하지 않았어요.", `복구하려던 기록: ${label}`, "‘오늘 기록 보기’로 같은 내용의 기록을 확인해 주세요.", ...(numbers ? [`이 기록은 복구 목록에 남아 있어요. 다른 삭제 기록은 ${numbers}으로 되살릴 수 있어요.`] : [])].join("\n");
 const PENDING = ["앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.", "‘오늘기록’에서 확인해 주세요. 목록에 없어도 아직 저장 중일 수 있어요."].join("\n");
 const WEB_SAME = "같은 날·같은 문장·같은 금액의 카카오 기록이 이미 있어 바꾸지 못했습니다. 기존 기록은 그대로입니다.";
@@ -121,7 +122,8 @@ await withClock(DAY, async () => {
     c.ok(/지출 저장했어요/.test(first.text) && rowsOf(fx, key).length === 1, `${name} O-1a 첫 ‘버스 1500’ 저장`);
     clearGuards();
     const resend = await say(fx, "버스 1500", { key, room });
-    c.ok(/중복 저장 안 함 😊/.test(resend.text) && /중복 저장 안 함 1건/.test(resend.text) && rowsOf(fx, key).length === 1, `${name} O-1b 120초 안 같은 내용은 지금처럼 ‘중복 저장 안 함’(기록 1건)`);
+    // V22.9.179(답 줄이기): 한 건 중복 답은 ‘💸 지출 중복 저장 안 함 😊’·‘중복 저장 안 함 1건’ 대신 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ + 그 기록 줄이다
+    c.ok(/^⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요\.\n/.test(resend.text) && /\n01번 버스 · 1,500원/.test(resend.text) && rowsOf(fx, key).length === 1, `${name} O-1b 120초 안 같은 내용은 지금처럼 ‘중복 저장 안 함’(기록 1건)`);
     age(fx, key, 121); clearGuards();
     const again = await say(fx, "버스 1500", { key, room });
     c.eq(again.text, SINGLE, `${name} O-1c 121초 뒤 같은 문장 → 저장 안 함·이미 있음·그 문장 끝에 낱말을 덧붙인 예시(옛 코드: ‘잠시 후 같은 내용을 다시’)`);
@@ -396,9 +398,11 @@ await withClock(DAY, async () => {
     const key = `ops-restore-other-${room ? "room" : "direct"}`;
     for (const line of ["버스 1500", "커피 4500", "삭제 02번", "삭제 01번", "버스 1500"]) { await say(fx, line, { key, room }); clearGuards(); }
     const restore = await say(fx, "복구", { key, room }); clearGuards();
-    c.eq(restore.text, RESTORE_OTHER("01번 - 버스 / 1,500원 / - / 교통", "‘복구 02번’"), `${name} N1 걸린 ‘복구’ 답에 ‘이 기록은 복구 목록에 남아 있어요. 다른 삭제 기록은 ‘복구 02번’으로’(후속 2 전: 그 줄 없음)`);
+    c.eq(restore.text, RESTORE_OTHER("01번 버스 · 1,500원 · 교통", "‘복구 02번’"), // V22.9.179(답 줄이기): 새 기록 줄 꼴
+      `${name} N1 걸린 ‘복구’ 답에 ‘이 기록은 복구 목록에 남아 있어요. 다른 삭제 기록은 ‘복구 02번’으로’(후속 2 전: 그 줄 없음)`);
     const numbered = await say(fx, "복구 02번", { key, room }); clearGuards();
-    c.ok(/기록을 복구했어요/.test(numbered.text) && /커피 \/ 4,500원/.test(numbered.text) && rowsOf(fx, key).length === 2 && rowsOf(fx, key).some((t) => /커피/.test(String(t.raw_text))), `${name} N2 그 번호(‘복구 02번’)로 커피가 되살아난다`);
+    // V22.9.179(답 줄이기): 복구 답의 기록 줄이 ‘커피 · 4,500원’ 꼴이다
+    c.ok(/기록을 복구했어요/.test(numbered.text) && /커피 · 4,500원/.test(numbered.text) && rowsOf(fx, key).length === 2 && rowsOf(fx, key).some((t) => /커피/.test(String(t.raw_text))), `${name} N2 그 번호(‘복구 02번’)로 커피가 되살아난다`);
     const last = await say(fx, "복구", { key, room });
     c.ok(last.text === RESTORE && rowsOf(fx, key).length === 2, `${name} N3 다른 삭제 기록이 없으면 그 줄 없이 예전 답`);
   });
@@ -409,7 +413,7 @@ await withClock(DAY, async () => {
     for (const line of ["버스 1500", "커피 4500", "삭제 01번", "삭제 01번", "커피 4500"]) { await say(fx, line, { key }); clearGuards(); }
     const restore = await say(fx, "복구", { key }); clearGuards();
     const numbered = await say(fx, "복구 01번", { key });
-    const expected = RESTORE_OTHER("01번 - 커피 / 4,500원 / - / 카페/간식", "");
+    const expected = RESTORE_OTHER("01번 커피 · 4,500원 · 카페/간식", ""); // V22.9.179(답 줄이기): 새 기록 줄 꼴
     c.ok(restore.text === expected && numbered.text === expected && rowsOf(fx, key).length === 1, "N4 같은 번호의 앞 기록이 걸린 기록이면 그 번호를 알리지 않는다(‘복구 01번’ 도 같은 답, 기록 1건)");
   });
 
@@ -441,7 +445,8 @@ await withClock(DAY, async () => {
     await say(fx, "버스 1500", { key, room });
     clearGuards();
     const resend = await say(fx, "버스 1500", { key, room });
-    c.ok(/중복 저장 안 함 1건/.test(resend.text) && rowsOf(fx, key).length === 1, `${name} O-1v 기본 상태도 120초 안 재전송은 ‘중복 저장 안 함’`);
+    // V22.9.179(답 줄이기): 한 건 중복 답의 ‘중복 저장 안 함 1건’ 줄이 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ 로 바뀌었다
+    c.ok(/^⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요\.\n/.test(resend.text) && rowsOf(fx, key).length === 1, `${name} O-1v 기본 상태도 120초 안 재전송은 ‘중복 저장 안 함’`);
     age(fx, key, 121); clearGuards();
     const second = await say(fx, "버스 1500", { key, room });
     c.ok(/지출 저장했어요/.test(second.text) && /02번/.test(second.text) && rowsOf(fx, key).length === 2, `${name} O-1w 기본 상태에서 121초 뒤 같은 문장은 둘째 기록으로 저장`);

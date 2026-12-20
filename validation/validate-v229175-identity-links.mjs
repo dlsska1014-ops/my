@@ -727,7 +727,9 @@ await part("5부 한도에 닿는 1:1 첫 말", async () => {
   const noReply = (saved) => async (fx, forward) => { if (saved) await forward(); else { fx.trace.calls += 1; fx.trace.changes += 1; } return failure(503); };
   for (const [label, mode, { during = null, split = false, reply = null, linked = true, sent }] of [
     ["쓰기만 거절", "쓰기만 거절", { sent: [1, 1] }],
-    ...["끔", "켬", "함수 없음", "쓰기만 거절"].map((mode) => [`사용자 조회가 나뉨 · ${mode}`, mode, { split: true, sent: [0, 1] }]),
+    // V22.9.179(답 줄이기): 1:1 한 건 저장이 기본 이름 사용자의 구성원 명단 읽기(한 번)를 하지 않아, 사용자 조회가 나뉜 첫 말에도 남은 호출이 6회 남는다 —
+    // 켬은 쓰기 함수로 잇고(표 전체 쓰기 없음, 첫 말 49회), 쓰기만 거절은 함수가 거절된 뒤 표 전체로 잇는다(첫 말 50회 — 한도 안). 끔·함수 없음은 앞 판처럼 표 전체.
+    ...["끔", "켬", "함수 없음", "쓰기만 거절"].map((mode) => [`사용자 조회가 나뉨 · ${mode}`, mode, { split: true, sent: mode === "켬" ? [1, 0] : mode === "쓰기만 거절" ? [1, 1] : [0, 1] }]),
     ["겹침", "켬", { during: (fx) => putLinks(fx, { [login]: linkTo("user-wifi", "kakao_login") }), linked: false, sent: [1, 0] }],
     ["쓰기의 답을 못 받음(저장 안 됨)", "켬", { reply: noReply(false), linked: false, sent: [1, 0] }],
     ["쓰기의 답을 못 받음(저장은 됨)", "켬", { reply: noReply(true), sent: [1, 0] }],
@@ -761,6 +763,38 @@ await part("5부 한도에 닿는 1:1 첫 말", async () => {
 });
 
 // 답 앞에서 잇는 길: 겹치면 그만두고 오류로 올린다. 앞에서 한 판단(주인·통합 상태·잇기 제안)은 모두 버리고, 다음 요청이 새로 판단한 답은 그 일이 먼저 있었을 때와 같다.
+// V22.9.179(답 줄이기): 1:1 한 건 저장이 구성원 명단 읽기 하나를 덜 하면서, 위 ‘사용자 조회가 나뉨 · 켬’ 장면은 더 이상 남은 호출이 모자란 갈래(처음부터 표 전체 —
+// identity-chat-first.js hasDatabaseRoom(env, 6))를 지나지 않는다. 그 갈래를 요청 예산을 정해 둔 채 잇기 함수를 바로 불러 본다(남은 호출 넉넉함 = 30회 씀, 모자람 = 42회 씀).
+await part("5부 남은 호출이 모자란 잇기(단위)", async () => {
+  const link = (used, mode) => scene(mode, async (fx) => {
+    const self = `skill_identity:budget-v229175-${used}`, login = `kakao_login:90117500${used}`;
+    const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map(), __AB_DB_BUDGET: { used, limit: 50 } };
+    const message = await caught(() => persistIdentityAliases(env, [self, login], "user-bin", "skill", { trustedKakaoCaller: true }));
+    const links = linksOf(fx);
+    return [{ message, used: env.__AB_DB_BUDGET.used, links: [self, login].map((key) => links[key]?.user_id || "") }];
+  });
+  const row = (r) => [r.steps[0].message, r.steps[0].links, r.trace.changes, r.trace.fullReads, r.trace.fullWrites, r.steps[0].used <= 50];
+  // 넉넉함: 켬은 쓰기 함수 하나로 잇고, 쓰기만 거절은 함수가 거절된 뒤 표 전체로 잇는다(호출 2회 더).
+  eq(row(await link(30, "켬")), ["", ["user-bin", "user-bin"], 1, 0, 0, true], "5부 남은 호출 넉넉함 · 켬: 쓰기 함수로 잇는다(표 전체 없음)");
+  eq(row(await link(30, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 1, 1, 1, true], "5부 남은 호출 넉넉함 · 쓰기만 거절: 함수가 거절된 뒤 표 전체로 잇는다");
+  // 모자람: 함수를 부르지 않고 처음부터 표 전체로 잇는다 — 쓰기만 거절이어도 한도(50) 안에서 별칭을 잇는다(함수부터 불렀다면 거절 뒤 표 전체 2회가 한도를 넘는다).
+  eq(row(await link(42, "켬")), ["", ["user-bin", "user-bin"], 0, 1, 1, true], "5부 남은 호출 모자람 · 켬: 처음부터 표 전체로 잇는다(함수 쓰기 없음)");
+  eq(row(await link(42, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 0, 1, 1, true], "5부 남은 호출 모자람 · 쓰기만 거절: 함수를 부르지 않아 거절이 겹쳐도 한도 안에서 잇는다");
+  // V22.9.179 Codex 처음 검토(검사 P2-1): 실제 첫 말처럼 답 뒤 처리(afterReplyStrict)와 예약 2회를 둔 채, 갈래를 정하는 때의 남은 호출이 정확히 6회(30 → 41회 씀)와
+  // 5회(42회 씀)인 두 점을 본다 — 문턱을 5로 낮추거나 7로 올리면 둘 중 하나가 갈래를 바꾼다(변이 시험으로 확인).
+  const edge = (used, mode) => scene(mode, async (fx) => {
+    const self = `skill_identity:edge-v229179-${used}`, login = `kakao_login:90117900${used}`;
+    const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map(), __AB_DB_BUDGET: { used, limit: 50, reserved: 2 } };
+    const message = await caught(() => persistIdentityAliases(env, [self, login], "user-bin", "skill", { trustedKakaoCaller: true, afterReplyStrict: true }));
+    const links = linksOf(fx);
+    return [{ message, used: env.__AB_DB_BUDGET.used, links: [self, login].map((key) => links[key]?.user_id || "") }];
+  });
+  const edgeRow = (r) => [r.steps[0].message, r.steps[0].links, r.trace.lookups, r.trace.changes, r.trace.fullReads, r.trace.fullWrites, r.steps[0].used];
+  eq(edgeRow(await edge(41, "켬")), ["", ["user-bin", "user-bin"], 1, 1, 0, 0, 46], "5부 남은 호출 정확히 6 · 켬: 쓰기 함수로 잇는다(46회 — 예약 2회를 더해 한도 안)");
+  eq(edgeRow(await edge(41, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 1, 1, 1, 1, 48], "5부 남은 호출 정확히 6 · 쓰기만 거절: 거절 뒤 표 전체 2회까지 한도 안(48회 + 예약 2)");
+  eq(edgeRow(await edge(42, "켬")), ["", ["user-bin", "user-bin"], 0, 0, 1, 1, 47], "5부 남은 호출 정확히 5 · 켬: 처음부터 표 전체로 잇는다");
+  eq(edgeRow(await edge(42, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 0, 0, 1, 1, 47], "5부 남은 호출 정확히 5 · 쓰기만 거절: 함수를 부르지 않는다(불렀다면 거절 뒤 2회가 한도를 넘는다)");
+});
 await part("5부 겹치면 그만두고 다음에 새로 판단", async () => {
   const self = "skill_identity:race-v229175", login = "kakao_login:901175011";
   const strong = (userId) => ({ provider: "kakao", provider_subject: "901175011", user_id: userId });

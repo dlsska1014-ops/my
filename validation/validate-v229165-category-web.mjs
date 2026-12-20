@@ -212,7 +212,8 @@ await section("W1·W2·W3 카카오 1:1 저장", async () => {
       eq(r.saved, `expense/${name}`, `W1 분류 이름 ‘${word} ${10000 + n}’ → ${name}`);
     }
     const food = await say(fx, "식비 12000원");
-    ok(food.saved === "expense/식비" && /식비 · 💸 지출 저장했어요/.test(food.text) && !/분류 단추|\[외식\]/.test(food.text), `W1 ‘식비 12000원’ 은 식비로 저장하고 답도 식비다: ${food.text.slice(0, 120)}`);
+    // V22.9.179(답 줄이기): 분류가 메모(‘식비’)와 글자가 같아 기록 줄에는 한 번만 적는다 — 답의 분류가 식비임은 이번 달 줄(‘📊 이번 달 식비 …’)로 본다.
+    ok(food.saved === "expense/식비" && /\d{2,3}번 식비 · 12,000원 · 💸 지출 저장했어요/.test(food.text) && /📊 이번 달 식비 /.test(food.text) && !/분류 단추|\[외식\]/.test(food.text), `W1 ‘식비 12000원’ 은 식비로 저장하고 답도 식비다: ${food.text.slice(0, 120)}`);
     eq((await say(fx, "식비 카드 12100")).saved, "expense/식비", "W1 결제수단 말만 남은 ‘식비 카드 12100’ = 식비(메모 ‘식비’)");
     eq((await say(fx, "식비 모임 12200")).saved, "expense/기타지출", "W1 메모가 두 낱말인 ‘식비 모임 12200’ 은 기타지출 그대로");
     eq((await say(fx, "용돈 10000")).saved, "income/용돈", "W1 ‘용돈 10000’ 은 수입 그대로(결정 대기)");

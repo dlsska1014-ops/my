@@ -308,6 +308,11 @@ const SOFT = process.env.V22980_SOFT === "1";
 // V22.9.178 판 의식(판 이름, 2026-12-19): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 19개를
 // 바탕(82ddab4f)과 견줘 판 이름을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 16·의도한 차이만 3·그 밖의 차이 0 — 이 판의 구현은 지문을 고치지 않았다),
 // 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(27becda8) 그대로다(= 바탕).
+// V22.9.179 구현(답 줄이기, 2026-12-21): 카톡 삭제·복구 답의 기록 줄이 ‘01번 - 저녁 / 12,000원 / 현금 / 식비’ 에서 ‘01번 저녁 · 12,000원 · 현금 · 식비’ 로 바뀌어
+// kakaoDelete·kakaoRestore 만 달라졌다(의도 — 글의 다른 바이트는 같다, 판 폴더 refund-check 의 대조). 환불 연결 쪽 지문(kakaoUndoItem 등)은 그대로다.
+// V22.9.179 판 의식(판 이름, 2026-12-20): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 21개를
+// 바탕(3527854a)과 견줘 판 이름과 이 판이 일부러 바꾼 글을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 16·의도한 차이만 5·그 밖의 차이 0 — 구현이 바꾼 열쇠 kakaoDelete·kakaoRestore 는 구현 커밋에서 고정했다),
+// 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(e4d9ed25) 그대로다.
 const FLAG_OFF_GOLDEN = {
   "home": "200 c2ade24a0e003e4f63090c73",
   "homeTrend": "200 c876d1a87e70458c3e8bb677",
@@ -317,23 +322,23 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 65226b69fe4e3b729179fb0c",
   "reportsWeek": "200 aaecd9cfebe49d3151315ec1",
-  "analysis": "200 6344821e667b65cb05bb8d26",
+  "analysis": "200 f0d593483f85b586a57ac60f",
   "backupPage": "200 05ce21cb9456263cc60f7d2c",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 4889e93d9b8fa49f46a15124",
-  "backupMonth": "200 83cece425b41e33a36979d52",
+  "backupFull": "200 8abcb4c47664fbadbe7dc9af",
+  "backupMonth": "200 94d45c33c6ec112fca2a89a7",
   "candidate": "200 48422e08636a4474d2369f95",
   "legacyErr": "200 6bf48206a5c0bb2bfdd06a26",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
   "apiBatch": "200 {\"ok\":true,\"updatedCount\":1}",
   "adminBulk": "303 /?legacy=1&month=2026-10&household_id=house-home&tab=transactions&msg=bulk_updated",
-  "kakaoDelete": "59d0ab376fbb9feece99ac94",
+  "kakaoDelete": "6d237a2d14c1f1617005c7e8",
   "kakaoUndoItem": "4b4cef4eedf1c84f21621d08",
-  "kakaoRestore": "6e0dda7e90c6a0802b704a2d"
+  "kakaoRestore": "7f48e8d67ec21379032764d3"
 };
 
 const failures = [];

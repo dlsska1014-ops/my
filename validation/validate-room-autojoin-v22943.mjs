@@ -83,7 +83,8 @@ await withFixture(async (f) => {
   eq(f.db.transactions.at(-1).user_id, memberId, "joining record keeps the participant as spender");
   ok(joined.text.includes("이 방의 공동 가계부에 참여했어요"), "auto room join keeps the shared-ledger wording");
   ok(joined.text.includes("내 권한: 기록·수정"), "join notice states the member permission");
-  ok(joined.text.includes("삭제:"), "record-and-edit member still sees edit/delete hints");
+  // V22.9.179(답 줄이기): ‘수정:’/‘삭제:’ 두 줄이 그날 첫 기록의 ‘👉 …’ 한 줄로 바뀌었다(단톡방은 명령마다 @말해가계부).
+  ok(joined.text.includes("👉 @말해가계부 수정 02번 · @말해가계부 삭제 02번"), "record-and-edit member still sees edit/delete hints");
 
   const denied = await skill(f, "구성원 권한 기록만", { key: memberKey });
   ok(denied.text.includes("소유자만"), "member cannot change the member permission");
@@ -104,11 +105,13 @@ await withFixture(async (f) => {
   const beforeAdd = txCount(f);
   const added = await skill(f, "빵 2500", { key: memberKey });
   eq(txCount(f), beforeAdd + 1, "record-only member can still add records");
-  ok(added.text.includes("구성원 권한: 기록만") && !added.text.includes("삭제:"), "record-only save reply drops edit/delete hints");
+  // V22.9.179(답 줄이기): 기록만 한 줄은 그날 첫 기록·지난 날짜에만 붙는다 — 그날 둘째 기록인 이 답에는 안내 줄도 기록만 줄도 없다(첫 기록의 기록만 줄은 아래 늦게 온 구성원 답에서 본다).
+  ok(!added.text.includes("👉") && !added.text.includes("삭제 0") && !added.text.includes("기록만 할 수 있어요") && added.text.includes("03번 빵 · 2,500원"), "record-only save reply drops edit/delete hints");
   const bulkBefore = txCount(f);
   const bulk = await skill(f, "김밥 3000\n라면 4000", { key: memberKey });
   eq(txCount(f), bulkBefore + 2, "record-only member can add several records at once");
-  ok(bulk.text.includes("구성원 권한: 기록만") && !bulk.text.includes("수정할 번호는"), "record-only bulk reply drops the edit hint");
+  // V22.9.179(답 줄이기): ‘구성원 권한: 기록만 · …’ → ‘기록만 할 수 있어요 · …’, 번호 안내 ‘수정할 번호는 …’ → ‘번호는 …’.
+  ok(bulk.text.includes("기록만 할 수 있어요 · 수정·삭제는 소유자나 관리자에게 요청해 주세요.") && !bulk.text.includes("번호는 ‘") && !bulk.text.includes("👉"), "record-only bulk reply drops the edit hint");
 
   for (const command of ["삭제 01번", "수정 01번 금액 5000", "방금 삭제", "복구", "수정 01번", "01번 삭제"]) {
     const snapshot = JSON.stringify(f.db.transactions);
@@ -127,7 +130,8 @@ await withFixture(async (f) => {
 
   const late = await skill(f, "택시 8000", { key: lateKey });
   eq(roleOf(f, userIdOf(f, lateKey), ledger), "member", "newcomer still joins under record only");
-  ok(late.text.includes("내 권한: 기록만"), "newcomer joining under record only is told so");
+  // V22.9.179(답 줄이기): 기록만 구성원의 그날 첫 기록에는 안내 줄 대신 기록만 한 줄이 붙는다(위 둘째 기록 답에서 뺀 성질을 여기서 본다).
+  ok(late.text.includes("내 권한: 기록만") && late.text.includes("기록만 할 수 있어요 · 수정·삭제는 소유자나 관리자에게 요청해 주세요.") && !late.text.includes("👉"), "newcomer joining under record only is told so");
 
   const back = await skill(f, "구성원 권한 기록 수정", { key: ownerKey });
   ok(back.text.includes("구성원 권한: 기록·수정"), "owner switches back to record and edit");

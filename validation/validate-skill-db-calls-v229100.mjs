@@ -108,11 +108,13 @@ await fixture(async fx => {
   t.ok(c.text.includes("03번"), "C: third record number");
   const d = await fx.say("간식 3000", { key: fx.member }); recordScene("D", d);
   t.ok(d.text.includes("참여했어요") && d.text.includes("내 권한: 기록·수정"), "D: membership and policy reply");
-  t.ok(d.text.includes("지출자: 카카오사용자 2"), "D: newly joined member keeps disambiguated payer name");
+  // V22.9.179(답 줄이기): 단톡방 저장 답의 지출자는 기록 줄 끝의 ‘ (이름)’ 이다(예전 ‘지출자: 이름’ 줄).
+  t.ok(d.text.includes("(카카오사용자 2) · 💸 지출 저장했어요") && !d.text.includes("지출자:"), "D: newly joined member keeps disambiguated payer name");
   lifecycleOrder(d, "D"); storedBeforeReply(d, "D");
   const e = await fx.say("저녁 15000", { key: fx.member }); recordScene("E", e);
   // V22.9.135 N-2: 번호는 그날 방 가계부 기록 전체의 순서다(소유자 셋 · 구성원의 간식 다음이라 05번).
-  t.ok(e.text.includes("05번 - 저녁"), "E: numbering is household-wide (V22.9.135)");
+  // V22.9.179(답 줄이기): 기록 줄은 ‘05번 저녁 · 15,000원 …’ 꼴이다.
+  t.ok(e.text.includes("05번 저녁 · "), "E: numbering is household-wide (V22.9.135)");
   const g = await fx.say("물 1000", { key: fx.member, room: "" }); recordScene("G", g);
   t.ok(g.text.includes("가계부를 선택"), "G: direct-message selection precedes saving");
   putSetting(fx, `kakao_selected_household_v2251:${fx.uid(fx.member)}`, hid);
@@ -124,7 +126,8 @@ await fixture(async fx => {
   clearRepeat();
   const i = await fx.say("커피 4500"); recordScene("I", i);
   t.eq(fx.db.transactions.length, count, "I: retry does not add a transaction");
-  t.ok(i.text.includes("중복 저장 안 함 1건") && i.text.includes("02번"), "I: duplicate keeps its original number");
+  // V22.9.179(답 줄이기): 한 건 중복 답은 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ + 원래 기록 줄이다.
+  t.ok(i.text.includes("방금 저장한 기록과 같아 보여서 저장하지 않았어요") && i.text.includes("02번 커피 · "), "I: duplicate keeps its original number");
   Object.assign(fx.env, { NLU_METRICS_ENABLED: "1", NLU_PERSIST_FAILURE_SAMPLES: "1", NLU_FAILURE_SAMPLE_RATE: "1" });
   const j = await fx.say("우유 1900"); recordScene("J", j);
   t.eq(j.calls.filter(call => pathIs(call, "/record_nlu_metric", "POST")).length, 1, "J: one aggregate metric request");
@@ -200,7 +203,8 @@ await fixture(async fx => {
   const duplicate = await fx.say("원본기록 22001");
   t.eq(fx.db.transactions.filter(row => row.household_id === original.household_id).length, 1, "same user_id with another source key still deduplicates");
   // V22.9.135 N-2: 번호는 누가 남겼는지와 상관없이 가계부 전체 순서이고 구성원 누구나 고친다 — 쓴 사람 표시가 다른 기록도 그 번호(01번)로 안내한다.
-  t.ok(duplicate.text.includes("중복 저장 안 함 1건") && duplicate.text.includes('수정 01번"'), "foreign source ownership keeps the household-wide number (V22.9.135)");
+  // V22.9.179(답 줄이기): 한 건 중복 답은 원래 기록 줄(번호 포함)만 보이고 수정·삭제 안내는 붙이지 않는다 — 번호는 그 줄의 ‘01번’ 이다.
+  t.ok(duplicate.text.includes("방금 저장한 기록과 같아 보여서 저장하지 않았어요") && duplicate.text.includes("\n01번 원본기록 · "), "foreign source ownership keeps the household-wide number (V22.9.135)");
   original.source_user_key = fx.owner;
   original.user_id = "different-user-id";
   clearRepeat();
@@ -218,7 +222,8 @@ await fixture(async fx => {
   const result = await fx.say("경계중복 23002");
   t.eq(fx.db.transactions.length, 501, "500-row T1 boundary still finds duplicates beyond the first page");
   t.ok(result.calls.some(call => pathIs(call, "/transactions", "GET") && call.url.searchParams.has("amount")), "500-row boundary uses the original complete dedupe scan");
-  t.ok(result.text.includes("중복 저장 안 함 1건") && result.text.includes("수정할 번호는"), "bounded snapshot does not invent an edit number");
+  // V22.9.179(답 줄이기): 번호를 셀 수 없으면(그날 500건) 중복 답의 기록 줄에 번호가 없다(번호를 지어내지 않는다).
+  t.ok(result.text.includes("방금 저장한 기록과 같아 보여서 저장하지 않았어요") && result.text.includes("\n경계중복 · 23,002원") && !/\d\d번/.test(result.text), "bounded snapshot does not invent an edit number");
 });
 
 await fixture(async fx => {

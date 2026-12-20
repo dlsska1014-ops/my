@@ -23,6 +23,8 @@ const key = (label) => createHash("sha256").update(`v229134-room-hints-${label}`
 
 const SECRET = "validate-v229134-room-hints-secret";
 const DAY = "2026-11-20";
+// V22.9.179(답 줄이기): 찾지 못한 번호의 답·번호 보는 말은 ISO 날짜 대신 ‘11월 20일’ 꼴이다(kakaoDayLabelV229179).
+const DAY_LABEL = "11월 20일";
 const BOT = "@말해가계부";
 const FOOTER = `단톡방에서는 말 앞에 ${BOT} 를 붙여 보내 주세요.`;
 const NOTICE = "환급(돌려받은 돈)은 이 정산에서 빼지 않아요. 환급 미리보기는 웹 정산 화면에서 볼 수 있고, 일반 정산 금액과 완료 이력에는 반영하지 않습니다.";
@@ -395,10 +397,12 @@ const userByKey = (fx, userKey) => fx.db.users.find((user) => user.kakao_user_ke
 await scene("삭제·복구를 그냥 보내던 방", async (fx) => {
   const room = key("room-hints"), A = key("a"), B = key("b");
   const saved = await say(fx, "커피 5000원", { user: A, room });
-  check(() => ok(saved.lines.includes(`수정: "${BOT} 수정 01번" 또는 "${BOT} 수정 01번 금액 13000"`) && saved.lines.includes(`삭제: "${BOT} 삭제 01번"`), `M-1 단톡방 저장 답의 수정·삭제 안내에 봇 부르기가 적힌다(${saved.lines.filter((line) => /^(수정|삭제):/.test(line)).join(" | ")})`), "room save hint");
-  check(() => ok(saved.text.includes("지출 저장했어요") && saved.text.includes("01번 - 커피 / 5,000원") && !saved.text.includes(FOOTER), "M-1 저장 답의 다른 줄은 그대로이고 끝 한 줄은 붙지 않는다"), "room save rest");
+  // V22.9.179(답 줄이기): 수정·삭제 안내는 ‘👉 @말해가계부 수정 01번 · @말해가계부 삭제 01번’ 한 줄이다(명령마다 봇 부르기).
+  check(() => ok(saved.lines.includes(`👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번`) && !saved.lines.some((line) => /^(수정|삭제):/.test(line)), `M-1 단톡방 저장 답의 수정·삭제 안내에 봇 부르기가 적힌다(${saved.lines.filter((line) => line.startsWith("👉 ")).join(" | ")})`), "room save hint");
+  check(() => ok(saved.text.includes("지출 저장했어요") && saved.text.includes("01번 커피 · 5,000원") && !saved.text.includes(FOOTER) /* V22.9.179: 기록 줄 새 꼴 */, "M-1 저장 답의 다른 줄은 그대로이고 끝 한 줄은 붙지 않는다"), "room save rest");
   const list = await say(fx, "오늘기록", { user: A, room });
-  check(() => ok(list.lines.includes(`수정: "${BOT} 수정 01번" 또는 "${BOT} 수정 01번 금액 13000"`) && list.lines.includes(`삭제: "${BOT} 삭제 01번"`) && !list.text.includes("내 기록만 보여요"), "M-1 ‘오늘기록’ 의 수정·삭제 안내에 적힌다(V22.9.135: ‘내 기록만 보여요 …’ 줄은 없어졌다)"), "room list hint");
+  // V22.9.179(답 줄이기): 목록의 안내도 ‘👉’ 한 줄이다.
+  check(() => ok(list.lines.includes(`👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번`) && !list.lines.some((line) => /^(수정|삭제):/.test(line)) && !list.text.includes("내 기록만 보여요"), "M-1 ‘오늘기록’ 의 수정·삭제 안내에 적힌다(V22.9.135: ‘내 기록만 보여요 …’ 줄은 없어졌다)"), "room list hint");
   const deleted = await say(fx, "삭제 01번", { user: A, room });
   check(() => ok(deleted.lines.includes(`되돌리려면: ${BOT} 복구 01번`) && deleted.text.includes("01번 기록을 삭제했어요"), `M-1 삭제 답의 복구 안내에 봇 부르기가 적힌다(${deleted.lines.at(-1)})`), "room delete hint");
   const restored = await say(fx, "복구 01번", { user: A, room });
@@ -411,14 +415,18 @@ await scene("삭제·복구를 그냥 보내던 방", async (fx) => {
   const hello = await say(fx, "안녕", { user: A, room });
   check(() => ok(hello.lines.includes(`• ${BOT} 점심 12000원 국민카드`) && hello.lines.includes(`• ${BOT} 어제 병원 15000원`) && !hello.text.includes(FOOTER), `M-1 인사 카드의 예시 줄마다 봇 부르기가 적힌다(${hello.lines.filter((line) => line.startsWith("• ")).join(" | ")})`), "room greeting bullets");
   const other = await say(fx, "내일 관리비 187000원", { user: A, room });
-  check(() => ok(other.lines.includes(`수정: "${BOT} 11월 21일 수정 01번" 또는 "${BOT} 11월 21일 수정 01번 금액 13000"`) && other.lines.includes(`삭제: "${BOT} 11월 21일 삭제 01번"`), "M-1 다른 날로 저장한 기록의 안내(날짜가 붙은 명령)에도 적힌다"), "room dated hint");
+  // V22.9.179(답 줄이기): 지난·다음 날짜 기록은 그날 첫 기록이 아니어도 안내가 붙고, 날짜가 붙은 명령마다 봇 부르기가 적힌다.
+  check(() => ok(other.lines.includes(`👉 ${BOT} 11월 21일 수정 01번 · ${BOT} 11월 21일 삭제 01번`) && other.lines[0].startsWith("11월 21일 01번 관리비 · "), "M-1 다른 날로 저장한 기록의 안내(날짜가 붙은 명령)에도 적힌다"), "room dated hint");
   const policy = await say(fx, "구성원 권한", { user: A, room });
   check(() => ok(policy.text.includes(`‘${BOT} 구성원 권한 기록만’ 또는 ‘${BOT} 구성원 권한 기록 수정’이라고 보내 주세요.`), `M-1 ‘A’ 또는 ‘B’이라고 보내 주세요 — 둘 다 적힌다(${policy.lines.find((line) => line.includes("이라고 보내")) || ""})`), "room chain hint");
   const named = await say(fx, "내 이름 민지", { user: B, room });
   check(() => ok(named.text.includes("내 이름을 ‘민지’로 변경했어요") && !named.text.includes(BOT), "M-1 이름을 바꾼 답(따옴표 안이 이름)에는 아무것도 붙지 않는다"), "room name plain");
   // 수정 창: 번호만 보낸 ‘수정 01번’ 뒤에 묻고 답하는 흐름의 안내에도 봇 부르기가 적힌다(단톡방에서는 답도 봇을 불러 보내야 한다).
   const second = await say(fx, "택시 8000원", { user: A, room });
-  const number = (second.text.match(/(\d\d)번 - 택시/) || [])[1] || "02";
+  // V22.9.179 Codex 처음 검토(검사 P2-3): 번호를 읽지 못하면 ‘02’ 로 대신하지 않는다 — 읽은 번호로만 뒤의 수정을 보낸다.
+  const number = (second.text.match(/^(\d\d)번 택시 · /m) || [])[1] || ""; // 줄 머리의 두 자리만(‘102번’ 의 끝 두 자리를 읽지 않게 — Codex 재검토 검사 P3)
+  check(() => ok(number === "02", `둘째 기록 답에서 번호를 읽는다(${second.text.replace(/\n/g, " | ")})`), "room second number");
+  check(() => ok(!second.lines.some((line) => line.startsWith("👉 ")), `V22.9.179 같은 날 둘째 기록 답에는 수정·삭제 안내가 붙지 않는다(${second.text.replace(/\n/g, " | ")})`), "room second no hint");
   const menu = await say(fx, `수정 ${number}번`, { user: A, room });
   check(() => ok(menu.lines.some((line) => line.startsWith(`한 줄로도 돼요: ${BOT} `)) && menu.lines.includes(`(그만하려면: ${BOT} 취소)`) && !menu.text.includes(FOOTER), `M-1 수정 창의 첫 안내: ‘한 줄로도 돼요’·‘그만하려면’ 줄에 봇 부르기(${menu.lines.slice(-2).join(" | ")})`), "room edit menu");
   const ask = await say(fx, "금액", { user: A, room });
@@ -432,8 +440,11 @@ await scene("삭제·복구를 그냥 보내던 방", async (fx) => {
 });
 await scene("1:1 채팅은 그대로", async (fx) => {
   const saved = await say(fx, "커피 5000원", { user: HOME_USER });
-  check(() => ok(saved.lines.some((line) => /^수정: "수정 \d\d번" 또는 "수정 \d\d번 금액 13000"$/.test(line)) && saved.lines.some((line) => /^삭제: "삭제 \d\d번"$/.test(line)) && !saved.text.includes(BOT), `M-1 1:1 저장 답은 그대로다(봇 부르기 없음)(${saved.lines.filter((line) => /^(수정|삭제):/.test(line)).join(" | ")})`), "direct save");
-  const seq = (saved.text.match(/(\d\d)번 - 커피/) || [])[1] || "01";
+  // V22.9.179(답 줄이기): 1:1 안내도 ‘👉 수정 01번 · 삭제 01번’ 한 줄(봇 부르기 없음).
+  check(() => ok(saved.lines.some((line) => /^👉 수정 \d\d번 · 삭제 \d\d번$/.test(line)) && !saved.text.includes(BOT), `M-1 1:1 저장 답은 그대로다(봇 부르기 없음)(${saved.lines.filter((line) => line.startsWith("👉 ")).join(" | ")})`), "direct save");
+  // V22.9.179 Codex 처음 검토(검사 P2-3): 번호를 읽지 못하면 ‘01’ 로 대신하지 않는다.
+  const seq = (saved.text.match(/^(\d\d)번 커피 · /m) || [])[1] || ""; // 줄 머리의 두 자리만(Codex 재검토 검사 P3)
+  check(() => ok(/^\d\d$/.test(seq), `1:1 저장 답에서 번호를 읽는다(${saved.text.replace(/\n/g, " | ")})`), "direct number");
   const deleted = await say(fx, `삭제 ${seq}번`, { user: HOME_USER });
   check(() => ok(deleted.lines.includes(`되돌리려면: 복구 ${seq}번`) && !deleted.text.includes(BOT), "M-1 1:1 삭제 답은 그대로다"), "direct delete");
   const unknown = await say(fx, "ㅁㄴㅇㄹ", { user: HOME_USER });
@@ -450,17 +461,17 @@ await scene("다른 사람의 번호", async (fx) => {
   // 2026-11-20 의 장면: 방에 처음 온 사람이 다른 사람의 저장 답을 보고 ‘삭제 01번’ 을 보냈다. V22.9.135 부터는 그 번호의 기록(A 의 커피)이 지워진다.
   const newcomer = await say(fx, "삭제 01번", { user: B, room });
   check(() => ok(newcomer.text.includes("01번 기록을 삭제했어요") && !coffee(), "N-2 다른 사람의 저장 답에 적힌 번호로 그 기록을 지운다(구성원 누구나)"), "newcomer delete");
-  check(() => ok(newcomer.lines.some((line) => /^01번 - 커피 \/ 5,000원 \/ .+ \(.+\)$/.test(line)) && newcomer.lines.includes(`되돌리려면: ${BOT} 복구 01번`), `N-2 지운 답: 기록 줄 끝에 그 기록의 지출자 이름, 복구 줄에 봇 부르기(${newcomer.lines.slice(0, 3).join(" | ")})`), "newcomer delete lines");
+  check(() => ok(newcomer.lines.some((line) => /^01번 커피 · 5,000원 · .+ \(.+\)$/.test(line)) && newcomer.lines.includes(`되돌리려면: ${BOT} 복구 01번`), `N-2 지운 답: 기록 줄 끝에 그 기록의 지출자 이름, 복구 줄에 봇 부르기(${newcomer.lines.slice(0, 3).join(" | ")})`), "newcomer delete lines");
   // 복구는 지운 사람이 한다(복구 목록은 지운 사람마다 따로 — A 의 ‘복구’ 로는 되살리지 못한다).
   const notMine = await say(fx, "복구 01번", { user: A, room });
   check(() => ok(notMine.text.includes("복구할 삭제 기록이 없어요.") && notMine.text.includes("복구는 기록을 지운 사람이") && !coffee(), `N-2 지우지 않은 사람의 ‘복구’ 는 되살리지 않고 누가 복구하는지 말한다(${notMine.lines.slice(0, 2).join(" | ")})`), "restore by other");
   const restored = await say(fx, "복구 01번", { user: B, room });
-  check(() => ok(restored.text.includes("기록을 복구했어요") && coffee() && restored.lines.some((line) => /^01번 - 커피 \/ 5,000원 \/ .+ \(.+\)$/.test(line)), `N-2 지운 사람의 ‘복구’ 로 되살리고 기록 줄에 지출자 이름(${restored.lines.slice(0, 2).join(" | ")})`), "restore by deleter");
+  check(() => ok(restored.text.includes("기록을 복구했어요") && coffee() && restored.lines.some((line) => /^01번 커피 · 5,000원 · .+ \(.+\)$/.test(line)), `N-2 지운 사람의 ‘복구’ 로 되살리고 기록 줄에 지출자 이름(${restored.lines.slice(0, 2).join(" | ")})`), "restore by deleter");
   // 자기 기록을 남기면 그날 가계부의 다음 번호다.
   const own = await say(fx, "친구 점심 오만원", { user: B, room });
-  check(() => ok(own.text.includes("02번 - 친구 점심 / 50,000원"), "N-2 B 의 첫 기록은 가계부 전체 순서로 02번이다"), "own second number");
+  check(() => ok(own.text.includes("02번 친구 점심 · 50,000원") /* V22.9.179: 기록 줄 새 꼴 */, "N-2 B 의 첫 기록은 가계부 전체 순서로 02번이다"), "own second number");
   const beyond = await say(fx, "삭제 03번", { user: B, room });
-  check(() => sameLines(beyond.text, [`${DAY} 03번 기록을 찾지 못했어요. 이 날 기록은 02번까지예요.`, `"${BOT} ${DAY} 기록"이라고 입력해 번호를 다시 확인해 주세요.`].join("\n"), "N-2 없는 번호: 그날 기록이 몇 번까지인지와 번호 보는 말(단톡방이라 봇 부르기가 붙는다)"), "beyond text");
+  check(() => sameLines(beyond.text, [`${DAY_LABEL} 03번 기록을 찾지 못했어요. 이 날 기록은 02번까지예요.`, `"${BOT} ${DAY_LABEL} 기록"이라고 입력해 번호를 다시 확인해 주세요.`].join("\n"), "N-2 없는 번호: 그날 기록이 몇 번까지인지와 번호 보는 말(단톡방이라 봇 부르기가 붙는다)"), "beyond text");
   check(() => ok(!beyond.text.includes("기록한 사람마다") && !beyond.text.includes("내 것이 아닌"), "N-2 ‘번호는 사람마다 따로’ 안내는 없다"), "beyond no per-person");
   // 소유자가 구성원의 기록을 번호로 고친다(답의 기록 줄에 그 기록의 지출자 이름).
   const edit = await say(fx, "수정 02번 금액 6000", { user: A, room });
@@ -471,20 +482,20 @@ await scene("다른 사람의 번호", async (fx) => {
   check(() => ok(theirs.text.includes("01번 기록을 삭제했어요") && theirs.text.includes("커피") && !coffee() && lunch(), "N-2 ‘삭제 01번’ 은 그날 가계부의 01번(다른 사람의 커피)을 지운다"), "member deletes other");
   // 기록이 없는 날: 찾지 못한 번호와 그날은 기록이 없다는 말.
   const lonely = await say(fx, "어제 삭제 01번", { user: C, room });
-  check(() => ok(lonely.text.includes("2026-11-19 01번 기록을 찾지 못했어요. 이 날은 기록이 없어요.") && lonely.text.includes(`"${BOT} 2026-11-19 기록"이라고 입력해 번호를 다시 확인해 주세요.`) && !lonely.text.includes("기록한 사람마다"), `N-2 기록이 없는 날의 없는 번호(${lonely.text.slice(0, 90)})`), "empty day");
+  check(() => ok(lonely.text.includes("11월 19일 01번 기록을 찾지 못했어요. 이 날은 기록이 없어요.") && lonely.text.includes(`"${BOT} 11월 19일 기록"이라고 입력해 번호를 다시 확인해 주세요.`) && !lonely.text.includes("기록한 사람마다"), `N-2 기록이 없는 날의 없는 번호(${lonely.text.slice(0, 90)})`), "empty day");
 });
 await scene("1:1 채팅의 없는 번호", async (fx) => {
   // 기록이 없는 날: 찾지 못했다는 말 + 그날은 기록이 없다는 말(1:1 이라 봇 부르기 없음).
   check(() => ok(!fx.db.transactions.some((row) => row.household_id === "house-home" && ["2026-02-03", "2026-02-04"].includes(row.transaction_date)), "픽스처: 2월 3일·4일에는 ‘우리집 생활비’ 기록이 없다"), "fixture empty days");
   const alone = await say(fx, "2월 3일 삭제 09번", { user: HOME_USER });
-  check(() => sameLines(alone.text, '2026-02-03 09번 기록을 찾지 못했어요. 이 날은 기록이 없어요.\n"2026-02-03 기록"이라고 입력해 번호를 다시 확인해 주세요.', "N-2 1:1 · 기록이 없는 날의 없는 번호"), "direct alone");
+  check(() => sameLines(alone.text, '2월 3일 09번 기록을 찾지 못했어요. 이 날은 기록이 없어요.\n"2월 3일 기록"이라고 입력해 번호를 다시 확인해 주세요.', "N-2 1:1 · 기록이 없는 날의 없는 번호"), "direct alone");
   // 같은 가계부의 다른 구성원이 남긴 기록도 1:1 에서 번호로 지운다(V22.9.134 까지는 ‘내 번호로는 지울 수 없어요’).
   const me = userByKey(fx, HOME_USER);
   const other = fx.db.household_members.find((row) => row.household_id === "house-home" && row.user_id !== me?.id);
   check(() => ok(me && other, "픽스처: ‘우리집 생활비’ 에 다른 구성원이 있다"), "fixture other member");
   fx.db.transactions.push({ id: "tx-v229134-other", household_id: "house-home", user_id: other?.user_id, type: "expense", amount: 7000, memo: "다른 사람의 기록", category: "기타지출", transaction_date: "2026-02-04", created_at: "2026-02-04T03:00:00.000Z", source: "web" });
   const shared = await say(fx, "2월 4일 삭제 01번", { user: HOME_USER });
-  check(() => ok(shared.text.startsWith("🗑️ 2월 4일 01번 기록을 삭제했어요.\n") && shared.lines.some((line) => /^01번 - 다른 사람의 기록 \/ 7,000원 \/ .+ \(.+\)$/.test(line)) && !shared.text.includes(BOT), `N-2 1:1 · 다른 구성원의 기록을 번호로 지우고 기록 줄에 그 사람 이름(봇 부르기 없음)(${shared.lines.slice(0, 2).join(" | ")})`), "direct shared");
+  check(() => ok(shared.text.startsWith("🗑️ 2월 4일 01번 기록을 삭제했어요.\n") && shared.lines.some((line) => /^01번 다른 사람의 기록 · 7,000원 · .+ \(.+\)$/.test(line)) && !shared.text.includes(BOT), `N-2 1:1 · 다른 구성원의 기록을 번호로 지우고 기록 줄에 그 사람 이름(봇 부르기 없음)(${shared.lines.slice(0, 2).join(" | ")})`), "direct shared");
   check(() => ok(!fx.db.transactions.some((row) => row.id === "tx-v229134-other"), "N-2 다른 구성원의 기록이 지워졌다"), "direct shared deleted");
 });
 
@@ -609,10 +620,11 @@ await scene("되풀이한 글·명령 줄·도움말 카드(단톡방)", async (
   const ask = await say(fx, '친구가 "축의금"을 보내 줌 100000원', { user: A, room });
   check(() => ok(ask.text.includes('‘지출 친구가 "축의금"을 보내 줌 100000원’') && ask.text.includes('‘수입 친구가 "축의금"을 보내 줌 100000원’') && !ask.text.includes(`"${BOT}`) && ask.text.endsWith(FOOTER), `P2-1 되묻는 답이 되풀이한 문장은 그대로이고 끝 한 줄이 붙는다(${ask.text.slice(0, 120)})`), "review echo ask");
   const memo = await say(fx, "엄마가 ‘잘 지내’라고 보내 준 용돈 50000원 받음", { user: A, room });
-  const label = memo.lines.find((line) => /^\d\d번 - /.test(line)) || "";
+  const label = memo.lines.find((line) => /^\d\d번 /.test(line)) || ""; // V22.9.179: 기록 줄은 ‘01번 메모 · …’
   check(() => ok(label.includes("‘잘 지내’라고 보내 준") && !label.includes(BOT), `P2-1 저장 답의 기록 줄(메모)에는 봇 부르기가 끼어들지 않는다(${label})`), "review echo record line");
   const listed = await say(fx, "오늘기록", { user: A, room });
-  check(() => ok(listed.lines.filter((line) => /^\d\d번 - /.test(line)).every((line) => !line.includes(BOT)) && listed.lines.some((line) => line.startsWith(`삭제: "${BOT} 삭제 `)), "P2-1 ‘오늘기록’ 의 기록 줄도 그대로이고 안내 줄에만 붙는다"), "review echo list");
+  // V22.9.179(답 줄이기): 목록 줄은 ‘01번 메모 · …’, 안내 줄은 ‘👉 @말해가계부 수정 NN번 · @말해가계부 삭제 NN번’ 이다.
+  check(() => ok(listed.lines.filter((line) => /^\d\d번 /.test(line)).length >= 2 && listed.lines.filter((line) => /^\d\d번 /.test(line)).every((line) => !line.includes(BOT)) && listed.lines.some((line) => line.startsWith(`👉 ${BOT} 수정 `) && line.includes(` · ${BOT} 삭제 `)), "P2-1 ‘오늘기록’ 의 기록 줄도 그대로이고 안내 줄에만 붙는다"), "review echo list");
   // P2-2: 고치거나 지우려는 말로 보인 답 — 명령만 적힌 줄에도 붙는다.
   const guard = await say(fx, "커피 6000원으로 수정", { user: A, room });
   check(() => ok(guard.lines.some((line) => new RegExp(`^${BOT} 수정 \\d\\d번 금액 \\d+$`).test(line)) && guard.lines.some((line) => new RegExp(`^${BOT} 삭제 \\d\\d번$`).test(line)), `P2-2 명령만 적힌 줄(수정 NN번 금액 …·삭제 NN번)에 봇 부르기가 붙는다(${guard.lines.filter((line) => /수정 \d\d번|삭제 \d\d번/.test(line)).join(" | ")})`), "review command lines");
@@ -642,7 +654,7 @@ await scene("되풀이한 글·명령 줄·도움말 카드(단톡방)", async (
   check(() => ok(refused.text.includes("소유자나 관리자에게") && !refused.text.includes(FOOTER) && !refused.text.includes(BOT), `P2-4 ‘기록만’ 가계부의 거절 답에는 끝 한 줄이 붙지 않는다(${refused.text.slice(-70)})`), "review record only refusal");
   const owner = await say(fx, "삭제 09번", { user: A, room });
   // V22.9.135 N-2: 찾지 못한 번호의 답은 그날 기록이 몇 번까지인지만 말한다(누가 고칠 수 있는지 단정하지 않는다 — ‘기록만’ 가계부에서도 맞는 말).
-  check(() => ok(/^2026-11-20 09번 기록을 찾지 못했어요\. 이 날 기록은 \d{2}번까지예요\.$/m.test(owner.text) && !owner.text.includes("기록한 사람마다") && !owner.text.includes("기록한 분이 고치거나 지울 수 있어요"), `P2-5 ‘기록만’ 가계부에서도 맞는 말만 한다(${owner.lines[0]})`), "review record only owner");
+  check(() => ok(/^11월 20일 09번 기록을 찾지 못했어요\. 이 날 기록은 \d{2}번까지예요\.$/m.test(owner.text) && !owner.text.includes("기록한 사람마다") && !owner.text.includes("기록한 분이 고치거나 지울 수 있어요"), `P2-5 ‘기록만’ 가계부에서도 맞는 말만 한다(${owner.lines[0]})`), "review record only owner");
 });
 await scene("따옴표가 든 메모(2차 검토 P2-A)", async (fx) => {
   // 같은 기록을 두 번 보내면 별도 구매 안내가 원래 문장을 따옴표로 옮겨 적는다 — 메모 속 같은 모양 따옴표(‘용돈’)에는 붙이지 않고 바깥 말에만 붙인다.
@@ -651,9 +663,10 @@ await scene("따옴표가 든 메모(2차 검토 P2-A)", async (fx) => {
   await say(fx, SENTENCE, { user: A, room });
   const twice = await say(fx, SENTENCE, { user: A, room });
   const hint = twice.lines.find((line) => line.startsWith("서로 다른 구매라면")) || "";
-  check(() => eq(hint, `서로 다른 구매라면 ‘${BOT} 별도 구매 추가 ${SENTENCE}’라고 원래 기록 문장을 보내 후보를 확인해 주세요.`, "P2-A 별도 구매 안내: 바깥 말에만 붙고 메모 속 ‘용돈’ 은 그대로"), "quoted memo hint");
+  // V22.9.179(답 줄이기): 중복 안내는 ‘…’라고 보내 주세요.’ 로 줄었다(봇 부르기는 따옴표 안 맨 앞에 — 바깥 말에만).
+  check(() => eq(hint, `서로 다른 구매라면 ‘${BOT} 별도 구매 추가 ${SENTENCE}’라고 보내 주세요.`, "P2-A 별도 구매 안내: 바깥 말에만 붙고 메모 속 ‘용돈’ 은 그대로"), "quoted memo hint");
   // 적힌 대로 보낸다(봇에는 봇 부르기 뒤의 말이 온다): 후보가 나오고, 후보의 메모 줄은 그대로, 확인·취소 줄에만 붙는다.
-  const sent = (hint.match(/‘@말해가계부 (.+)’라고 원래/) || [])[1] || "";
+  const sent = (hint.match(/‘@말해가계부 (.+)’라고 보내 주세요/) || [])[1] || "";
   const candidate = await say(fx, sent, { user: A, room });
   check(() => ok(candidate.text.includes("같은 내용의 별도 구매 후보입니다") && candidate.lines.some((line) => line.includes("동생 ‘용돈’을 보내 주세요 · ")) && candidate.lines.some((line) => new RegExp(`^${BOT} 별도 구매 확인 [0-9a-f]{8,}$`).test(line)) && !candidate.text.includes(`‘${BOT} 용돈’`), `P2-A 안내대로 보내면 후보가 나오고 메모 줄은 그대로다(${candidate.text.slice(0, 160)})`), "quoted memo candidate");
   const recent = await say(fx, "최근 기록", { user: A, room });
@@ -669,12 +682,12 @@ await scene("번호 안내의 가장자리(관리자·하루 500건)", async (fx
   for (const member of fx.db.household_members) if (member.household_id === householdId && member.user_id === b?.id) member.role = "admin";
   resetIsolateState();
   const admin = await say(fx, "삭제 05번", { user: B, room });
-  check(() => ok(admin.lines.includes(`${DAY} 05번 기록을 찾지 못했어요. 이 날 기록은 02번까지예요.`) && !admin.text.includes("소유자·관리자는 웹 가계부에서"), `N-2 관리자에게도 그날 기록이 몇 번까지인지 말한다(${admin.lines.join(" | ").slice(0, 160)})`), "edge admin");
+  check(() => ok(admin.lines.includes(`${DAY_LABEL} 05번 기록을 찾지 못했어요. 이 날 기록은 02번까지예요.`) && !admin.text.includes("소유자·관리자는 웹 가계부에서"), `N-2 관리자에게도 그날 기록이 몇 번까지인지 말한다(${admin.lines.join(" | ").slice(0, 160)})`), "edge admin");
   // 하루 기록이 읽는 한도(500건)에 닿은 날: 번호는 그날 가계부 기록 전체의 순서라 01번(A 의 묶음 0)이 있다 — 관리자가 번호로 지운다.
   const a = userByKey(fx, A);
   for (let index = 0; index < 500; index += 1) fx.db.transactions.push({ id: `tx-v229134-bulk-${index}`, household_id: householdId, user_id: a?.id, type: "expense", amount: 100 + index, memo: `묶음 ${index}`, category: "기타지출", transaction_date: "2026-11-18", created_at: `2026-11-18T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`, source: "web" });
   const limited = await say(fx, "11월 18일 삭제 01번", { user: B, room });
-  check(() => ok(limited.text.startsWith("🗑️ 11월 18일 01번 기록을 삭제했어요.\n01번 - 묶음 0 / 100원") && !fx.db.transactions.some((row) => row.id === "tx-v229134-bulk-0") && !limited.text.includes("찾지 못했어요"), `N-2 500건 한도에 닿은 날에도 번호는 그날 가계부 순서다(${limited.text.slice(0, 140)})`), "edge daily limit");
+  check(() => ok(limited.text.startsWith("🗑️ 11월 18일 01번 기록을 삭제했어요.\n01번 묶음 0 · 100원") /* V22.9.179: 기록 줄 새 꼴 */ && !fx.db.transactions.some((row) => row.id === "tx-v229134-bulk-0") && !limited.text.includes("찾지 못했어요"), `N-2 500건 한도에 닿은 날에도 번호는 그날 가계부 순서다(${limited.text.slice(0, 140)})`), "edge daily limit");
 });
 await scene("정산의 이름 안내와 줄 수 줄이기", async (fx) => {
   const room = key("room-fit");
@@ -815,7 +828,7 @@ await scene("정산: 이름 안내를 먼저 빼는 방", async (fx) => {
   const daily = session.slice(session.indexOf("async function getDailyKakaoRows"), session.indexOf("async function getDailyKakaoRawRows"));
   check(() => ok(daily.includes("const all = rows.slice();") && !daily.includes("isKakaoRowOwnedByRequesterV2254") && !/getDailyKakaoRawRows\(env, householdId, date\);[\s\S]{0,400}getDailyKakaoRawRows\(env, householdId, date\)/.test(daily), "원본: 그날 목록은 가계부 기록 전체를 한 번 읽어 만든다(조회를 더하지 않는다)"), "source others count");
   const flow = read("src/modules/kakao/edit-flow-v4.js");
-  check(() => ok(flow.includes("const head = !target.seq || dailyLimit ? `${date}${seqText} 기록을 찾지 못했어요.`") && flow.includes("dayCount: Number(found.rows?.length || 0)"), "원본: 번호 없는 요청·읽은 범위가 한도에 닿은 날의 답은 예전 첫 줄 그대로이고, 기록 수는 같은 읽기에서 센다"), "source not found unchanged");
+  check(() => ok(flow.includes("const head = !target.seq || dailyLimit ? `${day}${seqText} 기록을 찾지 못했어요.`") /* V22.9.179: 날짜는 ‘M월 D일’ 꼴(day) */ && flow.includes("dayCount: Number(found.rows?.length || 0)"), "원본: 번호 없는 요청·읽은 범위가 한도에 닿은 날의 답은 예전 첫 줄 그대로이고, 기록 수는 같은 읽기에서 센다"), "source not found unchanged");
   const simple = read("src/modules/kakao/simple-commands.js");
   const block = simple.slice(simple.indexOf("async function kakaoSettlementParts"), simple.indexOf("// V22.9.80 T-39"));
   check(() => ok(block.includes("buildSettlementModel(rows, members, { formerMembers") && !/buildSettlementModel\([^)]*mode:/.test(block), "원본: 계산은 그대로다(같은 모델, 똑같이 나누기)"), "source model");

@@ -162,7 +162,8 @@ await scenario("K-4-3", async (fx) => {
   t.ok(owner.text.includes("저장했어요"), "K-4 준비: 소유자 기록");
   const ownerRow = newest(fx);
   // V22.9.135 N-2: 번호는 그날 가계부 기록 전체의 순서다 — 소유자의 점심은 구성원의 저녁(01번) 다음이라 02번이다.
-  t.ok(owner.text.includes("02번 - 점심"), "K-4 V22.9.135: 소유자의 점심은 가계부 전체 순서로 02번");
+  // V22.9.179(답 줄이기): 기록 줄 ‘02번 - 점심’ → ‘02번 점심 · …’.
+  t.ok(owner.text.includes("02번 점심 · "), "K-4 V22.9.135: 소유자의 점심은 가계부 전체 순서로 02번");
   await say(fx, "수정 02번 구분 수입");
   t.eq(rowById(fx, ownerRow.id).type, "income", "K-4 ‘기록만’ 정책에서도 소유자는 구분을 바꾼다");
 }, { selections: [["user-bin", HH], ["user-wifi", HH]] });
@@ -222,13 +223,15 @@ await scenario("D-6 같은 이름 없음", async (fx) => {
 // ── A-14. 오늘 기록 보기: 최근 기록을 번호순으로, 줄 단위로만 줄이고, 빠진 건수와 전체를 볼 곳을 말한다 ─────────
 const FRUITS = ["사과", "배", "포도", "귤", "딸기", "수박", "참외", "자두", "복숭아", "망고", "키위", "레몬", "체리", "바나나", "파인애플", "블루베리", "석류", "무화과", "유자", "대추", "살구", "앵두", "모과", "오렌지", "자몽"];
 function listChecks(list, total, label) {
-  const lines = list.text.split("\n").filter((line) => /^\d{2}번 - /.test(line));
+  // V22.9.179(답 줄이기): 기록 줄이 ‘NN번 - 메모 / 금액 / 결제 / 분류’ 에서 ‘NN번 메모 · 금액 · 분류’ 로 바뀌었다(결제수단은 있을 때만).
+  const lines = list.text.split("\n").filter((line) => /^\d{2}번 /.test(line));
   const numbers = lines.map((line) => Number(line.slice(0, 2)));
   const shown = numbers.length;
   const omitted = total - shown;
   t.ok(list.text.length <= 950 && !list.text.includes("자세한 내용은 메뉴를 눌러 확인해주세요"), `A-14 ${label}: 카카오 길이 안에 들고, 끝을 잘라 내지 않는다(${list.text.length}자)`);
   t.ok(shown > 0 && numbers.at(-1) === total && !numbers.includes(1) && numbers.every((n, i) => i === 0 || n === numbers[i - 1] + 1), `A-14 ${label}: 가장 최근 기록(${pad(total)}번)까지 이어서 보이고 오래된 01번을 뺀다`);
-  t.ok(lines.every((line) => /^\d{2}번 - .+ \/ [\d,]+원 \/ .+ \/ .+$/.test(line)), `A-14 ${label}: 줄 중간에서 끊긴 기록 줄이 없다`);
+  // V22.9.179(답 줄이기): 온전한 줄 = 메모 · 금액 · 분류(이 장면의 기록은 모두 분류가 메모와 달라 끝에 분류가 있다).
+  t.ok(lines.length > 0 && lines.every((line) => /^\d{2}번 \S.* · [\d,]+원 · [^·\s][^·]*$/.test(line)), `A-14 ${label}: 줄 중간에서 끊긴 기록 줄이 없다`);
   t.ok(list.text.includes(`최근 ${shown}건을 번호순으로 보여요`) && list.text.includes(`외 ${omitted}건(01~${pad(omitted)}번)은 웹 가계부 기록에서 볼 수 있어요`), `A-14 ${label}: 순서와 빠진 건수(외 ${omitted}건)를 말한다`);
   t.ok(list.links.some((url) => url.endsWith("/my?month=2026-08&household_id=house-home#records")) && !/https?:\/\//.test(list.text) && list.text.includes(`수정 ${pad(numbers[0])}번`), `A-14 ${label}: 전체를 볼 웹 기록 주소(링크 버튼)와 보이는 번호로 된 안내`);
 }
@@ -245,7 +248,8 @@ await scenario("A-14 짧은 메모", async (fx) => {
 await scenario("A-14 몇 건", async (fx) => {
   for (const text of ["커피 4500", "점심 9000", "택시 12000"]) await say(fx, text);
   const list = await say(fx, "오늘 기록 보기");
-  t.ok(list.text.includes("01번 - 커피 / 4,500원") && list.text.includes("03번 - 택시 / 12,000원") && !list.text.includes("최근 ") && !list.text.includes("외 "), "A-14 다 들어가는 날은 예전처럼 01번부터 모두");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 커피 · 4,500원’).
+  t.ok(list.text.includes("01번 커피 · 4,500원") && list.text.includes("03번 택시 · 12,000원") && !list.text.includes("최근 ") && !list.text.includes("외 "), "A-14 다 들어가는 날은 예전처럼 01번부터 모두");
 });
 {
   // 카카오 답장 길이 자르기: 길면 줄 경계에서 자르고 안내를 붙인다(950자 안).

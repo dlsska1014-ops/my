@@ -85,7 +85,8 @@ try {
   const firstCall = await skill("@말해가계부 오늘기록", MINA);
   eq(firstCall.result, "ok", "MINA 첫 호출 오늘기록: 정상 응답");
   // V22.9.135 N-2: ‘오늘기록’ 은 그날 가계부 기록 전체다 — 처음 부른 구성원도 소유자의 점심(01번)을 지출자 이름과 함께 본다(예전에는 ‘아직 기록이 없어요’).
-  ok(firstCall.text.startsWith("이 방 가계부 ‘이 방의 공동 가계부’에 참여했어요.\n") && firstCall.text.includes("구성원 모두의 기록이에요") && /\n01번 - 점심 \/ 50,000원 .+ \(.+\)\n/.test(firstCall.text) && roleOf(MINA) === "member", `MINA 첫 호출: 참여 한 줄 + 그날 가계부 기록, 구성원 (${firstCall.text.slice(0, 80)})`);
+  // V22.9.179(답 줄이기): 단톡방 목록에는 머리 줄 ‘구성원 모두의 기록이에요 · 괄호 안은 지출자…’ 가 없고(1:1 에만 남는다) 기록 줄은 ‘01번 점심 · 50,000원 · … (이름)’ 꼴이다
+  ok(firstCall.text.startsWith("이 방 가계부 ‘이 방의 공동 가계부’에 참여했어요.\n") && !firstCall.text.includes("구성원 모두의 기록이에요") && /\n01번 점심 · 50,000원 · .+ \(.+\)\n/.test(firstCall.text) && roleOf(MINA) === "member", `MINA 첫 호출: 참여 한 줄 + 그날 가계부 기록, 구성원 (${firstCall.text.slice(0, 80)})`);
   // V22.9.118 P-3: 처음 이 방 가계부에 들어간 답은 참여 한 줄 말풍선에 약관 안내 + 이용약관·개인정보처리방침 링크 단추가 붙는다. 기록이 있는 목록이라 기록하기 단추는 없다(빈 목록 답에만 — 아래 4).
   eq(JSON.stringify(firstCall.labels), JSON.stringify(["이용약관", "개인정보처리방침"]), "MINA 첫 호출 오늘기록: 버튼은 이용약관·개인정보처리방침");
   for (const command of ["이번달요약", "남은예산", "정산", "오늘 기록 보기", "이번 달 요약"]) {
@@ -189,7 +190,8 @@ try {
   delete f.env.KAKAO_RESPONSE_BUDGET_MS;
   const todayRecord = await skill("@말해가계부 커피 4500원", MINA);
   eq(todayRecord.result, "ok", "예산 안에서는 저장 답");
-  ok((await skill("@말해가계부 2026-10-19 기록", MINA)).text.includes("2026-10-19 기록"), "‘YYYY-MM-DD 기록’ 버튼 문장은 날짜 목록 명령으로 읽힌다");
+  // V22.9.179(답 줄이기): 그날 기록 목록의 제목이 ISO 날짜에서 ‘10월 19일’ 꼴이 됐다(해가 다르면 ‘2026년 10월 19일’)
+  ok(/^🧾 (2026년 )?10월 19일 기록\n/.test((await skill("@말해가계부 2026-10-19 기록", MINA)).text), "‘YYYY-MM-DD 기록’ 버튼 문장은 날짜 목록 명령으로 읽힌다");
 
   // 6. 1:1: 도움말 보기 → 첫 화면(기록방법 버튼), 기록 화면에는 멘션 버튼이 없다.
   const privateHub = await skill("도움말 보기", OWNER, { group: false });

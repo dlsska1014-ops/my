@@ -443,7 +443,8 @@ await scene(async (fx) => {
   addTx(fx, { date: "2026-12-02", amount: 9000, category: "카페/간식", memo: "카페" });
   addTx(fx, { date: "2026-12-03", amount: 5000, category: "교통", memo: "버스" });
   const first = await say(fx, "모모네 13000원");
-  check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 기타지출"), `③ 기타지출 저장(준비) (${head(first.text)})`), "③ top");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(first.text.startsWith("01번 모모네 · 13,000원 · 기타지출"), `③ 기타지출 저장(준비) (${head(first.text)})`), "③ top");
   const topMark = buttonMarkOf(fx, "모모네");
   check(() => eq(JSON.stringify(first.buttons.slice(0, 3)), JSON.stringify([`외식→2026년 12월 5일 수정 01번 모모네 13000원 분류 외식 #${topMark}`, `카페/간식→2026년 12월 5일 수정 01번 모모네 13000원 분류 카페/간식 #${topMark}`, `교통→2026년 12월 5일 수정 01번 모모네 13000원 분류 교통 #${topMark}`]),
     `③ 이번 달 많이 쓴 분류 셋이 맨 앞(1:1 단추는 오늘 기록도 날짜를 넣는다 — Codex 처음 검토 P1) (${first.buttons.join(" / ")})`), "③ top");
@@ -454,11 +455,13 @@ await scene(async (fx) => {
   check(() => eq(fx.db.transactions.find((r) => r.memo === "모모네")?.category, "외식", "③ 기록 분류 = 외식"), "③ edit");
   check(() => ok((keywordsOf(fx)["expense::외식"] || []).includes("모모네"), `③ 키워드 expense::외식 에 ‘모모네’ (${JSON.stringify(keywordsOf(fx))})`), "③ edit");
   const next = await say(fx, "모모네 14000원");
-  check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 외식"), `③ 다음 같은 말은 외식 (${head(next.text)})`), "③ next");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(next.text.startsWith("02번 모모네 · 14,000원 · 외식"), `③ 다음 같은 말은 외식 (${head(next.text)})`), "③ next");
   check(() => eq(catButtons(next).length, 0, `③ 기타지출이 아니면 분류 단추 없음 (${next.buttons.join(" / ")})`), "③ next");
   // 이미 다른 분류(외식)인 기록에 단추 꼴 글을 보내면 고치지 않고 보통 명령을 알려 준다(Codex 처음 검토 P1 — 단추는 아직 기타지출인 그 기록만 고친다).
   const guardedOther = await pressOld(fx, "수정 02번 모모네 분류 카페/간식");
-  check(() => eq(guardedOther.reply.text, "02번 - 모모네 / 14,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘수정 02번 분류 카페/간식’ 라고 보내 주세요.",
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(guardedOther.reply.text, "02번 모모네 · 14,000원 · 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘수정 02번 분류 카페/간식’ 라고 보내 주세요.",
     `③ 이미 다른 분류면 단추 꼴 글로 고치지 않음 (${head(guardedOther.reply.text)})`), "③ overlap");
   check(() => ok(guardedOther.reply.result === "clarify" && !guardedOther.changed.length && !guardedOther.writes && guardedOther.keywordsSame,
     `③ 이미 다른 분류 → 되묻기(${guardedOther.reply.result})·바뀐 기록 ${guardedOther.changed.length}·키워드 쓰기 ${guardedOther.writes}`), "③ overlap");
@@ -468,7 +471,8 @@ await scene(async (fx) => {
   const map = keywordsOf(fx);
   check(() => ok(!(map["expense::외식"] || []).includes("모모네") && (map["expense::카페/간식"] || []).includes("모모네"), `③ 겹침 — 외식에서 빼고 카페/간식에 (${JSON.stringify(map)})`), "③ overlap");
   const third = await say(fx, "모모네 15000원");
-  check(() => ok(third.text.startsWith("03번 - 모모네 / 15,000원 / - / 카페/간식"), `③ 겹침 뒤 같은 말은 카페/간식 (${head(third.text)})`), "③ overlap");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(third.text.startsWith("03번 모모네 · 15,000원 · 카페/간식"), `③ 겹침 뒤 같은 말은 카페/간식 (${head(third.text)})`), "③ overlap");
   // 직접 쓴 ‘수정 NN번 분류 X’ 도 지출 분류를 바꾸면 기억한다. 같은 분류로 다시 고르면 줄 없음.
   await say(fx, "하늘정원 7000원");
   const typed = await say(fx, "수정 04번 분류 외식");
@@ -477,16 +481,19 @@ await scene(async (fx) => {
   check(() => ok(!same.text.includes(TEXT.rememberMark), `③ 같은 분류로 다시 고르면 기억 줄 없음 (${head(same.text)})`), "③ typed");
   // 바꾼 분류가 기타지출이어도 기억한다(사전 낱말로 잘못 들어간 말 바로잡기). ‘커피머신’ 은 사전 낱말 ‘커피’ 로 카페/간식이 된다.
   const machine = await say(fx, "커피머신 89000원");
-  check(() => ok(machine.text.startsWith("05번 - 커피머신 / 89,000원 / - / 카페/간식"), `③ 사전 낱말로 카페/간식(준비) (${head(machine.text)})`), "③ to other");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(machine.text.startsWith("05번 커피머신 · 89,000원 · 카페/간식"), `③ 사전 낱말로 카페/간식(준비) (${head(machine.text)})`), "③ to other");
   const toOther = await say(fx, "수정 05번 분류 기타지출");
   check(() => ok(toOther.text.includes("05번 분류를 '기타지출'로 변경했어요") && toOther.text.endsWith(TEXT.remember("커피머신", "은", "기타지출", "로")),
     `③ 기타지출로 고쳐도 기억 (${head(toOther.text)})`), "③ to other");
   check(() => ok((keywordsOf(fx)["expense::기타지출"] || []).includes("커피머신"), `③ 키워드 expense::기타지출 에 ‘커피머신’ (${JSON.stringify(keywordsOf(fx))})`), "③ to other");
   const machine2 = await say(fx, "커피머신 79000원");
-  check(() => ok(machine2.text.startsWith("06번 - 커피머신 / 79,000원 / - / 기타지출"), `③ 기타지출로 기억한 말은 다음에 기타지출 (${head(machine2.text)})`), "③ to other");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(machine2.text.startsWith("06번 커피머신 · 79,000원 · 기타지출"), `③ 기타지출로 기억한 말은 다음에 기타지출 (${head(machine2.text)})`), "③ to other");
   // 기타지출 카드가 생긴 뒤에도 짧은 낱말 기억(‘모모네’ = 카페/간식, 기본 판정은 기타지출)이 그대로 먹힌다 — 기본 분류 이름(‘기타지출’ 4자)이 겨루지 않는다.
   const momo = await say(fx, "모모네 16000원");
-  check(() => ok(momo.text.startsWith("07번 - 모모네 / 16,000원 / - / 카페/간식"), `③ 기타지출 카드가 있어도 짧은 낱말 기억 그대로 (${head(momo.text)})`), "③ to other");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(momo.text.startsWith("07번 모모네 · 16,000원 · 카페/간식"), `③ 기타지출 카드가 있어도 짧은 낱말 기억 그대로 (${head(momo.text)})`), "③ to other");
 });
 // 수정 창의 분류 단계(‘수정 01번’ → ‘분류’ → 분류 고르기, ‘수정 02번 분류’ → 분류 고르기)도 같은 기억 길이다. 옮긴 뒤 빈 목록은 ‘직접 비움’ 처럼 남는다(V22.9.34 S4).
 await scene(async (fx) => {
@@ -499,7 +506,8 @@ await scene(async (fx) => {
   check(() => ok(picked.text.includes("01번 분류를 '외식'으로 변경했어요") && picked.text.endsWith(TEXT.remember("모모네", "는", "외식", "으로")), `③ 수정 창 분류 단계도 기억 (${head(picked.text)})`), "③ edit window");
   check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["모모네"] }), "③ 수정 창 — 키워드 expense::외식 = [모모네]"), "③ edit window");
   const next = await say(fx, "모모네 14000원");
-  check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 외식"), `③ 수정 창으로 기억한 말도 다음에 외식 (${head(next.text)})`), "③ edit window");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(next.text.startsWith("02번 모모네 · 14,000원 · 외식"), `③ 수정 창으로 기억한 말도 다음에 외식 (${head(next.text)})`), "③ edit window");
   const ask = await say(fx, "수정 02번 분류");
   check(() => ok(ask.text.startsWith("✏️ 분류를 번호로 골라주세요."), `③ ‘수정 02번 분류’ → 분류 단계(준비) (${head(ask.text)})`), "③ edit window");
   const moved = await say(fx, "장보기");
@@ -539,7 +547,8 @@ await scene(async (fx) => {
   const shifted = await say(fx, "수정 02번 모모 분류 외식");
   check(() => ok(shifted.text.endsWith(TEXT.shifted), `③ 번호가 바뀌면 안내 (${head(shifted.text)})`), "③ shifted");
   check(() => eq(shifted.result, "clarify", "③ 번호가 바뀜 → 다시 확인해 달라는 되묻기(clarify — Codex 처음 검토 P2, V148 6-k 표와 같다)"), "③ shifted");
-  check(() => ok(shifted.text.startsWith("02번 - 호호"), `③ 지금 그 번호의 기록을 보여 준다 (${head(shifted.text)})`), "③ shifted");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(shifted.text.startsWith("02번 호호 · "), `③ 지금 그 번호의 기록을 보여 준다 (${head(shifted.text)})`), "③ shifted");
   check(() => eq(JSON.stringify(fx.db.transactions.map((r) => `${r.memo}|${r.category}`)), snapshot, "③ 번호가 바뀌면 아무 기록도 고치지 않는다"), "③ shifted");
   check(() => eq(JSON.stringify(keywordsOf(fx)), "{}", "③ 번호가 바뀌면 키워드도 쓰지 않는다"), "③ shifted");
   const missing = await say(fx, "수정 09번 모모 분류 외식");
@@ -561,7 +570,8 @@ await scene(async (fx) => {
   check(() => eq(old, `2026년 12월 5일 수정 02번 코코 6000원 분류 외식 #${buttonMarkOf(fx, "코코")}`, `③ 옛 단추(준비) (${second.buttons.join(" / ")})`), "③ old partial");
   await say(fx, "코코상점 6000원");
   await say(fx, "삭제 01번");
-  const shiftedText = "02번 - 코코상점 / 6,000원 / - / 기타지출\n번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요.";
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  const shiftedText = "02번 코코상점 · 6,000원 · 기타지출\n번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요.";
   const pressed = await pressOld(fx, old);
   check(() => eq(pressed.reply.text, shiftedText, `③ 부분 일치(‘코코’ ⊂ ‘코코상점’, 같은 금액) → 고치지 않음 (${head(pressed.reply.text)})`), "③ old partial");
   check(() => eq(pressed.reply.result, "clarify", "③ 부분 일치 → 되묻기"), "③ old partial");
@@ -576,19 +586,23 @@ await scene(async (fx) => {
   const done1 = await say(fx, sendOf(first, "외식"));
   check(() => ok(done1.text.includes("01번 분류를 '외식'으로 변경했어요"), `③ 첫 누름(준비) (${head(done1.text)})`), "③ old twice");
   const twice = await pressOld(fx, sendOf(first, "외식"));
-  check(() => eq(twice.reply.text, "01번 - 코코 / 6,000원 / - / 외식\n이미 ‘외식’ 분류예요. 아무것도 바꾸지 않았어요.", `③ 두 번 누름 → 이미 그 분류 (${head(twice.reply.text)})`), "③ old twice");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(twice.reply.text, "01번 코코 · 6,000원 · 외식\n이미 ‘외식’ 분류예요. 아무것도 바꾸지 않았어요.", `③ 두 번 누름 → 이미 그 분류 (${head(twice.reply.text)})`), "③ old twice");
   check(() => ok(twice.reply.result === "ok" && !twice.changed.length && !twice.writes && twice.keywordsSame, `③ 두 번 누름 → 처리함(${twice.reply.result})·바뀐 기록 ${twice.changed.length}·키워드 쓰기 ${twice.writes}`), "③ old twice");
   const other = await pressOld(fx, sendOf(first, "카페/간식"));
-  check(() => eq(other.reply.text, "01번 - 코코 / 6,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘2026년 12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.",
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(other.reply.text, "01번 코코 · 6,000원 · 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘2026년 12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.",
     `③ 같은 기록의 다른 분류 단추 → 고치지 않고 보통 명령 안내 (${head(other.reply.text)})`), "③ old twice");
   check(() => ok(other.reply.result === "clarify" && !other.changed.length && !other.writes && other.keywordsSame, `③ 다른 분류 단추 → 되묻기·바뀐 기록 ${other.changed.length}·키워드 쓰기 ${other.writes}`), "③ old twice");
   // 같은 메모의 둘째 기록(기억한 키워드로 외식) 뒤 첫 기록을 지우면 둘째가 01번 — 옛 01번 단추는 고치지 않는다. V22.9.163 ⑤: 단추 글에 금액(6000원)이 들어
   // 당겨진 기록(6,500원)은 단추가 가리키던 기록이 아니다 — ‘번호가 바뀌었어요’ 로 답한다(예전: 이미 외식이라 ‘지금 ‘외식’ 분류라 …’).
   const sameMemo = await say(fx, "코코 6500원");
-  check(() => ok(sameMemo.text.startsWith("02번 - 코코 / 6,500원 / - / 외식"), `③ 같은 메모 둘째 기록(준비) (${head(sameMemo.text)})`), "③ old same memo");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(sameMemo.text.startsWith("02번 코코 · 6,500원 · 외식"), `③ 같은 메모 둘째 기록(준비) (${head(sameMemo.text)})`), "③ old same memo");
   await say(fx, "삭제 01번");
   const shiftedSame = await pressOld(fx, sendOf(first, "카페/간식"));
-  check(() => ok(shiftedSame.reply.text.endsWith("번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요.") && shiftedSame.reply.text.startsWith("01번 - 코코 / 6,500원"),
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(shiftedSame.reply.text.endsWith("번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요.") && shiftedSame.reply.text.startsWith("01번 코코 · 6,500원"),
     `③ 같은 메모가 당겨진 번호 → 고치지 않음 (${head(shiftedSame.reply.text)})`), "③ old same memo");
   check(() => ok(!shiftedSame.changed.length && !shiftedSame.writes && shiftedSame.keywordsSame, `③ 같은 메모가 당겨진 번호 → 바뀐 기록 ${shiftedSame.changed.length}·키워드 쓰기 ${shiftedSame.writes}`), "③ old same memo");
 });
@@ -598,7 +612,8 @@ await scene(async (fx) => {
   const old = sendOf(first, "외식");
   putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
   const there = await say(fx, "하하 5000원");
-  check(() => ok(there.text.includes("하하 / 5,000원") && fx.db.transactions.some((r) => r.household_id === "house-trip" && r.memo === "하하"), `③ 가계부 바꿈(준비) (${head(there.text)})`), "③ old switch");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(there.text.includes("하하 · 5,000원") && fx.db.transactions.some((r) => r.household_id === "house-trip" && r.memo === "하하"), `③ 가계부 바꿈(준비) (${head(there.text)})`), "③ old switch");
   const pressed = await pressOld(fx, old);
   check(() => ok(pressed.reply.text.endsWith("번호가 바뀌었어요. ‘2026년 12월 5일 기록 보기’ 에서 번호를 확인해 주세요."), `③ 가계부를 바꾼 뒤 옛 단추 → 고치지 않음 (${head(pressed.reply.text)})`), "③ old switch");
   check(() => ok(pressed.reply.result === "clarify" && !pressed.changed.length && !pressed.writes && pressed.keywordsSame, `③ 가계부 바꾼 뒤 → 바뀐 기록 ${pressed.changed.length}·키워드 쓰기 ${pressed.writes}`), "③ old switch");
@@ -610,9 +625,11 @@ await scene(async (fx) => {
   const old = sendOf(first, "외식");
   globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
   const next = await say(fx, "하하 5000원");
-  check(() => ok(next.text.startsWith("01번 - 하하 / 5,000원"), `③ 다음 날 01번(준비) (${head(next.text)})`), "③ old midnight");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(next.text.startsWith("01번 하하 · 5,000원"), `③ 다음 날 01번(준비) (${head(next.text)})`), "③ old midnight");
   const pressed = await pressOld(fx, old);
-  check(() => ok(pressed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && pressed.reply.text.includes("2026-12-05"), `③ 자정 뒤 어제의 1:1 단추 → 그 날짜의 기록 (${head(pressed.reply.text)})`), "③ old midnight");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄의 날짜가 ‘12월 5일’ 꼴(예전 ‘2026-12-05’)
+  check(() => ok(pressed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && pressed.reply.text.includes("기록: 코코 · 6,000원 · 12월 5일"), `③ 자정 뒤 어제의 1:1 단추 → 그 날짜의 기록 (${head(pressed.reply.text)})`), "③ old midnight");
   check(() => eq(JSON.stringify(fx.db.transactions.filter((r) => ["코코", "하하"].includes(r.memo)).map((r) => `${String(r.transaction_date).slice(0, 10)}|${r.memo}|${r.category}`).sort()),
     JSON.stringify(["2026-12-05|코코|외식", "2026-12-06|하하|기타지출"]), "③ 자정 뒤 — 다음 날 01번(하하)은 그대로"), "③ old midnight");
   check(() => eq(pressed.changed.length, 1, "③ 자정 뒤 — 바뀐 기록 하나"), "③ old midnight");
@@ -650,7 +667,8 @@ await scene(async (fx) => {
   let reply;
   try { reply = await say(fx, "모모 6000원"); } finally { atSceneClock(); }
   check(() => ok(stamped >= 1 && String(fx.db.transactions.find((r) => r.memo === "모모")?.created_at || "").startsWith("2026-12-05T03:"), `③ 100번째 기록의 created_at = 장면 시계 (${stamped}·${fx.db.transactions.find((r) => r.memo === "모모")?.created_at})`), "③ seq 100");
-  check(() => ok(reply.text.startsWith("100번 - 모모 / 6,000원 / - / 기타지출"), `③ 100번째 기록(준비) (${head(reply.text)})`), "③ seq 100");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(reply.text.startsWith("100번 모모 · 6,000원 · 기타지출"), `③ 100번째 기록(준비) (${head(reply.text)})`), "③ seq 100");
   check(() => eq(catButtons(reply).length, 0, `③ 100번 이상은 분류 단추 없음 (${reply.buttons.join(" / ")})`), "③ seq 100");
 });
 // 결제수단 이름(더 찾음 — Codex 처음 검토 P1 을 고치다): 단추를 만드는 저장 답과 단추를 받는 고치기·기억이 같은 목록(등록 결제수단 이름 모두)으로 낱말을 뽑는다.
@@ -732,18 +750,21 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   putSetting(fx, "custom_categories:house-home", JSON.stringify([{ id: "cat-v162-hobby", household_id: "house-home", name: "취미", type: "expense", sort_order: 100, keywords: ["모모네", "보드게임"] }]));
   const first = await say(fx, "모모네 13000원");
-  check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 취미"), `③ 자체 키워드로 취미(준비) (${head(first.text)})`), "③ own keyword");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(first.text.startsWith("01번 모모네 · 13,000원 · 취미"), `③ 자체 키워드로 취미(준비) (${head(first.text)})`), "③ own keyword");
   const edit = await say(fx, "수정 01번 분류 외식");
   check(() => ok(edit.text.includes("01번 분류를 '외식'으로 변경했어요") && edit.text.endsWith(TEXT.remember("모모네", "는", "외식", "으로")), `③ 자체 키워드 낱말도 옮겨 기억 (${head(edit.text)})`), "③ own keyword");
   const own = (() => { try { return JSON.parse(settingOf(fx, "custom_categories:house-home") || "[]"); } catch (_) { return []; } })().find((c) => c.name === "취미");
   check(() => eq(JSON.stringify(own?.keywords), JSON.stringify(["보드게임"]), "③ 취미 자체 키워드에서 ‘모모네’ 만 뺌"), "③ own keyword");
   check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["모모네"] }), "③ 외식 키워드 표에 ‘모모네’"), "③ own keyword");
   const next = await say(fx, "모모네 14000원");
-  check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 외식"), `③ 다음 카카오 기록은 외식 (${head(next.text)})`), "③ own keyword");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(next.text.startsWith("02번 모모네 · 14,000원 · 외식"), `③ 다음 카카오 기록은 외식 (${head(next.text)})`), "③ own keyword");
   const web = await PAY.resolveManualInputClassification(fx.env, "house-home", "expense", { raw_text: "모모네 15000원" });
   check(() => eq(web?.category, "외식", `③ 웹 직접 입력도 외식 (${JSON.stringify(web).slice(0, 120)})`), "③ own keyword");
   const board = await say(fx, "보드게임 20000원");
-  check(() => ok(board.text.startsWith("03번 - 보드게임 / 20,000원 / - / 취미"), `③ 남은 자체 키워드는 그대로 취미 (${head(board.text)})`), "③ own keyword");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(board.text.startsWith("03번 보드게임 · 20,000원 · 취미"), `③ 남은 자체 키워드는 그대로 취미 (${head(board.text)})`), "③ own keyword");
 });
 // 30개 상한은 목표 분류의 합친 목록(자체 + 키워드 표)으로 본다 — 자체 키워드 30개인 분류에는 기억하지 않는다(합친 목록에서 새 낱말이 잘려 쓰이지 않으므로).
 await scene(async (fx) => {
@@ -754,13 +775,15 @@ await scene(async (fx) => {
   check(() => ok(full.reply.text.includes("01번 분류를 '취미'로 변경했어요") && full.reply.text.endsWith(TEXT.full), `③ 자체 키워드 30개인 분류 → 가득 안내 (${head(full.reply.text)})`), "③ own full");
   check(() => ok(!full.writes && full.keywordsSame, `③ 자체 키워드 30개 → 키워드 쓰기 ${full.writes}`), "③ own full");
   const next = await say(fx, "모모네 14000원");
-  check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 기타지출"), `③ 가득이면 다음 기록은 그대로 (${head(next.text)})`), "③ own full");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(next.text.startsWith("02번 모모네 · 14,000원 · 기타지출"), `③ 가득이면 다음 기록은 그대로 (${head(next.text)})`), "③ own full");
 });
 // 써도 분류기가 그 분류를 내지 않으면(다른 분류 이름이 그 낱말과 같아 같은 길이 겨룸에서 짐) 쓰지 않고 ‘… 키워드로 기억했어요’ 줄도 붙이지 않는다.
 await scene(async (fx) => {
   addCustomCategories(fx, [["모모네", "expense"]]);
   const first = await say(fx, "모모네 13000원");
-  check(() => ok(first.text.startsWith("01번 - 모모네 / 13,000원 / - / 모모네"), `③ 같은 이름의 사용자 분류(준비) (${head(first.text)})`), "③ shadowed");
+  // V22.9.179(답 줄이기): 분류가 메모와 같으면 기록 줄에서 빠진다 — 분류(모모네)는 이번 달 한 줄로 본다
+  check(() => ok(first.text.startsWith("01번 모모네 · 13,000원 · 💸 지출 저장했어요") && usageLine(first.text).startsWith("📊 이번 달 모모네 13,000원"), `③ 같은 이름의 사용자 분류(준비) (${head(first.text)})`), "③ shadowed");
   const shadowed = await pressOld(fx, "수정 01번 분류 외식");
   check(() => ok(shadowed.reply.text.includes("01번 분류를 '외식'으로 변경했어요") && !shadowed.reply.text.includes(TEXT.rememberMark) && !shadowed.reply.text.includes(TEXT.full),
     `③ 이름과 같은 낱말 → 분류만 바꾸고 기억 줄 없음 (${head(shadowed.reply.text)})`), "③ shadowed");
@@ -897,7 +920,8 @@ await scene(async (fx) => {
 }
 await scene(async (fx) => {
   const reply = await say(fx, "마라샹궈 15000원");
-  check(() => ok(reply.text.startsWith("01번 - 마라샹궈 / 15,000원 / - / 외식"), `④ 카카오 저장도 외식 (${head(reply.text)})`), "④ kakao");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(reply.text.startsWith("01번 마라샹궈 · 15,000원 · 외식"), `④ 카카오 저장도 외식 (${head(reply.text)})`), "④ kakao");
   for (const [path, word, status] of [["/assets/ab-category-rules-v229167.js", "마라샹궈", 200]]) {
     const response = await app.fetch(new Request(`${BASE}${path}`), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const body = await response.text();
@@ -923,7 +947,8 @@ const autoSaved = (fx, web, before, label, reply) => {
   check(() => eq(JSON.stringify(added(fx, before)), JSON.stringify([`${web.householdId}|${TODAY}|4500|e|카페/간식`]), `⑤ ${label} → 그 가계부에 저장 (${head(reply.text)})`), `⑤ ${label}`);
   check(() => eq(selectionOf(fx, web.id), web.householdId, `⑤ ${label} 선택 = 그 가계부`), `⑤ ${label}`);
   check(() => eq(markOf(fx, web.id), web.householdId, `⑤ ${label} 자동 선택 표시`), `⑤ ${label}`);
-  check(() => ok(reply.text.startsWith("01번 - 커피 / 4,500원 / - / 카페/간식") && reply.text.includes("가계부: 내 가계부"), `⑤ ${label} 보통 저장 답 + 가계부 이름 (${head(reply.text)})`), `⑤ ${label}`);
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴 · 1:1 에서 가계부가 하나면 ‘가계부:’ 줄이 없다(설계서 4-1)
+  check(() => ok(reply.text.startsWith("01번 커피 · 4,500원 · 카페/간식 · 💸 지출 저장했어요") && !reply.text.includes("가계부:"), `⑤ ${label} 보통 저장 답(가계부 하나라 가계부 줄 없음) (${head(reply.text)})`), `⑤ ${label}`);
 };
 const notAuto = (fx, userId, before, label, reply, { list = "" } = {}) => {
   check(() => ok(reply.text.startsWith(NOT_SAVED_HEAD), `⑤ ${label} → 저장하지 않았다는 안내 + 선택 물음 (${head(reply.text)})`), `⑤ ${label}`);
@@ -942,7 +967,8 @@ for (const identity of ["local", "kakao"]) {
     check(() => eq(usageLine(reply.text), "📊 이번 달 카페/간식 4,500원 · 1건", `⑤ 웹 로그인(${identity}) 첫 기록에도 ① 한 줄 (${head(reply.text)})`), "⑤ line");
     check(() => ok(reply.calls <= 50, `⑤ 웹 로그인(${identity}) 첫 기록 DB 호출 ${reply.calls} ≤ 50`), "⑤ calls");
     const second = await say(fx, "라떼 5000원", web.who);
-    check(() => ok(second.text.startsWith("02번 - 라떼 / 5,000원") && fx.db.transactions.filter((r) => r.household_id === web.householdId).length === 2, `⑤ 둘째 기록은 보통 길 (${head(second.text)})`), "⑤ second");
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+    check(() => ok(second.text.startsWith("02번 라떼 · 5,000원") && fx.db.transactions.filter((r) => r.household_id === web.householdId).length === 2, `⑤ 둘째 기록은 보통 길 (${head(second.text)})`), "⑤ second");
   }, { selectBin: false });
 }
 // 한 글자 내용 첫 기록(‘밥 4500원’ — 열린 흐름 없음)도 저장 지점에서 고른다. 기록이 아닌 말(요약)·예산 명령은 잠금 안에서 지금 고른다. 시작도 고른다.
@@ -1471,7 +1497,8 @@ for (const [label, room, pressText] of [["단톡방", true, "10번 모모 분류
     const open = await say(fx, "수정 02번 내용", opt);
     check(() => ok(open.text.startsWith("✏️ 내용을 무엇으로 바꿀까요?"), `N1 ${label} 02번 내용 수정 창(준비) (${head(open.text)})`), "R2 N1");
     const press = await say(fx, pressText, opt);
-    check(() => eq(press.text, `✅ 10번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 10,000원 / ${TODAY}\n${TEXT.remember("모모", "는", "외식")}`, `N1 ${label} 열린 창에서도 단추로 처리 (${head(press.text)})`), "R2 N1");
+    // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 5일’)
+    check(() => eq(press.text, `✅ 10번 분류를 '외식'으로 변경했어요.\n기록: 모모 · 10,000원 · 12월 5일\n${TEXT.remember("모모", "는", "외식")}`, `N1 ${label} 열린 창에서도 단추로 처리 (${head(press.text)})`), "R2 N1");
     check(() => eq(rowById(fx, rows[1]).memo, "점심", `N1 ${label} 02번 메모 그대로`), "R2 N1");
     check(() => eq(rowById(fx, rows[9]).category, "외식", `N1 ${label} 10번 분류 = 외식`), "R2 N1");
     const next = await say(fx, "저녁", opt);
@@ -1510,7 +1537,8 @@ for (const [label, button] of [["직접 쓴 고침", false], ["분류 단추(잠
     check(() => eq(JSON.stringify(ownKeywordsOf(fx, "취미")), JSON.stringify(["모모네", "보드게임"]), `N2 ${label} 실패 → 취미 자체 키워드 그대로`), "R2 N2");
     check(() => eq(JSON.stringify(keywordsOf(fx)), "{}", `N2 ${label} 실패 → 외식 키워드 표 그대로(없음)`), "R2 N2");
     const next = await say(fx, "모모네 14000원");
-    check(() => ok(next.text.startsWith("02번 - 모모네 / 14,000원 / - / 취미"), `N2 ${label} 실패 → 다음 기록도 예전처럼 취미 (${head(next.text)})`), "R2 N2");
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+    check(() => ok(next.text.startsWith("02번 모모네 · 14,000원 · 취미"), `N2 ${label} 실패 → 다음 기록도 예전처럼 취미 (${head(next.text)})`), "R2 N2");
     // 성공하는 쓰기도 한 요청이다.
     if (button) addTx(fx, { date: TODAY, amount: 15000, category: "기타지출", memo: "모모네", createdAt: "2099-01-01T00:00:00.000Z" }); // 카카오로 저장한 기록(기계 시계) 뒤 = 03번
     let okWrites = 0;
@@ -1680,13 +1708,15 @@ await scene(async (fx) => {
   let first;
   try { first = await say(fx, "12월 5일 수정 01번 모모 분류 외식"); } finally { restore(); }
   check(() => ok(fired && second, "N4 둘째 요청이 첫 요청의 기록 쓰기 직전에 돌았다"), "R2 N4");
-  check(() => eq(first.text, `✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 6,000원 / ${TODAY}\n${TEXT.remember("모모", "는", "외식")}`, `N4 첫 요청 고침 + 기억 (${head(first.text)})`), "R2 N4");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 5일’)
+  check(() => eq(first.text, `✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 · 6,000원 · 12월 5일\n${TEXT.remember("모모", "는", "외식")}`, `N4 첫 요청 고침 + 기억 (${head(first.text)})`), "R2 N4");
   check(() => eq(second?.text, TEXT.busy, `N4 둘째 요청 → 잠금을 못 잡아 바꾸지 않음 (${head(second?.text)})`), "R2 N4");
   check(() => eq(second?.result, "clarify", "N4 둘째 요청 결과 머리 clarify"), "R2 N4");
   check(() => eq(rowById(fx, id).category, "외식", "N4 기록 = 외식(첫 요청)"), "R2 N4");
   check(() => eq(JSON.stringify(keywordsOf(fx)), JSON.stringify({ "expense::외식": ["모모"] }), "N4 키워드는 바꾼 요청(외식)만"), "R2 N4");
   const again = await say(fx, "12월 5일 수정 01번 모모 분류 카페/간식");
-  check(() => eq(again.text, "01번 - 모모 / 6,000원 / - / 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.", `N4 나중에 다시 누름 → 지금 분류 안내 (${head(again.text)})`), "R2 N4");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(again.text, "01번 모모 · 6,000원 · 외식\n지금 ‘외식’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 카페/간식’ 라고 보내 주세요.", `N4 나중에 다시 누름 → 지금 분류 안내 (${head(again.text)})`), "R2 N4");
   check(() => ok(again.result === "clarify" && rowById(fx, id).category === "외식" && JSON.stringify(keywordsOf(fx)) === JSON.stringify({ "expense::외식": ["모모"] }), "N4 다시 눌러도 외식·키워드 그대로"), "R2 N4");
 });
 // 웹 수정은 이 잠금을 쓰지 않는다 — 잠금 안에서 읽은 뒤 웹에서 분류가 바뀌면 조건부 쓰기(읽은 분류·수정 시각)가 0행이라 바꾸지 않고, 다시 읽은 기록으로 알리며 기억하지 않는다.
@@ -1704,7 +1734,8 @@ await scene(async (fx) => {
   let press;
   try { press = await say(fx, "12월 5일 수정 01번 모모 분류 외식"); } finally { restore(); }
   check(() => ok(fired, "N4 웹 겹침 — 분류 쓰기를 가로챔"), "R2 N4 web");
-  check(() => eq(press.text, "01번 - 모모 / 6,000원 / - / 장보기\n지금 ‘장보기’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 외식’ 라고 보내 주세요.", `N4 웹 겹침 → 바꾸지 않음 (${head(press.text)})`), "R2 N4 web");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(press.text, "01번 모모 · 6,000원 · 장보기\n지금 ‘장보기’ 분류라 바꾸지 않았어요. 바꾸려면 ‘12월 5일 수정 01번 분류 외식’ 라고 보내 주세요.", `N4 웹 겹침 → 바꾸지 않음 (${head(press.text)})`), "R2 N4 web");
   check(() => ok(press.result === "clarify" && rowById(fx, id).category === "장보기" && JSON.stringify(keywordsOf(fx)) === "{}", "N4 웹 겹침 → 기록(장보기)·키워드 그대로"), "R2 N4 web");
 });
 
@@ -1853,7 +1884,8 @@ await scene(async (fx) => {
   fx.db.accountbook_categories = fx.db.accountbook_categories.filter((r) => r.name !== "취미");
   putSetting(fx, "custom_categories:house-home", "[]");
   const press = await pressOld(fx, "12월 5일 수정 01번 모모네 분류 취미");
-  check(() => eq(press.reply.text, "01번 - 모모네 / 5,000원 / - / 기타지출\n‘취미’ 분류가 지금 가계부 분류 목록에 없어 바꾸지 않았어요. ‘12월 5일 수정 01번 분류’ 로 지금 분류에서 골라 주세요.", `N8 지운 분류의 단추 → 바꾸지 않음 (${head(press.reply.text)})`), "R2 N8");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(press.reply.text, "01번 모모네 · 5,000원 · 기타지출\n‘취미’ 분류가 지금 가계부 분류 목록에 없어 바꾸지 않았어요. ‘12월 5일 수정 01번 분류’ 로 지금 분류에서 골라 주세요.", `N8 지운 분류의 단추 → 바꾸지 않음 (${head(press.reply.text)})`), "R2 N8");
   check(() => ok(press.reply.result === "clarify" && !press.changed.length && !press.writes && press.keywordsSame && rowById(fx, id).category === "기타지출", `N8 지운 분류 → 바뀐 기록 ${press.changed.length}·키워드 쓰기 ${press.writes}`), "R2 N8");
   const base = await say(fx, "12월 5일 수정 01번 모모네 분류 외식");
   check(() => ok(base.text.includes("01번 분류를 '외식'으로 변경했어요") && rowById(fx, id).category === "외식", `N8 기본 분류 단추는 그대로 됨 (${head(base.text)})`), "R2 N8");
@@ -1867,7 +1899,8 @@ await scene(async (fx) => {
   });
   let press, base;
   try { press = await say(fx, "12월 5일 수정 01번 모모네 분류 취미"); base = await say(fx, "12월 5일 수정 01번 모모네 분류 외식"); } finally { restore(); }
-  check(() => eq(press.text, "01번 - 모모네 / 5,000원 / - / 기타지출\n가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.", `N8 분류 목록 읽기 실패 → 사용자 분류 단추는 바꾸지 않음 (${head(press.text)})`), "R2 N8 read");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => eq(press.text, "01번 모모네 · 5,000원 · 기타지출\n가계부 분류 목록을 확인하지 못해 분류를 바꾸지 않았어요. 잠시 후 단추를 다시 눌러 주세요.", `N8 분류 목록 읽기 실패 → 사용자 분류 단추는 바꾸지 않음 (${head(press.text)})`), "R2 N8 read");
   check(() => eq(press.result, "error", "N8 읽기 실패 결과 머리 error"), "R2 N8 read");
   check(() => ok(base.text.includes("01번 분류를 '외식'으로 변경했어요") && rowById(fx, id).category === "외식", `N8 읽기 실패여도 기본 분류 단추는 됨 (${head(base.text)})`), "R2 N8 read");
 });
@@ -1970,17 +2003,20 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   await say(fx, "모모 6000원");
   const first = await say(fx, "모모 6500원");
-  check(() => ok(first.text.startsWith("02번 - 모모 / 6,500원 / - / 기타지출"), `남긴 동작 같은 메모 둘(준비) (${head(first.text)})`), "R2 V-2 left");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(first.text.startsWith("02번 모모 · 6,500원 · 기타지출"), `남긴 동작 같은 메모 둘(준비) (${head(first.text)})`), "R2 V-2 left");
   await say(fx, "삭제 01번");
   const pressed = await say(fx, "12월 5일 수정 01번 모모 분류 외식");
-  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 6,500원 / 2026-12-05"), `남긴 동작 — 지운 기록의 옛 단추가 당겨진 같은 메모 기록을 고치고 답에 그 기록(6,500원)이 보임 (${head(pressed.text)})`), "R2 V-2 left");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 5일’)
+  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 · 6,500원 · 12월 5일"), `남긴 동작 — 지운 기록의 옛 단추가 당겨진 같은 메모 기록을 고치고 답에 그 기록(6,500원)이 보임 (${head(pressed.text)})`), "R2 V-2 left");
 });
 await scene(async (fx) => {
   await say(fx, "모모 6000원");
   putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
   await say(fx, "모모 7000원");
   const pressed = await say(fx, "12월 5일 수정 01번 모모 분류 외식");
-  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 7,000원 / 2026-12-05") && fx.db.transactions.find((r) => r.household_id === "house-trip" && r.memo === "모모")?.category === "외식",
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 5일’)
+  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 · 7,000원 · 12월 5일") && fx.db.transactions.find((r) => r.household_id === "house-trip" && r.memo === "모모")?.category === "외식",
     `남긴 동작 — 가계부를 바꾼 뒤 같은 날짜·번호·낱말이면 지금 가계부 기록을 고침(답에 7,000원) (${head(pressed.text)})`), "R2 V-2 left");
 });
 await scene(async (fx) => {
@@ -1989,7 +2025,8 @@ await scene(async (fx) => {
   globalThis.__AB_QA_FIXED_NOW_MS += 24 * 3600 * 1000;
   await say(fx, "모모 7000원", { room: ROOM });
   const pressed = await say(fx, "01번 모모 분류 외식", { room: ROOM });
-  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 / 7,000원 / 2026-12-06"), `남긴 동작 — 단톡방 자정 뒤 같은 번호·낱말이면 오늘 기록을 고침(답에 날짜) (${head(pressed.text)})`), "R2 V-2 left");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 5일’)
+  check(() => ok(pressed.text.startsWith("✅ 01번 분류를 '외식'으로 변경했어요.\n기록: 모모 · 7,000원 · 12월 6일"), `남긴 동작 — 단톡방 자정 뒤 같은 번호·낱말이면 오늘 기록을 고침(답에 날짜) (${head(pressed.text)})`), "R2 V-2 left");
 });
 
 if (failures.length) {

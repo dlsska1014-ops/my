@@ -133,13 +133,15 @@ await withFixture("v1", async (f) => {
   ok(!flowStates(f).some((s) => s.step === "confirm_bind"), "v1: question cleared after the answer");
 
   const saved = await say(f, "숙소 150000원");
-  ok(saved.text.includes("저장했어요") && saved.text.includes(`가계부: ${TRIP}`), "v1: next record goes to the trip book");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 어느 가계부에 갔는지는 그 가계부의 번호와 DB 행으로 본다
+  ok(saved.text.includes("저장했어요") && saved.text.startsWith("01번 숙소 · 150,000원") && !saved.text.includes("가계부:") && memosIn(f, TRIP).includes("숙소"), "v1: next record goes to the trip book");
   await say(f, "저녁 30000원");
   assert.deepEqual(memosIn(f, TRIP), ["숙소", "저녁"], "v1: trip book holds only the records after the switch"); checks += 1;
   assert.deepEqual(memosIn(f, SHARED), ["점심", "커피"], "v1: shared book rows untouched"); checks += 1;
 
   const list = await say(f, "오늘 기록 보기");
-  ok(list.text.includes(`가계부: ${TRIP}`) && list.text.includes("숙소") && list.text.includes("저녁"), "v1: daily list shows the trip rows");
+  // V22.9.179(답 줄이기): 단톡방 ‘오늘 기록’ 에도 ‘가계부: …’ 줄이 없다 — 새 가계부의 번호(01·02번)로 본다
+  ok(!list.text.includes("가계부:") && list.text.includes("01번 숙소 · 150,000원") && list.text.includes("02번 저녁 · 30,000원"), "v1: daily list shows the trip rows");
   ok(!list.text.includes("점심") && !list.text.includes("커피"), "v1: daily list does not mix in the old book's rows");
   const summary = await say(f, "이번 달 요약");
   ok(summary.text.includes(`가계부: ${TRIP}`) && summary.text.includes("지출: 180,000원 · 2건"), "v1: monthly summary counts only the trip book");
@@ -156,7 +158,8 @@ await withFixture("v2", async (f) => {
   eq(linkedHouseholdId(f, "room-v2"), householdNamed(f, SHARED).id, "v2: link unchanged");
   ok(!flowStates(f).some((s) => s.step === "confirm_bind"), "v2: question cleared");
   const saved = await say(f, "숙소 150000원");
-  ok(saved.text.includes(`가계부: ${SHARED}`), "v2: record after 아니요 goes to the shared book");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 어느 가계부에 갔는지는 그 가계부의 번호와 DB 행으로 본다
+  ok(saved.text.startsWith("02번 숙소 · 150,000원") && !saved.text.includes("가계부:") && memosIn(f, SHARED).includes("숙소"), "v2: record after 아니요 goes to the shared book");
   assert.deepEqual(memosIn(f, TRIP), [], "v2: trip book stays empty"); checks += 1;
 });
 
@@ -171,7 +174,8 @@ await withFixture("v3", async (f) => {
   ok(created.text.includes(`새 가계부로 바꾸려면 ‘${SHARED}’의 소유자·관리자가 ‘가계부전환’을 입력해야 해요.`), "v3: member is told who can switch");
   ok(!flowStates(f).some((s) => s.step === "confirm_bind"), "v3: no pending question for the member");
   const saved = await say(f, "숙소 150000원", member);
-  ok(saved.text.includes(`가계부: ${SHARED}`), "v3: member's record still goes to the shared book");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 어느 가계부에 갔는지는 그 가계부의 번호와 DB 행으로 본다
+  ok(saved.text.startsWith("03번 숙소 · 150,000원 · 여행 (카카오사용자 2)") && !saved.text.includes("가계부:") && memosIn(f, SHARED).includes("숙소"), "v3: member's record still goes to the shared book");
   eq(linkedHouseholdId(f, "room-v3"), householdNamed(f, SHARED).id, "v3: link unchanged");
 });
 
@@ -191,7 +195,8 @@ await withFixture("v4", async (f) => {
   ok(bound.text.includes("✅ 단톡방 연결 완료"), "v4: confirmation switches the room");
   eq(linkedHouseholdId(f, "room-v4"), householdNamed(f, TRIP).id, "v4: link row updated");
   const saved = await say(f, "저녁 30000원");
-  ok(saved.text.includes(`가계부: ${TRIP}`), "v4: record after the switch goes to the trip book");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 어느 가계부에 갔는지는 그 가계부의 번호와 DB 행으로 본다
+  ok(saved.text.startsWith("01번 저녁 · 30,000원") && !saved.text.includes("가계부:") && memosIn(f, TRIP).includes("저녁"), "v4: record after the switch goes to the trip book");
   const info = await say(f, "단톡방 정보");
   ok(info.text.includes("👥 단톡방 연결 상태") && info.text.includes(`연결 가계부: ${TRIP}`), "v4: 단톡방 정보 still shows the status text");
   ok(!info.text.includes("연결할 가계부를 선택"), "v4: 단톡방 정보 does not start the bind choice");
@@ -231,7 +236,8 @@ await withFixture("v7", async (f) => {
   ok(bound.text.includes("✅ 단톡방 연결 완료"), "v7: 연결하기 links the room");
   eq(linkedHouseholdId(f, "room-v7"), householdNamed(f, TRIP).id, "v7: link row points at the new book");
   const saved = await say(f, "숙소 150000원");
-  ok(saved.text.includes(`가계부: ${TRIP}`), "v7: record after linking goes to the new book");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 어느 가계부에 갔는지는 그 가계부의 번호와 DB 행으로 본다
+  ok(saved.text.startsWith("01번 숙소 · 150,000원") && !saved.text.includes("가계부:") && memosIn(f, TRIP).includes("숙소"), "v7: record after linking goes to the new book");
   eq(f.db.households.filter((h) => h.name === SHARED).length, 0, "v7: no shared book was auto-provisioned on the side");
 });
 

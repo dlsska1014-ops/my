@@ -437,20 +437,22 @@ await run("K4 픽스처의 마지막 기록(저장 시각 없음)", () => fixedC
       reset();
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, text, { room });
-      check(() => eq(reply.plain.split("\n").slice(0, 2).join("\n"), `${staleHead(word)}\n7월 1일 01번 - 7월 월급 / 수입 3,200,000원 / 급여통장 / 급여`, `K4 [${where}] ‘${text}’: 오래된 기록 답(그 기록·번호)`), "K4");
+      // V22.9.179(답 줄이기): 기록 줄이 ‘01번 메모 · 수입 금액 · 결제수단 · 분류’ 꼴이다(날짜 머리는 그대로).
+      check(() => eq(reply.plain.split("\n").slice(0, 2).join("\n"), `${staleHead(word)}\n2026년 7월 1일 01번 7월 월급 · 수입 3,200,000원 · 급여통장 · 급여`, `K4 [${where}] ‘${text}’: 오래된 기록 답(그 기록·번호)`), "K4");
       check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `K4 [${where}] ‘${text}’: 아무것도 바꾸지 않음`), "K4");
       notePath(`${where} K4 오래된 기록`, reply);
     }
   }
   // V22.9.167 검토 R1-13: 예문은 하려던 일 하나다 — 지우기 = ‘삭제 NN번’, 금액 고치기 = 받은 글의 금액(‘방금 거 5000원으로’ → ‘수정 NN번 금액 5000’), 그 밖(결제수단·분류·지출자 …) =
   // 그 기록의 수정 창을 여는 ‘수정 NN번’(앞에는 늘 ‘수정 01번 금액 13000 / 삭제 01번’ 이라 지어낸 금액 13000 을 그대로 보내면 그 금액으로 고쳐졌다). 예문을 그대로 보내 뜻대로 되는지 본다.
-  const removedOne = (sent) => /^🗑️ 7월 1일 01번 기록을 삭제했어요\./.test(firstLine(sent)) && sent.removed.length + sent.changed.length === 1;
+  // V22.9.179 Codex 재검토(제품 P1-1): 해를 뺀 ‘7월 1일’ 은 30일 뒤(새해)에 보내면 2027년 7월 1일로 읽혀 — 12월의 지난 7월 기록 안내는 해를 붙인다.
+  const removedOne = (sent) => /^🗑️ 2026년 7월 1일 01번 기록을 삭제했어요\./.test(firstLine(sent)) && sent.removed.length + sent.changed.length === 1;
   const amountTo = (amount) => (sent) => sent.changed.length === 1 && sent.changed[0].amount === amount && sent.removed.length === 0 && sent.added.length === 0;
   const opened = (sent) => sent.plain.includes("무엇을 바꿀까요?") && sent.added.length + sent.changed.length + sent.removed.length === 0;
   const K4_EXAMPLES = [
-    ["방금 거 삭제", "7월 1일 삭제 01번", removedOne], ["방금 거 지워줘", "7월 1일 삭제 01번", removedOne], ["아까 거 삭제", "7월 1일 삭제 01번", removedOne],
-    ["방금 거 5000원으로", "7월 1일 수정 01번 금액 5000", amountTo(5000)], ["아까 거 5000원으로", "7월 1일 수정 01번 금액 5000", amountTo(5000)],
-    ["방금 거 지출자 엄마", "7월 1일 수정 01번", opened], ["아까 거 카드로", "7월 1일 수정 01번", opened], ["방금 분류 외식으로 바꿔줘", "7월 1일 수정 01번", opened],
+    ["방금 거 삭제", "2026년 7월 1일 삭제 01번", removedOne], ["방금 거 지워줘", "2026년 7월 1일 삭제 01번", removedOne], ["아까 거 삭제", "2026년 7월 1일 삭제 01번", removedOne],
+    ["방금 거 5000원으로", "2026년 7월 1일 수정 01번 금액 5000", amountTo(5000)], ["아까 거 5000원으로", "2026년 7월 1일 수정 01번 금액 5000", amountTo(5000)],
+    ["방금 거 지출자 엄마", "2026년 7월 1일 수정 01번", opened], ["아까 거 카드로", "2026년 7월 1일 수정 01번", opened], ["방금 분류 외식으로 바꿔줘", "2026년 7월 1일 수정 01번", opened],
   ];
   for (const where of WHERE) {
     for (const [text, example, done] of K4_EXAMPLES) {
@@ -468,7 +470,7 @@ await run("K4 픽스처의 마지막 기록(저장 시각 없음)", () => fixedC
   const after = await say(fx, "방금 거 삭제");
   check(() => ok(asked.added.length === 0 && firstLine(after) === staleHead("방금") && after.removed.length === 0, `K4 ‘만 오천 점심 >> 방금 거 삭제’: 되묻기 뒤 오래된 기록 답·지움 없음 (실제 ${firstLine(after)})`), "K4");
   // ‘마지막·최근’ 은 그대로(오래된 기록이어도 예전처럼 고친다).
-  for (const [text, expectHead] of [["마지막 거 삭제", "🗑️ 7월 1일 01번 기록을 삭제했어요."], ["최근 기록 삭제", "🗑️ 7월 1일 01번 기록을 삭제했어요."], ["마지막 거 5000원으로", "✅ 01번 금액을 5,000원으로 변경했어요."]]) {
+  for (const [text, expectHead] of [["마지막 거 삭제", "🗑️ 2026년 7월 1일 01번 기록을 삭제했어요."], ["최근 기록 삭제", "🗑️ 2026년 7월 1일 01번 기록을 삭제했어요."], ["마지막 거 5000원으로", "✅ 01번 금액을 5,000원으로 변경했어요."]]) {
     reset();
     const reply = await say(fx, text);
     check(() => ok(firstLine(reply) === expectHead && reply.removed.length + reply.changed.length === 1, `K4 그대로 ‘${text}’ = ${expectHead} (실제 ${firstLine(reply)})`), "K4");
@@ -499,7 +501,7 @@ await run("K4 24시간 경계·고친 옛 기록·남의 기록", () => fixedClo
   // 운영 DB 는 고칠 때 updated_at 을 트리거가 지금 시각으로 바꾼다(픽스처에는 트리거가 없다) — 같게 맞춘다.
   { const row = fx.db.transactions.find((r) => String(r.id) === String(id)); if (row) row.updated_at = new Date(globalThis.__AB_QA_FIXED_NOW_MS).toISOString(); }
   const reply = await say(fx, "방금 거 삭제");
-  check(() => ok(/금액을 5,000원으로 변경했어요/.test(edited.plain) && firstLine(reply) === staleHead("방금") && reply.plain.includes("커피 / 5,000원") && reply.removed.length === 0,
+  check(() => ok(/금액을 5,000원으로 변경했어요/.test(edited.plain) && firstLine(reply) === staleHead("방금") && reply.plain.includes("01번 커피 · 5,000원") && reply.removed.length === 0, // V22.9.179(답 줄이기): 기록 줄 ‘01번 커피 · 5,000원 · …’
     `K4 고친 옛 기록: 번호로 고친 뒤에도 ‘방금’ 은 오래된 기록 답 (실제 ${firstLine(edited)} → ${reply.plain.split("\n").slice(0, 2).join(" ⏎ ")})`), "K4 고친 옛 기록");
   // 남의 기록: 다른 구성원이 방금 저장한 기록은 내 ‘방금’ 이 아니다 — 내 마지막 기록(픽스처, 저장 시각 없음)이 오래돼 아무것도 바꾸지 않는다.
   reset();
@@ -530,7 +532,8 @@ await run("K4 그날 100번째 기록", () => fixedClockScene(async (fx) => {
       reset();
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, text, { room });
-      check(() => eq(reply.plain.split("\n").slice(0, 3).join("\n"), [staleHead(word), "12월 1일 100번 - 많은기록100 / 수입 1,100원 / 급여통장 / 급여",
+      // V22.9.179(답 줄이기): 기록 줄이 ‘12월 1일 100번 많은기록100 · 수입 1,100원 · 급여통장 · 급여’ 꼴이다.
+      check(() => eq(reply.plain.split("\n").slice(0, 3).join("\n"), [staleHead(word), "12월 1일 100번 많은기록100 · 수입 1,100원 · 급여통장 · 급여",
         `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${verb} 주세요. 채팅의 번호 명령은 99번까지예요.`].join("\n"), `K4 [${where}] 그날 100번째 기록 ‘${text}’ = 웹 안내`), "K4 100번째");
       check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `K4 [${where}] 그날 100번째 기록 ‘${text}’: 아무것도 바꾸지 않음`), "K4 100번째");
     }
@@ -1195,7 +1198,8 @@ await run("R2-17 그날 501번째 기록", () => fixedClockScene(async (fx) => {
       reset();
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, text, { room });
-      check(() => eq(reply.plain.split("\n").slice(0, 4).join("\n"), [staleHead(word), "12월 1일 많은기록501 / 수입 1,501원 / 급여통장 / 급여",
+      // V22.9.179(답 줄이기): 번호를 모르는 기록 줄도 ‘12월 1일 많은기록501 · 수입 1,501원 · …’ 꼴이다(번호 없음은 그대로).
+      check(() => eq(reply.plain.split("\n").slice(0, 4).join("\n"), [staleHead(word), "12월 1일 많은기록501 · 수입 1,501원 · 급여통장 · 급여",
         `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${verb} 주세요.`, "※ 이 날 가계부 기록이 500건에 닿아 앞의 500건까지만 읽었어요. 뒤쪽 기록은 목록에 없을 수 있어요."].join("\n"),
       `R2-17 [${where}] 그날 501번째 기록 ‘${text}’ = 웹 안내·한도 줄`), "R2-17");
       check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `R2-17 [${where}] 그날 501번째 기록 ‘${text}’: 아무것도 바꾸지 않음`), "R2-17");
