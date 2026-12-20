@@ -104,7 +104,8 @@ const TEXT = {
   manyType: (n, where) => `받은 돈인지 보낸 돈인지 헷갈리는 줄이 있어서 ${n}건 모두 저장하지 않았어요.\n${where}\n그 줄 앞에 ‘수입’이나 ‘지출’을 붙여 전체를 다시 보내 주세요.`,
   manyOwn: (n, where) => `내 계좌 사이에서 옮긴 돈으로 보이는 줄이 있어서 ${n}건 모두 저장하지 않았어요.\n${where}\n옮긴 돈은 빼고 다시 보내 주세요. 쓴 돈이면 그 줄 앞에 ‘지출’을 붙여 주세요.`,
   budgetAskMany: "예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요.\n예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.\n기록이면 같은 내용을 다시 보내 주세요.",
-  flowStopped: "\n\n예산 설정은 멈췄어요. 다시 하려면 ‘예산설정’을 보내 주세요.",
+  // V22.9.179(답 줄이기): 답 안에 빈 줄이 없다 — 흐름 닫음 줄도 한 줄로 붙는다(예전 빈 줄 뒤)
+  flowStopped: "\n예산 설정은 멈췄어요. 다시 하려면 ‘예산설정’을 보내 주세요.",
   amountRetry: "금액을 확인하지 못했어요.\n예: 50만원",
   notSaved: "아직 저장하지 않았어요. 아래에서 가계부를 고른 뒤 다시 보내 주세요.",
   choiceTitle: "카카오 챗봇 계정에서 사용할 가계부를 선택해 주세요.",
@@ -259,7 +260,8 @@ const PERIOD = [
   ["지지난주 기록", "📊 지지난 주 요약"], ["저번주 기록", "📊 지난 주 요약"], ["주간 기록", "📊 이번 주 요약"], ["주간 요약", "📊 이번 주 요약"], ["주간요약", "📊 이번 주 요약"],
   ["이번달 기록", "📊 이번 달 요약"], ["이번 달 내역 보여줘", "📊 이번 달 요약"], ["이번달 목록", "📊 이번 달 요약"],
   ["지난달 기록", "📊 11월 요약"], ["지난 달 내역 알려줘", "📊 11월 요약"], ["지지난달 기록", "📊 10월 요약"],
-  ["어제 기록 보여줘", "🧾 2026-12-03 기록"], ["오늘 기록 알려줘", "🧾 2026-12-04 기록"], ["어제기록보여줘", "🧾 2026-12-03 기록"], ["어제 내역 알려줘", "🧾 2026-12-03 기록"],
+  // V22.9.179(답 줄이기): 그날 기록 목록 제목이 ‘🧾 12월 3일 기록’ 꼴(예전 ‘🧾 2026-12-03 기록’)
+  ["어제 기록 보여줘", "🧾 12월 3일 기록"], ["오늘 기록 알려줘", "🧾 12월 4일 기록"], ["어제기록보여줘", "🧾 12월 3일 기록"], ["어제 내역 알려줘", "🧾 12월 3일 기록"],
 ];
 const BUDGET_ASK = ["이번달 얼마 남았어", "이번 달 얼마 남았어", "이번달 얼마남았나", "얼마 남았나", "얼마남았나?", "남은 돈 알려줘", "남은예산 알려줘", "잔액", "잔액 알려줘"];
 for (const path of ["direct", "room"]) {
@@ -493,7 +495,8 @@ for (const path of ["direct", "room"]) {
     await scene(async (fx) => {
       await prep(fx);
       const saved = await say(fx, "커피 4500원", who);
-      const seq = saved.text.match(/(\d{2,})번 - 커피/)?.[1] || "";
+      // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 커피 · 4,500원 · …’)에서 번호를 읽는다
+      const seq = saved.text.match(/(\d{2,})번 커피 · /)?.[1] || "";
       const coffeeId = fx.db.transactions.find((r) => r.memo === "커피")?.id;
       const memoOf = () => fx.db.transactions.find((r) => r.id === coffeeId)?.memo;
       await open(fx);
@@ -764,7 +767,8 @@ for (const path of ["direct", "room"]) {
     await say(fx, "커피 4500원 빵 3000원", who);
     await say(fx, "예산설정", who);
     const dup = await say(fx, "커피 4500원 빵 3000원", who);
-    check(() => ok(dup.text.includes("새로 저장 0건 · 중복 저장 안 함 2건"), p(`#9 같은 묶음 다시 보냄 → 새 저장 0건 (${dup.text.slice(0, 40)})`)), p("#9 zero"));
+    // V22.9.179(답 줄이기): 모두 중복인 여러 건 답의 새 머리 줄(예전 ‘새로 저장 0건 · 중복 저장 안 함 2건’)
+    check(() => ok(dup.text.startsWith("⚠️ 2건 모두 방금 저장한 기록과 같아 보여서 저장하지 않았어요."), p(`#9 같은 묶음 다시 보냄 → 새 저장 0건 (${dup.text.slice(0, 40)})`)), p("#9 zero"));
     check(() => ok(!dup.text.includes("예산 설정은 멈췄어요"), p("#9 새 저장 0건이면 끝 줄 없음")), p("#9 zero"));
     check(() => eq(flowOf(fx, userId(fx), !!room)?.step, "root", p("#9 새 저장 0건이면 흐름 그대로")), p("#9 zero"));
     await say(fx, "전체 월 예산", who);
@@ -784,15 +788,18 @@ await scene(async (fx) => {
   const eight = await say(fx, EIGHT.join("\n"));
   check(() => eq(added(fx, before).length, 8, "K2c 여덟 건 저장"), "K2c owner");
   const lines = eight.text.split("\n");
-  check(() => eq(lines.filter((line) => /^2026-12-04 · 지출 · /.test(line)).length, 6, "K2c 줄은 여섯"), "K2c owner");
-  check(() => ok(eight.text.includes("\n외 2건은 ‘오늘기록’에서 볼 수 있어요.\n\n수정할 번호는 ‘오늘기록’에서 확인해 주세요."), `K2c 외 2건 줄 (${eight.text.slice(-120)})`), "K2c owner");
+  // V22.9.179(답 줄이기): 여러 건 줄 새 꼴 ‘• 떡볶이 · 22,000원’(오늘이면 날짜 없음 — 예전 ‘2026-12-04 · 지출 · 떡볶이 / 22,000원 / -’)
+  check(() => eq(lines.filter((line) => /^• [^\d\s][^·]* · [\d,]+원$/.test(line)).length, 6, "K2c 줄은 여섯"), "K2c owner");
+  // V22.9.179(답 줄이기): 빈 줄 없이 번호 안내 새 글(‘번호는 ‘오늘 기록 보기’에서 …’)
+  check(() => ok(eight.text.includes("\n외 2건은 ‘오늘기록’에서 볼 수 있어요.\n번호는 ‘오늘 기록 보기’에서 확인해 주세요."), `K2c 외 2건 줄 (${eight.text.slice(-120)})`), "K2c owner");
   check(() => ok(!eight.text.includes(TEXT.omittedWeb), "K2c 새로 저장한 빠진 줄은 그날 목록에 보인다 → 웹 안내 없음"), "K2c owner");
   const six = await say(fx, EIGHT.slice(0, 6).map((line) => line.replace(/원$/, "0원")).join("\n"));
   check(() => ok(!six.text.includes("건은 ‘오늘기록’에서 볼 수 있어요."), "K2c 여섯 건이면 줄 없음"), "K2c six");
   putSetting(fx, "household_member_policy_v22943:house-home", JSON.stringify({ version: 1, mode: "record_only" }));
   putSetting(fx, "kakao_selected_household_v2251:user-wifi", "house-home");
   const member = await say(fx, EIGHT.map((line) => line.replace(/원$/, "1원")).join("\n"), { user: WIFI });
-  check(() => ok(member.text.includes("\n외 2건은 ‘오늘기록’에서 볼 수 있어요.\n\n구성원 권한: 기록만 · 수정·삭제는 소유자나 관리자에게 요청해 주세요."), `K2c ‘기록만’ 구성원 변형 (${member.text.slice(-120)})`), "K2c member");
+  // V22.9.179(답 줄이기): ‘기록만’ 구성원 한 줄 새 글(예전 ‘구성원 권한: 기록만 · …’), 빈 줄 없음
+  check(() => ok(member.text.includes("\n외 2건은 ‘오늘기록’에서 볼 수 있어요.\n기록만 할 수 있어요 · 수정·삭제는 소유자나 관리자에게 요청해 주세요."), `K2c ‘기록만’ 구성원 변형 (${member.text.slice(-120)})`), "K2c member");
 });
 // Codex 처음 검토 #10: ‘외 N건’ 의 셈은 빠진 결과 줄 수, 볼 곳은 그 줄들의 실제 날짜 — 어제(그날 목록 명령), 여러 날(날짜별 예), 다른 해(연도를 붙임),
 // 중복(빠진 줄이 중복 둘 — 오늘 목록에 이미 있다), 쓰기 실패(줄도 저장도 없음).
@@ -803,7 +810,8 @@ await scene(async (fx) => {
   check(() => eq(added(fx, before).length, 8, "#10 어제 여덟 건 저장"), "#10 yesterday");
   check(() => ok(yesterday.text.includes("\n외 2건은 ‘12월 3일 기록’에서 볼 수 있어요.\n") && !yesterday.text.includes(TEXT.omittedWeb), `#10 어제 기록 → ‘12월 3일 기록’ (${yesterday.text.slice(-100)})`), "#10 yesterday");
   const dayList = await say(fx, "12월 3일 기록");
-  check(() => ok(dayList.text.startsWith("🧾 2026-12-03 기록") && dayList.text.includes("커피 / 6,102원") && dayList.text.includes("베라 / 28,802원"), "#10 안내한 ‘12월 3일 기록’ 에 빠진 두 건이 있다"), "#10 yesterday");
+  // V22.9.179(답 줄이기): 목록 제목 ‘12월 3일’ 꼴·기록 줄 ‘메모 · 금액원’
+  check(() => ok(dayList.text.startsWith("🧾 12월 3일 기록") && dayList.text.includes("커피 · 6,102원") && dayList.text.includes("베라 · 28,802원"), "#10 안내한 ‘12월 3일 기록’ 에 빠진 두 건이 있다"), "#10 yesterday");
   const todayList = await say(fx, "오늘기록");
   check(() => ok(!todayList.text.includes("6,102원"), "#10 ‘오늘기록’ 에는 없다(예전 안내가 틀렸던 까닭)"), "#10 yesterday");
   before = ids(fx);
@@ -818,13 +826,15 @@ await scene(async (fx) => {
   check(() => eq(added(fx, before).length, 8, "#10 다른 해 여덟 건 저장"), "#10 year");
   check(() => ok(lastYear.text.includes("\n외 2건은 ‘2025년 12월 3일 기록’에서 볼 수 있어요.\n"), `#10 다른 해 → 연도를 붙인 날 (${lastYear.text.slice(-100)})`), "#10 year");
   const yearList = await say(fx, "2025년 12월 3일 기록");
-  check(() => ok(yearList.text.startsWith("🧾 2025-12-03 기록") && yearList.text.includes("커피 / 6,104원"), "#10 안내한 ‘2025년 12월 3일 기록’ 에 빠진 건이 있다"), "#10 year");
+  // V22.9.179(답 줄이기): 다른 해 목록 제목 ‘2025년 12월 3일’·기록 줄 ‘메모 · 금액원’
+  check(() => ok(yearList.text.startsWith("🧾 2025년 12월 3일 기록") && yearList.text.includes("커피 · 6,104원"), "#10 안내한 ‘2025년 12월 3일 기록’ 에 빠진 건이 있다"), "#10 year");
   const dupLines = withPlus(5);
   await say(fx, dupLines.slice(6).join("\n"));
   before = ids(fx);
   const dup = await say(fx, dupLines.join("\n"));
   check(() => eq(added(fx, before).length, 6, "#10 중복 둘 → 새 저장 6건"), "#10 dup");
-  check(() => ok(dup.text.includes("새로 저장 6건 · 중복 저장 안 함 2건") && dup.text.includes(`\n외 2건은 ‘오늘기록’에서 볼 수 있어요.\n${TEXT.omittedWeb}\n`), `#10 중복 둘 → 외 2건·오늘기록·웹 안내(전에 저장한 기록은 그날 목록에 없을 수 있다) (${dup.text.slice(-160)})`), "#10 dup");
+  // V22.9.179(답 줄이기): 여러 건 머리 줄 새 꼴(중복은 끝에, 합계는 새로 저장한 여섯 건만 — 설계서 6절 F3)
+  check(() => ok(dup.text.startsWith("✅ 새로 저장 6건 · 합계 63,330원 · 중복 저장 안 함 2건") && dup.text.includes(`\n외 2건은 ‘오늘기록’에서 볼 수 있어요.\n${TEXT.omittedWeb}\n`), `#10 중복 둘 → 외 2건·오늘기록·웹 안내(전에 저장한 기록은 그날 목록에 없을 수 있다) (${dup.text.slice(-160)})`), "#10 dup");
   // 쓰기 실패는 맨 끝(실패 뒤의 표식이 다음 쓰기를 막을 수 있다).
   before = ids(fx);
   fx.db.__fail_transaction_writes = 20;
@@ -843,10 +853,12 @@ await scene(async (fx) => {
   const before = ids(fx);
   const reply = await say(fx, [...Array.from({ length: 6 }, (_, i) => `어제 음료${i + 1} ${2000 + i * 10}원`), ...OLD].join("\n"));
   check(() => eq(added(fx, before).length, 6, "외 N건 20건 넘는 날: 새 저장 6건(끝 두 줄은 중복)"), "omitted web");
-  check(() => ok(reply.text.includes("새로 저장 6건 · 중복 저장 안 함 2건") && reply.text.includes(`\n외 2건은 ‘12월 3일 기록’에서 볼 수 있어요.\n${TEXT.omittedWeb}\n`), `외 N건 20건 넘는 날 → 그날 목록과 웹 가계부를 함께 안내 (${reply.text.slice(-160)})`), "omitted web");
+  // V22.9.179(답 줄이기): 여러 건 머리 줄 새 꼴(중복은 끝에, 합계는 새로 저장한 여섯 건만)
+  check(() => ok(reply.text.startsWith("✅ 새로 저장 6건 · 합계 12,150원 · 중복 저장 안 함 2건") && reply.text.includes(`\n외 2건은 ‘12월 3일 기록’에서 볼 수 있어요.\n${TEXT.omittedWeb}\n`), `외 N건 20건 넘는 날 → 그날 목록과 웹 가계부를 함께 안내 (${reply.text.slice(-160)})`), "omitted web");
   check(() => eq(fx.db.transactions.filter((r) => r.household_id === "house-home" && String(r.transaction_date) === "2026-12-03").length, 28, "외 N건 그날 기록 28건(준비)"), "omitted web");
   const dayList = await say(fx, "12월 3일 기록");
-  check(() => ok(dayList.text.startsWith("🧾 2026-12-03 기록") && /최근 \d+건을 번호순으로 보여요/.test(dayList.text) && !dayList.text.includes("김밥") && !dayList.text.includes("라면"), `외 N건 중복 두 건은 그날 목록(최근 20건)에 없다 — 웹 안내가 필요한 까닭 (${dayList.text.slice(0, 80)})`), "omitted web");
+  // V22.9.179(답 줄이기): 목록 제목 ‘12월 3일’ 꼴
+  check(() => ok(dayList.text.startsWith("🧾 12월 3일 기록") && /최근 \d+건을 번호순으로 보여요/.test(dayList.text) && !dayList.text.includes("김밥") && !dayList.text.includes("라면"), `외 N건 중복 두 건은 그날 목록(최근 20건)에 없다 — 웹 안내가 필요한 까닭 (${dayList.text.slice(0, 80)})`), "omitted web");
   // 한 번에 저장하는 상한을 운영 변수로 26건 넘게 올리면(기본 25) 새로 저장한 빠진 줄도 그 뒤에 저장된 기록이 20건을 넘을 수 있다 — 빠진 줄이 20건을 넘으면
   // 웹 안내를 붙이고, 20건이면(첫 빠진 줄 뒤 19건 — 목록에 보인다) 붙이지 않는다.
   fx.env.KAKAO_BULK_LIMIT = "40";
@@ -855,7 +867,8 @@ await scene(async (fx) => {
       const before27 = ids(fx);
       const many = await say(fx, Array.from({ length: count }, (_, i) => `과자${count}-${i + 1} ${3000 + count * 100 + i * 10}원`).join("\n"));
       check(() => eq(added(fx, before27).length, count, `외 N건 상한 40 — ${count}건 저장`), "omitted web bulk");
-      check(() => ok(many.text.includes(`\n외 ${count - 6}건은 ‘오늘기록’에서 볼 수 있어요.${web ? `\n${TEXT.omittedWeb}` : ""}\n\n`), `외 N건 빠진 줄 ${count - 6}건 → 웹 안내 ${web ? "있음" : "없음"} (${many.text.slice(-150)})`), "omitted web bulk");
+      // V22.9.179(답 줄이기): 빈 줄 대신 바로 번호 안내 줄이 온다(웹 안내가 없으면 그 사이에 아무 줄도 없다)
+      check(() => ok(many.text.includes(`\n외 ${count - 6}건은 ‘오늘기록’에서 볼 수 있어요.${web ? `\n${TEXT.omittedWeb}` : ""}\n번호는 ‘오늘 기록 보기’에서 확인해 주세요.`), `외 N건 빠진 줄 ${count - 6}건 → 웹 안내 ${web ? "있음" : "없음"} (${many.text.slice(-150)})`), "omitted web bulk");
     }
   } finally { delete fx.env.KAKAO_BULK_LIMIT; }
 });

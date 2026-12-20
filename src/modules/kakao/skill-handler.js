@@ -47,10 +47,10 @@ import {
   kakaoImageNotSupportedText, kakaoPublicCommandReply, parseCreateHouseholdCommand,
 } from "./intent-nlu.js";
 import {
-  KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176, KAKAO_QR_MESSAGE_MAX_V229127,
-  KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies, kakaoGroupCompatibleResponse,
-  kakaoGroupEmptyMentionReply, kakaoInviteButtonOnV229176, kakaoNextStepReply,
-  kakaoRoomLedgerLinkOutputsV229129, kakaoTermsNoticeResponseV229118, kakaoText,
+  KAKAO_GROUP_MENTION_V229134, KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176,
+  KAKAO_QR_MESSAGE_MAX_V229127, KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies,
+  kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply, kakaoInviteButtonOnV229176,
+  kakaoNextStepReply, kakaoRoomLedgerLinkOutputsV229129, kakaoTermsNoticeResponseV229118, kakaoText,
   kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
 } from "./response-builders.js";
 import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
@@ -1619,7 +1619,9 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // V22.9.167 K1: 예산 낱말은 조사·붙여 쓴 이름까지 본다(‘예산을 초과한 회식 50000’ 도 이제 기록이 아니라 안내 — 사용자 결정 4, 2026-12-11).
   if (!directBudget && moneyTokenSpans(utterance).length && hasKakaoBudgetWordV229167(utterance)) return kakaoText(kakaoBudgetGuideText(origin));
   // V22.9.79 감사 A-18: 하루를 가리킨 ‘뭐 썼어’류 조회는 그날의 번호 있는 기록 목록으로 답한다(아래 최근 5건 답은 날짜 없는 ‘최근’용).
-  const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, originalUtteranceV229163: utterance, household, user, kakaoUserKey, payload, origin, role: accessRole });
+  const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, originalUtteranceV229163: utterance, household, user, kakaoUserKey, payload, origin, role: accessRole,
+    // V22.9.179(답 줄이기 설계서 4-3): 목록 답의 가계부 줄(가계부 둘 이상일 때만)을 정할 값 — 이미 읽은 목록(새 읽기 없음).
+    multipleHouseholdsV229179: activeHouseholds.length > 1 });
   if (kakaoEditCommandReply) return kakaoEditCommandReply;
 
   if (!strongTransactionInput && isLinkCommand(utterance)) return kakaoText(linkText(origin, household.invite_code));
@@ -1708,7 +1710,9 @@ ${formatRecentTransactions(rows)}`);
   }
 
   if (!strongTransactionInput && isUndoCommand(commandText)) {
-    return kakaoText("삭제할 기록의 번호를 먼저 확인해 주세요.\n예: 오늘 기록 보기 → 삭제 01번\n\n방금 입력을 지우려면 ‘방금 삭제’라고 입력해 주세요.\n삭제한 기록은 ‘복구’로 되돌릴 수 있어요.");
+    // V22.9.179(답 줄이기 설계서 6절 F2): 단톡방에서는 ‘ → ’ 뒤 명령에도 봇 부르기를 직접 적는다(단톡방 변환은 ‘예: ’ 뒤 첫 명령에만 붙였다).
+    const mentionV229179 = getKakaoBotGroupKey(payload) ? `${KAKAO_GROUP_MENTION_V229134} ` : "";
+    return kakaoText(`삭제할 기록의 번호를 먼저 확인해 주세요.\n예: ${mentionV229179}오늘 기록 보기 → ${mentionV229179}삭제 01번\n\n방금 입력을 지우려면 ‘방금 삭제’라고 입력해 주세요.\n삭제한 기록은 ‘복구’로 되돌릴 수 있어요.`);
   }
 
   if (!preParsedList.length && preParsedList.blocked?.message === "amount_unit_required") {
@@ -1736,7 +1740,7 @@ ${formatRecentTransactions(rows)}`);
   // V22.9.77 감사 D-6: 같은 이름의 가계부가 내 목록에 또 있으면 답장의 ‘가계부:’ 줄에 역할·만든 날을 붙인다(이미 읽은 목록이라 조회는 늘지 않는다).
   const savedHousehold = household.role ? household : { ...household, role: accessRole };
   const roomSave = roomContext?.householdId === savedHousehold.id ? await roomContext.ready : null;
-  const saveContext = { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey, stopFlowV229159 };
+  const saveContext = { ...(roomSave || {}), household: savedHousehold, householdLabel: kakaoHouseholdReplyName(savedHousehold, activeHouseholds), multipleHouseholdsV229179: activeHouseholds.length > 1, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, firstNotice: editSessionNotice, groupKey: botGroupKey, stopFlowV229159 };
   // V22.9.162 ⑤ K3 2-1: 이 요청이 자동 선택에 기대는 첫 기록이면 그 가계부 잠금(방 연결과 같은 잠금)을 잡고 조건을 모두 다시 본 뒤 선택을 (처음 읽은 값 그대로일
   // 때만) 쓰고, 같은 잠금을 쥔 채 거래를 INSERT 한다(저장 길에 assertFresh 를 넘긴다). 다시 본 조건이 어긋났거나 잠금을 잡지 못하면(방 연결 중) 어디에도 저장하지
   // 않고 V22.9.159 의 ‘아직 저장하지 않았어요 …’ 와 선택 목록으로 묻는다.
@@ -1748,7 +1752,7 @@ ${formatRecentTransactions(rows)}`);
       save: (assertFresh, fresh = {}) => {
         const freshHousehold = fresh.household ? { ...fresh.household, role: String(fresh.household.role || "") } : savedHousehold;
         const freshList = Array.isArray(fresh.households) && fresh.households.length ? fresh.households : activeHouseholds;
-        return saveKakaoParsedTransactionsReply(env, { ...saveContext, household: freshHousehold, householdLabel: kakaoHouseholdReplyName(freshHousehold, freshList), assertFresh });
+        return saveKakaoParsedTransactionsReply(env, { ...saveContext, household: freshHousehold, householdLabel: kakaoHouseholdReplyName(freshHousehold, freshList), multipleHouseholdsV229179: freshList.length > 1, assertFresh });
       },
     });
     if (auto.ok) return auto.reply;

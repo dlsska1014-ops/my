@@ -615,7 +615,8 @@ await scene(async (fx) => {
       check(() => eq(plain(where, bare.first), "📊 이번 달 외식 4,000원 · 1건\n예산 없음", `K8 [${where}] 창 없이 물은 ‘이번 달 외식’ 답`), "K8");
       check(() => eq(windowRow().filter(Boolean).length, 0, `K8 [${where}] 창을 열기 전에는 창 줄이 없다`), "K8");
       const open = await say(fx, "수정 01번", who);
-      check(() => ok(firstLine(plain(where, open.first)) === "01번 - 커피 / 4,500원 / - / 카페/간식" && plain(where, open.first).split("\n")[1]?.startsWith("무엇을 바꿀까요? 번호를 보내주세요."), `K8 [${where}] ‘수정 01번’ 이 01번 커피 4,500원 창을 연다 (${head(open.first)})`), "K8");
+      // V22.9.179(답 줄이기): 기록 줄 ‘01번 - 커피 / 4,500원 / - / 카페/간식’ → ‘01번 커피 · 4,500원 · 카페/간식’(빈 결제수단 ‘-’ 없음).
+      check(() => ok(firstLine(plain(where, open.first)) === "01번 커피 · 4,500원 · 카페/간식" && plain(where, open.first).split("\n")[1]?.startsWith("무엇을 바꿀까요? 번호를 보내주세요."), `K8 [${where}] ‘수정 01번’ 이 01번 커피 4,500원 창을 연다 (${head(open.first)})`), "K8");
       const opened = windowRow();
       let session = null;
       try { session = JSON.parse(opened[0] || "null"); } catch (_) {}
@@ -678,18 +679,21 @@ await scene(async (fx) => {
 {
   let unit = 0;
   const armed = (outputs) => GUARDS.armKakaoRepeatGuard(`v229164-k12-${unit += 1}`, JSON.stringify({ version: "2.0", template: { outputs } }));
+  // V22.9.179(답 줄이기): 저장 답 꼴을 새 꼴로 바꿨다 — 기록 줄 ‘01번 커피 · 5,000원 · 카페/간식 · 💸 지출 저장했어요’(끝 날짜·마침표 없음), 여러 건 머리 ‘✅ 새로 저장 2건 · 합계 …’
+  // (중복 0건은 적지 않음), 모두 중복인 여러 건은 ‘⚠️ N건 모두 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’(예전 ‘✅ 새로 저장 0건 · …’ — 저장 안 한 답이라 켜지지 않아야 한다).
   for (const [outputs, want, label] of [
-    [[{ textCard: { title: "01번 - 커피 / 5,000원 / - / 카페/간식", description: "💸 지출 저장했어요. (2026-12-07)" } }, { textCard: { title: "📅 지난주(11/30~12/6) 9,000원 · 1건", description: "많이 쓴 분류: 외식 9,000원" } }], true, "저장 카드 + 지난주 카드"],
-    [[{ simpleText: { text: "👥 이 방의 공동 가계부예요." } }, { textCard: { title: "01번 - 커피 / 5,000원", description: "💸 지출 저장했어요." } }], true, "말풍선 + 저장 카드"],
-    [[{ simpleText: { text: "✅ 새로 저장 2건 · 중복 저장 안 함 0건 · 합계 13,000원" } }], true, "새로 저장 2건"],
-    [[{ simpleText: { text: "01번 - 커피 / 5,000원 · 💸 지출 저장했어요. (2026-12-07)" } }], true, "저장 말풍선(예전부터)"],
-    [[{ simpleText: { text: "✅ 새로 저장 0건 · 중복 저장 안 함 2건 · 합계 0원" } }], false, "새로 저장 0건"],
+    [[{ textCard: { title: "01번 커피 · 5,000원 · 카페/간식", description: "💸 지출 저장했어요" } }, { textCard: { title: "📅 지난주(11/30~12/6) 9,000원 · 1건", description: "많이 쓴 분류: 외식 9,000원" } }], true, "저장 카드 + 지난주 카드"],
+    [[{ simpleText: { text: "👥 이 방의 공동 가계부예요." } }, { textCard: { title: "01번 커피 · 5,000원", description: "💸 지출 저장했어요" } }], true, "말풍선 + 저장 카드"],
+    [[{ simpleText: { text: "✅ 새로 저장 2건 · 합계 13,000원" } }], true, "새로 저장 2건"],
+    [[{ simpleText: { text: "01번 커피 · 5,000원 · 카페/간식 · 💸 지출 저장했어요" } }], true, "저장 말풍선(예전부터)"],
+    [[{ simpleText: { text: "⚠️ 2건 모두 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n• 커피 · 5,000원\n• 김밥 · 8,000원\n서로 다른 구매라면 ‘별도 구매 추가 커피 5000원’라고 보내 주세요." } }], false, "새로 저장 0건(모두 중복)"],
     [[{ textCard: { title: "아직 저장하지 않았어요", description: "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요." } }], false, "저장하지 않은 카드"],
   ]) check(() => eq(armed(outputs), want, `K12 반복 방지 켜짐 — ${label}`), "K12 단위");
   globalThis.__AB_KAKAO_REPEAT_GUARD?.clear?.();
   // Codex 처음 검토 K12: 예시는 ‘별도 구매 추가 …’ 가 후보로 받는 건(한 건으로 읽히고 내용 두 글자 이상)만. 없으면 예시 줄을 뺀다. 60자 넘는 한 건은 예전처럼 원래 문장 앞에.
   const SEP = (example) => `서로 다른 구매라면 ‘별도 구매 추가 ${example}’처럼 원래 내용을 보내 후보를 확인해 주세요.`;
-  const HEAD3 = "방금 같은 내용을 처리했어요 😊\n중복 저장을 막기 위해 같은 요청은 잠시 멈췄습니다.\n‘오늘기록’로 저장 결과를 확인해 주세요.";
+  // V22.9.179(답 줄이기): 둘째 줄이 해요체(‘잠시 멈췄습니다’ → ‘잠시 멈췄어요’)가 됐다.
+  const HEAD3 = "방금 같은 내용을 처리했어요 😊\n중복 저장을 막기 위해 같은 요청은 잠시 멈췄어요.\n‘오늘기록’로 저장 결과를 확인해 주세요.";
   const longText = "회사근처이탈리안레스토랑에서팀원다섯명이함께먹은파스타피자샐러드세트메뉴와음료디저트까지모두포함한점심식사비용전체합계 48000원"; // validate-v229126 FC-19 와 같은 문장(60자 넘음)
   for (const [utterance, want, label] of [
     ["택시 9000원\n김밥 4000원", `${HEAD3}\n${SEP("택시 9000원")}`, "첫 건이 후보"],

@@ -475,7 +475,10 @@ for (const path of A3_PATHS) {
   for (const [said, date] of [["점심 9000원", "2026-12-31"], ["2일 미용실 30000원", "2026-12-02"]]) {
     const r = await run(`body-fast-${said}`, path, [said], { midnightBody: true, fast: true });
     const reply = r.replies[0];
-    check(() => ok(r.bumped && reply.result === "ok" && reply.text.includes(`저장했어요. (${date})`), `${path} 본문을 읽는 사이 자정 ‘${said}’(바로 답): 받은 날 ${date} 로 저장했다는 답 — ${JSON.stringify(reply.text.slice(0, 90))}`), "body");
+    // V22.9.179(답 줄이기): 끝의 ‘(날짜)’ 가 없어지고, 오늘(답하는 때 = 1월 1일)이 아닌 기록은 줄 머리와 안내 줄에 날짜를 둔다(해가 달라 ‘2026년’ 까지).
+    const [yy, mm, dd] = date.split("-").map(Number);
+    const dayLabel = `${yy}년 ${mm}월 ${dd}일`;
+    check(() => ok(r.bumped && reply.result === "ok" && reply.text.startsWith(`${dayLabel} 01번 `) && reply.text.includes("저장했어요") && reply.text.includes(`👉 ${dayLabel} 수정 01번 · ${dayLabel} 삭제 01번`), `${path} 본문을 읽는 사이 자정 ‘${said}’(바로 답): 받은 날 ${date} 로 저장했다는 답 — ${JSON.stringify(reply.text.slice(0, 90))}`), "body");
     check(() => eq(JSON.stringify(r.addedPerTurn[0]), JSON.stringify([e(said.startsWith("2일") ? 30000 : 9000, date)]), `${path} 본문을 읽는 사이 자정 ‘${said}’(바로 답): 받은 날로 저장`), "body");
   }
   // 장면(적용 3, Codex 재검토 P2): 날짜를 적은 변경 명령의 늦은 답 단추도 답하는 때의 날과 견준다(12-31 에 받은 ‘2026년 12월 31일 삭제 01번’ 의 단추가 1월 1일에 ‘오늘기록’ 이었다).

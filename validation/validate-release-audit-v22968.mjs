@@ -116,7 +116,8 @@ await withFixture("g2", async (f) => {
   const start = await say(f, "시작");
   ok(start.text.includes("내 권한: 소유자") && !start.text.includes("바로 만들어져요"), `g2: 시작 after the first call shows the owner state (${start.text.slice(0, 80)})`);
   const first = await say(f, "커피 4500원");
-  ok(first.text.includes("저장했어요") && first.text.includes("가계부: 이 방의 공동 가계부") && !first.text.includes("공동 가계부를 준비했어요"), "g2: the first record lands in the already provisioned room");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부:’ 줄이 없다 — 방 가계부에 들어간 것은 행의 가계부로 본다.
+  ok(first.text.includes("저장했어요") && !first.text.includes("가계부:") && memosIn(f, SHARED).includes("커피") && !first.text.includes("공동 가계부를 준비했어요"), "g2: the first record lands in the already provisioned room");
 
   // retired room: seed the retired marker for another room and ask around
   const keys = await runtime.kakaoGroupFirstKeys("room-g2-retired");
@@ -279,7 +280,8 @@ await withFixture("d7", async (f) => {
   ok(bulk.text.includes("새로 저장 22건"), "d7: 22 rows saved in one message");
   const list = await say(f, "오늘 기록 보기", direct);
   // V22.9.77 감사 A-14: 넘치는 날은 가장 오래된 20건이 아니라 최근 20건을 번호순으로 보이고, 앞쪽에서 뺀 건수와 번호를 말한다.
-  ok(list.text.includes("04번 -") && list.text.includes("23번 -") && !list.text.includes("03번 -"), "d7: the list shows the latest 20 rows");
+  // V22.9.179(답 줄이기): 기록 줄이 ‘04번 - …’ 에서 ‘04번 물건N · …’ 꼴로 바뀌었다(같은 시각에 저장한 줄의 메모 순서는 정해져 있지 않다).
+  ok(/^04번 물건\d+ · /m.test(list.text) && /^23번 물건\d+ · /m.test(list.text) && !/^0[1-3]번 /m.test(list.text), "d7: the list shows the latest 20 rows");
   ok(list.text.includes("외 3건(01~03번)"), "d7: the list says how many earlier rows are left out");
   ok(list.text.includes("최근 20건을 번호순으로 보여요"), "d7: the list states its order");
 });

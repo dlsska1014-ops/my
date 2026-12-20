@@ -215,9 +215,11 @@ await scene(async (fx) => {
   const step = await say(fx, "01번 모모 분류", { room });
   notePath("방 첫 걸음", step.calls);
   const rowId = saved.added[0]?.id;
-  check(() => ok(step.plain.includes(STEP_HEAD("01")) && step.plain.includes("01번 - 모모 / 6,000원") && step.plain.includes(STEP_HINT), `K1 방 첫 걸음 답(기록 줄·이름 안내): ${head(step.plain)}`), "K1 A");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(step.plain.includes(STEP_HEAD("01")) && step.plain.includes("01번 모모 · 6,000원") && step.plain.includes(STEP_HINT), `K1 방 첫 걸음 답(기록 줄·이름 안내): ${head(step.plain)}`), "K1 A");
   // ③ 바꾸기 전에 어느 기록인지: 바꾼 뒤 답과 같은 기록 줄(날짜). 내 기록이면 지출자 이름은 붙이지 않는다.
-  check(() => ok(lines(step).includes("기록: 모모 / 6,000원 / 2026-12-07"), `K1-③ 방 첫 걸음 답에 기록 줄(날짜): ${head(step.plain)}`), "K1 A");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 7일’ — 예전 ‘/ 2026-12-07’)
+  check(() => ok(lines(step).includes("기록: 모모 · 6,000원 · 12월 7일"), `K1-③ 방 첫 걸음 답에 기록 줄(날짜): ${head(step.plain)}`), "K1 A");
   const names = pickNames(step);
   check(() => ok(names.length === 10 && step.buttons.every((b) => b.label === b.text && b.text.length <= 14 && pickOf(b.text)?.entryNo === "01" && !/^기타/.test(pickOf(b.text)?.name || "기타")),
     `K1-② 방 분류 이름 단추 10개(이름 = 보내는 글 ‘이름(01번·표식)’, 14자 이하, 기타 없음): ${labels(step).join(" | ")}`), "K1 A");
@@ -276,7 +278,8 @@ await scene(async (fx) => {
   const later = await say(fx, "모모 7000원", { room });
   await say(fx, "삭제 01번", { room });
   const stale = await say(fx, "01번 모모 분류", { room });
-  check(() => ok(stale.plain.includes(STEP_HEAD("01")) && stale.plain.includes("01번 - 모모 / 7,000원"), `K1 방 앞 기록을 지운 뒤 옛 첫 걸음 단추는 지금 01번(7,000원)을 보여 주고 바꾸지 않음: ${head(stale.plain)}`), "K1 C");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(stale.plain.includes(STEP_HEAD("01")) && stale.plain.includes("01번 모모 · 7,000원"), `K1 방 앞 기록을 지운 뒤 옛 첫 걸음 단추는 지금 01번(7,000원)을 보여 주고 바꾸지 않음: ${head(stale.plain)}`), "K1 C");
   const cancel = await say(fx, "취소", { room });
   check(() => eq(`${stale.changed.length}/${cancel.changed.length}/${rowById(fx, later.added[0]?.id).category}`, "0/0/기타지출", "K1 방 옛 단추 뒤 취소 — 기록 그대로"), "K1 C");
 });
@@ -423,10 +426,12 @@ await scene(async (fx) => {
   await say(fx, "삭제 01번", { room });
   const oldButton = mine.buttons.find((b) => /^\d{2}번 모모 분류$/.test(b.text))?.text || "";
   const step = await say(fx, oldButton, { room });
-  check(() => ok(oldButton === "01번 모모 분류" && lines(step).includes("기록: 모모 / 6,000원 / 2026-12-07 (WIFI♥)"), `K1-③ 남의 기록을 연 카드에 지출자 이름: ${head(step.plain)}`), "K1 ③");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 7일’ — 예전 ‘/ 2026-12-07’)
+  check(() => ok(oldButton === "01번 모모 분류" && lines(step).includes("기록: 모모 · 6,000원 · 12월 7일 (WIFI♥)"), `K1-③ 남의 기록을 연 카드에 지출자 이름: ${head(step.plain)}`), "K1 ③");
   const pick = await say(fx, pressText(step, "외식"), { room });
   check(() => eq(`${ids(pick.changed)}|${rowById(fx, theirs.added[0]?.id).category}|${storedRow(fx, mine.added[0]?.id) ? "있음" : "지움"}|${ids(dayRows(fx))}`, `${theirs.added[0]?.id}|외식|지움|${theirs.added[0]?.id}`, "K1-③ 바뀌는 기록 = 카드에 보인 기록(내 지운 기록은 지운 그대로)"), "K1 ③");
-  check(() => ok(pick.plain.includes("기록: 모모 / 6,000원 / 2026-12-07 (WIFI♥)"), `K1-③ 바꾼 뒤 답도 같은 기록 줄: ${head(pick.plain)}`), "K1 ③");
+  // V22.9.179(답 줄이기): ‘기록:’ 줄 새 꼴(‘메모 · 금액원 · 12월 7일’ — 예전 ‘/ 2026-12-07’)
+  check(() => ok(pick.plain.includes("기록: 모모 · 6,000원 · 12월 7일 (WIFI♥)"), `K1-③ 바꾼 뒤 답도 같은 기록 줄: ${head(pick.plain)}`), "K1 ③");
 });
 
 // K. K1-④ (방·1:1): 고를 때 그 말 때 읽은 지금 분류 목록으로 다시 본다 — 사용자 분류를 읽지 못하면 읽기 실패 답, 창을 연 뒤 웹에서 지운 분류는 바꾸지 않고 알림.
@@ -553,7 +558,8 @@ async function sameNumberCase(fx, where, { oldButton, owner, sky, step, label })
   notePath(`${where.name} 같은 번호 다른 카드`, stale.calls);
   check(() => ok(!!oldButton && oldButton !== pressText(step, "외식") && pickOf(oldButton)?.entryNo === "01" && pickOf(pressText(step, "외식"))?.entryNo === "01",
     `R2-K1 [${where.name}] ${label}: 같은 01번이어도 두 카드의 글이 다르다(${oldButton} ↔ ${pressText(step, "외식")})`), "R2-K1");
-  check(() => ok(stale.plain.startsWith(SAME_NO("외식", "01")) && stale.plain.includes("\n지금은 이 기록의 분류를 고르고 있어요.\n기록: 01번 - 하늘 / 7,000원"),
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · 분류’)
+  check(() => ok(stale.plain.startsWith(SAME_NO("외식", "01")) && stale.plain.includes("\n지금은 이 기록의 분류를 고르고 있어요.\n기록: 01번 하늘 · 7,000원"),
     `R2-K1 [${where.name}] ${label}: 옛 카드 단추는 알림만: ${head(stale.plain)}`), "R2-K1");
   check(() => eq(`${writes(stale)}|${JSON.stringify(stale.tableWrites)}|${JSON.stringify(keywordsOf(fx))}`, "0/0/0|{}|{}", `R2-K1 [${where.name}] ${label}: 거래·설정·키워드 쓰기 0`), "R2-K1");
   check(() => eq(stale.buttons.map((b) => b.text).join(","), step.buttons.map((b) => b.text).join(","), `R2-K1 [${where.name}] ${label}: 알림에 지금 카드의 단추`), "R2-K1");
@@ -832,7 +838,8 @@ for (const where of ["1:1", "방"]) {
     Object.assign(legacy || {}, { raw_text: "쫀디기 1500", memo: "쫀디기", category: "기타지출", created_at: new Date(Date.now() - 20000).toISOString() });
     const again = await say(fx, line, { room });
     notePath(`${where} 앞 판 꼴 다시 보내기`, again.calls);
-    check(() => ok(again.plain.includes("중복 저장 안 함 1건"), `K2-⑥ [${where}] 앞 판 꼴 행 뒤 같은 말은 중복: ${head(again.plain)}`), "K2 ⑥");
+    // V22.9.179(답 줄이기): 한 건 중복 답의 새 머리 줄(예전 ‘새로 저장 0건 · 중복 저장 안 함 1건’ 줄은 없다)
+    check(() => ok(again.plain.startsWith("⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n01번 쫀디기 · 1,500원"), `K2-⑥ [${where}] 앞 판 꼴 행 뒤 같은 말은 중복: ${head(again.plain)}`), "K2 ⑥");
     check(() => eq(`${again.added.length}/${again.txWrites}/${dayRows(fx).length}/${dayRows(fx).reduce((sum, r) => sum + r.amount, 0)}`, "0/0/1/1500", `K2-⑥ [${where}] 거래 수 1·합계 1,500원 그대로`), "K2 ⑥");
   });
   // 원문이 줄 전체라 저장 전 안전망이 앞 조각의 날짜 말도 본다(바탕은 ‘어제는’ 을 못 보고 오늘로 저장했다).
@@ -876,7 +883,8 @@ for (const where of ["1:1", "방"]) {
     const room = where === "방" ? await newRoom(fx) : "";
     const first = await say(fx, "쫀디기 1500", { room });
     const dup = await say(fx, "gs25 삼김이랑 쫀디기 1500", { room });
-    check(() => ok(dup.added.length === 0 && dup.plain.includes("중복 저장 안 함 1건") && dup.plain.includes("‘별도 구매 추가 gs25 삼김이랑 쫀디기 1500’"), `R2-K7 [${where}] 120초 안의 같은 말은 중복(별도 구매 안내): ${head(dup.plain)}`), "R2-K7");
+    // V22.9.179(답 줄이기): 한 건 중복 답의 새 머리 줄(예전 ‘새로 저장 0건 · 중복 저장 안 함 1건’ 줄은 없다)
+    check(() => ok(dup.added.length === 0 && dup.plain.startsWith("⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n01번 쫀디기 · 1,500원") && dup.plain.includes("‘별도 구매 추가 gs25 삼김이랑 쫀디기 1500’"), `R2-K7 [${where}] 120초 안의 같은 말은 중복(별도 구매 안내): ${head(dup.plain)}`), "R2-K7");
     const add = await say(fx, "별도 구매 추가 gs25 삼김이랑 쫀디기 1500", { room });
     notePath(`${where} 별도 구매 후보`, add.calls);
     const confirm = (add.plain.match(/별도 구매 확인 [0-9a-f]{16}/) || [add.buttons.find((b) => /^별도 구매 확인 [0-9a-f]{16}$/.test(b.text))?.text || ""])[0];

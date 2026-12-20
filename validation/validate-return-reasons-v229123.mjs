@@ -105,8 +105,10 @@ await at("2026-11-10", () => fixture(async (fx) => {
   t.ok(first.text.includes("저장했어요"), "예산 없는 가계부: 저장됨");
   t.eq(lineOf(first.text), "📊 이번 달 외식 42,100원 · 2건", "예산 없는 가계부: 웹에서 넣은 이번 달 같은 분류 기록까지 더한 쓴 돈과 건수(지난달 기록·수입·다른 분류는 빼고)");
   const lines = first.text.split("\n");
-  t.ok(lines.indexOf(lineOf(first.text)) === lines.findIndex((l) => l.startsWith("지출자:")) + 1, "한 줄은 ‘지출자:’ 바로 아래에 있다");
-  t.ok(first.text.includes("수정:") && first.text.includes("삭제:"), "고치는 법 안내는 그대로 있다");
+  // V22.9.179(답 줄이기): 1:1 저장 답에는 ‘지출자:’ 줄이 없다 — 한 줄은 기록 줄(+ 가계부가 둘 이상이면 ‘가계부:’ 줄) 바로 아래, 안내 줄 바로 위에 있다
+  t.ok(!lines.some((l) => l.startsWith("지출자:")) && lines.indexOf(lineOf(first.text)) === lines.findIndex((l) => l.startsWith("가계부:")) + 1 && lines.indexOf(lineOf(first.text)) + 1 === lines.findIndex((l) => l.startsWith("👉 ")), "한 줄은 ‘지출자:’ 바로 아래에 있다");
+  // V22.9.179(답 줄이기): 고치는 법 안내가 ‘수정: …’·‘삭제: …’ 두 줄에서 ‘👉 수정 01번 · 삭제 01번’ 한 줄이 됐다(그날 첫 기록이라 붙는다)
+  t.ok(first.text.includes("\n👉 수정 01번 · 삭제 01번"), "고치는 법 안내는 그대로 있다");
   t.ok(noUrl(first.text) && first.quick.length === 0, "화요일·10일: 단추 없음, 글에 주소 없음");
   const second = await say(fx, "저녁 4600원");
   t.eq(lineOf(second.text), "📊 이번 달 외식 46,700원 · 3건", "둘째 기록: 합계와 건수가 늘어난다");
@@ -153,7 +155,8 @@ await at("2026-11-10", () => fixture(async (fx) => {
   const one = await say(fx, "저녁 23100원");
   t.ok(lineOf(one.text), "한 건 저장: 한 줄 있음");
   const dup = await say(fx, "저녁 23100원");
-  t.ok(dup.text.includes("중복 저장 안 함") && !lineOf(dup.text), `같은 문장을 바로 다시 보내 중복으로 저장하지 않은 답: 한 줄 없음 (${dup.text.split("\n")[0]})`);
+  // V22.9.179(답 줄이기): 한 건 중복 답의 머리가 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ 다
+  t.ok(dup.text.startsWith("⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n") && !lineOf(dup.text), `같은 문장을 바로 다시 보내 중복으로 저장하지 않은 답: 한 줄 없음 (${dup.text.split("\n")[0]})`);
 }));
 
 // 끄는 변수: 답이 이 판 전과 같다(한 줄·단추·고정 안내 없음, 읽기 둘도 보내지 않는다).
@@ -213,7 +216,8 @@ for (const value of ["", "0", "false", "off", "no"]) {
       try { saved = await say(fx, `점심 ${++amount}원`); } finally { stop(); }
       t.ok(saved.text.includes("저장했어요") && !lineOf(saved.text), `${label}: 저장은 되고 한 줄만 빠진다 (${saved.text.split("\n")[0]})`);
       t.eq(homeRows(fx).filter((row) => Number(row.amount) === amount).length, 1, `${label}: 기록 한 건`);
-      t.ok(saved.text.includes("수정:"), `${label}: 답의 나머지는 그대로`);
+      // V22.9.179(답 줄이기): 고치는 법 안내가 ‘👉 수정 01번 · 삭제 01번’ 한 줄이다
+      t.ok(saved.text.includes("\n👉 수정 01번 · 삭제 01번"), `${label}: 답의 나머지는 그대로`);
     }));
   }
   // 독립 검토 1: 읽은 줄의 원소가 이상해도(null·숫자·빈 객체) 저장된 기록에 일반 오류 답이 나가지 않는다 — 보통 저장 답에서 그 줄만 빠지거나, 셀 수 있으면 센다.
@@ -224,7 +228,8 @@ for (const value of ["", "0", "false", "off", "no"]) {
       const stop = intercept(({ url, method }) => FEEDBACK_ROWS_GET(url, method) ? new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }) : undefined);
       let saved;
       try { saved = await say(fx, `점심 ${++amount}원`); } finally { stop(); }
-      t.ok(saved.text.includes("저장했어요") && saved.text.includes("수정:") && !saved.text.includes("다시 보내"), `${label}: 보통 저장 답이 나간다 (${saved.text.split("\n")[0]})`);
+      // V22.9.179(답 줄이기): 고치는 법 안내가 ‘👉 수정 01번 · 삭제 01번’ 한 줄이다
+      t.ok(saved.text.includes("저장했어요") && saved.text.includes("\n👉 수정 01번 · 삭제 01번") && !saved.text.includes("다시 보내"), `${label}: 보통 저장 답이 나간다 (${saved.text.split("\n")[0]})`);
       t.eq(homeRows(fx).filter((row) => Number(row.amount) === amount).length, 1, `${label}: 기록 한 건`);
       t.ok(!/undefined|NaN/.test(saved.text), `${label}: 답에 undefined·NaN 없음`);
     }));
@@ -235,7 +240,8 @@ for (const value of ["", "0", "false", "off", "no"]) {
     const stop = intercept(({ url, method }) => BUDGETS_GET(url, method) ? new Response(JSON.stringify([null, 3]), { status: 200, headers: { "content-type": "application/json" } }) : undefined);
     let saved;
     try { saved = await say(fx, `점심 ${++amount}원`); } finally { stop(); }
-    t.ok(saved.text.includes("저장했어요") && saved.text.includes("수정:") && !/undefined|NaN/.test(saved.text), `예산 줄이 [null, 3]: 보통 저장 답이 나간다 (${lineOf(saved.text) || "줄 없음"})`);
+    // V22.9.179(답 줄이기): 고치는 법 안내가 ‘👉 수정 01번 · 삭제 01번’ 한 줄이다
+    t.ok(saved.text.includes("저장했어요") && saved.text.includes("\n👉 수정 01번 · 삭제 01번") && !/undefined|NaN/.test(saved.text), `예산 줄이 [null, 3]: 보통 저장 답이 나간다 (${lineOf(saved.text) || "줄 없음"})`);
   }));
   // 늦은 읽기(600 ms): 350 ms 까지만 기다리고 그 줄 없이 답한다.
   await at("2026-11-10", () => fixture(async (fx) => {
@@ -292,8 +298,9 @@ for (const value of ["", "0", "false", "off", "no"]) {
     try { return await say(fx, "야식 18100원"); } finally { stop(); }
   }), "23:59");
   const before = await run(false), after = await run(true);
-  t.ok(before.text.includes("저장했어요") && before.text.includes("2026-11-30") && lineOf(before.text) === "📊 이번 달 외식 48,100원 · 2건", `말일 23:59 기록(자정 전에 끝남): 한 줄 있음 (${lineOf(before.text) || "줄 없음"})`);
-  t.ok(after.text.includes("저장했어요") && after.text.includes("2026-11-30") && !lineOf(after.text), `말일 23:59 기록(저장 중에 달이 넘어감): 한 줄 없음 (${lineOf(after.text) || "줄 없음"})`);
+  // V22.9.179(답 줄이기): 저장 답 끝의 ‘(2026-11-30)’ 이 없어졌다 — 그날(오늘) 기록이면 날짜 머리가 없고, 저장 중에 날이 넘어가면 ‘11월 30일 ’ 머리가 붙는다
+  t.ok(before.text.includes("저장했어요") && before.text.startsWith("01번 야식 · 18,100원") && lineOf(before.text) === "📊 이번 달 외식 48,100원 · 2건", `말일 23:59 기록(자정 전에 끝남): 한 줄 있음 (${lineOf(before.text) || "줄 없음"})`);
+  t.ok(after.text.includes("저장했어요") && after.text.startsWith("11월 30일 01번 야식 · 18,100원") && !lineOf(after.text), `말일 23:59 기록(저장 중에 달이 넘어감): 한 줄 없음 (${lineOf(after.text) || "줄 없음"})`);
 }
 
 // ── 4. 단톡방 ─────────────────────────────────────────────────────────────────
@@ -344,7 +351,8 @@ await at("2026-11-10", () => fixture(async (fx) => {
   // 월요일이지만 어제 날짜로 남긴 기록: 없음(오늘의 첫 기록이 아니다). 그 뒤 오늘 날짜 첫 기록에는 붙는다.
   await scene("2026-11-09", "", async (fx) => {
     const yesterday = await say(fx, "어제 점심 15500원");
-    t.ok(yesterday.text.includes("2026-11-08") && yesterday.quick.length === 0, "월요일에 어제 날짜로 남긴 기록: 단추 없음");
+    // V22.9.179(답 줄이기): 지난 날짜 기록은 끝의 ‘(2026-11-08)’ 대신 줄 머리에 ‘11월 8일 ’ 이 붙는다
+    t.ok(yesterday.text.startsWith("11월 8일 01번 점심 · 15,500원") && yesterday.quick.length === 0, "월요일에 어제 날짜로 남긴 기록: 단추 없음");
     const today = await say(fx, "저녁 15600원");
     // V22.9.163 ④(b): 어제(일요일) 기록이 지난주(11/2~11/8)에 들어 이 답에는 지난주 짧은 한 장이 붙고, ‘지난주 요약’ 단추는 그 카드로 옮긴다(두 번 나오지 않는다).
     t.eq(`${today.quick.join(",")}/${today.buttons.join(",")}`, "/지난주 요약|지난주 요약", "그 뒤 오늘 날짜의 첫 기록: 단추 있음(지난주 기록이 있어 짧은 한 장의 단추로)");
@@ -355,7 +363,8 @@ await at("2026-11-10", () => fixture(async (fx) => {
     tx(fx, "2026-11-09", 6000, { source: "kakao_skill", user: "user-someone-else" });
     const first = await say(fx, "점심 15700원");
     // V22.9.135 N-2: 답의 번호는 이제 가계부 전체 순서다(다른 사람의 두 기록 다음이라 03번). ‘오늘의 첫 기록’ 은 내 기록만 센 번호로 따로 본다.
-    t.ok(first.text.includes("03번 - 점심"), "다른 사람의 오늘 기록이 있으면 번호는 가계부 전체 순서(03번)");
+    // V22.9.179(답 줄이기): 기록 줄이 ‘03번 점심 · …’ 꼴이다
+    t.ok(first.text.startsWith("03번 점심 · 15,700원"), "다른 사람의 오늘 기록이 있으면 번호는 가계부 전체 순서(03번)");
     t.eq(first.quick.join(","), "지난주 요약|지난주 요약", "다른 사람의 오늘 기록이 있어도 내 오늘 첫 기록에는 붙는다");
   });
   await scene("2026-11-09", "", async (fx) => {

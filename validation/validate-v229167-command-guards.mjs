@@ -437,7 +437,8 @@ await run("K4 픽스처의 마지막 기록(저장 시각 없음)", () => fixedC
       reset();
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, text, { room });
-      check(() => eq(reply.plain.split("\n").slice(0, 2).join("\n"), `${staleHead(word)}\n7월 1일 01번 - 7월 월급 / 수입 3,200,000원 / 급여통장 / 급여`, `K4 [${where}] ‘${text}’: 오래된 기록 답(그 기록·번호)`), "K4");
+      // V22.9.179(답 줄이기): 기록 줄이 ‘01번 메모 · 수입 금액 · 결제수단 · 분류’ 꼴이다(날짜 머리는 그대로).
+      check(() => eq(reply.plain.split("\n").slice(0, 2).join("\n"), `${staleHead(word)}\n7월 1일 01번 7월 월급 · 수입 3,200,000원 · 급여통장 · 급여`, `K4 [${where}] ‘${text}’: 오래된 기록 답(그 기록·번호)`), "K4");
       check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `K4 [${where}] ‘${text}’: 아무것도 바꾸지 않음`), "K4");
       notePath(`${where} K4 오래된 기록`, reply);
     }
@@ -499,7 +500,7 @@ await run("K4 24시간 경계·고친 옛 기록·남의 기록", () => fixedClo
   // 운영 DB 는 고칠 때 updated_at 을 트리거가 지금 시각으로 바꾼다(픽스처에는 트리거가 없다) — 같게 맞춘다.
   { const row = fx.db.transactions.find((r) => String(r.id) === String(id)); if (row) row.updated_at = new Date(globalThis.__AB_QA_FIXED_NOW_MS).toISOString(); }
   const reply = await say(fx, "방금 거 삭제");
-  check(() => ok(/금액을 5,000원으로 변경했어요/.test(edited.plain) && firstLine(reply) === staleHead("방금") && reply.plain.includes("커피 / 5,000원") && reply.removed.length === 0,
+  check(() => ok(/금액을 5,000원으로 변경했어요/.test(edited.plain) && firstLine(reply) === staleHead("방금") && reply.plain.includes("01번 커피 · 5,000원") && reply.removed.length === 0, // V22.9.179(답 줄이기): 기록 줄 ‘01번 커피 · 5,000원 · …’
     `K4 고친 옛 기록: 번호로 고친 뒤에도 ‘방금’ 은 오래된 기록 답 (실제 ${firstLine(edited)} → ${reply.plain.split("\n").slice(0, 2).join(" ⏎ ")})`), "K4 고친 옛 기록");
   // 남의 기록: 다른 구성원이 방금 저장한 기록은 내 ‘방금’ 이 아니다 — 내 마지막 기록(픽스처, 저장 시각 없음)이 오래돼 아무것도 바꾸지 않는다.
   reset();
@@ -530,7 +531,8 @@ await run("K4 그날 100번째 기록", () => fixedClockScene(async (fx) => {
       reset();
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, text, { room });
-      check(() => eq(reply.plain.split("\n").slice(0, 3).join("\n"), [staleHead(word), "12월 1일 100번 - 많은기록100 / 수입 1,100원 / 급여통장 / 급여",
+      // V22.9.179(답 줄이기): 기록 줄이 ‘12월 1일 100번 많은기록100 · 수입 1,100원 · 급여통장 · 급여’ 꼴이다.
+      check(() => eq(reply.plain.split("\n").slice(0, 3).join("\n"), [staleHead(word), "12월 1일 100번 많은기록100 · 수입 1,100원 · 급여통장 · 급여",
         `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${verb} 주세요. 채팅의 번호 명령은 99번까지예요.`].join("\n"), `K4 [${where}] 그날 100번째 기록 ‘${text}’ = 웹 안내`), "K4 100번째");
       check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `K4 [${where}] 그날 100번째 기록 ‘${text}’: 아무것도 바꾸지 않음`), "K4 100번째");
     }
@@ -1195,7 +1197,8 @@ await run("R2-17 그날 501번째 기록", () => fixedClockScene(async (fx) => {
       reset();
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, text, { room });
-      check(() => eq(reply.plain.split("\n").slice(0, 4).join("\n"), [staleHead(word), "12월 1일 많은기록501 / 수입 1,501원 / 급여통장 / 급여",
+      // V22.9.179(답 줄이기): 번호를 모르는 기록 줄도 ‘12월 1일 많은기록501 · 수입 1,501원 · …’ 꼴이다(번호 없음은 그대로).
+      check(() => eq(reply.plain.split("\n").slice(0, 4).join("\n"), [staleHead(word), "12월 1일 많은기록501 · 수입 1,501원 · 급여통장 · 급여",
         `이 기록이 맞으면 웹 가계부 ‘거래 내역’에서 ${verb} 주세요.`, "※ 이 날 가계부 기록이 500건에 닿아 앞의 500건까지만 읽었어요. 뒤쪽 기록은 목록에 없을 수 있어요."].join("\n"),
       `R2-17 [${where}] 그날 501번째 기록 ‘${text}’ = 웹 안내·한도 줄`), "R2-17");
       check(() => eq(`${reply.added.length}|${reply.changed.length}|${reply.removed.length}|${reply.writes}`, "0|0|0|0", `R2-17 [${where}] 그날 501번째 기록 ‘${text}’: 아무것도 바꾸지 않음`), "R2-17");

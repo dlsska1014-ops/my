@@ -145,7 +145,8 @@ function changes(before, after) {
   return out;
 }
 // 카톡 날짜 목록의 줄: [번호, 메모, 구분, 금액, 분류].
-const kakaoListRows = (text) => [...String(text || "").matchAll(/(\d{2,3})번 - ([^/\n]+?) \/ (수입 )?([\d,]+)원 \/ [^/\n]+ \/ ([^\n]+)/g)].map((m) => [m[1], m[2], m[3] ? "income" : "expense", Number(m[4].replace(/,/g, "")), m[5].trim()]);
+// V22.9.179(답 줄이기): 기록 줄이 ‘01번 메모 · 금액 · (결제수단 ·) 분류’ 꼴로 바뀌어 그 꼴을 읽는다(분류는 마지막 칸 — 메모와 같거나 비면 칸이 없어 "").
+const kakaoListRows = (text) => [...String(text || "").matchAll(/^(\d{2,3})번 (.+?) · (수입 )?([\d,]+)원((?: · [^\n·]+?)*)(?: \([^()\n]+\))?$/gm)].map((m) => { const rest = m[5].split(" · ").map((part) => part.trim()).filter(Boolean); return [m[1], m[2], m[3] ? "income" : "expense", Number(m[4].replace(/,/g, "")), rest.length ? rest[rest.length - 1] : ""]; });
 const txRow = (id, date, amount, category, memo) => ({ id, household_id: HOME, user_id: OWNER, transaction_date: date, type: "expense", amount, category, memo, payment_method: "", source: "web_user", raw_text: memo, created_at: `${date}T03:00:00Z` });
 const budgetPage = (fx, options) => page(fx, `/budgets?month=${MONTH}&household_id=${HOME}`, options);
 const keywordPage = (fx) => page(fx, `/keyword-guide?month=${MONTH}&household_id=${HOME}`);
@@ -298,7 +299,8 @@ await scene("U-3 쓰는 법 다섯", async (fx) => {
   const reply = await kakao(fx, recordText);
   const row = homeRows(fx).find((item) => Number(item.amount) === amount);
   ok(row?.category === NAME && row?.type === "expense" && row?.transaction_date === "2026-12-16", `U-3 ‘${recordText}’ = 그 분류의 지출로 저장 (실제 ${row?.category} · ${row?.type} · ${row?.transaction_date})`);
-  ok(reply.includes(`${NAME} / ${won(amount)} / - / ${NAME} · 💸 지출 저장했어요.`), `U-3 카톡 답에 저장된 분류가 보인다 (실제 ${oneLine(reply)})`);
+  // V22.9.179(답 줄이기): 기록 줄이 ‘02번 캠핑 · 12,000원’ 꼴이 되고, 분류가 메모와 같으면 한 번만 적는다(끝의 마침표도 없다).
+  ok(reply.includes(`02번 ${NAME} · ${won(amount)} · 💸 지출 저장했어요`) && !reply.includes(`${NAME} · ${won(amount)} · ${NAME}`), `U-3 카톡 답에 저장된 분류가 보인다 (실제 ${oneLine(reply)})`);
   ok(reply.includes(`${NAME} ${won(amount)} / ${won(LIMIT)}`), `U-3 저장 답의 예산 줄 (실제 ${oneLine(reply)})`);
   // 5) 단톡방: 개인 선택을 다른 가계부로 돌려 두고(1:1 은 그쪽으로 감을 먼저 본다), 방에 이은 가계부에만 기록이 생기는지 본다.
   select(fx, OTHER);
@@ -309,7 +311,8 @@ await scene("U-3 쓰는 법 다섯", async (fx) => {
   const roomReply = await kakao(fx, `@말해가계부 ${NAME} 7000`, { groupKey: ROOM });
   const roomRow = homeRows(fx).find((item) => Number(item.amount) === 7000);
   ok(roomRow?.category === NAME && otherRows(fx).length === otherBefore, `U-3 단톡방 ‘@말해가계부 ${NAME} 7000’ = 방에 이은 가계부에만 그 분류로 (실제 ${roomRow?.category} · 다른 가계부 ${otherRows(fx).length - otherBefore}건)`);
-  ok(roomReply.includes(` / ${NAME} · 💸 지출 저장했어요.`) && roomReply.includes("가계부: 우리집 생활비") && roomReply.includes('"@말해가계부 수정 '), `U-3 단톡방 답 꼴(분류·가계부 이름·봇 부르는 예문) (실제 ${oneLine(roomReply)})`);
+  // V22.9.179(답 줄이기): 단톡방 답에는 가계부 줄이 없고 기록 줄 끝에 지출자 이름이 붙는다. 그날 셋째 기록이라 안내 줄(👉)도 없고, 봇 부르기 없는 명령도 없다.
+  ok(new RegExp(`03번 ${reEscape(NAME)} · ${reEscape(won(7000))} \\([^()\\n]+\\) · 💸 지출 저장했어요`).test(roomReply) && !roomReply.includes("가계부:") && !roomReply.includes("👉") && !/(^|[^@가-힣])(수정|삭제) \d{2}번/.test(roomReply.replace(/@말해가계부 (수정|삭제) \d{2}번/g, "")), `U-3 단톡방 답 꼴(분류·가계부 이름·봇 부르는 예문) (실제 ${oneLine(roomReply)})`);
   select(fx, HOME);
   // 6) 웹 빠른 입력: 화면 스크립트가 묻는 분류 요청의 답으로 채워 보내고, 분류 칸이 빈 채로도 보낸다.
   const home = await page(fx, `/app?month=${MONTH}&household_id=${HOME}&quick=1`);
@@ -332,12 +335,14 @@ await scene("U-3 쓰는 법 다섯", async (fx) => {
   const list = await kakao(fx, listText);
   const parsed = kakaoListRows(list);
   eq(parsed.map(([seq, memo, type, value]) => [seq, memo, type, value]), [["01", "텐트 팩", "expense", 8000], ["02", "점심", "expense", 9500], ["03", "급여", "income", 100000]], `U-3 ‘${listText}’ = 그날 번호 목록(번호·메모·구분·금액)`);
-  ok(list.includes("2026-12-15") && new Set(parsed.map(([seq]) => seq)).size === parsed.length, "U-3 그날 목록의 날짜, 번호가 겹치지 않는다");
+  // V22.9.179(답 줄이기): 목록 제목이 ‘🧾 12월 15일 기록’ 꼴이다(ISO 날짜 아님).
+  ok(list.startsWith("🧾 12월 15일 기록") && !list.includes("2026-12-15") && new Set(parsed.map(([seq]) => seq)).size === parsed.length, "U-3 그날 목록의 날짜, 번호가 겹치지 않는다");
   const before = snapshot(fx);
   const moved = await kakao(fx, moveText);
   eq(changes(before, snapshot(fx)), [[tent?.id, ["category"]]], `U-3 ‘${moveText}’ = 그날 01번의 분류만 바뀐다(다른 기록·칸 그대로)`);
   eq(snapshot(fx).get(tent?.id)?.category, NAME, `U-3 01번이 ‘${NAME}’ 으로`);
-  ok(moved.includes(`01번 분류를 '${NAME}'으로 변경했어요.`) && moved.includes(`기록: 텐트 팩 / ${won(8000)} / 2026-12-15`), `U-3 옮김 답 = 번호·분류·그 기록 (실제 ${oneLine(moved).slice(0, 140)})`);
+  // V22.9.179(답 줄이기): 수정 결과의 ‘기록:’ 줄이 ‘메모 · 금액 · 12월 15일’ 꼴이다.
+  ok(moved.includes(`01번 분류를 '${NAME}'으로 변경했어요.`) && moved.includes(`기록: 텐트 팩 · ${won(8000)} · 12월 15일`), `U-3 옮김 답 = 번호·분류·그 기록 (실제 ${oneLine(moved).slice(0, 140)})`);
   const relisted = kakaoListRows(await kakao(fx, listText));
   eq(relisted.find(([seq]) => seq === "01"), ["01", "텐트 팩", "expense", 8000, NAME], "U-3 옮긴 뒤 그날 목록: 01번의 메모는 그대로, 분류 자리에 그 이름(카톡 답에 분류가 보인다)");
   const incomeMove = moveText.replace(/수정 \d{2}번/, "수정 03번");
@@ -412,7 +417,8 @@ await scene("U-4 내 분류 칸", async (fx) => {
     const reply = await kakao(fx, `${word} ${value}`);
     const row = homeRows(fx).find((item) => Number(item.amount) === value);
     ok(row?.category === name, `U-4 키워드 ‘${word}’ 로 적은 ‘${word} ${value}’ = ‘${name}’ (실제 ${row?.category})`);
-    ok(reply.includes(`- ${word} / ${won(value)} / - / ${name} · 💸 지출 저장했어요.`), `U-4 그 답에 메모(‘${word}’)와 따로 분류 ‘${name}’ 이 보인다 (실제 ${oneLine(reply).slice(0, 120)})`);
+    // V22.9.179(답 줄이기): 기록 줄이 ‘01번 텐트 · 30,000원 · 캠핑’ 꼴이다(끝의 마침표 없음).
+    ok(reply.includes(`번 ${word} · ${won(value)} · ${name} · 💸 지출 저장했어요`), `U-4 그 답에 메모(‘${word}’)와 따로 분류 ‘${name}’ 이 보인다 (실제 ${oneLine(reply).slice(0, 120)})`);
   }
   const example = (lead.match(/\(예: ‘([^’]+)’\)/) || [])[1] || "";
   await kakao(fx, example);

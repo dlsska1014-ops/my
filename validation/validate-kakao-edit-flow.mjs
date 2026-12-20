@@ -42,7 +42,8 @@ ok(source.includes("sendKakaoEditReplyV4"), "5-2장: 전송 직전 중복응답 
 ok(source.includes("duplicate_reply_guard"), "5-2장: duplicate_reply_guard 텔레메트리 존재");
 ok(!source.includes('"/rest/v1/unrecognized_inputs"'), "6장: 수정 실패 원문을 별도 적재하지 않음");
 ok(!source.includes("결제자: ${payerName}"), "1-1장: 저장 응답의 결제자 표기가 지출자로 통일됨");
-ok(source.includes("지출자: ${payerName}"), "1-1장: 저장 응답이 지출자 표기를 사용");
+// V22.9.179(답 줄이기): 저장 답의 ‘지출자: 이름’ 줄이 없어지고, 단톡방(구성원 둘 이상)에서만 기록 줄 끝에 ‘ (이름)’ 으로 붙는다 — 그 꼴을 쓰고 옛 줄은 없는지 본다.
+ok(source.includes('${ownerShown ? ` (${payerName})` : ""}') && !source.includes("지출자: ${payerName}"), "1-1장: 저장 응답의 지출자 이름은 기록 줄 끝 ‘ (이름)’ 꼴이다(‘지출자: 이름’ 줄 없음)");
 
 // ---------------------------------------------------------------
 // 최상위 명령 파서 (3장 1·2단계)
@@ -216,7 +217,8 @@ try {
 
   // 재현 버그 시나리오: 수정 01번 → 지출자 변경 → 지출자 (연속 3턴)
   const menu1 = await say("수정 01번");
-  ok(isMenuText(menu1) && menu1.includes("01번 - 저녁 마라탕"), "[E2E] 수정 01번 → V4 메뉴");
+  // V22.9.179(답 줄이기): 기록 줄 ‘01번 - 저녁 마라탕 / …’ → ‘01번 저녁 마라탕 · …’.
+  ok(isMenuText(menu1) && menu1.includes("01번 저녁 마라탕 · "), "[E2E] 수정 01번 → V4 메뉴");
   ok(menu1.includes("한 줄로도 돼요: 지출자 엄마 / 금액 13000"), "[E2E] 1-1장 메뉴 문구");
   const step2 = await say("지출자 변경");
   ok(!isMenuText(step2), "[E2E·재현버그] 지출자 변경 → 메뉴 재출력 아님");
@@ -301,10 +303,12 @@ try {
 
   // [수락12] 두 사용자의 세션 격리 — 서로 다른 항목을 동시에 수정
   const binMenu = await say("수정 01번", "kakao_login:2265");
-  ok(binMenu.includes("01번 - "), "[E2E·수락12] Bin 세션 시작");
+  // V22.9.179(답 줄이기): 기록 줄 ‘01번 - …’ → ‘01번 메모 · …’.
+  ok(binMenu.includes("01번 저녁 마라탕 · "), "[E2E·수락12] Bin 세션 시작");
   // V22.9.135 N-2: 번호는 그날 가계부 기록 전체의 순서다(누가 보내도 같다) — WIFI 의 빵(3시)은 Bin 의 두 기록 다음이라 03번이다.
   const wifiMenu = await say("수정 03번", "kakao_login:2266");
-  ok(wifiMenu.includes("03번 - 빵"), "[E2E·수락12] WIFI 세션은 가계부 전체 순서의 03번(빵)");
+  // V22.9.179(답 줄이기): ‘03번 - 빵’ → ‘03번 빵 · ’.
+  ok(wifiMenu.includes("03번 빵 · "), "[E2E·수락12] WIFI 세션은 가계부 전체 순서의 03번(빵)");
   const wifiAmount = await say("금액", "kakao_login:2266");
   ok(wifiAmount.includes("얼마로 바꿀까요?"), "[E2E·수락12] WIFI 세션 진행");
   const binStep = await say("지출자", "kakao_login:2265");
@@ -317,10 +321,12 @@ try {
 
   // 저장 응답(1-1장) + 지출자 표기. V22.9.141 K-1: 1:1 에서는 그날 내 첫 기록에만 수정·삭제 안내를 붙인다 — Bin 은 오늘 이미 기록이 있어(00:00:01·00:00:02)
   // 이 김밥은 그날 내 첫 기록이 아니므로 첫 줄 한 줄 꼴 + 지출자만 온다. 그날 첫 기록의 안내 문구 모양은 validate-v229141-kakao 의 K-1 이 본다.
+  // V22.9.179(답 줄이기): 1:1 답에는 지출자 줄이 없고(단톡방만 기록 줄 끝 ‘ (이름)’), 첫 줄은 ‘NN번 김밥 · 4,500원 · 현금 · 분류 · 💸 지출 저장했어요’(끝 날짜·마침표 없음),
+  // 안내는 ‘👉 수정 NN번 · 삭제 NN번’ 한 줄이며 둘째 기록부터는 없다.
   const saveReply = await say("김밥 4500원 현금", "kakao_login:2265");
-  ok(saveReply.includes("지출자:"), "[E2E·1-1장] 저장 응답 지출자 표기");
-  ok(/(^|\n)\d{2}번 - 김밥 \/ 4,500원 \/ 현금 \/ [^\n]+? · 💸 지출 저장했어요\./.test(saveReply), "[E2E·1-1장] 저장 응답 첫 줄 = 번호·이름·금액·결제수단·분류 (V22.9.141 K-1)");
-  ok(!/수정: "수정 \d{2}번"/.test(saveReply) && !/삭제: "삭제 \d{2}번"/.test(saveReply), "[E2E·1-1장] 1:1 그날 둘째 기록부터는 수정·삭제 안내 없음 (V22.9.141 K-1)");
+  ok(!saveReply.includes("지출자") && !saveReply.includes("(Bin)"), "[E2E·1-1장] 1:1 저장 응답에는 지출자 줄·이름이 없다");
+  ok(/(^|\n)\d{2}번 김밥 · 4,500원 · 현금 · [^\n]+? · 💸 지출 저장했어요(\n|$)/.test(saveReply), "[E2E·1-1장] 저장 응답 첫 줄 = 번호·이름·금액·결제수단·분류 (V22.9.141 K-1)");
+  ok(!/👉/.test(saveReply) && !/(?:수정|삭제) \d{2}번/.test(saveReply), "[E2E·1-1장] 1:1 그날 둘째 기록부터는 수정·삭제 안내 없음 (V22.9.141 K-1)");
 
   // 미인식 텔레메트리 적재 (6장)
   eq(fixture.db.unrecognized_inputs?.length || 0, 0, "[E2E·6장] 수정 실패 원문 별도 적재 0건");

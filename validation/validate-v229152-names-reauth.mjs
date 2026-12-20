@@ -248,12 +248,14 @@ await scene("2부 단톡방", async (fx) => {
   const after = await say(fx, "정산", { user: B, room });
   ok(after.lines.includes("• 카카오사용자 3 → 아빠: 33,000원") && after.lines.includes("• 카카오사용자 2 → 아빠: 31,000원") && !after.text.includes("카카오사용자 1"), `2부 맨 앞 사람이 이름을 바꾼 뒤 정산: 받는 사람은 ‘아빠’, 보내는 사람 번호는 그대로(${personLines(after.lines).join(" | ")})`);
   const saveB = await say(fx, "점심 7000원", { user: B, room });
-  ok(saveB.lines.includes("지출자: 카카오사용자 2"), `2부 뒤 사람의 저장 답 지출자는 예전 번호 그대로(${short(saveB.text, 200)})`);
+  // V22.9.179(답 줄이기): 단톡방 저장 답의 지출자는 ‘지출자: 이름’ 줄 대신 기록 줄 끝 ‘ (이름)’ 이다(설계서 3절)
+  ok(saveB.lines[0].endsWith(" (카카오사용자 2) · 💸 지출 저장했어요") && !saveB.text.includes("지출자:"), `2부 뒤 사람의 저장 답 지출자는 예전 번호 그대로(${short(saveB.text, 200)})`);
   const summary = await say(fx, "이번달요약", { user: C, room });
   const people = personLines(summary.lines).join(" | ");
   ok(people.includes("• 아빠:") && people.includes("• 카카오사용자 2:") && people.includes("• 카카오사용자 3:") && !people.includes("카카오사용자 1"), `2부 요약의 사람별 줄(${people})`);
   const today = await say(fx, "오늘 기록", { user: C, room });
-  ok(today.text.includes("저녁 / 100,000원 / - / 외식 (아빠)") && today.text.includes("커피 / 5,000원 / - / 카페/간식 (카카오사용자 2)") && today.text.includes("택시 / 3,000원 / - / 택시 (카카오사용자 3)"), `2부 오늘 기록의 지출자 이름(${short(today.text, 300)})`);
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(분류가 메모와 같은 ‘택시’ 는 한 번만)
+  ok(today.text.includes("저녁 · 100,000원 · 외식 (아빠)") && today.text.includes("커피 · 5,000원 · 카페/간식 (카카오사용자 2)") && today.text.includes("택시 · 3,000원 (카카오사용자 3)"), `2부 오늘 기록의 지출자 이름(${short(today.text, 300)})`);
   await say(fx, "수정 02번", { user: C, room });
   const spenderMenu = await say(fx, "6", { user: C, room });
   ok(spenderMenu.text.includes("아빠") && spenderMenu.text.includes("카카오사용자 2") && spenderMenu.text.includes("카카오사용자 3") && !spenderMenu.text.includes("카카오사용자 1"), `2부 카카오 지출자 고르기의 이름(${short(spenderMenu.text, 300)})`);
@@ -285,7 +287,8 @@ await scene("2부 단톡방", async (fx) => {
   const legacy = await say(fx, "정산", { user: C, room });
   ok(aliasesOf(fx, hid)[ids.C] === "카카오사용자 1" && legacy.lines.includes("• 카카오사용자 3 → 아빠: 35,334원") && !legacy.text.includes("카카오사용자 1"), `2부 예전에 저장된 기본 이름 꼴 별명(‘카카오사용자 1’)은 쓰지 않는다(${personLines(legacy.lines).join(" | ")})`);
   const legacySave = await say(fx, "간식 2000원", { user: C, room });
-  ok(legacySave.lines.includes("지출자: 카카오사용자 3"), `2부 그 사람의 저장 답 지출자도 자기 번호(${short(legacySave.text, 200)})`);
+  // V22.9.179(답 줄이기): 단톡방 저장 답의 지출자는 ‘지출자: 이름’ 줄 대신 기록 줄 끝 ‘ (이름)’ 이다(설계서 3절)
+  ok(legacySave.lines[0].endsWith(" (카카오사용자 3) · 💸 지출 저장했어요") && !legacySave.text.includes("지출자:"), `2부 그 사람의 저장 답 지출자도 자기 번호(${short(legacySave.text, 200)})`);
 });
 
 // 검토: 이 판 전에는 둘이 같은 별명을 저장할 수 있었다 — 저장 답도 요약·정산과 같은 번호, 그중 한 사람이 이름을 바꾸면 ‘그대로’ 라고 하지 않는다.
@@ -299,11 +302,13 @@ await scene("2부 옛 겹친 별명", async (fx) => {
   putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ [ids.A]: "민지", [ids.B]: "민지" }));
   resetIsolateState();
   const saveBefore = await say(fx, "점심 7000원", { user: B, room });
-  ok(saveBefore.lines.includes("지출자: 민지 2"), `2부 예전에 겹치게 저장된 별명: 저장 답의 지출자도 요약·정산과 같은 번호(${short(saveBefore.text, 200)})`);
+  // V22.9.179(답 줄이기): 단톡방 저장 답의 지출자는 ‘지출자: 이름’ 줄 대신 기록 줄 끝 ‘ (이름)’ 이다(설계서 3절)
+  ok(saveBefore.lines[0].endsWith(" (민지 2) · 💸 지출 저장했어요") && !saveBefore.text.includes("지출자:"), `2부 예전에 겹치게 저장된 별명: 저장 답의 지출자도 요약·정산과 같은 번호(${short(saveBefore.text, 200)})`);
   const rename = await say(fx, "내 이름 아빠", { user: A, room });
   ok(rename.text.includes("‘아빠’로 변경했어요") && rename.text.includes("다른 참여자의 이름 뒤 번호도 바뀌었어요.") && !rename.text.includes("다른 분 이름은 그대로예요."), `2부 그중 한 사람이 이름을 바꾸면 ‘다른 분 이름은 그대로’ 라고 하지 않는다(${short(rename.text, 200)})`);
   const saveAfter = await say(fx, "간식 2000원", { user: B, room });
-  ok(saveAfter.lines.includes("지출자: 민지"), `2부 그 뒤 다른 사람의 저장 답 지출자는 번호 없는 ‘민지’(${short(saveAfter.text, 200)})`);
+  // V22.9.179(답 줄이기): 단톡방 저장 답의 지출자는 ‘지출자: 이름’ 줄 대신 기록 줄 끝 ‘ (이름)’ 이다(설계서 3절)
+  ok(saveAfter.lines[0].endsWith(" (민지) · 💸 지출 저장했어요") && !saveAfter.text.includes("지출자:"), `2부 그 뒤 다른 사람의 저장 답 지출자는 번호 없는 ‘민지’(${short(saveAfter.text, 200)})`);
   const plainRename = await say(fx, "내 이름 막내", { user: C, room });
   ok(plainRename.text.includes("‘막내’로 변경했어요") && plainRename.text.includes("다른 분 이름은 그대로예요."), `2부 다른 사람 이름이 그대로면 그렇게 말한다(${short(plainRename.text, 200)})`);
   // 단계형(이름설정 → 이름)도 같은 안내다 — 예전에 겹치게 저장된 별명을 다시 두고 그중 한 사람이 단계형으로 바꾼다.

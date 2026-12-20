@@ -85,7 +85,8 @@ for (const path of ["직접", "방"]) {
     const { fx, replies, reply } = await kakao(path, ["점검커피 1500", "점검밥 1000", stamp("점검커피", T1), stamp("점검밥", T2), "수정 01번 금액 2000", command]);
     ok(replies[4].includes("2,000원") && byMemo(fx, "점검커피")?.amount === 2000, `1-1 ${path} ‘수정 01번 금액 2000’ 은 01번(점검커피)을 고친다`);
     ok(reply.includes(AMBIGUOUS), `1-1 ${path} 고친 뒤 ‘${command}’ 은 대상을 정하지 않았다고 말한다`);
-    ok(reply.includes("마지막에 바뀐 기록: 01번 - 점검커피") && reply.includes("마지막에 저장한 기록: 02번 - 점검밥"), `1-1 ${path} ‘${command}’ 은 고친 기록과 저장한 기록을 번호와 함께 보인다`);
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · …’ — 예전 ‘01번 - 메모 / …’)
+    ok(reply.includes("마지막에 바뀐 기록: 01번 점검커피 · ") && reply.includes("마지막에 저장한 기록: 02번 점검밥 · "), `1-1 ${path} ‘${command}’ 은 고친 기록과 저장한 기록을 번호와 함께 보인다`);
     ok(reply.includes("예: 수정 01번 금액 13000 / 삭제 01번"), `1-1 ${path} ‘${command}’ 의 예시는 고친 기록의 번호다`);
     eq(fx.db.transactions.filter((row) => /점검(커피|밥)/.test(String(row.memo || row.raw_text || ""))).length, 2, `1-1 ${path} ‘${command}’ 은 아무 기록도 지우지 않는다`);
     eq(byMemo(fx, "점검커피")?.amount, 2000, `1-1 ${path} ‘${command}’ 뒤 고친 기록 금액 그대로`);
@@ -123,7 +124,8 @@ for (const path of ["직접", "방"]) {
   // 1-7 한 말로 여러 건 저장한 뒤 다른 기록을 고쳤으면 고친 기록과 그 여러 건을 모두 보인다.
   {
     const { fx, reply } = await kakao(path, ["점검커피 1500", stamp("점검커피", T1), "점검점심 9000 점검저녁 12000", stamp("점검점심", T2), stamp("점검저녁", T2), "수정 01번 금액 2000", "방금 삭제"]);
-    ok(reply.includes(AMBIGUOUS) && reply.includes("마지막에 바뀐 기록: 01번 - 점검커피") && reply.includes("마지막에 한 번에 저장한 기록 2건:") && reply.includes("점검점심") && reply.includes("점검저녁"), `1-7 ${path} 여러 건 저장 뒤 다른 기록을 고쳤으면 모두 보이고 묻는다`);
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · …’ — 예전 ‘01번 - 메모 / …’)
+    ok(reply.includes(AMBIGUOUS) && reply.includes("마지막에 바뀐 기록: 01번 점검커피 · ") && reply.includes("마지막에 한 번에 저장한 기록 2건:") && reply.includes("점검점심") && reply.includes("점검저녁"), `1-7 ${path} 여러 건 저장 뒤 다른 기록을 고쳤으면 모두 보이고 묻는다`);
     eq(fx.db.transactions.filter((row) => /점검(커피|점심|저녁)/.test(String(row.memo || row.raw_text || ""))).length, 3, `1-7 ${path} 아무 기록도 지우지 않는다`);
   }
 }
@@ -131,7 +133,8 @@ for (const path of ["직접", "방"]) {
 {
   const { fx, reply } = await kakao("직접", ["어제 점검택시 3000", "점검밥 1000", stamp("점검택시", T1), stamp("점검밥", T2), "어제 수정 01번 금액 2000", "방금 거 지워줘"]);
   ok(byMemo(fx, "점검택시")?.transaction_date === "2026-07-14" && byMemo(fx, "점검택시")?.amount === 2000, "1-8 ‘어제 수정 01번 금액 2000’ 은 어제 기록을 고친다");
-  ok(reply.includes(AMBIGUOUS) && reply.includes("마지막에 바뀐 기록: 7월 14일 01번 - 점검택시") && reply.includes("마지막에 저장한 기록: 01번 - 점검밥"), "1-8 다른 날 고친 기록에는 날짜를 붙인다");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 메모 · 금액원 · …’ — 예전 ‘01번 - 메모 / …’)
+  ok(reply.includes(AMBIGUOUS) && reply.includes("마지막에 바뀐 기록: 7월 14일 01번 점검택시 · ") && reply.includes("마지막에 저장한 기록: 01번 점검밥 · "), "1-8 다른 날 고친 기록에는 날짜를 붙인다");
   ok(reply.includes("예: 7월 14일 수정 01번 금액 13000 / 7월 14일 삭제 01번"), "1-8 예시도 그 날짜와 번호다");
   const { fx: fx2 } = await kakao("직접", ["어제 점검택시 3000", "점검밥 1000", stamp("점검택시", T1), stamp("점검밥", T2), "어제 수정 01번 금액 2000", "방금 거 지워줘", "7월 14일 삭제 01번"]);
   ok(!byMemo(fx2, "점검택시") && byMemo(fx2, "점검밥")?.amount === 1000, "1-8 예시 명령 ‘7월 14일 삭제 01번’ 은 고친 기록만 지운다");

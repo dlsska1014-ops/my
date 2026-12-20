@@ -177,7 +177,8 @@ const scene = (task, { today = "2026-12-05", env = {} } = {}) => withClock(today
 await scene(async (fx) => {
   const room = hex("room-1"), A = hex("a-1");
   const created = await say(fx, "떡볶이 12000원", { user: A, room });
-  check(() => ok(created.first.startsWith(`${CREATED_HEAD}\n\n01번 - 떡볶이 / 12,000원`), `① 첫 기록으로 만든 답의 머리 다섯 줄 (${head(created.first)})`), "① created");
+  // V22.9.179(답 줄이기): 기록 줄이 ‘01번 떡볶이 · 12,000원’ 꼴이다(앞 안내와 그 뒤 빈 줄은 그대로).
+  check(() => ok(created.first.startsWith(`${CREATED_HEAD}\n\n01번 떡볶이 · 12,000원`), `① 첫 기록으로 만든 답의 머리 다섯 줄 (${head(created.first)})`), "① created");
   for (const line of [TOGETHER, NAME_HINT, "참여자 권한: 기록·수정 (기록만 허용하려면 ‘@말해가계부 구성원 권한 기록만’)"]) {
     check(() => eq(created.first.split("\n").filter((l) => l === line).length, 1, `① 새 줄은 한 번씩 그대로(멘션 규칙이 다시 고치지 않음): ${line}`), "① mention");
   }
@@ -192,7 +193,7 @@ await scene(async (fx) => {
   check(() => ok(help.texts[0].includes(`이 방 가계부: ${ROOM_NAME}\n${HELP_STATUS}`) && !help.text.includes("첫 호출자인 내가"), `① 새 방 첫 말 ‘도움말’ 의 상태 줄 (${head(help.texts[0])})`), "① help");
   // 1:1 은 그대로(이 판의 방 문장이 없다).
   const solo = await say(fx, "떡볶이 6000원");
-  check(() => ok(!solo.text.includes("함께 기록") && !solo.text.includes("부른 분이") && !solo.text.includes("이름은 ‘") && solo.first.startsWith("01번 - 떡볶이 / 6,000원"), `① 1:1 저장 답에는 방 문장이 없다 (${head(solo.first)})`), "① 1:1");
+  check(() => ok(!solo.text.includes("함께 기록") && !solo.text.includes("부른 분이") && !solo.text.includes("이름은 ‘") && solo.first.startsWith("01번 떡볶이 · 6,000원"), /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ `① 1:1 저장 답에는 방 문장이 없다 (${head(solo.first)})`), "① 1:1");
 });
 // Codex 처음 검토 P2-2(검사 P2-6 — 역할과 문장을 따로 본다): 새 방에서 A 가 가계부를 준비하지 않는 말(‘개인정보’·‘가계부만들기’)로 먼저 부르고 B 가 가계부를 준비하는
 // 말을 보내면 소유자는 B 다. (가) 데이터: B = owner, A 는 구성원이 아니다. (나) 문장: B 의 답은 ‘방금 부른 분이 소유자예요’(그 답을 받은 B 가 소유자 — 맞는 말)이고
@@ -205,7 +206,8 @@ for (const opener of ["개인정보", "가계부만들기"]) {
     const hid = roomHid(fx, B);
     const roleOf = (key) => { const u = userByKey(fx, key); return u ? fx.db.household_members.find((r) => r.household_id === hid && String(r.user_id) === String(u.id))?.role || "(구성원 아님)" : "(사용자 없음)"; };
     check(() => ok(hid && roleOf(B) === "owner" && !["owner", "admin", "member", "viewer"].includes(roleOf(A)), `① ‘${opener}’ 로 먼저 부른 A 는 소유자가 아니고 가계부를 준비한 B 가 소유자 (A = ${roleOf(A)} · B = ${roleOf(B)})`), "① owner data");
-    check(() => ok(b.first.startsWith(`${CREATED_HEAD}\n\n01번 - 떡볶이 / 12,000원`), `① B 의 답 = 만든 답 머리(‘방금 부른 분이 소유자예요’ — B 가 소유자) (${head(b.first)})`), "① owner text");
+    // V22.9.179(답 줄이기): 기록 줄 새 꼴(앞 안내는 그대로).
+    check(() => ok(b.first.startsWith(`${CREATED_HEAD}\n\n01번 떡볶이 · 12,000원`), `① B 의 답 = 만든 답 머리(‘방금 부른 분이 소유자예요’ — B 가 소유자) (${head(b.first)})`), "① owner text");
     check(() => ok(![a, b].some((r) => r.text.includes("처음 부른 분") || r.text.includes("첫 호출자인 내가")), `① 어느 답에도 ‘처음 부른 분’·‘첫 호출자인 내가’ 가 없다 (${head(a.text)})`), "① owner text");
   });
 }
@@ -218,17 +220,18 @@ await scene(async (fx) => {
   check(() => ok(hid, "③ 준비: A 가 방 가계부를 만든다"), "③ setup");
   // B: 기본 이름(카카오사용자) → 사람 수 + 이름 줄
   const b = await say(fx, "택시 8000원", { user: B, room });
-  check(() => ok(b.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요.\n${NAME_HINT}\n${POLICY_EDIT}\n\n02번 - 택시 / 8,000원`), `③ 둘째 사람(기본 이름) 참여 답 (${head(b.first)})`), "③ second");
+  check(() => ok(b.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요.\n${NAME_HINT}\n${POLICY_EDIT}\n\n02번 택시 · 8,000원`) /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */, `③ 둘째 사람(기본 이름) 참여 답 (${head(b.first)})`), "③ second");
   check(() => ok(!b.text.includes(OLD_SECOND) && readable(fx, hid) === 2, `③ 명단을 알면 예전 둘째 줄이 없다·N = 참여 뒤 구성원 수(${readable(fx, hid)})`), "③ second");
   // C: 이름을 정해 둔 사람(민지) → 사람 수만
   addUser(fx, C, "user-v163-join-c", "민지");
   const c = await say(fx, "떡볶이 9000원", { user: C, room });
-  check(() => ok(c.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 3명이 함께 써요.\n${POLICY_EDIT}\n\n03번 - 떡볶이 / 9,000원`), `③ 셋째 사람(정한 이름) — 이름 줄 없음 (${head(c.first)})`), "③ named");
+  check(() => ok(c.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 3명이 함께 써요.\n${POLICY_EDIT}\n\n03번 떡볶이 · 9,000원`) /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */, `③ 셋째 사람(정한 이름) — 이름 줄 없음 (${head(c.first)})`), "③ named");
   // D: 기본 이름이지만 그 가계부 별명이 있는 사람 → 이름 줄 없음
   addUser(fx, D, "user-v163-join-d", "카카오사용자");
   putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ "user-v163-join-d": "지훈" }));
   const d = await say(fx, "떡볶이 7000원", { user: D, room });
-  check(() => ok(d.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 4명이 함께 써요.\n${POLICY_EDIT}\n\n04번 - 떡볶이 / 7,000원`) && d.first.includes("지출자: 지훈"), `③ 넷째 사람(기본 이름 + 가계부 별명) — 이름 줄 없음 (${head(d.first)})`), "③ alias");
+  // V22.9.179(답 줄이기): ‘지출자: 지훈’ 줄 대신 단톡방 기록 줄 끝에 ‘(지훈)’ 이 붙는다.
+  check(() => ok(d.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 4명이 함께 써요.\n${POLICY_EDIT}\n\n04번 떡볶이 · 7,000원`) && d.first.includes("04번 떡볶이 · 7,000원 · 외식 (지훈) · 💸 지출 저장했어요") && !d.first.includes("지출자:"), `③ 넷째 사람(기본 이름 + 가계부 별명) — 이름 줄 없음 (${head(d.first)})`), "③ alias");
   // E: 묻기만 하고 참여(기본 이름) → 예전 그대로(Codex 처음 검토 P2-5: 이 길은 그 가계부 별명을 읽지 않아 별명이 있는 사람에게도 이름 줄을 붙였다 — 이름 줄을 뺀다).
   const e = await say(fx, "이번 달 요약", { user: E, room });
   check(() => eq(e.texts[0], `이 방 가계부 ‘${ROOM_NAME}’에 참여했어요.\n${TERMS}`, "③ 묻기만 한 참여(기본 이름) — 예전 그대로(이름 줄 없음)"), "③ ask");
@@ -285,12 +288,14 @@ await scene(async (fx) => {
   const row = fx.db.transactions.find((r) => r.memo === "떡볶이" && Number(r.amount) === 9000);
   const memberOf = (hid) => fx.db.household_members.some((r) => r.household_id === hid && r.user_id === "user-v163-race-d");
   check(() => ok(switched && row?.household_id === "house-trip" && memberOf("house-trip") && !memberOf("house-home")
-    && d.first.startsWith(`이 방에 연결된 ‘7월 제주여행’ 가계부에 참여했어요.\n${OLD_SECOND}\n${POLICY_EDIT}\n\n01번 - 떡볶이 / 9,000원`) && d.first.includes("지출자: 지훈") && !d.text.includes(NAME_HINT),
+    // V22.9.179(답 줄이기): ‘지출자: 지훈’ 줄 대신 기록 줄 끝의 ‘(지훈)’.
+    && d.first.startsWith(`이 방에 연결된 ‘7월 제주여행’ 가계부에 참여했어요.\n${OLD_SECOND}\n${POLICY_EDIT}\n\n01번 떡볶이 · 9,000원`) && d.first.includes("01번 떡볶이 · 9,000원 · 외식 (지훈) · 💸 지출 저장했어요") && !d.first.includes("지출자:") && !d.text.includes(NAME_HINT),
     `③ 연결 대상이 잠근 다시 읽기 직전에 바뀜 — 새 가계부에 별명으로 저장·이름 줄 없음·사람 수 없음(앞 판과 같은 답) (읽기 ${linkReads}번 · ${head(d.first)})`), "③ race");
 });
 
 // ── ② 혼자 쓰는 방 한 줄 ────────────────────────────────────────────────────────────────────────────────────────────
-const soloTail = (reply) => { const lines = lastLines(reply.first, 3); return lines[1] === "" && lines[2] === SOLO && /^삭제: /.test(lines[0]); };
+// V22.9.179(답 줄이기): 빈 줄 없이 안내 줄(‘👉 @말해가계부 수정 01번 · @말해가계부 삭제 01번’) 바로 다음 줄에 붙는다(그 앞 줄도 빈 줄이 아니다).
+const soloTail = (reply) => { const lines = lastLines(reply.first, 3); return lines[0] !== "" && lines[2] === SOLO && /^👉 @말해가계부 수정 \d{2}번 · @말해가계부 삭제 \d{2}번$/.test(lines[1]); };
 const noSolo = (reply) => !reply.text.includes(SOLO);
 await scene(async (fx) => {
   const room = hex("room-solo"), A = hex("solo-a");
@@ -301,13 +306,13 @@ await scene(async (fx) => {
   const day2 = await say(fx, "떡볶이 9500원", { user: A, room });
   check(() => ok(soloTail(day2), `② 둘째 날 01번 — 답 끝(수정·삭제 안내 뒤)에 빈 줄 + 한 줄 (${head(day2.first.slice(-160))})`), "② days");
   const day2b = await say(fx, "떡볶이 3000원", { user: A, room });
-  check(() => ok(day2b.first.startsWith("02번 - ") && noSolo(day2b), "② 같은 날 02번에는 없다"), "② seq");
+  check(() => ok(day2b.first.startsWith("02번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(day2b), "② 같은 날 02번에는 없다"), "② seq");
   at("2026-12-04");
   const day3 = await say(fx, "떡볶이 8000원", { user: A, room });
   check(() => ok(soloTail(day3), "② 셋째 날 01번에도 붙는다"), "② days");
   at("2026-12-05");
   const day4 = await say(fx, "떡볶이 8500원", { user: A, room });
-  check(() => ok(day4.first.startsWith("01번 - ") && noSolo(day4), "② 넷째 날부터는 없다"), "② days");
+  check(() => ok(day4.first.startsWith("01번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(day4), "② 넷째 날부터는 없다"), "② days");
   // 같은 장면의 둘째 날·넷째 날 DB 호출이 같다(한 줄은 이미 하는 읽기로 정한다).
   check(() => eq(`${day2.inlineCalls}/${day2.calls}`, `${day4.inlineCalls}/${day4.calls}`, "② 한 줄이 붙는 답과 안 붙는 답의 DB 호출(답까지/뒤의 일까지)이 같다"), "② calls");
   const read = feedbackRead(day2);
@@ -320,7 +325,8 @@ await scene(async (fx) => {
   await say(fx, "떡볶이 9000원", { user: A, room });
   at("2026-12-04");
   const past = await say(fx, "어제 떡볶이 7000원", { user: A, room });
-  check(() => ok(past.first.startsWith("01번 - 떡볶이 / 7,000원") && past.first.includes("(2026-12-03)") && noSolo(past), `② 어제 날짜로 남긴 01번에는 없다 (${head(past.first)})`), "② past");
+  // V22.9.179(답 줄이기): 끝의 ‘(2026-12-03)’ 대신 지난 날짜를 줄 머리에 ‘12월 3일 ’ 로 적는다.
+  check(() => ok(past.first.startsWith("12월 3일 01번 떡볶이 · 7,000원") && !past.first.includes("2026-12-03") && noSolo(past), `② 어제 날짜로 남긴 01번에는 없다 (${head(past.first)})`), "② past");
   const today = await say(fx, "떡볶이 6500원", { user: A, room });
   check(() => ok(soloTail(today), "② 그 뒤 오늘 01번(기록한 날 셋째)에는 붙는다"), "② past");
 });
@@ -332,7 +338,7 @@ await scene(async (fx) => {
   await say(fx, "떡볶이 4000원", { user: B, room });
   at("2026-12-03");
   const a = await say(fx, "떡볶이 9500원", { user: A, room });
-  check(() => ok(a.first.startsWith("01번 - ") && noSolo(a), "② 이번 달 다른 사람 기록이 있으면 없다"), "② other");
+  check(() => ok(a.first.startsWith("01번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(a), "② 이번 달 다른 사람 기록이 있으면 없다"), "② other");
 });
 // 지출자는 이 사람인 기록의 입력 길·입력자 칸(Codex 처음 검토 P2-3·검사 P2-7 — 둘을 따로 정한다): 다른 사람이 카카오로 넣은 기록(입력자 = 다른 채팅 키)이 있으면
 // 없다. 이 사람이 웹에서 가져온 기록(입력 길 my_import, 입력자 칸 = 가져오기 표식)·이 사람이 카카오로 넣은 기록·그 줄이 없을 때는 붙는다(대조).
@@ -373,7 +379,7 @@ await scene(async (fx) => {
   addTx(fx, { hid: roomHid(fx, A), user: userByKey(fx, A).id, date: "2026-12-03", amount: 2000, category: "외식", memo: "어묵", createdAt: new Date(Date.now() - 60_000).toISOString() });
   at("2026-12-03");
   const a = await say(fx, "떡볶이 9500원", { user: A, room });
-  check(() => ok(a.first.startsWith("02번 - ") && noSolo(a), `② 그날 02번(웹 기록이 01번)에는 없다 (${head(a.first)})`), "② seq");
+  check(() => ok(a.first.startsWith("02번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(a), `② 그날 02번(웹 기록이 01번)에는 없다 (${head(a.first)})`), "② seq");
 });
 // 달이 바뀌면 그 달 기록한 날로 다시 센다(12-30 만듦 · 12-31 둘째 날 · 1-1 새 달 첫날 없음 · 1-2 새 달 둘째 날).
 await scene(async (fx) => {
@@ -385,7 +391,7 @@ await scene(async (fx) => {
   check(() => ok(soloTail(dec31), "② 12-31(그 달 둘째 날)에 붙는다"), "② month");
   at("2027-01-01");
   const jan1 = await say(fx, "떡볶이 9200원", { user: A, room });
-  check(() => ok(jan1.first.startsWith("01번 - ") && noSolo(jan1), "② 새 달 첫날에는 없다(지난달 날은 세지 않는다)"), "② month");
+  check(() => ok(jan1.first.startsWith("01번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(jan1), "② 새 달 첫날에는 없다(지난달 날은 세지 않는다)"), "② month");
   at("2027-01-02");
   const jan2 = await say(fx, "떡볶이 9300원", { user: A, room });
   check(() => ok(soloTail(jan2), "② 새 달 둘째 날에 다시 붙는다"), "② month");
@@ -397,14 +403,14 @@ await scene(async (fx) => {
   await say(fx, "떡볶이 9000원", { user: A, room });
   at("2026-12-03");
   const a = await say(fx, "떡볶이 9500원", { user: A, room });
-  check(() => ok(a.first.startsWith("01번 - ") && noSolo(a), "② 재방문 장치 끔(KAKAO_RETURN_HINTS_DISABLED=1) → 없다"), "② off");
+  check(() => ok(a.first.startsWith("01번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(a), "② 재방문 장치 끔(KAKAO_RETURN_HINTS_DISABLED=1) → 없다"), "② off");
 }, { env: { KAKAO_RETURN_HINTS_DISABLED: "1" } });
 await scene(async (fx) => {
   at("2026-12-02");
   await say(fx, "떡볶이 9000원");
   at("2026-12-03");
   const second = await say(fx, "떡볶이 9500원");
-  check(() => ok(second.first.startsWith("01번 - ") && noSolo(second) && !second.text.includes("👥"), "② 1:1 둘째 날 01번에는 없다"), "② 1:1");
+  check(() => ok(second.first.startsWith("01번 떡볶이 · ") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && noSolo(second) && !second.text.includes("👥"), "② 1:1 둘째 날 01번에는 없다"), "② 1:1");
   const read = feedbackRead(second);
   check(() => ok(read && read.get("select") === FEEDBACK_SELECT && readStart(read) === "2026-12-01", `② 1:1 이번 달 기록 읽기 질의는 그대로 (${read?.get("select")} / ${readStart(read)})`), "② 1:1 read");
 });
@@ -657,7 +663,8 @@ for (const [label, today, hm, env, setup, utter] of [
     at(today, hm);
     if (setup) await setup(fx);
     const saved = await say(fx, utter);
-    if (label.startsWith("지난 날짜")) check(() => ok(saved.first.startsWith("01번 - 떡볶이 / 10,000원") && saved.first.includes("(2026-12-04)"), `④(b) 준비: 12월 4일의 01번으로 저장 (${head(saved.first)})`), "④b none");
+    // V22.9.179(답 줄이기): 끝의 ‘(2026-12-04)’ 대신 줄 머리에 ‘12월 4일 ’.
+    if (label.startsWith("지난 날짜")) check(() => ok(saved.first.startsWith("12월 4일 01번 떡볶이 · 10,000원") && !saved.first.includes("2026-12-04"), `④(b) 준비: 12월 4일의 01번으로 저장 (${head(saved.first)})`), "④b none");
     check(() => ok(saved.outputs.length === 1 && !saved.text.includes("📅 지난주") && !saved.cards.flat().includes(WEEK_BUTTON), `④(b) ${label} → 한 장 없음 (${saved.outputs.length} / ${saved.quick.join(",")})`), "④b none");
     if (label.startsWith("그날 02번")) check(() => ok(saved.quick.includes(WEEK_BUTTON), "④(b) 그날 02번이어도 그 사람의 그날 첫 기록이면 [지난주 요약] 바로가기는 예전처럼"), "④b none");
   }, { today, env });
@@ -707,13 +714,13 @@ await scene(async (fx) => {
   const row = memoRow(fx, "모모네");
   const mark = buttonMark(row.id);
   const buttons = catQuick(saved);
-  check(() => ok(/^[0-9a-z]{6}$/.test(mark) && saved.first.startsWith("01번 - 모모네 / 13,000원 / - / 기타지출") && buttons.length === 3
+  check(() => ok(/^[0-9a-z]{6}$/.test(mark) && saved.first.startsWith("01번 모모네 · 13,000원 · 기타지출") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && buttons.length === 3
     && buttons.every((q) => { const [label, text] = q.split("→"); return text === `${DAY} 수정 01번 모모네 13000원 분류 ${label} #${mark}` && text.length <= 80; }),
     `⑤ 1:1 단추 글 = 해 + 금액(쉼표 없는 숫자 + 원) + 그 기록의 표식(바로답 글 80자 안) (${buttons.join(",")})`), "⑤ button");
   // 금액이 다르면(표식은 맞음)·표식이 다르면(금액은 맞음) → ‘번호가 바뀌었어요’, 쓰기 0(기록마다 대조·키워드 그대로).
   for (const [label, text] of [["금액이 다름", `${DAY} 수정 01번 모모네 14000원 분류 외식 #${mark}`], ["표식이 다름", `${DAY} 수정 01번 모모네 13000원 분류 외식 #${otherMark(mark)}`]]) {
     const sent = await press(fx, text);
-    check(() => ok(sent.reply.first === `01번 - 모모네 / 13,000원 / - / 기타지출\n${SHIFTED(DAY)}` && sent.reply.body?.template?.outputs?.length === 1 && sent.untouched && sent.editSame,
+    check(() => ok(sent.reply.first === `01번 모모네 · 13,000원 · 기타지출\n${SHIFTED(DAY)}` /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && sent.reply.body?.template?.outputs?.length === 1 && sent.untouched && sent.editSame,
       `⑤ ${label} → 고치지 않는다 (${head(sent.reply.first)} · ${sent.counts})`), "⑤ amount");
   }
   // 표식이 없는 금액 꼴 → 안전한 답(Codex 처음 검토 P1-4 — 새 꼴은 단추가 내는 꼴만 받는다), 쓰기 0.
@@ -744,10 +751,11 @@ await scene(async (fx) => {
   await say(fx, "코코 6500원");
   await say(fx, "삭제 01번");
   const pressed = await press(fx, button);
-  check(() => ok(button === `${DAY} 수정 01번 코코 6000원 분류 외식 #${buttonMark(firstId)}` && pressed.reply.first === `01번 - 코코 / 6,500원 / - / 기타지출\n${SHIFTED(DAY)}` && pressed.untouched && pressed.editSame,
+  check(() => ok(button === `${DAY} 수정 01번 코코 6000원 분류 외식 #${buttonMark(firstId)}` && pressed.reply.first === `01번 코코 · 6,500원 · 기타지출\n${SHIFTED(DAY)}` /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && pressed.untouched && pressed.editSame,
     `⑤ F-1 장면 — 지운 기록의 옛 단추는 당겨진 기록을 고치지 않는다 (${head(pressed.reply.first)} · 바뀐 기록 ${pressed.changed.length})`), "⑤ F-1");
   const list = await say(fx, `${DAY} 기록 보기`);
-  check(() => ok(list.first.includes("2026-12-09") && list.first.includes("01번 - 코코 / 6,500원"), `⑤ 안내의 ‘${DAY} 기록 보기’ 가 그날 목록을 연다 (${head(list.first)})`), "⑤ F-1");
+  // V22.9.179(답 줄이기): 그날 목록 제목이 ‘🧾 12월 9일 기록’ 꼴이고 기록 줄이 새 꼴이다.
+  check(() => ok(list.first.startsWith("🧾 12월 9일 기록") && !list.first.includes("2026-12-09") && list.first.includes("01번 코코 · 6,500원"), `⑤ 안내의 ‘${DAY} 기록 보기’ 가 그날 목록을 연다 (${head(list.first)})`), "⑤ F-1");
 }, { today: "2026-12-09" });
 // Codex 처음 검토 P1-2(검사 P2-3): 같은 메모·같은 금액의 다른 기록이 그 번호로 당겨진 때 — 01번 김밥, 02번 코코 13,000원(카카오 — 단추를 받음), 03번 코코 13,000원(웹).
 // 01번을 지우면 웹 기록이 02번이 된다. 옛 02번 단추는 표식이 달라 고치지 않는다(두 기록 모두 id 별로 그대로).
@@ -759,7 +767,7 @@ await scene(async (fx) => {
   const webId = addTx(fx, { date: "2026-12-09", amount: 13000, category: "기타지출", memo: "코코", createdAt: new Date(Date.now() + 60_000).toISOString() });
   await say(fx, "삭제 01번");
   const pressed = await press(fx, button);
-  check(() => ok(button === `${DAY} 수정 02번 코코 13000원 분류 외식 #${buttonMark(kakaoId)}` && pressed.reply.first === `02번 - 코코 / 13,000원 / - / 기타지출\n${SHIFTED(DAY)}` && pressed.untouched && pressed.editSame,
+  check(() => ok(button === `${DAY} 수정 02번 코코 13000원 분류 외식 #${buttonMark(kakaoId)}` && pressed.reply.first === `02번 코코 · 13,000원 · 기타지출\n${SHIFTED(DAY)}` /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && pressed.untouched && pressed.editSame,
     `⑤ 같은 메모·같은 금액의 다른 기록이 당겨진 번호 → 고치지 않는다 (${head(pressed.reply.first)} · 바뀐 기록 ${pressed.changed.join(",")})`), "⑤ same memo amount");
   check(() => ok(categoryOf(fx, kakaoId) === "기타지출" && categoryOf(fx, webId) === "기타지출", `⑤ 단추를 받은 기록·당겨진 기록 모두 그대로 (${categoryOf(fx, kakaoId)} / ${categoryOf(fx, webId)})`), "⑤ same memo amount");
 }, { today: "2026-12-09" });
@@ -771,9 +779,9 @@ await scene(async (fx) => {
   putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
   const there = await say(fx, "코코 13000원");
   const tripId = memoRow(fx, "코코", "house-trip")?.id;
-  check(() => ok(tripId && there.first.startsWith("01번 - 코코 / 13,000원 / - / 기타지출"), `⑤ 준비: 바꾼 가계부에 같은 01번 기록 (${head(there.first)})`), "⑤ switch");
+  check(() => ok(tripId && there.first.startsWith("01번 코코 · 13,000원 · 기타지출") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */, `⑤ 준비: 바꾼 가계부에 같은 01번 기록 (${head(there.first)})`), "⑤ switch");
   const pressed = await press(fx, button);
-  check(() => ok(pressed.reply.first === `01번 - 코코 / 13,000원 / - / 기타지출\n${SHIFTED(DAY)}` && pressed.untouched && pressed.editSame,
+  check(() => ok(pressed.reply.first === `01번 코코 · 13,000원 · 기타지출\n${SHIFTED(DAY)}` /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && pressed.untouched && pressed.editSame,
     `⑤ 가계부를 바꾼 뒤 옛 단추 → 고치지 않는다 (${head(pressed.reply.first)} · 바뀐 기록 ${pressed.changed.join(",")})`), "⑤ switch");
   check(() => ok(categoryOf(fx, homeId) === "기타지출" && categoryOf(fx, tripId) === "기타지출" && !fx.db.accountbook_settings.some((r) => /^category_keywords:house-(?:home|trip)$/.test(String(r.key))),
     "⑤ 두 가계부의 기록·키워드 모두 그대로"), "⑤ switch");
@@ -783,7 +791,7 @@ await scene(async (fx) => {
 await scene(async (fx) => {
   const saved = await say(fx, "메모장 13000원");
   const row = memoRow(fx, "메모장");
-  check(() => ok(saved.first.startsWith("01번 - 메모장 / 13,000원 / - / 기타지출") && !catQuick(saved).length, `⑤ ‘메모장’ 에는 1:1 분류 단추가 없다 (${saved.quick.join(",")})`), "⑤ field word");
+  check(() => ok(saved.first.startsWith("01번 메모장 · 13,000원 · 기타지출") /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && !catQuick(saved).length, `⑤ ‘메모장’ 에는 1:1 분류 단추가 없다 (${saved.quick.join(",")})`), "⑤ field word");
   // Codex 재검토 R2-2(검사 T2-1): 금액과 ‘원’ 사이를 띄운 말·한글 단위 금액도 안전한 답 — 앞 판·고치기 전에는 예전 내용 고치기 RPC 로 메모를 덮어썼다(기록 표 쓰기 0 이라
   // 예전 셈이 놓쳤다 — 이제 거래 RPC 도 센다).
   for (const [text, prefix] of [
@@ -805,7 +813,7 @@ await scene(async (fx) => {
   check(() => ok(memoRow(fx, "메모장")?.category === "기타지출" && memoRow(fx, "메모장")?.id === row.id, "⑤ ‘메모장’ 기록의 메모·분류 그대로"), "⑤ field word");
   for (const word of ["모모", "분류함", "내용증명", "엄마", "누나", "금액권"]) {
     const other = await say(fx, `${word} 5000원`);
-    check(() => ok(other.first.includes(`${word} / 5,000원 / - / 기타지출`) && !catQuick(other).length, `⑤ ‘${word}’(칸 이름과 같거나 비슷한 낱말)에도 1:1 단추가 없다 (${head(other.first)} / ${other.quick.join(",")})`), "⑤ field word");
+    check(() => ok(other.first.includes(`번 ${word} · 5,000원 · 기타지출`) /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && !catQuick(other).length, `⑤ ‘${word}’(칸 이름과 같거나 비슷한 낱말)에도 1:1 단추가 없다 (${head(other.first)} / ${other.quick.join(",")})`), "⑤ field word");
   }
 }, { today: "2026-12-09" });
 // Codex 처음 검토 P1-4: 금액이 든 꼴은 단추가 내는 꼴(해·날짜·‘수정’·두 자리 번호·표식)만 받는다. 나머지 단추 꼴은 안전한 답(쓰기 0). 정확한 칸 이름 낱말(‘금액’)의
@@ -864,7 +872,7 @@ await scene(async (fx) => {
   addKakaoRow(fx, { id: B, hid: "house-trip" });
   putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-trip");
   const sent = await press(fx, `${DAY} 수정 01번 코코 13000원 분류 외식 #${buttonMark(A)}`);
-  check(() => ok(sent.reply.first === `01번 - 코코 / 13,000원 / - / 기타지출\n${SHIFTED(DAY)}` && sent.untouched && sent.editSame && categoryOf(fx, B) === "기타지출",
+  check(() => ok(sent.reply.first === `01번 코코 · 13,000원 · 기타지출\n${SHIFTED(DAY)}` /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ && sent.untouched && sent.editSame && categoryOf(fx, B) === "기타지출",
     `⑤ 네 글자 표식이 같던 두 기록 — 여섯 글자로 갈려 고치지 않는다 (${head(sent.reply.first)} · ${sent.counts})`), "⑤ collision");
 }, { today: "2026-12-09" });
 for (const [label, other, writes] of [
@@ -889,7 +897,7 @@ for (const [text, particle] of [["수정 01번 메모장 13000원 분류표 구�
     await say(fx, "메모장 13000원");
     const memo = text.replace("수정 01번 메모장 ", "");
     const sent = await press(fx, text);
-    check(() => ok(sent.reply.first.startsWith(`✅ 01번 내용을 '${memo}'${particle} 변경했어요.\n기록: ${memo} / 13,000원 / 2026-12-09`) && fx.db.transactions.some((r) => r.memo === memo && r.category === "기타지출"),
+    check(() => ok(sent.reply.first.startsWith(`✅ 01번 내용을 '${memo}'${particle} 변경했어요.\n기록: ${memo} · 13,000원 · 12월 9일`) /* V22.9.179(답 줄이기): ‘기록:’ 줄이 ‘메모 · 금액 · 12월 9일’ 꼴 */ && fx.db.transactions.some((r) => r.memo === memo && r.category === "기타지출"),
       `⑤ ‘${text}’ → 앞 판과 같은 내용 고치기 (${head(sent.reply.first)})`), "⑤ boundary");
   }, { today: "2026-12-09" });
 }

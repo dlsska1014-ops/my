@@ -74,7 +74,9 @@ async function say(fx, utterance, { user = BIN, room = "" } = {}) {
 const select = (fx, userId, householdId) => putSetting(fx, `kakao_selected_household_v2251:${userId}`, householdId);
 const newest = (fx) => fx.db.transactions.at(-1);
 const memosOn = (fx, householdId, date = DAY) => fx.db.transactions.filter((row) => row.household_id === householdId && row.transaction_date === date).map((row) => row.memo).join(",");
-const listedLines = (text) => text.split("\n").filter((line) => /^\d{2}번 - /.test(line));
+// V22.9.179(답 줄이기): 기록 줄이 ‘01번 - 커피 / …’ 에서 ‘01번 커피 · …’ 로, 목록 제목이 ‘🧾 2026-08-05 기록’ 에서 ‘🧾 8월 5일 기록’ 으로 바뀌었다.
+const listedLines = (text) => text.split("\n").filter((line) => /^\d{2}번 \S/.test(line));
+const dayTitle = (iso) => { const [, month, date] = iso.split("-").map(Number); return `🧾 ${month}월 ${date}일 기록`; };
 const userByKey = (fx, key) => fx.db.users.find((user) => user.kakao_user_key === key);
 const roleOf = (fx, userId, householdId) => fx.db.household_members.find((m) => m.household_id === householdId && m.user_id === userId)?.role;
 const T0 = "2026-07-01T00:00:00.000Z";
@@ -111,25 +113,29 @@ await scenario("A-18", async (fx) => {
 
   const list = await say(fx, "오늘 기록 보기");
   // V22.9.135 N-2: ‘오늘 기록 보기’ 는 그날 가계부 기록 전체다(다른 구성원의 빵 포함, 번호는 가계부 전체 순서).
-  ok(list.text.includes(`🧾 ${DAY} 기록`) && listedLines(list.text).length === 3, "A-18 준비: ‘오늘 기록 보기’는 오늘 가계부 기록 세 건(다른 구성원의 기록 포함)");
+  // V22.9.179(답 줄이기): 제목·기록 줄 새 꼴.
+  ok(list.text.includes(dayTitle(DAY)) && listedLines(list.text).length === 3, "A-18 준비: ‘오늘 기록 보기’는 오늘 가계부 기록 세 건(다른 구성원의 기록 포함)");
   for (const phrase of ["오늘 뭐 썼어", "오늘뭐썼어", "오늘 쓴 거", "오늘쓴거", "오늘 기록 보여줘", "오늘 내역 확인해줘", "오늘 뭐 썼는지 알려줘", "@말해가계부 오늘 뭐 썼어"]) {
     const reply = await say(fx, phrase);
     eq(reply.text, list.text, `A-18 ‘${phrase}’는 ‘오늘 기록 보기’와 같은 목록(오늘 KST 의 가계부 기록, 번호 포함)`);
   }
   const today = (await say(fx, "오늘 뭐 썼어")).text;
-  ok(today.includes("01번 - 커피") && today.includes("02번 - 점심") && today.includes("03번 - 빵") && today.includes("구성원 모두의 기록이에요") && !/택시|마트|렌트카|최근 입력 내역/.test(today), `A-18 오늘 목록에는 오늘 가계부의 기록만(다른 구성원의 기록 포함 — V22.9.135, 다른 날·다른 가계부·최근 5건 말머리 없음) (${today.slice(0, 160)})`);
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴. 1:1 목록에는 머리 줄 ‘구성원 모두의 기록이에요’ 가 남는다.
+  ok(today.includes("01번 커피 · ") && today.includes("02번 점심 · ") && today.includes("03번 빵 · ") && today.includes("구성원 모두의 기록이에요") && !/택시|마트|렌트카|최근 입력 내역/.test(today), `A-18 오늘 목록에는 오늘 가계부의 기록만(다른 구성원의 기록 포함 — V22.9.135, 다른 날·다른 가계부·최근 5건 말머리 없음) (${today.slice(0, 160)})`);
   const yesterday = (await say(fx, "어제 뭐 썼어")).text;
-  ok(yesterday.includes("🧾 2026-08-04 기록") && yesterday.includes("택시") && !/마트|커피|점심|최근 입력 내역/.test(yesterday), "A-18 ‘어제 뭐 썼어’는 어제 기록만");
+  // V22.9.179(답 줄이기): 제목 ‘🧾 2026-08-04 기록’ → ‘🧾 8월 4일 기록’(아래 셋도 같은 꼴).
+  ok(yesterday.includes(dayTitle("2026-08-04")) && yesterday.includes("택시") && !/마트|커피|점심|최근 입력 내역/.test(yesterday), "A-18 ‘어제 뭐 썼어’는 어제 기록만");
   const dayBefore = (await say(fx, "그제 뭐 썼어")).text;
-  ok(dayBefore.includes("🧾 2026-08-03 기록") && dayBefore.includes("마트") && !/택시|커피|최근 입력 내역/.test(dayBefore), "A-18 ‘그제 뭐 썼어’는 그제 기록만");
+  ok(dayBefore.includes(dayTitle("2026-08-03")) && dayBefore.includes("마트") && !/택시|커피|최근 입력 내역/.test(dayBefore), "A-18 ‘그제 뭐 썼어’는 그제 기록만");
   const dated = (await say(fx, "8월 3일 뭐 썼어")).text;
-  ok(dated.includes("🧾 2026-08-03 기록") && dated.includes("마트") && !/택시|커피|최근 입력 내역/.test(dated), "A-18 ‘8월 3일 뭐 썼어’도 그날 기록만");
+  ok(dated.includes(dayTitle("2026-08-03")) && dated.includes("마트") && !/택시|커피|최근 입력 내역/.test(dated), "A-18 ‘8월 3일 뭐 썼어’도 그날 기록만");
   const empty = (await say(fx, "7월 20일 뭐 썼어")).text;
-  ok(empty.includes("🧾 2026-07-20 기록") && empty.includes("아직 기록이 없어요") && listedLines(empty).length === 0 && !/점심|택시|마트|최근 입력 내역/.test(empty), `A-18 기록이 없는 날은 빈 목록 안내(다른 날 기록을 대신 보이지 않는다) (${empty.slice(0, 160)})`);
+  ok(empty.includes(dayTitle("2026-07-20")) && empty.includes("아직 기록이 없어요") && listedLines(empty).length === 0 && !/점심|택시|마트|최근 입력 내역/.test(empty), `A-18 기록이 없는 날은 빈 목록 안내(다른 날 기록을 대신 보이지 않는다) (${empty.slice(0, 160)})`);
   const badDate = (await say(fx, "2월 30일 뭐 썼어")).text;
   ok(badDate.includes("달력에 없는 날짜") && !/최근 입력 내역/.test(badDate), "A-18 달력에 없는 날짜는 거절");
   const wifi = (await say(fx, "오늘 뭐 썼어", { user: WIFI })).text;
-  ok(wifi.includes("03번 - 빵") && wifi.includes("01번 - 커피") && listedLines(wifi).length === 3, "A-18 V22.9.135: 다른 구성원도 같은 번호로 가계부 기록 전체를 본다");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴.
+  ok(wifi.includes("03번 빵 · ") && wifi.includes("01번 커피 · ") && listedLines(wifi).length === 3, "A-18 V22.9.135: 다른 구성원도 같은 번호로 가계부 기록 전체를 본다");
   // 날짜를 가리키지 않은 조회와 여러 날을 말한 조회는 예전처럼 최근 5건이다.
   for (const phrase of ["최근 기록", "내 기록", "마지막", "어제 오늘 뭐 썼어"]) {
     const recent = (await say(fx, phrase)).text;
@@ -143,9 +149,10 @@ await scenario("A-18 KST 자정 직후", async (fx) => {
     await say(fx, "새벽커피 2500");
     ok(memosOn(fx, HH, "2026-08-04") === "야식" && memosOn(fx, HH, "2026-08-05") === "새벽커피", "A-18 준비: 한국 시각 자정 전후로 저장된 기록(서버 UTC 날짜는 아직 전날)");
     const reply = (await say(fx, "오늘 뭐 썼어")).text;
-    ok(reply.includes("🧾 2026-08-05 기록") && reply.includes("01번 - 새벽커피") && !reply.includes("야식"), `A-18 ‘오늘’은 KST 날짜다(UTC 날짜가 아니다) (${reply.slice(0, 160)})`);
+    // V22.9.179(답 줄이기): 제목·기록 줄 새 꼴.
+    ok(reply.includes(dayTitle("2026-08-05")) && reply.includes("01번 새벽커피 · ") && !reply.includes("야식"), `A-18 ‘오늘’은 KST 날짜다(UTC 날짜가 아니다) (${reply.slice(0, 160)})`);
     const yesterday = (await say(fx, "어제 뭐 썼어")).text;
-    ok(yesterday.includes("🧾 2026-08-04 기록") && yesterday.includes("야식") && !yesterday.includes("새벽커피"), "A-18 ‘어제’도 KST 날짜");
+    ok(yesterday.includes(dayTitle("2026-08-04")) && yesterday.includes("야식") && !yesterday.includes("새벽커피"), "A-18 ‘어제’도 KST 날짜");
   });
 });
 
@@ -158,10 +165,12 @@ await scenario("A-18 단톡방", async (fx) => {
   await said("어제 택시 8000", member);
   const reply = (await said("오늘 뭐 썼어", member)).text;
   // V22.9.135 N-2: 그 방 가계부의 오늘 기록 전체(소유자의 점심 01번 · 구성원의 커피 02번)를 이름과 함께 보인다. 어제 기록은 없다.
-  ok(reply.includes(`🧾 ${DAY} 기록`) && reply.includes("01번 - 점심") && reply.includes("02번 - 커피") && reply.includes("구성원 모두의 기록이에요") && listedLines(reply).length === 2 && !/택시|최근 입력 내역/.test(reply), `A-18 단톡방: 그 방 가계부의 오늘 기록 전체 (${reply.slice(0, 200)})`);
+  // V22.9.179(답 줄이기): 제목·기록 줄 새 꼴. 단톡방 목록에서는 머리 줄 ‘구성원 모두의 기록이에요 · 괄호 안은 지출자…’ 가 빠지고 이름(괄호)은 줄 끝에 남는다.
+  ok(reply.includes(dayTitle(DAY)) && /^01번 점심 · .* \(카카오사용자 1\)$/m.test(reply) && /^02번 커피 · .* \(카카오사용자 2\)$/m.test(reply) && !reply.includes("구성원 모두의 기록이에요") && listedLines(reply).length === 2 && !/택시|최근 입력 내역/.test(reply), `A-18 단톡방: 그 방 가계부의 오늘 기록 전체 (${reply.slice(0, 200)})`);
   const none = (await said("오늘 뭐 썼어", "bot-a18-newcomer")).text;
   // V22.9.115: 부르기만 해도 그 자리에서 참여한다. V22.9.135 N-2: 참여한 구성원도 그 방 가계부의 오늘 기록 전체를 같은 번호로 본다(웹에서 보이는 것과 같다).
-  ok(none.startsWith("이 방 가계부 ‘이 방의 공동 가계부’에 참여했어요.\n") && none.includes("01번 - 점심") && none.includes("02번 - 커피") && !/택시|아직 기록이 없어요/.test(none), `A-18 단톡방: 처음 부른 사람은 참여하고 그 방 가계부의 오늘 기록을 본다 (${none.slice(0, 160)})`);
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴.
+  ok(none.startsWith("이 방 가계부 ‘이 방의 공동 가계부’에 참여했어요.\n") && none.includes("01번 점심 · ") && none.includes("02번 커피 · ") && !/택시|아직 기록이 없어요/.test(none), `A-18 단톡방: 처음 부른 사람은 참여하고 그 방 가계부의 오늘 기록을 본다 (${none.slice(0, 160)})`);
 }, { secret: true, selections: [] });
 
 // ── B-8. 복구가 끝나지 않았을 때의 안내: 잠금 충돌이면 먼저 확인, 번호를 붙인 복구는 번호 그대로 ───────────────
@@ -192,7 +201,8 @@ await scenario("B-8", async (fx) => {
   // 번호를 붙인 복구가 (잠금이 아닌 이유로) 끝나지 않으면: 어느 기록인지 말하고, 안내한 말 그대로 다시 보내면 그 기록이 한 번만 되살아난다.
   fx.db.__fail_transaction_writes = 1;
   const failed = await say(fx, "복구 03번");
-  ok(failed.text.includes("복구가 잠시 지연") && failed.text.includes("복구하려던 기록: 03번 - 택시"), `B-8 복구가 지연되면 어느 기록을 되살리려던 것인지 적는다 (${failed.text.slice(0, 200)})`);
+  // V22.9.179(답 줄이기): 기록 줄 ‘03번 - 택시 / …’ → ‘03번 택시 · 12,000원’.
+  ok(failed.text.includes("복구가 잠시 지연") && failed.text.includes("복구하려던 기록: 03번 택시 · 12,000원"), `B-8 복구가 지연되면 어느 기록을 되살리려던 것인지 적는다 (${failed.text.slice(0, 200)})`);
   eq(memosOn(fx, HH), "커피", "B-8 지연된 복구는 기록을 만들지 않았다");
   const advice = (failed.text.match(/‘(복구[^’]*)’[을를] 다시 보내/) || [])[1];
   eq(advice, "복구 03번", "B-8 안내하는 다시 보낼 말은 번호까지 그대로다(번호를 떼면 가장 최근 삭제가 되살아난다)");
@@ -202,7 +212,8 @@ await scenario("B-8", async (fx) => {
   // 번호 없는 "복구"가 지연되면 같은 말 "복구"를 다시 보내라고 하고, 그러면 같은 기록이 한 번만 되살아난다.
   fx.db.__fail_transaction_writes = 1;
   const bareFailed = await say(fx, "복구");
-  ok(bareFailed.text.includes("복구가 잠시 지연") && bareFailed.text.includes("복구하려던 기록: 02번 - 점심") && bareFailed.text.includes("‘복구’를 다시 보내"), "B-8 번호 없는 복구가 지연되면 되살리려던 기록(점심)과 같은 말을 다시 보내라는 안내");
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴.
+  ok(bareFailed.text.includes("복구가 잠시 지연") && bareFailed.text.includes("복구하려던 기록: 02번 점심 · 9,000원") &&bareFailed.text.includes("‘복구’를 다시 보내"), "B-8 번호 없는 복구가 지연되면 되살리려던 기록(점심)과 같은 말을 다시 보내라는 안내");
   await say(fx, "복구");
   eq(memosOn(fx, HH), "커피,택시,점심", "B-8 다시 보낸 복구는 점심을 한 번만 되살린다");
 });
@@ -222,7 +233,8 @@ await scenario("B-9", async (fx) => {
   const bare = await say(fx, "복구");
   ok(bare.text.includes("7월 제주여행") && bare.text.includes("되살리지 않았어요") && !fx.db.transactions.some((row) => row.id === coffee.id || row.id === rental.id), "B-9 번호 없는 복구는 가장 최근 삭제가 다른 가계부 것이면 되살리지 않고 안내한다(예전과 같음)");
   const here = await say(fx, "복구 01번");
-  ok(here.text.includes("복구했어요") && here.text.includes("01번 - 커피"), `B-9 지금 가계부의 ‘복구 01번’은 이 가계부에서 지운 01번을 되살린다 (${here.text.slice(0, 200)})`);
+  // V22.9.179(답 줄이기): 복구 답의 기록 줄 새 꼴.
+  ok(here.text.includes("복구했어요") && here.text.includes("01번 커피 · 4,500원"), `B-9 지금 가계부의 ‘복구 01번’은 이 가계부에서 지운 01번을 되살린다 (${here.text.slice(0, 200)})`);
   eq(fx.db.transactions.find((row) => row.id === coffee.id)?.household_id, HH, "B-9 되살린 기록은 원래 가계부·원래 id 그대로");
   ok(!fx.db.transactions.some((row) => row.id === rental.id) && !here.text.includes("렌트카") && !here.text.includes("7월 제주여행"), "B-9 다른 가계부의 기록은 되살리지도, 답장에 보이지도 않는다");
   select(fx, "user-bin", TRIP);
@@ -342,15 +354,17 @@ await scenario("N-4", async (fx) => {
   const room = "room-n4";
   const keys = ["bot-n4-a", "bot-n4-b", "bot-n4-c"];
   const said = (utterance, user) => say(fx, `@말해가계부 ${utterance}`, { user, room });
-  const payerLine = (text) => text.split("\n").find((line) => line.startsWith("지출자:")) || "";
+  // V22.9.179(답 줄이기): ‘지출자:’ 줄이 없어지고, 단톡방에서 구성원이 둘 이상이면 기록 줄 끝에 ‘ (이름)’ 이 붙는다(‘02번 커피 · 5,000원 · 카페/간식 (카카오사용자 2) · 💸 지출 저장했어요’).
+  const payerLine = (text) => { const saved = text.split("\n").find((line) => /^\d{2}번 .* · [💸💰] (?:지출|수입) 저장했어요$/u.test(line)) || ""; return (saved.match(/ \(([^()]+)\) · [💸💰] /u) || [])[1] || ""; };
   const first = await said("장보기 30000", keys[0]);
-  eq(payerLine(first.text), "지출자: 카카오사용자", "N-4 혼자일 때 첫 입력자의 이름은 그대로 ‘카카오사용자’");
+  // V22.9.179(답 줄이기): 혼자인 방(구성원 하나)의 저장 답에는 이름이 붙지 않는다 — 기록 줄은 있고 이름 괄호와 지출자 줄은 없다.
+  ok(/^01번 장보기 · 30,000원 .*💸 지출 저장했어요$/mu.test(first.text) && payerLine(first.text) === "" && !/30,000원 [^\n]*\(/.test(first.text) && !first.text.includes("지출자:"), "N-4 혼자일 때 첫 입력자의 이름은 그대로 ‘카카오사용자’");
   const second = await said("커피 5000", keys[1]);
   const third = await said("과자 1000", keys[2]);
   const hid = newest(fx).household_id;
   const [a, b, c] = keys.map((key) => userByKey(fx, key)?.id);
-  eq(payerLine(second.text), "지출자: 카카오사용자 2", "N-4 같은 이름 둘째의 저장 답장은 요약·정산과 같은 ‘카카오사용자 2’");
-  eq(payerLine(third.text), "지출자: 카카오사용자 3", "N-4 셋째는 ‘카카오사용자 3’");
+  eq(payerLine(second.text), "카카오사용자 2", "N-4 같은 이름 둘째의 저장 답장은 요약·정산과 같은 ‘카카오사용자 2’");
+  eq(payerLine(third.text), "카카오사용자 3", "N-4 셋째는 ‘카카오사용자 3’");
 
   const summary = (await said("이번 달 요약", keys[0])).text;
   ok(summary.includes("• 카카오사용자 2: 5,000원") && summary.includes("• 카카오사용자 3: 1,000원"), "N-4 준비: 요약의 지출자 이름");
@@ -360,8 +374,9 @@ await scenario("N-4", async (fx) => {
   const webLabel = (uid) => (day.members || []).find((member) => member.user_id === uid)?.nickname;
   eq((day.members || []).map((member) => member.nickname).join("/"), "카카오사용자 1/카카오사용자 2/카카오사용자 3", `N-4 웹 날짜 시트의 지출자 고르기가 같은 이름이라 같은 이름 구성원도 구별해 고를 수 있다(예전: 셋 다 ‘카카오사용자’)`);
   eq((day.items || []).map((item) => item.member).sort().join("/"), "카카오사용자 1/카카오사용자 2/카카오사용자 3", "N-4 같은 날 목록의 지출자 이름과 지출자 고르기가 같은 규칙");
-  eq(`지출자: ${webLabel(b)}`, payerLine(second.text), "N-4 카카오 저장 답장의 지출자 = 웹 지출자 고르기의 같은 사람 이름");
-  eq(`지출자: ${webLabel(c)}`, payerLine(third.text), "N-4 셋째도 같다");
+  // V22.9.179(답 줄이기): 저장 답의 이름은 기록 줄 끝 괄호에서 읽는다(‘지출자:’ 줄 없음).
+  eq(webLabel(b), payerLine(second.text), "N-4 카카오 저장 답장의 지출자 = 웹 지출자 고르기의 같은 사람 이름");
+  eq(webLabel(c), payerLine(third.text), "N-4 셋째도 같다");
   // 카카오 수정 메뉴의 지출자 고르기도 같은 이름(예전: ‘카카오사용자·2’)
   const menu = (await said("수정 01번 지출자", keys[0])).text;
   ok(menu.includes("1. 카카오사용자 1  2. 카카오사용자 2  3. 카카오사용자 3") && !menu.includes("·2"), `N-4 카카오 수정 메뉴의 지출자 고르기도 같은 이름 (${menu.slice(0, 160)})`);
@@ -369,7 +384,8 @@ await scenario("N-4", async (fx) => {
   // 별명은 그대로 우선한다.
   putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ [c]: "엄마" }));
   const aliased = await said("우유 2000", keys[2]);
-  eq(payerLine(aliased.text), "지출자: 엄마", "N-4 별명이 있으면 별명(웹도 별명)");
+  // V22.9.179(답 줄이기): 이름은 기록 줄 끝 괄호(‘(엄마)’).
+  eq(payerLine(aliased.text), "엄마", "N-4 별명이 있으면 별명(웹도 별명)");
   const day2 = await (await app.fetch(new Request(`${BASE}/u/api/day-transactions?date=${DAY}&household_id=${encodeURIComponent(hid)}`, { headers: { cookie: await fx.cookieFor(a), accept: "application/json" } }), fx.env, ctx)).json();
   eq((day2.members || []).find((member) => member.user_id === c)?.nickname, "엄마", "N-4 웹 지출자 고르기도 별명");
 }, { secret: true, selections: [] });
@@ -381,7 +397,8 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
   const release = intercept(async ({ url, method }) => { log.push(`${method} ${url.pathname.split("/").slice(-1)[0]}${url.search.includes("household_id=eq") ? "?household_id" : ""}`); return null; });
   try {
     const named = await say(fx, "커피 4500");
-    ok(named.text.includes("지출자: Bin"), "N-4 1:1 저장 답장의 지출자는 별명 그대로(Bin)");
+    // V22.9.179(답 줄이기): 1:1 저장 답에는 지출자 줄도 이름 괄호도 없다.
+    ok(named.text.includes("저장했어요") && !named.text.includes("지출자:") && !named.text.includes("(Bin)"), "N-4 1:1 저장 답장의 지출자는 별명 그대로(Bin)");
     eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 별명이 있는 사람의 한 건 저장은 구성원 명단을 읽지 않는다(응답 경로의 요청 수가 그대로)");
     // 별명도 저장된 이름도 없어 기본 이름(‘카카오사용자’)인 사람은 같은 이름의 구성원과 겹칠 수 있다 — 번호를 매기려고 명단을 한 번 읽는다.
     fx.db.users.push({ id: "u-n4-default", kakao_user_key: "kakao_login:3001", nickname: "카카오사용자", created_at: T0 });
@@ -392,9 +409,12 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
     select(fx, "u-n4-default2", HH);
     log.length = 0;
     const single = await say(fx, "빵 3000", { user: "kakao_login:3002" });
-    ok(single.text.includes("지출자: 카카오사용자 2"), `N-4 기본 이름 사람의 저장 답장은 같은 이름 구성원과 구별한 이름이다 (${single.text.slice(0, 200)})`);
-    eq(log.filter((entry) => entry === MEMBERS_READ).length, 1, "N-4 그 사람의 한 건 저장은 구성원 명단을 한 번만 더 읽는다(별명 설정은 다시 읽지 않는다)");
-    ok(log.indexOf(MEMBERS_READ) < log.indexOf("POST transactions"), "N-4 그 조회는 저장을 기다리지 않고 저장 전에 던져 둔다(순차 단계가 늘지 않는다)");
+    // V22.9.179(답 줄이기): 1:1 저장 답에는 이름이 없으므로 기본 이름 사람도 이름을 구별할 일이 없다 — 지출자 줄·이름 괄호가 없다.
+    ok(single.text.includes("저장했어요") && !single.text.includes("지출자:") && !single.text.includes("(카카오사용자"), `N-4 기본 이름 사람의 저장 답장은 같은 이름 구성원과 구별한 이름이다 (${single.text.slice(0, 200)})`);
+    // V22.9.179(답 줄이기): 이름을 쓰지 않으니 1:1 한 건 저장은 구성원 명단을 읽지 않는다(설계서 6절 — DB 호출 하나 줄어듦).
+    eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 그 사람의 한 건 저장은 구성원 명단을 한 번만 더 읽는다(별명 설정은 다시 읽지 않는다)");
+    // V22.9.179(답 줄이기): 명단 조회 자체가 없어졌다 — 저장 요청은 그대로 한 번 있고 명단 조회는 어디에도 없다.
+    ok(log.filter((entry) => entry === "POST transactions").length === 1 && log.indexOf(MEMBERS_READ) === -1, "N-4 그 조회는 저장을 기다리지 않고 저장 전에 던져 둔다(순차 단계가 늘지 않는다)");
     log.length = 0;
     await say(fx, "빵 3000\n우유 2500", { user: "kakao_login:3002" });
     eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 지출자 줄이 없는 여러 건 저장은 명단을 읽지 않는다");
@@ -403,7 +423,8 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
   const broken = intercept(async ({ url, method }) => (method === "GET" && url.pathname.endsWith("/household_members") && url.search.includes("household_id=eq")) ? failure(400, "simulated members failure") : null);
   try {
     const fallback = await say(fx, "택시 9000", { user: "kakao_login:3002" });
-    ok(fallback.text.includes("저장했어요") && fallback.text.includes("지출자: 카카오사용자"), `N-4 명단 조회가 실패해도 저장 답장은 예전 이름으로 나간다 (${fallback.text.slice(0, 160)})`);
+    // V22.9.179(답 줄이기): 1:1 저장 답에는 이름이 없다 — 명단 조회가 막혀도 저장 답은 그대로 나가고 이름 줄은 없다.
+    ok(fallback.text.includes("저장했어요") && !fallback.text.includes("지출자:") && !fallback.text.includes("(카카오사용자"), `N-4 명단 조회가 실패해도 저장 답장은 예전 이름으로 나간다 (${fallback.text.slice(0, 160)})`);
   } finally { broken(); }
 }, { selections: [["user-bin", HH]] });
 
@@ -482,19 +503,23 @@ await scenario("N-5 단톡방 기록의 저장 답장", async (fx) => {
   fx.db.household_members.push({ household_id: "house-z", user_id: "u-n5-z", role: "owner", created_at: "2026-07-09T03:00:00.000Z" });
   const joined = (await said("커피 3000", "bot-n5-z")).text;
   eq(roleOf(fx, "u-n5-z", HH), "member", "N-5 준비: 새 참여자가 이 방 가계부에 참여해 첫 기록을 저장했다");
-  eq(homeLine(joined), "가계부: 우리집 생활비 · 구성원 · 만든 날 2026-07-01", `N-5 단톡방 새 참여자의 첫 기록 저장 답장도 어느 ‘우리집 생활비’인지 밝힌다(내 다른 ‘우리집 생활비’는 소유자·7월 9일) (${joined.slice(0, 260)})`);
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부:’ 줄이 없다(방 가계부는 하나라서 — 설계서 4-1). 그 대신 기록이 방 가계부(HH)에 들어갔고 답에 가계부 줄이 없음을 본다.
+  ok(homeLine(joined) === "" && newest(fx).household_id === HH && joined.includes("01번 커피 · 3,000원"), `N-5 단톡방 새 참여자의 첫 기록 저장 답장도 어느 ‘우리집 생활비’인지 밝힌다(내 다른 ‘우리집 생활비’는 소유자·7월 9일) (${joined.slice(0, 260)})`);
   ok(!joined.includes("2026-07-09") && !joined.includes("ZBOOK001"), "N-5 그 답장에 방과 관계없는 개인 가계부의 정보는 없다");
   const again = (await said("빵 2000", "bot-n5-z")).text;
-  eq(homeLine(again), "가계부: 우리집 생활비 · 구성원 · 만든 날 2026-07-01", "N-5 이미 참여한 사람의 방 기록 답장도 같다");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다 — 방 가계부에 저장됐는지로 본다.
+  ok(homeLine(again) === "" && newest(fx).household_id === HH, "N-5 이미 참여한 사람의 방 기록 답장도 같다");
   // 같은 날 같은 역할로 참여한 같은 이름의 다른 가계부가 있으면 시각까지 붙여 구별한다.
   fx.db.users.push({ id: "u-n5-v", kakao_user_key: "bot-n5-v", nickname: "브이", created_at: T0 });
   fx.db.households.push({ id: "house-v", name: "우리집 생활비", invite_code: "VBOOK001", created_at: "2026-07-01T00:20:00.000Z" });
   fx.db.household_members.push({ household_id: "house-v", user_id: "u-n5-v", role: "member", created_at: "2026-07-01T00:20:00.000Z" });
   const sameDay = (await said("우유 2500", "bot-n5-v")).text;
-  eq(homeLine(sameDay), "가계부: 우리집 생활비 · 구성원 · 만든 날 2026-07-01 09:40", `N-5 역할·만든 날이 같은 다른 ‘우리집 생활비’가 내 목록에 있으면 만든 시각까지 붙인다 (${sameDay.slice(0, 200)})`);
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다(같은 이름의 다른 가계부가 있어도) — 방 가계부에 저장됐고 다른 가계부 정보가 새지 않는지 본다.
+  ok(homeLine(sameDay) === "" && newest(fx).household_id === HH && !sameDay.includes("VBOOK001") && !sameDay.includes("09:40"), `N-5 역할·만든 날이 같은 다른 ‘우리집 생활비’가 내 목록에 있으면 만든 시각까지 붙인다 (${sameDay.slice(0, 200)})`);
   // 같은 이름이 없으면 이름만(예전과 같다)
   const alone = (await said("점심 9000", "bot-n5-w")).text;
-  eq(homeLine(alone), "가계부: 우리집 생활비", "N-5 같은 이름의 가계부가 없는 사람의 답장은 이름만(예전과 같다)");
+  // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다.
+  ok(homeLine(alone) === "" && newest(fx).household_id === HH, "N-5 같은 이름의 가계부가 없는 사람의 답장은 이름만(예전과 같다)");
 }, { secret: true, selections: [] });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -649,14 +674,16 @@ await scenario("조회 전용의 날짜 목록", async (fx) => {
   wifiMember.role = "viewer";
   const aliasBefore = settingValue(fx, `member_aliases:${HH}`);
   const staleFlow = (await say(fx, "어제 기록 보기", { user: WIFI })).text;
-  ok(staleFlow.includes("🧾 2026-08-04 기록") && staleFlow.includes("01번 - 옛빵"), `조회 전용 ‘어제 기록 보기’는 열려 있던 이름 입력 흐름을 끊고 목록을 보인다 (${staleFlow.slice(0, 160)})`);
+  // V22.9.179(답 줄이기): 제목·기록 줄 새 꼴. 조회 전용 구성원의 목록에는 수정·삭제 안내 줄(👉)이 없다.
+  ok(staleFlow.includes(dayTitle("2026-08-04")) && staleFlow.includes("01번 옛빵 · 3,300원") && !staleFlow.includes("👉"), `조회 전용 ‘어제 기록 보기’는 열려 있던 이름 입력 흐름을 끊고 목록을 보인다 (${staleFlow.slice(0, 160)})`);
   eq(settingValue(fx, `member_aliases:${HH}`), aliasBefore, "조회 전용 구성원의 이름은 바뀌지 않았다(날짜 목록 말이 이름으로 저장되지 않는다)");
   const stillBlocked = (await say(fx, "민지민지", { user: WIFI })).text;
   ok(stillBlocked.includes("조회 전용 권한입니다") && settingValue(fx, `member_aliases:${HH}`) === aliasBefore, "조회 전용이 보낸 이름 말은 막혀 있고 이름은 그대로");
 
-  for (const [phrase, expect] of [["어제 기록 보기", "🧾 2026-08-04 기록"], ["어제 내역", "🧾 2026-08-04 기록"], ["어제 뭐 썼어", "🧾 2026-08-04 기록"], ["8월 4일 기록 보기", "🧾 2026-08-04 기록"], ["2026-08-04 기록", "🧾 2026-08-04 기록"], ["그제 기록 보기", "🧾 2026-08-03 기록"], ["7월 3일 기록 보기", "🧾 2026-07-03 기록"], ["오늘 기록 보기", `🧾 ${DAY} 기록`]]) {
+  // V22.9.179(답 줄이기): 목록 제목이 ‘🧾 2026-08-04 기록’ 에서 ‘🧾 8월 4일 기록’ 꼴로 바뀌었다. 조회 전용에게는 안내 줄(👉)이 없다.
+  for (const [phrase, expect] of [["어제 기록 보기", dayTitle("2026-08-04")], ["어제 내역", dayTitle("2026-08-04")], ["어제 뭐 썼어", dayTitle("2026-08-04")], ["8월 4일 기록 보기", dayTitle("2026-08-04")], ["2026-08-04 기록", dayTitle("2026-08-04")], ["그제 기록 보기", dayTitle("2026-08-03")], ["7월 3일 기록 보기", dayTitle("2026-07-03")], ["오늘 기록 보기", dayTitle(DAY)]]) {
     const reply = (await say(fx, phrase, { user: WIFI })).text;
-    ok(reply.includes(expect) && !reply.includes("조회 전용 권한입니다"), `조회 전용 ‘${phrase}’는 날짜 목록을 본다 (${reply.slice(0, 100)})`);
+    ok(reply.includes(expect) && !reply.includes("조회 전용 권한입니다") && !reply.includes("👉"),`조회 전용 ‘${phrase}’는 날짜 목록을 본다 (${reply.slice(0, 100)})`);
   }
   const summary = (await say(fx, "이번 달 요약", { user: WIFI })).text;
   ok(summary.includes("📊 이번 달 요약"), "조회 전용의 요약 조회는 그대로");
@@ -731,7 +758,8 @@ await scenario("기간 질문", async (fx) => {
     ok(reply === expected && reply.includes(header) && reply.includes(expense) && !reply.includes("최근 입력 내역"), `기간 질문 ‘${ask}’는 ‘${summary}’와 같은 기간 요약으로 답한다(${header}, ${expense}) (${reply.slice(0, 90)})`);
   }
   // 하루를 가리킨 말은 그날 기록 목록, 기간 없는 말은 최근 5건 그대로.
-  ok((await say(fx, "오늘 뭐 썼어")).text.includes(`🧾 ${DAY} 기록`), "하루를 가리킨 ‘오늘 뭐 썼어’는 그날 기록 목록 그대로");
+  // V22.9.179(답 줄이기): 목록 제목 ‘🧾 8월 5일 기록’ 꼴.
+  ok((await say(fx, "오늘 뭐 썼어")).text.includes(dayTitle(DAY)), "하루를 가리킨 ‘오늘 뭐 썼어’는 그날 기록 목록 그대로");
   const recent = (await say(fx, "최근 기록")).text;
   ok(recent.includes("🧾 최근 입력 내역") && recentMemos(recent).length === 5, "‘최근 기록’은 최근 5건 그대로");
   // 기간을 읽지 못한 말은 이번 달로 바꿔 답하지 않는다(예전과 같다).
@@ -741,7 +769,8 @@ await scenario("기간 질문", async (fx) => {
 // ── 이름 입력 단계가 조회 질문을 이름으로 삼키지 않는다(통합 때 더함: 카카오 묶음 후속 발견) ──────────────────────────
 await scenario("이름 입력 단계의 조회 질문", async (fx) => {
   // 뒤 네 개는 통합 검토 P3: 끝 물음표(normalizeText 가 지움)·앞 ‘기록 ’(stripLeadingCommand 가 뗌)·‘얼마나’ 꼴.
-  for (const [ask, expect] of [["오늘 뭐 썼어", `🧾 ${DAY} 기록`], ["이번 달 뭐 썼어", "📊 이번 달 요약"], ["어제 뭐 썼어", ""], ["최근 기록 보여줘", ""], ["이번 주 쓴 거", "📊 이번 주 요약"],
+  // V22.9.179(답 줄이기): 목록 제목 ‘🧾 8월 5일 기록’ 꼴.
+  for (const [ask, expect] of [["오늘 뭐 썼어", dayTitle(DAY)],["이번 달 뭐 썼어", "📊 이번 달 요약"], ["어제 뭐 썼어", ""], ["최근 기록 보여줘", ""], ["이번 주 쓴 거", "📊 이번 주 요약"],
     ["지난달 얼마나 썼지?", ""], ["얼마나 썼어", ""], ["기록 보여줘", ""], ["쓴 내역은?", ""],
     // T-45: 기간 낱말로 시작하는 요약·정산도 이름이 아니다(‘이번 달 요약’은 전에도 끊겼고 이 넷은 이름으로 저장됐다).
     ["지난달 요약", "📊"], ["이번 달 정산", "정산"], ["8월 요약", "📊"], ["어제 요약", "📊"]]) {

@@ -166,7 +166,8 @@ await withClock("2026-12-05", () => fixture(async (fx) => {
 
   // 독립 검토 F3: 열린 수정 창은 해 말 예산 명령을 비켜 간다 — 기록은 그대로이고 창은 남아 다음 ‘금액 …’ 을 받는다.
   const saved = await skill(fx, "김밥 3500원", { user: OWNER, groupKey: "" });
-  const seq = (String(saved || "").match(/(\d{2})번 - 김밥/) || [])[1];
+  // V22.9.179(답 줄이기): 기록 줄 새 꼴(‘01번 김밥 · 3,500원 · …’)에서 번호를 읽는다
+  const seq = (String(saved || "").match(/(\d{2})번 김밥 · /) || [])[1];
   const gimbapId = ((fx.db.transactions || []).find((row) => row.memo === "김밥" && Number(row.amount) === 3500) || {}).id;
   const gimbap = () => (fx.db.transactions || []).find((row) => row.id === gimbapId) || {};
   ok(!!seq && !!gimbapId, "수정 창 시험용 기록 ‘김밥 3500원’ 을 저장했다");

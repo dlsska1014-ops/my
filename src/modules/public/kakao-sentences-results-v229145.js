@@ -110,7 +110,7 @@ const KAKAO_SENTENCE_RESULTS_V229145 = Object.freeze({
   "식비 예산 50만원": { reply: "✅ 2026-11 식비 예산을 설정했어요." },
   "예산": { reply: "예산을 새로 설정할까요, 현재 예산을 확인할까요?" },
   "이번 달 얼마 썼어": { reply: "📊 이번 달 요약" },
-  "오늘 기록": { reply: "🧾 2026-11-20 기록" },
+  "오늘 기록": { reply: "🧾 11월 20일 기록" },
 });
 // @build:exports-start
 export { KAKAO_SENTENCE_RESULTS_V229145 };

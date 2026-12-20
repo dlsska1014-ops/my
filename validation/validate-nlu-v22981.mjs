@@ -303,7 +303,10 @@ await scene("U-24 카카오 저장", async () => {
       const reply = await say(fx, text);
       const saved = fx.db.transactions.slice(before).map((row) => row.transaction_date);
       t.ok(saved.length === 2 && saved.every((date, i) => date === dates[i]), `U-24 카카오 저장(${day}) "${text}" → ${dates.join("·")} (받음 ${JSON.stringify(saved)})`);
-      t.ok(dates.every((date) => reply.includes(date)), `U-24 카카오 답장(${day})이 두 거래의 날짜를 보인다`);
+      // V22.9.179(답 줄이기): 여러 건 답의 줄이 ‘2026-07-31 · 지출 · 커피 / …’ → ‘• 7월 31일 커피 · 4,500원’(오늘이 아니면 ‘월 일’ 머리)이 됐다 — 두 줄이 각각 그 날짜로 시작하는지 본다.
+      const bullets = reply.split("\n").filter((line) => line.startsWith("• "));
+      const dayLabel = (date) => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
+      t.ok(bullets.length === 2 && dates.every((date, i) => bullets[i].startsWith(`• ${dayLabel(date)} `)), `U-24 카카오 답장(${day})이 두 거래의 날짜를 보인다 (받음 ${JSON.stringify(bullets)})`);
     }));
   }
   // 머리 날짜를 뗀 본문이 수정 명령이면 새 기록으로 저장하지 않는다(D3 — ‘지난주 금요일 01번 금액 5000’과 같다). 예전에는 ‘지난 금요일’·‘25일’

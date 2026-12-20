@@ -107,11 +107,14 @@ await scenario(async (fx) => {
   const income = await say(fx, "월급 250만원 들어옴");
   const incomeRow = newest(fx);
   t.ok(incomeRow.type === "income" && incomeRow.category === "급여" && incomeRow.amount === 2500000, "2 수입 기록 준비(급여 2,500,000원)");
-  t.ok(income.text.includes("\n수입자: Bin") && !income.text.includes("지출자:"), "8 수입 저장 답장은 ‘수입자’라고 쓴다(예전: 지출자)");
-  t.ok(income.text.includes("01번 - 월급 / 수입 2,500,000원"), "12 저장 답장의 번호 줄 금액 칸에 ‘수입’ 표시");
+  // V22.9.179(답 줄이기): 1:1 저장 답에는 지출자·수입자 줄이 없다 — 수입 답이 ‘지출’ 이라 부르지 않는 것은 머리 줄의 ‘💰 수입 저장했어요’ 로 본다.
+  t.ok(income.text.includes("💰 수입 저장했어요") && !income.text.includes("수입자:") && !income.text.includes("지출자:") && !income.text.includes("지출 저장했어요"), "8 수입 저장 답장은 ‘수입자’라고 쓴다(예전: 지출자)");
+  // V22.9.179(답 줄이기): 기록 줄 ‘01번 - 월급 / 수입 2,500,000원’ → ‘01번 월급 · 수입 2,500,000원’.
+  t.ok(income.text.includes("01번 월급 · 수입 2,500,000원"), "12 저장 답장의 번호 줄 금액 칸에 ‘수입’ 표시");
   const expense = await say(fx, "점심 12000원");
   const expenseRow = newest(fx);
-  t.ok(expense.text.includes("\n지출자: Bin") && expense.text.includes("02번 - 점심 / 12,000원"), "8·12 지출 저장 답장의 모양은 그대로");
+  // V22.9.179(답 줄이기): 1:1 에는 지출자 줄이 없고, 지출 기록 줄의 금액 칸에는 ‘수입’ 이 붙지 않는다(‘02번 점심 · 12,000원’).
+  t.ok(!expense.text.includes("지출자:") && expense.text.includes("02번 점심 · 12,000원") && !expense.text.includes("수입 12,000원") && expense.text.includes("💸 지출 저장했어요"), "8·12 지출 저장 답장의 모양은 그대로");
 
   const menu = await say(fx, "수정 01번");
   t.ok(menu.text.includes("6. 수입자") && menu.text.includes("한 줄로도 돼요: 수입자 엄마"), "8 수입 기록의 수정 메뉴는 ‘수입자’");
@@ -140,7 +143,8 @@ await scenario(async (fx) => {
   await say(fx, "수정 01번 지출자 Bin");
   t.eq(rowById(fx, incomeRow.id).user_id, "user-bin", "8 예전 명령(지출자)도 수입 기록에서 그대로 통한다");
   const list = await say(fx, "오늘기록");
-  t.ok(list.text.includes("01번 - 월급 / 수입 2,500,000원") && list.text.includes("02번 - 점심 / 12,000원"), "12 오늘기록: 수입 줄에만 ‘수입’ 표시");
+  // V22.9.179(답 줄이기): 목록 기록 줄도 새 꼴(‘01번 월급 · 수입 2,500,000원’ / ‘02번 점심 · 12,000원’).
+  t.ok(list.text.includes("01번 월급 · 수입 2,500,000원") && list.text.includes("02번 점심 · 12,000원") && !list.text.includes("수입 12,000원"), "12 오늘기록: 수입 줄에만 ‘수입’ 표시");
 });
 
 // ── 2. 사용자 분류도 구분별로 나눈다. 같은 구분이면 표준 이름과 겹쳐도 받는다 ─────────────────────
@@ -199,13 +203,17 @@ await scenario(async (fx) => {
   }
   const missing = await say(fx, "그제수정 01번 금액 5000");
   t.eq(count(fx), total, "3 그제수정: 새 기록으로 저장하지 않는다");
-  t.ok(missing.text.includes("2026-08-03 01번 기록을 찾지 못했어요"), "3 그제에 기록이 없으면 찾지 못했다고 답한다");
+  // V22.9.179(답 줄이기): 찾지 못한 번호 답의 날짜가 ISO(‘2026-08-03’)에서 ‘8월 3일’ 로 바뀌었다.
+  t.ok(missing.text.includes("8월 3일 01번 기록을 찾지 못했어요") && missing.text.includes("\"8월 3일 기록\"이라고 입력해"), "3 그제에 기록이 없으면 찾지 못했다고 답한다");
   const yesterdayList = await say(fx, "어제기록");
-  t.ok(yesterdayList.text.includes("🧾 2026-08-04 기록") && yesterdayList.text.includes("01번 - 점심 / 14,000원"), "6 ‘어제기록’(붙여 씀)은 어제 목록(예전: 오늘 목록)");
+  // V22.9.179(답 줄이기): 목록 제목 ‘🧾 2026-08-04 기록’ → ‘🧾 8월 4일 기록’, 기록 줄 새 꼴.
+  t.ok(yesterdayList.text.includes("🧾 8월 4일 기록") && yesterdayList.text.includes("01번 점심 · 14,000원"), "6 ‘어제기록’(붙여 씀)은 어제 목록(예전: 오늘 목록)");
   const dateList = await say(fx, "8월4일기록");
-  t.ok(dateList.text.includes("🧾 2026-08-04 기록") && dateList.text.includes("01번 - 점심 / 14,000원"), "6 ‘8월4일기록’은 그날 목록");
+  // V22.9.179(답 줄이기): 목록 제목·기록 줄 새 꼴.
+  t.ok(dateList.text.includes("🧾 8월 4일 기록") && dateList.text.includes("01번 점심 · 14,000원"), "6 ‘8월4일기록’은 그날 목록");
   const dayBefore = await say(fx, "그제기록");
-  t.ok(dayBefore.text.includes("🧾 2026-08-03 기록") && dayBefore.text.includes("아직 기록이 없어요."), "6 ‘그제기록’은 그제 목록");
+  // V22.9.179(답 줄이기): 빈 날 목록 제목도 ‘🧾 8월 3일 기록’ 꼴.
+  t.ok(dayBefore.text.includes("🧾 8월 3일 기록") && dayBefore.text.includes("아직 기록이 없어요."), "6 ‘그제기록’은 그제 목록");
   // V22.9.135 N-2: 목록은 이제 그날 가계부 기록 전체라 ‘내 기록만 보여요 …’ 줄이 없다. 모두 내 기록인 날은 머리 안내도 이름도 붙지 않는다(예전 모양).
   t.ok(!yesterdayList.text.includes("내 기록만 보여요") && !yesterdayList.text.includes("구성원 모두의 기록이에요") && !/14,000원 [^\n]* \(/.test(yesterdayList.text), "7 모두 내 기록인 날의 목록에는 ‘내 기록만’ 줄도 머리 안내·이름도 없다");
   const today = await say(fx, "오늘기록");
@@ -228,7 +236,8 @@ await scenario(async (fx) => {
   const total = count(fx);
   const duplicate = await say(fx, "오늘 월급 250만원 들어옴");
   t.eq(count(fx), total, "11 같은 날 같은 수입은 중복으로 저장하지 않는다(예전 동작 유지)");
-  t.ok(duplicate.text.includes("따로 들어온 돈이라면 ‘별도 기록 추가 오늘 월급 250만원 들어옴’라고 보내 후보를 확인해 주세요."), "11 수입 중복 안내: 별도 기록 + 보낸 문장");
+  // V22.9.179(답 줄이기): 중복 안내 끝의 ‘보내 후보를 확인해 주세요.’ → ‘보내 주세요.’
+  t.ok(duplicate.text.includes("따로 들어온 돈이라면 ‘별도 기록 추가 오늘 월급 250만원 들어옴’라고 보내 주세요.") && !duplicate.text.includes("후보를 확인해"), "11 수입 중복 안내: 별도 기록 + 보낸 문장");
   t.ok(!duplicate.text.includes("구매"), "11 수입 중복 안내에 ‘구매’가 없다");
   await say(fx, "점심 12000원");
   const expenseDuplicate = await say(fx, "오늘 점심 12000원");
