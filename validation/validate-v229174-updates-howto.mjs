@@ -300,7 +300,8 @@ await scene("U-3 쓰는 법 다섯", async (fx) => {
   const row = homeRows(fx).find((item) => Number(item.amount) === amount);
   ok(row?.category === NAME && row?.type === "expense" && row?.transaction_date === "2026-12-16", `U-3 ‘${recordText}’ = 그 분류의 지출로 저장 (실제 ${row?.category} · ${row?.type} · ${row?.transaction_date})`);
   // V22.9.179(답 줄이기): 기록 줄이 ‘02번 캠핑 · 12,000원’ 꼴이 되고, 분류가 메모와 같으면 한 번만 적는다(끝의 마침표도 없다).
-  ok(reply.includes(`02번 ${NAME} · ${won(amount)} · 💸 지출 저장했어요`) && !reply.includes(`${NAME} · ${won(amount)} · ${NAME}`), `U-3 카톡 답에 저장된 분류가 보인다 (실제 ${oneLine(reply)})`);
+  // 번호는 보지 않는다 — 픽스처의 ‘오늘’ 기록 수가 실행 날짜에 따라 달라 번호와 안내 줄(그날 첫 기록에만)이 날마다 다르다(날짜 시험이 잡음).
+  ok(new RegExp(`^\\d{2}번 ${reEscape(NAME)} · ${reEscape(won(amount))} · 💸 지출 저장했어요$`, "m").test(reply) && !reply.includes(`${NAME} · ${won(amount)} · ${NAME}`), `U-3 카톡 답에 저장된 분류가 보인다 (실제 ${oneLine(reply)})`);
   ok(reply.includes(`${NAME} ${won(amount)} / ${won(LIMIT)}`), `U-3 저장 답의 예산 줄 (실제 ${oneLine(reply)})`);
   // 5) 단톡방: 개인 선택을 다른 가계부로 돌려 두고(1:1 은 그쪽으로 감을 먼저 본다), 방에 이은 가계부에만 기록이 생기는지 본다.
   select(fx, OTHER);
@@ -311,8 +312,9 @@ await scene("U-3 쓰는 법 다섯", async (fx) => {
   const roomReply = await kakao(fx, `@말해가계부 ${NAME} 7000`, { groupKey: ROOM });
   const roomRow = homeRows(fx).find((item) => Number(item.amount) === 7000);
   ok(roomRow?.category === NAME && otherRows(fx).length === otherBefore, `U-3 단톡방 ‘@말해가계부 ${NAME} 7000’ = 방에 이은 가계부에만 그 분류로 (실제 ${roomRow?.category} · 다른 가계부 ${otherRows(fx).length - otherBefore}건)`);
-  // V22.9.179(답 줄이기): 단톡방 답에는 가계부 줄이 없고 기록 줄 끝에 지출자 이름이 붙는다. 그날 셋째 기록이라 안내 줄(👉)도 없고, 봇 부르기 없는 명령도 없다.
-  ok(new RegExp(`03번 ${reEscape(NAME)} · ${reEscape(won(7000))} \\([^()\\n]+\\) · 💸 지출 저장했어요`).test(roomReply) && !roomReply.includes("가계부:") && !roomReply.includes("👉") && !/(^|[^@가-힣])(수정|삭제) \d{2}번/.test(roomReply.replace(/@말해가계부 (수정|삭제) \d{2}번/g, "")), `U-3 단톡방 답 꼴(분류·가계부 이름·봇 부르는 예문) (실제 ${oneLine(roomReply)})`);
+  // V22.9.179(답 줄이기): 단톡방 답에는 가계부 줄이 없고 기록 줄 끝에 지출자 이름이 붙는다. 안내 줄(👉 — 그날 첫 기록에만)이 있으면 그 명령마다 봇 부르기가 있고, 봇 부르기 없는 명령은 없다.
+  // 번호와 안내 줄 유무는 실행 날짜의 픽스처 기록 수에 따라 다르다 — 보지 않는다.
+  ok(new RegExp(`^\\d{2}번 ${reEscape(NAME)} · ${reEscape(won(7000))} \\([^()\\n]+\\) · 💸 지출 저장했어요$`, "m").test(roomReply) && !roomReply.includes("가계부:") && roomReply.split("\n").filter((line) => line.startsWith("👉")).every((line) => /^👉 @말해가계부 수정 \d{2}번 · @말해가계부 삭제 \d{2}번$/.test(line)) && !/(^|[^@가-힣])(수정|삭제) \d{2}번/.test(roomReply.replace(/@말해가계부 (수정|삭제) \d{2}번/g, "")), `U-3 단톡방 답 꼴(분류·가계부 이름·봇 부르는 예문) (실제 ${oneLine(roomReply)})`);
   select(fx, HOME);
   // 6) 웹 빠른 입력: 화면 스크립트가 묻는 분류 요청의 답으로 채워 보내고, 분류 칸이 빈 채로도 보낸다.
   const home = await page(fx, `/app?month=${MONTH}&household_id=${HOME}&quick=1`);

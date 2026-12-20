@@ -427,7 +427,7 @@ await scene("Codex 처음 검토 고침(단톡방)", async (fx) => {
   check(() => same(ask.text, `‘밥 5000원’을 새로 기록할까요?\n아무것도 바꾸거나 저장하지 않았어요.\n새 기록이면 같은 말을 한 번 더 보내 주세요.\n기존 기록:\n01번 커피 · 4,500원 · 카페/간식\n고치려면 ‘${BOT} 선택한 기록 보기’를 보내 주세요.`, "11 수정 창 두 길 안내"), "11 수정 창 두 길 안내의 기존 기록 줄은 제 줄(제품 P3)");
   shaped(ask, "11 수정 창 두 길 안내", { room: true });
   const hold = fx.db.transactions.find((row) => row.memo === "커피" && row.household_id === householdId);
-  for (let i = 0; i < 99; i += 1) fx.db.transactions.push({ ...hold, id: `tx-v179-many-${i}`, user_id: "user-v179-other", source_user_key: key("other"), memo: `물건${i}`, amount: 100 + i, created_at: `2026-12-16T00:${String(i % 60).padStart(2, "0")}:0${Math.floor(i / 60)}Z` });
+  for (let i = 0; i < 99; i += 1) fx.db.transactions.push({ ...hold, id: `tx-v179-many-${i}`, user_id: "user-v179-other", source_user_key: key("other"), memo: `물건${i}`, amount: 100 + i, created_at: new Date(Date.parse(hold.created_at) - (100 - i)).toISOString() }); // 앞에 저장한 기록보다 먼저(픽스처의 저장 시각은 실제 시계라 고정 날짜를 쓰면 날짜 시험의 이른 시각에 차례가 뒤집혔다)
   const big = await say(fx, "라면 3000원", { user: C, room });
   check(() => assert(/^\d{3}번 라면 · 3,000원 · 외식 \(/m.test(big.text) && big.text.includes("이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요.") && !/[수삭][정제] 1\d\d번/.test(big.text), show(big.text)), "11 99번 넘는 번호는 번호 명령 대신 웹 안내(제품 P2-5)");
   const bigSecond = await say(fx, "김밥 3500원", { user: C, room });
