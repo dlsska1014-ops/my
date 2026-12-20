@@ -360,7 +360,7 @@ await scene("Codex 처음 검토 고침(1:1)", async (fx) => {
   const plain = await say(fx, "라마라마 4000원", { user });
   check(() => assert(plain.quick.includes("외식") && plain.quick.includes("장보기"), show(plain.quick)), "10 대조: 기타지출 한 건에는 분류 단추가 있다");
   const mixed = await say(fx, "파파파파 4000원\n월세만원", { user });
-  check(() => { same(mixed.text, "02번 파파파파 · 4,000원 · 기타지출 · 💸 지출 저장했어요\n가계부: 우리집 생활비\n📊 이번 달 기타지출 8,000원 · 2건\n금액을 읽지 못해 저장하지 않은 말: ‘월세만원’", "10 읽지 못한 말이 섞인 한 건"); assert(!mixed.quick.length && mixed.added === 1, show(mixed.quick)); }, "10 읽지 못한 말이 섞인 한 건에는 단추가 없다(제품 P2-1)");
+  check(() => { same(mixed.text, "02번 파파파파 · 4,000원 · 기타지출 · 💸 지출 저장했어요\n가계부: 우리집 생활비\n📊 이번 달 기타지출 8,000원 · 2건\n금액을 읽지 못해 저장하지 않은 말: ‘월세만원’", "10 읽지 못한 말이 섞인 한 건"); assert(!mixed.quick.length && !mixed.buttons.length && mixed.bubbles.length === 1 && mixed.added === 1, show([mixed.quick, mixed.buttons, mixed.bubbles.length])); }, "10 읽지 못한 말이 섞인 한 건에는 단추가 없다(제품 P2-1)");
   shaped(mixed, "10 읽지 못한 말이 섞인 한 건");
   await say(fx, "빵 3100원", { user });
   const shortDup = await say(fx, "빵 3100원", { user });
@@ -368,7 +368,7 @@ await scene("Codex 처음 검토 고침(1:1)", async (fx) => {
   const longDup = await say(fx, "라마라마 4000원", { user });
   check(() => same(longDup.text, "⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n01번 라마라마 · 4,000원 · 기타지출\n가계부: 우리집 생활비\n서로 다른 구매라면 ‘별도 구매 추가 라마라마 4000원’라고 보내 주세요.", "10 두 글자 넘는 메모의 중복"), "10 받는 예시는 그대로 권한다");
   const separate = await say(fx, "별도 구매 추가 라마라마 4000원", { user });
-  check(() => assert(!separate.text.includes("한 건으로 보내 주세요") && separate.added === 0, show(separate.text)), "10 권한 ‘별도 구매 추가 라마라마 4000원’ 은 후보로 받는다");
+  check(() => assert(separate.text.startsWith("같은 내용의 별도 구매 후보입니다. 아직 추가하지 않았어요.\n") && separate.text.includes(" · 지출 · 4,000원\n기타지출 · 라마라마 · ") && separate.quick.join("|") === "별도 구매 확정|추가 취소" && separate.added === 0, show([separate.text, separate.quick])), "10 권한 ‘별도 구매 추가 라마라마 4000원’ 은 후보로 받는다(후보 금액·내용·확정 단추 — Codex 재검토 검사 P2)");
   await say(fx, "취소", { user });
   await say(fx, "용돈 45000원 수입\n떡볶이 6000원", { user });
   const mixedDup = await say(fx, "용돈 45000원 수입\n떡볶이 6000원", { user });
@@ -401,10 +401,27 @@ await scene("Codex 처음 검토 고침(단톡방)", async (fx) => {
   const repeat = await say(fx, "어제 택시 5600원", { user: A, room, keepGuard: true });
   check(() => { same(repeat.text, `방금 같은 내용을 처리했어요 😊\n${REPEAT_BLOCKED}\n‘${BOT} 12월 15일 기록 보기’로 저장 결과를 확인해 주세요.\n서로 다른 구매라면 ‘${BOT} 별도 구매 추가 어제 택시 5600원’처럼 원래 내용을 보내 후보를 확인해 주세요.`, "11 반복 막기 답"); assert(repeat.added === 0, "저장됨"); }, "11 반복 막기 답은 그 날짜의 목록·봇 부르기(제품 P2-7)");
   shaped(repeat, "11 반복 막기 답", { room: true });
-  const long = await say(fx, Array.from({ length: 6 }, (_, i) => `${"가".repeat(130)}${i} ${2000 + i}원`).join("\n") + "\n월세만원", { user: A, room });
-  check(() => { const lines = long.text.split("\n"); const shown = lines.filter((line) => line.startsWith("• ")).length; const omitted = Number((lines.find((line) => line.startsWith("외 ")) || "").match(/^외 (\d+)건/)?.[1] || 0);
-    assert(long.all.length <= 950 && long.added === 6 && shown + omitted === 6 && omitted >= 1, `길이 ${long.all.length} · 줄 ${shown} · 생략 ${omitted}`);
-    assert(lines.includes("금액을 읽지 못해 저장하지 않은 말: ‘월세만원’") && lines.at(-1) === `번호는 ‘${BOT} 오늘 기록 보기’에서 확인해 주세요.`, show(long.text)); }, "11 긴 여러 건도 읽지 못한 말·번호 안내가 남는다(제품 P2-2)");
+  // Codex 재검토(제품 P2-2): 날짜가 섞인 말이면 두 날짜의 목록을 알린다(첫 줄이 중복이고 둘째 줄만 새로 저장돼도 그 기록을 찾을 수 있게).
+  await say(fx, "어제 용돈 45000원 수입", { user: A, room });
+  await say(fx, "어제 용돈 45000원 수입\n오늘 커피 4000원", { user: A, room });
+  const repeatMixed = await say(fx, "어제 용돈 45000원 수입\n오늘 커피 4000원", { user: A, room, keepGuard: true });
+  check(() => assert(repeatMixed.text.split("\n")[2] === `‘${BOT} 12월 15일 기록 보기’·‘${BOT} 오늘 기록 보기’로 저장 결과를 확인해 주세요.` && repeatMixed.added === 0, show(repeatMixed.text)), "11 날짜가 섞인 반복 막기 답은 두 날짜의 목록(재검토 P2-2)");
+  shaped(repeatMixed, "11 날짜 섞인 반복 막기 답", { room: true });
+  // Codex 재검토(제품 P3-2): 60자 넘는 문장의 ‘원래 문장 앞에 …’ 안내에도 봇 부르기.
+  const longSentence = "회사근처이탈리안레스토랑에서팀원다섯명이함께먹은파스타피자샐러드세트메뉴와음료디저트까지모두포함한점심식사비용전체";
+  await say(fx, `어제 ${longSentence} 5800원`, { user: A, room });
+  const repeatLong = await say(fx, `어제 ${longSentence} 5800원`, { user: A, room, keepGuard: true });
+  check(() => assert(repeatLong.text.endsWith(`\n서로 다른 구매라면 원래 문장 앞에 ‘${BOT} 별도 구매 추가’를 붙여 보내 주세요.`) && repeatLong.added === 0, show(repeatLong.text)), "11 긴 문장 반복 막기 답의 붙일 말에도 봇 부르기(재검토 P3-2)");
+  shaped(repeatLong, "11 긴 문장 반복 막기 답", { room: true });
+  // Codex 재검토(검사 P2): 130자는 줄이기 전 꼴도 950자 안이었다(잘림은 136자부터) — 두 길이 모두 보고, 보인 줄의 글·생략 줄·웹 안내(제품 재검토 P2-1)까지 본다.
+  for (const width of [130, 136]) {
+    const long = await say(fx, Array.from({ length: 6 }, (_, i) => `${"가".repeat(width)}${i} ${2000 + i}원`).join("\n") + "\n월세만원", { user: A, room });
+    check(() => { const lines = long.text.split("\n"); const rows = lines.filter((line) => line.startsWith("• ")); const at = lines.findIndex((line) => line.startsWith("외 ")); const omitted = Number((lines[at] || "").match(/^외 (\d+)건/)?.[1] || 0);
+      assert(long.all.length <= 950 && long.added === 6 && rows.length >= 1 && rows.length + omitted === 6 && omitted >= 1, `길이 ${long.all.length} · 줄 ${rows.length} · 생략 ${omitted}`);
+      rows.forEach((line, i) => assert(line === `• ${"가".repeat(width)}${i} · ${(2000 + i).toLocaleString("en-US")}원`, `${i + 1}번째 줄 ${line.slice(-20)}`));
+      assert(lines[at] === `외 ${omitted}건은 ‘${BOT} 오늘 기록 보기’에서 볼 수 있어요.` && lines[at + 1] === "메모가 길면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.", show(lines.slice(at, at + 2)));
+      assert(lines.includes("금액을 읽지 못해 저장하지 않은 말: ‘월세만원’") && lines.at(-1) === `번호는 ‘${BOT} 오늘 기록 보기’에서 확인해 주세요.`, show(long.text)); }, `11 긴 여러 건(메모 ${width}자)도 읽지 못한 말·번호 안내가 남고 줄인 줄은 웹 안내(제품 P2-2·재검토 P2-1)`);
+  }
   await say(fx, "수정 01번", { user: A, room }); await say(fx, "가방 5만원", { user: A, room }); await say(fx, "아니오", { user: A, room }); await say(fx, "수정 01번", { user: A, room });
   const ask = await say(fx, "밥 5000원", { user: A, room });
   check(() => same(ask.text, `‘밥 5000원’을 새로 기록할까요?\n아무것도 바꾸거나 저장하지 않았어요.\n새 기록이면 같은 말을 한 번 더 보내 주세요.\n기존 기록:\n01번 커피 · 4,500원 · 카페/간식\n고치려면 ‘${BOT} 선택한 기록 보기’를 보내 주세요.`, "11 수정 창 두 길 안내"), "11 수정 창 두 길 안내의 기존 기록 줄은 제 줄(제품 P3)");
@@ -413,6 +430,8 @@ await scene("Codex 처음 검토 고침(단톡방)", async (fx) => {
   for (let i = 0; i < 99; i += 1) fx.db.transactions.push({ ...hold, id: `tx-v179-many-${i}`, user_id: "user-v179-other", source_user_key: key("other"), memo: `물건${i}`, amount: 100 + i, created_at: `2026-12-16T00:${String(i % 60).padStart(2, "0")}:0${Math.floor(i / 60)}Z` });
   const big = await say(fx, "라면 3000원", { user: C, room });
   check(() => assert(/^\d{3}번 라면 · 3,000원 · 외식 \(/m.test(big.text) && big.text.includes("이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요.") && !/[수삭][정제] 1\d\d번/.test(big.text), show(big.text)), "11 99번 넘는 번호는 번호 명령 대신 웹 안내(제품 P2-5)");
+  const bigSecond = await say(fx, "김밥 3500원", { user: C, room });
+  check(() => assert(/^\d{3}번 김밥 · 3,500원 · /m.test(bigSecond.text) && bigSecond.text.split("\n").includes("이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요."), show(bigSecond.text)), "11 99번 넘는 번호는 그날 둘째 기록이어도 웹 안내(재검토 P3-1)");
   // 목록은 최근 20건을 보이고 그 첫 번호를 안내한다 — 그날 120건이 넘으면 안내할 번호가 99를 넘어 웹 안내다.
   for (let i = 0; i < 15; i += 1) fx.db.transactions.push({ ...hold, id: `tx-v179-more-${i}`, user_id: "user-v179-other", source_user_key: key("other"), memo: `더${i}`, amount: 300 + i, created_at: `2026-12-16T02:${String(i).padStart(2, "0")}:00Z` });
   const bigList = await say(fx, "오늘기록", { user: A, room });
@@ -433,6 +452,31 @@ await scene("Codex 처음 검토 고침(해 넘는 날짜)", async (fx) => {
   const gone = await say(fx, "2026년 12월 15일 삭제 01번", { user });
   check(() => assert(gone.text.startsWith("🗑️ 2026년 12월 15일 01번 기록을 삭제했어요.\n01번 교통비 · 2,100원") && !fx.db.transactions.some((row) => row.memo === "교통비") && fx.db.transactions.some((row) => row.memo === "택시" && row.transaction_date === "2025-12-15"), show(gone.text)), "12 안내대로 보내면 그 기록이 지워진다(작년 기록은 그대로)");
 }, "2026-01-15");
+// Codex 재검토(제품 P1-1): 안내는 나중에 보낸다 — 12월 31일에 적은 올해 1월 1일 기록의 안내는 해를 붙여, 다음 날(새해) 그대로 보내도 그 기록을 지운다.
+await scene("Codex 재검토 고침(해 넘김)", async (fx) => {
+  const user = HOME_USER;
+  const early = await say(fx, "2026년 1월 1일 식사 35000원", { user });
+  check(() => assert(early.text.startsWith("2026년 1월 1일 01번 식사 · 35,000원") && early.text.endsWith("👉 2026년 1월 1일 수정 01번 · 2026년 1월 1일 삭제 01번"), show(early.text)), "13 12월 31일의 올해 1월 1일 기록은 해를 붙인다(재검토 P1-1)");
+  const recent = await say(fx, "12월 30일 빵 1000원", { user });
+  check(() => assert(recent.text.startsWith("12월 30일 01번 빵 · 1,000원") && recent.text.endsWith("👉 12월 30일 수정 01번 · 12월 30일 삭제 01번"), show(recent.text)), "13 대조: 12월 30일 기록은 새해에 보내도 같은 날이라 해를 뺀다");
+  await withClock("2027-01-01", async () => {
+    const next = await say(fx, "2027년 1월 1일 커피 6900원", { user });
+    check(() => assert(next.text.startsWith("01번 커피 · 6,900원"), show(next.text)), "13 새해 1월 1일 기록(오늘)");
+    const gone = await say(fx, "2026년 1월 1일 삭제 01번", { user });
+    check(() => assert(gone.text.startsWith("🗑️ 2026년 1월 1일 01번 기록을 삭제했어요.") && !fx.db.transactions.some((row) => row.memo === "식사") && fx.db.transactions.some((row) => row.memo === "커피" && row.transaction_date === "2027-01-01"), show(gone.text)), "13 다음 날 안내대로 보내면 그 기록이 지워진다(새해 기록은 그대로)");
+    const lastDay = await say(fx, "12월 30일 기록 보기", { user });
+    check(() => assert(lastDay.text.startsWith("🧾 2026년 12월 30일 기록\n") && lastDay.text.includes("빵 · 1,000원"), show(lastDay.text)), "13 해를 뺀 ‘12월 30일’ 은 새해에도 그 날(목록 제목은 해를 붙임)");
+  });
+}, "2026-12-31");
+// Codex 재검토(검사 P2): 월요일 그날 첫 기록 — 읽지 못한 말이 섞이면 ‘지난주 요약’ 단추·한 장도 붙지 않는다(대조: 섞이지 않은 같은 말에는 붙는다).
+await scene("Codex 재검토 고침(월요일 첫 기록)", async (fx) => {
+  const mixed = await say(fx, "파파파파 4000원\n월세만원", { user: HOME_USER });
+  check(() => assert(!mixed.quick.length && !mixed.buttons.length && mixed.bubbles.length === 1 && mixed.text.includes("금액을 읽지 못해 저장하지 않은 말: ‘월세만원’"), show([mixed.quick, mixed.bubbles.length])), "14 월요일 첫 기록에 읽지 못한 말이 섞이면 단추·한 장 없음");
+}, "2026-12-14");
+await scene("Codex 재검토 고침(월요일 첫 기록 대조)", async (fx) => {
+  const plain = await say(fx, "파파파파 4000원", { user: HOME_USER });
+  check(() => assert(plain.quick.includes("지난주 요약"), show(plain.quick)), "14 대조: 섞이지 않은 월요일 첫 기록에는 ‘지난주 요약’ 단추");
+}, "2026-12-14");
 
 // ── 8. 원본: 기록 줄 함수 하나·되풀이 줄 판정·옛 꼴이 남은 곳 ───────────────────────────────────
 {

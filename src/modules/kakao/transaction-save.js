@@ -204,10 +204,12 @@ const KAKAO_DAILY_LIST_ROWS_V229159 = 20;
 const KAKAO_BULK_REPLY_MAX_CHARS_V229179 = 900;
 const KAKAO_WEB_ONLY_NUMBER_LINE_V229179 = "이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요.";
 const KAKAO_BULK_OMITTED_WEB_V229159 = "그날 기록이 20건을 넘으면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.";
-function kakaoBulkOmittedLineV229159(omitted = [], mention = "") {
+const KAKAO_BULK_OMITTED_LONG_V229179 = "메모가 길면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.";
+// V22.9.179 Codex 재검토(제품 P2-1): 메모가 길어 답의 줄 수를 줄였으면(trimmed) 그날 목록도 글자 수 한도 때문에 20건보다 적게 보일 수 있다 — 웹 가계부 기록을 함께 안내한다.
+function kakaoBulkOmittedLineV229159(omitted = [], mention = "", { trimmed = false } = {}) {
   const line = kakaoBulkOmittedPlaceV229159(omitted, mention);
   const mayHide = omitted.some((row) => row?.__duplicate_skipped) || omitted.length > KAKAO_DAILY_LIST_ROWS_V229159;
-  return mayHide ? `${line}\n${KAKAO_BULK_OMITTED_WEB_V229159}` : line;
+  return mayHide ? `${line}\n${KAKAO_BULK_OMITTED_WEB_V229159}` : trimmed ? `${line}\n${KAKAO_BULK_OMITTED_LONG_V229179}` : line;
 }
 // V22.9.179 Codex 처음 검토(제품 P2-6): 목록 명령은 아래 번호 안내와 같은 이름(오늘 기록 보기·12월 15일 기록 보기 — 같은 도우미 꼴, 해는 kakaoEditDayPrefixV4 규칙)이고, 단톡방이면
 // 봇 부르기를 직접 적는다(예전 ‘‘오늘기록’에서 …’·‘‘12월 15일 기록’처럼 보내면 …’ 에는 봇 부르기가 없었고 날짜가 섞이면 끝 한 줄도 붙지 않았다).
@@ -455,12 +457,13 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     // 이제 안내가 줄 뒤에 있으므로, 안내를 먼저 두고 남는 길이(단톡방 봇 부르기 몫을 둔 900자)에 들도록 보일 줄 수를 줄인다 — 빠진 줄은 생략 줄이 센다.
     const head = `${firstNotice}${resultLine}${householdRow}`, tail = `${duplicateNotice}${unreadNotice}${bulkGuide}${finalizeNotice}${pinTip}${flowStopNotice}`;
     const rowLines = savedRows.map((row) => `${kakaoSavedBulkRowLineV229148(row)}${newCount && row.__duplicate_skipped ? " — 중복 저장 안 함" : ""}`);
-    const omittedLength = (shown) => (savedRows.length > shown ? 1 + kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention).length : 0);
-    let shown = Math.min(6, rowLines.length);
+    const fullShown = Math.min(6, rowLines.length);
+    const omittedLength = (shown) => (savedRows.length > shown ? 1 + kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention, { trimmed: shown < fullShown }).length : 0);
+    let shown = fullShown;
     while (shown > 1 && head.length + 1 + rowLines.slice(0, shown).join("\n").length + omittedLength(shown) + tail.length > KAKAO_BULK_REPLY_MAX_CHARS_V229179) shown -= 1;
     // V22.9.159(제보 점검 2026-12-05 — K2c): 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
     const lines = rowLines.slice(0, shown);
-    if (savedRows.length > shown) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention));
+    if (savedRows.length > shown) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention, { trimmed: shown < fullShown }));
     return kakaoSavedReplyV229148(env, `${head}\n${lines.join("\n")}${tail}`);
   }
 
@@ -530,7 +533,8 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   if (newCount === 1) {
     const summary = [`${firstNotice}${numberedLine} · ${icon} ${typeText} 저장했어요${householdRow}`];
     if (feedbackLine) summary.push(feedbackLine);
-    const guide = onSaved || !seq || ownSeq === 1 || dayPrefix ? editGuide : "";
+    // V22.9.179 Codex 재검토(제품 P3-1): 99번을 넘는 번호는 둘째 기록이어도 웹 안내를 붙인다(번호 명령으로는 고칠 수 없다).
+    const guide = onSaved || !seq || seq > 99 || ownSeq === 1 || dayPrefix ? editGuide : "";
     // V22.9.162 ③: 기타지출로 저장한 한 건이면 분류 단추를 그날 첫 기록의 요약 단추보다 앞에 둔다(위 kakaoSaveCategoryRepliesV229162).
     let categoryReplies = [];
     // V22.9.179 Codex 처음 검토(제품 P2-1): 금액을 읽지 못한 말이 섞인 한 건은 앞 판의 긴 꼴처럼 분류 단추·요약 단추·혼자 쓰는 방 한 줄·월요일 한 장을 붙이지 않는다

@@ -400,7 +400,7 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
     // V22.9.179(답 줄이기): 1:1 저장 답에는 지출자 줄도 이름 괄호도 없다.
     ok(named.text.includes("저장했어요") && !named.text.includes("지출자:") && !named.text.includes("(Bin)"), "N-4 1:1 저장 답장에는 지출자 줄·이름이 없다(별명이 있어도 — V22.9.179)");
     eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 별명이 있는 사람의 한 건 저장은 구성원 명단을 읽지 않는다(응답 경로의 요청 수가 그대로)");
-    // 별명도 저장된 이름도 없어 기본 이름(‘카카오사용자’)인 사람은 같은 이름의 구성원과 겹칠 수 있다 — 번호를 매기려고 명단을 한 번 읽는다.
+    // 별명도 저장된 이름도 없어 기본 이름(‘카카오사용자’)인 사람 — 앞 판은 같은 이름 구성원과 가르려고 명단을 한 번 읽었다. V22.9.179 부터 1:1 답에는 이름이 없어 읽지 않는다.
     fx.db.users.push({ id: "u-n4-default", kakao_user_key: "kakao_login:3001", nickname: "카카오사용자", created_at: T0 });
     fx.db.household_members.push({ household_id: HH, user_id: "u-n4-default", role: "member", created_at: "2026-07-03T00:00:00.000Z" });
     fx.db.users.push({ id: "u-n4-default2", kakao_user_key: "kakao_login:3002", nickname: "카카오사용자", created_at: T0 });
@@ -519,14 +519,14 @@ await scenario("N-5 단톡방 기록의 저장 답장", async (fx) => {
   const again = await savedOne("빵 2000", "bot-n5-z", "빵", 2000);
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다 — 방 가계부에 저장됐는지로 본다.
   ok(homeLine(again) === "" && newest(fx).household_id === HH, "N-5 이미 참여한 사람의 방 기록 답장도 같다");
-  // 같은 날 같은 역할로 참여한 같은 이름의 다른 가계부가 있으면 시각까지 붙여 구별한다.
+  // 같은 날 같은 역할로 참여한 같은 이름의 다른 가계부 — 앞 판은 만든 시각까지 붙여 갈랐다. V22.9.179 부터 단톡방 답에는 가계부 줄이 없어 그 정보도 새지 않는다.
   fx.db.users.push({ id: "u-n5-v", kakao_user_key: "bot-n5-v", nickname: "브이", created_at: T0 });
   fx.db.households.push({ id: "house-v", name: "우리집 생활비", invite_code: "VBOOK001", created_at: "2026-07-01T00:20:00.000Z" });
   fx.db.household_members.push({ household_id: "house-v", user_id: "u-n5-v", role: "member", created_at: "2026-07-01T00:20:00.000Z" });
   const sameDay = await savedOne("우유 2500", "bot-n5-v", "우유", 2500);
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다(같은 이름의 다른 가계부가 있어도) — 방 가계부에 저장됐고 다른 가계부 정보가 새지 않는지 본다.
   ok(homeLine(sameDay) === "" && newest(fx).household_id === HH && !sameDay.includes("VBOOK001") && !sameDay.includes("09:40"), `N-5 역할·만든 날이 같은 다른 ‘우리집 생활비’가 내 목록에 있어도 단톡방 답에는 가계부 줄·만든 시각이 없다(V22.9.179) (${sameDay.slice(0, 200)})`);
-  // 같은 이름이 없으면 이름만(예전과 같다)
+  // 같은 이름이 없는 사람 — 앞 판은 이름만 적었다. V22.9.179 부터 단톡방 답에는 가계부 줄이 없다.
   const alone = await savedOne("점심 9000", "bot-n5-w", "점심", 9000);
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다.
   ok(homeLine(alone) === "" && newest(fx).household_id === HH, "N-5 같은 이름의 가계부가 없는 사람의 단톡방 답에도 가계부 줄이 없다(V22.9.179)");

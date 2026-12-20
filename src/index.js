@@ -66568,11 +66568,17 @@ function kakaoEditRecordLineV4(row = {}) {
 // V22.9.179: 날짜를 ‘12월 16일’(올해)·‘2025년 12월 16일’(다른 해)로 적는다. 오늘이어도 적는다(오늘이면 빈 글인 kakaoEditDayPrefixV4 와 다르다). 날짜 꼴이 아니면 "".
 // V22.9.179 Codex 처음 검토(제품 P1-2): 해는 올해이고 해를 뺀 글(‘12월 15일’)을 수정·삭제·목록 명령의 해석기로 다시 읽어 같은 날일 때만 뺀다 — 해 없는 날짜는
 // 오늘보다 183일 넘게 뒤면 작년으로 읽히므로(client/shared-input-parsers.js quickInputDate), 1월에 적은 올해 12월 기록은 ‘2026년 12월 15일’ 로 적는다.
+// V22.9.179 Codex 재검토(제품 P1-1): 안내는 나중에 보낸다 — 오늘만이 아니라 오늘부터 30일 뒤(KAKAO_DAY_LABEL_SHELF_DAYS_V229179)에 보내도 같은 날로 읽힐 때만 해를 뺀다.
+// 12월 31일에 적은 올해 1월 1일 기록의 안내 ‘1월 1일 삭제 01번’ 을 다음 날 보내면 새해 1월 1일의 01번을 지웠다. 해석은 오늘에서 멀어질수록 한쪽으로만 바뀌므로
+// (해가 바뀌면 그해 날짜로, 183일 안으로 들어오면 그해로) 두 끝이 같으면 그 사이 날도 같다. 30일 뒤에 보내는 안내는 드물다(그 뒤로는 해를 붙인 목록 제목이 같은 날을 가리킨다).
+const KAKAO_DAY_LABEL_SHELF_DAYS_V229179 = 30;
 function kakaoDayLabelV229179(date = "") {
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
   if (!m) return "";
   const short = `${Number(m[2])}월 ${Number(m[3])}일`;
-  return m[1] === formatDate(nowKstDate()).slice(0, 4) && resolveKakaoEditDateV4(short) === date ? short : `${m[1]}년 ${short}`;
+  const now = nowKstDate(), today = formatDate(now);
+  const readsAs = (day) => quickInputDate(foldInputWidth(short), day) === date;
+  return m[1] === today.slice(0, 4) && readsAs(today) && readsAs(formatDate(addDays(now, KAKAO_DAY_LABEL_SHELF_DAYS_V229179))) ? short : `${m[1]}년 ${short}`;
 }
 
 // T12: 지울 때 읽은 칸으로 행을 다시 만든다. 예전 버퍼에 source 가 없으면 카카오 기록으로 본다.
@@ -70003,18 +70009,21 @@ function kakaoRepeatGuardCandidateV229164(text = "") {
 function kakaoRepeatGuardText(origin = "", utterance = "", { inRoom = false } = {}) {
   const stripped = stripLeadingCommand(utterance);
   const rows = parseMultipleTransactions(stripped, {});
-  // V22.9.179 Codex 처음 검토(제품 P2-7): 결과를 볼 목록은 그 말이 저장되는 날(해석기의 날짜 — 여러 건이면 첫 줄)의 목록이고, 단톡방이면 봇 부르기를 직접 적는다.
+  // V22.9.179 Codex 처음 검토(제품 P2-7): 결과를 볼 목록은 그 말이 저장되는 날(해석기의 날짜 — 여러 날짜면 두 날짜까지, 아래 재검토 P2-2)의 목록이고, 단톡방이면 봇 부르기를 직접 적는다.
   // 예전에는 늘 ‘‘오늘기록’로 …’ 라 ‘어제 택시 5600원’ 을 다시 보내면 어제 기록이 없는 오늘 목록을 권했고, 단톡방에서는 봇 부르기도 없었다.
   const mention = inRoom ? `${KAKAO_GROUP_MENTION_V229134} ` : "";
-  const listDay = String(rows[0]?.transaction_date || rows[0]?.date || "");
-  const listCommand = `${mention}${kakaoEditDayPrefixV4(listDay) || "오늘 "}기록 보기`;
+  // V22.9.179 Codex 재검토(제품 P2-2): 여러 날짜가 섞인 말이면 그 날짜들의 목록을 두 날짜까지 알린다(저장 답의 번호 안내와 같다) — 첫 줄이 중복이고 둘째 줄만 새로
+  // 저장됐으면 첫 줄의 날짜만 알려 새 기록이 없는 목록을 권했다. 해석기 읽기만 한다(DB 를 부르지 않는다).
+  const listDays = [...new Set((rows.length ? rows : [{}]).map((row) => String(row?.transaction_date || "")))].slice(0, 2);
+  const listCommand = listDays.map((day) => `${mention}${kakaoEditDayPrefixV4(day) || "오늘 "}기록 보기`).join("’·‘");
   const texts = rows.length > 1 ? rows.map((row) => normalizeText(String(row?.raw_text || ""))) : [normalizeText(stripped)];
   const fits = texts.filter((text) => text && extractAmount(text)?.amount && kakaoRepeatGuardCandidateV229164(text));
   const example = fits.find((text) => text.length <= 60) || "";
   // V22.9.126 FC-19: 60자를 넘는 문장은 잘린 예시를 보내면 원래 기록을 찾지 못한다. 예시 없이 원래 문장 앞에 붙이라고만 한다(한 건 말일 때만 — 여러 건 말 앞에 붙이면 후보가 되지 않는다).
   const long = !example && rows.length <= 1 && fits.length === 1;
   const income = long ? detectType(fits[0]) === "income" : example && detectType(example) === "income";
-  const separate = long ? (income ? "따로 들어온 돈이라면 원래 문장 앞에 ‘별도 기록 추가’를 붙여 보내 주세요." : "서로 다른 구매라면 원래 문장 앞에 ‘별도 구매 추가’를 붙여 보내 주세요.")
+  // V22.9.179 Codex 재검토(제품 P3-2): 원래 문장 앞에 붙이라는 안내에도 단톡방이면 봇 부르기를 적는다(중복 답 transaction-save.js 와 같다).
+  const separate = long ? (income ? `따로 들어온 돈이라면 원래 문장 앞에 ‘${mention}별도 기록 추가’를 붙여 보내 주세요.` : `서로 다른 구매라면 원래 문장 앞에 ‘${mention}별도 구매 추가’를 붙여 보내 주세요.`)
     : !example ? ""
     : income ? `따로 들어온 돈이라면 ‘${mention}별도 기록 추가 ${example}’라고 보내 후보를 확인해 주세요.`
     : `서로 다른 구매라면 ‘${mention}별도 구매 추가 ${example}’처럼 원래 내용을 보내 후보를 확인해 주세요.`;
@@ -77835,10 +77844,12 @@ const KAKAO_DAILY_LIST_ROWS_V229159 = 20;
 const KAKAO_BULK_REPLY_MAX_CHARS_V229179 = 900;
 const KAKAO_WEB_ONLY_NUMBER_LINE_V229179 = "이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요.";
 const KAKAO_BULK_OMITTED_WEB_V229159 = "그날 기록이 20건을 넘으면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.";
-function kakaoBulkOmittedLineV229159(omitted = [], mention = "") {
+const KAKAO_BULK_OMITTED_LONG_V229179 = "메모가 길면 목록에 다 보이지 않으니 웹 가계부 기록에서 확인해 주세요.";
+// V22.9.179 Codex 재검토(제품 P2-1): 메모가 길어 답의 줄 수를 줄였으면(trimmed) 그날 목록도 글자 수 한도 때문에 20건보다 적게 보일 수 있다 — 웹 가계부 기록을 함께 안내한다.
+function kakaoBulkOmittedLineV229159(omitted = [], mention = "", { trimmed = false } = {}) {
   const line = kakaoBulkOmittedPlaceV229159(omitted, mention);
   const mayHide = omitted.some((row) => row?.__duplicate_skipped) || omitted.length > KAKAO_DAILY_LIST_ROWS_V229159;
-  return mayHide ? `${line}\n${KAKAO_BULK_OMITTED_WEB_V229159}` : line;
+  return mayHide ? `${line}\n${KAKAO_BULK_OMITTED_WEB_V229159}` : trimmed ? `${line}\n${KAKAO_BULK_OMITTED_LONG_V229179}` : line;
 }
 // V22.9.179 Codex 처음 검토(제품 P2-6): 목록 명령은 아래 번호 안내와 같은 이름(오늘 기록 보기·12월 15일 기록 보기 — 같은 도우미 꼴, 해는 kakaoEditDayPrefixV4 규칙)이고, 단톡방이면
 // 봇 부르기를 직접 적는다(예전 ‘‘오늘기록’에서 …’·‘‘12월 15일 기록’처럼 보내면 …’ 에는 봇 부르기가 없었고 날짜가 섞이면 끝 한 줄도 붙지 않았다).
@@ -78086,12 +78097,13 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     // 이제 안내가 줄 뒤에 있으므로, 안내를 먼저 두고 남는 길이(단톡방 봇 부르기 몫을 둔 900자)에 들도록 보일 줄 수를 줄인다 — 빠진 줄은 생략 줄이 센다.
     const head = `${firstNotice}${resultLine}${householdRow}`, tail = `${duplicateNotice}${unreadNotice}${bulkGuide}${finalizeNotice}${pinTip}${flowStopNotice}`;
     const rowLines = savedRows.map((row) => `${kakaoSavedBulkRowLineV229148(row)}${newCount && row.__duplicate_skipped ? " — 중복 저장 안 함" : ""}`);
-    const omittedLength = (shown) => (savedRows.length > shown ? 1 + kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention).length : 0);
-    let shown = Math.min(6, rowLines.length);
+    const fullShown = Math.min(6, rowLines.length);
+    const omittedLength = (shown) => (savedRows.length > shown ? 1 + kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention, { trimmed: shown < fullShown }).length : 0);
+    let shown = fullShown;
     while (shown > 1 && head.length + 1 + rowLines.slice(0, shown).join("\n").length + omittedLength(shown) + tail.length > KAKAO_BULK_REPLY_MAX_CHARS_V229179) shown -= 1;
     // V22.9.159(제보 점검 2026-12-05 — K2c): 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
     const lines = rowLines.slice(0, shown);
-    if (savedRows.length > shown) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention));
+    if (savedRows.length > shown) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention, { trimmed: shown < fullShown }));
     return kakaoSavedReplyV229148(env, `${head}\n${lines.join("\n")}${tail}`);
   }
 
@@ -78161,7 +78173,8 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   if (newCount === 1) {
     const summary = [`${firstNotice}${numberedLine} · ${icon} ${typeText} 저장했어요${householdRow}`];
     if (feedbackLine) summary.push(feedbackLine);
-    const guide = onSaved || !seq || ownSeq === 1 || dayPrefix ? editGuide : "";
+    // V22.9.179 Codex 재검토(제품 P3-1): 99번을 넘는 번호는 둘째 기록이어도 웹 안내를 붙인다(번호 명령으로는 고칠 수 없다).
+    const guide = onSaved || !seq || seq > 99 || ownSeq === 1 || dayPrefix ? editGuide : "";
     // V22.9.162 ③: 기타지출로 저장한 한 건이면 분류 단추를 그날 첫 기록의 요약 단추보다 앞에 둔다(위 kakaoSaveCategoryRepliesV229162).
     let categoryReplies = [];
     // V22.9.179 Codex 처음 검토(제품 P2-1): 금액을 읽지 못한 말이 섞인 한 건은 앞 판의 긴 꼴처럼 분류 단추·요약 단추·혼자 쓰는 방 한 줄·월요일 한 장을 붙이지 않는다

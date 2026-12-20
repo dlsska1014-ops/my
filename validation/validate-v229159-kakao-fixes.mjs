@@ -811,7 +811,8 @@ await scene(async (fx) => {
   const yesterday = await say(fx, withPlus(2).map((line) => `어제 ${line}`).join("\n"));
   check(() => eq(added(fx, before).length, 8, "#10 어제 여덟 건 저장"), "#10 yesterday");
   check(() => ok(yesterday.text.includes("\n외 2건은 ‘12월 3일 기록 보기’에서 볼 수 있어요.\n") && !yesterday.text.includes(TEXT.omittedWeb), `#10 어제 기록 → ‘12월 3일 기록’ (${yesterday.text.slice(-100)})`), "#10 yesterday");
-  const dayList = await say(fx, "12월 3일 기록");
+  // V22.9.179 Codex 재검토(검사 P3): 안내에서 꺼낸 명령을 그대로 보낸다(예전 검사는 안내를 본 뒤 다른 꼴 ‘12월 3일 기록’ 을 보냈다).
+  const dayList = await say(fx, yesterday.text.match(/외 2건은 ‘([^’]+)’에서 볼 수 있어요/)?.[1] || "(안내 없음)");
   // V22.9.179(답 줄이기): 목록 제목 ‘12월 3일’ 꼴·기록 줄 ‘메모 · 금액원’
   check(() => ok(dayList.text.startsWith("🧾 12월 3일 기록") && dayList.text.includes("커피 · 6,102원") && dayList.text.includes("베라 · 28,802원"), "#10 안내한 ‘12월 3일 기록’ 에 빠진 두 건이 있다"), "#10 yesterday");
   const todayList = await say(fx, "오늘기록");
@@ -827,7 +828,7 @@ await scene(async (fx) => {
   const lastYear = await say(fx, withPlus(4).map((line) => `2025-12-03 ${line}`).join("\n"));
   check(() => eq(added(fx, before).length, 8, "#10 다른 해 여덟 건 저장"), "#10 year");
   check(() => ok(lastYear.text.includes("\n외 2건은 ‘2025년 12월 3일 기록 보기’에서 볼 수 있어요.\n"), `#10 다른 해 → 연도를 붙인 날 (${lastYear.text.slice(-100)})`), "#10 year");
-  const yearList = await say(fx, "2025년 12월 3일 기록");
+  const yearList = await say(fx, lastYear.text.match(/외 2건은 ‘([^’]+)’에서 볼 수 있어요/)?.[1] || "(안내 없음)");
   // V22.9.179(답 줄이기): 다른 해 목록 제목 ‘2025년 12월 3일’·기록 줄 ‘메모 · 금액원’
   check(() => ok(yearList.text.startsWith("🧾 2025년 12월 3일 기록") && yearList.text.includes("커피 · 6,104원"), "#10 안내한 ‘2025년 12월 3일 기록’ 에 빠진 건이 있다"), "#10 year");
   const dupLines = withPlus(5);
@@ -858,7 +859,7 @@ await scene(async (fx) => {
   // V22.9.179(답 줄이기): 여러 건 머리 줄 새 꼴(중복은 끝에, 합계는 새로 저장한 여섯 건만)
   check(() => ok(reply.text.startsWith("✅ 새로 저장 6건 · 합계 12,150원 · 중복 저장 안 함 2건") && reply.text.includes(`\n외 2건은 ‘12월 3일 기록 보기’에서 볼 수 있어요.\n${TEXT.omittedWeb}\n`), `외 N건 20건 넘는 날 → 그날 목록과 웹 가계부를 함께 안내 (${reply.text.slice(-160)})`), "omitted web");
   check(() => eq(fx.db.transactions.filter((r) => r.household_id === "house-home" && String(r.transaction_date) === "2026-12-03").length, 28, "외 N건 그날 기록 28건(준비)"), "omitted web");
-  const dayList = await say(fx, "12월 3일 기록");
+  const dayList = await say(fx, reply.text.match(/외 2건은 ‘([^’]+)’에서 볼 수 있어요/)?.[1] || "(안내 없음)");
   // V22.9.179(답 줄이기): 목록 제목 ‘12월 3일’ 꼴
   check(() => ok(dayList.text.startsWith("🧾 12월 3일 기록") && /최근 \d+건을 번호순으로 보여요/.test(dayList.text) && !dayList.text.includes("김밥") && !dayList.text.includes("라면"), `외 N건 중복 두 건은 그날 목록(최근 20건)에 없다 — 웹 안내가 필요한 까닭 (${dayList.text.slice(0, 80)})`), "omitted web");
   // 한 번에 저장하는 상한을 운영 변수로 26건 넘게 올리면(기본 25) 새로 저장한 빠진 줄도 그 뒤에 저장된 기록이 20건을 넘을 수 있다 — 빠진 줄이 20건을 넘으면

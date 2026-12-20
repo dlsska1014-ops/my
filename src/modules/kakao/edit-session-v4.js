@@ -22,7 +22,7 @@ import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { stableShortHash } from "./identity-chat-first.js";
 import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
-import { detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
+import { addDays, detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
   deleteTransactionIfUnchanged, deleteTransactionWithAudit, numberWithCommas,
 } from "../domain/transactions-core.js";
@@ -267,11 +267,17 @@ function kakaoEditRecordLineV4(row = {}) {
 // V22.9.179: 날짜를 ‘12월 16일’(올해)·‘2025년 12월 16일’(다른 해)로 적는다. 오늘이어도 적는다(오늘이면 빈 글인 kakaoEditDayPrefixV4 와 다르다). 날짜 꼴이 아니면 "".
 // V22.9.179 Codex 처음 검토(제품 P1-2): 해는 올해이고 해를 뺀 글(‘12월 15일’)을 수정·삭제·목록 명령의 해석기로 다시 읽어 같은 날일 때만 뺀다 — 해 없는 날짜는
 // 오늘보다 183일 넘게 뒤면 작년으로 읽히므로(client/shared-input-parsers.js quickInputDate), 1월에 적은 올해 12월 기록은 ‘2026년 12월 15일’ 로 적는다.
+// V22.9.179 Codex 재검토(제품 P1-1): 안내는 나중에 보낸다 — 오늘만이 아니라 오늘부터 30일 뒤(KAKAO_DAY_LABEL_SHELF_DAYS_V229179)에 보내도 같은 날로 읽힐 때만 해를 뺀다.
+// 12월 31일에 적은 올해 1월 1일 기록의 안내 ‘1월 1일 삭제 01번’ 을 다음 날 보내면 새해 1월 1일의 01번을 지웠다. 해석은 오늘에서 멀어질수록 한쪽으로만 바뀌므로
+// (해가 바뀌면 그해 날짜로, 183일 안으로 들어오면 그해로) 두 끝이 같으면 그 사이 날도 같다. 30일 뒤에 보내는 안내는 드물다(그 뒤로는 해를 붙인 목록 제목이 같은 날을 가리킨다).
+const KAKAO_DAY_LABEL_SHELF_DAYS_V229179 = 30;
 function kakaoDayLabelV229179(date = "") {
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
   if (!m) return "";
   const short = `${Number(m[2])}월 ${Number(m[3])}일`;
-  return m[1] === formatDate(nowKstDate()).slice(0, 4) && resolveKakaoEditDateV4(short) === date ? short : `${m[1]}년 ${short}`;
+  const now = nowKstDate(), today = formatDate(now);
+  const readsAs = (day) => quickInputDate(foldInputWidth(short), day) === date;
+  return m[1] === today.slice(0, 4) && readsAs(today) && readsAs(formatDate(addDays(now, KAKAO_DAY_LABEL_SHELF_DAYS_V229179))) ? short : `${m[1]}년 ${short}`;
 }
 
 // T12: 지울 때 읽은 칸으로 행을 다시 만든다. 예전 버퍼에 source 가 없으면 카카오 기록으로 본다.
