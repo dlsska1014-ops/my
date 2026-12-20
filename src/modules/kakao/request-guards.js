@@ -12,16 +12,17 @@ import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import { kakaoSkillSafeFallbackText } from "./reply-texts.js";
 import { isCommandMenuCommand, isHouseholdSwitchCommand } from "./intent-nlu.js";
 import {
-  KAKAO_QR_MESSAGE_MAX_V229127, kakaoText, kakaoTypeChoiceAskTextV229127,
+  KAKAO_GROUP_MENTION_V229134, KAKAO_QR_MESSAGE_MAX_V229127, kakaoText,
+  kakaoTypeChoiceAskTextV229127,
 } from "./response-builders.js";
 import {
   KAKAO_DELETE_WORD_V4, KAKAO_EDIT_AMOUNT_V4, KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
 import {
   KAKAO_AMOUNT_CHANGE_TAIL_V4, KAKAO_LATEST_AMOUNT_EDIT_V4, KAKAO_SEQ_AMOUNT_EDIT_V4,
-  hasKakaoEditSessionHint, isKakaoTransactionSpenderChangeCommand, kakaoEditInputTextV4,
-  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoRestoreCommandV4,
-  stripKakaoEditDatePrefixV4,
+  hasKakaoEditSessionHint, isKakaoTransactionSpenderChangeCommand, kakaoEditDayPrefixV4,
+  kakaoEditInputTextV4, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  parseKakaoRestoreCommandV4, stripKakaoEditDatePrefixV4,
 } from "./edit-session-v4.js";
 import { isKakaoAmountAnswer } from "./edit-state-machine.js";
 import {
@@ -277,9 +278,14 @@ function kakaoRepeatGuardCandidateV229164(text = "") {
   const parsed = parseMultipleTransactions(text, {});
   return parsed.length === 1 && !parsed.blocked && isStrongKakaoTransactionInput(text, parsed);
 }
-function kakaoRepeatGuardText(origin = "", utterance = "") {
+function kakaoRepeatGuardText(origin = "", utterance = "", { inRoom = false } = {}) {
   const stripped = stripLeadingCommand(utterance);
   const rows = parseMultipleTransactions(stripped, {});
+  // V22.9.179 Codex 처음 검토(제품 P2-7): 결과를 볼 목록은 그 말이 저장되는 날(해석기의 날짜 — 여러 건이면 첫 줄)의 목록이고, 단톡방이면 봇 부르기를 직접 적는다.
+  // 예전에는 늘 ‘‘오늘기록’로 …’ 라 ‘어제 택시 5600원’ 을 다시 보내면 어제 기록이 없는 오늘 목록을 권했고, 단톡방에서는 봇 부르기도 없었다.
+  const mention = inRoom ? `${KAKAO_GROUP_MENTION_V229134} ` : "";
+  const listDay = String(rows[0]?.transaction_date || rows[0]?.date || "");
+  const listCommand = `${mention}${kakaoEditDayPrefixV4(listDay) || "오늘 "}기록 보기`;
   const texts = rows.length > 1 ? rows.map((row) => normalizeText(String(row?.raw_text || ""))) : [normalizeText(stripped)];
   const fits = texts.filter((text) => text && extractAmount(text)?.amount && kakaoRepeatGuardCandidateV229164(text));
   const example = fits.find((text) => text.length <= 60) || "";
@@ -288,13 +294,13 @@ function kakaoRepeatGuardText(origin = "", utterance = "") {
   const income = long ? detectType(fits[0]) === "income" : example && detectType(example) === "income";
   const separate = long ? (income ? "따로 들어온 돈이라면 원래 문장 앞에 ‘별도 기록 추가’를 붙여 보내 주세요." : "서로 다른 구매라면 원래 문장 앞에 ‘별도 구매 추가’를 붙여 보내 주세요.")
     : !example ? ""
-    : income ? `따로 들어온 돈이라면 ‘별도 기록 추가 ${example}’라고 보내 후보를 확인해 주세요.`
-    : `서로 다른 구매라면 ‘별도 구매 추가 ${example}’처럼 원래 내용을 보내 후보를 확인해 주세요.`;
+    : income ? `따로 들어온 돈이라면 ‘${mention}별도 기록 추가 ${example}’라고 보내 후보를 확인해 주세요.`
+    : `서로 다른 구매라면 ‘${mention}별도 구매 추가 ${example}’처럼 원래 내용을 보내 후보를 확인해 주세요.`;
   return [
     "방금 같은 내용을 처리했어요 😊",
     // V22.9.179(답 줄이기 설계서 4-2): 해요체로(예전 ‘멈췄습니다’).
     "중복 저장을 막기 위해 같은 요청은 잠시 멈췄어요.",
-    "‘오늘기록’로 저장 결과를 확인해 주세요.",
+    `‘${listCommand}’로 저장 결과를 확인해 주세요.`,
     ...(separate ? [separate] : []),
   ].join("\n");
 }
@@ -3935,8 +3941,8 @@ export {
   kakaoDeferredReply, kakaoDotQuantityAskTextV229167, kakaoForeignAmountWordV229164,
   kakaoGuardFutureBareDayV229120, kakaoNoRecordGuardV229168, kakaoQaRequestAllowed,
   kakaoRecordCheckReply, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
-  kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
-  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, optionalWithin, stripKakaoBotMention,
-  stripLeadingCommand,
+  kakaoRepeatGuardCandidateV229164, kakaoRepeatGuardText, kakaoTooLongV229168,
+  looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse,
+  optionalWithin, stripKakaoBotMention, stripLeadingCommand,
 };
 // @build:exports-end

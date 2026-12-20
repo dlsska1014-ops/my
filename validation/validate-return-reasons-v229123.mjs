@@ -106,7 +106,7 @@ await at("2026-11-10", () => fixture(async (fx) => {
   t.eq(lineOf(first.text), "📊 이번 달 외식 42,100원 · 2건", "예산 없는 가계부: 웹에서 넣은 이번 달 같은 분류 기록까지 더한 쓴 돈과 건수(지난달 기록·수입·다른 분류는 빼고)");
   const lines = first.text.split("\n");
   // V22.9.179(답 줄이기): 1:1 저장 답에는 ‘지출자:’ 줄이 없다 — 한 줄은 기록 줄(+ 가계부가 둘 이상이면 ‘가계부:’ 줄) 바로 아래, 안내 줄 바로 위에 있다
-  t.ok(!lines.some((l) => l.startsWith("지출자:")) && lines.indexOf(lineOf(first.text)) === lines.findIndex((l) => l.startsWith("가계부:")) + 1 && lines.indexOf(lineOf(first.text)) + 1 === lines.findIndex((l) => l.startsWith("👉 ")), "한 줄은 ‘지출자:’ 바로 아래에 있다");
+  t.ok(!lines.some((l) => l.startsWith("지출자:")) && lines.indexOf(lineOf(first.text)) === lines.findIndex((l) => l.startsWith("가계부:")) + 1 && lines.indexOf(lineOf(first.text)) + 1 === lines.findIndex((l) => l.startsWith("👉 ")), "한 줄은 ‘가계부:’ 줄 바로 아래·안내 줄 바로 위에 있다(지출자 줄 없음 — V22.9.179)");
   // V22.9.179(답 줄이기): 고치는 법 안내가 ‘수정: …’·‘삭제: …’ 두 줄에서 ‘👉 수정 01번 · 삭제 01번’ 한 줄이 됐다(그날 첫 기록이라 붙는다)
   t.ok(first.text.includes("\n👉 수정 01번 · 삭제 01번"), "고치는 법 안내는 그대로 있다");
   t.ok(noUrl(first.text) && first.quick.length === 0, "화요일·10일: 단추 없음, 글에 주소 없음");

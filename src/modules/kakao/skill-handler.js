@@ -258,7 +258,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     abMonitorOutcome(env, "ok");
     rememberSkillEvent({ kind: "repeat_guard", user_key: userKey, utterance: loggedUtteranceV229154, detail: `${repeat.elapsedMs}ms` });
     rememberDuplicateEvent({ kind: "kakao_repeat", source: "kakao_skill", user_id: userKey, detail: loggedUtteranceV229154, path: "/skill", method: "POST" });
-    return kakaoGroupCompatibleResponse(kakaoText(roomReauthCommandV229154 ? roomReauthGuardTextV229154("busy") : kakaoRepeatGuardText(origin, utterance)), payload, origin);
+    return kakaoGroupCompatibleResponse(kakaoText(roomReauthCommandV229154 ? roomReauthGuardTextV229154("busy") : kakaoRepeatGuardText(origin, utterance, { inRoom: !!getKakaoBotGroupKey(payload) })), payload, origin);
   }
 
   // V22.9.44: 카카오는 5초 안에 답이 없으면 '스킬 서버 연결 오류'(폴백 블록 오류 알림)로 끝낸다. 처리가 응답 예산(기본 4초)을

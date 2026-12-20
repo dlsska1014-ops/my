@@ -423,7 +423,9 @@ await scene("삭제·복구를 그냥 보내던 방", async (fx) => {
   check(() => ok(named.text.includes("내 이름을 ‘민지’로 변경했어요") && !named.text.includes(BOT), "M-1 이름을 바꾼 답(따옴표 안이 이름)에는 아무것도 붙지 않는다"), "room name plain");
   // 수정 창: 번호만 보낸 ‘수정 01번’ 뒤에 묻고 답하는 흐름의 안내에도 봇 부르기가 적힌다(단톡방에서는 답도 봇을 불러 보내야 한다).
   const second = await say(fx, "택시 8000원", { user: A, room });
-  const number = (second.text.match(/(\d\d)번 택시 · /) || [])[1] || "02"; // V22.9.179: 기록 줄 새 꼴
+  // V22.9.179 Codex 처음 검토(검사 P2-3): 번호를 읽지 못하면 ‘02’ 로 대신하지 않는다 — 읽은 번호로만 뒤의 수정을 보낸다.
+  const number = (second.text.match(/(\d\d)번 택시 · /) || [])[1] || "";
+  check(() => ok(number === "02", `둘째 기록 답에서 번호를 읽는다(${second.text.replace(/\n/g, " | ")})`), "room second number");
   check(() => ok(!second.lines.some((line) => line.startsWith("👉 ")), `V22.9.179 같은 날 둘째 기록 답에는 수정·삭제 안내가 붙지 않는다(${second.text.replace(/\n/g, " | ")})`), "room second no hint");
   const menu = await say(fx, `수정 ${number}번`, { user: A, room });
   check(() => ok(menu.lines.some((line) => line.startsWith(`한 줄로도 돼요: ${BOT} `)) && menu.lines.includes(`(그만하려면: ${BOT} 취소)`) && !menu.text.includes(FOOTER), `M-1 수정 창의 첫 안내: ‘한 줄로도 돼요’·‘그만하려면’ 줄에 봇 부르기(${menu.lines.slice(-2).join(" | ")})`), "room edit menu");
@@ -440,7 +442,9 @@ await scene("1:1 채팅은 그대로", async (fx) => {
   const saved = await say(fx, "커피 5000원", { user: HOME_USER });
   // V22.9.179(답 줄이기): 1:1 안내도 ‘👉 수정 01번 · 삭제 01번’ 한 줄(봇 부르기 없음).
   check(() => ok(saved.lines.some((line) => /^👉 수정 \d\d번 · 삭제 \d\d번$/.test(line)) && !saved.text.includes(BOT), `M-1 1:1 저장 답은 그대로다(봇 부르기 없음)(${saved.lines.filter((line) => line.startsWith("👉 ")).join(" | ")})`), "direct save");
-  const seq = (saved.text.match(/(\d\d)번 커피 · /) || [])[1] || "01"; // V22.9.179: 기록 줄 새 꼴
+  // V22.9.179 Codex 처음 검토(검사 P2-3): 번호를 읽지 못하면 ‘01’ 로 대신하지 않는다.
+  const seq = (saved.text.match(/(\d\d)번 커피 · /) || [])[1] || "";
+  check(() => ok(/^\d\d$/.test(seq), `1:1 저장 답에서 번호를 읽는다(${saved.text.replace(/\n/g, " | ")})`), "direct number");
   const deleted = await say(fx, `삭제 ${seq}번`, { user: HOME_USER });
   check(() => ok(deleted.lines.includes(`되돌리려면: 복구 ${seq}번`) && !deleted.text.includes(BOT), "M-1 1:1 삭제 답은 그대로다"), "direct delete");
   const unknown = await say(fx, "ㅁㄴㅇㄹ", { user: HOME_USER });

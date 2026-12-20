@@ -60,6 +60,7 @@ import {
 import { kakaoGuardFutureBareDayV229120, optionalWithin } from "./request-guards.js";
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
 import { kakaoCategoryStepButtonReachesV229165 } from "./skill-handler.js";
+import { KAKAO_WEB_ONLY_NUMBER_LINE_V229179 } from "./transaction-save.js";
 import { getKakaoBotGroupKey, getLinkedKakaoGroupHousehold } from "./group-links-first-record.js";
 import {
   KAKAO_ROLE_CHECK_FAILED_TEXT, readHouseholdRoleOrFailure, roleBlockedMessage,
@@ -726,7 +727,9 @@ function kakaoEditAmbiguousRecordResultV229131(session, utterance, { memoValue =
   return {
     action: "reprompt",
     nextSession: { ...session, step: "choose_record_or_edit", askedText: kakaoEditAskedTextV229141(utterance), updatedAt: Date.now() },
-    reply: "‘" + said + "’을 새로 기록할까요?\n아무것도 바꾸거나 저장하지 않았어요.\n" + newRecord + "\n기존 " + target + " · 고치려면 ‘선택한 기록 보기’를 보내 주세요.",
+    // V22.9.179 Codex 처음 검토(제품 P3): 기존 기록 줄을 문장 가운데가 아닌 제 줄에 둔다(F7 과 같은 까닭 — 단톡방 변환이 줄 전체를 사용자 글로 읽어 ‘선택한 기록 보기’ 에
+    // 봇 부르기를 붙이지 못했다).
+    reply: "‘" + said + "’을 새로 기록할까요?\n아무것도 바꾸거나 저장하지 않았어요.\n" + newRecord + "\n기존 기록:\n" + target + "\n고치려면 ‘선택한 기록 보기’를 보내 주세요.",
     nlu: "flow_question",
   };
 }
@@ -1136,7 +1139,8 @@ const KAKAO_DAILY_LIST_MAX_CHARS_V22977 = 900;
 function kakaoDailyListTextV4({ date = "", householdName = "", headLine = "", limitLine = "", rows = [], dayPrefix = "", webLink = "", names = null, inRoom = false, householdShown = true, showGuide = true } = {}) {
   const mention = inRoom ? `${KAKAO_GROUP_MENTION_V229134} ` : "";
   const head = [`🧾 ${kakaoDayLabelV229179(date) || date} 기록`, ...(householdShown ? [`가계부: ${householdName || "가계부"}`] : []), ...(headLine ? [headLine] : []), ...(limitLine ? [limitLine] : [])];
-  const guide = (seq) => (showGuide ? [`👉 ${mention}${dayPrefix}수정 ${seq}번 · ${mention}${dayPrefix}삭제 ${seq}번`] : []);
+  // V22.9.179 Codex 처음 검토(제품 P2-5): 번호 명령은 99번까지라, 안내할 번호가 그보다 크면 웹 가계부 ‘거래 내역’ 을 알린다(저장 답과 같은 글).
+  const guide = (seq) => (!showGuide ? [] : Number(seq) > 99 ? [KAKAO_WEB_ONLY_NUMBER_LINE_V229179] : [`👉 ${mention}${dayPrefix}수정 ${seq}번 · ${mention}${dayPrefix}삭제 ${seq}번`]);
   const lines = safeArray(rows).map((r, i) => `${kakaoRowLabel(r, i + 1)}${kakaoRowOwnerSuffixV229135(r, names)}`.replace(/\s*\n+\s*/g, " "));
   const all = [...head, ...lines, ...guide("01")].join("\n");
   if (lines.length <= KAKAO_DAILY_LIST_MAX_ROWS_V22977 && all.length <= KAKAO_DAILY_LIST_MAX_CHARS_V22977) return all;
@@ -1327,18 +1331,22 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.179(설계서 4-3): 단톡방 답에는 가계부 줄을 싣지 않고, 1:1 은 가계부가 둘 이상일 때만(호출부가 넘긴 값 — 넘기지 않으면 예전처럼) 싣는다.
     const inRoom = !!(household?.bot_group_key || getKakaoBotGroupKey(payload));
     const householdShown = !inRoom && ctx.multipleHouseholdsV229179 !== false;
+    // V22.9.179(설계서 6절 F5): 조회 전용 구성원(이미 아는 역할)에게는 수정·삭제 안내를 싣지 않는다. ‘기록만’ 구성원은 그 정책을 알려면 설정을 한 번 더 읽어야 해서
+    // (방 설정 사본은 기록 말에만 읽는다 — skill-handler.js roomRecordRead) 예전처럼 안내를 보이고, 고치려 하면 그때 권한을 읽어 막는다(DB 호출을 늘리지 않는다).
+    const role = String(ctx.role || household?.role || "").toLowerCase();
+    // V22.9.179 Codex 처음 검토(제품 P2-11): 조회 전용 구성원의 빈 날에는 기록을 권하지 않는다(‘지금 내역을 기록해 보세요.’·예시·[기록하기] 없이 — 기록할 수 없다).
+    if (!rows.length && role === "viewer") return kakaoText([`🧾 ${kakaoDayLabelV229179(date) || date} 기록`, ...(householdShown ? [`가계부: ${household.name || "가계부"}`] : []), "아직 기록이 없어요."].join("\n"));
     if (!rows.length) return kakaoNextStepReply([`🧾 ${kakaoDayLabelV229179(date) || date} 기록`, ...(householdShown ? [`가계부: ${household.name || "가계부"}`] : []), "아직 기록이 없어요.", "지금 내역을 기록해 보세요.", "예) @말해가계부 커피 4500원"].join("\n"), payload);
     const limitLine = kakaoDailyLimitLineV22980(rows.dailyLimit);
     const namesPromise = kakaoOwnerNamesPromiseV229135(env, household.id, rows, user.id);
     const names = namesPromise ? await optionalWithin(namesPromise, KAKAO_OWNER_NAMES_WAIT_MS_V229135, null) : null;
     // V22.9.179: 단톡방은 줄마다 이름이 있으면 머리 줄(‘구성원 모두의 기록이에요 · 괄호 안은 …’)을 뺀다. 이름을 늦게 읽은 날은 섞였다는 표시로 머리 줄을 둔다.
-    const headLine = !namesPromise ? "" : names ? (inRoom ? "" : "구성원 모두의 기록이에요 · 괄호 안은 지출자(수입은 수입자)") : "구성원 모두의 기록이에요";
+    // V22.9.179 Codex 처음 검토(제품 P2-4): 머리 줄은 다른 사람의 기록 모두에 이름이 붙을 때만 뺀다 — 기록을 남긴 사람이 나가 명단에 없으면 그 줄에는 이름이 없다.
+    const everyNamed = !!names && safeArray(rows).every((row) => String(row?.user_id || "") === String(user.id || "") || kakaoRowOwnerSuffixV229135(row, names));
+    const headLine = !namesPromise ? "" : names ? (inRoom && everyNamed ? "" : "구성원 모두의 기록이에요 · 괄호 안은 지출자(수입은 수입자)") : "구성원 모두의 기록이에요";
     // T2: 오늘이 아닌 날의 목록은 안내에도 그 날짜를 붙인다. 날짜 없는 "삭제 01번"은 오늘의 01번이다.
     const dayPrefix = kakaoEditDayPrefixV4(date);
     const webLink = origin ? `${origin}${myReturnLocation(date.slice(0, 7), household.id)}` : "";
-    // V22.9.179(설계서 6절 F5): 조회 전용 구성원(이미 아는 역할)에게는 수정·삭제 안내를 싣지 않는다. ‘기록만’ 구성원은 그 정책을 알려면 설정을 한 번 더 읽어야 해서
-    // (방 설정 사본은 기록 말에만 읽는다 — skill-handler.js roomRecordRead) 예전처럼 안내를 보이고, 고치려 하면 그때 권한을 읽어 막는다(DB 호출을 늘리지 않는다).
-    const role = String(ctx.role || household?.role || "").toLowerCase();
     return kakaoEditRowReplyV229148(env, "handled", kakaoDailyListTextV4({ date, householdName: household.name, headLine, limitLine, rows, dayPrefix, webLink, names, inRoom, householdShown, showGuide: role !== "viewer" }));
   }
 

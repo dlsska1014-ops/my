@@ -398,7 +398,7 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
   try {
     const named = await say(fx, "커피 4500");
     // V22.9.179(답 줄이기): 1:1 저장 답에는 지출자 줄도 이름 괄호도 없다.
-    ok(named.text.includes("저장했어요") && !named.text.includes("지출자:") && !named.text.includes("(Bin)"), "N-4 1:1 저장 답장의 지출자는 별명 그대로(Bin)");
+    ok(named.text.includes("저장했어요") && !named.text.includes("지출자:") && !named.text.includes("(Bin)"), "N-4 1:1 저장 답장에는 지출자 줄·이름이 없다(별명이 있어도 — V22.9.179)");
     eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 별명이 있는 사람의 한 건 저장은 구성원 명단을 읽지 않는다(응답 경로의 요청 수가 그대로)");
     // 별명도 저장된 이름도 없어 기본 이름(‘카카오사용자’)인 사람은 같은 이름의 구성원과 겹칠 수 있다 — 번호를 매기려고 명단을 한 번 읽는다.
     fx.db.users.push({ id: "u-n4-default", kakao_user_key: "kakao_login:3001", nickname: "카카오사용자", created_at: T0 });
@@ -410,11 +410,11 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
     log.length = 0;
     const single = await say(fx, "빵 3000", { user: "kakao_login:3002" });
     // V22.9.179(답 줄이기): 1:1 저장 답에는 이름이 없으므로 기본 이름 사람도 이름을 구별할 일이 없다 — 지출자 줄·이름 괄호가 없다.
-    ok(single.text.includes("저장했어요") && !single.text.includes("지출자:") && !single.text.includes("(카카오사용자"), `N-4 기본 이름 사람의 저장 답장은 같은 이름 구성원과 구별한 이름이다 (${single.text.slice(0, 200)})`);
+    ok(single.text.includes("저장했어요") && !single.text.includes("지출자:") && !single.text.includes("(카카오사용자"), `N-4 기본 이름 사람의 1:1 저장 답장에도 이름이 없다(V22.9.179) (${single.text.slice(0, 200)})`);
     // V22.9.179(답 줄이기): 이름을 쓰지 않으니 1:1 한 건 저장은 구성원 명단을 읽지 않는다(설계서 6절 — DB 호출 하나 줄어듦).
-    eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 그 사람의 한 건 저장은 구성원 명단을 한 번만 더 읽는다(별명 설정은 다시 읽지 않는다)");
+    eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 그 사람의 한 건 저장도 구성원 명단을 읽지 않는다(V22.9.179 — 이름을 쓰지 않는다)");
     // V22.9.179(답 줄이기): 명단 조회 자체가 없어졌다 — 저장 요청은 그대로 한 번 있고 명단 조회는 어디에도 없다.
-    ok(log.filter((entry) => entry === "POST transactions").length === 1 && log.indexOf(MEMBERS_READ) === -1, "N-4 그 조회는 저장을 기다리지 않고 저장 전에 던져 둔다(순차 단계가 늘지 않는다)");
+    ok(log.filter((entry) => entry === "POST transactions").length === 1 && log.indexOf(MEMBERS_READ) === -1, "N-4 저장 요청은 한 번이고 명단 조회는 어디에도 없다(V22.9.179)");
     log.length = 0;
     await say(fx, "빵 3000\n우유 2500", { user: "kakao_login:3002" });
     eq(log.filter((entry) => entry === MEMBERS_READ).length, 0, "N-4 지출자 줄이 없는 여러 건 저장은 명단을 읽지 않는다");
@@ -424,7 +424,7 @@ await scenario("N-4 응답 경로의 조회", async (fx) => {
   try {
     const fallback = await say(fx, "택시 9000", { user: "kakao_login:3002" });
     // V22.9.179(답 줄이기): 1:1 저장 답에는 이름이 없다 — 명단 조회가 막혀도 저장 답은 그대로 나가고 이름 줄은 없다.
-    ok(fallback.text.includes("저장했어요") && !fallback.text.includes("지출자:") && !fallback.text.includes("(카카오사용자"), `N-4 명단 조회가 실패해도 저장 답장은 예전 이름으로 나간다 (${fallback.text.slice(0, 160)})`);
+    ok(fallback.text.includes("저장했어요") && !fallback.text.includes("지출자:") && !fallback.text.includes("(카카오사용자"), `N-4 명단 조회가 막혀도 저장 답장은 그대로 나간다(이름 줄 없음 — V22.9.179) (${fallback.text.slice(0, 160)})`);
   } finally { broken(); }
 }, { selections: [["user-bin", HH]] });
 
@@ -504,22 +504,32 @@ await scenario("N-5 단톡방 기록의 저장 답장", async (fx) => {
   const joined = (await said("커피 3000", "bot-n5-z")).text;
   eq(roleOf(fx, "u-n5-z", HH), "member", "N-5 준비: 새 참여자가 이 방 가계부에 참여해 첫 기록을 저장했다");
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부:’ 줄이 없다(방 가계부는 하나라서 — 설계서 4-1). 그 대신 기록이 방 가계부(HH)에 들어갔고 답에 가계부 줄이 없음을 본다.
-  ok(homeLine(joined) === "" && newest(fx).household_id === HH && joined.includes("01번 커피 · 3,000원"), `N-5 단톡방 새 참여자의 첫 기록 저장 답장도 어느 ‘우리집 생활비’인지 밝힌다(내 다른 ‘우리집 생활비’는 소유자·7월 9일) (${joined.slice(0, 260)})`);
+  ok(homeLine(joined) === "" && newest(fx).household_id === HH && joined.includes("01번 커피 · 3,000원"), `N-5 단톡방 새 참여자의 첫 기록은 방 가계부에 저장되고 답에 가계부 줄이 없다(V22.9.179 — 내 다른 ‘우리집 생활비’ 정보도 없다) (${joined.slice(0, 260)})`);
   ok(!joined.includes("2026-07-09") && !joined.includes("ZBOOK001"), "N-5 그 답장에 방과 관계없는 개인 가계부의 정보는 없다");
-  const again = (await said("빵 2000", "bot-n5-z")).text;
+  // V22.9.179 Codex 처음 검토(검사 P2-2): 앞의 커피가 이미 방 가계부에 있어, 아래 세 말이 저장되지 않아도 ‘마지막 거래의 가계부’ 단언은 지났다. 말마다 한 건이 늘고
+  // 새 행이 그 말(메모·금액)·그 사람·방 가계부이며 답이 저장한 답인지 함께 본다.
+  const savedOne = async (text, key, memo, amount) => {
+    const before = fx.db.transactions.length;
+    const reply = (await said(text, key)).text;
+    const row = newest(fx), who = fx.db.users.find((user) => user.kakao_user_key === key);
+    ok(fx.db.transactions.length === before + 1 && row.memo === memo && Number(row.amount) === amount && row.household_id === HH && !!who && row.user_id === who.id && reply.includes(`${memo} · ${amount.toLocaleString("en-US")}원`) && reply.includes("저장했어요"),
+      `N-5 ‘${text}’ 는 방 가계부에 한 건 저장된다(메모·금액·사람) (${reply.slice(0, 160)})`);
+    return reply;
+  };
+  const again = await savedOne("빵 2000", "bot-n5-z", "빵", 2000);
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다 — 방 가계부에 저장됐는지로 본다.
   ok(homeLine(again) === "" && newest(fx).household_id === HH, "N-5 이미 참여한 사람의 방 기록 답장도 같다");
   // 같은 날 같은 역할로 참여한 같은 이름의 다른 가계부가 있으면 시각까지 붙여 구별한다.
   fx.db.users.push({ id: "u-n5-v", kakao_user_key: "bot-n5-v", nickname: "브이", created_at: T0 });
   fx.db.households.push({ id: "house-v", name: "우리집 생활비", invite_code: "VBOOK001", created_at: "2026-07-01T00:20:00.000Z" });
   fx.db.household_members.push({ household_id: "house-v", user_id: "u-n5-v", role: "member", created_at: "2026-07-01T00:20:00.000Z" });
-  const sameDay = (await said("우유 2500", "bot-n5-v")).text;
+  const sameDay = await savedOne("우유 2500", "bot-n5-v", "우유", 2500);
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다(같은 이름의 다른 가계부가 있어도) — 방 가계부에 저장됐고 다른 가계부 정보가 새지 않는지 본다.
-  ok(homeLine(sameDay) === "" && newest(fx).household_id === HH && !sameDay.includes("VBOOK001") && !sameDay.includes("09:40"), `N-5 역할·만든 날이 같은 다른 ‘우리집 생활비’가 내 목록에 있으면 만든 시각까지 붙인다 (${sameDay.slice(0, 200)})`);
+  ok(homeLine(sameDay) === "" && newest(fx).household_id === HH && !sameDay.includes("VBOOK001") && !sameDay.includes("09:40"), `N-5 역할·만든 날이 같은 다른 ‘우리집 생활비’가 내 목록에 있어도 단톡방 답에는 가계부 줄·만든 시각이 없다(V22.9.179) (${sameDay.slice(0, 200)})`);
   // 같은 이름이 없으면 이름만(예전과 같다)
-  const alone = (await said("점심 9000", "bot-n5-w")).text;
+  const alone = await savedOne("점심 9000", "bot-n5-w", "점심", 9000);
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 가계부 줄이 없다.
-  ok(homeLine(alone) === "" && newest(fx).household_id === HH, "N-5 같은 이름의 가계부가 없는 사람의 답장은 이름만(예전과 같다)");
+  ok(homeLine(alone) === "" && newest(fx).household_id === HH, "N-5 같은 이름의 가계부가 없는 사람의 단톡방 답에도 가계부 줄이 없다(V22.9.179)");
 }, { secret: true, selections: [] });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════

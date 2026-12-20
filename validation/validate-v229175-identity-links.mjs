@@ -780,6 +780,20 @@ await part("5부 남은 호출이 모자란 잇기(단위)", async () => {
   // 모자람: 함수를 부르지 않고 처음부터 표 전체로 잇는다 — 쓰기만 거절이어도 한도(50) 안에서 별칭을 잇는다(함수부터 불렀다면 거절 뒤 표 전체 2회가 한도를 넘는다).
   eq(row(await link(42, "켬")), ["", ["user-bin", "user-bin"], 0, 1, 1, true], "5부 남은 호출 모자람 · 켬: 처음부터 표 전체로 잇는다(함수 쓰기 없음)");
   eq(row(await link(42, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 0, 1, 1, true], "5부 남은 호출 모자람 · 쓰기만 거절: 함수를 부르지 않아 거절이 겹쳐도 한도 안에서 잇는다");
+  // V22.9.179 Codex 처음 검토(검사 P2-1): 실제 첫 말처럼 답 뒤 처리(afterReplyStrict)와 예약 2회를 둔 채, 갈래를 정하는 때의 남은 호출이 정확히 6회(30 → 41회 씀)와
+  // 5회(42회 씀)인 두 점을 본다 — 문턱을 5로 낮추거나 7로 올리면 둘 중 하나가 갈래를 바꾼다(변이 시험으로 확인).
+  const edge = (used, mode) => scene(mode, async (fx) => {
+    const self = `skill_identity:edge-v229179-${used}`, login = `kakao_login:90117900${used}`;
+    const env = { ...fx.env, __AB_REQUEST_USER_ROWS: new Map(), __AB_IDENTITY_CONFIRMED: new Map(), __AB_DB_BUDGET: { used, limit: 50, reserved: 2 } };
+    const message = await caught(() => persistIdentityAliases(env, [self, login], "user-bin", "skill", { trustedKakaoCaller: true, afterReplyStrict: true }));
+    const links = linksOf(fx);
+    return [{ message, used: env.__AB_DB_BUDGET.used, links: [self, login].map((key) => links[key]?.user_id || "") }];
+  });
+  const edgeRow = (r) => [r.steps[0].message, r.steps[0].links, r.trace.lookups, r.trace.changes, r.trace.fullReads, r.trace.fullWrites, r.steps[0].used];
+  eq(edgeRow(await edge(41, "켬")), ["", ["user-bin", "user-bin"], 1, 1, 0, 0, 46], "5부 남은 호출 정확히 6 · 켬: 쓰기 함수로 잇는다(46회 — 예약 2회를 더해 한도 안)");
+  eq(edgeRow(await edge(41, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 1, 1, 1, 1, 48], "5부 남은 호출 정확히 6 · 쓰기만 거절: 거절 뒤 표 전체 2회까지 한도 안(48회 + 예약 2)");
+  eq(edgeRow(await edge(42, "켬")), ["", ["user-bin", "user-bin"], 0, 0, 1, 1, 47], "5부 남은 호출 정확히 5 · 켬: 처음부터 표 전체로 잇는다");
+  eq(edgeRow(await edge(42, "쓰기만 거절")), ["", ["user-bin", "user-bin"], 0, 0, 1, 1, 47], "5부 남은 호출 정확히 5 · 쓰기만 거절: 함수를 부르지 않는다(불렀다면 거절 뒤 2회가 한도를 넘는다)");
 });
 await part("5부 겹치면 그만두고 다음에 새로 판단", async () => {
   const self = "skill_identity:race-v229175", login = "kakao_login:901175011";

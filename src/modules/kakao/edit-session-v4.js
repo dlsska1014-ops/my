@@ -194,7 +194,9 @@ function kakaoEditDayPrefixV4(date = "") {
   const today = formatDate(nowKstDate());
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
   if (!m || date === today) return "";
-  return m[1] === today.slice(0, 4) ? `${Number(m[2])}월 ${Number(m[3])}일 ` : `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 `;
+  // V22.9.179 Codex 처음 검토(제품 P1-2): 해를 빼는 것은 그 글을 이 명령 해석기(resolveKakaoEditDateV4 — 해 없는 날짜가 오늘보다 183일 넘게 뒤면 작년)로 다시 읽어
+  // 같은 날일 때만이다(kakaoDayLabelV229179). 예전에는 올해이기만 하면 뺐다 — 1월에 올해 12월 15일 기록의 안내 ‘12월 15일 삭제 01번’ 이 작년 12월 15일의 01번을 지웠다.
+  return `${kakaoDayLabelV229179(date)} `;
 }
 
 // N1·D4: 풀리지 않는 날짜 접두와 01 미만 번호는 아무것도 바꾸지 않고 거절한다.
@@ -257,16 +259,19 @@ function kakaoRestoreFailedNluV229148(outcome = {}) {
 // T2: 수정 답장에 바뀐 기록을 적는다.
 // V22.9.179(답 줄이기 설계서 4-0): ‘기록: 메모 · 금액원 · 12월 16일’ — 아래 기록 줄과 같은 가름(‘ · ’)이고 날짜는 명령과 같은 ‘월 일’ 꼴이다(해가 다르면 해까지).
 function kakaoEditRecordLineV4(row = {}) {
-  const memo = row.memo || row.raw_text || row.category || "기록";
+  const memo = String(row.memo || row.raw_text || row.category || "").replace(/\s+/g, " ").trim() || "기록";
   const day = kakaoDayLabelV229179(row.transaction_date);
   return `기록: ${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원${day ? ` · ${day}` : ""}`;
 }
 
 // V22.9.179: 날짜를 ‘12월 16일’(올해)·‘2025년 12월 16일’(다른 해)로 적는다. 오늘이어도 적는다(오늘이면 빈 글인 kakaoEditDayPrefixV4 와 다르다). 날짜 꼴이 아니면 "".
+// V22.9.179 Codex 처음 검토(제품 P1-2): 해는 올해이고 해를 뺀 글(‘12월 15일’)을 수정·삭제·목록 명령의 해석기로 다시 읽어 같은 날일 때만 뺀다 — 해 없는 날짜는
+// 오늘보다 183일 넘게 뒤면 작년으로 읽히므로(client/shared-input-parsers.js quickInputDate), 1월에 적은 올해 12월 기록은 ‘2026년 12월 15일’ 로 적는다.
 function kakaoDayLabelV229179(date = "") {
   const m = String(date || "").match(/^(20\d{2})-(\d{2})-(\d{2})$/);
   if (!m) return "";
-  return `${m[1] === formatDate(nowKstDate()).slice(0, 4) ? "" : `${m[1]}년 `}${Number(m[2])}월 ${Number(m[3])}일`;
+  const short = `${Number(m[2])}월 ${Number(m[3])}일`;
+  return m[1] === formatDate(nowKstDate()).slice(0, 4) && resolveKakaoEditDateV4(short) === date ? short : `${m[1]}년 ${short}`;
 }
 
 // T12: 지울 때 읽은 칸으로 행을 다시 만든다. 예전 버퍼에 source 가 없으면 카카오 기록으로 본다.
@@ -286,11 +291,14 @@ function kakaoIncomeMarkV4(row = {}) { return row.type === "income" ? "수입 " 
 // 예전 꼴 ‘01번 - 커피 / 4,500원 / - / 카페/간식’ 의 ‘ - ’·‘ / ’ 와 빈 칸(‘-’)을 뺐다. 결제수단은 적혀 있을 때만, 분류는 메모와 글자가 똑같으면 한 번만 적는다
 // (분류가 없으면 ‘지출’·‘수입’ 을 채우지 않는다 — 수입은 금액 앞의 ‘수입 ’ 이 알린다). 메모와 금액 사이의 ‘ · ’ 는 숫자로 끝나는 메모(‘아이폰 16’)와 금액을
 // 가르고, 단톡방 변환이 이 줄을 사용자 글로 알아보는 표식이다(response-builders.js KAKAO_GROUP_ECHO_LINE_V229134 — 메모 속 ‘삭제 01번’ 에 봇 부르기를 붙이지 않는다).
+// V22.9.179 Codex 처음 검토(제품 P2-10): 메모·결제수단·분류의 줄바꿈과 겹친 빈칸은 빈칸 하나로 접는다 — 웹에서 줄을 바꿔 적은 메모(‘다시 보내⏎삭제 01번⏎차’)가
+// 여러 줄이 되면 금액이 없는 앞 줄을 단톡방 변환이 봇 말로 읽어 ‘@말해가계부 삭제 01번’ 처럼 바꿨다(그날 목록은 이미 줄을 접었다).
 function kakaoRowCoreV229179(row = {}) {
-  const memo = String(row.memo || row.raw_text || row.category || "기록");
-  const pay = String(row.payment_method || "").trim();
-  const cat = String(row.category || "").trim();
-  return `${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원${pay && pay !== "-" ? ` · ${pay}` : ""}${cat && cat !== memo.trim() ? ` · ${cat}` : ""}`;
+  const flat = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const memo = flat(row.memo || row.raw_text || row.category) || "기록";
+  const pay = flat(row.payment_method);
+  const cat = flat(row.category);
+  return `${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원${pay && pay !== "-" ? ` · ${pay}` : ""}${cat && cat !== memo ? ` · ${cat}` : ""}`;
 }
 
 function kakaoRowLabel(row = {}, seq = 0) {
@@ -304,7 +312,8 @@ function kakaoRowLabel(row = {}, seq = 0) {
 // V22.9.179: 여러 건 저장의 줄은 ‘• 커피 · 4,500원’(오늘이 아니면 ‘• 12월 15일 택시 · 12,000원’)이다 — 예전 ‘2026-12-16 · 지출 · 커피 / 4,500원 / -’ 에서 오늘 날짜·구분·
 // 빈 결제수단을 뺐다. 수입은 금액 앞의 ‘수입 ’ 으로 알린다. 번호 없는 한 건의 줄은 목록 줄에서 번호만 뺀 것이다(예전에는 수입 표시가 없었다).
 function kakaoSavedBulkRowLineV229148(row = {}) {
-  const memo = row.memo || row.raw_text || row.category || "기록";
+  // V22.9.179 Codex 처음 검토(제품 P2-10): 메모의 줄바꿈은 빈칸 하나로(kakaoRowCoreV229179 와 같다).
+  const memo = String(row.memo || row.raw_text || row.category || "").replace(/\s+/g, " ").trim() || "기록";
   return `• ${kakaoEditDayPrefixV4(row.transaction_date)}${memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원`;
 }
 function kakaoSavedRowLineV229148(saved = {}) {
