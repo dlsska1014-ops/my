@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_178.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_179.sha256",
 );
 const validationScripts = [
   ["V22.9.179 카톡 답 줄이기 1단계(기록 줄 ‘01번 커피 · 4,500원 · 카페/간식’ — 날짜는 오늘이 아니면 줄 머리 ‘12월 15일 ’, 지출자는 단톡방에서 둘 이상이 쓸 때만 ‘ (이름)’, 가계부 줄은 1:1 이고 가계부가 둘 이상일 때만, 수정·삭제 안내 ‘👉 수정 01번 · 삭제 01번’(단톡방은 명령마다 @말해가계부)은 그날 그 사람의 첫 기록·지난 날짜·첫 기록 답에만, 빈 줄 없음. 중복 한 건·모두 중복은 저장하지 않았다는 한 줄(반복 방지 낱말 없음), 여러 건 합계는 새로 저장한 것만·번호 안내는 날짜마다, 오늘기록 제목 ‘🧾 12월 16일 기록’, 찾지 못한 번호의 날짜, ‘취소’ 의 ‘ → ’ 뒤 봇 부르기, 충돌 답의 기록 줄은 제 줄. 메모가 봇 말 같아도 단톡방 꼴 맞춤이 같다 — 되풀이 줄 판정)", "validation/validate-v229179-reply-trim.mjs"],
