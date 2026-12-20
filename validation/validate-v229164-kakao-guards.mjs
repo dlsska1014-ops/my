@@ -135,7 +135,9 @@ const DISCOUNT = "할인·쿠폰·포인트 금액이 함께 적혀 있어서 �
 const SPLIT = "여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요.\n내가 낸 금액만 다시 보내 주세요.\n예: 택시 6200원";
 const MULTI_DATE = "날짜가 둘 이상 적혀 있어서 저장하지 않았어요.\n날짜가 다른 기록은 한 줄씩 보내 주세요.\n예: 11월 2일 편의점 3500원";
 const BUDGET_FX = "원화가 아닌 금액으로 보여서 예산을 정하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 50만원";
-const settleGuide = (prev) => `카톡 정산은 달마다 볼 수 있어요.\n예) ${prev}월 정산 · 이번 달 정산`;
+// V22.9.178(기간 정산): 달 안내 끝에 보낼 수 있는 기간 한 줄이 붙는다 — 예시는 그날까지 사흘이다(운영 변수 KAKAO_RANGE_SETTLE_DISABLED 로 끄면 이 줄도 없다).
+const RANGE_EXAMPLE_V229178 = { "2026-12-01": "정산 11/29~12/1", "2026-12-07": "정산 12/5~12/7", "2027-01-02": "정산 12/31~1/2" };
+const settleGuide = (prev, today = "2026-12-07") => `카톡 정산은 달마다 볼 수 있어요.\n예) ${prev}월 정산 · 이번 달 정산\n기간은 ‘${RANGE_EXAMPLE_V229178[today]}’처럼 보내 주세요.`;
 const LIST_PRICE = (raw) => `할인 전 가격으로 보이는 금액(${raw})이 기록으로 읽혀서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원`;
 
 // 묻는 말: 저장 0·기록 쓰기 0·답 = 그 글(방은 봇 부르기를 뗀 글). 저장하는 대조 말: 그 기록(들).
@@ -524,7 +526,7 @@ for (const today of ["2026-12-01", "2026-12-07", "2027-01-02"]) {
     for (const u of SETTLE_GUIDE) {
       const reply = await say(fx, u, { user: A, room, gap: 30 });
       calls[u] = reply.calls;
-      check(() => eq(plain("방", reply.first), settleGuide(prev), `K7 [방 ${today}] ‘${u}’ 달마다 안내`), "K7");
+      check(() => eq(plain("방", reply.first), settleGuide(prev, today), `K7 [방 ${today}] ‘${u}’ 달마다 안내`), "K7");
       check(() => ok(reply.first.includes("@말해가계부"), `K7 [방 ${today}] ‘${u}’ 안내의 예시에 봇 부르기 (${head(reply.first)})`), "K7");
       check(() => ok(reply.added.length === 0 && reply.changed.length === 0, `K7 [방 ${today}] ‘${u}’ 기록 그대로`), "K7");
       check(() => eq(calls[u], calls["지난주 정산"], `K7 [방 ${today}] DB 호출 ‘${u}’ = ‘지난주 정산’`), "K7 호출");

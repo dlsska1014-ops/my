@@ -127,9 +127,9 @@ import { supabase } from "../data/supabase-client.js";
 import {
   KAKAO_SETTLEMENT_JOIN_WORD_V229176, isBudgetCommand, isGroupLinkInfoCommand, isHelpCommand,
   isInputExampleCommand, isInviteCommand, isJoinCancelCommand, isLinkCommand, isRecentCommand,
-  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoSettlementMonthGuideTextV229164,
-  parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
-  parseKakaoSettlementMonthV229164,
+  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoRangeSettleOnV229178,
+  kakaoSettlementMonthGuideTextV229164, parseGroupBindCommand, parseJoinCode,
+  parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand, parseKakaoSettlementMonthV229164,
 } from "./simple-commands.js";
 import {
   handleKakaoSettleBulkV229173, isKakaoBulkButtonWordV229173, isKakaoSettleBulkCommandV229173,
@@ -271,7 +271,8 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.148: 답을 만든 곳이 표시를 남긴 답(못 알아들음·금액 없음·인사·첫 안내 — runtime/ops-telemetry.js markKakaoNluOutcomeV229148)은 그 이름(usage.markedIntent)이 먼저다.
   const usage = {};
   // 낱말이 없는 말(‘?’·‘…’ — 판별은 EMPTY)도 못 알아들음 답을 받았으면 그 이름이다(독립 검토: 단톡방의 빈 부름 EMPTY/ok 와 한 줄에 섞였다).
-  const metricIntent = () => (intentMatch.intent === "UNKNOWN" && (usage.markedIntent || usage.intent))
+  // V22.9.178(결정 D-3): 기간 정산 말(‘정산 12/20~12/22’·‘12/20~22 정산 완료’ — kakao/settle-commands-v229173.js)은 판별 이름(정산)과 따로 센다 — 시간별 합계 표의 새 이름 SETTLEMENT_RANGE.
+  const metricIntent = () => (usage.intent === "SETTLEMENT_RANGE" && usage.intent) || (intentMatch.intent === "UNKNOWN" && (usage.markedIntent || usage.intent))
     || (intentMatch.intent === "EMPTY" && usage.markedIntent) || intentMatch.intent;
   const work = (async () => { try {
     const headers = new Headers(request.headers || {});
@@ -377,7 +378,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
   // V22.9.168 검토 R2-12(a)(Codex 재검토): 길이 결정이 본인 확인 명령보다 먼저다(라우터와 같은 차례 — 1,500자를 넘는 ‘본인 … 확인 123456’ 의 늦은 답도 길이 안내).
   const deferredReplyV229153 = roomReauthCommandV229154 && !tooLongV229168 ? kakaoText(roomReauthGuardTextV229154("deferred"))
-    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168 }));
+    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168, rangeOn: kakaoRangeSettleOnV229178(env), ask: env.__AB_KAKAO_REQUEST?.bulkAskV229178 || null }));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);
@@ -718,7 +719,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !notRecord && looksLikeKakaoEditCommandV4(commandText);
-  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance, early: "" };
+  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, settleBulkCommand, preParsedList, editLikeUtterance, early: "" };
   // 한 건 해석(parseTransaction)은 아래 두 거절 판정이 같은 결과를 본다 — 한 번만 읽는다.
   let alone = null;
   const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
@@ -1206,7 +1207,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   //     예산·기록을 고르는 단추를 만들지 않는다.
   const budgetAmountStepV229159 = activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""));
   const multiLineV229159 = String(utterance || "").split(/\r?\n/).filter((line) => line.trim()).length > 1;
-  if (budgetAmountStepV229159 && multiLineV229159 && (preParsedList.length || parseAmountValue(utterance) > 0)) {
+  // V22.9.178(Codex 처음 검토 P2-5): 한꺼번에 바꾸기·기간 정산 말(여러 줄로 보낸 ‘정산\n12/20~12/22’)은 금액 단계의 값이 아니다 — 한 줄로 보낸 같은 말처럼 그 처리기가 받는다.
+  if (budgetAmountStepV229159 && multiLineV229159 && !routeFacts.settleBulkCommand && (preParsedList.length || parseAmountValue(utterance) > 0)) {
     const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
     return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
   }
@@ -1517,7 +1519,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       || isRecentCommand(utterance)
       || isKakaoDailyListCommand(utterance)
       || isBudgetCommand(utterance)
-      || isSettlementCommand(utterance)
+      || isSettlementCommand(utterance) // V22.9.178: 기간 정산 말(‘정산 12/20~12/22’·‘12/20~22 정산 완료’)도 이 판정에 든다(완료 말은 정산 처리기가 소유자·관리자만 받는다)
       || !!parseKakaoSummaryRange(utterance)
       || !!parseKakaoCategoryAskV229162(utterance, { short: true }) // V22.9.167 K8 L: 짧은 꼴(‘식비 얼마’)도 조회다
       // V22.9.167 검토 R1-15: 안내 없는 말의 안내 줄(백업·탈퇴·초기화·분류 바꾸기·문의·로그인 — kakaoHelpTopicV229167)도 읽기다 — 조회 전용 구성원에게도 보인다(쓰기 0).
@@ -1655,7 +1657,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     // (‘지난주 정산’·‘작년 정산’)이 든 정산 말은 이번 달로 답하지 않고 달마다 볼 수 있다고 알린다(DB 를 읽지 않는다 — 되묻기 표시).
     const settlementMonth = parseKakaoSettlementMonthV229164(utterance);
     if (settlementMonth?.unsupported) {
-      const guide = kakaoSettlementMonthGuideTextV229164();
+      // V22.9.178: 기간 정산이 켜져 있으면 기간을 보내는 꼴 한 줄을 더한다(운영 변수 KAKAO_RANGE_SETTLE_DISABLED=1 이면 예전 글).
+      const guide = kakaoSettlementMonthGuideTextV229164({ range: kakaoRangeSettleOnV229178(env) });
       markKakaoNluOutcomeV229148(env, "flow_question", guide);
       return kakaoText(guide);
     }
