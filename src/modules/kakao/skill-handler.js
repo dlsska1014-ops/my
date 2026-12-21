@@ -489,6 +489,8 @@ function kakaoSettlementJoinTapV229176(utterance = "", payload = {}) {
 // V22.9.76 감사 B-4: 열린 수정 세션이 날짜별 목록 보기 같은 조회·이동 명령을 ‘내용 변경’ 값으로 삼켰다(‘네’ 하면 메모가 바뀜).
 // 목록·요약·정산·예산·가계부 전환·메뉴 명령은 세션을 비켜 가서 원래 답을 받는다. 세션 값이 될 수 있는 말
 // (‘금액 13000’, 번호, ‘취소’, ‘도움말’, ‘어제’ 같은 날짜 값)은 여기에 들지 않는다.
+// V22.9.180(Codex 처음 검토 P2-2): ‘예산’ 바로 뒤(붙여 쓰거나 한 칸 띄운)에 정하는 말이 있는 꼴 — 아래 비켜 가기가 정하는 말을 적은 예산 명령만 고르게 한다.
+const KAKAO_BUDGET_SET_VERB_V229180 = /예산\s?(?:설정|저장|등록|변경|수정)(?=\s|$)/;
 function isKakaoEditSessionBypassCommand(text = "") {
   const t = normalizeText(text);
   // V22.9.159(Codex 재검토 — 예산 단추): 예산 금액 되묻기 단추의 흐름 전용 말(‘예산으로 정하기’·‘기록으로 하기’)은 열린 수정 세션의 값이 아니다 — 세션을
@@ -511,9 +513,13 @@ function isKakaoEditSessionBypassCommand(text = "") {
   if (/^(?:오늘|어제|그제|그저께|엊그제|이번\s*주|지난\s*주|이번\s*달|지난\s*달)$/.test(t)) return false;
   // V22.9.144 독립 검토 F3: 해 말·연도 + N월을 적은 금액 있는 예산 설정 명령(‘내년 1월 식비 예산 22만원’)도 예산 명령으로 비켜 간다. 예전에는
   // 기록 길의 달력 답이 먼저 받아 세션까지 오지 않았고, 이제 그 답을 건너뛰므로 세션이 ‘내용’ 값으로 삼키지 않게 한다(세션은 남는다).
+  // V22.9.180(Codex 처음 검토 P2-2): 정하는 말을 적은 금액 있는 예산 설정 명령(‘예산설정 50만원’·‘예산 설정 50만원’·‘식비 예산설정 30만원’ — 예산 낱말이 들고
+  // 아래 예산 처리기가 설정으로 읽는 것)도 해 말 예산 명령처럼 비켜 간다(세션은 남아 이어서 고칠 수 있다). 예전에는 붙여 쓴 꼴은 강한 기록이라 세션을 말없이
+  // 끝냈고(이 판부터 예산이 되며 끝냈다는 안내도 빠졌다), 띄어 쓴 꼴은 세션이 새 기록인지 묻거나 금액을 못 알아들었다고 답했다. 정하는 말이 없는 꼴(‘예산 100만원’ —
+  // V22.9.167 K1 에서 ‘내용’ 칸의 값)과 예산 낱말이 없는 말(‘모임비예산 설정 5만원’)은 예전처럼 세션의 말이다.
   return isKakaoDailyListCommand(t) || isRecentCommand(t) || isSummaryCommand(t) || !!parseKakaoSummaryRange(t) ||
     isSettlementCommand(t) || isBudgetCommand(t) || isKakaoBudgetSetupCommand(t) || isHouseholdSwitchCommand(t) || isCommandMenuCommand(t) ||
-    isKakaoBudgetYearMonthCommand(t);
+    isKakaoBudgetYearMonthCommand(t) || (KAKAO_BUDGET_SET_VERB_V229180.test(t) && hasKakaoBudgetWordV229167(t) && !!parseDirectBudgetSetCommand(t));
 }
 
 // V22.9.167 K8 L: 분류 물음의 짧은 꼴보다 먼저 볼 조회 말(DB 를 부르지 않는다).
@@ -821,7 +827,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
   // V22.9.167 K1: 예산 낱말이 든 강한 기록 입력(‘예산을 100만원으로’)은 첫 기록·방 기록으로 보내지 않는다 — isKakaoFirstRecordInput 이 강한 기록 입력 판정보다 먼저 뺀다
   // (그 밖의 말은 예전 ‘강한 기록 입력 || 첫 기록 꼴’ 과 같다 — 그 함수가 강한 기록 입력이면 참으로 시작한다).
-  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList);
+  // V22.9.180(Codex 재검토 P1): 여러 건 글인지 셀 받은 글(commandText 는 줄 바꿈이 빈칸이 된 글)을 함께 넘긴다.
+  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList, { rawText: utterance });
   const kakaoUserKey = getKakaoUserKey(payload);
   const nickname = getKakaoNickname(payload);
   const skillConfigured = !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -1608,6 +1615,10 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     const category = await resolveBudgetCategoryName(env, household.id, kakaoBudgetCategoryWordsOfV229167(directBudget) || directBudget.category);
     if (!category) return kakaoText(`등록된 카테고리를 찾지 못했어요.${expenseRetryHint}\n‘예산설정’을 입력해 단계별로 선택해 주세요.`, [["예산설정", "예산설정"]]);
     await saveKakaoBudget(env, household.id, directBudget.month, category, directBudget.amount);
+    // V22.9.180(Codex 처음 검토 P2-1): 예산 설정 단계가 열린 채 금액 있는 예산 명령으로 예산을 정했으면 그 단계를 닫는다(읽었던 흐름 상태가 그대로일 때만 — V22.9.159 와 같은 함수).
+    // 예전에는 붙여 쓴 ‘예산설정 50만원’ 이 지출로 저장되며 그 저장 답이 단계를 닫았고, 이 판에서 예산이 되면서 단계가 남아 다음 말(‘식비’)을 옛 단계가 받았다. 단계가 없으면 DB 를 부르지 않는다.
+    // Codex 재검토 P2: 닫기가 실패해도(설정 줄 쓰기 오류) 이미 저장한 예산의 답을 깨뜨리지 않는다 — 단계는 남고(다음 말을 그 단계가 받는다 — 잘못 쓰는 것 없음) 예산 답은 그대로다.
+    if (activeFlowBeforeRouting?.flow === "budget_setup") await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting).catch(() => false);
     const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, household.id, directBudget.month) : "";
     return kakaoText(`✅ ${directBudget.month} ${category === "__total" ? "전체 월" : category} 예산을 설정했어요.\n\n설정 금액: ${numberWithCommas(directBudget.amount)}원${totalNote}`, [["남은예산", "남은예산"], ["예산설정", "예산설정"]]);
   }

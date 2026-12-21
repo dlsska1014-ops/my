@@ -742,7 +742,20 @@ function kakaoCategoryAliasV229167(value = "") {
 // (금액 읽기를 넓히지 않는다).
 // V22.9.167 검토 R2-11: 원화 기호를 붙여 쓴 금액(‘식비 예산을₩80000’ — 다듬은 글 ‘예산을원80000’)도 띄어 쓴 꼴(‘식비 예산을 ₩80000’ — 분류 안내, 저장 0)과 같이 본다 —
 // 예전(R1-4)에는 기호 앞에 빈칸이 없으면 예산 낱말이 아니어서 80,000원 지출로 저장됐다. 금액 읽기는 그대로다(기호 뒤 숫자가 금액 자리로 시작할 때만).
-const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d)/g;
+// V22.9.180: ‘예산’ 바로 뒤에 정하는 말(설정·저장·등록·변경·수정)을 붙여 쓰고 그 뒤가 빈칸이나 끝인 꼴(‘예산설정 50만원’·‘식비 예산설정 30만원’·‘예산설정 식비 30만원’)도
+// 띄어 쓴 꼴(‘예산 설정 …’)과 같은 예산 낱말이다. 예전에는 이 꼴이 예산 낱말이 아니어서 단톡방의 방 기록 길이 50만 원 지출로 저장했고(1:1 은 예산 처리기가 먼저 받았다),
+// ‘예산설정 식비 30만원’ 은 1:1 에서도 지출이 됐다. 정하는 말 뒤에 다른 글자가 붙으면(‘예산설정회의 …’) 예전처럼 예산 낱말이 아니다. 금액 읽기는 그대로다.
+// Codex 처음 검토 P1-1·재검토 P1: 붙여 쓴 꼴은 금액이 든 조각이 하나인 글에서만 예산 낱말이다(아래 kakaoBudgetMoneyPiecesV229180·kakaoBudgetWordsV229167) — 여러 건 글
+// (‘커피 4700원\n예산설정 회의 다과 30000원’)은 예전처럼 기록이다(예산 낱말이면 글 전체가 기록으로 가지 않아 보통 지출까지 저장되지 않았다). 한 조각에 금액 자리가
+// 둘인 한 줄 명령(‘예산설정 50만원 2027 1월’·‘예산변경 30만원 50만원으로’)은 여러 건 글이 아니라 예산 말이다(금액 자리 수로 보면 두 지출로 저장됐다).
+// 조각 경계 = 줄 바꿈·쉼표(숫자 사이 제외)·세미콜론·가운뎃점·띄운 빗금·문장 끝·이음말 — 해석기의 기록 조각(nlu/transaction-parser.js splitTransactionClauses)과 같은 경계다.
+const KAKAO_BUDGET_PIECE_END_V229180 = /\r?\n|(?<!\d)[,，]|[,，](?!\d)|[;；·]|(?<=\s)\/|\/(?=\s)|[.!?](?=\s|$)|(?<=^|\s)(?:그리고|또|추가로|다음으로)\s|(?<=[가-힣]{2})(?:랑|하고)\s/;
+// 받은 글(줄 바꿈이 남은 글 — 다듬으면 줄 바꿈이 빈칸이 된다)에서 금액 자리가 든 조각 수.
+function kakaoBudgetMoneyPiecesV229180(raw = "") {
+  return String(raw || "").split(KAKAO_BUDGET_PIECE_END_V229180).filter((piece) => moneyTokenSpans(piece).length > 0).length;
+}
+const KAKAO_BUDGET_GLUED_VERB_V229180 = /^(?:설정|저장|등록|변경|수정)(?=\s|$)/;
+const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d|(?:설정|저장|등록|변경|수정)(?:\s|$))/g;
 const KAKAO_BUDGET_PREFIX_MONTH_V229167 = /^(?:20\d{2}년|재작년|작년|올해|금년|내년)?\d{1,2}월$/;
 const KAKAO_BUDGET_HEAD_MONTH_V229167 = /^(?:이번\s?달|이달|다음\s?달|지난\s?달|저번\s?달|지지난\s?달|저저번\s?달|한\s?달|(?:(?:20\d{2}년|재작년|작년|지난\s?해|올해|금년|내년|다음\s?해)\s?)?\d{1,2}\s?월)$/;
 let kakaoBudgetPrefixWordsV229167 = null; // 처음 쓸 때 만든다(기본 분류 목록은 다른 모듈의 값이다)
@@ -759,7 +772,8 @@ function kakaoBudgetPrefixOkV229167(name = "") {
 function kakaoBudgetWholeCommandV229167(t = "", m = null) {
   const head = t.slice(0, m.index).trim();
   if (head && !KAKAO_BUDGET_HEAD_MONTH_V229167.test(head)) return false;
-  const rest = t.slice(m.index + m[0].length);
+  // V22.9.180: 예산 낱말에 붙여 쓴 정하는 말(‘모임비예산설정 5만원’)은 떼고 본다 — ‘모임비예산 5만원’ 과 같다.
+  const rest = t.slice(m.index + m[0].length).replace(KAKAO_BUDGET_GLUED_VERB_V229180, "");
   const spans = moneyTokenSpans(rest);
   if (spans.length !== 1 || rest.slice(0, spans[0].start).trim()) return false;
   const tail = rest.slice(spans[0].end);
@@ -773,17 +787,22 @@ function kakaoBudgetGluedAmountV229167(t = "", end = 0, until = t.length) {
   if (!won && !/\d/.test(t[end] || "")) return null;
   return moneyTokenSpans(t.slice(end + won, until))[0]?.start === 0;
 }
-// 다듬은 글(normalizeText)의 예산 낱말 자리들(위 두 조건을 지난 것만).
-function kakaoBudgetWordsV229167(t = "") {
+// 다듬은 글(normalizeText)의 예산 낱말 자리들(위 두 조건을 지난 것만). pieces = 받은 글의 금액이 든 조각 수(kakaoBudgetMoneyPiecesV229180 — 모르면 1).
+function kakaoBudgetWordsV229167(t = "", { pieces = 1 } = {}) {
   if (!t.includes("예산")) return [];
   const all = [...t.matchAll(KAKAO_BUDGET_WORD_AT_V229167)];
   return all.filter((m, i) => {
     if (kakaoBudgetGluedAmountV229167(t, m.index + m[0].length, i + 1 < all.length ? all[i + 1].index : t.length) === false) return false;
+    // V22.9.180(Codex 처음 검토 P1-1·재검토 P1): 붙여 쓴 정하는 말(‘예산설정’)은 금액이 든 조각이 하나인 글에서만 예산 낱말이다(위 KAKAO_BUDGET_GLUED_VERB_V229180 설명).
+    if (KAKAO_BUDGET_GLUED_VERB_V229180.test(t.slice(m.index + m[0].length)) && pieces > 1) return false;
     return kakaoBudgetPrefixOkV229167(m[2]) || kakaoBudgetWholeCommandV229167(t, m);
   });
 }
-function hasKakaoBudgetWordV229167(text = "") {
-  return kakaoBudgetWordsV229167(normalizeText(foldInputWidth(String(text || "")))).length > 0;
+// V22.9.180: rawText = 조각을 셀 받은 글(줄 바꿈이 남은 글 — 다듬은 글을 text 로 넘기는 곳이 준다). 없으면 text 에서 센다.
+function hasKakaoBudgetWordV229167(text = "", { rawText } = {}) {
+  const folded = foldInputWidth(String(text || ""));
+  const pieces = kakaoBudgetMoneyPiecesV229180(rawText === undefined ? folded : foldInputWidth(String(rawText || "")));
+  return kakaoBudgetWordsV229167(normalizeText(folded), { pieces }).length > 0;
 }
 // 금액 뒤에 붙는 ‘그렇게 정해 달라’ 는 꼬리 — 떼고 설정한다(‘예산 100만원으로 해줘’·‘예산 100만원 설정해줘’·‘예산 100만원이야’·‘예산 100만원으로’).
 const KAKAO_BUDGET_SET_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:(?:해|바꿔|잡아|정해|올려|줄여|설정\s?해|변경\s?해|수정\s?해)\s?(?:줘|줘요|주세요)|설정|변경|이야|입니다|이에요|이요|요|임)?$/;
@@ -797,14 +816,15 @@ const KAKAO_BUDGET_ASK_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:(?:이|인|�
 // 보이지 않아 전체 예산 600,000원을 썼다(운영 V22.9.166 = 묻는 말 안내, 쓰기 0). 물음표 뒤에 꾸밈 밖의 글자(낱말·숫자)가 오면 예전처럼 끝 물음표가 아니다.
 const KAKAO_BUDGET_ASK_MARK_V229167 = /[?？](?:[\s?？!！.~ㅋㅎㅠㅜㅡ^;:)(\-_*♡♥☆★…'"]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)*$/u;
 // 예산 낱말을 ‘<앞 이름> 예산’ 꼴로 펴고(조사를 떼고 붙여 쓴 이름을 띄운다 — 바로 뒤에 붙인 금액도 띄운다), 맨 앞의 ‘한 달’ 과 금액 뒤 꼬리를 뗀다. 예산 낱말이 없으면 그대로 돌려준다.
-function kakaoBudgetCommandShapeV229167(t = "") {
-  const words = kakaoBudgetWordsV229167(t);
+function kakaoBudgetCommandShapeV229167(t = "", { pieces = 1 } = {}) {
+  const words = kakaoBudgetWordsV229167(t, { pieces });
   if (!words.length) return { text: t, stated: false, asked: false };
   let shaped = "";
   let from = 0;
   for (const m of words) {
     const end = m.index + m[0].length;
-    shaped += `${t.slice(from, m.index)}${m[1]}${m[2] ? `${m[2]} ` : ""}예산${/^(?:\d|원\d)/.test(t.slice(end, end + 2)) ? " " : ""}`;
+    // V22.9.180: 붙여 쓴 정하는 말(‘예산설정’)도 띄운다 — 아래 예산 명령 읽기가 띄어 쓴 꼴(‘예산 설정 50만원’·‘예산 설정 식비 30만원’)로 읽는다.
+    shaped += `${t.slice(from, m.index)}${m[1]}${m[2] ? `${m[2]} ` : ""}예산${/^(?:\d|원\d)/.test(t.slice(end, end + 2)) || KAKAO_BUDGET_GLUED_VERB_V229180.test(t.slice(end)) ? " " : ""}`;
     from = end;
   }
   shaped = `${shaped}${t.slice(from)}`.replace(/^한\s?달\s+/, "");
@@ -874,7 +894,7 @@ function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
   // V22.9.93 Q-2: ‘식비 예산 300.000원’이 300원이 됐다 — 거래 입구와 같은 접기를 지난다.
   // V22.9.167 K1: 예산 낱말의 조사·붙여 쓴 이름·‘한 달’·금액 뒤 꼬리를 먼저 다듬는다(kakaoBudgetCommandShapeV229167). 정했다고 알리는 꼬리면 받지 않는다(백스톱 안내).
   const folded = foldInputWidth(String(text || ""));
-  const shapedV229167 = kakaoBudgetCommandShapeV229167(normalizeText(folded));
+  const shapedV229167 = kakaoBudgetCommandShapeV229167(normalizeText(folded), { pieces: kakaoBudgetMoneyPiecesV229180(folded) });
   if (shapedV229167.stated) return null;
   if (!askOk && (shapedV229167.asked || KAKAO_BUDGET_ASK_MARK_V229167.test(folded.trim()))) return null;
   const t = shapedV229167.text;
