@@ -827,7 +827,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
   // V22.9.167 K1: 예산 낱말이 든 강한 기록 입력(‘예산을 100만원으로’)은 첫 기록·방 기록으로 보내지 않는다 — isKakaoFirstRecordInput 이 강한 기록 입력 판정보다 먼저 뺀다
   // (그 밖의 말은 예전 ‘강한 기록 입력 || 첫 기록 꼴’ 과 같다 — 그 함수가 강한 기록 입력이면 참으로 시작한다).
-  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList);
+  // V22.9.180(Codex 재검토 P1): 여러 건 글인지 셀 받은 글(commandText 는 줄 바꿈이 빈칸이 된 글)을 함께 넘긴다.
+  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList, { rawText: utterance });
   const kakaoUserKey = getKakaoUserKey(payload);
   const nickname = getKakaoNickname(payload);
   const skillConfigured = !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -1616,7 +1617,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     await saveKakaoBudget(env, household.id, directBudget.month, category, directBudget.amount);
     // V22.9.180(Codex 처음 검토 P2-1): 예산 설정 단계가 열린 채 금액 있는 예산 명령으로 예산을 정했으면 그 단계를 닫는다(읽었던 흐름 상태가 그대로일 때만 — V22.9.159 와 같은 함수).
     // 예전에는 붙여 쓴 ‘예산설정 50만원’ 이 지출로 저장되며 그 저장 답이 단계를 닫았고, 이 판에서 예산이 되면서 단계가 남아 다음 말(‘식비’)을 옛 단계가 받았다. 단계가 없으면 DB 를 부르지 않는다.
-    if (activeFlowBeforeRouting?.flow === "budget_setup") await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting);
+    // Codex 재검토 P2: 닫기가 실패해도(설정 줄 쓰기 오류) 이미 저장한 예산의 답을 깨뜨리지 않는다 — 단계는 남고(다음 말을 그 단계가 받는다 — 잘못 쓰는 것 없음) 예산 답은 그대로다.
+    if (activeFlowBeforeRouting?.flow === "budget_setup") await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting).catch(() => false);
     const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, household.id, directBudget.month) : "";
     return kakaoText(`✅ ${directBudget.month} ${category === "__total" ? "전체 월" : category} 예산을 설정했어요.\n\n설정 금액: ${numberWithCommas(directBudget.amount)}원${totalNote}`, [["남은예산", "남은예산"], ["예산설정", "예산설정"]]);
   }

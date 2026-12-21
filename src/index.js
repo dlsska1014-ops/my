@@ -69904,11 +69904,12 @@ function isStrongKakaoTransactionInput(text = "", parsedList = []) {
 
 // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록 자동 준비는 "밥 4500원", "물 1000원"처럼 한 글자 내용도 받는다. 강한 입력
 // 판정(내용 두 글자 이상)은 그대로 두고, 단위(원)가 분명한 한 건짜리 기록만 더 받는다. 첫 기록 자동 준비 자리에서만 쓴다.
-function isKakaoFirstRecordInput(text = "", parsedList = []) {
+function isKakaoFirstRecordInput(text = "", parsedList = [], { rawText = text } = {}) {
   // V22.9.167 K1(A — 12-09 후보 재현): 예산 낱말이 조사·붙여 쓴 이름과 함께 든 말(‘예산을 100만원으로’·‘식비예산은 30만원’ — household-budget-commands.js
   // hasKakaoBudgetWordV229167)은 강한 기록 입력이어도 기록으로 저장하는 길(1:1 첫 기록·방 기록·저장 지점 자동 고름 — skill-handler.js firstRecordInput)로 보내지 않는다.
   // 그 말은 예산 처리기가 받는다(설정 또는 예산 안내 — 기록 저장 없음). 강한 기록 입력 판정(위)은 예전 그대로라 길 고르기 읽기·열린 수정 창·명령 관문은 예전과 같다.
-  if (hasKakaoBudgetWordV229167(normalizeText(stripLeadingCommand(text)))) return false;
+  // V22.9.180(Codex 재검토 P1): rawText = 받은 글(text 는 다듬은 글일 수 있다 — 줄 바꿈이 없으면 여러 건 글인지 셀 수 없다). 붙여 쓴 예산 명령이 여러 건 글의 한 조각이면 예산 낱말이 아니다.
+  if (hasKakaoBudgetWordV229167(normalizeText(stripLeadingCommand(text)), { rawText: stripLeadingCommand(rawText) })) return false;
   if (isStrongKakaoTransactionInput(text, parsedList)) return true;
   const raw = normalizeText(stripLeadingCommand(text));
   if (!raw || !Array.isArray(parsedList) || parsedList.length !== 1) return false;
@@ -74812,8 +74813,15 @@ function kakaoCategoryAliasV229167(value = "") {
 // V22.9.180: ‘예산’ 바로 뒤에 정하는 말(설정·저장·등록·변경·수정)을 붙여 쓰고 그 뒤가 빈칸이나 끝인 꼴(‘예산설정 50만원’·‘식비 예산설정 30만원’·‘예산설정 식비 30만원’)도
 // 띄어 쓴 꼴(‘예산 설정 …’)과 같은 예산 낱말이다. 예전에는 이 꼴이 예산 낱말이 아니어서 단톡방의 방 기록 길이 50만 원 지출로 저장했고(1:1 은 예산 처리기가 먼저 받았다),
 // ‘예산설정 식비 30만원’ 은 1:1 에서도 지출이 됐다. 정하는 말 뒤에 다른 글자가 붙으면(‘예산설정회의 …’) 예전처럼 예산 낱말이 아니다. 금액 읽기는 그대로다.
-// Codex 처음 검토 P1-1: 붙여 쓴 꼴은 글 전체의 금액 자리가 하나일 때만 예산 낱말이다(아래 kakaoBudgetWordsV229167) — 금액이 여럿인 여러 건 글(‘커피 4700원\n예산설정 회의 다과 30000원’)은
-// 예전처럼 기록이다(예산 낱말이면 글 전체가 기록으로 가지 않아 보통 지출까지 저장되지 않았다).
+// Codex 처음 검토 P1-1·재검토 P1: 붙여 쓴 꼴은 금액이 든 조각이 하나인 글에서만 예산 낱말이다(아래 kakaoBudgetMoneyPiecesV229180·kakaoBudgetWordsV229167) — 여러 건 글
+// (‘커피 4700원\n예산설정 회의 다과 30000원’)은 예전처럼 기록이다(예산 낱말이면 글 전체가 기록으로 가지 않아 보통 지출까지 저장되지 않았다). 한 조각에 금액 자리가
+// 둘인 한 줄 명령(‘예산설정 50만원 2027 1월’·‘예산변경 30만원 50만원으로’)은 여러 건 글이 아니라 예산 말이다(금액 자리 수로 보면 두 지출로 저장됐다).
+// 조각 경계 = 줄 바꿈·쉼표(숫자 사이 제외)·세미콜론·가운뎃점·띄운 빗금·문장 끝·이음말 — 해석기의 기록 조각(nlu/transaction-parser.js splitTransactionClauses)과 같은 경계다.
+const KAKAO_BUDGET_PIECE_END_V229180 = /\r?\n|(?<!\d)[,，]|[,，](?!\d)|[;；·]|(?<=\s)\/|\/(?=\s)|[.!?](?=\s|$)|(?<=^|\s)(?:그리고|또|추가로|다음으로)\s|(?<=[가-힣]{2})(?:랑|하고)\s/;
+// 받은 글(줄 바꿈이 남은 글 — 다듬으면 줄 바꿈이 빈칸이 된다)에서 금액 자리가 든 조각 수.
+function kakaoBudgetMoneyPiecesV229180(raw = "") {
+  return String(raw || "").split(KAKAO_BUDGET_PIECE_END_V229180).filter((piece) => moneyTokenSpans(piece).length > 0).length;
+}
 const KAKAO_BUDGET_GLUED_VERB_V229180 = /^(?:설정|저장|등록|변경|수정)(?=\s|$)/;
 const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d|(?:설정|저장|등록|변경|수정)(?:\s|$))/g;
 const KAKAO_BUDGET_PREFIX_MONTH_V229167 = /^(?:20\d{2}년|재작년|작년|올해|금년|내년)?\d{1,2}월$/;
@@ -74847,19 +74855,22 @@ function kakaoBudgetGluedAmountV229167(t = "", end = 0, until = t.length) {
   if (!won && !/\d/.test(t[end] || "")) return null;
   return moneyTokenSpans(t.slice(end + won, until))[0]?.start === 0;
 }
-// 다듬은 글(normalizeText)의 예산 낱말 자리들(위 두 조건을 지난 것만).
-function kakaoBudgetWordsV229167(t = "") {
+// 다듬은 글(normalizeText)의 예산 낱말 자리들(위 두 조건을 지난 것만). pieces = 받은 글의 금액이 든 조각 수(kakaoBudgetMoneyPiecesV229180 — 모르면 1).
+function kakaoBudgetWordsV229167(t = "", { pieces = 1 } = {}) {
   if (!t.includes("예산")) return [];
   const all = [...t.matchAll(KAKAO_BUDGET_WORD_AT_V229167)];
   return all.filter((m, i) => {
     if (kakaoBudgetGluedAmountV229167(t, m.index + m[0].length, i + 1 < all.length ? all[i + 1].index : t.length) === false) return false;
-    // V22.9.180(Codex 처음 검토 P1-1): 붙여 쓴 정하는 말(‘예산설정’)은 금액 자리가 하나인 글에서만 예산 낱말이다(위 KAKAO_BUDGET_GLUED_VERB_V229180 설명).
-    if (KAKAO_BUDGET_GLUED_VERB_V229180.test(t.slice(m.index + m[0].length)) && moneyTokenSpans(t).length > 1) return false;
+    // V22.9.180(Codex 처음 검토 P1-1·재검토 P1): 붙여 쓴 정하는 말(‘예산설정’)은 금액이 든 조각이 하나인 글에서만 예산 낱말이다(위 KAKAO_BUDGET_GLUED_VERB_V229180 설명).
+    if (KAKAO_BUDGET_GLUED_VERB_V229180.test(t.slice(m.index + m[0].length)) && pieces > 1) return false;
     return kakaoBudgetPrefixOkV229167(m[2]) || kakaoBudgetWholeCommandV229167(t, m);
   });
 }
-function hasKakaoBudgetWordV229167(text = "") {
-  return kakaoBudgetWordsV229167(normalizeText(foldInputWidth(String(text || "")))).length > 0;
+// V22.9.180: rawText = 조각을 셀 받은 글(줄 바꿈이 남은 글 — 다듬은 글을 text 로 넘기는 곳이 준다). 없으면 text 에서 센다.
+function hasKakaoBudgetWordV229167(text = "", { rawText } = {}) {
+  const folded = foldInputWidth(String(text || ""));
+  const pieces = kakaoBudgetMoneyPiecesV229180(rawText === undefined ? folded : foldInputWidth(String(rawText || "")));
+  return kakaoBudgetWordsV229167(normalizeText(folded), { pieces }).length > 0;
 }
 // 금액 뒤에 붙는 ‘그렇게 정해 달라’ 는 꼬리 — 떼고 설정한다(‘예산 100만원으로 해줘’·‘예산 100만원 설정해줘’·‘예산 100만원이야’·‘예산 100만원으로’).
 const KAKAO_BUDGET_SET_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:(?:해|바꿔|잡아|정해|올려|줄여|설정\s?해|변경\s?해|수정\s?해)\s?(?:줘|줘요|주세요)|설정|변경|이야|입니다|이에요|이요|요|임)?$/;
@@ -74873,8 +74884,8 @@ const KAKAO_BUDGET_ASK_TAIL_V229167 = /^\s?(?:(?:으로|로)\s?)?(?:(?:이|인|�
 // 보이지 않아 전체 예산 600,000원을 썼다(운영 V22.9.166 = 묻는 말 안내, 쓰기 0). 물음표 뒤에 꾸밈 밖의 글자(낱말·숫자)가 오면 예전처럼 끝 물음표가 아니다.
 const KAKAO_BUDGET_ASK_MARK_V229167 = /[?？](?:[\s?？!！.~ㅋㅎㅠㅜㅡ^;:)(\-_*♡♥☆★…'"]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)*$/u;
 // 예산 낱말을 ‘<앞 이름> 예산’ 꼴로 펴고(조사를 떼고 붙여 쓴 이름을 띄운다 — 바로 뒤에 붙인 금액도 띄운다), 맨 앞의 ‘한 달’ 과 금액 뒤 꼬리를 뗀다. 예산 낱말이 없으면 그대로 돌려준다.
-function kakaoBudgetCommandShapeV229167(t = "") {
-  const words = kakaoBudgetWordsV229167(t);
+function kakaoBudgetCommandShapeV229167(t = "", { pieces = 1 } = {}) {
+  const words = kakaoBudgetWordsV229167(t, { pieces });
   if (!words.length) return { text: t, stated: false, asked: false };
   let shaped = "";
   let from = 0;
@@ -74951,7 +74962,7 @@ function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
   // V22.9.93 Q-2: ‘식비 예산 300.000원’이 300원이 됐다 — 거래 입구와 같은 접기를 지난다.
   // V22.9.167 K1: 예산 낱말의 조사·붙여 쓴 이름·‘한 달’·금액 뒤 꼬리를 먼저 다듬는다(kakaoBudgetCommandShapeV229167). 정했다고 알리는 꼬리면 받지 않는다(백스톱 안내).
   const folded = foldInputWidth(String(text || ""));
-  const shapedV229167 = kakaoBudgetCommandShapeV229167(normalizeText(folded));
+  const shapedV229167 = kakaoBudgetCommandShapeV229167(normalizeText(folded), { pieces: kakaoBudgetMoneyPiecesV229180(folded) });
   if (shapedV229167.stated) return null;
   if (!askOk && (shapedV229167.asked || KAKAO_BUDGET_ASK_MARK_V229167.test(folded.trim()))) return null;
   const t = shapedV229167.text;
@@ -76787,7 +76798,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
   // V22.9.167 K1: 예산 낱말이 든 강한 기록 입력(‘예산을 100만원으로’)은 첫 기록·방 기록으로 보내지 않는다 — isKakaoFirstRecordInput 이 강한 기록 입력 판정보다 먼저 뺀다
   // (그 밖의 말은 예전 ‘강한 기록 입력 || 첫 기록 꼴’ 과 같다 — 그 함수가 강한 기록 입력이면 참으로 시작한다).
-  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList);
+  // V22.9.180(Codex 재검토 P1): 여러 건 글인지 셀 받은 글(commandText 는 줄 바꿈이 빈칸이 된 글)을 함께 넘긴다.
+  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList, { rawText: utterance });
   const kakaoUserKey = getKakaoUserKey(payload);
   const nickname = getKakaoNickname(payload);
   const skillConfigured = !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -77576,7 +77588,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     await saveKakaoBudget(env, household.id, directBudget.month, category, directBudget.amount);
     // V22.9.180(Codex 처음 검토 P2-1): 예산 설정 단계가 열린 채 금액 있는 예산 명령으로 예산을 정했으면 그 단계를 닫는다(읽었던 흐름 상태가 그대로일 때만 — V22.9.159 와 같은 함수).
     // 예전에는 붙여 쓴 ‘예산설정 50만원’ 이 지출로 저장되며 그 저장 답이 단계를 닫았고, 이 판에서 예산이 되면서 단계가 남아 다음 말(‘식비’)을 옛 단계가 받았다. 단계가 없으면 DB 를 부르지 않는다.
-    if (activeFlowBeforeRouting?.flow === "budget_setup") await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting);
+    // Codex 재검토 P2: 닫기가 실패해도(설정 줄 쓰기 오류) 이미 저장한 예산의 답을 깨뜨리지 않는다 — 단계는 남고(다음 말을 그 단계가 받는다 — 잘못 쓰는 것 없음) 예산 답은 그대로다.
+    if (activeFlowBeforeRouting?.flow === "budget_setup") await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, activeFlowBeforeRouting).catch(() => false);
     const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, household.id, directBudget.month) : "";
     return kakaoText(`✅ ${directBudget.month} ${category === "__total" ? "전체 월" : category} 예산을 설정했어요.\n\n설정 금액: ${numberWithCommas(directBudget.amount)}원${totalNote}`, [["남은예산", "남은예산"], ["예산설정", "예산설정"]]);
   }

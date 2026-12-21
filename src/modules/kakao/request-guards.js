@@ -169,11 +169,12 @@ function isStrongKakaoTransactionInput(text = "", parsedList = []) {
 
 // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록 자동 준비는 "밥 4500원", "물 1000원"처럼 한 글자 내용도 받는다. 강한 입력
 // 판정(내용 두 글자 이상)은 그대로 두고, 단위(원)가 분명한 한 건짜리 기록만 더 받는다. 첫 기록 자동 준비 자리에서만 쓴다.
-function isKakaoFirstRecordInput(text = "", parsedList = []) {
+function isKakaoFirstRecordInput(text = "", parsedList = [], { rawText = text } = {}) {
   // V22.9.167 K1(A — 12-09 후보 재현): 예산 낱말이 조사·붙여 쓴 이름과 함께 든 말(‘예산을 100만원으로’·‘식비예산은 30만원’ — household-budget-commands.js
   // hasKakaoBudgetWordV229167)은 강한 기록 입력이어도 기록으로 저장하는 길(1:1 첫 기록·방 기록·저장 지점 자동 고름 — skill-handler.js firstRecordInput)로 보내지 않는다.
   // 그 말은 예산 처리기가 받는다(설정 또는 예산 안내 — 기록 저장 없음). 강한 기록 입력 판정(위)은 예전 그대로라 길 고르기 읽기·열린 수정 창·명령 관문은 예전과 같다.
-  if (hasKakaoBudgetWordV229167(normalizeText(stripLeadingCommand(text)))) return false;
+  // V22.9.180(Codex 재검토 P1): rawText = 받은 글(text 는 다듬은 글일 수 있다 — 줄 바꿈이 없으면 여러 건 글인지 셀 수 없다). 붙여 쓴 예산 명령이 여러 건 글의 한 조각이면 예산 낱말이 아니다.
+  if (hasKakaoBudgetWordV229167(normalizeText(stripLeadingCommand(text)), { rawText: stripLeadingCommand(rawText) })) return false;
   if (isStrongKakaoTransactionInput(text, parsedList)) return true;
   const raw = normalizeText(stripLeadingCommand(text));
   if (!raw || !Array.isArray(parsedList) || parsedList.length !== 1) return false;
