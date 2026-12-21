@@ -63,6 +63,11 @@ await withClock(DAY, async () => {
   }
   // 띄어 쓴 분류 이름 꼴(앞 판에서 1:1 은 예산 처리기가 받던 말)도 첫 기록이 아니다 — 예산 처리기가 받는 말이면 기록 길로 가지 않는다.
   check(() => assert(parseDirectBudgetSetCommand("모임비예산 설정 5만원") && !isKakaoFirstRecordInput("모임비예산 설정 5만원", parseMultipleTransactions("모임비예산 설정 5만원", {})), "첫 기록으로 읽힌다"), "1 첫 기록 아님: 예산 처리기가 받는 ‘모임비예산 설정 5만원’");
+  // 목록 밖 이름(사용자 분류일 수 있는 ‘모임비’)에 붙여 쓴 꼴은 글 전체가 예산 명령 꼴일 때 예산 낱말이다 — ‘모임비예산 5만원’ 과 같다(묻는 꼴도 기록이 아니다).
+  for (const text of ["모임비예산설정 5만원", "모임비예산설정 5만원?", "모임비예산수정 5만원 했어"]) {
+    check(() => assert(hasKakaoBudgetWordV229167(text) && !isKakaoFirstRecordInput(text, parseMultipleTransactions(text, {})), "예산 낱말이 아니거나 첫 기록으로 읽힌다"), `1 목록 밖 이름: ‘${text}’ 는 예산 낱말이고 기록이 아니다`);
+  }
+  check(() => assert(hasKakaoBudgetWordV229167("모임비예산 5만원") && !hasKakaoBudgetWordV229167("모임비예산설정 회비 5만원"), "대조가 어긋난다"), "1 목록 밖 이름 대조: ‘모임비예산 5만원’ 은 예산 낱말, ‘모임비예산설정 회비 5만원’ 은 아니다(글 전체 꼴이 아님)");
   for (const text of RECORDS) {
     check(() => assert(!hasKakaoBudgetWordV229167(text) && !parseDirectBudgetSetCommand(text) && isKakaoFirstRecordInput(text, parseMultipleTransactions(text, {})), "예산 말로 읽힌다"), `1 좁게: ‘${text}’ 는 예전처럼 기록`);
   }
