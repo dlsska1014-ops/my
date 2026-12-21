@@ -742,7 +742,11 @@ function kakaoCategoryAliasV229167(value = "") {
 // (금액 읽기를 넓히지 않는다).
 // V22.9.167 검토 R2-11: 원화 기호를 붙여 쓴 금액(‘식비 예산을₩80000’ — 다듬은 글 ‘예산을원80000’)도 띄어 쓴 꼴(‘식비 예산을 ₩80000’ — 분류 안내, 저장 0)과 같이 본다 —
 // 예전(R1-4)에는 기호 앞에 빈칸이 없으면 예산 낱말이 아니어서 80,000원 지출로 저장됐다. 금액 읽기는 그대로다(기호 뒤 숫자가 금액 자리로 시작할 때만).
-const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d)/g;
+// V22.9.180: ‘예산’ 바로 뒤에 정하는 말(설정·저장·등록·변경·수정)을 붙여 쓰고 그 뒤가 빈칸이나 끝인 꼴(‘예산설정 50만원’·‘식비 예산설정 30만원’·‘예산설정 식비 30만원’)도
+// 띄어 쓴 꼴(‘예산 설정 …’)과 같은 예산 낱말이다. 예전에는 이 꼴이 예산 낱말이 아니어서 단톡방의 방 기록 길이 50만 원 지출로 저장했고(1:1 은 예산 처리기가 먼저 받았다),
+// ‘예산설정 식비 30만원’ 은 1:1 에서도 지출이 됐다. 정하는 말 뒤에 다른 글자가 붙으면(‘예산설정회의 …’) 예전처럼 예산 낱말이 아니다. 금액 읽기는 그대로다.
+const KAKAO_BUDGET_GLUED_VERB_V229180 = /^(?:설정|저장|등록|변경|수정)(?=\s|$)/;
+const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d|(?:설정|저장|등록|변경|수정)(?:\s|$))/g;
 const KAKAO_BUDGET_PREFIX_MONTH_V229167 = /^(?:20\d{2}년|재작년|작년|올해|금년|내년)?\d{1,2}월$/;
 const KAKAO_BUDGET_HEAD_MONTH_V229167 = /^(?:이번\s?달|이달|다음\s?달|지난\s?달|저번\s?달|지지난\s?달|저저번\s?달|한\s?달|(?:(?:20\d{2}년|재작년|작년|지난\s?해|올해|금년|내년|다음\s?해)\s?)?\d{1,2}\s?월)$/;
 let kakaoBudgetPrefixWordsV229167 = null; // 처음 쓸 때 만든다(기본 분류 목록은 다른 모듈의 값이다)
@@ -759,7 +763,8 @@ function kakaoBudgetPrefixOkV229167(name = "") {
 function kakaoBudgetWholeCommandV229167(t = "", m = null) {
   const head = t.slice(0, m.index).trim();
   if (head && !KAKAO_BUDGET_HEAD_MONTH_V229167.test(head)) return false;
-  const rest = t.slice(m.index + m[0].length);
+  // V22.9.180: 예산 낱말에 붙여 쓴 정하는 말(‘모임비예산설정 5만원’)은 떼고 본다 — ‘모임비예산 5만원’ 과 같다.
+  const rest = t.slice(m.index + m[0].length).replace(KAKAO_BUDGET_GLUED_VERB_V229180, "");
   const spans = moneyTokenSpans(rest);
   if (spans.length !== 1 || rest.slice(0, spans[0].start).trim()) return false;
   const tail = rest.slice(spans[0].end);
@@ -804,7 +809,8 @@ function kakaoBudgetCommandShapeV229167(t = "") {
   let from = 0;
   for (const m of words) {
     const end = m.index + m[0].length;
-    shaped += `${t.slice(from, m.index)}${m[1]}${m[2] ? `${m[2]} ` : ""}예산${/^(?:\d|원\d)/.test(t.slice(end, end + 2)) ? " " : ""}`;
+    // V22.9.180: 붙여 쓴 정하는 말(‘예산설정’)도 띄운다 — 아래 예산 명령 읽기가 띄어 쓴 꼴(‘예산 설정 50만원’·‘예산 설정 식비 30만원’)로 읽는다.
+    shaped += `${t.slice(from, m.index)}${m[1]}${m[2] ? `${m[2]} ` : ""}예산${/^(?:\d|원\d)/.test(t.slice(end, end + 2)) || KAKAO_BUDGET_GLUED_VERB_V229180.test(t.slice(end)) ? " " : ""}`;
     from = end;
   }
   shaped = `${shaped}${t.slice(from)}`.replace(/^한\s?달\s+/, "");
