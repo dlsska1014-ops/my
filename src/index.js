@@ -4102,7 +4102,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.179-REPLY-TRIM";
+const APP_VERSION = "V22.9.180-BUDGET-SET";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -5780,6 +5780,10 @@ const SUBSCRIPTION_CASE = [
 // V22.9.174(사용자 2026-12-17 — 채널 소식 카드의 ‘이렇게 쓰세요’ 를 업데이트 소식에도): 묶음에 howto(‘이렇게 쓰세요’ 줄 1~5 — 없으면 키를 두지 않는다, 지금 쓰는 법)를 둘 수 있다. 화면은 바뀐 것 목록 뒤의
 // ‘이렇게 쓰세요’ 목록이고, RSS 는 설명 끝에 ‘이렇게 쓰세요:’ 와 그 줄들을 잇는다. 예시는 지어낸 값만 쓴다. 줄의 사실은 validate-v229174-updates-howto 가 실제 답·화면과 대조한다.
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-21", versions: ["V22.9.180"], title: "카카오톡 ‘예산설정’ 말을 예산으로", items: [
+    "단톡방에서 ‘@말해가계부 예산설정 50만원’처럼 보내면 50만 원 지출로 저장되던 것을 고쳐, 1:1처럼 이번 달 예산을 정하게 했습니다.",
+    "‘예산설정 식비 30만원’처럼 분류를 뒤에 적거나 ‘예산변경’·‘예산수정’으로 보내도 예산을 정하게 했습니다.",
+  ] },
   { date: "2026-12-20", versions: ["V22.9.179"], title: "카카오톡 기록 답을 짧게", items: [
     "카카오톡에서 기록하면 ‘01번 커피 · 4,500원 · 카페/간식 · 💸 지출 저장했어요’처럼 한 줄로 알려 드리게 했습니다.",
     "단톡방에서는 가계부 이름 줄을 빼고, 함께 쓰는 방이면 누가 쓴 기록인지 줄 끝에 이름을 붙였습니다.",

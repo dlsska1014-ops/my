@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_179.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_180.sha256",
 );
 const validationScripts = [
   ["V22.9.180 예산 명령 결함 고침(‘예산’ 바로 뒤에 정하는 말 — 설정·저장·등록·변경·수정 — 을 붙여 쓰고 뒤가 빈칸이나 끝인 꼴은 띄어 쓴 꼴과 같은 예산 명령이다: 단톡방 ‘@말해가계부 예산설정 50만원’·‘식비 예산설정 30만원’·‘예산변경 40만원’ 은 방 가계부 예산을 정하고 지출로 저장하지 않으며, 1:1·단톡방 ‘예산설정 식비 30만원’ 은 식비 예산이다. 예산 처리기가 받는 말은 첫 기록·방 기록 길로 가지 않는다. 처음 부른 방은 방 가계부를 준비하고 예산을 정하며, 처음 쓰는 1:1 사람은 가계부를 만들어 지출로 저장하지 않는다. 묻는·정했다고 알리는 말은 예산 안내. 좁게 — ‘예산설정회의 …’·‘예산안 …’·‘저예산 …’ 은 예전처럼 기록. DB 호출은 띄어 쓴 꼴보다 많지 않다)", "validation/validate-v229180-budget-set.mjs"],
