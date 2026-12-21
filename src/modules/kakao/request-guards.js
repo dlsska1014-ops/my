@@ -29,8 +29,7 @@ import {
   isKakaoFlowCancelCommand, isKakaoGuidedCommand, isKakaoStartCommand,
 } from "./guided-flow-state.js";
 import {
-  hasKakaoBudgetWordV229167, isKakaoReservedCreateFlowReply, parseDirectBudgetSetCommand,
-  parseKakaoSummaryRange,
+  hasKakaoBudgetWordV229167, isKakaoReservedCreateFlowReply, parseKakaoSummaryRange,
 } from "./household-budget-commands.js";
 import { normalizeKakaoButtonLabel } from "./skill-handler.js";
 import { parseKakaoSeparatePurchaseCommand } from "./separate-purchase.js";
@@ -175,9 +174,6 @@ function isKakaoFirstRecordInput(text = "", parsedList = []) {
   // hasKakaoBudgetWordV229167)은 강한 기록 입력이어도 기록으로 저장하는 길(1:1 첫 기록·방 기록·저장 지점 자동 고름 — skill-handler.js firstRecordInput)로 보내지 않는다.
   // 그 말은 예산 처리기가 받는다(설정 또는 예산 안내 — 기록 저장 없음). 강한 기록 입력 판정(위)은 예전 그대로라 길 고르기 읽기·열린 수정 창·명령 관문은 예전과 같다.
   if (hasKakaoBudgetWordV229167(normalizeText(stripLeadingCommand(text)))) return false;
-  // V22.9.180: 예산 처리기(skill-handler.js 의 parseDirectBudgetSetCommand 자리)가 예산 설정으로 받는 말도 기록으로 저장하는 길로 보내지 않는다 — 예전에는 1:1 에서 예산 처리기가
-  // 받는(예산 설정 또는 분류 안내) ‘모임비예산 설정 5만원’ 같은 꼴을 단톡방의 방 기록 길이 먼저 받아 지출로 저장했다. 1:1 은 예산 처리기가 이 말을 먼저 받으므로 예전과 같다. DB 를 부르지 않는다.
-  if (parseDirectBudgetSetCommand(stripLeadingCommand(text))) return false;
   if (isStrongKakaoTransactionInput(text, parsedList)) return true;
   const raw = normalizeText(stripLeadingCommand(text));
   if (!raw || !Array.isArray(parsedList) || parsedList.length !== 1) return false;

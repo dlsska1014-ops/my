@@ -745,6 +745,8 @@ function kakaoCategoryAliasV229167(value = "") {
 // V22.9.180: ‘예산’ 바로 뒤에 정하는 말(설정·저장·등록·변경·수정)을 붙여 쓰고 그 뒤가 빈칸이나 끝인 꼴(‘예산설정 50만원’·‘식비 예산설정 30만원’·‘예산설정 식비 30만원’)도
 // 띄어 쓴 꼴(‘예산 설정 …’)과 같은 예산 낱말이다. 예전에는 이 꼴이 예산 낱말이 아니어서 단톡방의 방 기록 길이 50만 원 지출로 저장했고(1:1 은 예산 처리기가 먼저 받았다),
 // ‘예산설정 식비 30만원’ 은 1:1 에서도 지출이 됐다. 정하는 말 뒤에 다른 글자가 붙으면(‘예산설정회의 …’) 예전처럼 예산 낱말이 아니다. 금액 읽기는 그대로다.
+// Codex 처음 검토 P1-1: 붙여 쓴 꼴은 글 전체의 금액 자리가 하나일 때만 예산 낱말이다(아래 kakaoBudgetWordsV229167) — 금액이 여럿인 여러 건 글(‘커피 4700원\n예산설정 회의 다과 30000원’)은
+// 예전처럼 기록이다(예산 낱말이면 글 전체가 기록으로 가지 않아 보통 지출까지 저장되지 않았다).
 const KAKAO_BUDGET_GLUED_VERB_V229180 = /^(?:설정|저장|등록|변경|수정)(?=\s|$)/;
 const KAKAO_BUDGET_WORD_AT_V229167 = /(^|\s)(\S*?)예산(?:은|는|을|를|이|가|도|으로)?(?=\s|$|\d|원\d|(?:설정|저장|등록|변경|수정)(?:\s|$))/g;
 const KAKAO_BUDGET_PREFIX_MONTH_V229167 = /^(?:20\d{2}년|재작년|작년|올해|금년|내년)?\d{1,2}월$/;
@@ -784,6 +786,8 @@ function kakaoBudgetWordsV229167(t = "") {
   const all = [...t.matchAll(KAKAO_BUDGET_WORD_AT_V229167)];
   return all.filter((m, i) => {
     if (kakaoBudgetGluedAmountV229167(t, m.index + m[0].length, i + 1 < all.length ? all[i + 1].index : t.length) === false) return false;
+    // V22.9.180(Codex 처음 검토 P1-1): 붙여 쓴 정하는 말(‘예산설정’)은 금액 자리가 하나인 글에서만 예산 낱말이다(위 KAKAO_BUDGET_GLUED_VERB_V229180 설명).
+    if (KAKAO_BUDGET_GLUED_VERB_V229180.test(t.slice(m.index + m[0].length)) && moneyTokenSpans(t).length > 1) return false;
     return kakaoBudgetPrefixOkV229167(m[2]) || kakaoBudgetWholeCommandV229167(t, m);
   });
 }
