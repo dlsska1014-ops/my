@@ -11,6 +11,7 @@
     "validate:v229181-command-guard": "node validation/validate-v229181-command-guard.mjs",
     "validate:v229181-protected-corpus": "node validation/validate-v229181-protected-corpus.mjs",
     "validate:v229181-date-boundary": "node validation/validate-v229181-date-boundary.mjs",
+    "validate:v229181-amount-whole": "node validation/validate-v229181-amount-whole.mjs",
     "validate:v229180-budget-set": "node validation/validate-v229180-budget-set.mjs",
     "validate:v229179-reply-trim": "node validation/validate-v229179-reply-trim.mjs",
     "validate:v229178-range-settle": "node validation/validate-v229178-range-settle.mjs",

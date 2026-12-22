@@ -773,6 +773,25 @@ function quickAmountFieldState(field, normalize = false) {
   return { valid, value: valid ? value : 0 };
 }
 
+// V22.9.181 R5: 이어 쓴 금액을 일부만 읽은 글인가(참이면 저장하지 않고 다시 묻는다). moneyTokenSpans 가 읽은 조각이 이어 쓴 금액의 한쪽뿐인지만 본다 — 금액을 조립하거나 더하지
+// 않으므로 읽는 꼴은 넓어지지 않는다. 카카오·가져오기·웹 빠른 입력(화면과 서버)이 같은 본문을 쓴다(글은 normalizeInputText 로 다듬은 한 줄).
+//  1) 읽은 금액 바로 앞에 다른 금액이 붙어 있다: ‘적금 2천만3천원’(3,000원만 읽었다)·‘100만원5천원’. 이름의 끝이면 아니다(‘순천만3000원’).
+//  2) ‘원’ 없이 만·억으로 끝난 금액 바로 뒤에 그보다 작은 금액이 따로 섰다: ‘2천만 3천원’(두 건으로 갈라졌다). ‘3만 5천원’ 은 한 금액으로 읽히므로 여기 오지 않는다.
+//  3) 맨 숫자 금액 뒤에 0 만 든 묶음이 남았다: ‘커피 500 000원’(500원)·‘45 00원’(45원).
+function moneyTextCutV229181(text = "") {
+  const source = String(text || ""), spans = moneyTokenSpans(source);
+  return spans.some((span, index) => {
+    const prev = spans[index - 1], gap = source.slice(prev ? prev.end : 0, span.start);
+    const glued = (gap.match(/[\d,.일이삼사오육칠팔구십백천만억원]+$/) || [""])[0];
+    if (glued && (/^\d/.test(glued) || !/[가-힣A-Za-z]/.test(gap.charAt(gap.length - glued.length - 1)))) {
+      const heads = moneyTokenSpans(glued);
+      if (heads.length === 1 && heads[0].start === 0 && heads[0].end === glued.length) return true;
+    }
+    if (prev && /^\s+$/.test(gap) && /[만억]$/.test(prev.raw) && span.amount < (/억$/.test(prev.raw) ? 100000000 : 10000)) return true;
+    return /\d$/.test(span.raw) && /^\s+0{2,}(?!\d)/.test(source.slice(span.end));
+  });
+}
+
 // V22.9.93 Q-26: 한 줄에 금액이 몇 건인지 센다. 카카오의 문장 구분(쉼표·세미콜론·가운뎃점·띄운 빗금)을 지우고 세므로 ‘빵 2600, 우산 4700’ 도 두 건이다.
 function quickAmountCount(text = "") {
   return moneyTokenSpans(String(text || "").replace(/[,，;；·](?!\d)|\s\/\s/g, " ")).length;
@@ -820,6 +839,7 @@ function quickSmartInputController(config) {
   // 홈 자산(mobileHomeJsAsset)이 이 함수를 함께 싣는다. 함께 실리지 않은 화면에서도 입력이 멈추지 않게 typeof 로 먼저 본다.
   // V22.9.165 W5(F-27): 웹은 둘째 값 { words: true } 로 띄어 쓴 통화 낱말(‘호텔 100 유로’·‘쌀국수 50000 동’)까지 본다 — 카카오 기록 되묻기와 같은 판정(옛 자산의 이 함수는 둘째 값을 모른다).
   const foreignIn = (text) => typeof foreignCurrencyAmountIn === "function" && foreignCurrencyAmountIn(text, { words: true });
+  const cutIn = (text) => typeof moneyTextCutV229181 === "function" && moneyTextCutV229181(text);
   // V22.9.165 W5(F-27 = AGY A4-1): 구분을 직접 고르게 하는 까닭은 둘이다 — 결제·승인 취소("cancel")와, 수입으로 읽힌 대출 꼴 이자("loan", quickLoanInterestIncome — 카카오가 묻는 말).
   // 대출 꼴 이자를 지출로 바꿔 채우지 않고 고르게 하는 것은 카카오가 같은 말을 저장하지 않고 수입·지출을 묻기 때문이다(받는 쪽의 이자일 수도 있다). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
   // V22.9.167 W1·W2: 까닭 둘을 더한다 — ‘취소’ 로 끝나는 지출 글("cancel_end", cancelEndAskV229167 — 카카오가 결제·승인 취소와 같이 묻는 말)과 ‘환불’ 의 부정·대기 꼴
@@ -889,11 +909,12 @@ function quickSmartInputController(config) {
       return;
     }
     const text=readLine(typed), scan=normalizeInputText(text);
-    const value=config.amount(scan), parsedDate=config.date(scan,todayNow());
+    // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(‘적금 2천만3천원’·‘커피 500 000원’)은 금액을 채우지 않는다(카카오·서버와 같은 판정 — 금액 칸에 직접 넣으면 저장된다).
+    const cut=cutIn(scan), value=cut?0:config.amount(scan), parsedDate=config.date(scan,todayNow());
     const type=readType(scan,text,typed), payment=config.payment(text), category=config.category(text,type);
     confirmType=typeAsk(text,type);
     const token=moneyTokenSpans(scan)[0]?.raw || "";
-    manyAmounts=quickAmountCount(scan)>1;
+    manyAmounts=!cut&&quickAmountCount(scan)>1;
     foreignAmount=foreignIn(typed);
     if (typed!==splitText) { splitText=typed; splitSettled=false; }
     if (!manual.amount) { amount.value=value && !foreignAmount ? new Intl.NumberFormat("ko-KR").format(value) : ""; invalidAmount=!value && !foreignAmount; }
@@ -955,7 +976,9 @@ function quickSmartInputController(config) {
     const text = byId("rawTextInput")?.value || "";
     const restoredScan = normalizeInputText(readLine(text.trim()));
     confirmType = typeAsk(text, config.type(restoredScan));
-    manyAmounts = quickAmountCount(restoredScan) > 1;
+    const restoredCut = cutIn(restoredScan);
+    if (restoredCut && !manual.amount && amount) amount.value = "";
+    manyAmounts = !restoredCut && quickAmountCount(restoredScan) > 1;
     foreignAmount = foreignIn(text);
     splitSettled = manual.amount || manual.memo; splitText = text.trim();
     invalidAmount = !quickAmountFieldState(amount, true).valid;
@@ -990,8 +1013,8 @@ function quickSmartInputController(config) {
 }
 // @build:exports-start
 export {
-  cancelEndAskV229167, explicitDateIntent, incomeNounEndV229166, moneyTokenSpans, quickAmountCount,
-  quickAmountFieldState, quickInputDate, quickLoanInterestIncome, quickSmartInputController,
-  transactionTypeFromText,
+  cancelEndAskV229167, explicitDateIntent, incomeNounEndV229166, moneyTextCutV229181,
+  moneyTokenSpans, quickAmountCount, quickAmountFieldState, quickInputDate, quickLoanInterestIncome,
+  quickSmartInputController, transactionTypeFromText,
 };
 // @build:exports-end

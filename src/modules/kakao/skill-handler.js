@@ -66,10 +66,11 @@ import { handleKakaoEditCommandV4, handleKakaoEditSessionMessageV4 } from "./edi
 import {
   KAKAO_TOO_LONG_TEXT_V229168, armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight,
   isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput,
-  kakaoCancelNoticeTextV229167, kakaoChangeRequestReply, kakaoDeferredReply,
-  kakaoDotQuantityAskTextV229167, kakaoInvalidDateTextV229181, kakaoInvalidDateV229181,
-  kakaoNoRecordGuardV229168, kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120,
-  kakaoRecordGuardV229120, kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
+  kakaoCancelNoticeTextV229167, kakaoChangeRequestReply, kakaoCutAmountGuardV229181,
+  kakaoCutAmountV229181, kakaoDeferredReply, kakaoDotQuantityAskTextV229167,
+  kakaoInvalidDateTextV229181, kakaoInvalidDateV229181, kakaoNoRecordGuardV229168,
+  kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
+  kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
   looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, stripKakaoBotMention,
   stripLeadingCommand,
 } from "./request-guards.js";
@@ -804,6 +805,8 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.95 R-20: 외화 금액(‘커피 $100’·‘USD 100 커피’)이 하나라도 있는 말은 금액을 읽지 않고 되묻는다(직접·방 같은 입구). 예전에는 $ 를 지운
   // 숫자가 원화로 저장됐다(100원). 고치는 말·예산 말도 같다. 열린 수정 세션·단계 흐름은 그대로 두므로 원화로 다시 보내면 이어진다.
   if (!settleBulkCommand && foreignCurrencyAmountIn(utterance)) { facts.early = "foreign"; return facts; }
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽을 기록(‘적금 2천만3천원’·‘커피 500 000원’)은 날짜를 못 읽은 글처럼 먼저 되묻는다 — 열린 수정 창이 그 글을 값으로 읽지 않게.
+  if (!notRecord && !editLikeUtterance && kakaoCutAmountV229181(utterance, preParsedList, { named: true })) { facts.early = "amount_cut"; return facts; }
   const strongTransactionInput = isStrongKakaoTransactionInput(commandText, preParsedList);
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
@@ -886,6 +889,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(text);
   }
   if (routeFacts.early === "foreign") return kakaoText(kakaoForeignAmountText(origin));
+  if (routeFacts.early === "amount_cut") return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(utterance), "", env);
   const { strongTransactionInput, recordGuard, roomRestartCommand, guardToday: guardTodayV229120 } = routeFacts;
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
@@ -1808,6 +1812,8 @@ ${formatRecentTransactions(rows)}`);
     const small = preParsedList.blocked.amount;
     return kakaoText(`금액이 ${small}원으로 읽혀 저장하지 않았어요. 정말 ${small}원이면 "${small}원"처럼 원을 붙여 다시 보내 주세요.`);
   }
+  // V22.9.181 R5: 금액만 보낸 답(‘2천만 3천원’)인데 받을 단계가 없으면 여기서 되묻는다(고치는 말은 아래가 제 말로 답한다).
+  if (!looksLikeKakaoEditCommandV4(commandText) && kakaoCutAmountV229181(utterance, preParsedList)) return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(utterance), editSessionNotice, env);
   // D3: 날짜를 읽지 못한 수정·삭제 명령("지난주 금요일 01번 금액 5000")이 여기까지 오면 새 기록으로 저장하지 않는다.
   if (looksLikeKakaoEditCommandV4(commandText)) return kakaoText("수정·삭제 명령으로 보여서 새 기록으로 저장하지 않았어요.\n날짜는 이렇게 붙여 주세요.\n어제 수정 01번 금액 13000\n7월 10일 삭제 01번");
   // V22.9.167 K8 M: ‘계정 삭제’·‘전체 삭제’·‘데이터 삭제’·‘분류 추가’·‘분류 목록’·‘분류 바꾸고 싶어’ 는 고치는 말 판정(아래 — ‘기록을 고치거나 지우려는 말로 보여서…’)보다

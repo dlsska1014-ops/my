@@ -43,7 +43,7 @@ import {
   KAKAO_ROLE_CHECK_FAILED_TEXT, joinHouseholdByCode, readHouseholdRoleOrFailure, roleBlockedMessage,
 } from "../domain/users-households.js";
 import { isInviteCommand, parseJoinCode } from "./simple-commands.js";
-import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
+import { normalizeText, parseSingleAmountFieldV229122 } from "../nlu/amount-parser.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -657,7 +657,9 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     }
     if (state.step === "amount") {
       if (normalizeText(utterance) === "직접 입력") return { text: "금액을 직접 입력해 주세요.\n예: 80만원", quickReplies: [["취소", "취소"]] };
-      const amount = parseAmountValue(utterance);
+      // V22.9.181 R5: 금액이 하나로 끝까지 읽힐 때만 받는다(nlu/amount-parser.js parseSingleAmountFieldV229122). 예전에는 첫 금액만 써서 ‘500 000원’ 이 500원 예산이 됐다.
+      // ‘월 90만원’·‘90만원으로’ 처럼 덧말만 붙은 답은 예전 그대로다.
+      const amount = parseSingleAmountFieldV229122(utterance);
       if (!amount) {
         // V22.9.159(제보 점검 2026-12-05 — K2b): 수가 하나도 없는 말(‘얼마 남았어’ 같은 물음·다른 명령)은 금액 답이 아니다. 실패로 세지 않고 흐름을 닫은 뒤
         // 원래 처리로 보낸다(예전에는 ‘금액을 확인하지 못했어요’ 로 물음을 삼켰다). 이 단계의 단추 말(‘다시 입력’·‘설정하기’)은 예전처럼 다시 묻는다.

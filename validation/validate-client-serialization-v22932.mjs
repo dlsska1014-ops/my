@@ -29,6 +29,8 @@ const PAGE_GLOBALS = [
   { client: "quickSmartInputController", name: "moneyTokenSpans", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },
   { client: "quickSmartInputController", name: "explicitDateIntent", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },
   { client: "quickSmartInputController", name: "quickAmountCount", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글의 판정(서버 해석과 같은 함수). 두 런타임이 모두 싣고, 컨트롤러는 typeof 로 먼저 본다(배포 전에 연 화면에서는 예전처럼 동작).
+  { client: "quickSmartInputController", name: "moneyTextCutV229181", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },
   // V22.9.79: 빠른 입력은 카카오와 같은 순서(전각 숫자 변환 → 거래 문장 다듬기)로 문장을 읽는다. 두 함수는 client/shared-input-nlu.js 의 공유 해석 함수다.
   { client: "quickSmartInputController", name: "foldInputWidth", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },
   { client: "quickSmartInputController", name: "normalizeInputText", providers: ["attachUiUxRuntime", "mobileHomeJsAsset"] },

@@ -11,7 +11,7 @@ import {
   isKakaoBudgetHeadV229181, parseKakaoSummaryRange,
 } from "./household-budget-commands.js";
 import { isBudgetCommand, isRecentCommand, isSummaryCommand } from "./simple-commands.js";
-import { normalizeText } from "../nlu/amount-parser.js";
+import { amountTextCutV229181, normalizeText } from "../nlu/amount-parser.js";
 // @build:imports-end
 // V22.9.181 R1 명령처럼 보이지만 처리기가 읽지 못하는 말, 명령과 기록이 한 메시지에 섞인 글을 저장 전에 가린다.
 //
@@ -132,7 +132,8 @@ function kakaoCommandGuardV229181(raw = "") {
   }
   if (isKakaoIncompleteEditV229181(text)) return { kind: "edit" };
   if (budgetText && units.some((unit) => unit.kind === "budget")) {
-    if (marked) return { kind: "budget_guide" };
+    // R5: 이어 쓴 금액의 한쪽만 읽히는 예산(‘예산설정 500 000원’·‘식비 예산 2천만3천원’)도 처리기에 넘기지 않는다.
+    if (marked || amountTextCutV229181(text)) return { kind: "budget_guide" };
     const command = classifyKakaoBudgetV229181(text);
     if (command === "guide") return { kind: "budget_guide" };
     return { kind: "", budget: command === "direct" };

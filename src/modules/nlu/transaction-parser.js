@@ -4,7 +4,8 @@ import {
 } from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
-  detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
+  amountTextCutV229181, detectTypeDetail, extractAmount, normalizeText, normalizeType,
+  parseAmountValue, parseSingleAmountFieldV229122,
 } from "./amount-parser.js";
 import {
   detectPaymentMethod, extractDate, formatDate, normalizeDateValue, normalizePaymentMethod,
@@ -212,6 +213,8 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // V22.9.79 A-16: 전각 숫자(“커피 ４５００”)는 입구에서 반각으로 바꿔 날짜·금액·메모가 모두 같은 글자를 읽게 한다. 저장하는 원문은 받은 그대로다.
   const original = text;
   text = stripCardDigitsV22994(foldInputWidth(text));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽을 글(‘적금 2천만3천원’·‘커피 500 000원’·‘2천만 3천원’)은 여러 건으로 나누기 전에 막는다 — 나눈 뒤에는 조각마다 온전해 보인다.
+  if (amountTextCutV229181(text)) return blockedTransactionParse({ message: "amount_incomplete" });
   const clauses = splitTransactionClauses(text);
   // V22.9.166 Codex 재검토(12-09) ⑨: 요청이 기록 엔티티를 실어 오면 여러 건으로 나뉜 조각도 수입 명사로 뒤집지 않는다(조각은 엔티티 없이 읽으므로 따로 알려 준다 —
   // ‘커피 4500, 알바 81000’ + 결제수단 카드: 한 건짜리 글은 뒤집지 않는데 여러 건은 조각의 ‘알바’ 가 수입이 됐다. 앞 판처럼 모두 지출).
@@ -232,7 +235,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   for (const [clauseAt, clause] of clauses.entries()) {
     let parsed = parseTransaction(clause, {}, true, original, entityGiven);
     if (leadType && parsed.ok && (parsed.type_confirmation === "cancel_end" || parsed.type_confirmation_reason === "refund")) parsed = parseTransaction(`${leadType} ${clause}`, {}, true, original, entityGiven);
-    if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
+    if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
     // V22.9.168 검토 R1-2: 금액 조각의 소수가 넷째 자리를 넘어(moneyTokenSpans 의 표지 decimalCapV229168) 금액을 못 읽은 조각이 하나라도 있으면 글 전체를 기록하지 않는다 —
@@ -419,7 +422,7 @@ function mixedTypeConfirmation(parsed = {}) {
 // V22.9.34 감사 N11: 저장하지 않은 이유를 빈 결과에 붙여 둔다. 배열로만 쓰는 호출부는 그대로 빈 목록을 본다.
 function blockedTransactionParse(parsed = {}) {
   const out = [];
-  if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) out.blocked = { message: parsed.message, amount: Number(parsed.amount || 0), ...(parsed.reason ? { reason: parsed.reason } : {}) };
+  if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) out.blocked = { message: parsed.message, amount: Number(parsed.amount || 0), ...(parsed.reason ? { reason: parsed.reason } : {}) };
   return out;
 }
 
@@ -659,7 +662,9 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
 
   const entityAmountValue = params.amount || params.amount_text || params.금액;
-  const amountInfo = entityAmountValue ? { amount: parseAmountValue(entityAmountValue), raw: String(entityAmountValue) } : extractAmount(raw);
+  // V22.9.181 R5: 금액 엔티티도 금액 하나로 끝까지 읽힐 때만 쓴다(‘2천만3천원’ → 3,000원이 아니다). 글에서 읽는 금액도 일부만 읽었으면 저장하지 않는다.
+  const amountInfo = entityAmountValue ? { amount: parseSingleAmountFieldV229122(entityAmountValue), raw: String(entityAmountValue) } : extractAmount(raw);
+  if (entityAmountValue ? !amountInfo.amount && parseAmountValue(entityAmountValue) > 0 : !!amountInfo && amountTextCutV229181(raw)) return { ok: false, message: "amount_incomplete" };
   const bareDayV229181 = bareMonthDayReadAsMoneyV229181(raw);
   if (!amountInfo || !Number.isFinite(amountInfo.amount) || amountInfo.amount <= 0 || (!entityAmountValue && bareDayV229181 === "only")) {
     return { ok: false, message: amountFailText() };

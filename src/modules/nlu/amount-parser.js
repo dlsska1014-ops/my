@@ -1,5 +1,7 @@
 // @build:imports-start
-import { moneyTokenSpans, transactionTypeFromText } from "../client/shared-input-parsers.js";
+import {
+  moneyTextCutV229181, moneyTokenSpans, transactionTypeFromText,
+} from "../client/shared-input-parsers.js";
 import { foldInputWidth, normalizeInputText } from "../client/shared-input-nlu.js";
 import { CATEGORY_RULES } from "./category-rules.js";
 // @build:imports-end
@@ -68,14 +70,21 @@ function parseAmountValue(value) {
 // V22.9.122 INJ-1(출시 전 점검 2026-11-14): 금액 하나만 받는 웹 폼 칸(정기 규칙·정기 수입·지출). parseAmountValue 는 글에서 처음 읽힌 금액 덩이만 쓰므로
 // 휴대폰에서 띄어 쓴 ‘1 000’·‘12 000원’ 이 1원·12원으로 저장되고 ‘저장했어요’ 로 끝났다(그 규칙이 매달 1원씩 자동 기록된다). 금액 덩이가 정확히 하나이고
 // 그 덩이 밖에 숫자가 남지 않을 때만 값으로 받는다. 아니면 0(틀린 값)이라 부르는 곳의 ‘금액을 입력하세요’ 안내로 돌아간다. ‘3만’·‘5,000원’·‘월 30만원’ 은 그대로다.
+// V22.9.181 R5: 금액 하나만 받는 자리가 이 함수를 쓴다(결제수단 잔액·카카오 예산 금액 단계·카카오 금액 엔티티). 이어 쓴 금액의 한쪽만 읽힌 값(‘2천만3천원’ → 3,000원)도 받지 않는다.
 function parseSingleAmountFieldV229122(value) {
   if (typeof value === "number") return parseAmountValue(value);
   const text = normalizeText(foldInputWidth(String(value ?? "")));
   const tokens = moneyTokenSpans(text);
-  if (tokens.length !== 1) return 0;
-  const at = text.indexOf(tokens[0].raw);
-  const rest = at < 0 ? text : text.slice(0, at) + text.slice(at + tokens[0].raw.length);
-  return /\d/.test(rest) ? 0 : tokens[0].amount;
+  if (tokens.length !== 1 || moneyTextCutV229181(text)) return 0;
+  return /\d/.test(text.slice(0, tokens[0].start) + text.slice(tokens[0].end)) ? 0 : tokens[0].amount;
+}
+
+// V22.9.181 R5: 여러 줄 글에서 이어 쓴 금액을 일부만 읽은 줄이 있는가(client/shared-input-parsers.js moneyTextCutV229181). 줄마다 따로 본다 — 줄이 다르면 다른 금액이다.
+// 금액 해석과 같은 순서로 두 번 다듬는다(parseTransaction — ‘(1234)삼만 오천원’ 은 첫 번째에 괄호가, ‘잔액 12만 3천원’ 은 잔액 숫자가 지워진 뒤에야 띄어 쓴 금액이 붙는다).
+// 그럴 수 있는 꼴(금액 단위 바로 뒤의 수·빈칸 뒤의 00)이 없는 줄은 금액 해석을 다시 부르지 않는다(긴 목록의 CPU).
+const AB_AMOUNT_RUN_V229181 = /[십백천만억원]\s*[\d일이삼사오육칠팔구십백천]|\d\s+00/;
+function amountTextCutV229181(text = "") {
+  return String(text || "").split(/[\r\n]+/).some((line) => AB_AMOUNT_RUN_V229181.test(line) && moneyTextCutV229181(normalizeText(normalizeText(line))));
 }
 
 function extractAmount(text) { const found = moneyTokenSpans(normalizeText(text))[0]; return found ? { amount: found.amount, raw: found.raw } : null; }
@@ -144,7 +153,7 @@ function koreanSimpleNumber(s, digit) {
 }
 // @build:exports-start
 export {
-  detectType, detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
-  withNormalizeTextScope,
+  amountTextCutV229181, detectType, detectTypeDetail, extractAmount, normalizeText, normalizeType,
+  parseAmountValue, parseSingleAmountFieldV229122, withNormalizeTextScope,
 };
 // @build:exports-end

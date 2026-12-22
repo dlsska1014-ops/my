@@ -57,6 +57,7 @@ import {
   getHouseholdMemberRoleStrict, isHouseholdRoleCheckFailure,
 } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
+import { amountTextCutV229181 } from "../nlu/amount-parser.js";
 import {
   currentMonthKst, extractDate, formatDate, nowKstDate, validMonth,
 } from "../nlu/date-payment.js";
@@ -327,6 +328,9 @@ async function handleAdminAddTransaction(request, env) {
   // V22.9.168 T5: 쉼표 뒤 한두 자리 꼴은 숫자 줄의 첫 자리에서만 맞춰 본다(공용 금액 판정 moneyTokenSpans 와 같은 고침 — 뜻은 같다). 예전 꼴은 긴 숫자 줄(‘커피 1.’ + 0 × 2만)에서
   // 자리마다 줄 끝까지 다시 읽어 이 한 줄이 0.2초 넘게 걸렸다.
   if (/(?:^|\D)\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(nlu/amount-parser.js amountTextCutV229181 — 카카오·화면 빠른 입력과 같은 판정)은 금액 칸을 손으로 채우지 않았으면 저장하지 않는다.
+  // 배포 전에 열어 둔 화면은 ‘적금 2천만3천원’ 에 3,000원을 채워 보낸다.
+  if (form.get("quick_manual_amount")!=="1" && amountTextCutV229181(smartText)) return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
   if (explicitDateIntent(smartText) && !extractDate(smartText) && form.get("quick_manual_date")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"invalid_date"}),transactionAddRedirectExtras(form,{err:"invalid_date"},"error")));
   // 문장 속 날짜를 서버에서도 다시 풀어, 날짜를 직접 고치지 않았는데 폼 날짜와 다르면 저장하지 않는다(QA B04).
   // 배포 전에 열어 둔 화면처럼 요일 표현을 못 읽는 옛 스크립트가 오늘 날짜를 보내도 다른 날로 집계되지 않는다.

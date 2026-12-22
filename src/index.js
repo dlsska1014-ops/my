@@ -13817,6 +13817,25 @@ function quickAmountFieldState(field, normalize = false) {
   return { valid, value: valid ? value : 0 };
 }
 
+// V22.9.181 R5: 이어 쓴 금액을 일부만 읽은 글인가(참이면 저장하지 않고 다시 묻는다). moneyTokenSpans 가 읽은 조각이 이어 쓴 금액의 한쪽뿐인지만 본다 — 금액을 조립하거나 더하지
+// 않으므로 읽는 꼴은 넓어지지 않는다. 카카오·가져오기·웹 빠른 입력(화면과 서버)이 같은 본문을 쓴다(글은 normalizeInputText 로 다듬은 한 줄).
+//  1) 읽은 금액 바로 앞에 다른 금액이 붙어 있다: ‘적금 2천만3천원’(3,000원만 읽었다)·‘100만원5천원’. 이름의 끝이면 아니다(‘순천만3000원’).
+//  2) ‘원’ 없이 만·억으로 끝난 금액 바로 뒤에 그보다 작은 금액이 따로 섰다: ‘2천만 3천원’(두 건으로 갈라졌다). ‘3만 5천원’ 은 한 금액으로 읽히므로 여기 오지 않는다.
+//  3) 맨 숫자 금액 뒤에 0 만 든 묶음이 남았다: ‘커피 500 000원’(500원)·‘45 00원’(45원).
+function moneyTextCutV229181(text = "") {
+  const source = String(text || ""), spans = moneyTokenSpans(source);
+  return spans.some((span, index) => {
+    const prev = spans[index - 1], gap = source.slice(prev ? prev.end : 0, span.start);
+    const glued = (gap.match(/[\d,.일이삼사오육칠팔구십백천만억원]+$/) || [""])[0];
+    if (glued && (/^\d/.test(glued) || !/[가-힣A-Za-z]/.test(gap.charAt(gap.length - glued.length - 1)))) {
+      const heads = moneyTokenSpans(glued);
+      if (heads.length === 1 && heads[0].start === 0 && heads[0].end === glued.length) return true;
+    }
+    if (prev && /^\s+$/.test(gap) && /[만억]$/.test(prev.raw) && span.amount < (/억$/.test(prev.raw) ? 100000000 : 10000)) return true;
+    return /\d$/.test(span.raw) && /^\s+0{2,}(?!\d)/.test(source.slice(span.end));
+  });
+}
+
 // V22.9.93 Q-26: 한 줄에 금액이 몇 건인지 센다. 카카오의 문장 구분(쉼표·세미콜론·가운뎃점·띄운 빗금)을 지우고 세므로 ‘빵 2600, 우산 4700’ 도 두 건이다.
 function quickAmountCount(text = "") {
   return moneyTokenSpans(String(text || "").replace(/[,，;；·](?!\d)|\s\/\s/g, " ")).length;
@@ -13864,6 +13883,7 @@ function quickSmartInputController(config) {
   // 홈 자산(mobileHomeJsAsset)이 이 함수를 함께 싣는다. 함께 실리지 않은 화면에서도 입력이 멈추지 않게 typeof 로 먼저 본다.
   // V22.9.165 W5(F-27): 웹은 둘째 값 { words: true } 로 띄어 쓴 통화 낱말(‘호텔 100 유로’·‘쌀국수 50000 동’)까지 본다 — 카카오 기록 되묻기와 같은 판정(옛 자산의 이 함수는 둘째 값을 모른다).
   const foreignIn = (text) => typeof foreignCurrencyAmountIn === "function" && foreignCurrencyAmountIn(text, { words: true });
+  const cutIn = (text) => typeof moneyTextCutV229181 === "function" && moneyTextCutV229181(text);
   // V22.9.165 W5(F-27 = AGY A4-1): 구분을 직접 고르게 하는 까닭은 둘이다 — 결제·승인 취소("cancel")와, 수입으로 읽힌 대출 꼴 이자("loan", quickLoanInterestIncome — 카카오가 묻는 말).
   // 대출 꼴 이자를 지출로 바꿔 채우지 않고 고르게 하는 것은 카카오가 같은 말을 저장하지 않고 수입·지출을 묻기 때문이다(받는 쪽의 이자일 수도 있다). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
   // V22.9.167 W1·W2: 까닭 둘을 더한다 — ‘취소’ 로 끝나는 지출 글("cancel_end", cancelEndAskV229167 — 카카오가 결제·승인 취소와 같이 묻는 말)과 ‘환불’ 의 부정·대기 꼴
@@ -13933,11 +13953,12 @@ function quickSmartInputController(config) {
       return;
     }
     const text=readLine(typed), scan=normalizeInputText(text);
-    const value=config.amount(scan), parsedDate=config.date(scan,todayNow());
+    // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(‘적금 2천만3천원’·‘커피 500 000원’)은 금액을 채우지 않는다(카카오·서버와 같은 판정 — 금액 칸에 직접 넣으면 저장된다).
+    const cut=cutIn(scan), value=cut?0:config.amount(scan), parsedDate=config.date(scan,todayNow());
     const type=readType(scan,text,typed), payment=config.payment(text), category=config.category(text,type);
     confirmType=typeAsk(text,type);
     const token=moneyTokenSpans(scan)[0]?.raw || "";
-    manyAmounts=quickAmountCount(scan)>1;
+    manyAmounts=!cut&&quickAmountCount(scan)>1;
     foreignAmount=foreignIn(typed);
     if (typed!==splitText) { splitText=typed; splitSettled=false; }
     if (!manual.amount) { amount.value=value && !foreignAmount ? new Intl.NumberFormat("ko-KR").format(value) : ""; invalidAmount=!value && !foreignAmount; }
@@ -13999,7 +14020,9 @@ function quickSmartInputController(config) {
     const text = byId("rawTextInput")?.value || "";
     const restoredScan = normalizeInputText(readLine(text.trim()));
     confirmType = typeAsk(text, config.type(restoredScan));
-    manyAmounts = quickAmountCount(restoredScan) > 1;
+    const restoredCut = cutIn(restoredScan);
+    if (restoredCut && !manual.amount && amount) amount.value = "";
+    manyAmounts = !restoredCut && quickAmountCount(restoredScan) > 1;
     foreignAmount = foreignIn(text);
     splitSettled = manual.amount || manual.memo; splitText = text.trim();
     invalidAmount = !quickAmountFieldState(amount, true).valid;
@@ -16296,7 +16319,7 @@ function attachUiUxRuntime(html = "", options = {}) {
   if (!optimizedMobileHome && needsRuntime && !source.includes('id="v2262UiUxRuntime"') && source.includes("</body>")) {
     const needsSmartRuntime = source.includes('id="smartInput"') && !source.includes('id="mobileAppInlineRuntime"');
     const runtime = needsSmartRuntime
-      ? quickAmountFieldState.toString() + "\n" + moneyTokenSpans.toString() + "\n" + quickAmountCount.toString() + "\n" + transactionTypeFromText.toString() + "\n" + quickInputDate.toString() + "\n" + explicitDateIntent.toString() + "\n" + parseMobileAmountText.toString() + "\n" + foldInputWidth.toString() + "\n" + joinSpacedKoreanAmount.toString() + "\n" + normalizeInputText.toString() + "\n" + inputPaymentPatterns.toString() + "\n" + detectInputPayment.toString() + "\n" + inputPaymentNameIn.toString() + "\n" + inferInputCategory.toString() + "\n" + cleanInputMemo.toString() + "\n(" + mobileUiUxClientMain.toString() + ")();"
+      ? quickAmountFieldState.toString() + "\n" + moneyTokenSpans.toString() + "\n" + moneyTextCutV229181.toString() + "\n" + quickAmountCount.toString() + "\n" + transactionTypeFromText.toString() + "\n" + quickInputDate.toString() + "\n" + explicitDateIntent.toString() + "\n" + parseMobileAmountText.toString() + "\n" + foldInputWidth.toString() + "\n" + joinSpacedKoreanAmount.toString() + "\n" + normalizeInputText.toString() + "\n" + inputPaymentPatterns.toString() + "\n" + detectInputPayment.toString() + "\n" + inputPaymentNameIn.toString() + "\n" + inferInputCategory.toString() + "\n" + cleanInputMemo.toString() + "\n(" + mobileUiUxClientMain.toString() + ")();"
       : "(" + mobileShellUiClientMain.toString() + ")();";
     // 분류 규칙은 이 런타임보다 먼저 있어야 한다. 평범한 <script src> 는 순서대로
     // 실행되므로 이 한 줄이면 충분하다(defer·async 를 붙이면 순서가 깨진다).
@@ -17618,6 +17641,9 @@ async function handleAdminAddTransaction(request, env) {
   // V22.9.168 T5: 쉼표 뒤 한두 자리 꼴은 숫자 줄의 첫 자리에서만 맞춰 본다(공용 금액 판정 moneyTokenSpans 와 같은 고침 — 뜻은 같다). 예전 꼴은 긴 숫자 줄(‘커피 1.’ + 0 × 2만)에서
   // 자리마다 줄 끝까지 다시 읽어 이 한 줄이 0.2초 넘게 걸렸다.
   if (/(?:^|\D)\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(nlu/amount-parser.js amountTextCutV229181 — 카카오·화면 빠른 입력과 같은 판정)은 금액 칸을 손으로 채우지 않았으면 저장하지 않는다.
+  // 배포 전에 열어 둔 화면은 ‘적금 2천만3천원’ 에 3,000원을 채워 보낸다.
+  if (form.get("quick_manual_amount")!=="1" && amountTextCutV229181(smartText)) return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
   if (explicitDateIntent(smartText) && !extractDate(smartText) && form.get("quick_manual_date")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"invalid_date"}),transactionAddRedirectExtras(form,{err:"invalid_date"},"error")));
   // 문장 속 날짜를 서버에서도 다시 풀어, 날짜를 직접 고치지 않았는데 폼 날짜와 다르면 저장하지 않는다(QA B04).
   // 배포 전에 열어 둔 화면처럼 요일 표현을 못 읽는 옛 스크립트가 오늘 날짜를 보내도 다른 날로 집계되지 않는다.
@@ -19486,15 +19512,18 @@ function paymentAssetNegativeBalanceError() {
 
 // 잔액 입력 해석. 해석에 실패하면 0 으로 저장하지 않고 거절한다. 음수(-, −, 괄호)는 부호를 뒤집지 않고 그대로 읽는다.
 // 숫자·쉼표 숫자는 공용 엄격 검증기로, 단위가 붙은 한글 금액("150만원")은 예전처럼 자연어 금액 해석기로 읽되 0 이면 실패다.
+// V22.9.181 R5: 빈칸과 ‘원’ 을 지우고 읽으면서 두 금액이 이어지거나 뒤쪽만 남은 값을 받지 않는다 — ‘2천만 3천원’·‘1억 5천만 3천원’ 이 3,000원, ‘1억원 5천만원’ 이 5천만 원, ‘5000 3000’ 이
+// 50,003,000원으로 저장됐다. 숫자 사이의 빈칸은 세 자리씩 띄운 꼴(‘500 000’)만 받고, 단위가 붙은 금액은 적은 글 그대로 읽은 한 금액(parseSingleAmountFieldV229122)과 같을 때만 받는다.
 function parsePaymentAssetBalanceInput(value) {
   const text = String(value ?? "").normalize("NFKC").trim();
   if (!text) return { ok: true, balance: 0, empty: true };
   const negative = /^[-−]/.test(text) || /^\(.+\)$/.test(text);
-  const body = text.replace(/^[-−+]\s*/, "").replace(/^\((.+)\)$/, "$1").replace(/\s*(?:krw|won|원)\s*$/i, "").replace(/[₩￦\s]/g, "");
-  let magnitude = parseStrictAmount(body, { max: 9_000_000_000_000, allowCommas: true });
+  const unsigned = text.replace(/^[-−+]\s*/, "").replace(/^\((.+)\)$/, "$1").trim();
+  const digits = unsigned.replace(/\s*(?:krw|won|원)\s*$/i, "").replace(/[₩￦]/g, " ").trim(), body = digits.replace(/\s/g, "");
+  let magnitude = !/\d\s+\d/.test(digits) || /^\d{1,3}(?:\s\d{3})+$/.test(digits) ? parseStrictAmount(body, { max: 9_000_000_000_000, allowCommas: true }) : null;
   if (magnitude === null && /[억만천백십]/.test(body)) {
     const parsed = parseAmountValue(body);
-    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000) magnitude = parsed;
+    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000 && parsed === parseSingleAmountFieldV229122(unsigned.replace(/[₩￦]/g, " "))) magnitude = parsed;
   }
   if (magnitude === null) return { ok: false, error: "payment_asset_balance_invalid" };
   return { ok: true, balance: negative ? -magnitude : magnitude };
@@ -54914,11 +54943,12 @@ function homeHeaderClientMain() {
 function mobileHomeJsAsset() {
   if (!AB_MOBILE_HOME_JS_CACHE) {
     AB_MOBILE_HOME_JS_CACHE = [
-      quickAmountFieldState.toString(), moneyTokenSpans.toString(), quickAmountCount.toString(), transactionTypeFromText.toString(), quickLoanInterestIncome.toString(), incomeNounEndV229166.toString(), cancelEndAskV229167.toString(), quickInputDate.toString(), explicitDateIntent.toString(), parseMobileAmountText.toString(),
+      quickAmountFieldState.toString(), moneyTokenSpans.toString(), moneyTextCutV229181.toString(), quickAmountCount.toString(), transactionTypeFromText.toString(), quickLoanInterestIncome.toString(), incomeNounEndV229166.toString(), cancelEndAskV229167.toString(), quickInputDate.toString(), explicitDateIntent.toString(), parseMobileAmountText.toString(),
       // V22.9.79: 서버(nlu/*)와 같은 해석 함수 — 전각·띄어 쓴 금액 정리, 결제수단·분류·메모 판정(client/shared-input-nlu.js).
       // V22.9.95 R-20: 웹 빠른 입력이 외화 금액을 되묻는 판정(foreignCurrencyAmountIn)도 같은 본문을 받는다.
       // V22.9.165 W5: 대출 꼴 이자를 수입으로 고르지 않게 하는 판정(quickLoanInterestIncome — 위 줄)도 같은 본문을 받는다(컨트롤러가 typeof 로 먼저 본다).
       // V22.9.166 W1: 수입 명사로 끝나는 기록 꼴을 수입으로 고르는 판정(incomeNounEndV229166 — 위 줄)도 같은 본문을 받는다(서버 해석과 같은 답. 컨트롤러가 typeof 로 먼저 본다).
+      // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글의 판정(moneyTextCutV229181 — 위 줄)도 같은 본문을 받는다(컨트롤러가 typeof 로 먼저 본다).
       // V22.9.167 W1: ‘취소’ 로 끝나는 지출 글을 묻는 판정(cancelEndAskV229167 — 위 줄)도 같은 본문을 받는다(서버 해석과 같은 답. 컨트롤러가 typeof 로 먼저 본다).
       foldInputWidth.toString(), joinSpacedKoreanAmount.toString(), normalizeInputText.toString(), foreignCurrencyAmountIn.toString(), inputPaymentPatterns.toString(), detectInputPayment.toString(), inputPaymentNameIn.toString(), inferInputCategory.toString(), cleanInputMemo.toString(),
       rawMobileHomeInlineRuntime(),
@@ -67747,7 +67777,8 @@ const KAKAO_EDIT_TWO_AMOUNTS = /\d\s*원?\s+\d|\d\s*원?\s*[.,]\s+\d|\d,(?!\d{3}
 function normalizeKakaoEditAmountValue(textRaw = "") {
   // V22.9.93 Q-21: ‘01번 금액 12.000원’ 이 12원으로 바뀌었다. 거래 문장과 같은 입구로 점 자릿수를 읽는다.
   const text = normalizeText(foldInputWidth(textRaw));
-  if (!text || KAKAO_EDIT_TWO_AMOUNTS.test(text) || findAmountTokenSpans(text).length > 1) return null;
+  // V22.9.181 R5: 이어 쓴 금액의 한쪽만 읽히는 값(‘2천만3천원’ → 3,000원)으로 바꾸지 않는다.
+  if (!text || KAKAO_EDIT_TWO_AMOUNTS.test(text) || findAmountTokenSpans(text).length > 1 || amountTextCutV229181(text)) return null;
   const plain = text.replace(/[원,\s]/g, "");
   if (/^\d+$/.test(plain)) return plain;
   if (!KAKAO_EDIT_AMOUNT_SHAPE.test(text)) return null;
@@ -67816,6 +67847,11 @@ function parseEditInput(textRaw, config = {}) {
   // ① 정확 필드 매칭
   const exact = tokenToField(tokens[0]);
   if (exact) return buildFieldResult(exact);
+
+  // V22.9.181 R5: 금액 글자뿐인데 이어 쓴 금액의 일부만 읽히는 값(‘01번 2천만3천원으로 바꿔줘’·‘500 000원’)은 금액 칸이다 — 값을 정하지 않고 얼마인지 묻는다(예전에는 3,000원으로 고치거나
+  // ‘내용을 '500 000원'으로 바꾸는 건가요?’ 로 물었다).
+  const cutAmount = stripKakaoEditDirection("amount", text, config);
+  if (KAKAO_EDIT_AMOUNT_SHAPE.test(cutAmount) && amountTextCutV229181(cutAmount)) return { field: "amount", value: null, via: "infer" };
 
   // ② 고신뢰 값 추론 (숫자/구성원명/날짜어/결제수단)
   const inferred = inferFieldFromValue(text, config);
@@ -70213,6 +70249,7 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   }
   // V22.9.181 R4: 날짜를 읽지 못해 저장하지 않을 글이면 늦은 답도 본 처리(라우터의 invalid_date)와 같은 안내다. 같은 말을 다시 보내라고 하면 같은 답이 되풀이된다.
   if (!separate && !looksLikeKakaoEditCommandV4(kakaoEditInputTextV4(text)) && kakaoInvalidDateV229181(text, recordRows, () => parseTransaction(text, payload), commandGuardV229181.budget)) return kakaoText(kakaoDotQuantityAskTextV229167(text) || kakaoInvalidDateTextV229181(text));
+  if (!separate && !looksLikeKakaoEditCommandV4(kakaoEditInputTextV4(text)) && kakaoCutAmountV229181(text, recordRows, { named: true })) return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(text));
   // V22.9.120 후속(독립 검토 P2): 저장 직전 안전망에 걸릴 말이면 ‘저장 확인이 늦어지고 있어요(다시 보내지 말고 확인)’ 대신 그 되묻는 안내를 바로 답한다.
   // 안전망은 DB 를 읽지 않는 판정이라 늦은 답에서도 저장 지점과 같은 결과다. 앞선 관문이 받는 말은 보지 않는다(kakaoDeferredGuardSkipV229120).
   const guard = !separate && recordRows.length && !kakaoDeferredGuardSkipV229120(text, payload, recordRows) ? kakaoRecordGuardV229120(text, recordRows) : null;
@@ -72318,6 +72355,15 @@ function kakaoGuardHanPairSpansV229159(line, probe = null) {
   if (probe) probe.windows = (probe.windows || 0) + windows;
   return { pairs, unchecked };
 }
+// 이어진 두 금액 자리가 한 금액을 띄어 쓴 한글 금액 꼴인가(#14·#15 — V22.9.181 에서 kakaoCutAmountGuardV229181 도 쓰게 따로 떼었다. 판정은 그대로다).
+function kakaoGuardHanPairSplitV229181(line, a, b) {
+  const head = String(a.raw).replace(/ ?원$/, "");
+  if (!KAKAO_GUARD_HAN_AMOUNT_V229159.test(head) || !KAKAO_GUARD_HAN_AMOUNT_V229159.test(String(b.raw).replace(/ ?원$/, ""))) return false;
+  if (!/^ +$/.test(line.slice(a.end, b.start))) return false;
+  // #15: 앞 금액의 끝자리 단위 — 끝 글자가 단위(십·백·천·만·억)면 그 단위, 수사(일~구)면 일의 자리.
+  const tail = head[head.length - 1];
+  return Number(b.amount) < (Object.hasOwn(KAKAO_GUARD_HAN_UNIT_VALUE_V229159, tail) ? KAKAO_GUARD_HAN_UNIT_VALUE_V229159[tail] : 1);
+}
 function kakaoGuardKoreanSplitV229159(text, rows, probe = null) {
   if (rows.length < 2) return null;
   const lines = String(text || "").replace(/\r/g, "").split("\n");
@@ -72330,13 +72376,7 @@ function kakaoGuardKoreanSplitV229159(text, rows, probe = null) {
     const lineAmountsOf = () => lineAmounts || (lineAmounts = (filled === 1 ? rows : parseMultipleTransactions(lines[li], {})).map((row) => Number(row.amount)));
     const { pairs, unchecked } = kakaoGuardHanPairSpansV229159(line, probe);
     for (const [a, b] of pairs) {
-      const head = String(a.raw).replace(/ ?원$/, "");
-      if (!KAKAO_GUARD_HAN_AMOUNT_V229159.test(head) || !KAKAO_GUARD_HAN_AMOUNT_V229159.test(String(b.raw).replace(/ ?원$/, ""))) continue;
-      if (!/^ +$/.test(line.slice(a.end, b.start))) continue;
-      // #15: 앞 금액의 끝자리 단위 — 끝 글자가 단위(십·백·천·만·억)면 그 단위, 수사(일~구)면 일의 자리.
-      const tail = head[head.length - 1];
-      const place = Object.hasOwn(KAKAO_GUARD_HAN_UNIT_VALUE_V229159, tail) ? KAKAO_GUARD_HAN_UNIT_VALUE_V229159[tail] : 1;
-      if (!(Number(b.amount) < place)) continue;
+      if (!kakaoGuardHanPairSplitV229181(line, a, b)) continue;
       const sum = Number(a.amount) + Number(b.amount);
       if (!amounts.includes(Number(a.amount)) || !amounts.includes(Number(b.amount))) continue;
       const here = lineAmountsOf();
@@ -72993,9 +73033,9 @@ function kakaoDotQuantityAskTextV229167(utterance = "") {
 // V22.9.181 R4: 날짜 말을 읽지 못한 글의 답. 꼴은 끝까지 읽었는데 그런 날이 없으면(‘2월 30일’·‘13월 5일’·‘지난달 31일’) 예전 글 그대로이고, 날짜를 끝까지 읽지 못한 글(‘지난달 25만원 학원비’·
 // ‘작년 12-31 택시’·‘12월 3명 회식’)은 달력 이야기 대신 연·월·일을 적어 달라고 한다. 잘못 읽은 날짜는 말하지 않는다. 예문의 날짜는 다른 되묻기처럼 사흘 전이다.
 // 달 말·연도·‘월’·‘말일’ 이 없는 꼴(‘피자 1/2판 12000원’)의 답은 예전 글 그대로다.
-const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)\s*\d|(?:^|\s)20\d{2}\s*[.\-/년]\s*\d|(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?\s*\d{1,2}\s*[월./-]|\d{1,2}\s*월\s*\d|말일/;
-const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})(?!\d)\s*일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s*달\s*(\d{1,2})\s*일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
-const KAKAO_NO_SUCH_MONTH_V229181 = /(?:20\d{2}\s*년|(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)\s*(?:0{1,2}|1[3-9]|[2-9]\d)\s*월/;
+const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s{0,2}달|이달|담달)\s{0,2}\d|(?:^|\s)20\d{2}\s{0,2}[.\-/년]\s{0,2}\d|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?\s{0,2}\d{1,2}\s{0,2}[월./-]|\d{1,2}\s{0,2}월\s{0,2}\d|말일/;
+const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s{0,2}[.\-/년]\s{0,2})?(\d{1,2})\s{0,2}(?:월\s{0,2}|[./-])(\d{1,2})(?!\d)\s{0,2}일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s{0,2}달\s{0,2}(\d{1,2})\s{0,2}일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
+const KAKAO_NO_SUCH_MONTH_V229181 = /(?:20\d{2}\s{0,2}년|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?)\s{0,2}(?:0{1,2}|1[3-9]|[2-9]\d)\s{0,2}월/;
 function kakaoDateOffCalendarV229181(text, today) {
   const [year, month] = String(today).split("-").map(Number);
   const real = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -73020,6 +73060,24 @@ function kakaoInvalidDateTextV229181(utterance = "", today = formatDate(nowKstDa
 function kakaoInvalidDateV229181(utterance = "", parsedList = [], alone = () => ({}), budget = false) {
   if (parsedList.length || (parsedList.blocked?.message !== "invalid_transaction_date" && alone().message !== "invalid_transaction_date")) return false;
   return !isKakaoBudgetYearMonthCommand(utterance) && !(budget && isKakaoBudgetMonthWordOnlyV229181(utterance));
+}
+// V22.9.181 R5: 이어 쓴 금액을 일부만 읽어(client/shared-input-parsers.js moneyTextCutV229181) 저장하지 않을 글의 답. 읽은 값을 말하거나 더한 값을 제안하지 않는다.
+const KAKAO_CUT_AMOUNT_TEXT_V229181 = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: 적금 1,250,000원";
+// 해석기가 그런 글로 막았는가. 라우터는 내용까지 적은 기록(named)만 먼저 답한다 — 금액만 보낸 답(‘2천만 3천원’), 칸 이름으로 시작하는 말(‘금액 2천만3천원’), 고치는 말(‘01번 이만 5000원으로
+// 바꿔줘’)은 열린 수정 창·예산 금액 단계·수정 명령이 먼저 받아 제 말로 다시 묻고, 받을 곳이 없으면 저장 직전에 이 글로 답한다. 늦은 답도 같은 판정이다.
+function kakaoCutAmountV229181(utterance = "", parsedList = [], { named = false } = {}) {
+  if (parsedList.length || parsedList.blocked?.message !== "amount_incomplete") return false;
+  return !named || (!isExactKakaoEditFieldStart(utterance) && !looksLikeKakaoChangeRequest(utterance) && /[가-힣A-Za-z]{2}/.test(foldInputWidth(utterance).replace(/[\d,.일이삼사오육칠팔구십백천만억원]{1,40}/g, " ")));
+}
+// 그 글의 답(안전망 답과 같은 꼴). 띄어 쓴 한글 금액(‘택시 만 오천 현금영수증’)은 앞 판의 되묻기(#14 — 나뉘어 읽힌 두 금액과 고친 예문) 그대로다.
+function kakaoCutAmountGuardV229181(utterance = "") {
+  const lines = foldInputWidth(utterance).split(/[\r\n]+/).map((line) => normalizeText(line)).filter(Boolean);
+  for (const line of lines) {
+    if (!KAKAO_GUARD_HAN_PAIR_V229159.test(line)) continue;
+    const { pairs } = kakaoGuardHanPairSpansV229159(line), found = pairs.find(([a, b]) => kakaoGuardHanPairSplitV229181(line, a, b));
+    if (found) return kakaoGuardKoreanSplitReplyV229159({ line, a: found[0], b: found[1], sum: Number(found[0].amount) + Number(found[1].amount), multi: lines.length > 1 }, Array(pairs.length + 1));
+  }
+  return { kind: "amount_cut", text: KAKAO_CUT_AMOUNT_TEXT_V229181 };
 }
 // 점 꼴 자리를 가린 글만으로 읽은 기록 날짜(한 건일 때만, 아니면 "").
 function kakaoGuardDotRestDateV229167(rest) {
@@ -76182,7 +76240,9 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     }
     if (state.step === "amount") {
       if (normalizeText(utterance) === "직접 입력") return { text: "금액을 직접 입력해 주세요.\n예: 80만원", quickReplies: [["취소", "취소"]] };
-      const amount = parseAmountValue(utterance);
+      // V22.9.181 R5: 금액이 하나로 끝까지 읽힐 때만 받는다(nlu/amount-parser.js parseSingleAmountFieldV229122). 예전에는 첫 금액만 써서 ‘500 000원’ 이 500원 예산이 됐다.
+      // ‘월 90만원’·‘90만원으로’ 처럼 덧말만 붙은 답은 예전 그대로다.
+      const amount = parseSingleAmountFieldV229122(utterance);
       if (!amount) {
         // V22.9.159(제보 점검 2026-12-05 — K2b): 수가 하나도 없는 말(‘얼마 남았어’ 같은 물음·다른 명령)은 금액 답이 아니다. 실패로 세지 않고 흐름을 닫은 뒤
         // 원래 처리로 보낸다(예전에는 ‘금액을 확인하지 못했어요’ 로 물음을 삼켰다). 이 단계의 단추 말(‘다시 입력’·‘설정하기’)은 예전처럼 다시 묻는다.
@@ -76919,6 +76979,8 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.95 R-20: 외화 금액(‘커피 $100’·‘USD 100 커피’)이 하나라도 있는 말은 금액을 읽지 않고 되묻는다(직접·방 같은 입구). 예전에는 $ 를 지운
   // 숫자가 원화로 저장됐다(100원). 고치는 말·예산 말도 같다. 열린 수정 세션·단계 흐름은 그대로 두므로 원화로 다시 보내면 이어진다.
   if (!settleBulkCommand && foreignCurrencyAmountIn(utterance)) { facts.early = "foreign"; return facts; }
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽을 기록(‘적금 2천만3천원’·‘커피 500 000원’)은 날짜를 못 읽은 글처럼 먼저 되묻는다 — 열린 수정 창이 그 글을 값으로 읽지 않게.
+  if (!notRecord && !editLikeUtterance && kakaoCutAmountV229181(utterance, preParsedList, { named: true })) { facts.early = "amount_cut"; return facts; }
   const strongTransactionInput = isStrongKakaoTransactionInput(commandText, preParsedList);
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
@@ -77001,6 +77063,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(text);
   }
   if (routeFacts.early === "foreign") return kakaoText(kakaoForeignAmountText(origin));
+  if (routeFacts.early === "amount_cut") return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(utterance), "", env);
   const { strongTransactionInput, recordGuard, roomRestartCommand, guardToday: guardTodayV229120 } = routeFacts;
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
   // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록은 "밥 4500원"처럼 한 글자 내용도 받는다. 아래 두 자동 준비 길에만 쓴다.
@@ -77923,6 +77986,8 @@ ${formatRecentTransactions(rows)}`);
     const small = preParsedList.blocked.amount;
     return kakaoText(`금액이 ${small}원으로 읽혀 저장하지 않았어요. 정말 ${small}원이면 "${small}원"처럼 원을 붙여 다시 보내 주세요.`);
   }
+  // V22.9.181 R5: 금액만 보낸 답(‘2천만 3천원’)인데 받을 단계가 없으면 여기서 되묻는다(고치는 말은 아래가 제 말로 답한다).
+  if (!looksLikeKakaoEditCommandV4(commandText) && kakaoCutAmountV229181(utterance, preParsedList)) return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(utterance), editSessionNotice, env);
   // D3: 날짜를 읽지 못한 수정·삭제 명령("지난주 금요일 01번 금액 5000")이 여기까지 오면 새 기록으로 저장하지 않는다.
   if (looksLikeKakaoEditCommandV4(commandText)) return kakaoText("수정·삭제 명령으로 보여서 새 기록으로 저장하지 않았어요.\n날짜는 이렇게 붙여 주세요.\n어제 수정 01번 금액 13000\n7월 10일 삭제 01번");
   // V22.9.167 K8 M: ‘계정 삭제’·‘전체 삭제’·‘데이터 삭제’·‘분류 추가’·‘분류 목록’·‘분류 바꾸고 싶어’ 는 고치는 말 판정(아래 — ‘기록을 고치거나 지우려는 말로 보여서…’)보다
@@ -84658,7 +84723,8 @@ function kakaoCommandGuardV229181(raw = "") {
   }
   if (isKakaoIncompleteEditV229181(text)) return { kind: "edit" };
   if (budgetText && units.some((unit) => unit.kind === "budget")) {
-    if (marked) return { kind: "budget_guide" };
+    // R5: 이어 쓴 금액의 한쪽만 읽히는 예산(‘예산설정 500 000원’·‘식비 예산 2천만3천원’)도 처리기에 넘기지 않는다.
+    if (marked || amountTextCutV229181(text)) return { kind: "budget_guide" };
     const command = classifyKakaoBudgetV229181(text);
     if (command === "guide") return { kind: "budget_guide" };
     return { kind: "", budget: command === "direct" };
@@ -84884,6 +84950,8 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // V22.9.79 A-16: 전각 숫자(“커피 ４５００”)는 입구에서 반각으로 바꿔 날짜·금액·메모가 모두 같은 글자를 읽게 한다. 저장하는 원문은 받은 그대로다.
   const original = text;
   text = stripCardDigitsV22994(foldInputWidth(text));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽을 글(‘적금 2천만3천원’·‘커피 500 000원’·‘2천만 3천원’)은 여러 건으로 나누기 전에 막는다 — 나눈 뒤에는 조각마다 온전해 보인다.
+  if (amountTextCutV229181(text)) return blockedTransactionParse({ message: "amount_incomplete" });
   const clauses = splitTransactionClauses(text);
   // V22.9.166 Codex 재검토(12-09) ⑨: 요청이 기록 엔티티를 실어 오면 여러 건으로 나뉜 조각도 수입 명사로 뒤집지 않는다(조각은 엔티티 없이 읽으므로 따로 알려 준다 —
   // ‘커피 4500, 알바 81000’ + 결제수단 카드: 한 건짜리 글은 뒤집지 않는데 여러 건은 조각의 ‘알바’ 가 수입이 됐다. 앞 판처럼 모두 지출).
@@ -84904,7 +84972,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   for (const [clauseAt, clause] of clauses.entries()) {
     let parsed = parseTransaction(clause, {}, true, original, entityGiven);
     if (leadType && parsed.ok && (parsed.type_confirmation === "cancel_end" || parsed.type_confirmation_reason === "refund")) parsed = parseTransaction(`${leadType} ${clause}`, {}, true, original, entityGiven);
-    if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
+    if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
     if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
     // V22.9.168 검토 R1-2: 금액 조각의 소수가 넷째 자리를 넘어(moneyTokenSpans 의 표지 decimalCapV229168) 금액을 못 읽은 조각이 하나라도 있으면 글 전체를 기록하지 않는다 —
@@ -85091,7 +85159,7 @@ function mixedTypeConfirmation(parsed = {}) {
 // V22.9.34 감사 N11: 저장하지 않은 이유를 빈 결과에 붙여 둔다. 배열로만 쓰는 호출부는 그대로 빈 목록을 본다.
 function blockedTransactionParse(parsed = {}) {
   const out = [];
-  if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) out.blocked = { message: parsed.message, amount: Number(parsed.amount || 0), ...(parsed.reason ? { reason: parsed.reason } : {}) };
+  if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) out.blocked = { message: parsed.message, amount: Number(parsed.amount || 0), ...(parsed.reason ? { reason: parsed.reason } : {}) };
   return out;
 }
 
@@ -85331,7 +85399,9 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
 
   const entityAmountValue = params.amount || params.amount_text || params.금액;
-  const amountInfo = entityAmountValue ? { amount: parseAmountValue(entityAmountValue), raw: String(entityAmountValue) } : extractAmount(raw);
+  // V22.9.181 R5: 금액 엔티티도 금액 하나로 끝까지 읽힐 때만 쓴다(‘2천만3천원’ → 3,000원이 아니다). 글에서 읽는 금액도 일부만 읽었으면 저장하지 않는다.
+  const amountInfo = entityAmountValue ? { amount: parseSingleAmountFieldV229122(entityAmountValue), raw: String(entityAmountValue) } : extractAmount(raw);
+  if (entityAmountValue ? !amountInfo.amount && parseAmountValue(entityAmountValue) > 0 : !!amountInfo && amountTextCutV229181(raw)) return { ok: false, message: "amount_incomplete" };
   const bareDayV229181 = bareMonthDayReadAsMoneyV229181(raw);
   if (!amountInfo || !Number.isFinite(amountInfo.amount) || amountInfo.amount <= 0 || (!entityAmountValue && bareDayV229181 === "only")) {
     return { ok: false, message: amountFailText() };
@@ -85492,14 +85562,21 @@ function parseAmountValue(value) {
 // V22.9.122 INJ-1(출시 전 점검 2026-11-14): 금액 하나만 받는 웹 폼 칸(정기 규칙·정기 수입·지출). parseAmountValue 는 글에서 처음 읽힌 금액 덩이만 쓰므로
 // 휴대폰에서 띄어 쓴 ‘1 000’·‘12 000원’ 이 1원·12원으로 저장되고 ‘저장했어요’ 로 끝났다(그 규칙이 매달 1원씩 자동 기록된다). 금액 덩이가 정확히 하나이고
 // 그 덩이 밖에 숫자가 남지 않을 때만 값으로 받는다. 아니면 0(틀린 값)이라 부르는 곳의 ‘금액을 입력하세요’ 안내로 돌아간다. ‘3만’·‘5,000원’·‘월 30만원’ 은 그대로다.
+// V22.9.181 R5: 금액 하나만 받는 자리가 이 함수를 쓴다(결제수단 잔액·카카오 예산 금액 단계·카카오 금액 엔티티). 이어 쓴 금액의 한쪽만 읽힌 값(‘2천만3천원’ → 3,000원)도 받지 않는다.
 function parseSingleAmountFieldV229122(value) {
   if (typeof value === "number") return parseAmountValue(value);
   const text = normalizeText(foldInputWidth(String(value ?? "")));
   const tokens = moneyTokenSpans(text);
-  if (tokens.length !== 1) return 0;
-  const at = text.indexOf(tokens[0].raw);
-  const rest = at < 0 ? text : text.slice(0, at) + text.slice(at + tokens[0].raw.length);
-  return /\d/.test(rest) ? 0 : tokens[0].amount;
+  if (tokens.length !== 1 || moneyTextCutV229181(text)) return 0;
+  return /\d/.test(text.slice(0, tokens[0].start) + text.slice(tokens[0].end)) ? 0 : tokens[0].amount;
+}
+
+// V22.9.181 R5: 여러 줄 글에서 이어 쓴 금액을 일부만 읽은 줄이 있는가(client/shared-input-parsers.js moneyTextCutV229181). 줄마다 따로 본다 — 줄이 다르면 다른 금액이다.
+// 금액 해석과 같은 순서로 두 번 다듬는다(parseTransaction — ‘(1234)삼만 오천원’ 은 첫 번째에 괄호가, ‘잔액 12만 3천원’ 은 잔액 숫자가 지워진 뒤에야 띄어 쓴 금액이 붙는다).
+// 그럴 수 있는 꼴(금액 단위 바로 뒤의 수·빈칸 뒤의 00)이 없는 줄은 금액 해석을 다시 부르지 않는다(긴 목록의 CPU).
+const AB_AMOUNT_RUN_V229181 = /[십백천만억원]\s*[\d일이삼사오육칠팔구십백천]|\d\s+00/;
+function amountTextCutV229181(text = "") {
+  return String(text || "").split(/[\r\n]+/).some((line) => AB_AMOUNT_RUN_V229181.test(line) && moneyTextCutV229181(normalizeText(normalizeText(line))));
 }
 
 function extractAmount(text) { const found = moneyTokenSpans(normalizeText(text))[0]; return found ? { amount: found.amount, raw: found.raw } : null; }
