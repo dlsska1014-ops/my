@@ -1,0 +1,122 @@
+// V22.9.181 ‘잘못 저장 막기’ 검사들이 함께 쓰는 도우미. 장면 하나 = 새 픽스처 + 먼저 보낸 기록 하나(‘생수 910원’ = 그날의 01번) + 이어서 보낸 말들.
+// 말을 보낸 뒤 새로 생기거나 바뀌거나 없어진 기록·예산·흐름·수정 창·이름·가계부·사용자를 돌려준다(저장 건수만이 아니라 무엇이 바뀌었는지까지 단언하려고).
+// 시계는 2026-12-21 12:00 KST. 오프라인(픽스처 + app.fetch, DB·바깥 요청 없음).
+import { app, BASE, counter, fixture, intercept, putSetting, withClock } from "./lib-audit-v22934.mjs";
+
+export const BOT = "@말해가계부";
+export const DAY = "2026-12-21";
+export const SEED = "생수 910원";
+export const WAYS = [["1:1", false], ["단톡방", true]];
+const SECRET = "validate-v229181-save-guard-secret";
+const USER = "v181-guard-user", ROOM = "v181-guard-room";
+
+export function suite(label) {
+  const { ok, done } = counter(label);
+  const failures = [];
+  const check = (fn, name) => { try { fn(); ok(true, name); } catch (error) { failures.push(`${name}: ${String(error?.message || error).split("\n")[0].slice(0, 600)}`); } };
+  return {
+    check,
+    assert(value, message) { if (!value) throw new Error(message); },
+    show: (value) => String(JSON.stringify(value)).slice(0, 420),
+    fail: (message) => failures.push(message),
+    finish() {
+      if (failures.length) {
+        console.error(`${label.replace(/ 검사 통과$/, "")} — 실패 ${failures.length}건:`);
+        for (const failure of failures) console.error(`  - ${failure}`);
+        process.exit(1);
+      }
+      done();
+    },
+  };
+}
+
+export function resetIsolate() {
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    if (!/^__AB_/.test(name)) continue;
+    const value = globalThis[name];
+    if (Array.isArray(value)) value.length = 0;
+    else value?.clear?.();
+  }
+}
+
+export const rowView = (row) => [row.transaction_date, row.type, Number(row.amount), row.category, row.memo || "", row.payment_method || ""].join("|");
+const parsed = (value) => { try { return JSON.parse(value); } catch { return value; } };
+
+// 한마디. hook = DB 요청을 가로채는 함수(실패·끼어들기 주입), 답 뒤의 일까지 끝낸 다음 돌려준다.
+export async function say(fx, utterance, { room = false, user = USER, hook = null, raw = false, params = {} } = {}) {
+  for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", ...(raw ? [] : ["__AB_KAKAO_REPEAT_GUARD"])]) globalThis[name]?.clear?.();
+  const jobs = [], writes = [];
+  let calls = 0, before = 0, answered = false;
+  const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: room ? `${BOT} ${utterance}` : utterance, lang: "ko", user: { id: user, type: "botUserKey", properties: { botUserKey: user } } };
+  if (room) userRequest.chat = { id: ROOM, type: "botGroupKey", properties: { botGroupKey: ROOM } };
+  const stop = intercept(async (request) => {
+    if (request.url.hostname !== "mock.supabase.co") return null;
+    calls += 1;
+    if (!answered) before += 1;
+    if (request.method !== "GET") writes.push(`${request.method} ${request.url.pathname.replace("/rest/v1/", "")}`);
+    return hook ? hook(request) : null;
+  });
+  try {
+    const response = await app.fetch(new Request(`${BASE}/skill`, {
+      method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET },
+      body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params, detailParams: {}, clientExtra: {} }, contexts: [] }),
+    }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
+    const data = await response.json().catch(() => ({}));
+    answered = true;
+    for (let round = 0; round < 8 && jobs.length; round += 1) await Promise.allSettled(jobs.splice(0));
+    const outputs = data?.template?.outputs || [];
+    const bubbles = outputs.map((o) => o.simpleText?.text || [o.textCard?.title, o.textCard?.description].filter(Boolean).join("\n") || [o.basicCard?.title, o.basicCard?.description].filter(Boolean).join("\n")).filter(Boolean);
+    const buttons = [...outputs.flatMap((o) => [...(o.textCard?.buttons || []), ...(o.basicCard?.buttons || [])]), ...(data?.template?.quickReplies || [])].map((b) => ({ label: b.label, say: b.messageText || "" }));
+    return { status: response.status, data, bubbles, buttons, text: bubbles.join("\n----\n"), calls, before, writes, nlu: response.headers.get("x-accountbook-nlu-result"), intent: response.headers.get("x-accountbook-intent") };
+  } finally { stop(); }
+}
+
+export function snapshot(fx) {
+  const settings = fx.db.accountbook_settings || [];
+  return {
+    rows: new Map(fx.db.transactions.map((row) => [String(row.id), rowView(row)])),
+    budgets: new Map((fx.db.accountbook_budgets || []).map((row) => [`${row.household_id}|${row.month}|${row.category}`, Number(row.amount)])),
+    flows: settings.filter((row) => /^kakao_flow_v215:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value?.flow).map((value) => `${value.flow}/${value.step}`),
+    windows: settings.filter((row) => /edit_session/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value && typeof value === "object" && Object.keys(value).length).length,
+    aliases: settings.filter((row) => /^member_aliases:/.test(row.key)).flatMap((row) => Object.values(parsed(row.value) || {}).map((value) => typeof value === "string" ? value : value?.name || "")),
+    households: fx.db.households.length, users: fx.db.users.length,
+  };
+}
+export function difference(before, after) {
+  const added = [], changed = [], removed = [];
+  for (const [id, view] of after.rows) if (!before.rows.has(id)) added.push(view); else if (before.rows.get(id) !== view) changed.push(`${before.rows.get(id)} → ${view}`);
+  for (const [id, view] of before.rows) if (!after.rows.has(id)) removed.push(view);
+  const budgets = [...new Set([...before.budgets.keys(), ...after.budgets.keys()])].filter((key) => before.budgets.get(key) !== after.budgets.get(key)).map((key) => `${key.split("|").slice(1).join("|")}|${after.budgets.get(key) ?? "없음"}`);
+  return {
+    added, changed, removed, budgets, flows: after.flows, windows: after.windows,
+    aliases: after.aliases.filter((name) => !before.aliases.includes(name)), households: after.households - before.households, users: after.users - before.users,
+    untouched: !added.length && !changed.length && !removed.length && !budgets.length,
+  };
+}
+
+// 장면 하나: 먼저 보낸 기록(seed — 빈 글이면 처음 온 사람) 뒤에 steps 를 차례로 보내고, 마지막 답과 그동안 바뀐 것을 돌려준다.
+export async function run(steps, { room = false, seed = SEED, env = {}, prepare = null, clock = DAY, inspect = null } = {}) {
+  return withClock(clock, () => fixture(async (fx) => {
+    resetIsolate();
+    Object.assign(fx.env, { KAKAO_SKILL_SECRET: SECRET, ...env });
+    try {
+      if (seed) await say(fx, seed, { room });
+      if (prepare) await prepare(fx);
+      const before = snapshot(fx);
+      const replies = [];
+      for (const step of [].concat(steps)) replies.push(await say(fx, typeof step === "string" ? step : step.text, { room, ...(typeof step === "string" ? {} : step) }));
+      const last = replies[replies.length - 1];
+      const out = { ...last, replies, ...difference(before, snapshot(fx)) };
+      if (inspect) out.inspected = await inspect(fx, out);
+      return out;
+    } finally { resetIsolate(); }
+  }));
+}
+// 그 장면의 가계부(먼저 보낸 기록이 든 가계부)에 사용자 분류를 하나 둔다.
+export function addCategory(fx, name) {
+  const householdId = String(fx.db.transactions[fx.db.transactions.length - 1]?.household_id || "");
+  const row = { id: `cat-v229181-${name}`, household_id: householdId, name, type: "expense", sort_order: 100, created_at: "2026-12-01T00:00:00.000Z" };
+  fx.db.accountbook_categories?.push(row);
+  const key = `custom_categories:${householdId}`, saved = fx.db.accountbook_settings.find((item) => item.key === key);
+  putSetting(fx, key, JSON.stringify([...(saved ? JSON.parse(saved.value) : []), row]));
+}

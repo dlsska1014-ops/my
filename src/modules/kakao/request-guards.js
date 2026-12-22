@@ -45,6 +45,9 @@ import {
   kakaoSettleBulkDeferredReplyV229173,
 } from "./settle-commands-v229173.js";
 import {
+  kakaoCommandGuardQuickRepliesV229181, kakaoCommandGuardTextV229181, kakaoCommandGuardV229181,
+} from "./command-guard-v229181.js";
+import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
   extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
   parseMultipleTransactions, parseTransaction, splitAmountSemicolons, splitByAmountEnds,
@@ -402,6 +405,9 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });
   if (settleBulkReply) return settleBulkReply;
   const separate = parseKakaoSeparatePurchaseCommand(text);
+  // V22.9.181 R1: 저장하지 않을 말(명령에 가까운 말·명령과 기록이 섞인 글 — kakao/command-guard-v229181.js)의 늦은 답도 본 처리와 같은 안내다(‘저장 확인이 늦어지고 있어요’ 가 아니다).
+  const commandGuardV229181 = separate ? { kind: "" } : kakaoCommandGuardV229181(utterance);
+  if (commandGuardV229181.kind) return kakaoText(kakaoCommandGuardTextV229181(commandGuardV229181.kind), kakaoCommandGuardQuickRepliesV229181(commandGuardV229181.kind));
   const recordRows = separate ? [] : parseMultipleTransactions(text, payload);
   // V22.9.168 검토 R2-12(b)(Codex 재검토): 본 처리의 라우터(skill-handler.js kakaoRouteFactsV229165)와 같은 자리에서 같은 답이다 — 해석기가 지출·수입 구분을 물을 글(구분 되묻기)이면
   // 기록하지 말라는 말·예시라는 말의 안내(kakaoNoRecordGuardV229168 — R1-15)가 먼저다. 예전에는 늦은 답만 ‘환불 아직 15000원 기록하지 마’ 에 ‘잠시 뒤 같은 내용을 다시 보내 주세요’ 였다.

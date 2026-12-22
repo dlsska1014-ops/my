@@ -164,6 +164,7 @@ domain/users-households.js
 data/supabase-client.js
 kakao/simple-commands.js
 kakao/settle-commands-v229173.js
+kakao/command-guard-v229181.js
 nlu/transaction-parser.js
 nlu/amount-parser.js
 nlu/date-payment.js

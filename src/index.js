@@ -70164,6 +70164,9 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });
   if (settleBulkReply) return settleBulkReply;
   const separate = parseKakaoSeparatePurchaseCommand(text);
+  // V22.9.181 R1: 저장하지 않을 말(명령에 가까운 말·명령과 기록이 섞인 글 — kakao/command-guard-v229181.js)의 늦은 답도 본 처리와 같은 안내다(‘저장 확인이 늦어지고 있어요’ 가 아니다).
+  const commandGuardV229181 = separate ? { kind: "" } : kakaoCommandGuardV229181(utterance);
+  if (commandGuardV229181.kind) return kakaoText(kakaoCommandGuardTextV229181(commandGuardV229181.kind), kakaoCommandGuardQuickRepliesV229181(commandGuardV229181.kind));
   const recordRows = separate ? [] : parseMultipleTransactions(text, payload);
   // V22.9.168 검토 R2-12(b)(Codex 재검토): 본 처리의 라우터(skill-handler.js kakaoRouteFactsV229165)와 같은 자리에서 같은 답이다 — 해석기가 지출·수입 구분을 물을 글(구분 되묻기)이면
   // 기록하지 말라는 말·예시라는 말의 안내(kakaoNoRecordGuardV229168 — R1-15)가 먼저다. 예전에는 늦은 답만 ‘환불 아직 15000원 기록하지 마’ 에 ‘잠시 뒤 같은 내용을 다시 보내 주세요’ 였다.
@@ -75017,6 +75020,8 @@ function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
     const totalAmount = parseAmountValue(bareTotal[2]);
     if (totalAmount) return { month: parseBudgetMonthHint(bareTotal[1] || ""), category: "__total", amount: Math.round(totalAmount) };
   }
+  // V22.9.181 R1(알려짐 V180:F-12·F-13): 이 꼴의 꼬리도 금액 하나일 때만 받는다(아래 정하는 말 없는 꼴과 같다). 예전에는 예산 낱말이 아닌 말(‘모임비예산 설정 5만원 했어’·‘모임비예산설정
+  // 회비 7만원’)에서 첫 금액만 꺼내, 사용자 분류 ‘모임비’ 가 있는 1:1 대화가 그 예산을 덮어썼다(단톡방은 지출로 저장했다). 이제 두 대화 모두 예산을 묻는 안내다(command-guard-v229181.js).
   const explicit = t.match(new RegExp(`^(?:${monthHint}\\s*)?(.{1,35}?)\\s*예산\\s*(?:설정|저장|등록)\\s+(.+)$`, "i"));
   // "식비 예산 30만원" 처럼 설정·저장·등록을 빼고 말하는 사람이 많다. 예전에는
   // 이것이 예산이 아니라 30만원짜리 지출로 기록됐다. 다만 "회사 예산 회의 5000"
@@ -75024,7 +75029,7 @@ function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
   const implicit = explicit ? null : t.match(new RegExp(`^(?:${monthHint}\\s*)?(.{1,35}?)\\s*예산\\s+(.+)$`, "i"));
   const m = explicit || implicit;
   if (!m) return null;
-  if (implicit && !normalizeKakaoEditAmountValue(m[3])) return null;
+  if (!normalizeKakaoEditAmountValue(m[3])) return null;
   const amount = parseAmountValue(m[3]);
   if (!amount) return null;
   return kakaoBudgetCommandWithWordsV229167({
@@ -75032,6 +75037,34 @@ function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
     category: normalizeBudgetCategoryInput(m[2]),
     amount: Math.round(amount),
   }, kakaoBudgetCategoryWordsV229167(m[2]));
+}
+
+// V22.9.181 R1: 예산을 정하려는 말에 가깝지만 위 처리기가 읽지 못하는 꼴(‘예산정하기 20만원’·‘예산설정50만원’·‘식비 예산바꾸기 40만원’·‘예산액 30만원’·‘모임비예산 설정 5만원 했어’).
+// 저장을 막는 데만 쓴다 — 예산 값으로 읽지 않는다(금액 읽기를 넓히지 않는다). 예전에는 이런 말이 그 금액의 기타지출로 저장됐다. 정하는 말 뒤에 다른 글자가 붙은 낱말(‘예산설정회의 …’)·
+// ‘예산안 …’·‘저예산 …’·‘예산시장 …’ 은 이 꼴이 아니다(예전처럼 기록).
+const KAKAO_BUDGET_NEAR_V229181 = /(?:^|\s)\S{0,35}?예산(?:\s?(?:설정|저장|등록|변경|수정)(?:함|좀|\s?해\s?(?:줘요?|주세요))?|정하기|바꾸기|잡기|짜기|세우기|맞추기|올리기|내리기|늘리기|줄이기|수립|책정|편성|배정|조정|증액|감액|추가|입력|세팅|셋팅|(?:잡아|정해|세워|짜|바꿔|맞춰|올려|내려|늘려|줄여)\s?(?:줘요?|주세요)|액)(?:은|는|을|를)?(?=$|\s|\d)/;
+// 금액 없이 예산 말만 있는 줄(‘예산설정’·‘이번 달 예산’·‘식비 예산설정’) — 다음 줄의 금액과 이어 한 명령으로 본다.
+const KAKAO_BUDGET_HEAD_V229181 = /(?:^|\s)\S{0,35}?예산\s?(?:설정|저장|등록|변경|수정|정하기|바꾸기|잡기)?(?:은|는|을|를)?$/;
+function isKakaoBudgetHeadV229181(text = "") {
+  return String(text || "").includes("예산") && KAKAO_BUDGET_HEAD_V229181.test(normalizeText(foldInputWidth(String(text || ""))));
+}
+// 금액 있는 조각 하나가 예산을 정하려는 말인가(읽을 수 있든 없든) — 명령과 기록이 섞였는지 볼 때 쓴다.
+function isKakaoBudgetCommandLikeV229181(text = "") {
+  const raw = String(text || "");
+  if (!raw.includes("예산")) return false;
+  return hasKakaoBudgetWordV229167(raw) || KAKAO_BUDGET_NEAR_V229181.test(normalizeText(foldInputWidth(raw))) || !!parseDirectBudgetSetCommand(raw);
+}
+// 글 전체의 판정. direct = 위 처리기가 읽는 예산 명령(첫 기록·방 기록으로 보내지 않는다 — 예전에는 ‘이번 달예산설정 50만원’·‘예산설정은 50만원’ 이 1:1 에서는 예산, 단톡방에서는
+// 지출이었다), guide = 읽지 못하는 예산 꼴, none = 그 밖(예산 낱말이 든 묻는 말·알리는 말은 예전 안내가 받는다).
+function classifyKakaoBudgetV229181(text = "") {
+  if (parseDirectBudgetSetCommand(text)) return "direct";
+  if (hasKakaoBudgetWordV229167(text)) return "none";
+  return KAKAO_BUDGET_NEAR_V229181.test(normalizeText(foldInputWidth(String(text || "")))) ? "guide" : "none";
+}
+// 분류를 적지 않았거나(전체) 기본 분류·별칭을 적은 예산 명령인가 — 사용자 분류를 읽지 않고 아는 것만(새 가계부 이름 단계에서 ‘우리집 예산 50만원’ 을 예산으로 가로채지 않게).
+function isKakaoBudgetPlainTargetV229181(text = "") {
+  const command = parseDirectBudgetSetCommand(text);
+  return !!command && (command.category === "__total" || DEFAULT_CATEGORIES.includes(command.category) || command.category === "기타지출");
 }
 
 // V22.9.144 V122:K-5·독립 검토 F2·F3·F4: 해 말·연도 + N월(1~12, 뒤에 날 숫자 없음)을 적은 금액 있는 예산 설정 명령인지 본다.
@@ -76198,7 +76231,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
       };
       userKey = getKakaoUserKey(payload);
       utterance = rawUtterance;
-      rememberSkillEvent({ kind: "raw_text_test", user_key: userKey, utterance: parseRoomReauthUtteranceV229154(utterance) ? roomReauthMonitorTextV229154() : utterance, detail: "invalid JSON accepted as test utterance" });
+      rememberSkillEvent({ kind: "raw_text_test", user_key: userKey, utterance: parseRoomReauthUtteranceV229154(utterance) || kakaoLooseReauthV229181(utterance) ? roomReauthMonitorTextV229154() : utterance, detail: "invalid JSON accepted as test utterance" });
     } else {
       abMonitorOutcome(env, "error");
       // V22.9.148(Codex 3차 검토): JSON 해석 오류 문구에는 본문 일부가 그대로 들어간다(V8: Unexpected token '시', "시험 병원 진료비" is not valid JSON) —
@@ -76212,7 +76245,9 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // 고정된 명령 이름만 넘기고(번호가 원문으로도 지문으로도 남지 않게), 되풀이 막기·늦은 답은 보낸 말을 예시로 싣는 공통 문장 대신 번호 없는 본인 확인
   // 답을 쓴다. 되풀이 막기의 열쇠(이 Worker 메모리)는 원문으로 가른다(다른 번호끼리 막지 않게).
   const roomReauthCommandV229154 = parseRoomReauthUtteranceV229154(utterance);
-  const loggedUtteranceV229154 = roomReauthCommandV229154 ? roomReauthMonitorTextV229154() : utterance;
+  // V22.9.181 R1: 정확한 꼴이 아니어도 번호를 보낸 말(‘본인확인: 234567’·‘본인확인 번호 234567’·기록과 한 메시지)은 같은 이름으로 가린다 — 예전에는 번호가 원문으로 관제·표본에 남았다.
+  const maskedReauthV229181 = !!roomReauthCommandV229154 || !!kakaoLooseReauthV229181(utterance);
+  const loggedUtteranceV229154 = maskedReauthV229181 ? roomReauthMonitorTextV229154() : utterance;
   if (isKakaoQaPayload(payload) && !(await kakaoQaRequestAllowed(request, env))) {
     abMonitorOutcome(env, "fallback");
     rememberSkillEvent({ kind: "qa_payload_blocked", user_key: userKey, utterance: loggedUtteranceV229154, detail: "production skill rejected a QA identity" });
@@ -76256,7 +76291,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
     abMonitorOutcome(env, "ok");
     rememberSkillEvent({ kind: "repeat_guard", user_key: userKey, utterance: loggedUtteranceV229154, detail: `${repeat.elapsedMs}ms` });
     rememberDuplicateEvent({ kind: "kakao_repeat", source: "kakao_skill", user_id: userKey, detail: loggedUtteranceV229154, path: "/skill", method: "POST" });
-    return kakaoGroupCompatibleResponse(kakaoText(roomReauthCommandV229154 ? roomReauthGuardTextV229154("busy") : kakaoRepeatGuardText(origin, utterance, { inRoom: !!getKakaoBotGroupKey(payload) })), payload, origin);
+    return kakaoGroupCompatibleResponse(kakaoText(maskedReauthV229181 ? roomReauthGuardTextV229154("busy") : kakaoRepeatGuardText(origin, utterance, { inRoom: !!getKakaoBotGroupKey(payload) })), payload, origin);
   }
 
   // V22.9.44: 카카오는 5초 안에 답이 없으면 '스킬 서버 연결 오류'(폴백 블록 오류 알림)로 끝낸다. 처리가 응답 예산(기본 4초)을
@@ -76488,7 +76523,8 @@ function kakaoSettlementJoinTapV229176(utterance = "", payload = {}) {
 // 목록·요약·정산·예산·가계부 전환·메뉴 명령은 세션을 비켜 가서 원래 답을 받는다. 세션 값이 될 수 있는 말
 // (‘금액 13000’, 번호, ‘취소’, ‘도움말’, ‘어제’ 같은 날짜 값)은 여기에 들지 않는다.
 // V22.9.180(Codex 처음 검토 P2-2): ‘예산’ 바로 뒤(붙여 쓰거나 한 칸 띄운)에 정하는 말이 있는 꼴 — 아래 비켜 가기가 정하는 말을 적은 예산 명령만 고르게 한다.
-const KAKAO_BUDGET_SET_VERB_V229180 = /예산\s?(?:설정|저장|등록|변경|수정)(?=\s|$)/;
+// V22.9.181 R1: 정하는 말 뒤의 조사(‘예산설정은 50만원’)도 같은 꼴이다.
+const KAKAO_BUDGET_SET_VERB_V229180 = /예산\s?(?:설정|저장|등록|변경|수정)(?:은|는|을|를)?(?=\s|$)/;
 function isKakaoEditSessionBypassCommand(text = "") {
   const t = normalizeText(text);
   // V22.9.159(Codex 재검토 — 예산 단추): 예산 금액 되묻기 단추의 흐름 전용 말(‘예산으로 정하기’·‘기록으로 하기’)은 열린 수정 세션의 값이 아니다 — 세션을
@@ -76514,10 +76550,11 @@ function isKakaoEditSessionBypassCommand(text = "") {
   // V22.9.180(Codex 처음 검토 P2-2): 정하는 말을 적은 금액 있는 예산 설정 명령(‘예산설정 50만원’·‘예산 설정 50만원’·‘식비 예산설정 30만원’ — 예산 낱말이 들고
   // 아래 예산 처리기가 설정으로 읽는 것)도 해 말 예산 명령처럼 비켜 간다(세션은 남아 이어서 고칠 수 있다). 예전에는 붙여 쓴 꼴은 강한 기록이라 세션을 말없이
   // 끝냈고(이 판부터 예산이 되며 끝냈다는 안내도 빠졌다), 띄어 쓴 꼴은 세션이 새 기록인지 묻거나 금액을 못 알아들었다고 답했다. 정하는 말이 없는 꼴(‘예산 100만원’ —
-  // V22.9.167 K1 에서 ‘내용’ 칸의 값)과 예산 낱말이 없는 말(‘모임비예산 설정 5만원’)은 예전처럼 세션의 말이다.
+  // V22.9.167 K1 에서 ‘내용’ 칸의 값)은 예전처럼 세션의 말이다.
+  // V22.9.181 R1: 예산 낱말로 보지 않는 꼴(‘이번 달예산설정 50만원’·‘모임비예산 설정 5만원’)도 정하는 말이 있고 아래 예산 처리기가 읽으면 같다 — 예전에는 창의 값으로 물었다.
   return isKakaoDailyListCommand(t) || isRecentCommand(t) || isSummaryCommand(t) || !!parseKakaoSummaryRange(t) ||
     isSettlementCommand(t) || isBudgetCommand(t) || isKakaoBudgetSetupCommand(t) || isHouseholdSwitchCommand(t) || isCommandMenuCommand(t) ||
-    isKakaoBudgetYearMonthCommand(t) || (KAKAO_BUDGET_SET_VERB_V229180.test(t) && hasKakaoBudgetWordV229167(t) && !!parseDirectBudgetSetCommand(t));
+    isKakaoBudgetYearMonthCommand(t) || (KAKAO_BUDGET_SET_VERB_V229180.test(t) && !!parseDirectBudgetSetCommand(t));
 }
 
 // V22.9.167 K8 L: 분류 물음의 짧은 꼴보다 먼저 볼 조회 말(DB 를 부르지 않는다).
@@ -76637,6 +76674,42 @@ async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedLi
   return { text: reply, quickReplies: [[KAKAO_BUDGET_ASK_SET_V229159, KAKAO_BUDGET_ASK_SET_V229159], [KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_RECORD_V229159], ["취소", "취소"]] };
 }
 
+// V22.9.181 R1: 열린 흐름이 있어도 예산 처리기로 바로 보낼 예산 명령인가(DB 를 부르지 않는다). 이름 단계 = 예산 명령이면 모두. 예산 설정 단계 = 정하는 말(설정·저장·등록·변경·수정)이
+// 있고, 한 분류의 금액을 묻는 중이면 그 명령이 분류나 ‘전체’ 를 적었을 때만. 그 밖의 흐름(만들기·참여·고르기)은 부르는 곳이 먼저 끊는다.
+function kakaoBudgetPassesFlowV229181(facts = {}, state = null) {
+  if (!facts.exactBudget || !state) return false;
+  if (state.flow === "member_alias") return true;
+  if (state.flow !== "budget_setup" || !KAKAO_BUDGET_SET_VERB_V229180.test(normalizeText(facts.utterance))) return false;
+  const asked = String(state.data?.category || "__total");
+  if (!["amount", "confirm"].includes(String(state.step || "")) || asked === "__total") return true;
+  return parseDirectBudgetSetCommand(facts.utterance)?.category !== "__total" || /전체|총/.test(facts.utterance);
+}
+
+// V22.9.181 R1: 저장하지 않고 답하는 명령 판정(kakao/command-guard-v229181.js)의 답. 예산 금액을 묻는 중이면 그 단계의 답(V22.9.159)이 먼저다 — 여러 줄 글은 저장하지 않고 단계를 닫은 뒤 한 줄씩
+// 다시 받고, 분류를 적지 않은 한 줄(‘예산정하기 20만원’)은 그 금액으로 정할지 단추로 묻는다. 그 밖에는 열린 수정 창·흐름을 그대로 두고 아무것도 만들거나 쓰지 않는다(처음 온 사람의
+// 계정·방 가계부도 만들지 않는다).
+async function kakaoCommandGuardReplyV229181(env, { kind = "", utterance = "", payload = {}, trustedKakaoCaller = false } = {}) {
+  const lines = String(utterance || "").split(/\r?\n/).filter((line) => line.trim()).length;
+  const senderKey = getKakaoUserKey(payload);
+  const flowFirst = lines > 1 ? !["reauth", "reauth_mixed"].includes(kind) : kind === "budget_guide" && /^예산/.test(normalizeText(utterance));
+  if (flowFirst && senderKey && env?.SUPABASE_URL && env?.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const user = await ensureUser(env, senderKey, getKakaoNickname(payload), getKakaoIdentityAliases(payload, senderKey), { seedChatFirst: false, create: false, trustedKakaoCaller });
+      const state = user?.id ? await getKakaoFlowState(env, user.id, payload) : null;
+      if (state?.flow === "budget_setup" && ["amount", "confirm"].includes(String(state.step || ""))) {
+        const parsedList = lines > 1 ? [] : parseMultipleTransactions(normalizeText(utterance), payload);
+        const ask = await kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload });
+        return kakaoText(ask.text, ask.quickReplies || []);
+      }
+    } catch (_) {
+      // 흐름을 읽지 못해도 아래 답은 맞다(아무것도 저장하지 않았다).
+    }
+  }
+  const text = kakaoCommandGuardTextV229181(kind);
+  markKakaoNluOutcomeV229148(env, "record_guard", text);
+  return kakaoText(text, kakaoCommandGuardQuickRepliesV229181(kind));
+}
+
 // V22.9.162 ②: 분류 물음의 앞 낱말이 그 가계부의 지출 분류 이름과 정확히 같은지(정규화한 글자 같음). 기본 분류(수입 이름 뺌)와 카카오 기본 ‘기타지출’ 은 읽지 않고 보고,
 // 아니면 사용자 분류(분류 표·저장 목록·키워드 카드 — 저장 길이 분류로 쓰는 이름)를 한 번 읽는다. 기간·예산 같은 흔한 앞 낱말과 명령 낱말(이번 달 요약·정산·기록 등 — 같은 이름의 사용자 분류가 있어도 그 명령이 이긴다)은 읽지 않고 예전 길로 보낸다.
 const KAKAO_CATEGORY_ASK_SKIP_WORDS_V229162 = new Set(["이번달", "이번", "이달", "요번달", "지난달", "저번달", "지지난달", "저저번달", "오늘", "어제", "그제", "그저께", "내일", "이번주", "지난주", "저번주", "주말", "올해", "작년", "요즘", "최근", "방금", "아까", "총", "전체", "모두", "다", "돈", "나", "내가", "우리", "합계", "예산", "남은", "잔액", "지출", "수입", "요약", "정산", "기록", "내역", "목록", "리포트", "보고서", "분석", "현황", "통계", "분류", "카테고리", "결산", "예산현황", "잔고", "남은돈", "가계부", "도움말", "설명서", "메뉴", "수입내역", "지출내역", "전체요약", "월간", "주간"]);
@@ -76705,6 +76778,9 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
   const roomReauth = parseRoomReauthUtteranceV229154(raw);
   if (roomReauth) return { raw, utterance, roomReauth, early: "room_reauth", commandText: "", preParsedList: [] };
+  // V22.9.181 R1: 정확한 본인 확인 명령이 아닌데 번호를 적은 말은 해석하지 않는다(예전에는 그 번호가 금액으로 저장됐다 — kakao/command-guard-v229181.js).
+  const looseReauthV229181 = kakaoLooseReauthV229181(raw);
+  if (looseReauthV229181) return { raw, utterance, roomReauth: null, early: "command_guard", commandGuardV229181: looseReauthV229181, commandText: "", preParsedList: [] };
   // V22.9.141 (독립 검토 1): 사람이 ‘수정 NN번 …’ 으로 보낸 한 줄 명령인지 — stripLeadingCommand 가 ‘수정’ 을 떼어 ‘NN번 …’ 이 되므로 원문에서 본다.
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.
   const explicitEdit = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(raw.trim()));
@@ -76715,6 +76791,12 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // 방 기록·첫 기록 길이 명령보다 먼저 저장했다. 그 꼴은 글 전체가 맞아야 하고, 금액이 든 말(‘정산 완료 3만원’)은 그 꼴이 아니다.
   const settleBulkCommand = !separatePurchaseCommand && (isKakaoSettleBulkCommandV229173(utterance) || isKakaoBulkButtonWordV229173(utterance));
   const notRecord = !!separatePurchaseCommand || settleBulkCommand;
+  // V22.9.181 R1: 명령에 가깝지만 처리기가 읽지 못하는 말(‘예산정하기 20만원’·‘01번금액5000원’)과 명령·기록이 한 메시지에 섞인 글은 기록 해석보다 먼저 가린다 — 라우터가 아무것도
+  // 저장하지 않고 답한다. 받은 글(raw)로 본다(‘수정’ 머리·줄 바꿈이 있어야 한다). exactBudget = 예산 처리기가 읽는 명령 하나 — 아래 라우터가 첫 기록·방 기록과 이름·만들기 흐름에
+  // 넘기지 않는다. 기록 해석(preParsedList)과 강한 기록 판정은 그대로 둔다(그 값으로 고르는 길 — 열린 수정 창·읽기 묶음 — 이 바뀌지 않게).
+  const commandGuardV229181 = notRecord ? { kind: "" } : kakaoCommandGuardV229181(raw);
+  if (commandGuardV229181.kind) return { raw, utterance, roomReauth: null, early: "command_guard", commandGuardV229181: commandGuardV229181.kind, commandText, preParsedList: [] };
+  const exactBudget = !!commandGuardV229181.budget;
   // V22.9.153 적용 3(Codex 재검토 P1): 본 처리의 해석·안전망도 늦은 답과 같은 요청 기준 시각(받은 때 — handleKakaoSkillStable 이 본문을 읽기 전에 잡는다)으로 본다.
   // 늦은 답에만 받은 때를 써서, 12월 31일 23:59:59 에 받고 본문을 읽는 사이 자정을 넘기면 저장일은 1월 1일·늦은 답 단추는 12월 31일이었다. 동기 작업 한 번 동안만
   // 쓰고 되돌린다(nlu/date-payment.js withKstNowAtV229153 — 다른 요청·비동기 뒤로 새지 않는다).
@@ -76723,7 +76805,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !notRecord && looksLikeKakaoEditCommandV4(commandText);
-  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, settleBulkCommand, preParsedList, editLikeUtterance, early: "" };
+  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, settleBulkCommand, preParsedList, editLikeUtterance, exactBudget, early: "" };
   // 한 건 해석(parseTransaction)은 아래 두 거절 판정이 같은 결과를 본다 — 한 번만 읽는다.
   let alone = null;
   const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
@@ -76804,6 +76886,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   }
   if (routeFacts.roomReauth) return kakaoRoomReauthReplyV229154(request, env, payload, routeFacts.roomReauth);
+  if (routeFacts.early === "command_guard") {
+    if (usage) usage.intent = ["edit", "commands_many"].includes(routeFacts.commandGuardV229181) ? "EDIT" : "";
+    return kakaoCommandGuardReplyV229181(env, { kind: routeFacts.commandGuardV229181, utterance, payload, trustedKakaoCaller: trustedChatFirstSkillCaller(request, env) });
+  }
   const explicitEditCommandV229141 = routeFacts.explicitEdit;
   // V22.9.90: 관제 기능 순위용 이름(부른 쪽은 메뉴 낱말 판별이 UNKNOWN 일 때만 쓴다). 기록으로 읽힌 글은 TRANSACTION, 고치기 명령 꼴은 EDIT.
   if (usage) usage.intent = editLikeUtterance || looksLikeKakaoChangeRequest(commandText) ? "EDIT" : separatePurchaseCommand || preParsedList.length ? "TRANSACTION" : "";
@@ -76826,7 +76912,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.167 K1: 예산 낱말이 든 강한 기록 입력(‘예산을 100만원으로’)은 첫 기록·방 기록으로 보내지 않는다 — isKakaoFirstRecordInput 이 강한 기록 입력 판정보다 먼저 뺀다
   // (그 밖의 말은 예전 ‘강한 기록 입력 || 첫 기록 꼴’ 과 같다 — 그 함수가 강한 기록 입력이면 참으로 시작한다).
   // V22.9.180(Codex 재검토 P1): 여러 건 글인지 셀 받은 글(commandText 는 줄 바꿈이 빈칸이 된 글)을 함께 넘긴다.
-  const firstRecordInput = isKakaoFirstRecordInput(commandText, preParsedList, { rawText: utterance });
+  // V22.9.181 R1: 예산 처리기가 읽는 명령(exactBudget)이면 첫 기록이 아니다 — 예전에는 예산 낱말로 보지 않는 꼴(‘이번 달예산설정 50만원’·‘예산설정은 50만원’)이 1:1 에서는 예산,
+  // 단톡방과 새 1:1 에서는 그 금액의 지출이 됐다. 두 판정이 같은 처리기 결과를 본다.
+  const firstRecordInput = !routeFacts.exactBudget && isKakaoFirstRecordInput(commandText, preParsedList, { rawText: utterance });
   const kakaoUserKey = getKakaoUserKey(payload);
   const nickname = getKakaoNickname(payload);
   const skillConfigured = !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -77198,7 +77286,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   if (activeFlowBeforeRouting && ["create_household", "join_household", "household_choice"].includes(activeFlowBeforeRouting.flow)) {
     // V22.9.144 독립 검토 F3: 해 말·연도 + N월을 적은 금액 있는 예산 설정 명령은 새 가계부 이름·가계부 고르기 단계의 입력값이 아니다(예전에는
     // 달력 답이 먼저 받았다). 흐름을 끊고 아래 길로 보낸다.
-    if (shouldInterruptKakaoFlowV2254(activeFlowBeforeRouting, utterance) || isKakaoBudgetYearMonthCommand(utterance)) {
+    // V22.9.181 R1: 해 말이 없어도 예산 명령 하나(전체·기본 분류 — ‘예산설정 50만원’·‘식비 예산 30만원’)면 같다. 예전에는 새 가계부 이름이 ‘예산설정 50만원’ 이 되거나(만들지 물음)
+    // 코드·가계부 고르기를 다시 묻기만 했다. 사용자 분류일 수 있는 이름(‘우리집 예산 50만원’)은 예전처럼 흐름이 받는다.
+    if (shouldInterruptKakaoFlowV2254(activeFlowBeforeRouting, utterance) || isKakaoBudgetYearMonthCommand(utterance) || (routeFacts.exactBudget && isKakaoBudgetPlainTargetV229181(utterance))) {
       await clearKakaoFlowState(env, user.id, payload);
     } else {
       const activePreFlow = await handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise: linkedGroupPromise, recordLike: firstRecordInput });
@@ -77214,7 +77304,10 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   //     첫 줄의 ‘지출’ 이 묶음 전체를 되묻기에서 빼 예산 줄까지 지출로 저장됐고, 반대로 기록 한 줄을 예산 금액으로 묻기도 했다). 앞말 예외는 한 줄일 때만이다.
   //  #6 받은 돈·내 계좌 이체처럼 저장 직전 안전망(recordGuard)에 걸리는 한 줄은 이 되묻기 대신 그 안전망 답을 받는다(아래 저장 지점) — 방향이 불확실한 말로
   //     예산·기록을 고르는 단추를 만들지 않는다.
-  const budgetAmountStepV229159 = activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""));
+  // V22.9.181 R1: 정하는 말까지 적은 예산 명령 하나(‘예산설정 60만원’)는 뜻이 하나라 되묻지 않고 바로 정한다(아래 예산 처리기 — 정한 뒤 흐름을 닫는다). 한 분류의 금액을 묻는 중에 온 전체
+  // 예산 명령(‘식비’ 단계의 ‘예산설정 30만원’)은 어느 예산인지 갈려 예전처럼 되묻는다. 정하는 말이 없는 꼴(‘예산은 30만원’)도 예전 그대로다.
+  const budgetPassV229181 = kakaoBudgetPassesFlowV229181(routeFacts, activeFlowBeforeRouting);
+  const budgetAmountStepV229159 = !budgetPassV229181 && activeFlowBeforeRouting?.flow === "budget_setup" && ["amount", "confirm"].includes(String(activeFlowBeforeRouting.step || ""));
   const multiLineV229159 = String(utterance || "").split(/\r?\n/).filter((line) => line.trim()).length > 1;
   // V22.9.178(Codex 처음 검토 P2-5): 한꺼번에 바꾸기·기간 정산 말(여러 줄로 보낸 ‘정산\n12/20~12/22’)은 금액 단계의 값이 아니다 — 한 줄로 보낸 같은 말처럼 그 처리기가 받는다.
   if (budgetAmountStepV229159 && multiLineV229159 && !routeFacts.settleBulkCommand && (preParsedList.length || parseAmountValue(utterance) > 0)) {
@@ -77599,7 +77692,9 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     return kakaoText("어떤 예산을 설정할까요?", kakaoBudgetRootQuickReplies());
   }
 
-  if (!strongTransactionInput) {
+  // V22.9.181 R1: 이름을 묻는 중에 온 예산 명령(‘예산 설정 50만원’·‘예산 50만원’)은 이름이 아니다 — 흐름은 열어 둔 채 아래 예산 처리기로 보낸다(다음 말을 이름으로 받는다). 예전에는 붙여 쓴
+  // ‘예산설정 65만원’ 만 비켜 갔고, 띄어 쓴 꼴은 표시 이름이 됐다.
+  if (!strongTransactionInput && !budgetPassV229181) {
     const guided = await handleHouseholdGuidedFlow(env, { utterance, user, payload, household, nickname, origin });
     if (guided) return kakaoText(guided.text, guided.quickReplies || []);
   }
@@ -84348,6 +84443,151 @@ function kakaoBulkReopenedTextV229173({ count = 0, reopened = 0 } = {}) {
   if (reopened === count) return "그 지출은 다시 정산에 들어가요.";
   const kept = `${numberWithCommas(count - reopened)}건은 전에도 정산한 기록이라 계속 계산에서 빠져요.`;
   return reopened ? `${numberWithCommas(reopened)}건은 다시 정산에 들어가고, ${kept}` : kept;
+}
+// V22.9.181 R1 명령처럼 보이지만 처리기가 읽지 못하는 말, 명령과 기록이 한 메시지에 섞인 글을 저장 전에 가린다.
+//
+// 까닭: 새 기록 길(단톡방 방 기록·새 1:1 첫 기록)은 처리기보다 먼저 글을 받는다. 처리기가 정확한 꼴만 읽으므로, 그 꼴에서 조금 벗어난 말(‘예산정하기 20만원’·‘01번금액5000원’·
+// ‘본인확인: 234567’)과 여러 줄에 섞인 명령(‘커피 4500원⏎수정 01번 금액 5000원’)이 그 금액의 지출로 저장됐다. 1:1 에서는 섞인 글의 한쪽만 처리하고 다른 쪽을 말없이 버리기도 했다
+// (‘식비 예산설정 50만원⏎택시 8000원’ 은 예산만, ‘커피 4500원⏎오늘 요약’ 은 요약만).
+//
+// 여기서는 저장을 막는 판정만 한다 — 예산·금액·날짜 읽기를 넓히지 않고, 무엇으로도 바꿔 저장하지 않는다. DB 를 부르지 않는다. 정상 명령(처리기가 읽는 꼴)은 여기서 걸리지 않고
+// 예전 길로 간다. 받은 글(줄 바꿈·‘수정’ 머리가 남은 원문)로 본다 — 다듬은 글은 줄이 이어지고 ‘수정’ 이 떨어져 있다.
+
+// 1) 본인 확인 번호. 정확한 꼴(auth/room-reauth.js parseRoomReauthUtteranceV229154)은 이 판정보다 먼저 처리된다. 그 꼴이 아닌 ‘본인확인’ + 숫자 4~8자리 이상(쌍점·‘번호는’·숫자 사이 빈칸,
+// 자릿수를 틀린 것, 다른 말과 한 메시지)는 기록이 아니다. ‘본인확인 수수료 5000원’·‘본인확인 5000원’(금액 단위가 붙음)은 예전처럼 기록이다.
+// 빈칸은 먼저 한 칸으로 줄인다(긴 빈칸에서 정규식이 느려지지 않게 — 줄 바꿈으로 나눠 보낸 ‘본인확인⏎234567’ 도 같은 꼴이 된다).
+const KAKAO_LOOSE_REAUTH_V229181 = /(?:^|[^가-힣\w])본인 ?확인 ?(?:번호)? ?(?:은|는)? ?[:=]? ?\d(?:[ -]?\d){3,}(?! ?[원만천백십억]|[,.]?\d)/;
+function kakaoLooseReauthV229181(raw = "") {
+  if (!String(raw || "").includes("본인")) return "";
+  const text = String(raw || "").normalize("NFKC").replace(/\s+/g, " ");
+  const found = KAKAO_LOOSE_REAUTH_V229181.exec(text);
+  if (!found) return "";
+  const rest = `${text.slice(0, found.index)} ${text.slice(found.index + found[0].length)}`;
+  return moneyTokenSpans(rest).length ? "reauth_mixed" : "reauth";
+}
+
+// 2) 붙여 쓴 불완전한 수정 말(‘수정 01번을 8000원’·‘01번금액5000원’). 정상 수정 명령(looksLikeKakaoEditCommandV4)이 먼저다. ‘2번 출구 3000원’·‘7번가피자 18000원’·‘수정 테이프 1500원’ 은
+// 번호 바로 뒤에 조사·‘금액’ 이 오지 않아 걸리지 않는다. 앞의 날짜 말(‘어제 01번금액5000원’)은 떼고 본다.
+const KAKAO_INCOMPLETE_EDIT_V229181 = /^(?:수정\s*)?\d{1,3}\s*번(?:을|를|\s?금액)(?=\s|\d)/;
+function isKakaoIncompleteEditV229181(raw = "") {
+  const text = normalizeText(stripKakaoBotMention(raw));
+  if (!text.includes("번") || !moneyTokenSpans(text).length || looksLikeKakaoEditCommandV4(raw)) return false;
+  return KAKAO_INCOMPLETE_EDIT_V229181.test(text) || KAKAO_INCOMPLETE_EDIT_V229181.test(splitKakaoEditDatePrefixV4(text).body);
+}
+
+// 3) 섞인 글. 줄(예산 말이 있으면 쉼표·이음말로 나뉜 조각까지)마다 무엇인지 보고, 쓰기 명령이 둘 이상이거나 명령과 기록이 함께 있으면 모두 저장하지 않는다. 줄 바꿈만으로는 막지
+// 않는다 — ‘예산설정⏎50만원’·‘수정 01번⏎금액 5000원’ 처럼 앞 줄이 값을 기다리는 명령이면 다음 줄과 이어 한 명령으로 본다.
+// 조회 말(‘오늘 요약’·‘오늘기록’·‘남은예산’)은 금액 줄이 모두 끝난 뒤에 올 때만 명령이다 — 맨 앞이나 가운데 줄은 목록의 머리말(‘오늘 지출⏎커피 4500원’)로 흔히 쓴다.
+// ‘정산’ 은 넣지 않는다(‘정산⏎지수 3만원⏎민지 2만원’ 처럼 머리말로 쓴다). 여러 기록 한꺼번에 바꾸기·따로 산 것 추가는 부르는 곳이 먼저 뺀다.
+const KAKAO_GUARD_LIST_MARK_V229181 = /^(?:\d{1,2}[.)](?!\d)|[①-⑳]|[-•*·])\s*/;
+const KAKAO_GUARD_EDIT_WORD_V229181 = /번|수정|삭제|지워|지우기|복구|되돌려|방금|아까|최근|마지막/;
+// 줄 끝까지 조회 명령인 것만 본다(‘오늘 기록 끝!’·‘기록해줘’ 는 기록에 덧붙인 말이다).
+const KAKAO_GUARD_QUERY_WORD_V229181 = /(?:요약|기록|내역|목록|예산|현황|보기|조회|확인|(?:보여|알려)\s?(?:줘요?|주세요))$/;
+const KAKAO_GUARD_EDIT_OPEN_V229181 = /^(?:금액|가격|분류|카테고리|결제수단|내용|메모|날짜|지출자|수입자|구분)?$/;
+
+function kakaoGuardUnitKindV229181(text = "") {
+  const money = moneyTokenSpans(text).length > 0;
+  if (money && isKakaoBudgetCommandLikeV229181(text)) return "budget";
+  if (KAKAO_GUARD_EDIT_WORD_V229181.test(text)) {
+    const command = kakaoEditInputTextV4(text);
+    if (parseKakaoRestoreCommandV4(command) || parseKakaoDeleteCommandV4(command) || looksLikeKakaoEditCommandV4(text) || isKakaoIncompleteEditV229181(text)) return "edit";
+  }
+  return money ? "record" : "";
+}
+
+// 앞 조각이 값을 기다리는 명령이라 이 조각과 한 명령인가(예산 말만 있는 줄 + 금액 줄, 칸·값이 빠진 수정 명령 + 다음 줄, 수정 명령 + 칸 이름으로 시작하는 줄).
+// 이 조각이 그대로 명령이면(kind — ‘삭제 02번’ 은 칸 이름과도 비슷하다) 잇지 않는다.
+function kakaoGuardJoinsV229181(prev, text = "", kind = "") {
+  if (!prev || kind === "edit") return false;
+  if (!moneyTokenSpans(prev.text).length && isKakaoBudgetHeadV229181(prev.text)) return moneyTokenSpans(text).length > 0;
+  if (prev.kind !== "edit") return false;
+  const command = parseKakaoEditCommandV4(kakaoEditInputTextV4(prev.text));
+  return !!command && (KAKAO_GUARD_EDIT_OPEN_V229181.test(command.rest) || startsWithKakaoEditField(text));
+}
+
+function kakaoGuardUnitsV229181(raw = "") {
+  const text = String(raw || "");
+  let marked = false;
+  const lines = text.split(/\r?\n/).map((line) => {
+    const bare = stripKakaoBotMention(line);
+    const own = bare.replace(KAKAO_GUARD_LIST_MARK_V229181, "").trim();
+    if (own && own !== bare) marked = true;
+    return own;
+  }).filter(Boolean);
+  const pieces = text.includes("예산") ? lines.flatMap((line) => line.split(KAKAO_BUDGET_PIECE_END_V229180)).map((piece) => piece.trim()).filter(Boolean) : lines;
+  const units = [];
+  const isWrite = (unit) => unit?.kind === "budget" || unit?.kind === "edit";
+  for (const piece of pieces) {
+    const prev = units[units.length - 1], own = kakaoGuardUnitKindV229181(piece);
+    if (kakaoGuardJoinsV229181(prev, piece, own)) {
+      const joined = `${prev.text} ${piece}`;
+      const kind = kakaoGuardUnitKindV229181(joined);
+      // 이어 붙인 글이 명령이 아니면(‘출장예산⏎항공 30만원’ — 머리말) 두 조각을 따로 둔다.
+      if (kind === "budget" || kind === "edit") { units[units.length - 1] = { text: joined, kind, headed: true }; continue; }
+    }
+    units.push({ text: piece, kind: own, headed: false });
+    // 쓰기 명령이 둘이면 판정이 끝난다. 줄마다 명령 해석기를 부르므로 나머지 줄은 읽지 않는다(긴 글의 CPU).
+    if (isWrite(units[units.length - 1]) && units.filter(isWrite).length > 1) break;
+  }
+  return { units, marked };
+}
+
+function isKakaoGuardQueryV229181(text = "") {
+  if (!KAKAO_GUARD_QUERY_WORD_V229181.test(normalizeText(text))) return false;
+  if (isKakaoDailyListCommand(text) || isRecentCommand(text) || isBudgetCommand(text)) return true;
+  if (!text.includes("요약")) return false;
+  const range = parseKakaoSummaryRange(text);
+  return (!!range && !range.unreadable) || isSummaryCommand(text);
+}
+
+// 받은 글 하나의 판정. kind = "" 이면 예전 길로 간다. 그 밖에는 아무것도 저장하지 않고 kakaoCommandGuardTextV229181 로 답한다.
+//  reauth·reauth_mixed·edit·budget_guide = 말 하나가 명령에 가깝지만 읽지 못함 / budget_many·commands_many = 쓰기 명령이 둘 이상 / mixed_budget·mixed = 명령과 기록이 섞임.
+function kakaoCommandGuardV229181(raw = "") {
+  const text = String(raw || "").replace(/[^\S\r\n]+/g, " ");
+  const reauth = kakaoLooseReauthV229181(text);
+  if (reauth) return { kind: reauth };
+  const budgetText = text.includes("예산");
+  if (!budgetText && !KAKAO_GUARD_EDIT_WORD_V229181.test(text) && !/요약|기록|내역|목록/.test(text)) return { kind: "" };
+  if (!moneyTokenSpans(normalizeText(text)).length) return { kind: "" };
+  const { units, marked } = kakaoGuardUnitsV229181(text);
+  if (units.length > 1) {
+    const writes = units.filter((unit) => unit.kind === "budget" || unit.kind === "edit");
+    const records = units.filter((unit) => unit.kind === "record").length;
+    if (writes.length > 1) return { kind: writes.every((unit) => unit.kind === "budget") ? "budget_many" : "commands_many" };
+    // ‘예산설정⏎식비 20만원⏎교통 10만원’ — 머리말 한 줄 뒤에 여러 분류를 적은 글이다. 기록이 아니라 예산 여럿이다.
+    if (writes.length === 1 && records) return { kind: writes[0].kind !== "budget" ? "mixed" : writes[0].headed ? "budget_many" : "mixed_budget" };
+    if (records && !writes.length) {
+      const last = units.reduce((at, unit, index) => unit.kind === "record" ? index : at, -1);
+      if (units.slice(last + 1, last + 4).some((unit) => isKakaoGuardQueryV229181(unit.text))) return { kind: "mixed" };
+    }
+  }
+  if (isKakaoIncompleteEditV229181(text)) return { kind: "edit" };
+  if (budgetText && units.some((unit) => unit.kind === "budget")) {
+    if (marked) return { kind: "budget_guide" };
+    const command = classifyKakaoBudgetV229181(text);
+    if (command === "guide") return { kind: "budget_guide" };
+    return { kind: "", budget: command === "direct" };
+  }
+  return { kind: "" };
+}
+
+const KAKAO_COMMAND_GUARD_TEXTS_V229181 = {
+  reauth: "본인 확인 번호를 기록으로 저장하지 않았어요. 본인확인 다음에 한 칸을 띄우고 숫자 여섯 자리를 보내 주세요.",
+  reauth_mixed: "본인 확인과 기록이 섞여 있어 모두 저장하지 않았어요. 본인 확인은 따로 보내 주세요.",
+  edit: "수정할 항목을 확인해 주세요. 새 기록으로 저장하지 않았어요.\n예: 수정 01번 금액 8000원",
+  budget_guide: "예산을 정하시려는 건가요? 저장하지 않았어요.\n예: 예산설정 50만원",
+  budget_many: "예산은 한 번에 하나씩 정할 수 있어서 아무것도 저장하지 않았어요.\n예: 식비 예산설정 30만원",
+  commands_many: "명령이 여러 개라 아무것도 바꾸지 않았어요. 한 번에 하나씩 보내 주세요.\n예: 수정 01번 금액 8000원",
+  mixed_budget: "예산 명령과 기록이 섞여 있어 모두 저장하지 않았어요. 예산은 따로 보내 주세요.\n지출이었다면 ‘예산’ 말을 빼고 다시 보내 주세요.",
+  mixed: "명령과 기록이 섞여 있어 모두 저장하지 않았어요. 명령과 기록을 따로 보내 주세요.",
+};
+function kakaoCommandGuardTextV229181(kind = "") {
+  return KAKAO_COMMAND_GUARD_TEXTS_V229181[kind] || KAKAO_COMMAND_GUARD_TEXTS_V229181.mixed;
+}
+function kakaoCommandGuardQuickRepliesV229181(kind = "") {
+  if (kind === "budget_guide" || kind === "budget_many") return [["예산설정", "예산설정"]];
+  if (kind === "edit" || kind === "commands_many") return [["오늘기록", "오늘기록"]];
+  return [];
 }
 
 // V22.9.63: 줄머리 목록 표식. 한 줄짜리("1. 점심 12000원")와 여러 줄 모두에서 뗀다.
