@@ -143,7 +143,8 @@ async function handleMyAddTransaction(request, env) {
   if (!selected) return redirectResponse("/my?err=no_household");
   if (!canWriteMyHousehold(selected.role)) return redirectResponse(myReturnLocation(month, selected.id, { err: "write_not_allowed" }));
   const type = normalizeTransactionType(String(form.get("type") || "expense"));
-  const transactionDate = String(form.get("transaction_date") || formatDate(nowKstDate())).trim();
+  // V22.9.181 A2-03: 빈 채로 보낸 날짜는 오늘로 채우지 않고 거절한다(invalid_date). 날짜 칸이 아예 없는 요청만 예전처럼 오늘이다.
+  const transactionDate = String(form.get("transaction_date") ?? formatDate(nowKstDate())).trim();
   const amount = parseMyAmount(form);
   if (!amount || amount <= 0) return redirectResponse(myReturnLocation(month, selected.id, { err: "amount_required" }));
   if (amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(myReturnLocation(month, selected.id, { err: "amount_too_large" }));
@@ -204,7 +205,8 @@ async function handleMyUpdateTransaction(request, env) {
   // V22.9.43: 구성원 권한이 ‘기록만’이면 누구의 기록이든(자기 기록이어도) 고치거나 지우지 못한다.
   const policyError = await memberRecordChangeError(env, selected.role, selected.id);
   if (policyError) return redirectResponse(myReturnLocation(month, selected.id, { err: policyError }));
-  const transactionDate = String(form.get("transaction_date") || row.transaction_date || formatDate(nowKstDate())).trim();
+  // V22.9.181 A2-03: 빈 채로 보낸 날짜는 거절한다 — 예전에는 날짜만 그대로 두고 다른 칸을 저장했다. 날짜 칸이 없는 요청은 원래 날짜 그대로다.
+  const transactionDate = String(form.get("transaction_date") ?? (row.transaction_date || formatDate(nowKstDate()))).trim();
   const amount = parseMyAmount(form);
   if (!amount || amount <= 0) return redirectResponse(myReturnLocation(month, selected.id, { err: "amount_required" }));
   if (amount > MAX_TRANSACTION_AMOUNT) return redirectResponse(myReturnLocation(month, selected.id, { err: "amount_too_large" }));

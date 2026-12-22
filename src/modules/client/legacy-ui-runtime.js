@@ -1,7 +1,7 @@
 // @build:imports-start
 import {
-  moneyTokenSpans, parseMobileAmountText, quickAmountFieldState, quickInputDate,
-  transactionTypeFromText,
+  explicitDateIntent, moneyTextCutV229181, moneyTokenSpans, parseMobileAmountText,
+  quickAmountFieldState, quickInputDate, transactionTypeFromText,
 } from "./shared-input-parsers.js";
 import {
   cleanInputMemo, detectInputPayment, foldInputWidth, inferInputCategory, inputPaymentNameIn,
@@ -64,10 +64,11 @@ function mobileUiUxClientMain() {
     // 서버(parseTransaction)와 같이 입구에서 한 번(raw), 금액·날짜·구분 판정에서 한 번 더(scan) 다듬는다. 결제수단·분류·메모 판정은 스스로 한 번 더 다듬는다.
     const raw = normalizeInputText(foldInputWidth(typed));
     const scan = normalizeInputText(raw);
-    const parsedAmount = parseMobileAmountText(scan);
+    // V22.9.181 R4·R5: 홈 빠른 입력(quickSmartInputController)과 같다 — 일부만 읽은 금액은 채우지 않고, 날짜를 적었는데 읽지 못하면 앞서 채운 날짜를 남기지 않는다.
+    const parsedAmount = moneyTextCutV229181(scan) ? 0 : parseMobileAmountText(scan);
     const dateInput = document.getElementById("txDate");
     const parsedDate = quickInputDate(scan);
-    if (dateInput && parsedDate) dateInput.value = parsedDate;
+    if (dateInput && (parsedDate || explicitDateIntent(scan))) dateInput.value = parsedDate;
     const type = detectType(scan);
     const parsedPayment = detectPayment(raw);
     const parsedCategory = detectCategory(raw, type);
