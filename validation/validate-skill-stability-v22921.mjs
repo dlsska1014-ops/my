@@ -62,13 +62,14 @@ for (const failure of ["http503", "network"]) {
 }
 
 // A numeric reply belongs to an existing edit session even if its DB read fails.
-for (const [failRead, selected] of [[true, true], [false, true], [false, false]]) {
+// V22.9.181 R2: 수정 창은 열 때 본 기록(originalRow 의 일곱 칸·금액)을 들고 있고 고치기 직전에 견준다. 견줄 값이 하나도 없는 옛 창(마지막 장면)은 아무것도 바꾸지 않고 다시 확인하게 한다.
+for (const [failRead, selected, seen] of [[true, true, true], [false, true, true], [false, false, true], [false, true, false]]) {
   const fixture = await createV2265QaFixture();
   try {
     const date = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     const row = { id: `edit-stability-${failRead}`, household_id: "house-home", user_id: "user-bin", source_user_key: "kakao_login:2265", transaction_date: date, type: "expense", amount: 4500, category: "카페/간식", memo: "기존 기록", payment_method: "현금", source: "kakao_skill", created_at: new Date().toISOString() };
     const key = `kakao_edit_v4:${hash("direct")}:kakao_login:2265`;
-    const value = JSON.stringify({ entryNo: "01", entryId: row.id, entryDate: date, householdId: "house-home", userId: "user-bin", step: "awaiting_value", field: "amount", valueOptions: null, pendingField: null, pendingValue: null, repeatCount: 0, totalTurns: 0, guardCount: 0, lastBotMsg: "금액을 입력해 주세요.", updatedAt: Date.now() });
+    const value = JSON.stringify({ entryNo: "01", entryId: row.id, entryDate: date, householdId: "house-home", userId: "user-bin", step: "awaiting_value", field: "amount", valueOptions: null, pendingField: null, pendingValue: null, repeatCount: 0, totalTurns: 0, guardCount: 0, lastBotMsg: "금액을 입력해 주세요.", ...(seen ? { originalAmount: row.amount, originalRow: Object.fromEntries(["type", "transaction_date", "amount", "category", "memo", "payment_method", "user_id"].map((column) => [column, row[column] ?? null])) } : {}), updatedAt: Date.now() });
     fixture.db.transactions.push(row);
     if (selected) fixture.db.accountbook_settings.push({ key: "kakao_selected_household_v2251:user-bin", value: "house-home" });
     fixture.db.accountbook_settings.push({ id: `session-${failRead}`, key, value });
@@ -85,7 +86,7 @@ for (const [failRead, selected] of [[true, true], [false, true], [false, false]]
     };
     await say(fixture, "13000");
     eq(fixture.db.transactions.length, before, "numeric edit reply never creates another transaction");
-    eq(fixture.db.transactions.find((item) => item.id === row.id).amount, !failRead && selected ? 13000 : 4500, "only a verified edit session in the currently selected ledger changes the original amount");
+    eq(fixture.db.transactions.find((item) => item.id === row.id).amount, !failRead && selected && seen ? 13000 : 4500, "only a verified edit session in the currently selected ledger changes the original amount");
     if (failRead) {
       eq(readFailures, 1, "session read failure is exercised");
       eq(fixture.db.accountbook_settings.find((item) => item.key === key).value, value, "failed read preserves the active edit session");

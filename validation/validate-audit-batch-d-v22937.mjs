@@ -117,7 +117,7 @@ await withClock("2026-07-15", async () => {
   ok(result.warnings.some((w) => w.startsWith("부호 규칙:")), "T10 부호 규칙을 파일 경고로 알린다");
   result = parse("날짜,금액,내용\n2026-07-01,-4500,커피\n2026-07-02,-12000,점심\n2026-07-25,3000000,월급\n2026-07-26,15000,점심값");
   eq(result.rows.map((row) => row.type).join(","), "expense,expense,income,income", "T10 구분 열이 없는 부호 파일은 음수 = 지출, 양수 = 수입이다(예전에는 월급이 지출, 커피가 환급)");
-  ok(result.rows[3]._import_warnings.some((w) => w.includes("부호 규칙")), "T10 내용이 지출로 보이는 양수 수입에는 확인 경고를 붙인다");
+  ok(result.rows[3]._import_warnings.some((w) => w.includes("부호 규칙")) && result.rows[3]._import_needs_confirmation === true, "T10 내용이 지출로 보이는 양수 수입에는 확인 경고를 붙이고 처음에 체크하지 않는다(V22.9.181 부터)");
   result = parse("날짜,구분,금액,내용,분류,결제수단\n2026-07-01,지출,4500,스타벅스,카페/간식,카드\n2026-07-01,수입,50000,용돈,기타수입,계좌\n2026-07-02,지출,-5000,취소건,식비,카드\n2026-07-16,지출,12000,점심,식비,국민카드");
   eq(result.sign_convention.mode, "default", "T10 양수 지출이 있는 파일은 부호 파일이 아니다");
   const refund = result.rows.find((row) => row.amount === 5000);
