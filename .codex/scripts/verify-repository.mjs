@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_181.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_182.sha256",
 );
 const validationScripts = [
   ["V22.9.182 앞 달 예산 복사(웹 예산 화면의 빈 달에 [12월 예산을 1월에 복사] 카드 — 예산을 고칠 수 있는 사람이 이번 달이나 그 뒤 달을 볼 때, 그 달에 예산이 하나도 없고 바로 앞 달에 있으면 보인다. 이번 달 화면에는 다음 달로 가는 링크. 저장은 그 달 계획 잠금 안에서 한 요청으로 넣어 모두 들어가거나 하나도 들어가지 않고, 이미 있는 예산과 틈에 들어온 예산을 지우거나 덮지 않으며, 넣었는지 모르면 그렇게 말한다. 카카오톡 [지난달 예산 복사] 도 같은 함수라 분류 100개도 한 번에 들어간다 — 예전에는 한 줄씩 저장해 39개에서 끊기고 ‘복사하지 않았어요’ 라 했다)", "validation/validate-v229182-budget-copy.mjs"],
@@ -564,7 +564,8 @@ function run(command, args, label) {
 // V22.9.179: 답 줄이기 검사(validate-v229179-reply-trim)와 추적표 V179 항목이 더해지고, 예전 답 글을 고정해 둔 검사 46개를 새 답에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 163,487 / 163,480 중 작은 값.
 // V22.9.180: 예산 명령 검사(validate-v229180-budget-set)와 추적표 V180 항목이 더해졌다(고쳐 쓴 옛 검사 없음). 하한 = 하네스 두 모드 163,808 / 163,801 중 작은 값.
 // V22.9.181: 잘못 저장 막기 검사 아홉(validate-v229181-*)과 추적표 V181 항목이 더해지고, 예전 답을 고정해 둔 검사 40개를 새 동작·새 자산 주소에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 169,421 / 169,414 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 169414;
+// V22.9.182: 앞 달 예산 복사 검사 둘(validate-v229182-*)과 추적표 V182 항목이 더해지고, 저장을 거절하는 목록을 보는 검사 4개에 새 저장 주소를 더했다. 하한 = 하네스 두 모드 169,993 / 169,986 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 169986;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
