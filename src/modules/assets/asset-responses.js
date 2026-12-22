@@ -131,7 +131,7 @@ function mobileHomePerformanceAssetResponse(request, url) {
         : path === ACCOUNTBOOK_THEME_JS_ASSET_PATH
           ? '"accountbook-theme-v22946-js"'
         : path === MOBILE_HOME_SHELL_JS_ASSET_PATH
-          ? '"mobile-home-shell-v229168-js"'
+          ? '"mobile-home-shell-v229181-js"'
         : path === ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH
           ? '"accountbook-nav-v22987-js"'
         : path === ACCOUNTBOOK_SEARCH_JS_ASSET_PATH
@@ -144,7 +144,7 @@ function mobileHomePerformanceAssetResponse(request, url) {
           ? '"accountbook-favrows-v229160-js"'
         : path === ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH
           ? '"accountbook-v5-v229160-js"'
-          : '"mobile-home-v229168-js"',
+          : '"mobile-home-v229181-js"',
   };
   return new Response(request.method === "HEAD" ? null : content, { status: 200, headers });
 }

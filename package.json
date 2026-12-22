@@ -1,12 +1,21 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.180",
+  "version": "22.9.181",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229181-first-record": "node validation/validate-v229181-first-record.mjs",
+    "validate:v229181-command-guard": "node validation/validate-v229181-command-guard.mjs",
+    "validate:v229181-protected-corpus": "node validation/validate-v229181-protected-corpus.mjs",
+    "validate:v229181-date-boundary": "node validation/validate-v229181-date-boundary.mjs",
+    "validate:v229181-amount-whole": "node validation/validate-v229181-amount-whole.mjs",
+    "validate:v229181-edit-window": "node validation/validate-v229181-edit-window.mjs",
+    "validate:v229181-web-date": "node validation/validate-v229181-web-date.mjs",
+    "validate:v229181-import-rows": "node validation/validate-v229181-import-rows.mjs",
+    "validate:v229181-budget-buttons": "node validation/validate-v229181-budget-buttons.mjs",
     "validate:v229180-budget-set": "node validation/validate-v229180-budget-set.mjs",
     "validate:v229179-reply-trim": "node validation/validate-v229179-reply-trim.mjs",
     "validate:v229178-range-settle": "node validation/validate-v229178-range-settle.mjs",

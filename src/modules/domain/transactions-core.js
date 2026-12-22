@@ -292,7 +292,8 @@ async function deleteTransactionIfUnchangedResultV229104(env, row = {}, househol
     if (outcome?.deleted === true || outcome?.changed === true) return outcome;
     throw new Error("transaction_conditional_delete_invalid");
   } catch (err) {
-    if (!/PGRST202|Could not find the function/i.test(safeError(err))) throw err;
+    // V22.9.181 R2: options.onlyConditional(카카오 수정 창의 삭제)이면 함수가 없어도 조건 없는 삭제로 바꾸지 않는다 — 지우지 않고 던진다.
+    if (options.onlyConditional || !/PGRST202|Could not find the function/i.test(safeError(err))) throw err;
   }
   return deleteTransactionWithAudit(env, row.id, householdId, options);
 }
@@ -426,6 +427,8 @@ async function updateTransactionIfUnchangedV22994(env, id, body, expected = {}, 
   await carrySettledMarkV229173(env, { householdId, id: transactionId, from: expected?.transaction_date, to: patch.transaction_date });
   const conditioned = scope();
   for (const key of keys) conditioned.set(key, txConditionalEditFilterV22994(key, expected?.[key]));
+  // V22.9.181 R2: 엄격한 저장(카카오 수정 창)은 바꾸지 않는 칸까지 일곱 칸 모두 읽은 값 그대로일 때만 바꾼다 — 고친 시각이 비어 있는 기록도 막는다.
+  if (options.strictExpected) for (const key of TX_CONDITIONAL_EDIT_COLUMNS_V22994) if (Object.hasOwn(expected || {}, key)) conditioned.set(key, txConditionalEditFilterV22994(key, expected[key]));
   if (options.strictExpected && expected?.updated_at) conditioned.set("updated_at", "eq." + expected.updated_at);
   const after = await patchWhere(conditioned);
   if (after) return audited(after);
@@ -700,13 +703,14 @@ function filterRowMatchesToken(row, token) {
 }
 // @build:exports-start
 export {
-  RECORD_EDIT_CONFLICT_MESSAGE_V229104, abTransactionRequestId, bulkTransactionsAtomic,
-  calculateStats, calendarDaysFromRows, createManualTransaction, deleteTransactionIfUnchanged,
-  deleteTransactionIfUnchangedResultV229104, deleteTransactionWithAudit, escapeHtml,
-  fetchDeleteAuditIdV22994, fetchDeletedTransactionAudit, filterNeedleTokens, filterRowMatchesToken,
-  findTransactionForRequest, formatRecentTransactions, formatSummary, getCalendar, getMonthSummary,
-  getStats, helpText, jsonForInlineScript, linkText, listTransactions, makeInviteCode,
-  nextMonthStart, numberWithCommas, reinsertDeletedTransaction, sameTransactionCore,
-  sanitizeTransactionBody, updateTransaction, updateTransactionIfUnchangedV22994,
+  RECORD_EDIT_CONFLICT_MESSAGE_V229104, TX_CONDITIONAL_EDIT_COLUMNS_V22994, abTransactionRequestId,
+  bulkTransactionsAtomic, calculateStats, calendarDaysFromRows, createManualTransaction,
+  deleteTransactionIfUnchanged, deleteTransactionIfUnchangedResultV229104,
+  deleteTransactionWithAudit, escapeHtml, fetchDeleteAuditIdV22994, fetchDeletedTransactionAudit,
+  filterNeedleTokens, filterRowMatchesToken, findTransactionForRequest, formatRecentTransactions,
+  formatSummary, getCalendar, getMonthSummary, getStats, helpText, jsonForInlineScript, linkText,
+  listTransactions, makeInviteCode, nextMonthStart, numberWithCommas, reinsertDeletedTransaction,
+  sameTransactionCore, sanitizeTransactionBody, txConditionalEditSameV22994, updateTransaction,
+  updateTransactionIfUnchangedV22994,
 };
 // @build:exports-end

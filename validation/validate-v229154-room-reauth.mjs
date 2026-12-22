@@ -819,12 +819,18 @@ await scene("5부 기록 아님", async (fx) => {
     ok(isNoPending(reply.text), `5부 ${label} ‘${text}’ → 본인 확인 답(줄 없음) (${short(reply.text)})`);
   }
   ok(txCount(fx) === beforeCount && !savedSince(fx, before, "123456"), `5부 명령 꼴은 어느 말도 기록으로 저장되지 않았다 (${beforeCount} → ${txCount(fx)})`);
-  // Codex 처음 검토(P1): 말 전체가 명령 꼴이 아니면 예전 길 — 지출 문장은 예전처럼 기록되고, ‘기록’ 머리를 붙인 말도 명령으로 읽지 않는다.
-  for (const [label, text, amount] of [["지출 문장", "본인확인 수수료 120000 카드", 120000], ["‘기록’ 머리", "기록 본인확인 123456", 123456], ["방 지출 문장", "@말해가계부 본인확인 123456 카드", 123456]]) {
+  // Codex 처음 검토(P1): 말 전체가 명령 꼴이 아니면 명령으로 읽지 않는다 — 지출 문장은 예전처럼 기록된다.
+  for (const [label, text, amount] of [["지출 문장", "본인확인 수수료 120000 카드", 120000], ["방 지출 문장", "@말해가계부 본인확인 수수료 130000 카드", 130000]]) {
     const snapshot = txSnapshot(fx);
     const who = label.startsWith("방") ? { user: r.member, room: r.room } : { user: r.dm };
     const reply = await say(fx, text, who);
     ok(!isReauthReply(reply.text) && fx.db.transactions.some((row) => !snapshot.has(row) && Number(row.amount) === amount), `5부 ${label} ‘${text}’ 은 명령이 아니라 예전처럼 기록된다 (${short(reply.text, 80)})`);
+  }
+  // V22.9.181 R1(A1-04): ‘본인확인’ 바로 뒤에 여섯 자리가 오면 다른 말이 붙어 있어도(‘기록’ 머리·뒤의 ‘카드’) 그 번호를 금액으로 기록하지 않는다. 본인 확인으로 처리하지도 않고
+  // 보내는 법만 알린다(번호는 답에 되풀이하지 않는다).
+  for (const [label, text, who] of [["‘기록’ 머리", "기록 본인확인 123456", { user: r.dm }], ["방 뒤에 붙은 말", "@말해가계부 본인확인 123456 카드", { user: r.member, room: r.room }]]) {
+    const count = txCount(fx), reply = await say(fx, text, who);
+    ok(!isReauthReply(reply.text) && txCount(fx) === count && reply.text.startsWith("본인 확인 번호를 기록으로 저장하지 않았어요.") && !reply.raw.includes("123456"), `5부 ${label} ‘${text}’ 은 기록도 확인도 하지 않고 보내는 법을 알린다 (${short(reply.text, 80)})`);
   }
   const record = await say(fx, "본인확인서 발급 5000원", { user: r.dm });
   ok(!isReauthReply(record.text) && fx.db.transactions.some((row) => Number(row.amount) === 5000), "5부 ‘본인확인서 발급 5000원’ 은 예전처럼 기록이다(명령 꼴이 아님)");

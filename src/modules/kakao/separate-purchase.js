@@ -24,8 +24,8 @@ import { isStrongKakaoTransactionInput, stripLeadingCommand } from "./request-gu
 import { getKakaoSelectedHouseholdId } from "./household-budget-commands.js";
 import {
   clearKakaoConfirmedPendingWrite, fetchKakaoInputSettings, kakaoPendingWriteKey,
-  kakaoPendingWriteStale, kakaoRowsByIds, kakaoSameRecordRowV229165, kakaoUnknownWriteError,
-  kakaoWriteLeaseKey, parseKakaoPendingWrite,
+  kakaoPendingWriteLandedV229181, kakaoPendingWriteStale, kakaoRowsByIds, kakaoSameRecordRowV229165,
+  kakaoUnknownWriteError, kakaoWriteLeaseKey, parseKakaoPendingWrite,
 } from "./transaction-save.js";
 import {
   getKakaoBotGroupKey, getLinkedKakaoGroupHousehold, withKakaoGroupLifecycleLease,
@@ -108,7 +108,8 @@ async function recoverKakaoPendingForSeparate(env, householdId, userId, assertFr
   const pending = parseKakaoPendingWrite(await getSettingValueStrict(env, kakaoPendingWriteKey(householdId,userId)));
   if (!pending) return;
   const rows = await kakaoRowsByIds(env, householdId, pending.ids);
-  if (!pending.rows || rows.length !== pending.rows.length || !pending.rows.every(expected => rows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) {
+  // V22.9.181: 번호가 모두 저장돼 있으면 그 뒤에 고쳤어도 앞 전송은 끝난 것이다(기록 저장과 같은 판정 — transaction-save.js).
+  if (!kakaoPendingWriteLandedV229181(pending,rows)) {
     // V22.9.88 Y-1: 카카오 기록 저장과 같은 기한(10분)이 지난 표식은 늦게 들어올 전송이 없다고 보고 지운다.
     if (!kakaoPendingWriteStale(pending)) throw kakaoUnknownWriteError();
     rememberOpsEvent({ kind: "kakao_pending_write_expired", severity: "warn", path: "/skill", method: "POST", detail: `separate found:${rows.length}/${pending.ids.length}` });

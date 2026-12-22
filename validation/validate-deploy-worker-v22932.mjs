@@ -36,7 +36,11 @@ const throwsLike = (fn, pattern, message) => { assert.throws(fn, pattern, messag
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sourceBytes = readFileSync(resolve(root, "src/index.js"));
 const SOURCE_SHA = sha256(sourceBytes);
-const APP_VERSION = (sourceBytes.toString("utf8").match(/const APP_VERSION = "([^"]+)"/) || [])[1];
+// V22.9.181: 번들 글은 한 벌만 만들어 시험마다 함께 쓴다(harness 의 readFile 도 이 바이트를 준다). 도구가 번들 글에서 뗀 판 이름은 그 글 전체를 붙잡으므로(V8 의 잘린 글), 시험마다 새로 읽은
+// 17 MB 글이 기록에 매달려 남았다 — 힙을 4,146 MB 까지 써서, 번들이 17.7 MB 가 되자 기본 한도(4 GB)를 넘어 검사가 도중에 끝났다.
+const sourceText = sourceBytes.toString("utf8");
+sourceBytes.toString = (encoding, ...range) => encoding === "utf8" && !range.length ? sourceText : Buffer.prototype.toString.call(sourceBytes, encoding, ...range);
+const APP_VERSION = (sourceText.match(/const APP_VERSION = "([^"]+)"/) || [])[1];
 const TOKEN = `fake-token-${"q".repeat(30)}`;
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const SCRIPT = "kakao-accountbook";
@@ -265,7 +269,7 @@ function harness({ fake = null, env = { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_
     env,
     fetch: fake ? fake.fetch : async (url) => { network.push(String(url)); throw new Error("network must not be used"); },
     git: { head: () => HEAD, trackedChanges: () => trackedChanges },
-    build: () => ({ text: buildText ?? sourceBytes.toString("utf8") }),
+    build: () => ({ text: buildText ?? sourceText }),
     localNamedHandlers: async () => {
       named.calls += 1;
       if (named.list instanceof Error) throw named.list;
@@ -276,7 +280,7 @@ function harness({ fake = null, env = { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_
     readFile: (path, encoding) => {
       if (files.has(path)) return files.get(path);
       const name = Object.keys(overrides).find((key) => resolve(root, key) === path);
-      return name ? overrides[name] : readFileSync(path, encoding);
+      return name ? overrides[name] : !encoding && path === resolve(root, "src/index.js") ? sourceBytes : readFileSync(path, encoding);
     },
     writeFile: (path, data) => files.set(path, data),
     exists: (path) => files.has(path),
@@ -345,7 +349,7 @@ throwsLike(() => liveVersionOf([]), /찾지 못했습니다/, "배포 목록이 
 }
 for (const [label, options, pattern] of [
   ["추적 파일 변경", { trackedChanges: [" M src/modules/nlu/amount-parser.js"] }, /추적 파일 변경/],
-  ["빌드 드리프트", { buildText: `${sourceBytes.toString("utf8")}// edit\n` }, /빌드 결과와 다릅니다/],
+  ["빌드 드리프트", { buildText: `${sourceText}// edit\n` }, /빌드 결과와 다릅니다/],
   ["판 번호 불일치", { overrides: { "VERSION.txt": "V0.0.0-OTHER\n" } }, /VERSION.txt/],
 ]) {
   const fake = fakeCloudflare();

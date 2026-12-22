@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { kakaoGroupCompatibleResponse, kakaoText } from "../src/modules/kakao/response-builders.js";
 import { KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS } from "../src/modules/public/site-config.js";
 import { app, BASE, counter, fixture, withoutInviteLinkV229177 } from "./lib-audit-v22934.mjs";
+import { budgetConfirmWord } from "./lib-save-guard-v229181.mjs";
 
 const t = counter("V22.9.88 Y-7 카카오 답 링크 버튼(글에 주소 없음·버튼으로 열기)");
 const URL_TEXT = /https?:\/\//i;
@@ -238,7 +239,7 @@ await fixture(async (fx) => {
   inspect(daily, "단톡방 오늘기록(20건 넘음)");
   // 버튼 이름이 여는 화면과 맞다(예전 기본값 ‘상세 분석 보기’ 로 설정·가계부 관리가 열렸다 — 버튼이 되면서 눈에 띄었다).
   for (const step of ["예산설정", "전체 월 예산", "50만원"]) await say(`@말해가계부 ${step}`, OWNER);
-  const budget = await say("@말해가계부 설정하기", OWNER);
+  const budget = await say(`@말해가계부 ${budgetConfirmWord(fx)}`, OWNER);
   inspect(budget, "단톡방 예산 설정 끝");
   t.ok(links(budget).some((button) => button.label === "예산 설정 열기" && button.webLinkUrl.startsWith(`${BASE}/my/settings?`)), "단톡방 예산 설정 끝: 설정 화면 버튼 이름은 ‘예산 설정 열기’ (예전: ‘상세 분석 보기’)");
   const MAKER = "link-buttons-maker";

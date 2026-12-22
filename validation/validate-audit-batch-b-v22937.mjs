@@ -11,6 +11,7 @@
 // 메모리 픽스처만 쓴다. 날짜는 고정 시계(KST 2026-07-15)로 잰다. COLLECT=1 이면 실패를 모아 끝에 보여 준다(재현 조사용).
 import assert from "node:assert/strict";
 import app, { purgeHouseholdData, kakaoGroupFirstKeys, kakaoGroupLinkItemSettingsKey } from "../src/index.js";
+import { budgetConfirmWord } from "./lib-save-guard-v229181.mjs";
 import {
   BASE, ctx, failure, fixture, intercept, page, post, putSetting, settingValue, skill, withClock,
 } from "./lib-audit-v22934.mjs";
@@ -74,8 +75,10 @@ await kakaoFixture(async (fx) => {
 await kakaoFixture(async (fx) => {
   await say(fx, "수정 03번");
   const text = await say(fx, "7");
-  const audited = rpc(fx, "accountbook_delete_transaction_v227");
+  // V22.9.181 ④: 수정 창의 삭제는 열 때 본 기록일 때만 지우는 조건부 함수를 탄다 — 이 함수도 지운 줄과 행위자를 감사 기록에 남긴다(migrations/V22_9_88_UNDO_DELETE_IF_UNCHANGED_…).
+  const audited = rpc(fx, "accountbook_delete_transaction_if_v22988");
   ok(audited.length === 1 && audited[0].data.p_transaction_id === "k3" && audited[0].data.p_actor_user_id === "user-bin" && audited[0].data.p_actor_kind === "kakao", "NEW-4 메뉴(7번) 삭제도 행위자와 함께 감사 RPC 를 탄다");
+  eq(rpc(fx, "accountbook_delete_transaction_v227").length, 0, "V22.9.181 메뉴 삭제는 조건 없는 삭제 함수를 부르지 않는다");
   ok(!tx(fx, "k3") && text.includes("삭제했어요"), "NEW-4 메뉴 삭제 결과는 그대로다");
 });
 await kakaoFixture(async (fx) => {
@@ -131,7 +134,9 @@ await kakaoFixture(async (fx) => {
   ok(text.includes("금액이 너무 커서 예산을 설정하지 않았어요") && text.includes("2,000,000,000"), `NEW-8 예산 단계의 "50억"은 상한을 알리고 다시 묻는다 (${text.split("\n")[0]})`);
   eq(fx.db.accountbook_budgets.find((b) => b.household_id === "house-home" && b.category === "__total")?.amount, 2500000, "NEW-8 예산은 바뀌지 않는다");
   ok((await say(fx, "50만원")).includes("설정할까요"), "NEW-8 상한 안의 금액은 확인 단계로 간다");
-  ok((await say(fx, "설정하기")).includes("예산을 설정했어요"), "NEW-8 이어서 설정된다");
+  // V22.9.181: 확인 단추는 질문마다 다른 표식을 싣는다(‘설정하기(kqm)’). 표식 없는 옛 단추 글은 저장하지 않고 같은 물음을 다시 보인다.
+  ok((await say(fx, "설정하기")).includes("아직 예산을 정하지 않았어요") && fx.db.accountbook_budgets.find((b) => b.household_id === "house-home" && b.category === "__total")?.amount === 2500000, "NEW-8 표식 없는 ‘설정하기’ 로는 바뀌지 않는다");
+  ok((await say(fx, budgetConfirmWord(fx))).includes("예산을 설정했어요"), "NEW-8 이어서 설정된다");
   eq(fx.db.accountbook_budgets.find((b) => b.household_id === "house-home" && b.category === "__total")?.amount, 500000, "NEW-8 확인한 금액이 저장된다");
   ok((await say(fx, "예산 50억")).includes("금액이 너무 커서 예산을 설정하지 않았어요"), "NEW-8 한 줄 '예산 50억'도 거절한다");
   eq(fx.db.accountbook_budgets.find((b) => b.household_id === "house-home" && b.category === "__total")?.amount, 500000, "NEW-8 한 줄 거절은 예산을 바꾸지 않는다");

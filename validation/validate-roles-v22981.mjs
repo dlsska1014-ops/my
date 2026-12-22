@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE, app, counter, ctx, failure, fixture, intercept, page, post, putSetting, settingValue, skill, withClock } from "./lib-audit-v22934.mjs";
 import { formatMessage, kakaoGroupLinkItemSettingsKey } from "../src/index.js";
+import { budgetConfirmWord } from "./lib-save-guard-v229181.mjs";
 import { budgetPlanMessage } from "../src/modules/domain/budgets.js";
 
 const SOFT = process.env.V22981_SOFT === "1";
@@ -107,10 +108,11 @@ await section("kakao", async () => {
     t.eq(flowOf(fx, "user-bin").flow, "budget_setup", "U-4 조회 실패 뒤에도 예산 설정 흐름은 닫히지 않는다");
     t.ok((await say("전체 월 예산")).includes("얼마로"), "U-4 같은 답을 다시 보내면 그 단계에서 이어진다");
     await say("50만원");
-    const atConfirm = await roleDown(() => say("설정하기"));
+    const confirmWord = budgetConfirmWord(fx); // V22.9.181: 확인 단추(‘설정하기(kqm)’)가 보내는 글. 조회가 실패하면 질문이 그대로라 같은 단추를 다시 누를 수 있다.
+    const atConfirm = await roleDown(() => say(confirmWord));
     t.ok(atConfirm.text.includes(KAKAO_FAILED), `U-4 예산 확정 단계의 조회 실패도 ‘확인하지 못함’이다 (${first(atConfirm.text)})`);
     t.eq(totalBudget(fx), 2500000, "U-4 조회가 실패하면 예산은 바뀌지 않는다");
-    const confirmed = await roleReads(() => say("설정하기"));
+    const confirmed = await roleReads(() => say(confirmWord));
     t.ok(confirmed.text.includes("설정했어요") && totalBudget(fx) === 500000, `U-4 다시 보내면 예산이 저장된다 (${first(confirmed.text)})`);
     t.eq(confirmed.reads, 1, "U-4 조회가 되살아난 뒤의 확정도 역할을 한 번만 읽는다");
     // 진짜 거절은 그대로: 흐름 도중 구성원으로 바뀌면 예전 문장으로 거절하고 흐름을 닫는다.

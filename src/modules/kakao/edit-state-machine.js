@@ -4,7 +4,7 @@ import {
   KAKAO_DELETE_WORD_V4, KAKAO_EDIT_AMOUNT_V4, KAKAO_EDIT_JOSA_VERB_V4, KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
 import { findAmountTokenSpans } from "../nlu/transaction-parser.js";
-import { extractAmount, normalizeText } from "../nlu/amount-parser.js";
+import { amountTextCutV229181, extractAmount, normalizeText } from "../nlu/amount-parser.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 
@@ -380,7 +380,8 @@ const KAKAO_EDIT_TWO_AMOUNTS = /\d\s*원?\s+\d|\d\s*원?\s*[.,]\s+\d|\d,(?!\d{3}
 function normalizeKakaoEditAmountValue(textRaw = "") {
   // V22.9.93 Q-21: ‘01번 금액 12.000원’ 이 12원으로 바뀌었다. 거래 문장과 같은 입구로 점 자릿수를 읽는다.
   const text = normalizeText(foldInputWidth(textRaw));
-  if (!text || KAKAO_EDIT_TWO_AMOUNTS.test(text) || findAmountTokenSpans(text).length > 1) return null;
+  // V22.9.181 R5: 이어 쓴 금액의 한쪽만 읽히는 값(‘2천만3천원’ → 3,000원)으로 바꾸지 않는다.
+  if (!text || KAKAO_EDIT_TWO_AMOUNTS.test(text) || findAmountTokenSpans(text).length > 1 || amountTextCutV229181(text)) return null;
   const plain = text.replace(/[원,\s]/g, "");
   if (/^\d+$/.test(plain)) return plain;
   if (!KAKAO_EDIT_AMOUNT_SHAPE.test(text)) return null;
@@ -449,6 +450,11 @@ function parseEditInput(textRaw, config = {}) {
   // ① 정확 필드 매칭
   const exact = tokenToField(tokens[0]);
   if (exact) return buildFieldResult(exact);
+
+  // V22.9.181 R5: 금액 글자뿐인데 이어 쓴 금액의 일부만 읽히는 값(‘01번 2천만3천원으로 바꿔줘’·‘500 000원’)은 금액 칸이다 — 값을 정하지 않고 얼마인지 묻는다(예전에는 3,000원으로 고치거나
+  // ‘내용을 '500 000원'으로 바꾸는 건가요?’ 로 물었다).
+  const cutAmount = stripKakaoEditDirection("amount", text, config);
+  if (KAKAO_EDIT_AMOUNT_SHAPE.test(cutAmount) && amountTextCutV229181(cutAmount)) return { field: "amount", value: null, via: "infer" };
 
   // ② 고신뢰 값 추론 (숫자/구성원명/날짜어/결제수단)
   const inferred = inferFieldFromValue(text, config);

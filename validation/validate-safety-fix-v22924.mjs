@@ -35,24 +35,39 @@ for (const flow of ["budget_setup", "member_alias"]) {
       const value = seed(fixture, flow, householdId);
       if (target === "revoked") fixture.db.household_members = fixture.db.household_members.filter(row => !(row.household_id === householdId && row.user_id === "user-bin"));
       const baseFetch = globalThis.fetch;
-      let failures = 0;
-      if (target === "unavailable") globalThis.fetch = async (input, init) => {
+      let reads = 0;
+      // 그 단계를 연 가계부를 읽는 요청을 모든 대상에서 센다(unavailable 은 그 읽기를 실패시킨다).
+      globalThis.fetch = async (input, init) => {
         const url = new URL(typeof input === "string" ? input : input.url);
-        if (url.pathname === "/rest/v1/households" && url.searchParams.get("id") === `eq.${householdId}`) { failures += 1; return new Response('{"message":"synthetic unavailable target"}', { status: 503 }); }
+        if (url.pathname === "/rest/v1/households" && url.searchParams.get("id") === `eq.${householdId}`) { reads += 1; if (target === "unavailable") return new Response('{"message":"synthetic unavailable target"}', { status: 503 }); }
         return baseFetch(input, init);
       };
-      const before = writes(fixture);
-      const selectedBefore = JSON.stringify(fixture.db.accountbook_budgets.filter(row => row.household_id === "house-home"));
+      const before = writes(fixture), start = JSON.parse(before);
       const result = await say(fixture, flow === "budget_setup" ? "응" : "새이름");
+      // V22.9.181(Codex 처음 검토 P1-09): 예산 물음에는 가계부 이름이 없다. 지금 고른 가계부가 그 물음을 연 가계부와 다르면 그 가계부가 남아 있든 없든 어느 쪽 예산도 바꾸지 않고 물음을 닫는다
+      // (예전에는 남아 있으면 앞서 고른 가계부의 예산을 바꿨다). 그 가계부를 읽지도 않는다. 이름을 묻는 단계는 예전 그대로다.
+      if (flow === "budget_setup") {
+        eq(writes(fixture), before, `${flow}: ${target} target causes no budget, alias or transaction writes`);
+        ok(result.includes("아무것도 바꾸지 않았어요") && result.includes("‘예산설정’을 다시 보내") && !result.includes("예산을 설정했어요"), `${flow}: ${target} target asks to start again`);
+        eq(fixture.db.accountbook_settings.find(row => row.key === flowKey).value, "{}", `${flow}: ${target} pending question is closed`);
+        eq(reads, 0, `${flow}: ${target} the earlier household is not read`);
+        continue;
+      }
       if (target === "valid") {
-        ok(writes(fixture) !== before, `${flow}: valid pending target is still updated`);
-        eq(JSON.stringify(fixture.db.accountbook_budgets.filter(row => row.household_id === "house-home")), selectedBefore, "valid target never updates the selected household budget");
-        ok(result.includes(flow === "budget_setup" ? "예산을 설정했어요" : "이름을 ‘새이름’"), "valid flow retains its success message");
+        // 바뀐 것은 그 단계를 연 가계부의 내 이름 하나뿐이다(예산·거래·다른 가계부의 이름은 그대로).
+        const end = JSON.parse(writes(fixture)), names = (list) => Object.fromEntries(list.map((row) => [row.key, JSON.parse(row.value)]));
+        const own = names(end.aliases)[`member_aliases:${householdId}`] || {}, was = names(start.aliases)[`member_aliases:${householdId}`] || {};
+        eq([end.budgets, end.transactions], [start.budgets, start.transactions], `${flow}: valid target changes no budget and no transaction`);
+        eq(end.aliases.filter((row) => row.key !== `member_aliases:${householdId}`), start.aliases.filter((row) => row.key !== `member_aliases:${householdId}`), `${flow}: valid target changes no other household's names`);
+        eq(Object.keys(own).filter((key) => JSON.stringify(own[key]) !== JSON.stringify(was[key])), ["user-bin"], `${flow}: valid target changes this member's name only`);
+        ok(JSON.stringify(own["user-bin"]).includes("새이름"), `${flow}: valid pending target is still updated`);
+        ok(reads > 0, `${flow}: the target household is read`);
+        ok(result.includes("이름을 ‘새이름’"), "valid flow retains its success message");
       } else {
         eq(writes(fixture), before, `${flow}: ${target} target causes no budget, alias or transaction writes`);
         ok(!result.includes("예산을 설정했어요") && !result.includes("이름을 ‘새이름’"), "failed target never reports success");
         if (target === "unavailable") {
-          ok(failures > 0, "target lookup outage exercised");
+          ok(reads > 0, "target lookup outage exercised");
           eq(fixture.db.accountbook_settings.find(row => row.key === flowKey).value, value, "transient lookup failure preserves the pending state");
         } else {
           eq(fixture.db.accountbook_settings.find(row => row.key === flowKey).value, "{}", "invalid pending target is cleared");
@@ -108,7 +123,9 @@ for (const flow of ["budget_setup", "member_alias", "household_choice", "create_
     globalThis.fetch = async (input, init = {}) => {
       const url = new URL(typeof input === "string" ? input : input.url);
       const body = init.body ? JSON.parse(init.body) : null;
-      if (url.pathname === "/rest/v1/accountbook_settings" && init.method === "POST" && body?.key === flowKey && body.value === "{}") { failures += 1; return new Response('{"message":"synthetic post-save cleanup outage"}', { status: 503 }); }
+      // V22.9.181: 예산을 정한 뒤의 정리는 승낙한 그 질문이 그대로일 때만 닫는 조건부 쓰기(PATCH)다. 다른 흐름은 예전 그대로다.
+      const closes = flow === "budget_setup" ? init.method === "PATCH" && url.searchParams.get("key") === `eq.${flowKey}` : init.method === "POST" && body?.key === flowKey;
+      if (url.pathname === "/rest/v1/accountbook_settings" && closes && body.value === "{}") { failures += 1; return new Response('{"message":"synthetic post-save cleanup outage"}', { status: 503 }); }
       return baseFetch(input, init);
     };
     const before = writes(fixture);

@@ -11,9 +11,9 @@ import {
 } from "./edit-session-v4.js";
 import {
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
-  isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, parseBareInviteCode,
-  parseKakaoCreateKind, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
-  sanitizeHouseholdNameInput,
+  isKakaoPeriodRecordAskV229159, isKakaoPlainYesV229181, isKakaoReservedCreateFlowReply,
+  parseBareInviteCode, parseKakaoCreateKind, parseKakaoSummaryRange,
+  plausibleHouseholdNameAtKindStep, sanitizeHouseholdNameInput,
 } from "./household-budget-commands.js";
 import { parseKakaoSeparatePurchaseCommand } from "./separate-purchase.js";
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
@@ -196,11 +196,12 @@ function kakaoBudgetCategoryQuickReplies() {
   ]);
 }
 
+// V22.9.181 R3: 금액 단추는 이 단계에서만 뜻이 있는 말을 보낸다(budget-buttons-v229181.js) — 예전 ‘30만원’ 은 단계가 끝난 뒤 누르면 지출이 됐다.
 function kakaoBudgetAmountQuickReplies() {
   return dedupeQuickReplies([
-    ["30만원", "30만원"],
-    ["50만원", "50만원"],
-    ["100만원", "100만원"],
+    ["예산 금액 30만원", "예산 금액 30만원"],
+    ["예산 금액 50만원", "예산 금액 50만원"],
+    ["예산 금액 100만원", "예산 금액 100만원"],
     ["직접 입력", "직접 입력"],
     ["취소", "취소"],
   ]);
@@ -280,7 +281,7 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
   }
   if (state.flow === "join_household") return !!parseBareInviteCode(t) || !!parseJoinCode(t);
   if (state.flow === "household_choice") {
-    if (state.step === "confirm_bind") return isKakaoCreateConfirmYes(t) || isKakaoCreateConfirmNo(t) || /^(연결하기|연결)$/i.test(t);
+    if (state.step === "confirm_bind") return isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t) || /^(연결하기|연결)$/i.test(t);
     if (isExplicitKakaoTopLevelCommandV2254(t)) return false;
     return /^(?:가계부\s*)?(?:선택\s*)?\d{1,2}(?:번)?$/.test(t) || (t.length >= 2 && t.length <= 40);
   }
@@ -289,7 +290,7 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
     if (state.step === "category") return t === "직접 입력" || t.length >= 1;
     if (state.step === "category_custom") return t.length >= 1;
     if (state.step === "amount") return t === "직접 입력" || parseAmountValue(t) > 0;
-    if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoCreateConfirmYes(t) || isKakaoCreateConfirmNo(t);
+    if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t);
   }
   if (state.flow === "member_alias") return !isKakaoTopLevelCommandV2254(t);
   return false;
@@ -464,9 +465,22 @@ async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = 
   return Array.isArray(rows) && rows.length > 0;
 }
 
-async function completeKakaoFlowState(env, userId = "", payload = {}) {
+// V22.9.181(Codex 재검토 P1-02): 두 상태가 같은 질문인가 — 흐름·단계·값(가계부·달·분류·금액·질문의 표식)이 같다. 다시 묻는 횟수와 만료 시각은 질문이 아니다.
+function sameKakaoFlowQuestionV229181(a = null, b = null) {
+  const question = (state) => JSON.stringify([state?.flow || "", state?.step || "", safeObject(state?.data)]);
+  return !!a?.flow && question(a) === question(b);
+}
+
+// V22.9.181(Codex 처음 검토 P1-05): state(이 요청이 읽은 흐름)를 넘기면 그 상태가 그대로일 때만 닫는다 — 저장하는 사이 새로 물은 질문(다른 금액 단추)을 지우지 않는다.
+// Codex 재검토 P1-02: 저장하는 사이 알아듣지 못한 말이 같은 질문을 다시 보이면 횟수만 바뀐다 — 닫지 못했으면 지금 상태를 한 번 읽어 같은 질문일 때 그 상태를 닫는다. 예전에는 남아서, 웹에서
+// 예산을 바꾼 뒤 이미 쓴 확인 단추를 다시 누르면 앞 금액으로 돌아갔다.
+async function completeKakaoFlowState(env, userId = "", payload = {}, state = null) {
   try {
-    await clearKakaoFlowState(env, userId, payload);
+    if (!state) await clearKakaoFlowState(env, userId, payload);
+    else if (!(await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, state))) {
+      const latest = await getKakaoFlowState(env, userId, payload);
+      if (sameKakaoFlowQuestionV229181(latest, state)) await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, latest);
+    }
     return "";
   } catch (_) {
     return "\n\n진행 상태 정리가 지연됐어요. 변경 사항을 다시 입력하지 말고 ‘시작’을 입력해 상태를 확인해 주세요.";
@@ -482,6 +496,7 @@ export {
   isUnsafeKakaoNameInputV2254, kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies,
   kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoFlowStateKey,
   kakaoStartQuickReplies, parseDirectMemberAliasCommand, parseMemberAliasAnswerV229152,
-  saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
+  sameKakaoFlowQuestionV229181, saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159,
+  shouldInterruptKakaoFlowV2254,
 };
 // @build:exports-end

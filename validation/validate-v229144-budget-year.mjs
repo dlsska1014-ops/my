@@ -265,13 +265,14 @@ await withClock("2026-12-05", () => fixture(async (fx) => {
 
 // ── 3. 원본: 달력 답의 예외는 예산 처리기보다 앞이고 날을 적은 말을 거른다 ─────────────
 const handler = read("src/modules/kakao/skill-handler.js");
-const calendarAt = handler.indexOf(`return kakaoText("${CALENDAR}`);
+// V22.9.181 R4: 달력 답과 ‘날짜를 정확히 읽지 못해 …’ 답을 한 자리에서 고르고(kakaoInvalidDateTextV229181), 막을지는 늦은 답과 같은 함수로 정한다(request-guards.js kakaoInvalidDateV229181).
+const calendarAt = handler.indexOf('if (routeFacts.early === "invalid_date") {');
 const budgetAt = handler.indexOf("const directBudget = parseDirectBudgetSetCommand(utterance);");
 ok(calendarAt > 0 && budgetAt > calendarAt, "skill-handler: 달력 답이 예산 처리기보다 앞에 있다(그래서 예외가 필요하다)");
 // V22.9.173: 조건의 첫 낱말이 notRecord(기록으로 읽지 않는 말 — 두 칸 구매 명령과, 여러 기록을 한꺼번에 바꾸는 말)가 됐다. 달력에 없는 날이 든 말의 예외는 여전히 하나다.
-const calendarFrom = handler.lastIndexOf("if (!notRecord", calendarAt);
-const calendarLine = handler.slice(calendarFrom, handler.indexOf("\n", calendarFrom));
-ok(calendarFrom > 0 && calendarLine.includes('"invalid_transaction_date" && !isKakaoBudgetYearMonthCommand(utterance))'), "skill-handler: 달력 답 조건의 예외는 해 말 예산 명령 판정 하나다");
+ok(handler.lastIndexOf("if (!notRecord && !editLikeUtterance && kakaoInvalidDateV229181(utterance, preParsedList, parsedAlone, exactBudget)) {", calendarAt) > 0, "skill-handler: 달력 답 조건은 기록으로 읽지 않는 말·고치는 말을 빼고 늦은 답과 같은 판정이다");
+const guards = read("src/modules/kakao/request-guards.js");
+ok(guards.includes(CALENDAR) && guards.includes("return !isKakaoBudgetYearMonthCommand(utterance) && !(budget && isKakaoBudgetMonthWordOnlyV229181(utterance));"), "request-guards: 달력 답 조건의 예외는 해 말 예산 명령과 달 말만 쓴 예산 명령뿐이다");
 ok(handler.includes("const notRecord = !!separatePurchaseCommand || settleBulkCommand;"), "skill-handler: 기록으로 읽지 않는 말은 두 칸 구매 명령과 여러 기록을 한꺼번에 바꾸는 말뿐이다");
 const bypass = handler.slice(handler.indexOf("function isKakaoEditSessionBypassCommand("), handler.indexOf("function isKakaoEditSessionBypassCommand(") + 2400);
 const leadingAt = bypass.indexOf("isKakaoBudgetYearMonthCommand(t, { leading: true })");

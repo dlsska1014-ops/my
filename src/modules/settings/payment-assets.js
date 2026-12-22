@@ -18,7 +18,9 @@ import { safeArray, safeObject } from "../admin/backup-compare.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { readHouseholdRoleOrFailure } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
-import { extractAmount, normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
+import {
+  extractAmount, normalizeText, parseAmountValue, parseSingleAmountFieldV229122,
+} from "../nlu/amount-parser.js";
 import { currentMonthKst, detectPaymentMethod, validMonth } from "../nlu/date-payment.js";
 import { cleanMemo, inferCategoryPairV229166 } from "../nlu/category-rules.js";
 import { parseStrictAmount } from "../domain/strict-input.js";
@@ -96,15 +98,19 @@ function paymentAssetNegativeBalanceError() {
 
 // 잔액 입력 해석. 해석에 실패하면 0 으로 저장하지 않고 거절한다. 음수(-, −, 괄호)는 부호를 뒤집지 않고 그대로 읽는다.
 // 숫자·쉼표 숫자는 공용 엄격 검증기로, 단위가 붙은 한글 금액("150만원")은 예전처럼 자연어 금액 해석기로 읽되 0 이면 실패다.
+// V22.9.181 R5: 빈칸과 ‘원’ 을 지우고 읽으면서 두 금액이 이어지거나 뒤쪽만 남은 값을 받지 않는다 — ‘2천만 3천원’·‘1억 5천만 3천원’ 이 3,000원, ‘1억원 5천만원’ 이 5천만 원, ‘5000 3000’ 이
+// 50,003,000원으로 저장됐다. 숫자 사이의 빈칸은 세 자리씩 띄운 꼴(‘500 000’)만 받고, 단위가 붙은 금액은 적은 글 그대로 읽은 한 금액(parseSingleAmountFieldV229122)과 같을 때만 받는다.
 function parsePaymentAssetBalanceInput(value) {
-  const text = String(value ?? "").normalize("NFKC").trim();
+  const text = String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " "); // 빈칸은 먼저 한 칸으로 줄인다(긴 빈칸에서 아래 정규식이 자리마다 다시 훑지 않게).
   if (!text) return { ok: true, balance: 0, empty: true };
   const negative = /^[-−]/.test(text) || /^\(.+\)$/.test(text);
-  const body = text.replace(/^[-−+]\s*/, "").replace(/^\((.+)\)$/, "$1").replace(/\s*(?:krw|won|원)\s*$/i, "").replace(/[₩￦\s]/g, "");
-  let magnitude = parseStrictAmount(body, { max: 9_000_000_000_000, allowCommas: true });
+  const unsigned = text.replace(/^[-−+]\s*/, "").replace(/^\((.+)\)$/, "$1").trim();
+  const digits = unsigned.replace(/\s*(?:krw|won|원)\s*$/i, "").replace(/[₩￦]/g, " ").trim(), body = digits.replace(/\s/g, "");
+  let magnitude = !/\d\s+\d/.test(digits) || /^\d{1,3}(?:\s\d{3})+$/.test(digits) ? parseStrictAmount(body, { max: 9_000_000_000_000, allowCommas: true }) : null;
   if (magnitude === null && /[억만천백십]/.test(body)) {
+    // 끝의 KRW·won 도 ‘원’ 이다(‘50만KRW’) — 위에서 떼고 읽은 값과 견줄 때 같은 글로 본다.
     const parsed = parseAmountValue(body);
-    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000) magnitude = parsed;
+    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000 && parsed === parseSingleAmountFieldV229122(unsigned.replace(/\s*(?:krw|won)\s*$/i, "원").replace(/[₩￦]/g, " "))) magnitude = parsed;
   }
   if (magnitude === null) return { ok: false, error: "payment_asset_balance_invalid" };
   return { ok: true, balance: negative ? -magnitude : magnitude };

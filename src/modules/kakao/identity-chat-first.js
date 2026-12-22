@@ -7,7 +7,9 @@ import {
 import { kakaoSkillSecretMatches, sha256Hex } from "../auth/crypto-admin-session.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
-import { kakaoLoginUserKey, resolveEffectiveUserId } from "../auth/user-session.js";
+import {
+  identityMergeRedirectSettingsKey, kakaoLoginUserKey, resolveEffectiveUserId,
+} from "../auth/user-session.js";
 import {
   effectiveKakaoLoginOwner, fetchUserIdentityLinksForKeysV229175, identityLinkKeyStorableV229175,
   lookupKakaoLoginOwner, readUserIdentityLinksForChangeV229175, saveUserIdentityLinkChangesV229175,
@@ -22,12 +24,13 @@ import { kakaoClaimUserUnmerged } from "../auth/kakao-web-claim.js";
 import {
   hasDatabaseRoom, kakaoAccountLinkEnabled, queueKakaoAccountLinkOffer,
 } from "../auth/kakao-account-link.js";
-import { kakaoText } from "./response-builders.js";
+import { isUncertainStorageWrite, kakaoText } from "./response-builders.js";
 import { postgrestQuotedValueV22979 } from "./edit-session-v4.js";
 import {
-  getHouseholdById, getKakaoSelectedHouseholdId, setKakaoSelectedHousehold,
+  confirmKakaoSelectionWriteV229162, getHouseholdById, kakaoSelectedHouseholdKey,
+  writeKakaoSelectionIfUnchangedV229162,
 } from "./household-budget-commands.js";
-import { saveKakaoParsedTransactionsReply } from "./transaction-save.js";
+import { readKakaoSettingsSnapshot, saveKakaoParsedTransactionsReply } from "./transaction-save.js";
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { ensureUser } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
@@ -474,17 +477,26 @@ async function markKakaoChatFirstHistoryBatch(env, userIds = []) {
   return ids.length;
 }
 
+function kakaoChatFirstCompletionKeysV229181(markerKey, userId) {
+  return { historyKey: `kakao_first_record_history_v22928:${String(userId)}`, doneKey: markerKey.replace("kakao_first_record_v22928:", "kakao_first_record_done_v22928:") };
+}
+
 async function kakaoChatFirstCompleted(env, markerKey, userId) {
-  const historyKey = `kakao_first_record_history_v22928:${String(userId)}`;
-  const doneKey = markerKey.replace("kakao_first_record_v22928:", "kakao_first_record_done_v22928:");
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
   const records = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${encodeURIComponent(historyKey)},${encodeURIComponent(doneKey)})&select=key,value`, {method:"GET"});
   if (!Array.isArray(records)) throw settingsDataError("kakao_first_record_history", "invalid_shape");
-  const history = parseStrictSettingsObject(records.find(row => row.key === historyKey)?.value, "kakao_first_record_history");
+  return kakaoChatFirstCompletedValuesV229181(new Map(records.map(row => [row?.key, row?.value])), markerKey, userId);
+}
+
+// V22.9.181: 읽은 값(키 → 값)으로 첫 사용이 이미 끝났는지 정한다(판정은 예전 그대로 — 읽기만 다른 설정과 묶을 수 있게 나눴다).
+function kakaoChatFirstCompletedValuesV229181(values, markerKey, userId) {
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
+  const history = parseStrictSettingsObject(values.get(historyKey), "kakao_first_record_history");
   if (Object.keys(history).length) {
     if (history.version !== 1 || history.user_id !== String(userId)) throw settingsDataError("kakao_first_record_history", "invalid_shape");
     return true;
   }
-  const done = parseStrictSettingsObject(records.find(row => row.key === doneKey)?.value, "kakao_first_record_done");
+  const done = parseStrictSettingsObject(values.get(doneKey), "kakao_first_record_done");
   if (!Object.keys(done).length) return false;
   if (done.version !== 1 || typeof done.user_id !== "string" || !done.user_id) throw settingsDataError("kakao_first_record_done", "invalid_shape");
   if (done.user_id !== String(userId)) throw new Error("kakao_first_record_completed_identity_conflict");
@@ -526,13 +538,45 @@ async function seedKakaoChatFirstUser(env, rawKey, nickname, aliases = [], optio
   });
 }
 
+// V22.9.181 첫 기록 고침(DB 호출): 이번 요청에서 막 만든 사용자의 첫 기록이면, 잠금 앞에서 따로 두 번 읽던 준비 표식과 완료 표식·이력을 앞머리의 설정 묶음 조회(skill-handler.js)에 함께 싣는다.
+// 그 밖의 사람은 빈 목록이다 — 이미 쓰던 사람의 보통 기록이 이 줄들을 읽거나, 이 줄이 깨졌다고 멈추지 않게 한다. 저장할지는 예전처럼 잠금 아래에서 새로 읽고 정한다.
+async function kakaoChatFirstPrereadKeysV229181(env, kakaoUserKey = "", userId = "") {
+  if (!userId || env?.__AB_KAKAO_REQUEST?.createdUsers?.has(String(userId)) !== true) return [];
+  const markerKey = await kakaoChatFirstSettingsKey(kakaoUserKey);
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
+  return [markerKey, historyKey, doneKey];
+}
+
+// V22.9.181: 첫 기록을 저장한 뒤 쓰는 세 줄(완료 표식·첫 사용 이력·준비 완료)을 한 번의 upsert 로 쓴다 — 함께 들어가거나 하나도 들어가지 않는다(예전에는 세 번). 응답을 받지 못했으면
+// 세 줄을 다시 읽어 셋 모두 쓰려던 값일 때만 끝난 것으로 본다(하나라도 다르거나 읽지 못하면 처음 오류를 그대로 올린다). 고른 가계부 줄은 여기에 묶지 않는다 — 늦게 도착한 쓰기가
+// 그사이 사람이 고른 가계부를 덮지 않도록, 읽은 그대로일 때만 따로 쓴다(household-budget-commands.js writeKakaoSelectionIfUnchangedV229162).
+async function saveKakaoChatFirstCompletionV229181(env, markerKey, userId, createdAt) {
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
+  const uid = String(userId);
+  const rows = [
+    { key: doneKey, value: JSON.stringify({ version: 1, user_id: uid }) },
+    { key: historyKey, value: JSON.stringify({ version: 1, user_id: uid }) },
+    { key: markerKey, value: JSON.stringify({ version: 1, state: "complete", user_id: uid, created_at: createdAt, completed_at: new Date().toISOString() }) },
+  ];
+  try {
+    await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+      method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows),
+    });
+  } catch (err) {
+    if (!isUncertainStorageWrite(err)) throw err;
+    const stored = await readKakaoSettingsSnapshot(env, rows.map(row => row.key)).catch(() => null);
+    if (!stored || !rows.every(row => stored.get(row.key) === row.value)) throw err;
+  }
+}
+
 async function tryKakaoChatFirstRecord(env, context = {}) {
   const { payload, user, kakaoUserKey, nickname, origin, utterance = "", parsedList, handlerStartedAt, canDeferSave = false } = context;
   if (getKakaoBotGroupKey(payload) || !user?.id || !hasChatFirstKakaoIdentity(payload, kakaoUserKey) || context.selectedHouseholdId) return null;
   const key = await kakaoChatFirstSettingsKey(kakaoUserKey);
-  const observed = parseKakaoChatFirstMarker(await getSettingValueStrict(env, key));
+  const preread = context.prereadV229181 instanceof Map ? context.prereadV229181 : null;
+  const observed = parseKakaoChatFirstMarker(preread ? preread.get(key) : await getSettingValueStrict(env, key));
   if (!observed || observed.state !== "pending" || (observed.user_id && observed.user_id !== String(user.id))) return null;
-  if (await kakaoChatFirstCompleted(env, key, user.id)) return null;
+  if (preread ? kakaoChatFirstCompletedValuesV229181(preread, key, user.id) : await kakaoChatFirstCompleted(env, key, user.id)) return null;
   let recordSaved = false;
   try {
     return await withSettingsRmwLease(env, key, async ({ assertFresh: markerFresh }) => {
@@ -544,10 +588,18 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
       markerFresh();
       return withKakaoUserLifecycleLease(env, user.id, async ({ assertFresh: lifecycleFresh }) => {
         const assertFresh = () => { markerFresh(); lifecycleFresh(); };
-        if (await kakaoChatFirstCompleted(env, key, user.id) || !(await kakaoClaimUserUnmerged(env, user.id))) return null;
-        const [households, selectedId] = await Promise.all([
-          fetchUserHouseholds(env, user.id), getKakaoSelectedHouseholdId(env, user.id),
+        // V22.9.181: 이 잠금 아래에서 새로 보는 설정 넷(첫 사용 이력·완료 표식·계정 통합 이동·고른 가계부)을 한 번에 읽고 사용자 행·가계부 목록과 나란히 보낸다(예전에는 차례로
+        // 다섯 번). 통합과 가계부 만들기도 같은 잠금을 잡으므로 나란히 읽어도 판정은 같다. 이 요청이 만든 사용자 행도 잠금 아래에서 다시 읽는다.
+        const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(key, user.id);
+        const redirectKey = identityMergeRedirectSettingsKey(user.id), selectedKey = kakaoSelectedHouseholdKey(user.id);
+        env.__AB_REQUEST_USER_ROWS?.delete(String(user.id));
+        const [values, households] = await Promise.all([
+          readKakaoSettingsSnapshot(env, [historyKey, doneKey, redirectKey, selectedKey]), fetchUserHouseholds(env, user.id), fetchUserById(env, user.id),
         ]);
+        if (kakaoChatFirstCompletedValuesV229181(values, key, user.id) ||
+          !(await kakaoClaimUserUnmerged(env, user.id, { redirectValue: values.get(redirectKey) || "", redirectUnderLease: true }))) return null;
+        const selectionRow = { exists: values.has(selectedKey), value: values.get(selectedKey) == null ? (values.has(selectedKey) ? null : "") : String(values.get(selectedKey)) };
+        const selectedId = String(selectionRow.value || "").trim();
         if (selectedId || households.some((h) => !marker.candidate_id || String(h.id) !== marker.candidate_id || String(h.role) !== "owner")) return null;
         if (!marker.candidate_id) {
           marker = { ...marker, user_id: String(user.id), candidate_id: crypto.randomUUID() };
@@ -579,14 +631,13 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
             assertFresh();
             // This monotonic tombstone uses a separate row and no household reference.
             // Earlier pending writes cannot re-enable automatic creation after deletion.
-            await saveSettingValue(env, key.replace("kakao_first_record_v22928:", "kakao_first_record_done_v22928:"), JSON.stringify({ version: 1, user_id: String(user.id) }));
+            await saveKakaoChatFirstCompletionV229181(env, key, user.id, marker.created_at);
             assertFresh();
-            await markKakaoChatFirstHistory(env, user.id);
-            assertFresh();
-            await saveSettingValue(env, key, JSON.stringify({ version: 1, state: "complete", user_id: String(user.id), created_at: marker.created_at, completed_at: new Date().toISOString() }));
-            assertFresh();
-            // V22.9.162 ⑤ K3: 방금 만든 가계부를 처음 고르는 것이라 자동 선택 표시가 있을 수 없다 — 표시 지우기 없이 예전 호출 수 그대로.
-            await setKakaoSelectedHousehold(env, user.id, household.id, { keepAutoMark: true });
+            // V22.9.162 ⑤ K3: 방금 만든 가계부를 처음 고르는 것이라 자동 선택 표시가 있을 수 없다 — 표시를 지우지 않는다.
+            // V22.9.181: 잠금 아래에서 읽은 줄 그대로일 때만 쓴다(없었으면 INSERT, 비어 있었으면 그 값일 때만). 예전에는 무조건 덮어 써서, 이 쓰기가 늦게 반영되면 그사이 사람이 새로
+            // 만들어 고른 가계부를 덮고 다음 기록이 ‘내 개인 가계부’ 로 들어갔다. 그사이 바뀌었으면(false) 사람이 고른 쪽을 둔다.
+            // 응답을 받지 못하면 한 번 다시 읽어 이미 이 가계부로 써졌으면 끝난 것으로 본다(confirmKakaoSelectionWriteV229162).
+            await confirmKakaoSelectionWriteV229162(env, user.id, household.id, () => writeKakaoSelectionIfUnchangedV229162(env, user.id, selectionRow, household.id));
           },
         });
       });
@@ -602,8 +653,9 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
 // @build:exports-start
 export {
   getKakaoIdentityAliases, getKakaoNickname, getKakaoUserKey, hasChatFirstKakaoIdentity,
-  kakaoLoginIdFromAlias, markKakaoChatFirstHistory, markKakaoChatFirstHistoryBatch,
-  parseKakaoChatFirstMarker, persistIdentityAliases, resolveLinkedIdentityUser,
-  seedKakaoChatFirstUser, stableShortHash, trustedChatFirstSkillCaller, tryKakaoChatFirstRecord,
+  kakaoChatFirstPrereadKeysV229181, kakaoLoginIdFromAlias, markKakaoChatFirstHistory,
+  markKakaoChatFirstHistoryBatch, parseKakaoChatFirstMarker, persistIdentityAliases,
+  resolveLinkedIdentityUser, seedKakaoChatFirstUser, stableShortHash, trustedChatFirstSkillCaller,
+  tryKakaoChatFirstRecord,
 };
 // @build:exports-end

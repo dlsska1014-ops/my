@@ -3,11 +3,12 @@ import {
   AB_NLU_RUNTIME_EVENTS, AB_NLU_RUNTIME_METRICS, AB_SKILL_EVENTS, AB_SKILL_RATE_BUCKETS,
 } from "./global-state.js";
 import { APP_MODE, APP_VERSION, publicBaseUrl } from "../public/site-config.js";
-import { safeError } from "./leases.js";
+import { kakaoAfterReplyReserveV229181, safeError } from "./leases.js";
 import {
   constantTimeTextEqual, getCookie, htmlResponse, jsonResponse, wantsTransactionDeleteJson,
 } from "./http.js";
 import { myReturnLocation } from "../my/access-control.js";
+import { hasDatabaseRoom } from "../auth/kakao-account-link.js";
 import {
   KAKAO_GROUP_MENTION_V229134, isUncertainStorageWrite, kakaoGroupMentionLinesV229134,
   kakaoGroupQuotedSegmentsV229134, kakaoSafeText, kakaoText, kakaoTextLinks,
@@ -376,6 +377,9 @@ const KAKAO_NLU_MARKS_V229148 = Object.freeze({
   restore_failed: Object.freeze({ intent: "", result: "error", reason: "save_failed" }),
   restore_uncertain: Object.freeze({ intent: "", result: "error", reason: "save_uncertain" }),
   read_failed: Object.freeze({ intent: "", result: "error", reason: "safe_error_response" }),
+  // V22.9.181: 앞서 보낸 다른 기록의 결과를 몰라 이번 내용을 저장하지 않은 답(transaction-save.js kakao_previous_unresolved). 글의 ‘저장하지 않았어요’ 는 되묻기·안내에도 쓰는
+  // 말이라 앞 판들은 이 거절을 ok 로 셌다(새 1:1 사용자의 다음 기록이 10분 막히는 결함이 이용 집계에서 보이지 않았다). 답 글과 이름은 그대로다.
+  previous_unresolved: Object.freeze({ intent: "", result: "error", reason: "save_failed" }),
 });
 
 function markKakaoNluOutcomeV229148(env, kind = "", replyText = "") {
@@ -739,9 +743,15 @@ async function persistNluFailureSample(env = {}, event = {}) {
 }
 
 function scheduleNluOpsPersistence(ctx, env = {}, event = {}) {
+  // V22.9.181 첫 기록 고침: 이 집계는 답 직전에 시작해 답 뒤의 필수 일(확인된 저장 표식 지우기·잠금 해제)보다 먼저 호출을 쓴다. 남은 DB 호출이 그 몫과 이 집계를 함께 담지
+  // 못하면 시작하지 않는다(집계 한 건이 빠지는 쪽이, 표식이나 잠금이 남아 다음 기록이 막히는 쪽보다 낫다). 이 Worker 메모리의 집계에는 그대로 남는다. 실패 표본(설정이 켜졌을 때만)은 둘을
+  // 함께 담을 자리가 있을 때만 쓴다.
+  const reserveV229181 = kakaoAfterReplyReserveV229181(env?.__AB_KAKAO_REQUEST?.afterReply);
+  if (!hasDatabaseRoom(env, 1 + reserveV229181)) return;
+  const sampleRoomV229181 = hasDatabaseRoom(env, 2 + reserveV229181);
   const job = Promise.allSettled([
     persistNluMetricAggregate(env, event),
-    persistNluFailureSample(env, event),
+    sampleRoomV229181 ? persistNluFailureSample(env, event) : { skipped: true },
   ]).then((results) => {
     for (const r of results) if (r.status === "rejected") rememberOpsEvent({ kind: "nlu_persist_error", severity: "warn", path: "/skill", method: "POST", detail: "diagnostic_storage_failed" });
   });

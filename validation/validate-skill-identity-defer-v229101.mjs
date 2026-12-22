@@ -88,6 +88,18 @@ const measure = (name, result) => {
   measurements[name] = { before: result.before, total: result.total, text: result.text, calls: result.calls.map(c => ({ path: c.url.pathname + c.url.search, method: c.method, afterReply: c.afterReply, body: c.body })) };
   t.ok(result.text.includes("저장했어요"), `${name}: record saved`);
 };
+// V22.9.181: 첫 기록의 DB 호출이 줄어, 관계 조회(임베딩)가 거절돼도 별칭 저장까지 한도 안에서 끝난다. ‘예산이 모자라 별칭을 남기지 못한’ 장면은 이제 직접 만든다 — 답 앞의 조회를 하나씩 한 번
+// 끊어(저장소 클라이언트가 한 번 더 보낸다 — 실제로 나간 호출로 센다) 뒤 작업이 시작될 때 44회를 넘게 채운다. 채워졌는지(before)는 장면마다 단언한다.
+const tightBudgetV229181 = (next, target = 44) => {
+  const seen = new Set();
+  let sent = 0, dropped = 0;
+  return (c) => {
+    sent += 1;
+    const id = `${c.url.pathname}${c.url.search}`;
+    if (c.method === "GET" && !c.afterReply && !seen.has(id) && dropped < target - 34) { seen.add(id); dropped += 1; throw new TypeError("synthetic lost read"); }
+    return next(c, sent);
+  };
+};
 // R-1: a durable raw user must retry its missing first app alias after an
 // isolate restart, including when account-link offers are disabled.
 for (const enabled of [false, true]) for (const mode of ["write-failure", "budget"]) await fixture(async fx => {
@@ -97,8 +109,10 @@ for (const enabled of [false, true]) for (const mode of ["write-failure", "budge
   fx.hook = c => mode === "write-failure"
     ? pathIs(c, "/accountbook_settings", "POST") && c.body?.key === "user_identity_links" ? failure(503, "first aliases failed") : null
     : c.url.search.includes("accountbook_user_identities(") || pathIs(c, "/accountbook_user_identities", "GET") && c.url.search.includes("users(") ? failure(400, "PGRST200 identity embedding unavailable") : null;
+  if (mode === "budget") fx.hook = tightBudgetV229181(fx.hook);
   const room = mode === "budget" ? "" : fx.room;
   const first = await fx.say("점심 12000", { properties, room });
+  if (mode === "budget") t.ok(first.before >= 44 && first.total <= 50, `R-1: the budget scene really is tight (${first.before}/${first.total})`);
   t.ok(first.text.includes("저장했어요"), "R-1: failed first alias keeps the confirmed record");
   t.ok(!JSON.parse(settingValue(fx, "user_identity_links") || "{}")[`kakao_login:${appId}`], "R-1: first app alias is absent");
   t.eq(appWorkDoneSizeV229164(), 0, "R-1: failure is not completion-cached");
@@ -470,6 +484,18 @@ await fixture(async fx => {
     ? failure(400, "PGRST200 identity embedding unavailable") : null;
   const result = await fx.say("점심 9000", { room: "", properties: { appUserId: id } });
   measure("direct-embed-fallback", result);
+  // V22.9.181: 관계 조회가 거절돼도 첫 요청이 47회 안에서 별칭까지 끝낸다(예전에는 예산이 모자라 다음 말로 미뤄졌다).
+  t.ok(result.total <= 47, `identity embedding rejection stays under the first-record cap (${result.total})`);
+  t.eq(activeLeases(fx), 0, "embedding fallback releases every lease");
+  t.eq(JSON.parse(settingValue(fx, "user_identity_links") || "{}")[`kakao_login:${id}`]?.user_id, fx.uid(fx.owner), "V22.9.181: the embedding fallback now links the app alias in the first request");
+});
+await fixture(async fx => {
+  const id = String(999150000 + sequence);
+  fx.hook = tightBudgetV229181(c => c.url.search.includes("accountbook_user_identities(") || c.url.pathname.endsWith("/accountbook_user_identities") && c.url.search.includes("users(")
+    ? failure(400, "PGRST200 identity embedding unavailable") : null);
+  const result = await fx.say("점심 9000", { room: "", properties: { appUserId: id } });
+  measure("direct-embed-fallback-tight", result);
+  t.ok(result.before >= 44, `the tight fallback scene really is tight (${result.before})`);
   t.ok(result.total <= 50, "identity embedding rejection remains under the dispatch limit");
   t.eq(activeLeases(fx), 0, "fallback cannot consume the inner identity or outer message release budget");
   t.eq(appWorkDoneSizeV229164(), 0, "budget-aborted fallback work is not completed");

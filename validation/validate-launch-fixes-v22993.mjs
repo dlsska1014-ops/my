@@ -158,7 +158,7 @@ const fromAsset = (source, name) => {
 };
 const { foldInputWidth } = await import("../src/modules/client/shared-input-nlu.js");
 const sentences = [...dayCases.map((item) => item[0]), "회비 12.000원", "월세 1.200.000원", "7.3 커피 4000", "오늘의집 30000", "금일봉 100000", "어제의커피 4500", "어제자 신문 2000", "내일배움카드 50000", "１２,０００원 점심"];
-for (const path of ["/assets/mobile-home-v229168.js", "/assets/mobile-home-shell-v229168.js"]) {
+for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
   const code = fromAsset(await assetText(path), "foldInputWidth");
   const browser = vm.runInNewContext(`(${code})`);
   for (const text of sentences) eq(browser(text), foldInputWidth(text), `${path} ‘${text}’ 이 서버와 같다`);
@@ -262,7 +262,7 @@ ok(!/\bgetHouseholdMemberRole\b/.test(read("src/modules/auth/kakao-oauth.js")), 
 // ── Q-4 제출 잠금이 눌린 버튼의 값을 지우지 않는다 ─────────────────────────────────
 // 실제 클릭은 제출 이벤트 → 마이크로태스크(잠금) → 보낼 값 모으기 순서로 간다. 막힌 버튼은 보낼 값에서 빠진다.
 // 스크립트의 button.click() 은 잠금이 값을 모은 뒤에 돌아 이 결함이 보이지 않았다. 아래 흉내는 실제 클릭 순서를 따른다.
-const guidedCode = fromAsset(await assetText("/assets/mobile-home-v229168.js"), "guidedUiUxClientMain");
+const guidedCode = fromAsset(await assetText("/assets/mobile-home-v229181.js"), "guidedUiUxClientMain");
 const submitLock = ({ cancelled = false, submitterOutside = false } = {}) => {
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -499,7 +499,7 @@ await withClock("2026-07-15", async () => {
   }
   for (const text of notDates) eq(rowsOf(text).length, 0, `Q-1 ‘${text}’ 는 날짜를 짐작해 저장하지 않는다`);
 });
-for (const path of ["/assets/mobile-home-v229168.js", "/assets/mobile-home-shell-v229168.js"]) {
+for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
   const code = fromAsset(await assetText(path), "foldInputWidth");
   const browser = vm.runInNewContext(`(${code})`);
   for (const text of [...digitCases.map((item) => item[0]), ...notAmounts, ...dayWordCases.map((item) => item[0]), ...notDates]) {
@@ -646,7 +646,7 @@ await fixture(async (fx) => {
 // ── Q-26 웹 한 줄 입력의 금액 둘(이 폼은 한 번에 한 건만 저장한다) ─────────────────────────
 {
   const { normalizeInputText } = await import("../src/modules/client/shared-input-nlu.js");
-  const home = await assetText("/assets/mobile-home-v229168.js");
+  const home = await assetText("/assets/mobile-home-v229181.js");
   const scan = (text) => normalizeInputText(normalizeInputText(foldInputWidth(text)));
   const count = vm.runInNewContext(`${fromAsset(home, "moneyTokenSpans")}\n${fromAsset(home, "quickAmountCount")}\nquickAmountCount`);
   for (const [text, expected] of [
@@ -1274,13 +1274,13 @@ const { BUDGET_PREVIEW_JS_PATH } = await import("../src/modules/client/lucian-d-
 ok(BUDGET_PREVIEW_JS_PATH !== "/assets/accountbook-budget-preview-v22993.js" && /^\/assets\/accountbook-budget-preview-v\d+\.js$/.test(BUDGET_PREVIEW_JS_PATH), `예산 미리보기 스크립트의 지금 주소(${BUDGET_PREVIEW_JS_PATH})도 대조한다`);
 const BUDGET_PREVIEW_ASSETS = ["/assets/accountbook-budget-preview-v22993.js", BUDGET_PREVIEW_JS_PATH];
 const amountSentences = [...wordAmountCases.map((item) => item[0]), ...wordPayCases.map((item) => item[0]), ...wordRefused, ...clauseCases.map((item) => item[0]), ...dateClauseCases.map((item) => item[0])];
-for (const path of ["/assets/mobile-home-v229168.js", "/assets/mobile-home-shell-v229168.js", ...BUDGET_PREVIEW_ASSETS]) {
+for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js", ...BUDGET_PREVIEW_ASSETS]) {
   const code = fromAsset(await assetText(path), "moneyTokenSpans");
   const browser = vm.runInNewContext(`(${code})`);
   ok(!/\(\?<[=!]/.test(code), `${path} moneyTokenSpans 에 lookbehind 가 없다`);
   for (const text of amountSentences) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }
-for (const path of ["/assets/mobile-home-v229168.js", "/assets/mobile-home-shell-v229168.js"]) {
+for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
   const dateFn = vm.runInNewContext(`(${fromAsset(await assetText(path), "quickInputDate")})`);
   for (const text of amountSentences) eq(dateFn(foldInputWidth(text), "2026-07-15"), quickInputDate(foldInputWidth(text), "2026-07-15"), `${path} ‘${text}’ 의 날짜가 서버와 같다`);
 }
@@ -1381,7 +1381,8 @@ for (const text of ["01번 5000원으로\n02번 3000원으로", "01번 5000원�
   for (const [path, run] of bothPaths) {
     const result = await run([text], { seed: ["점심 9000"] });
     eq(JSON.stringify(result.rows.filter((row) => ["커피", "점심"].includes(row.memo)).map((row) => row.amount)), "[4500,9000]", `Q-62 ${path} ‘${text}’ 는 아무것도 바꾸지 않는다`);
-    ok(result.reply.includes("한 번에 한 건씩만"), `Q-62 ${path} ‘${text}’ 는 한 건씩 보내라고 알린다`);
+    // V22.9.181 R1: 줄로 나눠 쓴 명령 둘은 수정 처리기에 가기 전에 ‘명령이 여러 개라’ 로 답한다(바꾸지 않는 것은 그대로).
+    ok(result.reply.includes(text.includes("\n") ? "명령이 여러 개라 아무것도 바꾸지 않았어요. 한 번에 하나씩" : "한 번에 한 건씩만"), `Q-62 ${path} ‘${text}’ 는 한 건씩 보내라고 알린다`);
   }
 }
 await untouched("01번 5000 3000으로", "Q-62", { seed: ["점심 9000"] });
@@ -2565,11 +2566,11 @@ await withClock("2026-07-15", () => {
     ok(want.split("|").includes(got), `독립 검토 7~9회차 ‘${text}’: ${got} ≠ ${want}`);
   }
 });
-for (const path of ["/assets/mobile-home-v229168.js", "/assets/mobile-home-shell-v229168.js", ...BUDGET_PREVIEW_ASSETS]) {
+for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js", ...BUDGET_PREVIEW_ASSETS]) {
   const browser = vm.runInNewContext(`(${fromAsset(await assetText(path), "moneyTokenSpans")})`);
   for (const [text] of [...parseCases, ...round7Cases, ...round8Cases, ...round9Cases]) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }
-for (const path of ["/assets/mobile-home-v229168.js", "/assets/mobile-home-shell-v229168.js"]) {
+for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
   const fold = vm.runInNewContext(`(${fromAsset(await assetText(path), "foldInputWidth")})`);
   const dateFn = vm.runInNewContext(`(${fromAsset(await assetText(path), "quickInputDate")})`);
   for (const [text] of parseCases) {

@@ -294,14 +294,16 @@ const SAMPLES = [
 // V22.9.93 Q-3: 표본의 ‘CGV 용산’이 문화/여가로, ‘꽃’이 경조사/선물로 분류돼 아홉 표본의 지문을 다시 얻었다. V22.9.92 번들과 행마다 견주면 달라진 칸은 이 두 낱말의 category 뿐이다.
 // V22.9.168 검토 R1-5(b): 가져오기가 구분을 정하지 못한 행(공용 판정의 구분 확인 — 카카오는 되묻는 글)에 확인 필요·경고 한 줄을 세워 ‘natural’ 표본의 지문을 다시 얻었다.
 // 행마다 견주면 달라진 것은 ‘판매 수익 40000원 결제’·‘수입 지출 3000원’ 두 행의 _import_needs_confirmation(false → true)과 경고 한 줄뿐이다(구분·분류·금액·날짜 그대로).
+// V22.9.181 A2-12·A8-11b: 부호 규칙을 저장 후보만 보고 정하고, 부호와 내용이 어긋난 행을 확인 필요로 둔다. 앞 판(f05901e5)과 칸마다 견주면 달라진 것은 ‘english-csv’ 의 부호 셈(22행 → 21행 — 외화
+// ‘$120’ 행을 빼고 센다)과 ‘signed-file’ 의 양수 가맹점 세 행의 확인 필요 표시(false → true)·accepted 의 type_ask 뿐이다(구분·금액·분류·날짜·경고 글 그대로).
 const GOLDEN = {
   "card-tsv": "c1da7fc94656e201faa9d626c1d12f82",
   "bank-csv": "7cb55b076ca7a8609f1dcf68432f3fb6",
-  "english-csv": "d25f3dd1a9b6ee3d43518388b58c71b0",
+  "english-csv": "4acde970b74b46bcd66646903515e636",
   "noyear-default-jan": "6f3739b536273857defbe5094085dd33",
   "noyear-selected-jan": "c40de1f677f3a873004cec5dbcc5fe5a",
   "negative-variants": "6ec7961b102d5d7fb32c0d729150f9f4",
-  "signed-file": "58999290308fb098b168cb0c8d662987",
+  "signed-file": "6f052f81becc76e20daec09b9ce0358d",
   "natural": "2e671582918fec8fd653d1370641995e",
   // V22.9.81 U-11: 머리글 없는 표의 메모에 쉼표가 남지 않는다(‘,이마트 성수점,’ → ‘이마트 성수점’). 바뀐 것은 메모 20건뿐이다(예전 7f33e583d349a321d2e6e40646bd0ecf).
   "headerless": "c26689184b640eb5149272cddf3e21fe",

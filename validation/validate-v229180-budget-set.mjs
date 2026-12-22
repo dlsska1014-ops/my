@@ -8,6 +8,8 @@
 //    (P2-1 — 닫기가 실패해도 예산 답은 그대로, 재검토 P2).
 //  · 좁게: 정하는 말 뒤에 다른 글자가 붙은 낱말(‘예산설정회의 …’)·‘예산안 …’·‘저예산 …’ 은 예전처럼 기록이다. 금액 읽기는 그대로다. 사용자 분류가 있어도 예산 낱말이
 //    아닌 말(‘모임비예산 설정 5만원 했어’·‘모임비예산설정 회비 7만원’)로 단톡방 예산을 쓰지 않는다(P1-2 — 앞 판과 같다).
+//  · V22.9.181 R1(kakao/command-guard-v229181.js): 예산 명령과 기록이 섞인 여러 건 글과 ‘모임비예산 설정 5만원 했어’ 같은 말은 이제 아무것도 저장하지 않고 되묻는다. 아래 장면의 기대를
+//    ‘저장 보류’ 로 바꿨다(함수 단언은 그대로 — 가리는 일은 라우터가 그 함수보다 먼저 한다).
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-16 12:00 KST. 바탕 코드(V22.9.179)에서는 장면 단언 대부분이 실패한다.
 import { app, BASE, counter, failure, fixture, intercept, putSetting, withClock } from "./lib-audit-v22934.mjs";
 import { hasKakaoBudgetWordV229167, parseDirectBudgetSetCommand } from "../src/modules/kakao/household-budget-commands.js";
@@ -75,7 +77,7 @@ await withClock(DAY, async () => {
   for (const text of ["모임비예산설정 회비 7만원", "모임비예산 설정 5만원 했어"]) {
     check(() => assert(!hasKakaoBudgetWordV229167(text), "예산 낱말로 읽힌다"), `1 목록 밖 이름 대조: ‘${text}’ 는 예산 낱말이 아니다(앞 판과 같다)`);
   }
-  // 금액이 든 조각이 여럿인 글(여러 건 글)의 붙여 쓴 꼴은 예산 낱말이 아니다 — 예전처럼 조각마다 기록이다(Codex 처음 검토 P1-1).
+  // 금액이 든 조각이 여럿인 글(여러 건 글)의 붙여 쓴 꼴은 예산 낱말이 아니다(Codex 처음 검토 P1-1 — V22.9.181 부터 라우터가 이 판정보다 먼저 가려 저장하지 않는다).
   for (const text of MULTI_PIECE) {
     check(() => assert(!hasKakaoBudgetWordV229167(text) && firstRecord(text), "예산 낱말로 읽히거나 첫 기록이 아니다"), `1 여러 건 글: ${JSON.stringify(text)} 는 예전처럼 기록`);
   }
@@ -195,7 +197,8 @@ await scene("단톡방: 붙여 쓴 예산 명령은 이 방 가계부의 예산�
   }
 });
 
-await scene("단톡방: 좁은 꼴·여러 건 글은 앞 판처럼 기록", async (fx) => {
+const HELD_MIX = "예산 명령과 기록이 섞여 있어 모두 저장하지 않았어요.", HELD_NEAR = "예산을 정하시려는 건가요? 저장하지 않았어요.";
+await scene("단톡방: 좁은 꼴은 앞 판처럼 기록, 예산 명령이 섞인 여러 건 글은 저장하지 않음", async (fx) => {
   const owner = "v180-room-narrow", room = "v180-room-n";
   await openRoom(fx, owner, room);
   for (const text of ["예산설정회의 다과 30000원", "예산안 책 15000원"]) {
@@ -203,21 +206,15 @@ await scene("단톡방: 좁은 꼴·여러 건 글은 앞 판처럼 기록", asy
     const reply = await say(fx, `${BOT} ${text}`, { user: owner, room });
     check(() => assert(reply.added === 1 && reply.bubbles[0]?.includes("💸 지출 저장했어요") && budgetChanges(before, fx).length === 0, show(reply.text)), `2 단톡방 좁게: ‘${text}’ 는 예전처럼 기록`);
   }
-  // Codex 처음 검토 P1-1: 여러 건 글 한 조각에 붙여 쓴 예산 명령이 있어도 다른 조각의 보통 지출이 저장된다(앞 판과 같은 여러 건 길 — 예산 조각도 지출, 남김).
-  const MIXED = [
-    ["커피 4700원\n예산설정 회의 다과 30000원", 2, [["커피", 4700]]],
-    ["예산설정 50만원\n택시 12000원", 2, [["택시", 12000]]],
-    ["떡 2000원\n예산설정 30000원\n빵 3000원", 3, [["떡", 2000], ["빵", 3000]]],
-    // 같은 방의 앞 기록과 금액이 겹치면 ‘방금 저장한 기록과 같아 보여’ 안내가 먼저다 — 금액을 다르게 둔다.
-    ["커피 4800원, 예산설정 회의 다과 31000원", 2, [["커피", 4800]]],
-    ["떡 2100원; 예산설정 32000원", 2, [["떡", 2100]]],
-    ["커피 4900원 그리고 예산설정 33000원", 2, [["커피", 4900]]],
-  ];
-  for (const [text, count, normal] of MIXED) {
+  // 여러 건 글 한 조각에 예산 명령이 있으면 아무것도 저장하지 않는다(V22.9.181 R1 — 앞 판은 예산 조각까지 지출로 저장했다: Codex 처음 검토 P1-1 의 남김). 나눠 보내면 저장된다.
+  const MIXED = ["커피 4700원\n예산설정 회의 다과 30000원", "예산설정 50만원\n택시 12000원", "떡 2000원\n예산설정 30000원\n빵 3000원", "커피 4800원, 예산설정 회의 다과 31000원", "떡 2100원; 예산설정 32000원", "커피 4900원 그리고 예산설정 33000원"];
+  for (const text of MIXED) {
     const before = budgetMap(fx);
     const reply = await say(fx, `${BOT} ${text}`, { user: owner, room });
-    check(() => assert(reply.added === count && normal.every(([memo, amount]) => reply.rows.some((row) => row.memo === memo && Number(row.amount) === amount)) && budgetChanges(before, fx).length === 0 && reply.bubbles[0]?.startsWith(`✅ 새로 저장 ${count}건`), `${show(reply.rows.map((row) => [row.memo, row.amount]))} — ${show(reply.text)}`), `2 단톡방 여러 건: ${JSON.stringify(text)} 의 보통 지출이 저장된다(예산 쓰기 없음)`);
+    check(() => assert(reply.added === 0 && budgetChanges(before, fx).length === 0 && reply.bubbles[0]?.startsWith(HELD_MIX), `${show(reply.rows.map((row) => [row.memo, row.amount]))} — ${show(reply.text)}`), `2 단톡방 여러 건: ${JSON.stringify(text)} 는 기록·예산을 쓰지 않고 따로 보내 달라고 한다`);
   }
+  const alone = await say(fx, `${BOT} 떡 2100원\n빵 3000원`, { user: owner, room });
+  check(() => assert(alone.added === 2 && alone.bubbles[0]?.startsWith("✅ 새로 저장 2건"), show(alone.text)), "2 단톡방 여러 건: 예산 명령을 뺀 여러 건 글은 예전처럼 저장(대조)");
 });
 
 await scene("단톡방: 사용자 분류가 있어도 예산 명령 꼴이 아닌 말은 예산을 쓰지 않는다", async (fx) => {
@@ -226,18 +223,18 @@ await scene("단톡방: 사용자 분류가 있어도 예산 명령 꼴이 아�
   const custom = { id: "cat-v229180-moim", household_id: hid, name: "모임비", type: "expense", sort_order: 100, created_at: "2026-12-01T00:00:00.000Z" };
   fx.db.accountbook_categories.push(custom);
   putSetting(fx, `custom_categories:${hid}`, JSON.stringify([custom]));
-  // Codex 처음 검토 P1-2 의 꼴 — 앞 판과 같이 단톡방 예산을 쓰지 않는다(예산 낱말이 아닌 말은 이 판이 바꾸지 않은 기록 길 — 지출 저장은 앞 판과 같다).
-  for (const [text, records, guide] of [
-    ["모임비예산 설정 5만원 했어", [["모임비예산 설정", 50000]], ""],
-    ["모임비예산설정 회비 7만원", [["모임비예산설정 회비", 70000]], ""],
-    ["모임비예산설정 6만원\n택시 12000원", [["모임비예산설정", 60000], ["택시", 12000]], ""],
-    ["모임비예산설정 5만원 했어", [], "💰 예산 사용법"],
-    ["모임비예산설정 9만원?", [], "💰 예산 사용법"],
+  // Codex 처음 검토 P1-2 의 꼴 — 단톡방 예산을 쓰지 않는다. V22.9.181 R1 부터는 지출로도 저장하지 않고 되묻는다.
+  for (const [text, guide] of [
+    ["모임비예산 설정 5만원 했어", HELD_NEAR],
+    ["모임비예산설정 회비 7만원", HELD_NEAR],
+    ["모임비예산설정 6만원\n택시 12000원", HELD_MIX],
+    ["모임비예산설정 5만원 했어", "💰 예산 사용법"],
+    ["모임비예산설정 9만원?", "💰 예산 사용법"],
   ]) {
     const before = budgetMap(fx);
     const reply = await say(fx, `${BOT} ${text}`, { user: owner, room });
     check(() => assert(reply.status === 200 && reply.bubbles.length > 0 && budgetChanges(before, fx).length === 0 && budgetAmount(fx, hid, "모임비") === null, `${show(budgetChanges(before, fx))} — ${show(reply.text)}`), `2 사용자 분류: ${JSON.stringify(text)} 는 예산을 쓰지 않는다`);
-    check(() => assert(reply.added === records.length && records.every(([memo, amount]) => reply.rows.some((row) => row.memo === memo && Number(row.amount) === amount)) && (!guide || reply.bubbles[0].startsWith(guide)), `${show(reply.rows.map((row) => [row.memo, row.amount]))} — ${show(reply.text)}`), `2 사용자 분류: ${JSON.stringify(text)} = ${records.length ? `기록 ${records.length}건(앞 판과 같다)` : "예산 안내"}`);
+    check(() => assert(reply.added === 0 && reply.bubbles[0].startsWith(guide), `${show(reply.rows.map((row) => [row.memo, row.amount]))} — ${show(reply.text)}`), `2 사용자 분류: ${JSON.stringify(text)} = 저장 없이 ‘${guide.slice(0, 14)}…’ 답`);
   }
   // 글 전체가 예산 명령 꼴이면 그 사용자 분류의 예산이다(‘모임비예산 5만원’ 과 같다).
   const before = budgetMap(fx);
@@ -338,11 +335,11 @@ await scene("1:1: 붙여 쓴 꼴·정하는 말이 앞인 꼴", async (fx) => {
   before = budgetMap(fx);
   const total = await say(fx, "예산설정 70만원", { user: HOME_USER });
   check(() => { assert(total.added === 0 && total.bubbles[0]?.startsWith(setReply("전체 월", "700,000")), show(total.text)); onlyChange(before, fx, "house-home", "__total", 700000); }, "5 1:1: ‘예산설정 70만원’ 은 예전처럼 전체 예산");
-  // 1:1 여러 건 글(줄마다 금액)은 예산 처리기가 먼저 받아도 앞 판처럼 줄마다 기록이다 — 예산 명령 읽기도 금액이 든 조각을 센다(조각을 세지 않으면 분류 안내로 끝나 택시가 저장되지 않는다).
-  for (const [text, records] of [["예산설정 50만원\n택시 12000원", [["택시", 12000]]], ["예산설정 식비 30만원\n택시 13000원", [["택시", 13000]]]]) {
+  // 1:1 여러 건 글도 예산 명령이 섞이면 아무것도 저장하지 않는다(V22.9.181 R1 — 앞 판은 예산 줄까지 두 건 기록).
+  for (const text of ["예산설정 50만원\n택시 12000원", "예산설정 식비 30만원\n택시 13000원"]) {
     before = budgetMap(fx);
     const multi = await say(fx, text, { user: HOME_USER });
-    check(() => assert(multi.added === 2 && records.every(([memo, amount]) => multi.rows.some((row) => row.memo === memo && Number(row.amount) === amount)) && budgetChanges(before, fx).length === 0 && multi.bubbles[0]?.startsWith("✅ 새로 저장 2건"), `${show(multi.rows.map((row) => [row.memo, row.amount]))} — ${show(multi.text)}`), `5 1:1 여러 건: ${JSON.stringify(text)} 는 앞 판처럼 두 건 기록(예산 쓰기 없음)`);
+    check(() => assert(multi.added === 0 && budgetChanges(before, fx).length === 0 && multi.bubbles[0]?.startsWith(HELD_MIX), `${show(multi.rows.map((row) => [row.memo, row.amount]))} — ${show(multi.text)}`), `5 1:1 여러 건: ${JSON.stringify(text)} 는 기록·예산을 쓰지 않는다`);
   }
   // 처음 쓰는 사람의 첫 말이 예산 명령이면 개인 가계부를 만들어 지출로 저장하지 않는다(띄어 쓴 ‘예산 설정 50만원’ 과 같은 첫 안내).
   const households = fx.db.households.length;

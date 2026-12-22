@@ -339,6 +339,7 @@ async function flushKakaoAccountLinkOffers(env) {
   return complete;
 }
 
+const KAKAO_PROBE_ROOM_V229181 = 4; // 진단까지 쓰고도 요청 전체가 47회 안에 끝날 때만(한도 50 기준)
 function hasDatabaseRoom(env, reserve = 0) {
   const budget = env?.__AB_DB_BUDGET;
   return !budget || Number(budget.used || 0) + reserve + Number(budget.reserved || 0) <= Number(budget.limit || 50);
@@ -370,7 +371,8 @@ async function noteKakaoAppUserIdProbe(env, payload = {}) {
 async function afterKakaoSkillIdentityWork(env, payload = {}, trustedKakaoCaller = false) {
   if (!inspectKakaoLoginConfig(env).ready) return;
   await flushKakaoAccountLinkOffers(env);
-  if (trustedKakaoCaller && !env.__AB_KAKAO_IDENTITY_SKIP_PROBE && hasDatabaseRoom(env, 1)) await noteKakaoAppUserIdProbe(env, payload);
+  // V22.9.181: 이 진단은 한 시간에 한 번이면 되므로, 요청이 이미 47회를 썼으면 건너뛴다(예전에는 새 1:1 사용자의 첫 기록에서 진단이 마지막 50번째 호출을 썼다).
+  if (trustedKakaoCaller && !env.__AB_KAKAO_IDENTITY_SKIP_PROBE && hasDatabaseRoom(env, KAKAO_PROBE_ROOM_V229181)) await noteKakaoAppUserIdProbe(env, payload);
 }
 
 // 합치기 방향과 가능 여부. 계정 잇기의 합치기는 performIdentityMerge 의 잠금 안에서 이것을 다시 부른다.

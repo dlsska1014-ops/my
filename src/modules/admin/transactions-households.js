@@ -3,8 +3,8 @@ import { boundedRuntimeNumber, rememberOpsEvent } from "../runtime/ops-telemetry
 import { HTML_HEADERS } from "../runtime/config-readiness.js";
 import { appName } from "../public/site-config.js";
 import {
-  cancelEndAskV229167, explicitDateIntent, moneyTokenSpans, quickLoanInterestIncome,
-  transactionTypeFromText,
+  cancelEndAskV229167, explicitDateIntent, moneyTextCutV229181, moneyTokenSpans,
+  quickLoanInterestIncome, transactionTypeFromText,
 } from "../client/shared-input-parsers.js";
 import {
   foldInputWidth, foreignCurrencyAmountIn, normalizeInputText,
@@ -57,6 +57,7 @@ import {
   getHouseholdMemberRoleStrict, isHouseholdRoleCheckFailure,
 } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
+import { normalizeText } from "../nlu/amount-parser.js";
 import {
   currentMonthKst, extractDate, formatDate, nowKstDate, validMonth,
 } from "../nlu/date-payment.js";
@@ -194,7 +195,7 @@ function validateRecordFormFields({ id = "", householdId = "", amount = 0, trans
   if (mode !== "delete" && !String(householdId || "").trim()) return "가계부를 선택하세요.";
   if (mode !== "delete" && (!Number.isSafeInteger(Number(amount)) || Number(amount) <= 0)) return "금액을 입력하세요.";
   if (mode !== "delete" && Number(amount) > MAX_TRANSACTION_AMOUNT) return `금액은 ${numberWithCommas(MAX_TRANSACTION_AMOUNT)}원 이하로 입력하세요.`;
-  if (mode !== "delete" && !isValidTransactionDateString(transactionDate)) return "날짜 형식이 올바르지 않습니다.";
+  if (mode !== "delete" && !isValidTransactionDateString(transactionDate)) return "invalid_date"; // V22.9.181: 코드로 돌려준다(kakao/reply-texts.js) — 자유 문장은 화면이 일반 안내로 보였다.
   return "";
 }
 
@@ -304,7 +305,8 @@ async function handleAdminAddTransaction(request, env) {
     return redirectResponse(signedOutWriteRedirect(form));
   }
   const txType = normalizeTransactionType(form.get("type"));
-  const transactionDate = String(form.get("transaction_date") || (form.get("quick_manual_date") === "1" ? "" : formatDate(nowKstDate()))).trim();
+  // V22.9.181 A2-03: 빈 채로 보낸 날짜는 오늘로 채우지 않는다(아래 validateRecordFormFields 가 invalid_date 로 거절). 날짜 칸이 아예 없는 요청만 예전 그대로다.
+  const transactionDate = String(form.get("transaction_date") ?? (form.get("quick_manual_date") === "1" ? "" : formatDate(nowKstDate()))).trim();
   const amount = readTransactionAmount(form);
   // V22.9.93 Q-2: 문장 판정은 해석기와 같은 글자를 읽는다. 미리 보기는 ‘월세 1.200.000원’을 읽는데 여기는 원문을 봐서 ‘금액 없음’으로 막혔다.
   // V22.9.93 Q-72: 화면 미리 보기(readLine)와 같이 목록 표식을 뗀다. ‘- 4500원 커피’ 를 화면은 저장할 수 있다고 보여 주고 여기서는 음수로 읽어 막았다.
@@ -327,6 +329,9 @@ async function handleAdminAddTransaction(request, env) {
   // V22.9.168 T5: 쉼표 뒤 한두 자리 꼴은 숫자 줄의 첫 자리에서만 맞춰 본다(공용 금액 판정 moneyTokenSpans 와 같은 고침 — 뜻은 같다). 예전 꼴은 긴 숫자 줄(‘커피 1.’ + 0 × 2만)에서
   // 자리마다 줄 끝까지 다시 읽어 이 한 줄이 0.2초 넘게 걸렸다.
   if (/(?:^|\D)\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(client/shared-input-parsers.js moneyTextCutV229181 — 화면 빠른 입력과 같은 판정)은 금액 칸을 손으로 채우지 않았으면 저장하지 않는다.
+  // 배포 전에 열어 둔 화면은 ‘적금 2천만3천원’ 에 3,000원, ‘지난달 25 커피’ 에 25원을 채워 보낸다. 화면처럼 글 전체를 두 번 다듬어 본다(줄 바꿈은 빈칸이다 — ‘커피 500⏎000원’).
+  if (form.get("quick_manual_amount")!=="1" && moneyTextCutV229181(normalizeText(normalizeText(smartText)))) return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
   if (explicitDateIntent(smartText) && !extractDate(smartText) && form.get("quick_manual_date")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"invalid_date"}),transactionAddRedirectExtras(form,{err:"invalid_date"},"error")));
   // 문장 속 날짜를 서버에서도 다시 풀어, 날짜를 직접 고치지 않았는데 폼 날짜와 다르면 저장하지 않는다(QA B04).
   // 배포 전에 열어 둔 화면처럼 요일 표현을 못 읽는 옛 스크립트가 오늘 날짜를 보내도 다른 날로 집계되지 않는다.
@@ -623,7 +628,8 @@ async function handleAdminUpdateTransaction(request, env) {
   const typeValues = form.getAll("type").map((v) => String(v || "").trim()).filter(Boolean);
   // V22.9.34 감사 SIM-1: 같은 폼에 서로 다른 type 이 함께 오면(필터 hidden 칸 등) 어느 쪽도 고르지 않고 저장하지 않는다.
   if (new Set(typeValues.map(normalizeTransactionType)).size > 1) return redirectResponse(returnLocation(form, transactionReturnFallback(month, householdId, { err: "ambiguous_field" }), { err: "ambiguous_field" }));
-  const transactionDate = String(form.get("transaction_date") || formatDate(nowKstDate())).trim();
+  // V22.9.181 A2-03·A7-13: 빈 채로 보낸 날짜는 거절한다 — 예전에는 지난 기록이 오늘로 옮겨졌다. 날짜 칸이 없는 요청은 아래 submitted 에 넣지 않아 원래 날짜 그대로다.
+  const transactionDate = String(form.get("transaction_date") ?? formatDate(nowKstDate())).trim();
   const amount = readTransactionAmount(form);
   const validationError = validateRecordFormFields({ id, householdId, amount, transactionDate, mode: "update" });
   if (validationError) {

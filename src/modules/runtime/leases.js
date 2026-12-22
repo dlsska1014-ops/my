@@ -104,10 +104,18 @@ async function releaseOperationLease(env, lease = {}) {
 
 // V22.9.100 K-1: enqueue callables, never already-started database promises.
 // Synchronous callers retain the old cleanup-before-return contract.
-async function deferKakaoAfterReply(env, job, { cost = 3, critical = false } = {}) {
+// V22.9.181 첫 기록 고침: held = 앞선 선택 작업(계정 별칭·이력 등)이 이 작업의 몫(cost)을 남겨 두어야 하는 작업이다(확인된 저장 표식 지우기 — transaction-save.js). critical 과 달리
+// 자기 차례에는 뒤에 남은 필수 작업(잠금 해제)의 몫을 쓰지 않는다. 예전에는 표식 지우기가 ‘3회짜리 선택 작업’ 이라, 요청이 한도에 가까운 새 1:1 사용자의 첫 기록에서 별칭 저장이 먼저
+// 여유를 쓰면 지우기가 건너뛰어졌다 — 표식이 남아 그 기록을 고치거나 지운 뒤의 다음 기록이 10분 동안 거절됐다. 필수로 올리면 거꾸로 마지막 잠금 해제 몫을 먹는다.
+async function deferKakaoAfterReply(env, job, { cost = 3, critical = false, held = false } = {}) {
   const request = env?.__AB_KAKAO_REQUEST;
-  if (request?.enabled) { request.afterReply.push({ job, cost, critical }); return; }
+  if (request?.enabled) { request.afterReply.push({ job, cost, critical, held }); return; }
   await job();
+}
+
+// V22.9.181: 아직 돌지 않은 뒤 작업 가운데 꼭 남겨 두어야 하는 DB 호출 수(잠금 해제 + 표식 지우기). 답 직전에 하는 선택적인 쓰기(관제 이용 집계 — ops-telemetry.js)가 이 몫을 먹지 않게 본다.
+function kakaoAfterReplyReserveV229181(queue = []) {
+  return (Array.isArray(queue) ? queue : []).reduce((sum, item) => sum + (item?.critical || item?.held ? Number(item.cost || 0) : 0), 0);
 }
 
 async function runKakaoAfterReply(env) {
@@ -116,9 +124,13 @@ async function runKakaoAfterReply(env) {
   await new Promise(resolve => setTimeout(resolve, 0));
   const queue = env?.__AB_KAKAO_REQUEST?.afterReply || [];
   while (queue.length) {
-    const { job, cost, critical } = queue.shift();
-    const reserved = queue.reduce((sum, item) => sum + (item.critical ? item.cost : 0), 0);
-    if (!hasDatabaseRoom(env, cost + (critical ? 0 : reserved))) continue;
+    const { job, cost, critical, held } = queue.shift();
+    const reserved = kakaoAfterReplyReserveV229181(queue);
+    if (!hasDatabaseRoom(env, cost + (critical ? 0 : reserved))) {
+      // V22.9.181: 표식 지우기를 건너뛰면 다음 기록이 막힐 수 있으므로 까닭을 남긴다(글·번호 없음 — 쓴 호출 수만).
+      if (held) rememberOpsEvent({ kind: "kakao_after_reply_skipped", severity: "warn", path: "/skill", method: "POST", detail: `held:${cost} used:${Number(env?.__AB_DB_BUDGET?.used || 0)} reserved:${reserved}` });
+      continue;
+    }
     const budget = env?.__AB_DB_BUDGET;
     if (budget && !critical) {
       budget.reserved = Number(budget.reserved || 0) + reserved;
@@ -251,9 +263,9 @@ function withGlobalIdentitySettingsRmw(env, task) {
 // @build:exports-start
 export {
   assertSettingsLeaseFresh, claimOperationLease, deferKakaoAfterReply, finishKakaoMessageLeases,
-  isUniqueConstraintError, logWorkerError, operationLeaseOwner, parseStrictSettingsArray,
-  parseStrictSettingsObject, releaseOperationLease, runKakaoAfterReply, safeError,
-  settingsDataError, supabaseErrorBodyV229156, withGlobalIdentitySettingsRmw,
+  isUniqueConstraintError, kakaoAfterReplyReserveV229181, logWorkerError, operationLeaseOwner,
+  parseStrictSettingsArray, parseStrictSettingsObject, releaseOperationLease, runKakaoAfterReply,
+  safeError, settingsDataError, supabaseErrorBodyV229156, withGlobalIdentitySettingsRmw,
   withHouseholdDatabaseLease, withHouseholdSettingsRmw, withOperationMutex, withSettingsRmwLease,
 };
 // @build:exports-end

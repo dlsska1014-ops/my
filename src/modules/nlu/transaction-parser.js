@@ -4,7 +4,8 @@ import {
 } from "../client/shared-input-parsers.js";
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
-  detectTypeDetail, extractAmount, normalizeText, normalizeType, parseAmountValue,
+  amountTextCutV229181, detectTypeDetail, extractAmount, normalizeText, normalizeType,
+  parseAmountValue, parseSingleAmountFieldV229122,
 } from "./amount-parser.js";
 import {
   detectPaymentMethod, extractDate, formatDate, normalizeDateValue, normalizePaymentMethod,
@@ -212,6 +213,8 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   // V22.9.79 A-16: 전각 숫자(“커피 ４５００”)는 입구에서 반각으로 바꿔 날짜·금액·메모가 모두 같은 글자를 읽게 한다. 저장하는 원문은 받은 그대로다.
   const original = text;
   text = stripCardDigitsV22994(foldInputWidth(text));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽을 글(‘적금 2천만3천원’·‘커피 500 000원’·‘2천만 3천원’)은 여러 건으로 나누기 전에 막는다 — 나눈 뒤에는 조각마다 온전해 보인다.
+  if (amountTextCutV229181(text)) return blockedTransactionParse({ message: "amount_incomplete" });
   const clauses = splitTransactionClauses(text);
   // V22.9.166 Codex 재검토(12-09) ⑨: 요청이 기록 엔티티를 실어 오면 여러 건으로 나뉜 조각도 수입 명사로 뒤집지 않는다(조각은 엔티티 없이 읽으므로 따로 알려 준다 —
   // ‘커피 4500, 알바 81000’ + 결제수단 카드: 한 건짜리 글은 뒤집지 않는데 여러 건은 조각의 ‘알바’ 가 수입이 됐다. 앞 판처럼 모두 지출).
@@ -223,6 +226,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
+  let bareDay = false;
   const outAt = []; // V22.9.167 검토 R2-14: out 의 기록마다 그 조각의 자리(clauses 의 번호)
   const dropped = [];
   // V22.9.167 W1·W2: 되묻기 답의 예문처럼 받은 글 전체 앞에 구분을 붙여(‘지출 점심 8000 커피 4500 취소’·‘수입 점심 8000 환불 신청 15000’) 여러 건 글을 다시 보내면, 구분 낱말은
@@ -232,8 +236,9 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
   for (const [clauseAt, clause] of clauses.entries()) {
     let parsed = parseTransaction(clause, {}, true, original, entityGiven);
     if (leadType && parsed.ok && (parsed.type_confirmation === "cancel_end" || parsed.type_confirmation_reason === "refund")) parsed = parseTransaction(`${leadType} ${clause}`, {}, true, original, entityGiven);
-    if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
+    if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
+    if (!parsed.ok && bareMonthDayReadAsMoneyV229181(clause) === "only") bareDay = true;
     if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
     // V22.9.168 검토 R1-2: 금액 조각의 소수가 넷째 자리를 넘어(moneyTokenSpans 의 표지 decimalCapV229168) 금액을 못 읽은 조각이 하나라도 있으면 글 전체를 기록하지 않는다 —
     // 한 조각 글(‘할인가 2.50000만원’)과 같은 ‘금액 없음’ 이다(빈 결과, 까닭 없음). 예전에는 그 조각만 버려 ‘정가 28000원, 할인가 2.50000만원’ 이 정가 28,000원 한 건으로 저장됐다
@@ -241,9 +246,12 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     else if (/\.\d{5}/.test(clause) && findAmountTokenSpans(clause).decimalCapV229168) return blockedTransactionParse(parsed);
     // V22.9.93 Q-57: 금액을 못 읽은 조각은 저장 답에 적는다. 말없이 빠지면 나머지만 저장된 줄을 사람이 모른다(날짜만 쓴 조각은 뜻이 없어 뺀다).
     // Q-112 (독립 검토 7회차): 수가 없는 조각은 금액을 놓친 것이 아니다(‘친구랑 술 5만원’ 의 ‘친구’, 머리말 줄 ‘오늘 지출’, 쉼표 뒤 ‘국민카드’ 를 못 읽은 말로 알렸다).
+    else if (!out.length && cutDateHeadV229181(clause)) return blockedTransactionParse({ message: "invalid_transaction_date" });
     else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
     else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
+  // V22.9.181 R4: 달 말 뒤의 맨 날 숫자를 금액으로 보고 갈라 낸 조각(‘커피 지난달 25 4500원’ → ‘커피 지난달 25’·‘4500원’)이 있으면 글 전체를 저장하지 않는다 — 그 조각만 버리면 나머지가 오늘로 저장된다.
+  if (bareDay && out.length) return blockedTransactionParse({ message: "invalid_transaction_date" });
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
   // V22.9.167 W3(합계 말 — 12-09 점검): 소계·total(TOTAL·Total)·홀로 선 ‘계’(끝 조각 메모 전체가 ‘계’ 일 때만 — ‘계란’·‘계좌’·‘계는’ 은 아니다)·화살표 ‘→’ 와 ‘해서’(앞 건이
   // 둘 이상일 때)를 더한다 — ‘김밥 3000 떡볶이 5000 소계 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 합이 맞을 때만 빼는 조건은 그대로다(합이 안 맞는 글은 기록으로 남고
@@ -418,7 +426,7 @@ function mixedTypeConfirmation(parsed = {}) {
 // V22.9.34 감사 N11: 저장하지 않은 이유를 빈 결과에 붙여 둔다. 배열로만 쓰는 호출부는 그대로 빈 목록을 본다.
 function blockedTransactionParse(parsed = {}) {
   const out = [];
-  if (parsed.message === "invalid_transaction_date" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) out.blocked = { message: parsed.message, amount: Number(parsed.amount || 0), ...(parsed.reason ? { reason: parsed.reason } : {}) };
+  if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) out.blocked = { message: parsed.message, amount: Number(parsed.amount || 0), ...(parsed.reason ? { reason: parsed.reason } : {}) };
   return out;
 }
 
@@ -435,15 +443,18 @@ const AB_DATE_YEAR_WORDS = "재작년|작년|지난\\s*해|올해|금년|내년|
 // V22.9.93 Q-56: 점·슬래시·하이픈 날짜. 뒤에 글자가 붙거나(‘1.5L’·‘3.1절’·‘1.5만원’) 점·하이픈 뒤에 띄어 쓴 단위가 오면(‘1.5 만원’) 날짜가 아니다(quickInputDate 와 같은 규칙).
 // 예전에는 앞 조각의 소수가 머리 날짜가 돼 ‘1.5L 콜라 2000, 커피 3000’ 의 커피가 1월 5일이 되고, 뒤 조각의 소수가 제 날짜로 보여 ‘어제 커피 4000, 택시 1.5만원’ 의 택시가 오늘이 됐다.
 // Q-100: ‘원’ 뒤에 글자가 오면 낱말이다(‘7/3 원피스 3만원’, quickInputDate 와 같은 규칙).
-const AB_DATE_NUMERIC = "(?!\\d{1,2}[.-]\\d{1,2}\\s+[억만천백십]+(?:\\s|$|원))\\d{1,2}[.\\/-]\\d{1,2}일?(?=\\s|$|[.,!?])(?!\\s*원(?![\\d가-힣]))";
+const AB_DATE_NUMERIC = "(?!\\d{1,2}[.-]\\d{1,2}\\s+[억만천백십]+(?:\\s|$|원))\\d{1,2}[.\\/-]\\d{1,2}일?(?=\\s|$|[.,!?](?!\\d))(?!\\s*원(?![\\d가-힣]))";
+// V22.9.181 R4: 날 숫자의 끝 — quickInputDate 의 dayEnds 와 같은 규칙이다. 예전에는 달 말 뒤 숫자의 앞 두 자리가 머리 날짜가 돼 ‘지난달 25만원 학원비⏎커피 4500원’ 의 둘째 줄이 ‘지난달 25 커피 4500원’
+// (지난달 25일의 25원)이 됐다. ‘지난달 25일’·‘지난달25일’ 은 예전 그대로다.
+const AB_DATE_DAY_END_V229181 = "(?!\\d)(?:\\s*일(?!(?:간|\\s*(?:치|동안|째))(?:의|은|는|을|를|만|도|로|이|가|에|씩|분|쯤|정도)?(?:\\s|$|[.,!?]))|(?=에(?=\\s|$|[.,!?](?!\\d)))|(?=\\s|$|[.,!?](?!\\d))(?!\\s*(?:원|[억만천백십]+)(?:원|\\d|\\s|$)))";
 const AB_DATE_PHRASES = [
   "(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)",
   "(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)",
   `(?:${AB_DATE_MONTH_WORDS})?\\s*말일`,
-  `(?:${AB_DATE_MONTH_WORDS})\\s*\\d{1,2}일?`,
+  `(?:${AB_DATE_MONTH_WORDS})\\s*\\d{1,2}${AB_DATE_DAY_END_V229181}`,
   "20\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])(?=\\s|$)",
-  "20\\d{2}[.\\-/년\\s]+\\d{1,2}[.\\-/월\\s]+\\d{1,2}일?",
-  `(?:(?:${AB_DATE_YEAR_WORDS})\\s*)?\\d{1,2}\\s*월\\s*\\d{1,2}\\s*일?`,
+  "20\\d{2}[.\\-/년\\s]+\\d{1,2}[.\\-/월\\s]+\\d{1,2}(?!\\d)일?",
+  `(?:(?:${AB_DATE_YEAR_WORDS})\\s*)?\\d{1,2}\\s*월\\s*\\d{1,2}(?!\\d)\\s*일?`,
   `(?:(?:${AB_DATE_YEAR_WORDS})\\s*)?${AB_DATE_NUMERIC}`,
   "(?:지지난\\s*주|저저번\\s*주|지난\\s*주|저번\\s*주|전주|이번\\s*주|금주|다음\\s*주|내주|지지난번|지지난|저저번|지난번|지난|저번|이번|다음|(?:돌아|다가)?오는)?\\s*[월화수목금토일]요일",
 ];
@@ -456,7 +467,7 @@ const AB_LEADING_DATE_HINT = new RegExp(`^((?:${AB_DATE_DAY_WORDS}|${AB_DATE_PHR
 // 그 파서와 같은 낱말 경계로 찾는다("아모레"는 날짜가 아니다). 조각이 제 날짜를 가지면 머리 날짜를 붙이지 않는다 — 붙이면 한 건 파서가
 // 먼저 보는 머리 말이 조각의 날짜를 덮는다("어제 커피 4500원 모레 택시 8000원"의 택시가 어제가 됐다). 8자리 수는 달·날 꼴일 때만 날짜다(주문번호).
 const AB_PIECE_DATE_HINT = new RegExp([
-  "(오늘|금일|지금|방금|어제|전날|그제|그저께|엊그저께|어젯밤|엊저녁|엊그제|그끄저께|그끄제|내일|지난\\s*달|저번\\s*달|이번\\s*달|이달|다음\\s*달|담달|말일|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)|(?:^|\\s)(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)|20\\d{2}[.\\-/년\\s]+\\d{1,2}|\\d{1,2}\\s*월\\s*\\d{1,2}|[월화수목금토일]요일)",
+  "(오늘|금일|지금|방금|어제|전날|그제|그저께|엊그저께|어젯밤|엊저녁|엊그제|그끄저께|그끄제|내일|지난\\s*달|저번\\s*달|이번\\s*달|이달|다음\\s*달|담달|(?<![주연])말일(?!정(?![산기])|당(?!일))|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)|(?:^|\\s)(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)|20\\d{2}[.\\-/년\\s]+\\d{1,2}|\\d{1,2}\\s*월\\s*\\d{1,2}|[월화수목금토일]요일)",
   `(?:^|\\s)(?:(?:${AB_DATE_DAY_WORDS})(?=(?:${AB_DATE_DAY_PARTS})?(?:\\s|$))|${AB_DATE_PHRASES.join("|")})`,
 ].join("|"));
 
@@ -470,6 +481,16 @@ function extractLeadingDateHint(text) {
   if (AB_LEADING_DATE_GUARD.test(t)) return "";
   const m = t.match(AB_LEADING_DATE_HINT);
   return m ? m[1].trim() : "";
+}
+
+// V22.9.181 R4: 금액 없는 머리말 줄이 달·연도를 붙여 쓴 날짜로 시작하는데 그 날짜를 끝까지 읽지 못하는가(‘지난달 3명 회식⏎고기 90000’·‘2026년 12월 100일⏎커피 4500원’·‘11월 말일⏎커피 4500원’).
+// ‘의’ 를 넣어 쓴 날짜(‘지난달의 25일, 커피 5100원’)는 읽는 꼴이 아니라 같다. 그 줄만 버리면 아래 기록이 오늘로 저장되므로 글 전체를 저장하지 않는다. 읽은 머리 날짜(‘12월 25일자 마트’ 의 ‘12월 25일’)는 예전처럼 아래 줄에 이어지고, 기록 뒤에 온 줄(‘커피 4500원⏎다음 모임은 12월 28일’)은
+// 보지 않는다(예전처럼 저장하지 않은 말로 알린다).
+const AB_CUT_DATE_HEAD_V229181 = new RegExp(`^(?:(?:${AB_DATE_MONTH_WORDS})(?:의\\s*(?:\\d|말일)|\\s*\\d)|20\\d{2}\\s*[.\\-/년]\\s*\\d{1,2}\\s*[.\\-/월]\\s*\\d|(?:\\d{2,4}\\s*년도?의?\\s*|(?:${AB_DATE_YEAR_WORDS})도?의?\\s*)?\\d{1,2}\\s*월의?\\s*(?:\\d|말일)|(?:\\d{2,4}\\s*년도?|(?:${AB_DATE_YEAR_WORDS})도?)의?\\s*말일)`);
+function cutDateHeadV229181(clause) {
+  if (!AB_CUT_DATE_HEAD_V229181.test(clause)) return false;
+  const hint = extractLeadingDateHint(clause);
+  return !hint || !extractDate(hint);
 }
 
 // 줄 하나를 문장 조각으로 나누는 구분(아래 splitTransactionClauses — V22.9.26: 공백이 붙은 슬래시와 가운뎃점도 구분, ‘10/3’ 의 날짜 슬래시는 나누지 않는다).
@@ -612,6 +633,15 @@ function splitByAmountEnds(text) {
 
 function findAmountTokenSpans(text) { return moneyTokenSpans(normalizeText(text)); }
 
+// V22.9.181 R4: 달 말 뒤에 ‘일’ 없이 쓴 날 숫자가 금액으로도 읽히면(‘지난달 25 학원비 25만원’) 날도 금액도 정할 수 없다("also" — 저장하지 않고 날짜를 묻는다). 예전에는 지난달 25일의 25원 기록이
+// 두 건 저장됐다. 금액이 그 숫자뿐이면(‘지난달 25 학원비’·수정 창의 ‘날짜 지난달 25’) 금액이 없는 글이다("only"). 금액으로 읽히지 않는 꼴(‘다음 달 1 월세 50만원’)은 예전 그대로다("").
+const AB_BARE_MONTH_DAY_V229181 = new RegExp(`(?:${AB_DATE_MONTH_WORDS})\\s*(\\d{1,2})(?=\\s|$)`);
+function bareMonthDayReadAsMoneyV229181(text) {
+  const m = AB_BARE_MONTH_DAY_V229181.exec(text), at = m ? m.index + m[0].length - m[1].length : 0;
+  const spans = m ? findAmountTokenSpans(text) : [], inDay = spans.filter((span) => span.start <= at && at < span.end);
+  return !inDay.length ? "" : inDay.length === spans.length ? "only" : "also";
+}
+
 // V22.9.93: 점 자릿수 판정은 줄 전체를 봐야 한다(foldInputWidth 머리말). 입구에서 이미 접은 절은 folded 로 넘겨 다시 판정하지 않는다.
 // V22.9.166(Codex 처음 검토 W1-③): typed = 받은 그대로의 글(여러 건이면 메시지 전체 — parseMultipleTransactionsPlainV229122 가 넘긴다. 주지 않으면 text).
 // 글 다듬기가 지우는 괄호·부호(‘편의점(알바) 80000’·‘점심:알바 12000’)를 수입 명사 판정이 보게 한다 — 다른 판정은 typed 를 쓰지 않는다.
@@ -636,8 +666,11 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
   if (!entityType && /(?:결제|승인)\s*취소/.test(raw) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(raw)) return {ok:false,message:"transaction_type_confirmation_required"};
 
   const entityAmountValue = params.amount || params.amount_text || params.금액;
-  const amountInfo = entityAmountValue ? { amount: parseAmountValue(entityAmountValue), raw: String(entityAmountValue) } : extractAmount(raw);
-  if (!amountInfo || !Number.isFinite(amountInfo.amount) || amountInfo.amount <= 0) {
+  // V22.9.181 R5: 금액 엔티티도 금액 하나로 끝까지 읽힐 때만 쓴다(‘2천만3천원’ → 3,000원이 아니다). 글에서 읽는 금액도 일부만 읽었으면 저장하지 않는다.
+  const amountInfo = entityAmountValue ? { amount: parseSingleAmountFieldV229122(entityAmountValue), raw: String(entityAmountValue) } : extractAmount(raw);
+  if (entityAmountValue ? !amountInfo.amount && parseAmountValue(entityAmountValue) > 0 : !!amountInfo && amountTextCutV229181(raw)) return { ok: false, message: "amount_incomplete" };
+  const bareDayV229181 = bareMonthDayReadAsMoneyV229181(raw);
+  if (!amountInfo || !Number.isFinite(amountInfo.amount) || amountInfo.amount <= 0 || (!entityAmountValue && bareDayV229181 === "only")) {
     return { ok: false, message: amountFailText() };
   }
   // V22.9.34 감사 N11: 단위 없는 한 자리 숫자("택시 7", "5")를 1~9원 지출로 저장하지 않고 다시 묻는다.
@@ -646,7 +679,7 @@ function parseTransaction(text, payload, folded = false, typed = text, entityGiv
   }
 
   const entityDateValue = params.date || params.transaction_date || params.날짜 || params.일자;
-  const transactionDate = entityDateValue ? normalizeDateValue(entityDateValue) : extractDate(raw);
+  const transactionDate = entityDateValue ? normalizeDateValue(entityDateValue) : bareDayV229181 === "also" ? "" : extractDate(raw);
   if (!transactionDate) return {ok:false, message:"invalid_transaction_date"};
   const paymentMethod = normalizePaymentMethod(params.payment_method || params.payment || params.결제수단 || params.수단) || detectPaymentMethod(raw);
   const explicitCategory = normalizeCategoryName(params.category || params.카테고리 || params.분류, type);
