@@ -11,9 +11,9 @@ import {
 } from "./edit-session-v4.js";
 import {
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
-  isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, parseBareInviteCode,
-  parseKakaoCreateKind, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
-  sanitizeHouseholdNameInput,
+  isKakaoPeriodRecordAskV229159, isKakaoPlainYesV229181, isKakaoReservedCreateFlowReply,
+  parseBareInviteCode, parseKakaoCreateKind, parseKakaoSummaryRange,
+  plausibleHouseholdNameAtKindStep, sanitizeHouseholdNameInput,
 } from "./household-budget-commands.js";
 import { parseKakaoSeparatePurchaseCommand } from "./separate-purchase.js";
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
@@ -196,11 +196,12 @@ function kakaoBudgetCategoryQuickReplies() {
   ]);
 }
 
+// V22.9.181 R3: 금액 단추는 이 단계에서만 뜻이 있는 말을 보낸다(budget-buttons-v229181.js) — 예전 ‘30만원’ 은 단계가 끝난 뒤 누르면 지출이 됐다.
 function kakaoBudgetAmountQuickReplies() {
   return dedupeQuickReplies([
-    ["30만원", "30만원"],
-    ["50만원", "50만원"],
-    ["100만원", "100만원"],
+    ["예산액30만원", "예산액30만원"],
+    ["예산액50만원", "예산액50만원"],
+    ["예산액100만원", "예산액100만원"],
     ["직접 입력", "직접 입력"],
     ["취소", "취소"],
   ]);
@@ -280,7 +281,7 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
   }
   if (state.flow === "join_household") return !!parseBareInviteCode(t) || !!parseJoinCode(t);
   if (state.flow === "household_choice") {
-    if (state.step === "confirm_bind") return isKakaoCreateConfirmYes(t) || isKakaoCreateConfirmNo(t) || /^(연결하기|연결)$/i.test(t);
+    if (state.step === "confirm_bind") return isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t) || /^(연결하기|연결)$/i.test(t);
     if (isExplicitKakaoTopLevelCommandV2254(t)) return false;
     return /^(?:가계부\s*)?(?:선택\s*)?\d{1,2}(?:번)?$/.test(t) || (t.length >= 2 && t.length <= 40);
   }
@@ -289,7 +290,7 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
     if (state.step === "category") return t === "직접 입력" || t.length >= 1;
     if (state.step === "category_custom") return t.length >= 1;
     if (state.step === "amount") return t === "직접 입력" || parseAmountValue(t) > 0;
-    if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoCreateConfirmYes(t) || isKakaoCreateConfirmNo(t);
+    if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t);
   }
   if (state.flow === "member_alias") return !isKakaoTopLevelCommandV2254(t);
   return false;

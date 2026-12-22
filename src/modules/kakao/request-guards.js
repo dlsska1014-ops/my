@@ -48,6 +48,7 @@ import {
 import {
   kakaoCommandGuardQuickRepliesV229181, kakaoCommandGuardTextV229181, kakaoCommandGuardV229181,
 } from "./command-guard-v229181.js";
+import { parseKakaoBudgetButtonV229181 } from "./budget-buttons-v229181.js";
 import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
   extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
@@ -219,7 +220,9 @@ function checkKakaoRepeatGuard(userKey = "", utterance = "", env = {}, payload =
   // V22.9.126 D-7(최종 점검): ‘초대권 15000원’ 처럼 금액이 분명한 기록은 ‘초대’ 낱말이 있어도 다른 기록처럼 반복 방지를 받는다.
   if (!text || isKakaoStartCommand(text) || isCommandMenuCommand(text) || isSummaryCommand(text) || isRecentCommand(text) || isBudgetCommand(text) || isSettlementCommand(text) || isHelpCommand(text) || isLinkCommand(text) || (isInviteCommand(text) && !isStrongKakaoTransactionInput(text, parseMultipleTransactions(text, payload))) || isGroupLinkInfoCommand(text) || !!parseGroupBindCommand(text) || isHouseholdSwitchCommand(text) || isInputExampleCommand(text) || isEditGuideSimpleCommand(text) || isUndoCommand(text) || !!parseKakaoEditCommandV4(text) || !!parseKakaoDeleteCommandV4(text) || !!parseKakaoRestoreCommandV4(text) || isKakaoTransactionSpenderChangeCommand(text) || hasKakaoEditSessionHint(userKey, payload) || isKakaoGuidedCommand(text) || isKakaoReservedCreateFlowReply(text) || isKakaoFlowCancelCommand(text) || !!parseKakaoSummaryRange(text) || isKakaoBulkButtonWordV229173(text) || isKakaoSettleBulkCommandV229173(text)
     // V22.9.178: 기간 정산 말과 그 승인 단추는 달 정산 말처럼 반복 방지를 받지 않는다 — 물결표가 있어야 읽히므로 normalizeText 전의 글로 본다.
-    || isKakaoRangeSettleWordV229178(stripLeadingCommand(utterance))) return { ok: true, skipped: true };
+    || isKakaoRangeSettleWordV229178(stripLeadingCommand(utterance))
+    // V22.9.181 R3: 예산 설정의 전용 단추(budget-buttons-v229181.js)도 예전 단추(‘30만원’·‘설정하기’)처럼 받지 않는다 — 기록이 아니고, 연달아 눌러도 같은 질문·같은 예산이다.
+    || !!parseKakaoBudgetButtonV229181(utterance)) return { ok: true, skipped: true };
   const windowMs = boundedRuntimeNumber(env.KAKAO_REPEAT_GUARD_SECONDS, 8, 2, 600) * 1000;
   const now = Date.now();
   const conversationScope = getKakaoBotGroupKey(payload) || "direct";
@@ -401,6 +404,10 @@ function kakaoRecordChangeListCommandV229126(text = "") {
 function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = true, ask = null } = {}) {
   // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 본 처리(라우터)와 같은 짧은 안내다 — 해석하지 않는다(예전에는 해석 뒤 ‘저장 확인이 늦어지고 있어요’ 로 답했다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
+  // V22.9.181 R3: 예산 설정의 전용 단추(budget-buttons-v229181.js). 확인 단추는 처리가 끝까지 가므로 다시 누르지 말고 남은예산에서 보게 한다. 금액 단추는 다시 눌러도 같은 확인 질문이다.
+  const budgetButton = parseKakaoBudgetButtonV229181(utterance);
+  if (budgetButton?.kind === "confirm") return kakaoText("예산 저장 확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘남은예산’에서 확인해 주세요.", [["남은예산", "남은예산"]]);
+  if (budgetButton) return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${budgetButton.text}’ 버튼을 다시 눌러 주세요.`, [[budgetButton.text, budgetButton.text]]);
   const text = stripLeadingCommand(utterance);
   // V22.9.173: 정산 완료·지출자 한꺼번에 바꾸기 — 누르면 바뀌는 말은 다시 누르지 말라고, 되묻기만 하는 말은 다시 보내라고 알린다(이름의 수를 금액으로 읽기 전에).
   const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });

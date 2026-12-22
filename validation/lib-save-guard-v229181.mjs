@@ -94,8 +94,16 @@ export function difference(before, after) {
   };
 }
 
+// 지금 묻는 예산의 확인 단추가 보내는 글(‘설정하기(kqm)’ — 질문마다 표식이 다르다). 답의 단추를 돌려주지 않는 검사들이 열린 단계의 상태에서 읽는다.
+export function budgetConfirmWord(fx) {
+  const marks = (fx.db.accountbook_settings || []).filter((row) => /^kakao_flow_v215:/.test(row.key)).map((row) => parsed(row.value)?.data?.mark_v229181).filter(Boolean);
+  if (marks.length !== 1) throw new Error(`확인을 묻는 예산 단계가 하나가 아니다(${marks.length})`);
+  return `설정하기(${marks[0]})`;
+}
+
 // 장면 하나: 먼저 보낸 기록(seed — 빈 글이면 처음 온 사람) 뒤에 steps 를 차례로 보내고, 마지막 답과 그동안 바뀐 것을 돌려준다.
 // 걸음이 함수면 말을 보내지 않고 그 자리에서 fx 를 고친다(다른 사람이 기록을 바꾼 일·시간이 지난 수정 창처럼 두 말 사이에 생긴 일).
+// 걸음이 { press: "설정하기" } 면 바로 앞 답에서 이름이 그 글로 시작하는 단추를 누른다. { press: "설정하기", from: 1 } 은 지금까지의 답 가운데 1번째(0부터) 답의 단추다(대화에 남은 옛 단추).
 export async function run(steps, { room = false, seed = SEED, env = {}, prepare = null, clock = DAY, inspect = null } = {}) {
   return withClock(clock, () => fixture(async (fx) => {
     resetIsolate();
@@ -107,7 +115,11 @@ export async function run(steps, { room = false, seed = SEED, env = {}, prepare 
       const replies = [];
       for (const step of [].concat(steps)) {
         if (typeof step === "function") await step(fx);
-        else replies.push(await say(fx, typeof step === "string" ? step : step.text, { room, ...(typeof step === "string" ? {} : step) }));
+        else if (step.press) {
+          const from = replies[step.from ?? replies.length - 1], button = from?.buttons.find((item) => item.label.startsWith(step.press));
+          if (!button) throw new Error(`누를 단추 ‘${step.press}’ 가 없다: ${JSON.stringify(from?.buttons)}`);
+          replies.push(await say(fx, button.say || button.label, { room, ...step }));
+        } else replies.push(await say(fx, typeof step === "string" ? step : step.text, { room, ...(typeof step === "string" ? {} : step) }));
       }
       const last = replies[replies.length - 1];
       const out = { ...last, replies, ...difference(before, snapshot(fx)) };

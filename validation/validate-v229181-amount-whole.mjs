@@ -85,7 +85,7 @@ for (const [way, room] of WAYS) {
   for (const answer of ["500 000원", "500 000", "2천만3천원", "2천만 3천원"]) {
     const out = await run(["예산설정", "전체 월 예산", answer], { room });
     check(() => assert(out.untouched && /^금액을 확인하지 못했어요\./.test(out.text) && show(out.flows) === show(["budget_setup/amount"]), show([out.added, out.budgets, out.flows, out.text])), `4 금액 단계는 다시 묻고 그 단계에 남는다(${way}): ${answer}`);
-    const next = await run(["예산설정", "전체 월 예산", answer, "50만원", "설정하기"], { room });
+    const next = await run(["예산설정", "전체 월 예산", answer, "50만원", { press: "설정하기" }], { room });
     check(() => assert(show(next.budgets) === show(["2026-12|__total|500000"]) && !next.added.length, show([next.budgets, next.added, next.text])), `4 이어서 제대로 적으면 그 금액 예산이다(${way}): ${answer} → 50만원`);
   }
   for (const answer of ["식비 500 000원", "적금 2천만3천원"]) {
@@ -93,7 +93,7 @@ for (const [way, room] of WAYS) {
     check(() => assert(out.untouched && /^금액을 끝까지 읽지 못해/.test(out.text) && show(out.flows) === show(["budget_setup/amount"]), show([out.added, out.budgets, out.flows, out.text])), `4 금액 단계에 온 기록도 저장하지 않는다(${way}): ${answer}`);
   }
   for (const answer of ["50만원", "90만원으로", "1.5만원"]) {
-    const out = await run(["예산설정", "전체 월 예산", answer, "설정하기"], { room });
+    const out = await run(["예산설정", "전체 월 예산", answer, { press: "설정하기" }], { room });
     check(() => assert(show(out.budgets) === show([`2026-12|__total|${{ "50만원": 500000, "90만원으로": 900000, "1.5만원": 15000 }[answer]}`]) && !out.added.length, show([out.budgets, out.added, out.text])), `4 예전처럼 그 금액 예산이다(${way}): ${answer}`);
   }
   for (const text of ["예산설정 500 000원", "예산설정 2천만3천원", "식비 예산 500 000원", "예산설정 식비 2천만 3천원", "식비 예산설정 2천만3천원", "예산변경 500 000원"]) {
@@ -102,7 +102,7 @@ for (const [way, room] of WAYS) {
   }
 }
 {
-  const out = await run(["예산설정", "전체 월 예산", "월 90만원", "설정하기"], {});
+  const out = await run(["예산설정", "전체 월 예산", "월 90만원", { press: "설정하기" }], {});
   check(() => assert(show(out.budgets) === show(["2026-12|__total|900000"]), show([out.budgets, out.text])), "4 1:1 의 ‘월 90만원’ 은 예전 그대로다");
 }
 

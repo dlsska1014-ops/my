@@ -166,7 +166,7 @@ for (const [way, room] of WAYS) {
     const out = await run([...total, text], { room });
     check(() => assert(out.untouched && !out.flows.length && out.text.startsWith("예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요."), `${show(out.flows)} — ${show(out.text)}`), `4 예산 단계(${way}): 여러 줄 ${JSON.stringify(text)} 는 V22.9.159 답(단계를 닫고 한 줄씩 다시)`);
   }
-  const set = await run([...total, "예산정하기 20만원", "예산으로 정하기", "설정하기"], { room });
+  const set = await run([...total, "예산정하기 20만원", "예산으로 정하기", { press: "설정하기" }], { room });
   check(() => assert(set.budgets.length === 1 && set.budgets[0] === `${MONTH}|__total|200000` && !set.added.length, `${show(set.budgets)} — ${show(set.text)}`), `4 예산 단계(${way}): 되묻기의 ‘예산으로 정하기’ → 확인 단추로 20만원`);
 }
 

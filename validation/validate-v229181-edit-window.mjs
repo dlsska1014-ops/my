@@ -47,7 +47,7 @@ for (const [way, room] of WAYS) {
     check(() => assert(plain(total.text) === "전체 월 예산을 얼마로 설정할까요?" && total.untouched && total.flows.join() === "budget_setup/amount", show([total.text, total.changed, total.flows])),
       `${name} 예산설정 → 전체 월 예산: 기록은 그대로, 금액을 묻는다`);
   }
-  const saved = await run(["수정 01번", "4", "예산설정", "전체 월 예산", "50만원", "설정하기"], { room });
+  const saved = await run(["수정 01번", "4", "예산설정", "전체 월 예산", "50만원", { press: "설정하기" }], { room });
   check(() => assert(!saved.changed.length && !saved.added.length && saved.budgets.join() === `${DAY.slice(0, 7)}|__total|500000`, show([saved.text, saved.changed, saved.budgets])), `${way} 메뉴로 예산까지 정한다(기록은 그대로)`);
   for (const answer of ["1", "4", "7", "취소"]) {
     const out = await run(["수정 01번", "예산설정", answer], { room });

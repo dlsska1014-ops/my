@@ -389,9 +389,11 @@ for (const path of ["direct", "room"]) {
     const before = ids(fx);
     const confirm = await say(fx, "예산으로 정하기", who);
     check(() => eq(confirm.text, TEXT.budgetConfirm("900,000"), p("K2a [예산으로 정하기] → 확인 물음")), p("K2a budget token"));
-    check(() => eq(JSON.stringify(confirm.buttons), JSON.stringify(["설정하기→설정하기", "다시 입력→다시 입력", "취소→취소"]), p("K2a [예산으로 정하기] → 확인 단추")), p("K2a budget token"));
+    // V22.9.181: 확인 단추는 그 질문의 표식 세 글자를 싣는다(‘설정하기(kqm)’ — 이름 = 보내는 글).
+    const confirmWord = String(confirm.buttons[0] || "").split("→")[1] || "";
+    check(() => ok(/^설정하기\([a-z]{3}\)$/.test(confirmWord) && JSON.stringify(confirm.buttons) === JSON.stringify([`${confirmWord}→${confirmWord}`, "다시 입력→다시 입력", "취소→취소"]), p(`K2a [예산으로 정하기] → 확인 단추 (${confirm.buttons.join(" · ")})`)), p("K2a budget token"));
     check(() => eq(budgetOf(fx, hh(fx)), undefined, p("K2a [예산으로 정하기] 만으로는 예산을 쓰지 않는다")), p("K2a budget token"));
-    const set = await say(fx, "설정하기", who);
+    const set = await say(fx, confirmWord, who);
     check(() => ok(set.text.startsWith("✅ 전체 월 예산을 설정했어요."), p("K2a [예산으로 정하기] → 설정")), p("K2a budget token"));
     check(() => eq(Number(budgetOf(fx, hh(fx))?.amount || 0), 900000, p("K2a 예산 900,000원 저장")), p("K2a budget token"));
     check(() => eq(JSON.stringify(added(fx, before)), "[]", p("K2a 예산 단추 길에서 기록 없음")), p("K2a budget token"));

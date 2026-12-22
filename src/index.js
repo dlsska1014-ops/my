@@ -70171,7 +70171,9 @@ function checkKakaoRepeatGuard(userKey = "", utterance = "", env = {}, payload =
   // V22.9.126 D-7(최종 점검): ‘초대권 15000원’ 처럼 금액이 분명한 기록은 ‘초대’ 낱말이 있어도 다른 기록처럼 반복 방지를 받는다.
   if (!text || isKakaoStartCommand(text) || isCommandMenuCommand(text) || isSummaryCommand(text) || isRecentCommand(text) || isBudgetCommand(text) || isSettlementCommand(text) || isHelpCommand(text) || isLinkCommand(text) || (isInviteCommand(text) && !isStrongKakaoTransactionInput(text, parseMultipleTransactions(text, payload))) || isGroupLinkInfoCommand(text) || !!parseGroupBindCommand(text) || isHouseholdSwitchCommand(text) || isInputExampleCommand(text) || isEditGuideSimpleCommand(text) || isUndoCommand(text) || !!parseKakaoEditCommandV4(text) || !!parseKakaoDeleteCommandV4(text) || !!parseKakaoRestoreCommandV4(text) || isKakaoTransactionSpenderChangeCommand(text) || hasKakaoEditSessionHint(userKey, payload) || isKakaoGuidedCommand(text) || isKakaoReservedCreateFlowReply(text) || isKakaoFlowCancelCommand(text) || !!parseKakaoSummaryRange(text) || isKakaoBulkButtonWordV229173(text) || isKakaoSettleBulkCommandV229173(text)
     // V22.9.178: 기간 정산 말과 그 승인 단추는 달 정산 말처럼 반복 방지를 받지 않는다 — 물결표가 있어야 읽히므로 normalizeText 전의 글로 본다.
-    || isKakaoRangeSettleWordV229178(stripLeadingCommand(utterance))) return { ok: true, skipped: true };
+    || isKakaoRangeSettleWordV229178(stripLeadingCommand(utterance))
+    // V22.9.181 R3: 예산 설정의 전용 단추(budget-buttons-v229181.js)도 예전 단추(‘30만원’·‘설정하기’)처럼 받지 않는다 — 기록이 아니고, 연달아 눌러도 같은 질문·같은 예산이다.
+    || !!parseKakaoBudgetButtonV229181(utterance)) return { ok: true, skipped: true };
   const windowMs = boundedRuntimeNumber(env.KAKAO_REPEAT_GUARD_SECONDS, 8, 2, 600) * 1000;
   const now = Date.now();
   const conversationScope = getKakaoBotGroupKey(payload) || "direct";
@@ -70353,6 +70355,10 @@ function kakaoRecordChangeListCommandV229126(text = "") {
 function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = true, ask = null } = {}) {
   // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 본 처리(라우터)와 같은 짧은 안내다 — 해석하지 않는다(예전에는 해석 뒤 ‘저장 확인이 늦어지고 있어요’ 로 답했다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
+  // V22.9.181 R3: 예산 설정의 전용 단추(budget-buttons-v229181.js). 확인 단추는 처리가 끝까지 가므로 다시 누르지 말고 남은예산에서 보게 한다. 금액 단추는 다시 눌러도 같은 확인 질문이다.
+  const budgetButton = parseKakaoBudgetButtonV229181(utterance);
+  if (budgetButton?.kind === "confirm") return kakaoText("예산 저장 확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘남은예산’에서 확인해 주세요.", [["남은예산", "남은예산"]]);
+  if (budgetButton) return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${budgetButton.text}’ 버튼을 다시 눌러 주세요.`, [[budgetButton.text, budgetButton.text]]);
   const text = stripLeadingCommand(utterance);
   // V22.9.173: 정산 완료·지출자 한꺼번에 바꾸기 — 누르면 바뀌는 말은 다시 누르지 말라고, 되묻기만 하는 말은 다시 보내라고 알린다(이름의 수를 금액으로 읽기 전에).
   const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });
@@ -74129,11 +74135,12 @@ function kakaoBudgetCategoryQuickReplies() {
   ]);
 }
 
+// V22.9.181 R3: 금액 단추는 이 단계에서만 뜻이 있는 말을 보낸다(budget-buttons-v229181.js) — 예전 ‘30만원’ 은 단계가 끝난 뒤 누르면 지출이 됐다.
 function kakaoBudgetAmountQuickReplies() {
   return dedupeQuickReplies([
-    ["30만원", "30만원"],
-    ["50만원", "50만원"],
-    ["100만원", "100만원"],
+    ["예산액30만원", "예산액30만원"],
+    ["예산액50만원", "예산액50만원"],
+    ["예산액100만원", "예산액100만원"],
     ["직접 입력", "직접 입력"],
     ["취소", "취소"],
   ]);
@@ -74213,7 +74220,7 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
   }
   if (state.flow === "join_household") return !!parseBareInviteCode(t) || !!parseJoinCode(t);
   if (state.flow === "household_choice") {
-    if (state.step === "confirm_bind") return isKakaoCreateConfirmYes(t) || isKakaoCreateConfirmNo(t) || /^(연결하기|연결)$/i.test(t);
+    if (state.step === "confirm_bind") return isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t) || /^(연결하기|연결)$/i.test(t);
     if (isExplicitKakaoTopLevelCommandV2254(t)) return false;
     return /^(?:가계부\s*)?(?:선택\s*)?\d{1,2}(?:번)?$/.test(t) || (t.length >= 2 && t.length <= 40);
   }
@@ -74222,7 +74229,7 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
     if (state.step === "category") return t === "직접 입력" || t.length >= 1;
     if (state.step === "category_custom") return t.length >= 1;
     if (state.step === "amount") return t === "직접 입력" || parseAmountValue(t) > 0;
-    if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoCreateConfirmYes(t) || isKakaoCreateConfirmNo(t);
+    if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t);
   }
   if (state.flow === "member_alias") return !isKakaoTopLevelCommandV2254(t);
   return false;
@@ -74982,9 +74989,16 @@ function isKakaoCreateKindOptionsRequest(text = "") {
   return /^(선택|종류|목록|예시|선택지)$/.test(t) || /(어떤|무슨|뭐|무엇).*(선택|종류|가계부|있)/.test(t) || /(선택|종류).*(뭐|무엇|알려|보여|있)/.test(t) || /뭐가 있어|어떤 게 있어|어떤게 있어/.test(t);
 }
 
+// V22.9.181 R3(B10-12): 어느 물음에나 쓰는 승낙만. 가계부 만들기에만 뜻이 있는 말(‘이 이름으로 만들기’·‘만들어줘’·‘생성’)은 예산 확인·단톡방 연결 확인의 승낙이 아니다 — 예전에는 대화에 남은
+// 만들기 단추를 누르면 지금 묻는 예산이 저장되거나, 만들기 단추를 두 번 누르면 묻지 않고 단톡방의 가계부가 새 가계부로 바뀌었다.
+function isKakaoPlainYesV229181(text = "") {
+  const t = normalizeText(text).replace(/[.!?~]+$/g, "").replace(/\s+/g, " ").trim();
+  return /^(이대로 해줘|이대로 진행|확인|확인했어|진행|진행해줘|좋아|좋아요|그래|그래요|맞아|맞아요|네|넵|예|응|ㅇㅇ|오케이|ok|okay)$/i.test(t);
+}
+
 function isKakaoCreateConfirmYes(text = "") {
   const t = normalizeText(text).replace(/[.!?~]+$/g, "").replace(/\s+/g, " ").trim();
-  return /^(이 이름으로 만들기|이대로 만들기|이대로 해줘|이대로 진행|만들기|만들어줘|만들어 주세요|생성|생성해줘|생성해 주세요|확인|확인했어|진행|진행해줘|좋아|좋아요|그래|그래요|맞아|맞아요|네|넵|예|응|ㅇㅇ|오케이|ok|okay)$/i.test(t);
+  return isKakaoPlainYesV229181(t) || /^(이 이름으로 만들기|이대로 만들기|만들기|만들어줘|만들어 주세요|생성|생성해줘|생성해 주세요)$/.test(t);
 }
 
 function isKakaoCreateConfirmNo(text = "") {
@@ -75917,7 +75931,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
         }
         return { text: "단톡방 연결 변경을 취소했어요.", quickReplies: [["시작", "시작"]] };
       }
-      if (!isKakaoCreateConfirmYes(t) && !/^(연결하기|연결)$/i.test(t)) {
+      if (!isKakaoPlainYesV229181(t) && !/^(연결하기|연결)$/i.test(t)) { // V22.9.181 R3: 가계부 만들기 확정 말은 연결의 승낙이 아니다
         // V22.9.68 감사: 새 가계부를 만든 직후의 질문은 답하기 전 보낸 말(기록 포함)을 저장하지 않고 질문을 되풀이한다. V22.9.67 의
         // 반복 방지(두 번 못 알아들으면 흐름 종료)는 그대로 따르되, 종료 안내에 기록이 어디로 가는지와 다시 바꾸는 길을 적는다.
         if (fromCreate) {
@@ -76219,11 +76233,7 @@ async function answerKakaoBudgetAskTokenV229159(env, { utterance, state, user, p
   const nowMonth = currentMonthKst();
   const valid = !!ask && amount > 0 && amount <= MAX_TRANSACTION_AMOUNT && !!flowHouseholdId && flowHouseholdId === String(currentHouseholdId || "")
     && String(ask.month || "") === nowMonth && validMonth(state.data?.month) === nowMonth;
-  const restart = () => {
-    const text = "예산 설정이 끝났거나 가계부·달이 바뀌어서 아무것도 바꾸지 않았어요.\n예산을 정하려면 ‘예산설정’을 다시 보내 주세요.";
-    markKakaoNluOutcomeV229148(env, "flow_question", text);
-    return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
-  };
+  const restart = () => kakaoBudgetStepGoneV229181(env);
   if (!valid) return restart();
   // 두 단추 모두 그 가계부의 지금 역할을 먼저 본다(실패하면 아무것도 바꾸지 않고 알린다). Codex 재검토: 흐름을 닫거나 바꾸는 쓰기는 읽은 상태 그대로일
   // 때만 한다 — 그사이 다른 요청이 연 흐름(‘이름설정’ 등)을 덮지 않는다(바뀌었으면 아무것도 바꾸지 않았다고 답한다).
@@ -76245,9 +76255,82 @@ async function answerKakaoBudgetAskTokenV229159(env, { utterance, state, user, p
     return { text: "예산은 가계부 주인·관리자만 정할 수 있어요.", quickReplies: [["남은예산", "남은예산"]] };
   }
   const category = String(state.data?.category || "__total");
-  const next = { flow: "budget_setup", step: "confirm", data: { household_id: flowHouseholdId, month: nowMonth, category, amount } };
+  const next = kakaoBudgetConfirmStepV229181({ householdId: flowHouseholdId, month: nowMonth, category, amount });
   if (!(await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next))) return restart();
-  return { text: `${nowMonth} ${category === "__total" ? "전체 월" : category} 예산을\n${numberWithCommas(amount)}원으로 설정할까요?`, quickReplies: [["설정하기", "설정하기"], ["다시 입력", "다시 입력"], ["취소", "취소"]] };
+  return kakaoBudgetConfirmQuestionV229181(next.data);
+}
+
+// V22.9.181 R3: 예산 확인 질문 하나 — 저장할 단계와 글·단추를 한 곳에서 만든다. 확인 단추는 그 질문의 표식을 싣는다(budget-buttons-v229181.js).
+function kakaoBudgetConfirmStepV229181({ householdId, month, category, amount }) {
+  const mark = kakaoBudgetQuestionMarkV229181(householdId, month, category, amount, Date.now());
+  return { flow: "budget_setup", step: "confirm", data: { household_id: householdId, month, category, amount, mark_v229181: mark } };
+}
+function kakaoBudgetConfirmQuestionV229181({ month, category, amount, mark_v229181: mark }) {
+  const word = kakaoBudgetConfirmWordV229181(mark);
+  return { text: `${month} ${category === "__total" ? "전체 월" : category} 예산을\n${numberWithCommas(amount)}원으로 설정할까요?`, quickReplies: [[word, word], ["다시 입력", "다시 입력"], ["취소", "취소"]] };
+}
+// 지금 묻는 예산의 승낙이 아닌 말(다른 질문의 확인 단추·가계부 만들기 단추 등)의 답: 저장하지 않고 지금 질문을 그대로 다시 보인다.
+function kakaoBudgetConfirmAgainV229181(env, data = {}) {
+  const question = kakaoBudgetConfirmQuestionV229181(data);
+  const text = `아직 예산을 정하지 않았어요. 지금 묻는 예산은 이거예요.\n${question.text}`;
+  markKakaoNluOutcomeV229148(env, "flow_question", text);
+  return { ...question, text };
+}
+function kakaoBudgetStepGoneV229181(env) {
+  const text = "예산 설정이 끝났거나 가계부·달이 바뀌어서 아무것도 바꾸지 않았어요.\n예산을 정하려면 ‘예산설정’을 다시 보내 주세요.";
+  markKakaoNluOutcomeV229148(env, "flow_question", text);
+  return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
+}
+// 확인한 예산을 저장하고 단계를 닫는다(확인 단추와 말로 한 승낙이 같이 쓴다).
+async function saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId, month, category, amount, origin }) {
+  await saveKakaoBudget(env, householdId, month, category, amount);
+  const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, householdId, month) : "";
+  const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
+  // V22.9.88(Y-7): 버튼 이름이 연결하는 화면과 맞게(예전 기본값 ‘상세 분석 보기’ 로 설정이 열렸다).
+  const cta = await maybeKakaoCta(env, user.id, householdId, origin, "budget", `${origin}/my/settings?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}`, "예산 설정 열기");
+  return {
+    text: [`✅ ${category === "__total" ? "전체 월" : category} 예산을 설정했어요.`, "", `설정 금액: ${numberWithCommas(amount)}원`].join("\n") + totalNote + cta + cleanupNotice,
+    quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]],
+  };
+}
+
+// V22.9.181 R3(A8-06·B10-13): 예산 설정의 전용 단추(budget-buttons-v229181.js)를 받는다. 라우터가 다른 모든 길보다 먼저 부른다 — 처음 온 사람의 계정·방 가계부·참여를 만들지 않고,
+// 열린 수정 창·다른 단계는 그대로 둔다. 이 사람이 이 대화에서 연 예산 단계가 살아 있고 지금 가계부(1:1 고른 가계부·방 연결 가계부)가 그 단계의 가계부와 같을 때만 뜻대로 한다
+// (‘예산으로 정하기’ 와 같은 조건 — 말로 한 답은 예전처럼 그 단계를 연 가계부의 것이다).
+//  금액 단추: 금액을 묻는 중이거나 확인을 묻는 중이면(앞 카드의 다른 금액으로 바꿔 누른 것 — 늦은 답 뒤 다시 누른 것도) 그 금액으로 확인 질문을 새로 한다. 저장하지 않는다.
+//  확인 단추: 지금 묻는 질문의 표식과 같을 때만 저장한다. 다른 질문의 단추면 지금 질문을, 금액을 다시 묻는 중이면 그 물음을 다시 보인다(쓰기 없음).
+async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}, origin = "", trustedKakaoCaller = false } = {}) {
+  const gone = () => kakaoBudgetStepGoneV229181(env);
+  const key = getKakaoUserKey(payload);
+  if (!button || !key || !env?.SUPABASE_URL || !env?.SUPABASE_SERVICE_ROLE_KEY) return gone();
+  const user = await ensureUser(env, key, getKakaoNickname(payload), getKakaoIdentityAliases(payload, key), { seedChatFirst: false, create: false, trustedKakaoCaller });
+  const state = user?.id ? await getKakaoFlowState(env, user.id, payload) : null;
+  if (state?.flow !== "budget_setup" || !["amount", "confirm"].includes(state.step)) return gone();
+  const householdId = String(state.data?.household_id || ""), month = validMonth(state.data?.month), category = String(state.data?.category || "__total");
+  const groupKey = getKakaoBotGroupKey(payload);
+  const current = groupKey ? String((await readKakaoGroupFirstSnapshot(env, groupKey)).link?.household_id || "") : await getKakaoSelectedHouseholdId(env, user.id);
+  if (!householdId || householdId !== current || !month || (button.kind === "amount" && month !== currentMonthKst())) return gone();
+  if (button.kind === "confirm" && state.step === "amount") {
+    const text = `아직 예산을 정하지 않았어요.\n${category === "__total" ? "전체 월" : category} 예산을 얼마로 설정할까요?`;
+    markKakaoNluOutcomeV229148(env, "flow_question", text);
+    return { text, quickReplies: kakaoBudgetAmountQuickReplies() };
+  }
+  if (button.kind === "confirm" && state.data?.mark_v229181 !== button.mark) return kakaoBudgetConfirmAgainV229181(env, { ...state.data, month, category });
+  const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, householdId, { path: "/skill" });
+  if (failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };
+  if (!["owner", "admin"].includes(role)) {
+    await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+    return { text: "예산은 가계부 주인·관리자만 정할 수 있어요.", quickReplies: [["남은예산", "남은예산"]] };
+  }
+  if (button.kind === "confirm") {
+    const amount = Number(state.data?.amount || 0);
+    return amount > 0 && amount <= MAX_TRANSACTION_AMOUNT ? saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId, month, category, amount, origin }) : gone();
+  }
+  const next = kakaoBudgetConfirmStepV229181({ householdId, month, category, amount: button.amount });
+  if (await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next)) return kakaoBudgetConfirmQuestionV229181(next.data);
+  // 그사이 단계가 바뀌었다. 같은 단추를 연달아 눌러 앞 요청이 이미 물었으면 그 질문을 그대로 보인다(쓰기 없음).
+  const latest = await getKakaoFlowState(env, user.id, payload);
+  return latest?.flow === "budget_setup" && latest.step === "confirm" && latest.data?.mark_v229181 ? kakaoBudgetConfirmQuestionV229181(latest.data) : gone();
 }
 
 async function handleHouseholdGuidedFlow(env, { utterance, user, payload, household, nickname, origin }) {
@@ -76394,8 +76477,9 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
       // V22.9.37 감사 NEW-8: "50억"은 예산으로 저장하지 않고 상한을 알리고 다시 묻는다(웹 예산 저장과 같은 20억 상한).
       if (amount > MAX_TRANSACTION_AMOUNT) return { text: kakaoBudgetAmountTooLargeText(amount), quickReplies: kakaoBudgetAmountQuickReplies() };
       const category = state.data?.category || "__total";
-      await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "confirm", data: { household_id: household.id, month, category, amount } });
-      return { text: `${month} ${category === "__total" ? "전체 월" : category} 예산을\n${numberWithCommas(amount)}원으로 설정할까요?`, quickReplies: [["설정하기", "설정하기"], ["다시 입력", "다시 입력"], ["취소", "취소"]] };
+      const confirm = kakaoBudgetConfirmStepV229181({ householdId: household.id, month, category, amount });
+      await saveKakaoFlowState(env, user.id, payload, confirm);
+      return kakaoBudgetConfirmQuestionV229181(confirm.data);
     }
     if (state.step === "confirm") {
       const t = normalizeText(utterance);
@@ -76407,22 +76491,18 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: state.data });
         return { text: "금액을 다시 입력해 주세요.", quickReplies: kakaoBudgetAmountQuickReplies() };
       }
-      if (t !== "설정하기" && !isKakaoCreateConfirmYes(t)) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "‘설정하기’를 눌러 주세요.", quickReplies: [["설정하기", "설정하기"], ["다시 입력", "다시 입력"], ["취소", "취소"]] }, KAKAO_BUDGET_FLOW_EXIT);
       const category = state.data?.category || "__total";
       const amount = Number(state.data?.amount || 0);
+      // V22.9.181 R3(B10-12·B10-13): 표식 없는 ‘설정하기’ 는 어느 질문의 단추인지 알 수 없다(앞 판이 보낸 단추) — 지금 질문이 표식을 실었으면 저장하지 않고 그 질문을 다시 보인다(횟수로 세지
+      // 않는다). ‘네’·‘좋아요’ 처럼 말로 한 승낙은 예전처럼 받는다. 가계부 만들기에만 뜻이 있는 말은 승낙이 아니다.
+      const question = { ...state.data, month, category, amount };
+      if (t === "설정하기" && state.data?.mark_v229181) return kakaoBudgetConfirmAgainV229181(env, question);
+      if (t !== "설정하기" && !isKakaoPlainYesV229181(t)) return kakaoFlowRetryOrExit(env, user, payload, state, kakaoBudgetConfirmAgainV229181(env, question), KAKAO_BUDGET_FLOW_EXIT);
       if (amount > MAX_TRANSACTION_AMOUNT) {
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category } });
         return { text: kakaoBudgetAmountTooLargeText(amount), quickReplies: kakaoBudgetAmountQuickReplies() };
       }
-      await saveKakaoBudget(env, household.id, month, category, amount);
-      const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, household.id, month) : "";
-      const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
-      // V22.9.88(Y-7): 버튼 이름이 연결하는 화면과 맞게(예전 기본값 ‘상세 분석 보기’ 로 설정이 열렸다).
-      const cta = await maybeKakaoCta(env, user.id, household.id, origin, "budget", `${origin}/my/settings?household_id=${encodeURIComponent(household.id)}&month=${encodeURIComponent(month)}`, "예산 설정 열기");
-      return {
-        text: [`✅ ${category === "__total" ? "전체 월" : category} 예산을 설정했어요.`, "", `설정 금액: ${numberWithCommas(amount)}원`].join("\n") + totalNote + cta + cleanupNotice,
-        quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]],
-      };
+      return saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId: household.id, month, category, amount, origin });
     }
   }
   return null;
@@ -77051,6 +77131,9 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // ‘😀 + 1,500자’ 가 지나갔다). 공통 입구(handleKakaoSkillStable)가 정한 결정을 받으면 그대로 쓴다 — 반복 방지·늦은 답·지표 쓰기와 같은 결정이다(결정을 받지 않고 부르는 곳 —
   // 분류 단계 단추의 판정 — 은 같은 함수로 같은 글을 잰다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(raw)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
+  // V22.9.181 R3: 예산 설정 단계의 전용 단추(글 전체가 정확히 ‘예산액30만원’·‘설정하기(kqm)’ 꼴 — budget-buttons-v229181.js)는 해석·수정 창·다른 단계·첫 기록보다 먼저 받는다.
+  const budgetButtonV229181 = parseKakaoBudgetButtonV229181(raw);
+  if (budgetButtonV229181) return { raw, utterance, roomReauth: null, early: "budget_button", budgetButtonV229181, commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
@@ -77114,7 +77197,8 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
   const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));
-  const recordGuard = !notRecord ? atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
+  // V22.9.181 R3: 단톡방의 맨 ‘30만원’·‘50만원’·‘100만원’(앞 판의 예산 금액 단추가 보내던 글)도 저장하기 직전에 한 번 묻는다(budget-buttons-v229181.js).
+  const recordGuard = !notRecord ? kakaoRoomBareAmountAskV229181(raw, payload) || atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
   // V22.9.133(사용자 2026-11-20 "한 번 눌러 새로 시작"): 가계부가 삭제·해제된 방의 ‘이 방에서 새로 시작’ — 정확히 그 말일 때만이다. ‘시작’ 이 든 말이라
   // 설명서·시작·공개 안내·열린 수정 창 판별보다 먼저 가려 두고, 처리는 사용자 행을 얻은 뒤(아래 시작 명령 앞)에서 한다.
   const roomRestartCommand = !strongTransactionInput && !separatePurchaseCommand && !editLikeUtterance && isKakaoRoomRestartCommandV229133(utterance);
@@ -77173,6 +77257,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   }
   if (routeFacts.roomReauth) return kakaoRoomReauthReplyV229154(request, env, payload, routeFacts.roomReauth);
+  if (routeFacts.early === "budget_button") {
+    if (usage) usage.intent = "BUDGET_SETUP";
+    const answer = await answerKakaoBudgetButtonV229181(env, { button: routeFacts.budgetButtonV229181, payload, origin, trustedKakaoCaller: trustedChatFirstSkillCaller(request, env) });
+    return kakaoText(answer.text, answer.quickReplies || []);
+  }
   if (routeFacts.early === "command_guard") {
     if (usage) usage.intent = ["edit", "commands_many"].includes(routeFacts.commandGuardV229181) ? "EDIT" : "";
     return kakaoCommandGuardReplyV229181(env, { kind: routeFacts.commandGuardV229181, utterance, payload, trustedKakaoCaller: trustedChatFirstSkillCaller(request, env) });
@@ -84894,6 +84983,48 @@ function kakaoCommandGuardQuickRepliesV229181(kind = "") {
   if (kind === "budget_guide" || kind === "budget_many") return [["예산설정", "예산설정"]];
   if (kind === "edit" || kind === "commands_many") return [["오늘기록", "오늘기록"]];
   return [];
+}
+// V22.9.181 R3(A8-06·B10-12·B10-13) 예산 설정 단계의 전용 단추.
+//
+// 까닭: 금액 단추가 보통 말(‘30만원’)을 보내, 설정이 끝나거나 취소된 뒤 누르면 그 금액의 지출로 저장됐다(1:1·단톡방 모두, 단톡방에서는 다른 사람이 눌러도). 확인 단추(‘설정하기’)는 질문마다
+// 같은 글이라, 취소한 30만원 질문의 단추를 누르면 지금 묻는 100만원이 저장됐다. 이제 금액 단추는 이 단계에서만 뜻이 있는 말(‘예산액30만원’)을, 확인 단추는 그 질문의 표식을 실은
+// 말(‘설정하기(kqm)’)을 보낸다. 라우터(skill-handler.js kakaoRouteFactsV229165)가 받은 글 전체가 정확히 이 꼴인지 해석·수정 창·다른 단계·첫 기록보다 먼저 보고, 맞는 단계가 없으면 아무것도
+// 만들거나 저장하지 않고 답한다(guided-flows.js answerKakaoBudgetButtonV229181).
+// 단톡방 단추는 이름 = 보내는 글이고 14자 안이어야 한다(response-builders.js kakaoGroupChoiceButtons). 1:1 도 같은 글이다. 표식 글자는 분류 단계 단추(edit-session-v4.js)와 같은 영문 소문자다 —
+// 숫자나 금액을 넣지 않는다(앞 판으로 되돌려도 기록으로 읽히지 않는 글).
+const KAKAO_BUDGET_AMOUNT_BUTTON_V229181 = /^예산액(30|50|100)만원$/;
+const KAKAO_BUDGET_CONFIRM_BUTTON_V229181 = /^설정하기\(([a-z]{3})\)$/;
+const KAKAO_BUDGET_MARK_LETTERS_V229181 = "abcdefghjkmnpqrstuvwyz";
+
+// 받은 글(봇 부르기만 뗀다 — 글자 다듬기 전)이 전용 단추인가. 조금이라도 다르면 아니다.
+function parseKakaoBudgetButtonV229181(raw = "") {
+  const text = stripKakaoBotMention(String(raw || "").trim());
+  const amount = KAKAO_BUDGET_AMOUNT_BUTTON_V229181.exec(text);
+  if (amount) return { kind: "amount", text, amount: Number(amount[1]) * 10000 };
+  const confirm = KAKAO_BUDGET_CONFIRM_BUTTON_V229181.exec(text);
+  return confirm ? { kind: "confirm", text, mark: confirm[1] } : null;
+}
+
+// 질문 하나의 표식. 같은 가계부·달·분류·금액을 다시 물어도 때가 다르면 다른 표식이다.
+function kakaoBudgetQuestionMarkV229181(...parts) {
+  let n = parseInt(stableShortHash(`kakao-budget-question:v229181:${parts.join("|")}`), 36);
+  let mark = "";
+  for (let k = 0; k < 3; k += 1) { mark += KAKAO_BUDGET_MARK_LETTERS_V229181[n % 22]; n = Math.floor(n / 22); }
+  return mark;
+}
+// 확인 단추의 글. 표식 없는 상태는 앞 판이 연 질문이다(그 질문의 단추는 ‘설정하기’).
+const kakaoBudgetConfirmWordV229181 = (mark = "") => /^[a-z]{3}$/.test(String(mark || "")) ? `설정하기(${mark})` : "설정하기";
+
+// 앞 판까지의 금액 단추가 보내던 맨 금액. 사용자 결정(2026-12-22 추천대로): 단톡방에서만, 글 전체가 정확히 이 셋일 때 저장하기 전에 한 번 묻는다(대화에 남은 옛 단추를 다른 사람이 눌러도
+// 지출이 되지 않게). 1:1 과 ‘지출 30만원’·‘30만원 의자’ 는 예전 그대로다. 열린 수정 창·예산 금액 단계가 받는 말은 여기까지 오지 않는다(저장 직전 안전망 자리에서만 쓴다).
+function kakaoRoomBareAmountAskV229181(raw = "", payload = {}) {
+  const word = stripKakaoBotMention(String(raw || "").trim());
+  if (!/^(?:30|50|100)만원$/.test(word) || !getKakaoBotGroupKey(payload)) return null;
+  return {
+    kind: "budget_tap",
+    text: `‘${word}’만으로는 쓴 돈인지 예산인지 알 수 없어 저장하지 않았어요.\n쓴 돈이면 ‘지출 ${word}’, 들어온 돈이면 ‘수입 ${word}’을 눌러 주세요. 예산은 ‘예산설정’부터 다시 골라 주세요.`,
+    quickReplies: [[`지출 ${word}`, `지출 ${word}`], [`수입 ${word}`, `수입 ${word}`], ["예산설정", "예산설정"]],
+  };
 }
 
 // V22.9.63: 줄머리 목록 표식. 한 줄짜리("1. 점심 12000원")와 여러 줄 모두에서 뗀다.

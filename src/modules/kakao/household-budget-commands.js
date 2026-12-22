@@ -625,9 +625,16 @@ function isKakaoCreateKindOptionsRequest(text = "") {
   return /^(선택|종류|목록|예시|선택지)$/.test(t) || /(어떤|무슨|뭐|무엇).*(선택|종류|가계부|있)/.test(t) || /(선택|종류).*(뭐|무엇|알려|보여|있)/.test(t) || /뭐가 있어|어떤 게 있어|어떤게 있어/.test(t);
 }
 
+// V22.9.181 R3(B10-12): 어느 물음에나 쓰는 승낙만. 가계부 만들기에만 뜻이 있는 말(‘이 이름으로 만들기’·‘만들어줘’·‘생성’)은 예산 확인·단톡방 연결 확인의 승낙이 아니다 — 예전에는 대화에 남은
+// 만들기 단추를 누르면 지금 묻는 예산이 저장되거나, 만들기 단추를 두 번 누르면 묻지 않고 단톡방의 가계부가 새 가계부로 바뀌었다.
+function isKakaoPlainYesV229181(text = "") {
+  const t = normalizeText(text).replace(/[.!?~]+$/g, "").replace(/\s+/g, " ").trim();
+  return /^(이대로 해줘|이대로 진행|확인|확인했어|진행|진행해줘|좋아|좋아요|그래|그래요|맞아|맞아요|네|넵|예|응|ㅇㅇ|오케이|ok|okay)$/i.test(t);
+}
+
 function isKakaoCreateConfirmYes(text = "") {
   const t = normalizeText(text).replace(/[.!?~]+$/g, "").replace(/\s+/g, " ").trim();
-  return /^(이 이름으로 만들기|이대로 만들기|이대로 해줘|이대로 진행|만들기|만들어줘|만들어 주세요|생성|생성해줘|생성해 주세요|확인|확인했어|진행|진행해줘|좋아|좋아요|그래|그래요|맞아|맞아요|네|넵|예|응|ㅇㅇ|오케이|ok|okay)$/i.test(t);
+  return isKakaoPlainYesV229181(t) || /^(이 이름으로 만들기|이대로 만들기|만들기|만들어줘|만들어 주세요|생성|생성해줘|생성해 주세요)$/.test(t);
 }
 
 function isKakaoCreateConfirmNo(text = "") {
@@ -1413,20 +1420,20 @@ export {
   hasKakaoBudgetWordV229167, inferKakaoCreateKind, isKakaoBudgetCommandLikeV229181,
   isKakaoBudgetHeadV229181, isKakaoBudgetMonthWordOnlyV229181, isKakaoBudgetPlainTargetV229181,
   isKakaoBudgetYearMonthCommand, isKakaoCreateConfirmNo, isKakaoCreateConfirmYes,
-  isKakaoCreateKindOptionsRequest, isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply,
-  isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162,
-  kakaoAutoSelectSoleHouseholdV229162, kakaoAutoSelectThenSaveV229162,
-  kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167, kakaoCategoryAliasV229167,
-  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdChoiceQuickReplies,
-  kakaoHouseholdLabelParts, kakaoHouseholdListLines, kakaoHouseholdReplyName,
-  kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
-  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
-  kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode,
-  parseBudgetMonthHint, parseDirectBudgetSetCommand, parseInviteCodeJoinCommand,
-  parseKakaoCreateKind, parseKakaoHouseholdChoice, parseKakaoSummaryRange,
-  plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName, sanitizeHouseholdNameInput,
-  sanitizeWebHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
-  setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
+  isKakaoCreateKindOptionsRequest, isKakaoPeriodRecordAskV229159, isKakaoPlainYesV229181,
+  isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds,
+  kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
+  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167,
+  kakaoCategoryAliasV229167, kakaoCreateKindPromptText, kakaoDateSummaryParts,
+  kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
+  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
+  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
+  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta,
+  parseBareInviteCode, parseBudgetMonthHint, parseDirectBudgetSetCommand,
+  parseInviteCodeJoinCommand, parseKakaoCreateKind, parseKakaoHouseholdChoice,
+  parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName,
+  sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput, saveKakaoBudget,
+  setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
   writeKakaoSelectionIfUnchangedV229162,
 };
 // @build:exports-end

@@ -336,8 +336,10 @@ t.eq(outcome(cards({ carousel: { type: "basicCard", items: [{ title: "어떤 기
 // 6-a‴ Codex 3차 검토(관제 분류). 상위 지출·예산 현황 줄은 만드는 꼴 그대로 뺀다(transactions-core.js formatSummary·budgets.js) — ‘원’ 뒤에 무엇이 와도
 // 빼던 규칙은 분류 이름이 ‘1. 점심: 5000원’ 인 예산 물음(guided-flows.js ‘${category} 예산을 얼마로 설정할까요?’)까지 빼 되묻기를 ok 로 셌다.
 {
-  const amounts = ["30만원", "50만원", "100만원", "직접 입력", "취소"];
+  // V22.9.181: 금액 단추의 글은 ‘예산액30만원’ 꼴이다(예전 ‘30만원’ — 단추 글이 어느 쪽이든 관제 분류는 같아야 한다).
+  const amounts = ["예산액30만원", "예산액50만원", "예산액100만원", "직접 입력", "취소"];
   const plain = outcome(simple("점심 예산을 얼마로 설정할까요?", amounts));
+  t.eq(outcome(simple("점심 예산을 얼마로 설정할까요?", ["30만원", "50만원", "100만원", "직접 입력", "취소"])), plain, "6-a‴ 예산 금액 물음의 분류는 단추 글(예전 ‘30만원’·지금 ‘예산액30만원’)에 따라 달라지지 않는다");
   const listed = [outcome(simple("1. 점심: 5000원 예산을 얼마로 설정할까요?", amounts)), outcome(simple("• 점심: 5000원 예산을 얼마로 설정할까요?", amounts))];
   t.ok(plain === "clarify/guided_clarification" && listed.every((got) => got === plain), `6-a‴ 분류 이름 ‘1. 점심: 5000원’·‘• 점심: 5000원’ 의 예산 물음 = 이름 ‘점심’ 과 같은 되묻기 (${listed.join(" · ")} — 앞 고침 ok)`);
   t.eq(outcome(simple("1. 점심: 5000원 기록을 저장하지 못했어요.")), "error/save_failed", "6-a‴ ‘…원’ 뒤에 봇 문장이 이어지는 줄은 목록 줄이 아니다");

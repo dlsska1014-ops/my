@@ -15,6 +15,7 @@
     "validate:v229181-edit-window": "node validation/validate-v229181-edit-window.mjs",
     "validate:v229181-web-date": "node validation/validate-v229181-web-date.mjs",
     "validate:v229181-import-rows": "node validation/validate-v229181-import-rows.mjs",
+    "validate:v229181-budget-buttons": "node validation/validate-v229181-budget-buttons.mjs",
     "validate:v229180-budget-set": "node validation/validate-v229180-budget-set.mjs",
     "validate:v229179-reply-trim": "node validation/validate-v229179-reply-trim.mjs",
     "validate:v229178-range-settle": "node validation/validate-v229178-range-settle.mjs",

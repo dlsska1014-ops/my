@@ -100,11 +100,11 @@ import {
 import {
   KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_SET_V229159, KAKAO_CHOICE_NOT_SAVED_V229159,
   KAKAO_MEMBER_ALIAS_ROSTER_UNAVAILABLE_TEXT_V229152, KAKAO_SKILL_MAX_BODY_BYTES,
-  answerKakaoBudgetAskTokenV229159, handleHouseholdGuidedFlow, handlePreHouseholdGuidedFlow,
-  isKakaoBudgetAskTokenV229159, isKakaoMemberAliasRosterUnavailableV229152,
-  kakaoMemberAliasChangedHeadV229152, kakaoMemberAliasQuickRepliesV229152,
-  kakaoMemberAliasRejectedTextV229152, kakaoMemberAliasSavedLineV229152,
-  kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
+  answerKakaoBudgetAskTokenV229159, answerKakaoBudgetButtonV229181, handleHouseholdGuidedFlow,
+  handlePreHouseholdGuidedFlow, isKakaoBudgetAskTokenV229159,
+  isKakaoMemberAliasRosterUnavailableV229152, kakaoMemberAliasChangedHeadV229152,
+  kakaoMemberAliasQuickRepliesV229152, kakaoMemberAliasRejectedTextV229152,
+  kakaoMemberAliasSavedLineV229152, kakaoRoomJoinScopeNoteV229122, readRequestTextBounded,
 } from "./guided-flows.js";
 import { saveKakaoParsedTransactionsReply } from "./transaction-save.js";
 import {
@@ -142,6 +142,9 @@ import {
   kakaoCommandGuardQuickRepliesV229181, kakaoCommandGuardTextV229181, kakaoCommandGuardV229181,
   kakaoLooseReauthV229181,
 } from "./command-guard-v229181.js";
+import {
+  kakaoRoomBareAmountAskV229181, parseKakaoBudgetButtonV229181,
+} from "./budget-buttons-v229181.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
 } from "../nlu/transaction-parser.js";
@@ -749,6 +752,9 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // ‘😀 + 1,500자’ 가 지나갔다). 공통 입구(handleKakaoSkillStable)가 정한 결정을 받으면 그대로 쓴다 — 반복 방지·늦은 답·지표 쓰기와 같은 결정이다(결정을 받지 않고 부르는 곳 —
   // 분류 단계 단추의 판정 — 은 같은 함수로 같은 글을 잰다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(raw)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
+  // V22.9.181 R3: 예산 설정 단계의 전용 단추(글 전체가 정확히 ‘예산액30만원’·‘설정하기(kqm)’ 꼴 — budget-buttons-v229181.js)는 해석·수정 창·다른 단계·첫 기록보다 먼저 받는다.
+  const budgetButtonV229181 = parseKakaoBudgetButtonV229181(raw);
+  if (budgetButtonV229181) return { raw, utterance, roomReauth: null, early: "budget_button", budgetButtonV229181, commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
   // 저장되지 않게. 1:1·방 같은 길이고, 방 들이기·사용자 만들기도 하지 않는다(auth/room-reauth.js).
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
@@ -812,7 +818,8 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.120: 저장 직전 안전망(request-guards.js kakaoRecordGuardV229120). DB 를 읽지 않는 판정이라 여기서 한 번 보고, 아래 저장 직전 세 곳에서만 쓴다.
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
   const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));
-  const recordGuard = !notRecord ? atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
+  // V22.9.181 R3: 단톡방의 맨 ‘30만원’·‘50만원’·‘100만원’(앞 판의 예산 금액 단추가 보내던 글)도 저장하기 직전에 한 번 묻는다(budget-buttons-v229181.js).
+  const recordGuard = !notRecord ? kakaoRoomBareAmountAskV229181(raw, payload) || atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
   // V22.9.133(사용자 2026-11-20 "한 번 눌러 새로 시작"): 가계부가 삭제·해제된 방의 ‘이 방에서 새로 시작’ — 정확히 그 말일 때만이다. ‘시작’ 이 든 말이라
   // 설명서·시작·공개 안내·열린 수정 창 판별보다 먼저 가려 두고, 처리는 사용자 행을 얻은 뒤(아래 시작 명령 앞)에서 한다.
   const roomRestartCommand = !strongTransactionInput && !separatePurchaseCommand && !editLikeUtterance && isKakaoRoomRestartCommandV229133(utterance);
@@ -871,6 +878,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   }
   if (routeFacts.roomReauth) return kakaoRoomReauthReplyV229154(request, env, payload, routeFacts.roomReauth);
+  if (routeFacts.early === "budget_button") {
+    if (usage) usage.intent = "BUDGET_SETUP";
+    const answer = await answerKakaoBudgetButtonV229181(env, { button: routeFacts.budgetButtonV229181, payload, origin, trustedKakaoCaller: trustedChatFirstSkillCaller(request, env) });
+    return kakaoText(answer.text, answer.quickReplies || []);
+  }
   if (routeFacts.early === "command_guard") {
     if (usage) usage.intent = ["edit", "commands_many"].includes(routeFacts.commandGuardV229181) ? "EDIT" : "";
     return kakaoCommandGuardReplyV229181(env, { kind: routeFacts.commandGuardV229181, utterance, payload, trustedKakaoCaller: trustedChatFirstSkillCaller(request, env) });
