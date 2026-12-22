@@ -107,6 +107,7 @@ function kakaoDateEditExampleV229119(row = {}, date = "", today = "") {
 // 적고 ‘새로 저장한 것은 없어요’ 로 시작하며, 다시 보낼 때 건너뛴 내용은 빼라고 한다.
 // 후속 2(재검토 P2·P3): long = 걸린 문장(모르면 이번에 보낸 문장) 가운데 290자 이상이 있음 → ‘문장 앞에’, 예시 없음. 걸린 문장이 둘 이상이면
 // ‘걸린 문장마다’, 한 글 안에서 같은 문장을 두 번 쓴 것이면 ‘둘 중 하나에만’(예전 ‘그 문장 끝에’ 는 어느 문장·몇 줄을 바꿀지 몰라 따르면 다시 거절됐다).
+// V22.9.181(Codex 재검토 P2-01): edited = 조금 전 같은 글로 저장한 기록을 그 뒤에 고쳤다(transaction-save.js settled_replay). 날짜를 옮긴 기록일 수 있어 ‘오늘’·‘같은 날’ 이라고 하지 않는다.
 function kakaoSameTextExistsTextV229119(items = [], total = 1, skipped = [], options = {}) {
   const list = Array.isArray(items) ? items : [];
   const skippedList = Array.isArray(skipped) ? skipped : [];
@@ -121,7 +122,8 @@ function kakaoSameTextExistsTextV229119(items = [], total = 1, skipped = [], opt
     const date = list[0]?.transaction_date || "";
     return [
       "이번 내용은 저장하지 않았어요.",
-      day(date) ? `${day(date)} 기록 중에 같은 문장으로 저장한 기록이 이미 있어요.` : "오늘 같은 문장으로 저장한 기록이 이미 있어요.",
+      options?.edited === true ? "조금 전 같은 문장으로 저장한 기록이 있고, 그 뒤에 그 기록의 내용이 바뀌었어요."
+        : day(date) ? `${day(date)} 기록 중에 같은 문장으로 저장한 기록이 이미 있어요.` : "오늘 같은 문장으로 저장한 기록이 이미 있어요.",
       `같은 ${word}이 한 번 더 있었다면 문장 ${where} 낱말을 하나 덧붙여 다시 보내 주세요.${exampleText}`,
     ].join("\n");
   }
@@ -136,7 +138,7 @@ function kakaoSameTextExistsTextV229119(items = [], total = 1, skipped = [], opt
   return [
     skippedList.length ? "이번에 새로 저장한 것은 없어요." : `이번에 보낸 ${total}건은 하나도 저장하지 않았어요.`,
     ...(skippedList.length ? [`이미 저장돼 있어 건너뛴 내용: ${listed(skippedList)}`] : []),
-    ...(existing.length ? [`같은 날 같은 문장으로 이미 저장한 기록이 있는 내용: ${listed(existing)}`] : []),
+    ...(existing.length ? [options?.edited === true ? `조금 전 같은 문장으로 저장했고 그 뒤에 바뀐 기록이 있는 내용: ${listed(existing)}` : `같은 날 같은 문장으로 이미 저장한 기록이 있는 내용: ${listed(existing)}`] : []),
     ...(repeated.length ? [`이번에 보낸 글 안에 같은 문장이 두 번 있는 내용: ${listed(repeated)}`] : []),
     ...(!existing.length && !repeated.length ? [`${skippedList.length ? "나머지 중에" : "그중에"} 같은 날 같은 문장으로 이미 저장한 기록이 있는 내용이 있어요.`] : []),
     skippedList.length

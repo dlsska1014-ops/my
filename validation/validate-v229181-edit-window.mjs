@@ -28,6 +28,9 @@ const waterOf = (fx) => fx.db.transactions.find((row) => Number(row.amount) === 
 const someoneChanges = (patch) => (fx) => { const row = waterOf(fx); fx.waterV229181 = row.id; Object.assign(row, patch); };
 const undoOf = (fx) => { try { return (JSON.parse(fx.db.accountbook_settings.find((row) => /^kakao_edit_undo_v4:/.test(row.key))?.value || "null")?.items || []).map((item) => `${item.row?.memo}|${item.row?.amount}`); } catch { return ["깨짐"]; } };
 const isWindowKey = (request) => /^eq\.kakao_edit_v4:/.test(request.url.searchParams.get("key") || "");
+// 수정 창·복구 목록의 설정 줄을 읽거나 쓰는 요청(여러 열쇠를 함께 읽는 요청도).
+const touches = (prefix) => (request) => `${decodeURIComponent(request.url.search)}${String(request.init?.body || "")}`.includes(prefix);
+const touchesWindow = touches("kakao_edit_v4:"), touchesUndo = touches("kakao_edit_undo_v4:");
 const failed = (status = 503) => new Response(JSON.stringify({ code: "QA", message: "simulated failure" }), { status, headers: { "content-type": "application/json" } });
 const secondRecord = (room) => async (fx) => { await say(fx, "우유 1500원", { room }); };
 // 이 사람의 가계부를 하나 더 둔다(가계부 고르기 목록이 뜨게).
@@ -130,6 +133,17 @@ const during = (box, text, room, when = isStepSave) => async (request) => {
   return null;
 };
 const boxed = (box) => (fx) => { box.fx = fx; };
+// 시계를 한 시각(ms)에 묶는다 — 겹친 두 쓰기의 시각까지 같은 일을 만든다(창의 updatedAt 만으로는 두 쓰기를 가르지 못한다).
+// 걸음 stop 부터 묶고(그 앞의 첫 기록은 보통 시계로 만든다) 끝나면 되돌린다.
+const frozen = async (task) => { const now = Date.now; try { return await task(() => { const at = now(); Date.now = () => at; }); } finally { Date.now = now; } };
+// 그 요청이 창의 설정 줄에 보낸 것을 차례대로 적는다(쓰기는 바뀐 줄 수까지). 끼어든 요청(box.between 이 아직 빈 동안)의 것은 적지 않는다.
+const tracked = (box, inner = () => null) => async (request) => {
+  await inner(request);
+  if (!touchesWindow(request) || (box.between && !box.between.text)) return null;
+  const response = await request.forward();
+  (box.trail ||= []).push(request.method === "GET" ? "GET" : `${request.method} ${JSON.parse(await response.clone().text() || "[]").length}`);
+  return response;
+};
 for (const [way, room] of WAYS) {
   // 메뉴에서 고른 번호·칸 이름·내용 확인 물음·도움말 — 모두 창을 이어 가는 답이다.
   for (const [label, open, answer] of [["내용 번호 ‘4’", ["수정 01번"], "4"], ["금액 번호 ‘1’", ["수정 01번"], "1"], ["분류 번호 ‘2’", ["수정 01번"], "2"], ["못 읽은 날짜", ["수정 01번", "6"], "모르는날"], ["내용 확인 물음", ["수정 01번"], "편의점에서 산 물"]]) {
@@ -173,19 +187,48 @@ for (const [way, room] of WAYS) {
     const box2 = {};
     const twice = await run([...open, removeSecond, boxed(box2), { press: names[0], from: 1, hook: during(box2, (fx) => say(fx, kakaoCategoryStepPickTextV229165(names[0], "02", { id: windowOf(fx).entryId, room }), { room }), room) }], { room, inspect: (fx) => windowOf(fx)?.valueOptions });
     check(() => assert(box2.between?.text === twice.text && plain(twice.text) === plain(plainPick.text) && show(twice.inspected) === show(plainPick.inspected), show([box2.between?.text, twice.text, twice.inspected])), `${way} … 같은 단추를 두 번 누름(겹친 요청): 둘 다 같은 답이다`);
+    // 목록만 갱신하는 쓰기는 시각을 바꾸지 않는다(창의 시한은 그대로). 그래도 먼저 창을 읽은 ‘도움말’ 이 앞 목록으로 되돌리지 않는다(Codex 재검토 P1-05): 예전에는 새로 보인 목록의 3번이 앞 목록의
+    // 3번으로 저장됐다.
+    const more = [names[0], names[1], "넷분류"], refresh = {};
+    const third = await run(["모모 9000원", (fx) => more.forEach((name) => addCategory(fx, name)), "02번 모모 분류", removeSecond, boxed(refresh), { text: "도움말", hook: during(refresh, async (fx) => {
+      refresh.before = windowOf(fx);
+      const reply = await say(fx, kakaoCategoryStepPickTextV229165(names[0], "02", { id: refresh.before.entryId, room }), { room });
+      refresh.after = windowOf(fx);
+      return reply;
+    }, room) }, "3"], { room });
+    check(() => assert(refresh.after?.updatedAt === refresh.before?.updatedAt && refresh.after.valueOptions[2] !== refresh.before.valueOptions[2] && plain(third.replies[2].text) === MOVED && show(third.added) === show([`${DAY}|expense|9000|${refresh.after.valueOptions[2]}|모모|`]),
+      show([refresh.before?.valueOptions?.slice(0, 4), refresh.after?.valueOptions?.slice(0, 4), third.replies[2].text, third.added])), `${way} … 목록을 갱신하는 사이의 ‘도움말’ 은 앞 목록으로 되돌리지 않고, ‘3’ 은 새로 보인 목록의 3번이다`);
   }
   // 같은 번호를 두 번 눌러 먼저 온 쪽이 같은 물음을 이미 적었으면 예전처럼 같은 물음을 보인다.
   for (const [first, field] of [["4", "content"], ["1", "amount"]]) {
     const box = {};
-    const twice = await run(["수정 01번", boxed(box), { text: first, hook: during(box, first, room) }], { room, inspect: (fx) => windowOf(fx) });
+    const twice = await frozen((stop) => run([stop, "수정 01번", boxed(box), { text: first, hook: tracked(box, during(box, first, room)) }], { room, inspect: (fx) => windowOf(fx) }));
     check(() => assert(box.between?.text === twice.text && plain(twice.text) !== MOVED && twice.inspected?.field === field && twice.inspected?.step === "awaiting_value" && twice.untouched, show([box.between?.text, twice.text, twice.inspected])), `${way} ‘${first}’ 를 두 번 누름(겹친 요청): 둘 다 같은 물음이고 창이 열려 있다`);
+    // 뒤에 온 요청은 적지 못하고(0줄) 지금 창을 한 번 다시 읽어 같은 물음인지 본다 — 같은 시각(ms)에 쓴 창이어도 0줄이다.
+    check(() => assert(show(box.trail) === show(["GET", "PATCH 0", "GET"]), show(box.trail)), `${way} … 뒤에 온 요청: 읽기 → 0줄 → 다시 읽기`);
+  }
+  // 같은 시각에 쓴 창이라도 다른 물음이면 덮지 않는다(Codex 재검토 P1-05): 예전에는 두 쓰기가 모두 됐고, 금액을 묻는 창에 보낸 ‘1200’ 이 내용이 됐다.
+  for (const [mine, theirs, answer, want] of [["4", "1", "1200", `${DAY}|expense|910|장보기|생수| → ${DAY}|expense|1200|장보기|생수|`], ["1", "4", "탄산수", `${DAY}|expense|910|장보기|생수| → ${DAY}|expense|910|장보기|탄산수|`]]) {
+    const box = {};
+    const out = await frozen((stop) => run([stop, "수정 01번", boxed(box), { text: mine, hook: tracked(box, during(box, theirs, room)) }, answer], { room }));
+    check(() => assert(plain(out.replies[1].text) === MOVED && show(box.trail) === show(["GET", "PATCH 0", "GET"]) && show(out.changed) === show([want]) && !out.added.length, show([out.replies[1].text, box.trail, out.changed])), `${way} ‘${mine}’ 를 적기 전에 ‘${theirs}’ 가 먼저 적힘: 덮지 않고, 이어 보낸 ‘${answer}’ 은 먼저 적힌 칸의 값이다`);
+  }
+  // 같은 단계·같은 글이어도 확인할 값이 다르면 같은 물음이 아니다(Codex 재검토 P2-04).
+  {
+    const box = {};
+    const out = await run(["수정 01번", "편의점에서 산 물", boxed(box), { text: "도움말", hook: during(box, async (fx) => { await say(fx, "동네에서 산 우유", { room }); return say(fx, "도움말", { room }); }, room) }, "네"], { room });
+    check(() => assert(box.between?.text && plain(out.replies[2].text) === MOVED && show(out.changed) === show([`${DAY}|expense|910|장보기|생수| → ${DAY}|expense|910|장보기|동네에서 산 우유|`]), show([box.between?.text, out.replies[2].text, out.changed])), `${way} 확인할 값만 다른 두 창: 앞의 물음을 다시 보이지 않고 ‘네’ 는 지금 창의 값이다`);
+    const box2 = {};
+    const same = await run(["수정 01번", "편의점에서 산 물", boxed(box2), { text: "도움말", hook: during(box2, "도움말", room) }, "네"], { room });
+    check(() => assert(plain(same.replies[2].text) !== MOVED && same.replies[2].text === box2.between?.text && show(same.changed) === show([`${DAY}|expense|910|장보기|생수| → ${DAY}|expense|910|장보기|편의점에서 산 물|`]), show([same.replies[2].text, box2.between?.text, same.changed])), `${way} … 확인할 값까지 같으면 같은 물음을 다시 보인다`);
   }
   // 저장소가 답하지 않으면 예전처럼 오류이고, 창은 앞 단계 그대로다.
   const down = await run(["수정 01번", { text: "4", hook: (request) => (isStepSave(request) ? failed() : null) }], { room, inspect: (fx) => windowOf(fx) });
   check(() => assert(down.nlu === "error" && down.untouched && down.inspected?.step === "awaiting_field" && plain(down.text) !== MOVED, show([down.text, down.nlu, down.inspected?.step])), `${way} 단계 저장이 실패하면 예전처럼 오류 안내다`);
   // 겹치지 않은 흐름의 DB 호출 수는 그대로다(단계 저장은 한 번의 쓰기).
-  const step = await run(["수정 01번", "4"], { room });
-  check(() => assert(step.writes.filter((write) => write.endsWith(" accountbook_settings")).join() === "PATCH accountbook_settings", show(step.writes)), `${way} 다음 단계 저장은 조건부 쓰기 한 번이다`);
+  const plainTrail = {};
+  const step = await run(["수정 01번", { text: "4", hook: tracked(plainTrail) }], { room });
+  check(() => assert(step.writes.filter((write) => write.endsWith(" accountbook_settings")).join() === "PATCH accountbook_settings" && show(plainTrail.trail) === show(["GET", "PATCH 1"]), show([step.writes, plainTrail.trail])), `${way} 다음 단계 저장은 조건부 쓰기 한 번이고 창을 다시 읽지 않는다`);
 }
 
 // ═══ 4. 수정 창의 삭제 — 열 때 본 기록일 때만 ══════════════════════════════════════════════════════
@@ -244,6 +287,17 @@ for (const [way, room] of WAYS) {
     check(() => assert(kept.untouched && kept.inspected.join() === "우유|1500", show([kept.text, kept.removed, kept.inspected])), `${way} 지우지 못한 것이 분명하면(${label}) 복구 목록은 앞의 것 그대로다`);
     const back = await run(["수정 01번", { text: "7", hook }, "복구"], { room, prepare: deletedMilk });
     check(() => assert(back.added.length === 1 && back.added[0].includes("|1500|") && !back.changed.length && !back.removed.length && back.text.includes("우유"), show([back.text, back.added])), `${way} … 이어 보낸 ‘복구’ 는 앞서 지운 02번을 되살린다(${label})`);
+  }
+  // 되돌리는 쓰기가 답을 잃고 늦게 반영돼도, 그사이 지운 다른 기록의 복구 정보를 덮지 않는다(Codex 재검토 P1-01) — 앞 고침에서는 이어 보낸 ‘복구’ 가 ‘복구할 삭제 기록이 없어요’ 였다.
+  for (const [label, hook] of [["함수 없음", refuse(404, "PGRST202")], ["권한 거절", refuse(403, "42501")], ["지우기 직전에 바뀜", null]]) {
+    const box = {};
+    const out = await run(["수정 01번", boxed(box), { text: "7", hook: async (request) => {
+      const isDelete = request.url.pathname.endsWith("/rpc/accountbook_delete_transaction_if_v22988");
+      if (isDelete) { box.refused = true; if (hook) return hook(request); someoneChanges({ category: "외식" })(box.fx); return null; }
+      if (box.refused && request.method !== "GET" && touchesUndo(request)) { box.late ||= request.forward; throw new TypeError("synthetic lost response"); }
+      return null;
+    } }, "삭제 02번", async () => { await box.late(); }, "복구"], { room, prepare: secondRecord(room), inspect: (fx) => fx.db.transactions.filter((row) => ["생수", "우유"].includes(row.memo)).map((row) => `${row.memo}|${Number(row.amount)}`).sort() });
+    check(() => assert(box.late && out.replies[2].text.includes("삭제했어요") && show(out.inspected) === show(["생수|910", "우유|1500"]) && out.text.includes("우유"), show([out.replies[1].text, out.replies[2].text, out.text, out.inspected])), `${way} 되돌리는 쓰기가 늦게 반영됨(${label}): 그사이 지운 02번을 ‘복구’ 로 되살린다`);
   }
   // 결과를 모르면(끊김) 지웠을 수 있으므로 복구 목록에 남긴다.
   const unknownDelete = await run(["수정 01번", { text: "7", hook: (request) => { if (request.url.pathname.endsWith("/rpc/accountbook_delete_transaction_if_v22988")) throw new TypeError("synthetic lost response"); return null; } }], { room, prepare: deletedMilk, inspect: (fx) => undoOf(fx) });

@@ -113,7 +113,13 @@ await withClock(TODAY, () => fixture(async (fx) => {
   check(() => assert(drafted.date === "" && drafted.block === "date" && drafted.saves === false, show(drafted)), "임시저장: 끝까지 읽지 못하는 날짜면 옛 날짜를 비우고 저장을 막는다");
   const chosen = quickPage(home).restore("지난달 25만원 학원비", { amountInput: "250,000", memoInput: "학원비", txDate: "2026-11-25" }, { date: "1" });
   check(() => assert(chosen.date === "2026-11-25" && chosen.block === "" && chosen.saves === true, show(chosen)), "임시저장: 손으로 고른 날짜는 그대로다");
-  for (const [text, day] of [["커피 4500원", "2026-12-05"], ["지난달 25일 커피 4500원", "2026-11-25"]]) { const got = quickPage(home).restore(text, { amountInput: "4,500", memoInput: "커피", txDate: day }); check(() => assert(got.date === day && got.block === "" && got.saves === true, show(got)), `임시저장: ‘${text}’ 의 날짜는 그대로다`); }
+  // 화면이 저장하게 두는 것과 서버가 받는 것이 같다: 읽히는 날짜여도 저장해 둔 날짜와 다르면(하루 지나 되살린 ‘어제 …’·옛 화면이 오늘로 채운 ‘말일당일 …’) 비워 다시 고르게 하고, 서버도 그 글을 받지 않는다(Codex 재검토 P2-02).
+  for (const [text, day, saves] of [["커피 4500원", "2026-12-05", true], ["지난달 25일 커피 4500원", "2026-11-25", true], ["말일당일 월세 50만원", "2026-12-31", true], ["어제 커피 4500원", "2026-12-20", true], ["말일당일 월세 50만원", TODAY, false], ["어제 커피 4500원", "2026-12-19", false], ["지난달 25일치킨 18000원", TODAY, false], ["지난달 25만원 학원비", "2026-11-25", false]]) {
+    const got = quickPage(home, { today: TODAY }).restore(text, { amountInput: "4,500", memoInput: "커피", txDate: day });
+    check(() => assert(got.saves === saves && got.date === (saves ? day : "") && got.block === (saves ? "" : "date"), show(got)), `임시저장: ‘${text}’ + ${day} → ${saves ? "그대로 저장할 수 있다" : "날짜를 비우고 저장을 막는다"}`);
+    const server = await webAdd(fx, { transaction_date: day, amount: "4,500", memo: "커피", raw_text: text, user_id: "user-bin" });
+    check(() => assert(saves ? !server.err && server.added.length === 1 && server.added[0].transaction_date === day : server.err === "invalid_date" && !server.added.length, show([server.err, server.added])), `… 같은 칸을 그대로 받은 서버도 같다: ‘${text}’ + ${day}`);
+  }
   const fine = await webAdd(fx, { amount: "4,500", memo: "커피", raw_text: "커피 4500원", user_id: "user-bin" });
   check(() => assert(!fine.err && fine.added.length === 1 && fine.added[0].transaction_date === TODAY, show([fine.err, fine.added])), "평소의 빠른 입력은 그대로 저장한다");
 }));

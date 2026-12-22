@@ -154,7 +154,23 @@ for (const [way, room] of WAYS) {
     ["[설정하기]", [...TOTAL, { press: "예산 금액 30만원" }, otherHousehold(room), { press: "설정하기" }]],
   ]) {
     const out = await run(steps, { room });
-    check(() => assert(plain(out.text) === GONE && out.untouched, show([out.text, out.added, out.budgets])), name(`3 단계를 연 뒤 이 대화의 가계부가 바뀌면 ${label} → 어느 가계부의 예산도 바꾸지 않는다`));
+    check(() => assert(plain(out.text) === GONE && out.untouched && !out.flows.length, show([out.text, out.added, out.budgets, out.flows])), name(`3 단계를 연 뒤 이 대화의 가계부가 바뀌면 ${label} → 어느 가계부의 예산도 바꾸지 않고 단계를 닫는다`));
+    // 닫혔으므로 다음 말은 옛 가계부의 금액 물음에 걸리지 않는다(Codex 재검토 P2-02·P2-T05). 단계를 닫지 못해도(저장소 실패) 아무것도 바꾸지 않는다.
+    const next = await run([...steps, "커피 4500원"], { room });
+    check(() => assert(show(next.added) === show([`${DAY}|expense|4500|카페/간식|커피| @다른 가계부`]) && !next.budgets.length && !next.flows.length, show([next.text, next.added, next.budgets, next.flows])), name(`3 … ${label} 다음의 기록은 지금 가계부에 저장된다`));
+    const last = steps[steps.length - 1], stuck = await run([...steps.slice(0, -1), { ...(last.press ? last : { text: last }), hook: (request) => request.method === "PATCH" && /kakao_flow_v215:/.test(decodeURIComponent(request.url.search)) ? failure() : null }], { room });
+    check(() => assert(plain(stuck.text) === GONE && stuck.untouched && stuck.flows.length === 1, show([stuck.text, stuck.budgets, stuck.flows])), name(`3 … 단계를 닫지 못해도 ${label} 은 아무것도 바꾸지 않는다`));
+  }
+  // 금액을 묻는 중의 한 줄 예산 말·기록 말: 옛 가계부의 물음으로 되묻지 않고 닫는다(Codex 재검토 P2-02). 가계부가 그대로면 예전처럼 되묻는다.
+  const MOVED_ASK = "그사이 가계부가 바뀌어 예산 설정을 멈췄어요. 이번 내용은 저장하지 않았어요.\n예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.\n기록이면 같은 내용을 다시 보내 주세요.";
+  for (const word of ["식비 90만원", "월 90만원", "예산정하기 20만원"]) {
+    const kept = await run([...TOTAL, word], { room });
+    const out = await run([...TOTAL, otherHousehold(room), word], { room });
+    // 1:1 의 ‘월 90만원’ 은 강한 기록이 아니라 단계가 금액으로 받는다(예전 그대로) — 가계부가 바뀌었으면 말로 이어 간 금액과 같은 답이다.
+    const asAmount = !room && word === "월 90만원";
+    check(() => assert(kept.untouched && show(kept.flows) === show([`budget_setup/${asAmount ? "confirm" : "amount"}`]) && ![MOVED_ASK, GONE].includes(plain(kept.text)), show([kept.text, kept.flows, kept.added])), name(`3 가계부가 그대로면 금액을 묻는 중의 ‘${word}’ 는 저장하지 않고 되묻는다`));
+    check(() => assert(out.untouched && !out.flows.length && plain(out.text) === (asAmount ? GONE : MOVED_ASK), show([out.text, out.flows, out.added])), name(`3 가계부가 바뀌면 금액을 묻는 중의 ‘${word}’ 는 저장하지 않고 단계를 닫는다`));
+    check(() => assert(out.calls <= kept.calls + 1, show([out.calls, kept.calls])), name(`3 … 그 답이 DB 를 더 부르지 않는다(‘${word}’)`));
   }
   // 말로 이어 가는 답도 같다(Codex 처음 검토 P1-09): 예산 물음에는 가계부 이름이 없어, 예전에는 ‘네’ 가 앞서 고른 가계부의 예산을 바꿨다. 표식 없는 ‘설정하기’(앞 판의 단추)도 같은 길이다.
   for (const [label, steps] of [
@@ -353,6 +369,26 @@ for (const [way, room] of WAYS) {
     // 정리 쓰기만 실패하면 예산은 저장하고 정리가 늦어졌다고 알린다(예전 글 그대로).
     const stuck = await run([...TOTAL, { press: "예산 금액 30만원" }, { ...yes, hook: (request) => request.method === "PATCH" && /kakao_flow_v215:/.test(decodeURIComponent(request.url.search)) ? failure() : null }], { room });
     check(() => assert(show(stuck.budgets) === show([`${MONTH}|__total|300000`]) && stuck.text.includes("진행 상태 정리가 지연됐어요") && show(stuck.flows) === show(["budget_setup/confirm"]), show([stuck.text, stuck.budgets, stuck.flows])), `7 … 정리만 실패하면 저장했다고 답하고 정리가 늦어졌다고 알린다(${label}, ${way})`);
+  }
+  // 저장하는 사이 알아듣지 못한 말이 같은 물음을 다시 보이면 횟수만 바뀐다(Codex 재검토 P1-02). 저장을 마치면 그 물음도 닫는다 — 앞 고침에서는 남아, 웹에서 80만원으로 바꾼 뒤 이미 쓴
+  // 확인 단추를 다시 누르면 30만원으로 돌아갔다. 겹치는 차례 둘(확인이 먼저 읽음·알아듣지 못한 말이 먼저 읽음)을 모두 본다.
+  const webTo80 = (fx) => { fx.db.accountbook_budgets.find((row) => row.month === MONTH && row.category === "__total" && row.household_id === waterOf(fx).household_id).amount = 800000; };
+  const isFlowSave = (request) => request.method !== "GET" && /kakao_flow_v215:/.test(decodeURIComponent(request.url.search) + String(request.init?.body || ""));
+  for (const [label, yes] of [["확인 단추", { press: "설정하기" }], ["말로 한 ‘네’", { text: "네" }]]) {
+    between = null;
+    const closed = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원" }, { ...yes, hook: during("무슨말이지") }, webTo80, { press: "설정하기", from: 2 }], { room });
+    check(() => assert(plain(between?.text).endsWith(question("300,000")) && closed.replies[3].text.startsWith("✅ 전체 월 예산을 설정했어요.") && plain(closed.text) === GONE && show(closed.budgets) === show([`${MONTH}|__total|800000`]) && !closed.flows.length && !closed.added.length,
+      show([between?.text, closed.replies[3].text, closed.text, closed.budgets, closed.flows])), `7 ${label}로 저장하는 사이 같은 물음을 다시 보였어도 그 물음은 닫힌다 — 쓴 단추는 웹에서 바꾼 예산을 되돌리지 않는다(${way})`);
+  }
+  let saved = null;
+  const saveFirst = async (request) => { if (saved || !isFlowSave(request)) return null; saved = {}; saved = await say(fixtureNow, `설정하기(${parsed(flowRow(fixtureNow)).data.mark_v229181})`, { room }); return null; };
+  const unsaid = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원" }, { text: "무슨말이지", hook: saveFirst }, webTo80, { press: "설정하기", from: 2 }], { room });
+  check(() => assert(saved?.text.startsWith("✅ 전체 월 예산을 설정했어요.") && plain(unsaid.replies[3].text) === GONE && plain(unsaid.text) === GONE && show(unsaid.budgets) === show([`${MONTH}|__total|800000`]) && !unsaid.flows.length, show([saved?.text, unsaid.replies[3].text, unsaid.text, unsaid.budgets, unsaid.flows])),
+    `7 알아듣지 못한 말이 물음을 다시 적기 전에 저장이 끝났으면 물음을 되살리지 않는다(${way})`);
+  {
+    let twin = null;
+    const both = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원" }, { text: "무슨말이지", hook: async (request) => { if (twin || !isFlowSave(request)) return null; twin = {}; twin = await say(fixtureNow, "무슨말이지", { room }); return null; } }], { room });
+    check(() => assert(twin?.text === both.text && plain(both.text).endsWith(question("300,000")) && show(both.flows) === show(["budget_setup/confirm"]) && both.untouched, show([twin?.text, both.text, both.flows])), `7 같은 말을 두 번 보내 겹쳐도 둘 다 같은 물음을 다시 보인다(${way})`);
   }
   // 같은 Worker 에서 겹친 확인 단추 두 번: 둘 다 저장했다고 답하고 예산은 한 줄이다(같은 값을 덮는다).
   {

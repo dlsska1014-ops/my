@@ -625,12 +625,14 @@ const KAKAO_BUDGET_FLOW_STOPPED_V229159 = "예산 설정은 멈췄어요. 다시
 //  쓰였다. 되묻기 때의 금액·달을 흐름 상태(data.ask_v229159)에 남기고, 단추를 받는 곳(guided-flows.js answerKakaoBudgetAskTokenV229159)이 흐름·가계부·달을 본다.
 //  앞에 ‘지출’·‘수입’ 을 붙여 직접 보낸 한 줄은 예전처럼 그 구분대로 저장되고 흐름을 닫는다(K2b — 사람이 지금 보낸 말이다).
 //  흐름을 닫을 때는 읽었던 상태가 그대로일 때만 닫는다(#9 — clearKakaoFlowStateIfUnchangedV229159).
-async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload } = {}) {
+// V22.9.181(Codex 재검토 P2-02): currentHouseholdId(지금 고른 가계부·방 가계부 — 모르면 빈 글)가 그 단계의 가계부와 다르면 한 줄도 묻지 않고 단계를 닫는다. 예전에는 옛 가계부의 단계에 다시 물었다.
+async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload, currentHouseholdId = "" } = {}) {
   const rows = Array.isArray(parsedList) ? parsedList : [];
   const text = String(utterance || "").trim();
-  if (rows.length !== 1 || /\n/.test(text)) {
+  const moved = !!currentHouseholdId && !!state?.data?.household_id && String(state.data.household_id) !== String(currentHouseholdId);
+  if (moved || rows.length !== 1 || /\n/.test(text)) {
     const closed = await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
-    const reply = [closed ? "예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요." : "예산 금액을 묻는 중이라 아직 저장하지 않았어요.", "예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.", "기록이면 같은 내용을 다시 보내 주세요."].join("\n");
+    const reply = [moved ? "그사이 가계부가 바뀌어 예산 설정을 멈췄어요. 이번 내용은 저장하지 않았어요." : closed ? "예산 금액을 묻는 중이라 아직 저장하지 않았어요. 예산 설정은 멈췄어요." : "예산 금액을 묻는 중이라 아직 저장하지 않았어요.", "예산이면 ‘식비 예산 30만원’처럼 한 줄에 하나씩 보내 주세요.", "기록이면 같은 내용을 다시 보내 주세요."].join("\n");
     markKakaoNluOutcomeV229148(env, "flow_question", reply);
     return { text: reply, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
   }
@@ -677,7 +679,9 @@ async function kakaoCommandGuardReplyV229181(env, { kind = "", utterance = "", p
       const state = user?.id ? await getKakaoFlowState(env, user.id, payload) : null;
       if (state?.flow === "budget_setup" && ["amount", "confirm"].includes(String(state.step || ""))) {
         const parsedList = lines > 1 ? [] : parseMultipleTransactions(normalizeText(utterance), payload);
-        const ask = await kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload });
+        const groupKey = getKakaoBotGroupKey(payload);
+        const currentHouseholdId = lines > 1 ? "" : groupKey ? String((await readKakaoGroupFirstSnapshot(env, groupKey)).link?.household_id || "") : await getKakaoSelectedHouseholdId(env, user.id);
+        const ask = await kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedList, user, payload, currentHouseholdId });
         return kakaoText(ask.text, ask.quickReplies || []);
       }
     } catch (_) {
@@ -1276,14 +1280,15 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const activeFlowBeforeRouting = await getKakaoFlowState(env, user.id, payload, flowSnapshot);
   // V22.9.159(Codex 처음 검토 #5): 예산 금액 되묻기(K2a) 단추가 보내는 흐름 전용 말(‘예산으로 정하기’·‘기록으로 하기’). 그 되묻기를 남긴 흐름이 살아 있고 가계부·달이 같을 때만 뜻이 있다
   // (예전 단추는 흐름 밖에서도 바로 저장되는 예산 명령이라, 만료 뒤·다른 가계부·다음 달에 눌러도 확인 없이 예산이 바뀌었다).
-  if (isKakaoBudgetAskTokenV229159(utterance)) {
-    let currentHouseholdId = "";
+  // 지금 가계부(1:1 고른 가계부·방 연결 가계부 — 이미 던져 둔 조회를 받는다. 방의 기록 꼴 말은 연결 조회를 던지지 않으므로 맨 처음 읽은 방 상태의 연결을 본다. 읽지 못하면 빈 글).
+  const currentHouseholdIdV229181 = async () => {
     try {
-      currentHouseholdId = botGroupKey ? String((await settle(linkedGroupPromise))?.id || "") : String(await settle(selectedHouseholdIdPromise) || "");
-    } catch (_) {
-      currentHouseholdId = "";
-    }
-    const answer = await answerKakaoBudgetAskTokenV229159(env, { utterance, state: activeFlowBeforeRouting, user, payload, currentHouseholdId });
+      if (!botGroupKey) return String(await settle(selectedHouseholdIdPromise) || "");
+      return String(roomContext?.observed?.link?.household_id || (await settle(linkedGroupPromise))?.id || "");
+    } catch (_) { return ""; }
+  };
+  if (isKakaoBudgetAskTokenV229159(utterance)) {
+    const answer = await answerKakaoBudgetAskTokenV229159(env, { utterance, state: activeFlowBeforeRouting, user, payload, currentHouseholdId: await currentHouseholdIdV229181() });
     return kakaoText(answer.text, answer.quickReplies || []);
   }
   if (activeFlowBeforeRouting && ["create_household", "join_household", "household_choice"].includes(activeFlowBeforeRouting.flow)) {
@@ -1319,7 +1324,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   }
   if (budgetAmountStepV229159 && !recordGuard
     && (strongTransactionInput || groupFirstRecord) && preParsedList.length && !/^(?:지출|수입)(?=\s|[:：]|$)/.test(normalizeText(utterance))) {
-    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload });
+    const budgetAsk = await kakaoBudgetFlowRecordAskV229159(env, { state: activeFlowBeforeRouting, utterance, parsedList: preParsedList, user, payload, currentHouseholdId: await currentHouseholdIdV229181() });
     return kakaoText(budgetAsk.text, budgetAsk.quickReplies || []);
   }
   // V22.9.159(K2b): 예산 설정이 열린 채 기록을 저장하면 저장한 답 끝에서 그 흐름을 닫는다(transaction-save.js — 저장 세 곳에 같은 함수를 넘긴다).

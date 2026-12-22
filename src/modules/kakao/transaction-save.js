@@ -364,7 +364,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     if (err?.kakao_same_text_exists === true) {
       const skippedItems = err.kakao_same_text_skipped || [];
       rememberOpsEvent({ kind: "kakao_same_text_exists", severity: "info", path: "/skill", method: "POST", detail: `items:${err.kakao_same_text_items.length}/${limitedParsedList.length} skipped:${skippedItems.length}` });
-      return kakaoText(kakaoSameTextExistsTextV229119(err.kakao_same_text_items, limitedParsedList.length, skippedItems, { long: err.kakao_same_text_long === true, today: env?.__AB_KAKAO_REQUEST?.todayV229120 || "" }));
+      return kakaoText(kakaoSameTextExistsTextV229119(err.kakao_same_text_items, limitedParsedList.length, skippedItems, { long: err.kakao_same_text_long === true, edited: err.kakao_same_text_edited === true, today: env?.__AB_KAKAO_REQUEST?.todayV229120 || "" }));
     }
     // V22.9.26: 저장소가 분명한 실패(4xx·5xx)를 돌려줬으면 저장된 것이 없다. 그때는 "다시 보내지
     // 말라"가 아니라 다시 보내 달라고 해야 기록이 사라지지 않는다. 응답 없이 끊긴 경우(시간
@@ -749,17 +749,23 @@ async function insertKakaoTransactions(env, rows, options = {}) {
     }
   }
   const replayIds = pending?.replay_ids || pending?.ids;
-  const reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  let reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
   // V22.9.181: 결과를 확인하지 못한(표식이 남은) 글이 다시 왔는데, 앞 전송은 들어갔고 그 뒤에 그 기록을 고쳤다(번호는 모두 있고 내용이 다름). 앞 전송이 늦게 다시 온 것인지 같은 것을
-  // 또 산 것인지 가를 수 없으므로(Codex 처음 검토 P1-01) 저장하지 않고, 끝난 표식을 지운 뒤 ‘같은 문장으로 저장한 기록이 이미 있어요’(V22.9.119 O-1 과 같은 답 — 또 산 것이면 낱말을 덧붙이거나
-  // 한 번 더 보내면 저장된다)로 묻는다. 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌어 다음 기록까지 막았다. 번호가 하나라도 없거나 읽지 못하면 결과를
-  // 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
+  // 또 산 것인지 가를 수 없으므로(Codex 처음 검토 P1-01) 저장하지 않고 ‘같은 문장으로 저장한 기록이 있고 그 뒤에 바뀌었어요’ 로 답한다(또 산 것이면 낱말을 덧붙여 보낸다). 예전에는 같은 번호로
+  // 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌어 다음 기록까지 막았다. 번호가 하나라도 없거나 읽지 못하면 결과를 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를
+  // 만들지 않는다).
+  // Codex 재검토 P1-03: 표식은 지우지 않는다 — 재전송 둘이 겹치면 먼저 온 쪽이 지운 뒤 다른 쪽이 표식을 읽지 못해 고치기 전 금액을 한 번 더 저장했다. 표식의 기한(10분)이 지났으면 늦게 온
+  // 재전송이 아니므로 새 기록으로 저장한다(새 번호 — renewed). 그 안에 온 다른 글은 앞 전송이 끝난 것을 보고 그대로 저장한다(위).
+  let renewed = false;
   if (reuse) {
     const landed = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids).catch(() => null);
     if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) {
-      await clearKakaoSavedPendingWriteV229181(env, cleanRows[0].household_id, cleanRows[0].user_id, pending);
-      const items = cleanRows.map((row) => ({ transaction_date: row.transaction_date, type: row.type, amount: row.amount, raw_text: row.raw_text, existing: true, repeated: false }));
-      throw Object.assign(new Error("kakao_same_text_exists: settled_replay"), { kakao_same_text_exists: true, kakao_same_text_items: items, kakao_same_text_skipped: [], kakao_same_text_long: kakaoSameTextLongV229119(items) });
+      if (!kakaoPendingWriteStale(pending)) {
+        const items = cleanRows.map((row) => ({ transaction_date: row.transaction_date, type: row.type, amount: row.amount, raw_text: row.raw_text, existing: true, repeated: false }));
+        throw Object.assign(new Error("kakao_same_text_exists: settled_replay"), { kakao_same_text_exists: true, kakao_same_text_edited: true, kakao_same_text_items: items, kakao_same_text_skipped: [], kakao_same_text_long: kakaoSameTextLongV229119(items) });
+      }
+      reuse = false;
+      renewed = true;
     }
   }
   cleanRows.forEach((row, index) => { row.id = reuse ? String(replayIds[index]) : crypto.randomUUID(); });
@@ -774,7 +780,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   // 앞 시도의 전송이 늦게 들어올 수 있어 그 번호를 지켜야 한다. 지우기는 이 요청의 지문·번호로 시작하는 표식만 지운다(그사이 다른 요청이 바꾼 표식은 그대로).
   const unsentMarkers = [initialMarker];
   const unsent = async (err) => {
-    if (pending && pending.fp === options.fingerprint) return err;
+    if (pending && pending.fp === options.fingerprint && !renewed) return err;
     await Promise.all(unsentMarkers.map((marker) => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, marker).catch(() => {})));
     return Object.assign(new Error(`kakao_unsent: ${safeError(err)}`, { cause: err }), { kakao_unsent: true });
   };

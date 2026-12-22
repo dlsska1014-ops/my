@@ -764,6 +764,14 @@ function importFreeTextDateOverrunV229164(raw = "", read = "") {
 // V22.9.181 R4: 달·연도·월·말일을 쓴 날짜 말을 끝까지 읽지 못한 줄(‘지난달 25만원 학원비’·‘2026-12-021 가게’·‘작년 12-31 택시’)도 넘친 토막과 같다 — 날짜 없는 줄처럼 오늘로 채우지 않는다.
 // 날짜가 아닐 수 있는 숫자 꼴(‘노트북 할부 13/24’)은 예전처럼 둔다.
 const IMPORT_CUT_DATE_V229181 = /(?:달|년|해|월)\s*\d|말일|(?:^|\s)20\d{2}[.\-/]/;
+// 띄어 쓴 돈 단위가 이어지는가(‘2월 29 만원’ 의 29 는 날이 아니라 금액이다).
+const IMPORT_DAY_MONEY_V229181 = /^\s*(?:원(?![가-힣])|[억만천백십])/;
+// 머리글 없는 줄의 첫머리나 칸 하나가 달·날 꼴인데 그 해에 없는 날이다(2025년을 고른 파일의 ‘2/29’, ‘4/31’) — 날짜 없는 줄처럼 오늘로 채우지 않는다. 달·날로 볼 수 없는 수(‘13/24’)는 예전 그대로다.
+const IMPORT_MONTH_DAY_HEAD_V229181 = /^\s*(0?[1-9]|1[0-2])\s*(?:[./-]|월\s*)(0?[1-9]|[12]\d|3[01])\s*일?(?=\s|$)/;
+function importNoSuchDayV229181(value, options = {}) {
+  const text = foldInputWidth(String(value ?? "")), m = IMPORT_MONTH_DAY_HEAD_V229181.exec(text);
+  return !!m && !IMPORT_DAY_MONEY_V229181.test(text.slice(m[0].length)) && !safeYmd(importDateContext(options).year, Number(m[1]), Number(m[2]));
+}
 
 // 자연어·행 전체 텍스트에서 날짜를 찾을 때도 다섯 자리 숫자 하나뿐인 텍스트는 엑셀 일련번호로 읽지 않는다.
 // state 를 넘기면 위 넘친 토막으로 날짜를 버렸을 때 state.overrun = true 로 알린다(부르는 쪽이 ‘날짜 없음 → 오늘’ 대신 invalid_date 로 보낸다).
@@ -776,7 +784,8 @@ function importDateFromFreeText(text = "", options = {}, state = null) {
   const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))/);
   // V22.9.181 R4: 연도를 지정한 가져오기도 공용 날짜 읽기(quickInputDate)가 읽는 글에서만 그 달·날을 지정 연도로 바꾼다 — ‘12월 2.5’·‘12월 25 만원’ 은 날짜를 끝까지 읽지 못한 글이다.
   // 2월 29일은 기준일의 해에 없어도 지정 연도에는 있을 수 있다. 지정 연도에 없는 날이면 오늘로 채우지 않고 읽지 못한 날짜로 알린다.
-  const quick = quickInputDate(raw, context.reference_date), leapDay = !!monthDay && Number(monthDay[1]) === 2 && Number(monthDay[2]) === 29;
+  const quick = quickInputDate(raw, context.reference_date), leapDay = !!monthDay && Number(monthDay[1]) === 2 && Number(monthDay[2]) === 29
+    && (/[일/]/.test(monthDay[0]) || !IMPORT_DAY_MONEY_V229181.test(raw.slice(monthDay.index + monthDay[0].length)));
   if (monthDay && context.mode !== "default" && (quick || leapDay) && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) {
     const chosen = parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
     if (!chosen && state && IMPORT_CUT_DATE_V229181.test(raw)) state.overrun = true;
@@ -1026,7 +1035,11 @@ function parseImportAmountCell(value = "") {
     // 이어 쓴 두 금액(‘2천만3천원’)처럼 일부만 읽히는 칸도 같다 — 자연어 해석이 뒤쪽 3,000원만 읽는다.
     if (Number.isFinite(amount) ? won && whole(`${numeric}원`) !== amount : moneyTextCutV229181(won ? `${numeric}원` : numeric)) { amount = NaN; clash = true; }
   }
-  else amount = NaN;
+  else {
+    amount = NaN;
+    // ‘원’ 이 가운데 든 칸(‘2천만원 3천원’·‘5000원 3000원’)은 금액이 둘이다 — 자연어 해석이 뒤쪽 하나만 읽어 저장할 줄로 만들지 않게 같은 표시를 한다.
+    if (numeric.length <= 120 && numeric.includes("원") && /[\d십백천만억]/.test(numeric) && /^[0-9일이삼사오육칠팔구십백천만억영공원.,\s]+$/.test(numeric)) clash = true;
+  }
   const valid = Number.isSafeInteger(amount) && amount >= 0;
   const dotted = !valid && (IMPORT_THOUSANDS_DOT_NUMBER_V229126.test(numeric) || IMPORT_OLD_ZERO_TAIL_NUMBER_V229126.test(numeric));
   return { amount: Number.isFinite(amount) ? amount : 0, present: true, valid, negative, raw, dotted, clash };
@@ -1188,8 +1201,19 @@ function alignImportCells(headers = [], cells = [], columns = null) {
 // V22.9.80 T-28: ‘키: 값’ 줄에서 분류를 추정하는 데 쓰는 항목. 내용·분류·구분·원문의 값만 글로 읽는다(날짜·금액·결제수단·지출자·제외 열은 글이 아니다).
 const IMPORT_EVIDENCE_FIELDS = new Set(["memo", "category", "type", "raw_text"]);
 
+// V22.9.181: 쉼표로 이은 ‘키: 값’ 줄(‘날짜: 2026-12-20, 내용: 버스 1001, 금액: 1500’)은 항목으로 나누지 않고 줄에서 금액을 찾는다. 그 줄에 금액 항목이 적혀 있으면 그 값의 글을 돌려준다(비었으면 "") —
+// 찾은 금액이 그 값과 다르면 저장할 줄로 만들지 않는다(예전에는 버스 번호 1,001원, ‘금액: 12,500’ 은 쉼표 뒤 500원이 됐다). 금액 항목이 없으면 null.
+function importStatedMoneyTextV229181(line = "") {
+  const label = (part) => /^\s*([^:=：＝]{1,40})[:=：＝]([^]*)$/.exec(part);
+  const parts = String(line || "").split(/[,，|;\t]/), at = parts.findIndex((part) => { const m = label(part); return !!m && IMPORT_MONEY_FIELDS_V229181.has(canonicalImportField(m[1])); });
+  if (at < 0) return null;
+  const rest = parts.slice(at + 1), next = rest.findIndex((part) => label(part));
+  return [label(parts[at])[2], ...(next < 0 ? rest : rest.slice(0, next))].join(",").trim();
+}
+
 function importKeyValueObject(line = "") {
-  const parts = String(line || "").split(/[|;\t]+/).map((part) => part.trim()).filter(Boolean);
+  // V22.9.181: 항목 이름 뒤의 전각 쌍점(‘금액： 1500’)도 쌍점이다 — 예전에는 그 항목을 읽지 못해 내용의 숫자(‘버스 1001’)가 금액이 됐다.
+  const parts = String(line || "").split(/[|;\t]+/).map((part) => part.trim().replace(/^([^:=：＝]{1,40})[：＝]/, "$1:")).filter(Boolean);
   const pairs = [];
   // V22.9.80 T-28: 분류 근거로 읽을 말. 위 항목의 값과 ‘키: 값’ 꼴이 아닌 글만 든다. 알 수 없는 키(‘지점: 인터넷’)의 값과 날짜·금액·결제수단
   // 같은 항목은 뺀다 — 예전에는 줄 전체를 근거로 써서 ‘인터넷’이 통신비를 정했다(제목이 있는 표가 읽는 열의 글만 근거로 쓰는 것과 같은 기준).
@@ -1198,8 +1222,7 @@ function importKeyValueObject(line = "") {
   for (const part of parts) {
     const match = part.match(/^([^:=]{1,40})\s*[:=]\s*(.+)$/);
     // V22.9.181 A2-11: 값이 빈 ‘금액:’ 은 적지 않은 금액이다 — 빈 값으로 남겨 다른 항목의 숫자를 금액으로 찾지 않게 한다(importHasMoneyFieldV229181).
-    // 전각 쌍점(‘금액：’)으로 끝나도 같다.
-    const blank = match ? null : part.match(/^([^:=：＝]{1,40})[:=：＝]$/);
+    const blank = match ? null : part.match(/^([^:=]{1,40})[:=]$/);
     if (blank && IMPORT_MONEY_FIELDS_V229181.has(canonicalImportField(blank[1]))) { blankMoney.push(blank[1]); continue; }
     const field = match ? canonicalImportField(match[1]) : "";
     if (field) {
@@ -1292,7 +1315,10 @@ function importRowDateV229181(obj, contextCells, contextText, opts, freeDateStat
   let value = dateVal ? parseImportDateCell(dateVal, { ...opts, allowSerial: true }) : "";
   if (!value && dateVal && /[가-힣]/.test(dateVal)) value = importDateFromFreeText(dateVal, opts);
   // V22.9.93 Q-71: 문장 칸의 날짜도 거래 해석기와 같은 입구로 읽는다. ‘10월 3일에 커피 4000’ 의 금액은 읽으면서 날짜는 못 읽어 오늘로 저장될 뻔했다(확인 필요 표시만 남았다).
-  if (!value && !importHasDateField(obj)) value = findImportDateInValues(contextCells, opts) || importDateFromFreeText(foldInputWidth(contextText), opts, freeDateState);
+  if (!value && !importHasDateField(obj)) {
+    value = findImportDateInValues(contextCells, opts) || importDateFromFreeText(foldInputWidth(contextText), opts, freeDateState);
+    if (!value && [contextText, ...safeArray(contextCells)].some((cell) => importNoSuchDayV229181(cell, opts))) freeDateState.overrun = true;
+  }
   return value;
 }
 
@@ -1393,6 +1419,10 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
       chosen = { amount: naturalParsed.amount, negative: false, present: true, valid: true, raw: String(naturalParsed.amount) };
       inferredAmount = true;
     }
+  }
+  const statedMoney = inferredAmount && obj.__mapped !== true ? importStatedMoneyTextV229181(rawText) : null;
+  if (statedMoney !== null && !moneyTokenSpans(normalizeText(statedMoney)).some((span) => span.amount === chosen.amount)) {
+    return { row: null, rejection: importRejection(statedMoney ? "ambiguous_amount" : "missing_amount", options.rowNumber, rawText), warnings };
   }
   if (!chosen.amount) return { row: null, rejection: importRejection(anyAmountPresent ? "invalid_amount" : "missing_amount", options.rowNumber, rawText), warnings };
   if (Math.abs(Math.round(Number(chosen.amount || 0))) > MAX_TRANSACTION_AMOUNT) {

@@ -465,11 +465,22 @@ async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = 
   return Array.isArray(rows) && rows.length > 0;
 }
 
+// V22.9.181(Codex 재검토 P1-02): 두 상태가 같은 질문인가 — 흐름·단계·값(가계부·달·분류·금액·질문의 표식)이 같다. 다시 묻는 횟수와 만료 시각은 질문이 아니다.
+function sameKakaoFlowQuestionV229181(a = null, b = null) {
+  const question = (state) => JSON.stringify([state?.flow || "", state?.step || "", safeObject(state?.data)]);
+  return !!a?.flow && question(a) === question(b);
+}
+
 // V22.9.181(Codex 처음 검토 P1-05): state(이 요청이 읽은 흐름)를 넘기면 그 상태가 그대로일 때만 닫는다 — 저장하는 사이 새로 물은 질문(다른 금액 단추)을 지우지 않는다.
+// Codex 재검토 P1-02: 저장하는 사이 알아듣지 못한 말이 같은 질문을 다시 보이면 횟수만 바뀐다 — 닫지 못했으면 지금 상태를 한 번 읽어 같은 질문일 때 그 상태를 닫는다. 예전에는 남아서, 웹에서
+// 예산을 바꾼 뒤 이미 쓴 확인 단추를 다시 누르면 앞 금액으로 돌아갔다.
 async function completeKakaoFlowState(env, userId = "", payload = {}, state = null) {
   try {
-    if (state) await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, state);
-    else await clearKakaoFlowState(env, userId, payload);
+    if (!state) await clearKakaoFlowState(env, userId, payload);
+    else if (!(await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, state))) {
+      const latest = await getKakaoFlowState(env, userId, payload);
+      if (sameKakaoFlowQuestionV229181(latest, state)) await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, latest);
+    }
     return "";
   } catch (_) {
     return "\n\n진행 상태 정리가 지연됐어요. 변경 사항을 다시 입력하지 말고 ‘시작’을 입력해 상태를 확인해 주세요.";
@@ -485,6 +496,7 @@ export {
   isUnsafeKakaoNameInputV2254, kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies,
   kakaoBudgetRootQuickReplies, kakaoCreateKindQuickReplies, kakaoFlowStateKey,
   kakaoStartQuickReplies, parseDirectMemberAliasCommand, parseMemberAliasAnswerV229152,
-  saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
+  sameKakaoFlowQuestionV229181, saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159,
+  shouldInterruptKakaoFlowV2254,
 };
 // @build:exports-end

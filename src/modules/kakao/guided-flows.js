@@ -21,7 +21,8 @@ import {
   isMemberAliasCommandFragmentV229152, isUnsafeKakaoMemberAliasInputV229152,
   kakaoBudgetAmountQuickReplies, kakaoBudgetCategoryQuickReplies, kakaoBudgetRootQuickReplies,
   kakaoCreateKindQuickReplies, kakaoStartQuickReplies, parseMemberAliasAnswerV229152,
-  saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159, shouldInterruptKakaoFlowV2254,
+  sameKakaoFlowQuestionV229181, saveKakaoFlowState, saveKakaoFlowStateIfUnchangedV229159,
+  shouldInterruptKakaoFlowV2254,
 } from "./guided-flow-state.js";
 import {
   KAKAO_JOIN_PICK_BUSY_V229162, copyKakaoBudgetsFromPreviousMonth,
@@ -63,7 +64,13 @@ async function kakaoFlowRetryOrExit(env, user, payload, state, reply, exitReply)
     await clearKakaoFlowState(env, user.id, payload);
     return exitReply;
   }
-  await saveKakaoFlowState(env, user.id, payload, { flow: state.flow, step: state.step, data: state.data || {}, attempts: attempts + 1 });
+  const next = { flow: state.flow, step: state.step, data: state.data || {}, attempts: attempts + 1 };
+  // V22.9.181(Codex 재검토 P1-02): 예산 단계의 다시 묻기는 읽은 단계가 그대로일 때만 적는다 — 그사이 정한 예산(확인 단추)이 닫은 단계를 되살리면 이미 쓴 단추가 다시 예산을 바꾼다. 같은 질문이
+  // 열려 있으면(같은 말을 두 번 보냄) 그대로 다시 보인다.
+  if (state.flow === "budget_setup" && !(await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next))) {
+    return sameKakaoFlowQuestionV229181(await getKakaoFlowState(env, user.id, payload), state) ? reply : kakaoBudgetStepGoneV229181(env);
+  }
+  if (state.flow !== "budget_setup") await saveKakaoFlowState(env, user.id, payload, next);
   return reply;
 }
 
@@ -591,7 +598,11 @@ async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}
   const householdId = String(state.data?.household_id || ""), month = validMonth(state.data?.month), category = String(state.data?.category || "__total");
   const groupKey = getKakaoBotGroupKey(payload);
   const current = groupKey ? String((await readKakaoGroupFirstSnapshot(env, groupKey)).link?.household_id || "") : await getKakaoSelectedHouseholdId(env, user.id);
-  if (!householdId || householdId !== current || !month || (button.kind === "amount" && month !== currentMonthKst())) return gone();
+  if (!householdId || householdId !== current || !month || (button.kind === "amount" && month !== currentMonthKst())) {
+    // Codex 재검토 P2-02: 가계부나 달이 바뀐 단계는 쓸 수 없으니 닫는다(읽은 그대로일 때만) — 예전에는 ‘끝났다’ 고 답하고 남겨, 다음 말을 옛 가계부의 금액으로 다시 물었다.
+    await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state).catch(() => false);
+    return gone();
+  }
   if (button.kind === "confirm" && state.step === "amount") return kakaoBudgetAmountQuestionV229148(env, category === "__total" ? "전체 월" : category, "아직 예산을 정하지 않았어요.\n");
   if (button.kind === "confirm" && state.data?.mark_v229181 !== button.mark) return kakaoBudgetConfirmAgainV229181(env, { ...state.data, month, category });
   const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, householdId, { path: "/skill" });

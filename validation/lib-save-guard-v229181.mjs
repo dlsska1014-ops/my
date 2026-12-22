@@ -40,6 +40,7 @@ export function resetIsolate() {
 }
 
 // 표시용 글. 바뀌었는지는 행 원본으로 견준다(snapshot) — 이 글에 없는 칸(가계부·지출자·고친 시각)과 null/빈 글의 차이도 바뀐 것이다.
+const SHOWN = new Set(["transaction_date", "type", "amount", "category", "memo", "payment_method"]);
 export const rowView = (row) => [row.transaction_date, row.type, Number(row.amount), row.category, row.memo || "", row.payment_method || ""].join("|");
 const sameCell = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) && (a === undefined) === (b === undefined);
 const parsed = (value) => { try { return JSON.parse(value); } catch { return value; } };
@@ -93,8 +94,10 @@ export function difference(before, after, home = "") {
     if (!old) { added.push(rowView(row) + at(row.household_id)); continue; }
     const cells = [...new Set([...Object.keys(old), ...Object.keys(row)])].filter((key) => !sameCell(old[key], row[key]));
     if (!cells.length) continue;
-    // 표시용 글이 같으면 바뀐 칸을 적는다(지출자·가계부·고친 시각·null 과 빈 글).
-    changed.push(rowView(old) === rowView(row) ? `${rowView(row)} [${cells.join()}]` : `${rowView(old)} → ${rowView(row)}`);
+    // 표시용 글이 같으면 바뀐 칸을 모두 적는다(지출자·가계부·고친 시각·null 과 빈 글). 글이 달라졌어도 그 글에 보이지 않는 칸(가계부·지출자·원문·출처)이 함께 바뀌었으면 끝에 적는다 —
+    // 기대한 글과 어긋나 검사가 잡는다. 고친 시각은 고칠 때마다 바뀌는 칸이라 뺀다. 다른 가계부의 기록이거나 가계부를 옮겼으면 그것도 적는다.
+    const same = rowView(old) === rowView(row), hidden = same ? cells : cells.filter((key) => !SHOWN.has(key) && key !== "updated_at");
+    changed.push(`${same ? rowView(row) : `${rowView(old)} → ${rowView(row)}`}${hidden.length ? ` [${hidden.join()}]` : ""}${at(old.household_id) || at(row.household_id)}`);
   }
   for (const [id, row] of before.rows) if (!after.rows.has(id)) removed.push(rowView(row) + at(row.household_id));
   const budgets = [...new Set([...before.budgets.keys(), ...after.budgets.keys()])].filter((key) => before.budgets.get(key) !== after.budgets.get(key)).map((key) => { const [householdId, ...rest] = key.split("|"); return `${rest.join("|")}|${after.budgets.get(key) ?? "없음"}${at(householdId)}`; });

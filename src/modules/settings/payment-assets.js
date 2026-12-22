@@ -101,7 +101,7 @@ function paymentAssetNegativeBalanceError() {
 // V22.9.181 R5: 빈칸과 ‘원’ 을 지우고 읽으면서 두 금액이 이어지거나 뒤쪽만 남은 값을 받지 않는다 — ‘2천만 3천원’·‘1억 5천만 3천원’ 이 3,000원, ‘1억원 5천만원’ 이 5천만 원, ‘5000 3000’ 이
 // 50,003,000원으로 저장됐다. 숫자 사이의 빈칸은 세 자리씩 띄운 꼴(‘500 000’)만 받고, 단위가 붙은 금액은 적은 글 그대로 읽은 한 금액(parseSingleAmountFieldV229122)과 같을 때만 받는다.
 function parsePaymentAssetBalanceInput(value) {
-  const text = String(value ?? "").normalize("NFKC").trim();
+  const text = String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " "); // 빈칸은 먼저 한 칸으로 줄인다(긴 빈칸에서 아래 정규식이 자리마다 다시 훑지 않게).
   if (!text) return { ok: true, balance: 0, empty: true };
   const negative = /^[-−]/.test(text) || /^\(.+\)$/.test(text);
   const unsigned = text.replace(/^[-−+]\s*/, "").replace(/^\((.+)\)$/, "$1").trim();

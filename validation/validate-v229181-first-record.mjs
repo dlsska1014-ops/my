@@ -5,6 +5,7 @@
 //    ④ 표식의 번호가 모두 저장돼 있으면(그 뒤 고쳤어도) 앞 전송은 끝난 것으로 본다. ⑤ 첫 가계부 고르기는 읽은 그대로일 때만 쓴다(늦게 반영된 쓰기가 그사이 새로 고른 가계부를 덮지 않는다).
 //    ⑥ 거절한 답은 이용 집계에 오류로 센다(예전에는 ok).
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 운영과 같은 설정(식별 링크 RPC·이용 집계·계정 잇기 켜짐). 바탕 코드(V22.9.180)에서는 대표 조합·결함 주입 단언 대부분이 실패한다.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { app, BASE, counter, failure, fixture, intercept, withClock } from "./lib-audit-v22934.mjs";
 import { claimOperationLease, deferKakaoAfterReply, kakaoAfterReplyReserveV229181, releaseOperationLease, runKakaoAfterReply } from "../src/modules/runtime/leases.js";
 
@@ -20,17 +21,29 @@ const TODAY = "2026-12-16", YESTERDAY = "2026-12-15";
 const APP_ID = "918100001";
 const LIMIT = 50, FIRST_CAP = 45; // 요청 한도 / 새 1:1 사용자의 첫 기록 상한(예전 50)
 const BLOCKED = "앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.";
-const SAME_TEXT = (said) => `이번 내용은 저장하지 않았어요.\n오늘 같은 문장으로 저장한 기록이 이미 있어요.\n같은 지출이 한 번 더 있었다면 문장 끝에 낱말을 하나 덧붙여 다시 보내 주세요. 예: ‘${said} 두 번째’`;
+const EDITED_TEXT = (said) => `이번 내용은 저장하지 않았어요.\n조금 전 같은 문장으로 저장한 기록이 있고, 그 뒤에 그 기록의 내용이 바뀌었어요.\n같은 지출이 한 번 더 있었다면 문장 끝에 낱말을 하나 덧붙여 다시 보내 주세요. 예: ‘${said} 두 번째’`;
 const LATE = "기록 저장은 완료되었지만 선택 상태 준비가 지연됐어요. ‘가계부전환’에서 내 개인 가계부를 선택할 수 있어요.";
 const embedSupport = { ...globalThis.__AB_POSTGREST_EMBED_SUPPORT };
 
+// 두 Worker 의 기억(이름 → 저장소). 둘째 것은 아래에서 번들을 한 번 더 불러와 채운다.
+const abNames = () => Object.getOwnPropertyNames(globalThis).filter((name) => /^__AB_/.test(name));
+const firstMemory = Object.fromEntries(abNames().map((name) => [name, globalThis[name]]));
+const secondMemory = {};
 function resetIsolate() {
-  for (const name of Object.getOwnPropertyNames(globalThis)) if (/^__AB_/.test(name)) globalThis[name]?.clear?.();
+  for (const memory of [Object.fromEntries(abNames().map((name) => [name, globalThis[name]])), secondMemory]) for (const value of Object.values(memory)) value?.clear?.();
   // 관계 조회를 거절시킨 장면의 기억(되풀이해 묻지 않으려고 이 메모리에 남긴다)이 다음 장면의 호출 수를 바꾸지 않게 처음 값으로 되돌린다.
   const support = globalThis.__AB_POSTGREST_EMBED_SUPPORT;
   if (support) { for (const key of Object.keys(support)) delete support[key]; Object.assign(support, embedSupport); }
   if (Array.isArray(globalThis.__AB_OPS_EVENTS)) globalThis.__AB_OPS_EVENTS.length = 0;
 }
+// 다른 Worker: 번들을 한 번 더 불러와 그 Worker 만의 기억(처리 중인 요청·되풀이 막기 — 불러올 때 만든 __AB_ 저장소)을 갖게 한다. 저장소(픽스처)만 함께 쓴다.
+for (const name of abNames()) delete globalThis[name];
+const { default: secondWorker } = await import("../src/index.js?worker=v229181-second");
+for (const name of abNames()) { secondMemory[name] = globalThis[name]; delete globalThis[name]; }
+Object.assign(globalThis, firstMemory);
+check(() => assert(secondWorker !== app && typeof secondWorker?.fetch === "function" && ["__AB_KAKAO_INFLIGHT", "__AB_KAKAO_REPEAT_GUARD"].every((name) => secondMemory[name] instanceof Map && firstMemory[name] instanceof Map && secondMemory[name] !== firstMemory[name]), show(Object.keys(secondMemory))), "0 둘째 Worker 의 기억은 첫째와 따로다");
+// 요청 하나하나가 자기를 시작한 말의 훅만 거친다(겹친 두 말의 DB 요청을 가른다).
+const turn = new AsyncLocalStorage();
 const opsEvents = (kind) => (globalThis.__AB_OPS_EVENTS || []).filter((event) => event.kind === kind);
 const settings = (fx) => fx.db.accountbook_settings || [];
 const markers = (fx) => settings(fx).filter((row) => String(row.key).includes(":pending_write:") && String(row.value || "").startsWith("{")).length;
@@ -42,25 +55,25 @@ const bodyOf = (init) => { try { return JSON.parse(String(init?.body || "null"))
 const isCompletion = ({ url, method, init }) => { const body = method === "POST" && url.pathname === "/rest/v1/accountbook_settings" ? bodyOf(init) : null; return Array.isArray(body) && body.some((row) => String(row?.key).startsWith("kakao_first_record_done_v22928:")); };
 const isSelectionInsert = ({ url, method, init }) => method === "POST" && url.pathname === "/rest/v1/accountbook_settings" && String(bodyOf(init)?.key || "").startsWith("kakao_selected_household_v2251:");
 
-// 새 사람 한 명과 그 사람의 말. hook = 요청을 가로채는 함수(실패·지연 주입). together = 이 Worker 가 기억하는 것(처리 중인 요청·되풀이 막기)을 비우지 않는다. 답 뒤의 일까지 끝난 다음의 상태를 돌려준다.
-function person(fx, { withApp = true, room = "", key = "v181-new" } = {}) {
+// 새 사람 한 명과 그 사람의 말. hook = 이 말의 DB 요청을 가로채는 함수(실패·지연·끼어들기 주입). together = 이 Worker 가 기억하는 것(처리 중인 요청·되풀이 막기)을 비우지 않는다. worker = 받는
+// Worker. 답 뒤의 일까지 끝난 다음의 상태를 돌려준다.
+function person(fx, { withApp = true, room = "", key = "v181-new", worker = app } = {}) {
   const properties = { botUserKey: key, ...(withApp ? { appUserId: APP_ID } : {}) };
   return async function say(utterance, { hook = null, together = false } = {}) {
-    if (!together) for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", "__AB_KAKAO_REPEAT_GUARD"]) globalThis[name]?.clear?.();
+    if (!together) for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", "__AB_KAKAO_REPEAT_GUARD"]) (worker === app ? globalThis : secondMemory)[name]?.clear?.();
     const jobs = [];
     const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: room ? `@말해가계부 ${utterance}` : utterance, lang: "ko", user: { id: key, type: "botUserKey", properties } };
     if (room) userRequest.chat = { id: room, type: "botGroupKey", properties: { botGroupKey: room } };
     const known = new Set(fx.db.transactions.map((row) => row.id));
     const metrics = [];
     let calls = 0;
-    const stop = intercept(async (request) => {
+    return turn.run(async (request) => {
       if (request.url.hostname !== "mock.supabase.co") return null;
       calls += 1;
       if (request.url.pathname.endsWith("/record_nlu_metric")) metrics.push(bodyOf(request.init)?.p_result);
-      return hook ? hook(request) : null;
-    });
-    try {
-      const response = await app.fetch(new Request(`${BASE}/skill`, {
+      return hook ? hook(request, calls) : null;
+    }, async () => {
+      const response = await worker.fetch(new Request(`${BASE}/skill`, {
         method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": SECRET },
         body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] }),
       }), fx.env, { waitUntil(job) { jobs.push(job); }, passThroughOnException() {} });
@@ -73,7 +86,7 @@ function person(fx, { withApp = true, room = "", key = "v181-new" } = {}) {
         text: outputs.map((o) => o.simpleText?.text || [o.textCard?.title, o.textCard?.description].filter(Boolean).join("\n")).filter(Boolean).join("\n"),
         rows: fx.db.transactions.filter((row) => !known.has(row.id)),
       };
-    } finally { stop(); }
+    });
   };
 }
 async function scene(name, task) {
@@ -84,7 +97,8 @@ async function scene(name, task) {
         KAKAO_SKILL_SECRET: SECRET, KAKAO_ACCOUNT_LINK_ENABLED: "1", AB_IDENTITY_LINKS_LOOKUP: "rpc", NLU_METRICS_ENABLED: "1", KAKAO_LOGIN_ENABLED: "1",
         KAKAO_REST_API_KEY: "synthetic-rest-key", PUBLIC_BASE_URL: BASE, KAKAO_REDIRECT_URI: `${BASE}/auth/kakao/callback`,
       });
-      try { await task(fx); } finally { resetIsolate(); }
+      const stop = intercept((request) => turn.getStore()?.(request) ?? null);
+      try { await task(fx); } finally { stop(); resetIsolate(); }
     }));
   } catch (error) { failures.push(`장면 ‘${name}’ 이 끝까지 가지 못함: ${String(error?.stack || error).split(/\r?\n/).slice(0, 3).join(" | ").slice(0, 400)}`); }
 }
@@ -212,9 +226,10 @@ async function validateKakaoCleanupRetryV229181() {
   });
 }
 async function validateKakaoCleanupFailureV229181() {
-  const start = async (fx) => {
+  const start = async (fx, { quiet = false } = {}) => {
     const say = person(fx), down = deleteFails(2);
     const one = await say("밥 4500원", { hook: down.hook });
+    if (quiet) { assert(down.failed === 2 && one.rows.length === 1 && markers(fx) === 1, "표식이 남은 첫 기록을 만들지 못했다"); return { say, one }; }
     check(() => assert(down.failed === 2 && one.rows.length === 1 && one.text.includes("저장했어요") && markers(fx) === 1 && locks(fx) === 0, `실패 ${down.failed}·표식 ${markers(fx)}·잠금 ${locks(fx)}`), "3 지우기 두 번 실패: 기록 답은 그대로, 표식 하나가 남고 잠금은 풀린다");
     check(() => assert(opsEvents("kakao_pending_cleanup_failed").length === 1, show(opsEvents("kakao_pending_cleanup_failed"))), "3 지우기 두 번 실패: 관제에 한 줄 남긴다");
     return { say, one };
@@ -228,12 +243,68 @@ async function validateKakaoCleanupFailureV229181() {
   await scene("표식이 남은 채 고치고 같은 말을 다시 보냄", async (fx) => {
     const { say, one } = await start(fx);
     await say("수정 01번 금액 6000원");
-    const again = await say("밥 4500원");
-    check(() => assert(again.rows.length === 0 && markers(fx) === 0 && locks(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000]" && again.text === SAME_TEXT("밥 4500원"), `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))} 표식 ${markers(fx)}`),
-      "3 고친 뒤 같은 말(앞 전송이 늦게 다시 온 것일 수 있다): 저장하지 않고 이미 있다고 알리며 끝난 표식을 지운다(예전: ‘저장 확인이 지연’ 이 이어지고 기한이 밀렸다)");
-    const more = await say("밥 4500원");
-    check(() => assert(more.rows.length === 1 && more.rows[0].id !== one.rows[0].id && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000,4500]", `${show(more.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 … 한 번 더 보내면(또 산 것) 새 번호로 저장한다");
+    const markerAt = () => JSON.parse(settings(fx).find((row) => String(row.key).includes(":pending_write:") && String(row.value).startsWith("{"))?.value || "{}").at;
+    const at = markerAt();
+    for (const turn of ["", " 한 번 더"]) {
+      const again = await say("밥 4500원");
+      check(() => assert(again.rows.length === 0 && markers(fx) === 1 && markerAt() === at && locks(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000]" && again.text === EDITED_TEXT("밥 4500원"), `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))} 표식 ${markers(fx)}·시각 ${markerAt() - at}`),
+        `3 고친 뒤 같은 말${turn}(앞 전송이 늦게 다시 온 것일 수 있다): 저장하지 않고 그 뒤에 바뀌었다고 알린다. 표식과 그 시각은 그대로다(예전: ‘저장 확인이 지연’ 이 이어지고 기한이 밀렸다)`);
+    }
+    const more = await say("밥 4500원 두 번째");
+    check(() => assert(more.rows.length === 1 && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000,4500]", `${show(more.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 … 안내대로 낱말을 덧붙여 보내면(또 산 것) 저장되고 남은 표식도 지워진다");
   });
+  await scene("표식의 기한이 지난 뒤 같은 말", async (fx) => {
+    const { say, one } = await start(fx);
+    await say("수정 01번 금액 6000원");
+    const row = settings(fx).find((item) => String(item.key).includes(":pending_write:") && String(item.value).startsWith("{"));
+    const aged = (ms) => { row.value = JSON.stringify({ ...JSON.parse(row.value), at: Date.now() - ms }); };
+    aged(10 * 60 * 1000 - 20000);
+    const early = await say("밥 4500원");
+    check(() => assert(early.rows.length === 0 && early.text === EDITED_TEXT("밥 4500원"), show(early.text)), "3 기한(10분) 전의 같은 말은 저장하지 않는다");
+    aged(10 * 60 * 1000);
+    // 저장하기 전에 실패하면(겹친 기록 확인) 이번에 새로 적은 표식을 지운다 — 앞 전송은 이미 끝났으므로 지킬 번호가 없다.
+    const down = await say("밥 4500원", { hook: ({ url, method }) => (method === "GET" && url.pathname === "/rest/v1/transactions" && url.searchParams.has("transaction_date") ? failure(503, "synthetic read failure") : null) });
+    check(() => assert(down.rows.length === 0 && markers(fx) === 0 && locks(fx) === 0, `${show(down.text)} 표식 ${markers(fx)}`), "3 기한이 지난 뒤 저장하기 전에 실패하면 새로 적은 표식을 남기지 않는다");
+    const later = await say("밥 4500원");
+    check(() => assert(later.rows.length === 1 && later.rows[0].id !== one.rows[0].id && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000,4500]", `${show(later.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 기한이 지난 같은 말은 새 기록으로 저장한다");
+  });
+  await scene("기한이 지난 표식을 바로 새 기록이 덮음", async (fx) => {
+    const { say, one } = await start(fx);
+    await say("수정 01번 금액 6000원");
+    const row = settings(fx).find((item) => String(item.key).includes(":pending_write:") && String(item.value).startsWith("{"));
+    row.value = JSON.stringify({ ...JSON.parse(row.value), at: Date.now() - 10 * 60 * 1000 });
+    const later = await say("밥 4500원");
+    check(() => assert(later.rows.length === 1 && later.rows[0].id !== one.rows[0].id && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000,4500]", `${show(later.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 표식이 남아 있어도 기한이 지났으면 새 번호로 저장하고 표식을 지운다");
+  });
+  await scene("표식이 남은 채 날짜를 옮기고 같은 말", async (fx) => {
+    const { say, one } = await start(fx);
+    await say("수정 01번 날짜 어제");
+    const again = await say("밥 4500원");
+    const row = fx.db.transactions.find((item) => item.id === one.rows[0].id);
+    check(() => assert(row.transaction_date === YESTERDAY && again.rows.length === 0 && again.text === EDITED_TEXT("밥 4500원") && !again.text.includes("오늘"), `${row.transaction_date} ${show(again.text)}`), "3 날짜를 옮긴 뒤 같은 말: 오늘 기록이 있다고 하지 않는다");
+  });
+  // 고친 뒤 자동 재전송 둘이 겹친다(Codex 재검토 P1-03): A 의 DB 요청 하나하나의 직전마다 다른 Worker 의 B 가 끝까지 처리된다. 어느 자리에서도 고치기 전 금액이 다시 저장되지 않는다.
+  {
+    const bad = [];
+    let positions = 0;
+    for (let at = 1; at <= 60; at += 1) {
+      let reached = false;
+      await scene(`겹친 재전송 ${at}`, async (fx) => {
+        const { say, one } = await start(fx, { quiet: true });
+        await say("수정 01번 금액 6000원");
+        const other = person(fx, { worker: secondWorker });
+        let running = null;
+        const outer = await say("밥 4500원", { hook: async (request, call) => { if (call === at && !running) { reached = true; running = other("밥 4500원"); await running; } return null; } });
+        if (!reached) return;
+        const inner = await running;
+        positions += 1;
+        const amounts = show(amountsOf(fx, one.rows[0].user_id));
+        if (amounts !== "[6000]" || [outer, inner].some((reply) => reply.text.includes("저장했어요")) || locks(fx)) bad.push([at, amounts, outer.text.slice(0, 40), inner.text.slice(0, 40), locks(fx)]);
+      });
+      if (!reached) break;
+    }
+    check(() => assert(positions >= 8 && !bad.length, `${positions}자리 ${show(bad)}`), "3 고친 뒤 같은 말 둘이 겹침(A 의 DB 요청마다 B 를 먼저 끝냄): 어느 자리에서도 6,000원 한 건 그대로다");
+  }
   await scene("두 건을 보낸 뒤 하나를 고치고 같은 말을 다시 보냄", async (fx) => {
     const say = person(fx), down = deleteFails(2);
     const one = await say("밥 4500원\n우유 3000원", { hook: down.hook });
@@ -243,17 +314,9 @@ async function validateKakaoCleanupFailureV229181() {
     const fixed = await say(`수정 ${milk}번 금액 3300원`);
     check(() => assert(show(amountsOf(fx, one.rows[0].user_id).sort((a, b) => a - b)) === "[3300,4500]", `${milk}번 ${show(fixed.text)}`), "3 두 건 가운데 우유를 고침");
     const again = await say("밥 4500원\n우유 3000원");
-    check(() => assert(again.rows.length === 0 && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id).sort((a, b) => a - b)) === "[3300,4500]" && /저장하지 않았어요/.test(again.text), `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 두 건 가운데 하나를 고친 뒤 같은 말: 어느 것도 새로 저장하지 않는다");
+    check(() => assert(again.rows.length === 0 && markers(fx) === 1 && show(amountsOf(fx, one.rows[0].user_id).sort((a, b) => a - b)) === "[3300,4500]" && again.text === "이번에 보낸 2건은 하나도 저장하지 않았어요.\n조금 전 같은 문장으로 저장했고 그 뒤에 바뀐 기록이 있는 내용: ‘밥 4500원’, ‘우유 3000원’\n같은 지출이 한 번 더 있었다면 걸린 문장마다 끝에 낱말을 하나 덧붙여 전체를 다시 보내 주세요. 예: ‘밥 4500원 두 번째’", `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 두 건 가운데 하나를 고친 뒤 같은 말: 어느 것도 새로 저장하지 않는다");
     const taxi = await say("택시 11000원");
-    check(() => assert(taxi.rows.length === 1, show(taxi.text)), "3 … 그다음 기록은 저장된다");
-  });
-  await scene("표식이 남은 채 고치고 같은 말을 다시 보냈는데 표식을 지우지 못함", async (fx) => {
-    const { say, one } = await start(fx);
-    await say("수정 01번 금액 6000원");
-    const again = await say("밥 4500원", { hook: deleteFails(2).hook });
-    check(() => assert(again.rows.length === 0 && markers(fx) === 1 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000]", `${show(again.text)} 표식 ${markers(fx)}`), "3 끝난 표식을 지우지 못해도 새로 저장하지 않는다");
-    const taxi = await say("택시 11000원");
-    check(() => assert(taxi.rows.length === 1 && markers(fx) === 0, `${show(taxi.text)} 표식 ${markers(fx)}`), "3 … 남은 표식은 다음 기록이 지운다");
+    check(() => assert(taxi.rows.length === 1 && markers(fx) === 0, `${show(taxi.text)} 표식 ${markers(fx)}`), "3 … 그다음 기록은 저장되고 남은 표식도 지워진다");
   });
   await scene("표식이 남은 채 고치지 않고 같은 말을 다시 보냄", async (fx) => {
     const { say, one } = await start(fx);
@@ -359,22 +422,56 @@ async function validateKakaoFirstSelectionRaceV229181() {
 async function validateKakaoFirstConcurrentV229181() {
   const personal = (fx, uid) => new Set(fx.db.household_members.filter((row) => row.user_id === uid).map((row) => row.household_id)).size;
   const pairs = [["같은 말", ["밥 4500원", "밥 4500원"]], ["다른 말", ["밥 4500원", "커피 3000원"]]];
-  for (const [name, texts, together] of pairs.flatMap(([kind, said]) => [[`${kind}·다른 Worker`, said, false], [`${kind}·같은 Worker`, said, true]])) await scene(`동시에 온 첫 요청 — ${name}`, async (fx) => {
+  // 겹친 두 첫 요청의 결과가 맞는가. 어긋난 것을 글로 돌려준다(없으면 빈 글). 같은 말이면 꼭 한 건, 다른 말이면 저장하지 않은 쪽은 그렇다고 답했어야 한다.
+  const wrong = async (fx, texts, replies, next) => {
+    const uid = fx.db.users.find((row) => row.kakao_user_key === "v181-new")?.id, saved = fx.db.transactions.filter((row) => row.user_id === uid && row.raw_text !== "택시 11000원");
+    const count = (text) => saved.filter((row) => row.raw_text === text).length, said = (reply) => /저장했어요/.test(reply.text), held = (reply) => /저장하지 않았어요|처리|이미|저장된 기록/.test(reply.text);
+    const out = [];
+    if (!uid || personal(fx, uid) !== 1) out.push(`가계부 ${uid ? personal(fx, uid) : 0}개`);
+    for (const text of new Set(texts)) if (count(text) > 1) out.push(`‘${text}’ ${count(text)}건`);
+    if (!saved.length) out.push("하나도 저장되지 않았다");
+    replies.forEach((reply, i) => {
+      if (reply.status !== 200) out.push(`응답 ${reply.status}`);
+      if (!said(reply) && !held(reply)) out.push(`답 ‘${reply.text.slice(0, 60)}’`);
+      if (said(reply) && !count(texts[i])) out.push(`저장했다고 답한 ‘${texts[i]}’ 가 없다`);
+      if (!count(texts[i]) && !held(reply)) out.push(`저장하지 않은 ‘${texts[i]}’ 의 답 ‘${reply.text.slice(0, 60)}’`);
+    });
+    if (texts[0] === texts[1] && replies.filter(said).length > 1 && replies[0].text === replies[1].text && replies[0].rows.length + replies[1].rows.length > 2) out.push("두 답이 모두 새로 저장했다고 한다");
+    if (locks(fx) || markers(fx)) out.push(`잠금 ${locks(fx)}·표식 ${markers(fx)}`);
+    const more = await next("택시 11000원");
+    if (more.rows.length !== 1) out.push(`다음 기록 ‘${more.text.slice(0, 60)}’`);
+    return out.join(" / ");
+  };
+  // 같은 Worker: 처리 중인 요청·되풀이 막기의 기억을 함께 쓴다.
+  for (const [kind, texts] of pairs) await scene(`동시에 온 첫 요청 — ${kind}·같은 Worker`, async (fx) => {
     const a = person(fx), b = person(fx);
-    const replies = await Promise.all([a(texts[0], { together }), b(texts[1], { together })]);
-    const uid = fx.db.users.find((row) => row.kakao_user_key === "v181-new")?.id;
-    const saved = fx.db.transactions.filter((row) => row.user_id === uid);
-    check(() => assert(uid && personal(fx, uid) === 1, `가계부 ${personal(fx, uid)}개`), `5 동시 첫 요청(${name}): 개인 가계부는 하나다`);
-    check(() => {
-      for (const text of new Set(texts)) assert(saved.filter((row) => row.raw_text === text).length <= 1, `‘${text}’ ${saved.filter((row) => row.raw_text === text).length}건`);
-      assert(saved.length >= 1, "하나도 저장되지 않았다");
-      // 저장되지 않은 말은 저장하지 않았다고 답했다.
-      texts.forEach((text, i) => { if (!saved.some((row) => row.raw_text === text)) assert(/저장하지 않았어요|처리/.test(replies[i].text), show(replies[i].text)); });
-    }, `5 동시 첫 요청(${name}): 같은 말이 두 번 저장되지 않고, 저장하지 않은 말은 그렇다고 답한다`);
-    check(() => assert(locks(fx) === 0 && markers(fx) === 0 && replies.every((reply) => reply.status === 200), `잠금 ${locks(fx)}·표식 ${markers(fx)}`), `5 동시 첫 요청(${name}): 잠금·표식이 남지 않는다`);
-    const next = await a("택시 11000원");
-    check(() => assert(next.rows.length === 1, show(next.text)), `5 동시 첫 요청(${name}): 다음 기록이 저장된다`);
+    const replies = await Promise.all([a(texts[0], { together: true }), b(texts[1], { together: true })]);
+    const why = await wrong(fx, texts, replies, a);
+    check(() => assert(!why, why), `5 동시 첫 요청(${kind}·같은 Worker): 가계부 하나, 같은 말은 한 건, 저장하지 않은 말은 그렇다고 답하고, 잠금·표식이 남지 않으며, 다음 기록이 저장된다`);
   });
+  // 다른 Worker: A 가 DB 요청을 하나씩 보낼 때마다 그 자리에서 다른 Worker 의 B 를 시작해 함께 달린다 — 기억은 따로이고 저장소만 함께 쓰는 두 요청의 겹침을 시작 차이마다 본다.
+  for (const [kind, texts] of pairs) {
+    const bad = [], reachedCalls = [];
+    let positions = 0;
+    for (let at = 1; at <= 80; at += 1) {
+      let reached = false;
+      await scene(`동시에 온 첫 요청 — ${kind}·다른 Worker ${at}`, async (fx) => {
+        const a = person(fx), b = person(fx, { worker: secondWorker });
+        let running = null, other = 0;
+        const outer = await a(texts[0], { hook: async (request, call) => { if (call === at && !running) { reached = true; running = b(texts[1], { hook: () => { other += 1; return null; } }); } return null; } });
+        if (!reached) return;
+        const inner = await running;
+        positions += 1;
+        reachedCalls.push(other);
+        const why = await wrong(fx, texts, [outer, inner], a);
+        if (why) bad.push(`${at}번째: ${why}`);
+      });
+      if (!reached) break;
+    }
+    // 되풀이 막기(기억)가 답하면 B 는 저장소까지 가지 않는다 — 모든 자리에서 B 가 저장 단계까지 간 것을 확인한다(사용자 조회·가계부·잠금·기록 읽기 = 다섯 번 넘게).
+    check(() => assert(reachedCalls.length === positions && reachedCalls.every((calls) => calls >= 5), show(reachedCalls)), `5 동시 첫 요청(${kind}·다른 Worker): B 는 늘 저장소까지 간다`);
+    check(() => assert(positions >= 30 && !bad.length, `${positions}자리 — ${bad.slice(0, 4).join(" ┃ ")}`), `5 동시 첫 요청(${kind}·다른 Worker — A 의 DB 요청마다 B 를 시작함): 가계부 하나, 같은 말은 한 건, 저장하지 않은 말은 그렇다고 답하고, 잠금·표식이 남지 않으며, 다음 기록이 저장된다`);
+  }
 }
 
 // ── 6. 이미 쓰던 사람은 예전 그대로 ───────────────────────────────────────────────────────────

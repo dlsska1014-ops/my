@@ -316,10 +316,12 @@ const SOFT = process.env.V22980_SOFT === "1";
 // V22.9.180 판 의식(판 이름, 2026-12-21): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 21개를
 // 바탕(5cebd427)과 견줘 판 이름을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 18·의도한 차이만 3·그 밖의 차이 0 — 이 판의 구현은 지문을 고치지 않았다),
 // 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(7ec8bac8) 그대로다(= 바탕).
+// V22.9.181 구현(잘못 저장 막기, 2026-12-22): 홈 화면이 싣는 빠른 입력 스크립트의 주소가 /assets/mobile-home-shell-v229168.js 에서 -v229181.js 로 바뀌어 홈 셋(home·homeTrend·homePrev)만
+// 달라졌다(의도). 이 검사의 해시 입력 21개를 바탕(f05901e5)과 견줘 그 주소를 되돌리면 바이트까지 같음을 먼저 확인했고(같음 18·의도한 차이만 3·그 밖의 차이 0), 그 세 값만 옮겼다.
 const FLAG_OFF_GOLDEN = {
-  "home": "200 c2ade24a0e003e4f63090c73",
-  "homeTrend": "200 c876d1a87e70458c3e8bb677",
-  "homePrev": "200 b830081a29dee64e18d332dc",
+  "home": "200 7343a0584b764409c4a5c5c3",
+  "homeTrend": "200 2c8f81ae25071b8213d2853c",
+  "homePrev": "200 25c9bda6d1ea7f83a812c9ce",
   "budgets": "200 a59a99b3cc706649eb7f0311",
   "budgetAlerts": "200 9b756009578994c00e311971",
   "notifications": "200 66c9272b3c7b49d47411251a",

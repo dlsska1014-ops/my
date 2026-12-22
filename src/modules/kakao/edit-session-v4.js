@@ -74,6 +74,10 @@ function clearKakaoEditSessionHintV229126(kakaoUserKey = "", payload = {}) {
 
 // I6: reply 전송과 세션 저장은 원자적 쌍 — 저장 실패를 조용히 삼키면
 // lastBotMsg·repeatCount가 무력화되어 루프가 재발하므로 여기서는 throw를 허용한다.
+// V22.9.181(Codex 재검토 P1-05): 창을 적을 때마다 새 식별값(rev)을 싣는다 — 아래 조건부 쓰기가 ‘읽은 그 창’ 을 이것으로 안다. 예전에는 마지막으로 쓴 시각만 봐서, 시각을 그대로 두는 쓰기(지운
+// 분류를 뺀 목록 갱신)나 같은 밀리초의 쓰기 뒤에도 늦은 요청이 앞 목록·단계로 덮었다(새 목록의 ‘3’ 이 다른 분류가 됐다). 앞 판은 이 칸을 읽지 않는다.
+const kakaoEditWindowValueV229181 = (session) => JSON.stringify({ ...session, rev: crypto.randomUUID().slice(0, 8) });
+
 async function saveKakaoEditSessionV4(env, kakaoUserKey = "", payload = {}, session = null) {
   const hintKey = kakaoEditSessionHintKey(kakaoUserKey, payload);
   if (session) AB_KAKAO_EDIT_SESSION_HINTS.set(hintKey, Date.now());
@@ -81,26 +85,27 @@ async function saveKakaoEditSessionV4(env, kakaoUserKey = "", payload = {}, sess
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ key: kakaoEditSessionKeyV4(kakaoUserKey, payload), value: session ? JSON.stringify(session) : "" }),
+    body: JSON.stringify({ key: kakaoEditSessionKeyV4(kakaoUserKey, payload), value: session ? kakaoEditWindowValueV229181(session) : "" }),
   });
 }
 
-// V22.9.181 R2: 이 요청이 읽은 그 창이 그대로인가를 묻는 조건(주소). 창의 글 전체를 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)을 본다.
+// V22.9.181 R2: 이 요청이 읽은 그 창이 그대로인가를 묻는 조건(주소). 창의 글 전체를 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms), 쓰기마다 다른 식별값(rev — 앞 판이 연 창에는 없다)을 본다.
 function kakaoEditWindowFilterV229181(kakaoUserKey = "", payload = {}, session = {}) {
   const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
   params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
   if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
+  if (/^[0-9a-f]{8}$/.test(String(session.rev || ""))) params.append("value", `like.*"rev":"${session.rev}"*`);
   return params;
 }
 
 // V22.9.181(Codex 처음 검토 P1-03): 열린 창의 다음 단계는 이 요청이 읽은 그 창이 그대로일 때만 적는다(쓰기 한 번 — 호출 수는 예전과 같다). 예전에는 조건 없이 적어, 그사이 다른 요청
 // (‘예산설정’)이 닫은 창을 되살렸고, 이어서 고른 ‘전체 월 예산’ 이 그 기록의 내용이 됐다. 적었으면 true, 창이 닫혔거나 바뀌었으면 false(쓰지 않는다). 저장소 실패는 예전처럼 던진다.
 async function saveKakaoEditStepV229181(env, kakaoUserKey = "", payload = {}, stored = {}, session = {}) {
-  const rows = await supabase(env, `/rest/v1/accountbook_settings?${kakaoEditWindowFilterV229181(kakaoUserKey, payload, stored)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(session) }) });
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${kakaoEditWindowFilterV229181(kakaoUserKey, payload, stored)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: kakaoEditWindowValueV229181(session) }) });
   if (Array.isArray(rows) && rows.length) { AB_KAKAO_EDIT_SESSION_HINTS.set(kakaoEditSessionHintKey(kakaoUserKey, payload), Date.now()); return true; }
-  // 같은 단추를 두 번 눌러 먼저 온 쪽이 같은 물음을 이미 적어 두었으면(같은 기록·단계·글·목록) 그 물음이 열려 있는 것이다 — 예전처럼 같은 물음을 보인다. 이 읽기는 적지 못했을 때만 한다.
+  // 같은 단추를 두 번 눌러 먼저 온 쪽이 같은 물음을 이미 적어 두었으면(같은 기록·단계·칸·확인할 값·글·목록 — Codex 재검토 P2-04: 확인할 값이 다르면 ‘네’ 가 다른 값을 적는다) 그 물음이 열려 있는 것이다 — 예전처럼 같은 물음을 보인다. 이 읽기는 적지 못했을 때만 한다.
   const now = await getKakaoEditSessionV4(env, kakaoUserKey, payload).catch(() => null);
-  const asked = (window) => JSON.stringify([String(window?.entryId || ""), window?.step || "", window?.lastBotMsg || "", window?.valueOptions || null]);
+  const asked = (window) => JSON.stringify([String(window?.entryId || ""), window?.step || "", window?.field || "", window?.pendingField || "", window?.pendingValue ?? null, window?.askedText || "", window?.lastBotMsg || "", window?.valueOptions || null]);
   return !!now && asked(now) === asked(session);
 }
 
@@ -189,15 +194,22 @@ function withKakaoEditUndoLeaseV4(env, kakaoUserKey = "", payload = {}, task) {
   return withSettingsRmwLease(env, `kakao-edit-undo-rmw:${stableShortHash(kakaoEditConversationScope(payload))}:${String(kakaoUserKey || "").slice(0, 120)}`, task);
 }
 
-async function writeKakaoEditUndoItemsV4(env, kakaoUserKey = "", payload = {}, items = []) {
+// V22.9.181(Codex 재검토 P1-01): 값 맨 앞에 쓰기마다 다른 표식(mark — 앞 판은 읽지 않는다)을 싣고 돌려준다. onlyMark 를 넘기면 그 표식의 목록이 그대로일 때만 바꾼다 — 삭제가 거절된 뒤 앞
+// 목록으로 되돌리는 쓰기가 늦게 반영되면(답을 잃고 잠금이 풀린 뒤) 그사이 지운 다른 기록의 복구 정보를 덮어 ‘복구할 삭제 기록이 없어요’ 가 됐다. 호출 수는 같다.
+async function writeKakaoEditUndoItemsV4(env, kakaoUserKey = "", payload = {}, items = [], { onlyMark = "" } = {}) {
+  const key = kakaoEditUndoKeyV4(kakaoUserKey, payload), mark = crypto.randomUUID().slice(0, 8);
+  const value = items.length ? JSON.stringify({ mark, items, expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS }) : "";
+  if (onlyMark) {
+    const params = new URLSearchParams({ key: `eq.${key}`, value: `like.{"mark":"${onlyMark}",*` });
+    await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ value }) });
+    return mark;
+  }
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({
-      key: kakaoEditUndoKeyV4(kakaoUserKey, payload),
-      value: items.length ? JSON.stringify({ items, expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS }) : "",
-    }),
+    body: JSON.stringify({ key, value }),
   });
+  return mark;
 }
 
 // S1: 잠금 안에서 버퍼에 먼저 담고, 담긴 것을 확인한 뒤에만 지운다. 버퍼를 읽거나 쓰지 못하면 지우지 않는다.
@@ -222,7 +234,7 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     // 같은 기록을 두 번 담지 않는다. 나머지는 최근 삭제가 앞에 오도록 쌓는다.
     const items = [entry, ...previous.filter((item) => String(item?.row?.id || "") !== String(row.id || ""))].slice(0, KAKAO_EDIT_UNDO_MAX);
     assertFresh();
-    await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, items);
+    const mark = await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, items);
     assertFresh();
     const guardSpender = onlyUnchanged || (!canManageMyHousehold(role) && !String(row.source_user_key || "").trim());
     let outcome = "deleted";
@@ -233,15 +245,15 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
       else await deleteTransactionWithAudit(env, row.id, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
     } catch (err) {
       // V22.9.181(Codex 처음 검토 P2-02): 저장소가 분명히 거절해 지우지 않았으면 먼저 담아 둔 이 기록을 복구 목록에서 뺀다. 예전에는 남아, 이어서 보낸 ‘복구’ 가 지우지 않은 이 기록을
-      // 되살렸다고 답하고 앞서 지운 기록은 그대로였다. 결과를 모르면(시간 초과·끊김) 지웠을 수 있으므로 남긴다.
-      if (isDefiniteStorageFailure(err)) { try { assertFresh(); await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, previous); } catch (_) {} }
+      // 되살렸다고 답하고 앞서 지운 기록은 그대로였다. 결과를 모르면(시간 초과·끊김) 지웠을 수 있으므로 남긴다. 되돌리는 쓰기는 방금 쓴 목록이 그대로일 때만 바꾼다(위 onlyMark).
+      if (isDefiniteStorageFailure(err)) { try { assertFresh(); await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, previous, { onlyMark: mark }); } catch (_) {} }
       throw Object.assign(new Error(`kakao_delete_failed: ${safeError(err)}`, { cause: err }), { kakaoDeletePhase: true });
     }
     if (outcome === "changed") {
       // V22.9.104 J-9: 지우지 않은 기록을 복구 목록에 남기지 않는다(‘복구’가 지금 기록을 옛 값으로 되돌리지 않게). 되돌리지 못해도 기록은 그대로다.
       try {
         assertFresh();
-        await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, previous);
+        await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, previous, { onlyMark: mark });
       } catch (_) {}
       rememberOpsEvent({ kind: "record_edit_conflict", severity: "info", path: "/skill", method: "POST", detail: "kakao_delete_changed" });
       throw Object.assign(new Error("kakao_delete_conflict"), { kakaoDeleteConflict: true });

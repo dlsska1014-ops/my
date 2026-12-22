@@ -13,9 +13,15 @@ const functionIn = (source, name) => {
 const QUICK_FUNCTIONS = ["quickAmountFieldState", "moneyTokenSpans", "moneyTextCutV229181", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText",
   "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns", "foreignCurrencyAmountIn", "quickLoanInterestIncome"];
 
-// 빠른 입력 한 화면. source = 홈 스크립트 자산의 글, without = 함께 싣지 않은 함수(옛 자산 흉내).
-export function quickPage(source, { without = [] } = {}) {
+// 빠른 입력 한 화면. source = 홈 스크립트 자산의 글, without = 함께 싣지 않은 함수(옛 자산 흉내), today = 서버가 화면에 적어 준 오늘(날짜 칸과 예산 줄의 날 — 서버 검사와 같은 날로 견줄 때).
+export function quickPage(source, { without = [], today = "" } = {}) {
   const browser = createInputBrowser(), { fields } = browser;
+  if (today) {
+    const line = JSON.parse(fields.after.getAttribute("data-bsc") || "[]");
+    line[0] = today.replaceAll("-", "");
+    fields.after.setAttribute("data-bsc", JSON.stringify(line));
+    fields.txDate.setAttribute("value", today);
+  }
   const submit = browser.element("button", { class: "quickSubmit", type: "submit" }, browser.form);
   browser.run(QUICK_FUNCTIONS.filter((name) => !without.includes(name)).map((name) => functionIn(source, name)).join("\n"));
   browser.run(`const state=(${functionIn(source, "quickSmartInputController")})({amount:parseMobileAmountText,date:quickInputDate,type:text=>transactionTypeFromText(text,[]),category:()=>"",payment:()=>"",memo:(text,token)=>text.replace(token,"").trim()});`);
