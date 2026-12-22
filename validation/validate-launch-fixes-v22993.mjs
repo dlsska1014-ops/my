@@ -1381,7 +1381,8 @@ for (const text of ["01번 5000원으로\n02번 3000원으로", "01번 5000원�
   for (const [path, run] of bothPaths) {
     const result = await run([text], { seed: ["점심 9000"] });
     eq(JSON.stringify(result.rows.filter((row) => ["커피", "점심"].includes(row.memo)).map((row) => row.amount)), "[4500,9000]", `Q-62 ${path} ‘${text}’ 는 아무것도 바꾸지 않는다`);
-    ok(result.reply.includes("한 번에 한 건씩만"), `Q-62 ${path} ‘${text}’ 는 한 건씩 보내라고 알린다`);
+    // V22.9.181 R1: 줄로 나눠 쓴 명령 둘은 수정 처리기에 가기 전에 ‘명령이 여러 개라’ 로 답한다(바꾸지 않는 것은 그대로).
+    ok(result.reply.includes(text.includes("\n") ? "명령이 여러 개라 아무것도 바꾸지 않았어요. 한 번에 하나씩" : "한 번에 한 건씩만"), `Q-62 ${path} ‘${text}’ 는 한 건씩 보내라고 알린다`);
   }
 }
 await untouched("01번 5000 3000으로", "Q-62", { seed: ["점심 9000"] });
