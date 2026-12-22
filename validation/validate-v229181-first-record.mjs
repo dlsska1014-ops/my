@@ -20,6 +20,7 @@ const TODAY = "2026-12-16", YESTERDAY = "2026-12-15";
 const APP_ID = "918100001";
 const LIMIT = 50, FIRST_CAP = 45; // 요청 한도 / 새 1:1 사용자의 첫 기록 상한(예전 50)
 const BLOCKED = "앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.";
+const SAME_TEXT = (said) => `이번 내용은 저장하지 않았어요.\n오늘 같은 문장으로 저장한 기록이 이미 있어요.\n같은 지출이 한 번 더 있었다면 문장 끝에 낱말을 하나 덧붙여 다시 보내 주세요. 예: ‘${said} 두 번째’`;
 const LATE = "기록 저장은 완료되었지만 선택 상태 준비가 지연됐어요. ‘가계부전환’에서 내 개인 가계부를 선택할 수 있어요.";
 const embedSupport = { ...globalThis.__AB_POSTGREST_EMBED_SUPPORT };
 
@@ -41,11 +42,11 @@ const bodyOf = (init) => { try { return JSON.parse(String(init?.body || "null"))
 const isCompletion = ({ url, method, init }) => { const body = method === "POST" && url.pathname === "/rest/v1/accountbook_settings" ? bodyOf(init) : null; return Array.isArray(body) && body.some((row) => String(row?.key).startsWith("kakao_first_record_done_v22928:")); };
 const isSelectionInsert = ({ url, method, init }) => method === "POST" && url.pathname === "/rest/v1/accountbook_settings" && String(bodyOf(init)?.key || "").startsWith("kakao_selected_household_v2251:");
 
-// 새 사람 한 명과 그 사람의 말. hook = 요청을 가로채는 함수(실패·지연 주입). 답 뒤의 일까지 끝난 다음의 상태를 돌려준다.
+// 새 사람 한 명과 그 사람의 말. hook = 요청을 가로채는 함수(실패·지연 주입). together = 이 Worker 가 기억하는 것(처리 중인 요청·되풀이 막기)을 비우지 않는다. 답 뒤의 일까지 끝난 다음의 상태를 돌려준다.
 function person(fx, { withApp = true, room = "", key = "v181-new" } = {}) {
   const properties = { botUserKey: key, ...(withApp ? { appUserId: APP_ID } : {}) };
-  return async function say(utterance, { hook = null } = {}) {
-    for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", "__AB_KAKAO_REPEAT_GUARD"]) globalThis[name]?.clear?.();
+  return async function say(utterance, { hook = null, together = false } = {}) {
+    if (!together) for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", "__AB_KAKAO_REPEAT_GUARD"]) globalThis[name]?.clear?.();
     const jobs = [];
     const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: room ? `@말해가계부 ${utterance}` : utterance, lang: "ko", user: { id: key, type: "botUserKey", properties } };
     if (room) userRequest.chat = { id: room, type: "botGroupKey", properties: { botGroupKey: room } };
@@ -228,7 +229,31 @@ async function validateKakaoCleanupFailureV229181() {
     const { say, one } = await start(fx);
     await say("수정 01번 금액 6000원");
     const again = await say("밥 4500원");
-    check(() => assert(again.rows.length === 1 && again.rows[0].id !== one.rows[0].id && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000,4500]", `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 고친 뒤 같은 말: 앞 전송은 끝났으므로 새 번호의 새 기록이다(예전: ‘저장 확인이 지연’ 이 이어지고 기한이 밀렸다)");
+    check(() => assert(again.rows.length === 0 && markers(fx) === 0 && locks(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000]" && again.text === SAME_TEXT("밥 4500원"), `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))} 표식 ${markers(fx)}`),
+      "3 고친 뒤 같은 말(앞 전송이 늦게 다시 온 것일 수 있다): 저장하지 않고 이미 있다고 알리며 끝난 표식을 지운다(예전: ‘저장 확인이 지연’ 이 이어지고 기한이 밀렸다)");
+    const more = await say("밥 4500원");
+    check(() => assert(more.rows.length === 1 && more.rows[0].id !== one.rows[0].id && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000,4500]", `${show(more.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 … 한 번 더 보내면(또 산 것) 새 번호로 저장한다");
+  });
+  await scene("두 건을 보낸 뒤 하나를 고치고 같은 말을 다시 보냄", async (fx) => {
+    const say = person(fx), down = deleteFails(2);
+    const one = await say("밥 4500원\n우유 3000원", { hook: down.hook });
+    check(() => assert(one.rows.length === 2 && markers(fx) === 1, `${show(one.text)} 표식 ${markers(fx)}`), "3 두 건짜리 첫 기록 뒤 표식이 남음");
+    // 같은 때 저장된 두 건의 번호는 기록 번호(무작위) 차례라 목록에서 읽는다.
+    const milk = /(\d\d)번 우유/.exec((await say("오늘기록")).text)?.[1];
+    const fixed = await say(`수정 ${milk}번 금액 3300원`);
+    check(() => assert(show(amountsOf(fx, one.rows[0].user_id).sort((a, b) => a - b)) === "[3300,4500]", `${milk}번 ${show(fixed.text)}`), "3 두 건 가운데 우유를 고침");
+    const again = await say("밥 4500원\n우유 3000원");
+    check(() => assert(again.rows.length === 0 && markers(fx) === 0 && show(amountsOf(fx, one.rows[0].user_id).sort((a, b) => a - b)) === "[3300,4500]" && /저장하지 않았어요/.test(again.text), `${show(again.text)} ${show(amountsOf(fx, one.rows[0].user_id))}`), "3 두 건 가운데 하나를 고친 뒤 같은 말: 어느 것도 새로 저장하지 않는다");
+    const taxi = await say("택시 11000원");
+    check(() => assert(taxi.rows.length === 1, show(taxi.text)), "3 … 그다음 기록은 저장된다");
+  });
+  await scene("표식이 남은 채 고치고 같은 말을 다시 보냈는데 표식을 지우지 못함", async (fx) => {
+    const { say, one } = await start(fx);
+    await say("수정 01번 금액 6000원");
+    const again = await say("밥 4500원", { hook: deleteFails(2).hook });
+    check(() => assert(again.rows.length === 0 && markers(fx) === 1 && show(amountsOf(fx, one.rows[0].user_id)) === "[6000]", `${show(again.text)} 표식 ${markers(fx)}`), "3 끝난 표식을 지우지 못해도 새로 저장하지 않는다");
+    const taxi = await say("택시 11000원");
+    check(() => assert(taxi.rows.length === 1 && markers(fx) === 0, `${show(taxi.text)} 표식 ${markers(fx)}`), "3 … 남은 표식은 다음 기록이 지운다");
   });
   await scene("표식이 남은 채 고치지 않고 같은 말을 다시 보냄", async (fx) => {
     const { say, one } = await start(fx);
@@ -282,7 +307,7 @@ async function validateKakaoReleasePriorityV229181() {
     for (let i = 0; i < releases; i += 1) leases.push(await claimOperationLease(env, { key: `v181-priority-${used}-${i}`, owner: `v181-owner-${i}` }));
     env.__AB_DB_BUDGET.used = used;
     const ran = [];
-    if (optional) await deferKakaoAfterReply(env, async () => { ran.push("선택"); }, { cost: 5 });
+    if (optional) await deferKakaoAfterReply(env, async () => { env.__AB_DB_BUDGET.used += 5; ran.push("선택"); }, { cost: 5 });
     await deferKakaoAfterReply(env, async () => { env.__AB_DB_BUDGET.used += 1; ran.push("정리"); if (cleanupFails) throw new Error("synthetic cleanup failure"); }, { cost: 1, held: true });
     for (const lease of leases) await deferKakaoAfterReply(env, async () => { await releaseOperationLease(env, lease); ran.push("해제"); }, { cost: 1, critical: true });
     const reserve = kakaoAfterReplyReserveV229181(env.__AB_KAKAO_REQUEST.afterReply);
@@ -295,7 +320,7 @@ async function validateKakaoReleasePriorityV229181() {
       ["1:1, 48회", 48, 1, {}, "정리,해제", 50, 2],
       ["새 방, 46회·잠금 넷", 46, 4, {}, "해제,해제,해제,해제", 50, 5],
       ["새 방, 45회·잠금 넷", 45, 4, {}, "정리,해제,해제,해제,해제", 50, 5],
-      ["선택 작업은 정리·해제 몫을 남길 때만(43회)", 43, 1, { optional: true }, "선택,정리,해제", 45, 2],
+      ["선택 작업은 정리·해제 몫을 남길 때만(43회 — 셋을 다 쓰면 꼭 50회)", 43, 1, { optional: true }, "선택,정리,해제", 50, 2],
       ["선택 작업이 몫을 먹게 되면 건너뜀(44회)", 44, 1, { optional: true }, "정리,해제", 46, 2],
       ["정리가 실패해도 잠금은 푼다", 40, 1, { cleanupFails: true }, "정리,해제", 42, 2],
     ];
@@ -333,9 +358,10 @@ async function validateKakaoFirstSelectionRaceV229181() {
 }
 async function validateKakaoFirstConcurrentV229181() {
   const personal = (fx, uid) => new Set(fx.db.household_members.filter((row) => row.user_id === uid).map((row) => row.household_id)).size;
-  for (const [name, texts] of [["같은 말", ["밥 4500원", "밥 4500원"]], ["다른 말", ["밥 4500원", "커피 3000원"]]]) await scene(`동시에 온 첫 요청 — ${name}`, async (fx) => {
+  const pairs = [["같은 말", ["밥 4500원", "밥 4500원"]], ["다른 말", ["밥 4500원", "커피 3000원"]]];
+  for (const [name, texts, together] of pairs.flatMap(([kind, said]) => [[`${kind}·다른 Worker`, said, false], [`${kind}·같은 Worker`, said, true]])) await scene(`동시에 온 첫 요청 — ${name}`, async (fx) => {
     const a = person(fx), b = person(fx);
-    const replies = await Promise.all([a(texts[0]), b(texts[1])]);
+    const replies = await Promise.all([a(texts[0], { together }), b(texts[1], { together })]);
     const uid = fx.db.users.find((row) => row.kakao_user_key === "v181-new")?.id;
     const saved = fx.db.transactions.filter((row) => row.user_id === uid);
     check(() => assert(uid && personal(fx, uid) === 1, `가계부 ${personal(fx, uid)}개`), `5 동시 첫 요청(${name}): 개인 가계부는 하나다`);

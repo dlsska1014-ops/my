@@ -752,7 +752,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // ‘😀 + 1,500자’ 가 지나갔다). 공통 입구(handleKakaoSkillStable)가 정한 결정을 받으면 그대로 쓴다 — 반복 방지·늦은 답·지표 쓰기와 같은 결정이다(결정을 받지 않고 부르는 곳 —
   // 분류 단계 단추의 판정 — 은 같은 함수로 같은 글을 잰다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(raw)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
-  // V22.9.181 R3: 예산 설정 단계의 전용 단추(글 전체가 정확히 ‘예산액30만원’·‘설정하기(kqm)’ 꼴 — budget-buttons-v229181.js)는 해석·수정 창·다른 단계·첫 기록보다 먼저 받는다.
+  // V22.9.181 R3: 예산 설정 단계의 전용 단추(글 전체가 정확히 ‘예산 금액 30만원’·‘설정하기(kqmtb)’ 꼴 — budget-buttons-v229181.js)는 해석·수정 창·다른 단계·첫 기록보다 먼저 받는다.
   const budgetButtonV229181 = parseKakaoBudgetButtonV229181(raw);
   if (budgetButtonV229181) return { raw, utterance, roomReauth: null, early: "budget_button", budgetButtonV229181, commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로

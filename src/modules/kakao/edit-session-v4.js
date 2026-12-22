@@ -85,6 +85,25 @@ async function saveKakaoEditSessionV4(env, kakaoUserKey = "", payload = {}, sess
   });
 }
 
+// V22.9.181 R2: 이 요청이 읽은 그 창이 그대로인가를 묻는 조건(주소). 창의 글 전체를 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)을 본다.
+function kakaoEditWindowFilterV229181(kakaoUserKey = "", payload = {}, session = {}) {
+  const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
+  params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
+  if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
+  return params;
+}
+
+// V22.9.181(Codex 처음 검토 P1-03): 열린 창의 다음 단계는 이 요청이 읽은 그 창이 그대로일 때만 적는다(쓰기 한 번 — 호출 수는 예전과 같다). 예전에는 조건 없이 적어, 그사이 다른 요청
+// (‘예산설정’)이 닫은 창을 되살렸고, 이어서 고른 ‘전체 월 예산’ 이 그 기록의 내용이 됐다. 적었으면 true, 창이 닫혔거나 바뀌었으면 false(쓰지 않는다). 저장소 실패는 예전처럼 던진다.
+async function saveKakaoEditStepV229181(env, kakaoUserKey = "", payload = {}, stored = {}, session = {}) {
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${kakaoEditWindowFilterV229181(kakaoUserKey, payload, stored)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(session) }) });
+  if (Array.isArray(rows) && rows.length) { AB_KAKAO_EDIT_SESSION_HINTS.set(kakaoEditSessionHintKey(kakaoUserKey, payload), Date.now()); return true; }
+  // 같은 단추를 두 번 눌러 먼저 온 쪽이 같은 물음을 이미 적어 두었으면(같은 기록·단계·글·목록) 그 물음이 열려 있는 것이다 — 예전처럼 같은 물음을 보인다. 이 읽기는 적지 못했을 때만 한다.
+  const now = await getKakaoEditSessionV4(env, kakaoUserKey, payload).catch(() => null);
+  const asked = (window) => JSON.stringify([String(window?.entryId || ""), window?.step || "", window?.lastBotMsg || "", window?.valueOptions || null]);
+  return !!now && asked(now) === asked(session);
+}
+
 // V22.9.181 R2(A5-02·A7-04·A7-10): 다음 말을 받을 물음(예산 메뉴·가계부 고르기·예산 확인)을 열기 전에 이 대화의 열린 수정 창을 닫는다. 예전에는 창이 남아 그 물음의 답을 먼저
 // 받았다 — ‘예산설정 → 전체 월 예산’ 이 01번 내용이 되고, ‘가계부전환 → 7’ 이 01번을 지웠다. 읽은 그 창일 때만 비운다(그사이 다른 기록의 창이 열렸으면 그 창을 지우지 않는다).
 // 시간이 지난 창도 비운다(남아 있으면 가계부 고르기의 ‘1번’ 을 지난 수정의 답으로 알렸다). 읽지 못했거나 닫지 못했으면 ok: false — 부르는 곳은 새 물음을 열지 않고
@@ -96,11 +115,7 @@ async function closeKakaoEditWindowV229181(env, kakaoUserKey = "", payload = {})
   try {
     const session = await getKakaoEditSessionV4(env, kakaoUserKey, payload);
     if (session) {
-      // 창의 글 전체를 주소에 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)이 그대로인지 본다.
-      const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
-      params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
-      if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
-      const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
+      const rows = await supabase(env, `/rest/v1/accountbook_settings?${kakaoEditWindowFilterV229181(kakaoUserKey, payload, session)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
       if (!Array.isArray(rows) || !rows.length) return { ok: false, line: "" };
     }
     clearKakaoEditSessionHintV229126(kakaoUserKey, payload);
@@ -217,6 +232,9 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
       if (guardSpender) outcome = await deleteTransactionIfUnchanged(env, row, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND, onlyConditional: onlyUnchanged });
       else await deleteTransactionWithAudit(env, row.id, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
     } catch (err) {
+      // V22.9.181(Codex 처음 검토 P2-02): 저장소가 분명히 거절해 지우지 않았으면 먼저 담아 둔 이 기록을 복구 목록에서 뺀다. 예전에는 남아, 이어서 보낸 ‘복구’ 가 지우지 않은 이 기록을
+      // 되살렸다고 답하고 앞서 지운 기록은 그대로였다. 결과를 모르면(시간 초과·끊김) 지웠을 수 있으므로 남긴다.
+      if (isDefiniteStorageFailure(err)) { try { assertFresh(); await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, previous); } catch (_) {} }
       throw Object.assign(new Error(`kakao_delete_failed: ${safeError(err)}`, { cause: err }), { kakaoDeletePhase: true });
     }
     if (outcome === "changed") {
@@ -1073,7 +1091,7 @@ export {
   parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
   parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
   postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
-  saveKakaoEditSessionV4, splitKakaoEditDatePrefixV4, stripKakaoEditDatePrefixV4, twoDigitSeq,
-  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  saveKakaoEditSessionV4, saveKakaoEditStepV229181, splitKakaoEditDatePrefixV4,
+  stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end

@@ -584,7 +584,8 @@ await scene(async (fx) => {
 // 되살린 뒤의 위험을 말한다(‘복구’ 는 창을 비켜 같은 기록을 되살리고, 창은 다시 그 기록을 고친다).
 // 각 장면은 다음 말이 실제로 무엇을 하는지까지 본다(줄이 말한 대로인지).
 const sessionKeyCall = ({ url, init }) => url.pathname === "/rest/v1/accountbook_settings" && (/"key":"kakao_edit_v4:/.test(String(init?.body || "")) || decodeURIComponent(url.search).includes("key=eq.kakao_edit_v4:"));
-const sessionWrite = (call) => call.method === "POST" && sessionKeyCall(call);
+// V22.9.181: 이어 가는 단계는 읽은 창이 그대로일 때만 적는 조건부 쓰기(PATCH)다. 창을 닫거나 새로 여는 쓰기는 예전처럼 POST 다.
+const sessionWrite = (call) => ["POST", "PATCH"].includes(call.method) && sessionKeyCall(call);
 const CLOSE_LINE = "⚠️ 5분 안에 숫자나 짧은 말을 보내면 수정 창에 열려 있던 기록이 바뀌거나 지워질 수 있어요(수정 창을 닫지 못했어요). 새 기록은 5분 뒤에 ‘커피 4500원’처럼 내용과 금액을 함께 보내 주세요.";
 const CLOSE_LINE_GONE = "⚠️ 5분 안에 이 기록을 되살린 뒤 숫자나 짧은 말을 보내면 그 기록이 바뀌거나 지워질 수 있어요(수정 창을 닫지 못했어요). 새 기록은 5분 뒤에 ‘커피 4500원’처럼 내용과 금액을 함께 보내 주세요.";
 const CLOSE_HEAD = "수정 창을 닫지 못했어요";

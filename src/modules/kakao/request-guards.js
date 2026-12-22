@@ -50,7 +50,9 @@ import {
 import {
   kakaoCommandGuardQuickRepliesV229181, kakaoCommandGuardTextV229181, kakaoCommandGuardV229181,
 } from "./command-guard-v229181.js";
-import { parseKakaoBudgetButtonV229181 } from "./budget-buttons-v229181.js";
+import {
+  kakaoRoomBareAmountAskV229181, parseKakaoBudgetButtonV229181,
+} from "./budget-buttons-v229181.js";
 import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
   extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
@@ -410,6 +412,9 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   const budgetButton = parseKakaoBudgetButtonV229181(utterance);
   if (budgetButton?.kind === "confirm") return kakaoText("예산 저장 확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘남은예산’에서 확인해 주세요.", [["남은예산", "남은예산"]]);
   if (budgetButton) return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${budgetButton.text}’ 버튼을 다시 눌러 주세요.`, [[budgetButton.text, budgetButton.text]]);
+  // 단톡방의 맨 ‘30만원’(앞 판의 금액 단추)은 저장하지 않고 묻거나 열린 수정 창·예산 단계가 받는다(Codex 처음 검토 P2-03) — ‘기록 저장 확인이 늦어지고 있어요’ 가 아니라 다시 보내게 한다. 어느 쪽이든
+  // 다시 보내도 기록이 생기지 않는다.
+  if (kakaoRoomBareAmountAskV229181(utterance, payload)) { const word = stripKakaoBotMention(String(utterance || "").trim()); return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${word}’ 버튼을 눌러 다시 물어봐 주세요.`, [[word, word]]); }
   const text = stripLeadingCommand(utterance);
   // V22.9.173: 정산 완료·지출자 한꺼번에 바꾸기 — 누르면 바뀌는 말은 다시 누르지 말라고, 되묻기만 하는 말은 다시 보내라고 알린다(이름의 수를 금액으로 읽기 전에).
   const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });
@@ -606,9 +611,10 @@ const KAKAO_GUARD_SAYS_TODAY_V229120 = /오늘(?:은|는|도|만|이|에|까지|
 // 날짜 말 둘(kakaoGuardTwoDatesV229153)에는 넣지 않는다 — 버린 조각과 기록이 각기 날짜 말을 가진 글(‘어제 회식하고 오늘 해장국 9000’)은 기록의 날짜 말이 그 기록의 날이다.
 // V22.9.181 R4: 지나간 달 말만 있고 날이 없는 먹고 마시는 돈·택시(‘지난달 커피 4500원’ — 예전에는 오늘 기록)는 그 달의 어느 날인지 알 수 없어 묻는다. 다달이 내는 돈·밀린 돈(‘지난달 관리비’·
 // ‘지난달 술값’·‘지난달 회식 정산’·‘지난달 교통카드’)은 오늘 낸 것이라 예전처럼 저장한다(V22.9.141 결정). 분류는 해석기가 정한 이름으로 본다.
-const KAKAO_MONTH_ONLY_V229181 = /^((?:지지난|저저번|지난|저번)\s?달)((?:\s[가-힣A-Za-z]+){1,2})$/;
+// 낱말은 셋까지, 숫자가 든 가게 이름(‘지난달 GS25’)도 본다. 밀린 돈 말은 낱말마다 본다 — ‘샌드위치’·‘갈비’·‘부산’ 의 끝 글자는 그 말이 아니다.
+const KAKAO_MONTH_ONLY_V229181 = /^((?:지지난|저저번|지난|저번)\s?달)((?:\s[가-힣A-Za-z0-9]+){1,3})$/;
 const KAKAO_MONTH_ONLY_CATEGORIES_V229181 = new Set(["식비", "외식", "배달", "카페/간식", "장보기", "편의점", "택시"]);
-const KAKAO_MONTH_ONLY_LATE_V229181 = /(?:비|값|요금|대금|이자|외상|미납|밀린|분|치|몫|산|쓴|먹은|마신|시킨|정산|송금|이체|입금|환불|반품|취소|수선|교환)(?=\s|$)/;
+const KAKAO_MONTH_ONLY_LATE_V229181 = /(?:(?<!갈)비|값|요금|대금|이자|외상|미납|밀린|몫|먹은|마신|시킨|정산|송금|이체|입금|환불|반품|취소|수선|교환|갚음|갚은|갚기|갚아|빌린|빌렸던|(?:^|\s)(?:산|쓴|낸)|(?:^|\s|[달월주일])(?:분|치))(?=\s|$)/;
 function kakaoMonthOnlyV229181(row, memo) {
   const m = row.type === "expense" && KAKAO_MONTH_ONLY_CATEGORIES_V229181.has(String(row.category || "").trim()) ? KAKAO_MONTH_ONLY_V229181.exec(memo) : null;
   // 메모에서 빠진 말(‘지난달 회식 정산’ 의 ‘정산’)도 보도록 원문으로도 본다.
@@ -623,7 +629,8 @@ function kakaoGuardDateLeftV229120(text, rows, today) {
   const droppedBefore = dropped.some((piece) => KAKAO_DATE_BEFORE_V229120.test(piece)) && !rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.raw_text)));
   if (before && (rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.memo))) || droppedBefore) &&
       !(saysToday && rows.every((row) => String(row.transaction_date || "") === today))) return before[0].replace(/^[\s,]+/, "");
-  if (saysToday) return "";
+  // V22.9.181: ‘오늘’ 은 그 말이 든 기록의 날이다 — ‘지난달 택시 8000원⏎오늘 커피 4500원’ 의 앞 줄은 지난달의 어느 날인지 모르는 기록이다(다른 날짜 말의 판정은 예전 그대로 글 전체로 본다).
+  if (saysToday) return rows.map((row) => String(row.transaction_date || "") === today && !KAKAO_GUARD_SAYS_TODAY_V229120.test(kakaoGuardNormV229120(row.raw_text)) ? kakaoMonthOnlyV229181(row, kakaoGuardNormV229120(row.memo)) : "").find(Boolean) || "";
   for (const row of rows) {
     if (String(row.transaction_date || "") !== today) continue;
     for (const memo of [kakaoGuardNormV229120(row.memo), ...dropped]) {
@@ -3216,18 +3223,19 @@ function kakaoDotQuantityAskTextV229167(utterance = "") {
 // V22.9.181 R4: 날짜 말을 읽지 못한 글의 답. 꼴은 끝까지 읽었는데 그런 날이 없으면(‘2월 30일’·‘13월 5일’·‘지난달 31일’) 예전 글 그대로이고, 날짜를 끝까지 읽지 못한 글(‘지난달 25만원 학원비’·
 // ‘작년 12-31 택시’·‘12월 3명 회식’)은 달력 이야기 대신 연·월·일을 적어 달라고 한다. 잘못 읽은 날짜는 말하지 않는다. 예문의 날짜는 다른 되묻기처럼 사흘 전이다.
 // 달 말·연도·‘월’·‘말일’ 이 없는 꼴(‘피자 1/2판 12000원’)의 답은 예전 글 그대로다.
-const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s{0,2}달|이달|담달)\s{0,2}\d|(?:^|\s)20\d{2}\s{0,2}[.\-/년]\s{0,2}\d|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?\s{0,2}\d{1,2}\s{0,2}[월./-]|\d{1,2}\s{0,2}월\s{0,2}\d|말일/;
-const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s{0,2}[.\-/년]\s{0,2})?(\d{1,2})\s{0,2}(?:월\s{0,2}|[./-])(\d{1,2})(?!\d)\s{0,2}일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s{0,2}달\s{0,2}(\d{1,2})\s{0,2}일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
+const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s{0,2}달|이달|담달)\s{0,2}\d|(?:^|\s)20\d{2}\s{0,2}[.\-/년]\s{0,2}\d|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?의?\s{0,2}\d{1,2}\s{0,2}[월./-]|\d{1,2}\s{0,2}월의?\s{0,2}\d|말일/;
+const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s{0,2}[.\-/년]\s{0,2}|(재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?\s{0,2})?(\d{1,2})\s{0,2}(?:월\s{0,2}|[./-])(\d{1,2})(?!\d)\s{0,2}일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s{0,2}달\s{0,2}(\d{1,2})\s{0,2}일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
 const KAKAO_NO_SUCH_MONTH_V229181 = /(?:20\d{2}\s{0,2}년|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?)\s{0,2}(?:0{1,2}|1[3-9]|[2-9]\d)\s{0,2}월/;
 function kakaoDateOffCalendarV229181(text, today) {
   const [year, month] = String(today).split("-").map(Number);
   const real = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
   if (KAKAO_NO_SUCH_MONTH_V229181.test(text)) return true;
   for (const m of String(text || "").matchAll(KAKAO_WHOLE_DATE_V229181)) {
-    const back = { 지지난: -2, 저저번: -2, 지난: -1, 저번: -1, 이번: 0, 다음: 1 }[m[4]];
-    const ok = m[4] ? Number(m[5]) >= 1 && Number(m[5]) <= new Date(Date.UTC(year, month + back, 0)).getUTCDate()
-      : m[6] ? Number(m[6]) >= 1 && Number(m[6]) <= 31
-        : m[7] ? real(Number(m[7]), Number(m[8]), Number(m[9])) : real(Number(m[1] || year), Number(m[2]), Number(m[3]));
+    const back = { 지지난: -2, 저저번: -2, 지난: -1, 저번: -1, 이번: 0, 다음: 1 }[m[5]];
+    const far = { 재작년: -2, 작년: -1, 지난해: -1, 내년: 1, 다음해: 1 }[String(m[2] || "").replace(/\s/g, "")] || 0;
+    const ok = m[5] ? Number(m[6]) >= 1 && Number(m[6]) <= new Date(Date.UTC(year, month + back, 0)).getUTCDate()
+      : m[7] ? Number(m[7]) >= 1 && Number(m[7]) <= 31
+        : m[8] ? real(Number(m[8]), Number(m[9]), Number(m[10])) : real(Number(m[1] || year + far), Number(m[3]), Number(m[4]));
     if (!ok) return true;
   }
   return false;

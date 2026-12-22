@@ -10,7 +10,7 @@ import * as parsers from "../src/modules/client/shared-input-parsers.js";
 import * as nlu from "../src/modules/client/shared-input-nlu.js";
 import { formatMessage } from "../src/modules/kakao/reply-texts.js";
 
-const { check, assert, show, finish } = suite("V22.9.181 웹 빈 날짜 — 보낸 빈 날짜는 거절, 안 보낸 날짜는 그대로 검사 통과");
+const { check, assert, show, fail, finish } = suite("V22.9.181 웹 빈 날짜 — 보낸 빈 날짜는 거절, 안 보낸 날짜는 그대로 검사 통과");
 const HH = "house-home", TODAY = "2026-12-21", OLD_DAY = "2026-07-07", ROW = "tx-v229181-date";
 const MESSAGE = "날짜를 확인해 주세요. 기록은 변경되지 않았습니다.";
 const paramOf = (location, name) => new URL(location || "/", BASE).searchParams.get(name);
@@ -33,6 +33,9 @@ async function send(fx, path, fields, cookie) {
   const before = new Map(fx.db.transactions.map((row) => [row.id, JSON.stringify(row)]));
   const res = await post(fx, path, Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), { cookie });
   const row = (item) => `${item.transaction_date}|${item.amount}|${item.memo}`;
+  // 이 검사의 어느 길도 기록을 지우지 않는다.
+  const left = new Set(fx.db.transactions.map((item) => item.id));
+  for (const [id, old] of before) if (!left.has(id)) fail(`${path} 가 기록을 지웠다: ${old.slice(0, 200)}`);
   return { ...res, err: paramOf(res.location, "err"), msg: paramOf(res.location, "msg"), added: fx.db.transactions.filter((item) => !before.has(item.id)).map(row), changed: fx.db.transactions.filter((item) => before.has(item.id) && before.get(item.id) !== JSON.stringify(item)).map(row) };
 }
 const add = (userId) => ({ household_id: HH, month: "2026-12", type: "expense", transaction_date: TODAY, amount: "4500", memo: "커피", category: "카페", payment_method: "현금", user_id: userId, return_to: "/app?household_id=house-home&month=2026-12" });
@@ -105,6 +108,12 @@ await withClock(TODAY, () => fixture(async (fx) => {
   check(() => assert(sent.err === "invalid_date" && !sent.added.length, show([sent.err, sent.added.length])), "손으로 비운 날짜가 그대로 와도 서버가 막는다");
   const auto = await webAdd(fx, { transaction_date: "", quick_manual_date: "0", amount: "4,500", memo: "커피", raw_text: "커피 4500원", user_id: "user-bin" });
   check(() => assert(auto.err === "invalid_date" && !auto.added.length, show([auto.err, auto.added.length])), "손대지 않은 표시와 빈 날짜가 함께 와도 오늘로 저장하지 않는다");
+  // 임시저장에서 되살릴 때도 원문의 날짜를 다시 본다: 옛 화면이 채운 날짜(‘지난달 25만원 학원비’ → 25일)는 비우고, 손으로 고른 날짜와 읽히는 날짜는 그대로 둔다.
+  const drafted = quickPage(home).restore("지난달 25만원 학원비", { amountInput: "250,000", memoInput: "학원비", txDate: "2026-11-25" });
+  check(() => assert(drafted.date === "" && drafted.block === "date" && drafted.saves === false, show(drafted)), "임시저장: 끝까지 읽지 못하는 날짜면 옛 날짜를 비우고 저장을 막는다");
+  const chosen = quickPage(home).restore("지난달 25만원 학원비", { amountInput: "250,000", memoInput: "학원비", txDate: "2026-11-25" }, { date: "1" });
+  check(() => assert(chosen.date === "2026-11-25" && chosen.block === "" && chosen.saves === true, show(chosen)), "임시저장: 손으로 고른 날짜는 그대로다");
+  for (const [text, day] of [["커피 4500원", "2026-12-05"], ["지난달 25일 커피 4500원", "2026-11-25"]]) { const got = quickPage(home).restore(text, { amountInput: "4,500", memoInput: "커피", txDate: day }); check(() => assert(got.date === day && got.block === "" && got.saves === true, show(got)), `임시저장: ‘${text}’ 의 날짜는 그대로다`); }
   const fine = await webAdd(fx, { amount: "4,500", memo: "커피", raw_text: "커피 4500원", user_id: "user-bin" });
   check(() => assert(!fine.err && fine.added.length === 1 && fine.added[0].transaction_date === TODAY, show([fine.err, fine.added])), "평소의 빠른 입력은 그대로 저장한다");
 }));

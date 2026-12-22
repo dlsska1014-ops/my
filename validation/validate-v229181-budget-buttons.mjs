@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // V22.9.181 R3(A8-06·B10-12·B10-13): 예산 설정 단계의 단추가 그 단계 밖에서·다른 질문에 눌려도 잘못 저장하지 않는다.
-//  1. 전용 단추의 꼴은 글 전체가 정확히 ‘예산액30만원’(30·50·100)·‘설정하기(kqm)’ 일 때만이다. 봇 부르기만 떼고 본다.
+//  1. 전용 단추의 꼴은 글 전체가 정확히 ‘예산 금액 30만원’(30·50·100)·‘설정하기(kqmtb)’ 일 때만이다. 봇 부르기만 떼고 본다.
 //  2. 단추만으로 끝까지 간다(두 채널, 전체·분류 예산). 확인 단추를 누르기 전에는 쓰지 않는다.
 //  3. 단계가 없거나(연 적 없음·취소·끝남·만료·다른 단계·다른 사람) 가계부·달·역할이 바뀐 뒤 누르면 기록도 예산도 바뀌지 않는다. 열린 수정 창·다른 단계는 그대로고, 처음 온 사람의
-//     계정·가계부도 만들지 않는다.
+//     계정·가계부도 만들지 않는다. 가계부가 바뀐 뒤에는 말로 한 승낙·금액·분류도 같다.
 //  4. 확인 단추는 그 질문의 것만 받는다. 표식 없는 ‘설정하기’ 는 앞 판이 연 질문에서만 받는다.
 //  5. 가계부 만들기에만 뜻이 있는 말은 예산 확인·단톡방 연결 확인의 승낙이 아니다. ‘네’·‘좋아요’ 는 예전처럼 승낙이다.
 //  6. 단톡방의 맨 ‘30만원’·‘50만원’·‘100만원’(앞 판의 금액 단추가 보내던 글)은 저장하기 전에 한 번 묻는다. 1:1·다른 금액·덧말이 있는 말은 예전 그대로다.
-//  7. 늦은 답·연달아 누름.
+//  7. 늦은 답·연달아 누름. 저장하는 사이 새로 물은 질문은 지우지 않는다.
 // 픽스처 + app.fetch, DB·바깥 요청 없음.
 import { readFileSync, readdirSync } from "node:fs";
 import { BOT, DAY, WAYS, run, say, suite } from "./lib-save-guard-v229181.mjs";
@@ -29,9 +29,9 @@ const question = (won, scope = "전체 월", month = MONTH) => `${month} ${scope
 const MENTION_LINE = "\n\n단톡방에서는 말 앞에 @말해가계부 를 붙여 보내 주세요.";
 const plain = (text) => String(text || "").replace(MENTION_LINE, "").replaceAll(`${BOT} `, "");
 const labels = (out) => out.buttons.map((button) => button.label);
-const AMOUNTS = ["예산액30만원", "예산액50만원", "예산액100만원"];
+const AMOUNTS = ["예산 금액 30만원", "예산 금액 50만원", "예산 금액 100만원"];
 const TOTAL = ["예산설정", "전체 월 예산"], FOOD = ["예산설정", "카테고리별 예산", "식비"];
-const CONFIRM = /^설정하기\([a-z]{3}\)$/;
+const CONFIRM = /^설정하기\([a-z]{5}\)$/;
 const ROOM_KEY = "v181-guard-room";
 
 const parsed = (row) => { try { return JSON.parse(row?.value || "null"); } catch { return null; } };
@@ -53,23 +53,27 @@ const quiet = (out) => out.untouched && !out.aliases.length && !out.households &
 
 // ── 1. 꼴 ──────────────────────────────────────────────────────────────────────────────────
 for (const [raw, want] of [
-  ["예산액30만원", { kind: "amount", text: "예산액30만원", amount: 300000 }],
-  ["예산액50만원", { kind: "amount", text: "예산액50만원", amount: 500000 }],
-  ["예산액100만원", { kind: "amount", text: "예산액100만원", amount: 1000000 }],
-  [`${BOT} 예산액30만원`, { kind: "amount", text: "예산액30만원", amount: 300000 }],
-  [" 예산액30만원 ", { kind: "amount", text: "예산액30만원", amount: 300000 }],
-  ["설정하기(kqm)", { kind: "confirm", text: "설정하기(kqm)", mark: "kqm" }],
-  [`${BOT} 설정하기(abz)`, { kind: "confirm", text: "설정하기(abz)", mark: "abz" }],
+  ["예산 금액 30만원", { kind: "amount", text: "예산 금액 30만원", amount: 300000 }],
+  ["예산 금액 50만원", { kind: "amount", text: "예산 금액 50만원", amount: 500000 }],
+  ["예산 금액 100만원", { kind: "amount", text: "예산 금액 100만원", amount: 1000000 }],
+  [`${BOT} 예산 금액 30만원`, { kind: "amount", text: "예산 금액 30만원", amount: 300000 }],
+  [" 예산 금액 30만원 ", { kind: "amount", text: "예산 금액 30만원", amount: 300000 }],
+  ["설정하기(kqmtb)", { kind: "confirm", text: "설정하기(kqmtb)", mark: "kqmtb" }],
+  [`${BOT} 설정하기(abzzz)`, { kind: "confirm", text: "설정하기(abzzz)", mark: "abzzz" }],
 ]) check(() => assert(show(parseKakaoBudgetButtonV229181(raw)) === show(want), show(parseKakaoBudgetButtonV229181(raw))), `1 단추: ${JSON.stringify(raw)}`);
 for (const raw of [
-  "", "예산액", "예산액 30만원", "예산액30 만원", "예산액３０만원", "예산액40만원", "예산액300만원", "예산액30만원으로", "예산액30만원.", "예산액30만원\n커피 4500원", "커피 4500원\n예산액30만원", "식비 예산액30만원", "기록 예산액30만원",
-  "30만원", "설정하기", "설정하기()", "설정하기(ab)", "설정하기(abcd)", "설정하기(ABC)", "설정하기(가나다)", "설정하기(123)", "설정하기 (abc)", "설정하기(abc)요", "이 이름으로 만들기(abc)",
+  "", "예산 금액", "예산액30만원", "예산금액30만원", "예산금액 30만원", "예산 금액30만원", "예산  금액 30만원", "예산 금액 30 만원", "예산 금액 ３０만원", "예산 금액 40만원", "예산 금액 300만원", "예산 금액 30만원으로", "예산 금액 30만원.", "예산 금액 30만원\n커피 4500원",
+  "커피 4500원\n예산 금액 30만원", "식비 예산 금액 30만원", "기록 예산 금액 30만원",
+  "30만원", "설정하기", "설정하기()", "설정하기(abc)", "설정하기(abcd)", "설정하기(abcdef)", "설정하기(ABCDE)", "설정하기(가나다라마)", "설정하기(12345)", "설정하기 (abcde)", "설정하기(abcde)요", "이 이름으로 만들기(abcde)",
 ]) check(() => assert(parseKakaoBudgetButtonV229181(raw) === null, show(parseKakaoBudgetButtonV229181(raw))), `1 단추가 아니다: ${JSON.stringify(raw)}`);
 {
   const marks = Array.from({ length: 400 }, (_, i) => kakaoBudgetQuestionMarkV229181("hh", MONTH, "__total", 300000, 1700000000000 + i));
-  check(() => assert(marks.every((mark) => /^[a-hjkmnp-z]{3}$/.test(mark)), show(marks.filter((mark) => !/^[a-hjkmnp-z]{3}$/.test(mark)))), "1 표식은 영문 소문자 셋(숫자·헷갈리는 글자 없음)");
-  check(() => assert(new Set(marks).size > 370 && marks.every((mark, i) => !i || mark !== marks[i - 1]), String(new Set(marks).size)), "1 같은 금액을 다시 물어도 표식이 다르다");
-  check(() => assert(kakaoBudgetConfirmWordV229181("kqm") === "설정하기(kqm)" && ["", undefined, "KQM", "12", "kqmx"].every((mark) => kakaoBudgetConfirmWordV229181(mark) === "설정하기"), "글"), "1 확인 단추의 글 — 표식이 없으면(앞 판이 연 질문) ‘설정하기’");
+  check(() => assert(marks.every((mark) => /^[a-hjkmnp-z]{5}$/.test(mark)), show(marks.filter((mark) => !/^[a-hjkmnp-z]{5}$/.test(mark)))), "1 표식은 영문 소문자 다섯(숫자·헷갈리는 글자 없음)");
+  check(() => assert(new Set(marks).size === marks.length, String(new Set(marks).size)), "1 같은 금액을 다시 물어도 표식이 다르다(400번 모두)");
+  // 세 글자이던 때 같은 표식이 된 두 질문(Codex 처음 검토 P1-06 — 5.7초 사이의 30만원·50만원). 시각을 고정해 견준다.
+  const at = (amount, now) => kakaoBudgetQuestionMarkV229181("00000000-0000-4000-8000-000000000001", MONTH, "__total", amount, now);
+  check(() => assert(at(300000, 1797822000000) !== at(500000, 1797822005661), show([at(300000, 1797822000000), at(500000, 1797822005661)])), "1 세 글자에서 겹치던 두 질문의 표식이 다르다");
+  check(() => assert(kakaoBudgetConfirmWordV229181("kqmtb") === "설정하기(kqmtb)" && ["", undefined, "KQMTB", "12", "kqm", "kqmtbx"].every((mark) => kakaoBudgetConfirmWordV229181(mark) === "설정하기"), "글"), "1 확인 단추의 글 — 표식이 없으면(앞 판이 연 질문) ‘설정하기’");
   const quick = kakaoBudgetAmountQuickReplies().map((item) => `${item.label ?? item[0]}→${item.messageText ?? item[1]}`);
   check(() => assert(show(quick) === show([...AMOUNTS, "직접 입력", "취소"].map((word) => `${word}→${word}`)), show(quick)), "1 금액 단추는 이름 = 보내는 글이다(단톡방 단추는 이름을 보낸다)");
 }
@@ -87,7 +91,7 @@ for (const [way, room] of WAYS) {
   for (const [path, scope, category] of [[TOTAL, "전체 월", "__total"], [FOOD, "식비", "식비"]]) {
     const asked = await run(path, { room });
     check(() => assert(labels(asked).join() === [...AMOUNTS, "직접 입력", "취소"].join() && asked.buttons.every((button) => !button.say || button.say === button.label), show(asked.buttons)), name(`2 ${scope} 금액 물음의 단추`));
-    for (const [button, won, amount] of [["예산액30만원", "300,000", 300000], ["예산액50만원", "500,000", 500000], ["예산액100만원", "1,000,000", 1000000]]) {
+    for (const [button, won, amount] of [["예산 금액 30만원", "300,000", 300000], ["예산 금액 50만원", "500,000", 500000], ["예산 금액 100만원", "1,000,000", 1000000]]) {
       const confirm = await run([...path, { press: button }], { room });
       check(() => assert(plain(confirm.text) === question(won, scope) && confirm.untouched && show(confirm.flows) === show(["budget_setup/confirm"]) && confirm.nlu === "clarify" && confirm.intent === "BUDGET_SETUP", show([confirm.text, confirm.budgets, confirm.added, confirm.flows, confirm.nlu, confirm.intent])), name(`2 ${scope} [${button}] → 확인 물음(아직 쓰지 않는다)`));
       check(() => assert(CONFIRM.test(labels(confirm)[0]) && labels(confirm).slice(1).join() === "다시 입력,취소" && labels(confirm).every((label) => label.length <= 14), show(confirm.buttons)), name(`2 ${scope} [${button}] → 확인 단추는 그 질문의 표식을 싣는다`));
@@ -101,23 +105,23 @@ for (const [way, room] of WAYS) {
     check(() => assert(show(typed.budgets) === show([`${MONTH}|__total|450000`]) && !typed.added.length, show([typed.budgets, typed.added, typed.text])), name("2 금액을 친 뒤에도 확인 단추로 저장한다"));
     const asked = await run([...TOTAL, "식비로 90만원", "예산으로 정하기", { press: "설정하기" }], { room });
     check(() => assert(show(asked.budgets) === show([`${MONTH}|__total|900000`]) && !asked.added.length, show([asked.budgets, asked.added, asked.text])), name("2 되묻기의 [예산으로 정하기] 뒤에도 확인 단추로 저장한다"));
-    const swapped = await run([...TOTAL, { press: "예산액30만원" }, { press: "예산액50만원", from: 1 }], { room });
+    const swapped = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "예산 금액 50만원", from: 1 }], { room });
     check(() => assert(plain(swapped.text) === question("500,000") && swapped.untouched && labels(swapped)[0] !== labels(swapped.replies[2])[0], show([swapped.text, labels(swapped)])), name("2 확인을 묻는 중 앞 카드의 다른 금액을 누르면 그 금액으로 다시 묻는다"));
-    const swappedSaved = await run([...TOTAL, { press: "예산액30만원" }, { press: "예산액50만원", from: 1 }, { press: "설정하기" }], { room });
+    const swappedSaved = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "예산 금액 50만원", from: 1 }, { press: "설정하기" }], { room });
     check(() => assert(show(swappedSaved.budgets) === show([`${MONTH}|__total|500000`]), show(swappedSaved.budgets)), name("2 … 그 확인 단추는 바꾼 금액을 저장한다"));
-    const swappedOld = await run([...TOTAL, { press: "예산액30만원" }, { press: "예산액50만원", from: 1 }, { press: "설정하기", from: 2 }], { room });
+    const swappedOld = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "예산 금액 50만원", from: 1 }, { press: "설정하기", from: 2 }], { room });
     check(() => assert(swappedOld.untouched && plain(swappedOld.text) === `${AGAIN}\n${question("500,000")}`, show([swappedOld.budgets, swappedOld.text])), name("2 … 앞 금액의 확인 단추는 저장하지 않는다"));
   }
 
   // ── 3. 단계 밖 ────────────────────────────────────────────────────────────────────────────
-  const done = [...TOTAL, { press: "예산액30만원" }, { press: "설정하기" }];
+  const done = [...TOTAL, { press: "예산 금액 30만원" }, { press: "설정하기" }];
   const expire = changeFlow((flow) => { if (!(flow.expires_at > Date.now())) throw new Error("열린 단계가 아니다"); flow.expires_at = Date.now() - 1000; });
-  for (const [label, before, words = ["예산액30만원", "설정하기(abc)"], flows = []] of [
+  for (const [label, before, words = ["예산 금액 30만원", "설정하기(abcde)"], flows = []] of [
     ["단계를 연 적 없음", []],
     ["취소한 뒤", [...TOTAL, "취소"]],
-    ["예산 메뉴만 연 뒤", ["예산설정"], ["예산액30만원", "설정하기(abc)"], ["budget_setup/root"]],
-    ["분류를 고르는 중", ["예산설정", "카테고리별 예산"], ["예산액30만원", "설정하기(abc)"], ["budget_setup/category"]],
-    ["이름을 묻는 중", ["내 이름 설정"], ["예산액30만원", "예산액100만원", "설정하기(abc)"], ["member_alias/name"]],
+    ["예산 메뉴만 연 뒤", ["예산설정"], ["예산 금액 30만원", "설정하기(abcde)"], ["budget_setup/root"]],
+    ["분류를 고르는 중", ["예산설정", "카테고리별 예산"], ["예산 금액 30만원", "설정하기(abcde)"], ["budget_setup/category"]],
+    ["이름을 묻는 중", ["내 이름 설정"], ["예산 금액 30만원", "예산 금액 100만원", "설정하기(abcde)"], ["member_alias/name"]],
     ["단계가 만료된 뒤", [...TOTAL, expire]],
   ]) for (const word of words) {
     const out = await run([...before, word], { room });
@@ -126,100 +130,113 @@ for (const [way, room] of WAYS) {
     check(() => assert(show(out.writes) === show(label === "단계가 만료된 뒤" ? ["POST accountbook_settings"] : []), show(out.writes)), name(`3 ${label} [${word}] → DB 에 쓰지 않는다`));
   }
   for (const [label, steps] of [
-    ["[예산액30만원]", [...done, { press: "예산액30만원", from: 1 }]],
+    ["[예산 금액 30만원]", [...done, { press: "예산 금액 30만원", from: 1 }]],
     ["[설정하기]", [...done, { press: "설정하기", from: 2 }]],
   ]) {
     const out = await run(steps, { room });
     check(() => assert(plain(out.text) === GONE && !out.added.length && show(out.budgets) === show([`${MONTH}|__total|300000`]) && !out.writes.length, show([out.text, out.added, out.budgets, out.writes])), name(`3 저장까지 끝난 뒤 다시 누른 ${label} → 처음 정한 예산 그대로, 지출 없음`));
   }
   // 열린 수정 창은 그대로 있고, 이어 보낸 말이 그 칸의 값이 된다.
-  for (const word of ["예산액30만원", "설정하기(abc)"]) {
+  for (const word of ["예산 금액 30만원", "설정하기(abcde)"]) {
     const out = await run(["수정 01번", "1", word], { room });
     check(() => assert(plain(out.text) === GONE && quiet(out) && out.windows === 1, show([out.text, out.changed, out.windows])), name(`3 금액을 묻는 수정 창에서 [${word}] → 기록도 창도 그대로`));
     const next = await run(["수정 01번", "1", word, "1200"], { room });
     check(() => assert(show(next.changed) === show([`${DAY}|expense|910|장보기|생수| → ${DAY}|expense|1200|장보기|생수|`]) && !next.added.length, show([next.changed, next.added, next.text])), name(`3 … 이어 보낸 ‘1200’ 은 그 창의 금액이다 [${word}]`));
   }
   // 처음 온 사람: 계정·가계부·방 연결을 만들지 않는다.
-  for (const word of ["예산액30만원", "설정하기(abc)"]) {
+  for (const word of ["예산 금액 30만원", "설정하기(abcde)"]) {
     const out = await run([word], { room, seed: "" });
     check(() => assert(plain(out.text) === GONE && quiet(out) && !out.writes.length && out.calls <= 3, show([out.text, out.users, out.households, out.writes, out.calls])), name(`3 처음 온 사람의 [${word}] → 계정도 가계부도 만들지 않는다`));
   }
   // 가계부가 바뀐 뒤.
   for (const [label, steps] of [
-    ["[예산액30만원]", [...TOTAL, otherHousehold(room), "예산액30만원"]],
-    ["[설정하기]", [...TOTAL, { press: "예산액30만원" }, otherHousehold(room), { press: "설정하기" }]],
+    ["[예산 금액 30만원]", [...TOTAL, otherHousehold(room), "예산 금액 30만원"]],
+    ["[설정하기]", [...TOTAL, { press: "예산 금액 30만원" }, otherHousehold(room), { press: "설정하기" }]],
   ]) {
     const out = await run(steps, { room });
     check(() => assert(plain(out.text) === GONE && out.untouched, show([out.text, out.added, out.budgets])), name(`3 단계를 연 뒤 이 대화의 가계부가 바뀌면 ${label} → 어느 가계부의 예산도 바꾸지 않는다`));
   }
+  // 말로 이어 가는 답도 같다(Codex 처음 검토 P1-09): 예산 물음에는 가계부 이름이 없어, 예전에는 ‘네’ 가 앞서 고른 가계부의 예산을 바꿨다. 표식 없는 ‘설정하기’(앞 판의 단추)도 같은 길이다.
+  for (const [label, steps] of [
+    ["‘네’", [...TOTAL, { press: "예산 금액 30만원" }, otherHousehold(room), "네"]],
+    ["앞 판이 연 물음의 ‘설정하기’", [...TOTAL, "30만원", changeFlow((flow) => { delete flow.data.mark_v229181; }), otherHousehold(room), "설정하기"]],
+    ["금액 ‘45만원’", [...TOTAL, otherHousehold(room), "45만원"]],
+    ["분류 ‘식비’", ["예산설정", "카테고리별 예산", otherHousehold(room), "식비"]],
+    ["메뉴 ‘전체 월 예산’", ["예산설정", otherHousehold(room), "전체 월 예산"]],
+  ]) {
+    const out = await run(steps, { room });
+    check(() => assert(plain(out.text) === GONE && out.untouched && !out.flows.length, show([out.text, out.added, out.budgets, out.flows])), name(`3 … 말로 이어 간 ${label} → 어느 가계부의 예산도 바꾸지 않고 단계를 닫는다`));
+  }
   {
-    const typed = await run([...TOTAL, { press: "예산액30만원" }, otherHousehold(room), "네"], { room, inspect: (fx) => (fx.db.accountbook_budgets || []).filter((row) => row.month === MONTH && row.category === "__total" && Number(row.amount) === 300000).map((row) => row.household_id === waterOf(fx).household_id).join() });
-    check(() => assert(show(typed.budgets) === show([`${MONTH}|__total|300000`]) && typed.inspected === "true", show([typed.text, typed.budgets, typed.inspected])), name("3 … 말로 한 ‘네’ 는 예전처럼 그 물음을 연 가계부의 예산이다"));
+    const stopped = await run([...TOTAL, otherHousehold(room), "취소"], { room });
+    check(() => assert(stopped.untouched && !stopped.flows.length && /취소/.test(stopped.text), show([stopped.text, stopped.flows])), name("3 … ‘취소’ 는 예전처럼 취소다"));
+    const alias = await run(["내 이름 설정", otherHousehold(room), "겨울이"], { room });
+    check(() => assert(alias.aliases.join() === "겨울이" && !alias.flows.length, show([alias.text, alias.aliases, alias.flows])), name("3 … 이름을 묻는 단계는 예전처럼 그 단계를 연 가계부의 것이다"));
   }
   // 달이 바뀐 뒤: 금액 단추는 지금 달의 것이 아니고, 확인 단추는 물음에 적힌 달을 저장한다.
   {
     const lastMonth = changeFlow((flow) => { flow.data.month = "2026-11"; });
-    const amount = await run([...TOTAL, lastMonth, "예산액30만원"], { room });
+    const amount = await run([...TOTAL, lastMonth, "예산 금액 30만원"], { room });
     check(() => assert(plain(amount.text) === GONE && amount.untouched, show([amount.text, amount.budgets])), name("3 달이 바뀐 뒤의 금액 단추 → 아무것도 바꾸지 않는다"));
-    const confirm = await run([...TOTAL, { press: "예산액30만원" }, lastMonth, { press: "설정하기" }], { room });
+    const confirm = await run([...TOTAL, { press: "예산 금액 30만원" }, lastMonth, { press: "설정하기" }], { room });
     check(() => assert(show(confirm.budgets) === show(["2026-11|__total|300000"]), show([confirm.budgets, confirm.text])), name("3 확인 단추는 그 물음에 적힌 달의 예산을 저장한다"));
   }
   // 역할.
-  for (const role of ["member", "viewer"]) for (const [label, steps] of [["금액 단추", [...TOTAL, roleTo(role), "예산액30만원"]], ["확인 단추", [...TOTAL, { press: "예산액30만원" }, roleTo(role), { press: "설정하기" }]]]) {
+  for (const role of ["member", "viewer"]) for (const [label, steps] of [["금액 단추", [...TOTAL, roleTo(role), "예산 금액 30만원"]], ["확인 단추", [...TOTAL, { press: "예산 금액 30만원" }, roleTo(role), { press: "설정하기" }]]]) {
     const out = await run(steps, { room });
     check(() => assert(plain(out.text) === "예산은 가계부 주인·관리자만 정할 수 있어요." && out.untouched && !out.flows.length, show([out.text, out.budgets, out.flows])), name(`3 단계를 연 뒤 ${role} 이 된 사람의 ${label} → 거절하고 단계를 닫는다`));
   }
   {
-    const amount = await run([...TOTAL, { text: "예산액30만원", hook: membersDown }], { room });
+    const amount = await run([...TOTAL, { text: "예산 금액 30만원", hook: membersDown }], { room });
     check(() => assert(plain(amount.text) === ROLE_FAILED && amount.untouched && show(amount.flows) === show(["budget_setup/amount"]), show([amount.text, amount.flows])), name("3 역할을 읽지 못하면 금액 단추는 단계를 그대로 둔다"));
-    const confirm = await run([...TOTAL, { press: "예산액30만원" }, { press: "설정하기", hook: membersDown }], { room });
+    const confirm = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "설정하기", hook: membersDown }], { room });
     check(() => assert(plain(confirm.text) === ROLE_FAILED && confirm.untouched && show(confirm.flows) === show(["budget_setup/confirm"]), show([confirm.text, confirm.budgets, confirm.flows])), name("3 역할을 읽지 못하면 확인 단추는 저장하지 않는다"));
-    const again = await run([...TOTAL, { press: "예산액30만원" }, { press: "설정하기", hook: membersDown }, { press: "설정하기", from: 2 }], { room });
+    const again = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "설정하기", hook: membersDown }, { press: "설정하기", from: 2 }], { room });
     check(() => assert(show(again.budgets) === show([`${MONTH}|__total|300000`]), show([again.budgets, again.text])), name("3 … 같은 단추를 다시 누르면 이어진다"));
   }
   // 저장소가 답하지 않으면 오류 안내이고 아무것도 바뀌지 않는다.
   for (const [label, path] of [["사용자", "/users"], ["단계", "/accountbook_settings"]]) {
     const down = (request) => request.method === "GET" && request.url.pathname.endsWith(path) ? failure() : null;
-    const out = await run([...TOTAL, { press: "예산액30만원" }, { press: "설정하기", hook: down }], { room });
+    const out = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "설정하기", hook: down }], { room });
     check(() => assert(out.untouched && out.text && !/설정했어요/.test(out.text), show([out.text, out.budgets])), name(`3 ${label} 읽기가 실패하면 저장하지 않는다`));
   }
 
   // ── 4. 다른 질문의 확인 단추 ────────────────────────────────────────────────────────────────
   for (const [label, middle] of [["취소하고 새로", ["취소", ...TOTAL]], ["다시 입력해서", ["다시 입력"]]]) {
     const at = 3 + middle.length;
-    const old = await run([...TOTAL, { press: "예산액30만원" }, ...middle, { press: "예산액100만원" }, { press: "설정하기", from: 2 }], { room });
+    const old = await run([...TOTAL, { press: "예산 금액 30만원" }, ...middle, { press: "예산 금액 100만원" }, { press: "설정하기", from: 2 }], { room });
     check(() => assert(old.untouched && plain(old.text) === `${AGAIN}\n${question("1,000,000")}` && show(old.flows) === show(["budget_setup/confirm"]) && old.nlu === "clarify" && !old.writes.length, show([old.text, old.budgets, old.flows, old.writes])), name(`4 30만원 물음을 ${label} 100만원을 묻는 중 옛 확인 단추 → 저장하지 않고 지금 물음을 다시 보인다`));
     check(() => assert(labels(old)[0] === labels(old.replies[at])[0] && CONFIRM.test(labels(old)[0]), show([labels(old), labels(old.replies[at])])), name(`4 … 다시 보인 물음의 단추는 지금 물음의 것이다(${label})`));
-    const saved = await run([...TOTAL, { press: "예산액30만원" }, ...middle, { press: "예산액100만원" }, { press: "설정하기", from: 2 }, { press: "설정하기" }], { room });
+    const saved = await run([...TOTAL, { press: "예산 금액 30만원" }, ...middle, { press: "예산 금액 100만원" }, { press: "설정하기", from: 2 }, { press: "설정하기" }], { room });
     check(() => assert(show(saved.budgets) === show([`${MONTH}|__total|1000000`]) && !saved.added.length, show([saved.budgets, saved.text])), name(`4 … 그 단추를 누르면 100만원이다(${label})`));
   }
   {
-    const amountStep = await run([...TOTAL, { press: "예산액30만원" }, "다시 입력", { press: "설정하기", from: 2 }], { room });
-    check(() => assert(amountStep.untouched && plain(amountStep.text) === "아직 예산을 정하지 않았어요.\n전체 월 예산을 얼마로 설정할까요?" && show(amountStep.flows) === show(["budget_setup/amount"]) && labels(amountStep)[0] === "예산액30만원", show([amountStep.text, amountStep.budgets, amountStep.flows])), name("4 ‘다시 입력’ 뒤의 옛 확인 단추 → 저장하지 않고 금액을 다시 묻는다"));
-    const bare = await run([...TOTAL, { press: "예산액30만원" }, "설정하기", "설정하기", "설정하기"], { room });
+    const amountStep = await run([...TOTAL, { press: "예산 금액 30만원" }, "다시 입력", { press: "설정하기", from: 2 }], { room });
+    check(() => assert(amountStep.untouched && plain(amountStep.text) === "아직 예산을 정하지 않았어요.\n전체 월 예산을 얼마로 설정할까요?" && show(amountStep.flows) === show(["budget_setup/amount"]) && labels(amountStep)[0] === "예산 금액 30만원", show([amountStep.text, amountStep.budgets, amountStep.flows])), name("4 ‘다시 입력’ 뒤의 옛 확인 단추 → 저장하지 않고 금액을 다시 묻는다"));
+    const bare = await run([...TOTAL, { press: "예산 금액 30만원" }, "설정하기", "설정하기", "설정하기"], { room });
     check(() => assert(bare.untouched && plain(bare.text) === `${AGAIN}\n${question("300,000")}` && show(bare.flows) === show(["budget_setup/confirm"]), show([bare.text, bare.budgets, bare.flows])), name("4 표식 없는 옛 ‘설정하기’ → 몇 번이든 저장하지 않고 지금 물음을 다시 보인다"));
     // 앞 판이 연 물음(표식 없음): 그 판의 단추 ‘설정하기’ 를 그대로 받고, 표식 있는 단추는 받지 않는다(올린 직후 30분).
     const noMark = changeFlow((flow) => { delete flow.data.mark_v229181; });
     const before = await run([...TOTAL, "50만원", noMark, "설정하기"], { room });
     check(() => assert(show(before.budgets) === show([`${MONTH}|__total|500000`]) && !before.flows.length, show([before.budgets, before.text])), name("4 앞 판이 연 물음은 그 판의 ‘설정하기’ 로 저장한다"));
-    const mixed = await run([...TOTAL, "50만원", noMark, "설정하기(abc)"], { room });
+    const mixed = await run([...TOTAL, "50만원", noMark, "설정하기(abcde)"], { room });
     check(() => assert(mixed.untouched && plain(mixed.text) === `${AGAIN}\n${question("500,000")}` && labels(mixed)[0] === "설정하기", show([mixed.text, mixed.budgets, labels(mixed)])), name("4 앞 판이 연 물음에 표식 있는 단추 → 저장하지 않고 그 물음을 다시 보인다"));
   }
 
   // ── 5. 승낙 ───────────────────────────────────────────────────────────────────────────────
   for (const word of ["이 이름으로 만들기", "이대로 만들기", "만들기", "만들어줘", "만들어 주세요", "생성", "생성해줘", "생성해 주세요"]) {
-    const out = await run([...TOTAL, { press: "예산액30만원" }, word], { room });
+    const out = await run([...TOTAL, { press: "예산 금액 30만원" }, word], { room });
     check(() => assert(out.untouched && plain(out.text) === `${AGAIN}\n${question("300,000")}` && show(out.flows) === show(["budget_setup/confirm"]), show([out.text, out.budgets, out.flows])), name(`5 예산 확인 중 ‘${word}’ → 저장하지 않고 지금 물음을 다시 보인다`));
   }
   for (const word of ["네", "예", "응", "좋아요", "확인", "진행해줘", "이대로 진행", "ok"]) {
-    const out = await run([...TOTAL, { press: "예산액30만원" }, word], { room });
+    const out = await run([...TOTAL, { press: "예산 금액 30만원" }, word], { room });
     check(() => assert(show(out.budgets) === show([`${MONTH}|__total|300000`]) && !out.added.length && !out.flows.length, show([out.budgets, out.text])), name(`5 예산 확인 중 ‘${word}’ → 예전처럼 저장한다`));
   }
   {
-    const twice = await run([...TOTAL, { press: "예산액30만원" }, "만들기", "만들기"], { room });
+    const twice = await run([...TOTAL, { press: "예산 금액 30만원" }, "만들기", "만들기"], { room });
     check(() => assert(twice.untouched && !twice.flows.length && /^예산 설정을 멈췄어요\./.test(plain(twice.text)), show([twice.text, twice.flows])), name("5 못 알아들은 말이 두 번이면 예전처럼 단계를 닫는다"));
-    const no = await run([...TOTAL, { press: "예산액30만원" }, "아니요"], { room });
-    check(() => assert(no.untouched && show(no.flows) === show(["budget_setup/amount"]) && labels(no)[0] === "예산액30만원", show([no.text, no.flows])), name("5 ‘아니요’ → 금액을 다시 묻는다"));
+    const no = await run([...TOTAL, { press: "예산 금액 30만원" }, "아니요"], { room });
+    check(() => assert(no.untouched && show(no.flows) === show(["budget_setup/amount"]) && labels(no)[0] === "예산 금액 30만원", show([no.text, no.flows])), name("5 ‘아니요’ → 금액을 다시 묻는다"));
   }
 
   // ── 6. 맨 금액 ─────────────────────────────────────────────────────────────────────────────
@@ -254,15 +271,15 @@ check(() => assert(kakaoRoomBareAmountAskV229181("30만원", {}) === null && kak
 
 // 단톡방에서 다른 사람이 누른 단추: 그 사람의 단계가 아니므로 아무것도 바꾸지 않고, 연 사람의 단계는 그대로다.
 for (const [label, steps, flow] of [
-  ["금액 단추", [...TOTAL, { text: "예산액30만원", user: "v181-guard-other" }], "budget_setup/amount"],
-  ["확인 단추", [...TOTAL, { press: "예산액30만원" }, { press: "설정하기", user: "v181-guard-other" }], "budget_setup/confirm"],
+  ["금액 단추", [...TOTAL, { text: "예산 금액 30만원", user: "v181-guard-other" }], "budget_setup/amount"],
+  ["확인 단추", [...TOTAL, { press: "예산 금액 30만원" }, { press: "설정하기", user: "v181-guard-other" }], "budget_setup/confirm"],
 ]) {
   const out = await run(steps, { room: true });
   check(() => assert(plain(out.text) === GONE && quiet(out) && show(out.flows) === show([flow]) && !out.writes.length, show([out.text, out.budgets, out.flows, out.users, out.writes])), `3 단톡방의 다른 사람이 누른 ${label} → 아무것도 바꾸지 않고 연 사람의 단계도 그대로`);
 }
 // 1:1 에서 연 단계의 단추를 단톡방에서 누르거나 그 반대: 대화마다 단계가 따로다.
 {
-  const out = await run([...TOTAL, { press: "예산액30만원" }, { press: "설정하기", room: true }], { room: false });
+  const out = await run([...TOTAL, { press: "예산 금액 30만원" }, { press: "설정하기", room: true }], { room: false });
   check(() => assert(plain(out.text) === GONE && out.untouched && show(out.flows) === show(["budget_setup/confirm"]), show([out.text, out.budgets, out.flows])), "3 1:1 의 확인 단추 글을 단톡방에서 보내면 저장하지 않는다");
 }
 
@@ -294,20 +311,58 @@ for (const [way, room] of WAYS) {
     const out = await late(word);
     check(() => assert(out.text === `확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${word}’ 버튼을 다시 눌러 주세요.` && show(out.buttons) === show([word]), show(out)), `7 늦은 답 [${word}] — 예산 안내나 기록 확인이 아니다(${way})`);
   }
-  const confirm = await late("설정하기(kqm)");
-  check(() => assert(confirm.text === "예산 저장 확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘남은예산’에서 확인해 주세요." && show(confirm.buttons) === show(["남은예산"]), show(confirm)), `7 늦은 답 [설정하기(kqm)] — 다시 누르라고 하지 않는다(${way})`);
-  for (const word of ["예산액30만원", "설정하기(kqm)"]) check(() => assert([1, 2, 3].every(() => { const guard = checkKakaoRepeatGuard("v181-repeat", word, {}, payload); return guard.ok && guard.skipped; }), "반복 방지"), `7 [${word}] 은 반복 방지의 기록 안내를 받지 않는다(${way})`);
+  // 앞 판의 금액 단추가 보내던 맨 금액(Codex 처음 검토 P2-03): 단톡방에서는 묻거나 열린 창·단계가 받으므로 ‘기록 저장 확인’ 이라고 하지 않는다. 1:1 은 예전처럼 기록이다.
+  for (const word of ["30만원", "50만원", "100만원"]) {
+    const out = await late(word);
+    check(() => assert(room ? plain(out.text) === `확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${word}’ 버튼을 눌러 다시 물어봐 주세요.` && show(out.buttons) === show([word]) : out.text.startsWith("기록 저장 확인이 조금 늦어지고 있어요 😊"), show(out)), `7 늦은 답 [${word}] — ${room ? "저장했는지 단정하지 않는다" : "예전처럼 기록 확인이다"}(${way})`);
+  }
+  const confirm = await late("설정하기(kqmtb)");
+  check(() => assert(confirm.text === "예산 저장 확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘남은예산’에서 확인해 주세요." && show(confirm.buttons) === show(["남은예산"]), show(confirm)), `7 늦은 답 [설정하기(kqmtb)] — 다시 누르라고 하지 않는다(${way})`);
+  for (const word of ["예산 금액 30만원", "설정하기(kqmtb)"]) check(() => assert([1, 2, 3].every(() => { const guard = checkKakaoRepeatGuard("v181-repeat", word, {}, payload); return guard.ok && guard.skipped; }), "반복 방지"), `7 [${word}] 은 반복 방지의 기록 안내를 받지 않는다(${way})`);
   // 금액 단추를 연달아 눌러 앞 요청이 먼저 확인을 물었으면 그 물음을 그대로 보인다(다른 표식으로 덮지 않는다).
   let fixtureNow = null, raced = "";
   const race = (request) => {
     if (raced || request.method !== "PATCH" || !/kakao_flow_v215:/.test(decodeURIComponent(request.url.search))) return null;
     const row = flowRow(fixtureNow), value = parsed(row);
-    raced = "abc";
+    raced = "abcde";
     row.value = JSON.stringify({ ...value, step: "confirm", data: { ...value.data, amount: 300000, mark_v229181: raced } });
     return null;
   };
-  const out = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산액30만원", hook: race }], { room });
-  check(() => assert(raced === "abc" && out.untouched && plain(out.text) === question("300,000") && labels(out)[0] === "설정하기(abc)", show([raced, out.text, labels(out)])), `7 연달아 누른 금액 단추 → 앞 요청이 연 물음을 그대로 보인다(${way})`);
+  const out = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원", hook: race }], { room });
+  check(() => assert(raced === "abcde" && out.untouched && plain(out.text) === question("300,000") && labels(out)[0] === "설정하기(abcde)", show([raced, out.text, labels(out)])), `7 연달아 누른 금액 단추 → 앞 요청이 연 물음을 그대로 보인다(${way})`);
+  // 확인 단추의 요청이 저장하는 사이 이 대화의 다른 말이 끼어든다(Codex 처음 검토 P1-05). 먼저 누른 30만원은 누른 차례대로 저장하고, 새로 물은 질문은 남아 이어진다 — 예전에는 저장 뒤의
+  // 정리가 그 질문까지 지웠다.
+  let between = null;
+  const during = (text) => async (request) => {
+    if (between || request.method === "GET" || !request.url.pathname.endsWith("/accountbook_budgets")) return null;
+    between = {};
+    between = await say(fixtureNow, text, { room });
+    return null;
+  };
+  for (const [label, yes] of [["확인 단추", { press: "설정하기" }], ["말로 한 ‘네’", { text: "네" }]]) {
+    between = null;
+    const kept = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원" }, { ...yes, hook: during("예산 금액 50만원") }], { room });
+    check(() => assert(plain(between?.text) === question("500,000") && show(kept.budgets) === show([`${MONTH}|__total|300000`]) && show(kept.flows) === show(["budget_setup/confirm"]) && kept.text.startsWith("✅ 전체 월 예산을 설정했어요."),
+      show([between?.text, kept.text, kept.budgets, kept.flows])), `7 ${label}로 30만원을 저장하는 사이 물은 50만원 질문은 남는다(${way})`);
+    between = null;
+    const next = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원" }, { ...yes, hook: during("예산 금액 50만원") }, (fx) => say(fx, between.buttons[0].label, { room }), "오늘기록"], { room });
+    check(() => assert(show(next.budgets) === show([`${MONTH}|__total|500000`]) && !next.flows.length && !next.added.length, show([next.budgets, next.flows])), `7 … 그 질문의 확인 단추로 50만원을 저장한다(${label}, ${way})`);
+    between = null;
+    const cancelled = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원" }, { ...yes, hook: during("취소") }], { room });
+    check(() => assert(show(cancelled.budgets) === show([`${MONTH}|__total|300000`]) && !cancelled.flows.length && !cancelled.added.length, show([between?.text, cancelled.budgets, cancelled.flows])), `7 … 저장하는 사이의 ‘취소’ 뒤에도 닫힌 채다(${label}, ${way})`);
+    // 정리 쓰기만 실패하면 예산은 저장하고 정리가 늦어졌다고 알린다(예전 글 그대로).
+    const stuck = await run([...TOTAL, { press: "예산 금액 30만원" }, { ...yes, hook: (request) => request.method === "PATCH" && /kakao_flow_v215:/.test(decodeURIComponent(request.url.search)) ? failure() : null }], { room });
+    check(() => assert(show(stuck.budgets) === show([`${MONTH}|__total|300000`]) && stuck.text.includes("진행 상태 정리가 지연됐어요") && show(stuck.flows) === show(["budget_setup/confirm"]), show([stuck.text, stuck.budgets, stuck.flows])), `7 … 정리만 실패하면 저장했다고 답하고 정리가 늦어졌다고 알린다(${label}, ${way})`);
+  }
+  // 같은 Worker 에서 겹친 확인 단추 두 번: 둘 다 저장했다고 답하고 예산은 한 줄이다(같은 값을 덮는다).
+  {
+    const twins = [];
+    const twice = await run([...TOTAL, { press: "예산 금액 30만원" }, async (fx) => {
+      const word = `설정하기(${parsed(flowRow(fx)).data.mark_v229181})`;
+      twins.push(...await Promise.all([say(fx, word, { room }), say(fx, word, { room, together: true })]));
+    }, "오늘기록"], { room, inspect: (fx) => fx.db.accountbook_budgets.filter((row) => row.month === MONTH && row.category === "__total" && row.household_id === waterOf(fx).household_id).length });
+    check(() => assert(twins.length === 2 && twins.every((item) => item.text.startsWith("✅ 전체 월 예산을 설정했어요.\n\n설정 금액: 300,000원")) && twice.inspected === 1 && show(twice.budgets) === show([`${MONTH}|__total|300000`]) && !twice.flows.length, show([twins.map((item) => item.text), twice.inspected, twice.budgets, twice.flows])), `7 같은 Worker 에서 겹친 확인 단추 두 번 → 예산은 한 줄이고 둘 다 저장했다고 답한다(${way})`);
+  }
   let replaced = "";
   const other = (request) => {
     if (replaced || request.method !== "PATCH" || !/kakao_flow_v215:/.test(decodeURIComponent(request.url.search))) return null;
@@ -315,7 +370,7 @@ for (const [way, room] of WAYS) {
     flowRow(fixtureNow).value = JSON.stringify({ flow: "member_alias", step: "name", data: { household_id: waterOf(fixtureNow).household_id }, attempts: 0, state_version: "v2254", expires_at: Date.now() + 600000 });
     return null;
   };
-  const lost = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산액30만원", hook: other }], { room });
+  const lost = await run([...TOTAL, (fx) => { fixtureNow = fx; }, { press: "예산 금액 30만원", hook: other }], { room });
   check(() => assert(replaced && plain(lost.text) === GONE && lost.untouched && show(lost.flows) === show(["member_alias/name"]), show([lost.text, lost.flows])), `7 그사이 다른 단계가 열렸으면 덮지 않는다(${way})`);
 }
 

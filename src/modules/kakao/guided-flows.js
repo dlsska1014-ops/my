@@ -563,11 +563,11 @@ function kakaoBudgetStepGoneV229181(env) {
   markKakaoNluOutcomeV229148(env, "flow_question", text);
   return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
 }
-// 확인한 예산을 저장하고 단계를 닫는다(확인 단추와 말로 한 승낙이 같이 쓴다).
-async function saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId, month, category, amount, origin }) {
+// 확인한 예산을 저장하고 단계를 닫는다(확인 단추와 말로 한 승낙이 같이 쓴다). 닫는 것은 승낙한 그 질문(state)뿐이다 — 저장하는 사이 다른 금액 단추로 새로 물었으면 그 질문은 남아 이어진다.
+async function saveConfirmedKakaoBudgetV229181(env, { user, payload, state, householdId, month, category, amount, origin }) {
   await saveKakaoBudget(env, householdId, month, category, amount);
   const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, householdId, month) : "";
-  const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
+  const cleanupNotice = await completeKakaoFlowState(env, user.id, payload, state);
   // V22.9.88(Y-7): 버튼 이름이 연결하는 화면과 맞게(예전 기본값 ‘상세 분석 보기’ 로 설정이 열렸다).
   const cta = await maybeKakaoCta(env, user.id, householdId, origin, "budget", `${origin}/my/settings?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}`, "예산 설정 열기");
   return {
@@ -578,7 +578,7 @@ async function saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId
 
 // V22.9.181 R3(A8-06·B10-13): 예산 설정의 전용 단추(budget-buttons-v229181.js)를 받는다. 라우터가 다른 모든 길보다 먼저 부른다 — 처음 온 사람의 계정·방 가계부·참여를 만들지 않고,
 // 열린 수정 창·다른 단계는 그대로 둔다. 이 사람이 이 대화에서 연 예산 단계가 살아 있고 지금 가계부(1:1 고른 가계부·방 연결 가계부)가 그 단계의 가계부와 같을 때만 뜻대로 한다
-// (‘예산으로 정하기’ 와 같은 조건 — 말로 한 답은 예전처럼 그 단계를 연 가계부의 것이다).
+// (‘예산으로 정하기’ 와 같은 조건 — 말로 이어 가는 답도 같다: handleHouseholdGuidedFlow).
 //  금액 단추: 금액을 묻는 중이거나 확인을 묻는 중이면(앞 카드의 다른 금액으로 바꿔 누른 것 — 늦은 답 뒤 다시 누른 것도) 그 금액으로 확인 질문을 새로 한다. 저장하지 않는다.
 //  확인 단추: 지금 묻는 질문의 표식과 같을 때만 저장한다. 다른 질문의 단추면 지금 질문을, 금액을 다시 묻는 중이면 그 물음을 다시 보인다(쓰기 없음).
 async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}, origin = "", trustedKakaoCaller = false } = {}) {
@@ -602,7 +602,7 @@ async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}
   }
   if (button.kind === "confirm") {
     const amount = Number(state.data?.amount || 0);
-    return amount > 0 && amount <= MAX_TRANSACTION_AMOUNT ? saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId, month, category, amount, origin }) : gone();
+    return amount > 0 && amount <= MAX_TRANSACTION_AMOUNT ? saveConfirmedKakaoBudgetV229181(env, { user, payload, state, householdId, month, category, amount, origin }) : gone();
   }
   const next = kakaoBudgetConfirmStepV229181({ householdId, month, category, amount: button.amount });
   if (await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next)) return kakaoBudgetConfirmQuestionV229181(next.data);
@@ -626,6 +626,12 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     return null;
   }
   if (state.data?.household_id && state.data.household_id !== household.id) {
+    // V22.9.181(Codex 처음 검토 P1-09): 예산 질문에는 가계부 이름이 없다. 그사이 가계부가 바뀌었으면 말로 한 승낙·금액도 전용 단추(answerKakaoBudgetButtonV229181)처럼 받지 않는다 —
+    // 예전에는 ‘네’ 가 앞서 고른 가계부의 예산을 바꿨다.
+    if (state.flow === "budget_setup") {
+      await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+      return kakaoBudgetStepGoneV229181(env);
+    }
     const savedHousehold = await getHouseholdById(env, state.data.household_id);
     if (!savedHousehold) {
       await clearKakaoFlowState(env, user.id, payload);
@@ -780,7 +786,7 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category } });
         return { text: kakaoBudgetAmountTooLargeText(amount), quickReplies: kakaoBudgetAmountQuickReplies() };
       }
-      return saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId: household.id, month, category, amount, origin });
+      return saveConfirmedKakaoBudgetV229181(env, { user, payload, state, householdId: household.id, month, category, amount, origin });
     }
   }
   return null;

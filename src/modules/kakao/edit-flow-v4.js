@@ -48,7 +48,8 @@ import {
   parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
   parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
   parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
-  saveKakaoEditSessionV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  saveKakaoEditSessionV4, saveKakaoEditStepV229181, twoDigitSeq, withKakaoEditUndoLeaseV4,
+  writeKakaoEditUndoItemsV4,
 } from "./edit-session-v4.js";
 import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
@@ -270,6 +271,11 @@ function kakaoEditRowReplyV229148(env, kind, text, quickReplies = null) {
   return kakaoText(text, quickReplies);
 }
 
+// V22.9.181: 이어 가려던 수정 창이 그사이 다른 말로 닫혔거나 바뀌었을 때의 답.
+function kakaoEditWindowMovedReplyV229181(env) {
+  return kakaoEditRowReplyV229148(env, "handled", "그사이 수정 창이 닫혔거나 바뀌었어요. 기록은 바꾸지 않았어요.\n이어서 고치려면 ‘오늘기록’에서 번호를 보고 다시 보내 주세요.", [["오늘기록", "오늘기록"]]);
+}
+
 // 5-2장: 최후 방어선 — 수정 플로우의 모든 응답은 예외 없이 이 함수로만 전송한다.
 // 직전 봇 메시지와 동일하면 루프를 끊고 흔적(duplicate_reply_guard)을 남긴다.
 // nlu: 기록 줄이 든 답의 관제 결과(위 kakaoEditRowReplyV229148). 같은 답이 거듭돼 다른 답으로 바뀌면 그 표시는 쓰이지 않는다(첫 줄이 없어진다).
@@ -306,7 +312,11 @@ async function sendKakaoEditReplyV4(env, ctx, session, reply, nextSession, { gon
     if (line && userCancel) throw closeError;
     return kakaoText(line ? `${finalReply}\n${line}` : finalReply);
   }
-  await saveKakaoEditSessionV4(env, kakaoUserKey, payload, finalNext); // I6: 전송과 원자적 쌍
+  // V22.9.181(Codex 처음 검토 P1-03): 열린 창을 이어 가는 답(ctx.sessionStored)은 읽은 그 창이 그대로일 때만 다음 단계를 적는다. 그사이 닫혔거나 바뀌었으면 되살리지 않고 알린다 — 이어 가는
+  // 답은 모두 묻는 말이라 기록은 그대로다. 새로 여는 창은 예전처럼 앞 창을 덮는다.
+  if (ctx.sessionStored && ctx.stored) {
+    if (!(await saveKakaoEditStepV229181(env, kakaoUserKey, payload, ctx.stored, finalNext))) return kakaoEditWindowMovedReplyV229181(env);
+  } else await saveKakaoEditSessionV4(env, kakaoUserKey, payload, finalNext); // I6: 전송과 원자적 쌍
   return kakaoText(finalReply, finalNext.step === "choose_record_or_edit" ? [["선택한 기록 보기"], ["취소"]] : (Array.isArray(replies) && replies.length ? replies : null));
 }
 
@@ -831,7 +841,7 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     const seq = items.findIndex((item) => item.id === row.id) + 1;
     if (!seq) return kakaoText("현재 목록에서 선택한 거래를 찾지 못했어요. 가계부에서 확인해 주세요.");
     const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), ...kakaoEditSeenV229181(row, seq), askedText: "" };
-    return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
+    return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session, sessionStored: true }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
   }
   // V22.9.171(Codex 처음 검토 P1-11): 분류 칸 창에서 보낸 말이 창의 목록 이름과 글자 그대로 같으면 새 기록이 아니라 그 분류 고르기다(예전 자료의 ‘출장비 2026’ 같은 이름 —
   // 이 판부터는 금액으로 읽히는 이름을 분류로 만들지 않는다). 새 기록으로 넘기지 않고(아래 T6) 새 기록 꼴 두 길 안내(recordShaped)에도 넣지 않는다.
@@ -911,7 +921,7 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
       const shown = replies.map(([name]) => name);
       const listed = safeArray(session.valueOptions);
       if (shown.length !== listed.length || shown.some((name, k) => name !== listed[k])) {
-        try { await saveKakaoEditSessionV4(env, kakaoUserKey, payload, { ...session, valueOptions: shown }); } catch (_) { replies = null; }
+        try { if (!(await saveKakaoEditStepV229181(env, kakaoUserKey, payload, session, { ...session, valueOptions: shown }))) return kakaoEditWindowMovedReplyV229181(env); } catch (_) { replies = null; }
       }
       return kakaoText(gone, replies);
     }

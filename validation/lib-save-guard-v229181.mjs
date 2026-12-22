@@ -39,12 +39,15 @@ export function resetIsolate() {
   }
 }
 
+// 표시용 글. 바뀌었는지는 행 원본으로 견준다(snapshot) — 이 글에 없는 칸(가계부·지출자·고친 시각)과 null/빈 글의 차이도 바뀐 것이다.
 export const rowView = (row) => [row.transaction_date, row.type, Number(row.amount), row.category, row.memo || "", row.payment_method || ""].join("|");
+const sameCell = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) && (a === undefined) === (b === undefined);
 const parsed = (value) => { try { return JSON.parse(value); } catch { return value; } };
 
 // 한마디. hook = DB 요청을 가로채는 함수(실패·끼어들기 주입), 답 뒤의 일까지 끝낸 다음 돌려준다.
-export async function say(fx, utterance, { room = false, user = USER, hook = null, raw = false, params = {} } = {}) {
-  for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", ...(raw ? [] : ["__AB_KAKAO_REPEAT_GUARD"])]) globalThis[name]?.clear?.();
+// 보통은 말마다 다른 Worker 가 받은 것처럼 겹친 요청·반복 막기의 기억을 비운다. raw = 반복 막기의 기억을 둔다. together = 같은 Worker 에서 겹친 요청이다(어느 기억도 비우지 않는다).
+export async function say(fx, utterance, { room = false, user = USER, hook = null, raw = false, together = false, params = {} } = {}) {
+  if (!together) for (const name of ["__AB_KAKAO_INFLIGHT", "__AB_TRAFFIC_BUCKETS", "__AB_SKILL_RATE_BUCKETS", ...(raw ? [] : ["__AB_KAKAO_REPEAT_GUARD"])]) globalThis[name]?.clear?.();
   const jobs = [], writes = [];
   let calls = 0, before = 0, answered = false;
   const userRequest = { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: room ? `${BOT} ${utterance}` : utterance, lang: "ko", user: { id: user, type: "botUserKey", properties: { botUserKey: user } } };
@@ -74,7 +77,7 @@ export async function say(fx, utterance, { room = false, user = USER, hook = nul
 export function snapshot(fx) {
   const settings = fx.db.accountbook_settings || [];
   return {
-    rows: new Map(fx.db.transactions.map((row) => [String(row.id), rowView(row)])),
+    rows: new Map(fx.db.transactions.map((row) => [String(row.id), { ...row }])),
     budgets: new Map((fx.db.accountbook_budgets || []).map((row) => [`${row.household_id}|${row.month}|${row.category}`, Number(row.amount)])),
     flows: settings.filter((row) => /^kakao_flow_v215:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value?.flow).map((value) => `${value.flow}/${value.step}`),
     windows: settings.filter((row) => /^kakao_edit_v4:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value && typeof value === "object" && Object.keys(value).length).length,
@@ -82,11 +85,19 @@ export function snapshot(fx) {
     households: fx.db.households.length, users: fx.db.users.length,
   };
 }
-export function difference(before, after) {
-  const added = [], changed = [], removed = [];
-  for (const [id, view] of after.rows) if (!before.rows.has(id)) added.push(view); else if (before.rows.get(id) !== view) changed.push(`${before.rows.get(id)} → ${view}`);
-  for (const [id, view] of before.rows) if (!after.rows.has(id)) removed.push(view);
-  const budgets = [...new Set([...before.budgets.keys(), ...after.budgets.keys()])].filter((key) => before.budgets.get(key) !== after.budgets.get(key)).map((key) => `${key.split("|").slice(1).join("|")}|${after.budgets.get(key) ?? "없음"}`);
+// home = 이 장면의 가계부(먼저 보낸 기록이 든 가계부). 다른 가계부에 생기거나 바뀐 기록·예산은 글 끝에 ‘@다른 가계부’ 가 붙는다(없으면 붙이지 않는다).
+export function difference(before, after, home = "") {
+  const added = [], changed = [], removed = [], at = (householdId) => home && String(householdId) !== home ? " @다른 가계부" : "";
+  for (const [id, row] of after.rows) {
+    const old = before.rows.get(id);
+    if (!old) { added.push(rowView(row) + at(row.household_id)); continue; }
+    const cells = [...new Set([...Object.keys(old), ...Object.keys(row)])].filter((key) => !sameCell(old[key], row[key]));
+    if (!cells.length) continue;
+    // 표시용 글이 같으면 바뀐 칸을 적는다(지출자·가계부·고친 시각·null 과 빈 글).
+    changed.push(rowView(old) === rowView(row) ? `${rowView(row)} [${cells.join()}]` : `${rowView(old)} → ${rowView(row)}`);
+  }
+  for (const [id, row] of before.rows) if (!after.rows.has(id)) removed.push(rowView(row) + at(row.household_id));
+  const budgets = [...new Set([...before.budgets.keys(), ...after.budgets.keys()])].filter((key) => before.budgets.get(key) !== after.budgets.get(key)).map((key) => { const [householdId, ...rest] = key.split("|"); return `${rest.join("|")}|${after.budgets.get(key) ?? "없음"}${at(householdId)}`; });
   return {
     added, changed, removed, budgets, flows: after.flows, windows: after.windows,
     aliases: after.aliases.filter((name) => !before.aliases.includes(name)), households: after.households - before.households, users: after.users - before.users,
@@ -94,7 +105,7 @@ export function difference(before, after) {
   };
 }
 
-// 지금 묻는 예산의 확인 단추가 보내는 글(‘설정하기(kqm)’ — 질문마다 표식이 다르다). 답의 단추를 돌려주지 않는 검사들이 열린 단계의 상태에서 읽는다.
+// 지금 묻는 예산의 확인 단추가 보내는 글(‘설정하기(kqmtb)’ — 질문마다 표식이 다르다). 답의 단추를 돌려주지 않는 검사들이 열린 단계의 상태에서 읽는다.
 export function budgetConfirmWord(fx) {
   const marks = (fx.db.accountbook_settings || []).filter((row) => /^kakao_flow_v215:/.test(row.key)).map((row) => parsed(row.value)?.data?.mark_v229181).filter(Boolean);
   if (marks.length !== 1) throw new Error(`확인을 묻는 예산 단계가 하나가 아니다(${marks.length})`);
@@ -110,6 +121,7 @@ export async function run(steps, { room = false, seed = SEED, env = {}, prepare 
     Object.assign(fx.env, { KAKAO_SKILL_SECRET: SECRET, ...env });
     try {
       if (seed) await say(fx, seed, { room });
+      const home = seed ? String(fx.db.transactions[fx.db.transactions.length - 1]?.household_id || "") : "";
       if (prepare) await prepare(fx);
       const before = snapshot(fx);
       const replies = [];
@@ -122,7 +134,7 @@ export async function run(steps, { room = false, seed = SEED, env = {}, prepare 
         } else replies.push(await say(fx, typeof step === "string" ? step : step.text, { room, ...(typeof step === "string" ? {} : step) }));
       }
       const last = replies[replies.length - 1];
-      const out = { ...last, replies, ...difference(before, snapshot(fx)) };
+      const out = { ...last, replies, ...difference(before, snapshot(fx), home) };
       if (inspect) out.inspected = await inspect(fx, out);
       return out;
     } finally { resetIsolate(); }

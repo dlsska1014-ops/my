@@ -1,7 +1,7 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import {
-  explicitDateIntent, moneyTokenSpans, quickInputDate,
+  explicitDateIntent, moneyTextCutV229181, moneyTokenSpans, quickInputDate,
 } from "../client/shared-input-parsers.js";
 import { foldInputWidth, inputPaymentPatterns } from "../client/shared-input-nlu.js";
 import { safeError } from "../runtime/leases.js";
@@ -773,9 +773,15 @@ function importDateFromFreeText(text = "", options = {}, state = null) {
   const strict = parseImportDateCell(raw, options);
   if (strict) return strict;
   const context = importDateContext(options);
-  const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?])/);
-  if (monthDay && context.mode !== "default" && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) return parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
-  const quick = quickInputDate(raw, context.reference_date);
+  const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))/);
+  // V22.9.181 R4: 연도를 지정한 가져오기도 공용 날짜 읽기(quickInputDate)가 읽는 글에서만 그 달·날을 지정 연도로 바꾼다 — ‘12월 2.5’·‘12월 25 만원’ 은 날짜를 끝까지 읽지 못한 글이다.
+  // 2월 29일은 기준일의 해에 없어도 지정 연도에는 있을 수 있다. 지정 연도에 없는 날이면 오늘로 채우지 않고 읽지 못한 날짜로 알린다.
+  const quick = quickInputDate(raw, context.reference_date), leapDay = !!monthDay && Number(monthDay[1]) === 2 && Number(monthDay[2]) === 29;
+  if (monthDay && context.mode !== "default" && (quick || leapDay) && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) {
+    const chosen = parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
+    if (!chosen && state && IMPORT_CUT_DATE_V229181.test(raw)) state.overrun = true;
+    return chosen;
+  }
   if (importFreeTextDateOverrunV229164(raw, quick) || (!quick && IMPORT_CUT_DATE_V229181.test(raw) && explicitDateIntent(raw))) {
     if (state) state.overrun = true;
     return "";
@@ -878,12 +884,21 @@ function importRefundContextV22994(text = "") {
 
 // V22.9.181 A2-12: 부호 규칙은 저장 후보가 될 수 있는 행만 보고 정한다. 예전에는 날짜가 없어 빠지는 음수 행 둘(‘,버스,-1500’·‘,커피,-4900’)이 규칙을 정해 같은 파일의 ‘점심 12000’ 이
 // 수입으로 기본 선택됐다. 음수 행이 둘 이상이라 부호 파일일 수 있을 때만 본다(그 밖의 파일은 예전과 같은 일만 한다). 행 해석(normalizeImportedRecordDetailed)이 거절하는 까닭 — 읽지 못한 금액 칸, 수입·지출 금액이 함께 든 행, 외화, 금액 상한, 글자 수, 날짜 — 을 같은 함수로 본다.
+// 결제수단 칸(비었으면 결제수단을 적은 구분 칸 — ‘신한카드’)과, 분류·결제수단 칸이 저장할 수 없는 글(너무 긴 분류·제어 문자)인가. 행 해석과 부호 규칙이 같은 함수를 쓴다.
+function importPaymentCellV229181(obj) {
+  const payment = canonicalImportValue(obj, "payment"), typeVal = canonicalImportValue(obj, "type");
+  return !payment && typeVal && !normalizeImportTypeValue(typeVal) && /(카드|현금|계좌|페이|은행)/i.test(typeVal) ? typeVal : payment;
+}
+function importLabelIssueV229181(obj) {
+  const category = canonicalImportValue(obj, "category");
+  return category.length > 80 || [importPaymentCellV229181(obj), category].some((value) => /[\u0000-\u001f\u007f]/.test(value));
+}
 function importSignRowSavableV229181(obj, infos, options) {
   const money = importPickMoneyV229159(...infos).info;
   if (infos.some((info) => info.present && !info.valid) || infos[0].amount > 0 && infos[1].amount > 0) return false;
   if (money.amount > MAX_TRANSACTION_AMOUNT || IMPORT_FOREIGN_MARK_V22994.test(money.raw || "")) return false;
   if (!obj.__local_money && (obj.__foreign_money || importForeignCurrencyCellV229181(canonicalImportValue(obj, "currency")))) return false;
-  if (canonicalImportValue(obj, "category").length > 80 || importStorageTextIssue({ memo: canonicalImportValue(obj, "memo"), payment_method: canonicalImportValue(obj, "payment") })) return false;
+  if (importLabelIssueV229181(obj) || importStorageTextIssue({ memo: canonicalImportValue(obj, "memo"), payment_method: importPaymentCellV229181(obj) })) return false;
   return !!(importRowDateV229181(obj, obj.__context, obj.__context.join(" "), options) || importBackupExactDateV229164(obj));
 }
 
@@ -1008,7 +1023,8 @@ function parseImportAmountCell(value = "") {
     amount = whole(numeric);
     // V22.9.181 A7-01: ‘원’ 을 떼고 읽은 금액이 칸 그대로 읽은 금액과 다르면(‘2만3원’ 은 20,003원인데 떼면 ‘2만3’ = 23,000원, ‘1천2원’·‘1억2원’) 어느 쪽인지 정하지 않고 읽지 못한 칸으로 둔다.
     // clash 는 머리글 없는 표가 그 줄을 자연어 해석으로 넘겨 다른 금액으로 저장하지 않게 하는 표시다(dotted 와 같은 쓰임).
-    if (won && Number.isFinite(amount) && whole(`${numeric}원`) !== amount) { amount = NaN; clash = true; }
+    // 이어 쓴 두 금액(‘2천만3천원’)처럼 일부만 읽히는 칸도 같다 — 자연어 해석이 뒤쪽 3,000원만 읽는다.
+    if (Number.isFinite(amount) ? won && whole(`${numeric}원`) !== amount : moneyTextCutV229181(won ? `${numeric}원` : numeric)) { amount = NaN; clash = true; }
   }
   else amount = NaN;
   const valid = Number.isSafeInteger(amount) && amount >= 0;
@@ -1090,11 +1106,12 @@ function normalizeImportTypeValue(value = "") {
   return readImportTypeValue(value);
 }
 
+const IMPORT_EXPENSE_WORD_V229181 = /(지출|출금|사용|결제|구매|매입|차변|debit|expense|withdraw|money\s*out|\bout\b)/i;
 function readImportTypeValue(value = "") {
   const text = normalizeText(value).toLowerCase();
   if (!text) return "";
   if (/(수입|입금|받음|급여|매출|대변|credit|income|deposit|money\s*in|\bin\b)/i.test(text)) return "income";
-  if (/(지출|출금|사용|결제|구매|매입|차변|debit|expense|withdraw|money\s*out|\bout\b)/i.test(text)) return "expense";
+  if (IMPORT_EXPENSE_WORD_V229181.test(text)) return "expense";
   return "";
 }
 
@@ -1181,7 +1198,8 @@ function importKeyValueObject(line = "") {
   for (const part of parts) {
     const match = part.match(/^([^:=]{1,40})\s*[:=]\s*(.+)$/);
     // V22.9.181 A2-11: 값이 빈 ‘금액:’ 은 적지 않은 금액이다 — 빈 값으로 남겨 다른 항목의 숫자를 금액으로 찾지 않게 한다(importHasMoneyFieldV229181).
-    const blank = match ? null : part.match(/^([^:=]{1,40})[:=]$/);
+    // 전각 쌍점(‘금액：’)으로 끝나도 같다.
+    const blank = match ? null : part.match(/^([^:=：＝]{1,40})[:=：＝]$/);
     if (blank && IMPORT_MONEY_FIELDS_V229181.has(canonicalImportField(blank[1]))) { blankMoney.push(blank[1]); continue; }
     const field = match ? canonicalImportField(match[1]) : "";
     if (field) {
@@ -1189,7 +1207,8 @@ function importKeyValueObject(line = "") {
       if (IMPORT_EVIDENCE_FIELDS.has(field)) evidence.push(match[2]);
     } else if (!match || !/[A-Za-z가-힣]/.test(match[1])) evidence.push(part);
   }
-  if (pairs.length + blankMoney.length < 2) return null;
+  // 빈 금액 항목이 있으면 읽은 항목이 적어도 이 줄은 금액을 적지 않은 줄이다(‘2026-12-20 | 버스 1001 | 금액:’).
+  if (blankMoney.length ? parts.length < 2 : pairs.length < 2) return null;
   const obj = { __canonical: {}, __cells: pairs.map(([, value]) => value), __evidence: evidence };
   for (const key of blankMoney) obj[normalizeImportHeader(key)] = "";
   for (const [key, value] of pairs) {
@@ -1278,10 +1297,10 @@ function importRowDateV229181(obj, contextCells, contextText, opts, freeDateStat
 }
 
 // V22.9.181 A8-11b: 내용에 지출의 근거가 있는가 — 지출을 뜻하는 구분 말(결제·출금·사용 …)이나 지출 분류의 낱말(‘커피’ → 카페/간식). 이름이나 ‘이체’ 만 적힌 입금(‘홍길동’)은
-// 공용 구분 판정의 기본값이 지출일 뿐 근거가 없어 부호 규칙과 어긋난 것으로 보지 않는다.
+// 공용 구분 판정의 기본값이 지출일 뿐 근거가 없어 부호 규칙과 어긋난 것으로 보지 않는다. 공용 구분 판정이 지출인 글에만 묻는다 — 수입 글자가 들었다고(‘수입맥주 구매’·‘급여로 커피 결제’)
+// 구분 칸 읽기(normalizeImportTypeValue — 수입 낱말이 먼저다)를 따르지 않는다.
 function importContentSaysExpenseV229181(text = "") {
-  const word = normalizeImportTypeValue(text);
-  return word === "expense" || !word && inferCategoryFromMemoV229162(text, "expense") !== "기타지출";
+  return IMPORT_EXPENSE_WORD_V229181.test(normalizeText(text)) || inferCategoryFromMemoV229162(text, "expense") !== "기타지출";
 }
 
 function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", cells = [], defaultUserId = "", options = {}) {
@@ -1448,12 +1467,11 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     warnings.push(IMPORT_INCOME_REVERSED_WARNING_V229159);
   }
 
-  let paymentVal = canonicalImportValue(obj, "payment");
-  if (!paymentVal && typeVal && !normalizeImportTypeValue(typeVal) && /(카드|현금|계좌|페이|은행)/i.test(typeVal)) paymentVal = typeVal;
+  const paymentVal = importPaymentCellV229181(obj);
   const categoryVal = canonicalImportValue(obj, "category");
   const memoVal = canonicalImportValue(obj, "memo");
   const rawField = canonicalImportValue(obj, "raw_text");
-  if (categoryVal.length > 80 || [paymentVal, categoryVal].some((value) => /[\u0000-\u001f\u007f]/.test(value))) return { row: null, rejection: importRejection("invalid_field", options.rowNumber, rawText), warnings };
+  if (importLabelIssueV229181(obj)) return { row: null, rejection: importRejection("invalid_field", options.rowNumber, rawText), warnings };
   // V22.9.79 감사 E-15: 이 앱이 내보낸 백업 CSV 는 빈 결제수단·분류·내용 칸이 "값이 없음"이다. 내용 글에서 결제수단·분류를 추측하거나 빈 내용을
   // 분류 이름으로 채우지 않고 파일에 적힌 그대로 되살린다(분류가 비면 구분별 기본 분류).
   const payment = paymentVal ? String(paymentVal).trim() : backup ? "" : (naturalParsed?.payment_method || detectPaymentMethod(contextText));

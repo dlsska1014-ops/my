@@ -749,14 +749,18 @@ async function insertKakaoTransactions(env, rows, options = {}) {
     }
   }
   const replayIds = pending?.replay_ids || pending?.ids;
-  let reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
-  // V22.9.181: 같은 글을 다시 보냈는데 앞 전송이 들어간 뒤 그 기록을 고쳤으면(번호는 모두 있고 내용이 다름) 그 번호를 다시 쓰지 않는다 — 앞 전송은 끝났으니 보통 때처럼 새 기록으로
-  // 본다(120초 중복 판정과 운영 유니크 인덱스는 그대로 지난다). 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌었다. 번호가 하나라도 없거나 읽지 못하면
-  // 결과를 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
-  let settledReplay = false;
+  const reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  // V22.9.181: 결과를 확인하지 못한(표식이 남은) 글이 다시 왔는데, 앞 전송은 들어갔고 그 뒤에 그 기록을 고쳤다(번호는 모두 있고 내용이 다름). 앞 전송이 늦게 다시 온 것인지 같은 것을
+  // 또 산 것인지 가를 수 없으므로(Codex 처음 검토 P1-01) 저장하지 않고, 끝난 표식을 지운 뒤 ‘같은 문장으로 저장한 기록이 이미 있어요’(V22.9.119 O-1 과 같은 답 — 또 산 것이면 낱말을 덧붙이거나
+  // 한 번 더 보내면 저장된다)로 묻는다. 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌어 다음 기록까지 막았다. 번호가 하나라도 없거나 읽지 못하면 결과를
+  // 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
   if (reuse) {
     const landed = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids).catch(() => null);
-    if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) { reuse = false; settledReplay = true; }
+    if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) {
+      await clearKakaoSavedPendingWriteV229181(env, cleanRows[0].household_id, cleanRows[0].user_id, pending);
+      const items = cleanRows.map((row) => ({ transaction_date: row.transaction_date, type: row.type, amount: row.amount, raw_text: row.raw_text, existing: true, repeated: false }));
+      throw Object.assign(new Error("kakao_same_text_exists: settled_replay"), { kakao_same_text_exists: true, kakao_same_text_items: items, kakao_same_text_skipped: [], kakao_same_text_long: kakaoSameTextLongV229119(items) });
+    }
   }
   cleanRows.forEach((row, index) => { row.id = reuse ? String(replayIds[index]) : crypto.randomUUID(); });
   if (reuse && pending.rows && cleanRows.some(expected => !pending.rows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) throw kakaoUnknownWriteError();
@@ -770,7 +774,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   // 앞 시도의 전송이 늦게 들어올 수 있어 그 번호를 지켜야 한다. 지우기는 이 요청의 지문·번호로 시작하는 표식만 지운다(그사이 다른 요청이 바꾼 표식은 그대로).
   const unsentMarkers = [initialMarker];
   const unsent = async (err) => {
-    if (pending && pending.fp === options.fingerprint && !settledReplay) return err;
+    if (pending && pending.fp === options.fingerprint) return err;
     await Promise.all(unsentMarkers.map((marker) => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, marker).catch(() => {})));
     return Object.assign(new Error(`kakao_unsent: ${safeError(err)}`, { cause: err }), { kakao_unsent: true });
   };

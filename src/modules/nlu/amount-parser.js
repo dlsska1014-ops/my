@@ -81,8 +81,8 @@ function parseSingleAmountFieldV229122(value) {
 
 // V22.9.181 R5: 여러 줄 글에서 이어 쓴 금액을 일부만 읽은 줄이 있는가(client/shared-input-parsers.js moneyTextCutV229181). 줄마다 따로 본다 — 줄이 다르면 다른 금액이다.
 // 금액 해석과 같은 순서로 두 번 다듬는다(parseTransaction — ‘(1234)삼만 오천원’ 은 첫 번째에 괄호가, ‘잔액 12만 3천원’ 은 잔액 숫자가 지워진 뒤에야 띄어 쓴 금액이 붙는다).
-// 그럴 수 있는 꼴(금액 단위 바로 뒤의 수·빈칸 뒤의 00)이 없는 줄은 금액 해석을 다시 부르지 않는다(긴 목록의 CPU).
-const AB_AMOUNT_RUN_V229181 = /[십백천만억원]\s*[\d일이삼사오육칠팔구십백천]|\d\s+00/;
+// 그럴 수 있는 꼴(금액 단위 바로 뒤의 수·빈칸 뒤의 0)이 없는 줄은 금액 해석을 다시 부르지 않는다(긴 목록의 CPU).
+const AB_AMOUNT_RUN_V229181 = /[십백천만억원]\s*[\d일이삼사오육칠팔구십백천]|\d\s+0/;
 function amountTextCutV229181(text = "") {
   return String(text || "").split(/[\r\n]+/).some((line) => AB_AMOUNT_RUN_V229181.test(line) && moneyTextCutV229181(normalizeText(normalizeText(line))));
 }

@@ -32,6 +32,8 @@ await withClock("2026-12-21", async () => {
   same('[{"date":"2026-12-20","memo":"버스 1001","amount":null},{"date":"2026-12-20","memo":"커피","amount":4500}]', ["✕missing_amount", "지출:4500:커피"], "JSON 의 빈 금액");
   same("날짜: 2026-12-20 | 내용: 버스 1001 | 금액:\n날짜: 2026-12-20 | 내용: 버스 1001 | 금액: 1500", ["✕missing_amount", "지출:1500:버스 1001"], "‘금액:’ 뒤가 빈 줄");
   same("날짜: 2026-12-20 | 내용: 버스 1001 | 출금액 =", ["✕missing_amount"], "‘출금액 =’ 뒤가 빈 줄");
+  same("날짜: 2026-12-20 | 내용: 버스 1001 | 금액：", ["✕missing_amount"], "전각 쌍점으로 끝난 ‘금액：’");
+  same("2026-12-20 | 버스 1001 | 금액:\n2026-12-20 | 버스 1001 | 금액：", ["✕missing_amount", "✕missing_amount"], "읽은 항목이 없어도 빈 금액 항목이 있으면 내용의 숫자를 금액으로 찾지 않는다");
   same("내용: 버스 1001 | 금액:", ["✕missing_date"], "날짜도 없으면 오늘로 채워 저장하지 않는다");
   // 그대로인 것: 금액 열이 없는 표·키 값 줄·글은 예전처럼 행 안에서 금액을 찾는다.
   { const got = read("날짜,구분,내용\n2026-12-20,지출,커피 4500원"); check(() => assert(got.out.header_row === 0 && got.out.rows.length === 1 && got.out.rows[0].amount === 4500, show(got.lines)), "금액 열이 없는 표는 머리글 없는 표로 읽어 예전 그대로다"); }
@@ -49,6 +51,8 @@ await withClock("2026-12-21", async () => {
   same("날짜,내용,입금액,출금액\n2026-12-20,버스,-1500,-1500\n2026-12-20,커피,-4900,-4900\n2026-12-21,점심,,12000", ["✕both_income_expense", "✕both_income_expense", "지출:12000:점심"], "입금액·출금액이 함께 든 행");
   same("날짜,내용,금액,통화\n2026-12-20,버스,-1500,USD\n2026-12-20,커피,-4900,USD\n2026-12-21,점심,12000,KRW", ["✕ambiguous_amount", "✕ambiguous_amount", "지출:12000:점심"], "외화 행");
   same(`${H}2026-12-20,버스,-$1500\n2026-12-20,커피,-3000000000\n2026-12-20,${"가".repeat(170)},-4900\n2026-12-21,점심,12000`, ["✕ambiguous_amount", "✕amount_too_large", "✕memo_too_long", "지출:12000:점심"], "외화 기호·한도를 넘는 금액·긴 메모 행");
+  same('날짜,금액,내용,분류\n2026-12-20,-500,커피,"식비\n외식"\n2026-12-20,-500,버스,"교통\n버스"\n2026-12-20,5000,동네가게,기타', ["✕invalid_field", "✕invalid_field", "지출:5000:동네가게"], "줄 바꿈이 든 분류라 빠지는 음수 두 행");
+  same('날짜,금액,내용,구분\n2026-12-20,-500,커피,"신한\n카드"\n2026-12-20,-500,버스,"신한\n카드"\n2026-12-20,5000,동네가게,', ["✕invalid_field", "✕invalid_field", "지출:5000:동네가게"], "결제수단으로 읽는 구분 칸에 줄 바꿈이 들어 빠지는 음수 두 행");
   // 저장 후보인 음수 행이 정하는 규칙은 예전 그대로다(빠지는 양수 행이 규칙을 막지도 않는다).
   const bank = same(U + "2026-12-20,-8000,점심\n2026-12-20,-9000,저녁\n2026-12-20,3000000,월급", ["지출:8000:점심", "지출:9000:저녁", "수입:3000000:월급"], "은행식 파일은 예전처럼 음수 = 지출·양수 = 수입이다");
   check(() => assert(bank.mode === "signed" && show(bank.seen) === "[3,2]" && bank.out.warnings.some((line) => line.startsWith("부호 규칙: 금액이 있는 3행 중 2행이 음수라")), show([bank.mode, bank.seen, bank.out.warnings])), "은행식 파일의 부호 안내");
@@ -59,7 +63,7 @@ await withClock("2026-12-21", async () => {
 
   // ═══ 3. 부호와 내용이 어긋난 행 ═══════════════════════════════════════════════════════════════════
   const NEG = "2026-12-20,-8000,점심\n2026-12-20,-9000,저녁\n";
-  for (const [memo, ask] of [["커피", true], ["점심값", true], ["카드 결제", true], ["쿠팡", true], ["관리비", true], ["홍길동", false], ["홍길동 이체", false], ["토스 송금", false], ["프로모션입금", false]]) {
+  for (const [memo, ask] of [["커피", true], ["점심값", true], ["카드 결제", true], ["쿠팡", true], ["관리비", true], ["수입맥주 구매", true], ["수입과자", true], ["급여로 커피 결제", true], ["홍길동", false], ["홍길동 이체", false], ["토스 송금", false], ["프로모션입금", false]]) {
     const got = same(`${U}${NEG}2026-12-20,5000,${memo}`, ["지출:8000:점심", "지출:9000:저녁", `수입:5000:${memo}${ask ? ":확인" : ""}`], `부호 파일의 양수 ‘${memo}’`);
     check(() => assert(show(got.warnings[2]) === show([ask ? ASK : PLAIN]), show(got.warnings[2])), `‘${memo}’ 의 경고 글`);
   }
@@ -78,20 +82,38 @@ await withClock("2026-12-21", async () => {
     same(`${U}2026-12-20,${cell},적금`, [`지출:${amount}:적금`], `금액 칸 ‘${cell}’ 은 예전 그대로다`);
     same(`2026-12-20,적금,${cell}`, [`지출:${amount}:적금`], `머리글 없는 표의 ‘${cell}’ 은 예전 그대로다`);
   }
+  // 이어 쓴 두 금액이 든 칸도 읽지 못한 칸이다 — 자연어 해석이 뒤쪽 3,000원만 읽어 저장하지 않는다.
+  for (const cell of ["2천만3천원", "2천만3천", "1억5천만3천원", "-2천만3천원"]) {
+    same(`2026-12-20,적금,${cell}`, ["✕invalid_amount"], `머리글 없는 표의 ‘${cell}’`);
+    same(`${U}2026-12-20,${cell},적금`, ["✕invalid_amount"], `금액 칸 ‘${cell}’`);
+  }
+  same("2026-12-20,공사 2천만3천원 계약,50000", ["지출:50000:공사 2천만3천원 계약"], "다른 글이 섞인 칸은 금액 칸으로 보지 않는다(예전 그대로)");
+  // 연도를 지정한 가져오기도 잘린 날짜를 읽지 않는다.
+  const year = { importYear: 2025, dateBasisMode: "selected" };
+  same("12월 2.5,커피,4500원\n12월 25 만원,학원비,\n12월 2.5만원 장보기", ["✕invalid_date", "✕invalid_date", "✕invalid_date"], "지정 연도: 끝까지 읽지 못한 날짜", year);
+  { const got = same("12월 25,커피,4500원\n12/25 커피 4500원\n12월 25일 커피 4500원\n2월 29일,커피,4500원", ["지출:4500:커피", "지출:4500:커피", "지출:4500:커피", "지출:4500:커피"], "지정 연도: 끝까지 읽은 날짜는 예전 그대로다", { importYear: 2024, dateBasisMode: "selected" });
+    check(() => assert(show(got.out.rows.map((row) => row.transaction_date)) === show(["2024-12-25", "2024-12-25", "2024-12-25", "2024-02-29"]), show(got.out.rows.map((row) => row.transaction_date))), "지정 연도: 그 해의 날짜다(2월 29일도)"); }
+  same("2월 29일,커피,4500원", ["✕invalid_date"], "지정 연도에 없는 2월 29일은 오늘로 채우지 않는다", year);
   same("2026-12-20 적금 2만3원", ["지출:20003:적금"], "한 줄 글은 카카오·웹과 같은 읽기 그대로다(20,003원)");
 
   // ═══ 5. 무작위 표: 부호 규칙이 본 행 = 저장 후보, 저장 후보의 금액은 그 행 금액 칸의 값 ════════════════════════
   let seed = 20261222; const rand = (n) => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }, pick = (list) => list[rand(list.length)];
   const VALUES = { "-4500": 4500, "-12000": 12000, "5000": 5000, "3000000": 3000000, "₩4500": 4500, "1만2천원": 12000, "2만3": 23000, "(4500)": 4500, "만원": 10000, "2만3원": 0, "1억2원": 0, "": 0, "-": 0, "$100": 0, "글자": 0, "3000000000": 0 };
+  // 저장 후보인가를 만든 표의 값만으로 센다(부호 규칙이 스스로 센 수를 조건으로 쓰지 않는다): 날짜가 있고, 금액 칸의 금액이 있다.
+  const DATED = new Set(["2026-12-20", "12/18"]), savable = (row) => DATED.has(row[0]) && VALUES[row[2]] > 0, minus = (row) => /^[-(]/.test(row[2]);
   let uneven = [], wrong = [], signed = 0, looked = 0;
   for (let n = 0; n < 1500; n += 1) {
     const cells = Array.from({ length: 2 + rand(4) }, () => [pick(["2026-12-20", "2026-12-20", "2026-12-20", "12/18", "", "미정", "2026-02-30"]), pick(["", "", "지출", "수입", "이체"]), pick(Object.keys(VALUES)), pick(["커피", "버스 1001", "월급", "홍길동", "커피 4500원", "환불 수수료", "쿠팡 환불"])]);
     const text = T + cells.map((row) => row.join(",")).join("\n"), { out, mode, seen } = read(text);
     if (mode === "signed") signed += 1;
-    if (seen[1] >= 2) { looked += 1; if (seen[0] !== out.rows.length) uneven.push(text); }
+    const kept = cells.filter(savable), negative = kept.filter(minus).length;
+    if (kept.length !== out.rows.length) uneven.push(`저장 후보 ${out.rows.length} ≠ ${kept.length}\n${text}`);
+    // 음수로 보이는 행(빠지는 행까지)이 둘 이상인 표만 저장 후보를 가려 센다. 그 밖의 표는 부호 파일이 될 수 없다.
+    if (cells.filter((row) => minus(row) && VALUES[row[2]] > 0).length >= 2) { looked += 1; if (show(seen) !== show([kept.length, negative])) uneven.push(`${show(seen)} ≠ ${show([kept.length, negative])}\n${text}`); }
+    else if (mode === "signed") uneven.push(`음수 행이 둘이 안 되는데 부호 파일\n${text}`);
     for (const entry of out.accepted) if (VALUES[cells[entry.row_number - 2][2]] !== entry.row.amount) wrong.push(`${text} ${entry.row_number}행 ${entry.row.amount}`);
   }
-  check(() => assert(!uneven.length && looked > 60 && signed > 25, show([uneven.slice(0, 2), looked, signed])), "음수 행이 둘 이상이면 부호 규칙이 본 행 수와 저장 후보 행 수가 같다");
+  check(() => assert(!uneven.length && looked > 60 && signed > 25, show([uneven.slice(0, 2), looked, signed])), "부호 규칙이 센 행 수·음수 행 수가 만든 표에서 따로 센 저장 후보와 같다");
   check(() => assert(!wrong.length, show(wrong.slice(0, 3))), "저장 후보의 금액은 그 행의 금액 칸 값뿐이다");
 
   // ═══ 6. 웹 미리보기·관리자 가져오기 ════════════════════════════════════════════════════════════════

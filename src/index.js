@@ -13694,12 +13694,18 @@ function quickInputDate(text = "", today = "") {
   const monthStart = (offset) => new Date(Date.UTC(parts[0], parts[1] - 1 + offset, 1));
   const lastDay = (dt) => new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
   const raw = String(text || "");
-  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치’·‘25일간’ 은 아니다)이나 조사 ‘에’(‘지난달 25에 커피’)이거나 낱말이 끝난다. ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
-  const dayEnds = (rest) => /^(?:\s*일(?!치|간|동안|째)|에(?:\s|$))/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
-  // 날짜 바로 앞에 붙은 연도(‘2025년’·‘25년’·‘작년’·‘내년도’). 없으면 0.
+  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치 약값’·‘25일간’·‘3일 동안’ 은 아니다 — ‘25일치킨’·‘25일간식’ 은 그 날 뒤의 낱말이다)이나 조사 ‘에’(‘지난달 25에 커피’)이거나 낱말이 끝난다.
+  // ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
+  const dayEnds = (rest) => /^(?:\s*일(?!(?:간|\s*(?:치|동안|째))(?:의|은|는|을|를)?(?:\s|$|[.,!?]))|에(?=\s|$|[.,!?](?!\d)))/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
+  // 날짜 바로 앞에 붙은 연도(‘2025년’·‘25년’·‘작년’·‘내년도’·‘작년의’). 없으면 0.
   const yearBefore = (head) => {
-    const y = /(?:(20\d{2}|\d{2})\s*년도?|(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)\s*$/.exec(head.slice(-24));
+    const y = /(?:(20\d{2}|\d{2})\s*년도?|(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)의?\s*$/.exec(head.slice(-24));
     return !y ? 0 : y[1] ? 2000 + Number(y[1]) % 100 : parts[0] + ({재작년:-2,작년:-1,지난해:-1,내년:1,다음해:1}[y[2].replace(/\s+/g, "")] || 0);
+  };
+  // 날 숫자·‘말일’ 바로 앞에 이번 달이 아닌 달이나 연도가 적혀 있는데 위에서 읽지 못했는가(‘2025년11 월 10일’·‘11월의 25일’·‘지난달의 말일’·‘작년 10일’). 그 달·연도를 버리고 이번 달로 읽지 않는다.
+  const otherMonth = (head) => {
+    const month = /(\d{1,2})\s*월의?\s*$/.exec(head), year = yearBefore(month ? head.slice(0, month.index) : head);
+    return month ? Number(month[1]) !== parts[1] || (!!year && year !== parts[0]) : !!year || /(?:(?:지난|저번|다음)\s*달|담달)의\s*$/.test(head);
   };
   let m = raw.match(/(?:^|\s)(그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))/);
   if (m) { now.setUTCDate(now.getUTCDate() + ({그끄저께:-3,그끄제:-3,엊그저께:-2,엊그제:-2,그저께:-2,그제:-2,어젯밤:-1,엊저녁:-1,어제:-1,전날:-1,내일:1,모레:2}[m[1]] || 0)); return now.toISOString().slice(0, 10); }
@@ -13714,12 +13720,11 @@ function quickInputDate(text = "", today = "") {
     return valid(now.getUTCFullYear(),now.getUTCMonth()+1,now.getUTCDate());
   }
   const monthOf = (word) => monthStart(/지지난|저저번/.test(word) ? -2 : /지난|저번/.test(word) ? -1 : /다음|담달/.test(word) ? 1 : 0);
-  m = raw.match(/(?:^|[^주연])말일(?!정(?![산기])|당)/);
+  m = raw.match(/(?:^|[^주연])말일(?!정(?![산기])|당(?!일))/);
   if (m) {
-    const head = raw.slice(0, m.index + m[0].length - 2).slice(-32), word = /(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*$/.exec(head), month = word ? null : /(\d{1,2})\s*월\s*$/.exec(head);
-    const year = word ? 0 : yearBefore(month ? head.slice(0, month.index) : head);
+    const head = raw.slice(0, m.index + m[0].length - 2).slice(-32), word = /(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*$/.exec(head);
     // ‘12월 말일’ 은 이번 달일 때만, 연도는 그 달과 함께 올해일 때만 읽는다(그 밖의 달·연도의 말일은 읽는 꼴이 아니다).
-    if (month ? Number(month[1]) !== parts[1] || (year && year !== parts[0]) : year) return "";
+    if (!word && otherMonth(head)) return "";
     const dt = monthOf(word ? word[0] : "");
     return valid(dt.getUTCFullYear(), dt.getUTCMonth() + 1, lastDay(dt));
   }
@@ -13734,10 +13739,12 @@ function quickInputDate(text = "", today = "") {
     return (m[3] === "월" ? dayEnds(rest) : !/^(?:\d|(?:원|[억만천백십]+)(?:원|\d|\s|$))/.test(rest)) ? valid(Number(m[1]), Number(m[2]), Number(m[4])) : "";
   }
   m = raw.match(/(?:^|\s)(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(\d{1,2})\s*(?:월\s*|[./])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))/);
+  // 띄어 쓴 돈 단위가 이어지면(‘작년 12월 25 만원’·‘작년 12월 25 원’) 그 숫자는 금액이다 — 아래 연도 없는 꼴과 같은 규칙이고, 연도를 적었으므로 다른 읽기로 넘기지 않는다.
+  if (m && (/^\s*원(?![\d가-힣])/.test(raw.slice(m.index + m[0].length)) || (/\d\s*$/.test(m[0]) && !m[0].includes("/") && /^\s*[억만천백십]+(?:\s|$|원|\d)/.test(raw.slice(m.index + m[0].length))))) return "";
   if (m) return valid(parts[0] + ({재작년:-2,작년:-1,지난해:-1,올해:0,금년:0,내년:1,다음해:1}[m[1].replace(/\s+/g, "")] || 0), Number(m[2]), Number(m[3]));
-  m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원))(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))(?!\s*원(?![\d가-힣]))/);
+  m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원)|\d{1,2}\s*월\s*\d{1,2}\s+[억만천백십]+\d)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))(?!\s*원(?![\d가-힣]))/);
   if (m) {
-    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index)), month = /(\d{1,2})\s*월$/.exec(raw.slice(0, m.index).slice(-8));
+    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index)), month = /(\d{1,2})\s*월의?\s*$/.exec(raw.slice(0, m.index).slice(-8));
     // 바로 앞에 다른 달이 적혀 있으면(‘12월 2.5 커피’·‘12월 1/2 월세’) 어느 달인지 정할 수 없다(예전에는 12월 2일·1월 2일로 저장됐다).
     if (month && Number(month[1]) !== Number(m[1])) return "";
     // 위에서 읽지 못한 연도가 바로 앞에 있으면(‘작년 12-31’·‘2025년 12 월 10일’) 연도를 버리고 읽지 않는다. 올해를 적은 것이면 올해다.
@@ -13747,6 +13754,7 @@ function quickInputDate(text = "", today = "") {
   }
   m = raw.match(/(?:^|\s)(\d{1,2})일(?=\s|$)/);
   if (m) {
+    if (otherMonth(raw.slice(0, m.index).slice(-32))) return "";
     const todayIso = now.toISOString().slice(0, 10);
     const current = valid(parts[0], parts[1], Number(m[1]));
     if (current && current <= todayIso) return current;
@@ -13783,9 +13791,9 @@ function explicitDateIntent(text = "") {
   if (/(?:^|\s)(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)\s*(?:전|후)(?=\s|$)/.test(raw)) return true;
   if (/(?:^|\s)(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*(?:전|후)(?=\s|$)/.test(raw)) return true;
   if (/[월화수목금토일]요일/.test(raw)) return true;
-  if (/(?:^|[^주연])말일(?!정(?![산기])|당)/.test(raw)) return true;
+  if (/(?:^|[^주연])말일(?!정(?![산기])|당(?!일))/.test(raw)) return true;
   if (/(?:^|\s)(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*\d{1,2}\s*(?:월|[./-])/.test(raw)) return true;
-  return /(?:^|\s)(?:그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))|(?:지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*\d{1,2}|(?:^|\s)20\d{2}(?:[.\-/년]\s*\d{1,2}|\d{4}(?=\s|$))|(?:^|\s)\d{1,2}\s*월\s*\d{1,2}|(?:^|\s)(?!\d{1,2}[.-]\d{1,2}\s+[억만천백십]+(?:\s|$|원))\d{1,2}[./-]\d{1,2}(?!\d|\s*원(?!\d)|[억만천백십]|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))|(?:^|\s)\d{1,2}일(?=\s|$)/.test(raw);
+  return /(?:^|\s)(?:그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))|(?:지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*\d{1,2}|(?:^|\s)20\d{2}(?:(?:[.\-/]|\s*년)\s*\d{1,2}|\d{4}(?=\s|$))|(?:^|\s)\d{1,2}\s*월\s*\d{1,2}|(?:^|\s)(?!\d{1,2}[.-]\d{1,2}\s+[억만천백십]+(?:\s|$|원))\d{1,2}[./-]\d{1,2}(?!\d|\s*원(?!\d)|[억만천백십]|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))|(?:^|\s)\d{1,2}일(?=\s|$)/.test(raw);
 }
 
 // Commas may have uneven groups while a digit is edited in an already formatted field.
@@ -13821,20 +13829,24 @@ function quickAmountFieldState(field, normalize = false) {
 
 // V22.9.181 R5: 이어 쓴 금액을 일부만 읽은 글인가(참이면 저장하지 않고 다시 묻는다). moneyTokenSpans 가 읽은 조각이 이어 쓴 금액의 한쪽뿐인지만 본다 — 금액을 조립하거나 더하지
 // 않으므로 읽는 꼴은 넓어지지 않는다. 카카오·가져오기·웹 빠른 입력(화면과 서버)이 같은 본문을 쓴다(글은 normalizeInputText 로 다듬은 한 줄).
-//  1) 읽은 금액 바로 앞에 다른 금액이 붙어 있다: ‘적금 2천만3천원’(3,000원만 읽었다)·‘100만원5천원’. 이름의 끝이면 아니다(‘순천만3000원’).
+//  1) 읽은 금액 바로 앞에 다른 금액이 붙어 있다: ‘적금 2천만3천원’(3,000원만 읽었다)·‘100만원5천원’. 이름의 끝이면 아니다(‘순천만3000원’). 이름이 한글 수로 끝나면(‘공사2천만3천원’·‘아이2천만3천원’) 숫자부터 본다.
 //  2) ‘원’ 없이 만·억으로 끝난 금액 바로 뒤에 그보다 작은 금액이 따로 섰다: ‘2천만 3천원’(두 건으로 갈라졌다). ‘3만 5천원’ 은 한 금액으로 읽히므로 여기 오지 않는다.
-//  3) 맨 숫자 금액 뒤에 0 만 든 묶음이 남았다: ‘커피 500 000원’(500원)·‘45 00원’(45원).
+//  3) 맨 숫자 금액 뒤에 0 만 든 묶음이 남았다: ‘커피 500 000원’(500원)·‘45 00원’(45원)·‘500 0원’. 시각·번호의 0(‘택시 13500 00시 반’·‘4500 00번’·‘00:30’)은 아니다.
+//  4) 금액이 달 말 뒤에 ‘일’ 없이 쓴 날 숫자뿐이다: ‘지난달 25 커피’(25원). 카카오는 그런 글을 금액 없는 글로 본다(nlu/transaction-parser.js bareMonthDayReadAsMoneyV229181).
 function moneyTextCutV229181(text = "") {
   const source = String(text || ""), spans = moneyTokenSpans(source);
+  const day = spans.length === 1 && /(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)\s*\d{1,2}(?=\s|$)/.exec(source);
+  if (day && spans[0].start >= day.index && spans[0].end === day.index + day[0].length) return true;
+  const whole = (part) => { const heads = part ? moneyTokenSpans(part) : []; return heads.length === 1 && heads[0].start === 0 && heads[0].end === part.length; };
   return spans.some((span, index) => {
     const prev = spans[index - 1], gap = source.slice(prev ? prev.end : 0, span.start);
-    const glued = (gap.match(/[\d,.일이삼사오육칠팔구십백천만억원]+$/) || [""])[0];
-    if (glued && (/^\d/.test(glued) || !/[가-힣A-Za-z]/.test(gap.charAt(gap.length - glued.length - 1)))) {
-      const heads = moneyTokenSpans(glued);
-      if (heads.length === 1 && heads[0].start === 0 && heads[0].end === glued.length) return true;
-    }
+    // 금액에 쓰는 글자만 이어진 끝부분 — 뒤에서부터 한 번만 훑는다(정규식의 ‘…+$’ 는 긴 숫자 줄에서 길이의 제곱이다).
+    let at = gap.length;
+    while (at > 0 && "0123456789,.일이삼사오육칠팔구십백천만억원".includes(gap[at - 1])) at -= 1;
+    const glued = gap.slice(at), digit = glued.search(/\d/);
+    if ((digit === 0 || !/[가-힣A-Za-z]/.test(gap.charAt(at - 1))) && whole(glued) || digit > 0 && whole(glued.slice(digit))) return true;
     if (prev && /^\s+$/.test(gap) && /[만억]$/.test(prev.raw) && span.amount < (/억$/.test(prev.raw) ? 100000000 : 10000)) return true;
-    return /\d$/.test(span.raw) && /^\s+0{2,}(?!\d)/.test(source.slice(span.end));
+    return /\d$/.test(span.raw) && /^\s+(?:0{2,}(?=\s|$|[.,!?])|0+\s?원|0\s*$)/.test(source.slice(span.end));
   });
 }
 
@@ -14024,6 +14036,8 @@ function quickSmartInputController(config) {
     confirmType = typeAsk(text, config.type(restoredScan));
     const restoredCut = cutIn(restoredScan);
     if (restoredCut && !manual.amount && amount) amount.value = "";
+    // V22.9.181: 날짜를 손으로 고르지 않았으면 원문의 날짜도 다시 본다 — 읽지 못하는 날짜(‘지난달 25만원 학원비’)면 저장해 둔 날짜를 비워 다시 고르게 한다(서버도 그 글을 받지 않는다).
+    if (!manual.date && date && explicitDateIntent(restoredScan) && !config.date(restoredScan, todayNow())) date.value = "";
     manyAmounts = !restoredCut && quickAmountCount(restoredScan) > 1;
     foreignAmount = foreignIn(text);
     splitSettled = manual.amount || manual.memo; splitText = text.trim();
@@ -14667,7 +14681,7 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       .replace(/(?:다음\s*달|담달)\s*\d{1,2}일?/g, " ")
       .replace(/(?:^|\s)(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)\s*[전후](?=\s|$)/g, " ")
       .replace(/(?:^|\s)(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후](?=\s|$)/g, " ")
-      .replace(/(^|[^주연])(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)?\s*말일(?!정(?![산기])|당)/g, "$1 ")
+      .replace(/(^|[^주연])(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)?\s*말일(?!정(?![산기])|당(?!일))/g, "$1 ")
       .replace(/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(?=\d{1,2}\s*(?:월|[./]))/g, " ")
       .replace(/\d{1,2}\s*월\s*\d{1,2}일?/g, " ")
       .replace(/\d{1,2}[.\/]\d{1,2}(?!\d|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))/g, " ")
@@ -17645,9 +17659,9 @@ async function handleAdminAddTransaction(request, env) {
   // V22.9.168 T5: 쉼표 뒤 한두 자리 꼴은 숫자 줄의 첫 자리에서만 맞춰 본다(공용 금액 판정 moneyTokenSpans 와 같은 고침 — 뜻은 같다). 예전 꼴은 긴 숫자 줄(‘커피 1.’ + 0 × 2만)에서
   // 자리마다 줄 끝까지 다시 읽어 이 한 줄이 0.2초 넘게 걸렸다.
   if (/(?:^|\D)\d+,\d{1,2}(?!\d)/.test(smartText) && form.get("quick_manual_amount")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
-  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(nlu/amount-parser.js amountTextCutV229181 — 카카오·화면 빠른 입력과 같은 판정)은 금액 칸을 손으로 채우지 않았으면 저장하지 않는다.
-  // 배포 전에 열어 둔 화면은 ‘적금 2천만3천원’ 에 3,000원을 채워 보낸다.
-  if (form.get("quick_manual_amount")!=="1" && amountTextCutV229181(smartText)) return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
+  // V22.9.181 R5: 이어 쓴 금액을 일부만 읽는 글(client/shared-input-parsers.js moneyTextCutV229181 — 화면 빠른 입력과 같은 판정)은 금액 칸을 손으로 채우지 않았으면 저장하지 않는다.
+  // 배포 전에 열어 둔 화면은 ‘적금 2천만3천원’ 에 3,000원, ‘지난달 25 커피’ 에 25원을 채워 보낸다. 화면처럼 글 전체를 두 번 다듬어 본다(줄 바꿈은 빈칸이다 — ‘커피 500⏎000원’).
+  if (form.get("quick_manual_amount")!=="1" && moneyTextCutV229181(normalizeText(normalizeText(smartText)))) return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"amount_required"}),transactionAddRedirectExtras(form,{err:"amount_required"},"error")));
   if (explicitDateIntent(smartText) && !extractDate(smartText) && form.get("quick_manual_date")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"invalid_date"}),transactionAddRedirectExtras(form,{err:"invalid_date"},"error")));
   // 문장 속 날짜를 서버에서도 다시 풀어, 날짜를 직접 고치지 않았는데 폼 날짜와 다르면 저장하지 않는다(QA B04).
   // 배포 전에 열어 둔 화면처럼 요일 표현을 못 읽는 옛 스크립트가 오늘 날짜를 보내도 다른 날로 집계되지 않는다.
@@ -19527,8 +19541,9 @@ function parsePaymentAssetBalanceInput(value) {
   const digits = unsigned.replace(/\s*(?:krw|won|원)\s*$/i, "").replace(/[₩￦]/g, " ").trim(), body = digits.replace(/\s/g, "");
   let magnitude = !/\d\s+\d/.test(digits) || /^\d{1,3}(?:\s\d{3})+$/.test(digits) ? parseStrictAmount(body, { max: 9_000_000_000_000, allowCommas: true }) : null;
   if (magnitude === null && /[억만천백십]/.test(body)) {
+    // 끝의 KRW·won 도 ‘원’ 이다(‘50만KRW’) — 위에서 떼고 읽은 값과 견줄 때 같은 글로 본다.
     const parsed = parseAmountValue(body);
-    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000 && parsed === parseSingleAmountFieldV229122(unsigned.replace(/[₩￦]/g, " "))) magnitude = parsed;
+    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000 && parsed === parseSingleAmountFieldV229122(unsigned.replace(/\s*(?:krw|won)\s*$/i, "원").replace(/[₩￦]/g, " "))) magnitude = parsed;
   }
   if (magnitude === null) return { ok: false, error: "payment_asset_balance_invalid" };
   return { ok: true, balance: negative ? -magnitude : magnitude };
@@ -22448,9 +22463,15 @@ function importDateFromFreeText(text = "", options = {}, state = null) {
   const strict = parseImportDateCell(raw, options);
   if (strict) return strict;
   const context = importDateContext(options);
-  const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?])/);
-  if (monthDay && context.mode !== "default" && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) return parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
-  const quick = quickInputDate(raw, context.reference_date);
+  const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))/);
+  // V22.9.181 R4: 연도를 지정한 가져오기도 공용 날짜 읽기(quickInputDate)가 읽는 글에서만 그 달·날을 지정 연도로 바꾼다 — ‘12월 2.5’·‘12월 25 만원’ 은 날짜를 끝까지 읽지 못한 글이다.
+  // 2월 29일은 기준일의 해에 없어도 지정 연도에는 있을 수 있다. 지정 연도에 없는 날이면 오늘로 채우지 않고 읽지 못한 날짜로 알린다.
+  const quick = quickInputDate(raw, context.reference_date), leapDay = !!monthDay && Number(monthDay[1]) === 2 && Number(monthDay[2]) === 29;
+  if (monthDay && context.mode !== "default" && (quick || leapDay) && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) {
+    const chosen = parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
+    if (!chosen && state && IMPORT_CUT_DATE_V229181.test(raw)) state.overrun = true;
+    return chosen;
+  }
   if (importFreeTextDateOverrunV229164(raw, quick) || (!quick && IMPORT_CUT_DATE_V229181.test(raw) && explicitDateIntent(raw))) {
     if (state) state.overrun = true;
     return "";
@@ -22553,12 +22574,21 @@ function importRefundContextV22994(text = "") {
 
 // V22.9.181 A2-12: 부호 규칙은 저장 후보가 될 수 있는 행만 보고 정한다. 예전에는 날짜가 없어 빠지는 음수 행 둘(‘,버스,-1500’·‘,커피,-4900’)이 규칙을 정해 같은 파일의 ‘점심 12000’ 이
 // 수입으로 기본 선택됐다. 음수 행이 둘 이상이라 부호 파일일 수 있을 때만 본다(그 밖의 파일은 예전과 같은 일만 한다). 행 해석(normalizeImportedRecordDetailed)이 거절하는 까닭 — 읽지 못한 금액 칸, 수입·지출 금액이 함께 든 행, 외화, 금액 상한, 글자 수, 날짜 — 을 같은 함수로 본다.
+// 결제수단 칸(비었으면 결제수단을 적은 구분 칸 — ‘신한카드’)과, 분류·결제수단 칸이 저장할 수 없는 글(너무 긴 분류·제어 문자)인가. 행 해석과 부호 규칙이 같은 함수를 쓴다.
+function importPaymentCellV229181(obj) {
+  const payment = canonicalImportValue(obj, "payment"), typeVal = canonicalImportValue(obj, "type");
+  return !payment && typeVal && !normalizeImportTypeValue(typeVal) && /(카드|현금|계좌|페이|은행)/i.test(typeVal) ? typeVal : payment;
+}
+function importLabelIssueV229181(obj) {
+  const category = canonicalImportValue(obj, "category");
+  return category.length > 80 || [importPaymentCellV229181(obj), category].some((value) => /[\u0000-\u001f\u007f]/.test(value));
+}
 function importSignRowSavableV229181(obj, infos, options) {
   const money = importPickMoneyV229159(...infos).info;
   if (infos.some((info) => info.present && !info.valid) || infos[0].amount > 0 && infos[1].amount > 0) return false;
   if (money.amount > MAX_TRANSACTION_AMOUNT || IMPORT_FOREIGN_MARK_V22994.test(money.raw || "")) return false;
   if (!obj.__local_money && (obj.__foreign_money || importForeignCurrencyCellV229181(canonicalImportValue(obj, "currency")))) return false;
-  if (canonicalImportValue(obj, "category").length > 80 || importStorageTextIssue({ memo: canonicalImportValue(obj, "memo"), payment_method: canonicalImportValue(obj, "payment") })) return false;
+  if (importLabelIssueV229181(obj) || importStorageTextIssue({ memo: canonicalImportValue(obj, "memo"), payment_method: importPaymentCellV229181(obj) })) return false;
   return !!(importRowDateV229181(obj, obj.__context, obj.__context.join(" "), options) || importBackupExactDateV229164(obj));
 }
 
@@ -22683,7 +22713,8 @@ function parseImportAmountCell(value = "") {
     amount = whole(numeric);
     // V22.9.181 A7-01: ‘원’ 을 떼고 읽은 금액이 칸 그대로 읽은 금액과 다르면(‘2만3원’ 은 20,003원인데 떼면 ‘2만3’ = 23,000원, ‘1천2원’·‘1억2원’) 어느 쪽인지 정하지 않고 읽지 못한 칸으로 둔다.
     // clash 는 머리글 없는 표가 그 줄을 자연어 해석으로 넘겨 다른 금액으로 저장하지 않게 하는 표시다(dotted 와 같은 쓰임).
-    if (won && Number.isFinite(amount) && whole(`${numeric}원`) !== amount) { amount = NaN; clash = true; }
+    // 이어 쓴 두 금액(‘2천만3천원’)처럼 일부만 읽히는 칸도 같다 — 자연어 해석이 뒤쪽 3,000원만 읽는다.
+    if (Number.isFinite(amount) ? won && whole(`${numeric}원`) !== amount : moneyTextCutV229181(won ? `${numeric}원` : numeric)) { amount = NaN; clash = true; }
   }
   else amount = NaN;
   const valid = Number.isSafeInteger(amount) && amount >= 0;
@@ -22765,11 +22796,12 @@ function normalizeImportTypeValue(value = "") {
   return readImportTypeValue(value);
 }
 
+const IMPORT_EXPENSE_WORD_V229181 = /(지출|출금|사용|결제|구매|매입|차변|debit|expense|withdraw|money\s*out|\bout\b)/i;
 function readImportTypeValue(value = "") {
   const text = normalizeText(value).toLowerCase();
   if (!text) return "";
   if (/(수입|입금|받음|급여|매출|대변|credit|income|deposit|money\s*in|\bin\b)/i.test(text)) return "income";
-  if (/(지출|출금|사용|결제|구매|매입|차변|debit|expense|withdraw|money\s*out|\bout\b)/i.test(text)) return "expense";
+  if (IMPORT_EXPENSE_WORD_V229181.test(text)) return "expense";
   return "";
 }
 
@@ -22856,7 +22888,8 @@ function importKeyValueObject(line = "") {
   for (const part of parts) {
     const match = part.match(/^([^:=]{1,40})\s*[:=]\s*(.+)$/);
     // V22.9.181 A2-11: 값이 빈 ‘금액:’ 은 적지 않은 금액이다 — 빈 값으로 남겨 다른 항목의 숫자를 금액으로 찾지 않게 한다(importHasMoneyFieldV229181).
-    const blank = match ? null : part.match(/^([^:=]{1,40})[:=]$/);
+    // 전각 쌍점(‘금액：’)으로 끝나도 같다.
+    const blank = match ? null : part.match(/^([^:=：＝]{1,40})[:=：＝]$/);
     if (blank && IMPORT_MONEY_FIELDS_V229181.has(canonicalImportField(blank[1]))) { blankMoney.push(blank[1]); continue; }
     const field = match ? canonicalImportField(match[1]) : "";
     if (field) {
@@ -22864,7 +22897,8 @@ function importKeyValueObject(line = "") {
       if (IMPORT_EVIDENCE_FIELDS.has(field)) evidence.push(match[2]);
     } else if (!match || !/[A-Za-z가-힣]/.test(match[1])) evidence.push(part);
   }
-  if (pairs.length + blankMoney.length < 2) return null;
+  // 빈 금액 항목이 있으면 읽은 항목이 적어도 이 줄은 금액을 적지 않은 줄이다(‘2026-12-20 | 버스 1001 | 금액:’).
+  if (blankMoney.length ? parts.length < 2 : pairs.length < 2) return null;
   const obj = { __canonical: {}, __cells: pairs.map(([, value]) => value), __evidence: evidence };
   for (const key of blankMoney) obj[normalizeImportHeader(key)] = "";
   for (const [key, value] of pairs) {
@@ -22953,10 +22987,10 @@ function importRowDateV229181(obj, contextCells, contextText, opts, freeDateStat
 }
 
 // V22.9.181 A8-11b: 내용에 지출의 근거가 있는가 — 지출을 뜻하는 구분 말(결제·출금·사용 …)이나 지출 분류의 낱말(‘커피’ → 카페/간식). 이름이나 ‘이체’ 만 적힌 입금(‘홍길동’)은
-// 공용 구분 판정의 기본값이 지출일 뿐 근거가 없어 부호 규칙과 어긋난 것으로 보지 않는다.
+// 공용 구분 판정의 기본값이 지출일 뿐 근거가 없어 부호 규칙과 어긋난 것으로 보지 않는다. 공용 구분 판정이 지출인 글에만 묻는다 — 수입 글자가 들었다고(‘수입맥주 구매’·‘급여로 커피 결제’)
+// 구분 칸 읽기(normalizeImportTypeValue — 수입 낱말이 먼저다)를 따르지 않는다.
 function importContentSaysExpenseV229181(text = "") {
-  const word = normalizeImportTypeValue(text);
-  return word === "expense" || !word && inferCategoryFromMemoV229162(text, "expense") !== "기타지출";
+  return IMPORT_EXPENSE_WORD_V229181.test(normalizeText(text)) || inferCategoryFromMemoV229162(text, "expense") !== "기타지출";
 }
 
 function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", cells = [], defaultUserId = "", options = {}) {
@@ -23123,12 +23157,11 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     warnings.push(IMPORT_INCOME_REVERSED_WARNING_V229159);
   }
 
-  let paymentVal = canonicalImportValue(obj, "payment");
-  if (!paymentVal && typeVal && !normalizeImportTypeValue(typeVal) && /(카드|현금|계좌|페이|은행)/i.test(typeVal)) paymentVal = typeVal;
+  const paymentVal = importPaymentCellV229181(obj);
   const categoryVal = canonicalImportValue(obj, "category");
   const memoVal = canonicalImportValue(obj, "memo");
   const rawField = canonicalImportValue(obj, "raw_text");
-  if (categoryVal.length > 80 || [paymentVal, categoryVal].some((value) => /[\u0000-\u001f\u007f]/.test(value))) return { row: null, rejection: importRejection("invalid_field", options.rowNumber, rawText), warnings };
+  if (importLabelIssueV229181(obj)) return { row: null, rejection: importRejection("invalid_field", options.rowNumber, rawText), warnings };
   // V22.9.79 감사 E-15: 이 앱이 내보낸 백업 CSV 는 빈 결제수단·분류·내용 칸이 "값이 없음"이다. 내용 글에서 결제수단·분류를 추측하거나 빈 내용을
   // 분류 이름으로 채우지 않고 파일에 적힌 그대로 되살린다(분류가 비면 구분별 기본 분류).
   const payment = paymentVal ? String(paymentVal).trim() : backup ? "" : (naturalParsed?.payment_method || detectPaymentMethod(contextText));
@@ -66555,6 +66588,25 @@ async function saveKakaoEditSessionV4(env, kakaoUserKey = "", payload = {}, sess
   });
 }
 
+// V22.9.181 R2: 이 요청이 읽은 그 창이 그대로인가를 묻는 조건(주소). 창의 글 전체를 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)을 본다.
+function kakaoEditWindowFilterV229181(kakaoUserKey = "", payload = {}, session = {}) {
+  const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
+  params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
+  if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
+  return params;
+}
+
+// V22.9.181(Codex 처음 검토 P1-03): 열린 창의 다음 단계는 이 요청이 읽은 그 창이 그대로일 때만 적는다(쓰기 한 번 — 호출 수는 예전과 같다). 예전에는 조건 없이 적어, 그사이 다른 요청
+// (‘예산설정’)이 닫은 창을 되살렸고, 이어서 고른 ‘전체 월 예산’ 이 그 기록의 내용이 됐다. 적었으면 true, 창이 닫혔거나 바뀌었으면 false(쓰지 않는다). 저장소 실패는 예전처럼 던진다.
+async function saveKakaoEditStepV229181(env, kakaoUserKey = "", payload = {}, stored = {}, session = {}) {
+  const rows = await supabase(env, `/rest/v1/accountbook_settings?${kakaoEditWindowFilterV229181(kakaoUserKey, payload, stored)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: JSON.stringify(session) }) });
+  if (Array.isArray(rows) && rows.length) { AB_KAKAO_EDIT_SESSION_HINTS.set(kakaoEditSessionHintKey(kakaoUserKey, payload), Date.now()); return true; }
+  // 같은 단추를 두 번 눌러 먼저 온 쪽이 같은 물음을 이미 적어 두었으면(같은 기록·단계·글·목록) 그 물음이 열려 있는 것이다 — 예전처럼 같은 물음을 보인다. 이 읽기는 적지 못했을 때만 한다.
+  const now = await getKakaoEditSessionV4(env, kakaoUserKey, payload).catch(() => null);
+  const asked = (window) => JSON.stringify([String(window?.entryId || ""), window?.step || "", window?.lastBotMsg || "", window?.valueOptions || null]);
+  return !!now && asked(now) === asked(session);
+}
+
 // V22.9.181 R2(A5-02·A7-04·A7-10): 다음 말을 받을 물음(예산 메뉴·가계부 고르기·예산 확인)을 열기 전에 이 대화의 열린 수정 창을 닫는다. 예전에는 창이 남아 그 물음의 답을 먼저
 // 받았다 — ‘예산설정 → 전체 월 예산’ 이 01번 내용이 되고, ‘가계부전환 → 7’ 이 01번을 지웠다. 읽은 그 창일 때만 비운다(그사이 다른 기록의 창이 열렸으면 그 창을 지우지 않는다).
 // 시간이 지난 창도 비운다(남아 있으면 가계부 고르기의 ‘1번’ 을 지난 수정의 답으로 알렸다). 읽지 못했거나 닫지 못했으면 ok: false — 부르는 곳은 새 물음을 열지 않고
@@ -66566,11 +66618,7 @@ async function closeKakaoEditWindowV229181(env, kakaoUserKey = "", payload = {})
   try {
     const session = await getKakaoEditSessionV4(env, kakaoUserKey, payload);
     if (session) {
-      // 창의 글 전체를 주소에 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)이 그대로인지 본다.
-      const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
-      params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
-      if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
-      const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
+      const rows = await supabase(env, `/rest/v1/accountbook_settings?${kakaoEditWindowFilterV229181(kakaoUserKey, payload, session)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
       if (!Array.isArray(rows) || !rows.length) return { ok: false, line: "" };
     }
     clearKakaoEditSessionHintV229126(kakaoUserKey, payload);
@@ -66687,6 +66735,9 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
       if (guardSpender) outcome = await deleteTransactionIfUnchanged(env, row, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND, onlyConditional: onlyUnchanged });
       else await deleteTransactionWithAudit(env, row.id, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
     } catch (err) {
+      // V22.9.181(Codex 처음 검토 P2-02): 저장소가 분명히 거절해 지우지 않았으면 먼저 담아 둔 이 기록을 복구 목록에서 뺀다. 예전에는 남아, 이어서 보낸 ‘복구’ 가 지우지 않은 이 기록을
+      // 되살렸다고 답하고 앞서 지운 기록은 그대로였다. 결과를 모르면(시간 초과·끊김) 지웠을 수 있으므로 남긴다.
+      if (isDefiniteStorageFailure(err)) { try { assertFresh(); await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, previous); } catch (_) {} }
       throw Object.assign(new Error(`kakao_delete_failed: ${safeError(err)}`, { cause: err }), { kakaoDeletePhase: true });
     }
     if (outcome === "changed") {
@@ -68657,6 +68708,11 @@ function kakaoEditRowReplyV229148(env, kind, text, quickReplies = null) {
   return kakaoText(text, quickReplies);
 }
 
+// V22.9.181: 이어 가려던 수정 창이 그사이 다른 말로 닫혔거나 바뀌었을 때의 답.
+function kakaoEditWindowMovedReplyV229181(env) {
+  return kakaoEditRowReplyV229148(env, "handled", "그사이 수정 창이 닫혔거나 바뀌었어요. 기록은 바꾸지 않았어요.\n이어서 고치려면 ‘오늘기록’에서 번호를 보고 다시 보내 주세요.", [["오늘기록", "오늘기록"]]);
+}
+
 // 5-2장: 최후 방어선 — 수정 플로우의 모든 응답은 예외 없이 이 함수로만 전송한다.
 // 직전 봇 메시지와 동일하면 루프를 끊고 흔적(duplicate_reply_guard)을 남긴다.
 // nlu: 기록 줄이 든 답의 관제 결과(위 kakaoEditRowReplyV229148). 같은 답이 거듭돼 다른 답으로 바뀌면 그 표시는 쓰이지 않는다(첫 줄이 없어진다).
@@ -68693,7 +68749,11 @@ async function sendKakaoEditReplyV4(env, ctx, session, reply, nextSession, { gon
     if (line && userCancel) throw closeError;
     return kakaoText(line ? `${finalReply}\n${line}` : finalReply);
   }
-  await saveKakaoEditSessionV4(env, kakaoUserKey, payload, finalNext); // I6: 전송과 원자적 쌍
+  // V22.9.181(Codex 처음 검토 P1-03): 열린 창을 이어 가는 답(ctx.sessionStored)은 읽은 그 창이 그대로일 때만 다음 단계를 적는다. 그사이 닫혔거나 바뀌었으면 되살리지 않고 알린다 — 이어 가는
+  // 답은 모두 묻는 말이라 기록은 그대로다. 새로 여는 창은 예전처럼 앞 창을 덮는다.
+  if (ctx.sessionStored && ctx.stored) {
+    if (!(await saveKakaoEditStepV229181(env, kakaoUserKey, payload, ctx.stored, finalNext))) return kakaoEditWindowMovedReplyV229181(env);
+  } else await saveKakaoEditSessionV4(env, kakaoUserKey, payload, finalNext); // I6: 전송과 원자적 쌍
   return kakaoText(finalReply, finalNext.step === "choose_record_or_edit" ? [["선택한 기록 보기"], ["취소"]] : (Array.isArray(replies) && replies.length ? replies : null));
 }
 
@@ -69218,7 +69278,7 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     const seq = items.findIndex((item) => item.id === row.id) + 1;
     if (!seq) return kakaoText("현재 목록에서 선택한 거래를 찾지 못했어요. 가계부에서 확인해 주세요.");
     const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), ...kakaoEditSeenV229181(row, seq), askedText: "" };
-    return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
+    return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session, sessionStored: true }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
   }
   // V22.9.171(Codex 처음 검토 P1-11): 분류 칸 창에서 보낸 말이 창의 목록 이름과 글자 그대로 같으면 새 기록이 아니라 그 분류 고르기다(예전 자료의 ‘출장비 2026’ 같은 이름 —
   // 이 판부터는 금액으로 읽히는 이름을 분류로 만들지 않는다). 새 기록으로 넘기지 않고(아래 T6) 새 기록 꼴 두 길 안내(recordShaped)에도 넣지 않는다.
@@ -69298,7 +69358,7 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
       const shown = replies.map(([name]) => name);
       const listed = safeArray(session.valueOptions);
       if (shown.length !== listed.length || shown.some((name, k) => name !== listed[k])) {
-        try { await saveKakaoEditSessionV4(env, kakaoUserKey, payload, { ...session, valueOptions: shown }); } catch (_) { replies = null; }
+        try { if (!(await saveKakaoEditStepV229181(env, kakaoUserKey, payload, session, { ...session, valueOptions: shown }))) return kakaoEditWindowMovedReplyV229181(env); } catch (_) { replies = null; }
       }
       return kakaoText(gone, replies);
     }
@@ -70361,6 +70421,9 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   const budgetButton = parseKakaoBudgetButtonV229181(utterance);
   if (budgetButton?.kind === "confirm") return kakaoText("예산 저장 확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘남은예산’에서 확인해 주세요.", [["남은예산", "남은예산"]]);
   if (budgetButton) return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${budgetButton.text}’ 버튼을 다시 눌러 주세요.`, [[budgetButton.text, budgetButton.text]]);
+  // 단톡방의 맨 ‘30만원’(앞 판의 금액 단추)은 저장하지 않고 묻거나 열린 수정 창·예산 단계가 받는다(Codex 처음 검토 P2-03) — ‘기록 저장 확인이 늦어지고 있어요’ 가 아니라 다시 보내게 한다. 어느 쪽이든
+  // 다시 보내도 기록이 생기지 않는다.
+  if (kakaoRoomBareAmountAskV229181(utterance, payload)) { const word = stripKakaoBotMention(String(utterance || "").trim()); return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${word}’ 버튼을 눌러 다시 물어봐 주세요.`, [[word, word]]); }
   const text = stripLeadingCommand(utterance);
   // V22.9.173: 정산 완료·지출자 한꺼번에 바꾸기 — 누르면 바뀌는 말은 다시 누르지 말라고, 되묻기만 하는 말은 다시 보내라고 알린다(이름의 수를 금액으로 읽기 전에).
   const settleBulkReply = kakaoSettleBulkDeferredReplyV229173(text, { rangeOn, ask });
@@ -70557,9 +70620,10 @@ const KAKAO_GUARD_SAYS_TODAY_V229120 = /오늘(?:은|는|도|만|이|에|까지|
 // 날짜 말 둘(kakaoGuardTwoDatesV229153)에는 넣지 않는다 — 버린 조각과 기록이 각기 날짜 말을 가진 글(‘어제 회식하고 오늘 해장국 9000’)은 기록의 날짜 말이 그 기록의 날이다.
 // V22.9.181 R4: 지나간 달 말만 있고 날이 없는 먹고 마시는 돈·택시(‘지난달 커피 4500원’ — 예전에는 오늘 기록)는 그 달의 어느 날인지 알 수 없어 묻는다. 다달이 내는 돈·밀린 돈(‘지난달 관리비’·
 // ‘지난달 술값’·‘지난달 회식 정산’·‘지난달 교통카드’)은 오늘 낸 것이라 예전처럼 저장한다(V22.9.141 결정). 분류는 해석기가 정한 이름으로 본다.
-const KAKAO_MONTH_ONLY_V229181 = /^((?:지지난|저저번|지난|저번)\s?달)((?:\s[가-힣A-Za-z]+){1,2})$/;
+// 낱말은 셋까지, 숫자가 든 가게 이름(‘지난달 GS25’)도 본다. 밀린 돈 말은 낱말마다 본다 — ‘샌드위치’·‘갈비’·‘부산’ 의 끝 글자는 그 말이 아니다.
+const KAKAO_MONTH_ONLY_V229181 = /^((?:지지난|저저번|지난|저번)\s?달)((?:\s[가-힣A-Za-z0-9]+){1,3})$/;
 const KAKAO_MONTH_ONLY_CATEGORIES_V229181 = new Set(["식비", "외식", "배달", "카페/간식", "장보기", "편의점", "택시"]);
-const KAKAO_MONTH_ONLY_LATE_V229181 = /(?:비|값|요금|대금|이자|외상|미납|밀린|분|치|몫|산|쓴|먹은|마신|시킨|정산|송금|이체|입금|환불|반품|취소|수선|교환)(?=\s|$)/;
+const KAKAO_MONTH_ONLY_LATE_V229181 = /(?:(?<!갈)비|값|요금|대금|이자|외상|미납|밀린|몫|먹은|마신|시킨|정산|송금|이체|입금|환불|반품|취소|수선|교환|갚음|갚은|갚기|갚아|빌린|빌렸던|(?:^|\s)(?:산|쓴|낸)|(?:^|\s|[달월주일])(?:분|치))(?=\s|$)/;
 function kakaoMonthOnlyV229181(row, memo) {
   const m = row.type === "expense" && KAKAO_MONTH_ONLY_CATEGORIES_V229181.has(String(row.category || "").trim()) ? KAKAO_MONTH_ONLY_V229181.exec(memo) : null;
   // 메모에서 빠진 말(‘지난달 회식 정산’ 의 ‘정산’)도 보도록 원문으로도 본다.
@@ -70574,7 +70638,8 @@ function kakaoGuardDateLeftV229120(text, rows, today) {
   const droppedBefore = dropped.some((piece) => KAKAO_DATE_BEFORE_V229120.test(piece)) && !rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.raw_text)));
   if (before && (rows.some((row) => /전에/.test(kakaoGuardNormV229120(row.memo))) || droppedBefore) &&
       !(saysToday && rows.every((row) => String(row.transaction_date || "") === today))) return before[0].replace(/^[\s,]+/, "");
-  if (saysToday) return "";
+  // V22.9.181: ‘오늘’ 은 그 말이 든 기록의 날이다 — ‘지난달 택시 8000원⏎오늘 커피 4500원’ 의 앞 줄은 지난달의 어느 날인지 모르는 기록이다(다른 날짜 말의 판정은 예전 그대로 글 전체로 본다).
+  if (saysToday) return rows.map((row) => String(row.transaction_date || "") === today && !KAKAO_GUARD_SAYS_TODAY_V229120.test(kakaoGuardNormV229120(row.raw_text)) ? kakaoMonthOnlyV229181(row, kakaoGuardNormV229120(row.memo)) : "").find(Boolean) || "";
   for (const row of rows) {
     if (String(row.transaction_date || "") !== today) continue;
     for (const memo of [kakaoGuardNormV229120(row.memo), ...dropped]) {
@@ -73167,18 +73232,19 @@ function kakaoDotQuantityAskTextV229167(utterance = "") {
 // V22.9.181 R4: 날짜 말을 읽지 못한 글의 답. 꼴은 끝까지 읽었는데 그런 날이 없으면(‘2월 30일’·‘13월 5일’·‘지난달 31일’) 예전 글 그대로이고, 날짜를 끝까지 읽지 못한 글(‘지난달 25만원 학원비’·
 // ‘작년 12-31 택시’·‘12월 3명 회식’)은 달력 이야기 대신 연·월·일을 적어 달라고 한다. 잘못 읽은 날짜는 말하지 않는다. 예문의 날짜는 다른 되묻기처럼 사흘 전이다.
 // 달 말·연도·‘월’·‘말일’ 이 없는 꼴(‘피자 1/2판 12000원’)의 답은 예전 글 그대로다.
-const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s{0,2}달|이달|담달)\s{0,2}\d|(?:^|\s)20\d{2}\s{0,2}[.\-/년]\s{0,2}\d|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?\s{0,2}\d{1,2}\s{0,2}[월./-]|\d{1,2}\s{0,2}월\s{0,2}\d|말일/;
-const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s{0,2}[.\-/년]\s{0,2})?(\d{1,2})\s{0,2}(?:월\s{0,2}|[./-])(\d{1,2})(?!\d)\s{0,2}일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s{0,2}달\s{0,2}(\d{1,2})\s{0,2}일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
+const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s{0,2}달|이달|담달)\s{0,2}\d|(?:^|\s)20\d{2}\s{0,2}[.\-/년]\s{0,2}\d|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?의?\s{0,2}\d{1,2}\s{0,2}[월./-]|\d{1,2}\s{0,2}월의?\s{0,2}\d|말일/;
+const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s{0,2}[.\-/년]\s{0,2}|(재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?\s{0,2})?(\d{1,2})\s{0,2}(?:월\s{0,2}|[./-])(\d{1,2})(?!\d)\s{0,2}일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s{0,2}달\s{0,2}(\d{1,2})\s{0,2}일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
 const KAKAO_NO_SUCH_MONTH_V229181 = /(?:20\d{2}\s{0,2}년|(?:재작년|작년|지난\s{0,2}해|올해|금년|내년|다음\s{0,2}해)도?)\s{0,2}(?:0{1,2}|1[3-9]|[2-9]\d)\s{0,2}월/;
 function kakaoDateOffCalendarV229181(text, today) {
   const [year, month] = String(today).split("-").map(Number);
   const real = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
   if (KAKAO_NO_SUCH_MONTH_V229181.test(text)) return true;
   for (const m of String(text || "").matchAll(KAKAO_WHOLE_DATE_V229181)) {
-    const back = { 지지난: -2, 저저번: -2, 지난: -1, 저번: -1, 이번: 0, 다음: 1 }[m[4]];
-    const ok = m[4] ? Number(m[5]) >= 1 && Number(m[5]) <= new Date(Date.UTC(year, month + back, 0)).getUTCDate()
-      : m[6] ? Number(m[6]) >= 1 && Number(m[6]) <= 31
-        : m[7] ? real(Number(m[7]), Number(m[8]), Number(m[9])) : real(Number(m[1] || year), Number(m[2]), Number(m[3]));
+    const back = { 지지난: -2, 저저번: -2, 지난: -1, 저번: -1, 이번: 0, 다음: 1 }[m[5]];
+    const far = { 재작년: -2, 작년: -1, 지난해: -1, 내년: 1, 다음해: 1 }[String(m[2] || "").replace(/\s/g, "")] || 0;
+    const ok = m[5] ? Number(m[6]) >= 1 && Number(m[6]) <= new Date(Date.UTC(year, month + back, 0)).getUTCDate()
+      : m[7] ? Number(m[7]) >= 1 && Number(m[7]) <= 31
+        : m[8] ? real(Number(m[8]), Number(m[9]), Number(m[10])) : real(Number(m[1] || year + far), Number(m[3]), Number(m[4]));
     if (!ok) return true;
   }
   return false;
@@ -74144,9 +74210,9 @@ function kakaoBudgetCategoryQuickReplies() {
 // V22.9.181 R3: 금액 단추는 이 단계에서만 뜻이 있는 말을 보낸다(budget-buttons-v229181.js) — 예전 ‘30만원’ 은 단계가 끝난 뒤 누르면 지출이 됐다.
 function kakaoBudgetAmountQuickReplies() {
   return dedupeQuickReplies([
-    ["예산액30만원", "예산액30만원"],
-    ["예산액50만원", "예산액50만원"],
-    ["예산액100만원", "예산액100만원"],
+    ["예산 금액 30만원", "예산 금액 30만원"],
+    ["예산 금액 50만원", "예산 금액 50만원"],
+    ["예산 금액 100만원", "예산 금액 100만원"],
     ["직접 입력", "직접 입력"],
     ["취소", "취소"],
   ]);
@@ -74410,9 +74476,11 @@ async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = 
   return Array.isArray(rows) && rows.length > 0;
 }
 
-async function completeKakaoFlowState(env, userId = "", payload = {}) {
+// V22.9.181(Codex 처음 검토 P1-05): state(이 요청이 읽은 흐름)를 넘기면 그 상태가 그대로일 때만 닫는다 — 저장하는 사이 새로 물은 질문(다른 금액 단추)을 지우지 않는다.
+async function completeKakaoFlowState(env, userId = "", payload = {}, state = null) {
   try {
-    await clearKakaoFlowState(env, userId, payload);
+    if (state) await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, state);
+    else await clearKakaoFlowState(env, userId, payload);
     return "";
   } catch (_) {
     return "\n\n진행 상태 정리가 지연됐어요. 변경 사항을 다시 입력하지 말고 ‘시작’을 입력해 상태를 확인해 주세요.";
@@ -75329,8 +75397,8 @@ function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
 
 // V22.9.181 R1: 예산을 정하려는 말에 가깝지만 위 처리기가 읽지 못하는 꼴(‘예산정하기 20만원’·‘예산설정50만원’·‘식비 예산바꾸기 40만원’·‘예산액 30만원’·‘모임비예산 설정 5만원 했어’).
 // 저장을 막는 데만 쓴다 — 예산 값으로 읽지 않는다(금액 읽기를 넓히지 않는다). 예전에는 이런 말이 그 금액의 기타지출로 저장됐다. 정하는 말 뒤에 다른 글자가 붙은 낱말(‘예산설정회의 …’)·
-// ‘예산안 …’·‘저예산 …’·‘예산시장 …’ 은 이 꼴이 아니다(예전처럼 기록).
-const KAKAO_BUDGET_NEAR_V229181 = /(?:^|\s)\S{0,35}?예산(?:\s?(?:설정|저장|등록|변경|수정)(?:함|좀|\s?해\s?(?:줘요?|주세요))?|정하기|바꾸기|잡기|짜기|세우기|맞추기|올리기|내리기|늘리기|줄이기|수립|책정|편성|배정|조정|증액|감액|추가|입력|세팅|셋팅|(?:잡아|정해|세워|짜|바꿔|맞춰|올려|내려|늘려|줄여)\s?(?:줘요?|주세요)|액)(?:은|는|을|를)?(?=$|\s|\d)/;
+// ‘예산안 …’·‘저예산 …’·‘예산시장 …’·‘예산잡지 …’·‘예산정리노트 …’ 는 이 꼴이 아니다(예전처럼 기록). 정하겠다·정했다는 끝(‘예산설정할게’·‘예산정하자’·‘예산바꿨어’)도 같은 뜻이다.
+const KAKAO_BUDGET_NEAR_V229181 = /(?:^|\s)\S{0,35}?예산(?:\s?(?:설정|저장|등록|변경|수정)(?:함|좀|부탁(?:해요?|드려요|드립니다)?|하기|하자|할[게께래]요?|한다|합니다|했어요?|했음|\s?해요?|\s?해\s?(?:줘요?|주세요|주라|봐|라))?|(?:정하|바꾸|잡|짜|세우|맞추|올리|내리|늘리|줄이)(?:기|자)|(?:정할|바꿀|잡을|짤|세울|맞출|올릴|내릴|늘릴|줄일)[게께래]요?|(?:정해|바꿔|잡아|짜|세워|맞춰|올려|내려|늘려|줄여)요?|(?:정했|바꿨|잡았|짰|세웠|맞췄|올렸|내렸|늘렸|줄였)어요?|수립|책정|편성|배정|조정|증액|감액|추가|입력|세팅|셋팅|(?:잡아|정해|세워|짜|바꿔|맞춰|올려|내려|늘려|줄여)\s?(?:줘요?|주세요)|금?액)(?:은|는|을|를)?(?=$|\s|\d)/;
 // 금액 없이 예산 말만 있는 줄(‘예산설정’·‘이번 달 예산’·‘식비 예산설정’) — 다음 줄의 금액과 이어 한 명령으로 본다.
 const KAKAO_BUDGET_HEAD_V229181 = /(?:^|\s)\S{0,35}?예산\s?(?:설정|저장|등록|변경|수정|정하기|바꾸기|잡기)?(?:은|는|을|를)?$/;
 function isKakaoBudgetHeadV229181(text = "") {
@@ -76287,11 +76355,11 @@ function kakaoBudgetStepGoneV229181(env) {
   markKakaoNluOutcomeV229148(env, "flow_question", text);
   return { text, quickReplies: [["예산설정", "예산설정"], ["오늘기록", "오늘기록"]] };
 }
-// 확인한 예산을 저장하고 단계를 닫는다(확인 단추와 말로 한 승낙이 같이 쓴다).
-async function saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId, month, category, amount, origin }) {
+// 확인한 예산을 저장하고 단계를 닫는다(확인 단추와 말로 한 승낙이 같이 쓴다). 닫는 것은 승낙한 그 질문(state)뿐이다 — 저장하는 사이 다른 금액 단추로 새로 물었으면 그 질문은 남아 이어진다.
+async function saveConfirmedKakaoBudgetV229181(env, { user, payload, state, householdId, month, category, amount, origin }) {
   await saveKakaoBudget(env, householdId, month, category, amount);
   const totalNote = category === "__total" ? await kakaoTotalBudgetNote(env, householdId, month) : "";
-  const cleanupNotice = await completeKakaoFlowState(env, user.id, payload);
+  const cleanupNotice = await completeKakaoFlowState(env, user.id, payload, state);
   // V22.9.88(Y-7): 버튼 이름이 연결하는 화면과 맞게(예전 기본값 ‘상세 분석 보기’ 로 설정이 열렸다).
   const cta = await maybeKakaoCta(env, user.id, householdId, origin, "budget", `${origin}/my/settings?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}`, "예산 설정 열기");
   return {
@@ -76302,7 +76370,7 @@ async function saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId
 
 // V22.9.181 R3(A8-06·B10-13): 예산 설정의 전용 단추(budget-buttons-v229181.js)를 받는다. 라우터가 다른 모든 길보다 먼저 부른다 — 처음 온 사람의 계정·방 가계부·참여를 만들지 않고,
 // 열린 수정 창·다른 단계는 그대로 둔다. 이 사람이 이 대화에서 연 예산 단계가 살아 있고 지금 가계부(1:1 고른 가계부·방 연결 가계부)가 그 단계의 가계부와 같을 때만 뜻대로 한다
-// (‘예산으로 정하기’ 와 같은 조건 — 말로 한 답은 예전처럼 그 단계를 연 가계부의 것이다).
+// (‘예산으로 정하기’ 와 같은 조건 — 말로 이어 가는 답도 같다: handleHouseholdGuidedFlow).
 //  금액 단추: 금액을 묻는 중이거나 확인을 묻는 중이면(앞 카드의 다른 금액으로 바꿔 누른 것 — 늦은 답 뒤 다시 누른 것도) 그 금액으로 확인 질문을 새로 한다. 저장하지 않는다.
 //  확인 단추: 지금 묻는 질문의 표식과 같을 때만 저장한다. 다른 질문의 단추면 지금 질문을, 금액을 다시 묻는 중이면 그 물음을 다시 보인다(쓰기 없음).
 async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}, origin = "", trustedKakaoCaller = false } = {}) {
@@ -76326,7 +76394,7 @@ async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}
   }
   if (button.kind === "confirm") {
     const amount = Number(state.data?.amount || 0);
-    return amount > 0 && amount <= MAX_TRANSACTION_AMOUNT ? saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId, month, category, amount, origin }) : gone();
+    return amount > 0 && amount <= MAX_TRANSACTION_AMOUNT ? saveConfirmedKakaoBudgetV229181(env, { user, payload, state, householdId, month, category, amount, origin }) : gone();
   }
   const next = kakaoBudgetConfirmStepV229181({ householdId, month, category, amount: button.amount });
   if (await saveKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state, next)) return kakaoBudgetConfirmQuestionV229181(next.data);
@@ -76350,6 +76418,12 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
     return null;
   }
   if (state.data?.household_id && state.data.household_id !== household.id) {
+    // V22.9.181(Codex 처음 검토 P1-09): 예산 질문에는 가계부 이름이 없다. 그사이 가계부가 바뀌었으면 말로 한 승낙·금액도 전용 단추(answerKakaoBudgetButtonV229181)처럼 받지 않는다 —
+    // 예전에는 ‘네’ 가 앞서 고른 가계부의 예산을 바꿨다.
+    if (state.flow === "budget_setup") {
+      await clearKakaoFlowStateIfUnchangedV229159(env, user.id, payload, state);
+      return kakaoBudgetStepGoneV229181(env);
+    }
     const savedHousehold = await getHouseholdById(env, state.data.household_id);
     if (!savedHousehold) {
       await clearKakaoFlowState(env, user.id, payload);
@@ -76504,7 +76578,7 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category } });
         return { text: kakaoBudgetAmountTooLargeText(amount), quickReplies: kakaoBudgetAmountQuickReplies() };
       }
-      return saveConfirmedKakaoBudgetV229181(env, { user, payload, householdId: household.id, month, category, amount, origin });
+      return saveConfirmedKakaoBudgetV229181(env, { user, payload, state, householdId: household.id, month, category, amount, origin });
     }
   }
   return null;
@@ -77133,7 +77207,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // ‘😀 + 1,500자’ 가 지나갔다). 공통 입구(handleKakaoSkillStable)가 정한 결정을 받으면 그대로 쓴다 — 반복 방지·늦은 답·지표 쓰기와 같은 결정이다(결정을 받지 않고 부르는 곳 —
   // 분류 단계 단추의 판정 — 은 같은 함수로 같은 글을 잰다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(raw)) return { raw, utterance, roomReauth: null, early: "too_long", commandText: "", preParsedList: [] };
-  // V22.9.181 R3: 예산 설정 단계의 전용 단추(글 전체가 정확히 ‘예산액30만원’·‘설정하기(kqm)’ 꼴 — budget-buttons-v229181.js)는 해석·수정 창·다른 단계·첫 기록보다 먼저 받는다.
+  // V22.9.181 R3: 예산 설정 단계의 전용 단추(글 전체가 정확히 ‘예산 금액 30만원’·‘설정하기(kqmtb)’ 꼴 — budget-buttons-v229181.js)는 해석·수정 창·다른 단계·첫 기록보다 먼저 받는다.
   const budgetButtonV229181 = parseKakaoBudgetButtonV229181(raw);
   if (budgetButtonV229181) return { raw, utterance, roomReauth: null, early: "budget_button", budgetButtonV229181, commandText: "", preParsedList: [] };
   // V22.9.154: ‘본인확인 123456’(웹 화면에서 받은 번호를 채팅으로 보내는 본인 확인)은 기록 해석·수정 창·흐름보다 먼저 받는다 — 번호가 금액으로
@@ -78947,14 +79021,18 @@ async function insertKakaoTransactions(env, rows, options = {}) {
     }
   }
   const replayIds = pending?.replay_ids || pending?.ids;
-  let reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
-  // V22.9.181: 같은 글을 다시 보냈는데 앞 전송이 들어간 뒤 그 기록을 고쳤으면(번호는 모두 있고 내용이 다름) 그 번호를 다시 쓰지 않는다 — 앞 전송은 끝났으니 보통 때처럼 새 기록으로
-  // 본다(120초 중복 판정과 운영 유니크 인덱스는 그대로 지난다). 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌었다. 번호가 하나라도 없거나 읽지 못하면
-  // 결과를 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
-  let settledReplay = false;
+  const reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  // V22.9.181: 결과를 확인하지 못한(표식이 남은) 글이 다시 왔는데, 앞 전송은 들어갔고 그 뒤에 그 기록을 고쳤다(번호는 모두 있고 내용이 다름). 앞 전송이 늦게 다시 온 것인지 같은 것을
+  // 또 산 것인지 가를 수 없으므로(Codex 처음 검토 P1-01) 저장하지 않고, 끝난 표식을 지운 뒤 ‘같은 문장으로 저장한 기록이 이미 있어요’(V22.9.119 O-1 과 같은 답 — 또 산 것이면 낱말을 덧붙이거나
+  // 한 번 더 보내면 저장된다)로 묻는다. 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌어 다음 기록까지 막았다. 번호가 하나라도 없거나 읽지 못하면 결과를
+  // 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
   if (reuse) {
     const landed = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids).catch(() => null);
-    if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) { reuse = false; settledReplay = true; }
+    if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) {
+      await clearKakaoSavedPendingWriteV229181(env, cleanRows[0].household_id, cleanRows[0].user_id, pending);
+      const items = cleanRows.map((row) => ({ transaction_date: row.transaction_date, type: row.type, amount: row.amount, raw_text: row.raw_text, existing: true, repeated: false }));
+      throw Object.assign(new Error("kakao_same_text_exists: settled_replay"), { kakao_same_text_exists: true, kakao_same_text_items: items, kakao_same_text_skipped: [], kakao_same_text_long: kakaoSameTextLongV229119(items) });
+    }
   }
   cleanRows.forEach((row, index) => { row.id = reuse ? String(replayIds[index]) : crypto.randomUUID(); });
   if (reuse && pending.rows && cleanRows.some(expected => !pending.rows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) throw kakaoUnknownWriteError();
@@ -78968,7 +79046,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   // 앞 시도의 전송이 늦게 들어올 수 있어 그 번호를 지켜야 한다. 지우기는 이 요청의 지문·번호로 시작하는 표식만 지운다(그사이 다른 요청이 바꾼 표식은 그대로).
   const unsentMarkers = [initialMarker];
   const unsent = async (err) => {
-    if (pending && pending.fp === options.fingerprint && !settledReplay) return err;
+    if (pending && pending.fp === options.fingerprint) return err;
     await Promise.all(unsentMarkers.map((marker) => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, marker).catch(() => {})));
     return Object.assign(new Error(`kakao_unsent: ${safeError(err)}`, { cause: err }), { kakao_unsent: true });
   };
@@ -84846,10 +84924,10 @@ function kakaoBulkReopenedTextV229173({ count = 0, reopened = 0 } = {}) {
 // 여기서는 저장을 막는 판정만 한다 — 예산·금액·날짜 읽기를 넓히지 않고, 무엇으로도 바꿔 저장하지 않는다. DB 를 부르지 않는다. 정상 명령(처리기가 읽는 꼴)은 여기서 걸리지 않고
 // 예전 길로 간다. 받은 글(줄 바꿈·‘수정’ 머리가 남은 원문)로 본다 — 다듬은 글은 줄이 이어지고 ‘수정’ 이 떨어져 있다.
 
-// 1) 본인 확인 번호. 정확한 꼴(auth/room-reauth.js parseRoomReauthUtteranceV229154)은 이 판정보다 먼저 처리된다. 그 꼴이 아닌 ‘본인확인’ + 숫자 4~8자리 이상(쌍점·‘번호는’·숫자 사이 빈칸,
+// 1) 본인 확인 번호. 정확한 꼴(auth/room-reauth.js parseRoomReauthUtteranceV229154)은 이 판정보다 먼저 처리된다. 그 꼴이 아닌 ‘본인확인’ + 숫자 4~8자리 이상(쌍점·‘번호는’·‘코드’·‘번호입니다’·숫자 사이 빈칸,
 // 자릿수를 틀린 것, 다른 말과 한 메시지)는 기록이 아니다. ‘본인확인 수수료 5000원’·‘본인확인 5000원’(금액 단위가 붙음)은 예전처럼 기록이다.
 // 빈칸은 먼저 한 칸으로 줄인다(긴 빈칸에서 정규식이 느려지지 않게 — 줄 바꿈으로 나눠 보낸 ‘본인확인⏎234567’ 도 같은 꼴이 된다).
-const KAKAO_LOOSE_REAUTH_V229181 = /(?:^|[^가-힣\w])본인 ?확인 ?(?:번호)? ?(?:은|는)? ?[:=]? ?\d(?:[ -]?\d){3,}(?! ?[원만천백십억]|[,.]?\d)/;
+const KAKAO_LOOSE_REAUTH_V229181 = /(?:^|[^가-힣\w])본인 ?확인 ?(?:(?:인증 ?)?(?:번호|코드|숫자))? ?(?:은|는|입니다|이에요|예요|이요|요)? ?[:=.]? ?\d(?:[ -]?\d){3,}(?! ?[원만천백십억]|[,.]?\d)/;
 function kakaoLooseReauthV229181(raw = "") {
   if (!String(raw || "").includes("본인")) return "";
   const text = String(raw || "").normalize("NFKC").replace(/\s+/g, " ");
@@ -84860,22 +84938,27 @@ function kakaoLooseReauthV229181(raw = "") {
 }
 
 // 2) 붙여 쓴 불완전한 수정 말(‘수정 01번을 8000원’·‘01번금액5000원’). 정상 수정 명령(looksLikeKakaoEditCommandV4)이 먼저다. ‘2번 출구 3000원’·‘7번가피자 18000원’·‘수정 테이프 1500원’ 은
-// 번호 바로 뒤에 조사·‘금액’ 이 오지 않아 걸리지 않는다. 앞의 날짜 말(‘어제 01번금액5000원’)은 떼고 본다.
+// 번호 바로 뒤에 조사·‘금액’ 이 오지 않아 걸리지 않는다. 앞의 날짜 말(‘어제 01번금액5000원’)과 기록 머리(‘기록 01번금액5000원’ — 대표 명령어 뒤에 이어 쓴 말)는 떼고 본다.
+const KAKAO_GUARD_RECORD_HEAD_V229181 = /^\/?(?:기록하기|입력하기|기록|입력)(?:\s?[:：]\s?|\s)/;
 const KAKAO_INCOMPLETE_EDIT_V229181 = /^(?:수정\s*)?\d{1,3}\s*번(?:을|를|\s?금액)(?=\s|\d)/;
 function isKakaoIncompleteEditV229181(raw = "") {
-  const text = normalizeText(stripKakaoBotMention(raw));
+  const text = normalizeText(stripKakaoBotMention(raw)).replace(KAKAO_GUARD_RECORD_HEAD_V229181, "");
   if (!text.includes("번") || !moneyTokenSpans(text).length || looksLikeKakaoEditCommandV4(raw)) return false;
   return KAKAO_INCOMPLETE_EDIT_V229181.test(text) || KAKAO_INCOMPLETE_EDIT_V229181.test(splitKakaoEditDatePrefixV4(text).body);
 }
 
-// 3) 섞인 글. 줄(예산 말이 있으면 쉼표·이음말로 나뉜 조각까지)마다 무엇인지 보고, 쓰기 명령이 둘 이상이거나 명령과 기록이 함께 있으면 모두 저장하지 않는다. 줄 바꿈만으로는 막지
+// 3) 섞인 글. 줄과 쉼표·이음말로 나뉜 조각마다 무엇인지 보고, 쓰기 명령이 둘 이상이거나 명령과 기록이 함께 있으면 모두 저장하지 않는다. 줄 바꿈만으로는 막지
 // 않는다 — ‘예산설정⏎50만원’·‘수정 01번⏎금액 5000원’ 처럼 앞 줄이 값을 기다리는 명령이면 다음 줄과 이어 한 명령으로 본다.
 // 조회 말(‘오늘 요약’·‘오늘기록’·‘남은예산’)은 금액 줄이 모두 끝난 뒤에 올 때만 명령이다 — 맨 앞이나 가운데 줄은 목록의 머리말(‘오늘 지출⏎커피 4500원’)로 흔히 쓴다.
+// 수정·삭제 명령으로 시작하는 줄은 나누지 않는다(‘수정 01번 내용 점심, 커피 4500원’ — 쉼표 뒤도 그 칸의 값이다. 수정 명령이 예전처럼 받는다).
+// 한 줄 안에서 쉼표·가운뎃점 뒤에 붙은 조각은 기록에 덧붙인 말일 때가 많다(‘마트 35000원, 내역’·‘노트북 수리 50000원, 복구’) — 번호가 든 수정·삭제·복구, 예산을 정하는 말, 그리고 앞 판의
+// 1:1 이 기록을 버리고 그것만 답하던 요약·현황일 때만 명령으로 본다.
 // ‘정산’ 은 넣지 않는다(‘정산⏎지수 3만원⏎민지 2만원’ 처럼 머리말로 쓴다). 여러 기록 한꺼번에 바꾸기·따로 산 것 추가는 부르는 곳이 먼저 뺀다.
 const KAKAO_GUARD_LIST_MARK_V229181 = /^(?:\d{1,2}[.)](?!\d)|[①-⑳]|[-•*·])\s*/;
 const KAKAO_GUARD_EDIT_WORD_V229181 = /번|수정|삭제|지워|지우기|복구|되돌려|방금|아까|최근|마지막/;
 // 줄 끝까지 조회 명령인 것만 본다(‘오늘 기록 끝!’·‘기록해줘’ 는 기록에 덧붙인 말이다).
 const KAKAO_GUARD_QUERY_WORD_V229181 = /(?:요약|기록|내역|목록|예산|현황|보기|조회|확인|(?:보여|알려)\s?(?:줘요?|주세요))$/;
+const KAKAO_GUARD_TAIL_QUERY_V229181 = /요약|현황/;
 const KAKAO_GUARD_EDIT_OPEN_V229181 = /^(?:금액|가격|분류|카테고리|결제수단|내용|메모|날짜|지출자|수입자|구분)?$/;
 
 function kakaoGuardUnitKindV229181(text = "") {
@@ -84907,18 +84990,26 @@ function kakaoGuardUnitsV229181(raw = "") {
     if (own && own !== bare) marked = true;
     return own;
   }).filter(Boolean);
-  const pieces = text.includes("예산") ? lines.flatMap((line) => line.split(KAKAO_BUDGET_PIECE_END_V229180)).map((piece) => piece.trim()).filter(Boolean) : lines;
+  // 같은 조각이 되풀이되는 긴 글(‘01번, 01번, …’)에서 명령 해석기를 조각마다 다시 부르지 않는다.
+  const kinds = new Map(), kindOf = (piece) => { if (!kinds.has(piece)) kinds.set(piece, kakaoGuardUnitKindV229181(piece)); return kinds.get(piece); };
+  const budgetText = text.includes("예산");
+  const pieces = lines.flatMap((line) => {
+    const parts = line.split(KAKAO_BUDGET_PIECE_END_V229180).map((piece) => piece.trim()).filter(Boolean);
+    return (!budgetText && parts.length > 1 && kindOf(parts[0]) === "edit" ? [line] : parts).map((piece, at) => ({ piece, tail: at > 0 }));
+  });
   const units = [];
   const isWrite = (unit) => unit?.kind === "budget" || unit?.kind === "edit";
-  for (const piece of pieces) {
-    const prev = units[units.length - 1], own = kakaoGuardUnitKindV229181(piece);
+  for (const { piece, tail } of pieces) {
+    const prev = units[units.length - 1], found = kindOf(piece), own = tail && found === "edit" && !/\d/.test(piece) ? "" : found;
+    // 칸 줄이 이어지는 수정 명령(‘수정 01번⏎내용 점심⏎메모 …’)은 처음 이을 때 명령인 것을 확인했다 — 늘어난 글을 줄마다 다시 읽지 않는다(긴 글의 CPU).
+    if (prev?.headed && prev.kind === "edit" && own !== "edit" && startsWithKakaoEditField(piece)) { prev.text += ` ${piece}`; continue; }
     if (kakaoGuardJoinsV229181(prev, piece, own)) {
       const joined = `${prev.text} ${piece}`;
       const kind = kakaoGuardUnitKindV229181(joined);
       // 이어 붙인 글이 명령이 아니면(‘출장예산⏎항공 30만원’ — 머리말) 두 조각을 따로 둔다.
-      if (kind === "budget" || kind === "edit") { units[units.length - 1] = { text: joined, kind, headed: true }; continue; }
+      if (kind === "budget" || kind === "edit") { units[units.length - 1] = { text: joined, kind, headed: true, tail: prev.tail }; continue; }
     }
-    units.push({ text: piece, kind: own, headed: false });
+    units.push({ text: piece, kind: own, headed: false, tail });
     // 쓰기 명령이 둘이면 판정이 끝난다. 줄마다 명령 해석기를 부르므로 나머지 줄은 읽지 않는다(긴 글의 CPU).
     if (isWrite(units[units.length - 1]) && units.filter(isWrite).length > 1) break;
   }
@@ -84951,10 +85042,11 @@ function kakaoCommandGuardV229181(raw = "") {
     if (writes.length === 1 && records) return { kind: writes[0].kind !== "budget" ? "mixed" : writes[0].headed ? "budget_many" : "mixed_budget" };
     if (records && !writes.length) {
       const last = units.reduce((at, unit, index) => unit.kind === "record" ? index : at, -1);
-      if (units.slice(last + 1, last + 4).some((unit) => isKakaoGuardQueryV229181(unit.text))) {
+      if (units.slice(last + 1, last + 4).some((unit) => (!unit.tail || KAKAO_GUARD_TAIL_QUERY_V229181.test(unit.text)) && isKakaoGuardQueryV229181(unit.text))) {
         // ‘50만원⏎예산’·‘식비⏎30만원⏎예산’ — 금액만 적은 줄과 ‘예산’ 을 나눠 쓴 예산 명령(금액 하나)은 예전처럼 처리기가 글 전체를 읽는다. 내용까지 적은 줄(‘식비 30만원⏎예산’)은 기록일 수 있어 섞인 글이다.
-        const bare = units[last].text, [span] = moneyTokenSpans(bare);
-        return span.raw === bare && isKakaoBudgetPlainTargetV229181(text) ? { kind: "", budget: true } : { kind: "mixed" };
+        // 줄도 예산 처리기처럼 다듬어 본다(‘５０만원⏎예산’·‘만 오천원⏎예산’).
+        const bare = normalizeText(foldInputWidth(units[last].text)), [span] = moneyTokenSpans(bare);
+        return span?.raw === bare && isKakaoBudgetPlainTargetV229181(text) ? { kind: "", budget: true } : { kind: "mixed" };
       }
     }
   }
@@ -84990,13 +85082,16 @@ function kakaoCommandGuardQuickRepliesV229181(kind = "") {
 // V22.9.181 R3(A8-06·B10-12·B10-13) 예산 설정 단계의 전용 단추.
 //
 // 까닭: 금액 단추가 보통 말(‘30만원’)을 보내, 설정이 끝나거나 취소된 뒤 누르면 그 금액의 지출로 저장됐다(1:1·단톡방 모두, 단톡방에서는 다른 사람이 눌러도). 확인 단추(‘설정하기’)는 질문마다
-// 같은 글이라, 취소한 30만원 질문의 단추를 누르면 지금 묻는 100만원이 저장됐다. 이제 금액 단추는 이 단계에서만 뜻이 있는 말(‘예산액30만원’)을, 확인 단추는 그 질문의 표식을 실은
-// 말(‘설정하기(kqm)’)을 보낸다. 라우터(skill-handler.js kakaoRouteFactsV229165)가 받은 글 전체가 정확히 이 꼴인지 해석·수정 창·다른 단계·첫 기록보다 먼저 보고, 맞는 단계가 없으면 아무것도
+// 같은 글이라, 취소한 30만원 질문의 단추를 누르면 지금 묻는 100만원이 저장됐다. 이제 금액 단추는 이 단계에서만 뜻이 있는 말(‘예산 금액 30만원’)을, 확인 단추는 그 질문의 표식을 실은
+// 말(‘설정하기(kqmtb)’)을 보낸다. 라우터(skill-handler.js kakaoRouteFactsV229165)가 받은 글 전체가 정확히 이 꼴인지 해석·수정 창·다른 단계·첫 기록보다 먼저 보고, 맞는 단계가 없으면 아무것도
 // 만들거나 저장하지 않고 답한다(guided-flows.js answerKakaoBudgetButtonV229181).
 // 단톡방 단추는 이름 = 보내는 글이고 14자 안이어야 한다(response-builders.js kakaoGroupChoiceButtons). 1:1 도 같은 글이다. 표식 글자는 분류 단계 단추(edit-session-v4.js)와 같은 영문 소문자다 —
-// 숫자나 금액을 넣지 않는다(앞 판으로 되돌려도 기록으로 읽히지 않는 글).
-const KAKAO_BUDGET_AMOUNT_BUTTON_V229181 = /^예산액(30|50|100)만원$/;
-const KAKAO_BUDGET_CONFIRM_BUTTON_V229181 = /^설정하기\(([a-z]{3})\)$/;
+// 다섯 글자(약 515만 가지)라 지난 질문의 표식과 겹칠 일이 거의 없다(Codex 처음 검토 P1-06: 세 글자 10,648가지에서는 5.7초 사이의 두 질문이 같은 표식이 된 때를 찾았다).
+// 앞 판으로 되돌려도 대화에 남은 단추가 기록이 되지 않는 글이다(같은 검토 P1-07): 앞 판은 ‘예산 금액 30만원’ 에 ‘등록된 카테고리를 찾지 못했어요’ 라고 답하고(그 판의 금액 단계에서는 금액으로
+// 받는다), 확인 단추에는 ‘설정하기’ 를 눌러 달라고 답한다. 붙여 쓴 ‘예산액30만원’ 은 앞 판이 지출로 저장해 쓰지 않는다.
+const KAKAO_BUDGET_AMOUNT_BUTTON_V229181 = /^예산 금액 (30|50|100)만원$/;
+const KAKAO_BUDGET_CONFIRM_BUTTON_V229181 = /^설정하기\(([a-z]{5})\)$/;
+const KAKAO_BUDGET_MARK_LENGTH_V229181 = 5;
 const KAKAO_BUDGET_MARK_LETTERS_V229181 = "abcdefghjkmnpqrstuvwyz";
 
 // 받은 글(봇 부르기만 뗀다 — 글자 다듬기 전)이 전용 단추인가. 조금이라도 다르면 아니다.
@@ -85012,11 +85107,11 @@ function parseKakaoBudgetButtonV229181(raw = "") {
 function kakaoBudgetQuestionMarkV229181(...parts) {
   let n = parseInt(stableShortHash(`kakao-budget-question:v229181:${parts.join("|")}`), 36);
   let mark = "";
-  for (let k = 0; k < 3; k += 1) { mark += KAKAO_BUDGET_MARK_LETTERS_V229181[n % 22]; n = Math.floor(n / 22); }
+  for (let k = 0; k < KAKAO_BUDGET_MARK_LENGTH_V229181; k += 1) { mark += KAKAO_BUDGET_MARK_LETTERS_V229181[n % 22]; n = Math.floor(n / 22); }
   return mark;
 }
 // 확인 단추의 글. 표식 없는 상태는 앞 판이 연 질문이다(그 질문의 단추는 ‘설정하기’).
-const kakaoBudgetConfirmWordV229181 = (mark = "") => /^[a-z]{3}$/.test(String(mark || "")) ? `설정하기(${mark})` : "설정하기";
+const kakaoBudgetConfirmWordV229181 = (mark = "") => /^[a-z]{5}$/.test(String(mark || "")) ? `설정하기(${mark})` : "설정하기";
 
 // 앞 판까지의 금액 단추가 보내던 맨 금액. 사용자 결정(2026-12-22 추천대로): 단톡방에서만, 글 전체가 정확히 이 셋일 때 저장하기 전에 한 번 묻는다(대화에 남은 옛 단추를 다른 사람이 눌러도
 // 지출이 되지 않게). 1:1 과 ‘지출 30만원’·‘30만원 의자’ 는 예전 그대로다. 열린 수정 창·예산 금액 단계가 받는 말은 여기까지 오지 않는다(저장 직전 안전망 자리에서만 쓴다).
@@ -85462,7 +85557,7 @@ const AB_DATE_YEAR_WORDS = "재작년|작년|지난\\s*해|올해|금년|내년|
 const AB_DATE_NUMERIC = "(?!\\d{1,2}[.-]\\d{1,2}\\s+[억만천백십]+(?:\\s|$|원))\\d{1,2}[.\\/-]\\d{1,2}일?(?=\\s|$|[.,!?](?!\\d))(?!\\s*원(?![\\d가-힣]))";
 // V22.9.181 R4: 날 숫자의 끝 — quickInputDate 의 dayEnds 와 같은 규칙이다. 예전에는 달 말 뒤 숫자의 앞 두 자리가 머리 날짜가 돼 ‘지난달 25만원 학원비⏎커피 4500원’ 의 둘째 줄이 ‘지난달 25 커피 4500원’
 // (지난달 25일의 25원)이 됐다. ‘지난달 25일’·‘지난달25일’ 은 예전 그대로다.
-const AB_DATE_DAY_END_V229181 = "(?!\\d)(?:\\s*일(?!치|간|동안|째)|(?=에(?:\\s|$))|(?=\\s|$|[.,!?](?!\\d))(?!\\s*(?:원|[억만천백십]+)(?:원|\\d|\\s|$)))";
+const AB_DATE_DAY_END_V229181 = "(?!\\d)(?:\\s*일(?!(?:간|\\s*(?:치|동안|째))(?:의|은|는|을|를)?(?:\\s|$|[.,!?]))|(?=에(?=\\s|$|[.,!?](?!\\d)))|(?=\\s|$|[.,!?](?!\\d))(?!\\s*(?:원|[억만천백십]+)(?:원|\\d|\\s|$)))";
 const AB_DATE_PHRASES = [
   "(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)",
   "(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)",
@@ -85483,7 +85578,7 @@ const AB_LEADING_DATE_HINT = new RegExp(`^((?:${AB_DATE_DAY_WORDS}|${AB_DATE_PHR
 // 그 파서와 같은 낱말 경계로 찾는다("아모레"는 날짜가 아니다). 조각이 제 날짜를 가지면 머리 날짜를 붙이지 않는다 — 붙이면 한 건 파서가
 // 먼저 보는 머리 말이 조각의 날짜를 덮는다("어제 커피 4500원 모레 택시 8000원"의 택시가 어제가 됐다). 8자리 수는 달·날 꼴일 때만 날짜다(주문번호).
 const AB_PIECE_DATE_HINT = new RegExp([
-  "(오늘|금일|지금|방금|어제|전날|그제|그저께|엊그저께|어젯밤|엊저녁|엊그제|그끄저께|그끄제|내일|지난\\s*달|저번\\s*달|이번\\s*달|이달|다음\\s*달|담달|(?<![주연])말일(?!정(?![산기])|당)|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)|(?:^|\\s)(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)|20\\d{2}[.\\-/년\\s]+\\d{1,2}|\\d{1,2}\\s*월\\s*\\d{1,2}|[월화수목금토일]요일)",
+  "(오늘|금일|지금|방금|어제|전날|그제|그저께|엊그저께|어젯밤|엊저녁|엊그제|그끄저께|그끄제|내일|지난\\s*달|저번\\s*달|이번\\s*달|이달|다음\\s*달|담달|(?<![주연])말일(?!정(?![산기])|당(?!일))|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)|(?:^|\\s)(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)|20\\d{2}[.\\-/년\\s]+\\d{1,2}|\\d{1,2}\\s*월\\s*\\d{1,2}|[월화수목금토일]요일)",
   `(?:^|\\s)(?:(?:${AB_DATE_DAY_WORDS})(?=(?:${AB_DATE_DAY_PARTS})?(?:\\s|$))|${AB_DATE_PHRASES.join("|")})`,
 ].join("|"));
 
@@ -85856,8 +85951,8 @@ function parseSingleAmountFieldV229122(value) {
 
 // V22.9.181 R5: 여러 줄 글에서 이어 쓴 금액을 일부만 읽은 줄이 있는가(client/shared-input-parsers.js moneyTextCutV229181). 줄마다 따로 본다 — 줄이 다르면 다른 금액이다.
 // 금액 해석과 같은 순서로 두 번 다듬는다(parseTransaction — ‘(1234)삼만 오천원’ 은 첫 번째에 괄호가, ‘잔액 12만 3천원’ 은 잔액 숫자가 지워진 뒤에야 띄어 쓴 금액이 붙는다).
-// 그럴 수 있는 꼴(금액 단위 바로 뒤의 수·빈칸 뒤의 00)이 없는 줄은 금액 해석을 다시 부르지 않는다(긴 목록의 CPU).
-const AB_AMOUNT_RUN_V229181 = /[십백천만억원]\s*[\d일이삼사오육칠팔구십백천]|\d\s+00/;
+// 그럴 수 있는 꼴(금액 단위 바로 뒤의 수·빈칸 뒤의 0)이 없는 줄은 금액 해석을 다시 부르지 않는다(긴 목록의 CPU).
+const AB_AMOUNT_RUN_V229181 = /[십백천만억원]\s*[\d일이삼사오육칠팔구십백천]|\d\s+0/;
 function amountTextCutV229181(text = "") {
   return String(text || "").split(/[\r\n]+/).some((line) => AB_AMOUNT_RUN_V229181.test(line) && moneyTextCutV229181(normalizeText(normalizeText(line))));
 }

@@ -108,8 +108,9 @@ function parsePaymentAssetBalanceInput(value) {
   const digits = unsigned.replace(/\s*(?:krw|won|원)\s*$/i, "").replace(/[₩￦]/g, " ").trim(), body = digits.replace(/\s/g, "");
   let magnitude = !/\d\s+\d/.test(digits) || /^\d{1,3}(?:\s\d{3})+$/.test(digits) ? parseStrictAmount(body, { max: 9_000_000_000_000, allowCommas: true }) : null;
   if (magnitude === null && /[억만천백십]/.test(body)) {
+    // 끝의 KRW·won 도 ‘원’ 이다(‘50만KRW’) — 위에서 떼고 읽은 값과 견줄 때 같은 글로 본다.
     const parsed = parseAmountValue(body);
-    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000 && parsed === parseSingleAmountFieldV229122(unsigned.replace(/[₩￦]/g, " "))) magnitude = parsed;
+    if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 9_000_000_000_000 && parsed === parseSingleAmountFieldV229122(unsigned.replace(/\s*(?:krw|won)\s*$/i, "원").replace(/[₩￦]/g, " "))) magnitude = parsed;
   }
   if (magnitude === null) return { ok: false, error: "payment_asset_balance_invalid" };
   return { ok: true, balance: negative ? -magnitude : magnitude };

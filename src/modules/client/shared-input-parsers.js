@@ -650,12 +650,18 @@ function quickInputDate(text = "", today = "") {
   const monthStart = (offset) => new Date(Date.UTC(parts[0], parts[1] - 1 + offset, 1));
   const lastDay = (dt) => new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
   const raw = String(text || "");
-  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치’·‘25일간’ 은 아니다)이나 조사 ‘에’(‘지난달 25에 커피’)이거나 낱말이 끝난다. ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
-  const dayEnds = (rest) => /^(?:\s*일(?!치|간|동안|째)|에(?:\s|$))/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
-  // 날짜 바로 앞에 붙은 연도(‘2025년’·‘25년’·‘작년’·‘내년도’). 없으면 0.
+  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치 약값’·‘25일간’·‘3일 동안’ 은 아니다 — ‘25일치킨’·‘25일간식’ 은 그 날 뒤의 낱말이다)이나 조사 ‘에’(‘지난달 25에 커피’)이거나 낱말이 끝난다.
+  // ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
+  const dayEnds = (rest) => /^(?:\s*일(?!(?:간|\s*(?:치|동안|째))(?:의|은|는|을|를)?(?:\s|$|[.,!?]))|에(?=\s|$|[.,!?](?!\d)))/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
+  // 날짜 바로 앞에 붙은 연도(‘2025년’·‘25년’·‘작년’·‘내년도’·‘작년의’). 없으면 0.
   const yearBefore = (head) => {
-    const y = /(?:(20\d{2}|\d{2})\s*년도?|(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)\s*$/.exec(head.slice(-24));
+    const y = /(?:(20\d{2}|\d{2})\s*년도?|(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)의?\s*$/.exec(head.slice(-24));
     return !y ? 0 : y[1] ? 2000 + Number(y[1]) % 100 : parts[0] + ({재작년:-2,작년:-1,지난해:-1,내년:1,다음해:1}[y[2].replace(/\s+/g, "")] || 0);
+  };
+  // 날 숫자·‘말일’ 바로 앞에 이번 달이 아닌 달이나 연도가 적혀 있는데 위에서 읽지 못했는가(‘2025년11 월 10일’·‘11월의 25일’·‘지난달의 말일’·‘작년 10일’). 그 달·연도를 버리고 이번 달로 읽지 않는다.
+  const otherMonth = (head) => {
+    const month = /(\d{1,2})\s*월의?\s*$/.exec(head), year = yearBefore(month ? head.slice(0, month.index) : head);
+    return month ? Number(month[1]) !== parts[1] || (!!year && year !== parts[0]) : !!year || /(?:(?:지난|저번|다음)\s*달|담달)의\s*$/.test(head);
   };
   let m = raw.match(/(?:^|\s)(그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))/);
   if (m) { now.setUTCDate(now.getUTCDate() + ({그끄저께:-3,그끄제:-3,엊그저께:-2,엊그제:-2,그저께:-2,그제:-2,어젯밤:-1,엊저녁:-1,어제:-1,전날:-1,내일:1,모레:2}[m[1]] || 0)); return now.toISOString().slice(0, 10); }
@@ -670,12 +676,11 @@ function quickInputDate(text = "", today = "") {
     return valid(now.getUTCFullYear(),now.getUTCMonth()+1,now.getUTCDate());
   }
   const monthOf = (word) => monthStart(/지지난|저저번/.test(word) ? -2 : /지난|저번/.test(word) ? -1 : /다음|담달/.test(word) ? 1 : 0);
-  m = raw.match(/(?:^|[^주연])말일(?!정(?![산기])|당)/);
+  m = raw.match(/(?:^|[^주연])말일(?!정(?![산기])|당(?!일))/);
   if (m) {
-    const head = raw.slice(0, m.index + m[0].length - 2).slice(-32), word = /(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*$/.exec(head), month = word ? null : /(\d{1,2})\s*월\s*$/.exec(head);
-    const year = word ? 0 : yearBefore(month ? head.slice(0, month.index) : head);
+    const head = raw.slice(0, m.index + m[0].length - 2).slice(-32), word = /(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*$/.exec(head);
     // ‘12월 말일’ 은 이번 달일 때만, 연도는 그 달과 함께 올해일 때만 읽는다(그 밖의 달·연도의 말일은 읽는 꼴이 아니다).
-    if (month ? Number(month[1]) !== parts[1] || (year && year !== parts[0]) : year) return "";
+    if (!word && otherMonth(head)) return "";
     const dt = monthOf(word ? word[0] : "");
     return valid(dt.getUTCFullYear(), dt.getUTCMonth() + 1, lastDay(dt));
   }
@@ -690,10 +695,12 @@ function quickInputDate(text = "", today = "") {
     return (m[3] === "월" ? dayEnds(rest) : !/^(?:\d|(?:원|[억만천백십]+)(?:원|\d|\s|$))/.test(rest)) ? valid(Number(m[1]), Number(m[2]), Number(m[4])) : "";
   }
   m = raw.match(/(?:^|\s)(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(\d{1,2})\s*(?:월\s*|[./])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))/);
+  // 띄어 쓴 돈 단위가 이어지면(‘작년 12월 25 만원’·‘작년 12월 25 원’) 그 숫자는 금액이다 — 아래 연도 없는 꼴과 같은 규칙이고, 연도를 적었으므로 다른 읽기로 넘기지 않는다.
+  if (m && (/^\s*원(?![\d가-힣])/.test(raw.slice(m.index + m[0].length)) || (/\d\s*$/.test(m[0]) && !m[0].includes("/") && /^\s*[억만천백십]+(?:\s|$|원|\d)/.test(raw.slice(m.index + m[0].length))))) return "";
   if (m) return valid(parts[0] + ({재작년:-2,작년:-1,지난해:-1,올해:0,금년:0,내년:1,다음해:1}[m[1].replace(/\s+/g, "")] || 0), Number(m[2]), Number(m[3]));
-  m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원))(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))(?!\s*원(?![\d가-힣]))/);
+  m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원)|\d{1,2}\s*월\s*\d{1,2}\s+[억만천백십]+\d)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))(?!\s*원(?![\d가-힣]))/);
   if (m) {
-    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index)), month = /(\d{1,2})\s*월$/.exec(raw.slice(0, m.index).slice(-8));
+    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index)), month = /(\d{1,2})\s*월의?\s*$/.exec(raw.slice(0, m.index).slice(-8));
     // 바로 앞에 다른 달이 적혀 있으면(‘12월 2.5 커피’·‘12월 1/2 월세’) 어느 달인지 정할 수 없다(예전에는 12월 2일·1월 2일로 저장됐다).
     if (month && Number(month[1]) !== Number(m[1])) return "";
     // 위에서 읽지 못한 연도가 바로 앞에 있으면(‘작년 12-31’·‘2025년 12 월 10일’) 연도를 버리고 읽지 않는다. 올해를 적은 것이면 올해다.
@@ -703,6 +710,7 @@ function quickInputDate(text = "", today = "") {
   }
   m = raw.match(/(?:^|\s)(\d{1,2})일(?=\s|$)/);
   if (m) {
+    if (otherMonth(raw.slice(0, m.index).slice(-32))) return "";
     const todayIso = now.toISOString().slice(0, 10);
     const current = valid(parts[0], parts[1], Number(m[1]));
     if (current && current <= todayIso) return current;
@@ -739,9 +747,9 @@ function explicitDateIntent(text = "") {
   if (/(?:^|\s)(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)\s*(?:전|후)(?=\s|$)/.test(raw)) return true;
   if (/(?:^|\s)(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*(?:전|후)(?=\s|$)/.test(raw)) return true;
   if (/[월화수목금토일]요일/.test(raw)) return true;
-  if (/(?:^|[^주연])말일(?!정(?![산기])|당)/.test(raw)) return true;
+  if (/(?:^|[^주연])말일(?!정(?![산기])|당(?!일))/.test(raw)) return true;
   if (/(?:^|\s)(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*\d{1,2}\s*(?:월|[./-])/.test(raw)) return true;
-  return /(?:^|\s)(?:그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))|(?:지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*\d{1,2}|(?:^|\s)20\d{2}(?:[.\-/년]\s*\d{1,2}|\d{4}(?=\s|$))|(?:^|\s)\d{1,2}\s*월\s*\d{1,2}|(?:^|\s)(?!\d{1,2}[.-]\d{1,2}\s+[억만천백십]+(?:\s|$|원))\d{1,2}[./-]\d{1,2}(?!\d|\s*원(?!\d)|[억만천백십]|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))|(?:^|\s)\d{1,2}일(?=\s|$)/.test(raw);
+  return /(?:^|\s)(?:그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))|(?:지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*\d{1,2}|(?:^|\s)20\d{2}(?:(?:[.\-/]|\s*년)\s*\d{1,2}|\d{4}(?=\s|$))|(?:^|\s)\d{1,2}\s*월\s*\d{1,2}|(?:^|\s)(?!\d{1,2}[.-]\d{1,2}\s+[억만천백십]+(?:\s|$|원))\d{1,2}[./-]\d{1,2}(?!\d|\s*원(?!\d)|[억만천백십]|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))|(?:^|\s)\d{1,2}일(?=\s|$)/.test(raw);
 }
 
 // Commas may have uneven groups while a digit is edited in an already formatted field.
@@ -777,20 +785,24 @@ function quickAmountFieldState(field, normalize = false) {
 
 // V22.9.181 R5: 이어 쓴 금액을 일부만 읽은 글인가(참이면 저장하지 않고 다시 묻는다). moneyTokenSpans 가 읽은 조각이 이어 쓴 금액의 한쪽뿐인지만 본다 — 금액을 조립하거나 더하지
 // 않으므로 읽는 꼴은 넓어지지 않는다. 카카오·가져오기·웹 빠른 입력(화면과 서버)이 같은 본문을 쓴다(글은 normalizeInputText 로 다듬은 한 줄).
-//  1) 읽은 금액 바로 앞에 다른 금액이 붙어 있다: ‘적금 2천만3천원’(3,000원만 읽었다)·‘100만원5천원’. 이름의 끝이면 아니다(‘순천만3000원’).
+//  1) 읽은 금액 바로 앞에 다른 금액이 붙어 있다: ‘적금 2천만3천원’(3,000원만 읽었다)·‘100만원5천원’. 이름의 끝이면 아니다(‘순천만3000원’). 이름이 한글 수로 끝나면(‘공사2천만3천원’·‘아이2천만3천원’) 숫자부터 본다.
 //  2) ‘원’ 없이 만·억으로 끝난 금액 바로 뒤에 그보다 작은 금액이 따로 섰다: ‘2천만 3천원’(두 건으로 갈라졌다). ‘3만 5천원’ 은 한 금액으로 읽히므로 여기 오지 않는다.
-//  3) 맨 숫자 금액 뒤에 0 만 든 묶음이 남았다: ‘커피 500 000원’(500원)·‘45 00원’(45원).
+//  3) 맨 숫자 금액 뒤에 0 만 든 묶음이 남았다: ‘커피 500 000원’(500원)·‘45 00원’(45원)·‘500 0원’. 시각·번호의 0(‘택시 13500 00시 반’·‘4500 00번’·‘00:30’)은 아니다.
+//  4) 금액이 달 말 뒤에 ‘일’ 없이 쓴 날 숫자뿐이다: ‘지난달 25 커피’(25원). 카카오는 그런 글을 금액 없는 글로 본다(nlu/transaction-parser.js bareMonthDayReadAsMoneyV229181).
 function moneyTextCutV229181(text = "") {
   const source = String(text || ""), spans = moneyTokenSpans(source);
+  const day = spans.length === 1 && /(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)\s*\d{1,2}(?=\s|$)/.exec(source);
+  if (day && spans[0].start >= day.index && spans[0].end === day.index + day[0].length) return true;
+  const whole = (part) => { const heads = part ? moneyTokenSpans(part) : []; return heads.length === 1 && heads[0].start === 0 && heads[0].end === part.length; };
   return spans.some((span, index) => {
     const prev = spans[index - 1], gap = source.slice(prev ? prev.end : 0, span.start);
-    const glued = (gap.match(/[\d,.일이삼사오육칠팔구십백천만억원]+$/) || [""])[0];
-    if (glued && (/^\d/.test(glued) || !/[가-힣A-Za-z]/.test(gap.charAt(gap.length - glued.length - 1)))) {
-      const heads = moneyTokenSpans(glued);
-      if (heads.length === 1 && heads[0].start === 0 && heads[0].end === glued.length) return true;
-    }
+    // 금액에 쓰는 글자만 이어진 끝부분 — 뒤에서부터 한 번만 훑는다(정규식의 ‘…+$’ 는 긴 숫자 줄에서 길이의 제곱이다).
+    let at = gap.length;
+    while (at > 0 && "0123456789,.일이삼사오육칠팔구십백천만억원".includes(gap[at - 1])) at -= 1;
+    const glued = gap.slice(at), digit = glued.search(/\d/);
+    if ((digit === 0 || !/[가-힣A-Za-z]/.test(gap.charAt(at - 1))) && whole(glued) || digit > 0 && whole(glued.slice(digit))) return true;
     if (prev && /^\s+$/.test(gap) && /[만억]$/.test(prev.raw) && span.amount < (/억$/.test(prev.raw) ? 100000000 : 10000)) return true;
-    return /\d$/.test(span.raw) && /^\s+0{2,}(?!\d)/.test(source.slice(span.end));
+    return /\d$/.test(span.raw) && /^\s+(?:0{2,}(?=\s|$|[.,!?])|0+\s?원|0\s*$)/.test(source.slice(span.end));
   });
 }
 
@@ -980,6 +992,8 @@ function quickSmartInputController(config) {
     confirmType = typeAsk(text, config.type(restoredScan));
     const restoredCut = cutIn(restoredScan);
     if (restoredCut && !manual.amount && amount) amount.value = "";
+    // V22.9.181: 날짜를 손으로 고르지 않았으면 원문의 날짜도 다시 본다 — 읽지 못하는 날짜(‘지난달 25만원 학원비’)면 저장해 둔 날짜를 비워 다시 고르게 한다(서버도 그 글을 받지 않는다).
+    if (!manual.date && date && explicitDateIntent(restoredScan) && !config.date(restoredScan, todayNow())) date.value = "";
     manyAmounts = !restoredCut && quickAmountCount(restoredScan) > 1;
     foreignAmount = foreignIn(text);
     splitSettled = manual.amount || manual.memo; splitText = text.trim();

@@ -199,9 +199,9 @@ function kakaoBudgetCategoryQuickReplies() {
 // V22.9.181 R3: 금액 단추는 이 단계에서만 뜻이 있는 말을 보낸다(budget-buttons-v229181.js) — 예전 ‘30만원’ 은 단계가 끝난 뒤 누르면 지출이 됐다.
 function kakaoBudgetAmountQuickReplies() {
   return dedupeQuickReplies([
-    ["예산액30만원", "예산액30만원"],
-    ["예산액50만원", "예산액50만원"],
-    ["예산액100만원", "예산액100만원"],
+    ["예산 금액 30만원", "예산 금액 30만원"],
+    ["예산 금액 50만원", "예산 금액 50만원"],
+    ["예산 금액 100만원", "예산 금액 100만원"],
     ["직접 입력", "직접 입력"],
     ["취소", "취소"],
   ]);
@@ -465,9 +465,11 @@ async function saveKakaoFlowStateIfUnchangedV229159(env, userId = "", payload = 
   return Array.isArray(rows) && rows.length > 0;
 }
 
-async function completeKakaoFlowState(env, userId = "", payload = {}) {
+// V22.9.181(Codex 처음 검토 P1-05): state(이 요청이 읽은 흐름)를 넘기면 그 상태가 그대로일 때만 닫는다 — 저장하는 사이 새로 물은 질문(다른 금액 단추)을 지우지 않는다.
+async function completeKakaoFlowState(env, userId = "", payload = {}, state = null) {
   try {
-    await clearKakaoFlowState(env, userId, payload);
+    if (state) await clearKakaoFlowStateIfUnchangedV229159(env, userId, payload, state);
+    else await clearKakaoFlowState(env, userId, payload);
     return "";
   } catch (_) {
     return "\n\n진행 상태 정리가 지연됐어요. 변경 사항을 다시 입력하지 말고 ‘시작’을 입력해 상태를 확인해 주세요.";
