@@ -75,10 +75,12 @@ await withClock(DAY, async () => {
   for (const [name, text, want] of [["수정 01번 + 칸 줄", `수정 01번\n${"메모 하나\n".repeat(3000)}4500원`, "mixed"], ["쉼표 조각", `${"커피 4500원, ".repeat(1500)}수정 테이프`, ""]]) {
     check(() => { const at = process.hrtime.bigint(), got = kakaoCommandGuardV229181(text).kind, ms = Number(process.hrtime.bigint() - at) / 1e6; assert(got === want && ms < 1500, `${got} ${ms.toFixed(0)} ms`); }, `1 긴 글의 판정 시간(${name}, ${text.length}자)`);
   }
-  // 글이 네 배로 길어질 때 걸리는 시간도 네 배 안팎이어야 한다(제곱이면 열여섯 배다). 가장 빠른 값끼리 견주고, 느린 기계의 흔들림(100 ms)을 뺀다.
+  // 글이 네 배로 길어질 때 걸리는 시간도 네 배 안팎이어야 한다(제곱이면 열여섯 배다). 가장 빠른 값끼리 견주고, 느린 기계의 흔들림(30 ms)을 뺀다.
+  // V22.9.182: 재는 길이를 1,500 → 6,000 조각에서 375 → 1,500 조각으로 줄였다(받는 글의 상한 1,500자보다는 여전히 길다). 6만 자에서는 정상 코드도 열 배쯤 걸려(쉼표 조각) 여유 100 ms 로만
+  // 통과했고, 느린 CI 실행기에서 떨어졌다(61.4 → 667.4 ms). 짧은 쪽에서는 네 배 안팎이라 기계 속도에 기대지 않는다.
   for (const [name, make] of [["수정 01번 + 칸 줄", (n) => `수정 01번\n${"메모 하나\n".repeat(n)}4500원`], ["쉼표 조각", (n) => `${"커피 4500원, ".repeat(n)}수정 테이프`], ["이음말 조각", (n) => `${"커피 4500원하고 ".repeat(n)}빵 3000원`]]) {
-    const best = (text) => Math.min(...[1, 2, 3].map(() => { const at = process.hrtime.bigint(); kakaoCommandGuardV229181(text); return Number(process.hrtime.bigint() - at) / 1e6; }));
-    check(() => { const short = best(make(1500)), long = best(make(6000)); assert(long < short * 9 + 100, `${short.toFixed(1)} → ${long.toFixed(1)} ms`); }, `1 판정 시간은 길이에 비례한다(${name})`);
+    const best = (text) => Math.min(...[1, 2, 3, 4, 5].map(() => { const at = process.hrtime.bigint(); kakaoCommandGuardV229181(text); return Number(process.hrtime.bigint() - at) / 1e6; }));
+    check(() => { const short = best(make(375)), long = best(make(1500)); assert(long < short * 9 + 30, `${short.toFixed(1)} → ${long.toFixed(1)} ms`); }, `1 판정 시간은 길이에 비례한다(${name})`);
   }
   // 정하는 말 앞에 이름을 둔 꼴도 꼬리가 금액 하나일 때만 예산이다(예전에는 첫 금액만 꺼내 사용자 분류 ‘모임비’ 의 예산을 덮어썼다).
   for (const text of ["모임비예산 설정 5만원 했어", "모임비예산설정 회비 7만원"]) check(() => assert(parseDirectBudgetSetCommand(text) === null, show(parseDirectBudgetSetCommand(text))), `1 예산 읽기: ‘${text}’ 는 예산 명령이 아니다`);
