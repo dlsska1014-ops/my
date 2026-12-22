@@ -66485,6 +66485,51 @@ async function saveKakaoEditSessionV4(env, kakaoUserKey = "", payload = {}, sess
   });
 }
 
+// V22.9.181 R2(A5-02·A7-04·A7-10): 다음 말을 받을 물음(예산 메뉴·가계부 고르기·예산 확인)을 열기 전에 이 대화의 열린 수정 창을 닫는다. 예전에는 창이 남아 그 물음의 답을 먼저
+// 받았다 — ‘예산설정 → 전체 월 예산’ 이 01번 내용이 되고, ‘가계부전환 → 7’ 이 01번을 지웠다. 읽은 그 창일 때만 비운다(그사이 다른 기록의 창이 열렸으면 그 창을 지우지 않는다).
+// 시간이 지난 창도 비운다(남아 있으면 가계부 고르기의 ‘1번’ 을 지난 수정의 답으로 알렸다). 읽지 못했거나 닫지 못했으면 ok: false — 부르는 곳은 새 물음을 열지 않고
+// 아래 글로 답한다. line = 아직 살아 있던 창을 닫았을 때 그 물음에 붙일 한 줄. DB 는 읽기 한 번, 창이 있으면 쓰기 한 번. kakaoUserKey 가 빈 글이면 볼 것이 없다(이 말을
+// 열린 창에 이미 물은 길 — skill-handler.js).
+const KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181 = "수정 창을 닫지 못해 다음 단계로 넘어가지 않았어요. ‘취소’를 보낸 뒤 다시 시도해 주세요.";
+async function closeKakaoEditWindowV229181(env, kakaoUserKey = "", payload = {}) {
+  if (!kakaoUserKey) return { ok: true, line: "" };
+  try {
+    const session = await getKakaoEditSessionV4(env, kakaoUserKey, payload);
+    if (session) {
+      // 창의 글 전체를 주소에 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)이 그대로인지 본다.
+      const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
+      params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
+      if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
+      const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
+      if (!Array.isArray(rows) || !rows.length) return { ok: false, line: "" };
+    }
+    clearKakaoEditSessionHintV229126(kakaoUserKey, payload);
+    return { ok: true, line: session && !isSessionExpired(session) ? `열려 있던 ${session.entryNo}번 수정은 닫았어요.` : "" };
+  } catch (_) {
+    return { ok: false, line: "" };
+  }
+}
+
+// V22.9.181 R2(A5-04·A7-11): 수정 창은 열 때 본 기록(일곱 칸과 고친 시각)을 들고 있다가, 고치거나 지우기 직전에 지금 기록과 견준다. 예전에는 고칠 때만 금액·고친 시각을 보고
+// 지울 때는 보지 않아, 창을 연 뒤 남이 바꾼 기록을 ‘7’ 로 지웠다. 금액은 수로, 빈 값(null)과 빈 글("")은 다른 값으로 본다(저장소의 조건과 같은 기준).
+function kakaoEditSeenV229181(row = {}, seq = 0) {
+  return {
+    originalLabel: kakaoRowLabel(row, seq),
+    originalAmount: row.amount,
+    originalRevision: row.updated_at || "",
+    originalRow: Object.fromEntries(TX_CONDITIONAL_EDIT_COLUMNS_V22994.map((key) => [key, row[key] ?? null])),
+  };
+}
+// "same" · "changed" · "unknown"(앞 판에서 연 창인데 견줄 값이 없다 — 배포 뒤 5분 동안만 있을 수 있다. 앞 판의 창도 고친 시각이 있으면 그것으로 견준다: 고칠 때마다 바뀐다).
+function kakaoEditSeenStateV229181(session = {}, row = {}) {
+  const revision = String(session.originalRevision || "");
+  if (revision && String(row.updated_at || "") !== revision) return "changed";
+  if (session.originalAmount != null && Number(row.amount) !== Number(session.originalAmount)) return "changed";
+  const seen = session.originalRow;
+  if (!seen || typeof seen !== "object") return revision ? "same" : "unknown";
+  return TX_CONDITIONAL_EDIT_COLUMNS_V22994.every((key) => txConditionalEditSameV22994(key, row[key], seen[key])) ? "same" : "changed";
+}
+
 function kakaoEditUndoKeyV4(kakaoUserKey = "", payload = {}) {
   return `kakao_edit_undo_v4:${stableShortHash(kakaoEditConversationScope(payload))}:${String(kakaoUserKey || "").slice(0, 120)}`;
 }
@@ -66549,7 +66594,8 @@ async function writeKakaoEditUndoItemsV4(env, kakaoUserKey = "", payload = {}, i
 // role 을 모르면(빈 값) 구성원처럼 조건부로 지운다.
 // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 구성원도 번호로 다른 사람의 기록을 지운다. 판정은 그대로다 — 웹에서 만든 기록은 누구 것이든 읽은 일곱 칸
 // (지출자 = 읽은 사람)이 그대로일 때만 지우고, 카카오로 쓴 기록은 누구 것이든 소유자·관리자처럼 감사 삭제 함수로 지운다. 버퍼(되돌리기)는 지운 사람의 것이다.
-async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "" } = {}, row = {}, seq = 0) {
+// V22.9.181 R2: onlyUnchanged(수정 창의 삭제)면 누구 기록이든 읽은 일곱 칸 그대로일 때만 지운다 — 조건부 삭제 함수만 쓰고, 그 함수가 없으면 지우지 않는다.
+async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "", onlyUnchanged = false } = {}, row = {}, seq = 0) {
   return withKakaoEditUndoLeaseV4(env, kakaoUserKey, payload, async ({ assertFresh }) => {
     // V22.9.80 T-13: 환불 연결이 켜져 있으면 지우기 전에 이 기록의 연결 수를 함께 읽어 버퍼에 적는다(같은 단계라 왕복이 늘지 않는다).
     // 지우면 연결은 함께 지워지고 복구해도 되살아나지 않으므로 삭제·복구 답장이 그 사실을 말한다. 플래그가 꺼져 있으면 칸이 없다.
@@ -66563,12 +66609,12 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     assertFresh();
     await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, items);
     assertFresh();
-    const guardSpender = !canManageMyHousehold(role) && !String(row.source_user_key || "").trim();
+    const guardSpender = onlyUnchanged || (!canManageMyHousehold(role) && !String(row.source_user_key || "").trim());
     let outcome = "deleted";
     try {
       // V22.9.37 감사 NEW-4: 직접 DELETE 대신 웹과 같은 감사 RPC 로 지운다. accountbook_transaction_audit 에 지운 행과
       // 행위자가 남는다. RPC 도 실제 DELETE 이므로 복구는 예전처럼 버퍼의 행을 같은 id 로 다시 넣는다.
-      if (guardSpender) outcome = await deleteTransactionIfUnchanged(env, row, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
+      if (guardSpender) outcome = await deleteTransactionIfUnchanged(env, row, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND, onlyConditional: onlyUnchanged });
       else await deleteTransactionWithAudit(env, row.id, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
     } catch (err) {
       throw Object.assign(new Error(`kakao_delete_failed: ${safeError(err)}`, { cause: err }), { kakaoDeletePhase: true });
@@ -68720,10 +68766,13 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   }
   // V22.9.131: 값 확인을 모두 지나 이제 기록을 쓴다. 열린 창에 온 새 기록 꼴의 말이면(holdWrite) 쓰지 않고 돌려보낸다 — 부른 쪽이 두 길 안내로 끝낸다.
   if (holdWrite) return { held: true };
-  if ((session.originalAmount != null && Number(row.amount) !== Number(session.originalAmount)) || (session.originalRevision && row.updated_at !== session.originalRevision)) {
+  // V22.9.181 R2: 창을 열 때 본 일곱 칸과 고친 시각을 모두 견준다(edit-session-v4.js kakaoEditSeenStateV229181 — 예전에는 금액과 고친 시각만).
+  const seen = kakaoEditSeenStateV229181(session, row);
+  if (seen !== "same") {
     // V22.9.179(답 줄이기 설계서 4-0·6절 F7): 기록 줄을 제 줄로 뗀다 — 문장 속에 끼어 있으면 단톡방 변환이 줄 전체를 사용자 글로 읽어 ‘선택한 기록 보기’ 에 봇 부르기를
     // 붙이지 못했다(새 꼴에서는 메모 속 따옴표 말에 붙을 수도 있다).
-    return { reply: "그사이 기록이 바뀌었어요. 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
+    const head = seen === "changed" ? "그사이 기록이 바뀌었어요." : KAKAO_EDIT_SEEN_UNKNOWN_V229181;
+    return { reply: head + " 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
   }
   try {
     // V22.9.104 J-9(Codex 검토 V102): 구성원(소유자·관리자 아님)이 카카오 기록 표시(source_user_key) 없는 기록(웹에서 만든 내 기록 — 지출자로 내 기록을
@@ -68844,6 +68893,8 @@ function kakaoGuardedCategoryChangedResultV229162(fresh = {}, entryNo = "", guar
   return { reply: [kakaoRowLabel(fresh, entryNo), `그사이 기록이 바뀌어 분류를 바꾸지 않았어요. ${prefix ? `‘${prefix} 기록 보기’` : "‘오늘기록’"} 에서 확인해 주세요.`].join("\n"), nextSession: null, nlu: "edit_target_changed" };
 }
 
+// V22.9.181 R2: 앞 판에서 연 창에 견줄 값이 없을 때(배포 뒤 5분 동안만) — 바뀌었는지 모르므로 고치거나 지우지 않고 지금 기록을 다시 보인다.
+const KAKAO_EDIT_SEEN_UNKNOWN_V229181 = "기록을 다시 확인해 주세요. 아무것도 바꾸지 않았어요.";
 // V22.9.104 J-9: 고치려던 사이 다른 사람이 이 기록을 먼저 바꿨다(지출자 바뀜은 spender_changed). 아무것도 바꾸지 않았다. 답 글에 주소는 넣지 않는다.
 // V22.9.135 N-2: 구성원도 다른 사람의 기록을 고치므로 지출자가 바뀐 것은 ‘내 기록이 아니라서’ 가 아니라 그사이 기록이 바뀐 것이다. 지금 기록을 보라고 한다.
 function kakaoEditConflictTextV229104(entryNo = "", row = {}, status = "changed") {
@@ -68900,10 +68951,17 @@ async function processKakaoEditResultV4(env, ctx, session, result, config) {
     }
     if (ctx.ambiguousRecord) return processKakaoEditResultV4(env, { ...ctx, ambiguousRecord: null }, session, ctx.ambiguousRecord(), config); // V22.9.131: 위와 같다(지우지 않는다)
     const seq = Number(session.entryNo) || 0;
+    // V22.9.181 R2(A5-04·A7-11): 창을 연 뒤 남이 바꾼 기록은 지우지 않는다. 여기서 견준 뒤 지우기 직전에 바뀐 것은 조건부 삭제 함수가 막는다(일곱 칸).
+    const seen = kakaoEditSeenStateV229181(session, row);
+    if (seen !== "same") {
+      const head = seen === "changed" ? "기록이 바뀌어 삭제하지 않았어요." : KAKAO_EDIT_SEEN_UNKNOWN_V229181;
+      return sendKakaoEditReplyV4(env, ctx, session, head + " 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n지우려면 ‘선택한 기록 보기’로 다시 확인해 주세요.", { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, { nlu: "handled" });
+    }
     let deleted = null;
     try {
-      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: session.householdId, householdName: session.householdName || "", userId: session.userId, role: currentRole }, row, seq);
+      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: session.householdId, householdName: session.householdName || "", userId: session.userId, role: currentRole, onlyUnchanged: true }, row, seq);
     } catch (err) {
+      if (err?.kakaoDeleteConflict) return sendKakaoEditReplyV4(env, ctx, session, "기록이 바뀌어 삭제하지 않았어요. ‘선택한 기록 보기’로 다시 확인해 주세요.", { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, { nlu: "handled" });
       const failed = kakaoEditDeleteFailedReplyV229148(err, row, seq); // 관제 결과는 갈래마다(V148:C-73)
       return sendKakaoEditReplyV4(env, ctx, session, failed.reply, null, { nlu: failed.nlu });
     }
@@ -69089,7 +69147,7 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     const items = await getDailyKakaoRows(env, session.householdId, session.userId, kakaoUserKey, row.transaction_date);
     const seq = items.findIndex((item) => item.id === row.id) + 1;
     if (!seq) return kakaoText("현재 목록에서 선택한 거래를 찾지 못했어요. 가계부에서 확인해 주세요.");
-    const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), originalLabel: kakaoRowLabel(row, seq), originalAmount: row.amount, originalRevision: row.updated_at || "", askedText: "" };
+    const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), ...kakaoEditSeenV229181(row, seq), askedText: "" };
     return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
   }
   // V22.9.171(Codex 처음 검토 P1-11): 분류 칸 창에서 보낸 말이 창의 목록 이름과 글자 그대로 같으면 새 기록이 아니라 그 분류 고르기다(예전 자료의 ‘출장비 2026’ 같은 이름 —
@@ -69441,9 +69499,7 @@ async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, 
   const session = {
     entryNo: twoDigitSeq(seq),
     entryId: row.id,
-    originalLabel: kakaoRowLabel(row, seq),
-    originalAmount: row.amount,
-    originalRevision: row.updated_at || "",
+    ...kakaoEditSeenV229181(row, seq), // V22.9.181 R2: 열 때 본 기록(고치거나 지우기 직전에 견준다)
     entryDate: row.transaction_date || "",
     // V22.9.76 카카오 감사 2·8: 기록의 구분. 분류 목록과 ‘수입자/지출자’ 표기를 정한다.
     rowType: row.type === "income" ? "income" : "expense",
@@ -69483,9 +69539,7 @@ async function openKakaoCategoryStepV229165(env, ctx, { row, seq, config }) {
   const session = {
     entryNo: twoDigitSeq(seq),
     entryId: row.id,
-    originalLabel: kakaoRowLabel(row, seq),
-    originalAmount: row.amount,
-    originalRevision: row.updated_at || "",
+    ...kakaoEditSeenV229181(row, seq), // V22.9.181 R2: 열 때 본 기록(고치거나 지우기 직전에 견준다)
     entryDate: row.transaction_date || "",
     rowType: "expense",
     householdId: household.id,
@@ -74686,7 +74740,9 @@ async function clearKakaoAutoSelectionsForHouseholdV229162(env, householdId = ""
   return keys.length;
 }
 
-async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false, selectedHouseholdId = "" } = {}) {
+// V22.9.181 R2: editWindowKey(카카오 사용자 키)를 받으면 고를 가계부가 있음을 확인한 뒤, 고르거나 목록을 열기 전에 열린 수정 창을 닫는다(edit-session-v4.js
+// closeKakaoEditWindowV229181). 닫지 못하면 아무것도 고르거나 묻지 않는다. 이 말을 열린 창에 이미 물은 길은 빈 글을 준다(창이 없거나 닫혔다 — DB 를 다시 부르지 않는다).
+async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false, selectedHouseholdId = "", editWindowKey = "" } = {}) {
   // V22.9.37 감사 H10: 초대코드는 웹 참여자 화면처럼 소유자·관리자만 본다. 참여만 한 가계부는 초대 후보에서 뺀다.
   const candidates = ["bind", "invite"].includes(action) ? kakaoManageableHouseholds(households) : kakaoActiveHouseholds(households);
   if (!candidates.length) {
@@ -74704,12 +74760,17 @@ async function beginKakaoHouseholdChoice(env, { user, payload, households = [], 
     markKakaoNluOutcomeV229148(env, "first_contact", text);
     return { text, quickReplies: kakaoStartQuickReplies(false) };
   }
+  const editWindow = await closeKakaoEditWindowV229181(env, editWindowKey, payload);
+  if (!editWindow.ok) {
+    markKakaoNluOutcomeV229148(env, "read_failed", KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181);
+    return { text: KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, quickReplies: [["취소", "취소"]], stuckV229181: true };
+  }
   if (candidates.length === 1 && !forceChoice) {
     const chosen = candidates[0];
     // V22.9.162 ⑤ K3 #4: 바로 고르기는 그 가계부 잠금 안에서 방 흔적을 다시 보고, 처음 읽은 선택 값(selectedHouseholdId) 그대로일 때만 쓴다
     // (kakaoPickSoleHouseholdV229162). 흔적이 있거나·그사이 바뀌었거나·잠금을 잡지 못하면 아래 목록으로 묻는다(예전 forceChoice 와 같은 답).
     if (action === "select" && await kakaoPickSoleHouseholdV229162(env, { user, household: chosen, startSelected: selectedHouseholdId })) {
-      return { text: `✅ ‘${chosen.name}’ 가계부를 선택했어요.\n\n이후 기록·예산·요약은 이 가계부 기준으로 처리합니다.`, quickReplies: kakaoStartQuickReplies(true) };
+      return { text: `✅ ‘${chosen.name}’ 가계부를 선택했어요.\n\n이후 기록·예산·요약은 이 가계부 기준으로 처리합니다.${editWindow.line ? `\n${editWindow.line}` : ""}`, quickReplies: kakaoStartQuickReplies(true) };
     }
     if (action === "invite") return { text: kakaoInviteManagementText(chosen, origin), quickReplies: [["단톡방연결", "단톡방연결"], ["도움말 보기", "도움말 보기"]] };
     if (action === "bind") {
@@ -74728,7 +74789,7 @@ async function beginKakaoHouseholdChoice(env, { user, payload, households = [], 
     ? "확인하려면 1번 또는 가계부 이름을 입력해 주세요."
     : "번호 또는 가계부 이름을 입력해 주세요.";
   return {
-    text: [title, "", ...kakaoHouseholdListLines(candidates), "", guide, action === "select" ? "선택 전에는 기록·예산·초대코드를 임의의 가계부로 처리하지 않습니다." : ""].filter(Boolean).join("\n"),
+    text: [title, "", ...kakaoHouseholdListLines(candidates), "", guide, action === "select" ? "선택 전에는 기록·예산·초대코드를 임의의 가계부로 처리하지 않습니다." : "", editWindow.line].filter(Boolean).join("\n"),
     quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
   };
 }
@@ -76995,6 +77056,12 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   return Object.assign(facts, { strongTransactionInput, guardToday: guardTodayV229120, recordGuard, roomRestartCommand, manualTopic: utterance ? manualTopic : "" });
 }
 
+// V22.9.181 R2: 열린 수정 창을 닫지 못해 새 물음을 열지 않은 답.
+function kakaoEditWindowStuckReplyV229181(env) {
+  markKakaoNluOutcomeV229148(env, "read_failed", KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181);
+  return kakaoText(KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, [["취소", "취소"]]);
+}
+
 // V22.9.165 Codex 처음 검토 K1-①: 열린 수정 창이 이 말을 받는가(예전 라우터의 조건 그대로 — 설명은 라우터의 그 자리). 라우터와 분류 단계 단추가 같은 판정을 쓴다.
 function kakaoEditSessionTakesV229165(facts = {}) {
   const utterance = String(facts.utterance || ""), commandText = String(facts.commandText || "");
@@ -77210,6 +77277,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       return editSessionReply;
     }
   }
+  // V22.9.181 R2: 아래에서 다음 말을 받을 물음(예산 메뉴·가계부 고르기)을 열기 전에 열린 수정 창을 닫는다(edit-session-v4.js closeKakaoEditWindowV229181). 이 말을 열린 창에
+  // 이미 물었으면(위) 여기까지 온 것은 창이 없거나 닫힌 것이라 다시 읽지 않는다(빈 글) — 창을 비켜 가는 말(목록·요약·예산·가계부 전환 명령)만 읽는다.
+  const editWindowKeyV229181 = kakaoEditSessionTakesV229165(routeFacts) ? "" : kakaoUserKey;
   // V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번)’ 을 받을 창이 없으면(끝났거나 5분이 지남 — 단톡방의 다른 사람이 누른 것도) 아무것도 바꾸지 않고
   // 알린다(다시 고르는 법은 그 기록의 첫 걸음 단추 — 날짜가 다른 같은 번호를 가리킬 수 있는 한 줄 명령은 권하지 않는다). 단추는 이 판정을 지나는 글만 내므로(kakaoCategoryStepButtonReachesV229165) 단추 글이 다른 명령(‘예산’·‘취소’ 같은 분류 이름)으로 가지 않는다. DB 를 부르지 않는다.
   const staleCategoryPick = categoryStepPick;
@@ -77372,7 +77442,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       const picked = sole ? await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole }) : null;
       await clearKakaoFlowState(env, user.id, payload);
       if (picked?.ok) return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${(picked.household || sole).name}` });
-      const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
+      const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true, editWindowKey: editWindowKeyV229181 });
       return kakaoText(choice.text, choice.quickReplies || []);
     }
     await clearKakaoFlowState(env, user.id, payload);
@@ -77518,7 +77588,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (!botGroupKey) { try { switchSelected = await settle(selectedHouseholdIdPromise); } catch (_) { switchSelected = null; } }
     const choice = await beginKakaoHouseholdChoice(env, {
       user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice: !!botGroupKey || switchSelected === null,
-      selectedHouseholdId: switchSelected || "",
+      selectedHouseholdId: switchSelected || "", editWindowKey: editWindowKeyV229181,
     });
     return kakaoText(choice.text, choice.quickReplies || []);
   }
@@ -77532,6 +77602,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       if (result.error === "not_allowed") return kakaoText("단톡방 연결은 해당 가계부의 소유자 또는 관리자만 할 수 있어요. 웹 로그인 계정과 카카오 계정이 분리되어 있다면 계정 감사 화면에서 먼저 확인해 주세요.");
       if (result.error === "not_allowed_current") return kakaoText(`이 단톡방은 현재 ‘${result.current?.name || "다른 가계부"}’에 연결되어 있어요. 연결을 바꾸려면 현재 연결 가계부와 새 가계부 양쪽에서 소유자 또는 관리자 권한이 필요해요.`);
       if (result.error === "replace_confirmation_required") {
+        const editWindow = await closeKakaoEditWindowV229181(env, editWindowKeyV229181, payload); // V22.9.181 R2
+        if (!editWindow.ok) return kakaoEditWindowStuckReplyV229181(env);
         await saveKakaoFlowState(env, user.id, payload, { flow: "household_choice", step: "confirm_bind", data: { action: "bind", group_key: botGroupKey, target_household_id: result.household?.id || "", current_household_id: result.current?.id || "" } });
         // V22.9.79 감사 N-5: 현재 연결과 바꿀 가계부의 이름이 같으면 역할·만든 날(·시각)로 구별해 보여 준다(이름이 다르면 예전과 같다).
         const bindCurrent = result.current?.id ? { ...result.current, role: result.current_role } : null;
@@ -77551,7 +77623,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (botGroupKey && /연결/.test(String(utterance || ""))) {
       const [households, linkedGroupHousehold] = await Promise.all([settle(householdsPromise), settle(linkedGroupPromise)]);
       if (kakaoManageableHouseholds(households).length) {
-        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: "bind", origin, groupKey: botGroupKey, forceChoice: true });
+        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: "bind", origin, groupKey: botGroupKey, forceChoice: true, editWindowKey: editWindowKeyV229181 });
+        if (choice.stuckV229181) return kakaoText(choice.text, choice.quickReplies || []);
         // V22.9.79 감사 N-5: 내 가계부 중에 같은 이름이 또 있으면 현재 연결도 역할·만든 날(·시각)로 구별해 보인다.
         const currentLine = linkedGroupHousehold?.id ? `현재 연결: ${kakaoHouseholdReplyName({ ...linkedGroupHousehold, role: households.find((h) => String(h.id) === String(linkedGroupHousehold.id))?.role }, households)}` : "현재 연결: 없음";
         return kakaoText(`${currentLine}\n${choice.text}`, choice.quickReplies || []);
@@ -77698,7 +77771,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
   if (botGroupKey) {
     if (!linkedGroupHousehold?.id) {
       if (!strongTransactionInput && isInviteCommand(utterance)) {
-        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: activeHouseholds, action: "invite", origin, groupKey: botGroupKey });
+        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: activeHouseholds, action: "invite", origin, groupKey: botGroupKey, editWindowKey: editWindowKeyV229181 });
         return kakaoText(choice.text, choice.quickReplies || []);
       }
       const unlinkedOptions = await unlinkedRoomTextOptions(strongTransactionInput);
@@ -77750,8 +77823,9 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       const choice = await beginKakaoHouseholdChoice(env, {
         user, payload, households: activeHouseholds,
         action: inviteCommandV229126 ? "invite" : "select",
-        origin, forceChoice: true,
+        origin, forceChoice: true, editWindowKey: editWindowKeyV229181,
       });
+      if (choice.stuckV229181) return kakaoText(choice.text, choice.quickReplies || []);
       // V22.9.159(K3 ②): 기록으로 읽히는 말이 이 물음을 불렀으면 저장하지 않았다고 먼저 알린다(예전에는 선택 물음만 나가 기록이 버려진 줄 몰랐다).
       if (firstRecordInput && !inviteCommandV229126) {
         const text = `${KAKAO_CHOICE_NOT_SAVED_V229159}\n\n${choice.text}`;
@@ -77846,8 +77920,11 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
 
   if (!strongTransactionInput && isKakaoBudgetSetupCommand(utterance)) {
     if (!["owner","admin"].includes(accessRole)) return kakaoText("예산은 가계부 소유자 또는 관리자만 설정할 수 있어요.", [["남은예산", "남은예산"]]);
+    // V22.9.181 R2(A5-02·A7-04): 메뉴를 열기 전에 열린 수정 창을 닫는다 — 예전에는 다음 말(‘전체 월 예산’)을 그 창이 받아 기록의 내용이 바뀌었다. 닫지 못하면 메뉴를 열지 않는다.
+    const editWindow = await closeKakaoEditWindowV229181(env, editWindowKeyV229181, payload);
+    if (!editWindow.ok) return kakaoEditWindowStuckReplyV229181(env);
     await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "root", data: { household_id: household.id, month: currentMonthKst() } });
-    return kakaoText("어떤 예산을 설정할까요?", kakaoBudgetRootQuickReplies());
+    return kakaoText(["어떤 예산을 설정할까요?", editWindow.line].filter(Boolean).join("\n"), kakaoBudgetRootQuickReplies());
   }
 
   // V22.9.181 R1: 이름을 묻는 중에 온 예산 명령(‘예산 설정 50만원’·‘예산 50만원’)은 이름이 아니다 — 흐름은 열어 둔 채 아래 예산 처리기로 보낸다(다음 말을 이름으로 받는다). 예전에는 붙여 쓴
@@ -86633,7 +86710,8 @@ async function deleteTransactionIfUnchangedResultV229104(env, row = {}, househol
     if (outcome?.deleted === true || outcome?.changed === true) return outcome;
     throw new Error("transaction_conditional_delete_invalid");
   } catch (err) {
-    if (!/PGRST202|Could not find the function/i.test(safeError(err))) throw err;
+    // V22.9.181 R2: options.onlyConditional(카카오 수정 창의 삭제)이면 함수가 없어도 조건 없는 삭제로 바꾸지 않는다 — 지우지 않고 던진다.
+    if (options.onlyConditional || !/PGRST202|Could not find the function/i.test(safeError(err))) throw err;
   }
   return deleteTransactionWithAudit(env, row.id, householdId, options);
 }
@@ -86767,6 +86845,8 @@ async function updateTransactionIfUnchangedV22994(env, id, body, expected = {}, 
   await carrySettledMarkV229173(env, { householdId, id: transactionId, from: expected?.transaction_date, to: patch.transaction_date });
   const conditioned = scope();
   for (const key of keys) conditioned.set(key, txConditionalEditFilterV22994(key, expected?.[key]));
+  // V22.9.181 R2: 엄격한 저장(카카오 수정 창)은 바꾸지 않는 칸까지 일곱 칸 모두 읽은 값 그대로일 때만 바꾼다 — 고친 시각이 비어 있는 기록도 막는다.
+  if (options.strictExpected) for (const key of TX_CONDITIONAL_EDIT_COLUMNS_V22994) if (Object.hasOwn(expected || {}, key)) conditioned.set(key, txConditionalEditFilterV22994(key, expected[key]));
   if (options.strictExpected && expected?.updated_at) conditioned.set("updated_at", "eq." + expected.updated_at);
   const after = await patchWhere(conditioned);
   if (after) return audited(after);

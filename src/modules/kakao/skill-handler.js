@@ -55,6 +55,7 @@ import {
 } from "./response-builders.js";
 import { kakaoManualReply, kakaoManualTopic } from "./manual-guides.js";
 import {
+  KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, closeKakaoEditWindowV229181,
   getRecentKakaoOwnedTransactionsV2254, isKakaoDailyListCommand, isKakaoSessionSeqReplyV4,
   kakaoCategoryButtonLikeV229163, kakaoEditInputTextV4, kakaoEditSessionKeyV4,
   kakaoEditSessionTextV4, parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165,
@@ -821,6 +822,12 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   return Object.assign(facts, { strongTransactionInput, guardToday: guardTodayV229120, recordGuard, roomRestartCommand, manualTopic: utterance ? manualTopic : "" });
 }
 
+// V22.9.181 R2: 열린 수정 창을 닫지 못해 새 물음을 열지 않은 답.
+function kakaoEditWindowStuckReplyV229181(env) {
+  markKakaoNluOutcomeV229148(env, "read_failed", KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181);
+  return kakaoText(KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, [["취소", "취소"]]);
+}
+
 // V22.9.165 Codex 처음 검토 K1-①: 열린 수정 창이 이 말을 받는가(예전 라우터의 조건 그대로 — 설명은 라우터의 그 자리). 라우터와 분류 단계 단추가 같은 판정을 쓴다.
 function kakaoEditSessionTakesV229165(facts = {}) {
   const utterance = String(facts.utterance || ""), commandText = String(facts.commandText || "");
@@ -1036,6 +1043,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       return editSessionReply;
     }
   }
+  // V22.9.181 R2: 아래에서 다음 말을 받을 물음(예산 메뉴·가계부 고르기)을 열기 전에 열린 수정 창을 닫는다(edit-session-v4.js closeKakaoEditWindowV229181). 이 말을 열린 창에
+  // 이미 물었으면(위) 여기까지 온 것은 창이 없거나 닫힌 것이라 다시 읽지 않는다(빈 글) — 창을 비켜 가는 말(목록·요약·예산·가계부 전환 명령)만 읽는다.
+  const editWindowKeyV229181 = kakaoEditSessionTakesV229165(routeFacts) ? "" : kakaoUserKey;
   // V22.9.165 Codex 처음 검토 K1-②: 분류 단계 단추 글 ‘이름(NN번)’ 을 받을 창이 없으면(끝났거나 5분이 지남 — 단톡방의 다른 사람이 누른 것도) 아무것도 바꾸지 않고
   // 알린다(다시 고르는 법은 그 기록의 첫 걸음 단추 — 날짜가 다른 같은 번호를 가리킬 수 있는 한 줄 명령은 권하지 않는다). 단추는 이 판정을 지나는 글만 내므로(kakaoCategoryStepButtonReachesV229165) 단추 글이 다른 명령(‘예산’·‘취소’ 같은 분류 이름)으로 가지 않는다. DB 를 부르지 않는다.
   const staleCategoryPick = categoryStepPick;
@@ -1198,7 +1208,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       const picked = sole ? await kakaoAutoSelectSoleHouseholdV229162(env, { user, payload, household: sole }) : null;
       await clearKakaoFlowState(env, user.id, payload);
       if (picked?.ok) return kakaoManualReply("home", { group: false, statusLine: `지금 가계부: ${(picked.household || sole).name}` });
-      const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true });
+      const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: active, action: "select", origin, forceChoice: true, editWindowKey: editWindowKeyV229181 });
       return kakaoText(choice.text, choice.quickReplies || []);
     }
     await clearKakaoFlowState(env, user.id, payload);
@@ -1344,7 +1354,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (!botGroupKey) { try { switchSelected = await settle(selectedHouseholdIdPromise); } catch (_) { switchSelected = null; } }
     const choice = await beginKakaoHouseholdChoice(env, {
       user, payload, households, action: botGroupKey ? "bind" : "select", origin, groupKey: botGroupKey, forceChoice: !!botGroupKey || switchSelected === null,
-      selectedHouseholdId: switchSelected || "",
+      selectedHouseholdId: switchSelected || "", editWindowKey: editWindowKeyV229181,
     });
     return kakaoText(choice.text, choice.quickReplies || []);
   }
@@ -1358,6 +1368,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
       if (result.error === "not_allowed") return kakaoText("단톡방 연결은 해당 가계부의 소유자 또는 관리자만 할 수 있어요. 웹 로그인 계정과 카카오 계정이 분리되어 있다면 계정 감사 화면에서 먼저 확인해 주세요.");
       if (result.error === "not_allowed_current") return kakaoText(`이 단톡방은 현재 ‘${result.current?.name || "다른 가계부"}’에 연결되어 있어요. 연결을 바꾸려면 현재 연결 가계부와 새 가계부 양쪽에서 소유자 또는 관리자 권한이 필요해요.`);
       if (result.error === "replace_confirmation_required") {
+        const editWindow = await closeKakaoEditWindowV229181(env, editWindowKeyV229181, payload); // V22.9.181 R2
+        if (!editWindow.ok) return kakaoEditWindowStuckReplyV229181(env);
         await saveKakaoFlowState(env, user.id, payload, { flow: "household_choice", step: "confirm_bind", data: { action: "bind", group_key: botGroupKey, target_household_id: result.household?.id || "", current_household_id: result.current?.id || "" } });
         // V22.9.79 감사 N-5: 현재 연결과 바꿀 가계부의 이름이 같으면 역할·만든 날(·시각)로 구별해 보여 준다(이름이 다르면 예전과 같다).
         const bindCurrent = result.current?.id ? { ...result.current, role: result.current_role } : null;
@@ -1377,7 +1389,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (botGroupKey && /연결/.test(String(utterance || ""))) {
       const [households, linkedGroupHousehold] = await Promise.all([settle(householdsPromise), settle(linkedGroupPromise)]);
       if (kakaoManageableHouseholds(households).length) {
-        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: "bind", origin, groupKey: botGroupKey, forceChoice: true });
+        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households, action: "bind", origin, groupKey: botGroupKey, forceChoice: true, editWindowKey: editWindowKeyV229181 });
+        if (choice.stuckV229181) return kakaoText(choice.text, choice.quickReplies || []);
         // V22.9.79 감사 N-5: 내 가계부 중에 같은 이름이 또 있으면 현재 연결도 역할·만든 날(·시각)로 구별해 보인다.
         const currentLine = linkedGroupHousehold?.id ? `현재 연결: ${kakaoHouseholdReplyName({ ...linkedGroupHousehold, role: households.find((h) => String(h.id) === String(linkedGroupHousehold.id))?.role }, households)}` : "현재 연결: 없음";
         return kakaoText(`${currentLine}\n${choice.text}`, choice.quickReplies || []);
@@ -1524,7 +1537,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
   if (botGroupKey) {
     if (!linkedGroupHousehold?.id) {
       if (!strongTransactionInput && isInviteCommand(utterance)) {
-        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: activeHouseholds, action: "invite", origin, groupKey: botGroupKey });
+        const choice = await beginKakaoHouseholdChoice(env, { user, payload, households: activeHouseholds, action: "invite", origin, groupKey: botGroupKey, editWindowKey: editWindowKeyV229181 });
         return kakaoText(choice.text, choice.quickReplies || []);
       }
       const unlinkedOptions = await unlinkedRoomTextOptions(strongTransactionInput);
@@ -1576,8 +1589,9 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       const choice = await beginKakaoHouseholdChoice(env, {
         user, payload, households: activeHouseholds,
         action: inviteCommandV229126 ? "invite" : "select",
-        origin, forceChoice: true,
+        origin, forceChoice: true, editWindowKey: editWindowKeyV229181,
       });
+      if (choice.stuckV229181) return kakaoText(choice.text, choice.quickReplies || []);
       // V22.9.159(K3 ②): 기록으로 읽히는 말이 이 물음을 불렀으면 저장하지 않았다고 먼저 알린다(예전에는 선택 물음만 나가 기록이 버려진 줄 몰랐다).
       if (firstRecordInput && !inviteCommandV229126) {
         const text = `${KAKAO_CHOICE_NOT_SAVED_V229159}\n\n${choice.text}`;
@@ -1672,8 +1686,11 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
 
   if (!strongTransactionInput && isKakaoBudgetSetupCommand(utterance)) {
     if (!["owner","admin"].includes(accessRole)) return kakaoText("예산은 가계부 소유자 또는 관리자만 설정할 수 있어요.", [["남은예산", "남은예산"]]);
+    // V22.9.181 R2(A5-02·A7-04): 메뉴를 열기 전에 열린 수정 창을 닫는다 — 예전에는 다음 말(‘전체 월 예산’)을 그 창이 받아 기록의 내용이 바뀌었다. 닫지 못하면 메뉴를 열지 않는다.
+    const editWindow = await closeKakaoEditWindowV229181(env, editWindowKeyV229181, payload);
+    if (!editWindow.ok) return kakaoEditWindowStuckReplyV229181(env);
     await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "root", data: { household_id: household.id, month: currentMonthKst() } });
-    return kakaoText("어떤 예산을 설정할까요?", kakaoBudgetRootQuickReplies());
+    return kakaoText(["어떤 예산을 설정할까요?", editWindow.line].filter(Boolean).join("\n"), kakaoBudgetRootQuickReplies());
   }
 
   // V22.9.181 R1: 이름을 묻는 중에 온 예산 명령(‘예산 설정 50만원’·‘예산 50만원’)은 이름이 아니다 — 흐름은 열어 둔 채 아래 예산 처리기로 보낸다(다음 말을 이름으로 받는다). 예전에는 붙여 쓴

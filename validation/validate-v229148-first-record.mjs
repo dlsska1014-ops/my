@@ -1674,6 +1674,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       ["kakao/edit-flow-v4.js:applyKakaoEditFieldV4:result:handled:choose", 2], // 그사이 바뀐 기록 — [선택한 기록 보기][취소]
       ["kakao/edit-flow-v4.js:kakaoEditAmbiguousRecordResultV229131:result:flow_question:choose", 1], // ‘…을 새로 기록할까요?’ — 세션의 originalLabel
       ["kakao/edit-flow-v4.js:processKakaoEditResultV4:send:handled:-", 1], // 수정 창의 삭제 성공(실패는 아래 결과 객체 — V148:C-73)
+      // V22.9.181 ④: 창을 연 뒤 바뀐 기록은 지우지 않고 지금 기록 줄을 보인다 — [선택한 기록 보기][취소](고치기의 ‘그사이 바뀐 기록’ 과 같은 처리함).
+      ["kakao/edit-flow-v4.js:processKakaoEditResultV4:send:handled:choose", 1],
       ["kakao/edit-flow-v4.js:handleKakaoEditSessionMessageV4:send:handled:-", 1], // 선택한 기록 보기의 수정 창
       ["kakao/edit-flow-v4.js:startKakaoEditFlowV4:row:handled:-", 1], // 번호를 정하지 못한 기록
       ["kakao/edit-flow-v4.js:startKakaoEditFlowV4:send:handled:-", 1], // 수정 창
@@ -3218,8 +3220,9 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
 
 // 6-k 지우지 못한 답의 관제 결과(V148:C-73, 실제 길 — 픽스처, 운영과 같은 코드): 삭제 명령(‘삭제 01번’)과 수정 창의 삭제(‘수정 01번’ → ‘7’)에서 감사 RPC 가
 // 거절하면 저장 실패(error/save_failed), 지운 뒤 응답을 잃으면 결과 모름(error/save_uncertain) — 1:1·단톡방. 저장하는 관제 줄도 error, 답 글은 그대로. 앞 판은 ok 로 셌다.
+// V22.9.181 ④: 수정 창의 삭제는 조건부 삭제 함수를 부른다(한 줄 삭제는 예전 함수 그대로) — 길마다 그 함수에 실패를 끼운다.
 {
-  const failRun = (room, steps, mode) => withClock("2026-11-27", () => fixture(async (fx) => {
+  const failRun = (room, steps, mode, rpcName) => withClock("2026-11-27", () => fixture(async (fx) => {
     Object.assign(fx.env, { KAKAO_SKILL_SECRET: SKILL_SECRET, NLU_METRICS_ENABLED: "1", NLU_PERSIST_FAILURE_SAMPLES: "0", NLU_STORE_REDACTED_TEXT: "0" });
     const user = "v229148-c73-owner", roomKey = room ? "v229148-c73-room" : "";
     const say = (text) => kakao(fx, room ? `@말해가계부 ${text}` : text, { user, room: roomKey });
@@ -3228,7 +3231,7 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
     for (const step of steps.slice(0, -1)) await say(step);
     let armed = 1;
     const restore = intercept(async ({ url, forward }) => {
-      if (!armed || !url.pathname.endsWith("/accountbook_delete_transaction_v227")) return null;
+      if (!armed || !url.pathname.endsWith(`/${rpcName}`)) return null;
       armed = 0;
       if (mode === "uncertain") { await forward(); return failure(503, "lost after commit"); }
       return failure(400, "transaction_not_found");
@@ -3240,9 +3243,9 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
   const rows = [];
   let good = true;
   for (const room of [false, true]) {
-    for (const [path, steps] of [["삭제 명령", ["삭제 01번"]], ["수정 창 삭제", ["수정 01번", "7"]]]) {
+    for (const [path, steps, rpcName] of [["삭제 명령", ["삭제 01번"], "accountbook_delete_transaction_v227"], ["수정 창 삭제", ["수정 01번", "7"], "accountbook_delete_transaction_if_v22988"]]) {
       for (const [mode, expected, firstLine] of [["rejected", "error/save_failed", "기록을 지우지 않았어요. 저장소가 삭제 요청을 거절했어요."], ["uncertain", "error/save_uncertain", "삭제 결과를 확인하지 못했어요."]]) {
-        const r = await failRun(room, steps, mode);
+        const r = await failRun(room, steps, mode, rpcName);
         const got = r.seen.split("/").slice(1).join("/");
         const ok = r.fired && got === expected && !!r.stored && r.stored.split(",").every((stored) => stored.endsWith("/error")) && r.text.includes(firstLine);
         if (!ok) good = false;

@@ -109,8 +109,10 @@ const TEXT = {
 };
 // 3차 C: skill-handler.js 의 한 자리 금액 답(amount_unit_required)과 같은 글.
 const SMALL_TEXT = (n) => `금액이 ${n}원으로 읽혀 저장하지 않았어요. 정말 ${n}원이면 "${n}원"처럼 원을 붙여 다시 보내 주세요.`;
+// V22.9.181 R5: 띄어 쓴 천 단위(‘저녁 15 000원’)는 15원이냐고 묻지 않고 금액을 끝까지 읽지 못했다고 알린다(저장하지 않는 것은 예전과 같다 — 금액 0 = 이 글, 단추 없음).
+const CUT_TEXT_V229181 = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: 적금 1,250,000원";
 // SMALL = [보낸 말, 되묻는 금액]: 물결표에 붙은 앞 수(달·날 범위), 띄어 쓴 천 단위, 다른 금액과 함께 적힌 원 없는 두 자리 수.
-const SMALL = [["11~12월 주차비 두 달치 120000", 11], ["영양제 30~40일분 45000원", 30], ["저녁 15 000원", 15], ["24~25 시즌권 15만원", 24], ["월급 300 상여 50", 50]];
+const SMALL = [["11~12월 주차비 두 달치 120000", 11], ["영양제 30~40일분 45000원", 30], ["저녁 15 000원", 0], ["24~25 시즌권 15만원", 24], ["월급 300 상여 50", 50]];
 // 실제 섞인 말 확인 답의 원본: 해석기가 섞인 말로 막는 문장(40자 이하·넘는 것 하나씩). 이 문장들의 답에서 예시·단추 말만 바꿔 안전망 답과 견준다.
 const REAL_MIXED = ["월급 받아서 카드값 냈어 50만원", "월급 받아서 카드값 냈어 50만원 오늘은 정말 바쁜 하루였고 저녁은 집에서 먹음"];
 
@@ -388,8 +390,8 @@ for (const path of ["direct", "room"]) {
     const r = await run(`small-${utterance}`, path, [utterance]);
     const reply = r.replies[0];
     check(() => eq(r.addedPerTurn[0].length, 0, `${path} [small_amount] ‘${utterance}’: 저장 없음 — ${JSON.stringify(r.addedPerTurn[0])}`), "small");
-    check(() => eq(reply.text, SMALL_TEXT(n), `${path} [small_amount] ‘${utterance}’: 한 자리 금액과 같은 글, 금액 ${n}`), "small");
-    check(() => eq(JSON.stringify(reply.labels), JSON.stringify(ONE), `${path} [small_amount] ‘${utterance}’: 단추`), "small");
+    check(() => eq(reply.text, n ? SMALL_TEXT(n) : CUT_TEXT_V229181, `${path} [small_amount] ‘${utterance}’: ${n ? `한 자리 금액과 같은 글, 금액 ${n}` : "끝까지 읽지 못한 금액 글"}`), "small");
+    check(() => eq(JSON.stringify(reply.labels), JSON.stringify(n ? ONE : []), `${path} [small_amount] ‘${utterance}’: 단추`), "small");
     check(() => eq(r.touchedSeed, 0, `${path} [small_amount] ‘${utterance}’: 예전 기록 그대로`), "small");
   }
   for (const [kind, utterance, rows] of KEEP) {

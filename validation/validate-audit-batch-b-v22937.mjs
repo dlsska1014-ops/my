@@ -74,8 +74,10 @@ await kakaoFixture(async (fx) => {
 await kakaoFixture(async (fx) => {
   await say(fx, "수정 03번");
   const text = await say(fx, "7");
-  const audited = rpc(fx, "accountbook_delete_transaction_v227");
+  // V22.9.181 ④: 수정 창의 삭제는 열 때 본 기록일 때만 지우는 조건부 함수를 탄다 — 이 함수도 지운 줄과 행위자를 감사 기록에 남긴다(migrations/V22_9_88_UNDO_DELETE_IF_UNCHANGED_…).
+  const audited = rpc(fx, "accountbook_delete_transaction_if_v22988");
   ok(audited.length === 1 && audited[0].data.p_transaction_id === "k3" && audited[0].data.p_actor_user_id === "user-bin" && audited[0].data.p_actor_kind === "kakao", "NEW-4 메뉴(7번) 삭제도 행위자와 함께 감사 RPC 를 탄다");
+  eq(rpc(fx, "accountbook_delete_transaction_v227").length, 0, "V22.9.181 메뉴 삭제는 조건 없는 삭제 함수를 부르지 않는다");
   ok(!tx(fx, "k3") && text.includes("삭제했어요"), "NEW-4 메뉴 삭제 결과는 그대로다");
 });
 await kakaoFixture(async (fx) => {

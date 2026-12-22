@@ -31,7 +31,9 @@ import {
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import { normalizeHouseholdNameText } from "./intent-nlu.js";
 import { dedupeQuickReplies, kakaoQr } from "./response-builders.js";
-import { postgrestQuotedValueV22979 } from "./edit-session-v4.js";
+import {
+  KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, closeKakaoEditWindowV229181, postgrestQuotedValueV22979,
+} from "./edit-session-v4.js";
 import { normalizeKakaoEditAmountValue } from "./edit-state-machine.js";
 import {
   getKakaoFlowState, isExplicitKakaoTopLevelCommandV2254, isKakaoFlowCancelCommand,
@@ -449,7 +451,9 @@ async function clearKakaoAutoSelectionsForHouseholdV229162(env, householdId = ""
   return keys.length;
 }
 
-async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false, selectedHouseholdId = "" } = {}) {
+// V22.9.181 R2: editWindowKey(카카오 사용자 키)를 받으면 고를 가계부가 있음을 확인한 뒤, 고르거나 목록을 열기 전에 열린 수정 창을 닫는다(edit-session-v4.js
+// closeKakaoEditWindowV229181). 닫지 못하면 아무것도 고르거나 묻지 않는다. 이 말을 열린 창에 이미 물은 길은 빈 글을 준다(창이 없거나 닫혔다 — DB 를 다시 부르지 않는다).
+async function beginKakaoHouseholdChoice(env, { user, payload, households = [], action = "select", origin = "", groupKey = "", forceChoice = false, selectedHouseholdId = "", editWindowKey = "" } = {}) {
   // V22.9.37 감사 H10: 초대코드는 웹 참여자 화면처럼 소유자·관리자만 본다. 참여만 한 가계부는 초대 후보에서 뺀다.
   const candidates = ["bind", "invite"].includes(action) ? kakaoManageableHouseholds(households) : kakaoActiveHouseholds(households);
   if (!candidates.length) {
@@ -467,12 +471,17 @@ async function beginKakaoHouseholdChoice(env, { user, payload, households = [], 
     markKakaoNluOutcomeV229148(env, "first_contact", text);
     return { text, quickReplies: kakaoStartQuickReplies(false) };
   }
+  const editWindow = await closeKakaoEditWindowV229181(env, editWindowKey, payload);
+  if (!editWindow.ok) {
+    markKakaoNluOutcomeV229148(env, "read_failed", KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181);
+    return { text: KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, quickReplies: [["취소", "취소"]], stuckV229181: true };
+  }
   if (candidates.length === 1 && !forceChoice) {
     const chosen = candidates[0];
     // V22.9.162 ⑤ K3 #4: 바로 고르기는 그 가계부 잠금 안에서 방 흔적을 다시 보고, 처음 읽은 선택 값(selectedHouseholdId) 그대로일 때만 쓴다
     // (kakaoPickSoleHouseholdV229162). 흔적이 있거나·그사이 바뀌었거나·잠금을 잡지 못하면 아래 목록으로 묻는다(예전 forceChoice 와 같은 답).
     if (action === "select" && await kakaoPickSoleHouseholdV229162(env, { user, household: chosen, startSelected: selectedHouseholdId })) {
-      return { text: `✅ ‘${chosen.name}’ 가계부를 선택했어요.\n\n이후 기록·예산·요약은 이 가계부 기준으로 처리합니다.`, quickReplies: kakaoStartQuickReplies(true) };
+      return { text: `✅ ‘${chosen.name}’ 가계부를 선택했어요.\n\n이후 기록·예산·요약은 이 가계부 기준으로 처리합니다.${editWindow.line ? `\n${editWindow.line}` : ""}`, quickReplies: kakaoStartQuickReplies(true) };
     }
     if (action === "invite") return { text: kakaoInviteManagementText(chosen, origin), quickReplies: [["단톡방연결", "단톡방연결"], ["도움말 보기", "도움말 보기"]] };
     if (action === "bind") {
@@ -491,7 +500,7 @@ async function beginKakaoHouseholdChoice(env, { user, payload, households = [], 
     ? "확인하려면 1번 또는 가계부 이름을 입력해 주세요."
     : "번호 또는 가계부 이름을 입력해 주세요.";
   return {
-    text: [title, "", ...kakaoHouseholdListLines(candidates), "", guide, action === "select" ? "선택 전에는 기록·예산·초대코드를 임의의 가계부로 처리하지 않습니다." : ""].filter(Boolean).join("\n"),
+    text: [title, "", ...kakaoHouseholdListLines(candidates), "", guide, action === "select" ? "선택 전에는 기록·예산·초대코드를 임의의 가계부로 처리하지 않습니다." : "", editWindow.line].filter(Boolean).join("\n"),
     quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
   };
 }

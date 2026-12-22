@@ -41,8 +41,8 @@ import {
   isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
   kakaoCategoryStepPickTextV229165, kakaoDayLabelV229179, kakaoEditDayPrefixV4,
   kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
-  kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditTargetRejectTextV4,
-  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditSeenStateV229181, kakaoEditSeenV229181,
+  kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
   kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
   parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
@@ -449,10 +449,13 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   }
   // V22.9.131: 값 확인을 모두 지나 이제 기록을 쓴다. 열린 창에 온 새 기록 꼴의 말이면(holdWrite) 쓰지 않고 돌려보낸다 — 부른 쪽이 두 길 안내로 끝낸다.
   if (holdWrite) return { held: true };
-  if ((session.originalAmount != null && Number(row.amount) !== Number(session.originalAmount)) || (session.originalRevision && row.updated_at !== session.originalRevision)) {
+  // V22.9.181 R2: 창을 열 때 본 일곱 칸과 고친 시각을 모두 견준다(edit-session-v4.js kakaoEditSeenStateV229181 — 예전에는 금액과 고친 시각만).
+  const seen = kakaoEditSeenStateV229181(session, row);
+  if (seen !== "same") {
     // V22.9.179(답 줄이기 설계서 4-0·6절 F7): 기록 줄을 제 줄로 뗀다 — 문장 속에 끼어 있으면 단톡방 변환이 줄 전체를 사용자 글로 읽어 ‘선택한 기록 보기’ 에 봇 부르기를
     // 붙이지 못했다(새 꼴에서는 메모 속 따옴표 말에 붙을 수도 있다).
-    return { reply: "그사이 기록이 바뀌었어요. 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
+    const head = seen === "changed" ? "그사이 기록이 바뀌었어요." : KAKAO_EDIT_SEEN_UNKNOWN_V229181;
+    return { reply: head + " 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", nextSession: { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, nlu: "handled" };
   }
   try {
     // V22.9.104 J-9(Codex 검토 V102): 구성원(소유자·관리자 아님)이 카카오 기록 표시(source_user_key) 없는 기록(웹에서 만든 내 기록 — 지출자로 내 기록을
@@ -573,6 +576,8 @@ function kakaoGuardedCategoryChangedResultV229162(fresh = {}, entryNo = "", guar
   return { reply: [kakaoRowLabel(fresh, entryNo), `그사이 기록이 바뀌어 분류를 바꾸지 않았어요. ${prefix ? `‘${prefix} 기록 보기’` : "‘오늘기록’"} 에서 확인해 주세요.`].join("\n"), nextSession: null, nlu: "edit_target_changed" };
 }
 
+// V22.9.181 R2: 앞 판에서 연 창에 견줄 값이 없을 때(배포 뒤 5분 동안만) — 바뀌었는지 모르므로 고치거나 지우지 않고 지금 기록을 다시 보인다.
+const KAKAO_EDIT_SEEN_UNKNOWN_V229181 = "기록을 다시 확인해 주세요. 아무것도 바꾸지 않았어요.";
 // V22.9.104 J-9: 고치려던 사이 다른 사람이 이 기록을 먼저 바꿨다(지출자 바뀜은 spender_changed). 아무것도 바꾸지 않았다. 답 글에 주소는 넣지 않는다.
 // V22.9.135 N-2: 구성원도 다른 사람의 기록을 고치므로 지출자가 바뀐 것은 ‘내 기록이 아니라서’ 가 아니라 그사이 기록이 바뀐 것이다. 지금 기록을 보라고 한다.
 function kakaoEditConflictTextV229104(entryNo = "", row = {}, status = "changed") {
@@ -629,10 +634,17 @@ async function processKakaoEditResultV4(env, ctx, session, result, config) {
     }
     if (ctx.ambiguousRecord) return processKakaoEditResultV4(env, { ...ctx, ambiguousRecord: null }, session, ctx.ambiguousRecord(), config); // V22.9.131: 위와 같다(지우지 않는다)
     const seq = Number(session.entryNo) || 0;
+    // V22.9.181 R2(A5-04·A7-11): 창을 연 뒤 남이 바꾼 기록은 지우지 않는다. 여기서 견준 뒤 지우기 직전에 바뀐 것은 조건부 삭제 함수가 막는다(일곱 칸).
+    const seen = kakaoEditSeenStateV229181(session, row);
+    if (seen !== "same") {
+      const head = seen === "changed" ? "기록이 바뀌어 삭제하지 않았어요." : KAKAO_EDIT_SEEN_UNKNOWN_V229181;
+      return sendKakaoEditReplyV4(env, ctx, session, head + " 지금 기록:\n" + kakaoRowLabel(row, session.entryNo) + "\n지우려면 ‘선택한 기록 보기’로 다시 확인해 주세요.", { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, { nlu: "handled" });
+    }
     let deleted = null;
     try {
-      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: session.householdId, householdName: session.householdName || "", userId: session.userId, role: currentRole }, row, seq);
+      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: session.householdId, householdName: session.householdName || "", userId: session.userId, role: currentRole, onlyUnchanged: true }, row, seq);
     } catch (err) {
+      if (err?.kakaoDeleteConflict) return sendKakaoEditReplyV4(env, ctx, session, "기록이 바뀌어 삭제하지 않았어요. ‘선택한 기록 보기’로 다시 확인해 주세요.", { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, { nlu: "handled" });
       const failed = kakaoEditDeleteFailedReplyV229148(err, row, seq); // 관제 결과는 갈래마다(V148:C-73)
       return sendKakaoEditReplyV4(env, ctx, session, failed.reply, null, { nlu: failed.nlu });
     }
@@ -818,7 +830,7 @@ async function handleKakaoEditSessionMessageV4(env, { utterance, kakaoUserKey, p
     const items = await getDailyKakaoRows(env, session.householdId, session.userId, kakaoUserKey, row.transaction_date);
     const seq = items.findIndex((item) => item.id === row.id) + 1;
     if (!seq) return kakaoText("현재 목록에서 선택한 거래를 찾지 못했어요. 가계부에서 확인해 주세요.");
-    const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), originalLabel: kakaoRowLabel(row, seq), originalAmount: row.amount, originalRevision: row.updated_at || "", askedText: "" };
+    const next = { ...session, step: "awaiting_field", entryNo: twoDigitSeq(seq), entryDate: row.transaction_date, rowType: row.type, field: null, pendingField: null, pendingValue: null, updatedAt: Date.now(), ...kakaoEditSeenV229181(row, seq), askedText: "" };
     return sendKakaoEditReplyV4(env, { kakaoUserKey, payload, stored: session }, next, kakaoEditMenuTextV4(row, seq), next, { nlu: "handled" });
   }
   // V22.9.171(Codex 처음 검토 P1-11): 분류 칸 창에서 보낸 말이 창의 목록 이름과 글자 그대로 같으면 새 기록이 아니라 그 분류 고르기다(예전 자료의 ‘출장비 2026’ 같은 이름 —
@@ -1170,9 +1182,7 @@ async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, 
   const session = {
     entryNo: twoDigitSeq(seq),
     entryId: row.id,
-    originalLabel: kakaoRowLabel(row, seq),
-    originalAmount: row.amount,
-    originalRevision: row.updated_at || "",
+    ...kakaoEditSeenV229181(row, seq), // V22.9.181 R2: 열 때 본 기록(고치거나 지우기 직전에 견준다)
     entryDate: row.transaction_date || "",
     // V22.9.76 카카오 감사 2·8: 기록의 구분. 분류 목록과 ‘수입자/지출자’ 표기를 정한다.
     rowType: row.type === "income" ? "income" : "expense",
@@ -1212,9 +1222,7 @@ async function openKakaoCategoryStepV229165(env, ctx, { row, seq, config }) {
   const session = {
     entryNo: twoDigitSeq(seq),
     entryId: row.id,
-    originalLabel: kakaoRowLabel(row, seq),
-    originalAmount: row.amount,
-    originalRevision: row.updated_at || "",
+    ...kakaoEditSeenV229181(row, seq), // V22.9.181 R2: 열 때 본 기록(고치거나 지우기 직전에 견준다)
     entryDate: row.transaction_date || "",
     rowType: "expense",
     householdId: household.id,

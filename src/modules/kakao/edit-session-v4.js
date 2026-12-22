@@ -24,7 +24,8 @@ import { supabase } from "../data/supabase-client.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { addDays, detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
-  deleteTransactionIfUnchanged, deleteTransactionWithAudit, numberWithCommas,
+  TX_CONDITIONAL_EDIT_COLUMNS_V22994, deleteTransactionIfUnchanged, deleteTransactionWithAudit,
+  numberWithCommas, txConditionalEditSameV22994,
 } from "../domain/transactions-core.js";
 // @build:imports-end
 
@@ -82,6 +83,51 @@ async function saveKakaoEditSessionV4(env, kakaoUserKey = "", payload = {}, sess
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ key: kakaoEditSessionKeyV4(kakaoUserKey, payload), value: session ? JSON.stringify(session) : "" }),
   });
+}
+
+// V22.9.181 R2(A5-02·A7-04·A7-10): 다음 말을 받을 물음(예산 메뉴·가계부 고르기·예산 확인)을 열기 전에 이 대화의 열린 수정 창을 닫는다. 예전에는 창이 남아 그 물음의 답을 먼저
+// 받았다 — ‘예산설정 → 전체 월 예산’ 이 01번 내용이 되고, ‘가계부전환 → 7’ 이 01번을 지웠다. 읽은 그 창일 때만 비운다(그사이 다른 기록의 창이 열렸으면 그 창을 지우지 않는다).
+// 시간이 지난 창도 비운다(남아 있으면 가계부 고르기의 ‘1번’ 을 지난 수정의 답으로 알렸다). 읽지 못했거나 닫지 못했으면 ok: false — 부르는 곳은 새 물음을 열지 않고
+// 아래 글로 답한다. line = 아직 살아 있던 창을 닫았을 때 그 물음에 붙일 한 줄. DB 는 읽기 한 번, 창이 있으면 쓰기 한 번. kakaoUserKey 가 빈 글이면 볼 것이 없다(이 말을
+// 열린 창에 이미 물은 길 — skill-handler.js).
+const KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181 = "수정 창을 닫지 못해 다음 단계로 넘어가지 않았어요. ‘취소’를 보낸 뒤 다시 시도해 주세요.";
+async function closeKakaoEditWindowV229181(env, kakaoUserKey = "", payload = {}) {
+  if (!kakaoUserKey) return { ok: true, line: "" };
+  try {
+    const session = await getKakaoEditSessionV4(env, kakaoUserKey, payload);
+    if (session) {
+      // 창의 글 전체를 주소에 싣지 않는다(기록 줄·지난 답이 들어 길다) — 창마다 다른 기록 id 와 마지막으로 쓴 시각(ms)이 그대로인지 본다.
+      const params = new URLSearchParams({ key: `eq.${kakaoEditSessionKeyV4(kakaoUserKey, payload)}` });
+      params.append("value", `like.*"entryId":${JSON.stringify(String(session.entryId))}*`);
+      if (Number(session.updatedAt) > 0) params.append("value", `like.*"updatedAt":${Number(session.updatedAt)}*`);
+      const rows = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: "" }) });
+      if (!Array.isArray(rows) || !rows.length) return { ok: false, line: "" };
+    }
+    clearKakaoEditSessionHintV229126(kakaoUserKey, payload);
+    return { ok: true, line: session && !isSessionExpired(session) ? `열려 있던 ${session.entryNo}번 수정은 닫았어요.` : "" };
+  } catch (_) {
+    return { ok: false, line: "" };
+  }
+}
+
+// V22.9.181 R2(A5-04·A7-11): 수정 창은 열 때 본 기록(일곱 칸과 고친 시각)을 들고 있다가, 고치거나 지우기 직전에 지금 기록과 견준다. 예전에는 고칠 때만 금액·고친 시각을 보고
+// 지울 때는 보지 않아, 창을 연 뒤 남이 바꾼 기록을 ‘7’ 로 지웠다. 금액은 수로, 빈 값(null)과 빈 글("")은 다른 값으로 본다(저장소의 조건과 같은 기준).
+function kakaoEditSeenV229181(row = {}, seq = 0) {
+  return {
+    originalLabel: kakaoRowLabel(row, seq),
+    originalAmount: row.amount,
+    originalRevision: row.updated_at || "",
+    originalRow: Object.fromEntries(TX_CONDITIONAL_EDIT_COLUMNS_V22994.map((key) => [key, row[key] ?? null])),
+  };
+}
+// "same" · "changed" · "unknown"(앞 판에서 연 창인데 견줄 값이 없다 — 배포 뒤 5분 동안만 있을 수 있다. 앞 판의 창도 고친 시각이 있으면 그것으로 견준다: 고칠 때마다 바뀐다).
+function kakaoEditSeenStateV229181(session = {}, row = {}) {
+  const revision = String(session.originalRevision || "");
+  if (revision && String(row.updated_at || "") !== revision) return "changed";
+  if (session.originalAmount != null && Number(row.amount) !== Number(session.originalAmount)) return "changed";
+  const seen = session.originalRow;
+  if (!seen || typeof seen !== "object") return revision ? "same" : "unknown";
+  return TX_CONDITIONAL_EDIT_COLUMNS_V22994.every((key) => txConditionalEditSameV22994(key, row[key], seen[key])) ? "same" : "changed";
 }
 
 function kakaoEditUndoKeyV4(kakaoUserKey = "", payload = {}) {
@@ -148,7 +194,8 @@ async function writeKakaoEditUndoItemsV4(env, kakaoUserKey = "", payload = {}, i
 // role 을 모르면(빈 값) 구성원처럼 조건부로 지운다.
 // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 구성원도 번호로 다른 사람의 기록을 지운다. 판정은 그대로다 — 웹에서 만든 기록은 누구 것이든 읽은 일곱 칸
 // (지출자 = 읽은 사람)이 그대로일 때만 지우고, 카카오로 쓴 기록은 누구 것이든 소유자·관리자처럼 감사 삭제 함수로 지운다. 버퍼(되돌리기)는 지운 사람의 것이다.
-async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "" } = {}, row = {}, seq = 0) {
+// V22.9.181 R2: onlyUnchanged(수정 창의 삭제)면 누구 기록이든 읽은 일곱 칸 그대로일 때만 지운다 — 조건부 삭제 함수만 쓰고, 그 함수가 없으면 지우지 않는다.
+async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "", onlyUnchanged = false } = {}, row = {}, seq = 0) {
   return withKakaoEditUndoLeaseV4(env, kakaoUserKey, payload, async ({ assertFresh }) => {
     // V22.9.80 T-13: 환불 연결이 켜져 있으면 지우기 전에 이 기록의 연결 수를 함께 읽어 버퍼에 적는다(같은 단계라 왕복이 늘지 않는다).
     // 지우면 연결은 함께 지워지고 복구해도 되살아나지 않으므로 삭제·복구 답장이 그 사실을 말한다. 플래그가 꺼져 있으면 칸이 없다.
@@ -162,12 +209,12 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     assertFresh();
     await writeKakaoEditUndoItemsV4(env, kakaoUserKey, payload, items);
     assertFresh();
-    const guardSpender = !canManageMyHousehold(role) && !String(row.source_user_key || "").trim();
+    const guardSpender = onlyUnchanged || (!canManageMyHousehold(role) && !String(row.source_user_key || "").trim());
     let outcome = "deleted";
     try {
       // V22.9.37 감사 NEW-4: 직접 DELETE 대신 웹과 같은 감사 RPC 로 지운다. accountbook_transaction_audit 에 지운 행과
       // 행위자가 남는다. RPC 도 실제 DELETE 이므로 복구는 예전처럼 버퍼의 행을 같은 id 로 다시 넣는다.
-      if (guardSpender) outcome = await deleteTransactionIfUnchanged(env, row, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
+      if (guardSpender) outcome = await deleteTransactionIfUnchanged(env, row, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND, onlyConditional: onlyUnchanged });
       else await deleteTransactionWithAudit(env, row.id, String(row.household_id || householdId), { actorUserId: userId || null, actorKind: KAKAO_AUDIT_ACTOR_KIND });
     } catch (err) {
       throw Object.assign(new Error(`kakao_delete_failed: ${safeError(err)}`, { cause: err }), { kakaoDeletePhase: true });
@@ -1006,19 +1053,20 @@ function parseKakaoCategoryStepPickV229165(text = "") {
 // @build:exports-start
 export {
   KAKAO_AMOUNT_CHANGE_TAIL_V4, KAKAO_AUDIT_ACTOR_KIND, KAKAO_DAILY_ROW_LIMIT_V22980,
-  KAKAO_LATEST_AMOUNT_EDIT_V4, KAKAO_SEQ_AMOUNT_EDIT_V4, KAKAO_TX_SELECT_V4,
-  clearKakaoEditSessionHintV229126, dailySeqForKakaoRow, deleteKakaoRowWithUndoV4,
-  findDailyKakaoRowBySeq, getDailyKakaoRawRows, getDailyKakaoRows, getKakaoEditSessionV4,
-  getKakaoRowById, getLatestKakaoEditByRequesterV229135, getRecentKakaoOwnedTransactionsV2254,
-  hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
-  isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
-  isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
-  kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162, kakaoCategoryStepButtonTextV229165,
-  kakaoCategoryStepPickTextV229165, kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135,
-  kakaoDayLabelV229179, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
-  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4,
-  kakaoEditRecordLineV4, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
-  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, KAKAO_LATEST_AMOUNT_EDIT_V4, KAKAO_SEQ_AMOUNT_EDIT_V4,
+  KAKAO_TX_SELECT_V4, clearKakaoEditSessionHintV229126, closeKakaoEditWindowV229181,
+  dailySeqForKakaoRow, deleteKakaoRowWithUndoV4, findDailyKakaoRowBySeq, getDailyKakaoRawRows,
+  getDailyKakaoRows, getKakaoEditSessionV4, getKakaoRowById, getLatestKakaoEditByRequesterV229135,
+  getRecentKakaoOwnedTransactionsV2254, hasKakaoEditSessionHint, isKakaoDailyListCommand,
+  isKakaoEditCancelCommand, isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254,
+  isKakaoSessionSeqReplyV4, isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers,
+  kakaoCategoryButtonLikeV229163, kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162,
+  kakaoCategoryStepButtonTextV229165, kakaoCategoryStepPickTextV229165,
+  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoDayLabelV229179,
+  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
+  kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
+  kakaoEditSeenStateV229181, kakaoEditSeenV229181, kakaoEditSessionKeyV4, kakaoEditSessionTextV4,
+  kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
   kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
   kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148, parseKakaoCategoryStepOpenV229165,

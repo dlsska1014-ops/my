@@ -77,7 +77,7 @@ export function snapshot(fx) {
     rows: new Map(fx.db.transactions.map((row) => [String(row.id), rowView(row)])),
     budgets: new Map((fx.db.accountbook_budgets || []).map((row) => [`${row.household_id}|${row.month}|${row.category}`, Number(row.amount)])),
     flows: settings.filter((row) => /^kakao_flow_v215:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value?.flow).map((value) => `${value.flow}/${value.step}`),
-    windows: settings.filter((row) => /edit_session/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value && typeof value === "object" && Object.keys(value).length).length,
+    windows: settings.filter((row) => /^kakao_edit_v4:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value && typeof value === "object" && Object.keys(value).length).length,
     aliases: settings.filter((row) => /^member_aliases:/.test(row.key)).flatMap((row) => Object.values(parsed(row.value) || {}).map((value) => typeof value === "string" ? value : value?.name || "")),
     households: fx.db.households.length, users: fx.db.users.length,
   };
@@ -95,6 +95,7 @@ export function difference(before, after) {
 }
 
 // 장면 하나: 먼저 보낸 기록(seed — 빈 글이면 처음 온 사람) 뒤에 steps 를 차례로 보내고, 마지막 답과 그동안 바뀐 것을 돌려준다.
+// 걸음이 함수면 말을 보내지 않고 그 자리에서 fx 를 고친다(다른 사람이 기록을 바꾼 일·시간이 지난 수정 창처럼 두 말 사이에 생긴 일).
 export async function run(steps, { room = false, seed = SEED, env = {}, prepare = null, clock = DAY, inspect = null } = {}) {
   return withClock(clock, () => fixture(async (fx) => {
     resetIsolate();
@@ -104,7 +105,10 @@ export async function run(steps, { room = false, seed = SEED, env = {}, prepare 
       if (prepare) await prepare(fx);
       const before = snapshot(fx);
       const replies = [];
-      for (const step of [].concat(steps)) replies.push(await say(fx, typeof step === "string" ? step : step.text, { room, ...(typeof step === "string" ? {} : step) }));
+      for (const step of [].concat(steps)) {
+        if (typeof step === "function") await step(fx);
+        else replies.push(await say(fx, typeof step === "string" ? step : step.text, { room, ...(typeof step === "string" ? {} : step) }));
+      }
       const last = replies[replies.length - 1];
       const out = { ...last, replies, ...difference(before, snapshot(fx)) };
       if (inspect) out.inspected = await inspect(fx, out);
