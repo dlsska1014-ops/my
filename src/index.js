@@ -41433,7 +41433,7 @@ function withBudgetPlanLease(env, householdId, month, task) {
 // V22.9.182: 값이 있는 예산 줄(0원 초과 — 전체 예산 한 줄·예상 수입 포함)만 { category, amount } 로. ‘빈 달’ 판정과 앞 달 예산 복사(예산 화면의 카드·저장·카카오톡)가 같은 기준을 쓴다.
 // 0원 줄은 단건 저장으로 남을 수 있지만 계산(domain/budgets.js budgetCategoryScope)이 예산으로 세지 않는다.
 function budgetCopyRowsV229182(rows = []) {
-  return safeArray(rows).map((row) => ({ category: String(row?.category || ""), amount: Math.round(Number(row?.amount || 0)) })).filter((row) => row.category && row.amount > 0);
+  return safeArray(rows).map((row) => ({ category: String(row?.category || ""), amount: Number(row?.amount || 0) })).filter((row) => row.category && row.amount > 0);
 }
 
 // V22.9.182: 비어 있는 달에 바로 앞 달의 예산을 그대로 넣는다(예산 화면의 ‘12월 예산을 1월에 복사’ 와 카카오톡 [지난달 예산 복사]).
@@ -41447,20 +41447,22 @@ async function copyBudgetPlanFromPreviousMonthV229182(env, householdId = "", mon
   const previous = addMonthsYm(month, -1);
   const planKey = (list) => JSON.stringify(list.map((row) => [row.category, row.amount]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
   return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
-    const [current, source] = await Promise.all([fetchBudgets(env, householdId, month, { strict: true }), fetchBudgets(env, householdId, previous, { strict: true })]);
-    const rows = budgetCopyRowsV229182(source);
+    const [current, source] = await Promise.allSettled([fetchBudgets(env, householdId, month, { strict: true }), fetchBudgets(env, householdId, previous, { strict: true })]);
+    if (current.status === "rejected") throw current.reason;
+    const rows = budgetCopyRowsV229182(source.value);
     const done = (status) => ({ status, previous, rows });
     const taken = (list) => (planKey(list) === planKey(rows) ? "same" : "configured");
-    const configured = budgetCopyRowsV229182(current);
-    if (configured.length) return done(taken(configured));
+    const configured = budgetCopyRowsV229182(current.value);
+    if (configured.length) return done(taken(configured)); // 앞 달을 못 읽었어도 ‘이미 있음’ 은 분명하다
+    if (source.status === "rejected") throw source.reason;
     if (!rows.length) return done("empty");
     // 여기까지 오면 그 달에 남은 줄은 0원뿐이다. 이름이 겹치면 넣기가 막히므로 0원인 줄만 먼저 지운다(그사이 금액이 들어간 줄은 지우지 않는다).
-    if (current.length) {
+    if (current.value.length) {
       assertFresh();
       await supabase(env, `/rest/v1/accountbook_budgets?household_id=eq.${encodeURIComponent(householdId)}&month=eq.${encodeURIComponent(month)}&amount=lte.0`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
     }
     assertFresh();
-    let failure;
+    let failure = null;
     try {
       const stored = await supabase(env, "/rest/v1/accountbook_budgets?select=category,amount", {
         method: "POST",
@@ -41468,16 +41470,11 @@ async function copyBudgetPlanFromPreviousMonthV229182(env, householdId = "", mon
         body: JSON.stringify(rows.map((row) => ({ household_id: householdId, month, ...row }))),
       });
       if (planKey(budgetCopyRowsV229182(stored)) === planKey(rows)) return done("saved");
-    } catch (err) {
-      if (!isUncertainStorageWrite(err) && !isUniqueConstraintError(err)) throw err;
-      failure = err;
-    }
-    // 답을 받지 못했거나(들어갔을 수도 있다) 다른 쓰기가 먼저 들어와 거절됐다 — 지금 그 달을 다시 읽어 답한다.
-    const refused = failure && !isUncertainStorageWrite(failure);
-    let after = null;
-    try { after = budgetCopyRowsV229182(await fetchBudgets(env, householdId, month, { strict: true })); } catch (_) { /* 아래에서 확인하지 못한 것으로 답한다 */ }
-    if (!refused) return done(after && taken(after) === "same" ? "saved" : "unknown");
-    if (!after?.length) throw failure;
+    } catch (err) { failure = err; }
+    // 답을 받지 못했거나(들어갔을 수도 있다) 저장소가 거절했다(다른 쓰기가 먼저 들어와 이름이 겹친 때도) — 지금 그 달을 다시 읽어 답한다. 다시 읽지 못하면 빈 목록이라 저장으로 답하지 않는다.
+    const after = budgetCopyRowsV229182(await fetchBudgets(env, householdId, month));
+    if (!failure || isUncertainStorageWrite(failure)) return done(taken(after) === "same" ? "saved" : "unknown");
+    if (!after.length) throw failure;
     return done(taken(after));
   });
 }
@@ -58972,8 +58969,9 @@ async function handleBudgetDelete(request, env) {
       if (!optionalTableMissing) throw tableReadError;
     }
     // 예산은 표 한 곳에만 있다. 없으면 지울 것도 없다.
+    // V22.9.182: 방금 읽은 그 줄만 지운다 — 그사이 ‘앞 달 예산 복사’ 가 0원 줄을 새 줄로 바꿔 넣었으면 새로 들어간 예산은 지우지 않는다.
     if (tableRows.length > 0) {
-      await supabase(env, tablePath, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      await supabase(env, `${tablePath}&id=eq.${encodeURIComponent(String(tableRows[0]?.id || ""))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
     }
     return redirectResponse(addQueryToUrl(returnTo, { msg: "budget_deleted" }));
   } catch (err) {
@@ -64893,10 +64891,10 @@ function kakaoForeignAmountText(origin = "") {
   return "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원)\n이번 메시지는 저장하지 않았어요." + kakaoInputExampleLink(origin);
 }
 
-// V22.9.182: 금액을 읽지 못하는 꼴(request-guards.js kakaoManCommaAmountV229182)이 든 글의 답 — 글은 V22.9.181 의 ‘금액을 끝까지 읽지 못해…’ 와 같고, 입력 예시 링크·바로답·관제 갈래(금액 없음)는
-// 예전 일반 안내와 같다. 알아듣지 못한 말의 답(아래)과 처음 온 사람의 첫 안내(skill-handler.js kakaoFirstContactReplyV229148)가 쓴다.
-function kakaoManCommaAmountReplyV229182(utterance = "", origin = "") {
-  return { text: kakaoCutAmountGuardV229181(utterance).text + kakaoInputExampleLink(origin), quickReplies: [["기록방법", "기록방법"], ["도움말 보기", "도움말 보기"]], kind: "no_amount" };
+// V22.9.182: ‘만’ 뒤를 쉼표로 적어 읽지 못한 금액(request-guards.js kakaoManCommaAmountV229182)이 든 글에 답할 글 — V22.9.181 의 ‘금액을 끝까지 읽지 못해…’ 와 입력 예시 링크. 그 꼴이 아니면 빈 글.
+// 알아듣지 못한 말의 답(아래)과 처음 온 사람의 첫 안내(skill-handler.js kakaoFirstContactReplyV229148)가 글만 이것으로 바꾼다 — 바로답과 관제 갈래는 원래 답의 것 그대로다.
+function kakaoManCommaAmountTextV229182(utterance = "", origin = "") {
+  return kakaoManCommaAmountV229182(utterance) ? kakaoCutAmountGuardV229181(utterance).text + kakaoInputExampleLink(origin) : "";
 }
 
 // V22.9.148: 돌려주는 kind 로 관제가 갈래를 센다(인사 greeting, 이름·초대·예산·가계부 안내 hint, 그 밖은 kakaoNoMatchGuideText 의 갈래).
@@ -64910,18 +64908,18 @@ function kakaoNoMatchGuide(utterance = "", origin = "") {
   if (["INVITE_CODE_SHOW","INVITE_MEMBER"].includes(nlu.intent) || /(초대|코드|구성원|멤버)/.test(nlu.normalized)) {
     return { text, quickReplies: [["초대코드", "초대코드"], ["코드로 참여", "초대코드로 참여"]], kind };
   }
-  // V22.9.182: ‘만’ 뒤를 쉼표로 적은 금액(‘보험 12만3,400원’)이 든 글은 아래 일반 안내(‘내용과 금액을…’·‘예산을 설정할까요…’) 대신 읽지 못한 까닭을 말한다. 이름 바꾸기 안내(hint)는 그대로다.
-  if (kind !== "hint" && kakaoManCommaAmountV229182(utterance)) return kakaoManCommaAmountReplyV229182(utterance, origin);
+  // V22.9.182: ‘보험 12만3,400원’ 처럼 읽지 못하는 꼴의 금액이 있으면 아래 안내들의 글(‘내용과 금액을…’·‘예산을 설정할까요…’) 대신 왜 저장하지 않았는지 말한다. 이름 바꾸기 안내(hint)는 그대로다.
+  const cut = kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, origin);
   if (["BUDGET_SETUP","BUDGET_STATUS"].includes(nlu.intent) || /예산/.test(nlu.normalized)) {
-    return { text: "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
+    return { text: cut || "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
   }
   if (/가계부/.test(nlu.normalized)) {
-    return { text: "가계부를 새로 만들거나, 초대코드로 참여하거나, 다른 가계부로 전환할 수 있어요.", quickReplies: [["새 가계부", "새 가계부 만들기"], ["코드로 참여", "초대코드로 참여"], ["가계부전환", "가계부전환"]], kind: "hint" };
+    return { text: cut || "가계부를 새로 만들거나, 초대코드로 참여하거나, 다른 가계부로 전환할 수 있어요.", quickReplies: [["새 가계부", "새 가계부 만들기"], ["코드로 참여", "초대코드로 참여"], ["가계부전환", "가계부전환"]], kind: "hint" };
   }
   // V22.9.95 R-14: 금액을 못 읽은 기본 답(‘내용과 금액을…’·‘무슨 뜻인지…’)에만 버튼을 붙인다. 이름·초대 안내는 그대로다.
   const example = kind === "no_amount" || kind === "no_match" ? kakaoInputExampleLink(origin) : "";
   // V22.9.148(첫 기록): 못 알아들은 뒤의 바로답은 [기록방법]·[도움말 보기]. 예전의 [오늘기록] 은 첫 기록 전에는 ‘아직 기록이 없어요’ 만 보였다.
-  return { text: text + example, quickReplies: [["기록방법", "기록방법"], ["도움말 보기", "도움말 보기"]], kind };
+  return { text: cut || text + example, quickReplies: [["기록방법", "기록방법"], ["도움말 보기", "도움말 보기"]], kind };
 }
 
 function kakaoInputExampleText(origin = "") {
@@ -76724,8 +76722,12 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
           // V22.9.34 감사 S6: 이미 정한 이번 달 예산은 덮어쓰지 않고, 확인하지 못했을 때도 복사하지 않는다.
           const configured = /budget_copy_current_configured/.test(safeError(err));
           if (!configured) rememberOpsEvent({ kind: "kakao_budget_copy_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
-          // V22.9.182: 저장소의 답을 받지 못해 넣었는지 모를 때는 ‘복사하지 않았어요’ 라고 하지 않는다.
-          if (/budget_copy_unconfirmed/.test(safeError(err))) return { text: "복사했는지 확인하지 못했어요. ‘남은예산’으로 확인해 주세요.", quickReplies: [["남은예산", "남은예산"]] };
+          // V22.9.182: 저장소의 답을 받지 못해 넣었는지 모를 때는 ‘복사하지 않았어요’ 라고 하지 않는다. 확인할 달을 말과 단추에 적는다 — 이 단계의 달은 시작할 때 정해져, 그사이 달이 바뀌면
+          // 맨 ‘남은예산’ 은 다른 달을 보인다.
+          if (/budget_copy_unconfirmed/.test(safeError(err))) {
+            const ask = `${Number(month.slice(5, 7))}월 남은예산`;
+            return { text: `${month} 예산을 복사했는지 확인하지 못했어요. ‘${ask}’으로 확인해 주세요.`, quickReplies: [[ask, ask]] };
+          }
           return {
             text: configured
               ? `${month} 예산이 이미 있어 지난달 예산을 복사하지 않았어요. 바꾸려면 웹의 예산 화면에서 고쳐 주세요.`
@@ -77256,12 +77258,11 @@ async function kakaoRoomJoinGuideReply(env, { payload, groupKey = "", user = {},
 
 // V22.9.148: 가계부가 하나도 없는 사람에게 보내는 첫 안내 — 관제는 ‘첫 안내’(FIRST_CONTACT)의 되묻기(clarify)로 센다(예전에는 ‘알 수 없음’의 ok 에
 // 섞였다 — 아직 기록이 안 된 안내 단계라 성공으로 세지 않는다). 답은 그대로다.
-// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다.
-function kakaoFirstContactReplyV229148(env, utterance = "", parsedList = [], origin = "") {
-  const cut = !parsedList.length && kakaoManCommaAmountV229182(utterance) ? kakaoManCommaAmountReplyV229182(utterance, origin) : null;
-  const text = cut ? cut.text : kakaoStartText(false);
+// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내의 글 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다.
+function kakaoFirstContactReplyV229148(env, utterance = "", origin = "") {
+  const text = kakaoManCommaAmountTextV229182(utterance, origin) || kakaoStartText(false);
   markKakaoNluOutcomeV229148(env, "first_contact", text);
-  return kakaoText(text, cut ? cut.quickReplies : kakaoStartQuickReplies(false));
+  return kakaoText(text, kakaoStartQuickReplies(false));
 }
 
 // V22.9.167 검토 R1-29·R1-30: 예문·단추 글은 nlu/transaction-parser.js kakaoTypeChoiceExamplesV229167 이 만든다 — 한 건 글은 줄머리 목록 표식을 뗀 글 앞에 구분(예전 그대로의 글),
@@ -78229,7 +78230,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     activeHouseholds = households.filter((h) => !["pending", "blocked"].includes(String(h.role || "member")));
   }
   // V22.9.43: 연결된 단톡방에서는 가계부가 하나도 없는 사람도 아래 방 분기에서 ‘거래 한 번이면 참여’ 안내를 받는다.
-  if (!households.length && !(botGroupKey && linkedGroupHousehold?.id)) return kakaoFirstContactReplyV229148(env, utterance, preParsedList, origin);
+  if (!households.length && !(botGroupKey && linkedGroupHousehold?.id)) return kakaoFirstContactReplyV229148(env, utterance, origin);
 
   let household = null;
   let accessRole = "";
@@ -78302,7 +78303,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     }
     accessRole = household?.role || "";
   }
-  if (!household) return kakaoFirstContactReplyV229148(env, utterance, preParsedList, origin);
+  if (!household) return kakaoFirstContactReplyV229148(env);
 
   // pending/blocked는 어떤 데이터 조회도 허용하지 않는다. viewer는 조회 명령만 허용한다.
   if (["pending", "blocked"].includes(accessRole)) {

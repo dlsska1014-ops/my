@@ -118,26 +118,30 @@ await scene("2 카드 글", async (fx) => {
   check(() => assert(strip(card).replace(/\s+/g, " ") === "12월 예산 복사 1월 예산이 아직 없어요. 12월에 정한 예산을 그대로 넣을 수 있어요. 지출 910,000원 — 식비 500,000원 · 교통 150,000원 · 보험 120,000원 · 그 밖 2개 예상 수입 3,200,000원 12월 예산을 1월에 복사 복사한 뒤 금액을 고칠 수 있어요. 12월 예산은 그대로 있어요.", strip(card)), "2 카드 글(달 이름·합계·큰 금액 셋·그 밖·예상 수입)");
   const { found, fields } = formFields(html, COPY);
   check(() => assert(found && fields.toString() === new URLSearchParams({ household_id: HH, month: "2027-01" }).toString() && /<form method="post"/.test(card) && /<button class="pl2Save" type="submit">12월 예산을 1월에 복사<\/button>/.test(card), fields.toString()), "2 단추는 가계부와 달만 보낸다");
-  check(() => assert(html.indexOf('id="budgetCopy"') > html.indexOf("pl2Hero") && html.indexOf('id="budgetCopy"') < html.indexOf("pl2Cats\""), "차례가 다르다"), "2 카드 자리는 머리 카드와 지출 예산 사이다");
-  check(() => assert(/<p class="pl2Out has-won"/.test(card), card.slice(0, 300)), "2 금액이 든 글은 금액 가리기의 첫 그림 흐림이 걸리는 클래스를 쓴다");
+  const order = ['<section class="k2Card pl2Hero', '<section class="k2Card" id="budgetCopy"', '<section class="k2Card pl2Cats"'].map((mark) => html.indexOf(mark));
+  check(() => assert(order.every((at) => at > 0) && order[0] < order[1] && order[1] < order[2], show(order)), "2 카드 자리는 머리 카드와 지출 예산 사이다");
+  check(() => assert(/<p class="pl2Out has-won"/.test(card), card.slice(0, 300)), "2 금액이 든 글에 금액 가리기의 첫 그림 흐림이 걸리는 클래스가 있다(마크업만 — 가려지는 그림은 브라우저에서 봤다)");
   check(() => assert(!strip(card).includes("지난달"), strip(card)), "2 ‘지난달’ 대신 달 이름을 쓴다");
 });
-const CARD_LINES = [
-  ["분류 셋", [["식비", 500000], ["교통", 150000], ["통신", 80000]], "지출 730,000원 — 식비 500,000원 · 교통 150,000원 · 통신 80,000원"],
-  ["분류 하나", [["식비", 500000]], "지출 500,000원 — 식비 500,000원"],
-  ["전체 예산 한 줄", [["__total", 1500000]], "전체 예산 1,500,000원 한 줄"],
-  ["분류가 있으면 전체 예산 한 줄은 세지 않는다", [["__total", 9000000], ["식비", 500000]], "지출 500,000원 — 식비 500,000원"],
-  ["예상 수입만", [["__income:급여", 3000000]], "예상 수입 3,000,000원"],
+const CARD_LINES = [ // 이름, 앞 달 줄, 카드 글, 복사한 뒤 머리 카드의 지출 예산·예상 수입
+  ["분류 셋", [["식비", 500000], ["교통", 150000], ["통신", 80000]], "지출 730,000원 — 식비 500,000원 · 교통 150,000원 · 통신 80,000원", "730,000원", ""],
+  ["분류 하나", [["식비", 500000]], "지출 500,000원 — 식비 500,000원", "500,000원", ""],
+  ["상위·하위 분류가 함께", [["식비", 500000], ["식비 > 외식", 200000], ["카페/간식", 50000], ["교통", 40000]], "지출 790,000원 — 식비 500,000원 · 식비 > 외식 200,000원 · 카페/간식 50,000원 · 그 밖 1개", "790,000원", ""],
+  ["전체 예산 한 줄과 예상 수입", [["__total", 1500000], ["__income:급여", 3000000]], "전체 예산 1,500,000원 한 줄 예상 수입 3,000,000원", "1,500,000원", "3,000,000원"],
+  ["분류가 있으면 전체 예산 한 줄은 세지 않는다", [["__total", 9000000], ["식비", 500000]], "지출 500,000원 — 식비 500,000원", "500,000원", ""],
+  ["예상 수입만", [["__income:급여", 3000000]], "예상 수입 3,000,000원", "", "3,000,000원"],
+  ["옛 예상 수입 한 줄", [["__income", 2500000]], "예상 수입 2,500,000원", "", "2,500,000원"],
+  ["옛 한 줄과 종류별 예상 수입", [["__income", 9000000], ["__income:급여", 3000000]], "예상 수입 3,000,000원", "", "3,000,000원"],
 ];
-for (const [label, rows, line] of CARD_LINES) await scene(`2 ${label}`, async (fx) => {
+for (const [label, rows, line, spend, income] of CARD_LINES) await scene(`2 ${label}`, async (fx) => {
   seedPlan(fx, "2026-12", [...rows, ["기타지출", 0]]);
   const card = strip(cardOf((await page(fx, budgetsAt("2027-01"))).html));
   check(() => assert(card.split("\n").slice(1).join(" ").replace(/\s+/g, " ").startsWith(`${line} 12월 예산을 1월에 복사`), show(card)), `2 ${label}: ‘${line}’`);
   // 카드의 합계 = 복사한 뒤 머리 카드의 지출 예산·예상 수입.
   await press(fx);
-  const hero = strip(heroOf((await page(fx, budgetsAt("2027-01"))).html));
-  const total = line.match(/^(?:지출|전체 예산) ([\d,]+원)/)?.[1];
-  if (total) check(() => assert(new RegExp(`지출 예산 ${total}`).test(hero), hero), `2 ${label}: 복사한 뒤 머리 카드의 지출 예산과 같다`);
+  const hero = strip(heroOf((await page(fx, budgetsAt("2027-01"))).html)).replace(/\s+/g, " ");
+  const planned = (name) => (hero.match(new RegExp(`${name} 0 / ([\\d,]+원)`)) || ["", ""])[1];
+  check(() => assert(planned("지출 예산") === spend && planned("들어온 돈") === income && planOf(fx, "2027-01") === text(rows), `${hero} · ${planOf(fx, "2027-01")}`), `2 ${label}: 모두 그대로 들어가고 머리 카드의 지출 예산·예상 수입이 카드와 같다`);
 });
 await scene("2 글자 막기", async (fx) => {
   seedPlan(fx, "2026-12", [["<img src=x onerror=1>&\"'", 500000]]);
@@ -191,12 +195,46 @@ for (const [label, plans, expected, kept] of [
   const { result, log } = await watch(() => press(fx));
   check(() => assert(code(result.location) === expected && planOf(fx, "2027-01") === kept && !log.some((row) => row.method !== "GET" && row.table === "accountbook_budgets"), `${result.decoded} ${planOf(fx, "2027-01")}`), `3 ${label}: 아무것도 쓰지 않고 까닭을 말한다`);
 });
+await scene("3 이미 있고 앞 달을 못 읽음", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN); seedPlan(fx, "2027-01", [["식비", 1]]);
+  const { result } = await watch(() => press(fx), (r) => (r.method === "GET" && r.table === "accountbook_budgets" && r.url.searchParams.get("month") === "eq.2026-12" ? failure(400, "read") : null));
+  check(() => assert(code(result.location) === "err=budget_copy_configured" && planOf(fx, "2027-01") === "식비=1" && ops("my_budget_copy_failed").length === 0, result.decoded), "3 그 달에 예산이 있으면 앞 달을 못 읽었어도 ‘이미 있어요’ 다");
+});
+// 손으로 넣은 소수 금액도 바꾸지 않는다: 1원이 안 되는 예산도 ‘있는 예산’ 이고, 조금이라도 다르면 다른 계획이다.
+for (const [label, plans, expected, plan] of [
+  ["1원이 안 되는 예산이 있는 달", { "2026-12": PLAN, "2027-01": [["보험", 0.4]] }, "err=budget_copy_configured", "보험=0.4"],
+  ["소수 금액이 든 앞 달", { "2026-12": [["식비", 500.4], ["교통", 0.4], ["__total", 100000]] }, "msg=budget_copied", "__total=100000,교통=0.4,식비=500.4"],
+  ["소수만 다른 두 달", { "2026-12": [["식비", 500000.4]], "2027-01": [["식비", 500000.1]] }, "err=budget_copy_configured", "식비=500000.1"],
+]) await scene(`3 ${label}`, async (fx) => {
+  for (const [month, rows] of Object.entries(plans)) seedPlan(fx, month, rows);
+  const shown = strip(cardOf((await page(fx, budgetsAt("2027-01"))).html));
+  const result = await press(fx);
+  check(() => assert(code(result.location) === expected && planOf(fx, "2027-01") === plan && !!shown === (expected === "msg=budget_copied"), `${result.decoded} ${planOf(fx, "2027-01")} ${shown || "카드 없음"}`), `3 ${label}: 금액을 바꾸지 않고 카드·저장이 같은 판정을 한다`);
+});
+await scene("3 카드를 연 뒤 앞 달이 바뀜", async (fx) => {
+  seedPlan(fx, "2026-12", [["식비", 300000]]);
+  const opened = (await page(fx, budgetsAt("2027-01"))).html;
+  seedPlan(fx, "2026-12", [["식비", 500000]]);
+  const result = await press(fx), after = (await page(fx, here(result.location))).html;
+  check(() => assert(strip(cardOf(opened)).includes("지출 300,000원") && code(result.location) === "msg=budget_copied" && planOf(fx, "2027-01") === "식비=500000" && strip(heroOf(after)).includes("500,000원"), `${planOf(fx, "2027-01")} ${strip(heroOf(after))}`), "3 카드를 연 뒤 앞 달이 바뀌면 누른 때의 앞 달 예산이 들어가고, 돌아온 화면이 그 금액을 보인다");
+});
+await scene("3 0원 줄 지우기와 겹침", async (fx) => {
+  // 단건 예산 지우기(/admin/budget/delete)가 0원 줄을 읽은 뒤 멈춘 사이 복사가 끝난다 — 새로 들어간 줄은 남아야 한다.
+  seedPlan(fx, "2026-12", PLAN); seedPlan(fx, "2027-01", [["식비", 0]]);
+  let copied = null, inside = false;
+  const { result } = await watch(() => post(fx, "/admin/budget/delete", { household_id: HH, month: "2027-01", category: "식비" }), async (r) => {
+    if (r.method === "DELETE" && r.table === "accountbook_budgets" && !inside) { inside = true; copied = await press(fx); }
+    return null;
+  });
+  check(() => assert(inside && code(copied?.location) === "msg=budget_copied" && code(result.location) === "msg=budget_deleted" && planOf(fx, "2027-01") === text(PLAN), `${copied?.decoded} / ${result.decoded} / ${planOf(fx, "2027-01")}`), "3 0원 줄을 지우려던 요청이 그사이 복사한 새 예산을 지우지 않는다");
+});
 await scene("3 0원 줄만 있던 달", async (fx) => {
-  seedPlan(fx, "2026-12", PLAN);
+  seedPlan(fx, "2026-12", [...PLAN, ["기타지출", 0]]);
   seedPlan(fx, "2027-01", [["식비", 0], ["여행", 0]]);
+  seedPlan(fx, "2027-02", [["식비", 0]]);
   seedPlan(fx, "2027-01", [["식비", 0]], TRIP);
   const result = await press(fx);
-  check(() => assert(code(result.location) === "msg=budget_copied" && planOf(fx, "2027-01") === text(PLAN) && planOf(fx, "2027-01", TRIP) === "식비=0", `${result.decoded} ${planOf(fx, "2027-01")}`), "3 0원 줄만 있던 달: 그 줄만 치우고 넣는다(다른 가계부의 0원 줄은 그대로)");
+  check(() => assert(code(result.location) === "msg=budget_copied" && planOf(fx, "2027-01") === text(PLAN) && planOf(fx, "2027-01", TRIP) === "식비=0" && planOf(fx, "2027-02") === "식비=0" && planOf(fx, "2026-12") === text([...PLAN, ["기타지출", 0]]), `${result.decoded} ${planOf(fx, "2027-01")}`), "3 0원 줄만 있던 달: 그 줄만 치우고 넣는다(다른 가계부·다른 달의 0원 줄은 그대로)");
 });
 await scene("3 치우는 사이 금액이 들어온 줄", async (fx) => {
   seedPlan(fx, "2026-12", PLAN);
@@ -235,6 +273,38 @@ for (const [label, hook, expected, kept, opsCount] of [
     const retried = await press(fx);
     check(() => assert(code(retried.location) === "msg=budget_copied" && planOf(fx, "2027-01") === FULL, `${retried.decoded} ${planOf(fx, "2027-01")}`), `3 ${label}: 다시 누르면 모두 들어간다`);
   }
+});
+await scene("3 저장소가 줄을 다른 차례로 돌려줌", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN);
+  const { result, log } = await watch(() => press(fx), async (r) => { if (!isInsert(r)) return null; const rows = await (await r.forward()).json(); return new Response(JSON.stringify(rows.reverse()), { status: 201, headers: { "content-type": "application/json" } }); });
+  check(() => assert(code(result.location) === "msg=budget_copied" && readsOf(log, "2027-01") === 1, `${result.decoded} 그 달 읽기 ${readsOf(log, "2027-01")}`), "3 저장소가 줄을 다른 차례로 돌려줘도 저장된 것으로 보고 다시 읽지 않는다");
+});
+await scene("3 저장된 줄이 보낸 것과 다름", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN);
+  const { result } = await watch(() => press(fx), (r) => { if (!isInsert(r)) return null; seedPlan(fx, "2027-01", PLAN.slice(1)); return new Response(JSON.stringify(PLAN.slice(1).map(([category, amount]) => ({ category, amount }))), { status: 201, headers: { "content-type": "application/json" } }); });
+  check(() => assert(code(result.location) === "err=budget_copy_unknown", result.decoded), "3 저장된 줄이 보낸 것과 다르면 복사했다고 하지 않는다");
+});
+await scene("3 답을 잃은 사이 다른 예산", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN);
+  const { result } = await watch(() => press(fx), (r) => { if (!isInsert(r)) return null; seedPlan(fx, "2027-01", [["식비", 1]]); return failure(503, "lost"); });
+  check(() => assert(code(result.location) === "err=budget_copy_unknown" && planOf(fx, "2027-01") === "식비=1", `${result.decoded} ${planOf(fx, "2027-01")}`), "3 답을 잃은 뒤 그 달에 다른 예산이 보이면 복사했다고 하지 않는다");
+});
+await scene("3 겹친 줄이 그새 사라짐", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN);
+  const { result } = await watch(() => press(fx), (r) => (isInsert(r) ? failure(409, JSON.stringify({ code: "23505", message: "duplicate key value violates unique constraint" })) : null));
+  check(() => assert(code(result.location) === "err=budget_copy_failed" && planOf(fx, "2027-01") === "", `${result.decoded} ${planOf(fx, "2027-01")}`), "3 겹쳐서 거절됐는데 다시 읽으니 빈 달이면 ‘이미 있어요’ 가 아니라 넣지 못했다고 한다");
+});
+// 잠금 시한(90초)이 지난 뒤에는 지우지도 넣지도 않는다.
+for (const [label, rows, when, kept] of [
+  ["치우기 앞", [["식비", 0]], (r) => r.method === "GET" && r.table === "accountbook_budgets" && r.url.searchParams.get("month") === "eq.2026-12", "식비=0"],
+  ["넣기 앞", [["식비", 0]], (r) => r.method === "DELETE" && r.table === "accountbook_budgets", ""],
+  ["빈 달에 넣기 앞", [], (r) => r.method === "GET" && r.table === "accountbook_budgets" && r.url.searchParams.get("month") === "eq.2026-12", ""],
+]) await scene(`3 잠금 시한 ${label}`, async (fx) => {
+  seedPlan(fx, "2026-12", PLAN);
+  seedPlan(fx, "2027-01", rows);
+  const now = Date.now;
+  const { result, log } = await watch(() => press(fx), (r) => { if (when(r)) Date.now = () => now() + 95_000; return null; }).finally(() => { Date.now = now; });
+  check(() => assert(code(result.location) === "err=budget_copy_failed" && planOf(fx, "2027-01") === kept && !log.some(isInsert), `${result.decoded} ${planOf(fx, "2027-01") || "빈 달"} 넣기 ${log.filter(isInsert).length}`), `3 잠금 시한이 지나면(${label}) 더 쓰지 않고 넣지 못했다고 한다`);
 });
 await scene("3 답도 잃고 다시 읽지도 못함", async (fx) => {
   seedPlan(fx, "2026-12", PLAN);
@@ -300,7 +370,7 @@ await scene("3 다른 사이트의 폼·GET", async (fx) => {
   const foreign = await send("POST", { origin: "https://other.example", "sec-fetch-site": "cross-site" });
   check(() => assert(foreign.status >= 400 && planOf(fx, "2027-01") === "", `${foreign.status} ${planOf(fx, "2027-01")}`), "3 다른 사이트가 보낸 폼은 거절한다");
   const opened = await send("GET", {});
-  check(() => assert(planOf(fx, "2027-01") === "", `${opened.status} ${planOf(fx, "2027-01")}`), "3 주소를 여는 것만으로는 아무것도 넣지 않는다");
+  check(() => assert(opened.status === 404 && planOf(fx, "2027-01") === "", `${opened.status} ${planOf(fx, "2027-01")}`), "3 주소를 여는 것만으로는 아무것도 넣지 않는다(없는 화면이다)");
 });
 
 // ── 4. 결과 글 ─────────────────────────────────────────────────────────────────────────────
@@ -317,7 +387,8 @@ await withClock(DAY, async () => {
     ["budget_copy_other", "2027-01", ""],
   ]) check(() => assert(strip(budgetPlanMessage(name, { month })) === expected, strip(budgetPlanMessage(name, { month }))), `4 결과 글 ${name}(${month})`);
   check(() => assert(strip(budgetPlanMessage("budget_month_invalid")).startsWith("월 형식이 올바르지 않아") && budgetPlanMessage("고정항목 3건 기록") === "고정항목 3건 기록", "달라졌다"), "4 예전 결과 글은 그대로다");
-  check(() => assert(JSON.stringify(budgetCopyRowsV229182([{ category: "식비", amount: "500000.4" }, { category: "교통", amount: 0 }, { category: "", amount: 5 }, { category: "보험", amount: -3 }, null])) === JSON.stringify([{ category: "식비", amount: 500000 }]), show(budgetCopyRowsV229182([{ category: "식비", amount: "500000.4" }]))), "4 값 있는 줄만 센다");
+  const counted = budgetCopyRowsV229182([{ category: "식비", amount: "500000.4" }, { category: "간식", amount: 0.4 }, { category: "교통", amount: 0 }, { category: "", amount: 5 }, { category: "보험", amount: -3 }, { category: "통신", amount: "글자" }, null]);
+  check(() => assert(JSON.stringify(counted) === JSON.stringify([{ category: "식비", amount: 500000.4 }, { category: "간식", amount: 0.4 }]), show(counted)), "4 0원보다 큰 줄만, 적힌 금액 그대로 센다(반올림하지 않는다)");
 });
 
 // ── 5. DB 호출 수 ───────────────────────────────────────────────────────────────────────────
@@ -347,12 +418,18 @@ async function kakaoCopy(rows, { room = false, hook = null, current = [], again 
 }
 const MIXED = [["식비", 500000], ["교통", 150000], ["통신", 80000], ["__total", 2000000], ["__income:급여", 3000000], ["__income:부수입", 200000], ["보험", 0]];
 const kept = (rows) => text(rows.filter(([, amount]) => amount > 0));
+const labels = (out) => (out?.buttons || []).map((button) => button.label).join("·");
+const CONFIGURED = "2026-12 예산이 이미 있어 지난달 예산을 복사하지 않았어요. 바꾸려면 웹의 예산 화면에서 고쳐 주세요.", ROOT = "전체 월 예산·카테고리별 예산·지난달 예산 복사·남은예산·취소";
 const calls = [];
 for (const room of [false, true]) {
   const where = room ? "단톡방" : "1:1";
   const mixed = await kakaoCopy(MIXED, { room, again: true });
-  check(() => assert(mixed.text.startsWith("✅ 2026-11 예산 6개를 2026-12로 복사했어요.") && mixed.text.includes("분류별 예산 3개 · 전체 예산 · 수입 목표 2개") && mixed.plan === kept(MIXED), `${show(mixed.text)} ${mixed.plan}`), `6 ${where}: 앞 달 예산을 모두 넣고 무엇을 몇 개 넣었는지 말한다(예전 글 그대로)`);
-  check(() => assert(/^2026-12 예산이 이미 있어 지난달 예산을 복사하지 않았어요\. 바꾸려면 웹의 예산 화면에서 고쳐 주세요\./.test(mixed.again.text) && mixed.planAgain === kept(MIXED), show(mixed.again?.text)), `6 ${where}: 이미 있으면 덮지 않고 예전 글 그대로 말한다`);
+  check(() => assert(mixed.text === "✅ 2026-11 예산 6개를 2026-12로 복사했어요.\n분류별 예산 3개 · 전체 예산 · 수입 목표 2개" && labels(mixed) === "남은예산·예산설정" && mixed.plan === kept(MIXED), `${show(mixed.text)} ${labels(mixed)} ${mixed.plan}`), `6 ${where}: 앞 달 예산을 모두 넣고 무엇을 몇 개 넣었는지 말한다(글자·단추까지 앞 판 그대로)`);
+  check(() => assert(mixed.again.text === CONFIGURED && labels(mixed.again) === ROOT && mixed.planAgain === kept(MIXED), `${show(mixed.again?.text)} ${labels(mixed.again)}`), `6 ${where}: 이미 있으면 덮지 않는다(글자·단추까지 앞 판 그대로)`);
+  const blind = await kakaoCopy(MIXED, { room, current: [["식비", 1]], hook: (request) => (request.method === "GET" && request.table === "accountbook_budgets" && request.url.searchParams.get("month") === "eq.2026-11" ? failure(400, "read") : null) });
+  check(() => assert(blind.text === CONFIGURED && blind.plan === "식비=1" && blind.ops === 0, `${show(blind.text)} ${blind.plan}`), `6 ${where}: 이미 있는 달이면 지난달을 못 읽었어도 ‘이미 있어요’ 다(앞 판 그대로)`);
+  const none = await kakaoCopy([["식비", 0]], { room });
+  check(() => assert(none.text === "2026-11에 복사할 예산이 없어요." && labels(none) === "남은예산·예산설정" && none.plan === "" && !none.writes.includes("POST accountbook_budgets"), `${show(none.text)} ${labels(none)}`), `6 ${where}: 지난달에 복사할 예산이 없으면 아무것도 쓰지 않는다(글자·단추까지 앞 판 그대로)`);
   for (const count of [40, 100]) {
     const many = await kakaoCopy(NAMES(count), { room });
     calls.push(many.calls);
@@ -364,16 +441,14 @@ check(() => assert(Math.max(...calls) - Math.min(...calls) <= 1, show(calls)), "
 const failing = (status, deliver) => async (request) => { if (!isInsert(request)) return null; if (deliver) await request.forward(); return failure(status, "simulated"); };
 {
   const refused = await kakaoCopy(NAMES(12), { hook: failing(400, false), again: true });
-  check(() => assert(refused.text.startsWith("지금 예산을 확인하지 못해 복사하지 않았어요. 잠시 뒤 다시 시도해 주세요.") && refused.plan === "" && refused.ops === 1 && refused.locks === 0, `${show(refused.text)} ${refused.plan}`), "6 저장소가 거절하면 한 줄도 남기지 않고 복사하지 않았다고 말한다");
+  check(() => assert(refused.text === "지금 예산을 확인하지 못해 복사하지 않았어요. 잠시 뒤 다시 시도해 주세요." && labels(refused) === ROOT && refused.plan === "" && refused.ops === 1 && refused.locks === 0, `${show(refused.text)} ${refused.plan}`), "6 저장소가 거절하면 한 줄도 남기지 않고 복사하지 않았다고 말한다");
   check(() => assert(refused.again.text.startsWith("✅ 2026-11 예산 12개를") && refused.planAgain === text(NAMES(12)), `${show(refused.again?.text)}`), "6 그 뒤 다시 누르면 모두 들어간다(예전에는 일부만 남아 ‘이미 있어요’ 였다)");
   const lost = await kakaoCopy(NAMES(12), { hook: failing(503, true) });
   check(() => assert(lost.text.startsWith("✅ 2026-11 예산 12개를") && lost.plan === text(NAMES(12)), show(lost.text)), "6 답만 잃고 실제로 들어갔으면 복사했다고 말한다");
   const unknown = await kakaoCopy(NAMES(12), { hook: failing(503, false) });
-  check(() => assert(unknown.text.startsWith("복사했는지 확인하지 못했어요. ‘남은예산’으로 확인해 주세요.") && unknown.buttons.some((button) => button.label === "남은예산" && button.say === "남은예산") && unknown.plan === "" && unknown.ops === 1, `${show(unknown.text)} ${show(unknown.buttons)}`), "6 들어갔는지 모르면 그렇게 말하고 [남은예산] 을 준다");
+  check(() => assert(unknown.text === "2026-12 예산을 복사했는지 확인하지 못했어요. ‘12월 남은예산’으로 확인해 주세요." && unknown.buttons.length === 1 && unknown.buttons[0].label === "12월 남은예산" && unknown.buttons[0].say === "12월 남은예산" && unknown.plan === "" && unknown.ops === 1, `${show(unknown.text)} ${show(unknown.buttons)}`), "6 들어갔는지 모르면 그렇게 말하고 그 달의 [남은예산] 을 준다");
   const between = await kakaoCopy(NAMES(12), { hook: (request, fx, home) => { if (isInsert(request)) fx.db.accountbook_budgets.push({ id: "between", household_id: home, month: "2026-12", category: "분류003", amount: 7, created_at: "2026-12-22T00:00:00.000Z" }); return null; } });
   check(() => assert(/^2026-12 예산이 이미 있어/.test(between.text) && between.plan === "분류003=7", `${show(between.text)} ${between.plan}`), "6 틈에 다른 분이 정한 예산은 지우거나 덮지 않는다");
-  const none = await kakaoCopy([["식비", 0]]);
-  check(() => assert(/2026-11/.test(none.text) && !/복사했어요/.test(none.text) && none.plan === "" && !none.writes.includes("POST accountbook_budgets"), show(none.text)), "6 지난달에 복사할 예산이 없으면 아무것도 쓰지 않는다");
   const unread = await kakaoCopy(NAMES(3), { hook: (request) => (request.method === "GET" && request.table === "accountbook_budgets" && request.url.searchParams.get("month") === "eq.2026-12" ? failure(400, "read") : null) });
   check(() => assert(unread.text.startsWith("지금 예산을 확인하지 못해 복사하지 않았어요.") && unread.plan === "" && !unread.writes.includes("POST accountbook_budgets"), show(unread.text)), "6 이번 달 예산을 읽지 못하면 복사하지 않는다");
 }

@@ -1,7 +1,7 @@
 // V22.9.182 ‘만’·‘억’ 뒤를 쉼표로 적은 금액(‘보험 12만3,400원’·‘마트 3만 2,000원’) — 읽기는 넓히지 않고, 왜 저장하지 않았는지 말한다.
 //  · 해석기는 예전부터 이 꼴을 금액으로 읽지 않는다. 그런데 답이 ‘내용과 금액을 한 문장으로 보내면 바로 기록돼요’ 라, 금액을 적은 사람은 무엇이 틀렸는지 알 수 없었다.
-//  · 이제 알아듣지 못한 말의 안내가 나가던 자리와 처음 온 사람의 첫 안내 자리에서만 ‘금액을 끝까지 읽지 못해 저장하지 않았어요…’(V22.9.181 의 글)로 답한다. 입력 예시 링크·바로답·DB 호출 수·관제 갈래는
-//    예전 안내와 같다. 정산·요약·예산 현황·수정 창·이름 설정·예산 단계처럼 다른 처리기가 먼저 받는 말은 답도 저장도 그대로다.
+//  · 이제 알아듣지 못한 말의 안내가 나가던 자리와 처음 온 사람의 첫 안내 자리에서만 글을 ‘금액을 끝까지 읽지 못해 저장하지 않았어요…’(V22.9.181 의 글)와 입력 예시 링크로 바꾼다. 바로답·DB 호출 수·
+//    관제 갈래는 앞 판 그대로다. 정산·요약·예산 현황·수정 창·이름 설정·예산 단계처럼 다른 처리기가 먼저 받는 말은 답도 저장도 그대로다.
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-21 12:00 KST. 바탕 코드(V22.9.181)에서는 1·2·3 이 실패하고 4 는 통과한다(그대로인 답).
 import { run, suite, WAYS } from "./lib-save-guard-v229181.mjs";
 import { kakaoManCommaAmountV229182 } from "../src/modules/kakao/request-guards.js";
@@ -12,7 +12,7 @@ const WHY = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액
 const nothing = (out) => out.untouched && !out.flows.length && !out.aliases.length && !out.households;
 
 // ── 1. 꼴 ────────────────────────────────────────────────────────────────────────────────
-for (const text of ["보험 12만3,400원", "마트 3만 2,000원", "12만3,400원", "보험 12만3,400", "3만 2,000", "보험 １２만３，４００원", "보험 1억2,000만원", "전세 1억 2,000만원", "보험 123만4,567,890원"]) {
+for (const text of ["보험 12만3,400원", "마트 3만 2,000원", "보험 12 만3,400원", "12만3,400원", "보험 12만3,400", "3만 2,000", "보험 １２만３，４００원", "보험 1억2,000만원", "전세 1억 2,000만원", "보험 123만4,567,890원"]) {
   check(() => assert(kakaoManCommaAmountV229182(text) && !parseMultipleTransactions(text, {}).length, `${kakaoManCommaAmountV229182(text)}·읽은 기록 ${parseMultipleTransactions(text, {}).length}`), `1 이 꼴이고 기록으로 읽히지 않는다: ‘${text}’`);
 }
 for (const [text, amount] of [["보험 12만3400원", 123400], ["보험 123,400원", 123400], ["마트 3만2천원", 32000], ["택시 1만 5천원", 15000], ["생수 1,200원", 1200], ["보험 12만원", 120000], ["적금 1,230,000원", 1230000]]) {
@@ -21,16 +21,22 @@ for (const [text, amount] of [["보험 12만3400원", 123400], ["보험 123,400�
 }
 
 // ── 2. 일반 안내가 나가던 말 ────────────────────────────────────────────────────────────────
+// 바로답(1:1 | 단톡방)과 관제 갈래는 앞 판 V22.9.181 이 그 말에 낸 것이다.
+const GENERAL = ["기록방법·도움말 보기", "기록방법·도움말 보기", "NO_AMOUNT/fallback"], BUDGET = ["예산설정·남은예산", "예산설정·남은예산", "NO_MATCH/clarify"];
 const EXPLAINED = [
-  "보험 12만3,400원", "마트 3만 2,000원", "12만3,400원", "밥 12만3,400원", "보험 １２만３，４００원", "보험 1억2,000만원", "내일 보험 12만3,400원", "보험 12만3,400원 5월 3일", "보험 12만3,400원 환불",
-  "보험 12만3,400원 취소", "지난달 식비 12만3,400원 맞아?", "식비 예산 12만3,400원", "예산설정 식비 12만3,400원", "가계부 12만3,400원",
+  ...["보험 12만3,400원", "마트 3만 2,000원", "보험 12 만3,400원", "12만3,400원", "밥 12만3,400원", "보험 １２만３，４００원", "보험 1억2,000만원", "내일 보험 12만3,400원", "보험 12만3,400원 5월 3일", "보험 12만3,400원 환불",
+    "지난달 식비 12만3,400원 맞아?"].map((text) => [text, ...GENERAL]),
+  ["보험 12만3,400원 취소", GENERAL[0], GENERAL[1], "CANCEL/fallback"],
+  ["식비 예산 12만3,400원", ...BUDGET], ["예산설정 식비 12만3,400원", BUDGET[0], BUDGET[1], "BUDGET_SETUP/clarify"],
+  ["가계부 12만3,400원", "새 가계부·코드로 참여·가계부전환", "새 가계부 만들기·초대코드로 참여·가계부전환", "NO_MATCH/clarify"],
 ];
-for (const text of EXPLAINED) for (const [where, room] of WAYS) {
+const labels = (out) => out.buttons.map((button) => button.label).join("·");
+for (const [text, direct, grouped, kind] of EXPLAINED) for (const [where, room] of WAYS) {
   const out = await run([text], { room });
   check(() => assert(nothing(out), show([out.added, out.changed, out.budgets, out.flows])), `2 ${where} ‘${text}’: 아무것도 저장하지 않는다`);
   check(() => assert(out.bubbles[0] === `${WHY}${room ? "@말해가계부 " : ""}적금 1,230,000원`, show(out.bubbles)), `2 ${where} ‘${text}’: 저장하지 않은 까닭을 말한다`);
-  check(() => assert(["기록방법", "도움말 보기", "입력 예시 보기"].every((label) => out.buttons.some((button) => button.label === label)) && !out.buttons.some((button) => /삭제|취소/.test(button.label)), show(out.buttons)), `2 ${where} ‘${text}’: 입력 예시 링크와 바로답은 예전 안내와 같다`);
-  check(() => assert(out.nlu === "fallback" && out.calls <= (room ? 7 : 6), `${out.nlu}·DB ${out.calls}`), `2 ${where} ‘${text}’: DB 호출 수·관제 갈래는 예전 안내와 같다`);
+  check(() => assert(labels(out) === `입력 예시 보기·${room ? grouped : direct}`, labels(out)), `2 ${where} ‘${text}’: 입력 예시 링크를 주고 바로답은 앞 판 그대로다`);
+  check(() => assert(`${out.intent}/${out.nlu}` === kind && out.calls === (room ? 7 : 6), `${out.intent}/${out.nlu}·DB ${out.calls}`), `2 ${where} ‘${text}’: 관제 갈래·DB 호출 수는 앞 판 그대로다`);
 }
 for (const [where, room] of WAYS) {
   const fixed = await run(["보험 12만3,400원", "보험 123,400원"], { room });
@@ -40,7 +46,7 @@ for (const [where, room] of WAYS) {
 // ── 3. 처음 온 사람 ─────────────────────────────────────────────────────────────────────────
 {
   const first = await run(["보험 12만3,400원"], { seed: "" });
-  check(() => assert(nothing(first) && first.bubbles[0].startsWith(WHY) && first.buttons.some((button) => button.label === "기록방법") && first.intent === "FIRST_CONTACT" && first.nlu === "clarify", `${show(first.bubbles)} ${show(first.buttons)} ${first.intent}/${first.nlu}`), "3 1:1 처음 온 사람: 첫 안내 대신 까닭을 말하고 관제는 예전처럼 첫 안내로 센다");
+  check(() => assert(nothing(first) && first.bubbles[0].startsWith(WHY) && labels(first) === "입력 예시 보기·기록방법·가계부만들기·초대코드참여·도움말 보기" && first.calls === 19 && first.intent === "FIRST_CONTACT" && first.nlu === "clarify", `${show(first.bubbles)} ${show(first.buttons)} ${first.intent}/${first.nlu}`), "3 1:1 처음 온 사람: 첫 안내 대신 까닭을 말하고 관제는 예전처럼 첫 안내로 센다");
   const hello = await run(["커피"], { seed: "" });
   check(() => assert(hello.bubbles[0].startsWith("친구와 함께 말 한마디로 기록하는 말해가계부입니다."), show(hello.bubbles)), "3 1:1 처음 온 사람의 다른 말은 예전 첫 안내 그대로다");
   const room = await run(["보험 12만3,400원"], { seed: "", room: true });

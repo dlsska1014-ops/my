@@ -2,7 +2,7 @@
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { appName } from "../public/site-config.js";
 import { moneyTokenSpans } from "../client/shared-input-parsers.js";
-import { isUniqueConstraintError, safeError, withSettingsRmwLease } from "../runtime/leases.js";
+import { safeError, withSettingsRmwLease } from "../runtime/leases.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import {
   canonicalBudgetExpenseRowsV229171, registerBudgetNamesAsCategoriesV229171,
@@ -337,7 +337,7 @@ function withBudgetPlanLease(env, householdId, month, task) {
 // V22.9.182: 값이 있는 예산 줄(0원 초과 — 전체 예산 한 줄·예상 수입 포함)만 { category, amount } 로. ‘빈 달’ 판정과 앞 달 예산 복사(예산 화면의 카드·저장·카카오톡)가 같은 기준을 쓴다.
 // 0원 줄은 단건 저장으로 남을 수 있지만 계산(domain/budgets.js budgetCategoryScope)이 예산으로 세지 않는다.
 function budgetCopyRowsV229182(rows = []) {
-  return safeArray(rows).map((row) => ({ category: String(row?.category || ""), amount: Math.round(Number(row?.amount || 0)) })).filter((row) => row.category && row.amount > 0);
+  return safeArray(rows).map((row) => ({ category: String(row?.category || ""), amount: Number(row?.amount || 0) })).filter((row) => row.category && row.amount > 0);
 }
 
 // V22.9.182: 비어 있는 달에 바로 앞 달의 예산을 그대로 넣는다(예산 화면의 ‘12월 예산을 1월에 복사’ 와 카카오톡 [지난달 예산 복사]).
@@ -351,20 +351,22 @@ async function copyBudgetPlanFromPreviousMonthV229182(env, householdId = "", mon
   const previous = addMonthsYm(month, -1);
   const planKey = (list) => JSON.stringify(list.map((row) => [row.category, row.amount]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
   return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
-    const [current, source] = await Promise.all([fetchBudgets(env, householdId, month, { strict: true }), fetchBudgets(env, householdId, previous, { strict: true })]);
-    const rows = budgetCopyRowsV229182(source);
+    const [current, source] = await Promise.allSettled([fetchBudgets(env, householdId, month, { strict: true }), fetchBudgets(env, householdId, previous, { strict: true })]);
+    if (current.status === "rejected") throw current.reason;
+    const rows = budgetCopyRowsV229182(source.value);
     const done = (status) => ({ status, previous, rows });
     const taken = (list) => (planKey(list) === planKey(rows) ? "same" : "configured");
-    const configured = budgetCopyRowsV229182(current);
-    if (configured.length) return done(taken(configured));
+    const configured = budgetCopyRowsV229182(current.value);
+    if (configured.length) return done(taken(configured)); // 앞 달을 못 읽었어도 ‘이미 있음’ 은 분명하다
+    if (source.status === "rejected") throw source.reason;
     if (!rows.length) return done("empty");
     // 여기까지 오면 그 달에 남은 줄은 0원뿐이다. 이름이 겹치면 넣기가 막히므로 0원인 줄만 먼저 지운다(그사이 금액이 들어간 줄은 지우지 않는다).
-    if (current.length) {
+    if (current.value.length) {
       assertFresh();
       await supabase(env, `/rest/v1/accountbook_budgets?household_id=eq.${encodeURIComponent(householdId)}&month=eq.${encodeURIComponent(month)}&amount=lte.0`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
     }
     assertFresh();
-    let failure;
+    let failure = null;
     try {
       const stored = await supabase(env, "/rest/v1/accountbook_budgets?select=category,amount", {
         method: "POST",
@@ -372,16 +374,11 @@ async function copyBudgetPlanFromPreviousMonthV229182(env, householdId = "", mon
         body: JSON.stringify(rows.map((row) => ({ household_id: householdId, month, ...row }))),
       });
       if (planKey(budgetCopyRowsV229182(stored)) === planKey(rows)) return done("saved");
-    } catch (err) {
-      if (!isUncertainStorageWrite(err) && !isUniqueConstraintError(err)) throw err;
-      failure = err;
-    }
-    // 답을 받지 못했거나(들어갔을 수도 있다) 다른 쓰기가 먼저 들어와 거절됐다 — 지금 그 달을 다시 읽어 답한다.
-    const refused = failure && !isUncertainStorageWrite(failure);
-    let after = null;
-    try { after = budgetCopyRowsV229182(await fetchBudgets(env, householdId, month, { strict: true })); } catch (_) { /* 아래에서 확인하지 못한 것으로 답한다 */ }
-    if (!refused) return done(after && taken(after) === "same" ? "saved" : "unknown");
-    if (!after?.length) throw failure;
+    } catch (err) { failure = err; }
+    // 답을 받지 못했거나(들어갔을 수도 있다) 저장소가 거절했다(다른 쓰기가 먼저 들어와 이름이 겹친 때도) — 지금 그 달을 다시 읽어 답한다. 다시 읽지 못하면 빈 목록이라 저장으로 답하지 않는다.
+    const after = budgetCopyRowsV229182(await fetchBudgets(env, householdId, month));
+    if (!failure || isUncertainStorageWrite(failure)) return done(taken(after) === "same" ? "saved" : "unknown");
+    if (!after.length) throw failure;
     return done(taken(after));
   });
 }
