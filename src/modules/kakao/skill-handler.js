@@ -760,9 +760,6 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // Codex 검토(P1): 해석은 카카오가 보낸 원문으로 한다 — ‘기록 본인확인 …’ 처럼 기록 머리를 붙인 말은 명령이 아니다(예전 길).
   const roomReauth = parseRoomReauthUtteranceV229154(raw);
   if (roomReauth) return { raw, utterance, roomReauth, early: "room_reauth", commandText: "", preParsedList: [] };
-  // V22.9.181 R1: 정확한 본인 확인 명령이 아닌데 번호를 적은 말은 해석하지 않는다(예전에는 그 번호가 금액으로 저장됐다 — kakao/command-guard-v229181.js).
-  const looseReauthV229181 = kakaoLooseReauthV229181(raw);
-  if (looseReauthV229181) return { raw, utterance, roomReauth: null, early: "command_guard", commandGuardV229181: looseReauthV229181, commandText: "", preParsedList: [] };
   // V22.9.141 (독립 검토 1): 사람이 ‘수정 NN번 …’ 으로 보낸 한 줄 명령인지 — stripLeadingCommand 가 ‘수정’ 을 떼어 ‘NN번 …’ 이 되므로 원문에서 본다.
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.
   const explicitEdit = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(raw.trim()));
@@ -773,7 +770,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // 방 기록·첫 기록 길이 명령보다 먼저 저장했다. 그 꼴은 글 전체가 맞아야 하고, 금액이 든 말(‘정산 완료 3만원’)은 그 꼴이 아니다.
   const settleBulkCommand = !separatePurchaseCommand && (isKakaoSettleBulkCommandV229173(utterance) || isKakaoBulkButtonWordV229173(utterance));
   const notRecord = !!separatePurchaseCommand || settleBulkCommand;
-  // V22.9.181 R1: 명령에 가깝지만 처리기가 읽지 못하는 말(‘예산정하기 20만원’·‘01번금액5000원’)과 명령·기록이 한 메시지에 섞인 글은 기록 해석보다 먼저 가린다 — 라우터가 아무것도
+  // V22.9.181 R1: 정확한 꼴이 아닌 본인 확인 번호(‘본인확인:123456’)와, 명령에 가깝지만 처리기가 읽지 못하는 말(‘예산정하기 20만원’·‘01번금액5000원’)과 명령·기록이 한 메시지에 섞인 글은 기록 해석보다 먼저 가린다 — 라우터가 아무것도
   // 저장하지 않고 답한다. 받은 글(raw)로 본다(‘수정’ 머리·줄 바꿈이 있어야 한다). exactBudget = 예산 처리기가 읽는 명령 하나 — 아래 라우터가 첫 기록·방 기록과 이름·만들기 흐름에
   // 넘기지 않는다. 기록 해석(preParsedList)과 강한 기록 판정은 그대로 둔다(그 값으로 고르는 길 — 열린 수정 창·읽기 묶음 — 이 바뀌지 않게).
   const commandGuardV229181 = notRecord ? { kind: "" } : kakaoCommandGuardV229181(raw);

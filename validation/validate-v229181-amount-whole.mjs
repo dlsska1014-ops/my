@@ -16,7 +16,7 @@ import { DAY, resetIsolate, run, suite, WAYS } from "./lib-save-guard-v229181.mj
 import { assetText, quickPage, webAdd } from "./lib-save-guard-web-v229181.mjs";
 
 const { check, assert, show, finish } = suite("V22.9.181 금액 전체 읽기(이어 쓴 금액의 일부만 읽어 저장하지 않음, 읽던 금액은 그대로, 수정·예산·잔액·엔티티·웹·가져오기·늦은 답) 검사 통과");
-const ASK = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: 적금 1,250,000원";
+const ASK = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: 적금 1,230,000원";
 const textOf = (reply) => (reply?.template?.outputs || []).map((o) => o.simpleText?.text || [o.textCard?.title, o.textCard?.description].filter(Boolean).join("\n")).join("\n");
 const inRoom = (text) => text.replace("예: ", "예: @말해가계부 ");
 const today = (amount, category, memo) => `${DAY}|expense|${amount}|${category}|${memo}|`;
@@ -40,7 +40,7 @@ await withClock(DAY, async () => {
   check(() => { const rows = parseMultipleTransactions("적금 2천만\n3천원 커피", {}); assert(!amountTextCutV229181("적금 2천만\n3천원 커피") && show(rows.map((r) => [r.amount, r.memo])) === show([[20000000, "적금"], [3000, "커피"]]), show([rows, rows.blocked])); }, "1 다음 줄의 금액과 잇지 않는다");
   check(() => { const at = process.hrtime.bigint(); for (const text of [`커피 5${" ".repeat(1400)}000원`, "2천만 ".repeat(300), "100만원".repeat(300), "1 000 ".repeat(250), "만".repeat(1400)]) amountTextCutV229181(text); const ms = Number(process.hrtime.bigint() - at) / 1e6; assert(ms < 400, `${ms.toFixed(1)} ms`); }, "1 긴 글에서도 빠르다");
   // 금액 하나 자리: 덧말만 붙은 금액은 받고, 금액이 둘이거나 일부만 읽힌 것은 받지 않는다.
-  for (const [text, want] of [["50만원", 500000], ["월 90만원", 900000], ["90만원으로", 900000], ["3만 5천원", 35000], ["1,250,000", 1250000], ["12.000원", 12000], [5000, 5000], ["2천만3천원", 0], ["2천만 3천원", 0], ["이월 2천만3천원", 0], ["500 000원", 0], ["1 000", 0], ["50만원 60만원", 0], ["3번 50만원", 0], ["", 0], [null, 0]]) {
+  for (const [text, want] of [["50만원", 500000], ["월 90만원", 900000], ["90만원으로", 900000], ["3만 5천원", 35000], ["1,230,000", 1230000], ["12.000원", 12000], [5000, 5000], ["2천만3천원", 0], ["2천만 3천원", 0], ["이월 2천만3천원", 0], ["500 000원", 0], ["1 000", 0], ["50만원 60만원", 0], ["3번 50만원", 0], ["", 0], [null, 0]]) {
     check(() => { const got = parseSingleAmountFieldV229122(text); assert(got === want, show(got)); }, `1 금액 하나 자리: ${JSON.stringify(text)} = ${want}`);
   }
 });
@@ -51,7 +51,7 @@ for (const [way, room] of WAYS) {
     const out = await run(text, { room });
     check(() => assert(out.untouched && !out.writes.some((w) => /transactions/.test(w)) && out.text === (room ? inRoom(ASK) : ASK) && out.nlu === "clarify", `${out.nlu} ${show([out.added, out.text])}`), `2 저장하지 않고 되묻는다(${way}): ${JSON.stringify(text)}`);
   }
-  for (const [text, rows] of [["적금 2천3백만원", [today(23000000, "저축/투자", "적금")]], ["적금 3만 5천원", [today(35000, "저축/투자", "적금")]], ["택시 만 오천원", [today(15000, "택시", "택시")]], ["적금 백만 3천원", [today(1003000, "저축/투자", "적금")]], ["커피 12.000원", [today(12000, "카페/간식", "커피")]], ["적금 20,003,000원", [today(20003000, "저축/투자", "적금")]], ["적금 1,250,000원", [today(1250000, "저축/투자", "적금")]], ["적금 2천만원, 커피 3천원", [today(20000000, "저축/투자", "적금"), today(3000, "카페/간식", "커피")]]]) {
+  for (const [text, rows] of [["적금 2천3백만원", [today(23000000, "저축/투자", "적금")]], ["적금 3만 5천원", [today(35000, "저축/투자", "적금")]], ["택시 만 오천원", [today(15000, "택시", "택시")]], ["적금 백만 3천원", [today(1003000, "저축/투자", "적금")]], ["커피 12.000원", [today(12000, "카페/간식", "커피")]], ["적금 20,003,000원", [today(20003000, "저축/투자", "적금")]], ["적금 1,230,000원", [today(1230000, "저축/투자", "적금")]], ["적금 2천만원, 커피 3천원", [today(20000000, "저축/투자", "적금"), today(3000, "카페/간식", "커피")]]]) {
     const out = await run(text, { room });
     check(() => assert(show([...out.added].sort()) === show([...rows].sort()), show([out.added, out.text])), `2 예전 그대로 저장(${way}): ${JSON.stringify(text)}`);
   }
@@ -142,6 +142,8 @@ await withClock(DAY, async () => {
   for (const text of ["적금 2천만3천원", "적금 500 000원", "적금 2천만 3천원", "생수 450 000"]) {
     const page = quickPage(homeScript), got = page.type(text);
     check(() => assert(got.amount === "" && got.block === "amount" && got.disabled === true && got.saves === false && /금액이 분명하지 않습니다/.test(got.after), show(got)), `7 화면: ‘${text}’ 은 금액을 채우지 않고 저장을 막는다`);
+    const memoOnly = page.set("memoInput", "적금 고침");
+    check(() => assert(memoOnly.amount === "" && memoOnly.block === "amount" && memoOnly.disabled === true && memoOnly.saves === false, show(memoOnly)), `7 화면: ‘${text}’ 뒤에 메모만 고쳐도 저장할 수 없다`);
     const fixed = page.set("amountInput", "20,003,000");
     check(() => assert(fixed.block === "" && fixed.disabled === false && fixed.saves === true, show(fixed)), `7 화면: ‘${text}’ 뒤에 금액 칸을 직접 채우면 저장할 수 있다`);
     const restored = quickPage(homeScript).restore(text, { amountInput: "3,000", memoInput: "적금" });
@@ -160,6 +162,8 @@ await withClock(DAY, async () => {
     for (const [text, amount] of [["적금 2천만3천원", "3000"], ["적금 500 000원", "500"], ["적금 2천만 3천원", "20000000"]]) {
       const old = await webAdd(fx, { raw_text: text, amount, memo: "적금" });
       check(() => assert(old.err === "amount_required" && !old.added.length, show([old.err, old.added])), `7 서버: 열어 둔 옛 화면이 보낸 ‘${text}’ + ${amount} 을 저장하지 않는다`);
+      const others = await webAdd(fx, { raw_text: text, amount, memo: "적금 고침", quick_manual_memo: "1", quick_manual_date: "1", quick_manual_category: "1", quick_manual_payment: "1", quick_manual_type: "1" });
+      check(() => assert(others.err === "amount_required" && !others.added.length, show([others.err, others.added])), `7 서버: 금액이 아닌 칸만 고친 ‘${text}’ + ${amount} 도 저장하지 않는다`);
       const typed = await webAdd(fx, { raw_text: text, amount: "20003000", memo: "적금", quick_manual_amount: "1" });
       check(() => assert(!typed.err && typed.added.length === 1 && Number(typed.added[0].amount) === 20003000, show([typed.err, typed.added])), `7 서버: 금액 칸을 직접 채운 ‘${text}’ 은 그 금액으로 저장한다`);
       for (const row of typed.added) fx.db.transactions.splice(fx.db.transactions.indexOf(row), 1);

@@ -121,7 +121,7 @@ await withClock(TODAY, async () => {
     nodes.smartInput.listeners.keydown({ key: "Enter", preventDefault() {}, stopImmediatePropagation() {} });
     return { date: nodes.txDate.value, amount: nodes.amountInput.value, memo: nodes.memoInput.value, hint: hint.textContent };
   };
-  for (const [typed, date, amount] of [["커피 4500원", "2026-12-05", "4,500"], ["12월 3일 커피 4500원", "2026-12-03", "4,500"], ["11월 31일 커피 4500원", "", "4,500"], ["2026-02-30 커피 4500원", "", "4,500"], ["적금 2천만3천원", "2026-12-05", ""], ["커피 500 000원", "2026-12-05", ""], ["적금 1,250,000원", "2026-12-05", "1,250,000"]]) {
+  for (const [typed, date, amount] of [["커피 4500원", "2026-12-05", "4,500"], ["12월 3일 커피 4500원", "2026-12-03", "4,500"], ["11월 31일 커피 4500원", "", "4,500"], ["2026-02-30 커피 4500원", "", "4,500"], ["적금 2천만3천원", "2026-12-05", ""], ["커피 500 000원", "2026-12-05", ""], ["적금 1,230,000원", "2026-12-05", "1,230,000"]]) {
     const out = run(typed);
     check(() => assert(out.date === date && out.amount === amount && out.memo !== "", show(out)), `예전 빠른 입력 ‘${typed}’`);
   }

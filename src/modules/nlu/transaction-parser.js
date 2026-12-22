@@ -226,6 +226,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     return one.ok ? [{ ...one, raw_text: original }] : blockedTransactionParse(one);
   }
   const out = [];
+  let bareDay = false;
   const outAt = []; // V22.9.167 검토 R2-14: out 의 기록마다 그 조각의 자리(clauses 의 번호)
   const dropped = [];
   // V22.9.167 W1·W2: 되묻기 답의 예문처럼 받은 글 전체 앞에 구분을 붙여(‘지출 점심 8000 커피 4500 취소’·‘수입 점심 8000 환불 신청 15000’) 여러 건 글을 다시 보내면, 구분 낱말은
@@ -237,6 +238,7 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     if (leadType && parsed.ok && (parsed.type_confirmation === "cancel_end" || parsed.type_confirmation_reason === "refund")) parsed = parseTransaction(`${leadType} ${clause}`, {}, true, original, entityGiven);
     if (parsed.message === "invalid_transaction_date" || parsed.message === "amount_incomplete" || (parsed.message === "amount_unit_required" || parsed.message === "transaction_type_confirmation_required")) return blockedTransactionParse(parsed);
     if (parsed.ok && parsed.type_confirmation) return blockedTransactionParse(mixedTypeConfirmation(parsed));
+    if (!parsed.ok && bareMonthDayReadAsMoneyV229181(clause) === "only") bareDay = true;
     if (parsed.ok) { out.push({ ...parsed, raw_text: clause }); outAt.push(clauseAt); }
     // V22.9.168 검토 R1-2: 금액 조각의 소수가 넷째 자리를 넘어(moneyTokenSpans 의 표지 decimalCapV229168) 금액을 못 읽은 조각이 하나라도 있으면 글 전체를 기록하지 않는다 —
     // 한 조각 글(‘할인가 2.50000만원’)과 같은 ‘금액 없음’ 이다(빈 결과, 까닭 없음). 예전에는 그 조각만 버려 ‘정가 28000원, 할인가 2.50000만원’ 이 정가 28,000원 한 건으로 저장됐다
@@ -248,6 +250,8 @@ function parseMultipleTransactionsPlainV229122(text, payload) {
     else if (clause !== extractLeadingDateHint(clause) && /\d|[십백천만억]\s*원/.test(clause)) { (out.unread ||= []).push(clause); dropped.push(clause); }
     else if (clause !== extractLeadingDateHint(clause)) dropped.push(clause);
   }
+  // V22.9.181 R4: 달 말 뒤의 맨 날 숫자를 금액으로 보고 갈라 낸 조각(‘커피 지난달 25 4500원’ → ‘커피 지난달 25’·‘4500원’)이 있으면 글 전체를 저장하지 않는다 — 그 조각만 버리면 나머지가 오늘로 저장된다.
+  if (bareDay && out.length) return blockedTransactionParse({ message: "invalid_transaction_date" });
   // V22.9.93 Q-87: 앞 건들의 합을 적은 끝말(‘커피 4000 택시 8000 총 12000원’)이 한 건 더 저장돼 합계가 두 배가 됐다. 합이 정확히 맞을 때만 뺀다(‘카드 총 5000 현금 총 5000’ 은 앞 건도 총이라 두 건이다). ‘전체’·‘모두’ 는 품목일 수 있어 앞 건이 둘 이상일 때만 합이다(‘부분 염색 5만원 전체 5만원’).
   // V22.9.167 W3(합계 말 — 12-09 점검): 소계·total(TOTAL·Total)·홀로 선 ‘계’(끝 조각 메모 전체가 ‘계’ 일 때만 — ‘계란’·‘계좌’·‘계는’ 은 아니다)·화살표 ‘→’ 와 ‘해서’(앞 건이
   // 둘 이상일 때)를 더한다 — ‘김밥 3000 떡볶이 5000 소계 8000’ 이 세 건(합계가 한 건 더)으로 저장됐다. 합이 맞을 때만 빼는 조건은 그대로다(합이 안 맞는 글은 기록으로 남고
@@ -442,7 +446,7 @@ const AB_DATE_YEAR_WORDS = "재작년|작년|지난\\s*해|올해|금년|내년|
 const AB_DATE_NUMERIC = "(?!\\d{1,2}[.-]\\d{1,2}\\s+[억만천백십]+(?:\\s|$|원))\\d{1,2}[.\\/-]\\d{1,2}일?(?=\\s|$|[.,!?](?!\\d))(?!\\s*원(?![\\d가-힣]))";
 // V22.9.181 R4: 날 숫자의 끝 — quickInputDate 의 dayEnds 와 같은 규칙이다. 예전에는 달 말 뒤 숫자의 앞 두 자리가 머리 날짜가 돼 ‘지난달 25만원 학원비⏎커피 4500원’ 의 둘째 줄이 ‘지난달 25 커피 4500원’
 // (지난달 25일의 25원)이 됐다. ‘지난달 25일’·‘지난달25일’ 은 예전 그대로다.
-const AB_DATE_DAY_END_V229181 = "(?!\\d)(?:\\s*일(?!치|간|동안|째)|(?=\\s|$|[.,!?](?!\\d))(?!\\s*(?:원|[억만천백십]+)(?:원|\\d|\\s|$)))";
+const AB_DATE_DAY_END_V229181 = "(?!\\d)(?:\\s*일(?!치|간|동안|째)|(?=에(?:\\s|$))|(?=\\s|$|[.,!?](?!\\d))(?!\\s*(?:원|[억만천백십]+)(?:원|\\d|\\s|$)))";
 const AB_DATE_PHRASES = [
   "(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)",
   "(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)",

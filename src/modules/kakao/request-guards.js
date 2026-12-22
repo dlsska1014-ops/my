@@ -4,7 +4,9 @@ import {
   pruneTimestampMap,
 } from "../runtime/ops-telemetry.js";
 import { incompleteFeatureQaEnabled } from "../public/site-config.js";
-import { quickInputDate, quickLoanInterestIncome } from "../client/shared-input-parsers.js";
+import {
+  explicitDateIntent, quickInputDate, quickLoanInterestIncome,
+} from "../client/shared-input-parsers.js";
 import { foldInputWidth, foreignCurrencyAmountIn } from "../client/shared-input-nlu.js";
 import { jsonResponse } from "../runtime/http.js";
 import { verifyAdminSession } from "../auth/crypto-admin-session.js";
@@ -2713,6 +2715,10 @@ function kakaoGuardUnfractionV229164(piece, lineHead) {
   const lead = lineHead ? "" : "가 "; // 줄 가운데에서 나뉜 조각은 앞에 글자를 붙여 머리의 분수도 ‘물건 이름 뒤’ 꼴로 본다
   return `${lead}${piece}`.replace(KAKAO_GUARD_FRACTION_DATE_V229131, (m, a, b) => m.replace(`${a}/${b}`, " ")).slice(lead.length);
 }
+// V22.9.181 R4: 금액 없는 조각에 적었지만 끝까지 읽지 못한 날짜(‘11월 말일 모임’·‘지난달 25일치’·‘작년 12-31’)도 날짜를 말한 것이다. 예전에는 앞부분만 읽은 틀린 날짜로나마 여기서 걸렸는데, 그런 날짜를 읽지
+// 않게 되자 ‘커피 4500원⏎11월 말일 모임⏎택시 8000원’ 이 모두 오늘로 저장됐다. 예전에 앞부분을 읽던 꼴만 본다(‘12월 25일자 마트’·‘12월 1주차’ 는 예전부터 세지 않았다). 어느 날인지는 모르므로 "?" 이다.
+const KAKAO_GUARD_UNREAD_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s?달|이달|담달)\s?\d|20\d{2}[.\-/년\s]{1,3}\d{1,2}[.\-/월\s]{1,3}\d|(?:재작년|작년|지난\s?해|올해|금년|내년|다음\s?해)\s?\d{1,2}-\d|\d{1,2}\s?월\s?\d{1,2}[.\-/]\d|말일/;
+const kakaoGuardUnreadDateV229181 = (piece) => KAKAO_GUARD_UNREAD_DATE_V229181.test(piece) && explicitDateIntent(piece) ? "?" : "";
 function kakaoGuardLineDatesV229164(text, rows, today) {
   if (rows.length < 2 || !/\n/.test(String(text || ""))) return false;
   // 조각마다 같은 글을 여러 번 다듬는다(줄·조각·금액 끝 나누기 두 번·금액 자리·날짜 말). 이 판정 안에서만 다듬은 결과를 기억한다(가져오기 해석과 같은 범위 장치 —
@@ -2751,7 +2757,7 @@ function kakaoGuardLineDatesInScopeV229164(text, rows, today) {
         const plain = normalizeText(kakaoGuardUnfractionV229164(piece, lineHead).replace(KAKAO_GUARD_RECUR_DATE_V229164, " "));
         lineHead = false;
         if (hasDateHint(piece)) { // 제 날짜가 있는 조각 — 견주지 않고, 되풀이 말이 꾸미지 않은 날짜 말이 남으면 그 날짜가 말한 날짜다
-          const date = hasDateHint(plain) && extractDate(plain);
+          const date = hasDateHint(plain) && (extractDate(plain) || kakaoGuardUnreadDateV229181(plain));
           if (date) said = date;
           continue;
         }
@@ -3239,7 +3245,7 @@ function kakaoInvalidDateV229181(utterance = "", parsedList = [], alone = () => 
   return !isKakaoBudgetYearMonthCommand(utterance) && !(budget && isKakaoBudgetMonthWordOnlyV229181(utterance));
 }
 // V22.9.181 R5: 이어 쓴 금액을 일부만 읽어(client/shared-input-parsers.js moneyTextCutV229181) 저장하지 않을 글의 답. 읽은 값을 말하거나 더한 값을 제안하지 않는다.
-const KAKAO_CUT_AMOUNT_TEXT_V229181 = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: 적금 1,250,000원";
+const KAKAO_CUT_AMOUNT_TEXT_V229181 = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: 적금 1,230,000원";
 // 해석기가 그런 글로 막았는가. 라우터는 내용까지 적은 기록(named)만 먼저 답한다 — 금액만 보낸 답(‘2천만 3천원’), 칸 이름으로 시작하는 말(‘금액 2천만3천원’), 고치는 말(‘01번 이만 5000원으로
 // 바꿔줘’)은 열린 수정 창·예산 금액 단계·수정 명령이 먼저 받아 제 말로 다시 묻고, 받을 곳이 없으면 저장 직전에 이 글로 답한다. 늦은 답도 같은 판정이다.
 function kakaoCutAmountV229181(utterance = "", parsedList = [], { named = false } = {}) {

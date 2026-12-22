@@ -650,8 +650,8 @@ function quickInputDate(text = "", today = "") {
   const monthStart = (offset) => new Date(Date.UTC(parts[0], parts[1] - 1 + offset, 1));
   const lastDay = (dt) => new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
   const raw = String(text || "");
-  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치’·‘25일간’ 은 아니다)이거나 낱말이 끝난다. ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
-  const dayEnds = (rest) => /^\s*일(?!치|간|동안|째)/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
+  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치’·‘25일간’ 은 아니다)이나 조사 ‘에’(‘지난달 25에 커피’)이거나 낱말이 끝난다. ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
+  const dayEnds = (rest) => /^(?:\s*일(?!치|간|동안|째)|에(?:\s|$))/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
   // 날짜 바로 앞에 붙은 연도(‘2025년’·‘25년’·‘작년’·‘내년도’). 없으면 0.
   const yearBefore = (head) => {
     const y = /(?:(20\d{2}|\d{2})\s*년도?|(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)\s*$/.exec(head.slice(-24));
@@ -693,7 +693,9 @@ function quickInputDate(text = "", today = "") {
   if (m) return valid(parts[0] + ({재작년:-2,작년:-1,지난해:-1,올해:0,금년:0,내년:1,다음해:1}[m[1].replace(/\s+/g, "")] || 0), Number(m[2]), Number(m[3]));
   m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원))(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))(?!\s*원(?![\d가-힣]))/);
   if (m) {
-    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index));
+    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index)), month = /(\d{1,2})\s*월$/.exec(raw.slice(0, m.index).slice(-8));
+    // 바로 앞에 다른 달이 적혀 있으면(‘12월 2.5 커피’·‘12월 1/2 월세’) 어느 달인지 정할 수 없다(예전에는 12월 2일·1월 2일로 저장됐다).
+    if (month && Number(month[1]) !== Number(m[1])) return "";
     // 위에서 읽지 못한 연도가 바로 앞에 있으면(‘작년 12-31’·‘2025년 12 월 10일’) 연도를 버리고 읽지 않는다. 올해를 적은 것이면 올해다.
     if (year) return year === parts[0] ? thisYear : "";
     if (thisYear && (Date.UTC(parts[0], Number(m[1]) - 1, Number(m[2])) - Date.UTC(parts[0], parts[1] - 1, parts[2])) / 86400000 > 183) return valid(parts[0] - 1, Number(m[1]), Number(m[2]));

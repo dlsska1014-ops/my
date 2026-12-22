@@ -490,8 +490,8 @@ function kakaoBudgetAmountNumberlessV229159(utterance = "") {
   return !/[0-9０-９]/.test(t) && !moneyTokenSpans(t).length;
 }
 
-function kakaoBudgetAmountQuestionV229148(env, category = "") {
-  const text = `${category} 예산을 얼마로 설정할까요?`;
+function kakaoBudgetAmountQuestionV229148(env, category = "", head = "") {
+  const text = `${head}${category} 예산을 얼마로 설정할까요?`;
   markKakaoNluOutcomeV229148(env, "flow_question", text);
   return { text, quickReplies: kakaoBudgetAmountQuickReplies() };
 }
@@ -592,11 +592,7 @@ async function answerKakaoBudgetButtonV229181(env, { button = null, payload = {}
   const groupKey = getKakaoBotGroupKey(payload);
   const current = groupKey ? String((await readKakaoGroupFirstSnapshot(env, groupKey)).link?.household_id || "") : await getKakaoSelectedHouseholdId(env, user.id);
   if (!householdId || householdId !== current || !month || (button.kind === "amount" && month !== currentMonthKst())) return gone();
-  if (button.kind === "confirm" && state.step === "amount") {
-    const text = `아직 예산을 정하지 않았어요.\n${category === "__total" ? "전체 월" : category} 예산을 얼마로 설정할까요?`;
-    markKakaoNluOutcomeV229148(env, "flow_question", text);
-    return { text, quickReplies: kakaoBudgetAmountQuickReplies() };
-  }
+  if (button.kind === "confirm" && state.step === "amount") return kakaoBudgetAmountQuestionV229148(env, category === "__total" ? "전체 월" : category, "아직 예산을 정하지 않았어요.\n");
   if (button.kind === "confirm" && state.data?.mark_v229181 !== button.mark) return kakaoBudgetConfirmAgainV229181(env, { ...state.data, month, category });
   const { role, failed } = await readHouseholdRoleOrFailure(env, user.id, householdId, { path: "/skill" });
   if (failed) return { text: KAKAO_ROLE_CHECK_FAILED_TEXT, quickReplies: [["취소", "취소"]] };

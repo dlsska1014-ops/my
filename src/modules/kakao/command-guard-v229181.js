@@ -8,7 +8,7 @@ import { startsWithKakaoEditField } from "./edit-state-machine.js";
 import { looksLikeKakaoEditCommandV4, stripKakaoBotMention } from "./request-guards.js";
 import {
   KAKAO_BUDGET_PIECE_END_V229180, classifyKakaoBudgetV229181, isKakaoBudgetCommandLikeV229181,
-  isKakaoBudgetHeadV229181, parseKakaoSummaryRange,
+  isKakaoBudgetHeadV229181, isKakaoBudgetPlainTargetV229181, parseKakaoSummaryRange,
 } from "./household-budget-commands.js";
 import { isBudgetCommand, isRecentCommand, isSummaryCommand } from "./simple-commands.js";
 import { amountTextCutV229181, normalizeText } from "../nlu/amount-parser.js";
@@ -127,7 +127,11 @@ function kakaoCommandGuardV229181(raw = "") {
     if (writes.length === 1 && records) return { kind: writes[0].kind !== "budget" ? "mixed" : writes[0].headed ? "budget_many" : "mixed_budget" };
     if (records && !writes.length) {
       const last = units.reduce((at, unit, index) => unit.kind === "record" ? index : at, -1);
-      if (units.slice(last + 1, last + 4).some((unit) => isKakaoGuardQueryV229181(unit.text))) return { kind: "mixed" };
+      if (units.slice(last + 1, last + 4).some((unit) => isKakaoGuardQueryV229181(unit.text))) {
+        // ‘50만원⏎예산’·‘식비⏎30만원⏎예산’ — 금액만 적은 줄과 ‘예산’ 을 나눠 쓴 예산 명령(금액 하나)은 예전처럼 처리기가 글 전체를 읽는다. 내용까지 적은 줄(‘식비 30만원⏎예산’)은 기록일 수 있어 섞인 글이다.
+        const bare = units[last].text, [span] = moneyTokenSpans(bare);
+        return span.raw === bare && isKakaoBudgetPlainTargetV229181(text) ? { kind: "", budget: true } : { kind: "mixed" };
+      }
     }
   }
   if (isKakaoIncompleteEditV229181(text)) return { kind: "edit" };

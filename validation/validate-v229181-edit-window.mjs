@@ -174,6 +174,12 @@ for (const [way, room] of WAYS) {
   } }], { room });
   check(() => assert(lastEdit.changed.length === 1 && lastEdit.changed[0].endsWith("|외식|생수|") && plain(lastEdit.text).startsWith("그사이 기록이 바뀌었어요. 지금 기록:\n01번 생수"), show([lastEdit.text, lastEdit.changed])), `${way} 쓰기 직전에 분류가 바뀌면 내용도 바꾸지 않는다`);
   check(() => assert(["type", "amount", "transaction_date", "category", "memo", "payment_method", "user_id"].every((key) => filters?.includes(key)), show(filters)), `${way} 고치는 쓰기의 조건은 일곱 칸 모두다`);
+  for (const [name, change, answer] of [["메모", { memo: "탄산수" }, "금액 8000원"], ["결제수단", { payment_method: "현금" }, "금액 8000원"], ["날짜", { transaction_date: "2026-12-20" }, "금액 8000원"], ["종류", { type: "income" }, "금액 8000원"], ["지출자", { user_id: "user-other" }, "금액 8000원"], ["금액", { amount: 1910 }, "내용 새메모"]]) {
+    shared = null;
+    const raced = await run(["수정 01번", (fx) => { shared = fx; }, { text: answer, hook: (request) => { if (request.method === "PATCH" && request.url.pathname.endsWith("/transactions")) someoneChanges(change)(shared); return null; } }], { room, inspect: (fx) => ({ ...waterOf(fx) }) });
+    const row = raced.inspected;
+    check(() => assert(Object.entries(change).every(([key, value]) => row[key] === value) && (change.amount ? row.memo === "생수" : Number(row.amount) === 910) && plain(raced.text).startsWith("그사이 기록이 바뀌었어요."), show([raced.text, row])), `${way} 쓰기 직전에 ${name} 이 바뀌면 ‘${answer}’ 도 바꾸지 않는다`);
+  }
   const plainEdit = await run(["수정 01번", "내용 새메모"], { room });
   check(() => assert(plainEdit.changed.length === 1 && plainEdit.changed[0].endsWith("|새메모|") && plainEdit.windows === 0, show([plainEdit.text, plainEdit.changed])), `${way} 그대로인 기록은 예전처럼 고친다`);
 
