@@ -1,6 +1,8 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
-import { moneyTokenSpans, quickInputDate } from "../client/shared-input-parsers.js";
+import {
+  explicitDateIntent, moneyTokenSpans, quickInputDate,
+} from "../client/shared-input-parsers.js";
 import { foldInputWidth, inputPaymentPatterns } from "../client/shared-input-nlu.js";
 import { safeError } from "../runtime/leases.js";
 import { htmlResponse, jsonResponse, redirectResponse } from "../runtime/http.js";
@@ -756,6 +758,10 @@ function importFreeTextDateOverrunV229164(raw = "", read = "") {
   return read === `${m[1]}-${m[2].padStart(2, "0")}-${m[3].slice(0, 2).padStart(2, "0")}`;
 }
 
+// V22.9.181 R4: 달·연도·월·말일을 쓴 날짜 말을 끝까지 읽지 못한 줄(‘지난달 25만원 학원비’·‘2026-12-021 가게’·‘작년 12-31 택시’)도 넘친 토막과 같다 — 날짜 없는 줄처럼 오늘로 채우지 않는다.
+// 날짜가 아닐 수 있는 숫자 꼴(‘노트북 할부 13/24’)은 예전처럼 둔다.
+const IMPORT_CUT_DATE_V229181 = /(?:달|년|해|월)\s*\d|말일|(?:^|\s)20\d{2}[.\-/]/;
+
 // 자연어·행 전체 텍스트에서 날짜를 찾을 때도 다섯 자리 숫자 하나뿐인 텍스트는 엑셀 일련번호로 읽지 않는다.
 // state 를 넘기면 위 넘친 토막으로 날짜를 버렸을 때 state.overrun = true 로 알린다(부르는 쪽이 ‘날짜 없음 → 오늘’ 대신 invalid_date 로 보낸다).
 function importDateFromFreeText(text = "", options = {}, state = null) {
@@ -767,7 +773,7 @@ function importDateFromFreeText(text = "", options = {}, state = null) {
   const monthDay = raw.match(/(?:^|\s)(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?])/);
   if (monthDay && context.mode !== "default" && !/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)/.test(raw)) return parseImportDateCell(`${monthDay[1]}/${monthDay[2]}`, options);
   const quick = quickInputDate(raw, context.reference_date);
-  if (importFreeTextDateOverrunV229164(raw, quick)) {
+  if (importFreeTextDateOverrunV229164(raw, quick) || (!quick && IMPORT_CUT_DATE_V229181.test(raw) && explicitDateIntent(raw))) {
     if (state) state.overrun = true;
     return "";
   }
@@ -1301,6 +1307,8 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     // 자연어로 읽지 않고 메모 저장 한도 초과로 뺀다(원본을 자르거나 저장하지 않는다). 카카오·웹 입력은 바꾸지 않는다.
     if (importTextOverCapV22995(contextText.replace(/\s+/g, " ").trim())) return { row: null, rejection: importRejection("memo_too_long", options.rowNumber, rawText), warnings };
     naturalParsed = parseTransaction(contextText, {});
+    // V22.9.181 R4: 이 줄의 날짜는 위에서 이미 읽었다. 칸을 띄어 쓴 연·월·일(‘2025년 12 월 10일 커피 4500원’)은 공용 날짜 읽기가 읽지 않는 꼴이라, 금액·분류는 이어 쓴 날짜로 바꿔 다시 읽는다(예전과 같은 결과).
+    if (naturalParsed.message === "invalid_transaction_date") naturalParsed = parseTransaction(contextText.replace(/(20\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/, "$1-$2-$3 "), {});
     if (naturalParsed.ok) {
       // V22.9.94 C-7: 자연어로 읽은 금액이 외화 표시가 붙은 숫자(‘€100’·‘USD 100’·‘커피 $100’)에서 왔으면 거절한다.
       if (importForeignNaturalAmountV22994(contextText, naturalParsed.amount)) return importForeignAmountRejectionV22994(options.rowNumber, rawText);

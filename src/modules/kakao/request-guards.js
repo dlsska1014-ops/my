@@ -29,7 +29,8 @@ import {
   isKakaoFlowCancelCommand, isKakaoGuidedCommand, isKakaoStartCommand,
 } from "./guided-flow-state.js";
 import {
-  hasKakaoBudgetWordV229167, isKakaoReservedCreateFlowReply, parseKakaoSummaryRange,
+  hasKakaoBudgetWordV229167, isKakaoBudgetMonthWordOnlyV229181, isKakaoBudgetYearMonthCommand,
+  isKakaoReservedCreateFlowReply, parseKakaoSummaryRange,
 } from "./household-budget-commands.js";
 import { normalizeKakaoButtonLabel } from "./skill-handler.js";
 import { parseKakaoSeparatePurchaseCommand } from "./separate-purchase.js";
@@ -416,6 +417,8 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
     const noRecord = kakaoNoRecordGuardV229168(text);
     if (noRecord) return kakaoRecordGuardReplyV229120(noRecord);
   }
+  // V22.9.181 R4: 날짜를 읽지 못해 저장하지 않을 글이면 늦은 답도 본 처리(라우터의 invalid_date)와 같은 안내다. 같은 말을 다시 보내라고 하면 같은 답이 되풀이된다.
+  if (!separate && !looksLikeKakaoEditCommandV4(kakaoEditInputTextV4(text)) && kakaoInvalidDateV229181(text, recordRows, () => parseTransaction(text, payload), commandGuardV229181.budget)) return kakaoText(kakaoDotQuantityAskTextV229167(text) || kakaoInvalidDateTextV229181(text));
   // V22.9.120 후속(독립 검토 P2): 저장 직전 안전망에 걸릴 말이면 ‘저장 확인이 늦어지고 있어요(다시 보내지 말고 확인)’ 대신 그 되묻는 안내를 바로 답한다.
   // 안전망은 DB 를 읽지 않는 판정이라 늦은 답에서도 저장 지점과 같은 결과다. 앞선 관문이 받는 말은 보지 않는다(kakaoDeferredGuardSkipV229120).
   const guard = !separate && recordRows.length && !kakaoDeferredGuardSkipV229120(text, payload, recordRows) ? kakaoRecordGuardV229120(text, recordRows) : null;
@@ -591,6 +594,16 @@ const KAKAO_GUARD_SAYS_TODAY_V229120 = /오늘(?:은|는|도|만|이|에|까지|
 // 4500, 커피’ 의 ‘어제는 커피’·‘커피’)도 메모처럼 본다 — 오늘로 저장될 기록이 있으면 버린 조각의 날짜 말을 묻고, 버린 조각의 ‘N일 전에’ 는 그 말이 어느 기록의 원문에도
 // 옮겨지지 않았을 때 묻는다(‘3일 전에 운동하고 물 1500’ 은 머리 날짜 ‘3일’ 만 옮겨져 12월 3일로 저장됐다). 예전(V22.9.164 도)에는 버린 조각을 보지 못해 그대로 저장됐다.
 // 날짜 말 둘(kakaoGuardTwoDatesV229153)에는 넣지 않는다 — 버린 조각과 기록이 각기 날짜 말을 가진 글(‘어제 회식하고 오늘 해장국 9000’)은 기록의 날짜 말이 그 기록의 날이다.
+// V22.9.181 R4: 지나간 달 말만 있고 날이 없는 먹고 마시는 돈·택시(‘지난달 커피 4500원’ — 예전에는 오늘 기록)는 그 달의 어느 날인지 알 수 없어 묻는다. 다달이 내는 돈·밀린 돈(‘지난달 관리비’·
+// ‘지난달 술값’·‘지난달 회식 정산’·‘지난달 교통카드’)은 오늘 낸 것이라 예전처럼 저장한다(V22.9.141 결정). 분류는 해석기가 정한 이름으로 본다.
+const KAKAO_MONTH_ONLY_V229181 = /^((?:지지난|저저번|지난|저번)\s?달)((?:\s[가-힣A-Za-z]+){1,2})$/;
+const KAKAO_MONTH_ONLY_CATEGORIES_V229181 = new Set(["식비", "외식", "배달", "카페/간식", "장보기", "편의점", "택시"]);
+const KAKAO_MONTH_ONLY_LATE_V229181 = /(?:비|값|요금|대금|이자|외상|미납|밀린|분|치|몫|산|쓴|먹은|마신|시킨|정산|송금|이체|입금|환불|반품|취소|수선|교환)(?=\s|$)/;
+function kakaoMonthOnlyV229181(row, memo) {
+  const m = row.type === "expense" && KAKAO_MONTH_ONLY_CATEGORIES_V229181.has(String(row.category || "").trim()) ? KAKAO_MONTH_ONLY_V229181.exec(memo) : null;
+  // 메모에서 빠진 말(‘지난달 회식 정산’ 의 ‘정산’)도 보도록 원문으로도 본다.
+  return m && !KAKAO_MONTH_ONLY_LATE_V229181.test(m[2]) && !KAKAO_MONTH_ONLY_LATE_V229181.test(kakaoGuardNormV229120(row.raw_text)) ? m[1] : "";
+}
 function kakaoGuardDateLeftV229120(text, rows, today) {
   const t = kakaoGuardNormV229120(text);
   const saysToday = KAKAO_GUARD_SAYS_TODAY_V229120.test(t);
@@ -609,6 +622,8 @@ function kakaoGuardDateLeftV229120(text, rows, today) {
         if (m) return m[0].replace(/^[^0-9가-힣]+/, "").trim();
       }
     }
+    const month = kakaoMonthOnlyV229181(row, kakaoGuardNormV229120(row.memo));
+    if (month) return month;
   }
   return "";
 }
@@ -951,7 +966,7 @@ function kakaoChangeRequestReply() {
 function kakaoGuardShiftDateV229120(today, days) {
   const [y, m, d] = String(today).split("-").map(Number);
   const at = new Date(Date.UTC(y, m - 1, d - days));
-  return { month: at.getUTCMonth() + 1, day: at.getUTCDate() };
+  return { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() };
 }
 // 판정 순서: 고치는 말 → 묻는 말 → 날짜 말 → 앞날 N일 → 계획·전해 들은 말(앞의 것이 더 분명한 신호다). 걸리지 않으면 null(예전처럼 저장).
 // 길이 상한(V22.9.120 후속 2): 이보다 긴 말은 판정하지 않고 null(예전처럼 저장) — 붙여 넣은 긴 글에 판정 시간을 쓰지 않도록 묶는다(판정은 길이에 비례).
@@ -3181,6 +3196,37 @@ function kakaoDotQuantityAskTextV229167(utterance = "") {
   if (!token || hasDateHint(token.rest)) return "";
   return kakaoGuardDotQuantityTextV229167(token);
 }
+// V22.9.181 R4: 날짜 말을 읽지 못한 글의 답. 꼴은 끝까지 읽었는데 그런 날이 없으면(‘2월 30일’·‘13월 5일’·‘지난달 31일’) 예전 글 그대로이고, 날짜를 끝까지 읽지 못한 글(‘지난달 25만원 학원비’·
+// ‘작년 12-31 택시’·‘12월 3명 회식’)은 달력 이야기 대신 연·월·일을 적어 달라고 한다. 잘못 읽은 날짜는 말하지 않는다. 예문의 날짜는 다른 되묻기처럼 사흘 전이다.
+// 달 말·연도·‘월’·‘말일’ 이 없는 꼴(‘피자 1/2판 12000원’)의 답은 예전 글 그대로다.
+const KAKAO_CUT_DATE_V229181 = /(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)\s*\d|(?:^|\s)20\d{2}\s*[.\-/년]\s*\d|(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?\s*\d{1,2}\s*[월./-]|\d{1,2}\s*월\s*\d|말일/;
+const KAKAO_WHOLE_DATE_V229181 = /(?:^|\s)(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})(?!\d)\s*일?(?=\s|$|[.,!?](?!\d))|(지지난|저저번|지난|저번|이번|다음)\s*달\s*(\d{1,2})\s*일|(?:^|\s)(\d{1,2})일(?=\s|$)|(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/g;
+const KAKAO_NO_SUCH_MONTH_V229181 = /(?:20\d{2}\s*년|(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)\s*(?:0{1,2}|1[3-9]|[2-9]\d)\s*월/;
+function kakaoDateOffCalendarV229181(text, today) {
+  const [year, month] = String(today).split("-").map(Number);
+  const real = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (KAKAO_NO_SUCH_MONTH_V229181.test(text)) return true;
+  for (const m of String(text || "").matchAll(KAKAO_WHOLE_DATE_V229181)) {
+    const back = { 지지난: -2, 저저번: -2, 지난: -1, 저번: -1, 이번: 0, 다음: 1 }[m[4]];
+    const ok = m[4] ? Number(m[5]) >= 1 && Number(m[5]) <= new Date(Date.UTC(year, month + back, 0)).getUTCDate()
+      : m[6] ? Number(m[6]) >= 1 && Number(m[6]) <= 31
+        : m[7] ? real(Number(m[7]), Number(m[8]), Number(m[9])) : real(Number(m[1] || year), Number(m[2]), Number(m[3]));
+    if (!ok) return true;
+  }
+  return false;
+}
+function kakaoInvalidDateTextV229181(utterance = "", today = formatDate(nowKstDate())) {
+  const text = foldInputWidth(utterance);
+  if (!KAKAO_CUT_DATE_V229181.test(text) || kakaoDateOffCalendarV229181(text, today)) return "달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.";
+  const past = kakaoGuardShiftDateV229120(today, 3);
+  return `날짜를 정확히 읽지 못해 저장하지 않았어요. 연도와 월, 일을 적어 주세요.\n예: ${past.year}년 ${past.month}월 ${past.day}일 커피 4500원`;
+}
+// 해석기가 날짜를 읽지 못해 저장하지 않을 글인가(라우터의 invalid_date 와 늦은 답이 같은 판정을 쓴다). 여러 줄 가운데 한 줄의 날짜만 못 읽은 글(‘어제 커피 4500원⏎지난달 25만원 학원비’)도 그렇다 —
+// 글 전체로는 ‘어제’ 가 읽혀 예전에는 다른 길로 갔다. 달만 적은 예산 명령(‘내년 1월 식비 예산 22만원’·예산 처리기가 읽는 ‘이번 달 30만원 예산’)은 기록이 아니다.
+function kakaoInvalidDateV229181(utterance = "", parsedList = [], alone = () => ({}), budget = false) {
+  if (parsedList.length || (parsedList.blocked?.message !== "invalid_transaction_date" && alone().message !== "invalid_transaction_date")) return false;
+  return !isKakaoBudgetYearMonthCommand(utterance) && !(budget && isKakaoBudgetMonthWordOnlyV229181(utterance));
+}
 // 점 꼴 자리를 가린 글만으로 읽은 기록 날짜(한 건일 때만, 아니면 "").
 function kakaoGuardDotRestDateV229167(rest) {
   const got = parseMultipleTransactions(rest.split(/\s/).filter(Boolean).join(" "), {});
@@ -3949,10 +3995,11 @@ export {
   checkKakaoRepeatGuard, clearKakaoInFlight, isKakaoFirstRecordInput, isKakaoQaPayload,
   isStrongKakaoTransactionInput, kakaoCancelNoticeTextV229167, kakaoChangeRequestReply,
   kakaoDeferredReply, kakaoDotQuantityAskTextV229167, kakaoForeignAmountWordV229164,
-  kakaoGuardFutureBareDayV229120, kakaoNoRecordGuardV229168, kakaoQaRequestAllowed,
-  kakaoRecordCheckReply, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
-  kakaoRepeatGuardCandidateV229164, kakaoRepeatGuardText, kakaoTooLongV229168,
-  looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse,
-  optionalWithin, stripKakaoBotMention, stripLeadingCommand,
+  kakaoGuardFutureBareDayV229120, kakaoInvalidDateTextV229181, kakaoInvalidDateV229181,
+  kakaoNoRecordGuardV229168, kakaoQaRequestAllowed, kakaoRecordCheckReply,
+  kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, kakaoRepeatGuardCandidateV229164,
+  kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
+  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, optionalWithin, stripKakaoBotMention,
+  stripLeadingCommand,
 };
 // @build:exports-end

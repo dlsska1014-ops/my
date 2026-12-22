@@ -639,6 +639,10 @@ function incomeNounEndV229166(text, typed) {
 // (예전에는 넷 다 ‘금요일’로 보아 가장 가까운 지난 금요일). 앞날이 되면 ‘내일’·‘다음주 금요일’처럼 그 날 그대로다(미리 적는 기록).
 // V22.9.93 Q-52: ‘일’ 이나 슬래시가 있으면 뒤에 띄어 쓴 단위가 와도 날짜다(‘6월 3일 만원’ 을 ‘3일’ 로 읽어 이번 달이 되고, ‘6월3일 만원’ 은 저장되지 않고, ‘7/3 만원’ 은 오늘이 됐다).
 // 뒷말이 단위 글자로 시작할 뿐이면 날짜다(‘7.3 백화점 5만원’ 이 오늘이 됐다). ‘₩4000’ 은 입구에서 ‘원4000’ 이 되므로 뒤에 숫자가 오는 ‘원’ 은 단위가 아니다(‘6. 3 ₩4000’ 이 이번 달 3일이 됐다). Q-100: 뒤에 글자가 오는 ‘원’ 도 낱말이다(‘7/3 원피스 3만원’ 의 날짜가 사라졌다).
+// V22.9.181 R4(12-22 점검): 날짜 말이 있으면 끝까지 읽은 때만 날짜다. 예전에는 달 말 뒤 숫자의 앞 두 자리를 날로 읽어 ‘지난달 25만원 학원비’ 가 지난달 25일, ‘이번 달 100만원 저축’ 이 10일,
+// ‘2026년 12월 100일’ 이 10일로 저장됐고, 연도를 붙인 꼴을 못 읽으면(‘작년 12-31’·‘2025년 12 월 10일’) 연도를 버리고 올해 날짜로, ‘11월 말일’·‘작년 말일’ 은 이번 달 말일로 저장됐다.
+// 이제 그런 말은 "" 이고(explicitDateIntent 는 그대로 참), 부르는 쪽이 저장하지 않고 되묻는다. 읽는 꼴을 넓히지 않는다 — ‘지난달 25일’·‘지난달25일’·‘작년 12/31’·‘올해 12-5’ 는 예전 그대로다.
+// 낱말 속의 ‘말일’(‘주말일정’·‘주말일당’·‘연말일정’)은 날짜 말이 아니다(그 달 말일로 저장되고 메모가 ‘주 정’ 이 됐다).
 function quickInputDate(text = "", today = "") {
   const parts = (today || new Date(Date.now() + 32400000).toISOString().slice(0, 10)).split("-").map(Number);
   const now = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
@@ -646,6 +650,13 @@ function quickInputDate(text = "", today = "") {
   const monthStart = (offset) => new Date(Date.UTC(parts[0], parts[1] - 1 + offset, 1));
   const lastDay = (dt) => new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
   const raw = String(text || "");
+  // 날 숫자가 끝났는가: 바로 뒤가 ‘일’(기간인 ‘3일치’·‘25일간’ 은 아니다)이거나 낱말이 끝난다. ‘25만원’·‘3명’·‘100일’·‘25,000원’·‘1.5만원’·‘25 만원’ 의 앞 숫자는 날이 아니다.
+  const dayEnds = (rest) => /^\s*일(?!치|간|동안|째)/.test(rest) || (/^(?:\s|$|[.,!?](?!\d))/.test(rest) && !/^\s*(?:원|[억만천백십]+)(?:원|\d|\s|$)/.test(rest));
+  // 날짜 바로 앞에 붙은 연도(‘2025년’·‘25년’·‘작년’·‘내년도’). 없으면 0.
+  const yearBefore = (head) => {
+    const y = /(?:(20\d{2}|\d{2})\s*년도?|(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)도?)\s*$/.exec(head.slice(-24));
+    return !y ? 0 : y[1] ? 2000 + Number(y[1]) % 100 : parts[0] + ({재작년:-2,작년:-1,지난해:-1,내년:1,다음해:1}[y[2].replace(/\s+/g, "")] || 0);
+  };
   let m = raw.match(/(?:^|\s)(그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))/);
   if (m) { now.setUTCDate(now.getUTCDate() + ({그끄저께:-3,그끄제:-3,엊그저께:-2,엊그제:-2,그저께:-2,그제:-2,어젯밤:-1,엊저녁:-1,어제:-1,전날:-1,내일:1,모레:2}[m[1]] || 0)); return now.toISOString().slice(0, 10); }
   m = raw.match(/(?:^|\s)(하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*(전|후)(?=\s|$)/);
@@ -658,19 +669,33 @@ function quickInputDate(text = "", today = "") {
     now.setUTCDate(now.getUTCDate() + count * (m[2] === "일" ? 1 : 7) * sign);
     return valid(now.getUTCFullYear(),now.getUTCMonth()+1,now.getUTCDate());
   }
-  m = raw.match(/(?:(지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*)?말일/);
-  if (m) { const dt = monthStart(/지지난|저저번/.test(m[0]) ? -2 : /지난|저번/.test(m[0]) ? -1 : /다음|담달/.test(m[0]) ? 1 : 0); return valid(dt.getUTCFullYear(), dt.getUTCMonth() + 1, lastDay(dt)); }
-  m = raw.match(/(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*(\d{1,2})\s*일?/);
-  if (m) { const dt = monthStart(/지지난|저저번/.test(m[0]) ? -2 : /지난|저번/.test(m[0]) ? -1 : /다음|담달/.test(m[0]) ? 1 : 0); return valid(dt.getUTCFullYear(), dt.getUTCMonth() + 1, Number(m[1])); }
+  const monthOf = (word) => monthStart(/지지난|저저번/.test(word) ? -2 : /지난|저번/.test(word) ? -1 : /다음|담달/.test(word) ? 1 : 0);
+  m = raw.match(/(?:^|[^주연])말일(?!정(?![산기])|당)/);
+  if (m) {
+    const head = raw.slice(0, m.index + m[0].length - 2).slice(-32), word = /(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*$/.exec(head), month = word ? null : /(\d{1,2})\s*월\s*$/.exec(head);
+    const year = word ? 0 : yearBefore(month ? head.slice(0, month.index) : head);
+    // ‘12월 말일’ 은 이번 달일 때만, 연도는 그 달과 함께 올해일 때만 읽는다(그 밖의 달·연도의 말일은 읽는 꼴이 아니다).
+    if (month ? Number(month[1]) !== parts[1] || (year && year !== parts[0]) : year) return "";
+    const dt = monthOf(word ? word[0] : "");
+    return valid(dt.getUTCFullYear(), dt.getUTCMonth() + 1, lastDay(dt));
+  }
+  m = raw.match(/(?:지지난\s*달|저저번\s*달|지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*(\d{1,2})/);
+  if (m) { const dt = monthOf(m[0]); return dayEnds(raw.slice(m.index + m[0].length)) ? valid(dt.getUTCFullYear(), dt.getUTCMonth() + 1, Number(m[1])) : ""; }
   m = raw.match(/(?:^|\s)(20\d{2})(\d{2})(\d{2})(?=\s|$)/);
   if (m) return valid(Number(m[1]),Number(m[2]),Number(m[3]));
-  m = raw.match(/(?:^|\s)(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d{1,2})/);
-  if (m) return valid(Number(m[1]), Number(m[2]), Number(m[3]));
-  m = raw.match(/(?:^|\s)(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(\d{1,2})\s*(?:월\s*|[./])(\d{1,2})\s*일?(?=\s|$|[.,!?])/);
-  if (m) return valid(parts[0] + ({재작년:-2,작년:-1,지난해:-1,올해:0,금년:0,내년:1,다음해:1}[m[1].replace(/\s+/g, "")] || 0), Number(m[2]), Number(m[3]));
-  m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원))(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?])(?!\s*원(?![\d가-힣]))/);
+  m = raw.match(/(?:^|\s)(20\d{2})[.\-/년]\s*(\d{1,2})([.\-/월])\s*(\d{1,2})/);
+  // 숫자 꼴(‘2026-12-19’)은 뒤에 글자가 붙어도 날이 끝났다(‘2026-12-19에’·‘2026.12.19토’·‘2026-12-19T10:00’) — 숫자나 돈 단위가 이어질 때만 아니다.
   if (m) {
-    const thisYear = valid(parts[0], Number(m[1]), Number(m[2]));
+    const rest = raw.slice(m.index + m[0].length);
+    return (m[3] === "월" ? dayEnds(rest) : !/^(?:\d|(?:원|[억만천백십]+)(?:원|\d|\s|$))/.test(rest)) ? valid(Number(m[1]), Number(m[2]), Number(m[4])) : "";
+  }
+  m = raw.match(/(?:^|\s)(재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(\d{1,2})\s*(?:월\s*|[./])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))/);
+  if (m) return valid(parts[0] + ({재작년:-2,작년:-1,지난해:-1,올해:0,금년:0,내년:1,다음해:1}[m[1].replace(/\s+/g, "")] || 0), Number(m[2]), Number(m[3]));
+  m = raw.match(/(?:^|\s)(?!\d{1,2}(?:\s*월\s*|[.-])\d{1,2}\s+[억만천백십]+(?:\s|$|원))(\d{1,2})\s*(?:월\s*|[./-])(\d{1,2})\s*일?(?=\s|$|[.,!?](?!\d))(?!\s*원(?![\d가-힣]))/);
+  if (m) {
+    const thisYear = valid(parts[0], Number(m[1]), Number(m[2])), year = yearBefore(raw.slice(0, m.index));
+    // 위에서 읽지 못한 연도가 바로 앞에 있으면(‘작년 12-31’·‘2025년 12 월 10일’) 연도를 버리고 읽지 않는다. 올해를 적은 것이면 올해다.
+    if (year) return year === parts[0] ? thisYear : "";
     if (thisYear && (Date.UTC(parts[0], Number(m[1]) - 1, Number(m[2])) - Date.UTC(parts[0], parts[1] - 1, parts[2])) / 86400000 > 183) return valid(parts[0] - 1, Number(m[1]), Number(m[2]));
     return thisYear;
   }
@@ -712,7 +737,7 @@ function explicitDateIntent(text = "") {
   if (/(?:^|\s)(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)\s*(?:전|후)(?=\s|$)/.test(raw)) return true;
   if (/(?:^|\s)(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*(?:전|후)(?=\s|$)/.test(raw)) return true;
   if (/[월화수목금토일]요일/.test(raw)) return true;
-  if (/말일/.test(raw)) return true;
+  if (/(?:^|[^주연])말일(?!정(?![산기])|당)/.test(raw)) return true;
   if (/(?:^|\s)(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*\d{1,2}\s*(?:월|[./-])/.test(raw)) return true;
   return /(?:^|\s)(?:그끄저께|그끄제|엊그저께|엊그제|그저께|그제|어젯밤|엊저녁|어제|전날|오늘|금일|지금|방금|내일|모레)(?=(?:아침|점심|저녁|밤|새벽|오전|오후)?(?:\s|$))|(?:지난\s*달|저번\s*달|이번\s*달|다음\s*달|이달|담달)\s*\d{1,2}|(?:^|\s)20\d{2}(?:[.\-/년]\s*\d{1,2}|\d{4}(?=\s|$))|(?:^|\s)\d{1,2}\s*월\s*\d{1,2}|(?:^|\s)(?!\d{1,2}[.-]\d{1,2}\s+[억만천백십]+(?:\s|$|원))\d{1,2}[./-]\d{1,2}(?!\d|\s*원(?!\d)|[억만천백십]|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))|(?:^|\s)\d{1,2}일(?=\s|$)/.test(raw);
 }

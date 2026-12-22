@@ -67,10 +67,11 @@ import {
   KAKAO_TOO_LONG_TEXT_V229168, armKakaoRepeatGuard, checkKakaoRepeatGuard, clearKakaoInFlight,
   isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput,
   kakaoCancelNoticeTextV229167, kakaoChangeRequestReply, kakaoDeferredReply,
-  kakaoDotQuantityAskTextV229167, kakaoNoRecordGuardV229168, kakaoQaRequestAllowed,
-  kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, kakaoRepeatGuardText, kakaoTooLongV229168,
-  looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse,
-  stripKakaoBotMention, stripLeadingCommand,
+  kakaoDotQuantityAskTextV229167, kakaoInvalidDateTextV229181, kakaoInvalidDateV229181,
+  kakaoNoRecordGuardV229168, kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120,
+  kakaoRecordGuardV229120, kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
+  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, stripKakaoBotMention,
+  stripLeadingCommand,
 } from "./request-guards.js";
 import {
   clearKakaoFlowState, clearKakaoFlowStateIfUnchangedV229159, completeKakaoFlowState,
@@ -795,7 +796,8 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // (isKakaoBudgetYearMonthCommand — 그 꼴을 떼고 남은 말을 기록 파서의 날짜 말 판정으로 다시 본다). 그 말은 열린 수정 창·단계 흐름도 비켜 가
   // 아래 예산 처리기가 받고, 기록으로 저장하지 않는다. 날을 적은 말(‘2월 30일 …’·‘2월 30 예산’·‘내년 2월 30 …’·‘2/30 …’·‘2.30 …’)과
   // 1~12 밖의 달(‘2027년 13월 …’)은 예전처럼 이 답이다(독립 검토 F1·F2). 예산 명령 판정은 그 말을 받는 아래 예산 처리기와 같은 때(지금)로 본다(V22.9.153 적용 3).
-  if (!notRecord && !editLikeUtterance && !preParsedList.length && parsedAlone().message === "invalid_transaction_date" && !isKakaoBudgetYearMonthCommand(utterance)) {
+  // V22.9.181 R4: 판정은 늦은 답과 같은 함수다(request-guards.js kakaoInvalidDateV229181).
+  if (!notRecord && !editLikeUtterance && kakaoInvalidDateV229181(utterance, preParsedList, parsedAlone, exactBudget)) {
     facts.early = "invalid_date";
     return facts;
   }
@@ -877,7 +879,12 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 그 밖의 달력에 없는 날짜는 예전 글 그대로다.
   const dotQuantityAskV229167 = routeFacts.early === "invalid_date" ? kakaoDotQuantityAskTextV229167(routeFacts.utterance) : "";
   if (dotQuantityAskV229167) return kakaoText(dotQuantityAskV229167);
-  if (routeFacts.early === "invalid_date") return kakaoText("달력에 없는 날짜여서 기록을 저장하지 않았어요. 날짜를 확인해 다시 보내 주세요. 연도 없는 M/D는 올해 날짜로 저장합니다.");
+  // V22.9.181 R4: 날짜를 끝까지 읽지 못한 글은 달력 이야기 대신 연·월·일을 적어 달라고 한다(되묻기로 센다 — 예전에는 틀린 날에 저장되던 글이다).
+  if (routeFacts.early === "invalid_date") {
+    const text = withKstNowAtV229153(receivedAtMs, () => kakaoInvalidDateTextV229181(routeFacts.utterance));
+    if (text.startsWith("날짜를")) markKakaoNluOutcomeV229148(env, "record_guard", text);
+    return kakaoText(text);
+  }
   if (routeFacts.early === "foreign") return kakaoText(kakaoForeignAmountText(origin));
   const { strongTransactionInput, recordGuard, roomRestartCommand, guardToday: guardTodayV229120 } = routeFacts;
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;

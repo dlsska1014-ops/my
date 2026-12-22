@@ -985,6 +985,14 @@ function isKakaoBudgetYearMonthCommand(text = "", { leading = false } = {}) {
   return !!kakaoBudgetSetCommandV229167(text, { askOk: true });
 }
 
+// V22.9.181 R4: 예산 명령의 날짜 말이 달 말 하나뿐인가(‘이번 달 30만원 예산’·‘다음달 200만원 예산 설정’). 기록 파서는 달 말 뒤의 숫자를 날로 끝까지 읽지 못하면 날짜를 읽지 못한 글로 보는데, 예산에서는
+// 그 숫자가 금액이다. ‘2월 30일 예산 30만원’ 처럼 다른 날짜 말이 있으면 아니다(예전처럼 달력 답).
+const BUDGET_MONTH_WORD_V229181 = /(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달/;
+function isKakaoBudgetMonthWordOnlyV229181(text = "") {
+  const t = normalizeText(foldInputWidth(text)), word = t.match(BUDGET_MONTH_WORD_V229181);
+  return !!word && !explicitDateIntent(`${t.slice(0, word.index)} ${t.slice(word.index + word[0].length)}`);
+}
+
 async function resolveBudgetCategoryName(env, householdId = "", input = "") {
   const category = normalizeBudgetCategoryInput(input);
   if (!category || category === "직접 입력") return "";
@@ -1394,21 +1402,22 @@ export {
   confirmKakaoSelectionWriteV229162, copyKakaoBudgetsFromPreviousMonth,
   findExistingKakaoHouseholdByNameV2254, getHouseholdById, getKakaoSelectedHouseholdId,
   hasKakaoBudgetWordV229167, inferKakaoCreateKind, isKakaoBudgetCommandLikeV229181,
-  isKakaoBudgetHeadV229181, isKakaoBudgetPlainTargetV229181, isKakaoBudgetYearMonthCommand,
-  isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
-  isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply, isKakaoRoomRestartCommandV229133,
-  kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162, kakaoAutoSelectSoleHouseholdV229162,
-  kakaoAutoSelectThenSaveV229162, kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167,
-  kakaoCategoryAliasV229167, kakaoCreateKindPromptText, kakaoDateSummaryParts,
-  kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
-  kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
-  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
-  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta,
-  parseBareInviteCode, parseBudgetMonthHint, parseDirectBudgetSetCommand,
-  parseInviteCodeJoinCommand, parseKakaoCreateKind, parseKakaoHouseholdChoice,
-  parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName,
-  sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput, saveKakaoBudget,
-  setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
+  isKakaoBudgetHeadV229181, isKakaoBudgetMonthWordOnlyV229181, isKakaoBudgetPlainTargetV229181,
+  isKakaoBudgetYearMonthCommand, isKakaoCreateConfirmNo, isKakaoCreateConfirmYes,
+  isKakaoCreateKindOptionsRequest, isKakaoPeriodRecordAskV229159, isKakaoReservedCreateFlowReply,
+  isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162,
+  kakaoAutoSelectSoleHouseholdV229162, kakaoAutoSelectThenSaveV229162,
+  kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167, kakaoCategoryAliasV229167,
+  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdChoiceQuickReplies,
+  kakaoHouseholdLabelParts, kakaoHouseholdListLines, kakaoHouseholdReplyName,
+  kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
+  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
+  kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode,
+  parseBudgetMonthHint, parseDirectBudgetSetCommand, parseInviteCodeJoinCommand,
+  parseKakaoCreateKind, parseKakaoHouseholdChoice, parseKakaoSummaryRange,
+  plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName, sanitizeHouseholdNameInput,
+  sanitizeWebHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHousehold,
+  setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
   writeKakaoSelectionIfUnchangedV229162,
 };
 // @build:exports-end
