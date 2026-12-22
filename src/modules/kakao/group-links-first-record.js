@@ -459,7 +459,8 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             if (marker.owner_id === String(user.id)) initialRoleRows = ownerRows.filter(row => String(row.user_id) === String(user.id));
             assertFresh();
             snapshot.done = parseKakaoGroupFirstMarker(await insertKakaoGroupFirstSetting(env, snapshot.keys.done, { ...marker, phase: "complete" }), groupKey, true);
-            await deferKakaoAfterReply(env, () => phase("complete"));
+            // V22.9.181: 실제로 한 번 쓰는 일이라 비용을 1 로 적는다(기본 3 이면 한도에 가까운 새 방에서 표식 지우기까지 건너뛰어졌다).
+            await deferKakaoAfterReply(env, () => phase("complete"), { cost: 1 });
             if (marker.owner_id === String(user.id)) roomCreatedNow = true;
             // V22.9.115: 기록이든 호출이든 이 방에서 봇을 처음 부른 사람이 소유자다. 소유자는 웹 ‘참여자·초대’에서 다른 참여자에게 양도할 수 있다.
             // V22.9.163 ①: 이 답은 방 사람 모두가 읽는다(봇은 먼저 말하지 않는다). 다른 사람이 어떻게 하면 같은 가계부에 기록되는지와 이름 정하는 법을 알리고,
@@ -544,7 +545,7 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             // V22.9.44: 참여 안내에 쓸 구성원 권한 조회와 첫 사용 표시 저장을 함께 돌린다.
             const [policy] = await Promise.all([
               joinedNow ? fetchHouseholdMemberPolicy(env, householdId).catch(() => "") : Promise.resolve(""),
-              deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id)),
+              deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id), { cost: 1 }),
             ]);
             if (joinedNow) {
               const automaticRoom = !snapshot.retired && snapshot.done?.candidate_id === householdId && snapshot.link.household_id === snapshot.done.candidate_id;
@@ -1073,7 +1074,7 @@ async function restartKakaoRoomV229133(env, { user = {}, groupKey = "", nickname
     }
     // 끝났다: 이어 하기 표식을 지운다(지우지 못해도 30분 뒤에는 쓰이지 않는다). ‘첫 기록 이력’ 표식은 답 뒤로 미룬다.
     try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(markerKey)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); } catch (_) {}
-    await deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id).catch(() => {}));
+    await deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id).catch(() => {}), { cost: 1 });
     return { ok: true, household, resumed };
   }));
 }

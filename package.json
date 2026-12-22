@@ -7,6 +7,7 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229181-first-record": "node validation/validate-v229181-first-record.mjs",
     "validate:v229180-budget-set": "node validation/validate-v229180-budget-set.mjs",
     "validate:v229179-reply-trim": "node validation/validate-v229179-reply-trim.mjs",
     "validate:v229178-range-settle": "node validation/validate-v229178-range-settle.mjs",

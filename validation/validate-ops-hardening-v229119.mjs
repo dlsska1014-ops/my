@@ -628,19 +628,25 @@ c.ok(recurringDefault.calls <= 50 && recurringDefault.recurring.remaining > 0 &&
 c.ok(recurring400.recurring.applied === 300 && recurring400.recurring.remaining === 0 && recurring400.recurringRows === 300 && recurring400.calls <= 400 && recurring400.locks === 0, `O-3h CRON_DB_CALL_BUDGET=400: 정기 규칙 300개를 한 실행에(호출 ${recurring400.calls} ≤ 400), 잠금 0`);
 
 // ── O-5 요청 예산 DB_CALL_BUDGET: 1:1 처음 보는 사람의 첫 기록에 조회 전송 오류 2회(→ 재시도)를 끼운다 ──
-async function firstRecord(budget, drops, appUserId, { next = "" } = {}) {
+// V22.9.181: 첫 기록의 DB 호출이 줄고 표식 지우기 몫을 남겨 두어, 재시도만으로는 정리가 막히지 않는다(조회를 모두 한 번씩 다시 보내도 50 안에 끝난다). 변수(DB_CALL_BUDGET)가 정말 한도를
+// 바꾸는지는 한도 직전까지 채운 장면(from = 1)에서 뒤로 미뤄지는 일(앱 별칭 연결 — linked)로 보고, 남은 표식을 다음 말이 정리하는지는 지우기 자체가 실패한 장면(deleteDown)으로 본다.
+async function firstRecord(budget, drops, appUserId, { next = "", from = 30, deleteDown = 0 } = {}) {
   return withClock(DAY, () => withFx(async (fx) => {
+    globalThis.__AB_KAKAO_IDENTITY_WORK_DONE?.clear(); // 별칭 연결을 끝냈다는 기억(24시간)이 앞 장면에서 넘어오면 미뤄진 것인지 이미 한 것인지 가를 수 없다
     Object.assign(fx.env, { KAKAO_LOGIN_ENABLED: "1", KAKAO_REST_API_KEY: "qa-rest-api-key", PUBLIC_BASE_URL: BASE, KAKAO_REDIRECT_URI: `${BASE}/auth/kakao/callback`, KAKAO_ACCOUNT_LINK_ENABLED: "1", NLU_METRICS_ENABLED: "1", CANONICAL_REDIRECT: "1" });
     if (budget !== undefined) fx.env.DB_CALL_BUDGET = budget;
-    let seen = 0, dropped = 0;
-    fx.state.hook = ({ method }) => {
+    let seen = 0, dropped = 0, downs = 0;
+    const lost = new Set();
+    fx.state.hook = ({ url, method }) => {
       seen += 1;
-      if (drops && method === "GET" && seen >= 30 && dropped < drops) { dropped += 1; throw new TypeError("simulated transport failure"); }
+      if (method === "DELETE" && String(url.searchParams.get("key") || "").includes(":pending_write:") && downs < deleteDown) { downs += 1; return new Response(JSON.stringify({ code: "QA", message: "delete down" }), { status: 503, headers: { "content-type": "application/json" } }); }
+      const id = `${url.pathname}${url.search}`;
+      if (drops && method === "GET" && seen >= from && dropped < drops && !lost.has(id)) { lost.add(id); dropped += 1; throw new TypeError("simulated transport failure"); }
       return null;
     };
     const key = `ops-first-${appUserId}`;
     const r = await say(fx, "점심 12000", { key, properties: { appUserId } });
-    const result = { before: r.before, total: r.total, dropped, saved: fx.db.transactions.filter((t) => /점심/.test(String(t.raw_text || ""))).length, markers: markers(fx), locks: liveLocks(fx), text: r.text };
+    const result = { before: r.before, total: r.total, dropped, saved: fx.db.transactions.filter((t) => /점심/.test(String(t.raw_text || ""))).length, markers: markers(fx), locks: liveLocks(fx), text: r.text, downs, linked: !!JSON.parse(fx.db.accountbook_settings.find((row) => row.key === "user_identity_links")?.value || "{}")[`kakao_login:${appUserId}`] };
     if (next) {
       fx.state.hook = null; clearGuards();
       const n = await say(fx, next, { key, properties: { appUserId } });
@@ -651,18 +657,21 @@ async function firstRecord(budget, drops, appUserId, { next = "" } = {}) {
 }
 await firstRecord(undefined, 0, "991000300"); // 격리 공간의 한 번만 하는 확인을 먼저 끝내 둔다(비교 대상끼리 같은 조건)
 const firstDefault = await firstRecord(undefined, 2, "991000302");
-c.ok(firstDefault.dropped === 2 && firstDefault.saved === 1 && firstDefault.total <= 50 && firstDefault.markers === 1 && firstDefault.locks === 0, `O-5a 변수 없음: 첫 기록 + 재시도 2회 = 호출 ${firstDefault.total} ≤ 50, 기록 저장, 답 뒤 정리가 예산에 막혀 대기 표식 ${firstDefault.markers}개가 남는다(이 판 전 9a646eb 도 같음)`);
-const nextDefault = await firstRecord(undefined, 2, "991000302", { next: "커피 4500" });
-c.ok(nextDefault.markers === 1 && /지출 저장했어요/.test(nextDefault.nextText) && nextDefault.nextSaved === 1 && nextDefault.nextMarkers === 0 && nextDefault.nextLocks === 0, "O-5a2 남은 표식은 저장이 확인된 표식이라 다음 말(‘커피 4500’)이 확인·정리하고 그 말도 저장된다");
-const first200 = await firstRecord("200", 2, "991000302");
-c.ok(first200.saved === 1 && first200.markers === 0 && first200.locks === 0 && first200.total <= 200, `O-5b DB_CALL_BUDGET=200: 재시도 2회를 끼워도 끝까지(호출 ${first200.total}, 대기 표식 0·잠금 0; 옛 코드: 50 에서 막혀 표식이 남음)`);
+c.ok(firstDefault.dropped === 2 && firstDefault.saved === 1 && firstDefault.total <= 47 && firstDefault.markers === 0 && firstDefault.locks === 0, `O-5a 변수 없음: 첫 기록 + 재시도 2회 = 호출 ${firstDefault.total} ≤ 47, 기록 저장, 답 뒤 정리까지 끝나 대기 표식 ${firstDefault.markers}개(V22.9.181 전: 예산에 막혀 1개가 남았다)`);
+const TIGHT = { from: 1 };
+const tightDefault = await firstRecord(undefined, 99, "991000302", TIGHT);
+c.ok(tightDefault.dropped >= 12 && tightDefault.before >= 47 && tightDefault.saved === 1 && tightDefault.total <= 50 && tightDefault.markers === 0 && tightDefault.locks === 0 && !tightDefault.linked, `O-5a1 변수 없음: 조회를 모두 한 번씩 다시 보내도(재시도 ${tightDefault.dropped}회, 답 전 ${tightDefault.before}) 호출 ${tightDefault.total} ≤ 50, 기록 저장·표식 지우기·잠금 해제는 끝나고 앱 별칭 연결만 다음 말로 미룬다`);
+const nextDefault = await firstRecord(undefined, 0, "991000302", { deleteDown: 2, next: "커피 4500" });
+c.ok(nextDefault.downs === 2 && nextDefault.markers === 1 && /지출 저장했어요/.test(nextDefault.nextText) && nextDefault.nextSaved === 1 && nextDefault.nextMarkers === 0 && nextDefault.nextLocks === 0, "O-5a2 남은 표식은 저장이 확인된 표식이라 다음 말(‘커피 4500’)이 확인·정리하고 그 말도 저장된다");
+const first200 = await firstRecord("200", 99, "991000302", TIGHT);
+c.ok(first200.dropped >= 12 && first200.saved === 1 && first200.markers === 0 && first200.locks === 0 && first200.linked && first200.total > 50 && first200.total <= 200, `O-5b DB_CALL_BUDGET=200: 조회를 모두 다시 보내도 별칭 연결까지 끝까지(재시도 ${first200.dropped}회, 호출 ${first200.total}, 대기 표식 0·잠금 0)`);
 const fresh200 = await firstRecord("200", 0, "991000300");
 c.ok(fresh200.saved === 1 && fresh200.markers === 0 && fresh200.locks === 0, "O-5c DB_CALL_BUDGET=200: 재시도 없는 첫 기록도 답 뒤 정리까지 끝난다");
-const view = (r) => JSON.stringify([r.before, r.total, r.saved, r.markers, r.locks, r.text]);
+const view = (r) => JSON.stringify([r.before, r.total, r.saved, r.markers, r.locks, r.linked, r.text]);
 for (const bad of ["49", "901", "abc", "", "12.5"]) {
-  c.eq(view(await firstRecord(bad, 2, "991000302")), view(firstDefault), `O-5d 범위 밖·숫자 아님 DB_CALL_BUDGET=${JSON.stringify(bad)} → 50 과 같은 결과`);
+  c.eq(view(await firstRecord(bad, 99, "991000302", TIGHT)), view(tightDefault), `O-5d 범위 밖·숫자 아님 DB_CALL_BUDGET=${JSON.stringify(bad)} → 50 과 같은 결과`);
 }
-c.eq(view(await firstRecord("50", 2, "991000302")), view(firstDefault), "O-5e DB_CALL_BUDGET=50 은 변수 없음과 같다");
+c.eq(view(await firstRecord("50", 99, "991000302", TIGHT)), view(tightDefault), "O-5e DB_CALL_BUDGET=50 은 변수 없음과 같다");
 
 // D: 요청 예산 변수의 잘못된 값은 격리 공간마다 이름=값 한 번만 운영 이벤트(없음·빈 값은 이벤트 없음, 원값은 40자까지)
 await withClock(DAY, () => withFx(async (fx) => {

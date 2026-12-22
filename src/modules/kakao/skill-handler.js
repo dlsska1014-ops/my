@@ -118,7 +118,7 @@ import {
 } from "./group-links-first-record.js";
 import {
   getKakaoIdentityAliases, getKakaoNickname, getKakaoUserKey, hasChatFirstKakaoIdentity,
-  trustedChatFirstSkillCaller, tryKakaoChatFirstRecord,
+  kakaoChatFirstPrereadKeysV229181, trustedChatFirstSkillCaller, tryKakaoChatFirstRecord,
 } from "./identity-chat-first.js";
 import {
   cancelPendingHouseholdJoin, ensureUser, joinHouseholdByCode, roleBlockedMessage,
@@ -924,17 +924,20 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // One request-local snapshot replaces three independent routing reads. It is
   // never retained across messages; the mutation-sensitive pending marker below
   // is protected separately by an atomic compare-and-set under the writer lease.
-  if (strongTransactionInput && !botGroupKey && earlyUserPromise) {
+  // V22.9.181 첫 기록 고침: 한 글자 품목의 첫 기록(‘밥 4500원’ — 강한 기록 입력은 아니지만 첫 기록으로는 받는 말)도 같은 묶음 조회를 쓴다. 예전에는 그런 말만 수정 창·고른 가계부·진행 중인
+  // 흐름을 따로 세 번 읽어, 새 1:1 사용자의 첫 기록이 DB 한도(50)에 닿았다. 읽는 값과 그 뒤 판정은 같다(열린 수정 창은 예전처럼 그 말을 먼저 받는다).
+  if ((strongTransactionInput || firstRecordInput) && !botGroupKey && earlyUserPromise) {
     const resolved = await earlyUserPromise;
     if (resolved.error) throw resolved.error;
     if (resolved.user?.id) {
       const uid = resolved.user.id;
       routingHouseholdsPromise = fetchUserHouseholds(env, uid).then(value => ({value}), error => ({error}));
-      const keys = [kakaoEditSessionKeyV4(kakaoUserKey,payload),kakaoSelectedHouseholdKey(uid),kakaoFlowStateKey(uid,payload)];
+      const firstKeysV229181 = seedChatFirst && firstRecordInput ? await kakaoChatFirstPrereadKeysV229181(env,kakaoUserKey,uid) : [];
+      const keys = [kakaoEditSessionKeyV4(kakaoUserKey,payload),kakaoSelectedHouseholdKey(uid),kakaoFlowStateKey(uid,payload),...firstKeysV229181];
       const rows = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, {method:"GET"});
       if (!Array.isArray(rows) || rows.some(row=>!keys.includes(row.key)) || new Set(rows.map(row=>row.key)).size!==rows.length) throw new Error("kakao_routing_settings_invalid");
       const values = new Map(rows.map(row=>[row.key,row.value]));
-      routingSnapshot = {edit:values.get(keys[0]) ?? null,selected:values.get(keys[1]) ?? null,flow:values.get(keys[2]) ?? null};
+      routingSnapshot = {edit:values.get(keys[0]) ?? null,selected:values.get(keys[1]) ?? null,flow:values.get(keys[2]) ?? null,chatFirst:firstKeysV229181.length ? values : null};
     }
   }
   // V22.9.76 감사 B-2: 수정 세션의 메뉴·선택지에 "1번"·"6번 WIFI♥"로 답하면 옛 문법(‘N번 …’ = 오늘의 N번 기록 수정)이
@@ -1430,7 +1433,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env); // V22.9.120 후속: 안전망 → 금액 상한(세 저장 지점 같은 순서)
     const tooLarge = preParsedList.slice(0, boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80)).find((parsed) => Number(parsed.amount || 0) > MAX_TRANSACTION_AMOUNT);
     if (tooLarge) return kakaoText(`금액이 너무 커서 저장하지 않았어요.\n입력 금액: ${numberWithCommas(tooLarge.amount)}원\n최대 ${numberWithCommas(MAX_TRANSACTION_AMOUNT)}원까지 기록할 수 있어요. 금액을 확인해 다시 보내 주세요.`);
-    const firstReply = await tryKakaoChatFirstRecord(env, { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, selectedHouseholdId });
+    const firstReply = await tryKakaoChatFirstRecord(env, { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, selectedHouseholdId, prereadV229181: routingSnapshot?.chatFirst || null });
     if (firstReply) return firstReply;
     // A queued first request may have published the one personal household meanwhile.
     [households, selectedHouseholdId] = await Promise.all([fetchUserHouseholds(env, user.id), getKakaoSelectedHouseholdId(env, user.id)]);

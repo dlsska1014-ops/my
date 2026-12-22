@@ -1093,6 +1093,9 @@ const KAKAO_NLU_MARKS_V229148 = Object.freeze({
   restore_failed: Object.freeze({ intent: "", result: "error", reason: "save_failed" }),
   restore_uncertain: Object.freeze({ intent: "", result: "error", reason: "save_uncertain" }),
   read_failed: Object.freeze({ intent: "", result: "error", reason: "safe_error_response" }),
+  // V22.9.181: 앞서 보낸 다른 기록의 결과를 몰라 이번 내용을 저장하지 않은 답(transaction-save.js kakao_previous_unresolved). 글의 ‘저장하지 않았어요’ 는 되묻기·안내에도 쓰는
+  // 말이라 앞 판들은 이 거절을 ok 로 셌다(새 1:1 사용자의 다음 기록이 10분 막히는 결함이 이용 집계에서 보이지 않았다). 답 글과 이름은 그대로다.
+  previous_unresolved: Object.freeze({ intent: "", result: "error", reason: "save_failed" }),
 });
 
 function markKakaoNluOutcomeV229148(env, kind = "", replyText = "") {
@@ -1456,9 +1459,15 @@ async function persistNluFailureSample(env = {}, event = {}) {
 }
 
 function scheduleNluOpsPersistence(ctx, env = {}, event = {}) {
+  // V22.9.181 첫 기록 고침: 이 집계는 답 직전에 시작해 답 뒤의 필수 일(확인된 저장 표식 지우기·잠금 해제)보다 먼저 호출을 쓴다. 남은 DB 호출이 그 몫과 이 집계를 함께 담지
+  // 못하면 시작하지 않는다(집계 한 건이 빠지는 쪽이, 표식이나 잠금이 남아 다음 기록이 막히는 쪽보다 낫다). 이 Worker 메모리의 집계에는 그대로 남는다. 실패 표본(설정이 켜졌을 때만)은 둘을
+  // 함께 담을 자리가 있을 때만 쓴다.
+  const reserveV229181 = kakaoAfterReplyReserveV229181(env?.__AB_KAKAO_REQUEST?.afterReply);
+  if (!hasDatabaseRoom(env, 1 + reserveV229181)) return;
+  const sampleRoomV229181 = hasDatabaseRoom(env, 2 + reserveV229181);
   const job = Promise.allSettled([
     persistNluMetricAggregate(env, event),
-    persistNluFailureSample(env, event),
+    sampleRoomV229181 ? persistNluFailureSample(env, event) : { skipped: true },
   ]).then((results) => {
     for (const r of results) if (r.status === "rejected") rememberOpsEvent({ kind: "nlu_persist_error", severity: "warn", path: "/skill", method: "POST", detail: "diagnostic_storage_failed" });
   });
@@ -16528,10 +16537,18 @@ async function releaseOperationLease(env, lease = {}) {
 
 // V22.9.100 K-1: enqueue callables, never already-started database promises.
 // Synchronous callers retain the old cleanup-before-return contract.
-async function deferKakaoAfterReply(env, job, { cost = 3, critical = false } = {}) {
+// V22.9.181 첫 기록 고침: held = 앞선 선택 작업(계정 별칭·이력 등)이 이 작업의 몫(cost)을 남겨 두어야 하는 작업이다(확인된 저장 표식 지우기 — transaction-save.js). critical 과 달리
+// 자기 차례에는 뒤에 남은 필수 작업(잠금 해제)의 몫을 쓰지 않는다. 예전에는 표식 지우기가 ‘3회짜리 선택 작업’ 이라, 요청이 한도에 가까운 새 1:1 사용자의 첫 기록에서 별칭 저장이 먼저
+// 여유를 쓰면 지우기가 건너뛰어졌다 — 표식이 남아 그 기록을 고치거나 지운 뒤의 다음 기록이 10분 동안 거절됐다. 필수로 올리면 거꾸로 마지막 잠금 해제 몫을 먹는다.
+async function deferKakaoAfterReply(env, job, { cost = 3, critical = false, held = false } = {}) {
   const request = env?.__AB_KAKAO_REQUEST;
-  if (request?.enabled) { request.afterReply.push({ job, cost, critical }); return; }
+  if (request?.enabled) { request.afterReply.push({ job, cost, critical, held }); return; }
   await job();
+}
+
+// V22.9.181: 아직 돌지 않은 뒤 작업 가운데 꼭 남겨 두어야 하는 DB 호출 수(잠금 해제 + 표식 지우기). 답 직전에 하는 선택적인 쓰기(관제 이용 집계 — ops-telemetry.js)가 이 몫을 먹지 않게 본다.
+function kakaoAfterReplyReserveV229181(queue = []) {
+  return (Array.isArray(queue) ? queue : []).reduce((sum, item) => sum + (item?.critical || item?.held ? Number(item.cost || 0) : 0), 0);
 }
 
 async function runKakaoAfterReply(env) {
@@ -16540,9 +16557,13 @@ async function runKakaoAfterReply(env) {
   await new Promise(resolve => setTimeout(resolve, 0));
   const queue = env?.__AB_KAKAO_REQUEST?.afterReply || [];
   while (queue.length) {
-    const { job, cost, critical } = queue.shift();
-    const reserved = queue.reduce((sum, item) => sum + (item.critical ? item.cost : 0), 0);
-    if (!hasDatabaseRoom(env, cost + (critical ? 0 : reserved))) continue;
+    const { job, cost, critical, held } = queue.shift();
+    const reserved = kakaoAfterReplyReserveV229181(queue);
+    if (!hasDatabaseRoom(env, cost + (critical ? 0 : reserved))) {
+      // V22.9.181: 표식 지우기를 건너뛰면 다음 기록이 막힐 수 있으므로 까닭을 남긴다(글·번호 없음 — 쓴 호출 수만).
+      if (held) rememberOpsEvent({ kind: "kakao_after_reply_skipped", severity: "warn", path: "/skill", method: "POST", detail: `held:${cost} used:${Number(env?.__AB_DB_BUDGET?.used || 0)} reserved:${reserved}` });
+      continue;
+    }
     const budget = env?.__AB_DB_BUDGET;
     if (budget && !critical) {
       budget.reserved = Number(budget.reserved || 0) + reserved;
@@ -60899,6 +60920,7 @@ async function flushKakaoAccountLinkOffers(env) {
   return complete;
 }
 
+const KAKAO_PROBE_ROOM_V229181 = 4; // 진단까지 쓰고도 요청 전체가 47회 안에 끝날 때만(한도 50 기준)
 function hasDatabaseRoom(env, reserve = 0) {
   const budget = env?.__AB_DB_BUDGET;
   return !budget || Number(budget.used || 0) + reserve + Number(budget.reserved || 0) <= Number(budget.limit || 50);
@@ -60930,7 +60952,8 @@ async function noteKakaoAppUserIdProbe(env, payload = {}) {
 async function afterKakaoSkillIdentityWork(env, payload = {}, trustedKakaoCaller = false) {
   if (!inspectKakaoLoginConfig(env).ready) return;
   await flushKakaoAccountLinkOffers(env);
-  if (trustedKakaoCaller && !env.__AB_KAKAO_IDENTITY_SKIP_PROBE && hasDatabaseRoom(env, 1)) await noteKakaoAppUserIdProbe(env, payload);
+  // V22.9.181: 이 진단은 한 시간에 한 번이면 되므로, 요청이 이미 47회를 썼으면 건너뛴다(예전에는 새 1:1 사용자의 첫 기록에서 진단이 마지막 50번째 호출을 썼다).
+  if (trustedKakaoCaller && !env.__AB_KAKAO_IDENTITY_SKIP_PROBE && hasDatabaseRoom(env, KAKAO_PROBE_ROOM_V229181)) await noteKakaoAppUserIdProbe(env, payload);
 }
 
 // 합치기 방향과 가능 여부. 계정 잇기의 합치기는 performIdentityMerge 의 잠금 안에서 이것을 다시 부른다.
@@ -74134,20 +74157,20 @@ async function getKakaoSelectedHouseholdId(env, userId = "") {
 
 // V22.9.162 ⑤ K3(2-4): 사람이 고르는 길(번호·이름으로 고르기·‘가계부 바꾸기’·새 가계부를 만든 뒤·초대코드 참여)은 자동 선택 표시
 // (kakao_auto_selected_v229162:<사용자>)를 지운다 — 표시가 사람이 고른 선택 옆에 남으면, 그 가계부가 나중에 방에 이어질 때 방 연결 정리가 사람이 고른 선택을
-// 비운다(다음 1:1 기록 때 한 번 더 묻는다). 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든 가계부를 처음 고르는 것이라 표시가 있을 수 없어 keepAutoMark 로
-// 예전 호출 수 그대로 쓴다.
+// 비운다(다음 1:1 기록 때 한 번 더 묻는다). 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든 가계부를 처음 고르는 것이라 표시가 있을 수 없고,
+// V22.9.181 부터 이 함수 대신 읽은 줄 그대로일 때만 쓰는 writeKakaoSelectionIfUnchangedV229162 를 쓴다(늦게 도착한 쓰기가 사람이 새로 고른 가계부를 덮지 않게).
 // Codex 재검토(N3 P1): 순서는 새 선택 쓰기 → (쓴 것이 확인된 뒤에만) 표시 지우기다. 예전에는 표시를 먼저 지우고 선택을 써, 선택 쓰기가 실패하면 자동으로 고른 옛
 // 선택(A)이 표시 없이 남아 사람이 고른 선택처럼 보였다 — 그 뒤 A 를 방에 이으면 방 연결 정리가 그 선택을 비우지 않아 다음 1:1 기록이 방 가계부 A 로 들어갔다
 // (V22.5.1 섞임 막기가 깨짐). 표시가 남는 쪽(선택은 썼는데 표시 지우기가 실패)은 안전하다: 표시는 값이 그 표시와 같은 선택만 비우고, 비워지면 다음 1:1 기록이 한 번
 // 더 묻는다. 선택 쓰기가 실패하면 표시는 그대로 두고 오류를 올린다(예전과 같은 답).
-async function setKakaoSelectedHousehold(env, userId = "", householdId = "", { keepAutoMark = false } = {}) {
+async function setKakaoSelectedHousehold(env, userId = "", householdId = "") {
   if (!userId || !householdId) return;
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ key: kakaoSelectedHouseholdKey(userId), value: String(householdId) }),
   });
-  if (!keepAutoMark) await deleteKakaoAutoSelectedMarkAfterPickV229162(env, userId);
+  await deleteKakaoAutoSelectedMarkAfterPickV229162(env, userId);
 }
 
 // V22.9.162(Codex 처음 검토 P2): ifValue 를 넘기면 선택이 아직 그 값일 때만 비운다(PATCH key=eq.&value=eq. — 쓰기 수는 같다). 나간 가계부의 옛 선택을 읽은 뒤
@@ -76899,17 +76922,20 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // One request-local snapshot replaces three independent routing reads. It is
   // never retained across messages; the mutation-sensitive pending marker below
   // is protected separately by an atomic compare-and-set under the writer lease.
-  if (strongTransactionInput && !botGroupKey && earlyUserPromise) {
+  // V22.9.181 첫 기록 고침: 한 글자 품목의 첫 기록(‘밥 4500원’ — 강한 기록 입력은 아니지만 첫 기록으로는 받는 말)도 같은 묶음 조회를 쓴다. 예전에는 그런 말만 수정 창·고른 가계부·진행 중인
+  // 흐름을 따로 세 번 읽어, 새 1:1 사용자의 첫 기록이 DB 한도(50)에 닿았다. 읽는 값과 그 뒤 판정은 같다(열린 수정 창은 예전처럼 그 말을 먼저 받는다).
+  if ((strongTransactionInput || firstRecordInput) && !botGroupKey && earlyUserPromise) {
     const resolved = await earlyUserPromise;
     if (resolved.error) throw resolved.error;
     if (resolved.user?.id) {
       const uid = resolved.user.id;
       routingHouseholdsPromise = fetchUserHouseholds(env, uid).then(value => ({value}), error => ({error}));
-      const keys = [kakaoEditSessionKeyV4(kakaoUserKey,payload),kakaoSelectedHouseholdKey(uid),kakaoFlowStateKey(uid,payload)];
+      const firstKeysV229181 = seedChatFirst && firstRecordInput ? await kakaoChatFirstPrereadKeysV229181(env,kakaoUserKey,uid) : [];
+      const keys = [kakaoEditSessionKeyV4(kakaoUserKey,payload),kakaoSelectedHouseholdKey(uid),kakaoFlowStateKey(uid,payload),...firstKeysV229181];
       const rows = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, {method:"GET"});
       if (!Array.isArray(rows) || rows.some(row=>!keys.includes(row.key)) || new Set(rows.map(row=>row.key)).size!==rows.length) throw new Error("kakao_routing_settings_invalid");
       const values = new Map(rows.map(row=>[row.key,row.value]));
-      routingSnapshot = {edit:values.get(keys[0]) ?? null,selected:values.get(keys[1]) ?? null,flow:values.get(keys[2]) ?? null};
+      routingSnapshot = {edit:values.get(keys[0]) ?? null,selected:values.get(keys[1]) ?? null,flow:values.get(keys[2]) ?? null,chatFirst:firstKeysV229181.length ? values : null};
     }
   }
   // V22.9.76 감사 B-2: 수정 세션의 메뉴·선택지에 "1번"·"6번 WIFI♥"로 답하면 옛 문법(‘N번 …’ = 오늘의 N번 기록 수정)이
@@ -77405,7 +77431,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env); // V22.9.120 후속: 안전망 → 금액 상한(세 저장 지점 같은 순서)
     const tooLarge = preParsedList.slice(0, boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80)).find((parsed) => Number(parsed.amount || 0) > MAX_TRANSACTION_AMOUNT);
     if (tooLarge) return kakaoText(`금액이 너무 커서 저장하지 않았어요.\n입력 금액: ${numberWithCommas(tooLarge.amount)}원\n최대 ${numberWithCommas(MAX_TRANSACTION_AMOUNT)}원까지 기록할 수 있어요. 금액을 확인해 다시 보내 주세요.`);
-    const firstReply = await tryKakaoChatFirstRecord(env, { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, selectedHouseholdId });
+    const firstReply = await tryKakaoChatFirstRecord(env, { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, selectedHouseholdId, prereadV229181: routingSnapshot?.chatFirst || null });
     if (firstReply) return firstReply;
     // A queued first request may have published the one personal household meanwhile.
     [households, selectedHouseholdId] = await Promise.all([fetchUserHouseholds(env, user.id), getKakaoSelectedHouseholdId(env, user.id)]);
@@ -78040,7 +78066,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const cutoff = Date.now() - KAKAO_RETRY_DEDUP_SECONDS * 1000;
     return dailyRows.filter(row => String(row.user_id) === String(user.id) && Number(row.amount) === Number(rowsToInsert[0].amount) && Date.parse(row.created_at) >= cutoff);
   } : undefined;
-  try { savedRows = await insertKakaoTransactions(env, rowsToInsert, { messageLeaseHeld:true, fingerprint: messageKey, pendingWrite, pendingWriteUnreadable, pendingWriteExists, pendingWriteEmptyValue, readCandidates, assertFresh:()=>{assertFresh?.();assertSettingsLeaseFresh(messageLease);}, onConfirmed:cleanup => deferKakaoAfterReply(env, cleanup) }); }
+  try { savedRows = await insertKakaoTransactions(env, rowsToInsert, { messageLeaseHeld:true, fingerprint: messageKey, pendingWrite, pendingWriteUnreadable, pendingWriteExists, pendingWriteEmptyValue, readCandidates, assertFresh:()=>{assertFresh?.();assertSettingsLeaseFresh(messageLease);}, onConfirmed:cleanup => deferKakaoAfterReply(env, cleanup, { cost: 1, held: true }) }); }
   catch (err) {
     // V22.9.119 O-1: 같은 날 같은 문장의 내 기록이 이미 있어 운영 DB 의 유니크 인덱스가 거절했다. 저장소 오류가 아니라 그날은 다시 보내도 같으므로
     // ‘잠시 후 다시’ 대신 무엇을 저장하지 않았고 어느 내용이 이미 있는지, 어떻게 보내면 저장되는지 답한다(운영 이벤트도 오류가 아닌 안내로 남긴다).
@@ -78055,7 +78081,11 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     rememberOpsEvent({ kind: "kakao_save_failed", severity: "error", path: "/skill", method: "POST", detail: safeError(err) });
     // V22.9.88 Y-1(Codex 지적): 앞서 보낸 다른 기록의 결과를 아직 모르면 이번 문장은 보내지 않았다. 예전에는 ‘같은 내용을 다시 보내지 말고
     // 기다려 주세요’라고 해 이번 내용을 다시 보내면 안 되는 것처럼 읽혔다. 거래를 보내기 전에 실패해 표식까지 지웠으면 저장 실패 안내다.
-    if (err?.kakao_previous_unresolved === true) return kakaoRecordCheckReply("앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.", "");
+    if (err?.kakao_previous_unresolved === true) {
+      const text = "앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.";
+      markKakaoNluOutcomeV229148(env, "previous_unresolved", text);
+      return kakaoRecordCheckReply(text, "");
+    }
     if (err?.kakao_unsent === true) return kakaoText(kakaoSaveFailedText(origin));
     return isUncertainStorageWrite(err) ? kakaoRecordCheckReply("지금은 저장 확인이 지연되고 있어요. 중복될 수 있으니 같은 내용을 다시 보내지 말고 기다려 주세요.", utterance) : kakaoText(kakaoSaveFailedText(origin));
   }
@@ -78322,6 +78352,17 @@ function kakaoPendingWriteStale(pending, now = Date.now()) {
   return !!pending && Number.isSafeInteger(pending.at) && now - pending.at >= KAKAO_PENDING_WRITE_STALE_MS;
 }
 
+// V22.9.181 첫 기록 고침: 표식의 번호가 모두 저장돼 있으면 앞 전송은 들어간 것이다. 번호는 이 서버가 그 전송에만 쓰려고 만든 것이고 한 번의 INSERT 로 함께 들어가므로, 그 뒤에 사람이
+// 금액·분류를 고쳐 내용이 표식과 달라졌어도 늦게 들어올 전송은 없다. 예전에는 내용까지 같아야 끝난 것으로 봐서, 표식이 남은 채 그 기록을 고치면 다음 기록이 10분 동안 거절됐고,
+// 같은 글을 다시 보낼 때마다 표식 시각이 새로 바뀌어 기한이 끝없이 밀렸다. 번호가 하나라도 없으면(안 들어갔거나 그 뒤에 지웠음 — 둘을 가를 수 없다) 예전처럼 기한까지 막는다.
+function kakaoPendingWriteLandedV229181(pending, rows = []) {
+  const found = new Set((Array.isArray(rows) ? rows : []).map((row) => String(row?.id || "").toLowerCase()));
+  return Array.isArray(pending?.ids) && pending.ids.length > 0 && pending.ids.every((id) => found.has(String(id).toLowerCase()));
+}
+function kakaoPendingWriteSameV229181(pending, rows = []) {
+  return Array.isArray(pending?.rows) && rows.length === pending.rows.length && pending.rows.every((expected) => rows.some((actual) => actual.id === expected.id && sameTransactionCore(actual, expected)));
+}
+
 // V22.9.165 Codex 처음 검토 K2-⑥: 저장 칸만 남긴 행(clean)에 앞 판 원문(보이지 않는 칸 legacyRawV229165)을 따로 적어 둔다.
 function kakaoKeepLegacyRawV229165(legacyRawOf, source = {}, clean = {}) {
   if (source.legacyRawV229165) legacyRawOf.set(clean, String(source.legacyRawV229165).slice(0, 300));
@@ -78409,7 +78450,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   if (options.pendingWriteUnreadable) rememberOpsEvent({ kind: "kakao_pending_write_expired", severity: "warn", path: "/skill", method: "POST", detail: "unreadable" });
   if (pending && pending.fp !== options.fingerprint) {
     const recovered = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids);
-    if (!pending.rows || recovered.length !== pending.rows.length || !pending.rows.every(expected => recovered.some(actual => actual.id === expected.id && sameTransactionCore(actual, expected)))) {
+    if (!kakaoPendingWriteLandedV229181(pending, recovered)) {
       // V22.9.88 Y-1(Codex 지적): 확인하지 못한 앞 기록의 표식은 기한(10분)까지만 다른 문장을 막는다. 예전에는 기한이 없어 같은 문장을 다시
       // 보내지 않으면(날짜가 바뀌면 다시 보내도 지문이 달라) 끝까지 막혔다. 기한이 지나면 늦게 들어올 전송은 없다고 보고 표식을 덮어 쓴다.
       if (!kakaoPendingWriteStale(pending)) throw kakaoPreviousWriteUnresolvedError();
@@ -78417,7 +78458,15 @@ async function insertKakaoTransactions(env, rows, options = {}) {
     }
   }
   const replayIds = pending?.replay_ids || pending?.ids;
-  const reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  let reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  // V22.9.181: 같은 글을 다시 보냈는데 앞 전송이 들어간 뒤 그 기록을 고쳤으면(번호는 모두 있고 내용이 다름) 그 번호를 다시 쓰지 않는다 — 앞 전송은 끝났으니 보통 때처럼 새 기록으로
+  // 본다(120초 중복 판정과 운영 유니크 인덱스는 그대로 지난다). 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌었다. 번호가 하나라도 없거나 읽지 못하면
+  // 결과를 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
+  let settledReplay = false;
+  if (reuse) {
+    const landed = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids).catch(() => null);
+    if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) { reuse = false; settledReplay = true; }
+  }
   cleanRows.forEach((row, index) => { row.id = reuse ? String(replayIds[index]) : crypto.randomUUID(); });
   if (reuse && pending.rows && cleanRows.some(expected => !pending.rows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) throw kakaoUnknownWriteError();
 
@@ -78430,7 +78479,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   // 앞 시도의 전송이 늦게 들어올 수 있어 그 번호를 지켜야 한다. 지우기는 이 요청의 지문·번호로 시작하는 표식만 지운다(그사이 다른 요청이 바꾼 표식은 그대로).
   const unsentMarkers = [initialMarker];
   const unsent = async (err) => {
-    if (pending && pending.fp === options.fingerprint) return err;
+    if (pending && pending.fp === options.fingerprint && !settledReplay) return err;
     await Promise.all(unsentMarkers.map((marker) => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, marker).catch(() => {})));
     return Object.assign(new Error(`kakao_unsent: ${safeError(err)}`, { cause: err }), { kakao_unsent: true });
   };
@@ -78491,7 +78540,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   }
   const actualRows = [...existing, ...insertedRows];
   if (actualRows.length !== cleanRows.length || !fresh.every(expected => actualRows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) throw kakaoUnknownWriteError();
-  const cleanup = () => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, finalMarker).catch(() => {});
+  const cleanup = () => clearKakaoSavedPendingWriteV229181(env, cleanRows[0].household_id, cleanRows[0].user_id, finalMarker);
   if (options.onConfirmed) await options.onConfirmed(cleanup);
   else await cleanup();
   // V22.9.88 Y-4(Codex 지적): 입력 순서로 돌려준다(예전에는 중복 먼저라 답장이 자리 번호로 다른 문장을 집었다). 중복 행에는 그 행을 만든
@@ -78557,6 +78606,19 @@ async function clearKakaoConfirmedPendingWrite(env, householdId, userId, marker)
   const prefix = JSON.stringify({fp:marker.fp,ids:marker.ids}).slice(0,-1) + ",";
   const params = new URLSearchParams({key:`eq.${kakaoPendingWriteKey(householdId,userId)}`,value:`like.${prefix}*`});
   await supabase(env,`/rest/v1/accountbook_settings?${params}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
+}
+
+// V22.9.181 첫 기록 고침: 저장이 확인된 기록의 표식을 지운다. 조건부 DELETE(이 전송의 지문·번호로 시작하는 표식만)라 다시 보내도 안전하므로, 한 번 실패하면 남은 DB 호출 여유가 있을 때만
+// 한 번 더 지운다(거래 INSERT 는 다시 보내지 않는다). 끝내 지우지 못하면 관제에 남긴다 — 예전에는 실패를 삼켜, 표식이 남아 다음 기록이 막혀도 까닭을 알 수 없었다.
+async function clearKakaoSavedPendingWriteV229181(env, householdId, userId, marker) {
+  let failure = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt && !hasDatabaseRoom(env, 1)) break;
+    try { await clearKakaoConfirmedPendingWrite(env, householdId, userId, marker); return true; }
+    catch (err) { failure = err; }
+  }
+  rememberOpsEvent({ kind: "kakao_pending_cleanup_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(failure) });
+  return false;
 }
 
 // V22.9.126 FC-19(2차 검토): 값 칸은 text 라 늘 글자지만 길이 제한이 없다. 긴 값을 eq 로 주소에 실으면 요청이 거절되어 다시 기한 없이 막히므로,
@@ -78727,7 +78789,8 @@ async function recoverKakaoPendingForSeparate(env, householdId, userId, assertFr
   const pending = parseKakaoPendingWrite(await getSettingValueStrict(env, kakaoPendingWriteKey(householdId,userId)));
   if (!pending) return;
   const rows = await kakaoRowsByIds(env, householdId, pending.ids);
-  if (!pending.rows || rows.length !== pending.rows.length || !pending.rows.every(expected => rows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) {
+  // V22.9.181: 번호가 모두 저장돼 있으면 그 뒤에 고쳤어도 앞 전송은 끝난 것이다(기록 저장과 같은 판정 — transaction-save.js).
+  if (!kakaoPendingWriteLandedV229181(pending,rows)) {
     // V22.9.88 Y-1: 카카오 기록 저장과 같은 기한(10분)이 지난 표식은 늦게 들어올 전송이 없다고 보고 지운다.
     if (!kakaoPendingWriteStale(pending)) throw kakaoUnknownWriteError();
     rememberOpsEvent({ kind: "kakao_pending_write_expired", severity: "warn", path: "/skill", method: "POST", detail: `separate found:${rows.length}/${pending.ids.length}` });
@@ -80450,7 +80513,8 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             if (marker.owner_id === String(user.id)) initialRoleRows = ownerRows.filter(row => String(row.user_id) === String(user.id));
             assertFresh();
             snapshot.done = parseKakaoGroupFirstMarker(await insertKakaoGroupFirstSetting(env, snapshot.keys.done, { ...marker, phase: "complete" }), groupKey, true);
-            await deferKakaoAfterReply(env, () => phase("complete"));
+            // V22.9.181: 실제로 한 번 쓰는 일이라 비용을 1 로 적는다(기본 3 이면 한도에 가까운 새 방에서 표식 지우기까지 건너뛰어졌다).
+            await deferKakaoAfterReply(env, () => phase("complete"), { cost: 1 });
             if (marker.owner_id === String(user.id)) roomCreatedNow = true;
             // V22.9.115: 기록이든 호출이든 이 방에서 봇을 처음 부른 사람이 소유자다. 소유자는 웹 ‘참여자·초대’에서 다른 참여자에게 양도할 수 있다.
             // V22.9.163 ①: 이 답은 방 사람 모두가 읽는다(봇은 먼저 말하지 않는다). 다른 사람이 어떻게 하면 같은 가계부에 기록되는지와 이름 정하는 법을 알리고,
@@ -80535,7 +80599,7 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             // V22.9.44: 참여 안내에 쓸 구성원 권한 조회와 첫 사용 표시 저장을 함께 돌린다.
             const [policy] = await Promise.all([
               joinedNow ? fetchHouseholdMemberPolicy(env, householdId).catch(() => "") : Promise.resolve(""),
-              deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id)),
+              deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id), { cost: 1 }),
             ]);
             if (joinedNow) {
               const automaticRoom = !snapshot.retired && snapshot.done?.candidate_id === householdId && snapshot.link.household_id === snapshot.done.candidate_id;
@@ -81064,7 +81128,7 @@ async function restartKakaoRoomV229133(env, { user = {}, groupKey = "", nickname
     }
     // 끝났다: 이어 하기 표식을 지운다(지우지 못해도 30분 뒤에는 쓰이지 않는다). ‘첫 기록 이력’ 표식은 답 뒤로 미룬다.
     try { await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(markerKey)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); } catch (_) {}
-    await deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id).catch(() => {}));
+    await deferKakaoAfterReply(env, () => markKakaoChatFirstHistory(env, user.id).catch(() => {}), { cost: 1 });
     return { ok: true, household, resumed };
   }));
 }
@@ -82231,17 +82295,26 @@ async function markKakaoChatFirstHistoryBatch(env, userIds = []) {
   return ids.length;
 }
 
+function kakaoChatFirstCompletionKeysV229181(markerKey, userId) {
+  return { historyKey: `kakao_first_record_history_v22928:${String(userId)}`, doneKey: markerKey.replace("kakao_first_record_v22928:", "kakao_first_record_done_v22928:") };
+}
+
 async function kakaoChatFirstCompleted(env, markerKey, userId) {
-  const historyKey = `kakao_first_record_history_v22928:${String(userId)}`;
-  const doneKey = markerKey.replace("kakao_first_record_v22928:", "kakao_first_record_done_v22928:");
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
   const records = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${encodeURIComponent(historyKey)},${encodeURIComponent(doneKey)})&select=key,value`, {method:"GET"});
   if (!Array.isArray(records)) throw settingsDataError("kakao_first_record_history", "invalid_shape");
-  const history = parseStrictSettingsObject(records.find(row => row.key === historyKey)?.value, "kakao_first_record_history");
+  return kakaoChatFirstCompletedValuesV229181(new Map(records.map(row => [row?.key, row?.value])), markerKey, userId);
+}
+
+// V22.9.181: 읽은 값(키 → 값)으로 첫 사용이 이미 끝났는지 정한다(판정은 예전 그대로 — 읽기만 다른 설정과 묶을 수 있게 나눴다).
+function kakaoChatFirstCompletedValuesV229181(values, markerKey, userId) {
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
+  const history = parseStrictSettingsObject(values.get(historyKey), "kakao_first_record_history");
   if (Object.keys(history).length) {
     if (history.version !== 1 || history.user_id !== String(userId)) throw settingsDataError("kakao_first_record_history", "invalid_shape");
     return true;
   }
-  const done = parseStrictSettingsObject(records.find(row => row.key === doneKey)?.value, "kakao_first_record_done");
+  const done = parseStrictSettingsObject(values.get(doneKey), "kakao_first_record_done");
   if (!Object.keys(done).length) return false;
   if (done.version !== 1 || typeof done.user_id !== "string" || !done.user_id) throw settingsDataError("kakao_first_record_done", "invalid_shape");
   if (done.user_id !== String(userId)) throw new Error("kakao_first_record_completed_identity_conflict");
@@ -82283,13 +82356,45 @@ async function seedKakaoChatFirstUser(env, rawKey, nickname, aliases = [], optio
   });
 }
 
+// V22.9.181 첫 기록 고침(DB 호출): 이번 요청에서 막 만든 사용자의 첫 기록이면, 잠금 앞에서 따로 두 번 읽던 준비 표식과 완료 표식·이력을 앞머리의 설정 묶음 조회(skill-handler.js)에 함께 싣는다.
+// 그 밖의 사람은 빈 목록이다 — 이미 쓰던 사람의 보통 기록이 이 줄들을 읽거나, 이 줄이 깨졌다고 멈추지 않게 한다. 저장할지는 예전처럼 잠금 아래에서 새로 읽고 정한다.
+async function kakaoChatFirstPrereadKeysV229181(env, kakaoUserKey = "", userId = "") {
+  if (!userId || env?.__AB_KAKAO_REQUEST?.createdUsers?.has(String(userId)) !== true) return [];
+  const markerKey = await kakaoChatFirstSettingsKey(kakaoUserKey);
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
+  return [markerKey, historyKey, doneKey];
+}
+
+// V22.9.181: 첫 기록을 저장한 뒤 쓰는 세 줄(완료 표식·첫 사용 이력·준비 완료)을 한 번의 upsert 로 쓴다 — 함께 들어가거나 하나도 들어가지 않는다(예전에는 세 번). 응답을 받지 못했으면
+// 세 줄을 다시 읽어 셋 모두 쓰려던 값일 때만 끝난 것으로 본다(하나라도 다르거나 읽지 못하면 처음 오류를 그대로 올린다). 고른 가계부 줄은 여기에 묶지 않는다 — 늦게 도착한 쓰기가
+// 그사이 사람이 고른 가계부를 덮지 않도록, 읽은 그대로일 때만 따로 쓴다(household-budget-commands.js writeKakaoSelectionIfUnchangedV229162).
+async function saveKakaoChatFirstCompletionV229181(env, markerKey, userId, createdAt) {
+  const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(markerKey, userId);
+  const uid = String(userId);
+  const rows = [
+    { key: doneKey, value: JSON.stringify({ version: 1, user_id: uid }) },
+    { key: historyKey, value: JSON.stringify({ version: 1, user_id: uid }) },
+    { key: markerKey, value: JSON.stringify({ version: 1, state: "complete", user_id: uid, created_at: createdAt, completed_at: new Date().toISOString() }) },
+  ];
+  try {
+    await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
+      method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows),
+    });
+  } catch (err) {
+    if (!isUncertainStorageWrite(err)) throw err;
+    const stored = await readKakaoSettingsSnapshot(env, rows.map(row => row.key)).catch(() => null);
+    if (!stored || !rows.every(row => stored.get(row.key) === row.value)) throw err;
+  }
+}
+
 async function tryKakaoChatFirstRecord(env, context = {}) {
   const { payload, user, kakaoUserKey, nickname, origin, utterance = "", parsedList, handlerStartedAt, canDeferSave = false } = context;
   if (getKakaoBotGroupKey(payload) || !user?.id || !hasChatFirstKakaoIdentity(payload, kakaoUserKey) || context.selectedHouseholdId) return null;
   const key = await kakaoChatFirstSettingsKey(kakaoUserKey);
-  const observed = parseKakaoChatFirstMarker(await getSettingValueStrict(env, key));
+  const preread = context.prereadV229181 instanceof Map ? context.prereadV229181 : null;
+  const observed = parseKakaoChatFirstMarker(preread ? preread.get(key) : await getSettingValueStrict(env, key));
   if (!observed || observed.state !== "pending" || (observed.user_id && observed.user_id !== String(user.id))) return null;
-  if (await kakaoChatFirstCompleted(env, key, user.id)) return null;
+  if (preread ? kakaoChatFirstCompletedValuesV229181(preread, key, user.id) : await kakaoChatFirstCompleted(env, key, user.id)) return null;
   let recordSaved = false;
   try {
     return await withSettingsRmwLease(env, key, async ({ assertFresh: markerFresh }) => {
@@ -82301,10 +82406,18 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
       markerFresh();
       return withKakaoUserLifecycleLease(env, user.id, async ({ assertFresh: lifecycleFresh }) => {
         const assertFresh = () => { markerFresh(); lifecycleFresh(); };
-        if (await kakaoChatFirstCompleted(env, key, user.id) || !(await kakaoClaimUserUnmerged(env, user.id))) return null;
-        const [households, selectedId] = await Promise.all([
-          fetchUserHouseholds(env, user.id), getKakaoSelectedHouseholdId(env, user.id),
+        // V22.9.181: 이 잠금 아래에서 새로 보는 설정 넷(첫 사용 이력·완료 표식·계정 통합 이동·고른 가계부)을 한 번에 읽고 사용자 행·가계부 목록과 나란히 보낸다(예전에는 차례로
+        // 다섯 번). 통합과 가계부 만들기도 같은 잠금을 잡으므로 나란히 읽어도 판정은 같다. 이 요청이 만든 사용자 행도 잠금 아래에서 다시 읽는다.
+        const { historyKey, doneKey } = kakaoChatFirstCompletionKeysV229181(key, user.id);
+        const redirectKey = identityMergeRedirectSettingsKey(user.id), selectedKey = kakaoSelectedHouseholdKey(user.id);
+        env.__AB_REQUEST_USER_ROWS?.delete(String(user.id));
+        const [values, households] = await Promise.all([
+          readKakaoSettingsSnapshot(env, [historyKey, doneKey, redirectKey, selectedKey]), fetchUserHouseholds(env, user.id), fetchUserById(env, user.id),
         ]);
+        if (kakaoChatFirstCompletedValuesV229181(values, key, user.id) ||
+          !(await kakaoClaimUserUnmerged(env, user.id, { redirectValue: values.get(redirectKey) || "", redirectUnderLease: true }))) return null;
+        const selectionRow = { exists: values.has(selectedKey), value: values.get(selectedKey) == null ? (values.has(selectedKey) ? null : "") : String(values.get(selectedKey)) };
+        const selectedId = String(selectionRow.value || "").trim();
         if (selectedId || households.some((h) => !marker.candidate_id || String(h.id) !== marker.candidate_id || String(h.role) !== "owner")) return null;
         if (!marker.candidate_id) {
           marker = { ...marker, user_id: String(user.id), candidate_id: crypto.randomUUID() };
@@ -82336,14 +82449,13 @@ async function tryKakaoChatFirstRecord(env, context = {}) {
             assertFresh();
             // This monotonic tombstone uses a separate row and no household reference.
             // Earlier pending writes cannot re-enable automatic creation after deletion.
-            await saveSettingValue(env, key.replace("kakao_first_record_v22928:", "kakao_first_record_done_v22928:"), JSON.stringify({ version: 1, user_id: String(user.id) }));
+            await saveKakaoChatFirstCompletionV229181(env, key, user.id, marker.created_at);
             assertFresh();
-            await markKakaoChatFirstHistory(env, user.id);
-            assertFresh();
-            await saveSettingValue(env, key, JSON.stringify({ version: 1, state: "complete", user_id: String(user.id), created_at: marker.created_at, completed_at: new Date().toISOString() }));
-            assertFresh();
-            // V22.9.162 ⑤ K3: 방금 만든 가계부를 처음 고르는 것이라 자동 선택 표시가 있을 수 없다 — 표시 지우기 없이 예전 호출 수 그대로.
-            await setKakaoSelectedHousehold(env, user.id, household.id, { keepAutoMark: true });
+            // V22.9.162 ⑤ K3: 방금 만든 가계부를 처음 고르는 것이라 자동 선택 표시가 있을 수 없다 — 표시를 지우지 않는다.
+            // V22.9.181: 잠금 아래에서 읽은 줄 그대로일 때만 쓴다(없었으면 INSERT, 비어 있었으면 그 값일 때만). 예전에는 무조건 덮어 써서, 이 쓰기가 늦게 반영되면 그사이 사람이 새로
+            // 만들어 고른 가계부를 덮고 다음 기록이 ‘내 개인 가계부’ 로 들어갔다. 그사이 바뀌었으면(false) 사람이 고른 쪽을 둔다.
+            // 응답을 받지 못하면 한 번 다시 읽어 이미 이 가계부로 써졌으면 끝난 것으로 본다(confirmKakaoSelectionWriteV229162).
+            await confirmKakaoSelectionWriteV229162(env, user.id, household.id, () => writeKakaoSelectionIfUnchangedV229162(env, user.id, selectionRow, household.id));
           },
         });
       });

@@ -357,7 +357,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const cutoff = Date.now() - KAKAO_RETRY_DEDUP_SECONDS * 1000;
     return dailyRows.filter(row => String(row.user_id) === String(user.id) && Number(row.amount) === Number(rowsToInsert[0].amount) && Date.parse(row.created_at) >= cutoff);
   } : undefined;
-  try { savedRows = await insertKakaoTransactions(env, rowsToInsert, { messageLeaseHeld:true, fingerprint: messageKey, pendingWrite, pendingWriteUnreadable, pendingWriteExists, pendingWriteEmptyValue, readCandidates, assertFresh:()=>{assertFresh?.();assertSettingsLeaseFresh(messageLease);}, onConfirmed:cleanup => deferKakaoAfterReply(env, cleanup) }); }
+  try { savedRows = await insertKakaoTransactions(env, rowsToInsert, { messageLeaseHeld:true, fingerprint: messageKey, pendingWrite, pendingWriteUnreadable, pendingWriteExists, pendingWriteEmptyValue, readCandidates, assertFresh:()=>{assertFresh?.();assertSettingsLeaseFresh(messageLease);}, onConfirmed:cleanup => deferKakaoAfterReply(env, cleanup, { cost: 1, held: true }) }); }
   catch (err) {
     // V22.9.119 O-1: 같은 날 같은 문장의 내 기록이 이미 있어 운영 DB 의 유니크 인덱스가 거절했다. 저장소 오류가 아니라 그날은 다시 보내도 같으므로
     // ‘잠시 후 다시’ 대신 무엇을 저장하지 않았고 어느 내용이 이미 있는지, 어떻게 보내면 저장되는지 답한다(운영 이벤트도 오류가 아닌 안내로 남긴다).
@@ -372,7 +372,11 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     rememberOpsEvent({ kind: "kakao_save_failed", severity: "error", path: "/skill", method: "POST", detail: safeError(err) });
     // V22.9.88 Y-1(Codex 지적): 앞서 보낸 다른 기록의 결과를 아직 모르면 이번 문장은 보내지 않았다. 예전에는 ‘같은 내용을 다시 보내지 말고
     // 기다려 주세요’라고 해 이번 내용을 다시 보내면 안 되는 것처럼 읽혔다. 거래를 보내기 전에 실패해 표식까지 지웠으면 저장 실패 안내다.
-    if (err?.kakao_previous_unresolved === true) return kakaoRecordCheckReply("앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.", "");
+    if (err?.kakao_previous_unresolved === true) {
+      const text = "앞서 보낸 기록의 저장 결과를 아직 확인하지 못해 이번 내용은 저장하지 않았어요. 앞 기록을 확인한 뒤 이번 내용은 잠시 뒤(길어야 10분) 다시 보내 주세요.";
+      markKakaoNluOutcomeV229148(env, "previous_unresolved", text);
+      return kakaoRecordCheckReply(text, "");
+    }
     if (err?.kakao_unsent === true) return kakaoText(kakaoSaveFailedText(origin));
     return isUncertainStorageWrite(err) ? kakaoRecordCheckReply("지금은 저장 확인이 지연되고 있어요. 중복될 수 있으니 같은 내용을 다시 보내지 말고 기다려 주세요.", utterance) : kakaoText(kakaoSaveFailedText(origin));
   }
@@ -639,6 +643,17 @@ function kakaoPendingWriteStale(pending, now = Date.now()) {
   return !!pending && Number.isSafeInteger(pending.at) && now - pending.at >= KAKAO_PENDING_WRITE_STALE_MS;
 }
 
+// V22.9.181 첫 기록 고침: 표식의 번호가 모두 저장돼 있으면 앞 전송은 들어간 것이다. 번호는 이 서버가 그 전송에만 쓰려고 만든 것이고 한 번의 INSERT 로 함께 들어가므로, 그 뒤에 사람이
+// 금액·분류를 고쳐 내용이 표식과 달라졌어도 늦게 들어올 전송은 없다. 예전에는 내용까지 같아야 끝난 것으로 봐서, 표식이 남은 채 그 기록을 고치면 다음 기록이 10분 동안 거절됐고,
+// 같은 글을 다시 보낼 때마다 표식 시각이 새로 바뀌어 기한이 끝없이 밀렸다. 번호가 하나라도 없으면(안 들어갔거나 그 뒤에 지웠음 — 둘을 가를 수 없다) 예전처럼 기한까지 막는다.
+function kakaoPendingWriteLandedV229181(pending, rows = []) {
+  const found = new Set((Array.isArray(rows) ? rows : []).map((row) => String(row?.id || "").toLowerCase()));
+  return Array.isArray(pending?.ids) && pending.ids.length > 0 && pending.ids.every((id) => found.has(String(id).toLowerCase()));
+}
+function kakaoPendingWriteSameV229181(pending, rows = []) {
+  return Array.isArray(pending?.rows) && rows.length === pending.rows.length && pending.rows.every((expected) => rows.some((actual) => actual.id === expected.id && sameTransactionCore(actual, expected)));
+}
+
 // V22.9.165 Codex 처음 검토 K2-⑥: 저장 칸만 남긴 행(clean)에 앞 판 원문(보이지 않는 칸 legacyRawV229165)을 따로 적어 둔다.
 function kakaoKeepLegacyRawV229165(legacyRawOf, source = {}, clean = {}) {
   if (source.legacyRawV229165) legacyRawOf.set(clean, String(source.legacyRawV229165).slice(0, 300));
@@ -726,7 +741,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   if (options.pendingWriteUnreadable) rememberOpsEvent({ kind: "kakao_pending_write_expired", severity: "warn", path: "/skill", method: "POST", detail: "unreadable" });
   if (pending && pending.fp !== options.fingerprint) {
     const recovered = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids);
-    if (!pending.rows || recovered.length !== pending.rows.length || !pending.rows.every(expected => recovered.some(actual => actual.id === expected.id && sameTransactionCore(actual, expected)))) {
+    if (!kakaoPendingWriteLandedV229181(pending, recovered)) {
       // V22.9.88 Y-1(Codex 지적): 확인하지 못한 앞 기록의 표식은 기한(10분)까지만 다른 문장을 막는다. 예전에는 기한이 없어 같은 문장을 다시
       // 보내지 않으면(날짜가 바뀌면 다시 보내도 지문이 달라) 끝까지 막혔다. 기한이 지나면 늦게 들어올 전송은 없다고 보고 표식을 덮어 쓴다.
       if (!kakaoPendingWriteStale(pending)) throw kakaoPreviousWriteUnresolvedError();
@@ -734,7 +749,15 @@ async function insertKakaoTransactions(env, rows, options = {}) {
     }
   }
   const replayIds = pending?.replay_ids || pending?.ids;
-  const reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  let reuse = !!(pending && options.fingerprint && pending.fp === options.fingerprint && Array.isArray(replayIds) && replayIds.length === cleanRows.length);
+  // V22.9.181: 같은 글을 다시 보냈는데 앞 전송이 들어간 뒤 그 기록을 고쳤으면(번호는 모두 있고 내용이 다름) 그 번호를 다시 쓰지 않는다 — 앞 전송은 끝났으니 보통 때처럼 새 기록으로
+  // 본다(120초 중복 판정과 운영 유니크 인덱스는 그대로 지난다). 예전에는 같은 번호로 다시 보내 ‘저장 확인이 지연’ 으로 끝나고 표식 시각만 새로 바뀌었다. 번호가 하나라도 없거나 읽지 못하면
+  // 결과를 모르는 전송이므로 예전처럼 그 번호를 지킨다(새 번호를 만들지 않는다).
+  let settledReplay = false;
+  if (reuse) {
+    const landed = await kakaoRowsByIds(env, cleanRows[0].household_id, pending.ids).catch(() => null);
+    if (landed && kakaoPendingWriteLandedV229181(pending, landed) && !kakaoPendingWriteSameV229181(pending, landed)) { reuse = false; settledReplay = true; }
+  }
   cleanRows.forEach((row, index) => { row.id = reuse ? String(replayIds[index]) : crypto.randomUUID(); });
   if (reuse && pending.rows && cleanRows.some(expected => !pending.rows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) throw kakaoUnknownWriteError();
 
@@ -747,7 +770,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   // 앞 시도의 전송이 늦게 들어올 수 있어 그 번호를 지켜야 한다. 지우기는 이 요청의 지문·번호로 시작하는 표식만 지운다(그사이 다른 요청이 바꾼 표식은 그대로).
   const unsentMarkers = [initialMarker];
   const unsent = async (err) => {
-    if (pending && pending.fp === options.fingerprint) return err;
+    if (pending && pending.fp === options.fingerprint && !settledReplay) return err;
     await Promise.all(unsentMarkers.map((marker) => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, marker).catch(() => {})));
     return Object.assign(new Error(`kakao_unsent: ${safeError(err)}`, { cause: err }), { kakao_unsent: true });
   };
@@ -808,7 +831,7 @@ async function insertKakaoTransactions(env, rows, options = {}) {
   }
   const actualRows = [...existing, ...insertedRows];
   if (actualRows.length !== cleanRows.length || !fresh.every(expected => actualRows.some(actual => actual.id === expected.id && sameTransactionCore(actual,expected)))) throw kakaoUnknownWriteError();
-  const cleanup = () => clearKakaoConfirmedPendingWrite(env, cleanRows[0].household_id, cleanRows[0].user_id, finalMarker).catch(() => {});
+  const cleanup = () => clearKakaoSavedPendingWriteV229181(env, cleanRows[0].household_id, cleanRows[0].user_id, finalMarker);
   if (options.onConfirmed) await options.onConfirmed(cleanup);
   else await cleanup();
   // V22.9.88 Y-4(Codex 지적): 입력 순서로 돌려준다(예전에는 중복 먼저라 답장이 자리 번호로 다른 문장을 집었다). 중복 행에는 그 행을 만든
@@ -874,6 +897,19 @@ async function clearKakaoConfirmedPendingWrite(env, householdId, userId, marker)
   const prefix = JSON.stringify({fp:marker.fp,ids:marker.ids}).slice(0,-1) + ",";
   const params = new URLSearchParams({key:`eq.${kakaoPendingWriteKey(householdId,userId)}`,value:`like.${prefix}*`});
   await supabase(env,`/rest/v1/accountbook_settings?${params}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
+}
+
+// V22.9.181 첫 기록 고침: 저장이 확인된 기록의 표식을 지운다. 조건부 DELETE(이 전송의 지문·번호로 시작하는 표식만)라 다시 보내도 안전하므로, 한 번 실패하면 남은 DB 호출 여유가 있을 때만
+// 한 번 더 지운다(거래 INSERT 는 다시 보내지 않는다). 끝내 지우지 못하면 관제에 남긴다 — 예전에는 실패를 삼켜, 표식이 남아 다음 기록이 막혀도 까닭을 알 수 없었다.
+async function clearKakaoSavedPendingWriteV229181(env, householdId, userId, marker) {
+  let failure = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt && !hasDatabaseRoom(env, 1)) break;
+    try { await clearKakaoConfirmedPendingWrite(env, householdId, userId, marker); return true; }
+    catch (err) { failure = err; }
+  }
+  rememberOpsEvent({ kind: "kakao_pending_cleanup_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(failure) });
+  return false;
 }
 
 // V22.9.126 FC-19(2차 검토): 값 칸은 text 라 늘 글자지만 길이 제한이 없다. 긴 값을 eq 로 주소에 실으면 요청이 거절되어 다시 기한 없이 막히므로,
@@ -978,9 +1014,9 @@ async function handleKakaoRecentDebug(request, env, url) {
 export {
   KAKAO_DEFAULT_PERSON_NAMES_V22979, KAKAO_RETRY_DEDUP_SECONDS, KAKAO_WEB_ONLY_NUMBER_LINE_V229179,
   clearKakaoConfirmedPendingWrite, fetchKakaoCategoryRows, fetchKakaoInputSettings,
-  handleKakaoRecentDebug, kakaoInputSettingKeys, kakaoPendingWriteKey, kakaoPendingWriteStale,
-  kakaoRowsByIds, kakaoSameRecordRowV229165, kakaoUnknownWriteError, kakaoWriteLeaseKey,
-  parseKakaoInputSettings, parseKakaoPendingWrite, readKakaoSettingsSnapshot,
-  saveKakaoParsedTransactionsReply,
+  handleKakaoRecentDebug, kakaoInputSettingKeys, kakaoPendingWriteKey,
+  kakaoPendingWriteLandedV229181, kakaoPendingWriteStale, kakaoRowsByIds, kakaoSameRecordRowV229165,
+  kakaoUnknownWriteError, kakaoWriteLeaseKey, parseKakaoInputSettings, parseKakaoPendingWrite,
+  readKakaoSettingsSnapshot, saveKakaoParsedTransactionsReply,
 };
 // @build:exports-end

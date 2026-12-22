@@ -62,20 +62,20 @@ async function getKakaoSelectedHouseholdId(env, userId = "") {
 
 // V22.9.162 ⑤ K3(2-4): 사람이 고르는 길(번호·이름으로 고르기·‘가계부 바꾸기’·새 가계부를 만든 뒤·초대코드 참여)은 자동 선택 표시
 // (kakao_auto_selected_v229162:<사용자>)를 지운다 — 표시가 사람이 고른 선택 옆에 남으면, 그 가계부가 나중에 방에 이어질 때 방 연결 정리가 사람이 고른 선택을
-// 비운다(다음 1:1 기록 때 한 번 더 묻는다). 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든 가계부를 처음 고르는 것이라 표시가 있을 수 없어 keepAutoMark 로
-// 예전 호출 수 그대로 쓴다.
+// 비운다(다음 1:1 기록 때 한 번 더 묻는다). 1:1 첫 기록 길(identity-chat-first.js)은 방금 만든 가계부를 처음 고르는 것이라 표시가 있을 수 없고,
+// V22.9.181 부터 이 함수 대신 읽은 줄 그대로일 때만 쓰는 writeKakaoSelectionIfUnchangedV229162 를 쓴다(늦게 도착한 쓰기가 사람이 새로 고른 가계부를 덮지 않게).
 // Codex 재검토(N3 P1): 순서는 새 선택 쓰기 → (쓴 것이 확인된 뒤에만) 표시 지우기다. 예전에는 표시를 먼저 지우고 선택을 써, 선택 쓰기가 실패하면 자동으로 고른 옛
 // 선택(A)이 표시 없이 남아 사람이 고른 선택처럼 보였다 — 그 뒤 A 를 방에 이으면 방 연결 정리가 그 선택을 비우지 않아 다음 1:1 기록이 방 가계부 A 로 들어갔다
 // (V22.5.1 섞임 막기가 깨짐). 표시가 남는 쪽(선택은 썼는데 표시 지우기가 실패)은 안전하다: 표시는 값이 그 표시와 같은 선택만 비우고, 비워지면 다음 1:1 기록이 한 번
 // 더 묻는다. 선택 쓰기가 실패하면 표시는 그대로 두고 오류를 올린다(예전과 같은 답).
-async function setKakaoSelectedHousehold(env, userId = "", householdId = "", { keepAutoMark = false } = {}) {
+async function setKakaoSelectedHousehold(env, userId = "", householdId = "") {
   if (!userId || !householdId) return;
   await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ key: kakaoSelectedHouseholdKey(userId), value: String(householdId) }),
   });
-  if (!keepAutoMark) await deleteKakaoAutoSelectedMarkAfterPickV229162(env, userId);
+  await deleteKakaoAutoSelectedMarkAfterPickV229162(env, userId);
 }
 
 // V22.9.162(Codex 처음 검토 P2): ifValue 를 넘기면 선택이 아직 그 값일 때만 비운다(PATCH key=eq.&value=eq. — 쓰기 수는 같다). 나간 가계부의 옛 선택을 읽은 뒤
@@ -1360,7 +1360,7 @@ export {
   KAKAO_JOIN_PICK_BUSY_V229162, KAKAO_RETIRED_ROOM_RESTART_LINES_V229132,
   KAKAO_RETIRED_ROOM_RESTART_REPLIES_V229132, KAKAO_ROOM_RESTART_COMMAND_V229133,
   beginKakaoHouseholdChoice, clearKakaoAutoSelectionsForHouseholdV229162,
-  clearKakaoSelectedHousehold, copyKakaoBudgetsFromPreviousMonth,
+  clearKakaoSelectedHousehold, confirmKakaoSelectionWriteV229162, copyKakaoBudgetsFromPreviousMonth,
   findExistingKakaoHouseholdByNameV2254, getHouseholdById, getKakaoSelectedHouseholdId,
   hasKakaoBudgetWordV229167, inferKakaoCreateKind, isKakaoBudgetYearMonthCommand,
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
@@ -1377,5 +1377,6 @@ export {
   parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName,
   sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput, saveKakaoBudget,
   setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
+  writeKakaoSelectionIfUnchangedV229162,
 };
 // @build:exports-end
