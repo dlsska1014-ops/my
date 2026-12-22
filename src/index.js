@@ -76929,7 +76929,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (resolved.error) throw resolved.error;
     if (resolved.user?.id) {
       const uid = resolved.user.id;
-      routingHouseholdsPromise = fetchUserHouseholds(env, uid).then(value => ({value}), error => ({error}));
+      // 가계부 목록은 강한 기록 입력일 때만 나란히 던진다 — 열린 수정 창이 받는 말(‘밥 5000원’ → 두 길 안내)은 목록을 쓰지 않아 호출이 하나 늘었다(목록이 필요한 길은 아래에서 읽는다).
+      if (strongTransactionInput) routingHouseholdsPromise = fetchUserHouseholds(env, uid).then(value => ({value}), error => ({error}));
       const firstKeysV229181 = seedChatFirst && firstRecordInput ? await kakaoChatFirstPrereadKeysV229181(env,kakaoUserKey,uid) : [];
       const keys = [kakaoEditSessionKeyV4(kakaoUserKey,payload),kakaoSelectedHouseholdKey(uid),kakaoFlowStateKey(uid,payload),...firstKeysV229181];
       const rows = await supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, {method:"GET"});
