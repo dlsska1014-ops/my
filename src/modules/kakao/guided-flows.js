@@ -716,6 +716,8 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
           // V22.9.34 감사 S6: 이미 정한 이번 달 예산은 덮어쓰지 않고, 확인하지 못했을 때도 복사하지 않는다.
           const configured = /budget_copy_current_configured/.test(safeError(err));
           if (!configured) rememberOpsEvent({ kind: "kakao_budget_copy_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
+          // V22.9.182: 저장소의 답을 받지 못해 넣었는지 모를 때는 ‘복사하지 않았어요’ 라고 하지 않는다.
+          if (/budget_copy_unconfirmed/.test(safeError(err))) return { text: "복사했는지 확인하지 못했어요. ‘남은예산’으로 확인해 주세요.", quickReplies: [["남은예산", "남은예산"]] };
           return {
             text: configured
               ? `${month} 예산이 이미 있어 지난달 예산을 복사하지 않았어요. 바꾸려면 웹의 예산 화면에서 고쳐 주세요.`

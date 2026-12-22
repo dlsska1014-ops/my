@@ -137,7 +137,9 @@ import {
   handleRecurringCronApply, mergeScheduledCleanupV22995, recordScheduledRun, runRecurringAutoApply,
   scheduledRunErrorCode,
 } from "../cron/recurring-auto-apply.js";
-import { handleMyBudgetBulkSave, handleMyGroupsPage } from "../my/groups-budget-bulk.js";
+import {
+  handleMyBudgetBulkSave, handleMyBudgetCopyV229182, handleMyGroupsPage,
+} from "../my/groups-budget-bulk.js";
 import { handleReportChallengeSave } from "../my/report-challenge.js";
 import {
   handleAutomaticReportCron, handleCardTargetSave, handleFreeReportsPage, handleMyPremiumPage,
@@ -713,6 +715,10 @@ const ACCOUNTBOOK_WORKER = {
 
       if (url.pathname === "/my/budget-bulk/save" && request.method === "POST") {
         return await handleMyBudgetBulkSave(request, env);
+      }
+
+      if (url.pathname === "/my/budget-copy/save" && request.method === "POST") {
+        return await handleMyBudgetCopyV229182(request, env);
       }
 
       if (url.pathname === "/my/category-keywords/save" && request.method === "POST") {

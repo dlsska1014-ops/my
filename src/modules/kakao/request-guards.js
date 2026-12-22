@@ -3292,6 +3292,12 @@ function kakaoCutAmountGuardV229181(utterance = "") {
   }
   return { kind: "amount_cut", text: KAKAO_CUT_AMOUNT_TEXT_V229181 };
 }
+// V22.9.182: ‘만’·‘억’ 뒤를 쉼표로 적은 금액(‘보험 12만3,400원’·‘마트 3만 2,000원’)이 든 글인가. 해석기는 예전부터 이 꼴을 금액으로 읽지 않는다(읽기를 넓히지 않는다). 그런데 답이 ‘내용과 금액을
+// 한 문장으로 보내면 바로 기록돼요’ 라 왜 저장되지 않았는지 알 수 없어, 그 답 자리(reply-texts.js kakaoNoMatchGuide)와 처음 온 사람의 첫 안내 자리에서만 위의 글로 답한다. 다른 명령(정산·요약·
+// 수정 창·예산 단계)이 먼저 받는 말은 그대로다.
+function kakaoManCommaAmountV229182(utterance = "") {
+  return /\d\s?[만억]\s?\d{1,3}(?:,\d{3})+/.test(foldInputWidth(utterance));
+}
 // 점 꼴 자리를 가린 글만으로 읽은 기록 날짜(한 건일 때만, 아니면 "").
 function kakaoGuardDotRestDateV229167(rest) {
   const got = parseMultipleTransactions(rest.split(/\s/).filter(Boolean).join(" "), {});
@@ -4061,10 +4067,11 @@ export {
   isStrongKakaoTransactionInput, kakaoCancelNoticeTextV229167, kakaoChangeRequestReply,
   kakaoCutAmountGuardV229181, kakaoCutAmountV229181, kakaoDeferredReply,
   kakaoDotQuantityAskTextV229167, kakaoForeignAmountWordV229164, kakaoGuardFutureBareDayV229120,
-  kakaoInvalidDateTextV229181, kakaoInvalidDateV229181, kakaoNoRecordGuardV229168,
-  kakaoQaRequestAllowed, kakaoRecordCheckReply, kakaoRecordGuardReplyV229120,
-  kakaoRecordGuardV229120, kakaoRepeatGuardCandidateV229164, kakaoRepeatGuardText,
-  kakaoTooLongV229168, looksLikeKakaoChangeRequest, looksLikeKakaoEditCommandV4,
-  normalizeKakaoSkillResponse, optionalWithin, stripKakaoBotMention, stripLeadingCommand,
+  kakaoInvalidDateTextV229181, kakaoInvalidDateV229181, kakaoManCommaAmountV229182,
+  kakaoNoRecordGuardV229168, kakaoQaRequestAllowed, kakaoRecordCheckReply,
+  kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120, kakaoRepeatGuardCandidateV229164,
+  kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
+  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, optionalWithin, stripKakaoBotMention,
+  stripLeadingCommand,
 };
 // @build:exports-end

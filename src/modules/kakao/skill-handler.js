@@ -40,7 +40,7 @@ import {
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import {
   KAKAO_HELP_TOPIC_QUICK_V229167, kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText,
-  kakaoHelpTopicV229167, kakaoSkillSafeFallbackText,
+  kakaoHelpTopicV229167, kakaoManCommaAmountReplyV229182, kakaoSkillSafeFallbackText,
 } from "./reply-texts.js";
 import {
   detectKakaoNaturalIntent, hasKakaoImageAttachment, isCommandMenuCommand, isHouseholdSwitchCommand,
@@ -69,9 +69,9 @@ import {
   isKakaoFirstRecordInput, isKakaoQaPayload, isStrongKakaoTransactionInput,
   kakaoCancelNoticeTextV229167, kakaoChangeRequestReply, kakaoCutAmountGuardV229181,
   kakaoCutAmountV229181, kakaoDeferredReply, kakaoDotQuantityAskTextV229167,
-  kakaoInvalidDateTextV229181, kakaoInvalidDateV229181, kakaoNoRecordGuardV229168,
-  kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
-  kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
+  kakaoInvalidDateTextV229181, kakaoInvalidDateV229181, kakaoManCommaAmountV229182,
+  kakaoNoRecordGuardV229168, kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120,
+  kakaoRecordGuardV229120, kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
   looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, stripKakaoBotMention,
   stripLeadingCommand,
 } from "./request-guards.js";
@@ -572,10 +572,12 @@ async function kakaoRoomJoinGuideReply(env, { payload, groupKey = "", user = {},
 
 // V22.9.148: 가계부가 하나도 없는 사람에게 보내는 첫 안내 — 관제는 ‘첫 안내’(FIRST_CONTACT)의 되묻기(clarify)로 센다(예전에는 ‘알 수 없음’의 ok 에
 // 섞였다 — 아직 기록이 안 된 안내 단계라 성공으로 세지 않는다). 답은 그대로다.
-function kakaoFirstContactReplyV229148(env) {
-  const text = kakaoStartText(false);
+// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다.
+function kakaoFirstContactReplyV229148(env, utterance = "", parsedList = [], origin = "") {
+  const cut = !parsedList.length && kakaoManCommaAmountV229182(utterance) ? kakaoManCommaAmountReplyV229182(utterance, origin) : null;
+  const text = cut ? cut.text : kakaoStartText(false);
   markKakaoNluOutcomeV229148(env, "first_contact", text);
-  return kakaoText(text, kakaoStartQuickReplies(false));
+  return kakaoText(text, cut ? cut.quickReplies : kakaoStartQuickReplies(false));
 }
 
 // V22.9.167 검토 R1-29·R1-30: 예문·단추 글은 nlu/transaction-parser.js kakaoTypeChoiceExamplesV229167 이 만든다 — 한 건 글은 줄머리 목록 표식을 뗀 글 앞에 구분(예전 그대로의 글),
@@ -1543,7 +1545,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     activeHouseholds = households.filter((h) => !["pending", "blocked"].includes(String(h.role || "member")));
   }
   // V22.9.43: 연결된 단톡방에서는 가계부가 하나도 없는 사람도 아래 방 분기에서 ‘거래 한 번이면 참여’ 안내를 받는다.
-  if (!households.length && !(botGroupKey && linkedGroupHousehold?.id)) return kakaoFirstContactReplyV229148(env);
+  if (!households.length && !(botGroupKey && linkedGroupHousehold?.id)) return kakaoFirstContactReplyV229148(env, utterance, preParsedList, origin);
 
   let household = null;
   let accessRole = "";
@@ -1616,7 +1618,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     }
     accessRole = household?.role || "";
   }
-  if (!household) return kakaoFirstContactReplyV229148(env);
+  if (!household) return kakaoFirstContactReplyV229148(env, utterance, preParsedList, origin);
 
   // pending/blocked는 어떤 데이터 조회도 허용하지 않는다. viewer는 조회 명령만 허용한다.
   if (["pending", "blocked"].includes(accessRole)) {

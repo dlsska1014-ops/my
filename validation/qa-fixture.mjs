@@ -795,6 +795,14 @@ export async function createV2265QaFixture(options = {}) {
         const clash = keys.find((key, index) => keys.indexOf(key) !== index || db.accountbook_settings.some((row) => String(row?.key ?? "") === key));
         if (clash !== undefined) return new Response(JSON.stringify({ code: "23505", details: `Key (key)=(${clash}) already exists.`, hint: null, message: "duplicate key value violates unique constraint" }), { status: 409, headers: { "content-type": "application/json" } });
       }
+      // V22.9.182: 운영 예산 표의 (household_id, month, category) 유일 인덱스 — resolution= 없이 넣는 POST(앞 달 예산 복사)는 이미 있는 줄이거나 한 번에 보낸 줄끼리 같으면
+      // 아무 줄도 넣지 않고 409/23505 다. 덮어쓰는 넣기(resolution=merge-duplicates — 예산을 정하는 다른 길)는 예전 그대로다.
+      if (table === "accountbook_budgets" && !/resolution=/.test(new Headers(init.headers || {}).get("Prefer") || "")) {
+        const keyOf = (row) => JSON.stringify([String(row?.household_id ?? ""), String(row?.month ?? ""), String(row?.category ?? "")]);
+        const keys = items.map(keyOf);
+        const clash = keys.find((key, index) => keys.indexOf(key) !== index || db.accountbook_budgets.some((row) => keyOf(row) === key));
+        if (clash !== undefined) return new Response(JSON.stringify({ code: "23505", details: `Key (household_id, month, category)=${clash} already exists.`, hint: null, message: "duplicate key value violates unique constraint" }), { status: 409, headers: { "content-type": "application/json" } });
+      }
       if (table === "transactions" && Number(db.__fail_transaction_writes || 0) > 0) {
         db.__fail_transaction_writes = Number(db.__fail_transaction_writes || 0) - 1;
         return new Response(JSON.stringify({ code: "QA_TRANSACTION_WRITE_FAILED", message: "simulated transaction write failure" }), { status: 503, headers: { "content-type": "application/json" } });

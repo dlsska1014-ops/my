@@ -1,7 +1,9 @@
 // @build:imports-start
 import { appName } from "../public/site-config.js";
 import { detectKakaoNaturalIntent, normalizeKakaoIntentText } from "./intent-nlu.js";
-import { stripKakaoBotMention } from "./request-guards.js";
+import {
+  kakaoCutAmountGuardV229181, kakaoManCommaAmountV229182, stripKakaoBotMention,
+} from "./request-guards.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { RECORD_EDIT_CONFLICT_MESSAGE_V229104, escapeHtml } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -403,6 +405,12 @@ function kakaoForeignAmountText(origin = "") {
   return "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원)\n이번 메시지는 저장하지 않았어요." + kakaoInputExampleLink(origin);
 }
 
+// V22.9.182: 금액을 읽지 못하는 꼴(request-guards.js kakaoManCommaAmountV229182)이 든 글의 답 — 글은 V22.9.181 의 ‘금액을 끝까지 읽지 못해…’ 와 같고, 입력 예시 링크·바로답·관제 갈래(금액 없음)는
+// 예전 일반 안내와 같다. 알아듣지 못한 말의 답(아래)과 처음 온 사람의 첫 안내(skill-handler.js kakaoFirstContactReplyV229148)가 쓴다.
+function kakaoManCommaAmountReplyV229182(utterance = "", origin = "") {
+  return { text: kakaoCutAmountGuardV229181(utterance).text + kakaoInputExampleLink(origin), quickReplies: [["기록방법", "기록방법"], ["도움말 보기", "도움말 보기"]], kind: "no_amount" };
+}
+
 // V22.9.148: 돌려주는 kind 로 관제가 갈래를 센다(인사 greeting, 이름·초대·예산·가계부 안내 hint, 그 밖은 kakaoNoMatchGuideText 의 갈래).
 function kakaoNoMatchGuide(utterance = "", origin = "") {
   if (isKakaoGreetingUtterance(utterance)) return { ...kakaoGreetingReply(utterance), kind: "greeting" };
@@ -414,6 +422,8 @@ function kakaoNoMatchGuide(utterance = "", origin = "") {
   if (["INVITE_CODE_SHOW","INVITE_MEMBER"].includes(nlu.intent) || /(초대|코드|구성원|멤버)/.test(nlu.normalized)) {
     return { text, quickReplies: [["초대코드", "초대코드"], ["코드로 참여", "초대코드로 참여"]], kind };
   }
+  // V22.9.182: ‘만’ 뒤를 쉼표로 적은 금액(‘보험 12만3,400원’)이 든 글은 아래 일반 안내(‘내용과 금액을…’·‘예산을 설정할까요…’) 대신 읽지 못한 까닭을 말한다. 이름 바꾸기 안내(hint)는 그대로다.
+  if (kind !== "hint" && kakaoManCommaAmountV229182(utterance)) return kakaoManCommaAmountReplyV229182(utterance, origin);
   if (["BUDGET_SETUP","BUDGET_STATUS"].includes(nlu.intent) || /예산/.test(nlu.normalized)) {
     return { text: "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
   }
@@ -583,8 +593,9 @@ export {
   KAKAO_HELP_TOPIC_QUICK_V229167, detectKakaoAmbiguity, formatMessage, formatMessageText,
   groupLabel, isMissingCategory, isMissingPayment, kakaoAmbiguityGuide, kakaoBrandGuideText,
   kakaoBudgetGuideText, kakaoDataPolicyText, kakaoEditSimpleGuideText, kakaoForeignAmountText,
-  kakaoHelpTopicV229167, kakaoInputExampleText, kakaoKeywordGuideText, kakaoNoMatchGuide,
-  kakaoOpenBuilderGuideText, kakaoReserveSimpleGuideText, kakaoSkillSafeFallbackText, mergedOptions,
-  renderGroupOptions, renderQualityOptions,
+  kakaoHelpTopicV229167, kakaoInputExampleText, kakaoKeywordGuideText,
+  kakaoManCommaAmountReplyV229182, kakaoNoMatchGuide, kakaoOpenBuilderGuideText,
+  kakaoReserveSimpleGuideText, kakaoSkillSafeFallbackText, mergedOptions, renderGroupOptions,
+  renderQualityOptions,
 };
 // @build:exports-end

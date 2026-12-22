@@ -152,8 +152,29 @@ function budgetPlanLooseNoteV229171(note = null, { canEdit = false, categoryHref
   return html;
 }
 
+// V22.9.182: 예산이 하나도 없는 달의 ‘앞 달 예산 복사’ 카드. center = 앞 달 줄만으로 만든 budgetCenterSummary — 복사한 뒤 머리 카드가 보일 숫자와 같다(분류별 한도가 있으면 그 합계, 없으면
+// 전체 예산 한 줄 · 예상 수입 합계). 앞 달에 예산이 없으면 빈 글이다. 언제 보이는지는 부르는 곳(admin/budget-center-recurring.js)이 정한다. 저장은 my/groups-budget-bulk.js
+// handleMyBudgetCopyV229182. 달은 늘 이름(‘12월’·‘1월’)으로 적는다.
+function renderBudgetCopyCardV229182({ center = null, month = "", previousMonth = "", householdId = "" } = {}) {
+  const total = Number(center?.totalBudget || 0);
+  const income = Number(center?.incomeBudget || 0);
+  if (!total && !income) return "";
+  const from = `${Number(String(previousMonth).slice(5, 7))}월`, to = `${Number(String(month).slice(5, 7))}월`;
+  const plans = safeArray(center?.budget?.categoryAlerts).map((item) => ({ name: String(item.category || ""), amount: Number(item.budget || 0) })).sort((a, b) => b.amount - a.amount);
+  const top = plans.slice(0, 3).map((row) => `${escapeHtml(row.name)} ${plWonV229151(row.amount)}`).join(" · ");
+  const lines = [
+    !total ? "" : plans.length ? `<b>지출 ${plWonV229151(total)}</b> — ${top}${plans.length > 3 ? ` · 그 밖 ${numberWithCommas(plans.length - 3)}개` : ""}` : `<b>전체 예산 ${plWonV229151(total)}</b> 한 줄`,
+    income ? `<b>예상 수입 ${plWonV229151(income)}</b>` : "",
+  ].filter(Boolean);
+  return `<section class="k2Card" id="budgetCopy" aria-labelledby="pl2CopyT"><div class="k2Head"><h2 id="pl2CopyT">${from} 예산 복사</h2></div>`
+    + `<p class="pl2Out has-won" style="margin:0">${to} 예산이 아직 없어요. ${from}에 정한 예산을 그대로 넣을 수 있어요.<br/>${lines.join("<br/>")}</p>`
+    + `<form method="post" action="/my/budget-copy/save" style="margin:12px 0 0"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><button class="pl2Save" type="submit">${from} 예산을 ${to}에 복사</button></form>`
+    + `<p class="pl2Hint" style="margin:10px 0 0">복사한 뒤 금액을 고칠 수 있어요. ${from} 예산은 그대로 있어요.</p></section>`;
+}
+
 // 분류별 한도 목록. expensePlans = 저장된 한도 행(이름·금액), center.budget.categoryAlerts = 분류마다 쓴 돈.
-function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyTotal = null, canEdit = false, monthLabel = "이번 달", totalFormHtml = "", outside = [], readFailed = false, refundFailed = false, unregistered = null, categoryHref = "" } = {}) {
+// V22.9.182: next = { href, label } 이면 지출 예산이 있는 카드 끝에 다음 달 예산 화면으로 가는 링크를 둔다.
+function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyTotal = null, canEdit = false, monthLabel = "이번 달", totalFormHtml = "", outside = [], readFailed = false, refundFailed = false, unregistered = null, categoryHref = "", next = null } = {}) {
   if (readFailed) return `<section class="k2Card pl2Cats" aria-labelledby="pl2CatsT"><div class="k2Head"><h2 id="pl2CatsT">지출 예산</h2></div><p class="pl2Empty">지출 예산을 불러오지 못했어요.<br/>잠시 뒤 새로고침해 주세요.</p></section>`;
   const alerts = safeArray(center?.budget?.categoryAlerts);
   const plans = safeArray(expensePlans).map((row) => {
@@ -188,6 +209,7 @@ function renderBudgetPlanCatsV229151({ center = null, expensePlans = [], legacyT
   } else {
     body = `<p class="pl2Empty">아직 ${escapeHtml(monthLabel)} 지출 예산이 없어요.<br/>예산을 정하면 남은 돈과 분류별로 쓴 돈이 여기에 보여요.</p>${totalFormHtml}`;
   }
+  if (next && (plans.length || legacy)) body += `<a class="pl2Jump" href="${escapeHtml(next.href)}">${escapeHtml(next.label)}</a>`;
   return `<section class="k2Card pl2Cats" aria-labelledby="pl2CatsT"><div class="k2Head"><h2 id="pl2CatsT">${plans.length ? "분류별 한도" : "지출 예산"}</h2>${edit}</div>${body}</section>`;
 }
 
@@ -227,7 +249,7 @@ function renderBudgetPlanRecurringV229151({ summary = null, href = "/reserve-pla
 
 // @build:exports-start
 export {
-  budgetPlanOutsideV229151, renderBudgetPlanCatsV229151, renderBudgetPlanHeroV229151,
-  renderBudgetPlanIncomeV229151, renderBudgetPlanRecurringV229151,
+  budgetPlanOutsideV229151, renderBudgetCopyCardV229182, renderBudgetPlanCatsV229151,
+  renderBudgetPlanHeroV229151, renderBudgetPlanIncomeV229151, renderBudgetPlanRecurringV229151,
 };
 // @build:exports-end
