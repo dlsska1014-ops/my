@@ -74475,7 +74475,9 @@ function isExplicitKakaoTopLevelCommandV2254(text = "") {
   if (!t) return false;
   if (parseKakaoSeparatePurchaseCommand(t)) return true;
   if (KAKAO_REPRESENTATIVE_COMMANDS.some((item) => normalizeText(item.messageText || item.command).replace(/\s+/g, "") === compact)) return true;
-  if (/^(?:\/?)(시작하기|처음사용|온보딩|메뉴|전체메뉴|명령어|도움말|새가계부만들기|가계부만들기|초대코드로참여|가계부참여|단톡방연결|단톡방연결상태|기록방법|입력예시|오늘기록보기|오늘기록|최근기록|예산설정|남은예산|이번달요약|요약|정산|가계부전환|초대코드|내이름설정|닉네임설정|수정가이드)$/.test(compact)) return true;
+  // V22.9.182(Codex 재검토 P1-1): 달을 적은 ‘12월 남은예산’ 도 ‘남은예산’ 처럼 열린 단계를 끊고 그 달을 보인다 — 예산 복사의 결과를 모를 때의 단추(guided-flows.js)가 보내는 말이라, 끊지 않으면
+  // 예산 설정 첫 단계가 ‘아래 버튼 중 하나를 눌러 주세요’ 로 받아 확인할 수 없다.
+  if (/^(?:\/?)(시작하기|처음사용|온보딩|메뉴|전체메뉴|명령어|도움말|새가계부만들기|가계부만들기|초대코드로참여|가계부참여|단톡방연결|단톡방연결상태|기록방법|입력예시|오늘기록보기|오늘기록|최근기록|예산설정|(?:(?:1[0-2]|0?[1-9])월)?남은예산|이번달요약|요약|정산|가계부전환|초대코드|내이름설정|닉네임설정|수정가이드)$/.test(compact)) return true;
   if (/^(?:단톡방\s*연결|가계부\s*참여)\s+[A-Z0-9]{5,12}$/i.test(t)) return true;
   // V22.9.79: ‘어제 기록 보기’·‘7월 3일 기록 보기’도 ‘오늘기록’처럼 열려 있던 단계 흐름을 끊고 목록으로 답한다. 조회 전용도 이 목록을 볼 수 있게
   // 되면서(skill-handler), 남아 있던 이름 입력 흐름이 이 말을 입력값으로 삼키지 않도록 하는 쪽이다.
@@ -77258,9 +77260,11 @@ async function kakaoRoomJoinGuideReply(env, { payload, groupKey = "", user = {},
 
 // V22.9.148: 가계부가 하나도 없는 사람에게 보내는 첫 안내 — 관제는 ‘첫 안내’(FIRST_CONTACT)의 되묻기(clarify)로 센다(예전에는 ‘알 수 없음’의 ok 에
 // 섞였다 — 아직 기록이 안 된 안내 단계라 성공으로 세지 않는다). 답은 그대로다.
-// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내의 글 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다.
+// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내의 글 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다. 이름·초대·도움말처럼
+// 알아듣지 못한 말의 답(reply-texts.js kakaoNoMatchGuide)이 금액 까닭을 말하지 않는 말에는 여기서도 말하지 않는다(Codex 재검토 P2-3).
 function kakaoFirstContactReplyV229148(env, utterance = "", origin = "") {
-  const text = kakaoManCommaAmountTextV229182(utterance, origin) || kakaoStartText(false);
+  const cut = kakaoManCommaAmountTextV229182(utterance, origin);
+  const text = cut && kakaoNoMatchGuide(utterance, origin).text === cut ? cut : kakaoStartText(false);
   markKakaoNluOutcomeV229148(env, "first_contact", text);
   return kakaoText(text, kakaoStartQuickReplies(false));
 }

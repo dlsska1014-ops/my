@@ -40,7 +40,8 @@ import {
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import {
   KAKAO_HELP_TOPIC_QUICK_V229167, kakaoAmbiguityGuide, kakaoBudgetGuideText, kakaoForeignAmountText,
-  kakaoHelpTopicV229167, kakaoManCommaAmountTextV229182, kakaoSkillSafeFallbackText,
+  kakaoHelpTopicV229167, kakaoManCommaAmountTextV229182, kakaoNoMatchGuide,
+  kakaoSkillSafeFallbackText,
 } from "./reply-texts.js";
 import {
   detectKakaoNaturalIntent, hasKakaoImageAttachment, isCommandMenuCommand, isHouseholdSwitchCommand,
@@ -572,9 +573,11 @@ async function kakaoRoomJoinGuideReply(env, { payload, groupKey = "", user = {},
 
 // V22.9.148: 가계부가 하나도 없는 사람에게 보내는 첫 안내 — 관제는 ‘첫 안내’(FIRST_CONTACT)의 되묻기(clarify)로 센다(예전에는 ‘알 수 없음’의 ok 에
 // 섞였다 — 아직 기록이 안 된 안내 단계라 성공으로 세지 않는다). 답은 그대로다.
-// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내의 글 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다.
+// V22.9.182: 처음 온 사람이 보낸 글에 읽지 못하는 꼴의 금액(‘보험 12만3,400원’)이 있으면 첫 안내의 글 대신 왜 저장하지 않았는지 말한다 — 고쳐 보낸 글이 바로 첫 기록이 된다. 이름·초대·도움말처럼
+// 알아듣지 못한 말의 답(reply-texts.js kakaoNoMatchGuide)이 금액 까닭을 말하지 않는 말에는 여기서도 말하지 않는다(Codex 재검토 P2-3).
 function kakaoFirstContactReplyV229148(env, utterance = "", origin = "") {
-  const text = kakaoManCommaAmountTextV229182(utterance, origin) || kakaoStartText(false);
+  const cut = kakaoManCommaAmountTextV229182(utterance, origin);
+  const text = cut && kakaoNoMatchGuide(utterance, origin).text === cut ? cut : kakaoStartText(false);
   markKakaoNluOutcomeV229148(env, "first_contact", text);
   return kakaoText(text, kakaoStartQuickReplies(false));
 }

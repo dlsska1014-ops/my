@@ -5,7 +5,7 @@
 //    늘 끊겼다). 이제 분류가 몇 개든 같은 호출 수이고, 넣었는지 모르면 그렇게 말한다.
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-22 12:00 KST. 바탕 코드(V22.9.181)에서는 카드·저장 주소가 없어 대부분 실패한다.
 import { app, BASE, ctx, failure, fixture, formFields, intercept, page, post, withClock } from "./lib-audit-v22934.mjs";
-import { resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
+import { resetIsolate, run, say, suite, WAYS } from "./lib-save-guard-v229181.mjs";
 import { budgetPlanMessage } from "../src/modules/domain/budgets.js";
 import { budgetCopyRowsV229182 } from "../src/modules/my/groups-budget-bulk.js";
 
@@ -127,6 +127,7 @@ const CARD_LINES = [ // 이름, 앞 달 줄, 카드 글, 복사한 뒤 머리 �
   ["분류 셋", [["식비", 500000], ["교통", 150000], ["통신", 80000]], "지출 730,000원 — 식비 500,000원 · 교통 150,000원 · 통신 80,000원", "730,000원", ""],
   ["분류 하나", [["식비", 500000]], "지출 500,000원 — 식비 500,000원", "500,000원", ""],
   ["상위·하위 분류가 함께", [["식비", 500000], ["식비 > 외식", 200000], ["카페/간식", 50000], ["교통", 40000]], "지출 790,000원 — 식비 500,000원 · 식비 > 외식 200,000원 · 카페/간식 50,000원 · 그 밖 1개", "790,000원", ""],
+  ["전체 예산 한 줄만", [["__total", 1500000]], "전체 예산 1,500,000원 한 줄", "1,500,000원", ""],
   ["전체 예산 한 줄과 예상 수입", [["__total", 1500000], ["__income:급여", 3000000]], "전체 예산 1,500,000원 한 줄 예상 수입 3,000,000원", "1,500,000원", "3,000,000원"],
   ["분류가 있으면 전체 예산 한 줄은 세지 않는다", [["__total", 9000000], ["식비", 500000]], "지출 500,000원 — 식비 500,000원", "500,000원", ""],
   ["예상 수입만", [["__income:급여", 3000000]], "예상 수입 3,000,000원", "", "3,000,000원"],
@@ -402,7 +403,7 @@ await scene("5 화면 호출 수", async (fx) => {
 
 // ── 6. 카카오톡 [지난달 예산 복사] ──────────────────────────────────────────────────────────────
 const NAMES = (count) => Array.from({ length: count }, (_, index) => [`분류${String(index + 1).padStart(3, "0")}`, 10000 + index]);
-async function kakaoCopy(rows, { room = false, hook = null, current = [], again = false } = {}) {
+async function kakaoCopy(rows, { room = false, hook = null, current = [], again = false, pressOn = "" } = {}) {
   let out = null;
   await scene(`6 카톡 ${room ? "단톡방" : "1:1"} 분류 ${rows.length}`, async (fx) => {
     fx.env.KAKAO_SKILL_SECRET = "validate-v229181-save-guard-secret";
@@ -412,13 +413,16 @@ async function kakaoCopy(rows, { room = false, hook = null, current = [], again 
     const opened = await say(fx, "예산설정", { room });
     const copied = await say(fx, "지난달 예산 복사", { room, hook: hook ? (request) => hook({ ...request, table: request.url.pathname.replace("/rest/v1/", "") }, fx, home) : null });
     out = { ...copied, opened, plan: planOf(fx, "2026-12", home), previous: planOf(fx, "2026-11", home), locks: locks(fx), ops: ops("kakao_budget_copy_failed").length };
+    if (pressOn) out.pressed = await withClock(pressOn, () => say(fx, copied.buttons[0]?.say || "단추 없음", { room })); // 답의 첫 단추를 그날 누른다
     if (again) { await say(fx, "예산설정", { room }); out.again = await say(fx, "지난달 예산 복사", { room }); out.planAgain = planOf(fx, "2026-12", home); }
   });
   return out || { text: "", plan: "", buttons: [], writes: [] };
 }
 const MIXED = [["식비", 500000], ["교통", 150000], ["통신", 80000], ["__total", 2000000], ["__income:급여", 3000000], ["__income:부수입", 200000], ["보험", 0]];
 const kept = (rows) => text(rows.filter(([, amount]) => amount > 0));
-const labels = (out) => (out?.buttons || []).map((button) => button.label).join("·");
+// 단추 이름과, 이름과 다르면 누를 때 보내는 말·여는 주소까지 적는다(이름만 견주면 보내는 말이 바뀌어도 모른다).
+const labels = (out) => [...(out.data?.template?.outputs || []).flatMap((item) => item.textCard?.buttons || item.basicCard?.buttons || []), ...(out.data?.template?.quickReplies || [])]
+  .map(({ label, messageText = "", webLinkUrl = "" }) => (webLinkUrl ? `${label}→${webLinkUrl.replace(BASE, "")}` : messageText === label ? label : `${label}→${messageText}`)).join("·");
 const CONFIGURED = "2026-12 예산이 이미 있어 지난달 예산을 복사하지 않았어요. 바꾸려면 웹의 예산 화면에서 고쳐 주세요.", ROOT = "전체 월 예산·카테고리별 예산·지난달 예산 복사·남은예산·취소";
 const calls = [];
 for (const room of [false, true]) {
@@ -445,12 +449,28 @@ const failing = (status, deliver) => async (request) => { if (!isInsert(request)
   check(() => assert(refused.again.text.startsWith("✅ 2026-11 예산 12개를") && refused.planAgain === text(NAMES(12)), `${show(refused.again?.text)}`), "6 그 뒤 다시 누르면 모두 들어간다(예전에는 일부만 남아 ‘이미 있어요’ 였다)");
   const lost = await kakaoCopy(NAMES(12), { hook: failing(503, true) });
   check(() => assert(lost.text.startsWith("✅ 2026-11 예산 12개를") && lost.plan === text(NAMES(12)), show(lost.text)), "6 답만 잃고 실제로 들어갔으면 복사했다고 말한다");
+  for (const room of [false, true]) for (const [day, when] of [[DAY, "그 달에"], ["2027-01-01", "해가 바뀐 뒤"]]) {
+    const unknown = await kakaoCopy(NAMES(12), { room, hook: failing(503, false), pressOn: day }), seen = unknown.pressed;
+    check(() => assert(/^💰 2026-12 예산 현황\n/.test(seen.text) && !seen.writes.includes("POST accountbook_budgets"), `${show(seen.text)} ${show(seen.writes)}`), `6 ${room ? "단톡방" : "1:1"}: 들어갔는지 모를 때의 단추를 ${when} 누르면 복사하던 달의 예산이 보인다(열려 있던 예산 단계가 가로막지 않는다)`);
+  }
   const unknown = await kakaoCopy(NAMES(12), { hook: failing(503, false) });
-  check(() => assert(unknown.text === "2026-12 예산을 복사했는지 확인하지 못했어요. ‘12월 남은예산’으로 확인해 주세요." && unknown.buttons.length === 1 && unknown.buttons[0].label === "12월 남은예산" && unknown.buttons[0].say === "12월 남은예산" && unknown.plan === "" && unknown.ops === 1, `${show(unknown.text)} ${show(unknown.buttons)}`), "6 들어갔는지 모르면 그렇게 말하고 그 달의 [남은예산] 을 준다");
+  check(() => assert(unknown.text === "2026-12 예산을 복사했는지 확인하지 못했어요. ‘12월 남은예산’으로 확인해 주세요." && labels(unknown) === "12월 남은예산" && unknown.plan === "" && unknown.ops === 1, `${show(unknown.text)} ${labels(unknown)}`), "6 들어갔는지 모르면 그렇게 말하고 그 달의 [남은예산] 을 준다");
   const between = await kakaoCopy(NAMES(12), { hook: (request, fx, home) => { if (isInsert(request)) fx.db.accountbook_budgets.push({ id: "between", household_id: home, month: "2026-12", category: "분류003", amount: 7, created_at: "2026-12-22T00:00:00.000Z" }); return null; } });
   check(() => assert(/^2026-12 예산이 이미 있어/.test(between.text) && between.plan === "분류003=7", `${show(between.text)} ${between.plan}`), "6 틈에 다른 분이 정한 예산은 지우거나 덮지 않는다");
   const unread = await kakaoCopy(NAMES(3), { hook: (request) => (request.method === "GET" && request.table === "accountbook_budgets" && request.url.searchParams.get("month") === "eq.2026-12" ? failure(400, "read") : null) });
   check(() => assert(unread.text.startsWith("지금 예산을 확인하지 못해 복사하지 않았어요.") && unread.plan === "" && !unread.writes.includes("POST accountbook_budgets"), show(unread.text)), "6 이번 달 예산을 읽지 못하면 복사하지 않는다");
+}
+
+// 달을 적은 ‘N월 남은예산’ 은 맨 ‘남은예산’ 처럼 열린 단계를 끊고 그 달을 보인다 — 그 말이 금액·이름·가계부 이름으로 받아들여지지 않는다.
+for (const [where, room] of WAYS) for (const [steps, month] of [
+  [["예산설정", "12월 남은예산"], "2026-12"], [["예산설정", "전체 월 예산", "11월 남은 예산"], "2026-11"], [["이름설정", "9월 남은예산"], "2026-09"], [["새 가계부 만들기", "개인용", "12월 남은예산"], "2026-12"],
+]) {
+  const out = await run(steps, { room });
+  check(() => assert(out.bubbles[0].startsWith(`💰 ${month} 예산 현황`) && !out.aliases.length && !out.households && out.untouched, `${show(out.bubbles)} ${show(out.aliases)}`), `7 ${where} ‘${steps.join(" → ")}’: 그 달의 예산을 보인다`);
+}
+for (const [where, room] of WAYS) {
+  const out = await run(["예산설정", "13월 남은예산"], { room });
+  check(() => assert(out.bubbles[0] === "아래 버튼 중 하나를 눌러 주세요." && show(out.flows) === show(["budget_setup/root"]), `${show(out.bubbles)} ${show(out.flows)}`), `7 ${where}: 없는 달(13월)은 예전처럼 그 단계의 답이다`);
 }
 
 finish();
