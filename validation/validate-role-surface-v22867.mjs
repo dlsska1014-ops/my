@@ -145,6 +145,7 @@ try {
     ["/admin/delete", { household_id: "house-home", month, id: "tx-expense-1" }],
     ["/admin/update", { household_id: "house-home", month, id: "tx-expense-1", amount: "1", memo: "변조", category: "식비", payment_method: "현금", transaction_date: "2026-07-04", type: "expense" }],
     ["/my/budget-bulk/save", { household_id: "house-home", month, "amount:식비": "1" }],
+    ["/my/budget-copy/save", { household_id: "house-home", month: "2026-08" }],
     ["/admin/budget/delete", { household_id: "house-home", month, category: "식비" }],
     ["/admin/recurring/delete", { household_id: "house-home", month, id: "recurring-rent" }],
     ["/admin/reserve-plan/delete", { household_id: "house-home", month, id: "reserve-1" }],

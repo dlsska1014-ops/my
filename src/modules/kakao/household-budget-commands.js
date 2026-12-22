@@ -19,7 +19,9 @@ import { refundDeductionApplied, refundDeductionNote } from "../domain/refund-li
 import { loadRefundDeductions } from "../features/settlement-refund-links.js";
 import { fetchStrongIdentityForUser } from "../auth/identity-reauth.js";
 import { fetchUserHouseholds } from "../data/users-household-create.js";
-import { upsertMyBudgetRow, withBudgetPlanLease } from "../my/groups-budget-bulk.js";
+import {
+  copyBudgetPlanFromPreviousMonthV229182, upsertMyBudgetRow,
+} from "../my/groups-budget-bulk.js";
 import { shiftMonthString } from "../my/analysis-page.js";
 import {
   fetchHouseholdMemberPolicy, memberPolicyDescription, memberPolicyLabel, saveHouseholdMemberPolicy,
@@ -1035,28 +1037,20 @@ async function saveKakaoBudget(env, householdId = "", month = currentMonthKst(),
   return upsertMyBudgetRow(env, householdId, validMonth(month) || currentMonthKst(), category, amount);
 }
 
+// V22.9.34 감사 S6: 이번 달 예산을 못 읽었을 때 "없음"으로 보고 지난달 예산을 덮어쓰지 않는다.
+// V22.9.182: 웹 예산 화면의 ‘앞 달 예산 복사’ 와 같은 함수(my/groups-budget-bulk.js)로 한 번에 넣는다 — 예전에는 한 줄씩 저장해 중간에 끊기면 일부만 남았다. 이미 예산이 있으면
+// (앞 달과 똑같아도) 예전과 같은 답이다. 넣었는지 확인하지 못하면 budget_copy_unconfirmed 로 던져 ‘복사하지 않았어요’ 라고 하지 않는다(guided-flows.js).
 async function copyKakaoBudgetsFromPreviousMonth(env, householdId = "", month = currentMonthKst()) {
-  const previous = shiftMonthString(month, -1);
-  // V22.9.34 감사 S6: 이번 달 예산을 못 읽었을 때 "없음"으로 보고 지난달 예산을 덮어쓰지 않는다.
-  // 웹 일괄 저장과 같은 잠금 안에서 다시 읽고 복사한다.
-  return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
-    const current = await fetchBudgets(env, householdId, month, { strict: true });
-    if (current.some(row => Number(row.amount || 0) > 0)) throw new Error("budget_copy_current_configured");
-    const rows = await fetchBudgets(env, householdId, previous, { strict: true });
-    const copyRows = rows.filter((r) => Number(r.amount || 0) > 0);
-    for (const row of copyRows) {
-      assertFresh();
-      await saveKakaoBudget(env, householdId, month, String(row.category || ""), Number(row.amount || 0));
-    }
-    // V22.9.76 카카오 감사 13: 개수에는 전체 예산(__total)과 수입 목표(__income:…)도 들어 있다. 답장이 무엇을 셌는지 나눠 말한다.
-    const categoryOf = (row) => String(row.category || "");
-    return {
-      previous, count: copyRows.length,
-      categoryCount: copyRows.filter((row) => !categoryOf(row).startsWith("__")).length,
-      totalCount: copyRows.filter((row) => categoryOf(row) === "__total").length,
-      incomeCount: copyRows.filter((row) => categoryOf(row).startsWith("__income")).length,
-    };
-  });
+  const { status, previous, rows } = await copyBudgetPlanFromPreviousMonthV229182(env, householdId, month);
+  if (status === "configured" || status === "same") throw new Error("budget_copy_current_configured");
+  if (status === "unknown") throw new Error("budget_copy_unconfirmed");
+  // V22.9.76 카카오 감사 13: 개수에는 전체 예산(__total)과 수입 목표(__income:…)도 들어 있다. 답장이 무엇을 셌는지 나눠 말한다.
+  return {
+    previous, count: rows.length,
+    categoryCount: rows.filter((row) => !row.category.startsWith("__")).length,
+    totalCount: rows.filter((row) => row.category === "__total").length,
+    incomeCount: rows.filter((row) => row.category.startsWith("__income")).length,
+  };
 }
 
 // V22.9.79 감사 N-5: 단톡방 저장 답장이 같은 이름 가계부를 구별하는 꼬리표(만든 날·시각)를 만들 수 있게 created_at 도 읽는다(같은 한 번의 조회).

@@ -105,8 +105,9 @@ async function handleBudgetDelete(request, env) {
       if (!optionalTableMissing) throw tableReadError;
     }
     // 예산은 표 한 곳에만 있다. 없으면 지울 것도 없다.
+    // V22.9.182: 방금 읽은 그 줄만 지운다 — 그사이 ‘앞 달 예산 복사’ 가 0원 줄을 새 줄로 바꿔 넣었으면 새로 들어간 예산은 지우지 않는다.
     if (tableRows.length > 0) {
-      await supabase(env, tablePath, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      await supabase(env, `${tablePath}&id=eq.${encodeURIComponent(String(tableRows[0]?.id || ""))}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
     }
     return redirectResponse(addQueryToUrl(returnTo, { msg: "budget_deleted" }));
   } catch (err) {

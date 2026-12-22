@@ -810,10 +810,19 @@ function kakaoWeekRangeTextV229163(start = "", endExclusive = "") {
 // V22.9.37: 이 묶음에서 새로 생긴 안내 코드. formatMessage 는 모르는 코드를 일반 안내로 닫으므로 예산·정기·설정 화면이
 // 먼저 이 표를 본다. 수동 반영 결과("고정항목 N건 기록 …")는 숫자가 들어 있어 코드가 될 수 없으므로 형식을 확인한 뒤 그대로 보여 준다.
 // 돌려주는 값은 formatMessage 와 같이 HTML 이스케이프가 끝난 문장이고, 모르는 코드는 빈 문자열이다.
-function budgetPlanMessage(code = "") {
+// V22.9.182: 앞 달 예산 복사(my/groups-budget-bulk.js handleMyBudgetCopyV229182)의 결과는 달 이름으로 말한다(month = 보고 있는 달 — ‘지난달’ 이라 하면 12월에 1월 화면을 열었을 때
+// 11월인지 12월인지 헷갈린다). 답 없이 끊긴 때(unknown)만 넣었는지 모르고, 나머지 오류는 넣지 않은 것이 분명하다.
+function budgetPlanMessage(code = "", { month = "" } = {}) {
   const text = String(code || "");
   if (/^고정항목 \d{1,6}건 기록(?: · \d{1,6}건은 지출자가 활성 참여자가 아니어서 건너뜀)?$/.test(text)) return escapeHtml(text);
+  const shown = Number((validMonth(month) || currentMonthKst()).slice(5, 7)), monthName = `${shown}월`, previousName = `${shown === 1 ? 12 : shown - 1}월`;
   switch (text) {
+    case "budget_copied": return escapeHtml(`${previousName} 예산을 ${monthName}에 복사했어요. 금액은 ‘고치기’에서 바꿀 수 있어요.`);
+    case "budget_copy_configured": return escapeHtml(`${monthName} 예산이 이미 있어 복사하지 않았어요. 금액은 ‘고치기’에서 바꿀 수 있어요.`);
+    case "budget_copy_empty": return escapeHtml(`${previousName}에 복사할 예산이 없어요. ${monthName} 예산은 그대로예요.`);
+    case "budget_copy_unknown": return escapeHtml(`복사했는지 확인하지 못했어요. 이 화면을 새로 열어 ${monthName} 예산이 들어갔는지 확인해 주세요.`);
+    case "budget_copy_busy": return escapeHtml(`다른 예산 저장이 진행 중이라 이 요청은 복사하지 않았어요. 두 번 눌렀다면 첫 번째가 복사했을 수 있으니, 잠시 뒤 이 화면을 새로 열어 확인해 주세요.`);
+    case "budget_copy_failed": return escapeHtml(`예산을 복사하지 못했어요. ${monthName}에 넣은 것은 없으니 잠시 뒤 다시 눌러 주세요.`);
     case "recurring_apply_incomplete": return escapeHtml("고정항목 반영을 끝내지 못했습니다. 일부 기록이 이미 반영되었으므로 거래내역과 반영 상태를 먼저 확인해 주세요.");
     case "budget_month_invalid": return escapeHtml("월 형식이 올바르지 않아 저장하지 않았습니다(예: 2026-07). 다른 달의 예산도 바꾸지 않았습니다.");
     // V22.9.171 C-1: 예산 저장 뒤 분류에 없던 줄 이름을 이 가계부의 분류로 넣은 결과(예산은 셋 모두 저장됨).
