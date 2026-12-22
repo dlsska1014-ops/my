@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_180.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_181.sha256",
 );
 const validationScripts = [
   ["V22.9.181 첫 기록 고침(새 1:1 사용자의 첫 기록이 요청당 DB 호출 한도 50 에 닿아 저장 확인 표식을 지우지 못하고, 그 기록을 고치거나 지운 뒤의 다음 기록이 10분 동안 거절되던 결함: 운영과 같은 설정의 대표 조합 11 에서 첫 요청의 답 전·전체 호출 상한, 표식·잠금 0, 셋째 말 저장. 완료 세 줄은 한 번에 쓰고 응답을 잃으면 한 번 다시 읽는다. 표식 지우기는 앞선 선택 작업이 몫을 남기되 잠금 해제 몫을 쓰지 않으며, 실패하면 한 번 더. 번호가 모두 저장돼 있으면 고친 뒤에도 앞 전송은 끝난 것으로 본다 — 지운 뒤에는 기한까지 막고 이용 집계에 오류로 센다. 첫 가계부 고르기는 읽은 그대로일 때만 쓴다. 동시에 온 첫 요청에도 개인 가계부는 하나)", "validation/validate-v229181-first-record.mjs"],
