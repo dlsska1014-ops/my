@@ -12,7 +12,7 @@ import { parseMultipleTransactions } from "../src/modules/nlu/transaction-parser
 import { kakaoDeferredReply } from "../src/modules/kakao/request-guards.js";
 import { parseFlexibleImportRecords } from "../src/modules/import/flexible-import-parser.js";
 import { fixture, post, settingValue, withClock } from "./lib-audit-v22934.mjs";
-import { DAY, resetIsolate, run, suite, WAYS } from "./lib-save-guard-v229181.mjs";
+import { DAY, resetIsolate, run, savedJustNow, suite, WAYS } from "./lib-save-guard-v229181.mjs";
 import { assetText, quickPage, webAdd } from "./lib-save-guard-web-v229181.mjs";
 
 const { check, assert, show, finish } = suite("V22.9.181 금액 전체 읽기(이어 쓴 금액의 일부만 읽어 저장하지 않음, 읽던 금액은 그대로, 수정·예산·잔액·엔티티·웹·가져오기·늦은 답) 검사 통과");
@@ -81,7 +81,7 @@ for (const [way, room] of WAYS) {
     [["01번 2천만3천원으로 바꿔줘"], /얼마로 바꿀까요/], [["01번 이만 5000원으로 바꿔줘"], /얼마로 바꿀까요/], [["01번 500 000원으로 바꿔줘"], /얼마로 바꿀까요/], [["방금꺼 2천만3천원으로 바꿔줘"], /얼마로 바꿀까요/], [["수정 01번", "500 000원으로 바꿔줘"], /얼마로 바꿀까요/], [["커피 2천만3천원으로 바꿔줘"], /금액을 끝까지 읽지 못해/],
     [["수정 01번", "금액 2천만3천원"], /얼마로 바꿀까요/], [["수정 01번", "1", "500 000원"], /금액을 알아듣지 못했어요/], [["수정 01번", "적금 2천만3천원"], /금액을 끝까지 읽지 못해/],
   ]) {
-    const out = await run(steps, { room });
+    const out = await run(steps, { room, prepare: savedJustNow });
     check(() => assert(out.untouched && want.test(out.text), show([out.added, out.changed, out.text])), `3 바꾸지도 새로 저장하지도 않는다(${way}): ${steps.join(" → ")}`);
   }
   for (const [steps, amount] of [[["수정 01번 금액 2천3백만원"], 23000000], [["수정 01번 금액 3만 5천원"], 35000], [["수정 01번", "1", "만 오천원"], 15000], [["01번 2천만3천원으로 바꿔줘", "20003000"], 20003000], [["01번 25000원으로 바꿔줘"], 25000]]) {

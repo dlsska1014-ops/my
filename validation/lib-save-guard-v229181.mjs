@@ -143,6 +143,9 @@ export async function run(steps, { room = false, seed = SEED, env = {}, prepare 
     } finally { resetIsolate(); }
   }));
 }
+// 모의 DB 는 만든 시각을 실제 시계로 적는다. ‘방금’(24시간 안)을 보는 장면은 앱이 보는 시험 시계로 맞춘다 — 어느 날 돌려도 같은 답이다(run 의 prepare).
+export const savedJustNow = (fx) => { for (const row of fx.db.transactions) row.created_at = new Date(globalThis.__AB_QA_FIXED_NOW_MS).toISOString(); };
+
 // 그 장면의 가계부(먼저 보낸 기록이 든 가계부)에 사용자 분류를 하나 둔다.
 export function addCategory(fx, name) {
   const householdId = String(fx.db.transactions[fx.db.transactions.length - 1]?.household_id || "");

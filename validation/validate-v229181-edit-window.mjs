@@ -33,11 +33,12 @@ const touches = (prefix) => (request) => `${decodeURIComponent(request.url.searc
 const touchesWindow = touches("kakao_edit_v4:"), touchesUndo = touches("kakao_edit_undo_v4:");
 const failed = (status = 503) => new Response(JSON.stringify({ code: "QA", message: "simulated failure" }), { status, headers: { "content-type": "application/json" } });
 const secondRecord = (room) => async (fx) => { await say(fx, "우유 1500원", { room }); };
-// 이 사람의 가계부를 하나 더 둔다(가계부 고르기 목록이 뜨게).
+// 이 사람의 가계부를 하나 더 둔다(가계부 고르기 목록이 뜨게). 목록은 늦게 만든 것부터라, 첫 가계부보다 하루 앞에 만든 것으로 두어 언제 돌려도 2번이다.
 const secondHousehold = (fx) => {
   const first = fx.db.households.find((row) => row.id === waterOf(fx).household_id), member = fx.db.household_members.find((row) => row.household_id === first.id);
-  fx.db.households.push({ ...first, id: "hh-v229181-second", name: "모임 가계부", invite_code: "SECOND", created_at: "2026-12-22T00:00:00.000Z" });
-  fx.db.household_members.push({ ...member, id: "mm-v229181-second", household_id: "hh-v229181-second", user_id: member.user_id, role: "owner", created_at: "2026-12-22T00:00:00.000Z" });
+  const earlier = (row) => new Date(Date.parse(row.created_at) - 86400000).toISOString();
+  fx.db.households.push({ ...first, id: "hh-v229181-second", name: "모임 가계부", invite_code: "SECOND", created_at: earlier(first) });
+  fx.db.household_members.push({ ...member, id: "mm-v229181-second", household_id: "hh-v229181-second", user_id: member.user_id, role: "owner", created_at: earlier(member) });
 };
 
 // ═══ 1. 새 물음을 열면 수정 창이 닫힌다 ═══════════════════════════════════════════════════════════════
