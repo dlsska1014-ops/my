@@ -13922,7 +13922,7 @@ function quickSmartInputController(config) {
     if (foreignNeeded()) { after.textContent="외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요."; return; }
     if (splitNeeded()) { after.textContent="금액이 둘 이상이에요. 여기서는 한 번에 한 건만 저장돼요. 한 건씩 나눠 적어 주세요."; return; }
     if (confirmType && !manual.type) { after.textContent=confirmType==="loan" ? "대출 이자는 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="refund" ? "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="cancel_end" ? "취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : "결제·승인 취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요."; return; }
-    if (invalidAmount || invalidDate) { after.textContent=invalidAmount ? "금액이 분명하지 않습니다. 유효한 금액을 직접 입력하거나 문장을 고쳐 주세요." : "달력에 없는 날짜입니다. 유효한 날짜를 직접 선택하거나 문장을 고쳐 주세요."; return; }
+    if (invalidAmount || invalidDate) { after.textContent=invalidAmount ? "금액이 분명하지 않습니다. 유효한 금액을 직접 입력하거나 문장을 고쳐 주세요." : "날짜를 정확히 읽지 못했습니다. 날짜를 직접 선택하거나 문장을 고쳐 주세요."; return; }
     const value=cleanNumber();
     if (!value || !validAmount()) { after.textContent=after.getAttribute("data-has-budget")==="1" ? "금액을 넣으면 저장 뒤 남는 예산을 미리 보여드려요" : baseMessage; return; }
     if (!String(memoField?.value || "").trim()) { after.textContent="내용을 적으면 저장할 수 있어요"; return; }
@@ -13959,7 +13959,7 @@ function quickSmartInputController(config) {
     const cut=cutIn(scan), value=cut?0:config.amount(scan), parsedDate=config.date(scan,todayNow());
     const type=readType(scan,text,typed), payment=config.payment(text), category=config.category(text,type);
     confirmType=typeAsk(text,type);
-    const token=moneyTokenSpans(scan)[0]?.raw || "";
+    const token=cut?"":moneyTokenSpans(scan)[0]?.raw || "";
     manyAmounts=!cut&&quickAmountCount(scan)>1;
     foreignAmount=foreignIn(typed);
     if (typed!==splitText) { splitText=typed; splitSettled=false; }

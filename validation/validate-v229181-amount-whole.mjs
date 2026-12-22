@@ -142,6 +142,7 @@ await withClock(DAY, async () => {
   for (const text of ["적금 2천만3천원", "적금 500 000원", "적금 2천만 3천원", "생수 450 000"]) {
     const page = quickPage(homeScript), got = page.type(text);
     check(() => assert(got.amount === "" && got.block === "amount" && got.disabled === true && got.saves === false && /금액이 분명하지 않습니다/.test(got.after), show(got)), `7 화면: ‘${text}’ 은 금액을 채우지 않고 저장을 막는다`);
+    check(() => assert(got.memo === text, show(got)), `7 화면: ‘${text}’ 의 메모에서 금액을 일부만 지우지 않는다`);
     const memoOnly = page.set("memoInput", "적금 고침");
     check(() => assert(memoOnly.amount === "" && memoOnly.block === "amount" && memoOnly.disabled === true && memoOnly.saves === false, show(memoOnly)), `7 화면: ‘${text}’ 뒤에 메모만 고쳐도 저장할 수 없다`);
     const fixed = page.set("amountInput", "20,003,000");

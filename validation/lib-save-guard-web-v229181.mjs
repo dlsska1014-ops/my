@@ -1,4 +1,4 @@
-// V22.9.181 ‘잘못 저장 막기’ 검사들의 웹 도우미: 홈 스크립트 자산의 빠른 입력을 가짜 브라우저에서 돌리고(quickPage), 거래 추가·수정 폼을 서버에 보낸다(webAdd·webEdit).
+// V22.9.181 ‘잘못 저장 막기’ 검사들의 웹 도우미: 홈 스크립트 자산의 빠른 입력을 가짜 브라우저에서 돌리고(quickPage), 거래 추가 폼을 서버에 보낸다(webAdd).
 import { parseExpressionAt } from "../tools/vendor/acorn.mjs";
 import { app, BASE, ctx, post } from "./lib-audit-v22934.mjs";
 import { createInputBrowser } from "./lib-lucian-a-browser.mjs";

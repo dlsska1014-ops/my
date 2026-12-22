@@ -30,8 +30,8 @@ const PINNED = {
   // V22.9.181(R4 끝까지 읽지 못한 날짜·R5 끝까지 읽지 못한 금액): 공용 입력 판정(quickInputDate·explicitDateIntent·빠른 입력 조종)을 인라인으로 싣는 홈 셸·홈 스크립트의 바이트가 바뀌어 두 주소를
   // v229181 로 올렸다. 옛 주소 둘(v229168 — 운영 V22.9.168~180)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 예산 저장 띠(v229168)와 분류 규칙
   // (v229167)은 바이트가 같아 그대로다. 새 주소 둘은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
-  "/assets/mobile-home-shell-v229181.js": "9e9615c5049284d2264319a087ac0b6431e3bef70b922fd72f01a0e0115d4d6d",
-  "/assets/mobile-home-v229181.js": "cc326bbc96d4f7d99330e2971564454b3300faafbaacb989a0ce351be21c2e92",
+  "/assets/mobile-home-shell-v229181.js": "7bdfbf61577e423cfe58b8ec0dbf2b33374aa7244ac8e53d2ebc868a088e1538",
+  "/assets/mobile-home-v229181.js": "385630c6915d4e5bc61d014ecbae7dc1c05184e26cbdfa1d3e1709d2b33a9661",
   // V22.9.168(T1 ‘환불’ 의 진행·대기 꼴·T5 긴 소수 금액 조각과 긴 숫자 줄의 판정 시간): 공용 입력 판정(transactionTypeFromText·moneyTokenSpans)을 인라인으로 싣는 홈 셸·홈 스크립트와
   // 공용 금액 판정을 싣는 예산 저장 띠 스크립트의 바이트가 바뀌어 세 주소를 v229168 로 올렸다. 옛 주소 셋(v229167 — 운영 V22.9.167)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아
   // 아래 블록의 옛 해시 그대로 계속 내려간다. 분류 규칙 자산(ab-category-rules-v229167)은 바이트가 같아 그대로다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의
