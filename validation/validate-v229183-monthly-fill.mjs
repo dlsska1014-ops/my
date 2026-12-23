@@ -151,7 +151,7 @@ await scene("4 넣기 직전에 같은 이름이 들어옴", async (fx) => {
   let turns = 0;
   const result = await stage(fx, { hook: (r) => { if (isInsert(r) && !turns++) between(fx, ids[2], "식비", 300000); return null; } });
   same([result.counts, result.ok, turns], [COUNTS(5, 4, 1), true, 2], "4 한 곳이 겹치면 그 달을 다시 읽어 그 가계부만 빼고 한 번 더 넣는다");
-  check(() => assert(planOf(fx, "2027-01", ids[2]) === "식비=300000" && filledIn(fx, ids, "2027-01") === 4 && ids.every((id) => savedDue(fx, id) === "2027-01-29") && result.calls === 12, `${planOf(fx, "2027-01", ids[2])} DB ${result.calls}`), "4 사람이 넣은 줄은 그대로고 나머지는 모두 들어간다");
+  check(() => assert(planOf(fx, "2027-01", ids[2]) === "식비=300000" && filledIn(fx, ids, "2027-01") === 4 && ids.every((id) => savedDue(fx, id) === "2027-01-29") && result.calls === 11, `${planOf(fx, "2027-01", ids[2])} DB ${result.calls}`), "4 사람이 넣은 줄은 그대로고 나머지는 모두 들어간다");
 });
 await scene("4 두 번째도 겹침", async (fx) => {
   const ids = crowd(fx, 5);
@@ -170,7 +170,12 @@ await scene("4 넣기 직전에 0원 줄이 들어옴", async (fx) => {
 await scene("4 0원 줄만 있고 이름이 겹치지 않음", async (fx) => {
   turnOn(fx); seedPlan(fx, "2027-01", [["여행", 0]]);
   const result = await stage(fx);
-  same([result.counts, result.calls, planOf(fx, "2027-01")], [COUNTS(1, 1), 9, text([...PLAN, ["여행", 0]])], "4 막지 않는 0원 줄은 그대로 두고 바로 넣는다");
+  same([result.counts, result.calls, planOf(fx, "2027-01")], [COUNTS(1, 1), 10, FULL], "4 0원 줄만 있는 달은 빈 달이다: 이름이 겹치지 않아도 그 줄을 먼저 치우고 넣는다");
+});
+await scene("4 이미 예산이 있는 가계부의 0원 줄", async (fx) => {
+  const ids = crowd(fx, 2); seedPlan(fx, "2027-01", [["식비", 300000], ["여행", 0]], ids[0]);
+  const result = await stage(fx);
+  same([result.counts, result.calls, planOf(fx, "2027-01", ids[0]), planOf(fx, "2027-01", ids[1])], [COUNTS(2, 1, 1), 9, text([["식비", 300000], ["여행", 0]]), FULL], "4 넣지 않는 가계부의 0원 줄은 건드리지 않는다");
 });
 await scene("4 넣는 사이 다른 이름이 들어옴", async (fx) => {
   const ids = crowd(fx, 4);
@@ -188,6 +193,22 @@ await scene("4 넣은 줄을 사람이 고쳐 쓰고 다른 이름도 들어옴"
   } });
   same([result.counts, planOf(fx, "2027-01", ids[1]), filledIn(fx, ids, "2027-01")], [COUNTS(3, 2, 1), "교통=222000,식비=333000,여행=70000", 2], "4 넣은 줄을 그 사이 사람이 같은 이름으로 고쳐 썼으면(번호가 같다) 그 줄은 남기고 나머지만 도로 뺀다");
 });
+const isUndo = (r) => r.method === "DELETE" && r.table === "accountbook_budgets" && r.query.includes("or=(and(");
+for (const [label, fails, answer] of [["한 번 실패", 1, () => failure(503, "down")], ["답을 한 번 잃음", 1, async (r) => { await r.forward(); return failure(503, "lost"); }], ["두 번 실패", 2, () => failure(503, "down")]]) await scene(`4 도로 빼기가 ${label}`, async (fx) => {
+  const ids = crowd(fx, 3);
+  let undone = 0;
+  const result = await stage(fx, { hook: async (r) => { if (isInsert(r)) between(fx, ids[1], "여행", 70000); return isUndo(r) && (undone += 1) <= fails ? answer(r) : null; } });
+  if (fails === 1) same([result.error, result.counts, undone, planOf(fx, "2027-01", ids[1]), filledIn(fx, ids, "2027-01"), savedDue(fx, ids[1])], [null, COUNTS(3, 2, 1), 2, "여행=70000", 2, "2027-01-29"], `4 도로 빼기가 ${label}: 한 번 더 보내 끝낸다(번호와 금액을 건 지우기라 두 번 보내도 같다)`);
+  else {
+    same([result.error?.code === "supabase_write_result_unknown", undone, savedDue(fx, ids[1]), locks(fx)], [true, 2, "2026-12-29", []], "4 도로 빼기가 두 번 모두 실패하면 오류로 남기고 날을 옮기지 않는다");
+    await clock("2026-12-30 09:10", async () => { const next = await stage(fx); same([next.counts, planOf(fx, "2027-01", ids[1]), filledIn(fx, ids, "2027-01")], [COUNTS(3, 0, 3), text([...PLAN, ["여행", 70000]]), 2], "4 다음 날에는 그 달에 있는 예산을 그대로 둔다(사람이 이미 보고 쓰는 것일 수 있다)"); });
+  }
+});
+await scene("4 여러 곳이 함께 섞임", async (fx) => {
+  const ids = crowd(fx, 20);
+  const result = await stage(fx, { hook: (r) => { if (isInsert(r)) for (const id of ids) between(fx, id, "여행", 70000); return null; } });
+  same([result.counts, ids.every((id) => planOf(fx, "2027-01", id) === "여행=70000"), result.log.filter(isUndo).map((r) => r.query.split("and(").length - 1)], [COUNTS(20, 0, 20), true, [100, 40]], "4 도로 뺄 줄이 많으면 100줄씩 나눠 보낸다(주소가 길어 거절되지 않게)");
+});
 await scene("4 넣는 사이 다른 이름의 0원 줄이 들어옴", async (fx) => {
   const ids = crowd(fx, 2);
   const result = await stage(fx, { hook: (r) => { if (isInsert(r)) between(fx, ids[1], "여행", 0); return null; } });
@@ -197,8 +218,7 @@ await scene("4 0원 줄을 치우는 사이 금액이 들어감", async (fx) => 
   turnOn(fx); seedPlan(fx, "2027-01", [["식비", 0], ["교통", 0]]);
   const clears = (r) => r.method === "DELETE" && r.table === "accountbook_budgets";
   const result = await stage(fx, { hook: (r) => { if (clears(r)) fx.db.accountbook_budgets.find((row) => row.month === "2027-01" && row.category === "식비").amount = 420000; return null; } });
-  same([result.counts, result.left, planOf(fx, "2027-01"), savedDue(fx)], [COUNTS(1, 0), true, "식비=420000", "2026-12-29"], "4 0원 줄만 치운다: 그 사이 사람이 적은 금액은 지우지도 덮지도 않는다");
-  await clock("2026-12-30 09:10", async () => { const next = await stage(fx); same([next.counts, planOf(fx, "2027-01"), savedDue(fx)], [COUNTS(1, 0, 1), "식비=420000", "2027-01-29"], "4 다음 날 이미 있는 달로 끝낸다"); });
+  same([result.counts, result.left, planOf(fx, "2027-01"), savedDue(fx)], [COUNTS(1, 0, 1), false, "식비=420000", "2027-01-29"], "4 0원 줄만 치운다: 그 사이 사람이 적은 금액은 지우지도 덮지도 않고, 다시 읽어 이미 있는 달로 끝낸다");
 });
 for (const [label, reply, next, plans] of [
   ["하나도 저장하지 않고 빈 답", async () => [], COUNTS(2, 2), 2],
@@ -213,6 +233,7 @@ for (const [label, hook, after, budgets] of [
   ["넣기의 답을 잃음(들어감)", lost(isInsert), COUNTS(1, 0, 1), FULL],
   ["넣기의 답도 저장도 없음", (r) => (isInsert(r) ? failure(503, "down") : null), COUNTS(1, 1), ""],
   ["겹침이 아닌 거절", refused(isInsert), COUNTS(1, 1), ""],
+  ["지운 가계부 때문의 거절(외래 키 — 저장소는 이것도 409 로 답한다)", (r) => (isInsert(r) ? new Response(JSON.stringify({ code: "23503", details: "Key (household_id)=(00000000-0000-4000-8000-000000000000) is not present in table \"households\".", hint: null, message: "insert or update on table \"accountbook_budgets\" violates foreign key constraint" }), { status: 409, headers: { "content-type": "application/json" } }) : null), COUNTS(1, 1), ""],
   ["넣은 뒤 다시 읽지 못함", (() => { let sent = false; return (r) => { if (isInsert(r)) sent = true; return sent && isMonthRead("2027-01")(r) ? failure(400, "read") : null; }; })(), COUNTS(1, 0, 1), FULL],
   ["날을 옮기지 못함", refused(isDueMove), COUNTS(1, 0, 1), FULL],
   ["날을 옮긴 답을 잃음", lost(isDueMove), COUNTS(0, 0), FULL],
@@ -316,8 +337,26 @@ await scene("5 한 가계부의 줄이 1,000개를 넘음", async (fx) => {
 });
 await scene("5 넣은 뒤 다시 읽기가 1,000줄에서 잘림", async (fx) => {
   const ids = crowd(fx, 3);
-  const result = await stage(fx, { hook: (r) => { if (isInsert(r)) { for (let i = 0; i < 998; i += 1) between(fx, ids[1], `사람 줄${i}`, 3); between(fx, ids[2], "여행", 3); } return null; } });
-  same([result.counts, result.left, ids.map((id) => savedDue(fx, id)), planOf(fx, "2027-01", ids[1]).includes("보험=")], [COUNTS(3, 1), true, ["2027-01-29", "2026-12-29", "2026-12-29"], false], "5 다시 읽지 못한 가계부는 ‘넣음’ 으로 세지 않고 날을 옮기지 않는다");
+  fx.db.__max_rows = 1000;
+  const own = Array.from({ length: 998 }, (_, i) => [`사람 줄${i}`, 1]);
+  const result = await stage(fx, { hook: (r) => { if (isInsert(r)) { for (const [name, amount] of own) between(fx, ids[1], name, amount); between(fx, ids[2], "여행", 1); } return null; } });
+  same([result.counts, result.left, ids.map((id) => savedDue(fx, id))], [COUNTS(3, 0, 1), true, ["2026-12-29", "2027-01-29", "2026-12-29"]], "5 다 읽지 못했으면 섞인 것이 보인 가계부만 끝내고 나머지는 날을 옮기지 않는다");
+  same(ids.map((id) => planOf(fx, "2027-01", id)), ["", text(own), "여행=1"], "5 섞였는지 모르는 가계부에서도 방금 넣은 줄을 도로 뺀다(사람이 정한 예산만 남는다)");
+  await clock("2026-12-30 09:10", async () => { const next = await stage(fx); same([next.counts, next.left, ids.map((id) => planOf(fx, "2027-01", id))], [COUNTS(2, 1, 1), false, [FULL, text(own), "여행=1"]], "5 다음 날 다시 보고 빈 달에만 넣는다"); });
+});
+await scene("5 0원 줄 999개", async (fx) => {
+  // 0원 줄을 남긴 채 넣으면 그 달이 1,000줄을 넘어 웹 예산 화면이 뒤쪽 줄을 보지 못하고, 그 화면에서 저장하면 보이지 않던 줄이 사라진다.
+  fx.db.__max_rows = 1000;
+  turnOn(fx, [["힣 둘", 6], ["힣 하나", 5]]); seedPlan(fx, "2027-01", Array.from({ length: 999 }, (_, i) => [`가 ${String(i).padStart(3, "0")}`, 0]));
+  const result = await stage(fx), card = strip(cardOf(await open(fx, "2027-01")));
+  same([result.counts, result.left, planOf(fx, "2027-01"), card.includes("켜짐"), card.includes("달라요")], [COUNTS(1, 1), false, "힣 둘=6,힣 하나=5", true, false], "5 0원 줄이 많던 달도 넣은 뒤에는 넣은 줄만 있고 웹 화면이 모두 읽는다");
+});
+await scene("5 0원 줄이 1,000개를 넘는 가계부가 앞에 있음", async (fx) => {
+  fx.db.__max_rows = 1000;
+  const ids = crowd(fx, 3);
+  seedPlan(fx, "2027-01", [["식비", 300000], ...Array.from({ length: 1200 }, (_, i) => [`가 ${i}`, 0])], ids[0]); seedPlan(fx, "2027-01", [["여행", 70000]], ids[1]); seedPlan(fx, "2027-01", [["여행", 0]], ids[2]);
+  const result = await stage(fx), sent = result.log.filter(isInsert).map((r) => [...new Set(JSON.parse(r.body).map((row) => row.household_id))]);
+  same([result.counts, result.left, planOf(fx, "2027-01", ids[1]), planOf(fx, "2027-01", ids[2]), sent], [COUNTS(3, 1, 2), false, "여행=70000", FULL, [[ids[2]]]], "5 0원 줄이 다른 가계부의 값 있는 줄을 가리지 않고(빈 달에만 넣으러 간다), 가려져 보이지 않는 0원 줄도 치운다");
 });
 await scene("5 겹친 뒤 다시 읽기가 1,000줄에서 잘림", async (fx) => {
   const ids = crowd(fx, 3);
@@ -350,10 +389,27 @@ await scene("5 정기 반영이 많은 날", async (fx) => {
   turnOn(fx);
   // 정기 규칙이 많아 앞 단계가 몫을 다 쓴 날에도 실행 전체가 한도 안이고, 자동 리포트·정리·실행 기록은 돈다.
   for (let i = 0; i < 300; i += 1) { const id = addHousehold(fx, uuid(500 + i)); fx.db.household_members.push({ household_id: id, user_id: "user-bin", role: "owner", created_at: "2026-07-01T00:00:00.000Z" }); fx.db.accountbook_recurring.push({ id: `rule-${i}`, household_id: id, type: "expense", amount: 1000 + i, category: "구독", memo: `구독${i}`, payment_method: "", day_of_month: 29, user_id: "user-bin", is_active: true, last_applied_month: "2026-11", created_at: "2026-07-01T00:00:00+09:00" }); }
-  const { log, run, error } = await cron(fx);
+  fx.db.accountbook_transaction_audit = [...(fx.db.accountbook_transaction_audit || []), { id: 9183, created_at: "2026-01-01T00:00:00.000Z" }];
+  const { log, run, error } = await cron(fx), swept = !fx.db.accountbook_transaction_audit.some((row) => row.id === 9183);
+  check(() => assert(swept && run.cleanup.ok === true && run.cleanup.audit_deleted >= 1 && !run.reports.skipped_run && log.some((r) => r.query.includes("cron_report_cursor_v22930")), show(run)), "5 정기 반영이 많은 날에도 자동 리포트 단계와 기록 정리가 건너뛰지 않고 실제로 돈다");
   check(() => assert(!error && log.length <= 50 && ["recurring", "budgets", "reports", "cleanup"].every((stageName) => run?.[stageName] && !run[stageName].error) && run.recurring.applied > 0 && show(run.budgets) === show(COUNTS(0, 0, 0, 0, 0, 0, { left: true, partial: true })), `${error} DB ${log.length} ${show(run)}`), "5 정기 반영이 많은 날에도 한 실행의 호출은 50 이하이고 단계가 모두 오류 없이 돈다(매달 예산은 다음 날로)");
   await clock("2026-12-30 09:10", async () => { const next = await cron(fx); same([next.error, next.run.budgets, planOf(fx, "2027-01"), savedDue(fx)], [null, COUNTS(1, 1), FULL, "2027-01-29"], "5 정기 반영이 많아 못 넣은 가계부는 다음 날 넣는다"); });
 });
+await scene("5 월요일이면서 넣는 날", async (fx) => {
+  // 정기 기록 60 · 매달 예산 한 곳 · 주간 리포트 40곳이 한 실행에 몰린다. 네 단계가 모두 실제로 일하고, 못 만든 리포트는 다음 날 잇는다.
+  fx.db.accountbook_recurring.length = 0; turnOn(fx, PLAN, "2027-03-29");
+  for (let i = 0; i < 60; i += 1) {
+    const id = addHousehold(fx, uuid(500 + i));
+    fx.db.household_members.push({ household_id: id, user_id: "user-bin", role: "owner", created_at: "2026-07-01T00:00:00.000Z" });
+    fx.db.accountbook_recurring.push({ id: `rule-${i}`, household_id: id, type: "expense", amount: 1000 + i, category: "구독", memo: `구독${i}`, payment_method: "", day_of_month: 29, user_id: "user-bin", is_active: true, last_applied_month: "2027-02", created_at: "2026-07-01T00:00:00+09:00" });
+    if (i >= 40) continue;
+    putSetting(fx, `free_report_preference:${id}`, JSON.stringify({ household_id: id, household_name: `예시 ${i}`, enabled: true, weekly: true, monthly: true }));
+    for (let day = 22; day <= 24; day += 1) fx.db.transactions.push({ id: `t-${i}-${day}`, household_id: id, user_id: "user-bin", transaction_date: `2027-03-${day}`, type: "expense", amount: 1000 * day, category: "식비", memo: "장보기", payment_method: "", source_channel: "web", created_at: `2027-03-${day}T03:00:00.000Z` });
+  }
+  const { log, run, error } = await cron(fx);
+  check(() => assert(!error && log.length <= 50 && run.recurring.applied === 60 && show(run.budgets) === show(COUNTS(1, 1)) && planOf(fx, "2027-04") === FULL && run.reports.generated > 0 && run.cleanup.ok === true, `${error} DB ${log.length} ${show(run)}`), "5 정기 기록·매달 예산·주간 리포트가 몰린 날: 네 단계가 모두 일하고 호출은 50 이하다");
+  await clock("2027-03-30 09:10", async () => { const next = await cron(fx); check(() => assert(!next.error && next.log.length <= 50 && next.run.reports.generated > run.reports.generated && show(next.run.budgets) === show(COUNTS(0, 0)), show(next.run)), "5 못 만든 리포트는 다음 날 더 많이 만들어 잇는다"); });
+}, { when: "2027-03-29 09:10" });
 await scene("5 보통 날의 호출 수", async (fx) => {
   await cron(fx); // 그날의 첫 실행(리포트 등)
   const quiet = await cron(fx);

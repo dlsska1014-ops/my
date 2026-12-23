@@ -75,10 +75,12 @@ async function readMonthlyBudgetSettingsV229183(env, householdId = "") {
 }
 
 // 다음에 넣는 달과 때. 예약 실행은 매일 09:10(KST)에 돈다. 넣는 날이 앞에 있으면 그 날짜, 이미 되었으면(못 넣고 남은 때) 바로 다음 실행이다 — 09:10 부터 09:30 까지는 오늘 실행이 이 가계부를 지나갔는지 모르므로 둘 다 말한다.
+// 넣을 달이 내일 바뀌는 날(달이 바뀌기 나흘 전)에는 오늘만 말한다: 내일 실행은 이 달에 넣지 않는다.
 function monthlyBudgetNextV229183(due = "", now = nowKstDate()) {
-  const today = formatDate(now), minute = now.getHours() * 60 + now.getMinutes();
-  const run = minute < 570 ? today : kakaoShiftYmdV229163(today, 1);
-  return due > run ? monthlyBudgetFillsAtV229183(monthlyBudgetTargetMonthV229183(due)) : { month: monthlyBudgetTargetMonthV229183(run), when: minute < 550 ? "오늘 아침" : minute < 570 ? "오늘이나 내일 아침" : "내일 아침" };
+  const today = formatDate(now), tomorrow = kakaoShiftYmdV229163(today, 1), minute = now.getHours() * 60 + now.getMinutes();
+  const run = minute < 570 ? today : tomorrow, month = monthlyBudgetTargetMonthV229183(run);
+  if (due > run) return monthlyBudgetFillsAtV229183(monthlyBudgetTargetMonthV229183(due));
+  return { month, when: run === tomorrow ? "내일 아침" : minute >= 550 && monthlyBudgetTargetMonthV229183(tomorrow) === month ? "오늘이나 내일 아침" : "오늘 아침" };
 }
 function monthlyBudgetFillsAtV229183(month = "") {
   const date = monthlyBudgetFillDateV229183(month);
@@ -141,7 +143,7 @@ async function clearMonthlyBudgetV229183(env, householdId = "") {
   return withHouseholdSettingsRmw(env, householdId, () => supabase(env, `/rest/v1/accountbook_settings?key=in.(${Object.values(monthlyBudgetKeysV229183(householdId)).map(encodeURIComponent).join(",")})`, { method: "DELETE", headers: { Prefer: "return=minimal" } }));
 }
 
-// 그 달이 비어 있으면 매달 값을 넣는다(앞 달 복사와 같은 넣기·확인 — my/groups-budget-bulk.js). 그 달이 다음에 넣을 달이면 날을 그다음 달 것으로 옮긴다: 넣은 뒤 사람이 비워도 예약 실행이 다시 넣지 않는다.
+// 그 달이 비어 있으면 매달 값을 넣는다(앞 달 복사와 같은 넣기·확인 — my/groups-budget-bulk.js). 그 달이 다음에 넣을 달(카드가 말하는 그 달 — monthlyBudgetNextV229183)이면 날을 그다음 달 것으로 옮긴다: 넣은 뒤 사람이 비워도 예약 실행이 다시 넣지 않는다.
 // 옮기지 못해도 예약 실행이 ‘이미 있음’ 으로 보고 옮긴다. 읽은 날 그대로일 때만 바꾼다(그사이 끄거나 다시 켠 것을 덮지 않는다). 돌려주는 값: saved · same · configured · unknown · off(꺼져 있음).
 async function fillMonthFromMonthlyBudgetV229183(env, householdId = "", month = "") {
   return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
@@ -149,8 +151,7 @@ async function fillMonthFromMonthlyBudgetV229183(env, householdId = "", month = 
     const state = monthlyBudgetStateV229183(stored, householdId);
     if (!state.on) return "off";
     const status = await fillEmptyBudgetMonthV229183(env, householdId, month, state.rows, current, assertFresh);
-    const today = formatDate(nowKstDate()), pending = monthlyBudgetTargetMonthV229183(state.due > today ? state.due : today);
-    if (status !== "unknown" && month === pending) {
+    if (status !== "unknown" && month === monthlyBudgetNextV229183(state.due).month) {
       await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(monthlyBudgetKeysV229183(householdId).due)}&value=eq.${encodeURIComponent(state.due)}`, {
         method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ value: monthlyBudgetFillDateV229183(addMonthsYm(month, 1)) }),
       }).catch((err) => rememberOpsEvent({ kind: "my_monthly_budget_failed", severity: "warn", path: "/my/monthly-budget/fill", method: "POST", detail: `due:${safeError(err)}` }));
