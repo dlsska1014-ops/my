@@ -28,6 +28,9 @@ import {
   incomeBudgetRows, parseBudgetFormAmount, recurringSummary,
 } from "../my/groups-budget-bulk.js";
 import {
+  monthlyBudgetCardV229183, monthlyBudgetKeysV229183, monthlyBudgetStateV229183,
+} from "../my/monthly-budget-v229183.js";
+import {
   findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth,
   markRecurringAppliedOnEditV229169, recurringFormProblem,
 } from "../my/settings-page.js";
@@ -51,6 +54,7 @@ import { moneyPlanTabsCss, renderMoneyPlanTabs } from "../my/money-plan-home-lay
 import {
   budgetPlanOutsideV229151, renderBudgetCopyCardV229182, renderBudgetPlanCatsV229151,
   renderBudgetPlanHeroV229151, renderBudgetPlanIncomeV229151, renderBudgetPlanRecurringV229151,
+  renderMonthlyBudgetCardV229183,
 } from "./budget-plan-render-v229151.js";
 import { addQueryToUrl } from "../auth/local-login-pages.js";
 import { addMonthsYm, viewedMonthLabel } from "../domain/analytics.js";
@@ -105,6 +109,8 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   const nextMonth = addMonthsYm(month, 1);
   // V22.9.182: ‘앞 달 예산 복사’ 카드는 예산을 고칠 수 있는 사람이 이번 달이나 그 뒤 달을 볼 때만이다(지난 달 화면·저장하지 못해 다시 그린 편집 화면에는 없다).
   const mayCopyV229182 = roleCanEdit && !budgetDraft && month >= currentMonthKst() && Boolean(validMonth(prevMonth));
+  // V22.9.183: ‘매달 같은 예산’ 카드도 예산을 고칠 수 있는 사람이 이번 달이나 그 뒤 달을 볼 때만이다. 두 줄(매달 값·다음에 넣는 날)은 사용자 분류를 읽는 설정 읽기에 얹어 호출 수가 그대로다.
+  const monthlyReadV229183 = roleCanEdit && !budgetDraft && month >= currentMonthKst() ? { keys: Object.values(monthlyBudgetKeysV229183(householdId)), values: null } : null;
   const customNoteV229171 = {};
   const [members, rawRows, budgetRead, customCategories, refund, recurringRules] = await Promise.all([
     fetchHouseholdMembers(env, householdId),
@@ -114,7 +120,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
     fetchBudgets(env, householdId, month, { strict: true }).then(async (list) => ({ ok: true, rows: list, fingerprint: await budgetPlanFingerprint(list),
       copyFrom: mayCopyV229182 && !budgetCopyRowsV229182(list).length ? await fetchBudgets(env, householdId, prevMonth, { strict: true }).catch((error) => { rememberOpsEvent({ kind: "budget_copy_source_read_failed", severity: "warn", path: "/budgets", method: "GET", detail: safeError(error) }); return []; }) : [] })).catch((error) => ({ ok: false, rows: [], error })),
     // V22.9.171 C-1: 사용자 분류는 예전처럼 한 번 너그럽게 읽고, 그 읽기가 실패를 빈 값으로 바꿨으면(readNote) ‘분류에 없는 이름’ 안내를 띄우지 않는다(호출 수·실패 셈 그대로).
-    fetchCustomCategories(env, householdId, { readNote: customNoteV229171 }),
+    fetchCustomCategories(env, householdId, { readNote: customNoteV229171, also: monthlyReadV229183 }),
     // V22.9.80 V76 M-7: 연결한 환불 차감(플래그가 꺼져 있으면 요청 없음). 같은 단계라 직렬 깊이는 그대로다.
     loadRefundDeductions(env, { householdId, start: `${month}-01`, end: nextMonthStart(month) }),
     // V22.9.151: 정기 요약 카드(켜 둔 규칙의 합 — 정기 화면 머리 숫자와 같은 값)용. 같은 단계라 직렬 깊이는 그대로다. 못 읽으면 카드는 링크만 둔다.
@@ -199,10 +205,18 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   const topHtml = `<header class="pl2Top"><h1>${monthNumber}월 예산</h1><nav class="k2Month" aria-label="달 이동">${validMonth(prevMonth) ? `<a href="${escapeHtml(pageHref(prevMonth))}" aria-label="${escapeHtml(monthTitle(prevMonth))} 예산 보기"></a>` : `<a aria-disabled="true" aria-label="앞 달 없음"></a>`}<b>${escapeHtml(monthTitle(month))}</b>${validMonth(nextMonth) ? `<a href="${escapeHtml(pageHref(nextMonth))}" aria-label="${escapeHtml(monthTitle(nextMonth))} 예산 보기"></a>` : `<a aria-disabled="true" aria-label="다음 달 없음"></a>`}</nav>`
     + (households.length > 1 ? `<form class="pl2House" method="get" action="/budgets"><input type="hidden" name="month" value="${escapeHtml(month)}"/><label class="k2Sr" for="pl2HouseSelect">가계부</label><select id="pl2HouseSelect" name="household_id">${householdOptions}</select><button type="submit">보기</button></form>` : "")
     + `</header>`;
-  const flashHtml = (msg ? `<p class="k2Flash" role="status">${budgetPlanMessage(msg, { month }) || escapeHtml(householdPageMessage(msg))}</p>` : "")
+  // V22.9.183: 그 달 예산이나 설정 두 줄을 읽지 못했으면 카드가 없다(모르는 것을 ‘꺼짐’ 으로 보이지 않는다).
+  const monthlyCardV229183 = budgetRead.ok && monthlyReadV229183?.values ? monthlyBudgetCardV229183({ state: monthlyBudgetStateV229183(monthlyReadV229183.values, householdId), budgets, month }) : null;
+  const monthlyHtml = renderMonthlyBudgetCardV229183({ card: monthlyCardV229183, center: budgetCenterSummary([], safeArray(monthlyCardV229183?.rows)), month, householdId });
+  // 예산을 저장한 뒤 매달 값과 다르면 그대로라는 것을, 그 달을 비웠으면 켜져 있다는 것을, 앞 달을 복사한 뒤 꺼져 있으면 켜 둘 수 있다는 것을 알림 끝에 붙인다.
+  const savedV229183 = /^budget_saved(?:_|$)/.test(msg);
+  const monthlyNote = savedV229183 && monthlyCardV229183?.kind === "diff" ? " 매달 같은 예산은 그대로예요. 앞으로도 이 금액을 쓰려면 아래 ‘매달 같은 예산’에서 바꿔 주세요."
+    : savedV229183 && monthlyCardV229183?.kind === "empty" ? " 매달 같은 예산은 켜져 있어요. 그만 쓰려면 아래에서 ‘끄기’를 눌러 주세요."
+    : monthlyCardV229183?.kind === "off" && msg === "budget_copied" ? " 매달 그대로 쓰려면 아래 ‘매달 같은 예산’을 켜 두세요." : "";
+  const flashHtml = (msg ? `<p class="k2Flash" role="status">${budgetPlanMessage(msg, { month, next: monthlyCardV229183?.next || null, target: String(url.searchParams.get("put") || "") }) || escapeHtml(householdPageMessage(msg))}${monthlyNote}</p>` : "")
     + (err ? `<p class="k2Flash is-error" role="alert">${budgetPlanMessage(err, { month }) || escapeHtml(householdPageMessage(err))}</p>` : "");
   const heroHtml = renderBudgetPlanHeroV229151({ center, monthLabel: budgetMonthLabel, elapsedRate, refundNote: budgetRefundNote, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed) });
-  const copyHtml = renderBudgetCopyCardV229182({ center: budgetCenterSummary([], safeArray(budgetRead.copyFrom)), month, previousMonth: prevMonth, householdId });
+  const copyHtml = monthlyCardV229183?.kind === "empty" ? monthlyHtml : renderBudgetCopyCardV229182({ center: budgetCenterSummary([], safeArray(budgetRead.copyFrom)), month, previousMonth: prevMonth, householdId });
   // V22.9.182: 이번 달 화면에서 다음 달 예산을 미리 정하러 가는 길(예산이 없으면 그 화면이 이번 달 예산을 복사하는 카드를 보인다). 읽기는 늘지 않는다.
   const nextPlanV229182 = canEdit && month === currentMonthKst() && validMonth(nextMonth) ? { href: pageHref(nextMonth), label: `${Number(nextMonth.slice(5, 7))}월 예산도 미리 정하기` } : null;
   const catsHtml = renderBudgetPlanCatsV229151({ next: nextPlanV229182, center, expensePlans, legacyTotal, canEdit, monthLabel: budgetMonthLabel, totalFormHtml, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed), outside: budgetPlanOutsideV229151({ rows, center, refundDeductions: refund.entries || [] }), unregistered: unregisteredV229171, categoryHref: roleCanEdit ? `/keyword-guide?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}#myCategories` : "" });
@@ -211,7 +225,7 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   const helpHtml = `<details class="k2Card pl2Help calculationHelp"><summary>계산 기준 보기</summary><p>실제 수입 = 수입 거래 합계 · 예상 수입 = 수입 종류별 계획 합계 · 전체 지출 예산 = 지출 분류별 한도 합계(분류별 한도가 없으면 전체 예산 한 줄) · 남은 예산 = 전체 지출 예산 - 예산에 드는 지출입니다. 상위·하위 분류의 사용액은 겹칠 수 있으며 전체 사용액은 거래마다 한 번만 셉니다.</p></details>`;
   // ‘고치기’ 링크는 접힌 편집기를 열어 준다(스크립트가 없으면 편집기 머리로 가서 직접 연다).
   const openScript = `<script>(function(){var d=document.getElementById("plan");if(!d||d.tagName!=="DETAILS")return;function open(){d.open=true;}document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("[data-pl2-edit]"):null;if(a)open();});if(location.hash==="#plan")open();})();</script>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(appName(env))} · 수입·예산</title><style>${moneyPlanTabsCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1100px;margin:0 auto;padding:16px 16px 126px}</style><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("budgets", { month, householdId, householdName: householdChoiceLabelV229118(selected, households) || selected.name, role: String(selected.role || "") })}<main class="wrap k2 pl2">${renderMoneyPlanTabs("budgets", { month, householdId })}${topHtml}${flashHtml}${heroHtml}${copyHtml}${catsHtml}${incomeHtml}${recurringHtml}${editorHtml}${helpHtml}</main>${openScript}</body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(appName(env))} · 수입·예산</title><style>${moneyPlanTabsCss()}*,*:before,*:after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f6f7fb;color:#101828;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1100px;margin:0 auto;padding:16px 16px 126px}</style><link rel="stylesheet" href="${LEDGER_KIT_CSS_ASSET_PATH}"/></head><body>${renderUnifiedNav("budgets", { month, householdId, householdName: householdChoiceLabelV229118(selected, households) || selected.name, role: String(selected.role || "") })}<main class="wrap k2 pl2">${renderMoneyPlanTabs("budgets", { month, householdId })}${topHtml}${flashHtml}${heroHtml}${copyHtml}${catsHtml}${incomeHtml}${monthlyCardV229183?.kind === "empty" ? "" : monthlyHtml}${recurringHtml}${editorHtml}${helpHtml}</main>${openScript}</body></html>`);
 }
 
 function normalizeRecurringDay(value) {

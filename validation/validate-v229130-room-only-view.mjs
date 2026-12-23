@@ -196,7 +196,7 @@ async function roomViewJar(fx, { user = U_ALIAS, room = ROOM, path = "/my" } = {
   if (!jar.scope()) throw new Error(`no room view session: ${opened.status} ${opened.location} ${lastRoomOpen()}`);
   return jar;
 }
-const coreSnapshot = (fx) => JSON.stringify(["transactions", "households", "household_members", "users", "budgets", "accountbook_user_identities", "accountbook_user_security"].map((table) => fx.db[table] || []));
+const coreSnapshot = (fx) => JSON.stringify(["transactions", "households", "household_members", "users", "accountbook_budgets", "accountbook_user_identities", "accountbook_user_security"].map((table) => fx.db[table] || []));
 // 설정 표까지 넣은 모습(독립 검토 1 P2). 방 열기 진단 기록(누를 때마다 시각이 바뀐다)만 뺀다.
 const settingsSnapshot = (fx) => JSON.stringify((fx.db.accountbook_settings || []).filter((row) => !String(row.key).startsWith("kakao_room_open_probe_v229105:")).map((row) => [row.key, row.value]).sort());
 const hasAny = (text, words) => words.filter((word) => String(text).includes(word));
@@ -427,7 +427,7 @@ await roomFixture(async (fx, { hh }) => {
   // 모든 저장 요청: 로그인하지 않은 사람과 같고, 저장소가 바뀌지 않는다.
   const posts = [
     ["/my/transactions", { household_id: hh, month: "2026-11", text: "방전용시험 1300원" }], ["/my/transactions/bulk", { household_id: hh, month: "2026-11", action: "undo", at: "x" }], ["/my/update", { household_id: hh, id: "x" }], ["/my/delete", { household_id: hh, id: "x" }], ["/my/undo", { household_id: hh }], ["/my/restore", { household_id: hh }],
-    ["/my/budget/save", { household_id: hh, category: "식비", amount: "1000" }], ["/my/budget-bulk/save", { household_id: hh }], ["/my/budget-copy/save", { household_id: hh, month: "2026-12" }], ["/my/category-keywords/save", { household_id: hh }], ["/my/category-keywords/bulk-save", { household_id: hh }],
+    ["/my/budget/save", { household_id: hh, category: "식비", amount: "1000" }], ["/my/budget-bulk/save", { household_id: hh }], ["/my/budget-copy/save", { household_id: hh, month: "2026-12" }], ["/my/monthly-budget/save", { household_id: hh, month: "2026-12" }], ["/my/monthly-budget/off", { household_id: hh, month: "2026-12" }], ["/my/monthly-budget/fill", { household_id: hh, month: "2026-12" }], ["/my/category-keywords/save", { household_id: hh }], ["/my/category-keywords/bulk-save", { household_id: hh }],
     ["/my/recurring/save", { household_id: hh }], ["/my/recurring/delete", { household_id: hh }], ["/my/recurring/from-candidate", { household_id: hh }], ["/my/import", { household_id: hh }],
     ["/my/household/update", { household_id: hh, name: "바뀐 이름" }], ["/my/household/delete", { household_id: hh }], ["/my/household/leave", { household_id: hh }], ["/my/household/transfer-owner", { household_id: hh, user_id: WEB_USER }], ["/my/member-policy/save", { household_id: hh, mode: "record_only" }],
     ["/my/setup/name", { household_id: hh, name: "바뀐 이름" }], ["/my/setup/me", { household_id: hh, nickname: "바뀐 사람" }], ["/my/create", { name: "새 가계부" }], ["/my/join", { invite_code: "HOME2265" }],

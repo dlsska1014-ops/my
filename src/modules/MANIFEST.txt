@@ -78,6 +78,8 @@ client/lucian-d-import.js
 my/backup-import.js
 cron/recurring-auto-apply.js
 my/groups-budget-bulk.js
+my/monthly-budget-v229183.js
+cron/monthly-budget-fill-v229183.js
 my/report-challenge.js
 my/reports-premium.js
 my/report-sections-v229151.js

@@ -812,10 +812,13 @@ function kakaoWeekRangeTextV229163(start = "", endExclusive = "") {
 // 돌려주는 값은 formatMessage 와 같이 HTML 이스케이프가 끝난 문장이고, 모르는 코드는 빈 문자열이다.
 // V22.9.182: 앞 달 예산 복사(my/groups-budget-bulk.js handleMyBudgetCopyV229182)의 결과는 달 이름으로 말한다(month = 보고 있는 달 — ‘지난달’ 이라 하면 12월에 1월 화면을 열었을 때
 // 11월인지 12월인지 헷갈린다). 답 없이 끊긴 때(unknown)만 넣었는지 모르고, 나머지 오류는 넣지 않은 것이 분명하다.
-function budgetPlanMessage(code = "", { month = "" } = {}) {
+// V22.9.183: 매달 같은 예산(my/monthly-budget-v229183.js handleMyMonthlyBudgetV229183)의 결과. next = 화면이 방금 읽은 다음에 넣는 달과 때({ month, when }) — 없으면(못 읽음·그사이 꺼짐) 때를 말하지 않는다.
+// target = 켜거나 바꾸면서 바로 넣은 달(결과 주소의 put). 없거나 달 꼴이 아니면 ‘다음 달’ 이라 한다.
+function budgetPlanMessage(code = "", { month = "", next = null, target = "" } = {}) {
   const text = String(code || "");
   if (/^고정항목 \d{1,6}건 기록(?: · \d{1,6}건은 지출자가 활성 참여자가 아니어서 건너뜀)?$/.test(text)) return escapeHtml(text);
   const shown = Number((validMonth(month) || currentMonthKst()).slice(5, 7)), monthName = `${shown}월`, previousName = `${shown === 1 ? 12 : shown - 1}월`;
+  const nextFill = next ? ` ${Number(next.month.slice(5, 7))}월 예산이 비어 있으면 ${next.when}에 넣어요.` : "", targetName = validMonth(target) ? `${Number(target.slice(5, 7))}월` : "다음 달";
   switch (text) {
     case "budget_copied": return escapeHtml(`${previousName} 예산을 ${monthName}에 복사했어요. 금액은 ‘고치기’에서 바꿀 수 있어요.`);
     case "budget_copy_configured": return escapeHtml(`${monthName} 예산이 이미 있어 복사하지 않았어요. 금액은 ‘고치기’에서 바꿀 수 있어요.`);
@@ -823,6 +826,22 @@ function budgetPlanMessage(code = "", { month = "" } = {}) {
     case "budget_copy_unknown": return escapeHtml(`복사했는지 확인하지 못했어요. 이 화면을 새로 열어 ${monthName} 예산이 들어갔는지 확인해 주세요.`);
     case "budget_copy_busy": return escapeHtml(`다른 예산 저장이 진행 중이라 이 요청은 복사하지 않았어요. 두 번 눌렀다면 첫 번째가 복사했을 수 있으니, 잠시 뒤 이 화면을 새로 열어 확인해 주세요.`);
     case "budget_copy_failed": return escapeHtml(`예산을 복사하지 못했어요. ${monthName}에 넣은 것은 없으니 잠시 뒤 다시 눌러 주세요.`);
+    case "monthly_budget_on": return escapeHtml(`매달 같은 예산을 켰어요.${nextFill}`);
+    case "monthly_budget_on_filled": return escapeHtml(`매달 같은 예산을 켰어요. 비어 있던 ${targetName} 예산에는 지금 넣었어요.`);
+    case "monthly_budget_on_kept": return escapeHtml(`매달 같은 예산을 켰어요. ${targetName} 예산은 이미 있어 그대로 두었어요.${nextFill}`);
+    case "monthly_budget_changed": return escapeHtml(`매달 같은 예산을 ${monthName} 예산으로 바꿨어요. 이미 들어 있는 달은 그대로예요.${nextFill}`);
+    case "monthly_budget_changed_filled": return escapeHtml(`매달 같은 예산을 ${monthName} 예산으로 바꿨어요. 비어 있던 ${targetName} 예산에는 지금 넣었어요.`);
+    case "monthly_budget_off": return escapeHtml("매달 같은 예산을 껐어요. 이미 들어 있는 예산은 그대로예요.");
+    case "monthly_budget_filled": return escapeHtml(`${monthName} 예산에 매달 같은 예산을 넣었어요. 금액은 ‘고치기’에서 바꿀 수 있어요.`);
+    case "monthly_budget_empty": return escapeHtml(`${monthName} 예산이 비어 있어 매달 같은 예산으로 쓸 수 없어요. 예산을 먼저 정해 주세요.`);
+    case "monthly_budget_too_many": return escapeHtml("예산 줄이 100개를 넘어 매달 같은 예산으로 쓸 수 없어요. 쓰지 않는 줄을 지운 뒤 다시 눌러 주세요.");
+    case "monthly_budget_busy": return escapeHtml("같은 가계부의 다른 저장이 진행 중이라 이 요청은 저장하지 않았어요. 두 번 눌렀다면 첫 번째가 저장했을 수 있으니, 잠시 뒤 이 화면을 새로 열어 확인해 주세요.");
+    case "monthly_budget_unknown": return escapeHtml("저장했는지 확인하지 못했어요. 이 화면을 새로 열어 ‘매달 같은 예산’이 어떻게 되어 있는지 확인해 주세요.");
+    case "monthly_budget_failed": return escapeHtml("저장하지 못했어요. ‘매달 같은 예산’은 그대로이니 잠시 뒤 다시 눌러 주세요.");
+    case "monthly_budget_fill_configured": return escapeHtml(`${monthName} 예산이 이미 있어 넣지 않았어요. 금액은 ‘고치기’에서 바꿀 수 있어요.`);
+    case "monthly_budget_fill_off": return escapeHtml(`매달 같은 예산이 꺼져 있어 넣지 않았어요. ${monthName} 예산은 그대로예요.`);
+    case "monthly_budget_fill_unknown": return escapeHtml(`넣었는지 확인하지 못했어요. 이 화면을 새로 열어 ${monthName} 예산이 들어갔는지 확인해 주세요.`);
+    case "monthly_budget_fill_failed": return escapeHtml(`예산을 넣지 못했어요. ${monthName}에 넣은 것은 없으니 잠시 뒤 다시 눌러 주세요.`);
     case "recurring_apply_incomplete": return escapeHtml("고정항목 반영을 끝내지 못했습니다. 일부 기록이 이미 반영되었으므로 거래내역과 반영 상태를 먼저 확인해 주세요.");
     case "budget_month_invalid": return escapeHtml("월 형식이 올바르지 않아 저장하지 않았습니다(예: 2026-07). 다른 달의 예산도 바꾸지 않았습니다.");
     // V22.9.171 C-1: 예산 저장 뒤 분류에 없던 줄 이름을 이 가계부의 분류로 넣은 결과(예산은 셋 모두 저장됨).

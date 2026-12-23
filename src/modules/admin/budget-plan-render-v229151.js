@@ -160,16 +160,54 @@ function renderBudgetCopyCardV229182({ center = null, month = "", previousMonth 
   const income = Number(center?.incomeBudget || 0);
   if (!total && !income) return "";
   const from = `${Number(String(previousMonth).slice(5, 7))}월`, to = `${Number(String(month).slice(5, 7))}월`;
-  const plans = safeArray(center?.budget?.categoryAlerts).map((item) => ({ name: String(item.category || ""), amount: Number(item.budget || 0) })).sort((a, b) => b.amount - a.amount);
-  const top = plans.slice(0, 3).map((row) => `${escapeHtml(row.name)} ${plWonV229151(row.amount)}`).join(" · ");
-  const lines = [
-    !total ? "" : plans.length ? `<b>지출 ${plWonV229151(total)}</b> — ${top}${plans.length > 3 ? ` · 그 밖 ${numberWithCommas(plans.length - 3)}개` : ""}` : `<b>전체 예산 ${plWonV229151(total)}</b> 한 줄`,
-    income ? `<b>예상 수입 ${plWonV229151(income)}</b>` : "",
-  ].filter(Boolean);
+  const lines = budgetPlanSumLinesV229183(center);
   return `<section class="k2Card" id="budgetCopy" aria-labelledby="pl2CopyT"><div class="k2Head"><h2 id="pl2CopyT">${from} 예산 복사</h2></div>`
     + `<p class="pl2Out has-won" style="margin:0">${to} 예산이 아직 없어요. ${from}에 정한 예산을 그대로 넣을 수 있어요.<br/>${lines.join("<br/>")}</p>`
     + `<form method="post" action="/my/budget-copy/save" style="margin:12px 0 0"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><button class="pl2Save" type="submit">${from} 예산을 ${to}에 복사</button></form>`
     + `<p class="pl2Hint" style="margin:10px 0 0">복사한 뒤 금액을 고칠 수 있어요. ${from} 예산은 그대로 있어요.</p></section>`;
+}
+
+// 예산 한 벌의 금액 두 줄(지출·예상 수입) — 앞 달 복사 카드와 매달 같은 예산 카드가 함께 쓴다. center = 그 줄만으로 만든 budgetCenterSummary.
+function budgetPlanSumLinesV229183(center = null) {
+  const total = Number(center?.totalBudget || 0), income = Number(center?.incomeBudget || 0);
+  const plans = safeArray(center?.budget?.categoryAlerts).map((item) => ({ name: String(item.category || ""), amount: Number(item.budget || 0) })).sort((a, b) => b.amount - a.amount);
+  const top = plans.slice(0, 3).map((row) => `${escapeHtml(row.name)} ${plWonV229151(row.amount)}`).join(" · ");
+  return [
+    !total ? "" : plans.length ? `<b>지출 ${plWonV229151(total)}</b> — ${top}${plans.length > 3 ? ` · 그 밖 ${numberWithCommas(plans.length - 3)}개` : ""}` : `<b>전체 예산 ${plWonV229151(total)}</b> 한 줄`,
+    income ? `<b>예상 수입 ${plWonV229151(income)}</b>` : "",
+  ].filter(Boolean);
+}
+
+// V22.9.183 매달 같은 예산 카드. card = my/monthly-budget-v229183.js monthlyBudgetCardV229183 의 결과(null 이면 빈 글), center = card.rows 만으로 만든 budgetCenterSummary. 언제 보이는지는 부르는 곳
+// (admin/budget-center-recurring.js)이 정한다: 예산을 고칠 수 있는 사람이 이번 달이나 그 뒤 달을 볼 때. 켜져 있고 그 달이 비었으면(empty) 앞 달 복사 카드의 자리에, 나머지는 ‘들어오는 돈’ 아래에 온다.
+// 꾸밈은 지금 있는 클래스와 줄 안 모양만 쓴다(화면 CSS 는 1년 캐시 자산이라 그대로 둔다). ‘켜짐’ 표시가 b 인 까닭: .k2Head > span 규칙이 색을 덮는다.
+// 단추의 배경·글자색·테두리에만 !important 를 붙인다: 화면 공통 CSS 가 모든 보내기 단추(button[type="submit"])를 !important 로 꽉 찬 파란 단추로 만들어, 그냥 적으면 [끄기] 까지 파랗게 나온다.
+const PL2_SOFT_BUTTON_V229183 = "width:100%;min-height:44px;margin:0;padding:0 16px;border:0!important;border-radius:14px;background:color-mix(in srgb,var(--k-brand) 12%,var(--k-surf))!important;color:var(--k-acc)!important;font:inherit;font-size:15.5px;font-weight:700;box-shadow:none;cursor:pointer";
+const PL2_QUIET_BUTTON_V229183 = "min-height:44px;margin:0;padding:0 18px;border:1px solid var(--k-line)!important;border-radius:14px;background:transparent!important;color:var(--k-ink)!important;font:inherit;font-size:14.5px;font-weight:600;box-shadow:none;cursor:pointer";
+function renderMonthlyBudgetCardV229183({ card = null, center = null, month = "", householdId = "" } = {}) {
+  if (!card) return "";
+  const monthOf = (ym) => `${Number(String(ym).slice(5, 7))}월`, name = monthOf(month), on = card.kind !== "off";
+  const form = (action, label, style, button) => `<form method="post" action="/my/monthly-budget/${action}" style="${style}"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><button ${button} type="submit">${label}</button></form>`;
+  const soft = `style="${PL2_SOFT_BUTTON_V229183}"`, off = form("off", "끄기", "margin:0", `style="${PL2_QUIET_BUTTON_V229183}"`);
+  const box = (html) => `<p class="pl2Out has-won" style="margin:0">${html}</p>`, hint = (text) => `<p class="pl2Hint" style="margin:10px 0 0">${text}</p>`;
+  const say = (html) => `<p class="pl2Say${plWonClsV229151(html)}" style="margin:12px 0 0;font-size:15px">${html}</p>`;
+  const row = (html) => `<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0">${html}</div>`;
+  const sum = budgetPlanSumLinesV229183(center);
+  let body;
+  if (card.kind === "off") {
+    const short = sum.map((line) => line.split(" — ")[0]).join(" · ");
+    body = box(`켜 두면 ${name} 예산이 다음 달부터 저절로 들어가요.<br/>${short}`) + form("save", `${name} 예산을 매달 쓰기`, "margin:12px 0 0", soft) + hint("달이 바뀌기 3일 전부터, 예산이 비어 있는 다음 달에만 넣어요.");
+  } else if (card.kind === "empty") {
+    const when = card.passed ? `다음에 저절로 넣는 달은 <b>${monthOf(card.next.month)}</b>이에요.` : `<b>${card.next.when}</b>에 저절로 들어가요.`;
+    body = box(`${name} 예산이 아직 없어요. ${when}<br/>${sum.join("<br/>")}`) + row(form("fill", `${name}에 지금 넣기`, "flex:1 1 200px;margin:0", 'class="pl2Save"') + off) + hint(`지금 넣은 뒤 ${name} 금액만 따로 고쳐도 돼요.`);
+  } else if (card.kind === "diff") {
+    const shown = card.diff.slice(0, 3).map((item) => `${escapeHtml(item.name)} ${item.from ? plWonV229151(item.from) : "없음"} → <b>${item.to ? plWonV229151(item.to) : "없음"}</b>`).join(" · ");
+    body = box(sum.join("<br/>")) + say(`${name} 예산과 달라요 — ${shown}${card.diff.length > 3 ? ` · 그 밖 ${numberWithCommas(card.diff.length - 3)}개` : ""}`)
+      + row(form("save", `${name} 예산으로 바꾸기`, "flex:1 1 200px;margin:0", soft) + off) + hint(`그대로 두면 ${name}만 다르게 쓰고, 다음에 넣는 달에는 위 금액이 들어가요.`);
+  } else {
+    body = box(sum.join("<br/>")) + say(`${monthOf(card.next.month)} 예산이 비어 있으면 <b>${card.next.when}</b>에 넣어요.`) + row(off);
+  }
+  return `<section class="k2Card" id="monthlyBudget"${card.kind === "empty" ? "" : ' style="grid-column:1/-1"'} aria-labelledby="pl2MonthlyT"><div class="k2Head"><h2 id="pl2MonthlyT">매달 같은 예산</h2>${on ? '<b class="k2Chip">켜짐</b>' : ""}</div>${body}</section>`;
 }
 
 // 분류별 한도 목록. expensePlans = 저장된 한도 행(이름·금액), center.budget.categoryAlerts = 분류마다 쓴 돈.
@@ -251,5 +289,6 @@ function renderBudgetPlanRecurringV229151({ summary = null, href = "/reserve-pla
 export {
   budgetPlanOutsideV229151, renderBudgetCopyCardV229182, renderBudgetPlanCatsV229151,
   renderBudgetPlanHeroV229151, renderBudgetPlanIncomeV229151, renderBudgetPlanRecurringV229151,
+  renderMonthlyBudgetCardV229183,
 };
 // @build:exports-end

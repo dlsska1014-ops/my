@@ -134,7 +134,7 @@ async function opsCronStatusV22994(env) {
     if (!latest) return { ok: true, last_run_at: null, last_status: null, last_error: null, version: null, rev };
     const status = ["ok", "partial", "error"].includes(latest.status) ? latest.status : "error";
     const errors = Array.isArray(latest.errors) ? latest.errors : [];
-    const note = status === "ok" ? null : opsCronStageNoteV22994("recurring", latest.recurring) || opsCronStageNoteV22994("reports", latest.reports) || opsCronStageNoteV22994("cleanup", latest.cleanup);
+    const note = status === "ok" ? null : opsCronStageNoteV22994("recurring", latest.recurring) || opsCronStageNoteV22994("budgets", latest.budgets) || opsCronStageNoteV22994("reports", latest.reports) || opsCronStageNoteV22994("cleanup", latest.cleanup);
     return {
       ok: true,
       last_run_at: latest.started_at,

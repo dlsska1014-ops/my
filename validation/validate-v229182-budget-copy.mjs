@@ -178,7 +178,7 @@ await scene("3 그대로 넣는다", async (fx) => {
   check(() => assert(log.length <= 9, `DB 호출 ${log.length}`), "3 저장 요청의 DB 호출은 9 이하다");
   check(() => assert(locks(fx) === 0, `잠금 ${locks(fx)}`), "3 잠금이 남지 않는다");
   const after = (await page(fx, here(result.location))).html;
-  check(() => assert(flashOf(after) === "12월 예산을 1월에 복사했어요. 금액은 ‘고치기’에서 바꿀 수 있어요." && !cardOf(after) && />고치기</.test(catsOf(after)), flashOf(after)), "3 돌아온 화면: 결과 글이 있고 카드는 사라지며 ‘고치기’ 가 있다");
+  check(() => assert(flashOf(after) === "12월 예산을 1월에 복사했어요. 금액은 ‘고치기’에서 바꿀 수 있어요. 매달 그대로 쓰려면 아래 ‘매달 같은 예산’을 켜 두세요." && !cardOf(after) && />고치기</.test(catsOf(after)), flashOf(after)), "3 돌아온 화면: 결과 글이 있고 카드는 사라지며 ‘고치기’ 가 있다");
   const again = await press(fx);
   check(() => assert(code(again.location) === "msg=budget_copied" && planOf(fx, "2027-01") === text(PLAN), `${again.decoded} ${planOf(fx, "2027-01")}`), "3 한 번 더 눌러도 같은 결과다(두 번 누름 — ‘이미 있어요’ 라고 하지 않는다)");
   fx.db.accountbook_budgets.find((row) => row.household_id === HH && row.month === "2027-01" && row.category === "식비").amount = 450000;

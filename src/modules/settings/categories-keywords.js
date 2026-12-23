@@ -11,6 +11,9 @@ import { safeArray, safeObject } from "../admin/backup-compare.js";
 import {
   defaultExpenseBudgetNames, incomeBudgetCategory, incomeBudgetName, isIncomeBudgetCategory,
 } from "../my/groups-budget-bulk.js";
+import {
+  monthlyBudgetKeysV229183, monthlyBudgetPlanTextV229183, parseMonthlyBudgetV229183,
+} from "../my/monthly-budget-v229183.js";
 import { BUDGET_CATEGORY_PARENT_ALIASES } from "../domain/budgets.js";
 import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import { mergedOptions } from "../kakao/reply-texts.js";
@@ -602,6 +605,9 @@ async function fetchCustomCategories(env, householdId = "", options = {}) {
   // V22.9.171: options.readNote(물건)를 주면 너그러운 읽기가 실패를 빈 값으로 바꿀 때 note.failed = true 를 남긴다 — 화면이 같은 한 번 읽기로 ‘다 읽었는지’ 를 안다
   // (엄격하게 한 번 더 읽으면 표가 죽었을 때 실패가 두 번 세어지고 호출이 는다).
   const note = options.readNote && typeof options.readNote === "object" ? options.readNote : null;
+  // V22.9.183: options.also = { keys: [...], values: null } 를 주면 같은 설정 읽기 한 번에 그 열쇠들도 읽어 values(Map)에 담는다(예산 화면의 매달 같은 예산 두 줄 — 호출 수 그대로).
+  // 설정을 읽지 못하면 values 는 null 로 남는다(‘꺼짐’ 과 ‘모름’ 을 가른다).
+  const also = options.also && Array.isArray(options.also.keys) ? options.also : null;
   const params = new URLSearchParams();
   params.set("select", "id,household_id,name,type,sort_order,created_at");
   if (householdId) params.set("household_id", `eq.${householdId}`);
@@ -616,7 +622,10 @@ async function fetchCustomCategories(env, householdId = "", options = {}) {
       if (note && !categoriesTableAbsent(err)) note.failed = true;
       return null;
     }),
-    supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, { method: "GET" }).catch((err) => {
+    supabase(env, `/rest/v1/accountbook_settings?key=in.(${[...keys, ...(also ? also.keys : [])].map(encodeURIComponent).join(",")})&select=key,value`, { method: "GET" }).then((list) => {
+      if (also && Array.isArray(list)) also.values = new Map(list.filter((row) => also.keys.includes(row?.key)).map((row) => [row.key, row.value]));
+      return list;
+    }).catch((err) => {
       if (strict) throw err;
       if (note) note.failed = true;
       return [];
@@ -797,8 +806,10 @@ function userCategoryBudgetNoteV229171(names = [], categories = []) {
   return note;
 }
 // 바꾸는 길의 읽기: 분류 표(있으면)와 설정 두 줄(키워드 표·분류 목록)을 함께 엄격하게 — 카카오 키워드 기억(rememberCategoryKeywordV229162)과 같은 읽기다.
-async function readUserCategoryStoreV229171(env, hid = "") {
-  const keys = [categoryKeywordsSettingsKey(hid), categorySettingsKey(hid)];
+// V22.9.183: monthlyBudget 이면 같은 읽기 한 번에 매달 같은 예산의 값(my/monthly-budget-v229183.js)도 읽어 monthlyPlan 으로 돌려준다(분류 지우기가 쓴다).
+async function readUserCategoryStoreV229171(env, hid = "", { monthlyBudget = false } = {}) {
+  const planKey = monthlyBudgetKeysV229183(hid).plan;
+  const keys = [categoryKeywordsSettingsKey(hid), categorySettingsKey(hid), ...(monthlyBudget ? [planKey] : [])];
   const [tableRows, settings] = await Promise.all([
     readOptionalCategoryTable(env, `/rest/v1/accountbook_categories?household_id=eq.${encodeURIComponent(hid)}&select=id,household_id,name,type,sort_order,created_at&order=sort_order.asc,created_at.asc&limit=300`),
     supabase(env, `/rest/v1/accountbook_settings?key=in.(${keys.map(encodeURIComponent).join(",")})&select=key,value`, { method: "GET" }),
@@ -810,7 +821,7 @@ async function readUserCategoryStoreV229171(env, hid = "") {
   const settingsList = normalizeStoredCategoryList(parseStrictSettingsArray(values.get(keys[1]), "categories", { allowItemsObject: true }), hid);
   const tableMode = Array.isArray(tableRows);
   const categories = (tableMode ? tableRows : settingsList).filter((c) => c && String(c.name || "").trim());
-  return { tableMode, settingsList, keywordMap, categories };
+  return { tableMode, settingsList, keywordMap, categories, ...(monthlyBudget ? { monthlyPlan: parseMonthlyBudgetV229183(values.get(planKey)) } : {}) };
 }
 async function upsertUserCategorySettingsRowsV229171(env, rows = []) {
   if (!rows.length) return;
@@ -904,6 +915,8 @@ async function addUserCategoryV229171(env, householdId = "", { name = "", type =
 // 있으면 지우지 않는다(지우면 그 줄이 다시 분류 없는 줄이 되고, 다음 예산 저장이 C-1 로 다시 넣는다). 같은 이름은 예산 셈과 같은 견줌(normalizeText — Codex 처음 검토 P2:
 // 예전에는 글자 그대로 찾아 ‘작업   소모품’ 한도 줄이 그 분류 기록을 세는데도 지웠다). status: category_deleted · category_delete_partial(표 모드에서 키워드 카드만 지움)
 // · category_in_budget · category_gone · category_missing. 잠금·읽기·쓰기 실패는 던진다.
+// V22.9.183: 매달 같은 예산(다음 달에 저절로 넣는 값)에 그 이름의 줄이 있으면 같은 한 번의 쓰기로 함께 뺀다 — 남겨 두면 지운 분류의 한도가 다음 달에 다시 들어온다. status 는
+// category_deleted_monthly, 남는 줄이 없으면(꺼진 것과 같다) category_deleted_monthly_off, 표 모드에서 분류 줄을 못 지웠으면 category_delete_partial_monthly 이다. 풀 수 없는 값은 건드리지 않는다.
 // Codex 처음 검토 P1-8: 표 모드는 키워드 카드를 먼저 지우고 분류 줄을 지운다 — 예전 차례(분류 줄 → 카드)는 둘째가 실패하면 지운 분류의 카드가 남아 그 이름으로 자동
 // 분류가 계속됐고, 편집기 표시 상한 뒤로 밀려 고칠 곳도 없었다. 지금 차례에서 둘째가 실패하면 분류는 남고(목록에 보여 다시 지울 수 있다) 키워드만 비어 있다.
 async function deleteUserCategoryV229171(env, householdId = "", { id = "" } = {}) {
@@ -911,7 +924,7 @@ async function deleteUserCategoryV229171(env, householdId = "", { id = "" } = {}
   const targetId = String(id || "").trim().slice(0, 160);
   if (!targetId) return { status: "category_missing" };
   return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
-    const store = await readUserCategoryStoreV229171(env, hid);
+    const store = await readUserCategoryStoreV229171(env, hid, { monthlyBudget: true });
     const target = store.categories.find((c) => String(c.id || "") === targetId);
     if (!target) return { status: "category_gone" };
     const type = target.type === "income" ? "income" : "expense";
@@ -922,31 +935,35 @@ async function deleteUserCategoryV229171(env, householdId = "", { id = "" } = {}
     const budgetRows = await supabase(env, `/rest/v1/accountbook_budgets?household_id=eq.${encodeURIComponent(hid)}&month=gte.${encodeURIComponent(currentMonthKst())}&amount=gt.0&select=month,category&order=month.asc&limit=1000`, { method: "GET" });
     if (!Array.isArray(budgetRows)) throw new Error("user_category_budget_unreadable");
     if (budgetRows.length >= 1000) return { status: "category_budget_unchecked", name };
-    const inBudget = budgetRows.find((row) => {
+    const sameName = (row) => {
       const raw = String(row?.category || "");
       if (raw === "__total" || isIncomeBudgetCategory(raw) !== (type === "income")) return false;
       return userCategoryNameKeyV229171(type === "income" ? incomeBudgetName(raw) : raw) === budgetKey;
-    });
+    };
+    const inBudget = budgetRows.find(sameName);
     if (inBudget) return { status: "category_in_budget", name, month: String(inBudget.month || "") };
+    const monthlyRows = safeArray(store.monthlyPlan?.rows), monthlyKept = monthlyRows.filter((row) => !sameName(row));
+    const monthlyRow = monthlyKept.length === monthlyRows.length ? [] : [{ key: monthlyBudgetKeysV229183(hid).plan, value: monthlyBudgetPlanTextV229183(store.monthlyPlan.from, monthlyKept) }];
+    const deleted = !monthlyRow.length ? "category_deleted" : monthlyKept.length ? "category_deleted_monthly" : "category_deleted_monthly_off";
     const map = { ...store.keywordMap };
     const cardKey = categoryKeywordKey(type, name);
     const hadCard = Object.prototype.hasOwnProperty.call(map, cardKey);
     delete map[cardKey];
     assertFresh();
     if (store.tableMode) {
-      if (hadCard) await upsertUserCategorySettingsRowsV229171(env, [categoryKeywordMapRowV229162(hid, map).row]);
+      await upsertUserCategorySettingsRowsV229171(env, [...(hadCard ? [categoryKeywordMapRowV229162(hid, map).row] : []), ...monthlyRow]);
       try {
         assertFresh();
         await supabase(env, `/rest/v1/accountbook_categories?id=eq.${encodeURIComponent(targetId)}&household_id=eq.${encodeURIComponent(hid)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
       } catch (err) {
-        if (!hadCard || isUncertainStorageWrite(err)) throw err;
+        if ((!hadCard && !monthlyRow.length) || isUncertainStorageWrite(err)) throw err;
         rememberOpsEvent({ kind: "user_category_delete_pending", severity: "warn", path: "/my/categories/delete", method: "POST", detail: safeError(err) });
-        return { status: "category_delete_partial", name };
+        return { status: monthlyRow.length ? "category_delete_partial_monthly" : "category_delete_partial", name };
       }
     } else {
-      await upsertUserCategorySettingsRowsV229171(env, [settingsCategoriesRowV229162(hid, store.settingsList.filter((c) => String(c.id || "") !== targetId)).row, ...(hadCard ? [categoryKeywordMapRowV229162(hid, map).row] : [])]);
+      await upsertUserCategorySettingsRowsV229171(env, [settingsCategoriesRowV229162(hid, store.settingsList.filter((c) => String(c.id || "") !== targetId)).row, ...(hadCard ? [categoryKeywordMapRowV229162(hid, map).row] : []), ...monthlyRow]);
     }
-    return { status: "category_deleted", name };
+    return { status: deleted, name };
   });
 }
 
@@ -1093,7 +1110,7 @@ export {
   normalizeStoredCategoryList, readOptionalCategoryTable, readUserCategoryStoreV229171,
   registerBudgetNamesAsCategoriesV229171, rememberCategoryKeywordV229162, renderKeywordBulkEditor,
   renderUserCategoryPanelV229171, sameKeywordList, saveCategoryKeywordMap, setCategoryKeywords,
-  storedCategoryNamesV229173, userCategoryBudgetNoteV229171, userCategoryNameKnownV229171,
-  userCategoryRowsV229171, userCategoryTypeHintsV229171,
+  storedCategoryNamesV229173, upsertUserCategorySettingsRowsV229171, userCategoryBudgetNoteV229171,
+  userCategoryNameKnownV229171, userCategoryRowsV229171, userCategoryTypeHintsV229171,
 };
 // @build:exports-end

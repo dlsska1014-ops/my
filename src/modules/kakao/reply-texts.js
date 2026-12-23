@@ -153,7 +153,11 @@ function formatMessageText(msg) {
     category_added_moved: "분류를 더했습니다. 다른 분류에 있던 같은 키워드는 이 분류로 옮겼습니다.",
     category_added_keywords_failed: "분류는 더했지만 키워드를 저장하지 못했습니다. 아래 키워드 카드에서 다시 더해 주세요.",
     category_deleted: "분류를 지웠습니다. 지난 기록의 분류 이름은 그대로 남아 있습니다.",
+    // V22.9.183: 매달 같은 예산에도 그 이름의 줄이 있어 함께 뺀 때(다음 달에 넣는 값 — 이미 들어 있는 예산은 아니다).
+    category_deleted_monthly: "분류를 지웠습니다. ‘매달 같은 예산’에서도 이 분류의 줄을 뺐습니다. 지난 기록의 분류 이름은 그대로 남아 있습니다.",
+    category_deleted_monthly_off: "분류를 지웠습니다. ‘매달 같은 예산’에 남는 줄이 없어 그것도 꺼졌습니다. 지난 기록의 분류 이름은 그대로 남아 있습니다.",
     category_delete_partial: "분류의 키워드는 비웠지만 분류는 지우지 못했습니다. 잠시 뒤 다시 지워 주세요.",
+    category_delete_partial_monthly: "분류의 키워드와 ‘매달 같은 예산’의 이 분류 줄은 비웠지만 분류는 지우지 못했습니다. 잠시 뒤 다시 지워 주세요.",
     category_name_missing: "분류 이름을 적어 주세요. 아무것도 저장하지 않았습니다.",
     category_name_too_long: "분류 이름은 80자까지 쓸 수 있어요. 저장하지 않았습니다.",
     category_name_invalid: "분류 이름에는 글자가 하나 이상 있어야 하고, __ 로 시작하는 이름과 constructor·prototype 은 쓸 수 없어요. 저장하지 않았습니다.",

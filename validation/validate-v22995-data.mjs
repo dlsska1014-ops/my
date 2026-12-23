@@ -269,12 +269,12 @@ await section("6 관리자 표", async () => {
       return { status: response.status, html, section: html.slice(html.indexOf("<h2>최근 예약 실행</h2>"), html.indexOf("<h2>최근 운영 이벤트</h2>")) };
     };
     const empty = await dashboard();
-    ok(empty.status === 200 && empty.section.includes('<td colspan="8">아직 저장된 예약 실행 기록이 없어요.</td>'), "6-a 기록이 없을 때 안내 칸이 여덟 칸을 덮는다");
+    ok(empty.status === 200 && empty.section.includes('<td colspan="9">아직 저장된 예약 실행 기록이 없어요.</td>'), "6-a 기록이 없을 때 안내 칸이 아홉 칸을 덮는다(V22.9.183 매달 예산 칸까지)");
     putSetting(fx, LOG_KEY, JSON.stringify(entries));
     const page = await dashboard();
     const rows = [...page.section.matchAll(/<tr><td>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
-    ok(page.status === 200 && page.section.includes("<thead><tr><th>시작(KST)</th><th>판</th><th>상태</th><th>정기 반영</th><th>자동 리포트</th><th>남은 범위</th><th>기록 정리</th><th>오류 코드</th></tr></thead>"), "6-b 머리줄에 판·남은 범위 열이 있다(시작·판·상태·정기 반영·자동 리포트·남은 범위·기록 정리·오류 코드)");
-    ok(rows.length === 5 && rows.every((row) => (row.match(/<td[ >]/g) || []).length === 8), `6-c 기록 다섯 줄이 모두 여덟 칸이다 (${rows.map((row) => (row.match(/<td[ >]/g) || []).length).join(",")})`);
+    ok(page.status === 200 && page.section.includes("<thead><tr><th>시작(KST)</th><th>판</th><th>상태</th><th>정기 반영</th><th>매달 예산</th><th>자동 리포트</th><th>남은 범위</th><th>기록 정리</th><th>오류 코드</th></tr></thead>"), "6-b 머리줄에 판·남은 범위 열이 있다(시작·판·상태·정기 반영·매달 예산·자동 리포트·남은 범위·기록 정리·오류 코드)");
+    ok(rows.length === 5 && rows.every((row) => (row.match(/<td[ >]/g) || []).length === 9), `6-c 기록 다섯 줄이 모두 아홉 칸이다 (${rows.map((row) => (row.match(/<td[ >]/g) || []).length).join(",")})`);
     ok(rows[2]?.startsWith('<tr><td>2026-11-02 09:10</td><td>V22.9.94-REVIEW-FIXES</td><td class="ok">정상</td>') && rows[2]?.endsWith("<td>생성 0 · 실패 0</td><td>0</td><td>완료</td><td>-</td></tr>"), `6-d 11-02 09:10 운영 기록 줄: 판 V22.9.94-REVIEW-FIXES·남은 범위 0·기록 정리 ‘완료’ (${rows[2]?.slice(0, 260)})`);
     ok(rows[0]?.includes("<td>V22.9.95-FIXTURE</td>") && rows[0]?.includes("<td>생성 3 · 실패 0</td><td>2</td><td>완료 · 감사 1,000건 · 다음 실행에 이어서</td>"), "6-e 감사 기록을 지운 실행은 ‘완료 · 감사 1,000건’과 이어서 할 일, 남은 범위 2 를 보인다(리포트 칸에 남은 범위를 겹쳐 쓰지 않는다)");
     ok(rows[1]?.includes("<td>오류 audit_cleanup_failed · 감사 500건</td><td>cleanup:audit_cleanup_failed</td>"), "6-f 정리 실패 실행은 오류 코드와 그때까지 지운 감사 건수를 보인다");
