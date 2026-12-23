@@ -160,7 +160,7 @@ async function handleMyUserCategoryChangeV229171(request, env, action = "add") {
   if (!selected) return redirectResponse("/my?err=no_household");
   const back = (extra) => redirectResponse(`${keywordEditorLocation("guide", month, selected.id, extra)}#myCategories`);
   if (!canManageMyHousehold(selected.role)) return back({ err: "category_manage_only" });
-  const okCodes = new Set(["category_added", "category_added_moved", "category_deleted"]);
+  const okCodes = new Set(["category_added", "category_added_moved", "category_deleted", "category_deleted_monthly", "category_deleted_monthly_off"]);
   try {
     const result = action === "delete"
       ? await deleteUserCategoryV229171(env, selected.id, { id: String(form.get("category_id") || "") })

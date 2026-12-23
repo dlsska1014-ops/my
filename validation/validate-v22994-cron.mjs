@@ -227,7 +227,9 @@ await fixture(async (fx) => {
   eq(sun.log?.cleanup?.ok, true, "R1-B 리포트 단계 뒤 NLU 정리 단계도 돈다(몫을 남긴다)");
   const missing = ids.filter((id) => !afterSun.includes(id));
   const mon = await runCron(fx, "2026-11-30");
-  ok(missing.every((id) => !!snapshot(fx, weeklyKey(id, "2026-11-29"))), `R1-B 월요일 실행은 아직 못 받은 가계부를 먼저 처리한다 (남은 ${missing.filter((id) => !snapshot(fx, weeklyKey(id, "2026-11-29"))).join(",") || "없음"})`);
+  // V22.9.183: 매달 같은 예산 단계가 하루에 한 번 읽어(넣을 곳이 없는 날도) 리포트 몫이 한 실행에 한 번 줄었다. 예전에는 월요일에 나머지 16곳을 모두 만들었고, 이제 맨 뒤 하나가 화요일로 넘어간다.
+  const late = missing.filter((id) => !snapshot(fx, weeklyKey(id, "2026-11-29")));
+  ok(missing.length === 16 && late.length === 1 && late[0] === "r1b-30", `R1-B 월요일 실행은 아직 못 받은 가계부를 차례대로 먼저 처리하고, 몫이 모자란 맨 뒤 하나만 다음 날로 넘긴다 (못 받은 ${missing.length}곳 중 남은 ${late.join(",") || "없음"})`);
   ok(mon.calls <= 50, `R1-B 월요일 실행 호출 ${mon.calls}회 ≤ 50`);
   let day = "2026-12-01", runs = 0, last = mon;
   while (last.log?.reports?.pending_scopes && runs < 5) { last = await runCron(fx, day); ok(last.calls <= 50, `R1-B ${day} 실행 호출 ${last.calls}회 ≤ 50`); day = `2026-12-0${2 + runs}`; runs += 1; }

@@ -252,9 +252,9 @@ try {
   }
 
   // -------------------------------------------------------------------------
-  // 통과 조건 — 역할별 쓰기 경로 28개(V22.9.182 의 앞 달 예산 복사 포함), 데이터 변경 0건
+  // 통과 조건 — 역할별 쓰기 경로 40개(V22.9.182 의 앞 달 예산 복사, V22.9.183 의 매달 같은 예산 셋 포함), 데이터 변경 0건
   // -------------------------------------------------------------------------
-  // 화면을 옮겨도 권한 판정은 한 칸도 움직이지 않아야 한다. 일곱 경로 ×
+  // 화면을 옮겨도 권한 판정은 한 칸도 움직이지 않아야 한다. 열 경로 ×
   // 권한 없는 네 역할을 실제로 POST 해 보고, 매번 스냅샷을 견준다.
   const cookies = {
     참여자: await fixture.cookieFor("user-wifi"),
@@ -265,6 +265,9 @@ try {
   const writePaths = [
     ["/my/budget-bulk/save", { household_id: householdId, month, budget_category: "식비", budget_amount: "999999" }],
     ["/my/budget-copy/save", { household_id: householdId, month: "2026-08" }],
+    ["/my/monthly-budget/save", { household_id: householdId, month }],
+    ["/my/monthly-budget/off", { household_id: householdId, month }],
+    ["/my/monthly-budget/fill", { household_id: householdId, month: "2026-08" }],
     ["/my/category-keywords/bulk-save", { household_id: householdId, month, return_to: "guide", kw_type: "expense", kw_name: "식비", kw_keywords: "강제저장" }],
     ["/my/household/update", { household_id: householdId, month, name: "가로챈 이름" }],
     ["/my/recurring/save", { household_id: householdId, month, name: "강제 정기지출", amount: "50000", day: "5", type: "expense" }],
@@ -281,7 +284,7 @@ try {
       denied += 1;
     }
   }
-  eq(denied, 28, `역할별 쓰기 경로 ${denied}개를 모두 확인했다`);
+  eq(denied, 40, `역할별 쓰기 경로 ${denied}개를 모두 확인했다`);
 } finally {
   fixture.restore();
 }

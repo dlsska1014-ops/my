@@ -7,6 +7,8 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229183-monthly-budget": "node validation/validate-v229183-monthly-budget.mjs",
+    "validate:v229183-monthly-fill": "node validation/validate-v229183-monthly-fill.mjs",
     "validate:v229182-budget-copy": "node validation/validate-v229182-budget-copy.mjs",
     "validate:v229182-comma-amount": "node validation/validate-v229182-comma-amount.mjs",
     "validate:v229181-first-record": "node validation/validate-v229181-first-record.mjs",

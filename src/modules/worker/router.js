@@ -140,6 +140,8 @@ import {
 import {
   handleMyBudgetBulkSave, handleMyBudgetCopyV229182, handleMyGroupsPage,
 } from "../my/groups-budget-bulk.js";
+import { handleMyMonthlyBudgetV229183 } from "../my/monthly-budget-v229183.js";
+import { runMonthlyBudgetFillV229183 } from "../cron/monthly-budget-fill-v229183.js";
 import { handleReportChallengeSave } from "../my/report-challenge.js";
 import {
   handleAutomaticReportCron, handleCardTargetSave, handleFreeReportsPage, handleMyPremiumPage,
@@ -719,6 +721,19 @@ const ACCOUNTBOOK_WORKER = {
 
       if (url.pathname === "/my/budget-copy/save" && request.method === "POST") {
         return await handleMyBudgetCopyV229182(request, env);
+      }
+
+      // V22.9.183 매달 같은 예산: 켜기·바꾸기, 끄기, 빈 달에 지금 넣기(소유자·관리자 — my/monthly-budget-v229183.js).
+      if (url.pathname === "/my/monthly-budget/save" && request.method === "POST") {
+        return await handleMyMonthlyBudgetV229183(request, env, "save");
+      }
+
+      if (url.pathname === "/my/monthly-budget/off" && request.method === "POST") {
+        return await handleMyMonthlyBudgetV229183(request, env, "off");
+      }
+
+      if (url.pathname === "/my/monthly-budget/fill" && request.method === "POST") {
+        return await handleMyMonthlyBudgetV229183(request, env, "fill");
       }
 
       if (url.pathname === "/my/category-keywords/save" && request.method === "POST") {
@@ -1766,6 +1781,18 @@ const ACCOUNTBOOK_WORKER = {
         run.errors.push(`recurring:${scheduledRunErrorCode(err)}`);
         rememberOpsEvent({ kind: "scheduled_error", severity: "error", path: "/cron/recurring/apply", method: "SCHEDULED", detail: safeError(err) });
       }
+      // V22.9.183 매달 같은 예산: 남는 몫을 다 쓰는 자동 리포트보다 먼저 돈다(뒤에 두면 큰 규모에서 차례가 오지 않는다). 뒤 단계의 몫은 단계가 스스로 남긴다. 읽을 수 없는 매달 값(failed)은
+      // 다음 날에도 그대로라 실행 전체를 오류로 올리지 않고 일부 처리(partial)로 남긴다. 저장소 오류로 던진 것은 다른 단계와 같다.
+      try {
+        const budgetResult = await runMonthlyBudgetFillV229183(env);
+        run.budgets = budgetResult;
+        if (!budgetResult.ok) { if (budgetResult.failed > 0) run.errors.push("budgets:failed"); rememberOpsEvent({ kind: "scheduled_partial", severity: "warn", path: "/cron/budgets/fill", method: "SCHEDULED", detail: `budgets failed=${budgetResult.failed};left=${!!budgetResult.left}` }); }
+      } catch (err) {
+        firstError = firstError || err;
+        run.budgets = { error: scheduledRunErrorCode(err) };
+        run.errors.push(`budgets:${scheduledRunErrorCode(err)}`);
+        rememberOpsEvent({ kind: "scheduled_error", severity: "error", path: "/cron/budgets/fill", method: "SCHEDULED", detail: safeError(err) });
+      }
       try {
         const reportResult = await runAutomaticReports(env);
         run.reports = reportResult;
@@ -1788,7 +1815,7 @@ const ACCOUNTBOOK_WORKER = {
       if (auditCleanup.error) run.errors.push(`cleanup:${auditCleanup.error}`);
       rememberOpsEvent({ kind: "scheduled", severity: "info", path: "/cron/recurring/apply", method: "SCHEDULED", detail: firstError ? "recurring auto apply + free reports + nlu retention completed with errors" : "recurring auto apply + free reports + nlu retention completed" });
       // N-18: 아래에서 던질 실행은 error, 단계 하나라도 덜 끝났거나 정리가 실패하면 partial. 기록 저장은 실패해도 던지지 않는다.
-      run.status = firstError ? "error" : (run.recurring?.ok === false || run.reports?.ok === false || run.cleanup?.error) ? "partial" : "ok";
+      run.status = firstError ? "error" : (run.recurring?.ok === false || run.budgets?.ok === false || run.reports?.ok === false || run.cleanup?.error) ? "partial" : "ok";
       env.__AB_DB_BUDGET.limit = cronBudget;
       await recordScheduledRun(env, run);
       // V22.9.37(관제): 가계부 5개·구독 2개 단위의 부분 처리(partial)는 정상 동작이라 던지지 않는다(매일 "실패"로 보이던 소음).

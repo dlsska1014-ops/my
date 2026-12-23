@@ -38,6 +38,7 @@ import {
   withKakaoUserLifecycleLease,
 } from "../data/users-household-create.js";
 import { householdMyImportSources } from "./backup-import.js";
+import { monthlyBudgetKeysV229183 } from "./monthly-budget-v229183.js";
 import { reportChallengeSettingsKey } from "./report-challenge.js";
 import { cardTargetsKey, freeReportPreferenceKey, saveSettingValue } from "./reports-premium.js";
 import {
@@ -501,7 +502,8 @@ function householdScreenRowsLogicV229154(hid = "") {
     ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
     // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
-    ...[treasurerSwitchKeyV229157(hid), treasurerDefaultsKeyV229157(hid)].map((key) => `key.eq.${encodeURIComponent(postgrestQuotedValueV22979(key))}`),
+    // V22.9.183 매달 같은 예산의 두 줄도 같은 방식이다(남으면 예약 실행이 ‘지운 가계부’ 로 보고 치운다).
+    ...[treasurerSwitchKeyV229157(hid), treasurerDefaultsKeyV229157(hid), ...Object.values(monthlyBudgetKeysV229183(hid))].map((key) => `key.eq.${encodeURIComponent(postgrestQuotedValueV22979(key))}`),
   ].filter(Boolean).join(",");
 }
 

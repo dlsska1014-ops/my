@@ -1043,6 +1043,7 @@ const SCHEDULED_RUN_LOG_CALLS = 2;
 const SCHEDULED_RUN_LOG_BYTES = 16000;
 const SCHEDULED_RUN_RECURRING_FIELDS = ["households", "rules_seen", "scanned", "applied", "deduplicated", "skipped", "failed", "remaining", "pages", "report_rebuilt", "report_rebuild_pending", "report_rebuild_deferred"];
 const SCHEDULED_RUN_REPORT_FIELDS = ["scanned", "generated", "skipped", "invalid", "failed", "pending_scopes"];
+const SCHEDULED_RUN_BUDGET_FIELDS_V229183 = ["due", "filled", "kept", "off", "gone", "failed"]; // 매달 같은 예산 단계(cron/monthly-budget-fill-v229183.js)
 
 function scheduledRunCount(value) {
   const n = Math.floor(Number(value));
@@ -1102,6 +1103,8 @@ function normalizeScheduledRun(entry = {}) {
   // V22.9.131: 자동 리포트가 다시 넣은 범위 수(retry_queued)와 그만둔 가계부 수(gave_up)는 있을 때만 남긴다(0 은 적지 않아 예전 기록과 같은 모양이다.
   // 운영 이벤트는 인스턴스 메모리라 다음 날 보이지 않는다 — 실행 기록이 남는 곳이다). 앞 판은 모르는 칸을 버리고 읽는다.
   if (reports && !reports.error) for (const field of ["retry_queued", "gave_up"]) { const n = scheduledRunCount(entry.reports[field]); if (n) reports[field] = n; }
+  // V22.9.183: 매달 같은 예산 단계의 건수. 이 칸이 없던 예전 기록은 그대로다(관리 화면 ‘-’). 앞 판은 모르는 칸을 버리고 읽는다.
+  const budgets = scheduledRunStage(entry.budgets, SCHEDULED_RUN_BUDGET_FIELDS_V229183, ["left", "partial", "skipped_run"]);
   const cleanup = scheduledRunCleanupStageV22995(entry.cleanup);
   const version = typeof entry.version === "string" && /^V[0-9A-Za-z._-]{1,47}$/.test(entry.version) ? entry.version : "";
   // V22.9.119 O-3 후속 2: 그 실행이 쓴 DB 호출 상한(CRON_DB_CALL_BUDGET, 없거나 잘못된 값이면 50). 이 칸이 없던 예전 기록은 그대로(칸 없음).
@@ -1111,7 +1114,7 @@ function normalizeScheduledRun(entry = {}) {
     status: ["ok", "partial", "error"].includes(entry.status) ? entry.status : "error",
     ...(version ? { version } : {}),
     ...(dbBudget ? { db_budget: dbBudget } : {}),
-    ...(recurring ? { recurring } : {}), ...(reports ? { reports } : {}), ...(cleanup ? { cleanup } : {}),
+    ...(recurring ? { recurring } : {}), ...(budgets ? { budgets } : {}), ...(reports ? { reports } : {}), ...(cleanup ? { cleanup } : {}),
     errors: safeArray(entry.errors).slice(0, 6).map(scheduledRunCode),
   };
 }

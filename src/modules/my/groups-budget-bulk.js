@@ -349,54 +349,67 @@ function budgetCopyRowsV229182(rows = []) {
 // 던지는 오류는 모두 ‘넣지 않은 것이 분명한’ 실패다(읽기 실패·잠금 바쁨·저장소의 거절).
 async function copyBudgetPlanFromPreviousMonthV229182(env, householdId = "", month = "") {
   const previous = addMonthsYm(month, -1);
-  const planKey = (list) => JSON.stringify(list.map((row) => [row.category, row.amount]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
   return withBudgetPlanLease(env, householdId, month, async ({ assertFresh }) => {
     const [current, source] = await Promise.allSettled([fetchBudgets(env, householdId, month, { strict: true }), fetchBudgets(env, householdId, previous, { strict: true })]);
     if (current.status === "rejected") throw current.reason;
+    // 앞 달을 못 읽었어도 그 달에 예산이 있으면 ‘이미 있음’ 은 분명하다
+    if (source.status === "rejected" && !budgetCopyRowsV229182(current.value).length) throw source.reason;
     const rows = budgetCopyRowsV229182(source.value);
-    const done = (status) => ({ status, previous, rows });
-    const taken = (list) => (planKey(list) === planKey(rows) ? "same" : "configured");
-    const configured = budgetCopyRowsV229182(current.value);
-    if (configured.length) return done(taken(configured)); // 앞 달을 못 읽었어도 ‘이미 있음’ 은 분명하다
-    if (source.status === "rejected") throw source.reason;
-    if (!rows.length) return done("empty");
-    // 여기까지 오면 그 달에 남은 줄은 0원뿐이다. 이름이 겹치면 넣기가 막히므로 0원인 줄만 먼저 지운다(그사이 금액이 들어간 줄은 지우지 않는다).
-    if (current.value.length) {
-      assertFresh();
-      await supabase(env, `/rest/v1/accountbook_budgets?household_id=eq.${encodeURIComponent(householdId)}&month=eq.${encodeURIComponent(month)}&amount=lte.0`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
-    }
-    assertFresh();
-    let failure = null;
-    try {
-      const stored = await supabase(env, "/rest/v1/accountbook_budgets?select=category,amount", {
-        method: "POST",
-        headers: { Prefer: "return=representation" },
-        body: JSON.stringify(rows.map((row) => ({ household_id: householdId, month, ...row }))),
-      });
-      if (planKey(budgetCopyRowsV229182(stored)) === planKey(rows)) return done("saved");
-    } catch (err) { failure = err; }
-    // 답을 받지 못했거나(들어갔을 수도 있다) 저장소가 거절했다(다른 쓰기가 먼저 들어와 이름이 겹친 때도) — 지금 그 달을 다시 읽어 답한다. 다시 읽지 못하면 빈 목록이라 저장으로 답하지 않는다.
-    const after = budgetCopyRowsV229182(await fetchBudgets(env, householdId, month));
-    if (!failure || isUncertainStorageWrite(failure)) return done(taken(after) === "same" ? "saved" : "unknown");
-    if (!after.length) throw failure;
-    return done(taken(after));
+    return { status: await fillEmptyBudgetMonthV229183(env, householdId, month, rows, current.value, assertFresh), previous, rows };
   });
 }
 
-// V22.9.182: 예산 화면의 ‘앞 달 예산 복사’ 카드(그 달에 예산이 하나도 없을 때만 보인다 — admin/budget-center-recurring.js). 검사 차례는 일괄 저장과 같다: 세션 → 가계부 → 권한 → 달·가계부 번호.
-// 지난 달이라고 막지 않는다 — 달이 바뀌기 직전에 연 화면의 단추도 그 달에 넣는 것이 맞고, 같은 사람이 일괄 저장으로 할 수 있는 일이다. 이미 앞 달과 똑같으면 ‘복사했어요’ 로 답한다(두 번 누름).
-async function handleMyBudgetCopyV229182(request, env) {
+// V22.9.183: 비어 있는 달에 줄 한 벌을 넣고 확인한다. 앞 달 예산 복사와 매달 같은 예산(my/monthly-budget-v229183.js)이 함께 쓴다. 그 달 계획 잠금(withBudgetPlanLease) 안에서 부르고,
+// current 는 그 잠금 안에서 방금 엄격하게 읽은 그 달의 줄이다. 돌려주는 값과 던지는 오류의 뜻은 위 복사와 같다(empty = 넣을 줄이 없음).
+async function fillEmptyBudgetMonthV229183(env, householdId = "", month = "", rows = [], current = [], assertFresh = () => {}) {
+  const planKey = (list) => JSON.stringify(list.map((row) => [row.category, row.amount]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+  const taken = (list) => (planKey(list) === planKey(rows) ? "same" : "configured");
+  const configured = budgetCopyRowsV229182(current);
+  if (configured.length) return taken(configured);
+  if (!rows.length) return "empty";
+  // 여기까지 오면 그 달에 남은 줄은 0원뿐이다. 이름이 겹치면 넣기가 막히므로 0원인 줄만 먼저 지운다(그사이 금액이 들어간 줄은 지우지 않는다).
+  if (current.length) {
+    assertFresh();
+    await supabase(env, `/rest/v1/accountbook_budgets?household_id=eq.${encodeURIComponent(householdId)}&month=eq.${encodeURIComponent(month)}&amount=lte.0`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  }
+  assertFresh();
+  let failure = null;
+  try {
+    const stored = await supabase(env, "/rest/v1/accountbook_budgets?select=category,amount", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(rows.map((row) => ({ household_id: householdId, month, ...row }))),
+    });
+    if (planKey(budgetCopyRowsV229182(stored)) === planKey(rows)) return "saved";
+  } catch (err) { failure = err; }
+  // 답을 받지 못했거나(들어갔을 수도 있다) 저장소가 거절했다(다른 쓰기가 먼저 들어와 이름이 겹친 때도) — 지금 그 달을 다시 읽어 답한다. 다시 읽지 못하면 빈 목록이라 저장으로 답하지 않는다.
+  const after = budgetCopyRowsV229182(await fetchBudgets(env, householdId, month));
+  if (!failure || isUncertainStorageWrite(failure)) return taken(after) === "same" ? "saved" : "unknown";
+  if (!after.length) throw failure;
+  return taken(after);
+}
+
+// V22.9.183: 예산 화면에서 단추 하나로 보내는 폼(앞 달 예산 복사·매달 같은 예산)의 공통 검사. 차례는 일괄 저장과 같다: 세션 → 가계부 → 권한 → 달·가계부 번호. 걸리면 { response } 만 돌려준다.
+async function budgetFormGateV229183(request, env) {
   const userId = await verifyUserSession(request, env);
-  if (!userId) return redirectResponse("/my");
+  if (!userId) return { response: redirectResponse("/my") };
   const form = await request.formData();
   const monthInput = String(form.get("month") || "").trim();
   const month = validMonth(monthInput) || currentMonthKst();
   const householdId = String(form.get("household_id") || "").trim();
   const answer = (extra) => redirectResponse(addQueryToUrl(`/budgets?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`, extra));
   const { selected } = await getMySelectedHousehold(env, userId, householdId);
-  if (!selected) return redirectResponse("/my?err=no_household");
-  if (!canManageMyHousehold(selected.role)) return answer({ err: "write_not_allowed" });
-  if (!validMonth(monthInput) || !householdId || month !== monthInput) return answer({ err: "invalid_month" });
+  if (!selected) return { response: redirectResponse("/my?err=no_household") };
+  if (!canManageMyHousehold(selected.role)) return { response: answer({ err: "write_not_allowed" }) };
+  if (!validMonth(monthInput) || !householdId || month !== monthInput) return { response: answer({ err: "invalid_month" }) };
+  return { selected, month, answer };
+}
+
+// V22.9.182: 예산 화면의 ‘앞 달 예산 복사’ 카드(그 달에 예산이 하나도 없을 때만 보인다 — admin/budget-center-recurring.js). 검사 차례는 위 budgetFormGateV229183.
+// 지난 달이라고 막지 않는다 — 달이 바뀌기 직전에 연 화면의 단추도 그 달에 넣는 것이 맞고, 같은 사람이 일괄 저장으로 할 수 있는 일이다. 이미 앞 달과 똑같으면 ‘복사했어요’ 로 답한다(두 번 누름).
+async function handleMyBudgetCopyV229182(request, env) {
+  const { response, selected, month, answer } = await budgetFormGateV229183(request, env);
+  if (response) return response;
   const failed = (detail) => rememberOpsEvent({ kind: "my_budget_copy_failed", severity: "warn", path: "/my/budget-copy/save", method: "POST", detail });
   try {
     const { status } = await copyBudgetPlanFromPreviousMonthV229182(env, selected.id, month);
@@ -411,8 +424,9 @@ async function handleMyBudgetCopyV229182(request, env) {
 }
 // @build:exports-start
 export {
-  budgetCopyRowsV229182, copyBudgetPlanFromPreviousMonthV229182, defaultExpenseBudgetNames,
-  defaultIncomeBudgetNames, expenseBudgetRows, handleMyBudgetBulkSave, handleMyBudgetCopyV229182,
+  budgetCopyRowsV229182, budgetFormGateV229183, copyBudgetPlanFromPreviousMonthV229182,
+  defaultExpenseBudgetNames, defaultIncomeBudgetNames, expenseBudgetRows,
+  fillEmptyBudgetMonthV229183, handleMyBudgetBulkSave, handleMyBudgetCopyV229182,
   handleMyGroupsPage, incomeBudgetCategory, incomeBudgetName, incomeBudgetRows,
   isIncomeBudgetCategory, keywordEditorLocation, mySettingsLocation, parseBudgetFormAmount,
   recurringSummary, saveMyBudgetTotalLockedV229151, upsertMyBudgetRow, withBudgetPlanLease,
