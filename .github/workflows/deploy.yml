@@ -1,0 +1,79 @@
+# 앱 Worker 배포. 손으로만 돌린다(쓰는 법·잠금·멈췄을 때: docs/DEPLOY_FROM_GITHUB.md).
+#
+# 이 저장소는 공개다. 아래는 validation/validate-deploy-from-github-v229182.mjs 가 지킨다:
+# - 방아쇠는 workflow_dispatch 하나. pull_request·pull_request_target·workflow_run·push·schedule 을 더하지 않는다.
+# - 토큰은 배포 환경(production)의 비밀값이고 그 환경은 main 가지에만 열려 있다. 저장소 전체 비밀값으로 옮기지 않는다.
+# - 액션은 GitHub 이 만든 checkout·setup-node 둘만, 커밋 값으로 고정한다. 캐시·아티팩트·npm 설치를 쓰지 않는다.
+# - 넣은 값은 env 로만 넘긴다. run 줄에 ${{ }} 를 쓰지 않는다.
+name: Deploy app
+# 저장만 된 버전이 이 작업의 것인지 볼 때 도구가 이 이름(release <판 이름>)과 견준다.
+run-name: ${{ inputs.mode }} ${{ inputs.app_version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check = 읽기만, release = 업로드·대조·승격·확인까지
+        required: true
+        type: choice
+        options: [check, release]
+        default: check
+      app_version:
+        description: 판 이름(예 V22.9.999-NAME)
+        required: true
+        type: string
+      commit:
+        description: 배포할 main 의 커밋(40자)
+        required: true
+        type: string
+      live_version:
+        description: 지금 운영 버전 id(release 에는 꼭 — 다르면 멈춘다)
+        required: false
+        type: string
+      allow_any_time:
+        description: 배포하지 않는 날·시각에도 진행(운영자가 그렇게 말했을 때만)
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+# release 는 한 번에 하나만 돌고, 도는 것을 끊지 않는다. check 는 묶음을 나눠 기다리는 release 를 밀어내지 않게 한다.
+concurrency:
+  group: deploy-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 50 # 도구의 PROMOTE_WITHIN_MS 와 함께 고친다
+    permissions:
+      contents: read
+      actions: read
+    environment:
+      name: production
+      deployment: ${{ inputs.mode == 'release' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Check and deploy
+        env:
+          DEPLOY_MODE: ${{ inputs.mode }}
+          DEPLOY_APP_VERSION: ${{ inputs.app_version }}
+          DEPLOY_COMMIT: ${{ inputs.commit }}
+          DEPLOY_LIVE_VERSION: ${{ inputs.live_version }}
+          DEPLOY_ALLOW_ANY_TIME: ${{ inputs.allow_any_time }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node tools/deploy-from-github.mjs

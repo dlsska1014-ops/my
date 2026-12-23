@@ -219,6 +219,7 @@
     "build:worker": "node tools/annotate-modules.mjs && node tools/build-worker.mjs",
     "validate:build-identity": "node validation/validate-build-identity-v22932.mjs",
     "validate:deploy-script": "node validation/validate-deploy-worker-v22932.mjs",
+    "validate:deploy-from-github": "node validation/validate-deploy-from-github-v229182.mjs",
     "validate:module-syntax": "node validation/validate-module-syntax-v22932.mjs",
     "validate:client-serialization": "node validation/validate-client-serialization-v22932.mjs",
     "validate:init-order": "node validation/validate-init-order-v22932.mjs",

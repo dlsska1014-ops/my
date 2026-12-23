@@ -248,6 +248,7 @@ const validationScripts = [
   ["클라이언트 직렬화 자체 완결", "validation/validate-client-serialization-v22932.mjs"],
   ["초기화 순서 — 모듈 연결 순서", "validation/validate-init-order-v22932.mjs"],
   ["배포 스크립트 — 업로드·대조·승격 (가짜 API)", "validation/validate-deploy-worker-v22932.mjs"],
+  ["GitHub 배포 작업 — 넣은 값·잠금·관문·대조·승격·이어 가기·새는 값 (가짜 API)", "validation/validate-deploy-from-github-v229182.mjs"],
   ["V22.9.33 QA 결함 수정(B01~B09)과 웹 수정 폼(T1)", "validation/validate-qa-fixes-v22933.mjs"],
   ["V22.9.34 설정·계정 안전(감사 S2~S11, U1)", "validation/validate-settings-safety-v22934.mjs"],
   ["V22.9.34 금액·날짜 해석(감사 D1·D2·N6·N11·D15)", "validation/validate-input-parsing-v22934.mjs"],
@@ -565,7 +566,8 @@ function run(command, args, label) {
 // V22.9.180: 예산 명령 검사(validate-v229180-budget-set)와 추적표 V180 항목이 더해졌다(고쳐 쓴 옛 검사 없음). 하한 = 하네스 두 모드 163,808 / 163,801 중 작은 값.
 // V22.9.181: 잘못 저장 막기 검사 아홉(validate-v229181-*)과 추적표 V181 항목이 더해지고, 예전 답을 고정해 둔 검사 40개를 새 동작·새 자산 주소에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 169,421 / 169,414 중 작은 값.
 // V22.9.182: 앞 달 예산 복사 검사 둘(validate-v229182-*)과 추적표 V182 항목이 더해지고, 저장을 거절하는 목록을 보는 검사 4개에 새 저장 주소를 더하고, 판정 시간을 재는 검사 하나(validate-v229181-command-guard)의 글 길이를 줄였다. 하한 = 하네스 두 모드 169,993 / 169,986 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 169986;
+// 2026-12-23: GitHub 배포 작업 검사(validate-deploy-from-github-v229182)가 더해졌다(판 번호·앱 코드·번들은 그대로). 하한 = 하네스 두 모드 170,707 / 170,700 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 170700;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

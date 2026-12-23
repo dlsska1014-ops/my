@@ -2,6 +2,8 @@
 
 V22.9.76 작성(감사 G-15). 값은 적지 않는다. 이름과 빠졌을 때의 동작만 적는다. 바꿀 때는 Cloudflare 대시보드에서 바꾸고,
 바꾼 뒤에는 배포 스크립트로 새 판을 올리기 전에 다시 업로드한다(업로드 뒤 Secret 을 바꾸면 승격이 거절된다, 감사 G-4).
+GitHub 배포 작업이 쓰는 `CLOUDFLARE_API_TOKEN`·`CLOUDFLARE_ACCOUNT_ID` 는 이 Worker 의 설정이 아니라 저장소의 배포 환경 `production` 에 두는 비밀값이다(`docs/DEPLOY_FROM_GITHUB.md`).
+운영 변수를 넣거나 빼면 `tools/deploy-from-github.mjs` 의 `EXPECTED` 도 다음 판에서 함께 고친다.
 
 ## 필수 (없으면 `/ready` 503)
 

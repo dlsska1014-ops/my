@@ -26,6 +26,9 @@
   검사)와 1회용 위치 분할 도구.
 - `tools/deploy-worker-version.mjs`: Versions API 업로드·대조·승격·되돌림 스크립트. 토큰은
   환경변수로만 받고, 업로드는 배포하지 않으며 승격은 `--promote`와 사용자 승인 뒤에만 한다.
+- `.github/workflows/deploy.yml`, `tools/deploy-from-github.mjs`: 위 스크립트로 저장·대조·승격·확인을 GitHub 에서
+  이어서 하는 작업(`docs/DEPLOY_FROM_GITHUB.md`). 손으로 돌릴 때만 움직인다. `check`는 읽기만 하고, `release`는
+  운영 배포이므로 사용자가 그 판을 배포하라고 말한 뒤에만 돌린다.
 - `tools/annotate-modules.mjs`, `tools/worker-analysis.mjs`, `tools/compare-worker-statements.mjs`:
   모듈 import/export 표시 생성, 스코프 분석, 두 빌드의 최상위 문장 구문 트리 비교.
 - `tools/vendor/`: 분석에 쓰는 acorn 8.16.0 원본과 라이선스·출처 기록.
@@ -116,6 +119,7 @@ npm run validate:module-syntax
 npm run validate:client-serialization
 npm run validate:init-order
 npm run validate:deploy-script
+npm run validate:deploy-from-github
 npm run validate:qa-fixes
 npm run validate:bot-diagnostics
 npm run validate:bot-observation
