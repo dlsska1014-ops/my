@@ -304,7 +304,8 @@ export function uploadChecks({ record, snapshot, local, commit, liveVersionId, l
 // Cloudflare 로 나가는 길
 // ---------------------------------------------------------------------------
 // 오류 답에서 HTTP 상태와 숫자 코드만 남긴다. 배포 도구는 오류 글을 그대로 찍는데, 그 글에 무엇이 들어 있을지는 알 수 없다. 배포 도구는 content-type 을 보지 않고
-// 몸통을 읽으므로 여기서도 보지 않는다. 소스 읽기(/content/v2)만 몸통이 JSON 이 아니라서 그대로 넘긴다 — 그 답을 읽는 deployedScriptSha256 은 상태와 해시만 적는다.
+// 몸통을 읽으므로 여기서도 보지 않는다. 소스 읽기(/content/v2)만 몸통이 JSON 이 아니라서 그대로 넘긴다 — 그 답을 읽는 deployedScriptSha256 은 내용을 적지 않는다(상태·해시·
+// content-type·파일 이름만).
 async function withoutServerText(url, response) {
   if (url.endsWith("/content/v2")) return response;
   const envelope = await response.clone().json().catch(() => null);
