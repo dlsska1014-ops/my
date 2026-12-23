@@ -140,6 +140,10 @@ function insightClientMain() {
   var DATA_START = /^\d{4}-\d{2}-\d{2}$/.test(String(DATA.start || "")) ? DATA.start : addMonthsYm(MONTH, -11) + "-01";
   var DATA_END = monthEnd(MONTH);
   var IS_CUR = MONTH === ymOf(TODAY);
+  // V22.9.184 월급날 기준 보기: 서버가 cycle(기간 첫날들 starts 와 보고 있는 자리 at)을 넘긴 때만 아래 조각들이 돈다. 없으면 1일 기준 — 예전과 똑같이 돈다.
+  var CYCLE = DATA.cycle || null;
+  if (CYCLE) DATA_END = DATA.end;
+  function cycleRange(at) { return [CYCLE.starts[at], addDays(CYCLE.starts[at + 1], -1)]; }
   var BUDGET = DATA.budget || { total: 0, cats: [] };
   var RECEIPT = DATA.receipt || { status: "unknown" };
   var paceState = { day: null, showTip: false, restoreFocus: "", tableOpen: false, scrollLeft: 0 };
@@ -179,6 +183,10 @@ function insightClientMain() {
     { id: "m12", label: "최근 12개월", range: function () { return [DATA_START, DATA_END]; } },
     { id: "custom", label: "직접 선택", range: null },
   ];
+  if (CYCLE) {
+    PRESETS[0] = { id: "month", label: CYCLE.live ? "이번 기간" : "이 기간", range: function () { return cycleRange(CYCLE.at); } };
+    PRESETS[1] = { id: "prevMonth", label: CYCLE.live ? "지난 기간" : "앞 기간", range: function () { return cycleRange(CYCLE.at - 1); } };
+  }
   function clampRange(r) {
     var a = r[0] < DATA_START ? DATA_START : r[0];
     var b = r[1] > DATA_END ? DATA_END : r[1];
@@ -203,6 +211,7 @@ function insightClientMain() {
     state.shown = 80;
   }
 
+  if (CYCLE) setPreset("month");
   // URL → 상태 복원 (공유/새로고침 대응)
   (function readUrl() {
     var sp = new URLSearchParams(location.search);
@@ -321,6 +330,18 @@ function insightClientMain() {
     }
     return { start: addDays(state.start, -span), end: addDays(state.start, -1), span: span, label: "이전 기간" };
   }
+  // V22.9.184: 보는 범위가 한 월급 기간이면 앞 기간과 견준다. 진행 중이면 앞 기간의 ‘지난달 같은 날짜’ 까지다(domain/payday-cycle-v229184.js paydayCompareWindowV229184 와 같은 규칙).
+  function cyclePrevWindow() {
+    var at = CYCLE ? CYCLE.starts.indexOf(state.start) : -1;
+    if (at < 1 || at > CYCLE.starts.length - 2 || state.end !== cycleRange(at)[1]) return null;
+    var before = cycleRange(at - 1), stop = before[1];
+    if (state.start <= TODAY && TODAY < state.end) {
+      var pm = addMonthsYm(ymOf(TODAY), -1), same = pm + TODAY.slice(7);
+      if (same > monthEnd(pm)) same = monthEnd(pm);
+      stop = same < before[0] ? before[0] : same > before[1] ? before[1] : same;
+    }
+    return { start: before[0], end: stop, span: dayDiff(before[0], stop) + 1, label: CYCLE.live && at === CYCLE.at ? "지난 기간" : "앞 기간" };
+  }
   function kpiTile(label, value, deltaPct, upIsBad, extra, deltaLabel) {
     var d = el("div", "kpi");
     d.appendChild(el("span", null, label));
@@ -337,7 +358,7 @@ function insightClientMain() {
   function observationReason(status) {
     var reasons = {
       before: "관측 전입니다. 기간이 시작된 뒤 확인해 주세요.",
-      unreceived: "조회 범위 밖의 자료입니다. 기준 월을 바꿔 주세요.",
+      unreceived: "조회 범위 밖의 자료입니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꿔 주세요.",
       limit: "최신 9,000건만 수신하여 비교를 보류합니다. 기록 범위를 확인해 주세요.",
       "response-cap": "응답 제한으로 일부 자료만 수신했습니다. 새로고침한 뒤 다시 확인해 주세요.",
       inconsistent: "수신 자료가 서로 맞지 않아 비교를 보류합니다. 새로고침해 주세요.",
@@ -348,7 +369,7 @@ function insightClientMain() {
   }
   function observedPeriod() {
     var observed = insightObservedWindow({ start: state.start, end: state.end, today: TODAY, dataStart: DATA_START, dataEnd: DATA_END, receipt: RECEIPT, truncated: DATA.truncated });
-    var pw = prevWindow();
+    var pw = cyclePrevWindow() || prevWindow();
     var previousStatus = observed.status === "before" ? "before" : insightPeriodCoverage({ start: pw.start, end: pw.end, dataStart: DATA_START, dataEnd: DATA_END, receipt: RECEIPT, truncated: DATA.truncated });
     return { observed: observed, previous: pw, previousStatus: previousStatus,
       rows: observed.status === "complete" ? rowsIn(observed.start, observed.end, false) : [],
@@ -1153,7 +1174,7 @@ function insightClientMain() {
     $("csvBtn").disabled = outside;
     $("csvBtn").title = outside ? "수신 범위 안의 기간을 선택한 뒤 내려받을 수 있습니다." : "";
     if (!outside) return false;
-    var message = "선택 기간의 자료를 수신하지 못했습니다. 기준 월을 바꾸거나 조회 기간을 다시 선택해 주세요.";
+    var message = "선택 기간의 자료를 수신하지 못했습니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꾸거나 조회 기간을 다시 선택해 주세요.";
     ["insights", "trendChart", "trendTable", "catChart", "weekChart", "payChart", "whoChart", "topList", "txList"].forEach(function (id) { var box = $(id); box.textContent = ""; box.appendChild(el("div", "emptyBox", message)); });
     ["catSub", "weekSub", "topSub", "txCount"].forEach(function (id) { $(id).textContent = "미수신"; });
     $("trendLegend").textContent = "";

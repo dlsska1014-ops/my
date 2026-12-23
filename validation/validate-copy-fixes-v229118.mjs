@@ -33,7 +33,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BASE, ctx, failure, fixture, intercept, page, skill, withClock } from "./lib-audit-v22934.mjs";
-import { KAKAO_GUIDE_COPY_REVISION_DATE, POLICY_NOTICE_DATE, POLICY_REVISION_DATE, PUBLIC_COPY_REVISION_DATE } from "../src/modules/public/site-config.js";
+import { KAKAO_GUIDE_COPY_REVISION_DATE, POLICY_NOTICE_DATE, POLICY_REVISION_DATE, PUBLIC_COPY_REVISION_DATE, PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 import { REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173 } from "../src/modules/public/site-config.js";
 import { kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply, kakaoTermsNoticeResponseV229118, noteKakaoTermsNoticeDroppedV229118 } from "../src/modules/kakao/response-builders.js";
 import { kakaoGroupFirstKeys } from "../src/modules/kakao/group-links-first-record.js";
@@ -206,7 +206,8 @@ await withClock(DAY, () => fixture(async (fx) => {
   // V22.9.146: 첫 화면·/group-accountbook 은 실제 화면 사진 절, /privacy 는 이용 목적 추가 개정 알림을 더해 그 판의 글 날짜가 수정일이다(약관은 공고일 그대로).
   // V22.9.150: 홈을 새로 짜 사진을 다시 찍어 첫 화면·/group-accountbook 의 수정일은 사진을 다시 찍은 날이다(/kakao-guide 의 상수도 그 날짜를 가리킨다). /privacy 는 V22.9.146 의 글 날짜 그대로다.
   // V22.9.173: 후원 보상을 없애며 글을 고친 /support·/privacy, 정산 완료 안내를 더한 /group-accountbook·/faq 는 그날이 수정일이다.
-  for (const [path, date] of [["/", REAL_SCREENS_SHOT_DATE_V229150], ["/how-it-works", COPY_DATE], ["/group-accountbook", SETTLED_GUIDE_DATE_V229173], ["/faq", SETTLED_GUIDE_DATE_V229173], ["/kakao-guide", GUIDE_DATE], ["/support", SUPPORT_REWARDS_REMOVED_DATE_V229173], ["/terms", NOTICE], ["/privacy", SUPPORT_REWARDS_REMOVED_DATE_V229173]]) {
+  // V22.9.184: 첫 화면은 목록(‘처음이라면 이 글부터’)의 급여일 글을 고친 날이다.
+  for (const [path, date] of [["/", PAYDAY_GUIDE_DATE_V229184], ["/how-it-works", COPY_DATE], ["/group-accountbook", SETTLED_GUIDE_DATE_V229173], ["/faq", SETTLED_GUIDE_DATE_V229173], ["/kakao-guide", GUIDE_DATE], ["/support", SUPPORT_REWARDS_REMOVED_DATE_V229173], ["/terms", NOTICE], ["/privacy", SUPPORT_REWARDS_REMOVED_DATE_V229173]]) {
     ok(html[path].includes(`<time datetime="${date}">`), `1 C2 ${path} 수정일 표시 = 상수(${date})`);
     ok(jsonLd(html[path]).some((item) => item.dateModified === date), `1 C2 ${path} JSON-LD dateModified = 상수(${date})`);
     eq(lastmod(path), date, `1 C2 ${path} sitemap lastmod = 상수`);

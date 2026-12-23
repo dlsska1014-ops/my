@@ -84,6 +84,7 @@ my/report-challenge.js
 my/reports-premium.js
 my/report-sections-v229151.js
 my/insight-page.js
+my/payday-view-v229184.js
 client/insight-main.js
 my/analysis-page.js
 my/settings-page.js
@@ -95,6 +96,7 @@ client/lucian-d-budget.js
 domain/budgets.js
 domain/metric-labels.js
 domain/spending-outlook.js
+domain/payday-cycle-v229184.js
 my/home-sections.js
 my/home-insight-v229150.js
 my/home-v2-model-v229150.js
@@ -111,6 +113,7 @@ assets/recurring-screen-css.js
 assets/home-v2-css-v229150.js
 assets/ledger-kit-css-v229151.js
 assets/report-css-v229151.js
+assets/payday-view-css-v229184.js
 assets/ab-cursor.js
 assets/number-flow.js
 assets/asset-registry.js

@@ -225,6 +225,9 @@ const POLICY_PURPOSE_REVISION_DATE_V229146 = "2027-01-04";
 const SUPPORT_REWARDS_REMOVED_DATE_V229173 = "2026-12-16";
 // V22.9.173: 정산 완료 표시와 지출자 한꺼번에 바꾸기 안내를 더한 날 = /group-accountbook(‘모임 총무로 쓰기’)과 /faq(문항 둘)의 수정일이다.
 const SETTLED_GUIDE_DATE_V229173 = "2026-12-16";
+// V22.9.184: 소비 분석의 월급날 기준 보기가 생겨 /payday-budget-cycle 의 ‘말해가계부에서는’ 을 고친 날 = 그 글의 수정일이다. 그 글이 첫 화면의 ‘처음이라면 이 글부터’ 와
+// 글 목록에 있어 첫 화면(/)과 /articles 의 수정일도 이 날이 된다(content-pages.js — 목록의 글보다 이르지 않게 올린다).
+const PAYDAY_GUIDE_DATE_V229184 = "2026-12-24";
 
 // "2026-07-13" → "2026년 7월 13일"(방침 머리의 시행·공고·개정일 표기).
 function policyDateLabel(ymd = POLICY_REVISION_DATE) {
@@ -642,17 +645,17 @@ export {
   APP_MODE, APP_VERSION, BUSINESS_FOOTER_INFO, DEFAULT_PUBLIC_BASE_URL,
   KAKAO_CHANNEL_CHAT_URL_V229177, KAKAO_CHATBOT_INVITE_LABEL_V229177,
   KAKAO_GUIDE_COPY_REVISION_DATE, KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS,
-  POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE,
-  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150,
-  SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adfitUnitStatus,
-  adsHeadMarkup, adsHeaders, adsMode, adsPolicyLinks, adsPolicyNetwork, adsPolicyText,
-  adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName, canonicalRedirectResponse,
-  cardPerformanceEnabled, currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
-  hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled, kakaoChatCommandCatalog,
-  kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg,
-  memeCardsEnabled, normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled,
-  publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav,
-  publicSupportEmail, renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml,
-  termsNoticeLineHtml,
+  PAYDAY_GUIDE_DATE_V229184, POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146,
+  POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE,
+  REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173,
+  adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders, adsMode, adsPolicyLinks,
+  adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName,
+  canonicalRedirectResponse, cardPerformanceEnabled, currentRequestBaseUrl, envFlagEnabled,
+  handleKakaoCommandSystemPage, hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled,
+  kakaoChatCommandCatalog, kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml,
+  kakaoRepresentativeCommands, ledgerMarkSvg, memeCardsEnabled, normalizeBaseUrl,
+  pageNotFoundResponse, policyDateLabel, premiumBetaEnabled, publicAdsenseHead,
+  publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav, publicSupportEmail,
+  renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml, termsNoticeLineHtml,
 };
 // @build:exports-end

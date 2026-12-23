@@ -5,6 +5,7 @@
 // validate-v229142-adsense-week1 이 본다). 이 검사는 남은 연금저축·IRP 한 편과 허브 31편·사이트맵 54(V22.9.143 업데이트 소식·V22.9.145 카카오톡 문장 사전·V22.9.147 모임 정산 계산기 포함)·광고 화면 46쪽을 본다.
 import { readFileSync } from "node:fs";
 import app from "../src/index.js";
+import { PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 import { stripBuildBlocks } from "../tools/build-worker.mjs";
 
 let checks = 0;
@@ -79,7 +80,8 @@ try {
   eq(entries.length, 54, "사이트맵은 공개 정본 54개다(V22.9.142 — 52 + 새 글 8 − 합친 글 9 = 51, V22.9.143 업데이트 소식 + 1, V22.9.145 카카오톡 문장 사전 + 1, V22.9.147 모임 정산 계산기 + 1)");
   for (const path of MERGED_AWAY) ok(!entries.some((e) => e.path === path), `${path}: 합친 글의 옛 주소는 사이트맵에 없다`);
   for (const path of NEW_PATHS) eq(entries.find((e) => e.path === path)?.lastmod, updatedFor(path), `${path}: 사이트맵에 있고 lastmod 가 수정일이다`);
-  eq(entries.find((e) => e.path === HUB)?.lastmod, "2026-11-24", "허브 lastmod 가 글 수정일로 올라간다(V22.9.142)");
+  // V22.9.184: 목록의 글 하나(/payday-budget-cycle)를 고쳐 허브의 날도 그 날이다.
+  eq(entries.find((e) => e.path === HUB)?.lastmod, PAYDAY_GUIDE_DATE_V229184, "허브 lastmod 가 글 수정일로 올라간다(V22.9.142)");
 
   // 2. 공개 정본을 모두 그린다(함께 읽을 글·본문 링크가 실제 정본인지, 40자 창 비교에 쓴다).
   const pages = new Map();

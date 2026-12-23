@@ -33,7 +33,8 @@ function headings(html) {
 // ---------------------------------------------------------------------------
 // C keeps the cockpit on complete input and explicitly withholds completeness-
 // dependent summaries on partial input. Check the actual new call contract.
-ok(source.includes('receipt.status === "complete" && !truncated ? renderReportDashboard(dashboard)'), "complete summary still renders the shared cockpit through the explicit receipt guard");
+// V22.9.184: 월급날 기준으로 보는 사람에게는 같은 자리에 기간 요약을 그린다(payday.period 가 있을 때만). 받은 자료가 온전할 때만 그리는 관문은 둘이 함께 쓴다.
+ok(source.includes('receipt.status === "complete" && !truncated ? payday.period ? renderPaydaySummaryV229184({') && source.includes('}) : renderReportDashboard(dashboard)'), "complete summary still renders the shared cockpit through the explicit receipt guard");
 eq(source.split("renderReportDashboard(dashboard)").length - 1, 1, "the cockpit is rendered from exactly one screen");
 ok(!/renderMyAnalysisHtml\(\{[^}]*dashboard/.test(source), "deep report no longer receives the summary model it does not draw");
 // V22.9.83: 두 화면 머리말이 서로의 역할을 문장으로 설명하던 것을 한 묶음의 보기 탭(한눈에 보기·종합 리포트)으로 바꿨다.

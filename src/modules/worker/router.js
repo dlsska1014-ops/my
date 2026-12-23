@@ -150,6 +150,7 @@ import {
 import {
   handleMyAnalysisPage, handleMyInsightPage, insightAppJsResponse,
 } from "../my/insight-page.js";
+import { handlePaydayViewSaveV229184 } from "../my/payday-view-v229184.js";
 import {
   handleMyBudgetSave, handleMyCategoryKeywordsBulkSave, handleMyCategoryKeywordsSave,
   handleMyRecurringDelete, handleMyRecurringSave, handleMySettingsPage,
@@ -688,6 +689,11 @@ const ACCOUNTBOOK_WORKER = {
 
       if (url.pathname === "/my/recurring/from-candidate" && request.method === "POST") {
         return await handleRecurringCandidateConfirm(request, env);
+      }
+
+      // V22.9.184 소비 분석의 월급날 기준 보기: 월급날 정하기와 [1일 기준 | 월급날 기준] 전환(내 보기만 바꾼다 — my/payday-view-v229184.js).
+      if (url.pathname === "/my/payday-view/save" && request.method === "POST") {
+        return await handlePaydayViewSaveV229184(request, env);
       }
 
       if (url.pathname === "/my/analysis/app.js" && request.method === "GET") {

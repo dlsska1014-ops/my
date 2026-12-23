@@ -499,7 +499,8 @@ function householdPurgeRefusalCodeV229154(err) {
 function householdScreenRowsLogicV229154(hid = "") {
   return [
     // V22.9.173: 정산 완료 표시 줄(settled-marks:v1:<가계부>:<달>)과 한꺼번에 바꾼 일의 되돌리기 줄(bulk-undo:v1:<가계부>:<사용자>)도 같은 DELETE 한 번에 지운다(features/settled-marks-v229173.js).
-    ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
+    // V22.9.184: 월급날 기준 보기 줄(payday-view:v1:<가계부>:<사용자> — my/payday-view-v229184.js)도 같다.
+    ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1", "payday-view:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
     // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
     // V22.9.183 매달 같은 예산의 두 줄도 같은 방식이다(남으면 예약 실행이 ‘지운 가계부’ 로 보고 치운다).

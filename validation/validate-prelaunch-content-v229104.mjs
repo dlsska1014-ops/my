@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BASE, fixture, formFields, page, post } from "./lib-audit-v22934.mjs";
+import { PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 
 let checks = 0;
 const ok = (value, label) => { checks++; assert.ok(value, label); };
@@ -277,7 +278,8 @@ try {
       eq(lastmodOf(path), taxUpdatedFor(path), `A-4 ${path}: 사이트맵 lastmod 가 수정일이다`);
       ok(!html.includes("무료"), `A-4 ${path}: ‘무료’ 가 없다`);
     }
-    eq(lastmodOf("/articles"), "2026-11-24", "A-4 글 목록 허브 lastmod 가 수정일로 올라간다(V22.9.142)");
+    // V22.9.184: 목록의 글 하나(/payday-budget-cycle)를 고쳐 허브의 날도 그 날이다.
+    eq(lastmodOf("/articles"), PAYDAY_GUIDE_DATE_V229184, "A-4 글 목록 허브 lastmod 가 수정일로 올라간다(V22.9.142)");
     ok(hub.html.includes(`${TAX_PUBLISHED}에 올린`), "A-4 허브 머리말의 가장 최근 글 날짜는 작성일 그대로다");
     // 기준 한 줄은 세무 글 8편에만 있다(다른 글·화면에는 없다).
     // V22.9.142: 합친 세무 글 셋(연말정산·카드·월세)은 V22.9.142 기준 한 줄을 가지므로 여기서는 세무 글이 아닌 화면만 본다.

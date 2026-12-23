@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import app from "../src/index.js";
 import { createV2265QaFixture } from "./qa-fixture.mjs";
 import { stripBuildBlocks } from "../tools/build-worker.mjs";
-import { REAL_SCREENS_SHOT_DATE_V229150 } from "../src/modules/public/site-config.js";
+import { REAL_SCREENS_SHOT_DATE_V229150, PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -238,7 +238,8 @@ try {
   const modifiedOf = (html) => JSON.parse((html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/) || ["", "{}"])[1]).dateModified;
   // V22.9.146: 첫 화면 랜딩에 실제 화면 사진을 실어 수정일이 그 판의 글 날짜다(V22.9.143 은 문서 제목·설명만 바꿔 V22.9.140 의 날짜 그대로였다).
   // V22.9.150: 홈을 새로 짜 그 사진을 다시 찍었다 — 수정일은 사진을 다시 찍은 날의 상수(REAL_SCREENS_SHOT_DATE_V229150)다(앞 값 = V22.9.146 의 글 날짜, 이제 /privacy 만 쓴다).
-  eq(modifiedOf(home), REAL_SCREENS_SHOT_DATE_V229150, "첫 화면 수정일 = 실제 화면 사진을 다시 찍은 날");
+  // V22.9.184: 첫 화면 목록의 급여일 글을 고친 날로 옮겨 갔다(content-pages.js — 목록의 글보다 이르지 않게).
+  eq(modifiedOf(home), PAYDAY_GUIDE_DATE_V229184, "첫 화면 수정일 = 첫 화면 목록의 급여일 글을 고친 날");
   const guide = (await get("/kakao-guide")).html;
   eq((guide.match(/<title>([^<]*)<\/title>/) || [])[1], "카카오톡 가계부 입력 방법: 1:1 채팅과 단톡방 · 말해가계부", "/kakao-guide 문서 제목은 ‘카카오톡 가계부 입력 방법’ 으로 시작하고 단톡방을 함께 적는다");
   const guideDesc = decode((guide.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "");

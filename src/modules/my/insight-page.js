@@ -12,11 +12,16 @@ import { loadRefundDeductions } from "../features/settlement-refund-links.js";
 import { verifyUserSession } from "../auth/user-session.js";
 import { handleMyLogout } from "../auth/kakao-oauth.js";
 import { fetchUserById } from "../data/users-household-create.js";
+import { fetchSettingValuesByKeysV22995 } from "./supporters.js";
 import {
   buildReportChallengeForHousehold, buildReportDashboardSummary, getMyPageContext,
   renderAnalysisViewTabs, renderReportChallenge, renderReportDashboard, renderReportMonthNavigator,
   reportChallengeSettingsKey, reportUxCss,
 } from "./report-challenge.js";
+import {
+  paydayClientCycleV229184, paydayReadPlanV229184, paydayViewKeyV229184, paydayViewStateV229184,
+  renderPaydayBarV229184, renderPaydayNavigatorV229184, renderPaydaySummaryV229184,
+} from "./payday-view-v229184.js";
 import {
   budgetExpenseRows, insightClientMain, insightObservedWindow, insightPaceComparison,
   insightPeriodCoverage,
@@ -30,12 +35,14 @@ import {
   budgetSummary, fetchBudgets, fetchObservationMonthRows, fetchRecurringStrict,
 } from "../domain/budgets.js";
 import { isRecurringSourceRow, monthSpendingOutlook } from "../domain/spending-outlook.js";
+import { paydayAddDaysV229184 } from "../domain/payday-cycle-v229184.js";
+import { PAYDAY_VIEW_CSS_ASSET_PATH } from "../assets/asset-registry.js";
 import {
   buildWeeklyReport, detectRecurringCandidates, findAnomalousExpenses,
 } from "../admin/pc-analysis-calendar.js";
 import { renderMyStartChoiceHtml } from "../auth/local-login-pages.js";
 import { addMonthsYm, calculateExtendedAnalytics, householdStartYmd } from "../domain/analytics.js";
-import { currentMonthKst, formatDate, nowKstDate, validMonth } from "../nlu/date-payment.js";
+import { formatDate, nowKstDate } from "../nlu/date-payment.js";
 import { escapeHtml, nextMonthStart } from "../domain/transactions-core.js";
 // @build:imports-end
 
@@ -86,33 +93,43 @@ async function handleMyInsightPage(request, env, url) {
   if (!userId) return redirectResponse("/my");
   const user = await fetchUserById(env, userId);
   if (!user) return handleMyLogout();
-  const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
+  // V22.9.184: 월급날 기준 보기(my/payday-view-v229184.js)는 기간이 다음 달로 넘어가므로 이번 달과 기간 주소(cycle)를 열 때만 기록을 조금 더 뒤까지 읽는다.
+  const plan = paydayReadPlanV229184(url, { today: formatDate(nowKstDate()), roomView: !!env?.__AB_ROOM_VIEW });
+  const month = plan.month;
   const { households, selected, restricted, invalidRequested } = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
   if (restricted) return myAccessStatusResponse({ env, user, household: restricted, role: restricted.role, month });
   if (invalidRequested && households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: invalidRequested });
   if (!selected) return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
 
   const dataStart = `${addMonthsYm(month, -11)}-01`;
-  const dataEnd = nextMonthStart(month);
   // Reuse the existing paged transaction GETs, including their exact-count
   // metadata. Members, budget and settings still use the existing parallel read.
   // V22.9.79 V76 W-7: ‘월말 예상 지출’에 남은 고정지출·정기지출을 넣으려고 규칙·정기 항목을 같은 단계에서 읽는다(+2, 직렬 깊이 그대로).
   // V22.9.80 V76 M-7: 이번 달 환불 차감(위 요약·예산 속도·월말 예상에만 반영, 아래 분석 그래프는 기록 그대로)도 같은 단계에서 읽는다.
   // V22.9.126 FC-5: 예산 읽기가 잠깐 실패한 달을 ‘월 예산 미설정’ 으로 그리지 않도록 엄격하게 읽고, 실패는 표시만 해 둔다(빈 목록으로 계산한다).
-  let budgetReadFailed = false;
-  const [members, budgets, history, challengeValue, recurring, reservePlans, refund] = await Promise.all([
+  // V22.9.184: 월급날 기준 설정은 챌린지 설정과 한 요청(key=in.)으로 읽는다 — 이 화면의 DB 요청 수와 차례는 그대로다. 방 전용 보기는 예전처럼 챌린지 설정만 읽는다.
+  let budgetReadFailed = false, paydayReadFailed = false;
+  const challengeKey = reportChallengeSettingsKey(selected.id), paydayKey = plan.roomView ? "" : paydayViewKeyV229184(selected.id, userId);
+  const [members, budgets, history, settings, recurring, reservePlans, refund] = await Promise.all([
     fetchHouseholdMembers(env, selected.id),
     fetchBudgets(env, selected.id, month, { strict: true }).catch(() => { budgetReadFailed = true; return []; }),
-    fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: dataEnd, limit: 9001, complete: false, analysisReceipt: true }),
-    getSettingValue(env, reportChallengeSettingsKey(selected.id)),
+    // 뒤까지 읽을 때의 한도 9,999 는 9,001 과 쪽 수(1,000건씩 10쪽)가 같다 — 그 달 뒤의 줄이 999건 섞여도 그 달까지의 9,000건 판정은 달라지지 않는다.
+    fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: plan.readEnd, limit: plan.readEnd > plan.monthNext ? 9999 : 9001, complete: false, analysisReceipt: true }),
+    fetchSettingValuesByKeysV22995(env, [challengeKey, paydayKey], { onFailure: () => { paydayReadFailed = true; } }),
     fetchRecurringStrict(env, selected.id).catch(() => null),
     fetchReservePlans(env, selected.id, { strict: true }).catch(() => null),
     loadRefundDeductions(env, { householdId: selected.id, start: `${month}-01`, end: nextMonthStart(month) }),
   ]);
+  const challengeValue = settings.get(challengeKey) || "";
+  const payday = paydayViewStateV229184({ value: settings.get(paydayKey), failed: paydayReadFailed, plan, url });
+  if (payday.go) return redirectResponse(payday.go);
   const refundDeductions = refund.entries || [];
-  const rawRows = history.rows;
-  const truncated = rawRows.length > 9000;
-  const receipt = { ...history.receipt, ...(truncated ? { status: "limit" } : {}) };
+  // 보여 줄 범위 뒤의 줄은 뺀다(1일 기준 = 그 달까지, 월급날 기준 = 그 달과 그 기간 가운데 늦은 쪽까지). 받은 정보의 건수도 그만큼 줄여 1일 기준의 자료는 예전과 같다.
+  const dataEnd = payday.period && payday.period.next > plan.monthNext ? payday.period.next : plan.monthNext;
+  const rawRows = history.rows.filter((row) => String(row.transaction_date || "").slice(0, 10) < dataEnd);
+  const later = history.rows.length - rawRows.length;
+  const truncated = rawRows.length > 9000 || history.receipt.status === "limit";
+  const receipt = { ...history.receipt, total: history.receipt.total === null ? null : history.receipt.total - later, received: history.receipt.received - later, ...(truncated ? { status: "limit" } : {}) };
   const rows = attachSpenderNames(rawRows.slice(0, 9000), members);
   const currentStart = `${month}-01`;
   const currentEnd = nextMonthStart(month);
@@ -121,7 +138,7 @@ async function handleMyInsightPage(request, env, url) {
   const challenge = await buildReportChallengeForHousehold(env, { householdId: selected.id, month, rows: currentRows, value: challengeValue, startedOn: householdStartYmd(selected, currentRows) });
   const outlook = monthSpendingOutlook({ month, rows: currentRows, receipt, recurring, plans: reservePlans, refundDeductions, members });
   const dashboard = { ...buildReportDashboardSummary(currentRows, budget, month, { outlook, refundDeductions, refundFailed: !!refund.failed }), householdId: selected.id };
-  const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, truncated, receipt });
+  const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, dataEnd, truncated, receipt, payday, refundEnabled: !!refund.enabled });
   return htmlResponse(budgetReadFailed ? budgetReadFailedCockpitV229126(html) : html);
 }
 
@@ -142,7 +159,7 @@ function insightAppJsResponse() {
   });
 }
 
-function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], budget = {}, dashboard = {}, challenge = {}, dataStart, truncated = false, receipt = { status: "unknown" } }) {
+function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], budget = {}, dashboard = {}, challenge = {}, dataStart, dataEnd = "", truncated = false, receipt = { status: "unknown" }, payday = { shown: false, period: null }, refundEnabled = false }) {
   const title = escapeHtml(appName(env));
   const qs = `household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}`;
   const slim = safeArray(rows).map((r) => [
@@ -159,14 +176,17 @@ function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], bud
   const payload = {
     month,
     start: dataStart,
-    today: formatDate(nowKstDate()),
+    today: payday.period ? payday.today : formatDate(nowKstDate()),
+    // V22.9.184 월급날 기준: end = 받은 기록의 마지막 날(그 달 말일을 넘을 수 있다), cycle = 기간 첫날들과 보고 있는 자리. 1일 기준이면 두 칸이 없다.
+    // 예산은 1일부터 말일까지 기준이라 월급날 기준에서는 총액을 0 으로 보내 아래 ‘이번 달 예산’ 칸을 그리지 않는다.
+    ...(payday.period ? { end: paydayAddDaysV229184(dataEnd, -1), cycle: paydayClientCycleV229184(payday) } : {}),
     // V22.9.116: 가계부를 만든 날(KST). 무지출일은 이 날(그 기간에 더 앞선 기록이 있으면 그 날)부터 센다 — 생활비 리포트와 같은 값(householdStartYmd 행 없이).
     started: householdStartYmd(selected),
     name: String(selected.name || ""),
     hid: String(selected.id || ""),
     budget: {
       month,
-      total: Number(budget.totalBudget || 0),
+      total: payday.period ? 0 : Number(budget.totalBudget || 0),
       basis: budget.basis,
       cats: safeArray(budget.coveredCategories).map((category) => [category, 0]),
     },
@@ -312,10 +332,10 @@ svg text{font-family:inherit}
 @media(max-width:820px){.grid2{grid-template-columns:1fr}.donutWrap{grid-template-columns:150px minmax(0,1fr)}.kpi b{font-size:18px}}
 @media(max-width:520px){.donutWrap{grid-template-columns:1fr;justify-items:center}.dLegend{width:100%}}
 ${reportUxCss()}
-</style></head><body>${renderUnifiedNav("stats", { month, householdId: selected.id || "", householdName: selected.name || "가계부", showSidebarDashboard: true, role: String(selected.role || ""), sidebarRows: currentRows, sidebarBudget: budget, reportChallenge: challenge })}<main class="wrap reportPageWrap"><div class="pageMain">
+</style>${payday.shown ? `<link rel="stylesheet" href="${PAYDAY_VIEW_CSS_ASSET_PATH}"/>` : ""}</head><body>${renderUnifiedNav("stats", { month, householdId: selected.id || "", householdName: selected.name || "가계부", showSidebarDashboard: true, role: String(selected.role || ""), sidebarRows: currentRows, sidebarBudget: budget, reportChallenge: challenge })}<main class="wrap reportPageWrap"><div class="pageMain">
 <section class="hero abV5PageHeader"><div class="heroTop abV5PageHeaderTop"><div class="abV5PageTitle"><h1>소비 분석</h1><p>${escapeHtml(selected.name)} · 최근 12개월 기록을 기간·분류·결제수단·구성원·금액·검색어로 좁혀 봅니다.</p></div><div class="heroBtns abV5HeaderActions">${canManageMyHousehold(selected.role) ? `<a href="/my/settings?${qs}">예산 설정</a>` : `<a href="/budgets?${qs}">예산 보기</a>`}</div></div>${renderAnalysisViewTabs("summary", qs)}</section>
-${renderReportMonthNavigator({ path: "/my/analysis", month, householdId: selected.id })}
-${receipt.status === "complete" && !truncated ? renderReportDashboard(dashboard) + (dashboard.refund?.applied ? '<p class="dataNote" data-refund-deduction-note>위 요약·예산 속도·월말 예상은 연결한 환불을 뺀 금액이에요. 아래 분석 그래프와 목록은 기록 그대로예요.</p>' : "") : '<section class="card" data-insight-incomplete><b>자료를 모두 확인하지 못했습니다.</b><p class="dataNote">아래 합계·구성·목록은 현재 수신한 자료만 표시합니다. 관측 평균·소비 속도·챌린지 달성은 확인을 보류합니다. 새로고침한 뒤 다시 확인해 주세요.</p></section>'}
+${payday.shown ? renderPaydayBarV229184({ state: payday, householdId: selected.id, month }) : ""}${payday.period ? renderPaydayNavigatorV229184({ state: payday, householdId: selected.id }) : renderReportMonthNavigator({ path: "/my/analysis", month, householdId: selected.id })}
+${receipt.status === "complete" && !truncated ? payday.period ? renderPaydaySummaryV229184({ state: payday, rows, householdId: selected.id, month, startedOn: householdStartYmd(selected, rows), refundNote: refundEnabled ? "위 금액은 연결한 환불을 빼지 않은 기록 그대로예요. " : "" }) : renderReportDashboard(dashboard) + (dashboard.refund?.applied ? '<p class="dataNote" data-refund-deduction-note>위 요약·예산 속도·월말 예상은 연결한 환불을 뺀 금액이에요. 아래 분석 그래프와 목록은 기록 그대로예요.</p>' : "") : '<section class="card" data-insight-incomplete><b>자료를 모두 확인하지 못했습니다.</b><p class="dataNote">아래 합계·구성·목록은 현재 수신한 자료만 표시합니다. 관측 평균·소비 속도·챌린지 달성은 확인을 보류합니다. 새로고침한 뒤 다시 확인해 주세요.</p></section>'}
 ${receipt.status === "complete" && !truncated ? renderReportChallenge(challenge, { householdId: selected.id, canManage: canManageMyHousehold(selected.role) }) : ""}
 <section class="filterBar abV5FilterBar" id="filterBar">
   <div class="chipScroll" id="periodChips"></div>
