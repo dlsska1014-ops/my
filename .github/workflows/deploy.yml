@@ -6,6 +6,8 @@
 # - 액션은 GitHub 이 만든 checkout·setup-node 둘만, 커밋 값으로 고정한다. 캐시·아티팩트·npm 설치를 쓰지 않는다.
 # - 넣은 값은 env 로만 넘긴다. run 줄에 ${{ }} 를 쓰지 않는다.
 name: Deploy app
+# 도구가 이 이름(release <판 이름>)으로 앞 실행을 찾아, 저장만 된 버전이 이 작업의 것인지 확인한다.
+run-name: ${{ inputs.mode }} ${{ inputs.app_version }}
 
 on:
   workflow_dispatch:
@@ -28,10 +30,6 @@ on:
         description: 지금 운영 버전 id(release 에는 꼭 — 다르면 멈춘다)
         required: false
         type: string
-      previous_uploads:
-        description: 앞 실행이 저장만 하고 멈췄을 때만 — 그 실행이 찍어 준 값
-        required: false
-        type: string
       allow_any_time:
         description: 배포하지 않는 날·시각에도 진행(운영자가 그렇게 말했을 때만)
         required: false
@@ -40,15 +38,16 @@ on:
 
 permissions: {}
 
+# release 는 한 번에 하나만 돌고, 도는 것을 끊지 않는다. check 는 묶음을 나눠 기다리는 release 를 밀어내지 않게 한다.
 concurrency:
-  group: deploy-production
+  group: deploy-${{ inputs.mode }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main' && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -73,7 +72,6 @@ jobs:
           DEPLOY_APP_VERSION: ${{ inputs.app_version }}
           DEPLOY_COMMIT: ${{ inputs.commit }}
           DEPLOY_LIVE_VERSION: ${{ inputs.live_version }}
-          DEPLOY_PREVIOUS_UPLOADS: ${{ inputs.previous_uploads }}
           DEPLOY_ALLOW_ANY_TIME: ${{ inputs.allow_any_time }}
           GITHUB_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -5,9 +5,11 @@
 //     캐시·아티팩트·npm 설치가 없고 넣은 값은 run 줄에 바로 들어가지 않는다. 다른 워크플로는 이 환경도 Cloudflare 비밀값도 쓰지 않는다.
 //   - 관문: main 의 머리·main 보호 규칙·main 검사 네 작업·배포 환경의 가지 규칙·운영 버전·바인딩·변수·날짜 가운데 하나라도 어긋나면 쓰기 요청이 하나도 없다.
 //   - mode=check 는 읽기만 한다.
-//   - 업로드 뒤 대조가 하나라도 어긋나면 승격하지 않고, 저장만 된 버전은 앞 실행이 찍은 값으로만 이어 갈 수 있으며 그 버전 자신은 승격할 수 없다.
+//   - 쓰기는 저장 한 번과 승격 한 번뿐이고, 저마다 바로 앞에서 다시 읽어 운영이나 저장 버전이 바뀌었으면 보내지 않는다. 그 틈에 끼어든 배포를 덮으면 성공으로 끝나지 않는다.
+//   - 답이 오지 않거나 목록이 늦어도 ‘바꾸지 않았다’ 고 잘못 말하지 않는다(가짜 서버가 처리·답·목록에 보이는 때를 따로 조절한다).
+//   - 업로드 뒤 대조가 하나라도 어긋나면 승격하지 않는다. 저장만 된 버전 위에는 그것이 이 작업의 앞 실행이 저장한 것임을 GitHub 의 실행 기록으로 확인할 때만 올린다.
 //   - 승격 뒤 확인이 떨어져도 스스로 되돌리지 않는다.
-//   - 토큰·계정 번호·이메일·실행할 수 있는 명령이 출력과 요약에 없고, 자식 프로세스는 토큰을 받지 않으며, 기록 파일을 디스크에 쓰지 않는다.
+//   - 토큰·계정 번호·이메일·서버의 오류 글·실행할 수 있는 명령이 출력과 요약에 없고, 자식 프로세스는 토큰을 받지 않으며, 기록 파일을 디스크에 쓰지 않는다.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -15,11 +17,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { sha256 } from "../tools/build-worker.mjs";
-import { READ_BACK_DELAYS_MS, UsageError, namedHandlersOfModule } from "../tools/deploy-worker-version.mjs";
+import { API_BASE, HEALTH_DELAY_MS, HEALTH_MAX_ATTEMPTS, READ_BACK_DELAYS_MS, UsageError, namedHandlersOfModule } from "../tools/deploy-worker-version.mjs";
 import {
-  BRANCH, ENVIRONMENT, EXPECTED, PUBLIC_CHECK_RETRY_MS, PUBLIC_CHECK_TIMEOUT_MS, REQUIRED_CHECKS, SECRET_NAMES, createPrinter, createRecordStore, createRedactor,
-  deployFromGitHub, deployWindowProblem, describeOutcome, formatPreviousUploads, isToolUpload, liveVersionProblems, parsePreviousUploads, pauseSync,
-  publicCheckProcess, publicToolText, readInputs, summaryMarkdown, takeSecrets, uploadChecks,
+  BRANCH, DEPLOY_WORKFLOW, ENVIRONMENT, EXPECTED, LOOK_AGAIN_MS, PUBLIC_CHECK_RETRY_MS, PUBLIC_CHECK_TIMEOUT_MS, REQUIRED_CHECKS, SAVE_TIMEOUT_MS, SECRET_NAMES,
+  createPrinter, createProductionGate, createRecordStore, createRedactor, deployFromGitHub, deployWindowProblem, describeOutcome, isToolUpload, liveVersionProblems, pauseSync,
+  publicCheckProcess, publicToolText, readInputs, savedByThisWorkflow, summaryMarkdown, takeSecrets, uploadChecks,
 } from "../tools/deploy-from-github.mjs";
 
 let checks = 0;
@@ -47,7 +49,9 @@ const blockOf = (header) => {
 };
 const keysAt = (block, indent) => block.filter((line) => line.search(/\S/) === indent && !line.trim().startsWith("- ")).map((line) => line.trim().split(":")[0]);
 
-eq(keysAt(lines, 0), ["name", "on", "permissions", "concurrency", "jobs"], "워크플로의 맨 위 칸은 다섯뿐이다(env·defaults 없음)");
+eq(keysAt(lines, 0), ["name", "run-name", "on", "permissions", "concurrency", "jobs"], "워크플로의 맨 위 칸은 여섯뿐이다(env·defaults 없음)");
+ok(lines.includes("run-name: ${{ inputs.mode }} ${{ inputs.app_version }}"), "실행 이름이 ‘release <판 이름>’ 이다 — 도구가 이 이름으로 앞 실행을 찾는다");
+eq(DEPLOY_WORKFLOW, "deploy.yml", "도구가 앞 실행을 찾는 워크플로가 이 파일이다");
 eq(keysAt(blockOf("on:"), 2), ["workflow_dispatch"], "방아쇠는 손으로 돌리기 하나다");
 ok(!/pull_request|workflow_run|workflow_call|repository_dispatch|schedule|\bpush\b|issue_comment/.test(workflow), "다른 방아쇠의 이름이 없다");
 ok(lines.includes("permissions: {}"), "워크플로의 기본 권한은 비어 있다");
@@ -56,8 +60,14 @@ eq(keysAt(blockOf("  deploy:"), 4), ["if", "runs-on", "timeout-minutes", "permis
 ok(lines.includes(`    if: github.ref == 'refs/heads/${BRANCH}' && github.triggering_actor == github.repository_owner`), "main 가지에서 저장소 주인이 돌릴 때만 시작한다");
 eq(blockOf("    permissions:").map((line) => line.trim()), ["contents: read", "actions: read"], "작업의 권한은 읽기 둘이다");
 eq(blockOf("    environment:").map((line) => line.trim()), [`name: ${ENVIRONMENT}`, "deployment: ${{ inputs.mode == 'release' }}"], "토큰은 배포 환경에서 받고, 읽기만 하는 실행은 배포 기록을 만들지 않는다");
-eq(blockOf("concurrency:").map((line) => line.trim()), ["group: deploy-production", "cancel-in-progress: false"], "한 번에 하나만 돌고, 도는 배포를 끊지 않는다");
-ok(Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) <= 30, "30분 안에 끝난다");
+eq(blockOf("concurrency:").map((line) => line.trim()), ["group: deploy-${{ inputs.mode }}", "cancel-in-progress: false"], "release 는 한 번에 하나만 돌고 끊기지 않으며, 읽기만 하는 실행이 기다리는 release 를 밀어내지 않는다");
+{
+  const sum = (list) => list.reduce((total, ms) => total + ms, 0);
+  // 저장 요청·저장 뒤 다시 읽기·/health(한 번에 15초까지)·공개 점검 두 번·목록에서 찾기 두 번이 모두 가장 오래 걸려도 10분이 남아야 한다.
+  const longest = SAVE_TIMEOUT_MS + sum(READ_BACK_DELAYS_MS) + HEALTH_MAX_ATTEMPTS * (15000 + HEALTH_DELAY_MS) + 2 * PUBLIC_CHECK_TIMEOUT_MS + PUBLIC_CHECK_RETRY_MS + 2 * sum(LOOK_AGAIN_MS);
+  const limit = Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) * 60000;
+  ok(limit >= longest + 600000 && limit <= 3600000, "시간 한도가 가장 오래 걸리는 기다림을 모두 더한 것보다 10분 넘게 길고 한 시간을 넘지 않는다");
+}
 const uses = lines.filter((line) => /\buses:/.test(line)).map((line) => line.trim().replace(/^- /, ""));
 eq(uses, ["uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020"], "액션은 GitHub 이 만든 둘이고 커밋 값으로 고정돼 있다");
 ok(workflow.includes("          persist-credentials: false"), "받은 코드 폴더에 GitHub 토큰을 남기지 않는다");
@@ -73,16 +83,16 @@ eq(steps.slice(0, steps.indexOf("  env:")), [
 const stepEnv = blockOf("        env:").map((line) => line.trim());
 eq(stepEnv, [
   "DEPLOY_MODE: ${{ inputs.mode }}", "DEPLOY_APP_VERSION: ${{ inputs.app_version }}", "DEPLOY_COMMIT: ${{ inputs.commit }}", "DEPLOY_LIVE_VERSION: ${{ inputs.live_version }}",
-  "DEPLOY_PREVIOUS_UPLOADS: ${{ inputs.previous_uploads }}", "DEPLOY_ALLOW_ANY_TIME: ${{ inputs.allow_any_time }}", "GITHUB_TOKEN: ${{ github.token }}",
+  "DEPLOY_ALLOW_ANY_TIME: ${{ inputs.allow_any_time }}", "GITHUB_TOKEN: ${{ github.token }}",
   "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}", "CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}",
-], "마지막 걸음의 env 가 넣은 값 여섯과 비밀값 셋을 넘긴다");
-eq((workflow.match(/\$\{\{/g) ?? []).length, stepEnv.length + 1, "식은 그 env 와 deployment 칸에만 있다(run 줄에 없음)");
+], "마지막 걸음의 env 가 넣은 값 다섯과 비밀값 셋을 넘긴다");
+eq((workflow.match(/\$\{\{/g) ?? []).length, stepEnv.length + 4, "식은 그 env 와 실행 이름(둘)·묶음·deployment 칸에만 있다(run 줄에 없음)");
 eq((workflow.match(/secrets\./g) ?? []).length, 2, "비밀값은 둘뿐이고 한 번씩만 쓴다");
-eq(keysAt(blockOf("    inputs:"), 6), ["mode", "app_version", "commit", "live_version", "previous_uploads", "allow_any_time"], "넣는 칸은 여섯이다");
+eq(keysAt(blockOf("    inputs:"), 6), ["mode", "app_version", "commit", "live_version", "allow_any_time"], "넣는 칸은 다섯이다");
 for (const [name, shape, message] of [
   ["mode", ["required: true", "type: choice", "options: [check, release]", "default: check"], "아무것도 고르지 않으면 읽기만 한다"],
   ["app_version", ["required: true", "type: string"], "판 이름은 꼭 넣는다"], ["commit", ["required: true", "type: string"], "커밋은 꼭 넣는다"],
-  ["live_version", ["required: false", "type: string"], "운영 버전 id 는 도구가 release 에서만 꼭 받는다"], ["previous_uploads", ["required: false", "type: string"], "이어 갈 값은 비워도 된다"],
+  ["live_version", ["required: false", "type: string"], "운영 버전 id 는 도구가 release 에서만 꼭 받는다"],
   ["allow_any_time", ["required: false", "type: boolean", "default: false"], "날짜 넘기기는 꺼져 있다"],
 ]) {
   const [first, ...rest] = blockOf(`      ${name}:`).map((line) => line.trim());
@@ -128,34 +138,26 @@ const TOKEN = `cf_token-${"q".repeat(30)}+/=`;
 const GITHUB = `ghs_${"z".repeat(36)}`;
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const EMAIL = "someone.private@example.com";
+const RUN_ID = "9002";
 const baseEnv = (extra = {}) => ({
-  DEPLOY_MODE: "release", DEPLOY_APP_VERSION: APP, DEPLOY_COMMIT: COMMIT, DEPLOY_LIVE_VERSION: LIVE, DEPLOY_PREVIOUS_UPLOADS: "", DEPLOY_ALLOW_ANY_TIME: "false",
-  GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "owner", GITHUB_TRIGGERING_ACTOR: "owner", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_SHA: COMMIT,
+  DEPLOY_MODE: "release", DEPLOY_APP_VERSION: APP, DEPLOY_COMMIT: COMMIT, DEPLOY_LIVE_VERSION: LIVE, DEPLOY_ALLOW_ANY_TIME: "false",
+  GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "owner", GITHUB_TRIGGERING_ACTOR: "owner", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_SHA: COMMIT, GITHUB_RUN_ID: RUN_ID,
   CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT, GITHUB_TOKEN: GITHUB, PATH: "/bin", HOME: "/home/x", SOMETHING_ELSE: "keep-out", ...extra,
 });
-eq(readInputs(baseEnv()), { mode: "release", appVersion: APP, commit: COMMIT, liveVersion: LIVE, allowAnyTime: false, repository: "owner/repo", runSha: COMMIT, previousUploads: [] }, "맞는 값은 그대로 읽는다");
+eq(readInputs(baseEnv()), { mode: "release", appVersion: APP, commit: COMMIT, liveVersion: LIVE, allowAnyTime: false, repository: "owner/repo", owner: "owner", runId: RUN_ID, runSha: COMMIT }, "맞는 값은 그대로 읽는다");
 eq(readInputs(baseEnv({ DEPLOY_MODE: "check", DEPLOY_LIVE_VERSION: "", DEPLOY_ALLOW_ANY_TIME: "" })).liveVersion, null, "check 는 운영 버전 id 없이도 된다");
 for (const [name, value, pattern] of [
   ["DEPLOY_MODE", "", /mode/], ["DEPLOY_MODE", "Release", /mode/], ["DEPLOY_MODE", "rollback", /mode/],
-  ["DEPLOY_APP_VERSION", "", /app_version/], ["DEPLOY_APP_VERSION", "22.9.999-TEST", /app_version/], ["DEPLOY_APP_VERSION", `${APP}\n::set-env`, /app_version/], ["DEPLOY_APP_VERSION", "V22.9.777", /app_version/],
+  ["DEPLOY_APP_VERSION", "", /app_version/], ["DEPLOY_APP_VERSION", "22.9.999-TEST", /app_version/], ["DEPLOY_APP_VERSION", `${APP}\n::set-env`, /app_version/], ["DEPLOY_APP_VERSION", "V22.9.777", /app_version/], ["DEPLOY_APP_VERSION", `${APP} `, /app_version/], ["DEPLOY_COMMIT", ` ${COMMIT}`, /commit/],
   ["DEPLOY_COMMIT", "cccccccc", /commit/], ["DEPLOY_COMMIT", "main", /commit/], ["DEPLOY_COMMIT", "C".repeat(40), /commit/],
   ["DEPLOY_LIVE_VERSION", "", /release 에는 live_version/], ["DEPLOY_LIVE_VERSION", "11111111", /live_version 이 버전 id 꼴이 아닙니다/],
-  ["DEPLOY_ALLOW_ANY_TIME", "yes", /allow_any_time/], ["DEPLOY_PREVIOUS_UPLOADS", "x", /previous_uploads/],
+  ["DEPLOY_ALLOW_ANY_TIME", "yes", /allow_any_time/], ["GITHUB_RUN_ID", "", /GITHUB_RUN_ID/], ["GITHUB_RUN_ID", "12x", /GITHUB_RUN_ID/],
   ["GITHUB_REPOSITORY", "", /GITHUB_REPOSITORY/], ["GITHUB_REPOSITORY", "owner/repo/../x", /GITHUB_REPOSITORY/],
   ["GITHUB_EVENT_NAME", "push", /workflow_dispatch/], ["GITHUB_REF", "refs/heads/other", /main/], ["GITHUB_REF", "refs/tags/main", /main/],
   ["GITHUB_TRIGGERING_ACTOR", "someone", /주인/], ["GITHUB_TRIGGERING_ACTOR", "", /주인/],
 ]) throwsLike(() => readInputs(baseEnv({ [name]: value })), (error) => error instanceof UsageError && pattern.test(error.message) && (value.length < 9 || !error.message.includes(value)), `${name}=${JSON.stringify(value)} 는 거절하고 그 값을 되풀이하지 않는다`);
 
 throwsLike(() => readInputs(baseEnv({ GITHUB_TRIGGERING_ACTOR: "", GITHUB_REPOSITORY_OWNER: "" })), /주인/, "돌린 사람과 주인이 둘 다 비어 있으면 같다고 보지 않는다");
-
-const triple = (a, b, c) => `${a}:${b}:${c}`;
-eq(parsePreviousUploads(""), [], "이어 받을 것이 없으면 빈 목록이다");
-eq(formatPreviousUploads(parsePreviousUploads(` ${triple(STRAY, LIVE, LIVE)}, ${triple(OLD, LIVE, STRAY)} `)), `${triple(STRAY, LIVE, LIVE)},${triple(OLD, LIVE, STRAY)}`, "찍은 값을 그대로 다시 읽는다");
-for (const [text, name] of [[STRAY, "하나만"], [`${STRAY}:${LIVE}`, "둘만"], [triple(STRAY, STRAY, LIVE), "저장된 버전 = 운영 버전"], [triple(STRAY, LIVE, STRAY), "자기에게서 이어받음"], [`${triple(STRAY, LIVE, LIVE)},${triple(STRAY, LIVE, LIVE)}`, "같은 버전 두 번"], [Array.from({ length: 6 }, (_, i) => triple(`${i}2222222-2222-4222-8222-222222222222`, LIVE, LIVE)).join(","), "여섯"]]) {
-  throwsLike(() => parsePreviousUploads(text), /previous_uploads/, `이어 받을 값이 다르면 거절한다(${name})`);
-}
-throwsLike(() => parsePreviousUploads(`${STRAY}:${LIVE}:latest`), /previous_uploads/, "이어 받을 값이 다르면 거절한다(셋째가 id 가 아님)");
-eq(parsePreviousUploads(Array.from({ length: 5 }, (_, i) => triple(`${i}2222222-2222-4222-8222-222222222222`, LIVE, LIVE)).join(" ")).length, 5, "다섯까지는 받는다");
 
 const taken = baseEnv();
 eq(takeSecrets(taken), { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT, GITHUB_TOKEN: GITHUB }, "비밀값 셋을 꺼낸다");
@@ -165,7 +167,8 @@ const answers = [{ status: 0, stdout: "a", stderr: "b" }, { status: null, stdout
 const publicCheck = publicCheckProcess({ root: "/r", env: { ...baseEnv(), ACTIONS_RUNTIME_TOKEN: "x" }, spawn: (...args) => { spawned.push(args); return answers[spawned.length - 1]; } });
 eq([publicCheck({ origin: "https://a.example", appVersion: APP }), publicCheck({ origin: "https://a.example", appVersion: APP })], [{ status: 0, output: "ab" }, { status: 1, output: "" }], "공개 점검의 끝 값과 글을 받고, 시간이 넘어 끊기면 떨어진 것으로 본다");
 eq([spawned[0][0], spawned[0][1].slice(1), spawned[0][2]], [process.execPath, ["--origin", "https://a.example", "--version", APP], { cwd: "/r", env: { PATH: "/bin", HOME: "/home/x" }, encoding: "utf8", timeout: PUBLIC_CHECK_TIMEOUT_MS, maxBuffer: 16777216 }], "자식 프로세스는 꼭 있어야 하는 환경 값 둘만 받고, 찍는 글은 바로 나가지 않는다");
-ok(PUBLIC_CHECK_TIMEOUT_MS >= 120000 && PUBLIC_CHECK_TIMEOUT_MS * 2 + PUBLIC_CHECK_RETRY_MS < 15 * 60000, "공개 점검 두 번이 작업의 30분 안에 넉넉히 끝난다");
+ok(PUBLIC_CHECK_TIMEOUT_MS >= 120000 && PUBLIC_CHECK_TIMEOUT_MS * 2 + PUBLIC_CHECK_RETRY_MS < 15 * 60000, "공개 점검 두 번이 작업의 시간 한도 안에 넉넉히 끝난다");
+eq(LOOK_AGAIN_MS, [0, 3000, 7000, 15000, 30000], "요청을 보낸 뒤 목록에서 모두 55초 동안 다섯 번 찾는다");
 const waitStarted = performance.now();
 pauseSync(40);
 ok(performance.now() - waitStarted >= 35, "다시 보기 전에 실제로 기다린다");
@@ -174,9 +177,9 @@ ok(performance.now() - waitStarted >= 35, "다시 보기 전에 실제로 기다
 // 4. 가리개와 출력
 // ---------------------------------------------------------------------------
 const redact = createRedactor([TOKEN, ACCOUNT, GITHUB, ""]);
-for (const [name, text] of [["그대로", TOKEN], ["주소에 넣은 꼴", encodeURIComponent(TOKEN)], ["base64 꼴", Buffer.from(TOKEN).toString("base64")], ["계정 번호", `accounts/${ACCOUNT}/x`], ["GitHub 토큰", `a${GITHUB}b`], ["모르는 Bearer 값", "authorization: Bearer abcdefgh12345678"], ["모르는 32자리 번호", "id fedcba9876543210fedcba9876543210."], ["이메일", `by ${EMAIL}, ok`]]) {
+for (const [name, text] of [["그대로", TOKEN], ["주소에 넣은 꼴", encodeURIComponent(TOKEN)], ["base64 꼴", Buffer.from(TOKEN).toString("base64")], ["계정 번호", `accounts/${ACCOUNT}/x`], ["GitHub 토큰", `a${GITHUB}b`], ["모르는 Bearer 값", "authorization: Bearer abcdefgh12345678"], ["모르는 32자리 번호", "id fedcba9876543210fedcba9876543210."], ["이메일", `by ${EMAIL}, ok`], ["주소가 숫자인 이메일", "by someone.private@[127.0.0.1] ok"], ["점이 없는 이메일", "by someone.private@localhost ok"]]) {
   const text2 = redact(text);
-  ok([TOKEN, encodeURIComponent(TOKEN), Buffer.from(TOKEN).toString("base64").slice(0, 20), ACCOUNT, GITHUB, "abcdefgh12345678", "fedcba9876543210fedcba9876543210", EMAIL].every((secret) => !text2.includes(secret)), `가린다: ${name}`);
+  ok([TOKEN, encodeURIComponent(TOKEN), Buffer.from(TOKEN).toString("base64").slice(0, 20), ACCOUNT, GITHUB, "abcdefgh12345678", "fedcba9876543210fedcba9876543210", "someone.private", "127.0.0.1", "localhost"].every((secret) => !text2.includes(secret)), `가린다: ${name}`);
 }
 eq(redact(`${LIVE} ${COMMIT} ${"e".repeat(64)} ${APP}`), `${LIVE} ${COMMIT} ${"e".repeat(64)} ${APP}`, "버전 id·커밋·sha256·판 이름은 가리지 않는다");
 eq([createRedactor(["abcdefgh"])("x abcdefgh y"), createRedactor(["abcdefg", ""])("x abcdefg y")], ["x [가림] y", "x abcdefg y"], "여덟 글자부터 가린다 — 빈 값이나 짧은 값이 온 글을 가리지 않게");
@@ -187,12 +190,11 @@ eq(printed, ["a", ": :add-mask::x", "  : :warning::y", "output # #[group]z [가�
 eq(publicToolText("저장됨. 기록: output/deploy/a/upload-x.json\n승인 후 승격: node tools/deploy-worker-version.mjs --promote x\n같은 업로드 명령(node tools/deploy-worker-version.mjs --origin https://a.example)을 다시\n승격하지 마세요(--promote 도 거부합니다).\n기록: /home/x/a b/upload-x.json\n되돌리기 대상(기록만): x"),
   "저장됨.\n같은 업로드 명령(이 배포 작업)을 다시\n승격하지 마세요.", "배포 도구의 안내에서 실행할 수 있는 명령과 남지 않는 기록 파일의 자리를 뺀다");
 
-const kept = [];
-const store = createRecordStore((path) => `disk:${path}`, (name, data) => kept.push([name, data.a]));
+const store = createRecordStore((path) => `disk:${path}`);
 const recordPath = resolve(root, "output/deploy/V1/upload-x.json");
-eq([store.exists(recordPath), store.readFile(recordPath, "utf8")], [false, `disk:${recordPath}`], "쓰기 전에는 기록이 없다");
+eq([store.exists(recordPath), store.readFile(recordPath, "utf8"), store.record("upload-x.json")], [false, `disk:${recordPath}`, null], "쓰기 전에는 기록이 없다");
 store.writeFile(recordPath, "{\"a\":1}");
-eq([store.exists(recordPath), store.readFile(recordPath, "utf8"), store.listDirectories(resolve(root, "output/deploy")), kept], [true, "{\"a\":1}", ["V1"], [["upload-x.json", 1]]], "쓴 기록은 메모리에서 다시 읽는다");
+eq([store.exists(recordPath), store.readFile(recordPath, "utf8"), store.listDirectories(resolve(root, "output/deploy")), store.record("upload-x.json")], [true, "{\"a\":1}", ["V1"], { a: 1 }], "쓴 기록은 메모리에서 다시 읽는다");
 const toolSource = read("tools/deploy-from-github.mjs");
 ok(!/writeFileSync|createWriteStream|mkdirSync|\.writeFile\(\s*["'`]/.test(toolSource) && (toolSource.match(/appendFileSync\(/g) ?? []).length === 1, "도구는 파일을 쓰지 않는다(실행 화면의 요약 하나만 덧붙인다)");
 ok(!/--rollback|--allow-pre-seoul-db/.test(toolSource), "도구에 되돌리기 길이 없다");
@@ -220,8 +222,28 @@ const liveBindings = () => [
   { name: "OPS_MONITOR", type: "service", service: "monitor" },
 ];
 const API = `/client/v4/accounts/${ACCOUNT}/workers/scripts/kakao-accountbook`;
+const UPLOAD = "POST /versions?bindings_inherit=strict";
+const DEPLOY = "POST /deployments";
+const VERSIONS = "cloudflare GET /versions";
+const DEPLOYMENTS = "cloudflare GET /deployments";
+const NEW = "aaaaaaa1-0000-4000-8000-000000000000";
+const NEW2 = "aaaaaaa2-0000-4000-8000-000000000000";
+const LIVE_DEPLOYMENT = "dddddddd-0000-4000-8000-000000000001";
+const PC_DEPLOYMENT = "dddddddd-0000-4000-8000-000000000002";
+const NEW_DEPLOYMENT = "dddddddd-0000-4000-8000-00000000000a";
+// 서버가 쓴 오류 글. 토큰·계정 번호·이메일·작업 명령·실행할 수 있는 명령이 섞여 와도, 표시(server-wrote-this)까지 어디에도 찍히면 안 된다.
+const SERVER_TEXT = `server-wrote-this ${TOKEN} ${ACCOUNT} ${EMAIL} person@[127.0.0.1] wrangler deploy --x\n::add-mask::oops`;
+const mine = (extra = {}) => ({ "workers/message": `${APP} sha256:${SOURCE_SHA}`, "workers/commit_sha": COMMIT, "workers/triggered_by": "version_upload", ...extra });
+// 앞 release 실행의 GitHub 기록. 가짜 서버가 버전을 저장하는 시각은 05:00:00 이다.
+const SAVED_ON = "2026-12-23T05:00:00Z";
+const releaseRun = (extra = {}) => ({
+  id: 9001, head_sha: COMMIT, event: "workflow_dispatch", head_branch: "main", display_title: `release ${APP}`, actor: { login: "owner" }, triggering_actor: { login: "owner" },
+  created_at: "2026-12-23T04:58:00Z", run_started_at: "2026-12-23T04:58:00Z", updated_at: "2026-12-23T05:06:00Z", ...extra,
+});
 const everyOutput = [];
 
+// answers: 처리하지 않고 이 답만 준다. delivered: 처리한 뒤에 이 답을 준다("drop" = 연결이 끊김, 숫자 = 그 상태). view: 읽기에 보이는 목록을 바꾼다(늦게 따라오는 목록).
+// onRequest: 요청을 처리하기 바로 앞에 끼어든다 — 다른 사람이 PC 나 Cloudflare 화면에서 그때 바꾼 것을 흉내 낸다.
 function world(options = {}) {
   const requests = [];
   const versions = [];
@@ -234,15 +256,19 @@ function world(options = {}) {
   add(make(OLD, 404));
   const live = add(make(LIVE, 405));
   options.live?.(live);
-  for (const version of options.above ?? []) add(make(version.id, version.number ?? 406, version.extra));
+  for (const [at, version] of (options.above ?? []).entries()) add(make(version.id, 406 + at, { annotations: mine(), metadata: { created_on: SAVED_ON, source: "api" }, ...version.extra }));
   const contents = new Map([[LIVE, Buffer.from(options.liveSource ?? "// old bundle\n")]]);
-  const deployments = [{ id: "deployment-old", created_on: "2026-12-22T10:53:04Z", versions: options.split ? [{ version_id: LIVE, percentage: 90 }, { version_id: OLD, percentage: 10 }] : [{ version_id: LIVE, percentage: 100 }] }];
+  const deployments = [];
+  const deploy = (id, shares) => { deployments.unshift({ id, created_on: "2026-12-23T05:01:02.987654Z", versions: shares }); return deployments[0]; };
+  deploy("dddddddd-0000-4000-8000-000000000000", [{ version_id: OLD, percentage: 100 }]);
+  deploy(LIVE_DEPLOYMENT, options.split ? [{ version_id: LIVE, percentage: 90 }, { version_id: OLD, percentage: 10 }] : [{ version_id: LIVE, percentage: 100 }]);
   const counts = new Map();
   let uploads = 0;
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const good = (result) => json(200, { success: true, errors: [], result });
-  // 서버의 오류 글에 토큰·계정 번호·이메일·작업 명령이 섞여 와도 새지 않아야 한다.
-  const bad = (status, code = 10013) => json(status, { success: false, errors: [{ code, message: `fake error ${TOKEN} ${ACCOUNT} ${EMAIL}\n::add-mask::oops` }], result: null });
+  const bad = (status, code = 10013) => json(status, { success: false, errors: [{ code, message: SERVER_TEXT }], result: null });
+  // HTTP 200 인데 몸통은 실패인 답도 서버의 글을 담는다.
+  const special = { html: () => new Response(`<html>${SERVER_TEXT}</html>`, { status: 502, headers: { "content-type": "text/html" } }), soft: () => bad(200) };
 
   function gitHubAnswer(path) {
     if (path === "/git/ref/heads/main") return { ref: "refs/heads/main", object: { type: "commit", sha: options.mainHead ?? COMMIT } };
@@ -251,10 +277,46 @@ function world(options = {}) {
       assert.equal(path, `/actions/workflows/verify.yml/runs?head_sha=${COMMIT}&event=push&branch=main&per_page=20`);
       return { workflow_runs: options.runs ?? [{ id: 77, head_sha: COMMIT, event: "push", head_branch: "main", status: "completed", conclusion: "success" }] };
     }
+    if (path.startsWith("/actions/workflows/deploy.yml/runs?")) {
+      assert.match(path, /^\/actions\/workflows\/deploy\.yml\/runs\?head_sha=[0-9a-f]{40}&event=workflow_dispatch&branch=main&per_page=100$/);
+      return options.releases === undefined ? { total_count: 0, workflow_runs: [] } : { workflow_runs: options.releases };
+    }
     if (path === "/actions/runs/77/jobs?filter=latest&per_page=100") return { jobs: options.jobs ?? REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" })) };
     if (path === "/environments/production") return options.environment === null ? 404 : options.environment ?? { name: "production", deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
     if (path === "/environments/production/deployment-branch-policies?per_page=100") return options.policies ?? { total_count: 1, branch_policies: [{ id: 1, name: "main", type: "branch" }] };
     throw new Error(`fake GitHub: ${path}`);
+  }
+
+  async function cloudflareAnswer(method, target, path, init, look) {
+    if (method === "GET" && path === "/deployments") return good({ deployments: look(structuredClone(deployments)) });
+    if (method === "GET" && /^\/versions(\?page=\d+)?$/.test(path)) {
+      const page = Number(target.searchParams.get("page") ?? 1);
+      return good({ items: look([...versions].reverse().map(({ id, number, metadata }) => ({ id, number, metadata }))).slice((page - 1) * 10, page * 10) });
+    }
+    if (method === "GET" && path.startsWith("/versions/")) {
+      const version = versions.find((item) => item.id === path.slice("/versions/".length));
+      return version ? good(structuredClone(version)) : bad(404, 100146);
+    }
+    if (method === "GET" && path === "/content/v2") {
+      const form = new FormData();
+      form.append("index.js", new Blob([options.servedSource && deployments[0].versions[0].version_id !== LIVE ? options.servedSource : contents.get(deployments[0].versions[0].version_id) ?? "// other\n"]), "index.js");
+      return new Response(form, { headers: { "cf-entrypoint": "index.js" } });
+    }
+    if (`${method} ${path}` === UPLOAD) {
+      const metadata = JSON.parse(await init.body.get("metadata").text());
+      const source = versions.at(-1);
+      uploads += 1;
+      const saved = add({
+        id: `${String(uploads).padStart(8, "a")}-0000-4000-8000-000000000000`, number: source.number + 1 + (options.numberGap ?? 0), metadata: { created_on: SAVED_ON, source: "api", author_email: EMAIL },
+        annotations: { ...metadata.annotations, "workers/triggered_by": "version_upload" }, startup_time_ms: options.startup ?? 7,
+        resources: { bindings: metadata.bindings.map(({ name }) => structuredClone(source.resources.bindings.find((binding) => binding.name === name))), script: { etag: `etag-new-${uploads}`, handlers: [...EXPECTED.handlers], named_handlers: options.savedNamed ?? named() }, script_runtime: { compatibility_date: metadata.compatibility_date, usage_model: metadata.usage_model } },
+      });
+      options.saved?.(saved);
+      contents.set(saved.id, Buffer.from(await init.body.get("index.js").arrayBuffer()));
+      return good(structuredClone(saved));
+    }
+    if (`${method} ${path}` === DEPLOY) return good(structuredClone(deploy(NEW_DEPLOYMENT, JSON.parse(init.body).versions)));
+    throw new Error(`fake Cloudflare: ${method} ${path}`);
   }
 
   async function fetch(url, init = {}) {
@@ -264,12 +326,14 @@ function world(options = {}) {
     const place = target.origin === "https://api.github.com" ? "github" : target.origin === "https://api.cloudflare.com" ? "cloudflare" : "site";
     const path = (place === "github" ? target.pathname.replace("/repos/owner/repo", "") : place === "cloudflare" ? target.pathname.replace(API, "") : target.pathname) + target.search;
     const key = `${place} ${method} ${path}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    requests.push({ place, method, path, authorization, redirect: init.redirect });
-    options.onRequest?.({ key, count: counts.get(key), options, versions, make, add });
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    requests.push({ place, method, path, authorization, redirect: init.redirect, aborted: init.signal?.aborted });
+    options.onRequest?.({ key, count, versions, deployments, make, add, deploy });
     const scripted = options.answers?.[key];
-    const answer = Array.isArray(scripted) ? scripted[counts.get(key) - 1] : scripted;
+    const answer = Array.isArray(scripted) ? scripted[count - 1] : scripted;
     if (answer === "drop") throw new TypeError(`fetch failed ${TOKEN}`);
+    if (special[answer]) return special[answer]();
     if (typeof answer === "number") return place === "github" ? json(answer, { message: `no ${GITHUB}` }) : bad(answer, answer === 404 ? 100146 : 10013);
     if (place === "github") {
       if (method !== "GET" || authorization !== `Bearer ${GITHUB}`) return json(401, {});
@@ -283,41 +347,11 @@ function world(options = {}) {
       return json(200, { alive: true, version: options.health ?? (active === LIVE ? "V22.9.998-OLD" : APP), missing_count: 0 });
     }
     if (authorization !== `Bearer ${TOKEN}` || !target.pathname.startsWith(API)) return bad(403, 10000);
-    if (method === "GET" && path === "/deployments") return good({ deployments: structuredClone(deployments) });
-    if (method === "GET" && /^\/versions(\?page=\d+)?$/.test(path)) {
-      const page = Number(target.searchParams.get("page") ?? 1);
-      return good({ items: [...versions].reverse().slice((page - 1) * 10, page * 10).map(({ id, number, metadata }) => ({ id, number, metadata })) });
-    }
-    if (method === "GET" && path.startsWith("/versions/")) {
-      const version = versions.find((item) => item.id === path.slice("/versions/".length));
-      return version ? good(structuredClone(version)) : bad(404, 100146);
-    }
-    if (method === "GET" && path === "/content/v2") {
-      const form = new FormData();
-      form.append("index.js", new Blob([options.servedSource && deployments.length > 1 ? options.servedSource : contents.get(deployments[0].versions[0].version_id)]), "index.js");
-      return new Response(form, { headers: { "cf-entrypoint": "index.js" } });
-    }
-    if (method === "POST" && path === "/versions?bindings_inherit=strict") {
-      options.beforeSave?.({ versions, make, add });
-      const metadata = JSON.parse(await init.body.get("metadata").text());
-      const source = versions.at(-1);
-      uploads += 1;
-      const saved = add({
-        id: `${String(uploads).padStart(8, "a")}-0000-4000-8000-000000000000`, number: source.number + 1 + (options.numberGap ?? 0), metadata: { created_on: "2026-12-23T05:00:00Z", source: "api", author_email: EMAIL },
-        annotations: { ...metadata.annotations, "workers/triggered_by": "version_upload" }, startup_time_ms: options.startup ?? 7,
-        resources: { bindings: metadata.bindings.map(({ name }) => structuredClone(source.resources.bindings.find((binding) => binding.name === name))), script: { etag: `etag-new-${uploads}`, handlers: [...EXPECTED.handlers], named_handlers: options.savedNamed ?? named() }, script_runtime: { compatibility_date: metadata.compatibility_date, usage_model: metadata.usage_model } },
-      });
-      options.saved?.(saved);
-      contents.set(saved.id, Buffer.from(await init.body.get("index.js").arrayBuffer()));
-      if (options.loseUploadAnswer) throw Object.assign(new Error(`The operation timed out ${TOKEN}`), { name: "TimeoutError" });
-      return good(structuredClone(saved));
-    }
-    if (method === "POST" && path === "/deployments") {
-      const body = JSON.parse(init.body);
-      deployments.unshift({ id: "deployment-new", created_on: "2026-12-23T05:01:02.987654Z", versions: body.versions });
-      return good(structuredClone(deployments[0]));
-    }
-    throw new Error(`fake Cloudflare: ${method} ${path}`);
+    const response = await cloudflareAnswer(method, target, path, init, (list) => options.view?.[key]?.(list, count) ?? list);
+    const delivered = options.delivered?.[key];
+    if (delivered === "drop") throw Object.assign(new Error(`The operation timed out ${TOKEN}`), { name: "TimeoutError" });
+    if (delivered === "empty") return new Response("", { status: 200, headers: { "content-type": "application/json" } });
+    return typeof delivered === "number" ? bad(delivered) : response;
   }
   return { fetch, requests, versions, deployments };
 }
@@ -333,6 +367,7 @@ async function go(options = {}, env = {}) {
   const clock = options.clock ?? [];
   let ticks = 0;
   const files = { "src/index.js": Buffer.from(options.source ?? SOURCE), "VERSION.txt": options.versionTxt ?? `${APP}\n`, "package.json": JSON.stringify({ version: "22.9.999" }) };
+  const from = fake.requests.length;
   const code = await deployFromGitHub({
     root: resolve(root), env: runEnv, fetch: fake.fetch,
     git: { head: () => options.head ?? COMMIT, trackedChanges: () => options.trackedChanges ?? [] },
@@ -356,13 +391,17 @@ async function go(options = {}, env = {}) {
   const text = out.join("\n");
   everyOutput.push(text, summary.join("\n"));
   const result = JSON.parse(out.filter((line) => line.startsWith("결과 ")).at(-1).slice(3));
-  const writes = fake.requests.filter((request) => request.method !== "GET").map((request) => `${request.method} ${request.path}`);
-  return { code, text, result, writes, summary: summary.join("\n"), publicRuns, pauses, sleeps, requests: fake.requests, fake };
+  const requests = fake.requests.slice(from);
+  const writes = requests.filter((request) => request.method !== "GET").map((request) => `${request.method} ${request.path}`);
+  return { code, text, result, writes, summary: summary.join("\n"), publicRuns, pauses, sleeps, requests, fake };
 }
-const UPLOAD = "POST /versions?bindings_inherit=strict";
-const DEPLOY = "POST /deployments";
-const NEW = "aaaaaaa1-0000-4000-8000-000000000000";
-const NEW2 = "aaaaaaa2-0000-4000-8000-000000000000";
+// 그 요청의 그 번째에만 끼어든다.
+const when = (key, count, act) => (event) => { if (event.key === key && event.count === count) act(event); };
+// PC 의 배포 도구가 다른 버전을 저장하고 승격한다 / 저장만 한다.
+const pcDeploys = ({ make, add, deploy }) => { add(make(STRAY, 406)); deploy(PC_DEPLOYMENT, [{ version_id: STRAY, percentage: 100 }]); };
+const pcSaves = ({ make, add }) => { add(make(STRAY, 499)); };
+const reads = (run, path) => run.requests.filter((request) => request.method === "GET" && request.path === path).length;
+const UNTOUCHED = "이 실행은 아무것도 올리지 않았고 운영도 바꾸지 않았습니다.";
 
 // ---------------------------------------------------------------------------
 // 7. 끝까지 되는 길
@@ -373,25 +412,30 @@ const NEW2 = "aaaaaaa2-0000-4000-8000-000000000000";
   eq(done.writes, [UPLOAD, DEPLOY], "쓰기는 저장 한 번과 승격 한 번이다");
   eq(done.result, {
     mode: "release", state: "promoted", app_version: APP, commit: COMMIT, bundle_bytes: Buffer.byteLength(SOURCE), bundle_sha256: SOURCE_SHA, previous_version_id: LIVE, previous_version_number: 405,
-    version_id: NEW, version_number: 406, deployment_id: "deployment-new", promoted_at: "2026-12-23 14:01:02 KST", public_checks: "148/148", already_live: false,
+    version_id: NEW, version_number: 406, deployment_id: NEW_DEPLOYMENT, promoted_at: "2026-12-23 14:01:02 KST", public_checks: "148/148", already_live: false,
   }, "결과 줄에 기록할 값이 모두 있다");
   eq(done.publicRuns, [{ origin: "https://malhaebook.com", appVersion: APP, secretsLeft: [] }], "공개 점검은 한 번이고, 그때 환경에는 비밀값이 없다");
   ok(!/실패  /.test(done.text), "떨어진 확인이 없다");
   eq(done.text.split(`되돌리기 대상(기록만): ${LIVE}`).length, 2, "되돌리기 대상은 id 만, 한 번 적는다");
-  ok(done.text.includes(`previous_uploads 에 넣을 값: ${triple(NEW, LIVE, LIVE)}`) && done.text.indexOf("previous_uploads 에 넣을 값") < done.text.indexOf("저장된 버전 대조"), "저장된 바로 뒤, 대조하기 전에 이어 갈 값을 찍는다");
-  ok(done.summary.startsWith("## 통과 — 배포\n") && done.summary.includes(`| 새 버전 | ${NEW} (#406) |`) && done.summary.includes(`| 되돌리기 대상(기록만) | ${LIVE} (#405) |`) && done.summary.includes("| 공개 점검 | 148/148 |"), "실행 화면의 요약에 새 버전·앞 버전·점검 수가 있다");
+  ok(done.summary.startsWith("## 통과 — 배포\n") && done.summary.includes(`| 새 버전 | ${NEW} (#406) |`) && done.summary.includes(`| 되돌리기 대상(기록만) | ${LIVE} (#405) |`) && done.summary.includes("| 공개 점검 | 148/148 |") && !done.summary.includes("떨어진 확인"), "실행 화면의 요약에 새 버전·앞 버전·점검 수가 있다");
   const firstWrite = done.requests.findIndex((request) => request.method !== "GET");
   const before = done.requests.slice(0, firstWrite).map((request) => `${request.place} ${request.path}`);
   eq(["github /git/ref/heads/main", "github /branches/main", "github /environments/production", "github /environments/production/deployment-branch-policies?per_page=100", "cloudflare /deployments", `cloudflare /versions/${LIVE}`, "cloudflare /versions", "cloudflare /content/v2"].filter((item) => !before.includes(item)), [], "관문을 모두 읽은 뒤에 저장한다");
+  const around = (write) => { const at = done.requests.findIndex((request) => `${request.method} ${request.path}` === write); return done.requests.slice(at - 2, at + 1).map((request) => `${request.method} ${request.path}`); };
+  eq([around(UPLOAD), around(DEPLOY)], [["GET /deployments", "GET /versions", UPLOAD], ["GET /deployments", "GET /versions", DEPLOY]], "저장과 승격의 바로 앞에서 운영 배포와 저장 버전 목록을 다시 읽는다");
+  ok(done.requests.every((request) => request.aborted === false), "보내는 요청마다 시간 한도가 있고 아직 끝나지 않았다");
+  ok(!done.requests.some((request) => request.path.startsWith("/actions/workflows/deploy.yml")), "저장만 된 버전이 없으면 앞 실행을 찾지 않는다");
   ok(done.requests.filter((request) => request.place === "github").every((request) => request.redirect === "error" && request.method === "GET"), "GitHub 에는 읽기만 하고, 다른 주소로 넘기는 답을 따라가지 않는다");
   eq([
     `배포(업로드·대조·승격·확인): ${APP} · ${COMMIT}`, " — 33개(plain_text 22·secret_text 10·service 1)", "운영 바인딩 종류·변수·handlers — plain_text 22·secret_text 10·service 1", `판 이름 셋이 같음 — ${Buffer.byteLength(SOURCE)} B, sha256 ${SOURCE_SHA}`, "최신 = 운영 버전", "\n업로드 — 저장만 하고 운영은 바꾸지 않습니다.", "V22.9.999-TEST-RELEASE 업로드 — 배포 아님",
-    "\n승격 — 저장된 버전을 운영으로 바꿉니다.", "/health: V22.9.999-TEST-RELEASE 5번 연속 확인", "  Deployment check: 148/148 passed; 0 failed.", "배포했습니다. 소스 해시·/health·공개 점검까지 확인했습니다.",
+    "\n승격할 시각 — 1/1", "\n승격 — 저장된 버전을 운영으로 바꿉니다.", "/health: V22.9.999-TEST-RELEASE 5번 연속 확인", "  Deployment check: 148/148 passed; 0 failed.", "\n승격 뒤 — 3/3", `지금 운영 배포 = 이 배포 — ${NEW_DEPLOYMENT}`, `바로 앞 배포 = 확인했던 운영 배포 — ${LIVE_DEPLOYMENT}`, "배포했습니다. 소스 해시·/health·공개 점검까지 확인했습니다.",
   ].filter((piece) => !done.text.includes(piece)), [], "무엇을 하는지 걸음마다 적는다");
-  eq(done.text.split(`저장된 버전 ${NEW}(번호 406)`).length, 2, "이어 갈 값은 한 번만 찍는다");
-  ok(done.summary.includes(`| 번들 | ${Buffer.byteLength(SOURCE)} B · sha256 ${SOURCE_SHA} |`) && done.summary.includes("| 배포 | deployment-new · 2026-12-23 14:01:02 KST |") && /\| 확인 \| (\d+)\/\1 \|/.test(done.summary), "요약에 번들·승격 시각·확인 수가 있다");
+  const saved = done.text.indexOf(`저장된 버전 ${NEW}(번호 406) — 아직 운영이 아닙니다.`);
+  ok(saved > 0 && saved < done.text.indexOf("저장된 버전 대조") && done.text.split(`저장된 버전 ${NEW}(번호`).length === 2, "저장된 바로 뒤에 새 버전 id 를 한 번 찍는다 — 여기서 끊겨도 기록에 남는다");
+  ok(done.summary.includes(`| 번들 | ${Buffer.byteLength(SOURCE)} B · sha256 ${SOURCE_SHA} |`) && done.summary.includes(`| 배포 | ${NEW_DEPLOYMENT} · 2026-12-23 14:01:02 KST |`) && /\| 확인 \| (\d+)\/\1 \|/.test(done.summary), "요약에 번들·승격 시각·확인 수가 있다");
   const matched = done.text.match(/저장된 버전 대조 — (\d+)\/(\d+)/);
-  ok(matched && matched[1] === matched[2] && Number(matched[1]) >= 16, "저장된 버전을 열여섯 가지로 본다");
+  ok(matched && matched[1] === matched[2] && Number(matched[1]) >= 17, "저장된 버전을 열일곱 가지로 본다");
+  eq(done.sleeps.filter((ms) => LOOK_AGAIN_MS.slice(1).includes(ms)), [], "목록에서 바로 보이면 더 기다리지 않는다");
 }
 
 // ---------------------------------------------------------------------------
@@ -401,7 +445,7 @@ const NEW2 = "aaaaaaa2-0000-4000-8000-000000000000";
   const check = { DEPLOY_MODE: "check", DEPLOY_LIVE_VERSION: "" };
   const plain = await go({}, check);
   eq([plain.code, plain.writes, plain.result.state], [0, [], "unchanged"], "check 는 모두 맞으면 0 이고 쓰지 않는다");
-  ok(plain.text.includes(`운영 버전: ${LIVE}`) && plain.summary.startsWith("## 통과 — 읽기만\n") && plain.summary.includes(`| 운영 버전 | ${LIVE} (#405) |`), "운영 버전 id 를 알려 준다");
+  ok(plain.text.includes(`운영 버전: ${LIVE}`) && plain.summary.startsWith("## 통과 — 읽기만\n") && plain.summary.includes(`| 확인한 운영 버전 | ${LIVE} (#405) |`), "운영 버전 id 를 알려 준다");
   ok(plain.text.startsWith(`읽기만(아무것도 바꾸지 않음): ${APP}`) && plain.text.includes("모두 통과했습니다. 읽기만 했고 아무것도 바꾸지 않았습니다.") && plain.text.includes("지금은 배포할 수 있는 날과 시각입니다.") && plain.summary.includes("확인 끝 — 읽기만 했습니다."), "읽기만 했다고 처음과 끝에 적는다");
   const holiday = await go({ clock: ["2026-12-31T14:00:00"] }, check);
   eq([holiday.code, holiday.writes], [0, []], "배포하지 않는 날에도 읽기는 된다");
@@ -417,6 +461,8 @@ const NEW2 = "aaaaaaa2-0000-4000-8000-000000000000";
   const wrong = await go({ environment: null }, check);
   eq([wrong.code, wrong.writes], [1, []], "check 도 어긋난 것이 있으면 1 이다");
   ok(wrong.text.includes("통과하지 못한 것이 있습니다. 읽기만 했고 아무것도 바꾸지 않았습니다.") && wrong.summary.includes("확인에서 떨어진 것이 있습니다 — 읽기만"), "떨어졌을 때도 읽기만 했다고 적는다");
+  const left = await go({ above: [{ id: STRAY }], releases: [releaseRun()] }, check);
+  eq([left.code, left.writes, left.text.includes("운영 버전 위에 이 작업이 저장만 한 버전 1개가 있음 — 그 위에 올림")], [0, [], true], "앞 실행이 저장만 하고 끊긴 것을 check 가 알려 준다");
 }
 
 // ---------------------------------------------------------------------------
@@ -464,17 +510,19 @@ for (const [name, options, pattern, env] of [
   ["예약 실행이 빠진 버전", { live: (version) => { version.resources.script.handlers = ["fetch", "route"]; } }, /실패  운영 바인딩.*handlers/],
   ["이미 같은 코드가 운영 중", { liveSource: SOURCE }, /실패  운영 중인 소스를 읽음 — 이 커밋의 번들이 이미 운영 중/],
   ["운영 소스를 읽지 못함", { answers: { "cloudflare GET /content/v2": 403 } }, /실패  운영 중인 소스를 읽음 — HTTP 403/],
-  ["저장만 된 다른 버전이 위에 있음", { above: [{ id: STRAY }] }, /실패  최신 저장 버전에서 이어받아도 됨/],
   ["말일", { clock: ["2026-12-31T14:00:00"] }, /실패  배포할 수 있는 날과 시각.*12월 31일/],
   ["백업 전", { clock: ["2026-12-29T12:34:00"] }, /실패  배포할 수 있는 날과 시각.*12:35 전/],
   ["GitHub 이 계속 502", { answers: { "github GET /branches/main": [502, 502, 502] } }, /멈춤: GitHub GET \/branches\/main: HTTP 502/],
   ["GitHub 이 403", { answers: { "github GET /environments/production": [403] } }, /멈춤: GitHub GET \/environments\/production: HTTP 403/],
-  ["Cloudflare 토큰이 거절됨", { answers: { "cloudflare GET /deployments": 403 } }, /멈춤: GET \/deployments: HTTP 403/],
+  ["Cloudflare 토큰이 거절됨", { answers: { [DEPLOYMENTS]: 403 } }, /멈춤: GET \/deployments: HTTP 403 — 10013: \(서버의 글은 적지 않음\)/],
+  ["Cloudflare 가 JSON 이 아닌 오류를 줌", { answers: { [DEPLOYMENTS]: "html" } }, /멈춤: GET \/deployments: HTTP 502 — 오류 내용 없음/],
+  ["Cloudflare 가 200 으로 실패를 알림", { answers: { [DEPLOYMENTS]: "soft" } }, /멈춤: GET \/deployments: HTTP 200 — 10013: \(서버의 글은 적지 않음\)/],
+  ["버전 목록이 빔", { view: { [VERSIONS]: () => [] } }, /멈춤: 버전 목록에서 최신 버전을 읽지 못했습니다/],
 ]) {
   const stopped = await go(options, env);
   eq([stopped.code, stopped.writes, stopped.publicRuns.length], [1, [], 0], `${name}: 멈추고 쓰기가 없다`);
   ok(pattern.test(stopped.text), `${name}: 까닭을 적는다`);
-  ok(stopped.text.includes("아무것도 올리지 않았습니다. 운영은 그대로입니다.") && stopped.summary.startsWith("## 멈춤 — 배포\n") && stopped.summary.includes("떨어진 확인:"), `${name}: 운영이 그대로라고 적고 요약에 까닭이 있다`);
+  ok(stopped.text.includes(UNTOUCHED) && stopped.summary.startsWith("## 멈춤 — 배포\n") && stopped.summary.includes("떨어진 확인:"), `${name}: 이 실행이 바꾼 것이 없다고 적고 요약에 까닭이 있다`);
 }
 {
   const several = await go({ mainHead: "e".repeat(40), environment: null, live: rename("PLAIN_0", "ADS_MODE") });
@@ -482,7 +530,7 @@ for (const [name, options, pattern, env] of [
   const flaky = await go({ answers: { "github GET /git/ref/heads/main": [502, "drop"], "github GET /branches/main": [500] } });
   eq([flaky.code, flaky.sleeps.slice(0, 3)], [0, [2000, 4000, 2000]], "GitHub 의 5xx 와 끊긴 연결은 두 번까지 다시 읽는다");
   const denied = await go({ answers: { "github GET /git/ref/heads/main": [403] } });
-  eq(denied.requests.filter((request) => request.path === "/git/ref/heads/main").length, 1, "4xx 는 다시 읽지 않는다");
+  eq(reads(denied, "/git/ref/heads/main"), 1, "4xx 는 다시 읽지 않는다");
   const forced = await go({ clock: ["2026-12-31T14:00:00"] }, { DEPLOY_ALLOW_ANY_TIME: "true" });
   eq([forced.code, forced.writes], [0, [UPLOAD, DEPLOY]], "운영자가 넘기기로 하면 말일에도 한다");
   ok(forced.text.includes("운영자가 넘기기로 함"), "넘겼다는 것을 적는다");
@@ -512,79 +560,198 @@ for (const [name, options, pattern] of [
   ["번들의 내보내기를 읽지 못함", { localNamed: "error" }, /내보내기 목록을 읽지 못했습니다\(Error\)[\s\S]+실패  저장된 버전의 내보내기 목록 = 이 번들의 목록/],
   ["번호를 건너뜀", { numberGap: 1 }, /실패  새 버전 번호 = 바로 다음 번호/],
   ["시작이 느림", { startup: 400 }, /실패  시작 시간 — 400 ms/],
-  ["저장 직전에 다른 버전이 끼어듦", { beforeSave: ({ versions, make, add }) => { if (!versions.some((version) => version.id === STRAY)) add(make(STRAY, 406)); } }, /실패  이어받은 버전 바로 위에 저장됨/],
+  ["다시 읽은 바로 뒤, 저장 바로 앞에 다른 버전이 끼어듦", { onRequest: when(`cloudflare ${UPLOAD}`, 1, pcSaves) }, /실패  이어받은 버전 바로 위에 저장됨[\s\S]+실패  배포 도구의 대조 — 저장된 버전이 현재 버전과 다릅니다 — 승격하지 마세요: \S/],
+  ["저장된 버전을 끝내 읽지 못함", { answers: { [`cloudflare GET /versions/${NEW}`]: 404 } }, /실패  저장된 버전을 다시 읽음/],
 ]) {
   const stopped = await go(options);
   eq([stopped.code, stopped.writes, stopped.result.state, stopped.publicRuns.length], [1, [UPLOAD], "saved", 0], `${name}: 저장만 하고 승격하지 않는다`);
   ok(pattern.test(stopped.text), `${name}: 까닭을 적는다`);
-  ok(stopped.text.includes(`운영은 바뀌지 않았습니다. 버전 ${NEW} 은 저장만 됐고`) && stopped.summary.includes(triple(NEW, LIVE, LIVE)), `${name}: 운영은 그대로이고 이어 갈 값을 남긴다`);
+  ok(stopped.text.includes(`버전 ${NEW} 은 저장만 됐고 승격하지 않습니다. 이 실행은 운영을 바꾸지 않았습니다.`) && stopped.summary.includes(`| 확인한 운영 버전 | ${LIVE} (#405) |`) && stopped.summary.includes("떨어진 확인:"), `${name}: 운영을 바꾸지 않았다고 적고 요약에 까닭이 있다`);
 }
 {
   const midnight = await go({ clock: ["2026-12-30T23:58:00", "2026-12-30T23:58:00", "2026-12-30T23:58:00", "2026-12-30T23:59:00", "2026-12-30T23:59:30", "2026-12-31T00:01:00"] });
   eq([midnight.code, midnight.writes, midnight.result.state], [1, [UPLOAD], "saved"], "저장하는 사이 말일이 되면 승격하지 않는다");
-  ok(/승격하지 않습니다 — 한국 시간 12월 31일/.test(midnight.text), "날짜 때문이라고 적는다");
+  ok(/승격할 시각 — 0\/1\n  실패  배포할 수 있는 날과 시각 — 한국 시간 12월 31일/.test(midnight.text) && midnight.summary.includes("- 배포할 수 있는 날과 시각 — 한국 시간 12월 31일"), "날짜 때문이라고 적는다");
 }
 
 // ---------------------------------------------------------------------------
-// 11. 저장만 되고 멈춘 뒤 이어 가기
+// 11. 저장 — 그사이 바뀌면 보내지 않고, 답을 잃으면 찾아보고, 저장만 된 것이 있으면 이어 간다
 // ---------------------------------------------------------------------------
-{
-  const unread = Array.from({ length: READ_BACK_DELAYS_MS.length + 1 }, () => 404);
-  const shared = world({ answers: { [`cloudflare GET /versions/${NEW}`]: unread } });
-  const first = await go({ world: shared });
-  eq([first.code, first.writes, first.result.state], [1, [UPLOAD], "saved"], "저장된 버전을 끝내 읽지 못하면 승격하지 않는다");
-  ok(/실패  저장된 버전을 다시 읽음/.test(first.text), "다시 읽지 못했다고 적는다");
-  const place = (piece) => first.text.indexOf(piece);
-  ok(place("previous_uploads 에 넣을 값") > 0 && place("previous_uploads 에 넣을 값") < place("아직 읽지 못했습니다"), "이어 갈 값을 다시 읽기 전에 찍는다 — 기다리는 사이 실행이 끊겨도 남는다");
-  const value = first.text.match(/previous_uploads 에 넣을 값: (\S+)/)?.[1];
-  eq(value, triple(NEW, LIVE, LIVE), "이어 갈 값을 찍는다");
-  shared.requests.length = 0;
-  const blind = await go({ world: shared });
-  eq([blind.code, blind.writes], [1, []], "그 값 없이는 저장하지 않는다");
-  shared.requests.length = 0;
-  const second = await go({ world: shared }, { DEPLOY_PREVIOUS_UPLOADS: value });
-  eq([second.code, second.writes, second.result.version_id, second.result.version_number], [0, [UPLOAD, DEPLOY], NEW2, 407], "그 값을 넣으면 새 버전을 올려 그것을 승격한다");
-  ok(second.text.includes(`previous_uploads 에 넣을 값: ${triple(NEW, LIVE, LIVE)},${triple(NEW2, LIVE, NEW)}`), "다시 멈추면 넣을 값은 앞의 것까지 함께다");
-  eq(shared.deployments[0].versions, [{ version_id: NEW2, percentage: 100 }], "앞 실행이 저장한 버전 자신은 승격되지 않는다");
-  ok(second.text.includes("운영 버전 위 업로드 1개를 이어 받음"), "무엇에서 이어받는지 적는다");
-}
-for (const [name, above, value, pattern] of [
-  ["대시보드에서 저장한 버전", [{ id: STRAY, extra: { annotations: { "workers/triggered_by": "upload" }, metadata: { source: "dash" } } }], triple(STRAY, LIVE, LIVE), /실패  이어 받은 업로드[\s\S]+실패  최신 저장 버전에서 이어받아도 됨/],
-  ["Secret 을 바꿔 생긴 버전", [{ id: STRAY, extra: { annotations: { "workers/message": `${APP} sha256:${"d".repeat(64)}`, "workers/commit_sha": COMMIT, "workers/triggered_by": "secret" } } }], triple(STRAY, LIVE, LIVE), /실패  이어 받은 업로드[\s\S]+실패  최신 저장 버전에서 이어받아도 됨/],
-  ["목록에 없는 버전", [], triple(STRAY, LIVE, LIVE), /실패  이어 받은 업로드/],
-  ["운영 아래의 옛 버전", [], triple(OLD, LIVE, LIVE), /실패  이어 받은 업로드/],
-  ["다른 운영 버전 때의 업로드", [{ id: STRAY }], triple(STRAY, OLD, LIVE), /실패  최신 저장 버전에서 이어받아도 됨/],
-  ["이어받은 버전이 다름", [{ id: STRAY }], triple(STRAY, LIVE, OLD), /실패  최신 저장 버전에서 이어받아도 됨/],
-  ["둘 가운데 하나만 적음", [{ id: STRAY }, { id: NEW2, number: 407 }], triple(NEW2, LIVE, STRAY), /실패  최신 저장 버전에서 이어받아도 됨/],
+for (const [name, options, pattern] of [
+  ["관문 뒤에 PC 가 승격함(배포 도구는 새 운영을 읽고 그대로 이어 가려 함)", { onRequest: when(DEPLOYMENTS, 2, pcDeploys) }, new RegExp(`운영 배포가 바뀌어 보내지 않았습니다\\(${LIVE_DEPLOYMENT} → ${PC_DEPLOYMENT}, 버전 ${STRAY}\\)`)],
+  ["저장 바로 앞에 PC 가 승격함", { onRequest: when(DEPLOYMENTS, 3, pcDeploys) }, /운영 배포가 바뀌어 보내지 않았습니다/],
+  ["PC 가 승격했다가 되돌려 버전은 같고 배포만 다름", { onRequest: when(DEPLOYMENTS, 3, ({ deploy }) => { deploy(PC_DEPLOYMENT, [{ version_id: LIVE, percentage: 100 }]); }) }, /운영 배포가 바뀌어 보내지 않았습니다/],
+  ["배포는 같은데 버전이 다르게 보임", { view: { [DEPLOYMENTS]: (list, count) => (count === 3 ? [{ ...list[0], versions: [{ version_id: OLD, percentage: 100 }] }] : list) } }, /운영 배포가 바뀌어 보내지 않았습니다/],
+  ["저장 바로 앞에 점진 배포가 시작됨", { onRequest: when(DEPLOYMENTS, 3, ({ deploy }) => { deploy(PC_DEPLOYMENT, [{ version_id: LIVE, percentage: 50 }, { version_id: OLD, percentage: 50 }]); }) }, /버전 하나에 100% 가 아닙니다/],
+  ["저장 바로 앞에 다른 버전이 저장됨", { onRequest: when(VERSIONS, 3, pcSaves) }, new RegExp(`다른 버전이 저장돼 보내지 않았습니다\\(${STRAY}\\)`)],
+  ["확인했던 최신 버전이 목록에서 사라짐", { view: { [VERSIONS]: (list, count) => (count === 3 ? list.filter((item) => item.id !== LIVE) : list) } }, /확인했던 최신 버전이 목록에 없음/],
+  ["저장 바로 앞에 운영 배포를 다시 읽지 못함", { answers: { [DEPLOYMENTS]: [undefined, undefined, 500] } }, /중단: GET \/deployments: HTTP 500/],
+  ["저장 바로 앞에 버전 목록을 다시 읽지 못함", { answers: { [VERSIONS]: [undefined, undefined, "drop"] } }, /중단: fetch failed/],
 ]) {
-  const stopped = await go({ above }, { DEPLOY_PREVIOUS_UPLOADS: value });
-  eq([stopped.code, stopped.writes], [1, []], `이어 받을 수 없음(${name}): 쓰기가 없다`);
-  ok(pattern.test(stopped.text), `이어 받을 수 없음(${name}): 까닭을 적는다`);
+  const stopped = await go(options);
+  eq([stopped.code, stopped.writes, stopped.result.state, "version_id" in stopped.result], [1, [], "unchanged", false], `${name}: 저장을 보내지 않는다`);
+  ok(pattern.test(stopped.text) && stopped.text.includes(UNTOUCHED), `${name}: 까닭을 적는다`);
+  ok(/- 멈춘 까닭 — \S/.test(stopped.summary), `${name}: 요약에도 까닭이 있다`);
 }
 {
-  const chain = await go({ above: [{ id: STRAY }, { id: NEW2, number: 407 }] }, { DEPLOY_PREVIOUS_UPLOADS: `${triple(NEW2, LIVE, STRAY)},${triple(STRAY, LIVE, LIVE)}` });
-  eq([chain.code, chain.result.version_number], [0, 408], "저장만 된 버전이 둘이어도 모두 이 도구의 것이면 이어 간다");
-  const lost = await go({ loseUploadAnswer: true });
-  eq([lost.code, lost.writes, lost.result.state, lost.result.version_id], [1, [UPLOAD], "saved", NEW], "저장 요청의 답을 놓쳐도 저장된 버전을 찾아낸다");
-  ok(lost.text.includes(`previous_uploads 에 넣을 값: ${triple(NEW, LIVE, LIVE)}`), "그 버전으로 이어 갈 값을 찍는다");
-  const refused = await go({ answers: { [`cloudflare ${UPLOAD}`]: 400 } });
-  eq([refused.code, refused.result.state, refused.text.includes("바뀌었습니다")], [1, "unchanged", false], "저장이 거절되면 아무것도 바뀌지 않고, 목록이 바뀌었다고 하지도 않는다");
-  const other = await go({ answers: { [`cloudflare ${UPLOAD}`]: 400 }, onRequest: ({ key, make, add, versions }) => { if (key === `cloudflare ${UPLOAD}` && versions.length === 2) add(make(STRAY, 406, { annotations: {}, metadata: { source: "dash" } })); } });
-  eq([other.code, other.result.state], [1, "unchanged"], "그사이 다른 사람이 저장한 버전은 이 실행의 것으로 보지 않는다");
-  ok(other.text.includes("이 실행이 저장한 버전이 아닙니다") && !other.text.includes("previous_uploads 에 넣을 값"), "그 버전으로 이어 가라고 하지 않는다");
-  const mine = { "workers/message": `${APP} sha256:${SOURCE_SHA}`, "workers/commit_sha": COMMIT, "workers/triggered_by": "version_upload" };
-  for (const [name, extra, below] of [
-    ["다른 커밋", { annotations: { ...mine, "workers/commit_sha": "e".repeat(40) } }], ["다른 번들", { annotations: { ...mine, "workers/message": `${APP} sha256:${"e".repeat(64)}` } }],
-    ["대시보드에서 저장", { annotations: mine, metadata: { source: "dash" } }], ["사이에 다른 버전이 있음", { annotations: mine }, true],
+  const answer = (name) => `cloudflare ${name}`;
+  const hidden = (list) => list.filter((item) => item.id !== NEW);
+  const after = (count) => count > 3;   // 저장 요청 뒤의 버전 목록 읽기(앞에서 세 번 읽는다)
+  const waits = LOOK_AGAIN_MS.reduce((sum, ms) => sum + ms, 0);
+  for (const [name, options, looks] of [
+    ["답이 끊김", { delivered: { [answer(UPLOAD)]: "drop" } }, 1],
+    ["저장하고 500 을 줌", { delivered: { [answer(UPLOAD)]: 500 } }, 1],
+    ["저장하고 빈 답을 줌", { delivered: { [answer(UPLOAD)]: "empty" } }, 1],
+    ["저장하고 408 을 줌", { delivered: { [answer(UPLOAD)]: 408 } }, 1],
+    ["답이 끊기고 목록에는 세 번째에 나타남", { delivered: { [answer(UPLOAD)]: "drop" }, view: { [VERSIONS]: (list, count) => (after(count) && count < 6 ? hidden(list) : list) } }, 3],
+    ["답이 끊기고 목록도 두 번 떨어짐", { delivered: { [answer(UPLOAD)]: "drop" }, answers: { [VERSIONS]: [undefined, undefined, undefined, 500, "drop"] } }, 3],
+    ["답이 끊긴 사이 다른 버전이 그 위에 저장됨", { delivered: { [answer(UPLOAD)]: "drop" }, onRequest: when(VERSIONS, 4, pcSaves) }, 1],
   ]) {
-    const near = await go({ answers: { [`cloudflare ${UPLOAD}`]: 400 }, onRequest: ({ key, make, add, versions }) => { if (key === `cloudflare ${UPLOAD}` && versions.length === 2) { if (below) add(make(OLD.replace("1", "9"), 406)); add(make(STRAY, 407, extra)); } } });
-    eq([near.code, near.result.state, near.text.includes("이 실행이 저장한 버전이 아닙니다")], [1, "unchanged", true], `답을 놓쳤을 때 맨 위 버전이 이 실행의 것인지 가린다: ${name}`);
+    const lost = await go(options);
+    eq([lost.code, lost.writes, lost.result.state, lost.result.version_id, lost.result.version_number], [1, [UPLOAD], "saved", NEW, 406], `저장 요청의 답을 놓침(${name}): 저장된 버전을 찾아내고 승격하지 않는다`);
+    eq([reads(lost, "/versions") - 3, lost.sleeps], [looks, LOOK_AGAIN_MS.slice(0, looks)], `저장 요청의 답을 놓침(${name}): 찾을 때까지만 기다리며 다시 본다`);
+    eq((lost.text.match(/  읽지 못했습니다: /g) ?? []).length, name === "답이 끊기고 목록도 두 번 떨어짐" ? 2 : 0, `저장 요청의 답을 놓침(${name}): 읽지 못한 것도 적는다`);
+    ok(lost.text.includes("답으로는 저장됐는지 알 수 없습니다") && /- 멈춘 까닭 — \S/.test(lost.summary) && lost.text.includes("release 를 다시 돌리면 새 버전을 올립니다"), `저장 요청의 답을 놓침(${name}): 무슨 일인지와 다음에 할 일을 적는다`);
+  }
+  const unseen = { "workers/commit_sha": "e".repeat(40) };
+  for (const [name, options] of [
+    ["목록이 계속 떨어짐", { delivered: { [answer(UPLOAD)]: "drop" }, answers: { [VERSIONS]: [undefined, undefined, undefined, 500, 500, 500, 500, 500] } }],
+    ["목록에 끝내 나타나지 않음", { delivered: { [answer(UPLOAD)]: "drop" }, view: { [VERSIONS]: (list, count) => (after(count) ? hidden(list) : list) } }],
+    ["보내다 끊겨 저장되지 않음", { answers: { [answer(UPLOAD)]: "drop" } }],
+    ["저장되지 않고 503", { answers: { [answer(UPLOAD)]: 503 } }],
+    ["200 인데 실패라고 답함", { answers: { [answer(UPLOAD)]: "soft" } }],
+    ["다른 커밋의 버전만 새로 있음", { answers: { [answer(UPLOAD)]: 503 }, onRequest: when(answer(UPLOAD), 1, ({ make, add }) => { add(make(STRAY, 406, { annotations: mine(unseen) })); }) }],
+    ["다른 번들의 버전만 새로 있음", { answers: { [answer(UPLOAD)]: 503 }, onRequest: when(answer(UPLOAD), 1, ({ make, add }) => { add(make(STRAY, 406, { annotations: mine({ "workers/message": `${APP} sha256:${"e".repeat(64)}` }) })); }) }],
+    ["대시보드에서 저장한 버전만 새로 있음", { answers: { [answer(UPLOAD)]: 503 }, onRequest: when(answer(UPLOAD), 1, ({ make, add }) => { add(make(STRAY, 406, { annotations: mine(), metadata: { source: "dash" } })); }) }],
+  ]) {
+    const unknown = await go(options);
+    eq([unknown.code, unknown.writes, unknown.result.state, "version_id" in unknown.result], [1, [UPLOAD], "save_unknown", false], `저장됐는지 모름(${name}): 저장되지 않았다고 하지 않는다`);
+    eq(unknown.sleeps.reduce((sum, ms) => sum + ms, 0), waits, `저장됐는지 모름(${name}): 정해 둔 만큼 다시 본다`);
+    ok(unknown.text.includes("저장됐는지 확인하지 못했습니다. 이 실행은 운영을 바꾸지 않았습니다.") && !unknown.text.includes(UNTOUCHED), `저장됐는지 모름(${name}): 모른다고 적는다`);
+  }
+  for (const status of [400, 403, 429]) {
+    const refused = await go({ answers: { [answer(UPLOAD)]: status } });
+    eq([refused.code, refused.result.state, reads(refused, "/versions"), refused.sleeps], [1, "unchanged", 3, []], `저장이 거절되면(${status}) 바뀐 것이 없고 다시 찾지 않는다`);
+    ok(refused.text.includes(UNTOUCHED) && new RegExp(`- 멈춘 까닭 — 중단: POST /versions\\?bindings_inherit=strict: HTTP ${status} — 10013: `).test(refused.summary), `저장이 거절되면(${status}) 상태와 코드를 적는다`);
   }
 }
+{
+  // 앞 실행이 저장만 하고 멈춘 뒤: GitHub 에 그 실행의 기록이 있으면 새 버전을 그 위에 올린다. 사람이 옮겨 적을 값은 없다.
+  const unread = Array.from({ length: READ_BACK_DELAYS_MS.length + 1 }, () => 404);
+  const releases = [];
+  const shared = world({ answers: { [`cloudflare GET /versions/${NEW}`]: unread }, releases });
+  const first = await go({ world: shared }, { GITHUB_RUN_ID: "9001" });
+  eq([first.code, first.writes, first.result.state], [1, [UPLOAD], "saved"], "저장된 버전을 끝내 읽지 못하면 승격하지 않는다");
+  const blind = await go({ world: shared });
+  eq([blind.code, blind.writes, /실패  최신 저장 버전에서 이어받아도 됨/.test(blind.text)], [1, [], true], "그 실행의 기록이 없으면 그 위에 저장하지 않는다");
+  releases.push(releaseRun());
+  const second = await go({ world: shared });
+  eq([second.code, second.writes, second.result.version_id, second.result.version_number], [0, [UPLOAD, DEPLOY], NEW2, 407], "그 실행의 기록이 있으면 새 버전을 올려 그것을 승격한다");
+  eq(shared.deployments[0].versions, [{ version_id: NEW2, percentage: 100 }], "앞 실행이 저장한 버전 자신은 승격되지 않는다");
+  ok(second.text.includes("이 작업이 저장만 한 버전 1개가 있음 — 그 위에 올림"), "무엇에서 이어받는지 적는다");
+  // 저장 바로 뒤에 실행이 끊겨(취소·시간 한도) 아무것도 찍지 못했어도 같다. 여섯을 넘고 목록의 다음 쪽으로 넘어가도 이어 간다.
+  const many = Array.from({ length: 11 }, (_, i) => ({ id: `${String(i).padStart(8, "2")}-2222-4222-8222-222222222222` }));
+  const chain = await go({ above: many, releases: [releaseRun()] });
+  eq([chain.code, chain.result.version_number, reads(chain, "/versions?page=2") > 0], [0, 417, true], "저장만 된 버전이 열하나여도 모두 이 작업의 것이면 이어 간다");
+}
+for (const [name, above, releases, accepted, env] of [
+  ["그 실행의 시간 안", [{}], [releaseRun()], true],
+  ["여러 실행 가운데 하나", [{}], [releaseRun({ display_title: `check ${APP}` }), releaseRun()], true],
+  ["저장된 시각이 실행 끝에서 1분 뒤(시계 차이)", [{}], [releaseRun({ created_at: "2026-12-23T04:50:00Z", updated_at: "2026-12-23T04:59:00Z" })], true],
+  ["저장된 시각이 실행 시작보다 1분 앞(시계 차이)", [{}], [releaseRun({ created_at: "2026-12-23T05:01:00Z" })], true],
+  ["다시 돌린 이 실행의 앞 시도", [{}], [releaseRun({ id: Number(RUN_ID), run_started_at: "2026-12-23T05:10:00Z", updated_at: "2026-12-23T05:11:00Z" })], true],
+  ["앞 시도가 시작한 그 초에 저장됨", [{}], [releaseRun({ id: Number(RUN_ID), created_at: SAVED_ON, run_started_at: "2026-12-23T05:10:00Z" })], true],
+  ["이 시도가 시작한 그 초에 저장됨", [{}], [releaseRun({ id: Number(RUN_ID), run_started_at: SAVED_ON })], true],
+  ["둘 다 이 작업의 것", [{}, { id: NEW2 }], [releaseRun()], true],
+  ["실행 기록이 없음", [{}], [], false],
+  ["실행 목록이 목록이 아님", [{}], null, false],
+  ["읽기만 한 실행", [{}], [releaseRun({ display_title: `check ${APP}` })], false],
+  ["다른 판의 실행", [{}], [releaseRun({ display_title: "release V22.9.998-OLD" })], false],
+  ["다른 커밋의 실행", [{}], [releaseRun({ head_sha: "e".repeat(40) })], false],
+  ["손으로 돌린 실행이 아님", [{}], [releaseRun({ event: "push" })], false],
+  ["다른 가지의 실행", [{}], [releaseRun({ head_branch: "other" })], false],
+  ["다른 사람이 시작한 실행", [{}], [releaseRun({ actor: { login: "someone" } })], false],
+  ["다른 사람이 다시 돌린 실행", [{}], [releaseRun({ triggering_actor: { login: "someone" } })], false],
+  ["실행이 끝나고 한참 뒤에 저장됨", [{}], [releaseRun({ created_at: "2026-12-23T04:40:00Z", updated_at: "2026-12-23T04:57:59Z" })], false],
+  ["실행이 시작하기 한참 전에 저장됨", [{}], [releaseRun({ created_at: "2026-12-23T05:02:01Z" })], false],
+  ["실행의 시각을 읽지 못함", [{}], [releaseRun({ created_at: null, updated_at: null })], false],
+  ["버전의 시각을 읽지 못함", [{ extra: { metadata: { source: "api" } } }], [releaseRun()], false],
+  ["이 실행이 도는 사이 다른 것이 저장함", [{}], [releaseRun({ id: Number(RUN_ID) })], false],
+  ["이 실행이 시작한 1분 뒤에 저장됨", [{}], [releaseRun({ id: Number(RUN_ID), created_at: "2026-12-23T04:59:00Z", run_started_at: "2026-12-23T04:59:00Z" })], false],
+  ["대시보드에서 저장한 버전", [{ extra: { annotations: { "workers/triggered_by": "upload" }, metadata: { created_on: SAVED_ON, source: "dash" } } }], [releaseRun()], false],
+  ["Secret 을 바꿔 생긴 버전", [{ extra: { annotations: mine({ "workers/triggered_by": "secret" }) } }], [releaseRun()], false],
+  ["다른 작성자가 같은 꼴로 올린 다른 커밋의 버전", [{ extra: { annotations: mine({ "workers/commit_sha": "e".repeat(40) }) } }], [releaseRun()], false],
+  ["맨 위만 이 작업의 것", [{ extra: { annotations: mine({ "workers/triggered_by": "secret" }) } }, { id: NEW2 }], [releaseRun()], false],
+  ["맨 아래만 이 작업의 것", [{}, { id: NEW2, extra: { annotations: mine({ "workers/triggered_by": "secret" }) } }], [releaseRun()], false],
+]) {
+  const run = await go({ above: above.map((version) => ({ id: STRAY, ...version })), releases }, env);
+  eq([run.code, run.writes], accepted ? [0, [UPLOAD, DEPLOY]] : [1, []], `저장만 된 버전 위에 ${accepted ? "올린다" : "올리지 않는다"}: ${name}`);
+  ok(accepted || /실패  최신 저장 버전에서 이어받아도 됨 — .*보내지 않습니다|실패  최신 저장 버전에서 이어받아도 됨 — .*업로드하지 않습니다/.test(run.text), `저장만 된 버전 위에 올리지 않는 까닭을 적는다: ${name}`);
+}
 
 // ---------------------------------------------------------------------------
-// 12. 승격 뒤
+// 12. 승격 — 그사이 바뀌면 보내지 않고, 답을 잃거나 목록이 늦어도 바르게 말한다
 // ---------------------------------------------------------------------------
+for (const [name, options, pattern] of [
+  ["배포 도구가 대조하는 사이 PC 가 승격함", { onRequest: when(`cloudflare GET /versions/${NEW}`, 2, pcDeploys) }, new RegExp(`운영 배포가 바뀌어 보내지 않았습니다\\(${LIVE_DEPLOYMENT} → ${PC_DEPLOYMENT}, 버전 ${STRAY}\\)`)],
+  ["승격 바로 앞에 PC 가 승격함", { onRequest: when(DEPLOYMENTS, 5, pcDeploys) }, /운영 배포가 바뀌어 보내지 않았습니다/],
+  ["승격 바로 앞에 다른 버전이 위에 저장됨", { onRequest: when(VERSIONS, 6, pcSaves) }, new RegExp(`다른 버전이 저장돼 보내지 않았습니다\\(${STRAY}, ${NEW}\\)`)],
+  ["승격 바로 앞에 다시 읽지 못함", { answers: { [DEPLOYMENTS]: [undefined, undefined, undefined, undefined, 500] } }, /중단: GET \/deployments: HTTP 500/],
+]) {
+  const stopped = await go(options);
+  eq([stopped.code, stopped.writes, stopped.result.state, stopped.publicRuns.length], [1, [UPLOAD], "saved", 0], `${name}: 승격을 보내지 않는다`);
+  ok(pattern.test(stopped.text) && /- 멈춘 까닭 — \S/.test(stopped.summary) && stopped.text.includes("이 실행은 운영을 바꾸지 않았습니다."), `${name}: 까닭을 적는다`);
+}
+{
+  const promote = `cloudflare ${DEPLOY}`;
+  const old = (list) => list.filter((item) => item.versions[0].version_id !== NEW);
+  const slow = await go({ view: { [VERSIONS]: (list, count) => (count === 6 ? list.filter((item) => item.id !== NEW) : list) } });
+  eq([slow.code, slow.result.state], [0, "promoted"], "저장한 버전이 다시 읽은 목록에 잠깐 안 보여도, 앞에서 확인했으므로 승격한다");
+  for (const status of [400, 403, 409]) {
+    const refused = await go({ answers: { [promote]: status } });
+    eq([refused.code, refused.result.state, refused.publicRuns.length, "deployment_id" in refused.result], [1, "saved", 0, false], `승격이 거절되면(${status}) 저장만 된 것이고 배포 id 를 적지 않는다`);
+    ok(refused.summary.includes(`- 멈춘 까닭 — 중단: POST /deployments: HTTP ${status} — 10013: `), `승격이 거절되면(${status}) 상태와 코드를 적는다`);
+  }
+  // 배포는 됐는데 답이나 목록이 늦거나 끊긴 것 — ‘저장만 됐다’ 고 하면 안 된다.
+  const notYet = `배포 후 확인 실패: 현재 배포가 ${NEW} 100% 가 아닙니다 (${LIVE})`;
+  for (const [name, options, sleeps, reason] of [
+    ["답이 끊김", { delivered: { [promote]: "drop" } }, [0], "중단: The operation timed out [가림]"],
+    ["처리하고 500 을 줌", { delivered: { [promote]: 500 } }, [0], "중단: POST /deployments: HTTP 500 — 10013: (서버의 글은 적지 않음)"],
+    ["처리하고 빈 답을 줌", { delivered: { [promote]: "empty" } }, [0], "중단: POST /deployments: HTTP 200 — 오류 내용 없음"],
+    ["배포 도구가 읽을 때만 목록이 늦음", { view: { [DEPLOYMENTS]: (list, count) => (count === 6 ? old(list) : list) } }, [0], notYet],
+    ["목록이 네 번 늦음", { view: { [DEPLOYMENTS]: (list, count) => (count > 5 && count < 10 ? old(list) : list) } }, LOOK_AGAIN_MS.slice(0, 4), notYet],
+    ["답이 끊기고 목록이 한 번 떨어짐", { delivered: { [promote]: "drop" }, answers: { [DEPLOYMENTS]: [undefined, undefined, undefined, undefined, undefined, 500] } }, LOOK_AGAIN_MS.slice(0, 2), "중단: The operation timed out [가림]"],
+  ]) {
+    const late = await go(options);
+    eq([late.code, late.writes, late.result.state, late.result.deployment_id, late.result.promoted_at], [1, [UPLOAD, DEPLOY], "promoted", NEW_DEPLOYMENT, "2026-12-23 14:01:02 KST"], `승격됐는데 확인이 매끄럽지 않음(${name}): 승격됐다고 하고 배포 도구의 확인이 끝나지 않았으므로 1 이다`);
+    eq(late.sleeps.slice(-sleeps.length), sleeps, `승격됐는데 확인이 매끄럽지 않음(${name}): 찾을 때까지만 다시 본다`);
+    ok(late.text.includes("배포는 됐지만") && late.summary.includes(`\n- 배포 도구의 확인(소스 해시·/health·공개 점검) — ${reason}\n`) && late.text.includes(`되돌리기 대상(기록만): ${LIVE}`), `승격됐는데 확인이 매끄럽지 않음(${name}): 까닭과 되돌리기 대상을 적는다`);
+  }
+  for (const [name, options] of [
+    ["목록에 끝내 나타나지 않음", { delivered: { [promote]: "drop" }, view: { [DEPLOYMENTS]: (list, count) => (count > 5 ? old(list) : list) } }],
+    ["보내다 끊겨 되지 않음", { answers: { [promote]: "drop" } }],
+    ["목록이 계속 떨어짐", { answers: { [DEPLOYMENTS]: [undefined, undefined, undefined, undefined, undefined, 500, 500, 500, 500, 500, 500] } }],
+    ["답은 왔는데 목록에 끝내 나타나지 않음", { view: { [DEPLOYMENTS]: (list, count) => (count > 6 ? old(list) : list) } }],
+  ]) {
+    const unknown = await go(options);
+    eq([unknown.code, unknown.writes, unknown.result.state, unknown.result.version_id, "deployment_id" in unknown.result], [1, [UPLOAD, DEPLOY], "promote_unknown", NEW, false], `승격됐는지 모름(${name}): 저장만 됐다고도, 승격됐다고도 하지 않는다`);
+    eq(unknown.sleeps.slice(-LOOK_AGAIN_MS.length), [...LOOK_AGAIN_MS], `승격됐는지 모름(${name}): 정해 둔 만큼 다시 본다`);
+    ok(unknown.text.includes(`버전 ${NEW} 의 승격 요청을 보냈지만 운영에 들어갔는지 확인하지 못했습니다. 다시 돌리기 전에 check 로 지금 운영 버전을 봅니다.`) && !unknown.text.includes("되돌리기 대상") && unknown.summary.includes("- 멈춘 까닭 — 배포 목록에서 이 버전의 배포를 찾지 못했습니다."), `승격됐는지 모름(${name}): 무엇을 볼지 적는다`);
+  }
+  // Codex 처음 검토 1번: 다시 읽은 뒤 승격 바로 앞의 틈에 PC 가 승격하면 막을 길은 없다. 덮은 것을 알리고 1 로 끝나며, 되돌리기 대상은 실제로 앞에 있던 버전이다.
+  const raced = await go({ onRequest: when(promote, 1, pcDeploys) });
+  eq([raced.code, raced.writes, raced.result.state, raced.result.previous_version_id, "previous_version_number" in raced.result], [1, [UPLOAD, DEPLOY], "promoted", STRAY, false], "승격 바로 앞에 끼어든 배포를 덮으면 성공으로 끝나지 않고, 되돌리기 대상은 그 버전이다");
+  ok(raced.text.includes(`실패  바로 앞 배포 = 확인했던 운영 배포 — 그 사이 다른 배포 ${PC_DEPLOYMENT} 가 있었고 이 배포가 그것을 덮었음`) && raced.text.includes(`되돌리기 대상(기록만): ${STRAY}`) && raced.summary.includes(`| 되돌리기 대상(기록만) | ${STRAY} (#?) |`), "무엇을 덮었는지 적는다");
+  const split = await go({ onRequest: when(promote, 1, ({ deploy }) => { deploy(PC_DEPLOYMENT, [{ version_id: LIVE, percentage: 50 }, { version_id: OLD, percentage: 50 }]); }) });
+  eq([split.code, "previous_version_id" in split.result, split.text.includes("되돌리기 대상(기록만): 읽지 못함")], [1, false, true], "끼어든 것이 두 버전에 나눈 배포면 되돌리기 대상을 지어내지 않는다");
+  const only = await go({ view: { [DEPLOYMENTS]: (list, count) => (count > 6 ? list.slice(0, 1) : list) } });
+  eq([only.code, "previous_version_id" in only.result, only.text.includes("그 사이 다른 배포 ? 가 있었고")], [1, false, true], "바로 앞 배포가 보이지 않으면 통과로 보지 않는다");
+  for (const [name, count] of [["배포 도구의 확인 뒤", 7], ["배포 도구의 확인 앞", 6]]) {
+    const replaced = await go({ onRequest: when(DEPLOYMENTS, count, ({ make, add, deploy }) => { add(make(STRAY, 407)); deploy(PC_DEPLOYMENT, [{ version_id: STRAY, percentage: 100 }]); }) });
+    eq([replaced.code, replaced.result.state, replaced.result.deployment_id, replaced.result.previous_version_id], [1, "promoted", NEW_DEPLOYMENT, LIVE], `승격한 뒤 다른 배포가 이어짐(${name}): 저장만 됐다고 하지 않는다`);
+    ok(replaced.text.includes(`실패  지금 운영 배포 = 이 배포 — 그 뒤에 다른 배포 ${PC_DEPLOYMENT} 가 이어졌음`), `승격한 뒤 다른 배포가 이어짐(${name}): 지금은 다른 배포라고 적는다`);
+  }
+}
 {
   const retried = await go({ publicStatus: [1, 0] });
   eq([retried.code, retried.pauses, retried.publicRuns.length, retried.result.public_checks], [0, [PUBLIC_CHECK_RETRY_MS], 2, "148/148"], "공개 점검이 한 번 떨어지면 30초 뒤 한 번 더 본다");
@@ -593,16 +760,53 @@ for (const [name, above, value, pattern] of [
     eq([failed.code, failed.writes, failed.result.state], [1, [UPLOAD, DEPLOY], "promoted"], `${name}: 떨어졌다고 알리고 스스로 되돌리지 않는다`);
     ok(failed.text.includes("스스로 되돌리지 않습니다") && failed.text.includes(`되돌리기 대상(기록만): ${LIVE}`) && failed.summary.startsWith("## 멈춤 — 배포\n"), `${name}: 배포는 됐다는 것과 되돌리기 대상을 적는다`);
   }
-  let deployed = false;
-  const blind = await go({ onRequest: ({ key, options }) => { if (key === `cloudflare ${DEPLOY}`) deployed = true; else if (deployed && key === "cloudflare GET /deployments") options.answers = { [key]: 500 }; } });
-  eq([blind.code, blind.result.state, blind.result.deployment_id], [1, "unknown", "deployment-new"], "승격 뒤 운영 버전을 읽지 못하면 모른다고 하고, 받은 배포 id 는 남긴다");
-  ok(blind.text.includes("지금 운영 버전을 읽지 못했습니다: GET /deployments: HTTP 500"), "읽지 못한 까닭을 적는다");
-  let after = -1;
-  const late = await go({ onRequest: ({ key, options }) => { if (key === `cloudflare ${DEPLOY}`) after = 0; else if (after >= 0 && key === "cloudflare GET /deployments" && (after += 1) === 2) options.answers = { [key]: 500 }; } });
-  eq([late.code, late.result.state, late.publicRuns.length], [1, "unknown", 1], "배포 도구의 확인이 다 통과해도 마지막에 운영 버전을 못 읽으면 됐다고 하지 않는다");
-  ok(blind.text.includes("다시 돌리기 전에 Cloudflare 화면에서 운영 버전을 확인합니다"), "무엇을 볼지 적는다");
-  const refused = await go({ answers: { [`cloudflare ${DEPLOY}`]: 403 } });
-  eq([refused.code, refused.result.state, refused.publicRuns.length, "deployment_id" in refused.result], [1, "saved", 0, false], "승격이 거절되면 저장만 된 것이고 배포 id 를 적지 않는다");
+}
+{
+  // 관문만 따로: 열어 준 쓰기 하나만, 한 번만, 이 실행이 저장한 버전 하나를 100% 로만 보낸다.
+  const seen = { deploymentId: LIVE_DEPLOYMENT, versionId: LIVE, latestId: LIVE };
+  const base = `${API_BASE}/accounts/${ACCOUNT}/workers/scripts/kakao-accountbook`;
+  const headers = { authorization: `Bearer ${TOKEN}` };
+  const body = (versions) => JSON.stringify({ strategy: "percentage", versions });
+  const form = () => { const data = new FormData(); data.append("metadata", new Blob([JSON.stringify({ bindings: [], annotations: {} })])); data.append("index.js", new Blob(["x"])); return data; };
+  const start = (result = { state: "unchanged" }) => { const fake = world(); return { fake, result, gate: createProductionGate({ fetch: fake.fetch, token: TOKEN, accountId: ACCOUNT, result, onSaved: (id) => { result.version_id = id; result.state = "saved"; } }) }; };
+  const save = (gate, url = `${base}/versions?bindings_inherit=strict`, method = "POST") => gate.fetch(url, { method, headers, body: form() });
+  const promote = (gate, versions = [{ version_id: NEW, percentage: 100 }]) => gate.fetch(`${base}/deployments`, { method: "POST", headers, body: body(versions) });
+  const posted = (fake) => fake.requests.filter((request) => request.method !== "GET").length;
+  for (const [name, open, act] of [
+    ["아무것도 열지 않음", null, (gate) => save(gate)], ["저장만 열었는데 승격", "save", (gate) => promote(gate)], ["승격만 열었는데 저장", "promote", (gate) => save(gate)],
+    ["Secret 바꾸기", "save", (gate) => gate.fetch(`${base}/secrets`, { method: "PUT", headers, body: "{}" })], ["설정 바꾸기", "save", (gate) => gate.fetch(`${base}/settings`, { method: "PATCH", headers, body: "{}" })],
+    ["저장 주소에 다른 방법", "save", (gate) => save(gate, undefined, "PUT")], ["이어받기를 엄하게 보지 않는 저장", "save", (gate) => save(gate, `${base}/versions`)],
+    ["강제 승격", "promote", (gate) => gate.fetch(`${base}/deployments?force=true`, { method: "POST", headers, body: body([{ version_id: NEW, percentage: 100 }]) })],
+    ["Worker 지우기", "save", (gate) => gate.fetch(base, { method: "DELETE", headers })], ["다른 Worker 에 저장", "save", (gate) => save(gate, `${API_BASE}/accounts/${ACCOUNT}/workers/scripts/other/versions?bindings_inherit=strict`)],
+    ["사이트에 쓰기", "save", (gate) => gate.fetch("https://malhaebook.com/health", { method: "POST", body: "{}" })],
+    ["다른 버전 승격", "promote", (gate) => promote(gate, [{ version_id: STRAY, percentage: 100 }])], ["절반만 승격", "promote", (gate) => promote(gate, [{ version_id: NEW, percentage: 50 }])],
+    ["두 버전에 나눈 승격", "promote", (gate) => promote(gate, [{ version_id: NEW, percentage: 100 }, { version_id: LIVE, percentage: 0 }])],
+  ]) {
+    const { fake, gate, result } = start({ state: "saved", version_id: NEW });
+    if (open) gate.allow(open, seen);
+    await assert.rejects(() => act(gate), /보내지 않았습니다/);
+    eq([posted(fake), result.state], [0, "saved"], `관문이 보내지 않는다: ${name}`);
+  }
+  const { fake, gate, result } = start();
+  const lines = [];
+  const limits = [];
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { limits.push(ms); return timeout.call(AbortSignal, ms); };
+  try {
+    gate.allow("save", seen);
+    await save(gate).then((response) => lines.push(response.status));
+    await assert.rejects(() => save(gate), /열어 두지 않은 쓰기/);
+    gate.allow("promote");
+    await promote(gate).then((response) => lines.push(response.status));
+    await assert.rejects(() => promote(gate), /열어 두지 않은 쓰기/);
+  } finally { AbortSignal.timeout = timeout; }
+  eq([lines, posted(fake), result], [[200, 200], 2, { state: "promote_unknown", version_id: NEW }], "열어 준 쓰기는 한 번씩만 나가고, 승격은 목록에서 확인하기 전까지 모름이다");
+  eq(limits, [30000, 30000, 120000, 30000, 30000, 30000], "다시 읽느라 쓴 시간을 빼지 않게, 보낼 때 시간 한도를 새로 준다(저장 2분·승격 30초)");
+  const site = await gate.fetch("https://malhaebook.com/health", {});
+  eq([site.status, (await site.json()).alive], [200, true], "사이트 읽기는 그대로 지나간다");
+  const refused = await gate.fetch(`${base}/versions/not-there`, { headers });
+  eq([refused.status, await refused.json()], [404, { success: false, errors: [{ code: 100146, message: "(서버의 글은 적지 않음)" }], result: null }], "오류 답에서 상태와 숫자 코드만 남긴다");
+  eq(await savedByThisWorkflow({ version: undefined, github: { get: () => { throw new Error("부르지 않는다"); } }, owner: "owner", runId: RUN_ID }), false, "버전을 읽지 못하면 이 작업의 것으로 보지 않는다");
 }
 
 // ---------------------------------------------------------------------------
@@ -644,19 +848,19 @@ for (const [name, above, value, pattern] of [
   const note = { "workers/message": `${APP} sha256:${"a".repeat(64)}`, "workers/commit_sha": COMMIT, "workers/triggered_by": "version_upload" };
   eq(isToolUpload({ annotations: note, metadata: { source: "api" } }), true, "배포 도구가 저장한 버전을 알아본다");
   for (const [name, version] of [["설명 없음", {}], ["메시지 꼴이 다름", { annotations: { ...note, "workers/message": "deploy" }, metadata: { source: "api" } }], ["커밋 없음", { annotations: { ...note, "workers/commit_sha": "" }, metadata: { source: "api" } }], ["다른 일로 생김", { annotations: { ...note, "workers/triggered_by": "secret" }, metadata: { source: "api" } }], ["대시보드", { annotations: note, metadata: { source: "dash" } }]]) eq(isToolUpload(version), false, `배포 도구의 업로드가 아니다: ${name}`);
-  const table = summaryMarkdown({ mode: "release", state: "unchanged", checks: [{ ok: false, label: "a|b", detail: "c\nd" }], previousUploads: [] }, 1);
+  const table = summaryMarkdown({ mode: "release", state: "unchanged", checks: [{ ok: false, label: "a|b", detail: "c\nd" }] }, 1);
   ok(table.includes("- a b — c d"), "요약의 표가 깨지지 않게 바꾼다");
-  eq(describeOutcome({ mode: null, state: "unchanged" }, 2), "아무것도 올리지 않았습니다. 운영은 그대로입니다.", "시작도 못 하면 그대로라고 적는다");
+  eq(describeOutcome({ mode: null, state: "unchanged" }, 2), UNTOUCHED, "시작도 못 하면 바꾼 것이 없다고 적는다");
 }
 
 // ---------------------------------------------------------------------------
 // 14. 모든 실행의 출력과 요약
 // ---------------------------------------------------------------------------
-const leaks = [TOKEN, encodeURIComponent(TOKEN), Buffer.from(TOKEN).toString("base64").slice(0, 24), GITHUB, ACCOUNT, EMAIL, "plain-value-", "keep-out"];
-ok(everyOutput.length > 120, "실행을 예순 번 넘게 본다");
-eq(leaks.filter((secret) => everyOutput.some((text) => text.includes(secret))).length, 0, "토큰·계정 번호·이메일·바인딩 값이 어느 출력에도 없다");
+const leaks = [TOKEN, encodeURIComponent(TOKEN), Buffer.from(TOKEN).toString("base64").slice(0, 24), GITHUB, ACCOUNT, EMAIL, "plain-value-", "keep-out", "server-wrote-this", "127.0.0.1"];
+ok(everyOutput.length > 300, "실행을 백오십 번 넘게 본다");
+eq(leaks.filter((secret) => everyOutput.some((text) => text.includes(secret))), [], "토큰·계정 번호·이메일·바인딩 값·서버가 쓴 오류 글이 어느 출력에도 없다");
 eq(everyOutput.filter((text) => /deploy-worker-version\.mjs|--promote|--rollback|wrangler/.test(text)).length, 0, "실행할 수 있는 배포·되돌리기 명령이 어느 출력에도 없다");
-eq(everyOutput.filter((text) => /\b(undefined|NaN|null)\b|\[object/.test(text)).length, 0, "비어 있는 값이 글자로 나온 출력이 없다");
+eq(everyOutput.flatMap((text) => text.split("\n")).filter((text) => /\b(undefined|NaN|null)\b|\[object/.test(text)), [], "비어 있는 값이 글자로 나온 줄이 없다");
 eq(everyOutput.filter((text) => /^ +$/m.test(text)).length, 0, "빈칸만 있는 줄을 찍지 않는다");
 eq(everyOutput.filter((text) => /upload-[0-9a-f-]+\.json|promote-[0-9a-f-]+\.json/.test(text)).length, 0, "남지 않는 기록 파일의 자리가 어느 출력에도 없다");
 eq(everyOutput.filter((text) => /^\s*::|##\[/m.test(text)).length, 0, "GitHub 의 작업 명령으로 읽힐 줄이 어느 출력에도 없다");
@@ -679,7 +883,14 @@ eq(everyOutput.filter((text) => /^\s*::|##\[/m.test(text)).length, 0, "GitHub �
 // 15. 쓰는 법 문서
 // ---------------------------------------------------------------------------
 const guide = read("docs/DEPLOY_FROM_GITHUB.md");
-eq(["mode", "app_version", "commit", "live_version", "previous_uploads", "allow_any_time", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"].filter((name) => !guide.includes(`\`${name}\``)), [], "문서가 넣는 칸과 비밀값 이름을 모두 설명한다");
-ok(!/--rollback|--promote|--allow-pre-seoul-db|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/.test(guide), "문서에 되돌리기·승격 명령이나 버전 id 가 없다");
+eq(["mode", "app_version", "commit", "live_version", "allow_any_time", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"].filter((name) => !guide.includes(`\`${name}\``)), [], "문서가 넣는 칸과 비밀값 이름을 모두 설명한다");
+ok(!/--rollback|--promote|--allow-pre-seoul-db|previous_uploads|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/.test(guide), "문서에 되돌리기·승격 명령이나 버전 id 가 없다");
+{
+  const table = guide.slice(guide.indexOf("| 요약의 말 |"), guide.indexOf("‘최신 저장 버전에서")).split("\n").filter((line) => line.startsWith("| ")).slice(1).map((line) => line.split(" | ")[0].slice(2));
+  const said = ["unchanged", "save_unknown", "saved", "promote_unknown", "promoted"].map((state) => describeOutcome({ mode: "release", state, version_id: NEW }, 1));
+  eq(said.map((text, at) => text.includes(table[at])), [true, true, true, true, true], "멈췄을 때 표가 도구가 실제로 하는 말 다섯을 차례대로 설명한다");
+  eq(new Set(said).size, 5, "다섯 상태의 말이 서로 다르다");
+  ok(/^요약이 없다/.test(table[5]) && table.length === 6, "실행이 끊겨 요약이 없을 때 볼 것도 있다");
+}
 
 console.log(`GitHub 배포 작업 검사 통과 (${checks} checks)`);

@@ -9,12 +9,14 @@
 // 2. main 보호 규칙이 켜져 있고, 그 커밋의 main 검사(verify.yml) 네 작업이 모두 통과했다.
 // 3. 배포 환경(production)이 main 가지 하나에만 열려 있다. 없는 환경 이름으로 작업을 돌리면 GitHub 가 잠금 없는 환경을 저절로 만들므로 매번 본다.
 // 4. 운영 버전 = 돌리는 사람이 적은 버전이고, 바인딩 종류·있어야 하는 변수·없어야 하는 변수·handlers 가 EXPECTED 그대로다.
-// 5. 저장된 최신 버전이 운영 버전이다. 아니면 그 위는 previous_uploads 로 이어 받은 이 도구의 업로드뿐이다.
+// 5. 저장된 최신 버전이 운영 버전이다. 아니면 그 위는 모두 이 작업의 앞 실행이 저장한 것이다 — GitHub 의 실행 기록으로 확인한다(savedByThisWorkflow).
 // 6. (release) 한국 시간으로 말일·1일·2일이 아니고, 매일 12:30 백업이 끝난 뒤다.
+// 7. Cloudflare 로 보내는 쓰기는 저장 한 번과 승격 한 번뿐이고, 저마다 보내기 바로 앞에서 운영이 1~5 를 볼 때 그대로인지 다시 읽는다(createProductionGate).
 //
 // 이 저장소의 실행 기록은 누구나 볼 수 있다. 그래서
 // - 토큰은 시작하자마자 환경에서 지우고 이 프로세스의 메모리에만 둔다. git·공개 점검 같은 자식 프로세스는 받지 않는다.
 // - 배포 도구의 기록에는 버전을 만든 계정의 이메일이 들어 있다. 디스크에 쓰지 않고 메모리에만 둔다(createRecordStore).
+// - Cloudflare 의 오류 답에서는 HTTP 상태와 숫자 코드만 남긴다. 서버가 쓴 글은 어디에도 찍지 않는다(withoutServerText).
 // - 찍는 줄은 모두 가리개(createRedactor)를 지난다. 되돌리기 명령을 비롯해 그대로 실행할 수 있는 명령은 찍지 않는다(2026-10-19 사고 뒤 규칙).
 // - 스스로 되돌리지 않는다. 되돌릴지는 운영자가 정한다.
 import { spawnSync } from "node:child_process";
@@ -23,14 +25,15 @@ import { basename, dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "./build-worker.mjs";
 import {
-  DEFAULT_ORIGIN, DEFAULT_OUT_DIR, DEFAULT_SCRIPT, UsageError, canonical, checkPreconditions, createCloudflareClient, defaultDeps,
-  deployedScriptSha256, inheritSourceCheck, latestVersionIdOf, liveVersionOf, readCredentials, readLocalRelease, runDeploy,
+  API_BASE, DEFAULT_ORIGIN, DEFAULT_OUT_DIR, DEFAULT_SCRIPT, UsageError, canonical, checkPreconditions, createCloudflareClient, defaultDeps,
+  deployedScriptSha256, inheritSourceCheck, latestVersionIdOf, liveVersionOf, moreVersionPages, readCredentials, readLocalRelease, runDeploy,
 } from "./deploy-worker-version.mjs";
 
 export const GITHUB_API = "https://api.github.com";
 export const BRANCH = "main";
 export const ENVIRONMENT = "production";
 export const VERIFY_WORKFLOW = "verify.yml";
+export const DEPLOY_WORKFLOW = "deploy.yml";
 export const REQUIRED_CHECKS = Object.freeze([
   "verify (ubuntu-latest, present)", "verify (ubuntu-latest, absent)", "verify (windows-latest, present)", "verify (windows-latest, absent)",
 ]);
@@ -56,7 +59,12 @@ const EXPECTED_BINDINGS = Object.values(EXPECTED.types).reduce((sum, count) => s
 export const SECRET_NAMES = Object.freeze(["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GITHUB_TOKEN"]);
 export const PUBLIC_CHECK_RETRY_MS = 30000;
 export const PUBLIC_CHECK_TIMEOUT_MS = 300000;
-const PREVIOUS_UPLOADS_MAX = 5;
+// 저장·승격 요청을 보낸 뒤 목록에서 그 버전을 찾을 때 기다리는 간격. 저장 바로 뒤의 읽기가 늦게 따라온 일이 두 번 있었다(배포 도구의 READ_BACK_DELAYS_MS).
+export const LOOK_AGAIN_MS = Object.freeze([0, 3000, 7000, 15000, 30000]);
+export const SAVE_TIMEOUT_MS = 120000;
+export const PROMOTE_TIMEOUT_MS = 30000;
+// GitHub 와 Cloudflare 의 시계가 조금 다를 수 있어 실행 시간의 앞뒤로 더 보는 폭.
+export const RUN_MARGIN_MS = 120000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const RELEASE_NAME = /^V\d{1,3}\.\d{1,3}\.\d{1,4}-[A-Z0-9-]{1,60}$/;
@@ -66,23 +74,9 @@ const TOOL_MESSAGE = /^V\d{1,3}\.\d{1,3}\.\d{1,4}-[A-Z0-9-]{1,60} sha256:[0-9a-f
 // ---------------------------------------------------------------------------
 // 넣은 값과 비밀값
 // ---------------------------------------------------------------------------
-// 앞 실행이 저장만 하고 멈춘 버전들: <저장된 버전>:<그때의 운영 버전>:<이어받은 버전> 을 쉼표로 잇는다(앞 실행이 찍어 준 그대로).
-export function parsePreviousUploads(text) {
-  const parts = String(text ?? "").split(/[\s,]+/).filter(Boolean);
-  if (parts.length > PREVIOUS_UPLOADS_MAX) throw new UsageError(`previous_uploads 는 ${PREVIOUS_UPLOADS_MAX}개까지 받습니다`);
-  const list = parts.map((part) => {
-    const ids = part.split(":");
-    if (ids.length !== 3 || !ids.every((id) => UUID.test(id)) || ids[0] === ids[1] || ids[0] === ids[2]) throw new UsageError("previous_uploads 의 꼴이 다릅니다 — 앞 실행이 찍어 준 값을 그대로 넣습니다");
-    return { versionId: ids[0], liveVersionId: ids[1], sourceVersionId: ids[2] };
-  });
-  if (new Set(list.map((item) => item.versionId)).size !== list.length) throw new UsageError("previous_uploads 에 같은 버전이 두 번 있습니다");
-  return list;
-}
-export const formatPreviousUploads = (list) => list.map((item) => `${item.versionId}:${item.liveVersionId}:${item.sourceVersionId}`).join(",");
-
-// 틀린 값은 그대로 되풀이해 찍지 않는다(무엇이 들어 있을지 모른다).
+// 틀린 값은 그대로 되풀이해 찍지 않는다(무엇이 들어 있을지 모른다). 앞뒤 빈칸도 다듬지 않고 거절한다 — 적은 판 이름이 그대로 실행 이름이 되고 다음 실행이 그 이름으로 찾는다.
 export function readInputs(env) {
-  const text = (name) => String(env[name] ?? "").trim();
+  const text = (name) => String(env[name] ?? "");
   const problems = [];
   const mode = text("DEPLOY_MODE");
   if (mode !== "check" && mode !== "release") problems.push("mode 는 check 나 release 입니다");
@@ -99,10 +93,9 @@ export function readInputs(env) {
   if (text("GITHUB_EVENT_NAME") !== "workflow_dispatch") problems.push("손으로 돌린 실행(workflow_dispatch)이 아닙니다");
   if (text("GITHUB_REF") !== `refs/heads/${BRANCH}`) problems.push(`${BRANCH} 가지에서 돌린 실행이 아닙니다`);
   if (!text("GITHUB_TRIGGERING_ACTOR") || text("GITHUB_TRIGGERING_ACTOR") !== text("GITHUB_REPOSITORY_OWNER")) problems.push("저장소 주인이 돌린 실행이 아닙니다");
-  let previousUploads = [];
-  try { previousUploads = parsePreviousUploads(text("DEPLOY_PREVIOUS_UPLOADS")); } catch (error) { problems.push(error.message); }
+  if (!/^\d+$/.test(text("GITHUB_RUN_ID"))) problems.push("GITHUB_RUN_ID 가 없습니다");
   if (problems.length) throw new UsageError(`넣은 값을 확인합니다:\n- ${problems.join("\n- ")}`);
-  return { mode, appVersion, commit, liveVersion: liveVersion || null, allowAnyTime: anyTime === "true", repository, runSha: text("GITHUB_SHA"), previousUploads };
+  return { mode, appVersion, commit, liveVersion: liveVersion || null, allowAnyTime: anyTime === "true", repository, owner: text("GITHUB_REPOSITORY_OWNER"), runId: text("GITHUB_RUN_ID"), runSha: text("GITHUB_SHA") };
 }
 
 export function takeSecrets(env) {
@@ -114,7 +107,7 @@ export function takeSecrets(env) {
   return taken;
 }
 
-// GitHub 도 등록한 비밀값을 가리지만 그것만 믿지 않는다. 그대로인 값·주소에 넣은 꼴·base64 꼴과, 비밀값이 아니어도 계정 번호 꼴(16진수 32자)·이메일을 지운다.
+// GitHub 도 등록한 비밀값을 가리지만 그것만 믿지 않는다. 그대로인 값·주소에 넣은 꼴·base64 꼴과, 비밀값이 아니어도 계정 번호 꼴(16진수 32자)과 골뱅이가 든 낱말(이메일)을 지운다.
 export function createRedactor(secrets) {
   const values = [...new Set(secrets.filter((value) => value.length >= 8)
     .flatMap((value) => [value, encodeURIComponent(value), Buffer.from(value).toString("base64").replace(/=+$/, "")]))].sort((a, b) => b.length - a.length);
@@ -124,7 +117,7 @@ export function createRedactor(secrets) {
     return text
       .replace(/\b(Bearer|token)\s+[!-~]{8,}/gi, "$1 [가림]")
       .replace(/(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/gi, "[가림]")
-      .replace(/[^\s@"'<>()[\],;:]+@[^\s@"'<>()[\],;:]+\.[^\s@"'<>()[\],;:]+/g, "[이메일]");
+      .replace(/[^\s@]+@[^\s@]+/g, "[이메일]");
   };
 }
 
@@ -138,14 +131,15 @@ export function createPrinter({ write, secrets, root }) {
 }
 
 // 배포 도구의 기록 파일을 메모리에만 둔다. 소스(src/index.js 등)는 디스크에서 읽지만, 디스크에 남은 옛 기록은 있어도 보지 않는다.
-export function createRecordStore(readFile, onWrite = () => {}) {
+export function createRecordStore(readFile) {
   const files = new Map();
   return {
     exists: (path) => files.has(path),
     readFile: (path, encoding) => (files.has(path) ? files.get(path) : readFile(path, encoding)),
-    writeFile: (path, data) => { files.set(path, String(data)); onWrite(basename(path), JSON.parse(String(data))); },
+    writeFile: (path, data) => { files.set(path, String(data)); },
     mkdir: () => {},
     listDirectories: (directory) => [...new Set([...files.keys()].filter((path) => path.startsWith(directory + sep)).map((path) => path.slice(directory.length + sep.length).split(sep)[0]))].sort(),
+    record: (name) => { const path = [...files.keys()].find((item) => basename(item) === name); return path ? JSON.parse(files.get(path)) : null; },
   };
 }
 
@@ -236,11 +230,39 @@ export async function repositoryChecks({ github, commit }) {
   return rows;
 }
 
-// 이 도구(이 파일이나 PC 의 배포 도구)가 저장한 버전인가. 대시보드나 Secret 바꾸기로 생긴 버전에는 이 꼴의 설명이 없다.
+// 배포 도구가 저장하는 버전의 꼴인가. 대시보드나 Secret 바꾸기로 생긴 버전에는 이 꼴의 설명이 없다. 다른 API 업로드도 이 꼴을 흉내 낼 수 있어 이것만으로는 믿지 않는다.
 export function isToolUpload(version) {
   const notes = version?.annotations ?? {};
   return TOOL_MESSAGE.test(String(notes["workers/message"] ?? "")) && COMMIT.test(String(notes["workers/commit_sha"] ?? ""))
     && notes["workers/triggered_by"] === "version_upload" && version?.metadata?.source === "api";
+}
+
+const timeOf = (value) => Date.parse(String(value ?? "").replace(/(\.\d{3})\d+/, "$1"));
+
+// 버전 목록은 최신 것부터 온다. 그 버전보다 위에 있는 것들. 그 버전이 목록에 없으면 null.
+function newerThan(items, versionId) {
+  const at = Array.isArray(items) ? items.findIndex((item) => item?.id === versionId) : -1;
+  return at < 0 ? null : items.slice(0, at);
+}
+
+// 운영 버전 위에 저장된 버전이 이 작업의 앞 실행이 저장한 것인가. 새 버전은 최신 버전의 Secret 을 이어받는데 Secret 값은 API 로 견줄 수 없으므로, 모르는 버전
+// 위에는 올리지 않는다. 이 작업의 업로드는 모든 바인딩을 이어받기로만 보내므로(배포 도구의 buildUploadMetadata) 그 위에는 올려도 Secret 이 달라지지 않는다.
+// 버전에 적힌 커밋으로 그 판을 release 로 돌린 실행이 GitHub 에 있고, 저장된 시각이 그 실행 안이어야 한다. 실행이 저장 바로 뒤에 끊겨도(취소·시간 한도) 남는
+// 기록이라 사람이 값을 옮겨 적을 일이 없다. 이 실행 자신은 다시 돌린 것일 때 앞 시도까지의 시간만 센다.
+// 가리지 못하는 것: release 가 도는 바로 그때 같은 커밋·같은 판을 PC 의 배포 도구로 올린 것. 그것도 모든 바인딩을 이어받은 업로드라 그 위에 올려도 Secret 은 같다.
+export async function savedByThisWorkflow({ version, github, owner, runId }) {
+  if (!isToolUpload(version)) return false;
+  const commit = version.annotations["workers/commit_sha"];
+  const title = `release ${version.annotations["workers/message"].split(" ")[0]}`;
+  const savedAt = timeOf(version.metadata.created_on);
+  const runs = (await github.get(`/actions/workflows/${DEPLOY_WORKFLOW}/runs?head_sha=${commit}&event=workflow_dispatch&branch=${BRANCH}&per_page=100`))?.workflow_runs;
+  return (Array.isArray(runs) ? runs : []).some((item) => {
+    const self = String(item?.id) === runId;
+    const margin = self ? 0 : RUN_MARGIN_MS;
+    return item?.head_sha === commit && item?.event === "workflow_dispatch" && item?.head_branch === BRANCH && item?.display_title === title
+      && item?.actor?.login === owner && item?.triggering_actor?.login === owner
+      && savedAt >= timeOf(item.created_at) - margin && savedAt <= timeOf(self ? item.run_started_at : item.updated_at) + margin;
+  });
 }
 
 // 업로드 뒤, 승격 앞에 기록을 한 번 더 본다. 배포 도구의 대조(differences)와 겹치는 것도 있지만, 바인딩 수·변수 이름·번호·내보내기 목록은 여기서만 본다.
@@ -274,11 +296,63 @@ export function uploadChecks({ record, snapshot, local, commit, liveVersionId, l
 }
 
 // ---------------------------------------------------------------------------
+// Cloudflare 로 나가는 길
+// ---------------------------------------------------------------------------
+// 오류 답에서 HTTP 상태와 숫자 코드만 남긴다. 배포 도구는 오류 글을 그대로 찍는데, 그 글에 무엇이 들어 있을지는 알 수 없다.
+async function withoutServerText(response) {
+  const json = /\bjson\b/i.test(response.headers.get("content-type") ?? "");
+  const envelope = json ? await response.clone().json().catch(() => null) : null;
+  if (response.ok && (!json || envelope?.success === true)) return response;
+  const codes = (Array.isArray(envelope?.errors) ? envelope.errors : []).map((error) => error?.code).filter((code) => Number.isInteger(code));
+  const errors = codes.map((code) => ({ code, message: "(서버의 글은 적지 않음)" }));
+  return new Response(JSON.stringify({ success: false, errors, result: null }), { status: response.ok ? 200 : response.status, headers: { "content-type": "application/json" } });
+}
+
+// 읽기와, 그때 열어 준 쓰기 하나만 보낸다(allow). 이 파일의 읽기도 배포 도구의 요청도 모두 여기를 지난다.
+// - 쓰기 바로 앞에서 운영 배포와 저장 버전 목록을 다시 읽어 seen 그대로일 때만 보낸다. PC 의 배포 도구나 Cloudflare 화면에서 그사이 바꾼 것을 덮지 않기 위해서다.
+//   Cloudflare 에는 ‘그대로일 때만 바꾸기’ 가 없어 다시 읽고 보내는 사이의 짧은 틈은 남는다. 그 틈에 끼어든 배포는 승격 뒤에 바로 앞 배포를 보고 알아챈다(run 의 끝).
+// - 보내기 직전에 상태를 ‘모름’ 으로 적고, 답을 보고 고친다. 분명히 거절한 답(4xx, 시간 초과인 408 은 빼고)일 때만 앞 상태로 돌아간다.
+export function createProductionGate({ fetch, token, accountId, result, onSaved }) {
+  const script = `${API_BASE}/accounts/${accountId}/workers/scripts/${DEFAULT_SCRIPT}`;
+  const writes = { [`${script}/versions?bindings_inherit=strict`]: "save", [`${script}/deployments`]: "promote" };
+  let open = null;
+  let seen = null;
+  const send = async (url, init) => (String(url).startsWith(`${API_BASE}/`) ? withoutServerText(await fetch(url, init)) : fetch(url, init));
+  const gated = async (url, init = {}) => {
+    if ((init.method ?? "GET") === "GET") return send(url, init);
+    const write = (init.method === "POST" && writes[String(url)]) || "other";
+    if (write !== open) throw new Error("열어 두지 않은 쓰기 요청이라 보내지 않았습니다");
+    if (write === "promote" && canonical(JSON.parse(init.body).versions) !== canonical([{ version_id: result.version_id, percentage: 100 }])) throw new Error("이 실행이 저장한 버전 하나를 100% 로 올리는 요청이 아니라서 보내지 않았습니다");
+    open = null;
+    await stillAsSeen();
+    const before = result.state;
+    result.state = `${write}_unknown`;
+    const response = await send(url, { ...init, signal: AbortSignal.timeout(write === "save" ? SAVE_TIMEOUT_MS : PROMOTE_TIMEOUT_MS) });
+    if (response.status >= 400 && response.status < 500 && response.status !== 408) result.state = before;
+    else if (write === "save") {
+      const made = (await response.clone().json().catch(() => null))?.result;
+      if (UUID.test(String(made?.id))) onSaved(made.id, made.number);
+    }
+    return response;
+  };
+  const client = createCloudflareClient({ fetch: gated, token, accountId, script: DEFAULT_SCRIPT });
+  const stillAsSeen = async () => {
+    // 한꺼번에 읽어 다시 읽고 보내는 사이를 줄인다.
+    const [deployments, items] = await Promise.all([client.listDeployments(), client.listVersions()]);
+    const live = liveVersionOf(deployments);
+    if (live.deploymentId !== seen.deploymentId || live.versionId !== seen.versionId) throw new Error(`확인하는 사이 운영 배포가 바뀌어 보내지 않았습니다(${seen.deploymentId} → ${live.deploymentId}, 버전 ${live.versionId})`);
+    const newer = newerThan(items, seen.latestId);
+    if (!newer || newer.some((item) => item?.id !== result.version_id)) throw new Error(`확인하는 사이 다른 버전이 저장돼 보내지 않았습니다(${newer ? newer.map((item) => item?.id).join(", ") : "확인했던 최신 버전이 목록에 없음"})`);
+  };
+  return { client, fetch: gated, allow: (write, state = seen) => { open = write; seen = state; } };
+}
+
+// ---------------------------------------------------------------------------
 // 실행
 // ---------------------------------------------------------------------------
 const passedOf = (rows) => rows.filter((row) => row.ok).length;
 const kstText = (value) => {
-  const time = Date.parse(String(value ?? "").replace(/(\.\d{3})\d+/, "$1"));
+  const time = timeOf(value);
   return Number.isFinite(time) ? `${new Date(time + 9 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ")} KST` : "시각을 읽지 못함";
 };
 
@@ -291,13 +365,20 @@ export function publicToolText(text) {
 
 async function run({ deps, secrets, say, result }) {
   const inputs = readInputs(deps.env);
-  Object.assign(result, { mode: inputs.mode, app_version: inputs.appVersion, commit: inputs.commit, previousUploads: inputs.previousUploads });
+  Object.assign(result, { mode: inputs.mode, app_version: inputs.appVersion, commit: inputs.commit });
   if (!secrets.CLOUDFLARE_API_TOKEN || !secrets.CLOUDFLARE_ACCOUNT_ID) throw new UsageError(`배포 환경 ${ENVIRONMENT} 에 CLOUDFLARE_API_TOKEN 이나 CLOUDFLARE_ACCOUNT_ID 가 없습니다(docs/DEPLOY_FROM_GITHUB.md 의 ‘처음 한 번’)`);
   if (!secrets.GITHUB_TOKEN) throw new UsageError("GITHUB_TOKEN 이 없습니다");
   const credentials = { CLOUDFLARE_API_TOKEN: secrets.CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID: secrets.CLOUDFLARE_ACCOUNT_ID };
   const { token, accountId } = readCredentials(credentials);
   const github = createGitHubClient({ fetch: deps.fetch, token: secrets.GITHUB_TOKEN, repository: inputs.repository, sleep: deps.sleep });
-  const client = createCloudflareClient({ fetch: deps.fetch, token, accountId, script: DEFAULT_SCRIPT });
+  // 저장된 바로 뒤에 찍는다 — 여기서 끊겨도 기록에 남게.
+  const noteSaved = (versionId, number) => {
+    Object.assign(result, { state: "saved", version_id: versionId, version_number: number ?? null });
+    say(`저장된 버전 ${versionId}(번호 ${number ?? "?"}) — 아직 운영이 아닙니다.`);
+  };
+  const gate = createProductionGate({ fetch: deps.fetch, token, accountId, result, onSaved: noteSaved });
+  const { client } = gate;
+  const store = createRecordStore(deps.readFile);
   const show = (title, rows) => {
     say(`\n${title} — ${passedOf(rows)}/${rows.length}`);
     for (const row of rows) say(`  ${row.ok ? "통과" : "실패"}  ${row.label}${row.detail ? ` — ${row.detail}` : ""}`);
@@ -330,22 +411,18 @@ async function run({ deps, secrets, say, result }) {
   const problems = liveVersionProblems(liveVersion);
   production.check(!problems.length, "운영 바인딩 종류·변수·handlers", problems.join(" / ") || `${EXPECTED_BINDINGS}개(${describeTypes(EXPECTED.types)})`);
 
-  // 최신 것부터 10개. 이어 받을 수 있는 업로드는 다섯까지라 운영 버전이 그 안에 없으면 아래 확인에서 멈춘다.
-  const items = await client.listVersions();
+  const items = await moreVersionPages(client.listVersions, await client.listVersions(), (list) => list.some((item) => item?.id === live.versionId));
   const latestId = latestVersionIdOf(items);
-  const above = items.slice(0, Math.max(0, items.findIndex((item) => item?.id === live.versionId))).map((item) => item?.id);
-  const priorRecords = new Map();
-  for (const item of inputs.previousUploads) {
-    const genuine = above.includes(item.versionId) && isToolUpload(await client.getVersion(item.versionId));
-    production.check(genuine, "이어 받은 업로드 = 운영 버전 위에 이 도구가 저장한 버전", item.versionId);
-    // 이 기록은 ‘최신 버전이 무엇에서 이어받았는지’ 를 보는 데만 쓴다. 대조한 기록이 아니므로 배포 도구가 이 버전의 승격을 거부한다.
-    if (genuine) priorRecords.set(item.versionId, {
-      mode: "upload", script: DEFAULT_SCRIPT, app_version: null, live: { version_id: item.liveVersionId }, inherit: { version_id: "latest", latest_version_id: item.sourceVersionId },
-      uploaded: { version_id: item.versionId }, differences: ["앞 실행이 찍은 값으로 만든 기록 — 승격할 수 없음"], read_back: { ok: false },
-    });
+  for (const [at, { id }] of (newerThan(items, live.versionId) ?? []).entries()) {
+    if (!(await savedByThisWorkflow({ version: await client.getVersion(id), github, owner: inputs.owner, runId: inputs.runId }))) break;
+    // 배포 도구는 자기 업로드 기록이 있는 버전 위에만 올린다. 확인한 버전의 기록을 만들어 준다 — 대조한 기록이 아니므로 그 버전 자신은 승격할 수 없다.
+    store.writeFile(resolve(deps.root, DEFAULT_OUT_DIR, "previous-uploads", `upload-${id}.json`), JSON.stringify({
+      mode: "upload", script: DEFAULT_SCRIPT, app_version: null, live: { version_id: live.versionId }, inherit: { version_id: "latest", latest_version_id: items[at + 1].id },
+      uploaded: { version_id: id }, differences: ["앞 실행이 저장한 버전 — 승격할 수 없음"], read_back: { ok: false },
+    }));
   }
-  const source = inheritSourceCheck({ liveVersionId: live.versionId, items, recordOf: (id) => priorRecords.get(id) ?? null, script: DEFAULT_SCRIPT });
-  production.check(source.ok, "최신 저장 버전에서 이어받아도 됨", source.ok ? (source.basis === "live" ? "최신 = 운영 버전" : `운영 버전 위 업로드 ${source.chain.length}개를 이어 받음`) : source.reason);
+  const source = inheritSourceCheck({ liveVersionId: live.versionId, items, recordOf: (id) => store.record(`upload-${id}.json`), script: DEFAULT_SCRIPT });
+  production.check(source.ok, "최신 저장 버전에서 이어받아도 됨", source.ok ? (source.basis === "live" ? "최신 = 운영 버전" : `운영 버전 위에 이 작업이 저장만 한 버전 ${source.chain.length}개가 있음 — 그 위에 올림`) : source.reason);
 
   const running = await deployedScriptSha256(await client.getContent());
   const sameCode = running.sha256 === local.sha256;
@@ -376,84 +453,86 @@ async function run({ deps, secrets, say, result }) {
     say(ready ? "\n모두 통과했습니다. 읽기만 했고 아무것도 바꾸지 않았습니다." : "\n통과하지 못한 것이 있습니다. 읽기만 했고 아무것도 바꾸지 않았습니다.");
     return ready ? 0 : 1;
   }
-  const timing = checklist();
-  timing.check(!windowProblem || inputs.allowAnyTime, "배포할 수 있는 날과 시각", windowProblem ? `${windowProblem}${inputs.allowAnyTime ? " — 운영자가 넘기기로 함" : ""}` : kstText(deps.now().toISOString()));
-  ready = show("시각", timing.rows) && ready;
+  const timeRows = (problem) => [{ ok: !problem || inputs.allowAnyTime, label: "배포할 수 있는 날과 시각", detail: problem ? `${problem}${inputs.allowAnyTime ? " — 운영자가 넘기기로 함" : ""}` : kstText(deps.now().toISOString()) }];
+  ready = show("시각", timeRows(windowProblem)) && ready;
   if (!ready) return 1;
 
   // 업로드(저장만) → 배포 도구의 대조 → 기록 대조
-  let uploadRecord = null;
-  let promoteRecord = null;
-  let snapshot = null;
-  const store = createRecordStore(deps.readFile, (name, data) => {
-    if (name.startsWith("live-")) snapshot = data;
-    if (name.startsWith("promote-")) promoteRecord = data;
-    if (!name.startsWith("upload-") || priorRecords.has(data.uploaded?.version_id)) return;
-    const first = uploadRecord === null;
-    uploadRecord = data;
-    if (first) noteSaved(data.uploaded.version_id, data.uploaded.number);
-  });
-  // 저장된 바로 뒤에 찍는다 — 이 실행이 여기서 끊겨도 다음 실행이 이어 갈 수 있게.
-  const noteSaved = (versionId, number) => {
-    Object.assign(result, { state: "saved", version_id: versionId, version_number: number ?? null });
-    result.previousUploads = [...inputs.previousUploads, { versionId, liveVersionId: live.versionId, sourceVersionId: latestId }];
-    say(`저장된 버전 ${versionId}(번호 ${number ?? "?"}) — 아직 운영이 아닙니다. 여기서 멈추면 다음 실행의 previous_uploads 에 넣을 값: ${formatPreviousUploads(result.previousUploads)}`);
-  };
-  for (const [versionId, record] of priorRecords) store.writeFile(resolve(deps.root, DEFAULT_OUT_DIR, "previous-uploads", `upload-${versionId}.json`), `${JSON.stringify(record)}\n`);
   const sayTool = (line) => { const text = publicToolText(line); if (text.trim()) say(`  ${text.replace(/\n/g, "\n  ")}`); };
+  let toolError = "";
+  const stopped = (reason = toolError) => { result.checks.push({ ok: false, label: "멈춘 까닭", detail: reason }); return 1; };
   const toolDeps = {
-    root: deps.root, env: credentials, fetch: deps.fetch, git: deps.git, build: deps.build, localNamedHandlers: deps.localNamedHandlers, now: deps.now, sleep: deps.sleep,
-    log: sayTool, error: sayTool, ...store, runPublicChecks,
+    root: deps.root, env: credentials, fetch: gate.fetch, git: deps.git, build: deps.build, localNamedHandlers: deps.localNamedHandlers, now: deps.now, sleep: deps.sleep,
+    log: sayTool, error: (line) => { toolError = publicToolText(line).trim().replace(/:\n- /g, ": ").replace(/\n-? ?/g, " / "); sayTool(line); }, ...store, runPublicChecks,
+  };
+  // 요청을 보낸 뒤 목록에서 결과를 찾는다. 목록이 늦게 따라올 수 있어 몇 번 본다. 끝내 못 찾으면 돌려주는 것이 없고, 상태는 ‘모름’ 그대로다.
+  const lookFor = async (find) => {
+    for (const wait of LOOK_AGAIN_MS) {
+      await deps.sleep(wait);
+      try {
+        const found = await find();
+        if (found) return found;
+      } catch (error) { say(`  읽지 못했습니다: ${error?.message ?? String(error)}`); }
+    }
   };
 
   say("\n업로드 — 저장만 하고 운영은 바꾸지 않습니다.");
+  gate.allow("save", { deploymentId: live.deploymentId, versionId: live.versionId, latestId });
   const uploadExit = await runDeploy([], toolDeps);
-  if (!uploadRecord) {
-    // 저장 요청의 답을 받지 못했으면(시간 초과 등) 버전이 저장됐는지 모른다. 목록의 맨 위를 한 번 본다.
-    const [top, below] = (await client.listVersions()) ?? [];
-    if (top?.id && top.id !== latestId) {
-      const version = await client.getVersion(top.id);
-      const mine = isToolUpload(version) && version.annotations["workers/message"] === `${local.appVersion} sha256:${local.sha256}` && version.annotations["workers/commit_sha"] === inputs.commit && below?.id === latestId;
-      if (mine) noteSaved(top.id, top.number);
-      else say(`저장 버전 목록의 맨 위가 ${top.id} 로 바뀌었습니다 — 이 실행이 저장한 버전이 아닙니다. Cloudflare 화면에서 무엇인지 확인합니다.`);
-    }
-    return 1;
+  if (result.state === "save_unknown") {
+    say("저장 요청을 보냈지만 답으로는 저장됐는지 알 수 없습니다. 버전 목록에서 찾습니다.");
+    const mine = await lookFor(async () => {
+      for (const { id } of newerThan(await client.listVersions(), latestId) ?? []) {
+        const version = await client.getVersion(id);
+        if (isToolUpload(version) && version.annotations["workers/message"] === `${local.appVersion} sha256:${local.sha256}` && version.annotations["workers/commit_sha"] === inputs.commit) return version;
+      }
+    });
+    if (mine) noteSaved(mine.id, mine.number);
   }
-  const latest = items.find((item) => item?.id === latestId);
+  const uploadRecord = store.record(`upload-${result.version_id}.json`);
+  if (!uploadRecord) return stopped();
   let localNamed = null;
   try { localNamed = await deps.localNamedHandlers(); } catch (error) { say(`이 번들의 내보내기 목록을 읽지 못했습니다(${error?.name ?? "Error"}).`); }
-  const matched = show("저장된 버전 대조", uploadChecks({ record: uploadRecord, snapshot, local, commit: inputs.commit, liveVersionId: live.versionId, latest, localNamed }));
-  if (uploadExit !== 0 || !matched) return 1;
-  const lateProblem = inputs.allowAnyTime ? null : deployWindowProblem(deps.now());
-  if (lateProblem) { say(`\n승격하지 않습니다 — ${lateProblem}.`); return 1; }
+  const compared = uploadChecks({ record: uploadRecord, snapshot: store.record(`live-${live.versionId}.json`), local, commit: inputs.commit, liveVersionId: live.versionId, latest: items[0], localNamed });
+  compared.push({ ok: uploadExit === 0, label: "배포 도구의 대조", detail: uploadExit === 0 ? "" : toolError });
+  if (!show("저장된 버전 대조", compared)) return 1;
+  if (!show("승격할 시각", timeRows(deployWindowProblem(deps.now())))) return 1;
 
   say("\n승격 — 저장된 버전을 운영으로 바꿉니다.");
-  const versionId = uploadRecord.uploaded.version_id;
-  result.state = "unknown";
-  const promoteExit = await runDeploy(["--promote", versionId], toolDeps);
-  result.deployment_id = promoteRecord?.deployment_id ?? null;
-  try {
-    const deployments = await client.listDeployments();
-    const active = liveVersionOf(deployments);
-    result.state = active.versionId === versionId ? "promoted" : "saved";
-    if (result.state === "promoted") Object.assign(result, { deployment_id: active.deploymentId, promoted_at: kstText(deployments[0]?.created_on) });
-  } catch (error) {
-    say(`지금 운영 버전을 읽지 못했습니다: ${error?.message ?? String(error)}`);
-  }
-  return promoteExit === 0 && result.state === "promoted" ? 0 : 1;
+  gate.allow("promote");
+  const promoteExit = await runDeploy(["--promote", result.version_id], toolDeps);
+  if (result.state === "saved") return stopped();
+  // 승격 요청을 보냈다. 들어갔는지는 배포 목록에서 이 버전의 배포를 찾아 정한다(맨 위가 아니어도 — 그 뒤에 다른 배포가 이어졌을 수 있다).
+  const found = await lookFor(async () => {
+    const list = await client.listDeployments();
+    const at = list.findIndex((item) => item?.versions?.some((version) => version?.version_id === result.version_id));
+    return at < 0 ? null : { mine: list[at], before: list[at + 1], now: at > 0 ? list[0] : null };
+  });
+  if (!found) return stopped(`배포 목록에서 이 버전의 배포를 찾지 못했습니다. ${toolError}`);
+  const { mine, before, now } = found;
+  Object.assign(result, { state: "promoted", deployment_id: mine.id, promoted_at: kstText(mine.created_on) });
+  const after = checklist();
+  after.check(promoteExit === 0, "배포 도구의 확인(소스 해시·/health·공개 점검)", promoteExit === 0 ? "" : toolError);
+  after.check(!now, "지금 운영 배포 = 이 배포", now ? `그 뒤에 다른 배포 ${now.id} 가 이어졌음` : mine.id);
+  after.check(before?.id === live.deploymentId, "바로 앞 배포 = 확인했던 운영 배포", before?.id === live.deploymentId ? live.deploymentId : `그 사이 다른 배포 ${before?.id ?? "?"} 가 있었고 이 배포가 그것을 덮었음`);
+  // 되돌리기 대상은 실제로 바로 앞에서 운영 중이던 버전이다.
+  if (before?.id !== live.deploymentId) Object.assign(result, { previous_version_id: before?.versions?.length === 1 ? before.versions[0].version_id : null, previous_version_number: null });
+  return show("승격 뒤", after.rows) ? 0 : 1;
 }
 
 const RESULT_KEYS = ["mode", "state", "app_version", "commit", "bundle_bytes", "bundle_sha256", "previous_version_id", "previous_version_number", "version_id", "version_number", "deployment_id", "promoted_at", "public_checks", "already_live"];
 
+// 상태: unchanged 보낸 것이 없거나 거절됨 · save_unknown 저장을 보냈지만 모름 · saved 저장만 됨 · promote_unknown 승격을 보냈지만 모름 · promoted 승격됨
 export function describeOutcome(result, exitCode) {
   if (result.mode === "check") return exitCode === 0 ? "확인 끝 — 읽기만 했습니다." : "확인에서 떨어진 것이 있습니다 — 읽기만 했고 아무것도 바꾸지 않았습니다.";
   if (result.state === "promoted") {
     return exitCode === 0 ? "배포했습니다. 소스 해시·/health·공개 점검까지 확인했습니다."
-      : "배포는 됐지만 그 뒤 확인이 하나 이상 떨어졌습니다. 스스로 되돌리지 않습니다 — 떨어진 주소를 직접 열어 보고 운영자가 정합니다.";
+      : "배포는 됐지만 그 뒤 확인이 하나 이상 떨어졌습니다. 스스로 되돌리지 않습니다 — 떨어진 확인을 보고 운영자가 정합니다. check 를 돌리면 공개 점검을 다시 합니다.";
   }
-  if (result.state === "saved") return `운영은 바뀌지 않았습니다. 버전 ${result.version_id} 은 저장만 됐고 승격하지 않습니다. 다시 돌릴 때 previous_uploads 에 넣을 값: ${formatPreviousUploads(result.previousUploads)}`;
-  if (result.state === "unknown") return "승격 요청을 보냈지만 지금 운영 버전을 읽지 못했습니다. 다시 돌리기 전에 Cloudflare 화면에서 운영 버전을 확인합니다.";
-  return "아무것도 올리지 않았습니다. 운영은 그대로입니다.";
+  if (result.state === "promote_unknown") return `버전 ${result.version_id} 의 승격 요청을 보냈지만 운영에 들어갔는지 확인하지 못했습니다. 다시 돌리기 전에 check 로 지금 운영 버전을 봅니다.`;
+  if (result.state === "saved") return `버전 ${result.version_id} 은 저장만 됐고 승격하지 않습니다. 이 실행은 운영을 바꾸지 않았습니다. 멈춘 까닭을 본 뒤 release 를 다시 돌리면 새 버전을 올립니다.`;
+  if (result.state === "save_unknown") return "저장 요청을 보냈지만 저장됐는지 확인하지 못했습니다. 이 실행은 운영을 바꾸지 않았습니다. 몇 분 뒤 check 로 본 다음 release 를 다시 돌립니다.";
+  return "이 실행은 아무것도 올리지 않았고 운영도 바꾸지 않았습니다.";
 }
 
 export function summaryMarkdown(result, exitCode) {
@@ -462,7 +541,7 @@ export function summaryMarkdown(result, exitCode) {
   const rows = [
     ["판", result.app_version], ["커밋", result.commit], ["번들", result.bundle_sha256 && `${result.bundle_bytes} B · sha256 ${result.bundle_sha256}`],
     ["새 버전", result.version_id && `${result.version_id} (#${result.version_number ?? "?"})`], ["배포", result.deployment_id && `${result.deployment_id}${result.promoted_at ? ` · ${result.promoted_at}` : ""}`],
-    [result.state === "promoted" ? "되돌리기 대상(기록만)" : "운영 버전", result.previous_version_id && `${result.previous_version_id} (#${result.previous_version_number ?? "?"})`],
+    [result.state === "promoted" ? "되돌리기 대상(기록만)" : "확인한 운영 버전", result.previous_version_id && `${result.previous_version_id} (#${result.previous_version_number ?? "?"})`],
     ["확인", `${passedOf(result.checks)}/${result.checks.length}`], ["공개 점검", result.public_checks],
   ].filter(([, value]) => value);
   return [
@@ -476,18 +555,18 @@ export function summaryMarkdown(result, exitCode) {
 export async function deployFromGitHub(deps) {
   const secrets = takeSecrets(deps.env);
   const say = createPrinter({ write: deps.write, secrets: Object.values(secrets), root: deps.root });
-  const result = { mode: null, state: "unchanged", checks: [], previousUploads: [] };
+  const result = { mode: null, state: "unchanged", checks: [] };
   let exitCode;
   try {
     exitCode = await run({ deps, secrets, say, result });
   } catch (error) {
     exitCode = error instanceof UsageError ? 2 : 1;
-    const reason = error?.message ?? String(error);
+    const reason = publicToolText(error?.message ?? String(error));
     say(`\n멈춤: ${reason}`);
     result.checks.push({ ok: false, label: "멈춘 까닭", detail: reason });
   }
   say(`\n${describeOutcome(result, exitCode)}`);
-  if (result.state === "promoted") say(`되돌리기 대상(기록만): ${result.previous_version_id}`);
+  if (result.state === "promoted") say(`되돌리기 대상(기록만): ${result.previous_version_id ?? "읽지 못함 — Cloudflare 화면의 배포 목록에서 확인합니다"}`);
   say(`결과 ${JSON.stringify(Object.fromEntries(RESULT_KEYS.filter((key) => result[key] !== null).map((key) => [key, result[key]])))}`);
   const redact = createRedactor(Object.values(secrets));
   try { deps.appendSummary(redact(summaryMarkdown(result, exitCode))); } catch (error) { say(`실행 화면의 요약을 쓰지 못했습니다(${error?.name ?? "Error"}).`); }
